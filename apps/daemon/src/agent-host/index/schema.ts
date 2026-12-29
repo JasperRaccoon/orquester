@@ -1,9 +1,9 @@
 /**
- * Agent host — the thread index's schema (design 2026-09-23 "thread index and
- * lazy boot", §C).
+ * Agent host — the thread index's
+ * schema.
  *
  * Every row here is DERIVED from the per-thread `events.ndjson` logs, which
- * stay the only authority (invariant 1). So there is no migration path at
+ * stay the only authority. So there is no migration path at
  * all: a file whose `meta.schema_version` is not {@link INDEX_SCHEMA_VERSION},
  * or that fails `PRAGMA quick_check`, is deleted and rebuilt from the logs
  * (`sqlite.ts`). Bump the version for ANY change to the statements below —
@@ -11,7 +11,7 @@
  * written by the old rule fits every statement, so only the version keeps
  * its rows from being trusted.
  *
- * Beyond the design's table list, four things are deliberate:
+ * Four things are deliberate:
  * - `threads.open_turn_id` names the started turn whose byte range still grows
  *   with every event, and `threads.revert_seq` the latest `thread.reverted`:
  *   a range that began before it is sealed, because a revert must never be
@@ -36,7 +36,7 @@
  *   It is also every message's SPAN: written by the first line that names the
  *   message (`first_*`), following its latest (`seq`), whether or not the
  *   message ever has text — a history page must not cut one streamed message
- *   in two. A file from before these columns fails to prepare and is rebuilt.
+ *   in two.
  *   And its AUTHOR: `role` and `agent_id` (the owning subagent, NULL for the
  *   parent conversation's own), both the first line's — the fold takes a
  *   message's role and owner from its first event and never changes them.
@@ -55,49 +55,14 @@
 import type { CompactionMarkerState } from "@orquester/api/agent-chat";
 
 /**
- * 5: the merge of two different 4s (2026-09-27), so neither build's version-4
- * file is this one's. (a) A revert clips every surviving turn's range at its
- * cut — the first removed turn's first line (`clipAtCut` in `indexer.ts`). A
- * late event naming a turn stretches its range past the next turn's start (a
- * turn-end capture, a first-load closer, every row of a call a background
- * agent started there), and a rewind that kept such a turn left it reaching
- * into the turns it removed, whose rows "Load older" then served again; no
- * statement changed for it. (b) `message_docs.role` / `.agent_id` /
- * `.turn_id` / `.created_at` and `message_docs_prompts` — each message's
- * author, turn and stamp, for the thread's prompt list (`queries.ts`
- * `prompts`) — and a revert that drops a thread's user messages by the fold's
- * own rule rather than by position. A version-4 file of the prompts build fits
- * every statement but holds `turns` rows that may reach past a cut; one of the
- * clipping build has none of (b)'s columns. Both are rebuilt by this number,
- * never by a statement failing to prepare.
- *
- * 4: taken by each of those two builds for its own half, (a) or (b).
- *
- * 3: `markers` follows the compaction-marker rule the UI and the MCP share
- * ({@link IndexedMarkerKind}) — the legacy `thread.state.changed` marker
- * counts, a subagent's own compaction does not. No statement changed; a
- * version-2 file's markers were derived by the old rule, so it is rebuilt.
- *
- * 2: `threads.inflight`. Version 1 never shipped, but a file a dev build left
- * behind must read as "another version" — deleted and rebuilt — rather than
- * as a file whose statements fail to prepare.
+ * Compared for equality only: any other version is deleted and rebuilt. Two builds
+ * once each shipped a different 4, so never reuse a number: after merging two
+ * bumps, take a new one.
  */
-export const INDEX_SCHEMA_VERSION = 5;
+export const INDEX_SCHEMA_VERSION = 6;
 
 /** The `meta` key that carries {@link INDEX_SCHEMA_VERSION}. */
 export const SCHEMA_VERSION_KEY = "schema_version";
-
-/** Every table the module reads or writes; a file missing one is rebuilt. */
-export const INDEX_TABLES = [
-  "meta",
-  "threads",
-  "turns",
-  "items",
-  "message_docs",
-  "markers",
-  "messages_fts",
-  "activities_fts"
-] as const;
 
 const FTS_TOKENIZER = "tokenize = 'unicode61 remove_diacritics 2'";
 

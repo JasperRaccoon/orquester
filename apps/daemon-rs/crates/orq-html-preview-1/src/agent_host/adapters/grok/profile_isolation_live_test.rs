@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/profile-isolation.live.test.ts
 //!
-//! Agent Profiles: Grok isolation against the REAL CLI (spec 2026-10-18 §6.3, §8). OPT-IN: runs only with `ORQUESTER_GROK_LIVE=1` (it spawns the
+//! Agent Profiles: Grok isolation against the REAL CLI. OPT-IN: runs only with `--ignored` and `ORQUESTER_GROK_LIVE=1` (it spawns the
 //! installed `grok`; `ORQUESTER_GROK_BIN` overrides it). Nothing else in the suite runs the real CLI. No prompt is ever sent.
 //!
 //! The daemon user's REAL `HOME` is read (never written) so its real Global setup is what must stay out: `~/.claude/skills` with its symlinked
@@ -16,9 +16,12 @@
 //! SessionStart hook leaves a file proving it ran.
 use super::create_grok_adapter;
 use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{GrokProfileSpawnInput, prepare_grok_profile_spawn};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, IdGen, LogDetail, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, LogDetail, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileLogger};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, ModelSelection, RuntimeMode};
 use orq_root_3::session_profiles::resolve::{ResolvedAgentProfile, ResolvedAgentSettings, ResolvedCommand, ResolvedHook, ResolvedPlugin, ResolvedSkill};
@@ -30,10 +33,9 @@ use rt::date::Date;
 use rt::fs::{MkdirOptions, sync as fs};
 use rt::path::join;
 use rt::process::{SpawnSyncOptions, exec_file_sync};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write};
 use rt::{Deferred, Env, json};
 use serde_json::{Map, Value};
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -43,17 +45,10 @@ fn grok_bin() -> Option<String> {
         path.split(':').map(|dir| join(&[dir, "grok"])).find(|bin| fs::access(bin, rt::fs::constants::X_OK).is_ok())
     })
 }
-/// The CLI the live tests run, or `None` (said on stdout) when they are not asked for.
-fn live_bin() -> Option<String> {
-    if rt::env::get("ORQUESTER_GROK_LIVE").as_deref() != Some("1") {
-        println!("skipped: set ORQUESTER_GROK_LIVE=1 to run against the real grok CLI");
-        return None;
-    }
-    let bin = grok_bin();
-    if bin.is_none() {
-        println!("skipped: no grok binary");
-    }
-    bin
+/// The CLI the live tests run.
+fn live_bin() -> String {
+    assert_eq!(rt::env::get("ORQUESTER_GROK_LIVE").as_deref(), Some("1"), "ORQUESTER_GROK_LIVE=1 is set");
+    grok_bin().expect("a grok binary")
 }
 fn live_home() -> String {
     rt::env::get("ORQUESTER_GROK_LIVE_HOME").unwrap_or_else(rt::os::homedir)
@@ -61,10 +56,6 @@ fn live_home() -> String {
 
 fn mkdirs(path: &str) {
     fs::mkdir(path, MkdirOptions::RECURSIVE).unwrap();
-}
-fn write(path: &str, text: &str) {
-    mkdirs(&join(&[path, ".."]));
-    fs::write_file(path, text).unwrap();
 }
 fn md(name: &str) -> String {
     format!("---\nname: {name}\ndescription: {name} description\n---\n{name} body\n")
@@ -180,15 +171,7 @@ async fn world(seed_home: bool) -> World {
         plugins: vec![ResolvedPlugin { id: "pl1".to_owned(), name: "probe-plugin".to_owned(), cache_dir: plugin, ..ResolvedPlugin::default() }],
         skipped: Vec::new(),
     };
-    let system_homes = AgentHomes {
-        home: home.clone(),
-        claude_dir: join(&[&home, ".claude"]),
-        claude_json: join(&[&home, ".claude.json"]),
-        codex_home: join(&[&home, ".codex"]),
-        grok_home: global_grok,
-        opencode_dir: join(&[&home, ".config", "opencode"]),
-        agents_skills_dir: join(&[&home, ".agents", "skills"]),
-    };
+    let system_homes = AgentHomes { grok_home: global_grok, ..resolve_agent_homes(&Env::new(), Some(&home)) };
     let prepared_dir = at(&["appdir", "prepared", "live", "grok", "shared", "v-1"]);
     fs::mkdir(&prepared_dir, MkdirOptions::RECURSIVE.mode(0o700)).unwrap();
     let section = GrokPreparer
@@ -200,11 +183,9 @@ async fn world(seed_home: bool) -> World {
             system_homes,
             staging_dir: prepared_dir.clone(),
             prepared_dir: prepared_dir.clone(),
-            previous_prepared_dir: None,
             appdir: at(&["appdir"]),
             cli_bin: None,
             logger: Rc::new(Silent),
-            signal: None,
         })
         .await
         .unwrap();
@@ -264,8 +245,9 @@ fn joined(items: &[Value], line: impl Fn(&Value) -> String) -> String {
 
 /// inspect in the repo under the profile home: profile + repo items only
 #[rt::test]
+#[ignore = "needs ORQUESTER_GROK_LIVE"]
 async fn inspect_under_the_profile_home_lists_profile_and_repo_only() {
-    let Some(bin) = live_bin() else { return };
+    let bin = live_bin();
     let world = world(false).await;
     let report = inspect_in(&bin, &world.repo, world.spawn_env(&bin).await);
     let config = fs::read_file_to_string(&join(&[&world.prepared_dir, "config.toml"])).unwrap();
@@ -310,8 +292,9 @@ async fn inspect_under_the_profile_home_lists_profile_and_repo_only() {
 
 /// inspect with a seeded HOME: no user skill or command (real or symlinked) loads; the repo's do
 #[rt::test]
+#[ignore = "needs ORQUESTER_GROK_LIVE"]
 async fn inspect_with_a_seeded_home_loads_no_user_skill() {
-    let Some(bin) = live_bin() else { return };
+    let bin = live_bin();
     let world = world(true).await;
     let report = inspect_in(&bin, &world.repo, world.spawn_env(&bin).await);
     let skills = list(&report, "skills");
@@ -360,60 +343,22 @@ impl AdapterLogger for Verbose {
         Self::log(message, detail.as_ref());
     }
 }
-struct Now;
-impl Clock for Now {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn now_iso(&self) -> String {
-        Date::now().to_iso_string().unwrap()
-    }
-}
-#[derive(Default)]
-struct CountedIds(Cell<i64>);
-impl CountedIds {
-    fn next(&self) -> i64 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountedIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}-{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("u{}", self.next())
-    }
-}
 
 /// a real session (no prompt): the catalog includes profile/repo skills, excludes Global skills and runs the profile hook
 #[rt::test]
+#[ignore = "needs ORQUESTER_GROK_LIVE and ORQUESTER_GROK_LIVE_AUTH"]
 async fn a_real_sessions_catalog_and_hook() {
-    let Some(bin) = live_bin() else { return };
-    if rt::env::truthy("ORQUESTER_GROK_LIVE_AUTH").is_none() {
-        println!("skipped: set ORQUESTER_GROK_LIVE_AUTH to an account's auth.json");
-        return;
-    }
+    let bin = live_bin();
+    assert!(rt::env::truthy("ORQUESTER_GROK_LIVE_AUTH").is_some(), "ORQUESTER_GROK_LIVE_AUTH is set to an account's auth.json");
     let world = world(false).await;
     let commands_ready: Deferred<Vec<String>> = Deferred::new();
     let commands_seen = commands_ready.clone();
     let controller = AbortController::new();
-    let (attachment, attachments, tmp) = (world.root.clone(), world.root.clone(), world.root.clone());
     let mut child_env = world.env.clone();
     child_env.insert("TMPDIR".to_owned(), world.root.clone());
     let adapter = create_grok_adapter(AdapterContext {
         logger: Rc::new(Verbose),
-        clock: Rc::new(Now),
-        ids: Rc::new(CountedIds::default()),
-        resolve_attachment_path: Rc::new(move |_, _| {
-            let path = attachment.clone();
-            Box::pin(async move { Ok(path) })
-        }),
-        attachments_dir: Rc::new(move |_| attachments.clone()),
-        store_attachment: None,
+        clock: system_clock(),
         log_raw_frame: Rc::new(move |_, entry| {
             let Some(update) = json::get(entry, &["frame", "params", "update"]) else { return };
             if update["sessionUpdate"] == "available_commands_update" {
@@ -423,19 +368,7 @@ async fn a_real_sessions_catalog_and_hook() {
                 }
             }
         }),
-        build_env: Rc::new(move |_| Ok(child_env.clone())),
-        resolve_bin: Rc::new(move |_| {
-            let bin = bin.clone();
-            Box::pin(async move { Ok(Some(bin)) })
-        }),
-        session_path: Rc::new(|| rt::env::get("PATH").unwrap_or_default()),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal: controller.signal(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context(&world.root, Some(bin), child_env, controller.signal())
     })
     .await
     .unwrap();

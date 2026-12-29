@@ -52,6 +52,10 @@ test("reads the commit from a branch, packed refs, a detached HEAD and a linked 
 
   await writeFile(join(git, "HEAD"), "ref: refs/heads/gone\n");
   assert.equal(readGitCommit(root), null);
+
+  await writeFile(join(root, "outside"), `${A}\n`);
+  await writeFile(join(git, "HEAD"), "ref: refs/../../outside\n");
+  assert.equal(readGitCommit(root), null, "a ref that leads out of the git dir is not read");
 });
 
 test("falls back to the deploy stamp when there is no .git, and to null without either", async () => {

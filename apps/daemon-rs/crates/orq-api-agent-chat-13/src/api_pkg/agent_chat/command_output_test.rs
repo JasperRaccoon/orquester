@@ -4,6 +4,7 @@
 //! echo of the command.
 use super::*;
 use orq_api_agent_chat_8::api_pkg::agent_chat::slim::slim_activity_payload;
+use rt::json::with;
 use serde_json::json;
 
 /// `{ itemType: "command_execution", ...fields }`.
@@ -11,13 +12,6 @@ fn command(fields: Value) -> Value {
     let mut payload = json!({"itemType": "command_execution"});
     json::spread(payload.as_object_mut().unwrap(), &fields);
     payload
-}
-
-/// `{ ...base, ...fields }`.
-fn with(base: &Value, fields: Value) -> Value {
-    let mut next = base.clone();
-    json::spread(next.as_object_mut().unwrap(), &fields);
-    next
 }
 
 /// `commandDisplayDetail(payload)`.
@@ -267,7 +261,7 @@ fn stored_command_output_of_a_cut_completion_is_a_part() {
 /// storedCommandOutput: an update stored cut holds no part of the output — its data is the wire's one-line preview
 #[test]
 fn stored_command_output_of_a_cut_update_is_none() {
-    // Ingestion persists every tool.updated already slimmed (§5.6): what `GET …/items/:itemId` serves back.
+    // Ingestion persists every tool.updated already slimmed: what `GET …/items/:itemId` serves back.
     let lines: String = (0..50).map(|i| format!("test {i} passed\n")).collect();
     let row = command(json!({"status": "inProgress", "data": {"item": {"command": "pnpm test", "aggregatedOutput": lines}}}));
     let slimmed = slim_activity_payload(&row);

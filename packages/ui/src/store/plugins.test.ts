@@ -1,5 +1,5 @@
 /**
- * Built-in plugins in the app store (spec §5.3, §6): the `plugins` channel's
+ * Built-in plugins in the app store: the `plugins` channel's
  * broadcast and the section's load, run on the actual store with a stub API
  * client.
  */
@@ -10,29 +10,8 @@ import { beforeEach, describe, it } from "node:test";
 import { PLUGINS_CHANGED_EVENT, PLUGINS_CHANNEL, type PluginInfo } from "@orquester/api";
 
 import type { ApiClient } from "../lib/api-client.ts";
+import { pluginInfo as plugin } from "../lib/plugins.test-helpers.ts";
 import { useAppStore } from "./app.ts";
-
-function plugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
-  return {
-    id: "ts-rust",
-    name: "Better TS Typecheck",
-    description: "Runs tsc-rs instead of tsc.",
-    source: { label: "pingdotgg/ts-rust", url: "https://github.com/pingdotgg/ts-rust" },
-    provider: "Community",
-    scope: "global",
-    updates: true,
-    platform: "supported",
-    enabled: false,
-    enabledWorkspaces: [],
-    current: null,
-    previous: null,
-    skippedVersion: null,
-    lastCheckAt: null,
-    lastError: null,
-    job: "idle",
-    ...overrides
-  };
-}
 
 const event = (type: string, payload: unknown) => ({
   id: `${PLUGINS_CHANNEL}:${type}`,

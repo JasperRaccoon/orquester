@@ -1,9 +1,12 @@
 /**
- * Box records → the `BoxSummary`/`BoxesTotals` views (spec §8.10). Costs are estimates: uptime
+ * Box records → the `BoxSummary`/`BoxesTotals` views. Costs are estimates: uptime
  * (creation to destruction, or now) × the hourly price recorded at creation.
  */
 
 import {
+  BOX_ARCHES,
+  BOX_DESTROYED_REASONS,
+  BOX_OSES,
   BOX_SETUP_STEP_IDS,
   isBoxKind,
   isBoxLendAgent,
@@ -30,17 +33,6 @@ import type { BoxProviderRegistry } from "../contracts.ts";
 
 const HOUR_MS = 3_600_000;
 
-const DESTROYED_REASONS: readonly BoxDestroyedReason[] = [
-  "deleted",
-  "agent",
-  "time-limit",
-  "chat-closed",
-  "provider-gone",
-  "provider-error",
-  "provisioning-failed",
-  "orphan"
-];
-
 export const SETUP_STEP_LABELS: Readonly<Record<BoxSetupStepId, string>> = {
   create: "Create the machine",
   connect: "Wait for orq-agent to connect",
@@ -56,7 +48,7 @@ export const SETUP_STEP_LABELS: Readonly<Record<BoxSetupStepId, string>> = {
 
 /**
  * The steps a box runs: create/connect/ready for a temporary one, create/connect/devices/ready for a
- * device host (devices spec §6.3), none for an idle bring-your-own machine (pairing is its state,
+ * device host, none for an idle bring-your-own machine (pairing is its state,
  * not a setup), every other step for a project box.
  */
 export function setupStepIds(purpose: BoxPurpose): BoxSetupStepId[] {
@@ -80,7 +72,7 @@ export function isBoxState(value: unknown): value is BoxState {
 }
 
 export function isDestroyedReason(value: unknown): value is BoxDestroyedReason {
-  return typeof value === "string" && (DESTROYED_REASONS as readonly string[]).includes(value);
+  return typeof value === "string" && (BOX_DESTROYED_REASONS as readonly string[]).includes(value);
 }
 
 /** Whether the box may still exist at its provider (anything but `destroyed`; unknown states count as live). */
@@ -208,9 +200,6 @@ export function lentAccountsOf(record: StoredBox, runtime: BoxLendRuntimeLookup)
   return lent;
 }
 
-const OSES: readonly BoxOs[] = ["linux", "win32", "darwin"];
-const ARCHES: readonly BoxArch[] = ["x64", "arm64"];
-
 /**
  * The summary of one record, or null when the record names a kind, provider or state this build
  * does not know (it is kept in the store, just not shown).
@@ -233,8 +222,8 @@ export function toBoxSummary(
     size: record.size,
     sizeLabel: record.sizeLabel ?? record.size,
     image: record.image ?? null,
-    os: OSES.includes(record.os as BoxOs) ? (record.os as BoxOs) : null,
-    arch: ARCHES.includes(record.arch as BoxArch) ? (record.arch as BoxArch) : null,
+    os: BOX_OSES.includes(record.os as BoxOs) ? (record.os as BoxOs) : null,
+    arch: BOX_ARCHES.includes(record.arch as BoxArch) ? (record.arch as BoxArch) : null,
     ...(typeof record.kvm === "boolean" ? { kvm: record.kvm } : {}),
     state: record.state,
     stateReason: record.stateReason ?? null,

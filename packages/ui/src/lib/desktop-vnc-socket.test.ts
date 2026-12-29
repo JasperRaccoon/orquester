@@ -82,7 +82,6 @@ test("text frames are consumed as control messages and a pong yields an RTT samp
   socket.message("not json");
   socket.message(JSON.stringify({ type: "hello" }));
   assert.deepEqual(samples, [42]);
-  assert.equal(channel.lastRttMs, 42);
   assert.equal(received.length, 0);
   channel.close();
 });

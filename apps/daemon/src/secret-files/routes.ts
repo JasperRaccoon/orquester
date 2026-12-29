@@ -18,10 +18,10 @@ export interface SecretFilesRoutesDeps {
 type VaultQuery = { workspace?: unknown; repoKey?: unknown };
 
 /**
- * `/api/secret-files/*` (spec 2026-10-19 §9; paths from `secretFilesRoutes`). Both transports,
+ * `/api/secret-files/*` (paths from `secretFilesRoutes`). Both transports,
  * behind the same bearer hook as every `/api` route — no `?token=` exemption. Every refusal is
  * `{ code, message }` with a {@link SecretFilesError} code and status; a message never quotes file
- * content, and an unexpected error answers a fixed message (its own is only logged, by code).
+ * content, and an unexpected error answers a fixed message (only its name is logged).
  *
  * Reads (list, vault, candidates, compare) answer while the plugin is off; every mutation answers
  * 409 `SECRET_FILES_DISABLED` then. Who pushes is `request.principal` (server-stamped): an in-chat
@@ -38,82 +38,49 @@ export function registerSecretFilesRoutes(app: FastifyInstance, deps: SecretFile
     return reply.code(mapped.status).send({ code: mapped.code, message: mapped.message });
   };
 
-  app.get(secretFilesRoutes.list, async (_request, reply): Promise<SecretVaultsResponse | void> => {
+  /** What a route answers: `run`'s value, or its rejection through {@link fail}. */
+  const answer = async <T>(reply: FastifyReply, run: () => Promise<T>): Promise<T | void> => {
     try {
-      return await service.list();
+      return await run();
     } catch (error) {
       return fail(reply, error);
     }
-  });
+  };
 
-  app.get<{ Querystring: VaultQuery }>(secretFilesRoutes.vault, async (request, reply): Promise<SecretVaultResponse | void> => {
-    try {
-      return { vault: await service.getVault(request.query.workspace, request.query.repoKey) };
-    } catch (error) {
-      return fail(reply, error);
-    }
-  });
+  app.get(secretFilesRoutes.list, (_request, reply) => answer<SecretVaultsResponse>(reply, () => service.list()));
 
-  app.delete<{ Querystring: VaultQuery }>(secretFilesRoutes.vault, async (request, reply) => {
-    try {
-      await service.deleteVault(request.query.workspace, request.query.repoKey);
-      return reply.code(204).send();
-    } catch (error) {
-      return fail(reply, error);
-    }
-  });
-
-  app.get<{ Querystring: VaultQuery & { path?: unknown } }>(
-    secretFilesRoutes.candidates,
-    async (request, reply): Promise<SecretFileCandidatesResponse | void> => {
-      try {
-        return await service.candidates(request.query);
-      } catch (error) {
-        return fail(reply, error);
-      }
-    }
+  app.get<{ Querystring: VaultQuery }>(secretFilesRoutes.vault, (request, reply) =>
+    answer<SecretVaultResponse>(reply, async () => ({ vault: await service.getVault(request.query.workspace, request.query.repoKey) }))
   );
 
-  app.post(secretFilesRoutes.setup, async (request, reply): Promise<SecretVaultResponse | void> => {
-    try {
-      return { vault: await service.setup(request.body, actorOf(request.principal ?? USER_PRINCIPAL)) };
-    } catch (error) {
-      return fail(reply, error);
-    }
-  });
+  app.delete<{ Querystring: VaultQuery }>(secretFilesRoutes.vault, (request, reply) =>
+    answer(reply, async () => {
+      await service.deleteVault(request.query.workspace, request.query.repoKey);
+      return reply.code(204).send();
+    })
+  );
 
-  app.put(secretFilesRoutes.files, async (request, reply): Promise<SecretVaultResponse | void> => {
-    try {
-      return { vault: await service.updateFiles(request.body, actorOf(request.principal ?? USER_PRINCIPAL)) };
-    } catch (error) {
-      return fail(reply, error);
-    }
-  });
+  app.get<{ Querystring: VaultQuery & { path?: unknown } }>(secretFilesRoutes.candidates, (request, reply) =>
+    answer<SecretFileCandidatesResponse>(reply, () => service.candidates(request.query))
+  );
 
-  app.post(secretFilesRoutes.push, async (request, reply): Promise<SecretVaultResponse | void> => {
-    try {
-      return { vault: await service.push(request.body, actorOf(request.principal ?? USER_PRINCIPAL)) };
-    } catch (error) {
-      return fail(reply, error);
-    }
-  });
+  app.post(secretFilesRoutes.setup, (request, reply) =>
+    answer<SecretVaultResponse>(reply, async () => ({ vault: await service.setup(request.body, actorOf(request.principal ?? USER_PRINCIPAL)) }))
+  );
 
-  app.post(secretFilesRoutes.reset, async (request, reply): Promise<SecretVaultResponse | void> => {
-    try {
-      return { vault: await service.reset(request.body, actorOf(request.principal ?? USER_PRINCIPAL)) };
-    } catch (error) {
-      return fail(reply, error);
-    }
-  });
+  app.put(secretFilesRoutes.files, (request, reply) =>
+    answer<SecretVaultResponse>(reply, async () => ({ vault: await service.updateFiles(request.body, actorOf(request.principal ?? USER_PRINCIPAL)) }))
+  );
 
-  app.get<{ Querystring: VaultQuery & { projectPath?: unknown; path?: unknown } }>(
-    secretFilesRoutes.compare,
-    async (request, reply): Promise<SecretFileCompareResponse | void> => {
-      try {
-        return await service.compare(request.query);
-      } catch (error) {
-        return fail(reply, error);
-      }
-    }
+  app.post(secretFilesRoutes.push, (request, reply) =>
+    answer<SecretVaultResponse>(reply, async () => ({ vault: await service.push(request.body, actorOf(request.principal ?? USER_PRINCIPAL)) }))
+  );
+
+  app.post(secretFilesRoutes.reset, (request, reply) =>
+    answer<SecretVaultResponse>(reply, async () => ({ vault: await service.reset(request.body) }))
+  );
+
+  app.get<{ Querystring: VaultQuery & { projectPath?: unknown; path?: unknown } }>(secretFilesRoutes.compare, (request, reply) =>
+    answer<SecretFileCompareResponse>(reply, () => service.compare(request.query))
   );
 }

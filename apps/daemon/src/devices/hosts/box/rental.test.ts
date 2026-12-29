@@ -34,17 +34,18 @@ describe("Mac host rental", () => {
   it("needs approval unless the pool's one switch is on and the monthly cap holds (spent + committed + the new host)", () => {
     const spec = { hourlyUsd: 4.8, lifetimeMinutes: 240 };
     const on = (cap = 100): DevicesSettings => ({ ...settings(), pool: { ...DEFAULT_DEVICES_SETTINGS.pool, rentWithoutAsking: true, monthlyCapUsd: cap } });
-    assert.equal(rentalNeedsApproval(settings(), spec, 0), true);
+    const spent = (monthUsd: number) => ({ monthUsd, committedUsd: 0 });
+    assert.equal(rentalNeedsApproval(settings(), spec, spent(0)), true);
     // The superseded Mac switch alone approves nothing.
-    assert.equal(rentalNeedsApproval(settings({ rentWithoutAsking: true }), spec, 0), true);
-    assert.equal(rentalNeedsApproval(on(), spec, 0), false);
+    assert.equal(rentalNeedsApproval(settings({ rentWithoutAsking: true }), spec, spent(0)), true);
+    assert.equal(rentalNeedsApproval(on(), spec, spent(0)), false);
     // 80.81 + 19.2 > 100.
-    assert.equal(rentalNeedsApproval(on(), spec, 80.81), true);
-    assert.equal(rentalNeedsApproval(on(), spec, 80.8), false);
+    assert.equal(rentalNeedsApproval(on(), spec, spent(80.81)), true);
+    assert.equal(rentalNeedsApproval(on(), spec, spent(80.8)), false);
     // Committed cost of running hosts counts: 40 spent + 41 committed + 19.2 > 100.
     assert.equal(rentalNeedsApproval(on(), spec, { monthUsd: 40, committedUsd: 41 }), true);
     assert.equal(rentalNeedsApproval(on(), spec, { monthUsd: 40, committedUsd: 40 }), false);
-    assert.equal(rentalNeedsApproval(on(), { hourlyUsd: null, lifetimeMinutes: 240 }, 0), true);
+    assert.equal(rentalNeedsApproval(on(), { hourlyUsd: null, lifetimeMinutes: 240 }, spent(0)), true);
   });
 
   it("spend: device-host boxes today, this month, and committed until their deadline", () => {

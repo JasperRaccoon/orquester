@@ -1,6 +1,6 @@
 /**
  * Agent Profiles — Orquester-owned, per-session kits of instructions, skills, MCP servers,
- * plugins, hooks and commands (docs/superpowers/specs/2026-10-18-agent-profiles-design.md).
+ * plugins, hooks and commands.
  *
  * Code name `SessionProfile…` so nothing here can be confused with the per-agent GLOBAL config
  * editor in `agent-profile.ts` (user-facing "Agent config"). A chat with no `profileId` is
@@ -13,7 +13,7 @@
  * {@link SessionProfileDetail}.
  *
  * Secrets: an MCP server's `env` and `headers` VALUES never cross the wire. A view carries
- * `{key, set: true}`; a draft sends `{key, value}` (set or replace), `{key, keep: true}`
+ * `{key, set: true}` (`missing: true` when no value is stored); a draft sends `{key, value}` (set or replace), `{key, keep: true}`
  * (unchanged) or leaves the key out (removed) — the agent-profile convention
  * ({@link SecretEntryView}, {@link SecretEntryDraft}).
  */
@@ -42,7 +42,7 @@ export function isSessionProfileAgentId(value: unknown): value is SessionProfile
   return typeof value === "string" && (SESSION_PROFILE_AGENTS as readonly string[]).includes(value);
 }
 
-/** Every item kind but the instructions, which are one document per profile (spec §4.1). */
+/** Every item kind but the instructions, which are one document per profile. */
 export const SESSION_PROFILE_ITEM_KINDS = ["mcp", "skill", "plugin", "hook", "command"] as const;
 export type SessionProfileItemKind = (typeof SESSION_PROFILE_ITEM_KINDS)[number];
 
@@ -51,19 +51,19 @@ export function isSessionProfileItemKind(value: unknown): value is SessionProfil
 }
 
 /**
- * The kinds that always apply to exactly ONE agent (spec §4.2): a plugin is one agent's plugin,
+ * The kinds that always apply to exactly ONE agent: a plugin is one agent's plugin,
  * a hook is written in one agent's own event vocabulary. Their scope must be a one-element list.
  */
 export const SESSION_PROFILE_SINGLE_AGENT_KINDS: readonly SessionProfileItemKind[] = ["plugin", "hook"];
 
 /**
  * The agents a hook item may target: those with a hook kind of their own. OpenCode has none —
- * its hooks are JS plugins (spec §4.2).
+ * its hooks are JS plugins.
  */
 export const SESSION_PROFILE_HOOK_AGENTS: readonly SessionProfileAgentId[] = ["claude", "codex", "grok"];
 
 /**
- * Which agents an item applies to (spec §4.2): every agent, or a NON-EMPTY list. Plugins and
+ * Which agents an item applies to: every agent, or a NON-EMPTY list. Plugins and
  * hooks are always a one-element list.
  */
 export type SessionProfileAgentScope = "all" | SessionProfileAgentId[];
@@ -88,7 +88,7 @@ export function sessionProfileScopeProblem(kind: SessionProfileItemKind, scope: 
 }
 
 // ---------------------------------------------------------------------------
-// Settings (spec §4.3)
+// Settings
 // ---------------------------------------------------------------------------
 
 export interface SessionProfileSettings {
@@ -136,7 +136,7 @@ export const SESSION_PROFILE_DEFAULT_SETTINGS: SessionProfileSettings = {
 };
 
 // ---------------------------------------------------------------------------
-// Items (spec §4.1)
+// Items
 // ---------------------------------------------------------------------------
 
 interface SessionProfileItemBase {
@@ -150,8 +150,8 @@ interface SessionProfileItemBase {
   /** A skill's or command's frontmatter `description`; a plugin's description. */
   description?: string;
   /**
-   * Agents in scope that cannot load this item, and why (e.g. an MCP transport the agent lacks,
-   * spec §4.2). The item is skipped for them; it never blocks the others.
+   * Agents in scope that cannot load this item, and why (e.g. an MCP transport the agent lacks).
+   * The item is skipped for them; it never blocks the others.
    */
   unsupported?: { agent: SessionProfileAgentId; reason: string }[];
   createdAt?: string;
@@ -159,7 +159,7 @@ interface SessionProfileItemBase {
 }
 
 /**
- * Where a plugin item's files were copied from (provenance; spec §4.5). Recorded when the files
+ * Where a plugin item's files were copied from (provenance). Recorded when the files
  * land in the profile's plugin cache; never a secret.
  */
 export interface SessionProfilePluginSource {
@@ -175,7 +175,7 @@ export interface SessionProfilePluginSource {
   copiedAt: string;
 }
 
-/** What a plugin item records. Its files live in the profile's own plugin cache (spec §4.5). */
+/** What a plugin item records. Its files live in the profile's own plugin cache. */
 export interface SessionProfilePluginView {
   /** The plugin's name as its agent knows it. */
   name: string;
@@ -195,7 +195,7 @@ export interface SessionProfilePluginDraft {
   description?: string;
 }
 
-/** A hook item: one agent's own hook format (spec §4.2). `name` defaults to the event. */
+/** A hook item: one agent's own hook format. `name` defaults to the event. */
 export type SessionProfileHookView = HookView;
 
 /** One row of a profile's item list. */
@@ -248,7 +248,7 @@ export interface SessionProfileItemError {
 }
 
 // ---------------------------------------------------------------------------
-// Preparation status (spec §6.5)
+// Preparation status
 // ---------------------------------------------------------------------------
 
 /**
@@ -282,7 +282,7 @@ export interface SessionProfileItemCount {
   enabled: number;
 }
 
-/** A library card (spec §5.1). */
+/** A library card. */
 export interface SessionProfileSummary {
   /** Stable, minted at create (a UUID); the name is editable. */
   id: string;
@@ -299,7 +299,7 @@ export interface SessionProfileSummary {
   preparation: SessionProfilePrepareStatus[];
 }
 
-/** The profile editor (spec §5.2). */
+/** The profile editor. */
 export interface SessionProfileDetail extends SessionProfileSummary {
   settings: SessionProfileSettings;
   items: SessionProfileItem[];
@@ -352,7 +352,7 @@ export interface UpdateSessionProfileRequest {
 export interface DeleteSessionProfileQuery {
   revision: string;
   /**
-   * The delete guard (spec 2026-10-18 §5.5, the saved-prompt `expectWorkflowUses` pattern): a
+   * The delete guard (the saved-prompt `expectWorkflowUses` pattern): a
    * precondition, comma-separated workflow ids (empty: none). Refused with 409
    * {@link SESSION_PROFILE_WORKFLOW_USES_CHANGED}, nothing deleted, unless the workflows whose agent
    * blocks launch with this profile (the workflow reference index, read in the delete's own step —
@@ -396,11 +396,6 @@ export interface SetSessionProfileItemEnabledRequest {
   enabled: boolean;
 }
 
-/** `DELETE sessionProfileRoutes.item(id, itemId)?revision=` */
-export interface DeleteSessionProfileItemQuery {
-  revision: string;
-}
-
 /** Every item mutation's answer: the fresh profile, and the item it created or changed. */
 export interface SessionProfileMutationResponse {
   profile: SessionProfileDetail;
@@ -422,7 +417,7 @@ export interface WriteSessionProfileInstructionsRequest {
 }
 
 // ---------------------------------------------------------------------------
-// Filling a profile (spec §4.5): Import from Global, Git / .zip / .md, copy from another
+// Filling a profile: Import from Global, Git / .zip / .md, copy from another
 // profile, marketplace plugins, export and import of a whole profile
 // ---------------------------------------------------------------------------
 
@@ -567,12 +562,7 @@ export interface ImportSessionProfileResponse {
 const SESSION_PROFILES_BASE = "/api/session-profiles";
 const profilePath = (profileId: string): string => `${SESSION_PROFILES_BASE}/${encodeURIComponent(profileId)}`;
 
-/**
- * Every Agent Profiles route. Both transports (the unix socket and the bearer-gated HTTP app).
- *
- * Reserved for later tasks (do not reuse this path for anything else): `…/:id/prepare` (re-run
- * preparation).
- */
+/** Every Agent Profiles route. Both transports (the unix socket and the bearer-gated HTTP app). */
 export const sessionProfileRoutes = {
   /** `GET` → {@link SessionProfileListResponse}; `POST` {@link CreateSessionProfileRequest} → 201 detail. */
   list: SESSION_PROFILES_BASE,

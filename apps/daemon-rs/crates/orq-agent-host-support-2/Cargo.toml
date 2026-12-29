@@ -15,6 +15,7 @@ orq-agent-host-support-1.workspace = true
 orq-api-5.workspace = true
 orq-api-agent-chat-13.workspace = true
 orq-config-3.workspace = true
+orq-root-1.workspace = true
 
 [dev-dependencies]
 

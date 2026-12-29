@@ -1,14 +1,9 @@
 /**
- * File paths in the prompt (spec §7.4 Built note, owner request 2026-09-22).
- *
- * Before agent tabs were chat tabs, a file dropped on an agent terminal was
- * uploaded and its absolute daemon-side path typed into the PTY so the agent
- * could read it (`lib/session-upload.ts`, `injectionForPaths`). The composer
- * does the same for a non-image attachment: the path the upload answers
- * (`AttachmentRef.path`) is inserted at the caret when the upload completes —
- * it is not known before — and leaves with its chip. Images keep `[Image #N]`
- * (`composer-images.ts`). The host independently guarantees delivery with an
- * `Attached files:` block for any path the text does not name.
+ * File paths in the prompt. A non-image attachment's absolute daemon-side path
+ * (`AttachmentRef.path`) is inserted at the caret when its upload completes —
+ * it is not known before — and leaves with its chip. Images use `[Image #N]`
+ * (`composer-images.ts`). The host lists any path the text does not name in an
+ * `Attached files:` block.
  */
 
 import { escapeRegExp } from "../../../lib/regexp";

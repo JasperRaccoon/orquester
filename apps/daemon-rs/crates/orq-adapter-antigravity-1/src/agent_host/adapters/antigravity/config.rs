@@ -48,7 +48,7 @@ enum SelectRow {
 /// `value.key` of a frame TS reads unchecked: a `TypeError` where `value` is `undefined` or `null`.
 pub(super) fn property<'v>(value: Option<&'v Value>, key: &str) -> Result<Option<&'v Value>> {
     match value {
-        None => Err(Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"))),
+        None => Err(Error::undefined_read(key)),
         Some(Value::Null) => Err(Error::type_error(format!("Cannot read properties of null (reading '{key}')"))),
         Some(value) => Ok(value.get(key)),
     }

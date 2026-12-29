@@ -1,6 +1,6 @@
 /**
- * Client-local memory of the Agent Profile last picked per agent (agent
- * profiles spec §5.3), exactly like the account and model preferences: a new
+ * Client-local memory of the Agent Profile last picked per agent,
+ * exactly like the account and model preferences: a new
  * chat and a resumed conversation launch with it. Keyed by the daemon
  * connection (profile ids belong to one daemon), then by the agent's registry
  * id (the tab's `refId`); an agent with no entry is Global.
@@ -10,6 +10,8 @@
  * non-empty string id is dropped.
  */
 
+import { asRecord, isRecord } from "./json-record";
+
 const STORAGE_KEY = "orquester:preferred-profile-by-connection";
 
 /** Longest profile id kept (the daemon mints UUIDs; the persisted schemas cap ids at 128). */
@@ -17,9 +19,9 @@ const PROFILE_ID_MAX = 128;
 
 /** One connection's map, validated: only non-empty agent keys mapped to non-empty string ids survive. */
 export function parsePreferredProfiles(raw: unknown): Record<string, string> {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  if (!isRecord(raw)) return {};
   const result: Record<string, string> = {};
-  for (const [agent, id] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [agent, id] of Object.entries(raw)) {
     if (agent.length === 0) continue;
     if (typeof id !== "string" || id.trim().length === 0 || id.length > PROFILE_ID_MAX) continue;
     result[agent] = id;
@@ -33,8 +35,7 @@ function readAll(): Record<string, unknown> {
     if (typeof localStorage === "undefined") return {};
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    return asRecord(JSON.parse(raw)) ?? {};
   } catch {
     return {};
   }

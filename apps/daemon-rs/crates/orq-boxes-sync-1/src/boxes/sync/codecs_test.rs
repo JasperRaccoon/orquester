@@ -71,6 +71,18 @@ fn mcp_json_blanks_and_restores_secrets_keeping_comments() {
     assert!(codec.executable_keys_changed(view.as_ref(), Some(&replaced), &keys).unwrap());
 }
 
+/// a config that repeats a key keeps none of its secrets in the box copy, and an approval edits the value readers see
+#[test]
+fn a_config_that_repeats_a_key_keeps_no_secret() {
+    let codec = sync_codec(SyncCodecId::McpJson);
+    let host = buf(r#"{"env":{"API_TOKEN":"old1"},"env":{"GITHUB_TOKEN":"old2","GITHUB_TOKEN":"live"},"theme":"dark"}"#);
+    let copy = text(codec.to_box(&host, None, &IDENTITY).unwrap().unwrap());
+    assert_eq!(json_of(&copy), json!({ "env": { "GITHUB_TOKEN": "" }, "theme": "dark" }));
+    assert!(!["old1", "old2", "live"].iter().any(|secret| copy.contains(secret)), "{copy}");
+    let edited = buf(r#"{"env":{"GITHUB_TOKEN":"","GITHUB_TOKEN":""},"theme":"light"}"#);
+    assert_eq!(json_of(codec.to_host(&edited, Some(&host), &IDENTITY).unwrap()), json!({ "env": { "GITHUB_TOKEN": "live" }, "theme": "light" }));
+}
+
 /// an unparseable config is never synced
 #[test]
 fn an_unparseable_config_is_never_synced() {
@@ -215,7 +227,7 @@ fn claude_json_maps_project_keys_to_windows_box_paths() {
     assert_eq!(approved["projects"]["/w/p"], json!({ "hasTrustDialogAccepted": true, "allowedTools": ["Bash"] }));
 }
 
-/// S4: a blanked secret is never restored next to a target the box changed
+/// a blanked secret is never restored next to a target the box changed
 #[test]
 fn a_blanked_secret_is_never_restored_next_to_a_changed_target() {
     let codec = sync_codec(SyncCodecId::McpJson);
@@ -279,7 +291,7 @@ fn changed(codec: SyncCodecId, agent: SyncAgent, rel: &str, host: &Bytes, r#box:
     codec.executable_keys_changed(host_view.as_ref(), Some(&box_view), &executable_config_keys(agent, rel)).unwrap()
 }
 
-/// S6: nested process-starting and credential-routing keys make a change executable
+/// nested process-starting and credential-routing keys make a change executable
 #[test]
 fn nested_process_starting_and_credential_routing_keys_are_executable() {
     use SyncAgent::{Claude, Codex, Grok, Opencode};

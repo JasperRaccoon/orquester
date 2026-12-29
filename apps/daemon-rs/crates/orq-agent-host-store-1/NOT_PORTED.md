@@ -8,3 +8,7 @@
 
 - `mcp/tools/output.test.ts` and the store's output windows: fractional and `NaN` offsets (the cursors are `i64`; `-1` and `2^53` stand in), and
   lone UTF-16 surrogates in a tool's output (a Rust string holds U+FFFD instead).
+
+# TypeScript exports under another form
+
+- `THREAD_ID_PATTERN`: the function `is_thread_id`.

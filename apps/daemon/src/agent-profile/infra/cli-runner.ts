@@ -1,6 +1,6 @@
 /**
  * Agent profile — running an agent's own CLI (`claude plugin …`, `grok mcp …`,
- * spec §4.1 `cli-runner.ts`).
+ * `cli-runner.ts`).
  *
  * - argv only, never a shell: names and URLs in `args` come from the client.
  * - An environment built explicitly, NEVER a spread of the daemon's
@@ -18,6 +18,7 @@
 import { spawn } from "node:child_process";
 import { homedir, userInfo } from "node:os";
 import { basename, delimiter, dirname, isAbsolute } from "node:path";
+import { headChars } from "@orquester/api";
 import { redactStderr, stripAnsi } from "../../agent-host/support/stderr.ts";
 import { sessionPath } from "../../tmux.ts";
 import { redactUrlUserinfo } from "../../workflows/git-remote/remote-url.ts";
@@ -60,8 +61,6 @@ interface AgentCliRun {
   /** Deadline for the whole run. */
   timeoutMs: number;
   cwd?: string;
-  /** Written to stdin, which is then closed; without it stdin is `/dev/null`. */
-  input?: string;
   /**
    * Added to the built environment last. May deliberately set an agent home
    * (`CODEX_HOME=<homes.codexHome>`); `ORQUESTER_*` names are refused.
@@ -126,7 +125,8 @@ export function buildAgentCliEnv(
   return env;
 }
 
-function currentUser(processEnv: NodeJS.ProcessEnv): string | undefined {
+/** The name of the user the daemon runs as; without a passwd entry, what the environment calls it. */
+export function currentUser(processEnv: NodeJS.ProcessEnv): string | undefined {
   try {
     return userInfo().username;
   } catch {
@@ -164,8 +164,9 @@ class CappedOutput {
 
 /**
  * Runs the CLI and resolves when it has exited and its output is drained —
- * whatever the exit code. Rejects only when it could not be started (a
- * missing binary, a bad cwd, a refused env name).
+ * whatever the exit code; past the deadline it no longer waits for the output.
+ * Rejects only when it could not be started (a missing binary, a bad cwd, a
+ * refused env name).
  */
 export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
   const env = buildAgentCliEnv({ bin: run.bin, extra: run.env });
@@ -177,7 +178,7 @@ export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
       shell: false,
       // Its own process group, so a deadline also reaches the helpers it spawned.
       detached: true,
-      stdio: [run.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true
     });
     const stdout = new CappedOutput(CLI_OUTPUT_MAX_BYTES);
@@ -195,10 +196,19 @@ export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
       }
     };
 
+    // A helper that escaped the group could hold the pipes open forever.
+    const dropOutput = (): void => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    };
+
     const deadline = setTimeout(() => {
       timedOut = true;
       signalGroup("SIGTERM");
-      killTimer = setTimeout(() => signalGroup("SIGKILL"), graceMs);
+      killTimer = setTimeout(() => {
+        signalGroup("SIGKILL");
+        dropOutput();
+      }, graceMs);
     }, run.timeoutMs);
 
     const finish = (): void => {
@@ -215,11 +225,7 @@ export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
       rejectPromise(error);
     });
     child.once("exit", () => {
-      if (timedOut) {
-        // A helper that escaped the group could hold the pipes open forever; the CLI itself is gone.
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }
+      if (timedOut) dropOutput();
     });
     child.once("close", (code, signal) => {
       if (settled) return;
@@ -227,12 +233,6 @@ export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
       finish();
       resolvePromise({ code, signal, stdout: stdout.text(), stderr: stderr.text(), timedOut });
     });
-
-    if (child.stdin) {
-      // A child that exits without reading its input must not crash the daemon with EPIPE.
-      child.stdin.on("error", () => undefined);
-      child.stdin.end(run.input);
-    }
   });
 }
 
@@ -266,7 +266,7 @@ export function redactCliOutput(text: string, options: RedactCliOutputOptions = 
 
 function capDetail(text: string): string {
   const trimmed = text.trim();
-  return trimmed.length > CLI_ERROR_DETAIL_MAX ? `${trimmed.slice(0, CLI_ERROR_DETAIL_MAX - 1)}…` : trimmed;
+  return trimmed.length > CLI_ERROR_DETAIL_MAX ? `${headChars(trimmed, CLI_ERROR_DETAIL_MAX - 1)}…` : trimmed;
 }
 
 /**

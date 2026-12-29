@@ -1,21 +1,13 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
-import { FakeClock, flushAsync } from "../../workflows/agent/testing/fake-clock.ts";
+import { describe, it } from "node:test";
+import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
+import { flush } from "../../workflows/testing/fakes.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import { KNOWLEDGE_WORKER_PART_MAX, knowledgeWorkerTextSize } from "@orquester/api";
 import { clearAnsweredTasks, clearUnansweredTasks, contextRoom, InboxBroker, nodeInboxFiles, parseWorkerAnswer, pass2AnswerProblem, type InboxBrokerOptions, type InboxFiles } from "./inbox.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
-function taskId(system: string, user: string, ctx: string): string {
-  return createHash("sha256").update(`${system}\n--user--\n${user}\n--ctx--\n${ctx}`).digest("hex");
-}
+import { mykgTaskId as taskId, writeMykgTask } from "./testing.ts";
 
 interface Harness {
   dir: string;
@@ -25,7 +17,7 @@ interface Harness {
   broker: InboxBroker;
   ops: string[];
   /** Writes a task the way myKG does (temp + rename). */
-  addTask(system: string, user: string, step?: string, createdAt?: string): Promise<string>;
+  addTask(system: string, user: string, step?: string): Promise<string>;
 }
 
 async function harness(
@@ -38,8 +30,7 @@ async function harness(
     maxGiveUpsPerTask?: number;
   } = {}
 ): Promise<Harness> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-inbox-"));
-  roots.push(dir);
+  const dir = await scratch("orq-inbox-");
   const inbox = join(dir, "agent_inbox");
   const outbox = join(dir, "agent_outbox");
   const ops: string[] = [];
@@ -65,23 +56,9 @@ async function harness(
     clock,
     broker,
     ops,
-    async addTask(system, user, step = "pass2", createdAt) {
-      const ctx = `${step} ${n}`;
-      const id = taskId(system, user, ctx);
-      const envelope = {
-        task_id: id,
-        step,
-        context_label: ctx,
-        system,
-        user,
-        max_tokens: 32000,
-        timeout_seconds: 172800,
-        created_at: createdAt ?? `2026-10-23T10:00:${String(n).padStart(2, "0")}.000Z`
-      };
-      n += 1;
-      await writeFile(join(inbox, `${id}.task.json.tmp`), JSON.stringify(envelope));
-      await rename(join(inbox, `${id}.task.json.tmp`), join(inbox, `${id}.task.json`));
-      return id;
+    async addTask(system, user, step = "pass2") {
+      const createdAt = `2026-10-23T10:00:${String(n).padStart(2, "0")}.000Z`;
+      return writeMykgTask(inbox, { system, user, step, context: `${step} ${n++}`, createdAt });
     }
   };
 }
@@ -101,7 +78,7 @@ function untilWaiting(broker: InboxBroker, count: number): Promise<void> {
 
 /** Ends the run once `promise` is parked waiting for the next task (a submit's answer long-polls). */
 async function finishing<T>(h: Harness, promise: Promise<T>): Promise<T> {
-  await flushAsync();
+  await flush();
   h.broker.finish("run-finished");
   return promise;
 }
@@ -212,12 +189,12 @@ describe("InboxBroker", () => {
     const good = await h.addTask("S", "GOOD");
     const abandoned: string[] = [];
     h.broker.events.on("abandoned", ({ taskId }) => abandoned.push(taskId));
-    // w1 refuses three times, w2 ends holding it: two chats gave up.
+    // w1 refuses three times, w3 ends holding it: two chats gave up.
     assert.equal(((await h.broker.next("w1")) as { task: { taskId: string } }).task.taskId, bad);
     for (let attempt = 0; attempt < 3; attempt += 1) await h.broker.submit("w1", bad, "not JSON");
     assert.equal(((await h.broker.next("w2")) as { task: { taskId: string } }).task.taskId, bad);
     assert.equal(h.broker.giveUpsOf(bad), 1);
-    // A usage limit took w3's chat away from it: not counted.
+    // A usage limit took w2's chat away from it: not counted.
     h.broker.release("w2", { blame: false });
     assert.equal(h.broker.giveUpsOf(bad), 1);
     assert.equal(((await h.broker.next("w3")) as { task: { taskId: string } }).task.taskId, bad);
@@ -423,7 +400,7 @@ describe("InboxBroker", () => {
     const got = await waiting;
     assert.equal(got.kind === "task" && got.task.taskId, id);
     const parked = h.broker.next("w2");
-    await flushAsync();
+    await flush();
     h.broker.finish("run-finished");
     assert.deepEqual(await parked, { kind: "done", reason: "run-finished" });
     assert.deepEqual(await h.broker.next("w3"), { kind: "done", reason: "run-finished" });
@@ -434,7 +411,7 @@ describe("InboxBroker", () => {
     const watched = new InboxBroker({ clock: h.clock });
     await watched.attach(h.dir);
     const waiting = watched.next("w1");
-    await flushAsync();
+    await flush();
     const id = await h.addTask("S", "seen by the watcher");
     const got = await waiting;
     assert.equal(got.kind === "task" && got.task.taskId, id);
@@ -473,14 +450,12 @@ describe("InboxBroker", () => {
     assert.deepEqual(await h.broker.next("w1"), { kind: "done", reason: "run-cancelled" });
   });
 
-  it("counts demand as the pending tasks no waiting chat will take", async () => {
+  it("a chat is engaged while it holds a task", async () => {
     const h = await harness();
     await h.addTask("S", "A");
     await h.addTask("S", "B");
     await h.broker.rescan();
-    assert.equal(h.broker.demand(), 2);
     await h.broker.next("w1");
-    assert.equal(h.broker.demand(), 1);
     assert.equal(h.broker.engaged("w1"), true);
     assert.equal(h.broker.engaged("w9"), false);
   });
@@ -587,8 +562,7 @@ describe("InboxBroker — what a worker is shown (phase 2 neighbour context)", (
 
 describe("clearAnsweredTasks", () => {
   it("removes the matching answered tasks (.done first, then answer and task), and nothing else", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-inbox-clear-"));
-    roots.push(dir);
+    const dir = await scratch("orq-inbox-clear-");
     const inbox = join(dir, "agent_inbox");
     const outbox = join(dir, "agent_outbox");
     await mkdir(inbox, { recursive: true });
@@ -611,8 +585,7 @@ describe("clearAnsweredTasks", () => {
 
 describe("clearUnansweredTasks", () => {
   it("removes the task files no answer was written for, and keeps every answer (the cache) and answered task", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-inbox-clear-"));
-    roots.push(dir);
+    const dir = await scratch("orq-inbox-clear-");
     const inbox = join(dir, "agent_inbox");
     const outbox = join(dir, "agent_outbox");
     await mkdir(inbox, { recursive: true });
@@ -635,8 +608,7 @@ describe("clearUnansweredTasks", () => {
   });
 
   it("a session without an inbox yet clears nothing", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-inbox-clear-"));
-    roots.push(dir);
+    const dir = await scratch("orq-inbox-clear-");
     assert.deepEqual(await clearUnansweredTasks(join(dir, "missing")), []);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * The workflow editor's state (workflows spec §7.2): per open workflow a
+ * The workflow editor's state: per open workflow a
  * draft definition, the selection, undo/redo, live validation, and autosave.
  *
  * **The draft is the editor's; the daemon's copy is the record.** Every edit
@@ -40,9 +40,12 @@ import {
   type WorkflowWriteResponse
 } from "@orquester/api";
 
+import { errorStatus, errorText } from "../error-text";
 import { SnapshotHistory } from "./history";
-import { isRecord, sanitizeWorkflowRecord } from "./sanitize";
-import { workflowsStore } from "./store";
+import { sanitizeWorkflowRecord } from "./sanitize";
+import { errorCode, workflowsStore } from "./store";
+import { isRecord } from "../json-record";
+import { randomId } from "../random-id";
 
 /** Autosave fires this long after the last change. */
 const AUTOSAVE_DELAY_MS = 600;
@@ -111,26 +114,6 @@ export interface ValidationContext {
 
 const EMPTY_SELECTION: EditorSelection = { nodeIds: [], edgeIds: [] };
 
-function errorCode(error: unknown): string | null {
-  if (!isRecord(error)) return null;
-  if (typeof error.code === "string") return error.code;
-  const body = error.body;
-  if (isRecord(body) && isRecord(body.error) && typeof body.error.code === "string") return body.error.code;
-  return null;
-}
-
-function errorStatus(error: unknown): number | null {
-  return isRecord(error) && typeof error.status === "number" ? error.status : null;
-}
-
-function errorText(error: unknown, fallback: string): string {
-  if (isRecord(error)) {
-    if (typeof error.serverMessage === "string" && error.serverMessage.trim()) return error.serverMessage.trim();
-    if (typeof error.message === "string" && error.message.trim()) return error.message.trim();
-  }
-  return fallback;
-}
-
 const isConflict = (error: unknown): boolean => errorCode(error) === "REVISION_CONFLICT" || errorStatus(error) === 409;
 
 /** The body of a `PUT`: the definition without the daemon's own fields. */
@@ -143,15 +126,9 @@ function recordOf(answer: unknown): Workflow | null {
   return isRecord(answer) ? sanitizeWorkflowRecord(answer.workflow) : null;
 }
 
-let idCounter = 0;
-const defaultMintId = (): string =>
-  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `id-${Date.now().toString(36)}-${(idCounter += 1)}`;
-
 export class WorkflowEditor {
   readonly store: StoreApi<WorkflowEditorState>;
-  readonly mintId = defaultMintId;
+  readonly mintId: () => string = randomId;
   private readonly history = new SnapshotHistory<Workflow>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private validateTimer: ReturnType<typeof setTimeout> | null = null;
@@ -199,10 +176,6 @@ export class WorkflowEditor {
   /** The client of a reconnected connection: same daemon, a new transport. */
   setApi(api: WorkflowEditorApi): void {
     this.api = api;
-  }
-
-  get isDisposed(): boolean {
-    return this.disposed;
   }
 
   private set(patch: Partial<WorkflowEditorState>): void {
@@ -464,6 +437,8 @@ export class WorkflowEditor {
       return this.saving;
     }
     if (!this.state.dirty || this.state.conflict !== null || this.state.draft === null) return Promise.resolve();
+    // An enable in flight moves the daemon's revision: a save must carry the one it answers.
+    if (this.enabling !== null) return this.enabling.then(() => undefined, () => undefined).then(() => this.flush());
     const run = this.saveOnce().finally(() => {
       this.saving = null;
       if (this.disposed) return;
@@ -477,6 +452,14 @@ export class WorkflowEditor {
     });
     this.saving = run;
     return run;
+  }
+
+  /** Save now; null once the daemon holds the draft on screen, else why it does not. */
+  async savePending(): Promise<string | null> {
+    await this.flush();
+    if (this.state.conflict !== null) return "Resolve the conflict first.";
+    if (this.state.saveState === "error") return `Your changes aren't saved: ${this.state.saveError ?? "Couldn't save."}`;
+    return null;
   }
 
   private remoteRevision(): number | undefined {
@@ -544,8 +527,9 @@ export class WorkflowEditor {
    */
   async setEnabled(enabled: boolean): Promise<string | null> {
     if (this.state.draft === null) return "The workflow is not loaded.";
-    await this.flush();
-    if (this.state.conflict !== null) return "Resolve the conflict first.";
+    const unsaved = await this.savePending();
+    // Turning it off needs no saved draft; turning it on would arm a version that is not the one on screen.
+    if (unsaved !== null && (enabled || this.state.conflict !== null)) return unsaved;
     if (this.enabling !== null) await this.enabling.catch(() => undefined);
     const patch = this.api.patchWorkflow(this.workflowId, {
       revision: this.state.revision,
@@ -591,7 +575,7 @@ export class WorkflowEditor {
     try {
       const record = recordOf(await this.api.getWorkflow(this.workflowId));
       if (this.disposed || record === null) return;
-      if (record.revision > this.state.revision && this.saving === null) {
+      if (record.revision > this.state.revision && this.saving === null && this.enabling === null) {
         this.cancelSave();
         this.set({ conflict: { kind: "remote" }, saveState: "conflict" });
         return;
@@ -606,12 +590,11 @@ export class WorkflowEditor {
   dispose(): void {
     if (this.disposed) return;
     const pending = this.state.dirty && this.state.conflict === null;
-    if (pending) void this.flush();
+    // Let an in-flight or just-started save finish; nothing else writes after this.
+    const finish = pending ? this.flush() : (this.saving ?? Promise.resolve());
     if (this.validateTimer !== null) clearTimeout(this.validateTimer);
     this.unsubscribeRemote?.();
     this.unsubscribeRemote = null;
-    // Let an in-flight or just-started save finish; nothing else writes after this.
-    const finish = this.saving ?? Promise.resolve();
     void finish.finally(() => {
       this.disposed = true;
     });

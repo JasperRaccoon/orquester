@@ -1,6 +1,6 @@
 //! orq-boxes-github-1: port of 8 TypeScript modules (see plan/PORTMAP.tsv).
 pub mod boxes {
-    /// `src/boxes/broker/`: the agent token broker (spec 2026-10-19 boxes §7).
+    /// `src/boxes/broker/`: the agent token broker.
     pub mod broker {
         #[allow(clippy::module_inception)]
         pub mod broker;

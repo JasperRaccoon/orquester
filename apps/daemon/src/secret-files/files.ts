@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants as fsConstants, type Stats } from "node:fs";
 import { type FileHandle, link, lstat, open, realpath, rename, unlink } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { assertInsideFsRoot } from "@orquester/config/fs";
@@ -15,9 +15,11 @@ import {
   type SecretFileRefusal,
   type SecretKeyChange
 } from "@orquester/api";
+import { errnoOf } from "../boxes/remote/fs/errors.ts";
+import { isInside } from "../path-probes.ts";
 
 /**
- * Secret files on disk and their contents (spec §2, §3): path safety inside a
+ * Secret files on disk and their contents: path safety inside a
  * clone, the gitignored-candidate scan, reading/writing clone files, and the
  * names-only compare / merge of KEY=VALUE files.
  *
@@ -85,31 +87,22 @@ const READ_ATTEMPTS = 3;
 
 type Inspected =
   | { kind: "file"; abs: string; parentAbs: string; rootReal: string; stats: Stats }
-  | { kind: "missing"; parentExists: boolean; abs: string; parentAbs: string; rootReal: string }
+  | { kind: "missing"; parentExists: false }
+  | { kind: "missing"; parentExists: true; abs: string; parentAbs: string; rootReal: string }
   | { kind: "refused"; refusal: CloneFileRefusal };
 
-function errorCode(error: unknown): string | undefined {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" ? code : undefined;
-}
-
-export const UNREADABLE_CODES = new Set(["EACCES", "EPERM", "EIO", "ENAMETOOLONG", "EOVERFLOW", "ENXIO"]);
+const UNREADABLE_CODES = new Set(["EACCES", "EPERM", "EIO", "ENAMETOOLONG", "EOVERFLOW", "ENXIO"]);
 
 /** Map an fs error met while resolving a path to a result, or rethrow it. */
-function classifyPathError(error: unknown): "missing" | CloneFileRefusal {
-  const code = errorCode(error);
+export function classifyPathError(error: unknown): "missing" | CloneFileRefusal {
+  const code = errnoOf(error);
   if (code === "ENOENT" || code === "ENOTDIR") return "missing";
   if (code === "ELOOP") return "symlink";
   if (code && UNREADABLE_CODES.has(code)) return "unreadable";
   throw error;
 }
 
-function isInside(rootReal: string, candidate: string): boolean {
-  const prefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep;
-  return candidate.startsWith(prefix);
-}
-
-function assertPath(relPath: string): string[] {
+export function assertPath(relPath: string): string[] {
   const problem = secretFilePathProblem(relPath);
   if (problem) throw new Error(`Invalid secret file path: ${problem}`);
   return relPath.split("/");
@@ -132,7 +125,7 @@ async function inspect(cloneRoot: string, relPath: string): Promise<Inspected> {
     rootReal = await realpath(cloneRoot);
   } catch (error) {
     const result = classifyPathError(error);
-    if (result === "missing") return { kind: "missing", parentExists: false, abs: "", parentAbs: "", rootReal: "" };
+    if (result === "missing") return { kind: "missing", parentExists: false };
     return { kind: "refused", refusal: result };
   }
   let parentAbs = rootReal;
@@ -143,16 +136,12 @@ async function inspect(cloneRoot: string, relPath: string): Promise<Inspected> {
       stats = await lstat(next);
     } catch (error) {
       const result = classifyPathError(error);
-      if (result === "missing") {
-        return { kind: "missing", parentExists: false, abs: join(rootReal, ...segments), parentAbs: next, rootReal };
-      }
+      if (result === "missing") return { kind: "missing", parentExists: false };
       return { kind: "refused", refusal: result };
     }
     if (stats.isSymbolicLink()) return { kind: "refused", refusal: "symlink" };
     // A parent that is a regular file (or anything else) can't hold the file.
-    if (!stats.isDirectory()) {
-      return { kind: "missing", parentExists: false, abs: join(rootReal, ...segments), parentAbs: next, rootReal };
-    }
+    if (!stats.isDirectory()) return { kind: "missing", parentExists: false };
     try {
       await lstat(join(next, ".git"));
       return { kind: "refused", refusal: "outside" };
@@ -323,7 +312,7 @@ export async function writeCloneFile(
     }
     // Re-check the target right before the rename (rename replaces a link, never follows it).
     const again = await lstat(abs).catch((error: unknown) => {
-      if (errorCode(error) === "ENOENT") return null;
+      if (errnoOf(error) === "ENOENT") return null;
       throw error;
     });
     if (again?.isSymbolicLink()) throw new CloneFileError(REFUSAL_MESSAGES.symlink, { refusal: "symlink" });
@@ -333,7 +322,7 @@ export async function writeCloneFile(
   } catch (error) {
     if (created) await unlink(tmp).catch(() => undefined);
     if (error instanceof CloneFileError) throw error;
-    const code = errorCode(error);
+    const code = errnoOf(error);
     if (code === "ELOOP") throw new CloneFileError(REFUSAL_MESSAGES.symlink, { refusal: "symlink" });
     if (code === "ENOENT" || code === "ENOTDIR") {
       throw new CloneFileError("The file's folder doesn't exist in this project.", { parentMissing: true });
@@ -373,15 +362,15 @@ export async function createFrom(tmp: string, abs: string, content: Uint8Array, 
     await io.link(tmp, abs);
     return;
   } catch (error) {
-    if (errorCode(error) === "EEXIST") throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
-    if (!NO_LINK_CODES.has(errorCode(error) ?? "")) throw error;
+    if (errnoOf(error) === "EEXIST") throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
+    if (!NO_LINK_CODES.has(errnoOf(error) ?? "")) throw error;
   }
   // No hard links here: an exclusive create still never replaces (the content lands non-atomically).
   let handle: FileHandle;
   try {
     handle = await open(abs, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW, fileMode);
   } catch (error) {
-    if (errorCode(error) === "EEXIST") throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
+    if (errnoOf(error) === "EEXIST") throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
     throw error;
   }
   let created: Stats | null = null;

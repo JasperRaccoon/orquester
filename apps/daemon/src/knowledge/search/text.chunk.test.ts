@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type TextSpan, chunkBody, embeddingHeader } from "./text.ts";
+import { type TextSpan, bestSnippet, chunkBody, embeddingHeader } from "./text.ts";
 
-// The chunker (retrieval spec P0.3): word windows with overlap, capped by an estimate of
+// The chunker: word windows with overlap, capped by an estimate of
 // multilingual-e5-small tokens so token-dense text is never truncated by the model; spans are
 // body offsets that cover the whole body. (The real tokenizer's counts are checked in
 // embedder.model.test.ts when the model is installed.)
@@ -84,4 +84,8 @@ test("context headers retain title, byline and kind without splitting Unicode", 
   const emoji = embeddingHeader({ title: "🚀".repeat(400), author: null, handle: null, kind: "note" });
   assert.ok(emoji.startsWith("🚀") && emoji.includes("note"));
   assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emoji));
+});
+
+test("a long snippet is never cut inside an emoji", () => {
+  assert.equal(bestSnippet("🚀".repeat(200), []), `${"🚀".repeat(119)}…`);
 });

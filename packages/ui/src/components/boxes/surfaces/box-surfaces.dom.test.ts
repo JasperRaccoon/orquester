@@ -1,17 +1,17 @@
 /**
- * The box surfaces in a DOM (Ephemeral AI VMs spec §8.3, §8.10, §9.3, §13.3):
- * a destroyed box project's row strikes its name and says Destroyed; a chat of
- * it shows the destroyed banner and a composer lock instead of the composer;
- * a temporary box's card offers Watch and Destroy; a config change card
- * expands a diff, flags executables, posts Approve and then shows its outcome
- * until dismissed.
+ * The box surfaces in a DOM: a destroyed box project's row
+ * strikes its name and says Destroyed; a chat of it shows
+ * the destroyed banner and a composer lock instead of the
+ * composer; a temporary box's card offers Watch and Destroy,
+ * the owner's own machine Release;
+ * a config change card expands a diff, flags executables,
+ * posts Approve and then shows its outcome until dismissed.
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import {
   BOXES_CHANGED_EVENT,
   BOXES_CHANNEL,
@@ -26,6 +26,7 @@ import {
 
 import { OrquesterProvider } from "../../../context/orquester-context";
 import type { ApiClient } from "../../../lib/api-client";
+import { buttonNamed, click, installDom, settle } from "../../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -34,47 +35,14 @@ let BoxChatPanel: typeof import("./BoxChatSurfaces").BoxChatPanel;
 let ProjectRow: typeof import("../../sidebar/WorkspaceProjects").ProjectRow;
 let store: typeof import("../../../lib/boxes/store");
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "Element",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "Event",
-  "localStorage",
-  "sessionStorage"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ BoxChatPanel } = await import("./BoxChatSurfaces"));
   ({ ProjectRow } = await import("../../sidebar/WorkspaceProjects"));
   store = await import("../../../lib/boxes/store");
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const HOUR = 3_600_000;
@@ -141,13 +109,15 @@ const boxesEvent = (type: string, payload: unknown) =>
 describe("box surfaces", () => {
   let root: Root;
   let posts: { path: string; body: unknown }[];
+  let destroyFailure: Error;
 
   // The boxes store's client call: a decision answers with the decided set.
   const fakeApi = {
     decideBoxConfigChange: async (id: string, body: DecideBoxConfigChangeRequest) => {
       posts.push({ path: boxRoutes.configChange(id), body });
       return { change: { ...pendingChange, state: "approved", decidedAt: iso(0) } };
-    }
+    },
+    destroyBox: () => Promise.reject(destroyFailure)
   } as unknown as ApiClient;
 
   const render = async (child: ReturnType<typeof createElement>) => {
@@ -155,11 +125,6 @@ describe("box surfaces", () => {
       root.render(createElement(OrquesterProvider, { runtime: "web", api: fakeApi, useTitlebar: false, children: child }));
     });
   };
-  const flush = async () => {
-    for (let i = 0; i < 4; i += 1) await act(async () => undefined);
-  };
-  const button = (text: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
 
   beforeEach(() => {
     posts = [];
@@ -197,15 +162,15 @@ describe("box surfaces", () => {
       store.applyBoxesEvent(boxesEvent(BOXES_CHANGED_EVENT, { boxes: [temporary] }));
       store.applyBoxesEvent(boxesEvent(BOX_CONFIG_CHANGES_EVENT, { changes: [pendingChange] }));
     });
-    await flush();
+    await settle();
 
     const card = document.querySelector<HTMLElement>('[data-temporary-box="tmp-1"]');
     assert.ok(card);
     assert.match(card.textContent ?? "", /Windows — compile on Windows/);
     assert.match(card.textContent ?? "", /\$5\.00 so far · \$0\.50\/h/);
     assert.match(card.textContent ?? "", /1h \d+m left/);
-    assert.equal(button("Watch")?.disabled, false);
-    assert.equal(button("Destroy")?.disabled, false);
+    assert.equal(buttonNamed("Watch")?.disabled, false);
+    assert.equal(buttonNamed("Destroy")?.disabled, false);
 
     const changeCard = document.querySelector<HTMLElement>('[data-box-config-change="cc-1"]');
     assert.ok(changeCard);
@@ -218,13 +183,27 @@ describe("box surfaces", () => {
     assert.match(changeCard.querySelector("pre")?.textContent ?? "", /echo hi/);
     assert.match(changeCard.textContent ?? "", /The diff is truncated/);
 
-    await act(async () => button("Approve")?.click());
-    await flush();
+    await click(buttonNamed("Approve"));
     assert.deepEqual(posts, [{ path: boxRoutes.configChange("cc-1"), body: { decision: "approve" } }]);
     // Decided here: it stays with its outcome until dismissed.
     assert.match(document.querySelector('[data-box-config-change="cc-1"]')?.textContent ?? "", /Approved/);
-    await act(async () => button("Dismiss")?.click());
-    await flush();
+    await click(buttonNamed("Dismiss"));
     assert.equal(document.querySelector('[data-box-config-change="cc-1"]') === null, true);
+  });
+
+  it("gives the owner's own machine back instead of destroying it, and says so when that fails", async () => {
+    const machine: BoxSummary = { ...temporary, provider: "byo", providerLabel: "Your machines", byo: { name: "PC", pairingExpiresAt: null } };
+    destroyFailure = new TypeError("Failed to fetch");
+    await act(async () => store.applyBoxesEvent(boxesEvent(BOXES_CHANGED_EVENT, { boxes: [machine] })));
+    await render(createElement(BoxChatPanel, { sessionId: "thread-1", view: null }));
+    assert.equal(buttonNamed("Destroy") === undefined, true, "nothing is destroyed");
+
+    await click(buttonNamed("Release"));
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.match(dialog?.textContent ?? "", /Nothing on the machine is deleted/);
+    assert.doesNotMatch(document.body.textContent ?? "", /destroy|is lost/i);
+    await act(async () => [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Release")?.click());
+    await settle();
+    assert.equal(document.querySelector('[role="alert"]')?.textContent, "Could not reach Orquester.");
   });
 });

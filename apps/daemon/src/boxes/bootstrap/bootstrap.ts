@@ -1,5 +1,5 @@
 /**
- * Box bootstraps (spec §5, §6, §8.2): the first thing a new box runs. Every
+ * Box bootstraps: the first thing a new box runs. Every
  * variant does the same four things:
  *
  * 1. Puts the single-use bootstrap token (and the Tailscale auth key, if any) in
@@ -27,7 +27,9 @@
  * `~/.orq-agent`; Windows `C:\orq\agent`. The executable lands in `<dir>/bin/`.
  */
 
+import { headChars } from "@orquester/api/agent-chat";
 import type { BootstrapInput, BoxBootstrap, BuildBootstrap } from "../contracts.ts";
+import { shQuote } from "../../shell-quote.ts";
 
 /** Environment variables of the bootstrap ↔ `orq-agent` contract. */
 export const ORQ_AGENT_ENV = {
@@ -63,7 +65,7 @@ const DOWNLOAD_DEADLINE_SECONDS = 15 * 60;
 const UNATTENDED_DOWNLOAD_DEADLINE_SECONDS = 3 * 60;
 
 /**
- * OOM protection (tailnet machines spec §4.9): the file name of every systemd drop-in Orquester
+ * OOM protection: the file name of every systemd drop-in Orquester
  * writes for it, so removal finds exactly its own ({@link byoUnpairCleanupScript}).
  */
 export const OOM_DROPIN_NAME = "orquester-oom.conf";
@@ -121,11 +123,6 @@ function validateInput(input: BootstrapInput): { daemonUrl: string } {
     throw new Error("Invalid Tailscale auth key format");
   }
   return { daemonUrl: normalizeDaemonUrl(input.daemonUrl) };
-}
-
-/** Single-quote a value for POSIX sh. */
-function shQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /** Single-quote a value for PowerShell. */
@@ -413,7 +410,7 @@ exec "$B" run
 };
 
 /**
- * OOM protection (tailnet machines spec §4.9) for a Linux VM bootstrapped as root under systemd:
+ * OOM protection for a Linux VM bootstrapped as root under systemd:
  * `tailscaled` and `orq-agent` get {@link OOM_DROPIN_NAME} drop-ins, so the kernel's OOM killer
  * never picks them and the box stays reachable (`orq-agent` gives every process it starts the neutral
  * score back, `apps/box-agent/internal/agent/oom_linux.go`, so its work stays killable). `orq-agent`'s
@@ -435,13 +432,16 @@ fi
 
 /**
  * Shell functions writing OOM drop-ins as root: `$R` is empty when the script runs as root, else
- * `sudo -n` (never a prompt). `oom_dropin DIR` writes {@link OOM_DROPIN_NAME} into a unit's drop-in
- * dir, `oom_pid PID` applies {@link OOM_SCORE_ADJUST} to a running process, and `oom_service UNIT`
- * does both for a system unit's main process (no restart).
+ * `sudo -n` (never a prompt). `oom_write DIR` writes its stdin to {@link OOM_DROPIN_NAME} in a drop-in
+ * dir, `oom_dropin DIR` the drop-in of a unit, `oom_pid PID` applies {@link OOM_SCORE_ADJUST} to a
+ * running process, and `oom_service UNIT` does both for a system unit's main process (no restart).
+ * Dir and file end up world-readable, also where they exist with a narrower mode: the user manager
+ * reads its default there, and cleaning up without root looks for them.
  */
 function posixOomHelpers(): string {
   return `oom_lines() { printf '%s\\n' ${OOM_DROPIN_LINES.map(shQuote).join(" ")}; }
-oom_dropin() { $R mkdir -p "$1" && oom_lines | $R tee "$1/${OOM_DROPIN_NAME}" >/dev/null; }
+oom_write() { $R mkdir -p "$1" </dev/null && $R tee "$1/${OOM_DROPIN_NAME}" >/dev/null && $R chmod 755 "$1" && $R chmod 644 "$1/${OOM_DROPIN_NAME}"; }
+oom_dropin() { oom_lines | oom_write "$1"; }
 oom_pid() { [ -n "$1" ] && [ "$1" != 0 ] && printf '%s\\n' ${OOM_SCORE_ADJUST} | $R tee "/proc/$1/oom_score_adj" >/dev/null; }
 oom_service() {
   oom_dropin "${SYSTEMD_SYSTEM_DIR}/$1.d" && $R systemctl daemon-reload || return 1
@@ -451,7 +451,7 @@ oom_service() {
 }
 
 /**
- * The pairing run's probes and fixes on the owner's machine (tailnet machines spec §4.2.5, §4.9),
+ * The pairing run's probes and fixes on the owner's machine,
  * after `orq-agent` is downloaded and before `install-service`. Fixes use root or `sudo -n` only
  * (never a prompt); what can't be fixed is said in the output, and in unattended mode each fact is
  * also a {@link PAIRING_PROBE_PREFIX} line for the daemon. Sets `R` and `ELEVATE` for later steps.
@@ -556,8 +556,7 @@ if [ "$OS" = linux ]; then
         [ "$MA" -ge 0 ] || MA=100
         DEF=$((MA + 100)); [ "$DEF" -le 1000 ] || DEF=1000
         UD="$HOME/.config/systemd/user/orq-agent.service.d"
-        if $R mkdir -p ${SYSTEMD_USER_CONF_DIR} \\
-          && printf '%s\\n' ${managerConf.map(shQuote).join(" ")} '[Manager]' "DefaultOOMScoreAdjust=$DEF" | $R tee ${SYSTEMD_USER_CONF_DIR}/${OOM_DROPIN_NAME} >/dev/null \\
+        if printf '%s\\n' ${managerConf.map(shQuote).join(" ")} '[Manager]' "DefaultOOMScoreAdjust=$DEF" | oom_write ${SYSTEMD_USER_CONF_DIR} \\
           && systemctl --user daemon-reload \\
           && oom_pid "$M" \\
           && oom_dropin "${SYSTEMD_SYSTEM_DIR}/user@$N.service.d" \\
@@ -605,7 +604,7 @@ fi
 }
 
 /**
- * Removes what pairing added on a Linux machine (tailnet machines spec §4.2.7), run through
+ * Removes what pairing added on a Linux machine, run through
  * `orq-agent` just before it uninstalls itself: the OOM drop-ins ({@link OOM_DROPIN_NAME}) for
  * `tailscaled`, the user manager and the user unit, and the `user.conf.d` default, after which
  * the running processes get their units' scores back. `orq-agent install-service`'s own system
@@ -921,7 +920,7 @@ export function byoPairingScript(input: ByoPairingScriptInput): string {
   const os = input.kind === "macos" ? "darwin" : "linux";
   const osLabel = input.kind === "macos" ? "macOS" : "Linux";
   // Only printed: keep it to plain characters so it can sit in single quotes.
-  const name = input.name.replace(/[^\p{L}\p{N} ._()+-]/gu, "").slice(0, 60) || "this machine";
+  const name = headChars(input.name.replace(/[^\p{L}\p{N} ._()+-]/gu, ""), 60) || "this machine";
   return [
     posix.header(
       `# Orquester: pair this machine as a bring-your-own ${osLabel} box (Ephemeral AI VMs).
@@ -991,7 +990,7 @@ export const WINDOWS_PAIRING_COMMAND = "powershell -NoProfile -NonInteractive -E
 
 /**
  * The PowerShell `irm <daemon>/api/boxes/pair/<code> | iex` and pairing over SSH run on the owner's
- * Windows machine (tailnet machines spec §4.2.6). One `& { … }` block, because `-Command -` runs its
+ * Windows machine. One `& { … }` block, because `-Command -` runs its
  * input statement by statement: as one statement, `$ErrorActionPreference = 'Stop'`, `try`/`catch`
  * and `exit` work as in a script file. Output is ASCII only (`Say`): the console's code page
  * (850 on the owner's mini PC) would garble anything else. Steps:
@@ -1015,7 +1014,7 @@ export const WINDOWS_PAIRING_COMMAND = "powershell -NoProfile -NonInteractive -E
  *    can't run as a password-less account (Windows refuses blank passwords for service logons),
  *    and LocalSystem is what rented Windows boxes use: the desktop session is the helper's job.
  *
- * No OOM protection: Windows has no OOM killer that picks services (§4.9.3).
+ * No OOM protection: Windows has no OOM killer that picks services.
  */
 function byoWindowsPairingScript(input: ByoPairingScriptInput & { daemonUrl: string }): string {
   // Only printed, and the console is not UTF-8: plain ASCII in single quotes.

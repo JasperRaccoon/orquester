@@ -25,6 +25,7 @@ use rt::intl::locale_compare;
 use rt::{ErrorClass, Promise, Result, base64, crypto, date, fs, json, re, str16};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// A device session lapses after this long without a request.
@@ -54,6 +55,18 @@ impl ErrorClass for StalePasswordError {
     }
     fn message(&self) -> String {
         "The password changed while signing in. Sign in again.".into()
+    }
+}
+
+/// The revoked sessions are refused for this run, but the file still holds them: a restart would honour them again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AuthRevocationNotSavedError;
+impl ErrorClass for AuthRevocationNotSavedError {
+    fn name(&self) -> Cow<'static, str> {
+        "AuthRevocationNotSavedError".into()
+    }
+    fn message(&self) -> String {
+        "Access was revoked, but auth-sessions.json could not be written, so a restart of Orquester would restore it. Fix the disk, then revoke again.".into()
     }
 }
 
@@ -87,9 +100,8 @@ fn fingerprint_of(password_hash: Option<&str>) -> String {
 
 /// A label as stored: single line, trimmed, capped. `None` is TS's any non-string.
 pub fn clean_label(value: Option<&str>, fallback: &str) -> String {
-    let text = re!(r"\s+", "g").replace(value.unwrap_or_default(), " ");
-    let text = str16::trim(&text);
-    str16::slice(if text.is_empty() { fallback } else { text }, 0, AUTH_SESSION_LABEL_MAX as i64).into_owned()
+    let text = str16::one_line(value.unwrap_or_default());
+    str16::head(if text.is_empty() { fallback } else { &text }, AUTH_SESSION_LABEL_MAX).to_owned()
 }
 
 /// A short device label from a user agent ("Chrome on macOS"), or a generic one.
@@ -138,7 +150,10 @@ pub struct AuthSessionStore {
     opts: AuthSessionStoreOptions,
     state: RefCell<AuthSessionsFile>,
     read_only: Cell<bool>,
-    writes: RefCell<Promise<()>>,
+    /// The last queued write: whether it succeeded.
+    writes: RefCell<Promise<bool>>,
+    /// The revoked ids the file may still hold: the next revoke writes again, even when it matches nothing.
+    unsaved_revocations: RefCell<HashSet<String>>,
     /// Session id → the `last_used_at` (ms) last written to disk.
     persisted_use: RefCell<IndexMap<String, i64>>,
     /// In subscription order, by a counter.
@@ -152,7 +167,8 @@ impl AuthSessionStore {
             opts,
             state: RefCell::new(create_default_auth_sessions_file()),
             read_only: Cell::new(false),
-            writes: RefCell::new(Promise::resolved(())),
+            writes: RefCell::new(Promise::resolved(true)),
+            unsaved_revocations: RefCell::default(),
             persisted_use: RefCell::default(),
             revoke_listeners: RefCell::default(),
             next_listener: Cell::new(0),
@@ -165,6 +181,7 @@ impl AuthSessionStore {
     pub async fn load(self: &Rc<Self>) {
         self.state.replace(create_default_auth_sessions_file());
         self.read_only.set(false);
+        self.unsaved_revocations.borrow_mut().clear();
         self.persisted_use.borrow_mut().clear();
         let Some(file) = &self.opts.file else { return };
         let text = match fs::read_file_to_string(file).await {
@@ -219,20 +236,27 @@ impl AuthSessionStore {
     }
 
     /// Wait for every queued write.
-    pub fn flush(&self) -> Promise<()> {
-        self.writes.borrow().clone()
+    pub async fn flush(&self) {
+        let last = self.writes.borrow().clone();
+        last.await;
     }
 
-    fn persist(self: &Rc<Self>) -> Promise<()> {
+    /// Write the state. False when the write failed (logged).
+    fn persist(self: &Rc<Self>) -> Promise<bool> {
         let (this, before) = (self.clone(), self.writes.borrow().clone());
         let write = rt::spawn(async move {
             before.await;
-            let Some(file) = this.opts.file.as_ref().filter(|_| !this.read_only.get()) else { return };
+            let Some(file) = this.opts.file.as_ref().filter(|_| !this.read_only.get()) else { return true };
             let text = format!("{}\n", serialize_auth_sessions_file(&this.state.borrow()));
             // Always 0600: digests are not bearers, but the file says who signed in from where and when.
-            if let Err(error) = write_file_atomic(file, &text, 0o600, false, WriteFileAtomicOptions::default()).await {
-                this.log_error(&format!("Failed to persist auth-sessions.json {}", error.name()));
+            match write_file_atomic(file, &text, 0o600, false, WriteFileAtomicOptions::default()).await {
+                Ok(()) => this.unsaved_revocations.borrow_mut().clear(),
+                Err(error) => {
+                    this.log_error(&format!("Failed to persist auth-sessions.json {}", error.name()));
+                    return false;
+                }
             }
+            true
         });
         *self.writes.borrow_mut() = write.clone();
         write
@@ -376,29 +400,36 @@ impl AuthSessionStore {
         list
     }
 
-    /// Revoke one session or API token. False when there is none with that id.
-    pub async fn revoke(self: &Rc<Self>, id: &str) -> bool {
-        self.revoke_where(|session| session.id == id).await > 0
+    /// Revoke one session or API token, or save its revocation when an earlier write of it failed. False when there is none with that id.
+    /// Fails as [`Self::revoke_where`].
+    pub async fn revoke(self: &Rc<Self>, id: &str) -> Result<bool> {
+        let unsaved = self.unsaved_revocations.borrow().contains(id);
+        Ok(self.revoke_where(|session| session.id == id).await? > 0 || unsaved)
     }
 
-    /// Revoke every session and API token except `keep_id` (none kept when `None`). Returns how many.
-    pub async fn revoke_all_except(self: &Rc<Self>, keep_id: Option<&str>) -> i64 {
+    /// Revoke every session and API token except `keep_id` (none kept when `None`). Returns how many. Fails as [`Self::revoke_where`].
+    pub async fn revoke_all_except(self: &Rc<Self>, keep_id: Option<&str>) -> Result<i64> {
         self.revoke_where(|session| Some(session.id.as_str()) != keep_id).await
     }
 
-    /// Revoke every DEVICE session except `keep_id` (none kept when `None`); API tokens stay. Returns how many.
-    pub async fn revoke_devices_except(self: &Rc<Self>, keep_id: Option<&str>) -> i64 {
+    /// Revoke every DEVICE session except `keep_id` (none kept when `None`); API tokens stay. Returns how many. Fails as [`Self::revoke_where`].
+    pub async fn revoke_devices_except(self: &Rc<Self>, keep_id: Option<&str>) -> Result<i64> {
         self.revoke_where(|session| session.kind == AuthSessionKind::Device && Some(session.id.as_str()) != keep_id).await
     }
 
-    /// Revoke, write, announce. How many.
-    async fn revoke_where(self: &Rc<Self>, doomed: impl Fn(&AuthSessionRecord) -> bool) -> i64 {
+    /// Revoke, write, announce. How many. [`AuthRevocationNotSavedError`] when the write failed: the sessions are refused and announced all the same.
+    async fn revoke_where(self: &Rc<Self>, doomed: impl Fn(&AuthSessionRecord) -> bool) -> Result<i64> {
         let revoked = self.remove_where(doomed);
-        if !revoked.is_empty() {
-            self.persist().await;
-            self.announce(&revoked);
+        if revoked.is_empty() && self.unsaved_revocations.borrow().is_empty() {
+            return Ok(0);
         }
-        revoked.len() as i64
+        let saved = self.persist().await;
+        self.announce(&revoked);
+        if !saved {
+            self.unsaved_revocations.borrow_mut().extend(revoked);
+            return Err(AuthRevocationNotSavedError.into());
+        }
+        Ok(revoked.len() as i64)
     }
 
     /// Called with the revoked ids after each revocation (to close their open streams), until `off()`.

@@ -10,23 +10,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  applyDomainEvent,
-  createEmptyThreadState,
-  type DomainEvent,
-  type RuntimeEvent,
-  type ThreadActivityItem
-} from "@orquester/api/agent-chat";
+import type { RuntimeEvent, ThreadActivityItem, ThreadFoldState } from "@orquester/api/agent-chat";
 
 import { createIngestion } from "../../ingestion/index.ts";
-import { FakeClock, RecordingSink, counterIdGen } from "../../ingestion/test-harness.ts";
+import { FakeClock, RecordingSink, counterIdGen, foldAppended } from "../../ingestion/test-harness.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createTestClock } from "../../orchestration/testing/fakes.ts";
-import type { AppendableDomainEvent } from "../../services.ts";
 import type { SessionNotification } from "./acp/_generated/schema.ts";
 import { agentFrames, readCapture } from "./fixtures.ts";
 import { projectGrokHistory } from "./history.ts";
 import { GrokNormalizer } from "./normalize.ts";
+import { SUB_A, SUB_B, completion, spawnEnd, spawnStart, textAnswer } from "./testing/spawn-frames.ts";
 
 const THREAD = "thread-1";
 const SESSION = "01a0c1a7-1185-7171-9447-3aa38569088c";
@@ -41,7 +35,7 @@ interface Seam {
   update(update: Record<string, unknown>): Promise<void>;
   /** A turn the session starts: `turn.started`, and the normaliser's own reset. */
   startTurn(turnId: string): Promise<void>;
-  state(): ReturnType<typeof fold>;
+  state(): ThreadFoldState;
   /** A later launch's normaliser — every launch builds its own — fed through this seam. */
   launch(launchNonce: string): GrokNormalizer;
 }
@@ -94,41 +88,9 @@ function seam(livenessClock?: ReturnType<typeof createTestClock>): Seam {
       grok.beginTurn();
       await feed([grok.event("turn.started", {}, id)]);
     },
-    state: () => fold(sink.events()),
+    state: () => foldAppended(sink.events()),
     launch: normalizerFor
   };
-}
-
-/** Stamp sequences as the store does and fold; `thread.created` is the host's. */
-function fold(events: AppendableDomainEvent[]) {
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: THREAD,
-    occurredAt: "2026-09-24T09:59:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "grok",
-      refId: "grok",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "grok-4.6" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let state = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of events) {
-    seq += 1;
-    state = applyDomainEvent(state, { ...event, seq } as DomainEvent);
-  }
-  return state;
 }
 
 function rowsOfCall(activities: readonly ThreadActivityItem[], callId: string): ThreadActivityItem[] {
@@ -171,51 +133,6 @@ test("a late status-less update of a finished call leaves the timeline one compl
 // ---------------------------------------------------------------------------
 // spawn_subagent through ingestion, the fold and the liveness registry
 // ---------------------------------------------------------------------------
-
-/** The captured tool-call shape; `spawn_subagent` itself is not captured (see normalize.test.ts). */
-const SPAWN_META = {
-  "x.ai/tool": {
-    version: 1,
-    name: "spawn_subagent",
-    kind: "other",
-    namespace: "grok_build",
-    label: "Spawn Subagent",
-    read_only: false
-  }
-};
-const SUB_A = "01a0c1a9-7b2e-7c3d-8e4f-0123456789ab";
-const SUB_B = "01a0c1aa-1111-7222-8333-444455556666";
-
-const spawnStart = (callId: string, input: Record<string, unknown>) => ({
-  sessionUpdate: "tool_call",
-  toolCallId: callId,
-  title: "spawn_subagent",
-  rawInput: input,
-  _meta: SPAWN_META
-});
-
-const spawnEnd = (
-  callId: string,
-  status: "completed" | "failed",
-  text: string,
-  rawOutput?: Record<string, unknown>
-) => ({
-  sessionUpdate: "tool_call_update",
-  toolCallId: callId,
-  status,
-  content: [{ type: "content", content: { type: "text", text } }],
-  ...(rawOutput === undefined ? {} : { rawOutput })
-});
-
-/** The foreground completion tag, and a spawn's text answer (see normalize.test.ts). */
-const completion = (subagentId?: string) => ({
-  type: "SubagentCompleted",
-  ...(subagentId === undefined ? {} : { subagent_id: subagentId })
-});
-const textAnswer = (subagentId: string) => ({
-  type: "Text",
-  text: `Subagent started.\nsubagent_id: ${subagentId}\ntype: general-purpose\ndescription: run tests`
-});
 
 let polls = 0;
 
@@ -349,10 +266,10 @@ test("a loop a later launch reports again reopens its row: each launch numbers i
 });
 
 // ---------------------------------------------------------------------------
-// A resumed run's words are its own; a monitor through its wakes; more captures through the fold
+// A resumed run's words are its own; a subagent's own shell once the subagent ends
 // ---------------------------------------------------------------------------
 
-function agentMessages(state: ReturnType<typeof fold>, agentId: string, role: "assistant" | "reasoning") {
+function agentMessages(state: ThreadFoldState, agentId: string, role: "assistant" | "reasoning") {
   return state.items.filter(
     (item): item is Extract<(typeof state.items)[number], { kind: "message" }> =>
       item.kind === "message" && item.agentId === agentId && item.role === role
@@ -422,35 +339,9 @@ test("a resume in a later turn keeps each run's words and thinking apart, each o
 
 test("a subagent's own shell counts on its own once the subagent's run ends, until its own end", async () => {
   const s = seam();
-  await s.startTurn("turn-1");
-  await s.update(spawnStart("call-s1", { prompt: "p", description: "find callers", background: true }));
-  const spawnedUpdate = {
-    sessionUpdate: "subagent_spawned",
-    subagent_id: SUB_A,
-    child_session_id: SUB_A,
-    description: "find callers",
-    subagent_type: "general-purpose"
-  };
-  await s.feed(s.grok.handleXaiNotification("_x.ai/session_notification", { sessionId: SESSION, update: spawnedUpdate }));
-  const SHELL = "call-88e87ad3-152e-4eab-b522-89fc544e8db5-0";
-  const backgrounded = {
-    sessionUpdate: "task_backgrounded",
-    tool_call_id: SHELL,
-    task_id: SHELL,
-    command: "npm run dev",
-    description: "dev server"
-  };
-  await s.feed(s.grok.handleXaiNotification("_x.ai/task_backgrounded", { sessionId: SUB_A, update: backgrounded }));
+  const { shell, notify } = await agentWithOwnShell(s);
   assert.equal(s.liveness.liveness(THREAD), "working", "the agent covers its own shell");
-  const finished = {
-    sessionUpdate: "subagent_finished",
-    subagent_id: SUB_A,
-    child_session_id: SUB_A,
-    status: "completed",
-    output: "started the server",
-    will_wake: true
-  };
-  await s.feed(s.grok.handleXaiNotification("_x.ai/session_notification", { sessionId: SESSION, update: finished }));
+  await notify(SUB_A_FINISHED);
   assert.equal(agent(s, "call-s1").status, "completed");
   assert.equal(
     s.liveness.liveness(THREAD),
@@ -459,12 +350,12 @@ test("a subagent's own shell counts on its own once the subagent's run ends, unt
   );
   const completed = {
     sessionUpdate: "task_completed",
-    task_snapshot: { task_id: SHELL, command: "npm run dev", exit_code: 0, completed: true, kind: "bash" },
+    task_snapshot: { task_id: shell, command: "npm run dev", exit_code: 0, completed: true, kind: "bash" },
     will_wake: false
   };
   await s.feed(s.grok.handleXaiNotification("_x.ai/task_completed", { sessionId: SUB_A, update: completed }));
   assert.equal(s.liveness.liveness(THREAD), null, "its own end ends it");
-  assert.equal(agent(s, SHELL).status, "completed");
+  assert.equal(agent(s, shell).status, "completed");
 });
 
 /** An agent spawned in the background, and a shell its child session started: the orphan tests' start. */
@@ -554,11 +445,7 @@ test("a subagent's own shell the CLI revived counts on its own once the subagent
 });
 
 // ---------------------------------------------------------------------------
-// 2026-09-26: a loop and a goal through ingestion and the fold (fixtures 29, 30)
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// A resumed conversation's history through ingestion and the fold (E6)
+// A resumed conversation's history through ingestion and the fold
 // ---------------------------------------------------------------------------
 
 test("a session/load replay projects to the conversation: its messages, and one completed row per call", async () => {

@@ -1,4 +1,4 @@
-// The embed's CSS, made to work inside a shadow root (design §5.7, §5.8):
+// The embed's CSS, made to work inside a shadow root:
 // document-level selectors move to the shadow host or the wrapper, and every
 // theme colour becomes overridable from outside through an `--orq-*` variable.
 

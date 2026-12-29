@@ -100,7 +100,7 @@ export const ActivityBar: React.FC<{ overlay: boolean }> = ({ overlay }) => {
   const usageOpen = useAppStore((s) => s.usageViewOpen);
   const agentWaiting = useAgentSessions().some((entry) => entry.bucket === "attention");
   const workflowFailed = useWorkflowAttention().length > 0;
-  // A gate waiting for the user (spec 2026-11-10 §6.4): a decision only they can make.
+  // A gate waiting for the user: a decision only they can make.
   const gateWaiting = useGateAttention().length > 0;
 
   const badgeOf = (id: SidebarView): "warn" | "danger" | null => {

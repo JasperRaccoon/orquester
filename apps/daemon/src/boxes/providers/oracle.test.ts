@@ -341,6 +341,34 @@ test("create: sets up the shared network on first use, waiting for the VCN to be
   assert.deepEqual(launch.shapeConfig, { ocpus: 1, memoryInGBs: 8 });
 });
 
+test("create: two first boxes at the same time set up one shared network", async (t) => {
+  const vcn = fixture<{ id: string; defaultRouteTableId: string; defaultSecurityListId: string }>("oracle", "vcn-available");
+  const vcnsUrl = `${CORE}/vcns?compartmentId=${TENANCY}&displayName=orquester-boxes&limit=100`;
+  const subnetsUrl = `${CORE}/subnets?compartmentId=${TENANCY}&vcnId=${vcn.id}&displayName=orquester-boxes&limit=100`;
+  const replay = replayFetch([
+    { method: "GET", url: shapeImageUrl("Canonical Ubuntu", "24.04", "VM.Standard.E5.Flex"), body: fixture("oracle", "images-ubuntu-e5"), times: 2 },
+    { method: "GET", url: PRICE_LIST, body: fixture("oracle", "products"), times: 2 },
+    { method: "GET", url: vcnsUrl, body: [] },
+    { method: "POST", url: `${CORE}/vcns`, body: vcn },
+    { method: "GET", url: subnetsUrl, body: [] },
+    { method: "GET", url: `${CORE}/internetGateways?compartmentId=${TENANCY}&vcnId=${vcn.id}`, body: [] },
+    { method: "POST", url: `${CORE}/internetGateways`, body: fixture("oracle", "create-internet-gateway") },
+    { method: "PUT", url: `${CORE}/routeTables/${vcn.defaultRouteTableId}`, body: fixture("oracle", "route-table") },
+    { method: "PUT", url: `${CORE}/securityLists/${vcn.defaultSecurityListId}`, body: fixture("oracle", "security-list") },
+    { method: "POST", url: `${CORE}/subnets`, body: fixture("oracle", "create-subnet") },
+    { method: "GET", url: vcnsUrl, body: [vcn] },
+    { method: "GET", url: subnetsUrl, body: fixture("oracle", "subnets") },
+    { method: "POST", url: `${CORE}/instances`, body: fixture("oracle", "launch-instance"), times: 2 }
+  ]);
+  const options = replayOptions(t, replay);
+  const create = () => oracleAdapter.create(credentials, testCreateRequest({ size: "VM.Standard.E5.Flex:2:16", region: AD1 }), options);
+  await Promise.all([create(), create()]);
+  assert.equal(replay.pending().length, 0);
+  // The second create reads the network only once the first has finished it.
+  const network = replay.requests.filter((entry) => /\/(vcns|subnets)(\?|$)/.test(entry.url)).map((entry) => `${entry.method} ${new URL(entry.url).pathname.split("/").pop()}`);
+  assert.deepEqual(network, ["GET vcns", "POST vcns", "GET subnets", "POST subnets", "GET vcns", "GET subnets"]);
+});
+
 test("create: Windows gets cloudbase-init PowerShell user data, a 256 GB boot volume and no SSH key", async (t) => {
   const replay = replayFetch([
     { method: "GET", url: shapeImageUrl("Windows", "Server 2022 Standard", "VM.Standard.E5.Flex"), body: fixture("oracle", "images-windows-e5") },
@@ -439,7 +467,7 @@ test("status: NotAuthorizedOrNotFound is gone only when the compartment's listin
     // The key lost access to the compartment: nothing is confirmed.
     notFound,
     { method: "GET", url: listUrl, status: 404, body: fixture("oracle", "error-not-found") },
-    // Still listed and running: not gone.
+    // Still listed (stopped): not gone.
     notFound,
     { method: "GET", url: listUrl, body: [{ ...running, lifecycleState: "STOPPED" }] }
   ]);

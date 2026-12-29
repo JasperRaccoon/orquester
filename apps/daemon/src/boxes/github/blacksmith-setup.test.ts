@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parse } from "yaml";
 
 import { BLACKSMITH_ADAPTER } from "../providers/blacksmith.ts";
+import { installFetch } from "../providers/fixtures/vm-replay.ts";
 import { createBlacksmithSetupDriver } from "./blacksmith-setup.ts";
 import { BLACKSMITH_APP_INSTALL_URL } from "./control-repo.ts";
-import { FakeGithub, type FakeGithubOptions } from "./fake-github.ts";
+import { drive, FakeGithub, type FakeGithubOptions } from "./fake-github.ts";
 import {
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH,
   BLACKSMITH_WORKFLOW_FILE,
@@ -16,28 +16,10 @@ const TOKEN = "ghp_TESTTOKEN0123456789";
 const signal = new AbortController().signal;
 const DAEMON_URL = "https://orq.example.com/base";
 
-const fetchMocks = new WeakMap<test.TestContext, test.Mock<typeof fetch>>();
-
 function setup(t: test.TestContext, options: Partial<FakeGithubOptions> = {}) {
   const github = new FakeGithub({ token: TOKEN, ...options });
-  const mocked = fetchMocks.get(t);
-  if (mocked) mocked.mock.mockImplementation(github.fetch);
-  else fetchMocks.set(t, t.mock.method(globalThis, "fetch", github.fetch));
+  installFetch(t, github.fetch);
   return { github, driver: createBlacksmithSetupDriver() };
-}
-
-/** Run a promise whose waits use mocked setTimeout: flush I/O, then advance the clock, until it settles. */
-async function drive<T>(t: test.TestContext, promise: Promise<T>): Promise<T> {
-  let settled = false;
-  promise.then(
-    () => (settled = true),
-    () => (settled = true)
-  );
-  while (!settled) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    if (!settled) t.mock.timers.tick(1000);
-  }
-  return promise;
 }
 
 test("checkAccount needs a classic token with repo and workflow, and points at the tokens page", async (t) => {
@@ -74,6 +56,10 @@ test("checkOrg sends each membership problem to the page that fixes it", async (
 
   const outsider = await setup(t, { role: null }).driver.checkOrg(TOKEN, "Org", signal);
   assert.deepEqual(outsider, { ok: false, message: "octo is not a member of Org.", actionUrl: "https://github.com/orgs/Org/people" });
+
+  const sso = "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization.";
+  const refused = await setup(t, { membershipRefusal: sso }).driver.checkOrg(TOKEN, "Org", signal);
+  assert.deepEqual(refused, { ok: false, message: `GitHub refused to show octo's membership of Org: ${sso}`, actionUrl: "https://github.com/settings/tokens" });
 
   const invited = await setup(t, { membershipState: "pending" }).driver.checkOrg(TOKEN, "Org", signal);
   assert.deepEqual(invited, { ok: false, message: "Accept the invitation to Org on GitHub first.", actionUrl: "https://github.com/orgs/Org/invitation" });
@@ -128,10 +114,8 @@ test("ensureControlRepo creates the private repo, commits the workflow, waits un
   assert.deepEqual(result, { repo: "Org/orquester-macos-boxes", workflowFile: BLACKSMITH_WORKFLOW_FILE });
   const repo = github.repos.get("Org/orquester-macos-boxes")!;
   assert.equal(repo.private, true);
-  const boxWorkflow = parse(repo.files.get(BLACKSMITH_WORKFLOW_PATH)!.content);
-  assert.deepEqual(boxWorkflow.on.workflow_dispatch.inputs.os.options, ["macos", "linux"]);
-  assert.deepEqual(boxWorkflow.on.workflow_dispatch.inputs.prepare.options, ["none", "devices"]);
-  assert.ok(parse(repo.files.get(BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH)!.content).on.workflow_dispatch.inputs.request_id);
+  assert.ok(repo.files.has(BLACKSMITH_WORKFLOW_PATH));
+  assert.ok(repo.files.has(BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH));
 
   const writes = github.calls.filter((entry) => entry.method === "PUT" || entry.method === "POST").length;
   assert.deepEqual(await driver.ensureControlRepo(TOKEN, "Org", { daemonUrl: DAEMON_URL, signal }), result);

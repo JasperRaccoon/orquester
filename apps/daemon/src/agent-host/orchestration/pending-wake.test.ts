@@ -1,29 +1,23 @@
 /**
  * Pending wakes (`pending-wake.ts`) and real background liveness, headlessly.
  *
- * The owner's incident (2026-10-23, thread bbd7145a): a Claude chat's last
- * background subagent finished at 09:20:10.905, the CLI began the parent's wake
- * at 09:20:11.005 (session running, no turn yet), and a deploy's pending
- * drain-restart stopped the host at 09:20:12.409 — the result was never handed
- * to the agent, and the chat sat waiting until the user typed "continue". These
- * tests replay that timeline on the host: the end is held as a pending wake
- * (reported on `/health`, on `meta.json`) until a turn starts; a host that
- * stops anyway leaves it, and the next host hands the agent the result once,
- * under the §3.3 continuation rules.
+ * Replays the gap `pending-wake.ts` describes on the host, then on the host
+ * after it.
  */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { AdapterCapabilities, DomainEvent, RuntimeEvent } from "@orquester/api/agent-chat";
+import type { AdapterCapabilities, DomainEvent, PendingWake, RuntimeEvent } from "@orquester/api/agent-chat";
 
-import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import { CONTINUATION_PROMPT } from "../host-protocol.ts";
 import { isContinuationPrompt } from "./continuation-prompt.ts";
-import { isHostRestartPrompt, WAKE_NOTE_SUMMARY, wakePrompt } from "./pending-wake.ts";
+import { isHostRestartPrompt, WAKE_NOTE_SUMMARY, wakeNoteDetail, wakePrompt, withWakeTask } from "./pending-wake.ts";
 import {
+  activities,
   createScriptedAdapter,
   createTestHost,
+  translateTurns,
   type FakeThreadStore,
   type ScriptedAdapter,
   type TestHost,
@@ -56,34 +50,6 @@ function claude(options: { firstTurn?: number; capabilities?: Partial<AdapterCap
   return adapter;
 }
 
-/** The ingestion the real host runs, for the shapes these tests emit. */
-function translate(host: TestHost): void {
-  host.ingestion.translate = ((event: RuntimeEvent) => {
-    const envelope = {
-      eventId: `ingest-${event.eventId}`,
-      threadId: event.threadId,
-      occurredAt: event.createdAt,
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    };
-    if (event.type === "turn.started") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "running", activeTurnId: event.turnId ?? null } } }];
-    }
-    if (event.type === "turn.completed") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "ready", activeTurnId: null } } }];
-    }
-    if (event.type === "session.state.changed") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "running", activeTurnId: null } } }];
-    }
-    return runtimeEventToActivities(event).map((activity) => ({
-      ...envelope,
-      type: "thread.activity-appended",
-      payload: { activity }
-    }));
-  }) as never;
-}
-
 let eventSeq = 0;
 function emitter(host: TestHost, adapter: ScriptedAdapter) {
   return (type: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}): void =>
@@ -106,13 +72,13 @@ interface Scene {
 }
 
 /**
- * The bbd7145a thread up to 09:20:10.905: a turn that launched the subagent
+ * The thread up to 09:20:10.905: a turn that launched the subagent
  * settled long ago, the subagent works on in the background.
  */
 async function sceneBeforeTheEnd(options: Omit<TestHostOptions, "adapters"> & { firstTurn?: number } = {}): Promise<Scene> {
   const adapter = claude(options.firstTurn !== undefined ? { firstTurn: options.firstTurn } : {});
   const host = createTestHost({ ...options, adapters: { claude: adapter } });
-  translate(host);
+  translateTurns(host);
   const at = async (iso: string): Promise<void> => {
     host.clock.set(Date.parse(iso));
     await host.settle();
@@ -148,15 +114,11 @@ const sendsOf = (adapter: ScriptedAdapter): string[] =>
   adapter.calls.filter((call) => call.kind === "sendTurn" && call.threadId === THREAD).map((call) => String((call.detail as { input?: unknown }).input));
 
 const notesOf = (store: FakeThreadStore) =>
-  (store.logs.get(THREAD) ?? []).flatMap((event: DomainEvent) =>
-    event.type === "thread.activity-appended" && event.payload.activity.summary === WAKE_NOTE_SUMMARY
-      ? [event.payload.activity]
-      : []
-  );
+  activities({ store }, THREAD).filter((activity) => activity.summary === WAKE_NOTE_SUMMARY);
 
 const detailOf = (activity: { payload: unknown }): string => String((activity.payload as { detail?: unknown }).detail);
 
-describe("a pending wake holds the drain until the provider's wake turn starts (bbd7145a)", () => {
+describe("a pending wake holds the drain until the provider's wake turn starts", () => {
   it("the subagent's end, while no turn runs, is a pending wake — on /health and on meta.json", async () => {
     const scene = await sceneBeforeTheEnd();
     const { host } = scene;
@@ -218,7 +180,7 @@ describe("a pending wake holds the drain until the provider's wake turn starts (
   it("a provider that never wakes for an end (Codex) holds nothing", async () => {
     const adapter = createScriptedAdapter({ id: "codex" });
     const host = createTestHost({ adapters: { codex: adapter } });
-    translate(host);
+    translateTurns(host);
     await host.createThread({ threadId: THREAD, refId: "codex" });
     const consumed = host.orchestrator.consume(adapter);
     const emit = emitter(host, adapter);
@@ -248,7 +210,7 @@ describe("a pending wake holds the drain until the provider's wake turn starts (
 function nextHost(scene: Scene, options: Omit<TestHostOptions, "adapters" | "store"> & { firstTurn: number }): { host: TestHost; adapter: ReturnType<typeof claude> } {
   const adapter = claude({ firstTurn: options.firstTurn });
   const host = createTestHost({ ...options, store: scene.host.store, launchConfigs: scene.host.launchConfigs, adapters: { claude: adapter } });
-  translate(host);
+  translateTurns(host);
   host.clock.set(scene.host.clock.now().getTime() + 30_000);
   return { host, adapter };
 }
@@ -391,6 +353,31 @@ describe("a host that stops on a pending wake: the next one hands the agent the 
     await last.host.stop();
   });
 
+  it("a restart that stops the agent while it starts leaves the delivery to the next host", async () => {
+    const scene = await sceneBeforeTheEnd();
+    await subagentEnds(scene);
+    scene.adapter.close();
+    await scene.consumed;
+    await scene.host.stop();
+    const second = nextHost(scene, { firstTurn: 3, continuationEnabled: () => true });
+    second.adapter.startSession = async () => {
+      await second.host.orchestrator.markThreadsForContinuation();
+      throw new Error("session stopped");
+    };
+    await second.host.orchestrator.reconcile();
+    await second.host.settle();
+    await second.host.stop();
+    assert.equal(second.host.store.heads.get(THREAD)?.session.lastError, undefined, "not settled as failed");
+
+    const third = nextHost({ ...scene, host: second.host }, { firstTurn: 4, continuationEnabled: () => true });
+    await third.host.orchestrator.reconcile();
+    await third.host.settle();
+    const sends = sendsOf(third.adapter);
+    assert.equal(sends.length, 1);
+    assert.ok(sends[0]!.includes(RESULT));
+    await third.host.stop();
+  });
+
   it("a project that opted out: nothing is resumed, but the chat says what finished", async () => {
     const scene = await sceneBeforeTheEnd();
     await subagentEnds(scene);
@@ -438,17 +425,27 @@ describe("a host that stops on a pending wake: the next one hands the agent the 
     scene.adapter.close();
     await scene.consumed;
     await host.stop();
-    const notice = host.store.logs
-      .get(THREAD)!
-      .flatMap((event) => (event.type === "thread.activity-appended" ? [event.payload.activity] : []))
-      .find((activity) => /background tasks stopped with the agent host/.test(activity.summary));
+    const notice = activities(host, THREAD).find((activity) => /background tasks stopped with the agent host/.test(activity.summary));
     assert.ok(notice);
     assert.match(detailOf(notice), /pnpm dev \(background task\)/);
     assert.match(detailOf(notice), /Fix: revocable auth sessions \(agent\)/);
   });
 });
 
-describe("a quiet background shell stays live while it runs (2026-10-23)", () => {
+describe("a pending wake of more tasks than it names", () => {
+  it("counts a task past the eight it names once, though its end comes as two events", () => {
+    let wake: PendingWake | undefined;
+    for (let index = 1; index <= 9; index += 1) {
+      const end = { taskId: `t${index}`, status: "completed", completedAt: "2026-10-23T09:20:10.905Z" };
+      wake = withWakeTask(withWakeTask(wake, end), { ...end, result: `result ${index}` });
+    }
+    assert.match(wakePrompt(wake!, []), /\n1 more background task\(s\) finished as well; check their output\./);
+    assert.doesNotMatch(wakePrompt(wake!, []), /t9/);
+    assert.match(wakeNoteDetail(wake!, [], "delivered"), /task t8, and 1 more finished/);
+  });
+});
+
+describe("a quiet background shell stays live while it runs", () => {
   it("17 silent minutes and a turn of the user's own later, it still holds the drain — and says what it is", async () => {
     const scene = await sceneBeforeTheEnd();
     const { host, emit, adapter } = scene;

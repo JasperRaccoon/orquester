@@ -1,5 +1,5 @@
 /**
- * Activity payload slimming (§5.6). Cases derived from T3 Code (MIT):
+ * Activity payload slimming. Cases derived from T3 Code (MIT):
  * `apps/server/src/orchestration/ActivityPayloadProjection.ts`.
  */
 
@@ -22,7 +22,7 @@ test("a non-record payload passes through", () => {
 });
 
 test("wire command output keeps the first meaningful line, elided at 84", () => {
-  for (const [output, expected] of [["   \n\n  first line  \nsecond", "first line"], ["x".repeat(200), `${"x".repeat(83)}…`]]) {
+  for (const [output, expected] of [["   \n\n  first line  \nsecond", "first line"], ["x".repeat(200), `${"x".repeat(83)}…`], [`${"x".repeat(82)}🙂 more text`, `${"x".repeat(82)}…`]]) {
     const slim = record(slimActivityPayload({ data: { rawOutput: output } }));
     assert.deepEqual(record(slim.data).rawOutput, { content: expected });
   }
@@ -118,7 +118,7 @@ test("a declined nested item re-stamps too, and a real success is left alone", (
 });
 
 test("a compaction summary survives slimming, capped and flagged", () => {
-  // The marker reveals the provider's summary (§7.3), so `summary` must be a
+  // The marker reveals the provider's summary, so `summary` must be a
   // field slimming keeps: it is top-level, and only `data` is rebuilt from an
   // allow-list. A real one runs to ~18 KB, so it meets the same 16 KiB wire
   // cap as every other string, and `truncated` points the row at
@@ -137,7 +137,7 @@ test("a compaction summary survives slimming, capped and flagged", () => {
 });
 
 test("an agent's launch prompt survives slimming, capped and flagged, beside its at-rest mark", () => {
-  // The drill-in shows it at its top (§7.6). A `task.started` row has no
+  // The drill-in shows it at its top. A `task.started` row has no
   // `data`, so nothing is rebuilt: the prompt is one more top-level string,
   // capped at 16 KiB like the rest, with `truncated` pointing the row at
   // `GET …/items/:itemId` for the stored value. `promptTruncated` — the stored
@@ -160,7 +160,7 @@ function byteLength(value: string): number {
 }
 
 test("the cap counts UTF-8 bytes, not UTF-16 code units", () => {
-  // R5 #16: `value.length` let a CJK string reach ~3x the stated cap, and an
+  // `value.length` let a CJK string reach ~3x the stated cap, and an
   // emoji string ~2x (a surrogate pair is 2 units but 4 bytes).
   for (const unit of ["世", "🙂"]) {
     const huge = `a${unit.repeat(16_384)}`; // shift the byte boundary into an emoji pair
@@ -200,9 +200,9 @@ test("the task linkage bundle survives slimming so the roster still folds", () =
   assert.equal(slim.model, "opus");
 });
 
-test("a goal row's payload survives slimming whole: goal, change and previous (goals §4.3)", () => {
+test("a goal row's payload survives slimming whole: goal, change and previous", () => {
   // The client folds the thread's goal off the SLIMMED payload of a live
-  // `goal.updated` row (goals §4.4), and the timeline marker reads the same
+  // `goal.updated` row, and the timeline marker reads the same
   // three fields — so they stay top-level and untouched, never rebuilt.
   const checked = {
     goal: {

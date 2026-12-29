@@ -1,4 +1,4 @@
-// Adaptive jitter buffer for the desktop audio stream (spec §8.2). A pure policy: no DOM, no
+// Adaptive jitter buffer for the desktop audio stream. A pure policy: no DOM, no
 // timers. Its clock is the output itself — every `render` call advances time by the frames it
 // renders — so the AudioWorklet processor is a thin shell around it and tests drive it with a
 // simulated clock by interleaving `push` (sender clock) and `render` (receiver clock).
@@ -114,12 +114,6 @@ export class JitterBuffer {
     const frames = planes[0]?.length ?? 0;
     if (frames === 0) return;
     this.packetFrames = frames;
-    if (frames > this.capacity) {
-      // Absurdly large packet: keep only its newest part.
-      const start = frames - this.capacity;
-      this.push(planes.map((plane) => plane.subarray(start)));
-      return;
-    }
     const overflow = this.size + frames - this.capacity;
     if (overflow > 0) {
       this.cancelDrop();

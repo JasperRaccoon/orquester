@@ -1,8 +1,8 @@
-//! §3.3's boot reconcile: an orphan settled or continued, stale turns and leftover work closed (orchestrator.ts 7853–8182, 8462–8784, 9723–9833).
+//! The boot reconcile: an orphan settled or continued, stale turns and leftover work closed (orchestrator.ts 7853–8182, 8462–8784, 9723–9833).
 use super::state::*;
 use super::*;
 use super::commit::{ActivityInput, PersistSessionOptions};
-use super::continuation::{asks, binding_status, clock_ms};
+use super::continuation::{asks, binding_status};
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::LoadHeadOptions;
 use orq_agent_host_boxes_1::agent_host::adapter::SendTurnInput;
@@ -33,7 +33,7 @@ struct Continuation {
     prompt: String,
     promptless_ok: bool,
     crash_attempt: Option<i64>,
-    /// The automatic continues before it (R4).
+    /// The automatic continues before it.
     chain: Vec<AutoContinue>,
 }
 
@@ -66,7 +66,7 @@ impl Core {
     /// Settle the thread's turn as failed: an error row and an `error` session. `settled_at`: `None` is now.
     pub(crate) async fn settle_as_error(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, message: &str, settled_at: Option<&str>) -> Result<()> {
         runtime.crash_resumed_turn.replace(None);
-        self.write_marker(runtime, None).await?;
+        self.write_marker(runtime, None).await;
         // The binding follows the session (`status`), never the cursor: a thread that could not be continued is still resumable by hand from the same cursor,
         // so clearing it here would throw away the conversation the user is about to send into (*T3: `serverRuntimeStartup.ts:588-604`*).
         self.upsert_binding(runtime, binding_status(ProviderSessionStatus::Stopped)).await;
@@ -81,12 +81,12 @@ impl Core {
         self.append_activity(runtime, row).await
     }
 
-    /// §3.4: settle a turn start queued longer ago than [`PENDING_TURN_GRACE_MS`]: its send never happened.
+    /// Settle a turn start queued longer ago than [`PENDING_TURN_GRACE_MS`]: its send never happened.
     pub(crate) async fn settle_stale_pending_turns(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Result<()> {
         if self.head_of(runtime).is_none() {
             return Ok(());
         }
-        let now = clock_ms(self) as f64;
+        let now = self.now_ms() as f64;
         let stale = runtime.state.borrow().turns.iter().any(|turn| {
             if turn.state != TurnState::Pending {
                 return false;
@@ -99,7 +99,7 @@ impl Core {
         }
         // The notice rides the turn the head says is running: read before the settle clears it.
         let running_turn_id = self.current_session(runtime).active_turn_id;
-        // Settling is by session status (§5.1): `stopped` folds the pending turn to `interrupted` without claiming the session itself failed. Written even
+        // Settling is by session status: `stopped` folds the pending turn to `interrupted` without claiming the session itself failed. Written even
         // when the session already reads `stopped`: it is what ends the turn, and a settle skipped as an unchanged session left the turn `pending` for good.
         let session = ThreadSessionState { status: ThreadSessionStatus::Stopped, active_turn_id: None, ..self.current_session(runtime) };
         let options = PersistSessionOptions { occurred_at: Some(self.crash_settle_at(runtime)), force: true, ..Default::default() };
@@ -137,7 +137,7 @@ impl Core {
             let closings = leftover_work_closings(
                 &runtime.state.borrow(),
                 LeftoverWorkInput {
-                    background_left_running_note: shells_outlive.then(|| left_running_after_host_stop_note(None)),
+                    background_left_running_note: shells_outlive.then(left_running_after_host_stop_note),
                     closed: Some(&closed),
                     running_turn_id,
                     ..LeftoverWorkInput::new(&occurred_at, &next_id)
@@ -203,7 +203,7 @@ impl Core {
         if let Err(error) = self.record_legacy_launches(runtime).await {
             self.logger.warn(&format!("agent-host: failed to name the launches of {}'s legacy agents", runtime.id), Some((&error).into()));
         }
-        // Host updates R3: the work the mark said ran is closed now (or a live session of this host owns it): the mark has done its job.
+        // Host updates: the work the mark said ran is closed now (or a live session of this host owns it): the mark has done its job.
         if let Some(mark_write) = self.sync_background_work_mark(runtime) {
             mark_write.await;
         }
@@ -222,12 +222,12 @@ impl Core {
         rt::spawn(async move {
             // The head is the startup index: `reconcile_thread` inspects the small atomic head first and cold-folds only a thread that can actually be
             // orphaned. Never blocks or fails startup on one bad thread: every candidate is handled and settled individually, and a failure of the whole
-            // pass is logged (§3.3).
+            // pass is logged.
             let live = core.live_session_thread_ids();
             match core.store.list_threads().await {
                 Ok(thread_ids) => {
                     for thread_id in thread_ids {
-                        // Host updates (P2.3 R16): another host's thread waits for its adoption (`adopt_thread`).
+                        // Host updates: another host's thread waits for its adoption (`adopt_thread`).
                         if core.ownership.is_foreign(&thread_id) {
                             continue;
                         }
@@ -238,7 +238,7 @@ impl Core {
                 }
                 Err(error) => core.logger.warn("agent-host: thread reconciliation failed", Some((&error).into())),
             }
-            // Goals §5.5: a no-op before the gate; `open_gate` starts them then.
+            // A no-op before the gate; `open_gate` starts them then.
             core.start_goal_resumes();
         })
     }
@@ -249,18 +249,18 @@ impl Core {
         if live.contains(thread_id) {
             return Ok(());
         }
-        // A1 (design 2026-09-23): orphaned-or-not is decided from `meta.json` alone (`commit` rewrites it on every session transition for exactly this
+        // orphaned-or-not is decided from `meta.json` alone (`commit` rewrites it on every session transition for exactly this
         // reader) and only an orphan is folded here. An idle thread is left on disk; the settle it is owed runs on its first load. A thread already in memory
         // keeps the full path (it costs nothing), and a head that cannot be read decides nothing: that thread is folded, as every thread was. Metadata only
         // (`seed_runtime: false`): deciding that a thread needs nothing must not read its `events.ndjson` either.
         let known = self.runtimes.borrow().contains_key(thread_id) || self.loading_runtimes.borrow().contains_key(thread_id);
         if !known {
             let persisted = self.store.load_head(thread_id, LoadHeadOptions { seed_runtime: Some(false) }).await.unwrap_or(None);
-            // Host updates R3: work a dead process ran may be the agent's to revive.
+            // Host updates: work a dead process ran may be the agent's to revive.
             let idle = |head: &ThreadHead| !is_orphaned_head(head, None) && head.pending_wake.is_none() && !head.background_work_live;
             if let Some(head) = persisted.filter(idle) {
                 self.boot_settle_pending.borrow_mut().insert(thread_id.to_owned());
-                // Goals §5.5, §5.7, decided off the same `meta.json` read: the handover marked this thread's continuing goal for a resume after the gate, or a
+                // Decided off the same `meta.json` read: the handover marked this thread's continuing goal for a resume after the gate, or a
                 // deploy held it (a crash while holding leaves the same).
                 if head.resume_goal_after_restart || head.goal_held_for_handover {
                     self.goal_resume_pending.borrow_mut().insert(thread_id.to_owned());
@@ -269,9 +269,9 @@ impl Core {
             }
         }
         let runtime = &self.load_runtime(thread_id).await?;
-        // A thread directory that fails to parse marks that thread `error`; it never affects other threads or host startup (§5.1).
+        // A thread directory that fails to parse marks that thread `error`; it never affects other threads or host startup.
         let Some(head) = self.head_of(runtime) else { return Ok(()) };
-        // Goals §5.5, §5.7 on the full path too: an orphan the handover also marked (a manual stop mid-turn, a crash during a held goal's final turn), or a
+        // The goal hold on the full path too: an orphan the handover also marked (a manual stop mid-turn, a crash during a held goal's final turn), or a
         // thread already in memory.
         if head.resume_goal_after_restart || head.goal_held_for_handover {
             self.goal_resume_pending.borrow_mut().insert(thread_id.to_owned());
@@ -288,13 +288,13 @@ impl Core {
             }
         }
         let marker = head.continue_after_restart.as_ref();
-        // Host updates R3 (`continuation_policy`): a crash that killed subagents, or fresh background commands, in a thread with no turn running revives it as
+        // Host updates (`continuation_policy`): a crash that killed subagents, or fresh background commands, in a thread with no turn running revives it as
         // a `/stop`'s revival marker would, decided off the roster the dead process left.
         let survival = self.stop_survival_of(runtime);
         let still_active = || active_top_level_work(&runtime.state.borrow().roster, survival.as_deref());
         let crash_revival = if marker.is_none() && !is_live_orphan(&head) && head.background_work_live {
             let stopped = still_active();
-            revival_mark_for(RevivalMarkInput { turns: &runtime.state.borrow().turns, stopped: &stopped, stop_at_ms: clock_ms(self) })
+            revival_mark_for(RevivalMarkInput { turns: &runtime.state.borrow().turns, stopped: &stopped, stop_at_ms: self.now_ms() })
         } else {
             None
         };
@@ -305,9 +305,9 @@ impl Core {
             // A marker that names nothing to continue (its turn ended on its own, or is no longer the latest) is stale: it goes, so it can never continue an
             // old turn later (`marker_matches` below).
             if marker.is_some() {
-                self.write_marker(runtime, None).await?;
+                self.write_marker(runtime, None).await;
             }
-            // Threads without an active turn are not resumed eagerly; the first `send_turn` re-adopts them (lazy recovery, §4.1). One folded here all the same
+            // Threads without an active turn are not resumed eagerly; the first `send_turn` re-adopts them (lazy recovery). One folded here all the same
             // (its head could not be read, or it was already in memory) is owed what `settle_on_first_load` does: no live session serves it (`live`, above),
             // so nothing can own what its log still shows running.
             self.settle_stale_pending_turns(runtime).await?;
@@ -318,8 +318,8 @@ impl Core {
         // Decided before anything is written (every input is a read) because an orphan that is not continued is settled before anything else.
         let closed = runtime.deleted.get() || asks(self.options.is_thread_closed.as_ref(), thread_id).await?;
         // With no active turn a marker matches only when it was prepared (a host died between preparing and sending) or names the turn the teardown settled: an
-        // unprepared marker that names neither is a stale one, and a crash while a NEW turn's session was starting must not continue the old turn in its place
-        // (final review A r1, I1).
+        // unprepared marker that names neither is a stale one, and a crash while a NEW
+        // turn's session was starting must not continue the old turn in its place.
         let marker_matches = marker.is_some_and(|marker| match &session.active_turn_id {
             None => marker.prepared == Some(true) || settled_by_teardown,
             Some(active_turn_id) => marker.turn_id == *active_turn_id,
@@ -348,19 +348,19 @@ impl Core {
                 || (opt_in && session.status == ThreadSessionStatus::Running && session.active_turn_id.is_some())
                 || (opt_in && crash_revival.is_some()));
         let exhausted = eligible && crash_attempt.is_some_and(|attempt| attempt > MAX_CRASH_RESUME_ATTEMPTS);
-        // Host updates R4: a thread the hosts keep continuing (restart after restart, nobody writing in between) is not continued again.
-        let chain = auto_continue_chain(head.auto_continues.as_deref().unwrap_or_default(), &runtime.state.borrow().turns, clock_ms(self));
+        // Host updates: a thread the hosts keep continuing (restart after restart, nobody writing in between) is not continued again.
+        let chain = auto_continue_chain(head.auto_continues.as_deref().unwrap_or_default(), &runtime.state.borrow().turns, self.now_ms());
         let looping = eligible && !exhausted && loop_cap_reached(&chain);
         let continuable = eligible && !exhausted && !looping;
         // What the restart stopped, read before any repair below closes it: the marker's record of a `/stop`, and what the roster still shows running (a crash,
-        // or a teardown whose rows never reached the log) (R2, R3, R5).
+        // or a teardown whose rows never reached the log).
         let marked_work = marker.and_then(|marker| marker.stopped_work.as_deref()).unwrap_or_default();
         let stopped = merge_stopped_work(marked_work, &still_active());
         let more_stopped_work = marker.and_then(|marker| marker.more_stopped_work);
         let revival = marker.is_some_and(|marker| marker.revival) || crash_revival.is_some();
         let request_cancelled = marker.is_some_and(|marker| marker.request_cancelled) || request_pending(&runtime.state.borrow().pending);
 
-        // §3.4's bounded grace window. A `/turn` commits its message and its pending turn row BEFORE the effect runs, so a host that dies in that window leaves
+        // The bounded grace window. A `/turn` commits its message and its pending turn row BEFORE the effect runs, so a host that dies in that window leaves
         // a `pending` turn with an idle head: not "orphaned" by the filter above, but the latest-turn summary reports it forever and the status line shows the
         // thread working with nothing behind it. Its settle is the reconcile's first row when it writes one, and ends this orphan's running turn with the
         // pending one.
@@ -372,14 +372,14 @@ impl Core {
                 if settled_by_teardown && !looping && !exhausted {
                     // The teardown's rows already said what happened (the turn interrupted, the session stopped) and the thread cannot be continued (its tab
                     // closed, its cursor gone): the marker goes, nothing else is written.
-                    self.write_marker(runtime, None).await?;
+                    self.write_marker(runtime, None).await;
                     self.repair_leftovers(runtime, None).await;
                     return Ok(());
                 }
-                // Archived and deleted threads, threads whose project opted out, and threads with no cursor are settled, never continued (§3.3), at the time the
+                // Archived and deleted threads, threads whose project opted out, and threads with no cursor are settled, never continued, at the time the
                 // dead process last wrote (`crash_settle_at`), not at this restart: the host notices only now, so what it then writes (the error, and the closing
                 // of the work the process left open) carries the clock's time. The settle comes first, so the log's times never go back. A turn whose automatic
-                // resumes after unexpected stops ran out says so instead. So does one the loop cap stopped (R4), even when the teardown had settled its turn
+                // resumes after unexpected stops ran out says so instead. So does one the loop cap stopped, even when the teardown had settled its turn
                 // already: the user is told why nothing goes on.
                 if exhausted {
                     let stops = crash_attempt.unwrap_or(0) - 1;
@@ -433,7 +433,7 @@ impl Core {
                 request_cancelled,
                 origin: rt::Origin::new(),
             };
-            self.write_marker(runtime, Some(marker)).await?;
+            self.write_marker(runtime, Some(marker)).await;
             self.upsert_binding(runtime, binding_status(ProviderSessionStatus::Starting)).await;
             let session = ThreadSessionState { status: ThreadSessionStatus::Starting, active_turn_id: None, ..session.clone() };
             self.persist_session(runtime, session, PersistSessionOptions::default()).await
@@ -469,7 +469,7 @@ impl Core {
             }
         }
 
-        // R8: what was cut and what was stopped, named, so the agent relaunches what it still needs (`continuation_prompt`).
+        // What was cut and what was stopped, named, so the agent relaunches what it still needs (`continuation_prompt`).
         let prompt = continuation_prompt(ContinuationPromptInput {
             cause: if crash_attempt.is_some() { ContinuationCause::Crash } else { ContinuationCause::Restart },
             revival,
@@ -479,18 +479,24 @@ impl Core {
         });
         let promptless_ok = promptless_allowed(&ContinuationDetails { revival, stopped_work: None, more_stopped_work, request_cancelled }, &stopped);
 
-        // 3. Forked: the loop only prepares the continuation (§3.3). A start that fails for a transient reason is tried again later (R6).
+        // 3. Forked: the loop only prepares the continuation. A start that fails for a transient reason is tried again later.
         let continuation = Rc::new(Continuation { adapter_id: head.adapter, prompt, promptless_ok, crash_attempt, chain });
         self.run_effect(runtime, self.continuation_effect(runtime, continuation, 0)).detach();
         Ok(())
     }
 
-    /// One try of a prepared continuation. A start that fails for a transient reason is tried again later (R6); any other failure settles the thread.
+    /// One try of a prepared continuation. A start that fails for a transient reason is tried again later; any other failure settles the thread.
     fn continuation_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, continuation: Rc<Continuation>, retries_done: usize) -> EffectTask {
         let (core, runtime) = (self.clone(), runtime.clone());
         effect(move || async move {
             let Err(error) = core.send_continuation(&runtime, &continuation).await else { return Ok(()) };
             let thread_id = &runtime.id;
+            // The stop itself most likely tore the start down: the prepared marker is the next host's.
+            let prepared = runtime.continue_after_restart.borrow().as_ref().is_some_and(|marker| marker.prepared == Some(true));
+            if core.host_stopping() && prepared {
+                core.logger.info(&format!("agent-host: stopping while continuing {thread_id}; the next host continues it"), None);
+                return Ok(());
+            }
             let retry_in_ms = if core.host_stopping() { None } else { continuation_retry_delay(&error, retries_done) };
             if let Some(retry_in_ms) = retry_in_ms {
                 core.logger.warn(
@@ -502,7 +508,7 @@ impl Core {
                 return Ok(());
             }
             core.logger.warn(&format!("agent-host: failed to continue {thread_id} after a restart"), Some((&error).into()));
-            // A continuation that was ATTEMPTED and failed says so; the orphan message is for a thread that was never eligible (§3.3 step 4).
+            // A continuation that was ATTEMPTED and failed says so; the orphan message is for a thread that was never eligible.
             core.settle_as_error(&runtime, CONTINUATION_SEND_FAILED_MESSAGE, None).await
         })
     }
@@ -510,7 +516,7 @@ impl Core {
     async fn send_continuation(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, continuation: &Continuation) -> Result<()> {
         self.ensure_session(runtime, EnsureSessionOptions { pending_turn_start: true, ..Default::default() }).await?;
         let adapter = self.adapter_for(continuation.adapter_id)?;
-        // Promptless where the adapter declares it (Codex) and nothing but the turn was cut (R7); otherwise the prompt that says what was.
+        // Promptless where the adapter declares it (Codex) and nothing but the turn was cut; otherwise the prompt that says what was.
         let promptless = adapter.capabilities().promptless_turn_continuation == Some(true) && continuation.promptless_ok;
         let result = adapter
             .send_turn(SendTurnInput {
@@ -524,34 +530,34 @@ impl Core {
             .await?;
         let turn_id = result.turn_id.clone();
         self.record_running_turn(runtime, result).await?;
-        // The continuation is the one send that bypasses `send_turn_effect`, and a turn resumed from a cursor is the case most likely to wedge: arm the §3.1
-        // watchdog for it too, or it has no liveness bound at all.
+        // This send bypasses `send_turn_effect`, so the watchdog is armed here too: a turn resumed from a cursor is the likeliest to wedge.
         self.watchdog_for(runtime);
         // 4. Clear the marker on success; in the same head write, the crash resume's count moves onto the turn it started, so a host that dies during it counts
         // on (`prior_crash_attempts`).
         let resumed = continuation.crash_attempt.map(|attempt| CrashResumedTurn { turn_id: turn_id.clone(), attempt, origin: rt::Origin::new() });
         runtime.crash_resumed_turn.replace(resumed);
-        // R4: and the loop cap's count onto it, in the same write.
+        // And the loop cap's count onto it, in the same write.
         let continues = with_auto_continue(&continuation.chain, AutoContinue { turn_id, at: self.clock.now_iso(), origin: rt::Origin::new() });
         runtime.auto_continues.replace(Some(continues));
-        self.write_marker(runtime, None).await
+        self.write_marker(runtime, None).await;
+        Ok(())
     }
 }
 
-/// §3.3's orphan predicate: a turn was in flight, or a continuation was prepared and never sent, or an intentional stop marked a running turn that the
-/// host's own teardown then settled ([`continues_settled_turn`]). One expression for both of its readers, the boot decision off `meta.json` (A1, `turns:
+/// The orphan predicate: a turn was in flight, or a continuation was prepared and never sent, or an intentional stop marked a running turn that the
+/// host's own teardown then settled ([`continues_settled_turn`]). One expression for both of its readers, the boot decision off `meta.json` (`turns:
 /// None`) and the full path off the folded state, so the two never disagree in the direction that drops a turn.
 pub(crate) fn is_orphaned_head(head: &ThreadHead, turns: Option<&[Turn]>) -> bool {
     is_live_orphan(head) || continues_settled_turn(head, turns)
 }
 
-/// Crash-safe resume (§3.3): how many automatic resumes after unexpected stops this orphan's work has had in a row: the prepared marker's `crash_attempt`
+/// Crash-safe resume: how many automatic resumes after unexpected stops this orphan's work has had in a row: the prepared marker's `crash_attempt`
 /// when a host died while it resumed, `crash_resumed_turn` when it died during the resumed turn (only while that turn is still the running one). Zero for work
 /// no host resumed yet: a deploy's continuation that was cut short starts the count.
 pub(crate) fn prior_crash_attempts(head: &ThreadHead, turns: Option<&[Turn]>) -> i64 {
     let marker = head.continue_after_restart.as_ref().filter(|marker| marker.prepared == Some(true));
     let from_marker = marker.and_then(|marker| marker.crash_attempt).unwrap_or(0);
-    // Host updates R3: with no turn running, the resumed turn counts on while it is still the latest: it ended with the subagents it started still at work (the
+    // Host updates: with no turn running, the resumed turn counts on while it is still the latest: it ended with the subagents it started still at work (the
     // record outlives such a turn), and the host died under them again.
     let counted = |resumed: &&CrashResumedTurn| match &head.session.active_turn_id {
         Some(active_turn_id) => resumed.turn_id == *active_turn_id,
@@ -568,19 +574,21 @@ pub(crate) fn has_later_turn(turns: Option<&[Turn]>, turn_id: &str) -> bool {
     turns.iter().rposition(|turn| turn.turn_id.as_deref() == Some(turn_id)).is_some_and(|index| index + 1 < turns.len())
 }
 
-/// A turn was in flight, or a continuation was prepared and never sent.
+/// A turn was in flight, or a continuation was prepared and never sent: the session then reads `stopped` once a provider torn down during its start
+/// has written its exit.
 pub(crate) fn is_live_orphan(head: &ThreadHead) -> bool {
     let session = &head.session;
     matches!(session.status, ThreadSessionStatus::Starting | ThreadSessionStatus::Running)
         || session.active_turn_id.is_some()
-        || (session.status == ThreadSessionStatus::Ready && head.continue_after_restart.as_ref().is_some_and(|marker| marker.prepared == Some(true)))
+        || (matches!(session.status, ThreadSessionStatus::Ready | ThreadSessionStatus::Stopped)
+            && head.continue_after_restart.as_ref().is_some_and(|marker| marker.prepared == Some(true)))
 }
 
-/// The intentional stop's handover, after the host's teardown wrote what it did (§3.3): `/stop` marked a running turn (not yet prepared), and the teardown
+/// The intentional stop's handover, after the host's teardown wrote what it did: `/stop` marked a running turn (not yet prepared), and the teardown
 /// settled that turn `interrupted` and the session `stopped`. The marked turn must still be the thread's LATEST turn (a newer one, even only requested, means
 /// the user moved on) and settled `interrupted`: a turn that ended on its own between the mark and the teardown is not continued. And the marker must be STAMPED
-/// (`marked_at`): an older host could leave one on a turn its own teardown settled, where it stuck, however old; an unstamped one is cleared, never continued
-/// (final review A r2, M1). `turns: None` is the boot decision's read of `meta.json` alone, which cannot tell: every unprepared marker on a settled head is a
+/// (`marked_at`): an older host could leave one on a turn its own teardown settled, where it stuck, however old; an unstamped one is cleared, never continued.
+/// `turns: None` is the boot decision's read of `meta.json` alone, which cannot tell: every unprepared marker on a settled head is a
 /// candidate, folded once and then continued or cleared.
 pub(crate) fn continues_settled_turn(head: &ThreadHead, turns: Option<&[Turn]>) -> bool {
     let Some(marker) = head.continue_after_restart.as_ref().filter(|marker| marker.prepared != Some(true)) else { return false };
@@ -590,7 +598,7 @@ pub(crate) fn continues_settled_turn(head: &ThreadHead, turns: Option<&[Turn]>) 
     let Some(turns) = turns else { return true };
     marker.marked_at.is_some()
         && turns.last().is_some_and(|latest| {
-            // Host updates R2b: a revival names the turn that had ENDED when the stop killed its subagents, still the latest, so nothing came after it.
+            // Host updates: a revival names the turn that had ENDED when the stop killed its subagents, still the latest, so nothing came after it.
             latest.turn_id.as_ref() == Some(&marker.turn_id) && (latest.state == TurnState::Interrupted || marker.revival)
         })
 }

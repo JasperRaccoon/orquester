@@ -1,5 +1,5 @@
 /**
- * Agent host — the background-liveness registry (spec §3.1, §6.4).
+ * Agent host — the background-liveness registry.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/orchestration/ThreadBackgroundLiveness.ts`, translated from
@@ -20,21 +20,18 @@
  * ({@link TaskLivenessProbe}: Claude's own live-task set, which the CLI's
  * level signal keeps; a Grok shell's own process, by its pid). Silence proves
  * nothing: a test suite with its output sent to a file runs for twenty minutes
- * without a line, and the expiry this registry used to apply to quiet shells —
- * ten minutes, or the end of any turn the user sent while it said nothing —
- * read such a shell as finished, let the thread show "finished", and let a
- * deploy's drain kill it (2026-10-23). Only a task whose adapter can answer
- * nothing about it — no probe, or an answer of `undefined` — is bounded by
- * time, and generously ({@link UNCHECKED_BACKGROUND_TTL_MS}), as the guard
- * against a provider that never reports an end. An agent row that carries its
- * own `livenessTtlMs` (Grok's subagents, which run inside the CLI and report a
- * heartbeat about every ten seconds) keeps that bound while its adapter cannot
- * answer for it.
+ * without a line. Only a task whose adapter can answer nothing about it — no
+ * probe, or an answer of `undefined` — is bounded by time, and generously
+ * ({@link UNCHECKED_BACKGROUND_TTL_MS}), as the guard against a provider that
+ * never reports an end. An agent row that carries its own `livenessTtlMs`
+ * (Grok's subagents, which run inside the CLI and report a heartbeat about every
+ * ten seconds) keeps that bound while its adapter cannot answer for it.
  */
 
 import {
   INERT_TASK_TYPES,
   MONITOR_TASK_TYPES,
+  nonBlank,
   type BackgroundLiveness,
   type RuntimeEvent
 } from "@orquester/api/agent-chat";
@@ -237,7 +234,7 @@ export function createLivenessRegistry(
     // reads "working", and once the agent finishes the shell may run on —
     // Claude keeps it in its live set, the finished agent its
     // `parent_task_id` — so it must keep the thread "monitoring" until its own
-    // end, never vanish with its owner (2026-10-25). Nested agents keep their
+    // end, never vanish with its owner. Nested agents keep their
     // own type: they can outlive their parent and must keep the thread working.
     //
     // An `agentId` equal to the task's OWN id names no owner: Grok stamps every
@@ -319,10 +316,6 @@ export function createLivenessRegistry(
       return null;
     },
 
-    liveAgentCount(threadId: string): number {
-      return readState(threadId)?.agents.size ?? 0;
-    },
-
     liveTasks(threadId: string): LiveBackgroundTask[] {
       const state = readState(threadId);
       if (!state) return [];
@@ -352,8 +345,4 @@ export function createLivenessRegistry(
       stateByThreadId.delete(threadId);
     }
   };
-}
-
-function nonBlank(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }

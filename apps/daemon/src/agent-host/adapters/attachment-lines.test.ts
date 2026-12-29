@@ -8,7 +8,7 @@ import {
   stripAttachmentPathLines
 } from "./attachment-lines.ts";
 
-describe("attachment path lines (§4.1, §4.5)", () => {
+describe("attachment path lines", () => {
   it("appends an `Attached files:` block as a suffix, one `- name: path` line per attachment", () => {
     assert.equal(
       appendAttachmentPathLines("look at these", [
@@ -26,7 +26,7 @@ describe("attachment path lines (§4.1, §4.5)", () => {
     );
   });
 
-  it("skips a path the text already names — the composer put it there (§7.4) — and returns the text by identity when nothing is left", () => {
+  it("skips a path the text already names — the composer put it there — and returns the text by identity when nothing is left", () => {
     const text = "see /a/x.xlsx please";
     assert.equal(appendAttachmentPathLines(text, [{ name: "x.xlsx", path: "/a/x.xlsx" }]), text);
     assert.equal(
@@ -69,12 +69,12 @@ describe("attachment path lines (§4.1, §4.5)", () => {
     );
   });
 
-  it("names an answer's file on one line, with its path or as not available (§6.2)", () => {
+  it("names an answer's file on one line, with its path or as not available", () => {
     assert.equal(attachedFileLine("notes.md", "/a/notes.md"), "Attached file: notes.md (/a/notes.md)");
     assert.equal(attachedFileLine("a\u0085b\u2028c", undefined), "Attached file: a b c (not available)");
   });
 
-  it("reads `namedIn` for a path already named, and still appends to `text` (§4.6.8)", () => {
+  it("reads `namedIn` for a path already named, and still appends to `text`", () => {
     // A skill dispatch: the block rides the leading prose, the path the user
     // typed sits in the command block.
     const lines = [{ name: "x.xlsx", path: "/a/x.xlsx" }];

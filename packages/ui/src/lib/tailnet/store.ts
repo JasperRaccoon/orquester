@@ -1,6 +1,6 @@
 /**
  * Tailnet — this client's copy of the daemon's tailnet HTTPS status and shared previews (Settings →
- * Server; tailnet machines spec 2026-11-22 §4.7). It converges on the daemon three ways: a load when
+ * Server). It converges on the daemon three ways: a load when
  * Server settings open (per connection), each mutation's answer, and `TAILNET_CHANGED_EVENT`
  * snapshots routed here by the app store's `applyEvent`. Every write is a full snapshot, validated
  * first (`validate.ts`). No React import.

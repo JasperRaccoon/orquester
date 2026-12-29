@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/secret-files/service.test.ts
 //!
-//! The sync engine over in-memory fakes (`test_fakes`): every §4 row, the automatic actions, push / reset / setup, the plugin
+//! The sync engine over in-memory fakes (`test_fakes`): every row, the automatic actions, push / reset / setup, the plugin
 //! switch, the reconcile triggers, the watchers (fired by hand), events, and that no secret value or content hash ever leaves the
 //! service.
 use super::*;
@@ -66,12 +66,6 @@ fn last_vault(h: &Harness) -> SecretVaultDetail {
     h.events.borrow().iter().rev().find_map(vault).expect("no vault event")
 }
 
-/// `{ workspace: WS, repoKey: REPO, …fields }`.
-fn of_vault(fields: Value) -> Value {
-    let mut request = json!({ "workspace": WS, "repoKey": REPO });
-    json::spread(request.as_object_mut().unwrap(), &fields);
-    request
-}
 fn from_clone(path: &str, project_path: &str) -> Value {
     json!({ "path": path, "source": { "projectPath": project_path } })
 }
@@ -88,7 +82,7 @@ async fn push(h: &Harness, fields: Value) -> rt::Result<SecretVaultDetail> {
     h.service.push(&of_vault(fields), SecretFilesActor::User).await
 }
 async fn reset(h: &Harness, fields: Value) -> rt::Result<SecretVaultDetail> {
-    h.service.reset(&of_vault(fields), SecretFilesActor::User).await
+    h.service.reset(&of_vault(fields)).await
 }
 async fn compare(h: &Harness, fields: Value) -> rt::Result<SecretFileCompareResponse> {
     h.service.compare(&of_vault(fields)).await
@@ -166,12 +160,12 @@ impl Harness {
             }
         }
     }
-    /// `user` writes `content` at `path` right before the service would.
-    fn race(&self, path: &str, content: &'static str) {
-        let (fs, path) = (self.fs.clone(), path.to_string());
+    /// A user writes `content` at `target` right before the service would write `on`.
+    fn race(&self, on: &str, target: &str, content: &'static str) {
+        let (fs, on, target) = (self.fs.clone(), on.to_string(), target.to_string());
         *self.fs.on_before_write.borrow_mut() = Some(Rc::new(move |abs| {
-            if abs == path {
-                fs.put(abs, content, FakePutOptions::default());
+            if abs == on {
+                fs.put(&target, content, FakePutOptions::default());
             }
         }));
     }
@@ -203,9 +197,9 @@ fn user(project_name: &str) -> SecretFileUpdatedBy {
     updated_by_of(&SecretFilesActor::User, project_name)
 }
 
-// §4 table, row by row
+// table, row by row
 
-/// cloneFileState: every row of the §4 table
+/// cloneFileState: every row of the table
 #[test]
 fn clone_file_state_every_row_of_the_table() {
     use SecretFileState as S;
@@ -486,6 +480,19 @@ async fn files_add_exclude_include_and_unmanage() {
     let detail = update_files(&h, json!({ "exclude": [".env"] })).await.unwrap();
     assert_eq!(file_paths(&detail), [""; 0]);
     assert_eq!(detail.excluded, [".env"]);
+
+    // Up to the limit, and a file that goes makes room for another.
+    let mut add = Vec::new();
+    for index in 0..=SECRET_FILES_MAX_PER_VAULT {
+        h.put(&format!("{a}/f{index}.env"), "KEY=one\n");
+        add.push(from_clone(&format!("f{index}.env"), &a));
+    }
+    let last = add.pop().unwrap();
+    let detail = update_files(&h, json!({ "add": add })).await.unwrap();
+    assert_eq!(detail.files.len(), SECRET_FILES_MAX_PER_VAULT);
+    refused(update_files(&h, json!({ "add": [last] })), SecretFilesErrorCode::TooManyFiles).await;
+    let detail = update_files(&h, json!({ "add": [last], "unmanage": ["f0.env"] })).await.unwrap();
+    assert_eq!(detail.files.len(), SECRET_FILES_MAX_PER_VAULT);
 }
 
 // Plugin switch, store availability
@@ -504,7 +511,6 @@ async fn plugin_off_reads_answer_and_nothing_is_written() {
     h.settle().await;
     assert_eq!(h.fs.open_watches().len(), 0, "every watcher stops");
     assert_eq!(h.pending(FakeTimerKind::Interval), 0);
-    assert!(!h.service.is_enabled());
 
     let b = h.add("b");
     let b_env = format!("{b}/.env");
@@ -534,6 +540,63 @@ async fn plugin_off_reads_answer_and_nothing_is_written() {
     // Turning the plugin on reconciles.
     h.holds(&b_env, "KEY=one\n");
     assert_eq!(h.pending(FakeTimerKind::Interval), 1);
+}
+
+/// a read made while the plugin was off is not served once it is on, also when the reconcile can't list the projects
+#[rt::test]
+async fn a_read_made_while_off_is_not_served_once_on() {
+    let listing_fails = Rc::new(Cell::new(false));
+    let fails = listing_fails.clone();
+    let overrides = move |options: &mut SecretFilesServiceOptions| {
+        let list_projects = options.list_projects.clone();
+        options.list_projects = Rc::new(move || {
+            if fails.get() {
+                return Box::pin(async { Err(rt::Error::new("no listing").with_code("EIO")) });
+            }
+            list_projects()
+        });
+    };
+    let h = make_harness(HarnessOptions { enabled: Some(false), overrides: Some(Box::new(overrides)) }).await;
+    let a = h.add("a");
+    h.put(&format!("{a}/.env"), "KEY=one\n");
+    h.plugin.set(true);
+    setup_env(&h, "a", &[".env"]).await;
+    h.plugin.set(false);
+    assert_state(&vault(&h).await, "a", ".env", "synced");
+    h.put(&format!("{a}/.env"), "KEY=two\n");
+
+    listing_fails.set(true);
+    h.plugin.set(true);
+    h.settle().await;
+    listing_fails.set(false);
+    assert_state(&vault(&h).await, "a", ".env", "modified");
+}
+
+/// list: a vault deleted while the list is being built is left out
+#[rt::test]
+async fn list_leaves_out_a_vault_deleted_meanwhile() {
+    const OTHER: &str = "github.com/acme/other";
+    let h = harness().await;
+    let a = h.add("a");
+    let a_env = format!("{a}/.env");
+    h.put(&a_env, "KEY=one\n");
+    setup_env(&h, "a", &[".env"]).await;
+    let x = h.clone("x", HarnessCloneOptions { repo_key: Some(OTHER.into()), ..Default::default() });
+    h.put(&format!("{x}/.env"), "KEY=x\n");
+    let request = json!({ "workspace": WS, "repoKey": OTHER, "files": [from_clone(".env", &x)], "excluded": [] });
+    h.service.setup(&request, SecretFilesActor::User).await.unwrap();
+    let listed = async || h.service.list().await.unwrap().vaults.into_iter().map(|vault| vault.repo_key).collect::<Vec<_>>();
+    assert_eq!(listed().await, [REPO, OTHER]);
+
+    // While off every read evaluates: the second vault goes as the first one's clone is read.
+    h.plugin.set(false);
+    let store = h.store.clone();
+    *h.fs.on_read.borrow_mut() = Some(Rc::new(move |abs| {
+        if abs == a_env {
+            store.records.borrow_mut().shift_remove(&format!("{WS}\0{OTHER}"));
+        }
+    }));
+    assert_eq!(listed().await, [REPO]);
 }
 
 /// a plugin that is off at start arms nothing; an unreadable store answers 503 on mutations
@@ -863,14 +926,18 @@ async fn no_secret_value_or_content_hash_ever_leaks() {
     outputs.push(output(compare(&h, json!({ "projectPath": c, "path": ".env" })).await));
     outputs.push(output(push(&h, json!({ "projectPath": b })).await));
     outputs.push(output(push(&h, json!({ "projectPath": b })).await));
-    // A write that fails logs a line.
-    h.fs.refusals.borrow_mut().insert(format!("{a}/{conf}"), CloneFileRefusal::Outside);
+    // A write that fails logs a line; its error quotes the content.
+    h.edit(&format!("{a}/{conf}"), &contents[2]);
+    drain(&h).await;
+    let failure = format!("could not write {} (sha256 {})", contents[2], sha(&contents[2]));
+    h.fs.write_fails.borrow_mut().insert(format!("{a}/{conf}"), failure);
     outputs.push(output(reset(&h, json!({ "projectPath": a })).await));
     outputs.push(output(h.service.get_vault(WS, REPO).await));
     outputs.push(output(h.service.list().await));
     drain(&h).await;
 
     assert!(h.event_count() > 0 && outputs.len() > 10);
+    assert_eq!(*h.logs.borrow(), ["secret-files: could not reset deploy/targets.conf in a (EIO)"]);
     let everything = json::stringify(&json!({ "outputs": outputs, "events": *h.events.borrow(), "logs": *h.logs.borrow() }));
     assert!(!everything.contains("SUPERSECRET"));
     let mut hashes: IndexSet<String> = h.store.blobs.borrow().keys().cloned().chain(contents.iter().map(sha)).collect();
@@ -892,7 +959,7 @@ async fn no_secret_value_or_content_hash_ever_leaks() {
     }
 }
 
-// Review fixes: retired history, content tokens and expect, revisions
+// Retired history, content tokens and expect, revisions
 
 /// unmanage and exclude retire a file with its history; adding it again starts a new history
 #[rt::test]
@@ -1040,7 +1107,7 @@ async fn revisions_grow_on_every_published_change() {
     assert_ne!(setup_env(&other, "a", &[".env"]).await.revision.unwrap().boot, boot);
 }
 
-// Review fixes: shutdown, watchers, create-only copies, plugin off, git failures, runtimes
+// Shutdown, watchers, create-only copies, plugin off, git failures
 
 /// Lets `h`'s pass run until `runs` git calls hang.
 async fn until_git_hangs(h: &Harness, runs: usize) {
@@ -1125,7 +1192,7 @@ async fn a_missing_copy_is_create_only() {
     let (a, b) = (h.add("a"), h.add("b"));
     let b_env = format!("{b}/.env");
     h.put(&format!("{a}/.env"), "KEY=vault\n");
-    h.race(&b_env, "KEY=users-own\n");
+    h.race(&b_env, &b_env, "KEY=users-own\n");
     setup_env(&h, "a", &[".env"]).await;
     h.holds(&b_env, "KEY=users-own\n");
     assert_eq!(baseline(&h.record(), &b, ".env"), None, "no baseline for a copy that never landed");
@@ -1160,7 +1227,6 @@ async fn plugin_off_during_a_pass_stops_the_remaining_writes() {
     }));
     h.service.reconcile(true).await;
     h.settle().await;
-    assert!(!h.service.is_enabled());
     h.lacks(&b_env);
     h.lacks(&format!("{c}/.env"));
     assert_eq!(h.store.updates.get(), updates, "no baseline / housekeeping write");
@@ -1220,7 +1286,7 @@ async fn git_failing_in_a_clone_fails_closed() {
     h.holds(&b_env, "KEY=two\n");
 }
 
-// Re-review fixes: fresh evaluations on 409, tracked retry, abort listeners, reset re-check
+// Fresh evaluations on 409, tracked retry, abort listeners, reset re-check
 
 /// a 409 CONTENT_CHANGED keeps the evaluation it made: a refetch shows the new token and a retry with it succeeds
 #[rt::test]
@@ -1383,7 +1449,7 @@ async fn reset_re_reads_each_copy_right_before_overwriting_it() {
     h.delete(&b_env);
     drain(&h).await;
     assert_state(&last_vault(&h), "b", ".env", "deleted");
-    h.race(&b_env, "KEY=users-own\n");
+    h.race(&b_env, &b_env, "KEY=users-own\n");
     refused(reset(&h, no_copy.clone()), SecretFilesErrorCode::ContentChanged).await;
     h.holds(&b_env, "KEY=users-own\n");
     assert_state(&last_vault(&h), "b", ".env", "modified");
@@ -1426,15 +1492,7 @@ async fn a_reset_stopped_half_way_names_what_was_reset() {
     }
     setup_env(&h, "a", &paths).await;
     // The last file is edited as the one before it is written.
-    let edit = |on: String, target: String, content: &'static str| {
-        let fs = h.fs.clone();
-        *h.fs.on_before_write.borrow_mut() = Some(Rc::new(move |abs| {
-            if abs == on {
-                fs.put(&target, content, FakePutOptions::default());
-            }
-        }));
-    };
-    edit(format!("{b}/.env.one"), format!("{b}/.env.two"), "KEY=edited\n");
+    h.race(&format!("{b}/.env.one"), &format!("{b}/.env.two"), "KEY=edited\n");
     let error = refused(reset(&h, json!({ "projectPath": b })), SecretFilesErrorCode::ContentChanged).await;
     assert_eq!(error.message, ".env.two changed in b while it was being reset; it was left as it is (.env, .env.one were reset).");
     let record = h.record();
@@ -1447,7 +1505,7 @@ async fn a_reset_stopped_half_way_names_what_was_reset() {
     assert_state(&last_vault(&h), "b", ".env.two", "modified");
 
     h.put(&format!("{b}/.env"), "KEY=b\n");
-    edit(format!("{b}/.env"), format!("{b}/.env.two"), "KEY=again\n");
+    h.race(&format!("{b}/.env"), &format!("{b}/.env.two"), "KEY=again\n");
     let error = refused(reset(&h, json!({ "projectPath": b, "files": [".env.two", ".env"] })), SecretFilesErrorCode::ContentChanged).await;
     assert_eq!(error.message, ".env.two changed in b while it was being reset; it was left as it is (.env was reset).");
 }

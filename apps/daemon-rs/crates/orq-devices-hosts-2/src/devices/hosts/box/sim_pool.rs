@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/hosts/box/sim-pool.ts: the pre-slimmed simulator pool of one Mac device host (devices phase 2 §2
-//! goal 7). Up to `size` shut-down, slimmed, booted-once simulators per profile, so a lease's boot starts from one (a renamed
+//! Port of apps/daemon/src/devices/hosts/box/sim-pool.ts: the pre-slimmed simulator pool of one Mac device host.
+//! Up to `size` shut-down, slimmed, booted-once simulators per profile, so a lease's boot starts from one (a renamed
 //! `orq-pool-*` simulator boots in a fraction of a fresh one's time: its first-boot data migration and the slimming are done).
 //!
 //! Refills run in the background, one simulator at a time, holding the host's boot slot (never beside another boot): a refill starts
@@ -118,20 +118,6 @@ impl SimPool {
         let list = ready.get_mut(profile_id)?;
         let at = list.iter().position(|sim| sim.runtime_id == runtime_id)?;
         Some(list.remove(at))
-    }
-
-    /// Ready simulators the pool no longer wants (a runtime that is not the newest any more, a profile turned off), now the caller's.
-    pub fn surplus(&self, keep: impl Fn(&PoolSim) -> bool) -> Vec<PoolSim> {
-        let all = std::mem::take(&mut *self.ready.borrow_mut());
-        let mut out = Vec::new();
-        let mut kept_by_profile = IndexMap::new();
-        for (profile, list) in all {
-            let (kept, dropped): (Vec<PoolSim>, Vec<PoolSim>) = list.into_iter().partition(&keep);
-            out.extend(dropped);
-            kept_by_profile.insert(profile, kept);
-        }
-        *self.ready.borrow_mut() = kept_by_profile;
-        out
     }
 
     /// A lease boot is coming: abort a refill in progress so the boot slot frees now.

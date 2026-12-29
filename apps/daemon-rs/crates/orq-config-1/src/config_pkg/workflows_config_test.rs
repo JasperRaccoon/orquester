@@ -1,13 +1,9 @@
 //! Port of packages/config/src/workflows-config.test.ts
 use super::*;
+use rt::json::with;
 
 const STAMP: &str = "2026-10-18T00:00:00.000Z";
 
-/// `{ ...a, ...b }`.
-fn with(mut a: Value, b: Value) -> Value {
-    json::spread(a.as_object_mut().unwrap(), &b);
-    a
-}
 fn agent_node(config: Value) -> Value {
     json!({ "id": "n1", "type": "agent", "name": "Fix", "position": { "x": 0, "y": 0 }, "config": config })
 }
@@ -35,7 +31,7 @@ fn has(value: &impl Serialize, key: &str) -> bool {
     json::to_value(value).get(key).is_some()
 }
 
-/// agent block profileId (Agent Profiles §5.5): kept by id, absent = Global, unknown fields survive
+/// agent block profileId: kept by id, absent = Global, unknown fields survive
 #[test]
 fn agent_profile_id_is_kept_and_unknown_fields_survive() {
     let with_profile = agent(json!({ "profileId": "prof-1", "futureField": { "a": 1 } })).unwrap();
@@ -58,7 +54,7 @@ fn a_bad_agent_profile_id_sets_the_record_aside() {
     assert_eq!(config.profile_id.as_deref(), Some("prof-1"));
 }
 
-/// manual trigger inputs (§4.1): typed declarations parse in order; absent = untyped, as before
+/// manual trigger inputs: typed declarations parse in order; absent = untyped, as before
 #[test]
 fn manual_trigger_inputs_parse_in_order() {
     let parse = |config: Value| TRIGGER_MANUAL_CONFIG_SCHEMA.parse_as::<TriggerManualConfig>(&config).unwrap();
@@ -90,7 +86,7 @@ fn a_bad_manual_trigger_input_fails() {
     }
 }
 
-/// agent outcomes and outputs (§5.1): parse, keep unknown fields, absent on old blocks
+/// agent outcomes and outputs: parse, keep unknown fields, absent on old blocks
 #[test]
 fn agent_outcomes_and_outputs() {
     let config = agent(json!({
@@ -113,7 +109,7 @@ fn agent_outcomes_and_outputs() {
     assert!(agent(json!({ "outputs": [{ "name": "x", "type": "date" }] })).is_err());
 }
 
-/// gate config (§6.1): defaults decider human, comment none, agent-phase maxMinutes 60
+/// gate config: defaults decider human, comment none, agent-phase maxMinutes 60
 #[test]
 fn gate_config_defaults() {
     let choices = json!([{ "id": "approve", "label": "Approve" }, { "id": "reject", "label": "Reject", "color": "danger", "comment": "optional" }]);
@@ -150,7 +146,7 @@ fn gate_config_defaults() {
     assert_eq!(WORKFLOW_NODE_SCHEMA.parse_as::<WorkflowNode>(&node).unwrap().node_type(), WorkflowNodeType::Gate);
 }
 
-/// handle pattern (§5.1): widened to outcome:<id> and choice:<id>, old handles unchanged
+/// handle pattern: widened to outcome:<id> and choice:<id>, old handles unchanged
 #[test]
 fn handle_pattern() {
     for handle in ["success", "error", "true", "false", "default", "case:0", "case:12", "outcome:approved", "choice:reject", "outcome:a_1"] {
@@ -162,7 +158,7 @@ fn handle_pattern() {
     }
 }
 
-/// loop edges (§7.1): maxLoops 1–20, session defaults to continue, unknown fields kept
+/// loop edges: maxLoops 1–20, session defaults to continue, unknown fields kept
 #[test]
 fn loop_edges() {
     let plain = json!({ "id": "e", "source": "a", "sourceHandle": "success", "target": "b" });

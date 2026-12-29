@@ -110,13 +110,13 @@ pub fn local_executor() -> Rc<LocalExecutor> {
 #[async_trait(?Send)]
 impl ProcSource for LocalExecutor {
     async fn proc_stat(&self, pid: i64) -> rt::Result<Option<ProcStat>> {
-        Ok(read_proc_stat(pid).await)
+        read_proc_stat(pid).await
     }
     async fn environ(&self, pid: i64) -> rt::Result<Option<Env>> {
-        Ok(read_environ(pid).await)
+        read_environ(pid).await
     }
     async fn cmdline(&self, pid: i64) -> rt::Result<Vec<String>> {
-        Ok(read_cmdline(pid).await)
+        read_cmdline(pid).await
     }
 }
 
@@ -141,8 +141,8 @@ impl DeviceExecutor for LocalExecutor {
             SpawnOptions { env: Some(options.env), cwd, detached: true, stdio: [Stdio::Ignore, Stdio::Fd(log), Stdio::Fd(log)].into(), ..Default::default() },
         )
         .and_then(|child| {
-            let pid = child.pid.ok_or_else(|| Error::new(format!("{command} did not start")))?;
             child.on_error(|_| {});
+            let pid = child.pid.ok_or_else(|| Error::new(format!("{command} did not start")))?;
             child.unref();
             Ok(pid)
         });
@@ -184,7 +184,7 @@ impl DeviceExecutor for LocalExecutor {
         Ok(fs::readdir(path).await.unwrap_or_default())
     }
     async fn proc_stats(&self) -> rt::Result<Vec<ProcStat>> {
-        Ok(list_proc_stats().await)
+        list_proc_stats().await
     }
     async fn signal(&self, pgid: Option<i64>, pid: i64, signal: Signal) -> rt::Result<bool> {
         // `pid` ≤ 1: the group only (never `kill(-1)` or `kill(0)`).

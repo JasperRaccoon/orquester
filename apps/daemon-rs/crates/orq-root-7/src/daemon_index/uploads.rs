@@ -1,12 +1,10 @@
 //! Uploaded files: the daemon-private store of terminal uploads (`<appdir>/daemon/uploads/<sessionId>`) and the placing of project ones.
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::{FsEntry, FsEntryKind, FsListResponse};
+use orq_config_3::config_pkg::fs::assert_inside_fs_root;
 use rt::fs::RmOptions;
-use rt::path::{basename, dirname, join};
+use rt::path::{dirname, extname, join};
 use rt::{Result, crypto, fs, intl, promise, sort, str16};
-
-/// How often "rename" (keep both) looks for a free name when uploads race for each one it finds.
-pub(super) const MAX_UPLOAD_RENAME_ATTEMPTS: usize = 100;
 
 fn uploads_root_dir(daemon_dir: &str) -> String {
     join(&[daemon_dir, "uploads"])
@@ -23,8 +21,11 @@ pub(super) fn relayed_upload_closes_connection(status: i64, complete: Option<boo
     status >= 400 && complete != Some(true)
 }
 
+/// The longest name kept of an upload: 255 bytes, the limit of the usual filesystems, less the `xxxxxxxx-` prefix.
+const MAX_UPLOAD_NAME_LENGTH: usize = 255 - 9;
+
 /// The final on-disk basename of an uploaded file, from the client's name hint and MIME type: a short random prefix and safe characters
-/// only, so names never collide, need no shell quoting and cannot traverse.
+/// only, so names never collide, need no shell quoting and cannot traverse. A name too long for the disk is cut before its extension.
 pub(super) fn upload_file_name(raw_name: &str, mime: Option<&str>) -> String {
     let base = raw_name.rsplit(['/', '\\']).next().unwrap_or("");
     let mut safe: String = base.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).collect();
@@ -33,6 +34,12 @@ pub(super) fn upload_file_name(raw_name: &str, mime: Option<&str>) -> String {
             Some(ext) => format!("pasted.{ext}"),
             None => "pasted".to_owned(),
         };
+    }
+    if safe.len() > MAX_UPLOAD_NAME_LENGTH {
+        // Cut before the extension, unless what follows the last dot is no extension. The name is ASCII.
+        let ext = extname(&safe);
+        let kept = if ext.len() <= 32 { ext.as_str() } else { "" };
+        safe = format!("{}{kept}", &safe[..MAX_UPLOAD_NAME_LENGTH - kept.len()]);
     }
     format!("{}-{safe}", &crypto::random_uuid()[..8])
 }
@@ -110,34 +117,22 @@ pub(super) async fn file_on_folder_path(dir: &str, segments: &[String]) -> bool 
     false
 }
 
-/// The next free `name (n).ext` beside `desired` (n = 1, 2, …). A leading-dot name is kept whole.
-pub(super) async fn next_available_name(desired: &str) -> String {
-    let dir = dirname(desired);
-    let base = basename(desired);
-    let (stem, ext) = match base.rfind('.') {
-        Some(dot) if dot > 0 => base.split_at(dot),
-        _ => (base.as_str(), ""),
-    };
-    let mut n = 1_i64;
-    loop {
-        let candidate = join(&[&dir, &format!("{stem} ({n}){ext}")]);
-        // No entry (a dangling link is one): free.
-        if fs::lstat(&candidate).await.is_err() {
-            return candidate;
-        }
-        n += 1;
-    }
-}
-
-/// List a directory for the file browser (dirs first, dotfiles included).
-pub(super) async fn list_files(path: &str) -> Result<FsListResponse> {
-    let dirents = fs::readdir_types(path).await?;
+/// List the directory `safe` (checked) for the file browser (dirs first, dotfiles included). A link to a directory inside `fs_root` is a
+/// folder; any other link is a file. Paths are spelled under `path`, the caller's own spelling: a link that leads back to a folder above it
+/// then gets a new path at every level, so a client's tree of open folders stays finite.
+pub(super) async fn list_files(fs_root: &str, safe: &str, path: &str) -> Result<FsListResponse> {
+    let dirents = fs::readdir_types(safe).await?;
     let mut entries: Vec<FsEntry> = promise::all_settled(dirents.into_iter().map(|dirent| {
-        let full = join(&[path, &dirent.name]);
+        let (listed, full, fs_root) = (join(&[path, &dirent.name]), join(&[safe, &dirent.name]), fs_root.to_owned());
         async move {
-            let kind = if dirent.is_directory() { FsEntryKind::Dir } else { FsEntryKind::File };
-            let size = if kind == FsEntryKind::File { fs::stat(&full).await.map_or(0, |stats| stats.size) } else { 0 };
-            FsEntry { name: dirent.name, path: full, kind, size }
+            let info = if dirent.is_directory() { None } else { fs::stat(&full).await.ok() };
+            let linked = info.as_ref().is_some_and(|info| info.is_directory()) && assert_inside_fs_root(&fs_root, &full).await.is_ok();
+            let (kind, size) = match info {
+                _ if linked || dirent.is_directory() => (FsEntryKind::Dir, 0),
+                info => (FsEntryKind::File, info.map_or(0, |info| info.size)),
+            };
+            let link = dirent.is_symbolic_link().then_some(true);
+            FsEntry { name: dirent.name, path: listed, kind, size, link }
         }
     }))
     .await;

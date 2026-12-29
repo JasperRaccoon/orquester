@@ -5,29 +5,12 @@ import type { DeviceActionEntry } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import type { DeviceError } from "./errors.ts";
-import { FakeActionExecutor, FakeDeviceHost } from "./testing.ts";
+import { FakeActionExecutor, FakeDeviceHost, testLease } from "./testing.ts";
 import { runUserAction, type UserActionContext } from "./user-actions.ts";
 
 const signal = new AbortController().signal;
 
-function lease(overrides: Partial<StoredDeviceLease> = {}): StoredDeviceLease {
-  return {
-    id: "l1",
-    threadId: "t1",
-    hostId: "local",
-    deviceId: "emulator-5554",
-    platform: "android",
-    profile: "pixel-9",
-    name: "Pixel 9",
-    osVersion: "Android 15",
-    state: "ready",
-    controller: "user",
-    openedBy: "agent",
-    createdAt: "2026-10-27T00:00:00.000Z",
-    lastUsedAt: "2026-10-27T00:00:00.000Z",
-    ...overrides
-  };
-}
+const lease = (overrides: Partial<StoredDeviceLease> = {}) => testLease({ id: "l1", threadId: "t1", controller: "user", ...overrides });
 
 function context(over: Partial<UserActionContext> = {}): { ctx: UserActionContext; rows: Partial<DeviceActionEntry>[]; actions: FakeActionExecutor } {
   const rows: Partial<DeviceActionEntry>[] = [];

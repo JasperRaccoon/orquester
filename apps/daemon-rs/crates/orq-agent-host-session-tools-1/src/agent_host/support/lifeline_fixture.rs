@@ -4,7 +4,7 @@
 //! (`provider`) or the Claude SDK hook (`claude`), prints `spawned <pid>`, and then lives until the test kills it. In
 //! `graceful` mode the dummy exits by itself first and the fixture prints `released` once the watcher has exited.
 //!
-//! The binary `lifeline_fixture` of this crate runs it.
+//! `lifeline_test.rs` runs it by starting its own test binary again.
 use super::spawn::{SpawnProviderChildOptions, spawn_provider_child};
 use claude_sdk::SpawnOptions;
 use orq_adapter_claude_1::agent_host::adapters::claude::local_process::claude_lifeline_spawner;

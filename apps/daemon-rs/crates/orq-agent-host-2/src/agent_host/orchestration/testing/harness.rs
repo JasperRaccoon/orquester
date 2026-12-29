@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/testing/harness.ts
 //!
-//! Agent host: the orchestration test harness (spec §9).
+//! Agent host: the orchestration test harness.
 //!
 //! Ported in spirit from T3 Code (MIT): `apps/server/integration/OrchestrationEngineHarness.integration.ts` (`waitForReceipt` /
 //! `drainProviderRuntime`: the handles a test waits on instead of sleeping).
@@ -20,18 +20,20 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::fork::ForkHandoff
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{FetchLaunchProfile, LaunchProfileAnswer};
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{
-    AsyncPredicate, HostProviderSnapshotRegistry, HostThreadStore, Orchestrator, OrchestratorOptions, OrchestratorSecrets, ResolveHomeInput,
+    AsyncPredicate, DetailedRefresh, HostProviderSnapshotRegistry, HostThreadStore, Orchestrator, OrchestratorOptions, OrchestratorSecrets, ResolveHomeInput,
     ThreadSubscription, TurnStartedInput, create_orchestrator,
 };
 use orq_agent_host_store_1::agent_host::orchestration::ownership::ThreadOwnership;
 use orq_agent_host_support_1::agent_host::host_protocol::{
-    CreateHostThreadRequest, HostThreadCreateFields, HostThreadProfile, HostThreadResume, HostThreadServerPool, ThreadLaunchProfileResponse,
+    CreateHostThreadRequest, HostThreadBox, HostThreadCreateFields, HostThreadProfile, HostThreadResume, HostThreadServerPool, ThreadLaunchProfileResponse,
 };
-use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, AgentAdapterId, DomainEvent, ProviderSnapshot, RuntimeEvent};
-use rt::events::{Emitter, Subscription};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    AccountHome, AccountHomeKind, AgentAdapterId, DomainEvent, HISTORICAL_RAW_SOURCE, ProviderSnapshot, RuntimeEvent, ThreadSnapshot,
+};
+use rt::events::Subscription;
 use rt::{Error, LocalBoxFuture, Promise, Result};
-use serde_json::json;
-use std::cell::RefCell;
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 /// [`create_test_host`]'s options. Every one absent by default.
@@ -39,7 +41,7 @@ use std::rc::{Rc, Weak};
 pub struct TestHostOptions {
     /// Empty: one scripted `claude`. The first is [`TestHost::adapter`].
     pub adapters: IndexMap<AgentAdapterId, Rc<ScriptedAdapter>>,
-    /// Reuse a fake store from an earlier host, to assert a restart (§3.3). [`create_test_host_on`] runs on another store and ignores this.
+    /// Reuse a fake store from an earlier host, to assert a restart. [`create_test_host_on`] runs on another store and ignores this.
     pub store: Option<Rc<FakeThreadStore>>,
     pub continuation_enabled: Option<Rc<dyn Fn(&str) -> bool>>,
     pub is_thread_closed: Option<Rc<dyn Fn(&str) -> bool>>,
@@ -47,11 +49,11 @@ pub struct TestHostOptions {
     pub open_gate: Option<bool>,
     /// Reuse a launch-config store, to assert what survives a host restart.
     pub launch_configs: Option<Rc<MemoryLaunchConfigStore>>,
-    /// The production thread-index interface (design 2026-09-23, C).
+    /// The production thread-index interface.
     pub index: Option<Rc<dyn ThreadIndex>>,
-    /// Told on every host-initiated interrupt (session tools, design 2026-10-14 §1.1).
+    /// Told on every host-initiated interrupt.
     pub on_turn_interrupt: Option<Rc<dyn Fn(&str)>>,
-    /// Unified MCP §9.3: the session-tool list moved and needs a restart at the next idle point.
+    /// The session-tool list moved and needs a restart at the next idle point.
     pub session_tools_stale: Option<Rc<dyn Fn(&str) -> bool>>,
     /// The user's autocompact limits, read at every ensure.
     pub auto_compact_limits: Option<Rc<dyn Fn(AgentAdapterId) -> LocalBoxFuture<'static, Result<IndexMap<String, i64>>>>>,
@@ -64,11 +66,11 @@ pub struct TestHostOptions {
     /// Agent Profiles: the daemon's refresh before a profile thread's session start. Default: a daemon that answers the thread's launch config as it
     /// stands (the same version, nothing moved).
     pub launch_profile: Option<FetchLaunchProfile>,
-    /// Host updates (spec 2026-11-01 P2.3): the threads this host owns, and whether it retires.
+    /// Host updates: the threads this host owns, and whether it retires.
     pub ownership: Option<Rc<ThreadOwnership>>,
-    /// Host updates (P2.3 R19): told of every release.
+    /// Host updates: told of every release.
     pub on_thread_released: Option<Rc<dyn Fn(&str) -> Result<()>>>,
-    /// Host updates (P2.3 R17): what an adoption stops of the previous owner's processes.
+    /// Host updates: what an adoption stops of the previous owner's processes.
     pub stop_foreign_provider_processes: Option<Rc<dyn Fn(&str) -> LocalBoxFuture<'static, Result<()>>>>,
 }
 
@@ -85,13 +87,14 @@ pub struct TestThreadInput {
     pub account_id: Option<String>,
     /// `None`: `account`.
     pub home: Option<AccountHomeKind>,
-    /// §6.1 create-time resume, for the E5/E6 paths.
+    /// create-time resume, for both resume paths.
     pub resume: Option<HostThreadResume>,
     pub launch_env: Option<IndexMap<String, String>>,
     pub unset_env: Option<Vec<String>>,
     pub home_path: Option<String>,
     pub server_pool: Option<HostThreadServerPool>,
     pub profile: Option<HostThreadProfile>,
+    pub box_: Option<HostThreadBox>,
 }
 
 /// The harness's snapshot registry: holds what a test [`set`](Self::set)s and probes nothing.
@@ -99,10 +102,9 @@ pub struct TestThreadInput {
 pub struct StubSnapshotRegistry {
     /// Replaces `apply_usage_limits`, which does nothing by itself.
     pub on_usage_limits: Override<dyn Fn(AgentAdapterId, &RuntimeEvent)>,
-    /// `apply_auth_status`, which this registry does not have by itself.
-    pub on_auth_status: Override<dyn Fn(AgentAdapterId, &RuntimeEvent)>,
+    /// Every cwd an overlay was asked for, in order.
+    pub overlays: RefCell<Vec<String>>,
     snapshots: RefCell<IndexMap<AgentAdapterId, Rc<ProviderSnapshot>>>,
-    listeners: Emitter<AgentAdapterId>,
 }
 impl StubSnapshotRegistry {
     /// The adapter's snapshot from now on. Tells no listener.
@@ -120,21 +122,22 @@ impl ProviderSnapshotRegistry for StubSnapshotRegistry {
     fn refresh(&self, adapter_id: AgentAdapterId, _input: ProviderRefreshInput) -> Promise<Result<Rc<ProviderSnapshot>>> {
         Promise::resolved(self.get(adapter_id).ok_or_else(|| Error::new(format!("no snapshot for {}", adapter_id.as_str()))))
     }
-    fn ensure_workspace_snapshot(&self, _adapter_id: AgentAdapterId, _cwd: &str) {}
+    fn ensure_workspace_snapshot(&self, _adapter_id: AgentAdapterId, cwd: &str) {
+        self.overlays.borrow_mut().push(cwd.to_owned());
+    }
     fn apply_usage_limits(&self, adapter_id: AgentAdapterId, event: &RuntimeEvent) {
         if let Some(replacement) = self.on_usage_limits.get() {
             replacement(adapter_id, event);
         }
     }
-    fn on_change(&self, listener: Rc<dyn Fn(AgentAdapterId)>) -> Subscription {
-        self.listeners.on(move |adapter_id| listener(*adapter_id))
+    fn on_change(&self, _listener: Rc<dyn Fn(AgentAdapterId)>) -> Subscription {
+        Subscription::new(|| {})
     }
 }
 impl HostProviderSnapshotRegistry for StubSnapshotRegistry {
-    fn apply_auth_status(&self, adapter_id: AgentAdapterId, event: &RuntimeEvent) {
-        if let Some(added) = self.on_auth_status.get() {
-            added(adapter_id, event);
-        }
+    fn refresh_detailed(&self, adapter_id: AgentAdapterId, input: ProviderRefreshInput) -> Promise<Result<DetailedRefresh>> {
+        let refreshing = self.refresh(adapter_id, input);
+        rt::spawn(async move { Ok(DetailedRefresh { snapshot: refreshing.await?, changed: false }) })
     }
 }
 
@@ -193,6 +196,7 @@ impl<S: ?Sized> TestHost<S> {
                     unset_env: input.unset_env,
                     home_path: input.home_path.filter(|path| !path.is_empty()),
                     server_pool: input.server_pool,
+                    box_: input.box_,
                     ..Default::default()
                 },
                 profile_id: input.profile.as_ref().map(|profile| Some(profile.profile_id.clone())),
@@ -208,6 +212,11 @@ impl<S: ?Sized> TestHost<S> {
     /// The orchestrator's drain.
     pub async fn settle(&self) -> Result<()> {
         self.orchestrator.drain().await
+    }
+    /// The boot reconcile, settled.
+    pub async fn boot(&self) {
+        self.orchestrator.reconcile().await;
+        self.settle().await.unwrap();
     }
     /// End every adapter's stream, then stop the orchestrator.
     pub async fn stop(&self) -> Result<()> {
@@ -300,7 +309,6 @@ fn build_test_host<S: ?Sized>(store: Rc<S>, orchestrated: Rc<dyn HostThreadStore
         snapshots: snapshots.clone(),
         adapters: Rc::new(RefCell::new(adapters.iter().map(|(id, adapter)| (*id, adapter.clone() as Rc<dyn AgentAdapter>)).collect())),
         logger: logger.clone(),
-        host_instance_id: "host-test".to_owned(),
         adapter_for_ref_id: Rc::new(move |ref_id| known.iter().copied().find(|id| id.as_str() == ref_id)),
         // Mirrors `main`: the daemon's resolved `home_path` is the authority.
         resolve_home: {
@@ -329,6 +337,7 @@ fn build_test_host<S: ?Sized>(store: Rc<S>, orchestrated: Rc<dyn HostThreadStore
         launch_profile: Some(launch_profile),
         secrets: options.secrets,
         ownership: options.ownership,
+        on_event_taken: None,
         on_thread_released: options.on_thread_released,
         stop_foreign_provider_processes: options.stop_foreign_provider_processes,
     });
@@ -339,6 +348,78 @@ fn build_test_host<S: ?Sized>(store: Rc<S>, orchestrated: Rc<dyn HostThreadStore
     }
 
     TestHost { orchestrator, adapter, adapters, store, ingestion, checkpoints, snapshots, logger, launch_configs, clock, published: Rc::default() }
+}
+
+/// A host-originated domain event as ingestion hands it over, not yet stamped with its `seq`. A payload its type cannot hold is a mistake of the test.
+#[track_caller]
+pub fn domain_event(event_id: &str, thread_id: &str, at: &str, r#type: &str, payload: Value) -> DomainEvent {
+    let event = json!({
+        "seq": 0, "eventId": event_id, "threadId": thread_id, "type": r#type, "payload": payload, "occurredAt": at,
+        "commandId": null, "causationEventId": null, "metadata": {},
+    });
+    let read: DomainEvent = serde_json::from_value(event).unwrap();
+    assert!(read.event_type().is_some(), "{type}: {}", rt::json::stringify(&read));
+    read
+}
+
+/// A session state the provider reported, through the sink. Nothing is settled after it.
+pub async fn session_set<S: ?Sized>(host: &TestHost<S>, thread_id: &str, session: Value) {
+    thread_local!(static SEQ: Cell<i64> = const { Cell::new(0) });
+    SEQ.set(SEQ.get() + 1);
+    let event_id = format!("thread-event-{}", SEQ.get());
+    let event = domain_event(&event_id, thread_id, &host.clock.now_iso(), "thread.session-set", json!({ "session": session }));
+    host.orchestrator.ingestion_sink(thread_id, vec![event]).await.unwrap();
+}
+
+/// The provider finished its turn: a session leaving `running` settles every unsettled turn; the child stays live. Then a drain.
+pub async fn complete_turn<S: ?Sized>(host: &TestHost<S>, thread_id: &str) {
+    session_set(host, thread_id, json!({ "status": "ready", "activeTurnId": null })).await;
+    host.settle().await.unwrap();
+}
+
+/// An activity row through the sink: `activity`'s fields over an info row of no turn, made now.
+pub async fn push_activity<S: ?Sized>(host: &TestHost<S>, thread_id: &str, activity: Value) {
+    let at = host.clock.now_iso();
+    let mut row = json!({
+        "kind": "activity", "tone": "info", "summary": activity["activityKind"], "payload": {}, "turnId": null, "createdAt": at, "updatedAt": at,
+    });
+    row.as_object_mut().unwrap().extend(activity.as_object().unwrap().clone());
+    let event_id = format!("ingest-{}", activity["id"].as_str().unwrap());
+    let event = domain_event(&event_id, thread_id, &at, "thread.activity-appended", json!({ "activity": row }));
+    host.orchestrator.ingestion_sink(thread_id, vec![event]).await.unwrap();
+}
+
+/// An approval request, parked the way ingestion parks one.
+pub async fn open_approval<S: ?Sized>(host: &TestHost<S>, request_id: &str, thread_id: &str) {
+    let row = json!({
+        "id": format!("approval:{request_id}"), "tone": "approval", "activityKind": "approval.requested", "summary": "Run a command?",
+        "payload": { "requestId": request_id, "requestKind": "command" },
+    });
+    push_activity(host, thread_id, row).await;
+}
+
+/// What an adapter's `project_history` makes of `snapshot`, every event stamped `created_at`.
+pub fn history_events(snapshot: &ThreadSnapshot, created_at: &str) -> Vec<RuntimeEvent> {
+    let mut out = vec![];
+    for turn in &snapshot.turns {
+        let id = &turn.id;
+        let mut push = |suffix: &str, r#type: &str, payload: Value, more: Value| {
+            let mut event = json!({
+                "eventId": format!("h-{id}-{suffix}"), "threadId": snapshot.thread_id, "createdAt": created_at, "turnId": id, "type": r#type,
+                "payload": payload, "raw": { "source": HISTORICAL_RAW_SOURCE, "payload": null },
+            });
+            event.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            out.push(serde_json::from_value(event).unwrap());
+        };
+        push("start", "turn.started", json!({}), json!({}));
+        for (index, item) in turn.items.iter().enumerate() {
+            let item_type = if item["role"] == "user" { "user_message" } else { "assistant_message" };
+            let payload = json!({ "itemType": item_type, "status": "completed", "title": item["text"], "detail": item["text"] });
+            push(&index.to_string(), "item.completed", payload, json!({ "itemId": format!("h-{id}-{index}") }));
+        }
+        push("end", "turn.completed", json!({ "state": "completed", "tokenUsage": { "usageStatus": "unavailable" } }), json!({}));
+    }
+    out
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use super::*;
 use crate::devices::toolchain::download::DownloadFn;
 use async_trait::async_trait;
 use rt::abort::AbortController;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 fn launch(console_port: i64, grpc_port: i64) -> EmulatorLaunch {
@@ -55,8 +55,6 @@ fn ports_order_and_serials() {
     assert_eq!(grpc_port_for(5554), 8554);
     assert_eq!(grpc_port_for(5682), 8618);
     assert_eq!(serial_of(5586), "emulator-5586");
-    assert_eq!(console_port_of("emulator-5586"), Some(5586));
-    assert_eq!(console_port_of("R58M"), None);
 }
 
 /// ports: skips taken ports and ports busy on the machine (console, adb +1, gRPC)
@@ -131,7 +129,6 @@ async fn boot_wait_fails_at_once_without_a_renderer() {
             failed: Some(Rc::new(move || Box::pin(async move { Ok(emulator_log_failure(log)) }))),
             signal: AbortController::new().signal(),
             timeout_ms: 0,
-            poll_ms: None,
         })
     };
     let error = wait(NO_DISPLAY_LOG, "").await.unwrap_err();
@@ -157,17 +154,29 @@ pub struct Machine {
     pub files: RefCell<HashMap<String, String>>,
     /// What `spawn_detached` does; its answer is the pid.
     pub on_spawn: Option<Box<dyn Fn(&Machine, DetachedSpawn) -> i64>>,
+    /// Its processes cannot be read or signalled.
+    pub unreachable: Cell<bool>,
+    /// The answer of a `spawn_detached` that started its program got lost.
+    pub spawn_unanswered: Cell<bool>,
+    /// Its files cannot be read.
+    pub files_unreadable: Cell<bool>,
+}
+impl Machine {
+    fn reach(&self) -> rt::Result<()> {
+        if self.unreachable.get() { Err(Error::new("reading the box failed: no answer")) } else { Ok(()) }
+    }
 }
 #[async_trait(?Send)]
 impl ProcSource for Machine {
     async fn proc_stat(&self, pid: i64) -> rt::Result<Option<ProcStat>> {
+        self.reach()?;
         Ok(self.procs.borrow().iter().find(|proc| proc.stat.pid == pid).map(|proc| proc.stat.clone()))
     }
     async fn environ(&self, pid: i64) -> rt::Result<Option<Env>> {
         Ok(self.procs.borrow().iter().find(|proc| proc.stat.pid == pid).map(|proc| proc.env.clone()))
     }
     async fn cmdline(&self, _: i64) -> rt::Result<Vec<String>> {
-        unreachable!()
+        Ok(vec!["node".into(), crate::devices::android::hub::HUB_LAUNCHER.clone()])
     }
 }
 #[async_trait(?Send)]
@@ -179,9 +188,13 @@ impl DeviceExecutor for Machine {
         unreachable!()
     }
     async fn spawn_detached(&self, _: &str, _: &[String], options: DetachedSpawn) -> rt::Result<i64> {
-        Ok((self.on_spawn.as_ref().unwrap())(self, options))
+        let pid = (self.on_spawn.as_ref().unwrap())(self, options);
+        if self.spawn_unanswered.get() { Err(Error::new("node did not start in the box: no answer")) } else { Ok(pid) }
     }
     async fn read_text(&self, path: &str) -> rt::Result<Option<String>> {
+        if self.files_unreadable.get() {
+            return Err(Error::new("reading the box failed: no answer"));
+        }
         Ok(self.files.borrow().get(path).cloned())
     }
     async fn write_text(&self, _: &str, _: &str, _: Option<u32>) -> rt::Result<()> {
@@ -193,32 +206,34 @@ impl DeviceExecutor for Machine {
     async fn mkdir(&self, _: &str, _: Option<u32>) -> rt::Result<()> {
         unreachable!()
     }
-    async fn remove(&self, _: &str) -> rt::Result<()> {
-        unreachable!()
+    async fn remove(&self, path: &str) -> rt::Result<()> {
+        self.files.borrow_mut().remove(path);
+        Ok(())
     }
     async fn rename(&self, _: &str, _: &str) -> rt::Result<()> {
         unreachable!()
     }
-    async fn list(&self, _: &str) -> rt::Result<Vec<String>> {
-        unreachable!()
+    async fn list(&self, path: &str) -> rt::Result<Vec<String>> {
+        Ok(self.files.borrow().keys().filter_map(|file| file.strip_prefix(path)?.strip_prefix('/').map(String::from)).collect())
     }
     async fn proc_stats(&self) -> rt::Result<Vec<ProcStat>> {
         Ok(self.procs.borrow().iter().map(|proc| proc.stat.clone()).collect())
     }
     async fn signal(&self, pgid: Option<i64>, pid: i64, signal: Signal) -> rt::Result<bool> {
+        self.reach()?;
         self.signals.borrow_mut().push(format!("{signal} {} {pid}", pgid.map_or("-".into(), |pgid| pgid.to_string())));
         // The emulator dies on any signal to it or its group.
         self.procs.borrow_mut().retain(|proc| proc.stat.pid != pid && Some(proc.stat.pgrp) != pgid);
         Ok(true)
     }
     async fn tcp_rows(&self) -> rt::Result<Vec<TcpRow>> {
-        unreachable!()
+        Ok(Vec::new())
     }
     async fn is_port_free(&self, _: i64) -> rt::Result<bool> {
         unreachable!()
     }
     async fn pick_free_port(&self) -> rt::Result<i64> {
-        unreachable!()
+        Ok(20_001)
     }
     async fn mem_available(&self) -> rt::Result<Option<i64>> {
         unreachable!()

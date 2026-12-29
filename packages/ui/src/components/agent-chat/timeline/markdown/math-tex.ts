@@ -1,5 +1,5 @@
 /**
- * `\(…\)` and `\[…\]` math (spec §4), the delimiters GPT and Codex write.
+ * `\(…\)` and `\[…\]` math, the delimiters GPT and Codex write.
  *
  * Two `micromark` constructs, both keyed on the backslash and tried before
  * CommonMark's character escape, so whenever one declines, `\(` and `\[` are
@@ -32,21 +32,21 @@
 
 // Adapted from T3 Code (MIT): patches/micromark-extension-llm-math@3.1.0.patch (dev/lib/math-tex-text.js, dev/lib/math-tex-flow.js)
 
-/** The `micromark` character codes this file cares about. */
-const BACKSLASH = 92;
+/** The `micromark` character codes the math constructs here and in `math.ts` read. */
+export const BACKSLASH = 92;
 const LEFT_PARENTHESIS = 40;
 const RIGHT_PARENTHESIS = 41;
 const LEFT_SQUARE_BRACKET = 91;
 const RIGHT_SQUARE_BRACKET = 93;
-const GRAVE_ACCENT = 96;
+export const GRAVE_ACCENT = 96;
 const COMMA = 44;
-const SPACE = 32;
-const TAB = -2;
-const VIRTUAL_SPACE = -1;
+export const SPACE = 32;
+export const TAB = -2;
+export const VIRTUAL_SPACE = -1;
 /** Four columns: an indent of four or more is indented code, not a fence. */
 const TAB_SIZE = 4;
 
-type Code = number | null;
+export type Code = number | null;
 export type State = (code: Code) => State | undefined;
 
 interface TokenLike {
@@ -93,7 +93,7 @@ function markdownSpace(code: Code): boolean {
   return code === SPACE || code === TAB || code === VIRTUAL_SPACE;
 }
 
-function isDigit(code: Code): boolean {
+export function isDigit(code: Code): boolean {
   return code !== null && code >= 48 && code <= 57;
 }
 
@@ -242,9 +242,7 @@ function tokenizeMathTexText(
  */
 export const mathTexText: TexConstruct = {
   name: "mathTexText",
-  tokenize(effects, ok, nok) {
-    return tokenizeMathTexText.call(this, effects, ok, nok);
-  },
+  tokenize: tokenizeMathTexText,
   // A backslash right after a backslash is the second half of an escape.
   previous(code) {
     return code !== BACKSLASH;
@@ -393,7 +391,5 @@ function tokenizeMathTexFlow(
 export const mathTexFlow: TexConstruct = {
   name: "mathTexFlow",
   concrete: true,
-  tokenize(effects, ok, nok) {
-    return tokenizeMathTexFlow.call(this, effects, ok, nok);
-  }
+  tokenize: tokenizeMathTexFlow
 };

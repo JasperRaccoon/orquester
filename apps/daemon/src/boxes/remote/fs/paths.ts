@@ -1,5 +1,5 @@
 /**
- * Host path ⇄ box path for the file features of box projects (spec §8.6, §8.7).
+ * Host path ⇄ box path for the file features of box projects.
  *
  * Every path that enters or leaves a file route is a host path (POSIX, absolute):
  * the UI, the session records and every path-keyed store know only those. A box
@@ -50,10 +50,6 @@ export class BoxPaths {
   /** Box path joined from a box directory and plain segments. */
   join(boxDir: string, ...segments: string[]): string {
     return this.api.join(boxDir, ...segments);
-  }
-
-  dirname(boxPath: string): string {
-    return this.api.dirname(boxPath);
   }
 }
 

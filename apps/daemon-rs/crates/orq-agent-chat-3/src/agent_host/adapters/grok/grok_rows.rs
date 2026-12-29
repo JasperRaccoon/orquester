@@ -5,6 +5,7 @@ use orq_adapter_grok_2::agent_host::adapters::grok::normalize::{GrokEventStamp, 
 use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeEvent;
 use rt::json;
+pub use rt::json::with;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -44,12 +45,6 @@ pub fn grok_normalizer(thread_id: &str, session_id: &str, turn: TurnCursor) -> G
 /// `stopBackgroundTasks()`.
 pub fn stop(grok: &GrokNormalizer) -> Vec<RuntimeEvent> {
     grok.stop_background_tasks(GrokStopNotes::default())
-}
-
-/// `{ ...base, ...overrides }`.
-pub fn with(mut base: Value, overrides: Value) -> Value {
-    json::spread(base.as_object_mut().unwrap(), &overrides);
-    base
 }
 
 /// The events of type `kind`, as JSON.

@@ -16,18 +16,10 @@ export function dropdownPanelMaxWidth(viewportWidth: number, margin: number): nu
 }
 
 /**
- * Where the panel sits horizontally.
- *
- * It is anchored to its trigger — its right edge on the trigger's for
- * `align: "right"`, its left edge on the trigger's otherwise — and that anchor
- * is returned unchanged whenever the panel fits, so every dropdown that fitted
- * before sits exactly where it did. Only a panel that would leave the viewport
- * (less `margin`) is clamped back inside as a `left`: a right-aligned `w-72`
- * under a chip on a 360px phone used to start off the left edge (fix round 1,
- * the goal popover of goals §8.2).
- *
- * `panelWidth` is `null` before the panel has been measured; the anchor is the
- * first guess, and the measurement that follows corrects it before paint.
+ * Where the panel sits horizontally: anchored to the trigger's edge for
+ * `align`; a panel that would leave the viewport (less `margin`) is clamped
+ * inside as a `left`. `panelWidth` is `null` before the panel has been
+ * measured, and the anchor is returned.
  */
 export function dropdownHorizontalPosition(input: {
   align: "left" | "right";
@@ -59,7 +51,7 @@ export type DropdownRole = "menu" | "dialog";
 
 /**
  * Marks a control that must never take focus by itself: a destructive one,
- * which the Enter that follows an open would fire (fix round 2 — "Clear goal"
+ * which the Enter that follows an open would fire ("Clear goal"
  * as the goal popover's only action).
  */
 export const DROPDOWN_DESTRUCTIVE_ATTRIBUTE = "data-destructive";

@@ -1,4 +1,4 @@
-//! The token broker's rules (spec 2026-10-19 boxes §7): only access tokens leave, box sessions never count as refreshers, concurrent
+//! The token broker's rules: only access tokens leave, box sessions never count as refreshers, concurrent
 //! requests share one refresh, a host-local holder's CLI re-reads the file (the daemon refreshes above the floor, or with no usable
 //! token left; a Claude CLI holding its refresh lock is waited for), invalid_grant reaches the box.
 use super::*;
@@ -260,6 +260,40 @@ async fn a_host_local_claude_holder() {
     w.files.lock_ages.borrow_mut().insert(claude_lock(), 5 * MIN);
     write("claude-access-OLD", 30 * MIN);
     assert_eq!(ask().await, "claude-access-NEW");
+}
+
+/// a waiting request whose CLI releases its refresh lock without a new token, or leaves it to go stale: the daemon refreshes then
+#[rt::test(paused)]
+async fn a_wait_ends_with_the_refresh_lock() {
+    let w = world();
+    w.host_local.borrow_mut().insert(CLAUDE_ID.into());
+    let broker = create_agent_token_broker(w.deps.clone());
+    // A request that found the lock 2 s old, once it waits.
+    let waiting = async || {
+        w.refresh_calls.borrow_mut().clear();
+        w.files.lock_ages.borrow_mut().insert(claude_lock(), 2_000);
+        w.files.write(&claude_path(), &claude("claude-access-OLD", NOW + 4 * MIN));
+        let pending = start(&broker, request(Claude, CLAUDE_ID), AbortSignal::never());
+        settle(|| w.files.watcher_count(&claude_lock()) == 1).await.unwrap();
+        turns(20).await;
+        pending
+    };
+
+    // Its refresh failed: the lock is gone, the file as it was.
+    let released = waiting().await;
+    assert_eq!(calls(&w), [], "the CLI may be renewing");
+    w.files.release_lock(&claude_lock());
+    assert_eq!(released.await.unwrap().access_token, "claude-access-NEW");
+
+    // It crashed: nothing touches the lock again.
+    let crashed = waiting().await;
+    w.files.lock_ages.borrow_mut().insert(claude_lock(), 60_000);
+    rt::time::advance(57_999).await;
+    assert_eq!(calls(&w), []);
+    rt::time::advance(1).await;
+    assert_eq!(crashed.await.unwrap().access_token, "claude-access-NEW");
+    assert_eq!(calls(&w), [call(Claude, CLAUDE_ID, true)]);
+    assert_eq!(w.files.watcher_count(&claude_lock()), 0);
 }
 
 /// a waiting request whose holder's session ends: the daemon refreshes then

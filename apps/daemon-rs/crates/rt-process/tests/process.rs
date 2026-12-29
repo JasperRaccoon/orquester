@@ -211,7 +211,6 @@ fn run_sync(s: &Value) -> Value {
     let file = s["file"].as_str().unwrap();
     let done = match s["kind"].as_str().unwrap() {
         "execFileSync" => exec_file_sync(file, &args(s), options),
-        "execSync" => exec_sync(file, options),
         _ => match spawn_sync(file, &args(s), options) {
             Ok(r) => {
                 return json!({
@@ -369,8 +368,6 @@ fn signal_names_parse_and_print() {
 
 #[test]
 fn facts_about_this_process() {
-    assert!(memory_usage().rss > 1_000_000);
-    assert!(resource_usage().max_rss > 1000);
     assert!(node_path().ends_with("node"));
     assert!(node_version().starts_with('v'), "{}", node_version());
 }
@@ -458,5 +455,19 @@ no
   stderr: ''
 }"
         );
+    });
+}
+
+#[test]
+fn a_listener_that_panics_does_not_keep_exit_and_close_waiting() {
+    run_test(false, async {
+        let child = spawn("sh", &["-c", "echo out; sleep 0.05"], SpawnOptions::default()).unwrap();
+        child.stdout().on_data(|_| panic!("on data"));
+        child.on_exit(|_, _| panic!("on exit"));
+        child.on_close(|_, _| panic!("on close"));
+        let (exited, closed) = (child.exited(), child.close_event());
+        let both = async { (exited.await, closed.await) };
+        let (exited, closed) = tokio::time::timeout(std::time::Duration::from_secs(60), both).await.expect("both are told");
+        assert_eq!((exited.unwrap().code, closed.unwrap().code), (Some(0), Some(0)));
     });
 }

@@ -1,5 +1,5 @@
 /**
- * "Add a marketplace" (agent profile spec §7.4): a GitHub `owner/repo`, a git
+ * "Add a marketplace": a GitHub `owner/repo`, a git
  * URL or a local path, an optional ref and name. Marketplaces are added and
  * removed, never edited. Rules: `marketplace.logic.ts`.
  */
@@ -57,11 +57,26 @@ export const MarketplaceEditor: React.FC = () => {
   );
 };
 
-const SOURCE_OPTIONS: { id: MarketplaceSourceType; label: string; shortLabel?: string }[] = [
-  { id: "github", label: "GitHub" },
-  { id: "git", label: "Git URL", shortLabel: "Git" },
-  { id: "path", label: "Local path", shortLabel: "Path" }
+const SOURCE_OPTIONS: { value: MarketplaceSourceType; label: string; shortLabel?: string }[] = [
+  { value: "github", label: "GitHub" },
+  { value: "git", label: "Git URL", shortLabel: "Git" },
+  { value: "path", label: "Local path", shortLabel: "Path" }
 ];
+
+/** Where the marketplace comes from: the one field each source type asks for. */
+const SOURCE_FIELDS: Record<
+  MarketplaceSourceType,
+  { key: "repo" | "url" | "path"; label: string; placeholder: string; hint?: string; inputMode?: "url" }
+> = {
+  github: {
+    key: "repo",
+    label: "Repository",
+    placeholder: "anthropics/claude-plugins-official",
+    hint: "owner/repo, or a github.com URL."
+  },
+  git: { key: "url", label: "Git URL", placeholder: "https://git.example.com/team/plugins.git", inputMode: "url" },
+  path: { key: "path", label: "Folder", placeholder: "~/plugins/my-marketplace", hint: "A path on the server." }
+};
 
 const MarketplaceFormView: React.FC<{
   form: MarketplaceForm;
@@ -75,49 +90,7 @@ const MarketplaceFormView: React.FC<{
   const wide = useEditorWide();
   const errors = showErrors ? validation.errors : {};
   const sourceId = `${ids}-source`;
-  const source =
-    form.type === "github" ? (
-      <Field id={sourceId} label="Repository" required error={errors.source} hint="owner/repo, or a github.com URL.">
-        <TextInput
-          id={sourceId}
-          mono
-          value={form.repo}
-          placeholder="anthropics/claude-plugins-official"
-          autoFocus={!touch}
-          invalid={Boolean(errors.source)}
-          aria-required
-          aria-describedby={describedBy(sourceId, errors.source, true)}
-          onChange={(event) => onChange({ repo: event.target.value })}
-        />
-      </Field>
-    ) : form.type === "git" ? (
-      <Field id={sourceId} label="Git URL" required error={errors.source}>
-        <TextInput
-          id={sourceId}
-          mono
-          inputMode="url"
-          value={form.url}
-          placeholder="https://git.example.com/team/plugins.git"
-          invalid={Boolean(errors.source)}
-          aria-required
-          aria-describedby={describedBy(sourceId, errors.source)}
-          onChange={(event) => onChange({ url: event.target.value })}
-        />
-      </Field>
-    ) : (
-      <Field id={sourceId} label="Folder" required error={errors.source} hint="A path on the server.">
-        <TextInput
-          id={sourceId}
-          mono
-          value={form.path}
-          placeholder="~/plugins/my-marketplace"
-          invalid={Boolean(errors.source)}
-          aria-required
-          aria-describedby={describedBy(sourceId, errors.source, true)}
-          onChange={(event) => onChange({ path: event.target.value })}
-        />
-      </Field>
-    );
+  const source = SOURCE_FIELDS[form.type];
   const nameMessage = nameError ?? errors.name;
 
   return (
@@ -126,7 +99,20 @@ const MarketplaceFormView: React.FC<{
         <div className="text-xs font-medium text-neutral-300">Source</div>
         <Segmented label="Source" options={SOURCE_OPTIONS} value={form.type} onChange={(type) => onChange({ type })} />
       </div>
-      {source}
+      <Field id={sourceId} label={source.label} required error={errors.source} hint={source.hint}>
+        <TextInput
+          id={sourceId}
+          mono
+          inputMode={source.inputMode}
+          value={form[source.key]}
+          placeholder={source.placeholder}
+          autoFocus={!touch}
+          invalid={Boolean(errors.source)}
+          aria-required
+          aria-describedby={describedBy(sourceId, errors.source, source.hint)}
+          onChange={(event) => onChange({ [source.key]: event.target.value })}
+        />
+      </Field>
       <div className={wide ? "grid grid-cols-2 gap-4" : "space-y-5"}>
         {form.type !== "path" ? (
           <Field id={`${ids}-ref`} label="Branch, tag or commit" optional error={errors.ref}>

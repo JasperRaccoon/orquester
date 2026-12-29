@@ -16,6 +16,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     McpAppReference, RuntimeEvent, html_render_reference_of_activity_payload, mcp_app_reference_of_activity_payload, slim_activity_payload,
 };
 use orq_html_preview_1::agent_host::adapters::grok::fixtures::{agent_frames, read_capture};
+use orq_html_preview_1::agent_host::adapters::grok::testing::spawn_frames::{SUB_A, SUB_B, completion, spawn_end, spawn_start, text_answer};
 use rt::json;
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -102,39 +103,8 @@ fn a_cli_end_after_the_adapters_close_lands_once() {
 
 // --- spawn_subagent → the roster ---
 
-/// The vendor block of `spawn_subagent`. `kind` is not captured for this tool; `other` is in the CLI's kind vocabulary and nothing reads it.
-fn spawn_tool() -> Value {
-    json!({ "version": 1, "name": "spawn_subagent", "kind": "other", "namespace": "grok_build", "label": "Spawn Subagent", "read_only": false })
-}
-
-/// Subagent ids are UUIDv7 ("Subagent id must be a UUIDv7", the CLI's own message).
-const SUB_A: &str = "01a0c1a9-7b2e-7c3d-8e4f-0123456789ab";
-const SUB_B: &str = "01a0c1aa-1111-7222-8333-444455556666";
 /// A background shell's id: the CLI's task ids are UUIDv7 too (fixture 11's starts `01a0c1a7`).
 const SHELL: &str = "01a0c1a7-3335-7fc3-894b-56f0bb60a6db";
-
-fn spawn_start(call_id: &str, input: Value) -> Value {
-    json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": call_id,
-        "title": "spawn_subagent",
-        "rawInput": input,
-        "_meta": { "x.ai/tool": spawn_tool() },
-    })
-}
-
-fn spawn_end(call_id: &str, status: &str, text: &str, raw_output: Option<Value>) -> Value {
-    let mut update = json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": call_id,
-        "status": status,
-        "content": [{ "type": "content", "content": { "type": "text", "text": text } }],
-    });
-    if let Some(raw_output) = raw_output {
-        update["rawOutput"] = raw_output;
-    }
-    update
-}
 
 /// The one agent a launch starts (or reopens).
 fn started_by(grok: &GrokNormalizer, call_id: &str, input: Value) -> Value {
@@ -146,21 +116,6 @@ fn started_by(grok: &GrokNormalizer, call_id: &str, input: Value) -> Value {
 /// The agent's end row, if the frame ended it.
 fn ended_by(grok: &GrokNormalizer, end: Value) -> Vec<Value> {
     only(&acp(grok, end), "task.completed")
-}
-
-/// The foreground completion tag: the child ran to its end (`SubagentCompletedOutput`).
-fn completion(subagent_id: Option<&str>) -> Option<Value> {
-    let mut tag = json!({ "type": "SubagentCompleted" });
-    if let Some(id) = subagent_id {
-        tag["subagent_id"] = id.into();
-    }
-    Some(tag)
-}
-
-/// A spawn's text answer: a background launch's, or a foreground one the CLI moved to the background ("Subagent took longer than the foreground
-/// budget and was moved to the background…", the binary's own string). T3's tests name the `Text` shape; not captured here.
-fn text_answer(subagent_id: &str, lead: &str) -> Option<Value> {
-    Some(json!({ "type": "Text", "text": format!("{lead}\nsubagent_id: {subagent_id}\ntype: general-purpose\ndescription: run tests") }))
 }
 
 const STARTED: &str = "Subagent started.";
@@ -387,6 +342,37 @@ fn a_refused_resume_leaves_the_agent_running() {
     let refused = ended_by(&grok, spawn_end("call-s2", "failed", "The source subagent is still running.", None));
     assert!(refused.is_empty(), "the refusal ends the call, never the agent it named");
     assert_eq!(table(&task_rows(&stop(&grok)), &["payload.taskId"]), json!([["call-bg"]]), "still live, so still closed on Stop");
+}
+
+/// a resume of a running agent renames it only once the CLI took it
+#[test]
+fn a_resume_of_a_running_agent_renames_it_only_once_taken() {
+    let request = json!({ "prompt": "Continue.", "description": "fix the flaky test", "subagent_type": "explore", "resume_from": SUB_B });
+    let named = ["payload.title", "payload.role"];
+    let refused = normalizer();
+    background_launched(&refused);
+    let started = started_by(&refused, "call-s2", request.clone());
+    let start_names = ["payload.title", "payload.description", "payload.role"];
+    assert_eq!(table(&[started], &start_names), json!([["run tests", "run tests", null]]));
+    ended_by(&refused, spawn_end("call-s2", "failed", "The source subagent is still running.", None));
+    assert_eq!(table(&task_rows(&stop(&refused)), &named), json!([["run tests", null]]), "it never received the request");
+
+    let taken = normalizer();
+    background_launched(&taken);
+    started_by(&taken, "call-s2", request.clone());
+    let end = ended_by(&taken, spawn_end("call-s2", "completed", "fixed", completion(None)));
+    assert_eq!(table(&end, &named), json!([["fix the flaky test", "explore"]]));
+
+    // The source ends between the call and its spawn: the run the spawn opens is the request's.
+    let reopened = normalizer();
+    background_launched(&reopened);
+    started_by(&reopened, "call-s2", request);
+    let mut rows = finished(&reopened, SUB_B, Some("sub-ok"));
+    rows.extend(private(&reopened, json!({ "sessionUpdate": "subagent_spawned", "subagent_id": SUB_A, "resumed_from": SUB_B })));
+    assert_eq!(
+        table(&task_rows(&rows), &["type", "payload.title", "payload.role"]),
+        json!([["task.completed", "run tests", null], ["task.started", "fix the flaky test", "explore"]])
+    );
 }
 
 /// a resume that opens no run carries no prompt: the agent was never given it
@@ -903,7 +889,6 @@ fn a_childs_session_state_never_becomes_the_parents() {
     let grok = with_child();
     let commands = |name: &str| json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": name, "description": "c" }] });
     acp(&grok, commands("compact"));
-    private(&grok, json!({ "sessionUpdate": "model_changed", "model_id": "grok-4.7" }));
     let mut events = child_frame(&grok, SUB_A, commands("only-the-childs"));
     events.extend(child_frame(&grok, SUB_A, json!({ "sessionUpdate": "session_info_update", "title": "Child's title" })));
     events.extend(child_frame(&grok, SUB_A, json!({ "sessionUpdate": "current_mode_update", "currentModeId": "plan" })));
@@ -916,7 +901,6 @@ fn a_childs_session_state_never_becomes_the_parents() {
     assert_eq!(grok.slash_commands().iter().map(|command| command.name.as_str()).collect::<Vec<_>>(), ["compact"]);
     assert!(only(&events, "thread.metadata.updated").is_empty(), "the child's title is not the thread's");
     assert!(!grok.is_plan_mode_active());
-    assert_eq!(grok.model_id().as_deref(), Some("grok-4.7"));
     assert_eq!(grok.context_size(), None, "the child's context size is not the thread's");
     assert!(only(&events, "thread.token-usage.updated").is_empty());
 }
@@ -932,6 +916,26 @@ fn a_childs_hooks_and_interactions_are_not_the_parents() {
     assert_eq!(events, [], "a hook row names no owner: a child's would land in the parent timeline");
     assert!(!grok.saw_permission_denied());
     assert!(!grok.approvals_were_self_resolved());
+}
+
+/// only a call the CLI asks about under support_permission says, resolved unasked, that approvals are off
+#[test]
+fn only_a_gated_call_resolved_unasked_says_approvals_are_off() {
+    let self_resolved = |file: &str| {
+        let grok = normalizer();
+        for frame in agent_frames(&read_capture(file)) {
+            let params = frame.params.unwrap_or_default();
+            match frame.method.as_deref() {
+                Some("session/update") => drop(grok.handle_session_update(&params)),
+                Some(method @ "_x.ai/session_notification") => drop(grok.handle_xai_notification(method, &params)),
+                _ => {}
+            }
+        }
+        grok.approvals_were_self_resolved()
+    };
+    assert!(!self_resolved("03b-bash-output-accumulation.ndjson"), "a shell command never asks");
+    assert!(!self_resolved("31-question-cancelled.ndjson"), "a question resolves two interactions, asking for none");
+    assert!(self_resolved("09b-permission-mode-auto.ndjson"), "a write asks wherever the setting reaches the CLI");
 }
 
 /// a child's words open its agent's own segment; its turn end closes it and leaves the parent's open
@@ -1054,6 +1058,44 @@ fn a_cancelled_listing_ends_the_task_once() {
     assert_eq!(stop(&grok), []);
 }
 
+/// a task first listed already finished is never started
+#[test]
+fn a_task_first_listed_finished_is_never_started() {
+    for status in ["completed", "failed", "cancelled"] {
+        let grok = normalizer();
+        assert_eq!(listing(&grok, json!([dev(json!({ "status": status }))])), [], "{status}");
+        assert_eq!(grok.background_task_run(SHELL), BackgroundTaskRun::Ended, "{status}");
+    }
+}
+
+/// an odd field of a listed task costs that field, never the listing
+#[test]
+fn an_odd_field_of_a_listed_task_costs_that_field() {
+    let grok = normalizer();
+    let odd = json!({ "task_id": SHELL, "command": "sleep 9", "status": 1, "kind": 2, "description": 3, "output_file": 4 });
+    assert_eq!(
+        table(&agent_rows(&listing(&grok, json!([null, odd]))), &["type", "payload.taskId", "payload.taskType", "payload.title", "payload.outputFile"]),
+        json!([["task.started", SHELL, "shell", "sleep 9", null]])
+    );
+}
+
+/// a listing whose tasks are not a list is one warning and ends no task, the parent's or a subagent's
+#[test]
+fn a_listing_whose_tasks_are_not_a_list_ends_no_task() {
+    for tasks in [json!(7), json!("none"), json!({})] {
+        let grok = normalizer();
+        spawned(&grok, SUB_A, "run tests");
+        for session_id in [SESSION, SUB_A] {
+            let task_id = format!("{session_id}-shell");
+            let listed = |tasks: Value| private_of(&grok, session_id, json!({ "sessionUpdate": "background_tasks", "tasks": tasks }));
+            listed(json!([dev(json!({ "task_id": task_id }))]));
+            let events: Vec<Value> = listed(tasks.clone()).iter().map(json::to_value).collect();
+            assert_eq!(table(&events, &["type"]), json!([["runtime.warning"]]));
+            assert!(matches!(grok.background_task_run(&task_id), BackgroundTaskRun::Running { .. }));
+        }
+    }
+}
+
 /// a revived shell's changes ride a status-less row; an unchanged listing still says nothing
 #[test]
 fn a_revived_shells_changes_ride_a_status_less_row() {
@@ -1165,7 +1207,7 @@ fn widget_frames() -> Vec<Value> {
 }
 
 /// Fixture 32's call as if it were the session tools' `html_render`: the same frames, the tool renamed, and `OkayOutput` joined as the CLI joins it
-/// (the text block, then the structuredContent as JSON, one per line) from what `jsonResult` answers (the reference as JSON text + the same object
+/// (the text block, then the structuredContent as JSON, one per line) from what `ok` answers (the reference as JSON text + the same object
 /// as structuredContent).
 fn html_render_through_use_tool(answered: &Value) -> Vec<Value> {
     let answered = json::stringify(answered);
@@ -1330,12 +1372,14 @@ fn a_session_tool_through_use_tool_is_never_an_app() {
     assert_eq!(page_of(&twice), page_reference());
 }
 
-// --- A shell's own process is what says it still runs (2026-10-23): the pid the CLI's `BackgroundTaskStarted` reports (fixture 11) rides the track ---
+// --- A shell's own process is what says it still runs: the pid the CLI's `BackgroundTaskStarted` reports (fixture 11) rides the track ---
 
 /// a background shell's pid is kept, so the host can tell a quiet shell from a gone one
 #[test]
 fn a_background_shells_pid_is_kept() {
     let grok = normalizer();
+    // The order of every capture: the start frame, which names no pid, then the call's answer.
+    backgrounded(&grok, "call-pid", SHELL);
     acp(
         &grok,
         json!({

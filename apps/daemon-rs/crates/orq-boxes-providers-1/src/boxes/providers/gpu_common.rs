@@ -45,16 +45,11 @@ pub async fn provider_request_worded(provider: &str, request: ProviderRequest, o
         let sentence = ["msg", "message"].into_iter().filter_map(|key| json::get_str(&failure.body, &[key])).map(str16::trim).find(|text| !text.is_empty());
         let coded = json::get_str(&failure.body, &["error"]).is_some_and(|code| !rt::re!(r"\s").test(code));
         if let Some(sentence) = sentence.filter(|_| coded) {
-            let message = format!("{provider}: {}", str16::slice(sentence, 0, 300));
+            let message = format!("{provider}: {}", str16::head(sentence, 300));
             return Err(ProviderHttpError::new(provider, failure.status, message, failure.body.clone()).into());
         }
     }
     Err(error)
-}
-
-/// [`ProviderHttpError`] with a 404: the instance (or resource) no longer exists.
-pub fn is_not_found(error: &Error) -> bool {
-    error.downcast_ref::<ProviderHttpError>().is_some_and(|error| error.status == 404)
 }
 
 /// A finite number from a provider field that may be a number, a numeric string, or missing: `num(data.get("x"))`, `num(&data["x"])`.
@@ -102,18 +97,12 @@ pub fn gpu_size_label(gpu: &BoxGpuInfo, extras: GpuSizeLabelExtras) -> String {
     parts.join(" · ")
 }
 
-/// [`checked_iso_time`] for a field that is a date string, which never fails.
-pub fn iso_time<'a>(value: impl Into<Option<&'a Value>>) -> Option<String> {
-    checked_iso_time(value).ok().flatten()
-}
-
-/// TS `isoTime`: ISO string from an epoch-seconds number, an ISO/date string, or `None`. A number out of a date's range is JS's
-/// `RangeError`.
-pub fn checked_iso_time<'a>(value: impl Into<Option<&'a Value>>) -> Result<Option<String>> {
+/// ISO string from an epoch number (seconds or milliseconds) or an ISO/date string; else `None`. A number out of a date's range is
+/// JS's `RangeError`.
+pub fn iso_time<'a>(value: impl Into<Option<&'a Value>>) -> Result<Option<String>> {
     match value.into() {
         Some(Value::Number(number)) => {
             let Some(value) = number.as_f64().filter(|value| value.is_finite() && *value > 0.0) else { return Ok(None) };
-            // Epoch seconds (providers here never send ms below year 2001 in seconds form).
             rt::date::Date::new(if value < 1e12 { value * 1000.0 } else { value }).to_iso_string().map(Some)
         }
         Some(Value::String(text)) if !text.is_empty() => Ok(rt::date::parse_ms(text).map(rt::date::iso)),
@@ -158,11 +147,6 @@ pub fn detached_start_command(posix_script: &str) -> String {
     format!(r#"f=$(mktemp) && echo {encoded} | base64 -d > "$f" && {{ nohup sh "$f" > "$f.log" 2>&1 & }}"#)
 }
 
-/// Fails with the signal's reason when aborted (between multi-call steps).
-pub fn throw_if_aborted(signal: &AbortSignal) -> Result<()> {
-    signal.throw_if_aborted()
-}
-
 // How the adapters read an answer TS only casts.
 
 /// `value ?? undefined`: a `null` counts as missing.
@@ -188,8 +172,8 @@ pub fn entries<'a>(value: impl Into<Option<&'a Value>>) -> Vec<(String, &'a Valu
     }
 }
 
-/// A field TS holds as a `string`, as `${value}` prints it.
-pub fn text<'a>(value: impl Into<Option<&'a Value>>) -> String {
+/// `${value}`: a missing field prints `undefined`.
+pub fn shown<'a>(value: impl Into<Option<&'a Value>>) -> String {
     value.into().map_or_else(|| "undefined".to_owned(), json::string)
 }
 
@@ -224,6 +208,11 @@ pub fn gone(detail: &str) -> ProviderInstanceStatus {
 /// `{ Authorization: "Bearer <apiKey>" }`.
 pub fn bearer(credentials: &ProviderCredentials, provider: &str) -> Result<IndexMap<String, String>> {
     Ok(IndexMap::from([("Authorization".to_owned(), format!("Bearer {}", require_credential(credentials, "apiKey", provider)?))]))
+}
+
+/// What an adapter read of a box's stored instance ref; fails when the ref lacks it.
+pub fn ref_field<T>(provider: &str, value: Option<T>, what: &str) -> Result<T> {
+    value.ok_or_else(|| Error::new(format!("{provider}: the box record has no {what}")))
 }
 
 #[cfg(test)]

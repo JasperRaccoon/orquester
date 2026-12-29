@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/step-report.ts
 //!
-//! Catalog family module `step-report` (`report_step_result`): spec 2026-11-10 §5.2, §8.
+//! Catalog family module `step-report` (`report_step_result`).
 //!
 //! Chat audience only. Every chat sees it (there is no per-chat tool switch), but it succeeds only for the current session of a running
 //! pass of an agent block that declared outcomes/outputs: the daemon finds that pass from the calling chat (the request's agent
@@ -10,16 +10,15 @@ use super::workflow_preview::expect_workflow_ok;
 use mcp_sdk::types::CallToolResult;
 use orq_api_5::api_pkg::{ToolsetId, WORKFLOW_LIMITS, workflow_routes};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, Tier, ToolAnnotations, ToolResultKind, ToolSpec, define_tool,
+    AnyOrquesterTool, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, Tier, ToolAnnotations, ToolSpec, chat_caller, define_tool,
 };
 use rt::json::{self, Map, Value};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 use zod::z;
 
-/// What the agent reads back on success (§5.2): the tool does not end the turn itself.
+/// What the agent reads back on success: the tool does not end the turn itself.
 pub const STEP_REPORT_RECORDED: &str = "Recorded. End your turn now.";
 
 /// The arguments, and the route's body as they stand.
@@ -46,14 +45,11 @@ fn report_step_result() -> AnyOrquesterTool {
         toolset: ToolsetId::ChatExtras,
         tier: Tier::Act.into(),
         annotations: ToolAnnotations { idempotent_hint: Some(true), open_world_hint: Some(false), ..MUTATING },
-        result_kind: ToolResultKind::Text,
     };
-    // No project, session or turn: nothing for the gate to card (never an approval card, §5.2).
+    // No project, session or turn: nothing for the gate to card (never an approval card).
     let scope = async |_: ReportArgs, _| Ok(ScopeClaim { writes: true, ..Default::default() });
     let run = async |args: ReportArgs, ctx: CallContext| {
-        if ctx.caller.thread().is_none() {
-            return Err(ToolError::new("TOOL_NOT_FOUND", "report_step_result is a chat tool.").into());
-        }
+        chat_caller(&ctx.caller, "report_step_result")?;
         // The executor binds the caller's agent principal: the route finds the step from it.
         let opts = DaemonRequestOptions { body: Some(json::to_value(&args)), ..Default::default() };
         expect_workflow_ok::<Value>(ctx.api.request(DaemonMethod::Post, workflow_routes::STEP_REPORT, opts).await?)?;
@@ -70,7 +66,3 @@ thread_local! {
 pub fn step_report_family() -> Rc<[AnyOrquesterTool]> {
     FAMILY.with(Rc::clone)
 }
-
-#[cfg(test)]
-#[path = "step_report_test.rs"]
-mod step_report_test;

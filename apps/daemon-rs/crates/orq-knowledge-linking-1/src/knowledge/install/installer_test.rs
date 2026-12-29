@@ -4,7 +4,7 @@
 //! (`testing.rs`): staging, verification, the prompt overlay, tiktoken's encodings, the smoke test (with the generated config), the atomic rename, and
 //! that no child sees the daemon's env or HOME.
 use super::*;
-use crate::knowledge::install::overlay::overlay_files;
+use crate::knowledge::install::overlay::{MYKG_PROMPTS_ROOT, overlay_files};
 use crate::knowledge::install::pins::{UV_BUILDS, uv_build_for};
 use crate::knowledge::install::testing::{
     FakeKnowledgeHost, FakeKnowledgeHostOptions, FakeModel, FakeModelOptions, FakeUvBuild, fake_knowledge_host, make_model, make_uv_build, pypi_wheel,
@@ -51,9 +51,9 @@ struct Harness {
 async fn harness() -> Harness {
     let root = temp_dir("orq-kg-installer-");
     let runtime_dir = root.join("appdir/daemon/plugins/knowledge-graph/runtime");
-    let uv = make_uv_build(root.path(), None).await.unwrap();
+    let uv = make_uv_build(root.path()).await.unwrap();
     let model = make_model(FakeModelOptions::default());
-    let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone(), now: None });
+    let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone() });
     Harness { root, runtime_dir, host, uv, model }
 }
 impl Harness {
@@ -64,7 +64,6 @@ impl Harness {
             signal,
             model: Some(model.clone()),
             encodings: Some(self.encodings()),
-            ..Default::default()
         }
     }
     async fn install_with(&self, release: &MykgRelease, signal: AbortSignal) -> Result<PluginInstalledVersion> {
@@ -163,12 +162,12 @@ async fn the_pinned_release_installs() {
     assert_eq!(sha256(read(&[&runtime.tiktoken_cache_dir, &key])), encoding.sha256);
 
     let manifest = read_knowledge_manifest(&version_dir).await.unwrap();
-    assert_eq!(manifest.mykg_version, MYKG_PINNED_VERSION);
-    assert_eq!(manifest.uv_version, h.uv.build.version);
-    assert_eq!(manifest.overlay.digest, overlay_digest("0.4", None).await.unwrap());
-    assert_eq!(manifest.overlay.files, overlaid);
-    assert_eq!(manifest.embedding_model.revision, h.model.spec.revision);
-    assert_eq!(manifest.tiktoken_encodings, Some(vec!["cl100k_base".to_owned()]));
+    assert_eq!(manifest["mykgVersion"], MYKG_PINNED_VERSION);
+    assert_eq!(manifest["uvVersion"], h.uv.build.version);
+    assert_eq!(manifest["overlay"]["digest"], overlay_digest("0.4", None).await.unwrap());
+    assert_eq!(manifest["overlay"]["files"], json!(overlaid));
+    assert_eq!(manifest["embeddingModel"]["revision"], h.model.spec.revision);
+    assert_eq!(manifest["tiktokenEncodings"], json!(["cl100k_base"]));
     let ready = KnowledgeReadyOptions { model: Some(h.model.spec.clone()), ..Default::default() };
     assert!(knowledge_runtime_ready(&h.runtime_dir, MYKG_PINNED_VERSION, &ready).await);
 
@@ -312,6 +311,17 @@ async fn each_failing_step_is_named() {
     };
     fail_uv("python", "no download for cpython-3.12");
     fails_at(h.install().await, KnowledgeInstallStep::Python, "uv python exited with code 2: error: no download");
+    let run = h.host.deps().run;
+    let blocked = run.clone();
+    h.host.deps.borrow_mut().run = Rc::new(move |command, args, options| {
+        // A file in the way of the build dir.
+        if args[0] == "python" {
+            fs::sync::write_file(&path::join(&[&options.cwd, "runtime"]), "x").unwrap();
+        }
+        blocked(command, args, options)
+    });
+    fails_at(h.install().await, KnowledgeInstallStep::Venv, "EEXIST");
+    h.host.deps.borrow_mut().run = run;
     fail_uv("pip", "hash mismatch for anthropic");
     fails_at(h.install().await, KnowledgeInstallStep::Packages, "hash mismatch");
     smoke(1, "", "ImportError: no module named mcp\n");

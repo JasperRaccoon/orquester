@@ -1,5 +1,5 @@
 /**
- * Publishing an agent page (spec 2026-10-14 §2.1, §2.2). Image cases derived
+ * Publishing an agent page. Image cases derived
  * from T3 Code (MIT): `apps/server/src/htmlRender/HtmlRender.test.ts`.
  */
 
@@ -55,7 +55,7 @@ test("publish stores the page with the bootstrap and answers the reference", asy
     html: "<h1>Hi</h1>",
     title: "  Quarterly chart  ",
     height: 5000,
-    heights: [[320, 400], [728, 280]]
+    measure: async () => [[320, 400], [728, 280]]
   });
   assert.deepEqual(reference, { attachmentId: PAGE_ID, title: "Quarterly chart", height: 2000, heights: [[320, 400], [728, 280]] });
   assert.equal(stored.length, 1);
@@ -64,7 +64,7 @@ test("publish stores the page with the bootstrap and answers the reference", asy
   assert.ok(stored[0]!.html.endsWith("<h1>Hi</h1>"));
 });
 
-test("measure runs on the prepared page when no heights were given; a throw publishes without", async (t) => {
+test("measure runs on the prepared page; a throw publishes without", async (t) => {
   const { deps } = await fixture(t);
   let measured = "";
   const withHeights = await publishHtmlRender(deps, {
@@ -124,6 +124,15 @@ test("a local image inside the project is inlined as a data URI", async (t) => {
   const html = stored[0]!.html;
   assert.ok(!html.includes(image), "no local path is left in the page");
   assert.equal(html.split(`data:image/png;base64,${PNG.toString("base64")}`).length - 1, 2);
+});
+
+test("an entry of the project whose name starts with two dots is inside it", async (t) => {
+  const { project, stored, deps } = await fixture(t);
+  await mkdir(join(project, "..assets"));
+  const image = join(project, "..assets", "chart.png");
+  await writeFile(image, PNG);
+  await publishHtmlRender(deps, { threadId: "t1", html: `<img src="${image}">`, title: "T", height: 200 });
+  assert.ok(stored[0]!.html.includes("data:image/png;base64,"));
 });
 
 test("an image outside the project is refused, symlinked in or not", async (t) => {
@@ -257,7 +266,7 @@ test("an image path swapped for a symlink after its realpath was checked cannot 
   assert.equal(await openInsideRoot(secret, project), null);
 });
 
-test("a FIFO in an image's place never blocks the open: refused at once, not waited on (S-M2)", { skip: process.platform === "win32" }, async (t) => {
+test("a FIFO in an image's place never blocks the open: refused at once, not waited on", { skip: process.platform === "win32" }, async (t) => {
   const project = await mkdtemp(join(tmpdir(), "orq-html-fifo-"));
   t.after(() => rm(project, { recursive: true, force: true }));
   const fifo = join(project, "chart.png");

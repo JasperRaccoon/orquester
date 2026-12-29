@@ -1,5 +1,5 @@
 /**
- * The agent roster, docked below the composer (§7.6).
+ * The agent roster, docked below the composer.
  *
  * What the product owner asked for, in the shape the Claude Code CLI has it:
  * the agents sit *below the input box* — a `main` row for the thread itself,
@@ -98,9 +98,8 @@ function mainRowVisuals(main: AgentRosterMainRow): {
   ping: boolean;
   statusLabel: string;
 } {
-  // Act-now pings, in-motion breathes, broken and resting are static — the
-  // three meanings colour is spent on, and the one dot in this surface allowed
-  // to ping.
+  // Act-now pings, in-motion breathes, broken and resting are static: the
+  // three meanings colour is spent on.
   if (main.awaitingUser) {
     return { tone: "warn", pulse: false, ping: true, statusLabel: "Waiting for you" };
   }
@@ -115,7 +114,7 @@ function mainRowVisuals(main: AgentRosterMainRow): {
 
 function mainRowMetrics(main: AgentRosterMainRow): string[] {
   const parts: string[] = [];
-  const model = formatSubagentModelLabel(main.model ?? null, main.effort ?? null);
+  const model = formatSubagentModelLabel(main.model ?? null, null);
   if (model) parts.push(model);
   parts.push(
     main.tokensUsed === null || main.tokensUsed === undefined
@@ -205,7 +204,7 @@ export function AgentRoster({
       >
         {main && visuals ? (
           <RosterMainRow
-            title={main.title ?? "main"}
+            title="main"
             tone={visuals.tone}
             pulse={visuals.pulse}
             ping={visuals.ping}
@@ -375,5 +374,3 @@ export function AgentRoster({
     </section>
   );
 }
-
-export default AgentRoster;

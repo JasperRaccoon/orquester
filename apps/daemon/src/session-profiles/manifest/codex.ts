@@ -28,7 +28,7 @@ export const codexPreparedSectionSchema = z
     /**
      * Directories Codex reads user skills from outside `CODEX_HOME` (`$HOME/.agents/skills`,
      * `$HOME/.agents/plugins`): the adapter switches every skill under them off per thread
-     * (`skills.config`, spec §6.2), together with the ones under the child's own `$HOME`.
+     * (`skills.config`), together with the ones under the child's own `$HOME`.
      */
     userSkillRoots: z.array(z.string()).optional()
   })

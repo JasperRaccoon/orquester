@@ -1,6 +1,6 @@
 import type React from "react";
 /**
- * Agent chat — component prop contracts (spec §7.1, §7.3–§7.6).
+ * Agent chat — component prop contracts.
  *
  * Shared props for the thread view and its child components.
  */
@@ -18,10 +18,6 @@ import type {
   RuntimeSubagent,
   SessionSummary
 } from "@orquester/api";
-// `RuntimeMode` MUST come from this path: the root `@orquester/api` declares a
-// `RuntimeMode` of its own (the client platform — `desktop-local` | …) whose
-// local declaration shadows the star re-export, so importing it from there
-// silently types the composer's permission-mode chip as a platform name.
 import type {
   AgentGoal,
   AgentPanelModel,
@@ -48,12 +44,9 @@ import type { TimelineForkInput } from "./timeline/context";
 import type { ComposerPendingRequests } from "./composer/composer-pending-send";
 
 /**
- * §7.1: **one** `AgentChatView` instance serves every chat tab in a project.
- * Switching tabs changes props, never the component identity, and the outgoing
- * thread's rows keep painting until the next thread's snapshot lands — so a
- * tab switch never flashes an empty timeline. While that hold is in effect
- * every row callback is a no-op, so a click lands on the thread the user is
- * actually looking at.
+ * MainView mounts one `AgentChatView` per chat tab; switching tabs is
+ * show/hide. While a held timeline paints (a reconnect, or a changed
+ * `session.id`) every row callback is a no-op.
  */
 export interface AgentChatViewProps {
   session: SessionSummary;
@@ -65,26 +58,26 @@ export interface AgentChatViewProps {
 export interface ChatTimelineProps {
   sessionId: string;
   rows: AgentChatTimelineRow[];
-  /** Live-follow is a render-visible flag, never a ref (§7.3). */
+  /** Live-follow is a render-visible flag, never a ref. */
   follow: boolean;
   onFollowChange: (follow: boolean) => void;
   disclosures: DisclosureState;
   onDisclosureChange: (patch: Partial<DisclosureState>) => void;
-  /** Bottom content inset published by the composer overlay (§7.4). */
+  /** Bottom content inset published by the composer overlay. */
   bottomInset: number;
   /** Offered only where the adapter declares `supportsConversationRollback`. */
   canRevert: boolean;
   /**
-   * "Rewind to here" on a user message (§5.5), confirmed in the row's own
+   * "Rewind to here" on a user message, confirmed in the row's own
    * popover: the conversation goes back to just before `messageId`, keeping
    * `targetTurnCount` turns, and the message returns to the composer. Files
    * are never touched. The view dispatches `actions.rewindTo(input)`.
    */
   onRevert: (input: { messageId: string; targetTurnCount: number }) => void;
   /**
-   * "Fork from here" on a settled message (thread lineage, spec 2026-10-14
-   * §6): a new chat tab whose conversation is this one's up to it. Absent:
-   * no fork is offered.
+   * "Fork from here" on a settled message: a
+   * new chat tab whose conversation is this
+   * one's up to it. Absent: no fork is offered.
    */
   onFork?: ((input: TimelineForkInput) => Promise<unknown> | void) | undefined;
   /** "Continue in another agent…" on the same messages a fork is offered on. Absent: not offered. */
@@ -112,15 +105,15 @@ export interface ChatTimelineProps {
    */
   onOpenFile: ((path: string) => void) | null;
   /**
-   * Fetch one item's full, unslimmed payload (§5.6 "load full output") — or,
+   * Fetch one item's full, unslimmed payload — or,
    * for a command whose output streamed (`source: "streamed"`), first its
-   * call's whole output as the host joins it (§6.3). `null` where nothing can
+   * call's whole output as the host joins it. `null` where nothing can
    * read it (an embed with no `itemOutput` loader): no "load full output",
    * "load the full summary" or "show full prompt" read is offered.
    */
   onLoadFullOutput: ((itemId: string, source?: FullOutputSource) => void) | null;
   /**
-   * Drill in to a subagent's own timeline (§7.6). `null` where there is no
+   * Drill in to a subagent's own timeline. `null` where there is no
    * drill-in (the embed): a spawn row lists its agents, not clickable.
    */
   onOpenAgent: ((agentId: string) => void) | null;
@@ -144,11 +137,11 @@ export interface ChatTimelineProps {
   canBackgroundTasks?: boolean;
   /** The user's Ctrl+B on one running tool call (`/background`). */
   onBackgroundTool?: (toolUseId: string) => void;
-  /** Overlaid, never a row: it must not change the list's content height (§7.3). */
+  /** Overlaid, never a row: it must not change the list's content height. */
   errorBanner: string | null;
   onDismissErrorBanner: () => void;
   /**
-   * Set by the drill-in (§7.6): `rows` are then THIS agent's, which the
+   * Set by the drill-in: `rows` are then THIS agent's, which the
    * drill-in projected itself (`useAgentChatDrillIn`) — the timeline renders
    * them as they are, as it renders the thread's. Its presence also forces
    * {@link readOnly}, because a child view dispatches no commands.
@@ -165,15 +158,14 @@ export interface ChatTimelineProps {
   retentionDropped?: boolean | undefined;
   /**
    * The roster the spawn row resolves against **at render time** — a persisted
-   * member count goes stale the moment a member finishes (§7.6).
+   * member count goes stale the moment a member finishes.
    */
   roster?: readonly RuntimeSubagent[] | undefined;
   /**
    * A drill-in's agent row as the drill-in knows it: the roster's, else the
    * last one it saw — the roster keeps 100 rows and evicts the oldest settled
-   * ones first (`drillInAgentRow`). Read instead of looking the row up in
-   * `roster`: its kind decides the shell pane and the empty copy. Absent: the
-   * roster's.
+   * ones first (`drillInAgentRow`), so the timeline never looks it up in
+   * `roster`. It decides the empty copy.
    */
   drilledAgent?: RuntimeSubagent | null | undefined;
   /**
@@ -184,14 +176,14 @@ export interface ChatTimelineProps {
   drilledAgentRemembered?: boolean | undefined;
   /**
    * The drill-in is a background shell's: its row says so, or, with no row at
-   * all, its items (`isBackgroundShellItems`). Absent: the drilled row's kind.
+   * all, its items (`isBackgroundShellItems`).
    */
   backgroundShell?: boolean | undefined;
   /** The project directory, so changed-file paths render workspace-relative. */
   projectPath?: string | undefined;
   /**
    * The current per-cwd skill names, so a sent message's `$mentions` are
-   * **re-chipped from the stored text** (§4.6.7) — no `isCommand` flag is
+   * **re-chipped from the stored text** — no `isCommand` flag is
    * persisted, the text is the record. Wired from the provider snapshot
    * (`timelineSkillNames`: every skill in the thread's cwd's overlay, else in
    * the machine-level catalogue — wider than the `$` menu, which offers only
@@ -200,8 +192,8 @@ export interface ChatTimelineProps {
   skills?: readonly string[] | undefined;
   /**
    * The remembered reading position to restore on mount and on every
-   * `sessionId` (or `agentId`) change: the thread's, from W11's 100-entry LRU
-   * (§7.2); a drill-in's, from the view's per-agent memory
+   * `sessionId` (or `agentId`) change: the thread's, from the client store's
+   * 100-entry LRU; a drill-in's, from the view's per-agent memory
    * (`roster/drill-in-memory.ts`), never that LRU. An absent or at-end
    * position opens at the end.
    */
@@ -209,9 +201,9 @@ export interface ChatTimelineProps {
   /**
    * Publishes the reading position as the user scrolls (one measurement per
    * frame). The thread's view passes its store's `rememberScroll`, which
-   * writes `slice.scroll`, sets `follow` from `atEnd` and persists the §7.2
-   * LRU entry at once — a no-op while the view paints a held timeline (the
-   * §7.1 paint hold). The timeline also writes the same action itself,
+   * writes `slice.scroll`, sets `follow` from `atEnd` and persists the
+   * LRU entry at once — a no-op while the view paints a held timeline
+   * (paint hold). The timeline also writes the same action itself,
    * debounced and flushed on unmount and on a thread switch: a second write
    * of the thread's LRU, never made for a drill-in. A drill-in hands the
    * position to its per-agent memory (`roster/drill-in-memory.ts`), never the
@@ -219,10 +211,10 @@ export interface ChatTimelineProps {
    */
   onScrollPositionChange?: ((position: TimelineScrollPosition) => void) | undefined;
   /**
-   * Older turns exist beyond everything the timeline holds (design
-   * 2026-09-23 §C "History page"): a "Load older turns" row sits above the
-   * first row. Never offered on a read-only surface or the drill-in. Absent
-   * means no.
+   * Older turns exist beyond everything the timeline holds:
+   * a "Load older turns" row sits above the
+   * first row. Never offered on a read-only
+   * surface or the drill-in. Absent means no.
    */
   historyHasOlder?: boolean | undefined;
   /** A page is loading: the row spins and cannot be pressed again. */
@@ -257,16 +249,16 @@ export type TimelineScrollPosition = Pick<
 
 export interface ChatComposerProps {
   sessionId: string;
-  /** The provider's catalog for the `/` and `$` menus (§4.6.7). */
+  /** The provider's catalog for the `/` and `$` menus. */
   provider: ProviderSnapshot | null;
   modelSelection: ModelSelection | null;
   runtimeMode: RuntimeMode;
   interactionMode: InteractionMode;
-  /** Shown only where `capabilities.showPlanModeToggle` (§4.4). */
+  /** Shown only where `capabilities.showPlanModeToggle`. */
   showPlanModeToggle: boolean;
   accountLabel: string | null;
   /**
-   * The §3.4 account picker. Omitted (or empty) keeps the chip a label —
+   * The account picker. Omitted (or empty) keeps the chip a label —
    * an OpenCode thread runs under its server's identity and has nothing to
    * pick. `accountSwitchEnabled` is open for an idle chat and for a busy one
    * a stop can clear (`chatAccountSwitchGate`; the view turns a busy pick into
@@ -284,19 +276,18 @@ export interface ChatComposerProps {
   accountSwitchRefusal?: string | null | undefined;
   /**
    * boxes: a line the account picker adds under its choices, and to its
-   * tooltip — why a box chat offers no System account (Ephemeral AI VMs §17.16).
+   * tooltip — why a box chat offers no System account.
    */
   accountNote?: string | undefined;
   /** A turn is live: Enter steers, Escape interrupts, the primary action is Stop. */
   isTurnActive: boolean;
-  /** Blocks a flush while a card is open (§7.4); disables submit only without {@link pendingRequests}. */
+  /** A card is open: what the dock holds is {@link pendingRequests}. */
   hasPendingRequest: boolean;
   /**
    * What the dock holds: a send over an approval then redirects the agent and
-   * one over a question answers it (`composer-pending-send.ts`). Absent: any
-   * open card holds a send back.
+   * one over a question answers it (`composer-pending-send.ts`).
    */
-  pendingRequests?: ComposerPendingRequests | undefined;
+  pendingRequests: ComposerPendingRequests;
   queue: QueuedComposerMessage[];
   activePlan: ActivePlanState | null;
   /**
@@ -305,7 +296,7 @@ export interface ChatComposerProps {
    * takes that reader's own input type.
    */
   actionableProposedPlan: Parameters<AgentChatActions["readFullPlanMarkdown"]>[0] | null;
-  /** The composer goes `inert` for exactly one reason (§7.5). */
+  /** The composer goes `inert` for exactly one reason. */
   reverting: boolean;
   /**
    * The messages the rewind picker lists, newest first (`deriveRewindTargets`
@@ -315,7 +306,7 @@ export interface ChatComposerProps {
   rewindTargets: readonly RewindTarget[];
   /**
    * A confirmed pick from the rewind picker — the double Escape's
-   * destination (§5.5). Conversation only; the view dispatches
+   * destination. Conversation only; the view dispatches
    * `actions.rewindTo`, which returns the message to this composer.
    */
   onRewind: (target: RewindTarget) => void;
@@ -324,7 +315,7 @@ export interface ChatComposerProps {
   onHeightChange: (height: number) => void;
   /**
    * Publishes how many attachments the draft holds, so the shell can apply
-   * §7.3's last plan-ready condition ("the composer holds no attachments") to
+   * the last plan-ready condition ("the composer holds no attachments") to
    * the **docked banner** as well as the primary action.
    *
    * The draft is component state — the shell cannot read it, and the banner
@@ -337,11 +328,11 @@ export interface ChatComposerProps {
 
 export interface ChatBannerDockProps {
   sessionId: string;
-  /** One request at a time with a `1/N` counter (§7.5). */
+  /** One request at a time with a `1/N` counter. */
   approvals: PendingApproval[];
   userInputs: PendingUserInput[];
   respondingRequestIds: readonly string[];
-  /** Non-null with no turn working ⇒ the liveness banner with its single Stop (§7.6). */
+  /** Non-null with no turn working ⇒ the liveness banner with its single Stop. */
   backgroundLiveness: BackgroundLiveness | null;
   /** Live subagents — never a background shell (`rosterKindCounts`). */
   liveAgentCount: number;
@@ -355,20 +346,20 @@ export interface ChatBannerDockProps {
     answers: Record<string, unknown>;
     attachmentsByQuestionId?: Record<string, AttachmentRef[]>;
   }) => void;
-  /** Offered only when the request carries `dismissible` (§4.2, §6.2). */
+  /** Offered only when the request carries `dismissible`. */
   onDismiss: (requestId: string) => void;
-  /** Posts `/interrupt` with no `turnId`. There is no per-row stop. */
+  /** Posts `/interrupt` with no `turnId`: all the thread's background work stops at once. */
   onStopBackgroundWork: () => void;
   /**
    * Text displaced by an answer is carried back into the draft rather than
-   * silently discarded (§7.5).
+   * silently discarded.
    */
   onCarryTextToDraft: (text: string) => void;
 }
 
 /**
- * The roster's own first row: the thread itself (§7.6, "a `main` row, then one
- * row per subagent").
+ * The roster's own first row: the
+ * thread itself.
  *
  * The parent is not in `agents` — it is not a task — so the shell passes its
  * state here, in the same three-line shape a subagent row uses. `turnActive`
@@ -377,8 +368,6 @@ export interface ChatBannerDockProps {
  * Without it the roster renders no main row and settled rows never fade.
  */
 export interface AgentRosterMainRow {
-  /** Defaults to "main". The thread title is the tab's job, not the roster's. */
-  title?: string;
   /** A turn is running: the row is in-motion and finished rows stay visible. */
   turnActive: boolean;
   /** A request is waiting on the user — act-now, not in-motion. */
@@ -393,14 +382,13 @@ export interface AgentRosterMainRow {
   /** Thread tokens so far, for the metrics line. */
   tokensUsed: number | null;
   model?: string | null;
-  effort?: string | null;
 }
 
 export interface AgentRosterProps {
   sessionId: string;
   agents: RuntimeSubagent[];
   panel: AgentPanelModel;
-  /** Rows past five collapse behind "N more" — a LIVE background row is exempt (§7.6). */
+  /** Rows past five collapse behind "N more" — a LIVE background row is exempt. */
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onOpenAgent: (agentId: string) => void;
@@ -435,7 +423,7 @@ export interface AgentRosterProps {
 export interface AgentDrillInProps {
   sessionId: string;
   agentId: string;
-  /** Read-only: the child view dispatches no commands (§7.6). */
+  /** Read-only: the child view dispatches no commands. */
   onBack: () => void;
   /**
    * The docked overlay's measured height — status line, banner dock, composer
@@ -500,29 +488,29 @@ export interface AgentDrillInProps {
 export interface ChatStatusLineProps {
   sessionId: string;
   connection: AgentChatConnectionState;
-  /** Self-ticking; never a prop pushed down the row tree (§7.6). */
+  /** Self-ticking; never a prop pushed down the row tree. */
   turnStartedAt: string | null;
   activityLabel: string | null;
   tokensUsed: number | null;
   contextMaxTokens: number | null;
   autoCompactAtTokens: number | null;
   totalProcessedTokens: number | null;
-  /** False ⇒ the meter degrades to a bare total, never zeros (§7.6). */
+  /** False ⇒ the meter degrades to a bare total, never zeros. */
   reportsContextWindow: boolean;
   /**
    * `thread.token-usage.updated {usage.compactsAutomatically}`. `false` is a
    * provider verdict and changes the popover's sentence; `null`/omitted means
-   * nobody asked (§7.6).
+   * nobody asked.
    */
   compactsAutomatically?: boolean | null;
   activePlan: ActivePlanState | null;
-  /** Always present: §4.6.3 synthesises `/compact` on all four adapters. */
+  /** Always present: `/compact` is synthesised on all four adapters. */
   onCompact: () => void;
   /** Opens the setting for where this model compacts; absent or `null` where none can be set. */
   onChangeLimit?: (() => void) | null;
   latestCheckpoint: Checkpoint | null;
   /**
-   * The thread's model, for the meter's auto-compaction sentence (§7.6): with
+   * The thread's model, for the meter's auto-compaction sentence: with
    * no `autoCompactAtTokens` the sentence can still name what compacts, and
    * without the label it degrades to a generic line although the model is
    * right there on the thread head.
@@ -532,26 +520,26 @@ export interface ChatStatusLineProps {
    */
   modelLabel?: string | null;
   /**
-   * The thread's goal, as the fold holds it (goals §8.2). The chip shows
+   * The thread's goal, as the fold holds it. The chip shows
    * exactly an unfinished one, in a stable slot before the plan chip; absent
    * or `null` ⇒ no chip.
    */
   goal?: AgentGoal | null;
   /**
-   * The paused goal is HELD for an Orquester update (goals §5.7) —
+   * The paused goal is HELD for an Orquester update —
    * `isGoalHeldForUpdate` over the fold's goal, the tab summary and the
    * head. The chip then reads `paused for update` in the in-motion tone, not
    * a user's pause in the warn tone, and its popover says it resumes by
    * itself. Absent reads as no.
    */
   goalHeldForUpdate?: boolean;
-  /** The chip's actions, already gated by the §8.2 matrix (`goalActions`). */
+  /** The chip's actions, already gated by the matrix (`goalActions`). */
   goalActions?: readonly GoalActionModel[];
   /** Why the popover offers no action right now, when that needs saying. */
   goalActionsNote?: string | null;
   /**
    * Send one action as the user's message — through the composer's own send
-   * path, never around it (goals §8.2).
+   * path, never around it.
    */
   onGoalAction?: (action: GoalAction) => void;
 }

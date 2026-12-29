@@ -6,25 +6,6 @@ export const REFRESH_INTERVAL_MS = 60 * 60_000;
 export const REFRESH_MARGIN_MS = 15 * 60_000;
 
 /**
- * Per CLI: whether a RUNNING host CLI adopts a credential file the daemon refreshed before it
- * spends its own copy of the refresh token. Only then may the daemon refresh an account a
- * host-local session holds.
- *
- * - Claude (2.1.285, docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-spikes.md): re-reads the
- *   file, the second time under its refresh lock ({@link claudeRefreshLockPaths}).
- * - Codex (0.163 `codex-rs/login/src/auth/manager.rs`): `refresh_token()` (its proactive refresh)
- *   and `UnauthorizedRecovery` (after a 401) both reload `auth.json` first and use a changed file
- *   instead of refreshing; the reload keeps the account id, as `mergeCodexRefreshedTokens` does.
- * - Grok (1.0.67, its own log lines): refreshes under `auth.json.lock`, "disk has valid AT, adopting
- *   instead of consuming RT"; after a 401 "disk has a different token, accepting".
- */
-export const HOST_CLI_ADOPTS_DAEMON_REFRESH: Readonly<Record<"claude" | "codex" | "grok", boolean>> = {
-  claude: true,
-  codex: true,
-  grok: true
-};
-
-/**
  * A held account whose token still works is refreshed by the daemon only while it has more than
  * this left. Each CLI refreshes on its own only inside the last 5 minutes (Claude 2.1.285
  * `now + 300000 >= expiresAt`, Codex `CHATGPT_ACCESS_TOKEN_REFRESH_WINDOW_MINUTES`, Grok
@@ -74,7 +55,6 @@ export function selectAccountsToRefresh(
   marginMs: number
 ): AgentAccountRecord[] {
   return accounts.filter((a) => {
-    if (a.agent !== "claude" && a.agent !== "codex" && a.agent !== "grok") return false;
     if (live.has(a.id)) return false;
     const exp = expiries.get(a.id);
     if (exp == null) return true; // unknown expiry → refresh to be safe
@@ -83,9 +63,20 @@ export function selectAccountsToRefresh(
 }
 
 /**
- * The HELD accounts the refresher renews ahead of their holder's CLI: one whose CLI adopts a
- * daemon refresh, with a known expiry inside {@link HELD_REFRESH_MARGIN_MS} and above
- * {@link HELD_REFRESH_FLOOR_MS}. An unknown expiry is left to the holder.
+ * The HELD accounts the refresher renews ahead of their holder's CLI: a known expiry inside
+ * {@link HELD_REFRESH_MARGIN_MS} and above {@link HELD_REFRESH_FLOOR_MS}. An unknown expiry is left
+ * to the holder.
+ *
+ * The daemon may refresh an account a host-local session holds because every running host CLI
+ * adopts a credential file the daemon refreshed before it spends its own copy of the refresh token:
+ *
+ * - Claude (2.1.285): re-reads the file, the second time under its refresh lock
+ *   ({@link claudeRefreshLockPaths}).
+ * - Codex (0.163 `codex-rs/login/src/auth/manager.rs`): `refresh_token()` (its proactive refresh)
+ *   and `UnauthorizedRecovery` (after a 401) both reload `auth.json` first and use a changed file
+ *   instead of refreshing; the reload keeps the account id, as `mergeCodexRefreshedTokens` does.
+ * - Grok (1.0.67, its own log lines): refreshes under `auth.json.lock`, "disk has valid AT, adopting
+ *   instead of consuming RT"; after a 401 "disk has a different token, accepting".
  */
 export function selectHeldAccountsToRefresh(
   accounts: AgentAccountRecord[],
@@ -94,8 +85,7 @@ export function selectHeldAccountsToRefresh(
   now: number
 ): AgentAccountRecord[] {
   return accounts.filter((a) => {
-    if (a.agent !== "claude" && a.agent !== "codex" && a.agent !== "grok") return false;
-    if (!held.has(a.id) || !HOST_CLI_ADOPTS_DAEMON_REFRESH[a.agent]) return false;
+    if (!held.has(a.id)) return false;
     const exp = expiries.get(a.id);
     return exp != null && exp - now > HELD_REFRESH_FLOOR_MS && exp <= now + HELD_REFRESH_MARGIN_MS;
   });
@@ -117,6 +107,17 @@ export function mergeClaudeRefreshedCreds(
   return { ...existing, claudeAiOauth: oauth };
 }
 
+/** What a token endpoint's error answer means: `invalidGrant` when the refresh token is spent or revoked. */
+async function refusal(res: Response): Promise<{ ok: false; invalidGrant: boolean }> {
+  let invalidGrant = false;
+  try {
+    invalidGrant = ((await res.json()) as { error?: string })?.error === "invalid_grant";
+  } catch {
+    /* ignore */
+  }
+  return { ok: false, invalidGrant };
+}
+
 export async function refreshClaudeToken(
   refreshToken: string
 ): Promise<
@@ -133,15 +134,7 @@ export async function refreshClaudeToken(
   } catch {
     return { ok: false, invalidGrant: false };
   }
-  if (!res.ok) {
-    let invalidGrant = false;
-    try {
-      invalidGrant = ((await res.json()) as { error?: string })?.error === "invalid_grant";
-    } catch {
-      /* ignore */
-    }
-    return { ok: false, invalidGrant };
-  }
+  if (!res.ok) return refusal(res);
   const body = (await res.json()) as { access_token?: string; refresh_token?: string; expires_at?: number; expires_in?: number };
   if (!body.access_token || !body.refresh_token) return { ok: false, invalidGrant: false };
   return {
@@ -155,19 +148,20 @@ export async function refreshClaudeToken(
 
 export function mergeCodexRefreshedTokens(
   existing: any,
-  refreshed: { access_token: string; refresh_token: string; id_token?: string }
+  refreshed: { access_token: string; refresh_token: string; id_token?: string | null }
 ): any {
   const tokens = { ...(existing?.tokens ?? {}) };
   tokens.access_token = refreshed.access_token;
   tokens.refresh_token = refreshed.refresh_token;
-  if (refreshed.id_token !== undefined) tokens.id_token = refreshed.id_token;
+  // An answer without a usable id token keeps the stored one: the account's email is read from it.
+  if (typeof refreshed.id_token === "string") tokens.id_token = refreshed.id_token;
   return { ...existing, tokens };
 }
 
 export async function refreshCodexToken(
   refreshToken: string
 ): Promise<
-  { ok: true; access_token: string; refresh_token: string; id_token?: string } | { ok: false; invalidGrant: boolean }
+  { ok: true; access_token: string; refresh_token: string; id_token?: string | null } | { ok: false; invalidGrant: boolean }
 > {
   let res: Response;
   try {
@@ -184,16 +178,8 @@ export async function refreshCodexToken(
   } catch {
     return { ok: false, invalidGrant: false };
   }
-  if (!res.ok) {
-    let invalidGrant = false;
-    try {
-      invalidGrant = ((await res.json()) as { error?: string })?.error === "invalid_grant";
-    } catch {
-      /* ignore */
-    }
-    return { ok: false, invalidGrant };
-  }
-  const body = (await res.json()) as { access_token?: string; refresh_token?: string; id_token?: string };
+  if (!res.ok) return refusal(res);
+  const body = (await res.json()) as { access_token?: string; refresh_token?: string; id_token?: string | null };
   if (!body.access_token || !body.refresh_token) return { ok: false, invalidGrant: false };
   return { ok: true, access_token: body.access_token, refresh_token: body.refresh_token, id_token: body.id_token };
 }
@@ -245,15 +231,7 @@ export async function refreshGrokToken(
   } catch {
     return { ok: false, invalidGrant: false };
   }
-  if (!res.ok) {
-    let invalidGrant = false;
-    try {
-      invalidGrant = ((await res.json()) as { error?: string })?.error === "invalid_grant";
-    } catch {
-      /* ignore */
-    }
-    return { ok: false, invalidGrant };
-  }
+  if (!res.ok) return refusal(res);
   const body = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
   if (!body.access_token) return { ok: false, invalidGrant: false };
   return {

@@ -1,10 +1,9 @@
 /**
- * Codex adapter — one `codex app-server` child per thread (spec §3.1, §3.2,
- * §4.1, §4.5 Codex).
+ * Codex adapter — one `codex app-server` child per thread.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexSessionRuntime.ts`, reimplemented in
- * plain TypeScript without Effect and with the deadlines T3 lacks (§3.1: T3's
+ * plain TypeScript without Effect and with the deadlines T3 lacks (T3's
  * `initialize` is an unbounded await, which turns a provider that starts but
  * never answers into a permanently `starting` thread).
  *
@@ -12,7 +11,7 @@
  *
  * - **A running state never outlives its process.** `handleExit` settles the
  *   in-flight turn, closes every live task `stopped`, fails every parked
- *   request and only then emits `session.exited` (§3.1).
+ *   request and only then emits `session.exited`.
  * - **Settle before interrupt.** Every pending approval and user-input request
  *   is cancelled and emitted as resolved BEFORE `turn/interrupt` reaches the
  *   provider. On this CLI the interrupt itself needs no settling — but it
@@ -32,8 +31,8 @@
  *   (`withdrawRequests`; fixtures README observation 20).
  * - **Plan mode is sticky**, so `collaborationMode` is sent on every turn
  *   including `{mode:"default"}` (fixtures README observation 9).
- * - **Every interrupt through the adapter pauses an active goal first**
- *   (goals §6.2.4): `turn/interrupt` alone leaves the goal active and Codex
+ * - **Every interrupt through the adapter pauses an active goal first**:
+ *   `turn/interrupt` alone leaves the goal active and Codex
  *   starts its next continuation turn at once. That is the user's Stop AND
  *   the host's turn watchdog, whose stall interrupt goes through the same
  *   `interruptTurn` — one owner for a goal's turns, so a goal whose turn
@@ -70,6 +69,9 @@ import type {
 } from "@orquester/api/agent-chat";
 import { SESSION_TOOLS_SERVER_NAME, isSessionToolsServerName } from "@orquester/api/agent-chat";
 
+import { asRecord, isRecord } from "@orquester/config/json";
+
+import { errorText, tomlErrorText } from "../../../error-text.ts";
 import type {
   AdapterContext,
   AdapterMcpTool,
@@ -94,6 +96,7 @@ import {
   type ProviderChild
 } from "../../support/spawn.ts";
 import { ProviderLeftovers } from "../../support/provider-leftovers.ts";
+import { scrubFrame } from "../../store/raw-log.ts";
 import { StderrCapture } from "../../support/stderr.ts";
 import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
 import { childItemId, notificationThreadId } from "./child-routing.ts";
@@ -126,6 +129,7 @@ import {
   codexGoalCarry,
   codexGoalStatusSummary
 } from "./goal.ts";
+import { readableRequest } from "./frames.ts";
 import {
   interactionModeToCollaborationMode,
   normaliseSkillMentions,
@@ -145,7 +149,6 @@ import {
   CodexRequestRefusal,
   CodexRequestWithdrawn,
   CodexRpcError,
-  describeError,
   isNoActiveTurnError,
   type CodexServerRequest
 } from "./protocol.ts";
@@ -167,7 +170,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseToml } from "@decimalturn/toml-patch";
 import type { BoxLaunch } from "../../boxes/index.ts";
-import { tomlMcpSpec } from "../../boxes/mcp-plan.ts";
+import { tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import {
   MCP_APP_READ_CACHE_MS,
   MCP_APP_TOOLS_CACHE_MS,
@@ -188,10 +191,10 @@ import {
 } from "./image-generation.ts";
 
 /**
- * What a resumed session persists. Codex's cursor is just `{threadId}` (§4.1),
+ * What a resumed session persists. Codex's cursor is just `{threadId}`,
  * which means the **minimal create-time cursor the host builds from the resume
  * picker is identical to the full one** — `resumeCursorFor("codex", …)` in
- * `orchestration/resume.ts` returns exactly this shape, so §6.1 resume needs no
+ * `orchestration/resume.ts` returns exactly this shape, so resume needs no
  * widening here, only the guarantee (and the test) that it round-trips.
  */
 interface CodexResumeCursor {
@@ -200,14 +203,14 @@ interface CodexResumeCursor {
 
 /**
  * A cursor that fails its own shape check means "no resume", **never** an
- * error (§4.1).
+ * error.
  *
  * The id is shape-checked with the host's own rule rather than a local one, so
  * a cursor the host would have refused to build cannot sneak in through
  * `meta.json` written by an older bundle. It is not a security boundary — the
  * id rides `thread/resume {threadId}` as a JSON string, never argv — but a
- * `..`-shaped or flag-shaped id is a corrupt cursor, and §4.1 says a corrupt
- * cursor means no resume.
+ * `..`-shaped or flag-shaped id is a corrupt cursor, and a corrupt cursor means
+ * no resume.
  */
 function parseResumeCursor(value: unknown): CodexResumeCursor | null {
   if (typeof value !== "object" || value === null) {
@@ -231,9 +234,8 @@ function redactCodexAuthFrame(frame: unknown): unknown {
   const record = frame as Record<string, unknown>;
   let out: Record<string, unknown> | null = null;
   for (const section of ["params", "result"] as const) {
-    const value = record[section];
-    if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
-    const fields = value as Record<string, unknown>;
+    const fields = record[section];
+    if (!isRecord(fields)) continue;
     if (!CODEX_AUTH_FRAME_FIELDS.some((field) => typeof fields[field] === "string")) continue;
     const scrubbed = { ...fields };
     for (const field of CODEX_AUTH_FRAME_FIELDS) {
@@ -248,7 +250,7 @@ export interface CodexSessionOptions {
   context: AdapterContext;
   threadId: string;
   cwd: string;
-  /** Absolute, already expanded — nothing shell-expands an env value (§3.1). */
+  /** Absolute, already expanded — nothing shell-expands an env value. */
   codexHome?: string;
   bin: string;
   env: Record<string, string>;
@@ -259,35 +261,35 @@ export interface CodexSessionOptions {
   resumeCursor?: unknown;
   requireResume?: boolean;
   /**
-   * The fold's goal for this thread (goals §4.6 `knownGoal`), so only a real
+   * The fold's goal for this thread (`knownGoal`), so only a real
    * change becomes a `thread.goal.updated` — a resume that finds the goal the
    * thread already shows is no news.
    */
   knownGoal?: AgentGoal | null;
   /**
-   * This start restarts the session for an account switch (goals §4.6
-   * `carryGoal`). A goal lives in `goals_1.sqlite` under the thread's
+   * This start restarts the session for an account switch (`carryGoal`).
+   * A goal lives in `goals_1.sqlite` under the thread's
    * `CODEX_HOME`, which managed homes do not share, so the new home may not
-   * know it: it is re-created rather than reported cleared (goals §6.2.2).
+   * know it: it is re-created rather than reported cleared.
    */
   carryGoal?: boolean;
   emit: (draft: RuntimeEventDraft) => void;
   /** Called once the session has settled for good, so the adapter can forget it. */
   onClosed: () => void;
   /**
-   * The thread's `orquester` session-tool server (design 2026-10-14 §1.2) —
+   * The thread's `orquester` session-tool server —
    * present only when a toolkit is registered. Its credential is already in
    * `env`; `revoke` is called once the child is gone.
    */
   sessionTools?: CodexSessionToolsLaunch & { revoke(): void };
   /**
    * MCP servers to switch off when the thread has NO session-tool grant (its denials never fail
-   * open, unified MCP §12.1); with a grant they ride `sessionTools.deny`.
+   * open); with a grant they ride `sessionTools.deny`.
    */
   deniedMcpServers?: readonly string[];
   /**
-   * What the thread's MCP Apps told the agent (`ui/update-model-context`,
-   * spec 2026-10-14 §3), keyed by app, read at every `turn/start`: each rides
+   * What the thread's MCP Apps told the agent (`ui/update-model-context`),
+   * keyed by app, read at every `turn/start`: each rides
    * as UNTRUSTED `additionalContext` — text an MCP server wrote, which Codex
    * renders as quoted user-side input, never as instructions — and Codex
    * resends an entry only when it changed.
@@ -296,14 +298,14 @@ export interface CodexSessionOptions {
   /** The adapter's stored MCP App snapshots, so an unchanged document is stored once per thread. */
   mcpAppSnapshots?: McpAppSnapshotStore;
   /**
-   * An Agent Profile thread (spec 2026-10-18 §6.2, `profile.ts`): `codexHome` is its prepared
+   * An Agent Profile thread (`profile.ts`): `codexHome` is its prepared
    * home. The child MUST report that home on `initialize` (else the start fails — never a Global
    * launch), and every `thread/start`/`thread/resume` switches off the skills that are not the
    * profile's, from a fresh `skills/list`.
    */
   profile?: CodexProfileLaunch;
   /**
-   * boxes (spec 2026-10-19 §7, §8.4, §8.5): `codex app-server` runs in this box. `cwd`,
+   * boxes: `codex app-server` runs in this box. `cwd`,
    * `codexHome` and `bin` above are then the BOX's; `env` is the box env. The session logs in
    * with `chatgptAuthTokens` (a brokered access token, never a refresh token), answers
    * `account/chatgptAuthTokens/refresh` through the broker, and moves the thread's own MCP
@@ -317,6 +319,8 @@ export interface CodexBoxLaunch {
   launch: BoxLaunch;
   /** Removed from `orq-agent`'s own environment. */
   envUnset: readonly string[];
+  /** The host's environment for this launch: what a server that runs on the host reads its variables from. */
+  hostEnv: Readonly<Record<string, string>>;
   /**
    * HOST path of the CODEX_HOME the box's is a synced copy of (the account home, or a profile's
    * prepared home): its `config.toml` holds the MCP server definitions with their secrets, which
@@ -327,7 +331,6 @@ export interface CodexBoxLaunch {
 
 /** What every parked server→client request carries, approval or question. */
 interface ParkedRequest {
-  requestId: string;
   /** The server's own JSON-RPC id — what `serverRequest/resolved` names. */
   providerRequestId: string;
   /** The collab child whose card this is; absent for this thread's own. */
@@ -348,7 +351,7 @@ interface ParkedRequest {
    * The session's own teardown cancels it (an interrupt, a Stop): its
    * cancelled row — `withdrawn`, nobody answered — and the handler answers the
    * server's request as a cancel (`cancel`, or no answers), which a transport
-   * that answers inline needs before the interrupt reaches it (§4.1). Never
+   * that answers inline needs before the interrupt reaches it. Never
    * `settle`, which carries the user's own answers — a `cancel` among them.
    */
   cancel: () => void;
@@ -360,7 +363,6 @@ interface ParkedRequest {
 }
 
 interface PendingApproval extends ParkedRequest {
-  method: string;
   settle: (decision: ApprovalDecision) => void;
 }
 
@@ -368,7 +370,7 @@ interface PendingUserInput extends ParkedRequest {
   settle: (answers: Record<string, unknown>) => void;
 }
 
-/** Live tasks, so a dead child can close every one with `status:"stopped"` (§3.1). */
+/** Live tasks, so a dead child can close every one with `status:"stopped"`. */
 interface LiveTask {
   taskId: string;
   agentId?: string;
@@ -392,12 +394,12 @@ export class CodexSession {
   private readonly options: CodexSessionOptions;
   private readonly usage = new CodexUsageTracker();
   /**
-   * The thread's goal as this session knows it (goals §6): seeded from the
+   * The thread's goal as this session knows it: seeded from the
    * fold, fed by the normaliser's goal arms and by the replies to this
    * session's own goal requests, and read by Stop.
    */
   private readonly goals: CodexGoalTracker;
-  /** `/goal` commands waiting for {@link CodexGoalTracker.settled} (fix round 1). */
+  /** `/goal` commands waiting for {@link CodexGoalTracker.settled}. */
   private readonly goalSettleWaiters = new Set<() => void>();
   private readonly normaliser: CodexNormaliser;
   /** The name our server has in this thread once `start` read the config; "" without a grant. */
@@ -411,13 +413,12 @@ export class CodexSession {
   /** A profile thread's skills as its last start listed them, minus the switched-off ones. */
   private profileSkills: Skill[] | undefined;
   /**
-   * §3.1 requires the excerpt to be redacted before it leaves the host — home
-   * paths collapsed to `~` as well as token masking. `redactStderr` only
-   * collapses the dirs it is handed, so the account home and the daemon HOME
-   * are both passed or every Codex warning leaks
+   * The account home and the daemon HOME, collapsed to `~` in what leaves the
+   * host: without both every Codex warning leaks
    * `/var/lib/orquester/daemon/agent-accounts/codex/<accountId>/home/...`
-   * (which also discloses the account id) into `events.ndjson` (S1 finding 4).
+   * (which also discloses the account id) into `events.ndjson`.
    */
+  private readonly homeDirs: readonly string[];
   private readonly stderr: StderrCapture;
   private readonly pendingApprovals = new Map<string, PendingApproval>();
   private readonly pendingUserInputs = new Map<string, PendingUserInput>();
@@ -425,7 +426,7 @@ export class CodexSession {
   /**
    * Item ids the user was actually asked about. An item that completes
    * `declined` WITHOUT one of these was refused by the CLI's own policy, not
-   * by the user, and §4.2 wants that as `tool.denied`. This thread's own
+   * by the user, and that is recorded as `tool.denied`. This thread's own
    * items; a collab child's are in {@link childRequests}.
    */
   private readonly askedItemIds = new Set<string>();
@@ -437,7 +438,7 @@ export class CodexSession {
    * The diff lives on the `item/started` `fileChange` item that precedes it,
    * so "an approval card must be rendered by joining on `itemId`, not from the
    * request alone" (fixtures README obs. 2). The card cannot do that join —
-   * it never sees the item payload — so the adapter does it here (E2E E7).
+   * it never sees the item payload — so the adapter does it here.
    * This thread's own items; a collab child's are in {@link childRequests}.
    */
   private readonly fileChangesByItem = new Map<string, CodexProtocol.v2.FileUpdateChange[]>();
@@ -463,6 +464,8 @@ export class CodexSession {
   private status: ProviderSessionStatus = "starting";
   private lastError: string | undefined;
   private activeTurnId: string | null = null;
+  /** The compaction asked for whose turn has not started; `stopped` once a Stop found no turn of it to interrupt. */
+  private pendingCompaction: { stopped: boolean } | null = null;
   private modelSelection: ModelSelection;
   private runtimeMode: RuntimeMode;
   private hostInitiatedClose = false;
@@ -476,7 +479,7 @@ export class CodexSession {
    */
   private boxAccessToken: string | null = null;
   /**
-   * Unique per PROVIDER SESSION (E2E round 2, R2-1).
+   * Unique per PROVIDER SESSION.
    *
    * A request id must be unique for the lifetime of the THREAD, not of the
    * connection: a thread outlives its provider sessions (a host restart, then
@@ -492,11 +495,11 @@ export class CodexSession {
   /**
    * True once any MCP server has reported startup on this connection — the
    * cheap live signal that MCP is configured at all, which gates the
-   * before-turn `config/mcpServer/reload` (§4.5 "Turn"; R3 finding 10).
+   * before-turn `config/mcpServer/reload`.
    */
   private sawMcpServer = false;
   /**
-   * MCP Apps (spec 2026-10-14 §3): while an app's resource is read for a
+   * MCP Apps: while an app's resource is read for a
    * completed call, every later frame waits here, so the call's row — with
    * its app — keeps its place ahead of the reply and the turn's end.
    */
@@ -506,7 +509,7 @@ export class CodexSession {
   /** A server's tools for an app's requests; dropped when an MCP server restarts. */
   private readonly appTools = new McpAppSessionCache<AdapterMcpTool[]>(MCP_APP_TOOLS_CACHE_MS);
   /**
-   * Codex's own images (design 2026-11-10 §9.4) this session already stored,
+   * Codex's own images this session already stored,
    * by provider thread + item: a completion seen again reuses the outcome
    * rather than storing the picture twice.
    */
@@ -520,7 +523,7 @@ export class CodexSession {
     this.frames = new McpAppFrameHold((error) => {
       options.context.logger.error("codex: a held frame failed", {
         threadId: options.threadId,
-        error: describeError(error)
+        error: errorText(error)
       });
     });
     this.modelSelection = options.modelSelection;
@@ -538,11 +541,10 @@ export class CodexSession {
       ownThreadId: () => this.providerThreadId,
       goals: this.goals
     });
-    this.stderr = new StderrCapture({
-      homeDirs: [options.codexHome, options.env.HOME].filter(
-        (dir): dir is string => typeof dir === "string" && dir.length > 0
-      )
-    });
+    this.homeDirs = [options.codexHome, options.env.HOME].filter(
+      (dir): dir is string => typeof dir === "string" && dir.length > 0
+    );
+    this.stderr = new StderrCapture({ homeDirs: this.homeDirs });
     this.createdAt = options.context.clock.nowIso();
     this.updatedAt = this.createdAt;
   }
@@ -576,14 +578,14 @@ export class CodexSession {
    * Spawn the child, handshake, then `thread/resume` or `thread/start`.
    *
    * Every wait here is bounded and an expired deadline KILLS the child rather
-   * than leaving the thread `starting` forever (§3.1).
+   * than leaving the thread `starting` forever.
    */
   async start(): Promise<ProviderSession> {
     // Exactly `app-server`. The registry row's `--yolo` is the terminal
     // CLI's flag (`app-server` does not take it); the runtime mode rides the
     // protocol instead — `approvalPolicy`, `approvalsReviewer` and the
     // sandbox go on `thread/start`, on `thread/resume` and on every
-    // `turn/start` (§4.4).
+    // `turn/start`.
     const box = this.options.box;
     const child: ProviderChild =
       box !== undefined
@@ -613,7 +615,7 @@ export class CodexSession {
     // `exited` never rejects, but `handleExit` runs the whole settle path
     // (emits, `stderr.excerpt()`, `usage.completeTurn`, `onClosed`); a throw in
     // there would be an unhandled rejection that ends the HOST, not just this
-    // session (Q1 finding 34).
+    // session.
     void child.exited
       .then((reason) => {
         this.handleExit(reason);
@@ -621,7 +623,7 @@ export class CodexSession {
       .catch((error: unknown) => {
         this.options.context.logger.error("codex: exit handling failed", {
           threadId: this.threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       });
 
@@ -636,20 +638,18 @@ export class CodexSession {
           this.receiveNotification(method, params);
         },
         onUnknownFrame: (frame, reason) => {
-          // Surfaced, NEVER dropped by a catch-all (§10). A warning never ends
+          // Surfaced, NEVER dropped by a catch-all. A warning never ends
           // an active turn.
           this.emit({
             type: "runtime.warning",
-            payload: { message: `codex: ${reason}`, detail: frame }
+            payload: { message: `codex: ${reason}`, detail: scrubFrame(frame, this.homeDirs) }
           });
         },
-        onMalformedLine: (line, error) => {
+        onMalformedLine: (line) => {
+          // Never its text: a cut frame can hold a secret under any name, such as a value of an MCP server's env.
           this.emit({
             type: "runtime.warning",
-            payload: {
-              message: `codex: unparseable line (${describeError(error)})`,
-              detail: line.slice(0, 500)
-            }
+            payload: { message: "codex: unparseable line", detail: `<string len=${line.length}>` }
           });
         }
       },
@@ -676,7 +676,7 @@ export class CodexSession {
           capabilities: {
             experimentalApi: true,
             requestAttestation: false,
-            // MCP Apps (SEP-1724 extension negotiation, spec 2026-10-14 §3):
+            // MCP Apps (SEP-1724 extension negotiation):
             // Codex's MCP client declares the UI extension to the user's
             // servers only when its own client does, so servers attach their
             // UI resources and Codex names them on the call's item.
@@ -694,7 +694,7 @@ export class CodexSession {
     const profile = this.options.profile;
     if (profile !== undefined && initialize.codexHome !== profile.codexHome && initialize.codexHome !== profile.codexHomeReal) {
       // A profile thread that is not running in its prepared home would load the account's
-      // global setup: refuse it (spec §2 anti-goals) rather than warn.
+      // global setup: refuse it rather than warn.
       throw new Error(
         "This chat's Agent Profile could not be applied: Codex did not start in the profile's prepared home, so the agent was not started."
       );
@@ -727,7 +727,7 @@ export class CodexSession {
    * Start a turn, or STEER the one already running.
    *
    * `turn/start` on a thread with an active turn injects into it and is
-   * neither an error nor a second turn (§4.1) — the reply's turn id is the
+   * neither an error nor a second turn — the reply's turn id is the
    * active one, which is why the returned id is taken from the response rather
    * than minted here.
    */
@@ -736,7 +736,6 @@ export class CodexSession {
     attachments: readonly AttachmentRef[];
     modelSelection?: ModelSelection;
     interactionMode: InteractionMode;
-    continuation?: boolean;
   }): Promise<{ turnId: string; resumeCursor: CodexResumeCursor }> {
     const peer = this.requirePeer();
     const providerThreadId = this.requireProviderThreadId();
@@ -744,9 +743,9 @@ export class CodexSession {
       this.modelSelection = input.modelSelection;
     }
 
-    // Images by PATH, never base64 (§4.5). Everything else is a path line the
+    // Images by PATH, never base64. Everything else is a path line the
     // agent reads itself — appended here, because the host forwards the text
-    // verbatim (§4.6.9) and adds nothing of its own (`attachment-lines.ts`).
+    // verbatim and adds nothing of its own (`attachment-lines.ts`).
     const imageItems: CodexProtocol.v2.UserInput[] = [];
     const pathLines: AttachmentPathLine[] = [];
     for (const { attachment, native, pathLabel } of planAttachments(input.attachments, ref => ref.type === "image")) {
@@ -757,10 +756,9 @@ export class CodexSession {
         pathLines.push({ name: pathLabel, path });
       }
     }
-    // Forwarded verbatim except for the §4.6.8 skill-mention normalisation and
+    // Forwarded verbatim except for the skill-mention normalisation and
     // the path-line suffix. The host does not validate a `/command` against any
-    // catalog, does not rewrite it and does not block it — the CLI decides
-    // (§4.6.5 c).
+    // catalog, does not rewrite it and does not block it — the CLI decides.
     const text = appendAttachmentPathLines(
       input.input.length > 0 ? normaliseSkillMentions(input.input) : "",
       pathLines
@@ -782,7 +780,7 @@ export class CodexSession {
       input: items,
       approvalPolicy: config.approvalPolicy,
       // ALWAYS explicit, including on resume: omitting it keeps the thread's
-      // previous reviewer and leaves `auto_review` sticky (§4.4).
+      // previous reviewer and leaves `auto_review` sticky.
       approvalsReviewer: config.approvalsReviewer,
       sandboxPolicy: runtimeModeToTurnSandboxPolicy(this.runtimeMode),
       model: this.modelSelection.model,
@@ -795,11 +793,11 @@ export class CodexSession {
         model: this.modelSelection.model,
         ...(effort !== undefined ? { effort } : {})
       }),
-      // The "Orquester" instruction block (design 2026-10-14 §1.4): additive
+      // The "Orquester" instruction block: additive
       // application context beside the user's input, never in it.
       ...(sessionToolsContext !== undefined ? { additionalContext: sessionToolsContext } : {})
     };
-    // The thread's MCP Apps' context (spec 2026-10-14 §3) rides beside the
+    // The thread's MCP Apps' context rides beside the
     // instruction block, never in place of it: the apps' keys are
     // `mcp-app:<itemId>`, and the block's own key is written last regardless.
     const appContext = this.additionalAppContext();
@@ -810,9 +808,9 @@ export class CodexSession {
       params.additionalContext = { ...params.additionalContext, ...turnHintContext };
     }
 
-    // Best-effort, before the turn (§4.5 "Turn"): an MCP server added to
+    // Best-effort, before the turn: an MCP server added to
     // `~/.codex/config.toml` mid-session is otherwise not picked up until the
-    // thread restarts (R3 finding 10). Awaited so the reload really precedes
+    // thread restarts. Awaited so the reload really precedes
     // the turn, but never allowed to fail it.
     if (this.sawMcpServer) {
       try {
@@ -825,13 +823,15 @@ export class CodexSession {
       }
     }
 
+    // A Stop kept for a compaction is not this message's: its turn may be the next to start.
+    this.pendingCompaction = null;
     const response = await this.bounded(
       () => peer.request("turn/start", params),
       AGENT_HOST_DEADLINES.submitMs,
       "turn/start"
     );
 
-    // Steering reuses the ACTIVE turn id (§4.1): `turn/start` on a live turn
+    // Steering reuses the ACTIVE turn id: `turn/start` on a live turn
     // injects into it and is neither an error nor a second turn, so the id is
     // read off the response rather than minted here — and the usage baseline
     // is left alone, or a steered turn would report only the delta since the
@@ -843,7 +843,7 @@ export class CodexSession {
     // completes on the notification stream while `turn/start`'s reply is still
     // in flight. Re-activating it would leave `activeTurnId` pointing at a
     // settled turn and the session stuck `running` for ever, with `interrupt`
-    // unable to recover it (Q1 finding 3). A settled id is reported back to
+    // unable to recover it. A settled id is reported back to
     // the caller unchanged; it is a real turn that really ran.
     if (this.normaliser.hasSettled(turnId)) {
       return { turnId, resumeCursor: { threadId: providerThreadId } };
@@ -859,24 +859,24 @@ export class CodexSession {
   }
 
   /**
-   * Stop. Order matters and is the spec's, not the server's (§4.5): settle
+   * Stop. Order matters and is ours, not the server's: settle
    * approvals, settle user inputs, interrupt every live child, then the
    * parent's `turn/interrupt`.
    *
-   * **Two shapes of Stop**, and the difference is the whole of R6's blocker:
+   * **Two shapes of Stop**, and the difference matters:
    *
    * - *Turn-scoped* — `turnId` names a turn. A no-op when that turn is no
-   *   longer the active one (§4.1), so a Stop racing a settling turn cannot
+   *   longer the active one, so a Stop racing a settling turn cannot
    *   kill the next one.
-   * - *Session-scoped* — no `turnId`, which §6.2 uses for "stop the background
-   *   work". Background work **outlives the turn that launched it** (§3.1), so
+   * - *Session-scoped* — no `turnId`, used for "stop the background
+   *   work". Background work **outlives the turn that launched it**, so
    *   an early return when no turn is active left subagent fleets and watch
    *   loops running with nothing to close them — and the UI's Stop sat on
    *   "Stopping…" for ever because the liveness registry never cleared.
    *
    * `pauseGoal` is set by the adapter's `interruptTurn`, which both the
    * user's Stop and the host's turn watchdog go through: an active goal is
-   * paused before anything else (goals §6.2.4), so a goal whose turn stalls is
+   * paused before anything else, so a goal whose turn stalls is
    * interrupted AND paused. Before the settle too — a `cancel` ends the turn
    * by itself (fixtures README obs. 3), and an active goal's next continuation
    * starts the moment it does. {@link stop} passes nothing: a deploy's
@@ -891,6 +891,10 @@ export class CodexSession {
       // stale turn id with a hard `-32600 "no active turn to interrupt"`
       // (fixtures README observation 5).
       return;
+    }
+    if (active === null && this.pendingCompaction !== null) {
+      // Kept for its `turn/started`, before the first await: that can arrive during it.
+      this.pendingCompaction.stopped = true;
     }
 
     if (options.pauseGoal === true) {
@@ -909,7 +913,7 @@ export class CodexSession {
 
     if (active === null) {
       // Session-scoped Stop with no running turn: the background work IS the
-      // thing being stopped (§6.2, R6 blocker).
+      // thing being stopped.
       await this.interruptChildren(peer);
       this.stopBackgroundWork();
       return;
@@ -917,12 +921,12 @@ export class CodexSession {
     // The settle above only RESOLVES the handlers; their replies are written on
     // the following microtask. Without this the interrupt would reach the wire
     // first and the server would abandon the requests unanswered — which is
-    // exactly the leak §4.1's ordering exists to prevent.
+    // exactly the leak the ordering exists to prevent.
     await peer.whenServerRequestsSettled();
 
     // Step (3): every live CHILD turn first. Collab children are full threads,
     // so interrupting only the parent leaves the fleet running and spending
-    // tokens (§4.5 "Interrupt, in order"; R3 finding 4).
+    // tokens.
     await this.interruptChildren(peer);
 
     try {
@@ -938,12 +942,11 @@ export class CodexSession {
     } catch (error) {
       // ONLY "no active turn to interrupt" is benign — the turn settled
       // underneath us, so the user's Stop achieved what they asked for. Clear
-      // the stale id so the session does not stay `running` for ever (Q1
-      // finding 3).
+      // the stale id so the session does not stay `running` for ever.
       //
       // Every other rejection is rethrown for the host to append as
       // `provider.turn.interrupt.failed`. Swallowing the whole `CodexRpcError`
-      // class (as this did) reports a real failure as a successful Stop and
+      // class reports a real failure as a successful Stop and
       // marks the turn settled while the model keeps running and spending —
       // and `-32600` is this server's catch-all, so a malformed
       // `turn/interrupt` of OURS arrives under the very same code
@@ -962,9 +965,9 @@ export class CodexSession {
   }
 
   /**
-   * Close every live task with `task.completed {status:"stopped"}` (R6).
+   * Close every live task with `task.completed {status:"stopped"}`.
    *
-   * This is what §3.1's background-liveness registry folds to drop the thread
+   * This is what the background-liveness registry folds to drop the thread
    * out of `backgroundLiveness`, and what the roster folds to `interrupted`.
    * Without it a session-scoped Stop interrupts the fleet on the wire but
    * leaves the host still believing work is live, so the tab keeps reading
@@ -979,6 +982,15 @@ export class CodexSession {
     for (const draft of this.normaliser.closeOpenItems("failed")) {
       this.emit(draft);
     }
+    this.closeLiveTasks();
+    // Then forget the agent bookkeeping so `hasSubagents` and `childTurns` do
+    // not outlive the work, and the children's request bookkeeping with it.
+    this.normaliser.forgetAgents();
+    this.childRequests.clear();
+  }
+
+  /** Every live task closed `stopped`, and the registry emptied. */
+  private closeLiveTasks(): void {
     for (const task of this.liveTasks.values()) {
       this.emit({
         type: "task.completed",
@@ -992,14 +1004,10 @@ export class CodexSession {
       });
     }
     this.liveTasks.clear();
-    // Then forget the agent bookkeeping so `hasSubagents` and `childTurns` do
-    // not outlive the work, and the children's request bookkeeping with it.
-    this.normaliser.forgetAgents();
-    this.childRequests.clear();
   }
 
   /**
-   * Interrupt every live collab child, bounded exactly as §4.5 states: 3 s per
+   * Interrupt every live collab child, bounded: 3 s per
    * child, 10 s overall, concurrency 8. A child that answers
    * `-32600 "no active turn to interrupt"` has already finished — swallowed.
    */
@@ -1048,12 +1056,12 @@ export class CodexSession {
       return;
     }
     this.pendingApprovals.delete(requestId);
-    // The window is "paused entirely while a request is pending" (§3.1), and a
+    // The window is "paused entirely while a request is pending", and a
     // pause has to move the clock: without this, answering a card that was open
     // longer than the window leaves `remaining` at its 50 ms floor and the
-    // watchdog kills the turn the user just approved (Q1 finding 16).
+    // watchdog kills the turn the user just approved.
     this.noteActivity();
-    this.disarmIfIdle();
+    this.armLivenessWatchdog();
     pending.settle(decision);
   }
 
@@ -1063,30 +1071,55 @@ export class CodexSession {
       return;
     }
     this.pendingUserInputs.delete(requestId);
-    // Same pause rule as `respondToApproval` (Q1 finding 16).
+    // Same pause rule as `respondToApproval`.
     this.noteActivity();
-    this.disarmIfIdle();
+    this.armLivenessWatchdog();
     pending.settle(answers);
   }
 
   /**
-   * Native compaction (§4.1 `compaction: {type:"native"}`).
+   * Native compaction (`compaction: {type:"native"}`).
    *
    * The request returns `{}` immediately; completion is observed through the
    * turn lifecycle, because compaction runs as a **whole extra turn** and
-   * `thread/compacted` never fires (fixtures README observation 8).
+   * `thread/compacted` never fires (fixtures README observation 8). A Stop
+   * before that turn's `turn/started` is kept until it arrives.
    */
   async compact(): Promise<void> {
     const peer = this.requirePeer();
-    await this.bounded(
-      () => peer.request("thread/compact/start", { threadId: this.requireProviderThreadId() }),
-      AGENT_HOST_DEADLINES.submitMs,
-      "thread/compact/start"
-    );
+    const threadId = this.requireProviderThreadId();
+    const pending = { stopped: false };
+    this.pendingCompaction = pending;
+    try {
+      await this.bounded(
+        () => peer.request("thread/compact/start", { threadId }),
+        AGENT_HOST_DEADLINES.submitMs,
+        "thread/compact/start"
+      );
+    } catch (error) {
+      if (this.pendingCompaction === pending) {
+        this.pendingCompaction = null;
+      }
+      throw error;
+    }
+  }
+
+  /** The compaction a Stop was kept for has begun: interrupt its turn. */
+  private stopStartedCompaction(turnId: string): void {
+    void this.interruptTurn(turnId).catch((error: unknown) => {
+      if (this.exitHandled) {
+        return;
+      }
+      this.emit({
+        type: "runtime.warning",
+        payload: { message: "Codex did not stop the context compaction.", detail: errorText(error) },
+        turnId
+      });
+    });
   }
 
   /**
-   * Read the thread out of band (§4.1 `ThreadSnapshot`).
+   * Read the thread out of band (`ThreadSnapshot`).
    *
    * `thread/resume` hands back `turns: []` with `excludeTurns: true`, so
    * history is hydrated through `thread/turns/list` (fixtures README obs. 17).
@@ -1101,7 +1134,7 @@ export class CodexSession {
   }
 
   /**
-   * Roll the conversation back (§5.5).
+   * Roll the conversation back.
    *
    * Paginated threads use `thread/turns/list` → `thread/revert {beforeTurnId}`
    * (fixtures README observation 7). Legacy rollouts refuse that endpoint
@@ -1109,37 +1142,31 @@ export class CodexSession {
    * `beforeTurnId` is the first turn that goes: "excluded from the replacement
    * history, together with every later turn".
    *
-   * With `target` that turn is the one the host NAMED, and `numTurns` is not
-   * consulted. The fold's turn ids are Codex's own — `turn/started`'s
-   * `turn.id` live, `thread/turns/list`'s on a replay — while `numTurns` is
-   * counted over the fold, so a thread whose own list is longer or shorter
+   * That turn is the one the host NAMED, never a count: the fold's turn ids
+   * are Codex's own — `turn/started`'s `turn.id` live, `thread/turns/list`'s
+   * on a replay — while a thread whose own list is longer or shorter
    * (compaction runs as a whole extra turn, observation 8; a resume replays
    * only the newest page) would take a count-based cut in the wrong place
    * without refusing. The list is paged newest-first only as far back as that
-   * turn, and an id it does not hold is a refusal, never a guess. Without
-   * `target` (a caller that predates it) the cut is the `numTurns`-th newest.
+   * turn, and an id it does not hold is a refusal, never a guess.
    *
    * Neither endpoint touches the working tree — "This only changes persisted
-   * conversation history" — so §5.5's checkpoint restore stays Orquester's job.
+   * conversation history" — so the checkpoint restore stays Orquester's job.
    */
-  async rollbackThread(numTurns: number, target?: RollbackTarget): Promise<ProviderSession | void> {
+  async rollbackThread(target: RollbackTarget): Promise<ProviderSession | void> {
     const peer = this.requirePeer();
     const providerThreadId = this.requireProviderThreadId();
 
     const legacy = this.historyMode === "legacy";
-    const turns = await this.listTurns(target ? Number.POSITIVE_INFINITY : numTurns + (legacy ? 1 : 0), {
-      through: target?.firstRemovedTurnId,
+    const turns = await this.listTurns(Number.POSITIVE_INFINITY, {
+      through: target.firstRemovedTurnId,
       includePrevious: legacy,
       withItems: false
     });
-    const index = target ? turns.findIndex((turn) => turn.id === target.firstRemovedTurnId) : numTurns - 1;
+    const index = turns.findIndex((turn) => turn.id === target.firstRemovedTurnId);
     const beforeTurnId = turns[index]?.id;
     if (beforeTurnId === undefined) {
-      throw new Error(
-        target
-          ? "codex: the turn to rewind to is no longer in this thread"
-          : `codex: cannot roll back ${numTurns} turn(s); the thread has ${turns.length}`
-      );
+      throw new Error("codex: the turn to rewind to is no longer in this thread");
     }
     if (legacy) {
       return this.forkLegacyThread(beforeTurnId, turns[index + 1]?.id);
@@ -1158,17 +1185,11 @@ export class CodexSession {
   private async forkLegacyThread(beforeTurnId: string, lastKeptId: string | undefined): Promise<ProviderSession> {
     const peer = this.requirePeer();
     const threadId = this.requireProviderThreadId();
-    const config = runtimeModeToThreadConfig(this.runtimeMode);
     const { thread } = await this.bounded(
       () => peer.request("thread/fork", {
         threadId,
         beforeTurnId,
-        cwd: this.options.cwd,
-        ...this.sessionToolsThreadConfig(),
-        approvalPolicy: config.approvalPolicy,
-        approvalsReviewer: config.approvalsReviewer,
-        sandbox: config.sandbox,
-        model: this.modelSelection.model,
+        ...this.threadParams(),
         excludeTurns: true,
         deferGoalContinuation: true
       }),
@@ -1197,19 +1218,19 @@ export class CodexSession {
   }
 
   // -------------------------------------------------------------------------
-  // Goals (goals §6.2)
+  // Goals
   // -------------------------------------------------------------------------
 
   /**
-   * A host-parsed `/goal …` (goals §4.6, §5.1, §6.2.3), mapped onto
-   * `thread/goal/*` the way Codex's own TUI maps it. A provider refusal
-   * rejects in the provider's own words.
+   * A host-parsed `/goal …`, mapped onto `thread/goal/*` the way
+   * Codex's own TUI maps it. A provider refusal rejects in the
+   * provider's own words.
    *
    * ONE deadline ({@link CODEX_GOAL_COMMAND_MS}) covers the whole command, so
    * a wedged goal store cannot hold the thread's effect queue — Stop, the next
    * turn — for a deadline per request. Within it the command first waits,
    * briefly, for this home's goal to settle: a resume snapshot still on its
-   * way or a carry still landing (fix round 1).
+   * way or a carry still landing.
    *
    * A `pause` skips that wait: pausing is idempotent, and a Stop's pause must
    * never stall behind a snapshot that may not come, past the host's own
@@ -1220,7 +1241,7 @@ export class CodexSession {
    * summary is text only for `status`, for a goal a command found missing (or,
    * on `resume`, out of budget) and for a `clear` that found nothing to clear.
    * A `resume` handed `onlyIfPaused` — the host's own, of a goal it held for a
-   * deploy (goals §5.7) — sets the goal going only when Codex's reply to the
+   * deploy — sets the goal going only when Codex's reply to the
    * `get` says `paused`, and otherwise answers `notPaused` with no text.
    */
   async goalCommand(
@@ -1229,10 +1250,10 @@ export class CodexSession {
   ): Promise<GoalCommandResult> {
     const peer = this.requirePeer();
     const threadId = this.requireProviderThreadId();
-    const budget = goalBudget(`codex /goal ${command.kind}`, this.goalDeadline("commandMs"));
+    const budget = goalBudget(`codex /goal ${command.kind}`, CODEX_GOAL_COMMAND_MS);
     try {
       if (command.kind !== "pause") {
-        await this.goalsSettled(Math.min(this.goalDeadline("settleMs"), budget.remaining()));
+        await this.goalsSettled(Math.min(CODEX_GOAL_SETTLE_MS, budget.remaining()));
       }
       await this.applyGoalModelSelection(peer, threadId, options.modelSelection, budget);
       switch (command.kind) {
@@ -1243,7 +1264,7 @@ export class CodexSession {
         case "set": {
           // Replacing a goal — unfinished or complete — is clear, then set, so
           // the new one starts from zero rather than inheriting the old one's
-          // tokens and time (goals §3.2, the TUI's own rule).
+          // tokens and time (the TUI's own rule).
           if ((await this.readGoal(peer, threadId, budget)) !== null) {
             await this.clearGoal(peer, threadId, budget);
           }
@@ -1256,7 +1277,7 @@ export class CodexSession {
         }
         case "edit":
           // `set {objective}` with no goal would CREATE one, active — not what
-          // an edit asked for (fix round 1, ruling 1).
+          // an edit asked for.
           if ((await this.readGoal(peer, threadId, budget)) === null) {
             return { summary: NO_GOAL_TO_EDIT_SUMMARY };
           }
@@ -1276,7 +1297,7 @@ export class CodexSession {
         case "resume": {
           const { goal, replied } = await this.readGoalReply(peer, threadId, budget);
           if (options.onlyIfPaused === true) {
-            // Goals §5.7, the host's own resume of a goal it held: decided on
+            // The host's own resume of a goal it held: decided on
             // what Codex REPLIED, not on the tracker — a notification queued
             // before the hold's pause (a progress flush still saying `active`)
             // can have reached the tracker during the `get`, and the goal
@@ -1312,10 +1333,10 @@ export class CodexSession {
   }
 
   /**
-   * Goals §6.2.4: bounded at `AGENT_HOST_DEADLINES.goalPauseMs` and never in
+   * Bounded at `AGENT_HOST_DEADLINES.goalPauseMs` and never in
    * the interrupt's way — a refusal or an expiry is logged and the interrupt goes
    * out regardless. Awaited, because the pause must land before the interrupt
-   * does: pause-then-interrupt is ordered per thread (goals §3.2).
+   * does: pause-then-interrupt is ordered per thread.
    */
   private async pauseGoalBeforeInterrupt(): Promise<void> {
     const peer = this.peer;
@@ -1332,12 +1353,12 @@ export class CodexSession {
       await this.setGoal(
         peer,
         { threadId: providerThreadId, status: "paused" },
-        goalBudget("codex goal pause", this.goalDeadline("pauseMs"))
+        goalBudget("codex goal pause", AGENT_HOST_DEADLINES.goalPauseMs)
       );
     } catch (error) {
       this.options.context.logger.warn("codex: could not pause the goal before interrupting", {
         threadId: this.threadId,
-        error: describeError(goalCommandError(error))
+        error: errorText(goalCommandError(error))
       });
     }
   }
@@ -1345,7 +1366,7 @@ export class CodexSession {
   /**
    * `thread/goal/get`. A stale reply — a notification observed since, or the
    * resume snapshot not read yet — is never emitted, and the tracker's latest
-   * word is answered instead (#8615's stale re-emit, goals §6.2.5). Any other
+   * word is answered instead (#8615's stale re-emit). Any other
    * reply is observed: no notification follows a `get`, so a fold that fell
    * behind the provider catches up only here.
    */
@@ -1364,7 +1385,7 @@ export class CodexSession {
    * was observed during the `get`, and that notification can be OLDER than
    * the reply (goal notifications trail replies, fixtures README observation
    * 23): the tracker's word is what may be emitted, but a decision about the
-   * goal as it stands — the host's conditional resume (goals §5.7) — is taken
+   * goal as it stands — the host's conditional resume — is taken
    * on the reply.
    */
   private async readGoalReply(
@@ -1438,7 +1459,7 @@ export class CodexSession {
   }
 
   /**
-   * Goals §4.6 `GoalCommandOptions.modelSelection`: Codex starts the goal's
+   * `GoalCommandOptions.modelSelection`: Codex starts the goal's
    * turns itself, on the thread's own settings, so a model picked together
    * with the command must reach the thread BEFORE the goal request — the next
    * turn the user sends would be too late. `thread/settings/update` sets them
@@ -1481,7 +1502,7 @@ export class CodexSession {
       this.options.context.logger.warn("codex: could not apply the model picked with /goal", {
         threadId: this.threadId,
         model: selection.model,
-        error: describeError(goalCommandError(error))
+        error: errorText(goalCommandError(error))
       });
     }
   }
@@ -1538,17 +1559,6 @@ export class CodexSession {
     }
   }
 
-  private goalDeadline(name: "commandMs" | "settleMs" | "pauseMs"): number {
-    switch (name) {
-      case "commandMs":
-        return CODEX_GOAL_COMMAND_MS;
-      case "settleMs":
-        return CODEX_GOAL_SETTLE_MS;
-      case "pauseMs":
-        return AGENT_HOST_DEADLINES.goalPauseMs;
-    }
-  }
-
   /**
    * Resolves once this home's goal has settled (`CodexGoalTracker.settled`)
    * or `timeoutMs` has passed — never rejects: a snapshot that never comes
@@ -1592,7 +1602,7 @@ export class CodexSession {
   }
 
   /**
-   * Goals §6.2.2: re-create, on this account's home, the unfinished goal the
+   * Re-create, on this account's home, the unfinished goal the
    * resume snapshot (or a fresh thread) says it does not know. Only once the
    * thread is open — the snapshot can be read before the resume's own reply —
    * and only once.
@@ -1616,10 +1626,10 @@ export class CodexSession {
       await this.setGoal(
         this.requirePeer(),
         { threadId: this.requireProviderThreadId(), ...codexGoalCarry(goal) },
-        goalBudget("codex goal carry", this.goalDeadline("commandMs"))
+        goalBudget("codex goal carry", CODEX_GOAL_COMMAND_MS)
       );
     } catch (error) {
-      const detail = describeError(goalCommandError(error));
+      const detail = errorText(goalCommandError(error));
       this.options.context.logger.warn("codex: could not carry the goal to this account", {
         threadId: this.threadId,
         error: detail
@@ -1642,7 +1652,7 @@ export class CodexSession {
     }
   }
 
-  /** Stop the session on purpose. Settles everything first (§4.1). */
+  /** Stop the session on purpose. Settles everything first. */
   async stop(): Promise<void> {
     if (this.closedPromise !== null) {
       return this.closedPromise;
@@ -1691,7 +1701,7 @@ export class CodexSession {
       } catch (error) {
         this.options.context.logger.warn("codex: could not read the thread's MCP servers; Orquester's keeps the name `orquester`", {
           threadId: this.threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       }
       if (this.options.sessionTools !== undefined) {
@@ -1708,7 +1718,7 @@ export class CodexSession {
   }
 
   /**
-   * boxes (spec 2026-10-19 §7): `account/login/start` with `chatgptAuthTokens` — the broker's
+   * boxes: `account/login/start` with `chatgptAuthTokens` — the broker's
    * access token and the account's `chatgptAccountId` (`AgentTokenGrant.extra`). Codex keeps them
    * in memory and asks `account/chatgptAuthTokens/refresh` when they stop working. A failure
    * fails the start: an app-server without a login cannot run a turn.
@@ -1747,7 +1757,7 @@ export class CodexSession {
   }
 
   /**
-   * boxes (spec 2026-10-19 §8.4): the thread's effective MCP servers (`config/read` with its cwd)
+   * boxes: the thread's effective MCP servers (`config/read` with its cwd)
    * planned for the box — every one that must run, or be reached, on the host is bridged.
    * A read that fails leaves them as the box's config has them (logged), never the start failed.
    */
@@ -1764,7 +1774,7 @@ export class CodexSession {
     } catch (error) {
       this.options.context.logger.warn("codex: could not read the thread's MCP servers; they run in the box as configured there", {
         threadId: this.threadId,
-        error: describeError(error)
+        error: errorText(error)
       });
       return;
     }
@@ -1773,11 +1783,18 @@ export class CodexSession {
     // when it has one (the box's copy is the sync's, every secret blanked), else the box's own
     // (a project's `.codex/config.toml`, which lives in the box).
     const hostServers = await this.readHostMcpServers(box);
+    // Variables are read where the server runs: the host's own definitions on the host, "Run in
+    // box" ones in the box. A box file never names a variable the box env leaves out (the host's
+    // credentials).
+    const inBoxSpecs = new Map<string, McpServerSpec>();
     const specs = Object.entries(servers).flatMap(([name, entry]) => {
       if (name === ours) return [];
       if (typeof entry === "object" && entry !== null && (entry as { enabled?: unknown }).enabled === false) return [];
-      const spec = tomlMcpSpec(name, hostServers[name] ?? entry, this.options.env);
-      return spec === null ? [] : [spec];
+      const hosted = hostServers[name] ?? null;
+      const inBox = tomlMcpSpec(name, hosted ?? entry, this.options.env);
+      if (inBox === null) return [];
+      inBoxSpecs.set(name, inBox);
+      return [(hosted === null ? null : tomlMcpSpec(name, hosted, box.hostEnv)) ?? inBox];
     });
     const plan = await box.launch.bridgeMcpServers(specs);
     this.boxMcpOverrides = codexBoxMcpOverrides(
@@ -1788,12 +1805,7 @@ export class CodexSession {
         transport: server.target.transport,
         envKeys: server.target.transport === "stdio" ? Object.keys(server.target.env) : []
       })),
-      plan.inBox.map((server) => ({
-        name: server.name,
-        transport: server.transport,
-        ...(server.env !== undefined ? { env: server.env } : {}),
-        ...(server.headers !== undefined ? { headers: server.headers } : {})
-      }))
+      plan.inBox.map((server) => inBoxSpecs.get(server.name) ?? server)
     );
   }
 
@@ -1811,18 +1823,18 @@ export class CodexSession {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         this.options.context.logger.warn("codex: could not read this account's config.toml for the box's MCP servers", {
           threadId: this.threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       }
       return {};
     }
     try {
       const servers = (parseToml(text) as { mcp_servers?: unknown }).mcp_servers;
-      return typeof servers === "object" && servers !== null && !Array.isArray(servers) ? (servers as Record<string, unknown>) : {};
+      return asRecord(servers) ?? {};
     } catch (error) {
       this.options.context.logger.warn("codex: this account's config.toml does not parse; the box's MCP server definitions are used", {
         threadId: this.threadId,
-        error: describeError(error)
+        error: tomlErrorText(error)
       });
       return {};
     }
@@ -1854,7 +1866,7 @@ export class CodexSession {
       );
     } catch (error) {
       throw new Error(
-        `This chat's Agent Profile could not be applied: Codex did not list its skills (${describeError(error)}), so the agent was not started.`
+        `This chat's Agent Profile could not be applied: Codex did not list its skills (${errorText(error)}), so the agent was not started.`
       );
     }
     const disabled = codexProfileSkillDisables(listed.data, profile);
@@ -1897,31 +1909,38 @@ export class CodexSession {
     return Object.keys(config).length > 0 ? { config } : {};
   }
 
+  /** The fields every opened thread is given: started, resumed or forked. */
+  private threadParams() {
+    const { approvalPolicy, approvalsReviewer, sandbox } = runtimeModeToThreadConfig(this.runtimeMode);
+    return {
+      cwd: this.options.cwd,
+      ...this.sessionToolsThreadConfig(),
+      approvalPolicy,
+      approvalsReviewer,
+      sandbox,
+      model: this.modelSelection.model
+    };
+  }
 
   private async openThread(): Promise<void> {
     const peer = this.requirePeer();
-    const config = runtimeModeToThreadConfig(this.runtimeMode);
     const cursor = parseResumeCursor(this.options.resumeCursor);
     if (cursor === null && this.options.requireResume) {
       throw new Error("Cannot rewind without a saved Codex conversation.");
     }
 
+    let lostConversation: RuntimeEventDraft | undefined;
     if (cursor !== null) {
       // Every resume sends the thread's goal as a snapshot right after its
       // reply (fixture 07) — and it can be read off the wire before the reply
-      // itself is, so the tracker is told first (goals §6.2.2).
+      // itself is, so the tracker is told first.
       this.goals.expectResumeSnapshot();
       try {
         const resumed = await this.bounded(
           () =>
             peer.request("thread/resume", {
               threadId: cursor.threadId,
-              cwd: this.options.cwd,
-              ...this.sessionToolsThreadConfig(),
-              approvalPolicy: config.approvalPolicy,
-              approvalsReviewer: config.approvalsReviewer,
-              sandbox: config.sandbox,
-              model: this.modelSelection.model,
+              ...this.threadParams(),
               // The documented path for paginated threads — full-history
               // hydration is deprecated (fixtures README observation 17).
               excludeTurns: true
@@ -1938,45 +1957,31 @@ export class CodexSession {
       } catch (error) {
         this.goals.cancelResumeSnapshot();
         if (this.options.requireResume) throw error;
-        // A resume that fails falls back to a FRESH thread rather than failing
-        // the session (§4.5). T3 decides this with an English-substring
-        // matcher over the error message; that matcher was never exercised on
-        // this CLI (fixtures README observation 17) and the brief forbids
-        // copying it, so the fallback is unconditional and the user is told.
-        // `runtime.error`, NOT a warning: a warning renders tone `info` and
-        // this row got buried among the host's bubblewrap notices while the
-        // user believed they had reopened their conversation (E2E E5/E19).
-        // Losing the conversation is the loudest thing this adapter can say
-        // short of refusing — and refusing is the host's call, since the usual
-        // cause is another LIVE session still holding that provider thread.
-        this.emit({
+        // A failed resume falls back to a FRESH thread whatever the error says:
+        // no message is known to mark it (fixtures README observation 17).
+        // `runtime.error`, not a warning, which would read as info. Usual
+        // cause: another LIVE session holds the thread. Told only once the new
+        // thread exists: a dead app-server fails the start instead.
+        lostConversation = {
           type: "runtime.error",
           payload: {
             message:
               "Could not resume this Codex conversation — a NEW, empty one was started instead. The old conversation may still be open in another tab.",
             class: "provider_error",
-            detail: describeError(error)
+            detail: errorText(error)
           }
-        });
+        };
       }
     }
 
     const started = await this.bounded(
-      () =>
-        peer.request("thread/start", {
-          cwd: this.options.cwd,
-          ...this.sessionToolsThreadConfig(),
-          approvalPolicy: config.approvalPolicy,
-          approvalsReviewer: config.approvalsReviewer,
-          sandbox: config.sandbox,
-          model: this.modelSelection.model
-        }),
+      () => peer.request("thread/start", this.threadParams()),
       AGENT_HOST_DEADLINES.sessionOpenMs,
       "thread/start"
     ).catch((error: unknown) => {
       // Codex names the server whose settings it refused (`… in \`mcp_servers.<name>\``): say what
       // Orquester sent it for, and what to look at.
-      const detail = describeError(error);
+      const detail = errorText(error);
       if (/mcp_servers\./.test(detail)) {
         throw new Error(
           `Codex refused the MCP settings Orquester sent for this chat (${detail.trim()}). Orquester switches off, in its chats, MCP servers that point at Orquester; check that server's definition in your Codex config (or the project's .codex/config.toml), then send your message again.`
@@ -1984,13 +1989,13 @@ export class CodexSession {
       }
       throw error;
     });
+    if (lostConversation !== undefined) this.emit(lostConversation);
     // NOT `{threadId}` — `result.thread.id` (fixtures README observation 1).
     this.providerThreadId = started.thread.id;
     this.historyMode = started.thread.historyMode;
     this.announceThread(started.thread.id);
     // A new thread has no goal and sends no snapshot, so whatever goal the
-    // fold still shows is gone — or, on an account switch, carried (goals
-    // §6.2.2).
+    // fold still shows is gone — or, on an account switch, carried.
     this.emitGoal(this.goals.freshThread());
     this.maybeCarryGoal();
     this.releaseGoalWaiters();
@@ -2122,7 +2127,7 @@ export class CodexSession {
   }
 
   /**
-   * Codex's own image (design 2026-11-10 §9.4): store the picture as a thread
+   * Codex's own image: store the picture as a thread
    * attachment behind the frame hold — every later frame waits, so the row
    * keeps its place ahead of the reply and the turn's end — then write the
    * completion with the reference (`data.imageRef`), or `failed` with the
@@ -2182,8 +2187,8 @@ export class CodexSession {
    * this thread's own (a collab child's calls are rows of the child's), the
    * call succeeded, and its tool names a `ui://` resource — on
    * `appContext.resourceUri`, or the deprecated `mcpAppResourceUri`. A
-   * session-tools server's call (Orquester's own `orquester`, design
-   * 2026-10-14 §1) is never one: its pages are `visual` rows, not apps.
+   * session-tools server's call (Orquester's own `orquester`)
+   * is never one: its pages are `visual` rows, not apps.
    */
   private appCallOf(
     method: ServerNotificationMethod,
@@ -2223,14 +2228,15 @@ export class CodexSession {
     params: unknown,
     patch?: (draft: RuntimeEventDraft) => RuntimeEventDraft
   ): void {
-    // Any observable progress refreshes the liveness window (§3.1).
+    // Any observable progress refreshes the liveness window. A frame that ends
+    // the wait on a card resumes the paused watchdog below, from now and not
+    // from when the card opened.
     this.noteActivity();
 
     // The SESSION's own stateful branches below must be gated on the thread
     // too, not just the normaliser's: a collab child's `turn/started` would
     // otherwise overwrite `activeTurnId` and flip the session to `running`
-    // even though the child's events never reach the parent's timeline
-    // (R3 finding 2 — this is the half that hides behind the normaliser fix).
+    // even though the child's events never reach the parent's timeline.
     const about = notificationThreadId(method, params);
     const isOurs =
       this.providerThreadId === null || about === null || about === this.providerThreadId;
@@ -2277,28 +2283,36 @@ export class CodexSession {
     if (method === "turn/started" && isOurs) {
       const p = params as CodexProtocol.v2.TurnStartedNotification;
       this.activeTurnId = p.turn.id;
+      // An error belongs to the turn it came in: a later crash is not its doing.
+      this.lastError = undefined;
       this.setStatus("running");
       this.armLivenessWatchdog();
       // The resume's goal snapshot goes out before any turn — the server
       // sends it ahead of its own idle continuation — so a snapshot that has
-      // not come by now is not coming (goals §6.2.2).
+      // not come by now is not coming.
       this.goals.cancelResumeSnapshot();
+      const compaction = this.pendingCompaction;
+      this.pendingCompaction = null;
+      if (compaction?.stopped === true) {
+        this.stopStartedCompaction(p.turn.id);
+      }
     } else if (method === "turn/completed" && isOurs) {
       const p = params as CodexProtocol.v2.TurnCompletedNotification;
       if (this.activeTurnId === p.turn.id) {
         this.activeTurnId = null;
+        this.lastError = undefined;
         this.setStatus("ready");
         this.disarmLivenessWatchdog();
         // A settled turn's per-item bookkeeping is dead weight: `askedItemIds`
         // is otherwise pruned only when an item completes `declined`, so every
-        // APPROVED command left a permanent entry (Q1 finding 19). This
+        // APPROVED command left a permanent entry. This
         // thread's own only: a collab child's card can outlive this turn.
         this.askedItemIds.clear();
         this.fileChangesByItem.clear();
       }
       // The wait on this turn's own cards ended with it. After the turn's end
       // is written, so the host's own dismissal of a stranded question on it
-      // (§6.2) is that question's one row — the host writes no second
+      // is that question's one row — the host writes no second
       // (`repeatsHostClosure`) — and an approval gets its "Request cancelled".
       this.withdrawRequests(
         "the turn ended",
@@ -2319,7 +2333,7 @@ export class CodexSession {
     } else if (method === "mcpServer/startupStatus/updated") {
       // Pure noise on the timeline (190 across the captures), but it is the
       // one live signal that MCP is configured, which gates the before-turn
-      // reload (R3 finding 10). The thread's own `orquester` server is not
+      // reload. The thread's own `orquester` server is not
       // the user's config and needs no reload (a reload keeps it — verified
       // on 0.159.0 — but it would cost every turn a round trip for nothing).
       const name = (params as { name?: unknown } | null)?.name;
@@ -2331,21 +2345,22 @@ export class CodexSession {
     }
 
     // A resume snapshot read after the thread opened may have asked for a
-    // carry (goals §6.2.2); a goal that stopped being active hands a running
+    // carry; a goal that stopped being active hands a running
     // turn back to the watchdog; and a `/goal` waiting for this home's goal to
-    // settle may go now (fix round 1).
+    // settle may go now.
     this.maybeCarryGoal();
     this.refreshLivenessWatchdog();
     this.releaseGoalWaiters();
   }
 
   /**
-   * The five server→client requests §4.5 names, and nothing else.
+   * The server→client requests handled here: approvals, questions and MCP
+   * elicitations, plus `account/chatgptAuthTokens/refresh` in a box.
    *
-   * Everything unhandled — including `item/fileRead/requestApproval` and
-   * `account/chatgptAuthTokens/refresh` — is refused `-32601`, which the
-   * server treats as "the model was refused", never as a protocol violation
-   * (fixtures README observation 14).
+   * Everything else — `item/fileRead/requestApproval`, and that refresh on the
+   * host, included — is refused `-32601`, which the server treats as "the
+   * model was refused", never as a protocol violation (fixtures README
+   * observation 14).
    */
   private async handleServerRequest(
     request: CodexServerRequest
@@ -2356,11 +2371,14 @@ export class CodexSession {
       method: request.method,
       payload: request.params
     } as const;
+    const readable: unknown = readableRequest(request.params);
+    const sent = (request.params ?? {}) as Record<string, unknown>;
 
     switch (request.method) {
       case "item/commandExecution/requestApproval": {
-        const params = request.params as CodexProtocol.v2.CommandExecutionRequestApprovalParams;
-        const unknown = unknownAvailableDecisions(params.availableDecisions);
+        const params = readable as CodexProtocol.v2.CommandExecutionRequestApprovalParams;
+        const available = Array.isArray(params.availableDecisions) ? params.availableDecisions : null;
+        const unknown = unknownAvailableDecisions(available);
         if (unknown.length > 0) {
           this.emit({
             type: "runtime.warning",
@@ -2379,14 +2397,14 @@ export class CodexSession {
             ? { reason: params.reason.trim() }
             : {}),
           options:
-            approvalOptionsFromAvailableDecisions(params.availableDecisions) ??
+            approvalOptionsFromAvailableDecisions(available) ??
             [...DEFAULT_APPROVAL_OPTIONS],
           args: {
-            command: params.command,
-            cwd: params.cwd,
-            commandActions: params.commandActions,
-            reason: params.reason,
-            kind: params.kind
+            command: sent.command,
+            cwd: sent.cwd,
+            commandActions: sent.commandActions,
+            reason: sent.reason,
+            kind: sent.kind
           },
           raw
         });
@@ -2399,11 +2417,11 @@ export class CodexSession {
         // Much thinner than the command shape and carries NO diff: the diff is
         // on the `item/started` `fileChange` item that precedes it, so a card
         // must be rendered by joining on `itemId` (fixtures README obs. 2).
-        const params = request.params as CodexProtocol.v2.FileChangeRequestApprovalParams;
-        // THE JOIN (E2E E7): without it the card renders its own type name and
+        const params = readable as CodexProtocol.v2.FileChangeRequestApprovalParams;
+        // THE JOIN: without it the card renders its own type name and
         // the user approves a write they cannot see. A collab child's item is
         // remembered in the child's own bookkeeping, under its namespaced id.
-        const rowItemId = this.rowItemId(params.threadId, params.itemId);
+        const rowItemId = this.rowItemId(params.threadId, params.itemId ?? "");
         const remembered = this.requestsOf(params.threadId, false)?.fileChanges;
         const changes = remembered?.get(rowItemId) ?? [];
         remembered?.delete(rowItemId);
@@ -2420,9 +2438,7 @@ export class CodexSession {
           args: {
             changes,
             grantRoot: params.grantRoot,
-            ...(params.reason !== null && params.reason !== undefined
-              ? { reason: params.reason }
-              : {})
+            ...(sent.reason !== null && sent.reason !== undefined ? { reason: sent.reason } : {})
           },
           raw
         });
@@ -2432,7 +2448,7 @@ export class CodexSession {
       }
 
       case "mcpServer/elicitation/request": {
-        const params = request.params as CodexProtocol.v2.McpServerElicitationRequestParams;
+        const params = readable as CodexProtocol.v2.McpServerElicitationRequestParams;
         if (params.mode !== "form" && params.mode !== "openai/form" && params.mode !== "openaiForm") {
           // `openai/userVerification` and `url` modes are real MCP forms, not
           // approvals, and nothing in this UI can render them. Declining is
@@ -2451,8 +2467,8 @@ export class CodexSession {
         // genuine MCP form arrives. `_meta.codex_approval_kind` is what tells
         // the two apart (fixtures README obs. 12). Rendering a real form as
         // Approve/Decline would answer it `content: null`, i.e. the MCP server
-        // gets an *accepted* elicitation with none of the fields it asked for
-        // (R3 finding 11). We can only answer the approval flavour.
+        // gets an *accepted* elicitation with none of the fields it asked for.
+        // We can only answer the approval flavour.
         const elicitation = describeElicitation(params);
         if (!elicitation.isApproval) {
           this.emit({
@@ -2471,14 +2487,14 @@ export class CodexSession {
         const decision = await this.parkApproval({
           method: request.method,
           threadId: params.threadId,
-          ...(params.turnId !== null ? { turnId: params.turnId } : {}),
+          ...(params.turnId !== null && params.turnId !== undefined ? { turnId: params.turnId } : {}),
           providerRequestId: String(request.id),
           // `message` is the provider's own wording and is the card's title.
           detail: params.message,
-          appName: params.serverName,
+          ...(typeof params.serverName === "string" ? { appName: params.serverName } : {}),
           // `_meta.persist` is the provider telling us which scopes it would
-          // accept, so the card never offers one the server would refuse
-          // (fixtures README obs. 12; R3 finding 11).
+          // accept, so the card never offers one the server would ignore
+          // (fixtures README obs. 12).
           options: elicitation.options,
           args: { meta: params._meta, serverName: params.serverName },
           raw
@@ -2486,40 +2502,42 @@ export class CodexSession {
         return {
           action: toElicitationAction(decision),
           content: null,
-          _meta: null
+          // Codex remembers the tool for the session only when the answer names that scope.
+          _meta: decision === "acceptForSession" ? { persist: "session" } : null
         } satisfies CodexProtocol.v2.McpServerElicitationRequestResponse;
       }
 
       case "item/permissions/requestApproval": {
-        const params = request.params as CodexProtocol.v2.PermissionsRequestApprovalParams;
+        const params = readable as CodexProtocol.v2.PermissionsRequestApprovalParams;
         const decision = await this.parkApproval({
           method: request.method,
           threadId: params.threadId,
           turnId: params.turnId,
           itemId: params.itemId,
           providerRequestId: String(request.id),
-          ...(params.reason !== null ? { detail: params.reason } : {}),
+          ...(typeof params.reason === "string" ? { detail: params.reason } : {}),
           options: [...DEFAULT_APPROVAL_OPTIONS],
-          args: { permissions: params.permissions, cwd: params.cwd },
+          args: { permissions: sent.permissions, cwd: sent.cwd },
           raw
         });
-        return toPermissionsResponse(decision, params.permissions);
+        return toPermissionsResponse(decision, params.permissions ?? {});
       }
 
       case "item/tool/requestUserInput": {
-        const params = request.params as CodexProtocol.v2.ToolRequestUserInputParams;
-        const questions = toUserInputQuestions(params.questions);
-        // §4.5 maps a **per-question** validation failure to `invalidParams`.
-        // Answering a partially filtered request would tell the model the
-        // dropped question simply did not exist, and it would then proceed on
-        // an answer it never got (R3 finding 12). Refusing the whole request is
+        const params = readable as CodexProtocol.v2.ToolRequestUserInputParams;
+        const asked = Array.isArray(sent.questions) ? sent.questions.length : 0;
+        const questions = toUserInputQuestions(params.questions ?? []);
+        // A **per-question** validation failure maps to
+        // `invalidParams`. Answering a partially filtered request would tell
+        // the model the dropped question simply did not exist, and it would
+        // then proceed on an answer it never got. Refusing the whole request is
         // documented-safe: the server reads it as "the model was refused"
         // (fixtures README obs. 14), never as a protocol violation.
-        if (questions.length !== params.questions.length) {
+        if (questions.length === 0 || questions.length !== asked) {
           throw CodexRequestRefusal.invalidParams(
             questions.length === 0
               ? "no answerable questions in the request"
-              : `${params.questions.length - questions.length} of ${params.questions.length} questions could not be rendered`
+              : `${asked - questions.length} of ${asked} questions could not be rendered`
           );
         }
         const requestId = this.nextRequestId();
@@ -2530,7 +2548,7 @@ export class CodexSession {
         const childThreadId = this.isChildThread(params.threadId) ? params.threadId : undefined;
         // The ONE emitter of the card's resolution row, exactly as
         // `parkApproval` has it — `settlePendingRequests` must not emit a
-        // second row for the same requestId (Q1 finding 17).
+        // second row for the same requestId.
         const resolved = (answers: Record<string, unknown>, withdrawn: boolean): void => {
           this.emit({
             type: "user-input.resolved",
@@ -2542,7 +2560,6 @@ export class CodexSession {
         };
         const answers = await new Promise<Record<string, unknown>>((resolve, reject) => {
           this.pendingUserInputs.set(requestId, {
-            requestId,
             providerRequestId: String(request.id),
             ...(childThreadId !== undefined ? { childThreadId } : {}),
             providerTurnId: params.turnId,
@@ -2581,21 +2598,21 @@ export class CodexSession {
             },
             raw
           });
-          this.disarmIfIdle();
+          this.armLivenessWatchdog();
         });
         return {
           answers: toCodexAnswers(questions, answers)
         } satisfies CodexProtocol.v2.ToolRequestUserInputResponse;
       }
 
-      // boxes (spec 2026-10-19 §7): the box's app-server was logged in with `chatgptAuthTokens`
+      // boxes: the box's app-server was logged in with `chatgptAuthTokens`
       // and its token stopped working — a fresh one from the broker, which renews the token the
       // app-server holds rather than answering it again. On the host it is still refused
       // (`-32601`): a host app-server refreshes its own login.
       case "account/chatgptAuthTokens/refresh": {
         const box = this.options.box;
         if (box === undefined) throw CodexRequestRefusal.methodNotFound(request.method);
-        const params = request.params as CodexProtocol.v2.ChatgptAuthTokensRefreshParams;
+        const params = readable as CodexProtocol.v2.ChatgptAuthTokensRefreshParams;
         const tokens = await this.boxTokens(box, params.previousAccountId ?? null, this.boxAccessToken);
         return tokens satisfies CodexProtocol.v2.ChatgptAuthTokensRefreshResponse;
       }
@@ -2607,7 +2624,7 @@ export class CodexSession {
 
   private parkApproval(input: {
     method: string;
-    /** The thread the request is about: this one, or a collab child's (§4.5). */
+    /** The thread the request is about: this one, or a collab child's. */
     threadId?: string;
     turnId?: string;
     itemId?: string;
@@ -2640,8 +2657,6 @@ export class CodexSession {
     };
     return new Promise<ApprovalDecision>((resolve, reject) => {
       this.pendingApprovals.set(requestId, {
-        requestId,
-        method: input.method,
         providerRequestId: input.providerRequestId,
         ...(childThreadId !== undefined ? { childThreadId } : {}),
         ...(input.turnId !== undefined ? { providerTurnId: input.turnId } : {}),
@@ -2675,7 +2690,7 @@ export class CodexSession {
         payload: {
           requestType,
           // False for every native-callback approval: the provider is blocked
-          // waiting on a reply and it must be answered or cancelled (§4.2).
+          // waiting on a reply and it must be answered or cancelled.
           dismissible: false,
           ...(input.detail !== undefined ? { detail: input.detail } : {}),
           ...(input.reason !== undefined ? { reason: input.reason } : {}),
@@ -2693,8 +2708,8 @@ export class CodexSession {
         },
         raw: input.raw
       });
-      // A turn waiting on a human is not a stalled turn (§3.1).
-      this.disarmIfIdle();
+      // A turn waiting on a human is not a stalled turn.
+      this.armLivenessWatchdog();
     });
   }
 
@@ -2703,13 +2718,11 @@ export class CodexSession {
   // -------------------------------------------------------------------------
 
   /**
-   * Cancel every open request — the session's own teardown, §4.1 "Settle
+   * Cancel every open request — the session's own teardown, "Settle
    * before interrupt": each card's one `request.resolved` /
    * `user-input.resolved`, marked `withdrawn` (nobody answered it: "Request
    * cancelled" / "Question cancelled", as Claude's, Grok's and OpenCode's
-   * teardowns write), and the server's request answered as a cancel. It used
-   * to go through `settle`, and read "Approval resolved {cancel}" / "User
-   * input submitted" — saying someone answered.
+   * teardowns write), and the server's request answered as a cancel.
    */
   private settlePendingRequests(): void {
     const approvals = [...this.pendingApprovals.values()];
@@ -2723,11 +2736,11 @@ export class CodexSession {
     for (const input of inputs) {
       // The card owns the emit (as it does for approvals), so cancelling here
       // does NOT also emit — otherwise every interrupted question produced two
-      // `user-input.resolved` rows for one requestId (Q1 finding 17).
+      // `user-input.resolved` rows for one requestId.
       input.cancel();
     }
     // The watchdog was paused while these were open; resume the clock from now
-    // rather than from when the cards opened (Q1 finding 16).
+    // rather than from when the cards opened.
     this.noteActivity();
   }
 
@@ -2752,30 +2765,18 @@ export class CodexSession {
    * Left parked, a card paused the watchdog for every later turn, held one of
    * the 32 in-flight slots, kept an approval blocking the composer, and a
    * later Stop answered a request nothing waited on. A child's end is settled
-   * before the rows it writes (its call closures, its task row); this
-   * thread's own turn end after the turn's end is written, so the host's own
-   * dismissal of a stranded question on it (§6.2) is that question's one row
-   * — the host writes no second for a closure it wrote itself
-   * (`repeatsHostClosure`).
-   *
-   * Why nothing is written back (fixtures README observation 20 — read, not
-   * captured): the installed app-server's binary carries "client request
-   * resolved because the turn state was changed", which reads as the server
-   * resolving a thread's pending requests itself when that thread's turn ends
-   * — though "client request" could also name a client→server request — and
-   * fixture 06 shows a `serverRequest/resolved` 1 ms after an interrupted
-   * turn's end. In that reading an answer lands on a request the server no
-   * longer holds; in the other, the server holds it for a turn or thread that
-   * is over and nothing consumes the answer. Dropping it is safe in both;
-   * answering is wrong in the first.
+   * before the rows it writes; this thread's own turn end after the turn's end
+   * is written, so the host's own dismissal of a stranded question on it is
+   * that question's one row (`repeatsHostClosure`). Nothing is written back,
+   * which is safe whether or not the server still holds the request: fixtures
+   * README observation 20.
    *
    * A card the user answered first is no longer parked, so nothing is settled
    * twice. A message-mode question is never parked here — Codex's async
    * questions are the normaliser's, and a child's message items stay ticks —
-   * so §6.2's rule that one may outlive its turn holds by construction.
+   * so the rule that one may outlive its turn holds by construction.
    */
   private withdrawRequests(reason: string, match: (request: ParkedRequest) => boolean): void {
-    let withdrew = false;
     // Approvals, then questions, as `settlePendingRequests` settles them.
     const parked: readonly Map<string, ParkedRequest>[] = [this.pendingApprovals, this.pendingUserInputs];
     for (const requests of parked) {
@@ -2785,22 +2786,14 @@ export class CodexSession {
         }
         requests.delete(requestId);
         request.withdraw(reason);
-        withdrew = true;
       }
-    }
-    if (withdrew) {
-      // The watchdog was paused while the cards were open (§3.1); resume it
-      // from now, not from when they opened (Q1 finding 16).
-      this.noteActivity();
-      this.disarmIfIdle();
     }
   }
 
   /**
    * Fail every parked request outright — used when the transport is gone.
    * Each card writes its own one row (`fail`): `withdrawn`, on the stamps it
-   * was opened with. This used to emit "Approval resolved {cancel}" / "User
-   * input submitted" itself, on no turn at all.
+   * was opened with.
    */
   private failPendingRequests(reason: string): void {
     const error = new Error(reason);
@@ -2817,7 +2810,7 @@ export class CodexSession {
   }
 
   /**
-   * §3.1, the whole rule in one place: a dead child never leaves a running
+   * The whole rule in one place: a dead child never leaves a running
    * turn. Every parked request is failed (each card's one `withdrawn` row),
    * the open items close, the turn is settled, every live task is closed
    * `stopped` — and only THEN is `session.exited` emitted.
@@ -2827,9 +2820,10 @@ export class CodexSession {
       return;
     }
     this.exitHandled = true;
+    this.pendingCompaction = null;
     void this.leftovers?.sweep();
     this.disarmLivenessWatchdog();
-    // The child that held the credential is gone (design 2026-10-14 §1.2).
+    // The child that held the credential is gone.
     this.options.sessionTools?.revoke();
     // What the child said before it went is written first, in order: a
     // capture in flight lets go (its call completes without its app) and
@@ -2837,7 +2831,7 @@ export class CodexSession {
     this.frames.close();
 
     const outcome = exitOutcome(reason, this.hostInitiatedClose);
-    const excerpt = this.stderr.excerpt();
+    const excerpt = this.stderr.excerpt().trim();
 
     // 0. Fail every request still parked on the dead transport — each card's
     //    one `withdrawn` row, on its own stamps — and make every later call
@@ -2854,7 +2848,7 @@ export class CodexSession {
     // 1. Close every item the dead child left `inProgress`. A SIGTERM'd child
     //    writes not one further byte (fixtures README obs. 16), so no
     //    `item/completed` is ever coming and the timeline would keep a command
-    //    row spinning for ever (R3 finding 1). Before the turn row, so the
+    //    row spinning for ever. Before the turn row, so the
     //    tool never outlives the turn that owns it.
     for (const draft of this.normaliser.closeOpenItems("failed")) {
       this.emit(draft);
@@ -2887,29 +2881,20 @@ export class CodexSession {
     this.normaliser.forgetAgents();
 
     // 3. Close every live task; the roster folds `stopped` to `interrupted`.
-    for (const task of this.liveTasks.values()) {
-      this.emit({
-        type: "task.completed",
-        payload: {
-          taskId: task.taskId,
-          status: "stopped",
-          ...(task.agentId !== undefined ? { agentId: task.agentId } : {}),
-          ...(task.agentPath !== undefined ? { agentPath: task.agentPath } : {})
-        },
-        ...(task.agentId !== undefined ? { agentId: task.agentId } : {})
-      });
-    }
-    this.liveTasks.clear();
+    this.closeLiveTasks();
 
-    // 4. Only now the exit itself.
-    this.setStatus(outcome.status);
+    // 4. Only now the exit itself: an error's reason ends with the (redacted)
+    //    stderr tail, which is what explains it.
+    let exitReason = outcome.reason;
     if (outcome.status === "error") {
-      this.lastError = excerpt.length > 0 ? `${outcome.reason}\n${excerpt}` : outcome.reason;
+      exitReason = [outcome.reason, excerpt].filter(Boolean).join("\n");
+      this.lastError = exitReason;
     }
+    this.setStatus(outcome.status);
     this.emit({
       type: "session.exited",
       payload: {
-        ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+        ...(exitReason !== undefined ? { reason: exitReason } : {}),
         // Recovery is `thread/resume` against the persisted rollout file — the
         // conversation survives the process (fixtures README observation 16).
         recoverable: this.providerThreadId !== null,
@@ -2920,12 +2905,12 @@ export class CodexSession {
   }
 
   // -------------------------------------------------------------------------
-  // Liveness watchdog (§3.1)
+  // Liveness watchdog
   // -------------------------------------------------------------------------
 
   /**
    * The window in force right now: **10 minutes with no activity, widened to
-   * 30 while a tool call is open** (§3.1, stated there and nowhere else).
+   * 30 while a tool call is open**.
    */
   private livenessWindowMs(): number {
     const windows = TURN_LIVENESS_WINDOWS;
@@ -2951,7 +2936,7 @@ export class CodexSession {
       this.livenessTimer = null;
       // Re-check the pause immediately before cancelling: a turn waiting on a
       // human is not a stalled turn, and a watchdog that ignored that would
-      // cancel every request the user left open over lunch (§3.1). A goal
+      // cancel every request the user left open over lunch. A goal
       // that went active while we slept stands this watchdog down too.
       if (this.activeTurnId === null || this.hasLivenessPause() || this.goalOwnsLiveness()) {
         this.armLivenessWatchdog();
@@ -2984,7 +2969,7 @@ export class CodexSession {
     }
   }
 
-  /** Paused entirely while an approval or user-input request is pending (§3.1). */
+  /** Paused entirely while an approval or user-input request is pending. */
   private hasLivenessPause(): boolean {
     return this.pendingApprovals.size > 0 || this.pendingUserInputs.size > 0;
   }
@@ -2994,7 +2979,7 @@ export class CodexSession {
    * — a 60-minute window, and an interrupt that pauses the goal. This one's
    * interrupt pauses nothing, so firing it would only make Codex continue the
    * goal in a new turn: it stands down entirely, and takes the turn back the
-   * moment the goal is no longer active (fix round 1, ruling 2).
+   * moment the goal is no longer active.
    */
   private goalOwnsLiveness(): boolean {
     return this.goals.current?.status === "active";
@@ -3011,17 +2996,9 @@ export class CodexSession {
     }
   }
 
-  private disarmIfIdle(): void {
-    if (this.hasLivenessPause()) {
-      this.disarmLivenessWatchdog();
-      return;
-    }
-    this.armLivenessWatchdog();
-  }
-
   /**
    * The deadline does not start until the protocol has produced observable
-   * progress (§3.1), which is exactly what this stamp records.
+   * progress, which is exactly what this stamp records.
    */
   private noteActivity(): void {
     this.lastActivityAt = Date.now();
@@ -3095,7 +3072,7 @@ export class CodexSession {
   }
 
   /**
-   * A policy/hook deny with no user approval behind it (§4.2 `tool.denied`).
+   * A policy/hook deny with no user approval behind it (`tool.denied`).
    *
    * Codex has no dedicated signal for one: a command or patch the CLI refuses
    * on its own completes as an ordinary item with `status: "declined"` —
@@ -3130,7 +3107,7 @@ export class CodexSession {
 
   /**
    * Remember a `fileChange` item's declared changes so the approval that
-   * follows can be joined to them by `itemId` (E2E E7).
+   * follows can be joined to them by `itemId`.
    *
    * Bounded by construction: an entry is dropped the moment its approval is
    * answered or its item completes — an approval always comes before the end
@@ -3192,42 +3169,20 @@ export class CodexSession {
   }
 
   /**
-   * The turn an APPROVAL's rows ride: its own for this thread's requests; for
-   * a collab child's, the PARENT turn live as it arrives, or none between
-   * parent turns — as the child's call rides the parent turn it started in
-   * (`normalise.ts` `childCallEnvelope`). Stamped with the child's own turn,
-   * a turn this thread never had, `read_transcript` placed the card in no turn
-   * and any rewind dropped it (`reduceReverted` keeps a row only on a kept turn
-   * or on none). Safe on the parent's turn because nothing settles an approval
-   * by the turn it is stamped with: the fold derives pending approvals without
-   * one (`pending.ts`), only a Stop, the exit or a host's first load closes
-   * them on the host, and the adapter ends a card with the turn that RAISED
-   * it — the child's own, for a child's card — or its thread's close, or the
-   * server's resolution, always with this same stamp
-   * ({@link withdrawRequests}). The card stays the parent's (no owner); the
-   * provider's turn stays in its refs. A QUESTION is different —
-   * {@link questionTurnId}.
+   * The turn an APPROVAL's rows ride: its own; for a collab child's, the PARENT
+   * turn live as it arrives, or none — this thread never had the child's turn,
+   * and a rewind drops rows on such a turn. Safe because nothing settles an
+   * approval by its stamped turn, unlike a question ({@link questionTurnId}).
    */
   private requestTurnId(threadId: string | undefined, providerTurnId: string | undefined): string | undefined {
     return this.isChildThread(threadId) ? (this.activeTurnId ?? undefined) : providerTurnId;
   }
 
   /**
-   * The turn a QUESTION's rows ride: its own for this thread's questions;
-   * NONE for a collab child's. Unlike an approval, a question is settled by
-   * its turn: when a turn ends, the host dismisses every native-callback
-   * question on it (`settleStrandedQuestions` in the orchestrator, §6.2 — the
-   * provider's request died with the turn, and the card must not block the
-   * composer), in the log only, never answering the adapter. A child's
-   * request does not die with the PARENT's turn: a parent whose `wait`
-   * returned settles its turn while the child's card is still open, and on the
-   * parent's turn that sweep took the card away while the child stayed blocked
-   * on `item/tool/requestUserInput` until a Stop. The child's own turn is no
-   * answer either — a turn this thread never had, which every rewind drops.
-   * Turnless, the card is answered or cancelled like any other, and a Stop,
-   * the exit, a host's first load or the end of the child's own wait
-   * ({@link withdrawRequests}) settles it; the provider's turn stays in its
-   * refs.
+   * The turn a QUESTION's rows ride: its own; NONE for a collab child's. The
+   * host dismisses every question on a turn when that turn ends
+   * (`settleStrandedQuestions`), and a child's request outlives the PARENT's
+   * turn. {@link withdrawRequests}, a Stop or the exit settles a turnless card.
    */
   private questionTurnId(threadId: string | undefined, providerTurnId: string): string | undefined {
     return this.isChildThread(threadId) ? undefined : providerTurnId;
@@ -3247,7 +3202,7 @@ export class CodexSession {
   }
 
   /**
-   * A request id unique across every session this THREAD ever had (R2-1).
+   * A request id unique across every session this THREAD ever had.
    *
    * The epoch is what carries that: the counter alone restarts at 1 with each
    * new provider session, and the host's resolved-request tombstones outlive
@@ -3259,7 +3214,7 @@ export class CodexSession {
   }
 
   // -------------------------------------------------------------------------
-  // MCP Apps (spec 2026-10-14 §3): an app's requests, through Codex's own MCP
+  // MCP Apps: an app's requests, through Codex's own MCP
   // client — any server the user configured works without Orquester
   // connecting to it, under the thread's own credentials.
   // -------------------------------------------------------------------------
@@ -3282,7 +3237,7 @@ export class CodexSession {
     let cursor: string | null = null;
     // Paged: a host with many servers answers in pages; bounded all the same.
     for (let page = 0; page < MCP_STATUS_MAX_PAGES; page += 1) {
-      const response: CodexProtocol.v2.ListMcpServerStatusResponse = await this.bounded(
+      const response: CodexProtocol.v2.ListMcpServerStatusResponse = await this.appRequest(
         () =>
           peer.request("mcpServerStatus/list", {
             threadId,
@@ -3311,7 +3266,7 @@ export class CodexSession {
   }): Promise<McpAppCallToolResult> {
     const peer = this.requirePeer();
     const threadId = this.requireProviderThreadId();
-    const response = await this.bounded(
+    const response = await this.appRequest(
       () =>
         peer.request("mcpServer/tool/call", {
           threadId,
@@ -3328,12 +3283,21 @@ export class CodexSession {
   async mcpReadResource(input: { server: string; uri: string }): Promise<{ contents: unknown[] }> {
     const peer = this.requirePeer();
     const threadId = this.requireProviderThreadId();
-    const response = await this.bounded(
+    const response = await this.appRequest(
       () => peer.request("mcpServer/resource/read", { threadId, server: input.server, uri: input.uri }),
       MCP_APP_REQUEST_MS,
       "mcpServer/resource/read"
     );
     return { contents: response.contents };
+  }
+
+  /**
+   * One request of an app under a deadline of its own. An expiry fails the
+   * request WITHOUT killing the child: a slow MCP server is not a wedged turn,
+   * and killing the child would end the turn it is running.
+   */
+  private appRequest<T>(work: () => Promise<T>, timeoutMs: number, label: string): Promise<T> {
+    return withDeadline(work, { label: `codex ${label}`, timeoutMs, signal: this.options.context.signal });
   }
 
   /** The apps' context for `turn/start`, as untrusted entries; undefined when none. */
@@ -3382,7 +3346,7 @@ export class CodexSession {
 const HOST_CLIENT_VERSION = "1";
 
 /**
- * Goals §6.2.3: a provider refusal reads in the provider's own words — "cannot
+ * A provider refusal reads in the provider's own words — "cannot
  * update goal for thread …: no goal exists", "goals feature is disabled" — not
  * behind our `thread/goal/set failed:` prefix, and a JSON-string message is
  * unwrapped (fixtures README obs. 13). Anything else — a deadline, a closed
@@ -3446,53 +3410,27 @@ const TURNS_PAGE_SIZE = 50;
 const MAX_TURN_PAGES = 20;
 
 // ---------------------------------------------------------------------------
-// Question filtering (§4.5 "Two question paths")
+// File-change approvals
 // ---------------------------------------------------------------------------
 
 /**
- * The RPC path's filter.
- *
- * §4.5 describes T3's filter as keying on `prompt` and requiring "at least one
- * option whose label *and* description are both non-empty". On 0.154.0:
- *
- * - the prompt field is **`question`** — a filter keyed on `prompt` drops every
- *   question;
- * - `options` is `Array<{label, description}> | null`, with **no `value`**, so
- *   §4.1's `value` is always undefined for Codex and the answer must be the
- *   *label*;
- * - `isOther` maps onto `allowCustomAnswer`, and an `isOther` question with no
- *   options is a legitimate free-text-only question, so **"at least one
- *   option" is not required when `isOther` is set**;
- * - `multiSelect` does not exist on the wire, and `answers` is an array anyway,
- *   so T3's hard-coded `false` is still right.
- *
- * (fixtures README observation 11.)
+ * How many lines a change adds and removes: `diff` is the file's whole content
+ * for a new or deleted file, else hunks with no file header, so a line that
+ * starts with `---` is a removed one.
  */
-// ---------------------------------------------------------------------------
-// File-change approvals (E2E E7)
-// ---------------------------------------------------------------------------
-
-/** How many added/removed lines a unified diff hunk declares. */
-function countDiffLines(diff: string): { added: number; removed: number } {
-  let added = 0;
-  let removed = 0;
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) {
-      continue;
-    }
-    if (line.startsWith("+")) {
-      added += 1;
-    } else if (line.startsWith("-")) {
-      removed += 1;
-    }
-  }
-  return { added, removed };
+function countChangedLines({ kind, diff }: CodexProtocol.v2.FileUpdateChange): { added: number; removed: number } {
+  const lines = diff.split("\n");
+  const content = lines.at(-1) === "" ? lines.length - 1 : lines.length;
+  if (kind.type === "add") return { added: content, removed: 0 };
+  if (kind.type === "delete") return { added: 0, removed: content };
+  const starting = (sign: string): number => lines.filter((line) => line.startsWith(sign)).length;
+  return { added: starting("+"), removed: starting("-") };
 }
 
 /**
  * The approval card's body: the path(s) and the size of the change, joined
  * from the `fileChange` item because the request itself carries neither
- * (fixtures README obs. 2; E2E E7).
+ * (fixtures README obs. 2).
  *
  * The full diff rides `args.changes`; this is the one-line summary, so a card
  * with no room for a diff still names the file rather than its own type.
@@ -3506,7 +3444,7 @@ function fileChangeDetail(
     return reason ?? "Apply a file change (the provider sent no file list).";
   }
   const parts = changes.map((change) => {
-    const { added, removed } = countDiffLines(change.diff);
+    const { added, removed } = countChangedLines(change);
     const counts = added > 0 || removed > 0 ? ` +${added} −${removed}` : "";
     return `${change.path}${counts}`;
   });
@@ -3515,7 +3453,7 @@ function fileChangeDetail(
 }
 
 // ---------------------------------------------------------------------------
-// MCP elicitation (§4.5 the five handlers; R3 finding 11)
+// MCP elicitation
 // ---------------------------------------------------------------------------
 
 interface ElicitationShape {
@@ -3530,7 +3468,7 @@ interface ElicitationShape {
    * server none of the fields it asked for.
    */
   isApproval: boolean;
-  /** The option set, narrowed by `_meta.persist` when the server states it. */
+  /** The option set; the session scope only when `_meta.persist` names it. */
   options: ApprovalOption[];
 }
 
@@ -3542,41 +3480,23 @@ function describeElicitation(
   const hasApprovalKind = typeof approvalKind === "string" && approvalKind.length > 0;
   const schemaIsEmpty = requestedSchemaIsEmpty(params);
 
-  const persist = meta === null ? undefined : meta.persist;
-  const scopes = Array.isArray(persist)
-    ? persist.filter((entry): entry is string => typeof entry === "string")
-    : null;
-
-  // Absent `persist` means the server did not say; offer the default four.
-  // Present means it enumerated what it accepts, so drop what it did not.
-  const options =
-    scopes === null
-      ? [...DEFAULT_APPROVAL_OPTIONS]
-      : DEFAULT_APPROVAL_OPTIONS.filter((option) => {
-          if (option.decision === "acceptForSession") {
-            return scopes.includes("session");
-          }
-          if (option.decision === "acceptAlways") {
-            return scopes.includes("always");
-          }
-          // Cancel, Decline and a one-shot Approve are always available.
-          return true;
-        });
+  // One scope, or a list of them. Codex remembers nothing beyond the call for a
+  // scope it did not name; Cancel, Decline and a one-shot Approve always work.
+  const persist = [meta?.persist].flat();
+  const options = DEFAULT_APPROVAL_OPTIONS.filter(
+    (option) => option.decision !== "acceptForSession" || persist.includes("session")
+  );
 
   return {
     isApproval: hasApprovalKind || schemaIsEmpty,
-    options: options.length > 0 ? options : [...DEFAULT_APPROVAL_OPTIONS]
+    options
   };
 }
 
 function readMetaRecord(
   params: CodexProtocol.v2.McpServerElicitationRequestParams
 ): Record<string, unknown> | null {
-  const meta = (params as { _meta?: unknown })._meta;
-  if (typeof meta !== "object" || meta === null || Array.isArray(meta)) {
-    return null;
-  }
-  return meta as Record<string, unknown>;
+  return asRecord((params as { _meta?: unknown })._meta);
 }
 
 function requestedSchemaIsEmpty(
@@ -3593,6 +3513,16 @@ function requestedSchemaIsEmpty(
   return Object.keys(properties).length === 0;
 }
 
+// ---------------------------------------------------------------------------
+// Question filtering
+// ---------------------------------------------------------------------------
+
+/**
+ * Codex's questions as the card's. The prompt field is `question`; options
+ * have no `value`, so the answer is the label; `isOther` with no options is a
+ * valid free-text question; the wire has no `multiSelect` (fixtures README
+ * observation 11).
+ */
 function toUserInputQuestions(
   questions: readonly CodexProtocol.v2.ToolRequestUserInputQuestion[]
 ): UserInputQuestion[] {
@@ -3617,7 +3547,7 @@ function toUserInputQuestions(
       options,
       // `isOther` is carried through in the provider's own spelling as well as
       // the canonical `allowCustomAnswer`, so the composer can render Codex's
-      // free-text affordance exactly (W13's request).
+      // free-text affordance exactly.
       ...(question.isOther ? { allowCustomAnswer: true, isOther: true } : {}),
       // A secret answer is masked by the composer and never reaches a draft.
       ...(question.isSecret ? { isSecret: true } : {}),
@@ -3680,10 +3610,7 @@ function withMcpApp(itemId: string, mcpApp: McpAppReference): (draft: RuntimeEve
 
 /** A Codex `Tool` as the host's MCP Apps checks read it. */
 function adapterMcpTool(tool: CodexProtocol.Tool): AdapterMcpTool {
-  const annotations =
-    tool.annotations !== null && typeof tool.annotations === "object" && !Array.isArray(tool.annotations)
-      ? (tool.annotations as Record<string, unknown>)
-      : {};
+  const annotations = asRecord(tool.annotations) ?? {};
   const title = typeof tool.title === "string" ? tool.title : typeof annotations.title === "string" ? annotations.title : undefined;
   return {
     name: tool.name,

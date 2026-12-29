@@ -39,6 +39,5 @@ describe("the Android command-line tools", () => {
     assert.ok(existsSync(sdkmanagerPath(mac.sdk)));
     const linux = await install(join(root, "linux"));
     assert.deepEqual(linux.fetched, [CMDLINE_TOOLS]);
-    assert.equal(CMDLINE_TOOLS_MAC_ARM64.revision, CMDLINE_TOOLS.revision);
   });
 });

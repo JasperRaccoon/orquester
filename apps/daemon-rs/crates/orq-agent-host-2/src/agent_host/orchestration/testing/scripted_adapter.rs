@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/orchestration/testing/scripted-adapter.ts
 //!
-//! Agent host: a scripted in-process adapter (spec §9).
+//! Agent host: a scripted in-process adapter.
 //!
 //! Ported in spirit from T3 Code (MIT): `apps/server/integration/TestProviderAdapter.integration.ts`, a fake `ProviderAdapterShape` with scripted
 //! per-turn events and an optional resume failure.
 //!
-//! It emits canned [`RuntimeEvent`]s and records every call, so the §3.3 reconcile, the §3.4 restart policy and every §6.2 command can be asserted
+//! It emits canned [`RuntimeEvent`]s and records every call, so the reconcile, the restart policy and every command can be asserted
 //! without a provider, an account or a network. **Nothing here waits on a timer**: a test drives it by pushing events and awaiting the
-//! orchestrator's drain (§9).
+//! orchestrator's drain.
 use super::fakes::Override;
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -82,7 +82,7 @@ pub type ScriptedForkConversation = Rc<dyn Fn(ForkConversationInput) -> LocalBox
 pub struct ScriptedAdapterOptions {
     /// `None`: `claude`.
     pub id: Option<AgentAdapterId>,
-    /// The `read_thread` result a resume replays (E6). `None`: no turns.
+    /// The `read_thread` result a resume replays. `None`: no turns.
     pub history: Option<ThreadSnapshot>,
     /// `None` models an adapter with no `project_history` at all.
     pub project_history: Option<ScriptedProjectHistory>,
@@ -90,15 +90,10 @@ pub struct ScriptedAdapterOptions {
     pub capabilities: Option<AdapterCapabilities>,
     /// Fail the next `start_session` with this error, then clear it.
     pub fail_start_session: Option<Error>,
-    pub fail_send_turn: Option<Error>,
-    pub fail_approval: Option<Error>,
-    pub fail_stop_task: Option<Error>,
-    /// `None`: `9.9.9`.
-    pub version: Option<String>,
-    /// A host-parsed `/goal …` (goals §4.6). `None` models an adapter with no `goal_command` at all: every provider but Codex. Every call is
+    /// A host-parsed `/goal …`. `None` models an adapter with no `goal_command` at all: every provider but Codex. Every call is
     /// recorded, as `goalCommand` with the command as its detail, before this runs.
     pub goal_command: Option<ScriptedGoalCommand>,
-    /// Thread lineage's native fork (spec 2026-10-14 §6). `None` models an adapter with no fork of its own (Grok). Every call is recorded, as
+    /// Thread lineage's native fork. `None` models an adapter with no fork of its own (Grok). Every call is recorded, as
     /// `forkConversation` with the input as its detail, before this runs.
     pub fork_conversation: Option<ScriptedForkConversation>,
 }
@@ -115,14 +110,16 @@ pub struct ScriptedAdapterOverrides {
     pub start_session: Override<dyn Fn(StartSessionInput) -> Promise<Result<ProviderSession>>>,
     pub start_rewound_session: Override<dyn Fn(StartSessionInput, RollbackTarget) -> Promise<Result<ProviderSession>>>,
     pub send_turn: Override<dyn Fn(SendTurnInput) -> Promise<Result<SendTurnResult>>>,
+    pub interrupt_turn: Override<dyn Fn(&str, Option<&str>) -> Promise<Result<()>>>,
     pub compact: Override<dyn Fn(&str) -> Promise<Result<()>>>,
     pub session_catalog: Override<dyn Fn(&str) -> Promise<Result<Option<SessionCatalog>>>>,
     pub read_thread: Override<dyn Fn(&str) -> Promise<Result<ThreadSnapshot>>>,
-    pub rollback_thread: Override<dyn Fn(&str, i64, Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>>>,
+    pub rollback_thread: Override<dyn Fn(&str, i64, RollbackTarget) -> Promise<Result<Option<ProviderSession>>>>,
     pub background_task_live: Override<dyn Fn(&str, &str) -> Option<bool>>,
     pub wants_session_restart: Override<dyn Fn(&str) -> bool>,
     pub respond_to_user_input: Override<dyn Fn(&str, &str) -> Promise<Result<()>>>,
     pub stop_session: Override<dyn Fn(&str, StopSessionOptions) -> Promise<Result<()>>>,
+    pub stop_all: Override<dyn Fn() -> Promise<Result<()>>>,
     pub recycle_idle_servers: Override<dyn Fn(Option<&str>) -> Promise<Result<RecycleIdleServersResult>>>,
     pub mcp_apps: Override<dyn AdapterMcpApps>,
     /// Another event stream in place of the adapter's own.
@@ -243,11 +240,9 @@ impl ScriptedAdapter {
             checked_at: checked_at.to_owned(),
             models: vec![],
             slash_commands: vec![],
-            command_catalog_note: None,
             skills: vec![],
             workspace_snapshots: None,
             usage_limits: None,
-            version_advisory: None,
             capabilities: (*self.scripted.capabilities).clone(),
             origin: rt::Origin::new(),
         }
@@ -325,6 +320,9 @@ impl AgentAdapter for ScriptedAdapter {
         Promise::resolved(Ok(SendTurnResult { turn_id, resume_cursor }))
     }
     fn interrupt_turn(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
+        if let Some(interrupt_turn) = self.overrides.interrupt_turn.get() {
+            return interrupt_turn(thread_id, turn_id);
+        }
         self.record(ScriptedCallKind::InterruptTurn, Some(thread_id), Some(json!(turn_id)));
         Promise::resolved(Ok(()))
     }
@@ -391,15 +389,12 @@ impl AgentAdapter for ScriptedAdapter {
         self.record(ScriptedCallKind::ProjectHistory, None, Some(json::to_value(snapshot)));
         project_history(snapshot)
     }
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         if let Some(rollback_thread) = self.overrides.rollback_thread.get() {
             return rollback_thread(thread_id, num_turns, target);
         }
-        // `target` is the cut by turn id (§5.5): recorded whole, because naming the right turns is the whole point of it.
-        let mut detail = json!({ "numTurns": num_turns });
-        if let Some(target) = target {
-            detail["target"] = json::to_value(&target);
-        }
+        // `target` is the cut by turn id: recorded whole, because naming the right turns is the whole point of it.
+        let detail = json!({ "numTurns": num_turns, "target": json::to_value(&target) });
         self.record(ScriptedCallKind::RollbackThread, Some(thread_id), Some(detail));
         Promise::resolved(Ok(None))
     }
@@ -450,6 +445,9 @@ impl AgentAdapter for ScriptedAdapter {
         }
     }
     fn stop_all(&self) -> Promise<Result<()>> {
+        if let Some(stop_all) = self.overrides.stop_all.get() {
+            return stop_all();
+        }
         self.record(ScriptedCallKind::StopAll, None, None);
         self.scripted.sessions.borrow_mut().clear();
         Promise::resolved(Ok(()))
@@ -468,16 +466,12 @@ impl AgentAdapter for ScriptedAdapter {
         self.record(ScriptedCallKind::RefreshSnapshot, None, (!detail.is_empty()).then_some(Value::Object(detail)));
         Promise::resolved(Ok(ProviderSnapshot {
             installed: true,
-            version: Some(self.scripted.options.version.clone().unwrap_or_else(|| "9.9.9".to_owned())),
+            version: Some("9.9.9".to_owned()),
             status: ProviderSnapshotStatus::Ready,
             message: None,
             auth: ProviderAuth::new(ProviderAuthStatus::Authenticated),
             ..self.snapshot(EPOCH_ISO)
         }))
-    }
-    /// §3.2 layer one: the synchronous, never-`error` pending seed.
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        self.snapshot(checked_at)
     }
     fn mcp_apps(&self) -> Option<Rc<dyn AdapterMcpApps>> {
         self.overrides.mcp_apps.get()
@@ -487,14 +481,14 @@ impl AgentAdapter for ScriptedAdapter {
     }
 }
 
+/// How many calls of that kind the adapter took.
+pub fn count_calls(adapter: &ScriptedAdapter, kind: ScriptedCallKind) -> usize {
+    adapter.calls.borrow().iter().filter(|call| call.kind == kind).count()
+}
+
 /// A scripted adapter.
 pub fn create_scripted_adapter(mut options: ScriptedAdapterOptions) -> Rc<ScriptedAdapter> {
-    let failures = [
-        (ScriptedFailure::StartSession, options.fail_start_session.take()),
-        (ScriptedFailure::SendTurn, options.fail_send_turn.take()),
-        (ScriptedFailure::Approval, options.fail_approval.take()),
-        (ScriptedFailure::StopTask, options.fail_stop_task.take()),
-    ];
+    let failure = options.fail_start_session.take().map(|error| (ScriptedFailure::StartSession, error));
     Rc::new(ScriptedAdapter {
         calls: Rc::default(),
         turn_ids: Rc::default(),
@@ -508,7 +502,7 @@ pub fn create_scripted_adapter(mut options: ScriptedAdapterOptions) -> Rc<Script
             turn_counter: Cell::new(0),
             last_start: RefCell::default(),
             last_turn: RefCell::default(),
-            failures: RefCell::new(failures.into_iter().filter_map(|(kind, error)| Some((kind, error?))).collect()),
+            failures: RefCell::new(failure.into_iter().collect()),
             events: Rc::default(),
         }),
     })

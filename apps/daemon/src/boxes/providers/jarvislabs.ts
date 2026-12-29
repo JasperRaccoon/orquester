@@ -13,8 +13,7 @@
  * `posixScript` detached. Sizes are Jarvislabs `gpu_type`s (1 GPU), regions
  * their region names; prices come live from `misc/server_meta`, with the bundled
  * table as fallback. The marker is the instance name `orq-<boxId>` (Jarvislabs
- * allows 40 characters; longer names are cut, and their box id is left to the
- * box record).
+ * allows 40 characters).
  */
 
 import { randomBytes } from "node:crypto";
@@ -26,16 +25,16 @@ import type {
   ProviderCallOptions,
   ProviderCreateResult,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { detachedStartCommand, gpuSizeLabel, hourly, num, requireCredential, str, validateWith } from "./gpu-common.ts";
+import { bearer, detachedStartCommand, gpuSizeLabel, hourly, num, refField, str, validateWith } from "./gpu-common.ts";
 import { tableHourlyUsd } from "./gpu-price-tables.ts";
 import { ProviderHttpError, boxIdFromInstanceName, providerRequest } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
+import { baseSizeId, offersByRegionalPrice } from "./vm-common.ts";
 
 const PROVIDER = "Jarvislabs";
 export const JARVIS_HOSTS: Readonly<Record<string, string>> = {
@@ -51,7 +50,6 @@ const REGION_LABELS: Record<string, { label: string; country: string | null }> =
 };
 const TEMPLATE = "pytorch";
 export const JARVIS_STORAGE_GB = 100;
-const NAME_MAX = 40;
 
 interface JlServerMeta {
   gpu_type?: string;
@@ -83,10 +81,6 @@ interface JlEnvelope {
   error?: string;
 }
 
-function headers(credentials: ProviderCredentials): Record<string, string> {
-  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", PROVIDER)}` };
-}
-
 function hostFor(region: string): string {
   const host = JARVIS_HOSTS[region];
   if (!host) throw new Error(`${PROVIDER}: unknown region ${region}`);
@@ -104,10 +98,6 @@ function bodyMessage(body: unknown): string | null {
   const record = body as Record<string, unknown>;
   for (const key of ["message", "error", "detail"]) if (typeof record[key] === "string" && record[key]) return record[key] as string;
   return null;
-}
-
-function jlName(name: string): string {
-  return name.slice(0, NAME_MAX);
 }
 
 function instanceState(status: string | undefined): ProviderInstanceState {
@@ -128,19 +118,13 @@ function instanceState(status: string | undefined): ProviderInstanceState {
   }
 }
 
-function machineId(ref: ProviderInstanceRef): number {
-  const id = num(ref.machineId);
-  if (id === null) throw new Error(`${PROVIDER}: the box record has no machine id`);
-  return id;
-}
-
 async function call<T>(request: ProviderRequest, options: ProviderCallOptions): Promise<ProviderResponse<T>> {
   return providerRequest<T>(PROVIDER, request, options);
 }
 
 async function serverMeta(credentials: ProviderCredentials, options: ProviderCallOptions): Promise<JlServerMeta[]> {
   const { data } = await call<{ server_meta?: JlServerMeta[] }>(
-    { url: `${DEFAULT_HOST}misc/server_meta?workload_type=container`, headers: headers(credentials) },
+    { url: `${DEFAULT_HOST}misc/server_meta?workload_type=container`, headers: bearer(credentials, PROVIDER) },
     options
   );
   return (data?.server_meta ?? []).filter((row) => typeof row.gpu_type === "string" && typeof row.region === "string" && row.workload_type !== "vm");
@@ -166,7 +150,7 @@ function saysNotFound(body: unknown): boolean {
  */
 async function fetchInstance(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<JlInstance | null> {
   const { status, data } = await call<JlEnvelope & { instance?: JlInstance }>(
-    { url: `${DEFAULT_HOST}users/fetch/${id}`, headers: headers(credentials), okStatuses: [404] },
+    { url: `${DEFAULT_HOST}users/fetch/${id}`, headers: bearer(credentials, PROVIDER), okStatuses: [404] },
     options
   );
   if (status === 404) return null;
@@ -194,7 +178,7 @@ export function jarvisStartupScript(posixScript: string): string {
 
 async function scriptIdByName(credentials: ProviderCredentials, name: string, options: ProviderCallOptions): Promise<number | null> {
   const { data } = await call<{ script_meta?: Array<{ script_id?: number; script_name?: string }> }>(
-    { url: `${DEFAULT_HOST}scripts/`, headers: headers(credentials) },
+    { url: `${DEFAULT_HOST}scripts/`, headers: bearer(credentials, PROVIDER) },
     options
   );
   const ids = (data?.script_meta ?? []).filter((script) => script.script_name === name).map((script) => num(script.script_id) ?? -1);
@@ -203,7 +187,13 @@ async function scriptIdByName(credentials: ProviderCredentials, name: string, op
 }
 
 async function deleteScript(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<void> {
-  await call({ method: "DELETE", url: `${DEFAULT_HOST}scripts/?script_id=${id}`, headers: headers(credentials), okStatuses: [404] }, options);
+  await call({ method: "DELETE", url: `${DEFAULT_HOST}scripts/?script_id=${id}`, headers: bearer(credentials, PROVIDER), okStatuses: [404] }, options);
+}
+
+/** Delete a box's script, looked up by name when its id is not known. */
+async function removeScript(credentials: ProviderCredentials, name: string, id: number | null, options: ProviderCallOptions): Promise<void> {
+  const scriptId = id ?? (await scriptIdByName(credentials, name, options));
+  if (scriptId !== null) await deleteScript(credentials, scriptId, options);
 }
 
 export const jarvislabsAdapter: BoxProviderAdapter = {
@@ -217,13 +207,13 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
   maxLifetimeMinutes: null,
 
   validate(credentials, options) {
-    return validateWith(PROVIDER, options.signal, () => call({ url: `${DEFAULT_HOST}users/balance`, headers: headers(credentials) }, options));
+    return validateWith(PROVIDER, options.signal, () => call({ url: `${DEFAULT_HOST}users/balance`, headers: bearer(credentials, PROVIDER) }, options));
   },
 
   async offers(credentials, kind, options): Promise<ProviderOffers> {
     if (kind !== "linux-gpu") return { sizes: [], regions: [], images: [], priceSource: "live" };
     const rows = await serverMeta(credentials, options);
-    const byGpu = new Map<string, BoxSizeOffer>();
+    const byGpu = new Map<string, { base: Parameters<typeof offersByRegionalPrice>[0]; prices: Map<string, number> }>();
     const regions = new Map<string, BoxRegionOffer>();
     let fromTable = false;
     for (const row of rows) {
@@ -236,8 +226,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
       regions.set(region, { id: region, label: known?.label ?? region, country: known?.country ?? null });
       const existing = byGpu.get(row.gpu_type!);
       if (existing) {
-        if (!existing.regions.includes(region)) existing.regions.push(region);
-        if ((existing.hourlyUsd ?? Infinity) > price.usd) existing.hourlyUsd = price.usd;
+        existing.prices.set(region, Math.min(price.usd, existing.prices.get(region) ?? Infinity));
         continue;
       }
       const vram = num(row.vram);
@@ -245,52 +234,48 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
       const vcpu = num(row.cpus_per_gpu) ?? 0;
       const ramGb = num(row.ram_per_gpu) ?? 0;
       byGpu.set(row.gpu_type!, {
-        id: row.gpu_type!,
-        label: gpuSizeLabel(gpu, { vcpu, ramGb }),
-        vcpu,
-        ramGb,
-        diskGb: JARVIS_STORAGE_GB,
-        gpu,
-        hourlyUsd: price.usd,
-        regions: [region]
+        base: { label: gpuSizeLabel(gpu, { vcpu, ramGb }), vcpu, ramGb, diskGb: JARVIS_STORAGE_GB, gpu },
+        prices: new Map([[region, price.usd]])
       });
     }
-    const sizes = [...byGpu.values()].sort((a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity));
+    const sizes: BoxSizeOffer[] = [...byGpu].flatMap(([gpuType, { base, prices }]) => offersByRegionalPrice(base, gpuType, prices));
+    sizes.sort((a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity));
     return { sizes, regions: [...regions.values()].sort((a, b) => a.id.localeCompare(b.id)), images: [], priceSource: fromTable ? "table" : "live" };
   },
 
   async create(credentials, request, options): Promise<ProviderCreateResult> {
     const host = hostFor(request.region);
+    const gpuType = baseSizeId(request.size);
     const rows = await serverMeta(credentials, options);
-    const row = rows.find((candidate) => candidate.gpu_type === request.size && candidate.region === request.region);
-    if (!row) throw new Error(`${PROVIDER}: ${request.size} is not offered in ${request.region}`);
-    const name = jlName(request.name);
+    const row = rows.find((candidate) => candidate.gpu_type === gpuType && candidate.region === request.region);
+    if (!row) throw new Error(`${PROVIDER}: ${gpuType} is not offered in ${request.region}`);
+    const { name } = request;
 
-    // 1. The startup script, uploaded under the box's name (the upload answers without an id).
-    const upload = multipartScript(jarvisStartupScript(request.bootstrap.posixScript), "orq-bootstrap.sh");
-    const { data: uploaded } = await call<JlEnvelope>(
-      {
-        method: "POST",
-        url: `${DEFAULT_HOST}scripts/add?name=${encodeURIComponent(name)}`,
-        headers: { ...headers(credentials), "Content-Type": upload.contentType },
-        body: upload.body,
-        attempts: 1
-      },
-      options
-    );
-    const scriptId = await scriptIdByName(credentials, name, options);
-    if (scriptId === null) throw new Error(`${PROVIDER}: the startup script was not stored${bodyMessage(uploaded) ? ` (${bodyMessage(uploaded)})` : ""}`);
-
-    // 2. The instance. One attempt: the API has no idempotency key.
-    let created: ProviderResponse<JlEnvelope & { machine_id?: number }>;
+    let scriptId: number | null = null;
     try {
-      created = await call<JlEnvelope & { machine_id?: number }>(
+      // 1. The startup script, uploaded under the box's name (the upload answers without an id).
+      const upload = multipartScript(jarvisStartupScript(request.bootstrap.posixScript), "orq-bootstrap.sh");
+      const { data: uploaded } = await call<JlEnvelope>(
+        {
+          method: "POST",
+          url: `${DEFAULT_HOST}scripts/add?name=${encodeURIComponent(name)}`,
+          headers: { ...bearer(credentials, PROVIDER), "Content-Type": upload.contentType },
+          body: upload.body,
+          attempts: 1
+        },
+        options
+      );
+      scriptId = await scriptIdByName(credentials, name, options);
+      if (scriptId === null) throw new Error(`${PROVIDER}: the startup script was not stored${bodyMessage(uploaded) ? ` (${bodyMessage(uploaded)})` : ""}`);
+
+      // 2. The instance. One attempt: the API has no idempotency key.
+      const created = await call<JlEnvelope & { machine_id?: number }>(
         {
           method: "POST",
           url: `${host}templates/${TEMPLATE}/create`,
-          headers: headers(credentials),
+          headers: bearer(credentials, PROVIDER),
           body: {
-            gpu_type: request.size,
+            gpu_type: gpuType,
             num_gpus: 1,
             hdd: JARVIS_STORAGE_GB,
             region: request.region,
@@ -309,35 +294,33 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
         },
         options
       );
-    } catch (error) {
-      // A 4xx created nothing; anything else may have, and destroy/the reconciler removes the script with it.
-      if (error instanceof ProviderHttpError && error.status >= 400 && error.status < 500) {
-        await deleteScript(credentials, scriptId, options).catch(() => undefined);
+      const id = num(created.data?.machine_id);
+      if (id === null) {
+        throw new ProviderHttpError(PROVIDER, created.status, `${PROVIDER}: ${bodyMessage(created.data) ?? "the instance was not created"}`, created.data);
       }
+      return { ref: { machineId: id, region: request.region, scriptId, name }, hourlyUsd: rowPrice(row).usd };
+    } catch (error) {
+      // Drop the script here: without an instance nothing else finds it. A create cut off by the
+      // daemon's stop may have made one, which the next daemon takes over with its script.
+      if (!options.signal.aborted) await removeScript(credentials, name, scriptId, { signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
       throw error;
     }
-    const id = num(created.data?.machine_id);
-    if (id === null) {
-      await deleteScript(credentials, scriptId, options).catch(() => undefined);
-      throw new ProviderHttpError(PROVIDER, created.status, `${PROVIDER}: ${bodyMessage(created.data) ?? "the instance was not created"}`, created.data);
-    }
-    return { ref: { machineId: id, region: request.region, scriptId, name }, hourlyUsd: rowPrice(row).usd };
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {
-    const instance = await fetchInstance(credentials, machineId(ref), options);
+    const instance = await fetchInstance(credentials, refField(PROVIDER, num(ref.machineId), "machine id"), options);
     if (!instance) return { state: "gone", detail: "No longer exists in Jarvislabs", publicIp: null, hourlyUsd: null };
     return { state: instanceState(instance.status), detail: str(instance.status), publicIp: str(instance.public_ip), hourlyUsd: null };
   },
 
   async destroy(credentials, ref, options): Promise<void> {
-    const id = machineId(ref);
+    const id = refField(PROVIDER, num(ref.machineId), "machine id");
     const region = str(ref.region);
     const host = region ? hostFor(region) : DEFAULT_HOST;
     let failure: unknown = null;
     try {
       const { data } = await call<JlEnvelope>(
-        { method: "POST", url: `${host}misc/destroy?machine_id=${id}`, headers: headers(credentials), okStatuses: [404] },
+        { method: "POST", url: `${host}misc/destroy?machine_id=${id}`, headers: bearer(credentials, PROVIDER), okStatuses: [404] },
         options
       );
       if (!succeeded(data)) failure = new ProviderHttpError(PROVIDER, 200, `${PROVIDER}: ${bodyMessage(data) ?? "destroy was refused"}`, data);
@@ -357,7 +340,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
   },
 
   async listManaged(credentials, options): Promise<ProviderManagedInstance[]> {
-    const { status, data } = await call<JlEnvelope & { instances?: JlInstance[] }>({ url: `${DEFAULT_HOST}users/fetch`, headers: headers(credentials) }, options);
+    const { status, data } = await call<JlEnvelope & { instances?: JlInstance[] }>({ url: `${DEFAULT_HOST}users/fetch`, headers: bearer(credentials, PROVIDER) }, options);
     // An error reply is not an empty account: the reconciler would take every box for gone.
     if (!succeeded(data) || (data?.instances !== undefined && !Array.isArray(data.instances))) {
       throw new ProviderHttpError(PROVIDER, status, `${PROVIDER}: ${bodyMessage(data) ?? "the instance list could not be read"}`, data);
@@ -367,8 +350,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
       .map((instance) => ({
         ref: { machineId: instance.machine_id, region: instance.region ?? null, name: instance.name },
         name: instance.name!,
-        // A name at the 40-character limit may be cut; its box id is then unknown here.
-        boxId: instance.name!.length < NAME_MAX ? boxIdFromInstanceName(instance.name!) : null,
+        boxId: boxIdFromInstanceName(instance.name!),
         createdAt: null,
         state: instanceState(instance.status)
       }));

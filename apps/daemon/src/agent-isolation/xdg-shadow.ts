@@ -1,6 +1,6 @@
 /**
- * Agent isolation — an `XDG_CONFIG_HOME` shadow for a profile OpenCode server
- * (spec §6.4).
+ * Agent isolation — an `XDG_CONFIG_HOME`
+ * shadow for a profile OpenCode server.
  *
  * `OPENCODE_CONFIG_DIR` is ADDITIVE: OpenCode still reads
  * `$XDG_CONFIG_HOME/opencode`. A profile server therefore runs with
@@ -10,8 +10,9 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readlink, realpath, rename, symlink, unlink } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { mkdir, readdir, readlink, realpath, rename, symlink, unlink } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import { isInside, lexists } from "../path-probes.ts";
 
 export interface XdgShadowResult {
   /** Links created or retargeted by this call. */
@@ -70,7 +71,7 @@ export async function buildXdgConfigShadow(options: {
     const desired = join(realConfigHome, name);
     const target = await linkTarget(path);
     if (target === desired) continue;
-    if (target === null && (await exists(path))) {
+    if (target === null && (await lexists(path))) {
       result.shadowed.push(name);
       continue;
     }
@@ -96,15 +97,6 @@ async function linkTarget(path: string): Promise<string | null> {
   }
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Canonical form for the containment check: the realpath when the path exists, else the resolved path. */
 async function canonical(path: string): Promise<string> {
   try {
@@ -114,15 +106,10 @@ async function canonical(path: string): Promise<string> {
   }
 }
 
-function inside(child: string, parent: string): boolean {
-  const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
-}
-
 async function assertDisjoint(realConfigHome: string, shadowDir: string): Promise<void> {
   const real = await canonical(realConfigHome);
   const shadow = await canonical(shadowDir);
-  if (inside(shadow, real) || inside(real, shadow)) {
+  if (isInside(real, shadow) || isInside(shadow, real)) {
     throw new Error(`The XDG shadow ${shadowDir} must not overlap the real config directory ${realConfigHome}.`);
   }
 }

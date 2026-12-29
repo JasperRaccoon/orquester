@@ -1,27 +1,10 @@
 //! What the TS suite does not cover: a process whose end arrives together with its start.
 use super::*;
-use orq_boxes_1::boxes::contracts::BoxProcessEvents;
-use rt::process::Signal;
-use rt::stream::{PassThrough, Readable, Writable};
+use orq_boxes_client_1::boxes::testing::ScriptedProcess;
 
 /// A process as the link reports one that is over at once: `spawn`, its output and `exit` in one read, with no turn between.
-pub(crate) struct ShortProcess {
-    pid: Cell<Option<i64>>,
-    exit_code: Cell<Option<i64>>,
-    stdin: PassThrough,
-    stdout: PassThrough,
-    stderr: PassThrough,
-    events: BoxProcessEvents,
-}
 pub(crate) fn short_process(output: &str, code: i64) -> Rc<dyn BoxProcess> {
-    let proc = Rc::new(ShortProcess {
-        pid: Cell::default(),
-        exit_code: Cell::default(),
-        stdin: PassThrough::new(),
-        stdout: PassThrough::new(),
-        stderr: PassThrough::new(),
-        events: BoxProcessEvents::new(),
-    });
+    let proc = ScriptedProcess::new(None, None);
     let (started, output) = (proc.clone(), output.to_owned());
     rt::spawn(async move {
         rt::promise::after_microtasks(12).await;
@@ -35,39 +18,6 @@ pub(crate) fn short_process(output: &str, code: i64) -> Rc<dyn BoxProcess> {
     })
     .detach();
     proc
-}
-impl BoxProcess for ShortProcess {
-    fn stdin(&self) -> Writable {
-        self.stdin.clone().into()
-    }
-    fn stdout(&self) -> Readable {
-        self.stdout.clone().into()
-    }
-    fn stderr(&self) -> Readable {
-        self.stderr.clone().into()
-    }
-    fn pid(&self) -> Option<i64> {
-        self.pid.get()
-    }
-    fn proc_id(&self) -> Option<&str> {
-        None
-    }
-    fn exit_code(&self) -> Option<i64> {
-        self.exit_code.get()
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _signal: Option<Signal>) -> bool {
-        false
-    }
-    fn resize(&self, _cols: i64, _rows: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
 }
 
 #[rt::test]

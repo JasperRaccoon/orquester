@@ -4,7 +4,7 @@ import { RUNTIME_MODE_LABELS, type InteractionMode } from "@orquester/api/agent-
 
 import { cn } from "../../../lib/cn";
 import type { RewindTarget } from "../../../lib/agent-chat/rewind.logic";
-import { Kbd } from "../primitives";
+import { Kbd } from "../../ui/kbd";
 import { ComposerMenuRow, ComposerMenuSeparator, ComposerPopover } from "../primitives/ComposerPopover";
 import { COMPOSER_ICON_BUTTON } from "./chip";
 import {
@@ -29,7 +29,7 @@ export interface ComposerAddMenuProps {
   attachmentsFull: boolean;
   /** "Send later". Absent: the daemon cannot, or a plan is waiting. */
   schedule: ComposerSchedule | null;
-  /** The rewind picker (§5.5); absent while there is nothing to go back to. */
+  /** The rewind picker; absent while there is nothing to go back to. */
   rewind: { targets: readonly RewindTarget[]; enabled: boolean; onRewind: (target: RewindTarget) => void } | null;
   /** The access level's page; absent while its own chip is in the row. */
   permissions: Pick<RuntimeModeChipProps, "mode" | "onChange"> | null;
@@ -102,9 +102,7 @@ export function ComposerAddMenu({
           title="Add files and options"
           onClick={() => {
             const wanted = requested.current;
-            if (wanted === "attach") return onAttach();
-            if (wanted === "plan" && plan) return plan.onChange(plan.on ? "default" : "plan");
-            setPage(wanted === "rewind" || wanted === "mode" || wanted === "account" ? wanted : "root");
+            setPage(wanted === "rewind" || wanted === "mode" ? wanted : "root");
             triggerProps.onClick();
           }}
           className={COMPOSER_ICON_BUTTON}

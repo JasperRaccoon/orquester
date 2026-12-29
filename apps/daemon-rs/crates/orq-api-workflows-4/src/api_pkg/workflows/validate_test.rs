@@ -1,8 +1,9 @@
 use orq_api_workflows_2::api_pkg::workflows::summary_errors::{WorkflowSummaryErrors, workflow_summary_errors};
 use orq_api_workflows_3::api_pkg::workflows::testing::T0;
+use rt::json::with;
 use serde_json::json;
 
-use super::super::test_support::{edge, edge_from, edge_id, named, node, spread, workflow, workflow_with};
+use super::super::test_support::{edge, edge_from, edge_id, named, node, workflow, workflow_with};
 use super::*;
 use WorkflowProblemSeverity::{Error, Info, Warning};
 
@@ -64,7 +65,7 @@ fn agent(id: &str, prompt: &str) -> Value {
     agent_with(id, prompt, Value::Null)
 }
 fn agent_with(id: &str, prompt: &str, extra: Value) -> Value {
-    node(id, "agent", spread(&json!({ "prompt": { "kind": "text", "text": prompt } }), extra), Value::Null)
+    node(id, "agent", with(&json!({ "prompt": { "kind": "text", "text": prompt } }), extra), Value::Null)
 }
 
 /// "has no problems and parses"
@@ -91,13 +92,13 @@ fn rejects_a_non_object_and_non_json() {
     assert_eq!(codes(&problems_of(&json!([]))), ["schema"]);
     // TS uses a cyclic object, which a `Value` cannot be; nesting past what JSON is written to fails the same way.
     let deep = (0..600).fold(Value::Null, |inner, _| json!([inner]));
-    assert_eq!(codes(&problems_of(&spread(&workflow(&[], &[]), json!({ "deep": deep })))), ["not_json"]);
+    assert_eq!(codes(&problems_of(&with(&workflow(&[], &[]), json!({ "deep": deep })))), ["not_json"]);
 }
 
 /// "maps record issues to fields, and still checks the blocks"
 #[test]
 fn maps_record_issues_to_fields_and_still_checks_the_blocks() {
-    let wf = spread(&workflow(&[manual(), agent("A", "")], &[edge("t", "A")]), json!({ "name": "", "createdAt": "yesterday" }));
+    let wf = with(&workflow(&[manual(), agent("A", "")], &[edge("t", "A")]), json!({ "name": "", "createdAt": "yesterday" }));
     let result = validate_workflow(&wf, &ValidateWorkflowOptions::default());
     assert_eq!(result.workflow, None);
     let mut schema = fields(&result.problems, "schema");
@@ -124,7 +125,7 @@ fn a_broken_block_reports_its_own_problem_the_others_are_still_checked() {
 #[test]
 fn unknown_block_types_and_bad_edges_are_schema_problems() {
     let odd = json!({ "id": "x", "name": "X", "type": "teleport", "position": { "x": 0, "y": 0 }, "config": {} });
-    let mut wf = spread(&workflow(&[manual()], &[]), json!({ "edges": [{ "id": "e1", "source": "t" }] }));
+    let mut wf = with(&workflow(&[manual()], &[]), json!({ "edges": [{ "id": "e1", "source": "t" }] }));
     wf["nodes"].as_array_mut().unwrap().push(odd);
     let problems = problems_of(&wf);
     assert!(node_ids(&problems, "schema").contains(&"x"));
@@ -134,7 +135,7 @@ fn unknown_block_types_and_bad_edges_are_schema_problems() {
 /// "nodes and edges must be lists"
 #[test]
 fn nodes_and_edges_must_be_lists() {
-    let problems = problems_of(&spread(&workflow(&[], &[]), json!({ "nodes": {}, "edges": 3 })));
+    let problems = problems_of(&with(&workflow(&[], &[]), json!({ "nodes": {}, "edges": 3 })));
     assert!(problems.iter().any(|problem| field(problem) == "nodes"));
     assert!(problems.iter().any(|problem| field(problem) == "edges"));
 }
@@ -147,8 +148,8 @@ fn counts_blocks_connections_name_length_and_size() {
     assert!(has(workflow(&many, &[]), "too_many_nodes"));
     let wf = workflow(&[manual(), code("c", "C")], &[]);
     let edges: Vec<_> = (0..=400).map(|i| edge_id("t", "c", "success", &format!("e{i}"))).collect();
-    assert!(has(spread(&wf, json!({ "edges": edges })), "too_many_edges"));
-    assert!(has(spread(&wf, json!({ "name": "x".repeat(121) })), "name_too_long"));
+    assert!(has(with(&wf, json!({ "edges": edges })), "too_many_edges"));
+    assert!(has(with(&wf, json!({ "name": "x".repeat(121) })), "name_too_long"));
     let huge = named("big", "note", "Big", json!({ "text": "x".repeat(2 * 1024 * 1024) }));
     assert!(has(workflow(&[manual(), huge], &[]), "definition_too_large"));
     let unicode = named("big", "note", "Big", json!({ "text": "😀".repeat(600_000) }));
@@ -159,7 +160,7 @@ fn counts_blocks_connections_name_length_and_size() {
 #[test]
 fn unique_ids_and_names_valid_names() {
     let nodes = [manual(), code("a", "Same"), code("a", "Other"), code("b", "Same"), code("c", "has space"), code("d", "9lives")];
-    let problems = problems_of(&spread(&workflow(&[manual()], &[]), json!({ "nodes": nodes })));
+    let problems = problems_of(&with(&workflow(&[manual()], &[]), json!({ "nodes": nodes })));
     assert_eq!(count(&problems, "duplicate_node_id"), 1);
     assert_eq!(count(&problems, "duplicate_node_name"), 1);
     assert_eq!(node_ids(&problems, "invalid_node_name"), ["c", "d"]);
@@ -191,7 +192,7 @@ fn edges_each_integrity_rule() {
         edge_id("if", "a", "true", "e-dup"),
         edge_id("if", "a", "false", "ok"),
     ];
-    let problems = problems_of(&spread(&wf, json!({ "edges": edges })));
+    let problems = problems_of(&with(&wf, json!({ "edges": edges })));
     for (code, ids) in [
         ("edge_unknown_source", &["e-src"][..]),
         ("edge_unknown_target", &["e-tgt"]),
@@ -233,17 +234,17 @@ fn cycles() {
     assert!(re!(r"^B → A goes back to an earlier block \(.*\): make it a loop edge with a limit").test(message), "{message}");
 }
 
-// Loop edges (spec 2026-11-10 §7.1)
+// Loop edges
 
 fn loop_edge(source: &str, target: &str, handle: &str) -> Value {
-    spread(&edge_from(source, target, handle), json!({ "loop": { "maxLoops": 2, "session": "continue" } }))
+    with(&edge_from(source, target, handle), json!({ "loop": { "maxLoops": 2, "session": "continue" } }))
 }
 fn reviewer() -> Value {
     reviewer_with(json!([{ "id": "approved" }, { "id": "changes" }]), Value::Null)
 }
 fn reviewer_with(outcomes: Value, extra: Value) -> Value {
     let config = json!({ "prompt": { "kind": "text", "text": "Review" }, "outcomes": outcomes });
-    node("review", "agent", config, spread(&json!({ "name": "Review" }), extra))
+    node("review", "agent", config, with(&json!({ "name": "Review" }), extra))
 }
 fn fixer() -> Value {
     agent("Fix", "Fix it. {{ loop.feedback | default(\"\") }} (pass {{ loop.pass }})")
@@ -874,13 +875,13 @@ fn summary_errors_lists_the_errors_only_and_counts_what_it_leaves_out() {
     assert_eq!(many.errors_omitted, Some(3));
 }
 
-// Agent outcomes and outputs (spec 2026-11-10 §5.1, §7.5)
+// Agent outcomes and outputs
 
 fn outcomes() -> Value {
     json!({ "outcomes": [{ "id": "approved", "label": "Approved" }, { "id": "changes_requested" }] })
 }
 fn review(extra: Value, node_extra: Value) -> Value {
-    node("Review", "agent", spread(&json!({ "prompt": { "kind": "text", "text": "Review it" } }), extra), node_extra)
+    node("Review", "agent", with(&json!({ "prompt": { "kind": "text", "text": "Review it" } }), extra), node_extra)
 }
 fn post() -> Value {
     node("Post", "http", json!({ "url": "https://x.test" }), Value::Null)
@@ -919,7 +920,7 @@ fn an_outcomes_label_is_at_most_80_characters() {
 #[test]
 fn refuses_a_malformed_outcome_id_through_the_schema() {
     let odd = review(json!({ "outcomes": [{ "id": "Approved" }, { "id": "x" }] }), Value::Null);
-    let problems = problems_of(&spread(&workflow(&[manual()], &[]), json!({ "nodes": [manual(), odd] })));
+    let problems = problems_of(&with(&workflow(&[manual()], &[]), json!({ "nodes": [manual(), odd] })));
     assert!(fields(&problems, "schema").iter().any(|field| field.starts_with("config.outcomes.0.id")), "{problems:?}");
 }
 
@@ -980,7 +981,7 @@ fn a_pin_on_an_agent_with_outcomes_must_name_a_declared_outcome() {
     assert_eq!(at(json!({ "outcome": "approved", "text": "ok" })), []);
 }
 
-// Manual-trigger inputs (spec 2026-11-10 §4)
+// Manual-trigger inputs
 
 fn typed(inputs: Value) -> Value {
     named("t", "trigger.manual", "Manual", json!({ "inputs": inputs }))

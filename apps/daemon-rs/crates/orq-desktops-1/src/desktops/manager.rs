@@ -11,7 +11,7 @@ use super::host_status::{DesktopHostInstallError, DesktopHostInstallErrorReason}
 use super::reconcile::{AppExits, ReconcileInput, ReconciledAppStatus, ReconciledDesktop, ReconciledDesktopStatus, reconcile};
 use super::store::{DesktopStore, DesktopStoreOptions, DesktopsSnapshot};
 use super::voxl::{ReadVoxlStatus, VOXL_WINDOW};
-use super::voxl_streams::{AcquireVoxl, DesktopVoxlStreams, DesktopVoxlStreamsOptions, VoxlAttachOptions, VoxlDesktop, VoxlDetachOptions};
+use super::voxl_streams::{AcquireVoxl, DesktopVoxlStreams, DesktopVoxlStreamsOptions, VoxlAttachOptions, VoxlDesktop, VoxlDetachOptions, parse_int_text};
 use super::ws_routes::OpenVncStream;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
@@ -35,13 +35,15 @@ use orq_desktops_automation_1::desktops::screenshots::{DesktopScreenshotImage, D
 use orq_desktops_x11_1::desktops::windows::{DesktopWindowNotFoundError, DesktopWindowTracker, DesktopWindowTrackerOptions, WindowTracker};
 use orq_desktops_x11_1::desktops::x11::connection::x11_socket_path;
 use orq_desktops_x11_1::desktops::x11::xauth::new_xauthority;
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_5::tmux::Tmux;
-use rt::abort::AbortSignal;
+use rt::abort::{AbortController, AbortSignal};
 use rt::console::Logger;
 use rt::date::Date;
 use rt::env::Env;
 use rt::events::{Emitter, Subscription};
 use rt::process::{SIGKILL, SIGTERM};
+use rt::promise::enqueue_on;
 use rt::time::{Timer, set_timeout};
 use rt::{Error, LocalBoxFuture, Promise, Result, crypto, intl, json, num, sort, str16};
 use serde_json::{Value, json};
@@ -116,15 +118,13 @@ pub struct DesktopManagerOptions {
     pub logger: Option<Rc<dyn Logger>>,
     /// Default: the current time.
     pub now: Option<Rc<dyn Fn() -> Date>>,
-    // Automation (spec 2026-11-10 §2–§3; automation_service.rs). The daemon passes the engine (`automation/engine.rs`) and the image workers'
+    // Automation (automation_service.rs). The daemon passes the engine (`automation/engine.rs`) and the image workers'
     // encoder; without them every action is refused (503 DESKTOP_AUTOMATION_UNAVAILABLE).
     /// Opens a desktop's automation engine (tests: a fake).
     pub open_automation: Option<OpenDesktopAutomation>,
     /// Encodes a capture as an action's screenshot, in the image workers.
     pub encode_screenshot: Option<DesktopScreenshotEncoder>,
-    /// How long an unused automation stays open (default 5 min).
-    pub automation_idle_ms: Option<i64>,
-    // voxl (spec 2026-11-10 §5; voxl_streams.rs)
+    // voxl (voxl_streams.rs)
     /// This host's voxl (absent: none). A VM desktop gets this binary copied into its VM.
     pub voxl_status: Option<ReadVoxlStatus>,
     /// How long voxl keeps running after its last viewer left (default 30 s).
@@ -151,7 +151,6 @@ impl DesktopManagerOptions {
             now: None,
             open_automation: None,
             encode_screenshot: None,
-            automation_idle_ms: None,
             voxl_status: None,
             voxl_idle_stop_ms: None,
         }
@@ -219,11 +218,11 @@ struct Runtime {
     apps_watcher: RefCell<Option<Rc<dyn DesktopWatch>>>,
     /// SIGKILL timers of apps asked to stop gracefully.
     kill_timers: RefCell<IndexMap<String, Timer>>,
-    /// Stops asked for before the app's pgid was known (app id → force).
+    /// Stops owed to an app: asked for before its pgid was known, or a kill the VM's link dropped under (app id → force).
     pending_stops: RefCell<IndexMap<String, bool>>,
     /// Lifecycle operations run one at a time per desktop.
     queue: RefCell<Promise<()>>,
-    /// Bumped by every host start and teardown: events of an older host are ignored.
+    /// Bumped when a host starts, comes up or is taken down: what was seen of an older state is ignored.
     generation: Cell<i64>,
     syncing: Cell<bool>,
     sync_again: Cell<bool>,
@@ -239,6 +238,23 @@ struct Runtime {
     status_detail: RefCell<Option<String>>,
     /// boxes: the pending coalesced `updated` for install progress.
     progress_timer: RefCell<Option<Timer>>,
+    /// boxes: ends the installs asked for so far (also a queued restart's); a stop or a close replaces it.
+    install: RefCell<AbortController>,
+}
+
+/// A desktop to reconcile, as it was before its machine was read: what an operation changed meanwhile is not undone.
+#[derive(Clone)]
+struct ReconcileTarget {
+    desk: Rc<Runtime>,
+    generation: i64,
+    /// (An app launched meanwhile has no window in the listing yet.)
+    known_apps: IndexSet<String>,
+}
+impl ReconcileTarget {
+    fn of(desk: &Rc<Runtime>) -> Self {
+        let known_apps = desk.record.borrow().apps.iter().map(|app| app.id.clone()).collect();
+        Self { desk: desk.clone(), generation: desk.generation.get(), known_apps }
+    }
 }
 
 /// The last state seen of a box with desktops, so only changes act.
@@ -259,10 +275,10 @@ const HOST_LOG_ERROR_TAIL_BYTES: i64 = 2048;
 /// Install progress goes out at most this often.
 const PROGRESS_EMIT_MS: i64 = 250;
 /// UTF-16 units.
-const MAX_STATUS_DETAIL: i64 = 300;
+const MAX_STATUS_DETAIL: usize = 300;
 const BOX_UNREACHABLE: &str = "The VM is not connected right now; try again once it is back.";
 
-/// The daemon's desktops (desktop spec §5): one tmux service session per desktop (`orqsvc-desktop-<id>`) whose `host` window runs
+/// The daemon's desktops: one tmux service session per desktop (`orqsvc-desktop-<id>`) whose `host` window runs
 /// desktop-host.sh and whose `app-<appId>` windows run app-run.sh. Everything the scripts report arrives through files in the desktop dir
 /// (`ready`, `host.exit`, `apps/<appId>.{pgid,exit}`), watched and never polled. Desktops outlive the daemon; [`Self::reattach`] rebuilds
 /// their state from tmux and those files on boot.
@@ -289,9 +305,9 @@ pub struct DesktopManager {
     stopped: Cell<bool>,
     /// This machine.
     local: Rc<LocalDesktopHost>,
-    /// boxes: per box, the last link state acted on, and the pass running for it.
+    /// boxes: per box, the last link state acted on, and its passes, one at a time.
     box_states: RefCell<IndexMap<String, BoxLinkState>>,
-    box_passes: RefCell<IndexMap<String, Promise<()>>>,
+    box_passes: KeyedQueue,
     /// boxes: boxes whose link dropped since their last pass (each such drop gets a reconcile).
     boxes_dropped: RefCell<IndexSet<String>>,
     boxes_subscription: RefCell<Option<Subscription>>,
@@ -322,7 +338,14 @@ impl Runtime {
             reconcile_pending: Cell::new(false),
             status_detail: RefCell::default(),
             progress_timer: RefCell::default(),
+            install: RefCell::default(),
         })
+    }
+    fn install_signal(&self) -> AbortSignal {
+        self.install.borrow().signal()
+    }
+    fn give_up_install(&self) {
+        self.install.replace(AbortController::new()).abort();
     }
 
     fn id(&self) -> String {
@@ -456,7 +479,6 @@ impl DesktopManager {
                         this.events.action.emit(&payload);
                     }
                 }),
-                idle_close_ms: options.automation_idle_ms,
                 now: Some(now.clone()),
                 logger: Some(logger.clone()),
             });
@@ -473,7 +495,7 @@ impl DesktopManager {
                 stopped: Cell::new(false),
                 local,
                 box_states: RefCell::default(),
-                box_passes: RefCell::default(),
+                box_passes: KeyedQueue::default(),
                 boxes_dropped: RefCell::default(),
                 boxes_subscription: RefCell::new(boxes_subscription),
                 automation,
@@ -633,7 +655,7 @@ impl DesktopManager {
 
     // Lifecycle
 
-    /// Create a desktop and start its host (§5.4); resolves once it is running or has failed (status `error`, with the tail of host.log).
+    /// Create a desktop and start its host; resolves once it is running or has failed (status `error`, with the tail of host.log).
     /// `created` goes out first, while it is still `starting`, so every client opens the tab at once.
     ///
     /// boxes: in a VM whose desktop stack is incomplete, the missing packages are installed first while the tab shows `starting` with the
@@ -649,7 +671,7 @@ impl DesktopManager {
             None => self.local.clone() as Rc<dyn DesktopHost>,
             Some(box_id) => self.box_host(box_id)?,
         };
-        let mut host = match &box_id {
+        let host = match &box_id {
             None => (self.options.host_status)().await?,
             Some(box_id) => self.box_host_status(box_id).await?,
         };
@@ -697,8 +719,8 @@ impl DesktopManager {
         if let Some(box_id) = &box_id
             && needs_install(&host)
         {
-            host = match self.install_in_box(&desk, box_id).await {
-                Ok(host) => host,
+            let installed = match self.install_in_box(&desk, box_id, desk.install_signal()).await {
+                Ok(installed) => installed,
                 Err(error) => {
                     if self.is_current(&desk) {
                         self.desktops.borrow_mut().shift_remove(&id);
@@ -708,7 +730,9 @@ impl DesktopManager {
                     return Err(error);
                 }
             };
-            desk.record.borrow_mut().audio = Some(host.audio_available);
+            if let Some(host) = installed {
+                desk.record.borrow_mut().audio = Some(host.audio_available);
+            }
         }
         let (this, starting) = (self.clone(), desk.clone());
         self.enqueue(&desk, async move {
@@ -731,6 +755,10 @@ impl DesktopManager {
     /// Stop the host and every app, keeping the record as `stopped` (the tab stays, offering Restart).
     pub async fn stop(&self, id: &str) -> Result<DesktopSummary> {
         let desk = self.must_get(id)?;
+        // Before the queue, where a restart may be waiting for the install (a stop out of reach is refused below).
+        if self.connected_host_of(&desk).is_some() {
+            desk.give_up_install();
+        }
         let (this, stopping) = (self.rc(), desk.clone());
         self.enqueue(&desk, async move {
             if !this.is_current(&stopping) {
@@ -752,6 +780,8 @@ impl DesktopManager {
     /// Start a new host for a stopped (or failed) desktop, same record and size; apps are not relaunched.
     pub async fn restart(&self, id: &str) -> Result<DesktopSummary> {
         let desk = self.must_get(id)?;
+        // Taken before the queue: a stop or a close asked for while this waits its turn counts too.
+        let signal = desk.install_signal();
         let (this, starting) = (self.rc(), desk.clone());
         self.enqueue(&desk, async move {
             if !this.is_current(&starting) {
@@ -761,7 +791,7 @@ impl DesktopManager {
                 return Err(DesktopError::new(409, "DESKTOP_NOT_STOPPED", "Only a stopped desktop can be restarted.").into());
             }
             if let Some(box_id) = starting.box_id() {
-                return this.restart_in_box(&starting, &box_id).await;
+                return this.restart_in_box(&starting, &box_id, signal).await;
             }
             let host = (this.options.host_status)().await?;
             if !host.available {
@@ -817,7 +847,7 @@ impl DesktopManager {
 
     /// boxes: `restart` of a VM desktop: installs what its VM is missing first (as `create` does), then starts the host there. An install that
     /// cannot happen leaves it `error` with the reason and fails with 409.
-    async fn restart_in_box(self: &Rc<Self>, desk: &Rc<Runtime>, box_id: &str) -> Result<()> {
+    async fn restart_in_box(self: &Rc<Self>, desk: &Rc<Runtime>, box_id: &str, signal: AbortSignal) -> Result<()> {
         self.reachable(desk)?;
         self.require_writable()?;
         let mut host = self.box_host_status(box_id).await?;
@@ -825,8 +855,13 @@ impl DesktopManager {
         desk.set_error(None);
         self.emit_updated(desk);
         if needs_install(&host) {
-            host = match self.install_in_box(desk, box_id).await {
-                Ok(host) => host,
+            host = match self.install_in_box(desk, box_id, signal).await {
+                Ok(Some(host)) => host,
+                Ok(None) => {
+                    desk.status.set(DesktopStatus::Stopped);
+                    self.emit_updated(desk);
+                    return Ok(());
+                }
                 Err(error) => {
                     let hint = error.downcast_ref::<DesktopError>().and_then(|refused| refused.hint.as_deref()).filter(|hint| !hint.is_empty());
                     let hint = hint.map(|hint| format!("\n{hint}")).unwrap_or_default();
@@ -842,14 +877,15 @@ impl DesktopManager {
     }
 
     /// boxes: install the VM's missing desktop packages for a `starting` desktop, its progress in `status_detail` (coalesced updates). Resolves
-    /// with the VM's status once complete; fails with a [`DesktopError`] when the VM cannot get them.
-    async fn install_in_box(self: &Rc<Self>, desk: &Rc<Runtime>, box_id: &str) -> Result<DesktopHostStatus> {
+    /// with the VM's status once complete, with `None` when a stop or a close gave it up (`signal`); fails with a [`DesktopError`] when the VM
+    /// cannot get them.
+    async fn install_in_box(self: &Rc<Self>, desk: &Rc<Runtime>, box_id: &str, signal: AbortSignal) -> Result<Option<DesktopHostStatus>> {
         let boxes = self.require_boxes()?;
         desk.set_status_detail(Some("Checking the desktop packages in the VM…".into()));
         self.emit_updated(desk);
         let (this, installing) = (self.this.clone(), desk.clone());
         let on_progress = move |line: &str| {
-            let detail = str16::slice(str16::trim(line), 0, MAX_STATUS_DETAIL).into_owned();
+            let detail = str16::head(str16::trim(line), MAX_STATUS_DETAIL).to_owned();
             if detail.is_empty() {
                 return;
             }
@@ -868,16 +904,17 @@ impl DesktopManager {
             });
             installing.progress_timer.replace(Some(timer.unref()));
         };
-        let host = boxes.ensure(box_id, Rc::new(on_progress)).await;
-        let host = host.and_then(|host| if host.available { Ok(host) } else { Err(unavailable(&host, "in the VM").into()) });
+        let host = boxes.ensure(box_id, Rc::new(on_progress), Some(signal.clone())).await;
+        let host = host.and_then(|host| if host.available { Ok(Some(host)) } else { Err(unavailable(&host, "in the VM").into()) });
         desk.clear_progress_timer();
         desk.set_status_detail(None);
-        host
+        if host.is_err() && signal.aborted() { Ok(None) } else { host }
     }
 
     /// Stop everything and drop the record and its directory (tab close, project delete).
     pub async fn close(&self, id: &str) -> Result<()> {
         let desk = self.must_get(id)?;
+        desk.give_up_install();
         let (this, closing, id) = (self.rc(), desk.clone(), id.to_owned());
         self.enqueue(&desk, async move {
             if !this.is_current(&closing) {
@@ -985,6 +1022,7 @@ impl DesktopManager {
         if app.status == DesktopAppRecordStatus::Exited {
             return Ok(());
         }
+        self.reachable(&desk)?;
         if app.pgid.is_none() {
             // Not started yet: applied the moment its pgid appears.
             let mut pending = desk.pending_stops.borrow_mut();
@@ -1007,7 +1045,7 @@ impl DesktopManager {
         })
     }
 
-    // Automation, control and the action log (spec 2026-11-10 §2–§3; automation_service.rs)
+    // Automation, control and the action log (automation_service.rs)
 
     /// Run one automation action (`request`: a `DesktopActionRequest`, validated here) on a running desktop. 409 DESKTOP_CONTROLLED_BY_USER
     /// for input while the user controls it, DESKTOP_RESIZED, DESKTOP_NOT_RUNNING; 400 INVALID_ARGUMENT; 404 for an unknown desktop or
@@ -1072,7 +1110,7 @@ impl DesktopManager {
 
     // Boot and shutdown
 
-    /// Boot reconciliation (§5.6): a desktop whose session is live with `ready` and without `host.exit` is running again (watchers and window
+    /// Boot reconciliation: a desktop whose session is live with `ready` and without `host.exit` is running again (watchers and window
     /// tracker reconnected); every other one is stopped. A live `orqsvc-desktop-*` session no record claims is killed, but only when the index
     /// loaded cleanly, never on an unreadable one.
     ///
@@ -1080,7 +1118,7 @@ impl DesktopManager {
     pub async fn reattach(&self) -> Result<()> {
         let this = self.rc();
         rt::spawn(async move {
-            let local = this.runtimes().into_iter().filter(|desk| desk.box_id().is_none()).collect();
+            let local = this.runtimes().iter().filter(|desk| desk.box_id().is_none()).map(ReconcileTarget::of).collect();
             this.reconcile_on(this.local.clone(), local).await?;
             let box_ids: IndexSet<String> = this.runtimes().iter().filter_map(|desk| desk.box_id()).collect();
             for box_id in &box_ids {
@@ -1091,26 +1129,16 @@ impl DesktopManager {
         .await
     }
 
-    /// Reconcile `runtimes` against their machine's tmux and files (§5.6), and reap that machine's unclaimed desktop sessions. On this machine
+    /// Reconcile `targets` against their machine's tmux and files, and reap that machine's unclaimed desktop sessions. On this machine
     /// (boot) the outcome is applied at once. In a box (when it connects) a read that fails (the link dropped again) changes nothing (the next
-    /// connect retries), and each desktop's outcome is applied in its queue unless an operation ran on it meanwhile.
-    async fn reconcile_on(self: &Rc<Self>, machine: Rc<dyn DesktopHost>, runtimes: Vec<Rc<Runtime>>) -> Result<()> {
+    /// connect retries), and each desktop's outcome is applied in its queue. The desktops an operation (a start, a stop)
+    /// ran on meanwhile are left as they are and returned: they have to be read again.
+    async fn reconcile_on(self: &Rc<Self>, machine: Rc<dyn DesktopHost>, targets: Vec<ReconcileTarget>) -> Result<Vec<ReconcileTarget>> {
         let in_box = machine.box_id().is_some();
         let box_id = machine.box_id().unwrap_or("null").to_owned();
-        // What each desktop was before anything is read: an operation that runs meanwhile (a launch, a stop) is not undone by an outcome read
-        // before it (an app launched meanwhile has no window in the listing yet).
-        struct Before {
-            desk: Rc<Runtime>,
-            generation: i64,
-            known_apps: IndexSet<String>,
-        }
-        let before: HashMap<String, Before> = runtimes
-            .iter()
-            .map(|desk| {
-                let known_apps = desk.record.borrow().apps.iter().map(|app| app.id.clone()).collect();
-                (desk.id(), Before { desk: desk.clone(), generation: desk.generation.get(), known_apps })
-            })
-            .collect();
+        let runtimes: Vec<_> = targets.iter().map(|target| target.desk.clone()).collect();
+        let mut targets: HashMap<String, ReconcileTarget> = targets.into_iter().map(|target| (target.desk.id(), target)).collect();
+        let mut overtaken = Vec::new();
         let listed = async {
             let live_sessions = machine.tmux().list_service_sessions(DESKTOP_SESSION_PREFIX).await?;
             let mut windows_by_session = IndexMap::new();
@@ -1124,7 +1152,7 @@ impl DesktopManager {
             Ok(listed) => listed,
             Err(error) if in_box => {
                 self.logger.warn(&format!("Desktops in box {box_id}: reattach deferred, its tmux could not be listed {error:?}"));
-                return Ok(());
+                return Ok(overtaken);
             }
             Err(error) => {
                 // tmux could not be read: reconciling now would stop live desktops and kill their apps. Leave every process alone; the desktops
@@ -1135,7 +1163,7 @@ impl DesktopManager {
                     desk.set_error(Some("Could not reach tmux at startup; restart the daemon to reattach this desktop.".into()));
                     self.emit_updated(desk);
                 }
-                return Ok(());
+                return Ok(overtaken);
             }
         };
         let read = async {
@@ -1161,7 +1189,7 @@ impl DesktopManager {
             Err(error) => {
                 // Only a box's reads fail.
                 self.logger.warn(&format!("Desktops in box {box_id}: reattach deferred, the VM could not be read {error:?}"));
-                return Ok(());
+                return Ok(overtaken);
             }
         };
         let result = reconcile(&ReconcileInput {
@@ -1187,18 +1215,21 @@ impl DesktopManager {
         }
         let now = self.now_iso()?;
         for reconciled in result.desktops {
-            let Some(desk) = self.desktop(&reconciled.id) else { continue };
+            let Some(ReconcileTarget { desk, generation, known_apps }) = targets.remove(&reconciled.id).filter(|target| self.is_current(&target.desk)) else {
+                continue;
+            };
             if !in_box {
                 self.apply_reconciled(&machine, &desk, &reconciled, &now).await?;
                 continue;
             }
-            let was = before.get(&reconciled.id).filter(|was| Rc::ptr_eq(&was.desk, &desk));
-            let was = was.map(|was| (was.generation, was.known_apps.clone()));
             let (this, machine, applying, now) = (self.clone(), machine.clone(), desk.clone(), now.clone());
             let applied = self.enqueue(&desk, async move {
-                let Some((generation, known_apps)) = was else { return Ok(()) };
-                if this.stopped.get() || !this.is_current(&applying) || applying.generation.get() != generation || !machine.connected() {
-                    return Ok(());
+                if this.stopped.get() || !this.is_current(&applying) || !machine.connected() {
+                    return Ok(None);
+                }
+                if applying.generation.get() != generation {
+                    // (Taken here, in the desktop's queue: no launch is halfway.)
+                    return Ok(Some(ReconcileTarget::of(&applying)));
                 }
                 let mut outcome = reconciled;
                 outcome.apps.retain(|app| known_apps.contains(&app.id));
@@ -1213,20 +1244,21 @@ impl DesktopManager {
                 applying.set_status_detail(None);
                 this.persist();
                 this.emit_updated(&applying);
-                Ok(())
+                Ok(None)
             });
-            if let Err(error) = applied.await {
-                self.logger.warn(&format!("Desktop {}: reattach in its VM failed {error:?}", desk.id()));
+            match applied.await {
+                Ok(again) => overtaken.extend(again),
+                Err(error) => self.logger.warn(&format!("Desktop {}: reattach in its VM failed {error:?}", desk.id())),
             }
         }
         if in_box {
-            return Ok(());
+            return Ok(overtaken);
         }
         self.persist();
         for desk in &runtimes {
             self.emit_updated(desk);
         }
-        Ok(())
+        Ok(overtaken)
     }
 
     /// boxes: a VM desktop's reconciled state after its VM was out of sight (the link dropped, a kill could not reach it). A running one that
@@ -1263,12 +1295,8 @@ impl DesktopManager {
         if reconciled.status == ReconciledDesktopStatus::Running {
             return Ok(());
         }
-        desk.bump_generation();
-        self.unwatch(desk);
-        self.stop_tracker(desk);
+        self.let_go(desk);
         self.voxl.detach(&desk.id(), VoxlDetachOptions::default()).detach();
-        desk.clear_kill_timers();
-        desk.pending_stops.borrow_mut().clear();
         self.stop_audio(desk);
         desk.set_error(Some("The desktop's processes in the VM ended while the VM was out of reach (did it restart?).".into()));
         self.clear_windows(desk);
@@ -1379,7 +1407,7 @@ impl DesktopManager {
 
     // Host
 
-    /// Prepare the dir, open the service session, wait for `ready` (§5.4 steps 3–6). A host that does not start is no error here: the desktop
+    /// Prepare the dir, open the service session, wait for `ready`. A host that does not start is no error here: the desktop
     /// is then `error`.
     async fn start_host(self: &Rc<Self>, desk: &Rc<Runtime>) -> Result<()> {
         desk.bump_generation();
@@ -1453,13 +1481,15 @@ impl DesktopManager {
             self.fail_start(desk, &reason).await;
             return Ok(());
         };
+        // What a reconcile read before the host was up says nothing about it.
+        desk.bump_generation();
         desk.record.borrow_mut().display = Some(display);
         desk.status.set(DesktopStatus::Running);
         self.watch(desk);
         self.start_tracker(desk).await;
-        // Not in TS: the host script writes `ready` just before it starts Openbox, and a window opened while Openbox starts may never be
-        // managed (no title bar, not in the list). TS rarely gets there first; this daemon often did. So the desktop is said to run, and its
-        // first app starts (this step holds the desktop's queue), once the window manager answers, or as in TS when it takes too long.
+        // The host script writes `ready` just before it starts Openbox, and a window opened while Openbox starts may never be managed (no
+        // title bar, not in the list): the desktop is said to run, and its first app starts (this step holds the desktop's queue), once the
+        // window manager answers, or it takes too long.
         let tracker = desk.tracker.borrow().clone();
         if let Some(tracker) = tracker {
             let _ = rt::time::timeout(WINDOW_MANAGER_TIMEOUT_MS, tracker.window_manager()).await;
@@ -1519,18 +1549,15 @@ impl DesktopManager {
         Ok(())
     }
 
-    /// Take a desktop down (§5.4 "Stop desktop"): watchers and tracker off, every live app's group SIGKILLed and its exit awaited (app-run.sh
+    /// Take a desktop down: watchers and tracker off, every live app's group SIGKILLed and its exit awaited (app-run.sh
     /// records it once it has reaped the app), then the host, the audio encoder and the directory. Apps end `exited`. A VM desktop whose VM
-    /// cannot be reached (or is gone) only has its state taken down here; the next connect reaps what is left.
+    /// cannot be reached (or is gone) only has its state taken down here; the next connect reaps what is left. A directory that cannot be
+    /// removed is logged: nothing runs in it any more.
     async fn teardown(&self, desk: &Rc<Runtime>) -> Result<()> {
         let id = desk.id();
-        desk.bump_generation();
-        self.unwatch(desk);
-        self.stop_tracker(desk);
+        self.let_go(desk);
         // The session's end takes voxl down with it.
         self.voxl.detach(&id, VoxlDetachOptions::default()).await?;
-        desk.clear_kill_timers();
-        desk.pending_stops.borrow_mut().clear();
         let layout = self.layout(desk);
         let machine = self.connected_host_of(desk);
         let live: Vec<String> = {
@@ -1590,23 +1617,35 @@ impl DesktopManager {
         self.emit_no_windows(desk);
         let Some(machine) = machine else { return Ok(()) };
         if let Err(error) = remove_dirs(&machine, &layout).await {
-            // On this machine a directory that cannot go is the caller's error, as it always was.
-            if machine.box_id().is_none() {
-                return Err(error);
-            }
-            self.logger.warn(&format!("Desktop {id}: its directory in the VM could not be removed {error:?}"));
+            let place = if machine.box_id().is_some() { " in the VM" } else { "" };
+            self.logger.warn(&format!("Desktop {id}: its directory{place} could not be removed {error:?}"));
         }
         Ok(())
     }
 
-    /// The host exited on its own (Xvnc crash, host killed): §5.4 "Host exit". boxes: not while the VM's reconnect reconcile is due: a box watch
+    /// Release what the daemon holds of a desktop's host (voxl aside): watches, tracker, stop timers, pending stops.
+    fn let_go(&self, desk: &Runtime) {
+        desk.bump_generation();
+        self.unwatch(desk);
+        self.stop_tracker(desk);
+        desk.clear_kill_timers();
+        desk.pending_stops.borrow_mut().clear();
+    }
+
+    /// The host exited on its own (Xvnc crash, host killed): "Host exit". boxes: not while the VM's reconnect reconcile is due: a box watch
     /// checks again as soon as the link is back, and a `host.exit` its trap wrote while the VM shut down is that reconcile's to report (the VM
-    /// restarted).
+    /// restarted). One that could not read the VM is still due, so it runs again.
     async fn on_host_exit(self: Rc<Self>, desk: Rc<Runtime>, generation: i64) {
         let (this, ended) = (self.clone(), desk.clone());
         let handled = self.enqueue(&desk, async move {
             let desk = ended;
-            if generation != desk.generation.get() || !this.is_current(&desk) || desk.status.get() != DesktopStatus::Running || desk.reconcile_pending.get() {
+            if generation != desk.generation.get() || !this.is_current(&desk) || desk.status.get() != DesktopStatus::Running {
+                return Ok(());
+            }
+            if desk.reconcile_pending.get() {
+                if let Some(box_id) = desk.box_id().filter(|_| this.connected_host_of(&desk).is_some()) {
+                    this.box_changed(&box_id);
+                }
                 return Ok(());
             }
             let id = desk.id();
@@ -1734,8 +1773,8 @@ impl DesktopManager {
         }
     }
 
-    /// Apply what app-run.sh reported: `.pgid` → running (and any stop asked for meanwhile), `.exit` → exited with its status. Coalesced: one
-    /// pass at a time.
+    /// Apply what app-run.sh reported: `.pgid` → running, `.exit` → exited with its status; and signal the apps a stop is owed to. Coalesced:
+    /// one pass at a time.
     fn sync_apps(&self, desk: &Rc<Runtime>) {
         if desk.syncing.replace(true) {
             desk.sync_again.set(true);
@@ -1771,6 +1810,10 @@ impl DesktopManager {
                         app.status = DesktopAppRecordStatus::Running;
                     });
                     changed = true;
+                }
+                // (As it is now: a reconcile may have read the pgid meanwhile.)
+                let Some(app) = desk.app(&app.id) else { continue };
+                if app.pgid.is_some() && machine.connected() {
                     let force = desk.pending_stops.borrow_mut().shift_remove(&app.id);
                     if let Some(force) = force {
                         self.signal_app(desk, &app, force);
@@ -1894,9 +1937,23 @@ impl DesktopManager {
     fn signal_app(&self, desk: &Rc<Runtime>, app: &DesktopAppRecord, force: bool) {
         let owner = app_owner(&self.layout(desk));
         let (Some(machine), Some(pgid)) = (self.host_of(desk), app.pgid) else { return };
+        let (stopping, app_id) = (Rc::downgrade(desk), app.id.clone());
         let signal = move |signal| {
-            let (machine, owner) = (machine.clone(), owner.clone());
-            rt::spawn(async move { machine.signal_group(pgid, signal, Some(owner)).await }).detach();
+            let (machine, owner, stopping, app_id) = (machine.clone(), owner.clone(), stopping.clone(), app_id.clone());
+            // A SIGKILL sent into a link that is down, or drops under it, stays owed to the app.
+            let away = machine.clone();
+            let owe_if_away = move || {
+                let Some(desk) = stopping.upgrade().filter(|_| signal == SIGKILL && !away.connected()) else { return };
+                if desk.app(&app_id).is_some_and(|app| app.status != DesktopAppRecordStatus::Exited) {
+                    desk.pending_stops.borrow_mut().insert(app_id.clone(), true);
+                }
+            };
+            owe_if_away();
+            rt::spawn(async move {
+                let _ = machine.signal_group(pgid, signal, Some(owner)).await;
+                owe_if_away();
+            })
+            .detach();
         };
         signal(if force { SIGKILL } else { SIGTERM });
         if force || desk.kill_timers.borrow().contains_key(&app.id) {
@@ -2010,28 +2067,13 @@ impl DesktopManager {
                 self.link_lost(&desk);
             }
         }
-        let previous = self.box_passes.borrow().get(box_id).cloned();
         let (this, id) = (self.rc(), box_id.to_owned());
-        let run = rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            // As a promise's `then`: never within the caller's own step.
-            rt::promise::after_microtasks(1).await;
+        let pass = async move {
             if let Err(error) = this.sync_box(&id).await {
                 this.logger.error(&format!("Desktops in box {id}: could not follow its link {error:?}"));
             }
-        });
-        self.box_passes.borrow_mut().insert(box_id.to_owned(), run.clone());
-        let (this, id) = (self.rc(), box_id.to_owned());
-        rt::spawn(async move {
-            run.clone().await;
-            let mut passes = this.box_passes.borrow_mut();
-            if passes.get(&id).is_some_and(|last| last.ptr_eq(&run)) {
-                passes.shift_remove(&id);
-            }
-        })
-        .detach();
+        };
+        self.box_passes.run(box_id, pass).detach();
     }
 
     /// Act on a change of the box's link: gone → its desktops stop for good; down → they show the outage; up → desktops not reconciled yet
@@ -2074,13 +2116,19 @@ impl DesktopManager {
         // Everything that ran there while it was out of sight is checked again (the VM may have restarted), and its unclaimed sessions reaped:
         // after every drop, however short.
         let dropped = self.boxes_dropped.borrow_mut().shift_remove(box_id);
-        let unsure: Vec<_> = runtimes.iter().filter(|desk| desk.awaiting_box.get() || desk.reconcile_pending.get()).cloned().collect();
+        let unsure = runtimes.iter().filter(|desk| desk.awaiting_box.get() || desk.reconcile_pending.get());
+        let mut unsure: Vec<_> = unsure.map(ReconcileTarget::of).collect();
         if previous == Some(state) && !dropped && unsure.is_empty() {
             return Ok(());
         }
-        self.reconcile_on(machine, unsure).await?;
+        loop {
+            unsure = self.reconcile_on(machine.clone(), unsure).await?;
+            if unsure.is_empty() {
+                break;
+            }
+        }
         for desk in &runtimes {
-            // (One the reconcile left alone: an operation ran on it meanwhile.)
+            // (One the reconcile left alone: the VM could not be read.)
             if desk.awaiting_box.get() || !desk.link_down.get() {
                 continue;
             }
@@ -2129,12 +2177,8 @@ impl DesktopManager {
         if !self.is_current(desk) {
             return Ok(());
         }
-        desk.bump_generation();
-        self.unwatch(desk);
-        self.stop_tracker(desk);
+        self.let_go(desk);
         self.voxl.detach(&desk.id(), VoxlDetachOptions::default()).await?;
-        desk.clear_kill_timers();
-        desk.pending_stops.borrow_mut().clear();
         let exited_at = self.now_iso()?;
         for app in desk.record.borrow_mut().apps.iter_mut().filter(|app| app.status != DesktopAppRecordStatus::Exited) {
             app.status = DesktopAppRecordStatus::Exited;
@@ -2251,17 +2295,10 @@ impl DesktopManager {
     /// Run `job` after every earlier lifecycle operation of this desktop, and never within the caller's own step. It runs to its end even when
     /// the promise is dropped.
     fn enqueue<T: Clone + 'static>(&self, desk: &Runtime, job: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-        let previous = desk.queue.borrow().clone();
-        let run = rt::spawn(async move {
-            previous.await;
+        enqueue_on(&desk.queue, async move {
             rt::promise::after_microtasks(1).await;
             job.await
-        });
-        let ended = run.clone();
-        desk.queue.replace(rt::spawn(async move {
-            let _ = ended.await;
-        }));
-        run
+        })
     }
 
     /// Wait (bounded) for `file` to appear in `dir`.
@@ -2352,12 +2389,6 @@ fn app_owner(layout: &DesktopLayout) -> DesktopGroupOwner {
 /// The host group's leader is desktop-host.sh, run with the desktop dir as an argument.
 fn host_owner(layout: &DesktopLayout) -> DesktopGroupOwner {
     DesktopGroupOwner::Argument(layout.dir.clone())
-}
-
-/// The integer a small status file (`ready`, `.pgid`, `.exit`) holds, or `None`.
-fn parse_int_text(text: Option<&str>) -> Option<i64> {
-    let trimmed = str16::trim(text.unwrap_or(""));
-    rt::re!(r"^-?\d+$").test(trimmed).then(|| num::number(trimmed) as i64)
 }
 
 /// The integer in a small status file, or `None` (also when it cannot be read: a box link that dropped).

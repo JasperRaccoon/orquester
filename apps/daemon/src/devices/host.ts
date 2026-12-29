@@ -1,10 +1,9 @@
 /**
- * The device-host seam (devices spec §6.1): what the device service needs from a machine that runs
+ * The device-host seam: what the device service needs from a machine that runs
  * devices, and how host implementations plug in without editing `service.ts`.
  *
  * - {@link DeviceHost}: one machine — `local` (this host, Android emulators: `hosts/local-android.ts`)
- *   or `box:<boxId>` (a rented Mac running iOS simulators: `hosts/box-host.ts`; phase 2 adds Linux
- *   pool boxes, phase 3 paired BYO machines).
+ *   or `box:<boxId>` (a rented Mac or Linux pool box, or an owner's own machine: `hosts/box-host.ts`).
  * - {@link DeviceHostFactory}: makes and keeps a kind of host. The service starts every factory
  *   `wiring.ts` hands it; a factory adds and removes its hosts through {@link DeviceHostFactoryContext},
  *   and box factories rent one more host on request ({@link DeviceHostFactory.provision}).
@@ -120,7 +119,7 @@ export interface DeviceActionOutcome {
 }
 
 /**
- * The direct routes of an owner's machine (tailnet machines spec §4.5): its stream gate
+ * The direct routes of an owner's machine: its stream gate
  * (`direct/machine-gate.ts`) in front of the hub, and how to sign tickets for it. The secret
  * stays inside; only tickets leave.
  */
@@ -202,6 +201,8 @@ export interface DeviceHost {
    * outcome, or null to let `actions.ts` run it through agent-device.
    */
   performAction?(lease: StoredDeviceLease, action: DeviceActionRequest, signal: AbortSignal): Promise<DeviceActionOutcome | null>;
+  /** The bundle id of the app in front ("" for none), on a host whose `performAction` opens and closes apps. */
+  frontApp?(lease: StoredDeviceLease, signal: AbortSignal): Promise<string>;
   /**
    * Install a build `uploadFile` put at `uploadedPath` on the host (instead of agent-device's
    * `install`); resolves the bundle id / package when known.
@@ -244,7 +245,6 @@ export interface DeviceHostFactoryContext {
   activeLeases(hostId: string): readonly StoredDeviceLease[];
   addHost(host: DeviceHost): void;
   removeHost(hostId: string): void;
-  logger: Pick<Console, "info" | "warn" | "error">;
 }
 
 /** What renting one more host would cost, for the spend card and Settings. */
@@ -284,8 +284,6 @@ export interface DeviceHostProvisionRequest {
   platform: DevicePlatform;
   /** The owner approved the rental (its spend card, or the panel's own Open). */
   approved: boolean;
-  /** The chat whose lease needs it (its spend card, its booting steps). */
-  threadId: string;
   onProgress?: (progress: DeviceHostProgress) => void;
 }
 

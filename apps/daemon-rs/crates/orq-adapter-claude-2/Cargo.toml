@@ -10,17 +10,20 @@ serde_json.workspace = true
 indexmap.workspace = true
 claude-sdk.workspace = true
 mcp-sdk.workspace = true
+orq-adapter-claude-1.workspace = true
 orq-adapter-codex-3.workspace = true
 orq-adapters-1.workspace = true
 orq-agent-host-boxes-1.workspace = true
 orq-agent-host-session-tools-1.workspace = true
 orq-agent-host-session-tools-2.workspace = true
 orq-agent-host-support-1.workspace = true
+orq-agent-host-support-2.workspace = true
 orq-agent-isolation-1.workspace = true
 orq-api-agent-chat-13.workspace = true
 orq-session-profiles-1.workspace = true
 
 [dev-dependencies]
+orq-agent-host-ingestion-2.workspace = true
 
 [lints]
 workspace = true

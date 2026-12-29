@@ -17,7 +17,6 @@ pub enum TensorData {
     Uint32(Arc<Vec<u32>>),
     Int64(Arc<Vec<i64>>),
     Uint64(Arc<Vec<u64>>),
-    String(Arc<Vec<String>>),
 }
 
 macro_rules! tensor_data {
@@ -48,21 +47,15 @@ tensor_data! {
     Uint32 u32, as_u32;
     Int64 i64, as_i64;
     Uint64 u64, as_u64;
-    String String, as_strings;
-}
-impl From<Vec<bool>> for TensorData {
-    fn from(data: Vec<bool>) -> Self {
-        data.into_iter().map(u8::from).collect::<Vec<_>>().into()
-    }
 }
 impl TensorData {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// The raw elements, for the C API; strings have none.
-    pub(crate) fn bytes(&self) -> Option<(*const u8, usize)> {
-        fn raw<T>(v: &[T]) -> Option<(*const u8, usize)> {
-            Some((v.as_ptr().cast(), size_of_val(v)))
+    /// The raw elements, for the C API.
+    pub(crate) fn bytes(&self) -> (*const u8, usize) {
+        fn raw<T>(v: &[T]) -> (*const u8, usize) {
+            (v.as_ptr().cast(), size_of_val(v))
         }
         match self {
             Self::Float32(v) => raw(v),
@@ -75,14 +68,13 @@ impl TensorData {
             Self::Uint32(v) => raw(v),
             Self::Int64(v) => raw(v),
             Self::Uint64(v) => raw(v),
-            Self::String(_) => None,
         }
     }
 }
 
-/// The element types the Node binding takes, with their `ONNXTensorElementDataType` and the array
+/// The element types a tensor can have here, with their `ONNXTensorElementDataType` and the array
 /// class each needs.
-const TYPES: [(&str, i32, &str); 13] = [
+const TYPES: [(&str, i32, &str); 12] = [
     ("float32", 1, "Float32Array"),
     ("uint8", 2, "Uint8Array"),
     ("int8", 3, "Int8Array"),
@@ -90,7 +82,6 @@ const TYPES: [(&str, i32, &str); 13] = [
     ("int16", 5, "Int16Array"),
     ("int32", 6, "Int32Array"),
     ("int64", 7, "BigInt64Array"),
-    ("string", 8, ""),
     ("bool", 9, "Uint8Array"),
     ("float16", 10, "Float16Array"),
     ("float64", 11, "Float64Array"),
@@ -100,9 +91,10 @@ const TYPES: [(&str, i32, &str); 13] = [
 pub(crate) fn type_id(name: &str) -> Option<i32> {
     TYPES.iter().find(|t| t.0 == name).map(|t| t.1)
 }
-/// A tensor type's JS name; 21 and 22 appear only in a model's metadata.
+/// A tensor type's JS name; 8, 21 and 22 appear only in a model's metadata.
 pub(crate) fn type_name(id: i32) -> Option<&'static str> {
     match id {
+        8 => Some("string"),
         21 => Some("uint4"),
         22 => Some("int4"),
         _ => TYPES.iter().find(|t| t.1 == id).map(|t| t.0),
@@ -112,7 +104,7 @@ pub(crate) fn type_name(id: i32) -> Option<&'static str> {
 /// `ort.Tensor`: typed elements with their dimensions. Clones share the elements.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tensor {
-    /// `type`: `"float32"`, `"int64"`, `"string"`…
+    /// `type`: `"float32"`, `"int64"`…
     pub kind: &'static str,
     pub data: TensorData,
     pub dims: Vec<i64>,
@@ -136,13 +128,9 @@ impl Tensor {
             TensorData::Uint32(_) => kind == "uint32",
             TensorData::Int64(_) => kind == "int64",
             TensorData::Uint64(_) => kind == "uint64",
-            TensorData::String(_) => kind == "string",
         };
         if !right {
-            return Err(Error::type_error(match kind {
-                "string" => "A string tensor's data must be a string array.".into(),
-                _ => format!("A {kind} tensor's data must be type of function {array}() {{ [native code] }}"),
-            }));
+            return Err(Error::type_error(format!("A {kind} tensor's data must be type of function {array}() {{ [native code] }}")));
         }
         let mut size = 1f64;
         for (i, &d) in dims.iter().enumerate() {
@@ -155,9 +143,5 @@ impl Tensor {
             return Err(Error::new(format!("Tensor's size({size}) does not match data length({}).", data.len())));
         }
         Ok(Self { kind, data, dims: dims.to_vec() })
-    }
-    /// The number of elements.
-    pub fn size(&self) -> usize {
-        self.data.len()
     }
 }

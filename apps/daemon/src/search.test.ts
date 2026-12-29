@@ -1,13 +1,14 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, symlink, rm, rename } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { FsSearchResponse } from "@orquester/api";
 import { onPath } from "./archive.ts";
-import { searchProjectFiles as searchWithInstalledTools, listProjectFiles, FsSearchError } from "./search.ts";
+import { write } from "./fs-testing.ts";
+import { listWithRipgrep, searchProjectFiles as searchWithInstalledTools, listProjectFiles, FsSearchError } from "./search.ts";
 
 // Each module owns its normal executable-discovery cache. The fallback module
 // runs with a PATH holding only git (no ripgrep), exactly as on a host without rg.
@@ -28,10 +29,10 @@ async function withoutRgOnPath<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-type ListOptions = NonNullable<Parameters<typeof listProjectFiles>[2]>;
+type ListOptions = NonNullable<Parameters<typeof listProjectFiles>[1]>;
 function listFiles(root: string, { engine, ...options }: ListOptions & { engine?: "node" | "rg" } = {}) {
-  if (engine !== "node") return listProjectFiles(root, root, options);
-  return withoutRgOnPath(() => withoutRipgrep.listProjectFiles(root, root, options));
+  if (engine !== "node") return listProjectFiles(root, options);
+  return withoutRgOnPath(() => withoutRipgrep.listProjectFiles(root, options));
 }
 
 type SearchOptions = Parameters<typeof searchWithInstalledTools>[2];
@@ -51,12 +52,6 @@ const rgAvailable = onPath("rg");
 const gitAvailable = onPath("git");
 const isWin = process.platform === "win32";
 
-async function write(rel: string, content: string): Promise<void> {
-  const abs = join(fsRoot, rel);
-  await mkdir(join(abs, ".."), { recursive: true });
-  await writeFile(abs, content);
-}
-
 before(async () => {
   gitOnlyPath = await mkdtemp(join(tmpdir(), "orq-gitonly-"));
   const gitBinary = (process.env.PATH ?? "")
@@ -71,35 +66,35 @@ before(async () => {
   await writeFile(outsideFile, "cat secret cat\n");
 
   // ascii multi-match file: several `cat` hits, some as whole words, some not.
-  await write("src/ascii.txt", "cat category scatter\nmy_cat and cat again\nno match here\n");
+  await write(join(fsRoot, "src/ascii.txt"), "cat category scatter\nmy_cat and cat again\nno match here\n");
   // unicode: İstanbul (İ lowercases to two UTF-16 units), CJK line.
-  await write("src/unicode.txt", "prefix İstanbul city\n日本語 cat\n");
+  await write(join(fsRoot, "src/unicode.txt"), "prefix İstanbul city\n日本語 cat\n");
   // İ alone: `İ` folds to "i̇" (i + combining dot), so a folded needle "i" ends INSIDE
   // the expansion — the fold end-boundary map must snap the end to the code point end.
-  await write("uni/istanbul.txt", "İstanbul\n");
+  await write(join(fsRoot, "uni/istanbul.txt"), "İstanbul\n");
   // CRLF file: matcher must strip the trailing \r from the reported line text.
-  await write("src/crlf.txt", "alpha cat\r\nbeta cat\r\n");
-  // long line (>300 chars) with the match near the very end.
-  await write("src/long.txt", `${"x".repeat(320)}NEEDLE tail\n`);
+  await write(join(fsRoot, "src/crlf.txt"), "alpha cat\r\nbeta cat\r\n");
+  // long line (>300 chars) whose window around the match starts and ends inside a surrogate pair.
+  await write(join(fsRoot, "src/long.txt"), `${"\u{1f600}".repeat(200)}xNEEDLE${"\u{1f600}".repeat(200)}\n`);
   // binary file: an embedded NUL in the first 8 KiB must skip the whole file.
-  await write("bin/binary.bin", "cat\x00cat\x00cat");
+  await write(join(fsRoot, "bin/binary.bin"), "cat\x00cat\x00cat");
   // file just over 1 MiB: skipped by the size cap even though it contains the query.
-  await write("big/huge.txt", `cat here\n${"a".repeat(1024 * 1024 + 16)}`);
+  await write(join(fsRoot, "big/huge.txt"), `cat here\n${"a".repeat(1024 * 1024 + 16)}`);
   // vendored trees that must never be searched.
-  await write("node_modules/dep/index.js", "cat in node_modules\n");
-  await write(".git/config", "cat in git\n");
+  await write(join(fsRoot, "node_modules/dep/index.js"), "cat in node_modules\n");
+  await write(join(fsRoot, ".git/config"), "cat in git\n");
   // mixed-case sibling names in one dir: byte order (Banana < Zebra < apple < cherry)
   // differs from localeCompare order (apple < Banana < cherry < Zebra), so a small cap
   // picks a DIFFERENT member set unless both engines walk in the same (byte) order.
-  await write("mixed/apple.txt", "cat one\n");
-  await write("mixed/Banana.txt", "cat two\n");
-  await write("mixed/cherry.txt", "cat three\n");
-  await write("mixed/Zebra.txt", "cat four\n");
+  await write(join(fsRoot, "mixed/apple.txt"), "cat one\n");
+  await write(join(fsRoot, "mixed/Banana.txt"), "cat two\n");
+  await write(join(fsRoot, "mixed/cherry.txt"), "cat three\n");
+  await write(join(fsRoot, "mixed/Zebra.txt"), "cat four\n");
   // glob-filtering fixtures.
-  await write("keep.ts", "cat typescript\n");
-  await write("keep.js", "cat javascript\n");
-  await write("keep.md", "cat markdown\n");
-  await write("dist/generated.ts", "cat generated\n");
+  await write(join(fsRoot, "keep.ts"), "cat typescript\n");
+  await write(join(fsRoot, "keep.js"), "cat javascript\n");
+  await write(join(fsRoot, "keep.md"), "cat markdown\n");
+  await write(join(fsRoot, "dist/generated.ts"), "cat generated\n");
 
   // symlink inside the tree pointing OUT of the sandbox root.
   if (!isWin) {
@@ -130,6 +125,16 @@ function fileOf(res: FsSearchResponse, path: string) {
   return res.files.find((f) => f.path === path);
 }
 
+/** The error of a refused call; the two module instances each have their own class. */
+async function refused(call: Promise<unknown>): Promise<FsSearchError> {
+  const error = await call.then(
+    () => assert.fail("the call was not refused"),
+    (reason: unknown) => reason
+  );
+  assert.ok(error instanceof FsSearchError || error instanceof withoutRipgrep.FsSearchError, String(error));
+  return error;
+}
+
 // --- literal offsets, column vs windowed start ---------------------------------
 
 test("node: literal match reports full-line column and matchLength", async () => {
@@ -148,10 +153,11 @@ test("node: long line windows start/end but keeps true column", async () => {
   const file = fileOf(res, "src/long.txt");
   assert.ok(file);
   const m = file!.matches[0];
-  assert.equal(m.column, 320); // true offset in the full line
+  assert.equal(m.column, 401); // true offset in the full line
   assert.equal(m.matchLength, 6);
   assert.ok(m.start < m.column, "windowed start diverges below the true column on a long line");
-  assert.ok(m.text.includes("NEEDLE"));
+  assert.equal(m.text.slice(m.start, m.end), "NEEDLE");
+  assert.equal(m.text, `${"\u{1f600}".repeat(39)}xNEEDLE${"\u{1f600}".repeat(107)}`);
 });
 
 // --- unicode case-fold offset correctness --------------------------------------
@@ -259,43 +265,21 @@ test("node: exclude removes matched files", async () => {
 });
 
 test("node: unbalanced brace is INVALID_GLOB on the include field", async () => {
-  await assert.rejects(
-    () => node("cat", { include: "*.{ts,tsx" }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.status, 400);
-      assert.equal(err.code, "INVALID_GLOB");
-      assert.equal(err.field, "include");
-      return true;
-    }
-  );
+  const error = await refused(node("cat", { include: "*.{ts,tsx" }));
+  assert.deepEqual([error.status, error.code, error.field], [400, "INVALID_GLOB", "include"]);
 });
 
 test("node: over-cap term count is INVALID_GLOB on the exclude field", async () => {
   const raw = Array.from({ length: 65 }, (_, i) => `f${i}.ts`).join(",");
-  await assert.rejects(
-    () => node("cat", { exclude: raw }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.code, "INVALID_GLOB");
-      assert.equal(err.field, "exclude");
-      return true;
-    }
-  );
+  const error = await refused(node("cat", { exclude: raw }));
+  assert.deepEqual([error.code, error.field], ["INVALID_GLOB", "exclude"]);
 });
 
 // --- regex mode ----------------------------------------------------------------
 
 test("node: regex mode is refused without ripgrep", async () => {
-  await assert.rejects(
-    () => node("c.t", { regex: true }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.code, "REGEX_UNSUPPORTED");
-      assert.equal(err.field, "query");
-      return true;
-    }
-  );
+  const error = await refused(node("c.t", { regex: true }));
+  assert.deepEqual([error.code, error.field], ["REGEX_UNSUPPORTED", "query"]);
 });
 
 // --- abort ---------------------------------------------------------------------
@@ -303,15 +287,8 @@ test("node: regex mode is refused without ripgrep", async () => {
 test("node: a pre-aborted signal rejects with REQUEST_ABORTED", async () => {
   const controller = new AbortController();
   controller.abort();
-  await assert.rejects(
-    () => node("cat", { signal: controller.signal }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.status, 499);
-      assert.equal(err.code, "REQUEST_ABORTED");
-      return true;
-    }
-  );
+  const error = await refused(node("cat", { signal: controller.signal }));
+  assert.deepEqual([error.status, error.code], [499, "REQUEST_ABORTED"]);
 });
 
 test("node: an abort fired mid-search never returns a success payload", async () => {
@@ -321,12 +298,8 @@ test("node: an abort fired mid-search never returns a success payload", async ()
   const controller = new AbortController();
   const promise = node("cat", { signal: controller.signal });
   controller.abort();
-  await assert.rejects(promise, (err: unknown) => {
-    assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-    assert.equal(err.status, 499);
-    assert.equal(err.code, "REQUEST_ABORTED");
-    return true;
-  });
+  const error = await refused(promise);
+  assert.deepEqual([error.status, error.code], [499, "REQUEST_ABORTED"]);
 });
 
 test("both engines: no empty file at the cap and totalMatches respects it", async () => {
@@ -349,10 +322,7 @@ test("both engines: no empty file at the cap and totalMatches respects it", asyn
 });
 
 test("node: empty query is rejected", async () => {
-  await assert.rejects(
-    () => searchProjectFiles(fsRoot, fsRoot, { query: "", engine: "node" }),
-    (err: unknown) => (err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError) && err.code === "INVALID_REQUEST"
-  );
+  assert.equal((await refused(searchProjectFiles(fsRoot, fsRoot, { query: "", engine: "node" }))).code, "INVALID_REQUEST");
 });
 
 // --- symlink cycles / duplicate traversal --------------------------------------
@@ -362,11 +332,10 @@ test("node: a symlink cycle (self -> .) is not followed and terminates fast", { 
   // cap) if followed. Skipping all symlinks means the tree is walked exactly once.
   const dir = await mkdtemp(join(tmpdir(), "orq-cycle-"));
   try {
-    await mkdir(join(dir, "docs"), { recursive: true });
-    await writeFile(join(dir, "docs", "a.txt"), "needle here\n");
+    await write(join(dir, "docs", "a.txt"), "needle here\n");
     await symlink(".", join(dir, "self"));
 
-    const list = await listProjectFiles(dir, dir, {});
+    const list = await listProjectFiles(dir);
     assert.deepEqual(list.files.map((f) => f.path), ["docs/a.txt"]); // exactly one entry
     assert.equal(list.truncated, false);
 
@@ -381,8 +350,7 @@ test("node: a symlink cycle (self -> .) is not followed and terminates fast", { 
 test("rg: skips symlink cycles and duplicate directory links", { skip: !rgAvailable || isWin }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-symparity-"));
   try {
-    await mkdir(join(dir, "docs"), { recursive: true });
-    await writeFile(join(dir, "docs", "a.txt"), "needle here\n");
+    await write(join(dir, "docs", "a.txt"), "needle here\n");
     await symlink(".", join(dir, "self"));
     await symlink(join(dir, "docs"), join(dir, "docs-link"));
 
@@ -402,10 +370,7 @@ test("node: near-cap results select the fixed path-order prefix; rg keeps the bu
   const dir = await mkdtemp(join(tmpdir(), "orq-determ-"));
   try {
     for (let i = 0; i < 40; i += 1) {
-      const rel = join(`d${String(i).padStart(2, "0")}`, `f${i}.txt`);
-      const abs = join(dir, rel);
-      await mkdir(join(abs, ".."), { recursive: true });
-      await writeFile(abs, "alpha marker beta\nmarker again\n"); // 2 matches per file
+      await write(join(dir, `d${String(i).padStart(2, "0")}`, `f${i}.txt`), "alpha marker beta\nmarker again\n"); // 2 matches per file
     }
     const expected = [
       ["d00/f0.txt", 2], ["d01/f1.txt", 2], ["d02/f2.txt", 2], ["d03/f3.txt", 2],
@@ -442,14 +407,25 @@ test("rg: regex mode matches", { skip: !rgAvailable }, async () => {
 });
 
 test("rg: a bad regex is a 400", { skip: !rgAvailable }, async () => {
-  await assert.rejects(
-    () => rg("(unclosed", { regex: true }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.status, 400);
-      return true;
+  assert.equal((await refused(rg("(unclosed", { regex: true }))).status, 400);
+});
+
+test("both engines: an unreadable file or directory is skipped, the other matches are kept", { skip: isWin || process.getuid?.() === 0 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-unreadable-"));
+  try {
+    await writeFile(join(dir, "a.txt"), "needle here\n");
+    // rg prints the path in its complaint: "glob" in it must not read as a bad glob.
+    await writeFile(join(dir, "glob.txt"), "needle hidden\n", { mode: 0o000 });
+    await mkdir(join(dir, "locked"), { mode: 0o000 });
+    for (const engine of engineList()) {
+      const found = await searchProjectFiles(dir, dir, { query: "needle", engine });
+      assert.deepEqual(found.files.map((f) => f.path), ["a.txt"], engine);
+      const none = await searchProjectFiles(dir, dir, { query: "absent", engine });
+      assert.deepEqual([none.files, none.totalMatches], [[], 0], engine);
     }
-  );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("rg: whole-word matches the node engine", { skip: !rgAvailable }, async () => {
@@ -477,13 +453,11 @@ test("rg: byte offsets become character offsets for a unicode line", { skip: !rg
   assert.equal(match.matchLength, 4);
 });
 
-// --- rg cap determinism + node parity (finding #1) -----------------------------
+// --- capped member order --------------------------------------------------------
 
 test("node: a capped mixed-case dir selects the byte-order prefix; rg keeps the budget", async () => {
-  // apple/Banana/cherry/Zebra each match once. Byte order (Banana < Zebra < apple <
-  // cherry) differs from localeCompare (apple < Banana < cherry < Zebra), so at a small
-  // cap the two orders would pick a DIFFERENT member set. Both walkers now sort by bytes
-  // (matching rg's `--sort path`), so the capped file set must be identical across engines.
+  // Byte order (Banana < Zebra < apple < cherry) differs from localeCompare order, so at a
+  // small cap the node engine must pick the byte-order prefix.
   const mixed = join(fsRoot, "mixed");
   const cap = 2;
   const n = await searchProjectFiles(fsRoot, mixed, { query: "cat", engine: "node", maxResults: cap });
@@ -502,7 +476,7 @@ test("node: a capped mixed-case dir selects the byte-order prefix; rg keeps the 
   }
 });
 
-// --- rg glob parity: literal brackets + field on parse failure (finding #4) -----
+// --- rg glob parity: literal brackets + field on parse failure ------------------
 
 test("both engines: a literal [ ] in an include matches a literal filename, not a class", async () => {
   // Our glob grammar has no `[]` classes — `file[1].ts` means the literal filename. rg
@@ -529,25 +503,10 @@ test("rg: a glob the node parser accepts but rg rejects is INVALID_GLOB carrying
   // A trailing backslash is a literal path char to our grammar but a dangling escape to
   // rg; it slips past the node parser and fails inside rg, exercising the stderr→field
   // mapping. The error must attribute the offending glob back to include vs exclude.
-  await assert.rejects(
-    () => rg("cat", { include: "foo\\" }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.status, 400);
-      assert.equal(err.code, "INVALID_GLOB");
-      assert.equal(err.field, "include");
-      return true;
-    }
-  );
-  await assert.rejects(
-    () => rg("cat", { exclude: "bar\\" }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.code, "INVALID_GLOB");
-      assert.equal(err.field, "exclude");
-      return true;
-    }
-  );
+  const included = await refused(rg("cat", { include: "foo\\" }));
+  assert.deepEqual([included.status, included.code, included.field], [400, "INVALID_GLOB", "include"]);
+  const excluded = await refused(rg("cat", { exclude: "bar\\" }));
+  assert.deepEqual([excluded.code, excluded.field], ["INVALID_GLOB", "exclude"]);
 });
 
 // --- gitignore: hidden by default, included on request -------------------------
@@ -559,17 +518,13 @@ test("rg: a glob the node parser accepts but rg rejects is INVALID_GLOB carrying
 async function makeGitFixture(): Promise<{ dir: string; outside: string }> {
   const dir = await mkdtemp(join(tmpdir(), "orq-gitignore-"));
   const outside = await mkdtemp(join(tmpdir(), "orq-gitignore-out-"));
-  const put = async (rel: string, content: string) => {
-    await mkdir(join(dir, rel, ".."), { recursive: true });
-    await writeFile(join(dir, rel), content);
-  };
-  await put(".gitignore", "ignored.txt\nbuild/\n");
-  await put("kept.txt", "needle kept\n");
-  await put("sub/deep.txt", "needle deep\n");
-  await put("ignored.txt", "needle ignored\n");
-  await put("build/out.txt", "needle build\n");
-  await put("node_modules/dep/index.txt", "needle vendored\n");
-  await put("swapped/a.txt", "needle swapped\n");
+  await write(join(dir, ".gitignore"), "ignored.txt\nbuild/\n");
+  await write(join(dir, "kept.txt"), "needle kept\n");
+  await write(join(dir, "sub/deep.txt"), "needle deep\n");
+  await write(join(dir, "ignored.txt"), "needle ignored\n");
+  await write(join(dir, "build/out.txt"), "needle build\n");
+  await write(join(dir, "node_modules/dep/index.txt"), "needle vendored\n");
+  await write(join(dir, "swapped/a.txt"), "needle swapped\n");
   await writeFile(join(outside, "a.txt"), "needle outside\n");
   execFileSync("git", ["init", "-q"], { cwd: dir });
   execFileSync("git", ["add", "-A"], { cwd: dir });
@@ -647,8 +602,7 @@ test("both engines: a capped listing keeps the shallowest files", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-listcap-"));
   try {
     for (const rel of ["z-top.txt", "a/b/c/deep1.txt", "a/b/c/deep2.txt", "mid/m.txt", "b-top.txt", "a/b/two.txt"]) {
-      await mkdir(join(dir, rel, ".."), { recursive: true });
-      await writeFile(join(dir, rel), "x\n");
+      await write(join(dir, rel), "x\n");
     }
     for (const engine of engineList()) {
       const res = await listFiles(dir, { engine, maxFiles: 3 });
@@ -688,14 +642,16 @@ test("listing: a pre-aborted signal rejects with REQUEST_ABORTED", async () => {
   const controller = new AbortController();
   controller.abort();
   for (const engine of engineList()) {
-    await assert.rejects(
-      () => listFiles(fsRoot, { engine, signal: controller.signal }),
-      (err: unknown) => {
-        assert.ok(err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError);
-        assert.equal(err.status, 499);
-        assert.equal(err.code, "REQUEST_ABORTED");
-        return true;
-      }
-    );
+    const error = await refused(listFiles(fsRoot, { engine, signal: controller.signal }));
+    assert.deepEqual([error.status, error.code], [499, "REQUEST_ABORTED"]);
   }
+});
+
+test("a file list whose tool got no file descriptors is an error, not the end of the daemon", async (t) => {
+  // As Node leaves a child on EMFILE: no streams, and its `error` on the next tick.
+  t.mock.method(ChildProcess.prototype as unknown as { spawn(): number }, "spawn", function (this: ChildProcess) {
+    process.nextTick(() => this.emit("error", Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" })));
+    return -24;
+  });
+  await assert.rejects(listWithRipgrep(tmpdir(), false, new AbortController().signal), { code: "EMFILE" });
 });

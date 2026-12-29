@@ -32,26 +32,9 @@ export function readWsFixture(name: string): Array<string | ArrayBuffer> {
   return records;
 }
 
-export interface FakeCanvas {
-  width: number;
-  height: number;
-  readonly draws: Array<{ source: unknown; width: number; height: number }>;
-  getContext(kind: string): { drawImage(source: unknown, x: number, y: number, w: number, h: number): void };
-}
-
-export function fakeCanvas(): FakeCanvas & HTMLCanvasElement {
-  const draws: FakeCanvas["draws"] = [];
-  const canvas: FakeCanvas = {
-    width: 300,
-    height: 150,
-    draws,
-    getContext: () => ({
-      drawImage: (source, _x, _y, width, height) => {
-        draws.push({ source, width, height });
-      }
-    })
-  };
-  return canvas as FakeCanvas & HTMLCanvasElement;
+/** A canvas whose size the painters set; what is drawn is not kept. */
+export function fakeCanvas(): HTMLCanvasElement {
+  return { width: 300, height: 150, getContext: () => ({ drawImage() {} }) } as unknown as HTMLCanvasElement;
 }
 
 export interface FakeSocket {
@@ -137,11 +120,11 @@ export interface FakeDecoderLog {
 }
 
 /**
- * A VideoDecoder that "decodes" each chunk into a frame of `size` at once
- * (unless `output: false`). `supported` decides `isConfigSupported`.
+ * A VideoDecoder that "decodes" each chunk into a frame of `size` at once.
+ * `supported` decides `isConfigSupported`.
  */
 export function fakeVideoDecoderClass(
-  options: { supported?: (codec: string) => boolean; output?: boolean; size?: { width: number; height: number } } = {}
+  options: { supported?: (codec: string) => boolean; size?: { width: number; height: number } } = {}
 ) {
   const log: FakeDecoderLog = { supportQueries: [], configs: [], chunks: [], instances: [] };
   const size = options.size ?? { width: 720, height: 1280 };
@@ -166,7 +149,6 @@ export function fakeVideoDecoderClass(
 
     decode(chunk: FakeChunk): void {
       log.chunks.push(chunk);
-      if (options.output === false) return;
       this.init.output({ displayWidth: size.width, displayHeight: size.height, close() {} } as unknown as VideoFrame);
     }
 

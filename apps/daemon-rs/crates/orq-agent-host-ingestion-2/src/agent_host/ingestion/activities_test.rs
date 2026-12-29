@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/activities.test.ts
 //!
-//! One case per §5.1 ingestion rule: which runtime event becomes which activity row, which becomes none, and what each row carries.
+//! One case per ingestion rule: which runtime event becomes which activity row, which becomes none, and what each row carries.
 use super::test_harness::{RuntimeEventOverrides, runtime_event_json};
 use indexmap::IndexSet;
 use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
@@ -46,24 +46,26 @@ fn text<'a>(row: &'a ThreadActivityItem, key: &str) -> Option<&'a str> {
     field(row, key).map(|value| value.as_str().expect("a string"))
 }
 
-// requestKindFromCanonicalRequestType (§5.1 requestKind rewrite)
+// requestKindFromCanonicalRequestType (requestKind rewrite)
 
 /// "maps each approval type to its request kind"
 #[test]
 fn request_kind_from_canonical_request_type() {
     for (request_type, expected) in [
-        ("command_execution_approval", "command"),
-        ("file_read_approval", "file-read"),
-        ("file_change_approval", "file-change"),
-        ("apply_patch_approval", "file-change"),
-        ("mcp_elicitation_approval", "mcp-elicitation"),
+        ("command_execution_approval", Some("command")),
+        ("file_read_approval", Some("file-read")),
+        ("file_change_approval", Some("file-change")),
+        ("apply_patch_approval", Some("file-change")),
+        ("mcp_elicitation_approval", Some("mcp-elicitation")),
+        // The client's reader maps this one; ingestion does not.
+        ("dynamic_tool_call", None),
     ] {
         let row = row("request.opened", json!({ "requestType": request_type, "dismissible": false }));
-        assert_eq!(text(&row, "requestKind"), Some(expected), "{request_type}");
+        assert_eq!(text(&row, "requestKind"), expected, "{request_type}");
     }
 }
 
-// approvals (§5.1)
+// approvals
 
 /// "request.opened keeps BOTH the canonical kind and the raw requestType"
 #[test]
@@ -116,14 +118,6 @@ fn request_resolved_carries_the_decision() {
     assert_eq!(text(&row, "decision"), Some("decline"));
 }
 
-/// "an unmapped request type still produces a row, with no requestKind"
-#[test]
-fn an_unmapped_request_type_still_produces_a_row_with_no_request_kind() {
-    let row = row("request.opened", json!({ "requestType": "dynamic_tool_call", "dismissible": false }));
-    assert_eq!(field(&row, "requestKind"), None);
-    assert_eq!(text(&row, "requestType"), Some("dynamic_tool_call"));
-}
-
 // a request the provider withdrew is the host's own cancelled row
 //
 // Nobody answered it: the work that asked went away (a Codex collab child's turn ended or its thread closed) or the provider resolved it
@@ -160,7 +154,7 @@ fn a_withdrawn_tool_user_input_resolution_is_still_no_row() {
     assert_eq!(rows_of("request.resolved", payload, request("q-8")), []);
 }
 
-// item lifecycle is gated on isToolLifecycleItemType (§5.1)
+// item lifecycle is gated on isToolLifecycleItemType
 
 const LIFECYCLE: [&str; 3] = ["item.started", "item.updated", "item.completed"];
 
@@ -219,7 +213,7 @@ fn agent_id_parent_tool_use_id_and_status_are_promoted_out_of_the_payload() {
     assert_eq!(row.status, Some(RuntimeItemStatus::Failed));
 }
 
-/// "an item whose adapter stored only a head of its output says so on the row (`truncated`, §5.6)"
+/// "an item whose adapter stored only a head of its output says so on the row (`truncated`)"
 #[test]
 fn an_item_whose_adapter_stored_only_a_head_of_its_output_says_so_on_the_row() {
     // Codex keeps a command's output in the completion, bounded: past the bound its data holds a head, and the row must not pass it off as
@@ -238,7 +232,7 @@ fn an_item_whose_adapter_stored_only_a_head_of_its_output_says_so_on_the_row() {
     assert_eq!(field(&whole, "truncated"), None);
 }
 
-// token usage and compaction (§5.1)
+// token usage and compaction
 
 /// "thread.token-usage.updated becomes context-window.updated"
 #[test]
@@ -303,7 +297,7 @@ fn a_failed_compaction_is_an_error_row_carrying_the_providers_own_reason() {
     assert_eq!(text(&row, "error"), Some("Not enough context to compact."));
 }
 
-// task linkage rides every row (§4.2/§5.1)
+// task linkage rides every row
 
 /// `payload` and the linkage bundle.
 fn linked(mut payload: Value) -> Value {
@@ -336,7 +330,7 @@ fn a_task_row_carries_the_whole_linkage_bundle() {
 /// "task.started keeps an agent's launch prompt verbatim — never the 180-character detail cap"
 #[test]
 fn task_started_keeps_an_agents_launch_prompt_verbatim() {
-    // Past the preview cap, leading and trailing whitespace included: the drill-in shows the prompt the agent was given, not a preview (§7.6).
+    // Past the preview cap, leading and trailing whitespace included: the drill-in shows the prompt the agent was given, not a preview.
     let prompt = format!("  Read b.txt and report its first word.\n\n{}  ", "Context line.\n".repeat(20));
     assert!(prompt.len() > 180 && prompt.len() < 32_000);
     let row = row("task.started", linked(json!({ "taskId": "task-1", "description": "Read b.txt first word", "prompt": prompt })));
@@ -397,14 +391,19 @@ fn task_started_without_a_prompt_or_with_a_blank_one_has_no_prompt_key() {
 fn task_progress_splits_activity_and_usage_onto_two_stable_ids() {
     let rows = rows(
         "task.progress",
-        linked(json!({ "taskId": "task-1", "description": "Reading files", "usage": { "totalTokens": 500 } })),
+        linked(json!({
+            "taskId": "task-1", "description": "Reading files", "status": "running", "error": "Rate limited", "usage": { "totalTokens": 500 }
+        })),
     );
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].id, "task-progress:t1:task-1");
     assert_eq!(rows[1].id, "task-usage:t1:task-1");
     assert_eq!(field(&rows[1], "usageSnapshot"), Some(&json!(true)));
+    assert_eq!(text(&rows[0], "status"), Some("running"));
+    assert_eq!(text(&rows[0], "error"), Some("Rate limited"));
     // The usage row must not carry the status, or a usage tick would blank the last meaningful state.
     assert_eq!(field(&rows[1], "status"), None);
+    assert_eq!(field(&rows[1], "error"), None);
 }
 
 /// "a usage-only task.progress produces the usage row alone"
@@ -442,7 +441,7 @@ fn task_completed_carries_the_adapters_left_running_marker_only_when_set() {
     assert_eq!(field(&plain, "leftRunning"), None);
 }
 
-// tool progress, denials and diagnostics (§5.1 catch-all)
+// tool progress, denials and diagnostics (catch-all)
 
 /// "parent-conversation tool.progress is ephemeral; only agent-owned heartbeats persist"
 #[test]
@@ -451,6 +450,16 @@ fn only_agent_owned_tool_heartbeats_persist() {
     let row = row("tool.progress", json!({ "toolUseId": "tu-1", "taskId": "task-1", "toolName": "Bash" }));
     assert_eq!(row.id, "tool-progress:t1:task-1");
     assert_eq!(row.summary, "Bash");
+}
+
+/// "a row's label and detail are never cut through a surrogate pair"
+#[test]
+fn a_rows_label_and_detail_are_never_cut_through_a_surrogate_pair() {
+    // One pair straddles the label's cut (117 units), the other the detail's (177).
+    let (head, middle) = ("w".repeat(116), "m".repeat(58));
+    let row = row("runtime.warning", json!({ "message": format!("{head}😀{middle}😀 after") }));
+    assert_eq!(row.summary, format!("{head}..."));
+    assert_eq!(text(&row, "message"), Some(format!("{head}😀{middle}...").as_str()));
 }
 
 /// "runtime.error keeps its class; runtime.warning uses the message as the label"
@@ -465,7 +474,7 @@ fn runtime_error_keeps_its_class_and_runtime_warning_uses_the_message_as_the_lab
     assert_eq!(warning.summary, "unmapped frame xyz");
 }
 
-/// "an account failure's reason and reset reach the activity payload (workflows §5.4)"
+/// "an account failure's reason and reset reach the activity payload "
 #[test]
 fn an_account_failures_reason_and_reset_reach_the_activity_payload() {
     let error = row(
@@ -510,7 +519,7 @@ fn questions_become_their_own_rows() {
     assert_eq!(resolved.activity_kind, "user-input.resolved");
 }
 
-// goals (goals §4.3)
+// goals
 
 fn goal() -> Value {
     json!({ "objective": "Make CI green", "status": "active", "rounds": 2, "lastCheck": "lint still fails", "tokenBudget": null })
@@ -551,13 +560,13 @@ fn a_goal_outside_a_turn_is_turnless_and_no_row_ever_names_an_agent() {
 /// "a goal event replayed out of the provider's history produces nothing"
 #[test]
 fn a_goal_event_replayed_out_of_the_providers_history_produces_nothing() {
-    // Adapters must not emit goal events from replayed history (goals §6.3); ingestion refuses one anyway, so a replay can never move the goal.
+    // Adapters must not emit goal events from replayed history; ingestion refuses one anyway, so a replay can never move the goal.
     let raw = RuntimeEventRaw { source: RuntimeEventRawSource::from(HISTORICAL_RAW_SOURCE), method: None, message_type: None, payload: json!({}) };
     let overrides = RuntimeEventOverrides { raw: Some(raw), ..Default::default() };
     assert_eq!(rows_of("thread.goal.updated", json!({ "goal": goal(), "change": "restored" }), overrides), []);
 }
 
-// session-tool provenance (design 2026-10-14 §1.5)
+// session-tool provenance
 
 fn data_of(data: Value, names: Option<&IndexSet<String>>) -> Value {
     let event = runtime_event_json("item.completed", json!({ "itemType": "mcp_tool_call", "status": "completed", "data": data }), item("call-1"));

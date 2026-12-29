@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/provider-snapshots.ts
 //!
-//! Agent host: the provider snapshot registry (spec §3.2, §4.1, §6.3, §4.6.4).
+//! Agent host: the provider snapshot registry.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/makeManagedServerProvider.ts:64,129-152,174-179,207-283` (the interval loop, the one-permit
 //! refresh semaphore, the identical-settings short circuit and the demand gate) and `apps/server/src/provider/providerStatusCache.ts:108-123` (the
@@ -19,6 +19,7 @@ use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
 use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{Clock, SerialQueue, create_serial_queue, system_clock};
 use orq_agent_host_support_1::agent_host::host_protocol::AGENT_HOST_PROTOCOL_VERSION;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::{MAX_WORKSPACE_SNAPSHOTS, keep_non_empty};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AdapterCapabilities, AgentAdapterId, ProviderAuth, ProviderAuthStatus, ProviderSnapshot, ProviderSnapshotStatus, ProviderUsageLimits,
     ProviderUsageWindow, RuntimeEvent, WorkspaceSnapshot,
@@ -44,9 +45,6 @@ const PROVIDER_SNAPSHOT_REFRESH_INTERVAL_MS: i64 = 5 * 60_000;
 /// must not be able to turn every poll into filesystem traffic.
 const PROVIDER_BIN_CHECK_INTERVAL_MS: i64 = 5_000;
 
-/// At most this many per-cwd overlays are retained per provider (§4.6.4).
-const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
-
 /// The current on-disk cache format. v1 carried no identity and is discarded.
 const PROVIDER_SNAPSHOT_CACHE_VERSION: i64 = 2;
 
@@ -70,11 +68,11 @@ pub type ProbePending = Rc<dyn Fn(&str) -> ProviderSnapshot>;
 pub struct ProviderProbe {
     pub id: AgentAdapterId,
     pub refresh: ProbeRefresh,
-    /// This probe's own ceiling, when `AGENT_HOST_DEADLINES.auth_probe_ms` is not enough (E9). A probe that has to **start a provider server** before it
+    /// This probe's own ceiling, when `AGENT_HOST_DEADLINES.auth_probe_ms` is not enough. A probe that has to **start a provider server** before it
     /// can read a catalogue needs a window covering the start as well as the read; every other probe keeps the tight auth window, so one slow provider
     /// never buys the rest a longer leash. `None`: `auth_probe_ms`.
     pub timeout_ms: Option<i64>,
-    /// The §3.2 PENDING snapshot for this adapter, from its `checked_at`: what the registry seeds itself with at construction, before `load()` and before
+    /// The PENDING snapshot for this adapter, from its `checked_at`: what the registry seeds itself with at construction, before `load()` and before
     /// any probe. Synchronous by contract: it runs while the host is still wiring itself up.
     ///
     /// `None`: this provider simply has no row until its first probe. Every real adapter supplies one via `ADAPTER_PENDING_SNAPSHOTS`.
@@ -104,8 +102,7 @@ impl ProviderProbe {
 /// `undefined`), which never mismatches, and `Some(None)` is a known absence (`null`), which does.
 ///
 /// `bin_path` is the CLI the snapshot describes: an `npm install -g` that moves the binary, or a launcher whose bin disappeared, invalidates the cache
-/// the same boot rather than showing a version and a model list belonging to a binary that is no longer there. `version` is the CLI version the probe
-/// read, kept for diagnosis and for the (rare) case where the path is stable across a reinstall.
+/// the same boot rather than showing a version and a model list belonging to a binary that is no longer there.
 ///
 /// **`bin_path` alone is not enough.** The native Claude installer resolves as a SYMLINK (`~/.local/bin/claude` →
 /// `~/.local/share/claude/versions/<v>`), so an update moves the symlink's target and leaves the path the probe resolved exactly where it was. The stat
@@ -115,8 +112,6 @@ impl ProviderProbe {
 pub struct ProviderCacheIdentity {
     /// The CLI this snapshot was probed against, absolute, or `Some(None)` for none.
     pub bin_path: Option<Option<String>>,
-    /// The CLI version the probe read, when it read one.
-    pub version: Option<Option<String>>,
     /// `realpath(bin_path)`: where the resolved bin actually pointed.
     pub bin_real_path: Option<Option<String>>,
     /// `mtimeMs` of the real file, truncated to whole milliseconds.
@@ -137,8 +132,7 @@ impl ProviderCacheIdentity {
 /// Only a field **both** sides actually know is compared: a value the current probe cannot name (no identity resolver, an unreadable path) is not evidence
 /// of a mismatch and must never throw away a good cache or kick a probe. A known absence on both sides ("no such binary, then and now") correlates.
 ///
-/// `version` is deliberately NOT compared: the cached row stamps the version the probe read, which the current side cannot know without spawning the CLI,
-/// exactly what this check exists to avoid.
+/// The CLI version is deliberately no part of it: the current side cannot know it without spawning the CLI, exactly what this check exists to avoid.
 ///
 /// *T3: `Layers/ProviderRegistry.ts:330-346` (`isCachedProviderCorrelated`).*
 fn same_bin_identity(left: &ProviderCacheIdentity, right: &ProviderCacheIdentity) -> bool {
@@ -189,6 +183,7 @@ struct PersistedIdentity {
     bin_mtime_ms: Option<Option<i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bin_size_bytes: Option<Option<i64>>,
+    /// The CLI version the probe read, for diagnosis; no read uses it.
     version: Option<String>,
 }
 
@@ -225,8 +220,8 @@ fn normalise_identity_number(value: Option<&Value>) -> Option<Option<i64>> {
     }
 }
 
-/// The cache file is read back field-wise with a fallback, never trusted raw: an old bundle's payload outlives a deploy (AGENTS.md) and §8 makes the
-/// host's own state outlive a rollback.
+/// The cache file is read back field-wise with a fallback, never trusted raw: an old bundle's
+/// payload outlives a deploy (AGENTS.md) and the host's own state must outlive a rollback.
 ///
 /// A row survives parsing only with an identity block, and only when the adapter id appears in **three** places that agree: the map key, the identity's own
 /// `adapterId`, and the snapshot's `id`. Anything else (a v1 payload with no identity at all, a protocol version from another deploy, a hand-edited file) is
@@ -260,7 +255,6 @@ fn parse_cached_snapshots(raw: &Value, current: &IndexMap<AgentAdapterId, Adapte
         let Ok(snapshot) = json::from_value(Value::Object(snapshot)) else { continue };
         let identity = ProviderCacheIdentity {
             bin_path: normalise_identity_field(identity.get("binPath")),
-            version: normalise_identity_field(identity.get("version")),
             // A row written before the stat fields existed simply leaves them unknown, and therefore never a mismatch.
             bin_real_path: normalise_identity_field(identity.get("binRealPath")),
             bin_mtime_ms: normalise_identity_number(identity.get("binMtimeMs")),
@@ -272,7 +266,7 @@ fn parse_cached_snapshots(raw: &Value, current: &IndexMap<AgentAdapterId, Adapte
 }
 
 fn merge_usage_windows(current: &[ProviderUsageWindow], update: &[ProviderUsageWindow]) -> Vec<ProviderUsageWindow> {
-    // `id` is stable per provider, so a sparse turn-driven update lands on the same row the probe produced (§4.1).
+    // `id` is stable per provider, so a sparse turn-driven update lands on the same row the probe produced.
     let mut by_id: IndexMap<&str, ProviderUsageWindow> = current.iter().map(|window| (window.id.as_str(), window.clone())).collect();
     for window in update {
         let mut merged = window.clone();
@@ -287,19 +281,22 @@ fn merge_usage_windows(current: &[ProviderUsageWindow], update: &[ProviderUsageW
     by_id.into_values().collect()
 }
 
+/// What a turn's auth error overwrites in the row.
+struct AuthVerdict {
+    status: ProviderSnapshotStatus,
+    message: Option<String>,
+    auth: ProviderAuth,
+}
+
+/// The row as it was before a turn's auth error replaced `verdict`.
+fn with_verdict(snapshot: &ProviderSnapshot, verdict: &AuthVerdict) -> ProviderSnapshot {
+    ProviderSnapshot { status: verdict.status, message: verdict.message.clone(), auth: verdict.auth.clone(), ..snapshot.clone() }
+}
+
 fn snapshots_equal(left: &ProviderSnapshot, right: &ProviderSnapshot) -> bool {
     // `checked_at` moves on every probe and is not a change the client cares about.
     let strip = |snapshot: &ProviderSnapshot| json::stringify(&ProviderSnapshot { checked_at: String::new(), ..snapshot.clone() });
     strip(left) == strip(right)
-}
-
-/// §4.6.4: "a probe that comes back empty never blanks a non-empty cached list". Per array and independently: a transient `EACCES` on a skills dir or a
-/// `skills/list` timeout recovers to `[]` while the command list is still good, so a combined "both are empty" guard lets exactly that case through.
-fn keep_non_empty<T: Clone>(next: Vec<T>, previous: Option<&Vec<T>>) -> Vec<T> {
-    match previous {
-        Some(previous) if next.is_empty() => previous.clone(),
-        _ => next,
-    }
 }
 
 /// A per-cwd probe refreshes just that overlay, never the machine catalog.
@@ -309,8 +306,8 @@ fn merge_workspace_overlay(previous: Option<&ProviderSnapshot>, fresh: ProviderS
         // we already hold unless it brought its own.
         let kept = previous.filter(|_| fresh.workspace_snapshots.is_none()).and_then(|previous| previous.workspace_snapshots.clone());
         return ProviderSnapshot {
-            slash_commands: keep_non_empty(fresh.slash_commands, previous.map(|previous| &previous.slash_commands)),
-            skills: keep_non_empty(fresh.skills, previous.map(|previous| &previous.skills)),
+            slash_commands: keep_non_empty(fresh.slash_commands, previous.map(|previous| &*previous.slash_commands)),
+            skills: keep_non_empty(fresh.skills, previous.map(|previous| &*previous.skills)),
             origin: if kept.is_some() { fresh.origin.then("workspaceSnapshots") } else { fresh.origin },
             workspace_snapshots: fresh.workspace_snapshots.or(kept),
             ..fresh
@@ -328,8 +325,8 @@ fn merge_workspace_overlay(previous: Option<&ProviderSnapshot>, fresh: ProviderS
     let kept = base.workspace_snapshots.iter().flatten().filter(|entry| entry.cwd != cwd).cloned();
     let previous_overlay = previous.and_then(|previous| previous.workspace_snapshots.iter().flatten().find(|entry| entry.cwd == cwd));
     let effective = WorkspaceSnapshot {
-        slash_commands: keep_non_empty(overlay.slash_commands, previous_overlay.map(|entry| &entry.slash_commands)),
-        skills: keep_non_empty(overlay.skills, previous_overlay.map(|entry| &entry.skills)),
+        slash_commands: keep_non_empty(overlay.slash_commands, previous_overlay.map(|entry| &*entry.slash_commands)),
+        skills: keep_non_empty(overlay.skills, previous_overlay.map(|entry| &*entry.skills)),
         ..overlay
     };
     let origin = if base.workspace_snapshots.is_some() { base.origin.clone() } else { base.origin.then("workspaceSnapshots") };
@@ -369,7 +366,9 @@ pub struct ManagedProviderSnapshotRegistry {
     listeners: Emitter<AgentAdapterId>,
     /// The identity each stored snapshot was produced under (layer two).
     identities: RefCell<IndexMap<AgentAdapterId, ProviderCacheIdentity>>,
-    /// goals §5.4: each adapter's CURRENT capabilities, the block every row is served with, whatever block it was cached with. Seeded from the pending seed,
+    /// The verdict each row had before a turn's auth error; a clean `auth.status` puts it back, a full probe drops it.
+    replaced_verdicts: RefCell<IndexMap<AgentAdapterId, AuthVerdict>>,
+    /// Each adapter's CURRENT capabilities, the block every row is served with, whatever block it was cached with. Seeded from the pending seed,
     /// which is built from the same capability constant the adapter serves, and replaced by every live probe's own block, since a probe asks the running
     /// adapter itself. An adapter with neither yet has nothing to overlay.
     current_capabilities: RefCell<IndexMap<AgentAdapterId, AdapterCapabilities>>,
@@ -419,6 +418,7 @@ pub fn create_provider_snapshot_registry(options: ProviderSnapshotRegistryOption
         snapshots: RefCell::new(snapshots),
         listeners: Emitter::new(),
         identities: RefCell::default(),
+        replaced_verdicts: RefCell::default(),
         current_capabilities: RefCell::new(current_capabilities),
         refresh_queue: create_serial_queue(),
         in_flight_workspaces: RefCell::default(),
@@ -492,14 +492,16 @@ impl ManagedProviderSnapshotRegistry {
     }
 
     fn persisted_entries(&self) -> IndexMap<AgentAdapterId, PersistedEntry> {
-        let identities = self.identities.borrow();
+        let (identities, verdicts) = (self.identities.borrow(), self.replaced_verdicts.borrow());
         self.snapshots
             .borrow()
             .iter()
+            // A turn's auth error stays in memory: after a restart nothing would know that a clean `auth.status` may clear it.
+            .map(|(id, held)| (id, verdicts.get(id).map_or_else(|| held.clone(), |verdict| Rc::new(with_verdict(held, verdict)))))
             // A pending seed is NOT cacheable: it is the absence of a probe, and hydrating it next boot would masquerade as one.
             .filter(|(_, snapshot)| !is_pending_snapshot(snapshot))
             .map(|(id, snapshot)| {
-                let ProviderCacheIdentity { bin_path, version: _, bin_real_path, bin_mtime_ms, bin_size_bytes } =
+                let ProviderCacheIdentity { bin_path, bin_real_path, bin_mtime_ms, bin_size_bytes } =
                     identities.get(id).cloned().unwrap_or_default();
                 let identity = PersistedIdentity {
                     adapter_id: *id,
@@ -510,7 +512,7 @@ impl ManagedProviderSnapshotRegistry {
                     bin_size_bytes,
                     version: snapshot.version.clone(),
                 };
-                (*id, PersistedEntry { identity, snapshot: snapshot.clone() })
+                (*id, PersistedEntry { identity, snapshot })
             })
             .collect()
     }
@@ -530,7 +532,6 @@ impl ManagedProviderSnapshotRegistry {
         if unchanged {
             return false;
         }
-        self.probed.borrow_mut().insert(id);
         self.change_count.set(self.change_count.get() + 1);
         self.persist();
         self.listeners.emit(&id);
@@ -548,18 +549,25 @@ impl ManagedProviderSnapshotRegistry {
             probe.timeout_ms.unwrap_or(AGENT_HOST_DEADLINES.auth_probe_ms),
         );
         let fresh = with_deadline((probe.refresh)(ProbeInput { cwd: cwd.clone(), background }), deadline).await?;
-        // The identity this probe ran under, recorded before the store so the cache it writes can be correlated on the next boot (layer two).
-        match self.identity_of(adapter_id) {
-            Some(identity) => {
-                self.identities.borrow_mut().insert(adapter_id, identity);
+        let previous = self.held(adapter_id);
+        // Only a probe that fills the machine-level fields counts as one: a cwd probe leaves the held row, so its identity and its place in the boot
+        // refresh stay what they were.
+        if cwd.is_none() || previous.is_none() {
+            // The identity this probe ran under, recorded before the store so the cache it writes can be correlated on the next boot (layer two).
+            match self.identity_of(adapter_id) {
+                Some(identity) => {
+                    self.identities.borrow_mut().insert(adapter_id, identity);
+                }
+                None => {
+                    self.identities.borrow_mut().shift_remove(&adapter_id);
+                }
             }
-            None => {
-                self.identities.borrow_mut().shift_remove(&adapter_id);
-            }
+            self.probed.borrow_mut().insert(adapter_id);
+            self.replaced_verdicts.borrow_mut().shift_remove(&adapter_id);
         }
-        // The running adapter's own word on what it can do (goals §5.4). A cwd probe merges onto the stored row, so the block is re-stamped either way.
+        // The running adapter's own word on what it can do. A cwd probe merges onto the stored row, so the block is re-stamped either way.
         self.current_capabilities.borrow_mut().insert(adapter_id, fresh.capabilities.clone());
-        let merged = merge_workspace_overlay(self.held(adapter_id).as_deref(), fresh, cwd.as_deref());
+        let merged = merge_workspace_overlay(previous.as_deref(), fresh, cwd.as_deref());
         let snapshot = Rc::new(self.with_current_capabilities(merged));
         let changed = self.store(snapshot.clone());
         Ok(DetailedRefresh { snapshot, changed })
@@ -611,8 +619,7 @@ impl ManagedProviderSnapshotRegistry {
     /// Has this adapter's CLI moved since the snapshot we are about to serve was probed? If so, kick **one** background refresh and serve the current
     /// snapshot anyway.
     ///
-    /// The incident this closes: an update from Settings → Agents repointed `~/.local/bin/claude` at a new version and the host kept serving the catalogue it
-    /// probed two hours earlier. Nothing told the host the binary had changed; now the read itself does.
+    /// A CLI updated under a running host changes its model list; nothing else tells the host, so the read looks.
     ///
     /// Four rules hold it in place:
     /// - **Never awaited.** A read returns what it holds; the refresh lands later and reaches the client through the change listener.
@@ -648,7 +655,7 @@ impl ManagedProviderSnapshotRegistry {
         .detach();
     }
 
-    /// Fold an `auth.status` runtime event onto the cached snapshot (§7.7).
+    /// Fold an `auth.status` runtime event onto the cached snapshot.
     ///
     /// A turn that hits an expired credential emits `auth.status {error}`, and that is the only fast signal there is: the periodic probe's
     /// `unauthenticated` verdict is minutes behind. Without this the event is dropped and the user sees only a failed turn with no explanation.
@@ -656,15 +663,16 @@ impl ManagedProviderSnapshotRegistry {
         let Some(event) = event.as_auth_status() else { return };
         let Some(snapshot) = self.held(adapter_id) else { return };
         if let Some(error) = event.payload.error.as_deref().filter(|error| !error.is_empty()) {
+            self.replaced_verdicts.borrow_mut().entry(adapter_id).or_insert_with(|| AuthVerdict {
+                status: snapshot.status,
+                message: snapshot.message.clone(),
+                auth: snapshot.auth.clone(),
+            });
             self.store(ProviderSnapshot {
-                // R8-M4: `error`, not `degraded`. The client's `authErrorMessage` (§7.7's toast) fires for `auth.status === "unauthenticated"` or
-                // `status === "error"`, and deliberately not for `degraded`, which `codex/probe.ts` and `opencode/index.ts` set for reasons that have nothing
-                // to do with auth.
+                // `error`, not `degraded`: the client's `authErrorNotice` raises its notice for `error` with auth not `authenticated`. A turn-time failure is
+                // no sign-in verdict, so auth moves to `unknown`.
                 status: ProviderSnapshotStatus::Error,
                 message: Some(error.to_owned()),
-                // The probe decides `authenticated` vs `unauthenticated`; a turn-time failure only says the credential did not work just now, so the enum moves
-                // to `unknown` rather than claiming a verdict the probe has not reached. The toast's second arm asks only for "not authenticated", so `unknown`
-                // still reaches it.
                 auth: ProviderAuth { status: ProviderAuthStatus::Unknown, ..snapshot.auth.clone() },
                 checked_at: self.clock.now_iso(),
                 origin: if snapshot.message.is_some() { snapshot.origin.clone() } else { snapshot.origin.then("message") },
@@ -672,14 +680,13 @@ impl ManagedProviderSnapshotRegistry {
             });
             return;
         }
-        // A clean `auth.status` clears a previously reported error. Both spellings are accepted so a snapshot stored by a pre-R8-M4 host still clears.
-        if matches!(snapshot.status, ProviderSnapshotStatus::Error | ProviderSnapshotStatus::Degraded) && snapshot.message.is_some() {
-            self.store(ProviderSnapshot {
-                status: ProviderSnapshotStatus::Ready,
-                message: None,
-                checked_at: self.clock.now_iso(),
-                ..(*snapshot).clone()
-            });
+        // Only a finished sign-in clears a turn's error, back to the verdict it replaced: what a probe itself reported only a probe takes back.
+        if event.payload.is_authenticating == Some(true) {
+            return;
+        }
+        let replaced = self.replaced_verdicts.borrow_mut().shift_remove(&adapter_id);
+        if let Some(verdict) = replaced {
+            self.store(ProviderSnapshot { checked_at: self.clock.now_iso(), ..with_verdict(&snapshot, &verdict) });
         }
     }
 
@@ -736,8 +743,6 @@ impl ManagedProviderSnapshotRegistry {
                 // than serve a missing CLI until the next refresh.
                 continue;
             }
-            // Everything the probe learned, with what the adapter can do TODAY (goals §5.4): the cached block is the probing host's.
-            let snapshot = self.with_current_capabilities(snapshot);
             self.snapshots.borrow_mut().insert(id, Rc::new(snapshot));
             // The identity the CACHED snapshot was produced under, not the one just read: `identities` means "what this snapshot describes", and the correlation
             // above already proved the two agree on everything both sides know.
@@ -760,14 +765,14 @@ impl ManagedProviderSnapshotRegistry {
         rt::spawn(self.shared().refresh_all_now(true)).detach();
     }
 
-    /// Like [`ProviderSnapshotRegistry::refresh`], but also says whether anything actually changed: `agent.providers.changed` is gated on it (§6.3), and an
+    /// Like [`ProviderSnapshotRegistry::refresh`], but also says whether anything actually changed: `agent.providers.changed` is gated on it, and an
     /// identical configuration must not raise it.
     pub fn refresh_detailed(&self, adapter_id: AgentAdapterId, input: ProviderRefreshInput) -> Promise<Result<DetailedRefresh>> {
         let this = self.shared();
         self.refresh_queue.run(move || async move { this.refresh_one(adapter_id, input.cwd, true).await })
     }
 
-    /// Await the in-flight cache write. The drain seam a test waits on (§9).
+    /// Await the in-flight cache write. The drain seam a test waits on.
     pub async fn flush(&self) {
         let writing = self.persist_chain.borrow().clone();
         writing.await;
@@ -788,7 +793,7 @@ impl ManagedProviderSnapshotRegistry {
         self.listeners.remove_all();
     }
 
-    /// Host updates (spec 2026-11-01 P2.3 R18, R21): a retiring host stops writing the shared cache file (the primary owns it) while it keeps probing and
+    /// Host updates: a retiring host stops writing the shared cache file (the primary owns it) while it keeps probing and
     /// serving in memory; [`Self::resume_persistence`] (an unretire) writes what it holds now and every change after.
     pub fn suspend_persistence(&self) {
         self.persist_suspended.set(true);

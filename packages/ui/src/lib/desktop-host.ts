@@ -17,6 +17,8 @@ import {
   type PushNotificationKind,
   type SessionActivity
 } from "@orquester/api";
+import { isRecord } from "./json-record";
+import { listenerSet } from "./listeners";
 
 /** What clicking a notification opens. */
 export type DesktopNotificationTarget =
@@ -35,10 +37,7 @@ export interface DesktopNotificationRequest {
 /** A command from the native application menu that the UI carries out. */
 export type DesktopMenuAction = "open-settings";
 
-/**
- * The preload's bridge. Every member is optional: a packaged app can run a
- * newer renderer bundle against the preload it shipped with.
- */
+/** The desktop preload's bridge; the web host has none. */
 export interface DesktopHost {
   /** `process.platform` of the shell. */
   platform?: string;
@@ -75,9 +74,6 @@ const KINDS: ReadonlySet<PushNotificationKind> = new Set<PushNotificationKind>([
   "agent",
   "workflow"
 ]);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const idOf = (value: unknown): string | null => (typeof value === "string" && ID.test(value) ? value : null);
 
@@ -194,19 +190,14 @@ export function desktopBadgeCount(entries: readonly BadgeEntry[]): number {
 // The push feed (fed by the app store's event router)
 // ---------------------------------------------------------------------------
 
-const pushListeners = new Set<(event: PushNotificationEvent) => void>();
+const pushListeners = listenerSet<[event: PushNotificationEvent]>();
 
 /** The app store's hook into the `push` channel: a valid `push.notification` reaches every listener. */
 export function observePushEvent(event: { channel: string; type: string; payload: unknown }): void {
   if (event.channel !== PUSH_CHANNEL || event.type !== PUSH_NOTIFICATION_EVENT_TYPE) return;
   const parsed = parsePushNotificationEvent(event.payload);
   if (parsed === null) return;
-  for (const listener of [...pushListeners]) listener(parsed);
+  pushListeners.emit(parsed);
 }
 
-export function subscribePushNotifications(listener: (event: PushNotificationEvent) => void): () => void {
-  pushListeners.add(listener);
-  return () => {
-    pushListeners.delete(listener);
-  };
-}
+export const subscribePushNotifications = pushListeners.subscribe;

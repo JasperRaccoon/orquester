@@ -1,13 +1,13 @@
-//! `lib/lockfile.js`, in callbacks as it is: what an `fs` answers at once goes on at once, which the sync API needs.
-use crate::fs::{Callback, Precision, SyncFs, node_fs, probe};
+//! `lib/lockfile.js`, in callbacks as it is: what an `fs` answers at once goes on at once, which `testing::tick` needs.
+use crate::fs::{Callback, Precision, probe};
 use crate::options::{CheckOptions, LockOptions, Options, Place, UnlockOptions};
-use crate::retry::{Operation, Retries};
+use crate::retry::Operation;
 use indexmap::IndexMap;
 use rt::fs::Stats;
 use rt::process::{self, Signal};
 use rt::time::{Timer, now_ms, set_timeout};
 use rt::{Deferred, Error, Result, path};
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// A lock this process holds.
@@ -202,10 +202,6 @@ impl Release {
     pub async fn release(&self) -> Result<()> {
         promised(|done| self.run(done)).await
     }
-    /// `release()` of `lockSync`.
-    pub fn release_sync(&self) -> Result<()> {
-        at_once(|done| self.run(done))
-    }
 }
 impl std::fmt::Debug for Release {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -301,20 +297,6 @@ async fn promised<T: Clone + 'static>(method: impl FnOnce(Callback<T>)) -> Resul
     }));
     promise.await
 }
-/// `toSync(method)`.
-fn at_once<T: 'static>(method: impl FnOnce(Callback<T>)) -> Result<T> {
-    let slot = Rc::new(OnceCell::new());
-    let set = slot.clone();
-    method(Box::new(move |r| {
-        let _ = set.set(r);
-    }));
-    let done = Rc::into_inner(slot).and_then(OnceCell::into_inner);
-    // Only an `fs` that is no sync one leaves without an answer.
-    done.unwrap_or_else(|| Err(coded("The lock was not taken with the sync api", "ESYNC")))
-}
-fn sync_fs(fs: Option<Rc<dyn crate::LockFs>>) -> Option<Rc<dyn crate::LockFs>> {
-    Some(Rc::new(SyncFs(fs.unwrap_or_else(node_fs))))
-}
 
 /// `lock(file, options)`. `ELOCKED` when somebody holds it and no retry is left. Once begun it runs to its end, even if
 /// this future is dropped: the lock is then held until exit.
@@ -328,30 +310,6 @@ pub async fn unlock(file: &str, options: UnlockOptions) -> Result<()> {
 /// `check(file, options)`: whether anybody holds it, a stale lock aside.
 pub async fn check(file: &str, options: CheckOptions) -> Result<bool> {
     promised(|done| check_with(file, options.resolve(), done)).await
-}
-/// `lockSync(file, options)`, on the event loop, which refreshes the lock. Any retries are an `ESYNC` error.
-pub fn lock_sync(file: &str, options: LockOptions) -> Result<Release> {
-    let retries = match &options.retries {
-        None | Some(Retries::Count(0)) => false,
-        Some(Retries::Timeouts(all)) => !all.is_empty(),
-        Some(Retries::Options(o)) => o.forever || o.retries != Some(0),
-        Some(Retries::Count(_)) => true,
-    };
-    if retries {
-        return Err(coded("Cannot use retries with the sync api", "ESYNC"));
-    }
-    let options = LockOptions { fs: sync_fs(options.fs), ..options };
-    at_once(|done| lock_with(file, options.into(), done))
-}
-/// `unlockSync(file, options)`.
-pub fn unlock_sync(file: &str, options: UnlockOptions) -> Result<()> {
-    let options = UnlockOptions { fs: sync_fs(options.fs), ..options };
-    at_once(|done| unlock_with(file, options.into(), done))
-}
-/// `checkSync(file, options)`.
-pub fn check_sync(file: &str, options: CheckOptions) -> Result<bool> {
-    let options = CheckOptions { fs: sync_fs(options.fs), ..options };
-    at_once(|done| check_with(file, options.resolve(), done))
 }
 
 // ---------------------------------------------------------------- signal-exit

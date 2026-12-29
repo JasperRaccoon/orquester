@@ -11,13 +11,12 @@ import { agentProfileBackupsDir, agentProfileImportsDir, agentProfileStashDir } 
 import { Broadcaster } from "../broadcaster.ts";
 import { InjectDaemonApi } from "../mcp/daemon-api.ts";
 import { registerMcp } from "../mcp/server.ts";
-import { FakeApprovalPort } from "../mcp/catalog/approval-double.ts";
-import type { ThreadCaller } from "../mcp/catalog/contract.ts";
+import { FakeApprovalPort, testCaller } from "../mcp/catalog/approval-double.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import { ClaudeProfileAdapter } from "./adapters/claude/index.ts";
-import type { AgentHomes } from "./adapters/types.ts";
 import { OpenCodeProfileAdapter } from "./adapters/opencode/index.ts";
 import { createProfileConverter } from "./convert.ts";
+import { resolveAgentHomes } from "./homes.ts";
 import { ProfileImportStore } from "./import.ts";
 import { ProfileBackups, ProfileStash, parseMarkdownDocument } from "./infra/index.ts";
 import { registerAgentProfileRoutes } from "./routes.ts";
@@ -41,15 +40,7 @@ test("MCP profile creation and partial edits persist secrets without returning t
   const config = join(opencodeDir, "opencode.jsonc");
   await mkdir(opencodeDir, { recursive: true });
   await writeFile(config, "{}\n");
-  const homes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir,
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const opencode = new OpenCodeProfileAdapter(
     { homes, appdir, bin: "/unused/opencode", accountHomes: async () => [], logger: quiet, now: () => new Date() },
@@ -128,7 +119,7 @@ test("MCP profile creation and partial edits persist secrets without returning t
   }
 });
 
-// Spec §14.2.11 "add a skill": a chat agent adds a skill to Claude Code through edit_agent_profile.
+// a chat agent adds a skill to Claude Code through edit_agent_profile.
 // The card shows the whole SKILL.md exactly as written; an edit made on disk after the card makes
 // the approved update PREVIEW_STALE and nothing is written.
 test("chat: add a skill to Claude Code through edit_agent_profile with a card, then a stale update is refused", async (t) => {
@@ -144,10 +135,7 @@ test("chat: add a skill to Claude Code through edit_agent_profile with a card, t
   const appdir = join(root, "appdir");
   const claudeDir = join(home, ".claude");
   await mkdir(claudeDir, { recursive: true });
-  const homes: AgentHomes = {
-    home, claudeDir, claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"), grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const backups = { backups: new ProfileBackups({ dir: agentProfileBackupsDir(appdir) }), stash: new ProfileStash({ dir: agentProfileStashDir(appdir) }) };
   const claude = new ClaudeProfileAdapter({ homes, appdir, bin: "/unused/claude", accountHomes: async () => [], logger: quiet, now: () => new Date() }, backups);
@@ -159,10 +147,7 @@ test("chat: add a skill to Claude Code through edit_agent_profile with a card, t
   registerAgentProfileRoutes(app, { service, importsDir: agentProfileImportsDir(appdir) });
   await app.ready();
   const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: new Broadcaster(), fsRoot: root, workspacesDir: root });
-  const caller: ThreadCaller = {
-    kind: "thread", threadId: "t1", title: "Release prep", projectPath: "", workspace: "", cwd: root, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-  };
+  const caller = testCaller({ threadId: "t1", title: "Release prep", cwd: root, runtimeMode: "full-access" });
   const run = async (port: FakeApprovalPort, changes: unknown[]) => executeToolCall(
     { approvals: port },
     { name: "edit_agent_profile", arguments: { agent: "claude", reason: "The user asked for a release-notes skill.", changes } },
@@ -196,7 +181,7 @@ test("chat: add a skill to Claude Code through edit_agent_profile with a card, t
   assert.match(diff?.kind === "diff" ? diff.unifiedDiff : "", /\+New steps\./);
 });
 
-// Fix round follow-up: a batch writes in order, so a keep-both later in the batch finds the names
+// A batch writes in order, so a keep-both later in the batch finds the names
 // earlier changes write taken. The card shows exactly the names the writes land on.
 test("chat: one batch writing the same name twice — two picks, two creates — shows and writes the same suffixes; fail is refused before the card", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-profile-batch-names-")));
@@ -216,10 +201,7 @@ test("chat: one batch writing the same name twice — two picks, two creates —
   await writeFile(join(claudeDir, "skills", "alpha", "SKILL.md"), "---\nname: alpha\ndescription: Mine\n---\nmine\n");
   await mkdir(join(claudeDir, "commands"), { recursive: true });
   await writeFile(join(claudeDir, "commands", "deploy.md"), "Deploy the existing version.\n");
-  const homes: AgentHomes = {
-    home, claudeDir, claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"), grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const claude = new ClaudeProfileAdapter({ homes, appdir, bin: "/unused/claude", accountHomes: async () => [], logger: quiet, now: () => new Date() },
     { backups: new ProfileBackups({ dir: agentProfileBackupsDir(appdir) }), stash: new ProfileStash({ dir: agentProfileStashDir(appdir) }) });
@@ -248,10 +230,7 @@ test("chat: one batch writing the same name twice — two picks, two creates —
   registerAgentProfileRoutes(app, { service, importsDir: agentProfileImportsDir(appdir) });
   await app.ready();
   const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: new Broadcaster(), fsRoot: root, workspacesDir: root });
-  const caller: ThreadCaller = {
-    kind: "thread", threadId: "t1", title: "Batch", projectPath: "", workspace: "", cwd: root, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-  };
+  const caller = testCaller({ threadId: "t1", title: "Batch", cwd: root, runtimeMode: "full-access" });
   const run = (port: FakeApprovalPort, changes: unknown[]) => executeToolCall(
     { approvals: port },
     { name: "edit_agent_profile", arguments: { agent: "claude", changes } },

@@ -13,6 +13,7 @@
 import { posix } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
+import { headChars } from "@orquester/api/agent-chat";
 import type { BoxConnection, BoxExecOptions } from "../../../boxes/contracts.ts";
 import { BOX_DEVICES_DIR, DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
 import { BOX_TOOLS_LOCK, lockPins, NPM_CI_SCRIPT } from "../../toolchain/npm-tools.ts";
@@ -21,7 +22,7 @@ import { BOX_TOOLS_LOCK, lockPins, NPM_CI_SCRIPT } from "../../toolchain/npm-too
 export const HUB_PROC_ID = "orq-devices-hub";
 /** The hub's ring buffer in `orq-agent` (stderr only: stdout goes to /dev/null). */
 export const HUB_BUFFER_BYTES = 256 * 1024;
-/** Spike: serve-sim H.264 fails in Apple VMs; MJPEG at this size and quality is ~2 Mbit/s at 5–7 fps. */
+/** Measured: serve-sim H.264 fails in Apple VMs; MJPEG at this size and quality is ~2 Mbit/s at 5–7 fps. */
 export const IOS_VM_STREAM_FLAGS: readonly string[] = ["--transport", "mjpeg", "--max-dimension", "1000", "--mjpeg-quality", "0.6"];
 /** Physical Macs encode H.264 in hardware. */
 export const IOS_HARDWARE_STREAM_FLAGS: readonly string[] = ["--transport", "h264"];
@@ -121,24 +122,32 @@ export interface RemoteProbe {
   diskFreeBytes: number | null;
 }
 
-export function parseProbe(stdout: string): RemoteProbe {
+/** The `key=value` lines a probe printed; a repeated key keeps its last value. */
+export function probeValues(stdout: string): Map<string, string> {
   const values = new Map<string, string>();
   for (const line of stdout.split(/\r?\n/)) {
     const at = line.indexOf("=");
     if (at > 0) values.set(line.slice(0, at), line.slice(at + 1).trim());
   }
-  const text = (key: string) => {
-    const value = values.get(key);
-    return value === undefined || value === "" ? null : value;
-  };
+  return values;
+}
+
+/** `v22.11.0` → 22; null when it is no version. */
+export function versionMajor(version: string | null): number | null {
+  const major = /^v?(\d+)\./.exec(version ?? "")?.[1];
+  return major === undefined ? null : Number(major);
+}
+
+export function parseProbe(stdout: string): RemoteProbe {
+  const values = probeValues(stdout);
+  const text = (key: string) => values.get(key) || null;
   const nodeVersion = text("node_version");
-  const major = nodeVersion ? Number(/^v?(\d+)\./.exec(nodeVersion)?.[1]) : NaN;
   const flag = (key: string) => (values.get(key) === "1" ? true : values.get(key) === "0" ? false : null);
   return {
     path: text("path") ?? "/usr/bin:/bin:/usr/sbin:/sbin",
     os: text("os") ?? "unknown",
     nodePath: text("node"),
-    nodeMajor: Number.isFinite(major) ? major : null,
+    nodeMajor: versionMajor(nodeVersion),
     nodeVersion,
     npmPath: text("npm"),
     vm: flag("vm"),
@@ -158,7 +167,7 @@ function positive(value: string | undefined): number | null {
   return value !== undefined && value !== "" && Number.isFinite(number) && number >= 0 ? number : null;
 }
 
-function kilobytes(value: string | undefined): number | null {
+export function kilobytes(value: string | undefined): number | null {
   const kb = positive(value);
   return kb === null ? null : kb * 1024;
 }
@@ -172,8 +181,6 @@ export function remoteEnv(probe: Pick<RemoteProbe, "path" | "nodePath">): Record
 // ---------------------------------------------------------------------------
 // Tools
 // ---------------------------------------------------------------------------
-
-export const DEVICE_TOOL_PACKAGES: readonly string[] = Object.entries(DEVICE_TOOL_VERSIONS).map(([name, version]) => `${name}@${version}`);
 
 /**
  * Install the pinned tools into `$TOOLS` the way the cache-warming workflow does
@@ -429,13 +436,12 @@ function abortError(signal: AbortSignal): Error {
 
 /** The last non-empty lines of command output, for an owner-facing message (no secrets reach it). */
 export function outputTail(text: string, lines = 3): string {
-  return text
+  const kept = text
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-    .slice(-lines)
-    .join(" · ")
-    .slice(0, 400);
+    .slice(-lines);
+  return headChars(kept.join(" · "), 400);
 }
 
 /**
@@ -443,8 +449,8 @@ export function outputTail(text: string, lines = 3): string {
  * (`verbose`) of it (bsdtar reads zip, ipa and tarballs alike), or null when every entry stays
  * inside the directory it is unpacked into: no absolute path, no `..` segment, no control
  * character in a name; links (symbolic, or a tarball's hard links) only to a relative target that
- * resolves inside; only files, directories and links. Both listings must agree entry by entry
- * (a name with a newline in it does not).
+ * resolves inside, whatever the archive's other links are; nothing below a link; only files,
+ * directories and links. Both listings must agree entry by entry (a name with a newline in it does not).
  */
 export function archiveListingProblem(names: string, verbose: string): string | null {
   const entries = names.split("\n");
@@ -458,22 +464,35 @@ export function archiveListingProblem(names: string, verbose: string): string | 
     const resolved = posix.normalize(path);
     return resolved === ".." || resolved.startsWith("../");
   };
+  // Lower case: macOS volumes ignore it.
+  const linkKey = (path: string): string => posix.join(path, ".").replace(/\/$/, "").toLowerCase();
+  const links = new Set(entries.filter((_, i) => lines[i]!.startsWith("l")).map(linkKey));
+  /** Whether `path` is, or goes through, a symbolic link of the archive. */
+  const throughLink = (path: string): boolean => {
+    const parts = linkKey(path).split("/");
+    return parts.some((_, i) => links.has(parts.slice(0, i + 1).join("/")));
+  };
+  /** A `..` after a name: when the name is a link, the file system climbs from where it leads. */
+  const climbsFromName = (path: string): boolean => {
+    const parts = path.split("/").filter((part) => part !== "" && part !== ".");
+    return parts.some((part, i) => part === ".." && i > 0 && parts[i - 1] !== "..");
+  };
   for (let i = 0; i < entries.length; i += 1) {
     const name = entries[i]!;
     const line = lines[i]!;
-    // eslint-disable-next-line no-control-regex
     if (name === "" || /[\u0000-\u001f\u007f]/.test(name)) return "an entry has an unreadable name";
-    if (name.startsWith("/") || name.split("/").includes("..")) return `the entry ${JSON.stringify(name.slice(0, 120))} points outside the archive`;
+    if (name.startsWith("/") || name.split("/").includes("..")) return `the entry ${JSON.stringify(headChars(name, 120))} points outside the archive`;
+    if (throughLink(posix.dirname(name))) return `the entry ${JSON.stringify(headChars(name, 120))} is inside a link`;
     const type = line[0];
     if (type === "-" || type === "d") continue;
     const marker = type === "l" ? ` ${name} -> ` : type === "h" ? ` ${name} link to ` : null;
-    if (!marker) return `the entry ${JSON.stringify(name.slice(0, 120))} is not a file, directory or link`;
+    if (!marker) return `the entry ${JSON.stringify(headChars(name, 120))} is not a file, directory or link`;
     const at = line.indexOf(marker);
     if (at < 0) return "its entry list cannot be read";
     const target = line.slice(at + marker.length);
     // A symbolic link resolves from its own directory; a hard link names an entry of the archive.
     const resolved = type === "l" ? (target.startsWith("/") ? target : posix.join(posix.dirname(name), target)) : target;
-    if (target === "" || outside(resolved)) return `the link ${JSON.stringify(name.slice(0, 120))} points outside the archive`;
+    if (target === "" || outside(resolved) || climbsFromName(target) || (type === "h" && throughLink(target))) return `the link ${JSON.stringify(headChars(name, 120))} points outside the archive`;
   }
   return null;
 }

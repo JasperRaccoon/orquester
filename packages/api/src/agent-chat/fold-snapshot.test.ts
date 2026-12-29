@@ -1,8 +1,8 @@
 /**
- * The fold snapshot (`state.json`, design 2026-09-23 "thread index and lazy
- * boot", A2): a cached fold as of one `seq`, which a cold load folds the log's
- * tail on top of. These cases cover persisted-data fidelity, malformed cache
- * rejection and explicit outcomes when events follow a JSON restore.
+ * The fold snapshot (`state.json`): a cached fold as of one
+ * `seq`, which a cold load folds the log's tail on top of. These
+ * cases cover persisted-data fidelity, malformed cache rejection
+ * and explicit outcomes when events follow a JSON restore.
  */
 
 import assert from "node:assert/strict";
@@ -43,7 +43,7 @@ function reset(): void {
  * attachments and chips, streamed reasoning and answer text, a tool row updated
  * in place, a subagent with its own rows and message, a background shell, a
  * resolved approval (the tombstone), an open approval, an async question, a
- * compaction marker, a provider goal (goals §4.4), a settled turn with usage,
+ * compaction marker, a provider goal, a settled turn with usage,
  * a checkpoint, and a second turn still streaming.
  */
 function richLog(): DomainEvent[] {
@@ -573,9 +573,7 @@ test("a snapshot file of another version, another thread or a bad shape is rejec
   const state = foldThread(richLog());
   const good = onDisk(snapshotFile(state));
   const rejects: Array<[string, (file: Record<string, any>) => void]> = [
-    ["version 2 lost legacy compaction markers", (file) => (file.version = 2)],
-    ["version 3 lost running-call openings", (file) => (file.version = 3)],
-    ["version 4 has incompatible goal/open-work folds", (file) => (file.version = 4)],
+    ["an older version", (file) => (file.version = FOLD_SNAPSHOT_VERSION - 1)],
     ["a newer version", (file) => (file.version = FOLD_SNAPSHOT_VERSION + 1)],
     ["a version spelled as a string", (file) => (file.version = String(FOLD_SNAPSHOT_VERSION))],
     ["no version", (file) => delete file.version],
@@ -608,12 +606,11 @@ test("a snapshot of an empty, headless fold is a valid file", () => {
   assert.deepEqual(deserializeFoldState(parsed.state), empty);
 });
 
-// --- the goal (goals §4.4) -------------------------------------------------------
+// --- the goal -------------------------------------------------------
 //
 // The goal is the provider's state, derived by the fold; a stored goal the fold
 // could not have written is doubt, and doubt is a cache miss: the host refolds
-// from `events.ndjson` (AGENTS.md, "the fold snapshot and the thread index are
-// caches, never authorities").
+// from `events.ndjson`.
 
 test("goal: null is a thread with no goal — accepted, and written for every state that has none", () => {
   reset();
@@ -660,7 +657,7 @@ test("a stored goal that is neither null nor a valid ThreadGoal rejects the snap
   }
 });
 
-test("a user message's own interaction mode is folded and survives the snapshot (T6-M2)", () => {
+test("a user message's own interaction mode is folded and survives the snapshot", () => {
   const state = foldThread([
     created(),
     ev("thread.message-sent", { messageId: "u1", role: "user", text: "plan this", streaming: false, turnId: "t1", interactionMode: "plan" })

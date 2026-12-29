@@ -6,7 +6,7 @@ use ScriptedCallKind::{
 };
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_agent_host_1::agent_host::services::{AttachmentPutInput, Ingestion, ThreadStore};
+use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, AttachmentPutInput, Ingestion, ThreadStore, UpsertSessionBindingInput};
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, RuntimeEventStream, SendTurnInput, SendTurnResult, StopSessionOptions};
 use orq_agent_host_index_1::agent_host::index::testing::OverriddenThreadIndex;
 use orq_agent_host_index_1::agent_host::index::{
@@ -19,23 +19,19 @@ use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{Th
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadServerPool;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ACTIVITY_RETENTION_LIMIT, ACTIVITY_RETENTION_SLACK, APPROVAL_ALREADY_ANSWERED_REASON, APPROVAL_ARRIVED_REASON, AccountHomeKind,
-    AdapterCapabilities, AgentRowsMode, HISTORICAL_RAW_SOURCE, HistoryCursor, InteractionMode, QUESTION_ALREADY_ANSWERED_REASON,
+    AdapterCapabilities, AgentAdapterId, AgentRowsMode, HISTORICAL_RAW_SOURCE, HistoryCursor, InteractionMode, ProviderSessionBindingPatch,
+    QUESTION_ALREADY_ANSWERED_REASON,
     REDIRECT_COMPACT_REASON, RuntimeEvent, SUBAGENT_FEEDBACK_ATTACHMENTS_REASON, ThreadHistoryQuery, ThreadReadWindow, ThreadSearchQuery,
     ThreadSnapshotPayload, create_empty_thread_state, current_interaction_mode, decode_history_cursor, encode_history_cursor,
 };
+use orq_agent_host_store_1::agent_host::store::{ThreadStoreOptions, create_thread_store};
+use rt::fs::sync;
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, Error, Promise, Result};
 use sqlite::Database;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
-
-/// An approval request, as ingestion writes it.
-async fn open_approval(host: &TestHost, request_id: &str, thread_id: &str) {
-    let more = json!({ "payload": { "requestId": request_id, "requestKind": "command" } });
-    let row = activity(host, &format!("approval:{request_id}"), "approval", "approval.requested", "Run a command?", more);
-    append_activity(host, thread_id, &format!("ingest-{request_id}"), row).await;
-}
 
 /// A question, as ingestion writes it. A dismissible one is a message-mode one.
 async fn open_question(host: &TestHost, request_id: &str, dismissible: bool, turn_id: Option<&str>, thread_id: &str) {
@@ -48,7 +44,7 @@ async fn open_question(host: &TestHost, request_id: &str, dismissible: bool, tur
     }
     let more = json!({ "payload": payload, "turnId": turn_id });
     let row = activity(host, &format!("question:{request_id}"), "approval", "user-input.requested", "Which branch?", more);
-    append_activity(host, thread_id, &format!("ingest-q-{request_id}"), row).await;
+    push_activity(host, thread_id, row).await;
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -79,10 +75,10 @@ fn closing_rows(host: &TestHost, request_id: &str) -> Vec<Value> {
 }
 
 fn starts(host: &TestHost) -> usize {
-    count(&host.adapter, StartSession)
+    count_calls(&host.adapter, StartSession)
 }
 fn sends(host: &TestHost) -> usize {
-    count(&host.adapter, SendTurn)
+    count_calls(&host.adapter, SendTurn)
 }
 /// The user's messages and the host's, in log order.
 fn messages(host: &TestHost, thread_id: &str) -> Vec<Value> {
@@ -117,7 +113,7 @@ async fn a_turn_persists_the_message_opens_a_turn_and_sends_it() {
     stop(&host).await;
 }
 
-/// "never rewrites the turn text of a slash invocation (§4.6.9)"
+/// "never rewrites the turn text of a slash invocation "
 #[rt::test]
 async fn never_rewrites_the_text_of_a_slash_invocation() {
     let host = test_host();
@@ -167,7 +163,7 @@ async fn if_ready_defers_a_steer_while_an_approval_is_open() {
 #[rt::test]
 async fn a_steer_records_its_own_interaction_mode() {
     let host = test_host();
-    // A real adapter answers a steer with the turn it steers (§4.1); the scripted one mints a new id.
+    // A real adapter answers a steer with the turn it steers; the scripted one mints a new id.
     let original = host.adapter.original();
     let steered: Rc<RefCell<Option<String>>> = Rc::default();
     host.adapter.overrides.send_turn.set(Rc::new(move |input: SendTurnInput| {
@@ -218,13 +214,13 @@ async fn dismiss_closes_a_dismissible_question_only() {
     assert_eq!(dismissal["tone"], "info");
     assert_eq!(dismissal["activityKind"], "user-input.resolved");
     // The agent is not messaged.
-    assert_eq!(count(&host.adapter, RespondToUserInput), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToUserInput), 0);
     refused(command(&host, &id, "dismiss", json!({ "requestId": "q-native" })).await, "COMMAND_REJECTED");
     refused(command(&host, &id, "dismiss", json!({ "requestId": "q-async" })).await, "COMMAND_REJECTED");
     stop(&host).await;
 }
 
-// receipts (§6.2)
+// receipts
 
 /// "replays the recorded sequence for a repeated commandId"
 #[rt::test]
@@ -397,7 +393,7 @@ async fn a_new_request_reusing_the_id_keeps_its_own_cancellation() {
     host.clock.advance(1_000);
     let more = json!({ "payload": { "requestId": "req-3", "requestKind": "command" } });
     let again = activity(&host, "approval:req-3:again", "approval", "approval.requested", "Run a command?", more);
-    append_activity(&host, &id, "ingest-req-3-again", again).await;
+    push_activity(&host, &id, again).await;
     settle(&host).await;
     assert_eq!(summary(&host, &id)["hasPendingApprovals"], true, "the new request is open");
     host.clock.advance(1_000);
@@ -463,13 +459,9 @@ impl Consumed {
         // Handled once the loop asks for the next: emit one more, never waited on.
         self.wait_for(self.emitted.get() - 1).await;
     }
-    /// Every emitted event handled, without `settle()`, so an effect may wait on it.
-    async fn caught_up(&self) {
+    async fn handled_all(&self) {
         self.wait_for(self.emitted.get()).await;
         assert_eq!(self.handled.get(), self.emitted.get(), "the host handled every event emitted");
-    }
-    async fn handled_all(&self) {
-        self.caught_up().await;
         settle(&self.host).await;
     }
     async fn finish(self) {
@@ -477,7 +469,7 @@ impl Consumed {
     }
 }
 
-// a card waiting on the user is never a stall (§3.1)
+// a card waiting on the user is never a stall
 
 /// "a question an earlier turn raised keeps a turn the provider started from being cancelled; closed, a quiet turn is"
 #[rt::test(paused)]
@@ -504,7 +496,7 @@ async fn a_question_of_an_earlier_turn_keeps_a_quiet_turn_alive() {
     stream.handled_all().await;
     advance(&host, 10 * 60_000).await;
     advance(&host, 10 * 60_000).await;
-    assert_eq!(count(&host.adapter, InterruptTurn), 0, "a card waiting on the user is never a stall");
+    assert_eq!(count_calls(&host.adapter, InterruptTurn), 0, "a card waiting on the user is never a stall");
     assert!(cancel_rows().is_empty());
     assert_eq!(summary(&host, &id)["hasPendingUserInput"], true, "the card is still the user's");
 
@@ -521,7 +513,7 @@ async fn a_question_of_an_earlier_turn_keeps_a_quiet_turn_alive() {
     stream.finish().await;
 }
 
-// a quiet shell is live until its work ends, never swept by a turn (§3.1)
+// a quiet shell is live until its work ends, never swept by a turn
 
 fn liveness(host: &TestHost, thread_id: &str) -> Value {
     summary(host, thread_id).get("backgroundLiveness").cloned().unwrap_or_default()
@@ -548,7 +540,7 @@ async fn a_silent_shell_still_runs() {
     stream.handled_all().await;
     assert_eq!(liveness(&host, &id), "monitoring", "a wake's end sweeps nothing");
 
-    // The user's own turn, with the shell silent through it (the 2026-10-23 incident's test suite, its output in a file).
+    // The user's own turn, with the shell silent through it (a test suite, its output in a file).
     turn(&host, &id, "status?").await;
     let first = turn_id(&host.adapter, 0);
     stream.emit("turn.started", json!({ "turnId": first })).await;
@@ -567,7 +559,7 @@ async fn a_silent_shell_still_runs() {
     stream.finish().await;
 }
 
-// interrupt (§4.1, §6.2)
+// interrupt
 
 /// "ends the thread's session-tool calls before the adapter is interrupted"
 #[rt::test]
@@ -576,12 +568,16 @@ async fn ends_the_session_tool_calls_before_the_interrupt() {
     let told = order.clone();
     let on_turn_interrupt: Rc<dyn Fn(&str)> = Rc::new(move |thread_id| told.borrow_mut().push(format!("tools:{thread_id}")));
     let host = create_test_host(TestHostOptions { on_turn_interrupt: Some(on_turn_interrupt), ..Default::default() });
+    let interrupted = order.clone();
+    host.adapter.overrides.interrupt_turn.set(Rc::new(move |_, _| {
+        interrupted.borrow_mut().push("interrupt".to_owned());
+        Promise::resolved(Ok(()))
+    }));
     let id = thread(&host).await;
     turn(&host, &id, "go").await;
     send(&host, &id, "interrupt", json!({ "turnId": turn_id(&host.adapter, 0) })).await;
     settle(&host).await;
-    assert!(kinds(&host.adapter).contains(&InterruptTurn));
-    assert_eq!(*order.borrow(), [format!("tools:{id}")]);
+    assert_eq!(*order.borrow(), [format!("tools:{id}"), "interrupt".to_owned()]);
     stop(&host).await;
 }
 
@@ -679,11 +675,11 @@ async fn drops_a_stale_interrupt() {
     // The client is still looking at the previous turn.
     send(&host, &id, "interrupt", json!({ "turnId": "turn-0" })).await;
     settle(&host).await;
-    assert_eq!(count(&host.adapter, InterruptTurn), 0, "a Stop aimed at a settled turn is a no-op");
+    assert_eq!(count_calls(&host.adapter, InterruptTurn), 0, "a Stop aimed at a settled turn is a no-op");
     // The current turn is still live and interruptible.
     send(&host, &id, "interrupt", json!({ "turnId": "turn-1" })).await;
     settle(&host).await;
-    assert_eq!(count(&host.adapter, InterruptTurn), 1);
+    assert_eq!(count_calls(&host.adapter, InterruptTurn), 1);
     stop(&host).await;
 }
 
@@ -712,7 +708,7 @@ async fn orquesters_own_interrupt_with_no_session_writes_no_failure() {
     stop(&host).await;
 }
 
-// compaction (§3.4)
+// compaction
 
 /// "refuses compaction while a turn is running"
 #[rt::test]
@@ -785,6 +781,140 @@ async fn a_failed_compaction_rejects_queued_messages() {
     stop(&host).await;
 }
 
+/// The adapter's `compact` ends only when the provider is stopped (`override_stop`), as an error. Resolves the first once it was asked.
+fn compact_until_stopped(host: &TestHost) -> (Promise<()>, Rc<Deferred<()>>) {
+    let (asked, ended) = (Rc::new(Deferred::new()), Rc::new(Deferred::new()));
+    let (reached, end) = (asked.clone(), ended.promise());
+    host.adapter.overrides.compact.set(Rc::new(move |_: &str| {
+        reached.resolve(());
+        let end = end.clone();
+        rt::spawn(async move {
+            end.await;
+            Err(Error::new("aborted"))
+        })
+    }));
+    (asked.promise(), ended)
+}
+
+/// What a Stop during a compaction leaves: the message queued before it cancelled, the one sent after it sent.
+async fn stop_during_a_compaction(host: &TestHost, id: &str, name: &str, asked: Promise<()>) {
+    send(host, id, "compact", json!({})).await;
+    asked.await;
+    send(host, id, "turn", json!({ "input": "before the stop" })).await;
+    send(host, id, name, json!({})).await;
+    send(host, id, "turn", json!({ "input": "after the stop" })).await;
+    settle(host).await;
+    let details_of: Vec<Value> =
+        rows(host, id, "provider.turn.start.failed").iter().map(|row| row["payload"]["detail"].clone()).collect();
+    assert_eq!(details_of, ["Context compaction was interrupted. Send this message again to continue."]);
+    let sent: Vec<Value> = details(&host.adapter, SendTurn).iter().map(|turn| turn["input"].clone()).collect();
+    assert_eq!(sent, ["first", "after the stop"]);
+}
+
+/// "interrupt during a compaction reaches the provider at once and cancels the queued message"
+#[rt::test]
+async fn interrupt_during_a_compaction_reaches_the_provider_at_once() {
+    let host = test_host();
+    let id = thread(&host).await;
+    turn(&host, &id, "first").await;
+    end_turn(&host, &id).await;
+    let (asked, ended) = compact_until_stopped(&host);
+    let original = host.adapter.original();
+    host.adapter.overrides.interrupt_turn.set(Rc::new(move |thread_id: &str, turn_id: Option<&str>| {
+        ended.resolve(());
+        original.interrupt_turn(thread_id, turn_id)
+    }));
+    stop_during_a_compaction(&host, &id, "interrupt", asked).await;
+    stop(&host).await;
+}
+
+/// "session/stop during a compaction reaches the provider at once and cancels the queued message"
+#[rt::test]
+async fn session_stop_during_a_compaction_reaches_the_provider_at_once() {
+    let host = test_host();
+    let id = thread(&host).await;
+    turn(&host, &id, "first").await;
+    end_turn(&host, &id).await;
+    let (asked, ended) = compact_until_stopped(&host);
+    let original = host.adapter.original();
+    host.adapter.overrides.stop_session.set(Rc::new(move |thread_id: &str, options| {
+        ended.resolve(());
+        original.stop_session(thread_id, options)
+    }));
+    stop_during_a_compaction(&host, &id, "session/stop", asked).await;
+    stop(&host).await;
+}
+
+/// "a stop that comes before the compaction's turn has opened interrupts that turn"
+#[rt::test]
+async fn a_stop_before_the_compactions_turn_has_opened_interrupts_that_turn() {
+    let host = test_host();
+    let id = thread(&host).await;
+    turn(&host, &id, "first").await;
+    end_turn(&host, &id).await;
+    let (asked, opened) = (Rc::new(Deferred::new()), Rc::new(Deferred::<()>::new()));
+    let (reached, open, original) = (asked.clone(), opened.promise(), host.adapter.original());
+    // Answers as its turn begins, the way a slash command does.
+    host.adapter.overrides.compact.set(Rc::new(move |thread_id: &str| {
+        reached.resolve(());
+        let (open, original) = (open.clone(), original.clone());
+        let compact = SendTurnInput {
+            thread_id: thread_id.to_owned(),
+            input: "/compact".to_owned(),
+            attachments: vec![],
+            model_selection: None,
+            interaction_mode: InteractionMode::Default,
+            continuation: None,
+        };
+        rt::spawn(async move {
+            open.await;
+            original.send_turn(compact).await.map(drop)
+        })
+    }));
+    let original = host.adapter.original();
+    host.adapter.overrides.interrupt_turn.set(Rc::new(move |thread_id: &str, turn_id: Option<&str>| {
+        opened.resolve(());
+        original.interrupt_turn(thread_id, turn_id)
+    }));
+
+    send(&host, &id, "compact", json!({})).await;
+    asked.promise().await;
+    send(&host, &id, "interrupt", json!({})).await;
+    settle(&host).await;
+    assert_eq!(details(&host.adapter, InterruptTurn), [Value::Null, json!("turn-2")]);
+    stop(&host).await;
+}
+
+/// "a stop that comes before the provider was asked to compact leaves it unasked"
+#[rt::test]
+async fn a_stop_before_the_provider_was_asked_to_compact_leaves_it_unasked() {
+    let host = test_host();
+    let id = thread(&host).await;
+    turn(&host, &id, "first").await;
+    send(&host, &id, "session/stop", json!({})).await;
+    settle(&host).await;
+    let (started, release) = (Rc::new(Deferred::new()), Rc::new(Deferred::<()>::new()));
+    let (starting, gate, original) = (started.clone(), release.promise(), host.adapter.original());
+    host.adapter.overrides.start_session.set(Rc::new(move |input| {
+        starting.resolve(());
+        let (gate, original) = (gate.clone(), original.clone());
+        rt::spawn(async move {
+            gate.await;
+            original.start_session(input).await
+        })
+    }));
+
+    send(&host, &id, "compact", json!({})).await;
+    started.promise().await;
+    send(&host, &id, "interrupt", json!({})).await;
+    release.resolve(());
+    settle(&host).await;
+    assert_eq!(count_calls(&host.adapter, Compact), 0);
+    assert_eq!(count_calls(&host.adapter, InterruptTurn), 1);
+    assert_eq!(snapshot(&host, &id).await["head"]["session"]["status"], "ready", "not left starting");
+    stop(&host).await;
+}
+
 /// "a /turn that is exactly /compact takes the host-native path"
 #[rt::test]
 async fn a_turn_that_is_exactly_compact_takes_the_host_native_path() {
@@ -793,7 +923,7 @@ async fn a_turn_that_is_exactly_compact_takes_the_host_native_path() {
     turn(&host, &id, "hello").await;
     end_turn(&host, &id).await;
     turn(&host, &id, " /Compact ").await;
-    assert_eq!(count(&host.adapter, Compact), 1);
+    assert_eq!(count_calls(&host.adapter, Compact), 1);
     // Persisted verbatim, never as a turn.
     assert_eq!(messages(&host, &id).last().unwrap()["payload"]["text"], "/Compact");
     assert_eq!(sends(&host), 1);
@@ -809,7 +939,7 @@ async fn refuses_compaction_on_an_empty_conversation() {
     stop(&host).await;
 }
 
-// session restart policy (§3.4)
+// session restart policy
 
 /// "a runtime-mode change at an idle point restarts the session carrying the cursor"
 #[rt::test]
@@ -998,7 +1128,7 @@ async fn refuses_to_start_a_cli_below_the_minimum_version() {
     host.snapshots.set(rt::json::from_value(snapshot).unwrap());
     let id = host.create_thread(TestThreadInput { ref_id: Some("opencode".to_owned()), ..Default::default() }).await.unwrap();
     turn(&host, &id, "go").await;
-    assert_eq!(count(&opencode, StartSession), 0);
+    assert_eq!(count_calls(&opencode, StartSession), 0);
     assert!(!rows(&host, &id, "provider.turn.start.failed").is_empty());
     stop(&host).await;
 }
@@ -1016,7 +1146,7 @@ fn checkpointed(turn_count: i64) -> SeedTurn {
     SeedTurn { checkpoint: Some(turn_count), running: false }
 }
 
-/// One turn, seeded the way a real thread gets it (§5.1): the user's message and the `/turn` command's pending row, the provider's id adopted by a
+/// One turn, seeded the way a real thread gets it: the user's message and the `/turn` command's pending row, the provider's id adopted by a
 /// `running` session, the turn settled by `ready`; each through the sink, in that order.
 async fn seed_turn(host: &TestHost, turn_id: &str, seed: SeedTurn) {
     let message_id = format!("user:{turn_id}");
@@ -1070,7 +1200,7 @@ async fn revert(host: &TestHost, thread_id: &str, target_turn_count: i64) {
     settle(host).await;
 }
 
-/// Yield until `done()` holds: `consume` runs on the adapter's stream, so there is no receipt to wait on. Bounded, and never a timed sleep (§9).
+/// Yield until `done()` holds: `consume` runs on the adapter's stream, so there is no receipt to wait on. Bounded, and never a timed sleep.
 async fn until(done: impl Fn() -> bool) {
     for _ in 0..100 {
         if done() {
@@ -1085,7 +1215,7 @@ fn turn_boundary(host: &TestHost, r#type: &str, turn_id: &str) {
     emit(host, "thread-1", r#type, json!({ "turnId": turn_id, "payload": payload }));
 }
 
-// revert (§5.5)
+// revert
 
 /// "resumes a stopped conversation from its binding before the first rewind after a restart"
 #[rt::test]
@@ -1224,7 +1354,7 @@ async fn checks_rollback_support_before_touching_disk() {
     let id = host.create_thread(TestThreadInput { ref_id: Some("grok".to_owned()), ..Default::default() }).await.unwrap();
     seed_turn(&host, "p-1", checkpointed(1)).await;
     revert(&host, &id, 0).await;
-    assert_eq!(count(&grok, RollbackThread), 0);
+    assert_eq!(count_calls(&grok, RollbackThread), 0);
     assert!(pruned(&host).is_empty(), "nothing on disk was touched");
     let failures = rows(&host, &id, "checkpoint.revert.failed");
     assert_eq!(failures[0]["tone"], "error");
@@ -1267,6 +1397,25 @@ async fn prunes_the_dropped_turns_own_checkpoints() {
     // `> 3` alone would leave the dropped turn's own turn/2 behind.
     assert_eq!(pruned(&host), [(3, vec![2])]);
     assert_eq!(reverted_targets(&host), [3]);
+    stop(&host).await;
+}
+
+/// "a rewind whose refs cannot be deleted still cuts the timeline, and says so"
+#[rt::test]
+async fn a_rewind_whose_refs_cannot_be_deleted_still_cuts_the_timeline() {
+    let host = test_host();
+    let id = thread(&host).await;
+    seed_turn(&host, "p-1", checkpointed(1)).await;
+    seed_turn(&host, "p-2", checkpointed(2)).await;
+    host.checkpoints.prune_above.set(Rc::new(|_| Promise::resolved(Err(Error::new("the box cannot be reached")))));
+
+    revert(&host, &id, 1).await;
+
+    assert_eq!(rollbacks(&host).len(), 1);
+    assert_eq!(reverted_targets(&host), [1]);
+    let rows = activities(&host, &id);
+    assert_eq!(pluck(&rows, "/activityKind"), ["runtime.warning"]);
+    assert_eq!(pluck(&rows, "/payload/detail"), ["the box cannot be reached"]);
     stop(&host).await;
 }
 
@@ -1335,7 +1484,7 @@ async fn a_restart_rederives_the_revert_guard() {
     finish(&next, consumed).await;
 }
 
-// error state and session stop (§6.2)
+// error state and session stop
 
 async fn error_session(host: &TestHost, thread_id: &str) {
     let session = json!({ "session": { "status": "error", "activeTurnId": null, "lastError": "boom" } });
@@ -1463,7 +1612,76 @@ async fn closing_a_cold_tab_still_sweeps() {
     stop(&host).await;
 }
 
-// readiness gate (§3.1)
+/// "a deleted thread's checkpoint refs go after its running capture, with its launch config still there"
+#[rt::test]
+async fn a_deleted_threads_refs_go_after_its_running_capture() {
+    let host = test_host();
+    let input = TestThreadInput { cwd: Some("/work/project".to_owned()), ..Default::default() };
+    let id = host.create_thread(input).await.unwrap();
+    turn(&host, &id, "go").await;
+    let turn_id = turn_id(&host.adapter, 0);
+
+    let steps: Rc<RefCell<Vec<&str>>> = Rc::default();
+    let held = Deferred::new();
+    let (seen, release) = (steps.clone(), held.clone());
+    host.checkpoints.turn_end_gate.set(Rc::new(move || {
+        let (seen, held) = (seen.clone(), held.clone());
+        rt::spawn(async move {
+            held.promise().await;
+            seen.borrow_mut().push("captured");
+        })
+    }));
+    let (seen, orchestrator) = (steps.clone(), host.orchestrator.clone());
+    host.checkpoints.delete_thread_refs.set(Rc::new(move |input| {
+        let known = orchestrator.launch_config_for_cwd(&input.cwd).is_some();
+        seen.borrow_mut().push(if known { "refs" } else { "refs of an unknown project" });
+        Promise::resolved(Ok(()))
+    }));
+    let consumed = host.orchestrator.consume(host.adapter.clone());
+    turn_boundary(&host, "turn.completed", &turn_id);
+    until(|| !turn_end_requests(&host).is_empty()).await;
+
+    let deleted = host.orchestrator.delete_thread(&id);
+    until(|| log(&host, &id).iter().any(|event| event["type"] == "thread.deleted")).await;
+    immediate().await;
+    release.resolve(());
+    deleted.await.unwrap();
+    assert_eq!(*steps.borrow(), ["captured", "refs"]);
+    finish(&host, consumed).await;
+}
+
+/// "thread.deleted is a log's last word: a row that comes while the thread is deleted is dropped"
+#[rt::test]
+async fn a_row_while_its_thread_is_deleted_is_dropped() {
+    let host = test_host();
+    let id = thread(&host).await;
+    let seen: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let (deleting, late, into) = (host.clone(), id.clone(), seen.clone());
+    host.checkpoints.delete_thread_refs.set(Rc::new(move |_| {
+        let (host, id, seen) = (deleting.clone(), late.clone(), into.clone());
+        rt::spawn(async move {
+            adapter_resolution(&host, "late", Card::Approval, json!({}), &id).await;
+            seen.borrow_mut().push(log(&host, &id).last().unwrap()["type"].clone());
+            Ok(())
+        })
+    }));
+    host.orchestrator.delete_thread(&id).await.unwrap();
+    assert_eq!(*seen.borrow(), ["thread.deleted"]);
+    stop(&host).await;
+}
+
+/// "a deleted chat's late rows are dropped, never a new log"
+#[rt::test]
+async fn a_deleted_chats_late_rows_are_dropped() {
+    let host = test_host();
+    let id = thread(&host).await;
+    host.orchestrator.delete_thread(&id).await.unwrap();
+    adapter_resolution(&host, "late", Card::Approval, json!({}), &id).await;
+    assert!(host.store.list_threads().await.unwrap().is_empty());
+    stop(&host).await;
+}
+
+// readiness gate
 
 fn gated_host() -> TestHost {
     create_test_host(TestHostOptions { open_gate: Some(false), ..Default::default() })
@@ -1511,7 +1729,7 @@ async fn a_failed_gate_fails_every_command() {
     stop(&host).await;
 }
 
-// reads (§6.3)
+// reads
 
 /// "forces a snapshot when the range contains the thread's creation"
 #[rt::test]
@@ -1553,7 +1771,7 @@ async fn forces_a_snapshot_when_the_log_was_truncated() {
     stop(&host).await;
 }
 
-// queue while the session is down (§3.4)
+// queue while the session is down
 
 /// "persists the user message before any provider work, even when the start fails"
 #[rt::test]
@@ -1566,9 +1784,7 @@ async fn persists_the_user_message_before_any_provider_work() {
     // The message survives; the failure is a timeline row, not a lost turn.
     assert!(!rows(&host, &id, "provider.turn.start.failed").is_empty());
 
-    // A retry re-adopts the thread: session/stop clears the error state first.
-    send(&host, &id, "session/stop", json!({})).await;
-    settle(&host).await;
+    // A retry starts the session again.
     turn(&host, &id, "again").await;
     assert_eq!(sends(&host), 1);
     stop(&host).await;
@@ -1624,7 +1840,7 @@ async fn with_workflow(supports_task_stop: Option<bool>) -> (TestHost, String) {
     turn(&host, &id, "run the audit").await;
     let task_row = async |kind: &str, payload: Value| {
         let row_id = format!("task-row-{}", next());
-        append_activity(&host, &id, &row_id, activity(&host, &row_id, "info", kind, kind, json!({ "payload": payload }))).await;
+        push_activity(&host, &id, activity(&host, &row_id, "info", kind, kind, json!({ "payload": payload }))).await;
     };
     let run =
         json!({ "taskId": WF, "taskType": "local_workflow", "agentKind": "background", "workflowName": "audit", "description": "Audit" });
@@ -1653,7 +1869,7 @@ async fn refuses_a_workflow_member_or_malformed_stop() {
     let (host, id) = with_workflow(Some(true)).await;
     refused(command(&host, &id, "task/stop", json!({ "taskId": format!("{WF}:wf:1") })).await, "COMMAND_REJECTED");
     refused(command(&host, &id, "task/stop", json!({})).await, "INVALID_COMMAND");
-    assert_eq!(count(&host.adapter, StopTask), 0);
+    assert_eq!(count_calls(&host.adapter, StopTask), 0);
     assert!(rows(&host, &id, "task-stop.requested").is_empty());
     stop(&host).await;
 }
@@ -1663,7 +1879,7 @@ async fn refuses_a_workflow_member_or_malformed_stop() {
 async fn task_stop_is_refused_where_the_provider_cannot() {
     let (host, id) = with_workflow(None).await;
     refused(command(&host, &id, "task/stop", json!({ "taskId": WF })).await, "COMMAND_REJECTED");
-    assert_eq!(count(&host.adapter, StopTask), 0);
+    assert_eq!(count_calls(&host.adapter, StopTask), 0);
     stop(&host).await;
 }
 
@@ -1681,7 +1897,7 @@ async fn a_provider_that_fails_the_stop_lands_a_failure_row() {
     stop(&host).await;
 }
 
-// answering a question (§6.2)
+// answering a question
 
 /// "answers a message-mode (Codex async) question as a steered message, never over RPC"
 #[rt::test]
@@ -1695,7 +1911,7 @@ async fn answers_a_message_mode_question_as_a_steered_message() {
     send(&host, &id, "answer", json!({ "requestId": "codex-async:t:1", "answers": { "Which branch?": "main" } })).await;
     settle(&host).await;
     assert_eq!(
-        count(&host.adapter, RespondToUserInput),
+        count_calls(&host.adapter, RespondToUserInput),
         0,
         "the provider parked no request; an RPC reply would fail with 'no pending request'"
     );
@@ -1708,6 +1924,26 @@ async fn answers_a_message_mode_question_as_a_steered_message() {
     let closed = rows(&host, &id, "user-input.resolved").iter().any(|row| row["id"] == "async-answer:codex-async:t:1");
     assert!(closed, "the card closes through the same activity a dismissal writes");
     stop(&host).await;
+}
+
+/// "a message-mode answer after a host restart keeps the thread in plan mode"
+#[rt::test]
+async fn a_message_mode_answer_after_a_host_restart_keeps_plan_mode() {
+    let first = test_host();
+    let id = thread(&first).await;
+    send(&first, &id, "turn", json!({ "input": "plan it", "interactionMode": "plan" })).await;
+    settle(&first).await;
+    open_question(&first, "codex-async:t:3", true, None, &id).await;
+    end_turn(&first, &id).await;
+    stop(&first).await;
+
+    let next = create_test_host(TestHostOptions { store: Some(first.store.clone()), ..Default::default() });
+    send(&next, &id, "answer", json!({ "requestId": "codex-async:t:3", "answers": { "Which branch?": "main" } })).await;
+    settle(&next).await;
+    assert_eq!(last_turn(&next.adapter)["interactionMode"], "plan");
+    let thread = snapshot(&next, &id).await;
+    assert_eq!(list(&thread["turns"]).last().unwrap()["interactionMode"], "plan");
+    stop(&next).await;
 }
 
 /// "force-resolves a STRANDED native question when its turn ends — never a message-mode one"
@@ -1764,7 +2000,7 @@ async fn folds_attachments_into_the_answer_text() {
     });
     send(&host, &id, "answer", answer).await;
     settle(&host).await;
-    // The same `Attached file: <name> (<absolute path>)` line a message-mode echo prints (§6.2).
+    // The same `Attached file: <name> (<absolute path>)` line a message-mode echo prints.
     let answers = &details(&host.adapter, RespondToUserInput)[0]["answers"];
     assert_eq!(answers["Which branch?"], "main\n\nAttached file: notes.md (/tmp/notes.md)");
     // The question text is persisted so an answered card renders without the original request.
@@ -1796,7 +2032,7 @@ async fn keeps_a_multi_select_answers_selections() {
     stop(&host).await;
 }
 
-// the §6.4 summary fields
+// the summary fields
 
 /// "reports pending approvals, questions and the latest turn"
 #[rt::test]
@@ -1821,13 +2057,13 @@ async fn reports_pending_approvals_questions_and_the_latest_turn() {
     let pending = summary(&host, &id);
     assert_eq!(pending["hasPendingApprovals"], true);
     assert_eq!(pending["hasPendingUserInput"], true);
-    // The ids and labels `agentChat.pending` needs (§6.4): a boolean says that something is pending, not which.
+    // The ids and labels `agentChat.pending` needs: a boolean says that something is pending, not which.
     let named: Vec<_> = list(&pending["pendingRequests"]).iter().map(|each| (text(&each["requestId"]), text(&each["kind"]))).collect();
     assert_eq!(named, [("req-1", "approval"), ("q-1", "question")]);
     stop(&host).await;
 }
 
-// the ingestion hooks (§5.1, §5.4)
+// the ingestion hooks
 
 async fn ingest_diff(host: &TestHost, turn_id: &str) {
     let orchestrator = Rc::downgrade(&host.orchestrator);
@@ -1859,7 +2095,7 @@ async fn the_first_message_seed_does_not_mark_the_title_manual() {
         settle(&host).await;
         host.orchestrator.thread_context(&id).unwrap().title_manual
     };
-    // §7.7: the client seeds every thread's title from its first message through this same route. Treating that as a rename marked EVERY real thread
+    // the client seeds every thread's title from its first message through this same route. Treating that as a rename marked EVERY real thread
     // manually-renamed, so a provider's generated name could never land.
     assert!(!retitle("fix the login bug", true).await);
     // …and a rename the user actually typed still locks it, seed or no seed.
@@ -1935,7 +2171,7 @@ async fn keeps_each_threads_live_usage_for_its_summary() {
     stop(&host).await;
 }
 
-// the §6.1 launch config (§3.1)
+// the launch config
 
 fn env<const N: usize>(entries: [(&str, &str); N]) -> Option<IndexMap<String, String>> {
     Some(entries.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect())
@@ -1970,6 +2206,23 @@ async fn persists_the_launcher_env_at_create() {
     stop(&host).await;
 }
 
+/// "refuses a create whose launch config cannot be saved, and the same create goes through later"
+#[rt::test]
+async fn refuses_a_create_whose_launch_config_cannot_be_saved() {
+    let host = test_host();
+    let request = || TestThreadInput { thread_id: Some("thread-1".to_owned()), launch_env: env([("A", "1")]), ..Default::default() };
+    *host.launch_configs.save_failure.borrow_mut() = Some("disk full".to_owned());
+    let error = host.create_thread(request()).await.unwrap_err();
+    assert!(error.message().contains("disk full"), "{error}");
+    assert!(log(&host, "thread-1").is_empty());
+    assert_eq!(launch_config(&host, "thread-1"), Value::Null);
+    *host.launch_configs.save_failure.borrow_mut() = None;
+    host.create_thread(request()).await.unwrap();
+    assert_eq!(pluck(&log(&host, "thread-1"), "/type"), ["thread.created"]);
+    assert_eq!(launch_config(&host, "thread-1"), json!({ "launchEnv": { "A": "1" } }));
+    stop(&host).await;
+}
+
 /// "resolves a project's launcher env for OpenCode's shared server"
 #[rt::test]
 async fn resolves_a_projects_launcher_env() {
@@ -1982,7 +2235,7 @@ async fn resolves_a_projects_launcher_env() {
         ..Default::default()
     };
     host.create_thread(input).await.unwrap();
-    // The server is per PROJECT and belongs to no single thread (§3.2).
+    // The server is per PROJECT and belongs to no single thread.
     let config = host.orchestrator.launch_config_for_cwd("/work/project").unwrap();
     assert_eq!(config.launch_env, env([("OPENCODE_CONFIG_CONTENT", r#"{"provider":{}}"#)]));
     assert!(host.orchestrator.launch_config_for_cwd("/work/elsewhere").is_none());
@@ -2080,7 +2333,7 @@ async fn reports_threads_with_live_background_work() {
     finish(&host, consumed).await;
 }
 
-// fold-ops: the chunked fold (design 2026-09-23, invariant 7)
+// fold-ops: the chunked fold
 
 /// `count` parent-visible activity rows for `turn_id`, numbered from `from`, in one batch through the sink like ingestion.
 async fn bulk_activities(host: &TestHost, turn_id: Option<&str>, count: usize, thread_id: &str, from: usize) {
@@ -2115,7 +2368,7 @@ async fn a_long_cold_fold_yields_to_the_event_loop() {
     stop(&host).await;
 }
 
-// the fold snapshot (design 2026-09-23, A2)
+// the fold snapshot
 
 fn ids(items: &Value) -> Vec<String> {
     list(items).iter().map(|item| text(&item["id"]).to_owned()).collect()
@@ -2224,7 +2477,7 @@ async fn carries_the_manual_title_and_the_revert_guard() {
     finish(&next, consumed).await;
 }
 
-// the thread index (design 2026-09-23, C)
+// the thread index
 
 /// A host on a real thread index, in a directory of its own.
 struct Indexed {
@@ -2294,7 +2547,7 @@ async fn walk_history(host: &TestHost, thread_id: &str, before: &Value, turns: O
 
 /// The pages and the window between them hold every activity the log ever appended, no activity on two pages, and no message on two pages. A page may
 /// repeat only the window's OLDEST activities, only at the newest page's newest end, and at most a slack's worth: under batch retention the window
-/// holds up to `ACTIVITY_RETENTION_SLACK` rows past its positional boundary between trims (design 2026-09-23 fold performance), and the client
+/// holds up to `ACTIVITY_RETENTION_SLACK` rows past its positional boundary between trims, and the client
 /// renders such a row once.
 fn assert_lossless(host: &TestHost, thread_id: &str, window: &Value, pages: &[Value]) {
     let every: HashSet<String> = activities(host, thread_id).iter().map(|row| text(&row["id"]).to_owned()).collect();
@@ -2320,7 +2573,7 @@ fn window_first(window: &Value) -> String {
 }
 
 /// Every page names the row it ends at: the first page the window's first row, every older page the first row of the page above it; what the client
-/// needs to keep the timeline in log order (design 2026-09-23 fold performance, "Client").
+/// needs to keep the timeline in log order.
 fn assert_page_ends(window: &Value, pages: &[Value]) {
     assert_eq!(pages[0]["page"]["endItemId"], window_first(window), "the first page ends at the window");
     for (at, pair) in pages.windows(2).enumerate() {
@@ -2367,7 +2620,7 @@ async fn offers_older_history_exactly_when_the_window_has_evicted() {
     let host = &indexed.host;
     let id = thread(host).await;
     seed_turn(host, "f-1", SETTLED).await;
-    // Batch retention (design 2026-09-23 fold performance) lets the window grow past its limit before the first trim. As long as every row is still
+    // Batch retention lets the window grow past its limit before the first trim. As long as every row is still
     // there, there is nothing older to offer, however many rows it holds.
     let nothing_older = json!({ "indexed": true, "hasOlder": false, "beforeCursor": null, "oldestRetainedOrdinal": 1, "totalTurns": 1 });
     bulk_activities(host, Some("f-1"), ACTIVITY_RETENTION_LIMIT, &id, 0).await;
@@ -2409,6 +2662,50 @@ async fn an_unindexed_snapshot_says_so_and_history_is_refused() {
         assert_eq!(refusal.status(), 503);
         stop(&host).await;
     }
+}
+
+/// "a failed index read is INDEX_UNAVAILABLE, never the end of the history or an empty search"
+#[rt::test]
+async fn a_failed_index_read_is_index_unavailable() {
+    let indexed = indexed_host();
+    let host = &indexed.host;
+    let id = thread(host).await;
+    seed_turn(host, "d-1", SETTLED).await;
+    bulk_activities(host, Some("d-1"), 600, &id, 0).await;
+    let bounds = snapshot(host, &id).await["history"].clone();
+    assert_eq!(bounds["hasOlder"], true);
+    let page = history(host, &id, Default::default()).await;
+
+    // Another connection takes the index's tables away under it: its reads fail, the file stays open.
+    let damaging = Database::new(&indexed.dir.join("index.sqlite")).unwrap();
+    damaging.exec("ALTER TABLE items RENAME TO lost_items; ALTER TABLE threads RENAME TO lost_threads;").unwrap();
+    assert!(indexed.index.available());
+    assert_eq!(snapshot(host, &id).await["history"]["indexed"], false);
+    let refusal = refused(host.orchestrator.read_history(&id, Default::default()).await, "INDEX_UNAVAILABLE");
+    assert_eq!(refusal.status(), 503);
+    assert_eq!(search(host, "hello", 5, None)["indexed"], false);
+
+    damaging.exec("ALTER TABLE lost_items RENAME TO items; ALTER TABLE lost_threads RENAME TO threads;").unwrap();
+    damaging.close().unwrap();
+    assert_eq!(snapshot(host, &id).await["history"], bounds);
+    assert_eq!(history(host, &id, Default::default()).await, page, "the same request answers again");
+    indexed.finish().await;
+}
+
+/// "a history block that does not read back whole is INDEX_UNAVAILABLE, never the end of the history"
+#[rt::test]
+async fn a_history_block_that_does_not_read_back_whole_is_index_unavailable() {
+    let indexed = indexed_host();
+    let host = &indexed.host;
+    let id = thread(host).await;
+    seed_turn(host, "h-1", SETTLED).await;
+    bulk_activities(host, Some("h-1"), 600, &id, 0).await;
+    host.store.truncate_at(&id, 0);
+    let refusal = refused(host.orchestrator.read_history(&id, Default::default()).await, "INDEX_UNAVAILABLE");
+    assert_eq!(refusal.status(), 503);
+    host.store.truncate_at(&id, usize::MAX);
+    assert!(!list(&history(host, &id, Default::default()).await["items"]).is_empty(), "the same request answers again");
+    indexed.finish().await;
 }
 
 /// "walks one monster turn back in blocks of 400 — contiguous, lossless, no row twice"
@@ -2544,6 +2841,46 @@ async fn leaves_a_reverts_cut_out_of_the_block() {
     indexed.finish().await;
 }
 
+/// "a page of a resumed, rewound thread holds every kept turn's prompt and nothing of a removed one"
+#[rt::test]
+async fn a_page_of_a_resumed_rewound_thread_holds_every_kept_prompt() {
+    let indexed = indexed_host();
+    let host = &indexed.host;
+    let id = thread(host).await;
+    let step = async |step: String, r#type: &str, payload: Value| ingest(host, &id, &step, r#type, payload).await;
+    let prompt = |id: &str, turn_id: Option<&str>| json!({ "messageId": id, "role": "user", "text": format!("prompt {id}"), "streaming": false, "turnId": turn_id });
+    // Requested before the history is replayed, so the live turn is the first by ordinal and the last in the log.
+    step("live:message".to_owned(), "thread.message-sent", prompt("user:live", None)).await;
+    let start = json!({ "turnId": null, "messageId": "user:live", "interactionMode": "default" });
+    step("live:start".to_owned(), "thread.turn-start-requested", start).await;
+    for turn_id in ["old-1", "old-2", "old-3"] {
+        let message_id = format!("user:{turn_id}");
+        step(format!("{turn_id}:message"), "thread.message-sent", prompt(&message_id, Some(turn_id))).await;
+        bulk_activities(host, Some(turn_id), 2, &id, 0).await;
+        let settled = json!({ "state": "completed", "completedAt": host.clock.now_iso() });
+        let replayed = json!({ "turnId": turn_id, "messageId": message_id, "interactionMode": "default", "settled": settled });
+        step(format!("{turn_id}:start"), "thread.turn-start-requested", replayed).await;
+    }
+    step("live:running".to_owned(), "thread.session-set", json!({ "session": { "status": "running", "activeTurnId": "live" } })).await;
+    bulk_activities(host, Some("live"), 2, &id, 0).await;
+    step("live:ready".to_owned(), "thread.session-set", json!({ "session": { "status": "ready", "activeTurnId": null } })).await;
+    revert(host, &id, 3).await;
+    indexed.index.drain().await;
+    let live = indexed.index.turn_by_id(&id, "live").unwrap();
+    let last_row = indexed.index.item_position(&id, "live-bulk-1").unwrap();
+    assert_eq!(live.ordinal, 1);
+    let page = async || history(host, &id, before(&cursor(&id, &live.requested_at, "live", last_row.seq))).await;
+    assert_eq!(
+        ids(&page().await["items"]),
+        ["user:live", "user:old-1", "old-1-bulk-0", "old-1-bulk-1", "user:old-2", "old-2-bulk-0", "old-2-bulk-1", "live-bulk-0"]
+    );
+    // Only the live turn is kept: every removed one lies before it.
+    revert(host, &id, 1).await;
+    indexed.index.drain().await;
+    assert_eq!(ids(&page().await["items"]), ["user:live", "live-bulk-0"]);
+    indexed.finish().await;
+}
+
 /// "an old row retention keeps out of order does not pull the boundary back"
 #[rt::test]
 async fn an_old_kept_row_does_not_pull_the_boundary_back() {
@@ -2554,7 +2891,7 @@ async fn an_old_kept_row_does_not_pull_the_boundary_back() {
     // A settled compaction marker, as ingestion writes the `compact_boundary`: exempt from the window, it outlives the rows around it, and must not
     // become where history begins.
     let marker = activity(host, "kept-marker", "info", "context-compaction", "Context compacted", json!({ "payload": { "state": "compacted" } }));
-    append_activity(host, &id, "kept-marker", marker).await;
+    push_activity(host, &id, marker).await;
     bulk_activities(host, Some("k-1"), 600, &id, 0).await;
     let thread = snapshot(host, &id).await;
     let kept = ids(&thread["items"]);
@@ -2741,6 +3078,24 @@ async fn a_page_asked_with_the_windows_cut_never_ends_below_it() {
     indexed.finish().await;
 }
 
+/// One row of a subagent (`agent_id`), or its anchor in the main timeline (none).
+fn agent_row(
+    host: &TestHost,
+    thread_id: &str,
+    row_id: &str,
+    turn_id: Option<&str>,
+    kind: &str,
+    payload: Value,
+    agent_id: Option<&str>,
+) -> AppendableDomainEvent {
+    let mut more = json!({ "payload": payload, "turnId": turn_id });
+    if let Some(agent_id) = agent_id {
+        more["agentId"] = json!(agent_id);
+    }
+    let row = activity(host, row_id, "tool", kind, kind, more);
+    sink_event(host, thread_id, &format!("ingest-{row_id}"), "thread.activity-appended", json!({ "activity": row }))
+}
+
 /// "a bounded snapshot with on-demand agent rows: the trim first, then the settled agents' rows; their anchors stay in trimmed turns, and the frame
 /// brings every row back"
 #[rt::test]
@@ -2760,21 +3115,22 @@ async fn a_bounded_snapshot_with_on_demand_agent_rows() {
         }) else {
             continue;
         };
-        let row = |suffix: &str, kind: &str, payload: Value, agent_id: Option<&str>| {
-            let row_id = format!("{agent}-{suffix}");
-            let mut more = json!({ "payload": payload, "turnId": turn_id });
-            if let Some(agent_id) = agent_id {
-                more["agentId"] = json!(agent_id);
-            }
-            let row = activity(host, &row_id, "tool", kind, kind, more);
-            sink_event(host, &id, &format!("ingest-{row_id}"), "thread.activity-appended", json!({ "activity": row }))
-        };
+        let turn = Some(turn_id.as_str());
         let call = json!({ "toolUseId": format!("{agent}-1"), "title": "Bash" });
+        let end = json!({ "taskId": agent, "agentKind": "agent", "status": "completed" });
         let rows = vec![
-            row("launch", "task.started", json!({ "taskId": agent, "agentKind": "agent", "title": agent }), None),
-            row("1-start", "tool.started", call.clone(), Some(agent)),
-            row("1-done", "tool.completed", call, Some(agent)),
-            row("end", "task.completed", json!({ "taskId": agent, "agentKind": "agent", "status": "completed" }), None),
+            agent_row(
+                host,
+                &id,
+                &format!("{agent}-launch"),
+                turn,
+                "task.started",
+                json!({ "taskId": agent, "agentKind": "agent", "title": agent }),
+                None,
+            ),
+            agent_row(host, &id, &format!("{agent}-1-start"), turn, "tool.started", call.clone(), Some(agent)),
+            agent_row(host, &id, &format!("{agent}-1-done"), turn, "tool.completed", call, Some(agent)),
+            agent_row(host, &id, &format!("{agent}-end"), turn, "task.completed", end, None),
         ];
         host.orchestrator.ingestion_sink(&id, rows).await.unwrap();
     }
@@ -2825,6 +3181,30 @@ async fn a_bounded_read_without_a_caught_up_index_is_the_whole_window() {
     indexed.finish().await;
 }
 
+/// "a bounded read whose cut was judged by a failed index read is the whole window"
+#[rt::test]
+async fn a_bounded_read_judged_by_a_failed_index_read_is_the_whole_window() {
+    let indexed = indexed_host();
+    let failing = OverriddenThreadIndex::new(indexed.index.clone());
+    let failures = Rc::new(Cell::new(0));
+    let (index, counted) = (indexed.index.clone(), failures.clone());
+    *failing.read_failures.borrow_mut() = Some(Rc::new(move || index.read_failures() + counted.get()));
+    // What a failed read answers: counted, and as if nothing was ever reverted.
+    let counted = failures.clone();
+    *failing.latest_revert_seq.borrow_mut() = Some(Rc::new(move |_| {
+        counted.set(counted.get() + 1);
+        0
+    }));
+    let host = create_test_host(TestHostOptions { index: Some(failing), ..Default::default() });
+    let id = fifteen_turns(&host, Some(&indexed.index)).await;
+    let bounded = recent(&host, &id).await;
+    assert_eq!(failures.get(), 1, "the cut was judged by the failed read");
+    assert_eq!(bounded, snapshot(&host, &id).await);
+    assert_eq!(bounded["history"]["indexed"], json!(true));
+    stop(&host).await;
+    indexed.finish().await;
+}
+
 /// "searches through the index, and answers `indexed: false` without one"
 #[rt::test]
 async fn searches_through_the_index() {
@@ -2848,9 +3228,9 @@ async fn searches_through_the_index() {
     indexed.finish().await;
 }
 
-// attachment delivery (§4.1, §6.3)
+// attachment delivery
 //
-// Real files, because the turn effect stats every attachment before it sends (§6.3). The fake store maps an id straight to its `source_path`, so
+// Real files, because the turn effect stats every attachment before it sends. The fake store maps an id straight to its `source_path`, so
 // `<dir>/<name>` is also the path `resolve_attachment` answers (and a message-mode echo names).
 
 /// A file of that many bytes in `dir`; its path.
@@ -2950,7 +3330,7 @@ async fn an_answer_naming_a_missing_file_is_refused() {
     }
     settle(&host).await;
     assert_eq!(log_length(&host, &id), logged, "nothing was committed");
-    assert_eq!(count(&host.adapter, RespondToUserInput), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToUserInput), 0);
     let open = pluck(list(&summary(&host, &id)["pendingRequests"]), "/requestId");
     assert_eq!(open, ["q-ghost", "codex-async:t:9"], "both cards are still open");
     stop(&host).await;
@@ -2968,7 +3348,7 @@ async fn a_turn_naming_a_missing_attachment_is_refused_as_a_row() {
     stop(&host).await;
 }
 
-// the box turn-start hook (boxes spec 2026-10-19 §8.3)
+// the box turn-start hook
 
 /// "is told of every live turn start with the thread's launch, never of a replayed one"
 #[rt::test]
@@ -3076,7 +3456,7 @@ async fn an_approval_the_user_never_saw_refuses_the_whole_send() {
     let refusal = refused(command(&host, &id, "turn", redirect("stop that", json!(["req-1"]))).await, "COMMAND_REJECTED");
     assert_eq!(refusal.message, APPROVAL_ARRIVED_REASON);
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToApproval), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToApproval), 0);
     assert_eq!(sends(&host), sent);
     assert_eq!(log_length(&host, &id), logged, "nothing written");
     assert_eq!(summary(&host, &id)["hasPendingApprovals"], true);
@@ -3095,7 +3475,7 @@ async fn an_approval_answered_meanwhile_is_skipped() {
     settle(&host).await;
     send(&host, &id, "turn", redirect("and then tidy up", json!(["req-1"]))).await;
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToApproval), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToApproval), 0);
     assert_eq!(last_turn(&host.adapter)["input"], "and then tidy up");
     stop(&host).await;
 }
@@ -3114,7 +3494,7 @@ async fn refuses_a_compact_redirect_and_a_malformed_list() {
         refused(command(&host, &id, "turn", redirect("hi", malformed)).await, "INVALID_COMMAND");
     }
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToApproval), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToApproval), 0);
     stop(&host).await;
 }
 
@@ -3196,7 +3576,7 @@ async fn a_second_answer_to_an_answered_approval_is_refused() {
     let refusal = refused(command(&host, &id, "approval", decide("req-1", "decline")).await, "COMMAND_REJECTED");
     assert_eq!(refusal.message, APPROVAL_ALREADY_ANSWERED_REASON);
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToApproval), 1);
+    assert_eq!(count_calls(&host.adapter, RespondToApproval), 1);
 
     // The provider's resolution lands: the id is free for a new request.
     adapter_resolution(&host, "req-1", Card::Approval, json!({ "decision": "accept", "requestKind": "command" }), &id).await;
@@ -3261,7 +3641,7 @@ async fn a_second_answer_to_a_question_is_refused() {
     settle(&host).await;
     send(&host, &id, "answer", answer("q-1", "develop")).await;
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToUserInput), 2);
+    assert_eq!(count_calls(&host.adapter, RespondToUserInput), 2);
     stop(&host).await;
 }
 
@@ -3294,7 +3674,7 @@ async fn open_subagent_approval(host: &TestHost, request_id: &str, agent_id: Opt
     }
     let more = json!({ "payload": payload });
     let row = activity(host, &format!("approval:{request_id}"), "approval", "approval.requested", "Run a command?", more);
-    append_activity(host, "thread-1", &format!("ingest-{request_id}"), row).await;
+    push_activity(host, "thread-1", row).await;
 }
 fn feedback_host(supports: Option<bool>) -> TestHost {
     claude_that(AdapterCapabilities {
@@ -3378,24 +3758,13 @@ const ON_DEMAND: ThreadReadOptions = ThreadReadOptions { window: None, agent_row
 /// A settled agent `a` (a big call), a running agent `b`, as an adapter's ingested rows.
 async fn fleet(host: &TestHost) -> String {
     let id = thread(host).await;
-    let row = |row_id: &str, kind: &str, payload: Value, agent_id: Option<&str>| {
-        let at = "1970-01-01T00:00:01.000Z";
-        let mut more = json!({ "payload": payload, "createdAt": at, "updatedAt": at });
-        if let Some(agent_id) = agent_id {
-            more["agentId"] = json!(agent_id);
-        }
-        let row = activity(host, row_id, "tool", kind, kind, more);
-        let mut event = sink_event(host, &id, &format!("ingest-{row_id}"), "thread.activity-appended", json!({ "activity": row }));
-        event.occurred_at = at.to_owned();
-        event
-    };
     let rows = vec![
-        row("a-launch", "task.started", json!({ "taskId": "a", "agentKind": "agent" }), None),
-        row("b-launch", "task.started", json!({ "taskId": "b", "agentKind": "agent" }), None),
-        // Persisted whole, slimmed on the way to the wire (§5.6).
-        row("a1-done", "tool.completed", json!({ "toolUseId": "a1", "output": "x".repeat(200_000) }), Some("a")),
-        row("b1-start", "tool.started", json!({ "toolUseId": "b1" }), Some("b")),
-        row("a-end", "task.completed", json!({ "taskId": "a", "agentKind": "agent", "status": "completed" }), None),
+        agent_row(host, &id, "a-launch", None, "task.started", json!({ "taskId": "a", "agentKind": "agent" }), None),
+        agent_row(host, &id, "b-launch", None, "task.started", json!({ "taskId": "b", "agentKind": "agent" }), None),
+        // Persisted whole, slimmed on the way to the wire.
+        agent_row(host, &id, "a1-done", None, "tool.completed", json!({ "toolUseId": "a1", "output": "x".repeat(200_000) }), Some("a")),
+        agent_row(host, &id, "b1-start", None, "tool.started", json!({ "toolUseId": "b1" }), Some("b")),
+        agent_row(host, &id, "a-end", None, "task.completed", json!({ "taskId": "a", "agentKind": "agent", "status": "completed" }), None),
     ];
     host.orchestrator.ingestion_sink(&id, rows).await.unwrap();
     settle(host).await;
@@ -3441,4 +3810,75 @@ async fn a_replay_is_never_touched_by_the_opt_in() {
     assert_eq!(replay, read(&host, &id, Some(1)).await);
     assert!(host.orchestrator.agent_rows_frame("never-loaded", &["a".to_owned()]).is_none());
     stop(&host).await;
+}
+
+/// "takes messages again once ${file} can be read"
+#[rt::test]
+async fn takes_messages_again_once_a_file_can_be_read() {
+    for file in ["events.ndjson", "meta.json"] {
+        let root = temp_dir("orq-unreadable-");
+        let open = || create_thread_store(ThreadStoreOptions { root_dir: root.path().to_owned(), ..Default::default() });
+        let first_store = open();
+        let first = create_test_host_on(first_store.clone(), TestHostOptions::default());
+        let id = first.create_thread(TestThreadInput::default()).await.unwrap();
+        first.settle().await.unwrap();
+        first.stop().await.unwrap();
+        first_store.close();
+        let meta_path = format!("{}/threads/{id}/meta.json", root.path());
+        let mut meta: Value = serde_json::from_str(&sync::read_file_to_string(&meta_path).unwrap()).unwrap();
+        meta["forkStrategy"] = json!("native");
+        sync::write_file(&meta_path, meta.to_string()).unwrap();
+
+        // A directory in the file's place: every read of it fails, whoever runs the test.
+        let file_path = format!("{}/threads/{id}/{file}", root.path());
+        let aside = format!("{file_path}.aside");
+        sync::rename(&file_path, &aside).unwrap();
+        sync::mkdir(&file_path, Default::default()).unwrap();
+        let store = open();
+        let next = create_test_host_on(store.clone(), TestHostOptions::default());
+        let say = |input: &str| next.orchestrator.command(&id, orq_api_agent_chat_13::api_pkg::agent_chat::AgentChatCommandName::Turn, json!({ "commandId": cmd(), "input": input }));
+        say("too early").await.unwrap_err();
+        sync::rmdir(&file_path).unwrap();
+        sync::rename(&aside, &file_path).unwrap();
+
+        say("hello again").await.unwrap();
+        next.settle().await.unwrap();
+        assert_eq!(last_turn(&next.adapter)["input"], "hello again", "{file}");
+        assert_eq!(store.thread_error(&id), None, "{file}");
+        let head = store.load_head(&id, Default::default()).await.unwrap().unwrap();
+        assert_eq!(rt::json::to_value(&head)["forkStrategy"], "native", "what only meta.json holds is kept");
+        next.stop().await.unwrap();
+        store.close();
+    }
+}
+
+/// "resumes from the binding once binding.json can be read"
+#[rt::test]
+async fn resumes_from_the_binding_once_it_can_be_read() {
+    let root = temp_dir("orq-unreadable-");
+    let open = || create_thread_store(ThreadStoreOptions { root_dir: root.path().to_owned(), ..Default::default() });
+    let first_store = open();
+    let first = create_test_host_on(first_store.clone(), TestHostOptions::default());
+    let id = first.create_thread(TestThreadInput::default()).await.unwrap();
+    let patch = ProviderSessionBindingPatch { resume_cursor: Some(json!({ "cursor": "stored" })), ..Default::default() };
+    first_store.upsert_session_binding(UpsertSessionBindingInput { thread_id: id.clone(), adapter: AgentAdapterId::Claude, patch }).await.unwrap();
+    first.stop().await.unwrap();
+    first_store.close();
+
+    let file_path = format!("{}/threads/{id}/binding.json", root.path());
+    let aside = format!("{file_path}.aside");
+    sync::rename(&file_path, &aside).unwrap();
+    sync::mkdir(&file_path, Default::default()).unwrap();
+    let store = open();
+    let next = create_test_host_on(store.clone(), TestHostOptions::default());
+    next.orchestrator.read_thread(&id, None, Default::default()).await.unwrap();
+    sync::rmdir(&file_path).unwrap();
+    sync::rename(&aside, &file_path).unwrap();
+
+    let turn = orq_api_agent_chat_13::api_pkg::agent_chat::AgentChatCommandName::Turn;
+    next.orchestrator.command(&id, turn, json!({ "commandId": cmd(), "input": "go on" })).await.unwrap();
+    next.settle().await.unwrap();
+    assert_eq!(last_start(&next.adapter)["resumeCursor"], json!({ "cursor": "stored" }));
+    next.stop().await.unwrap();
+    store.close();
 }

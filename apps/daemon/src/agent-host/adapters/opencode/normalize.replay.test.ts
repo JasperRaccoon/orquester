@@ -1,6 +1,6 @@
 /**
  * Replay tests: every committed OpenCode capture, folded through the real
- * normaliser, asserting the emitted `RuntimeEvent` sequence (spec §9).
+ * normaliser, asserting the emitted `RuntimeEvent` sequence.
  *
  * The fixtures in `apps/daemon/test/fixtures/opencode/` are verbatim frames
  * from **opencode 1.18.5**; nothing here is hand-written. The harness below
@@ -8,36 +8,22 @@
  * turn when `prompt_async` is submitted, clear it on the idle signal — so the
  * assertions are about the decode, not about a timer.
  *
- * One assertion is structural rather than about any single frame (§9): **every
+ * One assertion is structural rather than about any single frame: **every
  * event type present in every capture maps to a defined disposition**, and an
  * unrecognised type takes the defined fallback (surface + `runtime.warning`)
  * rather than being swallowed by a catch-all.
  */
 
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import {
-  applyDomainEvent,
-  createEmptyThreadState,
-  type DomainEvent,
-  type RuntimeEvent,
-  type RuntimeSubagent
-} from "@orquester/api/agent-chat";
+import type { DomainEvent, RuntimeEvent, RuntimeSubagent } from "@orquester/api/agent-chat";
 
-import { createIngestion } from "../../ingestion/index.ts";
-import {
-  FakeClock,
-  RecordingLiveness,
-  RecordingSink,
-  counterIdGen
-} from "../../ingestion/test-harness.ts";
+import { eventsOfType } from "../../ingestion/test-harness.ts";
 import { joinToolOutput } from "../../store/tool-output.ts";
 import {
   closeLiveChildAgents,
+  hasLiveChildAgents,
   normalizeOpenCodeEvent,
   settleChildSurvival,
   type NormalizeContext,
@@ -56,39 +42,9 @@ import {
   takeTurnTokenUsage,
   type OpenCodeSessionState
 } from "./state.ts";
+import { fixtureNames, readFixture, type FixtureRecord, type HttpRecord } from "./testing/fixtures.ts";
+import { createHostIngestion } from "./testing/host.ts";
 import { childLaunch } from "./testing/woken.ts";
-
-const FIXTURE_DIR = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../test/fixtures/opencode"
-);
-
-interface FixtureRecord {
-  t: number;
-  kind: "sse" | "http" | "stdout" | "note";
-  data: unknown;
-}
-
-function readFixture(name: string): FixtureRecord[] {
-  return readFileSync(join(FIXTURE_DIR, name), "utf8")
-    .split("\n")
-    .filter((line) => line.trim().length > 0)
-    .map((line) => JSON.parse(line) as FixtureRecord);
-}
-
-function fixtureNames(): string[] {
-  return readdirSync(FIXTURE_DIR)
-    .filter((name) => name.endsWith(".ndjson"))
-    .sort();
-}
-
-interface HttpRecord {
-  method: string;
-  path: string;
-  status: number;
-  requestBody?: unknown;
-  responseBody?: unknown;
-}
 
 function sessionIds(records: FixtureRecord[]): string[] {
   const ids: string[] = [];
@@ -111,22 +67,19 @@ function sessionIds(records: FixtureRecord[]): string[] {
 interface Replay {
   events: RuntimeEvent[];
   signals: NormalizerSignal[];
-  types: string[];
   /** What the capture left behind, so a test can feed frames that follow it. */
   state: OpenCodeSessionState;
   ctx: NormalizeContext;
 }
 
 /**
- * Fold one capture as the parent session `sessionId`. `runtimeMode` picks the
- * §4.3 branch; `autoTurn` models the runtime opening a turn on `prompt_async`
- * and settling it on the first idle signal.
+ * Fold one capture as the parent session `sessionId`: the runtime opens a turn
+ * on `prompt_async` and settles it on the first idle signal.
  */
 function replay(
   name: string,
   options: {
     sessionId?: string;
-    runtimeMode?: "approval-required" | "full-access";
     /** What the server's `limit.context` resolved to for the thread's model. */
     contextMaxTokens?: number;
   } = {}
@@ -136,8 +89,7 @@ function replay(
   const state = createSessionState({
     threadId: "thread-1",
     openCodeSessionId: parent,
-    directory: "/repo",
-    runtimeMode: options.runtimeMode ?? "approval-required",
+    runtimeMode: "approval-required",
     ...(options.contextMaxTokens !== undefined
       ? { contextMaxTokens: options.contextMaxTokens }
       : {})
@@ -233,7 +185,7 @@ function replay(
     }
   }
 
-  return { events, signals, types: events.map((event) => event.type), state, ctx };
+  return { events, signals, state, ctx };
 }
 
 /**
@@ -252,7 +204,6 @@ function liveSession(sessionId: string): Pick<Replay, "state" | "ctx"> {
   const state = createSessionState({
     threadId: "thread-1",
     openCodeSessionId: sessionId,
-    directory: "/repo",
     runtimeMode: "approval-required"
   });
   state.activeTurnId = "turn-1";
@@ -263,16 +214,6 @@ function liveSession(sessionId: string): Pick<Replay, "state" | "ctx"> {
   };
 }
 
-/** Narrow a fold's output to one arm of the union, so payloads typecheck. */
-function eventsOfType<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Extract<RuntimeEvent, { type: T }>[] {
-  return events.filter(
-    (event): event is Extract<RuntimeEvent, { type: T }> => event.type === type
-  );
-}
-
 /**
  * Run runtime events through the host's REAL ingestion and fold what it writes
  * with the real thread fold: the log's events, and the roster the user reads.
@@ -280,52 +221,54 @@ function eventsOfType<T extends RuntimeEvent["type"]>(
 async function throughHost(
   events: readonly RuntimeEvent[]
 ): Promise<{ log: DomainEvent[]; roster: RuntimeSubagent[] }> {
-  const clock = new FakeClock();
+  const host = createHostIngestion();
+  await host.ingest(events);
+  return { log: host.log(), roster: host.fold().roster };
+}
 
-  const sink = new RecordingSink();
-  const ingestion = createIngestion({
-    sink: sink.sink,
-    liveness: new RecordingLiveness(),
-    clock,
-    idGen: counterIdGen(),
-  });
-  for (const event of events) {
-    await ingestion.ingest(event);
-  }
-  await ingestion.drain();
-  // `thread.created` is the host's, not ingestion's.
-  let state = applyDomainEvent(createEmptyThreadState(), {
-    seq: 1,
-    eventId: "created",
-    threadId: "thread-1",
-    occurredAt: "2026-09-21T00:00:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/repo",
-      cwd: "/repo",
-      title: "New thread",
-      adapter: "opencode",
-      refId: "opencode",
-      accountId: "",
-      home: "system",
-      modelSelection: { model: "openrouter/google/gemini-3.1-flash-lite" },
-      runtimeMode: "approval-required"
-    }
-  });
-  const log: DomainEvent[] = [];
-  for (const event of sink.events()) {
-    const stamped = { ...event, seq: log.length + 2 } as DomainEvent;
-    log.push(stamped);
-    state = applyDomainEvent(state, stamped);
-  }
-  return { log, roster: state.roster };
+/** The session reads live: what the roster needs to take a row for running. */
+const SESSION_READY: RuntimeEvent = {
+  eventId: "evt-live",
+  threadId: "thread-1",
+  createdAt: "2026-09-21T00:00:00.000Z",
+  providerRefs: { providerTurnId: "ses_parent" },
+  type: "session.state.changed",
+  payload: { state: "ready" }
+};
+
+/** The events of the server saying that the child whose `busy` frame raises a run check runs on. */
+function runsOn(
+  run: Pick<Replay, "state" | "ctx">,
+  childId: string,
+  busy: OpenCodeRawEvent = busyOf(childId)
+): RuntimeEvent[] {
+  const reported = normalizeOpenCodeEvent(run.state, busy, run.ctx).signals.find(
+    (signal) => signal.kind === "child-reports-run"
+  );
+  assert.ok(reported?.kind === "child-reports-run");
+  return settleChildSurvival(run.state, childId, reported.checkId, true, run.ctx);
+}
+
+/** `frame` with its part changed by `edit`. */
+function withPart(
+  frame: OpenCodeRawEvent,
+  edit: (part: Record<string, unknown>) => void
+): OpenCodeRawEvent {
+  const copy = structuredClone(frame);
+  edit((copy.properties as { part: Record<string, unknown> }).part);
+  return copy;
+}
+
+/** `frame` with the state of its part changed by `edit`. */
+function withState(
+  frame: OpenCodeRawEvent,
+  edit: (state: Record<string, unknown>) => void
+): OpenCodeRawEvent {
+  return withPart(frame, (part) => edit(part.state as Record<string, unknown>));
 }
 
 // ---------------------------------------------------------------------------
-// Captured frame compatibility (§9)
+// Captured frame compatibility
 // ---------------------------------------------------------------------------
 
 test("no capture produces a runtime.warning for a known-ignored frame", () => {
@@ -341,35 +284,51 @@ test("no capture produces a runtime.warning for a known-ignored frame", () => {
 });
 
 test("an unrecognised frame takes the fallback rather than a catch-all drop", () => {
-  const state = createSessionState({
-    threadId: "t",
-    openCodeSessionId: "ses_1",
-    directory: "/repo",
-    runtimeMode: "approval-required"
-  });
+  const run = liveSession("ses_1");
+  run.state.activeTurnId = undefined;
   const raw: OpenCodeRawEvent = {
     type: "session.next.text.delta.v9",
     properties: { sessionID: "ses_1", delta: "x" }
   };
-  const result = normalizeOpenCodeEvent(state, raw, {
-    eventId: () => "evt-1",
-    nowIso: () => "2026-09-21T00:00:00.000Z"
-  });
+  const result = normalizeOpenCodeEvent(run.state, raw, run.ctx);
   assert.equal(result.events.length, 1);
   const [event] = result.events;
   assert.equal(event?.type, "runtime.warning");
   assert.match(String(event?.payload.message), /unknown event 'session\.next\.text\.delta\.v9'/);
 });
 
+test("a warning about an unknown event never carries the secrets the event holds", () => {
+  const run = liveSession("ses_1");
+  const frames: OpenCodeRawEvent[] = [
+    { type: "session.next.future.v9", properties: { sessionID: "ses_1", env: { PLAIN: "orq-secret-1" } } },
+    { type: "session.updated", properties: { sessionID: "ses_1", apiKey: "orq-secret-2" } },
+    {
+      type: "session.status",
+      properties: { sessionID: "ses_1", status: { type: "retry", attempt: 2, message: "busy", headers: { plain: "orq-secret-3" } } }
+    },
+    {
+      type: "session.error",
+      properties: { sessionID: "ses_1", error: { name: "APIError", data: { message: "down", responseHeaders: { "set-cookie": "orq-secret-4" } } } }
+    }
+  ];
+  const events = frames.flatMap((frame) => normalizeOpenCodeEvent(run.state, frame, run.ctx).events);
+  assert.deepEqual(
+    eventsOfType(events, "runtime.warning").map((event) => event.payload.detail),
+    [
+      { sessionID: "ses_1", env: { PLAIN: "[redacted]" } },
+      { sessionID: "ses_1", apiKey: "[redacted]" },
+      { type: "retry", attempt: 2, message: "busy", headers: { plain: "[redacted]" } }
+    ]
+  );
+  assert.deepEqual(
+    eventsOfType(events, "runtime.error").map((event) => event.payload.detail),
+    [{ name: "APIError", data: { message: "down", responseHeaders: { "set-cookie": "[redacted]" } } }]
+  );
+});
+
 test("a re-stated title is mirrored once, not on every session.updated", () => {
-  const state = createSessionState({
-    threadId: "t",
-    openCodeSessionId: "ses_1",
-    directory: "/repo",
-    runtimeMode: "approval-required"
-  });
-  let counter = 0;
-  const ctx = { eventId: () => `evt-${(counter += 1)}`, nowIso: () => "now" };
+  const { state, ctx } = liveSession("ses_1");
+  state.activeTurnId = undefined;
   const frame = {
     type: "session.updated",
     properties: { sessionID: "ses_1", info: { id: "ses_1", title: "orquester smoke" } }
@@ -462,11 +421,7 @@ test("03: the bash tool part runs its whole pending -> running -> completed life
 });
 
 test("04: reject maps to decline and always maps to acceptForSession", () => {
-  const records = readFixture("04-permission-reply-reject-and-always.ndjson");
-  const [firstSession] = sessionIds(records);
-  const { events } = replay("04-permission-reply-reject-and-always.ndjson", {
-    sessionId: firstSession
-  });
+  const { events } = replay("04-permission-reply-reject-and-always.ndjson");
   const decisions = events
     .filter((event) => event.type === "request.resolved")
     .map((event) => event.payload.decision);
@@ -524,7 +479,7 @@ test("07: todos become a plan, and `field:\"text\"` deltas on a reasoning part s
 });
 
 test("09: session.compacted becomes thread.state.changed {compacted}", () => {
-  const { events, signals } = replay("09-summarize-idle-and-while-busy.ndjson");
+  const { events } = replay("09-summarize-idle-and-while-busy.ndjson");
   const compacted = eventsOfType(events, "thread.state.changed").filter(
     (event) => event.payload.state === "compacted"
   );
@@ -532,7 +487,6 @@ test("09: session.compacted becomes thread.state.changed {compacted}", () => {
   // The event carries only `{sessionID}` — no before/after token counts exist.
   assert.equal(compacted[0]?.payload.beforeTokens, undefined);
   assert.equal(compacted[0]?.payload.afterTokens, undefined);
-  assert.ok(signals.some((signal) => signal.kind === "compacted"));
 });
 
 test("11: command.executed becomes a completed activity row", () => {
@@ -673,26 +627,22 @@ function inBackground(
   frame: OpenCodeRawEvent,
   summary = "Background task started"
 ): OpenCodeRawEvent {
-  const copy = JSON.parse(JSON.stringify(frame)) as {
-    type: string;
-    properties: { part: { state: Record<string, unknown> } };
-  };
-  const state = copy.properties.part.state;
-  const metadata = state.metadata as Record<string, unknown>;
-  const childId = String(metadata.sessionId);
-  const done = state.status === "completed";
-  state.metadata = { ...metadata, background: true, ...(done ? { jobId: childId } : {}) };
-  if (done) {
-    state.output = [
-      `<task id="${childId}" state="running">`,
-      `<summary>${summary}</summary>`,
-      "<task_result>",
-      "The task is still working in the background.",
-      "</task_result>",
-      "</task>"
-    ].join("\n");
-  }
-  return copy;
+  return withState(frame, (state) => {
+    const metadata = state.metadata as Record<string, unknown>;
+    const childId = String(metadata.sessionId);
+    const done = state.status === "completed";
+    state.metadata = { ...metadata, background: true, ...(done ? { jobId: childId } : {}) };
+    if (done) {
+      state.output = [
+        `<task id="${childId}" state="running">`,
+        `<summary>${summary}</summary>`,
+        "<task_result>",
+        "The task is still working in the background.",
+        "</task_result>",
+        "</task>"
+      ].join("\n");
+    }
+  });
 }
 
 /** The task rows among `events`, as `type:status` (status only where set). */
@@ -742,7 +692,7 @@ test("12: every task row repeats the whole linkage, and never stamps agentKind",
   ];
   assert.ok(rows.length >= 4, `expected a full task lifecycle, saw ${rows.length} rows`);
   for (const row of rows) {
-    // §4.2: linkage on EVERY row, so a fold can rebuild an agent whose start
+    // linkage on EVERY row, so a fold can rebuild an agent whose start
     // row aged out of activity retention.
     assert.equal(row.payload.taskId, CHILD_SESSION_ID, row.type);
     assert.equal(row.payload.agentId, CHILD_SESSION_ID, row.type);
@@ -811,7 +761,7 @@ test("12: a child's items and text are stamped with agentId; the parent's are no
   assert.ok(childItems.length >= 1, "the child's `ls -F` must be attributable");
   assert.ok(parentItems.length >= 1, "the parent's own `task` row stays on the timeline");
   for (const event of childItems) {
-    // Both places: the envelope for §7.2's re-homing, the payload for the fold.
+    // Both places: the envelope for the re-homing, the payload for the fold.
     assert.equal(event.payload.agentId, CHILD_SESSION_ID);
   }
 
@@ -988,13 +938,7 @@ test("a task part answered in the background does not settle the child it launch
   // part at once, while the child works on: the child's own idle settles it.
   const run = replayChildParent();
   run.state.activeTurnId = "turn-background";
-  const renames = {
-    [CHILD_SESSION_ID]: "ses_background_child",
-    [CHILD_LAUNCH_CALL]: "call_background",
-    prt_0c202c25e001GFB7AW0OKeLoLz: "prt_background",
-    msg_0c202b215001elzGd6pT1U41EE: "msg_background"
-  };
-  const [pending, created, running, completed] = childFixtureFrames([140, 141, 142, 180], renames);
+  const [pending, created, running, completed] = childFixtureFrames([140, 141, 142, 180], BACKGROUND_RENAMES);
   assert.ok(pending && created && running && completed);
   const launch = feed(run, [
     pending,
@@ -1005,7 +949,7 @@ test("a task part answered in the background does not settle the child it launch
   assert.deepEqual(taskRows(launch), ["task.started", "task.progress:running"]);
   assert.equal(eventsOfType(launch, "task.started")[0]?.payload.toolUseId, "call_background");
 
-  const idle = feed(run, childFixtureFrames([179], renames)).flat();
+  const idle = feed(run, childFixtureFrames([179], BACKGROUND_RENAMES)).flat();
   assert.deepEqual(taskRows(idle), ["task.completed:completed"]);
   // Its part's answer said the child was still working: never the run's result.
   assert.deepEqual(taskRows(feed(run, [inBackground(completed)]).flat()), []);
@@ -1017,16 +961,12 @@ test("a task part answered in the background does not settle the child it launch
 
 /** A parent `task` part frame turned into its `error` state, as the tool fails. */
 function erroredPart(frame: OpenCodeRawEvent, error: string): OpenCodeRawEvent {
-  const copy = JSON.parse(JSON.stringify(frame)) as {
-    type: string;
-    properties: { part: { state: Record<string, unknown> } };
-  };
-  const state = copy.properties.part.state;
-  delete state.output;
-  delete state.title;
-  state.status = "error";
-  state.error = error;
-  return copy;
+  return withState(frame, (state) => {
+    delete state.output;
+    delete state.title;
+    state.status = "error";
+    state.error = error;
+  });
 }
 
 test("a run gets its result once: the same part again adds nothing", () => {
@@ -1101,8 +1041,9 @@ test("a result is the text inside the task tool's envelope; other output stands 
   ]) {
     const run = replayChildParent();
     const resume = resumeFrames("call_resume");
-    const completed = structuredClone(resume.completed) as { type: string; properties: { part: { state: { output?: string } } } };
-    completed.properties.part.state.output = output;
+    const completed = withState(resume.completed, (state) => {
+      state.output = output;
+    });
     const events = feed(run, [resume.pending, resume.running, completed]).flat();
     assert.deepEqual(eventsOfType(events, "task.completed").map((event) => event.payload.summary), [expected]);
   }
@@ -1159,27 +1100,14 @@ function busyOf(sessionId: string): OpenCodeRawEvent {
  * (fixtures README observation 29, read from the source).
  */
 function abortedCall(frame: OpenCodeRawEvent): OpenCodeRawEvent {
-  const copy = JSON.parse(JSON.stringify(frame)) as {
-    type: string;
-    properties: { part: { state: Record<string, unknown> } };
-  };
-  const state = copy.properties.part.state;
-  state.status = "error";
-  state.error = "Tool execution aborted";
-  state.metadata = { ...(state.metadata as Record<string, unknown>), interrupted: true };
-  return copy as unknown as OpenCodeRawEvent;
+  return withState(frame, (state) => {
+    state.status = "error";
+    state.error = "Tool execution aborted";
+    state.metadata = { ...(state.metadata as Record<string, unknown>), interrupted: true };
+  });
 }
 
 test("a child an abort cancels ends stopped, never failed, when its own abort error or its call's cleanup beats the adapter's close — a grandchild too", async () => {
-  const live: RuntimeEvent = {
-    eventId: "evt-live",
-    threadId: "thread-1",
-    createdAt: "2026-09-21T00:00:00.000Z",
-    providerRefs: { providerTurnId: "ses_parent" },
-    type: "session.state.changed",
-    payload: { state: "ready" }
-  };
-
   // Its own `MessageAbortedError`.
   {
     const run = liveSession("ses_parent");
@@ -1192,7 +1120,7 @@ test("a child an abort cancels ends stopped, never failed, when its own abort er
     ]).flat();
     assert.deepEqual(eventsOfType(ended, "task.completed").map((event) => event.payload.status), ["stopped"]);
     assert.deepEqual(closeLiveChildAgents(run.state, run.ctx, "interrupted"), [], "ended already");
-    const { roster } = await throughHost([live, ...launched, ...ended]);
+    const { roster } = await throughHost([SESSION_READY, ...launched, ...ended]);
     assert.equal(roster.find((row) => row.id === "ses_child")?.status, "interrupted");
   }
 
@@ -1213,7 +1141,7 @@ test("a child an abort cancels ends stopped, never failed, when its own abort er
         ["ses_child", "stopped", "Tool execution aborted"]
       ]
     );
-    const { roster } = await throughHost([live, ...launched, ...ended]);
+    const { roster } = await throughHost([SESSION_READY, ...launched, ...ended]);
     assert.deepEqual(
       ["ses_child", "ses_gc"].map((id) => roster.find((row) => row.id === id)?.status),
       ["interrupted", "interrupted"]
@@ -1239,6 +1167,35 @@ test("a child an abort cancels ends stopped, never failed, when its own abort er
     );
     assert.deepEqual(normalizeOpenCodeEvent(run.state, busyOf("ses_child"), run.ctx).signals, []);
   }
+});
+
+test("a child whose session is deleted while it works ends stopped, and its later frames are foreign", () => {
+  const run = liveSession("ses_parent");
+  feed(run, [
+    ...childLaunch({ sessionId: "ses_parent", childId: "ses_child", callId: "call_child", description: "list files", background: true }),
+    busyOf("ses_child")
+  ]);
+  assert.equal(hasLiveChildAgents(run.state), true);
+  const deleted = feed(run, [
+    { type: "session.deleted", properties: { sessionID: "ses_child", info: { id: "ses_child", parentID: "ses_parent" } } }
+  ]).flat();
+  assert.deepEqual(taskRows(deleted), ["task.completed:stopped"]);
+  assert.equal(hasLiveChildAgents(run.state), false);
+  assert.deepEqual(feed(run, [busyOf("ses_child")]).flat(), []);
+});
+
+test("the child of a thread that has launched 600 before it still ends with its idle", () => {
+  const run = liveSession("ses_parent");
+  const launch = (childId: string) =>
+    childLaunch({ sessionId: "ses_parent", childId, callId: `call_${childId}`, description: "list files", background: true });
+  const idleOf = (sessionID: string): OpenCodeRawEvent => ({ type: "session.idle", properties: { sessionID } });
+  for (let index = 0; index < 600; index += 1) {
+    feed(run, [...launch(`ses_${index}`), idleOf(`ses_${index}`)]);
+  }
+  feed(run, [...launch("ses_last"), busyOf("ses_last")]);
+  assert.equal(hasLiveChildAgents(run.state), true);
+  assert.deepEqual(taskRows(feed(run, [idleOf("ses_last")]).flat()), ["task.completed:completed"]);
+  assert.equal(hasLiveChildAgents(run.state), false);
 });
 
 test("no result after a run the host stopped", () => {
@@ -1288,31 +1245,25 @@ function launchInBackground(run: Replay): void {
 function injectedResult(
   childId: string,
   answer: string,
-  options: { state?: string; description?: string; messageId?: string } = {}
+  description = "list files"
 ): OpenCodeRawEvent[] {
-  const messageId = options.messageId ?? "msg_injected";
   const [message, part] = childFixtureFrames([122, 123], {
-    msg_01a0c202b1b56tqi5gdjmgr8y9: messageId,
-    prt_0c202b1d8001Ef7fckL6t7C4aG: `prt_${messageId}`
+    msg_01a0c202b1b56tqi5gdjmgr8y9: "msg_injected",
+    prt_0c202b1d8001Ef7fckL6t7C4aG: "prt_msg_injected"
   });
   assert.ok(message && part);
-  const copy = JSON.parse(JSON.stringify(part)) as {
-    type: string;
-    properties: { part: Record<string, unknown> };
-  };
-  const state = options.state ?? "completed";
-  const tag = state === "error" ? "task_error" : "task_result";
-  const outcome = state === "error" ? "failed" : "completed";
-  copy.properties.part.synthetic = true;
-  copy.properties.part.text = [
-    `<task id="${childId}" state="${state}">`,
-    `<summary>Background task ${outcome}: ${options.description ?? "list files"}</summary>`,
-    `<${tag}>`,
-    answer,
-    `</${tag}>`,
-    "</task>"
-  ].join("\n");
-  return [message, copy];
+  const injected = withPart(part, (copy) => {
+    copy.synthetic = true;
+    copy.text = [
+      `<task id="${childId}" state="completed">`,
+      `<summary>Background task completed: ${description}</summary>`,
+      "<task_result>",
+      answer,
+      "</task_result>",
+      "</task>"
+    ].join("\n");
+  });
+  return [message, injected];
 }
 
 test("a background run's answer, injected into the parent, becomes its result, once", () => {
@@ -1351,13 +1302,7 @@ test("a child relaunched on the server's word still takes its own call's answer:
   const run = liveSession("ses_parent");
   feed(run, childLaunch({ sessionId: "ses_parent", childId: "ses_fg", callId: "call_fg", description: "read the code", background: false }));
   closeLiveChildAgents(run.state, run.ctx, "interrupted");
-  const reported = normalizeOpenCodeEvent(
-    run.state,
-    { type: "session.status", properties: { sessionID: "ses_fg", status: { type: "busy" } } },
-    run.ctx
-  ).signals.find((signal) => signal.kind === "child-reports-run");
-  assert.ok(reported !== undefined && reported.kind === "child-reports-run");
-  const relaunched = settleChildSurvival(run.state, "ses_fg", reported.checkId, true, run.ctx);
+  const relaunched = runsOn(run, "ses_fg");
   const revivedStarts = eventsOfType(relaunched, "task.started");
   assert.equal(revivedStarts.length, 1);
   const [revived] = revivedStarts;
@@ -1398,13 +1343,7 @@ test("after an adapter relaunch, a provider relaunch names its own new call", ()
   const run = liveSession("ses_parent");
   feed(run, childLaunch({ sessionId: "ses_parent", childId: "ses_bg", callId: "call_bg", description: "list files", background: true }));
   closeLiveChildAgents(run.state, run.ctx, "interrupted");
-  const reported = normalizeOpenCodeEvent(
-    run.state,
-    { type: "session.status", properties: { sessionID: "ses_bg", status: { type: "busy" } } },
-    run.ctx
-  ).signals.find((signal) => signal.kind === "child-reports-run");
-  assert.ok(reported !== undefined && reported.kind === "child-reports-run");
-  settleChildSurvival(run.state, "ses_bg", reported.checkId, true, run.ctx);
+  runsOn(run, "ses_bg");
   // The relaunched run ends by its own idle; then the model resumes the child
   // with `task_id`, under a call of its own.
   feed(run, [
@@ -1450,31 +1389,17 @@ test("a child whose own frames beat its launching part names the provider's call
 
   // The start's own launch is what a relaunch changes: a Stop closes the run,
   // and the server's word that it runs reopens it under a new launch id.
-  const live: RuntimeEvent = {
-    eventId: "evt-live",
-    threadId: "thread-1",
-    createdAt: "2026-09-21T00:00:00.000Z",
-    providerRefs: { providerTurnId: "ses_parent" },
-    type: "session.state.changed",
-    payload: { state: "ready" }
-  };
   const relaunchRun = replayChildParent();
   relaunchRun.state.activeTurnId = "turn-background";
   const launched = feed(relaunchRun, [pending, created, ...childFixtureFrames([148], BACKGROUND_RENAMES), inBackground(completed)]).flat();
   const stopped = closeLiveChildAgents(relaunchRun.state, relaunchRun.ctx, "interrupted");
-  const reported = normalizeOpenCodeEvent(
-    relaunchRun.state,
-    childFixtureFrames([148], BACKGROUND_RENAMES)[0]!,
-    relaunchRun.ctx
-  ).signals.find((signal) => signal.kind === "child-reports-run");
-  assert.ok(reported !== undefined && reported.kind === "child-reports-run");
-  const relaunched = settleChildSurvival(relaunchRun.state, "ses_background_child", reported.checkId, true, relaunchRun.ctx);
+  const relaunched = runsOn(relaunchRun, "ses_background_child", childFixtureFrames([148], BACKGROUND_RENAMES)[0]!);
   const revivedStarts = eventsOfType(relaunched, "task.started");
   assert.equal(revivedStarts.length, 1);
   const [revived] = revivedStarts;
   assert.ok(revived?.payload.toolUseId);
   assert.notEqual(revived.payload.toolUseId, "call_background", "the revival is a new activation");
-  const { roster } = await throughHost([live, ...launched, ...stopped, ...relaunched]);
+  const { roster } = await throughHost([SESSION_READY, ...launched, ...stopped, ...relaunched]);
   assert.equal(roster.find((row) => row.id === "ses_background_child")?.status, "running", "reopened");
 });
 
@@ -1487,12 +1412,9 @@ function freshChildParent(): Pick<Replay, "state" | "ctx"> {
 
 /** A `task` part frame whose call names `childId` as the task to resume (`task_id`). */
 function resumingTask(frame: OpenCodeRawEvent, childId: string): OpenCodeRawEvent {
-  const copy = JSON.parse(JSON.stringify(frame)) as {
-    type: string;
-    properties: { part: { state: { input?: Record<string, unknown> } } };
-  };
-  copy.properties.part.state.input = { ...(copy.properties.part.state.input ?? {}), task_id: childId };
-  return copy as unknown as OpenCodeRawEvent;
+  return withState(frame, (state) => {
+    state.input = { ...(state.input as Record<string, unknown> | undefined), task_id: childId };
+  });
 }
 
 test("a child no part ever named, resumed by a `task_id` call once settled, is relaunched: a start naming the call, running, then completed with its answer", async () => {
@@ -1515,18 +1437,10 @@ test("a child no part ever named, resumed by a `task_id` call once settled, is r
     "a relaunch, not the first launch's late part"
   );
   const rest = feed(run, [...resume.work, ...resume.settle, resume.completed]).flat();
-  const live: RuntimeEvent = {
-    eventId: "evt-live",
-    threadId: "thread-1",
-    createdAt: "2026-09-21T00:00:00.000Z",
-    providerRefs: { providerTurnId: "ses_parent" },
-    type: "session.state.changed",
-    payload: { state: "ready" }
-  };
-  const { roster: whileRunning } = await throughHost([live, ...first, ...relaunch]);
+  const { roster: whileRunning } = await throughHost([SESSION_READY, ...first, ...relaunch]);
   const reopened = whileRunning.find((row) => row.id === CHILD_SESSION_ID);
   assert.deepEqual([reopened?.status, reopened?.activationCount], ["running", 2], "reopened");
-  const { roster: afterEnd } = await throughHost([live, ...first, ...relaunch, ...rest]);
+  const { roster: afterEnd } = await throughHost([SESSION_READY, ...first, ...relaunch, ...rest]);
   const ended = afterEnd.find((row) => row.id === CHILD_SESSION_ID);
   assert.deepEqual([ended?.status, ended?.result], ["completed", CHILD_RESULT]);
 });
@@ -1576,11 +1490,9 @@ test("an injected envelope naming no child of this thread, or not synthetic, is 
   const typed = injectedResult("ses_background_child", "typed by hand");
   const [message, part] = typed;
   assert.ok(message && part);
-  const unmarked = JSON.parse(JSON.stringify(part)) as {
-    type: string;
-    properties: { part: Record<string, unknown> };
-  };
-  delete unmarked.properties.part.synthetic;
+  const unmarked = withPart(part, (typedPart) => {
+    delete typedPart.synthetic;
+  });
   assert.deepEqual(taskRows(feed(run, [message, unmarked]).flat()), []);
 });
 
@@ -1633,9 +1545,7 @@ test("a background run takes no answer written for another run's task", () => {
     ...injectedResult("ses_background_child", "RUN 1 ANSWER"),
     ...resume.work,
     ...resume.settle,
-    ...injectedResult("ses_background_child", "RUN 2 ANSWER", {
-      description: "list hidden files"
-    })
+    ...injectedResult("ses_background_child", "RUN 2 ANSWER", "list hidden files")
   ]).flat();
   assert.deepEqual(
     eventsOfType(events, "task.completed").map((event) => [
@@ -1771,16 +1681,19 @@ function bashFrames(renames: Readonly<Record<string, string>> = {}): {
 
 /** A tool part frame whose `metadata.output` — and a completion's output — read `output`. */
 function withOutput(frame: OpenCodeRawEvent, output: string): OpenCodeRawEvent {
-  const copy = JSON.parse(JSON.stringify(frame)) as {
-    type: string;
-    properties: { part: { state: Record<string, unknown> } };
-  };
-  const state = copy.properties.part.state;
-  state.metadata = { ...(state.metadata as Record<string, unknown> | undefined), output };
-  if (state.status === "completed") {
-    state.output = output;
-  }
-  return copy;
+  return withState(frame, (state) => {
+    state.metadata = { ...(state.metadata as Record<string, unknown> | undefined), output };
+    if (state.status === "completed") {
+      state.output = output;
+    }
+  });
+}
+
+/** A tool part frame of another tool. */
+function asTool(frame: OpenCodeRawEvent, tool: string): OpenCodeRawEvent {
+  return withPart(frame, (part) => {
+    part.tool = tool;
+  });
 }
 
 /** The `command_output` chunks among `events`, in order. */
@@ -2017,14 +1930,10 @@ function settledAs(
   last: string,
   metadata: Record<string, unknown> = {}
 ): OpenCodeRawEvent {
-  const copy = JSON.parse(JSON.stringify(frame)) as {
-    type: string;
-    properties: { part: { state: Record<string, unknown> } };
-  };
-  const state = copy.properties.part.state;
-  state.output = output;
-  state.metadata = { output: last, exit: null, truncated: false, ...metadata };
-  return copy;
+  return withState(frame, (state) => {
+    state.output = output;
+    state.metadata = { output: last, exit: null, truncated: false, ...metadata };
+  });
 }
 
 test("a timeout's note reaches the stream, before the completion closes it", () => {
@@ -2197,11 +2106,7 @@ test("a completion whose final output the tool cut is stored marked cut; any oth
 
   // A tool that is not a command keeps its output as it is: no reader takes
   // its data for a command's output.
-  const read = JSON.parse(JSON.stringify(settledAs(bash.completed, kept, ""))) as {
-    type: string;
-    properties: { part: { tool: string } };
-  };
-  read.properties.part.tool = "read";
+  const read = asTool(settledAs(bash.completed, kept, ""), "read");
   const readDone = eventsOfType(feed(liveSession(BASH_SESSION_ID), [read]).flat(), "item.completed")[0];
   assert.equal(readDone?.payload.itemType, "dynamic_tool_call");
   assert.equal("truncated" in (readDone?.payload ?? {}), false);
@@ -2225,12 +2130,6 @@ function genericCut(head: string, cut: string, saved: string, taskHint = false):
 test("a command's completion the generic truncation cut — the head kept, its note at the end — is stored marked cut too", () => {
   const bash = bashFrames();
   const saved = "/home/u/.local/share/opencode/tool-output/tool_1";
-  // A command-named tool that is not the shell: an MCP server's, say.
-  const asTool = (frame: OpenCodeRawEvent, tool: string): OpenCodeRawEvent => {
-    const copy = JSON.parse(JSON.stringify(frame)) as { type: string; properties: { part: { tool: string } } };
-    copy.properties.part.tool = tool;
-    return copy;
-  };
   const completionFor = (tool: string, output: string) =>
     eventsOfType(
       feed(liveSession(BASH_SESSION_ID), [
@@ -2246,6 +2145,7 @@ test("a command's completion the generic truncation cut — the head kept, its n
     // A first line past the byte limit: nothing of it kept, the note alone.
     genericCut("", "80000 bytes", saved)
   ]) {
+    // A command-named tool that is not the shell: an MCP server's, say.
     const stored = completionFor("shell_run_command", output);
     assert.equal(stored?.itemType, "command_execution");
     assert.equal(stored?.truncated, true, JSON.stringify(output.slice(-120)));
@@ -2333,7 +2233,7 @@ test("13: three session.error frames for one bad model collapse to one runtime.e
   }
 });
 
-test("an account failure on session.error carries a structured reason (workflows §5.4)", () => {
+test("an account failure on session.error carries a structured reason", () => {
   // No capture holds a limit or a refused login: the frames follow the
   // recorded session.error envelope of 13, with the SDK's typed errors in it.
   const { state, ctx } = replay("13-error-shapes.ndjson");
@@ -2368,6 +2268,12 @@ test("an account failure on session.error carries a structured reason (workflows
   assert.deepEqual(reasons(apiError(429, { "retry-after-ms": "1500" })), [
     ["usage_limit", "2026-09-21T00:00:01.500Z"]
   ]);
+  // A wait past what a date can hold names no reset time; the limit still shows.
+  for (const header of ["retry-after-ms", "Retry-After"]) {
+    assert.deepEqual(reasons(apiError(429, { [header]: "99999999999999999" })), [
+      ["usage_limit", undefined]
+    ]);
+  }
   assert.deepEqual(reasons(apiError(401)), [["auth", undefined]]);
   assert.deepEqual(reasons(apiError(403)), [["auth", undefined]]);
   assert.deepEqual(
@@ -2381,7 +2287,7 @@ test("an account failure on session.error carries a structured reason (workflows
 });
 
 // ---------------------------------------------------------------------------
-// The context meter (§7.6)
+// The context meter
 // ---------------------------------------------------------------------------
 
 test("03: every owned step-finish reports the window it carried", () => {
@@ -2446,12 +2352,10 @@ test("12: a child session's step-finish tokens never reach the parent's meter", 
   assert.deepEqual(used, [43_803, 43_950], "only the parent's own two steps");
   // The child `ses_f3dfd3d8…` spent 3 538 and 3 585 on the same server; those
   // are a different session's spend (fixtures README observation 19).
-  assert.ok(!used.includes(3_538));
-  assert.ok(!used.includes(3_585));
 });
 
 // ---------------------------------------------------------------------------
-// An agent's start carries the prompt its launching part gave it (§7.6)
+// An agent's start carries the prompt its launching part gave it
 // ---------------------------------------------------------------------------
 
 /** Fixture 12's launching `task` part, as the capture holds it: its `running` frame (line 142). */
@@ -2535,15 +2439,47 @@ test("a start no part named yet carries no prompt, and neither does a revive of 
   // A Stop closes it; the server says it runs on: the revive continues the run
   // its launch prompted, with no prompt of its own.
   closeLiveChildAgents(run.state, run.ctx, "interrupted");
-  const reported = normalizeOpenCodeEvent(run.state, childFixtureFrames([148], BACKGROUND_RENAMES)[0]!, run.ctx)
-    .signals.find((signal) => signal.kind === "child-reports-run");
-  assert.ok(reported !== undefined && reported.kind === "child-reports-run");
   const revived = eventsOfType(
-    settleChildSurvival(run.state, "ses_background_child", reported.checkId, true, run.ctx),
+    runsOn(run, "ses_background_child", childFixtureFrames([148], BACKGROUND_RENAMES)[0]!),
     "task.started"
   );
   assert.equal(revived.length, 1);
   assert.ok(revived[0]?.payload.toolUseId);
   assert.notEqual(revived[0].payload.toolUseId, orphan.payload.toolUseId, "a revival reopens under a new identity");
   assert.equal("prompt" in (revived[0]?.payload ?? {}), false);
+});
+
+test("a field of another type is read as a missing one, and no frame fails the stream", () => {
+  const { state, ctx } = liveSession("ses_1");
+  state.turnTokenUsage = makeTurnTokenUsageAccumulator();
+  const fold = (type: string, properties: Record<string, unknown>): RuntimeEvent[] =>
+    normalizeOpenCodeEvent(state, { type, properties: { sessionID: "ses_1", ...properties } }, ctx).events;
+  const part = (fields: Record<string, unknown>): RuntimeEvent[] =>
+    fold("message.part.updated", { part: { id: "prt_1", messageID: "msg_1", sessionID: "ses_1", ...fields } });
+  fold("message.updated", { info: { id: "msg_1", role: "assistant", parentID: "msg_0" } });
+
+  assert.deepEqual(part({ type: "text", text: 5 }), []);
+  assert.deepEqual(part({ type: "text", text: "Hi", time: [7] }).map((event) => event.createdAt), [ctx.nowIso()]);
+  assert.deepEqual(part({ type: "step-finish", tokens: { input: "x", output: 5 } }).map((event) => event.type), ["thread.token-usage.updated"]);
+  const odd = { status: "completed", title: 5, output: { a: 1 }, input: 0, time: [7] };
+  const [row] = eventsOfType(part({ type: "tool", tool: "bash", callID: "call_1", state: odd }), "item.completed");
+  assert.deepEqual([row?.createdAt, row?.payload.title, row?.payload.detail], [ctx.nowIso(), "bash", undefined]);
+  assert.deepEqual((row?.payload.data as { state: unknown }).state, odd, "the row's state is the one that came");
+
+  const [plan] = eventsOfType(fold("todo.updated", { todos: ["x", { content: 5, status: "completed" }] }), "turn.plan.updated");
+  assert.deepEqual(plan?.payload.plan, [{ step: "Task", status: "completed" }]);
+  const [ask] = eventsOfType(
+    fold("permission.asked", { id: "per_1", permission: "bash", patterns: [null, "ls"], always: 5, metadata: "x", tool: { messageID: "m", later: 1 } }),
+    "request.opened"
+  );
+  assert.equal(ask?.payload.detail, "ls");
+  assert.deepEqual((ask?.payload.args as { tool: unknown }).tool, { messageID: "m", callID: "", later: 1 });
+  const [question] = eventsOfType(
+    fold("question.asked", { id: "que_1", questions: [null, { question: "Which?", options: [{ label: "A" }, 3] }] }),
+    "user-input.requested"
+  );
+  assert.deepEqual(
+    question?.payload.questions.map(({ question, options }) => [question, options.map((option) => option.label)]),
+    [["Which?", ["A"]]]
+  );
 });

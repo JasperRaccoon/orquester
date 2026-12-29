@@ -85,7 +85,6 @@ export interface FakeRegistry {
  * with the real smoke-test runner and a fixed clock. Any other package is a 404.
  */
 export function fakeRegistry(
-  now = "2026-10-14T12:00:00.000Z",
   engine: TsCheckerEngineSpec = TS_CHECKER_ENGINE_SPECS["tsc-rs"],
   platformPackage: string = FIXTURE_PLATFORM_PACKAGES[engine.id]
 ): FakeRegistry {
@@ -128,7 +127,7 @@ export function fakeRegistry(
         await copyFile(release.tgz, dest);
       },
       runSmokeTest: runVersionCommand,
-      now: () => new Date(now)
+      now: () => new Date("2026-10-14T12:00:00.000Z")
     }
   };
   return registry;

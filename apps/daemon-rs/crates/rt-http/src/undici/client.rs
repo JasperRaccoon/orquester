@@ -19,6 +19,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
+/// `keepAliveMaxTimeout`: the most milliseconds a server may ask for.
+const KEEP_ALIVE_MAX: i64 = 600_000;
+/// `keepAliveTimeoutThreshold`: milliseconds taken off what the server says.
+const KEEP_ALIVE_THRESHOLD: i64 = 2000;
+
 /// `parseOrigin(url)`.
 pub(super) fn parse_origin(origin: &str) -> Result<Url> {
     let url = parse_url(origin)?;
@@ -50,14 +55,11 @@ pub(super) struct Client {
     pipelining: usize,
     max_header_size: usize,
     keep_alive_default: i64,
-    keep_alive_max: i64,
-    keep_alive_threshold: i64,
     keep_alive: Cell<i64>,
     headers_timeout: i64,
     body_timeout: i64,
     max_requests: u64,
     max_response_size: Option<u64>,
-    local_address: Option<String>,
     host_header: String,
     servername: RefCell<Option<String>>,
     /// 0 idle, 1 scheduled, 2 resuming.
@@ -91,14 +93,11 @@ impl Client {
             pipelining: o.pipelining.unwrap_or(1),
             max_header_size: o.max_header_size.unwrap_or(MAX_HEADER_SIZE),
             keep_alive_default: keep_alive,
-            keep_alive_max: o.keep_alive_max_timeout.unwrap_or(600_000),
-            keep_alive_threshold: o.keep_alive_timeout_threshold.unwrap_or(2000),
             keep_alive: Cell::new(keep_alive),
             headers_timeout: o.headers_timeout.unwrap_or(300_000),
             body_timeout: o.body_timeout.unwrap_or(300_000),
             max_requests: o.max_requests_per_client.unwrap_or(0),
             max_response_size: o.max_response_size,
-            local_address: o.local_address.clone(),
             host_header: format!("host: {}\r\n", url.host()),
             url,
             servername: RefCell::default(),
@@ -220,7 +219,6 @@ impl Client {
             protocol: self.url.protocol().to_string(),
             port: self.url.port().to_string(),
             servername: self.servername.borrow().clone(),
-            local_address: self.local_address.clone(),
         };
         let this = self.clone();
         let connector = self.connector.clone();
@@ -460,7 +458,7 @@ impl Connection {
             || self.blocking.get()
             || self.validation.get() == 1
             || request.is_some_and(|r| {
-                self.client.running.get() > 0 && (!r.idempotent || r.upgrade.is_some() || r.method == "CONNECT" || r.has_stream)
+                self.client.running.get() > 0 && (!r.idempotent || r.method == "CONNECT" || r.has_stream)
             })
     }
 
@@ -608,8 +606,9 @@ impl Connection {
         if self.socket.destroyed() {
             return Next::Stop;
         }
-        let Some(request) = self.client.current() else { return self.bad("bad response") };
-        request.on_response_started();
+        if self.client.current().is_none() {
+            return self.bad("bad response");
+        }
         Next::Go
     }
     fn skip(&self, skip: Skip) {
@@ -625,7 +624,7 @@ impl Connection {
         if head.status == 100 {
             return self.bad("bad response");
         }
-        if head.upgrade && request.upgrade.is_none() {
+        if head.upgrade {
             return self.bad("bad upgrade");
         }
         self.status.set(head.status);
@@ -639,7 +638,7 @@ impl Connection {
         } else {
             self.refresh();
         }
-        if request.method == "CONNECT" || head.upgrade {
+        if request.method == "CONNECT" {
             self.skip(Skip::Upgrade);
             *self.upgrade.borrow_mut() = Some(head);
             return Next::Go;
@@ -647,7 +646,7 @@ impl Connection {
         if self.should_keep_alive.get() && self.client.pipelining > 0 {
             match keep_alive_timeout(&all("keep-alive")) {
                 Some(ms) => {
-                    let ms = (ms - self.client.keep_alive_threshold).min(self.client.keep_alive_max);
+                    let ms = (ms - KEEP_ALIVE_THRESHOLD).min(KEEP_ALIVE_MAX);
                     if ms <= 0 {
                         self.reset.set(true);
                     } else {
@@ -892,8 +891,8 @@ impl Connection {
         if request.aborted.get() {
             return false;
         }
-        if method == "HEAD" || request.upgrade.is_some() || method == "CONNECT" {
-            // Its answer may well be wrong about its body; and an upgrade is the connection's last request.
+        if method == "HEAD" || method == "CONNECT" {
+            // Its answer may well be wrong about its body; and a CONNECT is the connection's last request.
             self.reset.set(true);
         }
         if let Some(reset) = request.reset {
@@ -910,9 +909,7 @@ impl Connection {
             Some(host) => head.push_str(&format!("host: {host}\r\n")),
             None => head.push_str(&self.client.host_header),
         }
-        if let Some(upgrade) = &request.upgrade {
-            head.push_str(&format!("connection: upgrade\r\nupgrade: {upgrade}\r\n"));
-        } else if self.client.pipelining > 0 && !self.reset.get() {
+        if self.client.pipelining > 0 && !self.reset.get() {
             head.push_str("connection: keep-alive\r\n");
         } else {
             head.push_str("connection: close\r\n");
@@ -945,13 +942,9 @@ impl Connection {
                     self.socket.write(b.clone());
                 }
                 self.socket.uncork();
-                if let Some(b) = &body {
-                    request.on_body_sent(b);
-                    if !expects_payload && request.reset != Some(false) {
-                        self.reset.set(true);
-                    }
+                if body.is_some() && !expects_payload && request.reset != Some(false) {
+                    self.reset.set(true);
                 }
-                request.on_request_sent();
                 self.client.resume(false);
             }
         }
@@ -1053,7 +1046,6 @@ impl Writer {
         self.written += n;
         let room = c.socket.write(chunk.clone());
         c.socket.uncork();
-        self.request.on_body_sent(chunk);
         if !room && c.wait.get() == Wait::Headers {
             c.refresh();
         }
@@ -1061,7 +1053,6 @@ impl Writer {
     }
     fn end(&self) -> Result<()> {
         let c = &self.connection;
-        self.request.on_request_sent();
         c.writing.set(false);
         self.failed()?;
         if c.socket.destroyed() {

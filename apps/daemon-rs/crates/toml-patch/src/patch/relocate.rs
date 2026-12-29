@@ -42,11 +42,6 @@ fn has_leading_comment(group: Option<&Group>, member: &Node) -> bool {
 
 impl Patcher<'_> {
     pub fn relocate(&mut self, change: &Move) -> Result<()> {
-        if change.key.is_some() {
-            // Object keys are put in order at the very end.
-            self.object_moves.push(change.clone());
-            return Ok(());
-        }
         let Some(mut parent) = self.find(&change.path) else { return self.move_aot_entry(change) };
         if parent.has_item() {
             parent = parent.it();

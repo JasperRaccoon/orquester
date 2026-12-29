@@ -1,5 +1,5 @@
 /**
- * Filling an Agent Profile (spec §4.5) end to end at the service level, over temp homes: Import
+ * Filling an Agent Profile end to end at the service level, over temp homes: Import
  * from Global through the REAL Claude adapter (Global left byte for byte as it was), git / zip /
  * md scans through the real import store (a fake `git clone`), copy from another profile,
  * marketplace and Global plugins into the profile's own cache per agent, and export / import of a
@@ -11,10 +11,12 @@ import { createHash } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { inflateRawSync } from "node:zlib";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import type { AgentProfileSnapshot, ProfileItem, SessionProfileDetail } from "@orquester/api";
+import type { AddSessionProfilePluginRequest, AgentProfileSnapshot, ProfileItem, SessionProfileDetail } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
+import { write } from "../fs-testing.ts";
+import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import { ClaudeProfileAdapter } from "../agent-profile/adapters/claude/index.ts";
 import type { PluginSourceLocation, PortableItem } from "../agent-profile/adapters/types.ts";
 import { createProfileConverter } from "../agent-profile/convert.ts";
@@ -35,11 +37,6 @@ after(async () => {
 
 const SECRET = "ghp-THE-GLOBAL-SECRET-VALUE";
 const HEADER_SECRET = "Bearer HEADER-SECRET-VALUE";
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
 
 async function writeJson(path: string, value: unknown): Promise<void> {
   await write(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -126,7 +123,8 @@ async function harness(options: { global?: (claude: AgentProfileService) => Sess
       { name: "local-plug", description: "Local", version: "1.1.0", source: "./plugins/local-plug" },
       { name: "loose-plug", source: "./plugins/loose-plug" },
       { name: "remote-plug", source: { source: "github", repo: "acme/remote-plug" } },
-      { name: "npm-plug", source: { source: "npm", package: "x" } }
+      { name: "npm-plug", source: { source: "npm", package: "x" } },
+      { name: "root-plug", version: "", source: "./" }
     ]
   });
   await writeJson(join(market, "plugins", "local-plug", ".claude-plugin", "plugin.json"), { name: "local-plug", version: "1.1.0" });
@@ -145,15 +143,7 @@ async function harness(options: { global?: (claude: AgentProfileService) => Sess
 
   const claude = new ClaudeProfileAdapter(
     {
-      homes: {
-        home,
-        claudeDir,
-        claudeJson: join(home, ".claude.json"),
-        codexHome: join(home, ".codex"),
-        grokHome: join(home, ".grok"),
-        opencodeDir: join(home, ".config", "opencode"),
-        agentsSkillsDir: join(home, ".agents", "skills")
-      },
+      homes: resolveAgentHomes({}, home),
       appdir,
       bin: null,
       accountHomes: async () => [],
@@ -415,14 +405,20 @@ describe("Copy from profile", () => {
       itemIds: [await itemIdOf(h, "skill", "review"), await itemIdOf(h, "mcp", "github"), await itemIdOf(h, "plugin", "superpowers")],
       agents: ["claude", "grok"]
     });
+    const boxed = await h.service.createItem(from.id, filled.profile.revision, { kind: "mcp", mcp: { name: "boxed", transport: "stdio", command: "srv", runInBox: true } });
     const to = await h.service.create({ name: "To" });
     const copied = await h.service.copyFrom(to.id, {
       revision: "1",
       fromProfileId: from.id,
-      itemIds: filled.itemIds
+      itemIds: [...filled.itemIds, boxed.itemId!]
     });
     noSecrets(copied);
-    assert.equal(copied.itemIds.length, 3);
+    assert.equal(copied.itemIds.length, 4);
+    const runsInBox = (name: string) => {
+      const item = byName(copied.profile, "mcp", name);
+      return item?.kind === "mcp" && item.mcp.runInBox;
+    };
+    assert.deepEqual([runsInBox("boxed"), runsInBox("github")], [true, undefined]);
     assert.deepEqual(byName(copied.profile, "skill", "review")!.agents, ["claude", "grok"]);
     const resolved = await h.service.resolveForAgent(to.id, "claude");
     assert.equal(resolved.mcpServers[0]?.env.GITHUB_TOKEN, SECRET);
@@ -496,6 +492,119 @@ describe("Plugins into the profile's own cache", () => {
     // Claude's account `plugins/` (the Global one) is untouched.
     assert.deepEqual((await readdir(join(h.claudeDir, "plugins", "cache"))).sort(), ["acme"]);
     assert.deepEqual(await readdir(join(h.claudeDir, "plugins", "cache", "acme")), ["superpowers"]);
+  });
+
+  it("Claude: what the catalogue entry declares of a plugin is in the manifest of the profile's copy, from its marketplace or from Global", async () => {
+    const h = await harness();
+    const plugins = join(h.claudeDir, "plugins");
+    const market = join(plugins, "marketplaces", "acme");
+    const hook = (command: string) => [{ hooks: [{ type: "command", command }] }];
+    const declared = { hooks: { Stop: hook("entry") }, mcpServers: { db: { command: "db-mcp" } }, skills: ["./packs/"] };
+    const entry = (name: string, patch: object) => ({ name, source: `./plugins/${name}`, ...declared, ...patch });
+    await writeJson(join(market, ".claude-plugin", "marketplace.json"), {
+      plugins: [entry("loose-plug", { strict: false }), entry("local-plug", { commands: "./extra/x.md", agents: "./more.md" }), entry("own-plug", { strict: false }), entry("superpowers", {})]
+    });
+    const own = { name: "local-plug", skills: "./own/", hooks: { Stop: hook("own"), Start: hook("own") } };
+    await writeJson(join(market, "plugins", "local-plug", ".claude-plugin", "plugin.json"), own);
+    await write(join(market, "plugins", "local-plug", "agents", "lead.md"), "x");
+    await writeJson(join(market, "plugins", "own-plug", ".claude-plugin", "plugin.json"), { ...own, name: "own-plug" });
+    await rm(join(plugins, "cache", "acme", "superpowers", "2.0.0", ".claude-plugin"), { recursive: true });
+
+    const profile = await h.service.create({ name: "Declared" });
+    const layout = profileLayout(join(h.appdir, "daemon", "session-profiles", "profiles", profile.id));
+    let revision = "1";
+    const added = async (name: string, source: AddSessionProfilePluginRequest["source"]) => {
+      const result = await h.service.addPlugin(profile.id, { revision, agent: "claude", source });
+      revision = result.profile.revision;
+      return JSON.parse(await readFile(join(layout.pluginCacheDir(byName(result.profile, "plugin", name)!.id), ".claude-plugin", "plugin.json"), "utf8"));
+    };
+    const fromMarket = (plugin: string) => added(plugin, { type: "marketplace", marketplace: "acme", plugin });
+    assert.deepEqual(await fromMarket("loose-plug"), { name: "loose-plug", version: "fedcba987654", ...declared });
+    // With a manifest of its own the entry's paths are added and its hooks replace the same event's; its MCP servers do not apply.
+    assert.deepEqual(await fromMarket("local-plug"), {
+      name: "local-plug",
+      version: "fedcba987654",
+      skills: ["./own/", "./packs/"],
+      hooks: { Stop: hook("entry"), Start: hook("own") },
+      commands: ["./commands/", "./extra/x.md"],
+      agents: ["./agents/lead.md", "./more.md"]
+    });
+    assert.deepEqual(await fromMarket("own-plug"), { ...own, name: "own-plug" }, "a strict: false entry adds nothing to a manifest");
+    assert.deepEqual(await added("superpowers", { type: "global", itemId: await itemIdOf(h, "plugin", "superpowers") }), { name: "superpowers", version: "2.0.0", ...declared });
+  });
+
+  it("Claude: of a plugin at its marketplace's root a profile's copy has only the skills the catalogue entry lists", async () => {
+    const h = await harness();
+    const market = join(h.claudeDir, "plugins", "marketplaces", "acme");
+    await writeJson(join(market, ".claude-plugin", "marketplace.json"), { plugins: [{ name: "some", source: "./", strict: false, skills: ["./skills/a"] }] });
+    for (const path of ["skills/a/SKILL.md", "skills/b/SKILL.md", "skills/b/shared.md"]) await write(join(market, path), "x");
+    const profile = await h.service.create({ name: "Listed" });
+    const added = await h.service.addPlugin(profile.id, { revision: "1", agent: "claude", source: { type: "marketplace", marketplace: "acme", plugin: "some" } });
+    const cache = profileLayout(join(h.appdir, "daemon", "session-profiles", "profiles", profile.id)).pluginCacheDir(byName(added.profile, "plugin", "some")!.id);
+    assert.deepEqual(await readdir(join(cache, "skills", "a")), ["SKILL.md"]);
+    assert.deepEqual(await readdir(join(cache, "skills", "b")), ["shared.md"]);
+    assert.deepEqual(JSON.parse(await readFile(join(cache, ".claude-plugin", "plugin.json"), "utf8")).skills, ["./skills/a"]);
+    assert.equal(await readFile(join(market, "skills", "b", "SKILL.md"), "utf8"), "x", "the marketplace's own files stay");
+  });
+
+  it("Claude: an event the catalogue entry declares hooks for runs none of the plugin's own hook files in a profile's copy", async () => {
+    const h = await harness();
+    const market = join(h.claudeDir, "plugins", "marketplaces", "acme");
+    const plugin = join(market, "plugins", "hooked");
+    const hook = (command: string) => [{ hooks: [{ type: "command", command }] }];
+    const entryHooks = { Stop: hook("entry") };
+    const ownHooks = { Stop: hook("own"), Start: hook("own") };
+    await writeJson(join(market, ".claude-plugin", "marketplace.json"), { plugins: [{ name: "hooked", source: "./plugins/hooked", hooks: entryHooks }] });
+    await writeJson(join(plugin, ".claude-plugin", "plugin.json"), { name: "hooked", hooks: ["./extra.json", ownHooks] });
+    for (const file of ["hooks/hooks.json", "extra.json"]) await writeJson(join(plugin, file), { description: file, hooks: ownHooks });
+    const profile = await h.service.create({ name: "Hooked" });
+    const added = await h.service.addPlugin(profile.id, { revision: "1", agent: "claude", source: { type: "marketplace", marketplace: "acme", plugin: "hooked" } });
+    const cache = profileLayout(join(h.appdir, "daemon", "session-profiles", "profiles", profile.id)).pluginCacheDir(byName(added.profile, "plugin", "hooked")!.id);
+    const read = async (path: string) => JSON.parse(await readFile(path, "utf8"));
+    const kept = { Start: ownHooks.Start };
+    assert.deepEqual((await read(join(cache, ".claude-plugin", "plugin.json"))).hooks, ["./extra.json", kept, entryHooks]);
+    for (const file of ["hooks/hooks.json", "extra.json"]) {
+      assert.deepEqual(await read(join(cache, file)), { description: file, hooks: kept });
+      assert.deepEqual((await read(join(plugin, file))).hooks, ownHooks, "the marketplace's own files stay");
+    }
+  });
+
+  it("a plugin at the root of its marketplace's checkout comes without the checkout's .git, nor does an export hold one", async () => {
+    const h = await harness();
+    const market = join(h.claudeDir, "plugins", "marketplaces", "acme");
+    await write(join(market, ".git", "config"), "[remote]\n");
+    await symlink("HEAD", join(market, ".git", "ORIG_HEAD"));
+    const source = { type: "marketplace", marketplace: "acme", plugin: "root-plug" } as const;
+    // The catalogue alone describes it, then a manifest of its own does.
+    for (const manifest of [false, true]) {
+      if (manifest) await writeJson(join(market, ".claude-plugin", "plugin.json"), { name: "root-plug" });
+      const profile = await h.service.create({ name: `Root ${manifest}` });
+      const added = await h.service.addPlugin(profile.id, { revision: "1", agent: "claude", source });
+      const item = byName(added.profile, "plugin", "root-plug")!;
+      assert.ok(item.kind === "plugin" && item.plugin.source?.commit === "fedcba9876543210fedcba9876543210fedcba98");
+      const cache = profileLayout(join(h.appdir, "daemon", "session-profiles", "profiles", profile.id)).pluginCacheDir(item.id);
+      assert.deepEqual((await readdir(cache)).sort(), [".claude-plugin", "plugins"]);
+
+      await write(join(cache, ".git", "config"), "[remote]\n");
+      const { fileName, data } = await h.service.exportProfile(profile.id);
+      await writeFile(join(h.root, fileName), data);
+      const paths = (await readZipEntries(join(h.root, fileName))).map((entry) => entry.path);
+      assert.deepEqual(paths.filter((path) => path.includes(".git/")), []);
+    }
+  });
+
+  it("a plugin whose catalogue or manifest has a blank version or description is added without it", async () => {
+    const h = await harness();
+    await writeJson(join(h.claudeDir, "plugins", "marketplaces", "acme", ".claude-plugin", "plugin.json"), { name: "root-plug", version: " ", description: "" });
+    await writeJson(join(h.claudeDir, "plugins", "cache", "acme", "superpowers", "2.0.0", ".claude-plugin", "plugin.json"), { name: "superpowers", description: "" });
+    const profile = await h.service.create({ name: "Blank" });
+    const added = await h.service.addPlugin(profile.id, { revision: "1", agent: "claude", source: { type: "marketplace", marketplace: "acme", plugin: "root-plug" } });
+    const item = byName(added.profile, "plugin", "root-plug")!;
+    assert.equal(item.kind === "plugin" && item.plugin.version, "fedcba987654", "the checkout's commit stands in for the version");
+    assert.equal(item.description, undefined);
+    const global = { type: "global", itemId: await itemIdOf(h, "plugin", "superpowers") } as const;
+    const both = await h.service.addPlugin(profile.id, { revision: added.profile.revision, agent: "claude", source: global });
+    assert.equal(byName(both.profile, "plugin", "superpowers")!.description, undefined);
   });
 
   it("Codex, Grok and OpenCode: version root, a remote marketplace's catalogue, a Global plugin file; symlinks refused", async () => {
@@ -612,9 +721,9 @@ describe("Export and import of a profile", () => {
     });
     const { fileName, data } = await h.service.exportProfile(profile.id);
     assert.equal(fileName, "exported.agent-profile.zip");
-    noSecrets(data.toString("latin1"));
     const zipPath = join(h.root, fileName);
     await writeFile(zipPath, data);
+    for (const entry of await readZipEntries(zipPath)) noSecrets(entry.data.toString("utf8"));
 
     const imported = await h.service.importProfile(fileName, zipPath);
     noSecrets(imported);
@@ -648,7 +757,7 @@ describe("Export and import of a profile", () => {
           name: "local",
           transport: "stdio",
           command: "mcp-server",
-          args: ["--token", "tok_ARG_SECRET", "--api-key=key_SECRET", "-e", "GITHUB_TOKEN=ghp_ENV_SECRET", "--verbose", "plain", "--port", "8080"]
+          args: ["--token", "tok_ARG_SECRET", "--api-key=key_SECRET", "-e", "GITHUB_TOKEN=ghp_ENV_SECRET", "--env=API_TOKEN=tok2 SECRET", "--password=pw3 SECRET", "-e", "PASSWORD=pw4 SECRET", "--verbose", "plain", "--port", "8080"]
         }
       },
       {
@@ -661,6 +770,12 @@ describe("Export and import of a profile", () => {
         agents: ["claude"],
         name: "notify",
         hook: { event: "Stop", command: 'curl -H "Authorization: Bearer bearer_SECRET" "https://hooks.example.com/x?token=hook_SECRET" --password=pw2_SECRET --retry 2' }
+      },
+      {
+        kind: "hook",
+        agents: ["claude"],
+        name: "quoted",
+        hook: { event: "Stop", command: `docker run -e "GITHUB_TOKEN=ghp2 SECRET" --env=API_KEY=key2_SECRET img && bash -c 'API_KEY=key3_SECRET run --fast'` }
       }
     ] as const) {
       revision = (await h.service.createItem(profile.id, revision, draft as never)).profile.revision;
@@ -670,22 +785,24 @@ describe("Export and import of a profile", () => {
     await writeFile(zipPath, data);
     const entries = await readZipEntries(zipPath);
     const text = entries.map((entry) => entry.data.toString("utf8")).join("\n");
-    for (const secret of ["tok_ARG_SECRET", "key_SECRET", "ghp_ENV_SECRET", "pw_SECRET", "q_SECRET", "bearer_SECRET", "hook_SECRET", "pw2_SECRET"]) {
+    for (const secret of ["tok_ARG_SECRET", "key_SECRET", "ghp_ENV_SECRET", "pw_SECRET", "q_SECRET", "bearer_SECRET", "hook_SECRET", "pw2_SECRET", " SECRET", "key2_SECRET", "key3_SECRET"]) {
       assert.ok(!text.includes(secret), secret);
     }
     const manifest = JSON.parse(entries.find((entry) => entry.path === "profile.json")!.data.toString("utf8"));
     const record = (name: string) => manifest.items.find((item: { name: string }) => item.name === name);
-    assert.deepEqual(record("local").mcp.args, ["--token", "REDACTED", "--api-key=REDACTED", "-e", "GITHUB_TOKEN=REDACTED", "--verbose", "plain", "--port", "8080"]);
+    assert.deepEqual(record("local").mcp.args, ["--token", "REDACTED", "--api-key=REDACTED", "-e", "GITHUB_TOKEN=REDACTED", "--env=API_TOKEN=REDACTED", "--password=REDACTED", "-e", "PASSWORD=REDACTED", "--verbose", "plain", "--port", "8080"]);
     assert.equal(record("web").mcp.url, "https://REDACTED@mcp.example.com/sse?api_key=REDACTED&team=eng");
     assert.equal(
       record("notify").hook.command,
       'curl -H "Authorization: Bearer REDACTED" "https://hooks.example.com/x?token=REDACTED" --password=REDACTED --retry 2'
     );
+    assert.equal(record("quoted").hook.command, `docker run -e "GITHUB_TOKEN=REDACTED" --env=API_KEY=REDACTED img && bash -c 'API_KEY=REDACTED run --fast'`);
     const marker = JSON.parse(entries.find((entry) => entry.path === "orquester-export.json")!.data.toString("utf8"));
     assert.deepEqual(marker.redacted, [
       'MCP server "local": its arguments',
       'MCP server "web": its URL',
-      'hook "notify": its command'
+      'hook "notify": its command',
+      'hook "quoted": its command'
     ]);
     // The profile itself is untouched.
     const kept = await h.service.readItem(profile.id, (await h.service.get(profile.id)).items.find((item) => item.name === "web")!.id);
@@ -693,6 +810,57 @@ describe("Export and import of a profile", () => {
 
     const imported = await h.service.importProfile(fileName, zipPath);
     assert.match(imported.notes.join(" "), /replaced with REDACTED.*MCP server "local": its arguments.*hook "notify": its command/);
+  });
+
+  it("redacts a credential in every shape a command line or an advanced setting gives it", async () => {
+    const h = await harness();
+    const profile = await h.service.create({ name: "Shapes" });
+    let revision = profile.revision;
+    const commands: [string, string][] = [
+      ["(TOKEN=s3cret run)", "(TOKEN=REDACTED run)"],
+      ["cd x;TOKEN=s3cret run", "cd x;TOKEN=REDACTED run"],
+      [`export TOKEN="s3cret"; (run --token s3cret)`, `export TOKEN=REDACTED; (run --token REDACTED)`],
+      ["docker run --env FOO=1,TOKEN=s3cret img", "docker run --env FOO=1,TOKEN=REDACTED img"],
+      [`TOKEN=x"y s3cret" run "a b"`, `TOKEN=REDACTED run "a b"`],
+      [`run --token x's3cret z' "a b"`, `run --token REDACTED "a b"`],
+      ["run --token \\\n  s3cret --fast", "run --token \\\n  REDACTED --fast"],
+      [`curl -d '{"token":"s3cret","n":1}' x`, `curl -d '{"token":"REDACTED","n":1}' x`],
+      [`curl -d "{\\"token\\": \\"s3cret\\"}" x`, `curl -d "{\\"token\\": \\"REDACTED\\"}" x`],
+      [`curl -u "user:s3cret x" y`, `curl -u "user:REDACTED" y`],
+      ["curl -su user:s3cret --proxy-user=me:s3cret y", "curl -su user:REDACTED --proxy-user=me:REDACTED y"],
+      ["curl 'https://h.test/x?a=1&token=s3cret&team=eng' -u me", "curl 'https://h.test/x?a=1&token=REDACTED&team=eng' -u me"]
+    ];
+    const args = { args: ["--token", "s3cret", ["-u", "me:s3cret"], { apiKey: "s3cret" }, "--port", "80"], tokens: ["s3cret", ["s3cret"], 1] };
+    for (const draft of [
+      ...commands.map(([command], index) => ({ kind: "hook", agents: ["claude"], name: `h${index}`, hook: { event: "Stop", command } })),
+      { kind: "mcp", agents: "all", mcp: { name: "server", transport: "stdio", command: "run", advanced: args } }
+    ]) {
+      revision = (await h.service.createItem(profile.id, revision, draft as never)).profile.revision;
+    }
+    const { fileName, data } = await h.service.exportProfile(profile.id);
+    const zipPath = join(h.root, fileName);
+    await writeFile(zipPath, data);
+    const manifest = JSON.parse((await readZipEntries(zipPath)).find((entry) => entry.path === "profile.json")!.data.toString("utf8"));
+    const record = (name: string) => manifest.items.find((item: { name: string }) => item.name === name);
+    assert.deepEqual(commands.map((_, index) => record(`h${index}`).hook.command), commands.map(([, redacted]) => redacted));
+    assert.deepEqual(record("server").mcp.advanced, { args: ["--token", "REDACTED", ["-u", "me:REDACTED"], { apiKey: "REDACTED" }, "--port", "80"], tokens: ["REDACTED", ["REDACTED"], 1] });
+  });
+
+  it("imports the export of a profile with thousands of files", async () => {
+    const h = await harness();
+    const profile = await h.service.create({ name: "Big" });
+    const added = await h.service.addPlugin(profile.id, { revision: "1", agent: "claude", source: { type: "global", itemId: await itemIdOf(h, "plugin", "superpowers") } });
+    const filesOf = (detail: SessionProfileDetail) => {
+      const layout = profileLayout(join(h.appdir, "daemon", "session-profiles", "profiles", detail.id));
+      return join(layout.pluginCacheDir(byName(detail, "plugin", "superpowers")!.id), "many");
+    };
+    await mkdir(filesOf(added.profile));
+    for (let i = 0; i < 5001; i++) await writeFile(join(filesOf(added.profile), `${i}.txt`), "");
+    const { fileName, data } = await h.service.exportProfile(profile.id);
+    const zipPath = join(h.root, fileName);
+    await writeFile(zipPath, data);
+    const imported = await h.service.importProfile(fileName, zipPath);
+    assert.equal((await readdir(filesOf(imported.profile))).length, 5001);
   });
 
   it("an import never makes a managed profile nor carries the managed-only no-built-in-tools setting; a managed profile is never exported or copied from", async () => {

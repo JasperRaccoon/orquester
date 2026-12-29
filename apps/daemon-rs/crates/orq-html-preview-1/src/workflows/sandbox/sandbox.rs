@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/sandbox/sandbox.ts
 //!
-//! Automated workflows: the sandbox runner the code and shell blocks run through (spec §5.6, §5.8).
+//! Automated workflows: the sandbox runner the code and shell blocks run through.
 //!
 //! `spawn()` lays the attempt out on disk and starts `runner.mjs` DETACHED (a session and process group of its own, stdio on /dev/null), so the attempt
 //! survives a daemon restart and its exit is recorded on disk whether or not the daemon is up:
@@ -26,6 +26,7 @@ use super::proc::{is_same_process_alive, read_starttime, signal_group_if_ours};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::WORKFLOW_LIMITS;
 use orq_config_3::config_pkg::ShellKind;
+use orq_root_3::workflows::sandbox::log_reader::file_size;
 use orq_workflows_1::workflows::contracts::{
     Clock, ClockTimer, SandboxExit, SandboxHandle, SandboxKind, SandboxResult, SandboxRunner, SandboxSpawnRequest, SandboxWaitOptions, WorkflowLogger,
 };
@@ -49,7 +50,7 @@ pub use orq_workflows_1::workflows::contracts::SandboxRunner as DetailedSandboxR
 
 static SANDBOX_RUNNER_PATH: LazyLock<String> = LazyLock::new(|| rt::assets::path("workflows/sandbox/runner.mjs"));
 
-/// SIGTERM → SIGKILL grace, the runner's and `kill()`'s (spec §5.6).
+/// SIGTERM → SIGKILL grace, the runner's and `kill()`'s.
 const SANDBOX_KILL_GRACE_MS: i64 = 5_000;
 /// How far past the deadline + grace `wait()` steps in for a runner that did not.
 const SANDBOX_DEADLINE_BACKSTOP_MS: i64 = 10_000;
@@ -77,7 +78,7 @@ impl Clock for RealClock {
     }
 }
 
-fn clamp_memory_mb(value: Option<i64>) -> i64 {
+pub fn clamp_memory_mb(value: Option<i64>) -> i64 {
     let limits = WORKFLOW_LIMITS.code_memory_mb;
     value.map_or(limits.default, |value| value.max(limits.min).min(limits.max))
 }
@@ -93,11 +94,8 @@ async fn read_json(path: &str) -> Option<Value> {
     json::parse(&fs::read_file_to_string(path).await.ok()?).ok()
 }
 
-async fn file_size(path: &str) -> i64 {
-    fs::stat(path).await.map_or(0, |stats| stats.size)
-}
-
-fn parse_result(value: Option<&Value>) -> Option<SandboxResult> {
+/// The result shape the executors read out of `result.json`; `None` for anything else.
+pub fn parse_result(value: Option<&Value>) -> Option<SandboxResult> {
     let record = json::record(value)?;
     if record.get("stop") == Some(&Value::Bool(true)) {
         return Some(SandboxResult::Stop { reason: text(record, "reason") });
@@ -221,7 +219,7 @@ impl Runner {
         // a moment at most.
         let ready = join(&[&handle.attempt_dir, "runner.json"]);
         let ready_by = self.now() + RUNNER_READY_TIMEOUT_MS as f64;
-        while fs::stat(&ready).await.is_err() && is_alive(handle) && self.now() < ready_by {
+        while !fs::exists(&ready).await && is_alive(handle) && self.now() < ready_by {
             self.sleep(10).await;
         }
         // The runner leads a group of its own (itself); its SIGTERM handler ends the work's group, SIGKILLs it after the grace and records the exit.
@@ -274,20 +272,30 @@ impl Runner {
             json::delete(spec, "memoryMb");
         }
         write_json_atomic(&at("spec.json"), &spec).await?;
-        let private = || WriteFileOptions::new().mode(0o600);
-        if code {
-            fs::write_file_with(&at("block.mjs"), &request.source, private()).await?;
-            fs::write_file_with(&at("input.json"), json::stringify(&request.input.unwrap_or_default()), private()).await?;
-        } else {
-            fs::write_file_with(&at("script.sh"), &request.source, private()).await?;
-        }
-
-        let child = process::spawn(
-            &process::node_path(),
-            &[SANDBOX_RUNNER_PATH.as_str(), &attempt_dir],
-            SpawnOptions { cwd: Some(request.cwd), env: Some(env), detached: true, stdio: Stdio::Ignore.into(), ..Default::default() },
-        )?;
-        child.spawned().await?;
+        let started = async {
+            let private = || WriteFileOptions::new().mode(0o600);
+            if code {
+                fs::write_file_with(&at("block.mjs"), &request.source, private()).await?;
+                fs::write_file_with(&at("input.json"), json::stringify(&request.input.unwrap_or_default()), private()).await?;
+            } else {
+                fs::write_file_with(&at("script.sh"), &request.source, private()).await?;
+            }
+            let child = process::spawn(
+                &process::node_path(),
+                &[SANDBOX_RUNNER_PATH.as_str(), &attempt_dir],
+                SpawnOptions { cwd: Some(request.cwd), env: Some(env), detached: true, stdio: Stdio::Ignore.into(), ..Default::default() },
+            )?;
+            child.spawned().await?;
+            Ok::<_, Error>(child)
+        };
+        let child = match started.await {
+            Ok(child) => child,
+            Err(error) => {
+                // Only a runner that started deletes it, and it holds the secrets.
+                _ = fs::rm(&at("input.json"), RmOptions::FORCE).await;
+                return Err(error);
+            }
+        };
         let Some(pid) = child.pid else {
             return Err(Error::new("The sandbox runner did not start."));
         };
@@ -427,16 +435,26 @@ impl Waiting {
         exit
     }
 
+    /// The recorded exit; the backstop's SIGTERM, which a runner records as a cancel, is the timeout it stands for.
+    async fn recorded(&self) -> Option<SandboxExitDetail> {
+        let mut exit = read_sandbox_exit(&self.handle.attempt_dir).await?;
+        if exit.cancelled == Some(true) && self.timed_out_by_backstop.get() && !self.opts.signal.aborted() {
+            exit.timed_out = true;
+            exit.cancelled = Some(false);
+        }
+        Some(exit)
+    }
+
     async fn check(self: &Rc<Self>) {
         self.report_logs().await;
-        if let Some(exit) = read_sandbox_exit(&self.handle.attempt_dir).await {
+        if let Some(exit) = self.recorded().await {
             self.report_logs().await;
             self.finish(exit);
             return;
         }
         if !is_alive(&self.handle) {
             // exit.json is written just before the runner exits: read once more past that race.
-            let exit = match read_sandbox_exit(&self.handle.attempt_dir).await {
+            let exit = match self.recorded().await {
                 Some(late) => late,
                 None => self.interrupted().await,
             };

@@ -45,7 +45,7 @@ struct Inner {
     interception_enabled: bool,
     handled: Cell<bool>,
     actions: RefCell<Vec<InterceptAction>>,
-    client: RefCell<Option<Rc<CdpCDPSession>>>,
+    client: Option<Rc<CdpCDPSession>>,
     frame: Option<Rc<Frame>>,
     is_navigation_request: bool,
     url: String,
@@ -89,7 +89,7 @@ impl HTTPRequest {
             interception_enabled,
             handled: Cell::new(false),
             actions: RefCell::default(),
-            client: RefCell::new(client),
+            client,
             frame,
             url: format!("{}{}", text_or_empty(request, "url"), text_or_empty(request, "urlFragment")),
             resource_type: kind.unwrap_or("other").to_lowercase(),
@@ -211,7 +211,7 @@ impl HTTPRequest {
             let params = params(id.unwrap_or_default())?;
             self.0.handled.set(true);
             ensure(id.is_some(), || format!("HTTPRequest is missing _interceptionId needed for {method}"))?;
-            Ok(self.client().map(|c| c.call(method, defined(params))))
+            Ok(self.0.client.as_ref().map(|c| c.call(method, defined(params))))
         })();
         let answer = match sent {
             Ok(Some(a)) => a,
@@ -231,12 +231,6 @@ impl HTTPRequest {
         })
     }
 
-    pub(crate) fn client(&self) -> Option<Rc<CdpCDPSession>> {
-        self.0.client.borrow().clone()
-    }
-    pub(crate) fn set_client(&self, client: &Rc<CdpCDPSession>) {
-        let _old = self.0.client.replace(Some(client.clone()));
-    }
     pub(crate) fn update_headers(&self, headers: &Value) {
         let mut own = self.0.headers.borrow_mut();
         for (name, value) in headers.as_object().into_iter().flatten() {

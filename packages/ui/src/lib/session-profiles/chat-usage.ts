@@ -1,6 +1,6 @@
 /**
  * Agent Profiles — which chats use a profile, from the session summaries the client holds
- * (`SessionSummary.profileId`, spec 2026-10-18 §5.6). The summary comes off the daemon's wire
+ * (`SessionSummary.profileId`). The summary comes off the daemon's wire
  * unvalidated, so the field is read here and nowhere else: anything but a sane id is Global.
  */
 

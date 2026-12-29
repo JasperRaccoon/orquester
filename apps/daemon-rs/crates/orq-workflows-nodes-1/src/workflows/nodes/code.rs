@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/code.ts
 //!
-//! The Code block: the user's JavaScript module in the sandbox (spec §4, §5.6). input.json = the expression context + the resolved
+//! The Code block: the user's JavaScript module in the sandbox. input.json = the expression context + the resolved
 //! secrets; `stop()` ends the run as stopped; a throw fails the block with its message and stack.
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{WorkflowBlockError, WorkflowBlockErrorKind, WorkflowNodeType};

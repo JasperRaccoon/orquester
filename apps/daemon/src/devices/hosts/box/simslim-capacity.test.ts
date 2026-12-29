@@ -25,30 +25,22 @@ describe("simulatorCapacity", () => {
     assert.equal(simulatorCapacity({ settingCap: 4, hostBytes: MAC_24, slim: true, top: null, leased: 0 }).total, 4);
     assert.deepEqual(simulatorCapacity({ settingCap: 5, hostBytes: null, slim: true, top: null, leased: 0 }), {
       total: 5,
-      perSimBytes: 2 * GiB,
-      byMemory: null,
-      roomNow: null
+      perSimBytes: 2 * GiB
     });
   });
 
   it("admits only while `top` shows headroom: other simulators' memory counts", () => {
     // Two slim leases measured at 0.9 GB each: 16 GB usable − 2 × (0.9 + 1) leaves room for 6 more.
     const leasedTwo = top(sim(0.9 * GiB, true, "A"), sim(0.9 * GiB, true, "B"));
-    assert.deepEqual(simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: leasedTwo, leased: 2 }), {
-      total: 8,
-      perSimBytes: 2 * GiB,
-      byMemory: 8,
-      roomNow: 6
-    });
+    assert.deepEqual(simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: leasedTwo, leased: 2 }), { total: 8, perSimBytes: 2 * GiB });
+    assert.equal(simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: leasedTwo, leased: 0 }).total, 6);
     // The owner's stock simulator on their Mac (4 GB + 1) takes 2.5 slim budgets.
     const withOwners = top(sim(0.9 * GiB, true, "A"), sim(0.9 * GiB, true, "B"), sim(4 * GiB, false, "MINE"));
-    const owners = simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: withOwners, leased: 2 });
-    assert.equal(owners.roomNow, 3);
-    assert.equal(owners.total, 5);
+    assert.equal(simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: withOwners, leased: 2 }).total, 5);
     // Apps that grew to 2.4 GB each: no room now, and the measured budget lowers the ceiling below the 5 running.
     const heavy = top(...Array.from({ length: 5 }, (_, i) => sim(2.4 * GiB, true, `H${i}`)));
-    const full = simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: heavy, leased: 5 });
-    assert.deepEqual([full.roomNow, full.byMemory, full.total], [0, 4, 4]);
+    const full = (leased: number) => simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: heavy, leased }).total;
+    assert.deepEqual([full(0), full(5)], [0, 4]);
   });
 
   it("budgets what this host's simulators really measure when it is more than the default", () => {
@@ -56,7 +48,7 @@ describe("simulatorCapacity", () => {
     assert.equal(simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: measured, leased: 2 }).perSimBytes, 2.5 * GiB);
     assert.equal(simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: false, top: measured, leased: 2 }).perSimBytes, 6 * GiB);
     assert.equal(simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: top(sim(0.7 * GiB, true)), leased: 1 }).perSimBytes, 2 * GiB, "never below the default");
-    assert.equal(simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: measured, leased: 2 }).byMemory, 6);
+    assert.equal(simulatorCapacity({ settingCap: 16, hostBytes: MAC_24, slim: true, top: measured, leased: 6 }).total, 6, "the ceiling by memory");
   });
 
   it("never goes below zero", () => {

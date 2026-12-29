@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import type { AgentProfileSnapshot, ProfileImportCandidate, ProfileItem } from "@orquester/api";
 
+import { profileItem as item } from "../../../../lib/agent-profile/fixtures.test-helpers";
 import { isAbort, profileError, profileErrorPlacement } from "./errors";
 import { hookDraftFromForm, initialHookForm, validateHookForm } from "./hook.logic";
 import {
@@ -20,7 +21,6 @@ import {
   uploadFileError
 } from "./import.logic";
 import { overwriteInstructions } from "./instructions.logic";
-
 import {
   initialMarketplaceForm,
   marketplaceDraftFromForm,
@@ -53,20 +53,6 @@ test("hook: the agent's events, an unlisted event on disk kept selectable, valid
   assert.equal(validateHookForm("claude", edit).valid, true);
   assert.equal(validateHookForm("claude", { ...edit, event: "Custom" }, "Custom").valid, true);
 });
-
-function item(overrides: Partial<ProfileItem> & { id: string; kind: ProfileItem["kind"]; name: string }): ProfileItem {
-  return {
-    enabled: true,
-    toggleable: true,
-    editable: true,
-    deletable: true,
-    locked: false,
-    source: { type: "user", label: "User" },
-    revision: "r",
-    warnings: [],
-    ...overrides
-  };
-}
 
 function snapshot(items: ProfileItem[]): AgentProfileSnapshot {
   return {

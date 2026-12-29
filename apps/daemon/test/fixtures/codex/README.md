@@ -60,7 +60,7 @@ over every file as the last step of redaction and fails the run rather than writ
 | `07-thread-resume-new-process.ndjson` | 7 | process A: `thread/start` + `turn/start`, exit. process B: `initialize`, `thread/resume`, `thread/turns/list`, `turn/start` | Resume across a fresh `codex app-server`, including that `excludeTurns:true` returns `turns: []` and history must be hydrated with `thread/turns/list`. The follow-up turn recalls the codeword, proving the context really came back. |
 | `08-compaction.ndjson` | 8 | `turn/start`, `thread/compact/start`, `turn/start` | Native compaction, and the fact that it runs as a whole extra turn. |
 | `09-plan-mode-and-per-turn-overrides.ndjson` | 9 | turn A with `collaborationMode:{mode:"plan"}`; turn B with `model`/`effort`/`serviceTier`; turn C with none of them | Plan mode (`item/plan/delta`, the `plan` item) and the stickiness of every per-turn override. |
-| `10-probe-no-turn.ndjson` | 10 | `initialize`, `account/read`, `model/list`, `skills/list`, `account/rateLimits/read`, `account/usage/read`, `config/read`, `configRequirements/read`, `getAuthStatus`, `hooks/list`, `experimentalFeature/list`, `permissionProfile/list`, `collaborationMode/list`, `thread/list`, `mcpServerStatus/list` | Everything the §4.5 probe needs, with no turn and no tokens spent. |
+| `10-probe-no-turn.ndjson` | 10 | `initialize`, `account/read`, `model/list`, `skills/list`, `account/rateLimits/read`, `account/usage/read`, `config/read`, `configRequirements/read`, `getAuthStatus`, `hooks/list`, `experimentalFeature/list`, `permissionProfile/list`, `collaborationMode/list`, `thread/list`, `mcpServerStatus/list` | Everything the probe needs, with no turn and no tokens spent. |
 | `11-turn-diff-workspace-write.ndjson` | 11 | `thread/start` (`sandbox:"danger-full-access"`) + one `turn/start` making two edits | Cumulative `turn/diff/updated`. Uses full access because of the host's bubblewrap failure (see the file's note). |
 | `12-rollback-and-revert.ndjson` | 12 | two turns, `thread/turns/list`, `thread/rollback`, `thread/turns/list`, `thread/revert`, `thread/turns/list` | Both rollback paths on a `historyMode:"paginated"` thread — one fails, one works. |
 | `13-error-envelopes.ndjson` | 13 | an unknown method; a wrong param type; a missing required param; a bad model on `thread/start` and on `turn/start`; `turn/interrupt` for an unknown turn; a server→client approval answered `-32601` | Every error shape, request-level and turn-level. |
@@ -68,7 +68,7 @@ over every file as the last step of redaction and fails the run rather than writ
 | `15-mcp-elicitation-approval.ndjson` | extra | two `turn/start`s driving a write-capable MCP tool; answers `mcpServer/elicitation/request` `accept` then `decline` | The fifth server→client request T3 implements, which none of the 14 listed scenarios reaches. |
 
 `15` is beyond the requested list; it is here because `mcpServer/elicitation/request` is one of
-the five handlers the Codex adapter must implement (§4.5) and nothing else in the set triggers it.
+the five handlers the Codex adapter must implement and nothing else in the set triggers it.
 
 ### What the set covers
 
@@ -103,8 +103,9 @@ Never observed, although the catalogue defines them: `item/reasoning/textDelta`,
 
 # Protocol observations
 
-Everything below is a difference between **codex-cli 0.154.0's real behaviour** and what spec
-§4.5 (Codex) or T3 Code's `CodexSessionRuntime.ts` / `CodexAdapter.ts` assume. Frames are quoted
+Everything below is a difference between **codex-cli 0.154.0's real behaviour** and what the
+original spec (a design document no longer in the tree, "the spec" here) or T3 Code's
+`CodexSessionRuntime.ts` / `CodexAdapter.ts` assume. Frames are quoted
 verbatim from the files in this directory. This is the section to read before writing the
 adapter.
 
@@ -164,7 +165,7 @@ Every `item/commandExecution/requestApproval` in `02-…`/`03-…` carries:
 
 Four consequences:
 
-1. **`availableDecisions` is real and should drive §4.3's per-request `options`.** It is missing
+1. **`availableDecisions` is real and should drive the per-request `options`.** It is missing
    from the *stable* `generate-ts` output — only `--experimental` declares it — which is why the
    committed bindings are the experimental ones (see `../../src/agent-host/adapters/codex/_generated/README.md`).
 2. **The advertised set is narrower than the type.** `CommandExecutionApprovalDecision` is
@@ -176,7 +177,7 @@ Four consequences:
    *presentation* hint, not a validation whitelist. Render from it; do not gate on it.
 4. **There is a structured decision arm nobody implements.**
    `{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["ls","-1"]}}` — "allow this command
-   shape permanently" — is the nearest thing Codex has to §4.3's `acceptAlways`, and the server
+   shape permanently" — is the nearest thing Codex has to the `acceptAlways`, and the server
    offers it first-class, paired with `proposedExecpolicyAmendment` in the params. The spec's rule
    ("Codex downgrades `acceptAlways` to `acceptForSession`") loses a capability the CLI now has.
    There is a matching `{"applyNetworkPolicyAmendment":…}` arm with a
@@ -232,14 +233,14 @@ be rendered by joining on `itemId`, not from the request alone:
 {"method":"thread/status/changed","params":{"threadId":"…","status":{"type":"active","activeFlags":["waitingOnApproval"]}}}
 ```
 
-…and clears it the instant the request is answered. §4.2 says `waiting` "is derived from an
+…and clears it the instant the request is answered. The design says `waiting` "is derived from an
 unresolved request, never emitted" — for Codex it *is* emitted, and it is more reliable than a
 derivation because it also covers server-side waits the client never sees a request for. The
 status union observed: `{"type":"idle"}` and `{"type":"active","activeFlags":[…]}`.
 
 ## 5. `turn/interrupt` does **not** settle open approvals — but it does not need them settled first either
 
-The spec's §4.5 ordering is "(1) settle pending approvals as `cancel` … (4) `turn/interrupt`".
+The design's ordering is "(1) settle pending approvals as `cancel` … (4) `turn/interrupt`".
 `06-…` deliberately inverts it: the approval is left unanswered and the interrupt is sent anyway.
 
 ```json
@@ -282,16 +283,16 @@ Three things follow:
 
 `turn/interrupt` requires both `threadId` **and** `turnId` (`missing field \`turnId\`` otherwise),
 and a stale turn id is a hard error, not a no-op: `{"code":-32600,"message":"no active turn to
-interrupt"}` (`13-…`). §4.1's "interrupt is turn-scoped and a no-op when that turn is no longer
+interrupt"}` (`13-…`). The design's "interrupt is turn-scoped and a no-op when that turn is no longer
 active" must therefore be enforced **client-side**; the server answers with an error.
 
 `serverRequest/resolved` itself is worth wiring up: it is the server's acknowledgement that a
 server→client request is closed, and it fires for every answered request in these captures. It is
-in T3's notification catalogue but has no mapping in §4.2.
+in T3's notification catalogue but has no mapping.
 
 ## 6. Token usage already carries the per-turn delta — the baseline diff T3 does is unnecessary
 
-§4.5 says `thread/tokenUsage/updated` "carries *cumulative thread* totals, so the adapter keeps a
+The design says `thread/tokenUsage/updated` "carries *cumulative thread* totals, so the adapter keeps a
 baseline and diffs per turn". In 0.154.0 the notification carries **both**:
 
 ```json
@@ -304,21 +305,21 @@ baseline and diffs per turn". In 0.154.0 the notification carries **both**:
 ```
 
 `total` is the thread, `last` is the most recent model call, `modelContextWindow` is the context
-size §7.6's ring needs. Note it fires **several times per turn** (three to five in these
+size the ring needs. Note it fires **several times per turn** (three to five in these
 captures), once per model call, so "the last one before `turn/completed`" is the turn total, not
 the sum of the `last` values.
 
 `turn/completed` itself carries **no** token usage at all — only
-`{id, items, itemsView, status, error, startedAt, completedAt, durationMs}`. §4.2's
+`{id, items, itemsView, status, error, startedAt, completedAt, durationMs}`. The
 `turn.completed {tokenUsage?}` must be stamped by the adapter from the last observed usage
 notification, exactly as T3 does.
 
-**The context meter's numerator is `last`, not `total`** (§7.6). `total` is the thread's
+**The context meter's numerator is `last`, not `total`**. `total` is the thread's
 cumulative spend across every turn and grows without bound — measuring it against
 `modelContextWindow` made a long thread read 100 % while its actual context was a fraction of the
 window. Codex's own TUI computes `last.total_tokens − last.reasoning_output_tokens`: reasoning
 output is billed but dropped from the next request, so it never occupies the window. `total` is
-still the honest answer for §7.6's *total processed across the thread*. In fixture 15's last
+still the honest answer for the *total processed across the thread*. In fixture 15's last
 notification that is `22 132 − 0 = 22 132` used of `258 400`, with `130 371` processed.
 
 ## 7. `thread/rollback` is dead on every thread this CLI creates
@@ -332,7 +333,7 @@ notification that is `22 132 − 0 = 22 132` used of `258 400`, with `130 371` p
 ```
 
 The generated type agrees: `/** DEPRECATED: `thread/rollback` will be removed soon. */`. The
-working path is the one §4.5 calls the "paginated" path, and it is no longer a raw call —
+working path is the one the design calls the "paginated" path, and it is no longer a raw call —
 `thread/turns/list` and `thread/revert` are both first-class generated methods now:
 
 ```json
@@ -350,7 +351,7 @@ re-hydrate through `thread/turns/list`), the cursors it returns are opaque JSON 
 `thread/list` takes `limit`, not `pageSize`, and accepts a `cwd` filter.
 
 Neither endpoint touches the working tree — the doc comment is explicit: *"This only changes
-persisted conversation history. It does not revert local file changes."* §5.5's checkpoint restore
+persisted conversation history. It does not revert local file changes."* the checkpoint restore
 remains entirely Orquester's job.
 
 ## 8. Compaction runs as a whole extra turn, and `thread/compacted` never fires
@@ -370,17 +371,17 @@ remains entirely Orquester's job.
 
 - The request returns `{}` immediately; completion is observed through the turn lifecycle.
 - **`thread/compacted` (the `ContextCompactedNotification`) is never emitted** — the capture waited
-  120 s for it. The signal is the `contextCompaction` **item**, which is already in §4.2's closed
+  120 s for it. The signal is the `contextCompaction` **item**, which is already in the closed
   `itemType` enum. Do not gate the UI on `thread/compacted`.
 - Because it is a real turn with a real `turnId`, a client that shows "a turn is running" will
-  light up during compaction. §4.2's `thread.state.changed {state:"compacted", beforeTokens,
+  light up during compaction. The `thread.state.changed {state:"compacted", beforeTokens,
   afterTokens}` has to be synthesised from the surrounding token-usage notifications.
 - Compaction also happens **unprompted**: `09-…` contains a `contextCompaction` item in the middle
   of an ordinary turn, with no `thread/compact/start` anywhere.
 
 ## 9. Plan mode is thread state, not per-turn — and the server writes the developer instructions
 
-§4.4 says "Plan mode is per turn: … Codex `collaborationMode: {mode: "plan"}` per turn". In
+The design says "Plan mode is per turn: … Codex `collaborationMode: {mode: "plan"}` per turn". In
 0.154.0 it is sticky. `09-…` sends `collaborationMode` on turn A only; turn B sends none, and:
 
 ```json
@@ -415,7 +416,7 @@ from the turn:
   "text":"**Add LICENSE**\n\n- Confirm the intended license text plus copyright holder/year…"},…}}
 ```
 
-`turn/plan/updated` — which §4.2 maps to `turn.plan.updated` (the step checklist) — never fired;
+`turn/plan/updated` — which maps to `turn.plan.updated` (the step checklist) — never fired;
 that is the `update_plan` *tool*, which the plan-mode instructions explicitly forbid using while
 in plan mode.
 
@@ -423,7 +424,7 @@ in plan mode.
 
 `09-…` turn C sends `turn/start` with neither `model` nor `effort` nor `serviceTier`. **No
 `thread/settings/updated` is emitted at all** — the thread simply keeps turn B's
-`gpt-5.6-luna` / `low` / `priority`. This confirms §4.5's "overriding for this turn and subsequent
+`gpt-5.6-luna` / `low` / `priority`. This confirms the design's "overriding for this turn and subsequent
 turns", and it means in-session model switching needs no RPC — but also that a UI which lets the
 user set a model once must keep re-sending it or accept that it persists.
 
@@ -448,14 +449,14 @@ Answered with exactly T3's shape, and accepted:
 {"id":0,"result":{"answers":{"license_choice":{"answers":["MIT (Recommended)"]}}}}
 ```
 
-Differences from §4.5's description of T3's hard filter ("id, header, **prompt** and at least one
+Differences from the description of T3's hard filter ("id, header, **prompt** and at least one
 option whose label *and* description are both non-empty"):
 
 - the prompt field is **`question`**; a filter keyed on `prompt` drops every question;
-- `ToolRequestUserInputOption` is `{label, description}` — **no `value`**, so §4.1's
+- `ToolRequestUserInputOption` is `{label, description}` — **no `value`**, so the
   `options: [{label, description, value?}]` will always have `value` undefined for Codex, and the
   answer must be the *label*;
-- two new booleans the UI should honour: **`isOther`** (offer a free-text "other" field — §4.1's
+- two new booleans the UI should honour: **`isOther`** (offer a free-text "other" field — the
   `allowCustomAnswer`) and **`isSecret`** (mask the input);
 - `options` is nullable (`Array<…> | null`), so a free-text-only question is expressible;
 - **`multiSelect` does not exist** on the wire; `ToolRequestUserInputAnswer.answers` is an array
@@ -472,12 +473,12 @@ is, in practice, a plan-mode feature.
 **The reply-less path was not reproduced.** `AgentMessageDelivery` is the single-member union
 `"async"` and `AsyncUserInputQuestion` is `{title, options: Array<string> | null}` (note: a
 different shape from the RPC path's question), but across all 15 captures every `agentMessage`
-item carried `"delivery":null,"questions":null`. §4.5's second question path exists in the schema
+item carried `"delivery":null,"questions":null`. The second question path exists in the schema
 and is untested here.
 
 ## 12. `mcpServer/elicitation/request` is far richer than `{decision}` — and fires only for non-read-only tools
 
-`15-…`. §4.5 says this handler answers `{decision}` with an `accept|decline|cancel` enum. The real
+`15-…`. The design says this handler answers `{decision}` with an `accept|decline|cancel` enum. The real
 response type is `{action, content, _meta}` (`McpServerElicitationRequestResponse`), and the
 params are a rendered form:
 
@@ -500,12 +501,15 @@ Notes for the adapter:
 
 - `_meta.codex_approval_kind: "mcp_tool_call"` is what tells you this elicitation is an approval
   rather than a real MCP form; `_meta.persist: ["session","always"]` is the provider telling you
-  which scopes it would accept — the raw material for §4.3's option set.
+  which scopes it would accept — the raw material for the option set. One scope comes as a plain
+  string, none as no key. An accept lasts beyond the call only when its own `_meta` names the
+  scope, `{"persist":"session"}` or `{"persist":"always"}` (read in codex-rs 0.159.0's
+  `core/src/mcp_tool_call.rs`, not captured).
 - `message` is the provider's own wording and should be the card's title.
 - **Only write-capable tools raise it.** The first attempt at this capture used
   `get_symbols_overview`, whose item carries `"readOnlyHint":true`, and it ran with no elicitation
   at all. `replace_in_files` has `"readOnlyHint":false` and always asks.
-- MCP tool calls are plain `mcpToolCall` **items**, as §4.5 says
+- MCP tool calls are plain `mcpToolCall` **items**, as the design says
   (`{type,id,server,tool,status,arguments,readOnlyHint,result,error,durationMs}`), and the
   `arguments` are echoed in full — useful for the timeline row, and a reminder that this payload
   can be large.
@@ -539,14 +543,14 @@ A bad model is accepted twice and fails a third time, at the turn:
   {"method":"turn/completed","params":{"threadId":"…","turn":{…,"status":"failed","error":{"message":"{…}","codexErrorInfo":"other",…}}}}
   ```
 
-So: **`error` carries `willRetry`**, which maps directly onto §10's "retryable provider errors are
+So: **`error` carries `willRetry`**, which maps directly onto the design's "retryable provider errors are
 `runtime.warning`, terminal ones `runtime.error`" — no heuristic needed. `turn/completed` can
-carry `status: "failed"` with the same error object (T3's union has `failed`; §4.2 lists it).
+carry `status: "failed"` with the same error object (T3's union has `failed`).
 The error `message` is a **JSON string**, not prose — it needs a second parse before it is
 presentable, and it may not be JSON at all.
 
 `warning` (distinct from `configWarning`, `guardianWarning`, `deprecationNotice`) is thread-scoped
-and is the right source for §4.2's `runtime.warning`.
+and is the right source for the `runtime.warning`.
 
 ## 14. Answering a server→client request with `-32601` is safe and well-defined
 
@@ -584,7 +588,7 @@ directions will mis-route. T3's protocol layer keeps them separate; keep that.
 
 **Exit code 0, no signal, ~45 ms, and not one further byte on stdout or stderr.** No
 `turn/aborted`, no `turn/completed`, no goodbye frame. Every in-flight request and every
-`inProgress` item simply stops. §3.1's supervision must therefore treat "child exited" as the
+`inProgress` item simply stops. The supervision must therefore treat "child exited" as the
 only signal — a clean `code: 0` after a SIGTERM is indistinguishable from a graceful shutdown, so
 the host has to remember that it was the one who sent the signal. Since the conversation is
 persisted in the rollout file, the recovery path is `thread/resume` (observation 17), not replay.
@@ -607,27 +611,27 @@ and the follow-up turn answers `pineapple-42`, so the model's context is genuine
 Points for the adapter:
 
 - `excludeTurns: true` is the documented path for paginated threads ("Full-history hydration is
-  **deprecated** for paginated threads"), and `turns` comes back `[]`. §4.1's `ThreadSnapshot`
+  **deprecated** for paginated threads"), and `turns` comes back `[]`. The `ThreadSnapshot`
   must be assembled from `thread/turns/list` (or from `initialTurnsPage`, a params field that
   bundles the first page into the resume response — one round trip instead of two).
-- The resume **did not error**, so §4.5's recoverable-error matcher (the English-substring one the
+- The resume **did not error**, so the recoverable-error matcher (the English-substring one the
   spec says not to copy verbatim) was not exercised. Treat it as unverified.
 - `thread/goal/cleared` arrives unprompted right after a resume — a notification T3 does not map.
   It is the resume's goal snapshot (observation 23).
 - Every launch param (`approvalPolicy`, `sandbox`, `approvalsReviewer`, `model`) is accepted on
-  `thread/resume`, which is what makes §4.4's "always send `approvalsReviewer` explicitly, including
+  `thread/resume`, which is what makes the design's "always send `approvalsReviewer` explicitly, including
   on resume" expressible.
 
 ## 18. Smaller things worth knowing
 
 - **`initialize` response.** `{"userAgent":"orquester/0.154.0 (Ubuntu 24.4.0; x86_64) tmux-256color
   (orquester; 0.0.0)","codexHome":"~/.codex","platformFamily":"unix","platformOs":"linux"}` —
-  §4.5's "the response's `userAgent` is the **only** source of the Codex version" still holds
+  the design's "the response's `userAgent` is the **only** source of the Codex version" still holds
   (`/\/([^\s]+)/` → `0.154.0`), but `codexHome` is now returned too, which is a cheap way to verify
   that a `CODEX_HOME` override actually landed. Note the `userAgent` prefix is *your* `clientInfo.name`.
 - **`agentMessage` has a `phase`.** `"final_answer"` vs `"commentary"` — the running "I'll do X
   next" narration is `commentary`, the answer is `final_answer`. Rendering both as assistant text
-  produces a very chatty timeline; §7.3 should treat `commentary` as an activity row.
+  produces a very chatty timeline; the design should treat `commentary` as an activity row.
 - **`reasoning` items appear with empty content.** `{"type":"reasoning","id":"rs_…","summary":[],
   "content":[]}` on both `item/started` and `item/completed`, with no
   `item/reasoning/*Delta` at all, even with `-c model_reasoning_summary=detailed` and
@@ -643,7 +647,7 @@ Points for the adapter:
   distinct diffs; the diff is a full `diff --git` blob including index hashes, and each one
   supersedes the last. De-duplicate on content, not on arrival.
 - **Hooks are loud.** 140 `hook/started` + 140 `hook/completed` across these captures, from the
-  host's own `~/.codex/hooks.json`. §4.2 marks the hook events "Claude only" — they are a Codex
+  host's own `~/.codex/hooks.json`. They were first taken for Claude-only events — they are a Codex
   notification too, and on an Orquester host they will always be present because the daemon
   installs its own agent hooks.
 - **MCP startup noise.** `mcpServer/startupStatus/updated` fires per server per turn (190 across
@@ -653,11 +657,11 @@ Points for the adapter:
 - **`account/rateLimits/updated` piggybacks on turns**, with the same body as
   `account/rateLimits/read`: `{"rateLimits":{"limitId":"codex","primary":{"usedPercent":30,
   "windowDurationMins":10080,"resetsAt":1790220221},"secondary":null,"credits":{…},
-  "planType":"pro",…}}`. `limitId` is the stable per-window id §4.1's usage merge needs;
+  "planType":"pro",…}}`. `limitId` is the stable per-window id the usage merge needs;
   `windowDurationMins: 10080` is the weekly window.
 - **The probe is free and complete.** `10-…` shows `account/read`, `model/list` (single page,
   `nextCursor: null`, five models, each with `supportedReasoningEfforts` as objects
-  `{reasoningEffort, description}` — note §4.1's "Codex `effort` is a plain non-empty string, not
+  `{reasoningEffort, description}` — note the design's "Codex `effort` is a plain non-empty string, not
   an enum" is still true on the wire), `skills/list {cwds:[…]}`, `account/rateLimits/read`,
   `getAuthStatus`, `hooks/list`, `permissionProfile/list`
   (`:read-only` / `:workspace` / `:danger-full-access`), `collaborationMode/list` and
@@ -670,8 +674,8 @@ Points for the adapter:
 
 **Not captured.** No file in this set spawns a collab child. This is read from the generated
 bindings (`_generated/protocol/v2/`, 0.154.0) and from the tool descriptions the installed
-**0.155.1** gives the model, for the relaunch contract (plan
-`2026-09-24-subagent-output-long-calls-and-composer-sends`, Task 1).
+**0.155.1** gives the model,
+for the relaunch contract.
 
 - The parent records `subAgentActivity {id, kind, agentThreadId, agentPath}` items, `kind` one of
   `started | interacted | interrupted | completed`; the bindings say nothing about when each fires.
@@ -706,8 +710,7 @@ writes no `task.completed`, which would settle the new run, and that run ends at
 ## 20. A collab child's calls are its own rows, and a command's completion keeps its output — read from the bindings, not captured
 
 **Not captured.** No file in this set spawns a collab child, and no command in it printed more than
-a few bytes. This is read from the generated bindings (`_generated/protocol/v2/`, 0.154.0), for plan
-`2026-09-24-follow-ups-adapters-output-composer-history`, Task 3.
+a few bytes. This is read from the generated bindings (`_generated/protocol/v2/`, 0.154.0).
 
 - A child's items arrive on the parent's connection under the child's `threadId`: `item/started` and
   `item/completed` (`{item, threadId, turnId, …}`), `item/commandExecution/outputDelta` and
@@ -744,7 +747,7 @@ a few bytes. This is read from the generated bindings (`_generated/protocol/v2/`
 - A child's question (`item/tool/requestUserInput`) is the parent's card too, but it rides NO turn
   (`questionTurnId`, `session.ts`; the child's turn stays in `providerRefs`), and that is where it
   differs from an approval: nothing settles an approval by its turn, while the host dismisses every
-  native-callback question on a turn when that turn ends (`settleStrandedQuestions`, §6.2 — in the
+  native-callback question on a turn when that turn ends (`settleStrandedQuestions` — in the
   log only, never an answer to the adapter). On the parent's turn, a parent whose `wait` returned
   swept the child's open card away and the child stayed blocked until a Stop; on the child's own
   turn, a turn the thread never had, every rewind dropped it. Turnless, it is answered or cancelled
@@ -774,7 +777,7 @@ a few bytes. This is read from the generated bindings (`_generated/protocol/v2/`
     none for a child's), which ingestion writes as the host's own Stop row, "Request cancelled" /
     "Question cancelled" (`cancelledRequestActivity`) — a child's before the call closures and the
     task row its end writes, the parent's own after its turn's end, so a question the host
-    dismissed at that end ("User input dismissed", §6.2) keeps the dismissal as its one row: the
+    dismissed at that end ("User input dismissed") keeps the dismissal as its one row: the
     host writes no second row for a closure it wrote itself (`repeatsHostClosure`, the
     orchestrator);
   - nothing is answered on the wire (`CodexRequestWithdrawn`, `protocol.ts`). If the server
@@ -799,7 +802,7 @@ a few bytes. This is read from the generated bindings (`_generated/protocol/v2/`
 ## 21. What a child was asked: the collab call's `prompt` — read from the bindings, not captured
 
 **Not captured.** No file in this set spawns a collab child (observation 19). An agent's drill-in
-shows the prompt its run was given at its top (spec §7.6); this is where a Codex run's comes from,
+shows the prompt its run was given at its top; this is where a Codex run's comes from,
 read from the generated bindings (`_generated/protocol/v2/ThreadItem.ts`, 0.154.0):
 
 - `collabAgentToolCall {id, tool, senderThreadId, receiverThreadIds, prompt, model,
@@ -889,7 +892,7 @@ resume in `07-…` (line 75), and `10-…` lists `goals` as a stable feature, en
 (`experimentalFeature/list`). Everything below was read off `codex-rs` at `rust-v0.155.1`
 (`app-server/src/request_processors/thread_goal_processor.rs` and `thread_lifecycle.rs`,
 `ext/goal/src/`, `state/src/runtime/goals.rs`, the TUI's `app/thread_goal_actions.rs`). It is what
-the adapter (`goal.ts`, `session.ts`) relies on — goals spec §3.2 and §6.2.
+the adapter (`goal.ts`, `session.ts`) relies on.
 
 - **The reply first, then the notification — and notifications can trail replies.**
   `thread/goal/set` answers `{goal}`, then sends `thread/goal/updated {threadId, turnId: null,
@@ -930,13 +933,13 @@ the adapter (`goal.ts`, `session.ts`) relies on — goals spec §3.2 and §6.2.
   `thread/settings/update {threadId, model?, effort?, serviceTier?, …}` answers `{}` and applies,
   without a turn, the same sticky overrides `turn/start` carries (observation 10). It is the only
   way a model picked together with a host `/goal` reaches the turns Codex starts by itself; the
-  adapter sends it before the goal request (goals §4.6).
+  adapter sends it before the goal request.
 - **A collab child's own goal is announced on the child's thread id.** Children get the goal tools
   too (only review subagents do not), so `child-routing.ts` drops both goal notifications for a
   child rather than folding them onto the parent's goal.
 - **Times are unix SECONDS**: `createdAt`, `updatedAt` and `timeUsedSeconds`.
 - **Goals live in `goals_1.sqlite` under the thread's `CODEX_HOME`.** Another home is another goal
-  store, which is why an account switch re-creates the goal there (goals spec §6.2.2).
+  store, which is why an account switch re-creates the goal there.
 
 ## 24. A two-child fan-out on the wire — observed on 0.155.1, not committed
 
@@ -977,7 +980,7 @@ end's `summary`: the agent's result, as Claude's is.
 
 ## 25. MCP Apps on the wire — captured on 0.159.0 (`16-mcp-app-live.ndjson`)
 
-Captured 2026-10-14 for the agent-visuals spec's appendix A (MCP Apps), from a scratch
+Captured 2026-10-14 for MCP Apps, from a scratch
 `CODEX_HOME` holding only a managed account's auth file and a config naming a stub MCP Apps server
 (`apps`: one tool `show_widget` whose `_meta.ui.resourceUri` is `ui://stub/widget.html`). Redacted
 as above — `remoteControl/status/changed`'s `serverName` → `<redacted-hostname>`, every credit
@@ -999,8 +1002,8 @@ probe dir `~/tmp/mcp-apps-probe`.
 ## 26. Codex's own image tool (`imageGeneration`) — read from the bindings, not captured
 
 **Not captured.** No file in this set asks the model for an image. This is read from the generated
-bindings (`_generated/protocol/ImageGenerationItem.ts`, `ImageGenerationFailure.ts`) for design
-`2026-11-10-gpt-image-plugin-design.md` §9.4, and tested with observed-shape frames built from them
+bindings (`_generated/protocol/ImageGenerationItem.ts`, `ImageGenerationFailure.ts`)
+and tested with observed-shape frames built from them
 and a tiny valid PNG (`image-generation.test.ts`).
 
 - The item is `{type: "imageGeneration", id, status: string, revisedPrompt: string | null,

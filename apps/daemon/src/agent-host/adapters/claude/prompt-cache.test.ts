@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import type { RuntimeEvent, ThreadTokenUsage } from "@orquester/api/agent-chat";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
-import type { Clock } from "../../adapter.ts";
+import { FakeClock } from "../../ingestion/test-harness.ts";
 import { countingIds, fixedClock, replayClaudeFixture } from "./fixtures.ts";
 import { ClaudeNormalizer } from "./normalize.ts";
 import { claudePromptCacheTtlMs } from "./usage.ts";
@@ -19,18 +19,6 @@ const MINUTE = 60_000;
 
 function readings(events: readonly RuntimeEvent[]): ThreadTokenUsage[] {
   return events.flatMap((event) => (event.type === "thread.token-usage.updated" ? [event.payload.usage] : []));
-}
-
-/** A clock the test moves. */
-function movableClock(startIso: string): Clock & { set(iso: string): void } {
-  let now = new Date(startIso);
-  return {
-    now: () => now,
-    nowIso: () => now.toISOString(),
-    set: (iso) => {
-      now = new Date(iso);
-    }
-  };
 }
 
 function frame(event: Record<string, unknown>, parent: string | null = null): SDKMessage {
@@ -87,18 +75,18 @@ describe("claude prompt cache lifetime", () => {
   });
 
   it("measures from the request's start, not from its response; a 5m write expires five minutes after it", () => {
-    const clock = movableClock("2026-10-22T10:00:00.000Z");
+    const clock = new FakeClock("2026-10-22T10:00:00.000Z");
     const normalizer = new ClaudeNormalizer({ threadId: "t", clock, ids: countingIds() });
     normalizer.beginTurn({ turnId: "turn-1" });
     normalizer.handleMessage(messageStart("m1", { ephemeral_5m_input_tokens: 2_000, ephemeral_1h_input_tokens: 0 }));
-    clock.set("2026-10-22T10:00:40.000Z");
+    clock.advance(40_000);
     const [usage] = readings(normalizer.handleMessage(messageDelta()));
     assert.equal(usage?.promptCacheTtlMs, 5 * MINUTE);
     assert.equal(usage?.promptCacheExpiresAt, "2026-10-22T10:05:00.000Z");
   });
 
   it("every later reading carries the latest request's expiry; a request that wrote nothing makes it unknown", () => {
-    const clock = movableClock("2026-10-22T10:00:00.000Z");
+    const clock = new FakeClock("2026-10-22T10:00:00.000Z");
     const normalizer = new ClaudeNormalizer({ threadId: "t", clock, ids: countingIds() });
     normalizer.beginTurn({ turnId: "turn-1" });
     normalizer.handleMessage(messageStart("m1", { ephemeral_1h_input_tokens: 2_000, ephemeral_5m_input_tokens: 0 }));
@@ -108,38 +96,38 @@ describe("claude prompt cache lifetime", () => {
     assert.equal(context?.promptCacheExpiresAt, "2026-10-22T11:00:00.000Z");
 
     // The next request, served whole from the cache: no entry written, expiry unknown.
-    clock.set("2026-10-22T10:20:00.000Z");
+    clock.advance(20 * MINUTE);
     normalizer.handleMessage(messageStart("m2", { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 }));
     const [cached] = readings(normalizer.handleMessage(messageDelta({ output_tokens: 900 })));
     assert.equal(cached?.promptCacheExpiresAt, undefined);
     assert.equal(cached?.promptCacheTtlMs, undefined);
 
     // A later request that writes again: a fresh expiry, from its own start.
-    clock.set("2026-10-22T10:30:00.000Z");
+    clock.advance(10 * MINUTE);
     normalizer.handleMessage(messageStart("m3", { ephemeral_1h_input_tokens: 4_000, ephemeral_5m_input_tokens: 0 }));
     const [fresh] = readings(normalizer.handleMessage(messageDelta({ output_tokens: 1_200 })));
     assert.equal(fresh?.promptCacheExpiresAt, "2026-10-22T11:30:00.000Z");
   });
 
   it("a message held for its turn and replayed into it keeps its own request time", () => {
-    const clock = movableClock("2026-10-22T10:00:00.000Z");
+    const clock = new FakeClock("2026-10-22T10:00:00.000Z");
     const normalizer = new ClaudeNormalizer({ threadId: "t", clock, ids: countingIds() });
     // The same message_start seen twice (held, then replayed): timed once.
     normalizer.beginTurn({ turnId: "turn-1" });
     normalizer.handleMessage(messageStart("m1", { ephemeral_1h_input_tokens: 2_000 }));
-    clock.set("2026-10-22T10:00:30.000Z");
+    clock.advance(30_000);
     normalizer.handleMessage(messageStart("m1", { ephemeral_1h_input_tokens: 2_000 }));
     const [usage] = readings(normalizer.handleMessage(messageDelta()));
     assert.equal(usage?.promptCacheExpiresAt, "2026-10-22T11:00:00.000Z");
   });
 
   it("only the expiry moving is still a new reading", () => {
-    const clock = movableClock("2026-10-22T10:00:00.000Z");
+    const clock = new FakeClock("2026-10-22T10:00:00.000Z");
     const normalizer = new ClaudeNormalizer({ threadId: "t", clock, ids: countingIds() });
     normalizer.beginTurn({ turnId: "turn-1" });
     normalizer.handleMessage(messageStart("m1", { ephemeral_1h_input_tokens: 2_000 }));
     assert.equal(readings(normalizer.handleMessage(messageDelta())).length, 1);
-    clock.set("2026-10-22T10:10:00.000Z");
+    clock.advance(10 * MINUTE);
     normalizer.handleMessage(messageStart("m2", { ephemeral_1h_input_tokens: 2_000 }));
     const [same] = readings(normalizer.handleMessage(messageDelta()));
     assert.equal(same?.promptCacheExpiresAt, "2026-10-22T11:10:00.000Z");

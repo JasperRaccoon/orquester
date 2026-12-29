@@ -1,4 +1,4 @@
-//! The provider-session lifecycle (§3.4, §4.1 lazy recovery): ensure, start, history replay, the requests the host closes itself, stop
+//! The provider-session lifecycle (lazy recovery): ensure, start, history replay, the requests the host closes itself, stop
 //! (orchestrator.ts 1976–2820, 10569–10626).
 use super::state::*;
 use super::*;
@@ -92,7 +92,7 @@ impl Core {
         self.goal_continuing_now(runtime, head, adapter).then_some(RestartBlocker::Goal)
     }
 
-    /// §3.4: "the check runs on the send path, not beside it". Either answers the live session or restarts it and rebinds, and only then does the caller
+    /// "the check runs on the send path, not beside it". Either answers the live session or restarts it and rebinds, and only then does the caller
     /// send. Nothing else starts sessions.
     pub(crate) async fn ensure_session(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, options: EnsureSessionOptions) -> Result<ProviderSession> {
         // Read before the head: nothing may move between the checks below and the start or the send.
@@ -125,8 +125,8 @@ impl Core {
             && adapter.has_session(&runtime.id)
             && bound.session.status != ProviderSessionStatus::Stopped
         {
-            let mut decision = decide_session_restart(&desired, &bound, &adapter.capabilities());
-            // Unified MCP §9.3: a session-tool list the session cannot take in-session, carrying the cursor.
+            let mut decision = decide_session_restart(&desired, &bound);
+            // A session-tool list the session cannot take in-session, carrying the cursor.
             if !decision.restart && self.options.session_tools_stale.as_ref().is_some_and(|stale| stale(&runtime.id)) {
                 decision.restart = true;
                 decision.reasons.push("sessionTools");
@@ -146,7 +146,7 @@ impl Core {
                 );
             }
             if !decision.restart || blocker.is_some() {
-                self.snapshots.ensure_workspace_snapshot(head.adapter, &head.cwd);
+                self.ensure_workspace_overlay(runtime, &head);
                 return Ok(bound.session);
             }
             self.logger.info(
@@ -156,17 +156,14 @@ impl Core {
             if let Err(error) = adapter.stop_session(&runtime.id, StopSessionOptions::default()).await {
                 self.logger.warn("agent-host: failed to stop session before restart", Some((&error).into()));
             }
-            let resume_cursor = if decision.carry_resume_cursor {
-                // A null cursor of the session is none (TS's `??`).
-                bound.session.resume_cursor.clone().filter(|cursor| !cursor.is_null()).or_else(|| self.persisted_resume_cursor(runtime, &head))
-            } else {
-                None
-            };
+            // A null cursor of the session is none (TS's `??`).
+            let own_cursor = bound.session.resume_cursor.clone().filter(|cursor| !cursor.is_null());
+            let resume_cursor = own_cursor.or_else(|| self.persisted_resume_cursor(runtime, &head));
             let start = SessionStart {
                 desired,
                 resume_cursor,
                 pending_turn_start,
-                // goals §5.3: the goal may live in the OLD account's home (Codex's `goals_1.sqlite`), which the new session cannot see.
+                // The goal may live in the OLD account's home (Codex's `goals_1.sqlite`), which the new session cannot see.
                 carry_goal: decision.reasons.contains(&"account"),
                 rewind,
                 auto_compact_limits,
@@ -175,8 +172,8 @@ impl Core {
         }
 
         self.stop_stale_sessions(runtime, head.adapter).await;
-        // Lazy recovery (§4.1): a crashed, OOM-killed or restarted session is indistinguishable from a fresh one: start from the persisted cursor,
-        // which comes off the BINDING (§3.3): the head's copy is a projection an event can replace, the binding's is only ever merged field-wise.
+        // Lazy recovery: a crashed, OOM-killed or restarted session is indistinguishable from a fresh one: start from the persisted cursor,
+        // which comes off the BINDING: the head's copy is a projection an event can replace, the binding's is only ever merged field-wise.
         let start = SessionStart {
             resume_cursor: self.persisted_resume_cursor(runtime, &head),
             carry_goal: self.account_moved_since_last_session(runtime, &desired),
@@ -188,7 +185,7 @@ impl Core {
         self.start_session(runtime, head, start).await
     }
 
-    /// goals §5.3: the thread's account moved since its last session, so its goal must be carried over.
+    /// The thread's account moved since its last session, so its goal must be carried over.
     pub(crate) fn account_moved_since_last_session(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, desired: &DesiredSessionShape) -> bool {
         // The binding names the identity the last session ran under (`provider_instance_id`, written by every start), so a start under another one is
         // exactly an account switch. A binding that never recorded one says nothing.
@@ -196,7 +193,7 @@ impl Core {
         binding.as_ref().and_then(|binding| binding.provider_instance_id.as_ref()).is_some_and(|previous| *previous != desired.account_key)
     }
 
-    /// goals §5.3: the goal the thread shows, handed to every start so an adapter emits only real changes.
+    /// The goal the thread shows, handed to every start so an adapter emits only real changes.
     pub(crate) fn known_goal_of(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Option<AgentGoal> {
         runtime.state.borrow().goal.as_ref()?.as_ref().map(|goal| goal.goal.clone())
     }
@@ -218,9 +215,9 @@ impl Core {
         Ok(profile)
     }
 
-    /// One start, with the loading screen of a resumed thread around it. Refuses a runtime this host let go of (P2.5 I4).
+    /// One start, with the loading screen of a resumed thread around it. Refuses a runtime this host let go of.
     pub(crate) async fn start_session(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: Rc<ThreadHead>, start: SessionStart) -> Result<ProviderSession> {
-        // Host updates (P2.5 I4): never a provider start for a runtime this host let go of.
+        // Host updates: never a provider start for a runtime this host let go of.
         if !self.serves_runtime(runtime) {
             return Err(thread_not_owned(&runtime.id).into());
         }
@@ -251,7 +248,7 @@ impl Core {
         dirs.into_iter().collect()
     }
 
-    /// Agent Profiles (spec 2026-10-18 §5.6, §6.5): before a profile thread's session starts, ask the daemon for the profile's current prepared version
+    /// Agent Profiles: before a profile thread's session starts, ask the daemon for the profile's current prepared version
     /// and launch fields and rewrite `launch.json` with them. A deleted profile's fallback is recorded here. A refusal fails the start with its reason; a
     /// daemon that cannot be asked leaves the persisted profile, only if its manifest still validates (never Global). A Global thread asks nothing.
     pub(crate) async fn refresh_launch_profile(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: &Rc<ThreadHead>) -> Result<()> {
@@ -363,10 +360,18 @@ impl Core {
         self.append_activity(runtime, warning).await
     }
 
+    /// The thread's per-cwd skills overlay, forked so it never delays a turn. boxes: what this machine has around a box project's path is not the
+    /// chat's, so a box thread asks for none.
+    fn ensure_workspace_overlay(&self, runtime: &ThreadRuntime, head: &ThreadHead) {
+        let boxed = runtime.launch.borrow().as_ref().is_some_and(|launch| launch.box_.is_some());
+        if !boxed {
+            self.snapshots.ensure_workspace_snapshot(head.adapter, &head.cwd);
+        }
+    }
+
     /// The version gate, the profile refresh and its lease, then the start itself.
     pub(crate) async fn start_session_now(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: Rc<ThreadHead>, start: SessionStart) -> Result<ProviderSession> {
-        self.adapter_for(head.adapter)?;
-        // §3.2: an out-of-range CLI is refused with the required version in the message rather than started and allowed to fail on the first frame.
+        // An out-of-range CLI is refused with the required version in the message rather than started and allowed to fail on the first frame.
         // boxes: a box thread's CLI is the box's, gated by the adapter against the box's own version.
         let boxed = runtime.launch.borrow().as_ref().is_some_and(|launch| launch.box_.is_some());
         if !boxed {
@@ -401,9 +406,8 @@ impl Core {
     ) -> Result<ProviderSession> {
         let SessionStart { desired, resume_cursor, pending_turn_start, carry_goal, rewind, auto_compact_limits } = start;
         let adapter = self.adapter_for(head.adapter)?;
-        let launch = runtime.launch.borrow().clone();
         // boxes: a box thread whose `launch.json` lost its box must never run its CLI here instead.
-        if launch.as_ref().is_some_and(|launch| launch.box_unreadable) {
+        if box_lost(runtime, &head) {
             return Err(Error::new(
                 "This chat's project runs in a box, but the box this chat was launched with could not be read. Close the tab and open a new chat in the project.",
             ));
@@ -418,7 +422,7 @@ impl Core {
         let home = resolving.await?;
         let launch = runtime.launch.borrow().clone();
         let mut input = StartSessionInput::new(&*runtime.id, &*head.cwd, home, head.model_selection.clone(), head.runtime_mode);
-        // R4-6: the PROJECT ROOT, not the thread's `cwd`. OpenCode pools one `opencode serve` per project (§3.2) and keys that pool on this field;
+        // The PROJECT ROOT, not the thread's `cwd`. OpenCode pools one `opencode serve` per project and keys that pool on this field;
         // omitting it silently keys the pool on `cwd` and a thread opened on a subdirectory spawns a second server for the same checkout.
         input.project_path = Some(head.project_path.clone());
         // The keyed server the daemon named at create, from `launch.json`, so a resumed thread lands on a server with the same key and env after a
@@ -426,12 +430,12 @@ impl Core {
         input.server_pool = launch.as_ref().and_then(|launch| launch.server_pool.clone());
         // The Agent Profile, also from `launch.json`: on every start (create, resume, a crash restart, a host restart's rehydrate, a switch).
         input.profile = profile.clone();
-        // boxes: the box the CLI runs in, from `launch.json` (spec 2026-10-19 §8.5).
+        // boxes: the box the CLI runs in, from `launch.json`.
         input.box_ = launch.as_ref().and_then(|launch| launch.box_.clone());
         input.title = Some(head.title.clone());
         input.auto_compact_limits = (!auto_compact_limits.is_empty()).then_some(auto_compact_limits);
         input.resume_cursor = resume_cursor.clone();
-        // goals §5.3: on EVERY start, so an adapter emits only real changes: a resumed provider repeating the goal the thread already shows is not one.
+        // On EVERY start, so an adapter emits only real changes: a resumed provider repeating the goal the thread already shows is not one.
         input.known_goal = Some(self.known_goal_of(runtime));
         input.carry_goal = carry_goal.then_some(true);
         input.require_resume = rewind.is_some().then_some(true);
@@ -447,7 +451,7 @@ impl Core {
         runtime.session_started_at.set(Some(self.now_ms()));
         let cursor = session.resume_cursor.clone().or_else(|| resume_cursor.clone());
         // The binding is written BEFORE the session is announced and before any history replay: a host that dies between the provider handing back a
-        // cursor and `thread.session-set` landing must still find that cursor on the next boot (§3.3).
+        // cursor and `thread.session-set` landing must still find that cursor on the next boot.
         self.upsert_binding(
             runtime,
             ProviderSessionBindingPatch {
@@ -461,7 +465,7 @@ impl Core {
             },
         )
         .await;
-        // E6: a resumed thread whose log is empty must show the conversation it is resuming. Before the session is announced, not after: otherwise the
+        // A resumed thread whose log is empty must show the conversation it is resuming. Before the session is announced, not after: otherwise the
         // first live frames interleave with history and the timeline is scrambled.
         if resume_cursor.is_some() {
             self.project_history_if_empty(runtime, &adapter).await?;
@@ -475,12 +479,11 @@ impl Core {
             origin: rt::Origin::new(),
         };
         self.persist_session(runtime, state, PersistSessionOptions { fresh_cursor: session.resume_cursor.is_some(), ..Default::default() }).await?;
-        // Forked off the session start so it never delays a turn (§4.6.4).
-        self.snapshots.ensure_workspace_snapshot(head.adapter, &head.cwd);
+        self.ensure_workspace_overlay(runtime, &head);
         Ok(session)
     }
 
-    /// Replay the provider's own history into the thread, once, for a thread that resumes from a cursor and has nothing of its own (§4.1 `read_thread`).
+    /// Replay the provider's own history into the thread, once, for a thread that resumes from a cursor and has nothing of its own (`read_thread`).
     /// Everything it produces is stamped historical. Its own failure is never fatal: the reason lands as one activity row.
     pub(crate) async fn project_history_if_empty(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, adapter: &Rc<dyn AgentAdapter>) -> Result<()> {
         if !runtime.history_pending.replace(false) {
@@ -620,7 +623,7 @@ impl Core {
     /// Cancel every pending request of the thread (`/interrupt`, `/session/stop`): the closing rows first.
     pub(crate) async fn settle_pending_requests(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Result<()> {
         // Not a UI nicety: a transport that answers server requests inline on its read loop is blocked by an open prompt, so cancelling after the
-        // interrupt RPC deadlocks Stop exactly when a card is open (§3.1).
+        // interrupt RPC deadlocks Stop exactly when a card is open.
         let (approvals, questions): (Vec<String>, Vec<String>) = {
             let state = runtime.state.borrow();
             (
@@ -677,7 +680,7 @@ impl Core {
 
     /// A turn ended: the blocking questions it left open can never be answered, and are dismissed. A message-mode one stays.
     pub(crate) async fn settle_stranded_questions(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, turn_id: Option<&str>) -> Result<()> {
-        // §6.2: a terminal turn cannot accept native-callback answers: the provider's request died with the turn, but the card would stay on screen, the
+        // A terminal turn cannot accept native-callback answers: the provider's request died with the turn, but the card would stay on screen, the
         // thread `waiting` and the composer blocked. A message-mode question may outlive its turn and still accept a later user message.
         // *T3: `ProviderRuntimeIngestion.ts:2330-2360`*.
         let Some(turn_id) = turn_id else { return Ok(()) };
@@ -732,7 +735,7 @@ impl Core {
         if let Some(watchdog) = watchdog {
             watchdog.stop();
         }
-        // The user ended the session: nothing of it is to be continued (§3.3), and no finished background work is handed over later either.
+        // The user ended the session: nothing of it is to be continued, and no finished background work is handed over later either.
         self.drop_continuation_marker(runtime).await;
         self.drop_crash_resume(runtime).await;
         self.clear_pending_wake(runtime).await;
@@ -773,7 +776,7 @@ impl Core {
         if let Some(written) = self.sync_background_work_mark(runtime) {
             written.await;
         }
-        // Goals §5.5, §5.7: a session the user stopped, or a thread they deleted, which comes through here, is not a goal to resume. The stop wins over
+        // A session the user stopped, or a thread they deleted, which comes through here, is not a goal to resume. The stop wins over
         // a handover's mark the boot has not acted on yet, and over a deploy's hold, which is taken back with nothing resumed.
         let held_released = self.release_goal_hold_for_user(runtime);
         if runtime.resume_goal_after_restart.get() || held_released {
@@ -842,6 +845,13 @@ pub(crate) fn with_forked_references(event: RuntimeEvent, lent: &ForkedReference
 /// The identity a session runs under, as `DesiredSessionShape::account_key` and the binding's `provider_instance_id` spell it.
 fn account_key_of(head: &ThreadHead) -> String {
     format!("{}:{}", head.home, head.account_id)
+}
+
+/// boxes: the thread runs in a box, and its launch config no longer says how to reach it.
+pub(crate) fn box_lost(runtime: &ThreadRuntime, head: &ThreadHead) -> bool {
+    let launch = runtime.launch.borrow();
+    launch.as_ref().is_some_and(|launch| launch.box_unreadable)
+        || (head.box_id.is_some() && launch.as_ref().is_none_or(|launch| launch.box_.is_none()))
 }
 
 /// The profile `launch.json` names now, as [`profile_key_of`] spells it.

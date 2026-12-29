@@ -203,6 +203,12 @@ interface Sandbox {
   log: string;
 }
 
+/** An executable `name` in `bin` that runs `body` under /bin/sh. */
+async function shim(bin: string, name: string, body: string): Promise<void> {
+  await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`);
+  await chmod(join(bin, name), 0o755);
+}
+
 /**
  * A temp HOME and a shim bin dir: `id` always reports a non-root user (the scripts
  * then use ~/.orq-agent even if the tests run as root), `curl` and `tailscale`
@@ -217,19 +223,16 @@ async function sandbox(t: test.TestContext, only?: string[]): Promise<Sandbox> {
   await mkdir(home);
   await mkdir(bin);
   const log = join(dir, "argv.log");
-  const shim = async (name: string, body: string): Promise<void> => {
-    await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`);
-    await chmod(join(bin, name), 0o755);
-  };
-  await shim("sleep", "exit 0"); // Retry behavior is exercised without waiting through shell backoffs.
-  await shim("id", `if [ "\${1:-}" = -u ]; then echo 1000; else exec /usr/bin/id "$@"; fi`);
+  await shim(bin, "sleep", "exit 0"); // Retry behavior is exercised without waiting through shell backoffs.
+  await shim(bin, "id", `if [ "\${1:-}" = -u ]; then echo 1000; else exec /usr/bin/id "$@"; fi`);
   await shim(
+    bin,
     "tailscale",
     `echo "tailscale $*" >>"${log}"
 for a in "$@"; do case "$a" in --auth-key=file:*) f=\${a#--auth-key=file:}; echo "keyfile=$(cat "$f") mode=$(stat -c %a "$f")" >>"${log}" ;; esac; done`
   );
   if (only === undefined) {
-    await shim("curl", `echo "curl $*" >>"${log}"\nexec /usr/bin/curl "$@"`);
+    await shim(bin, "curl", `echo "curl $*" >>"${log}"\nexec /usr/bin/curl "$@"`);
   } else {
     for (const tool of only) {
       const resolved = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
@@ -476,8 +479,7 @@ test("the pairing script installs orq-agent for the user and runs install-servic
   const daemon = await startFakeDaemon(t);
   const box = await sandbox(t);
   // sudo would try to link into /usr/local/bin: here it is refused (and recorded), like a user without sudo.
-  await writeFile(join(box.bin, "sudo"), `#!/bin/sh\necho "sudo $*" >>"${box.log}"\nexit 1\n`);
-  await chmod(join(box.bin, "sudo"), 0o755);
+  await shim(box.bin, "sudo", `echo "sudo $*" >>"${box.log}"\nexit 1`);
   const scriptPath = join(box.dir, "pair.sh");
   await writeFile(scriptPath, byoPairingScript({ boxId: BOX_ID, daemonUrl: daemon.url, bootstrapToken: TOKEN, kind: "linux", name: 'Build server $(touch "$HOME/pairing-injected")' }));
 
@@ -542,7 +544,7 @@ test("the Windows pairing script is one ASCII PowerShell statement whose only se
 });
 
 // ---------------------------------------------------------------------------
-// Pairing over SSH: probes, fixes and OOM protection (tailnet machines spec §4.2.5, §4.9)
+// Pairing over SSH: probes, fixes and OOM protection
 // ---------------------------------------------------------------------------
 
 /**
@@ -553,11 +555,8 @@ test("the Windows pairing script is one ASCII PowerShell statement whose only se
  */
 async function machineShims(box: Sandbox, allow: boolean): Promise<string> {
   const root = join(box.dir, "root");
-  const write = async (name: string, body: string) => {
-    await writeFile(join(box.bin, name), `#!/bin/sh\n${body}\n`);
-    await chmod(join(box.bin, name), 0o755);
-  };
-  await write(
+  await shim(
+    box.bin,
     "sudo",
     `echo "sudo $*" >>"${box.log}"
 ${allow ? "" : "exit 1"}
@@ -570,13 +569,15 @@ case "$cmd" in
   tee) t=$(r "$1"); mkdir -p "$(dirname "$t")"; exec tee "$t" ;;
   rm) [ "$1" = -f ] && shift; exec rm -f "$(r "$1")" ;;
   rmdir) exec rmdir "$(r "$1")" ;;
+  chmod) exec chmod "$1" "$(r "$2")" ;;
   test) exec test "$1" "$(r "$2")" ;;
   systemctl | loginctl) exec "$cmd" "$@" ;;
   usermod | gpasswd | ln) exit 0 ;;
   *) echo "unexpected sudo $cmd" >>"${box.log}"; exit 1 ;;
 esac`
   );
-  await write(
+  await shim(
+    box.bin,
     "systemctl",
     `echo "systemctl $*" >>"${box.log}"
 case "$*" in
@@ -593,7 +594,8 @@ case "$*" in
 esac
 exit 0`
   );
-  await write(
+  await shim(
+    box.bin,
     "loginctl",
     `echo "loginctl $*" >>"${box.log}"
 case "$1" in show-user) echo no ;; esac
@@ -610,6 +612,10 @@ test("unattended pairing with passwordless sudo turns on linger and protects tai
   const daemon = await startFakeDaemon(t);
   const box = await sandbox(t);
   const root = await machineShims(box, true);
+  // Left by an earlier pairing under a narrow umask.
+  await mkdir(join(root, "etc/systemd/user.conf.d"), { recursive: true });
+  await chmod(join(root, "etc/systemd/user.conf.d"), 0o700);
+  await writeFile(join(root, "etc/systemd/user.conf.d/orquester-oom.conf"), "", { mode: 0o600 });
   const scriptPath = join(box.dir, "pair.sh");
   await writeFile(scriptPath, byoPairingScript({ boxId: BOX_ID, daemonUrl: daemon.url, bootstrapToken: TOKEN, kind: "linux", name: "jasper", unattended: true }));
 
@@ -636,6 +642,11 @@ test("unattended pairing with passwordless sudo turns on linger and protects tai
   // Other user services keep the unprivileged manager's default (its stock 100 + 100), set before the manager is lowered.
   assert.match(await readFile(join(root, "etc/systemd/user.conf.d/orquester-oom.conf"), "utf8"), /^\[Manager\]\nDefaultOOMScoreAdjust=200$/m);
   assert.ok(log.indexOf("user.conf.d/orquester-oom.conf") < log.indexOf("/proc/4444/oom_score_adj"));
+  // Readable without root, though the script runs under umask 077 and this sudo keeps it.
+  for (const dir of ["user.conf.d", "system/tailscaled.service.d", "system/user@1000.service.d"]) {
+    assert.equal((await stat(join(root, "etc/systemd", dir))).mode & 0o777, 0o755, dir);
+    assert.equal((await stat(join(root, "etc/systemd", dir, "orquester-oom.conf"))).mode & 0o777, 0o644, dir);
+  }
   // orq-agent's own user unit drop-in, in place before install-service restarts the unit.
   assert.equal(await readFile(join(box.home, ".config/systemd/user/orq-agent.service.d/orquester-oom.conf"), "utf8"), OOM_DROPIN);
 

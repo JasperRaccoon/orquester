@@ -1,3 +1,5 @@
+import { randomId } from "../../lib/random-id";
+
 export interface TodoItem {
   /** Render-only stable key for list/drag. Never serialized; regenerated on each parse. */
   id: string;
@@ -14,7 +16,7 @@ export function parseTodoMarkdown(body: string): TodoItem[] {
     const line = raw.replace(/\r$/, "");
     const m = TASK_LINE.exec(line);
     if (!m) continue;
-    items.push({ id: crypto.randomUUID(), checked: m[1] === "x" || m[1] === "X", text: m[2] });
+    items.push({ id: randomId(), checked: m[1] === "x" || m[1] === "X", text: m[2] });
   }
   return items;
 }

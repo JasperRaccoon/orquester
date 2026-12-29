@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/sync/rules.ts
 //!
-//! Config sync: what syncs, per agent CLI and per kind of root (spec §8.3).
+//! Config sync: what syncs, per agent CLI and per kind of root.
 //!
 //! A `BoxSyncScope` names config roots: an agent's account home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, OpenCode's
 //! `~/.config/opencode`) and/or an Agent Profile prepared version dir. Each root gets a [`SyncRule`]: the top-level entries that sync (an
@@ -458,17 +458,12 @@ pub fn is_denied_rel_path(rel: &str) -> bool {
 
 /// An absolute host path (a realpath reached through symlinks, or a write target): credential store dirs anywhere on it, a credential-like
 /// file NAME, or anything inside `deny_roots` (the daemon's keys, secret stores, box credentials, Agent Profile sources).
+/// Other directory names are not checked: a project path, or a CLI's encoding of one, may say `secret-files`.
 pub fn is_denied_real_path(path: &str, deny_roots: &[String]) -> bool {
     let segments = path_segments(path);
     denied_segments(&segments, false)
         || is_denied_name(segments.last().copied().unwrap_or_default())
         || deny_roots.iter().any(|root| is_inside_path(path, root))
-}
-
-/// A transcript file's name (its directories are the CLI's own encoding of the project path, which may legitimately say `secret-files`):
-/// only the file name, credential store dirs and `deny_roots` are checked.
-pub fn is_denied_transcript_path(path: &str, deny_roots: &[String]) -> bool {
-    is_denied_real_path(path, deny_roots)
 }
 
 /// The daemon's own secret places: never read nor written by any sync.
@@ -492,6 +487,31 @@ const SCRIPT_EXTENSIONS: [&str; 25] = [
 
 /// Dirs whose every file is code a CLI runs or loads (hooks, OpenCode plugins and tools, Codex exec rules).
 const CODE_DIRS: [&str; 5] = ["hooks", "plugin", "tool", "tools", "rules"];
+
+/// Dirs of skills and plugins: a script anywhere in them is code.
+const SCRIPT_DIRS: [&str; 6] = ["plugins", "installed-plugins", "skills", "plugin", "skill", "profile"];
+
+/// A plugin's files that only declare servers: the commands a CLI starts for it.
+const PLUGIN_SERVER_FILES: [&str; 2] = [".mcp.json", ".lsp.json"];
+
+/// Keys of a plugin's JSON files that declare commands, inline or as paths of other files.
+const PLUGIN_COMMAND_KEYS: [&str; 4] = ["hooks", "mcpServers", "lspServers", "command"];
+
+/// Whether a plugin's JSON file (its `plugin.json`, or a file of any name that one points to) declares commands, at any depth; one that cannot
+/// be read counts as doing so.
+fn plugin_json_runs_code(content: Option<&[u8]>) -> bool {
+    let Some(parsed) = content.and_then(|content| rt::json::parse(&String::from_utf8_lossy(content)).ok()) else { return true };
+    let mut pending = vec![&parsed];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(entries) if PLUGIN_COMMAND_KEYS.iter().any(|key| entries.contains_key(*key)) => return true,
+            Value::Object(entries) => pending.extend(entries.values()),
+            Value::Array(items) => pending.extend(items),
+            _ => {}
+        }
+    }
+    false
+}
 
 /// One step of a [`ConfigKeyPattern`].
 #[derive(Clone)]
@@ -607,8 +627,9 @@ pub struct ExecutableChangeInput<'a> {
     pub config_keys_changed: bool,
 }
 
-/// Whether a changed file is executable for the card: a script under `plugins/`/`skills/` (by extension or shebang), anything under a
-/// hooks/plugin/tool dir, a file with an exec bit, Grok's folder trust list, or a config whose [`executable_config_keys`] differ.
+/// Whether a changed file is executable for the card: a script of a plugin or skill (by extension or shebang), a plugin file that
+/// declares hooks or servers, anything under a hooks/plugin/tool dir, a file with an exec bit, Grok's folder trust list, or a config whose
+/// [`executable_config_keys`] differ.
 pub fn is_executable_change(input: &ExecutableChangeInput<'_>) -> bool {
     if input.config_keys_changed || input.mode.is_some_and(|mode| mode & 0o111 != 0) {
         return true;
@@ -617,15 +638,18 @@ pub fn is_executable_change(input: &ExecutableChangeInput<'_>) -> bool {
     let top = segments.first().copied().unwrap_or_default();
     if CODE_DIRS.contains(&top)
         || (input.rule.agent == SyncAgent::Opencode && top == "plugins")
-        || (input.rule.kind == SyncRootKind::Prepared && segments.contains(&"hooks"))
         || top == "hooks.json"
         || top == "trusted_folders.toml"
         || segments.iter().any(|segment| matches!(*segment, "hooks" | "bin" | "scripts"))
     {
         return true;
     }
-    matches!(top, "plugins" | "skills" | "plugin" | "skill" | "profile")
-        && (SCRIPT_EXTENSIONS.contains(&rt::path::extname(input.rel).to_lowercase().as_str())
+    let name = segments.last().copied().unwrap_or_default();
+    let extension = rt::path::extname(input.rel).to_lowercase();
+    SCRIPT_DIRS.contains(&top)
+        && (PLUGIN_SERVER_FILES.contains(&name)
+            || (extension == ".json" && plugin_json_runs_code(input.content))
+            || SCRIPT_EXTENSIONS.contains(&extension.as_str())
             || input.content.is_some_and(|content| content.starts_with(b"#!")))
 }
 

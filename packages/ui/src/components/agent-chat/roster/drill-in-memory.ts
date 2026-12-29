@@ -1,15 +1,11 @@
 /**
- * The drill-in's per-agent memory (§7.6).
+ * The drill-in's per-agent memory.
  *
- * The thread's own timeline remembers its disclosures, reading position and
- * follow in the store and the §7.2 LRU; a drill-in must never write that LRU —
- * it reuses the parent's slice, and a child's position is not the thread's
- * (`ChatTimeline` refuses the write). It forgot everything instead: Back, an
- * auto-return and A → B all reopened an agent at its end with every group
- * closed, and A's disclosures leaked into B. So `AgentChatView` keeps this
- * memory beside its drill-in state — in memory only, per thread (a switch
- * drops it), bounded to the {@link DRILL_IN_MEMORY_LIMIT} agents most
- * recently remembered — and each agent's drill-in opens from its entry.
+ * A drill-in must never write the thread's reading-position LRU, since a
+ * child's position is not the thread's (`ChatTimeline` refuses the write).
+ * `AgentChatView` keeps this instead: in memory only, per thread (a switch
+ * drops it), bounded to the {@link DRILL_IN_MEMORY_LIMIT} agents most recently
+ * remembered; each agent's drill-in opens from its entry.
  *
  * Pure: the view holds the value, this says what it becomes.
  */

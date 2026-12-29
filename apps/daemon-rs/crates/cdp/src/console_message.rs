@@ -21,24 +21,22 @@ struct Inner {
     kind: String,
     text: String,
     args: Vec<JSHandle>,
-    locations: Vec<ConsoleMessageLocation>,
+    location: ConsoleMessageLocation,
 }
 impl ConsoleMessage {
-    /// `new ConsoleMessage(type, text, args, stackTraceLocations)`.
-    pub fn new(kind: &str, text: &str, args: Vec<JSHandle>, locations: Vec<ConsoleMessageLocation>) -> Self {
-        Self(Rc::new(Inner { kind: level(kind).to_owned(), text: text.to_owned(), args, locations }))
+    fn new(kind: &str, text: &str, args: Vec<JSHandle>, location: ConsoleMessageLocation) -> Self {
+        Self(Rc::new(Inner { kind: level(kind).to_owned(), text: text.to_owned(), args, location }))
     }
     /// From `Runtime.consoleAPICalled`.
     pub(crate) fn of_event(event: &Value, args: Vec<JSHandle>) -> Self {
         // As `[...].join(" ")` writes them: `null` and `undefined` are empty.
         let text = args.iter().map(|a| Some(a.shown()).filter(|v| !v.is_nullish()).map_or(String::new(), |v| v.to_string()));
         let text = text.collect::<Vec<_>>().join(" ");
-        let frames = event.pointer("/stackTrace/callFrames").and_then(Value::as_array);
-        Self::new(text_or_empty(event, "type"), &text, args, frames.into_iter().flatten().map(location).collect())
+        Self::new(text_or_empty(event, "type"), &text, args, event.pointer("/stackTrace/callFrames/0").map(location).unwrap_or_default())
     }
     /// From `Log.entryAdded`.
     pub(crate) fn of_log_entry(entry: &Value) -> Self {
-        Self::new(text_or_empty(entry, "level"), text_or_empty(entry, "text"), Vec::new(), vec![location(entry)])
+        Self::new(text_or_empty(entry, "level"), text_or_empty(entry, "text"), Vec::new(), location(entry))
     }
     /// `message.type()`: `log`, `debug`, `info`, `error`, `warn`, `dir`, `table`, `trace`, `assert`, `verbose`…
     pub fn message_type(&self) -> &str {
@@ -54,11 +52,7 @@ impl ConsoleMessage {
     }
     /// `message.location()`: where it was logged, all `None` when that is not known.
     pub fn location(&self) -> ConsoleMessageLocation {
-        self.0.locations.first().cloned().unwrap_or_default()
-    }
-    /// `message.stackTrace()`.
-    pub fn stack_trace(&self) -> &[ConsoleMessageLocation] {
-        &self.0.locations
+        self.0.location.clone()
     }
 }
 fn level(kind: &str) -> &str {

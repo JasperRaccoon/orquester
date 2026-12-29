@@ -1,6 +1,5 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 126-131, 251-278, 1728-1761, 1771-2139, 3026-3030): the approval surface
 //! (`canUseTool`), questions, the resume dialog, and their answers.
-use super::super::async_queue::create_deferred;
 use super::super::decisions::{PermissionResultForDecisionInput, claude_approval_presentation, permission_result_for_decision};
 use super::ClaudeSession;
 use super::state::{PendingApproval, PendingUserInput};
@@ -15,11 +14,11 @@ use orq_agent_host_boxes_1::agent_host::adapter::ApprovalResponseOptions;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, RuntimeEvent, RuntimeEventRawSource, RuntimeMode};
 use orq_config_3::config_pkg::IdleCompactionMode;
 use rt::abort::AbortSignal;
-use rt::{Error, Result, intl, json, num, str16};
+use rt::{Deferred, Error, Result, intl, json, num, str16};
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
-/// The fixed message `ExitPlanMode` is always denied with: the plan is a client-owned card, never the SDK's gate (§4.5).
+/// The fixed message `ExitPlanMode` is always denied with: the plan is a client-owned card, never the SDK's gate.
 const EXIT_PLAN_MODE_DENY_MESSAGE: &str =
     "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.";
 
@@ -79,7 +78,7 @@ impl ClaudeSession {
             return answer;
         }
 
-        // Session tools are pre-approved in every mode (design 2026-10-14 §1.3): `allowedTools` already covers them, this is the belt to its
+        // Session tools are pre-approved in every mode: `allowedTools` already covers them, this is the belt to its
         // braces. Only the tools this session attached, never a user's own server's that happen to share its name.
         let session_tool_names = self.session_tool_names.borrow().clone();
         if is_claude_session_tool(&tool_name, &session_tool_names()) {
@@ -101,22 +100,20 @@ impl ClaudeSession {
         }
 
         if self.options.runtime_mode == RuntimeMode::FullAccess {
-            // Allow with no event at all: nothing is written to the timeline (§4.3).
+            // Allow with no event at all: nothing is written to the timeline.
             return PermissionResult::allow(tool_input);
         }
 
         let request_id = self.request_key(&options.request_id);
         let existing = self.pending_approvals.borrow().get(&request_id).cloned();
-        let (pending, opened) = match existing {
+        let pending = match existing {
             // Idempotent per request id: the first card stays, and this delivery waits on the same decision.
-            Some(existing) => (existing, false),
-            None => (self.open_approval(request_id, &tool_name, &tool_input, tool_use_id, &options), true),
+            Some(existing) => existing,
+            None => self.open_approval(request_id, &tool_name, &tool_input, tool_use_id, &options),
         };
 
         let (decision, response) = pending.decided.promise().await;
-        if opened {
-            self.note_activity();
-        }
+        self.note_activity();
         permission_result_for_decision(PermissionResultForDecisionInput {
             suggestions: pending.suggestions.as_deref(),
             redirect: response.redirect == Some(true),
@@ -151,11 +148,9 @@ impl ClaudeSession {
         let pending = PendingApproval {
             request_id: request_id.clone(),
             request_type,
-            tool_name: tool_name.to_owned(),
-            tool_input: tool_input.clone(),
             tool_use_id: tool_use_id.clone(),
             suggestions: options.suggestions.clone(),
-            decided: create_deferred(),
+            decided: Deferred::new(),
         };
         self.pending_approvals.borrow_mut().insert(request_id.clone(), pending.clone());
 
@@ -171,7 +166,7 @@ impl ClaudeSession {
             options: presentation.options,
             app_name: options.mcp_server.as_ref().map(|server| server.name.clone()).filter(|name| !name.is_empty()),
         })]);
-        // A pending request pauses the liveness watchdog: a turn waiting on a human is not a stalled turn (§3.1).
+        // A pending request pauses the liveness watchdog: a turn waiting on a human is not a stalled turn.
         self.note_activity();
 
         // The CLI withdrew it: nobody answered.
@@ -256,12 +251,10 @@ impl ClaudeSession {
         // Idempotent per request id, like the approval path: the SDK redelivers a request whose response was lost in a transport gap, and a second
         // entry would park the first control request forever (nothing could reach its deferred any more) and open a second question card.
         let existing = self.pending_user_inputs.borrow().get(&request_id).map(|open| open.answered.clone());
-        let opened = existing.is_none();
         let answered = existing.unwrap_or_else(|| {
-            let answered = create_deferred();
+            let answered = Deferred::new();
             let pending = PendingUserInput {
                 request_id: request_id.clone(),
-                tool_input: Value::Object(tool_input.clone()),
                 tool_use_id: tool_use_id.clone(),
                 answered: answered.clone(),
             };
@@ -283,16 +276,14 @@ impl ClaudeSession {
         });
 
         let answers = answered.promise().await;
-        if opened {
-            self.note_activity();
-        }
+        self.note_activity();
         match answers {
             None => PermissionResult::deny(CANCELLED_MESSAGE),
             Some(answers) => PermissionResult::allow(json::to_value(&build_ask_user_question_reply(&tool_input, &answers))),
         }
     }
 
-    /// The CLI's "this resume is old, compact it?" dialog, turned into an ordinary question so the same card answers it (§4.5).
+    /// The CLI's "this resume is old, compact it?" dialog, turned into an ordinary question so the same card answers it.
     async fn on_user_dialog(&self, request: UserDialogRequest, options: DialogOptions) -> Option<UserDialogResult> {
         if request.dialog_kind != "resume_return" {
             // `None`, never `Cancelled`. The SDK's contract is explicit: a host that receives a kind it did not declare MUST NOT answer it:

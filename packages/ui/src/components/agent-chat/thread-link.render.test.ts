@@ -1,6 +1,6 @@
 /**
- * A thread or delegation session tool's row links to the thread it acted on (design 2026-10-14
- * §5): the link names the thread's live tab title and says "closed" once the tab is gone —
+ * A thread or delegation session tool's row links to the thread it acted on:
+ * the link names the thread's live tab title and says "closed" once the tab is gone —
  * rendered, not mounted.
  */
 

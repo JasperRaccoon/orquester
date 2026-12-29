@@ -1,7 +1,7 @@
 /**
- * Knowledge Graph plugin — the graph file (spec
- * docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md): one graph, complete,
- * as a `.zip` another Orquester imports as a new graph without linking anything again.
+ * Knowledge Graph plugin — the graph file: one graph,
+ * complete, as a `.zip` another Orquester imports as
+ * a new graph without linking anything again.
  *
  * ## The format (`KNOWLEDGE_GRAPH_EXPORT_FORMAT`, version 1)
  *
@@ -56,7 +56,7 @@
  * names, or one without its nodes and edges.
  */
 
-import { chmod, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import yauzl from "yauzl";
 import {
@@ -66,6 +66,7 @@ import {
   type KnowledgeGraphPrompts,
   type KnowledgeLinkState
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   KNOWLEDGE_GRAPH_EXPORT_FORMAT,
   KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE,
@@ -91,9 +92,10 @@ import {
   type KnowledgeGraphExportMarker,
   type KnowledgeLinkingStateRecord
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { AgentProfileError } from "../../agent-profile/errors.ts";
-import { startTsWorker } from "../../ts-worker.ts";
+import { isFile } from "../../path-probes.ts";
 import type { UnpackJob, UnpackReply } from "./unpack-worker.ts";
 import {
   COMMITTED_MANIFEST_FILE,
@@ -105,11 +107,13 @@ import {
   readFailedEntryIds,
   type MykgSessionPaths
 } from "../linking/mykg-files.ts";
+import { oneLine } from "../search/text.ts";
 import { parseEntryFile, serializeEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError, type KnowledgeLogger } from "../store/errors.ts";
 import { isTempName, readTextOrNull } from "../store/fs.ts";
 import { newKnowledgeCollectionId } from "../store/ids.ts";
-import { ZipFileWriter, ZipTooLargeError, type ZipItem } from "./zip-writer.ts";
+import { entryFileNames } from "./baseline.ts";
+import { ZipFileWriter, ZipTooLargeError, askWorker, type ZipItem } from "./zip-writer.ts";
 
 /** The graph's derived files, by name in the file: what Orquester computed over the concept graph. */
 const DERIVED_FILES: readonly { name: string; path: (appdir: string, graphDir: string) => string }[] = [
@@ -138,26 +142,17 @@ const TOP_LEVEL: ReadonlySet<string> = new Set([
 const SESSION_PATH_FILES: readonly string[] = ["raw_input_folder.json", "working_directory.json"];
 const SESSION_LOG_FILE = "run.log";
 
+/** Entry files read (exporting) or rewritten (importing) at once. */
+const ENTRY_READ_BATCH = 64;
+
 /**
  * What an unpacked graph file may hold. The upload is at most the shared upload limit; this bounds
  * what it inflates to (text compresses about tenfold) and how many files that is.
  */
-/** Entry files read at once while exporting. */
-const ENTRY_READ_BATCH = 64;
-
 export const GRAPH_FILE_LIMITS = { maxEntries: 2_000_000, maxBytes: 8 * 1024 * 1024 * 1024 };
 
 function refuse(message: string): never {
   throw new KnowledgeError("KNOWLEDGE_INVALID", `The graph file was refused: ${message}`);
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (found) => found.isFile(),
-    () => false
-  );
 }
 
 /**
@@ -211,7 +206,7 @@ export interface WriteGraphFileOptions {
  * Writes the graph's file. The caller holds linking runs off the graph for as long as this takes;
  * a run that is recorded all the same (a resumable one of a stopped linking module) is refused here.
  */
-export async function writeGraphFile(options: WriteGraphFileOptions): Promise<{ bytes: number; entries: number; collections: number }> {
+export async function writeGraphFile(options: WriteGraphFileOptions): Promise<{ bytes: number }> {
   const { appdir, graphDir } = options;
   const state = await readState(knowledgeStatePath(appdir, graphDir));
   if (state.currentRun !== null) {
@@ -223,7 +218,7 @@ export async function writeGraphFile(options: WriteGraphFileOptions): Promise<{ 
     // Entries and collections in one turn of the store's chain: a save, edit or delete is fully in or fully out.
     const counts = await options.exclusive(async () => {
       const dir = knowledgeEntriesDir(appdir, graphDir);
-      const names = (await readdir(dir).catch(() => [] as string[])).sort().filter((name) => isKnowledgeEntryId(name.endsWith(".md") ? name.slice(0, -3) : ""));
+      const names = await entryFileNames(dir);
       // Read several at a time (one turn of the event loop each would take long on a busy daemon), packed at once.
       const items: ZipItem[] = [];
       for (let start = 0; start < names.length; start += ENTRY_READ_BATCH) {
@@ -283,8 +278,7 @@ export async function writeGraphFile(options: WriteGraphFileOptions): Promise<{ 
       mykg: { version: session === null ? null : options.mykgVersion, session }
     };
     await zip.add(KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE, Buffer.from(`${JSON.stringify(marker, null, 2)}\n`, "utf8"));
-    const bytes = await zip.finish();
-    return { bytes, ...counts };
+    return { bytes: await zip.finish() };
   } catch (error) {
     await zip.abort();
     await rm(options.path, { force: true }).catch(() => undefined);
@@ -461,7 +455,7 @@ export async function unpackGraphFile(options: UnpackGraphFileOptions): Promise<
   try {
     await extract(options);
     for (const name of await readdir(dir)) {
-      if (!TOP_LEVEL.has(name)) refuse(`it holds "${name.slice(0, 80)}", which is not part of a graph file.`);
+      if (!TOP_LEVEL.has(name)) refuse(`it holds "${headChars(name, 80)}", which is not part of a graph file.`);
     }
     const marker = await readMarker(dir);
     const entries = await checkEntries(join(dir, ENTRIES_DIR));
@@ -478,9 +472,9 @@ export async function unpackGraphFile(options: UnpackGraphFileOptions): Promise<
       // Several at a time: one by one, each takes turns of a busy daemon's event loop.
       await Promise.all(
         entries.slice(start, start + ENTRY_READ_BATCH).map(async (entry) => {
-          const linkState = importedLinkState(entry, listed.has(entry.id), held);
           // Without a concept graph every entry is still to be linked.
-          if (session === null || linkState === "pending") pending.push(entry.id);
+          const linkState = session === null ? "pending" : importedLinkState(entry, listed.has(entry.id), held);
+          if (linkState === "pending") pending.push(entry.id);
           const path = join(dir, ENTRIES_DIR, `${entry.id}.md`);
           await writeFile(path, portableEntry(await readFile(path, "utf8"), entry.id, { collectionIds, linkState }), { mode: 0o600 });
         })
@@ -535,9 +529,9 @@ async function extract(options: UnpackGraphFileOptions): Promise<void> {
 }
 
 /**
- * The link state an imported entry starts with (see the header). `listed`: the file's state says
- * it waits. `held`: the entries the concept graph holds and those myKG gave up on; null when there
- * is no concept graph, or its record of them does not read (the entry then keeps its state).
+ * The link state an imported entry of a file with a concept graph starts with (see the header).
+ * `listed`: the file's state says it waits. `held`: the entries the concept graph holds and those
+ * myKG gave up on; null when its record of them does not read (the entry then keeps its state).
  */
 function importedLinkState(entry: { id: string; linkState: KnowledgeLinkState }, listed: boolean, held: { linked: ReadonlySet<string>; failed: ReadonlySet<string> } | null): KnowledgeLinkState {
   if (listed || entry.linkState === "pending") return "pending";
@@ -581,20 +575,16 @@ async function readMarker(dir: string): Promise<KnowledgeGraphExportMarker> {
   return read.marker;
 }
 
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
 /** The record fields, cut to this build's limits (the registry numbers a name that is taken). */
 function graphOf(marker: KnowledgeGraphExportMarker): UnpackedGraphFile["graph"] {
-  let name = oneLine(marker.graph.name).slice(0, KNOWLEDGE_GRAPH_NAME_MAX).trim();
+  let name = headChars(oneLine(marker.graph.name), KNOWLEDGE_GRAPH_NAME_MAX).trim();
   if (name.length === 0 || KNOWLEDGE_GRAPH_ID_PATTERN.test(name)) name = "Imported graph";
   const prompts: KnowledgeGraphPrompts = marker.graph.prompts === KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS ? "original" : "neutral";
   return {
     name,
-    description: oneLine(marker.graph.description).slice(0, KNOWLEDGE_GRAPH_DESCRIPTION_MAX).trim(),
+    description: headChars(oneLine(marker.graph.description), KNOWLEDGE_GRAPH_DESCRIPTION_MAX).trim(),
     // The original prompts take no subject.
-    subject: prompts === "original" ? "" : marker.graph.subject.replace(/\r\n?/g, "\n").trim().slice(0, KNOWLEDGE_GRAPH_SUBJECT_MAX).trim(),
+    subject: prompts === "original" ? "" : headChars(marker.graph.subject.replace(/\r\n?/g, "\n").trim(), KNOWLEDGE_GRAPH_SUBJECT_MAX).trim(),
     prompts
   };
 }
@@ -609,7 +599,7 @@ async function checkEntries(dir: string): Promise<{ id: string; linkState: Knowl
   const entries: { id: string; linkState: KnowledgeLinkState }[] = [];
   for (const name of names.sort()) {
     const id = name.endsWith(".md") ? name.slice(0, -3) : "";
-    if (!isKnowledgeEntryId(id) || !(await isFile(join(dir, name)))) refuse(`"${ENTRIES_DIR}/${name.slice(0, 80)}" is not an entry.`);
+    if (!isKnowledgeEntryId(id) || !(await isFile(join(dir, name)))) refuse(`"${ENTRIES_DIR}/${headChars(name, 80)}" is not an entry.`);
     try {
       entries.push({ id, linkState: parseEntryFile(await readFile(join(dir, name), "utf8"), id).meta.linkState });
     } catch (error) {
@@ -720,25 +710,9 @@ async function checkConceptGraph(mykgDir: string, session: string | null): Promi
  * Runs one unpack job in a worker thread (`unpack-worker.ts`), off the event loop; its error comes
  * back as thrown (an `AgentProfileError` with its status and code, an errno error with its code).
  */
-function inWorker(job: UnpackJob): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const worker = startTsWorker(new URL("./unpack-worker.ts", import.meta.url));
-    let settled = false;
-    const done = (fn: () => void): void => {
-      if (settled) return;
-      settled = true;
-      fn();
-      void worker.terminate();
-    };
-    worker.once("message", (reply: UnpackReply) =>
-      done(() => {
-        if (reply.ok) return resolve();
-        if (reply.profile) return reject(new AgentProfileError(reply.profile.status, reply.profile.code, reply.message));
-        reject(Object.assign(new Error(reply.message), reply.errno ? { code: reply.errno } : {}));
-      })
-    );
-    worker.once("error", (error) => done(() => reject(error)));
-    worker.once("exit", (code) => done(() => reject(new Error(`The unpack worker stopped (exit ${code}).`))));
-    worker.postMessage(job);
-  });
+async function inWorker(job: UnpackJob): Promise<void> {
+  const reply = await askWorker<UnpackReply>(new URL("./unpack-worker.ts", import.meta.url), job, "unpack");
+  if (reply.ok) return;
+  if (reply.profile) throw new AgentProfileError(reply.profile.status, reply.profile.code, reply.message);
+  throw Object.assign(new Error(reply.message), reply.errno ? { code: reply.errno } : {});
 }

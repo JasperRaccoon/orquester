@@ -17,11 +17,12 @@ use orq_workflows_1::workflows::contracts::{
     ProjectContext, ProjectOps, PromptRenderInput, PromptRendered, PromptRenderer, SandboxExit, SandboxHandle, SandboxRunner,
     SandboxSpawnRequest, SandboxWaitOptions, SavedPromptBody, UsageReader, WaitingOn, WorkflowLogger, WorkflowStore,
 };
+use orq_workflows_2::workflows::run_context::{filtered_secret_expressions, own_redact_secrets};
 use orq_workflows_agent_1::workflows::agent::families::cooldown_key;
 use orq_workflows_agent_1::workflows::agent::testing::{fake_chat_host::FakeChatHost, fake_clock::FakeClock};
-use rt::abort::{AbortController, AbortSignal};
+use rt::abort::AbortController;
 use rt::events::Subscription;
-use rt::{Error, ErrorClass, LocalBoxFuture, Result, crypto, date, json};
+use rt::{Error, ErrorClass, Result, crypto, date, json};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -222,8 +223,6 @@ pub fn test_workflow(nodes: Vec<WorkflowNode>, overrides: Value) -> Rc<Workflow>
 /// When [`SimulatedCrash`] strikes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CrashAt {
-    /// Right after the Nth persist (1-based).
-    Persist(usize),
     /// Right after the Nth persist (1-based) of an agent phase.
     Phase { phase: String, occurrence: usize },
 }
@@ -231,22 +230,6 @@ impl CrashAt {
     /// Right after the first persist of `phase`: `CrashAt::phase(AgentPhase::Sending.as_str())`.
     pub fn phase(phase: &str) -> Self {
         Self::Phase { phase: phase.into(), occurrence: 1 }
-    }
-}
-
-/// `git status --short` of a project path.
-pub type FakeGitStatusOf = Rc<dyn Fn(&str) -> LocalBoxFuture<'static, Result<String>>>;
-
-/// What the fake project's `git status --short` prints.
-#[derive(Clone)]
-pub enum FakeGitStatus {
-    Text(String),
-    /// By project path.
-    By(FakeGitStatusOf),
-}
-impl From<&str> for FakeGitStatus {
-    fn from(text: &str) -> Self {
-        Self::Text(text.into())
     }
 }
 
@@ -268,11 +251,7 @@ pub struct RunOptions {
     pub secrets: IndexMap<String, String>,
     pub crash_at: Option<CrashAt>,
     /// Default ` M src/app.ts`.
-    pub git_status: Option<FakeGitStatus>,
-    /// Default: one that [`FakeContext::abort`] aborts.
-    pub signal: Option<AbortSignal>,
-    /// TS's `Partial<EngineServices>`: changes the fake services, `|services| EngineServices { prompts, ..services }`.
-    pub services: Option<Rc<dyn Fn(EngineServices) -> EngineServices>>,
+    pub git_status: Option<String>,
     /// What `ctx.step_report()` reads.
     pub report: Option<ReportHolder>,
 }
@@ -305,7 +284,7 @@ impl FakeContext {
         }
         json::from_value(live.into()).unwrap_or_else(|error| panic!("FakeContext::live: {}", error.message()))
     }
-    /// Aborts the context's own signal (not one given in the options).
+    /// Aborts the context's signal.
     pub fn abort(&self) {
         self.controller.abort()
     }
@@ -320,6 +299,9 @@ struct FakeHost {
     phase_count: Cell<usize>,
     context: ExpressionContext,
     report: Option<ReportHolder>,
+    workflow: Rc<Workflow>,
+    secrets: Rc<IndexMap<String, String>>,
+    expressions: RefCell<Vec<String>>,
 }
 #[async_trait(?Send)]
 impl NodeExecutionHost for FakeHost {
@@ -333,21 +315,15 @@ impl NodeExecutionHost for FakeHost {
         self.context.clone()
     }
     async fn set_waiting_on(&self, waiting_on: Option<WaitingOn>) -> Result<()> {
-        let count = {
-            let mut persisted = self.persisted.borrow_mut();
-            persisted.push(waiting_on.clone());
-            persisted.len()
-        };
-        let (Some(crash), Some(persisted)) = (&self.crash_at, &waiting_on) else { return Ok(()) };
-        let crashes = match crash {
-            CrashAt::Persist(at) => count == *at,
-            CrashAt::Phase { phase, occurrence } => {
-                let reached = persisted.as_agent().is_some_and(|wait| wait.phase == *phase);
-                self.phase_count.set(self.phase_count.get() + usize::from(reached));
-                reached && self.phase_count.get() == *occurrence
-            }
-        };
-        if crashes { Err(SimulatedCrash { waiting_on }.into()) } else { Ok(()) }
+        self.persisted.borrow_mut().push(waiting_on.clone());
+        let (Some(CrashAt::Phase { phase, occurrence }), Some(persisted)) = (&self.crash_at, &waiting_on) else { return Ok(()) };
+        let reached = persisted.as_agent().is_some_and(|wait| wait.phase == *phase);
+        self.phase_count.set(self.phase_count.get() + usize::from(reached));
+        if reached && self.phase_count.get() == *occurrence { Err(SimulatedCrash { waiting_on }.into()) } else { Ok(()) }
+    }
+    fn own_redact_secrets(&self, template: Option<&str>) -> IndexMap<String, String> {
+        self.expressions.borrow_mut().extend(filtered_secret_expressions(template.unwrap_or_default()));
+        own_redact_secrets(&self.workflow, &self.secrets, Some(&self.expressions.borrow()))
     }
     fn update(&self, patch: NodeRunPatch) {
         self.updates.borrow_mut().push(patch);
@@ -370,7 +346,7 @@ impl ChatClient for HostChat {
 /// The one project of a fake context.
 struct FakeProjects {
     project: ProjectContext,
-    git_status: FakeGitStatus,
+    git_status: String,
 }
 #[async_trait(?Send)]
 impl ProjectOps for FakeProjects {
@@ -386,11 +362,8 @@ impl ProjectOps for FakeProjects {
     fn temp_path_for(&self, workspace: &str, name: &str) -> String {
         format!("/w/{workspace}/{name}")
     }
-    async fn git_status_short(&self, path: &str, _max_bytes: i64) -> Result<String> {
-        match &self.git_status {
-            FakeGitStatus::Text(text) => Ok(text.clone()),
-            FakeGitStatus::By(status) => status(path).await,
-        }
+    async fn git_status_short(&self, _path: &str, _max_bytes: i64) -> Result<String> {
+        Ok(self.git_status.clone())
     }
     async fn current_branch(&self, _path: &str) -> Result<Option<String>> {
         Ok(Some("main".into()))
@@ -481,6 +454,7 @@ pub fn create_fake_context(opts: FakeContextOptions) -> FakeContext {
         gates: None,
         logger: silent_logger(),
     };
+    let secrets = Rc::new(run.secrets);
     let fake = FakeHost {
         persisted: persisted.clone(),
         updates: updates.clone(),
@@ -488,24 +462,25 @@ pub fn create_fake_context(opts: FakeContextOptions) -> FakeContext {
         phase_count: Cell::new(0),
         context,
         report: run.report,
+        workflow: workflow.clone(),
+        secrets: secrets.clone(),
+        expressions: RefCell::default(),
     };
     let ctx = NodeExecutionContext {
         run_id,
         workflow,
         node,
         attempt: 1,
-        signal: run.signal.unwrap_or_else(|| controller.signal()),
+        signal: controller.signal(),
         project,
-        secrets: Rc::new(run.secrets),
+        redact_secrets: secrets.clone(),
+        secrets,
         resume_from: run.resume_from,
         r#loop: None,
         timeout_ms: 240.0 * 60_000.0,
         depth: 0,
         started_at: None,
-        services: Rc::new(match run.services {
-            Some(change) => change(services),
-            None => services,
-        }),
+        services: Rc::new(services),
         log: silent_logger(),
         host: Rc::new(fake),
     };

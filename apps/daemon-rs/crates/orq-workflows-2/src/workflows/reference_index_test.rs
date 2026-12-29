@@ -82,7 +82,7 @@ async fn store_keeps_the_index_through_every_write() {
     let child = create(&store, create_request("Child", vec![])).await;
     let parent = create(&store, create_request("Parent", vec![call("s", "Call", &child)])).await;
     assert_eq!(ids(&refs.callers(&child)), Some(vec![parent.clone()]));
-    // Patched: the block re-targeted to nothing it knows, then back.
+    // Patched: the block re-targeted to another workflow.
     let other = create(&store, create_request("Other", vec![])).await;
     let retarget = json!({ "op": "update_node", "node": "Call", "set": { "config": { "workflowId": other } } });
     store.patch(&parent, &patch(0, retarget)).await.unwrap();
@@ -200,7 +200,8 @@ struct App {
     _dir: TempDir,
 }
 impl App {
-    async fn new(project_path_filter: Option<Rc<dyn Fn(&str) -> Option<ProjectPathTarget>>>) -> Self {
+    async fn new() -> Self {
+        let workspace = |path: &str| path.split('/').nth(2).unwrap_or_default().to_owned();
         let dir = temp_dir("orq-wf-refs-");
         let options = WorkflowSecretsServiceOptions { file: dir.join("workflow-secrets.json"), logger: Some(Lines::new()) };
         let secrets = WorkflowSecretsService::new(options);
@@ -215,7 +216,9 @@ impl App {
             run_store,
             engine: Rc::new(|| None),
             saved_prompt_ids: Rc::new(|| vec!["p1".into()]),
-            project_path_filter,
+            project_path_filter: Rc::new(move |path| {
+                path.starts_with("/w/").then(|| ProjectPathTarget { path: path.into(), workspace: workspace(path) })
+            }),
             projects: None,
             agent_catalog_ready: None,
         };
@@ -236,9 +239,7 @@ fn uses(answer: &Value) -> Vec<Value> {
 /// routes: GET the references of a workflow, a saved prompt and an Agent Profile; DELETE ?expectCallers= is the same precondition
 #[rt::test]
 async fn reference_routes_and_the_delete_precondition() {
-    let workspace = |path: &str| path.split('/').nth(2).unwrap_or_default().to_owned();
-    let filter = move |path: &str| path.starts_with("/w/").then(|| ProjectPathTarget { path: path.into(), workspace: workspace(path) });
-    let app = App::new(Some(Rc::new(filter))).await;
+    let app = App::new().await;
     let child = create(&app.store, create_request("Child", vec![])).await;
     let ask = json!({
         "id": "a", "type": "agent", "name": "Ask", "config": { "prompt": { "kind": "saved", "promptId": "p1" }, "profileId": "prof-1" }
@@ -312,19 +313,4 @@ async fn part_way_load_never_shows_a_known_index() {
     store.load().await.unwrap();
     assert_eq!(watcher.warned.get(), 1);
     assert_eq!(ids(&store.references.callers("child")), Some(vec!["parent".into()]));
-}
-
-/// routes without a wired projectPathFilter name no guessed workspace for an existing project (a temp project's stays)
-#[rt::test]
-async fn reference_routes_name_no_guessed_workspace() {
-    let app = App::new(None).await;
-    let child = create(&app.store, create_request("Child", vec![])).await;
-    let existing = create(&app.store, create_request("Existing", vec![call("s", "Call", &child)])).await;
-    let mut request = create_request("Temp", vec![call("s", "Call", &child)]);
-    request["project"] = json!({ "kind": "temp", "workspace": "beta", "source": { "kind": "empty" } });
-    let temp = create(&app.store, request).await;
-    let refs = app.get(workflow_routes::workflow_references(&child)).await;
-    let callers: Vec<Value> = refs["callers"].as_array().unwrap().iter().map(|c| json!([c["workflowId"], c.get("workspace")])).collect();
-    assert_eq!(callers, [json!([existing, null]), json!([temp, "beta"])]);
-    app.app.close().await.unwrap();
 }

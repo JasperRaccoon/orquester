@@ -1,12 +1,13 @@
 //! Port of apps/daemon/src/agent-host/orchestration/profile.test.ts
 //!
-//! Agent Profiles on the host side (spec 2026-10-18 §5.3, §5.6, §7): the profile a thread was created with is recorded in the log, persisted in
+//! Agent Profiles on the host side: the profile a thread was created with is recorded in the log, persisted in
 //! `launch.json`, handed to EVERY session start, and switched mid-chat through the identity request: a profile-only switch keeping the conversation and
 //! never reading as an account switch.
-use crate::kit::{activities, assert_code, calls, cmd, host_event, log_of, only, resume, sink, turn};
+use crate::kit::{activities, assert_code, calls, cmd, only, resume, sink, turn};
 use indexmap::IndexMap;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     ScriptedAdapterOptions, ScriptedCallKind, TestHost, TestHostOptions, TestThreadInput, ThreadLaunchConfig, create_scripted_adapter, create_test_host,
+    domain_event,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::StartSessionInput;
 use orq_agent_host_support_1::agent_host::host_protocol::{
@@ -52,7 +53,7 @@ fn profile_row(host: &TestHost, thread_id: &str) -> Value {
 
 /// The payload of the last `thread.meta-updated`.
 fn last_meta(host: &TestHost, thread_id: &str) -> Value {
-    let log = log_of(&host.store, thread_id);
+    let log = host.store.log(thread_id);
     let meta = log.iter().rev().find_map(|event| event.as_meta_updated()).expect("a thread.meta-updated");
     json::to_value(meta.payload)
 }
@@ -94,7 +95,7 @@ fn identity(account_id: &str, home: AccountHomeKind) -> SetThreadIdentityRequest
 async fn complete_turn(host: &TestHost, thread_id: &str) {
     let event_id = format!("turn-end-{thread_id}-{}", cmd());
     let payload = json!({ "session": { "status": "ready", "activeTurnId": null } });
-    sink(host, thread_id, vec![host_event(&event_id, thread_id, "thread.session-set", payload, &host.clock.now_iso())]).await;
+    sink(host, thread_id, vec![domain_event(&event_id, thread_id, &host.clock.now_iso(), "thread.session-set", payload)]).await;
     host.settle().await.unwrap();
 }
 
@@ -125,7 +126,7 @@ async fn records_the_profile_and_starts_with_it() {
     let input = TestThreadInput { profile: Some(p1()), home_path: Some("/homes/acc1".to_owned()), ..Default::default() };
     let thread_id = host.create_thread(input).await.unwrap();
 
-    let log = log_of(&host.store, &thread_id);
+    let log = host.store.log(&thread_id);
     let created = log.iter().find_map(|event| event.as_created()).expect("thread.created");
     assert_eq!(created.payload.profile_id.as_deref(), Some("p1"));
     assert_eq!(created.payload.profile_revision.as_deref(), Some("3"));
@@ -144,7 +145,7 @@ async fn a_thread_without_one_is_global() {
     let host = create_test_host(TestHostOptions::default());
     let thread_id = host.create_thread(TestThreadInput::default()).await.unwrap();
     turn(&host, &thread_id, "work").await;
-    let log = log_of(&host.store, &thread_id);
+    let log = host.store.log(&thread_id);
     let created = log.iter().find_map(|event| event.as_created()).expect("thread.created");
     assert!(json::to_value(created.payload).get("profileId").is_none());
     assert_eq!(head_profile(&host, &thread_id), None);
@@ -182,7 +183,7 @@ async fn refuses_a_profile_that_is_not_whole() {
             profile,
         };
         assert_code(host.orchestrator.create_thread(request).await, "INVALID_COMMAND");
-        assert!(log_of(&host.store, thread_id).is_empty(), "nothing created for {thread_id}");
+        assert!(host.store.log(thread_id).is_empty(), "nothing created for {thread_id}");
     }
     host.stop().await.unwrap();
 }
@@ -206,7 +207,7 @@ async fn a_create_time_resumes_eager_start_carries_it() {
 async fn the_restart_of_a_crashed_session_carries_it() {
     let (host, thread_id) = idle_profile_thread().await;
     let payload = json!({ "session": { "status": "error", "activeTurnId": null, "lastError": "exited" } });
-    sink(&host, &thread_id, vec![host_event("crash", &thread_id, "thread.session-set", payload, &host.clock.now_iso())]).await;
+    sink(&host, &thread_id, vec![domain_event("crash", &thread_id, &host.clock.now_iso(), "thread.session-set", payload)]).await;
     host.settle().await.unwrap();
     turn(&host, &thread_id, "again").await;
     assert_eq!(starts(&host, &thread_id).len(), 2);
@@ -278,7 +279,7 @@ async fn an_unreadable_profile_fails_the_start_too() {
     next.stop().await.unwrap();
 }
 
-// switching the profile mid-chat (spec §5.3)
+// switching the profile mid-chat
 
 /// "profile-only: rewrites launch.json, records it, restarts with reason profile and KEEPS the cursor"
 #[rt::test]
@@ -341,13 +342,25 @@ async fn a_switch_to_global_drops_it() {
     host.stop().await.unwrap();
 }
 
-/// "account-only (profile absent): the thread keeps its profile across the account switch"
+/// "account-only (profile absent, as an older daemon sends it): the thread keeps its profile across the account switch"
 #[rt::test]
 async fn an_account_only_switch_keeps_the_profile() {
     let (host, thread_id) = idle_profile_thread().await;
-    let switch = SetThreadIdentityRequest { home_path: Some("/homes/acc2".to_owned()), ..identity("acc2", AccountHomeKind::Account) };
+    let switch = SetThreadIdentityRequest {
+        home_path: Some("/homes/acc2".to_owned()),
+        launch_env: Some(env("CLAUDE_CONFIG_DIR", "/homes/acc2")),
+        ..identity("acc2", AccountHomeKind::Account)
+    };
     host.orchestrator.set_identity(&thread_id, switch).await.unwrap();
-    assert_eq!(launch_of(&host, &thread_id).profile, Some(p1()));
+    assert_eq!(
+        launch_of(&host, &thread_id),
+        ThreadLaunchConfig {
+            launch_env: Some(env("CLAUDE_CONFIG_DIR", "/homes/acc2")),
+            home_path: Some("/homes/acc2".to_owned()),
+            profile: Some(p1()),
+            ..Default::default()
+        }
+    );
     assert_eq!(head_profile(&host, &thread_id).as_deref(), Some("p1"));
     assert!(has_kind(&host, &thread_id, "session.identity-changed"));
     assert!(!has_kind(&host, &thread_id, PROFILE_CHANGED_ACTIVITY_KIND));
@@ -393,10 +406,10 @@ async fn an_account_and_a_profile_switch_in_one() {
 #[rt::test]
 async fn a_switch_with_nothing_new_is_a_no_op_and_a_mismatch_is_refused() {
     let (host, thread_id) = idle_profile_thread().await;
-    let before = log_of(&host.store, &thread_id).len();
+    let before = host.store.log(&thread_id).len();
     let same = SetThreadIdentityRequest { profile: Some(Some(p1())), ..identity("acc1", AccountHomeKind::Account) };
     host.orchestrator.set_identity(&thread_id, same).await.unwrap();
-    assert_eq!(log_of(&host.store, &thread_id).len(), before);
+    assert_eq!(host.store.log(&thread_id).len(), before);
     let mismatched = SetThreadIdentityRequest {
         profile: Some(Some(p2())),
         profile_id: Some(Some("p1".to_owned())),

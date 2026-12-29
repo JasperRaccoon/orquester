@@ -1,14 +1,13 @@
 //! Port of packages/api/src/agent-profile.ts
 //!
-//! Agent profile: the right rail's manager for each agent CLI's own global configuration: MCP servers, skills, plugins, plugin
-//! marketplaces, hooks, slash commands and the global instruction file
-//! (docs/superpowers/specs/2026-09-28-agent-profile-design.md).
+//! Agent profile (Settings > Agent config): the manager for each agent CLI's own global configuration: MCP servers, skills,
+//! plugins, plugin marketplaces, hooks, slash commands and the global instruction file.
 //!
 //! The CLIs' own files are the only source of truth: the daemon reads them for every snapshot and writes them through each vendor's own
-//! path. Nothing here is persisted by Orquester except the stash of items that have no native "off" (spec §4.4).
+//! path. Nothing here is persisted by Orquester except the stash of items that have no native "off".
 //!
 //! Secret values (an MCP server's env and headers) never cross the wire: a view carries `{key, set: true}` and a draft sends a new
-//! value, `keep`, or nothing (spec §8).
+//! value, `keep`, or nothing.
 
 use super::DaemonPointingReason;
 use indexmap::IndexMap;
@@ -135,7 +134,7 @@ impl std::ops::Index<ProfileItemKind> for ProfileItemKindLabels {
     }
 }
 
-/// The kinds each agent has (spec §3), in the order the panel lists them.
+/// The kinds each agent has, in the order the panel lists them.
 pub static AGENT_PROFILE_KINDS: AgentProfileRecord<&[ProfileItemKind]> = {
     use ProfileItemKind::{Command, Hook, Marketplace, Mcp, Plugin, Skill};
     AgentProfileRecord {
@@ -158,7 +157,7 @@ pub static AGENT_PROFILE_CREATABLE_KINDS: AgentProfileRecord<&[ProfileItemKind]>
     }
 };
 
-/// The kinds "Copy to…" moves between agents (spec §6).
+/// The kinds "Copy to…" moves between agents.
 pub const PROFILE_COPYABLE_KINDS: &[ProfileItemKind] = &[ProfileItemKind::Mcp, ProfileItemKind::Skill, ProfileItemKind::Command];
 
 rt::string_enum! {
@@ -216,7 +215,7 @@ pub struct ProfileItemWarning {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, remote = "Self")]
 pub struct ProfileItem {
-    /// Stable, content-derived: `<kind>:<name>`; hooks `hook:<event>:<16 hex>` (spec §4.3).
+    /// Stable, content-derived: `<kind>:<name>`; hooks `hook:<event>:<16 hex>`.
     pub id: String,
     pub kind: ProfileItemKind,
     pub name: String,
@@ -229,7 +228,7 @@ pub struct ProfileItem {
     pub editable: bool,
     pub deletable: bool,
     pub locked: bool,
-    /// Off by stash (spec §4.4) rather than by a native flag.
+    /// Off by stash rather than by a native flag.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stashed: Option<bool>,
     pub source: ProfileItemSource,
@@ -251,7 +250,7 @@ rt::as_read!(ProfileItem);
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, remote = "Self")]
 pub struct ProfileInstructionsInfo {
-    /// The global instruction file this agent loads (spec §3), whether or not it exists yet.
+    /// The global instruction file this agent loads, whether or not it exists yet.
     pub path: String,
     pub exists: bool,
     #[serde(with = "rt::serde_ext::int")]
@@ -324,6 +323,15 @@ pub struct AgentProfileOverviewResponse {
 pub struct SecretEntryView {
     pub key: String,
     pub set: bool,
+    /// The key is configured but its value is not stored (a profile made from an export): `keep` is refused, enter one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<bool>,
+}
+impl SecretEntryView {
+    /// `{key, set: true}`.
+    pub const fn new(key: String) -> Self {
+        Self { key, set: true, missing: None }
+    }
 }
 
 /// An env or header entry as the client sends it: a new value, or keep the current one. Absent = removed.
@@ -369,7 +377,7 @@ pub struct McpServerView {
     /// Per-agent, non-secret extras ([`MCP_ADVANCED_FIELDS`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub advanced: Option<Map<String, Value>>,
-    /// boxes (spec 2026-10-19 §8.4): in a chat whose project runs in a box, run this server INSIDE the box rather than on the
+    /// boxes: in a chat whose project runs in a box, run this server INSIDE the box rather than on the
     /// host behind `orq-agent mcp-bridge`: for a server that must act on the box. Its env and header secrets then reach the
     /// box, in process env only. Absent = false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -657,13 +665,6 @@ pub struct CopyProfileItemRequest {
     pub on_conflict: Option<ProfileConflictPolicy>,
 }
 
-/// `DELETE /api/agent-profile/:agent/items/:id?revision=`
-#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct DeleteProfileItemQuery {
-    pub revision: String,
-}
-
 /// Every mutation answers the agent's fresh snapshot (for a copy: the TARGET agent's), the ids it created or changed, and
 /// notes worth telling the owner ("Dropped frontmatter keys the target does not know: …", "OpenCode servers restart when
 /// idle").
@@ -789,11 +790,6 @@ pub mod agent_profile_routes {
 
 /// The `/events` channel every profile change is broadcast on.
 pub const AGENT_PROFILE_CHANNEL: &str = "agent-profile";
-
-rt::string_enum! {
-    pub enum AgentProfileEventType { AgentProfileChanged = "agentProfile.changed" }
-}
-default_is!(AgentProfileEventType::AgentProfileChanged);
 
 /// `agentProfile.changed`: refetch the agent when `revision` differs from the one held.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -979,6 +975,20 @@ impl std::ops::Index<ProfileDocumentKind> for ProfileFrontmatterFields {
     }
 }
 
+/// The fields of a Codex or Grok MCP server that name environment variables the CLI reads for it.
+pub const MCP_ENV_REF_FIELDS: [&str; 3] = ["bearer_token_env_var", "env_http_headers", "env_vars"];
+
+/// The environment variable names an MCP server's `advanced` settings refer to.
+pub fn mcp_env_refs(config: &Map<String, Value>) -> Vec<String> {
+    let names = |value: &Value| match value {
+        Value::Array(entries) => entries.clone(),
+        Value::Object(entries) => entries.values().cloned().collect(),
+        name => vec![name.clone()],
+    };
+    let values = MCP_ENV_REF_FIELDS.iter().filter_map(|field| config.get(*field)).flat_map(names);
+    values.filter_map(|name| name.as_str().map(str::to_owned)).collect()
+}
+
 /// The per-agent, non-secret MCP fields under the editor's "Advanced" disclosure.
 pub static MCP_ADVANCED_FIELDS: AgentProfileRecord<&[ProfileFieldSpec]> = {
     use ProfileFieldType::{Boolean, Number, String, StringList};
@@ -1068,7 +1078,7 @@ rt::string_enum! {
 }
 default_is!(ProfilePreviewFileFlag::Binary);
 
-// Approval-card reads (unified MCP design 2026-10-15 §7.1, §7.2) What an `edit_agent_profile` approval card reads: an item's
+// Approval-card reads What an `edit_agent_profile` approval card reads: an item's
 // files in full, an import scan's picked items in full with the repository's commit, and a marketplace plugin's contents,
 // `provides` and commit: each with SHA-256 content hashes the card pins and the write re-verifies (`PREVIEW_STALE`). Both
 // transports, bearer on HTTP, except the socket-only daemon-pointing check. What is and is not guaranteed about secrets: The
@@ -1114,14 +1124,14 @@ pub struct ProfileItemFilesResponse {
     /// After what the item is: the key order the daemon answers in.
     #[serde(flatten)]
     pub tree: ProfilePreviewTree,
-    /// An installed plugin: what it ships (as [`ProfilePluginPreviewResponse::provides`]).
+    /// An installed plugin: what it ships (as [`ProfilePluginPreviewResponse::provides`]); absent when the plugin is one file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provides: Option<ProfilePluginProvides>,
     /// An installed plugin whose files cannot be read (its cache is missing or empty): why. `files` is then empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable: Option<String>,
 }
-extends!(ProfileItemFilesResponse.tree: ProfilePreviewTree);
+rt::extends!(ProfileItemFilesResponse.tree: ProfilePreviewTree);
 
 /// `GET agentProfilePreviewRoutes.importDetail(agent, importId)`: what a scan found, in full.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1190,9 +1200,27 @@ pub struct ProfilePluginPreviewResponse {
 }
 
 /// `POST` (socket-only): would this MCP definition reach this daemon's `/mcp`? The values may hold a credential: the daemon
-/// compares them with its verifier and answers the reason only. `id`: the item's current values (read daemon-side) are
-/// checked too.
+/// compares them with its verifier and answers the reason only. `envRefs`: names of environment variables the server's
+/// credential is read from ([`mcp_env_refs`]). `id`: the item's current values (read daemon-side) are checked too.
+/// `transportSwitched`: the item moves between stdio and remote, so of its current values only its environment references remain.
+/// `replaced`: what an update writes over or removes, so the item's current values there are left out.
 pub const DAEMON_MCP_SERVERS_CHECK_ROUTE: &str = "/api/agent-profile/daemon-mcp-servers/check";
+
+/// The parts of an MCP item an update replaces: the keys of its maps it names, and its arguments and command.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DaemonMcpReplaced {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub advanced: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub args: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub command: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1205,6 +1233,12 @@ pub struct DaemonMcpCheckRequest {
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env_refs: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport_switched: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<DaemonMcpReplaced>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1306,7 +1340,7 @@ pub struct ProfileImportDetailCandidate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub written_name: Option<String>,
 }
-extends!(ProfileImportDetailCandidate.tree: ProfilePreviewTree);
+rt::extends!(ProfileImportDetailCandidate.tree: ProfilePreviewTree);
 
 /// [`ProfilePluginPreviewResponse::source`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

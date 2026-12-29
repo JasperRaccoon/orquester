@@ -3,15 +3,14 @@ import assert from "node:assert/strict";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { workflowRoutes } from "@orquester/api";
 import type { ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { catalogFor } from "../catalog/index.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { STEP_REPORT_RECORDED } from "./step-report.ts";
 
-const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-  kind: "thread", threadId: "step-chat", title: "Nightly · Review", projectPath: "/w/ws/app", workspace: "ws", cwd: "/w/ws/app", agentId: "claude", callId: "call-1",
-  runtimeMode: "full-access", planning: false, workflowOwned: true, exchange: null, ...over
-});
+const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: "step-chat", title: "Nightly · Review", projectPath: "/w/ws/app", workspace: "ws", cwd: "/w/ws/app", runtimeMode: "full-access", workflowOwned: true, ...over });
 
 async function report(api: FakeDaemonApi, who: ToolCaller, args: Record<string, unknown>): Promise<CallToolResult> {
   // `approvals: null`: a call that needed a card would fail here — this tool never asks for one.

@@ -6,6 +6,7 @@ import { ChangeKindSplit } from "./ChangeKindSplit";
 import { FileTypeIcon } from "../../icons/files";
 import { Badge, IconButton } from "../ui";
 import { DIFF_TEXT, DiffHunks, DiffNote, DiffSkeleton } from "./DiffView";
+import { baseName, dirOf } from "./FileStatusList";
 import { LineCounts } from "./StatusMark";
 import {
   collapsedByDefault,
@@ -23,12 +24,6 @@ const BADGE_TONE: Record<DiffFileBadgeTone, string> = {
   renamed: "text-[color:var(--git-renamed)]",
   neutral: "text-neutral-400"
 };
-
-const dirOf = (path: string): string => {
-  const index = path.lastIndexOf("/");
-  return index < 0 ? "" : path.slice(0, index + 1);
-};
-const baseName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
 /**
  * A multi-file patch (a turn's diff) rendered one section per file: a sticky

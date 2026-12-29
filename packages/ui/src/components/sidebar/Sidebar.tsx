@@ -3,6 +3,7 @@ import { ChartNoAxesColumn, TabletSmartphone, Waypoints, type LucideIcon } from 
 import { KNOWLEDGE_GRAPH_PLUGIN_ID } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { useDevicesEnabled } from "../../lib/devices/hooks";
+import { isComposingKey } from "../../lib/ime";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { ActivityBar } from "./ActivityBar";
 import { ProjectsView } from "./ProjectsView";
@@ -99,7 +100,7 @@ function useSwipeToClose(onClose: () => void) {
 
 /**
  * Left navigation. Desktop: the activity bar, then the resizable panel it
- * picks — the projects tree (opened agents, workspaces) or workflows —
+ * picks — the projects tree (opened agents, workspaces), workflows or Agent Profiles —
  * over the server footer. Clicking the showing view's activity button hides
  * the panel (and brings it back). Where a docked panel would eat half the
  * screen — a touch screen under `lg`, a phone in landscape — the panel starts
@@ -139,7 +140,7 @@ export const Sidebar: React.FC = () => {
     const layer = openTrackedLayer();
     let newestAtPress = false;
     const onCapture = (event: KeyboardEvent) => {
-      if (event.key === "Escape") newestAtPress = layer.isTopmost();
+      if (event.key === "Escape") newestAtPress = !isComposingKey(event) && layer.isTopmost();
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && newestAtPress && !event.defaultPrevented) closeOverlay();

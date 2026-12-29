@@ -9,13 +9,7 @@ async function loadPage(): Promise<void> {
 }
 beforeEach(loadPage);
 afterEach(async () => { await page.dispose(); });
-/**
- * Fix-wave regressions for the per-thread store.
- *
- * Each block fails without the matching fix; the finding id is in the title.
- * Kept beside `store.test.ts` rather than inside it so the reviewer's
- * reproduction and the pre-existing coverage stay legible apart.
- */
+/** The thread store: queue flushing at tool boundaries, and reading back a plan the wire cut. */
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -26,7 +20,7 @@ import type { AgentChatThreadState } from "./store";
 let createThreadStore: typeof import("./store")["createThreadStore"];
 import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
-import { activity, head, resetBuilders, snapshot, stamp } from "./test-helpers";
+import { activity, head, inertTransport, queuedDraft, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 interface Posted {
   name: string;
@@ -43,26 +37,20 @@ function fakeTransport(): {
 } {
   const posted: Posted[] = [];
   const itemReads: string[] = [];
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
   let readItem: (itemId: string) => Promise<ThreadItemResponse> = async () => {
     throw new Error("unused");
   };
 
   const transport: AgentChatTransport = {
+    ...inertTransport,
     stream(_sessionId, _options, handlers) {
-      onFrame = handlers.onFrame;
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      onFrames = handlers.onFrames;
+      return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
     },
     async command(_sessionId, name, body) {
       posted.push({ name, body: body as unknown as Record<string, unknown> });
       return { seq: posted.length };
-    },
-    // §3.4's account switch rides its own daemon-owned route.
-    async switchAccount() {
-      return { seq: 0 };
-    },
-    async switchProfile() {
-      return { seq: 0 };
     },
     async read() {
       return { kind: "snapshot", thread: snapshot() };
@@ -70,27 +58,6 @@ function fakeTransport(): {
     async readItem(_sessionId, itemId) {
       itemReads.push(itemId);
       return readItem(itemId);
-    },
-    async readHistory() {
-      throw new Error("unused");
-    },
-    async search() {
-      throw new Error("unused");
-    },
-    async turnDiff() {
-      throw new Error("unused");
-    },
-    async providers() {
-      return { providers: [], hostInstanceId: "h1" };
-    },
-    async refreshProvider() {
-      throw new Error("unused");
-    },
-    async upload() {
-      return { type: "file", id: "/a/b", name: "b", sizeBytes: 1 };
-    },
-    async fetchAttachment() {
-      return new ArrayBuffer(0);
     }
   };
 
@@ -98,7 +65,7 @@ function fakeTransport(): {
     transport,
     posted,
     itemReads,
-    push: (frame) => onFrame?.(frame),
+    push: (frame) => onFrames?.([frame]),
     onReadItem: (answer) => {
       readItem = answer;
     }
@@ -126,21 +93,12 @@ async function store(): Promise<{
 
 const running = () => head({ session: { status: "running", activeTurnId: "t1" } });
 
-const draft = (text: string) => ({
-  text,
-  attachments: [],
-  context: [],
-  interactionMode: "default" as const,
-  queuedAfterToolActivityId: null,
-  holdUntilUserAction: false
-});
-
 beforeEach(() => {
   resetBuilders();
 
 });
 
-describe("R7-1 — the client queue actually flushes", () => {
+describe("the client queue actually flushes", () => {
   it("sends exactly one queued message per tool-call boundary", async () => {
     const { api, fake, state } = await store();
     const first = activity("tool.completed", { itemType: "command_execution", command: "a" });
@@ -149,8 +107,8 @@ describe("R7-1 — the client queue actually flushes", () => {
       thread: snapshot({ items: [first], seq: 1, head: running() })
     });
 
-    api.getState().actions.queueMessage(draft("one"));
-    api.getState().actions.queueMessage(draft("two"));
+    api.getState().actions.queueMessage(queuedDraft("one"));
+    api.getState().actions.queueMessage(queuedDraft("two"));
     await flush();
     assert.equal(fake.posted.length, 0, "anchored on the boundary that was current when queued");
     assert.equal(state().slice.queue.length, 2);
@@ -174,7 +132,7 @@ describe("R7-1 — the client queue actually flushes", () => {
 
 });
 
-describe("Implement never sends a plan the wire cut (§5.6, §7.3)", () => {
+describe("Implement never sends a plan the wire cut", () => {
   // Every wire string is cut at 16 KiB and the row stamped `truncated`; the
   // whole plan is one `GET …/items/:itemId` away.
   const cutProposal = () =>

@@ -1,5 +1,5 @@
 /**
- * The box lifecycle (spec §8.2, §9.1): create → connect → setup → ready, and destroy.
+ * The box lifecycle: create → connect → setup → ready, and destroy.
  *
  * - The record is written (state `provisioning`, its `orq-<installationId>-<id>` instance name)
  *   before any provider call, so a crash mid-create leaves something the reconciler can match. The
@@ -9,9 +9,10 @@
  *   broadcast) as it changes, and its progress goes to the box's setup log. A temporary box runs
  *   create, connect and ready only; a device host create, connect, `devices` (the device service's
  *   {@link DeviceHostPreparer}) and ready.
- * - Failing to create, connect or make the host paths tears the box down (`provisioning-failed`);
- *   any later step fails on its own and the box still becomes ready, its `stateReason` naming the
- *   step. A pipeline resumed after a restart skips the steps already finished.
+ * - Failing to create, connect, make the host paths or (device host) prepare the devices tears the
+ *   box down (`provisioning-failed`); any other step fails on its own and the box still becomes
+ *   ready, its `stateReason` naming the step. A pipeline resumed after a restart skips the steps
+ *   already finished.
  * - Destroy aborts setup, asks the provider to destroy the instance and waits until the provider
  *   reports it gone; anything less leaves `destroy-failed` (the box may still bill) and throws. A
  *   provider create call already sent is never aborted: destroy waits for it and destroys what it
@@ -40,6 +41,7 @@ import {
   type BoxSetupStepState,
   type BoxSysInfo
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { agentAccountsDir, agentChatThreadsDir, sessionProfilePreparedRootDir, type StoredBox } from "@orquester/config";
 
 import type {
@@ -56,6 +58,7 @@ import type {
   ProviderManagedInstance,
   TailscaleKeys
 } from "../contracts.ts";
+import { abortable } from "../../abortable.ts";
 import { cloneArgs, isFullSha, isMissingRemoteRef, mayBeAbbreviatedSha } from "../../workflows/git-remote/index.ts";
 import { runBoxCommand, type BoxCommandResult, type BoxCommandSpec, type BoxSetupLog } from "./box-exec.ts";
 import { BoxError, errorLine, isAbortError } from "./errors.ts";
@@ -84,7 +87,7 @@ export interface BoxGitAccess {
   knownHosts(host: string, port: number | null): Promise<string>;
 }
 
-/** The route a new box is told to dial (spec §6). */
+/** The route a new box is told to dial. */
 export interface ConnectRoute {
   mode: "public-url" | "tailscale";
   /** The origin `orq-agent` downloads itself from and connects to. */
@@ -153,7 +156,7 @@ export interface BoxAgentClis {
 }
 
 /**
- * The `devices` setup step of a device-host box (devices spec §6.3): the device service installs
+ * The `devices` setup step of a device-host box: the device service installs
  * the device tools and starts its helpers over the box link. Resolves once the box can run devices;
  * rejects with a message for the owner (the box is then torn down).
  */
@@ -195,15 +198,19 @@ export const CONNECT_DEADLINE_MS: Readonly<Record<BoxKind, number>> = {
  */
 export const DESTROY_CONFIRM_MS = 15 * 60_000;
 const DESTROY_POLL_MS = [2_000, 4_000, 8_000, 15_000];
+/** The waits before each new try of a failed clean-up after a vanished instance; then it stays owed until the next start. */
+const CLEANUP_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 const CLONE_TIMEOUT_MS = 30 * 60_000;
 const TOOLCHAIN_COMMAND_TIMEOUT_MS = 30 * 60_000;
 const FILE_READ_MAX = 64 * 1024;
 
 /** Fields kept on a record while a destroy is in flight, so a destroy interrupted by a restart resumes with its reason. */
 export const PENDING_DESTROY_REASON = "pendingDestroyReason";
-const PENDING_DESTROY_MESSAGE = "pendingDestroyMessage";
+export const PENDING_DESTROY_MESSAGE = "pendingDestroyMessage";
 /** Written just before the provider's create call: an instance may exist even without a `providerRef`. */
 export const CREATE_REQUESTED_AT = "createRequestedAt";
+/** On a `destroyed` record whose instance vanished at the provider: what was made beside the instance is still to be removed. */
+const CLEANUP_OWED = "cleanupOwed";
 
 /** The tag carrying the box id: with the `orq-` name, the reconciler's marker. */
 export const BOX_TAG = "orquester-box";
@@ -333,11 +340,11 @@ interface ProvisioningRun {
 
 async function readText(stream: Readable, max: number): Promise<string> {
   let text = "";
-  for await (const chunk of stream) {
-    text += typeof chunk === "string" ? chunk : (chunk as Buffer).toString("utf8");
+  for await (const chunk of stream.setEncoding("utf8")) {
+    text += chunk;
     if (text.length > max) {
       stream.destroy();
-      return text.slice(0, max);
+      return headChars(text, max);
     }
   }
   return text;
@@ -429,6 +436,13 @@ export class BoxLifecycle {
   provisionLeased(boxId: string): void {
     if (this.busy(boxId) || this.stopped) return;
     this.startProvisioning(boxId);
+  }
+
+  /** Continue the clean-ups an earlier run of the daemon left owed. Call once, after the store is loaded. */
+  resumeCleanups(): void {
+    for (const record of this.deps.store.list()) {
+      if (record.state === "destroyed" && record[CLEANUP_OWED] === true) this.track(this.removeLeftovers(record));
+    }
   }
 
   /** Resolves once the box's setup (and a teardown after a failure) has finished. */
@@ -523,15 +537,45 @@ export class BoxLifecycle {
     });
   }
 
-  /** The provider no longer has the instance: the box is `destroyed` without a destroy call. */
+  /** The provider no longer has the instance: the box is `destroyed` at once, and what was made with the instance is cleaned up after that. */
   async markGone(boxId: string, reason: BoxDestroyedReason, message: string | null): Promise<void> {
     if (this.busy(boxId)) return;
     const record = this.deps.store.get(boxId);
     if (!record || record.state === "destroyed") return;
     const label = this.deps.providers.get(record.provider as BoxProviderId)?.label ?? record.provider;
     await this.deps.hub.revoke(boxId).catch((error) => this.deps.logger.warn(`Could not revoke box ${boxId}`, errorLine(error)));
-    await this.finishDestroyed(boxId, reason, message ?? destroyedReasonText(reason, label));
+    const owed = record.providerRef !== undefined;
+    await this.finishDestroyed(boxId, reason, message ?? destroyedReasonText(reason, label), owed);
     void this.deps.setupLog.append(boxId, `Destroyed: ${message ?? destroyedReasonText(reason, label)}`);
+    if (owed) this.track(this.removeLeftovers(record));
+  }
+
+  /**
+   * An instance deleted outside Orquester leaves what `create` made beside it (an SSH key, a setup
+   * script); the adapter's destroy removes that too. Tried again with a backoff; while it did not
+   * succeed the record keeps {@link CLEANUP_OWED}.
+   */
+  private async removeLeftovers(record: StoredBox): Promise<void> {
+    const adapter = this.deps.providers.get(record.provider as BoxProviderId);
+    if (!adapter || !record.providerRef) return;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const credentials = await this.deps.connectivity.credentials(adapter.id);
+        if (!credentials) return;
+        await adapter.destroy(credentials, record.providerRef, { signal: AbortSignal.timeout(DESTROY_CONFIRM_MS) });
+        await this.deps.store.update(record.id, (next) => void delete next[CLEANUP_OWED]);
+        return;
+      } catch (error) {
+        this.deps.logger.warn(`Could not clean up at ${adapter.label} after box ${record.id}`, errorLine(error));
+      }
+      const wait = CLEANUP_RETRY_MS[attempt];
+      if (wait === undefined) return;
+      try {
+        await this.deps.clock.wait(wait, this.shutdown.signal);
+      } catch {
+        return;
+      }
+    }
   }
 
   // ---- provisioning ----------------------------------------------------------------------------
@@ -568,16 +612,7 @@ export class BoxLifecycle {
       // Set by the connect step (a holder: assignments inside the callback are invisible to narrowing).
       const linked: { connection?: BoxConnection } = {};
       const connected = await this.runStep(boxId, "connect", signal, async (log) => {
-        const record = this.require(boxId);
-        const timeoutMs = CONNECT_DEADLINE_MS[record.kind as BoxKind] ?? CONNECT_DEADLINE_MS.linux;
-        log(`Waiting up to ${Math.round(timeoutMs / 60_000)} min for orq-agent to connect.`);
-        let connection: BoxConnection;
-        try {
-          connection = await this.deps.hub.waitConnected(boxId, { signal, timeoutMs });
-        } catch (error) {
-          if (signal.aborted) throw error;
-          throw new SetupStepError(`orq-agent did not connect within ${Math.round(timeoutMs / 60_000)} min (${errorLine(error)}).`);
-        }
+        const connection = await this.waitForAgent(boxId, signal, log);
         const sys = connection.sys;
         await this.deps.store.update(boxId, (next) => {
           next.os = sys.os;
@@ -590,17 +625,17 @@ export class BoxLifecycle {
         linked.connection = connection;
         return { state: "done", message: `${sys.osRelease}, ${sys.arch}, orq-agent ${connection.agentVersion}` };
       });
-      // A setup resumed after its connect step finished (a restart) has no link yet: wait for it.
-      const link =
-        linked.connection ??
-        (connected
-          ? await this.deps.hub
-              .waitConnected(boxId, { signal, timeoutMs: CONNECT_DEADLINE_MS[this.require(boxId).kind as BoxKind] ?? CONNECT_DEADLINE_MS.linux })
-              .catch((error: unknown) => {
-                if (signal.aborted) throw error;
-                return undefined;
-              })
-          : undefined);
+      let link = linked.connection;
+      if (connected && !link) {
+        // A setup resumed after its connect step finished (a restart) has no link yet: wait for it.
+        const log = this.stepLog(boxId, "connect");
+        try {
+          link = await this.waitForAgent(boxId, signal, log);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          await this.failStep(boxId, "connect", error, log);
+        }
+      }
       if (!connected || !link) return this.stepMessage(boxId, "connect");
 
       if (initial.purpose === "device-host") {
@@ -639,6 +674,19 @@ export class BoxLifecycle {
       if (signal.aborted || isAbortError(error)) return null;
       this.deps.logger.error(`Box ${boxId} setup failed`, errorLine(error));
       return errorLine(error);
+    }
+  }
+
+  /** The box's link, waited for up to its kind's connect deadline. */
+  private async waitForAgent(boxId: string, signal: AbortSignal, log: (line: string) => void): Promise<BoxConnection> {
+    const timeoutMs = CONNECT_DEADLINE_MS[this.require(boxId).kind as BoxKind] ?? CONNECT_DEADLINE_MS.linux;
+    const minutes = Math.round(timeoutMs / 60_000);
+    log(`Waiting up to ${minutes} min for orq-agent to connect.`);
+    try {
+      return await this.deps.hub.waitConnected(boxId, { signal, timeoutMs });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new SetupStepError(`orq-agent did not connect within ${minutes} min (${errorLine(error)}).`);
     }
   }
 
@@ -686,7 +734,7 @@ export class BoxLifecycle {
           sshPublicKey: throwawaySshPublicKey(),
           windowsPassword,
           lifetimeMinutes,
-          // Device hosts start from the device caches (Devices phase 2 §5).
+          // Device hosts start from the device caches.
           ...(record.purpose === "device-host" ? { prepare: "devices" as const } : {})
         },
         // Not `signal`: aborting a create the provider may already have accepted leaves an instance without a ref.
@@ -796,6 +844,11 @@ export class BoxLifecycle {
     return runBoxCommand(connection, spec, { signal, onLine: log });
   }
 
+  /** Run a setup command, each one bounded by its own timeout. */
+  private runScript(connection: BoxConnection, spec: BoxCommandSpec, signal: AbortSignal, log: (line: string) => void): Promise<BoxCommandResult> {
+    return runBoxCommand(connection, spec, { signal: AbortSignal.any([signal, AbortSignal.timeout(TOOLCHAIN_COMMAND_TIMEOUT_MS)]), onLine: log });
+  }
+
   private async cloneRepository(
     boxId: string,
     connection: BoxConnection,
@@ -808,17 +861,13 @@ export class BoxLifecycle {
     const url = typeof project.remoteUrl === "string" ? project.remoteUrl : null;
 
     if (sys.os === "linux") {
-      const client = await runBoxCommand(
-        connection,
-        { command: gitClientScript(), shell: true },
-        { signal: AbortSignal.any([signal, AbortSignal.timeout(TOOLCHAIN_COMMAND_TIMEOUT_MS)]), onLine: log }
-      );
+      const client = await this.runScript(connection, { command: gitClientScript(), shell: true }, signal, log);
       if (client.code !== 0) {
         throw new SetupStepError(client.tail.trim().split("\n").pop() || `Installing git failed (exit ${client.code ?? client.signal}).`);
       }
     }
 
-    // Git in the box is SSH only (spec §7): the account's HTTPS URLs rewritten to SSH, the host keys
+    // Git in the box is SSH only: the account's HTTPS URLs rewritten to SSH, the host keys
     // the box may trust for its SSH host, no credential helper, and the workspace identity.
     const knownHostsPath = boxKnownHostsPath(sys.os, sys.home);
     const accountId = typeof project.gitAccountId === "string" ? project.gitAccountId : null;
@@ -901,30 +950,18 @@ export class BoxLifecycle {
     } else if (sys.os === "linux") {
       // Codex's sandbox needs bubblewrap; best effort, never the step's failure.
       log("Checking bubblewrap (Codex's sandbox).");
-      const bwrap = await runBoxCommand(
-        connection,
-        { command: bubblewrapScript(), shell: true },
-        { signal: AbortSignal.any([signal, AbortSignal.timeout(TOOLCHAIN_COMMAND_TIMEOUT_MS)]), onLine: log }
-      );
+      const bwrap = await this.runScript(connection, { command: bubblewrapScript(), shell: true }, signal, log);
       if (bwrap.code !== 0) log(`Could not install bubblewrap (exit ${bwrap.code ?? bwrap.signal}); Codex runs without its sandbox here.`);
       if (!sys.container) {
         // Test runs the agents start can exhaust memory; best effort, never the step's failure.
         log("Checking swap.");
-        const swap = await runBoxCommand(
-          connection,
-          { command: swapScript(boxSwapGiB(sys.memBytes)), shell: true },
-          { signal: AbortSignal.any([signal, AbortSignal.timeout(TOOLCHAIN_COMMAND_TIMEOUT_MS)]), onLine: log }
-        );
+        const swap = await this.runScript(connection, { command: swapScript(boxSwapGiB(sys.memBytes)), shell: true }, signal, log);
         if (swap.code !== 0) log(`Could not add swap (exit ${swap.code ?? swap.signal}); a run that exhausts memory meets the OOM killer at once.`);
       }
     }
     // Before the repo's own tools: a version file it has still decides the global Node.js.
     log("Checking Node.js (npm-installed agent CLIs and npx MCP servers).");
-    const node = await runBoxCommand(
-      connection,
-      { command: nodeScript({ systemPackages: sys.os === "linux" && this.require(boxId).provider !== "byo" }), shell: true },
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(TOOLCHAIN_COMMAND_TIMEOUT_MS)]), onLine: log }
-    );
+    const node = await this.runScript(connection, { command: nodeScript({ systemPackages: sys.os === "linux" && this.require(boxId).provider !== "byo" }), shell: true }, signal, log);
     // Fails the step once the repo's own commands had their chance: they may not need Node.js.
     const nodeFailure =
       node.code !== 0 ? `Could not install Node.js (exit ${node.code ?? node.signal}), so Codex, Grok and OpenCode cannot be installed with npm; see the setup log.` : null;
@@ -943,11 +980,7 @@ export class BoxLifecycle {
     for (const note of plan.notes) log(note);
     for (const command of plan.commands) {
       log(`$ ${command.label}`);
-      const result = await runBoxCommand(
-        connection,
-        { command: command.script, shell: true, cwd: boxDir },
-        { signal: AbortSignal.any([signal, AbortSignal.timeout(TOOLCHAIN_COMMAND_TIMEOUT_MS)]), onLine: log }
-      );
+      const result = await this.runScript(connection, { command: command.script, shell: true, cwd: boxDir }, signal, log);
       if (result.code !== 0) throw new SetupStepError(`${command.label} failed (exit ${result.code ?? result.signal}).`);
     }
     if (nodeFailure !== null) throw new SetupStepError(nodeFailure);
@@ -975,14 +1008,7 @@ export class BoxLifecycle {
       const name = SYNC_AGENT_NAMES[agent];
       try {
         // The install itself is bounded (`BOX_INSTALL_TIMEOUT_MS`); an abort stops waiting for it.
-        const result = await new Promise<{ installed: boolean }>((resolve, reject) => {
-          const onAbort = () => reject(signal.reason);
-          signal.addEventListener("abort", onAbort, { once: true });
-          clis
-            .ensure(connection, agent, log)
-            .then(resolve, reject)
-            .finally(() => signal.removeEventListener("abort", onAbort));
-        });
+        const result = await abortable(clis.ensure(connection, agent, log), signal, () => signal.reason);
         (result.installed ? installed : present).push(name);
       } catch (error) {
         if (signal.aborted) throw error;
@@ -1010,7 +1036,7 @@ export class BoxLifecycle {
     if (current && (current.state === "done" || current.state === "skipped")) return true;
     if (current?.state === "failed" && id !== "create" && id !== "connect" && id !== "paths") return true;
     const label = SETUP_STEP_LABELS[id];
-    const log = (line: string) => void this.deps.setupLog.append(boxId, `[${id}] ${line}`);
+    const log = this.stepLog(boxId, id);
     await this.patchStep(boxId, id, { state: "running", startedAt: this.iso(), finishedAt: null, message: null });
     log(`${label}…`);
     try {
@@ -1021,11 +1047,19 @@ export class BoxLifecycle {
       return true;
     } catch (error) {
       if (signal.aborted || isAbortError(error)) throw error;
-      const message = errorLine(error);
-      log(`Failed: ${message}`);
-      await this.patchStep(boxId, id, { state: "failed", finishedAt: this.iso(), message });
+      await this.failStep(boxId, id, error, log);
       return false;
     }
+  }
+
+  private stepLog(boxId: string, id: BoxSetupStepId): (line: string) => void {
+    return (line) => void this.deps.setupLog.append(boxId, `[${id}] ${line}`);
+  }
+
+  private async failStep(boxId: string, id: BoxSetupStepId, error: unknown, log: (line: string) => void): Promise<void> {
+    const message = errorLine(error);
+    log(`Failed: ${message}`);
+    await this.patchStep(boxId, id, { state: "failed", finishedAt: this.iso(), message });
   }
 
   private stepMessage(boxId: string, id: BoxSetupStepId): string {
@@ -1108,6 +1142,7 @@ export class BoxLifecycle {
       record.stateReason = "Destroying…";
       record[PENDING_DESTROY_REASON] = reason;
       if (message) record[PENDING_DESTROY_MESSAGE] = message;
+      else delete record[PENDING_DESTROY_MESSAGE];
     });
     const record = this.require(boxId);
     const adapter = this.deps.providers.get(record.provider as BoxProviderId);
@@ -1157,7 +1192,7 @@ export class BoxLifecycle {
     return destroyed;
   }
 
-  private async finishDestroyed(boxId: string, reason: BoxDestroyedReason, text: string): Promise<StoredBox> {
+  private async finishDestroyed(boxId: string, reason: BoxDestroyedReason, text: string, cleanupOwed = false): Promise<StoredBox> {
     await this.deps.store.setWindowsPassword(boxId, null).catch(() => undefined);
     const at = new Date(this.deps.clock.now()).toISOString();
     const destroyed = await this.deps.store.update(boxId, (record) => {
@@ -1165,6 +1200,7 @@ export class BoxLifecycle {
       record.destroyedAt = at;
       record.destroyedReason = reason;
       record.stateReason = text;
+      if (cleanupOwed) record[CLEANUP_OWED] = true;
       delete record[PENDING_DESTROY_REASON];
       delete record[PENDING_DESTROY_MESSAGE];
     });

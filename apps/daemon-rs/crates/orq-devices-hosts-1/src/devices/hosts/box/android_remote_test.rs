@@ -1,5 +1,9 @@
 //! Port of apps/daemon/src/devices/hosts/box/android-remote.test.ts.
 use super::*;
+use indexmap::IndexMap;
+use rt::fs;
+use rt::process::{SIGTERM, SpawnOptions, Stdio, spawn};
+use rt::testing::temp_dir;
 
 const GIB: i64 = 1024 * 1024 * 1024;
 
@@ -118,6 +122,36 @@ fn names_linger_off() {
     let found = android_probe_problems(&probe(&["linger=0"]), "jasper");
     assert_eq!(found[0].code, MachineProblemCode::LingerOff);
     assert_eq!(found[0].fix.as_deref(), Some("sudo loginctl enable-linger jasper"));
+}
+
+/// an own Linux machine's probe problems: names none for an orq-agent running as root: it needs no kvm group and no linger
+#[test]
+fn names_none_for_root() {
+    assert_eq!(android_probe_problems(&probe(&["user=root", "groups=root", "linger=0"]), "jasper"), []);
+}
+
+/// the ffmpeg install: ends root's apt-get when it is stopped
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn the_ffmpeg_install_ends_roots_apt_get_when_it_is_stopped() {
+    let bin = temp_dir("orq-ffmpeg-stubs-");
+    fs::symlink("/usr/bin/env", &bin.join("env")).await.unwrap();
+    for (name, body) in [("sudo", r#"shift; exec "$@""#), ("apt-get", "echo started; (/bin/sleep 3; echo survived)")] {
+        fs::write_file(&bin.join(name), format!("#!/bin/sh\n{body}\n")).await.unwrap();
+        fs::chmod(&bin.join(name), 0o755).await.unwrap();
+    }
+    let env = [("PATH".to_owned(), bin.path().to_owned())].into_iter().collect();
+    let stdio = [Stdio::Ignore, Stdio::Pipe, Stdio::Ignore].into();
+    let child =
+        spawn("/bin/sh", &["-c", &FFMPEG_INSTALL_SCRIPT], SpawnOptions { env: Some(env), detached: true, stdio, ..Default::default() }).unwrap();
+    let closed = child.close_event();
+    let output = rt::readline::create_interface(&child.stdout());
+    let mut lines = output.lines();
+    assert_eq!(lines.next().await.unwrap().unwrap(), "started");
+    child.kill(SIGTERM);
+    // stdout closes only once nothing the script started holds it.
+    closed.await.unwrap();
+    assert!(lines.next().await.is_none());
 }
 
 /// a Linux host's capacity: is the least of CPUs, memory, free disk and the hard cap

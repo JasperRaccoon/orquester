@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/storage/guard.ts
 //!
-//! The storage action guard (design §4): which scanned paths the Storage view may delete, rename or download. Separate from the /api/fs
+//! The storage action guard: which scanned paths the Storage view may delete, rename or download. Separate from the /api/fs
 //! `fsRoot` sandbox (storage actions reach the whole host), so it refuses, with a reason the UI shows:
 //!
 //! - every action: the kernel pseudo-filesystems (/proc, /sys, /dev, /run) and everything in them: not stored data, and
@@ -16,7 +16,7 @@ use super::gdu::KERNEL_TREES;
 use super::types::StorageGuardPort;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{StorageErrorCode, StorageNodeActions, StorageNodeKind, StorageNodeProject};
+use orq_api_5::api_pkg::{StorageErrorCode, StorageNodeActions, StorageNodeProject};
 use orq_config_3::config_pkg::{app_config_dir, daemon_config_dir};
 use rt::Result;
 use rt::fs::{self, Stats};
@@ -34,8 +34,9 @@ pub struct StorageGuardConfig {
     pub appdir: String,
     /// The service user's home (on a deployed host the same dir as the appdir).
     pub home_dir: String,
-    pub workspaces_dir: String,
-    pub fs_root: String,
+    /// Read per evaluation, like `fs_root`: a running daemon can move both.
+    pub workspaces_dir: Rc<dyn Fn() -> String>,
+    pub fs_root: Rc<dyn Fn() -> String>,
     /// Repo root of the running daemon.
     pub daemon_checkout_dir: String,
     /// Host tool install dirs (e.g. /opt/orquester-tools, the resolved gdu binary's dir).
@@ -80,12 +81,6 @@ pub enum StorageGuardCheck {
         code: StorageErrorCode,
         message: String,
     },
-}
-impl StorageGuardCheck {
-    /// TS `check.ok`.
-    pub fn ok(&self) -> bool {
-        matches!(self, Self::Allowed { .. })
-    }
 }
 
 /// The guard. `Rc<dyn StorageGuard>` coerces to `Rc<dyn StorageGuardPort>`.
@@ -247,7 +242,7 @@ impl HostGuard {
     }
 }
 impl StorageGuardPort for HostGuard {
-    fn actions_for(&self, path: &str, _kind: StorageNodeKind) -> StorageNodeActions {
+    fn actions_for(&self, path: &str) -> StorageNodeActions {
         self.actions(path, false)
     }
 
@@ -287,11 +282,51 @@ impl StorageGuard for HostGuard {
     }
 }
 
-/// The guard of a host; its paths are canonicalised once, here.
+/// The guard over the roots as they are at each evaluation.
+struct LiveGuard {
+    config: StorageGuardConfig,
+    /// The roots it was built for, and the guard.
+    built: RefCell<Option<(String, String, Rc<HostGuard>)>>,
+}
+impl LiveGuard {
+    fn current(&self) -> Rc<HostGuard> {
+        let (workspaces_dir, fs_root) = ((self.config.workspaces_dir)(), (self.config.fs_root)());
+        let mut built = self.built.borrow_mut();
+        match &*built {
+            Some((dir, root, guard)) if *dir == workspaces_dir && *root == fs_root => guard.clone(),
+            _ => {
+                let guard = Rc::new(guard_of(&self.config, &workspaces_dir, &fs_root));
+                *built = Some((workspaces_dir, fs_root, guard.clone()));
+                guard
+            }
+        }
+    }
+}
+impl StorageGuardPort for LiveGuard {
+    fn actions_for(&self, path: &str) -> StorageNodeActions {
+        self.current().actions_for(path)
+    }
+
+    fn project_for(&self, path: &str) -> Option<StorageNodeProject> {
+        self.current().project_for(path)
+    }
+}
+#[async_trait(?Send)]
+impl StorageGuard for LiveGuard {
+    async fn check(&self, action: StorageAction, raw_path: &str) -> Result<StorageGuardCheck> {
+        self.current().check(action, raw_path).await
+    }
+}
+
+/// The guard of a host. Its paths are canonicalised once per pair of roots.
 pub fn create_storage_guard(config: StorageGuardConfig) -> Rc<dyn StorageGuard> {
+    Rc::new(LiveGuard { config, built: RefCell::new(None) })
+}
+
+fn guard_of(config: &StorageGuardConfig, workspaces_root: &str, browser_root: &str) -> HostGuard {
     let root_dir = canonical(&config.root_dir);
-    let workspaces_dir = canonical(&config.workspaces_dir);
-    let fs_root = canonical(&config.fs_root);
+    let workspaces_dir = canonical(workspaces_root);
+    let fs_root = canonical(browser_root);
     let homes = unique([canonical(&config.appdir), canonical(&config.home_dir)]);
     let home_exceptions = unique([workspaces_dir.clone(), fs_root])
         .into_iter()
@@ -307,8 +342,8 @@ pub fn create_storage_guard(config: StorageGuardConfig) -> Rc<dyn StorageGuard> 
     add(&mut protected_rules, &daemon_state, Scope::Subtree, "Orquester's daemon state");
     add(&mut protected_rules, &client_config, Scope::Subtree, "Orquester's client config");
     add(&mut protected_rules, &config.daemon_checkout_dir, Scope::Subtree, "the running Orquester daemon's checkout");
-    add(&mut protected_rules, &config.workspaces_dir, Scope::Exact, "the workspaces root");
-    add(&mut protected_rules, &config.fs_root, Scope::Exact, "the file browser's root");
+    add(&mut protected_rules, workspaces_root, Scope::Exact, "the workspaces root");
+    add(&mut protected_rules, browser_root, Scope::Exact, "the file browser's root");
     for dir in &config.tool_dirs {
         add(&mut protected_rules, dir, Scope::Subtree, "Orquester's host tools");
     }
@@ -326,7 +361,7 @@ pub fn create_storage_guard(config: StorageGuardConfig) -> Rc<dyn StorageGuard> 
         add(&mut protected_rules, path, Scope::Subtree, "Orquester's host configuration");
     }
 
-    Rc::new(HostGuard {
+    HostGuard {
         root_dir,
         workspaces_dir,
         homes,
@@ -334,9 +369,9 @@ pub fn create_storage_guard(config: StorageGuardConfig) -> Rc<dyn StorageGuard> 
         kernel_rules,
         protected_rules,
         secret_rules,
-        mount_points: config.mount_points,
+        mount_points: config.mount_points.clone(),
         mounts: RefCell::new(None),
-    })
+    }
 }
 
 /// Mount points of this process' mount namespace, bind mounts included (field 5 of `file`, default `/proc/self/mountinfo`, octal escapes

@@ -8,11 +8,12 @@
 //! - Marker: the `orquester-box=<boxId>` label; `label_selector` lists them.
 //! - Bootstrap: cloud-init `user_data`. The primary IPs a create allocates are
 //!   `auto_delete`, so deleting the server releases them too.
-use super::http::{ProviderMethod, ProviderRequest, provider_request};
+use super::gpu_common::{gone, iso_time, object, present, shown};
+use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_delete, provider_request};
 use super::price_tables::{eur_to_usd, round_usd};
 use super::vm_common::{
-    BOX_TAG_KEY, RegionalSizeBase, assert_kind, base_size_id, finite, instance_ref, is_not_found, iso_or_null, items, managed_box_id, number,
-    offers_by_regional_price, present, read, ref_string, require_credential, shown, sort_sizes, spread, validate_with,
+    BOX_TAG_KEY, RegionalSizeBase, assert_kind, base_size_id, finite, items, managed_box_id, number, offers_by_regional_price, read, ref_string,
+    require_credential, sort_sizes, spread, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -288,7 +289,7 @@ impl BoxProviderAdapter for HetznerAdapter {
         let data = provider_request(PROVIDER, create, options).await?.data;
         // The response's root_password (set because no SSH key is attached) is dropped: no one logs in.
         Ok(ProviderCreateResult {
-            ref_: instance_ref([
+            ref_: object([
                 ("serverId", read(&data, &["server", "id"])?.cloned()),
                 ("location", Some(request.region.as_str().into())),
             ]),
@@ -321,27 +322,14 @@ impl BoxProviderAdapter for HetznerAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The server no longer exists in Hetzner Cloud".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_not_found(&error) => Ok(gone("The server no longer exists in Hetzner Cloud")),
             status => status,
         }
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
         let server_id = ref_string(PROVIDER, ref_, "serverId")?;
-        let request = ProviderRequest {
-            method: Some(ProviderMethod::Delete),
-            url: format!("{API}/servers/{}", encode_uri_component(&server_id)),
-            headers: headers(credentials)?,
-            ok_statuses: vec![404],
-            ..Default::default()
-        };
-        provider_request(PROVIDER, request, options).await?;
-        Ok(())
+        provider_delete(PROVIDER, format!("{API}/servers/{}", encode_uri_component(&server_id)), headers(credentials)?, options).await
     }
 
     async fn list_managed(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {
@@ -353,10 +341,10 @@ impl BoxProviderAdapter for HetznerAdapter {
                 let location = present(get(server, &["location", "name"])).or_else(|| present(get(server, &["datacenter", "location", "name"])));
                 let name = shown(read(server, &["name"])?);
                 Ok(ProviderManagedInstance {
-                    ref_: instance_ref([("serverId", server.get("id").cloned()), ("location", Some(location.cloned().unwrap_or_default()))]),
+                    ref_: object([("serverId", server.get("id").cloned()), ("location", Some(location.cloned().unwrap_or_default()))]),
                     box_id: managed_box_id(read(server, &["labels", BOX_TAG_KEY])?.and_then(Value::as_str), &name),
                     name,
-                    created_at: iso_or_null(server.get("created"))?,
+                    created_at: iso_time(server.get("created"))?,
                     state: map_state(server.get("status")),
                 })
             })

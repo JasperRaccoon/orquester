@@ -1,5 +1,5 @@
 /**
- * Codex adapter — the provider's goal, pure logic (goals §3.2, §6, §6.2).
+ * Codex adapter — the provider's goal, pure logic.
  *
  * Mapping a `ThreadGoal` onto the normalised `AgentGoal`, naming each change,
  * the progress throttle, the resume snapshot and its carry, the stale-response
@@ -18,6 +18,7 @@ import {
   codexGoalCarry
 } from "./goal.ts";
 import { CodexNormaliser } from "./normalise.ts";
+import { buildGreenGoal as goal } from "./testing.ts";
 import { CodexUsageTracker } from "./usage.ts";
 
 /** A `ThreadGoal` exactly as the app-server spells it. */
@@ -30,17 +31,6 @@ const codexGoal = (overrides: Record<string, unknown> = {}): Record<string, unkn
   timeUsedSeconds: 0,
   createdAt: 1_789_950_000,
   updatedAt: 1_789_950_000,
-  ...overrides
-});
-
-/** The same goal, normalised — what the fold holds and the tracker compares. */
-const goal = (overrides: Partial<AgentGoal> = {}): AgentGoal => ({
-  objective: "Make the build green",
-  status: "active",
-  tokensUsed: 0,
-  tokenBudget: null,
-  elapsedMs: 0,
-  setAt: "2026-09-21T00:20:00.000Z",
   ...overrides
 });
 
@@ -59,7 +49,7 @@ function tracker(options: { known?: AgentGoal | null; carry?: boolean } = {}): {
   };
 }
 
-describe("codex goal — mapping a ThreadGoal (goals §6.2.1)", () => {
+describe("codex goal — mapping a ThreadGoal", () => {
   it("maps every Codex status onto the normalised one", () => {
     const mapped = ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"].map(
       (status) => agentGoalFromCodex(codexGoal({ status }))?.status
@@ -108,7 +98,7 @@ describe("codex goal — mapping a ThreadGoal (goals §6.2.1)", () => {
   });
 });
 
-describe("codex goal — what each update is (goals §6.2.1)", () => {
+describe("codex goal — what each update is", () => {
   it("a new goal after a finished one is `set`, not `replaced`", () => {
     // `create_goal` over a complete goal rewrites the row in place with a new
     // creation time — nothing unfinished was replaced.
@@ -155,7 +145,7 @@ describe("codex goal — what each update is (goals §6.2.1)", () => {
   });
 });
 
-describe("codex goal — progress is throttled to one per 30 s (goals §6)", () => {
+describe("codex goal — progress is throttled to one per 30 s", () => {
   it("holds a counters-only update back inside the window, and the next due one carries the latest counters", () => {
     const { goals, advance } = tracker({ known: goal() });
     assert.equal(goals.notified(goal({ tokensUsed: 100 }))?.change, "progress");
@@ -193,7 +183,7 @@ describe("codex goal — progress is throttled to one per 30 s (goals §6)", () 
   });
 });
 
-describe("codex goal — the resume snapshot (goals §6.2.2)", () => {
+describe("codex goal — the resume snapshot", () => {
   it("the same goal with moved counters is progress", () => {
     const { goals } = tracker({ known: goal() });
     goals.expectResumeSnapshot();
@@ -263,7 +253,7 @@ describe("codex goal — a fresh thread has no goal", () => {
   });
 });
 
-describe("codex goal — carrying a goal across an account switch (goals §6.2.2)", () => {
+describe("codex goal — carrying a goal across an account switch", () => {
   it("re-creates it active only when it was active", () => {
     assert.deepEqual(codexGoalCarry(goal({ tokenBudget: 50_000 })), {
       objective: "Make the build green",
@@ -281,7 +271,7 @@ describe("codex goal — carrying a goal across an account switch (goals §6.2.2
   });
 });
 
-describe("codex goal — a response a notification overtook is discarded (goals §6.2.5)", () => {
+describe("codex goal — a response a notification overtook is discarded", () => {
   it("a response with no notification in between is observed", () => {
     const { goals } = tracker();
     const sentAt = goals.notificationCount;
@@ -289,7 +279,7 @@ describe("codex goal — a response a notification overtook is discarded (goals 
   });
 });
 
-describe("codex goal — the notifications become thread.goal.updated (goals §6.2.1)", () => {
+describe("codex goal — the notifications become thread.goal.updated", () => {
   it("thread/goal/updated carries the whole goal, its turn and the raw frame", () => {
     const normaliser = new CodexNormaliser({ usage: new CodexUsageTracker() });
     const params = { threadId: "thread-1", turnId: "turn-1", goal: codexGoal({ tokensUsed: 10 }) };

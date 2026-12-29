@@ -36,7 +36,9 @@ import {
 } from "@orquester/api/agent-chat";
 import type { SessionSummary } from "@orquester/api";
 import type { EventEmitter } from "node:events";
+import { isRecord } from "@orquester/config/json";
 
+import { KeyedQueue } from "../keyed-queue.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { readThreadHead } from "../mcp/reads.ts";
 import type { Clock } from "../workflows/contracts.ts";
@@ -50,7 +52,7 @@ const MAX_CONTEXT_CHIPS = 50;
 const MAX_MODEL_SELECTION_JSON = 8_000;
 const MAX_REFS_JSON = 64_000;
 
-/** A refusal the routes map onto the §6.2 envelope. */
+/** A refusal the routes map onto the envelope. */
 export class ScheduledPromptError extends Error {
   constructor(
     message: string,
@@ -104,7 +106,7 @@ export class ChatScheduledPrompts {
   private api: DaemonApi | null = null;
   /** One timer per prompt, keyed `<sessionId>\n<promptId>`. */
   private readonly timers = new Map<string, { cancel(): void }>();
-  private readonly lanes = new Map<string, Promise<unknown>>();
+  private readonly lanes = new KeyedQueue();
   /** Per chat, whether its last summary read busy: a prompt waits for the busy → idle edge. */
   private readonly busy = new Map<string, boolean>();
   private started = false;
@@ -172,18 +174,7 @@ export class ChatScheduledPrompts {
 
   /** Resolves once every decision queued so far has run (tests, shutdown). */
   async idle(): Promise<void> {
-    while (this.lanes.size > 0) await Promise.allSettled([...this.lanes.values()]);
-  }
-
-  private lane<T>(id: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.lanes.get(id) ?? Promise.resolve();
-    const run = previous.catch(() => undefined).then(task);
-    const tail = run.catch(() => undefined);
-    this.lanes.set(id, tail);
-    void tail.then(() => {
-      if (this.lanes.get(id) === tail) this.lanes.delete(id);
-    });
-    return run;
+    await this.lanes.idle();
   }
 
   private forgetChat(sessionId: string): void {
@@ -210,15 +201,29 @@ export class ChatScheduledPrompts {
     if (prompts.some((p) => p.state === "waiting")) this.wake(sessionId);
   }
 
-  /** The prompt's timer, at `at` (at once when that passed). */
+  /** The prompt's timer, at `at` (at once when that passed). One that fires before `at` (clamped by the platform, or early) waits on. */
   private arm(sessionId: string, promptId: string, at: number): void {
     this.forget(sessionId, promptId);
     if (this.stopped) return;
-    const key = `${sessionId}\n${promptId}`;
     const delay = Number.isFinite(at) ? Math.max(0, at - this.opts.clock.now().getTime()) : 0;
+    this.setTimer(sessionId, promptId, delay, () => {
+      if (at > this.opts.clock.now().getTime()) this.arm(sessionId, promptId, at);
+      else this.wake(sessionId);
+    });
+  }
+
+  /** Wake the chat for a `waiting` prompt after the retry step, whatever the wall clock does meanwhile. */
+  private retryLater(sessionId: string, promptId: string): void {
+    this.forget(sessionId, promptId);
+    if (this.stopped) return;
+    this.setTimer(sessionId, promptId, this.retryMs, () => this.wake(sessionId));
+  }
+
+  private setTimer(sessionId: string, promptId: string, delay: number, fire: () => void): void {
+    const key = `${sessionId}\n${promptId}`;
     const timer = this.opts.clock.setTimeout(() => {
       if (this.timers.get(key) === timer) this.timers.delete(key);
-      this.wake(sessionId);
+      fire();
     }, delay);
     this.timers.set(key, timer);
   }
@@ -226,7 +231,7 @@ export class ChatScheduledPrompts {
   /** Send what is due in the chat, in its lane. Never throws. */
   private wake(sessionId: string): void {
     if (this.stopped) return;
-    void this.lane(sessionId, () => this.sendDue(sessionId)).catch((error: unknown) =>
+    void this.lanes.run(sessionId, () => this.sendDue(sessionId)).catch((error: unknown) =>
       this.opts.logger?.error?.("[scheduled-prompts] a scheduled prompt could not be sent", { sessionId, error: String(error) })
     );
   }
@@ -244,11 +249,6 @@ export class ChatScheduledPrompts {
         .filter((p) => p.state === "waiting" || (p.state === "scheduled" && Date.parse(p.sendAt) <= now))
         .sort((a, b) => Date.parse(a.sendAt) - Date.parse(b.sendAt))[0];
       if (!due) return;
-      // A timer clamped by the platform (or fired a little early) waits on.
-      if (due.state === "scheduled" && Date.parse(due.sendAt) - now > 1_000) {
-        this.arm(sessionId, due.id, Date.parse(due.sendAt));
-        return;
-      }
       if (!(await this.send(sessionId, due))) return;
     }
   }
@@ -275,13 +275,14 @@ export class ChatScheduledPrompts {
           this.busy.set(sessionId, true);
         } else {
           // Busy only by the thread's own head, which the summary may never mark: look again shortly.
-          this.arm(sessionId, prompt.id, this.opts.clock.now().getTime() + this.retryMs);
+          this.retryLater(sessionId, prompt.id);
         }
         return false;
       }
       case "unavailable":
-        this.update(sessionId, prompt.id, (p) => ({ ...p, state: "scheduled" }));
-        this.arm(sessionId, prompt.id, this.opts.clock.now().getTime() + this.retryMs);
+        // Due whatever its `sendAt`: as `scheduled`, the retry would leave it for a time still ahead.
+        this.update(sessionId, prompt.id, (p) => ({ ...p, state: "waiting" }));
+        this.retryLater(sessionId, prompt.id);
         return false;
       case "refused":
         this.opts.logger?.warn?.("[scheduled-prompts] the chat refused a scheduled prompt", { sessionId, message: outcome.message });
@@ -362,7 +363,7 @@ export class ChatScheduledPrompts {
 
   /** Schedule a prompt. A repeat of the same id answers the list as it is (a retried request). */
   create(sessionId: string, body: unknown): Promise<ScheduledPromptsResponse> {
-    return this.lane(sessionId, async () => {
+    return this.lanes.run(sessionId, async () => {
       this.requireChat(sessionId);
       const input = parseCreate(body, this.opts.clock.now().getTime());
       const prompts = this.opts.chat.scheduledPromptsOf(sessionId);
@@ -389,30 +390,29 @@ export class ChatScheduledPrompts {
 
   /** Cancel a prompt that has not gone out; answers it whole, so the composer can take it back. */
   cancel(sessionId: string, promptId: string): Promise<ScheduledPromptCancelResponse> {
-    return this.lane(sessionId, async () => {
+    return this.lanes.run(sessionId, async () => {
       const prompt = this.requirePrompt(sessionId, promptId);
       // In the lane, a prompt is never mid-post here: `sending` is only a restart's leftover.
       this.remove(sessionId, promptId);
+      // Those due behind it have no timer of their own any more.
+      this.armChat(sessionId);
       return { ...this.view(sessionId), cancelled: prompt };
     });
   }
 
   /** Send a prompt now, whatever its time — also the retry of a failed one. A busy chat gets it once idle. */
   sendNow(sessionId: string, promptId: string): Promise<ScheduledPromptsResponse> {
-    return this.lane(sessionId, async () => {
+    return this.lanes.run(sessionId, async () => {
       if (!this.api) throw new ScheduledPromptError("The daemon is still starting. Try again in a moment.", "HOST_UNAVAILABLE");
       const prompt = this.requirePrompt(sessionId, promptId);
       const ready: ScheduledPrompt = { ...prompt, state: "waiting" };
       delete ready.error;
       this.update(sessionId, promptId, () => ready);
-      await this.send(sessionId, ready);
+      // Those due behind it have no timer of their own any more.
+      if (await this.send(sessionId, ready)) this.armChat(sessionId);
       return this.view(sessionId);
     });
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** A create body, checked; the turn's own parts are the host's to judge when it is posted. */

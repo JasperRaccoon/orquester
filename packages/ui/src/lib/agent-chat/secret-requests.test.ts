@@ -1,6 +1,6 @@
 /**
- * The client's copy of the pending `request_secret` cards (design 2026-10-14
- * §5): bus events and loads converge, a closed card never comes back, and a
+ * The client's copy of the pending `request_secret` cards:
+ * bus events and loads converge, a closed card never comes back, and a
  * malformed payload never reaches state.
  */
 
@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
 import type { SecretRequestListResponse, SecretRequestSummary } from "@orquester/api/agent-chat";
+import { deferred } from "../deferred.test-helpers.ts";
 
 import {
   applySecretRequestEvent,
@@ -33,11 +34,8 @@ const pending = (sessionId = "s1") => secretRequestsFor(secretRequestsStore.getS
 
 /** A list route whose answer the test releases. */
 function deferredApi() {
-  let release!: (response: SecretRequestListResponse) => void;
-  const answered = new Promise<SecretRequestListResponse>((resolve) => {
-    release = resolve;
-  });
-  return { api: { listSecretRequests: () => answered }, release };
+  const answer = deferred<SecretRequestListResponse>();
+  return { api: { listSecretRequests: () => answer.promise }, release: answer.resolve };
 }
 
 describe("secret requests — the client's copy", () => {

@@ -1,17 +1,17 @@
 /**
- * Thread lineage's routes (spec 2026-10-14 §6): fork, merge back, and the
- * lineage read. Daemon-owned — none is a proxied §6.2 command — and answered
- * in the §6.2 error envelope, so the client's command error handling and the
+ * Thread lineage's routes: fork, merge back, and the
+ * lineage read. Daemon-owned — none is a proxied command — and answered
+ * in the error envelope, so the client's command error handling and the
  * MCP's `daemonError` read them as they read every chat route.
  *
  * Registered on BOTH transports, inheriting their auth unchanged (bearer on
  * HTTP, none on the unix socket), exactly as the chat routes are; the session
- * tools of Task 6 reach them through `DaemonApi`.
+ * tools reach them through `DaemonApi`.
  *
- * Unified MCP design 2026-10-15: the principal-gated lineage hints (`principal.ts`) are honoured
+ * The principal-gated lineage hints (`principal.ts`) are honoured
  * here — `ForkSessionRequest.agentCreated` and, through a hook on `POST /api/sessions`,
  * `lineage.agentCreated` reach the service only from the matching agent principal — and an agent
- * may act on merges only as itself. The reply-subscription routes (§8.3) are SOCKET-ONLY:
+ * may act on merges only as itself. The reply-subscription routes are SOCKET-ONLY:
  * {@link registerReplySubscriptionRoutes} is called for the unix app alone.
  */
 
@@ -26,20 +26,19 @@ import type {
   SessionLineageResponse
 } from "@orquester/api";
 import {
-  AGENT_CHAT_ERROR_CODES,
   agentChatRoutes,
   isAgentPrincipalFor,
   TARGET_BUSY,
-  type AgentChatErrorCode,
-  type AgentChatErrorEnvelope,
   type CallerPrincipal,
   type ReplySubscriptionResponse,
   type ReplyWaitResponse
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import type { FastifyRequest } from "fastify";
 
 import { LineageError, type LineageService } from "./lineage.ts";
 import { REPLY_ERROR_STATUS, ReplyError, type ReplyRouter } from "./replies.ts";
+import { chatErrorCode, pattern, refuseChat } from "./route-support.ts";
 
 export interface LineageRouteDeps {
   /** Null until the daemon's own API exists; the routes then answer 503. */
@@ -50,54 +49,28 @@ export interface LineageRouteDeps {
   fork(parentId: string, body: ForkSessionRequest): Promise<ForkSessionResponse>;
 }
 
-const STATUS: Record<AgentChatErrorCode, number> = {
-  INVALID_COMMAND: 400,
-  THREAD_NOT_FOUND: 404,
-  COMMAND_ID_CONFLICT: 409,
-  COMMAND_REJECTED: 409,
-  COMPACTION_UNAVAILABLE: 409,
-  HOST_UNAVAILABLE: 503,
-  INDEX_UNAVAILABLE: 503,
-  ITEM_NOT_FOUND: 404,
-  PROMPT_NOT_FOUND: 404,
-  TURN_NOT_IDLE: 409,
-  STREAM_NOT_FOUND: 404,
-  THREAD_NOT_OWNED: 409,
-  HOST_RETIRING: 409
-};
-
-function envelope(code: AgentChatErrorCode, message: string): AgentChatErrorEnvelope {
-  return { error: { code, message } };
+function noChat(reply: FastifyReply): FastifyReply {
+  return refuseChat(reply, "THREAD_NOT_FOUND", "No chat session with that id.");
 }
 
-/** A daemon-side refusal's code on the closed §6.2 list; anything else is a 409 rejection. */
-function codeOf(error: unknown): AgentChatErrorCode {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && (AGENT_CHAT_ERROR_CODES as readonly string[]).includes(code)
-    ? (code as AgentChatErrorCode)
-    : "COMMAND_REJECTED";
+function starting(reply: FastifyReply): FastifyReply {
+  return refuseChat(reply, "HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment.");
 }
 
 function refuse(reply: FastifyReply, error: unknown, fallback: string): FastifyReply {
   if (error instanceof LineageError && (error.code === "EXCHANGE_LIMIT" || error.code === TARGET_BUSY)) {
     return reply.code(409).send({ error: { code: error.code, message: error.message } });
   }
-  const code = codeOf(error);
   // A thrown non-refusal can name a host path: only a refusal's own words leave.
   const known = error instanceof LineageError || (error as { name?: unknown })?.name === "ChatSessionError";
   const message = known && error instanceof Error ? error.message : fallback;
   if (!known) console.error("[lineage] route failed", error);
-  return reply.code(STATUS[code]).send(envelope(code, message));
+  return refuseChat(reply, chatErrorCode(error), message);
 }
 
-const pattern = (path: string): string => decodeURIComponent(path);
-
-/**
- * The request's server-stamped principal (`principal.ts`): set by the principal hook (Task 2) on
- * both apps; a request without one — the GUI, a local client, a build before the hook — is the user.
- */
+/** The request's server-stamped principal (`registerPrincipalHook`); undefined only in a test app without the hook. */
 export function principalOf(request: FastifyRequest): CallerPrincipal | undefined {
-  return (request as unknown as { principal?: CallerPrincipal }).principal;
+  return request.principal;
 }
 
 /** An agent principal acting through a route about another session: refused (403). */
@@ -115,12 +88,10 @@ const NOT_AS_ANOTHER = { error: { code: "PERMISSION_DENIED", message: "A chat ma
  * returns `body`.
  */
 export function gateSessionCreateBody(body: unknown, principal: CallerPrincipal | undefined): unknown {
-  const isObject = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === "object" && !Array.isArray(value);
-  if (!isObject(body)) return body;
+  if (!isRecord(body)) return body;
   // Both spellings the service reads (`chatFields`): top-level `lineage` and `chat.lineage`.
   for (const holder of [body, body.chat]) {
-    if (!isObject(holder) || !isObject(holder.lineage) || !("agentCreated" in holder.lineage)) continue;
+    if (!isRecord(holder) || !isRecord(holder.lineage) || !("agentCreated" in holder.lineage)) continue;
     const fields = holder.lineage;
     const parent = typeof fields.parentThreadId === "string" ? fields.parentThreadId : "";
     if (fields.agentCreated !== true || !isAgentPrincipalFor(principal, parent)) delete fields.agentCreated;
@@ -148,9 +119,7 @@ export function registerLineageRoutes(app: FastifyInstance, deps: LineageRouteDe
     pattern(agentChatRoutes.fork(":id")),
     async (request, reply): Promise<ForkSessionResponse | FastifyReply> => {
       const { id } = request.params;
-      if (!deps.isChatSession(id)) {
-        return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
-      }
+      if (!deps.isChatSession(id)) return noChat(reply);
       try {
         return await deps.fork(id, gateForkBody(request.body ?? {}, id, principalOf(request)));
       } catch (error) {
@@ -164,12 +133,8 @@ export function registerLineageRoutes(app: FastifyInstance, deps: LineageRouteDe
     async (request, reply): Promise<MergeBackResponse | FastifyReply> => {
       const { id } = request.params;
       const lineage = deps.lineage();
-      if (!deps.isChatSession(id)) {
-        return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
-      }
-      if (!lineage) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!deps.isChatSession(id)) return noChat(reply);
+      if (!lineage) return starting(reply);
       if (actsAsAnother(request, id)) return reply.code(403).send(NOT_AS_ANOTHER);
       try {
         return await lineage.mergeBack(id, request.body ?? {});
@@ -186,9 +151,7 @@ export function registerLineageRoutes(app: FastifyInstance, deps: LineageRouteDe
       const lineage = deps.lineage();
       // A pending merge outlives its fork's tab: the route serves any id the queue names,
       // and the service checks the merge belongs to it.
-      if (!lineage) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!lineage) return starting(reply);
       // Deliver now / Discard by the receiving chat or the other one of that entry (the service
       // checks which); an agent only as itself.
       if (actsAsAnother(request, id)) return reply.code(403).send(NOT_AS_ANOTHER);
@@ -205,12 +168,8 @@ export function registerLineageRoutes(app: FastifyInstance, deps: LineageRouteDe
     async (request, reply): Promise<SessionLineageResponse | FastifyReply> => {
       const { id } = request.params;
       const lineage = deps.lineage();
-      if (!deps.isChatSession(id)) {
-        return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
-      }
-      if (!lineage) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!deps.isChatSession(id)) return noChat(reply);
+      if (!lineage) return starting(reply);
       try {
         return lineage.view(id);
       } catch (error) {
@@ -236,7 +195,7 @@ function refuseReply(reply: FastifyReply, error: unknown, fallback: string): Fas
 }
 
 /**
- * The reply-subscription routes (unified MCP design 2026-10-15 §8.3) — SOCKET-ONLY: register them
+ * The reply-subscription routes — SOCKET-ONLY: register them
  * on the unix app alone, never on the remote transport. Every field is socket-trusted; with an
  * agent principal, it must be the requester (`fromThreadId`, or the subscription's).
  */
@@ -245,13 +204,9 @@ export function registerReplySubscriptionRoutes(app: FastifyInstance, deps: Repl
     pattern(agentChatRoutes.replySubscriptions(":id")),
     async (request, reply): Promise<ReplySubscriptionResponse | FastifyReply> => {
       const { id } = request.params;
-      if (!deps.isChatSession(id)) {
-        return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
-      }
+      if (!deps.isChatSession(id)) return noChat(reply);
       const replies = deps.replies();
-      if (!replies) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!replies) return starting(reply);
       try {
         return await replies.subscribe(id, request.body, principalOf(request));
       } catch (error) {
@@ -265,9 +220,7 @@ export function registerReplySubscriptionRoutes(app: FastifyInstance, deps: Repl
     async (request, reply): Promise<ReplyWaitResponse | FastifyReply> => {
       const { id, subscriptionId } = request.params;
       const replies = deps.replies();
-      if (!replies) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!replies) return starting(reply);
       // The caller going away ends the wait as its timeout would (the reply then comes as a message).
       const gone = new AbortController();
       const onClose = (): void => {
@@ -290,9 +243,7 @@ export function registerReplySubscriptionRoutes(app: FastifyInstance, deps: Repl
     async (request, reply): Promise<{ released: boolean; state: string } | FastifyReply> => {
       const { id, subscriptionId } = request.params;
       const replies = deps.replies();
-      if (!replies) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!replies) return starting(reply);
       try {
         return await replies.release(id, subscriptionId, principalOf(request));
       } catch (error) {

@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/web/src/composer-logic.ts
 /**
- * Caret-relative trigger detection for the composer (spec §7.4, §4.6.7).
+ * Caret-relative trigger detection for the composer.
  *
  * Orquester's composer is a plain `<textarea>`, not T3's Tiptap document, so
  * this file is the whole of T3's three cursor coordinate spaces collapsed into
@@ -98,7 +98,7 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
 /**
  * `true` when this trigger opens the whole message.
  *
- * §4.6.7's position gate: a provider expands a slash command only when it is
+ * The position gate: a provider expands a slash command only when it is
  * the first thing in the message, so offering one anywhere else would hand the
  * user a guaranteed no-op.
  */
@@ -140,7 +140,7 @@ export function extendReplacementRangeForTrailingSpace(
 /**
  * `/plan` or `/default` typed out and SENT, with nothing else in the draft.
  *
- * §4.6.5(a): these two are re-recognised on submit; `/model` and `/effort` are
+ * These two are re-recognised on submit; `/model` and `/effort` are
  * deliberately **not**, which keeps the submit path free of guesswork — typed
  * out and sent they are ordinary text.
  */

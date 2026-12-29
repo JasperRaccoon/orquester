@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
+import { createDeferred } from "../agent-host/orchestration/runtime-seams.ts";
 import { DEFAULT_RATE_PAUSE_MS, HostRateGate, rateGateFor, resetRateGates } from "./rate-gate";
 import { GitRemoteError, MAX_RETRY_AFTER_MS } from "./types";
 
@@ -16,13 +17,6 @@ function clock(start = 1_000_000) {
 
 const limited = (retryAfterMs?: number) =>
   new GitRemoteError(429, "Bitbucket GET /x → 429: rate limit exceeded.", "rate_limited", 429, retryAfterMs);
-
-/** A request that settles when the test says so. */
-function deferred<T = string>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
-}
 
 test("a 429 pauses the host for its Retry-After; background and interactive requests then fail fast", async () => {
   const time = clock();
@@ -89,9 +83,9 @@ test("a pause is extended, never shortened, and other failures start none", asyn
 test("at most `slots` requests are in flight; the rest queue, and a pause started meanwhile refuses them", async () => {
   const time = clock();
   const gate = new HostRateGate("Bitbucket", { slots: 2, now: time.now });
-  const first = deferred();
-  const second = deferred();
-  const third = deferred();
+  const first = createDeferred<string>();
+  const second = createDeferred<string>();
+  const third = createDeferred<string>();
   const started: string[] = [];
   const a = gate.run("background", () => { started.push("a"); return first.promise; });
   const b = gate.run("background", () => { started.push("b"); return second.promise; });
@@ -131,7 +125,7 @@ test("gates are per host and per account, and an unlimited gate never queues", a
   }
 
   const open = new HostRateGate("GitHub", { slots: Infinity });
-  const held = Array.from({ length: 10 }, () => deferred());
+  const held = Array.from({ length: 10 }, () => createDeferred<string>());
   let running = 0;
   const runs = held.map((h) => open.run("background", () => { running += 1; return h.promise; }));
   await Promise.resolve();

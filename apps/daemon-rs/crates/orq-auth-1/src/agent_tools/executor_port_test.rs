@@ -1,33 +1,33 @@
-//! Port of apps/daemon/src/agent-tools/executor-port.test.ts: the production wiring of approvals (unified MCP design 2026-10-15 §3.3, §7, §9.3), end
+//! Port of apps/daemon/src/agent-tools/executor-port.test.ts: the production wiring of approvals, end
 //! to end. The catalog executor reaches the REAL `AgentToolsApprovalPort` through `connect_executor` (what the daemon calls), the card opens in the
 //! real registry, a person answers it there, and the call runs, is refused, or is covered by the grant the answer made. Event-driven (the registry's
 //! `opened` publish), no sleeps.
-use super::approval_port::{AgentToolsRuntime, AgentToolsRuntimeDeps, AgentToolsTab, connect_executor, create_agent_tools_runtime};
+use super::approval_port::AgentToolsRuntime;
+use super::testing::{OpenedCards, connected_runtime};
 use mcp_sdk::types::CallToolResult;
 use orq_api_5::api_pkg::{AgentToolGrant, ApprovalFamily, ApprovalKind, GrantScope, ToolApprovalScope};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{TOOL_APPROVAL_EVENT_TYPE, ToolApprovalAnswerResponse, agent_chat_routes};
-use orq_config_3::config_pkg::AgentAdapterId;
+use orq_api_agent_chat_13::api_pkg::agent_chat::{ToolApprovalAnswerResponse, agent_chat_routes};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::fixtures::{head, snapshot};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call, executor_ports};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AdminFamily, AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPort, ApprovalPreview, ApprovalRequest, Audience, CallApproval, CallApprovalOutcome,
-    MUTATING, OrquesterTool, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolResultKind, ToolSpec, ToolsetId, define_tool,
+    AdminFamily, AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPort, ApprovalPreview, ApprovalRequest, Audience, CallApproval,
+    CallApprovalOutcome, MUTATING, OrquesterTool, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolSpec, ToolsetId, define_tool,
 };
 use rt::abort::AbortSignal;
 use rt::fs::{self, MkdirOptions};
-use rt::promise::Deferred;
 use rt::testing::{TempDir, temp_dir};
 use rt::{Promise, json};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::rc::Rc;
 use zod::{ZodRawShape, z};
 
-/// What the caller is after the card (§13's re-gate).
+/// What the caller is after the card (re-gate).
 type Refresh = fn(ThreadCaller) -> ThreadCaller;
 
 struct Rig {
@@ -37,9 +37,7 @@ struct Rig {
     api: Rc<FakeDaemonApi>,
     runtime: Rc<AgentToolsRuntime>,
     disconnect: Box<dyn Fn()>,
-    /// Each opened card's id not yet taken, in order.
-    opened: Rc<RefCell<VecDeque<String>>>,
-    waiters: Rc<RefCell<VecDeque<Deferred<String>>>>,
+    opened: Rc<OpenedCards>,
     /// The approval each run was called with.
     runs: Rc<RefCell<Vec<Option<CallApproval>>>>,
     tools: Rc<HashMap<String, AnyOrquesterTool>>,
@@ -56,7 +54,6 @@ fn spec<A>(name: &str, title: &str, input: ZodRawShape, toolset: ToolsetId, tier
         toolset,
         tier: tier.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     }
 }
 
@@ -163,67 +160,25 @@ async fn rig() -> Rig {
     let api = FakeDaemonApi::new().on(DaemonMethod::Get, &agent_chat_routes::thread("me"), DaemonResponse { status: 200, body });
     api.fs_root.replace(real_root);
     api.workspaces_dir.replace(workspaces);
-    let opened: Rc<RefCell<VecDeque<String>>> = Rc::default();
-    let waiters: Rc<RefCell<VecDeque<Deferred<String>>>> = Rc::default();
-    let (publishing, waiting, project, serving) = (opened.clone(), waiters.clone(), own.clone(), api.clone());
-    let runtime = create_agent_tools_runtime(AgentToolsRuntimeDeps {
-        base_dir: appdir.path().into(),
-        publish: Rc::new(move |_, event_type, payload| {
-            let Some(id) = payload.pointer("/opened/approvalId").and_then(Value::as_str).filter(|_| event_type == TOOL_APPROVAL_EVENT_TYPE) else {
-                return;
-            };
-            let waiter = waiting.borrow_mut().pop_front();
-            match waiter {
-                Some(waiter) => drop(waiter.resolve(id.to_owned())),
-                None => publishing.borrow_mut().push_back(id.to_owned()),
-            }
-        }),
-        on_approvals_changed: Rc::new(|_| {}),
-        tab: Rc::new(move |id| (id == "me").then(|| AgentToolsTab { project_path: project.clone(), ..Default::default() })),
-        agent_of: Rc::new(|id| (id == "me").then(|| "claude".to_owned())),
-        api: Rc::new(move || Some(serving.clone())),
-        project_exists: None,
-        logger: Some(rt::console::silent()),
-        clock: None,
-        timeout_ms: None,
-    });
-    runtime.load().await;
-    // What the daemon does: the executor's ports now point at this runtime.
-    let disconnect = connect_executor(&runtime, &executor_ports());
+    let (runtime, opened, disconnect) = connected_runtime(&api, appdir.path(), &own).await;
     let runs: Rc<RefCell<Vec<Option<CallApproval>>>> = Rc::default();
     let tools = Rc::new(tools(&own, &runs).into_iter().map(|tool| (tool.name.clone(), tool)).collect());
-    Rig { _root: root, _appdir: appdir, own, api, runtime, disconnect, opened, waiters, runs, tools, refresh: Rc::new(Cell::new(|who| who)) }
+    Rig { _root: root, _appdir: appdir, own, api, runtime, disconnect, opened, runs, tools, refresh: Rc::new(Cell::new(|who| who)) }
 }
 
 impl Rig {
-    fn next_card(&self) -> Promise<String> {
-        if let Some(id) = self.opened.borrow_mut().pop_front() {
-            return Promise::resolved(id);
-        }
-        let waiter = Deferred::new();
-        self.waiters.borrow_mut().push_back(waiter.clone());
-        waiter.promise()
-    }
     fn call(&self, name: &str) -> Promise<CallToolResult> {
         self.call_with(name, json!({}))
     }
     /// The deps carry no ports: the executor reads the ones `connect_executor` set, as in production.
     fn call_with(&self, name: &str, arguments: Value) -> Promise<CallToolResult> {
         let caller = ThreadCaller {
-            thread_id: "me".into(),
             title: "Implement auth".into(),
             project_path: self.own.clone(),
             workspace: "acme".into(),
             cwd: self.own.clone(),
-            box_paths: None,
-            project_box_id: None,
-            agent_id: AgentAdapterId::Claude,
             call_id: "c".into(),
-            runtime_mode: orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode::FullAccess,
-            planning: false,
-            workflow_owned: false,
-            exchange: None,
-            delivered: None,
+            ..test_caller()
         };
         let (tools, refresh) = (self.tools.clone(), self.refresh.clone());
         let deps = ExecutorDeps {
@@ -242,7 +197,7 @@ impl Rig {
         self.runtime.approvals.answer("me", id, &body).await.expect("the answer is taken")
     }
     async fn answer_next(&self, body: Value) -> (String, ToolApprovalAnswerResponse) {
-        let id = self.next_card().await;
+        let id = self.opened.next().await;
         let response = self.answer(&id, body).await;
         (id, response)
     }
@@ -268,7 +223,7 @@ fn structured(result: &CallToolResult) -> Value {
 fn error_code(result: &CallToolResult) -> Value {
     structured(result)["code"].clone()
 }
-/// The tool row's `toolApproval` reference the executor attaches (spec §7.3).
+/// The tool row's `toolApproval` reference the executor attaches.
 fn reference(result: &CallToolResult) -> Value {
     structured(result)["toolApproval"].clone()
 }
@@ -287,7 +242,7 @@ fn assert_ok(result: &CallToolResult) {
 async fn an_admin_call_opens_a_card() {
     let r = rig().await;
     let pending = r.call("control_desktop");
-    let id = r.next_card().await;
+    let id = r.opened.next().await;
     let card = r.runtime.approvals.list("me").remove(0);
     assert_eq!((card.kind, card.family, card.tool.as_str()), (ApprovalKind::Admin, ApprovalFamily::Desktops, "control_desktop"));
     assert_eq!(card.grant_options, [GrantScope::Chat, GrantScope::Project]);
@@ -296,7 +251,7 @@ async fn an_admin_call_opens_a_card() {
     let result = pending.await;
     assert_ok(&result);
     assert_eq!(payload(&result), json!({ "opened": true }));
-    // The row's reference: the card, its outcome; no arguments (spec §7.3).
+    // The row's reference: the card, its outcome; no arguments.
     let expected = json!({ "approvalId": id, "kind": "admin", "family": "desktops", "title": card.title, "outcome": "approved" });
     assert_eq!(reference(&result), expected);
     let last = json::stringify(result.content.last().unwrap());
@@ -344,7 +299,7 @@ async fn a_chat_grant_covers_the_next_call() {
         "kind": "admin", "family": "desktops", "title": "Claude wants to open a desktop", "outcome": "granted", "grantId": grant_id, "grantScope": "chat"
     });
     assert_eq!(reference(&second), expected);
-    assert!(r.opened.borrow().is_empty(), "no card opened for the granted call");
+    assert!(r.opened.ids.borrow().is_empty(), "no card opened for the granted call");
     assert_eq!(r.pending(), 0);
 
     r.runtime.tools.revoke_grant(&grant_id).unwrap();
@@ -423,7 +378,7 @@ async fn shutdown_disconnects_first() {
     // What the daemon does at stop, in order: disconnect, then stop the runtime.
     (r.disconnect)();
     assert_eq!(error_code(&r.call("control_desktop").await), "PERMISSION_DENIED", "the grant is not honoured once disconnected");
-    assert!(r.opened.borrow().is_empty(), "no card opened");
+    assert!(r.opened.ids.borrow().is_empty(), "no card opened");
     assert_eq!(r.runs.borrow().len(), runs_before);
     assert_ok(&r.call("read_more").await);
 
@@ -451,7 +406,7 @@ async fn shutdown_disconnects_first() {
     };
     let outcome = r.runtime.port.request(late, AbortSignal::never()).await.unwrap();
     assert!(matches!(outcome, ApprovalOutcome::Cancelled { reason: Some(ApprovalCancelReason::Restarting), .. }), "{outcome:?}");
-    assert!(r.opened.borrow().is_empty());
+    assert!(r.opened.ids.borrow().is_empty());
 }
 
 /// a disconnect clears only the ports that are still its own

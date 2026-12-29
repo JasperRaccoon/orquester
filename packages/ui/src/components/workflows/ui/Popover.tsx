@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 
 import { useOpenLayer } from "../../../hooks/use-open-layer";
 import { cn } from "../../../lib/cn";
+import { isComposingKey } from "../../../lib/ime";
 
 export type PopoverAnchor = { element: HTMLElement | null } | { point: { x: number; y: number } };
 
@@ -22,8 +23,7 @@ export interface PopoverProps {
   /** Horizontal alignment to an element anchor. */
   align?: "start" | "end";
   className?: string;
-  /** The panel's accessible role and name. */
-  role?: "dialog" | "menu" | "listbox";
+  /** The panel's accessible name. */
   ariaLabel?: string;
   /** Leave presses inside these elements alone (the trigger that toggles it). */
   ignoreOutside?: (target: Node) => boolean;
@@ -47,7 +47,6 @@ export const Popover: React.FC<PopoverProps> = ({
   children,
   align = "start",
   className,
-  role = "dialog",
   ariaLabel,
   ignoreOutside
 }) => {
@@ -114,7 +113,7 @@ export const Popover: React.FC<PopoverProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isComposingKey(event)) {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
@@ -126,7 +125,7 @@ export const Popover: React.FC<PopoverProps> = ({
       if (panelRef.current?.contains(target)) return;
       if (ignoreOutside?.(target)) return;
       // A menu or listbox opened from inside this panel (a Dropdown) portals elsewhere.
-      if ((target as Element).closest?.('[data-wf-popover-child], [role="menu"], [role="listbox"]')) return;
+      if ((target as Element).closest?.('[role="menu"], [role="listbox"]')) return;
       closeRef.current();
     };
     document.addEventListener("keydown", onKey, true);
@@ -141,7 +140,7 @@ export const Popover: React.FC<PopoverProps> = ({
   return createPortal(
     <div
       ref={panelRef}
-      role={role}
+      role="dialog"
       aria-label={ariaLabel}
       data-keyboard-surface=""
       style={{

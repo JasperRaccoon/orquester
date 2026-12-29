@@ -1,9 +1,9 @@
 /**
- * Codex adapter — collab-child notification routing (R3 finding 2).
+ * Codex adapter — collab-child notification routing.
  *
  * No capture spawns a child, so these drive the normaliser directly with
- * synthetic child frames. The property under test is the one the spec's "Trap"
- * states: a child must never touch the parent's turn, usage baseline or thread
+ * synthetic child frames. The property under test: a
+ * child must never touch the parent's turn, usage baseline or thread
  * state, and an UNKNOWN child method is passed to the parent rather than
  * dropped ("two shipped bugs came from a catch-all").
  */
@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { CodexNormaliser } from "./normalise.ts";
+import { agentMessageItem, codexTurn } from "./testing.ts";
 import { CodexUsageTracker } from "./usage.ts";
 
 const PARENT = "parent-thread";
@@ -22,17 +23,6 @@ function make(): { normaliser: CodexNormaliser; usage: CodexUsageTracker } {
   const normaliser = new CodexNormaliser({ usage, ownThreadId: () => PARENT });
   return { normaliser, usage };
 }
-
-const turn = (id: string, status: string): unknown => ({
-  id,
-  items: [],
-  itemsView: "notLoaded",
-  status,
-  error: null,
-  startedAt: 0,
-  completedAt: null,
-  durationMs: null
-});
 
 const usageNotification = (threadId: string, turnId: string, total: number): unknown => ({
   threadId,
@@ -63,11 +53,11 @@ describe("a collab child never hijacks the parent's turn", () => {
     const { normaliser } = make();
     normaliser.notification("turn/started" as never, {
       threadId: PARENT,
-      turn: turn("parent-turn", "inProgress")
+      turn: codexTurn("parent-turn", "inProgress")
     });
     const events = normaliser.notification("turn/completed" as never, {
       threadId: CHILD,
-      turn: turn("child-turn", "completed")
+      turn: codexTurn("child-turn", "completed")
     });
 
     assert.equal(
@@ -82,7 +72,7 @@ describe("a collab child never hijacks the parent's turn", () => {
     const { normaliser, usage } = make();
     normaliser.notification("turn/started" as never, {
       threadId: PARENT,
-      turn: turn("parent-turn", "inProgress")
+      turn: codexTurn("parent-turn", "inProgress")
     });
     normaliser.notification("thread/tokenUsage/updated" as never, usageNotification(PARENT, "parent-turn", 100));
     // The child burns a lot of tokens on its own thread.
@@ -104,7 +94,7 @@ describe("a collab child never hijacks the parent's turn", () => {
     assert.deepEqual(events, [], "dropped, not folded onto the parent");
   });
 
-  it("a child's own goal never becomes the parent's (goals §6.2)", () => {
+  it("a child's own goal never becomes the parent's", () => {
     // Collab children get the goal tools too (only review subagents do not),
     // and a tool-set goal is announced on the CHILD's thread id.
     const { normaliser } = make();
@@ -152,40 +142,60 @@ describe("a collab child never hijacks the parent's turn", () => {
     assert.deepEqual(
       events.map((event) => event.type),
       ["runtime.warning"],
-      "surfaced, never silently dropped (§10)"
+      "surfaced, never silently dropped"
+    );
+  });
+
+  it("a warning about an unknown event never carries the secrets the event holds", () => {
+    const { normaliser } = make();
+    const secret = { env: { PLAIN: "orq-secret-1" }, accessToken: "orq-secret-2", header: "Bearer orq-secret-3" };
+    const masked = { env: { PLAIN: "[redacted]" }, accessToken: "[redacted]", header: "Bearer [redacted]" };
+    const events = [
+      ...normaliser.notification("some/futureNotification" as never, secret),
+      ...normaliser.notification("thread/goal/updated" as never, { threadId: PARENT, turnId: null, goal: secret }),
+      ...normaliser.notification("configWarning", { summary: "Bad config", details: "Bearer orq-secret-4" })
+    ];
+    assert.deepEqual(
+      events.map((event) => event.payload),
+      [
+        { message: "Unrecognised codex notification: some/futureNotification", detail: masked },
+        { message: "Unrecognised codex goal", detail: masked },
+        { message: "Bad config", detail: "Bearer [redacted]" }
+      ]
     );
   });
 });
 
-describe("in-progress items are closed when a turn settles (R3 finding 1)", () => {
-  const startItem = (threadId: string, turnId: string, itemId: string): unknown => ({
-    item: {
-      type: "commandExecution",
-      id: itemId,
-      pluginId: null,
-      scriptPath: null,
-      command: "sleep 30",
-      cwd: "/tmp",
-      processId: null,
-      source: "agent",
-      status: "inProgress",
-      commandActions: [],
-      aggregatedOutput: null,
-      exitCode: null,
-      durationMs: null
-    },
-    threadId,
-    turnId,
-    startedAtMs: 0
-  });
+/** The `item/started` params of a running command. */
+const startItem = (threadId: string, turnId: string, itemId: string): unknown => ({
+  item: {
+    type: "commandExecution",
+    id: itemId,
+    pluginId: null,
+    scriptPath: null,
+    command: "sleep 30",
+    cwd: "/tmp",
+    processId: null,
+    source: "agent",
+    status: "inProgress",
+    commandActions: [],
+    aggregatedOutput: null,
+    exitCode: null,
+    durationMs: null
+  },
+  threadId,
+  turnId,
+  startedAtMs: 0
+});
 
+describe("in-progress items are closed when a turn settles", () => {
   it("a settling turn does not reap a DIFFERENT turn's items", () => {
     const { normaliser } = make();
     normaliser.notification("item/started" as never, startItem(PARENT, "t1", "call_1"));
     normaliser.notification("item/started" as never, startItem(PARENT, "t2", "call_2"));
     const first = normaliser.notification("turn/completed" as never, {
       threadId: PARENT,
-      turn: turn("t1", "completed")
+      turn: codexTurn("t1", "completed")
     });
     assert.deepEqual(
       first.filter((event) => event.type === "item.completed").map((event) => [event.itemId, (event.payload as { status?: string }).status]),
@@ -193,7 +203,7 @@ describe("in-progress items are closed when a turn settles (R3 finding 1)", () =
     );
     const second = normaliser.notification("turn/completed" as never, {
       threadId: PARENT,
-      turn: turn("t2", "completed")
+      turn: codexTurn("t2", "completed")
     });
     assert.deepEqual(second.filter((event) => event.type === "item.completed").map((event) => event.itemId), ["call_2"]);
   });
@@ -201,35 +211,7 @@ describe("in-progress items are closed when a turn settles (R3 finding 1)", () =
 
 describe("an abandoned agentMessage is closed by the next item of its turn (fixtures README obs. 22)", () => {
   const startMessage = (threadId: string, turnId: string, itemId: string): unknown => ({
-    item: {
-      type: "agentMessage",
-      id: itemId,
-      text: "",
-      phase: "commentary",
-      memoryCitation: null,
-      delivery: null,
-      questions: null
-    },
-    threadId,
-    turnId,
-    startedAtMs: 0
-  });
-  const startCommand = (threadId: string, turnId: string, itemId: string): unknown => ({
-    item: {
-      type: "commandExecution",
-      id: itemId,
-      pluginId: null,
-      scriptPath: null,
-      command: "ls",
-      cwd: "/tmp",
-      processId: null,
-      source: "agent",
-      status: "inProgress",
-      commandActions: [],
-      aggregatedOutput: null,
-      exitCode: null,
-      durationMs: null
-    },
+    item: agentMessageItem(itemId, "", "commentary"),
     threadId,
     turnId,
     startedAtMs: 0
@@ -240,7 +222,7 @@ describe("an abandoned agentMessage is closed by the next item of its turn (fixt
     normaliser.notification("item/started" as never, startMessage(PARENT, "t1", "msg_a"));
     const events = normaliser.notification(
       "item/started" as never,
-      startCommand(PARENT, "t1", "call_1")
+      startItem(PARENT, "t1", "call_1")
     );
     assert.deepEqual(
       events.map((event) => [event.type, event.itemId]),

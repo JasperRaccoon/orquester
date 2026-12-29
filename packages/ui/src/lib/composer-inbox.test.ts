@@ -60,7 +60,7 @@ test("a delivery becomes draft text plus one attachment path per line", () => {
       attachments: [
         { type: "image", id: "/up/a.png", name: "a.png", mimeType: "image/png", sizeBytes: 1 },
         { type: "file", id: "/up/b.txt", name: "b.txt", sizeBytes: 2 },
-        // The host's reply names the absolute path (§7.4); an id-only ref is
+        // The host's reply names the absolute path; an id-only ref is
         // all an older reply carried, and it still contributes its id.
         { type: "file", id: "t1-uuid-xlsx", name: "x.xlsx", sizeBytes: 3, path: "/appdir/x.xlsx" }
       ]

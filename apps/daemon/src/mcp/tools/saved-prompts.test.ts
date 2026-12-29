@@ -1,10 +1,10 @@
 /**
- * list_saved_prompts / update_saved_prompts (unified MCP design 2026-10-15 §4 rows 24–25, §4.1
- * D-16): through the executor, the in-process client with the caller's principal, and the daemon's
- * real `/api/saved-prompts` routes over a real library — so `createdBy` is what the daemon stamps
- * from the principal. Tiers: Act on an agent-created prompt no workflow uses, Admin `saved-prompts`
- * on the user's, Admin `workflows` (never grantable, the card naming the workflows) on a referenced
- * one; no pinning from chats.
+ * list_saved_prompts / update_saved_prompts: through the executor, the in-process
+ * client with the caller's principal, and the daemon's real `/api/saved-prompts`
+ * routes over a real library — so `createdBy` is what the daemon stamps from the
+ * principal. Tiers: Act on an agent-created prompt no workflow uses, Admin
+ * `saved-prompts` on the user's, Admin `workflows` (never grantable, the card
+ * naming the workflows) on a referenced one; no pinning from chats.
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -12,21 +12,17 @@ import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { SavedPrompt } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../../index.ts";
+import { testServer } from "../../server-testing.ts";
 import { SavedPromptsService } from "../../saved-prompts.ts";
 import { WorkflowReferenceIndex } from "../../workflows/reference-index.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { InjectDaemonApi } from "../daemon-api.ts";
-import { executeToolCall } from "../executor.ts";
+import { MAX_RESULT_BYTES, resultBytes } from "../result.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
-type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
 type Row = SavedPrompt & { scope: string; bodyChars: number };
-
 
 /**
  * Workspaces `acme` (`api`, `api-2`, `web`) and `beta` (`app`); a real library behind the daemon's
@@ -60,34 +56,17 @@ async function harness(t: TestContext, options: { remotes?: Record<string, strin
   /** Records the workflow store keeps but cannot read. */
   const unreadable: unknown[] = [];
   const hooks = { workflows: (_read: number) => workflows };
-  const resolved = { daemonDir: join(root, "daemon"), workspacesDir, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: workspacesDir };
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved as unknown as CreateServerArgs[1],
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    { write() {} },
-    { savedPrompts: library, workflows: workflowsList } as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
-  );
+  const app = testServer(workspacesDir, { savedPrompts: library, workflows: workflowsList }, "local");
   t.after(async () => {
     await app.close();
     await rm(root, { recursive: true, force: true });
   });
   const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: { add() {}, remove() {} } as never, fsRoot: workspacesDir, workspacesDir });
   const own = join(workspacesDir, "acme", "api");
-  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-    kind: "thread", threadId: "me", title: "Release prep", projectPath: own, workspace: "acme", cwd: own, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  });
-  const call = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller, port = new FakeApprovalPort()): Promise<Outcome> => {
-    const result: CallToolResult = await executeToolCall(
-      { approvals: port },
-      { name, arguments: args },
-      { caller: caller ?? { kind: "external" }, api, signal: new AbortController().signal }
-    );
-    const content = result.structuredContent as Record<string, unknown>;
-    return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content };
-  };
+  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+    testCaller({ title: "Release prep", projectPath: own, workspace: "acme", cwd: own, runtimeMode: "full-access", ...over });
+  const call = (name: string, args: Record<string, unknown>, caller?: ThreadCaller, port = new FakeApprovalPort()): Promise<ToolOutcome> =>
+    callTool(api, name, args, { caller: caller ?? { kind: "external" }, port });
   const value = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller, port?: FakeApprovalPort) => {
     const outcome = await call(name, args, caller, port);
     assert.ok(outcome.ok, outcome.ok ? "" : `${outcome.code}: ${outcome.message}`);
@@ -272,7 +251,7 @@ test("list_saved_prompts: the chat's project and the global prompts, with create
   assert.equal(port.cards[0]?.family, "cross-workspace-read");
 });
 
-test("ruling S13: workflows of another workspace reach a chat below Full access only as a count; the user's card still names them", async (t) => {
+test("workflows of another workspace reach a chat below Full access only as a count; the user's card still names them", async (t) => {
   const h = await harness(t);
   const created = (await h.value("update_saved_prompts", { action: "create", title: "Shared", body: "b", global: true }, h.chat())).prompt as Row;
   h.reference(created, { id: "wf_own", name: "Own nightly" });
@@ -456,4 +435,28 @@ test("list_saved_prompts rows say usesUnknown when the index cannot tell; a glob
   assert.deepEqual(await creator("auto", threadless.id), { kind: "agent" });
   assert.deepEqual(await creator("full-access", threadless.id), { kind: "agent", agent: "codex", title: "Somewhere" });
   assert.deepEqual(await creator("auto", newer.id), { kind: "workflow", title: "Nightly" }, "a non-agent record names no chat: shown as it is");
+});
+
+test("list_saved_prompts: a cut result has room for the count of the prompts of other workspaces", async (t) => {
+  const h = await harness(t, { remotes: { "acme/api": SITE, "beta/app": SITE } });
+  await h.userPrompt({ title: "Big", body: "漢".repeat(32_000), projectPath: h.own });
+  await h.userPrompt({ title: "Small" });
+  await h.userPrompt({ title: "Beta", projectPath: join(h.workspacesDir, "beta", "app") });
+  const listed = await h.value("list_saved_prompts", { includeBody: true }, h.chat({ runtimeMode: "auto" }));
+  assert.deepEqual([(listed.prompts as Row[]).map((row) => row.title), listed.omittedPrompts, listed.sharedElsewhere], [["Big"], 1, 1]);
+  assert.ok(resultBytes(listed) <= MAX_RESULT_BYTES);
+});
+
+test("update_saved_prompts: a body too big for one result comes back as its head, marked bodyTruncated, with the prompt's id", async (t) => {
+  const h = await harness(t);
+  const body = "漢".repeat(25_000);
+  const created = await h.value("update_saved_prompts", { action: "create", title: "Big", body, global: true });
+  const updated = await h.value("update_saved_prompts", { action: "update", id: (created.prompt as Row).id, body: `${body}字` });
+  for (const [answer, stored] of [[created, body], [updated, `${body}字`]] as const) {
+    const row = answer.prompt as Row & { bodyTruncated?: true };
+    assert.deepEqual([h.library.get(row.id)?.title, row.bodyChars, row.bodyTruncated], ["Big", stored.length, true]);
+    assert.ok(row.body.length > 0 && stored.startsWith(row.body));
+    assert.ok(resultBytes(answer) <= MAX_RESULT_BYTES);
+  }
+  assert.equal(h.library.get((created.prompt as Row).id)?.body, `${body}字`, "stored whole");
 });

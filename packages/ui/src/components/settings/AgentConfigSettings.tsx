@@ -11,16 +11,11 @@ const AGENT_CONFIG_INTRO =
   "Each agent's own setup on this server. Chats without a profile (Global) load it.";
 
 /**
- * Settings → Agent config (agent profiles spec §5.4): the per-agent global
- * config editor (agent profile spec §7), unchanged in behavior — Claude,
- * Codex, Grok and OpenCode, their instruction file and every item kind, with
- * add, import, copy and live sync. It is how "Global" is managed.
- *
- * The panel lists and scrolls inside a fixed-height well (the page fills the
- * content area, `fill`), its search and kind tabs pinned on top and "+ Add"
- * at the bottom. Until an agent is picked it follows the visible chat tab, as
- * it did in the rail. Its editor host is mounted with it: the editor opens
- * over Settings, and nothing else opens it.
+ * Settings → Agent config: the per-agent global config editor, which is how
+ * "Global" is managed. The panel scrolls inside a fixed-height well, so the
+ * page fills the content area (`fill`). Until an agent is picked it follows
+ * the visible chat tab. The editor host is mounted here because nothing else
+ * opens it.
  */
 export const AgentConfigSettings: React.FC = () => {
   const isDesktop = useIsDesktop();

@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph plugin — the graph file's zip writer (spec
- * docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md, "Constraints").
+ * Knowledge Graph plugin — the graph
+ * file's zip writer.
  *
  * A graph is tens of files per entry, so its file passes what the Agent Profile export's in-memory
  * writer (`session-profiles/files.ts` `buildZip`) can hold: this one appends each file to the zip
@@ -23,9 +23,10 @@
 
 import { open, type FileHandle } from "node:fs/promises";
 import { promisify } from "node:util";
-import { crc32, deflateRaw } from "node:zlib";
+import { deflateRaw } from "node:zlib";
 
 import { startTsWorker } from "../../ts-worker.ts";
+import { dosDateTime, zipEntryRecords, type ZipStamp } from "../../zip-records.ts";
 
 const deflate = promisify(deflateRaw);
 
@@ -34,58 +35,6 @@ export const ZIP_DEFLATE_LEVEL = 3;
 
 /** One file for {@link ZipFileWriter.addMany}: its name in the zip, and its bytes or the path to read them from. */
 export type ZipItem = { name: string; path: string } | { name: string; data: Uint8Array };
-
-/** The DOS date and time every entry carries. */
-export interface ZipStamp {
-  time: number;
-  date: number;
-}
-
-/**
- * One entry's records: the local one (header, name, body) written at `offset`, and the central
- * directory one (header, name). `deflated`: `data` deflated (stored instead when not smaller).
- */
-export function zipEntryRecords(name: string, data: Buffer, deflated: Buffer, offset: number, stamp: ZipStamp): { record: Buffer; central: Buffer } {
-  const nameBytes = Buffer.from(name, "utf8");
-  if (nameBytes.length > 0xffff) throw new Error(`"${name.slice(0, 80)}…" is too long a name for a zip.`);
-  const stored = deflated.length >= data.length;
-  const body = stored ? data : deflated;
-  const method = stored ? 0 : 8;
-  const crc = crc32(data) >>> 0;
-
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt16LE(0x0800, 6); // UTF-8 names
-  local.writeUInt16LE(method, 8);
-  local.writeUInt16LE(stamp.time, 10);
-  local.writeUInt16LE(stamp.date, 12);
-  local.writeUInt32LE(crc, 14);
-  local.writeUInt32LE(body.length, 18);
-  local.writeUInt32LE(data.length, 22);
-  local.writeUInt16LE(nameBytes.length, 26);
-  local.writeUInt16LE(0, 28);
-
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt16LE((3 << 8) | 20, 4); // made by unix
-  central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(0x0800, 8);
-  central.writeUInt16LE(method, 10);
-  central.writeUInt16LE(stamp.time, 12);
-  central.writeUInt16LE(stamp.date, 14);
-  central.writeUInt32LE(crc, 16);
-  central.writeUInt32LE(body.length, 20);
-  central.writeUInt32LE(data.length, 24);
-  central.writeUInt16LE(nameBytes.length, 28);
-  central.writeUInt16LE(0, 30);
-  central.writeUInt16LE(0, 32);
-  central.writeUInt16LE(0, 34);
-  central.writeUInt16LE(0, 36);
-  central.writeUInt32LE(((0o100000 | 0o644) << 16) >>> 0, 38); // a regular file
-  central.writeUInt32LE(offset, 42);
-  return { record: Buffer.concat([local, nameBytes, body]), central: Buffer.concat([central, nameBytes]) };
-}
 
 /** Main thread -> `zip-pack-worker.ts`: append `items` to the zip at `path` from `offset`. */
 export interface ZipPackRequest {
@@ -102,23 +51,30 @@ export interface ZipPackRequest {
 /** `zip-pack-worker.ts` -> main thread. `centrals`: the added entries' central records, in order. A file gone meanwhile is skipped. */
 export type ZipPackReply = { ok: true; offset: number; centrals: Uint8Array; entries: number } | { ok: false; tooLarge: boolean; error: string };
 
-function packInWorker(request: ZipPackRequest): Promise<Extract<ZipPackReply, { ok: true }>> {
-  return new Promise((resolve, reject) => {
-    const worker = startTsWorker(new URL("./zip-pack-worker.ts", import.meta.url));
-    let settled = false;
-    const done = (fn: () => void): void => {
-      if (settled) return;
-      settled = true;
-      fn();
-      void worker.terminate();
-    };
-    worker.once("message", (reply: ZipPackReply) =>
-      done(() => (reply.ok ? resolve(reply) : reject(reply.tooLarge ? new ZipTooLargeError(request.maxBytes) : new Error(reply.error))))
-    );
-    worker.once("error", (error) => done(() => reject(error)));
-    worker.once("exit", (code) => done(() => reject(new Error(`The zip worker stopped (exit ${code}).`))));
-    worker.postMessage(request);
-  });
+/** A worker's answer to its one request, or how it ended without one; the worker is then ended. `name`: the worker, for the message. */
+export async function askWorker<Reply>(module: URL, request: unknown, name: string): Promise<Reply> {
+  const worker = startTsWorker(module);
+  try {
+    return await new Promise<Reply>((resolve, reject) => {
+      worker.once("message", resolve);
+      worker.once("error", reject);
+      worker.once("exit", (code) => reject(new Error(`The ${name} worker stopped (exit ${code}).`)));
+      worker.postMessage(request);
+    });
+  } finally {
+    void worker.terminate();
+  }
+}
+
+async function packInWorker(request: ZipPackRequest): Promise<Extract<ZipPackReply, { ok: true }>> {
+  const reply = await askWorker<ZipPackReply>(new URL("./zip-pack-worker.ts", import.meta.url), request, "zip");
+  if (reply.ok) return reply;
+  throw reply.tooLarge ? new ZipTooLargeError(request.maxBytes) : new Error(reply.error);
+}
+
+/** Writes all of `data` at `position`: one write may take only a part of it (a nearly full disk) without an error. */
+export async function writeAllAt(file: FileHandle, data: Buffer, position: number): Promise<void> {
+  for (let done = 0; done < data.length; ) done += (await file.write(data, done, data.length - done, position + done)).bytesWritten;
 }
 
 /** The 4 GiB the format's plain (non-zip64) sizes and offsets hold; `maxBytes` is capped below it. */
@@ -130,14 +86,6 @@ export class ZipTooLargeError extends Error {
     super(`The zip would be larger than ${maxBytes} bytes.`);
     this.name = "ZipTooLargeError";
   }
-}
-
-function dosDateTime(when: Date): { time: number; date: number } {
-  const year = Math.min(Math.max(when.getFullYear(), 1980), 2107);
-  return {
-    time: (when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1),
-    date: ((year - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate()
-  };
 }
 
 export class ZipFileWriter {
@@ -171,7 +119,7 @@ export class ZipFileWriter {
     // The end records are counted too: the finished file never passes the limit.
     const tail = this.centralBytes + central.length + END_RECORDS_MAX;
     if (this.offset + record.length + tail > this.maxBytes) throw new ZipTooLargeError(this.maxBytes);
-    await this.file.write(record, 0, record.length, this.offset);
+    await writeAllAt(this.file, record, this.offset);
     this.offset += record.length;
     this.centrals.push(central);
     this.centralBytes += central.length;
@@ -244,7 +192,7 @@ export class ZipFileWriter {
       end.writeUInt16LE(0, 20);
       parts.push(end);
       const tail = Buffer.concat(parts);
-      await this.file.write(tail, 0, tail.length, this.offset);
+      await writeAllAt(this.file, tail, this.offset);
       this.offset += tail.length;
       return this.offset;
     } finally {

@@ -1,5 +1,5 @@
 /**
- * Source-entry attribution (quality round 5): a research note says "Alex recommends Gmail only", so
+ * Source-entry attribution: a research note says "Alex recommends Gmail only", so
  * myKG links Person "Alex Nguyen" to "Use Gmail only", while Alex's own post sits on other concepts
  * ("Gmail", "Create a new iCloud account with fresh Gmail and Apple ID"). The concept's summary then
  * never reads Alex's own words. {@link conceptAttributions} finds, for each claim concept, the
@@ -20,12 +20,10 @@
  */
 
 import type { KnowledgeEntryMeta } from "@orquester/api";
-import { familyVocabulary, familyWords, type FamilyVocabulary } from "./concept-families.ts";
+import { FAMILY_TYPES, familyVocabulary, familyWords } from "./concept-families.ts";
 import { isSurveyEntry } from "./contradictions.ts";
 import { type GraphConcept, authoredByPerson, personAuthorKeys } from "./graph.ts";
 
-/** Types an attributed entry is read for (concept summaries' `CLAIM_TYPES`). */
-const ATTRIBUTED_TYPES: ReadonlySet<string> = new Set(["Tactic", "Tool", "Metric", "Result", "Guideline"]);
 /** Kinds of entries that report on others ("research note", "synthesis"): no one's own position. */
 const RESEARCH_KINDS = /research|synthesis/i;
 
@@ -34,7 +32,7 @@ export interface ConceptAttribution {
   entryId: string;
   /** The Person whose entry it is (the graph's id). */
   personId: string;
-  /** The entries the Person's link to the concept comes from (null: the edge has no provenance). */
+  /** The entries the Person's link to the concept comes from (empty: the edge has no provenance). */
   basis: readonly string[];
 }
 
@@ -48,14 +46,12 @@ export interface ConceptAttributionInput {
   entries: readonly KnowledgeEntryMeta[];
   /** The concepts (the graph's ids) linked to an entry. */
   conceptsOfEntry(entryId: string): readonly string[];
-  /** Topic word counts (default: of `concepts`' names). */
-  vocabulary?: FamilyVocabulary;
 }
 
 /** For every claim concept (the graph's ids) the entries attributed to it, in a stable order. */
 export function conceptAttributions(input: ConceptAttributionInput): Map<string, ConceptAttribution[]> {
   const byId = new Map(input.concepts.map((concept) => [concept.id, concept]));
-  const vocabulary = input.vocabulary ?? familyVocabulary(input.concepts.map((concept) => concept.name));
+  const vocabulary = familyVocabulary(input.concepts.map((concept) => concept.name));
   const telling = (name: string): Set<string> => new Set([...familyWords(name)].filter((word) => !vocabulary.common.has(word) && !vocabulary.frequent.has(word)));
   const wordsMemo = new Map<string, Set<string>>();
   const wordsOf = (concept: GraphConcept): Set<string> => {
@@ -83,7 +79,7 @@ export function conceptAttributions(input: ConceptAttributionInput): Map<string,
     const conceptId = input.canonical(edge.to);
     const own = ownEntries.get(personId);
     const concept = byId.get(conceptId);
-    if (!own || !concept || !ATTRIBUTED_TYPES.has(concept.type) || byId.get(personId)?.type !== "Person") continue;
+    if (!own || !concept || !FAMILY_TYPES.has(concept.type)) continue;
     const pairKey = `${personId}\u0000${conceptId}`;
     if (seen.has(pairKey)) {
       // Another edge of the same pair: its entries count as basis too.

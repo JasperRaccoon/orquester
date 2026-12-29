@@ -5,38 +5,14 @@
  */
 
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import { useBackClose } from "./use-back-close";
+import { installDom } from "../testing/dom";
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-before(() => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
+installDom();
 
 /** The next `popstate` (jsdom traverses history asynchronously, like a browser). */
 const popped = (): Promise<void> =>

@@ -16,6 +16,7 @@
  */
 
 import type { AttachmentRef, ComposerContextRecord, InteractionMode, ModelSelection } from "./adapter-types.ts";
+import { headChars } from "./goal.ts";
 
 /** At most this many scheduled prompts wait on one chat. */
 export const MAX_SCHEDULED_PROMPTS_PER_CHAT = 20;
@@ -27,8 +28,8 @@ export const SCHEDULED_PROMPT_PREVIEW_CHARS = 280;
 /**
  * Where a scheduled prompt stands:
  * - `scheduled`: armed, waiting for its time;
- * - `waiting`: its time came while the chat was busy (a turn, an approval, a question); it goes
- *   out once the chat is idle;
+ * - `waiting`: due, or sent by the user ahead of its time, while the chat was busy (a turn, an
+ *   approval, a question) or its host unavailable; it goes out once the chat can take it;
  * - `sending`: being posted now;
  * - `failed`: the chat refused it ({@link ScheduledPromptView.error}); kept until retried or cancelled.
  *
@@ -94,7 +95,7 @@ export function scheduledPromptView(prompt: ScheduledPrompt): ScheduledPromptVie
     createdAt: prompt.createdAt,
     sendAt: prompt.sendAt,
     state: prompt.state,
-    preview: prompt.input.slice(0, SCHEDULED_PROMPT_PREVIEW_CHARS),
+    preview: headChars(prompt.input, SCHEDULED_PROMPT_PREVIEW_CHARS),
     attachmentCount: prompt.attachments?.length ?? 0,
     ...(prompt.error !== undefined ? { error: prompt.error } : {})
   };

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AgentGoalStatus } from "@orquester/api/agent-chat";
 import { FakeDaemonApi } from "./testing.ts";
-import { activity, chatSummary, head, message, rosterAgent, shellSummary, snapshot, stamp, turn, WF, workflowRoster } from "./fixtures.ts";
+import { activity, chatSummary, head, message, rosterAgent, rosterRow, shellSummary, snapshot, stamp, turn, WF, workflowRoster } from "./fixtures.ts";
 import { chatDetail, pendingApprovalViews, pendingQuestionViews, sessionDetail, sessionView, type ViewContext } from "./views.ts";
 
 const encodedBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -66,7 +66,7 @@ test("sessionDetail merges the head, context window, pending requests, plan, ros
 });
 
 test("pending views: advertised decisions win over the default four; a message-mode question is dismissible", () => {
-  const snap = snapshot({ pending: { approvals: [{ requestId: "r2", requestKind: "permission", createdAt: stamp(1), options: [{ decision: "accept", label: "Allow once" }, { decision: "decline", label: "Deny", warning: "w" }] }],
+  const snap = snapshot({ pending: { approvals: [{ requestId: "r2", requestKind: "permission", createdAt: stamp(1), options: [{ decision: "accept", label: "Allow once", ...{ hint: "from another host version" } }, { decision: "decline", label: "Deny", warning: "w" }] }],
     userInputs: [{ requestId: "q2", createdAt: stamp(2), dismissible: true, responseMode: "message", questions: [{ id: "x", header: "H", question: "X?", options: [], multiSelect: true, allowCustomAnswer: true }] }] } });
   assert.deepEqual(pendingApprovalViews(snap)[0].decisions, [{ decision: "accept", label: "Allow once" }, { decision: "decline", label: "Deny", warning: "w" }]);
   assert.deepEqual(pendingApprovalViews(snapshot({ pending: { approvals: [{ requestId: "r3", requestKind: "command", createdAt: stamp(3), options: [] }], userInputs: [] } }))[0].decisions.map((x) => x.decision), ["accept", "acceptForSession", "decline", "cancel"]);
@@ -143,8 +143,6 @@ test("a turn with no answer at all ends on its last commentary, as the GUI's tim
   assert.equal(sessionDetail(chatSummary(), snapshot({ items: [message("assistant", "Fixed.", { turnId: "t1" }), message("assistant", "Checking once more.", { turnId: "t1", messageKind: "commentary" })] }), ctx).lastReply?.text, "Fixed.");
 });
 
-// ---- Final fix wave F2 (M3): one rule decides whether a plan is actionable, judged on the snapshot. ----
-
 test("plan.actionable is judged on the snapshot with the host's own rule, never on the summary flag one poll behind", () => {
   const plan = (id: string) => activity("turn.proposed.completed", { planId: id, planMarkdown: `# ${id}` });
   const implementing = (id: string) => message("user", `PLEASE IMPLEMENT THIS PLAN:\n# ${id}`, { turnId: "t2" });
@@ -154,14 +152,6 @@ test("plan.actionable is judged on the snapshot with the host's own rule, never 
   // Just proposed: the summary has not flagged it yet.
   assert.equal(sessionDetail(chatSummary({ hasActionableProposedPlan: false }), snapshot({ items: [plan("p1")] }), ctx).plan?.actionable, true);
 });
-
-// ---- Final fix wave F2 (A): a session detail keeps within the result cap. ----
-
-/** A roster row as the host folds it; `text` supplies its title, progress and error. */
-function rosterRow(i: number, status: string, text: (label: string) => string): never {
-  return { id: `task-${i}`, kind: "subagent", agentKind: "agent", title: text("Title"), role: null, model: "sonnet", effort: "high", status, activationCount: 1, usage: null, progress: text("Progress"), lastToolName: "Read", result: null, error: text("Error"), outputFile: null, exitCode: null,
-    isBackgrounded: false, parentAgentId: null, agentIndex: null, phaseIndex: null, phaseTitle: null, attempt: 1, workflowName: null, phases: [], runHandles: null, recentActivity: [], firstSeenAt: stamp(i), startedAt: stamp(i), completedAt: status === "running" ? null : stamp(i + 1), updatedAt: stamp(i + 1) } as never;
-}
 
 test("a subagent's title, progress and error are capped at 200 code points in a session view, a cut ending in \"…\"", () => {
   const long = "é".repeat(150) + "🙂".repeat(100);
@@ -214,8 +204,6 @@ test("a session detail keeps within the result cap: 100 long subagents beside a 
   assert.deepEqual(keptLive, ids.slice(ids.length - keptLive.length), "the newest live rows");
 });
 
-// ---- Final fix wave F2, round 2: a plan and a reply too wide for one result are cut by bytes. ----
-
 /** Whether `cut` is a head of `whole` ending on a code-point boundary: no lone high surrogate at its end. */
 const headOf = (cut: string, whole: string) => whole.startsWith(cut) && !/[\uD800-\uDBFF]$/.test(cut);
 
@@ -261,7 +249,7 @@ test("a plan and a reply of 16 384 wide characters pass the cap on their own: th
   assert.deepEqual([small.plan, small.lastReply?.text, small.lastReply?.truncated], [{ planId: "p1", markdown: "# Plan", truncated: false, actionable: true }, "Done.", false]);
 });
 
-// ---- Goals: the provider's goal on a session view and a session detail (goals §4.7). ----
+// ---- Goals: the provider's goal on a session view and a session detail. ----
 
 test("chat.goal is the summary's unfinished goal, its objective cut to 200 code points ending in \"…\"; a session without one reads null", () => {
   const long = "é".repeat(150) + "🙂".repeat(100); // 250 code points
@@ -303,7 +291,7 @@ test("goal-continuing: between two turns of a goal the provider continues by its
 test("the detail's goal is the fold's, a finished one too while the provider's last update carries it, with every fact the provider reported and nothing else; list_sessions shows only an unfinished one", () => {
   // Codex and Grok report a met goal as `complete` and keep it.
   const done = { objective: "Make the suite green", status: "complete", goalId: "g-7", rounds: 3, lastCheck: "All 412 tests pass.", tokensUsed: 120_000, tokenBudget: 500_000, elapsedMs: 754_000, setAt: stamp(0), updatedAt: stamp(9) } as const;
-  // The host drops a finished goal from the summary (goals §4.7), so nothing says it continues.
+  // The host drops a finished goal from the summary, so nothing says it continues.
   const d = sessionDetail(chatSummary({ goal: null }), snapshot({ goal: done }), ctx);
   assert.deepEqual(d.chat.goal, { objective: "Make the suite green", status: "complete", continuing: false, rounds: 3, lastCheck: "All 412 tests pass.", tokensUsed: 120_000, tokenBudget: 500_000, elapsedMs: 754_000, setAt: stamp(0), updatedAt: stamp(9) }, "the provider's own goal id is left out");
   assert.equal(d.reason, "completed");
@@ -333,7 +321,7 @@ test("a stale summary's continuing never outlives the snapshot's goal: only an a
   assert.equal(detailWith("active").chat.goal?.continuing, true);
 });
 
-test("goals §5.7: a goal an Orquester update holds reads paused, continuing and heldForUpdate — in a list and in a detail, the GUI's \"paused for update\"", () => {
+test("goals: a goal an Orquester update holds reads paused, continuing and heldForUpdate — in a list and in a detail, the GUI's \"paused for update\"", () => {
   // The host's own reading of a hold: `paused`, and continuing — its predicate needs an `active` goal otherwise.
   const held = chatSummary({ refId: "codex", goal: { objective: "Migrate the parser", status: "paused", continuing: true } });
   // The daemon wire activity when a provider continues a goal between turns.

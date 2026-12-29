@@ -6,7 +6,7 @@ use crate::assert_match;
 use crate::support::*;
 use orq_adapter_codex_7::workflows::testing::daemon_harness::FakeGitRemote;
 use orq_api_5::api_pkg::EventMessage;
-use orq_workflows_testing_1::workflows::testing::manual_trigger_clock::ManualClock;
+use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use orq_workflows_triggers_1::workflows::triggers::clock::mock_system_trigger_clock;
 use orq_workflows_triggers_1::workflows::triggers::git_poller::mock_poll_random;
 use orq_workflows_triggers_1::workflows::triggers::test_support::advance;
@@ -201,7 +201,7 @@ async fn a_new_runtime_over_the_same_appdir_resumes_a_sleeping_shell_block() {
 #[rt::test]
 async fn the_scheduler_fires_on_time_and_next_run_at_reaches_the_rail() {
     let dir = temp_appdir(&["acme/app"]).await.unwrap();
-    let clock = ManualClock::new("2026-09-28T12:01:30.000Z");
+    let clock = ManualClock::starting_at("2026-09-28T12:01:30.000Z");
     let _mocked = mock_system_trigger_clock(clock.clone());
     let h = boot(&dir.root, BootOptions::default()).await.unwrap();
     let since = h.events.borrow().len();
@@ -254,7 +254,7 @@ async fn the_scheduler_fires_on_time_and_next_run_at_reaches_the_rail() {
 #[rt::test]
 async fn the_poller_baselines_fires_once_on_a_push_and_shows_a_failing_poll() {
     let dir = temp_appdir(&["acme/app"]).await.unwrap();
-    let clock = ManualClock::new("2026-09-28T12:00:00.000Z");
+    let clock = ManualClock::starting_at("2026-09-28T12:00:00.000Z");
     let remote = FakeGitRemote::new();
     let sha = |c: &str| c.repeat(40);
     remote.heads.borrow_mut().insert("main".into(), sha("a"));

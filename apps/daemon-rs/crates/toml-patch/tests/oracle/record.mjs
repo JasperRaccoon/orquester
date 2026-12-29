@@ -44,16 +44,8 @@ const recorder = `
   export class TomlDocument extends real.TomlDocument {
     constructor(t, o) {
       super(t, o);
-      this.$steps = [];
-      this.$call = () => ['document', text(t), o ?? null, this.$steps];
-      (globalThis.__documents ??= []).push(this);
+      rec('document', () => [text(t)]);
     }
-  }
-  for (const name of ['patch', 'update', 'overwrite']) {
-    TomlDocument.prototype[name] = function (v, f) {
-      try { this.$steps?.push([name, name === 'patch' ? enc(v) : text(v), format(f)]); } catch { this.$steps = null; }
-      return real.TomlDocument.prototype[name].call(this, v, f);
-    };
   }
   export const parseDocument = (t, o) => new TomlDocument(t, o);
 `;
@@ -138,7 +130,6 @@ if (seeds === '0') {
     hooks.length = 0;
     console.warn = warn;
   }
-  for (const doc of globalThis.__documents ?? []) if (doc.$steps) globalThis.__record('document', doc.$call);
   for (const kind of ['parse', 'stringify', 'patch', 'document']) write(`suite-${kind}.json`, calls.filter((c) => c[0] === kind));
 } else {
   const fuzzers = [];

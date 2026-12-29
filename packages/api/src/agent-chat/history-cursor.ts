@@ -1,7 +1,7 @@
 /**
- * Agent chat — the history page cursor (design
- * `docs/superpowers/specs/2026-09-23-thread-index-and-lazy-boot-design.md`,
- * "History page").
+ * Agent chat — the
+ * history page
+ * cursor.
  *
  * A cursor names the turn a page of older history ends BELOW: the
  * `requestedAt` of that turn and its turn id (the tie-break between two turns
@@ -20,6 +20,8 @@
  *
  * No Node APIs: `@orquester/api` is shared with the browser client.
  */
+
+import { isRecord } from "@orquester/config/json";
 
 export interface HistoryCursor {
   threadId: string;
@@ -60,7 +62,7 @@ export function encodeHistoryCursor(cursor: HistoryCursor): string {
  * The cursor `encoded` names, or `null` when it is not one of ours for
  * `threadId`. Never throws: the input is a query parameter.
  *
- * Fields beyond `{t, a, i}` are ignored, so a later build can add one without
+ * Fields beyond `{t, a, i, s}` are ignored, so a later build can add one without
  * an older host rejecting its cursors.
  */
 export function decodeHistoryCursor(encoded: string, threadId: string): HistoryCursor | null {
@@ -77,7 +79,7 @@ export function decodeHistoryCursor(encoded: string, threadId: string): HistoryC
   } catch {
     return null;
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return null;
   }
   const { t, a, i, s } = value as Record<string, unknown>;
@@ -123,12 +125,7 @@ function fromBase64Url(encoded: string): Uint8Array | null {
     .replace(/-/g, "+")
     .replace(/_/g, "/")
     .padEnd(Math.ceil(encoded.length / 4) * 4, "=");
-  let binary: string;
-  try {
-    binary = atob(base64);
-  } catch {
-    return null;
-  }
+  const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index);

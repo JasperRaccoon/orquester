@@ -1,4 +1,4 @@
-// Automated workflows — IF / Switch rule evaluation (spec §4).
+// Automated workflows — IF / Switch rule evaluation.
 //
 // A rule's `left` is a template rendered to its raw VALUE (`{{ nodes.Fetch.output.count }}` stays a
 // number); its `right` is a template rendered to text. Comparisons are deliberately forgiving about
@@ -10,7 +10,8 @@
 // `(.*)*`, `(\w+\s?)*`) or backreferences are refused, a pattern is at most 1 000 characters, and
 // only the first 100 KB of the left side is searched.
 
-import type { WorkflowRule } from "@orquester/config";
+import type { WorkflowNodeConfig, WorkflowRule } from "@orquester/config";
+import { headChars } from "../agent-chat/goal.ts";
 import {
   evaluateExpression,
   renderTemplate,
@@ -180,7 +181,7 @@ function redactForClip(text: string, secrets: Readonly<Record<string, string>> |
 }
 
 function clipped(text: string, ctx: ExpressionContext, max = 60): string {
-  return redactForClip(text, ctx.secrets).slice(0, max);
+  return headChars(redactForClip(text, ctx.secrets), max);
 }
 
 interface RuleOperands {
@@ -227,7 +228,7 @@ function prepareMatch(operands: RuleOperands): RuleMatchJob | null {
   let text = ruleText(operands.left);
   if (text.length > RULE_MATCH_MAX_INPUT) {
     operands.warnings.push(`Rule "matches": only the first ${RULE_MATCH_MAX_INPUT / 1024} KB of the value were searched`);
-    text = text.slice(0, RULE_MATCH_MAX_INPUT);
+    text = headChars(text, RULE_MATCH_MAX_INPUT);
   }
   return { source: compiled.regex.source, flags: compiled.regex.flags, text };
 }
@@ -306,11 +307,6 @@ export async function evaluateRuleAsync(rule: WorkflowRule, ctx: ExpressionConte
   }
 }
 
-export interface SwitchConfigLike {
-  cases: readonly { label?: string; combine: "all" | "any"; rules: readonly WorkflowRule[] }[];
-  fallback: boolean;
-}
-
 /** `all`: every rule holds (an empty list holds); `any`: at least one does. Every rule is evaluated. */
 export async function evaluateRulesAsync(
   combine: "all" | "any",
@@ -332,7 +328,7 @@ export async function evaluateRulesAsync(
 
 /** The first matching case wins; otherwise use `default` when enabled, or no output. */
 export async function evaluateSwitchAsync(
-  config: SwitchConfigLike,
+  config: WorkflowNodeConfig<"switch">,
   ctx: ExpressionContext,
   matcher: RuleMatcher
 ): Promise<{ handle: string | null; warnings: string[] }> {

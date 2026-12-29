@@ -1,4 +1,4 @@
-// Shared props of the Usage view's parts (spec: docs/superpowers/specs/2026-11-02-usage-panel-design.md §6).
+// Shared props of the Usage view's parts.
 
 import type { UsageHistoryResponse } from "@orquester/api";
 
@@ -21,12 +21,6 @@ export interface UsageOverviewPanelProps {
   onSetPrice: (model: string) => void;
   /** The limits beside the figures: open the Limits tab. */
   onOpenLimits?: () => void;
-}
-
-/** The Limits tab's content. */
-export interface UsageLimitsPanelProps {
-  /** The tab shows: refresh the quota snapshot on entering it. */
-  active: boolean;
 }
 
 /** The "Model prices" editor. */

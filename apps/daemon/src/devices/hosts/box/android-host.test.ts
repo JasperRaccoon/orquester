@@ -7,9 +7,11 @@ import { afterEach, describe, it } from "node:test";
 import { DEFAULT_DEVICES_SETTINGS, deviceProfile, type DevicesSettings } from "@orquester/api";
 import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 
+import { disconnectedError } from "../../../boxes/client/mux.ts";
 import { LOCAL_EXECUTOR } from "../../android/executor.ts";
 import type { DeviceToolchain } from "../../toolchain/index.ts";
 import { isProcessAlive, waitForExit } from "../../android/procs.ts";
+import { testLease } from "../../testing.ts";
 import { BoxAndroidHost, type BoxAndroidHostDeps } from "./android-host.ts";
 import { androidRentalSpec, boxAvdState, boxGolden } from "./android-remote.ts";
 import { createFakeLinuxBox, type FakeLinuxBox, type FakeLinuxBoxOptions } from "./android-testing.ts";
@@ -37,23 +39,7 @@ function linuxRecord(overrides: Partial<StoredBox> = {}): StoredBox {
   } as StoredBox;
 }
 
-function lease(id: string, deviceId: string | null = null): StoredDeviceLease {
-  return {
-    id,
-    threadId: "t",
-    hostId: "box:linux-box",
-    deviceId,
-    platform: "android",
-    profile: "pixel-9",
-    name: "Pixel 9",
-    osVersion: "Android 15",
-    state: "ready",
-    controller: "agent",
-    openedBy: "agent",
-    createdAt: "a",
-    lastUsedAt: "b"
-  };
-}
+const lease = (id: string, deviceId: string | null = null) => testLease({ id, hostId: "box:linux-box", deviceId });
 
 interface Harness {
   box: FakeLinuxBox;
@@ -190,6 +176,26 @@ describe("BoxAndroidHost (fake Linux box)", { concurrency: false }, () => {
     assert.equal(host.capacity().used, 0);
   });
 
+  it("an emulator whose stop failed holds no slot, and a later sample stops it", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const h = await harness();
+    const host = h.make();
+    await host.prepare(h.box.connection, signal());
+    h.leases.push(lease("lease-s"));
+    const { deviceId } = await host.boot({ leaseId: "lease-s", profile, fresh: true }, signal());
+    const pid = Number(await readFile(join(h.box.root, `emu-${deviceId.slice(9)}.pid`), "utf8"));
+    const exec = h.box.connection.exec;
+    h.box.connection.exec = (spec) => (spec.args?.[0] === `/proc/${pid}/stat` ? exec({ command: "/bin/sh", args: ["-c", "exit 137"] }) : exec(spec));
+    await assert.rejects(host.release({ ...h.leases[0]!, deviceId }), /reading the box failed/);
+    h.box.connection.exec = exec;
+    assert.equal(host.capacity().used, 0);
+    assert.deepEqual((await host.listDevices()).filter((device) => device.booted), []);
+    assert.equal(await isProcessAlive(pid), true);
+    t.mock.timers.tick(15_000);
+    assert.equal(await waitForExit(pid, 10_000), true);
+    await host.teardown();
+  });
+
   it("boots cold when the snapshot does not load", async () => {
     const h = await harness();
     const host = h.make();
@@ -255,6 +261,155 @@ describe("BoxAndroidHost (fake Linux box)", { concurrency: false }, () => {
     assert.equal(second.capacity().used, 1);
     await second.teardown();
     assert.equal(await waitForExit(keepPid, 5_000), true);
+  });
+
+  it("a state file that cannot be read (a lost link, or the box refuses it) keeps the running emulators recorded", async () => {
+    const h = await harness();
+    const first = h.make();
+    await first.prepare(h.box.connection, signal());
+    h.leases.push(lease("keep"));
+    await first.boot({ leaseId: "keep", profile, fresh: true }, signal());
+    await first.dispose();
+    const readFileOf = h.box.connection.readFile;
+    const failures = [disconnectedError(), Object.assign(new Error("too many open files"), { code: "EMFILE" })];
+    h.box.connection.readFile = async (path, options) => {
+      const failure = path.endsWith("/android-host.json") ? failures.shift() : undefined;
+      if (failure) throw failure;
+      return readFileOf(path, options);
+    };
+    const second = h.make();
+    await assert.rejects(second.prepare(h.box.connection, signal()), /not connected/);
+    await assert.rejects(second.prepare(h.box.connection, signal()), /cannot be read/);
+    await second.prepare(h.box.connection, signal());
+    assert.equal(second.capacity().used, 1);
+    await second.teardown();
+  });
+
+  it("an emulator stopped on reattach because no lease holds it is no longer listed and frees its slot", async () => {
+    const h = await harness();
+    const host = h.make();
+    await host.prepare(h.box.connection, signal());
+    h.leases.push(lease("ended"));
+    const { deviceId } = await host.boot({ leaseId: "ended", profile, fresh: true }, signal());
+    const pid = Number(await readFile(join(h.box.root, `emu-${deviceId.slice(9)}.pid`), "utf8"));
+    h.leases.length = 0;
+    await host.prepare(h.box.connection, signal());
+    assert.equal(await waitForExit(pid, 5_000), true);
+    assert.equal(host.capacity().used, 0);
+    assert.ok(!(await host.listDevices()).some((device) => device.booted));
+    await host.teardown();
+  });
+
+  it("an emulator that dies by itself is no longer listed and frees its slot; a link lost while it is checked keeps it", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const h = await harness();
+    const host = h.make();
+    await host.prepare(h.box.connection, signal());
+    h.leases.push(lease("held"));
+    const { deviceId } = await host.boot({ leaseId: "held", profile, fresh: true }, signal());
+    const pid = Number(await readFile(join(h.box.root, `emu-${deviceId.slice(9)}.pid`), "utf8"));
+    const exec = h.box.connection.exec;
+    let lost = true;
+    const sampled = new Promise<void>((resolve) => {
+      h.box.connection.exec = (spec) => {
+        // A link lost while a program runs reads as its SIGHUP.
+        if (lost && spec.args?.[0] === `/proc/${pid}/stat`) return exec({ command: "/bin/sh", args: ["-c", "kill -HUP $$"] });
+        if (spec.args?.[0] === "/proc/meminfo") resolve();
+        return exec(spec);
+      };
+    });
+    t.mock.timers.tick(15_000);
+    await sampled;
+    assert.equal(host.capacity().used, 1);
+    lost = false;
+    process.kill(pid, "SIGKILL");
+    assert.equal(await waitForExit(pid, 5_000), true);
+    const freed = new Promise<void>((resolve) => host.onChange(() => host.capacity().used === 0 && resolve()));
+    t.mock.timers.tick(15_000);
+    await freed;
+    assert.ok(!(await host.listDevices()).some((device) => device.booted));
+    await host.teardown();
+  });
+
+  it("an idle machine's agent-device daemon is not started again by a check while it is stopped", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const h = await harness();
+    const host = h.make();
+    await host.prepare(h.box.connection, signal());
+    const { exec, readFile: read } = h.box.connection;
+    let stopping = false;
+    const looked: string[] = [];
+    h.box.connection.exec = (spec) => {
+      if (spec.args?.includes("daemon") && spec.args.includes("stop")) {
+        stopping = true;
+        t.mock.timers.tick(30_000);
+      }
+      return exec(spec);
+    };
+    h.box.connection.readFile = async (path, options) => {
+      if (stopping && path.endsWith("/daemon.json")) looked.push(path);
+      return read(path, options);
+    };
+    await host.stopHelpers();
+    assert.equal(stopping, true);
+    assert.deepEqual(looked, []);
+    assert.equal(host.agentDeviceConfigPath(), null);
+    await host.teardown();
+  });
+
+  it("a link lost before an emulator no lease holds is stopped leaves it to the next prepare", async () => {
+    const h = await harness();
+    const first = h.make();
+    await first.prepare(h.box.connection, signal());
+    h.leases.push(lease("ended"));
+    const { deviceId } = await first.boot({ leaseId: "ended", profile, fresh: true }, signal());
+    const pid = Number(await readFile(join(h.box.root, `emu-${deviceId.slice(9)}.pid`), "utf8"));
+    await first.dispose();
+    h.leases.length = 0;
+    const writeFileOf = h.box.connection.writeFile;
+    h.box.connection.writeFile = async (path, data, options) => {
+      await writeFileOf(path, data, options);
+      if (!path.endsWith("/android-host.json")) return;
+      h.box.connection.writeFile = writeFileOf;
+      h.box.connection.setConnected(false);
+    };
+    const second = h.make();
+    await assert.rejects(second.prepare(h.box.connection, signal()));
+    h.box.connection.setConnected(true);
+    await second.prepare(h.box.connection, signal());
+    assert.equal(await waitForExit(pid, 5_000), true);
+    assert.equal(second.capacity().used, 0);
+    await second.teardown();
+  });
+
+  it("the device tools' checks read working while they install", async () => {
+    const h = await harness();
+    const host = h.make();
+    await host.prepare(h.box.connection, signal());
+    await writeFile(join(h.box.root, "tools", "node_modules", "agent-device", "package.json"), JSON.stringify({ name: "agent-device", version: "0.0.0" }));
+    const cancel = new AbortController();
+    let working: string[] = [];
+    const prepared = host.prepare(h.box.connection, cancel.signal, (progress) => {
+      if (progress.step !== "tools" || progress.state !== "running") return;
+      working = host.readiness().checks.flatMap((check) => (check.state === "working" ? [check.id] : []));
+      cancel.abort();
+    });
+    await assert.rejects(prepared);
+    assert.deepEqual(working.sort(), ["tool:agent-device", "tool:expo-device-hub"]);
+    await host.teardown();
+  });
+
+  it("torn down while it prepares, ends the prepare and leaves no helper running", async () => {
+    const h = await harness();
+    const host = h.make();
+    let teardown: Promise<void> | null = null;
+    const preparing = host.prepare(h.box.connection, signal(), (progress) => {
+      if (progress.step === "hub" && progress.state === "done") teardown ??= host.teardown();
+    });
+    await assert.rejects(preparing, { code: "CANCELLED" });
+    await teardown;
+    assert.deepEqual([host.hubOrigin(), host.agentDeviceConfigPath()], [null, null]);
+    await assert.rejects(host.prepare(h.box.connection, signal()), /no longer a device host/);
   });
 
   it("fails at once without KVM (the box record's report or the probe), naming the reason", async () => {

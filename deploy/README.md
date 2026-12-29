@@ -10,7 +10,8 @@ Use the repository-root `./deploy.sh` for provisioning and deployment commands.
 - `daemon.env.example` → copy to `/etc/orquester/daemon.env` (chmod 600), fill the password.
   `ORQUESTER_PUBLIC_URL=https://<domain>` is the daemon's public origin: Ephemeral AI VMs use it as
   the default Public URL, and macOS boxes (GitHub Actions runners, outside any tailnet) always dial
-  it. `./deploy.sh provision` and `./deploy.sh deploy`/`rollback` add it from the target's `domain`
+  it. Chats also turn off an MCP server of the agents' own config that points at its `/mcp`.
+  `./deploy.sh provision` and `./deploy.sh deploy`/`rollback` add it from the target's `domain`
   (`lib/ensure-public-url.sh`) when the file has no `ORQUESTER_PUBLIC_URL=` line; an existing value
   is never changed, and the file stays 0600. Restart the daemon after editing it by hand.
   `ORQUESTER_WEB_FALLBACK_DIR=/opt/orquester-previous/apps/web/dist` is added the same way
@@ -50,7 +51,8 @@ Use the repository-root `./deploy.sh` for provisioning and deployment commands.
 - `lib/` → helpers for the repo-root `./deploy.sh` (deploy / provision / verify / rollback / logs /
   rotate-password / reset-2fa): `common.sh` (targets.conf parser, ssh/scp helpers, output) plus the payloads
   `remote-update.sh` and `remote-provision.sh`, which are `scp`'d to the VPS and run there, and the
-  helpers they run from a release (`ensure-public-url.sh`, `ensure-web-fallback.sh`).
+  helpers they run from a release (`ensure-public-url.sh`, `ensure-web-fallback.sh`, which source
+  `env-line.sh`).
 
 `./deploy.sh provision <target>` installs the templates above onto a fresh VPS; the rest of this
 file documents what those templates are for.

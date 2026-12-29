@@ -1,5 +1,5 @@
 /**
- * The write-side delta buffer (spec §5.6).
+ * The write-side delta buffer.
  *
  * Assistant, reasoning and plan deltas buffer per message and flush every
  * **250 ms or 8 KB, whichever first**, preferring a paragraph or closed-fence
@@ -16,9 +16,9 @@
  * flush-on-next-delta, so a model that stops mid-paragraph still delivers within one window.*
  */
 
-import { splitBufferedText } from "./text-boundary.ts";
+import { hasRenderableText, splitBufferedText } from "./text-boundary.ts";
 
-/** §5.6: flush every 250 ms … */
+/** Flush every 250 ms … */
 const BATCH_INTERVAL_MS = 250;
 /** … or 8 KB, whichever first. Measured in UTF-16 code units, the cheap bound. */
 const BATCH_MAX_CHARS = 8 * 1024;
@@ -44,8 +44,7 @@ export interface BufferFlush {
 
 /**
  * A set of independently paced buffers, keyed by message id (or item id for
- * tool output). `onFlush` is called synchronously from `append`, and
- * asynchronously from the 250 ms timer.
+ * tool output).
  */
 export class DeltaBufferSet {
   readonly #now: () => number;
@@ -68,26 +67,21 @@ export class DeltaBufferSet {
     this.#onTimerFlush = options.onTimerFlush;
   }
 
-  has(key: string): boolean {
-    return this.#entries.has(key);
+  /** Whether anything but blank text is buffered under `key`. */
+  hasText(key: string): boolean {
+    return hasRenderableText(this.#entries.get(key)?.text);
   }
 
   keys(): string[] {
     return [...this.#entries.keys()];
   }
 
-  /** The stamp the buffer's first delta carried, or `fallback`. */
-  openedAt(key: string, fallback: string): string {
-    const entry = this.#entries.get(key);
-    return entry !== undefined && entry.openedAt.length > 0 ? entry.openedAt : fallback;
-  }
-
   /**
-   * Append a delta. Returns the text to deliver now, or `""` when it stays
+   * Append a delta. Returns what to deliver now, or `null` when it stays
    * buffered. Delivers early on a paragraph/fence boundary once the 250 ms
    * pacing window has passed, and unconditionally once the buffer passes 8 KB.
    */
-  append(key: string, delta: string, createdAt: string): string {
+  append(key: string, delta: string, createdAt: string): BufferFlush | null {
     const entry = this.#entries.get(key) ?? {
       text: "",
       openedAt: createdAt,
@@ -110,32 +104,35 @@ export class DeltaBufferSet {
       } else {
         this.#dispose(key, entry);
       }
-      return ready;
+      return { key, text: ready, openedAt: entry.openedAt };
     }
 
     if (entry.text.length > BATCH_MAX_CHARS) {
       // Safety valve: the 8 KB bound is memory, so it wins over the fence rule.
-      const text = entry.text;
       this.#lastDeliveredAtMs.set(key, nowMs);
       this.#dispose(key, entry);
-      return text;
+      return { key, text: entry.text, openedAt: entry.openedAt };
     }
 
     this.#arm(key, entry);
-    return "";
+    return null;
   }
 
-  /** Take everything buffered for a key and forget it. */
-  take(key: string): string {
+  /** Take everything buffered for a key and forget it; `null` when nothing is buffered. */
+  take(key: string): BufferFlush | null {
     const entry = this.#entries.get(key);
     if (entry === undefined) {
-      return "";
+      return null;
     }
-    const text = entry.text;
     this.#dispose(key, entry);
     // A take is a finalisation: the next stream under this key is a new block.
     this.#lastDeliveredAtMs.delete(key);
-    return text;
+    return { key, text: entry.text, openedAt: entry.openedAt };
+  }
+
+  /** {@link take}, but blank text stays buffered and answers `null`. */
+  takeText(key: string): BufferFlush | null {
+    return this.hasText(key) ? this.take(key) : null;
   }
 
   /** Drop a key's buffer without delivering it. */
@@ -150,7 +147,7 @@ export class DeltaBufferSet {
   /**
    * Every pending timer, cancelled, and every key forgotten — including the
    * pacing stamps, which are otherwise kept for a key that never gets a
-   * `take`/`discard` (Q1 #51).
+   * `take`/`discard`.
    */
   clear(): void {
     for (const [key, entry] of [...this.#entries]) {
@@ -186,7 +183,7 @@ export class DeltaBufferSet {
         // "a flush never splits a code block": hold the block one more window.
         // The 8 KB valve in `append` still bounds the buffer, and the timer is
         // NOT re-armed — a provider that stops mid-fence would otherwise keep
-        // a 250 ms timer alive for the life of the host (Q1 #51). The next
+        // a 250 ms timer alive for the life of the host. The next
         // `append` re-arms it, which is the only thing that can change the
         // buffer anyway.
         return;

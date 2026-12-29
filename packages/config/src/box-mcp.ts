@@ -1,6 +1,6 @@
 /**
  * Ephemeral AI VMs — which of the agents' own (Global, Agent config) MCP servers run INSIDE a
- * box chat's box (spec 2026-10-19 §8.4, "Run in box"). Everything else a box chat's CLI is
+ * box chat's box. Everything else a box chat's CLI is
  * configured with runs on the host behind `orq-agent mcp-bridge`.
  *
  * The agents' config files stay the only source of truth for the servers themselves (Agent

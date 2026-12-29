@@ -344,7 +344,7 @@ fn answering() -> (Rc<BoxMux>, Sent) {
 /// "an unwatch asked while the link is down is not undone by the next link's replay"
 #[rt::test]
 async fn an_unwatch_asked_while_the_link_is_down_is_not_undone_by_the_replay() {
-    let connection = LinkedBoxConnection::new("b1", info(), LinkedBoxConnectionOptions { replay: Some(true) });
+    let connection = LinkedBoxConnection::new("b1", info(), LinkedBoxConnectionOptions { replay: Some(true), ..Default::default() });
     let (first, _) = answering();
     connection.attach_link(&first, info(), None);
     let watch = |watch_id: &str, path: &str| BoxFsWatchParams { watch_id: watch_id.into(), path: path.into(), recursive: false, ignore: None };
@@ -370,23 +370,84 @@ async fn an_unwatch_asked_while_the_link_is_down_is_not_undone_by_the_replay() {
     assert_eq!(requests, [("fs.unwatch".to_owned(), "w1".to_owned()), ("fs.watch".to_owned(), "w2".to_owned())]);
 }
 
-// Not in the TS suite.
-
-/// The caller's order on the wire: an `open` goes out before a request made after it.
-#[rt::test]
-async fn an_exec_goes_out_before_what_is_asked_after_it() {
-    let l = linked(|_| {});
-    let _process = l.connection.exec(BoxExecOptions { command: "x".into(), ..Default::default() }).unwrap();
-    let connection = l.connection.clone();
-    rt::spawn(async move { connection.request_raw("proc.list", Value::Null, BoxRequestOptions::default()).await }).detach();
-    immediate().await;
-    let kinds: Vec<_> = l.sent.borrow().iter().map(|m| matches!(m, BoxControlMessage::Open { .. })).collect();
-    assert_eq!(kinds, [true, false]);
+/// A mux that answers a request by failing it while `failures` last, and the watches asked for on it.
+fn failing(failures: usize) -> (Rc<BoxMux>, Rc<RefCell<Vec<String>>>) {
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let slot: Rc<RefCell<Weak<BoxMux>>> = Rc::default();
+    let (out, this, left) = (asked.clone(), slot.clone(), Cell::new(failures));
+    let transport = Transport(Box::new(move |message| {
+        let BoxControlMessage::Req(request) = message else { return };
+        if request.method == "fs.watch" {
+            out.borrow_mut().push(request.params["watchId"].as_str().unwrap().to_owned());
+        }
+        let answer = if left.get() > 0 {
+            left.set(left.get() - 1);
+            BoxResponseMessage::Err { id: request.id, error: Some(BoxRpcError { code: "ENOENT".into(), message: "no such directory".into() }) }
+        } else {
+            BoxResponseMessage::Ok { id: request.id, result: Value::Null }
+        };
+        let mux = this.borrow().clone();
+        rt::spawn(async move {
+            immediate().await;
+            if let Some(mux) = mux.upgrade() {
+                mux.receive_control(BoxControlMessage::Res(answer));
+            }
+        })
+        .detach();
+    }));
+    let mux = BoxMux::new(Rc::new(transport), MuxHandlers::default());
+    slot.replace(Rc::downgrade(&mux));
+    (mux, asked)
 }
 
-/// The link's frames can all be there before the opener runs again: the process still spawns, then exits.
+/// "a watch the box fails to restore on a new link is told once and asked for again until the box has it"
+#[rt::test(paused)]
+async fn a_watch_the_box_fails_to_restore_is_asked_for_again() {
+    let lost: Rc<RefCell<Vec<String>>> = Rc::default();
+    let told = lost.clone();
+    let on_watch_lost: OnWatchLost = Rc::new(move |watch_id, error| told.borrow_mut().push(format!("{watch_id} {}", error.code().unwrap())));
+    let connection = LinkedBoxConnection::new("b1", info(), LinkedBoxConnectionOptions { replay: Some(true), on_watch_lost: Some(on_watch_lost) });
+    let (first, _) = failing(0);
+    connection.attach_link(&first, info(), None);
+    let watch = |watch_id: &str, path: &str| BoxFsWatchParams { watch_id: watch_id.into(), path: path.into(), recursive: false, ignore: None };
+    connection.request(box_methods::FsWatch, watch("w1", "/d"), BoxRequestOptions::default()).await.unwrap();
+    connection.request(box_methods::FsWatch, watch("w2", "/e"), BoxRequestOptions::default()).await.unwrap();
+    connection.detach_link(Some(&first));
+
+    // Both fail twice; w2 is given up between its second and third time.
+    let (second, asked) = failing(4);
+    connection.attach_link(&second, info(), None);
+    rt::time::sleep(1_500).await;
+    assert_eq!(*asked.borrow(), ["w1", "w2", "w1", "w2"]);
+    assert_eq!(*lost.borrow(), ["w1 ENOENT", "w2 ENOENT"]);
+    connection.request(box_methods::FsUnwatch, BoxFsUnwatchParams { watch_id: "w2".into() }, BoxRequestOptions::default()).await.unwrap();
+    rt::time::sleep(120_000).await;
+    assert_eq!(*asked.borrow(), ["w1", "w2", "w1", "w2", "w1"]);
+}
+
+/// "a watch waiting to be asked for again is asked for once when the same mux is attached again"
+#[rt::test(paused)]
+async fn a_watch_waiting_to_be_asked_for_again_is_asked_for_once_when_the_same_mux_is_attached_again() {
+    let connection = LinkedBoxConnection::new("b1", info(), LinkedBoxConnectionOptions { replay: Some(true), ..Default::default() });
+    let (first, _) = failing(0);
+    connection.attach_link(&first, info(), None);
+    let watch = BoxFsWatchParams { watch_id: "w1".into(), path: "/d".into(), recursive: false, ignore: None };
+    connection.request(box_methods::FsWatch, watch, BoxRequestOptions::default()).await.unwrap();
+    connection.detach_link(Some(&first));
+
+    // A relay socket outlives the box's links: its mux is detached and attached again.
+    let (relay, asked) = failing(2);
+    connection.attach_link(&relay, info(), None);
+    rt::time::sleep(500).await;
+    connection.detach_link(Some(&relay));
+    connection.attach_link(&relay, info(), None);
+    rt::time::sleep(120_000).await;
+    assert_eq!(*asked.borrow(), ["w1", "w1", "w1"]);
+}
+
+/// "an `exit` that arrives together with `opened` still comes after spawn"
 #[rt::test]
-async fn a_short_process_spawns_before_it_exits() {
+async fn an_exit_that_arrives_together_with_opened_still_comes_after_spawn() {
     let l = linked(|_| {});
     let process = l.connection.exec(BoxExecOptions { command: "x".into(), ..Default::default() }).unwrap();
     let events: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -402,6 +463,115 @@ async fn a_short_process_spawns_before_it_exits() {
     assert_eq!(*events.borrow(), ["spawn Some(5)", r#"exit None Some("SIGTERM")"#]);
     assert_eq!((process.killed(), process.signal_code()), (true, Some("SIGTERM".to_owned())));
     assert!(l.sent.borrow().contains(&BoxControlMessage::Signal { ch, signal: "SIGTERM".into() }));
+}
+
+/// "an aborted process whose open fails reports one error"
+#[rt::test]
+async fn an_aborted_process_whose_open_fails_reports_one_error() {
+    for abort_first in [true, false] {
+        let away = LinkedBoxConnection::new("b1", info(), LinkedBoxConnectionOptions::default());
+        let abort = rt::abort::AbortController::new();
+        let process = away.exec(BoxExecOptions { command: "x".into(), signal: Some(abort.signal()), ..Default::default() }).unwrap();
+        let errors: Rc<RefCell<Vec<String>>> = Rc::default();
+        let failed = errors.clone();
+        process.on_error(move |error| failed.borrow_mut().push(error.code().unwrap_or_default().to_owned()));
+        if abort_first {
+            abort.abort();
+        }
+        away.reject_waiters(Error::new("gone").with_code("BOX_REVOKED"));
+        immediate().await;
+        abort.abort();
+        assert_eq!(*errors.borrow(), [if abort_first { "ABORT_ERR" } else { "BOX_REVOKED" }]);
+    }
+}
+
+/// "an upload whose source fails is given up, also before the channel opened"
+#[rt::test]
+async fn an_upload_whose_source_fails_is_given_up() {
+    for early in [true, false] {
+        let l = linked(|_| {});
+        let source = PassThrough::new();
+        let (connection, data) = (l.connection.clone(), source.clone().into());
+        let upload = rt::spawn(async move { connection.write_file("/f", BoxFileData::Stream(data), BoxWriteFileOptions::default()).await });
+        let ch = l.next_open().await;
+        if early {
+            source.destroy_with(Error::new("broken"));
+            immediate().await;
+        }
+        l.mux.receive_control(opened(ch));
+        immediate().await;
+        source.destroy_with(Error::new("broken"));
+        assert_eq!(upload.await.unwrap_err().message(), "broken");
+        assert_eq!(l.sent_close(ch), Some(close_with(ch, "SOURCE_FAILED", "broken")));
+    }
+}
+
+/// "a forward refuses the host port a service on [::1] has"
+#[rt::test]
+async fn a_forward_refuses_the_host_port_a_service_on_v6_loopback_has() {
+    let l = linked(|_| {});
+    let service = create_server(ServerOptions::default(), |_| {});
+    if service.listen((0, "::1")).await.is_err() {
+        return; // no IPv6 loopback here
+    }
+    let host_port = service.port();
+    let ask = || l.connection.forward_to_host(3000, BoxForwardToHostOptions { host_port: Some(host_port) });
+    assert_eq!(ask().await.err().unwrap().code(), Some("EADDRINUSE"));
+    service.close().await.unwrap();
+    let forward = ask().await.unwrap();
+    assert_eq!(forward.host_port(), host_port);
+    // Nor can a service take it there while the forward is up.
+    let late = create_server(ServerOptions::default(), |_| {});
+    assert_eq!(late.listen((host_port, "::1")).await.unwrap_err().code(), Some("EADDRINUSE"));
+    forward.close().await.unwrap();
+}
+
+/// "a forwarded client that is gone before the channel opens closes the channel"
+#[rt::test]
+async fn a_forwarded_client_that_is_gone_before_the_channel_opens_closes_the_channel() {
+    for reset in [true, false] {
+        let closed: Deferred<()> = Deferred::new();
+        let on_close = closed.clone();
+        let l = linked(move |message| {
+            if matches!(message, BoxControlMessage::Close { .. }) {
+                on_close.resolve(());
+            }
+        });
+        let forward = l.connection.forward_to_host(3000, BoxForwardToHostOptions::default()).await.unwrap();
+        let client = rt::net::create_connection((forward.host_port(), "127.0.0.1"));
+        client.on_error(|_| {});
+        client.resume();
+        let gone: Deferred<()> = Deferred::new();
+        let went = gone.clone();
+        client.once_close(move || {
+            went.resolve(());
+        });
+        let ch = l.next_open().await;
+        if reset {
+            client.reset_and_destroy();
+        } else {
+            forward.close().await.unwrap();
+        }
+        gone.promise().await;
+        l.mux.receive_control(opened(ch));
+        closed.promise().await;
+        assert!(l.sent_close(ch).is_some());
+        forward.close().await.unwrap();
+    }
+}
+
+// Not in the TS suite.
+
+/// The caller's order on the wire: an `open` goes out before a request made after it.
+#[rt::test]
+async fn an_exec_goes_out_before_what_is_asked_after_it() {
+    let l = linked(|_| {});
+    let _process = l.connection.exec(BoxExecOptions { command: "x".into(), ..Default::default() }).unwrap();
+    let connection = l.connection.clone();
+    rt::spawn(async move { connection.request_raw("proc.list", Value::Null, BoxRequestOptions::default()).await }).detach();
+    immediate().await;
+    let kinds: Vec<_> = l.sent.borrow().iter().map(|m| matches!(m, BoxControlMessage::Open { .. })).collect();
+    assert_eq!(kinds, [true, false]);
 }
 
 /// An abort kills the process in the box and reports it as Node does.
@@ -444,25 +614,4 @@ async fn a_frame_with_odd_details_still_counts() {
     l.mux.receive_control(opened(ch));
     receive(&l, format!(r#"{{"t":"exit","ch":{ch},"code":3,"signal":15}}"#));
     assert_eq!(exited.promise().await, Some(3));
-}
-
-/// A source that fails, before or after the channel opened, fails the upload and closes the channel with an error.
-#[rt::test]
-async fn an_upload_whose_source_fails_is_given_up() {
-    for early in [true, false] {
-        let l = linked(|_| {});
-        let source = PassThrough::new();
-        let (connection, data) = (l.connection.clone(), source.clone().into());
-        let upload = rt::spawn(async move { connection.write_file("/f", BoxFileData::Stream(data), BoxWriteFileOptions::default()).await });
-        let ch = l.next_open().await;
-        if early {
-            source.destroy_with(Error::new("broken"));
-            immediate().await;
-        }
-        l.mux.receive_control(opened(ch));
-        immediate().await;
-        source.destroy_with(Error::new("broken"));
-        assert_eq!(upload.await.unwrap_err().message(), "broken");
-        assert_eq!(l.sent_close(ch), Some(close_with(ch, "SOURCE_FAILED", "broken")));
-    }
 }

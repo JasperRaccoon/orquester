@@ -1,4 +1,4 @@
-// Automated workflows — gates (spec 2026-11-10 §6.3): what an agent decider is told. The reviewer
+// Automated workflows — gates: what an agent decider is told. The reviewer
 // agent's prompt is its decider prompt plus the gate section: the question and details as the
 // gate's record holds them (rendered, secrets redacted — the reviewer never sees a secret the person
 // does not), framed as untrusted data like any copied value in an agent prompt; everything else in
@@ -45,7 +45,7 @@ function minutes(n: number): string {
   return `${n} minute${n === 1 ? "" : "s"}`;
 }
 
-/** The reviewer agent's prompt: the decider prompt, then the gate section (§6.3). */
+/** The reviewer agent's prompt: the decider prompt, then the gate section. */
 export function reviewerPrompt(
   decider: Extract<GateBlockConfig["decider"], { kind: "agent" }>,
   gate: WorkflowGateState,
@@ -114,7 +114,7 @@ function framePlain(text: string, frameId: string): string {
   return `<${tag}>${defusePromptMentions(redactCredentialText(text))}</${tag}>`;
 }
 
-/** The queued message to the chat that launched the run (§6.3). */
+/** The queued message to the chat that launched the run. */
 export function launcherMessage(
   gate: WorkflowGateState,
   input: { workflowName: string; rootRunId: string; rootWorkflowName?: string; maxMinutes: number },

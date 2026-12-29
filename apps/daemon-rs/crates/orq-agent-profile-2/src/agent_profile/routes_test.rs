@@ -1,6 +1,9 @@
 //! Port of apps/daemon/src/agent-profile/routes.test.ts
 use super::*;
+use crate::agent_profile::service::{AgentInstallInfo, AgentProfileServiceOptions};
 use fastify::{FastifyOptions, Inject, InjectPayload, InjectResponse};
+use indexmap::IndexMap;
+use orq_agent_profile_1::agent_profile::convert::ProfileConverter;
 use orq_agent_profile_infra_1::agent_profile::testing::fake_item;
 use orq_api_5::api_pkg::{AgentProfileAgentId::Claude, HookView, agent_profile_routes as routes};
 use rt::testing::{TempDir, temp_dir};
@@ -138,7 +141,10 @@ impl Harness {
                 Ok(())
             }
         });
-        let deps = AgentProfileRouteDeps { service: service.clone(), previews: None, imports_dir: imports_dir.clone() };
+        let installed = Rc::new(|_| AgentInstallInfo { installed: true, version: None });
+        let converter: ProfileConverter = Rc::new(|_, _, _| unreachable!("nothing is converted"));
+        let previews = AgentProfileService::new(AgentProfileServiceOptions::new(IndexMap::new(), installed, converter));
+        let deps = AgentProfileRouteDeps { service: service.clone(), previews, imports_dir: imports_dir.clone() };
         register_agent_profile_routes(&app, deps);
         app.ready().await.unwrap();
         Self { app, service, imports_dir, imports_at_send, _root: root }
@@ -279,7 +285,11 @@ async fn a_body_over_the_limit_is_413() {
     let h = Harness::new(None).await;
     let body = json!({ "text": "x".repeat(4 * 1024 * 1024 + 10), "revision": "" });
     let response = h.send(Inject::put(routes::instructions(Claude)).payload(body)).await;
-    expect_error(&response, 413, AgentProfileErrorCode::InvalidRequest);
+    let message = expect_error(&response, 413, AgentProfileErrorCode::InvalidRequest);
+    assert!(message.contains("larger than 4 MiB"), "{message}");
+    let small = h.send(Inject::post(routes::import_git(Claude)).payload(json!({"url": "x".repeat(1024 * 1024)}))).await;
+    let message = expect_error(&small, 413, AgentProfileErrorCode::InvalidRequest);
+    assert!(message.contains("larger than 1 MiB"), "{message}");
     h.close().await;
 }
 

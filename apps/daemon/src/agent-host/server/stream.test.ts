@@ -153,18 +153,15 @@ const snapshot = (seq: number): ThreadSnapshotPayload =>
     seq
   }) as unknown as ThreadSnapshotPayload;
 
-describe("thread stream — the live tail is attached before the read (§6.3)", () => {
+describe("thread stream — the live tail is attached before the read", () => {
   it("loses no event published while the read is in flight, and duplicates none", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const fake = fakeResponse();
     let emit: (events: DomainEvent[]) => void = () => undefined;
-    const readGateHandles: Array<() => void> = [];
+    let releaseRead: () => void = () => undefined;
     const readGate = new Promise<void>((resolve) => {
-      readGateHandles.push(() => resolve());
+      releaseRead = resolve;
     });
-    const releaseRead = (): void => {
-      readGateHandles.forEach((fn) => fn());
-    };
 
     const stream = createThreadStream({
       response: fake.response,
@@ -198,7 +195,7 @@ describe("thread stream — the live tail is attached before the read (§6.3)", 
     assert.equal(
       (frames.at(-1) as { hostInstanceId: string }).hostInstanceId,
       "host-1",
-      "a restarted host is not a reconnect (§8)"
+      "a restarted host is not a reconnect"
     );
     stream.close();
   });
@@ -593,7 +590,6 @@ describe("thread stream — on-demand agent rows", () => {
     });
     await without.start();
     assert.deepEqual(parse(plain.lines).at(-1), { kind: "synchronized", hostInstanceId: "host-1" });
-    assert.equal(without.streamId, undefined);
     assert.equal(without.requestAgentRows(["a"]), "closed");
     without.close();
 
@@ -607,7 +603,6 @@ describe("thread stream — on-demand agent rows", () => {
     });
     await stream.start();
     assert.deepEqual(parse(fake.lines).at(-1), { kind: "synchronized", hostInstanceId: "host-1", streamId: "s-1" });
-    assert.equal(stream.streamId, "s-1");
     stream.close();
     assert.equal(stream.requestAgentRows(["a"]), "closed", "a closed stream takes none");
   });

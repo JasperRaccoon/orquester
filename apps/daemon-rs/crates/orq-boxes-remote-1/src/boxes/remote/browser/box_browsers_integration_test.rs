@@ -7,10 +7,10 @@
 //! `proc.signal`, `proc.release` and a watching `attach` over the real child processes.
 use super::box_browsers_test::{installed, manager, project};
 use super::*;
-use crate::boxes::remote::exec::testing::{box_record, fake_boxes};
+use crate::boxes::remote::exec::testing::{box_record, fake_boxes, set_immediate};
 use orq_api_5::api_pkg::{BrowserNavAction, BrowserPickPayload, BrowserRunsIn, BrowserStateMessage, BrowserStatus, BrowserSummary};
 use orq_boxes_1::boxes::contracts::BoxProcessEvents;
-use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, ScriptedProcess, local_box_connection};
 use orq_root_2::browsers::{BrowserManager, BrowserSink, VM_DEVTOOLS_REFUSED};
 use rt::json::to_value;
 use rt::process::Signal;
@@ -27,14 +27,6 @@ fn skip() -> bool {
         eprintln!("skipped: {CHROME} is not installed");
     }
     missing
-}
-
-fn set_immediate(f: impl FnOnce() + 'static) {
-    rt::spawn(async move {
-        rt::promise::after_microtasks(12).await;
-        f();
-    })
-    .detach();
 }
 
 struct Detached {
@@ -139,58 +131,16 @@ impl BoxProcess for WatchingProcess {
 }
 
 /// A process that writes Chromium's sandbox failure and exits, like a box without user namespaces.
-struct SandboxFailure {
-    proc_id: String,
-    streams: [PassThrough; 3],
-    exit_code: Rc<Cell<Option<i64>>>,
-    events: BoxProcessEvents,
-}
-impl SandboxFailure {
-    fn new(proc_id: &str) -> Self {
-        let streams: [PassThrough; 3] = std::array::from_fn(|_| PassThrough::new());
-        let (exit_code, events) = (Rc::new(Cell::new(None)), BoxProcessEvents::new());
-        let (own, code, to) = (streams.clone(), exit_code.clone(), events.clone());
-        set_immediate(move || {
-            own[2].end_with("[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! Update your kernel.\n");
-            own[1].end();
-            code.set(Some(1));
-            to.emit_exit(Some(1), None);
-        });
-        Self { proc_id: proc_id.to_owned(), streams, exit_code, events }
-    }
-}
-impl BoxProcess for SandboxFailure {
-    fn stdin(&self) -> Writable {
-        self.streams[0].clone().into()
-    }
-    fn stdout(&self) -> Readable {
-        self.streams[1].clone().into()
-    }
-    fn stderr(&self) -> Readable {
-        self.streams[2].clone().into()
-    }
-    fn pid(&self) -> Option<i64> {
-        None
-    }
-    fn proc_id(&self) -> Option<&str> {
-        Some(&self.proc_id)
-    }
-    fn exit_code(&self) -> Option<i64> {
-        self.exit_code.get()
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _signal: Option<Signal>) -> bool {
-        false
-    }
-    fn resize(&self, _cols: i64, _rows: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
+fn sandbox_failure(proc_id: &str) -> Rc<dyn BoxProcess> {
+    let fake = ScriptedProcess::new(None, Some(proc_id));
+    let failing = fake.clone();
+    set_immediate(move || {
+        failing.stderr.end_with("[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! Update your kernel.\n");
+        failing.stdout.end();
+        failing.exit_code.set(Some(1));
+        failing.events.emit_exit(Some(1), None);
+    });
+    fake
 }
 
 fn detached_local_box(data_dir: String) -> (Rc<LocalBoxConnection>, Rc<DetachedState>) {
@@ -216,7 +166,7 @@ fn detached_local_box(data_dir: String) -> (Rc<LocalBoxConnection>, Rc<DetachedS
         if is_chrome && this.sandbox_failures.get() > 0 {
             connected()?;
             this.sandbox_failures.set(this.sandbox_failures.get() - 1);
-            let fake = Rc::new(SandboxFailure::new(&detach.proc_id));
+            let fake = sandbox_failure(&detach.proc_id);
             return Ok(this.track(detach.proc_id, fake));
         }
         let proc = exec(spec)?;
@@ -340,34 +290,47 @@ async fn rig() -> Rig {
     Rig { _dir: dir, connection, state, vm, manager, page, page_url }
 }
 
-struct FrameSink(Deferred<Bytes>);
+/// Told of the first frame, or that the tab ended before one.
+struct FrameSink(Deferred<Result<Bytes>>);
 impl BrowserSink for FrameSink {
     fn on_frame(&self, jpeg: &Bytes) {
-        self.0.resolve(jpeg.clone());
+        self.0.resolve(Ok(jpeg.clone()));
     }
-    fn on_state(&self, _state: &BrowserStateMessage) {}
+    fn on_state(&self, state: &BrowserStateMessage) {
+        if matches!(state.status, BrowserStatus::Error | BrowserStatus::Crashed) {
+            self.0.reject(Error::new(format!("the tab ended ({:?})", state.status)));
+        }
+    }
     fn on_picked(&self, _payload: &BrowserPickPayload) {}
-    fn on_end(&self) {}
+    fn on_end(&self) {
+        self.0.reject(Error::new("the tab was closed"));
+    }
 }
 
-/// Subscribe; answers the first frame once one arrives (the subscribe primes one), and the subscription.
+/// Subscribe; answers the first frame once one arrives (the subscribe primes one), and the subscription. Fails when the tab ends first.
 async fn subscribe_for_frame(manager: &Rc<BrowserManager>, id: &str) -> (Bytes, Subscription) {
     let frame = Deferred::new();
     let subscription = manager.subscribe(id, Rc::new(FrameSink(frame.clone()))).await.unwrap();
     let summary = manager.get(id).unwrap();
     assert_eq!(summary.status, BrowserStatus::Running, "{:?}", summary.error_message);
-    (frame.promise().await, subscription)
+    (frame.promise().await.unwrap(), subscription)
 }
 
-fn next_update(manager: &BrowserManager, predicate: impl Fn(&BrowserSummary) -> bool + 'static) -> Promise<BrowserSummary> {
+/// The next update that satisfies `predicate`; the wait fails when the tab ends otherwise.
+fn next_update<P: Fn(&BrowserSummary) -> bool + 'static>(manager: &BrowserManager, predicate: P) -> impl Future<Output = BrowserSummary> + use<P> {
     let update = Deferred::new();
     let next = update.promise();
     manager.lifecycle.updated.on(move |summary| {
-        if !update.is_settled() && predicate(summary) {
-            update.resolve(summary.clone());
+        let satisfied = predicate(summary);
+        if !update.is_settled() && (satisfied || matches!(summary.status, BrowserStatus::Error | BrowserStatus::Crashed)) {
+            update.resolve((satisfied, summary.clone()));
         }
     });
-    next
+    async move {
+        let (satisfied, summary) = next.await;
+        assert!(satisfied, "the tab ended ({:?}) {:?}", summary.status, summary.error_message);
+        summary
+    }
 }
 
 fn is_alive(pid: Option<i64>) -> bool {
@@ -449,8 +412,7 @@ async fn a_dropped_link_evicts_the_box_chromium() {
     }
     let r = rig().await;
     let created = r.manager.create(PROJECT, Some(&r.page_url)).await.unwrap();
-    // The page is up before the link drops. TS only gets that from its priming screenshot, which waits for the first navigation;
-    // here the first frame can be the blank page's.
+    // The page is up before the link drops: the first frame can be the blank page's.
     let loaded = next_update(&r.manager, |summary| summary.title == "Box page");
     let (_, first) = subscribe_for_frame(&r.manager, &created.id).await;
     loaded.await;
@@ -467,7 +429,7 @@ async fn a_dropped_link_evicts_the_box_chromium() {
     first.off();
 
     r.connection.set_connected(true);
-    r.vm.sweep_connected().await.unwrap();
+    r.vm.sweep_connected().await.unwrap(); // queued behind the reconnect's sweep
     assert!(!is_alive(leftover.pid()), "the reconnect's sweep stopped the leftover");
     assert!(r.state.entry(&chrome.proc_id).is_none(), "and released it");
 
@@ -531,9 +493,15 @@ async fn a_chromium_channel_that_fails_after_the_launch_closes_that_chromium() {
     let (_, again) = subscribe_for_frame(&r.manager, &created.id).await;
     assert!(!is_alive(proc.pid()));
     assert!(r.state.entry(&chrome.proc_id).is_none());
-    assert_ne!(r.vm.list().first().map(|relaunched| relaunched.proc_id.clone()), Some(chrome.proc_id.clone()));
+    let relaunched = r.vm.list().remove(0);
+    assert_ne!(relaunched.proc_id, chrome.proc_id);
     again.off();
-    r.manager.close(&created.id).await.unwrap();
+
+    // A shutdown waits for a close already under way.
+    let closing = r.proc(&relaunched.proc_id);
+    closing.events().emit_error(&Error::new("the output buffer moved past offset 0").with_code("OUTPUT_OVERRUN"));
+    r.vm.stop().await;
+    assert!(!is_alive(closing.pid()));
     assert_eq!(r.state.detached.borrow().len(), 0);
     r.done().await;
 }

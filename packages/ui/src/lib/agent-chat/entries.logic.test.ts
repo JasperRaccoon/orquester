@@ -42,17 +42,17 @@ describe("workLogEntryFromActivity", () => {
   it("promotes an Agent Profile switch as IDS (null = Global), never a name", () => {
     assert.deepEqual(
       workLogEntryFromActivity(activity("session.profile-changed", { profileId: "p-dev", previousProfileId: null })).profileSwitch,
-      { profileId: "p-dev", previousProfileId: null }
+      { profileId: "p-dev" }
     );
     assert.deepEqual(
       workLogEntryFromActivity(activity("session.profile-changed", { profileId: null, previousProfileId: "p-dev" })).profileSwitch,
-      { profileId: null, previousProfileId: "p-dev" }
+      { profileId: null }
     );
     assert.equal(workLogEntryFromActivity(activity("session.profile-changed", { profileId: 5 })).profileSwitch, undefined);
     assert.equal(workLogEntryFromActivity(activity("tool.completed", { profileId: "p-dev" })).profileSwitch, undefined);
   });
 
-  it("promotes the §3.4 account switch as IDS, never a label", () => {
+  it("promotes the account switch as IDS, never a label", () => {
     assert.deepEqual(
       workLogEntryFromActivity(
         activity("session.identity-changed", {
@@ -61,7 +61,7 @@ describe("workLogEntryFromActivity", () => {
           previousAccountId: "acc-1"
         })
       ).accountSwitch,
-      { accountId: "acc-2", previousAccountId: "acc-1" }
+      { accountId: "acc-2" }
     );
     // The system identity is an EMPTY id, not an absent one.
     assert.deepEqual(
@@ -309,6 +309,7 @@ describe("a started call's own row", () => {
     const [, titled] = deriveWorkLogEntries([start, output]);
     assert.deepEqual([titled?.id, titled?.command, titled?.toolTitle, titled?.detail], [output.id, "npm test", "npm test", "PASS a.test.ts\n"]);
     // The same object on every derivation that names the same call, so a settled group's rows keep their memos.
+    assert.equal(deriveWorkLogEntries([start, output])[1], titled);
     // A chunk whose call has no row in the input is headed "Tool output" (its own summary), never with its text.
     const [orphan] = deriveWorkLogEntries([output]);
     assert.deepEqual([orphan?.command, orphan?.toolTitle, orphan && workEntryDisplayLabel(orphan)], [undefined, undefined, "Tool output"]);
@@ -438,19 +439,6 @@ describe("deriveTimelineEntriesFromItems", () => {
     assert.ok(!messageIds.includes("async-answer:r1"), "the answer renders as an activity row");
   });
 
-  it("folds a proposed plan out of the activity stream into its own entry", () => {
-    const projection = deriveTimelineEntriesFromItems(
-      [
-        activity("turn.proposed.delta", { delta: "# Plan\n" }, { turnId: "t1", createdAt: stamp(1) }),
-        activity("turn.proposed.completed", {}, { turnId: "t1", createdAt: stamp(2) })
-      ],
-      EMPTY_TIMELINE_PROJECTION
-    );
-    assert.equal(projection.proposedPlans.length, 1);
-    assert.equal(projection.proposedPlans[0]?.planMarkdown, "# Plan");
-    assert.equal(projection.proposedPlans[0]?.implementedAt, null);
-  });
-
   it("retires a proposal by the turn that implements it, not by a click", () => {
     const projection = deriveTimelineEntriesFromItems(
       [
@@ -462,7 +450,7 @@ describe("deriveTimelineEntriesFromItems", () => {
     assert.equal(projection.proposedPlans[0]?.implementedAt, stamp(2));
   });
 
-  it("marks a proposal whose markdown the wire cut at 16 KiB (§5.6), and only that one", () => {
+  it("marks a proposal whose markdown the wire cut at 16 KiB, and only that one", () => {
     const projection = deriveTimelineEntriesFromItems(
       [
         activity(
@@ -470,11 +458,7 @@ describe("deriveTimelineEntriesFromItems", () => {
           { planMarkdown: "# Cut\n\nstep 1…", truncated: true },
           { id: "p-cut", createdAt: stamp(1) }
         ),
-        activity("turn.proposed.completed", { planMarkdown: "# Whole" }, { id: "p-whole", createdAt: stamp(2) }),
-        // Rebuilt from its deltas: the cut was some other field, and the row
-        // read back would carry no markdown to replace this one with.
-        activity("turn.proposed.delta", { delta: "# From deltas" }, { turnId: "t3", createdAt: stamp(3) }),
-        activity("turn.proposed.completed", { truncated: true }, { id: "p-deltas", turnId: "t3", createdAt: stamp(4) })
+        activity("turn.proposed.completed", { planMarkdown: "# Whole" }, { id: "p-whole", createdAt: stamp(2) })
       ],
       EMPTY_TIMELINE_PROJECTION
     );
@@ -482,8 +466,7 @@ describe("deriveTimelineEntriesFromItems", () => {
       projection.proposedPlans.map((plan) => [plan.id, plan.truncated === true]),
       [
         ["p-cut", true],
-        ["p-whole", false],
-        ["p-deltas", false]
+        ["p-whole", false]
       ]
     );
   });
@@ -594,7 +577,7 @@ describe("drill-in ownership and streamed output", () => {
   });
 });
 
-describe("a subagent's own messages in its drill-in (§7.6)", () => {
+describe("a subagent's own messages in its drill-in", () => {
   const items = [
     message("user", "go"),
     message("assistant", "parent answer"),
@@ -624,7 +607,7 @@ describe("a subagent's own messages in its drill-in (§7.6)", () => {
   });
 });
 
-describe("an OpenCode child's own drill-in lists no spawn row for itself (item 4, review N2)", () => {
+describe("an OpenCode child's own drill-in lists no spawn row for itself (item 4)", () => {
   /**
    * OpenCode stamps a child session's task rows with the child itself
    * (`childLinkage`: `agentId: sessionId`, `taskId: sessionId`), under its
@@ -663,7 +646,7 @@ describe("an OpenCode child's own drill-in lists no spawn row for itself (item 4
 
 });
 
-describe("goal rows (goals §8.4)", () => {
+describe("goal rows", () => {
   const goal = { objective: "Make CI green", status: "active" };
   const goalRow = (payload: unknown, summary: string, tone: "info" | "error" = "info") =>
     activity("goal.updated", payload, { tone, summary, turnId: "t1" });
@@ -681,7 +664,7 @@ describe("goal rows (goals §8.4)", () => {
     );
   });
 
-  it("keeps a goal row it cannot read as the generic row, with its summary (goals §9)", () => {
+  it("keeps a goal row it cannot read as the generic row, with its summary", () => {
     const [entry] = deriveWorkLogEntries([
       goalRow({ goal: null, change: "renamed" }, "Goal renamed")
     ]);
@@ -710,7 +693,7 @@ describe("goal rows (goals §8.4)", () => {
   });
 });
 
-describe("a re-emitted assistant message in an old log (§7.3)", () => {
+describe("a re-emitted assistant message in an old log", () => {
   // Hosts before the pre-turn-stream fix flushed a CLI-started Claude turn's
   // opening paragraph AGAIN at `result`, under a new message id (live thread
   // 19976137, seq 38664/38963). `events.ndjson` is never rewritten, so those
@@ -731,7 +714,7 @@ describe("a re-emitted assistant message in an old log (§7.3)", () => {
 
 });
 
-describe("session tools (design 2026-10-14 §1.5)", () => {
+describe("session tools", () => {
   it("labels a row the host marked as its own session tool's, under every provider's shape", () => {
     const marker = { sessionTool: { name: "thread_wait" } };
     const rows = [
@@ -797,7 +780,7 @@ describe("session tools (design 2026-10-14 §1.5)", () => {
     assert.equal(row({ toolName: marked.toolName, result: liveResult }).deviceLink, undefined);
   });
 
-  it("links live and persisted desktop rows and reads them as what they did (desktops R2.6)", () => {
+  it("links live and persisted desktop rows and reads them as what they did (desktops)", () => {
     const desktopRef = { desktopId: "d1", projectPath: "/w/p", screenshotId: "s1", action: "click", summary: "Clicked at 412, 300" };
     const row = (data: Record<string, unknown>) => workLogEntryFromActivity(activity("tool.completed", { itemType: "mcp_tool_call", title: "MCP tool call", data }));
     const marked = (name: string) => ({ toolName: `mcp__orquester__${name}`, sessionTool: { name } });
@@ -814,7 +797,7 @@ describe("session tools (design 2026-10-14 §1.5)", () => {
     assert.equal(row({ ...marked("desktop_action"), result: { structuredContent: { desktopRef: { ...desktopRef, desktopId: "../x" } } } }).desktopLink, undefined);
   });
 
-  it("a gated call's row reads its toolApproval reference (unified MCP §7.3); an unmarked row never does", () => {
+  it("a gated call's row reads its toolApproval reference; an unmarked row never does", () => {
     const toolApproval = { approvalId: "ap1", kind: "admin", family: "workflows", title: "Create “Nightly”", outcome: "approved" };
     const entry = workLogEntryFromActivity(
       activity("tool.completed", {

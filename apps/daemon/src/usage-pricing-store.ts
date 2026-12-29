@@ -1,6 +1,6 @@
 // The user's model prices on disk (`<appdir>/daemon/usage-pricing.json`, 0600): per-model rate
-// overrides and "map to" aliases, installed into the pricing module at boot and on every edit.
-// Spec: docs/superpowers/specs/2026-11-02-usage-panel-design.md §4.1 (persistence), §4.4 (PUT).
+// overrides and "map to" aliases, installed into
+// the pricing module at boot and on every edit.
 //
 // Reading is tolerant: an invalid entry is left out of the prices on its own, and is written back
 // untouched with unknown fields until an edit replaces it; a file that does not parse is moved
@@ -17,6 +17,7 @@ import {
   USAGE_MODEL_ID_MAX,
   type UsagePricingFile
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { writeFileAtomic } from "./agent-hooks.ts";
 import { aliasesHaveCycle, pricingTable, setUsagePricingConfig, type UsagePricingConfig } from "./usage-pricing.ts";
@@ -32,8 +33,6 @@ export class UsagePricingUnavailableError extends Error {
 }
 
 const RATE_FIELDS = ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h"] as const;
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function modelId(raw: string): string {
   const id = normalizeUsageModelId(raw);
@@ -120,7 +119,7 @@ export class UsagePricingStore {
    * nothing when the patch is invalid, {@link UsagePricingUnavailableError} when the file could not
    * be read at boot. Edits are applied one at a time.
    */
-  update(patch: UsagePricesPatch): Promise<UsagePricingConfig> {
+  update(patch: UsagePricesPatch): Promise<void> {
     const run = this.writes.then(() => this.apply(patch));
     this.writes = run.catch(() => undefined);
     return run;
@@ -132,7 +131,7 @@ export class UsagePricingStore {
     return { currency: "USD", unit: "per_million_tokens", builtin: pricingTable(), overrides, aliases, seenModels };
   }
 
-  private async apply(patch: unknown): Promise<UsagePricingConfig> {
+  private async apply(patch: unknown): Promise<void> {
     if (this.readOnly) {
       throw new UsagePricingUnavailableError("Prices can't be saved: the daemon could not read its prices file at start (see its log). Fix the file and restart the daemon.");
     }
@@ -166,6 +165,5 @@ export class UsagePricingStore {
     await writeFileAtomic(this.opts.path, `${JSON.stringify(serializeUsagePricingFile(next), null, 2)}\n`, 0o600, false);
     this.file = next;
     setUsagePricingConfig(this.config());
-    return this.config();
   }
 }

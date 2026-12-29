@@ -3,16 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { jwt } from "./jwt-testing.ts";
 import { shouldHideSystemUsage } from "./usage-sources.ts";
 
 const NOW = Date.parse("2026-08-05T12:00:00Z");
 const PAST_MS = NOW - 60_000;
 const FUTURE_MS = NOW + 60 * 60_000;
-
-function fakeJwt(claims: Record<string, unknown>): string {
-  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  return `${b64({ alg: "none" })}.${b64(claims)}.sig`;
-}
 
 async function writeClaudeCreds(home: string, oauth: Record<string, unknown>): Promise<void> {
   await mkdir(home, { recursive: true });
@@ -25,10 +21,10 @@ async function writeCodexAuth(
 ): Promise<void> {
   await mkdir(home, { recursive: true });
   const tokens: Record<string, unknown> = {
-    access_token: fakeJwt({ exp: Math.floor((opts.expMs ?? FUTURE_MS) / 1000) })
+    access_token: jwt({ exp: Math.floor((opts.expMs ?? FUTURE_MS) / 1000) })
   };
   if (opts.accountId) tokens.account_id = opts.accountId;
-  if (opts.email) tokens.id_token = fakeJwt({ email: opts.email });
+  if (opts.email) tokens.id_token = jwt({ email: opts.email });
   await writeFile(join(home, "auth.json"), JSON.stringify({ tokens }));
 }
 

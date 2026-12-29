@@ -1,5 +1,5 @@
 /**
- * Agent host — the §6.3 thread event stream.
+ * Agent host — the thread event stream.
  *
  * Ported from T3 Code (MIT): `apps/server/src/ws.ts:2150-2300`
  * (`subscribeThread`: attach the live tail **before** reading, snapshot-or-
@@ -29,11 +29,16 @@ import {
   type DomainEvent,
   type HistoryImportProgress
 } from "@orquester/api/agent-chat";
-import { slimActivityEvent } from "../ingestion/index.ts";
+import {
+  COALESCE_WINDOW_MS,
+  MAX_PENDING_UPDATES,
+  slimActivityEvent,
+  stableToolCallId
+} from "../ingestion/index.ts";
 
 /**
  * The one non-`AgentChatStreamFrame` line the stream may write: the budget
- * overflow of §6.3, immediately before the close.
+ * overflow, immediately before the close.
  */
 const STREAM_OVERFLOW_FRAME = {
   kind: "error" as const,
@@ -43,44 +48,12 @@ const STREAM_OVERFLOW_FRAME = {
 /** The most agents one stream holds asked-for but unwritten (`requestAgentRows`); a roster lists 100. */
 const AGENT_ROWS_QUEUE_LIMIT = 1_024;
 
-/** *T3: `ThreadLiveEventCoalescer.ts:18-19`.* */
-const COALESCE_WINDOW_MS = 50;
-const MAX_PENDING_UPDATES = 512;
+type ActivityAppendedEvent = Extract<DomainEvent, { type: "thread.activity-appended" }>;
 
-function isToolUpdated(event: DomainEvent): boolean {
+function isToolUpdated(event: DomainEvent): event is ActivityAppendedEvent {
   return (
     event.type === "thread.activity-appended" &&
     event.payload.activity.activityKind === "tool.updated"
-  );
-}
-
-function asTrimmedString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-/**
- * A tool call's stable id. Anonymous calls pass through: labels are not unique
- * when tools execute in parallel.
- */
-function stableToolCallIdentity(event: DomainEvent): string | null {
-  if (event.type !== "thread.activity-appended") return null;
-  const activity = event.payload.activity;
-  const payload = activity.payload;
-  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-    return null;
-  }
-  const record = payload as Record<string, unknown>;
-  const data =
-    typeof record.data === "object" && record.data !== null && !Array.isArray(record.data)
-      ? (record.data as Record<string, unknown>)
-      : null;
-  return (
-    asTrimmedString(record.toolUseId) ??
-    asTrimmedString(record.toolCallId) ??
-    asTrimmedString(data?.toolUseId) ??
-    asTrimmedString(data?.toolCallId)
   );
 }
 
@@ -92,7 +65,7 @@ function stableToolCallIdentity(event: DomainEvent): string | null {
  */
 function coalesceToolUpdates(events: readonly DomainEvent[]): DomainEvent[] {
   const survivors: DomainEvent[] = [];
-  let pending: DomainEvent[] = [];
+  let pending: ActivityAppendedEvent[] = [];
 
   const flush = (): void => {
     if (pending.length === 0) return;
@@ -100,10 +73,9 @@ function coalesceToolUpdates(events: readonly DomainEvent[]): DomainEvent[] {
     const latest: DomainEvent[] = [];
     for (let index = pending.length - 1; index >= 0; index -= 1) {
       const event = pending[index]!;
-      const identity = stableToolCallIdentity(event);
-      const turnId =
-        event.type === "thread.activity-appended" ? (event.payload.activity.turnId ?? "") : "";
-      const key = identity ? `${turnId}\u0000${identity}` : null;
+      const { activity } = event.payload;
+      const identity = stableToolCallId(activity);
+      const key = identity !== null ? `${activity.turnId ?? ""}\u0000${identity}` : null;
       if (key && seen.has(key)) continue;
       if (key) seen.add(key);
       latest.push(event);
@@ -136,12 +108,12 @@ export interface ThreadStreamOptions {
    */
   subscribe(
     listener: (events: DomainEvent[]) => void,
-    onHistoryImport?: (progress: HistoryImportProgress) => void
+    onHistoryImport: (progress: HistoryImportProgress) => void
   ): Promise<() => void>;
   /**
    * Reads the snapshot or the replay. Runs **after** the live tail is attached
    * — attaching afterwards loses every event published while the read is in
-   * flight (§6.3).
+   * flight.
    */
   read(): Promise<AgentChatStreamFrame[]>;
   onClose?: (reason: "client" | "budget" | "host") => void;
@@ -164,8 +136,6 @@ export interface ThreadStream {
   /** Close from the host side (shutdown). */
   close(reason?: "client" | "budget" | "host"): void;
   readonly closed: boolean;
-  /** {@link ThreadStreamOptions.agentRows}' id, or undefined for a stream without it. */
-  readonly streamId: string | undefined;
   /**
    * Write the agents' {@link AgentRowsFrame}s into this stream, ONE PER AGENT,
    * in order: each after the tool updates still in their coalescing window
@@ -201,7 +171,7 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
   let pendingUpdates: DomainEvent[] = [];
   let windowHandle: ReturnType<typeof setTimeout> | null = null;
   let heartbeatHandle: ReturnType<typeof setTimeout> | null = null;
-  /** Bytes handed to the socket that have not drained yet (§6.3). */
+  /** Bytes handed to the socket that have not drained yet. */
   let chargedBytes = 0;
   /**
    * Bytes written since the last `drain`. One listener is armed for the whole
@@ -228,19 +198,13 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
     heartbeatHandle = null;
     unsubscribe?.();
     unsubscribe = null;
-    try {
-      response.end();
-    } catch {
-      // The socket may already be gone.
-    }
+    response.end();
     options.onClose?.(reason);
   };
 
   /**
-   * `charge: false` is for the read's own frames (the snapshot or the replay): written whole and
-   * never counted. They are bounded by the thread itself, and one can be past the budget on its
-   * own (a subagent fleet's single turn); charging it closed the stream before its first row on
-   * every attempt, so the chat never loaded. The budget bounds the live backlog behind them.
+   * `charge: false`: the read's own frames, written whole and uncounted. The thread itself bounds
+   * them, and one alone can exceed the budget, which bounds only the live backlog behind them.
    */
   const writeLine = (line: string, charge = true): void => {
     if (closed) return;
@@ -253,14 +217,10 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
     if (chargedBytes > AGENT_CHAT_STREAM_BUFFER_LIMIT_BYTES) {
       // A slow client is cut and told to resume by cursor; it is never allowed
       // to grow host memory.
-      try {
-        // Not an `AgentChatStreamFrame`: a client that does not know this
-        // shape must skip it rather than fail to decode. It is the last line
-        // before the close, and the close itself is the signal.
-        response.write(`${JSON.stringify(STREAM_OVERFLOW_FRAME)}\n`);
-      } catch {
-        // Nothing more to say on a socket we are closing anyway.
-      }
+      // The overflow line is not an `AgentChatStreamFrame`: a client that does
+      // not know this shape must skip it rather than fail to decode. It is the
+      // last line before the close, and the close itself is the signal.
+      response.write(`${JSON.stringify(STREAM_OVERFLOW_FRAME)}\n`);
       close("budget");
       return;
     }
@@ -292,13 +252,9 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
 
   const emitEvents = (events: readonly DomainEvent[]): void => {
     for (const event of events) {
-      // §5.6: the full payload is persisted, and slimming runs before anything
-      // goes on the wire. It happens HERE, before `writeFrame` measures the
-      // line, so the per-stream byte budget is charged the wire size rather
-      // than the multi-MB persisted one — otherwise ordinary tool output cuts
-      // a client on a slow link with "the live event buffer is full", and
-      // `payload.truncated` never reaches the UI so "load full output" can
-      // never appear (R5 #1). `readItem` stays unslimmed: it IS that fetch.
+      // Persisted whole, slimmed here, before `writeFrame` measures the line, so
+      // the budget is charged the wire size and `payload.truncated` reaches the
+      // UI. `readItem` stays unslimmed: it is the "load full output" fetch.
       writeFrame({ kind: "event", seq: event.seq, event: slimActivityEvent(event) });
     }
   };
@@ -386,6 +342,12 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
   };
 
   const start = async (): Promise<void> => {
+    if (response.destroyed) {
+      // The client left before the stream started: the response's `close` is past, and no
+      // listener added here would hear it.
+      close("client");
+      return;
+    }
     response.statusCode = 200;
     response.setHeader("content-type", "application/x-ndjson; charset=utf-8");
     response.setHeader("cache-control", "no-store");
@@ -420,7 +382,7 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
     try {
       frames = await read();
     } catch (error) {
-      // The failure's §6.2 code rides along: THREAD_NOT_FOUND tells a client to stop
+      // The failure's code rides along: THREAD_NOT_FOUND tells a client to stop
       // reconnecting to a thread this host does not hold.
       const code = (error as { code?: unknown } | null)?.code;
       const line: AgentChatStreamErrorLine = {
@@ -440,9 +402,8 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
       writeFrame(frame, false);
     }
 
-    // The heartbeat starts as soon as the headers are out: a very large
-    // snapshot can take longer than a proxy's idle timeout to write, and the
-    // stream would be cut before it ever reached `synchronized`.
+    // Armed only once the read's frames are written; while the read runs, the
+    // daemon's own `:hb` keeps the client's connection alive.
     const beat = (): void => {
       if (closed) return;
       writeLine(AGENT_CHAT_HEARTBEAT_LINE);
@@ -463,7 +424,7 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
       0
     );
     // Events at or below what the read already carried are dropped here as
-    // well as on the client, so the overlapping windows of §6.6 are safe.
+    // well as on the client, so the overlapping windows are safe.
     emitEvents(coalesceToolUpdates(buffered.filter((event) => event.seq > highest)));
     writeFrame({
       kind: "synchronized",
@@ -487,9 +448,6 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
     requestAgentRows,
     get closed() {
       return closed;
-    },
-    get streamId() {
-      return options.agentRows?.streamId;
     }
   };
 }

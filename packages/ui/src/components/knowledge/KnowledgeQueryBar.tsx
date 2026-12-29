@@ -8,9 +8,10 @@ import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import type { KnowledgeFacetCount, KnowledgeFacetsRequest, KnowledgeFacetsResponse, KnowledgeSearchSort } from "@orquester/api";
 
-import { AdaptiveMenu, Button, Input, Skeleton } from "../ui";
-import { SegmentedControl } from "../settings/primitives";
+import { AdaptiveMenu, Button, Input, Segmented, Skeleton } from "../ui";
 import { cn } from "../../lib/cn";
+import { errorStatus } from "../../lib/error-text";
+import { isComposingKey } from "../../lib/ime";
 import { useKnowledgeState } from "../../lib/knowledge/store";
 import { ErrorLine, TOOLBAR_SEGMENTED } from "./parts";
 import { SearchClearButton } from "../right-rail/primitives";
@@ -28,10 +29,9 @@ import {
   shownSort,
   sortOptionsFor,
   toggleFilterValue,
-  withoutExample,
   type KnowledgeFacetField
 } from "./knowledge.logic";
-import { EMPTY_KNOWLEDGE_QUERY, type KnowledgeQuery } from "./query-state";
+import { EMPTY_KNOWLEDGE_QUERY, type KnowledgeQuery, withoutExamples } from "./query-state";
 
 export const SEARCH_DEBOUNCE_MS = 250;
 
@@ -65,13 +65,11 @@ const FacetOptions: React.FC<{
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         // An older daemon has no facets route.
-        const status = (error as { status?: unknown } | null)?.status;
-        const message = status === 404 && knowledgeErrorCode(error) === null ? "Filters need a newer Orquester server." : knowledgeErrorText(error);
+        const message = errorStatus(error) === 404 && knowledgeErrorCode(error) === null ? "Filters need a newer Orquester server." : knowledgeErrorText(error);
         setLoad({ status: "error", message });
       });
     return () => controller.abort();
     // `key` stands for `request`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, key, field, revision]);
 
   const chosen = query.filters[field] ?? [];
@@ -312,6 +310,7 @@ export const KnowledgeSearchField: React.FC<{
       value={text}
       onChange={(e) => setText(e.target.value)}
       onKeyDown={(e) => {
+        if (isComposingKey(e)) return;
         if (e.key === "Escape" && text !== "") {
           e.preventDefault();
           e.stopPropagation();
@@ -367,12 +366,12 @@ export const KnowledgeFilters: React.FC<KnowledgeFiltersProps> = ({ api, collect
         ))}
       </div>
       {sortOptions.length > 1 && (
-        <SegmentedControl<KnowledgeSearchSort>
+        <Segmented<KnowledgeSearchSort>
           value={shownSort(shown)}
           options={sortOptions}
           onChange={(sort) => onQueryChange({ ...words.current(), sort })}
-          size="xs"
-          ariaLabel="Sort"
+          size="sm"
+          label="Sort"
           className={cn("ml-1", TOOLBAR_SEGMENTED)}
         />
       )}
@@ -396,10 +395,10 @@ export const KnowledgeExamples: React.FC<{
   query.similarTo.length + query.unlike.length === 0 ? null : (
     <div role="group" aria-label="More like this" className={cn("flex min-w-0 flex-wrap items-center gap-1.5", className)}>
       {query.similarTo.map((id) => (
-        <ExampleChip key={`like:${id}`} label="Like:" title={titleOf(id)} onRemove={() => onQueryChange(withoutExample(query, id))} />
+        <ExampleChip key={`like:${id}`} label="Like:" title={titleOf(id)} onRemove={() => onQueryChange(withoutExamples(query, [id]))} />
       ))}
       {query.unlike.map((id) => (
-        <ExampleChip key={`unlike:${id}`} label="Not like:" title={titleOf(id)} onRemove={() => onQueryChange(withoutExample(query, id))} />
+        <ExampleChip key={`unlike:${id}`} label="Not like:" title={titleOf(id)} onRemove={() => onQueryChange(withoutExamples(query, [id]))} />
       ))}
     </div>
   );

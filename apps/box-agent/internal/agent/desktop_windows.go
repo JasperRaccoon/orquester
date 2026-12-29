@@ -65,7 +65,7 @@ func (a *Agent) startDesktop() io.Closer {
 		a.log.Printf("desktop-session helper unavailable: %v", err)
 		return nil
 	}
-	hub := newDesktopHub(a.log, a.cfg.Version, true)
+	hub := newDesktopHub(a.log, a.cfg.Version)
 	hub.verify = func(conn net.Conn) error { return verifyDesktopClient(conn, exe) }
 	hub.kick = kickDesktopTask(a.log)
 	a.desktop = hub

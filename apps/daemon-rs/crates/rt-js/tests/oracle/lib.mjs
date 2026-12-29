@@ -2,8 +2,14 @@
 import fs from "node:fs";
 export const write = (name, value) => fs.writeFileSync(new URL(`../golden/${name}.json`, import.meta.url), JSON.stringify(value) + "\n");
 let seed = 42;
-export const reseed = (n) => void (seed = n);
 export const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+/** Deterministic randomness (mulberry32), for the generators of the other crates too. */
+export const mulberry = (seed) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
 export const int = (n) => Math.floor(rnd() * n);
 export const pick = (list) => list[int(list.length)];
 export const pieces = ["a", "B", "z", "é", "ß", "Ω", "ñ", "😀", "👩‍👩‍👧", "漢", "字", " ", "\n", "\t", "\u00a0", "\ufeff", "\u2028", "_", "-", ".", ",", "/", "0", "7", "42", "\"", "\\", "'", "$", "&", "(", "[", "e\u0301", "\u0000", "\u001f", "\u007f", "İ", "ſ", "ﬀ", "\ue000", "🇪🇸", "👍🏽", "ab", "The", "x=1", "%20", "+"];

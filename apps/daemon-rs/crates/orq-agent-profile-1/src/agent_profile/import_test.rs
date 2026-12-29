@@ -2,15 +2,16 @@
 use super::*;
 use AgentProfileAgentId::{Claude, Codex, Grok, Opencode};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::git_clone;
+use orq_agent_profile_import_1::agent_profile::import::zip_testing::{ZipEntrySpec, make_zip, zipped};
+use orq_agent_profile_infra_1::agent_profile::testing::git;
 use orq_agent_profile_infra_2::agent_profile::infra::{frontmatter_from_json, frontmatter_to_json};
 use rt::fs::{CpOptions, FileTime, sync};
 use rt::json::Value;
 use rt::path::dirname;
-use rt::process::{ExecFileOptions, exec_file};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write as put};
 use serde_json::json;
 
-// Scratch space, a fixture tree, a tiny zip writer
+// Scratch space, a fixture tree
 
 struct Quiet;
 impl ProfileLogger for Quiet {
@@ -71,11 +72,6 @@ fn scratch(setup: Setup) -> Scratch {
         ..ProfileImportStoreOptions::new(dir.clone(), existing, Rc::new(Quiet))
     });
     Scratch { root, dir, clock, clones, store, _temp: temp }
-}
-
-fn put(path: &str, text: &str) {
-    sync::mkdir(&dirname(path), MkdirOptions::RECURSIVE).unwrap();
-    sync::write_file(path, text).unwrap();
 }
 
 fn link(target: &str, path: &str) {
@@ -152,63 +148,6 @@ fn dir_of(item: &PortableItem) -> &str {
 fn document_of(item: &PortableItem) -> (Value, String) {
     let document = parse_document(&sync::read_file_to_string(&join(&[dir_of(item), "SKILL.md"])).unwrap()).unwrap();
     (Value::Object(frontmatter_to_json(&document.frontmatter)), document.body)
-}
-
-#[derive(Clone, Default)]
-struct ZipEntrySpec {
-    name: String,
-    data: Vec<u8>,
-    /// Unix mode (type bits included) put in the external attributes.
-    mode: Option<u32>,
-    deflate: bool,
-    /// Overrides the uncompressed size the headers declare.
-    declared_size: Option<u32>,
-}
-
-fn zipped(name: &str, data: impl Into<Vec<u8>>) -> ZipEntrySpec {
-    ZipEntrySpec { name: name.into(), data: data.into(), ..Default::default() }
-}
-
-/// A minimal zip (stored or deflated entries, unix attributes).
-fn make_zip(entries: &[ZipEntrySpec]) -> Vec<u8> {
-    let (mut out, mut directory) = (Vec::new(), Vec::new());
-    let (u16, u32) = (|n: usize| (n as u16).to_le_bytes(), |n: u32| n.to_le_bytes());
-    for entry in entries {
-        let data = if entry.deflate { rt::zlib::deflate_raw_sync(&entry.data, Default::default()).unwrap() } else { entry.data.clone() };
-        let mode = entry.mode.unwrap_or(if entry.name.ends_with('/') { 0o040755 } else { 0o100644 });
-        let offset = out.len() as u32;
-        let mut common = Vec::new();
-        common.extend(u16(20));
-        common.extend(u16(0x0800));
-        common.extend(u16(if entry.deflate { 8 } else { 0 }));
-        common.extend([0; 4]);
-        common.extend(u32(rt::zlib::crc32(&entry.data)));
-        common.extend(u32(data.len() as u32));
-        common.extend(u32(entry.declared_size.unwrap_or(entry.data.len() as u32)));
-        common.extend(u16(entry.name.len()));
-        common.extend(u16(0));
-        out.extend(u32(0x04034b50));
-        out.extend(&common);
-        out.extend(entry.name.as_bytes());
-        out.extend(&data);
-        directory.extend(u32(0x02014b50));
-        directory.extend(u16(3 << 8 | 20));
-        directory.extend(&common);
-        directory.extend([0; 6]);
-        directory.extend(u32(mode << 16));
-        directory.extend(u32(offset));
-        directory.extend(entry.name.as_bytes());
-    }
-    let offset = out.len() as u32;
-    out.extend(&directory);
-    out.extend(u32(0x06054b50));
-    out.extend([0; 4]);
-    out.extend(u16(entries.len()));
-    out.extend(u16(entries.len()));
-    out.extend(u32(directory.len() as u32));
-    out.extend(u32(offset));
-    out.extend(u16(0));
-    out
 }
 
 fn write_upload(root: &str, name: &str, bytes: impl AsRef<[u8]>) -> String {
@@ -509,15 +448,6 @@ async fn open_imports_are_capped() {
 }
 
 // Real git against a local bare repository
-
-async fn git(cwd: &str, args: &[&str]) {
-    let config = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "init.defaultBranch=main"];
-    let mut env = rt::env::all();
-    env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
-    env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
-    let options = ExecFileOptions { cwd: Some(cwd.into()), env: Some(env), ..ExecFileOptions::default() };
-    exec_file("git", &[&config[..], args].concat(), options).await.unwrap();
-}
 
 /// real git: a shallow clone of a local bare repo, symlinks refused, subfolder selected
 #[rt::test]

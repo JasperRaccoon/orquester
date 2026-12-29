@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/mcp-app-capture.ts
 //!
-//! MCP Apps: the capture both exposing adapters share (spec 2026-10-14 §3).
+//! MCP Apps: the capture both exposing adapters share.
 //!
 //! When a provider reports a completed MCP tool call whose tool names a `ui://` resource, the adapter reads the resource through the provider's
 //! own MCP client, stores the prepared document as a thread attachment and writes the [`McpAppReference`] on the call's completed row
@@ -233,14 +233,8 @@ pub fn mcp_app_reference_for_call(snapshot: &McpAppReference, call: McpAppRefere
 /// What [`McpAppSnapshotStore::store`] uses of an [`AdapterContext`].
 #[derive(Clone)]
 pub struct McpAppSnapshotContext {
-    pub store_attachment: Option<StoreAttachment>,
+    pub store_attachment: StoreAttachment,
     pub resolve_attachment_path: ResolveAttachmentPath,
-}
-
-impl From<&AdapterContext> for McpAppSnapshotContext {
-    fn from(context: &AdapterContext) -> Self {
-        Self { store_attachment: context.store_attachment.clone(), resolve_attachment_path: context.resolve_attachment_path.clone() }
-    }
 }
 
 /// The prepared document [`McpAppSnapshotStore::store`] stores.
@@ -268,10 +262,9 @@ impl McpAppSnapshotStore {
         Self::default()
     }
 
-    /// The attachment id of the document: the one already stored while the thread still has it, else a new one. Fails when the context has no
-    /// attachment store or storing fails.
+    /// The attachment id of the document: the one already stored while the thread still has it, else a new one. Fails when storing
+    /// fails.
     pub async fn store(&self, context: &McpAppSnapshotContext, input: McpAppSnapshotInput) -> Result<String> {
-        let Some(store) = &context.store_attachment else { return Err(Error::new("no attachment store")) };
         let hash = rt::crypto::sha256_hex(&input.html);
         let key = [input.thread_id.as_str(), &input.server, &input.resource_uri, &hash].join("\0");
         let known = self.stored.borrow().get(&key).cloned();
@@ -282,7 +275,7 @@ impl McpAppSnapshotStore {
             }
             self.stored.borrow_mut().shift_remove(&key);
         }
-        let attachment_id = store(&input.thread_id, html_attachment(input.name, input.html)).await?;
+        let attachment_id = (context.store_attachment)(&input.thread_id, html_attachment(input.name, input.html)).await?;
         remember(&mut self.stored.borrow_mut(), key, attachment_id.clone(), 256);
         Ok(attachment_id)
     }
@@ -367,7 +360,7 @@ pub async fn capture_mcp_app(input: McpAppCaptureInput) -> Option<McpAppReferenc
     let name = mcp_app_file_name(&tool);
     let stored = match (snapshots, context.resolve_attachment_path) {
         (Some(snapshots), Some(resolve_attachment_path)) => {
-            let context = McpAppSnapshotContext { store_attachment: Some(store), resolve_attachment_path };
+            let context = McpAppSnapshotContext { store_attachment: store, resolve_attachment_path };
             let (thread_id, server, resource_uri) = (thread_id.clone(), server.clone(), resource_uri.clone());
             snapshots.store(&context, McpAppSnapshotInput { thread_id, server, resource_uri, name, html }).await
         }

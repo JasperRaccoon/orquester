@@ -3,8 +3,8 @@
  * client's requests go through the box's `LinkedBoxConnection` (so they wait
  * for a reconnect like any daemon request); its channels are passed through
  * to the box raw, with ids remapped, so flow control stays end to end. When
- * a client goes away its channels are closed and its watches and forwards
- * are removed from the box.
+ * a client goes away its channels are closed and its watches are removed
+ * from the box.
  *
  * A link drop reaches clients as `relay-status {connected:false}` BEFORE the
  * `close {BOX_DISCONNECTED}` of their channels (the hub detaches the link
@@ -17,7 +17,7 @@ import { chmod, lstat, mkdir, unlink } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 
-import { parseControlMessage, type BoxControlMessage, type BoxStream } from "@orquester/api";
+import { decodeDataFrame, parseControlMessage, type BoxControlMessage, type BoxStream } from "@orquester/api";
 
 import { CHANNEL_OPEN_TIMEOUT_MS, type LinkedBoxConnection } from "../client/connection.ts";
 import { BOX_DISCONNECTED, type BoxMux } from "../client/mux.ts";
@@ -34,14 +34,6 @@ import type { BoxHubLogger } from "./hub.ts";
 
 /** Relayed requests wait at most this long for the box (the client times out on its own). */
 const RELAY_REQUEST_TIMEOUT_MS = 10 * 60_000;
-
-function decodeData(frame: Uint8Array): { channel: number; stream: BoxStream; payload: Uint8Array } | null {
-  if (frame.byteLength < 5) return null;
-  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-  const stream = view.getUint8(4);
-  if (stream > 2) return null;
-  return { channel: view.getUint32(0, false), stream: stream as BoxStream, payload: frame.subarray(5) };
-}
 
 function encodeData(channel: number, stream: BoxStream, payload: Uint8Array): Buffer {
   const frame = Buffer.allocUnsafe(5 + payload.byteLength);
@@ -61,7 +53,6 @@ class RelayClientSession {
   private readonly pendingOpens = new Map<number, { abort: AbortController; queued: ({ control: BoxControlMessage } | { data: Uint8Array })[] }>();
   private readonly requests = new Map<number, AbortController>();
   private readonly watches = new Set<string>();
-  private readonly forwards = new Set<number>();
   private closed = false;
 
   constructor(relay: BoxRelayServer, socket: Socket) {
@@ -160,8 +151,12 @@ class RelayClientSession {
   }
 
   private onData(frame: Uint8Array): void {
-    const decoded = decodeData(frame);
-    if (!decoded) return;
+    let decoded: ReturnType<typeof decodeDataFrame>;
+    try {
+      decoded = decodeDataFrame(frame);
+    } catch {
+      return;
+    }
     const pending = this.pendingOpens.get(decoded.channel);
     if (pending) {
       pending.queued.push({ data: frame });
@@ -179,8 +174,6 @@ class RelayClientSession {
       const p = (params ?? {}) as Record<string, unknown>;
       if (method === "fs.watch") this.watches.add(String(p.watchId));
       if (method === "fs.unwatch") this.watches.delete(String(p.watchId));
-      if (method === "forward.listen") this.forwards.add(Number(p.boxPort));
-      if (method === "forward.unlisten") this.forwards.delete(Number(p.boxPort));
       this.sendText({ t: "res", id, ok: true, result: result ?? null });
     } catch (error) {
       const code = typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "INTERNAL";
@@ -254,9 +247,6 @@ class RelayClientSession {
     for (const watchId of this.watches) {
       connection.request("fs.unwatch", { watchId }).catch(() => undefined);
     }
-    for (const boxPort of this.forwards) {
-      connection.request("forward.unlisten", { boxPort }).catch(() => undefined);
-    }
   }
 
   destroy(): void {
@@ -270,6 +260,7 @@ export class BoxRelayServer {
   private readonly socketPath: string;
   private readonly logger: BoxHubLogger | undefined;
   private server: Server | null = null;
+  private starting: Promise<void> | null = null;
   private readonly sessions = new Set<RelayClientSession>();
   private readonly unsubscribe: (() => void)[] = [];
 
@@ -291,7 +282,12 @@ export class BoxRelayServer {
     };
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    this.starting = this.listen();
+    return this.starting;
+  }
+
+  private async listen(): Promise<void> {
     const dir = dirname(this.socketPath);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await chmod(dir, 0o700);
@@ -333,6 +329,8 @@ export class BoxRelayServer {
   }
 
   async close(): Promise<void> {
+    // A start in progress goes on to listen: what it opens is closed below.
+    await this.starting?.catch(() => undefined);
     for (const off of this.unsubscribe.splice(0)) off();
     for (const session of [...this.sessions]) session.destroy();
     const server = this.server;

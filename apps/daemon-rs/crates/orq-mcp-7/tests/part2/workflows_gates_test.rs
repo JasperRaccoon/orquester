@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/workflows.gates.test.ts
 //!
-//! The gate tools and run_workflow's launcher return (spec 2026-11-10 §6.3, §8), through THE executor: `run_workflow {wait: true}` returns at
+//! The gate tools and run_workflow's launcher return, through THE executor: `run_workflow {wait: true}` returns at
 //! once when a gate of its run tree (a sub-workflow's too) asks the calling chat; `decide_workflow_gate` resolves a gate by block name, maps
 //! each answer to a compact next step, and is Act with no card; `list_workflow_gates` keeps a chat to its project plus the gates assigned to
 //! it. The route's own authorization is in the workflows' e2e gate tests.
@@ -20,13 +20,6 @@ use std::rc::Rc;
 
 const STAMP: &str = "2026-11-10T12:00:00.000Z";
 const DECIDE: &str = "/api/workflow-runs/run-1/gates/gate-1/decide";
-
-/// `{ ...value, ...over }`.
-fn with(mut value: Value, over: Value) -> Value {
-    let Value::Object(over) = over else { panic!("not an object") };
-    value.as_object_mut().unwrap().extend(over);
-    value
-}
 
 struct Sandbox {
     _root: Root,

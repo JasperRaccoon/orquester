@@ -16,13 +16,14 @@
 // - the output of a Code, Shell or flow block (IF, Switch, Merge, Wait, Stop) when the run carries
 //   untrusted data it could have read: a git-triggered run, a child given untrusted input, or an
 //   HTTP / Run workflow block that is not after it in the graph.
-// - a loop's feedback (`loop.feedback`, spec 2026-11-10 §7.2): a reviewer's summary or a gate
+// - a loop's feedback (`loop.feedback`): a reviewer's summary or a gate
 //   decision's comment, carried back into the step a loop edge runs again.
 // Agent outputs, secrets, project, run and workflow fields, a manual run's input and a schedule's
 // times are the author's own and stay as written. A number or a boolean carries no text and is
 // never framed. The editor's `untrusted_prompt_input` warning (validate.ts) still flags the direct
 // references.
 
+import { isRecord } from "@orquester/config/json";
 import { downstreamOf } from "./graph.ts";
 import {
   expressionValueToText,
@@ -181,10 +182,6 @@ function gitPathUntrusted(path: Path): boolean {
   return !TRUSTED_GIT_PATHS.some((trusted) => trusted.length <= path.length && trusted.every((key, i) => path[i] === key));
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Whether a run's trigger payload says its sub-workflow input is untrusted, or it is a git event. */
 function payloadKind(trigger: unknown): { git: boolean; untrustedInput: boolean } {
   if (!isRecord(trigger)) return { git: false, untrustedInput: false };
@@ -240,7 +237,9 @@ export function createPromptTrust(input: PromptTrustInput): PromptTrust {
       case "trigger.git":
         return gitPathUntrusted(path);
       case "trigger.manual":
-        // Its output is the run's payload: a sub-workflow child's carries the parent's input.
+      case "trigger.schedule":
+        // The output is the run's payload: a sub-workflow child's carries the parent's input. A child
+        // without a manual trigger starts from its schedule trigger.
         return untrustedInput && (path.length === 0 || path[0] === "input");
       case "http":
         return path[0] !== "status";
@@ -289,12 +288,18 @@ export interface AgentPromptRender extends RenderResult {
 /**
  * Render an agent prompt's `{{…}}`: every inserted value escaped for the `{variables}` pass, and an
  * untrusted one (per `trust`) framed in `<workflow-data-<frameId>>` tags, with the closing note
- * appended once when anything was framed. The template's own text is never changed.
+ * appended once when anything was framed. The template's own text is never changed. `keepSecret`
+ * writes what stands in for a `{{ secrets.X … }}` that has a value (default: the value).
  */
-export function renderAgentPromptTemplate(template: string, ctx: ExpressionContext, opts: { trust: PromptTrust; frameId: string }): AgentPromptRender {
+export function renderAgentPromptTemplate(
+  template: string,
+  ctx: ExpressionContext,
+  opts: { trust: PromptTrust; frameId: string; keepSecret?: (expr: TemplateExpression) => string }
+): AgentPromptRender {
   let framed = false;
   const rendered = renderTemplate(template, ctx, {
     insertValue: (value: unknown, expr: TemplateExpression) => {
+      if (expr.root === "secrets" && value !== undefined && opts.keepSecret) return escapePromptVariables(opts.keepSecret(expr));
       const untrusted = (typeof value === "string" || (value !== null && typeof value === "object")) && opts.trust(expr.root, expr.path);
       if (!untrusted) return escapePromptVariables(expressionValueToText(value));
       const text = frameUntrustedValue(value, opts.frameId);

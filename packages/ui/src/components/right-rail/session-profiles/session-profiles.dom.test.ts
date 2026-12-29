@@ -1,63 +1,40 @@
 /**
- * The right rail's Agent Profiles panel in a DOM (agent profiles spec §5.1,
- * §5.2): the library with Global first, drilling into a profile, the kind
+ * The right rail's Agent Profiles panel in a DOM:
+ * the library with Global first, drilling into a profile, the kind
  * bar, a toggle carrying the revision, a stale revision reloading with a
  * notice, the readiness line following `/events`, and the MCP editor keeping
  * secret values masked (set / keep).
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { SessionProfileDetail, SessionProfileItem, SessionProfileSummary } from "@orquester/api";
 
 import { OrquesterProvider } from "../../../context/orquester-context";
 import type { ApiClient } from "../../../lib/api-client";
+import { pluginInfo } from "../../../lib/plugins.test-helpers";
 import { applySessionProfileEvent, resetSessionProfiles } from "../../../lib/session-profiles/store";
 import { useAppStore } from "../../../store/app";
+import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
+let EditorView: typeof import("@uiw/react-codemirror").EditorView;
 let SessionProfilesPanel: typeof import("./SessionProfilesPanel").SessionProfilesPanel;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub((query) => query === "(min-width: 768px)" || query === "(min-width: 640px)") });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
-    matches: query === "(min-width: 768px)" || query === "(min-width: 640px)",
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined
-  });
   (dom.window.HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = () => undefined;
   (dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => undefined;
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  // jsdom has no layout: CodeMirror measures its cursor with these.
+  Object.assign(dom.window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new dom.window.DOMRect() });
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
+  ({ EditorView } = await import("@uiw/react-codemirror"));
   ({ SessionProfilesPanel } = await import("./SessionProfilesPanel"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const zero = { total: 0, enabled: 0 };
@@ -173,6 +150,7 @@ function fakeApi(server: Server): ApiClient {
       const item = items.find((candidate) => candidate.id === itemId)!;
       return item.kind === "mcp" ? { kind: "mcp", item, mcp: item.mcp } : { kind: item.kind, item, document: { frontmatter: {}, body: "x" } };
     },
+    readSessionProfileInstructions: async () => ({ text: "Be brief.", revision: server.revision }),
     getProfileWorkflowReferences: async (profileId: string) => {
       const workflows = (server.uses.length > 1 ? server.uses.shift() : server.uses[0]) ?? [];
       return { version: 1, profileId, workflows: workflows.map((use) => ({ ...use, enabled: true, revision: 1, project: { kind: "existing", projectPath: "/w/a/b" }, nodes: [] })) };
@@ -222,35 +200,20 @@ describe("Agent Profiles panel", () => {
     useAppStore.setState(initial, true);
   });
 
-  const flush = async () => {
-    for (let i = 0; i < 6; i += 1) await act(async () => undefined);
-  };
-
-  const render = async () => {
+  const render = async (api = fakeApi(server)) => {
     useAppStore.setState({ connectionStatus: "connected" } as never);
     await act(async () => {
       root.render(
         createElement(OrquesterProvider, {
           runtime: "web",
-          api: fakeApi(server),
+          api,
           useTitlebar: false,
           children: createElement(SessionProfilesPanel, { sessionId: null, projectPath: "", variant: "docked" })
         })
       );
     });
-    await flush();
+    await settle();
   };
-
-  const click = async (element: Element | null | undefined) => {
-    assert.ok(element, "the element exists");
-    await act(async () => {
-      (element as HTMLElement).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await flush();
-  };
-
-  const buttonByText = (text: string) =>
-    [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === text);
 
   /** Into Developer, on its MCP tab (the shown kind per profile outlives a remount). */
   const openDeveloper = async () => {
@@ -274,18 +237,11 @@ describe("Agent Profiles panel", () => {
     await act(async () => useAppStore.setState({ settingsOpen: false, settingsSection: null }));
 
     const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(search, "video");
-      search.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
+    await type(search, "video");
     const shown = [...document.querySelectorAll("[data-profile-card]")].map((card) => card.getAttribute("data-profile-card"));
     assert.deepEqual(shown, ["p2"]);
     // The search outlives a remount (module memory): leave it empty for the next test.
-    await act(async () => {
-      setter.call(search, "");
-      search.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
+    await type(search, "");
   });
 
   it("drills into a profile, switches kinds on the bar, and goes back", async () => {
@@ -304,7 +260,7 @@ describe("Agent Profiles panel", () => {
     assert.equal(document.querySelector("[data-enabled-line]")?.textContent, "1 of 2 on");
     const tags = [...document.querySelectorAll("[data-scope-tag]")].map((tag) => tag.textContent);
     assert.deepEqual(tags, ["Claude only", "Claude, Codex"]);
-    assert.ok(buttonByText("Add skill"));
+    assert.ok(buttonNamed("Add skill"));
 
     await click(document.querySelector('button[title="Back to all profiles"]'));
     assert.ok(document.querySelector('[data-profile-card="p1"]'));
@@ -346,20 +302,15 @@ describe("Agent Profiles panel", () => {
 
   it("the MCP editor shows a secret only as set, and keeps it unless replaced", async () => {
     await openDeveloper();
-    const menu = [...document.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("More actions for jira")
-    );
-    await click(menu);
-    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === "Edit"));
+    await openJiraEditor();
     const dialog = document.querySelector('[role="dialog"]');
-    assert.ok(dialog, "the editor opened");
     const row = dialog!.querySelector('[data-secret-row="existing"]');
     assert.ok(row, "the env entry is listed");
     assert.match(row!.textContent ?? "", /JIRA_TOKEN/);
     assert.match(row!.textContent ?? "", /set/);
     assert.equal(row!.querySelector("input"), null, "no value is shown or prefilled");
 
-    await click(buttonByText("Save"));
+    await click(buttonNamed("Save"));
     assert.equal(server.updates.length, 1);
     const body = server.updates[0]!.body as { revision: string; draft: { kind: string; agents: unknown; mcp: { env?: unknown } } };
     assert.equal(body.revision, "1");
@@ -381,28 +332,7 @@ describe("Agent Profiles panel", () => {
 
   // boxes: the MCP item's "Run in box" switch, while the Ephemeral AI VMs plugin is on.
   it("the MCP editor offers Run in box with the plugin on, and sends the switch with the item", async () => {
-    useAppStore.setState({
-      plugins: [
-        {
-          id: "ephemeral-vms",
-          name: "Ephemeral AI VMs",
-          description: "",
-          source: { label: "Built in", url: "" },
-          provider: "Orquester",
-          scope: "global",
-          updates: false,
-          platform: "supported",
-          enabled: true,
-          enabledWorkspaces: [],
-          current: null,
-          previous: null,
-          skippedVersion: null,
-          lastCheckAt: null,
-          lastError: null,
-          job: "idle"
-        }
-      ]
-    } as never);
+    useAppStore.setState({ plugins: [pluginInfo({ id: "ephemeral-vms", name: "Ephemeral AI VMs", updates: false, enabled: true })] });
     await openDeveloper();
     await openJiraEditor();
     const row = document.querySelector('[role="dialog"] [data-mcp-run-in-box]');
@@ -413,22 +343,11 @@ describe("Agent Profiles panel", () => {
     await click(toggle);
     assert.equal(toggle?.getAttribute("aria-checked"), "true");
 
-    await click(buttonByText("Save"));
+    await click(buttonNamed("Save"));
     assert.equal(server.updates.length, 1);
     const body = server.updates[0]!.body as { draft: { mcp: { runInBox?: boolean } } };
     assert.equal(body.draft.mcp.runInBox, true);
   });
-
-  const type = async (selector: string, value: string) => {
-    const input = document.querySelector<HTMLInputElement>(selector);
-    assert.ok(input, `${selector} exists`);
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input!.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-    await flush();
-  };
 
   const moveProfile = async (revision: string, shown: SessionProfileItem[] = items) => {
     server.revision = revision;
@@ -436,7 +355,7 @@ describe("Agent Profiles panel", () => {
     await act(async () => {
       applySessionProfileEvent({ type: "sessionProfile.changed", payload: { profileId: "p1", revision } });
     });
-    await flush();
+    await settle();
   };
 
   const openJiraEditor = async () => {
@@ -448,48 +367,67 @@ describe("Agent Profiles panel", () => {
   it("a new item carries the revision held when it is sent; after a 409 the draft stays and the next save carries the reloaded one", async () => {
     await openDeveloper();
     await click([...document.querySelectorAll("button")].find((button) => /Add MCP/.test(button.textContent ?? "")));
-    await type('[role="dialog"] input[placeholder="jira-cloud"]', "linear");
-    await type('[role="dialog"] input[placeholder="npx"]', "linear-mcp");
+    await type(document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder="jira-cloud"]'), "linear");
+    await type(document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder="npx"]'), "linear-mcp");
     // Another change lands while the editor is open.
     await moveProfile("2");
-    await click(buttonByText("Add server"));
+    await click(buttonNamed("Add server"));
     assert.deepEqual(server.creates.map((create) => (create.body as { revision: string }).revision), ["2"]);
     assert.equal(document.querySelector('[role="dialog"]'), null, "saved and closed");
 
     // The store missed a change: refused, reloaded, the draft kept, and saving again lands.
     await click([...document.querySelectorAll("button")].find((button) => /Add MCP/.test(button.textContent ?? "")));
-    await type('[role="dialog"] input[placeholder="jira-cloud"]', "sentry");
-    await type('[role="dialog"] input[placeholder="npx"]', "sentry-mcp");
+    await type(document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder="jira-cloud"]'), "sentry");
+    await type(document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder="npx"]'), "sentry-mcp");
     server.writeConflictNext = "7";
-    await click(buttonByText("Add server"));
+    await click(buttonNamed("Add server"));
     assert.ok(document.querySelector('[role="dialog"]'), "still open");
     assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /save again/i);
     assert.equal(document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder="jira-cloud"]')?.value, "sentry");
-    await click(buttonByText("Add server"));
+    await click(buttonNamed("Add server"));
     assert.deepEqual(server.creates.map((create) => (create.body as { revision: string }).revision), ["2", "3", "7"]);
     assert.equal(document.querySelector('[role="dialog"]'), null, "saved and closed");
+  });
+
+  it("typed instructions survive a reconnect, which replaces the client", async () => {
+    await openDeveloper();
+    await click(document.querySelector("[data-profile-instructions]"));
+    const editor = () => EditorView.findFromDOM(document.querySelector<HTMLElement>("#session-profile-instructions .cm-editor")!)!;
+    await act(async () => editor().dispatch({ changes: { from: 0, insert: "Typed. " } }));
+    await render();
+    assert.equal(editor().state.doc.toString(), "Typed. Be brief.");
+  });
+
+  it("an edit survives a reconnect, which replaces the client", async () => {
+    await openDeveloper();
+    await openJiraEditor();
+    const nameField = () => [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].find((input) => input.value.startsWith("jira"));
+    await type(nameField()!, "jira-typed");
+    const reading = { getSessionProfileItem: () => new Promise<never>(() => {}) };
+    await render({ ...fakeApi(server), ...reading } as unknown as ApiClient);
+    assert.equal(nameField()?.value, "jira-typed");
   });
 
   it("an edit survives a change to another item, but not a change to the item it edits", async () => {
     await openDeveloper();
     await openJiraEditor();
     await moveProfile("2", items.map((item) => (item.id === "s1" ? { ...item, enabled: false } : item)));
-    await click(buttonByText("Save"));
+    await click(buttonNamed("Save"));
     assert.equal((server.updates.at(-1)?.body as { revision: string }).revision, "2", "another item moved the revision: the draft applies");
 
     await openJiraEditor();
     server.writeConflictNext = "8";
-    await click(buttonByText("Save"));
+    await click(buttonNamed("Save"));
     assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /save again/i, "another item's change: the draft stays");
-    await click(buttonByText("Save"));
+    await click(buttonNamed("Save"));
     assert.equal((server.updates.at(-1)?.body as { revision: string }).revision, "8");
 
     await openJiraEditor();
     await moveProfile("12", items.map((item) => (item.id === "m1" ? { ...item, name: "jira-2" } : item)));
-    await click(buttonByText("Save"));
+    await click(buttonNamed("Save"));
     assert.equal((server.updates.at(-1)?.body as { revision: string }).revision, "9", "this item changed: sent at the revision it was read at");
     assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Changed on disk/);
-    assert.ok(buttonByText("Reload (discard my changes)"));
+    assert.ok(buttonNamed("Reload (discard my changes)"));
   });
 
   it("profile settings send only what the dialog changed, never undoing a change made elsewhere while it was open", async () => {
@@ -503,8 +441,8 @@ describe("Agent Profiles panel", () => {
       knowledgeCollections: ["kc_seo"]
     };
     await moveProfile("2");
-    await type('form[aria-label="Profile settings"] input[placeholder="Developer, Editor, Research…"]', "Developer 2");
-    await click(buttonByText("Save"));
+    await type(document.querySelector<HTMLInputElement>('form[aria-label="Profile settings"] input[placeholder="Developer, Editor, Research…"]'), "Developer 2");
+    await click(buttonNamed("Save"));
     assert.deepEqual(server.profileUpdates, [{ name: "Developer 2", revision: "2" }]);
   });
 
@@ -514,14 +452,14 @@ describe("Agent Profiles panel", () => {
     await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === "Delete…"));
   };
 
-  it("delete guard (§5.5): the confirmation lists the workflows using the profile, and their ids ride the delete", async () => {
+  it("delete guard: the confirmation lists the workflows using the profile, and their ids ride the delete", async () => {
     server.uses = [[{ workflowId: "wf_1", name: "Nightly", workspace: "acme" }]];
     await openDeleteDialog();
     const line = document.querySelector("[data-profile-delete-workflows]");
     assert.equal(line?.getAttribute("data-profile-delete-workflows"), "used");
     assert.match(line?.textContent ?? "", /1 workflow launches agents with it; its runs fail/);
     assert.match(document.querySelector('[data-profile-delete-workflow="wf_1"]')?.textContent ?? "", /Nightly · acme/);
-    await click(buttonByText("Delete anyway"));
+    await click(buttonNamed("Delete anyway"));
     assert.deepEqual(server.deletes, [{ revision: "1", options: { expectWorkflowUses: ["wf_1"] } }]);
     assert.equal(document.querySelector("[data-profile-delete-workflows]"), null, "the dialog closed");
   });
@@ -531,12 +469,12 @@ describe("Agent Profiles panel", () => {
     server.usesChangedNext = true;
     await openDeleteDialog();
     assert.equal(document.querySelector("[data-profile-delete-workflows]")?.getAttribute("data-profile-delete-workflows"), "none");
-    await click(buttonByText("Delete"));
+    await click(buttonNamed("Delete"));
     assert.deepEqual(server.deletes[0], { revision: "1", options: { expectWorkflowUses: [] } });
     assert.equal(document.querySelector("[data-profile-delete-workflows]")?.getAttribute("data-profile-delete-workflows"), "used", "reopened with the uses read again");
     assert.ok(document.querySelector('[data-profile-delete-workflow="wf_2"]'));
     assert.match(document.querySelector('[data-session-profiles-notice="error"]')?.textContent ?? "", /now: "Nightly", "Weekly"/);
-    await click(buttonByText("Delete anyway"));
+    await click(buttonNamed("Delete anyway"));
     assert.deepEqual(server.deletes[1], { revision: "1", options: { expectWorkflowUses: ["wf_1", "wf_2"] } });
   });
 });

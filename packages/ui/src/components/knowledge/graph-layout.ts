@@ -393,14 +393,12 @@ export class Layouts {
   }
 }
 
-/** The viewport calls a deferred fit needs (`cytoscape.Core` satisfies it). */
+/** The viewport calls a deferred fit needs. */
 export interface FitTarget {
   width(): number;
   height(): number;
-  fit(eles?: undefined, padding?: number): unknown;
+  fit(): void;
 }
-
-export const FIT_PADDING = 30;
 
 /**
  * Fits the graph to its container, or — while the container has no size (the
@@ -414,7 +412,7 @@ export class DeferredFit {
   fit(cy: FitTarget): void {
     if (cy.width() > 0 && cy.height() > 0) {
       this.pending = false;
-      cy.fit(undefined, FIT_PADDING);
+      cy.fit();
     } else this.pending = true;
   }
 

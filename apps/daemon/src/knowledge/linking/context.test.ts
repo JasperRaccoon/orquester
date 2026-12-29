@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { knowledgeWorkerTextSize, type KnowledgeConceptRef, type KnowledgeEntryMeta } from "@orquester/api";
 import { FakeVectorIndex, around, axis } from "../search/fake-vector-index.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import {
   CONTEXT_CONCEPTS_MAX,
   CONTEXT_HEADING,
@@ -18,11 +18,6 @@ import {
   type KnowledgeLinkGraphView
 } from "./context.ts";
 import type { InboxTaskEnvelope } from "./inbox.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
 
 const DIMS = 16;
 const ref = (type: string, name: string): KnowledgeConceptRef => ({ id: `${type.toLowerCase()}-${name.toLowerCase().replace(/\W+/g, "-")}`, type, name });
@@ -122,8 +117,7 @@ describe("nearestNeighbours / neighbourContextBlock", () => {
 
 describe("EntryDocumentLocator", () => {
   async function setup() {
-    const dir = await mkdtemp(join(tmpdir(), "orq-context-"));
-    roots.push(dir);
+    const dir = await scratch("orq-context-");
     const metas: Pick<KnowledgeEntryMeta, "id">[] = [];
     const put = async (id: string, text: string) => {
       await writeFile(join(dir, `${id}.md`), text);
@@ -162,6 +156,7 @@ describe("EntryDocumentLocator", () => {
     assert.equal(await locator.entryOf(prompt(`${first}\n\n${long.slice(at(90), at(170))}`)), null, "windows that do not overlap are not myKG's");
     // A window cut inside a character carries a replacement character at its edges.
     assert.equal(await locator.entryOf(prompt(`\ufffd${long.slice(at(120) + 1, at(200))}\ufffd`)), "ke_long");
+    assert.equal(await locator.entryOf(prompt(`${long.slice(0, at(100) + 20)}\ufffd`)), "ke_long", "cut inside a character in the middle of a paragraph");
     // Not a window: shorter than a full one, neither the mirror's start nor its end.
     assert.equal(await locator.entryOf(prompt(long.slice(at(150), at(150) + 600))), null, "a quote, not a window");
     assert.equal(await locator.entryOf(prompt(long.slice(at(10), at(60)).replace("says", "said"))), null, "a window must match whole");

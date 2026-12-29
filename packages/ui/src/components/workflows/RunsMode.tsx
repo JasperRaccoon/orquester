@@ -1,5 +1,5 @@
 /**
- * The editor tab's Runs mode (workflows spec §7.3, §7.4):
+ * The editor tab's Runs mode:
  *
  * - **Desktop:** the runs list (live, filterable, paged) on the left — folded
  *   to a rail that opens it over the run when the tab is narrow; the selected
@@ -17,7 +17,7 @@
  * retry selects the run it started.
  */
 
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown, History, ListTree, Network, PanelLeftClose, PencilRuler } from "lucide-react";
 
 import { isGateWaiting, isRunActive, type WorkflowRunSummary } from "@orquester/api";
@@ -26,14 +26,14 @@ import { useApi } from "../../context/orquester-context";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { cn } from "../../lib/cn";
 import type { NodeSummaryContext } from "../../lib/workflows/catalog-ui";
-import { formatAgo } from "../../lib/workflows/format";
+import { relativeTime } from "../../lib/relative-time";
 import { pendingGateFocus, subscribeGateFocus, takeGateFocus } from "../../lib/workflows/gate-focus";
 import { useRunGates } from "../../lib/workflows/gate-hooks";
-import { useWorkflowRun } from "../../lib/workflows/hooks";
+import { useWorkflowRun, useWorkflowRunError } from "../../lib/workflows/hooks";
 import { deriveRunOverlay } from "../../lib/workflows/overlay";
 import { runStatusView, runTimeline, type RunStatusFilter } from "../../lib/workflows/run-view";
 import { pickBlockId, pickRunId, type PhoneRunPane } from "../../lib/workflows/runs-mode";
-import type { WorkflowRunEntry } from "../../lib/workflows/store";
+import { loadWorkflowRun, type WorkflowRunEntry } from "../../lib/workflows/store";
 import { EmptyState } from "../main/EmptyState";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
@@ -71,15 +71,29 @@ export const WorkflowRunsMode: React.FC<WorkflowRunsModeProps> = (context) => {
 
 /** Everything both layouts read: the history, the run, its timeline, the selected block. */
 function useRunsView(context: WorkflowRunsModeProps) {
-  const api = useApi() as unknown as WorkflowRunsApi;
+  const client = useApi();
+  const api = client as unknown as WorkflowRunsApi;
   const history = useRunHistory(api, context.workflowId);
   const runId = pickRunId(context.runId, history.runs);
   const entry = useWorkflowRun(runId);
+  const runError = useWorkflowRunError(runId);
+  const reloadRun = useCallback(() => {
+    if (runId) void loadWorkflowRun(client, runId, { force: true });
+  }, [client, runId]);
   const live = entry ? isRunActive(entry.summary.status) : history.runs.some((run) => isRunActive(run.status));
   useRunOnScreen(entry ? runId : null, context.show, entry !== null && !isRunActive(entry.summary.status));
   const now = useNow(live);
   const [picked, setPicked] = useState<string | null>(null);
-  useEffect(() => setPicked(null), [runId]);
+  /** The pass a step's pass chip asked for (null: the latest). */
+  const [pass, setPass] = useState<number | null>(null);
+  /** How often a block was opened: opening the one on screen again leaves the pass picked in its details. */
+  const [opened, setOpened] = useState(0);
+  const pick = useCallback((nodeId: string | null, nodePass?: number): void => {
+    setPicked(nodeId);
+    setPass(nodePass ?? null);
+    setOpened((count) => count + 1);
+  }, []);
+  useEffect(() => pick(null), [runId, pick]);
 
   const definition = entry?.detail?.definition ?? null;
   const status = entry?.summary.status;
@@ -119,9 +133,9 @@ function useRunsView(context: WorkflowRunsModeProps) {
     const gate = gates[focusGateId];
     if (!gate) return;
     takeGateFocus(runId);
-    setPicked(gate.nodeId);
+    pick(gate.nodeId);
     setFocused((current) => ({ nodeId: gate.nodeId, seq: (current?.seq ?? 0) + 1 }));
-  }, [runId, focusGateId, gates, context.show]);
+  }, [runId, focusGateId, gates, context.show, pick]);
 
   const gateCanvas = useMemo<GateCanvasValue | null>(
     () => (runId ? { runId, definition, loopLimits: loopLimits ?? null, now } : null),
@@ -135,7 +149,7 @@ function useRunsView(context: WorkflowRunsModeProps) {
         .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt)),
     [gates]
   );
-  return { api, history, runId, entry, now, definition, items, overlay, blockId, setPicked, actions, filter, setFilter, focused, gateCanvas, waiting };
+  return { api, history, runId, entry, runError, reloadRun, now, definition, items, overlay, blockId, pick, pass, opened, actions, filter, setFilter, focused, gateCanvas, waiting };
 }
 
 const RUN_PANES: ReadonlyArray<SegmentedOption<PhoneRunPane>> = [
@@ -172,9 +186,6 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
   const folded = density === "narrow";
   // Nothing to list, and nothing wrong with the list: one empty screen, not two.
   const empty = !entry && !history.loading && !history.error && history.runs.length === 0;
-  /** The pass a step's pass chip asked for (null: the latest). */
-  const [pass, setPass] = useState<number | null>(null);
-  useEffect(() => setPass(null), [runId]);
   // Folded, the list opens over the run; picking a run (or Escape, or a click beside it) closes it.
   const [listOpen, setListOpen] = useState(false);
   useEffect(() => {
@@ -228,7 +239,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
 
   // The decision is already on screen when its step is the one shown.
   const gateNode = waiting[0]?.nodeId ?? null;
-  const decide = gateNode && gateNode !== blockId ? () => view.setPicked(gateNode) : undefined;
+  const decide = gateNode && gateNode !== blockId ? () => view.pick(gateNode) : undefined;
 
   return (
     <div ref={measure} className="relative flex min-h-0 min-w-0 flex-1">
@@ -291,10 +302,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                     entry={entry}
                     now={now}
                     selectedNodeId={blockId}
-                    onSelectBlock={(nodeId, pass) => {
-                      view.setPicked(nodeId);
-                      setPass(pass ?? null);
-                    }}
+                    onSelectBlock={view.pick}
                     className="mx-auto max-w-3xl pt-2"
                   />
                 </div>
@@ -307,22 +315,24 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                     readOnly
                     selection={{ nodeIds: blockId ? [blockId] : [], edgeIds: [] }}
                     onSelectionChange={(next) => {
-                      if (next.nodeIds.length === 0) return;
-                      view.setPicked(next.nodeIds[next.nodeIds.length - 1]!);
-                      setPass(null);
+                      // A click on a connection reports the block already on screen: that opens nothing.
+                      const nodeId = next.nodeIds[next.nodeIds.length - 1];
+                      if (nodeId && nodeId !== blockId) view.pick(nodeId);
                     }}
                     summaryContext={context.summaryContext}
                     minimap={false}
                   />
                 </GateCanvasContext.Provider>
               ) : (
-                <RunLoading entry={entry} />
+                <RunLoading error={entry.error} onRetry={view.reloadRun} />
               )}
               {pane === "canvas" ? <FrozenNote entry={entry} onEdit={() => context.openEditor(blockId ?? undefined)} /> : null}
             </div>
           </>
+        ) : runId ? (
+          <RunLoading error={view.runError} onRetry={view.reloadRun} />
         ) : (
-          <NoRun loading={history.loading} failed={history.error !== null} hasRuns={history.runs.length > 0} onEditor={() => context.openEditor()} />
+          <NoRun loading={history.loading} failed={history.error !== null} onEditor={() => context.openEditor()} />
         )}
       </div>
 
@@ -334,7 +344,8 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
             entry={entry}
             nodeId={blockId}
             now={now}
-            {...(pass !== null ? { initialPass: pass } : {})}
+            {...(view.pass !== null ? { initialPass: view.pass } : {})}
+            opened={view.opened}
             onEdit={() => context.openEditor(blockId)}
             onOpenRun={(id) => context.selectRun(id)}
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -360,22 +371,30 @@ const FrozenNote: React.FC<{ entry: WorkflowRunEntry; onEdit: () => void }> = ({
       >
         <PencilRuler size={13} aria-hidden className="shrink-0" />
         <span className="truncate">
-          As it ran {formatAgo(entry.summary.startedAt ?? entry.summary.queuedAt, Date.now())} · Edit the workflow
+          As it ran {relativeTime(entry.summary.startedAt ?? entry.summary.queuedAt)} · Edit the workflow
         </span>
       </button>
     </div>
   ) : null;
 
-const RunLoading: React.FC<{ entry: WorkflowRunEntry }> = ({ entry }) =>
-  entry.error ? (
-    <EmptyState title="Couldn't load the run" description={entry.error} />
+const RunLoading: React.FC<{ error: string | null; onRetry: () => void }> = ({ error, onRetry }) =>
+  error ? (
+    <EmptyState
+      title="Couldn't load the run"
+      description={error}
+      action={
+        <Button type="button" variant="secondary" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    />
   ) : (
     <div className="p-4">
       <SkeletonRows rows={4} label="Loading the run" />
     </div>
   );
 
-const NoRun: React.FC<{ loading: boolean; failed: boolean; hasRuns: boolean; onEditor: () => void }> = ({ loading, failed, hasRuns, onEditor }) => {
+const NoRun: React.FC<{ loading: boolean; failed: boolean; onEditor: () => void }> = ({ loading, failed, onEditor }) => {
   if (loading) {
     return (
       <div className="flex-1 p-4">
@@ -389,7 +408,6 @@ const NoRun: React.FC<{ loading: boolean; failed: boolean; hasRuns: boolean; onE
     </Button>
   );
   if (failed) return <EmptyState title="Couldn't load the runs" action={back} />;
-  if (hasRuns) return <EmptyState title="Pick a run to see how it went" action={back} />;
   return (
     <EmptyState
       mascot="asleep"
@@ -410,8 +428,6 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
   const [pane, setPane] = useState<PhoneRunPane>("timeline");
   const [listOpen, setListOpen] = useState(false);
   const [detailsFor, setDetailsFor] = useState<string | null>(null);
-  /** The pass a timeline pass chip opened the step on (null: the latest). */
-  const [detailsPass, setDetailsPass] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     setDetailsFor(null);
@@ -427,8 +443,7 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
   }, [context.show]);
 
   const openStep = (nodeId: string, pass?: number): void => {
-    view.setPicked(nodeId);
-    setDetailsPass(pass ?? null);
+    view.pick(nodeId, pass);
     setDetailsFor(nodeId);
   };
 
@@ -441,7 +456,6 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
       setDetailsFor(focusedNode);
     }
     // Once per request (`seq`), not on every re-render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusedSeq]);
 
   /** "Open session": the sheets close first, or the step sheet would cover the chat it opens. */
@@ -452,7 +466,7 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
     return focusWorkflowSession(sessionId);
   };
   const detailsName = detailsFor ? (entry?.blocks[detailsFor]?.name ?? definition?.nodes.find((node) => node.id === detailsFor)?.name ?? "Step") : "";
-  const summary = entry?.summary ?? null;
+  const summary = entry?.summary ?? history.runs.find((run) => run.id === runId) ?? null;
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -461,8 +475,10 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
         {entry ? <Segmented label="Show the run as" options={PHONE_RUN_PANES} value={pane} onChange={setPane} /> : null}
       </div>
 
-      {!entry ? (
-        <NoRun loading={history.loading} failed={history.error !== null} hasRuns={history.runs.length > 0} onEditor={() => context.openEditor()} />
+      {!entry && runId ? (
+        <RunLoading error={view.runError} onRetry={view.reloadRun} />
+      ) : !entry ? (
+        <NoRun loading={history.loading} failed={history.error !== null} onEditor={() => context.openEditor()} />
       ) : pane === "canvas" ? (
         <div className="relative min-h-0 flex-1">
           {definition && overlay ? (
@@ -472,7 +488,9 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                 workflow={definition}
                 overlay={overlay}
                 readOnly
-                selection={{ nodeIds: view.blockId ? [view.blockId] : [], edgeIds: [] }}
+                // Only the block whose sheet is open: a tap on a connection reports the selected
+                // block again, and a tap on a selected block reports nothing.
+                selection={{ nodeIds: detailsFor ? [detailsFor] : [], edgeIds: [] }}
                 onSelectionChange={(next) => {
                   const id = next.nodeIds[next.nodeIds.length - 1];
                   if (id) openStep(id);
@@ -483,7 +501,7 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
               />
             </GateCanvasContext.Provider>
           ) : (
-            <RunLoading entry={entry} />
+            <RunLoading error={entry.error} onRetry={view.reloadRun} />
           )}
         </div>
       ) : (
@@ -560,7 +578,8 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
             nodeId={detailsFor}
             now={now}
             variant="sheet"
-            {...(detailsPass !== null ? { initialPass: detailsPass } : {})}
+            {...(view.pass !== null ? { initialPass: view.pass } : {})}
+            opened={view.opened}
             onOpenSession={openSession}
             onOpenRun={(id) => {
               setDetailsFor(null);
@@ -598,7 +617,7 @@ const RunPicker: React.FC<{
       <History size={15} aria-hidden className="text-neutral-500" />
     )}
     <span className="min-w-0 flex-1 truncate text-ui font-medium text-neutral-100">
-      {run ? `${startedByText(run)} · ${formatAgo(run.startedAt ?? run.queuedAt, now) || "now"}` : loading ? "Loading the runs" : "No runs yet"}
+      {run ? `${startedByText(run)} · ${relativeTime(run.startedAt ?? run.queuedAt, now) || "now"}` : loading ? "Loading the runs" : "No runs yet"}
     </span>
     {count > 1 ? (
       <span className="shrink-0 text-xs tabular-nums text-neutral-400">

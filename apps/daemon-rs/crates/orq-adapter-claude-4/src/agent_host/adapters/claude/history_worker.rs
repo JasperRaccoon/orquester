@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/history-worker.mjs
 //!
-//! Claude adapter: the native-history worker (spec §4.5 "Rollback").
+//! Claude adapter: the native-history worker.
 //!
 //! The SDK's history helpers (`get_session_messages`, `fork_session`) read the process env for `CLAUDE_CONFIG_DIR`. The agent host serves
 //! several accounts at once, so changing its own environment to read one thread's history would move every other thread's too. This is
@@ -236,7 +236,7 @@ async fn fork_history(session_id: &str, options: &Value, request: Option<&Claude
         return Ok(json::stringify(&fork_session(session_id, options).await?));
     };
     let transcripts = Rc::new(Transcripts::default());
-    let import = ImportSessionToStoreOptions { dir: dir.clone(), include_subagents: Some(false), batch_size: None };
+    let import = ImportSessionToStoreOptions { dir: dir.clone() };
     import_session_to_store(session_id, transcripts.clone(), import).await?;
     let history = SnapshotHistory { session_id, dir, transcripts };
     let (forked, answer) = match request {

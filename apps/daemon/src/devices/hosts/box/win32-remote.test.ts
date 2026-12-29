@@ -39,9 +39,7 @@ describe("Windows probe", () => {
     const probe = miniPc();
     assert.equal(probe.root, "C:/Users/user/.orquester/devices");
     assert.equal(probe.consoleUser, "DESKTOP-EXAMPLE\\user");
-    assert.deepEqual(probe.desktopSessions, [1]);
     assert.equal(probe.cpus, 16);
-    assert.equal(probe.node, null);
     assert.equal(probe.accel, null);
     assert.equal(whpxReady(probe), true);
     // The USB monitor's virtual adapter is no GPU to render on.
@@ -51,15 +49,14 @@ describe("Windows probe", () => {
 
   it("takes the JSON line among PowerShell's other output", () => {
     const probe = parseWindowsProbe(`#< CLIXML\r\n${fixture("probe-minipc.txt")}<Objs Version="1.1.0.1"></Objs>\r\n`);
-    assert.equal(probe.build, "19045");
+    assert.equal(probe.cpus, 16);
     assert.throws(() => parseWindowsProbe("#< CLIXML\r\n<Objs/>"), /no result/);
   });
 
   it("reads emulator -accel-check: usable, or the reason it is not", () => {
-    assert.deepEqual(parseAccelCheck(fixture("accel-check-kvm.txt")), { status: 0, message: "KVM (version 12) is installed and usable.", hypervisor: "kvm" });
+    assert.deepEqual(parseAccelCheck(fixture("accel-check-kvm.txt")), { status: 0, message: "KVM (version 12) is installed and usable." });
     const off = parseAccelCheck("accel:\r\n4\r\nWHPX is not installed or not enabled.\r\naccel\r\n");
     assert.equal(off.status, 4);
-    assert.equal(off.hypervisor, "whpx");
     assert.equal(whpxReady({ ...miniPc(), accel: off }), false);
   });
 
@@ -77,7 +74,11 @@ describe("Windows probe", () => {
     assert.match(signedIn[0]!.fix!, /Sign out of minipc and back in/);
     const nobody = windowsProbeProblems({ ...miniPc(), consoleUser: null }, { machine: "minipc", desktopSession: false, goldenGpu: null });
     assert.match(nobody[0]!.fix!, /automatic sign-in for user on minipc: run Sysinternals Autologon/);
+    // The helper is installed, but no session runs it.
+    assert.deepEqual(windowsProbeProblems({ ...miniPc(), consoleUser: null }, { machine: "minipc", desktopSession: true, goldenGpu: null }), nobody);
     assert.deepEqual(windowsProbeProblems(miniPc(), { machine: "minipc", desktopSession: false, goldenGpu: "angle_indirect" }), []);
+    // A `-gpu host` snapshot is no use without the session: its leases boot cold in another mode.
+    assert.equal(windowsProbeProblems(miniPc(), { machine: "minipc", desktopSession: false, goldenGpu: "host" })[0]?.code, "no-desktop-session");
   });
 });
 
@@ -129,10 +130,16 @@ describe("Windows GPU modes", () => {
     );
     assert.equal(worked.gpu, "swiftshader_indirect");
     assert.deepEqual(remembered, ["angle_indirect:true"]);
+  });
+
+  it("remembers no GPU failure when no mode works: the machine has another problem", async () => {
+    const plan = windowsGpuPlan({ desktopSession: true, gpu: radeon, failed: {}, emulatorRevision: "37.3.10" });
+    const remembered: string[] = [];
     await assert.rejects(
-      tryGpuModes(plan, async () => Promise.reject(new Error("no boot")), async () => undefined, new AbortController().signal),
-      /host: no boot; angle_indirect: no boot; swiftshader_indirect: no boot/
+      tryGpuModes(plan, async () => Promise.reject(new Error("KO: disk full")), async (attempt, failed) => void remembered.push(`${attempt.gpu}:${failed}`), new AbortController().signal),
+      /host: KO: disk full; angle_indirect: KO: disk full; swiftshader_indirect: KO: disk full/
     );
+    assert.deepEqual(remembered, []);
   });
 
   it("boots a lease from a -gpu host snapshot only with a desktop session, else cold with the service session's best mode", () => {

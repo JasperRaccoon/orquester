@@ -1,5 +1,5 @@
 /**
- * The provider-session binding's merge contract (§3.3, §4.1).
+ * The provider-session binding's merge contract.
  *
  * The whole point of the file is that a write which says nothing about the
  * cursor cannot erase it, so that is what most of this asserts.
@@ -40,7 +40,7 @@ const merge = (
     now: "2026-09-22T01:00:00.000Z"
   });
 
-describe("mergeSessionBinding (§3.3)", () => {
+describe("mergeSessionBinding", () => {
   it("an omitted field is UNCHANGED — the rule the cursor exists for", () => {
     const next = merge(base(), { status: "ready" });
     assert.deepEqual(next.resumeCursor, { resume: "sess-1" });
@@ -91,7 +91,7 @@ describe("mergeSessionBinding (§3.3)", () => {
   });
 });
 
-describe("the store's binding file (§8 rollback boundary)", () => {
+describe("the store's binding file (rollback boundary)", () => {
   const withStore = async (
     run: (input: { store: ReturnType<typeof createThreadStore>; rootDir: string }) => Promise<void>
   ): Promise<void> => {
@@ -145,6 +145,28 @@ describe("the store's binding file (§8 rollback boundary)", () => {
       try {
         assert.equal(await reader.loadBinding("t1"), null);
         assert.equal(reader.threadError("t1"), null, "an unreadable binding never errors the thread");
+      } finally {
+        reader.close();
+      }
+    });
+  });
+
+  it("a binding that cannot be read is read again, and no write replaces it meanwhile", async () => {
+    await withStore(async ({ store, rootDir }) => {
+      const write = (target: typeof store, patch: Parameters<typeof store.upsertSessionBinding>[0]["patch"]) =>
+        target.upsertSessionBinding({ threadId: "t1", adapter: "claude", patch });
+      await write(store, { resumeCursor: { resume: "sess-1" } });
+      // A directory in the file's place: every read of it fails, whoever runs the test.
+      const file = path.join(rootDir, "threads", "t1", BINDING_FILE_NAME);
+      await fsp.rename(file, `${file}.aside`);
+      await fsp.mkdir(file);
+      const reader = createThreadStore({ rootDir });
+      try {
+        await assert.rejects(reader.loadBinding("t1"), /EISDIR/);
+        await assert.rejects(write(reader, { status: "running" }), /EISDIR/);
+        await fsp.rmdir(file);
+        await fsp.rename(`${file}.aside`, file);
+        assert.deepEqual((await write(reader, { status: "running" })).resumeCursor, { resume: "sess-1" });
       } finally {
         reader.close();
       }

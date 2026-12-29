@@ -23,6 +23,7 @@ import assert from "node:assert/strict";
 import { foldSubagentActivities, type RuntimeEvent } from "@orquester/api/agent-chat";
 
 import { runtimeEventToActivities } from "../../ingestion/activities.ts";
+import { eventsOfType as only } from "../../ingestion/test-harness.ts";
 import type { SessionNotification } from "./acp/_generated/schema.ts";
 import { GrokNormalizer } from "./normalize.ts";
 
@@ -79,13 +80,6 @@ function envelope(update: Record<string, unknown>, meta: Record<string, unknown>
     update,
     _meta: { eventId: `${SESSION}-${counter}`, agentTimestampMs: 1790240400000 + counter, ...meta }
   };
-}
-
-function only<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Array<Extract<RuntimeEvent, { type: T }>> {
-  return events.filter((event): event is Extract<RuntimeEvent, { type: T }> => event.type === type);
 }
 
 function noWarnings(events: readonly RuntimeEvent[]): void {
@@ -664,7 +658,7 @@ test("a repeated spawn frame starts nothing twice; a finish naming no agent this
 
 test("a subagent_spawned without an id is one visible warning; a finish without one writes nothing", () => {
   // A known kind of frame missing the id every row keys on is a protocol
-  // change worth seeing (§10: never a silent drop); a finish without an id
+  // change worth seeing (never a silent drop); a finish without an id
   // names no agent to end.
   const r = rig();
   const events = [

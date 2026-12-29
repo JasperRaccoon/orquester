@@ -1,4 +1,4 @@
-// Automated workflows — starter templates (spec §7.1's empty state): the owner's own examples.
+// Automated workflows — starter templates (empty state): the owner's own examples.
 // `buildTemplate` answers a `CreateWorkflowRequest` the rail POSTs as is; every template is created
 // DISABLED, so nothing runs before the user has read it.
 //
@@ -10,31 +10,6 @@
 import type { CreateWorkflowRequest } from "./types.ts";
 
 export type WorkflowTemplateId = "nightly-agent" | "jira-fixer" | "release-reviewer";
-
-export interface WorkflowTemplateInfo {
-  id: WorkflowTemplateId;
-  title: string;
-  description: string;
-}
-
-export const WORKFLOW_TEMPLATES: readonly WorkflowTemplateInfo[] = [
-  {
-    id: "nightly-agent",
-    title: "Nightly agent task",
-    description: "Every night at 02:00, an agent tidies the project: failing tests, small fixes, clear commits."
-  },
-  {
-    id: "jira-fixer",
-    title: "Jira ticket fixer",
-    description:
-      "Every 15 minutes, read new Jira tickets; when there are any, Claude fixes them and the tickets move to Done."
-  },
-  {
-    id: "release-reviewer",
-    title: "Release-tag reviewer",
-    description: "When a v* tag is pushed, Codex reviews everything since the previous release."
-  }
-];
 
 export interface BuildTemplateOptions {
   /** The project the workflow targets (`<workspacesDir>/<ws>/<project>`). */

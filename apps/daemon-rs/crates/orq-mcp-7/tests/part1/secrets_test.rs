@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/tools/secrets.test.ts
 //!
-//! `request_secret` as the catalog serves it (unified MCP design 2026-10-15 §4 row 44, §12.5; design 2026-10-14 §5 "Secrets"), run through
-//! THE executor as a chat caller: strict arguments, each outcome's result, the value only in a provided answer's result (and named for the
-//! host's masking), the waiting call's signal and delivery promise handed to the port.
+//! `request_secret` as the catalog serves it, run through THE executor as a chat caller: strict
+//! arguments, each outcome's result, the value only in a provided answer's result (and named
+//! for the host's masking), the waiting call's signal and delivery promise handed to the port.
 use crate::support::*;
 use mcp_sdk::types::CallToolResult;
 use orq_agent_host_session_tools_2::agent_host::session_tools::secret_values_of;

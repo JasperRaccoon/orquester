@@ -1,13 +1,13 @@
 /**
  * Auth routes of both transports (`authRoutes`, `@orquester/api`):
  *
- * - `info` and `login` are public on the remote transport (the bearer hook lets them through);
- *   everything else is gated there like any `/api` route. Over the unix socket all of them work
- *   without a token, and there is no "current" session.
+ * - `info`, `login` and `secondFactorLogin` are public on the remote transport (the bearer hook lets
+ *   them through); everything else is gated there like any `/api` route. Over the unix socket all of
+ *   them work without a token, and there is no "current" session.
  * - `login` and `verifyPassword` bcrypt-check a password. Each wrong guess counts against the
  *   per-IP password throttle (no burst collapse), and one IP runs at most one check at a time, so
  *   parallel guesses cannot outrun the count.
- * - Second factor (design 2026-11-22-login-second-factor): while it is on, a correct password at
+ * - Second factor: while it is on, a correct password at
  *   `login` (remote transport) answers a challenge, and `secondFactorLogin` trades the challenge
  *   plus a code for the token. Wrong codes have their own counters, which a correct password never
  *   clears: per IP (5 → 15 min doubling to 24 h), across every IP ({@link GLOBAL_CODE_MAX_FAILS}),
@@ -45,7 +45,7 @@ import {
   type VerifyPasswordResponse
 } from "@orquester/api";
 
-import { AuthSessionsUnavailableError, StalePasswordError, cleanLabel, deviceLabelFromUserAgent, type AuthSessionStore, type VerifiedAuthSession } from "./sessions.ts";
+import { AuthRevocationNotSavedError, AuthSessionsUnavailableError, StalePasswordError, cleanLabel, deviceLabelFromUserAgent, type AuthSessionStore, type VerifiedAuthSession } from "./sessions.ts";
 import { SecondFactorUnavailableError, type SecondFactorStore } from "./second-factor.ts";
 import { LoginThrottle, clientIp } from "./throttle.ts";
 import { generateTotpSecret, otpauthUri } from "./totp.ts";
@@ -69,7 +69,8 @@ const CHALLENGE_MAX_ATTEMPTS = 5;
 const CHALLENGES_PER_IP_MAX = 3;
 /**
  * Pending challenges kept at most (a memory bound): past it, the oldest challenge of the IP with
- * the most goes, so a flood from other addresses never evicts the owner's.
+ * the most goes. Among IPs that tie, the one in the middle by age: a flood from other addresses
+ * never evicts a challenge that was there before it, nor soon one that came during it.
  */
 const CHALLENGES_MAX = 256;
 /** Wrong sign-in codes from every IP together that lock all public code entry (15 min doubling). */
@@ -320,12 +321,23 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       const counts = new Map<string, number>();
       for (const challenge of challenges.values()) counts.set(challenge.ip, (counts.get(challenge.ip) ?? 0) + 1);
       const most = Math.max(...counts.values());
-      evictOldestOf([...challenges.values()].find((challenge) => counts.get(challenge.ip) === most)!.ip);
+      const busiest = [...counts.keys()].filter((from) => counts.get(from) === most);
+      evictOldestOf(busiest[busiest.length >> 1]!);
     }
     const token = randomBytes(32).toString("base64url");
     const expiresAt = at + CHALLENGE_TTL_MS;
     challenges.set(challengeKey(token), { ip, passwordHash, label, expiresAt, attempts: 0 });
     return { secondFactorRequired: true, challenge: token, expiresAt: new Date(expiresAt).toISOString() };
+  };
+
+  /** Run `action`; a revocation the disk refused answers 500 with its message. */
+  const orNotSaved = async (reply: FastifyReply, action: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      return await action();
+    } catch (error) {
+      if (!(error instanceof AuthRevocationNotSavedError)) throw error;
+      return reply.code(500).send({ code: authErrorCodes.revocationNotSaved, message: error.message });
+    }
   };
 
   app.get(authRoutes.info, async () => {
@@ -500,10 +512,12 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     })
   );
 
-  app.post(authRoutes.logout, async (request, reply) => {
-    if (request.authSession) await deps.store.revoke(request.authSession.id);
-    return reply.code(204).send();
-  });
+  app.post(authRoutes.logout, async (request, reply) =>
+    orNotSaved(reply, async () => {
+      if (request.authSession) await deps.store.revoke(request.authSession.id);
+      return reply.code(204).send();
+    })
+  );
 
   app.post<{ Body: VerifyPasswordRequest }>(authRoutes.verifyPassword, async (request, reply): Promise<VerifyPasswordResponse | void> => {
     const password = (request.body as Partial<VerifyPasswordRequest> | undefined)?.password;
@@ -522,16 +536,20 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     sessions: deps.store.list(request.authSession?.id ?? null)
   }));
 
-  app.post(authRoutes.revokeOthers, async (request): Promise<RevokeAuthSessionsResponse> => ({
-    revoked: await deps.store.revokeAllExcept(request.authSession?.id ?? null)
-  }));
+  app.post(authRoutes.revokeOthers, async (request, reply) =>
+    orNotSaved(reply, async (): Promise<RevokeAuthSessionsResponse> => ({
+      revoked: await deps.store.revokeAllExcept(request.authSession?.id ?? null)
+    }))
+  );
 
-  app.delete<{ Params: { id: string } }>(`${authRoutes.sessions}/:id`, async (request, reply) => {
-    if (!(await deps.store.revoke(request.params.id))) {
-      return reply.code(404).send({ code: "NOT_FOUND", message: "No such session." });
-    }
-    return reply.code(204).send();
-  });
+  app.delete<{ Params: { id: string } }>(`${authRoutes.sessions}/:id`, async (request, reply) =>
+    orNotSaved(reply, async () => {
+      if (!(await deps.store.revoke(request.params.id))) {
+        return reply.code(404).send({ code: "NOT_FOUND", message: "No such session." });
+      }
+      return reply.code(204).send();
+    })
+  );
 
   app.post<{ Body: CreateApiTokenRequest }>(authRoutes.tokens, async (request, reply): Promise<AuthIssuedTokenResponse | void> => {
     const label = (request.body as Partial<CreateApiTokenRequest> | undefined)?.label;

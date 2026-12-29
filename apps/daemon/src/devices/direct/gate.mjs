@@ -1,8 +1,8 @@
 /**
- * The stream gate (tailnet machines spec 2026-11-22 §4.5): a small server the daemon runs on the
+ * The stream gate: a small server the daemon runs on the
  * owner's own device machines, in front of the device hub, so the owner's viewer can stream from
  * the machine directly instead of through the daemon. Plain JavaScript on Node's standard library
- * only (types in `gate.d.mts`); the daemon uploads it with `hub-paths.mjs` beside it and starts it
+ * only; the daemon uploads it with `hub-paths.mjs` beside it and starts it
  * as a detached `orq-agent` process (`machine-gate.ts`).
  *
  * - Listens on `0.0.0.0:<port>` (the LAN route; `tailscale serve` on the machine proxies its HTTPS
@@ -45,7 +45,7 @@ export const IDENTITY_PATH = "/.well-known/orquester/device-host";
 /** Must equal `DEVICE_STREAM_TICKET_PARAM`. */
 export const TICKET_PARAM = "ticket";
 /** The daemon's control routes. */
-export const CONTROL_PREFIX = "/.orq/gate/";
+const CONTROL_PREFIX = "/.orq/gate/";
 
 const TICKET_VERSION = "t1";
 const MAX_TICKET_CHARS = 2048;
@@ -118,7 +118,7 @@ function isPrivateIpv4(address) {
 }
 
 /** The machine's LAN IPv4 addresses (private ranges on physical-looking interfaces), at most three. */
-export function lanAddresses(interfaces) {
+function lanAddresses(interfaces) {
   const found = [];
   for (const [name, entries] of Object.entries(interfaces)) {
     if (NOT_LAN.test(name)) continue;
@@ -140,7 +140,7 @@ function processAlive(pid) {
 }
 
 /** The running hub's port and token from its state dir (`server-<port>.json`, 0600), newest live one first; null when none runs. */
-export function readHubState(dir) {
+function readHubState(dir) {
   let names;
   try {
     names = readdirSync(dir);
@@ -172,7 +172,7 @@ export function readHubState(dir) {
  * data message's first frame, `onMessage(opcode, fin, text)` — `text` is the unmasked payload of a
  * small unfragmented text frame, else null. Continuations and control frames are skipped.
  */
-export class FrameScanner {
+class FrameScanner {
   constructor(onMessage, inspectMax = INSPECT_MAX_BYTES) {
     this.onMessage = onMessage;
     this.inspectMax = inspectMax;
@@ -354,7 +354,7 @@ export function createStreamGate(options) {
     return json(res, 404, { code: "NOT_FOUND" });
   };
 
-  /** The ticket check every hub request passes: null when allowed, else the refusal (status, code). */
+  /** The ticket check every hub request passes: { cors } when allowed, else { refusal: { status, code } }. */
   const admit = (url, device, originHeader) => {
     const verdict = verifyStreamTicket(options.secret, url.searchParams.get(TICKET_PARAM), { hostId: identity.hostId, device, now: now() });
     if (!verdict.ok) return { refusal: { status: 403, code: `TICKET_${verdict.reason.toUpperCase()}` } };

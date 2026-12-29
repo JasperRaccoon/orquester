@@ -4,8 +4,7 @@ import { KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS, KNOWLEDGE_GRAPH_UPDATE_LIST_MAX 
 
 import { legalGraph, updatePreview } from "./fixtures.test-helpers.ts";
 import { parseApplyKnowledgeGraphUpdateResponse, parseKnowledgeGraphUpdatePreview } from "./validate.ts";
-import { ApiClient } from "../api-client.ts";
-import type { TransportRequest, Transporter } from "../transporter.ts";
+import { fakeClient } from "./fake-client.test-helpers.ts";
 
 /** The preview as JSON, with `edit` applied to a copy of it. */
 const wire = (edit: (raw: Record<string, any>) => void = () => undefined): Record<string, any> => {
@@ -88,49 +87,38 @@ describe("an applied update's answer", () => {
 });
 
 describe("the client's graph file calls", () => {
-  const fake = () => {
-    const sent: TransportRequest[] = [];
-    let answer: { status: number; data: unknown } = { status: 200, data: null };
-    const transporter = {
-      kind: "fake",
-      request: async (req: TransportRequest) => (sent.push(req), { status: answer.status, ok: answer.status < 400, data: answer.data }),
-      openStream: () => ({ close: () => undefined })
-    } as unknown as Transporter;
-    return { client: new ApiClient({ id: "c1" } as never, transporter), sent, answer: (next: { status: number; data: unknown }) => (answer = next) };
-  };
-
   it("an import asks to be offered an update, and answers a new graph or the offer", async () => {
-    const { client, sent, answer } = fake();
+    const { client, requests, answer } = fakeClient();
     const graph = legalGraph({ id: "kg_imp0000000", name: "Main (2)" });
-    answer({ status: 201, data: { graph, imported: { entries: 144, collections: 6, concepts: 3314 } } });
+    answer({ graph, imported: { entries: 144, collections: 6, concepts: 3314 } }, 201);
     assert.deepEqual(await client.importKnowledgeGraph(new Uint8Array(4).buffer), { kind: "imported", graph, imported: { entries: 144, collections: 6, concepts: 3314 } });
-    assert.deepEqual(sent[0]!.query, { offerUpdate: "1" });
+    assert.deepEqual(requests[0]!.query, { offerUpdate: "1" });
 
-    answer({ status: 200, data: { update: wire() } });
+    answer({ update: wire() });
     assert.deepEqual(await client.importKnowledgeGraph(new Uint8Array(4).buffer), { kind: "update", preview: updatePreview() });
 
     // An offer this build cannot read is not taken for a new graph.
-    answer({ status: 200, data: { update: wire((raw) => delete raw.outcomes) } });
+    answer({ update: wire((raw) => delete raw.outcomes) });
     await assert.rejects(client.importKnowledgeGraph(new Uint8Array(4).buffer), /cannot read/);
 
     // A daemon from before updates ignores the flag and still refuses a graph already here.
-    answer({ status: 409, data: { code: "KNOWLEDGE_GRAPH_EXISTS", message: "This graph is already on this server." } });
+    answer({ code: "KNOWLEDGE_GRAPH_EXISTS", message: "This graph is already on this server." }, 409);
     await assert.rejects(client.importKnowledgeGraph(new Uint8Array(4).buffer), (error: { status?: number; body?: { code?: string } }) => error.status === 409 && error.body?.code === "KNOWLEDGE_GRAPH_EXISTS");
   });
 
   it("applies a preview to its copy, and cancels one", async () => {
-    const { client, sent, answer } = fake();
+    const { client, requests, answer } = fakeClient();
     const graph = legalGraph({ id: "kg_imp0000000", name: "Main (2)" });
-    answer({ status: 200, data: { graph, mode: "mirror", applied: { added: 1, updated: 0, removed: 0, linking: 0 } } });
+    answer({ graph, mode: "mirror", applied: { added: 1, updated: 0, removed: 0, linking: 0 } });
     const done = await client.applyKnowledgeGraphUpdate("kg_imp0000000", { previewId: "kgu_preview01", mode: "mirror" });
     assert.equal(done.mode, "mirror");
-    assert.deepEqual([sent[0]!.method, sent[0]!.path, sent[0]!.body], ["POST", "/api/knowledge/graphs/kg_imp0000000/update", { previewId: "kgu_preview01", mode: "mirror" }]);
+    assert.deepEqual([requests[0]!.method, requests[0]!.path, requests[0]!.body], ["POST", "/api/knowledge/graphs/kg_imp0000000/update", { previewId: "kgu_preview01", mode: "mirror" }]);
 
-    answer({ status: 200, data: { graph } });
+    answer({ graph });
     await assert.rejects(client.applyKnowledgeGraphUpdate("kg_imp0000000", { previewId: "kgu_preview01", mode: "keep-own" }), /cannot read/);
 
-    answer({ status: 204, data: undefined });
+    answer(undefined, 204);
     await client.cancelKnowledgeGraphUpdate("kg_imp0000000", "kgu_preview01");
-    assert.deepEqual([sent[2]!.method, sent[2]!.path], ["DELETE", "/api/knowledge/graphs/kg_imp0000000/update/kgu_preview01"]);
+    assert.deepEqual([requests[2]!.method, requests[2]!.path], ["DELETE", "/api/knowledge/graphs/kg_imp0000000/update/kgu_preview01"]);
   });
 });

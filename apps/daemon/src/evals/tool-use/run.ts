@@ -17,7 +17,7 @@ import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
 
 import { buildClaudeQueryOptions } from "../../agent-host/adapters/claude/launch.ts";
 import { resolveAccount, type EvalAccount } from "./accounts.ts";
-import { loadCases, ToolUseCase } from "./case.ts";
+import { loadCaseFiles, loadCases, type ToolUseCase } from "./case.ts";
 import { bareToolName, casePasses, failedEarly, gradeSample, type RecordedCall } from "./grade.ts";
 import { buildTranscript, claudeProjectSlug, claudeTranscriptPath } from "./history.ts";
 import { nativePolicy, printing } from "./policy.ts";
@@ -25,6 +25,8 @@ import { simulateShell, type ShellEntry } from "./shell-sim.ts";
 import { advertisedFor, buildStubServer } from "./stub.ts";
 
 const RESULT_CLIP = 2_000;
+/** How long a sample stopped early may take to report its cost before it is killed. */
+const STOP_GRACE_MS = 15_000;
 
 /** A tool_result's content as text. */
 const resultText = (content: unknown): string =>
@@ -68,6 +70,13 @@ export interface SampleResult {
   error?: string;
 }
 
+/** A flag's count: a whole number of at least 1. */
+function countFlag(name: string, value: string): number {
+  const count = Number(value);
+  if (!Number.isSafeInteger(count) || count < 1) throw new Error(`--${name} takes a whole number of at least 1, not ${value}`);
+  return count;
+}
+
 async function readFlags(argv: string[]): Promise<Flags> {
   const { values } = parseArgs({
     args: argv,
@@ -87,7 +96,7 @@ async function readFlags(argv: string[]): Promise<Flags> {
       context: { type: "boolean", default: false }
     }
   });
-  let cases = values.cases !== undefined ? await loadCasesFile(values.cases) : await loadCases(CASES_DIR);
+  let cases = values.cases !== undefined ? await loadCaseFiles([values.cases]) : await loadCases(CASES_DIR);
   if (values.case !== undefined) {
     const ids = new Set(values.case.split(",").map((id) => id.trim()));
     const unknown = [...ids].filter((id) => !cases.some((testCase) => testCase.id === id));
@@ -102,21 +111,14 @@ async function readFlags(argv: string[]): Promise<Flags> {
     model: values.model!,
     ...(effort !== undefined ? { effort } : {}),
     cases,
-    samples: Math.max(1, Number(values.samples)),
-    concurrency: Math.max(1, Number(values.concurrency)),
-    maxTurns: Math.max(1, Number(values["max-turns"])),
+    samples: countFlag("samples", values.samples!),
+    concurrency: countFlag("concurrency", values.concurrency!),
+    maxTurns: countFlag("max-turns", values["max-turns"]!),
     ...(values.out !== undefined ? { out: values.out } : {}),
     ...(values.baseline !== undefined ? { baseline: values.baseline } : {}),
     dryRun: values["dry-run"]!,
     context: values.context!
   };
-}
-
-async function loadCasesFile(path: string): Promise<ToolUseCase[]> {
-  return (await readFile(path, "utf8"))
-    .split("\n")
-    .filter((line) => line.trim().length > 0)
-    .map((line) => ToolUseCase.parse(JSON.parse(line)));
 }
 
 const bytes = (value: unknown) => Buffer.byteLength(typeof value === "string" ? value : JSON.stringify(value), "utf8");
@@ -166,8 +168,11 @@ async function runSample(testCase: ToolUseCase, sample: number, flags: Flags, ac
   const pending = new Map<string, RecordedCall>();
   let finalText = "";
   let costUsd = 0;
+  let shellCostUsd = 0;
   let stoppedEarly = false;
   let error: string | undefined;
+  const abort = new AbortController();
+  let stopTimer: NodeJS.Timeout | undefined;
   try {
     for (const [path, content] of Object.entries(testCase.setup.files)) {
       const target = join(cwd, path);
@@ -191,15 +196,29 @@ async function runSample(testCase: ToolUseCase, sample: number, flags: Flags, ac
     const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !AUTH_ENV.includes(entry[0])));
     env.CLAUDE_CONFIG_DIR = account.home;
 
-    const abort = new AbortController();
     const shellHistory: ShellEntry[] = [];
     const files = Object.keys(testCase.setup.files);
+    const refusal = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
     const guard: HookCallback = async (input) => {
       if (input.hook_event_name !== "PreToolUse") return {};
       const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
       const decision = nativePolicy(testCase, input.tool_name, toolInput, cwd);
+      if (stoppedEarly) return refusal("The sample is over.");
       if (decision.decision === "simulate") {
-        const output = await simulateShell({ testCase, cwd, files, history: shellHistory, command: decision.command, env, executable, signal: abort.signal }).catch(() => "");
+        let output: string;
+        try {
+          const answer = await simulateShell({ testCase, cwd, files, history: shellHistory, command: decision.command, env, executable, signal: abort.signal });
+          output = answer.output;
+          shellCostUsd += answer.costUsd;
+        } catch (caught) {
+          // A machine that did not answer says nothing about the agent: the sample is errored, not graded.
+          const reason = `Shell simulator: ${caught instanceof Error ? caught.message : String(caught)}`;
+          if (!stoppedEarly && !abort.signal.aborted) {
+            error = reason;
+            abort.abort();
+          }
+          return refusal(reason);
+        }
         shellHistory.push({ command: decision.command, output });
         return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: printing(toolInput, output) } };
       }
@@ -247,7 +266,11 @@ async function runSample(testCase: ToolUseCase, sample: number, flags: Flags, ac
 
     const stream = query({ prompt: testCase.prompt, options });
     for await (const message of stream as AsyncIterable<SDKMessage>) {
-      if (message.type === "assistant" && message.parent_tool_use_id === null) {
+      if (message.type === "result") {
+        costUsd = message.total_cost_usd;
+      } else if (stoppedEarly) {
+        continue;
+      } else if (message.type === "assistant" && message.parent_tool_use_id === null) {
         const blocks = message.message.content as { type: string; id?: string; text?: string; name?: string; input?: unknown }[];
         const text = blocks.filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n");
         if (text.trim().length > 0) finalText = text;
@@ -259,21 +282,22 @@ async function runSample(testCase: ToolUseCase, sample: number, flags: Flags, ac
         }
         if (failedEarly(testCase.expect, { calls, finalText })) {
           stoppedEarly = true;
-          abort.abort();
-          break;
+          // Interrupted, not killed: the turn then still ends with a result, the only message that says what it cost.
+          stopTimer = setTimeout(() => abort.abort(), STOP_GRACE_MS);
+          stream.interrupt().catch(() => abort.abort());
         }
       } else if (message.type === "user" && message.parent_tool_use_id === null && Array.isArray(message.message.content)) {
         for (const block of message.message.content as { type: string; tool_use_id?: string; content?: unknown }[]) {
           const call = block.type === "tool_result" && block.tool_use_id !== undefined ? pending.get(block.tool_use_id) : undefined;
           if (call !== undefined) call.result = resultText(block.content).slice(0, RESULT_CLIP);
         }
-      } else if (message.type === "result") {
-        costUsd = message.total_cost_usd;
       }
     }
   } catch (caught) {
-    if (!stoppedEarly) error = caught instanceof Error ? caught.message : String(caught);
+    if (!stoppedEarly && error === undefined) error = caught instanceof Error ? caught.message : String(caught);
   } finally {
+    clearTimeout(stopTimer);
+    abort.abort();
     await rm(cwd, { recursive: true, force: true });
     await rm(projectDir, { recursive: true, force: true });
   }
@@ -289,7 +313,7 @@ async function runSample(testCase: ToolUseCase, sample: number, flags: Flags, ac
     stoppedEarly,
     calls,
     finalText,
-    costUsd,
+    costUsd: costUsd + shellCostUsd,
     durationMs: Date.now() - started,
     ...(error !== undefined ? { error } : {})
   };

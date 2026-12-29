@@ -105,13 +105,10 @@ function readEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry
 /** Trigger a browser "Save as" for an in-memory blob. */
 export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+  downloadUrl(url, filename);
+  // Long after the browser has read it: some start the download a task or more
+  // after the click, and a revoked URL saves nothing.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /**

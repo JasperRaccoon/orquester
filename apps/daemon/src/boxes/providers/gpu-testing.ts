@@ -5,11 +5,12 @@
  */
 
 import { readFileSync } from "node:fs";
-import type { Mock, TestContext } from "node:test";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { BoxBootstrap, ProviderCallOptions, ProviderCreateRequest } from "../contracts.ts";
+import type { BoxBootstrap, ProviderCreateRequest } from "../contracts.ts";
+
+export { installFetch as callOptions } from "./fixtures/vm-replay.ts";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -76,15 +77,6 @@ export function routedFetch(routes: Route[]): { fetch: typeof fetch; seen: SeenR
     });
   }) as typeof fetch;
   return { fetch: stub, seen };
-}
-
-const fetchMocks = new WeakMap<TestContext, Mock<typeof fetch>>();
-
-export function callOptions(t: TestContext, fetchStub: typeof fetch): ProviderCallOptions {
-  const mocked = fetchMocks.get(t);
-  if (mocked) mocked.mock.mockImplementation(fetchStub);
-  else fetchMocks.set(t, t.mock.method(globalThis, "fetch", fetchStub));
-  return { signal: AbortSignal.timeout(10_000) };
 }
 
 export const SAMPLE_BOOTSTRAP: BoxBootstrap = {

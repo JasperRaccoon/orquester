@@ -139,7 +139,7 @@ pub fn usage_limit_notice_of(items: &[ThreadItem], turns: &[Turn]) -> Option<Thr
             activity_id: activity.id.clone(),
             turn_id: activity.turn_id.clone(),
             resets_at,
-            message: str16::slice(&message, 0, 500).into_owned(),
+            message: message[..str16::byte_index(&message, 500)].to_owned(),
             at: activity.created_at.clone(),
             parked: own.is_some_and(|turn| matches!(turn.state, TurnState::Running | TurnState::Pending)),
             kind,
@@ -173,6 +173,15 @@ rt::string_enum! {
     }
 }
 
+/// The schedule a [`ChatUsageLimitAction`] replaced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatUsageLimitSchedule {
+    pub auto_resume: ChatAutoResumeStatus,
+    #[serde(default, deserialize_with = "lenient")]
+    pub resume_at: Option<String>,
+}
+
 /// The resume or account switch the daemon is carrying out, persisted before its side effects.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -189,6 +198,9 @@ pub struct ChatUsageLimitAction {
     /// Started by the daemon (a scheduled resume, an automatic failover), not by the user.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub automatic: Option<bool>,
+    /// The schedule the action replaced, which stands again when the action does not go out. Absent on a record written before it was kept.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<ChatUsageLimitSchedule>,
 }
 
 /// A limited chat's recovery state (`SessionSummary.usageLimit`). Persisted on the tab record (`sessions.json`), so a daemon
@@ -264,34 +276,6 @@ rt::string_enum! {
         Switch = "switch",
         DismissFailover = "dismiss-failover",
     }
-}
-
-/// The actions of `agent_chat_routes::usage_limit`.
-pub const USAGE_LIMIT_ACTIONS: &[UsageLimitAction] = UsageLimitAction::ALL;
-
-/// `POST …/usage-limit/auto-resume`: arm or cancel the automatic resume.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimitAutoResumeRequest {
-    pub armed: bool,
-}
-
-/// `POST …/usage-limit/resume`: send the continue message now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimitResumeRequest {
-    /// Client-minted; a retry with the same id never sends twice.
-    pub command_id: String,
-}
-
-/// `POST …/usage-limit/switch`: move the chat to another account of its family and continue. Without `account_id` the daemon
-/// picks the best account (the workflows' least-used selection).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimitSwitchRequest {
-    pub command_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account_id: Option<String>,
 }
 
 /// Every usage-limit action answers the chat's state after it.

@@ -1,6 +1,6 @@
 /**
- * Checkpoints — the git runner for a repository in a box (spec 2026-10-19
- * §8.5): the same bounded runner (`git.ts`: permits, timeouts, output caps,
+ * Checkpoints — the git runner for a repository in a box:
+ * the same bounded runner (`git.ts`: permits, timeouts, output caps,
  * transient retries), with each git child started in the box through
  * `orq-agent` and the capture's few file operations sent there too. The
  * hidden refs therefore live in the box's repository, beside its checkout.
@@ -11,7 +11,10 @@
  * else is the box's own.
  */
 
+import { readFile } from "node:fs/promises";
+
 import { hostToBoxPath, type BoxPathMap } from "@orquester/api";
+import { boxesStorePath } from "@orquester/config";
 
 import type { BoxConnection } from "../../boxes/contracts.ts";
 import { spawnBoxChild } from "../boxes/remote-child.ts";
@@ -20,6 +23,19 @@ import { createGitRunner, type GitRunner } from "./git.ts";
 /** A path the service or git named, as the box knows it. */
 function boxPath(paths: BoxPathMap, path: string): string {
   return path.startsWith("/") ? hostToBoxPath(paths, path) : path;
+}
+
+/**
+ * Whether the box is gone for good, and every ref in its repositories with it: its record in
+ * `boxes.json` says `destroyed` or was pruned. False when the file does not read.
+ */
+export async function isBoxGone(appdir: string, boxId: string): Promise<boolean> {
+  try {
+    const { boxes } = JSON.parse(await readFile(boxesStorePath(appdir), "utf8")) as { boxes: Record<string, { state?: unknown }> };
+    return !Object.hasOwn(boxes, boxId) || boxes[boxId]?.state === "destroyed";
+  } catch {
+    return false;
+  }
 }
 
 export function createBoxGitRunner(input: {
@@ -39,7 +55,7 @@ export function createBoxGitRunner(input: {
         connection,
         command: "git",
         args,
-        env,
+        env: env.GIT_INDEX_FILE === undefined ? env : { ...env, GIT_INDEX_FILE: boxPath(paths, env.GIT_INDEX_FILE) },
         envUnset: unset,
         cwd: boxPath(paths, cwd)
       }),

@@ -1,5 +1,5 @@
 /**
- * The MCP Apps bridge's host side (spec 2026-10-14 §3): every method an app
+ * The MCP Apps bridge's host side: every method an app
  * may send, the replay of the original call, and the bounds. Cases derived
  * from T3 Code (MIT): `packages/client-runtime/src/mcpApps/host.test.ts`.
  */

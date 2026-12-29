@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -17,7 +16,7 @@ import {
 } from "./leftover-processes.ts";
 import { spawnProviderChild } from "./spawn.ts";
 import { LIFELINE_ARGV0, LIFELINE_SCRIPT } from "./lifeline.ts";
-import { drain, mockProc } from "./leftover-processes.testing.ts";
+import { drain, isRunning, mockProc } from "./leftover-processes.testing.ts";
 
 function environ(vars: Record<string, string>): string {
   return `${Object.entries(vars).map(([key, value]) => `${key}=${value}`).join("\0")}\0`;
@@ -275,17 +274,6 @@ test("the CLI's lifeline watcher is never a helper, nor taken by a sweep of its 
 // ---------------------------------------------------------------------------
 // The real /proc
 
-/** Whether `pid` is a live (non-zombie) process. */
-function alive(pid: number): boolean {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "latin1");
-    const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
-    return state !== "Z" && state !== "X";
-  } catch {
-    return false;
-  }
-}
-
 /** The `name:pid` lines a process tree prints once each member is in place, by name. */
 function announced(stream: NodeJS.ReadableStream, names: readonly string[]): Promise<Map<string, number>> {
   return new Promise((resolve, reject) => {
@@ -363,11 +351,11 @@ test("the real /proc: a recorded session's members are stopped, a daemon and a s
     });
     const result = await stopLeftoverProcesses({ launchId, sessions, graceMs: 300 });
     assert.equal(result.found, 3, "the shell and its two members");
-    assert.equal(alive(pids.get("shell")!), false);
-    assert.equal(alive(pids.get("polite")!), false, "SIGTERM stopped it");
-    assert.equal(alive(pids.get("stubborn")!), false, "SIGKILL after the grace stopped the one ignoring SIGTERM");
-    assert.equal(alive(pids.get("daemon")!), true, "a process that daemonized into a session of its own is spared");
-    assert.equal(alive(stranger.pid!), true, "another launch's process is never touched");
+    assert.equal(isRunning(pids.get("shell")!), false);
+    assert.equal(isRunning(pids.get("polite")!), false, "SIGTERM stopped it");
+    assert.equal(isRunning(pids.get("stubborn")!), false, "SIGKILL after the grace stopped the one ignoring SIGTERM");
+    assert.equal(isRunning(pids.get("daemon")!), true, "a process that daemonized into a session of its own is spared");
+    assert.equal(isRunning(stranger.pid!), true, "another launch's process is never touched");
   } finally {
     for (const pid of all) {
       try {
@@ -379,7 +367,7 @@ test("the real /proc: a recorded session's members are stopped, a daemon and a s
   }
 });
 
-test("an adopting host stops the CLI another host left for the thread, and nothing of another thread (host updates P2.3 R17)", {
+test("an adopting host stops the CLI another host left for the thread, and nothing of another thread (host updates)", {
   skip: process.platform !== "linux"
 }, async () => {
   /** A stand-in CLI through the real lifeline, in its own group; answers once it runs. */
@@ -393,15 +381,17 @@ test("an adopting host stops the CLI another host left for the thread, and nothi
     await new Promise<void>((resolve) => child.stdout.once("data", () => resolve()));
     return child;
   };
-  const left = await launch("adopted-thread");
-  const other = await launch("another-thread");
+  // Of this run alone: the scan reads every process of the machine.
+  const adopted = `adopted-thread-${randomUUID()}`;
+  const left = await launch(adopted);
+  const other = await launch(`another-thread-${randomUUID()}`);
   try {
-    const swept = await stopThreadProviderGroups("adopted-thread", { graceMs: 2_000 });
+    const swept = await stopThreadProviderGroups(adopted, { graceMs: 2_000 });
     assert.equal(swept.found, 1, "the CLI, found through its lifeline watcher");
     const ended = await left.exited;
     assert.equal(ended.kind, "signal");
     assert.equal(other.hasExited(), false, "another thread's CLI runs on");
-    assert.deepEqual(await stopThreadProviderGroups("adopted-thread"), { found: 0, terminated: 0, killed: 0 });
+    assert.deepEqual(await stopThreadProviderGroups(adopted), { found: 0, terminated: 0, killed: 0 });
   } finally {
     await left.kill("SIGKILL");
     await other.kill("SIGKILL");

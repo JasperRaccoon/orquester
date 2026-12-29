@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { type KnowledgeSettings, knowledgeRoutes } from "@orquester/api";
 import { PluginsError } from "../plugins/errors.ts";
-import { KnowledgeSettingsError, type KnowledgeSettingsService } from "./settings.ts";
+import type { KnowledgeSettingsService } from "./settings.ts";
 import { KnowledgeError, knowledgeFrameworkError } from "./store/errors.ts";
 
 export interface KnowledgeSettingsRoutesDeps {
@@ -28,7 +28,7 @@ function registerSettingsRoutes(app: FastifyInstance, deps: KnowledgeSettingsRou
   const { settings } = deps;
   const logger = deps.logger ?? console;
   const fail = (reply: FastifyReply, error: unknown): FastifyReply => {
-    if (error instanceof KnowledgeSettingsError || error instanceof PluginsError || error instanceof KnowledgeError) {
+    if (error instanceof PluginsError || error instanceof KnowledgeError) {
       return reply.code(error.status).send({ code: error.code, message: error.message });
     }
     logger.error("knowledge: a settings request failed", error);

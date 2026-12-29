@@ -30,20 +30,6 @@ pub struct ZlibOptions {
     pub window_bits: Option<i32>,
     /// -1..=9 (-1, which is 6).
     pub level: Option<i32>,
-    /// 1..=9 (8).
-    pub mem_level: Option<i32>,
-    /// `Z_DEFAULT_STRATEGY`..=`Z_FIXED`.
-    pub strategy: Option<i32>,
-    /// A preset dictionary (deflate/inflate and zstd; refused for brotli).
-    pub dictionary: Option<Vec<u8>>,
-    /// One-shot functions only: more output than this is `ERR_BUFFER_TOO_LARGE`.
-    pub max_output_length: Option<u64>,
-    /// Bytes after the compressed data are `ERR_TRAILING_JUNK_AFTER_STREAM_END`.
-    pub reject_garbage_after_end: bool,
-    /// Brotli and zstd: `(BROTLI_PARAM_QUALITY, 5)`, `(ZSTD_c_compressionLevel, 3)`, …
-    pub params: Vec<(i32, i32)>,
-    /// zstd compression: the total input size.
-    pub pledged_src_size: Option<u64>,
 }
 impl ZlibOptions {
     /// `{ level }`.
@@ -53,10 +39,6 @@ impl ZlibOptions {
     /// `{ flush }`.
     pub fn flush(flush: i32) -> Self {
         Self { flush: Some(flush), ..Self::default() }
-    }
-    /// `{ params }` (brotli, zstd).
-    pub fn params(params: &[(i32, i32)]) -> Self {
-        Self { params: params.to_vec(), ..Self::default() }
     }
 }
 
@@ -99,12 +81,6 @@ fn zstd_code_name(code: i32) -> &'static str {
         ZSTD_error_noForwardProgress_inputEmpty)
 }
 
-fn trailing_junk() -> Error {
-    Error::node("TypeError", "ERR_TRAILING_JUNK_AFTER_STREAM_END", "Trailing junk found after the end of the compressed stream")
-}
-fn too_large(max: u64) -> Error {
-    Error::node("RangeError", "ERR_BUFFER_TOO_LARGE", format!("Cannot create a Buffer larger than {max} bytes"))
-}
 fn out_of_range(name: &str, range: &str, received: impl std::fmt::Display) -> Error {
     Error::node("RangeError", "ERR_OUT_OF_RANGE", format!("The value of \"{name}\" is out of range. It must be {range}. Received {received}"))
 }
@@ -132,10 +108,6 @@ pub struct Zlib {
     finish_flush: i32,
     full_flush: i32,
     flush_bound: i32,
-    level: i32,
-    strategy: i32,
-    max_output_length: u64,
-    reject_garbage: bool,
     bytes_written: u64,
     ended: bool,
     failed: Option<Error>,
@@ -156,36 +128,21 @@ impl<B: AsRef<[u8]>> Input<B> {
 
 impl Zlib {
     fn new(mode: i32, mut opts: ZlibOptions) -> Result<Self> {
-        let (brotli, zstd) = (matches!(mode, BROTLI_ENCODE | BROTLI_DECODE), matches!(mode, ZSTD_COMPRESS | ZSTD_DECOMPRESS));
-        let (mut window_bits, mut level, mut mem_level, mut strategy) = (Z_DEFAULT_WINDOWBITS, Z_DEFAULT_COMPRESSION, Z_DEFAULT_MEMLEVEL, Z_DEFAULT_STRATEGY);
-        if brotli || zstd {
-            let max = if brotli { BROTLI_PARAM_NDIRECT } else if mode == ZSTD_COMPRESS { ZSTD_c_overlapLog } else { ZSTD_d_windowLogMax };
-            for (i, (key, _)) in opts.params.iter().enumerate() {
-                if !(0..=max).contains(key) || opts.params[..i].iter().any(|(k, _)| k == key) {
-                    let (kind, code) = if brotli { ("Brotli", "ERR_BROTLI_INVALID_PARAM") } else { ("zstd", "ERR_ZSTD_INVALID_PARAM") };
-                    return Err(Error::node("RangeError", code, format!("{key} is not a valid {kind} parameter")));
-                }
-            }
-            // An object with integer keys enumerates them ascending.
-            opts.params.sort_by_key(|(k, _)| *k);
-            if brotli && opts.dictionary.is_some() {
-                return Err(Error::new("Brotli dictionaries are not supported").with_code("ERR_ZLIB_INITIALIZATION_FAILED"));
-            }
-        } else {
+        let (brotli, zstd) = (mode == BROTLI_DECODE, mode == ZSTD_DECOMPRESS);
+        let (mut window_bits, mut level) = (Z_DEFAULT_WINDOWBITS, Z_DEFAULT_COMPRESSION);
+        if !brotli && !zstd {
             if mode == DEFLATERAW && opts.window_bits == Some(8) {
                 opts.window_bits = Some(9);
             }
-            window_bits = if matches!(mode, INFLATE | GUNZIP | UNZIP) && matches!(opts.window_bits, None | Some(0)) {
+            window_bits = if matches!(mode, INFLATE | GUNZIP) && matches!(opts.window_bits, None | Some(0)) {
                 // The size the stream's own header names.
                 0
             } else {
                 ranged(opts.window_bits, "options.windowBits", Z_MIN_WINDOWBITS + i32::from(mode == GZIP), Z_MAX_WINDOWBITS, Z_DEFAULT_WINDOWBITS)?
             };
             level = ranged(opts.level, "options.level", Z_MIN_LEVEL, Z_MAX_LEVEL, level)?;
-            mem_level = ranged(opts.mem_level, "options.memLevel", Z_MIN_MEMLEVEL, Z_MAX_MEMLEVEL, mem_level)?;
-            strategy = ranged(opts.strategy, "options.strategy", Z_DEFAULT_STRATEGY, Z_FIXED, strategy)?;
         }
-        let codec = Codec::new(mode, window_bits, level, mem_level, strategy, &opts)?;
+        let codec = Codec::new(mode, window_bits, level)?;
         let chunk_size = opts.chunk_size.unwrap_or(Z_DEFAULT_CHUNK as usize);
         if chunk_size < Z_MIN_CHUNK as usize {
             return Err(out_of_range("options.chunkSize", &format!(">= {Z_MIN_CHUNK}"), chunk_size));
@@ -199,11 +156,6 @@ impl Zlib {
         };
         let flush = ranged(opts.flush, "options.flush", 0, flush_bound, flush)?;
         let finish_flush = ranged(opts.finish_flush, "options.finishFlush", 0, flush_bound, finish)?;
-        const MAX_LENGTH: u64 = (1 << 53) - 1;
-        let max_output_length = opts.max_output_length.unwrap_or(MAX_LENGTH);
-        if !(1..=MAX_LENGTH).contains(&max_output_length) {
-            return Err(out_of_range("options.maxOutputLength", &format!(">= 1 and <= {MAX_LENGTH}"), max_output_length));
-        }
         Ok(Self {
             codec,
             out: vec![0; chunk_size],
@@ -212,10 +164,6 @@ impl Zlib {
             finish_flush,
             full_flush,
             flush_bound,
-            level,
-            strategy,
-            max_output_length,
-            reject_garbage: opts.reject_garbage_after_end,
             bytes_written: 0,
             ended: false,
             failed: None,
@@ -260,13 +208,7 @@ impl Zlib {
         if written < room_len {
             if read < window.len() {
                 input.done = true;
-                if self.reject_garbage {
-                    self.failed = Some(trailing_junk());
-                    if chunk.is_none() {
-                        return Err(trailing_junk());
-                    }
-                }
-                self.ended = !self.reject_garbage;
+                self.ended = true;
             } else {
                 input.done = last;
             }
@@ -308,18 +250,6 @@ impl Zlib {
     pub fn end(&mut self, chunk: impl AsRef<[u8]>) -> Result<Vec<Bytes>> {
         let chunks = self.run(chunk.as_ref(), max_flush(self.flush, self.finish_flush))?;
         self.ended = true;
-        Ok(chunks)
-    }
-    /// `params(level, strategy)`: flushes what it has, then changes them.
-    pub fn params(&mut self, level: i32, strategy: i32) -> Result<Vec<Bytes>> {
-        ranged(Some(level), "level", Z_MIN_LEVEL, Z_MAX_LEVEL, 0)?;
-        ranged(Some(strategy), "strategy", Z_DEFAULT_STRATEGY, Z_FIXED, 0)?;
-        if (self.level, self.strategy) == (level, strategy) {
-            return Ok(Vec::new());
-        }
-        let chunks = self.run(&[], Z_SYNC_FLUSH)?;
-        self.codec.params(level, strategy)?;
-        (self.level, self.strategy) = (level, strategy);
         Ok(chunks)
     }
     /// `reset()`: the codec starts over with the same options.
@@ -404,14 +334,8 @@ impl Zlib {
             let Step { read, written } = self.codec.step(if last { self.finish_flush } else { 0 }, window, &mut out[len..])?;
             out.truncate(len + written);
             at += read;
-            if out.len() as u64 > self.max_output_length {
-                return Err(too_large(self.max_output_length));
-            }
             if written < size {
-                if read < window.len() {
-                    return if self.reject_garbage { Err(trailing_junk()) } else { Ok(out) };
-                }
-                if last {
+                if last || read < window.len() {
                     return Ok(out);
                 }
             }
@@ -443,9 +367,6 @@ modes! {
     GUNZIP create_gunzip gunzip gunzip_sync "Gunzip";
     DEFLATERAW create_deflate_raw deflate_raw deflate_raw_sync "DeflateRaw";
     INFLATERAW create_inflate_raw inflate_raw inflate_raw_sync "InflateRaw";
-    UNZIP create_unzip unzip unzip_sync "Unzip";
-    BROTLI_ENCODE create_brotli_compress brotli_compress brotli_compress_sync "BrotliCompress";
     BROTLI_DECODE create_brotli_decompress brotli_decompress brotli_decompress_sync "BrotliDecompress";
-    ZSTD_COMPRESS create_zstd_compress zstd_compress zstd_compress_sync "ZstdCompress";
     ZSTD_DECOMPRESS create_zstd_decompress zstd_decompress zstd_decompress_sync "ZstdDecompress";
 }

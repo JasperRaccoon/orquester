@@ -1,9 +1,9 @@
 /**
  * MCP Apps (https://github.com/modelcontextprotocol/ext-apps, spec
- * 2026-01-26; spec 2026-10-14 §3): an MCP tool can name a `ui://` HTML
+ * 2026-01-26): an MCP tool can name a `ui://` HTML
  * resource that hosts render as an interactive view of its result. The
- * adapter whose provider exposes that resource (Codex, Grok — see the spec's
- * appendix for the evidence) snapshots it when the call completes, stores it
+ * adapter whose provider exposes that resource (Codex,
+ * Grok) snapshots it when the call completes, stores it
  * as a thread attachment (id suffix `-html`, served by the agent-visuals
  * route), and writes an {@link McpAppReference} on the completed tool row as
  * `data.mcpApp`. The client frames the snapshot and speaks the MCP Apps
@@ -18,7 +18,8 @@
  * request checks), `slim.ts` and the UI read one copy.
  */
 
-import { HTML_RENDER_KEY_DOWN_METHOD, HTML_RENDER_SHORTCUTS_METHOD } from "./html-render.ts";
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
+import { HTML_RENDER_KEY_DOWN_METHOD, HTML_RENDER_SHORTCUTS_METHOD, isHtmlRenderAttachmentId } from "./html-render.ts";
 import { isSessionToolsServerName, sessionToolNameOfData } from "./session-tools.ts";
 
 export const MCP_APP_PROTOCOL_VERSION = "2026-01-26";
@@ -30,7 +31,7 @@ export const MCP_APP_RESOURCE_SCHEME = "ui://";
 const MCP_APP_MIN_HEIGHT = 80;
 export const MCP_APP_DEFAULT_HEIGHT = 320;
 export const MCP_APP_MAX_HEIGHT = 2000;
-/** Largest app document a thread stores (spec §3: ≤ 5 MiB). */
+/** Largest app document a thread stores (≤ 5 MiB). */
 export const MCP_APP_MAX_HTML_BYTES = 5 * 1024 * 1024;
 /** Largest context one app may keep for the agent's next turn, in UTF-8 bytes. */
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
@@ -44,9 +45,6 @@ const MAX_DOMAIN_LENGTH = 256;
 const MAX_NAME_LENGTH = 256;
 // A `ui://` URI can carry a path and query; the reference stays bounded.
 const MAX_RESOURCE_URI_LENGTH = 4096;
-/** `<thread segment>-<uuid>-html`: the attachment store's id shape, html only. */
-const HTML_ATTACHMENT_ID =
-  /^[a-z0-9_]+(?:-[a-z0-9_]+)*-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-html$/i;
 
 /** `_meta.ui.csp` on a UI resource: origins the app needs, by kind. */
 export interface McpAppCsp {
@@ -89,12 +87,6 @@ export interface McpAppCallToolResult {
 export interface McpAppToolCall {
   readonly arguments: Record<string, unknown>;
   readonly result?: McpAppCallToolResult;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 function asName(value: unknown): string | undefined {
@@ -140,12 +132,16 @@ function acceptableDomain(domain: unknown): domain is string {
   const parts = splitDomain(domain);
   if (parts === undefined || isPrivateHost(parts.host)) return false;
   // `*.com`: a wildcard over a whole top-level domain is no declaration at all.
-  return !(parts.wildcard && !parts.host.includes("."));
+  // `*.0.0.1`: one over the tail of an IPv4 address covers private addresses too.
+  return !parts.wildcard || (parts.host.includes(".") && !/\.\d+$/.test(parts.host));
+}
+
+function asList(value: unknown): ReadonlyArray<unknown> {
+  return Array.isArray(value) ? value : [];
 }
 
 function readDomains(value: unknown): ReadonlyArray<string> | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const domains = value.filter(acceptableDomain).slice(0, MAX_DOMAINS);
+  const domains = asList(value).filter(acceptableDomain).slice(0, MAX_DOMAINS);
   return domains.length === 0 ? undefined : domains;
 }
 
@@ -201,11 +197,6 @@ export function readMcpAppPermissions(value: unknown): McpAppPermissions | undef
   return Object.keys(permissions).length === 0 ? undefined : permissions;
 }
 
-/** Whether an attachment id is a stored HTML document's (`…-html`). */
-export function isMcpAppAttachmentId(value: unknown): value is string {
-  return typeof value === "string" && value.length <= 256 && HTML_ATTACHMENT_ID.test(value);
-}
-
 /** A validated reference, or undefined when `value` is not one. */
 export function readMcpAppReference(value: unknown): McpAppReference | undefined {
   const record = asRecord(value);
@@ -218,12 +209,18 @@ export function readMcpAppReference(value: unknown): McpAppReference | undefined
       ? record.resourceUri
       : undefined;
   if (
-    !isMcpAppAttachmentId(attachmentId) ||
+    !isHtmlRenderAttachmentId(attachmentId) ||
     server === undefined ||
     tool === undefined ||
     resourceUri === undefined ||
     !resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME)
   ) {
+    return undefined;
+  }
+  // The stored page's policy is what the reference declares. A domain refused
+  // here is one that page can still reach, so its app is not offered.
+  const declared = asRecord(record.csp);
+  if (CSP_KEYS.some((key) => asList(declared?.[key]).some((domain) => !acceptableDomain(domain)))) {
     return undefined;
   }
   const csp = readMcpAppCsp(record.csp);

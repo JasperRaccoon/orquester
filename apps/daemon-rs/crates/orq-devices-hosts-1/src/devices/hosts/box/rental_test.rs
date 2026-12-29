@@ -56,18 +56,19 @@ fn needs_approval_unless_the_switch_is_on_and_the_cap_holds() {
         s.pool.rent_without_asking = true;
         s.pool.monthly_cap_usd = 100.0;
     });
-    assert!(rental_needs_approval(&settings(|_| {}), &spec, 0.0));
+    let spent = |month_usd| DeviceHostSpend { month_usd, ..Default::default() };
+    assert!(rental_needs_approval(&settings(|_| {}), &spec, &spent(0.0)));
     // The superseded Mac switch alone approves nothing.
-    assert!(rental_needs_approval(&settings(|s| s.ios.rent_without_asking = true), &spec, 0.0));
-    assert!(!rental_needs_approval(&on, &spec, 0.0));
+    assert!(rental_needs_approval(&settings(|s| s.ios.rent_without_asking = true), &spec, &spent(0.0)));
+    assert!(!rental_needs_approval(&on, &spec, &spent(0.0)));
     // 80.81 + 19.2 > 100.
-    assert!(rental_needs_approval(&on, &spec, 80.81));
-    assert!(!rental_needs_approval(&on, &spec, 80.8));
+    assert!(rental_needs_approval(&on, &spec, &spent(80.81)));
+    assert!(!rental_needs_approval(&on, &spec, &spent(80.8)));
     // Committed cost of running hosts counts: 40 spent + 41 committed + 19.2 > 100.
     let spend = |committed_usd| DeviceHostSpend { today_usd: 0.0, month_usd: 40.0, committed_usd };
-    assert!(rental_needs_approval(&on, &spec, spend(41.0)));
-    assert!(!rental_needs_approval(&on, &spec, spend(40.0)));
-    assert!(rental_needs_approval(&on, &DeviceHostRentalSpec { hourly_usd: None, ..spec }, 0.0));
+    assert!(rental_needs_approval(&on, &spec, &spend(41.0)));
+    assert!(!rental_needs_approval(&on, &spec, &spend(40.0)));
+    assert!(rental_needs_approval(&on, &DeviceHostRentalSpec { hourly_usd: None, ..spec }, &spent(0.0)));
 }
 
 /// Mac host rental: spend: device-host boxes today, this month, and committed until their deadline

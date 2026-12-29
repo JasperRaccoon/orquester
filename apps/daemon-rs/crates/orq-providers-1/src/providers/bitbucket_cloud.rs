@@ -9,7 +9,7 @@ use super::ttl_cache::TtlCache;
 use super::types::{
     AccountUrlContext, CloneUrls, ConditionalListOptions, ConditionalPage, CreateRepoOpts, CredentialSpec, FoundSshKey, GitProvider, GitRemoteError,
     GitRemoteErrorKind, KeyUpload, POLL_PAGE_SIZE, ParsedRepo, ProviderCreds, ProviderIdentity, PullRequestInfo, PullRequestState, ReleaseInfo, SshProbe,
-    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms,
+    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms, ssh_failure_line,
 };
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{OwnerKind, OwnerSummary, RepoSummary, RepoVisibility};
@@ -104,7 +104,7 @@ async fn bb_request_once(
 ) -> rt::Result<CloudResponse> {
     let url = if path_or_url.starts_with("http") { path_or_url.to_owned() } else { format!("{API}{path_or_url}") };
     // A page's `next` link (and any absolute URL) is followed only on the API's own origin, over https, under its path: the
-    // credentials ride in Authorization and must never reach another host a response names (S-M4).
+    // credentials ride in Authorization and must never reach another host a response names.
     if !is_api_url(&url) {
         let message = "Bitbucket answered with a link outside its API; it was not followed.";
         return Err(GitRemoteError::new(502, message, GitRemoteErrorKind::Upstream).into());
@@ -131,7 +131,7 @@ async fn bb_request_once(
     }
     if !res.ok() {
         let full_text = res.text().await.unwrap_or_default();
-        let text = str16::slice(&full_text, 0, 200);
+        let text = str16::head(&full_text, 200);
         if status == 429 {
             let wait = retry_after_ms(res.header("retry-after"), None);
             let message = format!("Bitbucket {method} {path_or_url} → 429: rate limit exceeded. {text}");
@@ -386,10 +386,10 @@ impl GitProvider for BitbucketCloudProvider {
     fn ssh_probe(&self, _ctx: &AccountUrlContext) -> Option<SshProbe> {
         // Bitbucket's `ssh -T` never grants a shell either: parse the greeting.
         let parse = |text: &str| {
-            let message = str16::slice(text, 0, 200).into_owned();
             match rt::re!(r"logged in as ([^\s.]+)", "i").exec(text) {
-                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(message) },
+                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(str16::head(text, 200).to_owned()) },
                 None => {
+                    let message = ssh_failure_line(text);
                     let message = if message.is_empty() { "No greeting from Bitbucket.".to_owned() } else { message };
                     SshProbeResult { ok: false, login: None, message: Some(message) }
                 }

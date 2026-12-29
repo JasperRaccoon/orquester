@@ -76,12 +76,10 @@ import type {
   PushTestResponse,
   PushUnsubscribeRequest,
   RecentProjectSummary,
-  RegistryActionResult,
   RegistryResponse,
   RepoSummary,
   SavedPrompt,
   SavedPromptListResponse,
-  GetSavedPromptResponse,
   ServerInfoResponse,
   SessionSummary,
   SessionUploadRequest,
@@ -134,8 +132,8 @@ import {
 import { NdjsonLineBuffer } from "./agent-chat/stream.logic";
 import { bindThreadCacheScope } from "./agent-chat/persistent-cache";
 import { fsPathQuery } from "./fs-path-query";
+import { randomId } from "./random-id";
 import { parsePluginActionResult, parsePluginsResponse } from "./plugins-state";
-import { buildQueryString } from "./transporter";
 import { AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, storageRoutes, agentProfileRoutes, agentToolsRoutes, desktopRoutes, githubLinkRoutes, pluginRoutes, repoIdentityRoutes, secretAllowedEntryPath, secretAllowedPath, secretFilesRoutes, secretPath, secretsRoutes, sessionProfileRoutes, workflowRoutes } from "@orquester/api";
 // boxes: the Ephemeral AI VMs plugin's routes and payloads.
 import { accountLendRoutes, boxRoutes, type AccountLendsResponse } from "@orquester/api";
@@ -161,12 +159,9 @@ import type {
   DeviceCacheWarmResponse,
   DeviceController,
   DeviceHostResponse,
-  DeviceHostsResponse,
   DeviceLeaseResponse,
-  DeviceLeasesResponse,
   DeviceOpenRequest,
   DevicePlatform,
-  DevicesListResponse,
   DevicesSettingsPatch,
   DevicesSettingsResponse,
   DevicesStateResponse,
@@ -294,7 +289,6 @@ import type {
   SessionProfileItemDetail,
   SessionProfileListResponse,
   SessionProfileMutationResponse,
-  SessionProfilePrepareStatusResponse,
   UpdateSessionProfileItemRequest,
   UpdateSessionProfileRequest
 } from "@orquester/api";
@@ -361,11 +355,7 @@ import type {
   RunWorkflowRequest,
   RunWorkflowResponse,
   SchedulePreviewResponse,
-  ValidateWorkflowRequest,
-  ValidateWorkflowResponse,
-  WorkflowErrorCode,
   WorkflowInputError,
-  WorkflowProblem,
   WorkflowWriteResponse
 } from "@orquester/api";
 import {
@@ -386,14 +376,12 @@ import type {
   MergeBackActionResponse,
   MergeBackRequest,
   MergeBackResponse,
-  SessionLineageResponse
 } from "@orquester/api";
 import type {
   SecretRequestAnswerRequest,
   SecretRequestAnswerResponse,
   SecretRequestListResponse,
   ThreadItemOutputResponse,
-  ThreadItemResponse,
   ThreadPromptsQuery,
   ThreadPromptsResponse,
   ThreadPromptTextResponse,
@@ -401,14 +389,13 @@ import type {
   ToolApprovalAnswerResponse,
   ToolApprovalDetailResponse,
   ToolApprovalListResponse,
-  TurnDiffQuery,
-  TurnDiffResponse,
   ScheduledPromptCancelResponse,
   ScheduledPromptCreateRequest,
   ScheduledPromptsResponse,
   UsageLimitActionResponse,
   UsageLimitSwitchRequest
 } from "@orquester/api/agent-chat";
+import { asRecord, isRecord } from "./json-record";
 
 export interface ApiRequestOptions {
   query?: TransportRequest["query"];
@@ -492,14 +479,13 @@ export class ApiClient {
   }
 
   /**
-   * The agent-chat surface (spec §7.1): `{stream, command, read, …}` for the
-   * §6.2 commands and the §6.3 chunked-NDJSON thread stream.
+   * The agent-chat surface: `{stream, command, read, …}` for the
+   * commands and the chunked-NDJSON thread stream.
    *
    * Built from this client's transporter — `request` + `openStream`, which
    * every runtime already has — so it works unchanged on the web HTTP
-   * transport and on the desktop unix-socket transport (§6.5: nothing in the
-   * chat UI depends on WebSockets). A transporter may override it by
-   * implementing `agentChat()`.
+   * transport and on the desktop unix-socket transport (nothing in the
+   * chat UI depends on WebSockets).
    */
   get agentChat(): AgentChatTransport {
     if (this.agentChatTransport === null) {
@@ -530,6 +516,36 @@ export class ApiClient {
   }
 
   /**
+   * GET `path` over the transport's byte channel. A refusal keeps the daemon's message;
+   * `unsupported` is the error on a connection without that channel.
+   */
+  private async getBytes(
+    path: string,
+    unsupported: string,
+    options: Pick<TransportRequest, "query" | "signal" | "onDownloadProgress"> = {}
+  ): Promise<ArrayBuffer> {
+    if (!this.transporter.requestBytes) throw new Error(unsupported);
+    const response = await this.transporter.requestBytes({ method: "GET", path, ...options });
+    if (!response.ok) {
+      throw new ApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
+    }
+    return response.data;
+  }
+
+  /** `route`'s native download URL for `path`, or null off HTTP (see {@link buildDownloadUrl}). */
+  private downloadUrl(route: string, path: string): string | null {
+    if (this.transportKind !== "http") {
+      return null;
+    }
+    const base = this.connection.endpoint.replace(/\/$/, "");
+    const params = new URLSearchParams(fsPathQuery(path));
+    if (this.connection.password) {
+      params.set("token", this.connection.password);
+    }
+    return `${base}${route}?${params.toString()}`;
+  }
+
+  /**
    * Subscribe to the daemon event bus (NDJSON). `onEnd` fires when the stream
    * closes (e.g. the transport restarted) — used to detect disconnects.
    * Returns an unsubscribe fn.
@@ -548,12 +564,18 @@ export class ApiClient {
     const handle = this.transporter.openStream(`/events${query}`, {
       onData: (chunk) => {
         for (const line of lines.push(chunk)) {
-          if (line.trim()) {
-            try {
-              onEvent(JSON.parse(line) as EventMessage);
-            } catch {
-              /* ignore malformed line */
-            }
+          if (!line.trim()) continue;
+          let event: EventMessage;
+          try {
+            event = JSON.parse(line) as EventMessage;
+          } catch {
+            continue; // malformed line
+          }
+          // Caught here: a throw would end the stream, and with it the connection.
+          try {
+            onEvent(event);
+          } catch (error) {
+            console.error("[orquester] failed to apply a daemon event", error);
           }
         }
       },
@@ -587,7 +609,7 @@ export class ApiClient {
     return this.send("POST", selfUpdateRoutes.status);
   }
 
-  // --- Tailnet (`tailnetRoutes`, spec 2026-11-22 §4.7): answers validated by `tailnet/validate.ts`;
+  // --- Tailnet (`tailnetRoutes`): answers validated by `tailnet/validate.ts`;
   // a refusal's `{ problem }` (409 TAILNET_PROBLEM) is read with `problemOfError`. ---
 
   private async tailnetStatus(method: TransportMethod, path: string, signal?: AbortSignal, query?: Record<string, string>): Promise<TailnetHttpsStatus> {
@@ -908,20 +930,8 @@ export class ApiClient {
   }
 
   /** Raw bytes of a file (binary-safe) for the preview viewers. */
-  async readFileBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) {
-      throw new Error("Binary preview is not supported on this connection.");
-    }
-    const response = await this.transporter.requestBytes({
-      method: "GET",
-      path: "/api/fs/raw",
-      query: fsPathQuery(path),
-      signal
-    });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", "/api/fs/raw", response.headers, undefined);
-    }
-    return response.data;
+  readFileBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes("/api/fs/raw", "Binary preview is not supported on this connection.", { query: fsPathQuery(path), signal });
   }
 
   listArchive(path: string, signal?: AbortSignal): Promise<FsArchiveResponse> {
@@ -989,15 +999,7 @@ export class ApiClient {
    * this route.
    */
   buildDownloadUrl(path: string): string | null {
-    if (this.transportKind !== "http") {
-      return null;
-    }
-    const base = this.connection.endpoint.replace(/\/$/, "");
-    const params = new URLSearchParams(fsPathQuery(path));
-    if (this.connection.password) {
-      params.set("token", this.connection.password);
-    }
-    return `${base}/api/fs/download?${params.toString()}`;
+    return this.downloadUrl("/api/fs/download", path);
   }
 
   /**
@@ -1007,7 +1009,7 @@ export class ApiClient {
    * the ws/wss param points the frontend at the daemon's authenticated CDP
    * proxy, with the bearer riding as ?token= (the /ws-browser trick). The
    * token therefore appears in the iframe/pop-out URL — accepted for a
-   * single-user tool; see the design doc's security note.
+   * single-user tool.
    */
   buildDevtoolsUrl(browserId: string): string | null {
     if (this.transportKind !== "http") {
@@ -1027,20 +1029,8 @@ export class ApiClient {
    * native download URL (the desktop unix socket). Rides requestBytes, the same
    * channel readFileBytes uses.
    */
-  async downloadBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) {
-      throw new Error("Download is not supported on this connection.");
-    }
-    const response = await this.transporter.requestBytes({
-      method: "GET",
-      path: "/api/fs/download",
-      query: fsPathQuery(path),
-      signal
-    });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", "/api/fs/download", response.headers, jsonBodyOf(response.data));
-    }
-    return response.data;
+  downloadBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes("/api/fs/download", "Download is not supported on this connection.", { query: fsPathQuery(path), signal });
   }
 
   createFsEntry(path: string, kind: "file" | "dir"): Promise<{ ok: true }> {
@@ -1214,10 +1204,6 @@ export class ApiClient {
     return this.send("GET", deviceRoutes.state, { signal });
   }
 
-  listDeviceHosts(signal?: AbortSignal): Promise<DeviceHostsResponse> {
-    return this.send("GET", deviceRoutes.hosts, { signal });
-  }
-
   /** Settings → Devices "Destroy" on a rented host. */
   destroyDeviceHost(hostId: string): Promise<void> {
     return this.send("DELETE", deviceRoutes.host(hostId));
@@ -1231,14 +1217,6 @@ export class ApiClient {
   /** "Warm caches": dispatch the run that builds and saves the platform's device-host caches. */
   warmDeviceCaches(platform: DevicePlatform): Promise<DeviceCacheWarmResponse> {
     return this.send("POST", deviceRoutes.cacheWarm, { body: { platform } });
-  }
-
-  listDevices(signal?: AbortSignal): Promise<DevicesListResponse> {
-    return this.send("GET", deviceRoutes.devices, { signal });
-  }
-
-  listDeviceLeases(threadId?: string, signal?: AbortSignal): Promise<DeviceLeasesResponse> {
-    return this.send("GET", deviceRoutes.leases, { query: threadId ? { threadId } : undefined, signal });
   }
 
   /** The panel's picker: the lease answers `starting`; its boot arrives as `devices.lease` events. */
@@ -1282,16 +1260,8 @@ export class ApiClient {
     return this.send("GET", deviceRoutes.actions(leaseId), { signal });
   }
 
-  devicesSettings(signal?: AbortSignal): Promise<DevicesSettingsResponse> {
-    return this.send("GET", deviceRoutes.settings, { signal });
-  }
-
   updateDevicesSettings(patch: DevicesSettingsPatch): Promise<DevicesSettingsResponse> {
     return this.send("PUT", deviceRoutes.settings, { body: patch });
-  }
-
-  deviceSetup(platform: DevicePlatform, signal?: AbortSignal): Promise<DeviceSetupResponse> {
-    return this.send("GET", deviceRoutes.setup(platform), { signal });
   }
 
   /** Settings → Devices "Install all" / "Repair" (`actions` limits it to those fixes). */
@@ -1357,10 +1327,6 @@ export class ApiClient {
     return this.send("GET", boxRoutes.list, { signal });
   }
 
-  getBox(id: string, signal?: AbortSignal): Promise<BoxResponse> {
-    return this.send("GET", boxRoutes.box(id), { signal });
-  }
-
   /** Destroy a temporary box (a project box answers 409 `BOX_IS_PROJECT`: delete its project instead). */
   destroyBox(id: string): Promise<BoxResponse | undefined> {
     return this.send("DELETE", boxRoutes.box(id));
@@ -1398,13 +1364,7 @@ export class ApiClient {
 
   /** A box's setup log. The daemon serves text/plain, so this reads bytes rather than JSON. */
   async boxSetupLog(id: string, signal?: AbortSignal): Promise<string> {
-    const path = boxRoutes.setupLog(id);
-    if (!this.transporter.requestBytes) throw new Error("Logs are not supported on this connection.");
-    const response = await this.transporter.requestBytes({ method: "GET", path, signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", path, response.headers, undefined);
-    }
-    return new TextDecoder().decode(response.data);
+    return new TextDecoder().decode(await this.getBytes(boxRoutes.setupLog(id), "Logs are not supported on this connection.", { signal }));
   }
 
   listBoxKinds(signal?: AbortSignal): Promise<BoxKindsResponse> {
@@ -1516,14 +1476,8 @@ export class ApiClient {
    * The graph as one graph file (a `.zip` another Orquester imports as a new graph), over the
    * transport's byte channel. Refused while the graph is being linked.
    */
-  async exportKnowledgeGraph(id: string, signal?: AbortSignal, onProgress?: (received: number, total: number | null) => void): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) throw new Error("Export is not supported on this connection.");
-    const path = knowledgeRoutes.graphExport(id);
-    const response = await this.transporter.requestBytes({ method: "GET", path, signal, ...(onProgress ? { onDownloadProgress: onProgress } : {}) });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
-    }
-    return response.data;
+  exportKnowledgeGraph(id: string, signal?: AbortSignal, onProgress?: (received: number, total: number | null) => void): Promise<ArrayBuffer> {
+    return this.getBytes(knowledgeRoutes.graphExport(id), "Export is not supported on this connection.", { signal, onDownloadProgress: onProgress });
   }
 
   /**
@@ -1731,18 +1685,8 @@ export class ApiClient {
   }
 
   /** An image icon's bytes; `version` (from the identity) keeps a cache from serving stale ones. */
-  async readRepoIcon(repoKey: string, version: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) throw new Error("Repo icons are not supported on this connection.");
-    const response = await this.transporter.requestBytes({
-      method: "GET",
-      path: repoIdentityRoutes.icon,
-      query: { repoKey, v: version },
-      signal
-    });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", repoIdentityRoutes.icon, response.headers, undefined);
-    }
-    return response.data;
+  readRepoIcon(repoKey: string, version: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes(repoIdentityRoutes.icon, "Repo icons are not supported on this connection.", { query: { repoKey, v: version }, signal });
   }
 
   // --- GitHub link previews (the chat's link pills) ------------------------
@@ -1765,11 +1709,6 @@ export class ApiClient {
     });
   }
 
-  /** One prompt by id, whatever its scope (404 `SAVED_PROMPT_NOT_FOUND`). */
-  getSavedPrompt(id: string, signal?: AbortSignal): Promise<GetSavedPromptResponse> {
-    return this.send("GET", `/api/saved-prompts/${encodeURIComponent(id)}`, { signal });
-  }
-
   createSavedPrompt(req: CreateSavedPromptRequest): Promise<SavedPrompt> {
     return this.send("POST", "/api/saved-prompts", { body: req });
   }
@@ -1787,14 +1726,14 @@ export class ApiClient {
     return this.send("POST", `/api/saved-prompts/${encodeURIComponent(id)}/used`);
   }
 
-  // --- Agent profile (agent profile spec §8) --------------------------------
+  // --- Agent profile --------------------------------
   // A refusal is an ApiError whose body is `{error: {code, message}}`.
 
   getAgentProfileOverview(signal?: AbortSignal): Promise<AgentProfileOverviewResponse> {
     return this.send("GET", agentProfileRoutes.overview, { signal });
   }
 
-  /** MCP servers in the agents' configs that reach this daemon's own `/mcp` (unified MCP design §12.1). */
+  /** MCP servers in the agents' configs that reach this daemon's own `/mcp`. */
   getDaemonMcpServers(signal?: AbortSignal): Promise<DaemonMcpServersResponse> {
     return this.send("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { signal });
   }
@@ -1847,7 +1786,7 @@ export class ApiClient {
     return this.send("POST", agentProfileRoutes.itemCopy(agent, id), { body: req });
   }
 
-  // Agent Profiles (`sessionProfileRoutes`, the same routes as `HttpOrquesterApiClient`'s).
+  // Agent Profiles (`sessionProfileRoutes`).
 
   listSessionProfiles(signal?: AbortSignal): Promise<SessionProfileListResponse> {
     return this.send("GET", sessionProfileRoutes.list, { signal });
@@ -1924,10 +1863,6 @@ export class ApiClient {
     return this.send("PUT", sessionProfileRoutes.instructions(profileId), { body: { revision, text } });
   }
 
-  getSessionProfilePrepareStatus(profileId: string, signal?: AbortSignal): Promise<SessionProfilePrepareStatusResponse> {
-    return this.send("GET", sessionProfileRoutes.prepareStatus(profileId), { signal });
-  }
-
   /** What Import from Global offers of `agent`'s own setup (`exists` checked against the profile). */
   getSessionProfileGlobalSource(
     profileId: string,
@@ -1972,14 +1907,8 @@ export class ApiClient {
   }
 
   /** The profile's portable `.zip` (no secret values), over the transport's byte channel. */
-  async exportSessionProfile(profileId: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) throw new Error("Export is not supported on this connection.");
-    const path = sessionProfileRoutes.exportProfile(profileId);
-    const response = await this.transporter.requestBytes({ method: "GET", path, signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
-    }
-    return response.data;
+  exportSessionProfile(profileId: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes(sessionProfileRoutes.exportProfile(profileId), "Export is not supported on this connection.", { signal });
   }
 
   /** A NEW profile from an export `.zip`, streamed as the raw body. */
@@ -2035,11 +1964,11 @@ export class ApiClient {
     return this.send("GET", agentProfileRoutes.marketplacePlugins(agent, marketplace), { signal });
   }
 
-  // --- Automated workflows (workflows spec §8.1) ---------------------------
+  // --- Automated workflows ---------------------------
 
   /**
    * One workflow route: a refusal is a {@link WorkflowApiError} carrying the
-   * daemon's `code` and, for `INVALID_WORKFLOW`, its `problems`.
+   * daemon's `code`.
    */
   private async workflowSend<T>(
     method: TransportMethod,
@@ -2077,13 +2006,9 @@ export class ApiClient {
     return this.workflowSend("PUT", workflowRoutes.workflow(id), { body: req });
   }
 
-  /** Atomic patch operations (§8.2). */
+  /** Atomic patch operations. */
   patchWorkflow(id: string, req: PatchWorkflowRequest): Promise<WorkflowWriteResponse> {
     return this.workflowSend("POST", workflowRoutes.patch(id), { body: req });
-  }
-
-  validateWorkflow(req: ValidateWorkflowRequest, signal?: AbortSignal): Promise<ValidateWorkflowResponse> {
-    return this.workflowSend("POST", workflowRoutes.validate, { body: req, signal });
   }
 
   duplicateWorkflow(id: string): Promise<WorkflowWriteResponse> {
@@ -2128,12 +2053,12 @@ export class ApiClient {
     return this.workflowSend("POST", workflowRoutes.runDeleteTempProject(runId));
   }
 
-  /** Decide (or, for agent deciders, escalate) a gate; a gate decided earlier answers `alreadyDecided: true` (spec 2026-11-10 §6.2). */
+  /** Decide (or, for agent deciders, escalate) a gate; a gate decided earlier answers `alreadyDecided: true`. */
   decideWorkflowGate(runId: string, gateId: string, req: DecideWorkflowGateRequest): Promise<DecideWorkflowGateResponse> {
     return this.workflowSend("POST", workflowRoutes.gateDecide(runId, gateId), { body: req });
   }
 
-  /** Gates across projects, waiting ones unless `includeDecided` (spec 2026-11-10 §8). */
+  /** Gates across projects, waiting ones unless `includeDecided`. */
   listWorkflowGates(query: ListWorkflowGatesQuery = {}, signal?: AbortSignal): Promise<ListWorkflowGatesResponse> {
     return this.workflowSend("GET", workflowRoutes.gates, {
       query: { projectPath: query.projectPath, includeDecided: query.includeDecided ? "1" : undefined },
@@ -2144,25 +2069,6 @@ export class ApiClient {
   /** A block's whole output (a run summary carries only a preview). */
   getWorkflowNodeOutput(runId: string, nodeId: string, signal?: AbortSignal): Promise<GetWorkflowNodeOutputResponse> {
     return this.workflowSend("GET", workflowRoutes.nodeOutput(runId, nodeId), { signal });
-  }
-
-  /**
-   * A code/shell block's log as a chunked stream (`…/log?stream=&offset=&follow=1`),
-   * read like the other chunked routes: decoded text chunks, then `onEnd`.
-   * Open it only while the log is on screen, and close the handle when it leaves.
-   */
-  openWorkflowNodeLog(
-    runId: string,
-    nodeId: string,
-    opts: { stream?: "stdout" | "stderr"; offset?: number; follow?: boolean },
-    handlers: StreamHandlers
-  ): StreamHandle {
-    const query = buildQueryString({
-      stream: opts.stream,
-      offset: opts.offset,
-      follow: opts.follow ? 1 : undefined
-    });
-    return this.transporter.openStream(`${workflowRoutes.nodeLog(runId, nodeId)}${query}`, handlers);
   }
 
   /**
@@ -2186,14 +2092,7 @@ export class ApiClient {
       signal
     });
     if (!response.ok) {
-      let body: unknown;
-      try {
-        const text = new TextDecoder().decode(response.data);
-        body = text ? JSON.parse(text) : undefined;
-      } catch {
-        body = undefined;
-      }
-      throw new WorkflowApiError(response.status, "GET", path, response.headers, body);
+      throw new WorkflowApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
     }
     return parseWorkflowLogWindow(response.data, response.headers ?? {}, opts.offset ?? 0);
   }
@@ -2267,11 +2166,11 @@ export class ApiClient {
 
   gitLog(
     path: string,
-    opts?: { skip?: number; limit?: number },
+    opts?: { limit?: number },
     signal?: AbortSignal
   ): Promise<GitLogEntry[]> {
     return this.send("GET", "/api/git/log", {
-      query: { path, skip: opts?.skip?.toString(), limit: opts?.limit?.toString() },
+      query: { path, limit: opts?.limit?.toString() },
       signal
     });
   }
@@ -2461,11 +2360,11 @@ export class ApiClient {
     return this.send("DELETE", "/api/agent-accounts/claude/link");
   }
 
-  installRegistryEntry(id: string): Promise<RegistryActionResult> {
+  installRegistryEntry(id: string): Promise<{ started: boolean }> {
     return this.send("POST", `/api/registry/${encodeURIComponent(id)}/install`);
   }
 
-  updateRegistryEntry(id: string): Promise<RegistryActionResult> {
+  updateRegistryEntry(id: string): Promise<{ started: boolean }> {
     return this.send("POST", `/api/registry/${encodeURIComponent(id)}/update`);
   }
 
@@ -2511,7 +2410,7 @@ export class ApiClient {
     return this.send("DELETE", `/api/sessions/${encodeURIComponent(id)}`);
   }
 
-  // Thread lineage (spec 2026-10-14 §6) — daemon-owned chat routes.
+  // Thread lineage — daemon-owned chat routes.
 
   /** A new chat tab whose conversation is this one's up to a message. */
   forkSession(id: string, req: ForkSessionRequest): Promise<ForkSessionResponse> {
@@ -2528,35 +2427,9 @@ export class ApiClient {
     return this.send("POST", agentChatRoutes.mergeBackItem(id, mergeId), { body: req });
   }
 
-  /** The session's parent, its children and the merges waiting on either. */
-  sessionLineage(id: string, signal?: AbortSignal): Promise<SessionLineageResponse> {
-    return this.send("GET", agentChatRoutes.lineage(id), { signal });
-  }
-
-  /**
-   * A chat turn's unified diff (agent chat spec §6.3), for the changed-files
-   * card's "view diff". Shows every change by default; `ignoreWhitespace`
-   * hides whitespace-only ones.
-   *
-   * An ordinary request on both transports — nothing about a chat read needs
-   * the multiplexed channel, which carries terminal bytes only.
-   */
-  agentChatTurnDiff(
-    id: string,
-    turnCount: number,
-    query?: TurnDiffQuery
-  ): Promise<TurnDiffResponse> {
-    return this.agentChat.turnDiff(id, turnCount, query);
-  }
-
-  /** One activity item's full, unslimmed payload (§5.6's "load full output"). */
-  agentChatItem(id: string, itemId: string): Promise<ThreadItemResponse> {
-    return this.agentChat.readItem(id, itemId);
-  }
-
   /**
    * The whole streamed output of the tool call an item belongs to, as the
-   * host joins its chunks (§6.3 `GET …/items/:itemId/output`, read window by
+   * host joins its chunks (`GET …/items/:itemId/output`, read window by
    * window) — "load full output" on a command whose output streamed. `null`
    * where the host has none to give (a 404) or the transport cannot ask: the
    * caller reads the item instead.
@@ -2595,7 +2468,7 @@ export class ApiClient {
   }
 
   /**
-   * A frameable URL for an agent's published page (spec 2026-10-14 §2.2):
+   * A frameable URL for an agent's published page:
    * the daemon mints a short-lived signed path over this authenticated
    * transport, and the frame loads it — from this connection's endpoint on
    * the web, through the desktop's page scheme on the desktop. Rejects when
@@ -2620,8 +2493,8 @@ export class ApiClient {
   }
 
   /**
-   * One request of the MCP App a completed tool row carries (spec 2026-10-14
-   * §3): `operation` with its body, answered by the daemon through the
+   * One request of the MCP App a completed tool row carries:
+   * `operation` with its body, answered by the daemon through the
    * thread's live provider session. Rejects with the daemon's own message,
    * which is what the app is told.
    */
@@ -2659,7 +2532,7 @@ export class ApiClient {
     return this.send("POST", agentChatRoutes.secretRequest(id, requestId), { body });
   }
 
-  /** The chat's pending Orquester approval cards (unified MCP §7.3; never a secret value). */
+  /** The chat's pending Orquester approval cards (never a secret value). */
   listToolApprovals(id: string, signal?: AbortSignal): Promise<ToolApprovalListResponse> {
     return this.send("GET", agentChatRoutes.toolApprovals(id), { signal });
   }
@@ -2670,7 +2543,7 @@ export class ApiClient {
   }
 
   /**
-   * Answer a card — the only way to (§7.3). Card secrets ride in this body only, never a URL, a
+   * Answer a card — the only way to. Card secrets ride in this body only, never a URL, a
    * log or a store; the response carries the outcome alone.
    */
   answerToolApproval(id: string, approvalId: string, body: ToolApprovalAnswer): Promise<ToolApprovalAnswerResponse> {
@@ -2715,7 +2588,7 @@ export class ApiClient {
     return this.send("POST", agentChatRoutes.scheduledPromptSend(id, promptId), { body: {} });
   }
 
-  /** Settings › Agent tools: every grant (§7.6). */
+  /** Settings › Agent tools: every grant. */
   getAgentTools(signal?: AbortSignal): Promise<AgentToolsResponse> {
     return this.send("GET", agentToolsRoutes.settings, { signal });
   }
@@ -2779,7 +2652,7 @@ export class ApiClient {
 
   /**
    * `opts.seed` marks a chat thread's CLIENT-generated first-message title
-   * (agent chat §7.7) rather than a rename the user typed, so a provider
+   * rather than a rename the user typed, so a provider
    * retitle may still replace it. Omitted everywhere else.
    */
   renameSession(
@@ -2856,7 +2729,7 @@ export class ApiClient {
     return this.send("POST", desktopRoutes.create, { body });
   }
 
-  /** Change a desktop's settings (its video backend: only the stream restarts, spec 2026-11-10 R4.1). */
+  /** Change a desktop's settings (its video backend: only the stream restarts). */
   updateDesktop(id: string, body: UpdateDesktopRequest): Promise<DesktopSummary> {
     return this.send("PATCH", desktopRoutes.desktop(id), { body });
   }
@@ -2883,25 +2756,19 @@ export class ApiClient {
 
   /** The app's log tail. The daemon serves text/plain, so this reads bytes rather than JSON. */
   async desktopAppLog(id: string, appId: string, signal?: AbortSignal): Promise<string> {
-    const path = desktopRoutes.appLog(id, appId);
-    if (!this.transporter.requestBytes) throw new Error("Logs are not supported on this connection.");
-    const response = await this.transporter.requestBytes({ method: "GET", path, signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", path, response.headers, undefined);
-    }
-    return new TextDecoder().decode(response.data);
+    return new TextDecoder().decode(await this.getBytes(desktopRoutes.appLog(id, appId), "Logs are not supported on this connection.", { signal }));
   }
 
   desktopWindowAction(id: string, windowId: string, action: DesktopWindowAction): Promise<void> {
     return this.send("POST", desktopRoutes.windowAction(id, windowId, action));
   }
 
-  /** The desktop's last agent actions (spec 2026-11-10 §3.3); validated by `lib/desktops/actions-store.ts`. */
+  /** The desktop's last agent actions; validated by `lib/desktops/actions-store.ts`. */
   desktopActionLog(id: string, signal?: AbortSignal): Promise<DesktopActionLogResponse> {
     return this.send("GET", desktopRoutes.actionLog(id), { signal });
   }
 
-  /** Hand control of a desktop's input over: `user` takes over, `agent` gives back, `null` clears (§3.1). */
+  /** Hand control of a desktop's input over: `user` takes over, `agent` gives back, `null` clears. */
   setDesktopControl(id: string, controller: DesktopController | null): Promise<DesktopSummary> {
     const body: DesktopControlRequest = { controller };
     return this.send("PUT", desktopRoutes.control(id), { body });
@@ -2968,14 +2835,14 @@ export class ApiClient {
   /** Stop one background task of a chat (`task/stop`), outside its own view. */
   stopAgentTask(sessionId: string, taskId: string): Promise<CommandReceiptResponse> {
     return this.send("POST", agentChatCommandPath(sessionId, "task/stop"), {
-      body: { commandId: newCommandId(), taskId }
+      body: { commandId: randomId(), taskId }
     });
   }
 
   /** End a chat's provider session (`session/stop`), and with it everything the session runs. */
   stopAgentSession(sessionId: string): Promise<CommandReceiptResponse> {
     return this.send("POST", agentChatCommandPath(sessionId, "session/stop"), {
-      body: { commandId: newCommandId() }
+      body: { commandId: randomId() }
     });
   }
 
@@ -3026,32 +2893,12 @@ export class ApiClient {
    * transports without a reachable URL (the desktop unix socket).
    */
   buildStorageDownloadUrl(path: string): string | null {
-    if (this.transportKind !== "http") {
-      return null;
-    }
-    const base = this.connection.endpoint.replace(/\/$/, "");
-    const params = new URLSearchParams(fsPathQuery(path));
-    if (this.connection.password) {
-      params.set("token", this.connection.password);
-    }
-    return `${base}${storageRoutes.download}?${params.toString()}`;
+    return this.downloadUrl(storageRoutes.download, path);
   }
 
   /** As {@link downloadBytes}, for the storage download route. */
-  async downloadStorageBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) {
-      throw new Error("Download is not supported on this connection.");
-    }
-    const response = await this.transporter.requestBytes({
-      method: "GET",
-      path: storageRoutes.download,
-      query: fsPathQuery(path),
-      signal
-    });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", storageRoutes.download, response.headers, jsonBodyOf(response.data));
-    }
-    return response.data;
+  downloadStorageBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes(storageRoutes.download, "Download is not supported on this connection.", { query: fsPathQuery(path), signal });
   }
 }
 
@@ -3144,16 +2991,7 @@ export class ApiError extends Error {
   get retryAfterSeconds(): number | null {
     // Case-insensitive lookup: most transports lowercase header keys, but the
     // desktop NodeHttpClient path can surface a capitalized `Retry-After`.
-    const headers = this.headers;
-    let raw = headers?.["retry-after"];
-    if (raw === undefined && headers) {
-      for (const [key, value] of Object.entries(headers)) {
-        if (key.toLowerCase() === "retry-after") {
-          raw = value;
-          break;
-        }
-      }
-    }
+    const raw = headerOf(this.headers ?? {}, "retry-after");
     if (!raw) {
       return null;
     }
@@ -3162,41 +3000,9 @@ export class ApiError extends Error {
   }
 }
 
-const WORKFLOW_ERROR_CODES: ReadonlySet<string> = new Set<WorkflowErrorCode>([
-  "WORKFLOW_NOT_FOUND",
-  "RUN_NOT_FOUND",
-  "NODE_NOT_FOUND",
-  "REVISION_CONFLICT",
-  "INVALID_WORKFLOW",
-  "INVALID_REQUEST",
-  "WORKFLOWS_UNAVAILABLE",
-  "LIMIT_EXCEEDED",
-  "SECRET_INVALID",
-  "RUN_NOT_ACTIVE",
-  "ENGINE_UNAVAILABLE",
-  "INVALID_INPUT",
-  "GATE_NOT_FOUND",
-  "GATE_NOT_DECIDER",
-  "NOT_A_WORKFLOW_STEP",
-  "INVALID_REPORT"
-]);
-
-/** One validation problem off the wire, field by field; `null` when unusable. */
-function sanitizeWorkflowProblem(value: unknown): WorkflowProblem | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const severity = record.severity;
-  if (severity !== "error" && severity !== "warning" && severity !== "info") return null;
-  if (typeof record.message !== "string") return null;
-  const problem: WorkflowProblem = {
-    severity,
-    code: typeof record.code === "string" ? record.code : "unknown",
-    message: record.message
-  };
-  if (typeof record.nodeId === "string") problem.nodeId = record.nodeId;
-  if (typeof record.edgeId === "string") problem.edgeId = record.edgeId;
-  if (typeof record.field === "string") problem.field = record.field;
-  return problem;
+/** The daemon's own message where it sent one, else a plain fallback. */
+export function apiErrorText(error: unknown, fallback: string): string {
+  return (error instanceof ApiError ? error.serverMessage : null) ?? fallback;
 }
 
 /**
@@ -3223,14 +3029,13 @@ export class WorkflowApiError extends ApiError {
   private get errorObject(): Record<string, unknown> | null {
     const body = this.body;
     if (!body || typeof body !== "object") return null;
-    const inner = (body as Record<string, unknown>).error;
-    return inner && typeof inner === "object" && !Array.isArray(inner) ? (inner as Record<string, unknown>) : null;
+    return asRecord((body as Record<string, unknown>).error);
   }
 
-  /** The daemon's code, when it is one this client knows. */
-  get code(): WorkflowErrorCode | null {
+  /** The daemon's code. */
+  get code(): string | null {
     const code = this.errorObject?.code ?? (this.body as { code?: unknown } | undefined)?.code;
-    return typeof code === "string" && WORKFLOW_ERROR_CODES.has(code) ? (code as WorkflowErrorCode) : null;
+    return typeof code === "string" ? code : null;
   }
 
   /** `INVALID_INPUT`'s input errors (sanitized, field by field); `[]` otherwise. */
@@ -3239,30 +3044,9 @@ export class WorkflowApiError extends ApiError {
     if (!Array.isArray(raw)) return [];
     const errors: WorkflowInputError[] = [];
     for (const entry of raw) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-      const record = entry as Record<string, unknown>;
-      if (typeof record.message !== "string") continue;
-      errors.push(typeof record.input === "string" ? { input: record.input, message: record.message } : { message: record.message });
+      if (!isRecord(entry) || typeof entry.message !== "string") continue;
+      errors.push(typeof entry.input === "string" ? { input: entry.input, message: entry.message } : { message: entry.message });
     }
     return errors;
   }
-
-  /** `INVALID_WORKFLOW`'s problems (sanitized); `[]` otherwise. */
-  get problems(): WorkflowProblem[] {
-    const raw = this.errorObject?.problems;
-    if (!Array.isArray(raw)) return [];
-    const problems: WorkflowProblem[] = [];
-    for (const entry of raw) {
-      const problem = sanitizeWorkflowProblem(entry);
-      if (problem !== null) problems.push(problem);
-    }
-    return problems;
-  }
-}
-
-/** A §6.2 command id (the idempotency key), minted by the client. */
-function newCommandId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `id-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 }

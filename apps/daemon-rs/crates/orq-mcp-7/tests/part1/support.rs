@@ -1,19 +1,20 @@
 //! What the TS tests of this group each declare for themselves: the calling chat, one call through the executor, and how a result, a
 //! card and the fake daemon's record are read.
 use mcp_sdk::types::CallToolResult;
-use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::AgentAdapterId;
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    ImageToolReference, bound_session_tool_data, image_tool_reference_of_activity_payload, session_tool_marked_data,
+};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, ResponderCall};
+pub use orq_mcp_3::mcp::testing::{Root, list, pluck, text_of};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
-use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::{FakeApprovalPort, test_caller};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPort, ApprovalRequest, CallContext, CallTurn, ScopeContext, ThreadCaller, ToolCaller,
 };
 use rt::abort::AbortSignal;
-use rt::fs::{MkdirOptions, sync};
 use rt::json;
-use rt::testing::{TempDir, temp_dir};
+pub use rt::json::with;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -34,43 +35,10 @@ macro_rules! assert_matches_re {
 /// A Claude chat `me` of `project` (`<root>/<workspace>/<name>`), in Full access.
 pub fn chat_of(project: &str) -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
-        title: "Me".into(),
         project_path: project.into(),
         workspace: project.rsplit('/').nth(1).unwrap_or_default().into(),
         cwd: if project.is_empty() { "/".into() } else { project.into() },
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
-        call_id: "call-1".into(),
-        runtime_mode: RuntimeMode::FullAccess,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
-    }
-}
-
-/// `realpath(mkdtemp(prefix))` with `dirs` in it, gone with the test.
-pub struct Root {
-    _dir: TempDir,
-    pub path: String,
-}
-impl Root {
-    pub fn new(prefix: &str, dirs: &[&str]) -> Self {
-        let dir = temp_dir(prefix);
-        let path = sync::realpath(dir.path()).unwrap();
-        for sub in dirs {
-            sync::mkdir(&format!("{path}/{sub}"), MkdirOptions::RECURSIVE).unwrap();
-        }
-        Self { _dir: dir, path }
-    }
-    pub fn join(&self, relative: &str) -> String {
-        format!("{}/{relative}", self.path)
-    }
-    /// `writeFile(join(root, relative), data)`; its directory exists.
-    pub fn write(&self, relative: &str, data: impl AsRef<[u8]>) {
-        sync::write_file(&self.join(relative), data).unwrap();
+        ..test_caller()
     }
 }
 
@@ -137,26 +105,6 @@ pub fn message(result: &CallToolResult) -> String {
     text_of(&body(result), "message")
 }
 
-/// A string field, "" when it is no string.
-pub fn text_of(value: &Value, key: &str) -> String {
-    value[key].as_str().unwrap_or_default().to_owned()
-}
-
-/// `{ ...value, ...patch }`.
-pub fn with(mut value: Value, patch: Value) -> Value {
-    json::spread(value.as_object_mut().unwrap(), &patch);
-    value
-}
-
-pub fn list(value: &Value) -> &[Value] {
-    value.as_array().unwrap()
-}
-
-/// One field of each entry of a list.
-pub fn pluck(entries: &Value, key: &str) -> Vec<String> {
-    list(entries).iter().map(|entry| text_of(entry, key)).collect()
-}
-
 /// Checks the refusal's code; its message.
 #[track_caller]
 pub fn refused(result: &CallToolResult, code: &str) -> String {
@@ -219,4 +167,14 @@ pub async fn run_tool(tool: &AnyOrquesterTool, api: &Rc<FakeDaemonApi>, caller: 
 #[track_caller]
 pub fn error_code<T: std::fmt::Debug>(result: rt::Result<T>) -> String {
     result.unwrap_err().code().unwrap_or_default().to_owned()
+}
+
+/// The image row a chat shows for a completed call: its result as a Claude row, marked and slimmed as ingestion does.
+pub fn image_row_ref(tool: &str, result: &CallToolResult) -> Option<ImageToolReference> {
+    let row = json!({
+        "toolName": format!("mcp__orquester__{tool}"),
+        "result": { "type": "tool_result", "content": [{ "type": "text", "text": json::stringify(&body(result)) }] },
+    });
+    let data = session_tool_marked_data(&row, &[tool.to_owned()].into());
+    image_tool_reference_of_activity_payload(&json!({ "itemType": "mcp_tool_call", "status": "completed", "data": *bound_session_tool_data(&data) }))
 }

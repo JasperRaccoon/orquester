@@ -2,6 +2,7 @@
 use super::ClaudeNormalizer;
 use super::outcome::ClaudeFailure;
 use super::state::ToolInFlight;
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ApprovalDecision, ApprovalOption, CanonicalRequestType, ItemLifecyclePayload, ProviderRefs, RequestOpenedPayload, RequestResolvedPayload, RuntimeErrorClass,
     RuntimeErrorPayload, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeEventRaw, RuntimeEventRawSource, RuntimeFailureReason, RuntimeItemStatus,
@@ -133,13 +134,13 @@ impl ClaudeNormalizer {
     }
 
     /// The envelope of a call's own event: its turn (never the active one), its item and its owner.
-    pub(super) fn tool_base(&self, tool: &ToolInFlight, raw: RuntimeEventRaw) -> RuntimeEventBase {
+    pub(super) fn tool_base(&self, tool: &ToolInFlight, raw: impl Into<Option<RuntimeEventRaw>>) -> RuntimeEventBase {
         self.base(EventExtra {
             turn_id: tool.turn_id.clone(),
             item_id: Some(tool.item_id.clone()),
             provider_item_id: Some(tool.item_id.clone()),
             agent_id: tool.agent_id.clone(),
-            raw: Some(raw),
+            raw: raw.into(),
             ..Default::default()
         })
     }
@@ -157,19 +158,19 @@ impl ClaudeNormalizer {
     }
 
     /// `session.started`. A new provider session starts un-compacting: the phase belongs to the CLI process that opened it.
-    pub fn session_started(&self, resume: Option<Value>, message: Option<&str>) -> RuntimeEvent {
+    pub fn session_started(&self, resume: Option<Value>) -> RuntimeEvent {
         self.compacting.set(false);
-        let payload = SessionStartedPayload { message: message.map(str::to_owned), resume };
+        let payload = SessionStartedPayload { message: None, resume };
         RuntimeEvent::new(self.base(EventExtra::default()), RuntimeEventBody::SessionStarted(payload))
     }
 
     /// `session.state.changed`, deduped on the **state**, not on the reason: `system/status` alone is ~3 frames per turn and `api_retry` one
     /// per attempt (fixtures README observation 6).
-    pub fn session_state_changed(&self, state: RuntimeSessionState, reason: Option<&str>, detail: Option<Value>) -> Vec<RuntimeEvent> {
+    pub fn session_state_changed(&self, state: RuntimeSessionState, reason: Option<&str>) -> Vec<RuntimeEvent> {
         if self.last_session_state.replace(Some(state)) == Some(state) {
             return Vec::new();
         }
-        let payload = SessionStateChangedPayload { state, reason: reason.map(str::to_owned), detail };
+        let payload = SessionStateChangedPayload { state, reason: reason.map(str::to_owned), detail: None };
         vec![RuntimeEvent::new(self.active_base(None), RuntimeEventBody::SessionStateChanged(payload))]
     }
 
@@ -181,6 +182,7 @@ impl ClaudeNormalizer {
     /// `runtime.warning` on the turn in flight.
     pub fn warning(&self, message: &str, detail: Option<Value>, failure: Option<ClaudeFailure>) -> RuntimeEvent {
         let (reason, resets_at) = failure_fields(failure);
+        let detail = detail.map(|detail| scrub_frame(&detail, &[]));
         let payload = RuntimeWarningPayload { message: message.to_owned(), detail, reason, resets_at };
         RuntimeEvent::new(self.active_base(None), RuntimeEventBody::RuntimeWarning(payload))
     }
@@ -194,11 +196,12 @@ impl ClaudeNormalizer {
         failure: Option<ClaudeFailure>,
     ) -> RuntimeEvent {
         let (reason, resets_at) = failure_fields(failure);
+        let detail = detail.map(|detail| scrub_frame(&detail, &[]));
         let payload = RuntimeErrorPayload { message: message.to_owned(), class: error_class, detail, reason, resets_at };
         RuntimeEvent::new(self.active_base(None), RuntimeEventBody::RuntimeError(payload))
     }
 
-    /// `request.opened`. Every native-callback approval blocks the provider until it is answered or cancelled, so none is dismissible (§4.2).
+    /// `request.opened`. Every native-callback approval blocks the provider until it is answered or cancelled, so none is dismissible.
     pub fn request_opened(&self, input: ClaudeRequestOpened) -> RuntimeEvent {
         let mut args = json!({ "toolName": input.tool_name, "input": input.tool_input });
         let raw = permission_raw("canUseTool/request", args.clone());
@@ -230,7 +233,7 @@ impl ClaudeNormalizer {
         RuntimeEvent::new(self.request_base(input.request_id, input.tool_use_id, raw), RuntimeEventBody::RequestResolved(payload))
     }
 
-    /// `user-input.requested`. The provider's own callback is blocked on the answer, so it is not dismissible (§4.2).
+    /// `user-input.requested`. The provider's own callback is blocked on the answer, so it is not dismissible.
     pub fn user_input_requested(&self, input: ClaudeUserInputRequested) -> RuntimeEvent {
         let raw = permission_raw("canUseTool/AskUserQuestion", json!({ "toolName": "AskUserQuestion", "input": input.tool_input }));
         let payload =
@@ -245,7 +248,7 @@ impl ClaudeNormalizer {
         RuntimeEvent::new(self.request_base(input.request_id, input.tool_use_id, raw), RuntimeEventBody::UserInputResolved(payload))
     }
 
-    /// `ExitPlanMode`: the plan is a client-owned card, never the SDK's gate (§4.5). Deduped per turn on the plan body plus the tool-use id,
+    /// `ExitPlanMode`: the plan is a client-owned card, never the SDK's gate. Deduped per turn on the plan body plus the tool-use id,
     /// because the same plan arrives twice: once on the assistant snapshot and once through `canUseTool`.
     pub fn proposed_plan_completed(&self, input: ClaudeProposedPlan) -> Vec<RuntimeEvent> {
         if let Some(turn) = self.turn_state() {

@@ -11,11 +11,11 @@ import { parseChatImageSource } from "@orquester/api/agent-chat";
  *  - `remote`: a URL the browser loads itself (`https:`, protocol-relative).
  *  - `local`: an absolute host path, relative ones joined onto the project.
  *  - `attachment`: one stored image of the chat being viewed
- *    (`attachment:<id>`, design 2026-11-10 §9.2), read back through the
+ *    (`attachment:<id>`), read back through the
  *    chat's attachment route.
  *  - `unresolved`: a local path with no project to anchor it, a `~` path, or
  *    a chat image source Markdown does not take: `recent:N` names a tool
- *    argument's image, and is ambiguous in a reply (§9.2).
+ *    argument's image, and is ambiguous in a reply.
  */
 export type MarkdownImageSource =
   | { kind: "remote"; src: string }
@@ -36,9 +36,10 @@ function normalizeAbsolute(path: string): string {
   return `/${out.join("/")}`;
 }
 
+/** Every escape is decoded: `%23` and `%3F` are how a file name with `#` or `?` is written. */
 function decodePath(path: string): string {
   try {
-    return decodeURI(path);
+    return decodeURIComponent(path);
   } catch {
     return path;
   }

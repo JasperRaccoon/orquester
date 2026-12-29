@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { redactUrlUserinfo, remoteUrlProblem, repoDisplayName, repoKeyOf, stripUrlCredentials } from "./remote-url";
+import { redactUrlUserinfo, remoteUrlProblem, repoKeyOf, stripUrlCredentials } from "./remote-url";
 
 test("repoKeyOf: every GitHub form of one repo has one key", () => {
   const forms = [
@@ -58,6 +58,15 @@ test("repoKeyOf: Bitbucket Server/DC forms reduce to host/project/repo", () => {
 test("repoKeyOf: other hosts keep their whole path (GitLab subgroups)", () => {
   assert.equal(repoKeyOf("https://gitlab.com/group/sub/repo.git"), "gitlab.com/group/sub/repo");
   assert.equal(repoKeyOf("git@gitlab.com:group/sub/repo.git"), "gitlab.com/group/sub/repo");
+  assert.equal(repoKeyOf("ssh://git@altssh.gitlab.com:443/group/sub/repo.git"), "gitlab.com/group/sub/repo");
+});
+
+test("repoKeyOf: a folder named scm on a known cloud host is part of the path, not Bitbucket Server's marker", () => {
+  assert.equal(repoKeyOf("https://gitlab.com/scm/acme/app.git"), "gitlab.com/scm/acme/app");
+  assert.equal(repoKeyOf("ssh://git@altssh.gitlab.com:443/scm/acme/app.git"), "gitlab.com/scm/acme/app");
+  assert.equal(repoKeyOf("git@gitlab.com:corp/scm/backend/api.git"), "gitlab.com/corp/scm/backend/api");
+  assert.equal(repoKeyOf("https://github.com/acme/scm/tree/main"), "github.com/acme/scm");
+  assert.equal(repoKeyOf("https://bitbucket.org/acme/scm/src/main/"), "bitbucket.org/acme/scm");
 });
 
 test("repoKeyOf: refuses what git would not be handed", () => {
@@ -74,13 +83,6 @@ test("repoKeyOf: refuses what git would not be handed", () => {
   ]) {
     assert.equal(repoKeyOf(bad), null, JSON.stringify(bad));
   }
-});
-
-test("repoDisplayName keeps the original case", () => {
-  assert.equal(repoDisplayName("git@github.com:AppsStats/Apps-Stats.git"), "AppsStats/Apps-Stats");
-  assert.equal(repoDisplayName("https://bb.corp.example/bitbucket/scm/PRJ/api.git"), "PRJ/api");
-  assert.equal(repoDisplayName("https://gitlab.com/group/sub/repo.git"), "group/sub/repo");
-  assert.equal(repoDisplayName("  not a url  "), "not a url");
 });
 
 test("remoteUrlProblem accepts the four transports and refuses the rest", () => {

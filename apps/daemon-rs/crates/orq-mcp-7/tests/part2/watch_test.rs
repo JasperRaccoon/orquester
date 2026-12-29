@@ -1,12 +1,15 @@
 //! Port of apps/daemon/src/mcp/tools/watch.test.ts
 //!
-//! `wait_for_session` for an external caller (full trust; spec §11: a timeout is `timeoutSeconds`): flagged sessions after the cursor, newest
+//! `wait_for_session` for an external caller (full trust; a timeout is `timeoutSeconds`): flagged sessions after the cursor, newest
 //! attention first; `after` defaults to now; the session and project filters; argument checks before any lookup. A wait that must time out
-//! runs on a clock that jumps an hour per read (no real waiting).
+//! runs on a clock that jumps an hour per read (no real waiting). A chat's wait with `after` marks another chat's words as untrusted.
 use crate::support::*;
 use orq_api_5::api_pkg::{SessionActivity, SessionActivityState, SessionAttention, SessionSummary};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    ThreadHead, ThreadItem, ThreadMessageRole, ThreadSnapshotPayload, Turn, TurnState, UNTRUSTED_NOTICE, agent_chat_routes,
+};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
-use orq_mcp_3::mcp::fixtures::{chat_summary, stamp};
+use orq_mcp_3::mcp::fixtures::{chat_summary, head, message, snapshot, stamp, turn};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
 use orq_mcp_7::mcp::executor::audience_schema;
 use orq_mcp_catalog_1::mcp::catalog::contract::{Audience, CallContext, CallTurn, NowFn, ScopeContext, ToolCaller};
@@ -159,4 +162,25 @@ async fn checks_after_before_any_lookup() {
     let input = z::object(wait_for_session_tool().input.clone());
     assert!(input.safe_parse(&json!({ "sessionId": "" })).is_err(), "the schema refuses an empty sessionId");
     assert_eq!(error_code(run(json!({ "project": "", "timeoutSeconds": 1 }), &api(vec![])).await), "PROJECT_NOT_FOUND");
+}
+
+/// wait_for_session from a chat with `after`: a failed turn's error is another chat's words, so the notice comes with it
+#[rt::test]
+async fn a_chats_wait_notices_another_chats_error() {
+    let root = Root::new("mcp-watch-", &["acme/api"]);
+    let project = root.join("acme/api");
+    let live = api(vec![SessionSummary { project_path: project.clone(), ..finished("peer", &stamp(7)) }]);
+    live.set_roots(&root.path);
+    let thread = ThreadSnapshotPayload {
+        head: ThreadHead { id: "peer".into(), ..head() },
+        items: vec![ThreadItem::Message(Rc::new(message(ThreadMessageRole::User, "go")))],
+        turns: vec![Turn { state: TurnState::Failed, error_message: Some("the provider refused".into()), ..turn() }],
+        ..snapshot()
+    };
+    live.serve("GET", &agent_chat_routes::thread("peer"), 200, json!({ "kind": "snapshot", "thread": thread }));
+    let args = json!({ "sessionId": "peer", "after": stamp(1), "timeoutSeconds": 1 });
+    let r = run_tool(&wait_for_session_tool(), &live, chat_of(&project).into(), args).await.unwrap();
+    assert_eq!(r.get("reply"), None);
+    assert_eq!(r["error"], "the provider refused");
+    assert_eq!(r["notice"], UNTRUSTED_NOTICE);
 }

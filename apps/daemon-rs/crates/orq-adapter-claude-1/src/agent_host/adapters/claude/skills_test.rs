@@ -11,9 +11,25 @@ fn write_skill(root: &TempDir, dir: &str, name: &str, frontmatter: &str) {
     root.write(&format!("{dir}/{name}/SKILL.md"), format!("{frontmatter}\nDo the thing.\n"));
 }
 
+/// A temp dir that is the user's home: the walk for project skills stops below it, so what lies above the fixtures is never read.
+fn home_dir() -> TempDir {
+    let root = temp_dir("orq-claude-skills-");
+    rt::env::set("HOME", root.join(""));
+    root
+}
+
+/// Makes `worktree` a linked worktree of the repository at `repo`, as git records one, and answers both paths.
+fn link_worktree(root: &TempDir) -> (String, String) {
+    let (repo, worktree) = (root.join("repo"), root.join("worktree"));
+    root.write("worktree/.git", format!("gitdir: {repo}/.git/worktrees/wt\n"));
+    root.write("repo/.git/worktrees/wt/commondir", "../..\n");
+    root.write("repo/.git/worktrees/wt/gitdir", format!("{worktree}/.git\n"));
+    (repo, worktree)
+}
+
 /// TS `before`: a config dir (`config`) and a project (`project`).
 fn fixture() -> TempDir {
-    let root = temp_dir("orq-claude-skills-");
+    let root = home_dir();
     let user = |name: &str, frontmatter: &str| write_skill(&root, "config/skills", name, frontmatter);
     user("deploy", "---\ndescription: Ship the app\n---");
     user("shared", "---\ndescription: The user copy wins\n---");
@@ -101,17 +117,100 @@ async fn only_offers_enabled_user_invocable_skills_to_the_dispatcher() {
     assert!(!names.contains("deploy"), "a disabled skill is never dispatchable");
 }
 
+/// "reads frontmatter whose lists are not indented and whose description spans lines"
+#[rt::test]
+async fn reads_flat_lists_and_descriptions_that_span_lines() {
+    let root = home_dir();
+    let skill = |name: &str, frontmatter: &str| write_skill(&root, "config/skills", name, &format!("---\n{frontmatter}\n---"));
+    skill("flat-list", "description: Listed\nallowed-tools:\n- Bash\n- Read\nuser-invocable: no");
+    skill("folded", "description: >-\n  Ship the\n  app.\n\n  # Steps\n    - one\n    - two\nname: x");
+    skill("literal", "description: |\n  Ship\n  it\nname: x");
+    skill("plain", "description: Ship the\n  app\nname: x");
+    skill("sequence", "- description: a\n- b: c");
+
+    let skills = discover(&root.join("config"), None).await;
+    let listed: Vec<_> = skills.iter().map(|skill| (skill.name.as_str(), skill.description.as_deref().unwrap())).collect();
+    let folded = "Ship the app.\n# Steps\n  - one\n  - two";
+    assert_eq!(listed, [("flat-list", "Listed"), ("folded", folded), ("literal", "Ship\nit"), ("plain", "Ship the app")]);
+    assert_eq!(skills[0].user_invocable, Some(false), "the keys after the list are read");
+}
+
+/// "reads a frontmatter value without its comment, and a '#' inside quotes as text"
+#[rt::test]
+async fn reads_a_frontmatter_value_without_its_comment() {
+    let root = home_dir();
+    let skill = |name: &str, frontmatter: &str| write_skill(&root, "config/skills", name, &format!("---\n{frontmatter}\n---"));
+    skill("double", "description: \"Fix\n  #12 # now\" # why\n  # more");
+    skill("flag", "description: Ship C# # soon\ndisable-model-invocation: true # the user starts it");
+    skill("plain", "description: Ship # one\n  # two\n  it # three");
+    skill("single", "description: 'It''s #1' # why");
+
+    let skills = discover(&root.join("config"), None).await;
+    let listed: Vec<_> = skills.iter().map(|skill| (skill.name.as_str(), skill.description.as_deref().unwrap())).collect();
+    assert_eq!(listed, [("double", "Fix #12 # now"), ("flag", "Ship C#"), ("plain", "Ship it"), ("single", "It''s #1")]);
+    assert_eq!(skills[1].user_invocation_only, Some(true));
+}
+
+/// "lists the project skills of the cwd's ancestors below the home, the nearest copy winning"
+#[rt::test]
+async fn lists_the_project_skills_of_the_cwds_ancestors_below_the_home() {
+    let root = home_dir();
+    write_skill(&root, "workspace/project/.claude/skills", "both", "---\ndescription: Near\n---");
+    write_skill(&root, "workspace/.claude/skills", "both", "---\ndescription: Far\n---");
+    write_skill(&root, "workspace/.claude/skills", "release", "---\n---");
+    write_skill(&root, ".claude/skills", "home-skill", "---\n---");
+
+    let skills = discover(&root.join("nope"), Some(&root.join("workspace/project"))).await;
+    assert_eq!(names(&skills), ["both", "release"]);
+    assert_eq!(skills[0].description.as_deref(), Some("Near"));
+    assert!(skills.iter().all(|skill| skill.scope == Some(SkillScope::Project)));
+}
+
+/// "lists the main checkout's project skills in a linked worktree whose root has no `.claude/skills`"
+#[rt::test]
+async fn lists_the_main_checkouts_project_skills_in_a_linked_worktree() {
+    let root = home_dir();
+    link_worktree(&root);
+    write_skill(&root, "repo/.claude/skills", "main-skill", "---\n---");
+    write_skill(&root, "worktree/sub/.claude/skills", "sub-skill", "---\n---");
+    let (config, cwd) = (root.join("nope"), root.join("worktree/sub"));
+    assert_eq!(names(&discover(&config, Some(&cwd)).await), ["main-skill", "sub-skill"]);
+    write_skill(&root, "worktree/.claude/skills", "own-skill", "---\n---");
+    assert_eq!(names(&discover(&config, Some(&cwd)).await), ["own-skill", "sub-skill"]);
+}
+
+/// "an Agent Profile chat lists the project's skill, whatever the user's skills and settings say of that name"
+#[rt::test]
+async fn an_agent_profile_chat_lists_the_projects_skill() {
+    let root = home_dir();
+    write_skill(&root, "config/skills", "deploy", "---\ndescription: User\n---");
+    write_skill(&root, "config/skills", "mine", "---\n---");
+    root.write("config/settings.json", r#"{"skillOverrides":{"deploy":"off"}}"#);
+    write_skill(&root, "project/.claude/skills", "deploy", "---\ndescription: Project\n---");
+
+    let skills = discover_claude_skills(DiscoverClaudeSkillsInput {
+        config_dir: root.join("config"),
+        cwd: Some(root.join("project")),
+        plugin_cache_dir: None,
+        plugin_dirs: Some(Vec::new()),
+    })
+    .await;
+    assert_eq!(names(&skills), ["deploy"]);
+    assert_eq!(skills[0].description.as_deref(), Some("Project"));
+    assert!(skills[0].enabled);
+}
+
 /// "returns nothing rather than throwing for a missing config dir"
 #[rt::test]
 async fn returns_nothing_for_a_missing_config_dir() {
-    let root = temp_dir("orq-claude-skills-");
+    let root = home_dir();
     assert_eq!(discover(&root.join("nope"), None).await, []);
 }
 
 /// "lists the settings files in the CLI's precedence order"
 #[rt::test]
 async fn lists_the_settings_files_in_the_clis_precedence_order() {
-    let root = temp_dir("orq-claude-skills-");
+    let root = home_dir();
     let names = ["project-over-user", "local-over-project", "root-over-local"];
     root.write("repo/.git/HEAD", "");
     for name in names {
@@ -186,7 +285,7 @@ async fn lists_an_enabled_plugins_skills_as_plugin_colon_skill() {
 /// "follows the settings precedence for enabledPlugins, an extended value replacing without enabling"
 #[rt::test]
 async fn follows_the_settings_precedence_for_enabled_plugins() {
-    let root = temp_dir("orq-claude-skills-");
+    let root = home_dir();
     let alpha = write_plugin(&root, "cache/alpha", Some(r#"{"name":"alpha"}"#), &[("one", "---\n---")]);
     let beta = write_plugin(&root, "cache/beta", Some(r#"{"name":"beta"}"#), &[("two", "---\n---")]);
     let gamma = write_plugin(&root, "cache/gamma", Some(r#"{"name":"gamma"}"#), &[("three", "---\n---")]);
@@ -204,7 +303,7 @@ async fn follows_the_settings_precedence_for_enabled_plugins() {
 /// "tolerates a malformed manifest or registry, and keeps a plugin's skills inside the plugin"
 #[rt::test]
 async fn tolerates_malformed_plugins_and_keeps_their_skills_inside() {
-    let root = temp_dir("orq-claude-skills-");
+    let root = home_dir();
     write_skill(&root, "cache/outside", "escaped", "---\n---");
     let nameless = write_plugin(&root, "cache/nameless", Some("{ not json"), &[("tidy", "---\n---")]);
     let manifest = json::stringify(&json!({ "name": "declared", "skills": ["./extra", "../outside", "./linked"] }));
@@ -265,11 +364,8 @@ async fn lists_a_plugin_once_and_a_project_install_only_in_its_project() {
 /// "applies a project install to a linked worktree of the same repository"
 #[rt::test]
 async fn applies_a_project_install_to_a_linked_worktree() {
-    let root = temp_dir("orq-claude-skills-");
-    let (repo, worktree) = (root.join("repo"), root.join("worktree"));
-    root.write("worktree/.git", format!("gitdir: {repo}/.git/worktrees/wt\n"));
-    root.write("repo/.git/worktrees/wt/commondir", "../..\n");
-    root.write("repo/.git/worktrees/wt/gitdir", format!("{worktree}/.git\n"));
+    let root = home_dir();
+    let (repo, worktree) = link_worktree(&root);
     let plugin = write_plugin(&root, "cache/wt", Some(r#"{"name":"wt"}"#), &[("s", "---\n---")]);
     let install = json!({ "scope": "local", "installPath": plugin, "projectPath": repo });
     let config = account(&root, "plugins", json!({ "wt@m": [install] }), json!({ "wt@m": true }));
@@ -279,7 +375,7 @@ async fn applies_a_project_install_to_a_linked_worktree() {
 /// "reads each account's own config dir, and CLAUDE_CODE_PLUGIN_CACHE_DIR when the CLI is given one"
 #[rt::test]
 async fn reads_each_accounts_own_config_dir_and_the_plugin_cache_dir() {
-    let root = temp_dir("orq-claude-skills-");
+    let root = home_dir();
     let plugin = write_plugin(&root, "cache/acct", Some(r#"{"name":"acct"}"#), &[("s", "---\n---")]);
     let first = account(&root, "first", json!({ "acct@m": [user(&plugin)] }), json!({ "acct@m": true }));
     let second = account(&root, "second", json!({}), json!({ "acct@m": true }));
@@ -314,7 +410,7 @@ async fn an_agent_profiles_plugins_replace_the_installed_ones() {
 /// "a plugin whose manifest names it invalidly loads nothing, as the CLI refuses it"
 #[rt::test]
 async fn a_plugin_whose_manifest_names_it_invalidly_loads_nothing() {
-    let root = temp_dir("orq-claude-skills-");
+    let root = home_dir();
     let bad = write_plugin(&root, "cache/bad", Some(r#"{"name":"bad name"}"#), &[("s", "---\n---")]);
     assert_eq!(discover_claude_plugin_skills(&[bad]).await, []);
 }
@@ -325,7 +421,7 @@ async fn a_plugin_whose_manifest_names_it_invalidly_loads_nothing() {
 /// skill the composer offers.
 #[rt::test]
 async fn lists_a_profile_plugins_skills_under_its_allow_list_ids() {
-    let root = temp_dir("orq-claude-skills-");
+    let root = home_dir();
     let skills = [("my.folder", "---\nname: front-name\n---"), ("with space", "---\n---"), ("plain", "---\ndescription: d\n---")];
     let dir = write_plugin(&root, "plugins/item-9", Some(r#"{"name":"dot.plug","skills":["./one"]}"#), &skills);
     root.write("plugins/item-9/one/SKILL.md", "---\nname: dot.plug:So Lo\n---\nx\n");
@@ -370,6 +466,19 @@ fn reads_enabled_plugins_leniently() {
     assert_eq!(read_enabled_plugins_from_settings("not json"), None);
 }
 
+/// "reads a settings file leniently in two ways only: comments and trailing commas"
+#[test]
+fn a_settings_file_is_read_leniently_in_two_ways_only() {
+    let names = |contents: &str| {
+        read_skill_overrides_from_settings(contents).map(|overrides| overrides.into_keys().collect::<Vec<_>>())
+    };
+    let commented = r#"/* a // */{"skillOverrides":{"x//y":"on","a\"/*":"off","b,}":"name-only",/* z */},}//e"#;
+    assert_eq!(names(commented).unwrap(), ["x//y", "a\"/*", "b,}"]);
+    assert_eq!(names(r#"{"skillOverrides":{"b":"on"}} /* open"#), None);
+    assert_eq!(names(r#"{"skillOverrides":{"b":"on"}} x"#), None);
+    assert_eq!(names("\u{feff}{\"skillOverrides\":{\"b\":\"on\"}}"), None);
+}
+
 /// "drops every override in a file when one entry is invalid, as the CLI does"
 #[test]
 fn drops_every_override_in_a_file_when_one_entry_is_invalid() {
@@ -381,32 +490,32 @@ fn drops_every_override_in_a_file_when_one_entry_is_invalid() {
     assert_eq!(user_only["a"], SkillOverride { enabled: true, user_invocation_only: true });
 }
 
-fn dispatch(prompt: &str) -> Option<(Option<String>, String, String)> {
+fn dispatch(prompt: &str) -> Option<(Option<String>, String)> {
     let known = ["deploy", "review", "pdf"].map(str::to_owned).into_iter().collect();
-    plan_claude_skill_dispatch(prompt, &known).map(|plan| (plan.leading_text, plan.command_text, plan.skill_name))
+    plan_claude_skill_dispatch(prompt, &known).map(|plan| (plan.leading_text, plan.command_text))
 }
-fn plan(leading: Option<&str>, command: &str, name: &str) -> Option<(Option<String>, String, String)> {
-    Some((leading.map(str::to_owned), command.to_owned(), name.to_owned()))
+fn plan(leading: Option<&str>, command: &str) -> Option<(Option<String>, String)> {
+    Some((leading.map(str::to_owned), command.to_owned()))
 }
 
 /// "rewrites the LAST known mention into a trailing /name block"
 #[test]
 fn rewrites_the_last_known_mention_into_a_trailing_name_block() {
-    assert_eq!(dispatch("please $deploy the app now"), plan(Some("please"), "/deploy the app now", "deploy"));
+    assert_eq!(dispatch("please $deploy the app now"), plan(Some("please"), "/deploy the app now"));
 }
 
 /// "opens the command block when the mention starts the prompt"
 #[test]
 fn opens_the_command_block_when_the_mention_starts_the_prompt() {
-    assert_eq!(dispatch("$deploy staging"), plan(None, "/deploy staging", "deploy"));
+    assert_eq!(dispatch("$deploy staging"), plan(None, "/deploy staging"));
 }
 
 /// "rewrites earlier mentions inline so the model can still start them"
 #[test]
 fn rewrites_earlier_mentions_inline() {
-    assert_eq!(dispatch("first $review then $deploy"), plan(Some("first /review then"), "/deploy", "deploy"));
+    assert_eq!(dispatch("first $review then $deploy"), plan(Some("first /review then"), "/deploy"));
     // Multi-byte text around the mentions, and one mention right after another.
-    assert_eq!(dispatch("😀\u{a0}€review\n$pdf ñ $deploy\n🚀 "), plan(Some("😀\u{a0}/review\n/pdf ñ"), "/deploy\n🚀", "deploy"));
+    assert_eq!(dispatch("😀\u{a0}€review\n$pdf ñ $deploy\n🚀 "), plan(Some("😀\u{a0}/review\n/pdf ñ"), "/deploy\n🚀"));
 }
 
 /// "leaves an unknown mention literal — a $HOME in prose is not a command"
@@ -416,31 +525,18 @@ fn leaves_an_unknown_mention_literal() {
     assert_eq!(dispatch("costs $5k this month"), None);
 }
 
-/// Not in the TS suite: comments and trailing commas in and out of strings, read off `readSkillOverridesFromSettings` under Node 24.
-#[test]
-fn a_settings_file_is_read_leniently_in_two_ways_only() {
-    let keys = |contents: &str| {
-        read_skill_overrides_from_settings(contents).map(|overrides| overrides.into_keys().collect::<Vec<_>>())
-    };
-    let commented = r#"/* a // */{"skillOverrides":{"x//y":"on","a\"/*":"off","b,}":"name-only",/* z */},}//e"#;
-    // The trailing-comma pass runs over strings too.
-    assert_eq!(keys(commented).unwrap(), ["x//y", "a\"/*", "b}"]);
-    assert_eq!(keys(r#"{"skillOverrides":{"b, }":"on"}} /* open"#).unwrap(), ["b }"]);
-    assert_eq!(keys("\u{feff}{\"skillOverrides\":{\"b\":\"on\"}}"), None);
-}
-
 /// Not in the TS suite: what counts as a mention, read off `planClaudeSkillDispatch` under Node 24.
 #[test]
 fn a_mention_stands_alone_and_names_a_known_skill_whole() {
     let known: IndexSet<String> = ["a", "b.c:d", "5x"].map(str::to_owned).into_iter().collect();
     let dispatch = |prompt: &str| {
-        plan_claude_skill_dispatch(prompt, &known).map(|plan| (plan.leading_text, plan.command_text, plan.skill_name))
+        plan_claude_skill_dispatch(prompt, &known).map(|plan| (plan.leading_text, plan.command_text))
     };
-    assert_eq!(dispatch("$a $b.c:d"), plan(Some("/a"), "/b.c:d", "b.c:d"));
-    assert_eq!(dispatch(" $a"), plan(None, "/a", "a"));
-    assert_eq!(dispatch("£a\r\n\r\n"), plan(None, "/a", "a"));
-    assert_eq!(dispatch("$5x"), plan(None, "/5x", "5x"));
-    assert_eq!(dispatch("$a\n\n $a  tail \n"), plan(Some("/a"), "/a  tail", "a"));
+    assert_eq!(dispatch("$a $b.c:d"), plan(Some("/a"), "/b.c:d"));
+    assert_eq!(dispatch(" $a"), plan(None, "/a"));
+    assert_eq!(dispatch("£a\r\n\r\n"), plan(None, "/a"));
+    assert_eq!(dispatch("$5x"), plan(None, "/5x"));
+    assert_eq!(dispatch("$a\n\n $a  tail \n"), plan(Some("/a"), "/a  tail"));
     for prompt in ["$A", "x$a", "$a, b", "$b.c:d."] {
         assert_eq!(dispatch(prompt), None, "{prompt}");
     }

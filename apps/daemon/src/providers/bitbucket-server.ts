@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import type { OwnerSummary, RepoSummary } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { Agent } from "undici";
 
 import { AccountError } from "../account-error";
@@ -21,7 +22,7 @@ import type {
   SshProbe,
   UrlContext
 } from "./types";
-import { GitRemoteError, POLL_PAGE_SIZE, retryAfterMs } from "./types";
+import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs, sshFailureLine } from "./types";
 
 /** The git trigger's DC listing reads at most this many OPEN pull requests per poll. */
 const DC_OPEN_PULLS_CAP = 200;
@@ -47,6 +48,13 @@ const DC_KNOWN_OPEN_LOOKUPS = 25;
  */
 
 const SCOPES = "an HTTP access token with Repository write (and Project read) permission";
+
+/**
+ * What `ssh` prints when it could not connect, verify the host or log in. DC's "shell request failed"
+ * is not one of them: it follows a successful login.
+ */
+const SSH_FAILURE =
+  /denied|refused|unable|error|connect to host|could not resolve|timed out|timeout, server|verification failed|connection (?:closed|reset) by|kex_exchange_identification|ssh_dispatch_run_fatal|invalid format|too many authentication failures/i;
 
 /** Deep link to the instance's per-user SSH keys page (manual-upload fallback). */
 function manualKeysUrl(baseUrl: string): string {
@@ -157,9 +165,8 @@ async function dcFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 /**
- * Authenticated DC REST call returning the status, decoded body and response
- * headers. A 304 comes back as `{status: 304}` only when the caller sent an
- * `etag` (`If-None-Match`); every other non-2xx throws `GitRemoteError`.
+ * Authenticated DC REST call returning the decoded body and response headers;
+ * every non-2xx throws `GitRemoteError`.
  *
  * Every call goes through the instance-and-account rate gate (`rate-gate.ts`):
  * DC rate limiting is an admin-configured token bucket, and a poll pages through
@@ -171,11 +178,11 @@ async function dcRequest(
   method: string,
   path: string,
   body?: unknown,
-  opts: { etag?: string; mode?: RequestMode } = {}
-): Promise<{ status: number; data: any; headers: Headers }> {
+  opts: { mode?: RequestMode } = {}
+): Promise<{ data: any; headers: Headers }> {
   const host = new URL(base(creds)).host;
   return rateGateFor(host, `Bitbucket Server (${host})`, creds).run(opts.mode ?? "interactive", () =>
-    dcRequestOnce(creds, method, path, body, opts)
+    dcRequestOnce(creds, method, path, body)
   );
 }
 
@@ -183,9 +190,8 @@ async function dcRequestOnce(
   creds: ProviderCreds,
   method: string,
   path: string,
-  body: unknown,
-  opts: { etag?: string }
-): Promise<{ status: number; data: any; headers: Headers }> {
+  body: unknown
+): Promise<{ data: any; headers: Headers }> {
   const dispatcher = await dispatcherFor(creds.caCertPath);
   const response = await dcFetch(`${base(creds)}${path}`, {
     method,
@@ -195,18 +201,14 @@ async function dcRequestOnce(
       Authorization: `Bearer ${creds.token}`,
       Accept: "application/json",
       "User-Agent": "orquester",
-      ...(body ? { "Content-Type": "application/json" } : {}),
-      ...(opts.etag ? { "If-None-Match": opts.etag } : {})
+      ...(body ? { "Content-Type": "application/json" } : {})
     },
     body: body ? JSON.stringify(body) : undefined,
     // Non-standard RequestInit key understood by Node's undici-backed fetch.
     ...(dispatcher ? ({ dispatcher } as object) : {})
   });
-  if (response.status === 304 && opts.etag) {
-    return { status: 304, data: undefined, headers: response.headers };
-  }
   if (!response.ok) {
-    const text = (await response.text().catch(() => "")).slice(0, 300);
+    const text = headChars(await response.text().catch(() => ""), 300);
     if (response.status === 403 && /Basic Authentication has been disabled/i.test(text)) {
       throw new GitRemoteError(
         502,
@@ -234,7 +236,6 @@ async function dcRequestOnce(
     );
   }
   return {
-    status: response.status,
     data: response.status === 204 ? undefined : await response.json(),
     headers: response.headers
   };
@@ -266,13 +267,11 @@ async function dcAll(creds: ProviderCreds, path: string): Promise<any[]> {
 }
 
 /**
- * Unauthenticated instance probe; also used at connect time for context-path
- * validation (a wrong context path 404s here before the token is ever sent).
+ * Unauthenticated instance probe answering the server version; also used at
+ * connect time for context-path validation (a wrong context path 404s here
+ * before the token is ever sent).
  */
-export async function probeServer(
-  baseUrl: string,
-  caCertPath?: string
-): Promise<{ version: string; displayName: string }> {
+export async function probeServer(baseUrl: string, caCertPath?: string): Promise<string> {
   const dispatcher = await dispatcherFor(caCertPath);
   let response: Response;
   try {
@@ -291,11 +290,8 @@ export async function probeServer(
       `Not a reachable Bitbucket Server/Data Center at this base URL (application-properties → ${response.status}). Check the URL — including any context path like /bitbucket.`
     );
   }
-  const props = (await response.json().catch(() => ({}))) as {
-    version?: unknown;
-    displayName?: unknown;
-  };
-  return { version: String(props.version ?? ""), displayName: String(props.displayName ?? "") };
+  const props = (await response.json().catch(() => ({}))) as { version?: unknown };
+  return String(props.version ?? "");
 }
 
 /** ed25519 host/user keys need Server ≥ 6.6; older instances get RSA-4096. */
@@ -536,7 +532,7 @@ export const bitbucketServerProvider: GitProvider = {
   },
 
   async findSshKey(creds, _identity, publicKey) {
-    const body = publicKey.trim().split(/\s+/).slice(0, 2).join(" ");
+    const body = keyBody(publicKey);
     const keys = await dcAll(creds, "/rest/ssh/1.0/keys");
     const hit = keys.find(
       (key) => typeof key?.text === "string" && key.text.trim().startsWith(body)
@@ -621,12 +617,12 @@ export const bitbucketServerProvider: GitProvider = {
     return {
       target: `git@${host}`,
       port: port ? Number(port) : undefined,
-      // DC's SSH endpoint has no fixed greeting, so treat any non-error output
-      // as success rather than matching a login out of it.
+      // DC's SSH endpoint has no fixed greeting, so treat any output that
+      // is no ssh failure as success rather than matching a login out of it.
       parse: (text) =>
-        text && !/denied|refused|unable|error/i.test(text)
-          ? { ok: true, login: ctx.login, message: text.slice(0, 200) }
-          : { ok: false, message: text.slice(0, 200) || "No response from the SSH endpoint." }
+        text && !SSH_FAILURE.test(text)
+          ? { ok: true, login: ctx.login, message: headChars(text, 200) }
+          : { ok: false, message: sshFailureLine(text) || "No response from the SSH endpoint." }
     };
   },
 

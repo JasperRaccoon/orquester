@@ -1,6 +1,6 @@
 //! `Session` and `Stream`.
 use crate::compute::{Core, samples};
-use crate::errors::{self, ERR_ABORTED, ERR_OUTPUT_REPETITION, ERR_OUTPUT_TRUNCATED, OK, error};
+use crate::errors::{self, ERR_OUTPUT_REPETITION, ERR_OUTPUT_TRUNCATED, OK, error};
 use crate::family::{Params, Slot};
 use crate::ffi::{self, Lib, Ptr, init, string};
 use crate::model::{Disposable, TranscribeModel};
@@ -48,7 +48,7 @@ impl Drop for SessionInner {
 // passed was initialised by the library's own `_init`, and results are read inside the session's turn.
 impl Session {
     pub(crate) fn new(model: TranscribeModel, lib: &'static Lib, native: NativeSession) -> Self {
-        let core = Core::new(native, model.0.lock.clone(), lib.f.set_abort_callback);
+        let core = Core::new(native, model.0.lock.clone());
         Self(Rc::new(SessionInner { lib, core, model, stream: RefCell::new(None) }))
     }
     pub(crate) fn weak(&self) -> Weak<dyn Disposable> {
@@ -57,8 +57,7 @@ impl Session {
     }
 
     /// `session.run(pcm, options)`: transcribes one clip of mono samples at the model's rate, off the
-    /// event loop. A run cut short fails with `Aborted`, `OutputTruncated` or `OutputRepetition`, whose
-    /// `partial_result` has what was recovered.
+    /// event loop. A run cut short fails with `OutputTruncated` or `OutputRepetition`.
     pub async fn run(&self, pcm: &[f32], options: TranscribeOptions) -> Result<TranscriptionResult> {
         let (lib, core) = (self.0.lib, self.0.core.clone());
         let h = core.handle()?;
@@ -70,22 +69,14 @@ impl Session {
                 let params = params;
                 unsafe { (lib.f.run)(ptr, pcm.as_ptr(), pcm.len() as c_int, &params.run) }
             };
-            let status = core.call("run()", options.signal.as_ref(), &h, run).await?;
-            let result = || -> Result<TranscriptionResult> {
-                let transcript = materialize(lib, h.ptr)?;
-                let (aborted, truncated) = unsafe { ((lib.f.was_aborted)(h.ptr), (lib.f.was_truncated)(h.ptr)) };
-                Ok(TranscriptionResult { transcript, aborted, truncated })
-            };
-            let (class, text) = match status {
-                ERR_ABORTED => ("Aborted", "run aborted"),
-                ERR_OUTPUT_TRUNCATED => ("OutputTruncated", "run output truncated"),
-                ERR_OUTPUT_REPETITION => ("OutputRepetition", "run stopped: output began repeating"),
-                _ => {
-                    lib.check(status, "transcribe_run")?;
-                    return result();
-                }
-            };
-            Err(errors::with_status(class, text, status, Some(Arc::new(result()?))))
+            let status = core.call("run()", &h, run).await?;
+            match status {
+                ERR_OUTPUT_TRUNCATED => return Err(errors::with_status("OutputTruncated", "run output truncated", status)),
+                ERR_OUTPUT_REPETITION => return Err(errors::with_status("OutputRepetition", "run stopped: output began repeating", status)),
+                _ => lib.check(status, "transcribe_run")?,
+            }
+            let transcript = materialize(lib, h.ptr)?;
+            Ok(TranscriptionResult { transcript, truncated: unsafe { (lib.f.was_truncated)(h.ptr) } })
         };
         self.0.core.exclusive(Some("run"), body).await
     }
@@ -118,12 +109,6 @@ impl Session {
         let mut l = init(lib.f.session_limits_init);
         lib.check(unsafe { (lib.f.session_get_limits)(h.ptr, &mut l) }, "reading session limits")?;
         Ok(SessionLimits { effective_n_ctx: l.effective_n_ctx, effective_max_audio_ms: l.effective_max_audio_ms, max_kv_bytes: l.max_kv_bytes })
-    }
-    /// `session.wasAborted`, of the last run.
-    pub fn was_aborted(&self) -> Result<bool> {
-        self.0.core.assert_not_computing("session wasAborted")?;
-        let h = self.0.core.handle()?;
-        Ok(unsafe { (self.0.lib.f.was_aborted)(h.ptr) })
     }
     /// `session.dispose()`: later calls fail; the memory goes after the calls in flight. Ends its stream.
     pub fn dispose(&self) {
@@ -180,7 +165,7 @@ impl Stream {
                 let mut u = init(lib.f.stream_update_init);
                 (unsafe { (lib.f.stream_feed)(ptr, pcm.as_ptr(), pcm.len() as c_int, &mut u) }, u)
             };
-            let (status, u) = core.call("feed()/finalize()", None, &h, feed).await?;
+            let (status, u) = core.call("feed()/finalize()", &h, feed).await?;
             // A refused chunk leaves the stream live and the slot taken; a failure in the model ends both.
             if status != OK && unsafe { (lib.f.stream_get_state)(h.ptr) } != StreamState::Active.raw() {
                 lease.release(&core.lock);
@@ -201,7 +186,7 @@ impl Stream {
                 let mut u = init(lib.f.stream_update_init);
                 (unsafe { (lib.f.stream_finalize)(ptr, &mut u) }, u)
             };
-            let done = core.call("feed()/finalize()", None, &h, finalize).await;
+            let done = core.call("feed()/finalize()", &h, finalize).await;
             lease.release(&core.lock);
             let (status, u) = done?;
             lib.check(status, "transcribe_stream_finalize")?;

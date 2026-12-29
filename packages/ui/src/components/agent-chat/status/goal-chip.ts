@@ -1,25 +1,26 @@
 /**
  * The goal chip, its popover and its actions, as pure functions of the
- * thread's goal (goals §8.2, `docs/superpowers/specs/2026-09-24-agent-goals-
- * design.md`).
+ * thread's
+ * goal.
  *
  * The goal is the PROVIDER's — Claude's `/goal` Stop hook, Codex's thread
  * goal, Grok's goal workflow — and the chip only mirrors what the fold holds:
  * it shows exactly the unfinished goals (`isUnfinishedGoal`), and every fact
  * in the popover is shown only when the provider reported it. An unknown count
  * is absent, never a zero. The one thing it is told besides is whether a
- * paused goal is Orquester's own pause, held for an update (goals §5.7).
+ * paused goal is Orquester's own pause, held for an update.
  *
  * **An action is a message, not a side channel.** Each one is the text the
  * user could have typed — `/goal pause`, or "Continue working toward the
  * goal." — and the shell sends it through the composer's own send path, so it
- * appears as the user's message and reaches the host's `/turn` like any other
- * (goals §8.2). Which actions are offered is the §8.2 matrix below, and it is
+ * appears as the user's message and reaches the host's `/turn` like any other.
+ * Which actions are offered is the matrix below, and it is
  * the adapter's `capabilities.goals` that says which of them its provider
- * honours (goals §4.5).
+ * honours.
  */
 
 import {
+  clipGoalText,
   isUnfinishedGoal,
   type AdapterGoalSupport,
   type AgentGoal,
@@ -27,7 +28,7 @@ import {
   type GoalAction
 } from "@orquester/api/agent-chat";
 
-import { clipGoalText, GOAL_HELD_FOR_UPDATE_TEXT } from "../../../lib/agent-chat/goal.logic";
+import { GOAL_HELD_FOR_UPDATE_TEXT } from "../../../lib/agent-chat/goal.logic";
 import { formatWorkDuration } from "../../../lib/agent-chat/rows.logic";
 import { formatRowTimestamp, formatRowTimestampTooltip } from "../timeline/timestamp-format";
 import { formatContextTokens } from "./context-meter";
@@ -43,7 +44,7 @@ export interface GoalChipModel {
    * What follows the word `Goal`: the goal waiting on background work, else
    * `round <n>`, else the phase — or what stopped the goal (`paused`,
    * `blocked`, `budget`, `limit`; `paused for update` while a deploy holds
-   * it, goals §5.7). `null` when there is nothing to add.
+   * it). `null` when there is nothing to add.
    */
   detail: string | null;
   /**
@@ -60,8 +61,6 @@ export interface GoalChipModel {
    * goes on by itself.
    */
   tone: GoalChipTone;
-  /** The label shimmers: the goal is active AND a turn is running. */
-  live: boolean;
   /**
    * The chip's tooltip — the objective, which the chip never prints, capped at
    * 200 characters (`clipGoalText`; the popover carries all of it).
@@ -80,8 +79,6 @@ export interface GoalChipModel {
 
 /**
  * What the chip and its popover are told besides the fold's goal.
- *
- * *Added with the deploy hold (goals §5.7); every field optional.*
  */
 export interface GoalHoldOptions {
   /**
@@ -96,8 +93,8 @@ export interface GoalHoldOptions {
 }
 
 /**
- * Claude defers its Stop-hook evaluation while background work runs (goals
- * §3.1, §6.1.4); the adapter says so with this phase.
+ * Claude defers its Stop-hook evaluation while background work runs;
+ * the adapter says so with this phase.
  */
 const WAITING_BACKGROUND_PHASE = "waiting-background";
 
@@ -120,7 +117,7 @@ function formatGoalPhase(phase: string | null | undefined): string | null {
   return KNOWN_PHASES[trimmed] ?? trimmed.replace(/[-_]+/g, " ");
 }
 
-/** What stopped a goal short, as the chip names it (goals §8.2). */
+/** What stopped a goal short, as the chip names it. */
 const STOPPED_DETAIL: Readonly<Partial<Record<AgentGoalStatus, string>>> = {
   paused: "paused",
   blocked: "blocked",
@@ -129,7 +126,7 @@ const STOPPED_DETAIL: Readonly<Partial<Record<AgentGoalStatus, string>>> = {
 };
 
 /**
- * A goal held for an Orquester update (goals §5.7), as the chip names it —
+ * A goal held for an Orquester update, as the chip names it —
  * not a bare `paused`, which reads as the user's own pause — and its form for
  * a phone's status line.
  */
@@ -142,19 +139,15 @@ function knownCount(value: number | null | undefined): value is number {
 
 /**
  * The chip for the thread's goal, or `null` when there is none to show — no
- * goal, or one that is finished (achieved or impossible). `turnRunning` is the
- * status line's own "a turn is running", which is the only thing that makes
- * an active goal's label shimmer.
+ * goal, or one that is finished (achieved or impossible).
  *
- * A goal held for an Orquester update ({@link GoalHoldOptions}, goals §5.7)
+ * A goal held for an Orquester update ({@link GoalHoldOptions})
  * reads `paused for update` in the in-motion tone: the tab beside it reads
  * working, and a warn `paused` would say the user stopped it or something went
- * wrong, when it goes on by itself. It never shimmers — the turn the hold lets
- * finish may still run, but the goal is not being worked on.
+ * wrong, when it goes on by itself.
  */
 export function deriveGoalChip(
   goal: AgentGoal | null | undefined,
-  turnRunning: boolean,
   options: GoalHoldOptions = {}
 ): GoalChipModel | null {
   if (!isUnfinishedGoal(goal) || !goal) return null;
@@ -187,7 +180,6 @@ export function deriveGoalChip(
     detailShort: waiting ? WAITING_BACKGROUND_SHORT : held ? HELD_DETAIL_SHORT : detail,
     tokens,
     tone: active || held ? "info" : "warn",
-    live: active && turnRunning,
     title: objective,
     ariaLabel: spoken.join(", ")
   };
@@ -208,7 +200,7 @@ const STATUS_LABEL: Readonly<Record<AgentGoalStatus, string>> = {
 };
 
 /**
- * The status of a goal held for an Orquester update (goals §5.7): whose pause
+ * The status of a goal held for an Orquester update: whose pause
  * it is, and that nobody has to undo it.
  */
 const HELD_STATUS_LABEL = "Paused for an Orquester update — it resumes by itself";
@@ -273,10 +265,10 @@ export function deriveGoalPanel(
 }
 
 // ---------------------------------------------------------------------------
-// The actions (goals §4.5, §8.2)
+// The actions
 // ---------------------------------------------------------------------------
 
-/** Exactly what each action sends, as the user's message (goals §8.2). */
+/** Exactly what each action sends, as the user's message. */
 export const GOAL_ACTION_TEXT: Readonly<Record<GoalAction, string>> = {
   continue: "Continue working toward the goal.",
   pause: "/goal pause",
@@ -291,7 +283,7 @@ const GOAL_ACTION_LABEL: Readonly<Record<GoalAction, string>> = {
   clear: "Clear goal"
 };
 
-/** The spec's order, whatever order an adapter lists its actions in. */
+/** One order, whatever order an adapter lists its actions in. */
 const ACTION_ORDER: readonly GoalAction[] = ["continue", "pause", "resume", "clear"];
 
 /** A stopped goal a `resume` can restart — never a spent budget. */
@@ -307,7 +299,7 @@ export interface GoalActionModel {
    * Ends the goal (`clear`). Such a button is marked destructive, so the
    * popover never puts focus on it by itself: when it is the first — or only
    * — action, the panel takes focus instead, and a keyboard user's Enter
-   * after opening clears nothing (fix round 2).
+   * after opening clears nothing.
    */
   destructive: boolean;
 }
@@ -323,7 +315,7 @@ export interface GoalActionsInput {
 }
 
 /**
- * The §8.2 matrix: which of the adapter's actions the popover offers now.
+ * The matrix: which of the adapter's actions the popover offers now.
  *
  *  - `continue` (Claude): the goal is active, no turn is running and no
  *    background work is live — Claude defers the goal's evaluation while
@@ -339,7 +331,7 @@ export interface GoalActionsInput {
  * the very turn the user wants to act on. The host parses Codex's, so a pause
  * lands on a running goal at once — which is what a pause is for.
  *
- * The matrix never reads a deploy's hold (goals §5.7): a held goal is
+ * The matrix never reads a deploy's hold: a held goal is
  * `paused` in the fold and gets a paused goal's row, Resume and Clear, and
  * either one releases the hold on the host — the user wins.
  */

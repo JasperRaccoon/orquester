@@ -1,7 +1,7 @@
 /**
  * Codex adapter — projecting a resumed thread's native history into runtime
- * events (spec §4.5 "`readThread` must read the provider's native history
- * out-of-band"; §7.3 renders it; E2E finding E6).
+ * events (renders
+ * it).
  *
  * A resumed thread's timeline is otherwise empty: `thread/resume` hands back
  * `turns: []` by design and the conversation is re-hydrated through
@@ -22,10 +22,12 @@ import type {
   TurnTokenUsage
 } from "@orquester/api/agent-chat";
 import { HISTORICAL_RAW_SOURCE, IMAGE_GENERATION_ITEM_TYPE, isToolLifecycleItemType } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { stripAttachmentPathLines } from "../attachment-lines.ts";
 import { stripForkHandoff } from "../../orchestration/fork.ts";
 import type { CodexProtocol } from "./_generated/index.ts";
+import { readableItem } from "./frames.ts";
 import { classifyItem, type CodexThreadItem } from "./items.ts";
 import type { RuntimeEventDraft } from "./normalise.ts";
 
@@ -43,7 +45,7 @@ const HISTORICAL_USAGE: TurnTokenUsage = {
 };
 
 /**
- * Project one `readThread` result into the events §7.3 renders.
+ * Project one `readThread` result into the events renders.
  *
  * Per turn, in order: `turn.started`, one `item.completed` per message or
  * tool-lifecycle item, then `turn.completed {state:"completed"}`. Turns arrive
@@ -100,19 +102,15 @@ function projectItem(
   turnId: string,
   raw: RuntimeEventRaw
 ): RuntimeEventDraft | null {
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(value) || typeof value.type !== "string" || typeof value.id !== "string") {
     return null;
   }
-  const item = value as CodexThreadItem;
-  if (typeof item.type !== "string" || typeof item.id !== "string") {
-    return null;
-  }
+  const item = readableItem(value) as CodexThreadItem;
 
   const base = {
     turnId,
-    // `itemId` is what ingestion turns into the activity's `toolUseId`
-    // (`ingestion/activities.ts:178`), so a replayed tool row groups and
-    // de-duplicates exactly like a live one.
+    // `itemId` is what ingestion turns into the activity's `toolUseId`, so a
+    // replayed tool row groups and de-duplicates exactly like a live one.
     itemId: item.id,
     providerRefs: { providerTurnId: turnId, providerItemId: item.id },
     raw
@@ -122,10 +120,10 @@ function projectItem(
 
   // --- messages -----------------------------------------------------------
   // `detail` IS the message text on an `item.completed`: ingestion treats it
-  // as "a snapshot standing in for deltas that never arrived"
-  // (`ingestion/index.test.ts:189-203`), which is precisely the history case.
+  // as a snapshot standing in for deltas that never arrived, which is
+  // precisely the history case.
   if (item.type === "userMessage") {
-    const text = userMessageText(item.content);
+    const text = userMessageText(item.content ?? []);
     return text === null
       ? null
       : { type: "item.completed", payload: { itemType: "user_message", detail: text }, ...base };
@@ -142,7 +140,7 @@ function projectItem(
             detail: text,
             // The phase rides `data`, not `detail`, because on a history row
             // `detail` is the text. Ingestion keeps the phase on replay.
-            data: { phase: item.phase }
+            data: { phase: value.phase }
           },
           ...base
         };
@@ -179,7 +177,7 @@ function projectItem(
 
   // Everything else — reasoning, plan, the two review markers, compaction,
   // subagent bookkeeping, hook prompts — is either already represented
-  // elsewhere or never a timeline row (§4.2). A resumed transcript shows the
+  // elsewhere or never a timeline row. A resumed transcript shows the
   // conversation, not the provider's internal chatter.
   return null;
 }

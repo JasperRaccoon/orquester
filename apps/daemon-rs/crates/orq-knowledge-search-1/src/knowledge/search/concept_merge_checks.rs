@@ -10,31 +10,32 @@
 //! Candidates ([`concept_check_candidates`]): same type (never Person: the deterministic Person rule covers handles, and names alone cannot tell two
 //! people apart); cosine ≥ the model's bar ([`E5_SMALL_CONCEPT_CHECK_BARS`]: higher for concepts that share no entry); refused by a name guard that
 //! an LLM can overrule: `lexical`, `list`, `numbers` only when one name has no number, `negation` only when both names negate (one negated name is
-//! never the same as a plain one); at least one name word in common; not merged together already, not in an undone merge, not checked at these
-//! names. Names that nearly coincide ([`CONCEPT_CHECK_ALIKE_WORDS`]+ words in common, at least half of their words) are asked about at a lower bar
-//! (`alike_names`), with or without a shared entry: two entries often name one thing in two wordings ("US App Store download and warm-up" / "… plus
-//! warm-up"). Concepts of two different entries that share an anchor: a distinctive Tool, Organization or Product both link to or name
-//! ([`concept_anchors`]: "Only Gmail is safe" / "Use Gmail only", "Buy a clean ISP proxy with an IPQS/Scamalytics check" / "Check IP quality on
-//! IPQS/Scamalytics before creating the account"): are asked about at a lower bar still (`anchored`), past the merge bar's own guard too
-//! (`similarity`), but never when one name has numbers the other lacks, and never for the anchor types themselves. Sharing an entry first (myKG
-//! often extracts one thing twice from one entry), then closest first; at most [`CONCEPT_CHECK_MAX_PER_ROUND`] a round. Linking's rounds follow one
-//! another while a round answered something (`linking/service.ts`), so the candidates are asked about round after round until none is left.
+//! never the same as a plain one, whichever guard refused them); at least one name word in common; not merged together already, not in an undone
+//! merge, not checked at these names (by the ids, or a "different" answer for the same type and names under other ids: myKG gives a concept a new one). Names that nearly coincide ([`CONCEPT_CHECK_ALIKE_WORDS`]+ words in common, at least half of their words) are
+//! asked about at a lower bar (`alike_names`), with or without a shared entry: two entries often name one thing in two wordings ("US App Store
+//! download and warm-up" / "… plus warm-up"). Concepts of two different entries that share an anchor: a distinctive Tool, Organization or Product
+//! both link to or name ([`concept_anchors`]: "Only Gmail is safe" / "Use Gmail only", "Buy a clean ISP proxy with an IPQS/Scamalytics check" /
+//! "Check IP quality on IPQS/Scamalytics before creating the account"): are asked about at a lower bar still (`anchored`), past the merge bar's own
+//! guard too (`similarity`), but never when one name has numbers the other lacks, and never for the anchor types themselves. Sharing an entry first
+//! (myKG often extracts one thing twice from one entry), then closest first; at most [`CONCEPT_CHECK_MAX_PER_ROUND`] a round. Linking's rounds follow
+//! one another while a round answered something (`linking/service.ts`), so the candidates are asked about round after round until none is left.
 //!
 //! Each concept is shown with an excerpt of one of its entries: the passage naming it best among its first entries ([`concept_excerpt_for`]), not an
 //! entry's opening. A check records its input version ([`CONCEPT_CHECK_INPUT_VERSION`]). The prompt's same-specificity rule says that two tactics
 //! recommending the same action with the same tools are the same however they are phrased ("buy X with a Y check" / "check X on Y"), and that a
 //! difference of numbers, conditions or tools keeps them apart.
 use super::concept_merges::{
-    ConceptCheckState, ConceptMergeRefusal, ConceptMergeThresholds, concept_merge_refusal, concept_name_negations, concept_name_numbers,
-    concept_name_tokens,
+    ConceptCheckState, ConceptLookup, ConceptMergeRefusal, ConceptMergeThresholds, concept_merge_refusal, concept_name_negations, concept_name_numbers,
+    concept_name_tokens, undone_merge_pairs,
 };
-use super::concept_vectors::{ConceptPause, ConceptVectorMap, dot, pause_with};
+use super::concept_vectors::{ConceptPause, ConceptVectorMap, PAUSE_EVERY_ROWS, dot, pause_with};
 use super::graph::{GraphConcept, GraphEdge};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_config_3::config_pkg::{KnowledgeConceptMergeCheck, KnowledgeConceptMergeRejection};
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL_ID;
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
+use orq_knowledge_transfer_1::knowledge::search::text::{fold_accents, is_short_word, is_spaceless, one_line, script_words};
 use rt::events::Subscription;
 use rt::json::{self, Value};
 use rt::sort::{sort, sort_by};
@@ -88,19 +89,18 @@ fn alike_names(x: &IndexSet<String>, y: &IndexSet<String>) -> bool {
     shared >= CONCEPT_CHECK_ALIKE_WORDS && shared as f64 / (x.len() + y.len() - shared) as f64 >= ALIKE_MIN_JACCARD
 }
 
-/// multilingual-e5-small, calibrated on the live graph of 2026-10-27 (4,161 concepts, 126 entries). e5 packs concept texts of one type together, so a bar like the
-/// spec's 0.93 is far too low: 10,789 same-type pairs at ≥ 0.93 are refused by a name guard, mostly siblings ("Copilot" ~ "Stable Diffusion" 0.965). Duplicates
-/// almost always share an entry (myKG extracts one thing twice, under two wordings, from one document): "48-hour account warm-up" ~ "Warm up the account for 48
-/// hours before posting" 0.985. With the filters of the module header, ≥ 0.96 sharing an entry or ≥ 0.975 alone leaves ~430 pairs (418 sharing an entry): about
-/// eleven rounds once, then only what new entries bring.
+/// multilingual-e5-small, calibrated on a live graph (4,161 concepts, 126 entries). e5 packs concept texts of one type together, so a bar of 0.93 is far too
+/// low: 10,789 same-type pairs at ≥ 0.93 are refused by a name guard, mostly siblings ("Copilot" ~ "Stable Diffusion" 0.965). Duplicates almost always share an
+/// entry (myKG extracts one thing twice, under two wordings, from one document): "48-hour account warm-up" ~ "Warm up the account for 48 hours before posting"
+/// 0.985. With the filters of the module header, ≥ 0.96 sharing an entry or ≥ 0.975 alone leaves ~430 pairs: about eleven rounds once, then only what new
+/// entries bring.
 ///
-/// Once those were asked, the duplicates still visible were mostly two entries naming one thing in two wordings, at 0.94–0.975 with no shared entry: "US App Store
-/// download and warm-up" ~ "… plus warm-up" 0.964. Names sharing 3+ words and half of their words, at ≥ 0.94, add 101 pairs: three rounds.
+/// `alike_names`: two entries often name one thing in two wordings, at 0.94–0.975 with no shared entry ("US App Store download and warm-up" ~ "… plus warm-up"
+/// 0.964). Names sharing 3+ words and half of their words, at ≥ 0.94, add 101 pairs: three rounds.
 ///
-/// Once those were asked too (2026-10-28), tactics of different entries saying one thing in other words stayed apart ("Only Gmail is safe" ~ "Use Gmail only" 0.957,
-/// "NordVPN for US TikTok" ~ "Use NordVPN to target US audience on TikTok" 0.905): names with too few words in common for the `alike_names` bar, but naming (or
-/// linked to) the same tools. The anchor path asks about those: two concepts of different entries sharing an anchor ([`concept_anchors`]) at ≥ 0.90, the numbers
-/// guard never overruled there. 0.88 would add 138 pairs, mostly a case study's own claims. 197 pairs: five rounds once.
+/// `anchored`: tactics of different entries say one thing in other words ("Only Gmail is safe" ~ "Use Gmail only" 0.957, "NordVPN for US TikTok" ~ "Use NordVPN
+/// to target US audience on TikTok" 0.905) with too few words in common for the `alike_names` bar, but naming (or linked to) the same tools. At ≥ 0.90, the
+/// numbers guard never overruled there: 197 pairs, five rounds. 0.88 would add 138 more, mostly a case study's own claims.
 pub const E5_SMALL_CONCEPT_CHECK_BARS: ConceptCheckBars = ConceptCheckBars { shared_entry: 0.96, alone: 0.975, alike_names: Some(0.94), anchored: Some(0.9) };
 
 /// The bars of a calibrated model; `None`: nothing is asked.
@@ -175,7 +175,7 @@ pub fn concept_anchors(concepts: &[Rc<GraphConcept>], edges: &[Rc<GraphEdge>], c
             let tokens = concept_name_tokens(name);
             let rare = tokens.iter().find(|token| {
                 !token.bytes().all(|byte| byte.is_ascii_digit())
-                    && token.len() >= 3
+                    && !is_short_word(token)
                     && names.get(token.as_str()).copied().unwrap_or(0) <= CONCEPT_ANCHOR_WORD_MAX_NAMES
             });
             if let Some(rare) = rare.cloned() {
@@ -215,8 +215,6 @@ pub struct ConceptCheckCandidatesInput {
     pub pause: Option<ConceptPause>,
 }
 
-const PAUSE_EVERY_ROWS: usize = 16;
-
 /// A concept that may be asked about.
 struct CheckRow<'a> {
     concept: &'a Rc<GraphConcept>,
@@ -224,7 +222,7 @@ struct CheckRow<'a> {
     tokens: IndexSet<String>,
 }
 
-/// Two concept ids, whatever their order.
+/// Two concept ids or names, whatever their order.
 fn pair_key<'a>(x: &'a str, y: &'a str) -> (&'a str, &'a str) {
     if x < y { (x, y) } else { (y, x) }
 }
@@ -240,15 +238,13 @@ pub async fn concept_check_candidates(input: ConceptCheckCandidatesInput) -> Vec
     // Below the merge bar the rule says "similarity" before its name guards: the anchor path asks them at its own bar.
     let anchor_thresholds =
         ConceptMergeThresholds { merge: input.thresholds.merge.min(bars.anchored.unwrap_or(input.thresholds.merge)), ..input.thresholds };
-    let mut forbidden: HashSet<(&str, &str)> = HashSet::new();
-    for rejection in &input.rejected {
-        for x in &rejection.concepts {
-            for y in rejection.concepts.iter().filter(|y| x != *y) {
-                forbidden.insert(pair_key(x, y));
-            }
-        }
-    }
+    let lookup = ConceptLookup::new(input.concepts.iter().map(|concept| (concept.id(), (&**concept).into())));
+    let confirmed = input.checks.iter().filter(|check| check.same);
+    let confirmed = confirmed.flat_map(|check| [(&*check.a, &*check.name_a), (&*check.b, &*check.name_b)]);
+    let forbidden = undone_merge_pairs(&lookup, &input.rejected, confirmed);
     let asked: HashMap<(&str, &str), &KnowledgeConceptMergeCheck> = input.checks.iter().map(|check| (pair_key(&check.a, &check.b), check)).collect();
+    let different = input.checks.iter().filter(|check| !check.same);
+    let different: HashSet<(&str, (&str, &str))> = different.map(|check| (&*check.r#type, pair_key(&check.name_a, &check.name_b))).collect();
     let mut by_type: IndexMap<&str, Vec<CheckRow>> = IndexMap::new();
     for concept in input.concepts.iter() {
         if SKIP_TYPES.contains(&concept.concept_type()) {
@@ -304,20 +300,23 @@ pub async fn concept_check_candidates(input: ConceptCheckCandidatesInput) -> Vec
                 {
                     continue;
                 }
-                if refusal == ConceptMergeRefusal::Negation
-                    && (concept_name_negations(x.concept.name()).is_empty() || concept_name_negations(y.concept.name()).is_empty())
-                {
+                // A plain name and a negated one, whatever refused them: the numbers guard is read before the negations.
+                if concept_name_negations(x.concept.name()).is_empty() != concept_name_negations(y.concept.name()).is_empty() {
                     continue;
                 }
                 if !anchored && !x.tokens.iter().any(|token| y.tokens.contains(token)) {
                     continue;
                 }
                 let key = pair_key(x.concept.id(), y.concept.id());
-                if forbidden.contains(&key) || (input.canonical)(x.concept.id()) == (input.canonical)(y.concept.id()) {
+                let undone = forbidden.get(x.concept.id()).is_some_and(|others| others.contains(y.concept.id()));
+                if undone || (input.canonical)(x.concept.id()) == (input.canonical)(y.concept.id()) {
                     continue;
                 }
                 let (a, b) = if str16::compare(x.concept.id(), y.concept.id()).is_lt() { (x.concept, y.concept) } else { (y.concept, x.concept) };
                 if asked.get(&key).is_some_and(|check| check.name_a == a.name() && check.name_b == b.name()) {
+                    continue;
+                }
+                if different.contains(&(a.concept_type(), pair_key(a.name(), b.name()))) {
                     continue;
                 }
                 out.push(ConceptCheckCandidate { a: a.clone(), b: b.clone(), similarity, shares_entry, refusal, anchors });
@@ -364,10 +363,6 @@ pub struct ConceptCheckSide {
     pub excerpt: Option<ConceptCheckExcerpt>,
 }
 
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
-}
-
 /// The task's user message.
 pub fn concept_check_input(a: &ConceptCheckSide, b: &ConceptCheckSide) -> String {
     let block = |label: &str, side: &ConceptCheckSide| {
@@ -391,12 +386,9 @@ pub fn concept_check_input(a: &ConceptCheckSide, b: &ConceptCheckSide) -> String
     format!("{}\n\n{}\n\nAre A and B the same thing? Answer with the JSON object only.", block("CONCEPT A", a), block("CONCEPT B", b))
 }
 
-/// A name as a phrase to look for: folded, runs of anything but letters and digits as one space.
+/// A name as a phrase to look for: folded, its words one space apart.
 fn phrase(text: &str) -> String {
-    let folded: String = str16::nfkd(text).chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect();
-    let folded = folded.to_lowercase();
-    let words: Vec<&str> = folded.split(|c: char| !matches!(c, 'a'..='z' | '0'..='9')).filter(|word| !word.is_empty()).collect();
-    format!(" {} ", words.join(" "))
+    format!(" {} ", script_words(&fold_accents(text)).collect::<Vec<_>>().join(" "))
 }
 
 /// A name or alias, as [`naming_score`] looks for it.
@@ -411,7 +403,9 @@ fn naming_score(piece: &str, variants: &[NameVariant]) -> f64 {
     let tokens = concept_name_tokens(piece);
     let mut best = 0.0_f64;
     for variant in variants {
-        if variant.phrase.trim().len() >= 3 && text.contains(&variant.phrase) {
+        let name = variant.phrase.trim();
+        // Without spaces between words, a name stands inside a longer run of letters ("広告" in "広告を出す").
+        if !is_short_word(name) && text.contains(if is_spaceless(name) { name } else { &variant.phrase }) {
             return 2.0;
         }
         if variant.tokens.is_empty() {
@@ -459,7 +453,7 @@ pub fn concept_excerpt(body: &str, name: &str, aliases: &[String]) -> ConceptExc
         text.push_str(piece);
     }
     if str16::len(&text) > CONCEPT_CHECK_EXCERPT_CHARS {
-        text = format!("{} […]", str16::trim_end(&str16::slice(&text, 0, CONCEPT_CHECK_EXCERPT_CHARS as i64)));
+        text = format!("{} […]", str16::trim_end(str16::head(&text, CONCEPT_CHECK_EXCERPT_CHARS)));
     }
     ConceptExcerpt { text, score: best_score }
 }

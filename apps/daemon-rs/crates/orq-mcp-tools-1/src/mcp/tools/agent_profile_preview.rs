@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/agent-profile-preview.ts
 //!
 //! `edit_agent_profile`'s batch: the change model, its validation (before any card), the daemon reads a card needs, the card itself
-//! (unified MCP design 2026-10-15 §7.1) and the pins that make what was approved what runs (§7.2).
+//! and the pins that make what was approved what runs.
 //!
 //! - **Validation first.** Every change of the batch is checked for its action's fields, the agent's creatable kinds, duplicates (one
 //!   change per item; one instruction write) and `{ask: true}` (chat callers only: an external caller has no card to type it in) before
@@ -20,7 +20,6 @@
 //!   mismatch.
 //!
 //! Pure: reaches the daemon only through `DaemonApi` (the catalog's import-graph rule).
-use super::{caution, row};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{
     Frontmatter, FrontmatterYamlOptions, frontmatter_from_json, frontmatter_to_json, merge_frontmatter, serialize_markdown_document,
@@ -28,18 +27,19 @@ use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_CREATABLE_KINDS, AgentProfileAgentId, AgentProfileOverviewResponse, AgentProfileRecord, AgentProfileSnapshot, ApprovalPreviewChange,
     ApprovalPreviewChangeKind, ApprovalPreviewFieldRow, ApprovalPreviewFieldState, ApprovalPreviewFileFlag, ApprovalPreviewSection,
-    ApprovalPreviewWarningLevel, CopyProfileItemRequest, CreateProfileItemRequest,
-    DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckRequest, DaemonMcpCheckResponse, DaemonPointingReason, MarketplacePluginsResponse,
+    CopyProfileItemRequest, CreateProfileItemRequest,
+    DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckRequest, DaemonMcpCheckResponse, DaemonMcpReplaced, DaemonPointingReason, MarketplacePluginsResponse,
     MarketplaceSource, McpTransport, PROFILE_ITEM_KIND_LABELS, ProfileConflictPolicy, ProfileCopyPreviewResponse, ProfileCopyableKind, ProfileDocumentKind,
     ProfileImportDetailResponse, ProfileImportGitRequest, ProfileImportScanResponse, ProfileImportSource, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail,
     ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileKeepBothNameResponse, ProfileMutationResponse, ProfilePluginPreviewResponse,
-    ProfilePluginPreviewSource, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewFileFlag, ProfilePreviewTree, ProfileTakenNames, SetProfileItemEnabledRequest, ToolApprovalSecretField, TrustProfileItemRequest, UpdateProfileItemRequest,
-    WriteProfileInstructionsRequest, agent_profile_preview_routes, agent_profile_routes,
+    ProfilePluginPreviewSource, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewFileFlag, ProfilePreviewTree, ProfileTakenNames, SecretEntryView, SetProfileItemEnabledRequest, ToolApprovalSecretField, TrustProfileItemRequest, UpdateProfileItemRequest,
+    WriteProfileInstructionsRequest, agent_profile_preview_routes, agent_profile_routes, mcp_env_refs,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
-use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
-use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeContext, ToolCaller};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid};
+use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, quoted};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, danger, diff, fields, row, text, titled_text, untitled_fields};
+use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeContext, ToolCaller, agent_label};
 use rt::{Result, json, str16};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -50,17 +50,6 @@ pub type Agent = AgentProfileAgentId;
 
 /// The CLIs as a card names them.
 pub static CLI_LABELS: AgentProfileRecord<&str> = AgentProfileRecord { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
-
-/// A calling chat's agent as a card names it; any other id is shown as it is.
-fn caller_label(agent_id: &str) -> &str {
-    match agent_id {
-        "claude" => "Claude",
-        "codex" => "Codex",
-        "grok" => "Grok",
-        "opencode" => "OpenCode",
-        other => other,
-    }
-}
 
 // The change model (as the tool's schema parses it)
 
@@ -94,9 +83,6 @@ pub enum SecretInput {
 }
 
 impl SecretInput {
-    /// `{ask: true}`.
-    pub const ASK: Self = Self::Ask { ask: true };
-
     /// The plain value the agent wrote.
     pub fn as_value(&self) -> Option<&str> {
         match self {
@@ -324,10 +310,6 @@ pub fn change_kind(change: &ProfileChange) -> Option<ProfileItemKind> {
     KIND_KEYS.iter().copied().find(|&kind| change.has(kind))
 }
 
-fn invalid(message: String) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
-}
-
 /// `a, b, c`.
 fn listed<T: ToString>(names: &[T]) -> String {
     names.iter().map(T::to_string).collect::<Vec<_>>().join(", ")
@@ -441,8 +423,8 @@ fn validate_create(change: &ProfileChange, kind: ProfileItemKind, at: &str) -> R
     }
 }
 
-fn validate_mcp_transport(mcp: &McpChange, transport: Option<McpTransport>, at: &str, create: bool) -> Result<()> {
-    let Some(transport) = transport else { return Ok(()) };
+/// The refusal for fields of `mcp` a server of this transport does not take.
+fn wrong_transport_fields(mcp: &McpChange, transport: McpTransport) -> Option<String> {
     let stdio = transport == McpTransport::Stdio;
     let not_for: &[(&str, bool)] = if stdio {
         &[("url", mcp.url.is_some()), ("headers", mcp.headers.is_some())]
@@ -450,14 +432,43 @@ fn validate_mcp_transport(mcp: &McpChange, transport: Option<McpTransport>, at: 
         &[("command", mcp.command.is_some()), ("args", mcp.args.is_some()), ("cwd", matches!(mcp.cwd, Some(Some(_)))), ("env", mcp.env.is_some())]
     };
     let wrong: Vec<&str> = not_for.iter().filter(|(_, given)| *given).map(|(key, _)| *key).collect();
-    if !wrong.is_empty() {
-        let a = if stdio { " stdio".to_owned() } else { format!("n {transport}") };
-        return Err(invalid(format!(
-            "{at}: mcp {} {} not for a{a} server (stdio takes command, args, cwd, env; http and sse take url, headers).",
-            listed(&wrong),
-            is_or_are(wrong.len())
-        )));
+    if wrong.is_empty() {
+        return None;
     }
+    let a = if stdio { " stdio".to_owned() } else { format!("n {transport}") };
+    Some(format!(
+        "mcp {} {} not for a{a} server (stdio takes command, args, cwd, env; http and sse take url, headers).",
+        listed(&wrong),
+        is_or_are(wrong.len())
+    ))
+}
+
+/// The refusal for an update that cannot apply to the server's current transport: fields it would drop, or a switch between stdio and
+/// remote without the command or url the server then needs.
+pub fn update_transport_refusal(patch: &McpChange, current: McpTransport) -> Option<String> {
+    let Some(transport) = patch.transport else {
+        return wrong_transport_fields(patch, current).map(|wrong| format!("{wrong} Pass mcp.transport to switch the server."));
+    };
+    if same_transport_side(transport, current) {
+        return None;
+    }
+    if transport == McpTransport::Stdio {
+        return patch.command.is_none().then(|| "mcp.command is required when switching the server to stdio.".to_owned());
+    }
+    patch.url.is_none().then(|| format!("mcp.url is required when switching the server to {transport}."))
+}
+
+/// Whether both are stdio or both remote. A server moved to the other side keeps none of its URL, headers, env and command line.
+pub fn same_transport_side(a: McpTransport, b: McpTransport) -> bool {
+    (a == McpTransport::Stdio) == (b == McpTransport::Stdio)
+}
+
+fn validate_mcp_transport(mcp: &McpChange, transport: Option<McpTransport>, at: &str, create: bool) -> Result<()> {
+    let Some(transport) = transport else { return Ok(()) };
+    if let Some(wrong) = wrong_transport_fields(mcp, transport) {
+        return Err(invalid(format!("{at}: {wrong}")));
+    }
+    let stdio = transport == McpTransport::Stdio;
     if create && stdio && mcp.command.is_none() {
         return Err(invalid(format!("{at}: mcp.command is required for a stdio server (or pass url for an http one).")));
     }
@@ -506,17 +517,10 @@ fn query<const N: usize>(entries: [(&str, String); N]) -> IndexMap<String, Strin
 }
 
 /// `taken` as the reads take it: only when some name was claimed.
-fn add_taken(query: &mut IndexMap<String, String>, taken: Option<&ProfileTakenNames>) {
-    if let Some(taken) = taken.filter(|taken| taken.values().any(|names| !names.is_empty())) {
+fn add_taken(query: &mut IndexMap<String, String>, taken: &ProfileTakenNames) {
+    if taken.values().any(|names| !names.is_empty()) {
         query.insert("taken".to_owned(), json::stringify(taken));
     }
-}
-
-/// [`ProfileClient::import_detail`]'s pick order.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ImportDetailOrder<'a> {
-    pub picks: Option<&'a [String]>,
-    pub taken: Option<&'a ProfileTakenNames>,
 }
 
 /// The daemon's agent-profile routes; made by [`profile_client`]. A refused call fails with [`profile_error`]'s [`ToolError`].
@@ -627,19 +631,17 @@ impl ProfileClient<'_> {
         self.get(&agent_profile_preview_routes::item_files(agent, id)).await
     }
 
-    /// What a scan found, as `order` would import it. TS's defaults: `Fail`, no order.
+    /// What a scan found, as `picks` in that order would import it.
     pub async fn import_detail(
         &self,
         agent: Agent,
         import_id: &str,
         on_conflict: ProfileConflictPolicy,
-        order: ImportDetailOrder<'_>,
+        picks: &[String],
+        taken: &ProfileTakenNames,
     ) -> Result<ProfileImportDetailResponse> {
-        let mut query = query([("onConflict", on_conflict.to_string())]);
-        if let Some(picks) = order.picks {
-            query.insert("picks".to_owned(), json::stringify(picks));
-        }
-        add_taken(&mut query, order.taken);
+        let mut query = query([("onConflict", on_conflict.to_string()), ("picks", json::stringify(picks))]);
+        add_taken(&mut query, taken);
         self.get_with(&agent_profile_preview_routes::import_detail(agent, import_id), query).await
     }
 
@@ -649,7 +651,7 @@ impl ProfileClient<'_> {
         agent: Agent,
         kind: ProfileCopyableKind,
         name: &str,
-        taken: Option<&ProfileTakenNames>,
+        taken: &ProfileTakenNames,
     ) -> Result<ProfileKeepBothNameResponse> {
         let mut query = query([("kind", kind.to_string()), ("name", name.to_owned())]);
         add_taken(&mut query, taken);
@@ -663,7 +665,7 @@ impl ProfileClient<'_> {
         id: &str,
         to_agent: Agent,
         on_conflict: ProfileConflictPolicy,
-        taken: Option<&ProfileTakenNames>,
+        taken: &ProfileTakenNames,
     ) -> Result<ProfileCopyPreviewResponse> {
         let mut query = query([("toAgent", to_agent.to_string()), ("onConflict", on_conflict.to_string())]);
         add_taken(&mut query, taken);
@@ -900,10 +902,11 @@ fn find_item<'s>(snapshot: &'s AgentProfileSnapshot, agent: Agent, id: &str, ind
 struct ServerDefinition {
     url: Option<String>,
     values: Vec<String>,
+    env_refs: Option<Vec<String>>,
 }
 
-/// Every definition of one MCP server a plugin's own JSON files carry (its URL, command line, header and env values): one per file, so
-/// several installed versions defining the same name are each checked: what the CLI loads may be any of them.
+/// Every definition of one MCP server a plugin's own JSON files carry (its URL, command line, header and env values, the environment
+/// variables it names): one per file, so several installed versions defining the same name are each checked: what the CLI loads may be any of them.
 fn plugin_server_definitions(files: &[ProfilePreviewFile], name: &str) -> Vec<ServerDefinition> {
     fn strings(value: Option<&Value>) -> Vec<String> {
         let text = |value: &Value| value.as_str().map(str::to_owned);
@@ -927,7 +930,8 @@ fn plugin_server_definitions(files: &[ProfilePreviewFile], name: &str) -> Vec<Se
         let Some(Value::Object(server)) = server else { continue };
         out.push(ServerDefinition {
             url: server.get("url").and_then(Value::as_str).map(str::to_owned),
-            values: ["headers", "env", "args", "command"].into_iter().flat_map(|key| strings(server.get(key))).collect(),
+            values: ["headers", "http_headers", "env", "args", "command"].into_iter().flat_map(|key| strings(server.get(key))).collect(),
+            env_refs: Some(mcp_env_refs(server)).filter(|names| !names.is_empty()),
         });
     }
     out
@@ -944,10 +948,11 @@ async fn plugin_pointing(client: &ProfileClient<'_>, agent: Agent, provides: &Pr
         definitions.extend(provides.mcp_servers.iter().filter(|server| server.name == name).map(|server| ServerDefinition {
             url: server.url.clone(),
             values: server.command.iter().filter(|command| !command.is_empty()).chain(server.args.iter().flatten()).cloned().collect(),
+            env_refs: None,
         }));
         for definition in definitions {
-            let url = definition.url.filter(|url| !url.is_empty());
-            let checked = client.daemon_pointing(&DaemonMcpCheckRequest { agent, id: None, name: name.to_owned(), url, values: Some(definition.values) }).await?;
+            let ServerDefinition { url, values, env_refs } = definition;
+            let checked = client.daemon_pointing(&DaemonMcpCheckRequest { agent, name: name.to_owned(), url, values: Some(values), env_refs, ..Default::default() }).await?;
             if let Some(reason) = checked.reason {
                 out.push(PluginPointing { name: name.to_owned(), reason });
                 break;
@@ -965,6 +970,24 @@ fn plain_values(mcp: &McpChange) -> Vec<String> {
         .chain(json::non_empty(mcp.command.as_deref()))
         .map(str::to_owned)
         .collect()
+}
+
+/// The environment variables an MCP change names, for a daemon-pointing check.
+fn written_env_refs(mcp: &McpChange) -> Option<Vec<String>> {
+    mcp.advanced.as_ref().map(mcp_env_refs).filter(|names| !names.is_empty())
+}
+
+/// What an update replaces of an MCP server: its current values there are not checked again.
+fn replaced_parts(mcp: &McpChange) -> Option<DaemonMcpReplaced> {
+    let keys = |map: &Option<IndexMap<String, SecretInput>>| map.iter().flat_map(IndexMap::keys).cloned().collect();
+    let replaced = DaemonMcpReplaced {
+        env: keys(&mcp.env),
+        headers: keys(&mcp.headers),
+        advanced: mcp.advanced.iter().flat_map(Map::keys).cloned().collect(),
+        args: mcp.args.is_some(),
+        command: json::non_empty(mcp.command.as_deref()).is_some(),
+    };
+    (replaced != DaemonMcpReplaced::default()).then_some(replaced)
 }
 
 /// The names some changes of a batch write or free, per target agent and kind.
@@ -1056,7 +1079,7 @@ struct BatchReader<'a> {
     claimed: BatchNames,
     /// Names an earlier change deletes or renames (from and to). The agents' naming reads the disk, which cannot know a name will be
     /// freed or taken half-way through the batch: a later change landing on one of them is refused before the card rather than shown
-    /// under a name it would not get (ruling: refuse, not predict).
+    /// under a name it would not get (refuse, not predict).
     moved: BatchNames,
     pins: IndexMap<String, String>,
 }
@@ -1080,7 +1103,7 @@ impl BatchReader<'_> {
         if let (ProfileItemKind::Mcp, Some(mcp)) = (kind, &change.mcp) {
             let url = mcp.url.clone().filter(|url| !url.is_empty());
             let name = mcp.name.clone().unwrap_or_default();
-            fact.pointing = client.daemon_pointing(&DaemonMcpCheckRequest { agent, id: None, name, url, values: Some(plain_values(mcp)) }).await?.reason;
+            fact.pointing = client.daemon_pointing(&DaemonMcpCheckRequest { agent, name, url, values: Some(plain_values(mcp)), env_refs: written_env_refs(mcp), ..Default::default() }).await?.reason;
         }
         if let (ProfileItemKind::Plugin, Some(PluginChange { plugin: Some(plugin), marketplace, .. })) = (kind, &change.plugin) {
             let preview = client.plugin_preview(agent, marketplace.as_deref().unwrap_or_default(), plugin).await?;
@@ -1101,7 +1124,7 @@ impl BatchReader<'_> {
             // with); otherwise it is the name itself.
             self.moved.refuse_moved(index, agent, named, &[name])?;
             let written = if policy == ProfileConflictPolicy::KeepBoth {
-                client.keep_both_name(agent, named, name, Some(self.claimed.of(agent))).await?.name
+                client.keep_both_name(agent, named, name, self.claimed.of(agent)).await?.name
             } else {
                 name.to_owned()
             };
@@ -1151,6 +1174,11 @@ impl BatchReader<'_> {
         if action == ProfileAction::Update || !matches!(item.kind, ProfileItemKind::Skill | ProfileItemKind::Command) {
             fact.detail = Some(client.item(agent, id).await?);
         }
+        if let (Some(mcp), Some(ProfileItemDetail::Mcp { mcp: current, .. })) = (&change.mcp, &fact.detail)
+            && let Some(refusal) = update_transport_refusal(mcp, current.transport)
+        {
+            return Err(invalid(format!("{}: {refusal}", at_change(index))));
+        }
         // A delete frees the item's name; a rename frees the old one and takes the new one.
         let named = copyable(item.kind);
         if let (Some(named), ProfileAction::Delete) = (named, action) {
@@ -1174,7 +1202,7 @@ impl BatchReader<'_> {
             // What the target gets: converted, named by the target's own keep-both naming.
             let target = *need(change.to_agent.as_ref(), "change.toAgent")?;
             let policy = change.on_conflict.unwrap_or(ProfileConflictPolicy::Fail);
-            let copy = client.copy_preview(agent, id, target, policy, Some(self.claimed.of(target))).await?;
+            let copy = client.copy_preview(agent, id, target, policy, self.claimed.of(target)).await?;
             self.moved.refuse_moved(index, target, copy.kind, &[&item.name, &copy.name])?;
             self.claimed.claim(index, target, copy.kind, &copy.name)?;
             self.pin(index, "name", copy.name.as_str());
@@ -1199,17 +1227,22 @@ impl BatchReader<'_> {
         // An MCP server turned on or copied elsewhere: does what it holds (secret values merged in daemon-side by id) point at this
         // daemon?
         if item.kind == ProfileItemKind::Mcp && matches!(action, ProfileAction::Enable | ProfileAction::Copy) {
-            let check = DaemonMcpCheckRequest { agent, id: Some(id.to_owned()), name: item.name.clone(), url: None, values: None };
+            let check = DaemonMcpCheckRequest { agent, id: Some(id.to_owned()), name: item.name.clone(), ..Default::default() };
             fact.pointing = client.daemon_pointing(&check).await?.reason;
         }
         if let (ProfileAction::Update, Some(mcp)) = (action, &change.mcp) {
-            let detail = if let Some(ProfileItemDetail::Mcp { mcp, .. }) = &fact.detail { mcp.url.as_ref() } else { None };
+            let detail = if let Some(ProfileItemDetail::Mcp { mcp, .. }) = &fact.detail { Some(mcp) } else { None };
+            let switched = detail.zip(mcp.transport).is_some_and(|(current, transport)| !same_transport_side(transport, current.transport));
+            let kept_url = detail.filter(|_| !switched).and_then(|current| current.url.as_ref());
             let check = DaemonMcpCheckRequest {
                 agent,
                 id: Some(id.to_owned()),
                 name: mcp.name.as_ref().unwrap_or(&item.name).clone(),
-                url: mcp.url.as_ref().or(detail).filter(|url| !url.is_empty()).cloned(),
+                url: mcp.url.as_ref().or(kept_url).filter(|url| !url.is_empty()).cloned(),
                 values: Some(plain_values(mcp)),
+                env_refs: written_env_refs(mcp),
+                transport_switched: switched.then_some(true),
+                replaced: replaced_parts(mcp),
             };
             fact.pointing = client.daemon_pointing(&check).await?.reason;
         }
@@ -1225,7 +1258,7 @@ impl BatchReader<'_> {
                 format!(
                     "{}: the instruction file changed since revision {} was read; it is now at {}. Re-read it and merge your change.",
                     at_change(index),
-                    json::quote(&clip_text(revision, MAX_ECHO_CHARS)),
+                    quoted(revision),
                     json::quote(now)
                 ),
             )
@@ -1239,13 +1272,13 @@ impl BatchReader<'_> {
         let agent = self.agent;
         let import_id = need(change.import_id.as_deref(), "change.importId")?;
         let picks = need(change.picks.as_deref(), "change.picks")?;
-        let order = ImportDetailOrder { picks: Some(picks), taken: Some(self.claimed.of(agent)) };
-        let detail = self.client.import_detail(agent, import_id, change.on_conflict.unwrap_or(ProfileConflictPolicy::Fail), order).await?;
+        let policy = change.on_conflict.unwrap_or(ProfileConflictPolicy::Fail);
+        let detail = self.client.import_detail(agent, import_id, policy, picks, self.claimed.of(agent)).await?;
         let detail = &*fact.import_detail.insert(detail);
         let by_ref: HashMap<&str, _> = detail.candidates.iter().map(|candidate| (candidate.r#ref.as_str(), candidate)).collect();
         let missing: Vec<&String> = picks.iter().filter(|pick| !by_ref.contains_key(pick.as_str())).collect();
         if !missing.is_empty() {
-            let named: Vec<String> = missing.iter().take(3).map(|pick| json::quote(&clip_text(pick, MAX_ECHO_CHARS))).collect();
+            let named: Vec<String> = missing.iter().take(3).map(|pick| quoted(pick)).collect();
             return Err(invalid(format!("{}: the import has no item {}.", at_change(index), named.join(", "))));
         }
         // In pick order, as the import writes them.
@@ -1345,7 +1378,7 @@ const fn kind_one(kind: ProfileItemKind) -> &'static str {
     }
 }
 
-fn quoted(text: &str) -> String {
+fn ticked(text: &str) -> String {
     format!("`{}`", clip_text(text, 80))
 }
 
@@ -1363,13 +1396,13 @@ pub fn change_phrase(agent: Agent, change: &ProfileChange, fact: Option<&ChangeF
     let label = CLI_LABELS[agent];
     let target = fact.and_then(|fact| fact.item.as_ref());
     let kind_of = target.map_or("item", |item| kind_one(item.kind));
-    let named = quoted(target.map(|item| item.name.as_str()).or(change.id.as_deref()).unwrap_or_default());
+    let named = ticked(target.map(|item| item.name.as_str()).or(change.id.as_deref()).unwrap_or_default());
     match change.action {
         ProfileAction::Create => match (change_kind(change), change) {
             (Some(ProfileItemKind::Plugin), ProfileChange { plugin: Some(plugin), .. }) => match &plugin.spec {
-                Some(spec) => format!("install the plugin {} in {label}", quoted(spec)),
+                Some(spec) => format!("install the plugin {} in {label}", ticked(spec)),
                 None => {
-                    let part = |name: &Option<String>| quoted(name.as_deref().unwrap_or_default());
+                    let part = |name: &Option<String>| ticked(name.as_deref().unwrap_or_default());
                     format!("install the plugin {} from {} in {label}", part(&plugin.plugin), part(&plugin.marketplace))
                 }
             },
@@ -1378,12 +1411,12 @@ pub fn change_phrase(agent: Agent, change: &ProfileChange, fact: Option<&ChangeF
             }
             (Some(ProfileItemKind::Marketplace), ProfileChange { marketplace: Some(marketplace), .. }) => {
                 let name = marketplace.name.clone().unwrap_or_else(|| source_place(&marketplace.source));
-                format!("add the plugin marketplace {} to {label}", quoted(&name))
+                format!("add the plugin marketplace {} to {label}", ticked(&name))
             }
             (kind, _) => {
                 let kind = kind.unwrap_or(ProfileItemKind::Mcp);
                 let name = change_name(change, kind).unwrap_or_default();
-                let name = if kind == ProfileItemKind::Command { quoted(&format!("/{name}")) } else { quoted(name) };
+                let name = if kind == ProfileItemKind::Command { ticked(&format!("/{name}")) } else { ticked(name) };
                 format!("add the {} {name} to {label}", kind_one(kind))
             }
         },
@@ -1409,26 +1442,6 @@ fn row_in(label: impl Into<String>, value: impl Into<String>, state: ApprovalPre
 /// A row for a value that is there and not empty.
 fn row_if(label: &str, value: Option<&str>) -> Option<ApprovalPreviewFieldRow> {
     json::non_empty(value).map(|value| row(label, value))
-}
-
-const fn fields(rows: Vec<ApprovalPreviewFieldRow>) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Fields { title: None, rows }
-}
-
-fn text(text: impl Into<String>) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Text { title: None, text: text.into(), partial: None }
-}
-
-fn danger(text: impl Into<String>) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Warning { level: ApprovalPreviewWarningLevel::Danger, text: text.into() }
-}
-
-fn code(title: impl Into<String>, language: &str, text: impl Into<String>) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Code { title: title.into(), language: Some(language.to_owned()), text: text.into(), partial: None, sha256: None }
-}
-
-fn diff(title: impl Into<String>, unified_diff: String) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Diff { title: title.into(), unified_diff, partial: None }
 }
 
 /// A tree's files as card sections: text in full (with its hash), executables and binaries flagged.
@@ -1502,11 +1515,11 @@ struct SecretRows<'a> {
 /// The env / header rows of an MCP change. Every value the AGENT wrote is shown in full: what is approved is what runs (a
 /// "secret-looking" value is still shown, flagged, with a caution). Only values the user types in this card (`{ask: true}`) and values
 /// already on disk are never shown.
-fn secret_rows<'a>(index: usize, field: &str, map: Option<&'a IndexMap<String, SecretInput>>, kept: &[&str]) -> SecretRows<'a> {
+fn secret_rows<'a>(index: usize, field: &str, map: Option<&'a IndexMap<String, SecretInput>>, kept: Option<&Vec<SecretEntryView>>) -> SecretRows<'a> {
     let mut out = SecretRows::default();
     let name = if field == "env" { "env" } else { "header" };
-    for key in kept {
-        if !map.is_some_and(|map| map.contains_key(*key)) {
+    for SecretEntryView { key, .. } in kept.into_iter().flatten() {
+        if !map.is_some_and(|map| map.contains_key(key)) {
             out.rows.push(row_in(format!("{name} {key}"), "unchanged (its value is not shown)", ApprovalPreviewFieldState::Set));
         }
     }
@@ -1575,7 +1588,6 @@ fn mcp_sections(agent: Agent, index: usize, mcp: &McpChange, fact: &ChangeFacts)
     let mut rows = vec![row("Name", shown_name), row("Transport", transport.to_string())];
     // What the server already holds, when it stays on the same side (stdio or remote).
     let carried = current.filter(|current| (current.transport == McpTransport::Stdio) == stdio);
-    let kept = |entries: Option<&'_ Vec<_>>| -> Vec<String> { entries.into_iter().flatten().map(|entry: &orq_api_5::api_pkg::SecretEntryView| entry.key.clone()).collect() };
     let mut command = None;
     let secrets = if stdio {
         let program = mcp.command.as_deref().or(carried.and_then(|current| current.command.as_deref())).unwrap_or_default();
@@ -1586,14 +1598,12 @@ fn mcp_sections(agent: Agent, index: usize, mcp: &McpChange, fact: &ChangeFacts)
             None => carried.and_then(|current| current.cwd.as_deref()),
         };
         rows.extend(row_if("Working directory", cwd));
-        let kept = kept(carried.and_then(|current| current.env.as_ref()));
-        secret_rows(index, "env", mcp.env.as_ref(), &kept.iter().map(String::as_str).collect::<Vec<_>>())
+        secret_rows(index, "env", mcp.env.as_ref(), carried.and_then(|current| current.env.as_ref()))
     } else {
         // A URL the agent wrote is shown as written; one already on disk has its credentials hidden.
         let url = mcp.url.clone().or_else(|| carried?.url.as_deref().map(redact_url_credentials)).unwrap_or_default();
         rows.push(row("URL", url));
-        let kept = kept(carried.and_then(|current| current.headers.as_ref()));
-        secret_rows(index, "headers", mcp.headers.as_ref(), &kept.iter().map(String::as_str).collect::<Vec<_>>())
+        secret_rows(index, "headers", mcp.headers.as_ref(), carried.and_then(|current| current.headers.as_ref()))
     };
     let SecretRows { rows: secret_rows, asked, flagged, code_loading } = secrets;
     rows.extend(secret_rows);
@@ -1604,7 +1614,7 @@ fn mcp_sections(agent: Agent, index: usize, mcp: &McpChange, fact: &ChangeFacts)
         Value::String(value) => row(key, value),
         value => row(key, json::stringify(&value)),
     }));
-    let mut sections = vec![ApprovalPreviewSection::Fields { title: Some(format!("MCP server {name}")), rows }];
+    let mut sections = vec![fields(format!("MCP server {name}"), rows)];
     sections.extend(command);
     if !flagged.is_empty() {
         let looks = if flagged.len() == 1 { "looks" } else { "look" };
@@ -1651,7 +1661,7 @@ fn item_fields(item: &ProfileItem) -> ApprovalPreviewSection {
     ];
     rows.extend(json::non_empty(item.description.as_deref()).map(|description| row("Description", clip_text(description, 500))));
     rows.extend(row_if("Path", item.path.as_deref()));
-    fields(rows)
+    untitled_fields(rows)
 }
 
 fn detail_sections(detail: Option<&ProfileItemDetail>) -> Vec<ApprovalPreviewSection> {
@@ -1659,13 +1669,13 @@ fn detail_sections(detail: Option<&ProfileItemDetail>) -> Vec<ApprovalPreviewSec
         Some(ProfileItemDetail::Hook { hook, .. }) => {
             let mut rows = vec![row("Event", &hook.event)];
             rows.extend(row_if("Matcher", hook.matcher.as_deref()));
-            vec![fields(rows), code("Command it runs", "bash", &hook.command)]
+            vec![untitled_fields(rows), code("Command it runs", "bash", &hook.command)]
         }
         Some(ProfileItemDetail::Mcp { mcp, .. }) => {
             let mut rows = vec![row("Transport", mcp.transport.to_string())];
             rows.extend(json::non_empty(mcp.url.as_deref()).map(|url| row("URL", redact_url_credentials(url))));
             rows.extend(mcp.env.iter().flatten().chain(mcp.headers.iter().flatten()).map(|entry| row(&entry.key, "set")));
-            let mut sections = vec![fields(rows)];
+            let mut sections = vec![untitled_fields(rows)];
             if let Some(command) = json::non_empty(mcp.command.as_deref()) {
                 sections.push(code("Command it runs", "bash", command_line(command, mcp.args.iter().flatten())));
             }
@@ -1675,7 +1685,7 @@ fn detail_sections(detail: Option<&ProfileItemDetail>) -> Vec<ApprovalPreviewSec
             let mut rows = vec![row("Plugin", &plugin.id)];
             rows.extend(row_if("Version", plugin.version.as_deref()));
             rows.extend(row_if("Marketplace", plugin.marketplace.as_deref()));
-            vec![fields(rows)]
+            vec![untitled_fields(rows)]
         }
         Some(ProfileItemDetail::Marketplace { marketplace, .. }) => {
             let kind = match &marketplace.source {
@@ -1683,7 +1693,7 @@ fn detail_sections(detail: Option<&ProfileItemDetail>) -> Vec<ApprovalPreviewSec
                 MarketplaceSource::Git { .. } => "git",
                 MarketplaceSource::Path { .. } => "path",
             };
-            vec![fields(vec![row("Marketplace", &marketplace.name), row("Source", format!("{kind} {}", source_place(&marketplace.source)))])]
+            vec![untitled_fields(vec![row("Marketplace", &marketplace.name), row("Source", format!("{kind} {}", source_place(&marketplace.source)))])]
         }
         Some(ProfileItemDetail::Skill { .. } | ProfileItemDetail::Command { .. }) | None => Vec::new(),
     }
@@ -1725,7 +1735,7 @@ fn plugin_sections(plugin: &ProfilePluginPreviewResponse, pointing: Option<&[Plu
     } else {
         row("Marketplace commit", plugin.commit.as_deref().unwrap_or("not a git checkout"))
     });
-    let mut sections = vec![fields(rows)];
+    let mut sections = vec![untitled_fields(rows)];
     let tree = match &plugin.source {
         ProfilePluginPreviewSource::Local(tree) => tree,
         ProfilePluginPreviewSource::Remote { description, .. } => {
@@ -1803,7 +1813,7 @@ impl Card<'_> {
             rows.extend(row_if("Matcher", hook.matcher.as_ref().and_then(Option::as_deref)));
             rows.extend(hook.timeout_sec.flatten().filter(|seconds| *seconds != 0.0).map(|seconds| row("Timeout", format!("{} s", rt::num::to_string(seconds)))));
             self.sections.extend([
-                fields(rows),
+                untitled_fields(rows),
                 code("Command it runs", "bash", hook.command.as_deref().unwrap_or_default()),
                 caution(format!("The command runs on every {} event in every {} chat.", clip_text(event, 40), CLI_LABELS[agent])),
             ]);
@@ -1811,7 +1821,7 @@ impl Card<'_> {
             if let Some(spec) = &plugin.spec {
                 self.sections.push(danger(format!(
                     "OpenCode loads {} as code (an npm package or a local file) in every OpenCode session. Orquester cannot show its contents here.",
-                    quoted(spec)
+                    ticked(spec)
                 )));
             } else {
                 self.sections.extend(plugin_sections(need(fact.plugin.as_ref(), "the plugin preview")?, fact.plugin_pointing.as_deref())?);
@@ -1828,7 +1838,7 @@ impl Card<'_> {
             rows.extend(row_if("Ref", ref_));
             rows.push(row("Commit", if local { "the directory as it is" } else { "whatever the source holds when it is added" }));
             self.sections.extend([
-                fields(rows),
+                untitled_fields(rows),
                 danger(if local {
                     "This approval does not pin the directory: Orquester cannot show the marketplace's contents before it is added, and they may change after."
                 } else {
@@ -1869,11 +1879,23 @@ impl Card<'_> {
             }
         } else if let (Some(hook), Some(ProfileItemDetail::Hook { hook: current, .. })) = (&change.hook, &fact.detail) {
             let mut rows = vec![row("Event", hook.event.as_ref().unwrap_or(&current.event))];
-            let matcher = hook.matcher.as_ref().unwrap_or(&current.matcher);
-            rows.extend(row_if("Matcher", matcher.as_deref()));
+            if let Some(matcher) = json::non_empty(hook.matcher.as_ref().unwrap_or(&current.matcher).as_deref()) {
+                rows.push(row("Matcher", matcher));
+            } else if let Some(was) = json::non_empty(current.matcher.as_deref()) {
+                rows.push(row("Matcher", format!("removed, so it runs on every such event (was {was})")));
+            }
+            let timeout = hook.timeout_sec.unwrap_or(current.timeout_sec);
+            let seconds = |value: Option<f64>| {
+                value.filter(|value| *value != 0.0).map_or_else(|| "the default".to_owned(), |value| format!("{} s", rt::num::to_string(value)))
+            };
+            if timeout != current.timeout_sec {
+                rows.push(row("Timeout", format!("{} (was {})", seconds(timeout), seconds(current.timeout_sec))));
+            } else if timeout.is_some_and(|value| value != 0.0) {
+                rows.push(row("Timeout", seconds(timeout)));
+            }
             let command = hook.command.as_ref().unwrap_or(&current.command);
             self.sections.extend([
-                fields(rows),
+                untitled_fields(rows),
                 diff("Command", unified_diff(&format!("{}\n", current.command), &format!("{command}\n"), "a/command", "b/command")),
                 code("Command it will run", "bash", command),
             ]);
@@ -1907,8 +1929,7 @@ impl Card<'_> {
         }
         if let Some(copy) = &fact.copy {
             let was = if copy.name == item.name { String::new() } else { format!(" (converted or kept both: was \"{}\")", item.name) };
-            self.sections
-                .push(ApprovalPreviewSection::Fields { title: Some(format!("As written to {to}")), rows: vec![row("Name", format!("{}{was}", copy.name))] });
+            self.sections.push(fields(format!("As written to {to}"), vec![row("Name", format!("{}{was}", copy.name))]));
             if !copy.notes.is_empty() {
                 self.sections.push(text(clipped_notes(&copy.notes)));
             }
@@ -1944,7 +1965,7 @@ impl Card<'_> {
         let name = path.rsplit('/').next().unwrap_or("instructions");
         let changed = unified_diff(&current.text, change.text.as_deref().unwrap_or_default(), &format!("a/{name}"), &format!("b/{name}"));
         self.sections.extend([
-            fields(vec![row("File", path), row("Revision", json::non_empty(Some(&current.info.revision)).unwrap_or("(new file)"))]),
+            untitled_fields(vec![row("File", path), row("Revision", json::non_empty(Some(&current.info.revision)).unwrap_or("(new file)"))]),
             diff(name, changed),
             text(format!("Every {} chat reads this file.", CLI_LABELS[self.agent])),
         ]);
@@ -1954,7 +1975,7 @@ impl Card<'_> {
     fn import_pick(&mut self, change: &ProfileChange, fact: &ChangeFacts) -> Result<()> {
         let label = CLI_LABELS[self.agent];
         let detail = need(fact.import_detail.as_ref(), "the import")?;
-        self.sections.push(fields(match &detail.source {
+        self.sections.push(untitled_fields(match &detail.source {
             ProfileImportSource::Git { url, ref_, commit } => {
                 let mut rows = vec![row("Repository", redact_url_credentials(url))];
                 rows.extend(row_if("Ref", ref_.as_deref()));
@@ -1976,7 +1997,7 @@ impl Card<'_> {
             } else {
                 format!("New in {label}.")
             };
-            self.sections.push(ApprovalPreviewSection::Text { title: Some(format!("{} {written}", kind_one(candidate.kind.into()))), text: status, partial: None });
+            self.sections.push(titled_text(format!("{} {written}", kind_one(candidate.kind.into())), status));
             if let Some(notes) = candidate.notes.as_deref().filter(|notes| !notes.is_empty()) {
                 self.sections.push(text(format!("As imported: {}", clipped_notes(notes))));
             }
@@ -2003,7 +2024,7 @@ impl Card<'_> {
             ProfileAction::WriteInstructions => self.instructions(change, fact),
             ProfileAction::ImportScan => {
                 self.sections.extend([
-                    fields(vec![row("Repository", change.url.as_deref().unwrap_or_default())]),
+                    untitled_fields(vec![row("Repository", change.url.as_deref().unwrap_or_default())]),
                     caution(
                         "Orquester downloads this repository from the network to list what it holds. Nothing is installed: importing an item needs another approval showing its files.",
                     ),
@@ -2023,10 +2044,7 @@ fn clipped_notes(notes: &[String]) -> String {
 pub fn build_preview(batch: &BatchFacts, caller: &ToolCaller) -> Result<ApprovalPreview> {
     let BatchFacts { agent, changes, facts, pins } = batch;
     let agent = *agent;
-    let who = match caller.thread() {
-        Some(thread) => caller_label(&thread.agent_id.to_string()).to_owned(),
-        None => "An agent".to_owned(),
-    };
+    let who = agent_label(caller);
     let targets: IndexSet<Agent> = std::iter::once(agent).chain(changes.iter().filter_map(|change| change.to_agent)).collect();
     let mut card = Card { agent, sections: Vec::new(), secret_fields: Vec::new(), batch };
     if changes.len() > 1 {

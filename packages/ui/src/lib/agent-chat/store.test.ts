@@ -17,8 +17,7 @@ import {
   foldSubagentActivities,
   type AgentChatCommandName,
   type AgentChatStreamFrame,
-  type AttachmentRef,
-  type Turn
+  type AttachmentRef
 } from "@orquester/api/agent-chat";
 
 let registerComposerHandle: typeof import("../../components/agent-chat/composer/composer-bridge")["registerComposerHandle"];
@@ -30,10 +29,10 @@ let updateThreadDraft: typeof import("./store")["updateThreadDraft"];
 import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
 import type { AgentChatTimelineRow } from "./contracts";
-import { activity, CLAUDE_WORKFLOW_ID, claudeWorkflow, ev, foldTurn, head, message, resetBuilders, snapshot, stamp } from "./test-helpers";
+import { activity, CLAUDE_WORKFLOW_ID, claudeWorkflow, ev, foldTurn, head, inertTransport, mapStorage, message, queuedDraft, resetBuilders, snapshot, stamp, subagent } from "./test-helpers";
 
 interface Posted {
-  /** `"account"` and `"profile"` are daemon-owned routes, not §6.2 command names. */
+  /** `"account"` and `"profile"` are daemon-owned routes, not command names. */
   name: AgentChatCommandName | "account" | "profile";
   body: Record<string, unknown>;
 }
@@ -53,17 +52,18 @@ function fakeTransport(): {
 } {
   const posted: Posted[] = [];
   const attempts: Posted[] = [];
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
   let onGone: ((info: { message: string }) => void) | null = null;
   let retries = 0;
   let failures: { error: unknown; times: number } | null = null;
   let beforeAnswer: (() => void) | null = null;
 
   const transport: AgentChatTransport = {
+    ...inertTransport,
     stream(_sessionId, _options, handlers) {
-      onFrame = handlers.onFrame;
+      onFrames = handlers.onFrames;
       onGone = handlers.onGone ?? null;
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => { retries += 1; }, close: () => {} };
+      return { lastSeq: 0, hostInstanceId: null, retry: () => { retries += 1; }, close: () => {} };
     },
     async command(_sessionId, name, body) {
       attempts.push({ name, body: body as unknown as Record<string, unknown> });
@@ -75,8 +75,8 @@ function fakeTransport(): {
       beforeAnswer?.();
       return { seq: posted.length };
     },
-    // §3.4's account switch: a daemon-owned route, recorded under its own name
-    // so a test can assert it never travels as a §6.2 command.
+    // the account switch: a daemon-owned route, recorded under its own name
+    // so a test can assert it never travels as a command.
     async switchAccount(_sessionId, body) {
       attempts.push({ name: "account", body: body as unknown as Record<string, unknown> });
       if (failures && failures.times > 0) {
@@ -97,30 +97,6 @@ function fakeTransport(): {
     },
     async read() {
       return { kind: "snapshot", thread: snapshot() };
-    },
-    async readItem() {
-      throw new Error("unused");
-    },
-    async readHistory() {
-      throw new Error("unused");
-    },
-    async search() {
-      throw new Error("unused");
-    },
-    async turnDiff() {
-      throw new Error("unused");
-    },
-    async providers() {
-      return { providers: [], hostInstanceId: "h1" };
-    },
-    async refreshProvider() {
-      throw new Error("unused");
-    },
-    async upload() {
-      return { type: "file", id: "/a/b", name: "b", sizeBytes: 1 };
-    },
-    async fetchAttachment() {
-      return new ArrayBuffer(0);
     }
   };
 
@@ -128,7 +104,7 @@ function fakeTransport(): {
     transport,
     posted,
     attempts,
-    push: (frame) => onFrame?.(frame),
+    push: (frame) => onFrames?.([frame]),
     fail: (error, times = 1) => {
       failures = { error, times };
     },
@@ -179,38 +155,7 @@ describe("the per-thread slice", () => {
   });
 
   it("never counts a live loop or goal as background work — the host treats both as inert", async () => {
-    const row = (id: string, kind: "loop" | "goal" | "subagent") => ({
-      id,
-      kind,
-      agentKind: "background" as const,
-      title: id,
-      role: null,
-      model: null,
-      effort: null,
-      status: "running" as const,
-      activationCount: 1,
-      usage: null,
-      progress: null,
-      lastToolName: null,
-      result: null,
-      error: null,
-      outputFile: null,
-      exitCode: null,
-      isBackgrounded: null,
-      parentAgentId: null,
-      agentIndex: null,
-      phaseIndex: null,
-      phaseTitle: null,
-      attempt: null,
-      workflowName: null,
-      phases: [],
-      runHandles: null,
-      recentActivity: [],
-      firstSeenAt: stamp(1),
-      startedAt: null,
-      completedAt: null,
-      updatedAt: stamp(1)
-    });
+    const row = (id: string, kind: "loop" | "goal" | "subagent") => subagent(id, { kind, agentKind: "background" });
     const { fake, state } = await store();
     // A loop between its fires and a goal pursued in the thread's turns are
     // no work of their own: the host's registry (INERT_TASK_TYPES), the tab
@@ -314,11 +259,11 @@ describe("commands", () => {
     assert.equal(state().slice.entries.length, 0, "the message appears when its event arrives");
   });
 
-  it("setAccount posts the daemon-owned route with a minted commandId (§3.4)", async () => {
+  it("setAccount posts the daemon-owned route with a minted commandId", async () => {
     const { api, fake, state } = await store();
     await api.getState().actions.setAccount({ accountId: "acc-2" });
     assert.equal(fake.posted.length, 1);
-    assert.equal(fake.posted[0]?.name, "account", "never a §6.2 command");
+    assert.equal(fake.posted[0]?.name, "account", "never an agent-host command");
     assert.equal(fake.posted[0]?.body.accountId, "acc-2");
     assert.equal(typeof fake.posted[0]?.body.commandId, "string");
     assert.ok(fake.posted[0]?.body.commandId);
@@ -327,12 +272,12 @@ describe("commands", () => {
     assert.equal(state().slice.errorBanner, null);
   });
 
-  it("setProfile posts the daemon-owned profile route with a minted commandId (agent profiles §5.3)", async () => {
+  it("setProfile posts the daemon-owned profile route with a minted commandId", async () => {
     const { api, fake, state } = await store();
     await api.getState().actions.setProfile({ profileId: "p-dev" });
     await api.getState().actions.setProfile({ profileId: null });
     assert.equal(fake.posted.length, 2);
-    assert.equal(fake.posted[0]?.name, "profile", "never a §6.2 command");
+    assert.equal(fake.posted[0]?.name, "profile", "never an agent-host command");
     assert.equal(fake.posted[0]?.body.profileId, "p-dev");
     assert.equal(fake.posted[1]?.body.profileId, null, "null is Global");
     assert.ok(fake.posted[0]?.body.commandId);
@@ -398,28 +343,16 @@ describe("commands", () => {
 });
 
 /**
- * "Rewind to here" end to end (§5.5, §7.5): the host answers `/revert` with a
+ * "Rewind to here" end to end: the host answers `/revert` with a
  * `{seq}` long before it has rewritten anything, so the store waits for the
  * thread itself to say how it went — the message truncated away, or a new
  * `checkpoint.revert.failed` row — and only then hands the message back.
  */
 describe("rewindTo", () => {
   const attachment = { type: "file" as const, id: "/att/notes", name: "notes.txt", sizeBytes: 12 };
-  const chip = { kind: "file", label: "src/a.ts", ref: "/w/p/src/a.ts" };
   const REWOUND_TEXT = "second — try it the other way";
 
-  const turn = (turnId: string, userMessageId: string): Turn => ({
-    turnId,
-    state: "completed",
-    turnCount: null,
-    requestedAt: stamp(0),
-    startedAt: stamp(0),
-    completedAt: stamp(0),
-    assistantMessageId: null,
-    userMessageId
-  });
-
-  /** Two turns; the second prompt carries an attachment and a context chip. */
+  /** Two turns; the second prompt carries an attachment. */
   const conversation = () => {
     const kept = [
       message("user", "first", { id: "u1", createdAt: stamp(1) }),
@@ -429,8 +362,7 @@ describe("rewindTo", () => {
       message("user", REWOUND_TEXT, {
         id: "u2",
         createdAt: stamp(3),
-        attachments: [attachment],
-        context: [chip]
+        attachments: [attachment]
       }),
       message("assistant", "two", { id: "a2", turnId: "t2", createdAt: stamp(4) })
     ];
@@ -445,13 +377,13 @@ describe("rewindTo", () => {
       kind: "snapshot",
       thread: snapshot({
         items: [...kept, ...rewound, ...extraItems],
-        turns: [turn("t1", "u1"), turn("t2", "u2")],
+        turns: [foldTurn("t1", "u1"), foldTurn("t2", "u2")],
         seq: 5
       })
     });
     const truncated: AgentChatStreamFrame = {
       kind: "snapshot",
-      thread: snapshot({ items: [...kept, ...extraItems], turns: [turn("t1", "u1")], seq: 7 })
+      thread: snapshot({ items: [...kept, ...extraItems], turns: [foldTurn("t1", "u1")], seq: 7 })
     };
     return { ...opened, truncated };
   }
@@ -478,7 +410,6 @@ describe("rewindTo", () => {
     assert.equal(state().reverting, false);
     assert.equal(state().draft.text, REWOUND_TEXT, "back in the composer for editing");
     assert.deepEqual(state().draft.attachments, [attachment], "its attachment chip too");
-    assert.deepEqual(state().draft.context, [chip]);
   });
 
   it("settles at once when the truncation was folded before the command answered", async () => {
@@ -598,16 +529,8 @@ describe("rewindTo", () => {
   });
 
   it("settles when its store is destroyed mid-wait, handing the message back to the persisted draft", async () => {
-    const backing: Record<string, string> = {};
-    (globalThis as unknown as { localStorage: unknown }).localStorage = {
-      getItem: (key: string) => backing[key] ?? null,
-      setItem: (key: string, value: string) => {
-        backing[key] = value;
-      },
-      removeItem: (key: string) => {
-        delete backing[key];
-      }
-    };
+    const backing = new Map<string, string>();
+    (globalThis as unknown as { localStorage: unknown }).localStorage = mapStorage(() => backing);
     try {
       const { api, state } = await rewindable();
       const rewinding = api.getState().actions.rewindTo({ messageId: "u2", targetTurnCount: 1 });
@@ -621,7 +544,7 @@ describe("rewindTo", () => {
       (api as ThreadStore & { destroy?: () => void }).destroy?.();
       await rewinding;
       assert.equal(state().reverting, false);
-      const stored = JSON.parse(backing["orquester:agent-chat-drafts"] ?? "{}") as Record<
+      const stored = JSON.parse(backing.get("orquester:agent-chat-drafts") ?? "{}") as Record<
         string,
         { text: string }
       >;
@@ -653,12 +576,12 @@ describe("client-local view state", () => {
   it("retries a lost response with the SAME commandId", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const { api, fake } = await store();
-    // A transport-level throw: the response never arrived (§6.6).
+    // A transport-level throw: the response never arrived.
     fake.fail(new Error("socket hang up"), 1);
-    const stopping = api.getState().actions.stopSession();
+    const compacting = api.getState().actions.compact();
     await settle();
     t.mock.timers.tick(250);
-    await stopping;
+    await compacting;
     assert.equal(fake.attempts.length, 2);
     assert.equal(fake.attempts[1]?.body.commandId, fake.attempts[0]?.body.commandId);
   });
@@ -683,7 +606,7 @@ describe("client-local view state", () => {
 });
 
 /**
- * The composer's unsent draft lives here, not in the component (§7.4).
+ * The composer's unsent draft lives here, not in the component.
  *
  * The composer mounts, loads this, and writes back on every change — so the
  * two halves that have to hold are "a save reaches `localStorage` under this
@@ -692,7 +615,7 @@ describe("client-local view state", () => {
  */
 describe("the persisted composer draft", () => {
   const DRAFTS_KEY = "orquester:agent-chat-drafts";
-  let backing: Record<string, string> = {};
+  let backing = new Map<string, string>();
 
   const attachment = {
     type: "file" as const,
@@ -702,24 +625,8 @@ describe("the persisted composer draft", () => {
   };
 
   beforeEach(() => {
-    backing = {};
-    const stub = {
-      getItem: (key: string) => backing[key] ?? null,
-      setItem: (key: string, value: string) => {
-        backing[key] = value;
-      },
-      removeItem: (key: string) => {
-        delete backing[key];
-      },
-      clear: () => {
-        backing = {};
-      },
-      key: (index: number) => Object.keys(backing)[index] ?? null,
-      get length() {
-        return Object.keys(backing).length;
-      }
-    };
-    (globalThis as unknown as { localStorage: unknown }).localStorage = stub;
+    backing = new Map();
+    (globalThis as unknown as { localStorage: unknown }).localStorage = mapStorage(() => backing);
   });
 
   after(() => {
@@ -727,14 +634,13 @@ describe("the persisted composer draft", () => {
   });
 
   const persisted = (): Record<string, { text: string; attachments: { id: string }[] }> =>
-    JSON.parse(backing[DRAFTS_KEY] ?? "{}");
+    JSON.parse(backing.get(DRAFTS_KEY) ?? "{}");
 
   it("writes a saved draft straight through to storage, under its own thread id", async () => {
     const { api, state } = await store("draft-1");
     api.getState().actions.saveDraft({
       text: "half a thought",
-      attachments: [attachment],
-      context: []
+      attachments: [attachment]
     });
     assert.equal(state().draft.text, "half a thought");
     assert.equal(persisted()["draft-1"]?.text, "half a thought");
@@ -742,9 +648,9 @@ describe("the persisted composer draft", () => {
   });
 
   it("seeds a fresh store from storage — which is what a reload is", async () => {
-    backing[DRAFTS_KEY] = JSON.stringify({
-      "draft-2": { text: "typed, never sent", attachments: [attachment], context: [] }
-    });
+    backing.set(DRAFTS_KEY, JSON.stringify({
+      "draft-2": { text: "typed, never sent", attachments: [attachment] }
+    }));
     const { state } = await store("draft-2");
     assert.equal(state().draft.text, "typed, never sent");
     assert.deepEqual(
@@ -755,29 +661,29 @@ describe("the persisted composer draft", () => {
   });
 
   it("drops the entry when the draft is cleared, so a sent message never returns", async () => {
-    backing[DRAFTS_KEY] = JSON.stringify({
-      "draft-3": { text: "about to be sent", attachments: [], context: [] }
-    });
+    backing.set(DRAFTS_KEY, JSON.stringify({
+      "draft-3": { text: "about to be sent", attachments: [] }
+    }));
     const { api, state } = await store("draft-3");
     assert.equal(state().draft.text, "about to be sent");
 
-    api.getState().actions.saveDraft({ text: "", attachments: [], context: [] });
+    api.getState().actions.saveDraft({ text: "", attachments: [] });
     assert.equal(state().draft.text, "");
     assert.equal(persisted()["draft-3"], undefined);
   });
 
   /**
    * `updateThreadDraft` rewrites ONE thread's draft from outside its composer:
-   * a failed send whose composer no longer shows the thread it left from
-   * (§7.4). The draft it reads and the one it writes must be the one the next
+   * a failed send whose composer no longer shows the thread it left from.
+   * The draft it reads and the one it writes must be the one the next
    * composer mount of that thread loads.
    */
   describe("rewritten from outside the composer", () => {
     it("with no slice open, lands in storage, where the thread's next slice seeds from, and moves no other thread's draft", async () => {
-      backing[DRAFTS_KEY] = JSON.stringify({
-        A: { text: "typed since", attachments: [attachment], context: [] },
-        B: { text: "b's own", attachments: [], context: [] }
-      });
+      backing.set(DRAFTS_KEY, JSON.stringify({
+        A: { text: "typed since", attachments: [attachment] },
+        B: { text: "b's own", attachments: [] }
+      }));
 
       updateThreadDraft("A", (draft) => ({ ...draft, text: `sent, and failed\n\n${draft.text}` }));
 
@@ -792,9 +698,9 @@ describe("the persisted composer draft", () => {
       const deps = { transport: fakeTransport().transport };
       // A slice keeps its own copy of the draft in memory, seeded from storage.
       const live = retainThreadStore("A", deps);
-      live.getState().actions.saveDraft({ text: "typed since", attachments: [], context: [] });
+      live.getState().actions.saveDraft({ text: "typed since", attachments: [] });
       const other = retainThreadStore("B", deps);
-      other.getState().actions.saveDraft({ text: "b's own", attachments: [], context: [] });
+      other.getState().actions.saveDraft({ text: "b's own", attachments: [] });
 
       updateThreadDraft("A", (draft) => ({ ...draft, text: `sent, and failed\n\n${draft.text}` }));
 
@@ -808,7 +714,7 @@ describe("the persisted composer draft", () => {
 });
 
 /**
- * A send outlives the store generation that posted it (§7.4). A project
+ * A send outlives the store generation that posted it. A project
  * switch lets go of the thread's slice, which is destroyed 2 s later while its
  * post keeps retrying; the user may be back on the thread by the time it
  * settles. Whatever it settles to lands in the thread as the user now sees it
@@ -817,9 +723,9 @@ describe("the persisted composer draft", () => {
  */
 describe("a send outlives its store generation", () => {
   const DRAFTS_KEY = "orquester:agent-chat-drafts";
-  let backing: Record<string, string> = {};
+  let backing = new Map<string, string>();
   const persisted = (): Record<string, { text: string; attachments: AttachmentRef[] }> =>
-    JSON.parse(backing[DRAFTS_KEY] ?? "{}");
+    JSON.parse(backing.get(DRAFTS_KEY) ?? "{}");
 
   interface Attempt {
     name: string;
@@ -858,14 +764,6 @@ describe("a send outlives its store generation", () => {
   const file = (id: string): AttachmentRef => ({ type: "file", id, name: `${id}.txt`, sizeBytes: 12 });
   const eight = (prefix: string): AttachmentRef[] =>
     Array.from({ length: 8 }, (_, index) => file(`${prefix}${index + 1}`));
-  const queued = (text: string, attachments: AttachmentRef[] = []) => ({
-    text,
-    attachments,
-    context: [],
-    interactionMode: "default" as const,
-    queuedAfterToolActivityId: null,
-    holdUntilUserAction: false
-  });
 
   /** What a project switch does to a thread's slice: let go of it, and let the grace pass. */
   function tearDown(sessionId: string): void {
@@ -874,23 +772,12 @@ describe("a send outlives its store generation", () => {
   }
 
   beforeEach(() => {
-    backing = {};
-    (globalThis as unknown as { localStorage: unknown }).localStorage = {
-      getItem: (key: string) => backing[key] ?? null,
-      setItem: (key: string, value: string) => {
-        backing[key] = value;
-      },
-      removeItem: (key: string) => {
-        delete backing[key];
-      }
-    };
+    backing = new Map();
+    (globalThis as unknown as { localStorage: unknown }).localStorage = mapStorage(() => backing);
     mock.timers.enable({ apis: ["setTimeout"] });
   });
 
   afterEach(() => {
-
-    // A post a test left out still holds its thread's queue: in-memory, like a reload.
-
     mock.timers.reset();
     delete (globalThis as unknown as { localStorage?: unknown }).localStorage;
   });
@@ -980,7 +867,7 @@ describe("a send outlives its store generation", () => {
     const deps = { transport };
     const first = retainThreadStore("Q", deps);
     await flush();
-    first.getState().actions.queueMessage(queued("queued follow-up", [file("f1")]));
+    first.getState().actions.queueMessage(queuedDraft("queued follow-up", [file("f1")]));
     const sending = first.getState().actions.sendQueuedNow(first.getState().slice.queue[0]!.id);
     await settle();
     assert.equal(attempts.length, 1);
@@ -1017,8 +904,8 @@ describe("a send outlives its store generation", () => {
       kind: "snapshot",
       thread: snapshot({ seq: 1, head: head({ session: { status: "running", activeTurnId: "t1" } }) })
     });
-    first.getState().actions.queueMessage(queued("first queued"));
-    first.getState().actions.queueMessage(queued("second queued"));
+    first.getState().actions.queueMessage(queuedDraft("first queued"));
+    first.getState().actions.queueMessage(queuedDraft("second queued"));
     const ended: AgentChatStreamFrame = {
       kind: "snapshot",
       thread: snapshot({ seq: 2, head: head({ session: { status: "ready", activeTurnId: null } }) })
@@ -1072,13 +959,56 @@ describe("a send outlives its store generation", () => {
     assert.equal(attempts.length, 1, "nothing overtook the held message");
   });
 
+  it("a Stop while a queued send waits to retry returns it to the composer, and nothing is posted after the interrupt", async () => {
+    const { attempts, deps } = await firstQueuedSendInFlight("Q");
+    // The send keeps retrying in the generation a project switch tore down; the Stop comes from the live one.
+    tearDown("Q");
+    const second = retainThreadStore("Q", deps);
+    await flush();
+    attempts[0]!.fail(restarting());
+    await settle();
+
+    const stopping = second.getState().actions.interrupt();
+    await settle();
+    mock.timers.tick(1_000);
+    await settle();
+    assert.deepEqual(attempts.map((attempt) => attempt.name), ["turn", "interrupt"]);
+    attempts[1]!.answer();
+    await stopping;
+    assert.deepEqual(second.getState().slice.queue, [], "not held in the queue");
+    assert.equal(second.getState().draft.text, "second queued\n\nfirst queued");
+    assert.equal(second.getState().slice.errorBanner, null);
+  });
+
+  it("a Stop while a composer send waits to retry, or while its compaction runs, posts nothing after the interrupt and fails the send without a banner", async () => {
+    for (const compactFirst of [false, true]) {
+      const { transport, attempts } = gatedTransport();
+      const { getState } = createThreadStore("A", { transport });
+      await flush();
+      const failed = assert.rejects(getState().actions.sendTurn({ text: "deploy the fix", compactFirst }), /^Error: Stopped before/);
+      await settle();
+      attempts[0]!.fail(restarting());
+      await settle();
+
+      const stopping = getState().actions.interrupt();
+      await settle();
+      mock.timers.tick(1_000);
+      await settle();
+      assert.deepEqual(attempts.map((attempt) => attempt.name), [compactFirst ? "compact" : "turn", "interrupt"]);
+      attempts[1]!.answer();
+      await stopping;
+      await failed;
+      assert.equal(getState().slice.errorBanner, null);
+    }
+  });
+
   it("with no live generation, a queued send that fails after the teardown goes back to the persisted draft", async () => {
-    backing[DRAFTS_KEY] = JSON.stringify({ Q: { text: "typed since", attachments: [], context: [] } });
+    backing.set(DRAFTS_KEY, JSON.stringify({ Q: { text: "typed since", attachments: [] } }));
     const { transport, attempts } = gatedTransport();
     const deps = { transport };
     const first = retainThreadStore("Q", deps);
     await flush();
-    first.getState().actions.queueMessage(queued("queued follow-up", [file("f1")]));
+    first.getState().actions.queueMessage(queuedDraft("queued follow-up", [file("f1")]));
     const sending = first.getState().actions.sendQueuedNow(first.getState().slice.queue[0]!.id);
     await settle();
 
@@ -1112,7 +1042,7 @@ describe("a send outlives its store generation", () => {
     // is back — typing — before the host answers it.
     tearDown("W");
     const second = retainThreadStore("W", deps);
-    second.getState().actions.saveDraft({ text: "typed since", attachments: [], context: [] });
+    second.getState().actions.saveDraft({ text: "typed since", attachments: [] });
 
     attempts[0]!.answer();
     await rewinding;
@@ -1144,8 +1074,8 @@ describe("a send outlives its store generation", () => {
 
   it("with no composer mounted, a Stop returning two full queued messages keeps all sixteen files for the next mount", async () => {
     const { api } = await store("Q");
-    api.getState().actions.queueMessage(queued("first", eight("s")));
-    api.getState().actions.queueMessage(queued("second", eight("m")));
+    api.getState().actions.queueMessage(queuedDraft("first", eight("s")));
+    api.getState().actions.queueMessage(queuedDraft("second", eight("m")));
     await api.getState().actions.interrupt();
 
     const stored = persisted().Q!;
@@ -1177,7 +1107,7 @@ describe("a send outlives its store generation", () => {
     const { api, state } = await store("R");
     const composer = mountComposer("R");
     try {
-      api.getState().actions.queueMessage(queued("queued", eight("q")));
+      api.getState().actions.queueMessage(queuedDraft("queued", eight("q")));
       api.getState().actions.returnQueuedToComposer(state().slice.queue[0]!.id);
 
       assert.deepEqual(composer.returned.map((message) => ({
@@ -1204,7 +1134,7 @@ describe("a send outlives its store generation", () => {
     };
     const composer = mountComposer("R", [vector]);
     try {
-      api.getState().actions.queueMessage(queued("see [Image #1]", [vector]));
+      api.getState().actions.queueMessage(queuedDraft("see [Image #1]", [vector]));
       api.getState().actions.returnQueuedToComposer(state().slice.queue[0]!.id);
 
       assert.deepEqual(composer.inserted, ["/w/p/.att/diagram.svg"], "the bridge's fallback: a path the user can see");
@@ -1263,20 +1193,12 @@ describe("stopping one task (/task/stop)", () => {
 });
 
 /**
- * Switching accounts while the chat works (spec 2026-11-14 §3): the daemon
+ * Switching accounts while the chat works: the daemon
  * stops the work, switches and continues, refusing every other turn with
  * `TURN_NOT_IDLE` meanwhile. The user's queued messages stay queued through
  * it and go out once, after it — never drained to the composer, never dropped.
  */
 describe("a busy account switch keeps the queue", () => {
-  const queued = (text: string) => ({
-    text,
-    attachments: [],
-    context: [],
-    interactionMode: "default" as const,
-    queuedAfterToolActivityId: null,
-    holdUntilUserAction: false
-  });
   const running = (seq: number): AgentChatStreamFrame => ({
     kind: "snapshot",
     thread: snapshot({ seq, head: head({ session: { status: "running", activeTurnId: "t1" } }) })
@@ -1301,7 +1223,7 @@ describe("a busy account switch keeps the queue", () => {
     const api = createThreadStore("B", { transport: fake.transport });
     await flush();
     fake.push(running(1));
-    api.getState().actions.queueMessage(queued("after the switch"));
+    api.getState().actions.queueMessage(queuedDraft("after the switch"));
 
     const switching = api.getState().actions.setAccount({ accountId: "acc-2", whileBusy: true });
     await settle();
@@ -1323,8 +1245,8 @@ describe("a busy account switch keeps the queue", () => {
   it("a queued send the fence refuses stays queued, unheld, and goes once the switch is over", async () => {
     const { api, fake, state } = await store("F");
     fake.push(running(1));
-    api.getState().actions.queueMessage(queued("one"));
-    api.getState().actions.queueMessage(queued("two"));
+    api.getState().actions.queueMessage(queuedDraft("one"));
+    api.getState().actions.queueMessage(queuedDraft("two"));
     // Another client's switch: this one hears of it only by the refusal.
     fake.fail(new AgentChatCommandError(409, "TURN_NOT_IDLE", "An account switch is in progress."), 1);
     fake.push(ended(2));
@@ -1364,7 +1286,7 @@ describe("a busy account switch keeps the queue", () => {
   it("a refusal that arrives after the switch ended is retried at the next frame, not at once", async () => {
     const { api, fake, state } = await store("L");
     fake.push(running(1));
-    api.getState().actions.queueMessage(queued("one"));
+    api.getState().actions.queueMessage(queuedDraft("one"));
     // The summary said "switch over" before this refusal came back: nothing
     // in flight will lift a fence, and a retry now could loop.
     fake.fail(new AgentChatCommandError(409, "TURN_NOT_IDLE", "An account switch is in progress."), 1);

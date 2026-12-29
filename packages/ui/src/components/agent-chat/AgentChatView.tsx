@@ -7,7 +7,6 @@ import type { GoalAction } from "@orquester/api/agent-chat";
 import type { ScheduledPrompt, ScheduledPromptTurn } from "@orquester/api/agent-chat";
 import type { ForkSessionRequest } from "@orquester/api";
 
-import { shortAccountLabel } from "../../lib/account-label";
 import {
   buildChatAccountOptions,
   busySwitchInFlight,
@@ -21,7 +20,8 @@ import {
 } from "../../lib/agent-chat/account-switch";
 import { autoCompactOf } from "../../lib/agent-chat/auto-compact";
 import { isGoalHeldForUpdate } from "../../lib/agent-chat/goal.logic";
-import { ApiError } from "../../lib/api-client";
+import { ApiError, apiErrorText } from "../../lib/api-client";
+import { errorText } from "../../lib/error-text";
 import { useApi } from "../../context/orquester-context";
 import { Modal, ModalCloseButton } from "../ui";
 import {
@@ -66,6 +66,8 @@ import {
   type RewindTarget
 } from "../../lib/agent-chat/rewind.logic";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
+import { randomId } from "../../lib/random-id";
 import {
   createViewerReads,
   fullOutputNotes,
@@ -156,7 +158,7 @@ import { TurnDiffModal, type TurnDiffRequest } from "./TurnDiffModal";
 import {
   nextHeldTimeline,
   resolveThreadSwitchTimeline,
-  threadSwitchDisplay,
+  threadSwitchPaintOnly,
   type HeldTimeline
 } from "./thread-switch";
 import type { AgentChatTimelineRow } from "../../lib/agent-chat/contracts";
@@ -169,17 +171,11 @@ const goneWatches = new GoneWatches();
 const NO_REQUEST_IDS: readonly string[] = [];
 const NO_REWIND_TARGETS: readonly RewindTarget[] = [];
 
-/** A fork's or a merge's refusal, in the daemon's words where it gave some. */
-function lineageErrorText(error: unknown): string {
-  if (error instanceof ApiError) return error.serverMessage ?? `the daemon answered ${error.status}.`;
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** Every row callback is a no-op while the paint hold is in effect (§7.1). */
+/** Every row callback is a no-op while the paint hold is in effect. */
 const noop = (): void => {};
 
 /**
- * Fire a §6.2 command from a `void`-returning UI callback.
+ * Fire a command from a `void`-returning UI callback.
  *
  * The store's `command()` sets `slice.errorBanner` and then **rethrows**, so
  * the user-visible half is already handled — but a bare `void` on a rejecting
@@ -200,7 +196,6 @@ function dispatch(run: () => Promise<unknown>): void {
  * History (`TurnDiffModal`).
  */
 interface ChatViewerState {
-  kind: "output";
   title: string;
   loading: boolean;
   text?: string;
@@ -211,13 +206,8 @@ interface ChatViewerState {
 
 const NO_NOTES: readonly string[] = [];
 
-/** The daemon's own message where it sent one, else a plain fallback. */
-function errorText(error: unknown, fallback: string): string {
-  return (error instanceof ApiError ? error.serverMessage : null) ?? fallback;
-}
-
 /**
- * The chat shell (spec §7.1).
+ * The chat shell.
  *
  * ```
  * ┌─ root (relative, flex col) ───────────────────────────────┐
@@ -239,13 +229,13 @@ function errorText(error: unknown, fallback: string): string {
  * *T3: `apps/web/src/components/ChatView.tsx:9941-9988` — `contentInsetEndAdjustment`.*
  *
  * **The drill-in swaps only the main area.** The composer and roster stay
- * mounted, so the parent can be steered while watching a child (§7.6). One
+ * mounted, so the parent can be steered while watching a child. One
  * drill-in mount per agent, opened from what this view remembers of that
  * agent — its disclosures, reading position and follow — in memory only,
- * never the thread's §7.2 LRU (`roster/drill-in-memory.ts`).
+ * never the thread's LRU (`roster/drill-in-memory.ts`).
  *
- * **Placement note (deliberate difference from §7.1's wording).** The spec says
- * one `AgentChatView` instance serves every chat tab in a project. Orquester's
+ * **Placement note (deliberate difference ).** The first design had one
+ * `AgentChatView` instance serves every chat tab in a project. Orquester's
  * `MainView` keeps *every* tab mounted — that is what makes grid view work and
  * what stops a terminal from being torn down — so here each chat tab owns its
  * instance and switching tabs is show/hide, which is strictly better than a
@@ -270,10 +260,10 @@ const selectRows = (state: AgentChatThreadState): AgentChatTimelineRow[] => stat
 const selectFromDeviceCache = (state: AgentChatThreadState): boolean => state.slice.fromDeviceCache === true;
 
 interface LiveChatTimelineProps extends Omit<ChatTimelineProps, "sessionId" | "rows"> {
-  /** The thread the view names; the timeline may still paint the held one (§7.1). */
+  /** The thread the view names; the timeline may still paint the held one. */
   threadSessionId: string;
   loading: boolean;
-  /** The §7.1 paint hold, kept current here as the rows render. */
+  /** The paint hold, kept current here as the rows render. */
   heldRef: React.MutableRefObject<HeldTimeline<AgentChatTimelineRow> | null>;
 }
 
@@ -301,13 +291,6 @@ function LiveChatTimeline({ threadSessionId, loading, heldRef, ...timeline }: Li
   );
 }
 
-/** A scheduled prompt's id, minted once per "Schedule" so a retried request schedules it once. */
-function newScheduledPromptId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `sp-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-}
-
 export function AgentChatView({ session, projectPath, active }: AgentChatViewProps): JSX.Element {
   const sessionId = session.id;
   // The chrome's fields only — never `entries` or `rows`, which every streamed
@@ -316,15 +299,15 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const { slice, actions, activePlan, actionableProposedPlan, reverting, reveal } =
     useAgentChatThreadChrome(sessionId);
   const readThread = useAgentChatThreadReader(sessionId);
-  // boxes: a chat of a box project (spec 2026-10-19 §9.3): its box's state can make the
+  // boxes: a chat of a box project: its box's state can make the
   // transcript read-only (destroyed) or hold sends until setup is done (provisioning).
   const boxView = useProjectBox(projectPath || null);
   const boxBlockedReason = boxChatGate(boxView?.info, boxView?.setupStep ?? null).blockedReason;
   const pending = useAgentChatPending(sessionId);
-  // `/compact` is offered only on a thread with something in it (§4.6.7).
+  // `/compact` is offered only on a thread with something in it.
   const hasEntries = useAgentChatThreadSelector(sessionId, selectHasEntries);
   // An approval card joins a request to the tool call it gates by the thread's
-  // items (E2E E7): read only while one is up, so a reply that streams with no
+  // items: read only while one is up, so a reply that streams with no
   // card open re-renders nothing here.
   const approvalEntries = useAgentChatThreadSelector(sessionId, selectApprovalEntries);
   // The items an arrow key's prompt recall reads, at the keypress — read from
@@ -332,7 +315,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   // streamed token.
   const readRecallItems = React.useCallback(() => readThread().slice.entries, [readThread]);
   // What the dock holds, as the composer needs it: a send over an approval
-  // redirects the agent, one over a question answers it (§7.5). A request
+  // redirects the agent, one over a question answers it. A request
   // already answered — here, in another tab, over the MCP — is neither: its
   // resolution is on its way, and a second answer would answer it twice.
   const provider = useProviderSnapshot(session.refId);
@@ -370,7 +353,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     [provider, threadProfileId, threadCatalog]
   );
   const registry = useRegistry();
-  // The skills a sent `$mention` re-chips against (§4.6.7): the ones the
+  // The skills a sent `$mention` re-chips against: the ones the
   // composer offers for this thread's cwd — in the thread and in a drill-in.
   const skills = React.useMemo(() => timelineSkillNames(catalogProvider, session.cwd), [catalogProvider, session.cwd]);
   const agentAccounts = useAppStore((s) => s.agentAccounts);
@@ -384,7 +367,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const setPreferredRuntimeMode = useAppStore((s) => s.setPreferredRuntimeMode);
   const setPreferredAccount = useAppStore((s) => s.setPreferredAccount);
   const setPreferredProfile = useAppStore((s) => s.setPreferredProfile);
-  // Spec 2026-11-14 §3: a pick on the account chip while the chat works opens
+  // A pick on the account chip while the chat works opens
   // the warning (`busySwitchDialog`) instead of switching. Whether it works is
   // read off the gate below, at the pick, through this ref — the composer's
   // actions stay one memoised object.
@@ -408,7 +391,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         if (input.modelSelection) setPreferredModelSelection(session.refId, input.modelSelection);
         if (input.runtimeMode) setPreferredRuntimeMode(session.refId, input.runtimeMode);
       },
-      // §3.4: the account the user moved this thread to becomes this device's
+      // The account the user moved this thread to becomes this device's
       // preference for the agent, exactly as the model and mode picks do — but
       // only once the switch was accepted.
       setAccount: async (input: Parameters<typeof actions.setAccount>[0]) => {
@@ -419,7 +402,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         await actions.setAccount(input);
         setPreferredAccount(session.refId, input.accountId);
       },
-      // Agent profiles §5.3: the profile picked here is remembered for the
+      // The profile picked here is remembered for the
       // agent like the account — once the switch was accepted. Picking what the
       // chat already runs (Global in a Global chat) switches nothing, but is
       // still the pick: it clears a remembered profile that no longer applies.
@@ -444,20 +427,20 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   );
   const api = useApi();
 
-  // --- the §7.1 paint hold -------------------------------------------------
+  // --- the paint hold -------------------------------------------------
   // The held rows are the timeline's (`LiveChatTimeline` keeps them current as
   // it renders); this view needs only whether its own thread has rows, which a
   // delta never changes.
   const heldRef = React.useRef<HeldTimeline<AgentChatTimelineRow> | null>(null);
   const loading = slice.connection !== "synchronized";
   const hasRows = useAgentChatThreadSelector(sessionId, selectHasRows);
-  const { paintOnly } = threadSwitchDisplay({ sessionId, hasRows, loading, held: heldRef.current });
+  const paintOnly = threadSwitchPaintOnly({ sessionId, hasRows, loading, held: heldRef.current });
   // The device cache's copy of the thread, not yet confirmed by the host
   // (`fromDeviceCache`): shown, but nothing that rewrites, forks or stops the
   // conversation acts on what may be hours old. The store refuses them too.
   const deviceCopy = useAgentChatThreadSelector(sessionId, selectFromDeviceCache);
 
-  // --- `request_secret` cards (design 2026-10-14 §5) ------------------------
+  // --- `request_secret` cards ------------------------
   // Daemon-owned and memory-only; the value goes from the card to the answer
   // route and nowhere else on this side.
   const secretRequests = useSecretRequests(sessionId);
@@ -513,7 +496,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const editScheduledPrompt = React.useCallback(
     (prompt: ScheduledPrompt) => {
       flushSync(() =>
-        actions.returnToComposer({ text: prompt.input, attachments: prompt.attachments ?? [], context: prompt.context ?? [] })
+        actions.returnToComposer({ text: prompt.input, attachments: prompt.attachments ?? [] })
       );
       focusComposer(sessionId);
     },
@@ -524,11 +507,10 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     async (turn: ScheduledPromptTurn & { sendAt: Date }) => {
       const { sendAt, ...rest } = turn;
       try {
-        await api.createScheduledPrompt(sessionId, { ...rest, id: newScheduledPromptId(), sendAt: sendAt.toISOString() });
+        // One id per Schedule, so a retried request schedules the prompt once.
+        await api.createScheduledPrompt(sessionId, { ...rest, id: randomId("sp"), sendAt: sendAt.toISOString() });
       } catch (error) {
-        throw new Error(
-          (error instanceof ApiError ? error.serverMessage : null) ?? "The prompt could not be scheduled. Try again."
-        );
+        throw new Error(apiErrorText(error, "The prompt could not be scheduled. Try again."));
       }
     },
     [api, sessionId]
@@ -554,19 +536,19 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     observer.observe(overlay);
     return () => observer.disconnect();
   }, [overlay]);
-  // The composer publishes its own height too (§7.4's contract). It is the
+  // The composer publishes its own height too (contract). It is the
   // floor rather than the value: a mid-layout measurement can read the overlay
   // before the banner above the composer has laid out.
   // boxes: while a box holds sends the composer is not mounted, so its last height is stale.
   const bottomInset = Math.max(overlayHeight, boxBlockedReason === null ? composerHeight : 0);
 
-  // --- the subagent drill-in (§7.6) ----------------------------------------
+  // --- the subagent drill-in ----------------------------------------
   const [drillInAgentId, setDrillInAgentId] = React.useState<string | null>(null);
   const closeDrillIn = React.useCallback(() => setDrillInAgentId(null), []);
   // What each agent's drill-in was left as — its disclosures, reading
   // position and follow — so re-opening an agent (Back, an auto-return, a
   // switch to another agent and back) returns to where the reader was. In
-  // memory only, never the thread's §7.2 LRU, bounded to the agents most
+  // memory only, never the thread's LRU, bounded to the agents most
   // recently opened (`drill-in-memory.ts`).
   const drillInMemory = React.useRef<DrillInMemory>(EMPTY_DRILL_IN_MEMORY);
   const rememberDrillInAgent = React.useCallback((agentId: string, entry: DrillInMemoryEntry) => {
@@ -618,7 +600,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   // AgentDrillIn calls itself: one projection of the agent off this thread's
   // slice, and the one its timeline renders.
 
-  // --- roster collapse state (§7.6) ----------------------------------------
+  // --- roster collapse state ----------------------------------------
   const [rosterExpanded, setRosterExpanded] = React.useState(false);
   // Folded roster: one summary line instead of the rows. Per device — it is
   // how this person likes the space split, not thread state.
@@ -639,19 +621,19 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   }, []);
   React.useEffect(() => setRosterExpanded(false), [sessionId]);
 
-  // --- the remembered reading position (§7.2) ------------------------------
+  // --- the remembered reading position ------------------------------
   // Straight through to the store's 100-entry LRU: the timeline publishes the
   // four scroll fields, the store keeps the disclosures beside them, and
   // `slice.scroll` is what a remount reads back.
   const rememberScrollPosition = actions.rememberScroll;
   const scrollPosition = slice.scroll;
 
-  // --- deliveries into the composer draft (§7.4) ---------------------------
+  // --- deliveries into the composer draft ---------------------------
   // A browser element pick and a session upload both end in this thread's
   // draft, never in a pane. They are queued by session id because the
   // delivering surface (a sheet over the browser tab, a drop handler on the
   // shell) cannot hold a handle to a composer it does not render; the shell
-  // drains the queue and hands each one to W13's composer bridge.
+  // drains the queue and hands each one to the composer bridge.
   React.useEffect(() => {
     const apply = (delivery: ComposerDelivery) => {
       // Attachments become real chips: they are already uploaded, so the
@@ -673,7 +655,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     return subscribeComposerInbox(sessionId, apply);
   }, [sessionId]);
 
-  // A closed tab keeps nothing (§7.2), and an undelivered element-pick payload
+  // A closed tab keeps nothing, and an undelivered element-pick payload
   // for a tab that no longer exists must not linger in the inbox. A tab that
   // was the visible one also gives the keyboard back, so no unmounted thread
   // keeps a claim the shell will never correct.
@@ -697,7 +679,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     [actions]
   );
 
-  // --- a queued message returned to the composer (§7.4) --------------------
+  // --- a queued message returned to the composer --------------------
   // Every other insert from outside the composer places the caret and leaves
   // focus where it is. "Cancel and return to the composer" is the user asking
   // to edit that message, so here the composer takes focus, at the end of the
@@ -713,7 +695,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     [actions, sessionId]
   );
 
-  // --- the client-seeded thread title (§7.7) -------------------------------
+  // --- the client-seeded thread title -------------------------------
   // There is no title-generation service and none is introduced: the client
   // seeds the title from the first message and writes it through the ordinary
   // rename `PUT`, which appends `thread.meta-updated`. The host may improve it
@@ -739,17 +721,15 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       context: first.context
     });
     if (seed && seed !== session.title) {
-      // `seed: true`: this is the shell's own first-message title, not a
-      // rename the user typed, so the host leaves it replaceable by a provider
-      // retitle (§7.7). Sending it as a plain rename marked every real thread
-      // manually-renamed and no provider name could ever land.
+      // `seed: true`: the shell's own first-message title, not a user rename,
+      // so the host may still replace it with a provider retitle.
       dispatch(() => useAppStore.getState().renameTab(sessionId, seed, { seed: true }));
     }
   }, [sessionId, first, session.title, session.refId]);
 
   const turnActive = slice.turnStatus !== null && !SETTLED_TURN_STATES.has(slice.turnStatus);
 
-  // --- "Rewind to here" and the Esc-Esc picker (§5.5) ----------------------
+  // --- "Rewind to here" and the Esc-Esc picker ----------------------
   // Two surfaces, one list: the per-row button reads `revertTurnCount` off
   // the rows the timeline renders, and the composer's picker gets the SAME
   // rows projected into targets, so the two can never disagree about what is
@@ -769,13 +749,13 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       [canRevert, paintOnly, rewindTargetsOf]
     )
   );
-  // A composer send of this thread still on its way (§7.4) — whichever
+  // A composer send of this thread still on its way — whichever
   // composer sent it, one a project switch unmounted included. The row
   // button, the picker, Esc Esc and the account chip all read this one
   // registry, so they can never disagree with the composer's "Sending".
   const sending = useComposerSending(sessionId);
   // The row button waits while a turn runs (the host refuses a rewind mid-
-  // turn), a revert is already rewriting the history it points at (§7.5), or
+  // turn), a revert is already rewriting the history it points at, or
   // a send is on its way — a turn about to start against that history.
   const revertBusy = !paintOnly && (turnActive || reverting || sending);
   // The picker's own gate, shared with its button and the composer's Esc Esc,
@@ -796,13 +776,8 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       ),
     [actions]
   );
-  const rewindToTarget = React.useCallback(
-    (target: RewindTarget) =>
-      rewindTo({ messageId: target.messageId, targetTurnCount: target.targetTurnCount }),
-    [rewindTo]
-  );
 
-  // --- thread lineage (spec 2026-10-14 §6) ----------------------------------
+  // --- thread lineage ----------------------------------
   // "Fork from here" opens the fork as a new tab of this project (the store
   // switches to it); a fork taken before a prompt gets that prompt back as its
   // draft, to send differently. A refusal — a reply still being written, a
@@ -855,7 +830,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
           }
         })
         .catch((error: unknown) => {
-          setLineageNotice({ tone: "error", text: `Could not fork: ${lineageErrorText(error)}` });
+          setLineageNotice({ tone: "error", text: `Could not fork: ${errorText(error)}` });
         })
         .finally(() => {
           forkInFlight.current = false;
@@ -879,7 +854,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
               : `Queued: “${parentTitle}” is busy, and gets it once it is idle.`
         });
       } catch (error) {
-        setLineageNotice({ tone: "error", text: `Could not merge back: ${lineageErrorText(error)}` });
+        setLineageNotice({ tone: "error", text: `Could not merge back: ${errorText(error)}` });
         throw error;
       }
     },
@@ -894,7 +869,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       } catch (error) {
         setLineageNotice({
           tone: "error",
-          text: `Could not ${action === "deliver" ? "deliver" : "discard"} the message. ${lineageErrorText(error)}`
+          text: `Could not ${action === "deliver" ? "deliver" : "discard"} the message. ${errorText(error)}`
         });
         throw error;
       }
@@ -907,14 +882,14 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     return defaultMergeBackText(thread.entries, messageStreamingContext(thread));
   }, [readThread]);
 
-  // --- older history and the palette's reveal (design 2026-09-23) ----------
+  // --- older history and the palette's reveal ----------
   // The "Load older turns" row pages the indexed log in ABOVE the window; the
   // rows it brings are already in `rows` (the store merges them), so this is
   // only the door and its state. A failure lands on the row in words — the
   // action never rejects — and a search hit's reveal scrolls a row into view.
   const historyHasOlder = !paintOnly && canLoadOlderHistory(slice.history);
 
-  // --- "Continue in another agent…" (thread lineage §6) ---------------------
+  // --- "Continue in another agent…" ---------------------
   // From a message (beside "Fork from here") or the whole thread (the tab's menu): the picker
   // forks onto the agent, model and account chosen — natively for the same agent and account,
   // else as a budgeted transcript handoff — and the store opens the new tab.
@@ -980,14 +955,14 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     [actions]
   );
 
-  // --- the plan-ready decision (§7.3, §7.5) --------------------------------
+  // --- the plan-ready decision --------------------------------
   // The "Plan ready" banner deliberately carries no buttons: the decision is
   // the composer's primary action, which becomes Implement on an empty draft
   // and Refine once the user types. Handing the composer the proposal is what
   // makes that switch happen — without it the banner is a dead end and the
   // thread can never leave plan mode.
   //
-  // The thread-side half of §7.4's gate lives here (nothing pending, still in
+  // The thread-side half of the gate lives here (nothing pending, still in
   // plan mode, the turn has settled); the last term — an empty attachment tray
   // — is the composer's, because the draft is state inside it. It publishes
   // the count back (`onDraftAttachmentCountChange`) so the **docked banner**,
@@ -1007,46 +982,19 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       ? actionableProposedPlan
       : null;
 
-  // --- Escape, for the whole visible tab (§7.4, §7.6) ----------------------
-  // Escape leaves the drill-in and, failing that, interrupts a running turn.
-  // Both are advertised by the shared keybinding table, and both used to work
-  // only while focus happened to be inside the chat subtree: click a tool row
-  // to expand it and `document.activeElement` becomes `<body>`, after which a
-  // React handler on our root never fires again. So it is a `window` listener.
+  // --- Escape, for the whole visible tab ----------------------
+  // A `window` listener: clicking a tool row leaves focus on `<body>`, where a
+  // React handler on this root never fires.
   //
-  // **Escape is shared with the composer by SCOPE, never by order.** Two
-  // capture-phase `window` listeners exist for this key and exactly one may
-  // act: two on the same node cannot be ordered — a listener whose effect deps
-  // change (the composer's include `queue`) re-registers and moves to the back
-  // of the list — so whichever ran first won, which meant two interrupts when
-  // both fired and a stopped turn instead of a closed drill-in when the
-  // composer went first. This one therefore owns every Escape whose target is
-  // OUTSIDE the composer shell, and the composer's `composerOwnsEscape` owns
-  // the inside; that is why `insideComposer` is one of the gates below, and
-  // why both sides also bail on `defaultPrevented`.
+  // It owns every Escape landing outside the composer shell; the composer
+  // (`composerOwnsEscape`) owns the inside. The split is by scope, never by
+  // order: a listener whose effect deps change re-registers behind the others.
   //
-  // Every rule lives in `resolveChatEscape`, which is pure and tested; this
-  // keeps only the three lines that touch the event.
-  //
-  // **An open layer comes first.** Being first on `window` also puts this
-  // ahead of every layer's own Escape listener — this thread's output viewer
-  // and context meter, a composer popover, any modal, sheet or menu — and it
-  // stops the event when it acts, so it must stand down while one is up or the
-  // layer never sees its key: the first Escape under the viewer used to stop
-  // the turn, or leave the drill-in behind it. `anotherLayerOwnsTheKeyboard()`
-  // is the one set (`lib/open-layers.ts`); the composer's arms read it too.
-  // A held Escape is one press — its auto-repeat does nothing at all — so a
-  // hold whose first keydown a layer took cannot go on to stop the turn. And
-  // an Escape typed into a field that is not this chat's (the tab strip's
-  // rename box, the sidebar's name field) is that field's: being first here
-  // used to mean the rename never cancelled and the turn stopped instead.
-  //
-  // **The idle Escape is the CLI's double press** (§5.5): with nothing to
-  // leave and nothing to stop, two Escapes in a row outside the composer open
-  // the composer's rewind picker — the textarea counts its own Escapes the
-  // same way, on its own sequence, so one press can never advance both. What
-  // counts as a press (only an idle Escape; anything else starts over) is
-  // `chatEscapeSequenceStep`, pure and tested beside the rest.
+  // It runs before a layer's or a field's own Escape handler, so it stands down
+  // while a layer is open, in a field that is not this chat's, and for a held
+  // key's auto-repeat. Otherwise it leaves the drill-in, else stops the turn;
+  // two idle presses in a row open the rewind picker. The rules are
+  // `resolveChatEscape` and `chatEscapeSequenceStep`.
   const escapeState = React.useRef({ drillInAgentId, turnActive, rewindAvailable });
   escapeState.current = { drillInAgentId, turnActive, rewindAvailable };
   const escapeSequenceRef = React.useRef<EscapeSequence | null>(null);
@@ -1071,7 +1019,8 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         ...chatEscapeTargetGate(event.target as EscapeTargetLike | null, sessionId),
         drillInOpen: state.drillInAgentId !== null,
         turnActive: state.turnActive,
-        repeat: event.repeat
+        repeat: event.repeat,
+        composing: isComposingKey(event)
       };
       const step = chatEscapeSequenceStep(gate);
       if (step === "reset") {
@@ -1105,7 +1054,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [active, sessionId, actions]);
 
-  // §3.4's account chip. The HEAD is the authority — the host records the
+  // The account chip. The HEAD is the authority — the host records the
   // switch there first — with the tab summary as the fallback for a thread
   // whose snapshot has not landed yet.
   const threadAccountId = slice.head?.accountId ?? session.accountId ?? "";
@@ -1130,7 +1079,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         busy: turnActive || sending || pending.totalCount > 0 || slice.queue.length > 0,
         nowMs: Date.now()
       });
-  // OpenCode runs one server per project under its own identity (§3.2), so
+  // OpenCode runs one server per project under its own identity, so
   // there is nothing to pick: the chip stays the label it always was.
   // Memoised, like every prop the composer gets: it is a `React.memo` and
   // re-renders only when what it shows changes.
@@ -1142,31 +1091,28 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const accountOptions = React.useMemo(
     () =>
       accountSwitchable
-        ? // boxes: a box chat runs under a managed account only (spec 2026-10-19 §17.16).
+        ? // boxes: a box chat runs under a managed account only.
           boxAccountOptions(
             buildChatAccountOptions({
               refId: session.refId,
-              accounts: agentAccounts?.accounts,
-              shortLabel: shortAccountLabel
+              accounts: agentAccounts?.accounts
             }),
             isBoxChat
           )
         : undefined,
     [accountSwitchable, session.refId, agentAccounts?.accounts, isBoxChat]
   );
-  // A thread on the system identity showed no chip before the picker existed;
-  // it shows one now, because "System" is a choice the user can move off.
+  // A thread on the system identity shows a chip too: "System" is a choice the user can move off.
   const accountLabel =
     accountOptions !== undefined || session.accountId
       ? chatAccountLabel({
           accountId: threadAccountId,
-          accounts: agentAccounts?.accounts,
-          shortLabel: shortAccountLabel
+          accounts: agentAccounts?.accounts
         })
       : null;
-  // The goal the status-line chip renders (goals §8.2).
+  // The goal the status-line chip renders.
   const threadGoal = paintOnly ? null : slice.goal;
-  // Goals §5.7: a deploy's drain paused the goal between two of its turns and
+  // A deploy's drain paused the goal between two of its turns and
   // the next host resumes it — the fold reads `paused`, the tab reads working.
   // The goal chip says so rather than showing the user's pause (its actions
   // stay a paused goal's, Resume and Clear, since the user wins), and the
@@ -1176,7 +1122,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     summaryGoal: session.goal,
     goalHeldForHandover: slice.head?.goalHeldForHandover === true
   });
-  // Spec 2026-11-14 §3: the daemon's busy switch, read field-wise off the tab
+  // The daemon's busy switch, read field-wise off the tab
   // summary. The thread's queue holds while it stands (the daemon refuses its
   // turns), told here because the store does not see summaries.
   const inFlightSwitch = busySwitchInFlight(session.accountSwitch);
@@ -1184,14 +1130,14 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   React.useEffect(() => {
     actions.setAccountSwitchInFlight(switchReported);
   }, [actions, switchReported]);
-  // Goals §5.5: a goal the provider keeps working on by itself (Codex) holds
+  // A goal the provider keeps working on by itself (Codex) holds
   // the switch — its next turn would start under the old account and die on
   // the restart — and the chip says to pause it rather than to wait. Only
   // while it IS continuing: the host's verdict on the tab summary when there
   // is one, else a coarser form of the host's predicate (`isGoalContinuing`).
   // A stopped or errored session may switch, except one whose resume mark is
   // still pending (after a handover it may read `stopped` or `error`), which
-  // reads as continuing — and so does a goal a deploy holds (§5.7), whose
+  // reads as continuing — and so does a goal a deploy holds, whose
   // mark the head carries on a snapshot.
   const accountSwitchState = {
     isTurnActive: turnActive,
@@ -1217,7 +1163,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     compacting: status.isCompacting,
     // The host refuses a starting session, busy switch or not.
     sessionStarting: slice.sessionStatus === "starting",
-    // Spec 2026-11-14 §3: a busy switch in flight closes both chips — the
+    // A busy switch in flight closes both chips — the
     // daemon's, from the tab summary, or this client's request still open.
     busySwitchInFlight: inFlightSwitch !== null || busySwitchRequest !== null
   };
@@ -1231,7 +1177,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const accountSwitchEnabled = accountGate.kind === "idle" || accountGate.kind === "busy";
   const switchingToAccountId = inFlightSwitch?.toAccountId ?? busySwitchRequest;
   const accountLabelFor = (accountId: string | undefined): string =>
-    chatAccountLabel({ accountId, accounts: agentAccounts?.accounts, shortLabel: shortAccountLabel });
+    chatAccountLabel({ accountId, accounts: agentAccounts?.accounts });
   const accountSwitchRefusal =
     accountGate.kind === "refused"
       ? accountGate.reason
@@ -1273,7 +1219,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     );
   };
 
-  // The Agent Profile chip (agent profiles §5.3): the head says which profile
+  // The Agent Profile chip: the head says which profile
   // the thread runs with; switching restarts the agent, so it shares the
   // account switch's idle gate and refusals.
   const profileList = useSessionProfileList();
@@ -1281,10 +1227,9 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const profileAgent = isSessionProfileAgentId(providerAdapter)
     ? providerAdapter
     : agentForRefId(session.refId, [], REGISTRY.agents as readonly RegistryEntryDef[]);
-  // Busy switches are the account chip's only (spec 2026-11-14, non-goals).
+  // Busy switches are the account chip's only (non-goals).
   const profileSwitchEnabled = !paintOnly && canSwitchChatAccount(accountSwitchState);
   const profileRefusal = paintOnly ? null : chatAccountSwitchRefusal(accountSwitchState, "profiles");
-  const profileSelectedId = slice.head?.profileId ?? null;
   const profileChip = React.useMemo(
     () =>
       profileAgent === null
@@ -1292,16 +1237,16 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         : {
             agent: profileAgent,
             profiles: profileList.profiles,
-            selectedId: profileSelectedId,
+            selectedId: threadProfileId,
             canSwitch: profileSwitchEnabled,
             disabledReason: profileRefusal
           },
-    [profileAgent, profileList.profiles, profileSelectedId, profileSwitchEnabled, profileRefusal]
+    [profileAgent, profileList.profiles, threadProfileId, profileSwitchEnabled, profileRefusal]
   );
 
-  // --- the goal chip (goals §8.2) -------------------------------------------
+  // --- the goal chip -------------------------------------------
   // The chip shows whatever unfinished goal the fold holds; which actions its
-  // popover offers is the §8.2 matrix over the adapter's own goal block (none
+  // popover offers is the matrix over the adapter's own goal block (none
   // on OpenCode, or from a host that predates goals). "Background live" reads
   // both copies — the roster this tab derives and the summary the daemon
   // sends — so a nudge is withheld while either says work is still running.
@@ -1319,7 +1264,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     return { goalActionList: goalActions(input), goalNote: goalActionsNote(input) };
   }, [threadGoal, goalSupport, turnActive, goalBackgroundLive]);
   // An action is the user's message, sent by the composer itself: its guards,
-  // the thread's mode and model, `/turn` (goals §8.2). A refusal is the
+  // the thread's mode and model, `/turn`. A refusal is the
   // composer's own notice, in the composer just below the chip.
   const sendGoalAction = React.useCallback(
     (action: GoalAction) => {
@@ -1334,7 +1279,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const latestTurn = slice.turns.length ? slice.turns[slice.turns.length - 1] : null;
   // The roster's own first row is the THREAD — it is not a task, so it is not
   // in `agents` and its state is handed over here. `turnActive` is also the
-  // roster's only turn signal: it drives the fade of finished rows (§7.6).
+  // roster's only turn signal: it drives the fade of finished rows.
   const rosterMain: AgentRosterMainRow = {
     turnActive: !paintOnly && turnActive,
     awaitingUser: !paintOnly && pending.totalCount > 0,
@@ -1352,7 +1297,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const rosterHasDelegates =
     rosterDelegates.length > 0 && (rosterMain.turnActive || rosterDelegates.some((view) => isDelegateLive(view.status)));
   // --- the read-only viewer for a full tool output --------------------------
-  // A §6.3 read with no store slice behind it: the timeline asks, the shell
+  // A read with no store slice behind it: the timeline asks, the shell
   // fetches, and the answer is shown in the app's modal rather than folded
   // back into the thread. Keeping it out of the slice is deliberate — a 200 KB
   // unslimmed payload is something the user asked to look at once, not thread
@@ -1380,10 +1325,10 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       const signal = viewerReads.begin();
       // A drill-in's launch prompt reads the same way, titled for a prompt.
       const copy = fullOutputViewerCopy(source);
-      setViewer({ kind: "output", title: copy.title, loading: true });
+      setViewer({ title: copy.title, loading: true });
       void readFullOutput(
         {
-          item: (id) => api.agentChatItem(sessionId, id),
+          item: (id) => api.agentChat.readItem(sessionId, id),
           streamedOutput: (id) => api.agentChatItemOutput(sessionId, id, signal)
         },
         itemId,
@@ -1392,7 +1337,6 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         .then((output) => {
           if (signal.aborted) return;
           setViewer({
-            kind: "output",
             title: copy.title,
             loading: false,
             text: output.kind === "item" ? fullOutputText(output.item) : output.text,
@@ -1402,10 +1346,9 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         .catch((error: unknown) => {
           if (signal.aborted) return;
           setViewer({
-            kind: "output",
             title: copy.title,
             loading: false,
-            error: errorText(error, copy.missing)
+            error: apiErrorText(error, copy.missing)
           });
         });
     },
@@ -1542,7 +1485,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
               bottomInset={bottomInset}
               canRevert={canRevert}
               // "Rewind to here", confirmed in the row's own popover: the whole
-              // §5.5 flow, ending with the message back in the composer.
+              // flow, ending with the message back in the composer.
               onRevert={paintOnly ? noop : rewindTo}
               onFork={paintOnly || deviceCopy ? undefined : forkFrom}
               onContinueIn={paintOnly || deviceCopy ? undefined : openContinueIn}
@@ -1566,7 +1509,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
               onSendQueuedNow={
                 paintOnly || boxBlockedReason !== null ? noop : sendQueuedNow
               }
-              // The user's Ctrl+B (§4.5): offered on a running command only
+              // The user's Ctrl+B: offered on a running command only
               // where the provider can honour it.
               canBackgroundTasks={
                 !paintOnly && provider?.capabilities?.supportsBackgroundTasks === true
@@ -1637,7 +1580,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
                 onGoalAction={paintOnly || boxBlockedReason !== null ? noop : sendGoalAction}
               />
             </div>
-            {/* Desktops R2.5: this chat's agent works on a desktop that is not on screen. */}
+            {/* Desktops: this chat's agent works on a desktop that is not on screen. */}
             {paintOnly ? null : <DesktopFollowChip sessionId={sessionId} />}
             {/* The one band that gives way where the chat is short (a phone's keyboard). */}
             <div className="pointer-events-auto relative z-0 mx-auto flex min-h-0 w-full min-w-0 max-w-3xl !shrink flex-col px-3 sm:px-5">
@@ -1664,7 +1607,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
                   paintOnly || deviceCopy ? noop : () => dispatch(() => actions.interrupt())
                 }
                 // Text displaced by an answer goes back into the draft rather
-                // than being silently discarded (§7.5).
+                // than being silently discarded.
                 onCarryTextToDraft={
                   paintOnly ? noop : (text) => insertComposerText(sessionId, text, "append")
                 }
@@ -1710,9 +1653,9 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
                 reverting={reverting}
                 // The Esc-Esc picker: the same targets the rows offer.
                 rewindTargets={rewindTargets}
-                onRewind={paintOnly ? noop : rewindToTarget}
+                onRewind={paintOnly ? noop : rewindTo}
                 active={active}
-                // Escape in the composer leaves an open drill-in first (§7.6):
+                // Escape in the composer leaves an open drill-in first:
                 // the composer keeps the shell's precedence inside itself, where
                 // the shell's listener stands down, so with a child open its
                 // Escape leaves the drill-in before it would stop the parent's
@@ -1724,7 +1667,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
                 {...(paintOnly ? {} : { onScheduleTurn: scheduleTurn })}
                 onHeightChange={setComposerHeight}
                 // `/compact` is offered only where there is something to
-                // compact (§4.6.7): an empty thread would earn a refusal.
+                // compact: an empty thread would earn a refusal.
                 threadHasContent={hasEntries}
                 resumeCompactionTokens={resumeCompactionTokens}
                 // boxes: why the account picker offers no System account.
@@ -1769,7 +1712,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         </div>
       </ChatErrorBoundary>
 
-      {/* Read-only §6.3 reads, on the app's own modal layer (z-100) — above the
+      {/* Read-only reads, on the app's own modal layer (z-100) — above the
           chat overlays by construction, so the ladder needs no new z-index. */}
       <Modal open={viewer !== null} onClose={closeViewer} className="max-h-[85dvh] max-w-4xl">
         <div className="flex min-w-0 flex-1 flex-col">
@@ -1815,10 +1758,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         previewFor={continuePreviewFor}
         moreOlder={historyHasOlder}
         onSubmit={continueIn}
-        errorText={lineageErrorText}
       />
     </div>
   );
 }
-
-export default AgentChatView;

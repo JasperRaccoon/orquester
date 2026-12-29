@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/android/readiness.ts: the local Android host's readiness checklist (devices spec §6.2), built
+//! Port of apps/daemon/src/devices/android/readiness.ts: the local Android host's readiness checklist, built
 //! from one probe. Pure: the host gathers the probe, this turns it into checks with fix action ids the setup job runs. KVM, Node,
 //! ffmpeg and Java have no fix action: the owner fixes those on the machine. Golden snapshots are not a check: each is made the
 //! first time its profile is opened.
@@ -12,10 +12,6 @@ pub mod fix_actions {
     /// `create-avd:<profile>`.
     pub fn avd(profile: &str) -> String {
         format!("create-avd:{profile}")
-    }
-    /// `create-snapshot:<profile>`.
-    pub fn snapshot(profile: &str) -> String {
-        format!("create-snapshot:{profile}")
     }
     /// `install-tool:<name>`.
     pub fn tool(name: &str) -> String {
@@ -31,17 +27,6 @@ pub enum KvmProbe {
     Sg,
     Denied { detail: String },
     Missing,
-}
-impl KvmProbe {
-    /// Its `access`.
-    pub const fn access(&self) -> &'static str {
-        match self {
-            KvmProbe::Direct => "direct",
-            KvmProbe::Sg => "sg",
-            KvmProbe::Denied { .. } => "denied",
-            KvmProbe::Missing => "missing",
-        }
-    }
 }
 
 rt::string_enum! {

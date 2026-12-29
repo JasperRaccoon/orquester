@@ -7,8 +7,6 @@
  */
 
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { BOX_AGENT_PLATFORMS } from "@orquester/api";
 import { boxAgentBuildsDir } from "@orquester/config";
 
+import { sha256File } from "../sync/host-fs.ts";
 import type { BoxHubLogger } from "./hub.ts";
 
 /** `apps/box-agent`. */
@@ -55,27 +54,13 @@ function parseManifest(value: unknown): Manifest | null {
 
 export interface BoxAgentBuildsOptions {
   appdir: string;
-  /** Directories searched for `manifest.json`, in order (default: box-agent dist, then the appdir cache). */
-  dirs?: string[];
-  /** Build into the appdir cache when no manifest exists (default true). */
-  autoBuild?: boolean;
   logger?: BoxHubLogger;
-}
-
-function sha256File(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash("sha256");
-    createReadStream(path)
-      .on("data", (chunk) => hash.update(chunk))
-      .on("error", reject)
-      .on("end", () => resolve(hash.digest("hex")));
-  });
 }
 
 export function createBoxAgentBuilds(options: BoxAgentBuildsOptions): BoxAgentBuilds {
   const cacheDir = boxAgentBuildsDir(options.appdir);
-  const dirs = options.dirs ?? [join(BOX_AGENT_SOURCE_DIR, "dist"), cacheDir];
-  const autoBuild = options.autoBuild ?? true;
+  /** Searched for `manifest.json`, in order. */
+  const dirs = [join(BOX_AGENT_SOURCE_DIR, "dist"), cacheDir];
   /** path → verified (mtime, size); re-hashed when the file changes. */
   const verified = new Map<string, { mtimeMs: number; size: number }>();
   let building: Promise<void> | null = null;
@@ -103,8 +88,9 @@ export function createBoxAgentBuilds(options: BoxAgentBuildsOptions): BoxAgentBu
           stdio: ["ignore", "ignore", "pipe"]
         });
         let stderr = "";
-        child.stderr.on("data", (chunk: Buffer) => {
-          stderr = (stderr + chunk.toString("utf8")).slice(-4000);
+        // A child that could not start for want of file descriptors has no streams, only its "error".
+        child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+          stderr = (stderr + chunk).slice(-4000);
         });
         child.once("error", reject);
         child.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`orq-agent build failed (${code}): ${stderr.trim()}`))));
@@ -117,7 +103,7 @@ export function createBoxAgentBuilds(options: BoxAgentBuildsOptions): BoxAgentBu
 
   const manifest = async (): Promise<{ dir: string; manifest: Manifest } | null> => {
     const found = await findManifest();
-    if (found || !autoBuild || buildFailed) return found;
+    if (found || buildFailed) return found;
     try {
       await build();
     } catch (error) {

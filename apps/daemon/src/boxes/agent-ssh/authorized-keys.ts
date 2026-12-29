@@ -1,5 +1,5 @@
 /**
- * Agent SSH Phase 1 (spec 2026-11-22 §4.3): the lines Orquester adds to a box work user's
+ * Agent SSH Phase 1: the lines Orquester adds to a box work user's
  * `~/.ssh/authorized_keys`, found again by their tag comment (`agentSshKeyComment`). Pure text
  * functions: every line that is not ours, comments and blank lines included, is kept byte for byte.
  */
@@ -17,14 +17,6 @@ const KEY_TYPE = /^(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521)|sk
  */
 export const EXPIRY_ZONE_MARGIN_HOURS = 14;
 
-/** One `authorized_keys` line split up; null for blank lines, comments and lines it cannot read. */
-export interface AuthorizedKeyLine {
-  options: string | null;
-  keyType: string;
-  key: string;
-  comment: string;
-}
-
 /** Skip one options field (`a,b="x y",c`) honouring double quotes; the index after it, or -1. */
 function endOfOptions(line: string): number {
   let quoted = false;
@@ -40,27 +32,19 @@ function endOfOptions(line: string): number {
   return -1;
 }
 
-export function parseAuthorizedKeyLine(line: string): AuthorizedKeyLine | null {
-  const text = line.replace(/\r$/, "").trim();
+/** The tag of a line Orquester added; null for every other line, comments and unreadable lines included. */
+export function agentKeyTagOfLine(line: string): AgentSshKeyTag | null {
+  const text = line.trim();
   if (text === "" || text.startsWith("#")) return null;
-  let options: string | null = null;
   let rest = text;
-  const first = text.split(/[ \t]+/, 1)[0]!;
-  if (!KEY_TYPE.test(first)) {
+  if (!KEY_TYPE.test(text.split(/[ \t]+/, 1)[0]!)) {
     const end = endOfOptions(text);
     if (end < 0) return null;
-    options = text.slice(0, end);
     rest = text.slice(end).trimStart();
   }
-  const match = /^(\S+)[ \t]+(\S+)(?:[ \t]+(.*))?$/.exec(rest);
+  const match = /^(\S+)[ \t]+\S+(?:[ \t]+(.*))?$/.exec(rest);
   if (!match || !KEY_TYPE.test(match[1]!)) return null;
-  return { options, keyType: match[1]!, key: match[2]!, comment: (match[3] ?? "").trim() };
-}
-
-/** The tag of a line Orquester added; null for every other line. */
-export function agentKeyTagOfLine(line: string): AgentSshKeyTag | null {
-  const parsed = parseAuthorizedKeyLine(line);
-  return parsed ? parseAgentSshKeyComment(parsed.comment) : null;
+  return parseAgentSshKeyComment(match[2] ?? "");
 }
 
 /** `expiry-time`'s timespec for a deadline (epoch ms): `YYYYMMDDHHMM` in UTC, {@link EXPIRY_ZONE_MARGIN_HOURS} after it. */

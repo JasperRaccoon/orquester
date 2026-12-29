@@ -1,5 +1,5 @@
 /**
- * MCP Apps' shared module (spec 2026-10-14 §3): CSP building, the snapshot's
+ * MCP Apps' shared module: CSP building, the snapshot's
  * document, the reference, the per-provider tool-row readers and the
  * ownership check. CSP and reference cases derived from T3 Code (MIT):
  * `packages/shared/src/mcpApp.test.ts`.
@@ -157,6 +157,7 @@ test("a reference is read whole or not at all", () => {
   assert.equal(readMcpAppReference({ ...reference, resourceUri: "https://x.example.com" }), undefined);
   assert.equal(readMcpAppReference({ ...reference, server: "" }), undefined);
   assert.equal(readMcpAppReference({ ...reference, tool: "x".repeat(300) }), undefined);
+  assert.equal(readMcpAppReference({ ...reference, csp: { connectDomains: ["http://*.0.0.1:47831"] } }), undefined);
   assert.equal(readMcpAppReference(null), undefined);
   assert.ok(mcpAppReferencesEqual(reference, { ...reference }));
   assert.equal(mcpAppReferencesEqual(reference, { ...reference, prefersBorder: true }), false);
@@ -315,6 +316,8 @@ test("loopback, private and bare-TLD wildcard domains are dropped", () => {
       "http://0.0.0.0",
       "https://*.com",
       "wss://*.io",
+      "http://*.0.0.1:47831",
+      "http://*.168.1.10",
       "https://*.example.com",
       "https://8.8.8.8",
       "https://172.32.0.1"

@@ -4,15 +4,13 @@
 //! from one updates the others, a clone with its own copy stays flagged. Watchers are a no-op and timers never fire: every pass
 //! here is driven explicitly.
 use super::*;
+use crate::secret_files::test_fakes::{REPO, WS, of_vault};
 use orq_api_5::api_pkg::SecretFileCompare;
 use orq_secret_files_1::secret_files::vault_store::SecretVaultStoreOptions;
 use rt::console::silent;
 use rt::process::{ExecFileOptions, exec_file};
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
-
-const WS: &str = "acme";
-const REPO: &str = "github.com/acme/engine";
 
 async fn git(cwd: &str, args: &[&str]) {
     exec_file("git", args, ExecFileOptions { cwd: Some(cwd.into()), ..Default::default() }).await.unwrap();
@@ -118,12 +116,6 @@ impl Host {
     }
 }
 
-fn of_vault(fields: Value) -> Value {
-    let mut request = json!({ "workspace": WS, "repoKey": REPO });
-    json::spread(request.as_object_mut().unwrap(), &fields);
-    request
-}
-
 /// two clones stay in sync through setup and push; a modified third stays flagged; git-tracked copies are refused
 #[rt::test]
 async fn clones_stay_in_sync_through_setup_and_push() {
@@ -162,13 +154,13 @@ async fn clones_stay_in_sync_through_setup_and_push() {
     write(&env(&a), two).await;
     service.reconcile(true).await;
     assert_eq!(state_of(&service.get_vault(WS, REPO).await.unwrap(), "a"), Modified);
-    let pushed = service.push(&of_vault(json!({ "projectPath": a })), user.clone()).await.unwrap();
+    let pushed = service.push(&of_vault(json!({ "projectPath": a })), user).await.unwrap();
     assert_eq!(["a", "b", "c"].map(|name| state_of(&pushed, name)), [Synced, Synced, Modified]);
     assert_eq!(read(&env(&b)).await, two);
     assert_eq!(mode(&env(&b)).await, 0o600);
     assert_eq!(read(&env(&c)).await, "API_KEY=fake-c-own\n");
     write(&env(&outside), "USER=outside\n").await;
-    let refused = service.reset(&of_vault(json!({ "projectPath": escaped })), user).await.unwrap_err();
+    let refused = service.reset(&of_vault(json!({ "projectPath": escaped }))).await.unwrap_err();
     assert_eq!(refused.downcast_ref::<SecretFilesError>().map(|error| error.code), Some(SecretFilesErrorCode::SecretFilesError));
     assert_eq!(read(&env(&outside)).await, "USER=outside\n", "reset never overwrites an outside clone");
 

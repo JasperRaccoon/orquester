@@ -22,20 +22,12 @@ export interface DeviceModelSource {
   readonly url: string;
 }
 
-export interface DeviceAccessorySource {
-  readonly id: "ipad-pro-13-m5-magic-keyboard";
-  readonly modelId: "ipad-pro-13-m5";
-  readonly url: string;
-}
-
-export type DeviceAssetSource = DeviceModelSource | DeviceAccessorySource;
-
 /**
- * Simulator device-type names, matched whole and case-insensitively. A name that is not listed
+ * Simulator device-type names and Orquester profile ids, matched whole and case-insensitively. A name that is not listed
  * gets the procedural body from its shape profile.
  */
 const MODEL_NAMES: ReadonlyArray<readonly [RegExp, DeviceModelId]> = [
-  [/^iPhone Duo$/i, "iphone-duo"],
+  [/^(iPhone Duo|iphone-duo)$/i, "iphone-duo"],
   [/^iPhone 18 Pro Max$/i, "iphone-18-pro-max"],
   [/^iPhone 18 Pro$/i, "iphone-18-pro"],
   // The 17 Pro generation shares the 18 Pro's industrial design and dimensions.
@@ -44,9 +36,9 @@ const MODEL_NAMES: ReadonlyArray<readonly [RegExp, DeviceModelId]> = [
   [/^iPhone 17$/i, "iphone-17"],
   [/^iPhone Air$/i, "iphone-air"],
   [/^iPhone 17e$/i, "iphone-17e"],
-  [/^iPad Pro 13-inch \(M5\)$/i, "ipad-pro-13-m5"],
+  [/^(iPad Pro 13-inch \(M5\)|ipad-pro-13)$/i, "ipad-pro-13-m5"],
   [/^iPad Air 13-inch \((M3|M4)\)$/i, "ipad-air"],
-  // Apple publishes only the 13-inch Air; the iPad (A16) has the 11-inch Air's 2360x1640 screen
+  // Apple publishes only the 13-inch Air; the iPad has the 11-inch Air's 2360x1640 screen
   // and the same flat-edged body, so the framebuffer is not stretched.
   [/^iPad Air 11-inch \((M3|M4)\)$/i, "ipad-a16"],
   [/^iPad \(A16\)$/i, "ipad-a16"],
@@ -65,21 +57,26 @@ const ANDROID_MODEL_NAMES: ReadonlyArray<readonly [RegExp, DeviceModelId]> = [
   [/^(Galaxy Z Flip8|(orq-)?galaxy-z-flip8)$/i, "galaxy-z-flip8"],
 ];
 
-export function resolveDeviceModelId(platform: DevicePlatform, name: string): DeviceModelId | null {
-  const names = platform === "ios" ? MODEL_NAMES : ANDROID_MODEL_NAMES;
-  return names.find(([pattern]) => pattern.test(name))?.[1] ?? null;
+/** The model of the first name that has one: the device's own, then its profile's. */
+export function resolveDeviceModelId(
+  platform: DevicePlatform,
+  ...names: readonly (string | undefined)[]
+): DeviceModelId | null {
+  const models = platform === "ios" ? MODEL_NAMES : ANDROID_MODEL_NAMES;
+  for (const name of names) {
+    const found = name && models.find(([pattern]) => pattern.test(name));
+    if (found) return found[1];
+  }
+  return null;
 }
 
 /** Each request owns its result. A cancelled or superseded parse must still release its resources. */
-export function createDeviceModelSlot<
-  T extends { dispose: () => void },
-  Source extends DeviceAssetSource = DeviceModelSource,
->(options: {
-  load: (source: Source, signal: AbortSignal) => Promise<T>;
+export function createDeviceModelSlot<T extends { dispose: () => void }>(options: {
+  load: (source: DeviceModelSource, signal: AbortSignal) => Promise<T>;
   install: (model: T | null) => void;
   onError?: ((cause: unknown) => void) | undefined;
 }) {
-  let request: { source: Source; controller: AbortController } | null = null;
+  let request: { source: DeviceModelSource; controller: AbortController } | null = null;
   let current: T | null = null;
   let disposed = false;
   const clear = () => {
@@ -88,7 +85,7 @@ export function createDeviceModelSlot<
     current = null;
   };
   return {
-    set(source: Source | null) {
+    set(source: DeviceModelSource | null) {
       if (disposed) return;
       if (source?.id === request?.source.id && source?.url === request?.source.url) return;
       request?.controller.abort();

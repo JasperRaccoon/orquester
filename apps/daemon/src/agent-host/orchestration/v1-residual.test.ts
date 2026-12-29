@@ -1,15 +1,6 @@
-/**
- * V1 verification residuals owned by W1, plus E2E round 2's R2-2.
- *
- * Every case here pins a behaviour the fix wave *claimed* and the verification
- * found missing, so each one must fail against the pre-fix code — not merely
- * exercise the neighbourhood of the fix (FIX-WAVE §2).
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 import type {
   DomainEvent,
   HistoryImportProgress,
@@ -21,7 +12,7 @@ import type { StartSessionInput } from "../adapter.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 
 import { isAgentChatCommandError } from "./errors.ts";
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { createScriptedAdapter, createTestHost, historyEvents, type TestHost } from "./testing/index.ts";
 
 let seq = 0;
 const cmd = (): string => `v1-${(seq += 1)}`;
@@ -43,11 +34,7 @@ function messages(host: TestHost, threadId: string): Array<{ role: string; text:
     .map((event) => ({ role: event.payload.role, text: event.payload.text }));
 }
 
-// ---------------------------------------------------------------------------
-// R4-6 — the OpenCode pool key
-// ---------------------------------------------------------------------------
-
-describe("R4-6: the production start passes the PROJECT, not just the cwd", () => {
+describe("the production start passes the PROJECT, not just the cwd", () => {
   it("hands the project root to the adapter, so the pool keys on it", async () => {
     const host = createTestHost();
     // A thread opened on a SUBDIRECTORY — the case that spawns a second
@@ -62,10 +49,6 @@ describe("R4-6: the production start passes the PROJECT, not just the cwd", () =
     await host.stop();
   });
 });
-
-// ---------------------------------------------------------------------------
-// R5-1 — §6.3 replay is a read, so it slims
-// ---------------------------------------------------------------------------
 
 const HUGE = "x".repeat(32_768);
 
@@ -97,7 +80,7 @@ function translateBigToolRow(event: RuntimeEvent): AppendableDomainEvent[] {
   ];
 }
 
-describe("R5-1: a reconnect replay is slimmed like every other read", () => {
+describe("a reconnect replay is slimmed like every other read", () => {
   it("does not ship the full persisted tool payload on the replay branch", async () => {
     const host = createTestHost();
     host.ingestion.translate = translateBigToolRow;
@@ -126,9 +109,8 @@ describe("R5-1: a reconnect replay is slimmed like every other read", () => {
     assert.equal(appended.length, 1, "the oversized row is on disk in full");
     assert.ok(JSON.stringify(appended).length > 32_768);
 
-    // The §6.3 replay branch — what a reconnecting stream and `GET …/thread?
-    // after=` both take. It shipped the row verbatim, `truncated` unset, so the
-    // client could never offer "load full output" for it.
+    // The replay branch — what a reconnecting stream and `GET …/thread?
+    // after=` both take.
     const read = await host.orchestrator.readThread(threadId, before);
     assert.equal(read.kind, "events", "the range is small enough to replay");
     const wire = JSON.stringify(read.events).length;
@@ -146,11 +128,7 @@ describe("R5-1: a reconnect replay is slimmed like every other read", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// R2-7 — the refusal must precede the commit
-// ---------------------------------------------------------------------------
-
-describe("R2-7: a blocked provider command is refused before it is committed", () => {
+describe("a blocked provider command is refused before it is committed", () => {
   it("refuses Grok's /always-approve with 400 and appends nothing", async () => {
     const grok = createScriptedAdapter({ id: "grok" });
     const host = createTestHost({ adapters: { grok } });
@@ -193,14 +171,10 @@ describe("R2-7: a blocked provider command is refused before it is committed", (
       input: "/always-approve"
     });
     await host.settle();
-    assert.equal(messages(host, threadId).length, 1, "only Grok blocks it (§4.6.5(c))");
+    assert.equal(messages(host, threadId).length, 1, "only Grok blocks it");
     await host.stop();
   });
 });
-
-// ---------------------------------------------------------------------------
-// E2E round 2, R2-2 — history lands eagerly, and in the right order
-// ---------------------------------------------------------------------------
 
 const RESUMED: ThreadSnapshot = {
   threadId: "thread-1",
@@ -214,51 +188,6 @@ const RESUMED: ThreadSnapshot = {
     }
   ]
 };
-
-function historyEvents(threadId: string, snapshot: ThreadSnapshot, createdAt = "not a date"): RuntimeEvent[] {
-  const out: RuntimeEvent[] = [];
-  const raw = { source: HISTORICAL_RAW_SOURCE, payload: null };
-  for (const turn of snapshot.turns) {
-    out.push({
-      eventId: `h-${turn.id}-start`,
-      threadId,
-      // Missing/bad adapter timestamps are placed before this thread's own rows.
-      createdAt,
-      turnId: turn.id,
-      type: "turn.started",
-      payload: {},
-      raw
-    } as unknown as RuntimeEvent);
-    for (const [index, item] of turn.items.entries()) {
-      const { role, text } = item as { role: string; text: string };
-      out.push({
-        eventId: `h-${turn.id}-${index}`,
-        threadId,
-        createdAt,
-        turnId: turn.id,
-        itemId: `h-${turn.id}-${index}`,
-        type: "item.completed",
-        payload: {
-          itemType: role === "user" ? "user_message" : "assistant_message",
-          status: "completed",
-          title: text,
-          detail: text
-        },
-        raw
-      } as unknown as RuntimeEvent);
-    }
-    out.push({
-      eventId: `h-${turn.id}-end`,
-      threadId,
-      createdAt,
-      turnId: turn.id,
-      type: "turn.completed",
-      payload: { state: "completed", tokenUsage: { usageStatus: "unavailable" } },
-      raw
-    } as unknown as RuntimeEvent);
-  }
-  return out;
-}
 
 /**
  * Ingestion is faked in this harness, so a projected `item.completed` only
@@ -290,21 +219,19 @@ function translateHistoryMessages(event: RuntimeEvent): AppendableDomainEvent[] 
   ];
 }
 
-describe("E2E R2-2: a resumed tab fills itself, above the new prompt", () => {
+describe("a resumed tab fills itself, above the new prompt", () => {
   it("projects history on CREATE, without waiting for a turn", async () => {
     const claude = createScriptedAdapter({
       id: "claude",
       history: RESUMED,
-      projectHistory: (snapshot) => historyEvents("thread-1", snapshot, "2000-01-01T00:00:00.000Z")
+      projectHistory: (snapshot) => historyEvents(snapshot, "2000-01-01T00:00:00.000Z")
     });
     const host = createTestHost({ adapters: { claude } });
     host.ingestion.translate = translateHistoryMessages;
     const threadId = await host.createThread({
       resume: { home: "account", conversationId: "conv-1" }
     });
-    // No `/turn`: this is a tab that was opened and not typed into. Before the
-    // fix, `projectHistoryIfEmpty` ran from the lazy `ensureSession`, so this
-    // read nothing at all and the tab stayed blank until the user typed.
+    // No `/turn`: the tab was opened and not typed into.
     await host.settle();
 
     assert.deepEqual(
@@ -321,7 +248,8 @@ describe("E2E R2-2: a resumed tab fills itself, above the new prompt", () => {
     const claude = createScriptedAdapter({
       id: "claude",
       history: RESUMED,
-      projectHistory: (snapshot) => historyEvents("thread-1", snapshot).map((event, index) =>
+      // Missing/bad adapter timestamps are placed before this thread's own rows.
+      projectHistory: (snapshot) => historyEvents(snapshot, "not a date").map((event, index) =>
         index === 2 ? { ...event, createdAt: "2099-01-01T00:00:00.000Z" } : event
       )
     });
@@ -367,7 +295,7 @@ describe("E2E R2-2: a resumed tab fills itself, above the new prompt", () => {
     const claude = createScriptedAdapter({
       id: "claude",
       history: { threadId: "thread-1", turns },
-      projectHistory: (snapshot) => historyEvents("thread-1", snapshot)
+      projectHistory: (snapshot) => historyEvents(snapshot, "not a date")
     });
     // Held until the test is subscribed, so it sees the whole replay.
     let release!: () => void;

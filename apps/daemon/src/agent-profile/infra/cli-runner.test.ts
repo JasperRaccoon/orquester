@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { watch } from "node:fs";
-import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { AgentProfileError } from "../errors.ts";
 import {
@@ -55,12 +55,11 @@ test("exit code, stdout and stderr come back; argv reaches the CLI verbatim with
   assert.equal(ok.code, 0);
 });
 
-test("input is fed to stdin; without input stdin is empty", async (t) => {
+test("the CLI's stdin is empty", async (t) => {
   const bin = await fakeCli(
     t,
     `let data = ""; process.stdin.on("data", (c) => (data += c)); process.stdin.on("end", () => process.stdout.write("[" + data + "]"));`
   );
-  assert.equal((await runAgentCli({ bin, args: [], timeoutMs: 10_000, input: "hello\n" })).stdout, "[hello\n]");
   assert.equal((await runAgentCli({ bin, args: [], timeoutMs: 10_000 })).stdout, "[]");
 });
 
@@ -127,6 +126,37 @@ test("a child that ignores SIGTERM is SIGKILLed after the grace period", async (
   const result = await pending;
   assert.equal(result.timedOut, true);
   assert.equal(result.signal, "SIGKILL");
+});
+
+test("a helper that escaped the group does not hold the run of an ended CLI past the deadline", async (t) => {
+  // The helper gets ready once its parent is gone, and ends by itself so that a run waiting for it ends too.
+  const bin = await fakeCli(
+    t,
+    `const helper = \`const { mkdirSync, writeFileSync } = require("node:fs"); const parent = \${process.pid}; const poll = setInterval(() => {
+      if (process.ppid === parent) return;
+      clearInterval(poll); writeFileSync(process.argv[1], String(process.pid)); mkdirSync(process.argv[2]); setTimeout(() => {}, 10_000);
+    }, 5);\`;
+    require("node:child_process").spawn(process.execPath, ["-e", helper, ...args], { detached: true, stdio: "inherit" }).unref();`
+  );
+  const pidFile = join(dirname(bin), "pid");
+  const watched = join(dirname(bin), "watched");
+  await mkdir(watched);
+  const watcher = watch(watched);
+  const ready = once(watcher, "change", { signal: AbortSignal.timeout(10_000) });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = runAgentCli({ bin, args: [pidFile, join(watched, "ready")], timeoutMs: 30_000, killGraceMs: 100 });
+  try {
+    await ready;
+  } finally {
+    watcher.close();
+    t.mock.timers.tick(30_000);
+    t.mock.timers.tick(100);
+  }
+  const result = await pending;
+  // Alive until here: the run did not wait for it.
+  process.kill(Number(await readFile(pidFile, "utf8")), "SIGKILL");
+  assert.equal(result.timedOut, true);
+  assert.equal(result.code, 0);
 });
 
 test("output is capped per stream with a marker, and the child is still drained to its exit", async (t) => {

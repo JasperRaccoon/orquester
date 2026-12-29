@@ -1,5 +1,5 @@
 /**
- * Settings › Agent tools (unified MCP §7.6): every Orquester tool is available in every agent chat
+ * Settings › Agent tools: every Orquester tool is available in every agent chat
  * — there is nothing to switch on or off — so this page is about what chats may do without asking:
  * every grant, with Revoke and Revoke all.
  */

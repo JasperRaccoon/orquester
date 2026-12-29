@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/sandbox/proc.ts
 //!
-//! Automated workflows: process identity for the sandbox (spec §5.6, §5.8).
+//! Automated workflows: process identity for the sandbox.
 //!
 //! A sandbox attempt is identified by (pid, starttime): the pid alone is recycled, `/proc/<pid>/stat` field 22 is invariant for the life of a process, the
 //! kill guard's rule (`system_status.rs`). Linux-only by construction; elsewhere the starttime is 0 and liveness falls back to `kill(pid, 0)`, which cannot

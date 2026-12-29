@@ -3,5 +3,6 @@
 /// remote child, the MCP plan and registry) are in `orq-agent-host-orchestration-1`.
 pub mod agent_host {
     pub mod adapter;
+    pub mod adapter_testing;
     pub mod boxes;
 }

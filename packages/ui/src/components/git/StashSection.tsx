@@ -4,6 +4,7 @@ import { relativeTime } from "../../lib/relative-time";
 import type { GitStashEntry } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { ApiError } from "../../lib/api-client";
+import { isComposingKey } from "../../lib/ime";
 import { Button, ConfirmDialog, IconButton, Input } from "../ui";
 import { useApi } from "../../context/orquester-context";
 
@@ -13,6 +14,8 @@ interface StashSectionProps {
   hasChanges: boolean;
   /** Bumped by the panel after anything that can change the stash list / working tree. */
   reloadToken: number;
+  /** Marks a read of the list as in flight, until the returned function is called. */
+  startRead: () => () => void;
   /** Report a finished mutation so the panel re-reads status + bumps the token. */
   onChanged: () => void;
   /** Surface a failed stash op (nothing to stash, conflicting pop, …) — the
@@ -30,6 +33,7 @@ export const StashSection: React.FC<StashSectionProps> = ({
   projectPath,
   hasChanges,
   reloadToken,
+  startRead,
   onChanged,
   onError
 }) => {
@@ -48,21 +52,19 @@ export const StashSection: React.FC<StashSectionProps> = ({
 
   useEffect(() => {
     let active = true;
+    const endRead = startRead();
     api
       .gitStashes(projectPath)
       .then((entries) => active && setStashes(entries))
-      .catch(() => active && setStashes([]));
+      .catch(() => {
+        /* the stashes are still there: keep the list read last */
+      })
+      .finally(endRead);
     return () => {
       active = false;
+      endRead();
     };
-  }, [api, projectPath, reloadToken, localToken]);
-
-  // Collapse + drop a half-typed message when switching repos.
-  useEffect(() => {
-    setOpen(false);
-    setCreating(false);
-    setMessage("");
-  }, [projectPath]);
+  }, [api, projectPath, reloadToken, localToken, startRead]);
 
   const run = useCallback(
     async (op: () => Promise<unknown>) => {
@@ -149,6 +151,7 @@ export const StashSection: React.FC<StashSectionProps> = ({
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
+              if (isComposingKey(e)) return;
               if (e.key === "Enter") create();
               if (e.key === "Escape") setCreating(false);
             }}

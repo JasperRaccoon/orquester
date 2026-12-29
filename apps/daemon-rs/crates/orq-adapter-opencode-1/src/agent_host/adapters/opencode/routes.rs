@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/routes.ts
 //!
-//! Agent host: the exact OpenCode routes this adapter uses, in one place (spec §4.5 OpenCode), plus the request/response views they
+//! Agent host: the exact OpenCode routes this adapter uses, in one place, plus the request/response views they
 //! exchange.
 //!
 //! 1.18.5 ships **three** spellings of "reply to a permission" (fixtures README observation 3):
 //!
 //! ```text
 //! POST /permission/{requestID}/reply                             ← the one that works
-//! POST /session/{sessionID}/permissions/{permissionID}           ← the SDK trap §4.5 names
+//! POST /session/{sessionID}/permissions/{permissionID}           ← the SDK trap
 //! POST /api/session/{sessionID}/permission/{requestID}/reply     ← new in 1.18.5
 //! ```
 //!
@@ -17,11 +17,9 @@
 use super::ruleset::OpenCodePermissionRuleset;
 use indexmap::IndexMap;
 use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::OpenCodeMessageRole;
-use rt::serde_ext::{lenient, lenient_vec};
+use rt::serde_ext::{lenient, lenient_list, lenient_map_opt, lenient_vec};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-
-pub use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::OpenCodeSessionInfo;
 
 /// `openCodeRoutes`: every path, relative to the server's base URL.
 pub mod open_code_routes {
@@ -83,7 +81,7 @@ pub mod open_code_routes {
     pub fn question_reply(request_id: &str) -> String {
         format!("/question/{request_id}/reply")
     }
-    /// The route T3 never calls; §6.2's `/dismiss` uses it.
+    /// The route T3 never calls; the `/dismiss` uses it.
     pub fn question_reject(request_id: &str) -> String {
         format!("/question/{request_id}/reject")
     }
@@ -177,8 +175,6 @@ pub struct ForkBody {
     /// Absent = fork the whole history (and re-mint every message id).
     #[serde(rename = "messageID", default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub directory: Option<String>,
 }
 
 // --- Response views ---
@@ -245,14 +241,8 @@ pub struct OpenCodeCommandRow {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// Present on every row in 1.18.5, but one optional field from throwing.
-    #[serde(default, deserialize_with = "lenient_strings", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub hints: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub subtask: Option<bool>,
 }
 
 rt::string_enum! {
@@ -320,7 +310,7 @@ pub struct OpenCodeModelRow {
     /// An **object**, not an array, and its values name the reasoning effort. A value of another shape is `None`: its key still counts.
     #[serde(default, deserialize_with = "lenient_map", skip_serializing_if = "Option::is_none")]
     pub variants: Option<IndexMap<String, Option<OpenCodeModelVariant>>>,
-    /// `context` is the model's window: §7.6's denominator. Present on every row in 1.18.5, optional here because a provider the
+    /// `context` is the model's window: the denominator. Present on every row in 1.18.5, optional here because a provider the
     /// catalogue only partly describes must degrade the meter, not break the snapshot.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub limit: Option<OpenCodeModelLimit>,
@@ -347,7 +337,7 @@ pub struct ProviderListResponse {
     #[serde(default, deserialize_with = "lenient_vec")]
     pub connected: Vec<String>,
     /// By the provider's id. An entry that names no model costs itself, not the others.
-    #[serde(default, deserialize_with = "string_values", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub default: Option<IndexMap<String, String>>,
 }
 
@@ -357,18 +347,6 @@ fn lenient_map<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) 
         Value::Object(map) => Some(map.into_iter().map(|(key, value)| (key, serde_json::from_value(value).ok())).collect()),
         _ => None,
     })
-}
-
-/// The strings of an object's values; anything that is no object is `None`.
-fn string_values<'de, D: Deserializer<'de>>(d: D) -> Result<Option<IndexMap<String, String>>, D::Error> {
-    let values = lenient_map(d)?;
-    Ok(values.map(|values| values.into_iter().filter_map(|(key, value)| Some((key, value?))).collect()))
-}
-
-/// The strings of an array; anything that is no array is `None`.
-fn lenient_strings<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
-    let value = Value::deserialize(d)?;
-    Ok(value.as_array().map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect()))
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 /**
- * "Use as reference" on a chat image (design 2026-11-10 §9.1): the composer's
+ * "Use as reference" on a chat image: the composer's
  * own upload (`POST /api/sessions/:id/upload`) staged as a chip through the
  * composer bridge, as a browser pick is. The app's alone — it needs the
  * composer — so the image actions reach it through the chat host
@@ -43,6 +43,6 @@ export async function attachImageAsReference(input: {
     insertComposerText(input.sessionId, composerTextForDelivery({ text: "", attachments: [ref] }), "append");
     return;
   }
-  const message = { text: "", attachments: [ref], context: [] };
+  const message = { text: "", attachments: [ref] };
   updateThreadDraft(input.sessionId, (draft) => persistedDraftAfterReturn({ persisted: draft, message }));
 }

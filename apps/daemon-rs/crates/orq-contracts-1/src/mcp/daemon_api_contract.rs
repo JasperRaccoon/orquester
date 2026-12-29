@@ -91,7 +91,7 @@ pub type DaemonEventListener = Rc<dyn Fn(&EventMessage) -> Result<()>>;
 
 // Visual pages
 
-/// `html_render` (design 2026-10-14 §2.1): a page for the calling thread.
+/// `html_render`: a page for the calling thread.
 #[derive(Clone, Debug, Default)]
 pub struct HtmlRenderPublishRequest {
     pub thread_id: String,
@@ -101,7 +101,7 @@ pub struct HtmlRenderPublishRequest {
     pub signal: Option<AbortSignal>,
 }
 
-/// `html_preview` (design 2026-10-14 §2.1).
+/// `html_preview`.
 #[derive(Clone, Debug, Default)]
 pub struct HtmlPreviewRequest {
     pub thread_id: String,
@@ -201,15 +201,15 @@ pub struct ChatImageRoots {
     pub app_dir: Option<String>,
 }
 
-// Temporary boxes (Ephemeral AI VMs spec §13)
-
-/// One temporary-box operation's options: who acts (`with_principal` forces the caller's, as for `request`) and the call's
-/// abort. The daemon enforces ownership with that principal: an agent reaches only its own chat's boxes.
+/// The options of a box, desktop or secret-run operation: who acts (`with_principal` forces the caller's, as for `request`) and the
+/// call's abort. The daemon enforces ownership with that principal: an agent reaches only its own chat's boxes and secret runs.
 #[derive(Clone, Debug, Default)]
-pub struct DaemonBoxCallOptions {
+pub struct DaemonOperationOptions {
     pub principal: Option<CallerPrincipal>,
     pub signal: Option<AbortSignal>,
 }
+
+// Temporary boxes
 
 rt::string_enum! {
     pub enum BoxShell { Bash = "bash", Sh = "sh", Powershell = "powershell", Cmd = "cmd" }
@@ -354,7 +354,7 @@ pub struct DaemonChatBox {
     pub uses_account: Rc<dyn Fn(&str) -> bool>,
 }
 
-// Devices (devices spec §9)
+// Devices
 
 /// One device operation's options: who acts (`with_principal` forces the caller's) and its abort.
 #[derive(Clone, Debug, Default)]
@@ -563,14 +563,7 @@ pub struct DeviceToolForwardResult {
     pub forwards: Vec<DevicePortForward>,
 }
 
-// Desktops (desktop agents spec 2026-11-10 §2.5)
-
-/// `desktop_action`'s options: who acts (forced by `with_principal`, as for `request`) and the call's abort.
-#[derive(Clone, Debug, Default)]
-pub struct DaemonDesktopCallOptions {
-    pub principal: Option<CallerPrincipal>,
-    pub signal: Option<AbortSignal>,
-}
+// Desktops
 
 /// What [`DaemonApiOptional::desktop_action`] runs an action on (the desktop manager).
 #[async_trait(?Send)]
@@ -579,7 +572,7 @@ pub trait DesktopActionPort {
     async fn run_action(&self, desktop_id: &str, request: Value, signal: Option<AbortSignal>) -> Result<DesktopActionResponse>;
 }
 
-// GPT Image (GPT Image design 2026-11-10 §6)
+// GPT Image
 
 /// One call's options: who acts (`with_principal` forces the caller's) and its abort.
 #[derive(Clone, Debug, Default)]
@@ -629,7 +622,7 @@ pub struct GptImageToolResult {
     pub note: Option<String>,
 }
 
-// Machines (tailnet machines spec §4.8)
+// Machines
 
 /// `machine_wake_approved`'s options: who acts (forced by `with_principal`, as for `request`).
 #[derive(Clone, Debug, Default)]
@@ -667,13 +660,6 @@ pub struct SecretRunStartRequest {
     pub approved: Option<SecretRunApproval>,
 }
 
-/// The secret-run operations' options: who acts (forced by `with_principal`) and the call's signal.
-#[derive(Clone, Debug, Default)]
-pub struct DaemonSecretRunOptions {
-    pub principal: Option<CallerPrincipal>,
-    pub signal: Option<AbortSignal>,
-}
-
 /// What `run_with_secrets` and `get_secret_run` run on (`secrets/wiring.ts`). Every call is for one agent chat: `thread_id` and
 /// its canonical `project_path` come from the bound principal, never from arguments.
 #[async_trait(?Send)]
@@ -685,7 +671,7 @@ pub trait SecretRunsToolPort {
 
 // The seam
 
-/// The one seam between the MCP tools and the daemon (spec §4.2), used as `Rc<dyn DaemonApi>`. Production runs the daemon's own
+/// The one seam between the MCP tools and the daemon, used as `Rc<dyn DaemonApi>`. Production runs the daemon's own
 /// routes in-process with the caller's bearer, so every gate, validation and error code is the GUI's by construction.
 ///
 /// TS's optional methods are [`DaemonApi::optional`]'s fields: `if (!api.boxExec) …; await api.boxExec(..)` is
@@ -694,7 +680,7 @@ pub trait SecretRunsToolPort {
 pub trait DaemonApi {
     /// Fails only when the request cannot be made at all; every status is an answer.
     async fn request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse>;
-    /// Owns `bytes`: reads it or destroys it. `InjectDaemonApi` never fails here: a failed upload is an answer (§4.5 codes), as
+    /// Owns `bytes`: reads it or destroys it. `InjectDaemonApi` never fails here: a failed upload is an answer (codes), as
     /// over HTTP.
     async fn upload_attachment(&self, session_id: &str, meta: UploadAttachmentMeta, bytes: Readable) -> Result<UploadAttachmentResponse>;
     /// Every bus event from now on; `off()` ends it (dropping the subscription does not).
@@ -718,14 +704,14 @@ pub trait DaemonApi {
 /// {…})` keeps one of these in a `RefCell` and returns a clone.
 #[derive(Clone, Default)]
 pub struct DaemonApiOptional {
-    /// `(path)`: a directory listing inside the sandbox (`FsTools::list_files`, D-19); a relative path is taken from `fs_root`.
+    /// `(path)`: a directory listing inside the sandbox (`FsTools::list_files`); a relative path is taken from `fs_root`.
     /// Fails with `ToolError`s written for the agent. Without it: UNAVAILABLE.
     pub list_directory: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<ListFilesResult>>>>,
     /// `(path, window)`: a text file's byte window inside the sandbox (`FsTools::read_file_window`); a directory fails with
     /// `FsDirectoryError`. Without it: UNAVAILABLE.
     pub read_file_range: Option<Rc<dyn Fn(String, ReadFileWindowOptions) -> LocalBoxFuture<'static, Result<ReadFileWindowResult>>>>,
 
-    // Images in chats (design 2026-11-10 §9.3): what `show_image` may read besides the sandbox. The thread is always the
+    // Images in chats: what `show_image` may read besides the sandbox. The thread is always the
     // CALLER's, never an argument. Without them only sandbox paths resolve.
     /// `(thread_id)`: its own attachments directory, the host's temp directories (the daemon's, and the one its agents get) and
     /// the appdir, whose agent threads' and pending uploads' directories are refused unless inside the thread's own.
@@ -735,20 +721,20 @@ pub struct DaemonApiOptional {
 
     // The temporary-box operations (the box records are routes: `temporaryBoxRoutes`). Without them: BOXES_DISABLED.
     /// `(box_id, timeout_ms, opts)`: until the box is ready (event-driven), it fails, the timeout passes or the call aborts.
-    pub box_wait_ready: Option<Rc<dyn Fn(String, i64, DaemonBoxCallOptions) -> DaemonCall<BoxSummary>>>,
+    pub box_wait_ready: Option<Rc<dyn Fn(String, i64, DaemonOperationOptions) -> DaemonCall<BoxSummary>>>,
     /// `(box_id, request, opts)`: run a command in the box, foreground (output tails) or a background job.
-    pub box_exec: Option<Rc<dyn Fn(String, BoxExecRequest, DaemonBoxCallOptions) -> DaemonCall<BoxExecResult>>>,
+    pub box_exec: Option<Rc<dyn Fn(String, BoxExecRequest, DaemonOperationOptions) -> DaemonCall<BoxExecResult>>>,
     /// `(box_id, job_id, wait_ms, opts)`: a job's state and output tail; `wait_ms` > 0 waits for its exit (bounded).
-    pub box_job_output: Option<Rc<dyn Fn(String, String, i64, DaemonBoxCallOptions) -> DaemonCall<BoxJobOutput>>>,
+    pub box_job_output: Option<Rc<dyn Fn(String, String, i64, DaemonOperationOptions) -> DaemonCall<BoxJobOutput>>>,
     /// `(box_id, request, opts)`: a file or directory from the calling chat's project into the box, streamed.
-    pub box_upload: Option<Rc<dyn Fn(String, BoxTransferRequest, DaemonBoxCallOptions) -> DaemonCall<BoxTransferResult>>>,
+    pub box_upload: Option<Rc<dyn Fn(String, BoxTransferRequest, DaemonOperationOptions) -> DaemonCall<BoxTransferResult>>>,
     /// `(box_id, request, opts)`: a file or directory from the box into the calling chat's project, streamed.
-    pub box_download: Option<Rc<dyn Fn(String, BoxTransferRequest, DaemonBoxCallOptions) -> DaemonCall<BoxTransferResult>>>,
+    pub box_download: Option<Rc<dyn Fn(String, BoxTransferRequest, DaemonOperationOptions) -> DaemonCall<BoxTransferResult>>>,
     /// `(remote_path, max_bytes, opts)`: one regular file of the calling box chat's OWN project box, as the agent there names it,
     /// read whole up to `max_bytes`. Without it: UNAVAILABLE.
-    pub box_read_chat_file: Option<Rc<dyn Fn(String, i64, DaemonBoxCallOptions) -> DaemonCall<BoxChatFile>>>,
+    pub box_read_chat_file: Option<Rc<dyn Fn(String, i64, DaemonOperationOptions) -> DaemonCall<BoxChatFile>>>,
     /// `(box_id, port, opts)`: a box port on a host loopback port, until the box is destroyed.
-    pub box_forward_port: Option<Rc<dyn Fn(String, i64, DaemonBoxCallOptions) -> DaemonCall<BoxForwardResult>>>,
+    pub box_forward_port: Option<Rc<dyn Fn(String, i64, DaemonOperationOptions) -> DaemonCall<BoxForwardResult>>>,
     /// `(target)`: the boxes a chat's account reaches: its project's box, and any temporary box that chat owns (`thread_id`).
     /// None on the host.
     pub boxes_of_chat: Option<Rc<dyn Fn(&DaemonChatBoxTarget) -> Vec<DaemonChatBox>>>,
@@ -772,7 +758,7 @@ pub struct DaemonApiOptional {
 
     /// `(desktop_id, request, opts)`: one desktop_action, answered as its route (`desktopRoutes.actions`) answers, but abortable:
     /// the call going away ends a wait and stops a long type or drag. Without it the tool posts to the route.
-    pub desktop_action: Option<Rc<dyn Fn(String, DesktopActionRequest, DaemonDesktopCallOptions) -> LocalBoxFuture<'static, Result<DaemonResponse>>>>,
+    pub desktop_action: Option<Rc<dyn Fn(String, DesktopActionRequest, DaemonOperationOptions) -> LocalBoxFuture<'static, Result<DaemonResponse>>>>,
 
     /// Generate or edit one image with the plugin's ChatGPT account, for an agent principal's chat; writes the project copy when
     /// asked. Without it: GPT_IMAGE_DISABLED.
@@ -786,9 +772,9 @@ pub struct DaemonApiOptional {
     // Runs of commands with secrets, for an agent principal's own chat only. No route reaches them; `approved` is set only by
     // run_with_secrets after the owner's card. Without them: SECRETS_UNAVAILABLE.
     /// `(request, opts)`.
-    pub secret_run_start: Option<Rc<dyn Fn(SecretRunStartRequest, DaemonSecretRunOptions) -> DaemonCall<SecretRunSummary>>>,
+    pub secret_run_start: Option<Rc<dyn Fn(SecretRunStartRequest, DaemonOperationOptions) -> DaemonCall<SecretRunSummary>>>,
     /// `(run_id, wait_ms, opts)`.
-    pub secret_run_read: Option<Rc<dyn Fn(String, i64, DaemonSecretRunOptions) -> DaemonCall<SecretRunSummary>>>,
+    pub secret_run_read: Option<Rc<dyn Fn(String, i64, DaemonOperationOptions) -> DaemonCall<SecretRunSummary>>>,
     /// `(run_id, opts)`.
-    pub secret_run_cancel: Option<Rc<dyn Fn(String, DaemonSecretRunOptions) -> DaemonCall<SecretRunSummary>>>,
+    pub secret_run_cancel: Option<Rc<dyn Fn(String, DaemonOperationOptions) -> DaemonCall<SecretRunSummary>>>,
 }

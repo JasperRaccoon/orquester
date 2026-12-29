@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/hosts/vphone/screen-protocol.ts: the two wire formats the vphone bridge translates between (phase 3
-//! §2.3):
+//! Port of apps/daemon/src/devices/hosts/vphone/screen-protocol.ts:
+//! the two wire formats the vphone bridge translates between:
 //!
 //! - vphone `GET /v1/host/screen` (a WebSocket `vphone-vm` serves on the `--api-listen` proxy): the client pulls one frame per text request
 //!   `{"id","codec","box":[w,h],"fps","bitrate","key"}`; each answer is one binary message, a 4-byte LITTLE-endian header length, the JSON
@@ -54,18 +54,11 @@ rt::string_enum! {
 /// A `/v1/host/screen` answer's header (only the fields the bridge reads).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HostScreenHeader {
-    pub id: Option<f64>,
     pub status: Option<HostScreenStatus>,
     pub error: Option<HostScreenError>,
     pub key: bool,
     /// The decoder configuration record (avcC), decoded; key frames only.
     pub record: Option<Bytes>,
-    pub session: Option<f64>,
-    pub width: Option<f64>,
-    pub height: Option<f64>,
-    pub source_width: Option<f64>,
-    pub source_height: Option<f64>,
-    pub scale: Option<f64>,
 }
 
 /// One answer.
@@ -92,23 +85,15 @@ pub fn decode_screen_reply(message: &Bytes) -> rt::Result<HostScreenReply> {
     }
     let raw = rt::json::parse_bytes(&message[4..4 + header_length]).map_err(|_| Error::new("host screen reply header is not JSON"))?;
     let Value::Object(record) = raw else { return Err(Error::new("host screen reply header is not an object")) };
-    let num = |key: &str| record.get(key).and_then(rt::json::num).filter(|value| value.is_finite());
     let error = record.get("error").filter(|error| error.is_object() || error.is_array()).map(|error| {
         let text = |key: &str, fallback: &str| error.get(key).and_then(Value::as_str).unwrap_or(fallback).to_owned();
         HostScreenError { code: text("code", "unknown"), message: text("message", "") }
     });
     let header = HostScreenHeader {
-        id: num("id"),
         status: record.get("status").and_then(Value::as_str).and_then(HostScreenStatus::from_name),
         error,
         key: record.get("key") == Some(&Value::Bool(true)),
         record: record.get("record").and_then(Value::as_str).filter(|text| !text.is_empty()).map(|text| rt::base64::decode(text).into()),
-        session: num("session"),
-        width: num("width"),
-        height: num("height"),
-        source_width: num("sourceWidth"),
-        source_height: num("sourceHeight"),
-        scale: num("scale"),
     };
     if header.error.is_none() && header.status.is_none() {
         return Err(Error::new("host screen reply has neither status nor error"));

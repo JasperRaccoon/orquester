@@ -4,7 +4,7 @@
  * `/api` route. Every refusal is `{ code, message }` with a `KnowledgeErrorCode`.
  *
  * - `GET status` — `KnowledgeStatus`: the linking parts (`KnowledgeLinkingService.snapshot`)
- *   plus the counts the caller injects (entries, concepts, edges, collections, enabled, installed).
+ *   plus the counts (entries, concepts, edges, collections, enabled, installed).
  *   It, the rebuild and the estimate take `?graph=` (a graph id or name; absent: the default graph).
  * - `POST rebuild` — asks for a full re-extraction (now, or after the run in flight); answers the
  *   status. 409 `KNOWLEDGE_DISABLED` / `KNOWLEDGE_NOT_INSTALLED`.
@@ -28,6 +28,7 @@ import {
   type KnowledgeWorkerSubmitResponse,
   type SessionOwner
 } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 import type { KnowledgeLinkingService, KnowledgeLinkingSnapshot } from "./linking/service.ts";
 import { KnowledgeError } from "./store/errors.ts";
 
@@ -58,11 +59,10 @@ export type KnowledgeLinkingRouteService = Pick<
 /**
  * Linking as the routes reach it: the status and rebuild routes name a graph (`?graph=`, an id or a
  * name; absent: the default graph), and the worker routes find the graph a worker chat's run
- * belongs to. One linking service is it (it ignores the graph).
+ * belongs to.
  */
 export interface KnowledgeLinkingRoutePort {
-  snapshot(graph?: string): KnowledgeLinkingSnapshot;
-  rebuild(graph?: string): Promise<unknown>;
+  rebuild(graph?: string): Promise<void>;
   rebuildEstimate(graph?: string): Promise<KnowledgeRebuildEstimate>;
   isActiveWorker: KnowledgeLinkingRouteService["isActiveWorker"];
   workerNext: KnowledgeLinkingRouteService["workerNext"];
@@ -72,8 +72,8 @@ export interface KnowledgeLinkingRoutePort {
 export interface KnowledgeLinkingRoutesDeps {
   linking: KnowledgeLinkingRoutePort;
   counts: (graph?: string) => KnowledgeStatusCounts;
-  /** The whole status of a graph; absent: built from `linking.snapshot` and `counts`. */
-  status?: (graph?: string) => KnowledgeStatus;
+  /** The whole status of a graph. */
+  status: (graph?: string) => KnowledgeStatus;
   /** The session's `owner` (`SessionSummary.owner`), or undefined for no such session. */
   sessionOwner: (sessionId: string) => SessionOwner | undefined;
   /** Register the worker routes (the unix-socket app; default). The remote app passes false. */
@@ -113,8 +113,7 @@ function callerSession(request: FastifyRequest): string {
 }
 
 function bodyOf(request: FastifyRequest): Record<string, unknown> {
-  const body = request.body;
-  return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  return asRecord(request.body) ?? {};
 }
 
 /** Aborts when the client goes away before the answer is sent. */
@@ -133,7 +132,6 @@ export function registerKnowledgeLinkingRoutes(app: FastifyInstance, deps: Knowl
     deps.logger?.error(`knowledge: a linking request failed (${error instanceof Error ? error.name : typeof error})`);
     return reply.code(500).send({ code: "KNOWLEDGE_ERROR", message: "The request failed." });
   };
-  const status = (graph?: string): KnowledgeStatus => (deps.status ? deps.status(graph) : buildKnowledgeStatus(linking.snapshot(graph), deps.counts(graph)));
   /** `?graph=`: the graph a status or rebuild request is for. */
   const graphOf = (request: FastifyRequest): string | undefined => {
     const graph = (request.query as { graph?: unknown } | null | undefined)?.graph;
@@ -147,7 +145,7 @@ export function registerKnowledgeLinkingRoutes(app: FastifyInstance, deps: Knowl
 
   app.get(knowledgeRoutes.status, async (request, reply): Promise<KnowledgeStatus | void> => {
     try {
-      return status(graphOf(request));
+      return deps.status(graphOf(request));
     } catch (error) {
       return fail(reply, error);
     }
@@ -160,7 +158,7 @@ export function registerKnowledgeLinkingRoutes(app: FastifyInstance, deps: Knowl
       if (!counts.enabled) throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off.");
       if (!counts.installed) throw new KnowledgeError("KNOWLEDGE_NOT_INSTALLED", "myKG is not installed yet.");
       await linking.rebuild(graph);
-      return status(graph);
+      return deps.status(graph);
     } catch (error) {
       return fail(reply, error);
     }

@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/agent-host/support/leftover-work.test.ts
 use super::super::leftover_processes_testing::{KernelProcess, drain, mock_proc};
 use super::*;
+use rt::Deferred;
 use rt::process::SIGTERM;
 use rt::testing::{TempDir, temp_dir};
 use rt::time::{advance, mock_now};
@@ -102,6 +103,25 @@ async fn a_record_never_recreates_a_thread_directory() {
     assert_eq!(read_leftover_work(&path).await, []);
 }
 
+/// a record whose write fails leaves no temp file behind (the disk is full past one block: this test runs itself again in a
+/// process whose files may not grow further)
+#[rt::test]
+async fn a_record_whose_write_fails_leaves_no_temp_file_behind() {
+    const LIMITED: &str = "ORQ_LEFTOVER_WORK_TEST_LIMITED";
+    let mut env = rt::process::env();
+    if env.insert(LIMITED.into(), "1".into()).is_none() {
+        let this = format!("{}::a_record_whose_write_fails_leaves_no_temp_file_behind", module_path!().split_once("::").unwrap().1);
+        let args = ["-c", r#"trap "" XFSZ; ulimit -f 1; exec "$0" --exact "$1""#, &rt::process::exec_path(), &this];
+        let ran = rt::process::exec_file_sync("sh", &args, rt::process::SpawnSyncOptions { env: Some(env), ..Default::default() }).unwrap();
+        assert!(ran.contains("1 passed"), "{ran}");
+        return;
+    }
+    let (dir, path) = scratch();
+    let error = record_leftover_work(&path, launch(&"l".repeat(4096), "t", &[(9, 1)])).await.unwrap_err();
+    assert_eq!(error.code(), Some("EFBIG"));
+    assert!(fs::readdir(&dir).await.unwrap().is_empty());
+}
+
 /// concurrent records of one thread are serialised: none is lost
 #[rt::test]
 async fn concurrent_records_are_serialised() {
@@ -112,7 +132,7 @@ async fn concurrent_records_are_serialised() {
     });
     rt::promise::all(records).await.unwrap();
     assert_eq!(read_leftover_work(&path).await.len(), 6);
-    assert!(CHAINS.with_borrow(HashMap::is_empty));
+    assert!(WRITES.with(|writes| writes.pending().is_empty()));
 }
 
 /// the sweep stops each launch's work by its own marker and sessions — nothing else — then forgets it

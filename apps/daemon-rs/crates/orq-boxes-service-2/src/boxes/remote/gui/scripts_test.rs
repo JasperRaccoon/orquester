@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/remote/gui/scripts.test.ts
 use super::*;
-use rt::process::{ExecException, ExecFileOptions, SpawnSyncOptions, exec_file, exec_file_sync, getuid};
+use rt::process::{ExecException, ExecFileOptions, SIGTERM, SpawnOptions, SpawnSyncOptions, Stdio, exec_file, exec_file_sync, getuid, spawn};
 use rt::re;
 use rt::testing::{TempDir, temp_dir};
 use std::os::unix::fs::PermissionsExt;
@@ -139,6 +139,33 @@ async fn dnf_falls_back_to_the_alternative_name() {
     assert_eq!(code, 0, "{out}");
     assert!(re!(r"dnf install -y --setopt=install_weak_deps=False ffmpeg-free$", "m").test(&stubs.calls()));
     assert!(!out.contains("Skipped"));
+}
+
+/// a script run through sudo ends with everything it started when its runner is told to stop
+#[rt::test]
+async fn a_stopped_sudo_runner_ends_what_it_started() {
+    let dir = temp_dir("orq-gui-sudo-");
+    executable(&dir, "sudo", "#!/bin/sh\nshift\nexec \"$@\"\n");
+    let run = |script: &str| {
+        let mut env = rt::process::env();
+        env.insert("PATH".into(), format!("{}:{}", dir.path(), rt::process::env_var("PATH").unwrap_or_default()));
+        let stdio = [Stdio::Ignore, Stdio::Pipe, Stdio::Ignore].into();
+        let options = SpawnOptions { env: Some(env), detached: true, stdio, ..Default::default() };
+        spawn("/bin/sh", &["-c", &sudo_runner_script(), "sh", "-c", script, "sh", "arg"], options).unwrap()
+    };
+
+    let status = run(r#"[ "$1" = arg ] && exit 3"#).close_event().await.unwrap();
+    assert_eq!(status.code, Some(3), "arguments and exit status pass through");
+
+    let child = run("echo started; (sleep 3; echo survived); exit 0");
+    let closed = child.close_event();
+    let output = rt::readline::create_interface(&child.stdout());
+    let mut lines = output.lines();
+    assert_eq!(lines.next().await.unwrap().unwrap(), "started");
+    child.kill(SIGTERM);
+    // stdout closes only once nothing the script started holds it: a surviving subshell would have printed by then.
+    closed.await.unwrap();
+    assert!(lines.next().await.is_none());
 }
 
 /// Chrome start check: sandbox first for a normal user, --no-sandbox when it fails

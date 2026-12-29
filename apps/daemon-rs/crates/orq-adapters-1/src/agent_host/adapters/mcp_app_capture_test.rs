@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/adapters/mcp-app-capture.test.ts
 //!
-//! MCP Apps' shared capture (spec 2026-10-14 §3): the frame hold that keeps a captured call's row in its place, and the read → prepare → store
+//! MCP Apps' shared capture: the frame hold that keeps a captured call's row in its place, and the read → prepare → store
 //! step.
 use super::*;
 use indexmap::IndexSet;
-use orq_agent_host_boxes_1::agent_host::adapter::LogDetail;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_api_agent_chat_13::api_pkg::agent_chat::MCP_APP_MAX_HTML_BYTES;
 use rt::promise::tick;
 use rt::time::{advance, mock_now};
@@ -171,14 +171,6 @@ async fn a_replay_that_fails_is_reported() {
     errors.is(&["bad frame"]);
 }
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
-
 /// A store that hands each file to `f`.
 fn storing(f: impl Fn(&str, StoreAttachmentInput) -> Result<String> + 'static) -> Option<StoreAttachment> {
     Some(Rc::new(move |thread_id, file| {
@@ -282,7 +274,8 @@ async fn stores_an_unchanged_document_once() {
             let id = format!("{thread_id}-snap-{}", next.get());
             kept.borrow_mut().insert(id.clone());
             Ok(id)
-        }),
+        })
+        .unwrap(),
         resolve_attachment_path: Rc::new(move |_, id| {
             let path = if resolvable.borrow().contains(id) { Ok(format!("/a/{id}")) } else { Err(Error::new("gone")) };
             Box::pin(async move { path })

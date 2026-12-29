@@ -163,6 +163,57 @@ async fn a_process_gone_without_a_record_is_interrupted() {
     }
 }
 
+/// a filtered secret stays redacted in a child that was running over the restart
+#[rt::test]
+async fn a_filtered_secret_stays_redacted_in_a_child_that_was_running_over_the_restart() {
+    let sub = node("S", WorkflowNodeType::Workflow, json!({ "workflowId": "c", "input": "{{ secrets.KEY | upper }}" }));
+    let workflows = vec![
+        workflow("p", vec![t(), sub], vec![edge("T", "S")], None),
+        workflow("c", vec![t(), code_node("A")], vec![edge("T", "A")], None),
+    ];
+    let env = Env::new(workflows, "run");
+    let first = env.boot(execs![]);
+    first.secrets.set("KEY", "s3cret-key", Some("p")).await.unwrap();
+    let run_id = first.begin("p", json!({})).await;
+    flush().await;
+    first.engine.stop().await.unwrap();
+    first.sandbox.vanish(first.sandbox.last().handle.pid, Some(exit_with(SandboxResult::Ok { value: "given S3CRET-KEY".into() })));
+    let second = env.boot(execs![]);
+    second.engine.resume().await.unwrap();
+    second.ended(&run_id).await;
+    assert_eq!(block_of(&second, &run_id, "S").await["output"], "given «secret:KEY | upper»");
+}
+
+/// a secret a saved prompt filters stays redacted after a restart, in the run and in a child it starts
+#[rt::test]
+async fn a_secret_a_saved_prompt_filters_stays_redacted_after_a_restart() {
+    let wait = node("W", Wait, json!({ "kind": "duration", "minutes": 1 }));
+    let sub = node("S", WorkflowNodeType::Workflow, json!({ "workflowId": "c" }));
+    let edges = vec![edge("T", "A"), edge("A", "W"), edge("W", "S")];
+    let env = Env::new(vec![workflow("p", vec![t(), code_node("A"), wait, sub], edges, None), leaf("c")], "run");
+    let said = |_: &Rc<_>| ok("used S3CRET-KEY");
+    let renders = answers(move |ctx| {
+        ctx.own_redact_secrets(Some("Use {{ secrets.KEY | upper }}"));
+        said(ctx)
+    });
+    let code = scripted(Code, [("A", renders), ("X", answers(said))]);
+    let first = env.boot(execs![code]);
+    first.secrets.set("KEY", "s3cret-key", Some("p")).await.unwrap();
+    let run_id = first.begin("p", json!({})).await;
+    flush().await;
+    let redacted = "used «secret:KEY | upper»";
+    assert_eq!(block_of(&first, &run_id, "A").await["output"], redacted);
+    first.engine.stop().await.unwrap();
+
+    let second = env.boot(execs![code]);
+    second.engine.resume().await.unwrap();
+    second.clock.advance(60_000).await;
+    second.ended(&run_id).await;
+    let child = child_of(&second.run_store, &run_id, "S");
+    assert_eq!(block_of(&second, &child, "X").await["output"], redacted);
+    assert_eq!(block_of(&second, &run_id, "S").await["output"], redacted);
+}
+
 /// a child run is re-subscribed by its parent
 #[rt::test]
 async fn a_child_run_is_re_subscribed_by_its_parent() {
@@ -511,6 +562,34 @@ async fn a_failed_child_lookup_fails_the_run_after_its_children_are_linked() {
     flush().await;
     flush().await;
     assert_eq!(second.seen(&c2_run).await["status"], "cancelled", "the sibling's child is not left running");
+}
+
+/// a run cancelled before the resume walks it stops the process it left running
+#[rt::test]
+async fn a_run_cancelled_before_the_resume_walks_it_stops_its_process() {
+    let sub = |id: &str, child: &str| node(id, WorkflowNodeType::Workflow, json!({ "workflowId": child }));
+    let workflows = vec![
+        workflow("p", vec![t(), sub("S1", "c1"), sub("S2", "c2")], vec![edge("T", "S1"), edge("T", "S2")], None),
+        workflow("c1", vec![t()], vec![], None),
+        leaf("c2"),
+    ];
+    let env = Env::new(workflows, "run");
+    let runs = env.runs();
+    let first = env.boot(execs![]);
+    let run_id = first.begin("p", json!({})).await;
+    flush().await;
+    flush().await;
+    let pid = first.sandbox.last().handle.pid;
+    let child = child_of(&runs, &run_id, "S2");
+    first.engine.stop().await.unwrap();
+    // The lookup of S1's child fails: the parent ends, and cancels S2's child, before either is walked.
+    cut_off(&runs, &run_id, "S1");
+    runs.on_exists.set(|_| async { Err(Error::new("EIO")) });
+    let second = env.boot(execs![]);
+    second.engine.resume().await.unwrap();
+    second.ended(&child).await;
+    assert_eq!(*second.sandbox.killed.borrow(), [pid]);
+    assert_eq!(second.stored(&child).await["status"], "cancelled");
 }
 
 /// runChild cannot tell whether the attempt's child exists: the block fails interrupted, never retried, no child started

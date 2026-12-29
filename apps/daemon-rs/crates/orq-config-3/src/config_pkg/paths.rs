@@ -10,7 +10,6 @@
 //! Workspaces live wherever daemon.json `workspacesDir` points (default `$userhome/workspaces`). A trailing optional TS
 //! parameter is explicit here: `graph_dir: None` is the root graph, `generation` 0 the default generation, `part` 0 the first.
 use super::KNOWLEDGE_ROOT_GRAPH_ID;
-use orq_config_1::config_pkg::secret_files::SECRET_BLOBS_DIR_NAME;
 use rt::date::Date;
 use rt::{Error, num, re, str16};
 
@@ -165,7 +164,7 @@ pub fn desktops_index_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "desktops.json"])
 }
 
-/// Built-in plugin state (enabled workspaces, installed versions); see plugins.json below.
+/// Built-in plugin state (enabled workspaces, installed versions); see plugins_config.rs.
 pub fn plugins_config_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "plugins.json"])
 }
@@ -295,7 +294,7 @@ pub fn knowledge_mykg_home_dir(base_dir: &str, graph_dir: Option<&str>) -> Strin
     join_path(&[&graph_or_root(base_dir, graph_dir), "mykg-home"])
 }
 
-/// LLM pair checks of two entries (phase 2 spec, "Pair checks"; schema in `knowledge-linking.ts`).
+/// LLM pair checks of two entries (schema in `knowledge-linking.ts`).
 pub fn knowledge_pair_checks_path(base_dir: &str, graph_dir: Option<&str>) -> String {
     join_path(&[&graph_or_root(base_dir, graph_dir), "pair-checks.json"])
 }
@@ -392,6 +391,12 @@ pub fn box_sync_baseline_path(base_dir: &str, box_id: &str) -> String {
 /// reconnects (`{ version: 1, kills: [{ boxId, procId }] }`), so a restart keeps them.
 pub fn box_pending_terminal_kills_path(base_dir: &str) -> String {
     join_path(&[&boxes_dir(base_dir), "pending-terminal-kills.json"])
+}
+
+/// boxes (remote/exec): the host ports of the dev-server forwards that box projects' Browser tabs point at
+/// (`{ version: 1, forwards: [{ boxId, boxPort, hostPort }] }`), so the tabs work after a restart.
+pub fn box_dev_forwards_path(base_dir: &str) -> String {
+    join_path(&[&boxes_dir(base_dir), "dev-forwards.json"])
 }
 
 /// boxes: the Agent config servers that run inside a box chat's box (`box-mcp.ts`).
@@ -578,11 +583,6 @@ pub fn secret_files_dir(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "secret-files"])
 }
 
-/// Secret file contents, each named by its sha256; files 0600.
-pub fn secret_blobs_dir(base_dir: &str) -> String {
-    join_path(&[&secret_files_dir(base_dir), SECRET_BLOBS_DIR_NAME])
-}
-
 /// Parent of every `<runId>/` run directory.
 pub fn workflow_runs_dir(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "workflow-runs"])
@@ -682,7 +682,7 @@ pub fn session_profile_account_key(account_id: Option<&str>) -> rt::Result<Strin
 /// `segment` when it is safe as ONE path segment (letters, digits, `_`, `-`, `.` inside; ≤ 128); otherwise throws.
 pub fn assert_session_profile_segment(segment: &str) -> rt::Result<String> {
     if !re!(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$").test(segment) || segment.contains("..") {
-        return Err(Error::new(format!("\"{}\" is not a valid Agent Profiles path segment.", str16::slice(segment, 0, 40))));
+        return Err(Error::new(format!("\"{}\" is not a valid Agent Profiles path segment.", &segment[..str16::byte_index(segment, 40)])));
     }
     Ok(segment.to_owned())
 }

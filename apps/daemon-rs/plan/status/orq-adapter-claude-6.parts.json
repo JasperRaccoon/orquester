@@ -1,1 +1,0 @@
-[{"title":"Claude adapter: sessions and lazy recovery, start (box and profile included), rewind and fork, probe and snapshot cache; the projection of a native transcript into events; the project-history and workflow tests","modules":["src/agent_host/adapters/claude/mod.rs","src/agent_host/adapters/claude/project_history.rs"]}]

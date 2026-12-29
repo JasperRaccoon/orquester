@@ -71,7 +71,6 @@ export const ConnectionDiagnosisDetails: React.FC<{
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
 
   useEffect(

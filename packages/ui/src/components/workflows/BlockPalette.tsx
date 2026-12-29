@@ -1,5 +1,5 @@
 /**
- * The block palette (workflows spec §7.2): the catalogue grouped Triggers ·
+ * The block palette: the catalogue grouped Triggers ·
  * Agents · Code · Flow · Integrations, searchable, collapsible to a rail of
  * icons. Drag a block onto the canvas, or click it to add it in the middle of
  * the view (wired after the selected block when one is selected).
@@ -11,6 +11,7 @@ import { PanelLeftClose, PanelLeft, Search, X } from "lucide-react";
 import { WORKFLOW_BLOCK_CATALOG, type WorkflowNodeType } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { accentClass, filterPalette, PALETTE_GROUPS } from "../../lib/workflows/catalog-ui";
 import { IconButton } from "../ui/icon-button";
 import { Input } from "../ui/input";
@@ -85,6 +86,7 @@ export const BlockPalette: React.FC<BlockPaletteProps> = ({ open, onToggle, onAd
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (isComposingKey(event)) return;
               if (event.key === "Escape" && query) {
                 event.preventDefault();
                 event.stopPropagation();

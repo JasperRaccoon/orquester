@@ -1,23 +1,23 @@
 //! Port of apps/daemon/src/mcp/tools/output.ts
 //!
-//! Catalog family module `output` (Tool output: `read_tool_output`; unified MCP design 2026-10-15 §4 row 7): a content read,
+//! Catalog family module `output` (Tool output: `read_tool_output`): a content read,
 //! `chat-extras` for chat callers.
 use super::session_access::{SessionCardMore, chat_frame, session_among_tabs, session_card, session_claim};
 use super::sessions::SESSION_ID_FIELD;
-use super::{object_of, row, set, spread};
 use orq_api_5::api_pkg::ToolsetId;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     THREAD_ITEM_OUTPUT_MAX_BYTES, ThreadItemOutputResponse, ThreadItemOutputWindowResponse, agent_chat_routes, is_thread_item_output_window,
     stored_command_output, utf8_sequence_length,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, result_bytes};
 use orq_mcp_4::mcp::reads::require_chat_session;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::row;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, Tier, ToolResultKind, ToolSpec, define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, Tier, ToolSpec, define_tool,
 };
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::{Result, num};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
@@ -35,8 +35,7 @@ rt::string_enum! {
 
 /// The two things the host's join says about a call's streamed output: the call has not completed (`running`: the text is its output
 /// so far), and the join passed the host's cap (`truncated`: the text is its head, [`THREAD_ITEM_OUTPUT_MAX_BYTES`]). `truncated` also
-/// marks the part a completion's item kept of a long output ([`stored_command_output`]: Codex's first 64 KiB, the end OpenCode's `bash`
-/// tool kept behind its note, the head its generic cut kept before its own). Each `true` or absent.
+/// marks the part a completion's item kept of a long output ([`stored_command_output`]). Each `true` or absent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 struct StreamFlags {
     #[serde(skip_serializing_if = "rt::serde_ext::is_false")]
@@ -81,22 +80,14 @@ fn is_thread_item(item: &Value) -> bool {
     }
 }
 
-/// The offset the host is asked for, and the one its window is judged by: it stops one byte past [`THREAD_ITEM_OUTPUT_MAX_BYTES`].
+/// The offset the host is asked for, and the one its window is judged by: it stops one byte past the longest join
+/// ([`THREAD_ITEM_OUTPUT_MAX_BYTES`]), so it never goes out as "1e+21".
 fn sent_offset(offset: f64) -> i64 {
     offset.min((THREAD_ITEM_OUTPUT_MAX_BYTES + 1) as f64) as i64
 }
 
-/// The streamed output of the call `item_id` belongs to, as the host joins it from the log
-/// (`GET /api/sessions/:id/items/:itemId/output`), or `None` when there is none to read. Asked for as ONE window, this call's
-/// `offset` and `max_bytes` (`?offset=&maxBytes=`), which the host cuts from a join it keeps and extends by the log's tail, so a page
-/// costs it milliseconds and ships one window, not the whole join. The offset sent stops one byte past
-/// [`THREAD_ITEM_OUTPUT_MAX_BYTES`]: no join is longer, so the answer is the same, and a huge offset never goes out as "1e+21". Until
-/// its drain-restart after a deploy, a host from before windows ignores the query (its route matches on the path alone) and answers
-/// the whole join, which this tool windows itself, as it always did.
-///
-/// A 404 is never an error: it is the host's own `ITEM_NOT_FOUND`, or a host that predates the route answering its generic route miss
-/// (`THREAD_NOT_FOUND` "No route for GET …"), and the item's own text answers instead. Any other failure keeps its code
-/// (`daemon_error`); a body that is neither a window nor the whole join is INTERNAL.
+/// The host's join of the output the call of `item_id` streamed, cut to this call's window; `None` for a 404: no call behind the item,
+/// or a host without the route. A host from before windows ignores the query and answers the whole join.
 async fn streamed_output(api: &dyn DaemonApi, session_id: &str, item_id: &str, window: ByteWindow) -> Result<Option<StreamedOutput>> {
     let query = [("offset".to_owned(), sent_offset(window.offset).to_string()), ("maxBytes".to_owned(), window.max_bytes.to_string())].into();
     let opts = DaemonRequestOptions { query: Some(query), ..Default::default() };
@@ -104,37 +95,25 @@ async fn streamed_output(api: &dyn DaemonApi, session_id: &str, item_id: &str, w
     if res.status == 404 {
         return Ok(None);
     }
-    if res.status >= 400 {
-        return Err(daemon_error(&res, None).into());
+    let body: Value = expect_ok(res)?;
+    if is_thread_item_output_window(&body) {
+        return Ok(Some(StreamedOutput::Window(json::from_value(body)?)));
     }
-    if is_thread_item_output_window(&res.body) {
-        return Ok(Some(StreamedOutput::Window(json::from_value(res.body)?)));
-    }
-    let body = &res.body;
-    let whole = (json::get_str(body, &["output"]), json::get_bool(body, &["complete"]), json::get_bool(body, &["truncated"]));
+    let whole = (json::get_str(&body, &["output"]), json::get_bool(&body, &["complete"]), json::get_bool(&body, &["truncated"]));
     let (Some(output), Some(complete), Some(truncated)) = whole else {
         return Err(ToolError::new("INTERNAL", "Expected a tool call's streamed output.").into());
     };
     Ok(Some(StreamedOutput::Whole(ThreadItemOutputResponse { output: output.to_owned(), complete, truncated, ..Default::default() })))
 }
 
-/// An item's whole text, as the GUI's "Load full output" viewer reads an item (`readFullOutput` and `fullOutputText`,
-/// packages/ui/src/lib/agent-chat/full-output.ts: steps 1, 3 and 4, by one rule, [`stored_command_output`]) and a command's streamed
-/// output (step 2, which the viewer reads first for a row whose command streamed). In this order:
+/// An item's whole text, as the GUI's "Load full output" viewer reads one (packages/ui/src/lib/agent-chat/full-output.ts). In this
+/// order:
 ///
-/// 1. a `command_execution` activity whose own data carries output answers it whole ([`stored_command_output`], from
-///    `command_output_text`: the first place, in the preview's reading order, that holds output in the unslimmed item), unless the item
-///    is stored cut (`payload.truncated`): an update, persisted already slimmed (§5.6), whose data holds only the preview, or a
-///    completion that kept only part of its output (Codex's head past 64 KiB, the end OpenCode's `bash` tool kept behind its "output
-///    truncated" note, the head OpenCode's generic cut kept of another command's);
-/// 2. else a command's row naming its call (`payload.toolUseId`), a `command_execution` activity or a `tool.output` chunk of
-///    `command_output`, answers the call's streamed output, which is in no item's data at all (a Claude background shell's, a running
-///    command's so far), joined by the host, when the call streamed any: one window of it from a host that windows (the one this call
-///    asked for), else the whole join. Never a file change: Claude streams an Edit's or a Write's result text too (`file_change_output`,
-///    "File created successfully at: …"), which is no command's output, and its payload (the edit) is what the GUI's viewer shows;
-/// 3. else a completion stored cut answers the part it kept as the command's output, `truncated`, as the GUI's viewer shows it, never as
-///    the payload's JSON and never as the whole output (an update's preview never answers here);
-/// 4. else a message's text, a string payload as it is, else the payload as indented JSON, else (no payload to write) the row's summary.
+/// 1. the item's own output, when the item holds all of it ([`stored_command_output`], which says what a cut item keeps);
+/// 2. a command's streamed output, joined by the host: a background shell's or a running command's is in no item's data. Never a file
+///    change's: the result text an edit streams (`file_change_output`) is no command's output, and its payload is what the viewer shows;
+/// 3. the part a completion stored cut kept, `truncated` (an update's preview never answers here);
+/// 4. a message's text, a string payload as it is, else the payload as indented JSON, else the row's summary.
 async fn item_output(api: &dyn DaemonApi, session_id: &str, item: &Value, window: ByteWindow) -> Result<ItemOutput> {
     let text_of = |key: &str| json::get_str(item, &[key]).unwrap_or_default();
     if text_of("kind") == "message" {
@@ -162,14 +141,13 @@ async fn item_output(api: &dyn DaemonApi, session_id: &str, item: &Value, window
             _ => {}
         }
     }
-    // What a completion stored cut kept of a long output (Codex's head, an OpenCode cut's end or head), as printed: only part of it.
     if let Some(stored) = stored {
         let flags = StreamFlags { truncated: true, ..Default::default() };
         return Ok(ItemOutput::Text { kind: ToolOutputKind::CommandOutput, text: stored.text, flags });
     }
     let text = match payload {
         Some(Value::String(text)) => Some(text.clone()),
-        payload => payload.and_then(|payload| json::try_stringify(payload, "  ").ok()),
+        payload => payload.map(|payload| json::stringify_pretty(payload, 2)),
     };
     Ok(ItemOutput::text(ToolOutputKind::Payload, text.unwrap_or_else(|| text_of("summary").to_owned())))
 }
@@ -233,7 +211,7 @@ fn page(item_id: &str, kind: ToolOutputKind, text: &str, offset: i64, total_byte
     if let Some(next_offset) = next_offset {
         set(&mut page, "nextOffset", next_offset);
     }
-    spread(&mut page, object_of(&flags));
+    page.extend(object_of(&flags));
     page
 }
 
@@ -265,11 +243,11 @@ fn window_page(item_id: &str, asked: ByteWindow, window: &ThreadItemOutputWindow
     Ok(page(item_id, kind, text.get(..kept).unwrap_or_default(), offset, total_bytes, (end < total_bytes).then_some(end), flags))
 }
 
-/// A tool row's output window within `budget` bytes of result (the pre-catalog read_tool_output's answer at the full cap).
+/// A tool row's output window within `budget` bytes of result.
 async fn tool_output(api: &dyn DaemonApi, args: &OutputArgs, budget: i64) -> Result<Map<String, Value>> {
     let asked = ByteWindow { offset: args.offset, max_bytes: args.max_bytes };
     require_chat_session(api, &args.session_id).await?;
-    // The unslimmed item (§5.6), the GUI's "Load full output" read: `GET /api/sessions/:id/items/:itemId`.
+    // The unslimmed item, the GUI's "Load full output" read: `GET /api/sessions/:id/items/:itemId`.
     let res = api.request(DaemonMethod::Get, &agent_chat_routes::item(&args.session_id, &args.item_id), DaemonRequestOptions::default()).await?;
     if res.status == 404 {
         let id = clip_text(&args.item_id, MAX_ECHO_CHARS);
@@ -279,10 +257,8 @@ async fn tool_output(api: &dyn DaemonApi, args: &OutputArgs, budget: i64) -> Res
         )
         .into());
     }
-    if res.status >= 400 {
-        return Err(daemon_error(&res, None).into());
-    }
-    let Some(item) = res.body.get("item").filter(|item| is_thread_item(item)) else {
+    let answer: Value = expect_ok(res)?;
+    let Some(item) = answer.get("item").filter(|item| is_thread_item(item)) else {
         return Err(ToolError::new("INTERNAL", "Expected a thread item.").into());
     };
     let (kind, text, flags) = match item_output(api, &args.session_id, item, asked).await? {
@@ -321,8 +297,8 @@ async fn run_read_tool_output(args: OutputArgs, ctx: CallContext) -> Result<Map<
     let tabs = session_among_tabs(api, &args.session_id).await?;
     let frame = chat_frame(&ctx.caller, &tabs.sessions, &tabs.summary);
     let mut result = frame.before;
-    spread(&mut result, tool_output(api, &args, MAX_RESULT_BYTES - frame.bytes).await?);
-    spread(&mut result, frame.after);
+    result.extend(tool_output(api, &args, MAX_RESULT_BYTES - frame.bytes).await?);
+    result.extend(frame.after);
     Ok(result)
 }
 
@@ -341,7 +317,6 @@ fn read_tool_output() -> AnyOrquesterTool {
         toolset: ToolsetId::ChatExtras,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: OutputArgs, ctx: ScopeContext| {
         session_claim(&ctx, &args.session_id, ScopeClaim { reads: ScopeReads::Content, self_: Some(ScopeSelf::Allow), ..Default::default() }).await

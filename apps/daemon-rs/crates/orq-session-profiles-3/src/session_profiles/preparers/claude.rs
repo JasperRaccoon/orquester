@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/preparers/claude.ts
 //!
-//! Agent Profiles, Claude's preparer (spec §6.1). Claude keeps the account's `CLAUDE_CONFIG_DIR`; a profile chat differs only in its SDK launch
+//! Agent Profiles, Claude's preparer. Claude keeps the account's `CLAUDE_CONFIG_DIR`; a profile chat differs only in its SDK launch
 //! options, so the prepared directory holds just the files those options point at (`manifest/claude.rs` has the section):
 //!
 //! ```text
@@ -41,7 +41,7 @@ use serde_json::json;
 /// Bump when the prepared output changes for the same inputs.
 const CLAUDE_PREPARER_VERSION: &str = "2";
 
-/// The bundled skill the Workflow tool points at; omitting it makes Claude inline the guide (spec §6.1).
+/// The bundled skill the Workflow tool points at; omitting it makes Claude inline the guide.
 pub const CLAUDE_WORKFLOW_AUTHORING_SKILL: &str = "workflow-authoring";
 
 const LOCAL_PLUGIN_DIR: &str = "plugin";
@@ -56,7 +56,7 @@ fn claude_local_plugin_name(profile_name: &str, taken: &[ClaudePreparedPlugin]) 
     let slug = rt::re!(r"[^a-z0-9._-]+", "g").replace(&profile_name.to_lowercase(), "-");
     let slug = rt::re!(r"^[-._]+|[-._]+$", "g").replace(&slug, "");
     let slug = str16::slice(&slug, 0, 48);
-    let base = if rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").test(&slug) { &*slug } else { "profile" };
+    let base = if slug.is_empty() { "profile" } else { &*slug };
     let mut name = base.to_owned();
     let mut n = 2;
     while taken.iter().any(|plugin| plugin.name == name) {
@@ -189,7 +189,7 @@ async fn prepare_claude(ctx: &SessionProfilePrepareContext) -> rt::Result<Claude
         })
         .await?;
         local_plugin = Some(ClaudePreparedLocalPlugin { path: LOCAL_PLUGIN_DIR.to_owned(), name, extra: Map::new() });
-        allowlist.splice(0..0, generated.allowlist);
+        allowlist.splice(0..0, generated);
     }
 
     let mcp_server_names: Vec<String> = json::keys(&mcp_servers).into_iter().map(str::to_owned).collect();

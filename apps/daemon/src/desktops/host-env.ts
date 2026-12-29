@@ -1,9 +1,10 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DESKTOP_ENV_KEY_PATTERN } from "@orquester/api";
+import { shQuote } from "../shell-quote.ts";
 
 // Pure builders for a desktop's on-disk layout, its host script arguments and
-// its apps' environment (desktop spec §5.3, §5.5). No I/O here.
+// its apps' environment. No I/O here.
 
 /** The shipped POSIX scripts, run with `/bin/sh <script>` (no exec bit needed). */
 export const DESKTOP_HOST_SCRIPT = fileURLToPath(new URL("./assets/desktop-host.sh", import.meta.url));
@@ -44,7 +45,7 @@ export function fallbackSocketDir(
   return join(host.tmpDir, `orqd-${host.uid}-${desktopId}`);
 }
 
-/** Every path of one desktop (§5.3). Sockets live in `socketDir` when the fallback is used. */
+/** Every path of one desktop. Sockets live in `socketDir` when the fallback is used. */
 export interface DesktopLayout {
   dir: string;
   /** Where the Unix sockets live: `dir`, or the short tmp fallback. */
@@ -148,7 +149,7 @@ export interface AppEnvOptions {
 }
 
 /**
- * An app's full environment (§5.5): the scrubbed session base, the desktop's
+ * An app's full environment: the scrubbed session base, the desktop's
  * display/audio/bus wiring, the GL rules, then the user's variables last so an
  * app can override anything (`LP_NUM_THREADS` included). `WAYLAND_DISPLAY` is
  * dropped so toolkits pick X11.
@@ -178,11 +179,6 @@ export function buildAppEnv(options: AppEnvOptions): Record<string, string> {
   return env;
 }
 
-/** POSIX single-quoting: `'` becomes `'\''`. Safe for any value without NUL. */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 /**
  * The `<appId>.env` file app-run.sh sources with `set -a`: one `KEY='value'`
  * line per variable (keys that are not valid shell names are skipped — they
@@ -194,10 +190,10 @@ export function appEnvFileContent(env: Record<string, string>, cwd: string, comm
   for (const [key, value] of Object.entries(env)) {
     if (isReservedAppEnvKey(key) || SHELL_READONLY_VARS.has(key)) continue;
     if (!DESKTOP_ENV_KEY_PATTERN.test(key) || value.includes("\0")) continue;
-    lines.push(`${key}=${shellQuote(value)}`);
+    lines.push(`${key}=${shQuote(value)}`);
   }
-  lines.push(`ORQ_APP_CWD=${shellQuote(cwd)}`);
-  lines.push(`ORQ_APP_COMMAND=${shellQuote(command)}`);
+  lines.push(`ORQ_APP_CWD=${shQuote(cwd)}`);
+  lines.push(`ORQ_APP_COMMAND=${shQuote(command)}`);
   return `${lines.join("\n")}\n`;
 }
 

@@ -41,7 +41,6 @@ describe("AvccDemuxer", () => {
       const demuxer = new AvccDemuxer();
       const chunks = [...demuxer.push(stream.subarray(0, split)), ...demuxer.push(stream.subarray(split))];
       assert.deepEqual(chunks, expected, `split at ${split}`);
-      assert.equal(demuxer.pending, 0);
     }
   });
 
@@ -78,7 +77,6 @@ describe("AvccDemuxer", () => {
     const bogus = new Uint8Array(8);
     new DataView(bogus.buffer).setUint32(0, 0xffff_ffff);
     assert.throws(() => demuxer.push(bogus), /avcc envelope/);
-    assert.equal(demuxer.pending, 0);
     assert.deepEqual(demuxer.push(encodeAvccEnvelope(3, delta)), [{ type: "delta", payload: delta }]);
   });
 });

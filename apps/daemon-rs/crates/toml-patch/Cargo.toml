@@ -5,14 +5,15 @@ edition.workspace = true
 license = "MIT"
 
 [dependencies]
+node-tz.workspace = true
 rt-core.workspace = true
-serde.workspace = true
+rt-js.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 regress.workspace = true
-ryu-js.workspace = true
 
 [dev-dependencies]
+ryu-js.workspace = true
 
 [lints]
 workspace = true

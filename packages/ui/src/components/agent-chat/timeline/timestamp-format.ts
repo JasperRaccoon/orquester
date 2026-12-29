@@ -1,5 +1,5 @@
 /**
- * Row timestamps (§5.4 of the design reference).
+ * Row timestamps.
  *
  * Day-aware and deliberately terse: inside a thread you are reading, the time
  * of day is the whole answer, and the date only starts mattering once a thread

@@ -11,26 +11,23 @@
  */
 
 import type { ProviderSnapshot, Skill, SlashCommand, ThreadCatalogResponse } from "@orquester/api/agent-chat";
+import { asRecord } from "../json-record";
 
 const SOURCES: ReadonlySet<string> = new Set(["session", "profile", "none"]);
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);
 
 function slashCommand(value: unknown): SlashCommand | null {
-  const row = record(value);
+  const row = asRecord(value);
   const name = text(row?.name);
   if (row === null || name === undefined) return null;
   const description = text(row.description);
-  const hint = text(record(row.input)?.hint);
+  const hint = text(asRecord(row.input)?.hint);
   return { name, ...(description !== undefined ? { description } : {}), ...(hint !== undefined ? { input: { hint } } : {}) };
 }
 
 function skill(value: unknown): Skill | null {
-  const row = record(value);
+  const row = asRecord(value);
   const name = text(row?.name);
   const path = text(row?.path);
   if (row === null || name === undefined || path === undefined || typeof row.enabled !== "boolean") return null;
@@ -46,7 +43,7 @@ function skill(value: unknown): Skill | null {
 
 /** The daemon's answer for `threadId`, rows that do not read left out; `null` when it is not one. */
 export function parseThreadCatalogResponse(value: unknown, threadId: string): ThreadCatalogResponse | null {
-  const body = record(value);
+  const body = asRecord(value);
   if (body === null || body.threadId !== threadId || typeof body.source !== "string" || !SOURCES.has(body.source)) return null;
   if (!Array.isArray(body.slashCommands) || !Array.isArray(body.skills)) return null;
   return {

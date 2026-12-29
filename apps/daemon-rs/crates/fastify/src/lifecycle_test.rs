@@ -3,7 +3,7 @@ use crate::*;
 use bytes::Bytes;
 use rt::net::{ConnectOptions, ListenOptions, connect};
 use rt::stream::Readable;
-use rt::{Deferred, Error, Result, json, next_tick, spawn};
+use rt::{Deferred, Error, Result, json, spawn};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -64,10 +64,10 @@ fn hooked(app: &Fastify, name: &'static str, say: &Say) {
             async { Ok(()) }
         }
     };
-    app.on_ready(hook("onReady")).on_listen(hook("onListen")).pre_close(hook("preClose"));
+    app.on_ready(hook("onReady")).pre_close(hook("preClose"));
     let (say, own) = (say.clone(), app.clone());
     app.on_close(move |instance| {
-        say.say(format!("{name} onClose {}", instance.is_same(&own)));
+        say.say(format!("{name} onClose {}", Rc::ptr_eq(&instance.0, &own.0)));
         async { Ok(()) }
     });
 }
@@ -113,11 +113,6 @@ async fn talk(port: u16, path: &str, sends: &[(&'static str, bool)], who: Option
 async fn plugins_load_in_turn() {
     let (say, app) = (Say::default(), Fastify::default());
     let s = say.clone();
-    app.on_register(move |scope, options| {
-        let of = |p: &str| if p.is_empty() { "/".to_string() } else { p.into() };
-        s.say(format!("registering {} {}", options.prefix.as_deref().unwrap_or("-"), of(scope.prefix())));
-    });
-    let s = say.clone();
     app.on_route(move |r| {
         s.say(format!("route {} {} {} {}", r.method.join(","), r.url, r.route_path, if r.prefix.is_empty() { "-" } else { &r.prefix }));
         Ok(())
@@ -131,23 +126,13 @@ async fn plugins_load_in_turn() {
             deep.get("/x", |_, _| async { Ok("x") });
             Ok(())
         });
-        let t = s.clone();
-        one.after(move |e| async move {
-            t.say(format!("after deep {}", e.map_or("fine".into(), |e| told(&e))));
-            Ok(())
-        });
         turn().await;
         s.say("one ends");
         Ok(())
     });
     let (s, own) = (say.clone(), app.clone());
     app.register_plugin("shared", move |same| async move {
-        s.say(format!("shared {}", same.is_same(&own)));
-        Ok(())
-    });
-    let s = say.clone();
-    app.after(move |_| async move {
-        s.say("after shared");
+        s.say(format!("shared {}", Rc::ptr_eq(&same.0, &own.0)));
         Ok(())
     });
     let s = say.clone();
@@ -159,8 +144,6 @@ async fn plugins_load_in_turn() {
     say.say("declared");
     say.say(outcome(app.ready().await));
     say.say(outcome(app.ready().await));
-    say.say(app.has_route("GET", "/one/deep/x").to_string());
-    say.say(app.has_route("POST", "/one/deep/x").to_string());
     say.as_there("plugins load in turn");
 }
 
@@ -194,18 +177,6 @@ async fn a_plugin_that_fails() {
     say.say(outcome(app.listen(LOCAL).await));
     say.say(outcome(app.close().await));
     say.as_there("a plugin that fails");
-
-    let (say, app) = (Say::default(), Fastify::default());
-    app.register(failing("no database"));
-    let s = say.clone();
-    app.after(move |e| async move {
-        s.say(format!("after {}", told(&e.unwrap())));
-        Ok(())
-    });
-    app.register(saying(&say, "goes on"));
-    say.say(outcome(app.ready().await));
-    say.say(app.inject("/").await.unwrap().status_code.to_string());
-    say.as_there("a plugin that fails, forgiven");
 
     let (say, app) = (Say::default(), Fastify::default());
     say.say(outcome(app.register(failing("no database")).await));
@@ -328,10 +299,8 @@ async fn too_late() {
     app.on_close(|_| async { Ok(()) });
     app.set_error_handler(|_, _, _| async { Ok(()) });
     four_oh_four(&app);
-    app.set_reply_serializer(|_, _| Ok(String::new()));
     app.decorate_request("late");
     text_parser(&app, "text/late");
-    app.remove_content_type_parser("text/late");
     app.remove_all_content_type_parsers();
     say.say(outcome(app.register(|_| async { Ok(()) }).await));
     say.as_there("too late");
@@ -369,22 +338,6 @@ async fn every_hook_of_a_life() {
 }
 
 #[rt::test]
-async fn a_listen_hook_that_fails_is_logged() {
-    let say = Say::default();
-    let app = Fastify::new(FastifyOptions { logger: logger(&say, |m| !m.contains("Server listening")), ..Default::default() });
-    let s = say.clone();
-    app.on_listen(move |_| {
-        s.say("one");
-        async { Err(Error::new("listened badly")) }
-    });
-    app.on_listen(saying(&say, "two"));
-    app.listen(LOCAL).await.unwrap();
-    turn().await;
-    app.close().await.unwrap();
-    say.as_there("a listen hook that fails");
-}
-
-#[rt::test]
 async fn closed_before_it_started() {
     let (say, app) = (Say::default(), Fastify::default());
     hooked(&app, "root", &say);
@@ -402,7 +355,7 @@ async fn listening_twice() {
     let (say, app) = (Say::default(), Fastify::default());
     let address = app.listen(LOCAL).await.unwrap();
     let port = app.server().port();
-    say.say((address == format!("http://127.0.0.1:{port}") && app.listening_origin() == Some(address)).to_string());
+    say.say((address == format!("http://127.0.0.1:{port}")).to_string());
     say.say(outcome(app.listen(LOCAL).await));
     let other = Fastify::default();
     let e = other.listen((port, "127.0.0.1")).await.unwrap_err();
@@ -418,17 +371,19 @@ async fn listening_twice() {
 
 #[rt::test]
 async fn a_port_alone_is_localhost() {
-    let app = Fastify::default();
+    let say = Say::default();
+    let app = Fastify::new(FastifyOptions { logger: logger(&say, |m| m.starts_with("Server listening")), ..Default::default() });
     app.register_websocket().await.unwrap();
     app.get("/", |_, _| async { Ok("yes") });
     let origin = app.listen(0).await.unwrap();
-    assert_eq!(app.listening_origin(), Some(origin));
     let port = app.server().port();
-    for address in app.addresses() {
-        let rt::net::Address::Tcp(at) = address else { panic!("{address:?}") };
-        assert_eq!(at.port, port);
-        let host = if at.address.contains(':') { format!("[{}]", at.address) } else { at.address };
-        let socket = WebSocket::new(&format!("ws://{host}:{port}/"), ClientOptions::default()).unwrap();
+    // Its log names every address it listens on.
+    let lines = say.0.borrow().clone();
+    let addresses: Vec<&str> = lines.iter().filter_map(|l| l.split(' ').find(|w| w.starts_with("http://"))).collect();
+    assert!(addresses.contains(&origin.as_str()), "{lines:?}");
+    for address in addresses {
+        assert!(address.ends_with(&format!(":{port}")), "{address}");
+        let socket = WebSocket::new(&address.replace("http:", "ws:"), ClientOptions::default()).unwrap();
         assert_eq!(socket.closed().await.0, 1005);
     }
     app.close().await.unwrap();
@@ -444,7 +399,6 @@ async fn a_unix_socket() {
     app.get("/who", |r, _| async move { Ok(json!({ "ip": r.ip(), "host": r.hostname() })) });
     let address = app.listen(ListenOptions { path: Some(path.clone()), ..Default::default() }).await.unwrap();
     say.say(address);
-    say.say(app.listening_origin().unwrap());
     let socket = connect(ConnectOptions { path: Some(path.clone()), ..Default::default() });
     let got: Rc<RefCell<Vec<u8>>> = Rc::default();
     let (kept, closed) = (got.clone(), Deferred::new());
@@ -594,11 +548,9 @@ async fn inject_says_who_asks() {
     let asks: Vec<Inject> = vec![
         "/x".into(),
         Inject::get("/x?a=1").query("b", "2 3").query("c", "ñ&"),
-        Inject::get("/x").cookie("a", "1").cookie("b", "a b;").header("cookie", "z=0"),
-        Inject::get("/x").cookie("a", "1"),
         Inject::get("http://example.com:8080/x?q=1"),
         Inject::get("http://example.com/x"),
-        Inject::get("/x").authority("me.example").remote_address("10.1.2.3"),
+        Inject::get("/x").remote_address("10.1.2.3"),
         Inject::get("/x").header("host", "mine").header("User-Agent", "test").header("X-Number", 3),
         post().payload(json!({ "a": "ñ" })),
         post().payload("plain").header("content-type", "text/x"),
@@ -616,15 +568,14 @@ async fn inject_says_who_asks() {
 async fn a_client_that_leaves() {
     let (say, app) = (Say::default(), Fastify::default());
     let (started, over) = (Deferred::<()>::new(), Deferred::<()>::new());
-    let (s, o) = (say.clone(), over.clone());
-    app.on_request_abort(move |r| {
-        s.say(format!("aborted {}", r.url()));
-        o.resolve(());
-        async { Ok(()) }
-    });
-    let (s, b) = (say.clone(), started.clone());
+    let (s, b, o) = (say.clone(), started.clone(), over.clone());
     app.on_request(move |r, _| {
         s.say(format!("request {}", r.url()));
+        let (s, o, raw) = (s.clone(), o.clone(), r.raw().clone());
+        r.raw().once_close(move || {
+            s.say(format!("closed, aborted {}", raw.aborted()));
+            o.resolve(());
+        });
         b.resolve(());
         async { Ok(()) }
     });
@@ -643,31 +594,6 @@ async fn a_client_that_leaves() {
     over.promise().await;
     app.close().await.unwrap();
     say.as_there("a client that leaves");
-}
-
-#[rt::test(paused)]
-async fn a_connection_that_stays_silent() {
-    let (say, app) = (Say::default(), Fastify::new(FastifyOptions { connection_timeout: 40, ..Default::default() }));
-    // A paused clock stands still while a blocking call runs: no silence passes before the request is in, and then all of it at once.
-    let (request_in, awaited) = std::sync::mpsc::channel::<()>();
-    let held = rt::runtime::blocking(move || {
-        _ = awaited.recv();
-        Ok(())
-    });
-    spawn(held).detach();
-    let s = say.clone();
-    app.on_timeout(move |r, _| {
-        s.say(format!("timeout {}", r.url()));
-        async { Ok(()) }
-    });
-    app.get("/never", move |_, _| {
-        _ = request_in.send(());
-        async { Ok(Payload::Pending) }
-    });
-    app.listen(LOCAL).await.unwrap();
-    say.say(exchange(app.server().port(), &get("/never", "")).await);
-    app.close().await.unwrap();
-    say.as_there("a connection that stays silent");
 }
 
 #[rt::test]
@@ -708,7 +634,8 @@ async fn a_reply_taken_over() {
         }
     };
     let (early, before, s) = (by_hand("early"), by_hand("before"), say.clone());
-    let options = RouteOptions::default().on_request(move |_, reply| std::future::ready(early(&reply)));
+    let mut options = RouteOptions::default();
+    options.hooks.on_request.push(handler(move |_, reply| std::future::ready(early(&reply))));
     app.get_with("/early", options, move |_, _| {
         s.say("not here");
         async { Ok(()) }

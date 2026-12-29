@@ -167,11 +167,6 @@ fn give(client: &Rc<Client>, options: DispatchOptions, handler: &Rc<dyn Handler>
 pub(super) fn check(o: &OriginOptions) -> Result<()> {
     let bad = |bad: bool, text: &str| if bad { Err(invalid_argument(text)) } else { Ok(()) };
     bad(o.keep_alive_timeout.is_some_and(|n| n <= 0), "invalid keepAliveTimeout")?;
-    bad(o.keep_alive_max_timeout.is_some_and(|n| n <= 0), "invalid keepAliveMaxTimeout")?;
     bad(o.headers_timeout.is_some_and(|n| n < 0), "headersTimeout must be a positive integer or zero")?;
-    bad(o.body_timeout.is_some_and(|n| n < 0), "bodyTimeout must be a positive integer or zero")?;
-    bad(
-        o.local_address.as_deref().is_some_and(|a| rt_process::net::is_ip(a) == 0),
-        "localAddress must be valid string IP address",
-    )
+    bad(o.body_timeout.is_some_and(|n| n < 0), "bodyTimeout must be a positive integer or zero")
 }

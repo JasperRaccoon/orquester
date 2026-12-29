@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/launch.ts
 //!
-//! Claude adapter: the SDK launch configuration (spec §4.4, §4.5 "Launch").
+//! Claude adapter: the SDK launch configuration.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts:4913-4965` (the whole `Options` object). T3's launch-arg
 //! strip and folded permission mode (`:4834-4838`, `:4886-4891`) are deliberately NOT ported: a registry row's `args` are the terminal
 //! launcher's flags and never reach a chat launch, so the permission mode is the runtime mode's alone and `effort` the model selection's
 //! alone.
 //!
-//! This module is pure so every row of §4.4's Claude column is a test (`launch_test.rs`) rather than something only a live CLI could show.
+//! This module is pure so every row of the Claude column is a test (`launch_test.rs`) rather than something only a live CLI could show.
 use super::models::{CLAUDE_OPTION_IDS, find_model, resolve_boolean_option, resolve_effort_level};
 use super::profile_launch::{CLAUDE_PROFILE_ENV, ClaudeProfileLaunch, ClaudeProfileLaunchContents, ClaudeProfileLaunchFiles};
 use super::questions::CLAUDE_QUESTION_PREVIEW_FORMAT;
@@ -27,7 +27,7 @@ use serde_json::json;
 use std::rc::Rc;
 
 /// Session-level instructions appended to the `claude_code` preset. **Model and effort are deliberately left out**: they change per turn,
-/// while this prompt is fixed for the life of the session (§4.5).
+/// while this prompt is fixed for the life of the session.
 const CLAUDE_RUNTIME_INSTRUCTIONS: &str = "You are running inside Orquester's agent chat, not a terminal. \
 Your output is rendered as structured chat rows: messages, reasoning, tool calls, \
 command output, diffs and subagent activity. There is no TUI and no alternate screen. \
@@ -35,7 +35,7 @@ Write normal prose and Markdown; do not draw boxes, spinners or ANSI art, \
 and do not ask the user to press a key. \
 File edits, commands and subagents work exactly as they do in the CLI.";
 
-/// §4.4, Claude's column. `approval-required` is deliberately **absent**: the mode is left undefined so gating is entirely `can_use_tool`.
+/// Claude's column. `approval-required` is deliberately **absent**: the mode is left undefined so gating is entirely `can_use_tool`.
 fn permission_mode_for(mode: RuntimeMode) -> Option<PermissionMode> {
     match mode {
         RuntimeMode::ApprovalRequired | RuntimeMode::Other(_) => None,
@@ -56,7 +56,7 @@ pub struct ClaudeQueryProfile {
 #[derive(Clone)]
 pub struct BuildClaudeQueryOptionsInput {
     pub cwd: String,
-    /// The registry-resolved `claude`, never the SDK's bundled copy (§10).
+    /// The registry-resolved `claude`, never the SDK's bundled copy.
     pub executable_path: String,
     /// The complete child env, built by `support/env.rs`, never a spread.
     pub env: Env,
@@ -73,27 +73,27 @@ pub struct BuildClaudeQueryOptionsInput {
     /// The catalogue the snapshot published, for per-model option gating.
     pub models: Vec<ProviderModel>,
     /// The thread's attachments dir, granted beside `cwd` as `[cwd, attachmentsDir]`: every attachment path the turn text names (inserted by
-    /// the composer, or listed in the adapter's `Attached files:` block) points into it (§4.1).
+    /// the composer, or listed in the adapter's `Attached files:` block) points into it.
     pub attachments_dir: String,
     pub can_use_tool: CanUseTool,
     pub on_user_dialog: Option<OnUserDialog>,
-    /// stderr is captured, not discarded (§3.1).
+    /// stderr is captured, not discarded.
     pub stderr: Option<OnStderr>,
     /// Resume an existing native session, or start a host-generated one.
     pub resume: Option<String>,
     /// A transcript uuid to resume at, set only by a rollback.
     pub resume_session_at: Option<String>,
     pub session_id: Option<String>,
-    /// The thread's `orquester` session-tool server and its instruction block (design 2026-10-14 §1.2, §1.4), present only when a toolkit is
+    /// The thread's `orquester` session-tool server and its instruction block, present only when a toolkit is
     /// registered. `session_tools.rs`.
     pub session_tools: Option<ClaudeSessionToolsLaunch>,
-    /// An Agent Profile chat (spec 2026-10-18 §6.1, `profile_launch.rs`) and where its launch files go. Absent = Global: the options are
+    /// An Agent Profile chat (`profile_launch.rs`) and where its launch files go. Absent = Global: the options are
     /// exactly what they were before profiles existed.
     pub profile: Option<ClaudeQueryProfile>,
-    /// boxes (spec 2026-10-19 §8.5): the CLI runs in a box. The SDK's spawn hook starts the command it built there
+    /// boxes: the CLI runs in a box. The SDK's spawn hook starts the command it built there
     /// (`boxes/claude_process.rs`), and `cwd`, `executable_path`, `env`, `attachments_dir` and the profile files above are already the BOX's.
     pub spawn_claude_code_process: Option<SpawnClaudeCodeProcess>,
-    /// boxes (spec 2026-10-19 §8.4): the account's own stdio servers bridged to the host, under their own names: a dynamic server replaces a
+    /// boxes: the account's own stdio servers bridged to the host, under their own names: a dynamic server replaces a
     /// same-named one of another scope.
     pub bridged_mcp_servers: Option<IndexMap<String, Doc>>,
 }
@@ -138,7 +138,7 @@ impl BuildClaudeQueryOptionsInput {
 #[derive(Clone)]
 pub struct BuiltClaudeQueryOptions {
     pub options: Options,
-    /// The session's base permission mode, restored after a plan turn: the runtime mode's (§4.4), or `Default` where Supervised leaves it
+    /// The session's base permission mode, restored after a plan turn: the runtime mode's, or `Default` where Supervised leaves it
     /// unset.
     pub base_permission_mode: PermissionMode,
     pub effort: Option<EffortLevel>,
@@ -184,7 +184,7 @@ fn parse_claude_integer(text: &str) -> f64 {
     }
     num::parse_int(value, 10)
 }
-/// The SDK options of one session (§4.4, §4.5).
+/// The SDK options of one session.
 pub fn build_claude_query_options(input: BuildClaudeQueryOptionsInput) -> BuiltClaudeQueryOptions {
     let selection = input.model_selection.as_ref();
     let model = find_model(&input.models, selection.map(|selection| selection.model.as_str()));
@@ -194,11 +194,11 @@ pub fn build_claude_query_options(input: BuildClaudeQueryOptionsInput) -> BuiltC
     let fast_mode = resolve_boolean_option(selection, model, CLAUDE_OPTION_IDS.fast_mode) == Some(true);
     let ultracode = resolve_boolean_option(selection, model, CLAUDE_OPTION_IDS.ultracode) == Some(true);
 
-    // The runtime mode is the ONLY authority (§4.4). A registry row's `--dangerously-skip-permissions` is the terminal launcher's and never
+    // The runtime mode is the ONLY authority. A registry row's `--dangerously-skip-permissions` is the terminal launcher's and never
     // reaches this function; `full-access` keeps its meaning through the `BypassPermissions` + `allow_dangerously_skip_permissions` pair below.
     let permission_mode = permission_mode_for(input.runtime_mode);
 
-    // Summaries are what §4.2's `reasoning_summary_text` carries; Claude never returns the raw chain of thought.
+    // Summaries are what the `reasoning_summary_text` carries; Claude never returns the raw chain of thought.
     let wants_thinking_summaries = thinking != Some(false);
 
     // The SDK deletes NODE_OPTIONS from the CLI's env (0.3.278 `sdk.mjs`), so the host's value (the plugins' tsc preload) reaches the CLI's
@@ -245,7 +245,7 @@ pub fn build_claude_query_options(input: BuildClaudeQueryOptionsInput) -> BuiltC
         let models: Doc = limits.iter().map(|(model, tokens)| (model.clone(), json!({ "autoCompactWindow": tokens }))).collect();
         settings.insert("modelSettings".into(), models.into());
     }
-    // Unified MCP §12.1: the daemon-pointing servers never connect in this chat, and a user server named `orquester` never races ours
+    // The daemon-pointing servers never connect in this chat, and a user server named `orquester` never races ours
     // (`session_tools.rs`). `deniedMcpServers` merges from every settings source, so the user's own denials stay.
     if let Some(tools) = &input.session_tools {
         settings.insert("deniedMcpServers".into(), json::to_value(&claude_denied_mcp_servers(&tools.deny)));
@@ -295,7 +295,7 @@ pub fn build_claude_query_options(input: BuildClaudeQueryOptionsInput) -> BuiltC
         path_to_claude_code_executable: Some(input.executable_path),
         system_prompt: Some(SystemPrompt::claude_code(Some(append))),
         // A profile chat drops the user source: no user CLAUDE.md, rules, skills, commands, agents, MCP servers, hooks or settings (its runtime
-        // settings come back through `settings`, §6.0). A managed profile without built-in tools (the Knowledge indexer) loads NO filesystem
+        // settings come back through `settings`). A managed profile without built-in tools (the Knowledge indexer) loads NO filesystem
         // settings (SDK isolation mode, `[]`): no CLAUDE.md walked up from its cwd (a `~/CLAUDE.md` above a `~/.orquester` appdir), no project
         // hooks or settings. Its own settings ride `settings`.
         setting_sources: Some(match profile {
@@ -307,11 +307,8 @@ pub fn build_claude_query_options(input: BuildClaudeQueryOptionsInput) -> BuiltC
         thinking: wants_thinking_summaries.then_some(ThinkingConfig::Adaptive { display: Some(ThinkingDisplay::Summarized) }),
         permission_mode,
         allow_dangerously_skip_permissions: (permission_mode == Some(PermissionMode::BypassPermissions)).then_some(true),
-        settings: match profile {
-            Some(profile) => Some(profile.files.settings.clone().into()),
-            None => (!settings.is_empty()).then(|| settings.into()),
-        },
-        // §4.5: `resume` (cursor uuid) **or** `session_id` (a fresh v4 uuid), never both: the CLI's behaviour with both is undefined. Enforced
+        settings: Some(profile.map_or_else(|| settings.into(), |profile| profile.files.settings.clone().into())),
+        // `resume` (cursor uuid) **or** `session_id` (a fresh v4 uuid), never both: the CLI's behaviour with both is undefined. Enforced
         // here, in the pure module the rows are tested against, rather than only in the caller.
         session_id: input.session_id.filter(|_| input.resume.is_none()),
         resume: input.resume,
@@ -330,11 +327,11 @@ pub fn build_claude_query_options(input: BuildClaudeQueryOptionsInput) -> BuiltC
         on_user_dialog: input.on_user_dialog,
         env: Some(env),
         // The attachments grant lets the agent read every attachment it does not get inline (a PDF, a CSV, a pasted-text file) at the absolute
-        // path the turn text names (§4.1), without an approval prompt. It is a leaf directory holding only attachment files.
+        // path the turn text names, without an approval prompt. It is a leaf directory holding only attachment files.
         additional_directories: Some(vec![input.cwd.clone(), input.attachments_dir]),
         cwd: Some(input.cwd),
-        // The only SDK-registered MCP server is the thread's own in-process `orquester` session-tool server (design 2026-10-14 §1.2): none
-        // without a registered toolkit. The daemon's terminal-shaped `/mcp` server stays out of scope (§2). `strict_mcp_config` stays unset so
+        // The only SDK-registered MCP server is the thread's own in-process `orquester` session-tool server: none
+        // without a registered toolkit. The daemon's terminal-shaped `/mcp` server stays out of scope. `strict_mcp_config` stays unset so
         // the user's own `.mcp.json` and user-scope servers keep loading as before.
         //
         // A profile chat sets `strict_mcp_config`: only `mcp_servers` and the `--mcp-config` file (the profile's servers, its plugins' lifted
@@ -347,11 +344,11 @@ pub fn build_claude_query_options(input: BuildClaudeQueryOptionsInput) -> BuiltC
         // A managed profile that works only through MCP tools (the Knowledge Graph indexer): no built-in tool (Bash, Read, Edit, Agent, Skill…)
         // is offered at all.
         tools: no_builtin_tools.then(|| Tools::List(vec![])),
-        // Session tools never raise an approval card (§1.3): each one is pre-approved by name in every permission mode (`session_tools.rs`).
+        // Session tools never raise an approval card: each one is pre-approved by name in every permission mode (`session_tools.rs`).
         allowed_tools: input.session_tools.as_ref().map(|tools| tools.allowed_tools.clone()),
         // ...and the turn-time hints that ride with them (a turn naming another chat).
         hooks: input.session_tools.as_ref().map(claude_session_tools_hooks),
-        // ...and the server-level rule of every denied server (§12.1): no tool of it reaches the model.
+        // ...and the server-level rule of every denied server: no tool of it reaches the model.
         disallowed_tools: input.session_tools.as_ref().map(|tools| claude_disallowed_tools(&tools.deny)).filter(|rules| !rules.is_empty()),
         extra_args: (!extra_args.is_empty()).then_some(extra_args),
         stderr: input.stderr,
@@ -368,7 +365,7 @@ pub fn build_claude_query_options(input: BuildClaudeQueryOptionsInput) -> BuiltC
     }
 }
 
-/// A profile chat's flag-tier settings (spec §6.0, §6.1): the account's carried runtime settings, then the chat's own keys (thinking, fast
+/// A profile chat's flag-tier settings: the account's carried runtime settings, then the chat's own keys (thinking, fast
 /// mode, …), then the recipe's: the recipe wins. `deniedMcpServers` is the one list merged rather than replaced: the user's
 /// server-command/URL denials (policy) and the session tools' denials both stay. Every plugin the account installed or the project enables is
 /// switched off; the profile's own load by path and are unaffected.
@@ -431,10 +428,9 @@ pub struct BuildClaudeProbeOptionsInput {
     pub env: Env,
     pub cwd: Option<String>,
     pub abort_controller: AbortController,
-    pub stderr: Option<OnStderr>,
 }
 
-/// The probe's options (§4.5 "Probe"). Every one of them matters: the probe fires every few minutes, so a `SessionStart` hook would run on
+/// The probe's options. Every one of them matters: the probe fires every few minutes, so a `SessionStart` hook would run on
 /// every health check, and an MCP connection would be opened for nothing.
 pub fn build_claude_probe_options(input: BuildClaudeProbeOptionsInput) -> Options {
     let mut env = input.env;
@@ -456,7 +452,7 @@ pub fn build_claude_probe_options(input: BuildClaudeProbeOptionsInput) -> Option
         strict_mcp_config: Some(true),
         env: Some(env),
         cwd: input.cwd,
-        stderr: Some(input.stderr.unwrap_or_else(|| Rc::new(|_| {}))),
+        stderr: Some(Rc::new(|_| {})),
         ..Default::default()
     }
 }

@@ -1,5 +1,5 @@
-// Catalog family module `usage` (get_usage) — plan Task 9 (unified MCP design 2026-10-15 §4 row 18, §4.1, ruling S9):
-// quota windows, cost by day or ISO week, and one chat session's tokens and cost.
+// Catalog family module `usage` (get_usage): quota windows, cost
+// by day or ISO week, and one chat session's tokens and cost.
 import { z } from "zod";
 import type { AgentAccountsResponse, ChatThreadUsageResponse, UsageResponse, UsageTokensResponse } from "@orquester/api";
 import { agentChatRoutes } from "@orquester/api/agent-chat";
@@ -16,7 +16,7 @@ const INCLUDES = ["quota", "cost", "session"] as const;
 const CHAT_AGENTS = ["grok", "opencode"] as const;
 type Include = (typeof INCLUDES)[number];
 
-/** `include` as given, else `session` when a sessionId is named, else `quota` (§4.1). */
+/** `include` as given, else `session` when a sessionId is named, else `quota`. */
 function includes(args: { include?: readonly Include[]; sessionId?: string }): Set<Include> {
   return new Set(args.include ?? (args.sessionId !== undefined ? ["session"] : ["quota"]));
 }
@@ -57,13 +57,12 @@ const getUsage = defineTool({
   async scope(args, { api }): Promise<ScopeClaim> {
     assertArgs(args);
     if (!includes(args).has("session") || args.sessionId === undefined) return { projects: [], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] };
-    // One session's usage is that session's metadata: its project is the target the gate classifies (§5.2).
+    // One session's usage is that session's metadata: its project is the target the gate classifies.
     const session = await requireChatSession(api, args.sessionId);
     const project = session.projectPath ? await canonicalProject(api, session.projectPath) : null;
     return { projects: project ? [project.canonical] : [], sessions: [args.sessionId], reads: "metadata", writes: false, causesTurnIn: [] };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, now, caller }) {
     assertArgs(args);
     const wanted = includes(args);
@@ -72,7 +71,7 @@ const getUsage = defineTool({
       const usage = expectOk<UsageResponse>(await api.request("GET", "/api/usage", args.refresh ? { query: { refresh: "1" } } : undefined));
       const accountsRes = await api.request("GET", "/api/agent-accounts");
       const accounts = accountsRes.status < 400 ? (accountsRes.body as AgentAccountsResponse).accounts ?? [] : [];
-      // Chat callers never see an account's email (§4.1).
+      // Chat callers never see an account's email.
       Object.assign(result, usageView(usage, accounts, now(), { withEmail: caller.kind === "external" }));
     }
     if (wanted.has("cost")) {
@@ -89,7 +88,7 @@ const getUsage = defineTool({
     if (wanted.has("session") && args.sessionId !== undefined) {
       await requireChatSession(api, args.sessionId);
       const snapshot = await readThread(api, args.sessionId);
-      result.session = sessionUsageView(snapshot, { resolveModel: await modelResolver(api, snapshot.head.adapter) });
+      result.session = sessionUsageView(snapshot, await modelResolver(api, snapshot.head.adapter));
     }
     return result;
   }

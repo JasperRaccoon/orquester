@@ -17,6 +17,7 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { WebSocket } from "ws";
+import { asRecord } from "@orquester/config/json";
 
 /** Where a VM's API answers on this machine, and its token (never logged, never in argv). */
 interface VphoneGuestEndpoint {
@@ -145,14 +146,10 @@ function abortError(): Error {
   return error;
 }
 
-function parseJson(body: Buffer): unknown {
+export function parseJson(body: Buffer): unknown {
   try {
     return JSON.parse(body.toString("utf8"));
   } catch {
     return null;
   }
-}
-
-export function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }

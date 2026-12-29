@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/failure-reason.ts
 //!
-//! Reading an account failure off a thread (workflows §5.4). The workflow engine's account failover must know "this
+//! Reading an account failure off a thread. The workflow engine's account failover must know "this
 //! account hit its usage limit" and "this account's login was refused" without matching message text: every adapter
 //! stamps `reason` (and, when the provider says, `resetsAt`) on the `runtime.error` / `runtime.warning` it raises, and
 //! ingestion carries both onto the persisted payload. This module is the one reader.

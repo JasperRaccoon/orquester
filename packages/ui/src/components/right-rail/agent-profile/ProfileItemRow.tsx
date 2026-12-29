@@ -9,7 +9,7 @@
  * row — with a Trust button where the agent offers one, and Copy path where
  * the fix is in a file; an inherited row names its owner in the badge and
  * offers "Manage in …" in the menu. An MCP server that reaches this Orquester's own `/mcp` carries a red "Disabled
- * inside Orquester chats" line (unified MCP design §12.1).
+ * inside Orquester chats" line.
  *
  * The row never shifts: the switch and the menu keep fixed widths (the menu's
  * place is held when it has nothing to offer), the badge shrinks before the
@@ -35,9 +35,9 @@ import { cn } from "../../../lib/cn";
 import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
-import { DropdownItem, DropdownLabel, DropdownSeparator } from "../../ui/dropdown";
-import { menuFocusIndex } from "../saved-prompts/SavedPromptItem";
-import { RailSwitch, railCardClass } from "../primitives";
+import { DropdownItem, DropdownLabel, DropdownSeparator, moveMenuFocus } from "../../ui/dropdown";
+import { Switch } from "../../ui/switch";
+import { railCardClass } from "../primitives";
 import { agentIcon } from "./AgentPicker";
 import { WarningLine } from "./InstructionsCard";
 import { DAEMON_POINTING_LABEL, daemonPointingTitle } from "./daemon-pointing.logic";
@@ -81,15 +81,6 @@ interface ProfileItemRowProps {
   onCancelConfirm: () => void;
 }
 
-/** Arrow keys, Home and End move between the menu's items (the menu promises them). */
-function moveMenuFocus(event: React.KeyboardEvent<HTMLElement>): void {
-  const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'));
-  const next = menuFocusIndex(event.key, items.length, items.indexOf(document.activeElement as HTMLElement));
-  if (next === null) return;
-  event.preventDefault();
-  items[next]?.focus();
-}
-
 export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
   const { item, variant } = props;
   const sheet = variant === "sheet";
@@ -128,7 +119,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
             !item.enabled && "opacity-55"
           )}
         >
-          {/* Clips, so a dock squeezed below its minimum never draws the badge over the switch. */}
+          {/* Clips, so a narrow panel never draws the badge over the switch. */}
           <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
             {item.locked ? (
               <span className="inline-flex shrink-0 text-neutral-500" title={disabledReason ?? "Locked"}>
@@ -157,9 +148,8 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
 
         {/* A span carries the reason: a disabled button shows no tooltip in every browser. */}
         <span className="inline-flex shrink-0" title={disabledReason ?? undefined}>
-          <RailSwitch
+          <Switch
             checked={item.enabled}
-            sheet={sheet}
             label={switchLabel(item)}
             title={disabledReason === null ? switchTitle(item) : undefined}
             disabled={disabledReason !== null}
@@ -182,6 +172,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
               </span>
             }
           >
+            {/* A phone draws the menu in a bottom sheet, which has no arrow keys of its own. */}
             <div role="none" onKeyDown={moveMenuFocus}>
               <DropdownItem
                 icon={item.editable ? <Pencil size={14} /> : <Info size={14} />}

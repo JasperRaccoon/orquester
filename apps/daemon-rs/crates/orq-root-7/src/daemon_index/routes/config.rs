@@ -1,6 +1,6 @@
 //! Health, server info, the daemon, app and remotes config, and the local shutdown.
 use super::{answer, body, end, given, on, refuse};
-use crate::daemon_index::config_files::{queue_daemon_config_write, read_app_config_file, read_remotes_file, sanitize_daemon_config, write_json_file};
+use crate::daemon_index::config_files::{queue_app_config_write, queue_daemon_config_write, read_app_config_file, read_remotes_file, sanitize_daemon_config, write_json_file};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::present;
 use fastify::{Payload, Reply, Request};
@@ -14,7 +14,7 @@ use orq_root_1::daemon_config::{hash_password, migrate_http_password};
 use orq_root_5::build_info::read_web_build;
 use rt::fs::MkdirOptions;
 use rt::json::Value;
-use rt::{Error, Result, console, fs, json, str16};
+use rt::{Result, console, fs, json, str16};
 use serde_json::json;
 use std::rc::Rc;
 
@@ -119,11 +119,12 @@ async fn put_daemon_config(ctx: Rc<ServerContext>, request: Request, reply: Repl
 
 async fn save_daemon_config(ctx: &ServerContext, body: &Value, http_patch: json::Map<String, Value>) -> Result<SaveOutcome> {
     let current = ctx.config.borrow().clone();
-    // A new plaintext password (when provided) is hashed; otherwise the existing hash stays. Plaintext is never persisted.
+    // A new plaintext password (when provided) is hashed; otherwise the existing hash stays. Plaintext is never persisted, so the config
+    // schema never sees it: its length is checked here.
     let password_hash = match http_patch.get("password").filter(|password| json::truthy(password)) {
         Some(Value::String(password)) if password == MASK => current.transports.http.password_hash.clone(),
-        Some(Value::String(password)) => Some(hash_password(password)?),
-        Some(password) => return Err(Error::new(format!("Illegal arguments: {}, string", json::type_of(password)))),
+        Some(Value::String(password)) if str16::len(password) >= 8 => Some(hash_password(password)?),
+        Some(_) => return Ok(Err(("INVALID_CONFIG", "The password needs at least 8 characters."))),
         None => current.transports.http.password_hash.clone(),
     };
     let mut http = json::to_value(&current.transports.http).as_object().cloned().unwrap_or_default();
@@ -170,7 +171,9 @@ async fn put_protect_archived(ctx: Rc<ServerContext>, request: Request, reply: R
         let persisted = match read_daemon_config(path, enabled).await {
             Ok(persisted) => persisted,
             Err(error) => {
-                console::error(&format!("Failed to read daemon config; refusing to overwrite it {error:?}"));
+                // A JSON error's message can quote the text, a hand-written password included.
+                let detail = if error.name() == "SyntaxError" { "not JSON".to_owned() } else { format!("{error:?}") };
+                console::error(&format!("Failed to read daemon config; refusing to overwrite it {detail}"));
                 return Ok(false);
             }
         };
@@ -199,20 +202,23 @@ async fn shutdown(ctx: Rc<ServerContext>, _request: Request, reply: Reply) -> Re
 }
 
 async fn put_app_config(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
+    let queued = ctx.clone();
+    match queue_app_config_write(async move { save_app_config(&queued, request.body_value().unwrap_or(Value::Null)).await }).await? {
+        Some(merged) => answer(&merged),
+        None => refuse(&reply, 400, "INVALID_CONFIG", "Invalid app config."),
+    }
+}
+
+/// Merge `update` onto app.json; `None` when the result is no app config. A write the disk refuses is an error with its reason, not the
+/// client's mistake.
+async fn save_app_config(ctx: &ServerContext, update: Value) -> Result<Option<AppConfig>> {
     let file = &ctx.resolved.app_config_file;
     let current = read_app_config_file(file).await;
     // The file as written, unknown fields included; a missing or unreadable one is the defaults.
     let raw = fs::read_file_to_string(file).await.and_then(|text| json::parse(&text)).unwrap_or_else(|_| json::to_value(&current));
-    match save_app_config(&ctx, &current, &raw, request.body_value().unwrap_or(Value::Null)).await {
-        Ok(merged) => answer(&merged),
-        Err(_) => refuse(&reply, 400, "INVALID_CONFIG", "Invalid app config."),
-    }
-}
-
-async fn save_app_config(ctx: &ServerContext, current: &AppConfig, raw: &Value, update: Value) -> Result<AppConfig> {
     // Field-wise per group, keeping what this build or the client does not know: an older client's `{agents}` lacks newer fields.
-    let update = apply_app_config_update(raw, &update)?;
-    write_json_file(&ctx.resolved.app_config_file, &Value::Object(update.stored)).await?;
+    let Ok(update) = apply_app_config_update(&raw, &update) else { return Ok(None) };
+    write_json_file(file, &Value::Object(update.stored)).await?;
     let merged = update.config;
     let (now, before) = (&merged.agents, &current.agents);
     // A usage-limit setting moved: armed chats follow at once (off disarms, on re-arms).
@@ -243,18 +249,15 @@ async fn save_app_config(ctx: &ServerContext, current: &AppConfig, raw: &Value, 
             rt::spawn(async move { agent_ssh.set_include_enabled(enabled).await }).detach();
         }
     }
-    Ok(merged)
+    Ok(Some(merged))
 }
 
 async fn put_remotes(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
-    let remotes = request.body_value().filter(Value::is_array).unwrap_or_else(|| json!([]));
-    let saved = async {
-        let parsed = parse_remotes_config(&json!({ "version": 1, "remotes": remotes }))?;
-        write_json_file(&ctx.resolved.remotes_file, &json::to_value(&parsed)).await?;
-        Ok::<_, Error>(parsed.remotes)
+    // A body that is no list is refused: read as an empty one it would erase every saved server.
+    let remotes = request.body_value().filter(Value::is_array);
+    let Some(parsed) = remotes.and_then(|remotes| parse_remotes_config(&json!({ "version": 1, "remotes": remotes })).ok()) else {
+        return refuse(&reply, 400, "INVALID_CONFIG", "Invalid remotes config.");
     };
-    match saved.await {
-        Ok(remotes) => answer(&remotes),
-        Err(_) => refuse(&reply, 400, "INVALID_CONFIG", "Invalid remotes config."),
-    }
+    write_json_file(&ctx.resolved.remotes_file, &json::to_value(&parsed)).await?;
+    answer(&parsed.remotes)
 }

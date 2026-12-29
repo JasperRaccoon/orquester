@@ -4,7 +4,7 @@ use orq_config_3::config_pkg::{KNOWLEDGE_ENTRY_FRONTMATTER_KEYS, KNOWLEDGE_ENTRY
 use rt::{Error, Result, json, str16};
 use yaml_js::{Object, Options, Value};
 
-/// `entries/<entryId>.md`: `---`, the YAML frontmatter, `---`, then the verbatim body. The frontmatter is a flat mapping (spec "Storage");
+/// `entries/<entryId>.md`: `---`, the YAML frontmatter, `---`, then the verbatim body. The frontmatter is a flat mapping;
 /// unknown keys are returned in `extra` and written back after the known ones.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParsedEntryFile {
@@ -152,8 +152,7 @@ pub fn render_mykg_input(meta: &KnowledgeEntryMeta, body: &str) -> String {
     if let Some(posted_at) = trimmed(&meta.posted_at) {
         parts.push(posted_at.to_owned());
     }
-    let title = rt::re!(r"\s+", "g").replace(&meta.title, " ");
-    let title = str16::trim(&title);
+    let title = str16::one_line(&meta.title);
     let title = if title.is_empty() { String::new() } else { format!("# {title}") };
     let header = parts.join(" · ");
     let sections: Vec<&str> = [header.as_str(), &title, str16::trim_end(body)].into_iter().filter(|part| !part.is_empty()).collect();

@@ -1,4 +1,4 @@
-// Catalog family module `step-report` (report_step_result) — spec 2026-11-10 §5.2, §8.
+// Catalog family module `step-report` (report_step_result).
 //
 // Chat audience only. Every chat sees it (there is no per-chat tool switch), but it succeeds only
 // for the current session of a running pass of an agent block that declared outcomes/outputs: the
@@ -7,11 +7,10 @@
 // workflow-owned chat has no Admin tier at all.
 import { z } from "zod";
 import { WORKFLOW_LIMITS, workflowRoutes, type ReportWorkflowStepResponse } from "@orquester/api";
-import { defineTool, MUTATING, type AnyOrquesterTool } from "../catalog/contract.ts";
-import { ToolError } from "../errors.ts";
+import { chatCaller, defineTool, MUTATING, type AnyOrquesterTool } from "../catalog/contract.ts";
 import { expectWorkflowOk } from "./workflow-preview.ts";
 
-/** What the agent reads back on success (§5.2): the tool does not end the turn itself. */
+/** What the agent reads back on success: the tool does not end the turn itself. */
 export const STEP_REPORT_RECORDED = "Recorded. End your turn now.";
 
 const reportStepResult = defineTool({
@@ -28,12 +27,11 @@ const reportStepResult = defineTool({
   audiences: ["chat"],
   toolset: "chat-extras",
   tier: "act",
-  // No project, session or turn: nothing for the gate to card (never an approval card, §5.2).
+  // No project, session or turn: nothing for the gate to card (never an approval card).
   scope: async () => ({ projects: [], sessions: [], reads: "none", writes: true, causesTurnIn: [] }),
   annotations: { ...MUTATING, idempotentHint: true, openWorldHint: false },
-  resultKind: "text",
   async run(args, { api, caller }) {
-    if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "report_step_result is a chat tool.");
+    chatCaller(caller, "report_step_result");
     const body = {
       ...(args.outcome !== undefined ? { outcome: args.outcome } : {}),
       summary: args.summary,

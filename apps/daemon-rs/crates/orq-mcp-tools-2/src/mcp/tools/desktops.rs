@@ -1,19 +1,18 @@
 //! Port of apps/daemon/src/mcp/tools/desktops.ts
 //!
-//! Catalog family module `desktops` (`get_desktops`, `control_desktop`, `desktop_action`): unified MCP design 2026-10-15 §4 rows
-//! 40–41, §4.1 (ruling S4); `desktop_action`: desktop agents spec 2026-11-10 §2.5. Both audiences, toolset `desktops`.
+//! Catalog family module `desktops` (`get_desktops`, `control_desktop`, `desktop_action`). Both
+//! audiences, toolset `desktops`.
 //!
-//! A desktop is a virtual X display on the daemon's host that GUI apps run in, shown to the user as a tab
-//! (docs/superpowers/specs/2026-09-30-desktop-tab-design.md §7.4). Every call is an in-process client of the daemon's desktop routes
-//! (`desktop_routes`) through `DaemonApi` only, so a desktop an agent opens appears in every client as the GUI's own would
-//! (`desktop.created`).
+//! A desktop is a virtual X display on the daemon's host that GUI apps run in, shown to the user as a tab.
+//! Every call is an in-process client of the daemon's desktop routes
+//! (`desktop_routes`) through `DaemonApi` only, so a desktop an agent opens
+//! appears in every client as the GUI's own would (`desktop.created`).
 //!
 //! Chat tiers: `open` and `launch_app` start processes on the host: Admin (`desktops`), with a card naming the command, the working
 //! directory and every env value in full (`desktop_preview.rs`); `stop_app`, `close_window` and `close` only stop things: Act. A
-//! desktop's project is its target (§5.2); a chat caller's `cwd` must lie inside a project (ruling S6). `desktop_action` (screen,
+//! desktop's project is its target; a chat caller's `cwd` must lie inside a project. `desktop_action` (screen,
 //! pointer, keys, clipboard) raises no card: Read for screenshot / wait / clipboard_get, Act otherwise.
 use super::desktop_preview::{DesktopPreviewAction, DesktopPreviewInput, DesktopPreviewTarget, agent_label, desktop_preview};
-use super::{own_project_ref, set};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AdminFamily, ChatImageMimeType, CreateDesktopRequest, DESKTOP_ACTION_KINDS, DESKTOP_CLIPBOARD_MAX_BYTES, DESKTOP_CONTROLLED_BY_USER_CODE,
@@ -24,16 +23,16 @@ use orq_api_5::api_pkg::{
     is_read_only_desktop_action,
 };
 use orq_config_3::config_pkg::{DESKTOP_MAX_HEIGHT, DESKTOP_MAX_WIDTH, DESKTOP_MIN_HEIGHT, DESKTOP_MIN_WIDTH};
-use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonDesktopCallOptions, DaemonMethod, DaemonRequestOptions, DaemonResponse};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, DaemonResponse};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, json_bytes};
-use orq_mcp_2::mcp::addressing::{caller_host_path, project_names_for, resolve_project};
+use orq_mcp_2::mcp::addressing::{caller_host_path, own_project_name, project_names_for, resolve_project};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier,
-    ToolAnnotations, ToolCaller, ToolResultKind, ToolRunResult, ToolSpec, define_tool,
+    ToolAnnotations, ToolCaller, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::path::resolve;
 use rt::{Result, re, str16};
 use serde::{Deserialize, Serialize};
@@ -45,7 +44,7 @@ const LOG_RESULT_BYTES: i64 = 50_000;
 /// The most of the daemon's install hint an error quotes.
 const MAX_HINT_CHARS: i64 = 500;
 /// The chat row's summary cap (`DesktopToolReference::summary`, one line), in code points.
-const REF_SUMMARY_MAX: usize = 200;
+const REF_SUMMARY_MAX: i64 = 200;
 
 const NOT_FOUND_HINT: &str = " get_desktops shows the desktops with their apps and windows.";
 
@@ -62,10 +61,6 @@ fn error_hint(code: &str) -> &'static str {
         DESKTOP_NOT_RUNNING_CODE => " get_desktops {desktopId} shows its status.",
         _ => "",
     }
-}
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 /// A failed desktop route as a [`ToolError`]: the daemon's code passes through ([`daemon_error`]), a hint appended. A 409
@@ -154,7 +149,7 @@ fn project_path_of(desktop: &Value) -> String {
 /// `project` resolved to the path desktops are keyed by; a chat caller naming none means its own (`None`: none).
 async fn project_of(project: Option<&str>, ctx: &ScopeContext) -> Result<Option<String>> {
     let caller = ctx.caller.thread();
-    let Some(r#ref) = project.map(str::to_owned).or_else(|| own_project_ref(caller)) else { return Ok(None) };
+    let Some(r#ref) = project.map(str::to_owned).or_else(|| own_project_name(caller)) else { return Ok(None) };
     Ok(Some(resolve_project(&*ctx.api, &r#ref, caller).await?.path))
 }
 
@@ -203,7 +198,6 @@ fn get_desktops() -> AnyOrquesterTool {
         toolset: ToolsetId::Desktops,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: GetArgs, ctx: ScopeContext| {
         if args.app_id.is_some() && args.desktop_id.is_none() {
@@ -214,7 +208,7 @@ fn get_desktops() -> AnyOrquesterTool {
         }
         if let Some(desktop_id) = &args.desktop_id {
             let desktop = find_desktop(&*ctx.api, desktop_id).await?;
-            // An app's output is content (§5.2), like a tool's output.
+            // An app's output is content, like a tool's output.
             let reads = if args.app_id.is_some() { ScopeReads::Content } else { ScopeReads::Metadata };
             return Ok(ScopeClaim { projects: vec![project_path_of(&desktop)], reads, ..Default::default() });
         }
@@ -307,13 +301,9 @@ struct ControlArgs {
 
 /// The fields a call gives beside its action and the desktop every action names, in the input's order.
 fn given_fields(args: &impl Serialize) -> Map<String, Value> {
-    match json::to_value(args) {
-        Value::Object(mut given) => {
-            json::delete(&mut given, "action");
-            given
-        }
-        _ => Map::new(),
-    }
+    let mut given = object_of(args);
+    json::delete(&mut given, "action");
+    given
 }
 
 /// The fields an action takes: required, then allowed.
@@ -438,12 +428,11 @@ fn control_desktop() -> AnyOrquesterTool {
         tier: PerCall::by(|args: &ControlArgs, _| if matches!(args.action, Action::Open | Action::LaunchApp) { Tier::Admin } else { Tier::Act }),
         // Launching an app runs anything, so no closed world; stop and close destroy unsaved work.
         annotations: ToolAnnotations { read_only_hint: Some(false), destructive_hint: Some(true), idempotent_hint: Some(false), open_world_hint: None },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ControlArgs, ctx: ScopeContext| {
         check_action(&args, ctx.caller.is_external())?;
         let (project_path, _) = target_of(&args, &ctx).await?;
-        // Ruling S6: a chat caller's working directory must lie inside a project.
+        // A chat caller's working directory must lie inside a project.
         let paths = args.cwd.as_deref().map(|cwd| Ok::<_, rt::Error>(vec![cwd_in(ctx.caller.thread(), &project_path, cwd)?])).transpose()?;
         Ok(ScopeClaim { projects: vec![project_path], writes: true, paths, ..Default::default() })
     };
@@ -475,7 +464,6 @@ async fn control_approval(args: ControlArgs, ctx: ScopeContext) -> Result<Approv
 }
 
 async fn run_control_desktop(args: ControlArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    check_action(&args, ctx.caller.is_external())?;
     let api = &*ctx.api;
     // A Windows box chat's cwd (`C:\orq\…`, `sub\dir`) goes as the host path its scope claimed; any other caller's as given.
     let cwd = match (&args.cwd, ctx.caller.thread().filter(|caller| caller.box_paths.is_some())) {
@@ -690,11 +678,7 @@ fn desktop_ref(desktop: &Value, result: &Value) -> DesktopToolReference {
     let text = |value, path: &[&str]| json::get_str(value, path).map(str::to_owned);
     let summary = json::get_str(result, &["summary"]).unwrap_or_default();
     let line = re!(r"[\u0000-\u001f\u007f\u2028\u2029\s]+", "g").replace(summary, " ");
-    let mut line = str16::trim(&line).to_owned();
-    if let Some((cut, _)) = line.char_indices().nth(REF_SUMMARY_MAX - 1).filter(|_| line.chars().count() > REF_SUMMARY_MAX) {
-        line.truncate(cut);
-        line.push('…');
-    }
+    let line = clip_text(str16::trim(&line), REF_SUMMARY_MAX);
     DesktopToolReference {
         desktop_id: text(desktop, &["id"]).unwrap_or_default(),
         project_path: project_path_of(desktop),
@@ -754,7 +738,6 @@ fn desktop_action() -> AnyOrquesterTool {
         tier: PerCall::by(|args: &DesktopActionArgs, _| if is_read_only_desktop_action(args.action) { Tier::Read } else { Tier::Act }),
         // Input can do anything an app lets a person do.
         annotations: ToolAnnotations { read_only_hint: Some(false), destructive_hint: Some(true), idempotent_hint: Some(false), open_world_hint: None },
-        result_kind: ToolResultKind::Image,
     };
     let scope = async |args: DesktopActionArgs, ctx: ScopeContext| {
         check_desktop_action(&args)?;
@@ -771,14 +754,13 @@ fn desktop_action() -> AnyOrquesterTool {
 }
 
 async fn run_desktop_action(args: DesktopActionArgs, ctx: CallContext) -> Result<ToolRunResult> {
-    check_desktop_action(&args)?;
     let api = &*ctx.api;
     let desktop = find_desktop(api, &args.desktop_id).await?;
     let desktop_id = json::get_str(&desktop, &["id"]).unwrap_or_default();
     let request = action_request(args, actor_of(&ctx.caller));
     // Abortable where the daemon offers it: the call going away ends a wait and stops a long type.
     let answer = match api.optional().desktop_action {
-        Some(act) => act(desktop_id.to_owned(), request, DaemonDesktopCallOptions { principal: None, signal: Some(ctx.signal.clone()) }).await?,
+        Some(act) => act(desktop_id.to_owned(), request, DaemonOperationOptions { principal: None, signal: Some(ctx.signal.clone()) }).await?,
         None => {
             let opts = DaemonRequestOptions { body: Some(json::to_value(&request)), ..Default::default() };
             api.request(DaemonMethod::Post, &desktop_routes::actions(desktop_id), opts).await?

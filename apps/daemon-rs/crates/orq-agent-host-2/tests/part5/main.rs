@@ -1,5 +1,5 @@
-//! The orchestrator's tests on the kit, group 5: Agent Profiles, provider snapshots, the §3.3 reconcile, resumed history, retiring hosts and the
-//! session binding.
+//! The orchestrator's tests on the kit, group 5: Agent Profiles, provider snapshots, the reconcile, resumed history, retiring hosts and
+//! the session binding.
 mod kit;
 mod profile_test;
 mod provider_snapshots_test;

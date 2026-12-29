@@ -1,5 +1,5 @@
 /**
- * Thread lineage — Claude's native fork (spec 2026-10-14 §6): the SDK's
+ * Thread lineage — Claude's native fork: the SDK's
  * `forkSession`, cut by turn id through the rewind planner, against a fake
  * history reader.
  */

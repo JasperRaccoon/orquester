@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/workflow-history.ts
 //!
-//! Claude adapter: a resumed thread's `Workflow` runs, read back from what the CLI left on disk (spec §4.1 `readThread`, fixtures README
+//! Claude adapter: a resumed thread's `Workflow` runs, read back from what the CLI left on disk (`readThread`, fixtures README
 //! observation 24).
 //!
 //! A resume replays nothing onto the stream, and the transcript holds only the `Workflow` call and its launch text: the run's roster and its
@@ -118,18 +118,13 @@ fn parse_workflow_launch_text(text: &str) -> Option<WorkflowLaunchText> {
     Some(WorkflowLaunchText { task_id, run_id, summary: field(rt::re!(r"(?:^|\s)Summary:[ \t]*([^\n]+)")) })
 }
 
-fn is_contained(parent: &str, child: &str) -> bool {
-    let relative = path::relative(parent, child);
-    relative != ".." && !relative.starts_with("../") && !path::is_absolute(&relative)
-}
-
 async fn try_read_bounded(file: String, max_bytes: usize, session_dir: &str, projects_dir: &str) -> Result<Option<String>> {
     let paths = [projects_dir.to_owned(), session_dir.to_owned(), file];
     let real = rt::promise::all(paths.map(|path| async move { fs::realpath(&path).await })).await?;
     let [projects_root, root, target] = real.as_slice() else {
         return Ok(None);
     };
-    if !is_contained(projects_root, root) || !is_contained(root, target) {
+    if !path::is_inside(projects_root, root) || !path::is_inside(root, target) {
         return Ok(None);
     }
     // Read the verified target through one handle. O_NOFOLLOW rejects a final component swapped for a link between realpath and open.
@@ -212,7 +207,7 @@ fn agents_from_journal(journal: &[Value]) -> Vec<WorkflowAgentEntry> {
                 known.state = if returned { "done" } else { "error" }.to_owned();
                 if returned && let Some(result) = entry.get("result") {
                     let text = result.as_str().map_or_else(|| json::stringify(result), str::to_owned);
-                    known.result_preview = Some(str16::slice(&text, 0, 2000).into_owned());
+                    known.result_preview = Some(text[..str16::byte_index(&text, 2000)].to_owned());
                 }
             }
             _ => {}

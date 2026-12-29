@@ -1,5 +1,5 @@
 /**
- * A gate's decision card (spec 2026-11-10 §6.4), the one every surface shows —
+ * A gate's decision card, the one every surface shows —
  * the gate's block on the run canvas, the block's run details, the workflow's
  * rail row and a phone's bottom sheet: the question, its details (Markdown;
  * folded where the card shares a narrow list), one row per choice in its
@@ -30,7 +30,8 @@ import { TOOL_APPROVAL_KEYBOARD_GUARD_MS } from "@orquester/api/agent-chat";
 import type { WorkflowGateChoiceColor, WorkflowGateChoiceView, WorkflowGateState } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
-import { formatAgo } from "../../../lib/workflows/format";
+import { isComposingKey } from "../../../lib/ime";
+import { relativeTime } from "../../../lib/relative-time";
 import { commentRule, gateDeciderNote, type ChoiceDestination } from "../../../lib/workflows/gates";
 import { formatClock } from "../../../lib/workflows/run-view";
 import { toolApprovalClickGuarded } from "../../agent-chat/banners/banner-model";
@@ -50,7 +51,7 @@ export interface GateDecisionCardProps {
   title: string;
   /** Where each choice leads, by choice id (`gateChoiceDestinations`); a missing one shows no destination. */
   destinations: Readonly<Record<string, ChoiceDestination>>;
-  /** Names the workflow (the rail card and the sheet, where the run is not on screen). */
+  /** The gate's block name, where the block is not on screen (rail card, sheet, runs mode). */
   context?: string;
   variant: GateCardVariant;
   now: number;
@@ -180,7 +181,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
   };
 
   const deciderNote = gateDeciderNote(gate);
-  const asked = formatAgo(gate.openedAt, now);
+  const asked = relativeTime(gate.openedAt, now);
   const until = gate.phase === "person" && gate.phaseDeadlineAt ? formatClock(gate.phaseDeadlineAt, now) : "";
   /** In a rail row, whose own dot already says it wants the user. */
   const inRow = variant === "docked" && context !== undefined;
@@ -320,6 +321,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
             onChange={(event) => setComment(event.target.value)}
             onKeyDown={(event) => {
               event.stopPropagation();
+              if (isComposingKey(event)) return;
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
                 event.preventDefault();
                 if (!event.repeat && !keyboardGuarded()) submitComment();

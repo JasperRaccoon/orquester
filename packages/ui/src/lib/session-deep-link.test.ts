@@ -12,7 +12,7 @@ import {
   subscribeSessionDeepLink,
   takeSessionDeepLink
 } from "./session-deep-link.ts";
-import type { ProjectSummary, SessionSummary, WorkspaceSummary } from "../types/index.ts";
+import type { ProjectSummary, SessionSummary, WorkspaceSummary } from "@orquester/api";
 
 const ID = "3f2c1a9e-8b7d-4c6e-9f00-112233445566";
 

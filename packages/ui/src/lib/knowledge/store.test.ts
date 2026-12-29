@@ -19,6 +19,7 @@ import {
   createKnowledgeGraph,
   deleteKnowledgeCollection,
   deleteKnowledgeGraph,
+  isMissingRoute,
   selectKnowledgeGraph,
   type KnowledgeGraphsApi,
   knowledgeStore,
@@ -33,22 +34,7 @@ import {
   type KnowledgeApi
 } from "./store.ts";
 import { collection, collections, event, flush, graph, graphs, legalGraph, status } from "./fixtures.test-helpers.ts";
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+import { type Deferred, deferred } from "../deferred.test-helpers.ts";
 
 /** A fake whose reads answer from queues of deferreds (or at once with `auto`). */
 function fakeApi(id = "c1") {
@@ -333,6 +319,30 @@ describe("the knowledge store with several graphs", () => {
     assert.equal(state().graphId, LEGAL);
   });
 
+  it("a collections read still in flight for the graph shown before neither reads again nor ends the shown graph's run", async () => {
+    const fake = graphsApi();
+    await loadKnowledge(fake.api);
+    const reads: { graphId: string | null | undefined; answer: Deferred<KnowledgeCollectionsResponse> }[] = [];
+    fake.api.listKnowledgeCollections = ((_signal?: AbortSignal, graphId?: string | null) => {
+      const answer = deferred<KnowledgeCollectionsResponse>();
+      reads.push({ graphId, answer });
+      return answer.promise;
+    }) as KnowledgeGraphsApi["listKnowledgeCollections"];
+    void loadKnowledgeCollections(fake.api);
+    const shown = selectKnowledgeGraph(fake.api, LEGAL);
+    const again = loadKnowledgeCollections(fake.api);
+    reads[0]!.answer.resolve(collections());
+    await flush();
+    assert.deepEqual(reads.map((read) => read.graphId), [MAIN, LEGAL]);
+
+    reads[1]!.answer.resolve(collections([collection({ name: "Contracts" })]));
+    await flush();
+    assert.deepEqual(reads.map((read) => read.graphId), [MAIN, LEGAL, LEGAL], "the read asked for meanwhile is the shown graph's");
+    reads[2]!.answer.resolve(collections([collection({ name: "Bylaws" })]));
+    await Promise.all([shown, again]);
+    assert.deepEqual(state().collections?.collections.map((c) => c.name), ["Bylaws"]);
+  });
+
   it("another graph's events never touch what is shown; they only refresh its line in the list", async () => {
     const fake = graphsApi();
     await loadKnowledge(fake.api);
@@ -420,5 +430,31 @@ describe("the knowledge store with several graphs", () => {
     // Its events (which name no graph) are that knowledge base's.
     applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_STATUS_EVENT, status({ entries: 5 })));
     assert.equal(state().status?.entries, 5);
+  });
+
+  it("keeps why the graphs could not be read, and clears it with the next good read", async () => {
+    const fake = graphsApi();
+    const read = fake.api.listKnowledgeGraphs;
+    const failure = Object.assign(new Error("Internal"), { status: 500 });
+    fake.api.listKnowledgeGraphs = async () => {
+      throw failure;
+    };
+    await assert.rejects(loadKnowledge(fake.api), failure);
+    assert.equal(state().graphsError, failure);
+    assert.equal(state().status?.entries, 2, "the default graph is shown meanwhile");
+    fake.api.listKnowledgeGraphs = read;
+    await loadKnowledge(fake.api);
+    assert.equal(state().graphsError, null);
+    assert.equal(state().graphId, MAIN);
+  });
+
+  it("knows a daemon without the route from a refusal of its own", () => {
+    assert.equal(isMissingRoute({ status: 404, body: { message: "Route GET:/api/knowledge/similarity-graph not found", error: "Not Found", statusCode: 404 } }), true);
+    assert.equal(isMissingRoute({ status: 404 }), true);
+    assert.equal(isMissingRoute({ status: 404, body: { code: "KNOWLEDGE_NOT_FOUND", message: "x" } }), false);
+    assert.equal(isMissingRoute({ status: 404, body: { error: { code: "KNOWLEDGE_UNKNOWN_COLLECTION" } } }), false);
+    assert.equal(isMissingRoute({ status: 500, body: {} }), false);
+    assert.equal(isMissingRoute(new Error("offline")), false);
+    assert.equal(isMissingRoute(null), false);
   });
 });

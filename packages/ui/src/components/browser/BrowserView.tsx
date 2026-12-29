@@ -5,6 +5,7 @@ import {
 import type { BrowserPickPayload, BrowserStateMessage, BrowserSummary } from "@orquester/api";
 import { useAppStore } from "../../store/app";
 import { useIsDesktop, useMediaQuery } from "../../hooks";
+import { useHiddenInputText } from "../../hooks/use-hidden-input-text";
 import { cn } from "../../lib/cn";
 import { PANE_BAR_LINE } from "../files/pane-bar";
 import { ScreenState } from "../desktop/ScreenState";
@@ -27,10 +28,14 @@ function modifiersOf(e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; s
   return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 }
 
+/** A character typed with AltGr, which some browsers report as Ctrl and Alt held: text, not a chord. */
+function isAltGrText(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "getModifierState">): boolean {
+  return e.key.length === 1 && e.ctrlKey && e.altKey && e.getModifierState("AltGraph");
+}
+
 export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }> = ({ browser, active }) => {
   const api = useAppStore((s) => s.api);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
   const hiddenInputRef = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<BrowserStateMessage | null>(null);
   const [urlDraft, setUrlDraft] = useState(browser.url === "about:blank" ? "" : browser.url);
@@ -46,6 +51,8 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
   const [picks, setPicks] = useState<BrowserPickPayload[]>([]);
   const [zoom, setZoom] = useState({ scale: 1, tx: 0, ty: 0 });
   const gesture = useRef<{ dist: number; scale: number; tx: number; ty: number; cx: number; cy: number } | null>(null);
+  /** The page has an open touch: a "start" was sent and neither its "end" nor its "cancel". */
+  const pageTouch = useRef(false);
   const devtoolsUrl = useMemo(() => api?.buildDevtoolsUrl(browser.id) ?? null, [api, browser.id]);
   const [devtoolsOpen, setDevtoolsOpen] = useState(false);
   const [devtoolsSplit, setDevtoolsSplit] = useState<number>(loadDevtoolsSplit);
@@ -188,8 +195,14 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
   const overChrome = (e: React.TouchEvent) => (e.target as Element).closest("[data-browser-chrome]") !== null;
 
   // Touch: 1 finger → forwarded taps/drags; 2 fingers → client-side pinch/pan.
+  const cancelPageTouch = () => {
+    if (pageTouch.current) send?.({ t: "touch", id: browser.id, kind: "cancel", points: [] });
+    pageTouch.current = false;
+  };
   const onTouchStart = (e: React.TouchEvent) => {
     if (overChrome(e)) return;
+    // A second finger makes it a pinch: the first one's touch must not become a tap on the page.
+    if (e.touches.length > 1) cancelPageTouch();
     if (e.touches.length === 2) {
       const [a, b] = [e.touches[0], e.touches[1]];
       gesture.current = {
@@ -199,9 +212,12 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
       };
       return;
     }
+    if (e.touches.length !== 1) return;
     const t = e.touches[0];
-    const p = t && toPage(t.clientX, t.clientY);
-    if (p && send) send({ t: "touch", id: browser.id, kind: "start", points: [p] });
+    const p = toPage(t.clientX, t.clientY);
+    if (!p || !send) return;
+    pageTouch.current = true;
+    send({ t: "touch", id: browser.id, kind: "start", points: [p] });
   };
   const onTouchMove = (e: React.TouchEvent) => {
     if (overChrome(e)) return;
@@ -214,6 +230,7 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
       setZoom({ scale, tx: g.tx + cx - g.cx, ty: g.ty + cy - g.cy });
       return;
     }
+    if (!pageTouch.current) return;
     const t = e.touches[0];
     const p = t && toPage(t.clientX, t.clientY);
     if (p && send) send({ t: "touch", id: browser.id, kind: "move", points: [p] });
@@ -225,26 +242,25 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
       if (zoom.scale <= 1.02) setZoom({ scale: 1, tx: 0, ty: 0 });
       return;
     }
+    if (!pageTouch.current) return;
+    pageTouch.current = false;
     send?.({ t: "touch", id: browser.id, kind: "end", points: [] });
     hiddenInputRef.current?.focus({ preventScroll: true });
   };
+  const onTouchCancel = () => {
+    gesture.current = null;
+    cancelPageTouch();
+  };
 
-  // Native listeners, NOT React synthetic handlers: React's onBeforeInput is
-  // a polyfill without InputEvent.inputType, which silently dropped Android
-  // IME text (soft-keyboard letters produce no real keydowns — only
-  // input/composition events carry them). This mirrors xterm.js's helper
-  // textarea — the one input path proven on Android by this app's own
-  // terminals: read the field's VALUE on 'input', track composition
-  // natively, forward as insertText, and clear after every forward so
-  // Backspace always hits the empty-field real-keydown path.
+  useHiddenInputText(hiddenInputRef, (text) => channel?.send({ t: "insertText", id: browser.id, text }));
+
   useEffect(() => {
     const el = hiddenInputRef.current;
     if (!el || !channel) return;
-    let composing = false;
     const key = (kind: "down" | "up") => (e: KeyboardEvent) => {
       if (e.key === "Unidentified" || e.keyCode === 229) return; // IME noise
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") return; // paste chord
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) return; // text → 'input' event
+      if ((e.key.length === 1 && !e.ctrlKey && !e.metaKey) || isAltGrText(e)) return; // text → 'input' event
       e.preventDefault();
       channel.send({
         t: "key", id: browser.id, kind, key: e.key, code: e.code,
@@ -255,34 +271,11 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
     };
     const down = key("down");
     const up = key("up");
-    const input = (e: Event) => {
-      if (composing || (e as InputEvent).isComposing) return;
-      if (el.value) {
-        channel.send({ t: "insertText", id: browser.id, text: el.value });
-        el.value = "";
-      }
-    };
-    const compStart = () => { composing = true; };
-    const compEnd = (e: CompositionEvent) => {
-      composing = false;
-      const text = e.data || el.value;
-      if (text) channel.send({ t: "insertText", id: browser.id, text });
-      el.value = "";
-    };
-    const blur = () => { el.value = ""; composing = false; };
     el.addEventListener("keydown", down);
     el.addEventListener("keyup", up);
-    el.addEventListener("input", input);
-    el.addEventListener("compositionstart", compStart);
-    el.addEventListener("compositionend", compEnd);
-    el.addEventListener("blur", blur);
     return () => {
       el.removeEventListener("keydown", down);
       el.removeEventListener("keyup", up);
-      el.removeEventListener("input", input);
-      el.removeEventListener("compositionstart", compStart);
-      el.removeEventListener("compositionend", compEnd);
-      el.removeEventListener("blur", blur);
     };
   }, [channel, browser.id]);
 
@@ -302,6 +295,8 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
     // insertText from onPaste.
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") return;
     e.preventDefault();
+    const altGrText = isAltGrText(e);
+    const modifiers = modifiersOf(altGrText ? { altKey: false, ctrlKey: false, metaKey: e.metaKey, shiftKey: e.shiftKey } : e);
     send({
       t: "key", id: browser.id, kind, key: e.key, code: e.code,
       // keyCode → CDP windowsVirtualKeyCode: without it Backspace/Delete/
@@ -309,10 +304,10 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
       // to produce a submit/newline (no char event fires for it below).
       keyCode: e.keyCode || undefined,
       text: kind === "down" && e.key === "Enter" ? "\r" : undefined,
-      modifiers: modifiersOf(e)
+      modifiers
     });
-    if (kind === "down" && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
-      send({ t: "key", id: browser.id, kind: "char", key: e.key, code: e.code, text: e.key, modifiers: modifiersOf(e) });
+    if (kind === "down" && e.key.length === 1 && (altGrText || !e.ctrlKey) && !e.metaKey) {
+      send({ t: "key", id: browser.id, kind: "char", key: e.key, code: e.code, text: e.key, modifiers });
     }
   };
 
@@ -332,7 +327,6 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
   // An empty tab offers the addresses it knows before the field is even touched.
   useEffect(() => {
     if (active && channel && blankPage) loadSuggestions();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, channel, blankPage, browser.projectPath]);
 
   // Keyed on the EVENT-DRIVEN browser.status prop (not the frame-subscription
@@ -479,9 +473,9 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
       )}
 
       <div ref={rowRef} className="flex min-h-0 flex-1">
-        <div ref={wrapRef}
+        <div
           className={cn("relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden", devtoolsFullscreen && "hidden")}
-          onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
+          onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}>
         {!channel ? (
           // No screencast transport (e.g. the desktop unix socket): the browser
           // record exists on the daemon but no frames can stream, so explain
@@ -494,7 +488,7 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
         ) : (state?.status === "crashed" || state?.status === "error") && vmStartingText(browser) === null ? (
           <ScreenState
             icon={<TriangleAlert size={24} strokeWidth={1.6} className="text-danger" />}
-            title={state.status === "crashed" ? "Browser crashed" : "Browser failed to start"}
+            title={state.status === "crashed" ? "Browser crashed" : "This page could not be opened"}
             description={state.status === "crashed" ? "Relaunching opens the same page again." : undefined}
             detail={state.status === "crashed" ? null : browser.errorMessage}
             action={

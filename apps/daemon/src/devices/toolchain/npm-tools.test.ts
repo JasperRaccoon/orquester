@@ -1,23 +1,16 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
 import type { ExecFn } from "../android/exec.ts";
+import { withTempDir } from "../testing.ts";
 import { downloadPinned, type DownloadFn } from "./download.ts";
 import { BOX_TOOLS_LOCK, INSTALL_SENTINEL, installNpmTool, isToolInstalled, pruneToolVersions, toolDir, toolLock } from "./npm-tools.ts";
 import { DEVICE_TOOL_VERSIONS } from "./index.ts";
 
-async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-devices-npm-"));
-  try {
-    await run(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
+const withDir = (run: (dir: string) => Promise<void>) => withTempDir("orq-devices-npm-", run);
 
 /** `npm ci` that "installs" the lock's package entry module into the prefix; `fail` makes it exit 1. */
 function fakeNpm(calls: string[][], options: { fail?: boolean } = {}): ExecFn {

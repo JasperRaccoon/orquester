@@ -1,10 +1,11 @@
+import { isRecord } from "@orquester/config/json";
 import { readVoicePreferences, type VoicePreferences } from "./voice/preferences";
 import { defaultRuntimeModeFor, RUNTIME_MODES, type AgentRuntimeMode } from "@orquester/api";
 
 import type { FollowUpBehavior } from "./agent-chat/queue.logic";
 
 /**
- * Client-local agent-chat preferences (spec §7.4, §4.6.7).
+ * Client-local agent-chat preferences.
  *
  * Per **device**, not per daemon: "Enter sends / Enter queues" and "list skills
  * under `/`" are how one person likes the composer to behave, and the
@@ -16,15 +17,6 @@ import type { FollowUpBehavior } from "./agent-chat/queue.logic";
  * output never reaches typed code: a blob written by an older bundle outlives
  * every deploy (see `lib/app-config.ts`, `lib/view-mode.ts`).
  */
-
-/**
- * Which of send/queue a plain Enter performs while a turn is running (§7.4).
- *
- * Re-exported, not re-declared: the queue logic owns the union because it is
- * the module that acts on it, and the composer re-exports the same one. Three
- * structurally-identical copies is how they silently diverge.
- */
-export type { FollowUpBehavior } from "./agent-chat/queue.logic";
 
 export interface ChatPrefs {
   voice?: VoicePreferences;
@@ -60,7 +52,7 @@ function isRuntimeMode(value: unknown): value is AgentRuntimeMode {
 
 /** Field-wise validation with a per-field fallback; never throws. */
 function sanitizeChatPrefs(raw: unknown): ChatPrefs {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     return DEFAULT_CHAT_PREFS;
   }
   const rec = raw as Record<string, unknown>;
@@ -73,8 +65,8 @@ function sanitizeChatPrefs(raw: unknown): ChatPrefs {
     out.showSkillsInSlashMenu = rec.showSkillsInSlashMenu;
   }
   const modes = rec.runtimeModeByAgent;
-  if (typeof modes === "object" && modes !== null && !Array.isArray(modes)) {
-    for (const [agentId, mode] of Object.entries(modes as Record<string, unknown>)) {
+  if (isRecord(modes)) {
+    for (const [agentId, mode] of Object.entries(modes)) {
       if (agentId.length > 0 && isRuntimeMode(mode)) {
         out.runtimeModeByAgent[agentId] = mode;
       }
@@ -100,10 +92,7 @@ export function saveChatPrefs(prefs: ChatPrefs): void {
   }
 }
 
-/** The mode a launcher row starts an agent in: the remembered pick, else §4.4's default. */
+/** The mode a launcher row starts an agent in: the remembered pick, else the default. */
 export function runtimeModeForAgent(prefs: ChatPrefs, agentId: string): AgentRuntimeMode {
   return prefs.runtimeModeByAgent[agentId] ?? defaultRuntimeModeFor(agentId);
 }
-
-/** Permission-mode labels and hints: shared with `list_agents` (`@orquester/api`, model-selection.ts). */
-export { RUNTIME_MODE_HINTS, RUNTIME_MODE_LABELS } from "@orquester/api";

@@ -2,6 +2,7 @@
 //! the whole daemon. A file sits where its TypeScript test does under `src`.
 mod support;
 
+mod config_routes_test;
 mod git_routes_test;
 mod health_route_test;
 mod http_routing_test;

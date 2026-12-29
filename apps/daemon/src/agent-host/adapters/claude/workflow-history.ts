@@ -1,6 +1,6 @@
 /**
  * Claude adapter — a resumed thread's `Workflow` runs, read back from what the
- * CLI left on disk (spec §4.1 `readThread`, fixtures README observation 24).
+ * CLI left on disk (`readThread`, fixtures README observation 24).
  *
  * A resume replays nothing onto the stream, and the transcript holds only the
  * `Workflow` call and its launch text: the run's roster and its agents'
@@ -18,9 +18,13 @@
 import { constants as fsConstants, promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
-import type { RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase } from "@orquester/api/agent-chat";
+import { headChars, nonBlank, type RuntimeTaskStatus, type TaskRunHandles, type TaskWorkflowPhase } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
+import { isInside } from "../../../path-probes.ts";
 import {
+  asCount,
+  isSafeId,
   parseWorkflowProgress,
   workflowAgentPromptOf,
   workflowAgentStatus,
@@ -91,7 +95,7 @@ function parseWorkflowLaunchText(text: string): WorkflowLaunchText | undefined {
     new RegExp(`(?:^|\\s)${name}:[ \\t]*([^\\n]+)`).exec(text)?.[1]?.trim() || undefined;
   const taskId = field("Task ID");
   const runId = field("Run ID");
-  if (taskId === undefined || runId === undefined || !/^[A-Za-z0-9_-]+$/.test(runId)) {
+  if (taskId === undefined || runId === undefined || !isSafeId(runId)) {
     return undefined;
   }
   const summary = field("Summary");
@@ -103,11 +107,7 @@ async function readBounded(path: string, maxBytes: number, sessionDir: string, p
     const [projectsRoot, root, target] = await Promise.all([
       fs.realpath(projectsDir), fs.realpath(sessionDir), fs.realpath(path)
     ]);
-    const isContained = (parent: string, child: string): boolean => {
-      const relative = nodePath.relative(parent, child);
-      return relative !== ".." && !relative.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(relative);
-    };
-    if (!isContained(projectsRoot, root) || !isContained(root, target)) {
+    if (!isInside(projectsRoot, root) || !isInside(root, target)) {
       return undefined;
     }
     // Read the verified target through one handle. O_NOFOLLOW rejects a final
@@ -152,14 +152,6 @@ function parseJsonLines(text: string): unknown[] {
   return records;
 }
 
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
-const asText = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0 ? value : undefined;
-
 /**
  * The journal's view of a run the CLI never finished writing a snapshot for
  * (it crashed, or its session was killed): each agent that started, keyed by
@@ -171,21 +163,21 @@ function agentsFromJournal(journal: unknown[]): WorkflowAgentEntry[] {
   const phaseIndex = new Map<string, number>();
   for (const value of journal) {
     const entry = asRecord(value);
-    const key = asText(entry?.key);
-    const agentId = asText(entry?.agentId);
+    const key = nonBlank(entry?.key);
+    const agentId = nonBlank(entry?.agentId);
     // It becomes a file name, as on the live path (`parseWorkflowProgress`).
-    if (entry === undefined || key === undefined || agentId === undefined || !/^[A-Za-z0-9_-]+$/.test(agentId)) {
+    if (entry === null || key === undefined || agentId === undefined || !isSafeId(agentId)) {
       continue;
     }
     if (entry.type === "started") {
       const previous = byKey.get(key);
-      const phaseTitle = asText(entry.phase) ?? previous?.phaseTitle;
+      const phaseTitle = nonBlank(entry.phase) ?? previous?.phaseTitle;
       if (phaseTitle !== undefined && !phaseIndex.has(phaseTitle)) {
         phaseIndex.set(phaseTitle, phaseIndex.size + 1);
       }
       byKey.set(key, {
         index: previous?.index ?? byKey.size + 1,
-        label: asText(entry.label) ?? previous?.label ?? `agent ${byKey.size + 1}`,
+        label: nonBlank(entry.label) ?? previous?.label ?? `agent ${byKey.size + 1}`,
         state: "progress",
         startedAt: 0,
         agentId,
@@ -201,7 +193,7 @@ function agentsFromJournal(journal: unknown[]): WorkflowAgentEntry[] {
       if (entry.type === "result") {
         const result = entry.result;
         const text = typeof result === "string" ? result : JSON.stringify(result);
-        if (text !== undefined) known.resultPreview = text.slice(0, 2000);
+        if (text !== undefined) known.resultPreview = headChars(text, 2000);
       }
     }
   }
@@ -228,19 +220,19 @@ export async function readWorkflowHistoryRun(input: {
     sessionDir,
     input.projectsDir
   );
-  let snapshot: Record<string, unknown> | undefined;
+  let snapshot: Record<string, unknown> | null = null;
   try {
-    snapshot = snapshotText !== undefined ? asRecord(JSON.parse(snapshotText)) : undefined;
+    snapshot = snapshotText !== undefined ? asRecord(JSON.parse(snapshotText)) : null;
   } catch {
-    snapshot = undefined;
+    // A snapshot that does not parse is no snapshot.
   }
   // The CLI writes the snapshot of one run; a resumed run reuses the id, so
   // only a snapshot of THIS launch's task describes it.
-  if (snapshot !== undefined && asText(snapshot.taskId) !== undefined && snapshot.taskId !== launch.taskId) {
-    snapshot = undefined;
+  if (snapshot !== null && nonBlank(snapshot.taskId) !== undefined && snapshot.taskId !== launch.taskId) {
+    snapshot = null;
   }
 
-  const progress = snapshot !== undefined ? parseWorkflowProgress({ workflow_progress: snapshot.workflowProgress }) : undefined;
+  const progress = snapshot !== null ? parseWorkflowProgress({ workflow_progress: snapshot.workflowProgress }) : undefined;
   let entries = progress?.agents ?? [];
   let phases = progress?.phases ?? [];
   if (entries.length === 0) {
@@ -299,14 +291,12 @@ export async function readWorkflowHistoryRun(input: {
     });
   }
 
-  const count = (value: unknown): number | undefined =>
-    typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
-  const workflowName = asText(snapshot?.workflowName);
-  const description = asText(snapshot?.summary) ?? launch.summary;
-  const script = asText(snapshot?.script);
-  const tokens = count(snapshot?.totalTokens);
-  const toolCalls = count(snapshot?.totalToolCalls);
-  const durationMs = count(snapshot?.durationMs);
+  const workflowName = nonBlank(snapshot?.workflowName);
+  const description = nonBlank(snapshot?.summary) ?? launch.summary;
+  const script = nonBlank(snapshot?.script);
+  const tokens = asCount(snapshot?.totalTokens);
+  const toolCalls = asCount(snapshot?.totalToolCalls);
+  const durationMs = asCount(snapshot?.durationMs);
   return {
     type: WORKFLOW_HISTORY_ITEM_TYPE,
     taskId: launch.taskId,

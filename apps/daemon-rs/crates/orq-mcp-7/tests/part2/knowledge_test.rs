@@ -16,7 +16,7 @@ use orq_mcp_7::session_profiles::routes::{SessionProfileRouteDeps, register_sess
 use orq_root_3::session_profiles::errors::SessionProfileError;
 use orq_root_3::session_profiles::layout::profile_layout;
 use orq_session_profiles_1::session_profiles::knowledge::{
-    ProfileKnowledgeSelection, profile_knowledge_collections, profile_knowledge_selection, profiles_for_collection,
+    ProfileKnowledgeSelection, profile_knowledge_selection, profiles_for_collection,
 };
 use orq_session_profiles_1::session_profiles::store::{
     CreateStoredProfileInput, SessionProfileStore, SessionProfileStoreOptions, UpdateStoredProfileInput,
@@ -26,7 +26,7 @@ use orq_session_profiles_2::session_profiles::imports::{
 };
 use orq_session_profiles_3::session_profiles::service::{SessionProfileService, SessionProfileServiceOptions};
 use rt::date::Date;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write};
 use rt::{Result, fs, json, sort};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -105,7 +105,7 @@ impl Setup {
         profile_layout(&session_profile_dir(self.appdir.path(), id).unwrap()).manifest
     }
     async fn ticked(&self, id: &str) -> Option<Vec<String>> {
-        profile_knowledge_collections(&*self.store, id).await.unwrap()
+        self.selection(id).await.map(|selection| selection.collections)
     }
     async fn selection(&self, id: &str) -> Option<ProfileKnowledgeSelection> {
         profile_knowledge_selection(&*self.store, id).await.unwrap()
@@ -138,13 +138,6 @@ fn invalid_request<T: Debug>(result: Result<T>) {
 /// Whether the wire shape of the profile's settings has `key`.
 fn has_setting(profile: &SessionProfileDetail, key: &str) -> bool {
     json::to_value(profile)["settings"].get(key).is_some()
-}
-
-async fn read_json(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
-async fn write_json(path: &str, value: &Value) {
-    fs::write_file(path, json::stringify(value)).await.unwrap();
 }
 
 // settings.knowledgeCollections
@@ -229,18 +222,18 @@ async fn collections_hand_edited_value_is_kept() {
     let h = Setup::new().await;
     let id = h.stored("Edited", None).await;
     let file = h.manifest(&id);
-    let mut raw = read_json(&file).await;
+    let mut raw = read_json(&file);
     raw["settings"] = json!({"knowledgeCollections": "all", "futureSetting": 1});
-    write_json(&file, &raw).await;
+    write(&file, json::stringify(&raw));
     assert_eq!(h.ticked(&id).await, Some(vec![]));
     assert_eq!(h.service.get(&id).await.unwrap().settings.knowledge_collections, Some(vec![]));
     let touched = UpdateStoredProfileInput { description: Some("touched".into()), ..Default::default() };
     h.store.update(&id, &raw["revision"].to_string(), touched).await.unwrap();
-    assert_eq!(read_json(&file).await["settings"], json!({"knowledgeCollections": "all", "futureSetting": 1}));
+    assert_eq!(read_json(&file)["settings"], json!({"knowledgeCollections": "all", "futureSetting": 1}));
 
     raw["settings"] = json!({"knowledgeCollections": [SEO, 7, "bad id", SEO]});
     raw["revision"] = json!(raw["revision"].as_i64().unwrap() + 1);
-    write_json(&file, &raw).await;
+    write(&file, json::stringify(&raw));
     assert_eq!(h.ticked(&id).await, Some(ids(&[SEO])));
 }
 
@@ -306,12 +299,12 @@ async fn profiles_for_collection_lists_by_name() {
     assert_eq!(map.len(), 2);
 }
 
-/// profileKnowledgeCollections: a deleted profile is missing; an unreadable one throws (the caller fails closed)
+/// profileKnowledgeSelection: a deleted profile is missing; an unreadable one throws (the caller fails closed)
 #[rt::test]
-async fn profile_knowledge_collections_missing_and_unreadable() {
+async fn profile_knowledge_selection_missing_and_unreadable() {
     let h = Setup::new().await;
     assert_eq!(h.ticked("nope").await, None);
     let id = h.stored("Broken", None).await;
     fs::write_file(&h.manifest(&id), "{ not json").await.unwrap();
-    assert!(profile_knowledge_collections(&*h.store, &id).await.is_err());
+    assert!(profile_knowledge_selection(&*h.store, &id).await.is_err());
 }

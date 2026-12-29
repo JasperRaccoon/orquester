@@ -366,13 +366,7 @@ func (a *Agent) sshSessionEnv(login sshLoginInfo, clientEnv []string, pty *wire.
 	// There is no client address: the connection is relayed by the daemon.
 	env.set("SSH_CLIENT", "127.0.0.1 0 0")
 	env.set("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0")
-	if pty != nil {
-		term := pty.Term
-		if term == "" {
-			term = "xterm-256color"
-		}
-		env.set("TERM", term)
-	}
+	env.applyRequest(nil, nil, pty)
 	sshPlatformEnv(env, login, a.work)
 	return env.list()
 }

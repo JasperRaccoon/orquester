@@ -1,5 +1,5 @@
 // Automated workflows — the agent catalogue validation checks chains against (`unknown_agent` /
-// `unknown_model`, spec §7.2), built from what the host reports: the registry's chat agents and the
+// `unknown_model`), built from what the host reports: the registry's chat agents and the
 // provider snapshots' models.
 //
 // ONE rule for the daemon (its store, its write routes) and the editor (live), so both judge a chain

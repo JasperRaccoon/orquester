@@ -49,7 +49,6 @@ pub struct InspectPluginProvides {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct InspectPlugin {
     pub name: String,
-    pub scope: Option<String>,
     pub path: Option<String>,
     pub provides: Option<InspectPluginProvides>,
 }
@@ -110,7 +109,6 @@ pub fn parse_grok_inspect(stdout: &str) -> Option<GrokInspect> {
     });
     let plugins = named(list("plugins").unwrap_or_default()).map(|(name, entry)| InspectPlugin {
         name,
-        scope: text(entry, "scope"),
         path: text(entry, "path"),
         provides: json::record(entry.get("provides")).map(|provides| InspectPluginProvides {
             skills: count(provides.get("skills")),

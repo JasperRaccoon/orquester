@@ -1,6 +1,6 @@
 /**
- * ACP client — a generic JSON-RPC 2.0 NDJSON duplex peer (spec §4.5 Grok
- * "Generic ACP machinery a fresh implementation must rebuild", §10).
+ * ACP client — a generic JSON-RPC 2.0 NDJSON duplex peer (Grok
+ * "Generic ACP machinery a fresh implementation must rebuild").
  *
  * Ported from T3 Code (MIT): `packages/effect-acp/src/protocol.ts` and
  * `packages/effect-acp/src/client.ts`, translated from Effect into plain
@@ -11,7 +11,7 @@
  * (`session/request_permission`, `_x.ai/exit_plan_mode`, …). The peer is
  * transport-agnostic on purpose — it is handed a `send(line)` and is fed
  * `handleLine(line)` — so a lifecycle test can drive it through an injected
- * transport with no child process at all (§9).
+ * transport with no child process at all.
  *
  * Four rules the captures make load-bearing
  * (`apps/daemon/test/fixtures/grok/`):
@@ -19,7 +19,7 @@
  * 1. **Request handlers must not block the read loop.** A handler is invoked
  *    and its promise is awaited *off* the dispatch path, so an open approval
  *    card cannot stop the next frame being parsed. T3's transport answers
- *    inline; §3.1 names the resulting deadlock ("cancelling after the
+ *    inline; the resulting deadlock is known ("cancelling after the
  *    interrupt RPC deadlocks Stop exactly when a card is open") as the reason
  *    settling has to come first. Not blocking the loop removes the deadlock
  *    entirely, and the settle-first ordering stays as belt and braces.
@@ -31,7 +31,7 @@
  *    `{jsonrpc, id?, method|result|error, params?}`; inbound, a missing or
  *    wrong `jsonrpc` is warned about rather than rejected, because a vendor
  *    extension that omits it must not take the session down.
- * 4. **An unknown method is answered, never swallowed** (§10): a request gets
+ * 4. **An unknown method is answered, never swallowed**: a request gets
  *    `-32601`, a notification gets nothing, and both raise a warning the
  *    adapter turns into `runtime.warning`.
  * 5. **Transport death fails every in-flight request exactly once**, and every
@@ -39,28 +39,22 @@
  *    in-flight `session/prompt` getting no response and no error at all.
  */
 
+import { isRecord } from "@orquester/config/json";
+
 import { AGENT_HOST_DEADLINES } from "../../../support/deadline.ts";
 import {
   ACP_ERROR_CODES,
-  AcpProtocolError,
   AcpRpcError,
   AcpTransportClosedError,
   type AcpErrorPayload
 } from "./errors.ts";
 import { xaiMethodSpellings } from "./_generated/xai.ts";
 
-/** Which way a frame travelled. Stamped onto the raw log (§3.1). */
+/** Which way a frame travelled. Stamped onto the raw log. */
 export type AcpFrameDirection = "send" | "recv";
 
-type AcpRequestHandler = (params: unknown, context: AcpRequestContext) => Promise<unknown>;
+type AcpRequestHandler = (params: unknown) => Promise<unknown>;
 type AcpNotificationHandler = (params: unknown) => void;
-
-interface AcpRequestContext {
-  /** The method name as it arrived — which spelling, for the raw log. */
-  readonly method: string;
-  /** The JSON-RPC id, echoed verbatim on the reply. */
-  readonly id: string | number;
-}
 
 export interface AcpPeerOptions {
   /** Write one already-serialised NDJSON line (no trailing newline needed). */
@@ -71,7 +65,7 @@ export interface AcpPeerOptions {
    * carries the host's real MCP credentials.
    */
   onFrame?(direction: AcpFrameDirection, frame: unknown): void;
-  /** An unknown method, a malformed line, a reply to nothing (§10). */
+  /** An unknown method, a malformed line, a reply to nothing. */
   onWarning?(message: string, detail?: unknown): void;
   /**
    * Ids the AGENT gives requests it sends itself and then answers on our
@@ -102,7 +96,6 @@ interface JsonRpcFrame {
 
 interface AcpRequestOptions {
   timeoutMs?: number;
-  signal?: AbortSignal;
 }
 
 export class AcpPeer {
@@ -122,9 +115,9 @@ export class AcpPeer {
   /**
    * Call a method on the agent and await its result.
    *
-   * The deadline is the §3.1 rule — every step that waits on a child has one.
+   * The deadline is the rule — every step that waits on a child has one.
    * On expiry the pending entry is dropped and nothing is sent: ACP's own
-   * cancellation is the `session/cancel` NOTIFICATION, and the catalog's
+   * cancellation is the `session/cancel` NOTIFICATION, and the protocol's
    * `$/cancel_request` was never observed from this CLI in either direction,
    * so sending one would be speculation against a live agent. A late reply
    * then arrives for an id nobody is waiting on and becomes a warning rather
@@ -153,14 +146,7 @@ export class AcpPeer {
         if (entry.timer !== null) {
           clearTimeout(entry.timer);
         }
-        options.signal?.removeEventListener("abort", onAbort);
         fn();
-      };
-
-      const onAbort = (): void => {
-        finish(() => {
-          reject(options.signal?.reason ?? new Error("Aborted"));
-        });
       };
 
       const timer =
@@ -173,7 +159,7 @@ export class AcpPeer {
                 }));
               });
               // Deliberately NOT unref'd: an expired deadline is what lets the
-              // adapter retire a wedged child (§3.1).
+              // adapter retire a wedged child.
             }, timeoutMs)
           : null;
 
@@ -183,14 +169,6 @@ export class AcpPeer {
         fail: (error) => finish(() => reject(error)),
         timer
       });
-
-      if (options.signal !== undefined) {
-        if (options.signal.aborted) {
-          onAbort();
-          return;
-        }
-        options.signal.addEventListener("abort", onAbort, { once: true });
-      }
 
       this.write({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
     });
@@ -223,9 +201,7 @@ export class AcpPeer {
    */
   registerExtension(bareMethod: string, handler: AcpRequestHandler): void {
     for (const spelling of xaiMethodSpellings(bareMethod)) {
-      this.requestHandlers.set(spelling, (params, context) =>
-        handler(unwrapExtensionParams(params, bareMethod), context)
-      );
+      this.requestHandlers.set(spelling, (params) => handler(unwrapExtensionParams(params, bareMethod)));
     }
   }
 
@@ -246,18 +222,16 @@ export class AcpPeer {
     if (trimmed.length === 0) {
       return;
     }
-    let frame: JsonRpcFrame;
+    let frame: unknown;
+    let problem = "frame is not a JSON-RPC object";
     try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new AcpProtocolError("frame is not a JSON-RPC object", trimmed);
-      }
-      frame = parsed as JsonRpcFrame;
-    } catch (error) {
-      this.warn("acp: unparsable frame", {
-        error: error instanceof Error ? error.message : String(error),
-        line: trimmed.length > 512 ? `${trimmed.slice(0, 512)}…` : trimmed
-      });
+      frame = JSON.parse(trimmed);
+    } catch {
+      problem = "frame is not valid JSON";
+    }
+    if (!isRecord(frame)) {
+      // Never its text: a cut frame can hold a secret under any name, such as a value of an MCP server's env.
+      this.warn("acp: unparsable frame", { error: problem, line: summarisePayload(trimmed) });
       return;
     }
 
@@ -265,7 +239,7 @@ export class AcpPeer {
 
     // Tolerant reader, strict writer: a frame without `jsonrpc: "2.0"` is
     // still dispatched, because a vendor extension that omits it must not take
-    // the session down — but it is surfaced, never silently accepted (R4 #14).
+    // the session down — but it is surfaced, never silently accepted.
     if (frame.jsonrpc !== "2.0") {
       this.warn("acp: frame is not JSON-RPC 2.0", { jsonrpc: frame.jsonrpc });
     }
@@ -277,7 +251,7 @@ export class AcpPeer {
       }
       // The one place an untrusted field would otherwise escape the shape
       // guards: an `id` that is an object, array or boolean would be echoed
-      // back verbatim and typed wrongly inside the handlers (Q1 #32).
+      // back verbatim and typed wrongly inside the handlers.
       if (typeof frame.id !== "string" && typeof frame.id !== "number") {
         this.warn("acp: request id is neither a string nor a number", { id: frame.id });
         return;
@@ -295,7 +269,7 @@ export class AcpPeer {
 
   /**
    * The transport is gone. Every in-flight request is failed exactly once and
-   * every later send fails fast (§3.1: "a dead child never leaves a running
+   * every later send fails fast ("a dead child never leaves a running
    * turn"). Idempotent.
    */
   close(reason: string, detail?: string): void {
@@ -307,12 +281,8 @@ export class AcpPeer {
     // per-request `finish`, which looks the id up and is what actually
     // rejects. Clearing first would settle nothing and hang every caller.
     for (const entry of [...this.pending.values()]) {
-      if (entry.timer !== null) {
-        clearTimeout(entry.timer);
-      }
       entry.fail(this.closedReason);
     }
-    this.pending.clear();
   }
 
   // --------------------------------------------------------------- internals
@@ -320,7 +290,7 @@ export class AcpPeer {
   private dispatchNotification(method: string, params: unknown): void {
     const handler = this.notificationHandlers.get(method);
     if (handler === undefined) {
-      // §10: surfaced, never dropped by a catch-all. A notification has no
+      // Surfaced, never dropped by a catch-all. A notification has no
       // reply, so the warning is the whole surface.
       this.warn(`acp: unhandled notification ${method}`, summarisePayload(params));
       return;
@@ -345,7 +315,7 @@ export class AcpPeer {
       return;
     }
     try {
-      const result = await handler(params, { method, id });
+      const result = await handler(params);
       this.respondResult(id, result === undefined ? {} : result);
     } catch (error) {
       if (error instanceof AcpRpcError) {
@@ -422,7 +392,7 @@ export class AcpPeer {
  * payload that happens to carry a `method` field of its own is left alone.
  */
 function unwrapExtensionParams(params: unknown, bareMethod: string): unknown {
-  if (params === null || typeof params !== "object" || Array.isArray(params)) {
+  if (!isRecord(params)) {
     return params;
   }
   const record = params as { method?: unknown; params?: unknown };
@@ -446,7 +416,7 @@ function toErrorPayload(value: unknown): AcpErrorPayload {
 }
 
 /**
- * Protocol logging **summarises payloads, never logs them raw** (§4.5): a
+ * Protocol logging **summarises payloads, never logs them raw**: a
  * warning about an unknown method must not copy a file's contents into the
  * host log.
  */

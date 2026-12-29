@@ -13,7 +13,7 @@ fn next(r#type: &str, payload: Value, turn_id: Option<&str>, previous: &ThreadSe
     next_session_state(NextSessionStateInput { event: &event, previous })
 }
 
-// nextSessionState (§5.1 turn model)
+// nextSessionState (turn model)
 
 /// "a failed turn leaves running for error, with the message"
 #[test]

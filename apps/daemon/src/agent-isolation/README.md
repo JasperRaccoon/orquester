@@ -1,13 +1,13 @@
 # Agent isolation primitives
 
-Per-agent building blocks for Agent Profile chats (design spec
-`docs/superpowers/specs/2026-10-18-agent-profiles-design.md` §6). They know
-nothing about profiles: inputs and outputs are paths, parsed config objects and
-strings. No dynamic `import()` here, since the agent host may import this module.
-Facts below were checked against Claude Code 2.1.285 / Agent SDK 0.3.278,
-codex-cli 0.159.0, Grok 1.0.46 and OpenCode 1.18.
+Per-agent building blocks for Agent Profile chats.
+They know nothing about profiles: inputs and outputs are
+paths, parsed config objects and strings. No dynamic
+`import()` here, since the agent host may import this module.
+Facts below were checked against Claude Code 2.1.285 / Agent
+SDK 0.3.278, codex-cli 0.159.0, Grok 1.0.46 and OpenCode 1.18.
 
-**Runtime-settings carry-over (`runtime-settings.ts`, §6.0).**
+**Runtime-settings carry-over (`runtime-settings.ts`).**
 `claudeRuntimeSettings`, `codexRuntimeConfig`, `grokRuntimeConfig` and
 `opencodeRuntimeConfig` take the agent's parsed global config and return a deep
 copy without the item keys: instructions, skills, MCP servers, plugins, hooks,
@@ -22,20 +22,19 @@ and drops `sqlite_home` (a profile home must never use the account's DBs).
 Grok keeps `marketplace`, so Grok does not auto-install the official marketplace
 again. Callers merge the recipe's keys over the result, and the recipe wins.
 
-**Codex state-DB seeding (`codex-seed.ts`, §6.2).** A fresh `CODEX_HOME`
+**Codex state-DB seeding (`codex-seed.ts`).** A fresh `CODEX_HOME`
 backfills its state DB from every rollout under `sessions/`. That takes tens of
 seconds or more, and Codex answers nothing until it finishes. `seedCodexHome`
 first creates `sessions/` as an empty real directory. It then runs `codex
 app-server` through `initialize`, closes stdin (Codex exits cleanly; it is
-killed if it lingers) and atomically links `sessions/` to the shared target.
+killed if it lingers) and replaces `sessions/` with a link to the shared target.
 Observed on a temp home: `state_5.sqlite` (`CODEX_STATE_DB_FILE`) exists when
 `initialize` answers. If that file is missing afterwards, the call fails, so a
-DB rename in a Codex upgrade is noticed. `codexStateDbPresent` tells callers to
-re-seed. A missing DB with an existing link means unlink, seed, then relink. A
-non-empty real `sessions/` is never replaced. Concurrent calls for the same home
-share one run, so two processes never start before the first `initialize`.
+DB rename in a Codex upgrade is noticed. It seeds a new home only: an existing
+`sessions/` is refused. `codexStateDbPresent` tells callers that a home has to
+be prepared anew.
 
-**Grok exclusions (`grok.ts`, §6.3).** Grok's `[skills] ignore` skips real
+**Grok exclusions (`grok.ts`).** Grok's `[skills] ignore` skips real
 entries of an ignored directory but follows symlinked ones, and
 `compat.claude.skills` also loads `~/.claude/commands/*.md` as user skills. So
 `grokSkillIgnoreList` lists the `~` roots, then every entry of
@@ -59,7 +58,7 @@ never `GROK_CLAUDE_SKILLS_ENABLED`. `GROK_AUTH_PATH_ENV` names the variable
 that points Grok at an `auth.json` outside its home (the account's). Grok 1.0.46 also has `compat.codex.*` cells.
 They are documented as inert and are not written.
 
-**OpenCode XDG shadow (`xdg-shadow.ts`, §6.4).** `OPENCODE_CONFIG_DIR` adds to
+**OpenCode XDG shadow (`xdg-shadow.ts`).** `OPENCODE_CONFIG_DIR` adds to
 `~/.config/opencode` rather than replacing it. So a profile server gets
 `XDG_CONFIG_HOME=<shadow>`, and `buildXdgConfigShadow` fills that shadow with a
 symlink to every entry of the real `~/.config` except the excluded names.
@@ -68,7 +67,7 @@ symlink in the shadow belongs to it, so it removes stale links and retargets
 wrong ones. It leaves real files that a tool created in the shadow alone, never
 writes into the real directory, and refuses overlapping paths.
 
-**OpenCode home (`opencode-home.ts`, §6.4).** OpenCode always reads
+**OpenCode home (`opencode-home.ts`).** OpenCode always reads
 `<home>/.opencode` as a config dir, with `<home>` = `OPENCODE_TEST_HOME ??
 os.homedir()`; neither `XDG_CONFIG_HOME` nor `OPENCODE_CONFIG_DIR` changes
 that. The variable is an undocumented test hook that moves nothing else a server
@@ -81,17 +80,16 @@ against a binary: a canary command in a fake `~/.opencode` must show in a
 sandboxed `opencode debug config` without it and not with it (temp XDG dirs, no
 sign-in, a closed npm registry; ~3 s). It never throws and removes its scratch.
 
-**Claude local plugin (`claude-plugin.ts`, §6.1).** A profile chat drops the
+**Claude local plugin (`claude-plugin.ts`).** A profile chat drops the
 user setting source, so its skills and commands arrive as one generated local
 plugin: `.claude-plugin/plugin.json`, `skills/<name>/` and
-`commands/<name>.md`. The plugin is built in a staging directory and swapped in
-whole. Claude names a plugin skill `<plugin>:<dir>`. It names a plugin command
+`commands/<name>.md`. Claude names a plugin skill `<plugin>:<dir>`. It names a plugin command
 `<plugin>:<sub>:<stem>`, so `git/pr` becomes `<plugin>:git:pr`. The SDK `skills`
 allow-list matches an exact name or a `:<entry>` suffix.
-`generateClaudeLocalPlugin` returns the qualified ids as `allowlist`. Plugin
+`generateClaudeLocalPlugin` returns the qualified ids as that list. Plugin
 commands must be on that list, or they vanish from the model's listing.
 
-**Claude names (`claude-names.ts`, §6.1).** A profile chat's `skills`
+**Claude names (`claude-names.ts`).** A profile chat's `skills`
 allow-list hides every skill or command not on it, and `strictMcpConfig`
 drops the project's `.mcp.json` and plugin MCP servers, so the launcher names
 what must stay. A skill folder is named by its directory; its frontmatter `name`
@@ -99,8 +97,9 @@ is display only (see `claude-names.ts` and its tests). A command is its path wit
 `:` between folders; a plugin's entries are prefixed `<plugin>:`, its
 `plugin.json` `skills` paths add to `skills/` and its `commands` paths replace
 `commands/`. Project skills and commands come from `.claude/` of the cwd and
-each ancestor below `$HOME`; project `.mcp.json` files from the cwd up to `/`,
-the nearest winning, loaded without approval in an SDK session minus
+each ancestor below `$HOME`, up to the root of its git checkout, and from the main
+checkout when that is a linked worktree whose root has none of that kind; project
+`.mcp.json` files from the cwd up to `/`, the nearest winning, loaded without approval in an SDK session minus
 `disabledMcpjsonServers`. `claudeInstalledPluginIds` reads
 `plugins/installed_plugins.json`: a project's `enabledPlugins` turns those on
 even without the user source, so the launcher switches them off.

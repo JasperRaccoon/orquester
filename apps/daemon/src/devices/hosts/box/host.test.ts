@@ -6,60 +6,12 @@ import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
 
 import { DEFAULT_DEVICES_SETTINGS, deviceProfile, type DevicesSettings } from "@orquester/api";
-import type { StoredBox, StoredDeviceLease } from "@orquester/config";
+import type { StoredDeviceLease } from "@orquester/config";
 
 import { isDeviceError } from "../../errors.ts";
-import type { DeviceToolchain } from "../../toolchain/index.ts";
 import type { DeviceHostProgress } from "../../host.ts";
-import { BoxDeviceHost, type BoxDeviceHostDeps } from "./host.ts";
-import { FakeMacBox } from "./testing.ts";
-
-const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
-
-function boxRecord(overrides: Partial<StoredBox> = {}): StoredBox {
-  return {
-    id: "mac1",
-    purpose: "device-host",
-    kind: "macos",
-    provider: "blacksmith",
-    region: "blacksmith",
-    size: "6vcpu",
-    sizeLabel: "6 vCPU M4 · 24 GB",
-    name: "orq-mac1",
-    hourlyUsd: 4.8,
-    createdAt: "2026-10-27T10:00:00.000Z",
-    readyAt: "2026-10-27T10:02:00.000Z",
-    deadlineAt: "2026-10-27T14:00:00.000Z",
-    state: "ready",
-    ...overrides
-  } as StoredBox;
-}
-
-function lease(id: string, deviceId: string | null): StoredDeviceLease {
-  return {
-    id,
-    threadId: "t1",
-    hostId: "box:mac1",
-    deviceId,
-    platform: "ios",
-    profile: "iphone-17-pro",
-    name: "iPhone 17 Pro",
-    osVersion: "iOS 27.0",
-    state: "ready",
-    controller: "agent",
-    openedBy: "agent",
-    createdAt: "2026-10-27T10:05:00.000Z",
-    lastUsedAt: "2026-10-27T10:05:00.000Z"
-  };
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let tries = 0; tries < 500; tries += 1) {
-    if (check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  assert.fail(`timed out waiting for ${what}`);
-}
+import type { BoxDeviceHost, BoxDeviceHostDeps } from "./host.ts";
+import { boxDeviceHost, boxRecord, FakeMacBox, lease, until } from "./testing.ts";
 
 describe("BoxDeviceHost", () => {
   let appDir: string;
@@ -69,23 +21,8 @@ describe("BoxDeviceHost", () => {
   /** The agent-device CLI "installed" on this machine. */
   let localCli: string;
 
-  const makeHost = (overrides: Partial<BoxDeviceHostDeps> = {}) => {
-    const connection = box.connection();
-    return new BoxDeviceHost({
-      boxId: "mac1",
-      kind: "box",
-      label: "Mac host (Blacksmith, 6 vCPU M4)",
-      appDir,
-      toolchain: { toolBin: () => localCli } as unknown as DeviceToolchain,
-      record: () => boxRecord(),
-      connection: () => connection,
-      settings: () => settings,
-      activeLeases: () => leases,
-      logger: quiet,
-      fetch: box.fetch,
-      ...overrides
-    });
-  };
+  const makeHost = (overrides: Partial<BoxDeviceHostDeps> = {}) =>
+    boxDeviceHost({ box, appDir, localCli, settings: () => settings, activeLeases: () => leases }, overrides);
 
   const prepared = async (host: BoxDeviceHost) => {
     const progress: DeviceHostProgress[] = [];
@@ -325,6 +262,33 @@ describe("BoxDeviceHost", () => {
     const old = makeHost();
     await assert.rejects(old.ensureReady(new AbortController().signal, () => undefined), /Node\.js 22 or newer \(it has v20\.1\.0\)/);
     assert.equal(old.state().status, "failed");
+  });
+
+  it("stopped while it prepares, ends the prepare and leaves no helper, forward or config behind", async () => {
+    const host = makeHost({ kind: "byo", label: "Studio (your Mac)", record: () => boxRecord({ provider: "byo", purpose: "machine" }) });
+    let stopped: Promise<void> | null = null;
+    const preparing = host.ensureReady(new AbortController().signal, (entry) => {
+      if (entry.step === "hub") stopped ??= host.stopHelpers().then(() => host.dispose());
+    });
+    await assert.rejects(preparing, (error) => isDeviceError(error) && error.code === "CANCELLED");
+    await stopped;
+    assert.deepEqual([box.hub, box.agentRunning, box.forwards], [null, false, []]);
+    await assert.rejects(stat(join(appDir, "daemon", "devices", "hosts", "box-mac1", "agent-device.json")));
+    await assert.rejects(host.ensureReady(new AbortController().signal, () => undefined), /no longer a device host/);
+  });
+
+  it("stopped while it warms the runner, ends the warm-up: nothing starts agent-device again", async () => {
+    const host = makeHost({ kind: "byo", label: "Studio (your Mac)", record: () => boxRecord({ provider: "byo", purpose: "machine" }) });
+    let release!: () => void;
+    box.holdBootStatus = new Promise((resolve) => (release = resolve));
+    await host.ensureReady(new AbortController().signal, () => undefined);
+    await until(() => box.log.some((line) => line.startsWith("simctl bootstatus ")), "the warm-up's simulator boot");
+    const stopped = host.stopHelpers();
+    release();
+    await stopped;
+    await box.drain();
+    assert.deepEqual(box.log.filter((line) => line.startsWith("agent-device ")).map((line) => line.split(" ").slice(1, 3).join(" ")), ["daemon stop"]);
+    assert.equal(box.sims.size, 0);
   });
 
   it("drains near its box's time limit", () => {

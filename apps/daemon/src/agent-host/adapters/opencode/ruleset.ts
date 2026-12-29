@@ -1,6 +1,6 @@
 /**
- * Agent host — OpenCode permission rules and decision mapping
- * (spec §4.3 and §4.4, the OpenCode column).
+ * Agent host — OpenCode permission
+ * rules and decision mapping.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/opencodeRuntime.ts`
  * (`buildOpenCodePermissionRules`, `toOpenCodePermissionReply`) and
@@ -26,7 +26,7 @@ interface OpenCodePermissionRule {
 export type OpenCodePermissionRuleset = OpenCodePermissionRule[];
 
 /**
- * §4.4's OpenCode column, as a rule **list** — OpenCode has no
+ * The OpenCode column, as a rule **list** — OpenCode has no
  * `edit`/`bash`/`webfetch` map.
  *
  * `"auto"` keeps asking by deliberate choice, not by omission: the documented
@@ -66,7 +66,7 @@ export function buildOpenCodePermissionRules(runtimeMode: RuntimeMode): OpenCode
 }
 
 /**
- * §4.3's OpenCode column. `acceptForSession` and `acceptAlways` both reply
+ * The OpenCode column. `acceptForSession` and `acceptAlways` both reply
  * `always`, which OpenCode persists **per directory, across every session on
  * this server** — which is why the option label says "workspace" and carries a
  * warning, and why a full-access auto-answer is never `always`.
@@ -117,7 +117,7 @@ export function mapPermissionToRequestType(permission: string): CanonicalRequest
 
 /**
  * The card's buttons. OpenCode advertises **no** options array of its own
- * (fixtures README observation 9), so the adapter supplies §4.3's set — with
+ * (fixtures README observation 9), so the adapter supplies the set — with
  * the workspace warning naming the pattern an `always` would actually widen
  * (`echo *`, not `echo hi`), which `permission.asked.always` now carries.
  */

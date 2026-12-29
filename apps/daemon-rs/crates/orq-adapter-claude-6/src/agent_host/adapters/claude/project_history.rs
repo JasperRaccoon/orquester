@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/project-history.ts
 //!
-//! Claude adapter: projecting the native transcript into §4.2 events.
+//! Claude adapter: projecting the native transcript into events.
 //!
 //! A resume replays **nothing** onto the message stream: the model answers from the loaded history, but not one `user` or `assistant` frame
 //! crosses `query()` first (fixtures/claude README observation 8, `replayUuids: []`). So a resumed thread's timeline is rebuilt from the
@@ -84,10 +84,10 @@ impl PendingToolUse {
         }
         // A list names no field the summary looks for: it is shown as written, within the summary's bound.
         let list = json::stringify(&self.input);
-        if str16::len(&list) as i64 <= SUMMARY_MAX_CHARS {
+        if str16::len(&list) <= SUMMARY_MAX_CHARS {
             return format!("{}: {list}", self.name);
         }
-        format!("{}: {}...", self.name, str16::slice(&list, 0, SUMMARY_MAX_CHARS - 3))
+        format!("{}: {}...", self.name, &list[..str16::byte_index(&list, SUMMARY_MAX_CHARS - 3)])
     }
 }
 
@@ -123,9 +123,8 @@ fn compact_summary_text(item: &Value) -> Option<String> {
 }
 
 fn elide(text: &str) -> String {
-    let flat = rt::re!(r"\s+", "g").replace(text, " ");
-    let flat = str16::trim(&flat);
-    if str16::len(flat) > MAX_DETAIL_CHARS { format!("{}…", str16::slice(flat, 0, MAX_DETAIL_CHARS as i64 - 1)) } else { flat.to_owned() }
+    let flat = str16::one_line(text);
+    if str16::len(&flat) > MAX_DETAIL_CHARS { format!("{}…", &flat[..str16::byte_index(&flat, MAX_DETAIL_CHARS - 1)]) } else { flat }
 }
 
 /// Whether a user text block holds any of the user's own text: not blank, and not exactly the `Attached files:` block
@@ -330,9 +329,8 @@ impl TurnProjection<'_> {
                 }
                 continue;
             }
-            // A compaction summary is not a prompt. The CLI marks its own row `isCompactSummary` and gives it the shape of a user message, so the
-            // projection used to replay an 18 KB "user message" nobody typed, at the top of the resumed thread. It is the same marker the live
-            // stream produces from `compact_boundary` + the synthetic frame; here the boundary is long gone, so the summary alone carries it.
+            // A compaction summary is not a prompt, though the CLI gives its row the shape of a user message. It becomes the marker the live stream
+            // builds from `compact_boundary` + the synthetic frame.
             if let Some(summary) = compact_summary_text(item) {
                 let payload = ThreadStateChangedPayload { summary: Some(summary), ..ThreadStateChangedPayload::new(RuntimeThreadState::Compacted) };
                 self.push(EventIds::default(), RuntimeEventBody::ThreadStateChanged(payload), item.clone());
@@ -344,7 +342,7 @@ impl TurnProjection<'_> {
             }
             let blocks = content_blocks(message.content);
             // A skill dispatch with attachments and no prose sends the block as a text block of its OWN, ahead of the command block
-            // (`build_user_message`, §4.5). Per block it is a whole message and the strip keeps it; per message it is provider input beside the
+            // (`build_user_message`). Per block it is a whole message and the strip keeps it; per message it is provider input beside the
             // user's text: replayed, it would be a bubble the user never wrote, and it once hid the `/command` they typed. It is dropped exactly
             // when another text block of the same message carries text; alone, it stays as the turn's only evidence.
             let drop_block_only_text = message.role == HistoryRole::User

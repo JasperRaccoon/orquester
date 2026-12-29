@@ -99,15 +99,6 @@ pub struct PrincipalExchange {
 }
 
 impl CallerPrincipal {
-    /// The principal's `kind`.
-    pub const fn kind(&self) -> &'static str {
-        match self {
-            CallerPrincipal::User => "user",
-            CallerPrincipal::External { .. } => "external",
-            CallerPrincipal::Agent(_) => "agent",
-        }
-    }
-
     /// The agent, when the principal is one.
     pub const fn as_agent(&self) -> Option<&AgentPrincipal> {
         match self {

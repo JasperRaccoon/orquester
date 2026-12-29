@@ -81,16 +81,13 @@ const headersProgram = () => ({ init: Array.from({ length: rnd(4) }, () => [pick
 const bodyOf = (b) => (b === null || typeof b === "string" ? b : b.params ? new URLSearchParams(b.params) : b.bytes !== undefined ? Buffer.from(b.bytes, "latin1") : new ReadableStream({ start(c) { b.chunks.forEach((x) => c.enqueue(new Uint8Array(Buffer.from(x, "latin1")))); b.error ? c.error(new Error(b.error)) : c.close(); } }));
 const facts = (r) => ({ status: r.status, ok: r.ok, text: r.statusText, type: r.type, url: r.url, redirected: r.redirected, headers: [...r.headers], none: r.body === null, used: r.bodyUsed });
 async function reads(r, ops) {
-  const out = [], all = [r];
-  for (const [op, at] of ops) {
-    const x = all[at ?? 0] ?? all[0];
-    // Half of a cloned body is cancelled once both are.
-    const r = await Promise.race([one(x, op).catch((e) => ({ error: shape(e) })), turn().then(() => "pending")]);
-    if (r !== undefined) out.push(r);
+  const out = [];
+  for (const op of ops) {
+    const v = await one(r, op).catch((e) => ({ error: shape(e) }));
+    if (v !== undefined) out.push(v);
   }
   return out;
   async function one(x, op) {
-    if (op === "clone") { all.push(x.clone()); return "cloned"; }
     if (op === "bytes") return [...new Uint8Array(await x.arrayBuffer())];
     if (op === "cancel") { await x.body?.cancel(); return "cancelled"; }
     if (op === "reader") { x.body?.getReader(); return "taken"; }
@@ -103,8 +100,6 @@ async function response(p) {
   let r;
   try {
     if (p.kind === "json") r = Response.json(p.value, p.init);
-    else if (p.kind === "redirect") r = Response.redirect(p.url, p.status);
-    else if (p.kind === "error") r = Response.error();
     else r = new Response(bodyOf(p.body), p.init);
   } catch (e) { return { error: shape(e) }; }
   return [facts(r), await reads(r, p.ops), facts(r)];
@@ -118,11 +113,9 @@ async function request(p) {
   return [requestFacts(r), await reads(r, p.ops), requestFacts(r)];
 }
 const BODIES = [null, "", "text", "caf\u00e9 \u{1f600}", '{"a":[1,null]}', "\ufeff{}", { params: [["a", "1 2"], ["b", "\u00e9&"]] }, { bytes: "\xff\xfe\x00" }, { bytes: "" }, { chunks: ["a", "bc"] }, { chunks: [] }, { chunks: ["{", "}"] }, { chunks: ["\xe2\x82", "\xac"] }, { chunks: ["a"], error: "cut" }];
-const readOps = () => Array.from({ length: rnd(5) }, () => [pick(["text", "text", "json", "bytes", "clone", "clone", "cancel", "reader", "first", "used"]), rnd(3)]);
+const readOps = () => Array.from({ length: rnd(5) }, () => pick(["text", "text", "json", "bytes", "cancel", "reader", "first", "used"]));
 function responseProgram() {
-  const kind = pick(["body", "body", "body", "body", "json", "redirect", "error"]);
-  if (kind === "redirect") return { kind, url: pick(["http://a.test/x y", "https://a.test", "nope", "http://a.test/caf\u00e9?q=\u00e9#f"]), status: pick([301, 302, 303, 307, 308, 200, 404]), ops: readOps() };
-  if (kind === "error") return { kind, ops: readOps() };
+  const kind = pick(["body", "body", "body", "body", "json"]);
   const init = {};
   if (rnd(2)) init.status = pick([200, 201, 204, 205, 304, 404, 500, 599, 600, 199, 101, 0]);
   if (rnd(3) === 0) init.statusText = pick(["OK", "Not Found", "", "\u00e9", "a\nb", "\u20ac"]);

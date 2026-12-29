@@ -32,9 +32,19 @@ describe("stable nested tool-call identity", () => {
     ]);
     assert.deepEqual(rows.map((row) => row.id), ["complete"]);
   });
+
+  it("reads a toolCallId where there is no toolUseId", () => {
+    const rows = projectSnapshotActivities([
+      activity("u1", "tool.updated", { toolCallId: "c1" }),
+      activity("u2", "tool.updated", { data: { toolCallId: "c2" } }),
+      activity("d1", "tool.completed", { toolCallId: "c1" }),
+      activity("d2", "tool.completed", { data: { toolCallId: "c2" } })
+    ]);
+    assert.deepEqual(rows.map((row) => row.id), ["d1", "d2"]);
+  });
 });
 
-describe("snapshot tool updates (§5.6)", () => {
+describe("snapshot tool updates", () => {
   it("drops an update a LATER completion in the same turn supersedes", () => {
     const kept = projectSnapshotActivities([
       activity("u1", "tool.updated", { toolUseId: "c1" }),
@@ -76,7 +86,7 @@ describe("snapshot tool updates (§5.6)", () => {
   });
 });
 
-describe("snapshot context usage (§5.6)", () => {
+describe("snapshot context usage", () => {
   it("keeps only the newest resolvable row per turn", () => {
     const kept = projectSnapshotActivities([
       activity("c1", "context-window.updated", { usedTokens: 10 }, "turn-1"),

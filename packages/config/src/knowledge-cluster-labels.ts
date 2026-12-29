@@ -4,8 +4,8 @@
 // of them) and the label. A record is reused for a cluster whose members are mostly the same, so a
 // label stays put as entries are added.
 //
-// This module imports only zod: the path helper (`knowledgeClusterLabelsPath`) lives in index.ts,
-// which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper
+// (`knowledgeClusterLabelsPath`) lives in index.ts, which re-exports this file.
 //
 // Tolerance (AGENTS.md), as `pair-checks.json`: records are `passthrough`; a record this build cannot
 // read is kept verbatim and written back; unknown top-level keys too. A file of a newer version is
@@ -14,6 +14,8 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const KNOWLEDGE_CLUSTER_LABELS_VERSION = 1;
 
@@ -44,26 +46,11 @@ export function emptyKnowledgeClusterLabelsFile(): KnowledgeClusterLabelsFile {
   return { version: KNOWLEDGE_CLUSTER_LABELS_VERSION, labels: [], unreadable: [], extra: {}, readOnly: false };
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Reads a `cluster-labels.json` value; anything that is not an object reads as an empty file. */
 export function readKnowledgeClusterLabelsFile(value: unknown): KnowledgeClusterLabelsFile {
-  if (!isPlainObject(value)) return emptyKnowledgeClusterLabelsFile();
+  if (!isRecord(value)) return emptyKnowledgeClusterLabelsFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_CLUSTER_LABELS_VERSION;
-  const labels: KnowledgeClusterLabelRecord[] = [];
-  const unreadable: unknown[] = [];
-  const keys = new Set<string>();
-  for (const item of Array.isArray(value.labels) ? value.labels : []) {
-    const parsed = knowledgeClusterLabelRecordSchema.safeParse(item);
-    if (parsed.success && !keys.has(parsed.data.key)) {
-      keys.add(parsed.data.key);
-      labels.push(parsed.data);
-    } else {
-      unreadable.push(item);
-    }
-  }
+  const { good: labels, bad: unreadable } = readRecords(value.labels, knowledgeClusterLabelRecordSchema, (record) => record.key);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
   const extra = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "version" && key !== "labels"));
   return {

@@ -4,11 +4,11 @@ use crate::workflows::testing::fakes::{FakeProjects, InMemoryRunStore, edge, flu
 use crate::workflows::testing::harness::{HarnessOptions, create_harness};
 use orq_api_5::api_pkg::WorkflowNodeType::*;
 use orq_html_preview_1::workflows::sandbox::sandbox::{SandboxRunnerOptions, create_sandbox_runner};
-use orq_workflows_1::workflows::contracts::{Clock, ClockTimer, WorkflowEngine};
+use orq_workflows_1::workflows::clock::real_clock;
+use orq_workflows_1::workflows::contracts::WorkflowEngine;
 use orq_workflows_nodes_1::workflows::nodes::shell::create_shell_executor;
-use rt::date::Date;
+use rt::json::Value;
 use serde_json::json;
-use std::rc::Rc;
 
 const CAP: usize = 16 * 1024 * 1024;
 
@@ -49,28 +49,17 @@ async fn the_workflows_own_time_zone_applies() {
 
 // shell output caps
 
-struct RealClock;
-impl Clock for RealClock {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        rt::time::set_timeout(ms, f).into()
-    }
-}
-
-/// stdout and stderr are the tails within the cap, with a warning; the whole log stays on disk
-#[rt::test]
-async fn stdout_and_stderr_are_the_tails_within_the_cap() {
+/// Runs `script` in a real sandbox, with `$K` the filtered secret `S3CRET-KEY`: its Shell block, once the run succeeded, and that block's output.
+async fn run_shell(script: &str) -> (Value, Value) {
     let root = rt::testing::temp_dir("orq-wf-shell-");
     let project_path = root.join("ws/app");
     rt::fs::mkdir(&project_path, rt::fs::MkdirOptions::RECURSIVE).await.unwrap();
     let projects = FakeProjects::new();
     projects.existing.borrow_mut().insert(project_path.clone());
-    let script = "echo head; head -c 16777216 /dev/zero | tr '\\0' 'a'; echo tail; echo err-tail >&2";
+    let env = json!([{ "name": "K", "value": "{{ secrets.KEY | upper }}" }]);
     let wf = workflow(
         "w1",
-        vec![t(), node("S", Shell, json!({ "script": script }))],
+        vec![t(), node("S", Shell, json!({ "script": script, "env": env }))],
         vec![edge("T", "S")],
         json!({ "project": { "kind": "existing", "projectPath": project_path } }),
     );
@@ -79,21 +68,49 @@ async fn stdout_and_stderr_are_the_tails_within_the_cap() {
         executors: execs![create_shell_executor()],
         run_store: Some(InMemoryRunStore::with_root(&root.join("runs"))),
         projects: Some(projects),
-        engine_clock: Some(Rc::new(RealClock)),
+        engine_clock: Some(real_clock()),
         engine_sandbox: Some(create_sandbox_runner(SandboxRunnerOptions { appdir_tmp: Some(root.path().into()), ..SandboxRunnerOptions::default() })),
         ..HarnessOptions::default()
     });
+    h.secrets.set("KEY", "s3cret-key", None).await.unwrap();
     let run_id = h.begin("w1", json!({})).await;
     let result = h.ended(&run_id).await;
     let run = h.seen(&run_id).await;
     assert_eq!(result["status"], "succeeded", "{}", run["error"]);
     let output = h.engine.node_output(&run_id, "S").await.unwrap().output.unwrap();
+    (run["blocks"]["S"].clone(), output)
+}
+
+/// stdout and stderr are the tails within the cap, with a warning; the whole log stays on disk
+#[rt::test]
+async fn stdout_and_stderr_are_the_tails_within_the_cap() {
+    let (block, output) = run_shell("echo head; head -c 16777216 /dev/zero | tr '\\0' 'a'; echo tail; echo err-tail >&2").await;
     assert!(rt::json::stringify(&output).len() <= CAP);
     let stdout = output["stdout"].as_str().unwrap();
     assert!(stdout.ends_with("tail\n"), "the tail is kept");
     assert!(!stdout.contains("head\n"), "the head is cut");
     assert_eq!(output["stderr"], "err-tail\n");
-    let warnings = run["blocks"]["S"]["warnings"].as_array().expect("truncation is reported");
+    let warnings = block["warnings"].as_array().expect("truncation is reported");
     assert!(warnings.iter().any(|warning| !text(warning).is_empty()));
-    assert!(run["blocks"]["S"]["logs"]["stdoutBytes"].as_u64().unwrap() > CAP as u64, "the log itself is whole");
+    assert!(block["logs"]["stdoutBytes"].as_u64().unwrap() > CAP as u64, "the log itself is whole");
+}
+
+/// a filtered secret the cut goes through is still redacted in the tail
+#[rt::test]
+async fn a_filtered_secret_the_cut_goes_through() {
+    // Each stream keeps 4 KiB less than half the cap: here from the secret's last characters on.
+    let (block, output) = run_shell(&format!("echo \"$K\"; head -c {} /dev/zero | tr '\\0' 'a'", CAP / 2 - 4096 - 5)).await;
+    assert_eq!(block["warnings"], json!(["stdout was cut to its tail; the whole log is kept."]));
+    let stdout = output["stdout"].as_str().unwrap();
+    assert!(stdout.starts_with("«secret:KEY | upper»\na"), "{}", &stdout[..20]);
+}
+
+/// a stream that escaping makes too big is cut alone: the other one is not reported as cut
+#[rt::test]
+async fn a_stream_that_escaping_makes_too_big_is_cut_alone() {
+    // A NUL is 6 bytes in JSON: 3 MB of them fit their tail, but not the output.
+    let (block, output) = run_shell("head -c 3000000 /dev/zero; echo err >&2").await;
+    assert!(output["stdout"].as_str().unwrap().len() < 3_000_000);
+    assert_eq!(output["stderr"], "err\n");
+    assert_eq!(block["warnings"], json!(["stdout was cut to its tail; the whole log is kept."]));
 }

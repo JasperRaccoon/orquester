@@ -1,24 +1,25 @@
 //! Port of apps/daemon/src/agent-chat/proxy-routes.ts
 //!
-//! The daemon half of §6.2 and §6.3: every chat route, proxied onto the agent host's unix socket.
+//! The daemon half: every chat route, proxied onto the agent host's unix socket.
 //!
 //! The daemon is a **proxy, not a translator**: a command body crosses unchanged and the host's error envelope is passed through verbatim, so
 //! there is exactly one place that decides what `COMMAND_REJECTED` means.
 //!
-//! Registered on BOTH transports, inheriting their auth unchanged (§6): bearer on HTTP, none on the unix socket. The chat stream does **not**
+//! Registered on BOTH transports, inheriting their auth unchanged: bearer on HTTP, none on the unix socket. The chat stream does **not**
 //! get the `?token=` carve-out `/ws` and `/api/fs/download` have: nothing here is fetched by a bare browser navigation.
 use super::busy_switch::CommandRefusal;
-use super::ndjson_forward::{DAEMON_STREAM_HEARTBEAT_MS, NdjsonForwarder, accepts_gzip, create_streaming_gzip};
+use super::ndjson_forward::{NdjsonForwarder, accepts_gzip, create_streaming_gzip};
 use super::provider_auth_overlay::overlay_managed_account_auth;
 use super::visual_urls::{VISUAL_PAGE_HEADERS, VisualUrlSigner};
 use fastify::{Fastify, Payload, Query, Reply, Request};
 use orq_agent_chat_1::agent_chat::delegates::DelegateStopCommand;
 use orq_agent_chat_2::agent_chat::host_client::{HostClient, HostJsonInit, HostJsonResponse, HostOpenInit, HostUnavailableError};
+use orq_agent_chat_2::agent_chat::route_support::{chat_error_code, pattern, refuse_chat};
 use orq_agent_host_index_1::agent_host::server::extra_routes::agent_host_extra_routes;
 use orq_agent_host_support_1::agent_host::host_protocol::agent_host_routes;
 use orq_api_5::api_pkg::{AgentAccountsResponse, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AGENT_CHAT_COMMAND_NAMES, AGENT_ROWS_QUERY_PARAM, AccountCommandBody, AgentChatCommandName, AgentChatErrorCode, AgentChatErrorEnvelope,
+    AGENT_CHAT_COMMAND_NAMES, AGENT_CHAT_DAEMON_HEARTBEAT_MS, AGENT_ROWS_QUERY_PARAM, AccountCommandBody, AgentChatCommandName, AgentChatErrorCode, AgentChatErrorEnvelope,
     AgentHostStatusResponse, CommandReceiptResponse, McpAppOperation, Skill, SlashCommand, THREAD_SEARCH_MAX_QUERY_CHARS, ThreadCatalogResponse,
     ThreadCatalogSource, ThreadSearchResponse, ThreadSnapshotPayload, agent_chat_command_path, agent_chat_routes, agent_rows_mode_of,
     is_html_render_attachment_id, thread_head_of, thread_head_query_of, thread_head_query_params, thread_head_query_problem,
@@ -29,14 +30,14 @@ use rt::fs::{self, ReadStreamOptions};
 use rt::http::HeaderValue;
 use rt::time::set_interval;
 use rt::url::UrlSearchParams;
-use rt::{Error, LocalBoxFuture, Result, json, num, str16, uri};
+use rt::{Error, LocalBoxFuture, Result, json, num, str16};
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// Maps a §6.2 command name onto the host's route for the same command.
+/// Maps a command name onto the host's route for the same command.
 fn host_command_route(name: AgentChatCommandName, thread_id: &str) -> String {
     match name {
         AgentChatCommandName::Turn => agent_host_routes::turn(thread_id),
@@ -71,7 +72,7 @@ pub struct ProfileCatalog {
 /// What [`AgentChatRouteDeps::restart_host`] answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RestartHostResult {
-    /// The new instance id; `None` when the replacement never became ready (§8's "reported as not switched").
+    /// The new instance id; `None` when the replacement never became ready.
     pub host_instance_id: Option<String>,
     /// The threads that were marked.
     pub marked_thread_ids: Vec<String>,
@@ -90,41 +91,39 @@ pub struct AgentChatRouteDeps {
     /// host's routes (the head route's miss): a restart or a handover brings another id, and the host is asked afresh. Absent: nothing is
     /// remembered.
     pub host_instance_id: Option<Rc<dyn Fn() -> Option<String>>>,
-    /// Remember the sequence a client has been served to (§5.2 `lastSeq`).
-    pub note_seq: Rc<dyn Fn(&str, i64)>,
     /// boxes: why a command that runs the agent CLI (a turn, a compaction) cannot run in this chat now (its project's box was destroyed), or
     /// `None`.
     pub agent_run_refusal: Option<Rc<dyn Fn(&str) -> Option<String>>>,
-    /// §3.4's account switch. **Not** a proxied command: the body is not forwarded verbatim. The daemon resolves the account, recomposes the
-    /// launch environment, prepares the home and only then calls the host. An error's `code` is mapped onto the §6.2 list.
+    /// The account switch. **Not** a proxied command: the body is not forwarded verbatim. The daemon resolves the account, recomposes the
+    /// launch environment, prepares the home and only then calls the host. An error's `code` is mapped onto the list.
     pub switch_account: Rc<dyn Fn(String, AccountCommandBody) -> LocalBoxFuture<'static, Result<CommandReceiptResponse>>>,
     /// Why this chat refuses a command right now, or `None`: a busy account switch in flight fences the chat (`busy_switch.rs`): `turn`,
     /// `answer`, `compact` and `revert` are refused, whoever sends them, but the switch's own continue turn. Every sender (GUI, MCP, workflows,
     /// scheduled prompts, limit recovery, deliveries) reaches the host through these routes.
     pub command_refusal: Option<Rc<dyn Fn(&str, AgentChatCommandName, &Value) -> Option<CommandRefusal>>>,
-    /// The Agent Profile switch (spec 2026-10-18 §5.3), daemon-owned like `switch_account`: only the daemon resolves the profile's prepared
+    /// The Agent Profile switch, daemon-owned like `switch_account`: only the daemon resolves the profile's prepared
     /// directory and recomposes the launch. Without it the route 404s.
     pub switch_profile: Option<Rc<dyn Fn(String, SwitchProfileInput) -> LocalBoxFuture<'static, Result<CommandReceiptResponse>>>>,
     /// A profile chat's composer catalog when its live session reported none: the profile's own items (`AgentChatService::profile_catalog`);
     /// `None` when there is none to offer. Without it the catalog is empty.
     pub profile_catalog: Option<Rc<dyn Fn(SessionSummary) -> LocalBoxFuture<'static, Result<Option<ProfileCatalog>>>>>,
-    /// §6.3 `POST /api/agent-host/stop`: the host writes every continuation marker for a running thread with a usable cursor, then drains and
+    /// `POST /api/agent-host/stop`: the host writes every continuation marker for a running thread with a usable cursor, then drains and
     /// stops, and the supervisor brings a replacement up.
     pub restart_host: Rc<dyn Fn() -> LocalBoxFuture<'static, Result<RestartHostResult>>>,
     /// `GET /api/agent-host/status`: the supervised host and a pending drain-restart's blockers, per thread
     /// (`AgentHostSupervisor::restart_status`). Without it the route answers 404.
     pub host_status: Option<Rc<dyn Fn() -> AgentHostStatusResponse>>,
-    /// §6.3/§6.4, with the adapter id: a refresh that actually changed something raises the coarse `agent.providers.changed` and the client
+    /// With the adapter id: a refresh that actually changed something raises the coarse `agent.providers.changed` and the client
     /// re-reads. Only `changed: true` broadcasts: a no-op refresh must not wake every client.
     pub on_providers_changed: Rc<dyn Fn(&str)>,
-    /// The managed accounts, for the §7.7 auth overlay on every provider snapshot that leaves the daemon: a probe run under the host identity
+    /// The managed accounts, for the auth overlay on every provider snapshot that leaves the daemon: a probe run under the host identity
     /// must not report "sign in again" while a managed account of that family is valid.
     pub managed_accounts: Option<Rc<dyn Fn() -> AgentAccountsResponse>>,
-    /// `(session_id, attachment_id)`. §6.3 read-back: the host resolves an attachment id to an absolute path.
+    /// `(session_id, attachment_id)`. Read-back: the host resolves an attachment id to an absolute path.
     pub attachment_path: Rc<dyn Fn(String, String) -> LocalBoxFuture<'static, Result<Option<String>>>>,
     /// Stream the file at this path to the client (`index.ts` owns the download headers).
     pub send_attachment: Rc<dyn Fn(Reply, String) -> LocalBoxFuture<'static, Result<Payload>>>,
-    /// Mints and checks the signed URLs agent pages are framed from (spec 2026-10-14 §2.2).
+    /// Mints and checks the signed URLs agent pages are framed from.
     pub visual_urls: Rc<dyn VisualUrlSigner>,
     /// `(id, command, body)`: the host accepted an `interrupt` or a `session/stop` for this chat (any caller): the delegate stop cascade
     /// interrupts the chats it delegated to (`DelegateStopCascade::command_accepted`). Must not block. Without it nothing cascades.
@@ -139,30 +138,6 @@ pub struct AgentChatRouteDeps {
 
 /// How long an MCP App's request may wait on the host: the host bounds the provider call itself at two minutes; this lets that answer through.
 const MCP_APP_PROXY_TIMEOUT_MS: i64 = 130_000;
-
-/// The §6.2 status of every code. Total by construction: a code added to [`AgentChatErrorCode`] without a status here does not compile.
-/// `limit_recovery_routes.rs`, `lineage_routes.rs` and `scheduled_prompt_routes.rs` answer by it too.
-pub fn chat_error_status(code: AgentChatErrorCode) -> i64 {
-    match code {
-        AgentChatErrorCode::InvalidCommand => 400,
-        AgentChatErrorCode::ThreadNotFound | AgentChatErrorCode::ItemNotFound | AgentChatErrorCode::PromptNotFound | AgentChatErrorCode::StreamNotFound => {
-            404
-        }
-        AgentChatErrorCode::CommandIdConflict
-        | AgentChatErrorCode::CommandRejected
-        | AgentChatErrorCode::CompactionUnavailable
-        | AgentChatErrorCode::TurnNotIdle
-        | AgentChatErrorCode::ThreadNotOwned
-        | AgentChatErrorCode::HostRetiring => 409,
-        AgentChatErrorCode::HostUnavailable | AgentChatErrorCode::IndexUnavailable => 503,
-    }
-}
-
-/// Build a Fastify path pattern from the shared route builders, so the daemon and the client can never drift on a path. The builders
-/// percent-encode their arguments (correct for a real id), which turns `:id` into `%3Aid`; decode it back so Fastify sees a parameter.
-pub fn pattern(path: &str) -> String {
-    uri::decode_uri_component(path).unwrap_or_else(|_| path.to_owned())
-}
 
 /// `agent_chat_routes::turn_diff` takes a number, so the pattern is built from a placeholder count and the digits swapped for the parameter,
 /// keeping the shape (`/turns/<n>/diff`) owned by the one shared builder.
@@ -199,15 +174,15 @@ where
     move |request, reply| run(deps.clone(), request, reply)
 }
 
-/// Register every §6.2/§6.3 route on both transports. Chat commands do not change daemon security settings, unlike `PUT /api/config/daemon`.
+/// Register every route on both transports. Chat commands do not change daemon security settings, unlike `PUT /api/config/daemon`.
 pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
     let deps = &Rc::new(deps);
-    // --- §6.2 commands ---
+    // --- Commands ---
     for &name in AGENT_CHAT_COMMAND_NAMES {
         app.post(&pattern(&agent_chat_command_path(":id", name)), on(deps, move |deps, request, reply| command(deps, name, request, reply)));
     }
 
-    // --- §3.4 the account switch (daemon-owned, not a proxied command) ---
+    // --- The account switch (daemon-owned, not a proxied command) ---
     app.post(&pattern(&agent_chat_routes::account(":id")), on(deps, switch_account));
 
     // --- Agent Profiles: the profile switch (daemon-owned, as the account's) ---
@@ -219,7 +194,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
         );
     }
 
-    // --- §6.3 reads ---
+    // --- reads ---
 
     // `?agentRows=on-demand` (`AGENT_ROWS_QUERY_PARAM`) passes through to the host on both reads, beside `window`: a host that knows it leaves
     // the settled agents' on-demand rows out of a snapshot, one that predates it ignores it. Only the one value: anything else is no opt-in.
@@ -246,13 +221,8 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
         }),
     );
 
-    // The streamed output of the tool call an item belongs to, joined by the host from the log: one window of it when `?offset=`/`?maxBytes=`
-    // ask for one, forwarded verbatim and never interpreted. The host owns their rules (`parse_item_output_window`), so an empty or a repeated
-    // value crosses as it came and gets the host's own answer (a 400 for `?offset=`); dropping it here turned `?offset=` into the whole join
-    // and `?offset=1&offset=2` into a window from 0. Passed through verbatim, 404s included: the host's own is `ITEM_NOT_FOUND`, and a
-    // surviving older host's route miss is its generic `THREAD_NOT_FOUND`, so a caller can tell them apart (the MCP's `read_tool_output` takes
-    // either as "no streamed output" and answers the item's own text). Unlike `/search`, nothing is synthesised here: no answer of this route
-    // could stand for an older host's, and a host that predates windows answers the whole join, which the reader tells apart itself.
+    // A tool call's streamed output, whole or one window. The query crosses as sent (`with_query` would drop an empty value): the host owns its
+    // rules (`parse_item_output_window`). Both 404s pass through: `ITEM_NOT_FOUND`, and an older host's `THREAD_NOT_FOUND` route miss.
     app.get(
         &pattern(&agent_chat_routes::item_output(":id", ":itemId")),
         on(deps, |deps, request, reply| async move {
@@ -274,17 +244,15 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
             }
             let turn_count = num::number(request.param("turnCount"));
             if turn_count.fract() != 0.0 || !turn_count.is_finite() || turn_count < 0.0 {
-                return refuse_with(&reply, 400, AgentChatErrorCode::InvalidCommand, "turn count must be a non-negative integer.");
+                return refuse_chat(&reply, AgentChatErrorCode::InvalidCommand, "turn count must be a non-negative integer.");
             }
             let path = with_query(&agent_host_routes::turn_diff(id, turn_count as i64), &[("ignoreWhitespace", asked(&request, "ignoreWhitespace"))]);
             forward(&deps, &reply, "GET", &path, None).await
         }),
     );
 
-    // A page of turns older than the client's window (design 2026-09-23 "thread index and lazy boot"). Forwarded, never interpreted: the host
-    // owns the cursor format and the `turns` clamp, and a host without a usable index answers 503 `INDEX_UNAVAILABLE` itself. The page's `seq`
-    // is deliberately NOT noted: it names the thread's current sequence while the page carries only old turns, so moving the tab's reconnect
-    // cursor to it would let a §6.3 reconnect skip live events the client was never sent.
+    // A page of turns older than the client's window. Forwarded, never interpreted: the host
+    // owns the cursor format and the `turns` clamp, and a host without a usable index answers 503 `INDEX_UNAVAILABLE` itself.
     app.get(
         &pattern(&agent_chat_routes::history(":id")),
         on(deps, |deps, request, reply| async move {
@@ -333,7 +301,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
     // empty.
     app.get(&pattern(&agent_chat_routes::catalog(":id")), on(deps, catalog));
 
-    // The long-lived §6.3 subscription. Hijacked so Fastify's serializer never sees it: the response is raw chunked NDJSON, piped from the host
+    // The long-lived subscription. Hijacked so Fastify's serializer never sees it: the response is raw chunked NDJSON, piped from the host
     // with backpressure, and the upstream is cancelled the moment the client goes.
     app.get(
         &pattern(&agent_chat_routes::events(":id")),
@@ -360,7 +328,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
         }),
     );
 
-    // --- §6.3 host-level ---
+    // --- host-level ---
 
     app.get(
         agent_chat_routes::PROVIDERS,
@@ -380,7 +348,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
         }),
     );
 
-    // Full-text search across every thread the host has indexed (design 2026-09-23). Host-level like `providers`, so no tab gate. `q` crosses
+    // Full-text search across every thread the host has indexed. Host-level like `providers`, so no tab gate. `q` crosses
     // untouched: quoting it for the FTS parser and clamping `q`/`limit` happen once, on the host. "No index" is never an error on this route: a
     // current host without a usable one answers 200 `indexed:false` itself, passed through, and the one case the daemon has to speak for is the
     // 404 below.
@@ -422,9 +390,9 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
         }),
     );
 
-    // §6.3 attachment read-back. `/api/fs/download` cannot serve these: it is confined to `fsRoot` and the thread's attachments live under the
+    // Attachment read-back. `/api/fs/download` cannot serve these: it is confined to `fsRoot` and the thread's attachments live under the
     // appdir's `daemon/agent/threads/<id>/attachments`. The host resolves the id (it owns the namespace and its traversal guard) and the daemon
-    // streams the file, carrying the same `?token=` carve-out a native `<a download>` needs.
+    // streams the file.
     app.get(
         &pattern(&agent_chat_routes::attachment(":id", ":attachmentId")),
         on(deps, |deps, request, reply| async move {
@@ -443,12 +411,12 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
             };
             match path.filter(|path| !path.is_empty()) {
                 Some(path) => (deps.send_attachment)(reply, path).await,
-                None => refuse_with(&reply, 404, AgentChatErrorCode::ThreadNotFound, "No such attachment."),
+                None => refuse_chat(&reply, AgentChatErrorCode::ThreadNotFound, "No such attachment."),
             }
         }),
     );
 
-    // Agent pages (spec 2026-10-14 §2.2). The mint is an ordinary authenticated chat route; it checks the id names a published page and nothing
+    // Agent pages. The mint is an ordinary authenticated chat route; it checks the id names a published page and nothing
     // else: the host's resolve on the signed read is what binds the id to its thread.
     app.post(
         &pattern(&agent_chat_routes::visual_url(":id", ":attachmentId")),
@@ -458,7 +426,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
                 return thread_not_found(&reply);
             }
             if !is_html_render_attachment_id(attachment_id) {
-                return refuse_with(&reply, 404, AgentChatErrorCode::ThreadNotFound, "No such page.");
+                return refuse_chat(&reply, AgentChatErrorCode::ThreadNotFound, "No such page.");
             }
             Ok(Payload::json(&deps.visual_urls.mint(id, attachment_id)))
         }),
@@ -468,7 +436,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
     // the sandbox CSP so it runs with an opaque origin.
     app.get(&AGENT_VISUAL_ROUTE_PATTERN, on(deps, visual_page));
 
-    // MCP Apps (spec 2026-10-14 §3): one request of the app a completed tool row carries. Forwarded with the row's id in the body; the host
+    // MCP Apps: one request of the app a completed tool row carries. Forwarded with the row's id in the body; the host
     // resolves the app from the stored row and runs the request through the thread's live provider session: the daemon never reaches the MCP
     // server itself. A tool call may take as long as the tool does, so the wait outlasts the host's own two-minute bound on it.
     let mcp_app_pattern = pattern(&agent_chat_routes::mcp_app(":id", ":itemId", McpAppOperation::ToolInfo));
@@ -480,7 +448,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
                 return thread_not_found(&reply);
             }
             let Some(operation) = McpAppOperation::from_name(operation) else {
-                return refuse_with(&reply, 404, AgentChatErrorCode::ItemNotFound, "No such MCP app request.");
+                return refuse_chat(&reply, AgentChatErrorCode::ItemNotFound, "No such MCP app request.");
             };
             if !(deps.is_host_healthy)() {
                 return host_unavailable(&reply);
@@ -508,8 +476,8 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
         }),
     );
 
-    // The intentional host stop of §3.3/§6.3: the host writes every continuation marker for a running thread with a usable cursor, then drains
-    // and stops. The supervisor then brings a replacement up and holds §8's deadline on it.
+    // The intentional host stop: the host writes every continuation marker for a running thread with a usable cursor, then drains
+    // and stops. The supervisor then brings a replacement up and holds the deadline on it.
     app.post(
         agent_chat_routes::HOST_STOP,
         on(deps, |deps, _request, reply| async move {
@@ -540,15 +508,14 @@ async fn command(deps: Deps, name: AgentChatCommandName, request: Request, reply
         return refused;
     }
     let body = body_of(&request);
-    // Spec 2026-11-14 §3: a busy account switch in flight takes no other agent work.
+    // A busy account switch in flight takes no other agent work.
     if let Some(fenced) = deps.command_refusal.as_ref().and_then(|refusal| refusal(id, name, &body)) {
-        return refuse_with(&reply, chat_error_status(fenced.code), fenced.code, &fenced.message);
+        return refuse_chat(&reply, fenced.code, &fenced.message);
     }
     // boxes: a turn in a chat whose box is gone would wait for a CLI that can never start.
     let runs_agent = matches!(name, AgentChatCommandName::Turn | AgentChatCommandName::Compact);
     if let Some(refusal) = deps.agent_run_refusal.as_ref().filter(|_| runs_agent).and_then(|refusal| refusal(id)) {
-        let code = AgentChatErrorCode::CommandRejected;
-        return refuse_with(&reply, chat_error_status(code), code, &refusal);
+        return refuse_chat(&reply, AgentChatErrorCode::CommandRejected, &refusal);
     }
     let stop = match name {
         AgentChatCommandName::Interrupt => Some(DelegateStopCommand::Interrupt),
@@ -577,11 +544,8 @@ fn body_string(body: &Value, name: &str) -> String {
     body.get(name).filter(|value| !value.is_null()).map(json::string).unwrap_or_default()
 }
 
-/// Map a `ChatSessionError`/host envelope code onto the closed §6.2 list. A daemon-side refusal that names no code is a 409
-/// `COMMAND_REJECTED`, the same shape the client's command-rejection banner already understands.
 fn refuse_switch(reply: &Reply, error: &Error) -> Result<Payload> {
-    let code = error.code().and_then(|code| AgentChatErrorCode::from_name(&code)).unwrap_or(AgentChatErrorCode::CommandRejected);
-    refuse_with(reply, chat_error_status(code), code, &error.message())
+    refuse_chat(reply, chat_error_code(error), &error.message())
 }
 
 async fn switch_account(deps: Deps, request: Request, reply: Reply) -> Result<Payload> {
@@ -625,9 +589,7 @@ async fn read_thread(deps: Deps, request: Request, reply: Reply) -> Result<Paylo
         return refused;
     }
     let path = with_query(&agent_host_routes::read(id), &read_window(&request));
-    let answer = forward_json(&deps, &reply, "GET", &path, None, ForwardOptions::default()).await?;
-    note_seq_from(&deps, id, &answer);
-    Ok(answer.into())
+    forward(&deps, &reply, "GET", &path, None).await
 }
 
 async fn thread_head(deps: Deps, head_route_missing_on: Rc<RefCell<Option<String>>>, request: Request, reply: Reply) -> Result<Payload> {
@@ -637,7 +599,7 @@ async fn thread_head(deps: Deps, head_route_missing_on: Rc<RefCell<Option<String
     }
     let query = thread_head_query_of(|name| request.query_str(name));
     if let Some(problem) = thread_head_query_problem(&query) {
-        return refuse_with(&reply, 400, AgentChatErrorCode::InvalidCommand, &problem);
+        return refuse_chat(&reply, AgentChatErrorCode::InvalidCommand, &problem);
     }
     let host_instance = || deps.host_instance_id.as_ref().and_then(|host_instance_id| host_instance_id());
     // Read BEFORE the request, and again after a route miss (below).
@@ -659,9 +621,6 @@ async fn thread_head(deps: Deps, head_route_missing_on: Rc<RefCell<Option<String
             let Some(value) = response.value.filter(|value| !value.is_null()) else {
                 return unreadable(&reply);
             };
-            if response.status < 400 {
-                note_head_seq(&deps, id, &value);
-            }
             return reply.code(response.status).send(value);
         }
         // Kept only when the same instance was adopted before and after the answer: a host swapped mid-request may be the one that has the
@@ -671,7 +630,6 @@ async fn thread_head(deps: Deps, head_route_missing_on: Rc<RefCell<Option<String
         }
     }
     let mut answer = forward_json(&deps, &reply, "GET", &agent_host_routes::read(id), None, ForwardOptions::default()).await?;
-    note_seq_from(&deps, id, &answer);
     if let Forwarded::Value(Value::Object(value)) = &mut answer
         && value.get("kind").and_then(Value::as_str) == Some("snapshot")
         && let Some(thread @ Value::Object(_)) = value.get_mut("thread")
@@ -771,23 +729,19 @@ impl AgentChatRouteDeps {
     }
 }
 
-/// The §6.2 envelope, answered in one place so no route invents a shape.
-fn refuse_with(reply: &Reply, status: i64, code: AgentChatErrorCode, message: &str) -> Result<Payload> {
-    reply.code(status).send_json(&AgentChatErrorEnvelope::new(code, message))
-}
-
 fn thread_not_found(reply: &Reply) -> Result<Payload> {
-    refuse_with(reply, 404, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.")
+    refuse_chat(reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.")
 }
 
 const HOST_UNAVAILABLE: &str = "The agent host is restarting. Retry the same commandId.";
 
 fn host_unavailable(reply: &Reply) -> Result<Payload> {
-    refuse_with(reply, 503, AgentChatErrorCode::HostUnavailable, HOST_UNAVAILABLE)
+    refuse_chat(reply, AgentChatErrorCode::HostUnavailable, HOST_UNAVAILABLE)
 }
 
 fn unreadable(reply: &Reply) -> Result<Payload> {
-    refuse_with(reply, 502, AgentChatErrorCode::HostUnavailable, "The agent host returned an unreadable response.")
+    let message = "The agent host returned an unreadable response.";
+    reply.code(502).send_json(&AgentChatErrorEnvelope::new(AgentChatErrorCode::HostUnavailable, message))
 }
 
 /// Why a route of the chat `id` cannot serve now: no such tab, else no healthy host.
@@ -850,7 +804,7 @@ fn with_query(path: &str, query: &[(&str, Option<String>)]) -> String {
     if suffix.is_empty() { path.to_owned() } else { format!("{path}?{suffix}") }
 }
 
-/// The §7.7 overlay, applied only to a value shaped like a provider snapshot.
+/// The overlay, applied only to a value shaped like a provider snapshot.
 fn overlay_auth(deps: &AgentChatRouteDeps, provider: &mut Value) {
     let Some(managed_accounts) = &deps.managed_accounts else { return };
     let is_string = |value: Option<&Value>| value.is_some_and(Value::is_string);
@@ -887,7 +841,7 @@ struct ForwardOptions<'a> {
 }
 
 /// One bounded hop. The host's status and body are passed through verbatim, including its error envelope, so the client sees exactly one
-/// description of a failure, whichever layer produced it (§6.2).
+/// description of a failure, whichever layer produced it.
 async fn forward_json(
     deps: &AgentChatRouteDeps,
     reply: &Reply,
@@ -932,27 +886,6 @@ fn is_host_route_miss(response: &HostJsonResponse) -> bool {
     let Some(error) = response.value.as_ref().filter(|_| response.status == 404).and_then(|value| value.get("error")) else { return false };
     error.get("code").and_then(Value::as_str) == Some("THREAD_NOT_FOUND")
         && error.get("message").and_then(Value::as_str).is_some_and(|message| message.starts_with("No route for"))
-}
-
-/// A head names the thread's sequence as a snapshot does: noted alike ([`note_seq_from`]). A number that is no integer is no sequence.
-fn note_head_seq(deps: &AgentChatRouteDeps, id: &str, value: &Value) {
-    if let Some(seq) = value.get("seq").and_then(Value::as_f64).and_then(rt::num::safe_int) {
-        (deps.note_seq)(id, seq);
-    }
-}
-
-/// Remember the sequence a §6.3 read served, so a reconnect resumes from it.
-fn note_seq_from(deps: &AgentChatRouteDeps, id: &str, answer: &Forwarded) {
-    let Forwarded::Value(row) = answer else { return };
-    match row.get("kind").and_then(Value::as_str) {
-        Some("snapshot") => {
-            if let Some(thread) = row.get("thread") {
-                note_head_seq(deps, id, thread);
-            }
-        }
-        Some("events") => note_head_seq(deps, id, row),
-        _ => {}
-    }
 }
 
 /// Pipe the host's NDJSON straight to the client.
@@ -1011,7 +944,7 @@ async fn pipe_stream(deps: &AgentChatRouteDeps, request: &Request, reply: &Reply
     socket.write_head(200, headers)?;
     let forwarder = NdjsonForwarder::new();
     let quiet = forwarder.clone();
-    let heartbeat = set_interval(DAEMON_STREAM_HEARTBEAT_MS, move || _ = quiet.heartbeat_if_idle(DAEMON_STREAM_HEARTBEAT_MS / 2));
+    let heartbeat = set_interval(AGENT_CHAT_DAEMON_HEARTBEAT_MS, move || _ = quiet.heartbeat_if_idle(AGENT_CHAT_DAEMON_HEARTBEAT_MS / 2));
     let finished = Rc::new(Cell::new(false));
     let abort = upstream.abort.clone();
     let teardown = move || {

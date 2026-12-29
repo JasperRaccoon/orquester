@@ -1,5 +1,5 @@
 // Automated workflows — reading a sandbox attempt's stdout.log / stderr.log for the run view and
-// the chunked log route (spec §5.6, §5.7, §7.3).
+// the chunked log route.
 //
 // Windows are cut in BYTES (offsets carry across requests and restarts) at UTF-8 character
 // boundaries, and redacted before they are served. A secret must never leak in two halves across
@@ -9,9 +9,8 @@
 // last `maxSecretBytes - 1` bytes at its end — possibly the first half of a secret still being
 // written — and an incomplete trailing UTF-8 sequence are held back for the next read.
 
-import { open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 
-import type { Redactor } from "../contracts.ts";
 import { secretPlaceholder, type SecretMatch, type SecretRedactor } from "./redact.ts";
 
 export interface LogWindow {
@@ -28,6 +27,15 @@ export interface LogWindow {
 export interface ReadLogWindowOptions {
   /** The file may still grow: hold back a possible secret prefix / partial character at its end. */
   holdTail?: boolean;
+}
+
+/** A log's size in bytes; 0 when it cannot be read. */
+export async function fileSize(path: string): Promise<number> {
+  try {
+    return (await stat(path)).size;
+  } catch {
+    return 0;
+  }
 }
 
 const DEFAULT_WINDOW_BYTES = 256 * 1024;
@@ -77,14 +85,6 @@ function boundaryForward(buf: Buffer, at: number, limit: number): number {
   return pos;
 }
 
-function hasByteMatches(redactor: Redactor | undefined): redactor is SecretRedactor {
-  return (
-    redactor !== undefined &&
-    typeof (redactor as Partial<SecretRedactor>).byteMatches === "function" &&
-    typeof (redactor as Partial<SecretRedactor>).maxSecretBytes === "number"
-  );
-}
-
 /**
  * Read `[offset, offset + maxBytes)` of a log file (cut to character boundaries, and moved past a
  * secret that straddles either end), redacted. A missing file reads as empty.
@@ -93,7 +93,7 @@ export async function readLogWindow(
   path: string,
   offset: number,
   maxBytes: number = DEFAULT_WINDOW_BYTES,
-  redactor?: Redactor,
+  redactor?: SecretRedactor,
   options: ReadLogWindowOptions = {}
 ): Promise<LogWindow> {
   const start = Math.max(0, Math.floor(offset));
@@ -112,7 +112,7 @@ export async function readLogWindow(
     if (start >= size) {
       return { text: "", nextOffset: Math.min(start, size), eof: true, size };
     }
-    const byteAware = hasByteMatches(redactor) && redactor.maxSecretBytes > 0;
+    const byteAware = redactor !== undefined && redactor.maxSecretBytes > 0;
     const margin = byteAware ? redactor.maxSecretBytes - 1 : 0;
     // 3 extra bytes on each side are enough to find a character boundary.
     const lookback = Math.min(start, margin + 3);
@@ -188,9 +188,6 @@ export async function readLogWindow(
       at = match.end;
     }
     text += data.toString("utf8", at, winEnd);
-    if (!byteAware && redactor !== undefined) {
-      text = redactor.text(text);
-    }
     const nextOffset = readStart + winEnd;
     return { text, nextOffset, eof: nextOffset >= size, size };
   } finally {
@@ -203,7 +200,7 @@ export interface FollowLogOptions {
   /** Whether the log may still grow; the follow ends once it is false and everything was read. */
   isLive(): boolean;
   signal?: AbortSignal;
-  redactor?: Redactor;
+  redactor?: SecretRedactor;
 }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {

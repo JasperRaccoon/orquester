@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/mcp/agents.ts
 use indexmap::IndexMap;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterGoalSupport, AgentAdapterId, BooleanProviderOptionDescriptor, ModelCapabilities, ModelSelection, PickerModelView, PickerSnapshot, ProviderModel,
+    AdapterGoalSupport, AgentAdapterId, BooleanProviderOptionDescriptor, ModelCapabilities, ModelSelection, PickerModelView, PickerOptionView, PickerSnapshot, ProviderModel,
     ProviderOptionChoice, ProviderOptionDescriptor, ProviderOptionSelection, ProviderOptionSelectionValue, ProviderOptionType, ProviderPickerViewOptions,
     ProviderSnapshotStatus, RUNTIME_MODES, RuntimeMode, SelectProviderOptionDescriptor, agent_chat_routes, default_runtime_mode_for, parse_goal_support,
     provider_picker_view,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod};
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, result_bytes};
 use rt::Result;
 use rt::json::{self, record};
@@ -25,21 +25,6 @@ const fn effort_option_id(adapter: AgentAdapterId) -> &'static str {
         // Never listed: the registry has no such adapter.
         AgentAdapterId::Unknown(_) => "",
     }
-}
-
-/// One model option as the composer picker shows it; `default` is the value a launch naming no options gets.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentModelOptionView {
-    pub id: String,
-    pub label: String,
-    pub r#type: ProviderOptionType,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub values: Option<Vec<ProviderOptionChoice>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default: Option<ProviderOptionSelectionValue>,
 }
 
 /// One model as the composer picker shows it (`provider_picker_view`). The fields are in the order the listing writes them.
@@ -61,7 +46,7 @@ pub struct AgentModelView {
     /// Its window in tokens, where the catalogue states one.
     #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub context_window: Option<i64>,
-    pub options: Vec<AgentModelOptionView>,
+    pub options: Vec<PickerOptionView>,
     /// The chip label, listed only when it differs from `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short_name: Option<String>,
@@ -261,10 +246,7 @@ pub fn picker_models(row: Option<&ProviderRow>, include_legacy: bool) -> PickerM
         is_default,
         is_legacy,
         context_window,
-        options: options
-            .into_iter()
-            .map(|o| AgentModelOptionView { id: o.id, label: o.label, r#type: o.r#type, description: o.description, values: o.values, default: o.default })
-            .collect(),
+        options,
     };
     PickerModels {
         models: view.models.into_iter().map(model).collect(),
@@ -390,8 +372,8 @@ pub type ListedAgentView = Map<String, Value>;
 /// The agents within `budget` bytes of `{agents}` JSON: list_agents' result, as `ok()` measures it. `A` is an [`AgentView`], or the
 /// object a caller's view shaped one into; only its `models` (`isDefault`, `options`) are read.
 ///
-/// Every agent is listed, its header (everything but `models`) whole. Its default model stays whole too: the flagged one (OpenCode
-/// can flag two: both), else the first. Over budget, the rest is shed in two passes, each walking the catalogues largest first (by
+/// Every agent is listed, its header (everything but `models`) whole. Its default model stays whole too; when a `query`
+/// filtered it out, the first listed model does. Over budget, the rest is shed in two passes, each walking the catalogues largest first (by
 /// bytes) and each catalogue from its END, so the oldest-listed models go last: (a) the options of every other model, which is then
 /// marked `optionsOmitted` (a model with no options has nothing to shed and is never marked); (b) only once no catalogue has any
 /// options left to shed, whole models, the agent then carrying `modelsTruncated` and `modelCount`. Each stops the moment the result
@@ -471,10 +453,7 @@ fn without_options(model: &Value) -> Value {
 
 impl AgentPlan {
     fn new<A: Serialize>(agent: &A) -> Self {
-        let mut agent = match json::to_value(agent) {
-            Value::Object(agent) => agent,
-            _ => Map::new(),
-        };
+        let mut agent = json::object_of(agent);
         // Replaced in place: `models` keeps its position among the keys.
         let models = match agent.insert("models".into(), Value::Array(Vec::new())) {
             Some(Value::Array(models)) => models,
@@ -542,11 +521,6 @@ pub fn name_list<S: AsRef<str>>(names: &[S]) -> String {
     format!("{}{}", listed.join(", "), if names.len() > 40 { ", …" } else { "" })
 }
 
-/// `INVALID_ARGUMENT` with this message.
-fn invalid(message: String) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
-}
-
 /// The ids of a list, as a refusal joins them.
 fn joined<T>(items: &[T], id: impl Fn(&T) -> &str) -> String {
     items.iter().map(id).collect::<Vec<_>>().join(", ")
@@ -598,10 +572,8 @@ pub struct ModelSelectionInput<'a> {
 pub fn resolve_model_selection(agent: &AgentView, input: ModelSelectionInput<'_>) -> Result<ResolvedSelection> {
     // An empty model is "none" (the daemon's spelling of "the provider's own default"), so it never wins. The launch default is the
     // picker's (`resolve_launch_model`): what list_agents reports as `defaultModel`.
-    let launch_default = agent.default_model.as_deref().filter(|slug| agent.models.iter().any(|m| m.slug == *slug));
     let flagged = agent.models.iter().find(|m| m.is_default).map(|m| m.slug.as_str());
-    let first = agent.models.first().map(|m| m.slug.as_str());
-    let candidates = [input.model, input.current.map(|current| current.model.as_str()), launch_default, flagged, first];
+    let candidates = [input.model, input.current.map(|current| current.model.as_str()), flagged];
     let Some(model) = candidates.into_iter().flatten().find(|slug| !slug.is_empty()) else {
         return Err(invalid(format!("Still loading {}'s models — retry in a moment (list_agents).", agent.id)));
     };
@@ -609,14 +581,14 @@ pub fn resolve_model_selection(agent: &AgentView, input: ModelSelectionInput<'_>
     if !agent.models.is_empty() && model_view.is_none() {
         return Err(unknown_model(agent, model));
     }
-    let descriptors: &[AgentModelOptionView] = model_view.map_or(&[], |m| &m.options);
+    let descriptors: &[PickerOptionView] = model_view.map_or(&[], |m| &m.options);
     // A listed model without option descriptors takes none: the GUI offers it no chips (Claude's haiku). Only a catalogue still being
     // probed passes options through unchecked, for the host to judge.
     if model_view.is_some() && descriptors.is_empty() && input.options.is_some_and(|options| !options.is_empty()) {
         return Err(invalid(format!("{model} takes no options.")));
     }
     let descriptor = |id: &str| descriptors.iter().find(|d| d.id == id);
-    let values = |d: &AgentModelOptionView| d.values.clone().unwrap_or_default();
+    let values = |d: &PickerOptionView| d.values.clone().unwrap_or_default();
     let mut merged: IndexMap<String, ProviderOptionSelectionValue> = IndexMap::new();
     for o in input.current.and_then(|current| current.options.as_ref()).into_iter().flatten() {
         // Same model: everything survives. New model: only an option it advertises, with a value it accepts.

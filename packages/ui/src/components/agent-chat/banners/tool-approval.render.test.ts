@@ -1,5 +1,5 @@
 /**
- * Orquester approval cards (unified MCP §7.1, §9.3, §14.2.10), rendered, not mounted: every
+ * Orquester approval cards, rendered, not mounted: every
  * section kind, `file` flags, "View all", no autofocus, sanitised plain text, the grant menu only
  * when offered, expiry, the toolset card, the phone's sheet, and the dock's order.
  */
@@ -184,7 +184,10 @@ test("Shift+Tab from the composer never lands on a control that grants access", 
   const command = lastButton(renderToStaticMarkup(createElement(ChatBannerDock, { ...dockProps, approvals: [provider] })));
   assert.ok(command);
   assert.doesNotMatch(command, grants);
-  const tool = lastButton(render({ card: card({ grantOptions: ["session"] }) }));
+  const toolCard = render({ card: card({ grantOptions: ["chat"], rememberOption: { label: "Always allow", hint: "Kept for this chat" } }) });
+  assert.match(toolCard, /data-grant-menu=/);
+  assert.match(toolCard, /data-remember=/);
+  const tool = lastButton(toolCard);
   assert.ok(tool);
   assert.doesNotMatch(tool, grants);
 });

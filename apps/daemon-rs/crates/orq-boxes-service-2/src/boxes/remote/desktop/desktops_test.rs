@@ -6,16 +6,17 @@ use super::tmux::{BOX_DESKTOP_TMUX_SERVER, BoxDesktopTmux};
 use super::*;
 use crate::boxes::remote::gui::BoxBrowserRuntime;
 use orq_api_5::api_pkg::BoxOs;
-use orq_boxes_1::boxes::contracts::{BoxProcess, BoxProcessEvents};
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
-use orq_boxes_remote_1::boxes::remote::exec::testing::{FakeBoxes, box_record, fake_boxes};
+use orq_boxes_remote_1::boxes::remote::exec::testing::{
+    FakeAgentConnection, FakeAgentConnectionOptions, FakeBoxes, FakeRunAnswer, FakeRunHandler, box_record, fake_agent_connection, fake_boxes,
+};
 use orq_config_3::config_pkg::StoredBox;
 use orq_desktops_1::desktops::desktop_host::{DesktopAppEnvOptions, DesktopGroupOwner};
 use orq_desktops_1::desktops::host_env::DesktopLayout;
 use orq_desktops_1::desktops::manager::{DesktopTmux, NewServiceSessionOptions, NewServiceWindowOptions, ServiceWindow};
+use rt::abort::AbortController;
 use rt::fs::{self, MkdirOptions, WriteFileOptions, sync};
 use rt::process::{SpawnSyncOptions, spawn_sync};
-use rt::stream::{PassThrough, Readable, Writable};
 use rt::testing::temp_dir;
 use rt::{Deferred, Regex, re};
 use serde_json::json;
@@ -25,14 +26,21 @@ fn ready() -> DesktopHostStatus {
 }
 
 type Ensure = Rc<dyn Fn(BoxGuiInstallOptions) -> Result<DesktopHostStatus>>;
-struct FakeInstaller(Ensure);
+struct FakeInstaller {
+    ensure: Ensure,
+    /// Called while a status is read.
+    reading: RefCell<Option<Rc<dyn Fn()>>>,
+}
 #[async_trait(?Send)]
 impl BoxGuiInstaller for FakeInstaller {
     async fn desktop_status(&self, _connection: Rc<dyn BoxConnection>, _options: BoxGuiStatusOptions) -> Result<DesktopHostStatus> {
+        if let Some(reading) = &*self.reading.borrow() {
+            reading();
+        }
         Ok(ready())
     }
     async fn ensure_desktop(&self, _connection: Rc<dyn BoxConnection>, options: BoxGuiInstallOptions) -> Result<DesktopHostStatus> {
-        (self.0)(options)
+        (self.ensure)(options)
     }
     async fn ensure_browser(&self, _connection: Rc<dyn BoxConnection>, _options: BoxGuiInstallOptions) -> Result<BoxBrowserRuntime> {
         Err(Error::new("not used here"))
@@ -44,6 +52,7 @@ struct Harness {
     desktops: Rc<BoxDesktops>,
     connection: Rc<LocalBoxConnection>,
     boxes: FakeBoxes,
+    installer: Rc<FakeInstaller>,
 }
 /// Box `b1`, connected, on `os`; `record`: how its record differs from a ready Linux box's, `None` for no record at all.
 fn harness_with(record: Option<&dyn Fn(&mut StoredBox)>, os: BoxOs, ensure: Ensure) -> Harness {
@@ -57,8 +66,9 @@ fn harness_with(record: Option<&dyn Fn(&mut StoredBox)>, os: BoxOs, ensure: Ensu
         boxes.add(box_record("b1", record), None);
     }
     boxes.set_connection("b1", Some(connection.clone()));
-    let desktops = BoxDesktops::new(BoxDesktopsDeps::new(boxes.registry.clone(), boxes.hub.clone(), Rc::new(FakeInstaller(ensure))));
-    Harness { desktops, connection, boxes }
+    let installer = Rc::new(FakeInstaller { ensure, reading: RefCell::default() });
+    let desktops = BoxDesktops::new(BoxDesktopsDeps::new(boxes.registry.clone(), boxes.hub.clone(), installer.clone()));
+    Harness { desktops, connection, boxes, installer }
 }
 fn harness() -> Harness {
     ensuring(|_| Ok(ready()))
@@ -110,32 +120,46 @@ async fn a_box_going_away_drops_its_host() {
 #[rt::test]
 async fn installer_refusals_become_409() {
     let refused = ensuring(|_| Err(BoxGuiUnavailableError::new("No sudo in this VM.").with_hint("Run the VM as root.").into()));
-    let error = desktop_error(refused.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(refused.desktops.ensure("b1", quiet(), None).await);
     assert_eq!(error.status, 409);
     assert_eq!(error.code, DESKTOP_UNAVAILABLE_CODE);
     assert_eq!(error.message, "No sudo in this VM.");
     assert_eq!(error.hint.as_deref(), Some("Run the VM as root."));
     let broken = ensuring(|_| Err(Error::new("apt-get exited 100")));
-    let error = desktop_error(broken.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(broken.desktops.ensure("b1", quiet(), None).await);
     assert_eq!((error.status, error.code.as_str()), (500, "DESKTOP_INSTALL_FAILED"));
     broken.connection.set_connected(false);
-    let error = desktop_error(broken.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(broken.desktops.ensure("b1", quiet(), None).await);
     assert_eq!((error.status, error.code.as_str()), (409, "DESKTOP_BOX_UNREACHABLE"));
     assert_eq!(desktop_error(broken.desktops.status("b1").await).code, "DESKTOP_BOX_UNREACHABLE");
     let windows = harness_with(Some(&|_| {}), BoxOs::Win32, Rc::new(|_| Ok(ready())));
     assert_eq!(desktop_error(windows.desktops.status("b1").await).code, DESKTOP_UNAVAILABLE_CODE);
 }
 
-/// progress lines reach the caller
+/// a VM that starts being destroyed while its status is read is refused like a gone one
+#[rt::test]
+async fn a_vm_destroyed_while_its_status_is_read_is_refused() {
+    let h = harness();
+    let going = h.boxes.clone();
+    h.installer.reading.replace(Some(Rc::new(move || going.update("b1", |record| record.state = "destroying".into()))));
+    let error = desktop_error(h.desktops.status("b1").await);
+    assert_eq!((error.status, error.code.as_str()), (409, DESKTOP_UNAVAILABLE_CODE));
+}
+
+/// progress lines reach the caller, and its signal the installer
 #[rt::test]
 async fn progress_lines_reach_the_caller() {
     let lines: Rc<RefCell<Vec<String>>> = Rc::default();
+    let gives_up = AbortController::new();
     let h = ensuring(|options| {
+        assert!(options.signal.unwrap().aborted());
         options.on_progress.unwrap()("Unpacking openbox…");
         Ok(ready())
     });
     let told = lines.clone();
-    assert_eq!(h.desktops.ensure("b1", Rc::new(move |line| told.borrow_mut().push(line.to_owned()))).await.unwrap(), ready());
+    gives_up.abort();
+    let on_progress = Rc::new(move |line: &str| told.borrow_mut().push(line.to_owned()));
+    assert_eq!(h.desktops.ensure("b1", on_progress, Some(gives_up.signal())).await.unwrap(), ready());
     assert_eq!(*lines.borrow(), ["Unpacking openbox…"]);
 }
 
@@ -143,91 +167,33 @@ async fn progress_lines_reach_the_caller() {
 #[rt::test]
 async fn a_refusal_is_read_off_its_code_too() {
     let h = ensuring(|_| Err(Error::new("Unsupported distro.").with_code("BOX_GUI_UNAVAILABLE").with_prop("hint", serde_json::Value::Null)));
-    let error = desktop_error(h.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(h.desktops.ensure("b1", quiet(), None).await);
     assert_eq!((error.status, error.code.as_str(), error.message.as_str(), error.hint), (409, DESKTOP_UNAVAILABLE_CODE, "Unsupported distro.", None));
 }
 
 // tmux in the box
 
-/// A box process that exits with a code, after writing its stdout and stderr.
-struct ScriptedProcess {
-    stdin: PassThrough,
-    stdout: PassThrough,
-    stderr: PassThrough,
-    events: BoxProcessEvents,
+/// How a box answers a command that exits with `code`.
+fn failed(code: i64, stderr: &str) -> FakeRunAnswer {
+    FakeRunAnswer { code, stderr: Some(stderr.into()), ..Default::default() }
 }
-impl BoxProcess for ScriptedProcess {
-    fn stdin(&self) -> Writable {
-        self.stdin.clone().into()
-    }
-    fn stdout(&self) -> Readable {
-        self.stdout.clone().into()
-    }
-    fn stderr(&self) -> Readable {
-        self.stderr.clone().into()
-    }
-    fn pid(&self) -> Option<i64> {
-        Some(4242)
-    }
-    fn proc_id(&self) -> Option<&str> {
-        None
-    }
-    fn exit_code(&self) -> Option<i64> {
-        None
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _signal: Option<rt::process::Signal>) -> bool {
-        false
-    }
-    fn resize(&self, _cols: i64, _rows: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
-}
-
-#[derive(Default)]
-struct Answer {
-    stdout: String,
-    stderr: String,
-    code: i64,
-}
-impl Answer {
-    fn out(stdout: &str) -> Self {
-        Self { stdout: stdout.into(), ..Default::default() }
-    }
-    fn failed(code: i64, stderr: &str) -> Self {
-        Self { stderr: stderr.into(), code, ..Default::default() }
-    }
+fn printed(stdout: &str) -> FakeRunAnswer {
+    FakeRunAnswer { stdout: Some(stdout.into()), ..Default::default() }
 }
 
 type Calls = Rc<RefCell<Vec<Vec<String>>>>;
-fn tmux_connection(answer: impl Fn(&[String]) -> Answer + 'static) -> (Rc<LocalBoxConnection>, Calls) {
+/// A box whose commands are answered by `answer` and recorded.
+fn tmux_connection(answer: impl Fn(&[String]) -> FakeRunAnswer + 'static) -> (Rc<FakeAgentConnection>, Calls) {
     let calls: Calls = Rc::default();
-    let connection = local_box_connection(LocalBoxConnectionOptions::default());
     let made = calls.clone();
-    *connection.exec.borrow_mut() = Rc::new(move |options| {
-        let args: Vec<String> = std::iter::once(options.command).chain(options.args).collect();
+    let run: FakeRunHandler = Rc::new(move |spec| {
+        let args: Vec<String> = std::iter::once(&spec.command).chain(&spec.args).cloned().collect();
         made.borrow_mut().push(args.clone());
-        let Answer { stdout, stderr, code } = answer(&args);
-        let process =
-            Rc::new(ScriptedProcess { stdin: PassThrough::new(), stdout: PassThrough::new(), stderr: PassThrough::new(), events: BoxProcessEvents::new() });
-        let ending = process.clone();
-        rt::time::set_timeout(0, move || {
-            ending.stdout.end_with(stdout);
-            ending.stderr.end_with(stderr);
-            ending.events.emit_spawn();
-            ending.events.emit_exit(Some(code), None);
-        });
-        Ok(process)
+        Some(answer(&args))
     });
-    (connection, calls)
+    (fake_agent_connection(FakeAgentConnectionOptions { run: Some(run), ..Default::default() }), calls)
 }
-fn tmux_over(connection: &Rc<LocalBoxConnection>) -> Rc<BoxDesktopTmux> {
+fn tmux_over(connection: &Rc<impl BoxConnection + 'static>) -> Rc<BoxDesktopTmux> {
     let connection = connection.clone();
     BoxDesktopTmux::new(Rc::new(move || Ok(connection.clone())), None)
 }
@@ -250,12 +216,12 @@ fn host_session() -> NewServiceSessionOptions {
 async fn in_box_tmux_is_a_private_server_with_the_hosts_listing_rules() {
     let (connection, calls) = tmux_connection(|args| {
         if args.iter().any(|arg| arg == "list-sessions") {
-            return Answer::out("orqsvc-desktop-a\nother\norqsvc-desktop-b\n");
+            return printed("orqsvc-desktop-a\nother\norqsvc-desktop-b\n");
         }
         if args.iter().any(|arg| arg == "list-windows") {
-            return Answer::out("123 host\n1 init-is-never-a-pane\n456 app-x y\ngarbled\n");
+            return printed("123 host\n1 init-is-never-a-pane\n456 app-x y\ngarbled\n");
         }
-        Answer::default()
+        FakeRunAnswer::default()
     });
     let tmux = tmux_over(&connection);
     assert_eq!(tmux.list_service_sessions("orqsvc-desktop-").await.unwrap(), ["orqsvc-desktop-a", "orqsvc-desktop-b"]);
@@ -296,12 +262,12 @@ async fn in_box_tmux_is_a_private_server_with_the_hosts_listing_rules() {
 /// in-box tmux: no server is no sessions, a missing tmux too, but any other failure throws
 #[rt::test]
 async fn in_box_tmux_tells_no_server_from_other_failures() {
-    let none = tmux_over(&tmux_connection(|_| Answer::failed(1, "no server running on /tmp/tmux-1000/x")).0);
+    let none = tmux_over(&tmux_connection(|_| failed(1, "no server running on /tmp/tmux-1000/x")).0);
     assert_eq!(none.list_service_sessions("orqsvc-desktop-").await.unwrap(), Vec::<String>::new());
     assert_eq!(none.list_service_windows("orqsvc-desktop-a").await.unwrap(), []);
-    let missing = tmux_over(&tmux_connection(|_| Answer::failed(127, "")).0);
+    let missing = tmux_over(&tmux_connection(|_| failed(127, "")).0);
     assert_eq!(missing.list_service_sessions("orqsvc-desktop-").await.unwrap(), Vec::<String>::new());
-    let broken = tmux_over(&tmux_connection(|_| Answer::failed(1, "server exited unexpectedly")).0);
+    let broken = tmux_over(&tmux_connection(|_| failed(1, "server exited unexpectedly")).0);
     assert!(broken.list_service_sessions("orqsvc-desktop-").await.is_err());
     let error = broken.new_service_session(host_session()).await.unwrap_err();
     assert!(error.message().contains("server exited unexpectedly"), "{error}");
@@ -315,10 +281,10 @@ async fn in_box_tmux_tells_no_server_from_other_failures() {
 // The box host's files and watches
 
 /// Box `b1`'s host over a connection, without any voxl.
-fn host_over(connection: &Rc<LocalBoxConnection>) -> Rc<BoxDesktopHost> {
+fn host_over(connection: &Rc<impl BoxConnection + 'static>) -> Rc<BoxDesktopHost> {
     BoxDesktopHost::new(options_over(connection))
 }
-fn options_over(connection: &Rc<LocalBoxConnection>) -> BoxDesktopHostOptions {
+fn options_over(connection: &Rc<impl BoxConnection + 'static>) -> BoxDesktopHostOptions {
     let connection = connection.clone();
     BoxDesktopHostOptions::new("b1", Rc::new(move || Some(connection.clone())))
 }
@@ -466,7 +432,7 @@ async fn box_host_signals_only_the_desktops_own_group() {
         let result = spawn_sync(command, &args, SpawnSyncOptions::default()).unwrap();
         let (stdout, stderr) = (String::from_utf8(result.stdout).unwrap(), String::from_utf8(result.stderr).unwrap());
         sent.borrow_mut().extend(stdout.split('\n').filter(|line| line.starts_with("SIGNAL ")).map(str::to_owned));
-        Answer { stdout, stderr, code: result.status.unwrap_or(1) }
+        FakeRunAnswer { code: result.status.unwrap_or(1), stdout: Some(stdout), stderr: Some(stderr) }
     });
     let host = host_over(&connection);
     let pid = i64::from(std::process::id());
@@ -497,7 +463,7 @@ async fn an_agent_without_unix_channels_is_told_apart() {
     assert!(!status.available);
     assert!(status.warnings.first().is_some_and(|warning| warning.contains("orq-agent is too old for desktops")), "{status:?}");
     assert!(status.install_hint.as_ref().is_some_and(|hint| hint.contains("recreate the VM")), "{status:?}");
-    let error = desktop_error(old.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(old.desktops.ensure("b1", quiet(), None).await);
     assert_eq!((error.status, error.code.as_str()), (409, DESKTOP_UNAVAILABLE_CODE));
     assert!(error.message.contains("updates itself once"), "{}", error.message);
 }

@@ -4,7 +4,8 @@ import { normalizeRepoLabel, repoLabelProblem } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
 import { copyText } from "../../lib/clipboard";
-import { ApiError } from "../../lib/api-client";
+import { errorText } from "../../lib/error-text";
+import { isComposingKey } from "../../lib/ime";
 import { useApi } from "../../context/orquester-context";
 import { useRepoIdentity } from "../../lib/repo-identities/hooks";
 import { setRepoLabel } from "../../lib/repo-identities/store";
@@ -22,12 +23,6 @@ import { Unfold } from "./unfold";
 
 // Loads with its first opening.
 const SecretFilesDialog = lazyDialog(lazyNamed(() => import("../secret-files/SecretFilesDialog"), "SecretFilesDialog"));
-
-/** The daemon's wording when it sent one. */
-function describeError(err: unknown, fallback: string): string {
-  if (err instanceof ApiError) return err.serverMessage ?? fallback;
-  return err instanceof Error ? err.message : fallback;
-}
 
 /**
  * Inline label editor, like `NewItemInput`: Enter or leaving the field saves,
@@ -71,7 +66,7 @@ const RepoLabelInput: React.FC<{
       onDone();
     } catch (err) {
       settled.current = false;
-      setProblem(describeError(err, "Could not rename the repo."));
+      setProblem(errorText(err, "Could not rename the repo."));
     }
   };
 
@@ -91,6 +86,7 @@ const RepoLabelInput: React.FC<{
           }}
           onBlur={() => void submit()}
           onKeyDown={(event) => {
+            if (isComposingKey(event)) return;
             if (event.key === "Enter") {
               event.preventDefault();
               void submit();
@@ -107,7 +103,7 @@ const RepoLabelInput: React.FC<{
 };
 
 /**
- * One repo group inside the open workspace (spec 2026-10-18 §1, §3): a header
+ * One repo group inside the open workspace: a header
  * — chevron, repo icon, label, count, "+" (a fresh clone) and a ⋯ menu that
  * right-click also opens — and, unless collapsed, its project rows. With the
  * Secret files plugin on, the menu opens the repo's "Secret files…" dialog and
@@ -159,7 +155,7 @@ export const RepoGroupSection: React.FC<{
             icon: <RotateCcw size={13} />,
             onClick: () => {
               setError(null);
-              saveLabel(null).catch((err: unknown) => setError(describeError(err, "Could not reset the label.")));
+              saveLabel(null).catch((err: unknown) => setError(errorText(err, "Could not reset the label.")));
             }
           }
         ]

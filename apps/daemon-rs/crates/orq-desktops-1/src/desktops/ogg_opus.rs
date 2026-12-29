@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/ogg-opus.ts
 //!
-//! Streaming Ogg page parser for ffmpeg's `-f ogg` Opus output (spec §8.1).
+//! Streaming Ogg page parser for ffmpeg's `-f ogg` Opus output.
 //!
 //! Bytes arrive from ffmpeg's stdout in arbitrary chunks. Each Ogg page is a 27-byte header ("OggS", version 0, flags, granule, serial,
 //! sequence, CRC, segment count), a segment table of lacing values, then the segment bodies. A packet is a run of segments ending with a

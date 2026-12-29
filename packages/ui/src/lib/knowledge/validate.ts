@@ -63,7 +63,6 @@ import {
   type ApplyKnowledgeGraphUpdateResponse,
   type KnowledgeGraphUpdateChangedDoc,
   type KnowledgeGraphUpdateCollection,
-  type KnowledgeGraphUpdateDoc,
   type KnowledgeGraphUpdateField,
   type KnowledgeGraphUpdateList,
   type KnowledgeGraphUpdateMode,
@@ -81,13 +80,11 @@ import type {
   KnowledgeLinkGap,
   KnowledgeSingleSource
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Primitives
 // ---------------------------------------------------------------------------
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const str = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
 const nullableStr = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -105,6 +102,12 @@ function list<T>(value: unknown, parse: (item: unknown) => T | null): T[] | null
     if (parsed !== null) out.push(parsed);
   }
   return out;
+}
+
+/** The items whose key was not met before (the first of each stays) and is not in `except`. */
+function uniqueBy<T>(items: readonly T[], key: (item: T) => string, except: readonly string[] = []): T[] {
+  const seen = new Set(except);
+  return items.filter((item) => !seen.has(key(item)) && seen.add(key(item)));
 }
 
 const COLORS: ReadonlySet<string> = new Set(KNOWLEDGE_COLORS);
@@ -214,9 +217,7 @@ export function parseKnowledgeConceptRef(value: unknown): KnowledgeConceptRef | 
 /** Concept refs, each once (and never `exceptId`); null when `value` is not an array. */
 function conceptRefs(value: unknown, exceptId?: string): KnowledgeConceptRef[] | null {
   const refs = list(value, parseKnowledgeConceptRef);
-  if (!refs) return null;
-  const seen = new Set<string>(exceptId === undefined ? [] : [exceptId]);
-  return refs.filter((ref) => !seen.has(ref.id) && (seen.add(ref.id), true));
+  return refs && uniqueBy(refs, (ref) => ref.id, exceptId === undefined ? [] : [exceptId]);
 }
 
 /** A 0..1 similarity, clamped; null when it is not a finite number. */
@@ -283,20 +284,9 @@ export function parseKnowledgeGraphResponse(value: unknown): KnowledgeGraphRespo
   const rawNodes = list(value.nodes, parseKnowledgeGraphNode);
   const rawEdges = list(value.edges, parseKnowledgeEdge);
   if (!rawNodes || !rawEdges) return null;
-  const ids = new Set<string>();
-  const nodes: KnowledgeGraphNode[] = [];
-  for (const node of rawNodes) {
-    if (ids.has(node.id)) continue;
-    ids.add(node.id);
-    nodes.push(node);
-  }
-  const edgeIds = new Set<string>();
-  const edges: KnowledgeEdge[] = [];
-  for (const edge of rawEdges) {
-    if (!ids.has(edge.from) || !ids.has(edge.to) || edgeIds.has(edge.id)) continue;
-    edgeIds.add(edge.id);
-    edges.push(edge);
-  }
+  const nodes = uniqueBy(rawNodes, (node) => node.id);
+  const ids = new Set(nodes.map((node) => node.id));
+  const edges = uniqueBy(rawEdges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)), (edge) => edge.id);
   const totals = isRecord(value.totals) ? value.totals : {};
   return {
     nodes,
@@ -352,13 +342,8 @@ export function parseKnowledgeSimilarityGraphResponse(value: unknown): Knowledge
   const rawNodes = list(value.nodes, parseKnowledgeSimilarityNode);
   const rawEdges = list(value.edges, parseKnowledgeSimilarityEdge);
   if (!rawNodes || !rawEdges) return null;
-  const nodes: KnowledgeSimilarityNode[] = [];
-  const ids = new Set<string>();
-  for (const node of rawNodes) {
-    if (ids.has(node.id)) continue;
-    ids.add(node.id);
-    nodes.push(node);
-  }
+  const nodes = uniqueBy(rawNodes, (node) => node.id);
+  const ids = new Set(nodes.map((node) => node.id));
   const edges: KnowledgeSimilarityEdge[] = [];
   const byPair = new Map<string, KnowledgeSimilarityEdge>();
   for (const edge of rawEdges) {
@@ -419,10 +404,7 @@ function parseConceptDetail(value: unknown): KnowledgeConceptDetail | null {
   const mergedFrom = conceptRefs(value.mergedFrom, concept.id);
   if (mergedFrom) detail.mergedFrom = mergedFrom;
   const similar = list(value.similarConcepts, parseSimilarConcept);
-  if (similar) {
-    const seen = new Set<string>([concept.id]);
-    detail.similarConcepts = similar.filter((item) => !seen.has(item.concept.id) && (seen.add(item.concept.id), true));
-  }
+  if (similar) detail.similarConcepts = uniqueBy(similar, (item) => item.concept.id, [concept.id]);
   // Every visible entry id (newest first), where `entries` holds the newest 50 in full.
   if (Array.isArray(value.entryIds)) detail.entryIds = [...new Set(strings(value.entryIds).filter((id) => id !== ""))];
   // The neutral summary (absent from an older daemon, or before it is written).
@@ -514,25 +496,14 @@ function parseKnowledgeSimilarEntry(value: unknown): KnowledgeSimilarEntry | nul
   if (!entry) return null;
   const similarity =
     typeof value.similarity === "number" && Number.isFinite(value.similarity) ? Math.min(1, Math.max(-1, value.similarity)) : null;
-  const seen = new Set<string>();
-  const reasons = (list(value.reasons, parseKnowledgeRelatedReason) ?? []).filter((reason) => {
-    if (seen.has(reason.kind)) return false;
-    seen.add(reason.kind);
-    return true;
-  });
+  const reasons = uniqueBy(list(value.reasons, parseKnowledgeRelatedReason) ?? [], (reason) => reason.kind);
   return { entry, similarity, reasons };
 }
 
 /** A similar-entries list: absent (an older daemon) when it is not an array; never the entry itself, each entry once. */
 function parseSimilarList(value: unknown, selfId: string): KnowledgeSimilarEntry[] | undefined {
   const items = list(value, parseKnowledgeSimilarEntry);
-  if (!items) return undefined;
-  const ids = new Set<string>([selfId]);
-  return items.filter((item) => {
-    if (ids.has(item.entry.id)) return false;
-    ids.add(item.entry.id);
-    return true;
-  });
+  return items ? uniqueBy(items, (item) => item.entry.id, [selfId]) : undefined;
 }
 
 function parseEntryDetail(value: unknown): KnowledgeEntryDetail | null {
@@ -554,8 +525,7 @@ function parseEntryDetail(value: unknown): KnowledgeEntryDetail | null {
   // Absent from an older daemon (the panel then reads the similar entries' `contradicts` reasons).
   const disagreeing = list(value.disagreements, parseKnowledgeDisagreement);
   if (disagreeing) {
-    const ids = new Set<string>([entry.id]);
-    detail.disagreements = disagreeing.filter((item) => !ids.has(item.entry.id) && (ids.add(item.entry.id), true));
+    detail.disagreements = uniqueBy(disagreeing, (item) => item.entry.id, [entry.id]);
     const total = count(value.disagreementsTotal);
     if (total > detail.disagreements.length) detail.disagreementsTotal = total;
   }
@@ -598,7 +568,7 @@ export function parseKnowledgeItemResponse(value: unknown): KnowledgeItemRespons
 }
 
 // ---------------------------------------------------------------------------
-// Concept merges (phase 2 spec, "Concept merges")
+// Concept merges
 // ---------------------------------------------------------------------------
 
 /** One merge: null without an id or a concept kept; unreadable merged concepts are left out. */
@@ -623,7 +593,7 @@ export function parseKnowledgeConceptMergesResponse(value: unknown): KnowledgeCo
 }
 
 // ---------------------------------------------------------------------------
-// Insights (phase 2 spec, "Insights")
+// Insights
 // ---------------------------------------------------------------------------
 
 /** Two different readable entries, or null. */
@@ -638,10 +608,8 @@ export function parseKnowledgeContradiction(value: unknown): KnowledgeContradict
   const pair = entryPair(value.a, value.b);
   if (!pair) return null;
   // Other entries making the same point against the same side, each once; neither side of the pair itself.
-  const others = (raw: unknown): KnowledgeEntrySummary[] => {
-    const seen = new Set([pair.a.id, pair.b.id]);
-    return (list(raw, parseKnowledgeEntrySummary) ?? []).filter((entry) => !seen.has(entry.id) && seen.add(entry.id) !== undefined);
-  };
+  const others = (raw: unknown): KnowledgeEntrySummary[] =>
+    uniqueBy(list(raw, parseKnowledgeEntrySummary) ?? [], (entry) => entry.id, [pair.a.id, pair.b.id]);
   const also = others(value.also);
   const joins = isRecord(value.alsoJoins) ? { a: others(value.alsoJoins.a), b: others(value.alsoJoins.b) } : null;
   return {
@@ -778,16 +746,7 @@ function parseFacetCount(value: unknown): KnowledgeFacetCount | null {
 /** Facet counts, each value once; a list that is missing or not an array reads as empty. Null when it is not an object. */
 function parseKnowledgeFacets(value: unknown): KnowledgeFacets | null {
   if (!isRecord(value)) return null;
-  const facet = (field: unknown): KnowledgeFacetCount[] => {
-    const seen = new Set<string>();
-    const out: KnowledgeFacetCount[] = [];
-    for (const c of list(field, parseFacetCount) ?? []) {
-      if (seen.has(c.value)) continue;
-      seen.add(c.value);
-      out.push(c);
-    }
-    return out;
-  };
+  const facet = (field: unknown): KnowledgeFacetCount[] => uniqueBy(list(field, parseFacetCount) ?? [], (c) => c.value);
   return { kinds: facet(value.kinds), authors: facet(value.authors), collections: facet(value.collections), years: facet(value.years) };
 }
 
@@ -995,11 +954,6 @@ export function parseImportKnowledgeGraphResult(value: unknown): ImportKnowledge
 const UPDATE_FIELDS: ReadonlySet<string> = new Set<KnowledgeGraphUpdateField>(["title", "kind", "author", "handle", "url", "postedAt", "collections", "body"]);
 const CHANGED_IN: ReadonlySet<string> = new Set<KnowledgeGraphUpdateChangedDoc["changedIn"]>(["file", "here", "both", "unknown"]);
 
-function parseUpdateDoc(value: unknown): KnowledgeGraphUpdateDoc | null {
-  if (!isRecord(value) || typeof value.id !== "string" || value.id === "") return null;
-  return { id: value.id, title: str(value.title) };
-}
-
 /**
  * A body diff: its runs in order, the text cut at {@link KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS}
  * (then `truncated`); an unreadable run is left out. Null when it is not a diff.
@@ -1029,7 +983,7 @@ export function parseKnowledgeTextDiff(value: unknown): KnowledgeTextDiff | null
 }
 
 function parseChangedDoc(value: unknown): KnowledgeGraphUpdateChangedDoc | null {
-  const doc = parseUpdateDoc(value);
+  const doc = parseIdTitle(value);
   if (!doc || !isRecord(value)) return null;
   return {
     ...doc,
@@ -1094,16 +1048,16 @@ export function parseKnowledgeGraphUpdatePreview(value: unknown): KnowledgeGraph
   if (!graph || !isRecord(value.file) || !isRecord(value.fileChanges) || !isRecord(value.localChanges) || !isRecord(value.outcomes)) return null;
   const fc = value.fileChanges;
   const lc = value.localChanges;
-  const added = updateList(fc.added, parseUpdateDoc);
+  const added = updateList(fc.added, parseIdTitle);
   const updated = updateList(fc.updated, parseChangedDoc);
-  const removed = updateList(fc.removed, parseUpdateDoc);
+  const removed = updateList(fc.removed, parseIdTitle);
   const fileCollections = isRecord(fc.collections) ? fc.collections : null;
   const collectionsAdded = collectionList(fileCollections?.added);
   const collectionsRenamed = collectionList(fileCollections?.renamed);
   const collectionsRemoved = collectionList(fileCollections?.removed);
-  const own = updateList(lc.own, parseUpdateDoc);
+  const own = updateList(lc.own, parseIdTitle);
   const edited = updateList(lc.edited, parseChangedDoc);
-  const deleted = updateList(lc.deleted, parseUpdateDoc);
+  const deleted = updateList(lc.deleted, parseIdTitle);
   const createdHere = collectionList(lc.collections);
   const keepOwn = parseUpdateOutcome(value.outcomes["keep-own"]);
   const mirror = parseUpdateOutcome(value.outcomes.mirror);

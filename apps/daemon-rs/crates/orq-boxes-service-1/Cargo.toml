@@ -17,14 +17,15 @@ orq-boxes-github-1.workspace = true
 orq-boxes-providers-1.workspace = true
 orq-boxes-providers-2.workspace = true
 orq-boxes-remote-2.workspace = true
+orq-boxes-sync-1.workspace = true
 orq-config-3.workspace = true
 orq-root-3.workspace = true
+orq-root-1.workspace = true
 orq-root-4.workspace = true
 orq-root-5.workspace = true
 
 [dev-dependencies]
 orq-boxes-temporary-1.workspace = true
-yaml-js.workspace = true
 
 [lints]
 workspace = true

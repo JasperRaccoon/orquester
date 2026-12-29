@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/linking/indexer-profile.ts
 //!
-//! Knowledge Graph linking: the managed, hidden "Knowledge indexer" Agent Profile every worker chat launches with (spec "Indexing on the
-//! subscription"), and the worker's first message.
+//! Knowledge Graph linking: the managed, hidden "Knowledge indexer" Agent Profile every worker chat launches with,
+//! and the worker's first message.
 //!
 //! The profile has no items (no skills, no MCP servers beyond Orquester's own, no hooks, no commands, no plugins), hides the built-in skills of every
 //! agent, turns the Workflow tool off and (Claude only, `claudeBuiltinTools: false`) starts Claude Code with NO built-in tools (SDK `tools: []`): the
@@ -32,8 +32,6 @@ macro_rules! submit_tool {
         "knowledge_worker_submit"
     };
 }
-pub const KNOWLEDGE_WORKER_NEXT_TOOL: &str = next_tool!();
-pub const KNOWLEDGE_WORKER_SUBMIT_TOOL: &str = submit_tool!();
 
 const KNOWLEDGE_INDEXER_INSTRUCTIONS: &str = concat!(
     r#"You are a Knowledge Graph indexing worker. You answer extraction tasks, one after another, and nothing else.

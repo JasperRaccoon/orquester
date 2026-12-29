@@ -12,9 +12,9 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
+import { readRecords, withCanonicalRepoKeys } from "./records.ts";
 import { nullProtoRecord } from "./workflows.ts";
-
-export const SECRETS_STORE_VERSION = 1;
 
 /** An environment variable name: what a command receives the value as. */
 export const SECRET_NAME_PATTERN = /^[A-Z_][A-Z0-9_]{0,127}$/;
@@ -101,10 +101,6 @@ export function createDefaultSecretsFile(): SecretsFile {
   return { version: 1, secrets: [], rejected: [], extra: nullProtoRecord() };
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** The key two secrets of one name may not share: their scope. */
 export function secretScopeKey(secret: { projectPath: string | null; repoKey?: string | null }): string {
   if (secret.projectPath === null) return "global";
@@ -112,8 +108,9 @@ export function secretScopeKey(secret: { projectPath: string | null; repoKey?: s
 }
 
 /** Throws on a foreign version or shape (the daemon moves the file aside); tolerant per record. */
-export function parseSecretsFile(raw: unknown): SecretsFile {
-  if (!isPlainRecord(raw)) throw new Error("Not a version-1 secrets file");
+export function parseSecretsFile(value: unknown): SecretsFile {
+  const raw = withCanonicalRepoKeys(value, "secrets", "name");
+  if (!isRecord(raw)) throw new Error("Not a version-1 secrets file");
   const version = raw.version === undefined ? 1 : raw.version;
   if (version !== 1) throw new Error("Not a version-1 secrets file");
   if (raw.secrets !== undefined && !Array.isArray(raw.secrets)) throw new Error("Not a version-1 secrets file");
@@ -133,18 +130,7 @@ export function parseSecretsFile(raw: unknown): SecretsFile {
     }
     ids.add(parsed.data.id);
     scoped.add(scopeKey);
-    const allowed: StoredSecretAllowedCommand[] = [];
-    const allowedRejected: unknown[] = [];
-    const allowedIds = new Set<string>();
-    for (const item of parsed.data.allowed) {
-      const command = storedSecretAllowedCommandSchema.safeParse(item);
-      if (command.success && !allowedIds.has(command.data.id)) {
-        allowedIds.add(command.data.id);
-        allowed.push(command.data);
-      } else {
-        allowedRejected.push(item);
-      }
-    }
+    const { good: allowed, bad: allowedRejected } = readRecords(parsed.data.allowed, storedSecretAllowedCommandSchema, ({ id }) => id);
     file.secrets.push({ ...parsed.data, allowed, ...(allowedRejected.length > 0 ? { allowedRejected } : {}) });
   }
   for (const [key, value] of Object.entries(raw)) {

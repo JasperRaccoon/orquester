@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/todos.test.ts
 //!
-//! list_todos / update_todos (unified MCP design 2026-10-15 §4 rows 22 to 23): the ported external behaviour (scopes, results that always fit,
+//! list_todos / update_todos: the ported external behaviour (scopes, results that always fit,
 //! whole writes) and the chat rules (own project by default, the gate's matrix, plan mode), through the executor, the
 //! in-process client and the daemon's real `/api/todos` routes over a real store.
 use crate::assert_matches_re;
@@ -273,7 +273,7 @@ async fn a_name_too_long_for_any_result_is_the_one_thing_cut() {
     h.close().await;
 }
 
-// Chat callers (§5.2)
+// Chat callers
 
 /// chat: without workspace or project a call is on this chat's project; its own lists are Act with no card
 #[rt::test]
@@ -311,7 +311,7 @@ async fn a_chat_reads_another_project_of_its_workspace_freely_and_acts_behind_a_
     h.close().await;
 }
 
-/// chat: another workspace's own lists (S13 workspace target) — a read below Full access is a card, a write always cards; never grantable
+/// chat: another workspace's own lists (workspace target) — a read below Full access is a card, a write always cards; never grantable
 #[rt::test]
 async fn a_chats_read_of_another_workspace_below_full_access_is_a_card_and_a_write_always_is() {
     let h = Harness::new();

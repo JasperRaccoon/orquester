@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/agent-host/ingestion/index.test.ts
 //!
-//! The stateful half: message identity and the streaming merge (§5.1), the 250 ms / 8 KB batcher and every mandatory flush point (§5.6), the
+//! The stateful half: message identity and the streaming merge, the 250 ms / 8 KB batcher and every mandatory flush point, the
 //! 50 ms coalescing window, and the rules that need memory across events. Every timing assertion uses the paused clock; nothing here sleeps.
 use super::test_harness::{
-    FakeClock, RecordedEvent, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, reset_runtime_event_counter,
-    runtime_event_json, settle,
+    FakeClock, RecordedEvent, RecordingLiveness, RecordingSink, RuntimeEventOverrides, codex_phase, counter_id_gen, fold_appended,
+    reset_runtime_event_counter, runtime_event_json, settle,
 };
 use super::*;
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::create_liveness_registry;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadItem, apply_domain_event, create_empty_thread_state};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{BackgroundLiveness, ThreadItem};
 use std::collections::BTreeMap;
 
 struct Harness {
@@ -27,8 +27,8 @@ impl Harness {
     async fn drain(&self) {
         self.ingestion.drain(IngestionDrainOptions::default()).await.unwrap();
     }
-    async fn flush_turn(&self, turn_id: &str) {
-        self.ingestion.flush_turn("t1", Some(turn_id)).await.unwrap();
+    async fn flush_thread(&self) {
+        self.ingestion.flush_thread("t1").await.unwrap();
     }
     async fn advance_time(&self, ms: i64) {
         self.clock.advance(ms);
@@ -51,20 +51,7 @@ impl Harness {
     }
     /// One message's text as the REAL fold renders it: the bubble the user reads.
     fn folded_message_text(&self, message_id: &str) -> Option<String> {
-        let created: DomainEvent = serde_json::from_value(json!({
-            "seq": 1, "eventId": "created", "threadId": "t1", "occurredAt": "2026-09-21T09:59:00.000Z", "commandId": null,
-            "causationEventId": null, "metadata": {}, "type": "thread.created",
-            "payload": {
-                "projectPath": "/w/p", "cwd": "/w/p", "title": "New thread", "adapter": "opencode", "refId": "opencode", "accountId": "acc1",
-                "home": "system", "modelSelection": { "model": "openrouter/model" }, "runtimeMode": "approval-required"
-            }
-        }))
-        .unwrap();
-        let mut state = apply_domain_event(create_empty_thread_state(), &created);
-        for (mut event, seq) in self.sink.events().into_iter().zip(2..) {
-            event.seq = seq;
-            state = apply_domain_event(state, &event);
-        }
+        let state = fold_appended(&self.sink.events());
         state.items.iter().find_map(|item| match item {
             ThreadItem::Message(message) if message.id == message_id => Some(message.text.clone()),
             _ => None,
@@ -119,11 +106,6 @@ fn approval() -> Value {
     json!({ "requestType": "command_execution_approval", "dismissible": false })
 }
 
-/// An `agentMessage` phase exactly as Codex's live normaliser reports it: in `detail` AND in `data.phase`.
-fn codex_phase(phase: &str) -> Value {
-    json!({ "itemType": "assistant_message", "detail": phase, "data": { "phase": phase, "delivery": null, "questions": null } })
-}
-
 /// A logger and what it was told.
 struct Warnings(RefCell<Vec<String>>);
 impl IngestionLogger for Warnings {
@@ -139,7 +121,7 @@ fn context(context: IngestionThreadContext) -> ThreadContextLookup {
     Rc::new(move |_| Ok(Some(context.clone())))
 }
 
-// message identity (§5.1)
+// message identity
 
 /// "falls back to the turn id, then the event id"
 #[rt::test(paused)]
@@ -161,7 +143,7 @@ async fn a_summary_trace_and_a_raw_trace_over_one_item_become_two_reasoning_mess
     let h = harness();
     h.delta("reasoning_summary_text", "sum", item("turn-1", "item-1")).await;
     h.delta("reasoning_text", "raw", item("turn-1", "item-1")).await;
-    h.flush_turn("turn-1").await;
+    h.flush_thread().await;
     let ids: IndexSet<String> = h.texts().into_iter().map(|(id, ..)| id).collect();
     // Reasoning never resets the segment index on a new base key: summary -> raw -> summary must not reuse the id of the first, finished
     // block.
@@ -184,7 +166,7 @@ async fn a_delta_carries_only_the_new_text_and_a_completion_carries_empty_text()
     );
 }
 
-// batching (§5.6, 250 ms / 8 KB)
+// batching (250 ms / 8 KB)
 
 /// "holds a partial line until the 250 ms window expires"
 #[rt::test(paused)]
@@ -249,6 +231,50 @@ async fn reasoning_deltas_are_buffered_on_the_same_machinery() {
     assert_eq!(h.texts(), [row("reasoning:raw:item-1", "thinking", true)]);
 }
 
+/// "text delivered before any timer flush keeps the stamp of its first delta"
+#[rt::test(paused)]
+async fn text_delivered_before_any_timer_flush_keeps_the_stamp_of_its_first_delta() {
+    let h = harness();
+    let at = |second: &str, item_id: &str| RuntimeEventOverrides {
+        created_at: Some(format!("2026-09-21T10:00:{second}.000Z")),
+        ..item("turn-1", item_id)
+    };
+    // An open fence is held until its item completes; the paragraph is delivered by its second delta.
+    h.delta("reasoning_text", "```\ncode\n", at("00", "fence")).await;
+    h.delta("command_output", "one line\n", at("01", "call")).await;
+    h.ingest("item.completed", json!({ "itemType": "command_execution", "status": "completed" }), at("08", "call")).await;
+    h.ingest("item.completed", json!({ "itemType": "reasoning", "status": "completed" }), at("09", "fence")).await;
+    h.delta("reasoning_text", "part", at("10", "paragraph")).await;
+    h.delta("reasoning_text", " one\n\n", at("12", "paragraph")).await;
+    settle().await;
+    let outputs: Vec<_> = h.of_kind("tool.output").iter().map(|event| event.payload.activity.created_at.clone()).collect();
+    assert_eq!(outputs, ["2026-09-21T10:00:01.000Z"]);
+    let mut messages = h.sink.messages();
+    messages.retain(|event| !event.payload.text.is_empty());
+    let stamps: Vec<_> = messages.iter().map(|event| event.occurred_at.as_str()).collect();
+    assert_eq!(stamps, ["2026-09-21T10:00:00.000Z", "2026-09-21T10:00:10.000Z"]);
+}
+
+/// "a flush that finds only blank text buffered keeps it for the text that follows"
+#[rt::test(paused)]
+async fn a_flush_that_finds_only_blank_text_buffered_keeps_it_for_the_text_that_follows() {
+    let h = harness();
+    let say = async |delta: &str| {
+        h.delta("assistant_text", delta, item("turn-1", "item-1")).await;
+        h.advance_time(250).await;
+        settle().await;
+    };
+    say("First paragraph.").await;
+    say("\n\n").await;
+    h.drain().await;
+    say("Second").await;
+    say(" ").await;
+    // A subagent's approval delivers what the turn has buffered; the parent's message stays open.
+    h.ingest("request.opened", approval(), request("req-1", agent("agent-1", turn("turn-1")))).await;
+    say("paragraph.").await;
+    assert_eq!(h.joined(), "First paragraph.\n\nSecond paragraph.");
+}
+
 /// "a new reasoning part index inserts the blank line that separates traces"
 #[rt::test(paused)]
 async fn a_new_reasoning_part_index_inserts_the_blank_line_that_separates_traces() {
@@ -257,11 +283,11 @@ async fn a_new_reasoning_part_index_inserts_the_blank_line_that_separates_traces
         let payload = json!({ "streamKind": "reasoning_text", "delta": delta, "contentIndex": content_index });
         h.ingest("content.delta", payload, item("turn-1", "item-1")).await;
     }
-    h.flush_turn("turn-1").await;
+    h.flush_thread().await;
     assert_eq!(h.joined(), "part one\n\npart two");
 }
 
-/// "command output deltas are buffered per item id (§5.6)"
+/// "command output deltas are buffered per item id "
 #[rt::test(paused)]
 async fn command_output_deltas_are_buffered_per_item_id() {
     let h = harness();
@@ -274,7 +300,7 @@ async fn command_output_deltas_are_buffered_per_item_id() {
     assert_eq!(calls, ["call-a", "call-b"]);
 }
 
-// mandatory flush points (§5.6)
+// mandatory flush points
 
 /// "request.opened flushes AND finalises before the approval row is appended"
 #[rt::test(paused)]
@@ -351,6 +377,49 @@ async fn the_prompt_closed_record_is_per_turn() {
     assert_eq!(h.texts(), [row("assistant:item-1", "turn two", true), row("assistant:item-1", "", false)]);
 }
 
+const TEXT_ITEMS: [(&str, &str, &str); 2] =
+    [("assistant_message", "assistant_text", "assistant:item-1"), ("reasoning", "reasoning_text", "reasoning:raw:item-1")];
+
+/// "a ${itemType} that streamed only blank text takes its completion's text"
+#[rt::test(paused)]
+async fn an_item_that_streamed_only_blank_text_takes_its_completions_text() {
+    for (item_type, stream_kind, message_id) in TEXT_ITEMS {
+        for ids in [item("turn-1", "item-1"), turnless("item-1")] {
+            let h = harness();
+            h.delta(stream_kind, "\n", ids.clone()).await;
+            h.drain().await;
+            h.ingest("item.completed", json!({ "itemType": item_type, "detail": "The whole text." }), ids).await;
+            h.drain().await;
+            assert_eq!(h.texts(), [row(message_id, "The whole text.", true), row(message_id, "", false)]);
+        }
+    }
+}
+
+/// "a ${itemType} split by a prompt does not repeat its text for a blank remainder"
+#[rt::test(paused)]
+async fn an_item_split_by_a_prompt_does_not_repeat_its_text_for_a_blank_remainder() {
+    for (item_type, stream_kind, _) in TEXT_ITEMS {
+        let h = harness();
+        h.delta(stream_kind, "The whole text.", item("turn-1", "item-1")).await;
+        h.ingest("request.opened", approval(), request("req-1", turn("turn-1"))).await;
+        h.delta(stream_kind, "\n", item("turn-1", "item-1")).await;
+        h.ingest("item.completed", json!({ "itemType": item_type, "detail": "The whole text.\n" }), item("turn-1", "item-1")).await;
+        h.drain().await;
+        assert_eq!(h.joined(), "The whole text.");
+    }
+}
+
+/// "a turnless reasoning summary that stayed blank does not repeat the raw trace"
+#[rt::test(paused)]
+async fn a_turnless_reasoning_summary_that_stayed_blank_does_not_repeat_the_raw_trace() {
+    let h = harness();
+    h.delta("reasoning_summary_text", "\n", turnless("item-1")).await;
+    h.delta("reasoning_text", "The whole text.", turnless("item-1")).await;
+    h.ingest("item.completed", json!({ "itemType": "reasoning", "detail": "The whole text." }), turnless("item-1")).await;
+    h.drain().await;
+    assert_eq!(h.joined(), "The whole text.");
+}
+
 /// "a tool item.started closes the active reasoning segment"
 #[rt::test(paused)]
 async fn a_tool_item_started_closes_the_active_reasoning_segment() {
@@ -360,7 +429,7 @@ async fn a_tool_item_started_closes_the_active_reasoning_segment() {
     assert_eq!(h.texts(), [row("reasoning:raw:item-1", "pondering", true), row("reasoning:raw:item-1", "", false)]);
     // Post-tool thinking opens a NEW block rather than reopening the closed one.
     h.delta("reasoning_text", "after", item("turn-1", "item-2")).await;
-    h.flush_turn("turn-1").await;
+    h.flush_thread().await;
     assert_eq!(h.texts().last().map(|(id, ..)| id.as_str()), Some("reasoning:raw:item-2:segment:1"));
 }
 
@@ -369,11 +438,11 @@ async fn a_tool_item_started_closes_the_active_reasoning_segment() {
 async fn a_non_tool_item_started_leaves_the_thinking_block_open() {
     let h = harness();
     h.delta("reasoning_text", "pondering", item("turn-1", "item-1")).await;
-    // `review_entered` is classified and then dropped (§2/§4.2); it produces no row, so it must not break a thinking block either.
+    // `review_entered` is classified and then dropped; it produces no row, so it must not break a thinking block either.
     h.ingest("item.started", json!({ "itemType": "review_entered" }), item("turn-1", "review-1")).await;
     assert_eq!(h.sink.messages().len(), 0);
     h.delta("reasoning_text", " more", item("turn-1", "item-1")).await;
-    h.flush_turn("turn-1").await;
+    h.flush_thread().await;
     assert_eq!(h.joined(), "pondering more");
 }
 
@@ -407,7 +476,7 @@ async fn a_settled_turn_flushes_and_closes_everything_it_opened() {
     assert_eq!(session.active_turn_id, None, "the text must land before the status change that settles the turn");
 }
 
-// item.updated coalescing (§5.6, 50 ms window)
+// item.updated coalescing (50 ms window)
 
 async fn update(h: &Harness, item_id: &str, turn_id: &str, detail: &str) {
     let payload = json!({ "itemType": "command_execution", "status": "inProgress", "detail": detail });
@@ -482,14 +551,14 @@ async fn drain_flushes_a_window_that_has_not_expired() {
     assert_eq!(h.of_kind("tool.updated").len(), 1);
 }
 
-// the §7.3 badge fields (reasoningKind / messageKind)
+// the badge fields (reasoningKind / messageKind)
 
 /// "reasoning_text -> reasoningKind text"
 #[rt::test(paused)]
 async fn a_reasoning_stream_kind_names_the_reasoning_kind() {
     let h = harness();
     h.delta("reasoning_text", "thinking", item("turn-1", "item-1")).await;
-    h.flush_turn("turn-1").await;
+    h.flush_thread().await;
     let rows = h.sink.messages();
     assert!(rows.len() >= 2, "a delta and a completion");
     for row in rows {
@@ -526,6 +595,22 @@ async fn the_phase_stamps_a_message_that_already_started_streaming() {
     }
 }
 
+/// "a settled turn, or a completed item of no turn, forgets the remembered phases"
+#[rt::test(paused)]
+async fn a_settled_turn_or_a_completed_item_of_no_turn_forgets_the_remembered_phases() {
+    let h = harness();
+    h.ingest("item.started", codex_phase("commentary"), item("turn-1", "item-1")).await;
+    h.ingest("turn.completed", completed(), turn("turn-1")).await;
+    h.ingest("item.started", codex_phase("commentary"), turnless("item-2")).await;
+    h.ingest("item.completed", codex_phase("commentary"), turnless("item-2")).await;
+    h.delta("assistant_text", "fresh", item("turn-2", "item-1")).await;
+    h.delta("assistant_text", "fresh", turnless("item-2")).await;
+    h.drain().await;
+    let kinds: Vec<_> = h.sink.messages().into_iter().map(|row| (row.payload.message_id, row.payload.message_kind)).collect();
+    let answer = Some(ThreadMessageKind::Answer);
+    assert_eq!(kinds, [("assistant:item-1".to_owned(), answer), ("assistant:item-2".to_owned(), answer)]);
+}
+
 /// "a dead session forgets the remembered phases"
 #[rt::test(paused)]
 async fn a_dead_session_forgets_the_remembered_phases() {
@@ -534,13 +619,13 @@ async fn a_dead_session_forgets_the_remembered_phases() {
     h.ingest("session.exited", json!({ "recoverable": true, "exitKind": "graceful" }), none()).await;
     h.sink.reset();
     h.delta("assistant_text", "fresh", item("turn-2", "item-1")).await;
-    h.flush_turn("turn-2").await;
+    h.flush_thread().await;
     let rows = h.sink.messages();
     let fresh = rows.iter().find(|row| row.payload.text == "fresh").unwrap();
     assert_eq!(fresh.payload.message_kind, Some(ThreadMessageKind::Answer));
 }
 
-// account events are provider-snapshot facts (§5.1)
+// account events are provider-snapshot facts
 
 /// "writes nothing to the thread and hands them to the host instead"
 #[rt::test(paused)]
@@ -574,7 +659,7 @@ async fn a_throwing_host_hook_never_escapes_ingest() {
     assert_eq!(*warnings.0.borrow(), ["agent-chat/ingestion: onAccountEvent failed"]);
 }
 
-// integration with the real slimmer (§5.6)
+// integration with the real slimmer
 
 /// "a tool.updated row reaches the log slimmed, the completion in full"
 #[rt::test(paused)]
@@ -597,7 +682,7 @@ async fn a_tool_updated_row_reaches_the_log_slimmed_the_completion_in_full() {
     assert_eq!(updated["itemType"], "command_execution");
 }
 
-// the provider title rule (§5.1)
+// the provider title rule
 
 /// "retitles an auto-generated thread"
 #[rt::test(paused)]
@@ -629,23 +714,24 @@ async fn an_empty_name_is_not_a_rename() {
     assert_eq!(h.sink.of_type(DomainEvent::as_meta_updated).len(), 0);
 }
 
-// background liveness is fed on every task transition (§3.1)
+// background liveness is fed on every task transition
 
 /// "tracks live work until completion or session exit"
 #[rt::test(paused)]
 async fn tracks_live_work_until_completion_or_session_exit() {
     let liveness = create_liveness_registry(Default::default());
     let h = harness_with(|options| options.liveness = liveness.clone());
+    let working = Some(BackgroundLiveness::Working);
     for (r#type, payload, live) in [
-        ("task.started", json!({ "taskId": "task-1", "taskType": "subagent" }), 1),
-        ("task.updated", json!({ "taskId": "task-1", "status": "idle" }), 0),
-        ("task.progress", json!({ "taskId": "task-1", "taskType": "subagent", "description": "working", "status": "running" }), 1),
-        ("task.completed", json!({ "taskId": "task-1", "status": "completed" }), 0),
-        ("task.started", json!({ "taskId": "task-2", "taskType": "subagent" }), 1),
-        ("session.exited", json!({ "recoverable": false, "exitKind": "graceful" }), 0),
+        ("task.started", json!({ "taskId": "task-1", "taskType": "subagent" }), working),
+        ("task.updated", json!({ "taskId": "task-1", "status": "idle" }), None),
+        ("task.progress", json!({ "taskId": "task-1", "taskType": "subagent", "description": "working", "status": "running" }), working),
+        ("task.completed", json!({ "taskId": "task-1", "status": "completed" }), None),
+        ("task.started", json!({ "taskId": "task-2", "taskType": "subagent" }), working),
+        ("session.exited", json!({ "recoverable": false, "exitKind": "graceful" }), None),
     ] {
         h.ingest(r#type, payload, none()).await;
-        assert_eq!(liveness.live_agent_count("t1"), live, "after {type}");
+        assert_eq!(liveness.liveness("t1"), live, "after {type}");
     }
 }
 
@@ -659,7 +745,7 @@ async fn remembers_a_task_description_so_the_completion_row_is_titled() {
     assert_eq!(h.of_kind("task.completed")[0].payload.activity.payload["title"], "Audit the fold");
 }
 
-// session status (§5.1)
+// session status
 
 /// "dedupes an unchanged status, so Claude's 3-per-turn status frames write one row"
 #[rt::test(paused)]
@@ -713,7 +799,7 @@ async fn the_head_seeds_the_session_state_so_a_restart_keeps_the_active_turn() {
     assert_eq!(session.active_turn_id.as_deref(), Some("turn-restored"));
 }
 
-/// "after seeding, ingestion's own memory wins over a head W1 has not applied yet"
+/// "after seeding, ingestion's own memory wins over a head the orchestrator has not applied yet"
 #[rt::test(paused)]
 async fn after_seeding_ingestions_own_memory_wins_over_a_stale_head() {
     // The head is written FROM these events. Re-reading a stale one per event would map the next session frame to `ready` and drop the
@@ -729,7 +815,7 @@ async fn after_seeding_ingestions_own_memory_wins_over_a_stale_head() {
     assert_eq!(sessions, [session(ThreadSessionStatus::Running, Some("turn-9"))]);
 }
 
-// proposals (§5.1 plan buffer)
+// proposals (plan buffer)
 
 /// "buffers turn.proposed deltas onto one stable row and completes it"
 #[rt::test(paused)]
@@ -783,7 +869,7 @@ async fn the_completions_markdown_stands_in_when_nothing_was_streamed() {
     assert_eq!(h.sink.activities()[0].payload.activity.payload["planMarkdown"], "# Whole plan");
 }
 
-// the placeholder checkpoint (§5.4)
+// the placeholder checkpoint
 
 fn resolving(answer: Option<PlaceholderCheckpoint>) -> Harness {
     harness_with(|options| options.placeholder_checkpoint = Some(Rc::new(move |_| Ok(answer))))
@@ -812,9 +898,9 @@ async fn emits_no_placeholder_when_the_host_declines() {
     assert_eq!(h.sink.events().len(), 0);
 }
 
-// fix-wave regressions
+// regressions
 
-/// "R5 #3: the placeholder checkpoint never synthesises an assistantMessageId"
+/// "the placeholder checkpoint never synthesises an assistantMessageId"
 #[rt::test(paused)]
 async fn the_placeholder_checkpoint_never_synthesises_an_assistant_message_id() {
     let h = resolving(Some(PlaceholderCheckpoint { turn_count: 4 }));
@@ -824,7 +910,7 @@ async fn the_placeholder_checkpoint_never_synthesises_an_assistant_message_id() 
     assert_eq!(h.sink.of_type(DomainEvent::as_turn_diff_completed)[0].payload.assistant_message_id, None);
 }
 
-/// "R5 #3: it DOES carry the turn's real anchor when one is open"
+/// "it DOES carry the turn's real anchor when one is open"
 #[rt::test(paused)]
 async fn the_placeholder_checkpoint_carries_the_turns_real_anchor_when_one_is_open() {
     let h = resolving(Some(PlaceholderCheckpoint { turn_count: 4 }));
@@ -835,19 +921,19 @@ async fn the_placeholder_checkpoint_carries_the_turns_real_anchor_when_one_is_op
     assert_eq!(event.payload.assistant_message_id.as_deref(), Some("assistant:msg-1"));
 }
 
-/// "R5 #7: reasoning with NO turn id is buffered, not silently discarded"
+/// "reasoning with NO turn id is buffered, not silently discarded"
 #[rt::test(paused)]
 async fn reasoning_with_no_turn_id_is_buffered_not_silently_discarded() {
     let h = harness();
-    // grok streams reasoning before `turn.started`; T3 drops it, §5.1 does not.
+    // grok streams reasoning before `turn.started`; T3 drops it, this host does not.
     h.delta("reasoning_summary_text", "early thought", turnless("item-1")).await;
-    h.ingestion.flush_thread("t1").await.unwrap();
+    h.flush_thread().await;
     assert_eq!(h.texts(), [row("reasoning:summary:item-1", "early thought", true), row("reasoning:summary:item-1", "", false)]);
     assert_eq!(h.sink.messages()[0].payload.turn_id, None);
     assert_eq!(h.sink.messages()[0].payload.reasoning_kind, Some(ThreadReasoningKind::Summary));
 }
 
-/// "R5 #8: a proposal streamed by a subagent keeps its agentId"
+/// "a proposal streamed by a subagent keeps its agentId"
 #[rt::test(paused)]
 async fn a_proposal_streamed_by_a_subagent_keeps_its_agent_id() {
     let h = harness();
@@ -862,7 +948,7 @@ async fn a_proposal_streamed_by_a_subagent_keeps_its_agent_id() {
     }
 }
 
-/// "R5 #9: both output streams of ONE item share one buffer and one row"
+/// "both output streams of ONE item share one buffer and one row"
 #[rt::test(paused)]
 async fn both_output_streams_of_one_item_share_one_buffer_and_one_row() {
     let h = harness();
@@ -875,7 +961,7 @@ async fn both_output_streams_of_one_item_share_one_buffer_and_one_row() {
     assert_eq!(rows[0].payload.activity.payload["delta"], "ab");
 }
 
-/// "R5 #17: every event is stamped with the thread's adapterKey"
+/// "every event is stamped with the thread's adapterKey"
 #[rt::test(paused)]
 async fn every_event_is_stamped_with_the_threads_adapter_key() {
     let h = harness_with(|options| {
@@ -892,10 +978,10 @@ async fn forgetting_a_deleted_thread_clears_live_work_and_drops_buffered_text() 
     let liveness = create_liveness_registry(Default::default());
     let h = harness_with(|options| options.liveness = liveness.clone());
     h.ingest("task.started", json!({ "taskId": "task-1", "taskType": "subagent" }), none()).await;
-    assert_eq!(liveness.live_agent_count("t1"), 1);
+    assert_eq!(liveness.liveness("t1"), Some(BackgroundLiveness::Working));
     h.delta("assistant_text", "x", item("turn-1", "item-1")).await;
     h.ingestion.forget("t1").await.unwrap();
-    assert_eq!(liveness.live_agent_count("t1"), 0);
+    assert_eq!(liveness.liveness("t1"), None);
     h.sink.reset();
     // The buffered text is DROPPED, not flushed: the thread's log is gone.
     h.drain().await;
@@ -904,7 +990,7 @@ async fn forgetting_a_deleted_thread_clears_live_work_and_drops_buffered_text() 
     h.ingestion.forget("never-seen").await.unwrap();
 }
 
-/// "Q1 #9: a settled turn releases `projected`, so a later bare completion is inert"
+/// "a settled turn releases `projected`, so a later bare completion is inert"
 #[rt::test(paused)]
 async fn a_settled_turn_releases_projected_so_a_later_bare_completion_is_inert() {
     let h = harness();
@@ -919,7 +1005,7 @@ async fn a_settled_turn_releases_projected_so_a_later_bare_completion_is_inert()
     assert_eq!(h.texts(), []);
 }
 
-// robustness (§10: never throws on a provider event)
+// robustness (never throws on a provider event)
 
 /// "an event with no thread id is logged and dropped, never thrown"
 #[rt::test(paused)]
@@ -965,7 +1051,7 @@ async fn flushes_a_trailing_tool_output_chunk_at_item_completion() {
     assert_eq!(outputs[0].payload.activity.payload["delta"], "one line\n");
 }
 
-// agent-owned message segments (§5.1, §7.6)
+// agent-owned message segments
 
 /// The runtime sequence one nested Claude `assistant` frame produces.
 async fn nested_block(h: &Harness, item_type: &str, stream_kind: &str, text: &str, envelope: RuntimeEventOverrides) {
@@ -1167,7 +1253,7 @@ async fn secrets_are_masked_first_and_a_held_tail_is_released_only_by_a_final_co
     assert_eq!(h.texts(), [row("assistant:item-1", "one\n\n", true)]);
     assert_eq!(secrets.log.borrow().last().map(String::as_str), Some("t1:0:true"));
 
-    h.ingestion.flush_thread("t1").await.unwrap();
+    h.flush_thread().await;
     assert_eq!(h.texts().last(), Some(&row("assistant:item-1", "", false)));
     h.ingestion.forget("never-seen").await.unwrap();
     assert_eq!(secrets.log.borrow().last().map(String::as_str), Some("forget never-seen"));
@@ -1223,17 +1309,4 @@ async fn a_failing_context_or_checkpoint_hook_is_logged_and_costs_only_itself() 
     assert_eq!(h.sink.activity_kinds(), ["runtime.warning"]);
     assert_eq!(h.sink.events().len(), 1);
     assert_eq!(*warnings.0.borrow(), ["agent-chat/ingestion: threadContext failed", "agent-chat/ingestion: placeholderCheckpoint failed"]);
-}
-
-/// `finalizeReasoning` closes the parent's thinking block of every turn, a pending tool update ahead of it, and leaves the rest open.
-#[rt::test(paused)]
-async fn finalize_reasoning_closes_only_the_parents_thinking_blocks() {
-    let h = harness();
-    h.delta("reasoning_text", "parent", item("turn-1", "r1")).await;
-    h.delta("reasoning_text", "agent", agent("task-1", item("turn-1", "r2"))).await;
-    h.delta("assistant_text", "answer", item("turn-2", "a1")).await;
-    update(&h, "call-1", "turn-2", "a").await;
-    h.ingestion.finalize_reasoning("t1", None).await.unwrap();
-    assert_eq!(h.texts(), [row("reasoning:raw:r1", "parent", true), row("reasoning:raw:r1", "", false)]);
-    assert_eq!(h.sink.types(), ["thread.activity-appended", "thread.message-sent", "thread.message-sent"]);
 }

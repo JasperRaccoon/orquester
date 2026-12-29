@@ -1,14 +1,10 @@
 //! Port of apps/daemon/src/usage-scoped.test.ts
 use orq_api_5::api_pkg::{AgentUsage, ScopedUsageWindow, UsageAccount, UsageWindow};
+use orq_root_4::usage_claude_testing::claude_usage_fixture;
 use orq_root_4::usage_parse::{ClaudeCreds, parse_claude_usage};
-use orq_root_4::usage_sources::{ClaudeSourceOptions, create_claude_source};
 use orq_root_7::daemon_index::aggregate_worst_account_usage;
-use rt::fetch::{Response, fetch_fn, override_fetch};
-use rt::testing::temp_dir;
-use rt::{date, env};
+use rt::date;
 use serde_json::json;
-use std::cell::Cell;
-use std::rc::Rc;
 
 const PAST: &str = "2026-08-16T23:59:00Z";
 const FUTURE: &str = "2026-08-17T03:00:00Z";
@@ -117,18 +113,9 @@ fn the_aggregate_carries_scoped_windows_on_account_rows_and_the_system_row() {
 #[rt::test]
 async fn a_stale_last_known_reading_drops_scoped_windows_whose_reset_has_passed() {
     const HOUR: i64 = 3_600_000;
-    // This thread's view only: nothing to put back.
-    env::delete("CLAUDE_CONFIG_DIR");
-    let (claude_home, userhome) = (temp_dir("orq-usage-scoped-"), temp_dir("orq-usage-scoped-home-"));
-    // Token expires 90m after the first (successful) fetch.
-    let creds = json!({ "claudeAiOauth": { "accessToken": "tok", "expiresAt": now() + 90 * 60_000, "subscriptionType": "max" } });
-    claude_home.write(".credentials.json", creds.to_string());
-
-    let (clock, fetches) = (Rc::new(Cell::new(now())), Rc::new(Cell::new(0)));
-    let count = fetches.clone();
-    let _fetch = override_fetch(fetch_fn(move |_, _| {
-        count.set(count.get() + 1);
-        let body = json!({
+    let f = claude_usage_fixture(
+        now(),
+        json!({
             "seven_day": { "utilization": 96, "resets_at": date::iso(now() + 4 * HOUR) },
             "limits": [{
                 "kind": "weekly_scoped",
@@ -137,28 +124,18 @@ async fn a_stale_last_known_reading_drops_scoped_windows_whose_reset_has_passed(
                 "resets_at": date::iso(now() + HOUR),
                 "scope": { "model": { "display_name": "Fable" } }
             }]
-        });
-        let response = Response::from_json(&body, 200);
-        async move { response }
-    }));
-    let at = clock.clone();
-    let source = create_claude_source(ClaudeSourceOptions {
-        userhome: userhome.path().into(),
-        claude_home: Some(claude_home.path().into()),
-        now: Rc::new(move || at.get()),
-        logger: None,
-        state: None,
-    });
+        }),
+    );
 
-    let fresh = source.read().await.unwrap().unwrap();
-    assert_eq!(fetches.get(), 1);
+    let fresh = f.source.read().await.unwrap().unwrap();
+    assert_eq!(f.fetches.get(), 1);
     assert_eq!(labels(&fresh.scoped_windows), Some(vec![("Fable", 100.0)]));
 
     // 2h later: token expired (no refetch) and the Fable window has reset, so the served last-known reading must not keep claiming Fable
     // is at 100%.
-    clock.set(now() + 2 * HOUR);
-    let served = source.read().await.unwrap().unwrap();
-    assert_eq!(fetches.get(), 1, "expired token must not refetch");
+    f.clock.set(now() + 2 * HOUR);
+    let served = f.source.read().await.unwrap().unwrap();
+    assert_eq!(f.fetches.get(), 1, "expired token must not refetch");
     assert!(served.stale);
     assert_eq!(weekly_percent(&served), Some(96.0), "still inside its window: kept");
     assert_eq!(served.scoped_windows, None, "the Fable window reset: a dead reading");

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
+import { git } from "./git-fixture.mjs";
 
 const DEPLOY = join(dirname(fileURLToPath(import.meta.url)), "..");
 const VERSION = /^RUST_VERSION=(.+)$/m.exec(readFileSync(join(DEPLOY, "install-rust.sh"), "utf8"))[1];
@@ -22,13 +23,6 @@ function write(path, body, mode = 0o644) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, body);
   chmodSync(path, mode);
-}
-
-function git(cwd, ...args) {
-  const env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
-  const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, encoding: "utf8", env });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
 }
 
 /** A commit with `source` as the daemon's code, checked out as its own release. */

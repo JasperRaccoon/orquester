@@ -1,6 +1,6 @@
 /**
- * The run overlay the canvas draws over a run's frozen definition (workflows
- * spec §7.3): per block its state, duration, attempt, the handle it left by
+ * The run overlay the canvas draws over a run's frozen definition:
+ * per block its state, duration, attempt, the handle it left by
  * and — for agents — the account and hop count; per edge whether the run went
  * down it.
  *
@@ -12,7 +12,7 @@
  * handle is dead), so a run loaded before its edge lists caught up still draws
  * the path it took.
  *
- * Loop edges (spec 2026-11-10 §7.4) are read off the run's loop counters
+ * Loop edges are read off the run's loop counters
  * instead: `taken` once the run went back along one (`active` while its
  * target runs again), else `dead` when its source finished on another
  * handle. Each carries its counter (`loops`), which the canvas labels
@@ -27,8 +27,7 @@ import {
   type Workflow,
   type WorkflowBlockRun,
   type WorkflowBlockStatus,
-  type WorkflowNode,
-  type WorkflowRunStatus
+  type WorkflowNode
 } from "@orquester/api";
 
 import { loopCounterOf, type LoopCounter } from "./loops";
@@ -52,20 +51,17 @@ export interface OverlayNodeState {
   errorMessage?: string;
   /** Output from pinned data (test runs). */
   pinned?: boolean;
-  /** A Wait block or a wait-for-reset: until when. */
-  waitingUntil?: string;
   /** A loop ran it again: its current pass (1-based) and how many passes it has had. */
   pass?: number;
   passCount?: number;
   /**
-   * An agent block with outcomes (spec 2026-11-10 §5): the outcome it finished on, or — still
+   * An agent block with outcomes: the outcome it finished on, or — still
    * running — the one its agent reported so far (`final: false`, a later report may replace it).
    */
   outcome?: { id: string; label: string; final: boolean };
 }
 
 export interface RunOverlay {
-  runStatus: WorkflowRunStatus;
   nodes: Record<string, OverlayNodeState>;
   edges: Record<string, OverlayEdgeState>;
   /** Every loop edge's counter in this run, by edge id. */
@@ -73,7 +69,6 @@ export interface RunOverlay {
 }
 
 export interface RunOverlayInput {
-  status: WorkflowRunStatus;
   blocks: Readonly<Record<string, WorkflowBlockRun>>;
   takenEdges: readonly string[];
   deadEdges: readonly string[];
@@ -127,7 +122,6 @@ function nodeState(block: WorkflowBlockRun, now: number, node: Pick<WorkflowNode
   if (block.activity && LIVE.has(block.status)) state.activity = block.activity;
   if (block.error?.message) state.errorMessage = block.error.message;
   if (block.pinned) state.pinned = true;
-  if (block.waitingUntil) state.waitingUntil = block.waitingUntil;
   const passCount = Math.max(block.pass ?? 1, (block.passes?.length ?? 0) + 1);
   if (passCount > 1) {
     state.pass = block.pass ?? passCount;
@@ -176,7 +170,7 @@ export function deriveRunOverlay(
     if (state === "taken" && target && LIVE.has(target.status)) state = "active";
     edges[edge.id] = state;
   }
-  return { runStatus: run.status, nodes, edges, loops };
+  return { nodes, edges, loops };
 }
 
 /** A loop is running the block again: its edges are open until this pass settles. */

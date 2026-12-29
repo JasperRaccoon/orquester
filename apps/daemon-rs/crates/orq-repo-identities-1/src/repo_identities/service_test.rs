@@ -360,8 +360,8 @@ async fn an_unreadable_file_makes_the_store_read_only() {
 
 /// overlapping changes land in order: the last state is on disk
 ///
-/// `setImage` stores its file before it changes the record, so which of two concurrent calls changes it last is up to the file system (in
-/// Node too: about 1 in 30 swap). The second image starts once the first is in the record, its write still queued.
+/// `setImage` stores its file before it changes the record, so which of two concurrent calls changes it last is up to the file
+/// system. The second image starts once the first is in the record, its write still queued.
 #[rt::test]
 async fn overlapping_changes_land_in_order() {
     let s = Scratch::new().await;
@@ -373,7 +373,7 @@ async fn overlapping_changes_land_in_order() {
         rt::spawn(async move { c.label(KEY, "two").await }),
         rt::spawn(async move { d.emoji("github.com/acme/b", "🚀").await }),
         rt::spawn(async move {
-            while e.get(KEY).is_none_or(|identity| identity.icon.is_none()) {
+            while !e.list().iter().any(|identity| identity.repo_key == KEY && identity.icon.is_some()) {
                 rt::promise::tick().await;
             }
             e.image(JPEG, "image/jpeg").await

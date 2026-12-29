@@ -3,8 +3,6 @@ import { describe, test } from "node:test";
 
 import {
   decodeDamageNotify,
-  decodeDamageQueryVersionReply,
-  decodeXFixesQueryVersionReply,
   DamageReportLevel,
   encodeDamageCreate,
   encodeDamageDestroy,
@@ -55,7 +53,8 @@ import {
   setupResponseLength,
   WindowClass
 } from "./protocol.ts";
-import { decodeXTestGetVersionReply, encodeXTestFakeInput, encodeXTestGetVersion, FakeEventType } from "./xtest.ts";
+import { replyFixture } from "./testing.ts";
+import { encodeXTestFakeInput, encodeXTestGetVersion, FakeEventType } from "./xtest.ts";
 import {
   decodeXResQueryClientIdsReply,
   decodeXResQueryVersionReply,
@@ -66,18 +65,6 @@ import {
 } from "./xres.ts";
 
 const hex = (text: string): Buffer => Buffer.from(text.replace(/\s+/g, ""), "hex");
-
-/** A 32-byte-header reply: bytes 8…31 from `fields`, then `extra` (length in 4-byte units at 4). */
-function replyFixture(sequence: number, byte1: number, fields: Buffer, extra: Buffer = Buffer.alloc(0)): Buffer {
-  const buf = Buffer.alloc(32 + extra.length);
-  buf.writeUInt8(1, 0);
-  buf.writeUInt8(byte1, 1);
-  buf.writeUInt16LE(sequence & 0xffff, 2);
-  buf.writeUInt32LE(extra.length / 4, 4);
-  fields.copy(buf, 8);
-  extra.copy(buf, 32);
-  return buf;
-}
 
 describe("x11 request encoding", () => {
   test("setup request carries the byte order, version 11.0 and padded auth", () => {
@@ -365,7 +352,7 @@ describe("X-Resource replies", () => {
   });
 });
 
-describe("automation request encoding (spec 2026-11-10 §2.2)", () => {
+describe("automation request encoding", () => {
   test("CreateWindow: an InputOnly helper with an event mask, and attributes in mask-bit order", () => {
     assert.deepEqual(
       encodeCreateWindow(0x400001, 0x1e5, { x: -1, y: -1, width: 1, height: 1 }, WindowClass.InputOnly, { eventMask: EventMask.PropertyChange }),
@@ -476,12 +463,6 @@ describe("automation reply and event decoding", () => {
     // Two keycodes per modifier; zeros are unused slots.
     const modifiers = decodeGetModifierMappingReply(replyFixture(6, 2, Buffer.alloc(24), hex("323e 4200 2569 0000 4000 0000 0000 0000 8500 0000 0000 0000")));
     assert.deepEqual(modifiers, [[0x32, 0x3e], [0x42], [0x25, 0x69], [], [0x40], [], [], []]);
-  });
-
-  test("XTEST, XFIXES and DAMAGE version replies", () => {
-    assert.deepEqual(decodeXTestGetVersionReply(replyFixture(7, 2, Buffer.concat([hex("0200"), Buffer.alloc(22)]))), { major: 2, minor: 2 });
-    assert.deepEqual(decodeXFixesQueryVersionReply(replyFixture(8, 0, Buffer.concat([hex("05000000 00000000"), Buffer.alloc(16)]))), { major: 5, minor: 0 });
-    assert.deepEqual(decodeDamageQueryVersionReply(replyFixture(9, 0, Buffer.concat([hex("01000000 01000000"), Buffer.alloc(16)]))), { major: 1, minor: 1 });
   });
 
   test("KeyPress and ButtonRelease", () => {

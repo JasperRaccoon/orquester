@@ -1,20 +1,15 @@
 //! Port of packages/config/src/index.ts: `browsers.json`, `desktops.json`, `todos.json`, `recent-projects.json`,
 //! `saved-prompts.json` and `push.json`.
+use orq_config_1::config_pkg::records::{iso_datetime, read_record_store, read_records, with_canonical_repo_keys};
 use indexmap::IndexMap;
 use rt::json::{self, Value};
 use rt::{Error, num, string_enum};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
-use zod::{DatetimeOptions, Schema, Val, ZodError, z};
+use zod::{Schema, Val, z};
 
 type Map = json::Map<String, Value>;
-
-/// `z.string().datetime({ offset: true })`.
-fn timestamp() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
-}
 
 // browsers.json
 
@@ -37,10 +32,8 @@ zod::schema! {
         ("viewportMode", z::enum_(["desktop", "mobile"]).default("desktop")),
         ("order", z::number()),
         ("createdAt", z::string()),
-    ]);
-
-    pub static BROWSERS_FILE_SCHEMA =
-        z::object([("version", z::literal(1)), ("browsers", z::array(BROWSER_RECORD_SCHEMA.clone()).default(json!([])))]);
+    ])
+    .passthrough();
 }
 
 /// One persisted browser tab. The Chromium PROCESS does not survive a daemon restart, only the tab record does; the first
@@ -55,26 +48,29 @@ pub struct BrowserRecord {
     pub viewport_mode: BrowserViewportMode,
     pub order: f64,
     pub created_at: String,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
-/// `browsers.json`.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// A read `browsers.json`: the tabs, plus what this build cannot use, kept verbatim so every rewrite puts it back.
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct BrowsersFile {
     /// Always 1.
-    #[serde(with = "rt::serde_ext::int")]
     pub version: i64,
     pub browsers: Vec<BrowserRecord>,
+    /// The `browsers` entries that fail the record schema or repeat an earlier id, exactly as found, in file order.
+    pub rejected: Vec<Value>,
+    /// Every top-level key but `version` and `browsers`, exactly as found.
+    pub extra: Map,
 }
 
-/// `browsers.json`, validated; a `ZodError` otherwise.
-pub fn parse_browsers_file(value: &Value) -> rt::Result<BrowsersFile> {
-    BROWSERS_FILE_SCHEMA.parse_as(value)
-}
-
-/// No browser tabs.
-pub fn create_default_browsers_file() -> BrowsersFile {
-    BrowsersFile { version: 1, browsers: vec![] }
+/// Entry-wise tolerant, like [`parse_saved_prompts_config`]: only the OUTER shape is an error, and the daemon then moves the file aside.
+pub fn parse_browsers_file(raw: &Value) -> rt::Result<BrowsersFile> {
+    let mut ids = HashSet::new();
+    let (browsers, rejected, extra) =
+        read_record_store(raw, "browsers", "browsers", &BROWSER_RECORD_SCHEMA, |record: &BrowserRecord| ids.insert(record.id.clone()))?;
+    Ok(BrowsersFile { version: 1, browsers, rejected, extra })
 }
 
 // desktops.json
@@ -121,13 +117,8 @@ string_enum! {
 fn split_desktop_apps(record: Val) -> Map {
     let mut record = record.as_object().cloned().unwrap_or_default();
     let mut rejected = record.get("rejectedApps").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut apps = Vec::new();
-    for entry in record.get("apps").and_then(Value::as_array).into_iter().flatten() {
-        match DESKTOP_APP_RECORD_SCHEMA.safe_parse(entry) {
-            Ok(app) => apps.push(app),
-            Err(_) => rejected.push(entry.clone()),
-        }
-    }
+    let (apps, unread) = read_records::<Value>(record.get("apps"), &DESKTOP_APP_RECORD_SCHEMA, |_| true);
+    rejected.extend(unread);
     record.insert("apps".into(), apps.into());
     record.insert("rejectedApps".into(), rejected.into());
     record
@@ -313,63 +304,30 @@ pub fn create_default_desktops_file() -> DesktopsFile {
     DesktopsFile { version: 1, desktops: vec![], recent: IndexMap::new(), recent_rejected: Some(IndexMap::new()), rejected: vec![], extra: Map::new() }
 }
 
-zod::schema! {
-    static DESKTOPS_FILE_OUTER_SCHEMA = z::object([
-        ("version", z::literal(1).default(1)),
-        ("desktops", z::array(z::unknown()).default(json!([]))),
-        ("recent", z::record_of(z::unknown()).catch(json!({})).default(json!({}))),
-    ]);
-}
-
-/// The error of a file whose outer shape is not this build's: its first issue.
-fn not_version_1(what: &str, error: &ZodError) -> Error {
-    let issue = error.issues.first();
-    let at = issue.filter(|issue| !issue.path.is_empty()).map_or("the file".to_owned(), |issue| issue.path_join("."));
-    Error::new(format!("Not a version-1 {what} file ({at}: {})", issue.map_or("invalid", |issue| &issue.message)))
-}
-/// The entries of a list that read, and the others as found: a repeated id is one of those (the first keeps it).
-fn first_of_each_id<T: DeserializeOwned>(list: &Value, schema: &Schema, id: impl Fn(&T) -> &String) -> (Vec<T>, Vec<Value>) {
-    let (mut good, mut rejected, mut ids) = (vec![], vec![], HashSet::new());
-    for entry in list.as_array().into_iter().flatten() {
-        match schema.safe_parse_as::<T>(entry) {
-            Ok(parsed) if ids.insert(id(&parsed).clone()) => good.push(parsed),
-            _ => rejected.push(entry.clone()),
-        }
-    }
-    (good, rejected)
-}
-/// Every key of the document but `known`, exactly as found.
-fn keys_but(raw: &Value, known: &[&str]) -> Map {
-    let keys = raw.as_object().into_iter().flatten().filter(|(key, _)| !known.contains(&key.as_str()));
-    keys.map(|(key, value)| (key.clone(), value.clone())).collect()
-}
-
 /// Entry-wise tolerant. The OUTER shape is still an error (a `version` other than 1 included): the daemon reads one as "not
 /// mine to rewrite" and quarantines the file instead of writing an empty list over it.
 pub fn parse_desktops_file(raw: &Value) -> rt::Result<DesktopsFile> {
-    let outer = DESKTOPS_FILE_OUTER_SCHEMA.safe_parse(raw).map_err(|error| not_version_1("desktops", &error))?;
-    let (desktops, rejected) = first_of_each_id(&outer["desktops"], &DESKTOP_RECORD_SCHEMA, |record: &DesktopRecord| &record.id);
+    let mut ids = HashSet::new();
+    let (desktops, rejected, mut extra) =
+        read_record_store(raw, "desktops", "desktops", &DESKTOP_RECORD_SCHEMA, |record: &DesktopRecord| ids.insert(record.id.clone()))?;
+    let launch_lists = json::delete(&mut extra, "recent");
     // `recent` is a convenience list: one that is not an object at all is dropped, but unreadable entries in it are kept.
     let mut recent = IndexMap::new();
     let mut recent_rejected: IndexMap<String, Vec<Value>> = IndexMap::new();
-    for (project_path, list) in outer["recent"].as_object().into_iter().flatten() {
-        let Some(list) = list.as_array() else {
+    for (project_path, list) in launch_lists.as_ref().and_then(Value::as_object).into_iter().flatten() {
+        if !list.is_array() {
             recent_rejected.insert(project_path.clone(), vec![list.clone()]);
             continue;
-        };
-        let mut launches: Vec<RecentLaunchRecord> = Vec::new();
-        for item in list {
-            match RECENT_LAUNCH_SCHEMA.safe_parse_as(item) {
-                Ok(launch) => launches.push(launch),
-                Err(_) => recent_rejected.entry(project_path.clone()).or_default().push(item.clone()),
-            }
+        }
+        let (mut launches, rejected) = read_records::<RecentLaunchRecord>(Some(list), &RECENT_LAUNCH_SCHEMA, |_| true);
+        if !rejected.is_empty() {
+            recent_rejected.insert(project_path.clone(), rejected);
         }
         if !launches.is_empty() {
             launches.truncate(DESKTOP_MAX_RECENT_LAUNCHES);
             recent.insert(project_path.clone(), launches);
         }
     }
-    let extra = keys_but(raw, &["version", "desktops", "recent"]);
     Ok(DesktopsFile { version: 1, desktops, recent, recent_rejected: Some(recent_rejected), rejected, extra })
 }
 
@@ -417,10 +375,8 @@ zod::schema! {
         ("body", z::string().default("")),
         ("createdAt", z::string()),
         ("updatedAt", z::string()),
-    ]);
-
-    pub static TODOS_CONFIG_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("todos", z::array(TODO_RECORD_SCHEMA.clone()).default(json!([])))]);
+    ])
+    .passthrough();
 }
 
 /// One to-do list.
@@ -434,21 +390,29 @@ pub struct TodoRecord {
     pub body: String,
     pub created_at: String,
     pub updated_at: String,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
-/// `todos.json`.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TodosConfig {
+/// A read `todos.json`: the lists, plus what this build cannot use, kept verbatim so every rewrite puts it back.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TodosFile {
     /// Always 1.
-    #[serde(with = "rt::serde_ext::int")]
     pub version: i64,
     pub todos: Vec<TodoRecord>,
+    /// The `todos` entries that fail the record schema or repeat an earlier id, exactly as found, in file order.
+    pub rejected: Vec<Value>,
+    /// Every top-level key but `version` and `todos`, exactly as found.
+    pub extra: Map,
 }
 
-/// `todos.json`, validated; a `ZodError` otherwise.
-pub fn parse_todos_config(raw: &Value) -> rt::Result<TodosConfig> {
-    TODOS_CONFIG_SCHEMA.parse_as(raw)
+/// Entry-wise tolerant, like [`parse_saved_prompts_config`]: only the OUTER shape is an error, and the daemon then moves the file aside.
+pub fn parse_todos_config(raw: &Value) -> rt::Result<TodosFile> {
+    let mut ids = HashSet::new();
+    let (todos, rejected, extra) =
+        read_record_store(raw, "todos", "todos", &TODO_RECORD_SCHEMA, |record: &TodoRecord| ids.insert(record.id.clone()))?;
+    Ok(TodosFile { version: 1, todos, rejected, extra })
 }
 
 // recent-projects.json: the daemon-owned "recently interacted with" list. The filesystem stays the source of truth for which
@@ -459,12 +423,9 @@ zod::schema! {
         ("name", z::string().min(1)),
         ("workspace", z::string().min(1)),
         ("path", z::string().min(1)),
-        ("lastInteractedAt", timestamp()),
+        ("lastInteractedAt", iso_datetime()),
         ("interactionCount", z::number().int().nonnegative().default(1)),
     ]);
-
-    pub static RECENT_PROJECTS_CONFIG_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("projects", z::array(RECENT_PROJECT_SCHEMA.clone()).default(json!([])))]);
 }
 
 /// One recently used project.
@@ -499,21 +460,17 @@ pub struct RecentProjectsConfig {
 /// Newest first, capped: the list only ever grows by re-marking a project.
 pub const MAX_RECENT_PROJECTS: usize = 30;
 
-/// No recent projects.
-pub fn create_default_recent_projects_config() -> RecentProjectsConfig {
-    RecentProjectsConfig { version: 1, projects: vec![] }
-}
-
 zod::schema! {
     static RECENT_PROJECTS_OUTER_SCHEMA =
         z::object([("version", z::literal(1).default(1)), ("projects", z::array(z::unknown()).default(json!([])))]);
 }
 
-/// Tolerant read: a whole-file failure gives an empty list, and an entry that does not read is dropped alone.
-pub fn parse_recent_projects_config(raw: &Value) -> RecentProjectsConfig {
-    let Ok(outer) = RECENT_PROJECTS_OUTER_SCHEMA.safe_parse(raw) else { return create_default_recent_projects_config() };
+/// Entry-wise tolerant: an entry that does not read is dropped alone. The OUTER shape is an error, so the daemon moves the file aside
+/// instead of writing over it.
+pub fn parse_recent_projects_config(raw: &Value) -> rt::Result<RecentProjectsConfig> {
+    let outer = RECENT_PROJECTS_OUTER_SCHEMA.parse(raw)?;
     let entries = outer["projects"].as_array().into_iter().flatten();
-    RecentProjectsConfig { version: 1, projects: entries.filter_map(|entry| RECENT_PROJECT_SCHEMA.safe_parse_as(entry).ok()).collect() }
+    Ok(RecentProjectsConfig { version: 1, projects: entries.filter_map(|entry| RECENT_PROJECT_SCHEMA.safe_parse_as(entry).ok()).collect() })
 }
 
 // saved-prompts.json: the right rail's prompt library (`SavedPrompt` in @orquester/api), global and per project. The file's
@@ -544,9 +501,9 @@ zod::schema! {
         ("projectPath", z::string().min(1).nullable().default(Value::Null)),
         ("repoKey", z::string().min(1).nullable().optional()),
         ("pinned", z::boolean().default(false)),
-        ("createdAt", timestamp()),
-        ("updatedAt", timestamp()),
-        ("lastUsedAt", timestamp().nullable().default(Value::Null)),
+        ("createdAt", iso_datetime()),
+        ("updatedAt", iso_datetime()),
+        ("lastUsedAt", iso_datetime().nullable().default(Value::Null)),
         ("useCount", z::number().int().nonnegative().default(0)),
         // A `null` reads, and is rewritten, as absent.
         ("createdBy", z::preprocess(Val::non_null, SAVED_PROMPT_CREATED_BY_SCHEMA.optional())),
@@ -609,18 +566,8 @@ rt::keys_as_set!(SavedPromptRecord: [
     "createdBy",
 ]);
 
-/// The library as clients of the store see it.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedPromptsConfig {
-    /// Always 1.
-    #[serde(with = "rt::serde_ext::int")]
-    pub version: i64,
-    pub prompts: Vec<SavedPromptRecord>,
-}
-
 /// A read `saved-prompts.json`: the library, plus everything in the file this build cannot use, kept VERBATIM so every rewrite
-/// puts it back unchanged. (TS `extends SavedPromptsConfig`: the fields are repeated here.)
+/// puts it back unchanged.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SavedPromptsFile {
     /// Always 1.
@@ -633,35 +580,31 @@ pub struct SavedPromptsFile {
     pub extra: Map,
 }
 
-zod::schema! {
-    static SAVED_PROMPTS_OUTER_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("prompts", z::array(z::unknown()).default(json!([])))]);
-}
-
 /// Entry-wise tolerant: a record that fails its schema is set aside in `rejected`. The OUTER shape is still an error, a
 /// `version` other than 1 included: the daemon then moves the file aside rather than writing an empty library over it.
 pub fn parse_saved_prompts_config(raw: &Value) -> rt::Result<SavedPromptsFile> {
-    let outer = SAVED_PROMPTS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| not_version_1("saved prompts", &error))?;
-    let (prompts, rejected) = first_of_each_id(&outer["prompts"], &SAVED_PROMPT_RECORD_SCHEMA, |record: &SavedPromptRecord| &record.id);
-    Ok(SavedPromptsFile { version: 1, prompts, rejected, extra: keys_but(raw, &["version", "prompts"]) })
+    let raw = with_canonical_repo_keys(raw, "prompts", &["id"]);
+    let mut ids = HashSet::new();
+    let (prompts, rejected, extra) =
+        read_record_store(&raw, "saved prompts", "prompts", &SAVED_PROMPT_RECORD_SCHEMA, |record: &SavedPromptRecord| ids.insert(record.id.clone()))?;
+    Ok(SavedPromptsFile { version: 1, prompts, rejected, extra })
 }
 
 // push.json: Web Push state for the PWA. Written 0600: `vapid.privateKey` is secret and is NEVER returned by any API.
 
 zod::schema! {
+    static PUSH_SUBSCRIPTION_RECORD_SCHEMA = z::object([
+        ("endpoint", z::string()),
+        ("keys", z::object([("p256dh", z::string()), ("auth", z::string())])),
+        ("createdAt", z::string()),
+        ("userAgent", z::string().optional()),
+    ]);
     pub static PUSH_CONFIG_SCHEMA = z::object([
         ("version", z::literal(1)),
         ("vapid", z::object([("publicKey", z::string()), ("privateKey", z::string()), ("subject", z::string())]).nullable()),
-        (
-            "subscriptions",
-            z::array(z::object([
-                ("endpoint", z::string()),
-                ("keys", z::object([("p256dh", z::string()), ("auth", z::string())])),
-                ("createdAt", z::string()),
-                ("userAgent", z::string().optional()),
-            ])),
-        ),
+        ("subscriptions", z::array(PUSH_SUBSCRIPTION_RECORD_SCHEMA.clone())),
     ]);
+    static PUSH_CONFIG_OUTER_SCHEMA = PUSH_CONFIG_SCHEMA.clone().extend([("subscriptions", z::array(z::unknown()))]);
 }
 
 /// `PushConfig["vapid"]`: the daemon's VAPID keypair.
@@ -706,7 +649,11 @@ pub fn create_default_push_config() -> PushConfig {
     PushConfig { version: 1, vapid: None, subscriptions: vec![] }
 }
 
-/// `push.json`, validated; a `ZodError` otherwise.
+/// Entry-wise tolerant: a subscription that does not read is dropped alone. The OUTER shape is still an error.
 pub fn parse_push_config(raw: &Value) -> rt::Result<PushConfig> {
-    PUSH_CONFIG_SCHEMA.parse_as(raw)
+    let mut outer = PUSH_CONFIG_OUTER_SCHEMA.parse(raw)?;
+    if let Some(entries) = outer["subscriptions"].as_array_mut() {
+        entries.retain(|entry| PUSH_SUBSCRIPTION_RECORD_SCHEMA.safe_parse(entry).is_ok());
+    }
+    PUSH_CONFIG_SCHEMA.parse_as(&outer)
 }

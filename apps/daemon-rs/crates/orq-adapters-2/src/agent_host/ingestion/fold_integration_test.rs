@@ -5,16 +5,12 @@
 use claude_sdk::SDKMessage;
 use orq_adapter_claude_3::agent_host::adapters::claude::fixtures::{counting_ids, fixed_clock};
 use orq_adapter_claude_3::agent_host::adapters::claude::normalize::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
-use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, IngestionDrainOptions};
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{
-    FakeClock, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, runtime_event_json,
-};
-use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{RuntimeEventOverrides, codex_phase, fold_appended, ingested, runtime_event_json};
 use orq_agent_host_store_1::agent_host::orchestration::leftover_work::{LeftoverWorkInput, leftover_work_closings};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     DomainEvent, RuntimeEvent, RuntimeItemStatus, RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentStatus, ThreadActivityItem,
     ThreadFoldState, ThreadItem, ThreadMessageItem, ThreadMessageKind, ThreadSessionStatus, Turn, TurnState, TurnTokenUsageStatus,
-    apply_domain_event, create_empty_thread_state, slim_activity_payload, to_thread_snapshot,
+    apply_domain_event, slim_activity_payload, to_thread_snapshot,
 };
 use orq_mcp_3::mcp::transcript::{TranscriptEntry, TranscriptEntryKind, TranscriptInclude, TranscriptOptions, transcript_entries};
 use rt::json::{self, Value};
@@ -39,45 +35,8 @@ fn in_item(item_id: &str) -> RuntimeEventOverrides {
     RuntimeEventOverrides { item_id: Some(item_id.to_owned()), ..in_turn() }
 }
 
-/// The events ingestion appends for these, once drained.
-async fn ingested(events: impl IntoIterator<Item = Rc<RuntimeEvent>>) -> Vec<AppendableDomainEvent> {
-    let sink = RecordingSink::new();
-    let ingestion = create_ingestion(IngestionOptions {
-        clock: Some(FakeClock::new(None)),
-        id_gen: Some(counter_id_gen(None)),
-        ..IngestionOptions::new(sink.sink(), Rc::new(RecordingLiveness))
-    });
-    for event in events {
-        ingestion.ingest(event).await.expect("ingest");
-    }
-    ingestion.drain(IngestionDrainOptions::default()).await.expect("drain");
-    sink.events()
-}
-
-/// Stamp sequences the way the store does and fold. `thread.created` is the host's, not ingestion's, so it is prepended here: ingestion only
-/// ever runs on a thread that already exists.
-fn fold(events: Vec<AppendableDomainEvent>) -> ThreadFoldState {
-    let created: DomainEvent = serde_json::from_value(json!({
-        "seq": 1, "eventId": "created", "threadId": THREAD_ID, "occurredAt": "2026-09-21T09:59:00.000Z", "commandId": null,
-        "causationEventId": null, "metadata": {}, "type": "thread.created",
-        "payload": {
-            "projectPath": "/w/p", "cwd": "/w/p", "title": "New thread", "adapter": "claude", "refId": "claude", "accountId": "acc1",
-            "home": "system", "modelSelection": { "model": "sonnet" }, "runtimeMode": "approval-required",
-        },
-    }))
-    .expect("thread.created");
-    let mut state = apply_domain_event(create_empty_thread_state(), &created);
-    let mut seq = 1;
-    for mut event in events {
-        seq += 1;
-        event.seq = seq;
-        state = apply_domain_event(state, &event);
-    }
-    state
-}
-
 async fn folded(events: impl IntoIterator<Item = Rc<RuntimeEvent>>) -> ThreadFoldState {
-    fold(ingested(events).await)
+    fold_appended(&ingested(events).await)
 }
 
 /// The event that follows `state` in its log.
@@ -116,7 +75,7 @@ fn agent<'a>(state: &'a ThreadFoldState, id: &str) -> &'a Rc<RuntimeSubagent> {
     state.roster.iter().find(|row| row.id == id).unwrap_or_else(|| panic!("roster had {:?}", ids()))
 }
 
-// ingestion output folded by the real fold (§5.1)
+// ingestion output folded by the real fold
 
 /// "the turn settles from session status, and the head tracks the session"
 #[rt::test(paused)]
@@ -178,11 +137,8 @@ async fn goal_progress_rows_collapse_into_one() {
 /// "a later delta that omits the fields never strips them"
 #[rt::test(paused)]
 async fn a_later_delta_never_strips_the_fields() {
-    // An `agentMessage` phase exactly as Codex's live normaliser reports it: in `detail` AND in `data.phase` (`adapters/codex/items.rs`).
-    let phase = json!({ "phase": "commentary", "delivery": null, "questions": null });
-    let started = json!({ "itemType": "assistant_message", "detail": "commentary", "data": phase });
     let state = folded([
-        event("item.started", started, in_item("item-1")),
+        event("item.started", codex_phase("commentary"), in_item("item-1")),
         event("content.delta", json!({ "streamKind": "assistant_text", "delta": "one\n\n" }), in_item("item-1")),
     ])
     .await;
@@ -196,11 +152,10 @@ async fn a_later_delta_never_strips_the_fields() {
     assert_eq!(messages[0].text, "one\n\ntwo");
 }
 
-/// "E3/R5 #2: a user Stop via ${label} settles the turn INTERRUPTED"
+/// "a user Stop via ${label} settles the turn INTERRUPTED"
 #[rt::test(paused)]
 async fn a_user_stop_settles_the_turn_interrupted() {
-    // E3 confirmed R5 #2 in the running system: an Escape-interrupted Codex turn rendered "Worked for 9.7s" as completed. All four adapters end
-    // an interrupt through one of these two frames, so both are covered end to end.
+    // Every adapter ends an interrupt through one of these two frames.
     for (r#type, payload) in [
         ("turn.completed", json!({ "state": "interrupted" })),
         ("turn.completed", json!({ "state": "cancelled" })),
@@ -220,7 +175,7 @@ async fn a_user_stop_settles_the_turn_interrupted() {
     }
 }
 
-/// "E10: turn.completed's tokenUsage and cost reach Turn"
+/// "turn.completed's tokenUsage and cost reach Turn"
 #[rt::test(paused)]
 async fn token_usage_and_cost_reach_the_turn() {
     let usage = json!({
@@ -241,7 +196,7 @@ async fn token_usage_and_cost_reach_the_turn() {
     assert_eq!(turn.total_cost_usd, Some(0.0412));
 }
 
-/// "E10: an interrupted turn keeps the usage it managed to report"
+/// "an interrupted turn keeps the usage it managed to report"
 #[rt::test(paused)]
 async fn an_interrupted_turn_keeps_its_usage() {
     let usage = json!({ "usageScope": "main_agent", "usageStatus": "partial", "inputTokens": 120, "hasSubagents": false });
@@ -257,7 +212,7 @@ async fn an_interrupted_turn_keeps_its_usage() {
     assert_eq!(usage.input_tokens, Some(120));
 }
 
-/// "E10: a replayed terminal event never rewrites a settled turn's numbers"
+/// "a replayed terminal event never rewrites a settled turn's numbers"
 #[rt::test(paused)]
 async fn a_replayed_terminal_event_rewrites_nothing() {
     let completed = |cost: i64, input: i64, output: i64| {
@@ -274,10 +229,9 @@ async fn a_replayed_terminal_event_rewrites_nothing() {
 
 // A re-engaged subagent folds as a new run (the relaunch contract).
 //
-// The relaunch contract every agent-surfacing adapter keeps (AGENTS.md, "Agent rows must survive resumes and retention", rule 1), in the shapes
-// OpenCode and Codex write: an agent's first start carries a launch id, a re-engagement starts it again under a NEW one before any row of the
-// new run, and the run ends with the adapter's usual end row. The fold did not change for it; these pin that its rules read those rows as a new
-// run, and why only a start will do.
+// The relaunch contract every agent-surfacing adapter keeps, in the shapes OpenCode and Codex write: an agent's first start carries a launch id,
+// a re-engagement starts it again under a NEW one before any row of the new run, and the run ends with the adapter's usual end row. These pin
+// that the fold's rules read those rows as a new run, and why only a start will do.
 
 const CHILD: &str = "child-1";
 

@@ -68,10 +68,9 @@ import {
   siYarn,
   type SimpleIcon
 } from "simple-icons";
-import type { SystemProcessInfo } from "@orquester/api";
+import type { RegistryKind, SystemProcessInfo } from "@orquester/api";
 import { RegistryIcon } from "../../icons";
 import { cn } from "../../lib/cn";
-import type { RegistryKind } from "../../types";
 import { ROLE_ICON } from "./OrquesterCore";
 import {
   isDarkBrandColor,

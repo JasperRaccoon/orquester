@@ -1,5 +1,5 @@
 /**
- * Checkpoints — capturing one tree into a hidden ref (spec §5.4).
+ * Checkpoints — capturing one tree into a hidden ref.
  *
  * The whole capture runs against an **isolated temporary index** placed inside
  * the repository's git common dir (not `TMPDIR`, so it shares the object store
@@ -17,7 +17,8 @@ import { randomUUID } from "node:crypto";
 import { copyFile, rm, stat, utimes } from "node:fs/promises";
 import path from "node:path";
 
-import { GitError, GitExitError, type GitRunner } from "./git.ts";
+import { exists } from "../../path-probes.ts";
+import { GitError, GitExitError, type GitRunner, type GitRunnerFiles } from "./git.ts";
 
 const CHECKPOINT_CAPTURE_OPERATION = "checkpoints.capture";
 
@@ -27,8 +28,9 @@ const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 /**
  * `core.fsmonitor=false` keeps a user's fsmonitor daemon out of our private
- * index; `sparse.expectFilesOutsideOfPatterns` stops git from pruning entries
- * that exist on disk but sit outside the sparse cone.
+ * index; `sparse.expectFilesOutsideOfPatterns=false` overrides a user's `true`,
+ * so git still clears skip-worktree on files present outside the cone and the
+ * capture sees their contents.
  */
 const INDEX_CONFIG = [
   "-c",
@@ -73,8 +75,12 @@ interface CaptureInput {
   ref: string;
 }
 
-/** True when `cwd` sits inside a git work tree. A non-git project skips silently. */
+/**
+ * True when `cwd` sits inside a git work tree. A non-git project skips silently; a box that
+ * cannot answer rejects, because whether it holds checkpoints is then unknown.
+ */
 export async function isInsideWorkTree(runner: GitRunner, cwd: string): Promise<boolean> {
+  const inBox = await runner.filesFor?.(cwd);
   try {
     const result = await runner.run({
       operation: "checkpoints.isInsideWorkTree",
@@ -85,9 +91,13 @@ export async function isInsideWorkTree(runner: GitRunner, cwd: string): Promise<
       maxOutputBytes: 4_096
     });
     return result.exitCode === 0 && result.stdout.trim() === "true";
-  } catch {
-    // A missing directory, no git binary, a hung probe: all of them mean
-    // "no checkpoints here", never "fail the turn".
+  } catch (error) {
+    const { code } = error as { code?: unknown };
+    if (inBox && code !== "ENOENT" && code !== "ENOTDIR") {
+      throw error;
+    }
+    // A missing directory, no git binary, a hung probe on this machine: all of
+    // them mean "no checkpoints here", never "fail the turn".
     return false;
   }
 }
@@ -100,27 +110,32 @@ async function resolveGitCommonDir(runner: GitRunner, cwd: string): Promise<stri
     maxOutputBytes: 64 * 1024
   });
   const gitCommonDir = result.stdout.trim();
+  // git in a Windows box prints an absolute path as `C:/…`.
+  if (/^[A-Za-z]:[\\/]/.test(gitCommonDir)) {
+    return gitCommonDir;
+  }
   return path.isAbsolute(gitCommonDir) ? gitCommonDir : path.resolve(cwd, gitCommonDir);
 }
 
 async function hasHeadCommit(
   runner: GitRunner,
   cwd: string,
-  env?: Record<string, string | undefined>,
-  bounds?: { signal?: AbortSignal; timeoutMs?: number }
+  env: Record<string, string | undefined>,
+  nested?: { directory: string; signal: AbortSignal; timeoutMs: number }
 ): Promise<boolean> {
   const result = await runner.run({
     operation: CHECKPOINT_CAPTURE_OPERATION,
     cwd,
-    args: ["rev-parse", "--verify", "HEAD"],
+    // `-C`, not another `cwd`: the runner is picked by `cwd`, and the nested
+    // repository is where the project's is.
+    args: [...(nested === undefined ? [] : ["-C", nested.directory]), "rev-parse", "--verify", "HEAD"],
     allowNonZeroExit: true,
     maxOutputBytes: 4_096,
-    ...(env === undefined ? {} : { env }),
+    env,
     // A probe inside the recovery budget must die with it: without the signal
     // an unresponsive nested mount would run to the runner's 30 s default and
     // turn "5 s total" into ~35 s.
-    ...(bounds?.signal === undefined ? {} : { signal: bounds.signal }),
-    ...(bounds?.timeoutMs === undefined ? {} : { timeoutMs: bounds.timeoutMs })
+    ...(nested === undefined ? {} : { signal: nested.signal, timeoutMs: nested.timeoutMs })
   });
   return result.exitCode === 0;
 }
@@ -178,7 +193,7 @@ export async function captureCheckpoint(runner: GitRunner, input: CaptureInput):
     const headExists = await hasHeadCommit(runner, cwd, captureEnv);
     let sparseCheckout = await isSparseCheckout(runner, cwd, captureEnv);
     if (sparseCheckout) {
-      // `git add --sparse` only exists from 2.25; without it the flag below
+      // `git add --sparse` only exists from 2.34; without it the flag below
       // would fail the whole capture on an old git.
       const help = await runner.run({
         operation,
@@ -233,7 +248,7 @@ export async function captureCheckpoint(runner: GitRunner, input: CaptureInput):
       }
     }
 
-    await stageWorkingTree(runner, { cwd, captureEnv, sparseCheckout, operation });
+    await stageWorkingTree(runner, { cwd, remoteFiles, captureEnv, sparseCheckout, operation });
 
     const writeTree = await runner.run({
       operation,
@@ -425,12 +440,13 @@ async function stageWorkingTree(
   runner: GitRunner,
   input: {
     cwd: string;
+    remoteFiles: GitRunnerFiles | null;
     captureEnv: Record<string, string | undefined>;
     sparseCheckout: boolean;
     operation: string;
   }
 ): Promise<void> {
-  const { cwd, captureEnv, sparseCheckout, operation } = input;
+  const { cwd, remoteFiles, captureEnv, sparseCheckout, operation } = input;
 
   const stageFiles = (exclusions: readonly string[], signal?: AbortSignal): Promise<unknown> =>
     runner.run({
@@ -467,6 +483,7 @@ async function stageWorkingTree(
     try {
       const exclusions = await findUnstageableNestedRepos(runner, {
         cwd,
+        remoteFiles,
         captureEnv,
         operation,
         signal: controller.signal
@@ -489,12 +506,13 @@ async function findUnstageableNestedRepos(
   runner: GitRunner,
   input: {
     cwd: string;
+    remoteFiles: GitRunnerFiles | null;
     captureEnv: Record<string, string | undefined>;
     operation: string;
     signal: AbortSignal;
   }
 ): Promise<string[]> {
-  const { cwd, captureEnv, operation, signal } = input;
+  const { cwd, remoteFiles, captureEnv, operation, signal } = input;
   const untracked = await runner.run({
     operation,
     cwd,
@@ -519,33 +537,22 @@ async function findUnstageableNestedRepos(
     if (signal.aborted) {
       return [];
     }
-    const nestedCwd = path.join(cwd, entry);
     // boxes: the nested checkout lives where the repository does.
-    const remoteFiles = (await runner.filesFor?.(cwd)) ?? null;
-    const gitDir = path.join(nestedCwd, ".git");
-    const hasGitDir = remoteFiles !== null ? await remoteFiles.exists(gitDir).catch(() => false) : await pathExists(gitDir);
+    const gitDir = path.join(cwd, entry, ".git");
+    const hasGitDir = remoteFiles !== null ? await remoteFiles.exists(gitDir).catch(() => false) : await exists(gitDir);
     if (!hasGitDir) {
       continue;
     }
     // Discover the child's own repository instead of inheriting ours.
     const nestedHasCommit = await hasHeadCommit(
       runner,
-      nestedCwd,
+      cwd,
       { ...captureEnv, ...NESTED_REPO_ENV },
-      { signal, timeoutMs: CHECKPOINT_RECOVERY_TIMEOUT_MS }
+      { directory: entry, signal, timeoutMs: CHECKPOINT_RECOVERY_TIMEOUT_MS }
     );
     if (!nestedHasCommit) {
       exclusions.push(`:(exclude,literal)${entry}`);
     }
   }
   return exclusions;
-}
-
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await stat(target);
-    return true;
-  } catch {
-    return false;
-  }
 }

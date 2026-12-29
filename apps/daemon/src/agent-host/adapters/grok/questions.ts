@@ -1,5 +1,5 @@
 /**
- * Grok adapter — `_x.ai/ask_user_question` answers (spec §4.5 Grok, §4.3).
+ * Grok adapter — `_x.ai/ask_user_question` answers.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/acp/XAiAcpExtension.ts:119-200`.
@@ -75,7 +75,8 @@ export function answersToXaiResponse(
     if (values.length === 0) {
       continue;
     }
-    const byLabel = new Map(question.options.map((option) => [option.label, option]));
+    // Trimmed like the answers: the card sends a padded label back as it is.
+    const byLabel = new Map(question.options.map((option) => [option.label.trim(), option]));
     const resolved = values.map((value) => ({ value, option: byLabel.get(value) }));
 
     const selected = resolved

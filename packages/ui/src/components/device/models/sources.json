@@ -5,7 +5,7 @@
     "blender": "4.5.9",
     "gltfTransform": "4.2.1",
     "changes": [
-      "Extracted device bodies and a separate Magic Keyboard accessory; excluded unrelated parts and presentation duplicates. Samsung's glTF sources (Draco decoded by Blender's glTF importer) hold one device each and keep every mesh.",
+      "Extracted device bodies; excluded unrelated parts and presentation duplicates. Samsung's glTF sources (Draco decoded by Blender's glTF importer) hold one device each and keep every mesh.",
       "Normalized conventional device portrait axes, centered their screen and uniformly scaled its height to 2.2 scene units. The Duo retains its upstream centimeter hinge rig.",
       "Replaced the baked marketing screen with a named placeholder for the live framebuffer.",
       "Split the Galaxy Z Fold8 (vertical hinge) and Z Flip8 (horizontal hinge) at the hinge into two halves pivoting on the hinge axis just in front of the inner display; the inner display, its bezel and the hinge links that stand proud of the frame are cut with their halves, the spine (Hinge, SAMSUNG_LOGO) becomes a separate hinge group, and the displays become cover-display and inner-display-<side> placeholders.",
@@ -39,16 +39,6 @@
       "sourceSha256": "48098daf7c49117c81a4e4e1808899b93fad081faeba6c8b65124946b83b5ac6",
       "bodyNode": "zRrSLDpdYmKeRJQ",
       "screenNode": "lsDiIbtoSGSmWWZ",
-      "meshopt": true
-    },
-    {
-      "id": "ipad-pro-13-m5-magic-keyboard",
-      "file": "ipad-pro-13-m5-magic-keyboard.glb",
-      "sourceUrl": "https://www.apple.com/105/media/us/ipad-pro/2025/adee90db-c01e-430d-b726-fe64c0063f08/ar/ipad-pro-space-black.usdz",
-      "sourceSha256": "48098daf7c49117c81a4e4e1808899b93fad081faeba6c8b65124946b83b5ac6",
-      "bodyNode": "zRrSLDpdYmKeRJQ",
-      "screenNode": "lsDiIbtoSGSmWWZ",
-      "accessoryNode": "PoBqSMmyhhcJsBX",
       "meshopt": true
     },
     {

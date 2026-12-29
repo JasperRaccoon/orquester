@@ -8,7 +8,7 @@ pub mod session;
 use self::config::{AntigravityConfig, DEFAULT_MODEL};
 use self::session::{AntigravityInit, AntigravitySession, CLIENT_INFO, SIGN_IN, failure_message, initialize, permission_answers_written};
 use indexmap::IndexMap;
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::{AsyncEventQueue, EventQueueOptions};
+use orq_adapters_1::agent_host::adapters::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::errors::AcpRpcError;
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::peer::AcpRequestOptions;
 use orq_adapter_grok_3::agent_host::adapters::grok::acp::connection::{AcpConnection, AcpConnectionOptions};
@@ -61,11 +61,9 @@ pub fn pending_antigravity_snapshot(checked_at: &str) -> ProviderSnapshot {
         checked_at: checked_at.to_owned(),
         models: vec![DEFAULT_MODEL.clone()],
         slash_commands: Vec::new(),
-        command_catalog_note: None,
         skills: Vec::new(),
         workspace_snapshots: None,
         usage_limits: None,
-        version_advisory: None,
         capabilities: CAPABILITIES.clone(),
         origin: rt::Origin::ordered(&["id", "refIds", "installed", "version", "checkedAt"]),
     }
@@ -73,10 +71,17 @@ pub fn pending_antigravity_snapshot(checked_at: &str) -> ProviderSnapshot {
 
 const NOT_INSTALLED: &str = "Install Antigravity CLI in Settings → Harnesses.";
 
-/// One read of the CLI's state: its version, its login, and without a `background` snapshot its models too. A failure once the CLI was found
-/// is a snapshot with the status `error`.
-async fn probe(context: &AdapterContext, signal: &AbortSignal, background: Option<ProviderSnapshot>) -> Result<ProviderSnapshot> {
+/// One read of the CLI's state: its version, its login, and with `discover` its models too. `previous` is the last snapshot known: a check that
+/// fails, or that does not `discover`, keeps its models and commands, also after a CLI update. A failure once the CLI was found is a snapshot
+/// with the status `error`.
+async fn probe(context: &AdapterContext, signal: &AbortSignal, previous: Option<ProviderSnapshot>, discover: bool) -> Result<ProviderSnapshot> {
     let mut snapshot = pending_antigravity_snapshot(&context.clock.now_iso());
+    let mut known_version = None;
+    if let Some(previous) = previous {
+        known_version = previous.version;
+        snapshot.models = previous.models;
+        snapshot.slash_commands = previous.slash_commands;
+    }
     let Some(command) = context.resolve_bin("agy").await? else {
         return Ok(ProviderSnapshot { status: ProviderSnapshotStatus::Error, message: Some(NOT_INSTALLED.to_owned()), ..snapshot });
     };
@@ -85,12 +90,13 @@ async fn probe(context: &AdapterContext, signal: &AbortSignal, background: Optio
     // never submits a prompt or receives a tools grant.
     let cwd = fs::mkdtemp(&path::join(&[&context.tmp_dir(), "agy-catalog-"])).await?;
     let mut connection = None;
-    let probed = probe_in(context, signal, background, &command, &cwd, &mut snapshot, &mut connection).await;
+    let probed = probe_in(context, signal, discover, &command, &cwd, &mut snapshot, &mut connection).await;
     let answer = probed.unwrap_or_else(|error| {
         if error.downcast_ref::<AcpRpcError>().is_some_and(|error| error.code == -32000) {
             snapshot.auth = ProviderAuth { label: Some(SIGN_IN.clone()), ..ProviderAuth::new(ProviderAuthStatus::Unauthenticated) };
         }
-        ProviderSnapshot { status: ProviderSnapshotStatus::Error, message: Some(failure_message(&error)), ..snapshot }
+        let version = snapshot.version.or(known_version);
+        ProviderSnapshot { version, status: ProviderSnapshotStatus::Error, message: Some(failure_message(&error)), ..snapshot }
     });
     if let Some(connection) = connection {
         connection.stop().await;
@@ -103,7 +109,7 @@ async fn probe(context: &AdapterContext, signal: &AbortSignal, background: Optio
 async fn probe_in(
     context: &AdapterContext,
     signal: &AbortSignal,
-    background: Option<ProviderSnapshot>,
+    discover: bool,
     command: &str,
     cwd: &str,
     snapshot: &mut ProviderSnapshot,
@@ -132,7 +138,7 @@ async fn probe_in(
         let read = config.clone();
         child.peer.on_notification("session/update", move |params| read.update(params.get("update")).map(drop));
         let AntigravityInit { version, capabilities } = initialize(&child).await?;
-        snapshot.version = Some(version.clone());
+        snapshot.version = Some(version);
         let ready = ProviderSnapshot {
             status: ProviderSnapshotStatus::Ready,
             message: None,
@@ -140,13 +146,10 @@ async fn probe_in(
             ..snapshot.clone()
         };
         let options = || AcpRequestOptions::timeout(AGENT_HOST_DEADLINES.auth_probe_ms);
-        if let Some(background) = background {
+        if !discover {
             // A periodic auth check never opens a conversation or changes Google's model selection.
             child.peer.request("session/list", Some(json!({ "cwd": cwd })), options()).await?;
-            let same_version = background.version.as_ref() == Some(&version) && background.auth.status == ProviderAuthStatus::Authenticated;
-            let (models, slash_commands) =
-                if same_version { (background.models, background.slash_commands) } else { (vec![DEFAULT_MODEL.clone()], Vec::new()) };
-            return Ok(ProviderSnapshot { models, slash_commands, ..ready });
+            return Ok(ready);
         }
         let response = child.peer.request("session/new", Some(json!({ "cwd": cwd, "mcpServers": [] })), options()).await?;
         let Some(session_id) = json::non_empty(json::get_str(&response, &["sessionId"])) else {
@@ -179,6 +182,8 @@ struct AntigravityAdapter {
     shutdown: AbortController,
     /// The probe in flight, which every refresh meanwhile answers.
     refreshing: RefCell<Option<Promise<Result<ProviderSnapshot>>>>,
+    /// What the last probe answered.
+    last: RefCell<Option<ProviderSnapshot>>,
     /// The one teardown, once started.
     stopping: RefCell<Option<Promise<Result<()>>>>,
 }
@@ -196,6 +201,7 @@ pub async fn create_antigravity_adapter(context: AdapterContext) -> Result<Rc<dy
         events,
         shutdown: AbortController::new(),
         refreshing: RefCell::default(),
+        last: RefCell::default(),
         stopping: RefCell::default(),
     });
     let me = adapter.me.clone();
@@ -318,7 +324,7 @@ impl AgentAdapter for AntigravityAdapter {
     fn read_thread(&self, thread_id: &str) -> Promise<Result<ThreadSnapshot>> {
         Promise::resolved(Ok(ThreadSnapshot { thread_id: thread_id.to_owned(), turns: Vec::new() }))
     }
-    fn rollback_thread(&self, _thread_id: &str, _num_turns: i64, _target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    fn rollback_thread(&self, _thread_id: &str, _num_turns: i64, _target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         Promise::resolved(Err(Error::new("Antigravity cannot rewind a conversation.")))
     }
 
@@ -375,11 +381,16 @@ impl AgentAdapter for AntigravityAdapter {
             return refreshing;
         }
         let signal = AbortSignal::any(&[self.shutdown.signal(), AbortSignal::timeout(AGENT_HOST_DEADLINES.handshake_ms)]);
+        let discover = input.background.is_none();
+        let previous = input.background.or_else(|| self.last.borrow().clone());
         let (context, me) = (self.context.clone(), self.me.clone());
         let probing = rt::spawn(async move {
-            let snapshot = probe(&context, &signal, input.background).await;
+            let snapshot = probe(&context, &signal, previous, discover).await;
             if let Some(adapter) = me.upgrade() {
                 adapter.refreshing.take();
+                if let Ok(snapshot) = &snapshot {
+                    adapter.last.replace(Some(snapshot.clone()));
+                }
             }
             snapshot
         });
@@ -388,9 +399,6 @@ impl AgentAdapter for AntigravityAdapter {
             self.refreshing.replace(Some(probing.clone()));
         }
         probing
-    }
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        pending_antigravity_snapshot(checked_at)
     }
     fn events(&self) -> Rc<dyn RuntimeEventStream> {
         self.events.clone()

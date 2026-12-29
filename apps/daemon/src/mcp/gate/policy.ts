@@ -1,11 +1,11 @@
 /**
- * The gate (unified MCP design 2026-10-15 §5.2, §5.4, §6): one pure, table-driven decision per
- * chat call — `allow`, a `card` (kind, family) or `deny` (code, the fix in words). The executor
- * (`../executor.ts`) gathers the facts (`./scope.ts`), asks here, and then looks for a grant or
- * opens the card through the `ApprovalPort`. External callers never reach this module: they are
- * full trust (address validation only).
+ * The gate: one pure, table-driven decision per chat call — `allow`, a `card`
+ * (kind, family) or `deny` (code, the fix in words). The executor
+ * (`../executor.ts`) gathers the facts (`./scope.ts`), asks here, and then looks
+ * for a grant or opens the card through the `ApprovalPort`. External callers
+ * never reach this module: they are full trust (address validation only).
  *
- * The matrix (§5.2), by the caller's permission mode — `full` = `full-access`, `trusted` = `auto`
+ * The matrix, by the caller's permission mode — `full` = `full-access`, `trusted` = `auto`
  * or `full-access`:
  *
  * | Target                       | Read metadata          | Read content            | Act                         | Admin            |
@@ -20,25 +20,26 @@
  * Like the Global row, it is only for user-visible, undoable data (todo lists); anything affecting
  * other projects' sessions or execution (the workspace git identity, its settings) is Admin instead.
  *
- * Over it: Admin is a card in EVERY mode (ruling S1), refused while planning, and
+ * Over it: Admin is a card in EVERY mode, refused while planning, and
  * `ADMIN_NOT_AVAILABLE` for a workflow-owned caller at once; a workflow-owned caller's every card
- * becomes a denial, and its cross-project Act is denied in every mode (§5.4); while planning, a
- * data-changing Act is refused unless `planSafe` (a turn-causing Act carries the plan on, §5.3);
+ * becomes a denial, and its cross-project Act is denied in every mode; while planning, a
+ * data-changing Act is refused unless `planSafe` (a turn-causing Act carries the plan on);
  * a path outside a project, a refused self target and a target that is not an own child are
  * denied before anything else. Grant options are the executor's (`grantOptionsFor`).
  *
- * boxes: a tool that spends the owner's money or subscription quota (`spendFamily`: `create_box`,
- * `box_lend_accounts`) opens a `spend` card in every mode — for a workflow-owned caller too — and is
- * refused only while planning.
+ * boxes: a call that spends the owner's money or subscription quota, or wakes a machine set to Ask
+ * first (`spendFamily`), opens a `spend` card in every mode, for a workflow-owned caller too; it is
+ * refused while planning, and when a workflow-owned caller's Act reaches another project.
  */
 
-import { RUNTIME_MODES, type RuntimeMode } from "@orquester/api/agent-chat";
+import type { RuntimeMode } from "@orquester/api/agent-chat";
 import type { AdminFamily, ApprovalFamily, SpendFamily } from "@orquester/api";
 
 import { clipText, MAX_ECHO_CHARS } from "../result.ts";
 import type { ScopeClaim, ThreadCaller, Tier } from "../catalog/contract.ts";
+import { breadth } from "./turn-policy.ts";
 
-/** Where a target project lies relative to the caller (§5.2). Global targets and calls naming none are `own`. */
+/** Where a target project lies relative to the caller. Global targets and calls naming none are `own`. */
 export type TargetClass = "own" | "same-workspace" | "other-workspace";
 
 export interface GateTarget {
@@ -69,10 +70,10 @@ export interface GateInput {
   /**
    * `scope.workspaces` (workspace-level data, outside any project), classified: the caller's own
    * workspace reads as `own`, any other (or every one, for a caller bound to no project) as
-   * `other-workspace` — the matrix's row for it applies (S13).
+   * `other-workspace` — the matrix's row for it applies.
    */
   workspaceTargets: readonly { workspace: string; class: "own" | "other-workspace" }[];
-  /** `scope.paths` that lie inside no project (ruling S6). */
+  /** `scope.paths` that lie inside no project. */
   deniedPaths: readonly string[];
   /** `scope.sessions` that are not the caller's own children, when `scope.ownChildrenOnly` is set. */
   notOwnChildren: readonly string[];
@@ -99,11 +100,11 @@ export type GateDecision =
 type Access = "metadata" | "content" | "act";
 
 /**
- * The narrowest caller mode that needs NO card, per target class and access; `null`: always a card
- * (§5.2). Modes widen in `RUNTIME_MODES` order: approval-required < auto-accept-edits < auto <
+ * The narrowest caller mode that needs NO card, per target class and access; `null`: always a card.
+ * Modes widen in `RUNTIME_MODES` order: approval-required < auto-accept-edits < auto <
  * full-access.
  */
-export const NO_CARD_FROM: Readonly<Record<TargetClass, Readonly<Record<Access, RuntimeMode | null>>>> = {
+const NO_CARD_FROM: Readonly<Record<TargetClass, Readonly<Record<Access, RuntimeMode | null>>>> = {
   own: { metadata: "approval-required", content: "approval-required", act: "approval-required" },
   "same-workspace": { metadata: "approval-required", content: "auto", act: "full-access" },
   "other-workspace": { metadata: "full-access", content: "full-access", act: null }
@@ -114,12 +115,6 @@ const CARD_FAMILY: Readonly<Record<Exclude<TargetClass, "own">, Readonly<Record<
   "same-workspace": { metadata: "cross-project-read", content: "cross-project-read", act: "cross-project" },
   "other-workspace": { metadata: "cross-workspace-read", content: "cross-workspace-read", act: "cross-project" }
 };
-
-/** A permission mode's breadth; an unknown mode is the narrowest (fail closed). */
-function breadth(mode: RuntimeMode): number {
-  const index = RUNTIME_MODES.indexOf(mode);
-  return index === -1 ? -1 : index;
-}
 
 function needsCard(targetClass: TargetClass, access: Access, mode: RuntimeMode): boolean {
   const from = NO_CARD_FROM[targetClass][access];
@@ -157,11 +152,11 @@ export function gate(input: GateInput): GateDecision {
     return deny("PERMISSION_DENIED", scope.ownChildrenOnly ?? `${tool} acts only on chats this chat created.`);
   }
 
-  // boxes: a call that spends the owner's money or quota (Ephemeral AI VMs spec §13.2) — a card in EVERY
+  // boxes: a call that spends the owner's money or quota — a card in EVERY
   // mode, a workflow-owned chat included (its card waits for the owner, who gets a push, and
   // expires as a timeout); never a grant; never while planning.
   if (input.spendFamily !== undefined) {
-    // A spend that also reaches another project (an account card on `create_session`) stays refused for a workflow's chat (§5.4).
+    // A spend that also reaches another project (an account card on `create_session`) stays refused for a workflow's chat.
     if (input.tier === "act" && caller.workflowOwned && (away.length > 0 || input.unknownTargets.length > 0)) {
       return deny("PERMISSION_DENIED", `${WORKFLOW_OWNED} work in another project: ${tool} may act only in this chat's own project.`);
     }
@@ -172,7 +167,7 @@ export function gate(input: GateInput): GateDecision {
     return { kind: "card", approvalKind: "spend", family: input.spendFamily, crossProject: false, reason: words.reason };
   }
 
-  // Admin (§6): a card in every permission mode; never while planning; never for a workflow-owned chat.
+  // Admin: a card in every permission mode; never while planning; never for a workflow-owned chat.
   if (input.tier === "admin") {
     if (caller.workflowOwned) {
       return deny("ADMIN_NOT_AVAILABLE", `${WORKFLOW_OWNED} ${tool}: it is not available here. Say what you need in your final reply instead.`);
@@ -199,7 +194,7 @@ export function gate(input: GateInput): GateDecision {
     return deny("PERMISSION_DENIED", `You are planning: ${tool} changes data. Propose it in your plan instead.`);
   }
 
-  // Workflow-owned callers never act across projects, in any mode (§5.4).
+  // Workflow-owned callers never act across projects, in any mode.
   if (input.tier === "act" && caller.workflowOwned && (away.length > 0 || input.unknownTargets.length > 0)) {
     return deny("PERMISSION_DENIED", `${WORKFLOW_OWNED} work in another project: ${tool} may act only in this chat's own project.`);
   }

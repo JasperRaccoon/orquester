@@ -6,7 +6,7 @@ use crate::config_pkg::{
 use rt::json::{self, Value};
 use serde_json::json;
 
-/// machine and agent SSH paths sit where the spec puts them
+/// machine and agent SSH paths are fixed
 #[test]
 fn machine_and_agent_ssh_paths() {
     assert_eq!(machines_store_path("/a"), "/a/daemon/machines.json");
@@ -63,7 +63,7 @@ fn machines_json_survives_a_rewrite() {
                 },
                 "note": "kept"
             },
-            "ts:nBad": { "ssh": { "port": "twenty-two" } }
+            "ts:nBad": "not a record"
         }
     });
     let file = parse_machines_file(&raw).unwrap();
@@ -77,4 +77,34 @@ fn machines_json_survives_a_rewrite() {
     assert_eq!(written["machines"]["ts:nAbc"]["capabilities"], json!({ "devices": true, "gpu": "x" }));
     assert!(parse_machines_file(&json!({ "version": 2, "machines": {} })).is_err());
     assert!(parse_machines_file(&json!({ "machines": [] })).is_err());
+}
+
+/// machines.json: an unreadable field reads as unset and never opens the machine, and is written back until it is set again
+#[test]
+fn machines_json_an_unreadable_field_never_opens_the_machine() {
+    let machines = json!({
+        "box:b1": {
+            "visibility": "hidden",
+            "capabilities": { "devices": "yes", "commands": true },
+            "ssh": { "user": "jasper", "port": "22" },
+            "byoBoxId": 5,
+            "wol": { "nics": [] }
+        },
+        "box:b2": { "visibility": null, "byoBoxId": "b2", "unreadable": 1 }
+    });
+    let mut file = parse_machines_file(&json!({ "machines": machines })).unwrap();
+    let none = Some(ByoMachineBox::default());
+    is_policy(resolve_machine_policy(file.machines.get("box:b1"), none), "hidden", [false, true, false]);
+    is_policy(resolve_machine_policy(file.machines.get("box:b2"), none), "hidden", [false, false, false]);
+    let b1 = &mut file.machines["box:b1"];
+    assert_eq!(json::to_value(&b1.ssh), json!({ "user": "jasper" }));
+    assert_eq!((b1.byo_box_id.as_deref(), &b1.wol), (Some("b1"), &None));
+    let mut expected = machines;
+    expected["box:b1"]["byoBoxId"] = "b1".into();
+    assert_eq!(serialize_machines_file(&file)["machines"], expected);
+    file.machines["box:b1"].capabilities.as_mut().unwrap().devices = Some(false);
+    file.machines["box:b2"].visibility = Some("ask".into());
+    let written = &serialize_machines_file(&file)["machines"];
+    assert_eq!(written["box:b1"]["capabilities"], json!({ "devices": false, "commands": true }));
+    assert_eq!(written["box:b2"]["visibility"], "ask");
 }

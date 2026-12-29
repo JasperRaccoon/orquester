@@ -5,55 +5,19 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import type { Workflow } from "@orquester/api";
-
-import type { NodeExecutorRegistry, PersistedRun, ProjectContext } from "./contracts.ts";
+import { createDeferred } from "../agent-host/orchestration/runtime-seams.ts";
+import type { NodeExecutor, NodeExecutorRegistry, PersistedRun, ProjectContext } from "./contracts.ts";
+import { createGateExecutor } from "./nodes/gate.ts";
 import { createHttpExecutor } from "./nodes/http.ts";
-import {
-  edge,
-  FakeProjects,
-  FakeSandbox,
-  flush,
-  InMemoryRunStore,
-  InMemorySecretStore,
-  InMemoryWorkflowStore,
-  ManualClock,
-  node,
-  sequentialIds,
-  workflow
-} from "./testing/fakes.ts";
-import { createHarness, scripted, type Harness } from "./testing/harness.ts";
+import { edge, flush, node, workflow } from "./testing/fakes.ts";
+import { createHarness, restartable, scripted } from "./testing/harness.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
-
-function deferred<T = void>(): { promise: Promise<T>; resolve(value: T): void } {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
-}
-
-function restartable(workflows: Workflow[]) {
-  const shared = {
-    clock: new ManualClock(),
-    runStore: new InMemoryRunStore(),
-    store: new InMemoryWorkflowStore(workflows),
-    secrets: new InMemorySecretStore(),
-    projects: new FakeProjects(),
-    sandbox: new FakeSandbox(),
-    mintId: sequentialIds("run")
-  };
-  return {
-    shared,
-    boot(executors: NodeExecutorRegistry = {}): Harness {
-      return createHarness({ ...shared, executors });
-    }
-  };
-}
 
 describe("engine fixes: nothing runs unrecorded after stop()", () => {
   test("an HTTP POST reached after stop() is not sent; the resumed run sends it exactly once", async (t) => {
     const env = restartable([workflow("w1", [T(), node("H", "http", { method: "POST", url: "https://api.test/x" })], [edge("T", "H")])]);
-    const gate = deferred();
+    const gate = createDeferred();
     const original = env.shared.projects.currentBranch.bind(env.shared.projects);
     env.shared.projects.currentBranch = async () => {
       await gate.promise;
@@ -83,7 +47,7 @@ describe("engine fixes: nothing runs unrecorded after stop()", () => {
   test("a runner spawned while the engine stopped is adopted from its handle, never spawned twice", async () => {
     const env = restartable([workflow("w1", [T(), node("A", "code")], [edge("T", "A")])]);
     const sandbox = env.shared.sandbox;
-    const gate = deferred();
+    const gate = createDeferred();
     const spawn = sandbox.spawn.bind(sandbox);
     sandbox.spawn = async (request) => {
       await gate.promise;
@@ -108,6 +72,93 @@ describe("engine fixes: nothing runs unrecorded after stop()", () => {
     const result = await second.engine.waitForRun(runId!);
     assert.equal(result.status, "succeeded");
     assert.equal((await env.shared.runStore.load(runId!))!.blocks.A!.output, 7);
+  });
+});
+
+describe("engine fixes: a run.json that cannot be written", () => {
+  test("a block whose wait cannot be saved fails without starting its work", async () => {
+    const h = createHarness({ workflows: [workflow("w1", [T(), node("A", "code")], [edge("T", "A")])] });
+    const save = h.runStore.save.bind(h.runStore);
+    h.runStore.save = async (run) => {
+      if (run.blocks.A?.status === "running") throw new Error("ENOSPC: no space left on device");
+      return save(run);
+    };
+    const { runId } = await h.engine.run("w1", {});
+    const result = await h.engine.waitForRun(runId!);
+    assert.equal(result.status, "failed");
+    assert.equal(h.sandbox.processes.length, 0, "nothing was spawned");
+    const error = (await h.engine.getRun(runId!))!.blocks.A!.error;
+    assert.deepEqual(error, { kind: "internal", message: "The block's progress could not be saved: ENOSPC: no space left on device" });
+  });
+
+  test("a gate whose reviewer's wait cannot be saved asks the person, and starts no reviewer", async () => {
+    const decider = { kind: "agent", prompt: { kind: "text", text: "Review." }, chain: [{ agent: "claude", model: "opus" }] };
+    const asked: string[] = [];
+    const agent: NodeExecutor<"agent"> = {
+      type: "agent",
+      execute: async (ctx) => {
+        await ctx.setWaitingOn({ kind: "agent", sessionId: "", commandId: "", command: "turn", baseline: null, deadlineAt: "2099-01-01T00:00:00.000Z", phase: "creating", state: {} });
+        asked.push(ctx.node.id);
+        return { status: "succeeded", output: {} };
+      }
+    };
+    const h = createHarness({ workflows: [workflow("w1", [T(), node("G", "gate", { question: "Ship?", decider })], [edge("T", "G")])], executors: { gate: createGateExecutor({ agent }) } });
+    const save = h.runStore.save.bind(h.runStore);
+    h.runStore.save = async (run) => {
+      const wait = run.blocks.G?.waitingOn;
+      if (wait?.kind === "gate" && wait.agent) throw new Error("ENOSPC");
+      return save(run);
+    };
+    const { runId } = await h.engine.run("w1", {});
+    await flush();
+    const [gate] = Object.values((await h.engine.getRun(runId!))!.gates!);
+    assert.deepEqual(asked, [], "no reviewer was started");
+    assert.equal(gate!.phase, "person");
+    assert.equal(gate!.escalationReason, "Reviewer agent (claude) could not be asked: The block's progress could not be saved: ENOSPC");
+    await h.engine.cancel(runId!);
+  });
+
+  test("a block whose next step cannot be saved stops the step at work", async () => {
+    const stopped: unknown[] = [];
+    const code: NodeExecutorRegistry["code"] = {
+      type: "code",
+      execute: async (ctx) => {
+        const wait = (attemptDir: string) => ({ kind: "process" as const, pid: 1, starttime: 1, attemptDir, deadlineAt: "2099-01-01T00:00:00.000Z" });
+        if (ctx.signal.aborted) {
+          stopped.push(ctx.resumeFrom);
+          return { status: "cancelled" };
+        }
+        await ctx.setWaitingOn(wait("one"));
+        h.runStore.save = async () => {
+          throw new Error("ENOSPC");
+        };
+        await ctx.setWaitingOn(wait("two"));
+        return { status: "succeeded", output: null };
+      }
+    };
+    const h = createHarness({ workflows: [workflow("w1", [T(), node("A", "code")], [edge("T", "A")])], executors: { code } });
+    const { runId } = await h.engine.run("w1", {});
+    assert.equal((await h.engine.waitForRun(runId!)).status, "failed");
+    assert.deepEqual(stopped, [{ kind: "process", pid: 1, starttime: 1, attemptDir: "two", deadlineAt: "2099-01-01T00:00:00.000Z" }]);
+  });
+});
+
+describe("engine fixes: a resumed run that ends before its walk", () => {
+  test("a run whose project is gone after a restart stops the process it left running", async () => {
+    const env = restartable([workflow("w1", [T(), node("A", "code")], [edge("T", "A")])]);
+    const first = env.boot();
+    const { runId } = await first.engine.run("w1", {});
+    await flush();
+    const { pid } = env.shared.sandbox.last().handle;
+    await first.engine.stop();
+    env.shared.projects.existing.clear();
+
+    const second = env.boot();
+    await second.engine.resume();
+    const result = await second.engine.waitForRun(runId!);
+    assert.equal(result.errorKind, "project_missing");
+    assert.deepEqual(env.shared.sandbox.killed, [pid]);
+    assert.equal((await env.shared.runStore.load(runId!))!.blocks.A!.status, "cancelled");
   });
 });
 
@@ -166,7 +217,7 @@ describe("engine fixes: temporary projects", () => {
   test("a restart during the creation: the pending path is on disk, removed, and made again", async () => {
     const env = restartable([tempWorkflow({ kind: "empty" })]);
     const projects = env.shared.projects;
-    const gate = deferred();
+    const gate = createDeferred();
     const create = projects.createTemp.bind(projects);
     let hold: Promise<void> | null = gate.promise;
     projects.createTemp = async (input) => {
@@ -202,6 +253,20 @@ describe("engine fixes: temporary projects", () => {
     assert.deepEqual((await h.runStore.load(runId!))!.tempProject, { path: "/w/ws/wf-nightly-run0001", deleted: true });
   });
 
+  test("a project whose record cannot be saved is not created", async () => {
+    const h = createHarness({ workflows: [tempWorkflow({ kind: "empty" })], executors: { code: code() } });
+    const save = h.runStore.save.bind(h.runStore);
+    h.runStore.save = async (run) => {
+      if (run.tempProject?.pending) throw new Error("ENOSPC");
+      return save(run);
+    };
+    const { runId } = await h.engine.run("w1", {});
+    const result = await h.engine.waitForRun(runId!);
+    assert.equal(result.status, "failed");
+    assert.equal(result.error, "Could not create the temporary project: the run could not be saved: ENOSPC");
+    assert.deepEqual(h.projects.created, []);
+  });
+
   test("a run whose saved state cannot be read is due for the sweeper", async () => {
     const env = restartable([tempWorkflow({ kind: "empty" })]);
     await env.shared.runStore.create({
@@ -230,7 +295,7 @@ describe("engine fixes: temporary projects", () => {
 
   test("stopping during the finalize's delete leaves the project due for the sweeper", async () => {
     const h = createHarness({ workflows: [tempWorkflow({ kind: "empty" })], executors: { code: code() } });
-    const gate = deferred();
+    const gate = createDeferred();
     h.projects.deleteProject = async () => {
       await gate.promise;
     };
@@ -299,7 +364,7 @@ describe("engine fixes: temporary projects", () => {
 describe("engine fixes: registration and block ids", () => {
   test("a run is not active until its record exists; a failed create leaves nothing active", async () => {
     const h = createHarness({ workflows: [workflow("w1", [T(), node("A", "code")], [edge("T", "A")])], executors: { code: scripted("code") } });
-    const gate = deferred();
+    const gate = createDeferred();
     const create = h.runStore.create.bind(h.runStore);
     let seenDuringCreate: string[] | null = null;
     h.runStore.create = async () => {
@@ -314,6 +379,45 @@ describe("engine fixes: registration and block ids", () => {
     assert.deepEqual(seenDuringCreate, []);
     assert.deepEqual(h.engine.activeRunIds(), []);
     h.runStore.create = create;
+  });
+
+  test("a workflow deleted while its run is being recorded starts nothing, here or after a restart", async () => {
+    const code = scripted("code");
+    const env = restartable([workflow("w1", [T(), node("A", "code")], [edge("T", "A")])]);
+    const h = env.boot({ code });
+    const gate = createDeferred();
+    const create = h.runStore.create.bind(h.runStore);
+    h.runStore.create = async (run) => {
+      await gate.promise;
+      return create(run);
+    };
+    const started = h.engine.run("w1", {});
+    await flush();
+    h.store.remove("w1");
+    gate.resolve();
+    await assert.rejects(started, { statusCode: 404, code: "WORKFLOW_NOT_FOUND" });
+    await flush();
+    assert.deepEqual(code.seen, []);
+    assert.deepEqual(h.engine.activeRunIds(), []);
+    assert.deepEqual(await h.runStore.listUnfinished(), [], "no restart resumes it");
+  });
+
+  test("a workflow deleted while the run its retry copies is being read starts nothing", async () => {
+    const h = createHarness({ workflows: [workflow("w1", [T(), node("A", "code")], [edge("T", "A")])], executors: { code: scripted("code") } });
+    const { runId } = await h.engine.run("w1", {});
+    await h.engine.waitForRun(runId!);
+    const gate = createDeferred();
+    const load = h.runStore.load.bind(h.runStore);
+    h.runStore.load = async (id) => {
+      await gate.promise;
+      return load(id);
+    };
+    const started = h.engine.run("w1", { retryOf: runId! });
+    await flush();
+    h.store.remove("w1");
+    gate.resolve();
+    await assert.rejects(started, { statusCode: 404, code: "WORKFLOW_NOT_FOUND" });
+    assert.equal(h.runStore.runs.size, 1);
   });
 
   test("a stored run naming a block `__proto__` is interrupted, never walked", async () => {
@@ -347,13 +451,15 @@ describe("engine fixes: registration and block ids", () => {
 describe("engine fixes: a cut text keeps no secret prefix", () => {
   test("an invalid URL quoting a long secret is redacted before it is cut", async () => {
     const secret = `S${"s".repeat(300)}`;
-    const h = createHarness({ workflows: [workflow("w1", [T(), node("H", "http", { url: "https://exa mple/{{ secrets.LONG }}" })], [edge("T", "H")])] });
-    await h.secrets.set("LONG", secret);
-    const { runId } = await h.engine.run("w1", {});
-    await h.engine.waitForRun(runId!);
-    const error = (await h.engine.getRun(runId!))!.blocks.H!.error!;
-    assert.equal(error.kind, "validation");
-    assert.ok(!error.message.includes("ssssssssss"), error.message);
-    assert.match(error.message, /«secret:LONG»/);
+    for (const [expression, shown] of [["secrets.LONG", "«secret:LONG»"], ["secrets.LONG | upper", "«secret:LONG | upper»"]] as const) {
+      const h = createHarness({ workflows: [workflow("w1", [T(), node("H", "http", { url: `https://exa mple/{{ ${expression} }}` })], [edge("T", "H")])] });
+      await h.secrets.set("LONG", secret);
+      const { runId } = await h.engine.run("w1", {});
+      await h.engine.waitForRun(runId!);
+      const error = (await h.engine.getRun(runId!))!.blocks.H!.error!;
+      assert.equal(error.kind, "validation");
+      assert.ok(!/ssssssssss/i.test(error.message), error.message);
+      assert.ok(error.message.includes(shown), error.message);
+    }
   });
 });

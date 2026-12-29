@@ -15,23 +15,27 @@ import { test, type TestContext } from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { SecretRunSummary, SecretSummary } from "@orquester/api";
 
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
-import type { DaemonOutcome, DaemonSecretRunOptions } from "../daemon-api.ts";
+import type { DaemonOutcome, DaemonOperationOptions } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
 
 class RunsApi extends FakeDaemonApi {
   starts: { body: unknown; approved?: { remember: boolean } }[] = [];
   next: DaemonOutcome<SecretRunSummary> | null = null;
-  async secretRunStart(request: { body: unknown; approved?: { remember: boolean } }, _opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>> {
+  async secretRunStart(request: { body: unknown; approved?: { remember: boolean } }, _opts?: DaemonOperationOptions): Promise<DaemonOutcome<SecretRunSummary>> {
     this.starts.push(structuredClone(request));
     return this.next ?? { ok: true, value: summary("succeeded") };
   }
-  async secretRunRead(): Promise<DaemonOutcome<SecretRunSummary>> {
+  reads: [runId: string, waitMs: number][] = [];
+  cancels: string[] = [];
+  async secretRunRead(runId: string, waitMs: number): Promise<DaemonOutcome<SecretRunSummary>> {
+    this.reads.push([runId, waitMs]);
     return { ok: true, value: summary("succeeded") };
   }
-  async secretRunCancel(): Promise<DaemonOutcome<SecretRunSummary>> {
+  async secretRunCancel(runId: string): Promise<DaemonOutcome<SecretRunSummary>> {
+    this.cancels.push(runId);
     return { ok: true, value: summary("cancelled") };
   }
 }
@@ -76,10 +80,8 @@ async function rig(t: TestContext) {
   api
     .on("GET", "/api/secrets", { status: 200, body: { secrets: [secret("KS_PASS", project, [{ command: "./gradlew bundleRelease *", machineId: "ts:pc" }]), secret("NPM_TOKEN", null, [])] } })
     .on("GET", "/api/machines/ts%3Apc", { status: 200, body: { machine: { id: "ts:pc", name: "jasper-pc" } } });
-  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-    kind: "thread", threadId: "thread-1", title: "Release", projectPath: project, workspace: "acme", cwd: project,
-    agentId: "codex", callId: "c1", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  });
+  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+    testCaller({ threadId: "thread-1", title: "Release", projectPath: project, workspace: "acme", cwd: project, agentId: "codex", runtimeMode: "full-access", ...over });
   const exec = (name: string, args: Record<string, unknown>, opts: { who?: ThreadCaller; port?: FakeApprovalPort } = {}): Promise<CallToolResult> =>
     executeToolCall({ approvals: opts.port ?? null, now: () => 0 }, { name, arguments: args }, { caller: opts.who ?? chat(), api, signal: new AbortController().signal });
   return { api, exec, chat };
@@ -157,4 +159,13 @@ test("a workflow-owned chat runs allowed commands only; a name that resolves to 
   const missing = await exec("run_with_secrets", { secrets: ["MISSING"], command: "true" }, { port });
   assert.equal((missing.structuredContent as { code: string }).code, "SECRET_NOT_FOUND");
   assert.equal(port.cards.length, 0);
+});
+
+test("get_secret_run reads the named run, waiting as long as asked; cancel_secret_run stops it, neither with a card", async (t) => {
+  const { api, exec } = await rig(t);
+  const port = new FakeApprovalPort();
+  const read = ok(await exec("get_secret_run", { run_id: "srun_1", wait_seconds: 5 }, { port }));
+  assert.deepEqual([read.status, read.output, api.reads], ["succeeded", "signed with «secret:KS_PASS»\n", [["srun_1", 5_000]]]);
+  const cancelled = ok(await exec("cancel_secret_run", { run_id: "srun_1" }, { port }));
+  assert.deepEqual([cancelled.status, api.cancels, port.cards.length], ["cancelled", ["srun_1"], 0]);
 });

@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — the on-disk profile store (spec §4.4). Every profile is one directory under
+ * Agent Profiles — the on-disk profile store. Every profile is one directory under
  * `sessionProfileSourcesDir(appdir)` laid out as `layout.ts` describes; this is the ONLY writer.
  *
  * - Concurrency: one optimistic `revision` per profile (the manifest's counter, a decimal string
@@ -13,8 +13,9 @@
  *   duplicated profile is built in a hidden temp directory and renamed into place; a deleted one
  *   is renamed away before it is removed.
  * - Secrets: MCP env/header VALUES live only in `secrets.json` (0600, in a 0700 directory) and
- *   are never returned by anything here except {@link SessionProfileStore.readSource}, whose
- *   result is for preparers only. Error messages never quote a value.
+ *   are never returned by anything here except {@link SessionProfileStore.readSource} and
+ *   {@link SessionProfileStore.snapshotSource}, whose results are for preparers and copies only.
+ *   Error messages never quote a value.
  * - Tolerance: an item that does not read is reported and kept verbatim (it can still be
  *   deleted); a profile whose manifest does not read is listed as an error and never rewritten.
  */
@@ -47,6 +48,7 @@ import {
   type SessionProfileItemDraft,
   type SessionProfileSettingsDraft
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   SESSION_PROFILE_MANIFEST_VERSION,
   emptySessionProfileDeleted,
@@ -70,16 +72,20 @@ import {
   type SessionProfileSecretsFile,
   type SessionProfileSettingsRecord
 } from "@orquester/config";
+import { asRecord } from "@orquester/config/json";
 import { ProfileBackups } from "../agent-profile/infra/backups.ts";
 import { mergeFrontmatter, parseMarkdownDocument, serializeMarkdownDocument } from "../agent-profile/infra/frontmatter.ts";
 import { readTextIfExists, writeProfileFile, writeProfileFileVerified } from "../agent-profile/infra/fs-write.ts";
 import { readSkillFiles } from "../agent-profile/infra/markdown-items.ts";
 import { copyEntry, copyTree, isMissing } from "../agent-profile/infra/tree.ts";
 import type { PortableMcpServer } from "../agent-profile/adapters/types.ts";
+import { errorText } from "../error-text.ts";
+import { KeyedQueue } from "../keyed-queue.ts";
+import { isFile, lexists } from "../path-probes.ts";
 import { SessionProfileError, sessionProfileErrors as errors } from "./errors.ts";
-import { PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, measureTree, normalizeProfileModes, type ZipEntry } from "./files.ts";
+import { CHECKOUT_ENTRY, PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, measureTree, normalizeProfileModes, type ZipEntry } from "./files.ts";
 import { PROFILE_DIR_MODE, PROFILE_FILE_MODE, profileLayout, type ProfileLayout } from "./layout.ts";
-import type { SessionProfileSource } from "./resolve.ts";
+import { missingSecretKeys, type SessionProfileSource } from "./resolve.ts";
 
 /** A profile as read from disk — no secret values. */
 export interface StoredSessionProfile {
@@ -89,6 +95,8 @@ export interface StoredSessionProfile {
   hasInstructions: boolean;
   /** Plugin items whose cache directory holds files. */
   cachedPlugins: ReadonlySet<string>;
+  /** By MCP item, the env and header keys without a stored value; none while the secrets file does not read. */
+  missingSecrets: ReadonlyMap<string, readonly string[]>;
 }
 
 /** One item with its content: a skill's or command's document, a skill's other files. */
@@ -98,6 +106,8 @@ export interface StoredSessionProfileItem {
   files?: string[];
   /** A plugin's cache holds files. */
   cached?: boolean;
+  /** An MCP item's env and header keys without a stored value. */
+  missingSecrets?: readonly string[];
 }
 
 export interface CreateStoredProfileInput {
@@ -147,7 +157,7 @@ export type SessionProfileImportEntry =
       dir?: string;
     }
   | { kind: "command"; name: string; agents: SessionProfileAgentScope; enabled?: boolean; frontmatter: Record<string, unknown>; body: string }
-  | { kind: "mcp"; agents: SessionProfileAgentScope; enabled?: boolean; server: PortableMcpServer }
+  | { kind: "mcp"; agents: SessionProfileAgentScope; enabled?: boolean; server: PortableMcpServer; runInBox?: boolean }
   | { kind: "hook"; agent: SessionProfileAgentId; enabled?: boolean; name?: string; hook: HookDraft }
   | {
       kind: "plugin";
@@ -172,7 +182,7 @@ export interface SessionProfileExportContent {
 }
 
 /** Largest export, in bytes of file content. */
-const EXPORT_MAX_BYTES = 200 * 1024 * 1024;
+export const EXPORT_MAX_BYTES = 200 * 1024 * 1024;
 
 export interface SessionProfileStoreOptions {
   appdir: string;
@@ -200,25 +210,6 @@ class NoBackups extends ProfileBackups {
 const NO_BACKUPS = new NoBackups();
 const WRITE = { backups: NO_BACKUPS, agent: "session-profiles", defaultMode: PROFILE_FILE_MODE };
 
-/** Runs tasks one at a time per key. */
-class KeyedQueue {
-  private readonly tails = new Map<string, Promise<unknown>>();
-
-  run<T>(key: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.tails.get(key) ?? Promise.resolve();
-    const result = previous.then(task, task);
-    const tail = result.then(
-      () => undefined,
-      () => undefined
-    );
-    this.tails.set(key, tail);
-    void tail.then(() => {
-      if (this.tails.get(key) === tail) this.tails.delete(key);
-    });
-    return result;
-  }
-}
-
 interface MutationState {
   layout: ProfileLayout;
   file: SessionProfileManifestFile;
@@ -233,12 +224,7 @@ interface MutationState {
   afterCommit: (() => Promise<void>)[];
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function hasControlChars(value: string): boolean {
-  // eslint-disable-next-line no-control-regex
   return /[\u0000-\u001f\u007f]/.test(value);
 }
 
@@ -246,7 +232,8 @@ function entryId(entry: SessionProfileItemEntry): string | undefined {
   return entry.ok ? entry.record.id : entry.id;
 }
 
-function scopesOverlap(a: SessionProfileItemRecord["agents"], b: SessionProfileItemRecord["agents"]): boolean {
+/** Whether an agent is in both scopes. */
+export function scopesOverlap(a: SessionProfileItemRecord["agents"], b: SessionProfileItemRecord["agents"]): boolean {
   return a === "all" || b === "all" || a.some((agent) => b.includes(agent));
 }
 
@@ -267,11 +254,11 @@ async function dirHasEntries(path: string): Promise<boolean> {
   }
 }
 
-async function fileExists(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
+/** Copies a skill's or plugin's folder, measured before ({@link measureTree}), to `dest`, which must not exist. */
+export async function copyItemTree(src: string, dest: string): Promise<void> {
+  await mkdir(dest, { mode: PROFILE_DIR_MODE });
+  for (const name of await readdir(src)) {
+    if (name !== CHECKOUT_ENTRY) await copyEntry(join(src, name), join(dest, name), { symlinks: "refuse" });
   }
 }
 
@@ -324,7 +311,7 @@ export class SessionProfileStore {
       try {
         profiles.push(await this.read(name));
       } catch (error) {
-        listErrors.push({ profileId: name, message: message(error) });
+        listErrors.push({ profileId: name, message: errorText(error) });
       }
     }
     return { profiles, errors: listErrors };
@@ -333,7 +320,7 @@ export class SessionProfileStore {
   /** One profile. 404 `PROFILE_NOT_FOUND`; 500 `PROFILE_UNREADABLE` when its manifest does not read. */
   async read(profileId: string): Promise<StoredSessionProfile> {
     const layout = this.layout(profileId);
-    return this.readStored(layout, await this.readManifest(profileId, layout));
+    return this.readStored(profileId, layout, await this.readManifest(profileId, layout));
   }
 
   /** One item with its content. */
@@ -355,6 +342,8 @@ export class SessionProfileStore {
         return { record, document: await this.readDocument(layout.commandFile(record.id)) };
       case "plugin":
         return { record, cached: await dirHasEntries(layout.pluginCacheDir(record.id)) };
+      case "mcp":
+        return { record, missingSecrets: (await this.readMissingSecrets(profileId, layout, [entry])).get(record.id) ?? [] };
       default:
         return { record };
     }
@@ -396,7 +385,7 @@ export class SessionProfileStore {
       const copy = profileLayout(into);
       const documents = new Map<string, { frontmatter: Record<string, unknown>; body: string }>();
       const copyDir = async (src: string, dest: string): Promise<void> => {
-        if ((await lstat(src).catch(() => null)) === null) return;
+        if (!(await lexists(src))) return;
         await copyTree(src, dest, { refuseSymlinks: true });
       };
       for (const itemId of new Set(itemIds)) {
@@ -426,9 +415,9 @@ export class SessionProfileStore {
       const { id, kind } = entry.record;
       const present =
         kind === "skill"
-          ? await fileExists(layout.skillFile(id))
+          ? await isFile(layout.skillFile(id))
           : kind === "command"
-            ? await fileExists(layout.commandFile(id))
+            ? await isFile(layout.commandFile(id))
             : kind === "plugin"
               ? await dirHasEntries(layout.pluginCacheDir(id))
               : true;
@@ -452,11 +441,6 @@ export class SessionProfileStore {
   async deletedName(profileId: string): Promise<string | undefined> {
     const file = await this.readDeleted().catch(() => null);
     return file !== null && Object.hasOwn(file.profiles, profileId) ? file.profiles[profileId]!.name : undefined;
-  }
-
-  /** A plugin item's cache slot: where the plugin flow puts its files (spec §4.5). */
-  pluginCacheDir(profileId: string, itemId: string): string {
-    return this.layout(profileId).pluginCacheDir(itemId);
   }
 
   // -------------------------------------------------------------------------
@@ -533,7 +517,7 @@ export class SessionProfileStore {
         JSON.stringify(existing.manifest.settings) === JSON.stringify(spec.settings) &&
         existing.items.length === 0 &&
         currentInstructions === instructions;
-      if (same) return { profile: await this.readStored(layout, existing), changed: false };
+      if (same) return { profile: await this.readStored(spec.id, layout, existing), changed: false };
       const { profile } = await this.mutate(
         spec.id,
         String(existing.manifest.revision),
@@ -580,7 +564,7 @@ export class SessionProfileStore {
       if (isManaged(file.manifest)) throw errors.notFound(profileId);
       if (String(file.manifest.revision) !== revision) throw errors.conflict();
       // Its name first (kept for good): a chat of this profile falls back to Global at its next
-      // start, maybe after a restart, with a notice that names the profile (spec §5.6).
+      // start, maybe after a restart, with a notice that names the profile.
       await this.queue.run(DELETED, () => this.recordDeleted(profileId, file.manifest.name));
       options.precondition?.();
       const trash = join(this.root, `.trash-${profileId}-${randomUUID()}`);
@@ -659,20 +643,7 @@ export class SessionProfileStore {
   /** Removes the item — an unreadable one too — then its files and secrets. */
   async deleteItem(profileId: string, itemId: string, revision: string): Promise<StoredSessionProfile> {
     const { profile } = await this.mutate(profileId, revision, async (state) => {
-      const [entry] = state.file.items.splice(this.itemIndex(state.file, itemId), 1);
-      const { layout } = state;
-      const kind = entry?.ok ? entry.record.kind : undefined;
-      state.afterCommit.push(async () => {
-        if (kind === undefined || kind === "skill") await rm(layout.skillDir(itemId), { recursive: true, force: true });
-        if (kind === undefined || kind === "command") await rm(layout.commandFile(itemId), { force: true });
-        if (kind === undefined || kind === "plugin") await rm(layout.pluginCacheDir(itemId), { recursive: true, force: true });
-        const secrets = await state.secrets();
-        if (itemId in secrets.items || itemId in secrets.unreadable) {
-          delete secrets.items[itemId];
-          delete secrets.unreadable[itemId];
-          await this.writeSecrets(layout, secrets);
-        }
-      });
+      this.dropItem(state, itemId, true);
     });
     return profile;
   }
@@ -691,7 +662,7 @@ export class SessionProfileStore {
   }
 
   // -------------------------------------------------------------------------
-  // Imports, copies, plugins, export (spec §4.5)
+  // Imports, copies, plugins, export
   // -------------------------------------------------------------------------
 
   /**
@@ -726,7 +697,7 @@ export class SessionProfileStore {
             continue;
           }
           if (policy === "replace") {
-            for (const clash of clashes) this.dropItem(state, clash);
+            for (const clash of clashes) this.dropItem(state, clash, false);
             notes.push(`Replaced the profile's ${label}.`);
           } else if (kind !== "hook" && kind !== "plugin") {
             // keep-both
@@ -765,7 +736,10 @@ export class SessionProfileStore {
           throw error;
         }
         if (st.isDirectory()) {
-          for (const name of (await readdir(path)).sort()) await add(join(path, name), `${rel}/${name}`);
+          for (const name of (await readdir(path)).sort()) {
+            // A profile an older version filled can hold a checkout's.
+            if (name !== CHECKOUT_ENTRY) await add(join(path, name), `${rel}/${name}`);
+          }
         } else if (st.isFile()) {
           bytes += st.size;
           if (bytes > EXPORT_MAX_BYTES) throw errors.invalid(`The profile is larger than ${EXPORT_MAX_BYTES / 1024 / 1024} MB and cannot be exported.`);
@@ -791,26 +765,25 @@ export class SessionProfileStore {
   async createFromExport(dir: string, source: SessionProfileManifestFile): Promise<StoredSessionProfile> {
     return this.queue.run(CATALOG, async () => {
       const wanted = profileName(source.manifest.name);
-      const { profiles } = await this.list();
-      const taken = profiles.some((profile) => profile.manifest.name.toLowerCase() === wanted.toLowerCase());
-      const name = taken ? await this.copyName(wanted) : wanted;
+      const name = (await this.takenNames()).has(wanted.toLowerCase()) ? await this.copyName(wanted) : wanted;
       const id = this.newId();
       const now = this.now().toISOString();
       await this.materialize(id, async (tmp) => {
         const target = profileLayout(tmp);
         const from = profileLayout(dir);
-        const copy = async (src: string, dest: string): Promise<void> => {
-          if ((await lstat(src).catch(() => null)) === null) return;
+        const copy = async (src: string, dest: string, tree: (src: string, dest: string) => Promise<unknown>): Promise<void> => {
+          if (!(await lexists(src))) return;
           await mkdir(join(dest, ".."), { recursive: true, mode: PROFILE_DIR_MODE });
-          await copyTree(src, dest, { refuseSymlinks: true });
+          await tree(src, dest);
         };
-        await copy(from.instructions, target.instructions);
+        const file = (src: string, dest: string) => copyTree(src, dest, { refuseSymlinks: true });
+        await copy(from.instructions, target.instructions, file);
         for (const entry of source.items) {
           if (!entry.ok) continue;
           const { record } = entry;
-          if (record.kind === "skill") await copy(from.skillDir(record.id), target.skillDir(record.id));
-          else if (record.kind === "command") await copy(from.commandFile(record.id), target.commandFile(record.id));
-          else if (record.kind === "plugin") await copy(from.pluginCacheDir(record.id), target.pluginCacheDir(record.id));
+          if (record.kind === "skill") await copy(from.skillDir(record.id), target.skillDir(record.id), copyItemTree);
+          else if (record.kind === "command") await copy(from.commandFile(record.id), target.commandFile(record.id), file);
+          else if (record.kind === "plugin") await copy(from.pluginCacheDir(record.id), target.pluginCacheDir(record.id), copyItemTree);
         }
         await normalizeProfileModes(tmp);
         // An export never brings Orquester's own marks: the result is the user's profile, with
@@ -870,20 +843,23 @@ export class SessionProfileStore {
     return ids;
   }
 
-  /** Removes an item inside a mutation; its files and secrets go after the commit (as `deleteItem`). */
-  private dropItem(state: MutationState, itemId: string): void {
-    const index = state.file.items.findIndex((entry) => entryId(entry) === itemId);
-    if (index < 0) return;
-    const [entry] = state.file.items.splice(index, 1);
+  /**
+   * Removes an item inside a mutation; its files (of any kind when it is unreadable) and secrets go
+   * after the commit. `unreadableSecrets`: also secrets that do not read — a delete drops them, an
+   * import that replaces the item leaves them.
+   */
+  private dropItem(state: MutationState, itemId: string, unreadableSecrets: boolean): void {
+    const [entry] = state.file.items.splice(this.itemIndex(state.file, itemId), 1);
     const kind = entry?.ok ? entry.record.kind : undefined;
     const { layout } = state;
     state.afterCommit.push(async () => {
-      if (kind === "skill") await rm(layout.skillDir(itemId), { recursive: true, force: true });
-      if (kind === "command") await rm(layout.commandFile(itemId), { force: true });
-      if (kind === "plugin") await rm(layout.pluginCacheDir(itemId), { recursive: true, force: true });
+      if (kind === undefined || kind === "skill") await rm(layout.skillDir(itemId), { recursive: true, force: true });
+      if (kind === undefined || kind === "command") await rm(layout.commandFile(itemId), { force: true });
+      if (kind === undefined || kind === "plugin") await rm(layout.pluginCacheDir(itemId), { recursive: true, force: true });
       const secrets = await state.secrets();
-      if (itemId in secrets.items) {
+      if (itemId in secrets.items || (unreadableSecrets && itemId in secrets.unreadable)) {
         delete secrets.items[itemId];
+        if (unreadableSecrets) delete secrets.unreadable[itemId];
         await this.writeSecrets(layout, secrets);
       }
     });
@@ -924,7 +900,7 @@ export class SessionProfileStore {
           await measureTree(entry.dir, SKILL_TREE_CAPS, `The skill "${name}"`);
           await mkdir(layout.skillsDir, { recursive: true, mode: PROFILE_DIR_MODE });
           state.rollback.push(() => rm(layout.skillDir(id), { recursive: true, force: true }));
-          await copyTree(entry.dir, layout.skillDir(id), { refuseSymlinks: true });
+          await copyItemTree(entry.dir, layout.skillDir(id));
           await normalizeProfileModes(layout.skillDir(id));
         }
         return this.applyDraft(state, id, null, {
@@ -963,6 +939,7 @@ export class SessionProfileStore {
                 ...(server.headers !== undefined ? { headers: secrets(server.headers) } : {}),
                 ...(server.advanced !== undefined ? { advanced: { ...server.advanced } } : {})
               };
+        if (entry.runInBox !== undefined) mcp.runInBox = entry.runInBox;
         return this.applyDraft(state, id, null, { kind: "mcp", agents: scope, ...enabled, mcp });
       }
       case "hook":
@@ -980,7 +957,7 @@ export class SessionProfileStore {
         // `applyDraft` made the empty cache slot (and its rollback); the plugin's files take its place.
         const cacheDir = layout.pluginCacheDir(id);
         await rm(cacheDir, { recursive: true, force: true });
-        await copyTree(entry.dir, cacheDir, { refuseSymlinks: true });
+        await copyItemTree(entry.dir, cacheDir);
         await normalizeProfileModes(cacheDir);
         if (record.kind !== "plugin") return record;
         return { ...record, plugin: { ...record.plugin, ...(source !== undefined ? { source: { ...source } } : {}) } };
@@ -1021,7 +998,7 @@ export class SessionProfileStore {
     try {
       text = await readTextIfExists(layout.manifest);
     } catch (error) {
-      throw errors.unreadable(profileId, message(error));
+      throw errors.unreadable(profileId, errorText(error));
     }
     if (text === null) {
       try {
@@ -1035,13 +1012,13 @@ export class SessionProfileStore {
     try {
       file = parseSessionProfileManifest(JSON.parse(text));
     } catch (error) {
-      throw errors.unreadable(profileId, message(error));
+      throw errors.unreadable(profileId, errorText(error));
     }
     if (file.manifest.id !== profileId) throw errors.unreadable(profileId, "its manifest names another profile id.");
     return file;
   }
 
-  private async readStored(layout: ProfileLayout, file: SessionProfileManifestFile): Promise<StoredSessionProfile> {
+  private async readStored(profileId: string, layout: ProfileLayout, file: SessionProfileManifestFile): Promise<StoredSessionProfile> {
     const instructions = await stat(layout.instructions).catch(() => null);
     const cachedPlugins = new Set<string>();
     for (const entry of file.items) {
@@ -1054,8 +1031,28 @@ export class SessionProfileStore {
       manifest: file.manifest,
       items: file.items,
       hasInstructions: instructions !== null && instructions.isFile() && instructions.size > 0,
-      cachedPlugins
+      cachedPlugins,
+      missingSecrets: await this.readMissingSecrets(profileId, layout, file.items)
     };
+  }
+
+  /** The keys without a stored value of the MCP items among `items`, by item. A secrets file that does not read marks none: a launch reports it. */
+  private async readMissingSecrets(profileId: string, layout: ProfileLayout, items: readonly SessionProfileItemEntry[]): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    let secrets: SessionProfileSecretsFile | null = null;
+    for (const entry of items) {
+      if (!entry.ok || entry.record.kind !== "mcp") continue;
+      const { id, mcp } = entry.record;
+      if (!mcp.envKeys?.length && !mcp.headerKeys?.length) continue;
+      try {
+        secrets ??= await this.readSecrets(profileId, layout);
+      } catch {
+        return out;
+      }
+      const missing = missingSecretKeys(mcp, secrets.items[id]);
+      if (missing.length > 0) out.set(id, missing);
+    }
+    return out;
   }
 
   private async readSecrets(profileId: string, layout: ProfileLayout): Promise<SessionProfileSecretsFile> {
@@ -1108,7 +1105,7 @@ export class SessionProfileStore {
       const { frontmatter, body } = parseMarkdownDocument(text);
       return { frontmatter, body };
     } catch (error) {
-      throw errors.invalidItem(`The item's file does not parse: ${message(error)}`);
+      throw errors.invalidItem(`The item's file does not parse: ${errorText(error)}`);
     }
   }
 
@@ -1168,7 +1165,7 @@ export class SessionProfileStore {
         throw error;
       }
       for (const cleanup of state.afterCommit) await cleanup().catch(() => undefined);
-      return { profile: await this.readStored(layout, file), result };
+      return { profile: await this.readStored(profileId, layout, file), result };
     });
   }
 
@@ -1178,20 +1175,21 @@ export class SessionProfileStore {
     return index;
   }
 
+  /** The lower-case names of the user's profiles; a managed profile's name is free to the user. */
+  private async takenNames(exceptId?: string): Promise<Set<string>> {
+    const manifests = (await this.list()).profiles.map((profile) => profile.manifest);
+    return new Set(manifests.filter((manifest) => !isManaged(manifest) && manifest.id !== exceptId).map((manifest) => manifest.name.toLowerCase()));
+  }
+
   private async assertNameFree(name: string, exceptId?: string): Promise<void> {
-    const { profiles } = await this.list();
-    const lower = name.toLowerCase();
-    if (profiles.some((profile) => !isManaged(profile.manifest) && profile.manifest.id !== exceptId && profile.manifest.name.toLowerCase() === lower)) {
-      throw errors.nameTaken(name);
-    }
+    if ((await this.takenNames(exceptId)).has(name.toLowerCase())) throw errors.nameTaken(name);
   }
 
   private async copyName(name: string): Promise<string> {
-    const { profiles } = await this.list();
-    const taken = new Set(profiles.filter((profile) => !isManaged(profile.manifest)).map((profile) => profile.manifest.name.toLowerCase()));
+    const taken = await this.takenNames();
     for (let n = 1; ; n += 1) {
       const suffix = n === 1 ? " copy" : ` copy ${n}`;
-      const candidate = `${name.slice(0, SESSION_PROFILE_NAME_MAX - suffix.length)}${suffix}`;
+      const candidate = `${headChars(name, SESSION_PROFILE_NAME_MAX - suffix.length)}${suffix}`;
       if (!taken.has(candidate.toLowerCase())) return candidate;
     }
   }
@@ -1246,7 +1244,7 @@ export class SessionProfileStore {
         try {
           parseMarkdownDocument(text);
         } catch (error) {
-          throw errors.invalidItem(`The frontmatter cannot be written: ${message(error)}`);
+          throw errors.invalidItem(`The frontmatter cannot be written: ${errorText(error)}`);
         }
         await mkdir(draft.kind === "skill" ? layout.skillDir(id) : layout.commandsDir, { recursive: true, mode: PROFILE_DIR_MODE });
         if (!existing) state.rollback.push(() => rm(draft.kind === "skill" ? layout.skillDir(id) : path, { recursive: true, force: true }));
@@ -1437,49 +1435,36 @@ function mergeSettings(record: SessionProfileSettingsRecord, draft: SessionProfi
   const next: SessionProfileSettingsRecord = { ...record };
   if (draft.hideBuiltinSkills !== undefined) {
     // Raw in the record (a newer build's shape is kept); one that is not an object is replaced.
-    const current = record.hideBuiltinSkills;
-    const hide: Record<string, unknown> = typeof current === "object" && current !== null && !Array.isArray(current) ? { ...current } : {};
+    const hide: Record<string, unknown> = { ...asRecord(record.hideBuiltinSkills) };
     for (const [agent, value] of Object.entries(draft.hideBuiltinSkills)) {
-      if (!isSessionProfileAgentId(agent)) throw errors.invalid(`settings.hideBuiltinSkills names an unknown agent "${agent.slice(0, 40)}".`);
+      if (!isSessionProfileAgentId(agent)) throw errors.invalid(`settings.hideBuiltinSkills names an unknown agent "${headChars(agent, 40)}".`);
       if (value !== undefined) hide[agent] = value;
     }
     next.hideBuiltinSkills = hide;
   }
   if (draft.claudeWorkflowTool !== undefined) next.claudeWorkflowTool = draft.claudeWorkflowTool;
-  if (draft.knowledgeCollections !== undefined) next.knowledgeCollections = knowledgeCollectionIds(draft.knowledgeCollections);
-  if (draft.knowledgeGraphs !== undefined) next.knowledgeGraphs = knowledgeGraphIds(draft.knowledgeGraphs);
+  if (draft.knowledgeCollections !== undefined) {
+    next.knowledgeCollections = knowledgeIds(draft.knowledgeCollections, "knowledgeCollections", SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, "collection");
+  }
+  if (draft.knowledgeGraphs !== undefined) {
+    next.knowledgeGraphs = knowledgeIds(draft.knowledgeGraphs, "knowledgeGraphs", SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX, "graph");
+  }
   return next;
 }
 
-/** Knowledge Graph: the graph ids a profile selects whole, checked and deduplicated like {@link knowledgeCollectionIds}. */
-function knowledgeGraphIds(ids: readonly string[]): string[] {
-  if (!Array.isArray(ids)) throw errors.invalid("settings.knowledgeGraphs must be an array of graph ids.");
-  const unique = [...new Set(ids)];
-  if (unique.length > SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX) {
-    throw errors.invalid(`settings.knowledgeGraphs names more than ${SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX} graphs.`);
-  }
-  for (const id of unique) {
-    if (typeof id !== "string" || !SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)) {
-      throw errors.invalid("settings.knowledgeGraphs holds a value that is not a graph id.");
-    }
-  }
-  return unique;
-}
-
 /**
- * Knowledge Graph: a profile's ticked collection ids, checked and deduplicated (order kept). Ids
- * are never checked against the collections that exist: a collection deleted later stays listed
- * and is ignored (`resolveSessionProfileSettings`), and an export carries ids from its server.
+ * Knowledge Graph: the collection or graph ids of a profile (`settings.<field>`), checked and
+ * deduplicated (order kept). Ids are never checked against the collections that exist: a
+ * collection deleted later stays listed and is ignored (`resolveSessionProfileSettings`), and an
+ * export carries ids from its server.
  */
-function knowledgeCollectionIds(ids: readonly string[]): string[] {
-  if (!Array.isArray(ids)) throw errors.invalid("settings.knowledgeCollections must be an array of collection ids.");
+function knowledgeIds(ids: readonly string[], field: string, max: number, noun: string): string[] {
+  if (!Array.isArray(ids)) throw errors.invalid(`settings.${field} must be an array of ${noun} ids.`);
   const unique = [...new Set(ids)];
-  if (unique.length > SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX) {
-    throw errors.invalid(`settings.knowledgeCollections names more than ${SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX} collections.`);
-  }
+  if (unique.length > max) throw errors.invalid(`settings.${field} names more than ${max} ${noun}s.`);
   for (const id of unique) {
     if (typeof id !== "string" || !SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)) {
-      throw errors.invalid("settings.knowledgeCollections holds a value that is not a collection id.");
+      throw errors.invalid(`settings.${field} holds a value that is not a ${noun} id.`);
     }
   }
   return unique;
@@ -1512,21 +1497,19 @@ function applySecretDrafts(
   current: Record<string, string> | undefined,
   field: "env" | "headers"
 ): { keys: string[]; values: Record<string, string> } {
-  const keys: string[] = [];
-  const values: Record<string, string> = {};
+  const values = new Map<string, string>();
   for (const entry of drafts ?? []) {
     if (entry.key === "" || hasControlChars(entry.key) || entry.key.length > 256) throw errors.invalidItem(`${field} has an invalid key.`);
-    if (entry.key in values) throw errors.invalidItem(`${field} names the key "${entry.key}" twice.`);
+    if (values.has(entry.key)) throw errors.invalidItem(`${field} names the key "${entry.key}" twice.`);
     if ("value" in entry) {
-      values[entry.key] = entry.value;
+      values.set(entry.key, entry.value);
     } else {
-      const kept = current?.[entry.key];
+      const kept = current !== undefined && Object.hasOwn(current, entry.key) ? current[entry.key] : undefined;
       if (kept === undefined) throw errors.invalidItem(`${field} ${entry.key}: there is no stored value to keep; enter one.`);
-      values[entry.key] = kept;
+      values.set(entry.key, kept);
     }
-    keys.push(entry.key);
   }
-  return { keys, values };
+  return { keys: [...values.keys()], values: Object.fromEntries(values) };
 }
 
 function validateHookDraft(draft: HookDraft, agent: SessionProfileAgentId): HookDraft {

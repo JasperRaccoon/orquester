@@ -213,24 +213,6 @@ impl Parsers {
         self.custom.insert(key, Rc::new(Parser { parse_as, body_limit, run, builtin: false }));
         Ok(())
     }
-    pub fn has(&self, pattern: &Pattern) -> bool {
-        self.custom.contains_key(&pattern.key())
-    }
-    pub fn remove(&mut self, pattern: &Pattern) {
-        self.custom.shift_remove(&pattern.key());
-        match pattern {
-            Pattern::Type(t) => {
-                if let Some(i) = self.list.iter().position(|l| l.name == *t) {
-                    self.list.remove(i);
-                }
-            }
-            Pattern::Regex(r) => {
-                if let Some(i) = self.regexes.iter().position(|x| x.source() == r.source() && x.flags() == r.flags()) {
-                    self.regexes.remove(i);
-                }
-            }
-        }
-    }
     pub fn remove_all(&mut self) {
         *self = Self { custom: IndexMap::new(), list: vec![], regexes: vec![] };
     }

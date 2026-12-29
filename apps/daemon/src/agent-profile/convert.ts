@@ -1,6 +1,6 @@
 /**
  * Agent profile — converting a copyable item (`PROFILE_COPYABLE_KINDS`) from
- * one agent's shape to another's (spec §6, "Copy from / to another agent").
+ * one agent's shape to another's.
  *
  * - **skill** — all four agents use `<name>/SKILL.md`; the name is checked
  *   against the target's rule and the frontmatter keys are mapped to the
@@ -134,6 +134,11 @@ export function mapFrontmatter(
   return { frontmatter: out, dropped };
 }
 
+/** `frontmatter` with `name` set: it keeps its place in the block; a missing one leads it. */
+export function withName(frontmatter: Record<string, unknown>, name: string): Record<string, unknown> {
+  return Object.hasOwn(frontmatter, "name") ? { ...frontmatter, name } : { name, ...frontmatter };
+}
+
 /** The owner-facing note for dropped frontmatter keys, or nothing. */
 export function droppedKeysNote(dropped: readonly string[], to: AgentProfileAgentId): string[] {
   return dropped.length === 0 ? [] : [`Dropped frontmatter keys ${label(to)} does not use: ${dropped.join(", ")}.`];
@@ -261,12 +266,7 @@ function convertSkill(
   const mapped = mapFrontmatter(document.frontmatter, "skill", to);
   const renamed = Object.keys(mapped.frontmatter).some((key) => !Object.hasOwn(document.frontmatter, key));
   const nameChanged = mapped.frontmatter.name !== item.name;
-  // The name keeps its place in the block; a missing one leads it.
-  const frontmatter = !nameChanged
-    ? mapped.frontmatter
-    : Object.hasOwn(mapped.frontmatter, "name")
-      ? { ...mapped.frontmatter, name: item.name }
-      : { name: item.name, ...mapped.frontmatter };
+  const frontmatter = nameChanged ? withName(mapped.frontmatter, item.name) : mapped.frontmatter;
   const notes = droppedKeysNote(mapped.dropped, to);
   if (mapped.dropped.length === 0 && !renamed && !nameChanged) {
     return { item, notes };
@@ -306,7 +306,7 @@ function positiveNumber(value: unknown): number | null {
 }
 
 /**
- * The target's `advanced` extras from the source's (spec §6):
+ * The target's `advanced` extras from the source's:
  * - `timeout` (ms: Claude, OpenCode) ↔ `tool_timeout_sec` (s: Codex, Grok) —
  *   ms → s rounds UP, s → ms multiplies by 1000; same-unit agents copy 1:1;
  * - every other key is kept when the target has a field of that name

@@ -1,19 +1,19 @@
 //! Port of apps/daemon/src/workflows/daemon-wiring.ts
 //!
-//! Automated workflows: the whole runtime as the daemon wires it (spec §2 "Wiring in startDaemon"): the engine runtime (factory.rs) with the
+//! Automated workflows: the whole runtime as the daemon wires it: the engine runtime (factory.rs) with the
 //! agent executor and the account preview, the schedule trigger and the git poller on top of the engine (a `TriggerHost`), and the ONE summary
 //! builder every `workflow.upserted` and the list route share. The end-to-end tests call it with the same stores on a temp appdir.
 //!
 //! Order (the invariants the daemon relies on):
 //!   1. [`create_workflow_daemon`] right after the stores load: nothing runs yet.
 //!   2. [`WorkflowDaemon::start`] after `agent_chat.init()` and once the unix app exists: the engine gets the daemon's own client, resumes every
-//!      unfinished run (§5.8), starts its queue and sweepers, then the scheduler (boot catch-up, §6.1) and the poller (first polls spread over
-//!      10 s, §6.2).
+//!      unfinished run, starts its queue and sweepers, then the scheduler (boot catch-up) and the poller (first polls spread over
+//!      10 s).
 //!   3. [`WorkflowDaemon::stop`] FIRST on shutdown: triggers, then the engine (which persists and kills nothing: the sandbox children are
-//!      detached and survive, §5.8); the stores flush after it.
+//!      detached and survive); the stores flush after it.
 //!
 //! The summary is built here and never delegates to `engine.summarize`: the routes' `summarize_workflow` delegates TO the engine, which calls
-//! this builder; a builder that called back would recurse (the engine refuses the loop and fails).
+//! this builder; a builder that called back would recurse without end.
 //!
 //! Trigger state changes without a definition change (a scheduler reconcile computing `next_run_at` after the edit's own `workflow.upserted`
 //! went out, a poll starting or stopping to fail): a small watcher republishes `workflow.upserted` when a workflow's (next_run_at, last_error)
@@ -24,6 +24,7 @@ use orq_api_5::api_pkg::{EventMessage, WORKFLOWS_CHANNEL, Workflow, WorkflowSumm
 use orq_boxes_remote_2::boxes::remote::exec::sandbox::BoxSandboxDeps;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_root_3::broadcaster::EventPublisher;
+use orq_workflows_1::workflows::clock::real_clock;
 use orq_workflows_1::workflows::contracts::{AccountsReader, Clock, ClockTimer, UsageReader, WorkflowLogger};
 use orq_workflows_1::workflows::notifier::WorkflowPushSender;
 use orq_workflows_1::workflows::prompt_renderer::SavedPromptLookup;
@@ -32,7 +33,7 @@ use orq_workflows_2::workflows::secrets::WorkflowSecretsService;
 use orq_workflows_2::workflows::service::WorkflowService;
 use orq_workflows_2::workflows::state_store::WorkflowStateStore;
 use orq_workflows_2::workflows::summary::{TriggerState, WorkflowSummaryDeps, build_workflow_summary, summary_errors_of};
-use orq_workflows_3::workflows::factory::{WorkflowGit, WorkflowRuntime, WorkflowRuntimeDeps, create_workflow_runtime, real_clock};
+use orq_workflows_3::workflows::factory::{WorkflowGit, WorkflowRuntime, WorkflowRuntimeDeps, create_workflow_runtime};
 use orq_workflows_agent_1::workflows::agent::cooldowns::create_cooldown_store;
 use orq_workflows_agent_3::workflows::agent::validation_catalog::{ValidationCatalog, ValidationCatalogOptions, create_validation_catalog};
 use orq_workflows_triggers_1::workflows::triggers::clock::system_trigger_clock;
@@ -102,7 +103,7 @@ pub struct WorkflowDaemonDeps {
     pub fs_root: Rc<dyn Fn() -> String>,
     /// `<appdir>/tmp`: the sandbox attempts' TMPDIR.
     pub appdir_tmp: Option<String>,
-    /// boxes: the box registry/hub for box projects' blocks (Ephemeral AI VMs spec §8.8). Absent = host only.
+    /// boxes: the box registry/hub for box projects' blocks. Absent = host only.
     pub box_sandbox: Option<BoxSandboxDeps>,
     /// `None` disables pushes.
     pub push: Option<Rc<dyn WorkflowPushSender>>,
@@ -147,6 +148,7 @@ fn errors_print(error_count: Value, errors: &Value) -> Value {
 // moves without an edit (a provider probed, a CLI updated): a row whose errors changed goes out again, so the rail's problem chip follows the
 // catalogue. Reading the context is what refreshes a stale catalogue reading (`current()`), so this also keeps it fresh.
 impl Shared {
+    /// Live trigger state of one trigger node (schedule: `next_run_at`; git: `last_poll_at` / `last_error`).
     fn trigger_state(&self, workflow_id: &str, node_id: &str) -> Option<TriggerState> {
         let (scheduler, poller) = (self.scheduler.borrow().clone(), self.poller.borrow().clone());
         let schedule = scheduler.and_then(|scheduler| scheduler.trigger_state(workflow_id, node_id));
@@ -163,9 +165,7 @@ impl Shared {
         let deps = WorkflowSummaryDeps {
             run_store: self.run_store.clone(),
             trigger_state: Some(Rc::new(move |workflow_id, node_id| this.trigger_state(workflow_id, node_id))),
-            project_name: None,
             validation: Some(self.service.validation_options(Some(&workflow.id))),
-            now: None,
         };
         build_workflow_summary(workflow, &deps)
     }
@@ -281,11 +281,6 @@ impl WorkflowDaemon {
     /// The rail row: the ONE builder (never `summarize_workflow`, which delegates back to the engine).
     pub fn summarize(&self, workflow: &Rc<Workflow>) -> WorkflowSummary {
         self.shared.summarize(workflow)
-    }
-
-    /// Live trigger state of one trigger node (schedule: `next_run_at`; git: `last_poll_at` / `last_error`).
-    pub fn trigger_state(&self, workflow_id: &str, node_id: &str) -> Option<TriggerState> {
-        self.shared.trigger_state(workflow_id, node_id)
     }
 
     /// After `agent_chat.init()`, with the daemon's own client: resume, run, then arm the triggers. Fails only when the runtime does not start;

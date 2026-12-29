@@ -32,7 +32,6 @@ fn messages_go_both_ways() {
         got.borrow_mut().sort();
         assert_eq!(*got.borrow(), ["re:", "re:one"]);
         client.set_broadcast(true).unwrap();
-        client.set_ttl(3).unwrap();
         let closed = Deferred::new();
         let end = closed.promise();
         client.on_close(move || {

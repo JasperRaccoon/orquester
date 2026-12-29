@@ -5,33 +5,31 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, constants } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { after, before, describe, test } from "node:test";
 
 import type { DesktopSize } from "@orquester/api";
 
+import { onPath } from "../archive.ts";
+import { exited, killGroup } from "./integration-testing.ts";
 import { DesktopWindowTracker, parseWindowId, type DesktopWindowSnapshot } from "./windows.ts";
 import { X11Connection, X11SetupError, x11SocketPath } from "./x11/connection.ts";
-import { encodeClientMessage, EventMask, type XEvent } from "./x11/protocol.ts";
+import { encodeClientMessage, encodeCreateWindow, EventMask, WindowClass } from "./x11/protocol.ts";
 import { encodeXauthEntry, MIT_MAGIC_COOKIE } from "./x11/xauth.ts";
 import { XRES_EXTENSION_NAME } from "./x11/xres.ts";
 
 const WAIT_MS = 15_000;
 
-function onPath(name: string): boolean {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    try {
-      accessSync(join(dir, name), constants.X_OK);
-      return true;
-    } catch {
-      // keep looking
-    }
-  }
-  return false;
+// The two requests a test client needs that the daemon never sends.
+const MAP_WINDOW = 8;
+const DESTROY_WINDOW = 4;
+function windowRequest(opcode: number, window: number): Buffer {
+  const body = Buffer.from([opcode, 0, 2, 0, 0, 0, 0, 0]);
+  body.writeUInt32LE(window, 4);
+  return body;
 }
 
 const missing = ["Xvnc", "openbox", "xterm"].filter((name) => !onPath(name));
@@ -95,31 +93,6 @@ function waitForEvent<T>(emitter: NodeJS.EventEmitter, name: string, label: stri
   );
 }
 
-function exited(child: ChildProcess): Promise<number | null> {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(child.exitCode);
-  return new Promise((resolve) => child.once("exit", (code) => resolve(code)));
-}
-
-/** Terminate a detached child's whole process group and wait for the child itself to exit. */
-async function killGroup(child: ChildProcess | undefined, signal: NodeJS.Signals = "SIGTERM"): Promise<void> {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-  const done = exited(child);
-  try {
-    process.kill(-child.pid, signal);
-  } catch {
-    return;
-  }
-  const timer = setTimeout(() => {
-    try {
-      process.kill(-child.pid!, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }, 5_000);
-  await done;
-  clearTimeout(timer);
-}
-
 describe("DesktopWindowTracker against Xvnc + Openbox", { skip: missing.length > 0 ? `missing ${missing.join(", ")}` : false }, () => {
   let dir: string;
   let xauthorityPath: string;
@@ -131,6 +104,8 @@ describe("DesktopWindowTracker against Xvnc + Openbox", { skip: missing.length >
   let openbox: ChildProcess | undefined;
   const xterms: ChildProcess[] = [];
   let probe: X11Connection;
+  /** A window mapped the moment Openbox answered. */
+  let early: number;
   const apps = new Map<number, string>();
   let tracker: TestTracker;
 
@@ -215,23 +190,22 @@ describe("DesktopWindowTracker against Xvnc + Openbox", { skip: missing.length >
 
     probe = await X11Connection.connect({ path: x11SocketPath(display), auth: { name: MIT_MAGIC_COOKIE, data: cookie } });
 
-    // Openbox is up once it has set _NET_SUPPORTING_WM_CHECK on the root; subscribe before starting it.
-    const wmCheck = await probe.internAtom("_NET_SUPPORTING_WM_CHECK");
-    await probe.selectInput(probe.root, EventMask.PropertyChange);
-    let managed = false;
-    await waitUntil(
-      (check) => {
-        const onEvent = (event: XEvent): void => {
-          if (event.type === "PropertyNotify" && event.atom === wmCheck) managed = true;
-          check();
-        };
-        probe.on("event", onEvent);
-        openbox = spawn("openbox", [], { env, detached: true, stdio: "ignore" });
-        return () => probe.off("event", onEvent);
-      },
-      () => (managed ? true : undefined),
-      "openbox to manage the display"
-    );
+    // Openbox is up once it answers: the tracker's own wait, started before it.
+    const waiting = new TestTracker(1_000);
+    await waiting.start();
+    const bound = AbortSignal.timeout(10_000);
+    let answered = false;
+    const managed = waiting.windowManager(bound).then(() => (answered = true));
+    await probe.sync();
+    assert.equal(answered, false, "nothing manages the display yet");
+    openbox = spawn("openbox", [], { env, detached: true, stdio: "ignore" });
+    await managed;
+    assert.equal(bound.aborted, false, "openbox manages the display");
+    waiting.stop();
+    // A window mapped right then is managed (Openbox, only said to be there, would leave it out).
+    early = probe.allocateId();
+    await probe.requestVoid(encodeCreateWindow(early, probe.root, { x: 10, y: 10, width: 200, height: 100 }, WindowClass.InputOutput));
+    await probe.requestVoid(windowRequest(MAP_WINDOW, early));
   });
 
   after(async () => {
@@ -246,6 +220,15 @@ describe("DesktopWindowTracker against Xvnc + Openbox", { skip: missing.length >
   test("the server refuses connections without the cookie or with a wrong one", async () => {
     await assert.rejects(X11Connection.connect({ path: x11SocketPath(display), auth: null }), X11SetupError);
     await assert.rejects(X11Connection.connect({ path: x11SocketPath(display), auth: { name: MIT_MAGIC_COOKIE, data: randomBytes(16) } }), X11SetupError);
+  });
+
+  test("a window mapped as soon as the window manager answers is managed", async () => {
+    tracker = new TestTracker();
+    await tracker.start();
+    await waitForSnapshot(tracker, (s) => s.windows.length === 1, "the window");
+    await probe.requestVoid(windowRequest(DESTROY_WINDOW, early));
+    await waitForSnapshot(tracker, (s) => s.windows.length === 0, "the window gone");
+    tracker.stop();
   });
 
   let first: string;

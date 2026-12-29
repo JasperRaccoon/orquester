@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/identity.test.ts
 //!
-//! Switching a thread's managed account (spec §3.4 "account changed").
+//! Switching a thread's managed account.
 //!
 //! The switch writes `launch.json` and the head, and starts NOTHING. The provider child is replaced by the ordinary ensure-session step on the next
 //! `/turn`, carrying the resume cursor, which is also the only reason the conversation survives the change.
@@ -48,7 +48,7 @@ async fn records_the_new_identity_rewrites_launch_json_and_starts_nothing() {
     assert_eq!(home_path(&host).as_deref(), Some("/homes/acc2"), "launch.json carries the new home");
     let launch = host.orchestrator.launch_config(THREAD).unwrap();
     assert_eq!(launch.launch_env.as_ref().unwrap()["CLAUDE_CONFIG_DIR"], "/homes/acc2", "the in-memory launch config main reads was refreshed too");
-    let head = head(&host, THREAD);
+    let head = host.store.head(THREAD);
     assert_eq!((head.account_id.as_str(), head.home), ("acc2", AccountHomeKind::Account));
     assert!(activity_kinds(&host).iter().any(|kind| kind == "session.identity-changed"), "the timeline records where the identity changed");
     host.stop().await.unwrap();
@@ -100,10 +100,10 @@ async fn a_thread_with_no_live_session_simply_starts_under_the_new_identity() {
 #[rt::test]
 async fn an_unchanged_identity_is_a_no_op_receipt() {
     let host = idle_thread_with_a_cursor().await;
-    let events_before = log(&host, THREAD).len();
+    let events_before = host.store.log(THREAD).len();
     let receipt = set_identity(&host, THREAD, json!({ "accountId": "acc1", "home": "account", "homePath": "/homes/acc1" })).await.unwrap();
     host.settle().await.unwrap();
-    assert_eq!(log(&host, THREAD).len(), events_before);
+    assert_eq!(host.store.log(THREAD).len(), events_before);
     assert_eq!(receipt.seq, events_before as i64, "it answers the sequence the thread is already at");
     assert!(!activity_kinds(&host).iter().any(|kind| kind == "session.identity-changed"));
     host.stop().await.unwrap();
@@ -120,8 +120,29 @@ async fn replays_the_same_receipt_for_a_retried_command_id() {
     let retry = json!({ "commandId": "switch-once", "accountId": "acc3", "home": "account", "homePath": "/homes/acc3" });
     let second = set_identity(&host, THREAD, retry).await.unwrap();
     assert_eq!(second.seq, first.seq);
-    assert_eq!(head(&host, THREAD).account_id, "acc2", "the retry changed nothing");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2", "the retry changed nothing");
     assert_eq!(home_path(&host).as_deref(), Some("/homes/acc2"));
+    host.stop().await.unwrap();
+}
+
+/// "a switch the log refuses leaves no launch.json on a thread that had none"
+#[rt::test]
+async fn a_switch_the_log_refuses_leaves_no_launch_json_on_a_thread_that_had_none() {
+    let first = idle_thread_with_a_cursor().await;
+    first.stop().await.unwrap();
+    first.launch_configs.entries.borrow_mut().shift_remove(THREAD);
+    let options =
+        TestHostOptions { store: Some(first.store.clone()), launch_configs: Some(first.launch_configs.clone()), ..Default::default() };
+    let host = create_test_host(options);
+    snapshot(&host, THREAD).await;
+    host.store.overrides.append.set(Rc::new(|_| Promise::resolved(Err(Error::new("disk is full")))));
+    let error = set_identity(&host, THREAD, switch_to_acc2()).await.unwrap_err();
+    assert!(error.to_string().contains("disk is full"), "{error}");
+    host.store.overrides.append.clear();
+
+    assert!(!host.launch_configs.entries.borrow().contains_key(THREAD), "the next host would launch under it");
+    assert!(host.orchestrator.launch_config(THREAD).is_none());
+    assert_eq!(host.store.head(THREAD).account_id, "acc1");
     host.stop().await.unwrap();
 }
 
@@ -133,7 +154,7 @@ async fn refuses_while_a_turn_is_running() {
     host.create_thread(on_acc1(None)).await.unwrap();
     say(&host, THREAD, "work").await;
     assert_eq!(refused(set_identity(&host, THREAD, switch_to_acc2()).await), "COMMAND_REJECTED");
-    assert_eq!(head(&host, THREAD).account_id, "acc1");
+    assert_eq!(host.store.head(THREAD).account_id, "acc1");
     assert_eq!(home_path(&host).as_deref(), Some("/homes/acc1"));
     host.stop().await.unwrap();
 }
@@ -142,7 +163,7 @@ async fn refuses_while_a_turn_is_running() {
 #[rt::test]
 async fn refuses_while_a_request_is_parked() {
     let host = idle_thread_with_a_cursor().await;
-    open_approval(&host, THREAD, "a1").await;
+    open_approval(&host, "a1", THREAD).await;
     host.settle().await.unwrap();
     assert_eq!(refused(set_identity(&host, THREAD, switch_to_acc2()).await), "COMMAND_REJECTED");
     host.stop().await.unwrap();
@@ -166,7 +187,7 @@ async fn refuses_a_home_kind_it_does_not_know() {
     host.stop().await.unwrap();
 }
 
-/// "the daemon's timeline notice (spec 2026-11-14 §3)": "appends one runtime.warning row, once per commandId"
+/// "the daemon's timeline notice ": "appends one runtime.warning row, once per commandId"
 #[rt::test]
 async fn appends_one_runtime_warning_row_once_per_command_id() {
     let host = idle_thread_with_a_cursor().await;
@@ -185,7 +206,7 @@ async fn appends_one_runtime_warning_row_once_per_command_id() {
     host.stop().await.unwrap();
 }
 
-// The identity gate (§3.4, mirrored by the composer chip §7.4)
+// The identity gate (mirrored by the composer chip)
 
 fn idle() -> IdentitySwitchState {
     IdentitySwitchState {

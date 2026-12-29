@@ -1,5 +1,5 @@
 /**
- * The Usage view's history data (spec §6.3): one daemon's `GET /api/usage/history`
+ * The Usage view's history data: one daemon's `GET /api/usage/history`
  * answers, kept on screen while a newer one loads, with which request is current
  * so a late answer (for a range left, or a daemon left) never replaces newer data.
  *

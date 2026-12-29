@@ -19,7 +19,7 @@
 //! - Env: the box's own, the block's env, the workflow ids and launch marker, and the tooling contribution (git uses the box user's
 //!   config and `orq-agent`'s `SSH_AUTH_SOCK`). Never the host's env.
 use crate::boxes::remote::exec::env::{box_tooling_env, tooling_for};
-use crate::boxes::remote::exec::run::wait_spawned;
+use crate::boxes::remote::exec::run::{is_link_lost, wait_spawned};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_support_2::agent_host::support::leftover_processes::AGENT_LAUNCH_ENV_VAR;
@@ -29,13 +29,14 @@ use orq_boxes_1::boxes::contracts::{
     ProjectLocation,
 };
 use orq_config_3::config_pkg::{ShellKind, append_node_require_option};
-use orq_html_preview_1::workflows::sandbox::sandbox::{DetailedSandboxRunner, SandboxExitDetail};
+use orq_html_preview_1::workflows::sandbox::sandbox::{DetailedSandboxRunner, SandboxExitDetail, clamp_memory_mb, parse_result};
+use orq_workflows_1::workflows::clock::real_clock;
 use orq_workflows_1::workflows::contracts::{
-    Clock, ClockTimer, SandboxExit, SandboxHandle, SandboxKind, SandboxResult, SandboxRunner, SandboxSpawnRequest, SandboxWaitOptions, WorkflowLogger,
+    Clock, ClockTimer, SandboxExit, SandboxHandle, SandboxKind, SandboxRunner, SandboxSpawnRequest, SandboxWaitOptions, WorkflowLogger,
 };
-use rt::date::{Date, now_iso};
+use rt::date::now_iso;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
-use rt::json::{self, Map, Value};
+use rt::json::{self, Value};
 use rt::path::join;
 use rt::process::{self, SIGKILL, SIGTERM, Signal};
 use rt::stream::{Bytes, FinishedOptions, finished_with};
@@ -80,7 +81,7 @@ pub struct BoxSandboxDeps {
     pub hub: Rc<dyn BoxHub>,
     /// `contribution` is used.
     pub tooling: Option<Rc<dyn BoxToolingProvisioner>>,
-    /// Default: the real clock.
+    /// Default: [`real_clock`].
     pub clock: Option<Rc<dyn Clock>>,
     pub logger: Option<Rc<dyn WorkflowLogger>>,
 }
@@ -101,14 +102,19 @@ struct BoxAttemptState {
     kind: SandboxKind,
     /// Code: tags the result line; `None` for shell.
     nonce: Option<String>,
-    /// Output offset to reattach from (bytes consumed and kept).
+    /// Output offset to reattach from: the first byte that is neither in a log nor done with.
     resume_offset: i64,
+    /// Stderr bytes from `resume_offset` on that are already in the log (stdout before them is held).
+    stderr_ahead: i64,
     stdout_written: i64,
     stderr_written: i64,
     stdout_produced: i64,
     stderr_produced: i64,
     stdout_capped: bool,
     stderr_capped: bool,
+    /// Whether the process was given its stdin (which is kept nowhere); absent in older records: taken as given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_sent: Option<bool>,
     /// Set when the daemon gave the attempt up; its process is killed when the box returns.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     abandoned: bool,
@@ -139,12 +145,14 @@ fn read_state(attempt_dir: &str) -> Option<BoxAttemptState> {
         kind: if text("kind").as_deref() == Some("code") { SandboxKind::Code } else { SandboxKind::Shell },
         nonce: text("nonce"),
         resume_offset: count("resumeOffset"),
+        stderr_ahead: count("stderrAhead"),
         stdout_written: count("stdoutWritten"),
         stderr_written: count("stderrWritten"),
         stdout_produced: count("stdoutProduced"),
         stderr_produced: count("stderrProduced"),
         stdout_capped: is_true("stdoutCapped"),
         stderr_capped: is_true("stderrCapped"),
+        input_sent: value.get("inputSent").and_then(Value::as_bool),
         abandoned: is_true("abandoned"),
     })
 }
@@ -331,10 +339,19 @@ struct BoxAttempt {
     stdout: CappedLog,
     stderr: CappedLog,
     filter: Option<RefCell<ResultLineFilter>>,
+    /// The process's stdin, held until its stream is followed for the first time; `None` once sent, and after a restart.
+    input: RefCell<Option<String>>,
+    /// Offset of the first stdout byte the filter holds; `None` while it holds none.
+    held_start: Cell<Option<i64>>,
+    /// Stderr bytes consumed since `held_start`.
+    stderr_since_held: Cell<i64>,
+    /// Stderr bytes still to come that an earlier daemon run already logged.
+    stderr_replay: Cell<i64>,
     queue: RefCell<Promise<()>>,
     result_written: Cell<bool>,
     exit_status: RefCell<Option<BoxExit>>,
-    reattaching: Cell<bool>,
+    /// Its exec or an attach awaits the box's answer: a reconnect opens no second stream meanwhile.
+    opening: Cell<bool>,
     finishing: Cell<bool>,
     log_listeners: RefCell<Vec<LogListener>>,
     grace_timer: RefCell<Option<ClockTimer>>,
@@ -366,10 +383,14 @@ impl BoxAttempt {
             stdout: log("stdout", state.stdout_written, state.stdout_produced, state.stdout_capped),
             stderr: log("stderr", state.stderr_written, state.stderr_produced, state.stderr_capped),
             filter: state.nonce.as_deref().filter(|nonce| !nonce.is_empty()).map(|nonce| RefCell::new(ResultLineFilter::new(nonce, max_payload_bytes))),
+            input: RefCell::default(),
+            held_start: Cell::default(),
+            stderr_since_held: Cell::default(),
+            stderr_replay: Cell::new(state.stderr_ahead),
             queue: RefCell::new(Promise::resolved(())),
             result_written: Cell::default(),
             exit_status: RefCell::default(),
-            reattaching: Cell::default(),
+            opening: Cell::default(),
             finishing: Cell::default(),
             log_listeners: RefCell::default(),
             grace_timer: RefCell::default(),
@@ -412,6 +433,12 @@ impl BoxAttempt {
     /// Consume a live stream (`start_offset` = the stream's first byte).
     fn pump(self: &Rc<Self>, proc: &Rc<dyn BoxProcess>, start_offset: i64) {
         self.set_proc(Some(proc.clone()));
+        let lost = start_offset - self.offset.get();
+        if lost > 0 {
+            self.stderr_replay.set((self.stderr_replay.get() - lost).max(0));
+            let this = self.clone();
+            self.enqueue(async move { this.stderr.note(&format!("{lost} bytes of output were lost while the daemon was away.")).await });
+        }
         self.offset.set(start_offset);
         // The process holds its listeners, and the attempt the process.
         let weak = || (Rc::downgrade(self), Rc::downgrade(proc));
@@ -438,9 +465,7 @@ impl BoxAttempt {
             let streams_done = streams_done.clone();
             rt::spawn(async move {
                 streams_done.await;
-                if let Err(error) = this.finish().await {
-                    rt::tick::uncaught(&error);
-                }
+                this.finish().await;
             })
             .detach();
         });
@@ -457,19 +482,64 @@ impl BoxAttempt {
             this.warn("box sandbox stream failed", error.message().to_owned());
             this.reattach();
         });
+        self.send_input(proc);
         if let Some(signal) = self.owed_signal.get() {
             self.signal(signal);
         }
     }
 
+    /// Give the process its stdin, once `box.json` says so: a restart after that never takes it for unsent.
+    fn send_input(self: &Rc<Self>, proc: &Rc<dyn BoxProcess>) {
+        if self.input.borrow().is_none() {
+            return;
+        }
+        let (this, proc) = (self.clone(), proc.clone());
+        self.enqueue(async move {
+            let own = Rc::downgrade(&proc);
+            if this.input.borrow().is_none() || !this.runs(&own) {
+                return Ok(());
+            }
+            this.state.borrow_mut().input_sent = Some(true);
+            let saved = this.save_state().await;
+            // (A stream that ended meanwhile leaves the input for the next one.)
+            if this.runs(&own) {
+                match this.input.take() {
+                    Some(input) if !input.is_empty() => proc.stdin().end_with(input),
+                    Some(_) => proc.stdin().end(),
+                    None => {}
+                }
+            }
+            saved
+        });
+    }
+
     fn consume(self: &Rc<Self>, which: OutputStream, chunk: &Bytes) {
         self.offset.set(self.offset.get() + chunk.len() as i64);
-        let kept = match &self.filter {
-            Some(filter) if which == OutputStream::Stdout => filter.borrow_mut().push(chunk),
-            _ => chunk.clone(),
+        let length = chunk.len() as i64;
+        let kept = match (&self.filter, which) {
+            (_, OutputStream::Stderr) => {
+                let replayed = self.stderr_replay.get().min(length);
+                self.stderr_replay.set(self.stderr_replay.get() - replayed);
+                if self.held_start.get().is_some() {
+                    self.stderr_since_held.set(self.stderr_since_held.get() + length);
+                }
+                chunk.slice(replayed as usize..)
+            }
+            (Some(filter), OutputStream::Stdout) => {
+                let mut filter = filter.borrow_mut();
+                let kept = filter.push(chunk);
+                let held = filter.held() as i64;
+                // Held bytes that began in an earlier chunk keep their start: stderr may lie between them.
+                if held <= length {
+                    self.held_start.set((held > 0).then(|| self.offset.get() - held));
+                    self.stderr_since_held.set(0);
+                }
+                kept
+            }
+            (None, OutputStream::Stdout) => chunk.clone(),
         };
-        let held = self.filter.as_ref().map_or(0, |filter| filter.borrow().held() as i64);
-        let resume_offset = self.offset.get() - held;
+        let resume_offset = self.held_start.get().unwrap_or(self.offset.get());
+        let stderr_ahead = self.stderr_since_held.get() + self.stderr_replay.get();
         let bytes = self.log(which).take(kept);
         let result = self.result();
         let this = self.clone();
@@ -477,7 +547,11 @@ impl BoxAttempt {
             this.log(which).append(bytes).await?;
             // The result is on disk before the offset moves past its line: a restart then finds it.
             this.write_result(result).await?;
-            this.state.borrow_mut().resume_offset = resume_offset;
+            {
+                let mut state = this.state.borrow_mut();
+                state.resume_offset = resume_offset;
+                state.stderr_ahead = stderr_ahead;
+            }
             this.save_state().await?;
             this.report_logs();
             Ok(())
@@ -587,20 +661,28 @@ impl BoxAttempt {
 
     /// Re-establish the stream after a reconnect or a restart.
     fn reattach(self: &Rc<Self>) {
-        if self.finished() || self.proc.borrow().is_some() || self.reattaching.get() {
+        if self.finished() || self.proc.borrow().is_some() || self.opening.get() {
             return;
         }
         let Some(connection) = self.connection() else { return };
-        self.reattaching.set(true);
+        self.opening.set(true);
         let this = self.clone();
         rt::spawn(async move {
+            let mut link_lost = false;
             match this.reattach_to(&connection).await {
                 // Over since the stream is followed: another reattach may run by now.
                 Ok(true) => return,
                 Ok(false) => {}
-                Err(error) => this.warn("box sandbox reattach failed", error.to_string()),
+                Err(error) => {
+                    link_lost = is_link_lost(&error);
+                    this.warn("box sandbox reattach failed", error.to_string());
+                }
             }
-            this.reattaching.set(false);
+            this.opening.set(false);
+            // A link that is already back announced itself while this one was failing.
+            if link_lost {
+                this.reattach();
+            }
         })
         .detach();
     }
@@ -619,19 +701,26 @@ impl BoxAttempt {
             self.finish_lost().await;
             return Ok(false);
         }
-        let start = self.offset.get().max(info.buffer_start);
-        if start > self.offset.get() {
-            let lost = start - self.offset.get();
-            let this = self.clone();
-            self.enqueue(async move { this.stderr.note(&format!("{lost} bytes of output were lost while the daemon was away.")).await });
+        let unsent = info.running && self.input.borrow().is_none() && self.state.borrow().input_sent == Some(false);
+        if unsent {
+            if self.state.borrow().kind == SandboxKind::Code {
+                // Its input went with the daemon run that started it, and it would wait for it until its deadline.
+                self.abandon().await;
+                return Ok(false);
+            }
+            self.input.replace(Some(String::new()));
         }
+        let start = self.offset.get().max(info.buffer_start);
         let proc = connection.attach(&proc_id, start)?;
         let (this, running) = (self.clone(), proc.clone());
         let followed = wait_spawned(&*proc, move || {
-            this.reattaching.set(false);
+            this.opening.set(false);
             this.pump(&running, start);
         });
-        if followed.await.is_err() {
+        if let Err(error) = followed.await {
+            if is_link_lost(&error) {
+                return Err(error);
+            }
             // The box no longer has the process: what the daemon kept is all there is.
             self.finish_lost().await;
             return Ok(false);
@@ -645,9 +734,9 @@ impl BoxAttempt {
     }
 
     /// The process ended and its streams are drained: record the end like the host runner does.
-    async fn finish(self: &Rc<Self>) -> Result<()> {
+    async fn finish(self: &Rc<Self>) {
         if self.finished() || self.finishing.replace(true) {
-            return Ok(());
+            return;
         }
         let rest = self.filter.as_ref().map(|filter| filter.borrow_mut().flush()).unwrap_or_default();
         if !rest.is_empty() {
@@ -656,7 +745,6 @@ impl BoxAttempt {
         }
         let result = self.result();
         self.drain().await;
-        self.write_result(result).await?;
         let status = self.exit_status.borrow().clone().unwrap_or_default();
         let exit = SandboxExitDetail {
             code: status.code,
@@ -683,16 +771,26 @@ impl BoxAttempt {
             "stdoutCapped": exit.stdout_capped,
             "stderrCapped": exit.stderr_capped,
         });
-        self.state.borrow_mut().resume_offset = self.offset.get();
-        let _ = self.save_state().await;
-        write_json_atomic(&self.at("exit.json"), &record).await?;
+        let recorded = async {
+            self.write_result(result).await?;
+            {
+                let mut state = self.state.borrow_mut();
+                state.resume_offset = self.offset.get();
+                state.stderr_ahead = 0;
+            }
+            let _ = self.save_state().await;
+            write_json_atomic(&self.at("exit.json"), &record).await
+        };
+        if let Err(error) = recorded.await {
+            // Its end is known all the same: whoever waits is told.
+            self.warn("box sandbox exit could not be recorded", error.to_string());
+        }
         if let Some(connection) = self.connection() {
             let params = BoxProcReleaseParams { proc_id: self.proc_id() };
             rt::spawn(async move { _ = connection.request(box_methods::ProcRelease, params, BoxRequestOptions::default()).await }).detach();
         }
         let detail = self.with_result(exit).await;
         self.settle(detail);
-        Ok(())
     }
 
     /// The process is gone and left nothing to read: interrupted, as a host runner that vanished.
@@ -727,8 +825,11 @@ impl BoxAttempt {
 
     async fn with_result(&self, exit: SandboxExitDetail) -> SandboxExitDetail {
         // None for a shell block, or a code block that never reported one.
-        let stored = fs::read_file_to_string(&self.at("result.json")).await.and_then(|text| json::parse(&text));
-        SandboxExitDetail { result: stored.ok().as_ref().and_then(normalize_result), ..exit }
+        let stored = match self.result() {
+            Some(result) => Some(result),
+            None => fs::read_file_to_string(&self.at("result.json")).await.ok(),
+        };
+        SandboxExitDetail { result: parse_result(stored.and_then(|text| json::parse(&text).ok()).as_ref()), ..exit }
     }
 
     fn settle(&self, detail: SandboxExitDetail) {
@@ -739,36 +840,6 @@ impl BoxAttempt {
         }
         self.set_proc(None);
         self.done.resolve(detail);
-    }
-}
-
-/// The result shape the executors read (the host runner's `parse_result`).
-fn normalize_result(value: &Value) -> Option<SandboxResult> {
-    let record = value.as_object()?;
-    let text = |record: &Map<String, Value>, key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
-    if record.get("stop") == Some(&Value::Bool(true)) {
-        return Some(SandboxResult::Stop { reason: text(record, "reason") });
-    }
-    match record.get("ok")? {
-        Value::Bool(true) => Some(SandboxResult::Ok { value: record.get("value").cloned().unwrap_or(Value::Null) }),
-        Value::Bool(false) => {
-            let error = record.get("error").and_then(Value::as_object);
-            Some(SandboxResult::Error {
-                message: error.and_then(|error| text(error, "message")).unwrap_or_else(|| "The code block failed.".to_owned()),
-                stack: error.and_then(|error| text(error, "stack")),
-            })
-        }
-        _ => None,
-    }
-}
-
-struct RealClock;
-impl Clock for RealClock {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        rt::time::set_timeout(ms.clamp(0, i64::from(i32::MAX)), f).unref().into()
     }
 }
 
@@ -800,11 +871,6 @@ async fn box_sandbox_env(
     env.insert("ORQUESTER_WORKFLOW_ID".to_owned(), request.workflow_id.clone());
     env.insert(AGENT_LAUNCH_ENV_VAR.to_owned(), crypto::random_uuid());
     Ok(env)
-}
-
-fn clamp_memory_mb(value: Option<i64>) -> i64 {
-    let limits = &WORKFLOW_LIMITS.code_memory_mb;
-    value.map_or(limits.default, |value| value.max(limits.min).min(limits.max))
 }
 
 fn is_box_attempt(attempt_dir: &str) -> bool {
@@ -956,12 +1022,14 @@ impl BoxRunner {
             kind: request.kind,
             nonce: code.then(|| base64::encode_url(crypto::random_bytes(18))),
             resume_offset: 0,
+            stderr_ahead: 0,
             stdout_written: 0,
             stderr_written: 0,
             stdout_produced: 0,
             stderr_produced: 0,
             stdout_capped: false,
             stderr_capped: false,
+            input_sent: Some(false),
             abandoned: false,
         };
         let [stdout_size, stderr_size] = ["stdout.log", "stderr.log"].map(|name| {
@@ -994,23 +1062,34 @@ impl BoxRunner {
                 "maxOutputBytes": WORKFLOW_LIMITS.max_output_bytes,
                 "deadlineAt": json::number(deadline_at),
             }));
-            ("node", args, Some(input))
+            ("node", args, input)
         } else {
-            (if request.shell == Some(ShellKind::Sh) { "sh" } else { "bash" }, vec!["-c".to_owned(), request.source], None)
+            (if request.shell == Some(ShellKind::Sh) { "sh" } else { "bash" }, vec!["-c".to_owned(), request.source], String::new())
         };
 
         let detach = BoxDetachSpec { proc_id: state.proc_id.clone(), buffer_bytes: Some(DETACH_BUFFER_BYTES) };
         let attempt = BoxAttempt::new(&attempt_dir, state, self);
+        attempt.input.replace(Some(input));
+        attempt.opening.set(true);
         self.track(&attempt);
         let spawned = async {
             let options = BoxExecOptions { command: command.to_owned(), args, cwd: Some(cwd), env: Some(env), detach: Some(detach), ..Default::default() };
             let proc = connection.exec(options)?;
             let (following, running) = (attempt.clone(), proc.clone());
-            wait_spawned(&*proc, move || following.pump(&running, 0)).await?;
+            let listen = move || {
+                following.opening.set(false);
+                following.pump(&running, 0);
+            };
+            wait_spawned(&*proc, listen).await?;
             Ok::<_, Error>(proc)
         };
-        let proc = match spawned.await {
-            Ok(proc) => proc,
+        let pid = match spawned.await {
+            Ok(proc) => proc.pid().filter(|pid| *pid > 0),
+            // It may be running in the box: the reconnect follows it, or finds it never started.
+            Err(error) if is_link_lost(&error) => {
+                attempt.opening.set(false);
+                None
+            }
             Err(error) => {
                 self.untrack(&attempt_dir);
                 remove(&[STATE_FILE, "handle.json"]).await?;
@@ -1021,12 +1100,8 @@ impl BoxRunner {
                 });
             }
         };
-        match input {
-            Some(input) => proc.stdin().end_with(input),
-            None => proc.stdin().end(),
-        }
 
-        let handle = handle(proc.pid().filter(|pid| *pid > 0).unwrap_or(1));
+        let handle = handle(pid.unwrap_or(1));
         write_json_atomic(&at("handle.json"), &handle).await?;
         if let Some(logger) = &self.deps.logger {
             logger.debug("box sandbox attempt started", json!({ "boxId": box_id, "attemptDir": attempt_dir, "kind": request.kind.as_str() }));
@@ -1169,7 +1244,7 @@ impl SandboxRunner for BoxRunnerHandle {
 pub fn create_box_aware_sandbox_runner(host: Rc<dyn DetailedSandboxRunner>, deps: BoxSandboxDeps) -> Rc<dyn DetailedSandboxRunner> {
     let runner = Rc::new(BoxRunner {
         host,
-        clock: deps.clock.clone().unwrap_or_else(|| Rc::new(RealClock)),
+        clock: deps.clock.clone().unwrap_or_else(real_clock),
         deps,
         attempts: RefCell::default(),
         abandoned: RefCell::default(),

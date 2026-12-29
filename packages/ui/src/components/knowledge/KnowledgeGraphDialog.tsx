@@ -1,7 +1,7 @@
-// Create or edit a knowledge graph (multiple graphs spec, "Knowledge tab"): its
-// name, one-line description, the subject its entries are indexed for, and the
-// switch "Visible to chats without a profile" — and delete one after a
-// confirmation that names what goes with it and says it cannot be undone.
+// Create or edit a knowledge graph: its name, one-line description, the subject
+// its entries are indexed for, and the switch "Visible to chats without a
+// profile" — and delete one after a confirmation that names what goes with it
+// and says it cannot be undone.
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Loader2, Trash2 } from "lucide-react";
@@ -41,16 +41,18 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Bumped per opening: a request an earlier one sent neither closes nor marks this one. */
+  const opening = useRef(0);
 
   useEffect(() => {
     if (!open) return;
+    opening.current += 1;
     setForm(graph ? { name: graph.name, description: graph.description, subject: graph.subject, globalChats: graph.globalChats } : EMPTY);
     setTouched(false);
     setBusy(false);
     setError(null);
     setConfirmDelete(false);
     // The form starts over each time the dialog opens, not when the list refetches.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, graph?.id]);
 
   const invalid = graphFormError(form, graphs, graph?.id ?? null);
@@ -65,6 +67,7 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
     setTouched(true);
     if (invalid) nameRef.current?.focus();
     if (invalid || !api) return;
+    const mine = opening.current;
     setBusy(true);
     setError(null);
     const name = form.name.trim();
@@ -81,8 +84,9 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
       } else {
         await createKnowledgeGraph(api, { name, description, subject, globalChats: form.globalChats });
       }
-      onClose();
+      if (opening.current === mine) onClose();
     } catch (err) {
+      if (opening.current !== mine) return;
       setError(knowledgeErrorText(err));
       setBusy(false);
     }
@@ -91,12 +95,14 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
   const remove = async () => {
     if (!api || !graph) return;
     setConfirmDelete(false);
+    const mine = opening.current;
     setBusy(true);
     setError(null);
     try {
       await deleteKnowledgeGraph(api, graph.id);
-      onClose();
+      if (opening.current === mine) onClose();
     } catch (err) {
+      if (opening.current !== mine) return;
       setError(knowledgeErrorText(err));
       setBusy(false);
     }

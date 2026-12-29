@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/machines.ts
 //!
-//! Catalog family `machines` (tailnet machines spec 2026-11-22 §4.1.8, §4.8, §5): `list_machines`, the owner's tailnet and paired
+//! Catalog family `machines`: `list_machines`, the owner's tailnet and paired
 //! machines this chat may use, and `wake_machine`, Wake-on-LAN for one of them. Chat-only, advertised only while at least one
 //! machine is visible to agents (`session_tools/manifest.rs`).
 //!
@@ -12,29 +12,29 @@
 //! machines that are not Hidden.
 //!
 //! The daemon decides what is visible: `GET machine_routes::list` with the chat's agent principal answers only machines that are not
-//! Hidden, not the daemon's own host and not switched off for every use, with the SSH alias this chat may use right now. Nothing
+//! Hidden, not the daemon's own host and not switched off for every use, with the SSH command this chat may use right now. Nothing
 //! here filters or knows about Hidden machines.
 //!
-//! Everything goes through `DaemonApi` (D-1): this module uses types and pure contracts only.
-use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, titled_text, tool_error, unwrap};
+//! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
+use super::{chat_caller, object, own_chat_claim, unwrap};
 use orq_api_5::api_pkg::{
     MACHINE_OS_LABELS, MachineResponse, MachineState, MachineSummary, MachineVisibility, MachinesResponse, SpendFamily, ToolsetId, WakeMachineResponse,
     machine_routes,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMachineCallOptions, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::expect_ok;
+use orq_mcp_1::mcp::errors::{expect_ok, tool_error};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier,
-    ToolAnnotations, ToolArgs, ToolResultKind, ToolSpec, define_tool,
+    ToolAnnotations, ToolArgs, ToolSpec, define_tool,
 };
+use orq_mcp_tools_1::mcp::tools::boxes::UNATTENDED_WARNING;
 use rt::Result;
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set};
 use serde::Deserialize;
 use serde_json::json;
 use std::rc::Rc;
 use zod::z;
-
-const UNATTENDED_WARNING: &str = "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
 
 /// One machine as `list_machines` shows it.
 fn machine_view(machine: &MachineSummary) -> Map<String, Value> {
@@ -50,8 +50,14 @@ fn machine_view(machine: &MachineSummary) -> Map<String, Value> {
             "agent_chats_and_projects": machine.capabilities.chats,
         },
     }));
-    if let Some(alias) = json::non_empty(machine.ssh_alias.as_deref()) {
+    let block = json::non_empty(machine.create_box_block.as_deref());
+    set(&mut view, "can_create_box", block.is_none());
+    if let Some(block) = block {
+        set(&mut view, "create_box_block", block);
+    }
+    if let (Some(alias), Some(command)) = (json::non_empty(machine.ssh_alias.as_deref()), json::non_empty(machine.ssh_command.as_deref())) {
         set(&mut view, "ssh_alias", alias);
+        set(&mut view, "ssh_command", command);
     }
     set(&mut view, "can_wake", machine.wake.can_wake);
     view
@@ -72,13 +78,12 @@ fn list_machines() -> AnyOrquesterTool {
     let spec = ToolSpec {
         name: "list_machines".into(),
         title: "List the owner's machines".into(),
-        description: "The owner's own machines you may use: name, OS, state (ready, offline, asleep, not-paired, pairing), visibility, capabilities, ssh_alias (run `ssh <alias>` from bash when present) and can_wake (wake_machine turns it on). \"ask first\": using it needs the owner's approval card (create_box with provider \"byo\"); \"free use\": no card.".into(),
+        description: "The owner's own machines you may use: name, OS, state (ready, offline, asleep, not-paired, pairing), visibility, capabilities, can_create_box (whether create_box with provider \"byo\" can take it now; if not, create_box_block says why it is not), ssh_command (when present, run it from bash as it is) and can_wake (wake_machine turns it on). \"ask first\": using it needs the owner's approval card (create_box); \"free use\": no card.".into(),
         input: Default::default(),
         audiences: vec![Audience::Chat],
         toolset: ToolsetId::Machines,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: ToolArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Metadata, false));
     define_tool(OrquesterTool::new(spec, scope, run_list))
@@ -174,7 +179,6 @@ fn wake_machine() -> AnyOrquesterTool {
         toolset: ToolsetId::Machines,
         tier: Tier::Act.into(),
         annotations: ToolAnnotations { open_world_hint: Some(true), ..MUTATING },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: WakeArgs, ctx: ScopeContext| {
         let claim = own_chat_claim(&ctx, ScopeReads::Metadata, true);

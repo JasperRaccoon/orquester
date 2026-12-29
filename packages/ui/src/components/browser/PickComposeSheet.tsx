@@ -35,7 +35,7 @@ export const PickComposeSheet: React.FC<{
   // Both agent kinds are eligible targets. A chat tab is the *better* one — it
   // takes the payload as text plus structured attachments instead of a
   // bracketed paste — but a legacy agent terminal still runs until it is
-  // closed (§5.2), so it stays offered.
+  // closed, so it stays offered.
   const agents = useMemo(
     () =>
       sessions.filter(
@@ -62,7 +62,7 @@ export const PickComposeSheet: React.FC<{
   // orphaning duplicate design-pick-*.png files in the agent's upload dir.
   // Keyed per target session too: a reference is only valid for the session
   // it was uploaded to. A chat target answers the host-minted `AttachmentRef`
-  // (now with its host `path`, §7.4); a terminal target answers
+  // (now with its host `path`); a terminal target answers
   // `{path, name, size}` — `attachmentRefFromUpload` reads both.
   const uploadedRef = useRef(
     new WeakMap<
@@ -115,7 +115,7 @@ export const PickComposeSheet: React.FC<{
       if (targetIsChat) {
         // A chat tab has no pane to type into, and a design pick is not a
         // keystroke: it lands in the composer's draft as text plus structured
-        // attachments and the user still chooses when to send (§7.4).
+        // attachments and the user still chooses when to send.
         deliverToComposerDraft(targetId, { text: markdown, attachments });
         useAppStore.getState().activateTab(targetId);
       } else {

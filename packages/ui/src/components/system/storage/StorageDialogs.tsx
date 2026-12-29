@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
 import type { StorageNode } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
+import { errorText } from "../../../lib/error-text";
 import { Button, ConfirmDialog, Input, Modal } from "../../ui";
 import { Notice } from "../../settings/primitives";
 import { formatBytes } from "../system-format";
-import { errorText } from "./storage-paths";
 
 /**
  * Delete one entry of the map. Outside the workspaces root the daemon wants the

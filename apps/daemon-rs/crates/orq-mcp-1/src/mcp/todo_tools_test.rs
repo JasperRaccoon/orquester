@@ -75,10 +75,10 @@ async fn an_odd_record_hides_no_list_and_blocks_no_write() {
     assert_eq!(json::stringify(&lists[1]), json::stringify(&whole));
 
     let toggled = toggle_todo_item(&api, &workspace(), "t1", TodoItemRef::Index(1.0), None).await.unwrap();
-    assert_eq!(toggled, TodoToggleResult { id: "t1".into(), item: "a".into(), checked: true, body: String::new() });
+    assert_eq!(toggled, ToggleTodoItemResponse { id: "t1".into(), item: "a".into(), checked: true, body: String::new() });
     let patch = UpdateTodoRequest { name: Some("N".into()), body: None };
     assert_eq!(update_todo_list(&api, &workspace(), "t1", patch).await.unwrap().id, "t1");
-    assert!(delete_todo_list(&api, &workspace(), "t1").await.unwrap().deleted);
+    delete_todo_list(&api, &workspace(), "t1").await.unwrap();
     let sent = [
         (DaemonMethod::Post, "/api/todos/t1/toggle".to_string(), Some(json!({ "item": 1 }))),
         (DaemonMethod::Put, "/api/todos/t1".to_string(), Some(json!({ "name": "N" }))),

@@ -437,7 +437,7 @@ pub async fn preview_expressions(input: ExpressionPreviewInput<'_>) -> Result<Pr
         };
         let error = entry.error.as_ref().and_then(|error| {
             let message = json::get_str(error, &["message"])?;
-            Some(format!("{}: {}", error.get("kind").map_or("undefined".into(), json::string), str16::slice(message, 0, 300)))
+            Some(format!("{}: {}", error.get("kind").map_or("undefined".into(), json::string), &message[..str16::byte_index(message, 300)]))
         });
         outline_nodes.insert(state.name.clone(), WorkflowExpressionNodeOutline { status: entry.status.clone(), output, error });
     }

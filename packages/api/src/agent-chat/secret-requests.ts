@@ -1,6 +1,6 @@
 /**
- * Agent chat — secrets an agent asks the user for (`request_secret`, design
- * `2026-10-14-agent-visuals-and-session-tools-design.md` §5 "Secrets").
+ * Agent chat — secrets an agent asks
+ * the user for (`request_secret`).
  *
  * Where the value goes. The user types it into a private card in the thread
  * (`POST …/secret-requests/:requestId`, daemon-owned, never proxied to the
@@ -22,6 +22,8 @@
  * What stays: the request's name, purpose and outcome (the card's persisted
  * record, the tool row's `secretRequest` reference).
  */
+
+import { isRecord } from "@orquester/config/json";
 
 /** The session tool's bare name. */
 export const SECRET_REQUEST_TOOL_NAME = "request_secret";
@@ -114,10 +116,6 @@ export interface SecretRequestRecord {
   outcome: SecretRequestOutcome;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** True for a result object of `request_secret` (with or without its value). */
 function isSecretRequestResult(value: Record<string, unknown>): boolean {
   return isRecord(value[SECRET_REQUEST_RESULT_KEY]);
@@ -165,10 +163,11 @@ function stripString(text: string, depth: number): string {
  * `value` with every `request_secret` result's value removed, wherever it
  * sits: an object carrying {@link SECRET_REQUEST_RESULT_KEY} loses
  * {@link SECRET_REQUEST_VALUE_KEY}, a string holding such a result as JSON —
- * once or twice serialised — is rewritten without it, and a string that names
- * both keys but does not parse is replaced whole. Fails closed: past the
- * depth bound a value is replaced, never passed through. Returns `value`
- * itself (same reference) when nothing changed, so a caller can skip a copy.
+ * once or twice serialised — is rewritten without it, and a string with the
+ * shape of a result that does not parse is replaced whole, whether or not a
+ * value is in it. Fails closed: past the depth bound a value is replaced,
+ * never passed through. Returns `value` itself (same reference) when nothing
+ * changed, so a caller can skip a copy.
  */
 export function stripSecretRequestValues<T>(value: T): T {
   return strip(value, 0) as T;

@@ -1,6 +1,5 @@
 /**
- * Settings › Agent tools (unified MCP §7.6): grant wording, and the rendered page's grants with
- * Revoke all.
+ * Settings › Agent tools: grant wording, and the rendered page's grants with Revoke all.
  */
 
 import assert from "node:assert/strict";
@@ -15,7 +14,7 @@ import { describeGrant } from "./agent-tools-settings.logic";
 test("grants read as what, where and how far", () => {
   const titleOf = (id: string) => (id === "t1" ? "Plan the API" : null);
   const chat = { id: "g1", family: "workflows", scope: "chat", projectPath: "/w/acme/web", threadId: "t1", workflowIds: ["a", "b"], createdAt: "c" };
-  assert.deepEqual(describeGrant(chat, titleOf), { id: "g1", what: "Workflow changes", where: "Chat “Plan the API”", detail: "2 workflows", scope: "chat" });
+  assert.deepEqual(describeGrant(chat, titleOf), { id: "g1", what: "Workflow changes", where: "Chat “Plan the API”", detail: "2 workflows" });
   assert.equal(describeGrant(chat, titleOf, "t1").where, "This chat");
   assert.equal(describeGrant({ ...chat, threadId: "gone" }, titleOf).where, "A chat");
   const project = { id: "g2", family: "desktops", scope: "project", projectPath: "/w/acme/web", createdAt: "c" };

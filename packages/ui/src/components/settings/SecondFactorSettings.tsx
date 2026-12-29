@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Download, KeyRound, Loader2, ShieldCheck, ShieldOff, X } from "lucide-react";
-import QRCode from "qrcode";
 import {
   authErrorCodes,
   type AuthSecondFactorProof,
@@ -8,53 +7,18 @@ import {
   type AuthSecondFactorStatusResponse
 } from "@orquester/api";
 import { useApi } from "../../context/orquester-context";
-import { ApiError } from "../../lib/api-client";
+import { ApiError, apiErrorText } from "../../lib/api-client";
+import { copyText } from "../../lib/clipboard";
 import { Button, Modal, ModalCloseButton } from "../ui";
 import { CopyButton } from "../agent-chat/primitives/CopyButton";
+import { formatStamp } from "./account-link-parts";
 import { Badge, Notice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
 import { authErrorCode, ProofPrompt } from "./ProofPrompt";
+import { QrCode } from "./QrCode";
 
 const dateOf = (iso: string | null): string => {
   const date = iso ? new Date(iso) : null;
   return date && Number.isFinite(date.getTime()) ? date.toLocaleDateString() : "";
-};
-
-const timeOf = (iso: string): string => {
-  const date = new Date(iso);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : iso;
-};
-
-const errorText = (err: unknown, fallback: string): string =>
-  (err instanceof ApiError ? err.serverMessage : null) ?? fallback;
-
-/** The `otpauth://` URI as a scannable QR: black on a white quiet zone, so it reads in dark mode too. */
-const QrImage: React.FC<{ value: string }> = ({ value }) => {
-  const [svg, setSvg] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    setSvg(null);
-    QRCode.toString(value, { type: "svg", margin: 4, errorCorrectionLevel: "M", color: { dark: "#000000", light: "#ffffff" } })
-      .then((out) => {
-        if (active) setSvg(out);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [value]);
-  return (
-    <div className="mx-auto flex h-48 w-48 shrink-0 items-center justify-center rounded-lg bg-white">
-      {svg ? (
-        <img
-          alt="QR code to scan with your authenticator app"
-          src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
-          className="h-full w-full [image-rendering:pixelated]"
-        />
-      ) : (
-        <Loader2 size={18} className="animate-spin text-neutral-500" />
-      )}
-    </div>
-  );
 };
 
 const downloadCodes = (codes: string[]) => {
@@ -80,12 +44,7 @@ const downloadCodes = (codes: string[]) => {
 /** The new recovery codes, shown once: copy, download, then confirm they are kept. */
 const RecoveryCodes: React.FC<{ codes: string[]; onDone: () => void }> = ({ codes, onDone }) => {
   const [copied, setCopied] = useState(false);
-  const copyAll = () => {
-    navigator.clipboard
-      ?.writeText(codes.join("\n"))
-      .then(() => setCopied(true))
-      .catch(() => undefined);
-  };
+  const copyAll = () => void copyText(codes.join("\n")).then(setCopied);
   return (
     <div className="space-y-3">
       <p className="text-pretty text-xs leading-relaxed text-neutral-400">
@@ -210,7 +169,9 @@ const SetupDialog: React.FC<{
           <p className="text-pretty text-xs leading-relaxed text-neutral-400">
             Scan this with your authenticator app (1Password, Google Authenticator, Authy…).
           </p>
-          <QrImage value={step.setup.otpauthUri} />
+          <div className="flex justify-center">
+            <QrCode value={step.setup.otpauthUri} label="QR code to scan with your authenticator app" size={192} border={4} />
+          </div>
           <div className="space-y-1">
             <p className="text-xs text-neutral-400">Can't scan? Enter this key</p>
             <div className="flex items-start gap-2 rounded-lg bg-neutral-950 px-3 py-1.5">
@@ -330,7 +291,7 @@ export const SecondFactorSettings: React.FC<{
       setError(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) setUnsupported(true);
-      else setError(errorText(err, "Could not load two-step sign-in."));
+      else setError(apiErrorText(err, "Could not load two-step sign-in."));
     }
   }, [api]);
 
@@ -352,7 +313,7 @@ export const SecondFactorSettings: React.FC<{
       setDialog({ kind: "setup", initial: { kind: "scan", setup: await api.setupSecondFactor() } });
     } catch (err) {
       if (authErrorCode(err) === authErrorCodes.secondFactorEnabled) void reload();
-      else setError(errorText(err, "Could not start setup."));
+      else setError(apiErrorText(err, "Could not start setup."));
     } finally {
       setStarting(false);
     }
@@ -363,7 +324,7 @@ export const SecondFactorSettings: React.FC<{
       await api.dismissSecondFactorAlert();
       setStatus((s) => (s ? { ...s, lastFailedChallenge: null } : s));
     } catch (err) {
-      setError(errorText(err, "Could not dismiss the warning."));
+      setError(apiErrorText(err, "Could not dismiss the warning."));
     }
   };
 
@@ -396,7 +357,7 @@ export const SecondFactorSettings: React.FC<{
             }
           >
             <p>
-              Someone entered your password from <span className="font-mono">{alert.ip}</span> at {timeOf(alert.at)} but
+              Someone entered your password from <span className="font-mono">{alert.ip}</span> at {formatStamp(alert.at)} but
               not a valid code. Change your password.
             </p>
           </Notice>

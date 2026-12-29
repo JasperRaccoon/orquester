@@ -20,9 +20,6 @@ pub(crate) fn too_deep() -> Error {
 pub(crate) fn mixed_bigint() -> Error {
     Error::type_error("Cannot mix BigInt and other types, use explicit conversions")
 }
-pub(crate) fn undefined_read(property: &str) -> Error {
-    Error::type_error(format!("Cannot read properties of undefined (reading '{property}')"))
-}
 pub(crate) fn null_read(property: &str) -> Error {
     Error::type_error(format!("Cannot read properties of null (reading '{property}')"))
 }

@@ -135,7 +135,7 @@ async fn a_loop_never_holds_a_deploy() {
     assert_eq!(readings, expected.map(|(row, live)| (row.to_owned(), live)));
 }
 
-// 30: `/goal`, the thread's goal (goals §6.3), never a roster row
+// 30: `/goal`, the thread's goal, never a roster row
 
 /// 30 the goal is the thread's goal: set, stopped by its budget, cleared by /goal clear
 #[rt::test]

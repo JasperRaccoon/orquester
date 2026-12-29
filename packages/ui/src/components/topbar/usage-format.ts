@@ -92,13 +92,8 @@ export function usageLevel(pct: number): UsageLevel {
 }
 
 /**
- * Progress-bar fill color, green → yellow → orange → red by usage level.
- *
- * A four-step ramp, not four semantic colours: the middle two have no
- * danger/warn/ok/info meaning of their own, so the ramp lives as its own
- * per-mode variable set (`--usage-*` in styles/globals.css) rather than being
- * folded into the semantic scale. Dark keeps the original literals exactly;
- * light darkens each step so a label at that colour still reads on white.
+ * Progress-bar fill, green to red by usage level. Its own ramp (`--usage-*` in
+ * styles/globals.css): the middle steps have no danger/warn/ok meaning.
  */
 export function barClass(pct: number): string {
   switch (usageLevel(pct)) {
@@ -113,34 +108,11 @@ export function barClass(pct: number): string {
   }
 }
 
-/** Chip gauge icon color, same green → yellow → orange → red ramp (text-*). */
-export function gaugeClass(pct: number): string {
-  switch (usageLevel(pct)) {
-    case "critical":
-      return "text-[color:var(--usage-crit)]";
-    case "high":
-      return "text-[color:var(--usage-high)]";
-    case "moderate":
-      return "text-[color:var(--usage-med)]";
-    default:
-      return "text-[color:var(--usage-ok)]";
-  }
-}
-
 /** Minutes since an ISO timestamp (Infinity when absent/unparseable). */
 export function minutesSince(asOf: string | undefined, now: number): number {
   if (!asOf) return Infinity;
   const t = Date.parse(asOf);
   return Number.isNaN(t) ? Infinity : Math.max(0, (now - t) / 60_000);
-}
-
-/** Human "as of" age: "just now" / "Xm ago" / "Xh ago" ("" when absent). */
-export function formatAgo(asOf: string | undefined, now: number): string {
-  const m = minutesSince(asOf, now);
-  if (!Number.isFinite(m)) return "";
-  if (m < 1) return "just now";
-  if (m < 60) return `${Math.floor(m)}m ago`;
-  return `${Math.floor(m / 60)}h ago`;
 }
 
 export function formatClock(iso: string): string {
@@ -225,7 +197,6 @@ export interface NormalizedUsageWindow {
   label: string;
   /** Spelled-out label for the wider cards. */
   longLabel: string;
-  period: "rolling" | "weekly";
   unit: UsageUnit;
   percent: number;
   used?: number;
@@ -273,19 +244,19 @@ export function normalizeUsageWindows(
   // it last would let a future field silently clobber the presentation ones.
   if (src.session) {
     const durationMins = windowDuration(agentId, src.session, SESSION_MINS);
-    out.push({ ...src.session, id: "session", label: "5h", longLabel: "Session (5h)", period: "rolling", unit, durationMins });
+    out.push({ ...src.session, id: "session", label: "5h", longLabel: "Session (5h)", unit, durationMins });
   }
   if (src.weekly) {
     // "Current period", not "This week": Grok's pool is a billing period and
     // Codex's weekly window is longer than 7 days for some plans.
     const durationMins = windowDuration(agentId, src.weekly, WEEK_MINS);
-    out.push({ ...src.weekly, id: "weekly", label: "Week", longLabel: "Current period", period: "weekly", unit, durationMins });
+    out.push({ ...src.weekly, id: "weekly", label: "Week", longLabel: "Current period", unit, durationMins });
   }
   // Model-scoped weekly caps (Claude's Fable bar) render after the shared pool,
   // labeled with the provider's own model name.
   for (const w of src.scopedWindows ?? []) {
     const durationMins = windowDuration(agentId, w, WEEK_MINS);
-    out.push({ ...w, id: `scoped:${w.label}`, label: w.label, longLabel: `${w.label} (week)`, period: "weekly", unit, durationMins });
+    out.push({ ...w, id: `scoped:${w.label}`, label: w.label, longLabel: `${w.label} (week)`, unit, durationMins });
   }
   return out;
 }
@@ -294,7 +265,7 @@ export function normalizeUsageWindows(
 
 /**
  * Merge an `account.rate-limits.updated` payload onto the windows already held
- * for one agent (spec §7.7).
+ * for one agent.
  *
  * **Sparse by contract** (`ProviderUsageLimitsUpdate`): windows merge *by id*
  * and an omitted window is unchanged, never cleared — a provider that reports
@@ -317,14 +288,6 @@ export function mergeProviderUsageWindows(
   }
   return merged;
 }
-
-/** Window-kind → the display period the usage cards render with. */
-const PROVIDER_WINDOW_PERIOD: Record<ProviderUsageWindow["kind"], "rolling" | "weekly"> = {
-  session: "rolling",
-  weekly: "weekly",
-  monthly: "weekly",
-  other: "rolling"
-};
 
 /**
  * Project a provider's own rate-limit windows into the presentation shape the
@@ -352,7 +315,6 @@ export function providerWindowsToNormalized(
       id: `provider:${w.id}`,
       label: w.label,
       longLabel: w.label,
-      period: PROVIDER_WINDOW_PERIOD[w.kind] ?? "rolling",
       unit,
       percent: Math.max(0, Math.min(100, w.usedPercent)),
       resetsAt: w.resetsAt,
@@ -360,16 +322,6 @@ export function providerWindowsToNormalized(
     });
   }
   return out;
-}
-
-/** 84_812_345 → "84.8M", 137_333 → "137k", 616 → "616". */
-export function compactCount(n: number): string {
-  const fmt = (v: number) => (v >= 100 ? String(Math.round(v)) : v.toFixed(1).replace(/\.0$/, ""));
-  if (!Number.isFinite(n)) return "—";
-  if (n >= 1_000_000_000) return `${fmt(n / 1_000_000_000)}B`;
-  if (n >= 1_000_000) return `${fmt(n / 1_000_000)}M`;
-  if (n >= 1_000) return `${fmt(n / 1_000)}k`;
-  return String(n);
 }
 
 /** Exact, locale-grouped count for capacity readouts ("1,000"). */

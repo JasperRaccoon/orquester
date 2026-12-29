@@ -1,6 +1,6 @@
 /**
- * Secret files — the built-in "Secret files" plugin (spec
- * docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md).
+ * Secret files — the built-in
+ * "Secret files" plugin.
  *
  * One **vault** per repo per workspace, identified by `(workspace, repoKey)`,
  * holds the source-of-truth copy of the repo's secret files (gitignored `.env`
@@ -21,8 +21,6 @@
 export const SECRET_FILE_MAX_BYTES = 1024 * 1024;
 /** Managed files per vault. */
 export const SECRET_FILES_MAX_PER_VAULT = 50;
-/** A managed path, in UTF-16 units. */
-export const SECRET_FILE_PATH_MAX = 512;
 /** Vault versions kept per file (current + history), for manual recovery only. */
 export const SECRET_FILE_HISTORY_MAX = 10;
 
@@ -34,7 +32,7 @@ export const SECRET_FILE_TEMPLATE_SUFFIXES = [".example", ".sample", ".template"
 // ---------------------------------------------------------------------------
 
 /**
- * One managed file in one clone (spec §4):
+ * One managed file in one clone:
  * - `synced` — the clone's copy is the vault's current version.
  * - `missing` — the clone never had it; the daemon copies it in (when its parent dir exists).
  * - `missing-dir` — missing, and its parent directory doesn't exist in this clone; flagged, nothing created.
@@ -332,25 +330,7 @@ export type SecretFilesChangedPayload =
 // Shared rules
 // ---------------------------------------------------------------------------
 
-/**
- * Why `path` is not a managed-file path, or null when it is one: relative to
- * the clone root, `/`-separated, no empty / `.` / `..` segments, no backslash,
- * no control characters, no `.git` segment (any case), at most {@link SECRET_FILE_PATH_MAX}.
- * (Symlinks and containment are checked on disk by the daemon.)
- */
-export function secretFilePathProblem(path: unknown): string | null {
-  if (typeof path !== "string" || path.length === 0) return "The path is empty.";
-  if (path.length > SECRET_FILE_PATH_MAX) return "The path is too long.";
-  if (/[\u0000-\u001f\u007f]/.test(path)) return "The path may not contain control characters.";
-  if (path.includes("\\")) return "Use / to separate folders.";
-  if (path.startsWith("/") || /^[a-z]:/i.test(path)) return "The path must be relative to the project folder.";
-  const segments = path.split("/");
-  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
-    return "The path may not contain empty, '.' or '..' parts.";
-  }
-  if (segments.some((segment) => segment.toLowerCase() === ".git")) return "Files inside .git can't be managed.";
-  return null;
-}
+export { SECRET_FILE_PATH_MAX, secretFilePathProblem } from "@orquester/config";
 
 /**
  * Folders agent tools keep their own checkouts and state in — Claude Code's

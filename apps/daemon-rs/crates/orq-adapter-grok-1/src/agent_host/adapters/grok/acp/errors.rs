@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/errors.ts
 //!
-//! ACP client: the JSON-RPC error taxonomy (spec §4.5 Grok, §10). Ported from T3 Code (MIT): `packages/effect-acp/src/errors.ts`.
+//! ACP client: the JSON-RPC error taxonomy. Ported from T3 Code (MIT): `packages/effect-acp/src/errors.ts`.
 //!
 //! Two rules the captures make load-bearing (`apps/daemon/test/fixtures/grok/13-errors-and-rpcs.ndjson`):
 //! - **Never classify by code alone.** Grok answers `-32602 "Invalid params"` for a bad model id AND for an unknown session id,
@@ -9,7 +9,7 @@
 //! - **`-32601 Method not found` carries no `data`** and never names the offending method, so the caller has to remember what it
 //!   sent.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountFailureReason, RuntimeErrorClass};
-use rt::{Error, ErrorClass, str16};
+use rt::{Error, ErrorClass};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -68,7 +68,7 @@ pub struct AcpRpcError {
     /// The method we called, which the agent's message never names.
     pub method: String,
     /// The peer's own `message`, undecorated. The error's message additionally carries the method and the data for a human;
-    /// re-sending THAT over the wire produced `"boom: Invalid params (bad)"` plus a duplicated `data` (R4 #15).
+    /// re-sending THAT over the wire produced `"boom: Invalid params (bad)"` plus a duplicated `data`.
     pub wire_message: String,
 }
 
@@ -136,38 +136,10 @@ impl ErrorClass for AcpTransportClosedError {
     }
 }
 
-/// A line arrived that is not a JSON-RPC frame. Surfaced, never swallowed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AcpProtocolError {
-    pub message: String,
-    /// Bounded: a malformed line can be a whole file's worth of bytes.
-    pub line: String,
-}
-
-impl AcpProtocolError {
-    /// `new AcpProtocolError(message, line)`: keeps the line's first 512 characters.
-    pub fn new(message: impl Into<String>, line: &str) -> Self {
-        let line = if str16::len(line) > 512 { format!("{}…", str16::slice(line, 0, 512)) } else { line.to_owned() };
-        Self { message: message.into(), line }
-    }
-}
-
-impl ErrorClass for AcpProtocolError {
-    fn name(&self) -> Cow<'static, str> {
-        "AcpProtocolError".into()
-    }
-    fn message(&self) -> String {
-        self.message.clone()
-    }
-    fn props(&self) -> Map<String, Value> {
-        [("line".to_owned(), self.line.clone().into())].into_iter().collect()
-    }
-}
-
-/// The §4.2 `runtime.error` class for a failure that reached the adapter: `ProviderError`, `TransportError`, `ValidationError`
+/// The `runtime.error` class for a failure that reached the adapter: `ProviderError`, `TransportError`, `ValidationError`
 /// or `Unknown`.
 pub fn classify_acp_error(error: &Error) -> RuntimeErrorClass {
-    if error.is::<AcpTransportClosedError>() || error.is::<AcpProtocolError>() {
+    if error.is::<AcpTransportClosedError>() {
         return RuntimeErrorClass::TransportError;
     }
     match error.downcast_ref::<AcpRpcError>() {
@@ -177,7 +149,7 @@ pub fn classify_acp_error(error: &Error) -> RuntimeErrorClass {
     }
 }
 
-/// The account failure an RPC error names (workflows §5.4). By its CODE first (T3's typed rate-limit code is a usage limit, ACP's
+/// The account failure an RPC error names. By its CODE first (T3's typed rate-limit code is a usage limit, ACP's
 /// authentication-required code a refused login) and, since CLI 1.0.34 produces neither code in any capture, by the CLI's own
 /// wording of a refused login or an exhausted quota on the error's message or data. Only an [`AcpRpcError`] is read this way, the
 /// answer to OUR request, never stderr, where a failing MCP server prints its own `AuthRequired` / 401 lines (fixtures README
@@ -210,8 +182,8 @@ fn grok_auth_failure_text(text: &str) -> bool {
         || rt::re!(r#"\brun [`'"]?grok login\b"#, "i").test(text)
 }
 
-/// The words of an exhausted quota on an RPC error: xAI's `…-usage-exhausted` 429 (the model proxy's accepted risk, AGENTS.md), a
-/// bare 429 / "too many requests", or a rate / usage limit.
+/// The words of an exhausted quota on an RPC error: xAI's `…-usage-exhausted` 429, a bare 429 / "too many
+/// requests", or a rate / usage limit.
 fn grok_usage_limit_text(text: &str) -> bool {
     rt::re!(r"usage[-_ ]exhausted", "i").test(text)
         || rt::re!(r"\b429\b", "").test(text)

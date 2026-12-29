@@ -23,7 +23,7 @@ function record(nodes: unknown[]): Record<string, unknown> {
 
 const BASE = { prompt: { kind: "text", text: "Fix it" }, chain: [{ agent: "claude", model: "default" }] };
 
-test("agent block profileId (Agent Profiles §5.5): kept by id, absent = Global, unknown fields survive", () => {
+test("agent block profileId: kept by id, absent = Global, unknown fields survive", () => {
   const withProfile = agentConfigSchema.parse({ ...BASE, profileId: "prof-1", futureField: { a: 1 } });
   assert.equal(withProfile.profileId, "prof-1");
   assert.deepEqual((withProfile as Record<string, unknown>).futureField, { a: 1 });
@@ -44,10 +44,10 @@ test("agent block profileId: a blank or non-string id fails the block, so the re
 });
 
 // ---------------------------------------------------------------------------
-// Typed inputs, outcomes, gates and loops (spec 2026-11-10)
+// Typed inputs, outcomes, gates and loops
 // ---------------------------------------------------------------------------
 
-test("manual trigger inputs (§4.1): typed declarations parse in order; absent = untyped, as before", () => {
+test("manual trigger inputs: typed declarations parse in order; absent = untyped, as before", () => {
   const config = triggerManualConfigSchema.parse({
     inputExample: '{"env":"stg"}',
     inputs: [
@@ -69,7 +69,7 @@ test("manual trigger inputs: a bad name or type fails the shape", () => {
   assert.equal(workflowInputDeclSchema.safeParse({ name: "env", type: "string", default: { a: 1 } }).success, false);
 });
 
-test("agent outcomes and outputs (§5.1): parse, keep unknown fields, absent on old blocks", () => {
+test("agent outcomes and outputs: parse, keep unknown fields, absent on old blocks", () => {
   const config = agentConfigSchema.parse({
     ...BASE,
     outcomes: [{ id: "approved", label: "Approved", description: "Ready to merge" }, { id: "changes_requested", x: 1 }],
@@ -85,7 +85,7 @@ test("agent outcomes and outputs (§5.1): parse, keep unknown fields, absent on 
   assert.equal(agentConfigSchema.safeParse({ ...BASE, outputs: [{ name: "x", type: "date" }] }).success, false);
 });
 
-test("gate config (§6.1): defaults decider human, comment none, agent-phase maxMinutes 60", () => {
+test("gate config: defaults decider human, comment none, agent-phase maxMinutes 60", () => {
   const gate = gateConfigSchema.parse({ question: "Ship?", choices: [{ id: "approve", label: "Approve" }, { id: "reject", label: "Reject", color: "danger", comment: "optional" }] });
   assert.deepEqual(gate.decider, { kind: "human" });
   assert.equal(gate.choices[0]!.comment, "none");
@@ -109,7 +109,7 @@ test("gate config (§6.1): defaults decider human, comment none, agent-phase max
   assert.equal(node.type, "gate");
 });
 
-test("handle pattern (§5.1): widened to outcome:<id> and choice:<id>, old handles unchanged", () => {
+test("handle pattern: widened to outcome:<id> and choice:<id>, old handles unchanged", () => {
   for (const handle of ["success", "error", "true", "false", "default", "case:0", "case:12", "outcome:approved", "choice:reject", "outcome:a_1"]) {
     assert.equal(WORKFLOW_HANDLE_PATTERN.test(handle), true, handle);
   }
@@ -118,7 +118,7 @@ test("handle pattern (§5.1): widened to outcome:<id> and choice:<id>, old handl
   }
 });
 
-test("loop edges (§7.1): maxLoops 1–20, session defaults to continue, unknown fields kept", () => {
+test("loop edges: maxLoops 1–20, session defaults to continue, unknown fields kept", () => {
   const edge = workflowEdgeSchema.parse({ id: "e", source: "a", sourceHandle: "outcome:changes", target: "b", loop: { maxLoops: 3, extra: 1 } });
   assert.deepEqual(edge.loop && { maxLoops: edge.loop.maxLoops, session: edge.loop.session }, { maxLoops: 3, session: "continue" });
   assert.equal((edge.loop as Record<string, unknown>).extra, 1);

@@ -1,9 +1,9 @@
-// Catalog family module `sessions` (Sessions: reads and lifecycle) — owned by plan Task 7 (unified MCP, Wave 3):
-// list_sessions, get_session, read_transcript, get_turn_diff, update_session, control_session (unified MCP design
-// 2026-10-15 §4 rows 4–6, 8, 11, 12; §4.1; §5; §13 a–c). `create_session` is the conversation family's (`messages.ts`).
+// Catalog family module `sessions` (Sessions: reads and lifecycle) (unified MCP):
+// list_sessions, get_session, read_transcript, get_turn_diff, update_session, control_session.
+// `create_session` is the conversation family's (`messages.ts`).
 //
-// The scope claim of a session-addressed call, content rights (§5.2, §13 a), the chat result frame (§4.3) and the
-// boundary cards (§7.1) are shared with every session-addressed family (`./session-access.ts`).
+// The scope claim of a session-addressed call, content rights, the chat result frame and the
+// boundary cards are shared with every session-addressed family (`./session-access.ts`).
 import { z } from "zod";
 import { SYSTEM_ACCOUNT_ID, type SessionLineageResponse, type SessionSummary } from "@orquester/api";
 import {
@@ -13,6 +13,8 @@ import {
   RUNTIME_MODES,
   startedTurns,
   UNTRUSTED_NOTICE,
+  type AgentChatCommandName,
+  type CheckpointFile,
   type ModelSelection,
   type RuntimeMode,
   type StartedTurn,
@@ -21,6 +23,7 @@ import {
   type ThreadSnapshotPayload,
   type TurnDiffResponse
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import { canonicalProject, resolveProject } from "../addressing.ts";
 import { ACCOUNT_SPEND, boxAccountCard, exposedBox, requireBoxAccountCard, type BoxAccountExposure } from "./boxes.ts";
 import { findAgent, loadAgents, resolveModelSelection, validateAccountId, type ResolvedSelection } from "../agents.ts";
@@ -42,28 +45,29 @@ import { findSession, listSessions, readThread, readThreadHead, requireChatSessi
 import { fitJsonBytes, jsonBytes, MAX_RESULT_BYTES, resultBytes, toSafeToolError } from "../result.ts";
 import { transcriptEntries, transcriptRange, type TranscriptResult } from "../transcript.ts";
 import { buildViewContext, chatDetail, CONTENT_OMITTED_HINT, detailWithoutContent, fitDetail, rowWithoutContent, sessionDetail, sessionView, type SessionDetail } from "../views.ts";
+import { remainingFrom, SessionEvents } from "../wait.ts";
 import { byAttention, canonicalProjects, chatFrame, chatNotice, chatThreadRef, hasContentRights, projectCard, sessionAmongTabs, sessionCard, sessionClaim } from "./session-access.ts";
 
-/** The most running tabs a project may hold before a tool opens another (`create_session`, `fork_session`; spec §5.6). */
+/** The most running tabs a project may hold before a tool opens another (`create_session`, `fork_session`). */
 export const MAX_RUNNING_SESSIONS_PER_PROJECT = 24;
 /** A permission mode, as create_session and update_session take it (also the session tools' thread_create / delegate_task). */
 export const runtimeModeSchema = z.enum(RUNTIME_MODES as unknown as [RuntimeMode, ...RuntimeMode[]]);
 /** Model options by id, as create_session and update_session take them (also the session tools' thread_create / delegate_task). */
 export const optionsSchema = z.record(z.union([z.string(), z.boolean()])).describe("By id, e.g. {\"effort\":\"high\"}; `effort` works for every agent.");
-/** The session a call names (§9.5: shared field texts stay short). */
+/** The session a call names (shared field texts stay short). */
 export const sessionIdField = z.string().min(1).describe("The session id (list_sessions).");
 
 // ---------------------------------------------------------------------------
 // Turn and goal state (shared by update_session and control_session)
 // ---------------------------------------------------------------------------
 
+/** What these checks read of a thread: its head or its whole snapshot alike. */
+type ThreadState = Pick<ThreadSnapshotPayload, "head" | "goal" | "pending">;
+
 /**
  * A turn is starting or running. The summary can trail the host by a beat, so the thread head just
  * read counts too — the fields the host's own `identitySwitchRefusal` reads.
  */
-/** What these checks read of a thread: its head or its whole snapshot alike. */
-type ThreadState = Pick<ThreadSnapshotPayload, "head" | "goal" | "pending">;
-
 function isTurnActive(s: SessionSummary, snap: ThreadState): boolean {
   if (s.chatSessionStatus === "starting" || s.chatSessionStatus === "running" || s.latestTurn?.state === "running" || s.latestTurn?.state === "pending") return true;
   const { status, activeTurnId } = snap.head.session;
@@ -71,7 +75,7 @@ function isTurnActive(s: SessionSummary, snap: ThreadState): boolean {
 }
 
 /**
- * The goal continues (goals §4.7): the summary's `continuing` — the host's own predicate, grace included — while the
+ * The goal continues: the summary's `continuing` — the host's own predicate, grace included — while the
  * thread just read still holds the goal `active`. The summary trails the host by up to one poll (right after a
  * `/goal pause` it can still say continuing), and the host reports a goal continuing only while it is active — or while
  * an Orquester update holds it ({@link goalHeldForUpdate}).
@@ -81,7 +85,7 @@ function goalContinuing(s: SessionSummary, snap: ThreadState): boolean {
 }
 
 /**
- * Goals §5.7: an Orquester update holds the goal — paused between two of its turns, and set going again by the agent
+ * An Orquester update holds the goal — paused between two of its turns, and set going again by the agent
  * host itself once it has restarted. The host reports it `paused` and continuing, and the thread just read holds it
  * `paused`: the GUI's "paused for update" (`isGoalHeldForUpdate`).
  */
@@ -91,11 +95,11 @@ function goalHeldForUpdate(s: SessionSummary, snap: ThreadState): boolean {
 
 /** The GUI's `canSwitchChatAccount` / the host's `identitySwitchRefusal`; the host stays authoritative. */
 function switchRefusal(s: SessionSummary, snap: ThreadState): string | null {
-  // Goals §5.7: the host refuses the switch while it holds the goal, which it will set going again by itself — and
+  // The host refuses the switch while it holds the goal, which it will set going again by itself — and
   // then it continues, and is refused anyway: waiting never opens the switch. Any `/goal` but `status` takes the goal
   // back from the hold and leaves it paused, and a paused goal may switch (the host's `GOAL_HELD_SWITCH_REFUSAL`).
   if (goalHeldForUpdate(s, snap)) return "The goal is held for an Orquester update and resumes by itself once the agent host has restarted, when it continues again. Take it back first — send_message \"/goal pause\" keeps it paused — then switch accounts.";
-  // Goals §5.5, ahead of the turn check as on the host: between a continuing goal's turns idle never comes, so "wait for
+  // Ahead of the turn check as on the host: between a continuing goal's turns idle never comes, so "wait for
   // the turn" is advice that never comes true — and a switch let through between two of them would be the host's 409
   // only after the other fields were written. A `/goal pause` only stops the NEXT turn; an interrupt stops both.
   if (goalContinuing(s, snap)) return "Pause the goal before switching accounts: control_session {action: \"interrupt\"} pauses it and stops the running turn (or send_message \"/goal pause\", then let the turn finish).";
@@ -113,7 +117,7 @@ function sameSelection(a: ResolvedSelection, b: ModelSelection): boolean {
 /** An error's detail as fields to merge into ours: an object's own fields; anything else rides as `cause`. */
 function detailFields(detail: unknown): Record<string, unknown> {
   if (detail === undefined) return {};
-  return detail !== null && typeof detail === "object" && !Array.isArray(detail) ? { ...(detail as Record<string, unknown>) } : { cause: detail };
+  return isRecord(detail) ? { ...detail } : { cause: detail };
 }
 
 // ---------------------------------------------------------------------------
@@ -137,14 +141,13 @@ const listSessionsTool = defineTool({
   async scope(args, ctx) {
     const claim: ScopeClaim = { projects: [], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] };
     const { caller } = ctx;
-    // "all" is narrowed in run, never carded (a fan-out over unknown projects cannot be judged on one card, §13 b).
+    // "all" is narrowed in run, never carded (a fan-out over unknown projects cannot be judged on one card).
     if (caller.kind !== "thread" || args.project === "all") return claim;
     if (args.project === undefined) return { ...claim, projects: caller.projectPath ? [caller.projectPath] : [] };
     return { ...claim, projects: [(await resolveProject(ctx.api, args.project, ctx.caller)).path] };
   },
   approval: (args, ctx) => projectCard(ctx, args.project ?? "", "list the chats of"),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const all = args.project === "all";
     // `!== undefined`, as wait_for_session tests it: an empty project is refused by resolveProject, never "every project".
@@ -158,8 +161,8 @@ const listSessionsTool = defineTool({
       const projectOf = (s: SessionSummary) => projects.get(s.projectPath) ?? null;
       const self = (s: SessionSummary) => s.id === caller.threadId;
       if (all && caller.runtimeMode !== "full-access") {
-        // Below Full access another workspace's metadata needs a card (§5.2, ruling S13): "all" is this workspace's —
-        // and the chats this chat created, wherever they are: they are its own work (§13 c).
+        // Below Full access another workspace's metadata needs a card: "all" is this workspace's —
+        // and the chats this chat created, wherever they are: they are its own work.
         const ownChild = (s: SessionSummary) => s.lineage?.parentThreadId === caller.threadId && s.lineage.agentCreated === true;
         const inWorkspace = (s: SessionSummary) => self(s) || ownChild(s) || (caller.projectPath !== "" && caller.workspace !== "" && projectOf(s)?.workspace === caller.workspace);
         // Counted: the projects with chat tabs left out (a project with only terminals is no chat the caller misses).
@@ -190,7 +193,7 @@ const listSessionsTool = defineTool({
       if (caller.kind !== "thread") return row;
       const own = s.id === caller.threadId ? { ...row, self: true } : row;
       if (readable(s)) {
-        // A goal's objective is another chat's words (§4.3): the list then opens with the notice.
+        // A goal's objective is another chat's words: the list then opens with the notice.
         if (s.id !== caller.threadId && row.chat?.goal) othersWords = true;
         return own;
       }
@@ -226,7 +229,6 @@ const getSession = defineTool({
   scope: (args, ctx) => sessionClaim(ctx, args.sessionId, { reads: "metadata", writes: false, self: "allow" }),
   approval: (args, ctx) => sessionCard(ctx, args.sessionId, "read the status of"),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const { summary, sessions } = await sessionAmongTabs(api, args.sessionId);
     const ref = chatThreadRef(caller, sessions, summary);
@@ -250,7 +252,7 @@ const getSession = defineTool({
     const pendingDeliveries = readable ? lineage.pendingMerges : lineage.pendingMerges.map(({ preview: _preview, error: _error, ...rest }) => rest);
     // The detail gets what the result leaves beside the lineage (ok()'s cap less a margin for the frame).
     let detail: SessionDetail = fitDetail(sessionDetail(summary, snap, view), MAX_RESULT_BYTES - 1_000 - resultBytes({ lineageView, pendingDeliveries }));
-    // §8.5: a delegate's final reply IS its task's result, once the turn that produced it settled.
+    // A delegate's final reply IS its task's result, once the turn that produced it settled.
     let result: Record<string, unknown> | undefined;
     if (summary.lineage?.relation === "delegate" && detail.lastReply && !isTurnActive(summary, snap)) {
       const { lastReply, ...rest } = detail;
@@ -301,7 +303,7 @@ function beforeTurnRefusal(turnCount: number): string {
 
 interface TranscriptArgs { sessionId: string; turns: number; beforeTurn?: number; agentId?: string; include: ("reasoning" | "tools" | "activity")[]; maxChars: number }
 
-/** The transcript as read_transcript has always answered it (the pre-catalog tool, moved here from `messages.ts`). */
+/** The transcript within `maxChars`, before the chat frame. */
 async function readTranscriptRecord(api: DaemonApi, args: TranscriptArgs): Promise<Record<string, unknown>> {
   await requireChatSession(api, args.sessionId);
   const snap = await readThread(api, args.sessionId);
@@ -346,7 +348,6 @@ const readTranscript = defineTool({
   scope: (args, ctx) => sessionClaim(ctx, args.sessionId, { reads: "content", writes: false, self: "allow" }),
   approval: (args, ctx) => sessionCard(ctx, args.sessionId, "read the transcript of", [{ label: "Turns", value: args.beforeTurn !== undefined ? `${args.turns} before turn ${args.beforeTurn}` : `the latest ${args.turns}` }]),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     if (caller.kind !== "thread") return readTranscriptRecord(api, args);
     const { summary, sessions } = await sessionAmongTabs(api, args.sessionId);
@@ -369,8 +370,8 @@ const readTranscript = defineTool({
 const MIN_DIFF_FILES_BYTES = 20_000;
 
 /** A checkpoint's changed files: the head whose JSON fits `budget` bytes, and how many were left out. */
-function fitFiles(files: readonly { path: string; additions: number; deletions: number }[], budget: number): { files: { path: string; additions: number; deletions: number }[]; omitted: number } {
-  const kept: { path: string; additions: number; deletions: number }[] = [];
+function fitFiles(files: readonly CheckpointFile[], budget: number): { files: CheckpointFile[]; omitted: number } {
+  const kept: CheckpointFile[] = [];
   let used = 2; // the brackets
   for (const f of files) {
     const row = { path: f.path, additions: f.additions, deletions: f.deletions };
@@ -382,7 +383,7 @@ function fitFiles(files: readonly { path: string; additions: number; deletions: 
   return { files: kept, omitted: files.length - kept.length };
 }
 
-/** A turn's diff within `budget` bytes of result (the pre-catalog get_turn_diff's answer at the full cap). */
+/** A turn's diff within `budget` bytes of result. */
 async function turnDiff(api: DaemonApi, sessionId: string, turn: number | undefined, ignoreWhitespace: boolean, budget: number): Promise<Record<string, unknown>> {
   await requireChatSession(api, sessionId);
   const snap = await readThread(api, sessionId);
@@ -419,7 +420,6 @@ const getTurnDiff = defineTool({
   scope: (args, ctx) => sessionClaim(ctx, args.sessionId, { reads: "content", writes: false, self: "allow" }),
   approval: (args, ctx) => sessionCard(ctx, args.sessionId, "read a turn's file changes in", [{ label: "Turn", value: args.turn !== undefined ? String(args.turn) : "the latest checkpointed" }]),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const ignoreWhitespace = args.ignoreWhitespace === true;
     if (caller.kind !== "thread") return turnDiff(api, args.sessionId, args.turn, ignoreWhitespace, MAX_RESULT_BYTES);
@@ -478,7 +478,7 @@ const updateSession = defineTool({
       if (args.sessionId === caller.threadId && settings) {
         throw new ToolError("PERMISSION_DENIED", "A chat may change only its own title; ask the user to change its model, options, permission mode or account.");
       }
-      // Never broader (§4.1): a chat it created may run in the caller's mode or a narrower one. A caller
+      // Never broader: a chat it created may run in the caller's mode or a narrower one. A caller
       // mode the catalogue does not know allows none (fail closed: `runtimeModesUpTo` is empty for it).
       const allowed = runtimeModesUpTo(caller.runtimeMode);
       if (args.runtimeMode !== undefined && !allowed.includes(args.runtimeMode)) {
@@ -501,7 +501,6 @@ const updateSession = defineTool({
     return exposure && ctx.caller.kind === "thread" ? boxAccountCard(base, exposure, ctx.caller) : base;
   },
   annotations: MUTATING_IDEMPOTENT,
-  resultKind: "json",
   async run(args, { api, approval, caller }) {
     const summary = await requireChatSession(api, args.sessionId);
     const snap = await readThreadHead(api, args.sessionId);
@@ -532,9 +531,9 @@ const updateSession = defineTool({
     // Only a real change restarts the agent, so only a real change is refused mid-turn: a field that already holds its
     // value is skipped below and cuts nothing.
     if (modeFields.length && isTurnActive(summary, snap) && !args.force) {
-      // Under a continuing goal the next turn starts as this one ends (goals §4.7): waiting never helps, and a
+      // Under a continuing goal the next turn starts as this one ends: waiting never helps, and a
       // `/goal pause` alone lets this turn run to its end — an interrupt pauses the goal and stops the turn. A goal
-      // an Orquester update holds (§5.7) starts no next turn here: waiting does help.
+      // an Orquester update holds starts no next turn here: waiting does help.
       throw new ToolError("SESSION_BUSY", goalContinuing(summary, snap) && !goalHeldForUpdate(summary, snap)
         ? "A goal turn is running, and the goal starts the next one by itself; changing the model or permission mode restarts the agent and would cut it. control_session {action: \"interrupt\"} pauses the goal and stops the turn — or pass force:true."
         : "A turn is running; changing the model or permission mode restarts the agent and would cut it. Wait, control_session {action: \"interrupt\"}, or pass force:true.");
@@ -566,7 +565,7 @@ const updateSession = defineTool({
       throw error;
     }
     const session = await chatDetail(api, args.sessionId);
-    // The detail carries the target's words (its last reply, plan, requests): another chat's are marked as data (§4.3).
+    // The detail carries the target's words (its last reply, plan, requests): another chat's are marked as data.
     return { ...chatNotice(caller, args.sessionId), applied, session, ...(caller.kind === "thread" ? chatThreadRef(caller, await listSessions(api), { ...summary, title: session.title }) : {}) };
   }
 });
@@ -582,10 +581,8 @@ const REWIND_WAIT_MS = 10_000;
  * rewind's failure row moves nothing on the session's summary, so no event may ever announce it.
  */
 const REWIND_RECHECK_MS = 1_000;
-/** What §5.5 step 6 appends, as an `error` activity, for any rewind that failed (orchestrator.ts `revertEffect`). */
+/** What a failed rewind appends, as an `error` activity, for any rewind that failed (orchestrator.ts `revertEffect`). */
 const REVERT_FAILED_ACTIVITY_KIND = "checkpoint.revert.failed";
-
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
 function isRevertFailure(item: ThreadItem): item is ThreadActivityItem {
   return item.kind === "activity" && item.activityKind === REVERT_FAILED_ACTIVITY_KIND;
@@ -656,29 +653,16 @@ function rewindFailed(row: ThreadActivityItem, seq: number): ToolError {
  * listener, the timer and the abort listener are always removed.
  */
 async function awaitRewind(ctx: Pick<CallContext, "api" | "signal" | "now">, sessionId: string, target: { keepTurns: number; firstDroppedTurnId: string; seq: number }, knownFailures: ReadonlySet<string>): Promise<void> {
-  // Elapsed time as wait.ts counts it: the larger of the caller's clock and the monotonic one.
-  const startedAt = ctx.now();
-  const startedMono = performance.now();
-  const remaining = () => REWIND_WAIT_MS - Math.max(ctx.now() - startedAt, performance.now() - startedMono);
+  const remaining = remainingFrom(REWIND_WAIT_MS, ctx.now);
   // A retry would take a late failure row of THIS rewind for its own (the row names no command), and get_session shows
   // no failure: so the text says how to tell the outcome instead.
   const inProgress = () => new ToolError("SESSION_BUSY", `The rewind is still in progress — do not rewind again. It has landed once get_session's chat.turnCount comes down to keepTurns (${target.keepTurns}); if it failed, read_transcript shows a "Rewind failed" error.`, { seq: target.seq });
-  let events = 0;
-  let closed = false;
-  let wake: (() => void) | null = null;
-  const off = ctx.api.subscribe((event) => {
-    if (event.channel !== "sessions" || (event.payload as { id?: unknown } | null)?.id !== sessionId) return;
-    events += 1;
-    if (event.type === "session.closed") closed = true;
-    const w = wake;
-    wake = null;
-    w?.();
-  });
+  const events = new SessionEvents(ctx.api, [sessionId]);
   try {
     for (;;) {
-      if (closed) throw new ToolError("SESSION_NOT_FOUND", `Session "${sessionId}" was closed while rewinding.`, { seq: target.seq });
+      if (events.closed) throw new ToolError("SESSION_NOT_FOUND", `Session "${sessionId}" was closed while rewinding.`, { seq: target.seq });
       if (ctx.signal.aborted) throw inProgress();
-      const seen = events;
+      const seen = events.count;
       const snap = await readThread(ctx.api, sessionId);
       const started = startedTurns(snap.turns);
       if (started.length <= target.keepTurns || !started.some((turn) => turn.turnId === target.firstDroppedTurnId)) return;
@@ -687,21 +671,14 @@ async function awaitRewind(ctx: Pick<CallContext, "api" | "signal" | "now">, ses
       const left = remaining();
       if (left <= 0 || ctx.signal.aborted) throw inProgress();
       // Nothing about the session moved during that read: wait until something does, or look again shortly.
-      if (events === seen) {
-        await new Promise<void>((resolve) => {
-          const resume = () => { clearTimeout(timer); ctx.signal.removeEventListener("abort", resume); wake = null; resolve(); };
-          const timer = setTimeout(resume, Math.min(left, REWIND_RECHECK_MS));
-          ctx.signal.addEventListener("abort", resume, { once: true });
-          wake = resume;
-        });
-      }
+      await events.next(seen, Math.min(left, REWIND_RECHECK_MS), ctx.signal);
     }
   } finally {
-    off();
+    events.off();
   }
 }
 
-/** The GUI's "Rewind to here" (the pre-catalog revert_session). */
+/** The GUI's "Rewind to here". */
 async function rewind(ctx: CallContext, sessionId: string, keepTurns: number): Promise<Record<string, unknown>> {
   const { api } = ctx;
   const summary = await requireChatSession(api, sessionId);
@@ -735,7 +712,7 @@ async function rewind(ctx: CallContext, sessionId: string, keepTurns: number): P
 
 const CONTROL_ACTIONS = ["interrupt", "stop_task", "stop_process", "compact", "rewind", "close"] as const;
 type ControlAction = (typeof CONTROL_ACTIONS)[number];
-/** Spec §4.1: these act only on the caller's own children (lineage parent + `agentCreated`, §13 c). */
+/** These act only on the caller's own children (lineage parent + `agentCreated`). */
 const OWN_CHILD_ACTIONS: ReadonlySet<ControlAction> = new Set(["stop_process", "compact", "rewind", "close"]);
 /** These change the conversation or the tab (refused while planning); interrupt and stops only stop work. */
 const DATA_ACTIONS: ReadonlySet<ControlAction> = new Set(["compact", "rewind", "close"]);
@@ -790,7 +767,6 @@ const controlSession = defineTool({
     ]),
   // close and rewind discard, and an interrupt retried goes on to stop background work: the most dangerous action names the hints.
   annotations: { ...DESTRUCTIVE, idempotentHint: false },
-  resultKind: "json",
   async run(args, ctx) {
     const { api, caller } = ctx;
     const problem = controlArgsProblem(args);
@@ -799,13 +775,18 @@ const controlSession = defineTool({
     const target = caller.kind === "thread" ? await sessionAmongTabs(api, args.sessionId) : null;
     const result = await control(ctx, args);
     if (!target) return result;
-    // A detail carries the target's words (its last reply, plan, requests): marked as another chat's data (§4.3).
+    // A detail carries the target's words (its last reply, plan, requests): marked as another chat's data.
     return { ...("session" in result ? chatNotice(caller, args.sessionId) : {}), ...result, ...chatThreadRef(caller, target.sessions, target.summary) };
   }
 });
 
 async function control(ctx: CallContext, args: { sessionId: string; action: ControlAction; taskId?: string; keepTurns?: number }): Promise<Record<string, unknown>> {
   const { api } = ctx;
+  const command = async (name: AgentChatCommandName, body: Record<string, unknown>) => {
+    await requireChatSession(api, args.sessionId);
+    const { seq } = await sendCommand(api, args.sessionId, name, body);
+    return { seq, session: await chatDetail(api, args.sessionId) };
+  };
   switch (args.action) {
     case "interrupt": {
       await requireChatSession(api, args.sessionId);
@@ -816,21 +797,12 @@ async function control(ctx: CallContext, args: { sessionId: string; action: Cont
       const { seq } = await sendCommand(api, args.sessionId, "interrupt", turnId ? { turnId } : {});
       return { seq, session: await chatDetail(api, args.sessionId) };
     }
-    case "stop_task": {
-      await requireChatSession(api, args.sessionId);
-      const { seq } = await sendCommand(api, args.sessionId, "task/stop", { taskId: args.taskId! });
-      return { seq, session: await chatDetail(api, args.sessionId) };
-    }
-    case "stop_process": {
-      await requireChatSession(api, args.sessionId);
-      const { seq } = await sendCommand(api, args.sessionId, "session/stop", {});
-      return { seq, session: await chatDetail(api, args.sessionId) };
-    }
-    case "compact": {
-      await requireChatSession(api, args.sessionId);
-      const { seq } = await sendCommand(api, args.sessionId, "compact", {});
-      return { seq, session: await chatDetail(api, args.sessionId) };
-    }
+    case "stop_task":
+      return command("task/stop", { taskId: args.taskId! });
+    case "stop_process":
+      return command("session/stop", {});
+    case "compact":
+      return command("compact", {});
     case "rewind":
       return rewind(ctx, args.sessionId, args.keepTurns!);
     case "close": {

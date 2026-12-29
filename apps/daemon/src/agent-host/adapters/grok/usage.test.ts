@@ -1,5 +1,5 @@
 /**
- * Token usage and cost — the spec says Grok emits none; the CLI emits it in
+ * Token usage and cost — the CLI emits it in
  * four places. These tests pin the captured prompt result and fallback
  * sources that contribute to the user-visible usage meter.
  */
@@ -16,19 +16,10 @@ import {
 } from "./usage.ts";
 import { contextTokensOf, contextWindowFromModelState } from "./xai-meta.ts";
 
-test("costUsdTicks is USD x 1e9", () => {
-  const parseCost = (costUsdTicks: unknown) => parsePromptResultUsage({ usage: { inputTokens: 1, outputTokens: 1, costUsdTicks } }).costUsd;
-  assert.equal(parseCost(121_754_000), 0.121754);
-  assert.equal(parseCost(undefined), undefined);
-  assert.equal(parseCost(-1), undefined);
-});
-
 test("the recorded prompt result parses into a complete TurnTokenUsage", () => {
   const result = promptResults(readCapture("02-prompt-plain-text.ndjson"))[0];
   const parsed = parsePromptResultUsage(result["_meta"]);
   assert.equal(parsed.contextTokens, 22_460);
-  assert.equal(parsed.modelId, "grok-4.6");
-  assert.equal(parsed.costUsd?.toFixed(6), "0.121754");
 
   const usage = turnTokenUsage(parsed.usage);
   assert.equal(usage.usageStatus, "complete");

@@ -7,11 +7,11 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import { EPHEMERAL_VMS_PLUGIN_ID, type MachineSummary, type PairMachineOverSshResponse, type PluginInfo, type WakeMachineResponse } from "@orquester/api";
+import { buttonNamed, click, installDom, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -19,31 +19,14 @@ let MachinesSettings: typeof import("./MachinesSettings").MachinesSettings;
 let resetMachines: typeof import("../../lib/machines/store").resetMachines;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "FocusEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ MachinesSettings } = await import("./MachinesSettings"));
   ({ resetMachines } = await import("../../lib/machines/store"));
   ({ useAppStore } = await import("../../store/app"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const vmsPlugin = { id: EPHEMERAL_VMS_PLUGIN_ID, name: "Ephemeral AI VMs", scope: "global", enabled: true } as unknown as PluginInfo;
@@ -117,18 +100,6 @@ describe("MachinesSettings", () => {
 
   const doc = () => dom.window.document;
   const byLabel = (label: string) => doc().querySelector(`[aria-label="${label}"]`) as HTMLElement | null;
-  const button = (text: string) => [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
-  const type = async (input: HTMLInputElement, value: string) => {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
 
   it("Pair over SSH: overrides go with the request, an unknown host key is confirmed by its fingerprint, a refusal shows its fix", async () => {
     await show();
@@ -138,13 +109,13 @@ describe("MachinesSettings", () => {
     );
     await click(byLabel(`Pair ${mac.name} over SSH`)!);
     await type(doc().querySelector<HTMLInputElement>("#pair-port")!, "70000");
-    await click(button("Connect")!);
+    await click(buttonNamed("Connect"));
     assert.deepEqual(calls, [], "a bad port is caught before anything is sent");
     await type(doc().querySelector<HTMLInputElement>("#pair-port")!, "2222");
     await type(doc().querySelector<HTMLInputElement>("#pair-user")!, "mapacho");
-    await click(button("Connect")!);
+    await click(buttonNamed("Connect"));
     assert.ok(doc().body.textContent?.includes("SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"));
-    await click(button("Trust this key and pair")!);
+    await click(buttonNamed("Trust this key and pair"));
     assert.deepEqual(calls, [
       ["pair", mac.id, { user: "mapacho", port: 2222 }],
       ["pair", mac.id, { user: "mapacho", port: 2222, acceptHostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG" }]
@@ -185,6 +156,26 @@ describe("MachinesSettings", () => {
     await click(confirm);
     assert.deepEqual(calls, [["restart", "ts:nMINIPC", null]]);
     assert.match(byLabel("minipc")!.textContent ?? "", /minipc is restarting/);
+  });
+
+  it("removing a machine leaves the manual command and every cleanup problem on screen once its row is gone", async () => {
+    const minipc: MachineSummary = { ...mac, id: "ts:nMINIPC", name: "minipc", os: "windows", state: "ready", boxId: "byo-minipc", visibility: "free" };
+    await show([minipc]);
+    const api = useAppStore.getState().api as unknown as Record<string, unknown>;
+    api.removeMachine = async () => ({
+      uninstalled: false,
+      problems: [
+        { code: "sudo-unavailable", machineId: minipc.id, message: "minipc could not delete /etc/a.conf." },
+        { code: "settings-not-saved", machineId: minipc.id, message: "The reset was not saved." }
+      ]
+    });
+    api.listMachines = async () => ({ machines: [], problems: [] });
+    await click(byLabel("Remove minipc")!);
+    await click([...doc().querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "Remove")!);
+    await act(async () => undefined);
+    assert.equal(byLabel("minipc") === null, true, "the machine left the list");
+    assert.match(doc().body.textContent ?? "", /Removed minipc.*orq-agent uninstall-service/);
+    assert.match(doc().body.textContent ?? "", /could not delete \/etc\/a\.conf\..*The reset was not saved\./);
   });
 
   it("Wake shows on an asleep machine that has a sender, and says which machine sent it", async () => {

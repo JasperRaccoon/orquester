@@ -247,7 +247,7 @@ describe("runPromptRewind", () => {
 
   it("waits for a composer send still on its way, read fresh at each step", async () => {
     // Its turn would start against the history the rewind is about to cut —
-    // the composer picker's own rule (`rewindPickerEnabled`, §7.4).
+    // the composer picker's own rule (`rewindPickerEnabled`).
     const sending = harness([ready({ u1: 0 }, IDLE, true)]);
     assert.equal((await sending.run(historyPrompt())).ok, false);
     assert.deepEqual(sending.calls, []);

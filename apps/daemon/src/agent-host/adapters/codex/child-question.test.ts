@@ -1,13 +1,13 @@
 /**
- * Codex adapter — a collab child's QUESTION at the orchestrator seam (plan
- * `2026-09-24-follow-ups-adapters-output-composer-history`, Task 3, fix round 2).
+ * Codex adapter — a collab child's
+ * QUESTION at the orchestrator seam.
  *
  * The real chain, end to end: the orchestrator and the real ingestion, the
  * real Codex adapter and session, and the scripted mock `codex app-server`.
  * A child asks the user a question; the parent's `wait` returns and the
  * parent's turn settles with the card still open. On every live
  * `turn.completed` the orchestrator dismisses the native-callback questions
- * of that turn (`settleStrandedQuestions`, §6.2) — in the log only, never an
+ * of that turn (`settleStrandedQuestions`) — in the log only, never an
  * answer to the adapter, because the provider's request is taken to have died
  * with the turn. A child's request does not die with the PARENT's turn: a
  * question stamped with the parent's turn was swept there, the card vanished,
@@ -28,7 +28,7 @@ afterEach(async () => {
   }
 });
 
-describe("a collab child's question at the orchestrator seam (Task 3, fix round 2)", () => {
+describe("a collab child's question at the orchestrator seam", () => {
   it("survives the parent's turn end with its card open, and the user's answer reaches the child", async () => {
     const host = await orchestratedCodex(
       {

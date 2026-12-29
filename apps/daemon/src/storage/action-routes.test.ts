@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -47,8 +47,8 @@ async function harness(
     ],
     appdir,
     homeDir: appdir,
-    workspacesDir: workspaces,
-    fsRoot: workspaces,
+    workspacesDir: () => workspaces,
+    fsRoot: () => workspaces,
     daemonCheckoutDir: join(root, "opt", "orquester"),
     toolDirs: []
   });
@@ -200,6 +200,11 @@ test("rename takes a plain name, never overwrites, and keeps the saved scan in s
   assert.ok(existsSync(source));
   assert.equal((await readFile(join(h.root, "data", "foo", "b.bin"))).length, 4);
 
+  // rename(2) does nothing for two hard links of one file, so the other name is a conflict too.
+  const linked = join(h.root, "data", "foo", "linked.bin");
+  await link(join(h.root, "data", "foo", "b.bin"), linked);
+  assert.equal((await ren(h, { path: linked, newName: "b.bin" })).json().code, "STORAGE_EXISTS");
+
   const forbidden = await ren(h, { path: join(h.appdir, ".ssh"), newName: "ssh-old" });
   assert.equal(forbidden.statusCode, 403);
   assert.ok(existsSync(join(h.appdir, ".ssh")));
@@ -210,6 +215,16 @@ test("rename takes a plain name, never overwrites, and keeps the saved scan in s
   assert.deepEqual(ok.json(), { ok: true, path: target });
   assert.equal(await readFile(join(target, "a.txt"), "utf8"), "alpha");
   assert.deepEqual(h.calls, [`notify ${join(h.root, "data", "foo")}`, `applyRename ${source} ${target}`]);
+});
+
+test("a rename that only changes the case goes through", async (t) => {
+  const h = await harness(t);
+  const dir = join(h.root, "data", "foo");
+  // A disk that folds case finds the file itself under the new name.
+  const res = await ren(h, { path: join(dir, "b.bin"), newName: "B.bin" });
+  assert.deepEqual(res.json(), { ok: true, path: join(dir, "B.bin") });
+  const names = await readdir(dir);
+  assert.ok(names.includes("B.bin") && !names.includes("b.bin"), names.join());
 });
 
 test("download streams a file, zips a folder, and refuses secrets", async (t) => {

@@ -6,7 +6,8 @@
   `roundtrip.parse-patch-lite.test.ts` and `smol-toml-compat.test.ts`.
 - **`surrogate-validation.test.ts`** and the other tests that pass half of a surrogate pair, which a Rust string cannot hold.
 - **Tests of internal functions** (cursor, tokenizer, writer, formatter…): recorded through the public calls they end in;
-  `tests/oracle/record.mjs` records every `parse`, `stringify`, `patch` and `TomlDocument` call of the package's suite.
-- **A table below a date** (`x = 1979-05-27` with `[x.y]`, not valid TOML): the package accepts it, and stores the table on the
-  syntax tree's own `Date`. `TomlDocument` therefore fails with `Cannot add to static array`/`Value already defined` the
-  second time it reads that tree (for example in `patch` after `toJsObject`). Here every read is like the first.
+  `tests/oracle/record.mjs` records every `parse`, `stringify` and `patch` call of the package's suite, and the tree of every
+  `TomlDocument` it makes.
+- **Editing a `TomlDocument`** (`patch`, `update`, `overwrite`, and its text, value and parse options): the daemon only
+  looks at the tree of `parseDocument` and edits through `patch`.
+- **The `updateOrder` option** (`update-order.ts`): the daemon never asks for keys to be reordered.

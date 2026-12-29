@@ -70,7 +70,7 @@ fn errors_read_as_the_sdks() {
         ["UrlElicitationRequired", E::UrlElicitationRequired]
     ]);
     assert_eq!(codes, g["codes"]);
-    let versions = json!([LATEST_PROTOCOL_VERSION, DEFAULT_NEGOTIATED_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, RELATED_TASK_META_KEY, JSONRPC_VERSION]);
+    let versions = json!([LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, RELATED_TASK_META_KEY, JSONRPC_VERSION]);
     assert_eq!(versions, g["versions"]);
 }
 

@@ -1,11 +1,10 @@
 /**
- * Agent host — the adapter interface (spec §4.1).
+ * Agent host — the adapter interface.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Services/ProviderAdapter.ts` (`ProviderAdapterShape`),
  * translated from Effect into plain promises.
  *
- * Every adapter is a **plain object** implementing {@link AgentAdapter}.
  * Complexity belongs at this boundary: orchestration records intent and state
  * without knowing which provider runs a thread, and every protocol, account,
  * permission and capability difference is normalised here rather than spread
@@ -33,7 +32,7 @@ import type {
   SlashCommand,
   ThreadSnapshot
 } from "@orquester/api/agent-chat";
-import { APPROVAL_FEEDBACK_MAX_CHARS } from "@orquester/api/agent-chat";
+import { APPROVAL_FEEDBACK_MAX_CHARS, headChars } from "@orquester/api/agent-chat";
 
 import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "./host-protocol.ts";
 import type { SessionToolsHost } from "./session-tools/index.ts";
@@ -56,7 +55,7 @@ export interface StartSessionInput {
    * dir the tab belongs to, never a subdirectory.
    *
    * Any per-project pooling keys on **this**, not on `cwd`: OpenCode runs one
-   * `opencode serve` per project (§3.2), and a thread opened on a subdirectory
+   * `opencode serve` per project, and a thread opened on a subdirectory
    * would otherwise spawn a second server for the same checkout. Optional so
    * an adapter can still fall back to `cwd`.
    */
@@ -72,7 +71,7 @@ export interface StartSessionInput {
    */
   serverPool?: HostThreadServerPool;
   /**
-   * The Agent Profile this thread launches with (spec 2026-10-18), from its
+   * The Agent Profile this thread launches with, from its
    * `launch.json` (`CreateHostThreadRequest.profile`, or the latest
    * `SetThreadIdentityRequest.profile`). Present on EVERY start of a profile
    * thread: create, resume, a crash restart, a host restart's rehydrate, an
@@ -85,7 +84,7 @@ export interface StartSessionInput {
    */
   profile?: HostThreadProfile;
   /**
-   * boxes: the project lives in a box (spec 2026-10-19 §8.5), from `launch.json` on EVERY start:
+   * boxes: the project lives in a box, from `launch.json` on EVERY start:
    * the CLI runs there — `AdapterContext.boxes.launch(...)` prepares it. Omitted: this machine.
    * An adapter must never start a box thread's CLI here instead.
    */
@@ -109,23 +108,23 @@ export interface StartSessionInput {
   /** Opening for rewind: starting a fresh conversation cannot satisfy this operation. */
   requireResume?: boolean;
   /**
-   * The goal the host's fold holds for this thread, without its `updatedAt`
-   * (goals §4.6, §5.3). An adapter seeds the goal it tracks from it, so it
+   * The goal the host's fold holds for this thread, without its `updatedAt`.
+   * An adapter seeds the goal it tracks from it, so it
    * emits `thread.goal.updated` only for a real change — a resumed provider
    * repeating the goal the thread already shows is not one. `null`: the fold
    * has no goal.
    */
   knownGoal?: AgentGoal | null;
   /**
-   * True only when this start restarts the session for an account switch
-   * (goals §4.6, §5.3). A goal can live in the old account's home (Codex's
+   * True only when this start restarts the session for an account switch.
+   * A goal can live in the old account's home (Codex's
    * `goals_1.sqlite`), so the new session may not know it: the adapter then
    * re-creates {@link knownGoal} rather than reporting it cleared.
    */
   carryGoal?: boolean;
   /**
    * True when the host will ask for {@link AgentAdapter.readThread} right
-   * after this start to replay a resumed thread's history (E6). An adapter
+   * after this start to replay a resumed thread's history. An adapter
    * whose history read is slow may begin it now, alongside its own start-up,
    * and answer that `readThread` from it. Purely a hint: ignoring it is correct.
    */
@@ -135,8 +134,8 @@ export interface StartSessionInput {
 export interface SendTurnInput {
   threadId: string;
   /**
-   * One flat string, already trimmed and bounds-checked by the host (§4.1) —
-   * except a message-mode answer's echo (§6.2), which the host builds itself
+   * One flat string, already trimmed and bounds-checked by the host —
+   * except a message-mode answer's echo, which the host builds itself
    * from the questions and answers and does not bound.
    */
   input: string;
@@ -145,13 +144,14 @@ export interface SendTurnInput {
    * dir, each carrying the `sizeBytes` the host STAT'd (never the size the
    * client declared). The adapter hands its provider what it ingests natively
    * and names every other file in an `Attached files:` block after the text
-   * (`adapters/attachment-lines.ts`, §4.1).
+   * (`adapters/attachment-lines.ts`).
    */
   attachments: AttachmentRef[];
   modelSelection?: ModelSelection;
   interactionMode: InteractionMode;
   /**
-   * §3.3 recovery. A `continuation: true` turn with no `input` and no
+   * The host resumes a turn an earlier run left unfinished, without new user
+   * input. A `continuation: true` turn with no `input` and no
    * attachments against an adapter that does not declare
    * `promptlessTurnContinuation` is a validation error, not a silently empty
    * turn — the host checks that before calling.
@@ -162,12 +162,12 @@ export interface SendTurnInput {
 export interface SendTurnResult {
   /** The provider's own turn id, stringified. Never host-minted. */
   turnId: string;
-  /** Persisted to `meta.json` every time (§4.1 "Cursor per turn"). */
+  /** Persisted to `meta.json` every time. */
   resumeCursor?: unknown;
 }
 
 /**
- * A `/goal …` the HOST parsed (goals §4.6, §5.1) — only ever handed to an
+ * A `/goal …` the HOST parsed — only ever handed to an
  * adapter whose `capabilities.goals.command` is `"host"` (Codex). Any other
  * adapter receives `/goal …` as an ordinary turn, which its CLI parses.
  */
@@ -190,7 +190,7 @@ export interface GoalCommandResult {
   notPaused?: true;
 }
 
-/** What the host hands a `/goal …` besides the command itself (goals §4.6). */
+/** What the host hands a `/goal …` besides the command itself. */
 export interface GoalCommandOptions {
   /**
    * The model the user picked in the composer together with the command,
@@ -203,7 +203,7 @@ export interface GoalCommandOptions {
    */
   modelSelection?: ModelSelection;
   /**
-   * Goals §5.7, `resume` only — the host's own resume of a goal it held for a
+   * `resume` only — the host's own resume of a goal it held for a
    * deploy: set the goal going again only if the PROVIDER holds it `paused`
    * as it answers. The host's fold can trail the provider (a set's own
    * notification trails its reply), so the host cannot decide this itself; a
@@ -220,7 +220,7 @@ export interface GoalCommandOptions {
 /**
  * One adapter serves one provider.
  *
- * **Interface rules** (§4.1), enforced by orchestration:
+ * **Interface rules**, enforced by orchestration:
  *
  * - **Cursor per turn.** `sendTurn`'s returned cursor is persisted every time.
  *   Claude also refreshes it on every assistant message.
@@ -233,12 +233,12 @@ export interface GoalCommandOptions {
  *   the provider. This is not a UI nicety: a transport that answers server
  *   requests inline on its read loop is blocked by an open prompt, so
  *   cancelling after the interrupt RPC deadlocks Stop exactly when a card is
- *   open (§3.1).
+ *   open.
  * - **Interrupt has two scopes.** With a `turnId` it is turn-scoped: it
  *   carries the turn the user pressed Stop on and is a no-op when that turn
  *   is no longer the active one, so a Stop that races a settling turn cannot
  *   kill the next one. **Without** one it is session-scoped and is valid
- *   with no turn running (§6.2): it is the only way to stop background
+ *   with no turn running: it is the only way to stop background
  *   work, and it stops ALL of it — every live subagent, background shell
  *   and watch loop — closing each with `task.completed {status:"stopped"}`
  *   so the roster and the liveness registry clear. Returning early there
@@ -248,30 +248,30 @@ export interface GoalCommandOptions {
  *   session is indistinguishable from a fresh one.
  * - **Two-phase rollback.** `assertRollbackSupported` runs after the revert's
  *   turn-count validation and **before anything on disk, in the ref store or
- *   in the provider is touched** (§5.5 step 2).
+ *   in the provider is touched**.
  * - **A running state never outlives its process.** Before `session.exited` is
  *   emitted the adapter settles the in-flight turn — `interrupted` when the
  *   stream simply ended, `failed` with the first captured failure when it
  *   ended in error — closes every live task with
  *   `task.completed {status: "stopped"}`, and fails every request still parked
- *   on that transport (§3.1).
- * - **Every step that waits on a child has a deadline** (§3.1). Use
+ *   on that transport.
+ * - **Every step that waits on a child has a deadline**. Use
  *   `support/deadline.ts`; an expired deadline kills the child rather than
  *   leaving the thread `starting` forever.
- * - **No lazy dynamic `import()`** anywhere under the host (§8): a surviving
+ * - **No lazy dynamic `import()`** anywhere under the host: a surviving
  *   host must never load changed source after a deploy.
- * - **An unknown frame is surfaced, never dropped by a catch-all** (§10). The
+ * - **An unknown frame is surfaced, never dropped by a catch-all**. The
  *   demux switch ends in `satisfies never`, and the runtime fallback emits
  *   `runtime.warning` — which never ends an active turn.
  *
  * `uploadFeedback` (Codex-only, `feedback/upload`) is deliberately **not** part
- * of this interface — provider feedback upload is a non-goal (§2).
+ * of this interface — provider feedback upload is a non-goal.
  */
 /**
- * The cut a rewind makes, by turn id (§5.5). `firstRemovedTurnId` is the
+ * The cut a rewind makes, by turn id. `firstRemovedTurnId` is the
  * first turn that goes; `droppedTurnIds` are every turn from it onwards and
  * `retainedTurnIds` every started turn before it, both in start order. Ids
- * are the fold's — the provider's own turn ids (§5.1) — so an adapter can
+ * are the fold's — the provider's own turn ids — so an adapter can
  * look them up in its own turn list.
  */
 export interface RollbackTarget {
@@ -281,8 +281,8 @@ export interface RollbackTarget {
 }
 
 /**
- * Thread lineage (spec 2026-10-14 §6): which turns of the SOURCE thread a fork
- * keeps, in the source fold's turn ids — the provider's own (§5.1), as for a
+ * Thread lineage: which turns of the SOURCE thread a fork
+ * keeps, in the source fold's turn ids — the provider's own, as for a
  * {@link RollbackTarget}. `retainedTurnIds` is never empty (a fork that keeps
  * nothing is a fresh thread, and the host never asks for one);
  * `firstRemovedTurnId` is the first started turn after them, or `null` when
@@ -348,7 +348,7 @@ export interface ApprovalResponseOptions {
 export function approvalFeedbackText(feedback: string | undefined): string | undefined {
   const trimmed = feedback?.trim() ?? "";
   if (trimmed.length === 0) return undefined;
-  return trimmed.length > APPROVAL_FEEDBACK_MAX_CHARS ? trimmed.slice(0, APPROVAL_FEEDBACK_MAX_CHARS) : trimmed;
+  return headChars(trimmed, APPROVAL_FEEDBACK_MAX_CHARS);
 }
 
 /**
@@ -434,7 +434,7 @@ export interface AgentAdapter {
    */
   sessionCatalog?(threadId: string): Promise<SessionCatalog | null>;
   /**
-   * Run a host-parsed `/goal …` (goals §4.6, §5.1). Present exactly when
+   * Run a host-parsed `/goal …`. Present exactly when
    * `capabilities.goals?.command === "host"`. The goal itself moves only
    * through this adapter's `thread.goal.updated` events, never through the
    * result; a provider error rejects with the provider's message.
@@ -450,7 +450,7 @@ export interface AgentAdapter {
 
   /**
    * Project a {@link ThreadSnapshot} — the provider's OWN transcript — into the
-   * §4.2 event union, so a resumed thread has a timeline.
+   * event union, so a resumed thread has a timeline.
    *
    * A resume replays nothing onto the message stream (verified for Claude:
    * `replayUuids: []`), so without this the thread opens empty even though the
@@ -475,16 +475,15 @@ export interface AgentAdapter {
    */
   projectHistory?(snapshot: ThreadSnapshot): RuntimeEvent[];
   /**
-   * §5.5 step 3: drop the last `numTurns` turns of the provider's conversation.
+   * Drop the last `numTurns` turns of the provider's conversation.
    *
    * `target` names the same cut by turn ID — the fold's ids, which for every
-   * adapter are the provider's own (§5.1). An adapter that can resolve ids
+   * adapter are the provider's own. An adapter that can resolve ids
    * MUST prefer them: `numTurns` is counted over the host's fold, and a
    * provider whose own turn list is longer (a resumed transcript with more
    * history than the cursor recorded) or shorter (a compaction that wrote
    * extra rows) would land a count-based cut on the wrong turn without
-   * refusing. An id it cannot resolve is a refusal, never a guess. `target`
-   * is absent only from a caller that predates it.
+   * refusing. An id it cannot resolve is a refusal, never a guess.
    *
    * Return the replacement session when the provider forked, so its cursor
    * survives an immediate restart. An in-place rewind needs no further read:
@@ -493,14 +492,14 @@ export interface AgentAdapter {
   rollbackThread(
     threadId: string,
     numTurns: number,
-    target?: RollbackTarget
+    target: RollbackTarget
   ): Promise<ProviderSession | void>;
 
   /**
-   * Thread lineage (spec 2026-10-14 §6): copy a thread's provider conversation,
+   * Thread lineage: copy a thread's provider conversation,
    * through `input.cut`, into a NEW provider conversation and answer the
    * resume cursor the child thread starts from — the host then creates the
-   * child exactly as a §6.1 create-time resume, history replay included.
+   * child exactly as a create-time resume, history replay included.
    *
    * Never moves the source: its session, cursor and binding stay as they are,
    * and a source mid-turn is fine as long as the cut keeps only settled turns
@@ -529,8 +528,8 @@ export interface AgentAdapter {
    * cursor carried, and — like every restart — only at an idle point (no turn, request, live
    * background work or continuing goal); a busy send goes into the live session and the next
    * idle one asks again. A new session starts without the ask. Synchronous and cheap. Claude: a
-   * per-task Stop reached a subagent, whose resume the live CLI refuses until it restarts (spec
-   * 2026-11-14 §2). Optional: an adapter without it never asks.
+   * per-task Stop reached a subagent, whose resume the live CLI refuses until it restarts.
+   * Optional: an adapter without it never asks.
    */
   wantsSessionRestart?(threadId: string): boolean;
   /**
@@ -568,7 +567,7 @@ export interface AgentAdapter {
    */
   sweepEndedSession?(threadId: string): Promise<void>;
   /**
-   * Agent profile §4.8 (`POST /opencode/recycle-idle`), OpenCode only: restart
+   * Server recycling (`POST /opencode/recycle-idle`), OpenCode only: restart
    * the long-lived provider servers so the next turn reads config the agent
    * profile just wrote. A server with nothing running is stopped now, one with
    * work running when it next goes idle; running turns are never disturbed and
@@ -593,48 +592,23 @@ export interface AgentAdapter {
 
   /**
    * Driver-level probe. Probes never initiate authentication. The background refresh that keeps
-   * `installed`/`version`/`auth` current must never open a provider session
-   * (§6.3). `cwd` scopes the per-directory overlay of §4.6.4.
-   * `background` carries the last snapshot on automatic probes. A provider whose
-   * model list needs a disposable session may only discover it on explicit refresh.
+   * `installed`/`version`/`auth` current must never open a provider session.
+   * `cwd` scopes the per-directory overlay. `background` carries the
+   * last snapshot on automatic probes. A provider whose model list needs
+   * a disposable session may only discover it on explicit refresh.
    *
    * `home` names the account the snapshot should describe. Without it the
    * probe runs under the HOST's identity, so `auth`, the subscription label
    * and the usage windows report the daemon user's own login rather than the
    * identity a thread runs under — which is the wrong answer on any host using
    * managed accounts. It is optional so an adapter that has no per-account
-   * notion can ignore it; §4.5's cache key (`binaryPath\0configDir\0cwd`)
+   * notion can ignore it; the cache key (`binaryPath\0configDir\0cwd`)
    * already assumes the config dir varies with it.
    */
   refreshSnapshot(input?: { cwd?: string; home?: AccountHome; background?: ProviderSnapshot }): Promise<ProviderSnapshot>;
 
   /**
-   * The PENDING snapshot (§3.2): what this provider looks like before anything
-   * has been probed in this host process. **Synchronous and free of I/O** — it
-   * is what the snapshot registry seeds itself with at construction, before
-   * the disk cache is read and before any adapter has been acquired, so
-   * `GET /api/agent/providers` is never `[]`.
-   *
-   * *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73`
-   * (`initialSnapshot(settings)`) and
-   * `apps/server/src/provider/Layers/ClaudeProvider.ts:595-640`
-   * (`makePendingClaudeProvider`).*
-   *
-   * Two invariants, both in `adapters/pending.ts`: it must never be
-   * `status:"error"` (that would raise the client's "sign in again" toast for
-   * a provider nobody has looked at), and it must carry the best model catalog
-   * the adapter can name without probing — a snapshot with no model is still
-   * unlaunchable.
-   *
-   * The registry never calls this on an adapter instance (it has none at
-   * construction time); it reads the same module-level function through
-   * `ADAPTER_PENDING_SNAPSHOTS`. The method exists so the pending shape is
-   * reachable from an adapter reference, and so a new adapter cannot forget it.
-   */
-  pendingSnapshot(checkedAt: string): ProviderSnapshot;
-
-  /**
-   * MCP Apps (spec 2026-10-14 §3): what an app a tool call produced may ask
+   * MCP Apps: what an app a tool call produced may ask
    * of its own MCP server, run through the thread's LIVE provider session —
    * whose MCP client owns the connection and its credentials, so no server
    * process is ever duplicated. Present only on an adapter whose provider
@@ -665,8 +639,8 @@ export interface AdapterMcpTool {
  * app view never starts one (a provider session is the user's to start).
  */
 export class McpAppSessionUnavailableError extends Error {
-  constructor(message = "The agent's session is not running. Send a message to start it, then try again.") {
-    super(message);
+  constructor() {
+    super("The agent's session is not running. Send a message to start it, then try again.");
     this.name = "McpAppSessionUnavailableError";
   }
 }
@@ -701,17 +675,17 @@ export interface AdapterLogger {
   error(message: string, detail?: unknown): void;
 }
 
-/** A seam, so log rotation and retention are testable against a set clock (§9). */
+/** A seam, so log rotation and retention are testable against a set clock. */
 export interface Clock {
   now(): Date;
   /** ISO-8601, the only stamp format that reaches an event. */
   nowIso(): string;
 }
 
-/** A seam, so an event log is byte-stable in a test (§9). */
+/** A seam, so an event log is byte-stable in a test. */
 export interface IdGen {
   eventId(): string;
-  /** Message ids are minted by the host, never by the provider (§5.1). */
+  /** Message ids are minted by the host, never by the provider. */
   messageId(prefix: string): string;
   uuid(): string;
 }
@@ -723,15 +697,15 @@ export interface AdapterContext {
   /**
    * Resolve an {@link AttachmentRef} id to an absolute host path inside the
    * thread's `attachments/` dir. Rejects an id that does not belong to this
-   * thread — an id names its owning thread by construction (§5.1).
+   * thread — an id names its owning thread by construction.
    */
   resolveAttachmentPath(threadId: string, attachmentId: string): Promise<string>;
   /** The thread's attachments dir, handed to Claude as an additional directory. */
   attachmentsDir(threadId: string): string;
   /**
    * Store bytes the ADAPTER produced as one of the thread's attachments (an
-   * MCP App's snapshot, spec 2026-10-14 §3; Codex's own generated image,
-   * design 2026-11-10 §9.4) and answer its id. The id's suffix is the name's
+   * MCP App's snapshot; Codex's own generated image)
+   * and answer its id. The id's suffix is the name's
    * extension (`app.html` → `…-html`). `bytes` is text, written as UTF-8
    * with the thread's remembered secrets masked — or, with `encoding:
    * "base64"`, binary content written as it decodes. Optional: a context
@@ -743,7 +717,7 @@ export interface AdapterContext {
   ): Promise<string>;
   /**
    * Append one untranslated provider frame to `raw.ndjson`. Best-effort and
-   * never blocking; transient delta frames are dropped by the writer (§3.1).
+   * never blocking; transient delta frames are dropped by the writer.
    */
   logRawFrame(threadId: string, frame: unknown): void;
   /**
@@ -760,11 +734,9 @@ export interface AdapterContext {
   /**
    * Absolute path of the registry-resolved binary for a chat `refId`. Must be
    * a real executable, not a shim or a bare name: the Claude SDK spawns the
-   * path directly, without a shell and without PATH resolution (§10).
+   * path directly, without a shell and without PATH resolution.
    */
   resolveBin(refId: string): Promise<string | null>;
-  /** The session PATH (`sessionPath()`), wider than the daemon's own. */
-  sessionPath(): string;
   /** `<appdir>/tmp` — `/tmp` is unavailable under `ProtectSystem=strict`. */
   tmpDir(): string;
   /**
@@ -778,15 +750,15 @@ export interface AdapterContext {
   /** Aborted when the host is shutting down; every adapter must honour it. */
   signal: AbortSignal;
   /**
-   * Session tools (design `2026-10-14-agent-visuals-and-session-tools-design.md`
-   * §1): the thread-scoped `orquester` MCP server, its instruction block and
-   * its credentials. Present only when at least one toolkit is registered —
-   * without it an adapter attaches no server, adds no instructions and
-   * changes nothing it sends. `session-tools/index.ts`.
+   * Session tools: the thread-scoped `orquester` MCP server, its
+   * instruction block and its credentials. Present only when at least one
+   * toolkit is registered — without it an adapter attaches no server, adds
+   * no instructions and changes nothing it sends.
+   * `session-tools/index.ts`.
    */
   sessionTools?: SessionToolsHost;
   /**
-   * boxes: agent CLIs in boxes (spec 2026-10-19 §8.5, `boxes/index.ts`). A start whose input
+   * boxes: agent CLIs in boxes (`boxes/index.ts`). A start whose input
    * names `box` launches through it; absent, such a start fails (never runs here instead).
    */
   boxes?: AgentHostBoxes;
@@ -807,7 +779,7 @@ export interface AdapterContext {
 
 /**
  * How the host acquires an adapter. Acquiring happens **before** the command
- * gate opens (§3.1), so a factory may do real work — resolving a binary,
+ * gate opens, so a factory may do real work — resolving a binary,
  * reading a manifest — but must not start a provider session.
  */
 export type AdapterFactory = (context: AdapterContext) => Promise<AgentAdapter>;

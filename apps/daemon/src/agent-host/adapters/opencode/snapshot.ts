@@ -1,12 +1,12 @@
 /**
- * Agent host — the OpenCode provider snapshot (spec §4.1, §4.6.1–§4.6.4).
+ * Agent host — the OpenCode provider snapshot.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/OpenCodeProvider.ts`
  * (`flattenOpenCodeModels`, `openCodeCapabilitiesForModel`, the auth
  * inference and the command/skill mapping).
  *
- * **Models and auth come from the same call** (§4.1 "one call, not two"):
+ * **Models and auth come from the same call**:
  * `GET /provider` returns `{all, default, connected}`, login state is
  * `connected.length > 0` — there is no `opencode auth list` — and the slug is
  * `"${provider.id}/${model.id}"`.
@@ -17,7 +17,7 @@
  *   exists on newer models and is absent from T3's synthesised list
  *   (fixtures README observation 22).
  * - **The catalogue is enormous** — 4.3 MB for `/provider`, 242 KB `/command`,
- *   230 KB `/skill` on this host — which is why §3.2's "refresh on a slow
+ *   230 KB `/skill` on this host — which is why "refresh on a slow
  *   interval, serialised, never per request" is a hard requirement and not a
  *   nicety. `GET /config` and `/config/providers` carry live credentials and
  *   are deliberately never read here.
@@ -35,6 +35,7 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
+import { MAX_WORKSPACE_SNAPSHOTS } from "../../support/workspace-snapshots.ts";
 import { pendingStatusMessage } from "../pending.ts";
 import type { OpenCodeClient } from "./http.ts";
 import {
@@ -51,7 +52,7 @@ import { MINIMUM_OPENCODE_VERSION, tooOldMessage } from "./semver.ts";
 const OPENCODE_REF_IDS: readonly string[] = ["opencode"];
 
 /**
- * §4.1 says OpenCode reports no context window; on 1.18.5 it reports both
+ * OpenCode was thought to report no context window; on 1.18.5 it reports both
  * halves. Every main-agent `step-finish` carries that call's `tokens.total`
  * (fixtures README observation 23) and `GET /provider` carries `limit.context`
  * per model, so the meter has a numerator and a denominator. No plan-mode
@@ -72,15 +73,11 @@ export const OPENCODE_CAPABILITIES: AdapterCapabilities = {
 };
 
 /**
- * §4.6.3: the host features with no CLI equivalent on this surface.
+ * The host features with no CLI equivalent on this surface.
  *
- * `/compact` only. **`/effort` is CLIENT-ONLY** (§4.6.5(a)) — the composer
- * owns that row and gates it on the selected model actually exposing a
- * reasoning descriptor. Synthesising it here too produced a *second*,
- * provider-flavoured `/effort` in the menu whose selection inserted the literal
- * text `/effort ` and forwarded it to a CLI that does not implement it; it also
- * advertised the command on a not-installed or too-old snapshot, which carries
- * no models and therefore no descriptor at all.
+ * `/compact` only. **`/effort` is CLIENT-ONLY** — the composer owns that row
+ * and gates it on the selected model's reasoning descriptor; one here would be
+ * a second row whose literal text goes to a CLI that does not implement it.
  */
 const SYNTHESISED_COMMANDS: readonly SlashCommand[] = [
   { name: "compact", description: "Compact this conversation's context" }
@@ -94,14 +91,9 @@ export interface OpenCodeInventory {
 }
 
 /**
- * Four reads off one server, **concurrently**.
- *
- * The "sequential because concurrent runs hit the same SQLite file" rule is
- * the CLI path's (`cli-inventory.ts`), where it is real. Over HTTP the server
- * serialises its own database access, and serialising here instead cost a
- * whole extra round of latency on the one probe the user waits for: E9 measured
- * the cold refresh at 10 435 ms against a 10 s host budget, so the first visit
- * to Settings showed no OpenCode at all.
+ * Four reads off one server, **concurrently**: over HTTP the server serialises
+ * its own database access, so serialising here only adds latency to the probe
+ * the user waits for. The CLI path (`cli-inventory.ts`) must be sequential.
  *
  * Each call keeps its own deadline, and each degrades independently — a failed
  * `/command` must not cost the model list.
@@ -157,7 +149,7 @@ export async function loadOpenCodeCatalog(client: OpenCodeClient): Promise<{ sla
 
 /**
  * `GET /provider` → `"<providerID>/<modelID>" → limit.context`, the context
- * meter's denominator (§7.6).
+ * meter's denominator.
  *
  * Keyed by the same `provider/model` slug a thread's `modelSelection.model`
  * carries, so a lookup is one `Map.get`. A row with no positive `limit.context`
@@ -221,7 +213,7 @@ function inferDefaultAgent(agents: readonly OpenCodeAgentRow[]): string | undefi
 /**
  * Effort for OpenCode is the **`variant` field**, not a reasoning parameter: a
  * select labelled "Reasoning" passed as `variant` on both submit paths. **No
- * `reasoningEffort`/`thinking` field is ever sent** (§4.5). A second select
+ * `reasoningEffort`/`thinking` field is ever sent**. A second select
  * exposes the primary `agent` list.
  */
 function openCodeCapabilitiesForModel(input: {
@@ -327,7 +319,7 @@ function flattenOpenCodeModels(
 
 /**
  * Commands whose `source` is `skill` are dropped — they reappear as skills and
- * §4.6.7 removes the duplicate. `hints` was present on every row in 1.18.5 but
+ * removes the duplicate. `hints` was present on every row in 1.18.5 but
  * is guarded anyway: it is one optional field away from throwing.
  */
 function toSlashCommands(rows: readonly OpenCodeCommandRow[]): SlashCommand[] {
@@ -386,9 +378,9 @@ function describeInventory(inventory: OpenCodeInventory): string {
 }
 
 /**
- * The snapshot for a CLI that is present but below the §4.1 minimum, or one
+ * The snapshot for a CLI that is present but below the minimum, or one
  * that could not be probed at all. **Version gates refuse rather than
- * degrade** (§10): the required version is in the message.
+ * degrade**: the required version is in the message.
  */
 export function unusableSnapshot(input: {
   installed: boolean;
@@ -418,7 +410,7 @@ export function unusableSnapshot(input: {
 }
 
 /**
- * The §3.2 PENDING snapshot: what `GET /providers` answers for OpenCode before
+ * The PENDING snapshot: what `GET /providers` answers for OpenCode before
  * any probe has run in this host process. Synchronous, no I/O.
  *
  * *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73` —
@@ -434,22 +426,15 @@ export function unusableSnapshot(input: {
  * not exist.
  */
 export function pendingSnapshot(checkedAt: string): ProviderSnapshot {
-  return {
-    id: "opencode",
-    refIds: [...OPENCODE_REF_IDS],
+  return unusableSnapshot({
     installed: false,
     version: null,
+    checkedAt,
+    message: pendingStatusMessage("OpenCode"),
     // Never `"error"`: an unlooked-at provider must not raise the client's
     // "sign in again" toast (`adapters/pending.ts`).
-    status: "unknown",
-    message: pendingStatusMessage("OpenCode"),
-    auth: { status: "unknown" },
-    checkedAt,
-    models: [],
-    slashCommands: [...SYNTHESISED_COMMANDS],
-    skills: [],
-    capabilities: OPENCODE_CAPABILITIES
-  };
+    status: "unknown"
+  });
 }
 
 export function buildSnapshot(input: {
@@ -479,21 +464,6 @@ export function buildSnapshot(input: {
     capabilities: OPENCODE_CAPABILITIES
   };
 }
-
-/**
- * §4.6.4: a probe that comes back **empty never blanks** a non-empty cached
- * list. Applied to both arrays, for the machine snapshot and every workspace
- * overlay.
- */
-export function keepNonEmpty<T>(next: readonly T[], previous: readonly T[] | undefined): T[] {
-  if (next.length > 0 || previous === undefined) {
-    return [...next];
-  }
-  return [...previous];
-}
-
-/** At most 16 cwds are retained per provider, oldest evicted (§4.6.4). */
-export const MAX_WORKSPACE_SNAPSHOTS = 16;
 
 export function retainWorkspaceSnapshots(
   snapshots: Map<string, WorkspaceSnapshot>

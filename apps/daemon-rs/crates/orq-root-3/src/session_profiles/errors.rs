@@ -56,10 +56,10 @@ pub mod session_profile_errors {
         SessionProfileError::new(400, Code::KindNotSupported, message)
     }
     pub fn not_found(profile_id: &str) -> SessionProfileError {
-        SessionProfileError::new(404, Code::ProfileNotFound, format!("No Agent Profile \"{}\".", str16::slice(profile_id, 0, 80)))
+        SessionProfileError::new(404, Code::ProfileNotFound, format!("No Agent Profile \"{}\".", str16::excerpt(profile_id, 80)))
     }
     pub fn item_not_found(item_id: &str) -> SessionProfileError {
-        SessionProfileError::new(404, Code::ItemNotFound, format!("No item \"{}\".", str16::slice(item_id, 0, 80)))
+        SessionProfileError::new(404, Code::ItemNotFound, format!("No item \"{}\".", str16::excerpt(item_id, 80)))
     }
     pub fn name_taken(name: &str) -> SessionProfileError {
         SessionProfileError::new(409, Code::ProfileNameTaken, format!("An Agent Profile named \"{name}\" already exists."))
@@ -78,7 +78,7 @@ pub mod session_profile_errors {
     pub fn unsupported_agent(agent_label: &str) -> SessionProfileError {
         SessionProfileError::new(400, Code::ProfileUnsupportedAgent, format!("Agent Profiles are not supported for {agent_label} yet."))
     }
-    /// The delete guard (§5.5): the workflows using the profile are not the ones the caller confirmed.
+    /// The delete guard: the workflows using the profile are not the ones the caller confirmed.
     pub fn workflow_uses_changed(message: impl Into<String>) -> SessionProfileError {
         SessionProfileError::new(409, Code::WorkflowUsesChanged, message)
     }

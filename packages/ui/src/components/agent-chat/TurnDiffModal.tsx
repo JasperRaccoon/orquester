@@ -1,14 +1,14 @@
 import React from "react";
 
 import { useApi } from "../../context/orquester-context";
-import { ApiError } from "../../lib/api-client";
+import { apiErrorText } from "../../lib/api-client";
 import { cn } from "../../lib/cn";
 import { DiffFilesView } from "../git/DiffFilesView";
 import { Modal, ModalCloseButton } from "../ui";
 
 /**
- * One turn's diff — `GET …/turns/:n/diff` (§6.3) — read on demand and shown
- * read-only in the diff view. A §6.3 read with no store slice behind it: the
+ * One turn's diff — `GET …/turns/:n/diff` — read on demand and shown
+ * read-only in the diff view. A read with no store slice behind it: the
  * answer is something the user asked to look at once, not thread state every
  * later render pays for.
  *
@@ -32,11 +32,6 @@ export interface TurnDiffState {
   diff?: string;
   /** Why it could not be read, in words. */
   error?: string;
-}
-
-/** The daemon's own message where it sent one, else a plain fallback. */
-function errorText(error: unknown, fallback: string): string {
-  return (error instanceof ApiError ? error.serverMessage : null) ?? fallback;
 }
 
 /** The header a request shows. */
@@ -65,8 +60,8 @@ export function useTurnDiff(
       return;
     }
     let current = true;
-    api
-      .agentChatTurnDiff(request.sessionId, request.turnCount, { ignoreWhitespace })
+    api.agentChat
+      .turnDiff(request.sessionId, request.turnCount, { ignoreWhitespace })
       .then((response) => {
         if (current) setAnswer({ request, ignoreWhitespace, state: { loading: false, diff: response.diff } });
       })
@@ -75,7 +70,7 @@ export function useTurnDiff(
           setAnswer({
             request,
             ignoreWhitespace,
-            state: { loading: false, error: errorText(error, "That turn's diff could not be read.") }
+            state: { loading: false, error: apiErrorText(error, "That turn's diff could not be read.") }
           });
         }
       });

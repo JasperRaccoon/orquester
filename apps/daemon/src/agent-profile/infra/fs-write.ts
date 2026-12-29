@@ -1,6 +1,6 @@
 /**
- * Agent profile — the ONLY way an adapter writes or deletes an agent's files
- * (spec §4.5). Every write:
+ * Agent profile — the ONLY way an adapter writes or deletes an agent's files.
+ * Every write:
  *
  *  1. goes to the REAL file: `target` is resolved through every symlink (a
  *     dangling one included, to the file it names), so a link into a dotfiles

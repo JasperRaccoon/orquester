@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { link, mkdtemp, mkdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { dailyLogFile, isValidName, parseAgentThreadHead, parseDaemonConfig, parseDailyLogFileName, parseAppConfig, parseSessionsConfig } from "./index.ts";
-import { assertInsideFsRoot, FsSandboxError } from "./fs.ts";
+import { assertInsideFsRoot, FsSandboxError, renameTargetTaken } from "./fs.ts";
 
 test("isValidName rejects traversal and empties", () => {
   assert.equal(isValidName("project"), true);
@@ -87,6 +87,22 @@ test("sessionRecordSchema keeps a workflow owner and drops a malformed one, neve
   assert.equal(blank.sessions[0].owner, undefined);
 });
 
+test("renameTargetTaken: another hard link of the same file is taken in any spelling, the entry's own name in another spelling is free", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-rename-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = join(dir, "a.bin");
+  await writeFile(source, "x");
+  await link(source, join(dir, "b.bin"));
+  assert.equal(await renameTargetTaken(source, join(dir, "b.bin")), true);
+  assert.equal(await renameTargetTaken(source, join(dir, "A.BIN")), false);
+  const foldsCase = await stat(join(dir, "B.BIN")).then(() => true, () => false);
+  assert.equal(await renameTargetTaken(source, join(dir, "B.BIN")), foldsCase);
+  if (!foldsCase) {
+    await link(source, join(dir, "A.BIN"));
+    assert.equal(await renameTargetTaken(source, join(dir, "A.BIN")), true, "listed as an entry of its own");
+  }
+});
+
 test("assertInsideFsRoot allows in-root paths and rejects escapes", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "fsroot-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -98,7 +114,23 @@ test("assertInsideFsRoot allows in-root paths and rejects escapes", async (t) =>
   await assert.rejects(() => assertInsideFsRoot(root, "/etc"), FsSandboxError);
 });
 
-// --- goals §5.5: the head's `resumeGoalAfterRestart` ------------------------
+test("assertInsideFsRoot takes a dangling symlink for the path it names", async (t) => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "fsroot-")));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = join(dir, "root");
+  await mkdir(join(root, "ws"), { recursive: true });
+  await symlink(join(dir, "outside.txt"), join(root, "ws", "out"));
+  await symlink("out", join(root, "ws", "chain"));
+  await symlink("../missing", join(root, "ws", "in"));
+  await symlink("loop", join(root, "ws", "loop"));
+  assert.equal(await assertInsideFsRoot(root, join(root, "ws", "in")), join(root, "missing"));
+  assert.equal(await assertInsideFsRoot(root, join(root, "ws", "in", "new")), join(root, "missing", "new"));
+  for (const name of ["out", "chain", "out/new", "loop"]) {
+    await assert.rejects(() => assertInsideFsRoot(root, join(root, "ws", name)), FsSandboxError, name);
+  }
+});
+
+// --- goals: the head's `resumeGoalAfterRestart` ------------------------
 
 const persistedHead = {
   id: "t1",
@@ -187,7 +219,7 @@ test("a malformed goal-hold marker is dropped, never the whole head", () => {
   }
 });
 
-// --- §3.3: the continuation marker's stamp (`markedAt`) ---------------------
+// --- the continuation marker's stamp (`markedAt`) ---------------------
 
 test("a stamped continuation marker survives beside both goal marks", () => {
   const marker = { turnId: "turn-7", prepared: true, markedAt: "2026-09-27T08:00:00.000Z" };
@@ -206,7 +238,7 @@ test("a stamped continuation marker survives beside both goal marks", () => {
   assert.equal(parsed.goalHeldForHandover, true);
 });
 
-// --- §3.3: crash-safe resume (`crashAttempt`, `crashResumedTurn`) ----------
+// --- crash-safe resume (`crashAttempt`, `crashResumedTurn`) ----------
 
 test("crash-resume counts survive on the marker and the head", () => {
   const marker = { turnId: "turn-7", prepared: true, markedAt: "2026-10-23T08:00:00.000Z", crashAttempt: 2 };

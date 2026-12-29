@@ -7,7 +7,8 @@
  *
  *   /dev/devices.html?scene=live-android&theme=dark&layout=dock
  *
- * Scenes: picker, booting-ios, booting-failed, live-android, live-ios, live-fold, lost, suspended,
+ * Scenes (`agent` in the query makes the agent act on the Duo): picker, booting-ios, booting-failed, live-android, live-ios, live-fold, live-duo (its
+ * simulator reports the hinge and folds), live-duo-plain (it reports none), lost, suspended,
  * no-transport, settings. Layouts: dock (a 460 px rail beside a mock chat), phone (full width).
  * The fake hub paints a mock app screen: Android through the screenshot transport (WebCodecs is
  * hidden), iOS through an endless MJPEG response; input sockets accept everything.
@@ -48,12 +49,11 @@ document.documentElement.style.colorScheme = theme;
 // Android takes the screenshot transport, iOS the MJPEG one: no WebCodecs here.
 delete (globalThis as { VideoDecoder?: unknown }).VideoDecoder;
 
-function paintScreen(width: number, height: number, tick: number): HTMLCanvasElement {
+function paintScreen(width: number, height: number, tick: number, s = width / 400): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const g = canvas.getContext("2d")!;
-  const s = width / 400;
   const grad = g.createLinearGradient(0, 0, 0, height);
   grad.addColorStop(0, "#f7f4ef");
   grad.addColorStop(1, "#ece6dc");
@@ -105,6 +105,28 @@ function paintScreen(width: number, height: number, tick: number): HTMLCanvasEle
   return canvas;
 }
 
+/** The iPhone Duo's fake simulator: its hinge, the display it shows, and that display's raw frame. */
+const duo = { on: scene.startsWith("live-duo"), reportsHinge: scene === "live-duo", hingeAngle: 180, hingePose: null as string | null, facedown: false, orientation: "landscape_left" };
+const duoConfig = () => ({
+  ...(duo.hingeAngle === 0 || duo.facedown ? { width: 1398, height: 2034, screenId: 1, orientation: "portrait" } : { width: 2007, height: 2853, screenId: 3, orientation: duo.orientation }),
+  ...(duo.reportsHinge ? { supportsHingeAngle: true, supportsPhysicalOrientation: true, hingeAngle: duo.hingeAngle, hingePose: duo.hingePose } : {})
+});
+
+function paintDuo(tick: number): HTMLCanvasElement {
+  const { width, height, screenId, orientation } = duoConfig();
+  if (screenId === 1 || orientation === "portrait") return paintScreen(Math.floor(width / 2), Math.floor(height / 2), tick);
+  // The inner display's frame is upright in portrait only: a landscape picture lies on its side in it.
+  const picture = paintScreen(Math.floor(height / 2), Math.floor(width / 2), tick, width / 2 / 760);
+  const raw = document.createElement("canvas");
+  raw.width = picture.height;
+  raw.height = picture.width;
+  const g = raw.getContext("2d")!;
+  g.translate(0, raw.height);
+  g.rotate(-Math.PI / 2);
+  g.drawImage(picture, 0, 0);
+  return raw;
+}
+
 const blobOf = (canvas: HTMLCanvasElement, type: string) => new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!), type, 0.86));
 
 const realFetch = window.fetch.bind(window);
@@ -126,7 +148,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = new ReadableStream<Uint8Array>({
       async pull(controller) {
         tick += 1;
-        const jpeg = new Uint8Array(await (await blobOf(paintScreen(1206, 2622, tick), "image/jpeg")).arrayBuffer());
+        const jpeg = new Uint8Array(await (await blobOf(duo.on ? paintDuo(tick) : paintScreen(1206, 2622, tick), "image/jpeg")).arrayBuffer());
         controller.enqueue(encoder.encode(`--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`));
         controller.enqueue(jpeg);
         controller.enqueue(encoder.encode("\r\n"));
@@ -156,7 +178,7 @@ class FakeSocket extends EventTarget {
       this.readyState = 1;
       this.onopen?.(new Event("open"));
       if (url.includes("serve-sim")) {
-        this.down(0x82, { width: 1206, height: 2622, orientation: "portrait" });
+        this.down(0x82, duo.on ? duoConfig() : { width: 1206, height: 2622, orientation: "portrait" });
         this.down(0x83, {});
       }
     }, 120);
@@ -172,7 +194,20 @@ class FakeSocket extends EventTarget {
     const bytes = typeof data === "string" ? null : new Uint8Array(data instanceof ArrayBuffer ? data : data.buffer);
     if (bytes && bytes[0] === 0x07) {
       const { orientation } = JSON.parse(new TextDecoder().decode(bytes.slice(1))) as { orientation: string };
-      this.down(0x82, { width: 1206, height: 2622, orientation });
+      if (duo.on) duo.orientation = orientation;
+      this.down(0x82, duo.on ? duoConfig() : { width: 1206, height: 2622, orientation });
+    }
+    if (bytes && bytes[0] === 0x10) {
+      const { requestId, command } = JSON.parse(new TextDecoder().decode(bytes.slice(1))) as { requestId: number; command: { control: string; value: string | number } };
+      const angles: Record<string, number> = { closed: 0, open: 180, laptop: 90, book: 90, tent: 80 };
+      duo.hingePose = command.control === "pose" ? String(command.value) : null;
+      duo.facedown = command.value === "facedown" || command.value === "tent";
+      if (command.control !== "physical") {
+        duo.hingeAngle = command.control === "pose" ? angles[command.value]! : Number(command.value);
+        duo.orientation = command.value === "laptop" ? "portrait" : "landscape_left";
+      }
+      this.down(0x82, duoConfig());
+      this.down(0x90, { requestId, ok: true });
     }
   }
   close() {
@@ -223,6 +258,8 @@ const ios = lease({
   screen: { width: 402, height: 874, scale: 3 },
   stream: { kind: "serve-sim", deviceParam: "UDID-1" }
 });
+
+const duoLease = lease({ ...ios, id: "lease-duo", key: "box:mac1/UDID-2", deviceId: "UDID-2", profile: "iphone-duo", name: "iPhone Duo", screen: { width: 466, height: 678, scale: 3 }, stream: { kind: "serve-sim", deviceParam: "UDID-2" } });
 
 const fold = lease({ id: "lease-fold", profile: "pixel-fold", name: "Pixel Fold", key: "local/emulator-5556", deviceId: "emulator-5556", stream: { kind: "serve-emu", deviceParam: "emulator-5556-fold" } });
 
@@ -284,6 +321,7 @@ const api = {
   deviceImageUrl: (path: string) => (scene === "no-transport" ? null : `${location.origin}${path}?token=t`),
   devicesState: async () => ({ enabled: true, hosts, leases, profiles: DEVICE_PROFILES, settings, setupJobs: [] }),
   deviceLeaseActions: async (leaseId: string) => ({ leaseId, actions: actions.filter((entry) => entry.leaseId === leaseId) }),
+  deviceForwards: async () => ({ forwards: [] }),
   setDeviceController: async (leaseId: string, controller: "agent" | "user") => {
     const current = devicesStore.getState().leases?.find((entry) => entry.id === leaseId);
     return { lease: { ...current!, controller } };
@@ -325,6 +363,11 @@ switch (scene) {
     leases = [lease({}), ios];
     hosts = [localHost, macHost];
     break;
+  case "live-duo":
+  case "live-duo-plain":
+    leases = [duoLease];
+    hosts = [localHost, macHost];
+    break;
   case "live-fold":
     leases = [fold];
     break;
@@ -354,8 +397,8 @@ useAppStore.setState({
 });
 devicesStore.setState({ enabled: true, hosts, leases, profiles: DEVICE_PROFILES, settings, setupJobs: {}, pool: null, actions: {} });
 
-// The agent keeps acting on the Android device: taps, swipes and typing for the overlay.
-if (scene === "live-android" || scene === "live-fold") {
+// The agent keeps acting on the device: taps, swipes and typing for the overlay.
+if (scene === "live-android" || scene === "live-fold" || (duo.on && params.has("agent"))) {
   const script: Array<Omit<DeviceActionEntry, "id" | "at" | "leaseId">> = [
     { actor: "agent", kind: "tap", summary: "Tapped @e7 “Search destinations”", target: "@e7 Search destinations", point: { x: 206, y: 150 }, ok: true },
     { actor: "agent", kind: "type", summary: "Typed “Lisbon”", point: { x: 206, y: 150 }, ok: true },
@@ -364,7 +407,7 @@ if (scene === "live-android" || scene === "live-fold") {
     { actor: "agent", kind: "press", summary: "Pressed back", ok: true }
   ];
   let step = 0;
-  const leaseId = scene === "live-fold" ? "lease-fold" : "lease-android";
+  const leaseId = leases[0]!.id;
   setInterval(() => {
     const next = script[step % script.length]!;
     step += 1;

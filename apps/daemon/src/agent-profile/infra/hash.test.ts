@@ -5,7 +5,7 @@ import { hookItemId } from "./hash.ts";
 test("hookItemId hashes the normalized {matcher, handler} and ignores key order", () => {
   const handler = { type: "command", command: "echo hi", timeoutSec: 5 };
   const id = hookItemId("PreToolUse", { matcher: "Bash", ...handler });
-  // Persisted ID format from the profile design §4.3; literal SHA-256 vector.
+  // Persisted ID format; literal SHA-256 vector.
   assert.equal(id, "hook:PreToolUse:b976b1ed3ad45e74");
   assert.equal(hookItemId("PreToolUse", { timeoutSec: 5, command: "echo hi", type: "command", matcher: "Bash" }), id);
   // Event, matcher and handler each move the id.

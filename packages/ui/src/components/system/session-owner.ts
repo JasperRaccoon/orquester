@@ -1,5 +1,5 @@
 import { isProjectRefVisible, resolveProjectRef } from "../../lib/session-nav";
-import type { ProjectSummary, SessionSummary, WorkspaceSummary } from "../../types";
+import type { ProjectSummary, SessionSummary, WorkspaceSummary } from "@orquester/api";
 
 export interface SessionOwner {
   title: string;

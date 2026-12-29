@@ -1,8 +1,6 @@
-type DetectedAgent = "claude" | "codex" | "grok";
+import { isRecord } from "@orquester/config/json";
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null;
-}
+type DetectedAgent = "claude" | "codex" | "grok";
 
 export function detectAgentFromBlob(parsed: unknown): DetectedAgent | null {
   if (!isRecord(parsed)) return null;

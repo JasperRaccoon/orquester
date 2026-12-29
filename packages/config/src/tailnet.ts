@@ -1,18 +1,19 @@
 /**
  * `tailnet.json` (`tailnetStorePath`): what Orquester itself set up with `tailscale serve` on the
- * daemon host (spec docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.7).
- * The daemon removes or repairs only routes recorded here, so this is its proof of ownership.
+ * daemon host. The daemon removes or repairs only routes
+ * recorded here, so this is its proof of ownership.
  *
  * - `https`: the daemon's own HTTPS route — whether the owner wants it, the tailnet port and the
  *   proxy target it was created with (`http://127.0.0.1:<daemon port>`).
- * - `previews`: shared dev-server ports, keyed by port; each records its proxy target and the chat
- *   that shared it.
+ * - `previews`: shared dev-server ports, keyed by port; each records its proxy target and the chats
+ *   that share it.
  *
  * Ports, targets and ids only: nothing here is secret. Tolerant like every store: a record this
  * version cannot read is kept as it was on rewrite, and unknown keys survive.
  */
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 export const TAILNET_STORE_VERSION = 1;
 
@@ -37,8 +38,12 @@ export const storedTailnetPreviewSchema = z
     port,
     /** The proxy target the route was created with (`http://127.0.0.1:<port>` or `http://[::1]:<port>`). */
     target: z.string().min(1),
-    /** The chat that shared it (its close removes the share); null when shared from the UI. */
+    /** The chat that shared it (its close ends its share); null when shared from the UI. */
     threadId: z.string().min(1).nullable().default(null),
+    /** Chats that shared the same port after `threadId`: the share goes with the last of them all. */
+    otherThreadIds: z.array(z.string().min(1)).optional(),
+    /** Nobody shares it any more, but its route could not be removed yet: the next check that can removes it. */
+    ending: z.boolean().optional(),
     /** For a box project: the port in the box the agent named (forwarded to `port` on the host). */
     projectPort: port.optional(),
     /** `https://<host>.ts.net:<port>` as it was shared (listed while Tailscale is down). */
@@ -64,8 +69,6 @@ export interface TailnetFile {
 export function createDefaultTailnetFile(): TailnetFile {
   return { version: TAILNET_STORE_VERSION, https: null, previews: {}, rejected: {}, extra: {} };
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Parse `tailnet.json`; throws only when the file is not a version-1 tailnet file at all. */
 export function parseTailnetFile(raw: unknown): TailnetFile {

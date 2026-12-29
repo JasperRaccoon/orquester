@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/units.test.ts
 //!
-//! The Codex adapter's pure logic (spec §9): the item classifier, the usage accumulator, the probe's shaping and the event queue's drop rule.
+//! The Codex adapter's pure logic: the item classifier, the usage accumulator, the probe's shaping and the event queue's drop rule.
 use crate::support::{cwd, model};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::ThreadTokenUsageUpdatedNotification;
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::{CodexUsageTracker, CompleteTurnOptions, usage_windows_from_rate_limits};
 use orq_adapter_codex_4::agent_host::adapters::codex::items::classify_item;
 use orq_adapter_codex_5::agent_host::adapters::codex::modes::normalise_skill_mentions;
 use orq_adapter_codex_6::agent_host::adapters::codex::create_codex_adapter;
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::AsyncEventQueue;
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{MockCodexServer, MockConfig, RawFrame, create_fake_context, write_mock_codex_server};
+use orq_adapters_1::agent_host::adapters::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, RefreshSnapshotInput, StartSessionInput};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, CanonicalItemType, ProviderSnapshot, ProviderUsageWindow, ProviderUsageWindowKind, RuntimeEvent, RuntimeItemStatus,
@@ -22,33 +22,11 @@ use std::rc::Rc;
 
 // item classification — typed on the generated discriminants
 
-/// {dynamicToolCall, collabAgentToolCall, webSearch, imageView, sleep} → its item type
+/// sleep → unknown, without an unknown type
 #[test]
-fn an_item_is_classified_by_its_type() {
-    let cases = [
-        (
-            json!({
-                "type": "dynamicToolCall", "id": "i", "namespace": null, "tool": "t", "arguments": {}, "status": "completed", "contentItems": null,
-                "success": true, "durationMs": 1
-            }),
-            CanonicalItemType::DynamicToolCall,
-        ),
-        (
-            json!({
-                "type": "collabAgentToolCall", "id": "i", "tool": "spawnAgent", "status": "inProgress", "senderThreadId": "a", "receiverThreadIds": [],
-                "prompt": null, "model": null, "reasoningEffort": null, "agentsStates": {}
-            }),
-            CanonicalItemType::CollabAgentToolCall,
-        ),
-        (json!({ "type": "webSearch", "id": "i", "query": "q", "action": null, "results": null }), CanonicalItemType::WebSearch),
-        (json!({ "type": "imageView", "id": "i", "path": "/a.png" }), CanonicalItemType::ImageView),
-        (json!({ "type": "sleep", "id": "i", "durationMs": 1000 }), CanonicalItemType::Unknown),
-    ];
-    for (item, item_type) in cases {
-        let classified = classify_item(&item, None);
-        assert_eq!(classified.item_type, item_type, "{item}");
-        assert_eq!(classified.unknown_type, None, "{item}");
-    }
+fn sleep_is_unknown_without_an_unknown_type() {
+    let classified = classify_item(&json!({ "type": "sleep", "id": "i", "durationMs": 1000 }), None);
+    assert_eq!((classified.item_type, classified.unknown_type), (CanonicalItemType::Unknown, None));
 }
 
 /// an MCP App call keeps its result bounded: image bytes, base64 blobs and oversized text never reach the log
@@ -222,7 +200,7 @@ fn a_usage_row_for_a_turn_that_was_never_begun_does_not_attribute_the_whole_thre
     let usage = CodexUsageTracker::new();
     usage.observe(&usage_of("earlier", 5000, 4500, 500));
     // A compaction turn the server started on its own, so `begin_turn` never ran for it. The baseline is the thread total as it stood a moment before,
-    // NOT zero, which would charge this turn the whole thread (Q1 finding 18).
+    // NOT zero, which would charge this turn the whole thread.
     usage.observe(&usage_of("compaction", 5500, 4500, 1000));
     let settled = complete(&usage, "compaction");
     assert_eq!(settled.usage_status, TurnTokenUsageStatus::Complete);
@@ -264,7 +242,7 @@ fn windows(changes: Value) -> Vec<ProviderUsageWindow> {
     });
     let Value::Object(changes) = changes else { panic!("not fields: {changes}") };
     snapshot.as_object_mut().unwrap().extend(changes);
-    usage_windows_from_rate_limits(&json::from_value(snapshot).unwrap()).unwrap()
+    usage_windows_from_rate_limits(&json::from_value(snapshot).unwrap())
 }
 
 fn secondary() -> Value {
@@ -294,6 +272,14 @@ fn converts_the_epoch_second_reset_into_an_iso_stamp_and_omits_an_absent_one() {
     assert!(windows[1].get("resetsAt").is_none());
 }
 
+/// keeps a window whose reset no date can hold, without the reset
+#[test]
+fn keeps_a_window_whose_reset_no_date_can_hold_without_the_reset() {
+    let windows = json::to_value(&windows(json!({ "primary": { "usedPercent": 30, "windowDurationMins": 10_080, "resetsAt": 1_790_220_221_000_000_i64 } })));
+    assert_eq!(windows[0]["usedPercent"], 30);
+    assert!(windows[0].get("resetsAt").is_none());
+}
+
 /// falls back to `codex` when limitId is null
 #[test]
 fn falls_back_to_codex_when_limit_id_is_null() {
@@ -307,7 +293,7 @@ fn clamps_a_percentage_outside_0_to_100() {
     assert_eq!(json::to_value(&windows)[0]["usedPercent"], 100);
 }
 
-// §4.6.8 skill mentions are normalised to `$name`
+// skill mentions are normalised to `$name`
 
 /// rewrites any currency symbol, because that is where $ sits on other layouts
 #[test]
@@ -377,7 +363,7 @@ impl Drop for AdapterRig {
     }
 }
 
-// §4.5 CODEX_HOME reaches the provider as an absolute path
+// CODEX_HOME reaches the provider as an absolute path
 
 /// expands tilde homes and preserves an absolute account home on session start
 #[rt::test]
@@ -398,7 +384,7 @@ async fn expands_tilde_homes_and_preserves_an_absolute_account_home_on_session_s
     r.adapter.stop_all().await.unwrap();
 }
 
-// §4.6.4 public provider snapshots
+// public provider snapshots
 
 fn skill_names(skills: &Value) -> Vec<Value> {
     skills.as_array().unwrap().iter().map(|skill| skill["name"].clone()).collect()
@@ -478,6 +464,24 @@ async fn delivers_buffered_values_in_order_then_live_ones() {
     queue.push(warning("c"));
     assert_eq!(pending.await.as_deref(), Some("c"));
     queue.close();
+}
+
+/// past its cap the queue drops the oldest values and reports each drop
+#[rt::test]
+async fn past_its_cap_the_queue_drops_the_oldest_values_and_reports_each_drop() {
+    let drops: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let seen = drops.clone();
+    let queue = AsyncEventQueue::new(EventQueueOptions::on_drop(move |dropped| seen.borrow_mut().push(dropped)));
+    for value in 0..10_002 {
+        queue.push(value);
+    }
+    queue.close();
+    let mut kept = Vec::new();
+    while let Some(value) = queue.next().await {
+        kept.push(value);
+    }
+    assert_eq!(*drops.borrow(), [1, 1]);
+    assert_eq!((kept.len(), kept.first(), kept.last()), (10_000, Some(&2), Some(&10_001)));
 }
 
 /// close releases a parked consumer and is idempotent

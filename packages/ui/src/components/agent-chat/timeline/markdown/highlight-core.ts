@@ -1,5 +1,5 @@
 /**
- * Syntax highlighting for chat code blocks — Lezer, not Shiki (spec §7.3).
+ * Syntax highlighting for chat code blocks — Lezer, not Shiki.
  *
  * T3 forces Shiki onto its Oniguruma **WASM** engine, because the JS regex
  * engine can backtrack catastrophically and hang tokenisation. WASM is not an
@@ -57,32 +57,16 @@ export type TokenClass =
   | "strong"
   | "invalid";
 
-/**
- * Tag → our token class. Order matters: `@lezer/highlight` resolves the most
- * specific matching rule, so the broad families come last.
- */
+/** Tag → our token class. A tag without a rule takes its nearest parent's. */
 const CHAT_HIGHLIGHTER: Highlighter = tagHighlighter([
   { tag: tags.comment, class: "comment" },
-  { tag: tags.lineComment, class: "comment" },
-  { tag: tags.blockComment, class: "comment" },
-  { tag: tags.docComment, class: "comment" },
   { tag: tags.controlKeyword, class: "control" },
   { tag: tags.moduleKeyword, class: "control" },
-  { tag: tags.definitionKeyword, class: "keyword" },
-  { tag: tags.operatorKeyword, class: "keyword" },
-  { tag: tags.modifier, class: "keyword" },
   { tag: tags.keyword, class: "keyword" },
-  { tag: tags.self, class: "keyword" },
-  { tag: tags.null, class: "keyword" },
-  { tag: tags.atom, class: "keyword" },
   { tag: tags.bool, class: "keyword" },
   { tag: tags.unit, class: "number" },
   { tag: tags.number, class: "number" },
-  { tag: tags.integer, class: "number" },
-  { tag: tags.float, class: "number" },
   { tag: tags.string, class: "string" },
-  { tag: tags.special(tags.string), class: "string" },
-  { tag: tags.character, class: "string" },
   { tag: tags.regexp, class: "regexp" },
   { tag: tags.escape, class: "escape" },
   { tag: tags.typeName, class: "type" },
@@ -96,65 +80,17 @@ const CHAT_HIGHLIGHTER: Highlighter = tagHighlighter([
   { tag: tags.function(tags.variableName), class: "name" },
   { tag: tags.function(tags.propertyName), class: "name" },
   { tag: tags.variableName, class: "name" },
-  { tag: tags.tagName, class: "type" },
-  { tag: tags.attributeValue, class: "string" },
   { tag: tags.heading, class: "heading" },
   { tag: tags.link, class: "link" },
   { tag: tags.url, class: "link" },
   { tag: tags.emphasis, class: "emphasis" },
   { tag: tags.strong, class: "strong" },
   { tag: tags.meta, class: "meta" },
-  { tag: tags.processingInstruction, class: "meta" },
-  { tag: tags.annotation, class: "meta" },
   { tag: tags.operator, class: "operator" },
-  { tag: tags.derefOperator, class: "operator" },
-  { tag: tags.compareOperator, class: "operator" },
-  { tag: tags.logicOperator, class: "operator" },
-  { tag: tags.arithmeticOperator, class: "operator" },
   { tag: tags.bracket, class: "bracket" },
-  { tag: tags.paren, class: "bracket" },
-  { tag: tags.brace, class: "bracket" },
-  { tag: tags.squareBracket, class: "bracket" },
-  { tag: tags.angleBracket, class: "bracket" },
   { tag: tags.punctuation, class: "punctuation" },
-  { tag: tags.separator, class: "punctuation" },
   { tag: tags.invalid, class: "invalid" }
 ]);
-
-const KNOWN_TOKEN_CLASSES = new Set<string>([
-  "keyword",
-  "control",
-  "operator",
-  "name",
-  "definition",
-  "type",
-  "property",
-  "number",
-  "string",
-  "regexp",
-  "escape",
-  "comment",
-  "meta",
-  "punctuation",
-  "bracket",
-  "heading",
-  "link",
-  "emphasis",
-  "strong",
-  "invalid"
-]);
-
-/**
- * `highlightTree` hands back a space-separated class list when several rules
- * matched. Take the first one we know; an unknown list renders unstyled rather
- * than throwing, because this reads grammars from twenty language packages.
- */
-function pickTokenClass(classes: string): TokenClass | null {
-  for (const candidate of classes.split(/\s+/)) {
-    if (KNOWN_TOKEN_CLASSES.has(candidate)) return candidate as TokenClass;
-  }
-  return null;
-}
 
 // ---------------------------------------------------------------------------
 // Splitting a highlighted document into lines
@@ -168,7 +104,7 @@ export function plainLines(code: string): HighlightedLine[] {
 /**
  * Cuts a `[from, to)` styled run across line boundaries and appends it.
  *
- * Lines are the unit of DOM identity while a message streams (§7.3): appending
+ * Lines are the unit of DOM identity while a message streams: appending
  * a line must never rebuild the lines above it, or the browser re-parses and
  * re-styles thousands of unchanged token spans on every chunk — and the user's
  * text selection dies with them.
@@ -198,7 +134,8 @@ function treeToLines(code: string, tree: Tree): HighlightedLine[] {
   let cursor = 0;
   highlightTree(tree, CHAT_HIGHLIGHTER, (from, to, classes) => {
     if (from > cursor) pushRun(lines, code, cursor, from, null);
-    pushRun(lines, code, from, to, pickTokenClass(classes));
+    // Nested inherited rules concatenate their classes; the outermost wins.
+    pushRun(lines, code, from, to, classes.split(" ", 1)[0] as TokenClass);
     cursor = to;
   });
   if (cursor < code.length) pushRun(lines, code, cursor, code.length, null);
@@ -361,8 +298,8 @@ function fnv1a32(value: string): number {
   return hash >>> 0;
 }
 
-export function highlightCacheKey(code: string, language: string, mode: "light" | "dark"): string {
-  return `${fnv1a32(code).toString(36)}:${code.length}:${language}:${mode}`;
+export function highlightCacheKey(code: string, language: string): string {
+  return `${fnv1a32(code).toString(36)}:${code.length}:${language}`;
 }
 
 /** Rough retained size of a highlighted document: two bytes per source char per run overhead. */
@@ -384,33 +321,13 @@ export interface LanguageEntry {
 }
 
 /**
- * Extra fence spellings agent CLIs emit that `@codemirror/language-data` does
- * not list as an alias. Checked before the table, so an entry here always wins.
+ * Fence spellings agent CLIs emit that `@codemirror/language-data` does not
+ * list, or gives to another language (`h` is its C). An entry here always wins.
  */
 const FENCE_ALIASES: Record<string, string> = {
-  sh: "shell",
-  zsh: "shell",
-  bash: "shell",
-  shell: "shell",
   console: "shell",
-  ts: "typescript",
-  tsx: "tsx",
-  js: "javascript",
-  jsx: "jsx",
-  mjs: "javascript",
-  cjs: "javascript",
-  py: "python",
-  rs: "rust",
-  yml: "yaml",
-  md: "markdown",
-  "c++": "c++",
   h: "c++",
-  hpp: "c++",
-  cc: "c++",
-  golang: "go",
-  dockerfile: "dockerfile",
-  "objective-c": "objective-c",
-  htm: "html"
+  golang: "go"
 };
 
 /**

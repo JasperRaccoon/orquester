@@ -3,25 +3,15 @@ import { Clock } from "lucide-react";
 import type { SessionSummary } from "@orquester/api";
 import type { ScheduledPrompt, ScheduledPromptView } from "@orquester/api/agent-chat";
 
-import { ApiError, type ApiClient } from "../../../lib/api-client";
+import { apiErrorText, type ApiClient } from "../../../lib/api-client";
 import { cn } from "../../../lib/cn";
 import { scheduledPromptStatus, scheduledPromptsOf } from "../../../lib/agent-chat/scheduled-prompts.logic";
+import { useNow } from "../../../lib/boxes/hooks";
 import { Button } from "../../ui/button";
 import type { DockNotice } from "./ChatBannerDock";
 
 /** The countdown shows minutes: a few redraws a minute keep it exact. */
 const TICK_MS = 10_000;
-
-function useNow(live: boolean): number {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    if (!live) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), TICK_MS);
-    return () => clearInterval(id);
-  }, [live]);
-  return now;
-}
 
 type Pending = { id: string; kind: "send" | "edit" | "cancel" } | null;
 
@@ -40,7 +30,7 @@ export function useScheduledPromptNotices(input: {
   const { session, api, onEdit } = input;
   const list = session.scheduledPrompts;
   const prompts = React.useMemo(() => scheduledPromptsOf({ scheduledPrompts: list }), [list]);
-  const now = useNow(prompts.length > 0);
+  const now = useNow(TICK_MS, prompts.length > 0);
   const [pending, setPending] = React.useState<Pending>(null);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -50,7 +40,7 @@ export function useScheduledPromptNotices(input: {
     try {
       await action();
     } catch (failure) {
-      setError((failure instanceof ApiError ? failure.serverMessage : null) ?? "The action failed. Try again.");
+      setError(apiErrorText(failure, "The action failed. Try again."));
     } finally {
       setPending(null);
     }

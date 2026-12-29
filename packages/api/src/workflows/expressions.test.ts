@@ -193,13 +193,6 @@ describe("renderTemplate", () => {
     assert.equal(result.text, "a {{ oops }} b 1");
     assert.equal(result.warnings.length, 1);
   });
-
-  it("escapeValue applies to inserted values only", () => {
-    const result = renderTemplate("{date} {{ input.v }}", ctx({ input: { v: "{diff}" } }), {
-      escapeValue: (text) => text.replace(/\{/g, "{{").replace(/\}/g, "}}")
-    });
-    assert.equal(result.text, "{date} {{diff}}");
-  });
 });
 
 describe("safety", () => {

@@ -1,6 +1,6 @@
 /**
- * The right rail's Agent Profiles panel (agent profiles spec §5.1, §5.2,
- * §5.6): the library, and — a card clicked — that profile's editor in its
+ * The right rail's Agent Profiles panel: the library,
+ * and — a card clicked — that profile's editor in its
  * place (never side by side; the back arrow returns).
  *
  * This is the container: the store (`lib/session-profiles`), which profile is
@@ -28,6 +28,7 @@ import {
   loadSessionProfile,
   loadSessionProfiles,
   openSessionProfile,
+  sessionProfileDetailEntry,
   setSessionProfileItemEnabled,
   setSessionProfilesNotice,
   updateSessionProfile,
@@ -59,7 +60,7 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
   const entry = useSessionProfileDetail(openProfileId);
   const profile = entry.detail;
   const openSettingsPage = useAppStore((state) => state.openSettings);
-  // §5.6: the delete confirmation says how many open chats use the profile.
+  // The delete confirmation says how many open chats use the profile.
   const sessions = useAppStore((state) => state.sessions);
 
   const [query, setQueryState] = useState(remembered.query);
@@ -70,7 +71,7 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
   const [kinds, setKinds] = useState<ReadonlyMap<string, SessionProfileItemKind>>(() => new Map(remembered.kinds));
   const [settings, setSettings] = useState<SettingsDialog>(null);
   const [deletingProfile, setDeletingProfile] = useState(false);
-  // The delete guard (spec 2026-10-18 §5.5): the workflows using the profile, read when the
+  // The delete guard: the workflows using the profile, read when the
   // confirmation opens (null: still reading); their ids ride the delete as `expectWorkflowUses`.
   const [deleteUses, setDeleteUses] = useState<ProfileWorkflowUsesResult | null>(null);
   const profileIdToDelete = deletingProfile ? (profile?.id ?? null) : null;
@@ -330,8 +331,9 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
           onImported={(itemIds) => {
             const first = itemIds[0];
             if (first === undefined) return;
-            const added = profile?.items.find((item) => item.id === first) ?? null;
-            if (added !== null) pickKind(added.kind);
+            // Read from the store: this render's `profile` predates the import.
+            const added = openProfileId !== null ? sessionProfileDetailEntry(openProfileId).detail?.items.find((item) => item.id === first) : undefined;
+            if (added !== undefined) pickKind(added.kind);
             setHighlightId(first);
           }}
         />

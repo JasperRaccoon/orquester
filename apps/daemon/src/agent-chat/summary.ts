@@ -1,21 +1,21 @@
 /**
- * The daemon's coarse view of every chat thread (spec §6.4).
+ * The daemon's coarse view of every chat thread.
  *
  * It reads `GET /threads/:id/summary` on the agent-host socket — the host's
- * own projection of the seven derived fields — and from that one read produces
+ * own projection of the derived fields — and from that one read produces
  * everything the daemon owes the rest of the app:
  *
- * 1. the seven `SessionSummary` fields, so every surface that already reads only
+ * 1. the derived `SessionSummary` fields, so every surface that already reads only
  *    a `SessionSummary` — tab strip, Attention Center, command palette, push
  *    gate — keeps working with no thread subscription;
  * 2. `session.activity`, resolved by the ONE ladder of `activity-ladder.ts`
  *    (never re-derived per surface), plus the coarse bus events;
  * 3. the "needs your input" / "finished" pushes, now produced from protocol
  *    state instead of bells and hooks, behind the existing 30 s per-session
- *    per-type debounce and §6.4's liveness suppression.
+ *    per-type debounce and the liveness suppression.
  *
  * **Why a poll rather than a subscription.** `backgroundLiveness` lives in an
- * in-memory registry inside the host (§3.1: "deliberately not persisted"), so
+ * in-memory registry inside the host ("deliberately not persisted"), so
  * no fold over `events.ndjson` can produce it and the host's per-thread event
  * stream does not carry it — `…/summary` is its only source. The poll is
  * scoped to threads that have an open tab, runs only while at least one
@@ -29,16 +29,17 @@ import type {
   AgentChatPendingEventPayload,
   AgentChatSessionSummaryFields,
   AgentChatTurnEventPayload,
-  AgentGoalStatus,
   AgentProvidersChangedPayload,
   BackgroundLiveness,
   IdleCompactionCandidate,
   LatestTurnSummary,
   ThreadSessionStatus,
   ThreadUsageLimitNotice,
-  TurnState
+  TurnState,
+  TurnTokenUsage
 } from "@orquester/api/agent-chat";
-import { AGENT_GOAL_STATUSES, parseDelegateView, SETTLED_TURN_STATES } from "@orquester/api/agent-chat";
+import { headChars, parseAgentGoal, parseDelegateView, SETTLED_TURN_STATES } from "@orquester/api/agent-chat";
+import { asRecord, recordOrUndefined } from "@orquester/config/json";
 import {
   agentHostExtraRoutes,
   type AgentHostPendingRequest,
@@ -70,18 +71,17 @@ export interface SummaryBroadcaster {
 export interface SummaryPush {
   notifyStructural(session: SessionSummary, type: ChatPushType): Promise<void>;
   /**
-   * An Orquester approval card opened (unified MCP design 2026-10-15 §7.5): a push titled
-   * "Approval needed: <title>" deep-linking to the session, with NO action button (approval happens
-   * only on the card) and no value. Optional: without it the card's needs-input transition pushes
-   * the structural "needs your input" instead.
+   * An Orquester approval card opened: a push titled "Approval needed:
+   * <title>" deep-linking to the session, with NO action button (approval
+   * happens only on the card) and no value.
    */
-  notifyApprovalNeeded?(session: SessionSummary, cardTitle: string): Promise<void>;
+  notifyApprovalNeeded(session: SessionSummary, cardTitle: string): Promise<void>;
 }
 
 interface AgentChatSummaryOptions {
   /**
    * The routing client (`RoutingHostClient`) in the daemon: each thread's summary is read from
-   * the host that owns it, so a thread on a retiring host (spec 2026-11-01 P2.4 R25) is folded,
+   * the host that owns it, so a thread on a retiring host is folded,
    * and fires every listener below, exactly like one on the primary.
    */
   client: HostClient;
@@ -97,14 +97,14 @@ interface AgentChatSummaryOptions {
   logger?: { warn?: (...a: unknown[]) => void; error?: (...a: unknown[]) => void };
   /**
    * A turn reached a settled state. The supervisor's version drain-restart
-   * (§3.1 case 3) waits on "no thread has an active turn", and this is what
+   * waits on "no thread has an active turn", and this is what
    * lets a deploy hand over the moment the host goes quiet instead of on the
    * next 15 s health tick.
    */
   onTurnSettled?: (threadId: string) => void;
   /**
    * A thread's background liveness went from live to none. The same drain
-   * window as `onTurnSettled`: the §3.1 restart also waits on subagent fleets
+   * window as `onTurnSettled`: the restart also waits on subagent fleets
    * and watch loops, which have no turn to settle.
    */
   onBackgroundWorkEnded?: (threadId: string) => void;
@@ -138,28 +138,37 @@ export interface ThreadUsageReading {
   limits: AgentHostThreadUsageLimits;
 }
 
+/** The host's own fields and requests as last read, before the daemon's secret requests are folded in. */
+interface HostReading {
+  fields: AgentChatSessionSummaryFields;
+  pending: readonly AgentHostPendingRequest[];
+  /** The latest turn's usage, for `agentChat.turn` only: the tab's `latestTurn` does not carry it. */
+  turnUsage?: TurnTokenUsage;
+}
+
 /** What the service remembers per thread, beyond the summary itself. */
 interface ThreadState {
   fields: AgentChatSessionSummaryFields;
-  /** The host's own fields and requests as last read, before the daemon's secret requests are folded in. */
-  host: { fields: AgentChatSessionSummaryFields; pending: readonly AgentHostPendingRequest[] };
+  host: HostReading;
   activity: SessionActivity;
   /**
    * The open requests as of the last poll, keyed by `requestId`. Diffed against
    * the next poll so `agentChat.pending` fires once per open and once per
-   * close, never once per tick (§6.4: nothing higher-rate rides the bus).
+   * close, never once per tick (nothing higher-rate rides the bus).
    */
   pending: Map<string, AgentHostPendingRequest>;
   /**
-   * The instant of the last poll folded in (the `now` behind its stamp). A
-   * settled turn whose `completedAt` is later settled since we last looked.
+   * The instant the last poll's read was SENT. The host builds its answer after it, so a settled
+   * turn the answer does not show has a later `completedAt`, however long the answer took.
    */
   polledAt: number;
+  /** A "finished" push withheld because background work was still live; sent when that work ends. */
+  pushHeld: boolean;
 }
 
 /**
  * The daemon's own pending cards, which the host does not know: `request_secret` cards and
- * (unified MCP design 2026-10-15 §7.5) Orquester approval cards.
+ * Orquester approval cards.
  */
 export interface SummarySecretRequests {
   list(threadId: string): ReadonlyArray<{ requestId: string; name: string }>;
@@ -175,11 +184,6 @@ export function secretPendingRequestId(requestId: string): string {
 /** The pending-request id an approval card is announced under (`agentChat.pending`). */
 export function approvalPendingRequestId(approvalId: string): string {
   return `approval:${approvalId}`;
-}
-
-/** The Attention Center's and the push's words for a pending approval card. */
-export function approvalNeededTitle(cardTitle: string): string {
-  return `Approval needed: ${cardTitle}`;
 }
 
 export class AgentChatSummaryService {
@@ -239,7 +243,7 @@ export class AgentChatSummaryService {
 
   /**
    * Threads whose last summary reported live background work (a subagent
-   * fleet, a watch loop) — the daemon's own view for the §3.1 drain-restart
+   * fleet, a watch loop) — the daemon's own view for the drain-restart
    * (`SupervisorAdapters.backgroundWorkThreadIds`), which a host from before
    * `GET /health` carried the field cannot report itself. During an update it is the union over
    * every host, each thread as its owner reported it.
@@ -252,7 +256,7 @@ export class AgentChatSummaryService {
     return out;
   }
 
-  /** The coarse `agent.providers.changed` of §6.4; the client re-reads §6.3. */
+  /** The coarse `agent.providers.changed`; the client re-reads. */
   publishProvidersChanged(payload: AgentProvidersChangedPayload = {}): void {
     this.opts.broadcaster.publish("registry", "agent.providers.changed", payload);
   }
@@ -277,7 +281,7 @@ export class AgentChatSummaryService {
     }
   }
 
-  /** A retiring host is serving its threads, whatever the primary's state (P2.4 R25). */
+  /** A retiring host is serving its threads, whatever the primary's state. */
   private retiringHostLive(): boolean {
     return this.opts.directory?.hosts().some((host) => host.role === "retiring") ?? false;
   }
@@ -293,12 +297,12 @@ export class AgentChatSummaryService {
   }
 
   /**
-   * Fold the daemon's `request_secret` cards into each thread's attention
-   * (design 2026-10-14 §5): a pending card is a pending question — the
+   * Fold the daemon's `request_secret` cards into each thread's attention:
+   * a pending card is a pending question — the
    * `hasPendingUserInput` field, the needs-input rung and its push, and an
    * `agentChat.pending` "question" whose title names the secret, never its
-   * prompt or a value. The source's `approvals` (Orquester approval cards,
-   * unified MCP §7.5) fold in the same way, titled "Approval needed: <title>".
+   * prompt or a value. The source's `approvals` (Orquester approval cards)
+   * fold in the same way, titled "Approval needed: <title>".
    */
   setSecretRequests(source: SummarySecretRequests): void {
     this.secretRequests = source;
@@ -308,7 +312,7 @@ export class AgentChatSummaryService {
   secretRequestsChanged(threadId: string): void {
     const state = this.threads.get(threadId);
     if (state === undefined) return;
-    this.applyFields(threadId, state.host.fields, state.host.pending, state.polledAt);
+    this.applyFields(threadId, state.host, state.polledAt);
   }
 
   /**
@@ -317,6 +321,7 @@ export class AgentChatSummaryService {
    * must not make every tab flicker to "unknown".
    */
   private async refreshThread(threadId: string): Promise<void> {
+    const readAt = Date.now();
     let raw: unknown;
     try {
       const response = await this.opts.client.json<unknown>(
@@ -328,12 +333,19 @@ export class AgentChatSummaryService {
       if (response.status === 404) {
         // The host has no such thread (deleted there, or never created). The
         // TAB may still exist here, so close out every request we told clients
-        // about rather than leaving a card that can never be answered.
+        // about rather than leaving a card that can never be answered, and clear
+        // what the tab last said of the thread.
         const state = this.threads.get(threadId);
         if (state) {
           for (const request of state.pending.values()) {
             this.publishPending(threadId, request, false);
           }
+          this.publishTab(threadId, GONE_THREAD_FIELDS, {
+            state: "idle",
+            attention: null,
+            lastOutputAt: state.activity.lastOutputAt,
+            needsAttentionAt: null
+          });
         }
         this.threads.delete(threadId);
         this.limitNoticeKeys.delete(threadId);
@@ -344,7 +356,12 @@ export class AgentChatSummaryService {
     } catch {
       return;
     }
-    this.applyFields(threadId, sanitizeFields(raw), sanitizePendingRequests(raw));
+    const host: HostReading = {
+      fields: sanitizeFields(raw),
+      pending: sanitizePendingRequests(raw),
+      turnUsage: sanitizeTurnUsage(raw)
+    };
+    this.applyFields(threadId, host, readAt);
     this.applyUsageLimits(threadId, sanitizeUsageLimits(raw));
     this.applyUsageLimitNotice(threadId, raw);
     this.applyIdleCompaction(threadId, raw);
@@ -395,15 +412,14 @@ export class AgentChatSummaryService {
   }
 
   /**
-   * Merge the seven fields onto the tab, resolve the ladder, broadcast what
+   * Merge the host's fields onto the tab, resolve the ladder, broadcast what
    * changed, and push.
    */
   private applyFields(
     threadId: string,
-    hostFields: AgentChatSessionSummaryFields,
-    hostPending: readonly AgentHostPendingRequest[],
+    host: HostReading,
     /** When the host fields were read: a re-resolve between polls keeps the poll's instant. */
-    readAt?: number
+    readAt: number
   ): void {
     if (!this.opts.chat.has(threadId)) {
       // A thread the daemon has no tab for (closed here, still live there).
@@ -412,15 +428,14 @@ export class AgentChatSummaryService {
       return;
     }
     const previous = this.threads.get(threadId);
-    const host = { fields: hostFields, pending: hostPending };
     const secrets = this.secretRequests?.list(threadId) ?? [];
-    // An approval card is pending user input exactly as a secret card is (unified MCP §7.5): the
+    // An approval card is pending user input exactly as a secret card is: the
     // field, the needs-input rung, an `agentChat.pending` row and a push — never its preview.
     const approvals = this.secretRequests?.approvals?.(threadId) ?? [];
     const fields: AgentChatSessionSummaryFields =
-      secrets.length + approvals.length > 0 ? { ...hostFields, hasPendingUserInput: true } : hostFields;
+      secrets.length + approvals.length > 0 ? { ...host.fields, hasPendingUserInput: true } : host.fields;
     const pendingRequests: AgentHostPendingRequest[] = [
-      ...hostPending,
+      ...host.pending,
       ...secrets.map((request) => ({
         requestId: secretPendingRequestId(request.requestId),
         kind: "question" as const,
@@ -429,7 +444,7 @@ export class AgentChatSummaryService {
       ...approvals.map((card) => ({
         requestId: approvalPendingRequestId(card.approvalId),
         kind: "question" as const,
-        title: approvalNeededTitle(card.title)
+        title: `Approval needed: ${card.title}`
       }))
     ];
     const resolution = resolveChatActivity(fields);
@@ -440,17 +455,14 @@ export class AgentChatSummaryService {
     const pending = this.publishPendingTransitions(threadId, previousPending, pendingRequests);
     // Cards not pushed yet (by id, for the card's life — never by "new since the last poll", which a
     // re-adopted thread would read as new again). Only the oldest pushes; every one is marked.
-    const pushedBefore = this.pushedApprovals.get(threadId) ?? new Set<string>();
-    const unpushed = approvals.filter((card) => !pushedBefore.has(card.approvalId));
-    const newApproval = unpushed[0];
-    const pushedNow = new Set(approvals.filter((card) => pushedBefore.has(card.approvalId)).map((card) => card.approvalId));
-    for (const card of unpushed) pushedNow.add(card.approvalId);
-    if (pushedNow.size > 0) this.pushedApprovals.set(threadId, pushedNow);
+    const pushedBefore = this.pushedApprovals.get(threadId);
+    const newApproval = approvals.find((card) => !pushedBefore?.has(card.approvalId));
+    if (approvals.length > 0) this.pushedApprovals.set(threadId, new Set(approvals.map((card) => card.approvalId)));
     else this.pushedApprovals.delete(threadId);
     const previousTurn = previous?.fields.latestTurn ?? null;
     const latestTurn = fields.latestTurn ?? null;
     // `needsAttentionAt` is the Attention Center's `flaggedAt` and the MCP
-    // `wait_for_session` cursor (MCP spec §9.2): it must move whenever something
+    // `wait_for_session` cursor: it must move whenever something
     // NEW calls for the user, not only when the attention VALUE changes. Two
     // things happen inside one poll with the value unchanged — approval A
     // answered and approval B raised (`needs-input` throughout), and a turn that
@@ -461,7 +473,7 @@ export class AgentChatSummaryService {
     const restamp =
       attentionChanged ||
       [...pending.keys()].some((requestId) => !previousPending.has(requestId)) ||
-      (previous !== undefined && settledSince(latestTurn, previous.polledAt));
+      (previous !== undefined && settledSince(latestTurn, previous.polledAt) && !sameSettledTurn(previousTurn, latestTurn));
     const activity: SessionActivity = {
       state: resolution.state,
       attention: resolution.attention,
@@ -475,8 +487,12 @@ export class AgentChatSummaryService {
             ? nowIso
             : (previous?.activity.needsAttentionAt ?? nowIso)
     };
-    this.threads.set(threadId, { fields, host, activity, pending, polledAt: readAt ?? nowMs });
-    // Background work ending reopens the §3.1 drain window exactly as a turn
+    const pushType = pushTypeForFields(fields);
+    const attentionToPush =
+      previous !== undefined && resolution.attention !== null && (attentionChanged || previous.pushHeld);
+    const pushHeld = attentionToPush && pushType === null;
+    this.threads.set(threadId, { fields, host, activity, pending, polledAt: readAt, pushHeld });
+    // Background work ending reopens the drain window exactly as a turn
     // settling does: a deploy's handover otherwise waits for the next 15 s
     // health tick.
     if (
@@ -487,26 +503,9 @@ export class AgentChatSummaryService {
       this.opts.onBackgroundWorkEnded?.(threadId);
     }
 
-    // The tab's own copy of the seven fields (the tab strip reads them off the
-    // summary), published only when one actually moved.
-    this.opts.chat.applyFields(threadId, fields);
-    this.opts.chat.setActivity(threadId, activity);
+    this.publishTab(threadId, fields, activity, previous?.activity);
 
-    // The stamp is compared too: a restamp with nothing else moving is exactly
-    // what a waiter on the bus needs to hear.
-    const sameActivity =
-      previous !== undefined &&
-      previous.activity.state === activity.state &&
-      previous.activity.attention === activity.attention &&
-      previous.activity.needsAttentionAt === activity.needsAttentionAt;
-    if (!sameActivity) {
-      this.opts.broadcaster.publish("sessions", "session.activity", {
-        id: threadId,
-        activity
-      } satisfies SessionActivityEvent);
-    }
-
-    this.publishTurnTransition(threadId, previousTurn, latestTurn);
+    this.publishTurnTransition(threadId, previousTurn, latestTurn, host.turnUsage);
 
     // Push only on a NEW attention, never on every tick that keeps it raised —
     // and never on the FIRST observation of a thread.
@@ -524,16 +523,9 @@ export class AgentChatSummaryService {
     // restart), so a NEW one pushes its own "Approval needed: <title>" even on a thread seen for
     // the first time — one push per newly seen card, the oldest when several appear at once.
     const approvalPushed = newApproval !== undefined && this.pushApproval(threadId, newApproval.title);
-    if (previous === undefined) {
-      return;
-    }
     // Gated on the attention VALUE, never on the stamp: a restamp alone (the
     // next approval under a still-raised `needs-input`) must not push again.
-    if (!attentionChanged || resolution.attention === null) {
-      return;
-    }
-    const pushType = pushTypeForFields(fields);
-    if (!pushType) return;
+    if (!attentionToPush || pushType === null) return;
     // The card's own push already said it.
     if (approvalPushed && pushType === "needs-input") return;
     const summary = this.opts.chat.get(threadId);
@@ -543,28 +535,45 @@ export class AgentChatSummaryService {
     void this.opts.push.notifyStructural(summary, pushType);
   }
 
-  /** Push "Approval needed: <title>" when the push service can; false when it cannot (the structural push then speaks). */
+  /** Push "Approval needed: <title>"; false when the tab is gone. */
   private pushApproval(threadId: string, cardTitle: string): boolean {
-    const notify = this.opts.push.notifyApprovalNeeded;
     const summary = this.opts.chat.get(threadId);
-    if (!notify || !summary) return false;
+    if (!summary) return false;
     // A Knowledge Graph worker chat is the plugin's background machinery (its watcher answers what it
     // asks, `knowledge/linking/daemon-workers.ts`), never the user's to answer: no push (and
     // "pushed", so the structural push stays quiet too).
     if (summary.owner?.kind === "knowledge-indexer") return true;
-    try {
-      void notify.call(this.opts.push, summary, cardTitle).catch((error: unknown) => {
-        this.opts.logger?.warn?.("agent-chat: approval push failed", error instanceof Error ? error.name : typeof error);
-      });
-    } catch (error) {
-      this.opts.logger?.warn?.("agent-chat: approval push failed", error instanceof Error ? error.name : typeof error);
-    }
+    void this.opts.push.notifyApprovalNeeded(summary, cardTitle);
     return true;
+  }
+
+  /** The tab's own copy of the fields and the activity (the tab strip reads them off the summary), announced where they moved. */
+  private publishTab(
+    threadId: string,
+    fields: AgentChatSessionSummaryFields,
+    activity: SessionActivity,
+    before?: SessionActivity
+  ): void {
+    this.opts.chat.applyFields(threadId, fields);
+    this.opts.chat.setActivity(threadId, activity);
+    // The stamp is compared too: a restamp with nothing else moving is exactly
+    // what a waiter on the bus needs to hear.
+    const sameActivity =
+      before !== undefined &&
+      before.state === activity.state &&
+      before.attention === activity.attention &&
+      before.needsAttentionAt === activity.needsAttentionAt;
+    if (!sameActivity) {
+      this.opts.broadcaster.publish("sessions", "session.activity", {
+        id: threadId,
+        activity
+      } satisfies SessionActivityEvent);
+    }
   }
 
   /**
    * `agentChat.pending` — one event per request appearing and one per it
-   * disappearing (§6.4), deduped by `requestId` across polls.
+   * disappearing, deduped by `requestId` across polls.
    *
    * The diff is against the previous poll's list rather than against the
    * booleans: a thread can close one approval and open another between two
@@ -609,13 +618,15 @@ export class AgentChatSummaryService {
   private publishTurnTransition(
     threadId: string,
     before: LatestTurnSummary | null,
-    after: LatestTurnSummary | null
+    after: LatestTurnSummary | null,
+    tokenUsage: TurnTokenUsage | undefined
   ): void {
     if (after === null || !turnMoved(before, after)) return;
     const payload: AgentChatTurnEventPayload = {
       id: threadId,
       turnId: after.turnId,
-      state: after.state
+      state: after.state,
+      ...(tokenUsage !== undefined ? { tokenUsage } : {})
     };
     this.opts.broadcaster.publish("sessions", "agentChat.turn", payload);
     if (SETTLED_TURN_STATES.has(after.state)) {
@@ -623,6 +634,20 @@ export class AgentChatSummaryService {
     }
   }
 }
+
+/**
+ * What a tab says once the host has no such thread. Explicit values, never absent
+ * ones: a client merges summaries field-wise, so an absent field keeps its old value there.
+ */
+const GONE_THREAD_FIELDS: AgentChatSessionSummaryFields = {
+  hasPendingApprovals: false,
+  hasPendingUserInput: false,
+  hasActionableProposedPlan: false,
+  backgroundLiveness: null,
+  latestTurn: null,
+  chatSessionStatus: "stopped",
+  goal: null
+};
 
 /**
  * The latest turn moved between two polls: a new turn id, or the same turn in
@@ -652,6 +677,11 @@ function settledSince(turn: LatestTurnSummary | null, since: number): boolean {
   }
   // An unparseable stamp is NaN, and NaN is later than nothing: no restamp.
   return Date.parse(turn.completedAt) > since;
+}
+
+/** The last poll already showed this settle: its `completedAt` may lie between that read's start and its answer. */
+function sameSettledTurn(before: LatestTurnSummary | null, after: LatestTurnSummary | null): boolean {
+  return before !== null && SETTLED_TURN_STATES.has(before.state) && before.completedAt === after?.completedAt;
 }
 
 /**
@@ -714,8 +744,8 @@ export function sanitizeUsageLimitNotice(value: unknown): ThreadUsageLimitNotice
   if (!value || typeof value !== "object" || !("usageLimit" in value)) return undefined;
   const raw = (value as { usageLimit?: unknown }).usageLimit;
   if (raw === undefined) return undefined;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const row = raw as Record<string, unknown>;
+  const row = asRecord(raw);
+  if (row === null) return null;
   if (typeof row.activityId !== "string" || row.activityId.length === 0 || row.activityId.length > 200) return null;
   if (row.turnId !== null && (typeof row.turnId !== "string" || row.turnId.length === 0 || row.turnId.length > 200)) return null;
   if (typeof row.at !== "string" || !Number.isFinite(Date.parse(row.at))) return null;
@@ -726,7 +756,7 @@ export function sanitizeUsageLimitNotice(value: unknown): ThreadUsageLimitNotice
     activityId: row.activityId,
     turnId: row.turnId as string | null,
     ...(resetsAt !== undefined ? { resetsAt } : {}),
-    message: typeof row.message === "string" ? row.message.slice(0, 500) : "",
+    message: typeof row.message === "string" ? headChars(row.message, 500) : "",
     at: row.at,
     parked: row.parked === true,
     ...(row.kind === "overloaded" ? { kind: "overloaded" as const } : {})
@@ -741,8 +771,8 @@ export function sanitizeIdleCompactionCandidate(value: unknown): IdleCompactionC
   if (!value || typeof value !== "object" || !("idleCompaction" in value)) return undefined;
   const raw = (value as { idleCompaction?: unknown }).idleCompaction;
   if (raw === undefined) return undefined;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const row = raw as Record<string, unknown>;
+  const row = asRecord(raw);
+  if (row === null) return null;
   if (typeof row.turnId !== "string" || row.turnId.length === 0 || row.turnId.length > 200) return null;
   if (typeof row.usedTokens !== "number" || !Number.isFinite(row.usedTokens) || row.usedTokens < 0) return null;
   if (typeof row.promptCacheExpiresAt !== "string" || !Number.isFinite(Date.parse(row.promptCacheExpiresAt))) return null;
@@ -756,8 +786,7 @@ export function sanitizeIdleCompactionCandidate(value: unknown): IdleCompactionC
 }
 
 /**
- * Keep only the seven §6.4 fields (goals §4.7 added `goal`), each only when
- * it has the right shape.
+ * Keep only the derived fields, each only when it has the right shape.
  *
  * This is another process's JSON reaching typed code, so it goes through
  * field-wise validation with a fallback exactly as AGENTS.md requires of every
@@ -786,7 +815,7 @@ function sanitizeFields(value: unknown): AgentChatSessionSummaryFields {
     const turn = row.latestTurn as Record<string, unknown>;
     // MEMBERSHIP, not just type: a bogus `state` string falls through
     // `SETTLED_TURN_STATES.has(...)` as *not settled*, so `onTurnSettled` would
-    // never fire and the §3.1 version drain-restart would stall a deploy's
+    // never fire and the version drain-restart would stall a deploy's
     // handover with no diagnostic at all.
     if (isTurnState(turn.state)) {
       fields.latestTurn = {
@@ -816,19 +845,21 @@ function sanitizeFields(value: unknown): AgentChatSessionSummaryFields {
   return fields;
 }
 
+/** `latestTurn.tokenUsage`, or `undefined` when the host sent none that is an object. */
+function sanitizeTurnUsage(value: unknown): TurnTokenUsage | undefined {
+  const usage = (value as { latestTurn?: { tokenUsage?: unknown } | null } | null)?.latestTurn?.tokenUsage;
+  return recordOrUndefined(usage) as TurnTokenUsage | undefined;
+}
+
 /**
- * The goal of goals §4.7, or null when the host sent none that the ladder can
- * trust: the objective must be a non-empty string and the status one of
- * {@link AGENT_GOAL_STATUSES}. `continuing` falls back to `false`, the
+ * The goal, or null when the host sent none that the ladder can
+ * trust ({@link parseAgentGoal}). `continuing` falls back to `false`, the
  * pre-goal behaviour — a "finished" that turns out early is recoverable, a tab
  * that reads as working forever is not.
  */
 function sanitizeGoal(value: unknown): AgentChatGoalSummary | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const goal = value as Record<string, unknown>;
-  if (typeof goal.objective !== "string" || goal.objective.length === 0) return null;
-  if (!isGoalStatus(goal.status)) return null;
-  return { objective: goal.objective, status: goal.status, continuing: goal.continuing === true };
+  const goal = parseAgentGoal(value);
+  return goal && { objective: goal.objective, status: goal.status, continuing: (value as { continuing?: unknown }).continuing === true };
 }
 
 /** `TurnState` = `"pending" | "running"` plus the four `RuntimeTurnState`s. */
@@ -856,10 +887,4 @@ function isTurnState(value: unknown): value is TurnState {
 
 function isThreadSessionStatus(value: unknown): value is ThreadSessionStatus {
   return typeof value === "string" && THREAD_SESSION_STATUSES.has(value);
-}
-
-const GOAL_STATUSES: ReadonlySet<string> = new Set<AgentGoalStatus>(AGENT_GOAL_STATUSES);
-
-function isGoalStatus(value: unknown): value is AgentGoalStatus {
-  return typeof value === "string" && GOAL_STATUSES.has(value);
 }

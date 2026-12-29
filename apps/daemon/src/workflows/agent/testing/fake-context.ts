@@ -24,6 +24,7 @@ import type {
   WaitingOn,
   WorkflowLogger
 } from "../../contracts.ts";
+import { filteredSecretExpressions, ownRedactSecrets } from "../../run-context.ts";
 import { cooldownKey } from "../families.ts";
 import type { FakeChatHost } from "./fake-chat-host.ts";
 import type { FakeClock } from "./fake-clock.ts";
@@ -134,11 +135,9 @@ export interface FakeContextOptions {
   input?: unknown;
   trigger?: unknown;
   secrets?: Record<string, string>;
-  /** Throw `SimulatedCrash` right after the Nth persist (1-based) — or after the first persist of a phase. */
-  crashAt?: { persist: number } | { phase: string; occurrence?: number };
-  gitStatus?: string | ((path: string) => Promise<string>);
-  signal?: AbortSignal;
-  services?: Partial<EngineServices>;
+  /** Throw `SimulatedCrash` right after the Nth persist (1-based, default the first) of a phase. */
+  crashAt?: { phase: string; occurrence?: number };
+  gitStatus?: string;
   /** What `ctx.stepReport()` reads: the pass's report as the engine holds it (a test sets `current`). */
   report?: { current?: WorkflowStepReport };
 }
@@ -159,8 +158,8 @@ export function createFakeContext(opts: FakeContextOptions): FakeContext {
   const persisted: (WaitingOn | undefined)[] = [];
   const updates: Partial<WorkflowBlockRun>[] = [];
   const controller = new AbortController();
-  const signal = opts.signal ?? controller.signal;
   const phaseCounts = new Map<string, number>();
+  const expressions: string[] = [];
   const project = { path: "/w/ws/app", name: "app", workspace: "ws", temp: false };
   const nodes: Record<string, { output: unknown; status: string }> = {};
   for (const [name, output] of Object.entries(opts.upstream ?? {})) nodes[name] = { output, status: "succeeded" };
@@ -177,25 +176,21 @@ export function createFakeContext(opts: FakeContextOptions): FakeContext {
       async createTemp() { throw new Error("not simulated"); },
       async deleteProject() {},
       tempPathFor(workspace, name) { return `/w/${workspace}/${name}`; },
-      async gitStatusShort(path) {
-        if (typeof opts.gitStatus === "function") return opts.gitStatus(path);
-        return opts.gitStatus ?? " M src/app.ts\n";
-      },
+      async gitStatusShort() { return opts.gitStatus ?? " M src/app.ts\n"; },
       async currentBranch() { return "main"; }
     },
     prompts: fakePrompts(),
     store: undefined as never,
     runChild: undefined as never,
     awaitRun: undefined as never,
-    logger: silentLogger,
-    ...opts.services
+    logger: silentLogger
   };
   const ctx: NodeExecutionContext<"agent"> = {
     runId: opts.runId ?? "run-1",
     workflow: opts.workflow,
     node: node as NodeExecutionContext<"agent">["node"],
     attempt: 1,
-    signal,
+    signal: controller.signal,
     project,
     render: (template) => ({ text: template, warnings: [] }),
     renderValue: (template) => ({ value: template, warnings: [] }),
@@ -208,14 +203,18 @@ export function createFakeContext(opts: FakeContextOptions): FakeContext {
       workflow: { id: opts.workflow.id, name: opts.workflow.name }
     }),
     secrets: opts.secrets ?? {},
+    redactSecrets: opts.secrets ?? {},
+    ownRedactSecrets: (template = "") => {
+      expressions.push(...filteredSecretExpressions(template));
+      return ownRedactSecrets(opts.workflow, opts.secrets ?? {}, expressions);
+    },
     ...(opts.resumeFrom ? { resumeFrom: structuredClone(opts.resumeFrom) } : {}),
     async setWaitingOn(waitingOn) {
       const copy = waitingOn === undefined ? undefined : structuredClone(waitingOn);
       persisted.push(copy);
       const crash = opts.crashAt;
       if (!crash || !copy) return;
-      if ("persist" in crash && persisted.length === crash.persist) throw new SimulatedCrash(copy);
-      if ("phase" in crash && copy.kind === "agent" && copy.phase === crash.phase) {
+      if (copy.kind === "agent" && copy.phase === crash.phase) {
         const n = (phaseCounts.get(copy.phase) ?? 0) + 1;
         phaseCounts.set(copy.phase, n);
         if (n === (crash.occurrence ?? 1)) throw new SimulatedCrash(copy);

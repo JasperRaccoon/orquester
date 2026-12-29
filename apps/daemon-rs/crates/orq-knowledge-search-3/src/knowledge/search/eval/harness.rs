@@ -1,14 +1,13 @@
 //! Port of apps/daemon/src/knowledge/search/eval/harness.ts
 //!
-//! The retrieval evaluation harness (retrieval spec P0.4): the evaluation set in an in-memory store behind a real [`KnowledgeSearch`], recall@k and
+//! The retrieval evaluation harness: the evaluation set in an in-memory store behind a real [`KnowledgeSearch`], recall@k and
 //! MRR over its queries, and the calibration data the model's similarity thresholds are chosen from (`install/pins.rs`). Test support: never runs in
 //! the daemon.
 use super::super::search::{KnowledgeSearch, KnowledgeSearchOptions};
-use super::super::test_fakes::{FakeEmbedderSource, FakeStore, silent_logger};
+use super::super::test_fakes::{FakeEmbedderSource, FakeStore, graph_over, silent_logger};
 use super::corpus::{EvalEntry, EvalQuery};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{KnowledgeSearchHit, KnowledgeSearchRequest, KnowledgeSimilarityGraphResponse, KnowledgeVisibility};
-use orq_knowledge_search_1::knowledge::search::graph::{KnowledgeGraph, KnowledgeGraphOptions};
 use orq_knowledge_search_2::knowledge::search::similarity::{KnowledgeSimilarityGraphOptions, dot};
 use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedKind, KnowledgeEmbedder};
 use orq_knowledge_transfer_1::knowledge::search::text::{EmbeddingHeaderFields, chunk_body, embedding_header, embedding_passage};
@@ -103,7 +102,7 @@ pub async fn open_eval_search(entries: &[EvalEntry], embedder: Option<Rc<dyn Kno
         };
         store.put(entry.id, entry.body, &[], described, true);
     }
-    let graph = KnowledgeGraph::new(KnowledgeGraphOptions { entries: store.lookup(), logger: Some(silent_logger()) });
+    let graph = graph_over(&store);
     let search = KnowledgeSearch::new(KnowledgeSearchOptions {
         store,
         graph,
@@ -164,9 +163,6 @@ fn mean_normalized(vectors: &[Rc<[f32]>]) -> Vec<f32> {
 
 /// The cosines the thresholds are calibrated from, embedding exactly as search does: queries as [`KnowledgeEmbedKind::Query`], every chunk as
 /// `embedding_passage(embedding_header(meta), chunk)` of [`KnowledgeEmbedKind::Passage`].
-///
-/// [`KnowledgeEmbedKind::Query`]: orq_knowledge_transfer_1::knowledge::search::embedder::KnowledgeEmbedKind::Query
-/// [`KnowledgeEmbedKind::Passage`]: orq_knowledge_transfer_1::knowledge::search::embedder::KnowledgeEmbedKind::Passage
 pub async fn calibration_data(embedder: &dyn KnowledgeEmbedder, entries: &[EvalEntry], queries: &[EvalQuery]) -> Result<CalibrationReport> {
     let mut chunk_vectors: IndexMap<&str, Vec<Rc<[f32]>>> = IndexMap::new();
     for entry in entries {

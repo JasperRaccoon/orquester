@@ -1,5 +1,5 @@
 /**
- * Codex adapter — approval decisions (spec §4.3, the Codex column).
+ * Codex adapter — approval decisions.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexSessionRuntime.ts:2107, 2165, 2287-2294`.
@@ -12,9 +12,9 @@
  *   `acceptForSession` — none of them advertised — and all three are honoured.
  *   So we render from it and never gate on it.
  * - The structured `{acceptWithExecpolicyAmendment}` arm is the nearest thing
- *   Codex has to §4.3's `acceptAlways`, and the server offers it first-class
- *   paired with `proposedExecpolicyAmendment`. The spec's "Codex downgrades
- *   `acceptAlways` to `acceptForSession`" would lose that, so `acceptAlways`
+ *   Codex has to the `acceptAlways`, and the server offers it first-class
+ *   paired with `proposedExecpolicyAmendment`. Always downgrading `acceptAlways` to
+ *   `acceptForSession` would lose that, so `acceptAlways`
  *   takes the amendment when one is proposed and only then falls back to the
  *   documented downgrade.
  * - `item/fileChange/requestApproval` carries **no** `availableDecisions` and
@@ -22,6 +22,7 @@
  */
 
 import type { ApprovalDecision, ApprovalOption } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { CodexProtocol } from "./_generated/index.ts";
 
@@ -29,7 +30,7 @@ type CommandDecision = CodexProtocol.v2.CommandExecutionApprovalDecision;
 type FileChangeDecision = CodexProtocol.v2.FileChangeApprovalDecision;
 
 /**
- * The default set the UI shows when a provider advertises nothing (§4.3), in
+ * The default set the UI shows when a provider advertises nothing, in
  * T3's order: Cancel, Decline, Always allow this session, Approve.
  *
  * *T3: `apps/web/src/components/chat/ComposerPendingApprovalActions.tsx:23-28`.*
@@ -46,7 +47,7 @@ export const DEFAULT_APPROVAL_OPTIONS: readonly ApprovalOption[] = [
  *
  * `acceptAlways` takes `{acceptWithExecpolicyAmendment}` when the server
  * proposed one ("allow this command shape permanently"), otherwise it is
- * downgraded to `acceptForSession` exactly as the spec says.
+ * downgraded to `acceptForSession`.
  */
 export function toCommandDecision(
   decision: ApprovalDecision,
@@ -99,8 +100,8 @@ export function toFileChangeDecision(decision: ApprovalDecision): FileChangeDeci
 }
 
 /**
- * MCP elicitation answers `{action, content, _meta}` — richer than the
- * `{decision}` the spec describes (fixtures README observation 12). Only
+ * MCP elicitation answers `{action, content, _meta}` — richer than a plain `{decision}`
+ * (fixtures README observation 12). Only
  * `accept` runs the tool; everything else is a refusal, and `cancel` is the
  * one the host issues when it settles an open request.
  */
@@ -128,7 +129,7 @@ export function toElicitationAction(
  * `item/permissions/requestApproval` answers `{permissions, scope}`: approving
  * grants the requested profile, denying answers with an **empty** grant so the
  * app-server treats the permission as withheld, and `scope: "session"` is sent
- * only for `acceptForSession` (§4.5).
+ * only for `acceptForSession` and `acceptAlways`.
  */
 export function toPermissionsResponse(
   decision: ApprovalDecision,
@@ -161,15 +162,15 @@ const COMMAND_DECISION_LABELS: Readonly<Record<ApprovalDecision, string>> = {
 };
 
 /**
- * Turn the provider's advertised decisions into §4.3's per-request `options`.
+ * Turn the provider's advertised decisions into the per-request `options`.
  *
  * Both structured arms are mapped: `acceptWithExecpolicyAmendment` is the
  * permanent grant (our `acceptAlways`), and `applyNetworkPolicyAmendment` is
  * the managed-network equivalent, surfaced as `acceptForSession` with the
  * provider's own caution because it widens network policy.
  *
- * Returns `undefined` when nothing usable was advertised, which is the signal
- * for the UI to fall back to {@link DEFAULT_APPROVAL_OPTIONS}.
+ * Returns `undefined` when nothing usable was advertised; the session then
+ * sends {@link DEFAULT_APPROVAL_OPTIONS}.
  */
 export function approvalOptionsFromAvailableDecisions(
   available: readonly CommandDecision[] | null | undefined
@@ -205,6 +206,9 @@ function availableDecisionToApproval(entry: CommandDecision): ApprovalOption | u
       }
     }
   }
+  if (!isRecord(entry)) {
+    return undefined;
+  }
   if ("acceptWithExecpolicyAmendment" in entry) {
     return {
       decision: "acceptAlways",
@@ -224,7 +228,7 @@ function availableDecisionToApproval(entry: CommandDecision): ApprovalOption | u
 
 /**
  * True when `availableDecisions` held an arm this build does not understand —
- * the caller emits a `runtime.warning` rather than dropping it silently (§10).
+ * the caller emits a `runtime.warning` rather than dropping it silently.
  */
 export function unknownAvailableDecisions(
   available: readonly CommandDecision[] | null | undefined
@@ -235,7 +239,7 @@ export function unknownAvailableDecisions(
   const unknown: string[] = [];
   for (const entry of available) {
     if (availableDecisionToApproval(entry) === undefined) {
-      unknown.push(typeof entry === "string" ? entry : Object.keys(entry).join(","));
+      unknown.push(isRecord(entry) ? Object.keys(entry).join(",") : String(entry));
     }
   }
   return unknown;

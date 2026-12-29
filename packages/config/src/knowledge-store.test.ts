@@ -56,10 +56,10 @@ test("collections file: unknown fields, unreadable records and unknown keys surv
   assert.deepEqual(written.collections[2], raw.collections[1]);
 });
 
-test("collections file: a bare array reads as version 1; a wrong outer shape throws", () => {
-  const fromArray = parseKnowledgeCollectionsConfig([collection({ color: undefined })]);
-  assert.equal(fromArray.collections.length, 1);
-  assert.equal(fromArray.collections[0]?.color, "chart-1");
+test("collections file: a missing version and colour have defaults; a wrong outer shape throws", () => {
+  const file = parseKnowledgeCollectionsConfig({ collections: [collection({ color: undefined })] });
+  assert.equal(file.collections.length, 1);
+  assert.equal(file.collections[0]?.color, "chart-1");
   assert.throws(() => parseKnowledgeCollectionsConfig({ version: 2, collections: [] }));
   assert.throws(() => parseKnowledgeCollectionsConfig("nope"));
   assert.throws(() => parseKnowledgeCollectionsConfig({ collections: {} }));
@@ -71,7 +71,6 @@ test("entry frontmatter: defaults, tolerated variants, and unknown keys kept", (
     id: "ke_abcdefgh2345",
     title: "T",
     savedAt: AT,
-    savedFrom: "session-1",
     contentHash: HASH,
     linkState: "something-new",
     author: "",
@@ -80,7 +79,7 @@ test("entry frontmatter: defaults, tolerated variants, and unknown keys kept", (
   assert.equal(parsed.kind, "note");
   assert.equal(parsed.author, null);
   assert.equal(parsed.handle, null);
-  assert.deepEqual(parsed.savedFrom, { by: "agent", sessionId: "session-1" });
+  assert.deepEqual(parsed.savedFrom, { by: "user" });
   assert.equal(parsed.linkState, "pending");
   assert.deepEqual(parsed.collections, []);
   assert.deepEqual((parsed as Record<string, unknown>).future, [1, 2]);

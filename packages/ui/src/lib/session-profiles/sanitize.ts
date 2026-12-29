@@ -41,9 +41,7 @@ import {
   type SessionProfileSettings,
   type SessionProfileSummary
 } from "@orquester/api";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+import { isRecord } from "../json-record";
 
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const nonEmpty = (value: unknown): string | undefined =>
@@ -152,7 +150,7 @@ function sanitizeSecretEntries(value: unknown): SecretEntryView[] | undefined {
   for (const raw of value) {
     if (!isRecord(raw)) continue;
     const key = nonEmpty(raw.key);
-    if (key !== undefined) entries.push({ key, set: true });
+    if (key !== undefined) entries.push({ key, set: true, ...(raw.missing === true ? { missing: true } : {}) });
   }
   return entries;
 }

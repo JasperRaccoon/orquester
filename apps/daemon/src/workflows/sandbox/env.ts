@@ -1,4 +1,4 @@
-// Automated workflows — the environment of a sandbox attempt (spec §5.6).
+// Automated workflows — the environment of a sandbox attempt.
 //
 // Built explicitly, NEVER a spread of the daemon's `process.env` (the `sessionEnvBase` rule: the
 // daemon's own environment holds `ORQUESTER_HTTP_PASSWORD` and push secrets, none of which
@@ -11,15 +11,16 @@
 //   ORQUESTER_AGENT_LAUNCH  one fresh UUID per attempt — the launch marker every descendant
 //                           inherits, so Settings → System lists (and can kill) a leftover
 //   + the block's own env (already rendered; secrets allowed there by the user's choice)
-//   NODE_OPTIONS  the block's own, with the plugins' preload appended while one is active
-//                 (plugins spec §3.3); absent when neither is set
+//   NODE_OPTIONS the block's own, with the plugins' preload appended while one is active;
+//                 absent when neither is set
 //
 // The workflow ids and the launch marker are set LAST: a block's env cannot shadow them.
 
 import { randomUUID } from "node:crypto";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir } from "node:os";
 
 import { AGENT_LAUNCH_ENV_VAR } from "../../agent-host/support/leftover-processes.ts";
+import { currentUser } from "../../agent-profile/infra/cli-runner.ts";
 import { sessionNodeOptions } from "../../plugins/session-env.ts";
 import { sessionPath } from "../../tmux.ts";
 
@@ -35,14 +36,6 @@ export interface SandboxEnvInput {
   env: Readonly<Record<string, string>>;
   /** `<appdir>/tmp`. */
   tmpDir: string;
-}
-
-function currentUser(processEnv: NodeJS.ProcessEnv): string | undefined {
-  try {
-    return userInfo().username;
-  } catch {
-    return processEnv.USER ?? processEnv.LOGNAME;
-  }
 }
 
 /** The default `<appdir>/tmp`: the daemon's own TMPDIR (systemd points it there), else the OS's. */

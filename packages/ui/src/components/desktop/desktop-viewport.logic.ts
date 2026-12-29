@@ -1,8 +1,8 @@
 /**
  * Local zoom, sharp fit and follow-cursor maths for the desktop view on touch
- * devices (spec 2026-11-10 R3.1, R3.2, R3.6). Pure: the gesture layer feeds it
- * the view's geometry and applies the resulting transform to the stage (the
- * element around the stream client's container).
+ * devices. Pure: the gesture layer feeds it the view's
+ * geometry and applies the resulting transform to the stage
+ * (the element around the stream client's container).
  *
  * Coordinates are CSS px relative to the view's top-left ("viewport" px)
  * unless they say display px. The stream client shows the display scaled to fit

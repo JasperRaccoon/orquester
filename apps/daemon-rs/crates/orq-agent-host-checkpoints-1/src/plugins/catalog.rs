@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/plugins/catalog.ts
 //!
-//! The built-in plugins Settings → Plugins lists (spec §5.2). Static on purpose: a later built-in plugin needs an entry here and its own
+//! The built-in plugins Settings → Plugins lists. Static on purpose: a later built-in plugin needs an entry here and its own
 //! service handler, and there is no generic plugin runtime.
 use orq_api_5::api_pkg::{PluginEngineInfo, PluginId, PluginPlatformSupport, PluginScope, PluginSource, TsCheckerEngine};
 

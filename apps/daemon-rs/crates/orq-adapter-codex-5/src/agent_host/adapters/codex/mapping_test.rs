@@ -1,13 +1,14 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/mapping.test.ts
 //!
-//! The two tables, every row of the Codex column (spec §4.3, §4.4, plus §4.1's capability row and §4.5's question filter).
+//! The decision and permission-mode tables, every row of the Codex column, plus the minimum-version gate.
 use super::{interaction_mode_to_collaboration_mode, runtime_mode_to_thread_config, runtime_mode_to_turn_sandbox_policy};
 use orq_adapter_codex_3::agent_host::adapters::codex::decisions::{
     approval_options_from_available_decisions, to_command_decision, to_elicitation_action, to_file_change_decision, to_permissions_response,
     unknown_available_decisions,
 };
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::{CommandExecutionApprovalDecision, RequestPermissionProfile};
-use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{MINIMUM_CODEX_VERSION, codex_version_from_user_agent, meets_minimum_version};
+use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{MINIMUM_CODEX_VERSION, codex_version_from_user_agent};
+use orq_agent_host_support_2::agent_host::support::minimum_version::meets_minimum_version;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, InteractionMode, RUNTIME_MODES, RuntimeMode};
 use rt::json;
 use serde::Serialize;
@@ -23,7 +24,7 @@ fn offered(available: &[CommandExecutionApprovalDecision]) -> Vec<ApprovalDecisi
     approval_options_from_available_decisions(Some(available)).unwrap().iter().map(|option| option.decision).collect()
 }
 
-// --- §4.3 decision mapping: the Codex column ---
+// --- decision mapping: the Codex column ---
 
 /// maps every decision on a command approval
 #[test]
@@ -81,7 +82,7 @@ fn denied_permission_is_an_empty_grant() {
     assert!(granted(ApprovalDecision::Accept).get("network").is_some());
 }
 
-// --- §4.3 options: availableDecisions is a hint, not a whitelist ---
+// --- options: availableDecisions is a hint, not a whitelist ---
 
 /// maps the network-policy amendment arm with its own caution
 #[test]
@@ -108,7 +109,7 @@ fn decisions_of_one_button_are_deduplicated() {
     assert_eq!(offered(&advertised(json!(["accept", "accept", "cancel"]))), [ApprovalDecision::Accept, ApprovalDecision::Cancel]);
 }
 
-// --- §4.4 permission modes: the Codex column ---
+// --- permission modes: the Codex column ---
 
 #[track_caller]
 fn assert_mode(mode: RuntimeMode, [approval_policy, sandbox, approvals_reviewer, turn_sandbox]: [&str; 4]) {
@@ -151,7 +152,7 @@ fn only_full_access_opens_the_network() {
     }
 }
 
-// --- §4.4 plan mode is sticky thread state ---
+// --- plan mode is sticky thread state ---
 
 /// sends developer_instructions: null so the server owns the prompt
 #[test]
@@ -169,7 +170,7 @@ fn null_reasoning_effort_passes_through() {
     assert_eq!(mode["settings"].get("reasoning_effort"), Some(&Value::Null));
 }
 
-// --- §3.2 / §10 the minimum-version gate ---
+// --- the minimum-version gate ---
 
 /// reads the version out of initialize's userAgent, the only source
 #[test]

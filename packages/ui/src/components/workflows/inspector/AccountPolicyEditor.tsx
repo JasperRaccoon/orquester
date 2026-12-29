@@ -1,5 +1,5 @@
 /**
- * The account policy of one chain entry (workflows spec §5.1, §5.2): which
+ * The account policy of one chain entry: which
  * account runs it — the one with the most quota left, the one whose quota
  * resets soonest, or a fixed order — the usage that rules an account out
  * (5-hour, weekly, and each scoped window the usage data knows, e.g. Fable,
@@ -11,12 +11,13 @@
  * written the way the engine reads it (`lib/workflows/inspector-usage.ts`).
  */
 
-import React, { useContext, useEffect, useMemo, useState } from "react";
+import React, { useContext, useMemo } from "react";
 import { ArrowDown, ArrowUp, KeyRound } from "lucide-react";
 
 import { SYSTEM_ACCOUNT_ID, type AccountPolicy } from "@orquester/api";
 import type { ProviderModel } from "@orquester/api/agent-chat";
 
+import { useNow } from "../../../lib/boxes/hooks";
 import { cn } from "../../../lib/cn";
 import {
   accountsCountText,
@@ -29,13 +30,11 @@ import {
   allowAllAccounts,
   allowListView,
   dropMissingAccounts,
-  formatResetIn,
   moveAllowedAccount,
   scopedLimitRows,
   scopedWindowLabels,
   setSystemAllowed,
   toggleAllowedAccount,
-  usageTone,
   withStrategy,
   type AccountUsageRow,
   type AllowListAccount,
@@ -43,6 +42,7 @@ import {
   type UsageBar
 } from "../../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../../store/app";
+import { barClass, resetCell } from "../../topbar/usage-format";
 import { Badge } from "../../ui/badge";
 import { Skeleton } from "../../ui/skeleton";
 import { Switch } from "../../ui/switch";
@@ -58,15 +58,8 @@ import {
   SmallButton,
   ToggleRow
 } from "../ui/controls";
-import { GroupLabel, Hint, Messages, useTouchForm } from "./form";
-import { FieldAnchor, InspectorContext, problemText, useRevealOpen } from "./inspector-context";
-
-const TONE_VAR: Record<ReturnType<typeof usageTone>, string> = {
-  ok: "var(--usage-ok)",
-  med: "var(--usage-med)",
-  high: "var(--usage-high)",
-  crit: "var(--usage-crit)"
-};
+import { GroupLabel, Hint, useTouchForm } from "./form";
+import { FieldAnchor, InspectorContext, ProblemMessages, problemsAt, useRevealOpen } from "./inspector-context";
 
 /** The threshold a fresh limit starts at. */
 const DEFAULT_THRESHOLD = 85;
@@ -80,15 +73,6 @@ const SLIDER = cn(
   "[&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-neutral-950 [&::-moz-range-thumb]:bg-accent-solid",
   "focus-visible:[&::-webkit-slider-thumb]:ring-2 focus-visible:[&::-webkit-slider-thumb]:ring-accent focus-visible:[&::-moz-range-thumb]:ring-2 focus-visible:[&::-moz-range-thumb]:ring-accent"
 );
-
-function useNow(intervalMs: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
-}
 
 /** The family's managed accounts as the allow-list matches them (id, own label), in the family's order. */
 export function useManagedAccounts(family: string): { accounts: AllowListAccount[]; loaded: boolean } {
@@ -112,7 +96,7 @@ export function allowedCounts(policy: AccountPolicy, managed: readonly AllowList
 const Bar: React.FC<{ bar: UsageBar; threshold?: number; now: number }> = ({ bar, threshold, now }) => {
   const percent = Math.max(0, Math.min(100, bar.percent));
   const over = threshold !== undefined && bar.percent >= threshold;
-  const reset = formatResetIn(bar.resetsAt, now);
+  const reset = resetCell(bar.resetsAt, "relative", now);
   const name = bar.label === "5h" ? "5-hour" : bar.label === "Week" ? "Weekly" : bar.label;
   return (
     <div
@@ -121,7 +105,7 @@ const Bar: React.FC<{ bar: UsageBar; threshold?: number; now: number }> = ({ bar
     >
       <span className="truncate text-neutral-500">{bar.label}</span>
       <span className="relative h-1 rounded-full bg-neutral-800">
-        <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${percent}%`, background: TONE_VAR[usageTone(bar.percent)] }} />
+        <span className={cn("absolute inset-y-0 left-0 rounded-full", barClass(bar.percent))} style={{ width: `${percent}%` }} />
         {threshold !== undefined ? (
           <span aria-hidden className="absolute -inset-y-[3px] w-px bg-neutral-300" style={{ left: `${Math.min(100, threshold)}%` }} />
         ) : null}
@@ -357,16 +341,13 @@ export const AccountPolicyEditor: React.FC<{
   };
 
   // Schema problems anywhere in the policy (a hand-edited definition), each once.
-  const policyProblems = problems.filter((problem) => problem.field !== undefined && (problem.field === anchor || problem.field.startsWith(`${anchor}.`)));
+  const policyProblems = problemsAt(problems, anchor);
 
   return (
     <div className="space-y-5">
       {policyProblems.length > 0 ? (
         <div className="space-y-0.5">
-          {policyProblems.map((problem, index) => {
-            const text = problemText(problem);
-            return <Messages key={index} {...(problem.severity === "error" ? { error: text } : { warning: text })} />;
-          })}
+          <ProblemMessages problems={policyProblems} />
         </div>
       ) : null}
 

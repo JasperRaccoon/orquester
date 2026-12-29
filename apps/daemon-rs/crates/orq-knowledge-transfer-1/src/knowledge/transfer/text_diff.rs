@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/transfer/text-diff.ts
 //!
-//! Knowledge Graph plugin: a document body's diff for an update preview (update-from-file spec, "The comparison"): paragraphs removed and
+//! Knowledge Graph plugin: a document body's diff for an update preview: paragraphs removed and
 //! added between the copy's text and the file's, the unchanged ones collapsed to a count. Paragraphs are separated by blank lines; within a
 //! changed stretch, runs of removed and added text are kept in order. Cut at `max_chars` of removed and added text (`truncated`).
 //!
@@ -183,8 +183,7 @@ fn head_of(text: &str, max: usize) -> String {
     if let Some(space) = head.rfind([' ', '\n', '\t']).filter(|at| *at > 0) {
         return str16::trim_end(&head[..space]).to_owned();
     }
-    let splits_a_pair = str16::char_code_at(text, max - 1).is_some_and(|code| (0xd800..=0xdbff).contains(&code));
-    str16::slice(text, 0, max as i64 - i64::from(splits_a_pair)).into_owned()
+    str16::head(text, max).to_owned()
 }
 
 #[cfg(test)]

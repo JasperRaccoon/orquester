@@ -1,26 +1,25 @@
-// End to end, in-process: typed outcomes (spec 2026-11-10 §5) through the whole chain — the agent's
+// End to end, in-process: typed outcomes through the whole chain — the agent's
 // `report_step_result` call runs through THE catalog executor (thread caller, agent principal),
 // the daemon's own `InjectDaemonApi` and the real route into the real engine, while the real agent
 // executor watches the `FakeChatHost` session. The run takes the reported outcome's connection, a
 // wrong call is refused with what is allowed, and a report survives a daemon restart.
 
 import assert from "node:assert/strict";
-import { after, describe, test, type TestContext } from "node:test";
+import { describe, test } from "node:test";
 import { join } from "node:path";
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { GetWorkflowRunResponse, RunWorkflowResponse, WorkflowRun, WorkflowWriteResponse } from "@orquester/api";
 import { workflowRunsDir } from "@orquester/config";
 
-import type { ThreadCaller } from "../mcp/catalog/contract.ts";
+import { testCaller } from "../mcp/catalog/approval-double.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { executeToolCall } from "../mcp/executor.ts";
-import { realClock } from "./factory.ts";
 import type { AgentBlockOutput } from "./agent/executor.ts";
-import { account, staticAccounts, staticUsage } from "./agent/testing/fake-context.ts";
+import { account } from "./agent/testing/fake-context.ts";
 import { FakeChatHost, type ProviderStep } from "./agent/testing/fake-chat-host.ts";
-import { FakeClock, flushAsync } from "./agent/testing/fake-clock.ts";
-import { boot, runFinished, tempAppdir, waitForFileState, type Booted } from "./testing/daemon-harness.ts";
+import { FakeClock } from "./agent/testing/fake-clock.ts";
+import { Chats, driveUntil, finishedIn, json, waitForFileState, type Booted } from "./testing/daemon-harness.ts";
 
 const FIXED = { strategy: "fixed", includeSystem: false, soonestResetWindow: "weekly", leastUsedMetric: "max", unknownUsage: "last" } as const;
 const CHAIN = [{ agent: "claude", model: "opus", accounts: { ...FIXED, accounts: ["a1"] } }];
@@ -29,55 +28,21 @@ const OUTCOMES = [
   { id: "changes_requested", label: "Changes requested" }
 ];
 
-const dirs: Awaited<ReturnType<typeof tempAppdir>>[] = [];
-after(async () => {
-  await Promise.all(dirs.map((dir) => dir.cleanup()));
-});
-
-async function driveUntil(h: Booted, clock: FakeClock, done: () => boolean, label: string): Promise<void> {
-  for (let step = 0; step < 20_000; step += 1) {
-    await flushAsync(8);
-    await Promise.all([h.runStore.flush(), h.state.flush()]);
-    if (done()) return;
-    const timer = (clock as unknown as { nextTimer(): { at: number } | undefined }).nextTimer();
-    await clock.advance(timer ? Math.min(1_000, Math.max(0, timer.at - clock.now().getTime())) : 0);
-  }
-  throw new Error(`driveUntil gave up: ${label}`);
-}
-
-async function json<T>(h: Booted, method: "GET" | "POST", url: string, payload?: unknown): Promise<{ status: number; body: T }> {
-  const res = await h.inject({ method, url, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
-  return { status: res.statusCode, body: JSON.parse(res.body) as T };
-}
-
-const threadCaller = (threadId: string): ThreadCaller => ({
-  kind: "thread", threadId, title: "Review", projectPath: "", workspace: "", cwd: "/", agentId: "claude", callId: `call-${threadId}`,
-  runtimeMode: "full-access", planning: false, workflowOwned: true, exchange: null
-});
+const threadCaller = (threadId: string) =>
+  testCaller({ threadId, title: "Review", callId: `call-${threadId}`, runtimeMode: "full-access", workflowOwned: true });
 
 /** The agent's tool call, as a chat makes it: through the catalog executor with its thread caller. */
 function reportVia(api: () => DaemonApi, threadId: string, args: Record<string, unknown>): Promise<CallToolResult> {
   return executeToolCall({ approvals: null }, { name: "report_step_result", arguments: args }, { caller: threadCaller(threadId), api: api(), signal: new AbortController().signal });
 }
 
-const finishedIn = (h: Booted, runId: string) => () => h.events.some(runFinished(runId));
-
-async function setup(host: FakeChatHost, clock: FakeClock, t: TestContext) {
-  const dir = await tempAppdir();
-  dirs.push(dir);
-  t.mock.method(realClock, "now", () => clock.now());
-  t.mock.method(realClock, "setTimeout", (fn: () => void, ms: number) => clock.setTimeout(fn, ms));
-  const h = await boot(dir.root, { engineApi: () => host, accounts: staticAccounts(host), usage: staticUsage() });
-  return { h, dir, projectPath: join(dir.workspacesDir, "acme", "app") };
-}
-
-async function createReviewWorkflow(h: Booted, projectPath: string, review: Record<string, unknown> = {}): Promise<string> {
+async function createReviewWorkflow(h: Booted, projectPath: string): Promise<string> {
   const created = await json<WorkflowWriteResponse>(h, "POST", "/api/workflows", {
     name: "Review flow",
     project: { kind: "existing", projectPath },
     nodes: [
       { id: "start", type: "trigger.manual", name: "Start" },
-      { id: "review", type: "agent", name: "Review", config: { prompt: { kind: "text", text: "Review the change." }, chain: CHAIN, outcomes: OUTCOMES, outputs: [{ name: "pr_url", type: "string" }], ...review } },
+      { id: "review", type: "agent", name: "Review", config: { prompt: { kind: "text", text: "Review the change." }, chain: CHAIN, outcomes: OUTCOMES, outputs: [{ name: "pr_url", type: "string" }] } },
       { id: "ship", type: "stop", name: "Ship", config: { as: "success", message: "shipped {{ nodes.Review.output.outputs.pr_url }}" } },
       { id: "fix", type: "stop", name: "Fix", config: { as: "failure", message: "fix it" } }
     ],
@@ -107,10 +72,10 @@ describe("e2e: typed outcomes through the tool, the route and the engine", () =>
         { kind: "say", text: "Reported." }
       ]
     });
-    const s = await setup(host, clock, t);
-    h = s.h;
+    const chats = await Chats.create(host, clock, t);
+    h = await chats.boot();
     try {
-      const workflowId = await createReviewWorkflow(h, s.projectPath);
+      const workflowId = await createReviewWorkflow(h, chats.projectPath);
       const runId = (await json<RunWorkflowResponse>(h, "POST", `/api/workflows/${workflowId}/run`, {})).body.runId!;
       await driveUntil(h, clock, finishedIn(h, runId), "the run");
 
@@ -154,11 +119,12 @@ describe("e2e: typed outcomes through the tool, the route and the engine", () =>
   test("no report: one reminder in the same chat, then no_report takes the error connection", async (t) => {
     const clock = new FakeClock("2026-11-10T12:00:00.000Z");
     const host = new FakeChatHost({ clock, accounts: [account("claude", "a1", "alpha")], behaviour: () => [{ kind: "say", text: "Done, I think." }] });
-    const { h, projectPath } = await setup(host, clock, t);
+    const chats = await Chats.create(host, clock, t);
+    const h = await chats.boot();
     try {
       const created = await json<WorkflowWriteResponse>(h, "POST", "/api/workflows", {
         name: "Silent",
-        project: { kind: "existing", projectPath },
+        project: { kind: "existing", projectPath: chats.projectPath },
         nodes: [
           { id: "start", type: "trigger.manual", name: "Start" },
           { id: "review", type: "agent", name: "Review", config: { prompt: { kind: "text", text: "Review." }, chain: CHAIN, outcomes: OUTCOMES } },
@@ -192,17 +158,17 @@ describe("e2e: typed outcomes through the tool, the route and the engine", () =>
         { kind: "say", text: "done" }
       ]
     });
-    const s = await setup(host, clock, t);
-    h = s.h;
+    const chats = await Chats.create(host, clock, t);
+    h = await chats.boot();
     try {
-      const workflowId = await createReviewWorkflow(h, s.projectPath);
+      const workflowId = await createReviewWorkflow(h, chats.projectPath);
       const runId = (await json<RunWorkflowResponse>(h, "POST", `/api/workflows/${workflowId}/run`, {})).body.runId!;
       await driveUntil(h, clock, () => host.turnLog.length === 1, "the turn");
-      const persisted = await waitForFileState(join(workflowRunsDir(s.dir.root), runId, "run.json"), () => h.runStore.load(runId), (run) => run?.blocks.review?.report !== undefined);
+      const persisted = await waitForFileState(join(workflowRunsDir(chats.dir.root), runId, "run.json"), () => h.runStore.load(runId), (run) => run?.blocks.review?.report !== undefined);
       assert.equal(persisted!.blocks.review!.report!.outcome, "changes_requested", "on disk before the tool answered");
 
       await h.close();
-      h = await boot(s.dir.root, { engineApi: () => host, accounts: staticAccounts(host), usage: staticUsage() });
+      h = await chats.boot();
       await driveUntil(h, clock, finishedIn(h, runId), "the resumed run");
       const run = (await json<GetWorkflowRunResponse>(h, "GET", `/api/workflow-runs/${runId}`)).body.run as WorkflowRun;
       assert.equal(run.blocks.review!.handle, "outcome:changes_requested");
@@ -241,12 +207,12 @@ describe("e2e: typed outcomes through the tool, the route and the engine", () =>
         return [{ kind: "say", text: "Fixed." }];
       }
     });
-    const s = await setup(host, clock, t);
-    h = s.h;
+    const chats = await Chats.create(host, clock, t);
+    h = await chats.boot();
     try {
       const created = await json<WorkflowWriteResponse>(h, "POST", "/api/workflows", {
         name: "Fix and review",
-        project: { kind: "existing", projectPath: s.projectPath },
+        project: { kind: "existing", projectPath: chats.projectPath },
         nodes: [
           { id: "start", type: "trigger.manual", name: "Start" },
           { id: "fix", type: "agent", name: "Fix", config: { prompt: { kind: "text", text: "Fix the bug." }, chain: CHAIN } },

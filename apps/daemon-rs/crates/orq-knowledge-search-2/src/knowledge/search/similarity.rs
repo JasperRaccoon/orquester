@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/knowledge/search/similarity.ts
 //!
-//! Entry-to-entry similarity (retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md):
+//! Entry-to-entry similarity:
 //!
-//! - "Similar entries and possible duplicates (R5)" — [`KnowledgeSimilarity::for_entry`];
-//! - "Near-duplicates on save (R6)" — [`KnowledgeSimilarity::similar_for_saved`];
-//! - "Similarity graph (R7)" — [`KnowledgeSimilarity::graph`].
+//! - "Similar entries and possible duplicates " — [`KnowledgeSimilarity::for_entry`];
+//! - "Near-duplicates on save " — [`KnowledgeSimilarity::similar_for_saved`];
+//! - "Similarity graph " — [`KnowledgeSimilarity::graph`].
 //!
-//! Crossed with the concept graph (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "Cross-graph
-//! derivations"): distinctive shared concepts, contradictions, cluster concepts and novelty.
+//! Crossed with the concept graph: distinctive shared
+//! concepts, contradictions, cluster concepts and novelty.
 //!
 //! Vectors are read only through the [`KnowledgeVectorIndex`] port (entry vectors are L2-normalized means, so a dot product is the cosine). Every
 //! result is scoped: only entries the caller can see are compared, listed or drawn, and an entry is never similar to itself.
@@ -30,7 +30,7 @@ use orq_knowledge_search_1::knowledge::search::filters::normalize_author;
 use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
 use orq_knowledge_search_1::knowledge::search::same_question::{AnsweredElsewhereTest, SameQuestion, answered_elsewhere_test, concepts_by_type, names_topic};
 use orq_knowledge_search_1::knowledge::search::visibility::{KnowledgeScope, entry_in_scope, visible_collections};
-use orq_knowledge_transfer_1::knowledge::search::text::tokenize;
+use orq_knowledge_transfer_1::knowledge::search::text::{one_line, tokenize};
 use rt::json::non_empty;
 use rt::{Promise, crypto, intl, json, re, sort, str16, time};
 use serde_json::json;
@@ -51,7 +51,7 @@ const SHARED_CONCEPTS_NAMED: usize = 3;
 const KNOWLEDGE_SAVE_SIMILAR_MAX: usize = 3;
 /// Neighbours per node the spanning forest chooses from (at least `k`).
 const TREE_CANDIDATES: usize = 8;
-/// Work between two yields to the event loop while drawing the graph (spec: at most every 50 ms).
+/// Work between two yields to the event loop while drawing the graph (at most every 50 ms).
 const YIELD_EVERY_MS: f64 = 40.0;
 /// Similarity graphs kept (per scope, k, limit, index generation, graph revision and node set).
 const GRAPH_CACHE_SIZE: usize = 8;
@@ -62,9 +62,6 @@ const LATEST_SIZE: usize = 32;
 const BACKGROUND_REDRAW_MS: i64 = 5 * 60_000;
 /// Background draws remembered for [`BACKGROUND_REDRAW_MS`] (the least recent go first).
 const BACKGROUND_DRAWS_MAX: usize = 256;
-/// How the graph's clusters and labels are made; part of the cache key, so a daemon never serves a graph drawn by an older rule. Bump it whenever
-/// clustering or labelling changes.
-const GRAPH_ALGORITHM: &str = "communities-v3";
 /// The exponent on a cluster edge's rescaled similarity (`cluster_weight`): squaring widens the gap between a close neighbour and a loose one, which
 /// the narrow cone of e5-style models (any two entries at 0.73–0.99) otherwise flattens.
 const CLUSTER_WEIGHT_POWER: i32 = 2;
@@ -72,13 +69,10 @@ const CLUSTER_WEIGHT_POWER: i32 = 2;
 /// the many loose links between neighbouring topics outweigh the close ones within them and modularity merges the topics (126 real entries: SEO,
 /// marketing playbooks and pricing as one cluster of 51); with 4 they separate.
 const CLUSTER_NEIGHBOURS: usize = 4;
-/// A community of more than max(`CLUSTER_SPLIT_MIN`, `CLUSTER_SPLIT_SHARE` of the drawn entries) is found again over its own links, and split when
-/// less than `CLUSTER_SPLIT_MAX_ACROSS` of its link weight runs between the parts found. Surveys (a synthesis, a map or audit note:
-/// `is_survey_entry`) are left out of the links and join a cluster after: close to every topic they survey, they glued the topics together. Without
-/// them modularity still merges the research notes, which share a style, into one community (126 real entries: teardowns, Instagram, SEO content and
-/// landing pages as one of 39 with its surveys): its resolution limit, which a pass over the community alone does not have. Its parts share 35% of its
-/// link weight (teardowns 9, SEO content 9, growth 9 and 5 more); the 34 App Store rule notes' parts share 49%, one topic kept whole. A global
-/// resolution above 1 split both, and the small groups of a small base too.
+/// A community of more than max(`CLUSTER_SPLIT_MIN`, `CLUSTER_SPLIT_SHARE` of the drawn entries) is found again over its own links (on the whole graph
+/// modularity's resolution limit merges topics), and split when less than `CLUSTER_SPLIT_MAX_ACROSS` of its link weight runs between the parts found.
+/// Measured on 126 real entries: the parts of merged topics share 35% of it, those of one topic 49%; a global resolution above 1 split both, and
+/// small groups too.
 const CLUSTER_SPLIT_MIN: usize = 12;
 const CLUSTER_SPLIT_SHARE: f64 = 0.2;
 const CLUSTER_SPLIT_MAX_ACROSS: f64 = 0.4;
@@ -86,8 +80,8 @@ const CLUSTER_SPLIT_MAX_ACROSS: f64 = 0.4;
 pub const NON_TOPIC_CONCEPT_TYPES: &[&str] = &["person", "organization", "company"];
 /// Concept types (lower case) that make a claim (a single-source claim is one nobody else backs; novelty lists them first).
 pub const CLAIM_CONCEPT_TYPES: &[&str] = &["tactic", "rule", "guideline", "result", "metric"];
-/// A concept is distinctive when it is linked to at most max(`DISTINCTIVE_MIN_ENTRIES`, `DISTINCTIVE_SHARE` of the visible entries) of them (phase 2
-/// spec, "Hybrid similarity"): 126 entries → at most 3, 2,000 → at most 60. Two entries sharing one say more than two sharing "SEO".
+/// A concept is distinctive when it is linked to at most max(`DISTINCTIVE_MIN_ENTRIES`, `DISTINCTIVE_SHARE` of the visible entries) of them:
+/// 126 entries → at most 3, 2,000 → at most 60. Two entries sharing one say more than two sharing "SEO".
 const DISTINCTIVE_SHARE: f64 = 0.03;
 const DISTINCTIVE_MIN_ENTRIES: f64 = 2.0;
 /// Similar entries are ordered by meaning plus `DISTINCTIVE_BONUS` of the model's good→strong band per distinctive shared concept, for at most
@@ -123,11 +117,6 @@ pub fn distinctive_limit(visible: usize) -> f64 {
 fn cluster_weight(similarity: f64, minimum: f64) -> f64 {
     let scaled = (similarity - minimum) / (1.0 - minimum);
     if scaled > 0.0 { scaled.powi(CLUSTER_WEIGHT_POWER) } else { 0.0 }
-}
-
-/// `text` on one-space gaps, trimmed.
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// A label compared without case or spacing ("App Store" as a Channel and as a Platform are one).
@@ -297,15 +286,15 @@ pub fn round(value: f64) -> f64 {
 }
 
 /// The best `size` similarities offered, and their mean (an entry's usual closeness: the `r` of CSLS).
-struct TopSimilarities {
+pub struct TopSimilarities {
     best: Vec<f64>,
     size: usize,
 }
 impl TopSimilarities {
-    fn new(size: usize) -> Self {
+    pub fn new(size: usize) -> Self {
         Self { best: Vec::with_capacity(size), size }
     }
-    fn offer(&mut self, similarity: f64) {
+    pub fn offer(&mut self, similarity: f64) {
         if self.best.len() == self.size {
             if self.best.last().is_none_or(|last| similarity <= *last) {
                 return;
@@ -318,7 +307,7 @@ impl TopSimilarities {
         }
         self.best.insert(at, similarity);
     }
-    fn mean(&self) -> f64 {
+    pub fn mean(&self) -> f64 {
         if self.best.is_empty() { 0.0 } else { self.best.iter().fold(0.0, |sum, value| sum + value) / self.best.len() as f64 }
     }
 }
@@ -529,9 +518,9 @@ impl KnowledgeSimilarity {
         self.options.store.get_meta(id).filter(|meta| entry_in_scope(meta, scope))
     }
 
-    // R5: similar entries and possible duplicates
+    // Similar entries and possible duplicates
 
-    /// The entry's `similar` and `possible_duplicates` (spec R5): the union of its nearest entries by meaning (cosine ≥ `good`, up to 8), the entries
+    /// The entry's `similar` and `possible_duplicates`: the union of its nearest entries by meaning (cosine ≥ `good`, up to 8), the entries
     /// sharing concepts with it, the 2 most recent by the same author or handle, and up to 3 entries that contradict it (`find_contradictions`, always
     /// kept among the 8, even below `good`); one close in meaning alone, sharing no concept though both are linked, only at its two entries' usual
     /// closeness ([`UNSHARED_HUB_MARGIN`]); each with every reason that applies; ordered by similarity plus the distinctive-concept bonus
@@ -755,7 +744,7 @@ impl KnowledgeSimilarity {
                 .take(KNOWLEDGE_DUPLICATES_MAX)
                 .map(|n| match candidates.get(&n.meta.id) {
                     Some(found) => to_wire(found),
-                    // Past the 8 nearest and no candidate otherwise (TS throws a TypeError there): shown for its meaning.
+                    // Past the 8 nearest and no candidate otherwise: shown for its meaning.
                     None => to_wire(&Candidate { similarity: Some(n.similarity), ..Candidate::new(n.meta.clone()) }),
                 })
                 .collect(),
@@ -817,7 +806,7 @@ impl KnowledgeSimilarity {
         }
     }
 
-    // Novelty (phase 2 spec, "Novelty")
+    // Novelty
 
     /// What the entry adds: its concepts no other visible entry has, in these words or in others (`backing_concepts`), nor, for a claim, answers the
     /// same question of (`same_question`, or a compound's main step: `answered_elsewhere_test`), nor, for a Tool, names in its text (`naming`); never
@@ -857,7 +846,7 @@ impl KnowledgeSimilarity {
                     Rc::new(move |a, b| graph.same_question(a, b))
                 });
                 answered_elsewhere_test(
-                    concepts_by_type(others, |entry_id| graph.concepts_of_entry(entry_id, scope), None),
+                    concepts_by_type(others, |entry_id| graph.concepts_of_entry(entry_id, scope)),
                     same_question,
                     graph.common_concept_words(),
                 )
@@ -1017,7 +1006,7 @@ impl KnowledgeSimilarity {
         remember_last(&mut latest, key, LatestGraph { seq, structure }, LATEST_SIZE);
     }
 
-    // R6: near-duplicates on save
+    // near-duplicates on save
 
     /// For each of `entry_ids` (entries one save just created) that has vectors: up to 3 entries `scope` lets through, not among `entry_ids`, at cosine
     /// ≥ the model's `duplicate` threshold whose text is a near-copy of its own, closest first. Entries without vectors (not embedded within the
@@ -1060,15 +1049,15 @@ impl KnowledgeSimilarity {
         out
     }
 
-    // R7: the similarity graph
+    // The similarity graph
 
-    /// The similarity layer (spec R7) over the entries `scope` lets through: the most recent `limit` embedded ones as nodes; each node's top-`k`
+    /// The similarity layer over the entries `scope` lets through: the most recent `limit` embedded ones as nodes; each node's top-`k`
     /// neighbours (cosine ≥ `minimum`) as edges, plus a maximum spanning forest over each node's top-max(k, 8) neighbours (`tree: true`); clusters =
     /// modularity communities (`communities`) over each non-survey node's top-4 non-survey neighbours weighted by `cluster_weight`, an oversize one
     /// found again over its own links ([`CLUSTER_SPLIT_MIN`]), each survey then joining the one its top-4 weigh most in; largest first, labelled and
     /// given their concepts by `cluster_labels`. Every edge carries the concepts its two entries share; two drawn entries that contradict each other
     /// (`find_contradictions`) are joined by an edge marked `contradicts` (added, not part of the forest, when they were not neighbours). Cached per
-    /// algorithm, scope, k, index generation, graph revision, pair checks and drawn entries (which `limit` decides); yields to the event loop while it
+    /// scope, k, index generation, graph revision, pair checks and drawn entries (which `limit` decides); yields to the event loop while it
     /// computes. Dropping the future does not stop a computation others share.
     pub async fn graph(&self, query: KnowledgeSimilarityGraphOptions, scope: &KnowledgeScope) -> KnowledgeSimilarityGraphResponse {
         let store = &self.options.store;
@@ -1091,7 +1080,6 @@ impl KnowledgeSimilarity {
             fingerprint.push(format!("{}\0{}\0{}\u{1}", meta.id, meta.updated_at, meta.title));
         }
         let key = json::stringify(&json!([
-            GRAPH_ALGORITHM,
             scope_key(scope),
             k,
             vectors.index.model_id(),

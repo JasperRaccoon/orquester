@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/infra/stash.ts
 //!
-//! The stash (spec §4.4): where an item goes when it is turned off on an agent that has no native "off" for its kind (Claude hooks and
+//! The stash: where an item goes when it is turned off on an agent that has no native "off" for its kind (Claude hooks and
 //! commands, Grok hooks, OpenCode commands and plugin files). Off moves the item here exactly as it was; on moves it back, byte for byte.
 //!
 //! Layout: `<dir>/<agent>/<kind>/<encoded id>/`
@@ -39,13 +39,6 @@ pub enum StashOriginal {
     Fragment { data: Value },
 }
 impl StashOriginal {
-    /// `original.path` of a `path` entry.
-    pub fn path(&self) -> Option<&str> {
-        match self {
-            Self::Path { path } => Some(path),
-            Self::Fragment { .. } => None,
-        }
-    }
     /// `original.data` of a `fragment` entry.
     pub fn data(&self) -> Option<&Value> {
         match self {
@@ -301,7 +294,8 @@ impl ProfileStash {
         };
         let manifest = match fs::read_file_to_string(&path::join(&[dir, MANIFEST])).await.and_then(|text| json::parse(&text)) {
             Ok(value) => parse_manifest(&value),
-            Err(error) => return skip(error.message()),
+            // A JSON error's message can quote the text, a stashed MCP server's env value included.
+            Err(error) => return skip(if error.name() == "SyntaxError" { "not JSON" } else { error.message() }),
         };
         let Some(manifest) = manifest else { return skip("the manifest is not a stash manifest") };
         if manifest.agent != agent || manifest.kind != kind {

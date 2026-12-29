@@ -5,8 +5,10 @@
  */
 
 import type {
+  AttachmentRef,
   DomainEvent,
   DomainEventType,
+  RuntimeSubagent,
   ThreadActivityItem,
   ThreadActivityTone,
   ThreadHead,
@@ -17,6 +19,8 @@ import type {
   ThreadSnapshotPayload,
   Turn
 } from "@orquester/api/agent-chat";
+
+import type { AgentChatTransport } from "./transport";
 
 let seqCounter = 0;
 let idCounter = 0;
@@ -135,6 +139,69 @@ export function snapshot(
   };
 }
 
+/** A roster row of a running subagent that has reported nothing yet. */
+export function subagent(id: string, overrides: Partial<RuntimeSubagent> = {}): RuntimeSubagent {
+  return {
+    id,
+    kind: "subagent",
+    agentKind: "agent",
+    title: id,
+    role: null,
+    model: null,
+    effort: null,
+    status: "running",
+    activationCount: 1,
+    usage: null,
+    progress: null,
+    lastToolName: null,
+    result: null,
+    error: null,
+    outputFile: null,
+    exitCode: null,
+    isBackgrounded: null,
+    parentAgentId: null,
+    agentIndex: null,
+    phaseIndex: null,
+    phaseTitle: null,
+    attempt: null,
+    workflowName: null,
+    phases: [],
+    runHandles: null,
+    recentActivity: [],
+    firstSeenAt: stamp(0),
+    startedAt: null,
+    completedAt: null,
+    updatedAt: stamp(0),
+    ...overrides
+  };
+}
+
+/** A message as the composer hands it to `queueMessage`. */
+export function queuedDraft(text: string, attachments: AttachmentRef[] = []) {
+  return {
+    text,
+    attachments,
+    context: [],
+    interactionMode: "default" as const,
+    queuedAfterToolActivityId: null,
+    holdUntilUserAction: false
+  };
+}
+
+/** A web `Storage` over the map `backing` returns, which a suite may replace per test. */
+export function mapStorage(backing: () => Map<string, string>): Storage {
+  return {
+    getItem: (key) => backing().get(key) ?? null,
+    setItem: (key, value) => void backing().set(key, value),
+    removeItem: (key) => void backing().delete(key),
+    clear: () => backing().clear(),
+    key: (index) => [...backing().keys()][index] ?? null,
+    get length() {
+      return backing().size;
+    }
+  };
+}
+
 /** A fold turn row: started once the provider minted its id, pending before. */
 export function foldTurn(turnId: string | null, userMessageId?: string): Turn {
   return {
@@ -221,4 +288,24 @@ export const claudeWorkflow = {
       ...extra
     };
   }
+};
+
+const unused = async (): Promise<never> => {
+  throw new Error("Unexpected transport request");
+};
+
+/** The base of a fake transport, which adds `stream`: it serves no provider, and every other request fails. */
+export const inertTransport: Omit<AgentChatTransport, "stream"> = {
+  command: unused,
+  switchAccount: unused,
+  switchProfile: unused,
+  read: unused,
+  readItem: unused,
+  readHistory: unused,
+  search: unused,
+  turnDiff: unused,
+  providers: async () => ({ providers: [], hostInstanceId: "h1" }),
+  refreshProvider: unused,
+  upload: unused,
+  fetchAttachment: unused
 };

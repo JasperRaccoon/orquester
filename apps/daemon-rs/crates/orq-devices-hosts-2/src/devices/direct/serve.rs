@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/direct/serve.ts: `tailscale serve` on the owner's device machine (tailnet machines spec §4.5 item
-//! 1), the stream gate's loopback port behind the machine's own MagicDNS HTTPS name, so an HTTPS Orquester page can stream from it (a
+//! Port of apps/daemon/src/devices/direct/serve.ts: `tailscale serve` on the owner's device machine,
+//! the stream gate's loopback port behind the machine's own MagicDNS HTTPS name, so an HTTPS Orquester page can stream from it (a
 //! valid certificate, no mixed-content block). Everything runs ON the machine through its box link, with the same CLI handling as the
 //! daemon's own serve route (`boxes/tailscale/local.rs`: no shell, short timeouts, `sudo -n` only when Tailscale refuses the user,
 //! never a password prompt) and the same ownership rules (`tailnet/decide.rs`: a route is ours when it proxies to the live gate or
@@ -11,14 +11,14 @@
 use crate::tailnet::decide::{
     ChooseHttpsPortInput, HttpsCheckInput, HttpsDecision, HttpsRecord, OwnHttpsRoutesInput, choose_https_port, decide_https, own_https_routes,
 };
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use orq_api_5::api_pkg::{BoxOs, MachineProblem, MachineProblemCode};
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions};
 use orq_boxes_service_1::boxes::tailscale::local::{
     CommandRunner, DaemonHttpAddress, LocalTailscale, LocalTailscaleDeps, ProxyTarget, RunResult, ServeRoute, TailscaleSnapshot,
     create_local_tailscale, parse_proxy_target,
 };
-use orq_devices_hosts_1::devices::hosts::r#box::remote::{ExecRemoteOptions, exec_remote};
+use orq_devices_hosts_1::devices::hosts::r#box::remote::{ExecRemoteOptions, exec_remote, probe_values};
 use rt::path::posix;
 use rt::{Env, Error, json, num, str16};
 use serde_json::json;
@@ -46,12 +46,7 @@ printf 'uid=%s\n' "$(id -u 2>/dev/null)"
 
 /// Reads [`TAILSCALE_LOCATE_SCRIPT`]'s output.
 pub fn parse_tailscale_locate(stdout: &str) -> MachineTailscaleCli {
-    let mut values: IndexMap<&str, &str> = IndexMap::new();
-    for line in rt::re!(r"\r?\n").split(stdout) {
-        if let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.is_empty()) {
-            values.insert(key, str16::trim(value));
-        }
-    }
+    let values = probe_values(stdout);
     let text = |key: &str| values.get(key).copied().filter(|value| !value.is_empty());
     MachineTailscaleCli {
         cli: text("cli").map(str::to_owned),

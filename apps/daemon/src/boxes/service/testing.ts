@@ -28,6 +28,7 @@ import type {
 import { localBoxConnection, type LocalBoxConnection } from "../testing.ts";
 import { createBoxService, type BoxService, type BoxServiceDeps } from "./index.ts";
 import type { BoxClock } from "./lifecycle.ts";
+import type { BoxHostingAccounts } from "./settings.ts";
 
 export interface FakeInstance {
   ref: { id: string };
@@ -39,21 +40,17 @@ export interface FakeInstance {
 
 export interface FakeAdapterOptions {
   id?: BoxProviderId;
-  label?: string;
-  kinds?: BoxKind[];
-  sizes?: BoxSizeOffer[];
   maxLifetimeMinutes?: number | null;
-  credentialFields?: BoxProviderCredentialField[];
 }
 
 /** A provider whose instances live in `instances`. Toggle the `fail*` fields to make calls throw. */
 export class FakeAdapter implements BoxProviderAdapter {
   readonly id: BoxProviderId;
-  readonly label: string;
-  readonly kinds: readonly BoxKind[];
+  readonly label = "Fake Cloud";
+  readonly kinds: readonly BoxKind[] = ["linux"];
   readonly website = "https://example.test";
   readonly credentialsUrl = "https://example.test/keys";
-  readonly credentialFields: readonly BoxProviderCredentialField[];
+  readonly credentialFields: readonly BoxProviderCredentialField[] = [{ id: "apiKey", label: "API key", secret: true }];
   readonly accountNote = null;
   readonly maxLifetimeMinutes: number | null;
 
@@ -78,18 +75,14 @@ export class FakeAdapter implements BoxProviderAdapter {
   onCreate: ((request: ProviderCreateRequest) => void) | null = null;
   offersCalls = 0;
   private next = 1;
-  private readonly sizes: BoxSizeOffer[];
+  private readonly sizes: BoxSizeOffer[] = [
+    { id: "big", label: "Big 8 vCPU", vcpu: 8, ramGb: 16, diskGb: 160, gpu: null, hourlyUsd: 0.2, regions: [] },
+    { id: "small", label: "Small 2 vCPU", vcpu: 2, ramGb: 4, diskGb: 40, gpu: null, hourlyUsd: 0.05, regions: ["fsn1"] }
+  ];
 
   constructor(options: FakeAdapterOptions = {}) {
     this.id = options.id ?? "hetzner";
-    this.label = options.label ?? "Fake Cloud";
-    this.kinds = options.kinds ?? ["linux"];
     this.maxLifetimeMinutes = options.maxLifetimeMinutes ?? null;
-    this.credentialFields = options.credentialFields ?? [{ id: "apiKey", label: "API key", secret: true }];
-    this.sizes = options.sizes ?? [
-      { id: "big", label: "Big 8 vCPU", vcpu: 8, ramGb: 16, diskGb: 160, gpu: null, hourlyUsd: 0.2, regions: [] },
-      { id: "small", label: "Small 2 vCPU", vcpu: 2, ramGb: 4, diskGb: 40, gpu: null, hourlyUsd: 0.05, regions: ["fsn1"] }
-    ];
   }
 
   async validate(credentials: ProviderCredentials) {
@@ -246,8 +239,6 @@ export function isolatedBoxConnection(boxId: string, home: string): LocalBoxConn
 export interface TestServiceOptions {
   baseDir: string;
   adapters?: BoxProviderAdapter[];
-  hub?: FakeHub;
-  enabled?: boolean;
   overrides?: Partial<BoxServiceDeps>;
 }
 
@@ -258,11 +249,33 @@ export interface TestService {
   setEnabled(enabled: boolean): void;
 }
 
+/** One GitHub account, `acct`. */
+export const fakeAccounts: BoxHostingAccounts = {
+  list: async () => [
+    {
+      id: "acct",
+      label: "Work",
+      provider: "github",
+      login: "octo",
+      githubLogin: "octo",
+      host: "github.com",
+      gitName: "Octo Cat",
+      gitEmail: "octo@example.com",
+      publicKey: "ssh-ed25519 AAAA",
+      repoAccess: true,
+      createdAt: "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  token: async () => "ghp_testtoken",
+  resolveClone: async (_accountId, input) => ({ url: input, name: input.split("/").pop()!.replace(/\.git$/, "") }),
+  createRepo: async (_accountId, repo) => ({ url: `git@github.com:${repo.owner}/${repo.name}.git` })
+};
+
 export function testBoxService(options: TestServiceOptions): TestService {
-  const hub = options.hub ?? new FakeHub();
+  const hub = new FakeHub();
   const published: { type: string; payload: unknown }[] = [];
   const listeners = new Set<(enabled: boolean) => void>();
-  let enabled = options.enabled ?? true;
+  let enabled = true;
   const providers = new Map((options.adapters ?? []).map((adapter) => [adapter.id, adapter] as const));
   const service = createBoxService({
     baseDir: options.baseDir,
@@ -270,26 +283,7 @@ export function testBoxService(options: TestServiceOptions): TestService {
     hub,
     buildBootstrap: fakeBootstrap,
     tailscale: () => ({ mintAuthKey: async () => "tskey-auth-test", removeNode: async () => undefined }),
-    accounts: {
-      list: async () => [
-        {
-          id: "acct",
-          label: "Work",
-          provider: "github",
-          login: "octo",
-          githubLogin: "octo",
-          host: "github.com",
-          gitName: "Octo Cat",
-          gitEmail: "octo@example.com",
-          publicKey: "ssh-ed25519 AAAA",
-          repoAccess: true,
-          createdAt: "2026-01-01T00:00:00.000Z"
-        }
-      ],
-      token: async () => "ghp_testtoken",
-      resolveClone: async (_accountId, input) => ({ url: input, name: input.split("/").pop()!.replace(/\.git$/, "") }),
-      createRepo: async (_accountId, repo) => ({ url: `git@github.com:${repo.owner}/${repo.name}.git` })
-    },
+    accounts: fakeAccounts,
     git: {
       identity: async (accountId) => (accountId === "acct" ? { name: "Octo Cat", email: "octo@example.com" } : null),
       endpoint: async (accountId) => (accountId === "acct" ? { provider: "github", login: "octo" } : null),
@@ -316,6 +310,18 @@ export function testBoxService(options: TestServiceOptions): TestService {
       for (const listener of listeners) listener(next);
     }
   };
+}
+
+/** Resolves once `done` holds, checked at the call and on every record change. */
+export function until(service: BoxService, done: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    if (done()) return resolve();
+    const off = service.registry.onChange(() => {
+      if (!done()) return;
+      off();
+      resolve();
+    });
+  });
 }
 
 /** Store a provider's credentials straight through the service (validated by the fake adapter). */

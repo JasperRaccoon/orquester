@@ -7,12 +7,12 @@ import { Box3, Texture, TextureLoader, Vector3 } from "three";
 import { createImportedPhoneScene, loadDeviceModel } from "./modelScene.ts";
 import { createDuoScene } from "./duoScene.ts";
 import { createImportedFoldScene } from "./foldModelScene.ts";
-import type { DeviceAssetSource } from "./model.ts";
+import type { DeviceModelSource } from "./model.ts";
 import { phoneDisplayLayout } from "./phoneScene.ts";
 
 const models = new URL("../models/", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("sources.json", models), "utf8")) as {
-  models: { id: string; file: string; accessoryNode?: string; fold?: { hinge: string } }[];
+  models: { id: string; file: string; fold?: { hinge: string } }[];
 };
 const globals = globalThis as Record<string, unknown>;
 const descriptors = new Map(["self", "location"].map((key) =>
@@ -43,13 +43,13 @@ for (const model of manifest.models)
       return texture;
     });
     const loaded = await loadDeviceModel(
-      { id: model.id, url } as DeviceAssetSource, new AbortController().signal,
+      { id: model.id, url } as DeviceModelSource, new AbortController().signal,
     );
     const texture = new Texture();
     try {
       const { asset } = loaded;
       const bounds = new Box3().setFromObject(asset);
-      // Empty/corrupt content cannot be installed by the viewer, including an accessory.
+      // Empty/corrupt content cannot be installed by the viewer.
       assert.ok(!bounds.isEmpty() && [...bounds.min.toArray(), ...bounds.max.toArray()].every(Number.isFinite));
       if (model.id === "iphone-duo") {
         createDuoScene(asset, { 1: texture, 3: texture }).dispose();
@@ -64,7 +64,7 @@ for (const model of manifest.models)
         const center = inner.getCenter(new Vector3());
         assert.ok(Math.abs(center.x) < 0.002 && Math.abs(center.y) < 0.002);
         createImportedFoldScene(asset, texture, phoneDisplayLayout(null, 2208, 1840), 180).dispose();
-      } else if (!model.accessoryNode) {
+      } else {
         createImportedPhoneScene(asset, texture, phoneDisplayLayout(null, 1206, 2622)).dispose();
       }
     } finally {

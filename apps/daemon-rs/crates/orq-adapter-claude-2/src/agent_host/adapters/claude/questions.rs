@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/questions.ts
 //!
-//! Claude adapter: `AskUserQuestion` (spec §4.2 Questions, §4.5 Claude).
+//! Claude adapter: `AskUserQuestion`.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts` `handleAskUserQuestion`.
 //!
@@ -72,7 +72,7 @@ pub fn parse_ask_user_question_input(input: &Map<String, Value>) -> AskUserQuest
             header: text_of(entry, "header").unwrap_or_else(|| format!("Question {}", index + 1)),
             question,
             options: options_of(entry.get("options")),
-            // `multiSelect` is present on the wire, so §4.2's "defaults to false" is a fallback rather than the norm.
+            // `multiSelect` is present on the wire, so the default (false) is a fallback rather than the norm.
             multi_select: entry.get("multiSelect").and_then(Value::as_bool),
             allow_custom_answer: entry.get("allowCustomAnswer").and_then(Value::as_bool),
             origin: rt::Origin::ordered(&["id", "header", "question", "options", "multiSelect"]),

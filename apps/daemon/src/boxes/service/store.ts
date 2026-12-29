@@ -1,5 +1,5 @@
 /**
- * The plugin's two files (spec §12): `boxes.json` (box records and the non-secret settings) and
+ * The plugin's two files: `boxes.json` (box records and the non-secret settings) and
  * `box-secrets.json` (provider credentials, Tailscale credentials, Windows passwords; mode 0600).
  *
  * - **Tolerant.** Each file is kept as the JSON object it was read as, and every change edits that
@@ -23,10 +23,9 @@
  * Secret values never appear in a log line or an error message from this module.
  */
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile, rename } from "node:fs/promises";
 
 import {
   BOX_INSTALLATION_ID_PATTERN,
@@ -34,14 +33,15 @@ import {
   BOXES_STORE_VERSION,
   blacksmithSettingsSchema,
   boxConnectionSettingsSchema,
-  boxProviderSettingsSchema,
   boxesStorePath,
   boxSecretsPath,
   storedBoxSchema,
   type StoredBox
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { z } from "zod";
 
+import { writeFileAtomic } from "../../agent-hooks.ts";
 import { BoxError } from "./errors.ts";
 
 /** How long orphan destruction stays paused after a corrupt boxes.json was moved aside. */
@@ -59,7 +59,6 @@ export interface BoxRecordStore {
 
 export type BoxConnectionSettingsRecord = z.infer<typeof boxConnectionSettingsSchema>;
 export type BlacksmithSettingsRecord = z.infer<typeof blacksmithSettingsSchema>;
-export type BoxProviderSettingsRecord = z.infer<typeof boxProviderSettingsSchema>;
 
 export interface TailscaleSecrets {
   apiToken?: string;
@@ -74,14 +73,10 @@ const tailscaleSecretsSchema = z
   .object({ apiToken: z.string().optional(), oauthClientId: z.string().optional(), oauthClientSecret: z.string().optional() })
   .passthrough();
 
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** A map field of `parent`, created when missing or not an object (the bad value is only replaced on write). */
 function objectField(parent: JsonObject, key: string): JsonObject {
   const current = parent[key];
-  if (isObject(current)) return current;
+  if (isRecord(current)) return current;
   const created: JsonObject = {};
   parent[key] = created;
   return created;
@@ -92,45 +87,6 @@ export interface BoxStoreOptions {
   logger?: Pick<Console, "warn" | "error">;
   /** For the orphan-sweep pause (defaults to `Date.now`). */
   now?: () => number;
-}
-
-/**
- * Write `content` to `path` via a temp file and rename, fsyncing the file before and its directory
- * after the rename. Writes through a symlinked path to its target; the mode is always `mode`.
- */
-async function writeFileDurable(path: string, content: string, mode: number): Promise<void> {
-  let target = path;
-  try {
-    target = await realpath(path);
-  } catch {
-    // ENOENT (a new file, or a broken link): write at the given path.
-  }
-  const dir = dirname(target);
-  await mkdir(dir, { recursive: true });
-  const tmp = `${target}.${randomUUID()}.tmp`;
-  try {
-    const handle = await open(tmp, "w", mode);
-    try {
-      await handle.writeFile(content, "utf8");
-      await handle.chmod(mode);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await rename(tmp, target);
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw error;
-  }
-  // The rename is durable once the directory entry is; platforms that cannot open or sync a
-  // directory (Windows) have nothing more to do.
-  const handle = await open(dir, "r").catch(() => null);
-  if (!handle) return;
-  try {
-    await handle.sync().catch(() => undefined);
-  } finally {
-    await handle.close();
-  }
 }
 
 /** One file's state: the object as read, or why changes are refused. */
@@ -166,8 +122,8 @@ export class BoxStore implements BoxRecordStore {
   }
 
   async load(): Promise<void> {
-    const movedAside = await this.loadFile(this.boxes, (data) => isObject(data) && (data.boxes === undefined || isObject(data.boxes)));
-    await this.loadFile(this.secrets, (data) => isObject(data));
+    const movedAside = await this.loadFile(this.boxes, (data) => isRecord(data) && (data.boxes === undefined || isRecord(data.boxes)));
+    await this.loadFile(this.secrets, (data) => isRecord(data));
     this.reindex();
     if (movedAside !== null) await this.pauseOrphanSweep(movedAside);
     this.events.emit("changed", null);
@@ -199,11 +155,6 @@ export class BoxStore implements BoxRecordStore {
     return Number.isFinite(at) && at > this.now() ? at : null;
   }
 
-  /** Why changes to boxes.json are refused this run, if they are. */
-  get blockedReason(): string | null {
-    return this.boxes.blocked ?? this.secrets.blocked;
-  }
-
   // ---- records ---------------------------------------------------------------------------------
 
   list(): StoredBox[] {
@@ -217,7 +168,7 @@ export class BoxStore implements BoxRecordStore {
   /** Every record id in boxes.json, including records this build cannot parse. */
   ids(): Set<string> {
     const boxes = this.boxes.data.boxes;
-    return new Set(isObject(boxes) ? Object.keys(boxes) : []);
+    return new Set(isRecord(boxes) ? Object.keys(boxes) : []);
   }
 
   /** Add a new record (written before any provider call). Refuses an id that exists. */
@@ -278,29 +229,20 @@ export class BoxStore implements BoxRecordStore {
     return this.section(this.boxes.data.blacksmith, blacksmithSettingsSchema) ?? {};
   }
 
-  providerSettings(providerId: string): BoxProviderSettingsRecord {
-    const providers = this.boxes.data.providers;
-    return (isObject(providers) ? this.section(providers[providerId], boxProviderSettingsSchema) : null) ?? {};
-  }
-
   async updateConnection(mutate: (settings: BoxConnectionSettingsRecord) => void): Promise<void> {
-    await this.changeSection(this.boxes, (data) => data, "connection", boxConnectionSettingsSchema, mutate);
+    await this.changeSection("connection", boxConnectionSettingsSchema, mutate);
   }
 
-  async updateBlacksmith(mutate: (settings: BlacksmithSettingsRecord) => void): Promise<void> {
-    await this.changeSection(this.boxes, (data) => data, "blacksmith", blacksmithSettingsSchema, mutate);
-  }
-
-  /** `mutate` returning null removes the provider's settings record. */
-  async updateProviderSettings(providerId: string, mutate: (settings: BoxProviderSettingsRecord) => void | null): Promise<void> {
-    await this.changeSection(this.boxes, (data) => objectField(data, "providers"), providerId, boxProviderSettingsSchema, mutate);
+  /** `mutate` returning null removes the setup. */
+  async updateBlacksmith(mutate: (settings: BlacksmithSettingsRecord) => void | null): Promise<void> {
+    await this.changeSection("blacksmith", blacksmithSettingsSchema, mutate);
   }
 
   // ---- secrets (box-secrets.json) --------------------------------------------------------------
 
   providerCredentials(providerId: string): Record<string, string> | null {
     const providers = this.secrets.data.providers;
-    if (!isObject(providers)) return null;
+    if (!isRecord(providers)) return null;
     const parsed = credentialsSchema.safeParse(providers[providerId]);
     return parsed.success && Object.keys(parsed.data).length > 0 ? parsed.data : null;
   }
@@ -343,7 +285,7 @@ export class BoxStore implements BoxRecordStore {
 
   windowsPassword(boxId: string): string | null {
     const passwords = this.secrets.data.windowsPasswords;
-    if (!isObject(passwords)) return null;
+    if (!isRecord(passwords)) return null;
     const value = passwords[boxId];
     return typeof value === "string" ? value : null;
   }
@@ -374,24 +316,17 @@ export class BoxStore implements BoxRecordStore {
     return parsed.success ? parsed.data : null;
   }
 
-  private async changeSection<T extends z.ZodTypeAny>(
-    file: FileState,
-    parentOf: (data: JsonObject) => JsonObject,
-    key: string,
-    schema: T,
-    mutate: (settings: z.infer<T>) => void | null
-  ): Promise<void> {
-    await this.change(file, (data) => {
-      const parent = parentOf(data);
-      const current = parent[key] === undefined ? {} : parent[key];
+  private async changeSection<T extends z.ZodTypeAny>(key: string, schema: T, mutate: (settings: z.infer<T>) => void | null): Promise<void> {
+    await this.change(this.boxes, (data) => {
+      const current = data[key] === undefined ? {} : data[key];
       const parsed = schema.safeParse(current);
       // A section this build cannot read is never written over.
-      if (!parsed.success) throw new BoxError(500, "BOXES_UNAVAILABLE", `${file.label} has a malformed "${key}" section; refusing to overwrite it.`);
+      if (!parsed.success) throw new BoxError(500, "BOXES_UNAVAILABLE", `${this.boxes.label} has a malformed "${key}" section; refusing to overwrite it.`);
       const value = parsed.data;
       if (mutate(value) === null) {
-        delete parent[key];
+        delete data[key];
       } else {
-        parent[key] = schema.parse(value);
+        data[key] = schema.parse(value);
       }
       return true;
     });
@@ -419,7 +354,7 @@ export class BoxStore implements BoxRecordStore {
 
   private async write(file: FileState, data: JsonObject): Promise<void> {
     try {
-      await writeFileDurable(file.path, `${JSON.stringify(data, null, 2)}\n`, file.mode);
+      await writeFileAtomic(file.path, `${JSON.stringify(data, null, 2)}\n`, file.mode, false, { durable: true });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
       this.logger.error(`Failed to write ${file.label} (${code ?? "unknown error"})`);
@@ -444,7 +379,7 @@ export class BoxStore implements BoxRecordStore {
       data = JSON.parse(text);
       if (!valid(data)) detail = "not a valid store";
     } catch {
-      // JSON.parse names a position only, never the content.
+      // Without the parser's message: it can quote the text, a secret included.
       detail = "not JSON";
     }
     if (detail === null) {
@@ -493,7 +428,7 @@ export class BoxStore implements BoxRecordStore {
   private reindex(): void {
     const records = new Map<string, StoredBox>();
     const boxes = this.boxes.data.boxes;
-    if (isObject(boxes)) {
+    if (isRecord(boxes)) {
       for (const [id, raw] of Object.entries(boxes)) {
         const parsed = storedBoxSchema.safeParse(raw);
         if (parsed.success && parsed.data.id === id) records.set(id, Object.freeze(parsed.data) as StoredBox);

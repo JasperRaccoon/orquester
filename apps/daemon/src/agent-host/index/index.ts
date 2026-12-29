@@ -1,12 +1,12 @@
 /**
- * Agent host — the thread index (design 2026-09-23 "thread index and lazy
- * boot", §C).
+ * Agent host — the thread
+ * index.
  *
  * One host-wide SQLite file of rows DERIVED from the per-thread logs: turn
  * boundaries with the byte range each turn owns, activity positions, markers
  * and full text. It serves paged history and cross-thread search. It is a
- * cache (invariant 1): deleted and rebuilt on any doubt, written strictly
- * after the log (invariant 4), and never on the readiness path (invariant 2).
+ * cache: deleted and rebuilt on any doubt, written strictly
+ * after the log, and never on the readiness path.
  *
  * - `sqlite.ts` — driver resolution (once, at load) and the file lifecycle;
  * - `schema.ts` — the tables;
@@ -24,11 +24,11 @@
 
 import type {
   DomainEvent,
-  HistoryCursor,
   ThreadPromptEntry,
   ThreadSearchHit
 } from "@orquester/api/agent-chat";
 
+import { errorText } from "../../error-text.ts";
 import type { AdapterLogger } from "../adapter.ts";
 import { systemClock, type Clock } from "../orchestration/runtime-seams.ts";
 import type { EventPosition, EventsFromResult } from "../services.ts";
@@ -37,7 +37,6 @@ import { createThreadIndexQueries, type ThreadIndexQueries } from "./queries.ts"
 import {
   defaultSqliteDriver,
   defaultSqliteDriverError,
-  describeError,
   openIndexFile,
   removeIndexFiles,
   type SqliteDatabase
@@ -183,6 +182,11 @@ export interface ThreadIndex {
   /** False when the driver could not be loaded or the file could not be opened/rebuilt. */
   readonly available: boolean;
   /**
+   * How many reads have failed so far. A failed read answers the same empty fallback as "none", so
+   * a caller for whom the two differ compares this before and after its reads.
+   */
+  readFailures(): number;
+  /**
    * Feed appended events (with the positions the store returned). Never throws,
    * never blocks the caller: applied in order per thread on an internal queue.
    * Events with seq <= the thread's cursor are ignored (idempotent). A batch
@@ -217,21 +221,13 @@ export interface ThreadIndex {
   turnById(threadId: string, turnId: string): IndexedTurn | null;
   totalTurns(threadId: string): number;
   /**
-   * The `limit` turns strictly older than the cursor (or than `beforeTurn` when the cursor is
-   * null; the newest `limit` turns when both are null), oldest first.
-   */
-  turnsBefore(
-    threadId: string,
-    input: { before: HistoryCursor | null; beforeTurn?: IndexedTurn | null; limit: number }
-  ): IndexedTurn[];
-  /**
    * True when no SETTLED compaction of the conversation itself
    * (`isSettledConversationCompaction`) lies after the turn's opening prompt
    * (`firstSeq`): a rewind to it would not cross a compaction.
    */
   rewindable(threadId: string, turn: IndexedTurn): boolean;
 
-  // Activity paging (spec "History page": blocks walked back by activity count).
+  // Activity paging (blocks walked back by activity count).
   /** The activity's latest line, or null when the index does not know it. */
   itemPosition(threadId: string, itemId: string): IndexedItemPosition | null;
   /** The activity whose latest line has exactly this seq, or null. */
@@ -376,20 +372,20 @@ export function createThreadIndex(options: ThreadIndexOptions): ThreadIndex {
       if (attempt === 0) {
         logger.warn("agent-host: thread index does not fit this build; deleting and rebuilding it", {
           filePath: options.filePath,
-          error: describeError(error)
+          error: errorText(error)
         });
         try {
           removeIndexFiles(options.filePath);
         } catch (removeError) {
           logger.warn("agent-host: thread index could not be deleted; running without it", {
-            error: describeError(removeError)
+            error: errorText(removeError)
           });
           return createUnavailableThreadIndex();
         }
         continue;
       }
       logger.warn("agent-host: thread index could not prepare its statements; running without it", {
-        error: describeError(error)
+        error: errorText(error)
       });
       return createUnavailableThreadIndex();
     }
@@ -444,6 +440,7 @@ function createOpenThreadIndex(input: {
   const catchUpsInFlight = new Map<string, number>();
   /** Threads whose catch-up has settled, whatever it reached. */
   const caughtUp = new Set<string>();
+  let readFailures = 0;
   /** Boot catch-up sweeps under way (`beginCatchUpSweep`). */
   let sweeps = 0;
 
@@ -458,7 +455,7 @@ function createOpenThreadIndex(input: {
 
   const enqueue = (lane: Lane, task: () => void | Promise<void>): Promise<void> => {
     const run = lane.tail.then(task).catch((error: unknown) => {
-      logger.warn("agent-host: thread index task failed", { error: describeError(error) });
+      logger.warn("agent-host: thread index task failed", { error: errorText(error) });
     });
     lane.tail = run;
     return run;
@@ -480,7 +477,7 @@ function createOpenThreadIndex(input: {
         failing.add(meta.threadId);
         logger.warn("agent-host: thread index write failed", {
           threadId: meta.threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       }
     }
@@ -594,29 +591,25 @@ function createOpenThreadIndex(input: {
       return serving();
     },
 
+    readFailures: () => readFailures,
+
     observe(request) {
       if (!serving()) {
         return;
       }
-      try {
-        const lane = laneOf(request.threadId);
-        lane.pending.push({
-          meta: {
-            threadId: request.threadId,
-            projectPath: request.projectPath,
-            title: request.title
-          },
-          events: request.events,
-          positions: request.positions
-        });
-        if (!lane.flushQueued) {
-          lane.flushQueued = true;
-          void enqueue(lane, () => flush(lane));
-        }
-      } catch (error) {
-        logger.warn("agent-host: thread index could not queue a batch", {
-          error: describeError(error)
-        });
+      const lane = laneOf(request.threadId);
+      lane.pending.push({
+        meta: {
+          threadId: request.threadId,
+          projectPath: request.projectPath,
+          title: request.title
+        },
+        events: request.events,
+        positions: request.positions
+      });
+      if (!lane.flushQueued) {
+        lane.flushQueued = true;
+        void enqueue(lane, () => flush(lane));
       }
     },
 
@@ -667,7 +660,7 @@ function createOpenThreadIndex(input: {
       try {
         cursor = indexer.cursor(threadId);
       } catch (error) {
-        logger.warn("agent-host: thread index read failed", { error: describeError(error) });
+        logger.warn("agent-host: thread index read failed", { error: errorText(error) });
         return "failed";
       }
       if ((cursor?.lastSeq ?? 0) >= logSeq) {
@@ -703,7 +696,7 @@ function createOpenThreadIndex(input: {
       } catch (error) {
         logger.warn("agent-host: thread index could not delete a thread", {
           threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       }
     },
@@ -722,10 +715,6 @@ function createOpenThreadIndex(input: {
 
     totalTurns(threadId) {
       return serving() ? read(() => queries.totalTurns(threadId), 0) : 0;
-    },
-
-    turnsBefore(threadId, request) {
-      return serving() ? read(() => queries.turnsBefore(threadId, request), []) : [];
     },
 
     rewindable(threadId, turn) {
@@ -808,18 +797,10 @@ function createOpenThreadIndex(input: {
       if (stopped === null) {
         stopping = true;
         stopped = (async () => {
-          try {
-            // Observes queued before the stop apply (`flush` needs only an
-            // open file); a catch-up returns at its next `current()`.
-            await settleLanes();
-          } catch (error) {
-            // `enqueue` catches every task, so nothing should get here.
-            logger.warn("agent-host: thread index lanes did not settle", {
-              error: describeError(error)
-            });
-          } finally {
-            close();
-          }
+          // Observes queued before the stop apply (`flush` needs only an
+          // open file); a catch-up returns at its next `current()`.
+          await settleLanes();
+          close();
         })();
       }
       return stopped;
@@ -832,7 +813,8 @@ function createOpenThreadIndex(input: {
     try {
       return query();
     } catch (error) {
-      logger.warn("agent-host: thread index read failed", { error: describeError(error) });
+      readFailures += 1;
+      logger.warn("agent-host: thread index read failed", { error: errorText(error) });
       return fallback;
     }
   }
@@ -851,6 +833,7 @@ function createOpenThreadIndex(input: {
 export function createUnavailableThreadIndex(): ThreadIndex {
   return {
     available: false,
+    readFailures: () => 0,
     observe: () => undefined,
     drain: async () => undefined,
     catchUp: async () => undefined,
@@ -859,7 +842,6 @@ export function createUnavailableThreadIndex(): ThreadIndex {
     turnByOrdinal: () => null,
     turnById: () => null,
     totalTurns: () => 0,
-    turnsBefore: () => [],
     rewindable: () => false,
     itemPosition: () => null,
     itemPositionBySeq: () => null,

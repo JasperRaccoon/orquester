@@ -30,7 +30,6 @@ const NEWER = "0.4.11";
 const NEWER_SHA = "b".repeat(64);
 
 interface Harness {
-  baseDir: string;
   runtimeDir: string;
   file: string;
   host: FakeKnowledgeHost;
@@ -42,20 +41,16 @@ interface Harness {
   tsRustCalls: () => number;
 }
 
-async function harness(t: TestContext, options: { platform?: string; seed?: unknown } = {}): Promise<Harness> {
+async function harness(t: TestContext, options: { platform?: string } = {}): Promise<Harness> {
   const root = await tempRoot("orq-kg-plugin-");
   const baseDir = join(root, "appdir");
   await mkdir(join(root, "workspaces"), { recursive: true });
   const file = pluginsConfigPath(baseDir);
-  if (options.seed !== undefined) {
-    await mkdir(join(baseDir, "daemon"), { recursive: true });
-    await writeFile(file, JSON.stringify(options.seed));
-  }
   const uv = await makeUvBuild(root);
   const model = makeModel();
   const host = fakeKnowledgeHost({ uv, model });
   const registries = (["tsrs", "tsc-rs"] as const).map((engine) =>
-    fakeRegistry(undefined, TS_CHECKER_ENGINE_SPECS[engine])
+    fakeRegistry(TS_CHECKER_ENGINE_SPECS[engine])
   );
   const platform = options.platform ?? "linux";
   const service = new PluginsService({
@@ -99,7 +94,6 @@ async function harness(t: TestContext, options: { platform?: string; seed?: unkn
   await service.settled();
   await tracker.start();
   return {
-    baseDir,
     runtimeDir: knowledgeRuntimeDir(baseDir),
     file,
     host,
@@ -486,9 +480,10 @@ test("a failed install records its step and version; the hourly check does not r
   assert.equal(h.tracker.current()?.mykgVersion, MYKG_PINNED_VERSION);
 
   const downloads = h.host.calls.downloads.length;
+  const lookups = h.host.calls.json.length;
   t.mock.timers.tick(PLUGIN_CHECK_INTERVAL_MS);
   await settle(h);
-  assert.ok(h.host.calls.json.length > 0, "the hourly check ran");
+  assert.ok(h.host.calls.json.length > lookups, "the hourly check ran");
   assert.equal(h.host.calls.downloads.length, downloads, "it did not download the failed release again");
   assert.equal((await info(h)).lastError?.step, "overlay", "its error stays");
 

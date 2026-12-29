@@ -3,7 +3,7 @@
 //! DAMAGE extension (1.1) subset, and the XFIXES QueryVersion it needs first: the automation engine follows every change to
 //! the screen through a RawRectangles damage on the root.
 
-use super::protocol::{ExtensionVersion, extension_request, i16_at, longs, u8_at, u16_at, u32_at};
+use super::protocol::{extension_request, i16_at, longs, u8_at, u16_at, u32_at};
 /// A rectangle of a [`DamageNotify`]; the same shape as a desktop rectangle.
 pub use orq_api_5::api_pkg::DesktopRect as DamageRect;
 
@@ -29,9 +29,6 @@ pub mod damage_report_level {
 fn query_version(major_opcode: u8, minor: u8, (client_major, client_minor): (u32, u32)) -> Vec<u8> {
     extension_request(major_opcode, minor, &longs(&[client_major, client_minor]))
 }
-fn decode_version(reply: &[u8]) -> ExtensionVersion {
-    ExtensionVersion { major: u32_at(reply, 8), minor: u32_at(reply, 12) }
-}
 
 /// XFIXES QueryVersion: the server only enables DAMAGE's region handling for a client that has sent it. `client` is the version
 /// this client speaks, major and minor (default 5.0).
@@ -39,19 +36,9 @@ pub fn encode_x_fixes_query_version(major_opcode: u8, client: Option<(u32, u32)>
     query_version(major_opcode, XFIXES_QUERY_VERSION, client.unwrap_or((5, 0)))
 }
 
-/// The server's XFIXES version, from a framed (at least 32-byte) reply.
-pub fn decode_x_fixes_query_version_reply(reply: &[u8]) -> ExtensionVersion {
-    decode_version(reply)
-}
-
 /// DAMAGE QueryVersion; `client` is the version this client speaks, major and minor (default 1.1).
 pub fn encode_damage_query_version(major_opcode: u8, client: Option<(u32, u32)>) -> Vec<u8> {
     query_version(major_opcode, DAMAGE_QUERY_VERSION, client.unwrap_or((1, 1)))
-}
-
-/// The server's DAMAGE version, from a framed (at least 32-byte) reply.
-pub fn decode_damage_query_version_reply(reply: &[u8]) -> ExtensionVersion {
-    decode_version(reply)
 }
 
 /// DamageCreate: a damage object `damage` following `drawable`, reporting at a [`damage_report_level`].

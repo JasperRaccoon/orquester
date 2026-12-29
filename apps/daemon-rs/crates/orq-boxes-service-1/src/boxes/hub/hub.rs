@@ -20,7 +20,7 @@ use orq_boxes_1::boxes::contracts::{
     GithubOidcExpectation, VerifyGithubOidc, VerifyGithubOidcOptions,
 };
 use orq_boxes_client_1::boxes::client::connection::{
-    DEFAULT_REQUEST_TIMEOUT_MS, LinkInfo, LinkedBoxConnection, LinkedBoxConnectionOptions, channel_duplex,
+    DEFAULT_REQUEST_TIMEOUT_MS, LinkInfo, LinkedBoxConnection, LinkedBoxConnectionOptions, OnWatchLost, channel_duplex,
 };
 use orq_boxes_client_1::boxes::client::mux::{BoxError, BoxMux, MuxChannelStarter, MuxHandlers, MuxRequestOptions, MuxTransport};
 use orq_config_3::config_pkg::{StoredBox, box_socket_path};
@@ -515,6 +515,10 @@ impl Hub {
             }
             return Ok(());
         }
+        // Closed meanwhile: its `close` event may be over, so nothing would ever drop the link.
+        if !socket.is_open() {
+            return Ok(());
+        }
         socket.set_max_payload(BOX_LINK_MAX_MESSAGE_BYTES);
         if let Some(previous) = self.link(box_id) {
             // A new connection for the same box replaces the old one.
@@ -610,7 +614,15 @@ impl Hub {
             nics: hello.nics.as_ref().and_then(parse_box_nics),
         };
         let connection = connection.unwrap_or_else(|| {
-            let connection = LinkedBoxConnection::new(box_id, info.clone(), LinkedBoxConnectionOptions { replay: Some(true) });
+            let (hub, watched) = (Rc::downgrade(&self), box_id.to_owned());
+            let on_watch_lost: OnWatchLost = Rc::new(move |watch_id, error| {
+                if let Some(hub) = hub.upgrade() {
+                    let fields = [("boxId", watched.as_str().into()), ("watchId", watch_id.into()), ("code", Logged::or_undefined(error.code()))];
+                    hub.warn("box file watch not restored; asking again", &fields);
+                }
+            });
+            let options = LinkedBoxConnectionOptions { replay: Some(true), on_watch_lost: Some(on_watch_lost) };
+            let connection = LinkedBoxConnection::new(box_id, info.clone(), options);
             self.connections.borrow_mut().insert(box_id.to_owned(), connection.clone());
             connection
         });

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/items.ts
 //!
-//! Codex adapter: `ThreadItem` → `item.*` classification (spec §4.2).
+//! Codex adapter: `ThreadItem` → `item.*` classification.
 //!
 //! T3 classifies on a **substring heuristic over a de-camel-cased type name** (`apps/server/src/provider/Layers/CodexAdapter.ts:633-663`).
 //! This file deliberately does not: it matches the closed set of the generated `ThreadItem`, so an item type a protocol release adds never
@@ -27,9 +27,9 @@ pub struct ClassifiedItem {
     /// The slimmed provider payload put on `item.*`'s `data`.
     pub data: Option<Value>,
     /// `data` keeps only a head of the item's output: a command's `aggregatedOutput` past [`COMMAND_OUTPUT_MAX_BYTES`]. Rides the item event
-    /// as its `truncated` (§5.6), so no reader takes the head for the whole.
+    /// as its `truncated`, so no reader takes the head for the whole.
     pub truncated: bool,
-    /// Set when the type string is not in this build's catalogue (§10).
+    /// Set when the type string is not in this build's catalogue.
     pub unknown_type: Option<String>,
 }
 
@@ -138,8 +138,8 @@ pub fn classify_item(item: &CodexThreadItem, session_tools_server: Option<&str>)
             let server = text(item, "server").unwrap_or_default();
             let ours = session_tools_server.map_or_else(|| is_session_tools_server_name(server), |name| server == name);
             let mut data = pick(item, &["server", "tool", "arguments", "readOnlyHint", "durationMs"]);
-            // A session tool's result carries the reference fields its row renders from (design 2026-10-14 §1.5), and a call whose tool names
-            // an MCP App resource (§3) replays its result into the app, so those results are kept; slimming keeps the references and
+            // A session tool's result carries the reference fields its row renders from, and a call whose tool names
+            // an MCP App resource replays its result into the app, so those results are kept; slimming keeps the references and
             // summarises the rest. Other servers' results stay out. An app's result is persisted bounded as a session tool's is (ingestion):
             // no image bytes, base64 blob or oversized string in `events.ndjson`; the model already had it whole.
             if let Some(result) = present(item, "result") {
@@ -181,7 +181,7 @@ pub fn classify_item(item: &CodexThreadItem, session_tools_server: Option<&str>)
         },
 
         // Codex emits `subAgentActivity {agentPath:"/root"}` ABOUT THE ROOT THREAD; registering that as its own child made threads hang
-        // "working" forever (§4.5 "Trap"). It is a task signal, never a timeline row.
+        // "working" forever. It is a task signal, never a timeline row.
         Some("subAgentActivity") => ClassifiedItem { data: data(&["kind", "agentThreadId", "agentPath"]), ..of(CanonicalItemType::Unknown) },
 
         Some("webSearch") => ClassifiedItem { title: owned("query"), data: data(&["query", "action"]), ..of(CanonicalItemType::WebSearch) },
@@ -195,7 +195,7 @@ pub fn classify_item(item: &CodexThreadItem, session_tools_server: Option<&str>)
         },
 
         Some("imageGeneration") => {
-            // Codex's own image tool (design 2026-11-10 §9.4): an inline image row. The picture (`result`, base64, or `savedPath`) never
+            // Codex's own image tool: an inline image row. The picture (`result`, base64, or `savedPath`) never
             // rides the event: the session stores a completion's image as an attachment and puts its reference on `data.imageRef`
             // (`image_generation.rs`). Classified here alone (a start, history) the row has no image yet.
             let item_status = text(item, "status");
@@ -212,7 +212,7 @@ pub fn classify_item(item: &CodexThreadItem, session_tools_server: Option<&str>)
             }
         }
 
-        // Classified and then dropped: the two review types stay in the closed enum, but nothing starts a review here (§4.2, §2).
+        // Classified and then dropped: the two review types stay in the closed enum, but nothing starts a review here.
         Some("enteredReviewMode") => of(CanonicalItemType::ReviewEntered),
         Some("exitedReviewMode") => of(CanonicalItemType::ReviewExited),
 
@@ -233,7 +233,7 @@ fn bound_command_output(text: &str) -> (&str, bool) {
 }
 
 fn file_change_title(changes: Option<&Value>) -> Option<String> {
-    let changes = changes.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let changes: Vec<&Value> = changes.and_then(Value::as_array).into_iter().flatten().filter(|change| change.is_object()).collect();
     let Some(first) = changes.first() else { return Some("file change".to_owned()) };
     let path = text(first, "path");
     if changes.len() == 1 {

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { SecretFileCandidate, SecretFilesClone, SecretVaultDetail } from "@orquester/api";
+import type { SecretFileCandidate, SecretFilesClone } from "@orquester/api";
 
+import { pushReach } from "./drift.logic.ts";
 import {
   buildAddRequest,
   buildSetupRequest,
@@ -19,10 +20,8 @@ import {
   mergePrimaryOptions,
   needsSourceChoice,
   newestVariant,
-  pushImpact,
   pushableFiles,
   resettableFiles,
-  secretFilesErrorText,
   sourceFor
 } from "./secret-files-dialog.logic.ts";
 
@@ -252,47 +251,32 @@ describe("clone actions", () => {
 
   it("a push overwrites in-sync clones and leaves changed ones flagged", () => {
     const source = clone(A, { ".env": "modified", "other/.env": "synced" });
-    const vault = {
-      clones: [
-        source,
-        clone(B, { ".env": "synced" }),
-        clone(C, { ".env": "modified" }),
-        clone("/ws/jaspersito/MatsSmile4", { ".env": "outdated" }),
-        clone("/ws/jaspersito/MatsSmile5", { "other/.env": "synced", ".env": "missing-dir" })
-      ]
-    } as SecretVaultDetail;
-    const impact = pushImpact(vault, source);
-    assert.deepEqual(impact.overwritten.map((entry) => entry.projectName), ["MatsSmile2", "MatsSmile4"]);
-    assert.deepEqual(impact.keptFlagged.map((entry) => entry.projectName), ["MatsSmile3"]);
+    const clones = [
+      source,
+      clone(B, { ".env": "synced" }),
+      clone(C, { ".env": "modified" }),
+      clone("/ws/jaspersito/MatsSmile4", { ".env": "outdated" }),
+      clone("/ws/jaspersito/MatsSmile5", { "other/.env": "synced", ".env": "missing-dir" })
+    ];
+    const reach = pushReach(clones, A, pushableFiles(source));
+    assert.deepEqual(reach.receives.map((entry) => entry.projectName), ["MatsSmile2", "MatsSmile4"]);
+    assert.deepEqual(reach.keepsChanges.map((entry) => entry.projectName), ["MatsSmile3"]);
   });
 
   it("judges a push per file: a clone missing a file receives it, a mixed one is in both lists", () => {
     const source = clone(A, { ".env": "modified", "b/.env": "modified" });
-    const vault = {
-      clones: [
-        source,
-        clone(B, { ".env": "modified", "b/.env": "synced" }),
-        clone(C, { ".env": "missing", "b/.env": "missing-dir" }),
-        clone("/ws/jaspersito/MatsSmile4", { ".env": "deleted" })
-      ]
-    } as SecretVaultDetail;
-    const impact = pushImpact(vault, source);
-    assert.deepEqual(impact.overwritten.map((entry) => entry.projectName), ["MatsSmile2", "MatsSmile3"]);
-    assert.deepEqual(impact.keptFlagged.map((entry) => entry.projectName), ["MatsSmile2"]);
+    const clones = [
+      source,
+      clone(B, { ".env": "modified", "b/.env": "synced" }),
+      clone(C, { ".env": "missing", "b/.env": "missing-dir" }),
+      clone("/ws/jaspersito/MatsSmile4", { ".env": "deleted" })
+    ];
+    const reach = pushReach(clones, A, pushableFiles(source));
+    assert.deepEqual(reach.receives.map((entry) => entry.projectName), ["MatsSmile2", "MatsSmile3"]);
+    assert.deepEqual(reach.keepsChanges.map((entry) => entry.projectName), ["MatsSmile2"]);
     // Only the files actually pushed count.
-    const onlyFirst = pushImpact(vault, source, [".env"]);
-    assert.deepEqual(onlyFirst.overwritten.map((entry) => entry.projectName), ["MatsSmile3"]);
-    assert.deepEqual(onlyFirst.keptFlagged.map((entry) => entry.projectName), ["MatsSmile2"]);
-  });
-});
-
-describe("words", () => {
-  it("shows the daemon's message first, then the code's text, then the status", () => {
-    assert.equal(secretFilesErrorText({ serverMessage: "Nope.", body: { code: "NOTHING_TO_PUSH" } }), "Nope.");
-    assert.match(secretFilesErrorText({ serverMessage: null, body: { code: "NOTHING_TO_PUSH" }, status: 409 }), /Nothing/);
-    assert.match(secretFilesErrorText({ status: 404 }), /doesn't support/);
-    assert.equal(secretFilesErrorText({ status: 500, body: { code: "ELSE" } }), "The daemon refused the request (500).");
-    assert.equal(secretFilesErrorText(new Error("plain")), "plain");
-    assert.equal(secretFilesErrorText(undefined), "Something went wrong.");
+    const onlyFirst = pushReach(clones, A, [".env"]);
+    assert.deepEqual(onlyFirst.receives.map((entry) => entry.projectName), ["MatsSmile3"]);
+    assert.deepEqual(onlyFirst.keepsChanges.map((entry) => entry.projectName), ["MatsSmile2"]);
   });
 });

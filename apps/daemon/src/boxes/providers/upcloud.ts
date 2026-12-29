@@ -22,7 +22,7 @@
  *   together with its storage (`storages=1&backups=delete`).
  */
 
-import type { BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxImageOffer, type BoxKind, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
 
 import type {
   BoxProviderAdapter,
@@ -35,15 +35,13 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { providerRequest, ProviderHttpError, type ProviderRequest } from "./http.ts";
+import { isoTime } from "./gpu-common.ts";
+import { abortableDelay, isNotFound, providerRequest, ProviderHttpError, type ProviderRequest } from "./http.ts";
 import { eurToUsd, roundUsd } from "./price-tables.ts";
 import {
-  abortableDelay,
   assertKind,
   baseSizeId,
   BOX_TAG_KEY,
-  isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   optionalCredential,
@@ -145,7 +143,7 @@ async function upRequest<T>(
     if (error instanceof ProviderHttpError) {
       const detail = (error.body as { error?: { error_message?: unknown; error_code?: unknown } } | null)?.error;
       if (typeof detail?.error_message === "string" && detail.error_message.trim()) {
-        throw new ProviderHttpError(PROVIDER, error.status, `${PROVIDER}: ${detail.error_message.trim().slice(0, 300)}`, error.body);
+        throw new ProviderHttpError(PROVIDER, error.status, `${PROVIDER}: ${headChars(detail.error_message.trim(), 300)}`, error.body);
       }
     }
     throw error;
@@ -477,7 +475,7 @@ export const upcloudAdapter: BoxProviderAdapter = {
       ref: { serverUuid: server.uuid, zone: server.zone },
       name: server.title,
       boxId: managedBoxId(boxIdLabel(server), server.title),
-      createdAt: isoOrNull(server.created),
+      createdAt: isoTime(server.created),
       state: mapState(server.state)
     }));
   }

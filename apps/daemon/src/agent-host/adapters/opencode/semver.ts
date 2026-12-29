@@ -1,8 +1,8 @@
 /**
- * Agent host — the tiny semver comparison the OpenCode version gate needs
- * (spec §3.2 "Each adapter gates on a minimum CLI version at session start").
+ * Agent host — the tiny semver comparison
+ * the OpenCode version gate needs.
  *
- * No dependency is added for this (COORDINATION §1.5): the gate compares two
+ * No dependency is added for this: the gate compares two
  * `major.minor.patch` triples and nothing else. Pre-release and build metadata
  * are parsed off and ignored — `1.18.5-rc.1` is treated as `1.18.5`, which is
  * the permissive direction and matches T3's `compareSemverVersions`.
@@ -35,38 +35,22 @@ export function parseSemver(value: string | null | undefined): Semver | null {
   };
 }
 
-/** `-1 | 0 | 1`, or `null` when either side is unparseable. */
-function compareSemver(left: string, right: string): number | null {
-  const a = parseSemver(left);
-  const b = parseSemver(right);
-  if (a === null || b === null) {
-    return null;
-  }
-  if (a.major !== b.major) {
-    return a.major < b.major ? -1 : 1;
-  }
-  if (a.minor !== b.minor) {
-    return a.minor < b.minor ? -1 : 1;
-  }
-  if (a.patch !== b.patch) {
-    return a.patch < b.patch ? -1 : 1;
-  }
-  return 0;
-}
-
 /**
- * The minimum this adapter was validated against (§4.1). An out-of-range CLI
+ * The minimum this adapter was validated against. An out-of-range CLI
  * is **refused with the required version in the message**, never started and
- * allowed to fail on the first unrecognised frame (§10).
+ * allowed to fail on the first unrecognised frame.
  */
 export const MINIMUM_OPENCODE_VERSION = "1.14.19";
 
 export function meetsMinimumOpenCodeVersion(version: string | null | undefined): boolean {
-  if (typeof version !== "string") {
+  const found = parseSemver(version);
+  if (found === null) {
     return false;
   }
-  const compared = compareSemver(version, MINIMUM_OPENCODE_VERSION);
-  return compared !== null && compared >= 0;
+  const minimum = parseSemver(MINIMUM_OPENCODE_VERSION)!;
+  return (
+    (found.major - minimum.major || found.minor - minimum.minor || found.patch - minimum.patch) >= 0
+  );
 }
 
 export function tooOldMessage(version: string | null): string {

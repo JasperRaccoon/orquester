@@ -15,11 +15,12 @@ import type { createCodexSource as Source } from "./usage-sources.ts";
 const { createCodexSource } = await import(process.argv[2] ? pathToFileURL(resolve(process.argv[2])).href : "./usage-sources.ts") as { createCodexSource: typeof Source };
 const home = await mkdtemp(join(tmpdir(), "orquester-codex-usage-bench-"));
 const now = Date.parse("2026-10-25T00:00:00Z");
+const timestamp = new Date(now).toISOString();
 const rateLimits = {
   primary: { used_percent: 23, window_minutes: 300, resets_at: now / 1000 + 3600 },
   secondary: { used_percent: 45, window_minutes: 10080, resets_at: now / 1000 + 86_400 }
 };
-const reading = JSON.stringify({ type: "event_msg", payload: { type: "token_count", rate_limits: rateLimits } });
+const reading = JSON.stringify({ timestamp, type: "event_msg", payload: { type: "token_count", rate_limits: rateLimits } });
 const filler = `${JSON.stringify({ type: "response_item", payload: { content: "tool output ".repeat(100) } })}\n`;
 const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 try {
@@ -54,7 +55,7 @@ try {
     await measure("reading-at-tail", megabytes, history + reading + "\n", expected);
     if (megabytes > 1) await measure("no-reading", megabytes, history, null);
   }
-  await measure("one-long-record", 16, JSON.stringify({ ignored: "x".repeat(16 * 1024 * 1024), type: "event_msg", payload: { type: "token_count", rate_limits: rateLimits } }), expected);
+  await measure("one-long-record", 16, JSON.stringify({ ignored: "x".repeat(16 * 1024 * 1024), timestamp, type: "event_msg", payload: { type: "token_count", rate_limits: rateLimits } }), expected);
 } finally {
   await rm(home, { recursive: true, force: true });
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,8 @@ import {
   browserInstallScript,
   chromeStartScript,
   desktopInstallScript,
-  parseChromeStart
+  parseChromeStart,
+  sudoRunnerScript
 } from "./scripts.ts";
 
 const isRoot = process.getuid?.() === 0;
@@ -119,6 +121,27 @@ test("dnf: an optional package falls back to its alternative name", async (t) =>
   const calls = await readFile(stubs.log, "utf8");
   assert.match(calls, /dnf install -y --setopt=install_weak_deps=False ffmpeg-free$/m);
   assert.doesNotMatch(out, /Skipped/);
+});
+
+test("a script run through sudo ends with everything it started when its runner is told to stop", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-gui-sudo-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "sudo"), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 });
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` };
+  const run = (script: string) =>
+    spawn("/bin/sh", ["-c", sudoRunnerScript(), "sh", "-c", script, "sh", "arg"], { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+
+  const exits = run('[ "$1" = arg ] && exit 3');
+  assert.deepEqual(await once(exits, "close"), [3, null], "arguments and exit status pass through");
+
+  const child = run("echo started; (sleep 3; echo survived); exit 0");
+  let out = "";
+  child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+  await once(child.stdout, "data");
+  child.kill("SIGTERM");
+  // stdout closes only once nothing the script started holds it: a surviving subshell would have printed by then.
+  await once(child, "close");
+  assert.equal(out, "started\n");
 });
 
 test("Chrome start check: sandbox first for a normal user, --no-sandbox when it fails", async (t) => {

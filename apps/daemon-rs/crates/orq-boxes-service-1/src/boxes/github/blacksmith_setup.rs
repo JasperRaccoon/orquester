@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/github/blacksmith-setup.ts
 //!
-//! The GitHub side of the Blacksmith macOS setup (spec §11.2): the [`BlacksmithSetupDriver`] the box settings run step by step, over
+//! The GitHub side of the Blacksmith macOS setup: the [`BlacksmithSetupDriver`] the box settings run step by step, over
 //! the control repo client. The token is the Git hosting account's and is only ever sent to the GitHub API.
 //!
 //! Refusals carry the fix and the page to make it on. Two cases pass with a note instead of blocking, because the token cannot see the
@@ -71,7 +71,7 @@ impl BlacksmithSetupDriver for GithubSetupDriver {
         let login = &result.login;
         if let Some(problem) = result.problem {
             let path = encode_uri_component(org);
-            let action_url = if result.scopes.is_none() || !result.missing_scopes.is_empty() {
+            let action_url = if result.scopes.is_none() || !result.missing_scopes.is_empty() || result.membership_refusal.is_some() {
                 TOKENS_URL.to_owned()
             } else if result.org_role.is_none() {
                 format!("https://github.com/orgs/{path}/people")
@@ -130,10 +130,10 @@ impl BlacksmithSetupDriver for GithubSetupDriver {
             return Err(Error::new(format!("macOS boxes need the daemon reachable over https; {audience} is not.")));
         }
         let github = self.call(token, options.signal);
-        let repo = control_repo::ensure_control_repo(org, &github, None).await?;
+        let repo = control_repo::ensure_control_repo(org, &github).await?;
         // Over the tailnet, each run joins it first with the federated identity (no secret in the repo).
         ensure_control_workflows(&repo, &BlacksmithWorkflowOptions { tailscale: options.tailscale }, &github).await?;
-        wait_workflow_ready(&repo.repository, BLACKSMITH_WORKFLOW_FILE, &github, None).await?;
+        wait_workflow_ready(&repo.repository, BLACKSMITH_WORKFLOW_FILE, &github).await?;
         Ok(BlacksmithControlRepo { repo: repo.repository, workflow_file: BLACKSMITH_WORKFLOW_FILE.to_owned() })
     }
     fn adapter_credentials(&self, setup: &BlacksmithAdapterSetup) -> ProviderCredentials {

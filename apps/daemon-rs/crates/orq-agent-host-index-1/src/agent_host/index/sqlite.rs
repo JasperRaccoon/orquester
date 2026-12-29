@@ -1,16 +1,16 @@
 //! Port of apps/daemon/src/agent-host/index/sqlite.ts
 //!
-//! Agent host: the thread index's SQLite driver and file lifecycle (design 2026-09-23 "thread index and lazy boot", §C, invariants 1, 5
-//! and 8).
+//! Agent host: the thread index's SQLite driver and file
+//! lifecycle.
 //!
 //! TS resolves better-sqlite3 once, when the module loads, and runs without an index when its native binding cannot load. Here SQLite is
 //! linked in, so [`DEFAULT_SQLITE_DRIVER`] is always there.
 //!
-//! The file is a cache (invariant 1): whatever is wrong with it (another schema version, a failed `quick_check`, not a database at all) is
+//! The file is a cache: whatever is wrong with it (another schema version, a failed `quick_check`, not a database at all) is
 //! fixed by deleting it (plus `-wal`/`-shm`) and starting empty; the boot catch-up then re-derives every thread from its log. It holds the
-//! full text of every conversation, so it is created 0600 and chmodded 0600 on every open (invariant 8). SQLite gives the `-wal`/`-shm`
+//! full text of every conversation, so it is created 0600 and chmodded 0600 on every open. SQLite gives the `-wal`/`-shm`
 //! siblings the main file's mode.
-use super::schema::{INDEX_SCHEMA_VERSION, INDEX_TABLES, SCHEMA_STATEMENTS, SCHEMA_VERSION_KEY};
+use super::schema::{INDEX_SCHEMA_VERSION, SCHEMA_STATEMENTS, SCHEMA_VERSION_KEY};
 use ::sqlite::Value as SqlValue;
 use indexmap::IndexSet;
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
@@ -56,7 +56,7 @@ pub struct OpenIndexFileInput<'a> {
 /// siblings and starts over once; `None` when even that fails (the index then runs unavailable). Never fails.
 pub fn open_index_file(input: OpenIndexFileInput<'_>) -> Option<OpenedIndexFile> {
     let OpenIndexFileInput { file_path, driver, logger } = input;
-    let warn = |line: &str, error: &Error| logger.warn(line, Some(json!({ "filePath": file_path, "error": describe_error(error) }).into()));
+    let warn = |line: &str, error: &Error| logger.warn(line, Some(json!({ "filePath": file_path, "error": error.message() }).into()));
     if let Err(error) = fs::mkdir(&path::dirname(file_path), MkdirOptions { recursive: true, mode: 0o700 }) {
         warn("agent-host: thread index directory is unusable; running without an index", &error);
         return None;
@@ -116,7 +116,7 @@ fn verify(db: &SqliteDatabase, file_path: &str) -> Result<()> {
         Some(version) if version != INDEX_SCHEMA_VERSION as f64 => {
             return Err(Error::new(format!("schema version {}, expected {INDEX_SCHEMA_VERSION}", num::to_string(version))));
         }
-        Some(_) => assert_tables_present(db)?,
+        Some(_) => {}
     }
     for suffix in ["-wal", "-shm"] {
         let sibling = format!("{file_path}{suffix}");
@@ -151,15 +151,6 @@ fn read_schema_version(db: &SqliteDatabase) -> Result<Option<f64>> {
     Ok(Some(version))
 }
 
-fn assert_tables_present(db: &SqliteDatabase) -> Result<()> {
-    let tables = table_names(db)?;
-    let missing: Vec<&str> = INDEX_TABLES.into_iter().filter(|name| !tables.contains(*name)).collect();
-    if !missing.is_empty() {
-        return Err(Error::new(format!("thread index is missing {}", missing.join(", "))));
-    }
-    Ok(())
-}
-
 fn table_names(db: &SqliteDatabase) -> Result<IndexSet<String>> {
     let rows = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?.all(())?;
     Ok(rows.iter().filter_map(|row| row.text("name").map(str::to_owned)).collect())
@@ -179,11 +170,6 @@ fn create_schema(db: &SqliteDatabase) -> Result<()> {
 fn chmod_private(path: &str) {
     // Best effort off POSIX; the file was created 0600 anyway.
     let _ = fs::chmod(path, 0o600);
-}
-
-/// The text a log line gives an error.
-pub fn describe_error(error: &Error) -> String {
-    error.message().to_owned()
 }
 
 #[cfg(test)]

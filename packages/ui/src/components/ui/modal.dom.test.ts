@@ -7,41 +7,17 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import { isAnyLayerOpen, openTrackedLayer } from "../../lib/open-layers";
 import { PortalContainerProvider } from "../../lib/portal-container";
 import { Modal } from "./modal";
+import { installDom } from "../../testing/dom";
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator", "KeyboardEvent"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-before(() => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
+installDom();
 
 describe("Modal's Escape", () => {
   let root: Root;
@@ -76,6 +52,13 @@ describe("Modal's Escape", () => {
       target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
 
+  it("leaves the Escape that dismisses an input-method candidate to the input method", () => {
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, ...composing })));
+    }
+    assert.equal(closes, 0);
+  });
+
   it("leaves the Escape to a newer layer drawn over it", () => {
     const editor = openTrackedLayer();
     pressEscape();
@@ -94,6 +77,19 @@ describe("Modal's Escape", () => {
     item.addEventListener("keydown", () => menu.release());
     pressEscape(item);
     item.remove();
+    assert.equal(closes, 0);
+  });
+
+  it("stays open when the same key opens a layer over it", () => {
+    let confirm: { release: () => void } | null = null;
+    const item = document.createElement("button");
+    document.body.appendChild(item);
+    item.addEventListener("keydown", () => {
+      confirm = openTrackedLayer();
+    });
+    pressEscape(item);
+    item.remove();
+    confirm!.release();
     assert.equal(closes, 0);
   });
 });

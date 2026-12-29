@@ -1,5 +1,6 @@
 //! `normalize.ts` 1545–1976 and 4833–4836: the parent's `stream_event` frames and the assistant text blocks.
 use super::ClaudeNormalizer;
+use super::demux::{holder, text_holder};
 use super::events::{EventExtra, sdk_raw, tool_item_payload};
 use super::state::{AssistantTextBlockState, PromptCacheRequest, SharedTextBlock, StreamedBlock, ToolInFlight};
 use super::step_list::extract_plan_steps_from_todo_input;
@@ -12,6 +13,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     CanonicalItemType, ContentDeltaPayload, ItemLifecyclePayload, RuntimeContentStreamKind, RuntimeEvent, RuntimeEventBody,
     RuntimeItemStatus, TurnPlanUpdatedPayload,
 };
+use rt::Result;
 use rt::json::{self, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -46,14 +48,12 @@ impl ClaudeNormalizer {
     /// One `stream_event` of the parent. A NESTED stream frame is dropped whole: every piece of state this keeps belongs to the PARENT's
     /// message, and a subagent's indexes restart at 0 just like the parent's. Nothing is lost: the CLI forwards a subagent's narration as
     /// COMPLETE `assistant`/`user` messages carrying `parent_tool_use_id`.
-    pub(super) fn handle_stream_event(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
+    pub(super) fn handle_stream_event(&self, message: &SDKMessage) -> Result<Vec<RuntimeEvent>> {
         let mut events = Vec::new();
         if message.get("parent_tool_use_id").is_some_and(|parent| !parent.is_null()) {
-            return events;
+            return Ok(events);
         }
-        let Some(event) = message.event() else {
-            return events;
-        };
+        let event = holder(message.event(), "type")?;
         let kind = json::get_str(event, &["type"]).unwrap_or_default();
         let started_id = json::get_str(event, &["message", "id"]);
 
@@ -79,7 +79,7 @@ impl ClaudeNormalizer {
                 if kind == "message_start" {
                     events.extend(self.wake_started());
                 }
-                return events;
+                return Ok(events);
             }
             // A held message that stopped with no turn claiming it: no woken turn is coming from it.
             if was_held && self.pre_turn_stream.borrow().is_none() {
@@ -87,7 +87,7 @@ impl ClaudeNormalizer {
             }
         }
 
-        match kind {
+        Ok(match kind {
             "message_start" => {
                 // The join key for the per-block `assistant` frames that follow; the previous message's frames all preceded its stop, so its
                 // join goes.
@@ -121,41 +121,41 @@ impl ClaudeNormalizer {
                 events.extend(self.emit_thread_token_usage(snapshot, method, message, self.active_turn_id()));
                 events
             }
-            "content_block_delta" => self.handle_content_block_delta(message, event),
-            "content_block_start" => self.handle_content_block_start(message, event),
+            "content_block_delta" => self.handle_content_block_delta(message, event)?,
+            "content_block_start" => self.handle_content_block_start(message, event)?,
             "content_block_stop" => {
                 let key = text_block_key(self.stream_message_id.borrow().as_deref(), event_index(event));
                 let block = self.turn_state().and_then(|turn| turn.assistant_text_blocks.borrow().get(&key).cloned());
                 if let Some(block) = block {
                     block.borrow_mut().stream_closed = true;
-                    return self.complete_assistant_text_block(&block, false, "claude/stream_event/content_block_stop", message);
+                    events.extend(self.complete_assistant_text_block(&block, false, "claude/stream_event/content_block_stop", message));
                 }
                 events
             }
             _ => events,
-        }
+        })
     }
 
     /// `content_block_delta`: text, thinking, or a call's input as it grows.
-    fn handle_content_block_delta(&self, message: &SDKMessage, event: &Value) -> Vec<RuntimeEvent> {
+    fn handle_content_block_delta(&self, message: &SDKMessage, event: &Value) -> Result<Vec<RuntimeEvent>> {
         let mut events = Vec::new();
-        let delta = event.get("delta").unwrap_or(&Value::Null);
+        let delta = holder(event.get("delta"), "type")?;
         let index = event_index(event);
-        match json::get_str(delta, &["type"]).unwrap_or_default() {
+        Ok(match json::get_str(delta, &["type"]).unwrap_or_default() {
             kind @ ("text_delta" | "thinking_delta") => {
                 let Some(turn) = self.turn_state() else {
-                    return events;
+                    return Ok(events);
                 };
                 let thinking = kind == "thinking_delta";
-                let text = json::get_str(delta, &[if thinking { "thinking" } else { "text" }]).unwrap_or("");
+                let text = if thinking { json::get_str(delta, &["thinking"]).unwrap_or("") } else { text_holder(delta.get("text"), "length")? };
                 if text.is_empty() {
-                    return events;
+                    return Ok(events);
                 }
                 let raw = || Some(sdk_raw("claude/stream_event/content_block_delta", message.as_value().clone()));
                 if thinking {
                     let base = self.base(EventExtra { turn_id: Some(turn.turn_id.clone()), raw: raw(), ..Default::default() });
                     events.push(RuntimeEvent::new(base, content_delta(RuntimeContentStreamKind::ReasoningSummaryText, text, index)));
-                    return events;
+                    return Ok(events);
                 }
                 let message_id = self.stream_message_id.borrow().clone();
                 let block = self.ensure_assistant_text_block(message_id.as_deref(), index, None);
@@ -174,7 +174,7 @@ impl ClaudeNormalizer {
             // `signature_delta` is the thinking block's cryptographic signature: it is neither reasoning text nor a summary, so it is dropped
             // rather than read as an unknown stream (fixtures README observation 17).
             _ => events,
-        }
+        })
     }
 
     /// One chunk of a call's input: the row follows it each time the input parses to something new.
@@ -209,9 +209,9 @@ impl ClaudeNormalizer {
         let mut events = vec![RuntimeEvent::new(self.tool_base(&next, raw), body)];
 
         // The legacy `TodoWrite` shape, kept so an older CLI still produces a plan. This CLI uses `TaskCreate`/`TaskUpdate`, folded from their
-        // tool RESULTS instead (fixtures README observation 3).
+        // tool RESULTS instead (fixtures README observation 3). An empty list goes out too: it takes the last plan off the screen.
         if is_todo_tool(&next.tool_name)
-            && let Some(plan) = extract_plan_steps_from_todo_input(&next.input).filter(|plan| !plan.is_empty())
+            && let Some(plan) = extract_plan_steps_from_todo_input(&next.input)
         {
             let body = RuntimeEventBody::TurnPlanUpdated(TurnPlanUpdatedPayload { explanation: None, plan });
             events.push(RuntimeEvent::new(self.active_base(None), body));
@@ -220,8 +220,8 @@ impl ClaudeNormalizer {
     }
 
     /// `content_block_start`: a text block, or a call. Only the parent's own stream reaches here.
-    fn handle_content_block_start(&self, message: &SDKMessage, event: &Value) -> Vec<RuntimeEvent> {
-        let block = event.get("content_block").unwrap_or(&Value::Null);
+    fn handle_content_block_start(&self, message: &SDKMessage, event: &Value) -> Result<Vec<RuntimeEvent>> {
+        let block = holder(event.get("content_block"), "type")?;
         let index = event_index(event);
         let block_type = json::get_str(block, &["type"]);
         let message_id = self.stream_message_id.borrow().clone();
@@ -232,16 +232,15 @@ impl ClaudeNormalizer {
         if block_type == Some("text") {
             let text = json::get_str(block, &["text"]).unwrap_or("");
             let entry = self.ensure_assistant_text_block(message_id.as_deref(), index, Some(text));
-            return entry.map(|entry| entry.events).unwrap_or_default();
+            return Ok(entry.map(|entry| entry.events).unwrap_or_default());
         }
         if !matches!(block_type, Some("tool_use" | "server_tool_use" | "mcp_tool_use")) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
 
-        let tool_name = json::get_str(block, &["name"]).unwrap_or("");
+        let tool_name = text_holder(block.get("name"), "trim")?;
         let input = json::get_object(block, &["input"]).cloned().unwrap_or_default();
         let item_type = classify_tool_item_type(tool_name, Some(&input));
-        let parent_tool_use_id = message.parent_tool_use_id();
         // With no turn open, a call processed here is the tail of a message whose turn ended while it still streamed (a message that begins with
         // no turn is held, `pre_turn_stream`): it is that message's turn's. When the CLI's run ended under it (`stream_run_ended`) the call can
         // never run: it is closed at once, `failed`, as that turn's end closes a call it cut, and one of a message that never had a turn is
@@ -250,7 +249,7 @@ impl ClaudeNormalizer {
         let run_ended = active_turn_id.is_none() && self.stream_run_ended.get();
         let turn_id = active_turn_id.or_else(|| self.stream_message_turn_id.borrow().clone());
         if run_ended && turn_id.is_none() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let tool = Rc::new(ToolInFlight {
             item_id: json::get_str(block, &["id"]).unwrap_or("").to_owned(),
@@ -261,8 +260,8 @@ impl ClaudeNormalizer {
             last_emitted_input_fingerprint: if input.is_empty() { None } else { safe_json(&input) },
             input,
             partial_input_json: String::new(),
-            agent_id: self.agent_id_for_parent_tool_use(parent_tool_use_id),
-            parent_tool_use_id: parent_tool_use_id.map(str::to_owned),
+            agent_id: None,
+            parent_tool_use_id: None,
             turn_id,
         });
         let raw = sdk_raw("claude/stream_event/content_block_start", message.as_value().clone());
@@ -274,7 +273,7 @@ impl ClaudeNormalizer {
         if run_ended {
             started.push(self.forced_tool_completion(&tool, RuntimeItemStatus::Failed, raw));
         }
-        started
+        Ok(started)
     }
 
     /// The turn's text block at this message and index, opened when it is new. `None` with no turn. An empty `fallback_text` changes nothing.

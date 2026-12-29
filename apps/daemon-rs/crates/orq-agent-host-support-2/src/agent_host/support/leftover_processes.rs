@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/support/leftover-processes.ts
 //!
-//! What a provider CLI leaves behind when it ends (spec §3.1 "A running state never outlives its process").
+//! What a provider CLI leaves behind when it ends.
 //!
 //! `spawn.rs` puts every provider child at the head of its own process group and a stop signals the whole group. That is not
 //! enough for Grok: its CLI starts every child in a SESSION of its own, its background shells and MCP servers alike (Grok
@@ -588,7 +588,7 @@ pub struct StopThreadProviderGroupsOptions {
     pub grace_ms: Option<i64>,
 }
 
-/// Host updates (spec 2026-11-01 P2.3 R17, P2.5 I4): before a host adopts a thread another host served, the provider CLIs that
+/// Host updates: before a host adopts a thread another host served, the provider CLIs that
 /// host may have left running for it are stopped, exactly as each CLI's lifeline does when its host dies, so a resumed session
 /// never runs beside an old one. Found by their lifeline watchers: one per local launch, carrying the launch's environment (the
 /// thread's id and the launch marker) in the CLI's own process group. Only what carries that launch's marker in that group is

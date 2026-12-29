@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/secret-masking.test.ts
 //!
-//! A session-tool secret split across streamed chunks (design 2026-10-14 §5 "Secrets"): ingestion joins assistant deltas and tool output into the rows
+//! A session-tool secret split across streamed chunks: ingestion joins assistant deltas and tool output into the rows
 //! it writes, and the redactor masks AFTER that join, holding back a tail that could still begin a value, across the 250 ms flush boundary too. On the
 //! runtime's paused clock; nothing sleeps.
 use orq_agent_host_1::agent_host::services::{Ingestion, IngestionDrainOptions};
@@ -129,6 +129,45 @@ async fn a_value_split_across_two_tool_output_chunks() {
     h.drain().await;
     assert_eq!(h.output_text("call-1"), format!("TOKEN={SECRET_REDACTED_TEXT}\nHOME=/x\n"));
     assert!(h.never_written(VALUE));
+}
+
+/// a value that begins with another held value is masked whole across chunks
+#[rt::test(paused)]
+async fn a_value_that_begins_with_another_held_value_is_masked_whole() {
+    let h = harness();
+    h.redactor.remember("t1", &[format!("{VALUE}-long-tail")]);
+    for delta in [format!("TOKEN={VALUE}"), format!("-long-tail\nOTHER={VALUE}")] {
+        h.delta("call-prefix", "command_output", delta).await;
+        h.flush_window().await;
+    }
+    // The last chunk ends in the shorter value: held as the longer one's beginning, released masked.
+    h.call("call-prefix", "item.completed", "completed", json!({})).await;
+    h.drain().await;
+    assert_eq!(h.output_text("call-prefix"), format!("TOKEN={SECRET_REDACTED_TEXT}\nOTHER={SECRET_REDACTED_TEXT}"));
+}
+
+async fn a_value_split_across_two_plan_chunks(kind: &str) {
+    let h = harness();
+    for delta in [format!("# Plan\nuse {}", &VALUE[..9]), format!("{}, end Zq7", &VALUE[9..])] {
+        h.ingest("item-1", kind, json!({ "streamKind": "plan_text", "delta": delta })).await;
+        h.flush_window().await;
+    }
+    h.turn_completed().await;
+    let rows = h.sink.activities().into_iter().map(|event| json::to_value(&event.payload.activity));
+    let plans: Vec<String> = rows.map(|row| row["payload"]["planMarkdown"].as_str().unwrap().to_owned()).collect();
+    let masked = format!("# Plan\nuse {SECRET_REDACTED_TEXT}, end ");
+    assert_eq!(plans, ["# Plan\nuse ".to_owned(), masked.clone(), format!("{masked}Zq7")]);
+}
+
+/// a value split across two content.delta chunks of a plan
+#[rt::test(paused)]
+async fn a_value_split_across_two_content_delta_chunks_of_a_plan() {
+    a_value_split_across_two_plan_chunks("content.delta").await;
+}
+/// a value split across two turn.proposed.delta chunks of a plan
+#[rt::test(paused)]
+async fn a_value_split_across_two_turn_proposed_delta_chunks_of_a_plan() {
+    a_value_split_across_two_plan_chunks("turn.proposed.delta").await;
 }
 
 /// a tool's held tail is released when its call ends

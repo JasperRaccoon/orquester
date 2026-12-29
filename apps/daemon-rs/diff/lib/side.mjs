@@ -3,8 +3,8 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdir
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { createWorld } from "./env.mjs";
-import { DaemonProcess, descendantsOf, livingPids, reapWorld, startTick } from "./proc.mjs";
-import { Inbox, exchange, freePort, openSocket, openStream, rawExchange } from "./net.mjs";
+import { DaemonProcess, descendantsOf, reapWorld, startTick } from "./proc.mjs";
+import { exchange, freePort, openSocket, openStream, rawExchange } from "./net.mjs";
 import { byName, distinct, substitute, unordered } from "./compare.mjs";
 import { CHECKOUT, DIFF_DIR, daemonRequire } from "./paths.mjs";
 
@@ -24,7 +24,7 @@ const TEXT_LIMIT = 200_000;
 /** What the agent host asks of the daemon and what background work writes to the journal, whenever it gets to it. */
 const BACKGROUND_LINES = [/"url":"\/api\/(registry|agent\/providers|agent-accounts)"/, /Agent Profiles: prepared profile/, /replaying \d+ pending thread delete/];
 
-/** `seconds` until a condition: used only where the daemon offers no event to wait on. */
+/** Polls `check` until it is truthy and returns that value; only where the daemon offers no event to wait on. */
 export async function until(what, check, { timeoutMs = 30_000, everyMs = 60 } = {}) {
   const deadline = Date.now() + timeoutMs;
   let last;
@@ -71,9 +71,8 @@ export class Side {
   recording() {
     const slug = (path) => path.replace(/[^a-zA-Z0-9]/g, "-");
     const pairs = [...this.pairs];
-    for (const path of [this.root]) {
-      pairs.push([path, "<ROOT>"], [encodeURIComponent(path), "<ROOT%>"], [slug(path), "<ROOT->"], [Buffer.from(path).toString("base64url").slice(0, -2), "<ROOT64>"]);
-    }
+    const { root } = this;
+    pairs.push([root, "<ROOT>"], [encodeURIComponent(root), "<ROOT%>"], [slug(root), "<ROOT->"], [Buffer.from(root).toString("base64url").slice(0, -2), "<ROOT64>"]);
     for (const path of [...this.spec.code, DIFF_DIR]) pairs.push([path, "<CODE>"]);
     if (this.port) pairs.push([`:${this.port}`, ":<PORT>"], [`port ${this.port}`, "port <PORT>"]);
     return this.steps.map(({ step, value }) => ({ step, value: substitute(value, pairs) }));
@@ -90,27 +89,26 @@ export class Side {
     return file;
   }
 
-  /** Starts the daemon. `config: null` leaves daemon.json to the daemon; `spec` runs another daemon on this appdir. */
-  async start({ config, env = {}, spec = this.spec, login = true, ready = true } = {}) {
+  /** Starts the daemon; `spec` runs another daemon on this appdir. */
+  async start({ env = {}, spec = this.spec } = {}) {
     this.port ??= await freePort();
+    if (this.over) throw new Error("the scenario is over: no daemon is started for it");
     this.spec = spec;
-    if (config !== null && !existsSync(join(this.daemonDir, "daemon.json"))) {
+    if (!existsSync(join(this.daemonDir, "daemon.json"))) {
       this.seed("daemon.json", {
         version: 1,
         workspacesDir: "$userhome/workspaces",
         logsDir: "$appdir/daemon/logs",
         protectArchivedData: false,
-        transports: { http: { enabled: true, host: "127.0.0.1", port: this.port, username: "mapacho", passwordHash: PASSWORD_HASH } },
-        ...config
+        transports: { http: { enabled: true, host: "127.0.0.1", port: this.port, username: "mapacho", passwordHash: PASSWORD_HASH } }
       }, 0o600);
     }
     const argv = spec.argv(this.world.appdir);
     this.daemon = new DaemonProcess(argv, { env: { ...this.world.env, ...spec.env, ...env }, cwd: CHECKOUT });
     this.tcp = { port: this.port };
     this.unix = { socketPath: join(this.daemonDir, "daemon.sock") };
-    if (!ready) return this;
     await this.daemon.ready();
-    if (login && !this.token) {
+    if (!this.token) {
       const answer = await exchange(this.tcp, { method: "POST", path: "/api/auth/login", headers: { "content-type": "application/json", "user-agent": "diff" }, body: JSON.stringify({ username: "mapacho", password: PASSWORD, label: "diff" }) });
       if (answer.status !== 200) throw new Error(`login answered ${answer.status}: ${answer.body}`);
       this.token = JSON.parse(answer.body).token;
@@ -158,7 +156,6 @@ export class Side {
   }
 
   reap() { return reapWorld(this.root); }
-  living() { return livingPids(this.root); }
   remember(pid) { const tick = startTick(pid); if (tick) appendFileSync(join(this.root, "pids"), `${pid} ${tick}\n`); }
 
   // ---- requests --------------------------------------------------------------------------------
@@ -285,7 +282,7 @@ export class Side {
   // ---- disk and logs ---------------------------------------------------------------------------
 
   /** A tree as a map of relative path to kind, mode and content. `skip` gets the relative path. */
-  tree(dir, { skip = () => false, content = true, times = false } = {}) {
+  tree(dir, { skip = () => false, content = true } = {}) {
     const out = {};
     const walk = (at, prefix) => {
       let names;
@@ -302,7 +299,6 @@ export class Side {
         else if (info.isSocket()) out[relative] = { socket: mode };
         else if (info.isFile()) out[relative] = { file: mode, ...(content ? (this.pickFile ?? ((_, entry) => entry))(relative, readForCompare(path)) : {}) };
         else out[relative] = { other: mode };
-        if (times && info.isFile()) out[relative].mtimeMs = info.mtimeMs;
       }
     };
     walk(dir, "");
@@ -415,5 +411,3 @@ function describeSqlite(path) {
     db?.close();
   }
 }
-
-export { Inbox };

@@ -1,10 +1,11 @@
 /**
- * The launch dialog's pure logic (spec §10.2): suggestion ranking, env-row
+ * The launch dialog's pure logic: suggestion ranking, env-row
  * validation and request building. `LaunchAppDialog` holds the form state and
  * renders; everything that decides what gets sent lives here.
  */
 
 import fuzzysort from "fuzzysort";
+import { DESKTOP_DEFAULT_RENDER_THREADS } from "@orquester/config";
 import {
   DESKTOP_ENV_KEY_PATTERN,
   DESKTOP_MAX_COMMAND_LENGTH,
@@ -167,12 +168,11 @@ export const DESKTOP_SIZE_PRESETS: readonly SizePreset[] = [
   { id: "1920x1080", label: "1920×1080", size: { width: 1920, height: 1080 } }
 ];
 
-export const DEFAULT_RENDER_THREADS = 4;
 export const MIN_RENDER_THREADS = 1;
 export const MAX_RENDER_THREADS = 16;
 
 export function clampRenderThreads(value: number): number {
-  if (!Number.isFinite(value)) return DEFAULT_RENDER_THREADS;
+  if (!Number.isFinite(value)) return DESKTOP_DEFAULT_RENDER_THREADS;
   return Math.min(MAX_RENDER_THREADS, Math.max(MIN_RENDER_THREADS, Math.round(value)));
 }
 
@@ -199,7 +199,7 @@ export function buildCreateRequest(
   const size = DESKTOP_SIZE_PRESETS.find((p) => p.id === advanced.sizeId)?.size ?? null;
   if (size) request.size = { ...size };
   const threads = clampRenderThreads(advanced.renderThreads);
-  if (threads !== DEFAULT_RENDER_THREADS) request.renderThreads = threads;
+  if (threads !== DESKTOP_DEFAULT_RENDER_THREADS) request.renderThreads = threads;
   if (advanced.video && advanced.video !== "default") request.video = advanced.video;
   return request;
 }

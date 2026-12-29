@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/hosts/box/simslim.ts: simslim on a Mac device host (devices phase 2 §2 goal 7), pure. The Orquester
+//! Port of apps/daemon/src/devices/hosts/box/simslim.ts: simslim on a Mac device host, pure. The Orquester
 //! slim profile, the argv of every simslim command the host runs, and parsers for their `--json` output (the shapes of simslim
 //! 0.13.0's `output.go`, `verify.go` and `measure.go`).
 //!

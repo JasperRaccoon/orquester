@@ -1,9 +1,9 @@
 /**
- * Codex's `orquester` session-tool server (design 2026-10-14 §1.2–§1.4),
- * against the scripted mock app-server: the thread config carries the
- * server and names an env var, the credential is in the child's env only —
- * never argv, never a frame — the instruction block is additive application
- * context, and the credential is revoked when the child is gone.
+ * Codex's `orquester` session-tool server, against the scripted mock
+ * app-server: the thread config carries the server and names an env var,
+ * the credential is in the child's env only — never argv, never a frame —
+ * the instruction block is additive application context, and the credential
+ * is revoked when the child is gone.
  */
 
 import assert from "node:assert/strict";
@@ -34,7 +34,7 @@ afterEach(async () => {
 });
 
 describe("codex session tools — the builders", () => {
-  it("the thread config switches off every server the manifest denies, never our own name (§12.1)", () => {
+  it("the thread config switches off every server the manifest denies, never our own name", () => {
     const config = codexSessionToolsConfig({
       url: "http://127.0.0.1:4711/mcp",
       instructions: "x",
@@ -44,7 +44,7 @@ describe("codex session tools — the builders", () => {
     assert.equal(config["mcp_servers.my-remote.enabled"], false);
     // Any character but `.` is fine in a dotted key (probed on 0.159.0).
     assert.equal(config["mcp_servers.my remote.enabled"], false);
-    // `orquester` is ours: the thread entry already replaces a user's same-named one.
+    // `orquester` is ours here, and ours is never denied.
     assert.equal(config["mcp_servers.orquester.enabled"], undefined);
     assert.ok(config["mcp_servers.orquester"] && (config["mcp_servers.orquester"] as { enabled?: boolean }).enabled !== false, "the host server stays enabled");
   });
@@ -200,7 +200,7 @@ describe("codex session tools — a launch", () => {
   });
 });
 
-describe("codex session tools — a fork (thread lineage, spec 2026-10-14 §6)", () => {
+describe("codex session tools — a fork", () => {
   it("the fork's own process gets no credential, and the child thread gets its OWN grant — never the parent's", async () => {
     const server = writeMockCodexServer({ turns: [], forkThreadId: "forked-1" });
     cleanups.push(() => rmSync(server.dir, { recursive: true, force: true }));

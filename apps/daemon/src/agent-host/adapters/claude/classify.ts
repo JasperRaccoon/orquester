@@ -1,6 +1,6 @@
 /**
- * Claude adapter — tool classification and one-line summaries (spec §4.2,
- * §4.3).
+ * Claude adapter — tool classification
+ * and one-line summaries.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts`
@@ -9,7 +9,8 @@
  * TypeScript and corrected against the real CLI (see the notes below).
  */
 
-import type { CanonicalItemType, CanonicalRequestType } from "@orquester/api/agent-chat";
+import { headChars, type CanonicalItemType, type CanonicalRequestType } from "@orquester/api/agent-chat";
+import { recordOrUndefined } from "@orquester/config/json";
 
 /** Extensions the image viewer can render, so a `Read` of one is `image_view`. */
 const IMAGE_PREVIEW_EXTENSIONS = new Set([
@@ -59,9 +60,6 @@ function readToolImagePath(
     return undefined;
   }
   const value = raw.trim();
-  if (value.length === 0) {
-    return undefined;
-  }
   const dot = value.lastIndexOf(".");
   if (dot < 0) {
     return undefined;
@@ -71,14 +69,7 @@ function readToolImagePath(
 
 /**
  * Tool name (plus its input, where the input decides) → the closed
- * `CanonicalItemType` of §4.2.
- *
- * *differs from T3:* the step-list tools, `ToolSearch` and an MCP tool's
- * `mcp__` prefix get explicit arms ahead of the substring ladder. T3's ladder
- * classifies `TaskCreate` as `file_change` (it contains "create") and
- * `ToolSearch` as a plain dynamic call by accident rather than by decision;
- * both are live tools on CLI 2.1.210. It read `mcp__github__create_issue` as a
- * file change too, so a running MCP call's row said "File change".
+ * `CanonicalItemType`.
  */
 export function classifyToolItemType(
   toolName: string,
@@ -88,6 +79,7 @@ export function classifyToolItemType(
     return "image_view";
   }
   // `TodoWrite` too: the substring ladder reads "write" and badged a to-do row as an edit.
+  // `ToolSearch` is listed by decision: the ladder reaches the same type only through its fallback.
   if (isStepListTool(toolName) || toolName.trim() === "TodoWrite" || toolName.trim() === "ToolSearch") {
     return "dynamic_tool_call";
   }
@@ -102,9 +94,7 @@ export function classifyToolItemType(
     normalized.includes("agent") ||
     normalized === "task" ||
     // It launches a fleet of them: its run is the roster's workflow group.
-    normalized === "workflow" ||
-    normalized.includes("subagent") ||
-    normalized.includes("sub-agent")
+    normalized === "workflow"
   ) {
     return "collab_agent_tool_call";
   }
@@ -152,7 +142,7 @@ function isReadOnlyToolName(toolName: string): boolean {
 }
 
 /**
- * The canonical request type an approval card is filed under (§4.3). There is
+ * The canonical request type an approval card is filed under. There is
  * no plan-exit kind: `ExitPlanMode` never reaches here because it is answered
  * before any approval logic, and an MCP tool lands on `permission_approval`.
  */
@@ -231,7 +221,7 @@ export function summarizeToolRequest(toolName: string, input: Record<string, unk
 
   const commandValue = input.command ?? input.cmd;
   if (typeof commandValue === "string" && commandValue.trim().length > 0) {
-    return `${toolName}: ${commandValue.trim().slice(0, SUMMARY_MAX_CHARS)}`;
+    return `${toolName}: ${headChars(commandValue.trim(), SUMMARY_MAX_CHARS)}`;
   }
 
   if (toolName === "Workflow") {
@@ -244,7 +234,7 @@ export function summarizeToolRequest(toolName: string, input: Record<string, unk
   if (classifyToolItemType(toolName) === "collab_agent_tool_call") {
     const description = typeof input.description === "string" ? input.description.trim() : "";
     const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
-    const label = description.length > 0 ? description : prompt.slice(0, 200);
+    const label = description.length > 0 ? description : headChars(prompt, 200);
     if (label.length > 0) {
       return label;
     }
@@ -254,7 +244,7 @@ export function summarizeToolRequest(toolName: string, input: Record<string, unk
   if (serialized.length <= SUMMARY_MAX_CHARS) {
     return `${toolName}: ${serialized}`;
   }
-  return `${toolName}: ${serialized.slice(0, SUMMARY_MAX_CHARS - 3)}...`;
+  return `${toolName}: ${headChars(serialized, SUMMARY_MAX_CHARS - 3)}...`;
 }
 
 /**
@@ -276,7 +266,7 @@ function workflowCallLabel(input: Record<string, unknown>): string | undefined {
     name !== undefined && description !== undefined
       ? `${name}: ${description}`
       : (name ?? description ?? trimmedString(input.scriptPath));
-  return label?.slice(0, SUMMARY_MAX_CHARS);
+  return label !== undefined ? headChars(label, SUMMARY_MAX_CHARS) : undefined;
 }
 
 /**
@@ -306,10 +296,7 @@ export function tryParseJsonRecord(value: string): Record<string, unknown> | und
     return undefined;
   }
   try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
+    return recordOrUndefined(JSON.parse(value));
   } catch {
     return undefined;
   }

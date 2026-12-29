@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/owner.test.ts
 //!
-//! `owner` on `POST /api/sessions` (workflows spec §5.10), at the route: no host exists, `create_session` is a fake that records what the
+//! `owner` on `POST /api/sessions`, at the route: no host exists, `create_session` is a fake that records what the
 //! route handed it.
 use crate::support::{FakeSessions, LOCAL, resolved, send, server, session};
 use async_trait::async_trait;

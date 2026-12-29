@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/history.ts
 //!
-//! Agent host: replaying an OpenCode conversation that this host never saw (E6, `AgentAdapter.projectHistory`).
+//! Agent host: replaying an OpenCode conversation that this host never saw (`AgentAdapter.projectHistory`).
 //!
 //! A thread adopted from a `ses_…` the daemon did not drive has no `events.ndjson` behind it: the transcript lives only in OpenCode's
 //! own store. `GET /session/:id/message` is that store, and `readThread` already reads it, so this turns that snapshot into the same
@@ -15,7 +15,7 @@
 //! - **No requests.** An approval answered days ago is not actionable, and replaying `request.opened` would re-open a card nothing can
 //!   resolve.
 //! - **No deltas.** History is complete text; it arrives as finished `item.completed` rows rather than a stream of `content.delta`.
-use super::normalize::to_tool_lifecycle_item_type;
+use super::normalize::{iso_from_epoch_ms, to_tool_lifecycle_item_type};
 use indexmap::{IndexMap, IndexSet};
 use orq_adapters_1::agent_host::adapters::attachment_lines::strip_attachment_path_lines;
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::strip_fork_handoff;
@@ -25,7 +25,6 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeEventRawSource, RuntimeItemStatus, RuntimeTurnState, ThreadSnapshot, TurnCompletedPayload, TurnStartedPayload, TurnTokenUsage,
     TurnTokenUsageStatus,
 };
-use rt::date::Date;
 use rt::json::get_str;
 use serde_json::{Map, Value};
 use std::rc::Rc;
@@ -37,11 +36,6 @@ pub struct ProjectHistoryContext {
     /// Fallback stamp for an item whose own `time` the provider did not record.
     pub now_iso: Rc<dyn Fn() -> String>,
 }
-
-/// The `raw.source` every replayed event carries, so a consumer can tell a reconstructed row from one this host actually observed. The
-/// shared [`RuntimeEventRawSource::Historical`] (§4.2): the host tests that literal to decide what must not raise attention, fire a push
-/// or move a live turn, so a second spelling would silently make every replayed row look live.
-const OPENCODE_HISTORY_SOURCE: RuntimeEventRawSource = RuntimeEventRawSource::Historical;
 
 fn is_message_info(value: &&Value) -> bool {
     get_str(value, &["id"]).is_some() && matches!(role_of(value), Some("user" | "assistant"))
@@ -55,25 +49,23 @@ fn is_part(value: &&Value) -> bool {
     get_str(value, &["type"]).is_some() && get_str(value, &["messageID"]).is_some()
 }
 
-fn iso_from_epoch_ms(value: Option<&Value>) -> Option<String> {
-    Date::new(value?.as_f64()?).to_json()
-}
-
 /// The best timestamp a message carries: when it completed, else when created.
 fn message_time(info: &Value) -> Option<String> {
     let time = info.get("time")?;
-    iso_from_epoch_ms(time.get("completed")).or_else(|| iso_from_epoch_ms(time.get("created")))
+    let at = |key| iso_from_epoch_ms(time.get(key)?.as_f64());
+    at("completed").or_else(|| at("created"))
 }
 
 fn part_time(part: &Value) -> Option<String> {
     let of = |holder: &Value| Some(holder.get("time")?.as_object()?.clone());
     let time = of(part).or_else(|| of(part.get("state")?))?;
-    iso_from_epoch_ms(time.get("end")).or_else(|| iso_from_epoch_ms(time.get("start")))
+    let at = |key| iso_from_epoch_ms(time.get(key)?.as_f64());
+    at("end").or_else(|| at("start"))
 }
 
 /// [`ThreadSnapshot`] → the events a live turn would have produced.
 ///
-/// `items` is opaque by contract (§4.1), so this is the only place that knows the snapshot's OpenCode shape: `[userInfo?, assistantInfo,
+/// `items` is opaque by contract, so this is the only place that knows the snapshot's OpenCode shape: `[userInfo?, assistantInfo,
 /// ...parts]`, which is what `readThread` packs.
 pub fn project_open_code_history(snapshot: &ThreadSnapshot, ctx: &ProjectHistoryContext) -> Vec<RuntimeEvent> {
     let mut events = vec![];
@@ -103,7 +95,7 @@ pub fn project_open_code_history(snapshot: &ThreadSnapshot, ctx: &ProjectHistory
             item_id: item_id.map(str::to_owned),
             provider_refs: Some(ProviderRefs { provider_turn_id: Some(turn.id.clone()), ..Default::default() }),
             raw: Some(RuntimeEventRaw {
-                source: OPENCODE_HISTORY_SOURCE,
+                source: RuntimeEventRawSource::Historical,
                 method: None,
                 message_type: None,
                 payload: payload.cloned().unwrap_or_default(),
@@ -195,7 +187,7 @@ fn project_part<'a>(part: &'a Value, role: Option<&str>) -> Option<(Option<&'a s
             let mut data = Map::new();
             let mut set = |key: &str, value: Option<Value>| data.extend(value.map(|value| (key.to_owned(), value)));
             set("tool", Some(tool.into()));
-            // The stable handle across a call's lifecycle (§5.1).
+            // The stable handle across a call's lifecycle.
             set("toolUseId", call_id.map(Value::from));
             set("state", state.cloned());
             set("command", command.cloned());

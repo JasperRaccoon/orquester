@@ -61,7 +61,6 @@ async fn runtime() -> Harness {
         api: Rc::new(|| None),
         project_exists: None,
         logger: Some(logged.clone()),
-        clock: None,
         timeout_ms: None,
     });
     rt.load().await;

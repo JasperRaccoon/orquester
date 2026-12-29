@@ -3,7 +3,7 @@
 import type { AgentChatTimelineRow } from "../../../lib/agent-chat/contracts";
 
 /**
- * Live-follow's re-arm rule (spec §7.3).
+ * Live-follow's re-arm rule.
  *
  * Follow is a **render-visible flag, never a ref**, and it re-arms only inside
  * a 40 px band at the very bottom of the content. The band is strict on
@@ -71,7 +71,7 @@ export function shouldAnimateFollow(input: {
  * Whether the rows show work in progress — the `working` input above.
  *
  * Read off the rows alone: a response is live exactly when the projection says
- * so, with its live rows (§7.2: the UI renders, it does not fold). That holds
+ * so, with its live rows (the UI renders, it does not fold). That holds
  * in the thread's timeline and in the drill-in alike, where a live agent's
  * current run projects the same live rows (`agentRunStartIndex`,
  * `rows.logic.ts`) — so a child's streamed prose glides as the thread's does.
@@ -98,14 +98,9 @@ export function timelineIsWorking(rows: readonly AgentChatTimelineRow[]): boolea
 const TIMELINE_SETTLE_FRAMES = 2;
 
 /**
- * The named latch that keeps a list-identity change instant.
- *
- * It replaces a time-based "be instant for the next 600 ms" window, which was
- * both too long (a turn streaming into a thread opened 500 ms ago jumped
- * instead of gliding) and too short (a slow first fold landed after it
- * expired and glided down in front of the user). Frames, not milliseconds:
- * what has to be covered is *the fresh-data layout pass and the initial end
- * pin*, and those are frames by construction.
+ * The named latch that keeps a list-identity change instant. Counted in
+ * frames, not milliseconds: it covers the fresh-data layout pass and the
+ * initial end pin.
  *
  * *T3: `MessagesTimeline.tsx:555-567, :618-631` (`settlingListIdentity`).*
  */
@@ -119,16 +114,8 @@ export interface TimelineSettleLatch {
 const IDLE_SETTLE_LATCH: TimelineSettleLatch = { identity: null, frames: 0 };
 
 /**
- * One list's identity.
- *
- * The drill-in's timeline is a second list under the same session id (§7.6),
- * so the agent id is part of the identity. Today that is defence: the thread's
- * own timeline is unmounted while a child is open (not hidden), and the
- * drill-in mounts afresh per agent (`AgentChatView` keys it), so every change
- * of list is a new `ChatTimeline` whose latch and enter flags start fresh
- * anyway. Kept so that a timeline which did switch lists in place — a mount
- * reused across agents — could never read another list as its own: its first
- * end pin would glide and its first rows would rise.
+ * One list's identity. The drill-in's timeline is a second list under the same
+ * session id, so the agent id is part of it.
  */
 export function timelineListIdentity(sessionId: string, agentId?: string | null): string {
   return `${sessionId}\u0000${agentId ?? ""}`;

@@ -1,4 +1,5 @@
 import type { KnowledgeErrorCode } from "@orquester/api";
+import type { z } from "zod";
 
 const STATUS: Record<KnowledgeErrorCode, number> = {
   KNOWLEDGE_DISABLED: 409,
@@ -48,7 +49,27 @@ export function knowledgeFrameworkError(error: unknown): KnowledgeError | null {
   return null;
 }
 
+/** A request's `value` (its body or query; none: `{}`) as `schema` reads it, else the 400 naming the first field that is wrong. */
+export function parse<T extends z.ZodTypeAny>(schema: T, value: unknown, what: string): z.output<T> {
+  const parsed = schema.safeParse(value ?? {});
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  const where = issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+  throw new KnowledgeError("KNOWLEDGE_INVALID", `Invalid ${what} — ${where}${issue?.message ?? "invalid"}.`);
+}
+
 export interface KnowledgeLogger {
   warn(message: string): void;
   error(message: string): void;
+}
+
+/** Calls the listeners registered right now with `args`; one that throws goes to `failed` and the rest are still called. */
+export function notifyListeners<Args extends unknown[]>(listeners: Iterable<(...args: Args) => void>, args: Args, failed: (error: unknown) => void): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener(...args);
+    } catch (error) {
+      failed(error);
+    }
+  }
 }

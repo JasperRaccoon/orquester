@@ -3,7 +3,7 @@
 //! `tailnet.json`: what Orquester itself set up with `tailscale serve` on the daemon host. The daemon removes or repairs only routes recorded
 //! here, so this is its proof of ownership. Ports, targets and ids only: nothing here is secret. A record this version cannot read is kept as
 //! it was on rewrite, and unknown keys survive.
-use super::auth_sessions::{other_version, without_keys};
+use orq_config_1::config_pkg::records::{other_version, without_keys};
 use indexmap::IndexMap;
 use rt::Error;
 use rt::json::{self, Value};
@@ -31,6 +31,8 @@ zod::schema! {
         ("port", port()),
         ("target", z::string().min(1)),
         ("threadId", z::string().min(1).nullable().default(Value::Null)),
+        ("otherThreadIds", z::array(z::string().min(1)).optional()),
+        ("ending", z::boolean().optional()),
         ("projectPort", port().optional()),
         ("url", z::string().min(1).optional()),
         ("createdAt", z::string()),
@@ -64,8 +66,14 @@ pub struct StoredTailnetPreview {
     pub port: i64,
     /// The proxy target the route was created with (`http://127.0.0.1:<port>` or `http://[::1]:<port>`).
     pub target: String,
-    /// The chat that shared it (its close removes the share); `None` when shared from the UI.
+    /// The chat that shared it (its close ends its share); `None` when shared from the UI.
     pub thread_id: Option<String>,
+    /// Chats that shared the same port after `thread_id`: the share goes with the last of them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_thread_ids: Vec<String>,
+    /// Nobody shares it any more, but its route could not be removed yet: the next check that can removes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ending: bool,
     /// For a box project: the port in the box the agent named (forwarded to `port` on the host).
     #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub project_port: Option<i64>,

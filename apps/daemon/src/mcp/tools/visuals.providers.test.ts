@@ -1,10 +1,9 @@
 /**
- * `html_render` and `html_preview` through every provider (design 2026-10-14
- * §1.5, §2.1, §2.5; ported from `session-tools/html/providers.test.ts` to the
- * unified catalog, design 2026-10-15 §4): the catalog tool's REAL result, as
- * THE executor answers a chat caller, carried in each provider's
- * own recorded frame shape, through the adapter's normaliser and the host's
- * ingestion (with the chat catalog's names, as the host passes its tool
+ * `html_render` and `html_preview` through every provider: the
+ * catalog tool's REAL result, as THE executor answers a chat
+ * caller, carried in each provider's own recorded frame
+ * shape, through the adapter's normaliser and the host's ingestion
+ * (with the chat catalog's names, as the host passes its tool
  * names) to the rows `events.ndjson` persists and the wire carries.
  *
  * An `html_render` row is a `visual` row exactly when
@@ -55,9 +54,10 @@ import { normalizeOpenCodeEvent } from "../../agent-host/adapters/opencode/norma
 import { asRawEvent } from "../../agent-host/adapters/opencode/protocol.ts";
 import { openCodeSessionToolsServerName } from "../../agent-host/adapters/opencode/session-tools.ts";
 import { createSessionState } from "../../agent-host/adapters/opencode/state.ts";
+import { readFixture } from "../../agent-host/adapters/opencode/testing/fixtures.ts";
 import { createIngestion } from "../../agent-host/ingestion/index.ts";
 import { FakeClock, RecordingLiveness, RecordingSink, counterIdGen } from "../../agent-host/ingestion/test-harness.ts";
-import type { ThreadCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { catalogFor } from "../catalog/index.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -88,10 +88,7 @@ async function toolResults(): Promise<{ render: CallToolResult; preview: CallToo
       ok: true,
       value: { screenshot: { data: PNG, mimeType: "image/png", width: 728, height: 300 }, width: 728, contentHeight: 300, capturedHeight: 300, consoleMessages: [{ level: "log", text: "ready" }] }
     }));
-  const caller: ThreadCaller = {
-    kind: "thread", threadId: THREAD, title: "Charts", projectPath: "", workspace: "", cwd: "/w/ws/p", agentId: "claude", callId: "c",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null
-  };
+  const caller = testCaller({ threadId: THREAD, title: "Charts", cwd: "/w/ws/p", runtimeMode: "approval-required" });
   const env = { caller, api, signal: new AbortController().signal };
   const deps = { approvals: null };
   const render = await executeToolCall(deps, { name: "html_render", arguments: RENDER_ARGS }, env);
@@ -259,16 +256,13 @@ function openCodeState(result: CallToolResult): Record<string, unknown> {
 function openCodeEvents(tool: string, args: Record<string, unknown>, result: CallToolResult): RuntimeEvent[] {
   const CALL = "tool_bash_hUFbWmc0v5dvHJZ6lgfR";
   const qualified = `${openCodeSessionToolsServerName(THREAD)}_${tool}`;
-  const records = readFileSync(join(FIXTURES, "opencode/03-permission-ask-reply-once.ndjson"), "utf8")
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line) => JSON.parse(line) as { kind: string; data: any });
+  const records = readFixture("03-permission-ask-reply-once.ndjson") as { kind: string; data: any }[];
   const parts = records.filter(
     (record) => record.kind === "sse" && record.data?.type === "message.part.updated" && record.data.properties?.part?.callID === CALL
   );
   assert.ok(parts.length >= 2);
   const sessionId = parts[0]!.data.properties.part.sessionID as string;
-  const state = createSessionState({ threadId: THREAD, openCodeSessionId: sessionId, directory: "/repo", runtimeMode: "full-access" });
+  const state = createSessionState({ threadId: THREAD, openCodeSessionId: sessionId, runtimeMode: "full-access" });
   state.activeTurnId = "turn-1";
   let n = 0;
   const ctx = { eventId: () => `oc-${++n}`, nowIso: () => "2026-09-21T00:00:00.000Z" };

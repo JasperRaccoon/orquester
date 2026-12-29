@@ -22,6 +22,7 @@ import React from "react";
 
 import { SizedLruCache } from "./highlight-core";
 import { KATEX_OPTIONS } from "./math";
+import { listenerSet } from "../../../../lib/listeners";
 
 /** The part of KaTeX this file uses. */
 export interface MathEngine {
@@ -35,7 +36,7 @@ let typesetCache = new SizedLruCache<string>(TYPESET_CACHE_MAX_ENTRIES, TYPESET_
 
 let engine: MathEngine | null = null;
 let loading: Promise<MathEngine> | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 const defaultLoader = (): Promise<MathEngine> =>
   import("./katex-engine").then((module) => module.default as unknown as MathEngine);
@@ -47,7 +48,7 @@ export function loadMathEngine(): Promise<MathEngine> {
   loading ??= loader().then(
     (loaded) => {
       engine = loaded;
-      for (const listener of listeners) listener();
+      listeners.emit();
       return loaded;
     },
     (error: unknown) => {
@@ -56,11 +57,6 @@ export function loadMathEngine(): Promise<MathEngine> {
     }
   );
   return loading;
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
 }
 
 const isLoaded = (): boolean => engine !== null;
@@ -87,7 +83,7 @@ export function typesetMath(tex: string, display: boolean): string | null {
 
 /** {@link typesetMath} for a component: starts the load, re-renders once KaTeX is in. */
 export function useTypesetMath(tex: string, display: boolean): string | null {
-  const loaded = React.useSyncExternalStore(subscribe, isLoaded, isLoaded);
+  const loaded = React.useSyncExternalStore(listeners.subscribe, isLoaded, isLoaded);
   React.useEffect(() => {
     // A failed load is retried by the next formula to mount.
     if (!loaded) loadMathEngine().catch(() => undefined);

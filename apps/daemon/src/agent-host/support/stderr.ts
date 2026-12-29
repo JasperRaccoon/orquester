@@ -1,6 +1,6 @@
 /**
- * Agent host — provider stderr capture, classification and redaction
- * (spec §3.1 "stderr is captured, not discarded").
+ * Agent host — provider stderr capture,
+ * classification and redaction.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/acp/AcpStderr.ts`
  * (the 4 KiB ring tail and the redaction) and
@@ -13,7 +13,7 @@
  * `events.ndjson`.
  */
 
-/** The bounded tail an exit error carries an excerpt from (§3.1). */
+/** The bounded tail an exit error carries an excerpt from. */
 const STDERR_TAIL_BYTES = 4096;
 
 /** What one classified stderr line becomes. */
@@ -43,22 +43,20 @@ export function stripAnsi(value: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Redaction (§3.1)
+// Redaction
 // ---------------------------------------------------------------------------
 
 /**
- * A device-pairing URL is a bearer credential: anyone who opens it completes
- * the sign-in. §4.5 Grok names it explicitly in the stderr rule ("home dir,
- * **pairing URLs**, `Bearer`, `x-api-key`, …"), and it is the one path no
- * capture covers — a healthy Grok run writes nothing to stderr, so this only
- * ever appears when a login is needed, which is exactly when it must not be
- * written to `events.ndjson` (R4 #3).
- *
- * *T3: `apps/server/src/provider/acp/AcpStderr.ts:7` (`PAIRING_URL_PATTERN`).*
+ * A device-pairing URL is a bearer credential: anyone who opens it completes the sign-in.
+ * T3: `apps/server/src/provider/acp/AcpStderr.ts:7` (`PAIRING_URL_PATTERN`).
  */
 const PAIRING_URL_RE = /https?:\/\/[^\s]*\/pair#[^\s]*/gi;
-/** Mask the whole header value, including spaces, without consuming the next line. */
-const AUTH_HEADER_RE = /\b(authorization|x-api-key|proxy-authorization)\b(\s*[:=]\s*)\S.*$/gim;
+/**
+ * Mask the whole header value, including spaces, without consuming the next line. In JSON, also
+ * escaped inside a string, only the quoted value goes: the line's message may follow it.
+ */
+const AUTH_HEADER_RE =
+  /\b(authorization|x-api-key|proxy-authorization)\b(?:(\\*["'])(\s*:\s*)\2.*?(?<!\\)\2|(\\*["']?\s*[:=]\s*)\S.*$)/gim;
 const BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
 /**
  * `sk-`, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, and Slack's `xox?-` shapes. The
@@ -74,14 +72,9 @@ interface RedactOptions {
    */
   homeDirs?: readonly string[];
   /**
-   * Exact secrets the HOST itself injected, masked verbatim.
-   *
-   * The shape patterns below only catch credentials that look like
-   * credentials. A token a launcher env hands a child can be a bare hex
-   * string that matches none of them — so a CLI that echoes its resolved
-   * config or an env dump on stderr would land it unmasked in
-   * `events.ndjson` and in the timeline. The host knows exactly what it
-   * injected, so it says so. Masked longest-first, like `homeDirs`.
+   * Exact secrets the HOST itself injected, masked verbatim, longest first:
+   * a bare hex token matches none of the shapes. Shorter than 8 characters is
+   * ignored.
    */
   literals?: readonly string[];
 }
@@ -147,7 +140,7 @@ export function redactStderr(value: string, options: RedactOptions = {}): string
   }
 
   out = out.replace(PAIRING_URL_RE, "[pairing-url]");
-  out = out.replace(AUTH_HEADER_RE, (_m, key: string, sep: string) => `${key}${sep}[redacted]`);
+  out = out.replace(AUTH_HEADER_RE, "$1$2$3$4[redacted]");
   out = out.replace(BEARER_RE, "Bearer [redacted]");
   out = out.replace(TOKEN_SHAPE_RE, "[redacted]");
   // Exact host-injected secrets last, so a value that also matched a shape
@@ -162,7 +155,7 @@ export function redactStderr(value: string, options: RedactOptions = {}): string
 }
 
 // ---------------------------------------------------------------------------
-// Classification (§3.1)
+// Classification
 // ---------------------------------------------------------------------------
 
 /**
@@ -170,7 +163,7 @@ export function redactStderr(value: string, options: RedactOptions = {}): string
  * dropped outright — surfacing it would train the user to ignore the warning
  * row. Snippets are matched case-insensitively against the stripped line.
  */
-const DEFAULT_BENIGN_SNIPPETS: readonly string[] = [
+const BENIGN_SNIPPETS: readonly string[] = [
   "state db missing rollout path for thread",
   "record_discrepancy",
   "falling_back",
@@ -183,7 +176,7 @@ const DEFAULT_BENIGN_SNIPPETS: readonly string[] = [
  * A line matching one of these is a `runtime.error {class: "provider_error"}`:
  * the child is not going to recover on its own and the user must act.
  */
-const DEFAULT_FATAL_SNIPPETS: readonly string[] = [
+const FATAL_SNIPPETS: readonly string[] = [
   "command not found",
   "no such file or directory",
   "permission denied",
@@ -197,17 +190,12 @@ const DEFAULT_FATAL_SNIPPETS: readonly string[] = [
   "fatal error"
 ];
 
-/** Log levels below ERROR that are dropped when a line carries one (§3.1). */
+/** Log levels below ERROR that are dropped when a line carries one. */
 const SUBERROR_LEVEL_RE = /\b(?:TRACE|DEBUG|INFO|NOTICE|VERBOSE)\b/;
 const ERROR_LEVEL_RE = /\b(?:ERROR|FATAL|CRITICAL)\b/;
 /** Any log level a child prints while it keeps running (everything below FATAL). */
 const LOG_LEVEL_RE = /\b(?:TRACE|DEBUG|INFO|NOTICE|VERBOSE|WARN|WARNING|ERROR)\b/;
 const FATAL_LEVEL_RE = /\b(?:FATAL|CRITICAL)\b/;
-
-interface ClassifyOptions extends RedactOptions {
-  benignSnippets?: readonly string[];
-  fatalSnippets?: readonly string[];
-}
 
 /**
  * ANSI-strip, redact, then classify one line: log lines below ERROR and the
@@ -216,7 +204,7 @@ interface ClassifyOptions extends RedactOptions {
  */
 export function classifyStderrLine(
   raw: string,
-  options: ClassifyOptions = {}
+  options: RedactOptions = {}
 ): ClassifiedStderrLine {
   const text = redactStderr(stripAnsi(raw), options).trimEnd();
   if (text.trim().length === 0) {
@@ -224,8 +212,7 @@ export function classifyStderrLine(
   }
 
   const lower = text.toLowerCase();
-  const benign = options.benignSnippets ?? DEFAULT_BENIGN_SNIPPETS;
-  if (benign.some((snippet) => lower.includes(snippet))) {
+  if (BENIGN_SNIPPETS.some((snippet) => lower.includes(snippet))) {
     return { text, class: "drop" };
   }
 
@@ -234,8 +221,7 @@ export function classifyStderrLine(
   // `ERROR codex_core::tools::router: … No such file or directory` and carries
   // on with the turn, so a fatal snippet inside such a line must not fail it.
   const leveled = LOG_LEVEL_RE.test(text) && !FATAL_LEVEL_RE.test(text);
-  const fatal = options.fatalSnippets ?? DEFAULT_FATAL_SNIPPETS;
-  if (!leveled && fatal.some((snippet) => lower.includes(snippet))) {
+  if (!leveled && FATAL_SNIPPETS.some((snippet) => lower.includes(snippet))) {
     return { text, class: "error" };
   }
 
@@ -263,16 +249,17 @@ export function classifyStderrLine(
 export class StderrCapture {
   private remainder = "";
   private tail = "";
-  private readonly options: ClassifyOptions;
+  private readonly decoder = new TextDecoder();
+  private readonly options: RedactOptions;
 
-  constructor(options: ClassifyOptions = {}) {
+  constructor(options: RedactOptions = {}) {
     this.options = { ...options };
   }
 
   /** Feed a chunk; returns the classified lines it completed. */
   push(chunk: Uint8Array | string): ClassifiedStderrLine[] {
-    const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-    this.remainder += text;
+    // A character's bytes may arrive in two chunks.
+    this.remainder += typeof chunk === "string" ? chunk : this.decoder.decode(chunk, { stream: true });
 
     const out: ClassifiedStderrLine[] = [];
     let start = 0;
@@ -294,7 +281,7 @@ export class StderrCapture {
 
   /** Classify whatever is left when the stream ends. */
   flush(): ClassifiedStderrLine[] {
-    const line = this.remainder;
+    const line = this.remainder + this.decoder.decode();
     this.remainder = "";
     if (line.trim().length === 0) {
       return [];

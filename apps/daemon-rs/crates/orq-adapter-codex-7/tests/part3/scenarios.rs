@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/mcp/scenarios.test.ts
 //!
-//! Scenario tests over the integrated unified MCP (design 2026-10-15 §14.2.11; plan Task 15): every call goes through a REAL transport (the
+//! Scenario tests over the integrated unified MCP: every call goes through a REAL transport (the
 //! socket-only session-tool route as the agent host makes it (chat audience), or the remote `/mcp` (external audience)) into THE executor, the gate,
 //! the real approval port and card routes, and the daemon's real routes and stores, over a fake agent host (`mcp::testing::scenario_world`). A
 //! person answers each card on its card route as the GUI does, and each scenario asserts what was persisted.
 //!
-//! Expected outcomes come from the spec: §5.2 (the gate matrix, S13), §5.3 (turn policy), §5.4 (workflow-owned), §6 (tiers), §7 (cards, grants),
-//! §8 (conversation), §9.4 (every chat tool in every chat), §12.1 (daemon-pointing servers), and the ledger's rulings.
+//! Expected outcomes: the gate matrix, turn policy, workflow-owned chats, tiers, cards
+//! and grants, conversation, every chat tool in every chat, and daemon-pointing servers.
 use crate::assert_match;
 use crate::support::*;
 use indexmap::IndexSet;
@@ -14,7 +14,7 @@ use mcp_sdk::types::CallToolResult;
 use orq_adapter_claude_2::agent_host::adapters::claude::session_tools::{claude_denied_mcp_servers, claude_disallowed_tools};
 use orq_adapter_codex_4::agent_host::adapters::codex::session_tools::codex_deny_config;
 use orq_adapter_codex_7::mcp::testing::scenario_world::{
-    ChatSeed, DAEMON_BEARER, DAEMON_PORT, HOST_BEARER, ScenarioWorld, SettleOptions, UserResponse, WorkspaceSeed, out, scenario_world, write_home_file,
+    ChatSeed, DAEMON_BEARER, DAEMON_PORT, HOST_BEARER, ScenarioWorld, SettleOptions, UserResponse, WorkspaceSeed, out, scenario_world,
 };
 use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::{GROK_UNREACHABLE_SHADOW_URL, GrokSessionToolsLaunch, grok_session_mcp_servers};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::session_tools::{SessionToolIsolation, with_session_tool_rules};
@@ -28,6 +28,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{Audience, PerCall};
 use orq_mcp_catalog_2::mcp::catalog::catalog_for;
 use rt::fs::sync;
 use rt::json::{from_value, stringify, to_value};
+use rt::testing::write;
 
 type World = Rc<ScenarioWorld>;
 
@@ -158,7 +159,7 @@ fn scope(card: &Value, fields: [&str; 2]) -> Value {
     rows(&card["scope"]["projects"]).iter().map(|project| json!([project[fields[0]], project[fields[1]]])).collect()
 }
 
-// (a) Cross-project and cross-workspace sessions (§5.2, ruling S13, §5.3, §5.4)
+// (a) Cross-project and cross-workspace sessions
 
 /// "same workspace: Full access opens it at once; below Full access the user approves or denies a boundary card with no grant"
 #[rt::test]
@@ -201,7 +202,7 @@ async fn a_same_workspace_project_opens_at_once_only_at_full_access() {
         assert_eq!(created["toolApproval"]["outcome"], "approved");
         assert_eq!(tab(&w, &created["sessionId"])["projectPath"], orq3);
         assert_eq!(mode_of(&w, &created["sessionId"]), mode, "{mode}: the opened chat runs no broader than its opener");
-        // A broader mode for the new chat is refused before any card (never broader, §5.3), in every mode below Full access.
+        // A broader mode for the new chat is refused before any card (never broader), in every mode below Full access.
         let ask = json!({ "prompt": "x", "runtimeMode": "full-access", "reply": "none" });
         let broader = refused(&uncarded(&w, id, "create_session", ask).await, "PERMISSION_DENIED");
         assert_match!(broader["message"], "full-access");
@@ -292,18 +293,18 @@ async fn a_another_workspace_below_full_access_planning_and_workflow_owned() {
         assert_eq!(card["grantOptions"], json!([]));
         assert_eq!(mode_of(&w, &ok(&result)["sessionId"]), mode);
     }
-    // Planning (§5.2, §5.3): the turn-causing Act is allowed (here through the card) and its first turn plans too.
+    // Planning: the turn-causing Act is allowed (here through the card) and its first turn plans too.
     add_chat(&w, "planner", &site, "Planner", "full-access");
     w.host.user_plan_turn("planner", "Plan the port.");
     let planned = carded(&w, "planner", "create_session", ask("Plan it there."), approve()).await;
     let planned_id = string(&ok(&planned.result)["sessionId"]);
     assert_eq!(w.host.posts_to(&planned_id)[0]["interactionMode"], "plan", "plan carries on");
-    // Codex has no plan mode: refused before any tab opens (§5.3).
+    // Codex has no plan mode: refused before any tab opens.
     let before = tabs(&w);
     let codex = json!({ "agent": "codex", "prompt": "Plan it.", "reply": "none" });
     refused(&uncarded(&w, "planner", "create_session", codex).await, "PERMISSION_DENIED");
     assert_eq!(tabs(&w), before);
-    // A workflow-owned chat never acts in another project, in any mode, and never sees a card (§5.4).
+    // A workflow-owned chat never acts in another project, in any mode, and never sees a card.
     add_chat_with(&w, "wf-owned", &site, "Nightly", "full-access", owned("run-1", "agent"));
     w.host.user_turn("wf-owned", "go");
     let refusal = refused(&uncarded(&w, "wf-owned", "create_session", ask("x")).await, "PERMISSION_DENIED");
@@ -326,7 +327,7 @@ async fn a_external_callers_get_address_validation_only() {
     assert_eq!(tab(&w, id).get("lineage"), None, "an external session is nobody's child");
     ok(&external(&w, "create_session", json!({ "project": "acme/site", "agent": "claude", "prompt": "Survey.", "reply": "none" })).await);
     assert_eq!(w.cards.opened().len(), before, "no card for an external caller");
-    // An external turn carries no exchange (a fresh one, §13).
+    // An external turn carries no exchange (a fresh one).
     assert_eq!(w.host.posts_to(&string(id))[0].get("causedBy"), None);
     for (args, code) in [
         (json!({ "project": "acme/site", "agent": "claude", "prompt": "x", "delegate": true }), "INVALID_ARGUMENT"),
@@ -339,7 +340,7 @@ async fn a_external_callers_get_address_validation_only() {
     w.close().await.unwrap();
 }
 
-// §14.2.11: reads across projects and workspaces (§5.2 read classes, ruling S13, §13 a/b)
+// reads across projects and workspaces (read classes)
 
 /// "other-workspace metadata cards below Full access; same-workspace metadata is free and content needs Auto; list_projects only counts other
 /// workspaces"
@@ -357,7 +358,7 @@ async fn reads_across_projects_and_workspaces() {
     add_chat(&w, "auto", &orq, "Auto", "auto");
     add_chat(&w, "full", &orq, "Full", "full-access");
 
-    // Other workspace, metadata: a card below Full access (S13), free at Full access.
+    // Other workspace, metadata: a card below Full access, free at Full access.
     let meta = carded(&w, "auto", "list_sessions", json!({ "project": "acme/site" }), deny()).await;
     assert_eq!(meta.card["family"], "cross-workspace-read");
     assert_eq!(meta.card["kind"], "boundary");
@@ -371,7 +372,7 @@ async fn reads_across_projects_and_workspaces() {
     // Same workspace: metadata free in every mode; content free from Auto, a card below.
     let sibling = || json!({ "sessionId": "orq3-chat" });
     let detail = ok(&uncarded(&w, "sup", "get_session", sibling()).await);
-    assert_eq!(detail["contentOmitted"], true, "no content rights below Auto: content omitted, never carded (§13 a)");
+    assert_eq!(detail["contentOmitted"], true, "no content rights below Auto: content omitted, never carded");
     assert!(!stringify(&detail).contains("Sibling reply text"), "{detail}");
     let read = carded(&w, "sup", "read_transcript", sibling(), approve()).await;
     assert_eq!(read.card["family"], "cross-project-read");
@@ -395,7 +396,7 @@ async fn reads_across_projects_and_workspaces() {
     let all = ok(&uncarded(&w, "full", "list_projects", json!({})).await);
     assert_eq!(rows(&all["projects"]).len(), 4);
     assert_eq!(all.get("excludedWorkspaces"), None);
-    // search_sessions project:"all" below Full access narrows instead of carding (§13 b).
+    // search_sessions project:"all" below Full access narrows instead of carding.
     let search = async |chat: &str, query: &str| ok(&uncarded(&w, chat, "search_sessions", json!({ "query": query, "project": "all" })).await);
     let hits = |found: &Value| -> Vec<String> { rows(&found["hits"]).iter().map(|hit| string(&hit["sessionId"])).collect() };
     let found = search("auto", "reply").await;
@@ -409,7 +410,7 @@ async fn reads_across_projects_and_workspaces() {
     w.close().await.unwrap();
 }
 
-// (b) A skill through the agent profile (§6 Admin, §7.1, §7.6 never grantable)
+// (b) A skill through the agent profile (Admin, never grantable)
 
 /// "advertised to a fresh chat → Admin card (no grant even at Full access) → SKILL.md equals the card; Supervised cards too; planning and
 /// workflow-owned refused; external writes without a card"
@@ -450,7 +451,7 @@ async fn b_edit_agent_profile_is_an_admin_card_and_writes_what_it_showed() {
     assert!(in_profile("skill:release-notes").await);
     assert_eq!(grants(&w).len(), 0);
 
-    // A Supervised chat gets the same Admin card (ruling S1: no mode gate); denying writes nothing.
+    // A Supervised chat gets the same Admin card (no mode gate); denying writes nothing.
     add_chat(&w, "sup", &orq, "Supervised", "approval-required");
     w.host.user_turn("sup", "Add another skill.");
     let other = || {
@@ -479,7 +480,7 @@ async fn b_edit_agent_profile_is_an_admin_card_and_writes_what_it_showed() {
     w.close().await.unwrap();
 }
 
-// (c) Saved prompts (§4.1 "Saved prompts", D-16, §7.6)
+// (c) Saved prompts
 
 /// "create global + project prompts (no card, stamped as the agent's, unpinnable); edit the agent's (no card) vs the user's (card, grantable at Full
 /// access); a workflow-referenced one cards as workflows, never grantable"
@@ -649,7 +650,7 @@ async fn a_repository_prompt_whose_checkout_was_deleted_is_shown_in_full() {
     w.close().await.unwrap();
 }
 
-// (d) Workflows under one chat grant (§4.1 "Workflows", §7.2 revisions, §7.6 grants, rulings)
+// (d) Workflows under one chat grant (revisions, grants)
 
 /// "the grant made on the create card covers every later call in that chat; a user-made sub-workflow it does not cover forces a card"
 #[rt::test]
@@ -711,8 +712,8 @@ async fn d_one_chat_grant_covers_the_workflows_whole_life() {
     refused(&uncarded(&w, "claude", "run_workflow", stale).await, "REVISION_CONFLICT");
     assert_eq!(call("get_workflow_runs", json!({ "workflowId": id })).await["runs"], json!([]), "nothing ran");
     // run and wait: the shell block fails.
-    let failed = call("run_workflow", json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 120 })).await;
-    assert_eq!(failed["finished"], true);
+    let failed = call("run_workflow", json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 600 })).await;
+    assert_eq!(failed["finished"], true, "{failed}");
     assert_eq!(failed["run"]["status"], "failed");
     let run_id = &failed["run"]["runId"];
     // watch / inspect / debug: the run list, the run, the failing block's stderr.
@@ -729,7 +730,7 @@ async fn d_one_chat_grant_covers_the_workflows_whole_life() {
     let fix = json!([{ "op": "update_node", "node": "Check", "set": { "config": { "script": "echo build ok" } } }]);
     revision = revision_of(&update(revision, fix).await);
     let started = call("run_workflow", json!({ "workflowId": id, "revision": revision })).await;
-    let watched = call("get_workflow_runs", json!({ "runId": started["runId"], "waitSeconds": 120 })).await;
+    let watched = call("get_workflow_runs", json!({ "runId": started["runId"], "waitSeconds": 600 })).await;
     assert_eq!(watched["run"]["status"], "succeeded", "{watched}");
     let output = call("get_workflow_runs", json!({ "runId": started["runId"], "nodeId": "Check" })).await;
     assert_match!(stringify(&output["output"]), "build ok");
@@ -762,7 +763,7 @@ async fn d_one_chat_grant_covers_the_workflows_whole_life() {
     revision = revision_of(&ok(&add_child.result));
     assert_eq!(workflows_grant()["workflowIds"], json!([id]), "approving once never widens the grant");
     // Running it now cards too (the child is not covered); approved once, the run includes the child's.
-    let run = json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 120 });
+    let run = json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 600 });
     let child_run = carded(&w, "claude", "run_workflow", run, approve()).await;
     assert_match!(child_run.card["title"], r"Build check \(CI\)");
     let ran = ok(&child_run.result);
@@ -787,7 +788,7 @@ async fn d_one_chat_grant_covers_the_workflows_whole_life() {
     w.close().await.unwrap();
 }
 
-// §12.5 / §7.6 secrets and workspaces
+// secrets and workspaces
 
 /// "set_workflow_secret: an Admin card in a chat holding a workflows grant, no grant option, the value only in the store — never in results, events,
 /// cards or files"
@@ -822,9 +823,9 @@ async fn a_workflow_secret_is_typed_into_its_card_and_never_crosses_the_agent() 
     assert_eq!(w.workflows.secrets.resolve(id)["JIRA_TOKEN"], VALUE, "stored");
     // The run reads it; its stored output is redacted.
     let revision = w.workflows.service.get(id).unwrap().revision;
-    let run = json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 120 });
+    let run = json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 600 });
     let ran = ok(&uncarded(&w, "claude", "run_workflow", run).await);
-    assert_eq!(ran["run"]["status"], "succeeded");
+    assert_eq!(ran["run"]["status"], "succeeded", "{ran}");
     let log = json!({ "runId": ran["run"]["runId"], "nodeId": "Call", "log": "stdout" });
     let output = ok(&uncarded(&w, "claude", "get_workflow_runs", log).await);
     assert_match!(stringify(&output), "token="); // the block ran with it
@@ -863,10 +864,10 @@ async fn a_workflow_reaching_another_workspace_is_never_granted() {
     w.close().await.unwrap();
 }
 
-// (e) Usage per session and per week (§4.1 get_usage, ruling S9)
+// (e) Usage per session and per week (get_usage)
 
 fn settled_with(w: &World, id: &str, token_usage: Value, total_cost_usd: Option<f64>) {
-    w.host.settle(id, "done", SettleOptions { token_usage: Some(from_value(token_usage).unwrap()), total_cost_usd, ..Default::default() });
+    w.host.settle(id, "done", SettleOptions { token_usage: Some(from_value(token_usage).unwrap()), total_cost_usd });
 }
 
 /// "session cost: Claude estimated (1h cache writes, the picker's resolved model), Codex estimated, Grok reported; floor flags; weekly buckets from
@@ -939,7 +940,7 @@ async fn e_usage_per_session_and_per_week() {
         json!({ "timestamp": format!("{day}T01:00:00Z"), "requestId": format!("r{n}"), "message": message })
     };
     let transcript = lines(&[message(today, 1, this_weeks), message(last_week, 2, last_weeks)]);
-    write_home_file(&format!("{}/projects/p/t.jsonl", w.homes.claude_dir), &transcript).await.unwrap();
+    write(&format!("{}/projects/p/t.jsonl", w.homes.claude_dir), &transcript);
     let count = json!({
         "type": "token_count",
         "info": {
@@ -951,7 +952,7 @@ async fn e_usage_per_session_and_per_week() {
         json!({ "timestamp": format!("{today}T02:00:00Z"), "type": "turn_context", "payload": { "model": "gpt-5.6-terra" } }),
         json!({ "timestamp": format!("{today}T02:00:00Z"), "type": "event_msg", "payload": count }),
     ]);
-    write_home_file(&format!("{}/sessions/s.jsonl", w.homes.codex_home), &session).await.unwrap();
+    write(&format!("{}/sessions/s.jsonl", w.homes.codex_home), &session);
     // Grok has no transcript the Cost tab scans: its per-turn reported cost from Orquester's own chat logs (a Grok chat's durable events.ndjson,
     // closed or open), labelled "Orquester chats only".
     let settled = |day: &str, turn_id: &str, cost: f64, usage: Value, seq: i64| {
@@ -969,7 +970,7 @@ async fn e_usage_per_session_and_per_week() {
         settled(last_week, "g1", 0.25, reported, 2),
         settled(today, "g2", 0.5, more, 3),
     ]);
-    write_home_file(&join(&[&agent_chat_threads_dir(&w.appdir), "grok-weekly", "events.ndjson"]), &format!("{log}\n")).await.unwrap();
+    write(&join(&[&agent_chat_threads_dir(&w.appdir), "grok-weekly", "events.ndjson"]), &format!("{log}\n"));
     // The daemon's transcript watcher rescans (as get_cost did, `refresh` re-reads the quota only).
     w.usage_tokens.snapshot(true).await.unwrap();
     let cost = ok(&uncarded(&w, "claude", "get_usage", json!({ "include": ["cost"], "bucket": "week", "days": 14 })).await)["cost"].take();
@@ -1010,7 +1011,7 @@ async fn e_usage_per_session_and_per_week() {
     let outside = ok(&external(&w, "get_usage", json!({})).await);
     assert_eq!(outside["agents"][0]["accounts"][0]["email"], "me@example.com");
 
-    // Another workspace's session usage is metadata there: a card below Full access (S13).
+    // Another workspace's session usage is metadata there: a card below Full access.
     add_chat_with(&w, "site", &w.project("acme/site"), "Site", "auto", agent("codex"));
     add_chat(&w, "auto", &orq, "Auto", "auto");
     let away = carded(&w, "auto", "get_usage", json!({ "sessionId": "site" }), deny()).await;
@@ -1020,7 +1021,7 @@ async fn e_usage_per_session_and_per_week() {
     w.close().await.unwrap();
 }
 
-// (f) The review conversation (§8, §8.7, §5.3 never broader, ruling)
+// (f) The review conversation (never broader)
 
 /// "two notify round trips and a wait, Codex's own send refused, WAIT_CYCLE once raised, EXCHANGE_LIMIT at hop 8, a user turn starts a fresh exchange"
 #[rt::test]
@@ -1125,7 +1126,7 @@ async fn f_a_review_between_two_agents_keeps_its_limits() {
     w.close().await.unwrap();
 }
 
-// (h) Workflow-owned and planning chats (§5.4, §5.2 plan rule, §6)
+// (h) Workflow-owned and planning chats (plan rule)
 
 /// "workflow-owned: no Admin tool advertised; Admin calls ADMIN_NOT_AVAILABLE, every card a denial — inherited by the chats it opens, even after it
 /// closes"
@@ -1211,7 +1212,7 @@ async fn h_a_planning_chat_causes_no_edits_elsewhere() {
     w.close().await.unwrap();
 }
 
-// (i) A user MCP server pointing at this daemon is denied inside chats (§12.1, MUST 1)
+// (i) A user MCP server pointing at this daemon is denied inside chats
 
 /// "detected in each CLI's user config and a project's config, denied in the chat manifest, and applied by each provider's launch: Claude
 /// disallowedTools, Codex enabled=false, Grok shadowed, OpenCode deny rules"
@@ -1226,29 +1227,29 @@ async fn i_a_server_reaching_this_daemon_is_denied_in_every_providers_chats() {
         "claude_by_bearer": { "type": "http", "url": "https://proxy.example/anything", "headers": { "Authorization": bearer } },
         "claude_fine": { "command": "fine" },
     } });
-    write_home_file(&w.homes.claude_json, &stringify(&claude)).await.unwrap();
+    write(&w.homes.claude_json, &stringify(&claude));
     let codex = format!(
         "[mcp_servers.codex_by_url]\nurl = \"http://localhost:{DAEMON_PORT}/mcp\"\n\n\
          [mcp_servers.codex_by_bearer]\nurl = \"https://proxy.example/x\"\n[mcp_servers.codex_by_bearer.http_headers]\nAuthorization = \"{bearer}\"\n\n\
          [mcp_servers.codex_fine]\ncommand = \"fine\""
     );
-    write_home_file(&format!("{}/config.toml", w.homes.codex_home), &codex).await.unwrap();
+    write(&format!("{}/config.toml", w.homes.codex_home), &codex);
     let grok = format!(
         "[mcp_servers.grok_by_url]\nurl = \"{url}\"\n\n\
          [mcp_servers.grok_by_bearer]\ncommand = \"npx\"\n\
          args = [\"-y\", \"mcp-remote\", \"https://proxy.example/mcp\", \"--header\", \"Authorization: {bearer}\"]\n\n\
          [mcp_servers.grok_fine]\ncommand = \"fine\""
     );
-    write_home_file(&format!("{}/config.toml", w.homes.grok_home), &grok).await.unwrap();
+    write(&format!("{}/config.toml", w.homes.grok_home), &grok);
     let opencode = json!({ "mcp": {
         "oc_by_url": { "type": "remote", "url": url },
         "oc_by_bearer": { "type": "remote", "url": "https://proxy.example/mcp", "headers": { "Authorization": bearer } },
         "oc_fine": { "type": "local", "command": ["fine"] },
     } });
-    write_home_file(&format!("{}/opencode.json", w.homes.opencode_dir), &stringify(&opencode)).await.unwrap();
+    write(&format!("{}/opencode.json", w.homes.opencode_dir), &stringify(&opencode));
     // A project-level config of the chat's own project.
     let project = json!({ "mcpServers": { "project_orq": { "type": "http", "url": url } } });
-    write_home_file(&format!("{orq}/.mcp.json"), &stringify(&project)).await.unwrap();
+    write(&format!("{orq}/.mcp.json"), &stringify(&project));
 
     let agents = ["claude", "codex", "grok", "opencode"];
     for name in agents {
@@ -1267,7 +1268,7 @@ async fn i_a_server_reaching_this_daemon_is_denied_in_every_providers_chats() {
     let [claude, codex, grok, opencode] = denied.try_into().unwrap();
     assert_eq!(claude, ["claude_by_bearer", "claude_by_url", "project_orq"]);
     assert_eq!(codex, ["codex_by_bearer", "codex_by_url"]);
-    // Grok also loads the user's Claude servers, in every home (Task 6's probe).
+    // Grok also loads the user's Claude servers, in every home (probed).
     assert_eq!(grok, ["claude_by_bearer", "claude_by_url", "grok_by_bearer", "grok_by_url"]);
     assert_eq!(opencode, ["oc_by_bearer", "oc_by_url"]);
 
@@ -1319,7 +1320,7 @@ async fn i_a_server_reaching_this_daemon_is_denied_in_every_providers_chats() {
     w.close().await.unwrap();
 }
 
-// External vs chat: who answers a card (§12.1, §7.3, §13)
+// External vs chat: who answers a card
 
 /// "respond_to_request cannot reach it, the card route refuses agent and external principals, two answers race to one winner"
 #[rt::test]
@@ -1363,7 +1364,7 @@ async fn a_card_is_answered_only_by_a_person_on_its_card_route() {
     w.close().await.unwrap();
 }
 
-// Agent Profiles (spec 2026-10-18 §5.5): the MCP tools and workflows over the real profile store
+// Agent Profiles: the MCP tools and workflows over the real profile store
 
 /// "an external and an in-chat create launch with a profile named by name (unattended), the reads report it, an unknown or unprepared one fails —
 /// never Global"

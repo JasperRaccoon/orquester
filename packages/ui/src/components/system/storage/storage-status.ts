@@ -15,29 +15,22 @@ import {
   type StorageStatusResponse,
   type StorageVolume
 } from "@orquester/api";
+import { isRecord } from "../../../lib/json-record";
+import { listenerSet } from "../../../lib/listeners";
 
-type Listener = (status: StorageStatusResponse) => void;
-
-const listeners = new Set<Listener>();
+const listeners = listenerSet<[status: StorageStatusResponse]>();
 
 /** Hear every valid `storage.changed` status until the returned function is called. */
-export function subscribeStorageStatus(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeStorageStatus = listeners.subscribe;
 
 /** The app store's hook for the storage channel; anything malformed is ignored. */
 export function applyStorageEvent(event: EventMessage): void {
   if (event.type !== STORAGE_CHANGED_EVENT) return;
   const status = parseStorageStatus(event.payload);
   if (!status) return;
-  for (const listener of [...listeners]) listener(status);
+  listeners.emit(status);
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const isString = (value: unknown): value is string => typeof value === "string";
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const numberOrNull = (value: unknown): number | null | undefined =>

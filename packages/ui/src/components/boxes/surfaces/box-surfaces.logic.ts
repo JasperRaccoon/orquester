@@ -1,7 +1,7 @@
 /**
  * Ephemeral AI VMs — what the sidebar, the "Opened agents" cards, the "+" menu
- * and the agent chat say about a box (spec 2026-10-19 §8.8, §8.10, §8.11, §9.3,
- * §13.3). Pure: the components render these answers, the tests pin them.
+ * and the agent chat say about a box. Pure: the components render these
+ * answers, the tests pin them.
  */
 
 import {
@@ -18,6 +18,8 @@ import {
   type ProjectBoxInfo
 } from "@orquester/api";
 
+import { formatHourlyRate, formatUsd } from "../../../lib/boxes/format";
+
 export type BoxTone = "neutral" | "info" | "warn" | "danger";
 
 const MINUTE_MS = 60_000;
@@ -25,19 +27,8 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
 // ---------------------------------------------------------------------------
-// Money and time
+// Time
 // ---------------------------------------------------------------------------
-
-/** "$1.23"; a positive amount under a cent reads "<$0.01". */
-export function formatUsd(amount: number): string {
-  if (amount > 0 && amount < 0.01) return "<$0.01";
-  return `$${amount.toFixed(2)}`;
-}
-
-/** "$0.34/h"; under ten cents an hour keeps a third decimal ("$0.045/h"). */
-export function formatHourly(hourlyUsd: number): string {
-  return `$${hourlyUsd >= 0.1 || hourlyUsd === 0 ? hourlyUsd.toFixed(2) : hourlyUsd.toFixed(3)}/h`;
-}
 
 export interface BoxCountdown {
   text: string;
@@ -159,14 +150,12 @@ export interface BoxBadgeModel {
   tone: BoxTone;
   /** The tooltip: what the box is, and the state's reason. */
   title: string;
-  /** The row's name is struck through and dimmed (destroyed). */
-  strike: boolean;
 }
 
 /** "Linux VM on Hetzner · $0.34/h" — what every badge's tooltip starts with. */
 export function boxIdentityLine(info: Pick<ProjectBoxInfo, "kind" | "providerLabel" | "hourlyUsd">): string {
   const base = `${BOX_KIND_LABELS[info.kind]} on ${info.providerLabel}`;
-  return info.hourlyUsd === null ? base : `${base} · ${formatHourly(info.hourlyUsd)}`;
+  return info.hourlyUsd === null ? base : `${base} · ${formatHourlyRate(info.hourlyUsd)}`;
 }
 
 function withReason(lines: (string | null | undefined)[]): string {
@@ -174,7 +163,7 @@ function withReason(lines: (string | null | undefined)[]): string {
 }
 
 /**
- * A project row's badge (§8.10): provider and $/h while it runs, the countdown
+ * A project row's badge: provider and $/h while it runs, the countdown
  * for a box with a deadline (macOS), and the states that need saying.
  * `setupStep` is the label of the step setup is on, when known.
  */
@@ -186,24 +175,22 @@ export function projectBoxBadge(info: ProjectBoxInfo, now: number, setupStep: st
         text: "Provisioning…",
         detail: setupStep,
         tone: "info",
-        title: withReason([identity, setupStep ? `Setting up: ${setupStep}` : null, info.stateReason]),
-        strike: false
+        title: withReason([identity, setupStep ? `Setting up: ${setupStep}` : null, info.stateReason])
       };
     case "unreachable":
       return {
         text: "Unreachable",
         detail: null,
         tone: "warn",
-        title: withReason([identity, info.stateReason ?? "Reconnecting to the VM…"]),
-        strike: false
+        title: withReason([identity, info.stateReason ?? "Reconnecting to the VM…"])
       };
     // The owner's own machine (`byo`): away until its orq-agent dials in again.
     case "offline":
-      return { text: "Offline", detail: null, tone: "warn", title: withReason([identity, info.stateReason]), strike: false };
+      return { text: "Offline", detail: null, tone: "warn", title: withReason([identity, info.stateReason]) };
     case "pairing":
-      return { text: "Pairing…", detail: null, tone: "info", title: withReason([identity, info.stateReason]), strike: false };
+      return { text: "Pairing…", detail: null, tone: "info", title: withReason([identity, info.stateReason]) };
     case "destroying":
-      return { text: "Destroying…", detail: null, tone: "neutral", title: withReason([identity, info.stateReason]), strike: false };
+      return { text: "Destroying…", detail: null, tone: "neutral", title: withReason([identity, info.stateReason]) };
     case "destroy-failed":
       return {
         text: "Destroy failed",
@@ -213,11 +200,10 @@ export function projectBoxBadge(info: ProjectBoxInfo, now: number, setupStep: st
           identity,
           info.stateReason,
           "The VM may still be billing. Use Retry destroy in the project's menu."
-        ]),
-        strike: false
+        ])
       };
     case "destroyed":
-      return { text: "Destroyed", detail: null, tone: "danger", title: boxDestroyedMessage(info), strike: true };
+      return { text: "Destroyed", detail: null, tone: "danger", title: boxDestroyedMessage(info) };
     case "ready": {
       const countdown = formatBoxCountdown(info.deadlineAt, now);
       if (countdown) {
@@ -225,16 +211,14 @@ export function projectBoxBadge(info: ProjectBoxInfo, now: number, setupStep: st
           text: `${badgeLead(info)} · ${countdown.text}`,
           detail: null,
           tone: countdownTone(countdown),
-          title: withReason([identity, "Destroyed automatically when its time limit ends.", info.stateReason]),
-          strike: false
+          title: withReason([identity, "Destroyed automatically when its time limit ends.", info.stateReason])
         };
       }
       return {
-        text: info.hourlyUsd === null ? info.providerLabel : `${info.providerLabel} · ${formatHourly(info.hourlyUsd)}`,
+        text: info.hourlyUsd === null ? info.providerLabel : `${info.providerLabel} · ${formatHourlyRate(info.hourlyUsd)}`,
         detail: null,
         tone: "neutral",
-        title: withReason([identity, info.stateReason]),
-        strike: false
+        title: withReason([identity, info.stateReason])
       };
     }
   }
@@ -250,8 +234,7 @@ export function agentCardBoxBadge(info: ProjectBoxInfo, now: number): BoxBadgeMo
     text,
     detail: null,
     tone,
-    title: withReason([identity, info.stateReason]),
-    strike: false
+    title: withReason([identity, info.stateReason])
   });
   switch (info.state) {
     case "provisioning":
@@ -267,7 +250,7 @@ export function agentCardBoxBadge(info: ProjectBoxInfo, now: number): BoxBadgeMo
     case "destroy-failed":
       return plain("VM destroy failed", "danger");
     case "destroyed":
-      return { text: "VM destroyed", detail: null, tone: "danger", title: boxDestroyedMessage(info), strike: false };
+      return { text: "VM destroyed", detail: null, tone: "danger", title: boxDestroyedMessage(info) };
     case "ready": {
       const countdown = formatBoxCountdown(info.deadlineAt, now);
       return countdown ? plain(countdown.text, countdownTone(countdown)) : plain("VM", "neutral");
@@ -275,7 +258,7 @@ export function agentCardBoxBadge(info: ProjectBoxInfo, now: number): BoxBadgeMo
   }
 }
 
-/** An archived box project keeps its box running (§8.11): its row says so. Null when nothing bills. */
+/** An archived box project keeps its box running: its row says so. Null when nothing bills. */
 export function archivedBoxNote(info: ProjectBoxInfo | null | undefined): string | null {
   // The owner's own machine bills nothing.
   if (!info || info.state === "destroyed" || info.provider === "byo") return null;
@@ -308,7 +291,7 @@ export function boxProjectMenu(info: ProjectBoxInfo | null | undefined): BoxProj
 }
 
 // ---------------------------------------------------------------------------
-// The agent chat (§9.3)
+// The agent chat
 // ---------------------------------------------------------------------------
 
 export interface BoxChatNotice {
@@ -386,7 +369,7 @@ export function boxChatGate(info: ProjectBoxInfo | null | undefined, setupStep: 
 export function boxChatChip(info: ProjectBoxInfo, now: number): { text: string; tone: BoxTone; title: string } {
   const countdown = info.state === "ready" ? formatBoxCountdown(info.deadlineAt, now) : null;
   const parts = [BOX_KIND_LABELS[info.kind], info.providerLabel];
-  if (info.hourlyUsd !== null && info.state !== "destroyed") parts.push(formatHourly(info.hourlyUsd));
+  if (info.hourlyUsd !== null && info.state !== "destroyed") parts.push(formatHourlyRate(info.hourlyUsd));
   if (countdown) parts.push(countdown.text);
   const badge = projectBoxBadge(info, now);
   return {
@@ -397,7 +380,7 @@ export function boxChatChip(info: ProjectBoxInfo, now: number): { text: string; 
 }
 
 // ---------------------------------------------------------------------------
-// The "+" menu and the account pickers (§8.8, §17.16)
+// The "+" menu and the account pickers
 // ---------------------------------------------------------------------------
 
 export const BOX_MANAGED_ACCOUNTS_NOTE = "Box chats use managed accounts only";
@@ -464,7 +447,7 @@ export function boxShellRefId(box: Pick<BoxSummary, "kind" | "os">): string {
   return box.os === "win32" || box.kind === "windows" || box.kind === "windows-gpu" ? "pwsh" : "bash";
 }
 
-/** Account choices for a chat in a box: the System account is not one (spec §17.16). */
+/** Account choices for a chat in a box: the System account is not one. */
 export function boxAccountOptions<T extends { id: string }>(options: readonly T[], inBox: boolean): T[] {
   return inBox ? options.filter((option) => option.id !== SYSTEM_ACCOUNT_ID) : [...options];
 }
@@ -481,7 +464,7 @@ export function launchAccountFor(options: readonly { id: string }[], wanted: str
 }
 
 // ---------------------------------------------------------------------------
-// Temporary boxes (§13.3)
+// Temporary boxes
 // ---------------------------------------------------------------------------
 
 /**
@@ -542,7 +525,7 @@ export function temporaryBoxCard(box: BoxSummary, now: number): TemporaryBoxCard
     subtitle,
     stateText: box.state === "destroyed" && box.stateReason ? `Destroyed — ${box.stateReason}` : TEMP_STATE_TEXT[box.state],
     tone: TEMP_STATE_TONE[box.state],
-    cost: `${formatUsd(boxCostSoFar(box, now))} so far${box.hourlyUsd !== null && live ? ` · ${formatHourly(box.hourlyUsd)}` : ""}`,
+    cost: `${formatUsd(boxCostSoFar(box, now))} so far${box.hourlyUsd !== null && live ? ` · ${formatHourlyRate(box.hourlyUsd)}` : ""}`,
     countdown: live ? formatBoxCountdown(box.deadlineAt, now) : null,
     canWatch,
     canDestroy: box.state !== "destroyed" && box.state !== "destroying",
@@ -550,7 +533,7 @@ export function temporaryBoxCard(box: BoxSummary, now: number): TemporaryBoxCard
   };
 }
 
-/** The "Watch" terminal tab's title: "VM · macOS" (the kind), so several boxes' tabs tell apart. */
+/** The "Watch" terminal tab's title: "VM · <purpose>", or the kind ("VM · macOS") without one, so several boxes' tabs tell apart. */
 export function boxTerminalTitle(box: Pick<BoxSummary, "kind" | "purposeNote">): string {
   const purpose = box.purposeNote ? sanitizeApprovalLabel(box.purposeNote, 40) : "";
   return purpose ? `VM · ${purpose}` : `VM · ${BOX_KIND_LABELS[box.kind]}`;
@@ -609,7 +592,7 @@ export function parseBoxPanelHeight(raw: string | null): number | null {
 }
 
 // ---------------------------------------------------------------------------
-// Box → host config changes (§8.3)
+// Box → host config changes
 // ---------------------------------------------------------------------------
 
 /** The pending change sets of a project's box that no chat turn made (shown on the project row). */

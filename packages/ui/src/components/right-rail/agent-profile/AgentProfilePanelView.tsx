@@ -1,5 +1,5 @@
 /**
- * The Agent config page's editor as drawn (agent profile spec §7.3): the agent picker, the
+ * The Agent config page's editor as drawn: the agent picker, the
  * instructions row, the search, the kind tabs and — for the shown kind — how
  * many are on and its Add button, pinned at the top; under them the notice,
  * the files that could not be read and the shown tab's items, or, while
@@ -105,8 +105,8 @@ interface AgentProfilePanelViewProps {
 
 export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (props) => {
   const sheet = props.variant === "sheet";
-  // Only the picker's layout is kept, so a dock drag re-renders the panel
-  // when it crosses the breakpoint, never on every pixel.
+  // Only the picker's layout is kept, so a window resize re-renders the
+  // panel when its width crosses the breakpoint, never on every pixel.
   const [rootRef, measuredLayout] = useElementWidth<HTMLDivElement, "segmented" | "dropdown">(agentPickerLayout);
   const pickerLayout = measuredLayout ?? agentPickerLayout(null);
   const label = AGENT_PROFILE_AGENT_LABELS[props.agent];
@@ -151,7 +151,7 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
             <RailSearchInput
               value={props.query}
               onChange={props.onQueryChange}
-              // Short, so the narrowest dock never clips it; the name says whose.
+              // Short, so the narrowest panel never clips it; the name says whose.
               placeholder="Search config…"
               label={`Search ${label}'s config`}
             />

@@ -1,20 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 import { WorkflowStateStore } from "./state-store.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
-async function scratch(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "orquester-wf-state-"));
-  roots.push(root);
-  return root;
-}
+import { scratch } from "./testing/scratch.ts";
 
 function quietLogger() {
   const lines: string[] = [];
@@ -24,7 +13,7 @@ function quietLogger() {
 const cooldown = { until: "2026-09-28T13:00:00.000Z", reason: "usage_limit" as const, setAt: "2026-09-28T12:00:00.000Z" };
 
 test("a missing file loads empty, silently; updates persist atomically at 0600", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orquester-wf-state-");
   const path = join(dir, "daemon", "workflow-state.json");
   const { lines, logger } = quietLogger();
   const store = new WorkflowStateStore({ path, logger });
@@ -43,7 +32,7 @@ test("a missing file loads empty, silently; updates persist atomically at 0600",
 });
 
 test("a corrupt file starts empty, is moved aside and logged — never thrown", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orquester-wf-state-");
   const path = join(dir, "workflow-state.json");
   await writeFile(path, "{ nope", "utf8");
   const { lines, logger } = quietLogger();
@@ -58,7 +47,7 @@ test("a corrupt file starts empty, is moved aside and logged — never thrown", 
 });
 
 test("bad entries are dropped by the tolerant parse, good ones kept", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orquester-wf-state-");
   const path = join(dir, "workflow-state.json");
   await writeFile(path, JSON.stringify({ version: 1, cooldowns: { "claude:a": cooldown, "claude:b": { until: "soon" } }, schedules: [] }), "utf8");
   const store = new WorkflowStateStore({ path, logger: quietLogger().logger });
@@ -68,7 +57,7 @@ test("bad entries are dropped by the tolerant parse, good ones kept", async () =
 });
 
 test("an unreadable path starts empty and logs", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orquester-wf-state-");
   const { lines, logger } = quietLogger();
   const store = new WorkflowStateStore({ path: dir /* a directory: EISDIR */, logger });
   await store.load();
@@ -77,7 +66,7 @@ test("an unreadable path starts empty and logs", async () => {
 });
 
 test("concurrent updates are immediately visible and all become durable", async () => {
-  const path = join(await scratch(), "state.json");
+  const path = join(await scratch("orquester-wf-state-"), "state.json");
   const store = new WorkflowStateStore({ path });
   const writes = [1, 2, 3, 4].map((n) => store.update((draft) => void (draft.cooldowns[`claude:${n}`] = cooldown)));
   assert.deepEqual(Object.keys(store.get().cooldowns), ["claude:1", "claude:2", "claude:3", "claude:4"]);
@@ -88,7 +77,7 @@ test("concurrent updates are immediately visible and all become durable", async 
 });
 
 test("a throwing mutator changes nothing; a failed write retains changes for the next write", async () => {
-  const parent = join(await scratch(), "blocked");
+  const parent = join(await scratch("orquester-wf-state-"), "blocked");
   await writeFile(parent, "obstruction");
   const path = join(parent, "state.json");
   const store = new WorkflowStateStore({ path, logger: quietLogger().logger });

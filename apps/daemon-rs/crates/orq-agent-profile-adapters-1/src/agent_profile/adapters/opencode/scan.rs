@@ -6,7 +6,7 @@
 //!   `~/.agents`. A skill is known by its frontmatter `name`, not its folder.
 //! - commands: `{command,commands}/**/*.md` (dot files included); the name is the path under that folder without `.md` (`git/pr`).
 //! - plugin files: `{plugin,plugins}/*.{js,ts}` (dot files included).
-use orq_agent_profile_infra_2::agent_profile::infra::{Frontmatter, FrontmatterYamlOptions, MarkdownDocument, SKILL_FILE, parse_markdown_document};
+use orq_agent_profile_infra_2::agent_profile::infra::{Frontmatter, FrontmatterYamlOptions, MarkdownDocument, SKILL_FILE, frontmatter_description, parse_markdown_document};
 use rt::fs::{self, Dirent};
 use rt::{LocalBoxFuture, path, str16};
 use std::collections::HashSet;
@@ -133,12 +133,6 @@ async fn walk(root: &str, dot: bool, max_depth: usize, accept: &dyn Fn(&str) -> 
     walk.found
 }
 
-/// The frontmatter's `description`, trimmed, when it is a non-empty string.
-fn description_of(frontmatter: &Frontmatter) -> Option<String> {
-    let value = str16::trim(frontmatter.get("description")?.as_str()?);
-    (!value.is_empty()).then(|| value.to_owned())
-}
-
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct FoundSkill {
     /// The frontmatter `name` (OpenCode's key), else the folder name.
@@ -184,7 +178,7 @@ pub async fn find_skills(root: &str, dot: bool) -> Vec<FoundSkill> {
                     named: name.is_some(),
                     name: name.unwrap_or(base.name),
                     text,
-                    description: description_of(&doc.frontmatter),
+                    description: frontmatter_description(&doc.frontmatter),
                     frontmatter: doc.frontmatter,
                     body: doc.body,
                     ..base
@@ -228,7 +222,7 @@ pub async fn find_commands(root: &str) -> Vec<FoundCommand> {
             Ok(doc) => FoundCommand {
                 invoked_as: doc.frontmatter.get("name").and_then(|own| own.as_str()).filter(|own| *own != base.name).map(str::to_owned),
                 text,
-                description: description_of(&doc.frontmatter),
+                description: frontmatter_description(&doc.frontmatter),
                 frontmatter: doc.frontmatter,
                 body: doc.body,
                 ..base

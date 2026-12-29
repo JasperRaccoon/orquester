@@ -19,21 +19,17 @@ pub struct SseFrame {
 }
 
 /// Incremental SSE parser. Feed decoded text; get back the frames it completed. Carries a remainder across chunk boundaries and tolerates
-/// `\r\n`, a UTF-8 BOM and `:`-comment keep-alives.
+/// `\r\n` and `:`-comment keep-alives; the decoder that feeds it drops the stream's BOM.
 #[derive(Default)]
 struct SseParser {
     remainder: String,
     event: Option<String>,
     id: Option<String>,
     data: Vec<String>,
-    /// A BOM is only a BOM at the very start of the STREAM: a later payload may legitimately start with U+FEFF.
-    saw_first_chunk: bool,
 }
 
 impl SseParser {
     fn push(&mut self, chunk: &str) -> Vec<SseFrame> {
-        let chunk = if self.saw_first_chunk { chunk } else { chunk.strip_prefix('\u{FEFF}').unwrap_or(chunk) };
-        self.saw_first_chunk = true;
         self.remainder.push_str(chunk);
         let text = std::mem::take(&mut self.remainder);
         let mut frames = vec![];

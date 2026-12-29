@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 162-194, 1211-1553): what only the transcript knows of a goal (goals
-//! §6.1.4-5), and the throttled progress.
+//! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 162-194, 1211-1553): what only the transcript knows of a goal,
+//! and the throttled progress.
 use super::ClaudeSession;
 use super::state::TranscriptWalk;
 use orq_adapter_claude_2::agent_host::adapters::claude::goal::{ClaudeTranscriptGoal, transcript_goal_from_last_row};
@@ -14,11 +14,11 @@ use serde_json::json;
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// One incremental read of the CLI's transcript for `goal_status` rows, or one set-point jump (goals §6.1.4). Local-file work of a turn's worth
+/// One incremental read of the CLI's transcript for `goal_status` rows, or one set-point jump. Local-file work of a turn's worth
 /// of bytes; past this a stuck mount is given up on, like a background shell's tail.
 const GOAL_TRANSCRIPT_READ_DEADLINE_MS: i64 = 5_000;
 
-/// The resume scan reads a WHOLE transcript for its last `goal_status` row (goals §6.1.5), tens of megabytes on a long thread, so it gets longer.
+/// The resume scan reads a WHOLE transcript for its last `goal_status` row, tens of megabytes on a long thread, so it gets longer.
 const GOAL_TRANSCRIPT_SCAN_DEADLINE_MS: i64 = 30_000;
 
 /// How long a stop waits for goal reads already in flight before `session.exited` goes out. A read that met the goal just before a stop would
@@ -29,7 +29,7 @@ const GOAL_WORK_SETTLE_DEADLINE_MS: i64 = 5_000;
 /// end).
 ///
 /// The CLI writes a goal's met / impossible `goal_status` row only to its transcript, and an SDK session does NOT flush the transcript before
-/// `result`: the hard flush is gated on `CLAUDE_CODE_EAGER_FLUSH` / `CLAUDE_CODE_IS_COWORK` (never set here: the chat spec keeps the Claude env to
+/// `result`: the hard flush is gated on `CLAUDE_CODE_EAGER_FLUSH` / `CLAUDE_CODE_IS_COWORK` (never set here: chats keep the Claude env to
 /// `CLAUDE_CONFIG_DIR`), and the row is queued for the store's 100 ms write timer (2.1.280). Read at `result` alone, the verdict was missed and
 /// the goal read "active" until the next turn ended.
 const GOAL_VERDICT_REREAD_DELAYS_MS: [i64; 2] = [300, 1_200];
@@ -62,7 +62,7 @@ impl ClaudeSession {
     }
 
     /// `--resume` re-arms whatever goal the transcript's last `goal_status` row left running, and says nothing about it: compare that with the
-    /// thread's goal once, now (goals §6.1.5). A new CLI session holds no goal at all, so a thread goal that a fresh start meets (a rewind to the
+    /// thread's goal once, now. A new CLI session holds no goal at all, so a thread goal that a fresh start meets (a rewind to the
     /// very start, a lost cursor) is over.
     pub(super) fn reconcile_goal_on_start(self: &Rc<Self>) {
         if !self.started_from_cursor {
@@ -106,8 +106,8 @@ impl ClaudeSession {
         });
     }
 
-    /// Read what the transcript gained since the last read, after a `result` (`at_turn_end`) or an `active_goal: null`, while a goal is running
-    /// (goals §6.1.4, §6.1.6). Whether background work was live, and which goal run this is, are taken NOW: by the time the read lands a task may
+    /// Read what the transcript gained since the last read, after a `result` (`at_turn_end`) or an `active_goal: null`, while a goal is running.
+    /// Whether background work was live, and which goal run this is, are taken NOW: by the time the read lands a task may
     /// have finished and the next goal may have been set.
     pub(super) fn check_goal_transcript(self: &Rc<Self>, input: GoalTranscriptCheck) {
         // A new walk reads on from where the last one stopped, so it supersedes a re-read still pending for an earlier turn end.
@@ -128,9 +128,8 @@ impl ClaudeSession {
         });
     }
 
-    /// Walks run ONE at a time, in the order they were asked for. A walk queues its next chunk only once its current one has landed, so two turn
-    /// ends close together used to interleave on the goal chain (the first walk's next chunk behind the second walk's first), and a row one walk
-    /// read was stamped with the OTHER turn's id, and the older walk's final phase could land after the newer one's.
+    /// Walks run ONE at a time, in the order they were asked for: interleaved chunks on the goal chain would stamp a row with another turn's id
+    /// and let an older walk's final phase land after a newer one's.
     fn queue_transcript_walk(self: &Rc<Self>, walk: TranscriptWalk) {
         let walk = Rc::new(walk);
         if self.transcript_walking.replace(true) {
@@ -157,8 +156,8 @@ impl ClaudeSession {
         !self.closed.get() && walk.epoch == self.normalizer.goal_epoch() && self.has_unfinished_goal()
     }
 
-    /// Read the transcript again after the next of [`GOAL_VERDICT_REREAD_DELAYS_MS`], for a verdict the CLI had not written yet when `walk` looked
-    /// (goals §6.1.4). Bounded, and only while it can still come ([`Self::verdict_may_come`]) and the turn end evaluated at all. The walk the
+    /// Read the transcript again after the next of [`GOAL_VERDICT_REREAD_DELAYS_MS`], for a verdict the CLI had not written yet when `walk` looked.
+    /// Bounded, and only while it can still come ([`Self::verdict_may_come`]) and the turn end evaluated at all. The walk the
     /// re-read queues is stamped with the turn that ended, judges no phase (the turn end already did), and goes through the same serialised walks.
     fn schedule_verdict_reread(&self, walk: &TranscriptWalk) {
         let Some(delay) = GOAL_VERDICT_REREAD_DELAYS_MS.get(walk.reread) else { return };
@@ -183,7 +182,7 @@ impl ClaudeSession {
         }
     }
 
-    /// One chunk of a transcript walk (goals §6.1.4): one `read_new`, its position committed and its rows applied together, and the next chunk
+    /// One chunk of a transcript walk: one `read_new`, its position committed and its rows applied together, and the next chunk
     /// queued behind it while the transcript has more. Each chunk is its own bounded step, so a delta too big for one deadline still finishes. The
     /// turn-end phase is judged once, after the last chunk: "still unmet" needs every row. A goal (re)started meanwhile ends the walk (its epoch
     /// moved), and so does a chunk that could not be read: the next turn end reads on from the last position committed.
@@ -241,7 +240,7 @@ impl ClaudeSession {
         });
     }
 
-    /// A goal (re)started: judge it by rows written from here on (goals §6.1.4).
+    /// A goal (re)started: judge it by rows written from here on.
     pub(super) fn mark_goal_set_point(self: &Rc<Self>) {
         let Some(session_id) = self.transcript_session_id().filter(|_| !self.closed.get()) else { return };
         let transcript = self.goal_transcript.clone();
@@ -256,7 +255,7 @@ impl ClaudeSession {
 
     /// One piece of goal transcript work, after every piece before it, and never before the caller is done with the frame at hand. The read is
     /// bounded; the normaliser is only touched once it has landed, so a read that outlived its deadline changes nothing (and moves no read
-    /// position: `abandon_pending`). A failure is a debug line, never an error (§6.1.4).
+    /// position: `abandon_pending`). A failure is a debug line, never an error.
     fn queue_goal_work<T, F, R, A, S>(self: &Rc<Self>, work: GoalWork<R, A, S>)
     where
         T: Clone + 'static,

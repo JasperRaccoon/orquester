@@ -1,5 +1,5 @@
 /**
- * Desktop tabs in the app store (spec §10.1, §10.6): the `desktop` channel's
+ * Desktop tabs in the app store: the `desktop` channel's
  * events, the launch actions and the close flow, run on the actual store with
  * a stub API client.
  */
@@ -7,30 +7,13 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
-import { DESKTOP_CHANNEL, type DesktopAppSummary, type DesktopSummary } from "@orquester/api";
+import { DESKTOP_CHANNEL, type DesktopAppSummary } from "@orquester/api";
 
 import { ApiError, type ApiClient } from "../lib/api-client.ts";
+import { desktop } from "../lib/desktops/fixtures.test-helpers.ts";
 import { useAppStore } from "./app.ts";
 
 const P = "/w/acme/app";
-
-function desktop(overrides: Partial<DesktopSummary> & { id: string }): DesktopSummary {
-  return {
-    projectPath: P,
-    title: `Desktop ${overrides.id}`,
-    order: 0,
-    createdAt: "2026-09-30T10:00:00.000Z",
-    display: 10,
-    size: { width: 1280, height: 800 },
-    renderThreads: 4,
-    status: "running",
-    audio: "available",
-    apps: [],
-    windows: [],
-    activeWindowId: null,
-    ...overrides
-  };
-}
 
 function app(id: string, status: DesktopAppSummary["status"]): DesktopAppSummary {
   return {
@@ -111,11 +94,14 @@ describe("desktop channel events", () => {
   });
 
   it("malformed payloads never reach state", () => {
+    const desktops = [desktop({ id: "d1" })];
+    useAppStore.setState({ desktops });
     store().applyEvent(event("desktop.created", { id: "d1" }));
     store().applyEvent(event("desktop.updated", "nope"));
     store().applyEvent(event("desktop.closed", { id: 5 }));
     store().applyEvent(event("desktop.windows", { desktopId: "d1", windows: "x" }));
-    assert.deepEqual(store().desktops, []);
+    assert.equal(store().desktops, desktops, "the list itself is untouched");
+    assert.deepEqual(desktops, [desktop({ id: "d1" })]);
   });
 
   it("desktop.windows patches that desktop's windows and active window", () => {

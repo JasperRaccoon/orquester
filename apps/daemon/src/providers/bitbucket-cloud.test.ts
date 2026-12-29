@@ -113,7 +113,7 @@ test("SSH key uploads distinguish duplicate keys from authentication and upstrea
   }
 });
 
-test("pagination follows a next link only on the API's own origin; credentials never go elsewhere (S-M4)", async (t) => {
+test("pagination follows a next link only on the API's own origin; credentials never go elsewhere", async (t) => {
   const seen: Array<{ url: string; auth: string | null }> = [];
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);

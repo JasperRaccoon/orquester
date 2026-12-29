@@ -1,6 +1,6 @@
 /**
  * Agent isolation — runtime settings carried over from an agent's GLOBAL
- * config into a profile chat (spec §6.0).
+ * config into a profile chat.
  *
  * Each filter takes the agent's parsed global config and answers a deep copy
  * with the "item" sections removed: what reaches the model's context
@@ -20,11 +20,9 @@
  * type.
  */
 
-type Doc = Record<string, unknown>;
+import { isTable } from "../agent-profile/adapters/grok/toml-patch.ts";
 
-function isPlainObject(value: unknown): value is Doc {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
-}
+type Doc = Record<string, unknown>;
 
 /** A deep copy of `doc` without the top-level `drop` keys. */
 function without(doc: Doc, drop: ReadonlySet<string>): Doc {
@@ -89,7 +87,7 @@ const CLAUDE_DROPPED = new Set(Object.keys(CLAUDE_DROPPED_SETTINGS));
 export function claudeRuntimeSettings(settings: Readonly<Doc>): Doc {
   const out = without(settings, CLAUDE_DROPPED);
   if (Array.isArray(out.deniedMcpServers)) {
-    const kept = out.deniedMcpServers.filter((entry) => !(isPlainObject(entry) && "serverName" in entry));
+    const kept = out.deniedMcpServers.filter((entry) => !(isTable(entry) && "serverName" in entry));
     if (kept.length > 0) {
       out.deniedMcpServers = kept;
     } else {
@@ -122,7 +120,7 @@ const CODEX_DROPPED_CONFIG: Readonly<Record<string, string>> = {
   developer_instructions: "instructions",
   model_instructions_file: "instructions",
   experimental_instructions_file: "instructions",
-  sqlite_home: "would point the profile home at the account's state DBs (spec §6.2: never)"
+  sqlite_home: "would point the profile home at the account's state DBs"
 };
 
 const CODEX_DROPPED = new Set(Object.keys(CODEX_DROPPED_CONFIG));
@@ -131,10 +129,10 @@ function codexLayer(config: Readonly<Doc>): Doc {
   const out = without(config, CODEX_DROPPED);
   // `[agents]` holds runtime limits (`max_threads`, …) as values and custom
   // agent roles as sub-tables (`[agents.<role>]`): the roles are items.
-  if (isPlainObject(out.agents)) {
+  if (isTable(out.agents)) {
     const agents: Doc = {};
     for (const [key, value] of Object.entries(out.agents)) {
-      if (!isPlainObject(value)) {
+      if (!isTable(value)) {
         agents[key] = value;
       }
     }
@@ -146,10 +144,10 @@ function codexLayer(config: Readonly<Doc>): Doc {
 /** The global Codex `config.toml` (parsed) minus {@link CODEX_DROPPED_CONFIG}, `[agents.<role>]` tables, and the same inside every `[profiles.<name>]`. */
 export function codexRuntimeConfig(config: Readonly<Doc>): Doc {
   const out = codexLayer(config);
-  if (isPlainObject(out.profiles)) {
+  if (isTable(out.profiles)) {
     const profiles: Doc = {};
     for (const [name, profile] of Object.entries(out.profiles)) {
-      profiles[name] = isPlainObject(profile) ? codexLayer(profile) : profile;
+      profiles[name] = isTable(profile) ? codexLayer(profile) : profile;
     }
     out.profiles = profiles;
   }

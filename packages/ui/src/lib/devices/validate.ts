@@ -41,10 +41,7 @@ import {
   type DeviceSetupStep
 } from "@orquester/api";
 import { readDevicesSettings } from "@orquester/config";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+import { isRecord } from "../json-record";
 
 const str = (value: unknown): value is string => typeof value === "string";
 const num = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -298,7 +295,6 @@ export function sanitizeDevicesState(value: unknown): DevicesStateResponse | nul
   };
 }
 
-/** `{hosts}` (a route answer or a `devices.hosts` event). */
 /** A lease's port forwards (`deviceRoutes.forwards` answers); null when the answer is no list. */
 export function sanitizeForwardsResponse(value: unknown): DevicePortForward[] | null {
   if (!isRecord(value)) return null;
@@ -308,6 +304,7 @@ export function sanitizeForwardsResponse(value: unknown): DevicePortForward[] | 
   );
 }
 
+/** `{hosts}` (a route answer or a `devices.hosts` event). */
 export function sanitizeHostsPayload(value: unknown): DeviceHostSummary[] | null {
   return isRecord(value) ? listOf(value.hosts, sanitizeDeviceHost) : null;
 }

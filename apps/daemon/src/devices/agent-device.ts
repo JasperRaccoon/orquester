@@ -1,5 +1,5 @@
 /**
- * Callstack's `agent-device` CLI, run by the daemon for one leased device (devices spec §4, §9).
+ * Callstack's `agent-device` CLI, run by the daemon for one leased device.
  *
  * Every call is `<command> <args…> --config <host config> --session orq-<hash> --platform …
  * --udid|--serial <device> --json <agent-device command> <its args>`:
@@ -21,6 +21,7 @@ import { closeSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { headChars } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import { DeviceError, type DeviceErrorCodeOrGeneric } from "./errors.ts";
@@ -39,8 +40,6 @@ export interface AgentDeviceResult {
   stderr: string;
   /** The parsed `--json` output, when the command printed one. */
   json?: unknown;
-  /** An output stream hit its cap (the rest was dropped). */
-  truncated?: boolean;
 }
 
 interface AgentDeviceRunOptions {
@@ -55,8 +54,6 @@ interface AgentDeviceRunOptions {
 export interface AgentDeviceClient {
   /** Run `agent-device <command> …args` for the target's device. Rejects only when it could not run (missing, timeout, abort). */
   run(target: AgentDeviceTarget, command: string, args: readonly string[], options: AgentDeviceRunOptions): Promise<AgentDeviceResult>;
-  /** Warm up a freshly ready host (iOS: build the XCTest runner) so the first snapshot is fast. */
-  prepare?(host: DeviceHost, signal: AbortSignal): Promise<void>;
 }
 
 interface AgentDeviceDeps {
@@ -190,32 +187,32 @@ function batchStepData(data: Record<string, unknown>): Record<string, unknown> {
   return inner && typeof inner === "object" ? (inner as Record<string, unknown>) : (first as Record<string, unknown>);
 }
 
-function classify(cliCode: string | null, reason: string | null, message: string, hint: string | null): AgentDeviceError {
+function classify(cliCode: string | null, reason: string | null, message: string, hint: string | null): DeviceError {
   const withHint = hint ? `${message} (${hint})` : message;
   if ((reason !== null && STALE_REF_REASONS.has(reason)) || cliCode === "ELEMENT_NOT_FOUND" || /\bref @?e\d+\b.*(expired|needs a complete snapshot|not found)/i.test(message)) {
-    return new AgentDeviceError("INVALID_ARGUMENT", `${message}. Take a new snapshot (device_action {action:"snapshot"}) and use its refs.`, cliCode, reason);
+    return new DeviceError("INVALID_ARGUMENT", `${message}. Take a new snapshot (device_action {action:"snapshot"}) and use its refs.`);
   }
   switch (cliCode) {
     case "SESSION_NOT_FOUND":
-      return new AgentDeviceError("UNAVAILABLE", `${message} Open an app with device_action {action:"open_app"} first.`, cliCode, reason);
+      return new DeviceError("UNAVAILABLE", `${message} Open an app with device_action {action:"open_app"} first.`);
     case "INVALID_ARGS":
     case "UNSUPPORTED_OPERATION":
     case "UNSUPPORTED_PLATFORM":
-      return new AgentDeviceError("INVALID_ARGUMENT", withHint, cliCode, reason);
+      return new DeviceError("INVALID_ARGUMENT", withHint);
     case "DEVICE_NOT_FOUND":
-      return new AgentDeviceError("DEVICE_LOST", `The device is gone (${message}). Call open_device again.`, cliCode, reason);
+      return new DeviceError("DEVICE_LOST", `The device is gone (${message}). Call open_device again.`);
     case "DEVICE_IN_USE":
-      return new AgentDeviceError("DEVICE_BUSY", withHint, cliCode, reason);
+      return new DeviceError("DEVICE_BUSY", withHint);
     case "UNAUTHORIZED":
     case "ECONNREFUSED":
-      return new AgentDeviceError("UNAVAILABLE", "The device host's automation service is not answering. Try again shortly, or ask the owner to check Settings → Devices.", cliCode, reason);
+      return new DeviceError("UNAVAILABLE", "The device host's automation service is not answering. Try again shortly, or ask the owner to check Settings → Devices.");
     default:
-      return new AgentDeviceError("UNAVAILABLE", withHint, cliCode, reason);
+      return new DeviceError("UNAVAILABLE", withHint);
   }
 }
 
 function clip(text: string, max = 600): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return text.length > max ? `${headChars(text, max - 1)}…` : text;
 }
 
 /** How to run the CLI for a host: its own command, else the toolchain's pinned install under this Node. */
@@ -298,7 +295,6 @@ function runProcess(executable: string, argv: readonly string[], env: Record<str
     const err: Buffer[] = [];
     let outBytes = 0;
     let errBytes = 0;
-    let truncated = false;
     let settled = false;
     let failure: DeviceError | null = null;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -314,13 +310,14 @@ function runProcess(executable: string, argv: readonly string[], env: Record<str
     timer.unref?.();
     const onAbort = () => stop(new DeviceError("CANCELLED", "The request was cancelled."));
     options.signal.addEventListener("abort", onAbort, { once: true });
-    child.stdout!.on("data", (chunk: Buffer) => {
-      if (outBytes >= STDOUT_CAP) return void (truncated = true);
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (outBytes >= STDOUT_CAP) return;
       out.push(chunk.subarray(0, STDOUT_CAP - outBytes));
       outBytes += Math.min(chunk.length, STDOUT_CAP - outBytes);
     });
-    child.stderr!.on("data", (chunk: Buffer) => {
-      if (errBytes >= STDERR_CAP) return void (truncated = true);
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (errBytes >= STDERR_CAP) return;
       err.push(chunk.subarray(0, STDERR_CAP - errBytes));
       errBytes += Math.min(chunk.length, STDERR_CAP - errBytes);
     });
@@ -332,7 +329,7 @@ function runProcess(executable: string, argv: readonly string[], env: Record<str
       options.signal.removeEventListener("abort", onAbort);
       if (failure) return reject(failure);
       const stdout = Buffer.concat(out).toString("utf8");
-      resolve({ exitCode, stdout, stderr: Buffer.concat(err).toString("utf8"), json: parseAgentDeviceJson(stdout), ...(truncated ? { truncated: true } : {}) });
+      resolve({ exitCode, stdout, stderr: Buffer.concat(err).toString("utf8"), json: parseAgentDeviceJson(stdout) });
     };
     child.once("error", (error: NodeJS.ErrnoException) => {
       if (settled) return;

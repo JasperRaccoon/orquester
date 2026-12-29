@@ -1,18 +1,8 @@
 /**
- * Settings → Devices (devices spec §10.5): the "Device simulators" plugin's own page.
+ * Settings → Devices: the "Device simulators" plugin's own page.
  *
- * - **Simulator access**: the same per-machine permission as Settings → Machines.
- * - **Device hosts**: every host — this one, the owner's machines, rented ones — with its state,
- *   platforms, capacity (and what it was measured from), its place in placement and the problems
- *   its probes found with their fixes.
- * - **Android on this host**: the readiness checklist with Install all / Repair and per-item fixes,
- *   the live setup job (steps, percent, log line), the SDK licence notice, profiles, capacity.
- * - **iPhone & iPad (Mac hosts)**: the box provider (Blacksmith, set up in the Ephemeral AI VMs
- *   plugin), size with its price, lifetime, idle teardown, renting without asking with a monthly
- *   cap, profiles, and the Mac hosts running now with their cost and Destroy.
- * - **Agents**: the toolset, following the agent, lease idle time and devices per chat.
- * - **Tools**: the pinned tools' installed versions.
- * - **Fleet (preview)**: the phase 2 pool settings, collapsed.
+ * Every section saves through the daemon; machine permissions are the same ones as Settings →
+ * Machines, and the pool settings sit collapsed under Fleet.
  *
  * Device settings use `updateDevicesSettings` and machine permissions use `updateMachine`.
  * Only the control being saved is disabled until the daemon answers.
@@ -54,16 +44,18 @@ import {
 } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { formatHourlyRate } from "../../lib/boxes/format";
 import { useBoxesEnabled, useNow, useOpenBoxesSettings } from "../../lib/boxes/hooks";
 import { loadBoxOffers, loadBoxProviders, useBoxProviders } from "../../lib/boxes/store";
 import { useDeviceHosts, useDevicesEnabled, useDevicesLoaded, useDevicesSettings, useDevicesState, useDeviceSetupJob } from "../../lib/devices/hooks";
 import { loadDevices, startDeviceSetup, updateDevicesSettings } from "../../lib/devices/store";
+import { isComposingKey } from "../../lib/ime";
 import { useSettingsMachines } from "../../lib/machines/hooks";
 import { updateMachine } from "../../lib/machines/store";
 import { useAppStore } from "../../store/app";
-import { ActivityPulse, Button, ConfirmDialog, Input } from "../ui";
+import { PLACEMENT_LABELS } from "../devices-fleet/fleet.logic";
+import { ActivityPulse, Button, ConfirmDialog, Input, Segmented } from "../ui";
 import {
   deviceHostRows,
   fixLabel,
@@ -74,7 +66,6 @@ import {
   ownMacHosts,
   parseSettingNumber,
   PLACEMENT_HINTS,
-  PLACEMENT_LABELS,
   profilesPatch,
   READINESS_BADGE,
   readinessSummary,
@@ -89,7 +80,6 @@ import {
   EmptyState,
   Notice,
   RowsSkeleton,
-  SegmentedControl,
   SelectField,
   SettingRow,
   SettingsFold,
@@ -139,7 +129,7 @@ const NumberField: React.FC<{
       return;
     }
     setError(null);
-    if (parsed.value !== value) ctx.save(id, patch(parsed.value)).catch((err) => setError(boxesErrorText(err)));
+    if (parsed.value !== value) ctx.save(id, patch(parsed.value)).catch((err) => setError(errorText(err)));
   };
   const busy = ctx.saving === id;
   return (
@@ -161,6 +151,7 @@ const NumberField: React.FC<{
           }}
           onBlur={commit}
           onKeyDown={(event) => {
+            if (isComposingKey(event)) return;
             if (event.key === "Enter") commit();
             if (event.key === "Escape") {
               editing.current = false;
@@ -181,23 +172,25 @@ const NumberField: React.FC<{
   );
 };
 
-/** A nullable text setting (blank: none), saved on blur or Enter. */
+/** A text setting saved on blur or Enter; blank means none or, when `required`, puts the saved value back. */
 const TextField: React.FC<{
   id: string;
   label: string;
   value: string | null;
   placeholder: string;
+  required?: boolean;
   disabled?: boolean;
   ctx: SaveContext;
   patch: (value: string | null) => DevicesSettingsPatch;
-}> = ({ id, label, value, placeholder, disabled, ctx, patch }) => {
+}> = ({ id, label, value, placeholder, required, disabled, ctx, patch }) => {
   const [text, setText] = React.useState(value ?? "");
   const [error, setError] = React.useState<string | null>(null);
   React.useEffect(() => setText(value ?? ""), [value]);
   const commit = () => {
     const next = nullableText(text);
     setError(null);
-    if (next !== value) ctx.save(id, patch(next)).catch((err) => setError(boxesErrorText(err)));
+    if (next === null && required) setText(value ?? "");
+    else if (next !== value) ctx.save(id, patch(next)).catch((err) => setError(errorText(err)));
   };
   return (
     <div className="flex min-w-0 flex-col items-end gap-1">
@@ -211,7 +204,7 @@ const TextField: React.FC<{
         onChange={(event) => setText(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
-          if (event.key === "Enter") commit();
+          if (event.key === "Enter" && !isComposingKey(event)) commit();
         }}
       />
       {error && (
@@ -514,7 +507,7 @@ const AndroidSection: React.FC<{ settings: DevicesSettingsValue; host: DeviceHos
     setStarting(true);
     setError(null);
     void startDeviceSetup(api, "android", actions)
-      .catch((err) => setError(boxesErrorText(err)))
+      .catch((err) => setError(errorText(err)))
       .finally(() => setStarting(false));
   };
   const busy = starting || jobRunning;
@@ -689,7 +682,7 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
     setSettingUp(true);
     setError(null);
     void startDeviceSetup(api, "ios", [actionId], hostId)
-      .catch((err) => setError(boxesErrorText(err)))
+      .catch((err) => setError(errorText(err)))
       .finally(() => setSettingUp(false));
   };
 
@@ -702,7 +695,9 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
     const controller = new AbortController();
     void loadBoxOffers(api, providerId, "macos", { signal: controller.signal })
       .then((offers) => setSizes(offers.sizes))
-      .catch(() => setSizes(null));
+      .catch(() => {
+        if (!controller.signal.aborted) setSizes(null);
+      });
     return () => controller.abort();
   }, [api, providerReady, providerId]);
 
@@ -715,7 +710,7 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
     setError(null);
     void api
       .destroyDeviceHost(host.id)
-      .catch((err) => setError(boxesErrorText(err)))
+      .catch((err) => setError(errorText(err)))
       .finally(() => setDestroying(null));
   };
   const enabled = ios.enabled;
@@ -789,6 +784,7 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
                 label="Mac host size"
                 value={ios.size}
                 placeholder="blacksmith-6vcpu-macos-26"
+                required
                 disabled={rentDisabled}
                 ctx={ctx}
                 patch={(value) => ({ ios: { size: value ?? ios.size } })}
@@ -849,7 +845,7 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
       {(enabled || running.length > 0) &&
         (running.length === 0 ? (
           providerReady ? (
-            <EmptyState icon={<Apple size={22} />} title="No Mac host running" description={noMacHostText(hourly).replace(/^No Mac host running — /, "")} className="py-5" />
+            <EmptyState icon={<Apple size={22} />} title="No Mac host running" description={noMacHostText(hourly)} className="py-5" />
           ) : null
         ) : (
           running.map((host) => <MacHostRow key={host.id} host={host} now={now} destroying={destroying === host.id} onDestroy={setDestroyTarget} />)
@@ -979,8 +975,9 @@ const FleetSection: React.FC<{ settings: DevicesSettingsValue; ctx: SaveContext 
           />
         )}
         <SettingRow label="Placement" description={PLACEMENT_HINTS[pool.placement]} save={placementSave.state} stacked>
-          <SegmentedControl<DevicePlacementMode>
-            ariaLabel="Placement"
+          <Segmented<DevicePlacementMode>
+            wrap
+            label="Placement"
             value={pool.placement}
             options={DEVICE_PLACEMENT_MODES.map((mode) => ({ value: mode, label: PLACEMENT_LABELS[mode] }))}
             onChange={(mode) => placementSave.run(() => ctx.save("pool.placement", { pool: { placement: mode } }))}
@@ -1112,7 +1109,7 @@ export const DevicesSettings: React.FC = () => {
   const [saving, setSaving] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    if (enabled && api && !loaded) void loadDevices(api).catch((err) => setError(boxesErrorText(err)));
+    if (enabled && api && !loaded) void loadDevices(api).catch((err) => setError(errorText(err)));
   }, [enabled, api, loaded]);
 
   const ctx = React.useMemo<SaveContext>(

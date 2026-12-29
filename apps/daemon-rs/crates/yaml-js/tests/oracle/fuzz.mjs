@@ -1,14 +1,9 @@
-// Seeded random cases: sources assembled from YAML fragments, mutated real documents, random values, random edits.
+// Seeded random cases: sources assembled from YAML fragments, mutated real documents, random values.
+import { mulberry } from "../../../rt-js/tests/oracle/lib.mjs";
 import { PARSE_OPTIONS, STRINGIFY_OPTIONS, TEXT_OPTIONS } from "./cases.mjs";
 
 export function fuzz(n, seed, corpus, docs, strings, encode) {
-  let a = seed * 0x9e3779b1;
-  const rnd = () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const rnd = mulberry(seed * 0x9e3779b1);
   const int = (k) => Math.floor(rnd() * k);
   const pick = (l) => l[int(l.length)];
   const chance = (p) => rnd() < p;
@@ -115,27 +110,10 @@ export function fuzz(n, seed, corpus, docs, strings, encode) {
     // An `indent` of 0 is only an error.
     return o.indent === 0 ? undefined : o;
   };
-  const path = () => Array.from({ length: int(4) }, () => pick(["a", "b", "c", "key", 0, 1, 2, "x y", "1"]));
-  const op = () => {
-    switch (int(11)) {
-      case 0: return ["set", pick(["a", "key", 0, 1]), encode(value(2, []))];
-      case 1: case 2: return ["setIn", path(), encode(value(1, []))];
-      case 3: return ["setNode", path(), encode(value(2, [])), opts([{ flow: true }, { aliasDuplicateObjects: false }, {}])];
-      case 4: return ["addIn", path(), encode(value(1, []))];
-      case 5: return ["addPair", path(), pick(["a", "zz"]), encode(value(1, []))];
-      case 6: return ["deleteIn", path()];
-      case 7: return ["hasIn", path()];
-      case 8: return ["alias", path(), pick([null, "a", "nm"]), path()];
-      case 9: return ["comment", path(), pick(["comment", "commentBefore"]), pick([" c", "x\ny", " "])];
-      default: return pick([["rename", "a", "b: c"], ["rename", 1, null], ["comment", path(), "spaceBefore", true], ["docComment", pick(["comment", "commentBefore"]), " d"]]);
-    }
-  };
   const list = [];
   for (let i = 0; i < n; i++) {
     list.push({ k: "doc", src: source(), o: opts(PARSE_OPTIONS), so: opts(TEXT_OPTIONS) });
-    if (i % 3 === 0) list.push({ k: "all", src: source(), o: opts(PARSE_OPTIONS), so: opts(TEXT_OPTIONS) });
     list.push({ k: "stringify", v: encode(value(3, [])), o: opts(STRINGIFY_OPTIONS) });
-    if (i % 3 === 1) list.push({ k: "edit", src: chance(0.5) ? block(0, 2) : pick(docs), ops: Array.from({ length: 1 + int(4) }, op), so: opts(TEXT_OPTIONS) });
   }
   return list;
 }

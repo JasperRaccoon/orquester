@@ -1,10 +1,11 @@
 /**
  * Where a new box goes: provider, size, region, image and lifetime, checked against the provider's
- * live offers (spec §8.1, §13.1). Project boxes name everything; temporary boxes may leave the
+ * live offers. Project boxes name everything; temporary boxes may leave the
  * provider, size and region to the cheapest offer.
  */
 
 import { BOX_KIND_LABELS, isBoxKind, type BoxKind, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import type { BoxProviderAdapter } from "../contracts.ts";
 import { BoxError } from "./errors.ts";
@@ -61,7 +62,7 @@ export async function resolvePlacement(settings: BoxSettings, request: Placement
     try {
       adapter = settings.adapter(providerId);
     } catch {
-      throw invalid(`No box provider "${providerId.slice(0, 64)}".`);
+      throw invalid(`No box provider "${headChars(providerId, 64)}".`);
     }
     if (!adapter.kinds.includes(kind)) throw new BoxError(400, "BOX_UNSUPPORTED", `${adapter.label} does not rent ${BOX_KIND_LABELS[kind]} boxes.`);
     if (!settings.configured(adapter.id)) throw new BoxError(409, "BOX_PROVIDER_NOT_CONFIGURED", `${adapter.label} is not connected.`);

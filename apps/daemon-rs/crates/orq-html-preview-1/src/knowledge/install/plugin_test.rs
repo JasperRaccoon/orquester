@@ -4,11 +4,12 @@
 //! remove downloads, `last_error`, its own job lane beside ts-rust's, the hourly check, and `KnowledgeRuntimePort` following it all. A fake uv/PyPI/model
 //! host stands in for the network and the children.
 use crate::plugins::plugins_service::{PLUGIN_CHECK_INTERVAL_MS, PluginsError, PluginsErrorCode, PluginsService, PluginsServiceOptions};
+use crate::plugins::plugins_service::plugins_service_test::{rm, version};
 use indexmap::IndexMap;
 use orq_agent_host_checkpoints_1::plugins::testing::{FakeRegistry, combined_registry_deps, fake_registry};
 use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::{HostLibc, TS_CHECKER_ENGINE_SPECS};
 use orq_api_5::api_pkg::{
-    PluginId, PluginInfo, PluginInstalledVersionInfo, PluginJobState, PluginPlatformSupport, PluginsResponse, SetPluginEnabledRequest, TsCheckerEngine,
+    PluginId, PluginInfo, PluginJobState, PluginPlatformSupport, PluginsResponse, SetPluginEnabledRequest, TsCheckerEngine,
 };
 use orq_config_3::config_pkg::{knowledge_runtime_dir, plugins_config_path};
 use orq_knowledge_linking_1::knowledge::install::installer::knowledge_version_dir;
@@ -19,8 +20,8 @@ use orq_knowledge_linking_1::knowledge::install::testing::{
 };
 use orq_knowledge_linking_1::knowledge::install::updater::{KnowledgeGraphUpdaterOptions, create_knowledge_graph_updater};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRuntime, KnowledgeRuntimePort, KnowledgeVectorThresholds};
-use rt::fs::{self, MkdirOptions, RmOptions};
-use rt::testing::{TempDir, temp_dir};
+use rt::fs::{self, MkdirOptions};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{Env, Result, json, path};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -57,11 +58,11 @@ async fn harness_on(platform: &str) -> Harness {
     let base_dir = dir.join("appdir");
     let workspaces = dir.join("workspaces");
     fs::mkdir(&workspaces, MkdirOptions::RECURSIVE).await.unwrap();
-    let uv = make_uv_build(dir.path(), None).await.unwrap();
+    let uv = make_uv_build(dir.path()).await.unwrap();
     let model = make_model(FakeModelOptions::default());
-    let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone(), now: None });
+    let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone() });
     let registries =
-        [TsCheckerEngine::Tsrs, TsCheckerEngine::TscRs].map(|engine| fake_registry(None, Some(TS_CHECKER_ENGINE_SPECS[engine]), None));
+        [TsCheckerEngine::Tsrs, TsCheckerEngine::TscRs].map(|engine| fake_registry(Some(TS_CHECKER_ENGINE_SPECS[engine]), None));
     let env = Env::from([("PATH".to_owned(), rt::env::get("PATH").unwrap_or_default())]);
     let updater = create_knowledge_graph_updater(KnowledgeGraphUpdaterOptions {
         deps: Some(host.deps()),
@@ -152,7 +153,7 @@ impl Harness {
         self.settle().await;
     }
     async fn on_disk(&self) -> Value {
-        read_json(&self.file).await["plugins"][ID.as_str()].clone()
+        read_json(&self.file)["plugins"][ID.as_str()].clone()
     }
     async fn versions(&self) -> Vec<String> {
         let mut names = fs::readdir(&path::join(&[&self.runtime_dir, "versions"])).await.unwrap_or_default();
@@ -197,7 +198,7 @@ impl Harness {
     /// Make `version` look installed by an Orquester build that shipped another prompt overlay; its manifest.
     async fn stale_overlay(&self, version: &str) -> String {
         let file = self.in_version(version, &["runtime.json"]);
-        let mut manifest = read_json(&file).await;
+        let mut manifest = read_json(&file);
         manifest["overlay"]["digest"] = "0".repeat(64).into();
         fs::write_file(&file, json::stringify(&manifest)).await.unwrap();
         file
@@ -206,7 +207,7 @@ impl Harness {
     /// `models/`.
     async fn old_model(&self, version: &str) {
         let file = self.in_version(version, &["runtime.json"]);
-        let mut manifest = read_json(&file).await;
+        let mut manifest = read_json(&file);
         manifest["embeddingModel"] =
             json!({ "id": "Xenova/all-MiniLM-L6-v2", "revision": "751bff37182d3f1213fa05d7196b954e230abad9", "dimensions": 384 });
         fs::write_file(&file, json::stringify(&manifest)).await.unwrap();
@@ -217,15 +218,6 @@ impl Harness {
     }
 }
 
-async fn read_json(file: &str) -> Value {
-    json::parse(&fs::read_file_to_string(file).await.unwrap()).unwrap()
-}
-async fn rm(path: &str) {
-    fs::rm(path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
-}
-fn version(installed: &Option<PluginInstalledVersionInfo>) -> Option<&str> {
-    installed.as_ref().map(|installed| installed.version.as_str())
-}
 fn error_step(info: &PluginInfo) -> Option<&str> {
     info.last_error.as_ref().map(|error| error.step.as_str())
 }
@@ -401,7 +393,7 @@ async fn an_older_overlay_is_still_a_rollback_target() {
     let plugin = h.info().await;
     assert_eq!((version(&plugin.current), version(&plugin.previous)), (Some(MYKG_PINNED_VERSION), Some(NEWER)));
     assert_eq!(plugin.skipped_version.as_deref(), Some(NEWER));
-    assert_ne!(read_json(&manifest).await["overlay"]["digest"], "0".repeat(64));
+    assert_ne!(read_json(&manifest)["overlay"]["digest"], "0".repeat(64));
 }
 
 /// an update over a current version with an older overlay keeps it as the rollback target
@@ -465,7 +457,7 @@ async fn a_failed_model_repair_is_not_retried_every_hour() {
     assert!(failed.last_error.unwrap().message.contains("does not match its sha256"));
     assert_eq!(h.active_version().as_deref(), Some(MYKG_PINNED_VERSION));
     assert_eq!(h.model_ready(), Some(false));
-    let manifest = read_json(&h.in_version(MYKG_PINNED_VERSION, &["runtime.json"])).await;
+    let manifest = read_json(&h.in_version(MYKG_PINNED_VERSION, &["runtime.json"]));
     assert_eq!(manifest["embeddingModel"]["id"], "Xenova/all-MiniLM-L6-v2", "the version was left as it was");
     assert_eq!(h.on_disk().await["lastError"]["version"], MYKG_PINNED_VERSION);
 
@@ -533,8 +525,9 @@ async fn a_failed_install_is_not_retried_by_the_hourly_check() {
     assert_eq!(h.active_version().as_deref(), Some(MYKG_PINNED_VERSION));
 
     let downloads = h.downloads();
+    let lookups = h.host.calls.borrow().json.len();
     h.hour().await;
-    assert!(!h.host.calls.borrow().json.is_empty(), "the hourly check ran");
+    assert!(h.host.calls.borrow().json.len() > lookups, "the hourly check ran");
     assert_eq!(h.downloads(), downloads, "it did not download the failed release again");
     assert_eq!(error_step(&h.info().await), Some("overlay"), "its error stays");
 

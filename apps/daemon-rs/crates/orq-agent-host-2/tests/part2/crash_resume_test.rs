@@ -1,19 +1,20 @@
 //! Port of apps/daemon/src/agent-host/orchestration/crash-resume.test.ts
 //!
-//! Crash-safe resume (§3.3), headlessly. A "crash" is a host stopped with no teardown (`TestHost::stop`: the adapters close, nothing settles the
+//! Crash-safe resume, headlessly. A "crash" is a host stopped with no teardown (`TestHost::stop`: the adapters close, nothing settles the
 //! turn), what an OOM kill, an uncaught error or a killed tmux session leaves: a head that still reads running. The next host resumes such a turn
 //! exactly as it continues a deploy's handover (the same opt-in, cursor and closed-tab rules), says so in the chat, and counts: a turn that keeps
 //! taking the host down is resumed at most twice in a row, never in a loop.
-use crate::support::{activities, adapter_from, command, domain_event, head_of, ingest, runtime_event, sends_of, text};
+use crate::support::{activities, adapter_from, command, ingest, runtime_event, sends_of, text};
 use indexmap::IndexMap;
 use orq_agent_host_2::agent_host::orchestration::testing::{
-    FakeThreadStore, ScriptedAdapterOptions, TestHost, TestHostOptions, TestThreadInput, create_test_host,
+    FakeThreadStore, ScriptedAdapterOptions, TestHost, TestHostOptions, TestThreadInput, create_test_host, domain_event,
 };
 use orq_agent_host_orchestration_1::agent_host::orchestration::continuation_prompt::is_continuation_prompt;
 use orq_agent_host_support_1::agent_host::host_protocol::{
     CONTINUATION_FAILED_MESSAGE, CRASH_RESUME_LIMIT_MESSAGE, CRASH_RESUME_SUMMARY, HostThreadBox,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, AgentChatCommandName, CrashResumedTurn, ThreadSessionStatus};
+use orq_api_5::api_pkg::BoxSysInfo;
 use rt::Error;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -37,12 +38,8 @@ fn opted(opt_in: bool) -> TestHostOptions {
 /// The next host's boot, for a project that opted in.
 async fn boot(first_turn: usize, store: &Rc<FakeThreadStore>) -> TestHost {
     let host = host_from(first_turn, store, opted(true));
-    reconcile(&host).await;
+    host.boot().await;
     host
-}
-async fn reconcile(host: &TestHost) {
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
 }
 async fn turn(host: &TestHost, thread_id: &str, input: &str) {
     command(host, thread_id, AgentChatCommandName::Turn, json!({ "commandId": cmd(), "input": input })).await;
@@ -54,7 +51,7 @@ async fn crashed_mid_turn() -> (TestHost, Rc<FakeThreadStore>, String) {
     let first = create_test_host(TestHostOptions::default());
     let thread_id = first.create_thread(TestThreadInput::default()).await.unwrap();
     turn(&first, &thread_id, "long job").await;
-    assert_eq!(head_of(&first.store, &thread_id).session.status, ThreadSessionStatus::Running);
+    assert_eq!(first.store.head(&thread_id).session.status, ThreadSessionStatus::Running);
     first.stop().await.unwrap();
     let store = first.store.clone();
     (first, store, thread_id)
@@ -83,13 +80,13 @@ async fn a_crash_mid_turn_is_resumed_once_and_said() {
     assert_eq!(notes[0]["activityKind"], "runtime.warning");
     assert_eq!(notes[0]["turnId"], "turn-1", "on the turn that was running");
     assert!(text(&notes[0]["payload"]["detail"]).contains("attempt 1 of 2"));
-    let head = head_of(&store, &thread_id);
+    let head = store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Running);
     assert_eq!(head.continue_after_restart, None, "the marker is cleared on success");
     assert_eq!(head.crash_resumed_turn, resumed("turn-2", 1), "the count rides the resumed turn");
 
     // Once: the same host never resumes it again.
-    reconcile(&next).await;
+    next.boot().await;
     assert_eq!(resumes_of(&next, &thread_id), 1);
     next.stop().await.unwrap();
 }
@@ -99,9 +96,9 @@ async fn a_crash_mid_turn_is_resumed_once_and_said() {
 async fn an_opted_out_project_is_settled_not_resumed() {
     let (_, store, thread_id) = crashed_mid_turn().await;
     let next = host_from(2, &store, opted(false));
-    reconcile(&next).await;
+    next.boot().await;
     assert_eq!(resumes_of(&next, &thread_id), 0);
-    let head = head_of(&store, &thread_id);
+    let head = store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Error);
     assert_eq!(head.session.active_turn_id, None);
     assert_eq!(head.continue_after_restart, None);
@@ -117,13 +114,13 @@ async fn a_crash_after_the_turn_settled_resumes_nothing() {
     let store = first.store.clone();
     let thread_id = first.create_thread(TestThreadInput::default()).await.unwrap();
     turn(&first, &thread_id, "short job").await;
-    let running_head = head_of(&store, &thread_id);
+    let running_head = store.head(&thread_id);
     // The settle ingestion writes when the turn ends on its own.
     let settled = json!({ "session": { "status": "ready", "activeTurnId": null }, "turn": { "turnId": "turn-1" } });
     ingest(&first, &thread_id, "done", "thread.session-set", settled).await;
     first.settle().await.unwrap();
     first.stop().await.unwrap();
-    assert_ne!(head_of(&store, &thread_id).session.status, ThreadSessionStatus::Running, "the turn settled before the crash");
+    assert_ne!(store.head(&thread_id).session.status, ThreadSessionStatus::Running, "the turn settled before the crash");
     let log_length = store.logs.borrow()[&thread_id].len();
 
     let next = boot(2, &store).await;
@@ -150,14 +147,14 @@ async fn a_host_that_keeps_dying_resumes_twice_then_settles() {
 
     let third = boot(3, &store).await;
     assert_eq!(resumes_of(&third, &thread_id), 1, "the second attempt");
-    assert_eq!(head_of(&store, &thread_id).crash_resumed_turn, resumed("turn-3", 2));
+    assert_eq!(store.head(&thread_id).crash_resumed_turn, resumed("turn-3", 2));
     let last_note = crash_notes(&store, &thread_id).pop().unwrap();
     assert!(text(&last_note["payload"]["detail"]).contains("attempt 2 of 2"));
     third.stop().await.unwrap(); // and again
 
     let fourth = boot(4, &store).await;
     assert_eq!(resumes_of(&fourth, &thread_id), 0, "not a third time");
-    let head = head_of(&store, &thread_id);
+    let head = store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Error);
     assert_eq!(head.session.last_error.as_deref(), Some(CRASH_RESUME_LIMIT_MESSAGE));
     assert_eq!(head.crash_resumed_turn, None);
@@ -190,7 +187,7 @@ async fn a_host_that_dies_before_sending_the_resume_counts_that_attempt() {
             ));
             rt::Promise::resolved(Err(Error::new("the host died here")))
         }));
-        reconcile(&dying).await;
+        dying.boot().await;
         dying.stop().await.unwrap();
         let (head, log, binding, snapshot) = on_disk.take().expect("the provider was asked");
         match snapshot {
@@ -200,12 +197,12 @@ async fn a_host_that_dies_before_sending_the_resume_counts_that_attempt() {
         store.heads.borrow_mut().insert(thread_id.clone(), head.unwrap());
         store.logs.borrow_mut().insert(thread_id.clone(), log);
         store.bindings.borrow_mut().insert(thread_id.clone(), binding.unwrap());
-        let marker = head_of(&store, &thread_id).continue_after_restart.expect("a prepared marker");
+        let marker = store.head(&thread_id).continue_after_restart.expect("a prepared marker");
         assert_eq!((marker.prepared, marker.crash_attempt), (Some(true), Some(attempt as i64)), "the prepared marker carries its attempt");
     }
     let last = boot(4, &store).await;
     assert_eq!(resumes_of(&last, &thread_id), 0);
-    assert_eq!(head_of(&store, &thread_id).session.last_error.as_deref(), Some(CRASH_RESUME_LIMIT_MESSAGE));
+    assert_eq!(store.head(&thread_id).session.last_error.as_deref(), Some(CRASH_RESUME_LIMIT_MESSAGE));
     last.stop().await.unwrap();
 }
 
@@ -215,14 +212,14 @@ async fn the_count_starts_over_once_a_resumed_turn_ends() {
     let (_, store, thread_id) = crashed_mid_turn().await;
     let second = host_from(2, &store, opted(true));
     let consumed = second.orchestrator.consume(second.adapter.clone());
-    reconcile(&second).await;
-    assert_eq!(head_of(&store, &thread_id).crash_resumed_turn, resumed("turn-2", 1));
+    second.boot().await;
+    assert_eq!(store.head(&thread_id).crash_resumed_turn, resumed("turn-2", 1));
     second.adapter.emit(runtime_event(json!({
         "eventId": "done-2", "threadId": thread_id, "turnId": "turn-2", "createdAt": second.clock.now_iso(),
         "type": "turn.completed", "payload": { "state": "completed" }
     })));
     second.settle().await.unwrap();
-    assert_eq!(head_of(&store, &thread_id).crash_resumed_turn, None, "cleared when the resumed turn ends");
+    assert_eq!(store.head(&thread_id).crash_resumed_turn, None, "cleared when the resumed turn ends");
     second.adapter.close();
     consumed.await;
     second.stop().await.unwrap();
@@ -234,9 +231,9 @@ async fn a_thread_closed_while_the_host_was_down_is_settled() {
     let (_, store, thread_id) = crashed_mid_turn().await;
     let closed = thread_id.clone();
     let next = host_from(2, &store, TestHostOptions { is_thread_closed: Some(Rc::new(move |id| id == closed)), ..opted(true) });
-    reconcile(&next).await;
+    next.boot().await;
     assert_eq!(resumes_of(&next, &thread_id), 0);
-    assert_eq!(head_of(&store, &thread_id).session.status, ThreadSessionStatus::Error);
+    assert_eq!(store.head(&thread_id).session.status, ThreadSessionStatus::Error);
     assert_eq!(crash_notes(&store, &thread_id), Vec::<Value>::new());
     next.stop().await.unwrap();
 }
@@ -273,9 +270,36 @@ async fn a_box_thread_resumes_in_its_box() {
     first.stop().await.unwrap();
 
     let next = host_from(2, &first.store, TestHostOptions { launch_configs: Some(first.launch_configs.clone()), ..opted(true) });
-    reconcile(&next).await;
+    next.boot().await;
     assert_eq!(resumes_of(&next, &thread_id), 1);
     assert_eq!(next.adapter.last_start().unwrap().box_, Some(box_), "the session starts in the thread's box");
+    assert_eq!(*next.snapshots.overlays.borrow(), [""; 0], "this machine's skills around the project's path are not the chat's");
+    next.stop().await.unwrap();
+}
+
+/// a box thread whose launch.json is lost is refused, not started or forked on this machine
+#[rt::test]
+async fn a_box_thread_that_lost_its_box_is_refused() {
+    let sys = BoxSysInfo { home: "/root".to_owned(), agent_path: "/usr/local/bin/orq-agent".to_owned(), ..Default::default() };
+    let box_ = HostThreadBox { box_id: "box-1".to_owned(), socket_path: "/run/box-1.sock".to_owned(), sys, ..Default::default() };
+    let first = create_test_host(TestHostOptions::default());
+    let thread_id = first.create_thread(TestThreadInput { box_: Some(box_), ..Default::default() }).await.unwrap();
+    assert_eq!(first.store.head(&thread_id).box_id.as_deref(), Some("box-1"), "the log names the box");
+    first.stop().await.unwrap();
+    first.launch_configs.entries.borrow_mut().shift_remove(&thread_id);
+
+    let options = TestHostOptions { store: Some(first.store.clone()), launch_configs: Some(first.launch_configs.clone()), ..Default::default() };
+    let next = create_test_host(options);
+    turn(&next, &thread_id, "after the restart").await;
+    assert!(next.adapter.last_start().is_none(), "no provider child was started");
+    let last_error = next.store.head(&thread_id).session.last_error.unwrap_or_default();
+    assert!(last_error.contains("runs in a box"), "{last_error}");
+    let fork = json!({
+        "threadId": "child", "projectPath": "/work/project", "cwd": "/work/project", "title": "Fork", "refId": "claude", "accountId": "acc1",
+        "home": "account", "fork": {},
+    });
+    let refused = next.orchestrator.fork_thread(&thread_id, serde_json::from_value(fork).unwrap()).await.unwrap_err();
+    assert!(refused.to_string().contains("box the parent chat runs in"), "{refused}");
     next.stop().await.unwrap();
 }
 
@@ -290,9 +314,9 @@ async fn a_deploys_handover_is_not_a_crash() {
     first.stop().await.unwrap(); // the teardown wrote nothing: the marker names the running turn
 
     let next = host_from(2, &store, opted(false));
-    reconcile(&next).await;
+    next.boot().await;
     assert_eq!(resumes_of(&next, &thread_id), 1, "the marker alone decides, as before");
     assert_eq!(crash_notes(&store, &thread_id), Vec::<Value>::new());
-    assert_eq!(head_of(&store, &thread_id).crash_resumed_turn, None);
+    assert_eq!(store.head(&thread_id).crash_resumed_turn, None);
     next.stop().await.unwrap();
 }

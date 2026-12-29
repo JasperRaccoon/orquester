@@ -1,9 +1,6 @@
 /**
- * The frozen legacy definitions (unified MCP design 2026-10-15 §14.1) are what the pre-catalog
- * `orquester` server listed — names, schemas, descriptions — and its instruction block. They were
- * held equal to the old toolkits while those existed; with the toolkits deleted (plan Task 14), the
- * copy is pinned by its hash: an old daemon's handlers match only the exact names and argument
- * shapes it was built with, so the copy must never change.
+ * The copy is pinned by its hash: an old daemon's handlers match only the exact names and
+ * argument shapes it was built with, so it must never change.
  */
 
 import assert from "node:assert/strict";

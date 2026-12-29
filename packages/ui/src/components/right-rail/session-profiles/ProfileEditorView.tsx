@@ -1,6 +1,6 @@
 /**
- * One Agent Profile, drilled into from the library (agent profiles spec
- * §5.2, "Option A"): a header with the back arrow, the icon and name, the
+ * One Agent Profile, drilled into from the library:
+ * a header with the back arrow, the icon and name, the
  * gear (profile settings) and a "⋯" menu (Rename · Duplicate · Export · Delete);
  * what the profile is for and whether each agent is ready for it; the
  * Instructions row; the segmented bar of the five kinds; "N of M on" with
@@ -40,6 +40,7 @@ import {
   agentLabel,
   enabledLine,
   itemsOfKind,
+  missingSecretKeys,
   PROFILE_KIND_LABELS,
   profileStatusPill,
   readinessText,
@@ -51,6 +52,7 @@ import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { Button } from "../../ui/button";
 import { DropdownItem, DropdownSeparator } from "../../ui/dropdown";
 import { agentIcon } from "../agent-profile/AgentPicker";
+import { FOCUS_RING } from "../agent-profile/editor/fields";
 import { PROFILE_KIND_ICONS } from "../agent-profile/KindTabs";
 import { RailEmptyState, RailLoading, railCardClass } from "../primitives";
 import { NoticeLine, UnreadableNote } from "./NoticeLine";
@@ -59,15 +61,13 @@ import { ProfileImportMenu, ProfileImportWays, type ProfileImportActionHandlers 
 import { profileKindTabId, ProfileKindBar } from "./ProfileKindBar";
 import { SessionProfileItemRow } from "./SessionProfileItemRow";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
-
 export interface ProfileEditorActions {
   back: () => void;
   openSettings: () => void;
   rename: () => void;
   duplicate: () => void;
-  /** "⋯ → Export": a portable `.zip` (no secret values). Absent: not offered. */
-  exportProfile?: () => void;
+  /** "⋯ → Export": a portable `.zip` (no secret values). */
+  exportProfile: () => void;
   remove: () => void;
   openInstructions: () => void;
   add: (kind: Exclude<SessionProfileItemKind, "plugin">) => void;
@@ -90,15 +90,12 @@ export interface ProfileEditorViewProps {
   highlightId: string | null;
   notice: SessionProfilesNotice | null;
   actions: ProfileEditorActions;
-  /**
-   * The imports and the Plugins tab's "Add plugin"
-   * (`ProfileImportActions`). Absent: nothing is drawn for them.
-   */
-  importActions?: ProfileImportActionHandlers;
+  /** The imports and the Plugins tab's "Add plugin" (`ProfileImportActions`). */
+  importActions: ProfileImportActionHandlers;
 }
 
 export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
-  const { sheet, profile, kind, actions } = props;
+  const { sheet, profile, kind, actions, importActions } = props;
   const name = profile?.name ?? props.fallback?.name ?? "Profile";
   const icon = profile?.icon ?? props.fallback?.icon;
   const baseId = React.useId();
@@ -113,17 +110,9 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
   const shown = profile ? itemsOfKind(profile.items, kind) : [];
   const issues: Partial<Record<SessionProfileItemKind, number>> = {};
   for (const item of profile?.items ?? []) {
-    if (item.unsupported && item.unsupported.length > 0) issues[item.kind] = (issues[item.kind] ?? 0) + 1;
+    if ((item.unsupported && item.unsupported.length > 0) || missingSecretKeys(item).length > 0) issues[item.kind] = (issues[item.kind] ?? 0) + 1;
   }
-  const addPlugin = props.importActions?.addPlugin;
-  const add =
-    profile === null
-      ? undefined
-      : kind !== "plugin"
-        ? () => actions.add(kind)
-        : addPlugin !== undefined
-          ? () => addPlugin(profile)
-          : undefined;
+  const add = (target: SessionProfileDetail) => (kind === "plugin" ? importActions.addPlugin(target) : actions.add(kind));
 
   return (
     // A landscape phone (`short:`) scrolls the whole editor: the pinned header alone would leave the items a sliver.
@@ -168,11 +157,9 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
             <DropdownItem icon={<Copy size={14} />} onClick={actions.duplicate} className={cn(sheet && "py-3")}>
               Duplicate
             </DropdownItem>
-            {actions.exportProfile ? (
-              <DropdownItem icon={<Download size={14} />} onClick={actions.exportProfile} className={cn(sheet && "py-3")}>
-                Export…
-              </DropdownItem>
-            ) : null}
+            <DropdownItem icon={<Download size={14} />} onClick={actions.exportProfile} className={cn(sheet && "py-3")}>
+              Export…
+            </DropdownItem>
             <DropdownSeparator />
             <DropdownItem
               icon={<Trash2 size={14} />}
@@ -234,15 +221,11 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
                 <span data-enabled-line="" className="min-w-0 flex-1 truncate text-xs tabular-nums text-neutral-400">
                   {enabledLine(shown)}
                 </span>
-                {add ? (
-                  <Button type="button" size="sm" variant="secondary" onClick={add} className={cn("shrink-0", sheet && "h-10")}>
-                    <Plus size={13} aria-hidden />
-                    Add {PROFILE_KIND_LABELS[kind].one}
-                  </Button>
-                ) : null}
-                {props.importActions ? (
-                  <ProfileImportMenu profile={profile} kind={kind} handlers={props.importActions} sheet={sheet} />
-                ) : null}
+                <Button type="button" size="sm" variant="secondary" onClick={() => add(profile)} className={cn("shrink-0", sheet && "h-10")}>
+                  <Plus size={13} aria-hidden />
+                  Add {PROFILE_KIND_LABELS[kind].one}
+                </Button>
+                <ProfileImportMenu profile={profile} kind={kind} handlers={importActions} sheet={sheet} />
               </div>
             ) : null}
           </>
@@ -274,7 +257,7 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
         ) : (
           <>
             {shown.length === 0 ? (
-              <EmptyKind profile={profile} kind={kind} sheet={sheet} onAdd={add} importActions={props.importActions} />
+              <EmptyKind profile={profile} kind={kind} sheet={sheet} onAdd={() => add(profile)} importActions={importActions} />
             ) : (
               shown.map((item) => (
                 <SessionProfileItemRow
@@ -321,12 +304,12 @@ const EmptyKind: React.FC<{
   profile: SessionProfileDetail;
   kind: SessionProfileItemKind;
   sheet: boolean;
-  onAdd: (() => void) | undefined;
-  importActions: ProfileImportActionHandlers | undefined;
+  onAdd: () => void;
+  importActions: ProfileImportActionHandlers;
 }> = ({ profile, kind, sheet, onAdd, importActions }) => {
   const Icon = PROFILE_KIND_ICONS[kind];
   const labels = PROFILE_KIND_LABELS[kind];
-  const fromGlobal = profile.items.length === 0 ? importActions?.importFromGlobal : undefined;
+  const fromGlobal = profile.items.length === 0 ? importActions.importFromGlobal : undefined;
   const size = cn(sheet && "h-10");
   return (
     <>
@@ -349,18 +332,14 @@ const EmptyKind: React.FC<{
                 Import from Global
               </Button>
             ) : null}
-            {onAdd ? (
-              <Button type="button" size="sm" variant={fromGlobal !== undefined ? "secondary" : "default"} onClick={onAdd} className={size}>
-                <Plus size={13} aria-hidden />
-                Add {labels.one}
-              </Button>
-            ) : null}
+            <Button type="button" size="sm" variant={fromGlobal !== undefined ? "secondary" : "default"} onClick={onAdd} className={size}>
+              <Plus size={13} aria-hidden />
+              Add {labels.one}
+            </Button>
           </div>
         }
       />
-      {importActions ? (
-        <ProfileImportWays profile={profile} kind={kind} handlers={importActions} sheet={sheet} skipGlobal={fromGlobal !== undefined} />
-      ) : null}
+      <ProfileImportWays profile={profile} kind={kind} handlers={importActions} sheet={sheet} skipGlobal={fromGlobal !== undefined} />
     </>
   );
 };

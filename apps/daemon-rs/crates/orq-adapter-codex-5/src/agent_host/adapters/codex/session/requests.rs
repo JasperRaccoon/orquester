@@ -26,7 +26,7 @@ use std::rc::Rc;
 /// [`CodexSession::park_approval`]'s input.
 struct ParkApproval<'a> {
     method: &'a str,
-    /// The thread the request is about: this one, or a collab child's (§4.5).
+    /// The thread the request is about: this one, or a collab child's.
     thread_id: Option<&'a str>,
     turn_id: Option<&'a str>,
     item_id: Option<&'a str>,
@@ -44,10 +44,10 @@ impl CodexSession {
     pub fn respond_to_approval(&self, request_id: &str, decision: ApprovalDecision) {
         let pending = self.pending_approvals.borrow_mut().shift_remove(request_id);
         let Some(pending) = pending else { return };
-        // The window is "paused entirely while a request is pending" (§3.1), and a pause has to move the clock: without this, answering a card that was
-        // open longer than the window leaves the remainder at its 50 ms floor and the watchdog kills the turn the user just approved (Q1 finding 16).
+        // The window is "paused entirely while a request is pending", and a pause has to move the clock: without this, answering a card that was
+        // open longer than the window leaves the remainder at its 50 ms floor and the watchdog kills the turn the user just approved.
         self.note_activity();
-        self.disarm_if_idle();
+        self.arm_liveness_watchdog();
         (pending.settle)(Settlement::Answered(decision));
     }
 
@@ -55,15 +55,15 @@ impl CodexSession {
     pub fn respond_to_user_input(&self, request_id: &str, answers: Map<String, Value>) {
         let pending = self.pending_user_inputs.borrow_mut().shift_remove(request_id);
         let Some(pending) = pending else { return };
-        // Same pause rule as `respond_to_approval` (Q1 finding 16).
+        // Same pause rule as `respond_to_approval`.
         self.note_activity();
-        self.disarm_if_idle();
+        self.arm_liveness_watchdog();
         (pending.settle)(Settlement::Answered(answers));
     }
 
-    /// The five server→client requests §4.5 names, and nothing else.
+    /// The server→client requests handled here: approvals, questions and MCP elicitations, plus `account/chatgptAuthTokens/refresh` in a box.
     ///
-    /// Everything unhandled, `item/fileRead/requestApproval` and (on the host) `account/chatgptAuthTokens/refresh` included, is refused `-32601`, which
+    /// Everything else, `item/fileRead/requestApproval` and that refresh on the host included, is refused `-32601`, which
     /// the server treats as "the model was refused", never as a protocol violation (fixtures README observation 14).
     pub(super) async fn handle_server_request(self: Rc<Self>, request: CodexServerRequest) -> Result<Value> {
         self.note_activity();
@@ -118,7 +118,7 @@ impl CodexSession {
                 // Much thinner than the command shape and carries NO diff: the diff is on the `item/started` `fileChange` item that precedes it, so a card
                 // must be rendered by joining on `itemId` (fixtures README obs. 2).
                 //
-                // THE JOIN (E2E E7): without it the card renders its own type name and the user approves a write they cannot see. A collab child's item is
+                // THE JOIN: without it the card renders its own type name and the user approves a write they cannot see. A collab child's item is
                 // remembered in the child's own bookkeeping, under its namespaced id.
                 let row_item_id = self.row_item_id(approval.thread_id, approval.item_id.unwrap_or_default());
                 let changes = self.with_requests_of(approval.thread_id, false, |_, file_changes| file_changes.shift_remove(&row_item_id));
@@ -149,7 +149,7 @@ impl CodexSession {
                 }
                 // `mode: "form"` alone does NOT mean "approval": it is also how a genuine MCP form arrives. `_meta.codex_approval_kind` is what tells the two
                 // apart (fixtures README obs. 12). Rendering a real form as Approve/Decline would answer it `content: null`, i.e. the MCP server gets an
-                // *accepted* elicitation with none of the fields it asked for (R3 finding 11). We can only answer the approval flavour.
+                // *accepted* elicitation with none of the fields it asked for. We can only answer the approval flavour.
                 let server_name = params.get("serverName").map_or_else(|| "undefined".to_owned(), json::string);
                 let elicitation = describe_elicitation(&params);
                 if !elicitation.is_approval {
@@ -167,14 +167,16 @@ impl CodexSession {
                         // `message` is the provider's own wording and is the card's title.
                         detail: text("message").map(str::to_owned),
                         app_name: text("serverName").map(str::to_owned),
-                        // `_meta.persist` is the provider telling us which scopes it would accept, so the card never offers one the server would refuse
-                        // (fixtures README obs. 12; R3 finding 11).
+                        // `_meta.persist` is the provider telling us which scopes it would accept, so the card never offers one the server would ignore
+                        // (fixtures README obs. 12).
                         options: elicitation.options,
                         args: object([("meta", field("_meta")), ("serverName", field("serverName"))]),
                         ..approval
                     })
                     .await?;
-                Ok(json!({ "action": to_elicitation_action(decision), "content": null, "_meta": null }))
+                // Codex remembers the tool for the session only when the answer names that scope.
+                let meta = (decision == ApprovalDecision::AcceptForSession).then(|| json!({ "persist": "session" }));
+                Ok(json!({ "action": to_elicitation_action(decision), "content": null, "_meta": meta }))
             }
 
             ServerRequestMethod::ItemPermissionsRequestApproval => {
@@ -202,7 +204,7 @@ impl CodexSession {
 
             ServerRequestMethod::ItemToolRequestUserInput => self.ask_user(&params, provider_request_id, raw).await,
 
-            // boxes (spec 2026-10-19 §7): the box's app-server was logged in with `chatgptAuthTokens` and its token stopped working: a fresh one from the
+            // boxes: the box's app-server was logged in with `chatgptAuthTokens` and its token stopped working: a fresh one from the
             // broker, which renews the token the app-server holds rather than answering it again. On the host it is still refused (`-32601`): a host
             // app-server refreshes its own login.
             ServerRequestMethod::AccountChatgptAuthTokensRefresh => {
@@ -222,12 +224,14 @@ impl CodexSession {
 
     /// `item/tool/requestUserInput`: a question card, and its answer in Codex's shape.
     async fn ask_user(&self, params: &Value, provider_request_id: String, raw: RuntimeEventRaw) -> Result<Value> {
-        let asked: Vec<ToolRequestUserInputQuestion> = json::from_value(params.get("questions").cloned().unwrap_or_default())?;
-        let questions = to_user_input_questions(&asked);
-        // §4.5 maps a **per-question** validation failure to `invalidParams`. Answering a partially filtered request would tell the model the dropped
-        // question simply did not exist, and it would then proceed on an answer it never got (R3 finding 12). Refusing the whole request is
+        let asked = json::get_array(params, &["questions"]).map_or(&[][..], Vec::as_slice);
+        let read: Vec<ToolRequestUserInputQuestion> =
+            asked.iter().filter(|question| question.is_object()).filter_map(|question| json::from_ref(question).ok()).collect();
+        let questions = to_user_input_questions(&read);
+        // A **per-question** validation failure maps to `invalidParams`. Answering a partially filtered request would tell the model the dropped
+        // question simply did not exist, and it would then proceed on an answer it never got. Refusing the whole request is
         // documented-safe: the server reads it as "the model was refused" (fixtures README obs. 14), never as a protocol violation.
-        if questions.len() != asked.len() {
+        if questions.is_empty() || questions.len() != asked.len() {
             return Err(CodexRequestRefusal::invalid_params(if questions.is_empty() {
                 "no answerable questions in the request".to_owned()
             } else {
@@ -241,15 +245,9 @@ impl CodexSession {
         let is_blocking = json::get_bool(params, &["isBlocking"]);
         let request_id = self.next_request_id();
         let child_thread_id = self.child_thread(thread_id).map(str::to_owned);
-        // Stamped once, so the request and its resolution agree: a collab child's question rides NO turn; the provider's turn stays its ref either way.
-        //
-        // Unlike an approval, a question is settled by its turn: when a turn ends, the host dismisses every native-callback question on it
-        // (`settle_stranded_questions` in the orchestrator, §6.2: the provider's request died with the turn, and the card must not block the composer), in
-        // the log only, never answering the adapter. A child's request does not die with the PARENT's turn: a parent whose `wait` returned settles its turn
-        // while the child's card is still open, and on the parent's turn that sweep took the card away while the child stayed blocked on
-        // `item/tool/requestUserInput` until a Stop. The child's own turn is no answer either: a turn this thread never had, which every rewind drops.
-        // Turnless, the card is answered or cancelled like any other, and a Stop, the exit, a host's first load or the end of the child's own wait
-        // (`withdraw_requests`) settles it.
+        // Stamped once, so the request and its resolution agree: its own turn; NONE for a collab child's. The host dismisses every question on a turn
+        // when that turn ends (`settle_stranded_questions`), and a child's request outlives the PARENT's turn. `withdraw_requests`, a Stop or the exit
+        // settles a turnless card; the provider's turn stays in its refs.
         let turn_id = if child_thread_id.is_some() { None } else { provider_turn_id.clone() };
 
         let answer = Deferred::<Result<Map<String, Value>>>::new();
@@ -264,7 +262,7 @@ impl CodexSession {
                     Settlement::Failed(error) => (Map::new(), true, Err(error)),
                 };
                 // The ONE emitter of the card's resolution row, exactly as `park_approval` has it: `settle_pending_requests` must not emit a second row for
-                // the same request id (Q1 finding 17).
+                // the same request id.
                 if let Some(session) = me.upgrade() {
                     let body = RuntimeEventBody::UserInputResolved(UserInputResolvedPayload { answers, withdrawn });
                     session.emit(RuntimeEventDraft { turn_id, request_id: Some(request_id), raw: Some(raw), ..RuntimeEventDraft::new(body) });
@@ -290,7 +288,7 @@ impl CodexSession {
             raw: Some(raw),
             ..RuntimeEventDraft::new(RuntimeEventBody::UserInputRequested(payload))
         });
-        self.disarm_if_idle();
+        self.arm_liveness_watchdog();
         Ok(json!({ "answers": to_codex_answers(&questions, &answers.await?) }))
     }
 
@@ -302,13 +300,8 @@ impl CodexSession {
         let child_thread_id = self.child_thread(input.thread_id).map(str::to_owned);
         let provider_turn_id = input.turn_id.map(str::to_owned);
         let item_id = input.item_id.map(str::to_owned);
-        // The turn the card's rows ride: its own for this thread's requests; for a collab child's, the PARENT turn live as it arrives, or none between parent
-        // turns, as the child's call rides the parent turn it started in (`normalise.rs`). Stamped with the child's own turn, a turn this thread never had,
-        // `read_transcript` placed the card in no turn and any rewind dropped it (a revert keeps a row only on a kept turn or on none). Safe on the parent's
-        // turn because nothing settles an approval by the turn it is stamped with: the fold derives pending approvals without one (`pending.rs`), only a Stop,
-        // the exit or a host's first load closes them on the host, and the adapter ends a card with the turn that RAISED it (the child's own, for a child's
-        // card) or its thread's close, or the server's resolution, always with this same stamp (`withdraw_requests`). The card stays the parent's (no owner);
-        // the provider's turn stays in its refs. A QUESTION is different: `ask_user`.
+        // The turn the card's rows ride: its own; for a collab child's, the PARENT turn live as it arrives, or none: this thread never had the child's
+        // turn, and a rewind drops rows on such a turn. Safe because nothing settles an approval by its stamped turn, unlike a question (`ask_user`).
         let turn_id = if child_thread_id.is_some() { self.active_turn_id.borrow().clone() } else { provider_turn_id.clone() };
 
         let answer = Deferred::<Result<ApprovalDecision>>::new();
@@ -353,7 +346,7 @@ impl CodexSession {
 
         let mut payload = RequestOpenedPayload::new(
             request_type,
-            // False for every native-callback approval: the provider is blocked waiting on a reply and it must be answered or cancelled (§4.2).
+            // False for every native-callback approval: the provider is blocked waiting on a reply and it must be answered or cancelled.
             false,
         );
         payload.detail = input.detail;
@@ -369,14 +362,14 @@ impl CodexSession {
             raw: Some(input.raw),
             ..RuntimeEventDraft::new(RuntimeEventBody::RequestOpened(payload))
         });
-        // A turn waiting on a human is not a stalled turn (§3.1).
-        self.disarm_if_idle();
+        // A turn waiting on a human is not a stalled turn.
+        self.arm_liveness_watchdog();
         decided
     }
 
     // --- Settling ---
 
-    /// Cancel every open request: the session's own teardown, §4.1 "Settle before interrupt": each card's one `request.resolved` /
+    /// Cancel every open request: the session's own teardown, "Settle before interrupt": each card's one `request.resolved` /
     /// `user-input.resolved`, marked `withdrawn` (nobody answered it: "Request cancelled" / "Question cancelled", as Claude's, Grok's and OpenCode's
     /// teardowns write), and the server's request answered as a cancel. The card owns the emit, so cancelling here does NOT also emit.
     pub(super) fn settle_pending_requests(&self) {
@@ -388,7 +381,7 @@ impl CodexSession {
         for input in inputs.into_values() {
             (input.settle)(Settlement::Cancelled);
         }
-        // The watchdog was paused while these were open; resume the clock from now rather than from when the cards opened (Q1 finding 16).
+        // The watchdog was paused while these were open; resume the clock from now rather than from when the cards opened.
         self.note_activity();
     }
 
@@ -404,26 +397,16 @@ impl CodexSession {
     ///   the card out before it writes.
     ///
     /// Left parked, a card paused the watchdog for every later turn, held one of the 32 in-flight slots, kept an approval blocking the composer, and a later
-    /// Stop answered a request nothing waited on. A child's end is settled before the rows it writes (its call closures, its task row); this thread's own turn
-    /// end after the turn's end is written, so the host's own dismissal of a stranded question on it (§6.2) is that question's one row.
-    ///
-    /// Why nothing is written back (fixtures README observation 20: read, not captured): the installed app-server's binary carries "client request resolved
-    /// because the turn state was changed", which reads as the server resolving a thread's pending requests itself when that thread's turn ends, though
-    /// "client request" could also name a client→server request, and fixture 06 shows a `serverRequest/resolved` 1 ms after an interrupted turn's end. In that
-    /// reading an answer lands on a request the server no longer holds; in the other, the server holds it for a turn or thread that is over and nothing
-    /// consumes the answer. Dropping it is safe in both; answering is wrong in the first.
+    /// Stop answered a request nothing waited on. A child's end is settled before the rows it writes; this thread's own turn end after the turn's end is
+    /// written, so the host's own dismissal of a stranded question on it is that question's one row. Nothing is written back, which is safe whether or
+    /// not the server still holds the request: fixtures README observation 20.
     ///
     /// A card the user answered first is no longer parked, so nothing is settled twice. A message-mode question is never parked here (Codex's async questions
-    /// are the normaliser's, and a child's message items stay ticks), so §6.2's rule that one may outlive its turn holds by construction.
+    /// are the normaliser's, and a child's message items stay ticks), so the rule that one may outlive its turn holds by construction.
     pub(super) fn withdraw_requests(&self, reason: &str, matches: impl Fn(&ParkedAbout) -> bool) {
         // Approvals, then questions, as `settle_pending_requests` settles them.
-        let approvals = withdraw_matching(&self.pending_approvals, reason, &matches);
-        let questions = withdraw_matching(&self.pending_user_inputs, reason, &matches);
-        if approvals || questions {
-            // The watchdog was paused while the cards were open (§3.1); resume it from now, not from when they opened (Q1 finding 16).
-            self.note_activity();
-            self.disarm_if_idle();
-        }
+        withdraw_matching(&self.pending_approvals, reason, &matches);
+        withdraw_matching(&self.pending_user_inputs, reason, &matches);
     }
 
     /// Fail every parked request outright, used when the transport is gone. Each card writes its own one row: `withdrawn`, on the stamps it was opened with.
@@ -473,7 +456,7 @@ impl CodexSession {
         Some(use_them(&mut requests.asked, &mut requests.file_changes))
     }
 
-    /// A request id unique across every session this THREAD ever had (R2-1).
+    /// A request id unique across every session this THREAD ever had.
     ///
     /// The epoch is what carries that: the counter alone restarts at 1 with each new provider session, and the host's resolved-request tombstones outlive the
     /// session.
@@ -484,31 +467,35 @@ impl CodexSession {
     }
 }
 
-/// Take out and withdraw every card `matches` names; whether there was one.
-fn withdraw_matching<T>(cards: &RefCell<IndexMap<String, ParkedRequest<T>>>, reason: &str, matches: &impl Fn(&ParkedAbout) -> bool) -> bool {
+/// Take out and withdraw every card `matches` names.
+fn withdraw_matching<T>(cards: &RefCell<IndexMap<String, ParkedRequest<T>>>, reason: &str, matches: &impl Fn(&ParkedAbout) -> bool) {
     let ids: Vec<String> = cards.borrow().iter().filter(|(_, card)| matches(&card.about)).map(|(id, _)| id.clone()).collect();
-    let mut withdrew = false;
     for id in ids {
         // Settling one may have settled another.
         let card = cards.borrow_mut().shift_remove(&id);
         if let Some(card) = card {
             (card.settle)(Settlement::Withdrawn(reason.to_owned()));
-            withdrew = true;
         }
     }
-    withdrew
 }
 
-// --- File-change approvals (E2E E7) ---
+// --- File-change approvals ---
 
-/// How many added/removed lines a unified diff hunk declares.
-fn count_diff_lines(diff: &str) -> (usize, usize) {
-    let lines = || diff.split('\n').filter(|line| !line.starts_with("+++") && !line.starts_with("---"));
-    (lines().filter(|line| line.starts_with('+')).count(), lines().filter(|line| line.starts_with('-')).count())
+/// How many lines a change adds and removes: `diff` is the file's whole content for a new or deleted file, else hunks with no
+/// file header, so a line that starts with `---` is a removed one.
+fn count_changed_lines(change: &Value) -> (usize, usize) {
+    let diff = json::get_str(change, &["diff"]).unwrap_or_default();
+    let content = || diff.split_terminator('\n').count();
+    let starting = |sign: &str| diff.split('\n').filter(|line| line.starts_with(sign)).count();
+    match json::get_str(change, &["kind", "type"]) {
+        Some("add") => (content(), 0),
+        Some("delete") => (0, content()),
+        _ => (starting("+"), starting("-")),
+    }
 }
 
 /// The approval card's body: the path(s) and the size of the change, joined from the `fileChange` item because the request itself carries neither (fixtures
-/// README obs. 2; E2E E7).
+/// README obs. 2).
 ///
 /// The full diff rides `args.changes`; this is the one-line summary, so a card with no room for a diff still names the file rather than its own type.
 fn file_change_detail(changes: &[Value], reason: Option<&str>) -> String {
@@ -520,7 +507,7 @@ fn file_change_detail(changes: &[Value], reason: Option<&str>) -> String {
         .iter()
         .map(|change| {
             let path = json::get_str(change, &["path"]).unwrap_or_default();
-            let (added, removed) = count_diff_lines(json::get_str(change, &["diff"]).unwrap_or_default());
+            let (added, removed) = count_changed_lines(change);
             if added > 0 || removed > 0 { format!("{path} +{added} −{removed}") } else { path.to_owned() }
         })
         .collect();
@@ -531,7 +518,7 @@ fn file_change_detail(changes: &[Value], reason: Option<&str>) -> String {
     }
 }
 
-// --- MCP elicitation (§4.5 the five handlers; R3 finding 11) ---
+// --- MCP elicitation ---
 
 struct ElicitationShape {
     /// True when this elicitation is an **approval** rather than a real MCP form.
@@ -540,7 +527,7 @@ struct ElicitationShape {
     /// `requestedSchema.properties` is the corroborating signal, since an approval asks for no fields. Only the approval flavour can be answered by an
     /// Approve/Decline card: answering a genuine form that way would accept it with `content: null`, handing the MCP server none of the fields it asked for.
     is_approval: bool,
-    /// The option set, narrowed by `_meta.persist` when the server states it.
+    /// The option set; the session scope only when `_meta.persist` names it.
     options: Vec<ApprovalOption>,
 }
 
@@ -552,31 +539,20 @@ fn describe_elicitation(params: &Value) -> ElicitationShape {
         _ => true,
     });
 
-    // Absent `persist` means the server did not say; offer the default four. Present means it enumerated what it accepts, so drop what it did not.
-    // Cancel, Decline and a one-shot Approve are always available.
-    let persist = json::get_array(params, &["_meta", "persist"]);
-    let accepts = |scope: &str| persist.is_none_or(|scopes| scopes.iter().any(|entry| entry.as_str() == Some(scope)));
-    let options = DEFAULT_APPROVAL_OPTIONS.iter().filter(|option| match option.decision {
-        ApprovalDecision::AcceptForSession => accepts("session"),
-        ApprovalDecision::AcceptAlways => accepts("always"),
-        _ => true,
+    // One scope, or a list of them. Codex remembers nothing beyond the call for a scope it did not name; Cancel, Decline and a one-shot Approve always
+    // work.
+    let persists_session = json::get(params, &["_meta", "persist"]).is_some_and(|persist| match persist {
+        Value::Array(scopes) => scopes.iter().any(|scope| scope == "session"),
+        scope => scope == "session",
     });
+    let options = DEFAULT_APPROVAL_OPTIONS.iter().filter(|option| option.decision != ApprovalDecision::AcceptForSession || persists_session);
     ElicitationShape { is_approval: has_approval_kind || schema_is_empty, options: options.cloned().collect() }
 }
 
-// --- Question filtering (§4.5 "Two question paths") ---
+// --- Question filtering ---
 
-/// The RPC path's filter.
-///
-/// §4.5 describes T3's filter as keying on `prompt` and requiring "at least one option whose label *and* description are both non-empty". On 0.154.0:
-///
-/// - the prompt field is **`question`**: a filter keyed on `prompt` drops every question;
-/// - `options` is `Array<{label, description}> | null`, with **no `value`**, so §4.1's `value` is always absent for Codex and the answer must be the *label*;
-/// - `isOther` maps onto `allowCustomAnswer`, and an `isOther` question with no options is a legitimate free-text-only question, so **"at least one option" is
-///   not required when `isOther` is set**;
-/// - `multiSelect` does not exist on the wire, and `answers` is an array anyway, so T3's hard-coded `false` is still right.
-///
-/// (fixtures README observation 11.)
+/// Codex's questions as the card's. The prompt field is `question`; options have no `value`, so the answer is the label; `isOther` with no options is a
+/// valid free-text question; the wire has no `multiSelect` (fixtures README observation 11).
 fn to_user_input_questions(questions: &[ToolRequestUserInputQuestion]) -> Vec<UserInputQuestion> {
     let read = |question: &ToolRequestUserInputQuestion| {
         let [id, header, prompt] = [&question.id, &question.header, &question.question].map(|text| str16::trim(text).to_owned());
@@ -604,7 +580,7 @@ fn to_user_input_questions(questions: &[ToolRequestUserInputQuestion]) -> Vec<Us
             question: prompt,
             options,
             // `isOther` is carried through in the provider's own spelling as well as the canonical `allowCustomAnswer`, so the composer can render Codex's
-            // free-text affordance exactly (W13's request).
+            // free-text affordance exactly.
             allow_custom_answer: question.is_other.then_some(true),
             is_other: question.is_other.then_some(true),
             // A secret answer is masked by the composer and never reaches a draft.

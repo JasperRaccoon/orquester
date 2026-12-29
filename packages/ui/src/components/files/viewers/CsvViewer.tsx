@@ -10,13 +10,7 @@ import { DataTable, type TableSort } from "./DataTable";
 import { baseName, isBinaryText, useSourceOnJump, type TextViewerProps } from "./text-viewer";
 
 /** CSV and TSV as a table that sorts, with the text behind it (editable, saveable) one switch away. */
-export const CsvViewer: React.FC<
-  TextViewerProps & {
-    size: number;
-    mime: string;
-    fetchBytes: (path: string, signal?: AbortSignal) => Promise<ArrayBuffer>;
-  }
-> = ({ path, size, mime, fetchBytes, onBack, ...jump }) => {
+export const CsvViewer: React.FC<TextViewerProps & { size: number }> = ({ path, size, onBack, ...jump }) => {
   const name = baseName(path);
   const [view, setView] = useState<"table" | "source">(jump.jumpToLine != null ? "source" : "table");
   const file = useFileText(path);
@@ -58,14 +52,14 @@ export const CsvViewer: React.FC<
         {state === "loading" && <ViewerMessage>Reading table…</ViewerMessage>}
         {state === "error" && <ViewerMessage tone="error">Could not read this file. It may have been moved or deleted.</ViewerMessage>}
         {state === "idle" && isBinary && (
-          <BinaryCard path={path} name={name} size={size} mime={mime} downloadable title="Not UTF-8 text" fetchBytes={fetchBytes} />
+          <BinaryCard path={path} name={name} size={size} title="Not UTF-8 text" />
         )}
         {table &&
           (table.columns.length === 0 ? (
             <p className="p-5 text-ui text-neutral-400">This file is empty. Switch to Source to add its first line.</p>
           ) : (
             <DataTable
-              key={`${path}:${table.columns.length}`}
+              key={table.columns.length}
               columns={table.columns}
               rowCount={rows.length}
               rowAt={(index) => rows[index]}

@@ -1,5 +1,5 @@
 //! `Options` of `query()`.
-use crate::hooks::{HookCallbackMatcher, HookEvent, OnElicitation, OnUserDialog};
+use crate::hooks::{HookCallbackMatcher, HookEvent, OnUserDialog};
 use crate::mcp_servers::McpServerConfig;
 use crate::permissions::{CanUseTool, PermissionMode};
 use crate::process::SpawnClaudeCodeProcess;
@@ -22,14 +22,6 @@ string_union! {
 string_union! {
     /// `ThinkingConfig.display`.
     ThinkingDisplay { Summarized = "summarized", Omitted = "omitted" }
-}
-string_union! {
-    /// `Options.permissionPrompts`.
-    PermissionPrompts { Host = "host", None = "none" }
-}
-string_union! {
-    /// `Options.pluginDelivery`.
-    PluginDelivery { Argv = "argv", Initialize = "initialize" }
 }
 
 /// `ThinkingConfig`.
@@ -99,11 +91,6 @@ impl SystemPrompt {
         Self::Preset { preset: claude_code(), append, exclude_dynamic_sections: None, snapshot: None }
     }
 }
-impl From<&str> for SystemPrompt {
-    fn from(text: &str) -> Self {
-        Self::Plain(PromptText::Text(text.into()))
-    }
-}
 fn claude_code() -> String {
     "claude_code".into()
 }
@@ -121,12 +108,6 @@ pub enum Tools {
         preset: String,
     },
 }
-impl Tools {
-    /// `{ type: "preset", preset: "claude_code" }`.
-    pub fn claude_code() -> Self {
-        Self::Preset { type_: "preset".into(), preset: claude_code() }
-    }
-}
 
 /// `Options.skills`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,10 +120,6 @@ pub enum Skills {
 string_union! {
     /// The text `"all"`.
     AllSkills { All = "all" }
-}
-impl Skills {
-    /// `"all"`.
-    pub const ALL: Self = Self::All(AllSkills::All);
 }
 
 /// `SdkPluginConfig`.
@@ -179,34 +156,13 @@ pub struct AskUserQuestionConfig {
     pub preview_format: Option<String>,
 }
 
-/// `Options.taskBudget`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TaskBudget {
-    pub total: i64,
-}
-
-/// `Options.outputFormat`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct OutputFormat {
-    /// Always `json_schema`.
-    #[serde(rename = "type")]
-    pub type_: String,
-    pub schema: Value,
-}
-impl OutputFormat {
-    /// `{ type: "json_schema", schema }`.
-    pub fn json_schema(schema: Value) -> Self {
-        Self { type_: "json_schema".into(), schema }
-    }
-}
-
 /// `Options.stderr`: told what the CLI writes to stderr. Only the built-in spawn calls it.
 pub type OnStderr = Rc<dyn Fn(&str)>;
 
 /// `Options`, in the order of `sdk.d.ts`; a field left `None` (and `false`, for the plain flags) is one left out.
 /// `Debug` and `Serialize` show it as the TypeScript object, callbacks left out.
 ///
-/// Not here: `sessionStore`, `sessionStoreFlush` and `loadTimeoutMs` (a transcript kept elsewhere), which the daemon does not use.
+/// It has only the options the daemon sets.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
@@ -215,110 +171,53 @@ pub struct Options {
     pub abort_controller: Option<AbortController>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub additional_directories: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_config_root: Option<String>,
-    /// The agent (of `agents` or the settings) that is the main thread.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    /// `AgentDefinition` by name, as JSON.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agents: Option<IndexMap<String, Value>>,
     /// Tools and rules that run without asking.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_tools: Option<Vec<String>>,
     #[serde(skip)]
     pub can_use_tool: Option<CanUseTool>,
-    /// Takes up the last conversation of `cwd`.
-    #[serde(rename = "continue", skip_serializing_if = "Option::is_none")]
-    pub continue_: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disallowed_tools: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool_aliases: Option<IndexMap<String, String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Tools>,
     /// The CLI's whole environment; this process's own when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env: Option<Env>,
-    /// What runs a `path_to_claude_code_executable` that is a script: `node`, `bun` or `deno`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub executable: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub executable_args: Option<Vec<String>>,
     /// Further CLI flags, without their dashes; `None` for a flag without a value.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra_args: Option<IndexMap<String, Option<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fallback_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enable_file_checkpointing: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_config: Option<ToolConfig>,
-    /// With `resume`: goes on in a new session.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fork_session: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub betas: Option<Vec<String>>,
     #[serde(skip)]
     pub hooks: Option<IndexMap<HookEvent, Vec<HookCallbackMatcher>>>,
-    #[serde(skip)]
-    pub on_elicitation: Option<OnElicitation>,
     #[serde(skip)]
     pub on_user_dialog: Option<OnUserDialog>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supported_dialog_kinds: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub per_task_stop_affordance: Option<bool>,
     /// `Some(false)` leaves no transcript.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persist_session: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_hook_events: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub include_partial_messages: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forward_subagent_text: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<EffortLevel>,
-    /// Older than `thinking`, which wins.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_thinking_tokens: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_turns: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_budget_usd: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub task_budget: Option<TaskBudget>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp_servers: Option<IndexMap<String, McpServerConfig>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_format: Option<OutputFormat>,
-    /// The CLI: a program, or a script (`.js`, `.mjs`, `.ts`, `.tsx`, `.jsx`) for `executable`. The npm package's own when `None`.
+    /// The CLI: a program, or a script (`.js`, `.mjs`, `.ts`, `.tsx`, `.jsx`) for `node`. The npm package's own when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path_to_claude_code_executable: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub plan_mode_instructions: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_dangerously_skip_permissions: Option<bool>,
-    /// An MCP tool that is asked instead of `can_use_tool`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_prompt_tool_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_prompts: Option<PermissionPrompts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugins: Option<Vec<SdkPluginConfig>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub plugin_delivery: Option<PluginDelivery>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prompt_suggestions: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_progress_summaries: Option<bool>,
     /// The session to go on with.
@@ -330,24 +229,14 @@ pub struct Options {
     /// With `resume`: only up to this message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_session_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resume_drops_turn: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sandbox: Option<Value>,
     /// Settings over the files': an object, or a string with a path or JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub managed_settings: Option<Value>,
     /// The settings files to read; all when `None`, none with an empty list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setting_sources: Option<Vec<SettingSource>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skills: Option<Skills>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub debug: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub debug_file: Option<String>,
     #[serde(skip)]
     pub stderr: Option<OnStderr>,
     /// Only `mcp_servers`: none of the settings' or the project's.
@@ -355,8 +244,6 @@ pub struct Options {
     pub strict_mcp_config: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<SystemPrompt>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
     /// Starts the CLI instead of the built-in spawn.
     #[serde(skip)]
     pub spawn_claude_code_process: Option<SpawnClaudeCodeProcess>,

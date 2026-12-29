@@ -2,8 +2,8 @@ import React from "react";
 import { SYSTEM_ACCOUNT_ID } from "@orquester/api";
 import { continueThreadsForProject, IDLE_COMPACTION_MODES, type IdleCompactionMode } from "@orquester/config";
 import { useAppStore } from "../../store/app";
+import { Segmented } from "../ui";
 import {
-  SegmentedControl,
   SelectField,
   SettingRow,
   SettingsFold,
@@ -60,7 +60,7 @@ const CompactionRow: React.FC<{
 };
 
 /**
- * Agent-chat behaviour (agent chat spec §7.4, §4.6.7, §3.3).
+ * Agent-chat behaviour.
  *
  * Settings with two different homes, which each section says beside its title:
  * the composer habits are per-device and live in localStorage; continuing after
@@ -110,8 +110,9 @@ export const ChatSettings: React.FC = () => {
           description="Steer tells it now; Queue waits for the next pause. ⌘/Ctrl+Enter does the other, once."
           details={<p>A queued message goes in when the next tool call finishes or the turn ends.</p>}
         >
-          <SegmentedControl
-            ariaLabel="Enter while the agent is working"
+          <Segmented
+            wrap
+            label="Enter while the agent is working"
             value={chatPrefs.followUpBehavior}
             options={FOLLOW_UP_OPTIONS}
             onChange={(value) => setChatPrefs({ followUpBehavior: value })}
@@ -149,8 +150,9 @@ export const ChatSettings: React.FC = () => {
             description={projectOverride === undefined ? `Follows the default: ${continuesHere ? "on" : "off"}.` : "Set for this project, whatever the default."}
             save={projectSave.state}
           >
-            <SegmentedControl<ProjectContinue>
-              ariaLabel={`Continue interrupted turns in ${project.name}`}
+            <Segmented<ProjectContinue>
+              wrap
+              label={`Continue interrupted turns in ${project.name}`}
               value={projectOverride === undefined ? "default" : projectOverride ? "on" : "off"}
               options={[
                 { value: "default", label: "Default" },

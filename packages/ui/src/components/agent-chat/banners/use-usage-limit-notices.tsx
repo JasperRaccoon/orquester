@@ -5,30 +5,14 @@ import type { AgentAccount, SessionSummary } from "@orquester/api";
 
 import { ApiError, type ApiClient } from "../../../lib/api-client";
 import { limitFailoverText, usageLimitBannerModel } from "../../../lib/agent-chat/usage-limit.logic";
+import { useNow } from "../../../lib/boxes/hooks";
+import { randomId } from "../../../lib/random-id";
 import { Button } from "../../ui/button";
 import { CARD_DECISION } from "./card-parts";
 import type { DockNotice } from "./ChatBannerDock";
 
 /** How often the countdown is redrawn: it shows minutes, so a few redraws a minute keep it exact. */
 const COUNTDOWN_TICK_MS = 10_000;
-
-/** `Date.now()`, redrawn every {@link COUNTDOWN_TICK_MS} while `live`. */
-function useCountdownNow(live: boolean): number {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    if (!live) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), COUNTDOWN_TICK_MS);
-    return () => clearInterval(id);
-  }, [live]);
-  return now;
-}
-
-function newCommandId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `id-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-}
 
 type Pending = "toggle" | "resume" | "switch" | null;
 
@@ -54,7 +38,7 @@ export function useUsageLimitNotices(input: {
   const state = session.usageLimit ?? null;
   const failover = session.limitFailover ?? null;
   const live = state !== null && (state.autoResume === "armed" || state.autoResume === "off");
-  const now = useCountdownNow(live);
+  const now = useNow(COUNTDOWN_TICK_MS, live);
   const [pending, setPending] = React.useState<Pending>(null);
   const [error, setError] = React.useState<string | null>(null);
   const commandIds = React.useRef<{ resume?: string; switch?: string }>({});
@@ -100,8 +84,7 @@ export function useUsageLimitNotices(input: {
         title: <span title={model.tooltip}>{model.title}</span>,
         description: (
           <span className="ac-tabular" aria-live="polite">
-            {/* The model joins it to the title with a dot; here it stands on its own. */}
-            {model.detail.replace(/^· /, "")}
+            {model.detail}
           </span>
         ),
         body: (
@@ -128,7 +111,7 @@ export function useUsageLimitNotices(input: {
                   disabled={disabled}
                   className={cn(CARD_DECISION, "flex-auto whitespace-nowrap")}
                   onClick={() => {
-                    const commandId = (commandIds.current.switch ??= newCommandId());
+                    const commandId = (commandIds.current.switch ??= randomId());
                     void run("switch", () => api.switchLimitedChat(session.id, { commandId }));
                   }}
                 >
@@ -142,7 +125,7 @@ export function useUsageLimitNotices(input: {
                 disabled={disabled}
                 className={cn(CARD_DECISION, "flex-auto whitespace-nowrap")}
                 onClick={() => {
-                  const commandId = (commandIds.current.resume ??= newCommandId());
+                  const commandId = (commandIds.current.resume ??= randomId());
                   void run("resume", () => api.resumeLimitedChat(session.id, commandId));
                 }}
               >

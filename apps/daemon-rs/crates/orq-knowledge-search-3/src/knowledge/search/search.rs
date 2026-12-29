@@ -8,10 +8,10 @@ use super::mentions::{FigurePattern, PhrasePattern, claim_figure};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    KNOWLEDGE_GRAPH_MAX_NODES, KNOWLEDGE_SEARCH_DEFAULT_LIMIT, KNOWLEDGE_SEARCH_MAX_LIMIT, KNOWLEDGE_SEARCH_MAX_RESULTS, KNOWLEDGE_SIMILAR_MAX_EXAMPLES,
+    KNOWLEDGE_SEARCH_DEFAULT_LIMIT, KNOWLEDGE_SEARCH_MAX_LIMIT, KNOWLEDGE_SEARCH_MAX_RESULTS, KNOWLEDGE_SIMILAR_MAX_EXAMPLES,
     KnowledgeCollection, KnowledgeConceptDetail, KnowledgeConceptHit, KnowledgeEntriesQuery, KnowledgeEntriesResponse, KnowledgeEntry,
     KnowledgeEntryDetail, KnowledgeEntryHit, KnowledgeEntryMatch, KnowledgeEntryMeta, KnowledgeEntrySummary, KnowledgeEntryTitle, KnowledgeErrorCode,
-    KnowledgeGraphQuery, KnowledgeGraphResponse, KnowledgeHitConcept, KnowledgeItem, KnowledgeItemResponse, KnowledgeMatchBand, KnowledgeMatchPassage,
+    KnowledgeGraphResponse, KnowledgeHitConcept, KnowledgeItem, KnowledgeItemResponse, KnowledgeMatchBand, KnowledgeMatchPassage,
     KnowledgeMatchSignal, KnowledgeSearchFilters, KnowledgeSearchHit, KnowledgeSearchRequest, KnowledgeSearchResponse, KnowledgeSearchSort,
     KnowledgeVisibility, knowledge_citation,
 };
@@ -20,7 +20,7 @@ use orq_knowledge_linking_1::knowledge::ports::{
     KnowledgeEntryChange, KnowledgeEntryChangeKind, KnowledgePairChecksPort, KnowledgeStorePort, KnowledgeVectorHit, KnowledgeVectorIndex,
     KnowledgeVectorThresholds,
 };
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid, not_found};
 use orq_knowledge_search_1::knowledge::search::bm25::{Bm25Field, Bm25Index};
 use orq_knowledge_search_1::knowledge::search::contradictions::{FindContradictionsOptions, find_contradictions, is_survey_entry};
 use orq_knowledge_search_1::knowledge::search::facets::compute_knowledge_facets;
@@ -31,7 +31,7 @@ use orq_knowledge_search_1::knowledge::search::graph::{KnowledgeGraph, Knowledge
 use orq_knowledge_search_1::knowledge::search::visibility::{
     KnowledgeScope, UNFILED, entry_in_scope, knowledge_scope, scope_collection_ids, visible_collections,
 };
-use orq_knowledge_search_2::knowledge::search::similarity::{KnowledgeSimilarity, KnowledgeSimilarityOptions, KnowledgeSimilarityStore};
+use orq_knowledge_search_2::knowledge::search::similarity::{KnowledgeSimilarity, KnowledgeSimilarityOptions, KnowledgeSimilarityStore, dot};
 use orq_knowledge_transfer_1::knowledge::search::embedder::KnowledgeEmbedderSource;
 use orq_knowledge_transfer_1::knowledge::search::text::{AnswerShape, DURATION, TextSpan, best_snippet, passage_score, tokenize};
 use orq_knowledge_transfer_1::knowledge::search::vector_index::{InProcessVectorIndex, InProcessVectorIndexOptions, VectorEntryText};
@@ -99,7 +99,6 @@ const WEIGHT_KEYWORD: f64 = 1.0;
 const WEIGHT_MEANING: f64 = 1.0;
 const WEIGHT_SIMILAR: f64 = 1.0;
 const WEIGHT_EXPANSION: f64 = 0.5;
-const WEIGHT_CONCEPT: f64 = 1.0;
 /// MMR's trade-off between relevance and novelty.
 const MMR_LAMBDA: f64 = 0.7;
 /// Hits that bring up the other side of a checked disagreement ([`KnowledgeSearch::with_other_sides`]).
@@ -140,10 +139,6 @@ const MATCH_CONCEPTS: usize = 3;
 const DAY_MS: f64 = 86_400_000.0;
 /// Entries read at once when they are all loaded.
 const LOAD_WORKERS: usize = 16;
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
-}
 
 /// One ranked entry of a search.
 #[derive(Clone, Debug)]
@@ -224,7 +219,7 @@ struct LinkingPorts {
     unsubscribe: RefCell<Option<Subscription>>,
 }
 
-/// Hybrid search and the read views over the knowledge base (spec "Querying", retrieval spec "Search"):
+/// Hybrid search and the read views over the knowledge base:
 ///
 /// 1. embedding similarity over entry chunks (when the runtime is installed), through the [`KnowledgeVectorIndex`];
 /// 2. BM25 over entries (title, body, author, handle) and concepts (name, aliases, attributes);
@@ -251,7 +246,7 @@ pub struct KnowledgeSearch {
     indexing: RefCell<HashMap<String, Promise<Result<()>>>>,
     /// Similar entries, possible duplicates, near-duplicates on save and the similarity graph.
     pub similarity: Rc<KnowledgeSimilarity>,
-    /// Contradictions, bridges, single-source concepts and link gaps (phase 2 spec, "Insights").
+    /// Contradictions, bridges, single-source concepts and link gaps.
     pub insights: Rc<KnowledgeInsights>,
     linking: RefCell<Rc<LinkingPorts>>,
     /// Neutral concept summaries (`concept_summaries.rs`).
@@ -343,7 +338,7 @@ impl KnowledgeSearch {
         })
     }
 
-    /// Connects linking's side of the phase 2 cross-graph views (spec "Shared seams"): its LLM pair checks (contradictions in similar entries, the
+    /// Connects linking's side of the phase 2 cross-graph views: its LLM pair checks (contradictions in similar entries, the
     /// similarity graph and insights) and whether the re-linker has queued both entries of a link gap (insights' `queued`). Until called, there are no
     /// pair checks and no gap is queued. Calling again replaces both; [`Self::stop`] disconnects.
     pub fn connect_linking(&self, ports: KnowledgeLinkingConnection) {
@@ -454,7 +449,7 @@ impl KnowledgeSearch {
         let Ok(pattern) = FigurePattern::new(figure) else { return Vec::new() };
         self.entries_whose_text(ids, |text| pattern.is_in(text))
     }
-    /// The vector index search, similarity and facets share (retrieval spec, "The vector index port").
+    /// The vector index search, similarity and facets share.
     pub fn vector_index(&self) -> Rc<dyn KnowledgeVectorIndex> {
         self.vectors.clone()
     }
@@ -553,7 +548,7 @@ impl KnowledgeSearch {
         let visible_scope = if narrow.is_some() { knowledge_scope(visibility, known.iter().cloned(), None) } else { scope.clone() };
         for id in similar_to.iter().chain(&unlike) {
             if !self.store.get_meta(id).is_some_and(|meta| entry_in_scope(&meta, &visible_scope)) {
-                return Err(KnowledgeError::new(KnowledgeErrorCode::NotFound, format!("No visible entry \"{}\".", str16::slice(id, 0, 80))).into());
+                return Err(not_found(format!("No visible entry \"{}\".", str16::head(id, 80))));
             }
         }
         let fingerprint = search_fingerprint(query, narrow.as_deref(), &filter, &similar_to, &unlike, sort, diverse, visibility);
@@ -654,8 +649,7 @@ impl KnowledgeSearch {
         let max_concepts = (limit / 3).max(1);
         let mut concept_items: Vec<ConceptItem> = Vec::new();
         if cursor.is_none() {
-            let concept_scale = WEIGHT_CONCEPT / (RRF_K + 1.0);
-            let score = |rank: usize, named: f64| num::round((WEIGHT_CONCEPT / (RRF_K + rank as f64 + 1.0) / concept_scale) * named * 1e4) / 1e4;
+            let score = |rank: usize, named: f64| num::round((1.0 / (RRF_K + rank as f64 + 1.0) / (1.0 / (RRF_K + 1.0))) * named * 1e4) / 1e4;
             let mut scored: Vec<(&str, f64)> = concept_matches.iter().enumerate().map(|(rank, hit)| (hit.id.as_str(), score(rank, hit.named))).collect();
             sort::sort_by(&mut scored, |a, b| highest(a.1, b.1));
             for (id, score) in scored {
@@ -754,7 +748,7 @@ impl KnowledgeSearch {
             let floor = thresholds.minimum;
             let spread = |similarity: f64| ((similarity - floor) / (1.0 - floor).max(1e-6)).max(0.0);
             let steer = |hit: KnowledgeVectorHit| {
-                let away_similarity = self.vectors.entry_vector(&hit.entry_id).map_or(floor, |vector| dot_of(&vector, &away));
+                let away_similarity = self.vectors.entry_vector(&hit.entry_id).map_or(floor, |vector| dot(&vector, &away));
                 let near = spread(hit.score);
                 let order = near - (spread(away_similarity) - near).max(0.0);
                 (hit, order)
@@ -782,10 +776,6 @@ impl KnowledgeSearch {
     /// about the query ([`OTHER_SIDE_NOTED`] of its words by idf), brings it up to just after itself, at most [`OTHER_SIDE_MAX`] of them: those whose
     /// note is most about the query first (its query words, by their BM25 idf), then those that would otherwise fall past the window, then the higher
     /// placed. A side brought up from past the window brings no other. The same results always come in the same order, so pages stay stable.
-    ///
-    /// Before, a hit another hit brought up brought none of its own, and a hit already placed was skipped: on the live base "VPN or proxy for a US TikTok
-    /// account" placed jason first, who brought up daniel (#2) and Alex (#3), so neither brought up Ema's NordVPN post (daniel's checked disagreement, #9)
-    /// or Ema's "VPN matters less" (Alex's, #7).
     fn with_other_sides(&self, ranked: Vec<Ranked>, scope: &KnowledgeScope, groups: &[Vec<String>]) -> Vec<Ranked> {
         let checks = self.linking.borrow().ports.pair_checks.clone();
         let Some(checks) = checks.filter(|_| ranked.len() >= 2) else { return ranked };
@@ -1094,20 +1084,9 @@ impl KnowledgeSearch {
             family,
         })
     }
-    /// `collections` is the contract's comma-separated list of ids (or `unfiled`). Fails with `KNOWLEDGE_NOT_FOUND` when nothing visible has the id of
-    /// `focus`.
-    pub fn graph_view(&self, query: &KnowledgeGraphQuery, visibility: &KnowledgeVisibility) -> Result<KnowledgeGraphResponse> {
-        let refs = query.collections.as_deref().unwrap_or_default().split(',').map(str16::trim).filter(|part| !part.is_empty());
-        let refs: Vec<String> = refs.map(str::to_owned).collect();
-        let narrow = if refs.is_empty() { None } else { Some(self.resolve_visible(&refs, visibility, true)?) };
-        let scope = self.scope(visibility, narrow.as_deref());
-        let options = KnowledgeGraphWalkOptions {
-            focus: query.focus.clone(),
-            depth: query.depth,
-            limit: Some(query.limit.unwrap_or(KNOWLEDGE_GRAPH_MAX_NODES as i64)),
-        };
-        let nothing = || KnowledgeError::new(KnowledgeErrorCode::NotFound, "Nothing visible has that id.").into();
-        self.graph.graph(&scope, options).ok_or_else(nothing)
+    /// The concept graph within `scope`; `KNOWLEDGE_NOT_FOUND` when nothing in it has the id of `focus`.
+    pub fn graph_view(&self, options: KnowledgeGraphWalkOptions, scope: &KnowledgeScope) -> Result<KnowledgeGraphResponse> {
+        self.graph.graph(scope, options).ok_or_else(|| not_found("Nothing visible has that id."))
     }
     /// Collection ids for refs (ids or exact names) the caller can see. A hidden collection is refused like an unknown one
     /// (`KNOWLEDGE_UNKNOWN_COLLECTION`), and the message lists only what the caller can see.
@@ -1132,7 +1111,7 @@ impl KnowledgeSearch {
             let collections = self.store.list_collections();
             let names: Vec<String> = collections.iter().filter(|collection| sees(&collection.id)).map(|collection| format!("\"{}\"", collection.name)).collect();
             let listed = if names.is_empty() { "No collections are visible.".to_owned() } else { format!("Collections: {}.", names.join(", ")) };
-            let message = format!("No collection \"{}\" here. {listed}", str16::slice(reference, 0, 80));
+            let message = format!("No collection \"{}\" here. {listed}", str16::head(reference, 80));
             return Err(KnowledgeError::new(KnowledgeErrorCode::UnknownCollection, message).into());
         }
         Ok(out)
@@ -1303,7 +1282,7 @@ fn mmr(ranked: Vec<Ranked>, vector_of: impl Fn(&str) -> Option<Rc<[f32]>>) -> Ve
     for _ in 0..n {
         if let Some(last) = last {
             for i in (0..n).filter(|i| !taken[*i]) {
-                let sim = vectors[last].as_ref().zip(vectors[i].as_ref()).map_or(0.0, |(lv, v)| dot_of(v, lv));
+                let sim = vectors[last].as_ref().zip(vectors[i].as_ref()).map_or(0.0, |(lv, v)| dot(v, lv));
                 if sim > max_sim[i] {
                     max_sim[i] = sim;
                 }
@@ -1325,7 +1304,7 @@ fn mmr(ranked: Vec<Ranked>, vector_of: impl Fn(&str) -> Option<Rc<[f32]>>) -> Ve
     out
 }
 
-/// The spec's match bands. s = best-chunk cosine (meaning) or cosine to the example target (similar), `None` without embeddings; c = share of the query's
+/// The match bands. s = best-chunk cosine (meaning) or cosine to the example target (similar), `None` without embeddings; c = share of the query's
 /// distinct tokens in the entry.
 fn match_band(s: Option<f64>, c: f64, via: &[KnowledgeMatchSignal], thresholds: Option<KnowledgeVectorThresholds>) -> KnowledgeMatchBand {
     let close = |bar: fn(&KnowledgeVectorThresholds) -> f64| s.zip(thresholds).is_some_and(|(s, thresholds)| s >= bar(&thresholds));
@@ -1415,10 +1394,6 @@ fn first_words(text: &str, count: usize) -> String {
     re!(r"\S+", "g").match_all(text).take(count).map(|found| found.text()).collect::<Vec<_>>().join(" ")
 }
 
-fn dot_of(a: &[f32], b: &[f32]) -> f64 {
-    a.iter().zip(b).fold(0.0, |sum, (x, y)| sum + f64::from(*x) * f64::from(*y))
-}
-
 /// The L2-normalized mean of the vectors; `None` when there is none, or it is zero.
 fn normalized_mean(vectors: &[Rc<[f32]>]) -> Option<Vec<f32>> {
     let mut mean = vec![0.0_f32; vectors.first()?.len()];
@@ -1427,7 +1402,7 @@ fn normalized_mean(vectors: &[Rc<[f32]>]) -> Option<Vec<f32>> {
             *sum = (f64::from(*sum) + f64::from(*x) / vectors.len() as f64) as f32;
         }
     }
-    let norm = dot_of(&mean, &mean).sqrt();
+    let norm = dot(&mean, &mean).sqrt();
     if norm.is_nan() || norm <= 1e-9 {
         return None;
     }

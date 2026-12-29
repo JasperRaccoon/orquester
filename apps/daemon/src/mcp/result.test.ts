@@ -35,8 +35,6 @@ test("ToolError surfaces code and message; sandbox errors never echo the path; u
   const unknown = new Error("ENOENT /home/alice/.ssh/id_rsa");
   const c = toSafeToolError(unknown);
   assert.ok(!c.content[0].text.includes("/home/alice")); assert.equal(c.structuredContent.code, "INTERNAL");
-  // The detail stays server-side: logged, never returned.
-
 });
 
 test("TodoError maps its status to a code and keeps its (safe) message", () => {
@@ -45,6 +43,7 @@ test("TodoError maps its status to a code and keeps its (safe) message", () => {
   assert.equal(notFound.content[0].text, "NOT_FOUND: todo not found");
   assert.equal(toSafeToolError(new TodoError(400, "bad")).structuredContent.code, "INVALID_ARGUMENT");
   assert.equal(toSafeToolError(new TodoError(409, "clash")).structuredContent.code, "CONFLICT");
+  assert.equal(toSafeToolError(new TodoError(503, "read-only")).structuredContent.code, "UNAVAILABLE");
 });
 
 test("an error message is capped whatever it echoes: at most 4_000 code points, a cut one ending in …", () => {

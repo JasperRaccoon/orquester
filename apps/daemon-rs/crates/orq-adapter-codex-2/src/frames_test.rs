@@ -42,7 +42,8 @@ macro_rules! readers {
     };
 }
 
-/// Every recorded request, answer and notification reads as the type the catalogue gives its method, and comes back whole.
+/// Every recorded notification, and every request the catalogue has with its answer, reads as the type of its method and comes
+/// back whole. The captures also hold requests that this program never sends: the catalogue does not have those.
 #[test]
 fn recorded_frames_survive_the_catalogue() {
     let notification = readers!(server_notification, ServerNotificationOf: Error ConfigWarning RemoteControlStatusChanged ThreadStarted
@@ -52,9 +53,8 @@ fn recorded_frames_survive_the_catalogue() {
     let asked = readers!(server_request, ServerRequestOf: ItemCommandExecutionRequestApproval ItemFileChangeRequestApproval
         ItemToolRequestUserInput McpServerElicitationRequest);
     let request = readers!(client_request, ClientRequestOf: Initialize ThreadStart TurnStart TurnInterrupt ThreadResume ThreadTurnsList
-        ThreadCompactStart AccountRead ModelList SkillsList AccountRateLimitsRead AccountUsageRead ConfigRead ConfigRequirementsRead
-        GetAuthStatus ExperimentalFeatureList PermissionProfileList CollaborationModeList ThreadList McpServerStatusList
-        ThreadRollback ThreadRevert McpServerResourceRead McpServerToolCall ThreadRead);
+        ThreadCompactStart AccountRead ModelList SkillsList AccountRateLimitsRead ConfigRead McpServerStatusList ThreadRevert
+        McpServerResourceRead McpServerToolCall);
     macro_rules! result {
         ($method:expr, $value:expr, $($name:ident)+) => {
             match $method { $(m if m == client_request::$name::METHOD.as_str() => read::<ClientRequestResultsByMethod<client_request::$name>>($value, m),)+ m => panic!("{m}: no reader") }
@@ -69,10 +69,9 @@ fn recorded_frames_survive_the_catalogue() {
             let frame = serde_json::from_str::<Value>(line).unwrap()["frame"].take();
             let (id, params) = (frame.get("id"), frame.get("params"));
             match frame["method"].as_str() {
-                Some("initialized") => assert_eq!(CLIENT_NOTIFICATION_METHODS, ["initialized"]),
-                Some("thread/definitelyNotAMethod") => {}
+                Some("initialized") => assert_eq!(ClientNotificationMethod::from("initialized"), ClientNotificationMethod::Initialized),
                 Some(method) if id.is_none() => {
-                    assert!(SERVER_NOTIFICATION_METHODS.contains(&method) && notification(method, params), "{method}");
+                    assert!(notification(method, params), "{method}");
                     seen.insert(method.to_string());
                 }
                 Some(method) if SERVER_REQUEST_METHODS.contains(&method) => {
@@ -80,17 +79,18 @@ fn recorded_frames_survive_the_catalogue() {
                     seen.insert(method.to_string());
                 }
                 Some(method) => {
-                    assert!(CLIENT_REQUEST_METHODS.contains(&method), "{method}");
-                    // 13-error-envelopes sends params the server refuses, and the probe a `cwd` that hooks/list does not have.
-                    assert!(file.starts_with("13-") || method == "hooks/list" || request(method, params), "{method}");
+                    if matches!(ClientRequestMethod::from(method), ClientRequestMethod::Other(_)) {
+                        continue;
+                    }
+                    // 13-error-envelopes sends params the server refuses.
+                    assert!(file.starts_with("13-") || request(method, params), "{method}");
                     sent.insert(id.unwrap().as_i64().unwrap(), method.to_string());
                 }
                 None => {
                     let Some(method) = id.and_then(Value::as_i64).filter(|_| frame.get("result").is_some()).and_then(|id| sent.remove(&id)) else { continue };
                     result!(method.as_str(), &frame["result"], Initialize ThreadStart TurnStart TurnInterrupt ThreadResume ThreadTurnsList
-                        ThreadCompactStart AccountRead ModelList SkillsList AccountRateLimitsRead AccountUsageRead ConfigRead
-                        ConfigRequirementsRead GetAuthStatus HooksList ExperimentalFeatureList PermissionProfileList CollaborationModeList
-                        ThreadList McpServerStatusList ThreadRollback ThreadRevert McpServerResourceRead McpServerToolCall ThreadRead);
+                        ThreadCompactStart AccountRead ModelList SkillsList AccountRateLimitsRead ConfigRead McpServerStatusList ThreadRevert
+                        McpServerResourceRead McpServerToolCall);
                     answers += 1;
                 }
             }
@@ -99,16 +99,14 @@ fn recorded_frames_survive_the_catalogue() {
     assert!(seen.len() > 25 && answers > 50, "{seen:?} {answers}");
 }
 
-/// The method lists and the enums name the same methods in the same order.
+/// The table names the methods of its enum, a method of a later CLI is kept, and a request without params is written as `null`.
 #[test]
 fn the_catalogue_agrees_with_itself() {
-    assert_eq!(ClientRequestMethod::ALL.iter().map(|m| m.as_str()).collect::<Vec<_>>(), CLIENT_REQUEST_METHODS);
     assert_eq!(ServerRequestMethod::ALL.iter().map(|m| m.as_str()).collect::<Vec<_>>(), SERVER_REQUEST_METHODS);
-    assert_eq!(ServerNotificationMethod::ALL.iter().map(|m| m.as_str()).collect::<Vec<_>>(), SERVER_NOTIFICATION_METHODS);
-    assert_eq!(ServerNotificationMethod::from("thread/later"), ServerNotificationMethod::Unrecognized("thread/later".into()));
+    assert_eq!(ServerNotificationMethod::from("thread/later"), ServerNotificationMethod::Other("thread/later".into()));
     // A method without params is told apart by what its params serialise as.
-    assert_eq!(serde_json::to_value(ClientRequestParamsByMethod::<client_request::AccountLogout>::default()).unwrap(), Value::Null);
-    assert_eq!(serde_json::to_value(ClientRequestParamsByMethod::<client_request::ServerDiagnostics>::default()).unwrap(), json!({}));
+    assert_eq!(serde_json::to_value(ClientRequestParamsByMethod::<client_request::ConfigMcpServerReload>::default()).unwrap(), Value::Null);
+    assert_eq!(serde_json::to_value(ClientRequestParamsByMethod::<client_request::ModelList>::default()).unwrap(), json!({}));
 }
 
 /// An MCP app is given a server's resources and tools as the CLI sent them: no key and no odd item is lost.

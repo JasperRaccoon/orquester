@@ -3,7 +3,7 @@
  * listed while its folder is still empty, so a typed `git clone` has no repo
  * yet. A typed clone (`followClone`) follows its git status until it shows its
  * repo, and when its setup terminal ends the workspace's project list is
- * reloaded once — the clone then lands in its repo group (spec 2026-10-18 §4).
+ * reloaded once — the clone then lands in its repo group.
  * Other setups (templates) are not followed.
  */
 
@@ -12,15 +12,12 @@ import { beforeEach, describe, it } from "node:test";
 
 import type { EventMessage, ProjectSummary, SessionSummary } from "@orquester/api";
 
+import { mapStorage } from "../lib/agent-chat/test-helpers.ts";
 import type { ApiClient } from "../lib/api-client.ts";
 import { useAppStore } from "./app.ts";
 
 const storage = new Map<string, string>();
-(globalThis as { localStorage?: unknown }).localStorage = {
-  getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => void storage.set(key, value),
-  removeItem: (key: string) => void storage.delete(key)
-};
+(globalThis as { localStorage?: unknown }).localStorage = mapStorage(() => storage);
 
 const store = () => useAppStore.getState();
 const PROJECT: ProjectSummary = { name: "Multiplayer", workspace: "ws", path: "/w/ws/Multiplayer" };

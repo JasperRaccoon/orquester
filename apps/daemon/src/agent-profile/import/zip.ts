@@ -1,5 +1,5 @@
 /**
- * Agent profile imports — extracting an uploaded `.zip` (spec §6) with
+ * Agent profile imports — extracting an uploaded `.zip` with
  * `yauzl`, refusing the whole archive on any entry that could land outside
  * the destination or is not a plain file or directory:
  *
@@ -7,9 +7,9 @@
  *   `validateFileName` runs first; backslashes are read as `/`);
  * - symlinks (unix mode `0o120000` in the external attributes), encrypted
  *   entries;
- * - more than `maxEntries` entries, or more than `maxBytes` uncompressed —
- *   counted from the declared sizes AND from the bytes actually inflated, so
- *   a lying header is caught too.
+ * - more than `maxEntries` entries, or more than `maxBytes` uncompressed by the
+ *   declared sizes; yauzl's `validateEntrySizes` fails an entry that does not
+ *   inflate to the size it declares.
  *
  * Files are created with `wx` (never overwriting, never through a link — the
  * tree holds none) and mode 0644, or 0755 when the entry was executable.
@@ -20,7 +20,6 @@
 import { createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import yauzl from "yauzl";
 import { AgentProfileError, profileErrors } from "../errors.ts";
@@ -64,12 +63,8 @@ export async function extractZip(file: string, dest: string, limits: ZipLimits):
   }
   try {
     if (zip.entryCount > limits.maxEntries) refuse(`it has more than ${limits.maxEntries} entries.`);
-    let entries = 0;
     let declared = 0;
-    let inflated = 0;
     for await (const entry of zip.eachEntry()) {
-      entries += 1;
-      if (entries > limits.maxEntries) refuse(`it has more than ${limits.maxEntries} entries.`);
       const segments = zipEntrySegments(entry.fileName);
       const mode = (entry.externalFileAttributes >>> 16) & 0o177777;
       const type = mode & S_IFMT;
@@ -85,18 +80,8 @@ export async function extractZip(file: string, dest: string, limits: ZipLimits):
       declared += entry.uncompressedSize;
       if (declared > limits.maxBytes) refuse(`it holds more than ${limits.maxBytes} bytes uncompressed.`);
       await makeDir(join(dest, ...segments.slice(0, -1)), entry.fileName);
-      const counter = new Transform({
-        transform(chunk: Buffer, _encoding, callback) {
-          inflated += chunk.length;
-          if (inflated > limits.maxBytes) {
-            callback(profileErrors.importFailed(`The zip file was refused: it holds more than ${limits.maxBytes} bytes uncompressed.`));
-          } else {
-            callback(null, chunk);
-          }
-        }
-      });
       const out = createWriteStream(join(dest, ...segments), { flags: "wx", mode: mode & 0o111 ? 0o755 : 0o644 });
-      await pipeline(await zip.openReadStreamPromise(entry), counter, out);
+      await pipeline(await zip.openReadStreamPromise(entry), out);
     }
   } catch (error) {
     if (error instanceof AgentProfileError) throw error;

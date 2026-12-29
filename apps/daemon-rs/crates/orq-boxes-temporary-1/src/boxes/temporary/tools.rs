@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/temporary/tools.ts
 //!
-//! Temporary boxes for agent chats (Ephemeral AI VMs spec §13), the daemon side of the box MCP tools: the ownership rule, and
+//! Temporary boxes for agent chats, the daemon side of the box MCP tools: the ownership rule, and
 //! every operation the tools reach through `DaemonApi` and the temporary-box routes (`routes.rs`).
 //!
 //! - **Ownership, enforced here.** A request carrying an agent principal reaches only the boxes its chat created
@@ -183,7 +183,7 @@ fn cancelled(message: &str) -> BoxRefusal {
 const MAX_MESSAGE_CHARS: usize = 600;
 
 fn clip(text: &str, max: usize) -> String {
-    if str16::len(text) <= max { text.to_owned() } else { format!("{}…", str16::slice(text, 0, max as i64 - 1)) }
+    if str16::len(text) <= max { text.to_owned() } else { format!("{}…", str16::head(text, max - 1)) }
 }
 
 /// An error's name and code only, for logs: messages can quote paths or provider text.
@@ -258,7 +258,7 @@ impl TemporaryBoxesConnection {
 
 /// Call options of the operations: who acts (forced by `with_principal`; `None`: the user), and the call's abort. The same type
 /// as the `DaemonApi`'s, which passes it on.
-pub use orq_contracts_1::mcp::daemon_api_contract::DaemonBoxCallOptions as BoxCallOptions;
+pub use orq_contracts_1::mcp::daemon_api_contract::DaemonOperationOptions as BoxCallOptions;
 
 // Output tails
 
@@ -504,7 +504,7 @@ pub async fn inside_git_metadata(project_root: &str, requested: &str, resolved: 
             return Ok(true);
         }
         let parent = path::dirname(&dir);
-        if dir == project_root || parent == dir || path::relative(project_root, &dir).starts_with("..") {
+        if dir == project_root || parent == dir || !path::is_inside(project_root, &dir) {
             return Ok(false);
         }
         dir = parent;
@@ -585,6 +585,10 @@ pub fn shell_argv(shell: BoxShell, os: BoxOs, command: &str) -> Option<BoxShellA
 
 // Jobs and forwards
 
+/// Why a job ended here when the box tools closed.
+const JOB_UNFOLLOWED: &str =
+    "The daemon stopped following the job (the box tools were turned off, or the daemon is stopping); it may still be running in its box.";
+
 /// A background job this daemon follows.
 struct Job {
     job_id: String,
@@ -598,8 +602,6 @@ struct Job {
     started_at: Option<String>,
     finished_at: RefCell<Option<String>>,
     lost: RefCell<Option<String>>,
-    /// Whether the box's buffer was released after the exit was seen.
-    released: Cell<bool>,
     /// Woken on every output chunk and on the exit.
     waiters: Emitter<()>,
     /// Undoes the current process's listeners and any reconnect subscription.
@@ -618,7 +620,6 @@ impl Job {
             started_at,
             finished_at: RefCell::default(),
             lost: RefCell::default(),
-            released: Cell::new(false),
             waiters: Emitter::new(),
             detach: RefCell::new(Rc::new(|| {})),
         }
@@ -710,6 +711,8 @@ pub struct TemporaryBoxTools {
     project_forwards: RefCell<IndexMap<String, PortForwards<dyn ProjectBoxForward>>>,
     /// Box cleanups in flight (a destroy and its change event both ask for one).
     closing: RefCell<IndexMap<String, Promise<()>>>,
+    /// The job recoveries under way, by `<boxId>|<jobId>`.
+    recoveries: RefCell<IndexMap<String, Promise<BoxOutcome<Rc<Job>>>>>,
     /// Per project box: download staging paths it could not remove, retried when it reconnects or is used again, dropped when it
     /// is destroyed.
     left_staging: RefCell<IndexMap<String, Rc<LeftStaging>>>,
@@ -728,6 +731,7 @@ impl TemporaryBoxTools {
             forwards: RefCell::default(),
             project_forwards: RefCell::default(),
             closing: RefCell::default(),
+            recoveries: RefCell::default(),
             left_staging: RefCell::default(),
         })
     }
@@ -805,7 +809,7 @@ impl TemporaryBoxTools {
         self.clone().close_everything().await;
     }
 
-    /// A chat closed (spec §13.3): destroy every temporary box it created and has not destroyed yet, with reason `chat-closed`.
+    /// A chat closed: destroy every temporary box it created and has not destroyed yet, with reason `chat-closed`.
     /// Never fails; failures are logged (the box shows `destroy-failed`).
     pub fn chat_closed(self: &Rc<Self>, thread_id: &str) {
         // Not only while connected: with the plugin off the boxes keep billing, so a closed chat's still go.
@@ -1014,7 +1018,8 @@ impl TemporaryBoxTools {
     /// aborted. A job this daemon does not follow (it restarted) is followed again from the box's buffer.
     pub async fn job_output(self: &Rc<Self>, box_id: &str, job_id: &str, wait_ms: i64, options: BoxCallOptions) -> BoxOutcome<BoxJobOutput> {
         self.owned(&options.principal.unwrap_or_default(), box_id)?;
-        let known = self.jobs.borrow().get(job_id).filter(|job| job.box_id == box_id).cloned();
+        let recovering = self.recoveries.borrow().contains_key(&format!("{box_id}|{job_id}"));
+        let known = self.jobs.borrow().get(job_id).filter(|job| job.box_id == box_id && !recovering).cloned();
         let job = match known {
             Some(job) => job,
             None => self.recover_job(box_id, job_id).await?,
@@ -1048,7 +1053,7 @@ impl TemporaryBoxTools {
         unhandled(self.download_step(box_id, &request, options).await)
     }
 
-    /// `show_image` in a box chat (design 2026-11-10 §9.3): one regular file of the calling chat's OWN project box (never a
+    /// `show_image` in a box chat: one regular file of the calling chat's OWN project box (never a
     /// temporary box or another project's) as the agent there names it (absolute, or from the box user's home), symlinks followed
     /// inside the box, read whole up to `max_bytes`. Nothing is written anywhere; what the bytes are is the caller's to check.
     pub async fn read_chat_file(&self, remote_path: &str, max_bytes: i64, options: BoxCallOptions) -> Result<BoxOutcome<BoxChatFile>> {
@@ -1083,13 +1088,9 @@ impl TemporaryBoxTools {
                 let source = fs::create_read_stream(&local, ReadStreamOptions::default());
                 let reading = source.clone();
                 abort_with(signal, move || reading.destroy_with(Error::new("cancelled")));
-                // `pipe` passes no error on, and TS had no listener for one: a cancel or a read error ended the daemon. Here it fails
-                // the write, which would otherwise never end.
-                let sending = counter.stream.clone();
-                source.on_error(move |error| sending.destroy_with(error.clone()));
-                source.pipe(&counter.stream);
+                let (link, to, output) = (connection.clone(), remote.clone(), counter.output());
                 let write = BoxWriteFileOptions { mkdirs: Some(true), mode: Some(stats.mode & 0o777) };
-                connection.write_file(&remote, counter.output().into(), write).await?;
+                relay(&source, &counter.stream, rt::spawn(async move { link.write_file(&to, output.into(), write).await })).await?;
                 return Ok(BoxTransferKind::File);
             }
             if stats.is_directory() {
@@ -1631,7 +1632,7 @@ impl TemporaryBoxTools {
                 let (fs, to) = (project_box.clone(), staged.clone());
                 let write = ProjectFsWriteOptions { mode: Some(file_mode(remote_stat.mode)), ..Default::default() };
                 relay(&source, &counter.stream, rt::spawn(async move { fs.write_file(&to, output.into(), write).await })).await?;
-                project_box.rename(&staged, &target).await?;
+                project_box.rename(&staged, &target, Default::default()).await?;
                 staging.take();
                 return Ok(BoxTransferResult { kind: BoxTransferKind::File, bytes: counter.bytes(), local_path: target, remote_path: remote });
             }
@@ -1649,7 +1650,7 @@ impl TemporaryBoxTools {
             if contains_git_metadata(&item, Some(&git_fs)).await? {
                 return refuse(403, "PERMISSION_DENIED", GIT_TREE_REFUSAL);
             }
-            project_box.rename(&item, &target).await?;
+            project_box.rename(&item, &target, Default::default()).await?;
             staging.take();
             // The download is written: removing the emptied staging directory is best effort.
             if item != staged {
@@ -1883,6 +1884,8 @@ impl TemporaryBoxTools {
         };
         let started_at = rt::date::iso(self.clock.now());
         let job = Rc::new(Job::new(job_id.clone(), box_id, Some(started_at.clone())));
+        // Held from here on: starts made meanwhile count it, and it is lost with its box like any other.
+        self.jobs.borrow_mut().insert(job_id.clone(), job.clone());
         // The spawn report (or an immediate failure) decides the answer; a box that never reports one is taken as started after a
         // deadline (the job then shows what happened).
         let reported: Deferred<Option<Error>> = Deferred::new();
@@ -1913,9 +1916,9 @@ impl TemporaryBoxTools {
         self.follow(&job, connection, &process);
         if let Some(failure) = reported.promise().await {
             job.detach();
+            self.jobs.borrow_mut().shift_remove(&job_id);
             return Err(not_started(&command, &failure));
         }
-        self.jobs.borrow_mut().insert(job_id.clone(), job);
         Ok(BoxExecResult::Background(BoxBackgroundResult { shell, job_id, started_at }))
     }
 
@@ -2004,9 +2007,6 @@ impl TemporaryBoxTools {
 
     /// The box's buffer of a finished job is freed once its exit is seen here (its tail stays on the host).
     fn release_job(self: &Rc<Self>, job: &Job, connection: &Rc<dyn BoxConnection>) {
-        if job.released.replace(true) {
-            return;
-        }
         let (tools, connection, proc_id) = (self.clone(), connection.clone(), job.job_id.clone());
         rt::spawn(async move {
             if let Err(error) = connection.request(box_methods::ProcRelease, BoxProcReleaseParams { proc_id }, Default::default()).await {
@@ -2016,8 +2016,27 @@ impl TemporaryBoxTools {
         .detach();
     }
 
+    /// [`Self::attach_again`]; concurrent calls for one job share one recovery.
+    fn recover_job(self: &Rc<Self>, box_id: &str, job_id: &str) -> Promise<BoxOutcome<Rc<Job>>> {
+        let key = format!("{box_id}|{job_id}");
+        if let Some(running) = self.recoveries.borrow().get(&key) {
+            return running.clone();
+        }
+        let done = Deferred::new();
+        let recovery = done.promise();
+        self.recoveries.borrow_mut().insert(key.clone(), recovery.clone());
+        let (tools, box_id, job_id) = (self.clone(), box_id.to_owned(), job_id.to_owned());
+        rt::spawn(async move {
+            let followed = tools.attach_again(&box_id, &job_id).await;
+            tools.recoveries.borrow_mut().shift_remove(&key);
+            done.resolve(followed);
+        })
+        .detach();
+        recovery
+    }
+
     /// A job the box runs but this daemon does not follow (it restarted): followed again from the box's buffer.
-    async fn recover_job(self: &Rc<Self>, box_id: &str, job_id: &str) -> BoxOutcome<Rc<Job>> {
+    async fn attach_again(self: &Rc<Self>, box_id: &str, job_id: &str) -> BoxOutcome<Rc<Job>> {
         let unknown = || refusal(404, "JOB_NOT_FOUND", "No background job with that id in this box (a job's record ends when the box is destroyed).");
         if !rt::re!(r"^job-[A-Za-z0-9-]{1,80}$").test(job_id) {
             return Err(unknown());
@@ -2031,7 +2050,7 @@ impl TemporaryBoxTools {
         let from = info.buffer_start.max(info.output_bytes.saturating_sub(JOB_OUTPUT_TAIL_BYTES as i64));
         let job = Rc::new(Job::new(job_id.to_owned(), box_id, None));
         job.received.set(from);
-        job.running.set(info.running);
+        // Running until its exit is seen here, behind the replayed output.
         job.exit_code.set(info.exit_code);
         job.signal.replace(info.signal);
         let process = match connection.attach(job_id, from) {
@@ -2042,9 +2061,9 @@ impl TemporaryBoxTools {
         job.tail.borrow_mut().total = from;
         self.follow(&job, &connection, &process);
         self.jobs.borrow_mut().insert(job_id.to_owned(), job.clone());
-        // The buffered output replays first: wait for it (bounded) so this answer shows it.
-        let (replaying, output_bytes) = (job.clone(), info.output_bytes);
-        let replayed = Rc::new(move || replaying.received.get() >= output_bytes || !replaying.running.get());
+        // The buffered output replays first, then a finished job's exit: wait for them (bounded) so this answer shows them.
+        let (replaying, running, output_bytes) = (job.clone(), info.running, info.output_bytes);
+        let replayed = Rc::new(move || !replaying.running.get() || (running && replaying.received.get() >= output_bytes));
         self.wait_for(&job, replayed, JOB_REPLAY_MS, None).await;
         Ok(job)
     }
@@ -2125,14 +2144,7 @@ impl TemporaryBoxTools {
 
     async fn clean_up_box(self: Rc<Self>, box_id: String) {
         let jobs: Vec<Rc<Job>> = self.jobs.borrow().values().filter(|job| job.box_id == box_id).cloned().collect();
-        for job in jobs {
-            job.detach();
-            if job.running.get() {
-                job.lose("The box was destroyed.".into());
-            }
-            job.wake();
-            self.jobs.borrow_mut().shift_remove(&job.job_id);
-        }
+        jobs.iter().for_each(|job| self.forget_job(job, "The box was destroyed."));
         let on_host = self.forwards.borrow_mut().shift_remove(&box_id).unwrap_or_default();
         let in_project_boxes = self.project_forwards.borrow_mut().shift_remove(&box_id).unwrap_or_default();
         // A forward that never opened, or one already closed: nothing to close.
@@ -2154,13 +2166,22 @@ impl TemporaryBoxTools {
         rt::promise::all_settled(closings).await;
     }
 
+    /// Stop following a job and answer whoever waits for it; `lost` says why, unless it had ended.
+    fn forget_job(&self, job: &Job, lost: &str) {
+        job.detach();
+        if job.running.get() {
+            job.lose(lost.to_owned());
+        }
+        job.wake();
+        self.jobs.borrow_mut().shift_remove(&job.job_id);
+    }
+
     async fn close_everything(self: Rc<Self>) {
         let mut box_ids: IndexSet<String> = self.forwards.borrow().keys().cloned().collect();
         box_ids.extend(self.project_forwards.borrow().keys().cloned());
         let jobs = self.jobs.borrow().clone();
         box_ids.extend(jobs.values().map(|job| job.box_id.clone()));
-        jobs.values().for_each(|job| job.detach());
-        self.jobs.borrow_mut().clear();
+        jobs.values().for_each(|job| self.forget_job(job, JOB_UNFOLLOWED));
         let closings: Vec<Promise<()>> = box_ids.iter().map(|box_id| self.box_gone(box_id)).collect();
         rt::promise::all_settled(closings).await;
     }
@@ -2438,7 +2459,7 @@ fn abort_with(signal: Option<&AbortSignal>, f: impl Fn() + 'static) {
     }
 }
 
-/// How a `tar` ended: its exit code and its stderr (for the message).
+/// How a `tar` ended: its exit code and the start of its stderr (for the message).
 #[derive(Clone, Debug)]
 struct TarExit {
     code: Option<i64>,
@@ -2461,7 +2482,7 @@ fn tar_exit(code: Option<i64>, stderr: &RefCell<Vec<u8>>) -> TarExit {
     TarExit { code, stderr: str16::trim(&buffer::to_utf8(&stderr.borrow())).to_owned() }
 }
 
-/// A child's exit code and the end of its stderr (for the message).
+/// A child's exit code and the start of its stderr (for the message).
 fn process_exit(child: &ChildProcess) -> Promise<Result<TarExit>> {
     let exited: Deferred<Result<TarExit>> = Deferred::new();
     let stderr = collect_stderr(&child.stderr());

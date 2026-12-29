@@ -1,5 +1,5 @@
 /**
- * GitService's route into a box (spec §8.7): for a project that lives in a box,
+ * GitService's route into a box: for a project that lives in a box,
  * `git` runs THERE through `orq-agent`, with the same argv, timeouts, buffer
  * caps, per-repo serialization (GitService keys it by the project path, which
  * the box shares) and output parsing as on the host. The git panel's 2 s

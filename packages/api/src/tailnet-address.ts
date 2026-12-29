@@ -1,22 +1,10 @@
 /**
- * Telling a Tailscale (tailnet) address from any other (spec
- * docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.7.5). Everywhere
- * Orquester labels an address as tailnet uses these helpers.
- *
- * An address is tailnet when:
- * - it is in Tailscale's IPv6 range `fd7a:115c:a1e0::/48` (only Tailscale hands those out), or
- * - it sits on an interface named `tailscale*` (Linux, Windows), or
- * - it sits on a `utun*` interface (macOS) that also carries a Tailscale IPv6 address.
- *
- * `100.64.0.0/10` alone is NOT enough: that CGNAT range is shared with other VPNs (Cloudflare WARP
- * hands out `100.96.x.y` on its own `utun`/`CloudflareWARP` interface) and with carrier NAT. Host
- * names under `.ts.net` are MagicDNS names, so tailnet too.
- *
- * Pure: the daemon passes `os.networkInterfaces()`, a client passes the host it dials.
+ * Whether a host a client dials is on the tailnet: a `*.ts.net` MagicDNS name or an address in
+ * `fd7a:115c:a1e0::/48`. `100.64.0.0/10` alone is NOT enough: other VPNs (Cloudflare WARP) and
+ * carrier NAT share it.
  */
 
 /** Tailscale's IPv6 ULA prefix (`fd7a:115c:a1e0::/48`), as its first three 16-bit groups. */
-export const TAILSCALE_IPV6_PREFIX = "fd7a:115c:a1e0::/48";
 const TAILSCALE_IPV6_GROUPS = [0xfd7a, 0x115c, 0xa1e0] as const;
 
 /** The 8 groups of an IPv6 address (brackets and a `%zone` allowed), or null when it is not one. */
@@ -54,54 +42,6 @@ function ipv6Groups(text: string): number[] | null {
 export function isTailscaleIpv6(address: string): boolean {
   const groups = ipv6Groups(address);
   return groups !== null && TAILSCALE_IPV6_GROUPS.every((group, index) => groups[index] === group);
-}
-
-/** Whether an interface name is Tailscale's own (`tailscale0`, Windows' `Tailscale`). */
-export function isTailscaleInterfaceName(name: string): boolean {
-  return /^tailscale/i.test(name.trim());
-}
-
-/** One interface address, as `os.networkInterfaces()` lists them. */
-export interface InterfaceAddress {
-  address: string;
-  family?: string | number;
-}
-
-/**
- * Whether `address` is a tailnet address. Give the interface it sits on (`interfaceName`, and every
- * address on that interface) when known: without them only the Tailscale IPv6 range counts.
- */
-export function isTailnetAddress(address: string, iface?: { name: string; addresses?: readonly InterfaceAddress[] }): boolean {
-  if (isTailscaleIpv6(address)) return true;
-  if (!iface) return false;
-  if (isTailscaleInterfaceName(iface.name)) return true;
-  // macOS names every tunnel utunN: Tailscale's is the one that also carries a Tailscale IPv6.
-  if (/^utun\d*$/i.test(iface.name.trim())) return (iface.addresses ?? []).some((entry) => isTailscaleIpv6(entry.address));
-  return false;
-}
-
-/** A tailnet address of this machine, with the interface it was found on. */
-export interface TailnetInterfaceAddress {
-  interface: string;
-  address: string;
-  family: "IPv4" | "IPv6";
-}
-
-/**
- * The tailnet addresses in an `os.networkInterfaces()` map, IPv4 first, link-local addresses left out
- * (they are the interface's own, not the tailnet's).
- */
-export function tailnetAddressesOf(interfaces: Readonly<Record<string, readonly InterfaceAddress[] | undefined>>): TailnetInterfaceAddress[] {
-  const found: TailnetInterfaceAddress[] = [];
-  for (const [name, entries] of Object.entries(interfaces)) {
-    const addresses = entries ?? [];
-    for (const entry of addresses) {
-      const family = entry.family === 6 || entry.family === "IPv6" || entry.address.includes(":") ? "IPv6" : "IPv4";
-      if (family === "IPv6" && /^fe80:/i.test(entry.address)) continue;
-      if (isTailnetAddress(entry.address, { name, addresses })) found.push({ interface: name, address: entry.address, family });
-    }
-  }
-  return found.sort((a, b) => (a.family === b.family ? 0 : a.family === "IPv4" ? -1 : 1));
 }
 
 /**

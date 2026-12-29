@@ -9,7 +9,7 @@
  * | `GET /vendor/serve-sim/helper/<id>/stream.avcc` | `WS /v1/host/screen`: one `{codec:"h264", box, fps, bitrate, key}` pull per frame; each answer re-emitted as avcc envelopes (`screen-protocol.ts`) |
  * | `GET /vendor/serve-sim/helper/<id>/stream.mjpeg` | `screen.screenshot` JPEGs as `multipart/x-mixed-replace` parts |
  * | `POST /vendor/serve-sim/api/screenshot?device=<id>` | one `screen.screenshot` JPEG (the fleet view's thumbnail, through the daemon or the hub proxy) |
- * | `WS /vendor/serve-sim/helper/ws?device=<id>` | `WS /v1/events`: `0x83` admitted and `0x82` screen config down; `0x03` touch → `input.touch {phase, x, y, normalized: true}`, `0x04` button → `input.button`, `0x06` key → `input.hid {page: 7, usage, down}`, a text frame `{"type":"text","text"}` → `input.type` |
+ * | `WS /vendor/serve-sim/helper/ws?device=<id>` | `WS /v1/events`: `0x83` admitted and `0x82` screen config down; `0x03` touch → `input.touch {phase, x, y, normalized: true}`, `0x04` button → `input.button`, `0x06` key → `input.hid {page: 7, usage, down}`, a text frame `{"type":"text","text"}` → `input.type` (the screen config's `acceptsText` tells the panel so: a paste is one frame per chunk, not hundreds of keys) |
  *
  * Input is sent one request at a time (vphoned runs requests concurrently; touches must stay in
  * order), and queued moves collapse into the latest. Frames are pulled only while the client keeps
@@ -20,10 +20,13 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { asRecord } from "@orquester/config/json";
 
-import { asRecord, type VphoneGuestClient } from "./guest-client.ts";
+import { toBuffer } from "../../../ws-data.ts";
+import { parseJson, type VphoneGuestClient } from "./guest-client.ts";
 import { decodeScreenReply, encodeScreenRequest, HostScreenToAvcc, MJPEG_BOUNDARY, mjpegPart } from "./screen-protocol.ts";
 
 /** serve-sim helper socket tags (`packages/ui/src/components/device/stream/serveSimInput.ts`). */
@@ -38,16 +41,12 @@ export interface VphoneBridgeDevice {
   screen: { width: number; height: number } | null;
 }
 
-interface VphoneStreamTuning {
-  /** The box frames are fitted into (no enlarging). */
-  box: [number, number];
-  fps: number;
-  bitrate: number;
-  /** Least time between two MJPEG screenshots. */
-  mjpegIntervalMs: number;
-}
-
-const DEFAULT_STREAM_TUNING: VphoneStreamTuning = { box: [1600, 1600], fps: 30, bitrate: 6_000_000, mjpegIntervalMs: 250 };
+/** The box frames are fitted into (no enlarging). */
+const FRAME_BOX: [number, number] = [1600, 1600];
+const STREAM_FPS = 30;
+const STREAM_BITRATE = 6_000_000;
+/** Least time between two MJPEG screenshots. */
+const MJPEG_INTERVAL_MS = 250;
 
 export interface VphoneBridgeOptions {
   /** What the proxy sends as `Authorization: Bearer`. */
@@ -209,7 +208,7 @@ class H264Pump {
 
   start(): void {
     this.guest.on("open", () => {
-      this.timer = setInterval(() => this.pull(), Math.max(5, Math.round(1000 / DEFAULT_STREAM_TUNING.fps)));
+      this.timer = setInterval(() => this.pull(), Math.max(5, Math.round(1000 / STREAM_FPS)));
       this.pull();
     });
     this.guest.on("message", (data, isBinary) => this.onReply(data, isBinary));
@@ -227,7 +226,7 @@ class H264Pump {
     const key = this.wantKey;
     this.wantKey = false;
     this.inFlight += 1;
-    this.guest.send(encodeScreenRequest({ id: this.nextId++, codec: "h264", box: DEFAULT_STREAM_TUNING.box, fps: DEFAULT_STREAM_TUNING.fps, bitrate: DEFAULT_STREAM_TUNING.bitrate, key }));
+    this.guest.send(encodeScreenRequest({ id: this.nextId++, codec: "h264", box: FRAME_BOX, fps: STREAM_FPS, bitrate: STREAM_BITRATE, key }));
   }
 
   private onReply(data: RawData, isBinary: boolean): void {
@@ -313,7 +312,7 @@ class MjpegPump {
         if (failures === 1) this.logger.warn("[devices] vphone screenshot failed", error instanceof Error ? error.message : String(error));
       }
       if (failures >= 5) break;
-      await delay(Math.max(0, DEFAULT_STREAM_TUNING.mjpegIntervalMs * (failures > 0 ? 4 : 1) - (Date.now() - started)), signal);
+      await sleep(Math.max(0, MJPEG_INTERVAL_MS * (failures > 0 ? 4 : 1) - (Date.now() - started)), undefined, { signal }).catch(() => undefined);
     }
     if (!this.out.writableEnded) this.out.end();
   }
@@ -328,6 +327,9 @@ class InputRelay {
   private nextId = 1;
   private closed = false;
   private warned = false;
+  private warnedFull = false;
+  /** What is pressed on the VM once the queue is sent: `touch` and `key <usage>`. */
+  private readonly held = new Set<string>();
 
   constructor(
     private readonly device: VphoneBridgeDevice,
@@ -343,11 +345,11 @@ class InputRelay {
       if (this.closed) return;
       const screen = this.device.screen ?? { width: 402, height: 874 };
       this.panel.send(Buffer.from([SERVE_SIM_TAG.inputAdmitted]));
-      this.panel.send(tagged(SERVE_SIM_TAG.screenConfig, { width: screen.width, height: screen.height, orientation: "portrait" }));
+      this.panel.send(tagged(SERVE_SIM_TAG.screenConfig, { width: screen.width, height: screen.height, orientation: "portrait", acceptsText: true }));
     });
     this.guest.on("message", (data, isBinary) => {
       if (isBinary) return;
-      const message = asRecord(safeJson(toBuffer(data).toString("utf8")));
+      const message = asRecord(parseJson(toBuffer(data)));
       if (message?.type !== "response" || typeof message.id !== "string") return;
       const done = this.pending.get(message.id);
       this.pending.delete(message.id);
@@ -368,12 +370,12 @@ class InputRelay {
 
   private onPanel(bytes: Buffer, isBinary: boolean): void {
     if (!isBinary) {
-      const message = asRecord(safeJson(bytes.toString("utf8")));
+      const message = asRecord(parseJson(bytes));
       if (message?.type === "text" && typeof message.text === "string" && message.text.length > 0 && message.text.length <= 4000) this.enqueue("input.type", { text: message.text });
       return;
     }
     if (bytes.length < 1) return;
-    const payload = asRecord(safeJson(bytes.subarray(1).toString("utf8")));
+    const payload = asRecord(parseJson(bytes.subarray(1)));
     if (!payload) return;
     for (const [method, params] of mapPanelInput(bytes[0]!, payload)) this.enqueue(method, params);
   }
@@ -383,8 +385,22 @@ class InputRelay {
     const move = method === "input.touch" && params.phase === "move";
     const last = this.queue[this.queue.length - 1];
     if (move && last?.move) last.params = params;
-    else if (this.queue.length < MAX_INPUT_QUEUE) this.queue.push({ method, params, move });
+    else if (this.admits(method, params)) this.queue.push({ method, params, move });
     void this.drain();
+  }
+
+  /** Whether the queue takes this input. A full one takes only the release of what is held, so nothing stays pressed on the VM. */
+  private admits(method: string, params: Record<string, unknown>): boolean {
+    const room = this.queue.length < MAX_INPUT_QUEUE;
+    const name = method === "input.hid" ? `key ${params.usage}` : "touch";
+    if ((params.down === false || params.phase === "up") && this.held.delete(name)) return true;
+    if (room) {
+      if (params.down === true || params.phase === "down") this.held.add(name);
+    } else if (!this.warnedFull) {
+      this.warnedFull = true;
+      this.logger.warn("[devices] vphone input dropped: the research iPhone is not keeping up");
+    }
+    return room;
   }
 
   private async drain(): Promise<void> {
@@ -459,33 +475,6 @@ function unit(value: unknown): number | null {
 
 function tagged(tag: number, payload: unknown): Buffer {
   return Buffer.concat([Buffer.from([tag]), Buffer.from(JSON.stringify(payload), "utf8")]);
-}
-
-function toBuffer(data: RawData): Buffer {
-  if (Buffer.isBuffer(data)) return data;
-  if (Array.isArray(data)) return Buffer.concat(data);
-  return Buffer.from(data);
-}
-
-function safeJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
-function delay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const timer = setTimeout(done, ms);
-    function done() {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-    signal.addEventListener("abort", done, { once: true });
-  });
 }
 
 function waitFor(emitter: ServerResponse, event: "drain", signal: AbortSignal): Promise<void> {

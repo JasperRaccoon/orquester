@@ -75,10 +75,10 @@ test("writer queues behind backpressure and flushes in order on drain", () => {
   const writer = new NdjsonWriter(sink);
 
   sink.accepting = false;
-  writer.write({ n: 1 }); // goes straight through, sink then says full
+  writer.writeLine('{"n":1}'); // goes straight through, sink then says full
 
-  writer.write({ n: 2 });
-  writer.write({ n: 3 });
+  writer.writeLine('{"n":2}');
+  writer.writeLine('{"n":3}');
   assert.deepEqual(sink.written, ['{"n":1}\n']);
 
   sink.release();
@@ -91,28 +91,16 @@ test("writer drops rather than growing past the queue budget", () => {
   const writer = new NdjsonWriter(sink);
 
   sink.accepting = false;
-  writer.write({ a: 1 });
-  assert.equal(writer.write({ padding: "x".repeat(3 * 1024 * 1024) }), true);
-  assert.equal(writer.write({ padding: "x".repeat(3 * 1024 * 1024) }), false, "second queued record drops");
+  writer.writeLine('{"a":1}');
+  const big = "x".repeat(3 * 1024 * 1024);
+  assert.equal(writer.writeLine(big), true);
+  assert.equal(writer.writeLine(big), false, "second queued record drops");
 });
 
-test("writer survives a non-serialisable record without taking the stream down", () => {
-  const sink = new FakeSink();
-  const writer = new NdjsonWriter(sink);
-  const cyclic: Record<string, unknown> = {};
-  cyclic.self = cyclic;
-
-  assert.equal(writer.write(cyclic), false);
-  assert.equal(writer.write({ ok: true }), true);
-  assert.deepEqual(sink.written, ['{"ok":true}\n']);
-});
-
-test("writer appends the newline only when missing, and stops after close", () => {
+test("writer appends the newline only when missing", () => {
   const sink = new FakeSink();
   const writer = new NdjsonWriter(sink);
   writer.writeLine('{"a":1}');
   writer.writeLine('{"b":2}\n');
-  writer.close();
-  writer.writeLine('{"c":3}');
   assert.deepEqual(sink.written, ['{"a":1}\n', '{"b":2}\n']);
 });

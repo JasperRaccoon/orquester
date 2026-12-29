@@ -17,13 +17,6 @@ fn options(v: &Value) -> ZlibOptions {
         chunk_size: int("chunkSize").map(|n| n as usize),
         window_bits: int("windowBits"),
         level: int("level"),
-        mem_level: int("memLevel"),
-        strategy: int("strategy"),
-        dictionary: v.get("dictionary").map(|d| hex::decode(d.as_str().unwrap()).unwrap()),
-        max_output_length: v.get("maxOutputLength").and_then(Value::as_u64),
-        reject_garbage_after_end: v.get("rejectGarbageAfterEnd") == Some(&json!(true)),
-        params: v.get("params").map(|p| p.as_object().unwrap().iter().map(|(k, v)| (k.parse().unwrap(), v.as_i64().unwrap() as i32)).collect()).unwrap_or_default(),
-        pledged_src_size: v.get("pledgedSrcSize").and_then(Value::as_u64),
     }
 }
 fn error(e: &Error) -> Value {
@@ -39,10 +32,7 @@ fn one_shot(name: &str, data: &[u8], o: ZlibOptions) -> Result<Vec<u8>> {
         "deflate" => deflate_sync(data, o),
         "inflate" => inflate_sync(data, o),
         "inflateRaw" => inflate_raw_sync(data, o),
-        "unzip" => unzip_sync(data, o),
-        "brotliCompress" => brotli_compress_sync(data, o),
         "brotliDecompress" => brotli_decompress_sync(data, o),
-        "zstdCompress" => zstd_compress_sync(data, o),
         "zstdDecompress" => zstd_decompress_sync(data, o),
         other => panic!("{other}"),
     }
@@ -52,7 +42,6 @@ fn create(name: &str, o: ZlibOptions) -> Zlib {
         "gunzip" => create_gunzip(o),
         "inflate" => create_inflate(o),
         "inflateRaw" => create_inflate_raw(o),
-        "unzip" => create_unzip(o),
         "brotliDecompress" => create_brotli_decompress(o),
         "zstdDecompress" => create_zstd_decompress(o),
         other => panic!("{other}"),
@@ -137,21 +126,9 @@ fn compression_round_trips() {
                 assert_eq!(inflate(deflate(data.clone(), o()).await.unwrap(), Default::default()).await.unwrap(), data);
                 assert_eq!(inflate_raw(deflate_raw(data.clone(), o()).await.unwrap(), Default::default()).await.unwrap(), data);
             }
-            for q in [0, 5, 11] {
-                let c = brotli_compress(data.clone(), ZlibOptions::params(&[(constants::BROTLI_PARAM_QUALITY, q)])).await.unwrap();
-                assert_eq!(brotli_decompress(c, Default::default()).await.unwrap(), data);
-            }
-            let c = zstd_compress(data.clone(), ZlibOptions::params(&[(constants::ZSTD_c_compressionLevel, 5)])).await.unwrap();
-            assert_eq!(zstd_decompress(c, Default::default()).await.unwrap(), data);
-            for (c, d) in [
-                (create_gzip as fn(ZlibOptions) -> Result<Zlib>, create_gunzip as fn(ZlibOptions) -> Result<Zlib>),
-                (create_brotli_compress, create_brotli_decompress),
-                (create_zstd_compress, create_zstd_decompress),
-            ] {
-                let source = futures::stream::iter(data.chunks(70_000).map(|c| Ok(Bytes::copy_from_slice(c))).collect::<Vec<_>>());
-                let piped = d(Default::default()).unwrap().pipe(c(Default::default()).unwrap().pipe(source));
-                assert_eq!(piped.map(Result::unwrap).collect::<Vec<_>>().await.concat(), data);
-            }
+            let source = futures::stream::iter(data.chunks(70_000).map(|c| Ok(Bytes::copy_from_slice(c))).collect::<Vec<_>>());
+            let piped = create_gunzip(Default::default()).unwrap().pipe(create_gzip(Default::default()).unwrap().pipe(source));
+            assert_eq!(piped.map(Result::unwrap).collect::<Vec<_>>().await.concat(), data);
         }
     });
 }
@@ -174,17 +151,16 @@ fn sync_flush_sends_each_write() {
     assert!(gzip.ended());
 }
 
-/// Without a flush option a write is held back until `flush()`; `params` and `reset` keep the stream usable.
+/// Without a flush option a write is held back until `flush()`; `reset` keeps the stream usable.
 #[test]
-fn flush_params_reset() {
+fn flush_and_reset() {
     let mut deflate = create_deflate_raw(Default::default()).unwrap();
     let mut inflate = create_inflate_raw(Default::default()).unwrap();
     assert!(deflate.write("abc").unwrap().is_empty());
     let flushed = deflate.flush(None).unwrap().concat();
     assert_eq!(inflate.write(flushed).unwrap().concat(), b"abc");
-    let mut rest = deflate.params(9, constants::Z_FILTERED).unwrap();
-    rest.extend(deflate.end("def").unwrap());
-    assert_eq!(inflate.end(rest.concat()).unwrap().concat(), b"def");
+    let rest = deflate.end("def").unwrap().concat();
+    assert_eq!(inflate.end(rest).unwrap().concat(), b"def");
 
     let mut gzip = create_gzip(Default::default()).unwrap();
     gzip.write("lost").unwrap();

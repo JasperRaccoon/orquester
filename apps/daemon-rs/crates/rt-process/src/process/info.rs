@@ -4,11 +4,12 @@ use rt_core::events::{Emitter, Subscription};
 use rt_core::{Result, env};
 use rt_fs::stream::{Readable, Writable};
 use serde::{Deserialize, Serialize};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::io::Write;
 use std::time::Instant;
 
 pub use rt_core::Env;
+pub use rt_fs::os::{arch, platform};
 
 /// `{ ...process.env }`: a snapshot, in order. Change this process's own view with `rt::env::{set, delete}`.
 pub fn env() -> Env {
@@ -33,31 +34,6 @@ pub fn getuid() -> i64 {
 /// `process.geteuid()`.
 pub fn geteuid() -> i64 {
     unsafe { libc::geteuid() as i64 }
-}
-/// `process.getgid()`.
-pub fn getgid() -> i64 {
-    unsafe { libc::getgid() as i64 }
-}
-/// `process.getegid()`.
-pub fn getegid() -> i64 {
-    unsafe { libc::getegid() as i64 }
-}
-/// `process.platform`: `linux` or `darwin`.
-pub fn platform() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        os => os,
-    }
-}
-/// `process.arch`: `x64`, `arm64`, `arm`, `ia32`.
-pub fn arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        "x86" => "ia32",
-        a => a,
-    }
 }
 /// `process.argv.slice(1)`: the arguments after the program.
 pub fn args() -> Vec<String> {
@@ -161,82 +137,6 @@ pub fn uptime() -> f64 {
     started().elapsed().as_secs_f64()
 }
 
-/// `process.memoryUsage()`. There is no V8 heap: the heap fields report the resident set.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MemoryUsage {
-    pub rss: i64,
-    pub heap_total: i64,
-    pub heap_used: i64,
-    pub external: i64,
-    pub array_buffers: i64,
-}
-/// `process.memoryUsage()`.
-pub fn memory_usage() -> MemoryUsage {
-    #[cfg(target_os = "macos")]
-    let resident = task().map(|t| t.ptinfo.pti_resident_size as i64);
-    #[cfg(not(target_os = "macos"))]
-    let resident = std::fs::read_to_string("/proc/self/statm")
-        .ok()
-        .and_then(|s| s.split_whitespace().nth(1)?.parse::<i64>().ok())
-        .map(|pages| pages * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as i64);
-    // Without it the peak is the closest the platform gives cheaply.
-    let rss = resident.unwrap_or_else(|| resource_usage().max_rss * 1024);
-    MemoryUsage { rss, heap_total: rss, heap_used: rss, external: 0, array_buffers: 0 }
-}
-
-/// `process.resourceUsage()`: times in microseconds, `max_rss` in KiB.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ResourceUsage {
-    #[serde(rename = "userCPUTime")]
-    pub user_cpu_time: i64,
-    #[serde(rename = "systemCPUTime")]
-    pub system_cpu_time: i64,
-    #[serde(rename = "maxRSS")]
-    pub max_rss: i64,
-    pub shared_memory_size: i64,
-    pub unshared_data_size: i64,
-    pub unshared_stack_size: i64,
-    pub minor_page_fault: i64,
-    pub major_page_fault: i64,
-    pub swapped_out: i64,
-    pub fs_read: i64,
-    pub fs_write: i64,
-    pub ipc_sent: i64,
-    pub ipc_received: i64,
-    pub signals_count: i64,
-    pub voluntary_context_switches: i64,
-    pub involuntary_context_switches: i64,
-}
-/// `process.resourceUsage()`.
-pub fn resource_usage() -> ResourceUsage {
-    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
-    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
-    // The fields are narrower on macOS.
-    #[allow(clippy::unnecessary_cast)]
-    let us = |t: libc::timeval| t.tv_sec as i64 * 1_000_000 + t.tv_usec as i64;
-    ResourceUsage {
-        user_cpu_time: us(u.ru_utime),
-        system_cpu_time: us(u.ru_stime),
-        // macOS counts bytes.
-        max_rss: if cfg!(target_os = "macos") { u.ru_maxrss as i64 / 1024 } else { u.ru_maxrss as i64 },
-        shared_memory_size: u.ru_ixrss as i64,
-        unshared_data_size: u.ru_idrss as i64,
-        unshared_stack_size: u.ru_isrss as i64,
-        minor_page_fault: u.ru_minflt as i64,
-        major_page_fault: u.ru_majflt as i64,
-        swapped_out: u.ru_nswap as i64,
-        fs_read: u.ru_inblock as i64,
-        fs_write: u.ru_oublock as i64,
-        ipc_sent: u.ru_msgsnd as i64,
-        ipc_received: u.ru_msgrcv as i64,
-        signals_count: u.ru_nsignals as i64,
-        voluntary_context_switches: u.ru_nvcsw as i64,
-        involuntary_context_switches: u.ru_nivcsw as i64,
-    }
-}
-
 /// `process.cpuUsage()`, in microseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CpuUsage {
@@ -245,16 +145,18 @@ pub struct CpuUsage {
 }
 /// `process.cpuUsage(previous?)`: the total, or what was used since `previous`.
 pub fn cpu_usage(previous: Option<CpuUsage>) -> CpuUsage {
-    let u = resource_usage();
+    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
+    // `tv_usec` is narrower on macOS.
+    #[allow(clippy::unnecessary_cast)]
+    let us = |t: libc::timeval| t.tv_sec as i64 * 1_000_000 + t.tv_usec as i64;
     let p = previous.unwrap_or_default();
-    CpuUsage { user: u.user_cpu_time - p.user, system: u.system_cpu_time - p.system }
+    CpuUsage { user: us(u.ru_utime) - p.user, system: us(u.ru_stime) - p.system }
 }
 
 thread_local! {
     static EXIT: Emitter<i64> = Emitter::new();
-    static EXIT_CODE: Cell<Option<i64>> = const { Cell::new(None) };
     static WARNING: Emitter<rt_core::Error> = Emitter::new();
-    static TITLE: RefCell<String> = RefCell::new("orquester-daemon".into());
 }
 /// `process.on("exit", f)`: `f(code)` runs, synchronously, inside [`exit`] on this thread.
 pub fn on_exit(f: impl Fn(i64) + 'static) -> Subscription {
@@ -266,14 +168,6 @@ pub fn exit(code: i64) -> ! {
     exit.emit(&code);
     let _ = std::io::stdout().flush();
     std::process::exit(code as i32)
-}
-/// `process.exitCode = code`.
-pub fn set_exit_code(code: i64) {
-    EXIT_CODE.set(Some(code));
-}
-/// `process.exitCode`: what `main` passes to [`exit`] when the event loop is done.
-pub fn exit_code() -> Option<i64> {
-    EXIT_CODE.get()
 }
 /// `process.on("warning", f)`.
 pub fn on_warning(f: impl Fn(&rt_core::Error) + 'static) -> Subscription {
@@ -290,18 +184,6 @@ pub fn emit_warning_with_code(message: &str, name: &'static str, code: &str) {
     stderr_write(format!("(node:{}) [{code}] {name}: {message}\n", pid()));
     let warning = WARNING.with(Clone::clone);
     warning.emit(&rt_core::Error::named(name, message).with_code(code));
-}
-/// `process.title`.
-pub fn title() -> String {
-    TITLE.with_borrow(Clone::clone)
-}
-/// `process.title = title`: the thread name `ps`/`top` show (15 bytes on Linux).
-pub fn set_title(title: &str) {
-    TITLE.with_borrow_mut(|t| *t = title.into());
-    #[cfg(target_os = "linux")]
-    if let Ok(name) = std::ffi::CString::new(title.replace('\0', "")) {
-        unsafe { libc::prctl(libc::PR_SET_NAME, name.as_ptr()) };
-    }
 }
 /// `process.stdin`, as a stream: one per process.
 pub fn stdin() -> Readable {

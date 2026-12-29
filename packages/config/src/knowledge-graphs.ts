@@ -1,10 +1,9 @@
-// The Knowledge Graph plugin's graphs (spec
-// docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Storage"): several
-// independent knowledge bases side by side. Each graph's directory holds its own record,
-// `graph.json` (`knowledgeGraphRecordPath`), so there is no central list to lose.
+// The Knowledge Graph plugin's graphs: several independent
+// knowledge bases side by side. Each graph's directory holds
+// its own record, `graph.json` (`knowledgeGraphRecordPath`),
+// so there is no central list to lose.
 //
-// This module imports only zod: `@orquester/config` does not depend on `@orquester/api`, so the
-// id format is MIRRORED from `packages/api/src/knowledge.ts`; keep them in step.
+// `packages/api/src/knowledge.ts` re-exports the id format and the root graph's id.
 //
 // Tolerance (AGENTS.md): the record is `passthrough`, so a field a newer build added survives this
 // build's rewrite. A record this build cannot read THROWS: the daemon moves the file aside and
@@ -13,6 +12,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the record `version`.**
 
 import { z } from "zod";
+import { firstProblem } from "./records.ts";
 
 /** `kg_` + 10 lowercase characters (minted as base32, read as any lowercase alphanumeric). Also the graph's directory name. */
 export const KNOWLEDGE_GRAPH_ID_PATTERN = /^kg_[a-z0-9]{10}$/;
@@ -64,7 +64,7 @@ export const knowledgeGraphRecordSchema = z
      */
     prompts: z.string().optional().catch(undefined),
     /**
-     * The graph's lineage id (update-from-file spec): random, minted the first time the graph is
+     * The graph's lineage id: random, minted the first time the graph is
      * exported or imported, never changed. A graph file carries it; a copy names its source by it.
      * Absent: never exported nor imported.
      */
@@ -86,7 +86,5 @@ export type KnowledgeGraphRecordConfig = z.infer<typeof knowledgeGraphRecordSche
 export function parseKnowledgeGraphRecord(raw: unknown): KnowledgeGraphRecordConfig {
   const parsed = knowledgeGraphRecordSchema.safeParse(raw);
   if (parsed.success) return parsed.data;
-  const issue = parsed.error.issues[0];
-  const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-  throw new Error(`Not a version-1 knowledge graph record (${where}: ${issue?.message ?? "invalid"})`);
+  throw new Error(`Not a version-1 knowledge graph record (${firstProblem(parsed.error)})`);
 }

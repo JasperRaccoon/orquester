@@ -1,5 +1,5 @@
 /**
- * Agent chat — layers 2 and 3: timeline entries → rows → stable rows (§7.2, §7.3).
+ * Agent chat — layers 2 and 3: timeline entries → rows → stable rows.
  *
  * Ported from T3 Code (MIT):
  * `apps/web/src/components/chat/MessagesTimeline.logic.ts`
@@ -7,21 +7,21 @@
  * `attachTrailingToolGroupsToAssistant`, `replaceStreamingMessageRows`,
  * `computeStableMessagesTimelineRows` and its per-variant `isRowUnchanged`).
  *
- * **Activity-group boundaries are mechanical** (§7.3): a group starts at the
+ * **Activity-group boundaries are mechanical**: a group starts at the
  * first reasoning row or plain tool row of a turn and runs until a non-grouping
  * entry, a turn-id change, or a row the user collapsed out. Errors, answered
  * questions, subagent-spawn rows, compaction markers, a goal's own rows
- * (goals §8.4) and an agent's published pages (`visual`, spec 2026-10-14
- * §2.5) are hoisted out as their own rows — an error must never hide
- * inside a collapsed summary line — and a run with no reasoning row is a plain
- * tool group, not an activity group.
+ * and an agent's published pages (`visual`) are hoisted
+ * out as their own rows — an error must never hide inside
+ * a collapsed summary line — and a run with no reasoning
+ * row is a plain tool group, not an activity group.
  *
  * `isRowUnchanged` is hand-written per variant on purpose: React 18 with no
  * compiler means identity preservation is the whole performance story, and a
  * deep equality here would cost more than the render it saves.
  *
- * A timeline split into the loaded history and the retained window (design
- * 2026-09-23) derives both parts here; `continuesBelow`, `activeTurnHeader`
+ * A timeline split into the loaded history and the retained window
+ * derives both parts here; `continuesBelow`, `activeTurnHeader`
  * and `liveActivityAbove` put a running turn's live rows exactly where one
  * whole timeline would — the live tail at the very end, the "Working…" header
  * after the last prompt, whichever part holds it.
@@ -30,8 +30,8 @@
  * against the thread's context (`messageStreaming`), never its bare flag: the
  * log keeps `streaming: true` for good on words a dead host or an unclosed
  * agent left. The message row's `streaming` and the fold a streaming answer
- * keeps open read it. The streamed-text fast path and the (unrendered)
- * duration boundaries read the flag, which is what a delta merges on.
+ * keeps open read it. The streamed-text fast path reads the flag, which is
+ * what a delta merges on.
  *
  * No React import.
  */
@@ -189,18 +189,19 @@ function isGroupMessage(message: ThreadMessageItem): boolean {
 }
 
 /**
- * The `/compact` the host persisted verbatim as a user message (§4.6.5(b)).
+ * The `/compact` the host persisted verbatim as a user message.
  *
- * "The user message is still persisted verbatim as `/compact` and **rendered
- * as a compaction marker rather than a bubble**" — so it is dropped from the
- * message rows here and the marker that the compaction activity produces is
- * the only thing the user sees. Re-recognised by string comparison at render
- * time, and the orchestrator stores the raw input, so it trims and lowercases
- * (fix-wave R2-4).
+ * It gets no row: the marker that the compaction activity produces is the only
+ * thing the user sees. The orchestrator stores the raw input, so this trims
+ * and lowercases.
  *
  * *T3: `apps/web/src/components/ChatView.tsx:735-738` (`isCompactCommandMessage`).*
  */
-function isCompactCommandMessage(message: ThreadMessageItem): boolean {
+function isCompactCommandMessage(message: {
+  role: string;
+  text: string;
+  attachments?: readonly unknown[] | undefined;
+}): boolean {
   return (
     message.role === "user" &&
     (message.attachments?.length ?? 0) === 0 &&
@@ -225,9 +226,10 @@ function isProviderInternalUserMessage(message: ThreadMessageItem): boolean {
 }
 
 /**
- * A group qualifies only when a message in it is reasoning;
- * a work row is excluded when it carries `agentSpawn` or
- * `questionAnswer`, is a compaction, or has `tone === "error"` (§7.3).
+ * What may join a group, a reasoning-bearing one or a plain tool group: a
+ * reasoning message, or a work row that is not one of its own — a spawn, a
+ * delegating call, an answered question, a compaction, an error, a goal, a
+ * published page or a pending image.
  *
  * *T3: `MessagesTimeline.logic.ts:317-327`.*
  */
@@ -260,13 +262,13 @@ function isCompactionEntry(entry: TimelineEntry): boolean {
 }
 
 /**
- * An agent's published page (spec 2026-10-14 §2.5) — a completed `orquester`
- * `html_render` call, its own `visual` row — an MCP App (§3), a completed
+ * An agent's published page — a completed `orquester`
+ * `html_render` call, its own `visual` row — an MCP App, a completed
  * call whose app the adapter captured, its own `mcp-app` row — or images in
- * the chat (design 2026-11-10 §9), a completed `show_image` /
- * `generate_image` call or Codex `image_generation` item, its own `image`
- * row. Never grouped, never folded — what it shows is part of the reply —
- * and never the live tool row.
+ * the chat, a completed `show_image` / `generate_image`
+ * call or Codex `image_generation` item, its own `image`
+ * row. Never grouped, never folded — what it shows is
+ * part of the reply — and never the live tool row.
  */
 function isVisualEntry(entry: TimelineEntry): boolean {
   return (
@@ -277,8 +279,8 @@ function isVisualEntry(entry: TimelineEntry): boolean {
 }
 
 /**
- * A running `generate_image` call or Codex `image_generation` item (design
- * 2026-11-10 §9.1): never grouped and never the live tool row — in the live
+ * A running `generate_image` call or Codex `image_generation` item:
+ * never grouped and never the live tool row — in the live
  * response it is the `image-pending` placeholder, and a call a finished turn
  * left running is a lone tool row.
  */
@@ -290,14 +292,14 @@ function isImagePendingEntry(entry: TimelineEntry): boolean {
   );
 }
 
-/** A goal's landmark (goals §8.4): its own `goal-marker` row, like a compaction. */
+/** A goal's landmark: its own `goal-marker` row, like a compaction. */
 function isGoalMarkerEntry(entry: TimelineEntry): boolean {
   return entry.kind === "work" && entry.entry.goal !== undefined;
 }
 
 /**
- * A goal's own row — a marker, or the host's answer to a `/goal` (goals §5.1,
- * §8.4). Neither is ever grouped: a marker is a landmark, and a status answer
+ * A goal's own row — a marker, or the host's answer to a `/goal`.
+ * Neither is ever grouped: a marker is a landmark, and a status answer
  * is what the user just asked for, which must not hide inside a collapsed
  * "Ran 3 commands" or a thinking group.
  */
@@ -306,24 +308,6 @@ function isGoalEntry(entry: TimelineEntry): boolean {
     isGoalMarkerEntry(entry) ||
     (entry.kind === "work" && entry.entry.sourceActivityKind === GOAL_STATUS_ACTIVITY_KIND)
   );
-}
-
-/** *T3: `MessagesTimeline.logic.ts:449-466`.* */
-function computeMessageDurationStart(
-  messages: readonly ThreadMessageItem[]
-): Map<string, string> {
-  const result = new Map<string, string>();
-  let lastBoundary: string | null = null;
-  for (const message of messages) {
-    if (message.role === "user") {
-      lastBoundary = message.createdAt;
-    }
-    result.set(message.id, lastBoundary ?? message.createdAt);
-    if (message.role === "assistant" && !message.streaming) {
-      lastBoundary = message.updatedAt;
-    }
-  }
-  return result;
 }
 
 /**
@@ -411,7 +395,7 @@ export const EMPTY_TIMELINE_FOLD_KEYS: TimelineFoldKeys = { entries: [], keys: [
  * `entries`' fold keys, reusing `previous`'s when every one of them holds.
  * A key after a launch prompt is a string built per turn-bearing entry, so
  * deriving them on every streamed token cost a prompted agent's drill-in a
- * third of its time per token (content review Minor 1). The held keys are
+ * third of its time per token. The held keys are
  * kept exactly when each position keeps its key ({@link keepsFoldKeys}) —
  * what the streamed-text path produces, and nothing a real change does.
  */
@@ -561,7 +545,6 @@ function fromLastFailingRow(run: readonly WorkTimelineEntry[]): readonly WorkTim
 interface TurnFold {
   /** Its fold key ({@link timelineFoldKeys}): the turn id in the thread's timeline. */
   turnId: string;
-  anchorEntryId: string;
   createdAt: string;
   hiddenEntryIds: ReadonlySet<string>;
   label: string;
@@ -755,9 +738,9 @@ function deriveTurnFolds(input: {
         continue;
       }
       // User input and subagent batches stay visible after their turn settles,
-      // and so do a goal's markers (goals §8.4): the story of the goal — set,
+      // and so do a goal's markers: the story of the goal — set,
       // checked, achieved — outlives the work it drove. So does a published
-      // page (spec 2026-10-14 §2.5): it is what the reply shows. And so do the
+      // page: it is what the reply shows. And so do the
       // chats it delegated: they go on working after the turn that opened them.
       if (
         entry.kind === "work" &&
@@ -816,7 +799,6 @@ function deriveTurnFolds(input: {
 
     folds.set(firstHidden.id, {
       turnId: foldKey,
-      anchorEntryId: firstHidden.id,
       createdAt: firstHidden.createdAt,
       hiddenEntryIds,
       label,
@@ -827,7 +809,7 @@ function deriveTurnFolds(input: {
 }
 
 // ---------------------------------------------------------------------------
-// "Rewind to here" — by turn order (§5.5); checkpoints only feed the
+// "Rewind to here" — by turn order; checkpoints only feed the
 // changed-files card below
 // ---------------------------------------------------------------------------
 
@@ -847,23 +829,20 @@ function isCompactedMarkerEntry(entry: TimelineEntry): boolean {
  * A message is numbered by the turn it OPENED — `Turn.userMessageId` — and
  * that turn's position among the started turns (`startedTurns`, the one
  * numbering the host's `/revert` speaks too). Rewinding to it keeps the turns
- * before it, so its `revertTurnCount` is that turn's 0-based index. It used to
- * be read off the checkpoint list, which is sparse exactly where a rewind
- * matters — a non-git project captures nothing, a resumed history has no
- * checkpoint at all, and a turn's `assistantMessageId` is often null — so on
- * real threads no row ever carried one.
+ * before it, so its `revertTurnCount` is that turn's 0-based index. Never
+ * read off the checkpoint list: a non-git project or a resumed history has none.
  *
  * Withheld, rather than offered and refused:
  * - a message that opened no turn — a steer rides the running turn and has
  *   none of its own, and a pending turn's prompt has no ordinal until the
  *   provider starts it;
- * - the verbatim `/compact` (§4.6.5(b)), which renders as the marker, never as
+ * - the verbatim `/compact`, which renders as the marker, never as
  *   a bubble, and a `user` row the provider's transcript wrote itself
  *   (`isProviderInternalUserMessage`) — a command echo, a subagent's
  *   notification — which a rewind would hand back as the user's own prompt;
  * - every message before the thread's LAST settled compaction: the provider
- *   no longer holds those messages, so the adapter would refuse the rollback
- *   (§4.5, §5.5). A compaction still running, or one that failed, dropped
+ *   no longer holds those messages, so the adapter would refuse the rollback.
+ *   A compaction still running, or one that failed, dropped
  *   nothing and withholds nothing.
  */
 function buildRevertTurnCountByUserMessageId(input: {
@@ -909,8 +888,8 @@ function buildRevertTurnCountByUserMessageId(input: {
 }
 
 /**
- * Which user messages a fork can be taken before (thread lineage, spec
- * 2026-10-14 §6) — the host's own rule (`resolveForkCut`): a prompt that
+ * Which user messages a fork can be taken before
+ * — the host's own rule (`resolveForkCut`): a prompt that
  * opened a STARTED turn (`Turn.userMessageId`), or a steer carrying a started
  * turn's id. A prompt still unanswered or queued has no turn the host could
  * cut at, so it is not offered rather than refused.
@@ -955,7 +934,7 @@ export interface TimelineRowsInput {
   /**
    * The fold's turns, in start order. "Rewind to here" numbers a user message
    * by the turn it opened (`Turn.userMessageId`) and that turn's position
-   * among the STARTED turns (§5.5), and a settled turn's "Worked for …" is its
+   * among the STARTED turns, and a settled turn's "Worked for …" is its
    * own duration, read off its row. Absent — the drill-in — means no rewind,
    * and folds timed by their rows.
    */
@@ -975,18 +954,16 @@ export interface TimelineRowsInput {
    * the fast path.
    */
   messageStreaming?: MessageStreamingContext;
-  /** The client's own undispatched queue, rendered as ghost bubbles (§7.4). */
+  /** The client's own undispatched queue, rendered as ghost bubbles. */
   queuedMessages?: readonly QueuedComposerMessage[];
   /**
    * The timeline goes on BELOW this projection's last row — this is the older
-   * history, and the retained window's rows follow it (design 2026-09-23). The
+   * history, and the retained window's rows follow it. The
    * live TAIL — the trailing live tool run, a live activity group, the
    * "thinking" placeholder — belongs to the projection that ends the
    * timeline, never to this one; a running turn's rows here still render
    * live: unfolded, without the settled metadata row, an in-progress call as
    * a live row.
-   *
-   * *Added with the history bridge.*
    */
   continuesBelow?: boolean;
   /**
@@ -996,19 +973,15 @@ export interface TimelineRowsInput {
    * (`"here"`, the default: the only thing a whole timeline ever needs), in a
    * projection above (`"above"`: every row here comes after that prompt), or
    * in one below (`"below"`: no row here does).
-   *
-   * *Added with the history bridge.*
    */
   activeTurnHeader?: "here" | "above" | "below";
   /**
    * A projection above already renders a live activity row, so the live tail
    * needs no "thinking" placeholder to show the turn is working.
-   *
-   * *Added with the history bridge.*
    */
   liveActivityAbove?: boolean;
   /**
-   * A drill-in's live agent (§7.6): where its current run begins in these
+   * A drill-in's live agent: where its current run begins in these
    * entries — the first row after the prompt that heads it, else its first
    * row at or after its start — which makes that run the running response,
    * as the running turn is the thread's. An agent's rows ride whatever parent
@@ -1020,8 +993,6 @@ export interface TimelineRowsInput {
    * it folds as a settled turn does. Read only with `isWorking`; absent — the
    * thread's own timeline — the running response is the running turn's, after
    * the last prompt.
-   *
-   * *Added with the drill-in's live rows.*
    */
   agentRunStartIndex?: number;
 }
@@ -1062,9 +1033,6 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
     isMessageStreaming(message, streamingContext);
 
   const rows: AgentChatTimelineRow[] = [];
-  const durationStartByMessageId = computeMessageDurationStart(
-    entries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : []))
-  );
   const foldKeys = timelineFoldKeys(entries);
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(entries, foldKeys);
   const unsettledTurnId = deriveUnsettledTurnId(
@@ -1105,13 +1073,8 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
       }
     }
     if (fold.clock !== null) {
-      // Each position a clock reads is one of its own fold's rows, so no two
-      // folds ever share one.
-      const at: FoldClockAt = { foldKey: fold.turnId, clock: fold.clock };
-      foldClocksAt.set(fold.clock.lastAt, at);
-      if (fold.clock.terminalAt !== null) {
-        foldClocksAt.set(fold.clock.terminalAt, at);
-      }
+      // A clock's last row is one of its own fold's, so no two folds share it.
+      foldClocksAt.set(fold.clock.lastAt, { foldKey: fold.turnId, clock: fold.clock });
     }
   }
 
@@ -1371,7 +1334,7 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
       continue;
     }
 
-    // ── Goal marker (goals §8.4) ──────────────────────────────────────────
+    // ── Goal marker ──────────────────────────────────────────
     if (timelineEntry.kind === "work" && timelineEntry.entry.goal !== undefined) {
       const goal = timelineEntry.entry.goal;
       // Only an ending has a cost worth a line; the counters of a set or a
@@ -1392,7 +1355,7 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
       continue;
     }
 
-    // ── Images in the chat (design 2026-11-10 §9) ─────────────────────────
+    // ── Images in the chat ─────────────────────────
     if (timelineEntry.kind === "work" && isVisualEntry(timelineEntry) && timelineEntry.entry.image !== undefined) {
       const image = timelineEntry.entry.image;
       // Keyed by the call that produced it: the loaded bytes survive every
@@ -1437,7 +1400,7 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
       continue;
     }
 
-    // ── MCP App (spec 2026-10-14 §3) ──────────────────────────────────────
+    // ── MCP App ──────────────────────────────────────
     if (timelineEntry.kind === "work" && isVisualEntry(timelineEntry) && timelineEntry.entry.visual === undefined) {
       const mcpApp = timelineEntry.entry.mcpApp!;
       rows.push({
@@ -1454,7 +1417,7 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
       continue;
     }
 
-    // ── Published page (spec 2026-10-14 §2.5) ─────────────────────────────
+    // ── Published page ─────────────────────────────
     if (timelineEntry.kind === "work" && isVisualEntry(timelineEntry)) {
       const htmlRender = timelineEntry.entry.visual!;
       rows.push({
@@ -1506,7 +1469,7 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
     if (timelineEntry.kind === "work") {
       // Hoisted: an error, an answered question, a spawn row and a host
       // `/goal` answer are their own rows — an error must never hide inside a
-      // collapsed summary (§7.3), nor an answer the user just asked for.
+      // collapsed summary, nor an answer the user just asked for.
       if (
         timelineEntry.entry.agentSpawn !== undefined ||
         timelineEntry.entry.questionAnswer !== undefined ||
@@ -1536,13 +1499,7 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
         if (
           !nextEntry ||
           nextEntry.kind !== "work" ||
-          nextEntry.entry.agentSpawn !== undefined ||
-          nextEntry.entry.questionAnswer !== undefined ||
-          isCompactionEntry(nextEntry) ||
-          isGoalEntry(nextEntry) ||
-          isVisualEntry(nextEntry) ||
-          isImagePendingEntry(nextEntry) ||
-          nextEntry.entry.tone === "error" ||
+          !isGroupingEntry(nextEntry) ||
           activeWorkEntryIds.has(nextEntry.id) ||
           collapsedEntryIds.has(nextEntry.id) ||
           foldsByAnchorEntryId.has(nextEntry.id)
@@ -1608,7 +1565,6 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
             createdAt: timelineEntry.createdAt,
             turnId: timelineEntry.entry.turnId,
             groupId,
-            hiddenCount: rowEntries.length,
             expanded,
             summary: usesSingleToolCallLabel
               ? singleToolCallLabel(singleEntry)
@@ -1643,8 +1599,8 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
 
     // ── Message ───────────────────────────────────────────────────────────
     const message = timelineEntry.message;
-    // §4.6.5(b): the `/compact` the host persisted verbatim is rendered as the
-    // compaction marker, never as a bubble (fix-wave R2-4). An agent's launch
+    // The `/compact` the host persisted verbatim is rendered as the
+    // compaction marker, never as a bubble. An agent's launch
     // prompt is never the thread's command, whatever it says.
     if (isCompactCommandMessage(message) && agentPromptOf(message) === null) {
       continue;
@@ -1667,7 +1623,6 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
       id: timelineEntry.id,
       createdAt: timelineEntry.createdAt,
       message,
-      durationStart: durationStartByMessageId.get(message.id) ?? message.createdAt,
       showAssistantMeta,
       ...(message.role === "user" && revertTurnCountByUserMessageId.has(message.id)
         ? { revertTurnCount: revertTurnCountByUserMessageId.get(message.id) }
@@ -1680,7 +1635,7 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
       ...(isStreaming(message) ? { streaming: true } : {})
     });
 
-    // The changed-files card sits at the end of the turn it belongs to (§7.3).
+    // The changed-files card sits at the end of the turn it belongs to.
     if (showAssistantMeta) {
       const checkpoint =
         checkpointByAssistantMessageId.get(message.id) ??
@@ -1701,12 +1656,11 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
   if (
     input.isWorking &&
     header === "here" &&
-    !rows.some((row) => row.kind === "working") &&
     activeTurnHeaderIndex === entries.length
   ) {
     appendWorkingRow();
   }
-  // The turn is never represented by an empty timeline (§7.3) — a live row
+  // The turn is never represented by an empty timeline — a live row
   // the history renders above counts, and the placeholder is the tail's.
   if (
     input.isWorking &&
@@ -1856,11 +1810,11 @@ export interface TimelineRowsProjection {
    */
   readonly hasActivityRow: boolean;
   /**
-   * The clocks of the folds these rows time by their rows, by each position a
-   * clock reads (its last row's, and its terminal answer's): what the
-   * streamed-text fast path re-reads a fold's label by, one lookup per
-   * streamed message. Streamed text never changes which folds there are, nor
-   * where their rows sit.
+   * The clocks of the folds these rows time by their rows, by the position of
+   * the last row a clock reads: what the streamed-text fast path re-reads a
+   * fold's label by, one lookup per streamed message. A terminal answer needs
+   * no entry: while it streams its turn has no fold. Streamed text never
+   * changes which folds there are, nor where their rows sit.
    */
   readonly foldClocksAt: ReadonlyMap<number, FoldClockAt>;
 }
@@ -1919,8 +1873,8 @@ function replaceStreamingMessageRows(
     return null;
   }
   const replacements = new Map<ThreadMessageItem, ThreadMessageItem>();
-  // The folds whose clock reads a message a token moved, by fold key.
-  let movedFolds: Map<string, TurnFoldClock> | null = null;
+  // The labels of the folds whose clock reads a message a token moved, by fold key.
+  let labels: Map<string, string> | null = null;
   for (const [index, entry] of input.timelineEntries.entries()) {
     const previousEntry = previous.input.timelineEntries[index]!;
     if (entry === previousEntry) {
@@ -1958,20 +1912,14 @@ function replaceStreamingMessageRows(
     if (turnId !== null) {
       // The fold whose clock reads this position, found by the position — a
       // fold's key is its turn and, in a drill-in, the prompt above its run.
-      // Its terminal answer never matches today: a streaming answer's turn
-      // has no fold, and a settled one rebuilt above.
       const moved = previous.foldClocksAt.get(index);
       if (moved !== undefined) {
-        (movedFolds ??= new Map()).set(moved.foldKey, moved.clock);
+        (labels ??= new Map()).set(moved.foldKey, foldClockLabel(moved.clock, input.timelineEntries));
       }
     }
   }
   if (replacements.size === 0) {
     return previous.rows;
-  }
-  let labels: Map<string, string> | null = null;
-  for (const [foldKey, clock] of movedFolds ?? []) {
-    (labels ??= new Map()).set(foldKey, foldClockLabel(clock, input.timelineEntries));
   }
   return previous.rows.map((row) => {
     if (row.kind === "turn-fold") {
@@ -2045,7 +1993,7 @@ export function computeStableRows(
   const next = new Map<string, AgentChatTimelineRow>();
   // Compare LENGTHS, not length-against-map-size: two rows sharing an id make
   // the map smaller than the array, which pinned `anyChanged` true forever and
-  // silently disabled the reuse path (fix-wave R7-12). `LIVE_ACTIVITY_ROW_ID`
+  // silently disabled the reuse path. `LIVE_ACTIVITY_ROW_ID`
   // is used by three row kinds under conditions that are meant to be mutually
   // exclusive but are not enforced, so this must degrade, not break.
   let anyChanged = rows.length !== previous.result.length;
@@ -2219,7 +2167,6 @@ function isRowUnchanged(a: AgentChatTimelineRow, b: AgentChatTimelineRow): boole
         a.createdAt === other.createdAt &&
         a.turnId === other.turnId &&
         a.groupId === other.groupId &&
-        a.hiddenCount === other.hiddenCount &&
         a.expanded === other.expanded &&
         a.summary === other.summary &&
         a.summaryKind === other.summaryKind &&
@@ -2231,7 +2178,6 @@ function isRowUnchanged(a: AgentChatTimelineRow, b: AgentChatTimelineRow): boole
       return (
         a.createdAt === other.createdAt &&
         a.message === other.message &&
-        a.durationStart === other.durationStart &&
         a.showAssistantMeta === other.showAssistantMeta &&
         a.revertTurnCount === other.revertTurnCount &&
         a.forkable === other.forkable &&

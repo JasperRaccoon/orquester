@@ -78,8 +78,8 @@ contextBridge.exposeInMainWorld("orquesterDesktop", {
   setWindowBackground: (payload) => ipcRenderer.send("orquester:window-background", payload),
   // Agent visuals: the scheme the main process serves agent pages under
   // (`orq-visual://local/…`, `orq-visual://remote/<base64url origin>/…`), so
-  // the renderer frames them without an http URL it may not reach. Absent on
-  // an older build, where the renderer falls back to the daemon's http URL.
+  // the renderer frames them without an http URL it may not reach. A
+  // host without a scheme (the web) frames the daemon's http URL.
   visualScheme: "orq-visual",
   // Live devices on the local connection (`device-relay.ts`): its loopback origin and this launch's
   // token, or null. Never logged; it stays with the page that needs it.

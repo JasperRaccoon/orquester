@@ -1,10 +1,10 @@
 /**
- * `device_action`, `device_install` and `open_device`'s `app` on a leased device (devices spec §9).
+ * `device_action`, `device_install` and `open_device`'s `app` on a leased device.
  *
  * Every action kind maps onto agent-device ({@link planAction}; the table in the README), or onto
  * the host's own `adb` / `simctl` (`DeviceHost.run`) where agent-device lacks it or ends the session
  * (`close_app`, `open_url`, `logs`, Android emulator rotation). A host that drives devices itself
- * answers first (`DeviceHost.performAction`; null falls through).
+ * answers first (`DeviceHost.performAction`; null falls through), for `launch` and `restartApp` too.
  *
  * - Input actions run with `--settle`, so the result carries the snapshot diff.
  * - Coordinates: the agent and the action log speak device points (dp on Android); agent-device
@@ -26,13 +26,14 @@ import { createReadStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
-import type { Readable } from "node:stream";
+import { PassThrough, type Readable } from "node:stream";
 
-import type { DeviceActionInput, DevicePoint, DevicePressKey } from "@orquester/api";
+import { headChars, type DeviceActionInput, type DevicePoint, type DevicePressKey } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import { agentDeviceData, AgentDeviceError, agentDeviceSession, type AgentDeviceClient } from "./agent-device.ts";
 import { DeviceError, isDeviceError } from "./errors.ts";
+import { shQuote } from "../shell-quote.ts";
 import type { DeviceActionOutcome, DeviceHost, DeviceRect } from "./host.ts";
 import { deviceImages } from "./image-pool.ts";
 import { DEVICE_SCREENSHOT_MAX_BASE64_CHARS } from "./screenshot-image.ts";
@@ -166,14 +167,8 @@ function swipePoints(direction: "up" | "down" | "left" | "right", screen: { widt
   }
 }
 
-/** Quote one argument for the device's `sh` (adb shell joins its arguments into one command line). */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 /** A URL `open_url` accepts: any scheme (deep links too), no whitespace or control characters. */
 function checkUrl(url: string): string {
-  // eslint-disable-next-line no-control-regex
   if (/[\s\u0000-\u001f\u007f]/.test(url)) throw new DeviceError("INVALID_ARGUMENT", "`url` must not contain spaces or control characters.");
   try {
     new URL(url);
@@ -233,16 +228,17 @@ function planAction(input: DeviceActionInput, ctx: PlanContext): ActionPlan {
     case "open_app":
       return { via: "agent-device", command: "open", args: [input.app!], timeoutMs: OPEN_TIMEOUT_MS };
     case "close_app":
-      // agent-device's `close <app>` ends the whole session; stop just the app.
+      // agent-device's `close <app>` ends the whole session; stop just the app. Quoted, because `adb shell`
+      // joins its arguments into one command line for the device's `sh`.
       return ctx.platform === "ios"
         ? { via: "host", tool: "simctl", calls: [["terminate", ctx.deviceId, input.app!]] }
-        : { via: "host", tool: "adb", calls: [["-s", ctx.deviceId, "shell", `am force-stop ${shellQuote(input.app!)}`]] };
+        : { via: "host", tool: "adb", calls: [["-s", ctx.deviceId, "shell", `am force-stop ${shQuote(input.app!)}`]] };
     case "open_url": {
       // agent-device opens a URL inside the session's app; the system should pick the handler.
       const url = checkUrl(input.url!);
       return ctx.platform === "ios"
         ? { via: "host", tool: "simctl", calls: [["openurl", ctx.deviceId, url]] }
-        : { via: "host", tool: "adb", calls: [["-s", ctx.deviceId, "shell", `am start -a android.intent.action.VIEW -d ${shellQuote(url)}`]] };
+        : { via: "host", tool: "adb", calls: [["-s", ctx.deviceId, "shell", `am start -a android.intent.action.VIEW -d ${shQuote(url)}`]] };
     }
     case "rotate":
       if (ctx.platform === "android" && ctx.deviceId.startsWith("emulator-")) return { via: "special", kind: "rotate-emulator" };
@@ -286,11 +282,11 @@ interface SnapshotNode {
 const TEXT_CAP = 20_000;
 
 function clipText(text: string): string {
-  return text.length > TEXT_CAP ? `${text.slice(0, TEXT_CAP)}\n… (cut at ${TEXT_CAP} characters)` : text;
+  return text.length > TEXT_CAP ? `${headChars(text, TEXT_CAP)}\n… (cut at ${TEXT_CAP} characters)` : text;
 }
 
 function quoted(value: unknown): string | null {
-  return typeof value === "string" && value.trim() !== "" ? `"${value.replace(/\s+/g, " ").slice(0, 200)}"` : null;
+  return typeof value === "string" && value.trim() !== "" ? `"${headChars(value.replace(/\s+/g, " "), 200)}"` : null;
 }
 
 /** A `snapshot -i --json` answer as compact text (`@e7 [button] "Search"`), and its refs' frames in points. */
@@ -361,7 +357,7 @@ function resolvePoint(input: Pick<DeviceActionInput, "ref" | "x" | "y">, data: R
 
 /** The action log's line for an action that succeeded. */
 function defaultSummary(input: DeviceActionInput, data: Record<string, unknown> = {}): string {
-  const label = typeof data.refLabel === "string" && data.refLabel !== "" ? ` “${data.refLabel.slice(0, 60)}”` : "";
+  const label = typeof data.refLabel === "string" && data.refLabel !== "" ? ` “${headChars(data.refLabel, 60)}”` : "";
   const where = input.ref !== undefined ? `${input.ref}${label}` : `(${input.x}, ${input.y})`;
   const chars = (text: string | undefined) => `${[...(text ?? "")].length} character${[...(text ?? "")].length === 1 ? "" : "s"}`;
   switch (input.action) {
@@ -393,7 +389,7 @@ function defaultSummary(input: DeviceActionInput, data: Record<string, unknown> 
       } catch {
         // keep it
       }
-      return `Opened ${host.slice(0, 80)}`;
+      return `Opened ${headChars(host, 80)}`;
     }
     case "screenshot":
       return "Took a screenshot";
@@ -408,7 +404,7 @@ function defaultSummary(input: DeviceActionInput, data: Record<string, unknown> 
     case "permissions":
       return `${input.grant === "grant" ? "Granted" : "Revoked"} ${input.permission} for ${input.app}`;
     case "wait":
-      return input.ref !== undefined ? `Waited for ${input.ref}` : `Waited for “${(input.text ?? "").slice(0, 60)}”`;
+      return input.ref !== undefined ? `Waited for ${input.ref}` : `Waited for “${headChars(input.text ?? "", 60)}”`;
   }
 }
 
@@ -463,8 +459,8 @@ interface LeaseState {
   sessionOpen: boolean;
   /** Android pixels per dp from a snapshot, when the lease has no screen. */
   density: number | null;
-  /** The screen in points from a snapshot's viewport. */
-  viewport: { width: number; height: number } | null;
+  /** agent-device ran for it: its session is closed at the end. */
+  agentDevice: boolean;
 }
 
 const LOG_LINES = 300;
@@ -476,7 +472,7 @@ const BUILD_EXTENSIONS = { android: [".apk"], ios: [".app", ".ipa", ".zip"] } as
 function lastLines(text: string): string {
   const lines = text.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("--------- beginning of"));
   const tail = lines.slice(-LOG_LINES).join("\n");
-  return tail.length > LOG_CHARS ? tail.slice(tail.length - LOG_CHARS) : tail;
+  return tail.length > LOG_CHARS ? tail.slice(-LOG_CHARS).replace(/^[\uDC00-\uDFFF]/, "") : tail;
 }
 
 /** An Orquester session name (`agentDeviceSession`). */
@@ -503,6 +499,8 @@ function leftSessionApp(error: unknown): { expected: string; foreground: string 
   return { expected: expectedPackage, foreground: foregroundPackage };
 }
 
+const REFS_EXPIRED = "Refs from earlier snapshots expired: take a snapshot.";
+
 function appIdOf(data: Record<string, unknown>): string | null {
   for (const key of ["appId", "bundleId", "appBundleId", "package", "packageName"]) {
     const value = data[key];
@@ -516,7 +514,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
   const stateOf = (lease: StoredDeviceLease): LeaseState => {
     let state = states.get(lease.id);
     if (!state) {
-      state = { refs: {}, sessionOpen: false, density: null, viewport: null };
+      state = { refs: {}, sessionOpen: false, density: null, agentDevice: false };
       states.set(lease.id, state);
     }
     return state;
@@ -525,10 +523,12 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
   const unitsPerPoint = (lease: StoredDeviceLease, state: LeaseState): number =>
     platformOf(lease) === "ios" ? 1 : (lease.screen?.scale ?? state.density ?? 1);
 
-  const once = (ctx: DeviceActionContext, command: string, args: string[], signal: AbortSignal, options: { timeoutMs?: number; stdin?: string } = {}) =>
-    deps.agentDevice
+  const once = (ctx: DeviceActionContext, command: string, args: string[], signal: AbortSignal, options: { timeoutMs?: number; stdin?: string } = {}) => {
+    stateOf(ctx.lease).agentDevice = true;
+    return deps.agentDevice
       .run(ctx, command, args, { signal, ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}), ...(options.stdin !== undefined ? { stdin: options.stdin } : {}) })
       .then((result) => agentDeviceData(result, command));
+  };
 
   /**
    * One call; when another Orquester session still holds the device (an earlier lease whose session
@@ -584,11 +584,11 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       if (isDeviceError(error)) throw error;
       throw new DeviceError("UNAVAILABLE", `${what} failed: the device host did not run ${tool}.`);
     });
-    // `adb shell` exits 0 on a failed `am start`: its error lines tell.
-    const failed = result.exitCode !== 0 || /^(Error|Exception)\b/m.test(result.stdout);
+    // `adb shell` exits 0 on a failed `am start`: its error lines tell. simctl's exit code does, and its log text may hold such lines.
+    const failed = result.exitCode !== 0 || (tool === "adb" && /^(Error|Exception)\b/m.test(result.stdout));
     if (failed) {
       const line = `${result.stderr}\n${result.stdout}`.trim().split("\n").filter(Boolean).find((entry) => /error|exception|invalid|unknown/i.test(entry)) ?? `exit code ${result.exitCode}`;
-      throw new DeviceError("UNAVAILABLE", `${what} failed: ${line.trim().slice(0, 300)}`);
+      throw new DeviceError("UNAVAILABLE", `${what} failed: ${headChars(line.trim(), 300)}`);
     }
     return result.stdout;
   };
@@ -600,10 +600,41 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     if (typeof android?.pixelDensity === "number" && android.pixelDensity > 0) state.density = android.pixelDensity;
     const upp = unitsPerPoint(ctx.lease, state);
     const viewport = data.viewport as { width?: unknown; height?: unknown } | undefined;
-    if (typeof viewport?.width === "number" && typeof viewport.height === "number") state.viewport = { width: viewport.width / upp, height: viewport.height / upp };
+    const sized = typeof viewport?.width === "number" && typeof viewport.height === "number";
     const rendered = renderSnapshot(data, upp);
     state.refs = rendered.refs;
-    return rendered;
+    return { ...rendered, viewport: sized ? { width: (viewport.width as number) / upp, height: (viewport.height as number) / upp } : null };
+  };
+
+  /**
+   * The screen in points as it is now. The lease's size is the boot's: a rotation or a fold, the
+   * agent's or the user's, changes it, so it stands in only when the device does not tell.
+   * `sizing.snapshot` turns true when it takes a snapshot, whose refs the agent never sees.
+   */
+  const currentScreen = async (ctx: DeviceActionContext, signal: AbortSignal, sizing: { snapshot: boolean }): Promise<{ width: number; height: number } | null> => {
+    const { lease } = ctx;
+    const state = stateOf(lease);
+    const unseenSnapshot = async () => {
+      // A snapshot that fails may have re-issued the refs too.
+      sizing.snapshot = true;
+      try {
+        return await snapshot(ctx, signal);
+      } finally {
+        state.refs = {};
+      }
+    };
+    const booted = lease.screen ? { width: lease.screen.width, height: lease.screen.height } : null;
+    try {
+      if (platformOf(lease) === "ios") return (await unseenSnapshot()).viewport ?? booted;
+      if (!booted && state.density === null) await unseenSnapshot();
+      const displays = await hostRun(ctx, "adb", ["-s", lease.deviceId!, "shell", "dumpsys", "window", "displays"], signal, "Reading the screen size");
+      const size = /\bcur=(\d+)x(\d+)/.exec(displays);
+      const upp = unitsPerPoint(lease, state);
+      return size ? { width: Number(size[1]) / upp, height: Number(size[2]) / upp } : booted;
+    } catch (error) {
+      if (signal.aborted || !booted) throw error;
+      return booted;
+    }
   };
 
   const special = async (ctx: DeviceActionContext, input: DeviceActionInput, kind: "snapshot" | "screenshot" | "logs" | "rotate-emulator", signal: AbortSignal): Promise<DeviceActionOutcome> => {
@@ -656,16 +687,23 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
   };
 
   const execute = async (ctx: DeviceActionContext, input: DeviceActionInput, signal: AbortSignal): Promise<DeviceActionOutcome> => {
+    const sizing = { snapshot: false };
+    try {
+      return await runAction(ctx, input, signal, sizing);
+    } catch (error) {
+      if (sizing.snapshot && isDeviceError(error)) error.message = `${error.message.replace(/\.$/, "")}. ${REFS_EXPIRED}`;
+      throw error;
+    }
+  };
+
+  const runAction = async (ctx: DeviceActionContext, input: DeviceActionInput, signal: AbortSignal, sizing: { snapshot: boolean }): Promise<DeviceActionOutcome> => {
     const { lease } = ctx;
     if (lease.deviceId === null) throw new DeviceError("UNAVAILABLE", "The device is still starting. Call list_devices to see when it is ready.");
     const state = stateOf(lease);
-    let upp = unitsPerPoint(lease, state);
-    const screenPoints = () => (lease.screen ? { width: lease.screen.width, height: lease.screen.height } : state.viewport);
-    if (input.action === "swipe" && input.direction !== undefined && !screenPoints()) {
-      await snapshot(ctx, signal);
-      upp = unitsPerPoint(lease, state);
-    }
-    const plan = planAction(input, { platform: platformOf(lease), deviceId: lease.deviceId, unitsPerPoint: upp, screen: screenPoints() });
+    const directed = input.action === "swipe" && input.direction !== undefined;
+    const screen = directed ? await currentScreen(ctx, signal, sizing) : null;
+    const upp = unitsPerPoint(lease, state);
+    const plan = planAction(input, { platform: platformOf(lease), deviceId: lease.deviceId, unitsPerPoint: upp, screen });
     if (plan.via === "special") return special(ctx, input, plan.kind, signal);
     if (plan.via === "host") {
       for (const args of plan.calls) await hostRun(ctx, plan.tool, args, signal, defaultSummary(input));
@@ -696,7 +734,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       case "fill": {
         const point = resolvePoint(input, data, state.refs, upp);
         if (point) outcome.point = point;
-        if (input.ref !== undefined) outcome.target = typeof data.refLabel === "string" && data.refLabel !== "" ? `${input.ref} ${data.refLabel.slice(0, 60)}` : input.ref;
+        if (input.ref !== undefined) outcome.target = typeof data.refLabel === "string" && data.refLabel !== "" ? `${input.ref} ${headChars(data.refLabel, 60)}` : input.ref;
         break;
       }
       case "swipe": {
@@ -704,6 +742,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
         const to = input.to ?? pointOf(data, "x2", "y2", upp);
         if (from) outcome.from = from;
         if (to) outcome.to = to;
+        if (sizing.snapshot) outcome.text = REFS_EXPIRED;
         break;
       }
       case "scroll": {
@@ -715,7 +754,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       }
       case "open_app":
         state.sessionOpen = true;
-        outcome.text = `Opened ${input.app}. Refs from earlier snapshots expired: take a snapshot.`;
+        outcome.text = `Opened ${input.app}. ${REFS_EXPIRED}`;
         break;
       case "wait":
         outcome.text = "Found it.";
@@ -729,23 +768,38 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       // The settle re-issued refs: earlier frames no longer match them.
       state.refs = {};
     } else if (outcome.text === undefined && typeof data.message === "string") {
-      outcome.text = data.message.slice(0, 500);
+      outcome.text = headChars(data.message, 500);
     }
-    if (typeof data.warning === "string") outcome.text = `${outcome.text ?? ""}\nNote: ${data.warning.slice(0, 300)}`.trim();
+    if (typeof data.warning === "string") outcome.text = `${outcome.text ?? ""}\nNote: ${headChars(data.warning, 300)}`.trim();
     if (Array.isArray(data.warnings)) {
-      const warnings = data.warnings.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.slice(0, 300));
+      const warnings = data.warnings.filter((entry): entry is string => typeof entry === "string").map((entry) => headChars(entry, 300));
       if (warnings.length > 0) outcome.text = `${outcome.text ?? ""}\nNote: ${warnings.join(" ")}`.trim();
     }
     return outcome;
   };
 
-  /** A build as one stream: a file as-is, an `.app` directory as a tar archive. */
+  /** A build as one stream: a file as-is, an `.app` directory as a tar archive (it fails with a `DeviceError` when tar does). */
   const buildStream = async (localPath: string): Promise<{ stream: Readable; name: string }> => {
     const info = await stat(localPath);
     if (!info.isDirectory()) return { stream: createReadStream(localPath), name: basename(localPath) };
-    const child = spawn("tar", ["-cf", "-", "-C", dirname(localPath), basename(localPath)], { stdio: ["ignore", "pipe", "ignore"], shell: false });
-    child.once("error", (error) => child.stdout.destroy(error));
-    return { stream: child.stdout, name: `${basename(localPath)}.tar` };
+    const name = basename(localPath);
+    const child = spawn("tar", ["-cf", "-", "-C", dirname(localPath), "--", name], { stdio: ["ignore", "pipe", "pipe"], shell: false });
+    // `--`: a bundle name with a leading dash is not an option. tar ends its output normally after skipping a file it cannot read: only its exit code completes the archive.
+    const archive = new PassThrough();
+    const fail = (reason: string) => archive.destroy(new DeviceError("UNAVAILABLE", `Packing ${name} failed: ${headChars(reason, 300)}`));
+    let stderr = "";
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stderr.length < 1000) stderr += chunk;
+    });
+    child.stdout?.pipe(archive, { end: false });
+    child.once("error", (error) => fail(error.message));
+    child.once("close", (code) => {
+      if (code === 0) archive.end();
+      else fail(stderr.trim().split("\n")[0] || `tar exited with code ${code}`);
+    });
+    archive.once("close", () => child.kill());
+    return { stream: archive, name: `${name}.tar` };
   };
 
   return {
@@ -774,11 +828,15 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
         );
       }
       const { stream, name } = await buildStream(localPath);
+      // It may fail before the host reads it: the upload reports it, not an unhandled `error` event.
+      stream.on("error", () => undefined);
       let uploaded: string;
       try {
         uploaded = (await host.uploadFile(stream, name, signal)).path;
       } catch (error) {
+        const packing = stream.errored;
         stream.destroy();
+        if (isDeviceError(packing)) throw packing;
         if (isDeviceError(error)) throw error;
         throw new DeviceError("UNAVAILABLE", `Sending ${basename(localPath)} to the device host failed. Try again.`);
       }
@@ -789,9 +847,11 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     },
 
     async launch(ctx, app, signal) {
-      await call(ctx, "open", [app], signal, { timeoutMs: OPEN_TIMEOUT_MS });
       const state = stateOf(ctx.lease);
-      state.sessionOpen = true;
+      if (!(await ctx.host.performAction?.(ctx.lease, { action: "open_app", app }, signal))) {
+        await call(ctx, "open", [app], signal, { timeoutMs: OPEN_TIMEOUT_MS });
+        state.sessionOpen = true;
+      }
       state.refs = {};
     },
 
@@ -801,7 +861,11 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       const state = stateOf(lease);
       let app: string | null;
       let home: string | null;
-      if (platformOf(lease) === "ios") {
+      const own = await ctx.host.frontApp?.(lease, signal);
+      if (own !== undefined) {
+        app = own || null;
+        home = SPRINGBOARD;
+      } else if (platformOf(lease) === "ios") {
         // `appstate` answers per session: binding the session to the app in front first makes it the foreground's.
         const opened = await raw(ctx, "open", ["--foreground"], signal, { timeoutMs: OPEN_TIMEOUT_MS });
         state.sessionOpen = true;
@@ -818,16 +882,21 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       if (app === null || app === home || (home === null && /launcher/i.test(app))) {
         throw new DeviceError("INVALID_ARGUMENT", "No app is open: the home screen is in front.");
       }
-      await call(ctx, "open", [app, "--relaunch"], signal, { timeoutMs: OPEN_TIMEOUT_MS });
-      state.sessionOpen = true;
+      if (own !== undefined) {
+        await ctx.host.performAction?.(lease, { action: "close_app", app }, signal);
+        await ctx.host.performAction?.(lease, { action: "open_app", app }, signal);
+      } else {
+        await call(ctx, "open", [app, "--relaunch"], signal, { timeoutMs: OPEN_TIMEOUT_MS });
+        state.sessionOpen = true;
+      }
       state.refs = {};
       return { appId: app };
     },
 
     async end(ctx) {
-      const known = states.has(ctx.lease.id);
+      const used = states.get(ctx.lease.id)?.agentDevice === true;
       states.delete(ctx.lease.id);
-      if (!known || ctx.lease.deviceId === null) return;
+      if (!used || ctx.lease.deviceId === null) return;
       try {
         await deps.agentDevice.run(ctx, "close", [], { signal: AbortSignal.timeout(END_TIMEOUT_MS), timeoutMs: END_TIMEOUT_MS });
       } catch (error) {

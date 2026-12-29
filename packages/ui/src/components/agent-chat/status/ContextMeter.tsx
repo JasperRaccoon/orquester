@@ -1,17 +1,17 @@
 // Ported from T3 Code (MIT): apps/web/src/components/chat/ContextWindowMeter.tsx
 
 /**
- * The context-window meter and its popover (§7.6).
+ * The context-window meter and its popover.
  *
  * A ring, because it lives inline in a dense control row where a bar would
  * either be too short to read or steal the width the controls need. Over 90 %
  * it turns destructive — the one place in the chat UI where a colour change is
  * a *threshold* rather than a state, so it is abrupt by design.
  *
- * The popover carries the four things the spec names: used/total, the total
+ * The popover carries four things: used/total, the total
  * processed across the thread, the auto-compaction sentence, and a **Compact**
- * button — always present, because §4.6.3 synthesises `/compact` on all four
- * adapters.
+ * button — always present, because the adapters
+ * synthesise `/compact` on all four adapters.
  *
  * The trigger is the percentage and the ring; the token counts are one glance
  * away, in the popover.
@@ -49,8 +49,6 @@ export interface ContextMeterProps {
   onCompact: () => void;
   /** Opens the setting for where this model compacts; absent where none can be set. */
   onChangeLimit?: (() => void) | null;
-  compactDisabled?: boolean;
-  compactDisabledReason?: string | null;
 }
 
 export function ContextMeter({
@@ -58,9 +56,7 @@ export function ContextMeter({
   model,
   modelLabel = null,
   onCompact,
-  onChangeLimit = null,
-  compactDisabled = false,
-  compactDisabledReason = null
+  onChangeLimit = null
 }: ContextMeterProps): React.ReactElement {
   const percent = formatMeterPercent(model.usedPercentage);
   // One identity per thread: the Dropdown's dismiss effect is keyed on it.
@@ -75,13 +71,7 @@ export function ContextMeter({
       align="right"
       width="w-64"
       className="p-0"
-      // Reading the remaining context is a glance, not a decision — T3 opens
-      // this one on hover and holds it open long enough to reach the Compact
-      // button inside it. Click still works, and touch is click-only.
-      // *T3: `ContextWindowMeter.tsx:39-42`.*
       openOnHover
-      hoverOpenDelay={150}
-      hoverCloseDelay={150}
       // The repo's focus ring on the trigger `<button>` itself.
       triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       // Its Compact button is bound to this thread: close when the tab is left.
@@ -113,8 +103,6 @@ export function ContextMeter({
         modelLabel={modelLabel}
         onCompact={onCompact}
         onChangeLimit={onChangeLimit}
-        compactDisabled={compactDisabled}
-        compactDisabledReason={compactDisabledReason}
       />
     </Dropdown>
   );
@@ -129,9 +117,7 @@ function ContextMeterPanel({
   model,
   modelLabel = null,
   onCompact,
-  onChangeLimit = null,
-  compactDisabled = false,
-  compactDisabledReason = null
+  onChangeLimit = null
 }: ContextMeterProps): React.ReactElement {
   const percent = formatMeterPercent(model.usedPercentage);
   const overloaded = isMeterOverloaded(model.usedPercentage);
@@ -205,7 +191,6 @@ function ContextMeterPanel({
         variant="secondary"
         size="sm"
         className="mt-1 w-full justify-center"
-        disabled={compactDisabled}
         onClick={onCompact}
       >
         <Minimize2 size={13} aria-hidden />
@@ -223,9 +208,6 @@ function ContextMeterPanel({
         >
           Change when it compacts
         </Button>
-      ) : null}
-      {compactDisabled && compactDisabledReason ? (
-        <p className="text-xs text-neutral-400">{compactDisabledReason}</p>
       ) : null}
     </div>
   );

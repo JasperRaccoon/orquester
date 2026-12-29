@@ -1,6 +1,6 @@
 /**
- * The agent-profile panel's "Disabled inside Orquester chats" chip (unified MCP design 2026-10-15
- * §12.1): the panel's view asks `daemonPointingFor` per row and the MCP row whose server reaches
+ * The agent-profile panel's "Disabled inside Orquester chats" chip:
+ * the panel's view asks `daemonPointingFor` per row and the MCP row whose server reaches
  * this Orquester's own /mcp carries the red chip — rendered, not mounted. Shared by the desktop
  * and web clients (one `packages/ui` panel).
  */
@@ -12,13 +12,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { AgentProfileSnapshot, ProfileItem, ProfileItemKind } from "@orquester/api";
 
+import { profileItem } from "../../../lib/agent-profile/fixtures.test-helpers";
 import { AgentProfilePanelView, type ProfileItemActions } from "./AgentProfilePanelView";
 import { daemonPointingReasonFor, parseDaemonMcpServers } from "./daemon-pointing.logic";
 
-function item(kind: ProfileItemKind, name: string): ProfileItem {
-  return { id: `${kind}:${name}`, kind, name, enabled: true, toggleable: true, editable: true, deletable: true, locked: false,
-    source: { type: "user", label: "User" }, revision: "r", warnings: [] };
-}
+const item = (kind: ProfileItemKind, name: string) => profileItem({ id: `${kind}:${name}`, kind, name });
 
 const noop = () => undefined;
 const actions: ProfileItemActions = {

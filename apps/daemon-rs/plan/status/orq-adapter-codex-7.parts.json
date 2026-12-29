@@ -1,1 +1,0 @@
-[{"title":"orq-adapter-codex-7: the scripted Codex mock and orchestrator seam, the workflow daemon harness and the MCP scenario world, with their tests","modules":["src/agent_host/adapters/codex/testing.rs","src/agent_host/adapters/codex/seam_testing.rs","src/workflows/testing/daemon_harness.rs","src/mcp/testing/scenario_world.rs"]}]

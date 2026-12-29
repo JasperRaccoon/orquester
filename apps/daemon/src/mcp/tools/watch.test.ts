@@ -1,19 +1,20 @@
 /**
- * `wait_for_session` for an external caller (full trust), ported from the pre-catalog definition's
- * tests (spec §11: a timeout is `timeoutSeconds` now): flagged sessions after the cursor, newest
+ * `wait_for_session` for an external caller (full trust; a timeout is `timeoutSeconds`): flagged sessions after the cursor, newest
  * attention first; `after` defaults to now; the session and project filters; argument checks
  * before any lookup. A wait that must time out runs on a clock that jumps an hour per read (no real
- * waiting).
+ * waiting). A chat's wait with `after` marks another chat's words as untrusted.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp,mkdir,rm } from "node:fs/promises";
+import { mkdtemp,mkdir,realpath,rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { busEvent,FakeDaemonApi } from "../testing.ts";
-import { chatSummary,stamp } from "../fixtures.ts";
+import { agentChatRoutes,UNTRUSTED_NOTICE } from "@orquester/api/agent-chat";
+import { chatSummary,head,message,snapshot,stamp,turn } from "../fixtures.ts";
 import type { CallContext } from "../catalog/contract.ts";
+import { externalContext,testCaller } from "../catalog/approval-double.ts";
 import { audienceSchema } from "../executor.ts";
 import { waitForSessionTool } from "./watch.ts";
 
@@ -28,7 +29,7 @@ const NOW = Date.parse("2026-09-22T12:00:00.000Z");
 /** A clock that jumps an hour on every read: a wait measured by it is over at its first check. */
 const racing = () => { let t = NOW; return () => (t += 3_600_000); };
 function ctx(api: FakeDaemonApi, now: () => number = () => NOW): CallContext {
-  return { api, signal: new AbortController().signal, now, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } };
+  return externalContext({ api, now });
 }
 function api(sessions: unknown[]) {
   return new FakeDaemonApi().on("GET", "/api/sessions", { status: 200, body: sessions }).on("GET", "/api/registry", { status: 200, body: registry })
@@ -93,4 +94,19 @@ test("wait_for_session checks `after` before any lookup and never reads an empty
   await assert.rejects(tool.run({ sessionId: "zz", after: "yesterday", timeoutSeconds: 1 }, ctx(api([]))), invalid, "a bad `after` is reported even for an unknown session");
   assert.equal(z.object(tool.input).safeParse({ sessionId: "" }).success, false, "the schema refuses an empty sessionId");
   await assert.rejects(tool.run({ project: "", timeoutSeconds: 1 }, ctx(api([]))), (e: { code: string }) => e.code === "PROJECT_NOT_FOUND");
+});
+
+test("wait_for_session from a chat with `after`: a failed turn's error is another chat's words, so the notice comes with it", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "mcp-watch-"))); t.after(() => rm(root, { recursive: true, force: true }));
+  const project = join(root, "acme", "api");
+  await mkdir(project, { recursive: true });
+  const failed = chatSummary({ id: "peer", projectPath: project, activity: { state: "idle", attention: "finished", lastOutputAt: null, needsAttentionAt: stamp(7) } });
+  const thread = snapshot({ head: head({ id: "peer" }), items: [message("user", "go")], turns: [turn({ state: "failed", errorMessage: "the provider refused" })] });
+  const live = api([failed]).on("GET", agentChatRoutes.thread("peer"), { status: 200, body: { kind: "snapshot", thread } });
+  live.fsRoot = root; live.workspacesDir = root;
+  const caller = testCaller({ projectPath: project, workspace: "acme", cwd: project, runtimeMode: "full-access" });
+  const r = await tool.run({ sessionId: "peer", after: stamp(1), timeoutSeconds: 1 }, { ...ctx(live), caller });
+  assert.equal(r.reply, undefined);
+  assert.equal(r.error, "the provider refused");
+  assert.equal(r.notice, UNTRUSTED_NOTICE);
 });

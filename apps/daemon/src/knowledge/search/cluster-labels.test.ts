@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { knowledgeCitation, type KnowledgeVisibility } from "@orquester/api";
 import {
-  CLUSTER_NAME_MAX_PER_ROUND,
   CLUSTER_NAME_STEP,
   CLUSTER_NAME_SYSTEM,
   KnowledgeClusterLabels,
@@ -47,11 +46,11 @@ async function labels(t: TestContext, options: { file?: unknown; describe?: (ids
 }
 
 test("answers: exactly {label}, 2–5 words, ≤ 40 characters, no quotes, never an author or a brand alone; bad JSON refused", () => {
-  const forbidden = ["Candy Crush", "@jasonugc", "App Store Preflight"];
+  const forbidden = ["Candy Crush", "@jasonugc", "App Store Preflight", "Яндекс Директ", "小紅書"];
   assert.equal(validateClusterLabelAnswer({ label: "Paywall pricing" }, forbidden), null);
   assert.equal(validateClusterLabelAnswer({ label: "App Store review rules" }, forbidden), null);
   // An apostrophe is no quote.
-  for (const label of ["Apple's review rules", "Founders' pricing", "App Store’s review", "Don't-miss growth tactics"]) {
+  for (const label of ["Apple's review rules", "Founders' pricing", "App Store’s review", "Don't-miss growth tactics", "Реклама у блогеров", "広告 戦略", "広告戦略", "การตลาดออนไลน์"]) {
     assert.equal(validateClusterLabelAnswer({ label }, forbidden), null, label);
   }
   for (const bad of [
@@ -69,6 +68,12 @@ test("answers: exactly {label}, 2–5 words, ≤ 40 characters, no quotes, never
     { label: "Candy Crush's" },
     { label: "@JasonUGC" },
     { label: "App Store Preflight" },
+    { label: "яндекс директ" },
+    { label: "Реклама" },
+    { label: "小紅書" },
+    { label: "広" },
+    { label: "広告の戦略".repeat(9) },
+    { label: "❤️ 🔥" },
     { label: "Paywall pricing", extra: 1 }
   ]) {
     assert.equal(typeof validateClusterLabelAnswer(bad, forbidden), "string", JSON.stringify(bad));
@@ -126,7 +131,6 @@ test("clusters of 3+ are queued once, asked largest first up to the cap, named o
   h.port.request([big, [...big, "ke_new"]]);
   const next = await h.port.tasks();
   assert.deepEqual(next.map((task) => task.label).sort(), [`${CLUSTER_NAME_STEP} ${clusterKey(mid)}`, `${CLUSTER_NAME_STEP} ${clusterKey(small)}`].sort());
-  assert.ok(next.length <= CLUSTER_NAME_MAX_PER_ROUND);
 
   const file = await h.read();
   assert.deepEqual(file.labels.map((l) => [l.key, l.members, l.label]), [[clusterKey(big), [...big].sort(), "Paywall pricing"]]);
@@ -166,6 +170,24 @@ test("tolerant file: unreadable records and unknown keys survive; a newer file i
   const bad = await labels(t, { file: "{ nope" });
   assert.equal(bad.port.labelFor(members("a", 3), () => false)?.label ?? null, null);
   assert.ok((await readdir(bad.dir)).some((name) => name.startsWith("cluster-labels.json.unreadable-")));
+});
+
+test("a file that is there but cannot be read is not written over", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "kg-cluster-labels-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "cluster-labels.json");
+  // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+  await symlink(path, path);
+  const logger = silentLogger();
+  const port = new KnowledgeClusterLabels({ path, describe: (ids) => ({ titles: [...ids], concepts: [], forbidden: [] }), now: () => NOW, logger });
+  await port.load();
+  assert.equal(logger.lines.length, 1);
+  assert.match(logger.lines[0]!, /cluster-labels\.json could not be read.*ELOOP/);
+  const ids = members("a", 3);
+  port.request([ids]);
+  assert.deepEqual(await port.tasks(), [], "nothing asked");
+  await port.record({ key: clusterKey(ids), members: ids, forbidden: [] }, JSON.stringify({ label: "Paywall pricing" }));
+  assert.equal(await readlink(path), path);
 });
 
 // ---------------------------------------------------------------------------

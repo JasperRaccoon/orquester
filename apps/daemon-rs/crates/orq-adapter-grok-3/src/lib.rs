@@ -1,5 +1,5 @@
 //! orq-adapter-grok-3: port of 11 TypeScript modules (see plan/PORTMAP.tsv): the Grok adapter's child process, launch, probe, approvals,
-//! questions, MCP Apps, prompt queue and session. The ACP catalog and the readers are in `orq-adapter-grok-1`, the normaliser in `-2`,
+//! questions, MCP Apps, prompt queue and session. The ACP types and the readers are in `orq-adapter-grok-1`, the normaliser in `-2`,
 //! the adapter itself (`index.ts`) in `orq-html-preview-1`.
 //!
 //! **Who holds whom.** The child's exit watcher holds the [`AcpConnection`](agent_host::adapters::grok::acp::connection::AcpConnection),

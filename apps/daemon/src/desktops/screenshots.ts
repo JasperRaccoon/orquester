@@ -1,10 +1,10 @@
-// Automation screenshots kept per desktop (spec 2026-11-10 §2.4): the last DESKTOP_SCREENSHOTS_KEPT
-// of each under `desktopScreenshotsDir` (0700) as `<screenshotId>.<png|jpg>` with its facts in
-// `<screenshotId>.json` (0600 both), so a chat row's thumbnail loads (`GET desktopRoutes.screenshot`)
-// and an action naming the screenshot maps its coordinates through the scale and origin it was taken
-// with. A VM desktop's are kept here too: its captures come back over the box link. They outlive a
-// stop (the desktop's runtime dir does not) and go when the desktop closes. Ids are generated here and checked on every read: a request can never
-// name a path.
+// Automation screenshots kept per desktop: the last DESKTOP_SCREENSHOTS_KEPT of each under
+// `desktopScreenshotsDir` (0700) as `<screenshotId>.<png|jpg>` with its facts in
+// `<screenshotId>.json` (0600 both), so a chat row's thumbnail loads
+// (`GET desktopRoutes.screenshot`) and an action naming the screenshot maps its coordinates through
+// the scale and origin it was taken with. A VM desktop's are kept here too: its captures come back
+// over the box link. They outlive a stop (the desktop's runtime dir does not) and go when the
+// desktop closes. Ids are generated here and checked on every read: a request can never name a path.
 
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -137,7 +137,7 @@ export class DesktopScreenshotStore {
 }
 
 /** The ids on disk, oldest first: by mtime, and by id among equal mtimes ({@link newScreenshotId}). */
-async function listIds(dir: string): Promise<string[]> {
+export async function listIds(dir: string): Promise<string[]> {
   const names = await readdir(dir).catch(() => [] as string[]);
   const shots = await Promise.all(
     names

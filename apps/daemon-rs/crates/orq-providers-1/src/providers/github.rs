@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/providers/github.ts
 //!
 //! Token-only GitHub REST helpers + the [`GitProvider`] implementation. No accounts-service dependency: that one reads the token
-//! and delegates here. Every call is Bearer auth, `Accept: application/vnd.github+json`, and an account error (400 for 401/403 so
-//! the route maps a bad/expired token to a client error, else 502) on any non-2xx. The token appears only in the `Authorization`
-//! header: never in a URL, argv, or log line.
+//! and delegates here. Every call is Bearer auth, `Accept: application/vnd.github+json`, and a non-2xx fails with the
+//! [`GitRemoteError`] [`github_error`] builds. The token appears only in the `Authorization` header: never in a URL, argv, or log
+//! line.
 use super::rate_gate::{HostRateGate, HostRateGateOptions, RequestMode, rate_gate_for};
 use super::types::{
     AccountUrlContext, CloneUrls, ConditionalListOptions, ConditionalPage, CreateRepoOpts, CredentialSpec, FoundSshKey, GitProvider, GitRemoteError,
     GitRemoteErrorKind, KeyUpload, POLL_PAGE_SIZE, ParsedRepo, ProviderCreds, ProviderIdentity, PullRequestInfo, PullRequestState, ReleaseInfo, SshProbe,
-    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms,
+    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms, ssh_failure_line,
 };
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{OwnerKind, OwnerSummary, RepoSummary, RepoVisibility};
@@ -51,7 +51,7 @@ async fn github_fetch(token: Option<&str>, method: &str, path: &str, body: Optio
 /// client error); the rest a 502.
 async fn github_error(response: &Response, method: &str, path: &str) -> GitRemoteError {
     let detail = response.text().await.unwrap_or_default();
-    let detail = str16::slice(&detail, 0, 200);
+    let detail = str16::head(&detail, 200);
     let status = response.status();
     let retry_after = retry_after_ms(response.header("retry-after"), None);
     let remaining = response.header("x-ratelimit-remaining");
@@ -316,10 +316,10 @@ impl GitProvider for GithubProvider {
         // GitHub's `ssh -T` always exits non-zero (it doesn't grant a shell), so callers parse stdout/stderr rather than trusting
         // the exit code.
         let parse = |text: &str| {
-            let message = str16::slice(text, 0, 200).into_owned();
             match rt::re!(r"Hi ([^!]+)!").exec(text) {
-                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(message) },
+                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(str16::head(text, 200).to_owned()) },
                 None => {
+                    let message = ssh_failure_line(text);
                     let message = if message.is_empty() { "No greeting from GitHub.".to_owned() } else { message };
                     SshProbeResult { ok: false, login: None, message: Some(message) }
                 }

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/lifecycle.ts
 //!
-//! The box lifecycle (spec §8.2, §9.1): create → connect → setup → ready, and destroy.
+//! The box lifecycle: create → connect → setup → ready, and destroy.
 //!
 //! - The record is written (state `provisioning`, its `orq-<installationId>-<id>` instance name) before any provider call, so a crash
 //!   mid-create leaves something the reconciler can match. The instance also carries the `orquester-box` and `orquester-install` tags
@@ -8,8 +8,9 @@
 //! - Setup runs in the background, one step at a time; every step's state is persisted (and so broadcast) as it changes, and its progress
 //!   goes to the box's setup log. A temporary box runs create, connect and ready only; a device host create, connect, `devices` (the
 //!   device service's [`DeviceHostPreparer`]) and ready.
-//! - Failing to create, connect or make the host paths tears the box down (`provisioning-failed`); any later step fails on its own and
-//!   the box still becomes ready, its `state_reason` naming the step. A pipeline resumed after a restart skips the steps already finished.
+//! - Failing to create, connect, make the host paths or (device host) prepare the devices tears the box down (`provisioning-failed`); any
+//!   other step fails on its own and the box still becomes ready, its `state_reason` naming the step. A pipeline resumed after a restart
+//!   skips the steps already finished.
 //! - Destroy aborts setup, asks the provider to destroy the instance and waits until the provider reports it gone; anything less leaves
 //!   `destroy-failed` (the box may still bill) and fails. A provider create call already sent is never aborted: destroy waits for it and
 //!   destroys what it returned. A record without an instance ref whose create was sent (it failed, or a restart cut it off) is looked up
@@ -32,6 +33,7 @@ use orq_boxes_1::boxes::contracts::{
 };
 use orq_boxes_remote_2::boxes::remote::git_auth::{BoxGitEndpoint, box_clone_url, box_git_config, box_git_ssh_target};
 use orq_config_3::config_pkg::{StoredBox, StoredBoxSetupStep, agent_accounts_dir, agent_chat_threads_dir, session_profile_prepared_root_dir};
+use orq_root_1::abortable::abortable;
 use orq_root_3::workflows::git_remote::{clone_args, is_full_sha, is_missing_remote_ref, may_be_abbreviated_sha};
 use orq_root_4::boxes::service::box_exec::{BoxCommandResult, BoxCommandSpec, BoxSetupLog, RunBoxCommandOptions, run_box_command};
 use orq_root_4::boxes::service::errors::{BoxError, BoxServiceErrorCode, error_line, is_abort_error};
@@ -75,7 +77,7 @@ pub trait BoxGitAccess {
     async fn known_hosts(&self, host: &str, port: Option<u16>) -> Result<String>;
 }
 
-/// The route a new box is told to dial (spec §6).
+/// The route a new box is told to dial.
 #[derive(Clone)]
 pub struct ConnectRoute {
     pub mode: BoxConnectionMode,
@@ -199,7 +201,7 @@ pub struct DeviceHostPrepareInput {
     pub log: Rc<dyn Fn(&str)>,
 }
 
-/// The `devices` setup step of a device-host box (devices spec §6.3): the device service installs the device tools and starts its helpers
+/// The `devices` setup step of a device-host box: the device service installs the device tools and starts its helpers
 /// over the box link. Resolves once the box can run devices; fails with a message for the owner (the box is then torn down).
 pub type DeviceHostPreparer = Rc<dyn Fn(DeviceHostPrepareInput) -> LocalBoxFuture<'static, Result<()>>>;
 
@@ -242,6 +244,8 @@ pub const fn connect_deadline_ms(kind: BoxKind) -> i64 {
 /// detach: 10 min; Blacksmith's cancel and force-cancel: 3.5 min).
 pub const DESTROY_CONFIRM_MS: i64 = 15 * 60_000;
 const DESTROY_POLL_MS: &[i64] = &[2_000, 4_000, 8_000, 15_000];
+/// The waits before each new try of a failed clean-up after a vanished instance; then it stays owed until the next start.
+const CLEANUP_RETRY_MS: &[i64] = &[60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 const CLONE_TIMEOUT_MS: i64 = 30 * 60_000;
 const TOOLCHAIN_COMMAND_TIMEOUT_MS: i64 = 30 * 60_000;
 const FILE_READ_MAX: usize = 64 * 1024;
@@ -249,9 +253,12 @@ const FILE_READ_MAX: usize = 64 * 1024;
 /// A field (in `StoredBox.extra`) kept on a record while a destroy is in flight, so a destroy interrupted by a restart resumes with its
 /// reason.
 pub const PENDING_DESTROY_REASON: &str = "pendingDestroyReason";
-const PENDING_DESTROY_MESSAGE: &str = "pendingDestroyMessage";
+pub const PENDING_DESTROY_MESSAGE: &str = "pendingDestroyMessage";
 /// Written (in `StoredBox.extra`) just before the provider's create call: an instance may exist even without a `provider_ref`.
 pub const CREATE_REQUESTED_AT: &str = "createRequestedAt";
+/// On a `destroyed` record (in `StoredBox.extra`) whose instance vanished at the provider: what was made beside the instance is still to be
+/// removed.
+const CLEANUP_OWED: &str = "cleanupOwed";
 
 /// The workspace's git hosting account (in `StoredBoxProject.extra`).
 pub(super) const GIT_ACCOUNT_ID: &str = "gitAccountId";
@@ -438,12 +445,12 @@ fn script(command: String) -> BoxCommandSpec {
 /// The text of a stream, at most `max` UTF-16 units of it.
 async fn read_text(stream: Readable, max: usize) -> Result<String> {
     let mut text = String::new();
-    let mut chunks = stream.iter();
+    let mut chunks = stream.set_encoding_utf8().iter();
     while let Some(chunk) = chunks.next().await {
         text.push_str(&String::from_utf8_lossy(&chunk?));
         if str16::len(&text) > max {
             stream.destroy();
-            return Ok(str16::slice(&text, 0, max as i64).into_owned());
+            return Ok(str16::head(&text, max).to_owned());
         }
     }
     Ok(text)
@@ -636,6 +643,15 @@ impl BoxLifecycle {
         self.start_provisioning(box_id);
     }
 
+    /// Continue the clean-ups an earlier run of the daemon left owed. Call once, after the store is loaded.
+    pub fn resume_cleanups(&self) {
+        for record in self.deps.store.list() {
+            if record.state == "destroyed" && record.extra.get(CLEANUP_OWED) == Some(&true.into()) {
+                self.clean_up_after(&record);
+            }
+        }
+    }
+
     /// Resolves once the box's setup (and a teardown after a failure) has finished.
     pub async fn when_provisioned(&self, box_id: &str) {
         let done = self.runs.borrow().get(box_id).map(|run| run.done.clone());
@@ -761,7 +777,7 @@ impl BoxLifecycle {
         Ok(())
     }
 
-    /// The provider no longer has the instance: the box is `destroyed` without a destroy call.
+    /// The provider no longer has the instance: the box is `destroyed` at once, and what was made with the instance is cleaned up after that.
     pub async fn mark_gone(&self, box_id: &str, reason: BoxDestroyedReason, message: Option<&str>) -> Result<()> {
         if self.busy(box_id) {
             return Ok(());
@@ -769,11 +785,46 @@ impl BoxLifecycle {
         let Some(record) = self.deps.store.get(box_id).filter(|record| record.state != "destroyed") else { return Ok(()) };
         let adapter = self.adapter_of(&record);
         let label = adapter.as_ref().map_or(record.provider.as_str(), |adapter| adapter.label());
+        let owed = record.provider_ref.is_some();
         let text = message.map_or_else(|| destroyed_reason_text(reason, label), str::to_owned);
         self.revoke(box_id).await;
-        self.finish_destroyed(box_id, reason, &text).await?;
+        self.finish_destroyed(box_id, reason, &text, owed).await?;
         self.deps.setup_log.append(box_id, &format!("Destroyed: {text}")).detach();
+        self.clean_up_after(&record);
         Ok(())
+    }
+
+    /// Starts [`Self::remove_leftovers`] in the background when there is an instance ref and an adapter for it.
+    fn clean_up_after(&self, record: &StoredBox) {
+        if let (Some(this), Some(adapter), Some(ref_)) = (self.this.upgrade(), self.adapter_of(record), record.provider_ref.clone()) {
+            let box_id = record.id.clone();
+            self.track(rt::spawn(async move { this.remove_leftovers(&box_id, &*adapter, &ref_).await }));
+        }
+    }
+
+    /// An instance deleted outside Orquester leaves what `create` made beside it (an SSH key, a setup script); the adapter's destroy removes
+    /// that too. Tried again with a backoff; while it did not succeed the record keeps [`CLEANUP_OWED`].
+    async fn remove_leftovers(&self, box_id: &str, adapter: &dyn BoxProviderAdapter, ref_: &ProviderInstanceRef) {
+        let mut waits = CLEANUP_RETRY_MS.iter().copied();
+        loop {
+            let removed: Result<()> = async {
+                let Some(credentials) = self.deps.connectivity.credentials(adapter.id()).await? else { return Ok(()) };
+                adapter.destroy(&credentials, ref_, &ProviderCallOptions { signal: AbortSignal::timeout(DESTROY_CONFIRM_MS) }).await?;
+                let settle = |record: &mut StoredBox| {
+                    json::delete(&mut record.extra, CLEANUP_OWED);
+                    Ok(())
+                };
+                self.deps.store.update(box_id, settle).await?;
+                Ok(())
+            }
+            .await;
+            let Err(error) = removed else { return };
+            self.deps.logger.warn(&format!("Could not clean up at {} after box {box_id} {}", adapter.label(), error_line(&error)));
+            let Some(wait) = waits.next() else { return };
+            if self.deps.clock.wait(wait, self.shutdown.signal()).await.is_err() {
+                return;
+            }
+        }
     }
 
     // Provisioning
@@ -837,15 +888,7 @@ impl BoxLifecycle {
         }
         let linked: RefCell<Option<Rc<dyn BoxConnection>>> = RefCell::default();
         let connect = async |log: StepLog| {
-            let timeout_ms = record_deadline_ms(&*self.require(box_id)?);
-            let minutes = timeout_ms / 60_000;
-            log(&format!("Waiting up to {minutes} min for orq-agent to connect."));
-            let options = BoxWaitConnectedOptions { signal: Some(signal.clone()), timeout_ms: Some(timeout_ms) };
-            let connection = match self.deps.hub.wait_connected(box_id, options).await {
-                Ok(connection) => connection,
-                Err(error) if signal.aborted() => return Err(error),
-                Err(error) => return Err(Error::new(format!("orq-agent did not connect within {minutes} min ({}).", error_line(&error)))),
-            };
+            let connection = self.wait_for_agent(box_id, signal, &log).await?;
             let sys = connection.sys();
             let (reported, clock) = (sys.clone(), self.deps.clock.clone());
             self.deps
@@ -864,13 +907,12 @@ impl BoxLifecycle {
         let mut link = linked.take();
         if link.is_none() && connected {
             // A setup resumed after its connect step finished (a restart) has no link yet: wait for it.
-            let timeout_ms = record_deadline_ms(&*self.require(box_id)?);
-            let options = BoxWaitConnectedOptions { signal: Some(signal.clone()), timeout_ms: Some(timeout_ms) };
-            link = match self.deps.hub.wait_connected(box_id, options).await {
-                Ok(connection) => Some(connection),
+            let log = self.step_log(box_id, Step::Connect);
+            match self.wait_for_agent(box_id, signal, &log).await {
+                Ok(connection) => link = Some(connection),
                 Err(error) if signal.aborted() => return Err(error),
-                Err(_) => None,
-            };
+                Err(error) => self.fail_step(box_id, Step::Connect, &error, &log).await?,
+            }
         }
         let Some(link) = link.filter(|_| connected) else { return Ok(Some(self.step_message(box_id, Step::Connect))) };
 
@@ -915,6 +957,18 @@ impl BoxLifecycle {
         };
         self.run_step(box_id, Step::Ready, signal, ready).await?;
         Ok(None)
+    }
+
+    /// The box's link, waited for up to its kind's connect deadline.
+    async fn wait_for_agent(&self, box_id: &str, signal: &AbortSignal, log: &StepLog) -> Result<Rc<dyn BoxConnection>> {
+        let timeout_ms = record_deadline_ms(&*self.require(box_id)?);
+        let minutes = timeout_ms / 60_000;
+        log(&format!("Waiting up to {minutes} min for orq-agent to connect."));
+        let options = BoxWaitConnectedOptions { signal: Some(signal.clone()), timeout_ms: Some(timeout_ms) };
+        match self.deps.hub.wait_connected(box_id, options).await {
+            Err(error) if !signal.aborted() => Err(Error::new(format!("orq-agent did not connect within {minutes} min ({}).", error_line(&error)))),
+            waited => waited,
+        }
     }
 
     async fn create_instance(&self, box_id: &str, adapter: &Rc<dyn BoxProviderAdapter>, signal: &AbortSignal) -> Result<StepOutcome> {
@@ -982,7 +1036,7 @@ impl BoxLifecycle {
                 ssh_public_key: throwaway_ssh_public_key(),
                 windows_password,
                 lifetime_minutes,
-                // Device hosts start from the device caches (Devices phase 2 §5).
+                // Device hosts start from the device caches.
                 prepare: (record.purpose == "device-host").then_some(ProviderPrepare::Devices),
             };
             // Not `signal`: aborting a create the provider may already have accepted leaves an instance without a ref.
@@ -1150,7 +1204,7 @@ impl BoxLifecycle {
             }
         }
 
-        // Git in the box is SSH only (spec §7): the account's HTTPS URLs rewritten to SSH, the host keys the box may trust for its SSH host,
+        // Git in the box is SSH only: the account's HTTPS URLs rewritten to SSH, the host keys the box may trust for its SSH host,
         // no credential helper, and the workspace identity.
         let known_hosts_path = box_known_hosts_path(sys.os, &sys.home);
         let account_id = project.extra.get(GIT_ACCOUNT_ID).and_then(Value::as_str).filter(|id| !id.is_empty());
@@ -1342,19 +1396,9 @@ impl BoxLifecycle {
             signal.throw_if_aborted()?;
             let name = sync_agent_name(agent);
             // The install itself is bounded (`BOX_INSTALL_TIMEOUT_MS`); an abort stops waiting for it.
-            let ended = Deferred::<Result<BoxAgentCliEnsured>>::new();
-            let (aborted, settled) = (ended.clone(), ended.clone());
-            let listener = signal.on_abort(move |reason| {
-                aborted.reject(reason.clone());
-            });
-            let (clis, connection, on_progress, watched) = (clis.clone(), connection.clone(), log.clone(), signal.clone());
-            rt::spawn(async move {
-                let result = clis.ensure(connection, agent, on_progress).await;
-                settled.resolve(result);
-                watched.off(listener);
-            })
-            .detach();
-            match ended.promise().await {
+            let (clis, connection, on_progress) = (clis.clone(), connection.clone(), log.clone());
+            let ensured = rt::spawn(async move { clis.ensure(connection, agent, on_progress).await });
+            match abortable(ensured, signal, |reason| reason).await {
                 Ok(result) if result.installed => installed.push(name),
                 Ok(_) => present.push(name),
                 Err(error) if signal.aborted() => return Err(error),
@@ -1387,8 +1431,7 @@ impl BoxLifecycle {
             Some("failed") if !matches!(id, BoxSetupStepId::Create | BoxSetupStepId::Connect | BoxSetupStepId::Paths) => return Ok(true),
             _ => {}
         }
-        let (setup_log, log_id) = (self.deps.setup_log.clone(), box_id.to_owned());
-        let log: StepLog = Rc::new(move |line| setup_log.append(&log_id, &format!("[{id}] {line}")).detach());
+        let log = self.step_log(box_id, id);
         let running = StepPatch { state: BoxSetupStepState::Running, started_at: Some(self.iso()), finished_at: None, message: None };
         self.patch_step(box_id, id, running).await?;
         log(&format!("{}…", &SETUP_STEP_LABELS[id]));
@@ -1411,11 +1454,20 @@ impl BoxLifecycle {
         if signal.aborted() || is_abort_error(&error) {
             return Err(error);
         }
-        let message = error_line(&error);
+        self.fail_step(box_id, id, &error, &log).await?;
+        Ok(false)
+    }
+
+    fn step_log(&self, box_id: &str, id: BoxSetupStepId) -> StepLog {
+        let (setup_log, box_id) = (self.deps.setup_log.clone(), box_id.to_owned());
+        Rc::new(move |line| setup_log.append(&box_id, &format!("[{id}] {line}")).detach())
+    }
+
+    async fn fail_step(&self, box_id: &str, id: BoxSetupStepId, error: &Error, log: &StepLog) -> Result<()> {
+        let message = error_line(error);
         log(&format!("Failed: {message}"));
         let failed = StepPatch { state: BoxSetupStepState::Failed, started_at: None, finished_at: Some(self.iso()), message: Some(message) };
-        self.patch_step(box_id, id, failed).await?;
-        Ok(false)
+        self.patch_step(box_id, id, failed).await
     }
 
     fn step_message(&self, box_id: &str, id: BoxSetupStepId) -> String {
@@ -1485,8 +1537,9 @@ impl BoxLifecycle {
                 record.state = "destroying".into();
                 record.state_reason = Some(Some("Destroying…".into()));
                 record.extra.insert(PENDING_DESTROY_REASON.into(), reason.as_str().into());
-                if let Some(message) = pending {
-                    record.extra.insert(PENDING_DESTROY_MESSAGE.into(), message.into());
+                match pending {
+                    Some(message) => _ = record.extra.insert(PENDING_DESTROY_MESSAGE.into(), message.into()),
+                    None => _ = json::delete(&mut record.extra, PENDING_DESTROY_MESSAGE),
                 }
                 Ok(())
             })
@@ -1522,7 +1575,7 @@ impl BoxLifecycle {
             }
         }
         let text = message.map_or_else(|| destroyed_reason_text(reason, label), str::to_owned);
-        let destroyed = self.finish_destroyed(box_id, reason, &text).await?;
+        let destroyed = self.finish_destroyed(box_id, reason, &text, false).await?;
         self.deps.setup_log.append(box_id, &format!("Destroyed: {text}")).detach();
         Ok(destroyed)
     }
@@ -1563,7 +1616,7 @@ impl BoxLifecycle {
         }
     }
 
-    async fn finish_destroyed(&self, box_id: &str, reason: BoxDestroyedReason, text: &str) -> Result<Rc<StoredBox>> {
+    async fn finish_destroyed(&self, box_id: &str, reason: BoxDestroyedReason, text: &str, cleanup_owed: bool) -> Result<Rc<StoredBox>> {
         let _ = self.deps.store.set_windows_password(box_id, None).await;
         let (at, text) = (self.iso(), text.to_owned());
         let destroyed = self.deps.store.update(box_id, move |record| {
@@ -1571,6 +1624,9 @@ impl BoxLifecycle {
             record.destroyed_at = Some(Some(at));
             record.destroyed_reason = Some(Some(reason.as_str().into()));
             record.state_reason = Some(Some(text));
+            if cleanup_owed {
+                record.extra.insert(CLEANUP_OWED.into(), true.into());
+            }
             json::delete(&mut record.extra, PENDING_DESTROY_REASON);
             json::delete(&mut record.extra, PENDING_DESTROY_MESSAGE);
             Ok(())

@@ -22,6 +22,7 @@ import type { KnowledgeEntryMeta } from "@orquester/api";
 import { knowledgeErrorCode } from "../../components/knowledge/knowledge.logic";
 import { knowledgeStore, onKnowledgeReset } from "./store";
 import { parseKnowledgeItemResponse } from "./validate";
+import { listenerSet } from "../listeners";
 
 /** What a citation's hover card shows about an entry that exists. */
 export type KnowledgeCitationSummary = Pick<KnowledgeEntryMeta, "id" | "title" | "author" | "handle" | "postedAt" | "savedAt" | "collections"> & {
@@ -76,15 +77,12 @@ const inFlight = new Map<string, Promise<void>>();
 /** The newest read of each entry: an older one that settles after it is dropped. */
 const latest = new Map<string, number>();
 let reads = 0;
-const listeners = new Set<() => void>();
+/** Told whenever an answer or a pending read changes. */
+const listeners = listenerSet();
 /** Bumped by a reset: an answer from before it is dropped. */
 let generation = 0;
 let connectionId: string | null = null;
 let client: KnowledgeCitationsApi | null = null;
-
-function emit(): void {
-  for (const listener of [...listeners]) listener();
-}
 
 /** Forget every answer (and drop those in flight). */
 function resetKnowledgeCitations(): void {
@@ -104,7 +102,7 @@ function forgetAll(): void {
   inFlight.clear();
   latest.clear();
   known.clear();
-  if (had) emit();
+  if (had) listeners.emit();
 }
 
 /** The known answer about entry `id`, or undefined (never asked, asked again after a change, or the last ask failed). */
@@ -133,11 +131,11 @@ function ask(api: KnowledgeCitationsApi, id: string): Promise<void> {
   const settled = run.finally(() => {
     if (gen !== generation) return;
     if (inFlight.get(id) === settled) inFlight.delete(id);
-    emit();
+    listeners.emit();
   });
   inFlight.set(id, settled);
   // The card shows the read is on its way.
-  emit();
+  listeners.emit();
   return settled;
 }
 
@@ -165,7 +163,7 @@ function entriesChanged(ids: readonly string[] | null): void {
     known.delete(id);
     if (api) void ask(api, id);
   }
-  emit();
+  listeners.emit();
 }
 
 // A reset (connection switch, plugin off) forgets every answer and the client.
@@ -177,19 +175,11 @@ knowledgeStore.subscribe((state, previous) => {
   entriesChanged(state.entriesRevision < previous.entriesRevision ? null : state.changedEntryIds);
 });
 
-/** Run `listener` whenever an answer or a pending read changes. */
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
 /** The answer about entry `id` (the same object until it changes) and whether a read is in flight. */
 export function useKnowledgeCitation(id: string): { answer: KnowledgeCitationAnswer | undefined; pending: boolean } {
   const answerOf = () => knowledgeCitationAnswer(id);
   const pendingOf = () => knowledgeCitationPending(id);
-  const answer = useSyncExternalStore(subscribe, answerOf, answerOf);
-  const pending = useSyncExternalStore(subscribe, pendingOf, pendingOf);
+  const answer = useSyncExternalStore(listeners.subscribe, answerOf, answerOf);
+  const pending = useSyncExternalStore(listeners.subscribe, pendingOf, pendingOf);
   return { answer, pending };
 }

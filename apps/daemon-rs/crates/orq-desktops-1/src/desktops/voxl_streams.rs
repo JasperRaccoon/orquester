@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/voxl-streams.ts
 //!
-//! The voxl process of each running `voxl` desktop (spec 2026-11-10 §5, R4.3/R4.9).
+//! The voxl process of each running `voxl` desktop.
 //!
 //! voxl costs CPU whenever the screen changes, viewers or not, so it runs only while someone watches: the first relay viewer starts it (as
 //! the `voxl` window of the desktop's tmux service session, torn down with the desktop), the last one leaving stops it after a grace period (a
@@ -109,6 +109,8 @@ struct Entry {
     starting: RefCell<Option<Promise<Result<Rc<VoxlProcess>>>>>,
     /// The check for the machine's voxl while the state is `starting` (a viewer waits for it).
     probing: RefCell<Option<Promise<()>>>,
+    /// The check for a voxl left from before a daemon restart failed: one may still run.
+    left_unchecked: Cell<bool>,
     viewers: Cell<i64>,
     idle_timer: RefCell<Option<Timer>>,
     /// Turns an `unavailable` stream back to `ready` after a failure.
@@ -221,6 +223,7 @@ impl DesktopVoxlStreams {
             proc: RefCell::default(),
             starting: RefCell::default(),
             probing: RefCell::default(),
+            left_unchecked: Cell::new(false),
             viewers: Cell::new(0),
             idle_timer: RefCell::default(),
             retry_timer: RefCell::default(),
@@ -237,6 +240,7 @@ impl DesktopVoxlStreams {
     }
 
     /// The desktop stops streaming with voxl (switched to RFB, stopped, gone); it is forgotten before this returns. Its viewers' relays close.
+    /// `kill` also stops a voxl that an unfinished or failed check has not adopted.
     pub fn detach(&self, desktop_id: &str, options: VoxlDetachOptions) -> Promise<Result<()>> {
         let Some(entry) = self.entry(desktop_id) else { return Promise::resolved(Ok(())) };
         self.drop_entry(desktop_id);
@@ -251,8 +255,9 @@ impl DesktopVoxlStreams {
                 (None, Some(starting)) => starting.await.ok(),
                 (None, None) => None,
             };
-            let started = proc.is_some() || entry.starting.borrow().is_some();
-            if started {
+            let maybe_running =
+                proc.is_some() || entry.starting.borrow().is_some() || entry.probing.borrow().is_some() || entry.left_unchecked.get();
+            if maybe_running {
                 this.stop_process(&entry.desktop, proc.as_ref()).await?;
             }
             Ok(())
@@ -370,6 +375,7 @@ impl DesktopVoxlStreams {
         if options.adopt
             && let Err(error) = self.adopt_or_clean(entry).await
         {
+            entry.left_unchecked.set(true);
             self.warn(&format!("Desktop {}: voxl reattach failed {error:?}", desktop.id));
         }
         if !self.current(entry, epoch) {
@@ -537,7 +543,7 @@ impl DesktopVoxlStreams {
                     attempt += 1;
                     continue;
                 }
-                let code = parse_code(machine.read_text(&files.exit).await.ok().flatten().as_deref());
+                let code = parse_int_text(machine.read_text(&files.exit).await.ok().flatten().as_deref());
                 return Err(VoxlUnavailableError::new(exit_reason("voxl exited while starting", code, &voxl_failure_line(&log))).into());
             }
             if !settled {
@@ -596,7 +602,7 @@ impl DesktopVoxlStreams {
         handled.set(true);
         proc.unwatch();
         entry.proc.take();
-        let code = parse_code(machine.read_text(&files.exit).await.ok().flatten().as_deref());
+        let code = parse_int_text(machine.read_text(&files.exit).await.ok().flatten().as_deref());
         let line = voxl_failure_line(&log_tail(machine, &files.log).await);
         if !self.current(entry, epoch) {
             return;
@@ -645,6 +651,7 @@ impl DesktopVoxlStreams {
     /// After a daemon restart: take over a voxl that still answers, else stop what is left of one.
     async fn adopt_or_clean(self: &Rc<Self>, entry: &Rc<Entry>) -> Result<()> {
         let VoxlDesktop { machine, layout, session, .. } = &entry.desktop;
+        let epoch = entry.epoch.get();
         let files = voxl_files(&layout.dir);
         let windows = machine.tmux().list_service_windows(session).await?;
         if !windows.iter().any(|window| window.name == VOXL_WINDOW) {
@@ -652,14 +659,18 @@ impl DesktopVoxlStreams {
         }
         let saved = parse_voxl_env_file(machine.read_text(&files.env).await?.as_deref());
         let alive = match saved {
-            Some(saved) if !machine.exists(&files.exit).await? && healthy(machine, saved.port).await => saved,
-            _ => return self.stop_process(&entry.desktop, None).await,
+            Some(saved) if !machine.exists(&files.exit).await? && healthy(machine, saved.port).await => Some(saved),
+            _ => None,
         };
+        if !self.current(entry, epoch) {
+            return Ok(());
+        }
+        let Some(alive) = alive else { return self.stop_process(&entry.desktop, None).await };
         let proc = VoxlProcess::new(alive.port, alive.password);
         *entry.proc.borrow_mut() = Some(proc.clone());
-        self.watch_exit(entry, entry.epoch.get(), &proc);
+        self.watch_exit(entry, epoch, &proc);
         // No viewer survives a daemon restart: it stops unless one comes back within the grace period.
-        self.leave(entry, entry.epoch.get());
+        self.leave(entry, epoch);
         Ok(())
     }
 
@@ -717,15 +728,15 @@ async fn healthy(machine: &Rc<dyn DesktopHost>, port: u16) -> bool {
 }
 
 /// `<what> (<code>): <line>`.
-fn exit_reason(what: &str, code: Option<String>, line: &str) -> String {
+fn exit_reason(what: &str, code: Option<i64>, line: &str) -> String {
     let code = code.map(|code| format!(" ({code})")).unwrap_or_default();
     if line.is_empty() { format!("{what}{code}.") } else { format!("{what}{code}: {line}") }
 }
 
-/// The exit status in `voxl.exit`, as JS writes that number.
-fn parse_code(text: Option<&str>) -> Option<String> {
+/// The integer a small status file (`ready`, `.pgid`, `.exit`) holds, or `None`.
+pub fn parse_int_text(text: Option<&str>) -> Option<i64> {
     let trimmed = rt::str16::trim(text.unwrap_or_default());
-    rt::re!(r"^-?\d+$").test(trimmed).then(|| rt::num::to_string(rt::num::number(trimmed)))
+    rt::re!(r"^-?\d+$").test(trimmed).then(|| rt::num::number(trimmed) as i64)
 }
 
 #[cfg(test)]

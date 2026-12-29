@@ -25,6 +25,10 @@ export interface MappedBoxConnection extends BoxConnection {
   readonly tars: { path: string; compression: string | null }[];
   /** Every request (method + params as sent, box paths), in order. */
   readonly calls: { method: string; params: unknown }[];
+  /** Box paths of every file read (`readFile`), in order. */
+  readonly reads: string[];
+  /** The arguments (box paths) of every program run (`exec`), in order. */
+  readonly execArgs: (readonly string[])[];
   /** The local file standing for a HOST path in this box. */
   local(hostPath: string): string;
   readonly inner: LocalBoxConnection;
@@ -46,6 +50,8 @@ export function mappedBoxConnection(options: MappedBoxConnectionOptions): Mapped
   const writes: string[] = [];
   const tars: { path: string; compression: string | null }[] = [];
   const calls: { method: string; params: unknown }[] = [];
+  const reads: string[] = [];
+  const execArgs: (readonly string[])[] = [];
   const toLocal = (boxPath: string): string => {
     const host = boxToHostPath(paths, boxPath);
     if (host === null) throw new Error(`not a box path of this map: ${boxPath}`);
@@ -86,6 +92,8 @@ export function mappedBoxConnection(options: MappedBoxConnectionOptions): Mapped
     writes,
     tars,
     calls,
+    reads,
+    execArgs,
     inner,
     local: (hostPath) => toLocal(hostToBoxPath(paths, hostPath)),
     detachedProcs: () => inner.detachedProcs(),
@@ -105,6 +113,7 @@ export function mappedBoxConnection(options: MappedBoxConnectionOptions): Mapped
     },
     requestRaw: (method, params, requestOptions) => inner.requestRaw(method, params, requestOptions),
     exec(execOptions: BoxExecOptions) {
+      execArgs.push(execOptions.args ?? []);
       return inner.exec({
         ...execOptions,
         cwd: execOptions.cwd !== undefined ? toLocal(execOptions.cwd) : undefined,
@@ -115,7 +124,10 @@ export function mappedBoxConnection(options: MappedBoxConnectionOptions): Mapped
     openTcp: (port, host) => inner.openTcp(port, host),
     forwardToHost: (boxPort, forwardOptions) => inner.forwardToHost(boxPort, forwardOptions),
     openChannel: (spec) => inner.openChannel(spec),
-    readFile: (path, readOptions) => inner.readFile(toLocal(path), readOptions),
+    async readFile(path, readOptions) {
+      reads.push(path);
+      return inner.readFile(toLocal(path), readOptions);
+    },
     async writeFile(path: string, data: Readable | Uint8Array | string, writeOptions?: { mode?: number; mkdirs?: boolean }) {
       writes.push(path);
       await inner.writeFile(toLocal(path), data, writeOptions);
@@ -133,20 +145,7 @@ export function mappedBoxConnection(options: MappedBoxConnectionOptions): Mapped
   return connection;
 }
 
-/** A `BoxHub` over a fixed set of connections (for `get`/`onConnectionChange`). */
-export function fakeBoxHub(connections: Record<string, BoxConnection>): Pick<BoxHub, "get" | "onConnectionChange"> & {
-  add(connection: BoxConnection): void;
-} {
-  const listeners = new Set<(boxId: string, connected: boolean) => void>();
-  return {
-    get: (boxId) => connections[boxId],
-    onConnectionChange(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    add(connection) {
-      connections[connection.boxId] = connection;
-      for (const listener of listeners) listener(connection.boxId, true);
-    }
-  };
+/** A `BoxHub` over a fixed set of connections, whose links never change. */
+export function fakeBoxHub(connections: Record<string, BoxConnection>): Pick<BoxHub, "get" | "onConnectionChange"> {
+  return { get: (boxId) => connections[boxId], onConnectionChange: () => () => undefined };
 }

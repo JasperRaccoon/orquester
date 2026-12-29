@@ -300,12 +300,12 @@ async fn visual_pages_answer_outcomes() {
     let publish_error = |code, message: &str| Err(HtmlRenderPublishError::new(code, message).into());
 
     assert_eq!(publish().await, Ok(reference));
-    next.replace(publish_error(HtmlRenderPublishErrorCode::ImagesNotFound, "These local images could not be read: /w/a.png."));
+    drop(next.replace(publish_error(HtmlRenderPublishErrorCode::ImagesNotFound, "These local images could not be read: /w/a.png.")));
     assert_eq!(publish().await, Err(refused("INVALID_ARGUMENT", "These local images could not be read: /w/a.png.")));
     let store_failed = "The page could not be saved: EIO /var/lib/orquester/daemon/agent/threads/t";
-    next.replace(publish_error(HtmlRenderPublishErrorCode::StoreFailed, store_failed));
+    drop(next.replace(publish_error(HtmlRenderPublishErrorCode::StoreFailed, store_failed)));
     assert_eq!(publish().await, Err(refused("UNAVAILABLE", "The page could not be saved. Try again in a few seconds.")));
-    next.replace(publish_error(HtmlRenderPublishErrorCode::Cancelled, "The call was cancelled."));
+    drop(next.replace(publish_error(HtmlRenderPublishErrorCode::Cancelled, "The call was cancelled.")));
     assert_eq!(publish().await, Err(refused("CANCELLED", "The call was cancelled.")));
     for (code, expected) in [
         (HtmlPreviewErrorCode::Timeout, "TIMEOUT"),
@@ -313,10 +313,10 @@ async fn visual_pages_answer_outcomes() {
         (HtmlPreviewErrorCode::BrowserUnavailable, "UNAVAILABLE"),
         (HtmlPreviewErrorCode::BrowserFailed, "UNAVAILABLE"),
     ] {
-        next.replace(Err(HtmlPreviewError::new(code, format!("preview {code}")).into()));
+        drop(next.replace(Err(HtmlPreviewError::new(code, format!("preview {code}")).into())));
         assert_eq!(api.preview_html_render(page()).await.unwrap(), Err(refused(expected, &format!("preview {code}"))));
     }
-    next.replace(Err(Error::new("ENOENT: /secret/path")));
+    drop(next.replace(Err(Error::new("ENOENT: /secret/path"))));
     assert_eq!(api.preview_html_render(page()).await.unwrap(), Err(refused("INTERNAL", "The page could not be rendered.")));
 
     let restarting = chat_api(None);
@@ -446,7 +446,7 @@ async fn desktop_action_runs_with_the_calls_signal_and_answers_a_refusal() {
         text: Some("hi".into()),
         ..DesktopActionRequest::new(DesktopActionKind::Type, DesktopActor::External { label: "MCP client".into() })
     };
-    let opts = DaemonDesktopCallOptions { principal: None, signal: Some(call.signal()) };
+    let opts = DaemonOperationOptions { principal: None, signal: Some(call.signal()) };
     let answer = bound.desktop_action.unwrap()("dt-1".into(), request, opts).await.unwrap();
     let refusal = json!({ "code": "DESKTOP_CONTROLLED_BY_USER", "message": "The user has control of this desktop." });
     assert_eq!(answer, DaemonResponse { status: 409, body: refusal });

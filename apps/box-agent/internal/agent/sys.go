@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -72,10 +71,7 @@ func detectSysInfo(a *Agent) wire.SysInfo {
 		KVM:       detectKVM(a.work),
 	}
 	info.Hostname, _ = os.Hostname()
-	if exe, err := os.Executable(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = resolved
-		}
+	if exe, err := executablePath(); err == nil {
 		info.AgentPath = exe
 	}
 	if a.work != nil {

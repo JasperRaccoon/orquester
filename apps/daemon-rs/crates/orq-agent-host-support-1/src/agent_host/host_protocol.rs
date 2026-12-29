@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/host-protocol.ts
 //!
-//! The daemon ↔ host protocol (spec §3.1, §6, §8). The host serves a small HTTP-over-unix-socket API at
+//! The daemon ↔ host protocol. The host serves a small HTTP-over-unix-socket API at
 //! `<appdir>/daemon/agent-host.sock`; the daemon proxies every `/api/sessions/:id/*` chat route onto it, and nothing here is
 //! ever reachable from a browser. Both sides import this module, so a route name or a header can only be changed in one place.
 //!
@@ -14,6 +14,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, ForkHandoffSummary, Skill, SlashCommand, ThreadForkStrategy, ThreadForkTarget, ThreadHead, ThreadLineage, parse_thread_lineage,
 };
 use orq_boxes_1::boxes::contracts::{BoxAgentId, BoxSyncScope, SessionToolingContribution};
+use rt::serde_ext::{lenient_list, lenient_map_opt, lenient_nullable};
 use rt::uri::encode_uri_component;
 use serde::de::{DeserializeOwned, Deserializer, Error as _};
 use serde::{Deserialize, Serialize};
@@ -24,13 +25,6 @@ pub use orq_config_3::config_pkg::{agent_host_socket_path, agent_host_token_path
 
 // Tolerant fields
 
-/// `x?: T | null`: absent and a wrong shape are `None`, `null` is `Some(None)`.
-fn nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Option<T>>, D::Error> {
-    Ok(match Value::deserialize(d)? {
-        Value::Null => Some(None),
-        value => serde_json::from_value(value).ok().map(Some),
-    })
-}
 /// `x?: T | null` whose wrong shape must not pass for absent: it is `Some(Some(T::default()))`.
 fn nullable_or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<Option<Option<T>>, D::Error> {
     Ok(Some(present_or_default(d)?))
@@ -48,16 +42,6 @@ fn home_kind<'de, D: Deserializer<'de>>(d: D) -> Result<Option<AccountHomeKind>,
 }
 fn known_home_kind<'de, D: Deserializer<'de>>(d: D) -> Result<AccountHomeKind, D::Error> {
     home_kind(d)?.ok_or_else(|| D::Error::custom("home must be system or account"))
-}
-/// `x?: Record<string, string>`: entries that are no string are dropped.
-fn string_map<'de, D: Deserializer<'de>>(d: D) -> Result<Option<IndexMap<String, String>>, D::Error> {
-    let Value::Object(map) = Value::deserialize(d)? else { return Ok(None) };
-    Ok(Some(map.into_iter().filter_map(|(key, value)| if let Value::String(value) = value { Some((key, value)) } else { None }).collect()))
-}
-/// `x?: T[]`: entries of the wrong shape are dropped, so one of them never empties the list.
-fn list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
-    let Value::Array(list) = Value::deserialize(d)? else { return Ok(None) };
-    Ok(Some(list.into_iter().filter_map(|value| serde_json::from_value(value).ok()).collect()))
 }
 /// A box's `sys`. [`BoxSysInfo`] reads an odd field as a Linux x64 machine's: an operating system or architecture this build does not
 /// know must refuse the box instead, and a missing shell is its system's own.
@@ -89,7 +73,7 @@ fn box_tooling<'de, D: Deserializer<'de>>(d: D) -> Result<SessionToolingContribu
     struct Tooling {
         #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
         path_prepend: Vec<String>,
-        #[serde(deserialize_with = "string_map")]
+        #[serde(deserialize_with = "lenient_map_opt")]
         env: Option<IndexMap<String, String>>,
         #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
         node_require: Vec<String>,
@@ -102,7 +86,7 @@ fn lineage<'de, D: Deserializer<'de>>(d: D) -> Result<Option<ThreadLineage>, D::
     Ok(parse_thread_lineage(&Value::deserialize(d)?))
 }
 
-/// Bumped whenever the daemon ↔ host wire changes. Boot sequence, after `sessions.reattach()` (§3.1):
+/// Bumped whenever the daemon ↔ host wire changes. Boot sequence, after `sessions.reattach()`:
 /// 1. probe the socket with the token;
 /// 2. healthy and the same version: adopt;
 /// 3. healthy but a version mismatch (after a deploy): adopt, then restart the host as soon as no thread has an active turn;
@@ -110,10 +94,10 @@ fn lineage<'de, D: Deserializer<'de>>(d: D) -> Result<Option<ThreadLineage>, D::
 /// 5. nothing answers: spawn, poll readiness, then adopt.
 pub const AGENT_HOST_PROTOCOL_VERSION: i64 = 1;
 
-/// The tmux service session the host runs in, like the other `orqsvc-*` service sessions (§3.1).
+/// The tmux service session the host runs in, like the other `orqsvc-*` service sessions.
 pub const AGENT_HOST_SERVICE_SESSION: &str = "orqsvc-agent-host";
 
-/// Host updates (spec 2026-11-01 P2.2): the tmux service session of host `generation`. Generation 0 is
+/// Host updates: the tmux service session of host `generation`. Generation 0 is
 /// [`AGENT_HOST_SERVICE_SESSION`], so a host started before generations existed stays adoptable.
 pub fn agent_host_service_session(generation: i64) -> String {
     if generation == 0 { AGENT_HOST_SERVICE_SESSION.to_owned() } else { format!("{AGENT_HOST_SERVICE_SESSION}-{generation}") }
@@ -133,7 +117,7 @@ pub struct AgentHostEnv {
     pub foreign_threads: &'static str,
 }
 
-/// Host updates (spec 2026-11-01 P2.3 R15): the environment a host boots with. Without the generation variables a host is
+/// Host updates: the environment a host boots with. Without the generation variables a host is
 /// generation 0 with no foreign threads, as before generations.
 pub const AGENT_HOST_ENV: AgentHostEnv = AgentHostEnv {
     socket: "ORQUESTER_AGENT_HOST_SOCK",
@@ -142,13 +126,13 @@ pub const AGENT_HOST_ENV: AgentHostEnv = AgentHostEnv {
     foreign_threads: "ORQUESTER_AGENT_HOST_FOREIGN_THREADS",
 };
 
-/// Phase 1 (spec 2026-11-01 P1.4 R12): the longest a pending update waits for a busy host to drain.
+/// Phase 1: the longest a pending update waits for a busy host to drain.
 pub const AGENT_HOST_UPDATE_GRACE_MS: i64 = 10 * 60_000;
 
-/// Phase 2 (P2.4 R30): the longest a host may retire before its remaining threads are moved.
+/// Phase 2: the longest a host may retire before its remaining threads are moved.
 pub const AGENT_HOST_RETIRE_MAX_MS: i64 = 12 * 60 * 60_000;
 
-/// Phase 2 (P2.2): at most this many retiring hosts at once besides the primary.
+/// Phase 2: at most this many retiring hosts at once besides the primary.
 pub const MAX_RETIRING_HOSTS: usize = 3;
 
 /// Bearer token header. The token file is 0600 and regenerated only when no host is alive.
@@ -162,14 +146,14 @@ pub fn agent_host_auth_value(token: &str) -> String {
 /// The `Host:` value used on unix-socket requests (the authority is meaningless).
 pub const AGENT_HOST_HTTP_HOST: &str = "agent-host.localhost";
 
-/// 15 s unref'd health interval with bounded backoff (§3.1).
+/// 15 s unref'd health interval with bounded backoff.
 pub const AGENT_HOST_HEALTH_INTERVAL_MS: i64 = 15_000;
 
 /// The daemon holds this deadline on a replacement host reaching readiness; on failure the old host is left running and the
-/// deploy is reported as **not switched** rather than silently half-applied (§8).
+/// deploy is reported as **not switched** rather than silently half-applied.
 pub const AGENT_HOST_PREPARED_TIMEOUT_MS: i64 = 120_000;
 
-/// A restarted host is not a reconnect (§8). The instance id changes on every start and is stamped on the `synchronized` stream
+/// A restarted host is not a reconnect. The instance id changes on every start and is stamped on the `synchronized` stream
 /// frame; a client that reconnects to a different one **re-reads the thread** instead of resuming by sequence.
 pub fn new_host_instance_id() -> String {
     let random = rt::num::to_string_radix(rt::num::random(), 36);
@@ -181,8 +165,8 @@ fn thread(thread_id: &str) -> String {
     format!("/threads/{}", encode_uri_component(thread_id))
 }
 
-/// Every route the host serves. The per-thread ones mirror §6.2 and §6.3 one-for-one: the daemon is a proxy, not a translator,
-/// so a command body crosses unchanged.
+/// Every route the host serves. The per-thread ones mirror the public ones one-for-one: the daemon is a proxy, not a
+/// translator, so a command body crosses unchanged.
 ///
 /// Where a doc says "additive": a host that predates the route answers its generic route-miss 404 `THREAD_NOT_FOUND`
 /// ("No route for …") until its drain-restart, and [`AGENT_HOST_PROTOCOL_VERSION`] did not move for it.
@@ -197,58 +181,58 @@ pub mod agent_host_routes {
         };
     }
 
-    /// Readiness. Answered **only after the command gate opens** (§3.1).
+    /// Readiness. Answered **only after the command gate opens**.
     pub const HEALTH: &str = "/health";
-    /// Create the thread after the daemon has written the tab record (§6.1).
+    /// Create the thread after the daemon has written the tab record.
     pub const CREATE_THREAD: &str = "/threads";
     pub const PROVIDERS: &str = "/providers";
     /// `GET ?q=&limit=&projectPath=` → `ThreadSearchResponse`.
     pub const SEARCH: &str = "/search";
-    /// The intentional stop of §3.3: write every continuation marker (a running turn, and a revival for an idle thread whose
+    /// The intentional stop: write every continuation marker (a running turn, and a revival for an idle thread whose
     /// subagents or background commands the stop kills), then drain and stop. If the stop is aborted, every marker written for
     /// it is cleared.
     pub const STOP: &str = "/stop";
-    /// Agent goals §5.7: `POST` → [`AgentHostHoldGoalsResponse`](super::AgentHostHoldGoalsResponse). A deploy's drain is
+    /// `POST` → [`AgentHostHoldGoalsResponse`](super::AgentHostHoldGoalsResponse). A deploy's drain is
     /// waiting, so hold every continuing goal between its turns: a lease, extended by every request to `GOAL_HOLD_LEASE_MS`,
     /// after which the host resumes what it held. Additive.
     pub const HOLD_GOALS: &str = "/goals/hold";
-    /// Agent goals §5.7, a legacy handover's other half: `POST`
+    /// A legacy handover's other half: `POST`
     /// [`AgentHostResumeGoalSessionsRequest`](super::AgentHostResumeGoalSessionsRequest) →
-    /// [`AgentHostResumeGoalSessionsResponse`](super::AgentHostResumeGoalSessionsResponse). Resumes each Codex session WITHOUT a
-    /// turn; Codex continues the goal by itself.
+    /// [`AgentHostResumeGoalSessionsResponse`](super::AgentHostResumeGoalSessionsResponse). Resumes each Codex session WITHOUT
+    /// a turn; Codex continues the goal by itself.
     pub const RESUME_GOAL_SESSIONS: &str = "/goals/resume-sessions";
-    /// Agent profile §4.8: `POST` → [`AgentHostRecycleOpenCodeResponse`](super::AgentHostRecycleOpenCodeResponse). Stops every
+    /// `POST` → [`AgentHostRecycleOpenCodeResponse`](super::AgentHostRecycleOpenCodeResponse). Stops every
     /// OpenCode server with nothing running and recycles each busy one once it goes idle, since `opencode serve` caches its
     /// global config for its whole life. Additive.
     pub const RECYCLE_IDLE_OPEN_CODE: &str = "/opencode/recycle-idle";
-    /// Agent Profiles (spec 2026-10-18 §6.5): `GET` → [`AgentHostProfileLeasesResponse`](super::AgentHostProfileLeasesResponse),
+    /// Agent Profiles: `GET` → [`AgentHostProfileLeasesResponse`](super::AgentHostProfileLeasesResponse),
     /// the prepared directories this host's live provider sessions (and the starts in flight) launched from: never deleted by
     /// the daemon. Additive: on its 404 the daemon treats every lease as unknown.
     pub const PROFILE_LEASES: &str = "/profiles/leases";
-    /// Host updates (spec 2026-11-01 P2.3 R18): `POST` (no body) → [`RetireHostResponse`](super::RetireHostResponse). The host
+    /// Host updates: `POST` (no body) → [`RetireHostResponse`](super::RetireHostResponse). The host
     /// keeps only threads with live work, releases every other one, refuses new threads with 409 `HOST_RETIRING`, and stops
     /// writing shared caches. Repeatable. Capability `retire`.
     pub const RETIRE: &str = "/retire";
-    /// Host updates (P2.3 R21): `POST` (no body) → [`RetireHostResponse`](super::RetireHostResponse). Undoes a retire when the
+    /// Host updates: `POST` (no body) → [`RetireHostResponse`](super::RetireHostResponse). Undoes a retire when the
     /// replacement host failed to start; called only before any other host adopted a released thread. Capability `retire`.
     pub const UNRETIRE: &str = "/unretire";
 
     thread_routes! {
         /// `DELETE`.
         delete_thread = "";
-        /// The §6.1 rename; appends `thread.meta-updated`.
+        /// The rename; appends `thread.meta-updated`.
         update_thread = "";
-        /// §3.4's account switch, not a §6.2 command route: the daemon validates the account and prepares the home first, so the
+        /// The account switch, not a command route: the daemon validates the account and prepares the home first, so the
         /// host is handed a resolved identity.
         set_thread_identity = "/identity";
         /// `POST` [`AppendThreadNoticeRequest`](super::AppendThreadNoticeRequest) → `{seq}`: a `runtime.warning` row on the
         /// thread's timeline. Receipt-tracked by `commandId`. Daemon-only. Additive.
         notice = "/notice";
-        /// Thread lineage (spec 2026-10-14 §6): `POST` [`ForkHostThreadRequest`](super::ForkHostThreadRequest) on the PARENT →
+        /// Thread lineage: `POST` [`ForkHostThreadRequest`](super::ForkHostThreadRequest) on the PARENT →
         /// [`ForkHostThreadResponse`](super::ForkHostThreadResponse). Additive.
         fork_thread = "/fork";
 
-        // §6.2 commands, one route per command.
+        // Commands, one route per command.
         turn = "/turn";
         interrupt = "/interrupt";
         approval = "/approval";
@@ -262,7 +246,7 @@ pub mod agent_host_routes {
         mode = "/mode";
         session_stop = "/session/stop";
 
-        // §6.3 reads.
+        // reads.
         read = "/thread";
         /// `GET ?replyChars=` → `ThreadHeadResponse`: the thread's head over the in-memory fold. Additive: the daemon then reads
         /// [`read`] and derives the same head itself.
@@ -279,11 +263,11 @@ pub mod agent_host_routes {
         /// `GET` → [`HostThreadCatalogResponse`](super::HostThreadCatalogResponse): what the thread's LIVE provider session
         /// loaded. Additive: a 404 reads as "no live report".
         catalog = "/catalog";
-        /// Unified MCP design 2026-10-15 §9.3/§9.4: `POST` [`SessionToolsRefreshRequest`](super::SessionToolsRefreshRequest) →
+        /// `POST` [`SessionToolsRefreshRequest`](super::SessionToolsRefreshRequest) →
         /// [`SessionToolsRefreshResponse`](super::SessionToolsRefreshResponse), the thread's NEW manifest. Additive: the change
         /// then applies whenever the thread's session next starts.
         session_tools_refresh = "/session-tools/refresh";
-        /// Host updates (P2.3 R17): `POST` (no body) → [`AdoptThreadResponse`](super::AdoptThreadResponse). Takes in a thread
+        /// Host updates: `POST` (no body) → [`AdoptThreadResponse`](super::AdoptThreadResponse). Takes in a thread
         /// another host released (or a dead host owned) exactly as boot does. Idempotent. Capability `retire`.
         adopt = "/adopt";
     }
@@ -322,20 +306,20 @@ pub mod daemon_routes_for_host {
     /// failure is an `isError` result, still 200); 404 `THREAD_NOT_FOUND` for a thread with no chat tab; 503 while the daemon
     /// cannot run it. The call is cancelled when the host drops the connection.
     pub const SESSION_TOOL_CALL: &str = "/api/agent-host/session-tools/call";
-    /// Unified MCP design 2026-10-15 §9.4: `POST` [`SessionToolsManifestRequest`](super::SessionToolsManifestRequest) → 200
+    /// `POST` [`SessionToolsManifestRequest`](super::SessionToolsManifestRequest) → 200
     /// [`SessionToolsManifest`](super::SessionToolsManifest); 404 `THREAD_NOT_FOUND` for a thread with no chat tab. On an older
     /// daemon's 404 the host advertises the frozen legacy definitions.
     pub const SESSION_TOOLS_MANIFEST: &str = "/api/agent-host/session-tools/manifest";
-    /// Agent Profiles (spec 2026-10-18 §5.6, §6.5): `POST` [`ThreadLaunchProfileRequest`](super::ThreadLaunchProfileRequest) →
+    /// Agent Profiles: `POST` [`ThreadLaunchProfileRequest`](super::ThreadLaunchProfileRequest) →
     /// 200 [`ThreadLaunchProfileResponse`](super::ThreadLaunchProfileResponse). Asked before EVERY provider-session start of a
     /// thread that names a profile. A refusal (409 `{code, message}`: `PROFILE_NOT_READY`, `PROFILE_UNSUPPORTED_AGENT`,
     /// `PROFILE_NOT_FOUND`, `LAUNCH_UNAVAILABLE`) fails the start with its message. Unreachable, 5xx, or a generic 404: the host
     /// launches from the persisted profile only if its manifest still validates, else the start fails: never Global.
     pub const THREAD_LAUNCH_PROFILE: &str = "/api/agent-host/threads/launch-profile";
-    /// boxes (spec 2026-10-19 §7): `POST` [`BoxTokenRequest`](super::BoxTokenRequest) → 200 `AgentTokenGrant`: a short-lived
+    /// boxes: `POST` [`BoxTokenRequest`](super::BoxTokenRequest) → 200 `AgentTokenGrant`: a short-lived
     /// ACCESS token for one box launch, never a refresh token.
     pub const BOX_TOKEN: &str = "/api/boxes/internal/token";
-    /// boxes: `POST` [`BoxSyncRequest`](super::BoxSyncRequest) → 204 (spec 2026-10-19 §8.3, §8.5). A failure answers
+    /// boxes: `POST` [`BoxSyncRequest`](super::BoxSyncRequest) → 204. A failure answers
     /// `{code, message}`; a daemon that predates an op answers 400 `INVALID_ARGUMENT`, which the host logs and goes on without.
     pub const BOX_SYNC: &str = "/api/agent-host/boxes/sync";
 }
@@ -433,9 +417,9 @@ pub struct HostThreadProfileFallback {
 pub struct ThreadLaunchProfileResponse {
     #[serde(deserialize_with = "rt::serde_ext::required_nullable")]
     pub profile: Option<HostThreadProfile>,
-    #[serde(default, deserialize_with = "string_map", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub launch_env: Option<IndexMap<String, String>>,
-    #[serde(default, deserialize_with = "list", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub unset_env: Option<Vec<String>>,
     #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub home_path: Option<String>,
@@ -465,21 +449,18 @@ pub struct SessionToolsManifestRequest {
     pub purpose: Option<SessionToolsManifestPurpose>,
 }
 
-/// What one provider session of a thread is given (spec §9.4). Provider-neutral: each adapter turns `deny` into its own denial.
+/// What one provider session of a thread is given. Provider-neutral: each adapter turns `deny` into its own denial.
 /// `tools`, `instructions` and `deny` are required on the wire.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionToolsManifest {
     /// The chat tools to advertise, by bare name (the host filters its static catalog by them).
     pub tools: Vec<String>,
-    /// The "Orquester" instruction block for this thread (spec §10, ≤ 2 048 bytes; ≤ 2 304 with the knowledge line).
+    /// The "Orquester" instruction block for this thread (≤ 2 048 bytes; ≤ 2 304 with the knowledge line).
     pub instructions: String,
     /// MCP server names, as the thread's CLI config names them, to deny in this chat: every one that points at this daemon's
-    /// full-trust `/mcp` (spec §12.1).
+    /// full-trust `/mcp`.
     pub deny: Vec<String>,
-    /// LEGACY: older daemons sent the thread's resolved toolsets; ignored, and no longer sent.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub toolsets: Option<Vec<String>>,
     /// Strictly increasing within one `epoch`: the host ignores a refresh older than the last manifest it applied or launched
     /// with for the thread (`superseded`). Absent from an older daemon: never superseded.
     #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
@@ -526,7 +507,7 @@ pub struct SessionToolsRefreshResponse {
     pub applied: SessionToolsRefreshApplied,
 }
 
-/// Body of [`daemon_routes_for_host::SESSION_TOOL_CALL`] (design 2026-10-14 §1.1).
+/// Body of [`daemon_routes_for_host::SESSION_TOOL_CALL`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionToolCallRequest {
@@ -549,7 +530,7 @@ pub struct AgentHostProfileLeasesResponse {
     pub prepared_dirs: Vec<String>,
 }
 
-/// Body of `POST /opencode/recycle-idle` (agent profile §4.8). Empty recycles every OpenCode server; `pool_key` only the servers
+/// Body of `POST /opencode/recycle-idle`. Empty recycles every OpenCode server; `pool_key` only the servers
 /// of that [`HostThreadServerPool`] key. An older host ignores the body and recycles every server.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -558,7 +539,7 @@ pub struct AgentHostRecycleOpenCodeRequest {
     pub pool_key: Option<String>,
 }
 
-/// `POST /opencode/recycle-idle` (agent profile §4.8).
+/// `POST /opencode/recycle-idle`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentHostRecycleOpenCodeResponse {
@@ -568,7 +549,7 @@ pub struct AgentHostRecycleOpenCodeResponse {
     pub deferred: i64,
 }
 
-/// `POST /goals/hold` (agent goals §5.7).
+/// `POST /goals/hold`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentHostHoldGoalsResponse {
@@ -576,14 +557,14 @@ pub struct AgentHostHoldGoalsResponse {
     pub held_thread_ids: Vec<String>,
 }
 
-/// `POST /goals/resume-sessions` (agent goals §5.7).
+/// `POST /goals/resume-sessions`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHostResumeGoalSessionsRequest {
     pub thread_ids: Vec<String>,
 }
 
-/// `POST /goals/resume-sessions` (agent goals §5.7).
+/// `POST /goals/resume-sessions`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentHostResumeGoalSessionsResponse {
@@ -648,29 +629,29 @@ pub struct AgentHostHealthResponse {
     /// Threads the host currently holds a live session for.
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub live_thread_ids: Vec<String>,
-    /// Threads with an active turn: the drain-restart of §3.1 waits on this.
+    /// Threads with an active turn: the drain-restart waits on this.
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub active_turn_thread_ids: Vec<String>,
     /// Threads with live BACKGROUND work: a subagent fleet or a background shell that keeps running after the turn that launched
     /// it settled. The drain-restart waits on these exactly as on `active_turn_thread_ids`. An older host omits it.
-    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub background_work_thread_ids: Option<Vec<String>>,
     /// Threads with a pending WAKE (`ThreadHead.pendingWake`): the provider is about to start a turn by itself. The drain waits
     /// on these too, but only for so long (`since`, `SupervisorOptions.pendingWakeCapMs`). An older host omits it.
-    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub pending_wakes: Option<Vec<AgentHostPendingWake>>,
     /// Every live background task behind `background_work_thread_ids`. An older host omits it.
-    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub background_tasks: Option<Vec<AgentHostBackgroundTask>>,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub pid: i64,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub started_at: String,
-    /// The identity of the code the host runs (`support/code_stamp`), so a code-only deploy is a §3.1 case-3 drain-restart.
+    /// The identity of the code the host runs (`support/code_stamp`), so a code-only deploy is a case-3 drain-restart.
     /// An older host omits it, and `null` means "could not read".
-    #[serde(deserialize_with = "nullable", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient_nullable", skip_serializing_if = "Option::is_none")]
     pub code_stamp: Option<Option<String>>,
-    /// Monotonic counter the host bumps whenever a provider snapshot actually changes (§4.6.4): a moving number raises
+    /// Monotonic counter the host bumps whenever a provider snapshot actually changes: a moving number raises
     /// `agent.providers.changed`. An older host omits it.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub providers_revision: Option<i64>,
@@ -678,26 +659,26 @@ pub struct AgentHostHealthResponse {
     /// [`agent_host_supports`].
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<AgentHostCapabilities>,
-    /// Host updates (P2.3 R20): this host's generation. An older host omits it (= 0).
+    /// Host updates: this host's generation. An older host omits it (= 0).
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub generation: Option<i64>,
-    /// Host updates (P2.3 R20): true once `/retire` was accepted (and not undone).
+    /// Host updates: true once `/retire` was accepted (and not undone).
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub retiring: Option<bool>,
-    /// Host updates (P2.3 R20): while `retiring`, the threads this host still owns. A thread missing from it was released and
-    /// must be adopted by the primary (P2.4 R26).
-    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
+    /// Host updates: while `retiring`, the threads this host still owns. A thread missing from it was released and
+    /// must be adopted by the primary.
+    #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub owned_thread_ids: Option<Vec<String>>,
 }
 
-/// Host updates (P2.3 R18, R21): the owned set after `/retire` or `/unretire`.
+/// Host updates: the owned set after `/retire` or `/unretire`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RetireHostResponse {
     pub owned_thread_ids: Vec<String>,
 }
 
-/// Host updates (P2.3 R17).
+/// Host updates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AdoptThreadResponse {
@@ -710,7 +691,7 @@ pub struct AdoptThreadResponse {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentHostCapabilities {
-    /// Agent Profiles (spec 2026-10-18): `1` = the host persists `profile` in the thread's `launch.json`, records `profileId`,
+    /// Agent Profiles: `1` = the host persists `profile` in the thread's `launch.json`, records `profileId`,
     /// hands `StartSessionInput.profile` to every session start and takes a profile switch on `set_thread_identity`. A host
     /// without it would run a profile thread as Global: the daemon must not send it one.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
@@ -719,15 +700,15 @@ pub struct AgentHostCapabilities {
     /// fork a same-agent, other-account child natively into the wrong home, so the daemon must not send it one.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub cross_agent_fork: Option<i64>,
-    /// Host updates Phase 1 (spec 2026-11-01 P1.2, P1.4 R13): `1` = `/stop` writes the continuation markers of R2 and R5, and
+    /// Host updates Phase 1: `1` = `/stop` writes the continuation markers of revivals and waiting turns, and
     /// the next host sends the revival prompt. Only such a host may be restarted while busy.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub continuation_revival: Option<i64>,
-    /// Host updates Phase 2 (spec 2026-11-01 P2.3): `1` = the host serves `/retire`, `/unretire`, `/threads/:id/adopt`, honours
+    /// Host updates Phase 2: `1` = the host serves `/retire`, `/unretire`, `/threads/:id/adopt`, honours
     /// [`AGENT_HOST_ENV`] generation and foreign threads, and reports `generation`/`retiring`/`ownedThreadIds` on `/health`.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub retire: Option<i64>,
-    /// boxes: Ephemeral AI VMs (spec 2026-10-19 §8.5): `1` = the host runs a thread whose launch names `box`
+    /// boxes: Ephemeral AI VMs: `1` = the host runs a thread whose launch names `box`
     /// ([`HostThreadBox`]) with its CLI IN that box. A host without it would run the CLI on this machine, so the daemon must not
     /// send it a box thread.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
@@ -768,8 +749,8 @@ pub fn agent_host_supports(health: Option<&AgentHostHealthResponse>, capability:
     health.and_then(|health| health.capabilities.as_ref()?.get(capability)).is_some_and(|value| value >= level)
 }
 
-/// Which long-lived provider server a thread runs on, for an adapter that shares one server between threads (OpenCode, spec
-/// §3.2). Without it the thread uses the project's GLOBAL server, started with the launcher env alone.
+/// Which long-lived provider server a thread runs on, for an adapter that shares one server between threads (OpenCode).
+/// Without it the thread uses the project's GLOBAL server, started with the launcher env alone.
 ///
 /// Applied to the SERVER, not to `launch_env`: the global server's env is composed from a project's threads' `launch_env`, so
 /// anything placed there would leak into it. Persisted in the thread's `launch.json`.
@@ -781,9 +762,9 @@ pub struct HostThreadServerPool {
     pub key: String,
     /// Layered over that server's launcher env, after `unset_env` is removed from it. Never `PATH`, `HOME`, `TMPDIR` or
     /// `OPENCODE_SERVER_PASSWORD`. Absolute values.
-    #[serde(default, deserialize_with = "string_map", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub env: Option<IndexMap<String, String>>,
-    #[serde(default, deserialize_with = "list", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub unset_env: Option<Vec<String>>,
 }
 
@@ -830,16 +811,16 @@ pub struct HostThreadCreateFields {
     /// Validated by the host. Left out: the agent's default, or the parent's for a fork.
     #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub runtime_mode: Option<Value>,
-    /// §6.1: refused with `RESUME_UNAVAILABLE` when the adapter cannot use it. Ignored on a fork.
+    /// Refused with `RESUME_UNAVAILABLE` when the adapter cannot use it. Ignored on a fork.
     #[serde(deserialize_with = "present_or_default", skip_serializing_if = "Option::is_none")]
     pub resume: Option<HostThreadResume>,
-    /// The launcher-specific environment §3.1 requires a chat thread to get: **exactly** what a terminal launch of the same
+    /// The launcher-specific environment a chat thread must get: **exactly** what a terminal launch of the same
     /// registry entry gets. Composed by the daemon; the host layers it **over** what `build_provider_env()` produces. Values
     /// are already absolute.
-    #[serde(deserialize_with = "string_map", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub launch_env: Option<IndexMap<String, String>>,
-    /// Ambient vars to remove for this launch: the ambient-credential denylist (the `unset` half of §3.1).
-    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
+    /// Ambient vars to remove for this launch: the ambient-credential denylist (the `unset` half).
+    #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub unset_env: Option<Vec<String>>,
     /// Absolute home dir for `home`, resolved daemon-side. Never on a client wire.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
@@ -847,10 +828,10 @@ pub struct HostThreadCreateFields {
     /// The thread's keyed provider server; omitted for the global one.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub server_pool: Option<HostThreadServerPool>,
-    /// The thread's parent (spec 2026-10-14 §6), recorded on `thread.created`. Ignored on a fork: the host builds it.
+    /// The thread's parent, recorded on `thread.created`. Ignored on a fork: the host builds it.
     #[serde(deserialize_with = "lineage", skip_serializing_if = "Option::is_none")]
     pub lineage: Option<ThreadLineage>,
-    /// boxes: the project lives in a box (spec 2026-10-19 §8.5): the thread's CLI runs there. Persisted in `launch.json`. The
+    /// boxes: the project lives in a box: the thread's CLI runs there. Persisted in `launch.json`. The
     /// daemon checks [`AgentHostCapabilities::boxes`] first. An unreadable one is `HostThreadBox::default()`, never `None`.
     #[serde(rename = "box", deserialize_with = "present_or_default", skip_serializing_if = "Option::is_none")]
     pub box_: Option<HostThreadBox>,
@@ -871,19 +852,9 @@ pub struct CreateHostThreadRequest {
     #[serde(deserialize_with = "nullable_or_default", skip_serializing_if = "Option::is_none")]
     pub profile: Option<Option<HostThreadProfile>>,
 }
-impl std::ops::Deref for CreateHostThreadRequest {
-    type Target = HostThreadCreateFields;
-    fn deref(&self) -> &HostThreadCreateFields {
-        &self.fields
-    }
-}
-impl std::ops::DerefMut for CreateHostThreadRequest {
-    fn deref_mut(&mut self) -> &mut HostThreadCreateFields {
-        &mut self.fields
-    }
-}
+rt::extends!(CreateHostThreadRequest.fields: HostThreadCreateFields);
 
-/// boxes: where a box thread's CLI runs (spec 2026-10-19 §8.5), resolved daemon-side from the project's box record. Never carries
+/// boxes: where a box thread's CLI runs, resolved daemon-side from the project's box record. Never carries
 /// a secret.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -920,7 +891,7 @@ impl Default for HostThreadBox {
 
 /// A profile thread's prepared directory, resolved daemon-side (never on a client wire). The host's adapters read
 /// `<preparedDir>/manifest.json` and launch from it; `profile_id` and `revision` must match the manifest's, else the launch
-/// fails: never falls back to Global (spec §2 anti-goals).
+/// fails: never falls back to Global.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostThreadProfile {
@@ -929,7 +900,7 @@ pub struct HostThreadProfile {
     pub prepared_dir: String,
 }
 
-/// Body of `POST /threads/:parentId/fork` (spec 2026-10-14 §6). The create fields are the child's; `model_selection` /
+/// Body of `POST /threads/:parentId/fork`. The create fields are the child's; `model_selection` /
 /// `runtime_mode` left out are the parent's, and `project_path`, `cwd`, the account and the launch environment are the parent's as
 /// the daemon resolved them. Derefs to its [`HostThreadCreateFields`], and is one flat JSON object.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -945,7 +916,7 @@ pub struct ForkHostThreadRequest {
     /// A mirror of `profile`'s id (`null` for Global), checked like create's.
     #[serde(deserialize_with = "nullable_or_default", skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<Option<String>>,
-    /// With `profile: null` only: the child is Global because the parent's profile was deleted (spec §5.6).
+    /// With `profile: null` only: the child is Global because the parent's profile was deleted.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub profile_fallback: Option<HostThreadProfileFallback>,
     /// The daemon's reconcile of a fork whose answer it lost: answer the child `thread_id` names if this host holds it, and never
@@ -960,17 +931,7 @@ pub struct ForkHostThreadRequest {
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub continuation: Option<ForkContinuation>,
 }
-impl std::ops::Deref for ForkHostThreadRequest {
-    type Target = HostThreadCreateFields;
-    fn deref(&self) -> &HostThreadCreateFields {
-        &self.fields
-    }
-}
-impl std::ops::DerefMut for ForkHostThreadRequest {
-    fn deref_mut(&mut self) -> &mut HostThreadCreateFields {
-        &mut self.fields
-    }
-}
+rt::extends!(ForkHostThreadRequest.fields: HostThreadCreateFields);
 
 /// [`ForkHostThreadRequest::continuation`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -993,7 +954,7 @@ pub struct ForkHostThreadResponse {
     pub handoff: Option<ForkHandoffSummary>,
 }
 
-/// Body of `POST /threads/:id/identity`: §3.4's account switch, applied on the thread's next message.
+/// Body of `POST /threads/:id/identity`: the account switch, applied on the thread's next message.
 ///
 /// The launch fields are the SAME shapes [`HostThreadCreateFields`] carries, because they replace exactly what create wrote: the
 /// host rewrites `launch.json` from them **before** it records the new identity on the head, so a host that dies in between
@@ -1001,7 +962,7 @@ pub struct ForkHostThreadResponse {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SetThreadIdentityRequest {
-    /// The client-minted idempotency key, exactly as a §6.2 command's.
+    /// The client-minted idempotency key, exactly as a command's.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub command_id: String,
     /// The managed account id, or `""` for the system identity. Always sent; `None` is refused ("accountId is required.").
@@ -1010,9 +971,9 @@ pub struct SetThreadIdentityRequest {
     /// `account` for a managed account, else `system`. Always sent; `None` is refused ("home must be system or account.").
     #[serde(deserialize_with = "home_kind", skip_serializing_if = "Option::is_none")]
     pub home: Option<AccountHomeKind>,
-    #[serde(deserialize_with = "string_map", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub launch_env: Option<IndexMap<String, String>>,
-    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub unset_env: Option<Vec<String>>,
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub home_path: Option<String>,
@@ -1023,7 +984,7 @@ pub struct SetThreadIdentityRequest {
     /// daemon sends the same box again; absent = a host project. An unreadable one is `HostThreadBox::default()`, never `None`.
     #[serde(rename = "box", deserialize_with = "present_or_default", skip_serializing_if = "Option::is_none")]
     pub box_: Option<HostThreadBox>,
-    /// The Agent Profile switch (spec 2026-10-18 §5.3): absent, the thread keeps the profile it has; `Some(None)`, it switches to
+    /// The Agent Profile switch: absent, the thread keeps the profile it has; `Some(None)`, it switches to
     /// Global; else it switches to that profile. A profile-only switch keeps the account's resume identity. An account-only switch
     /// of a thread whose profile is prepared per account (Codex) must still send the profile prepared for the NEW account. The
     /// daemon must check [`AgentHostCapabilities::session_profiles`] before it sends one.
@@ -1032,8 +993,8 @@ pub struct SetThreadIdentityRequest {
     /// A mirror of `profile`'s id (`null` for Global); refused when it disagrees with `profile`.
     #[serde(deserialize_with = "nullable_or_default", skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<Option<String>>,
-    /// Daemon-only, never taken from a client: the switch is the `switching` step of a busy account switch (spec 2026-11-14
-    /// §3–§4), so the host skips ONLY its two goal refusals (continuing, held). On the wire `true` or absent.
+    /// Daemon-only, never taken from a client: the switch is the `switching` step of a busy account switch,
+    /// so the host skips ONLY its two goal refusals (continuing, held). On the wire `true` or absent.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub busy_switch: bool,
 }
@@ -1059,15 +1020,15 @@ pub struct AppendThreadNoticeRequest {
 #[serde(rename_all = "camelCase", default)]
 pub struct SetThreadIdentityResponse {
     pub seq: i64,
-    #[serde(deserialize_with = "nullable", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient_nullable", skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<Option<String>>,
 }
 
-/// The continuation prompt's core sentence, and the whole prompt hosts sent before spec 2026-11-01 (§3.3 step 3): old logs and
+/// The continuation prompt's core sentence, and the whole prompt hosts sent before revivals existed: old logs and
 /// provider transcripts hold it. Every continue prompt is built by `orchestration/continuation_prompt` around it.
 pub const CONTINUATION_PROMPT: &str = "Continue where you left off.";
 
-/// Host updates (spec 2026-11-01 P1.2 R4): a thread the hosts continued on their own this many times in a row, within
+/// Host updates: a thread the hosts continued on their own this many times in a row, within
 /// [`AUTO_CONTINUE_LOOP_WINDOW_MS`] and with no message of the user's in between, is not continued again
 /// ([`AUTO_CONTINUE_LOOP_MESSAGE`]).
 pub const AUTO_CONTINUE_LOOP_MAX: i64 = 3;
@@ -1075,22 +1036,22 @@ pub const AUTO_CONTINUE_LOOP_MAX: i64 = 3;
 /// The window [`AUTO_CONTINUE_LOOP_MAX`] counts in.
 pub const AUTO_CONTINUE_LOOP_WINDOW_MS: i64 = 10 * 60_000;
 
-/// The settle of a thread the loop cap stopped continuing (R4).
+/// The settle of a thread the loop cap stopped continuing.
 pub const AUTO_CONTINUE_LOOP_MESSAGE: &str =
     "The agent host restarted several times in a row while this chat was working, so it was not resumed again. Send a message to continue.";
 
-/// §3.3, the ORPHAN settle: a running thread the restart found with nothing behind it and no way to continue it.
+/// The ORPHAN settle: a running thread the restart found with nothing behind it and no way to continue it.
 ///
 /// *T3: `serverRuntimeStartup.ts:345-346`, `ORPHANED_PROVIDER_SESSION_ERROR`.*
 pub const CONTINUATION_FAILED_MESSAGE: &str = "The agent did not survive a restart. Send a new message to continue.";
 
-/// §3.3 step 4: a continuation that WAS attempted and failed. Distinct from [`CONTINUATION_FAILED_MESSAGE`] on purpose.
+/// A continuation that WAS attempted and failed. Distinct from [`CONTINUATION_FAILED_MESSAGE`] on purpose.
 ///
 /// *T3: `serverRuntimeStartup.ts:723-725`.*
 pub const CONTINUATION_SEND_FAILED_MESSAGE: &str =
     "Could not continue this thread after the server restart. Send a new message to continue.";
 
-/// Crash-safe resume (§3.3): the `runtime.warning` row a host writes before it resumes, on its own, a turn the previous host was
+/// Crash-safe resume: the `runtime.warning` row a host writes before it resumes, on its own, a turn the previous host was
 /// running when it stopped unexpectedly, never for a deploy's handover.
 pub const CRASH_RESUME_SUMMARY: &str = "Resumed after the agent host stopped unexpectedly";
 
@@ -1101,7 +1062,7 @@ pub fn crash_resume_detail(attempt: i64, max_attempts: i64) -> String {
     )
 }
 
-/// Host updates (spec 2026-11-01 R3): the detail of [`CRASH_RESUME_SUMMARY`]'s row when no turn was running: the host died while
+/// Host updates: the detail of [`CRASH_RESUME_SUMMARY`]'s row when no turn was running: the host died while
 /// subagents or background commands still ran.
 pub fn crash_revival_detail(attempt: i64, max_attempts: i64) -> String {
     format!(
@@ -1109,11 +1070,11 @@ pub fn crash_revival_detail(attempt: i64, max_attempts: i64) -> String {
     )
 }
 
-/// Crash-safe resume (§3.3): the settle of a turn whose automatic resumes after unexpected host stops ran out.
+/// Crash-safe resume: the settle of a turn whose automatic resumes after unexpected host stops ran out.
 pub const CRASH_RESUME_LIMIT_MESSAGE: &str =
     "The agent host stopped unexpectedly again while resuming this turn, so it was not resumed again. Send a new message to continue.";
 
-/// §3.4: a queued message whose compaction failed is never silently dropped.
+/// A queued message whose compaction failed is never silently dropped.
 pub const COMPACTION_FAILED_MESSAGE: &str = "Context compaction failed. Send this message again to continue.";
 
 #[cfg(test)]

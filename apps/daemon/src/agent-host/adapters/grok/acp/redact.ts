@@ -1,6 +1,6 @@
 /**
- * ACP client — raw-frame redaction before anything is logged (spec §3.1
- * Observability, §10 "`raw.ndjson` is as sensitive as the repository").
+ * ACP client — raw-frame redaction before anything is logged
+ * (Observability).
  *
  * Grok is the one provider whose raw stream is a **credential sink**. Straight
  * after `initialize`, unprompted, the agent pushes every MCP server it
@@ -43,10 +43,6 @@ interface RedactAcpOptions {
 }
 
 /**
- * Keys whose value is a credential wherever it appears. `value` is NOT in the
- * list — it is far too common — so MCP env is handled structurally below.
- */
-/**
  * Keys whose value is an environment block, in either spelling — or an HTTP
  * MCP server's `headers`, the same `{name, value}` shape carrying the same
  * kind of secret (the host's own session-tool credential rides one,
@@ -62,6 +58,10 @@ const ENV_CONTAINER_KEYS: ReadonlySet<string> = new Set([
   "httpheaders"
 ]);
 
+/**
+ * Keys whose value is a credential wherever it appears. `value` is NOT in the
+ * list — it is far too common — so MCP env is handled structurally by {@link ENV_CONTAINER_KEYS}.
+ */
 const SECRET_KEYS = new Set([
   "apikey",
   "api_key",
@@ -123,7 +123,7 @@ function walk(value: unknown, options: RedactAcpOptions, depth: number, inMcpEnv
     // reason this module exists. Grok's ACP frames use an array of
     // `{name, value}` pairs; `~/.claude.json`, which Grok reads through its
     // Claude-compat layer, stores the SAME thing as an object map, and only
-    // the array spelling was recognised (R4 #13).
+    // the array spelling was recognised.
     if (ENV_CONTAINER_KEYS.has(lower)) {
       if (Array.isArray(item)) {
         out[key] = item.map((entry) => walk(entry, options, depth + 1, true));

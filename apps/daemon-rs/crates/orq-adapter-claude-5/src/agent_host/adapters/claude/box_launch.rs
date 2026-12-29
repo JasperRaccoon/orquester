@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/box-launch.ts
 //!
-//! Claude adapter: a session whose CLI runs in a box (spec 2026-10-19 §7, §8.4, §8.5).
+//! Claude adapter: a session whose CLI runs in a box.
 //!
 //! The SDK still runs here and still builds the command line; its `spawn_claude_code_process` hook starts that command in the box
 //! (`boxes/claude_process.rs`). What differs from a host launch is decided here, once per start:
@@ -9,7 +9,7 @@
 //!   `CLAUDE_CODE_OAUTH_TOKEN`, which switches the default model to Sonnet);
 //! - its login: a brokered ACCESS token in a refresh-token-free `<box config dir>/.credentials.json` (0600, atomic), which the running CLI
 //!   re-reads on its next request, so it is rewritten with a fresh grant whenever the token has under 30 minutes left: before and after a
-//!   turn, and by a timer mid-turn (`token_policy.rs`), with no restart (spikes doc (a)); at once whenever the account's login on this machine
+//!   turn, and by a timer mid-turn (`token_policy.rs`), with no restart; at once whenever the account's login on this machine
 //!   is renewed, which revokes the token the box holds; and when the API refuses it ([`is_box_login_refusal`]);
 //! - the MCP servers of the account's own config (user and local scope of its `.claude.json`) and a profile's `--mcp-config`, rewritten so every
 //!   server that must run here is reached through `orq-agent mcp-bridge` under the same name (dynamic `mcpServers` replace a same-named server of
@@ -18,7 +18,7 @@
 //! - attachments are copied into the box at their own (mapped) path when a turn names them (`BoxLaunch::adapter_context`).
 //!
 //! Host-side readers (history, the goal transcript, forks) keep reading the host's account home, which the transcript mirror keeps current after
-//! every turn (spec §8.5).
+//! every turn.
 use indexmap::IndexMap;
 use claude_sdk::SdkPluginConfig;
 use orq_adapter_claude_2::agent_host::adapters::claude::models::{claude_version_gate_message, meets_minimum_claude_version, parse_claude_version};
@@ -28,18 +28,93 @@ use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, StartSessionIn
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, BoxMcpBridgeOwner, require_boxes};
 use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchError, BoxLaunchErrorCode};
 use orq_agent_host_orchestration_1::agent_host::boxes::launch_info::join_box_path;
-use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpBridgePlan, McpServerSpec, claude_mcp_spec};
+use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{
+    McpBridgePlan, McpServerSpec, claude_mcp_spec, expand_env_references, expand_mcp_spec,
+};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
 use orq_agent_isolation_1::agent_isolation::claude_names::{ClaudeNamesFs, Doc};
-use orq_api_1::api_pkg::box_protocol::{BoxFsMkdirParams, BoxFsRmParams, box_methods};
+use orq_agent_host_support_1::agent_host::support::tail_file::{TailChunk, TailReadOptions, TailSource};
+use orq_api_1::api_pkg::box_protocol::{BoxFsKind, BoxFsMkdirParams, BoxFsRmParams, BoxFsStatParams, box_methods};
 use orq_api_1::api_pkg::boxes::BoxOs;
-use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxRequestOptions, BoxWriteFileOptions};
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions};
 use orq_boxes_github_1::boxes::broker::credentials::{OwnBoxFile, claude_box_credentials, is_own_box_login, read_own_box_file};
-use orq_boxes_remote_1::boxes::remote::fs::project_fs::BoxProjectFs;
+use orq_boxes_remote_1::boxes::remote::fs::errors::{errno_of, fs_error, link_down_error};
+use orq_boxes_remote_1::boxes::remote::fs::project_fs::{BoxProjectFs, collect_into};
+use rt::abort::{AbortController, AbortSignal};
+use rt::time::timeout;
 use rt::{Env, LocalBoxFuture, Result, fs, json};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// A link that drops in silence counts as connected until its keepalive notices: a tail asks again rather than wait for that. Below
+/// the deadline of the session's own tail reads, which ends a tail.
+const BOX_TAIL_ANSWER_TIMEOUT_MS: i64 = 3_000;
+
+/// The files a box's CLI writes in its box: a background shell's output, a workflow agent's transcript.
+pub struct BoxTailSource {
+    connection: Rc<dyn BoxConnection>,
+}
+impl BoxTailSource {
+    pub fn new(connection: Rc<dyn BoxConnection>) -> Self {
+        BoxTailSource { connection }
+    }
+}
+impl TailSource for BoxTailSource {
+    /// `path` is a BOX path.
+    fn read(&self, path: &str, options: TailReadOptions) -> LocalBoxFuture<'static, Result<Option<TailChunk>>> {
+        let (connection, path) = (self.connection.clone(), path.to_owned());
+        Box::pin(async move {
+            if !connection.connected() {
+                return Ok(None);
+            }
+            let late = AbortController::new();
+            let (mut start, mut arrived) = (0, Vec::new());
+            let reading = read_box_chunk(&*connection, path, options, late.signal(), &mut start, &mut arrived);
+            let Some(read) = timeout(BOX_TAIL_ANSWER_TIMEOUT_MS, reading).await else {
+                late.abort();
+                // What a slow link brought is the file's all the same: the next read goes on after it.
+                return Ok((!arrived.is_empty()).then(|| TailChunk { start, bytes: arrived.into() }));
+            };
+            match read {
+                Err(error)
+                    if !connection.connected()
+                        || errno_of(&error) == Some("TIMEOUT")
+                        || link_down_error(&error, connection.box_id()).is_some() =>
+                {
+                    Ok(None)
+                }
+                read => read.map(|()| Some(TailChunk { start, bytes: arrived.into() })),
+            }
+        })
+    }
+}
+
+/// Fills in what [`TailChunk`] holds: `start` once the file's size is known, `arrived` as its bytes come.
+async fn read_box_chunk(
+    connection: &dyn BoxConnection,
+    path: String,
+    options: TailReadOptions,
+    signal: AbortSignal,
+    start: &mut i64,
+    arrived: &mut Vec<u8>,
+) -> Result<()> {
+    let params = BoxFsStatParams { path: path.clone(), follow_symlinks: Some(options.follow_link) };
+    let within = BoxRequestOptions { timeout_ms: Some(BOX_TAIL_ANSWER_TIMEOUT_MS), ..Default::default() };
+    let Some(found) = connection.request(box_methods::FsStat, params, within).await? else {
+        return Err(fs_error("ENOENT", &format!("no such file or directory in the box, '{path}'")));
+    };
+    if found.kind != BoxFsKind::File {
+        return Err(fs_error("EINVAL", &format!("not a file in the box, '{path}'")));
+    }
+    *start = if found.size < options.offset { 0 } else { options.offset };
+    let length = (found.size - *start).min(options.limit);
+    if length <= 0 {
+        return Ok(());
+    }
+    let range = BoxReadFileOptions { offset: Some(*start), length: Some(length), signal: Some(signal) };
+    collect_into(arrived, connection.read_file(&path, range).await?, length).await
+}
 
 /// Everything a box start hands `ClaudeSession`. Holds SECRETS (`env`, `profile_launch`): no `Debug`.
 #[derive(Clone)]
@@ -98,7 +173,7 @@ pub fn is_box_login_refusal(message: &Value) -> bool {
 }
 
 /// A "Run in box" server's secrets out of the file and into the CLI's env: each env value and header becomes `${ORQ_MCP_<n>_<KEY>}`, which the
-/// CLI expands when it loads `--mcp-config`.
+/// CLI expands when it loads `--mcp-config`. Names that differ only in case or punctuation get a numbered variable each.
 fn in_box_entry(def: &Doc, index: usize, cli_env: &mut Env) -> Doc {
     let mut entry = def.clone();
     for (section, kind) in [("env", "E"), ("headers", "H")] {
@@ -106,9 +181,18 @@ fn in_box_entry(def: &Doc, index: usize, cli_env: &mut Env) -> Doc {
         let mut moved = Doc::new();
         for (key, value) in values {
             let Some(value) = value.as_str() else { continue };
-            let variable = format!("ORQ_MCP_{index}_{kind}_{}", rt::re!(r"[^A-Za-z0-9]", "g").replace(key, "_").to_uppercase());
+            let base = format!("ORQ_MCP_{index}_{kind}_{}", rt::re!(r"[^A-Za-z0-9]", "g").replace(key, "_").to_uppercase());
+            let mut variable = base.clone();
+            for n in 2.. {
+                if !cli_env.contains_key(&variable) {
+                    break;
+                }
+                variable = format!("{base}_{n}");
+            }
             moved.insert(key.clone(), format!("${{{variable}}}").into());
-            cli_env.insert(variable, value.to_owned());
+            // The CLI expands the reference written above once: one inside the value is expanded here.
+            let value = expand_env_references(value, cli_env);
+            cli_env.insert(variable, value);
         }
         entry.insert(section.to_owned(), Value::Object(moved));
     }
@@ -249,13 +333,13 @@ async fn prepare_launched(input: &PrepareClaudeBoxSessionInput, launch: &Rc<BoxL
     if launch.sys().is_root && launch.sys().os != BoxOs::Win32 {
         env.insert("IS_SANDBOX".to_owned(), "1".to_owned());
     }
-    // The version gate runs against the BOX's CLI (§10): never started and told to fail later.
+    // The version gate runs against the BOX's CLI: never started and told to fail later.
     let version = parse_claude_version(&launch.version(&env_unset).await.unwrap_or_default());
     if !meets_minimum_claude_version(version.as_deref()) {
         let message = format!("In the box: {}", claude_version_gate_message(version.as_deref()));
-        return Err(BoxLaunchError::new(BoxLaunchErrorCode::BoxCliVersion, message).into());
+        return Err(launch.version_refused(message).into());
     }
-    // The login (spikes doc (a)): a refresh-token-free `.credentials.json` in the box's config dir (`CLAUDE_CODE_OAUTH_TOKEN` would silently
+    // The login: a refresh-token-free `.credentials.json` in the box's config dir (`CLAUDE_CODE_OAUTH_TOKEN` would silently
     // switch the default model to Sonnet). The running CLI re-reads the file, so it is rewritten whenever the token runs short.
     let Some(config_dir) = env.get("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) else {
         let message = "This chat's Claude account has no config directory, so it cannot run in a box.";
@@ -290,8 +374,8 @@ async fn prepare_launched(input: &PrepareClaudeBoxSessionInput, launch: &Rc<BoxL
     if let Some(loaded) = loaded_profile {
         // A profile chat is strict: its `--mcp-config` is the whole set, rewritten in place.
         let defs = js_ordered(loaded.mcp_servers);
-        let specs: Vec<McpServerSpec> =
-            defs.iter().filter_map(|(name, def)| claude_mcp_spec(name, &Value::Object(def.clone()))).collect();
+        let specs = defs.iter().filter_map(|(name, def)| claude_mcp_spec(name, &Value::Object(def.clone())));
+        let specs: Vec<McpServerSpec> = specs.map(|spec| expand_mcp_spec(spec, &input.host_env)).collect();
         let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Launch).await?;
         let plugins = loaded.plugins.iter().map(|plugin| SdkPluginConfig { path: launch.to_box(&plugin.path), ..plugin.clone() }).collect();
         let servers = rewrite_servers(&defs, &plan, &mut env);
@@ -301,7 +385,8 @@ async fn prepare_launched(input: &PrepareClaudeBoxSessionInput, launch: &Rc<BoxL
         // and so does each "Run in box" one: the copy has its env and header values blanked, so it is given again from the host's definition
         // with those values moved into the CLI's env (`${VAR}` in the entry).
         let account = account_mcp_servers(&claude_json_path(&input.host_env), &start.cwd).await;
-        let plan = launch.bridge_mcp_servers(&account.specs, BoxMcpBridgeOwner::Launch).await?;
+        let specs: Vec<McpServerSpec> = account.specs.into_iter().map(|spec| expand_mcp_spec(spec, &input.host_env)).collect();
+        let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Launch).await?;
         let replaced: HashSet<&str> =
             plan.bridged.iter().map(|server| server.name.as_str()).chain(plan.in_box.iter().map(|server| server.name.as_str())).collect();
         let mut defs = account.defs;

@@ -1,11 +1,15 @@
 // Automated workflows — an engine wired to in-memory fakes, for tests.
 
-import type { UsageResponse, Workflow, WorkflowSummary, WorkflowsEventType } from "@orquester/api";
+import assert from "node:assert/strict";
+
+import type { UsageResponse, Workflow, WorkflowsEventType } from "@orquester/api";
 
 import type { DaemonApi } from "../../mcp/daemon-api.ts";
+import { FakeDaemonApi } from "../../mcp/testing.ts";
 import type { NodeExecutionContext, NodeExecutor, NodeExecutorRegistry, NodeResult, WorkflowNotifier } from "../contracts.ts";
 import { createWorkflowEngine, type WorkflowRuntimeEngine } from "../engine.ts";
 import { createNodeExecutors } from "../nodes/index.ts";
+import { buildWorkflowSummary } from "../summary.ts";
 import {
   FakeProjects,
   FakeSandbox,
@@ -22,15 +26,8 @@ export interface PublishedEvent {
   payload: unknown;
 }
 
-const nullDaemonApi: DaemonApi = {
-  request: async () => ({ status: 503, body: { code: "HOST_UNAVAILABLE", message: "no daemon in tests" } }),
-  uploadAttachment: async () => ({ status: 503, value: null }),
-  publishHtmlRender: async () => ({ ok: false, code: "UNAVAILABLE", message: "no pages in tests" }),
-  previewHtmlRender: async () => ({ ok: false, code: "UNAVAILABLE", message: "no pages in tests" }),
-  subscribe: () => () => undefined,
-  fsRoot: "/w",
-  workspacesDir: "/w"
-};
+const nullDaemonApi = new FakeDaemonApi();
+nullDaemonApi.request = async () => ({ status: 503, body: { code: "HOST_UNAVAILABLE", message: "no daemon in tests" } });
 
 /** An executor answering per node NAME; unnamed nodes echo `{node, input}`. */
 export function scripted<T extends NodeExecutionContext["node"]["type"]>(
@@ -91,20 +88,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   const events: PublishedEvent[] = [];
   const notified: { status: string; workflowId: string }[] = [];
   const executors: NodeExecutorRegistry = { ...createNodeExecutors(), ...(options.executors ?? {}) };
-  const summarize = (workflow: Workflow): WorkflowSummary => ({
-    id: workflow.id,
-    name: workflow.name,
-    enabled: workflow.enabled,
-    revision: workflow.revision,
-    project: workflow.project,
-    triggers: [],
-    nodeCount: workflow.nodes.length,
-    errorCount: 0,
-    activeRuns: runStore.activeForWorkflow(workflow.id),
-    ...(runStore.latestForWorkflow(workflow.id) ? { lastRun: runStore.latestForWorkflow(workflow.id)! } : {}),
-    createdAt: workflow.createdAt,
-    updatedAt: workflow.updatedAt
-  });
+  const summarize = (workflow: Workflow) => buildWorkflowSummary(workflow, { runStore });
   const engine = createWorkflowEngine({
     store,
     runStore,
@@ -140,5 +124,31 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     logger,
     notified,
     eventsOf: (type) => events.filter((event) => event.type === type).map((event) => event.payload as Record<string, unknown>)
+  };
+}
+
+/** Starts a run and waits for its end. */
+export async function runToEnd(h: Harness, workflowId: string, request: Parameters<Harness["engine"]["run"]>[1] = {}) {
+  const response = await h.engine.run(workflowId, request);
+  assert.ok(response.runId, "the run started");
+  const result = await h.engine.waitForRun(response.runId);
+  const run = (await h.engine.getRun(response.runId))!;
+  return { runId: response.runId, result, run };
+}
+
+/** Engines over the same "disk": stop one, boot the next (a restart). What a test replaces in `shared`, the next boot takes. */
+export function restartable(workflows: Workflow[], runStore = new InMemoryRunStore()) {
+  const shared = {
+    clock: new ManualClock(),
+    runStore,
+    store: new InMemoryWorkflowStore(workflows),
+    secrets: new InMemorySecretStore(),
+    projects: new FakeProjects(),
+    sandbox: new FakeSandbox(),
+    mintId: sequentialIds("run")
+  };
+  return {
+    shared,
+    boot: (executors: NodeExecutorRegistry = {}, options: Pick<HarnessOptions, "notifier" | "chatApi"> = {}): Harness => createHarness({ ...shared, executors, ...options })
   };
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { mapStorage } from "./agent-chat/test-helpers.ts";
 import {
   keepKnownPreferredProfiles,
   loadPreferredProfiles,
@@ -11,12 +12,7 @@ import {
 } from "./preferred-profile.ts";
 
 const store = new Map<string, string>();
-(globalThis as { localStorage?: unknown }).localStorage = {
-  getItem: (key: string) => store.get(key) ?? null,
-  setItem: (key: string, value: string) => void store.set(key, value),
-  removeItem: (key: string) => void store.delete(key),
-  clear: () => store.clear()
-};
+(globalThis as { localStorage?: unknown }).localStorage = mapStorage(() => store);
 
 const KEY = "orquester:preferred-profile-by-connection";
 

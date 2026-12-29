@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/pending.ts
 //!
-//! Pending approvals and questions, derived from the activity fold (spec §5.1, §6.2), from T3 Code (MIT)
+//! Pending approvals and questions, derived from the activity fold, from T3 Code (MIT)
 //! `packages/client-runtime/src/pendingRequests.ts`.
 //!
 //! - The fold keeps a **tombstone set**: a `*.resolved` row (including the `user-input.resolved` row `/dismiss` appends)
@@ -31,7 +31,7 @@ pub const REQUEST_ACTIVITY_KINDS: [&str; 6] = [
     "provider.user-input.respond.failed",
 ];
 
-/// Rewrite a native request type to the canonical approval kind (§5.1). Both the canonical kind and the raw `requestType`
+/// Rewrite a native request type to the canonical approval kind. Both the canonical kind and the raw `requestType`
 /// are persisted, so a row written by an older adapter is still classifiable.
 fn request_kind_from_request_type(request_type: Option<&Value>) -> Option<ProviderRequestKind> {
     match request_type?.as_str()? {
@@ -80,7 +80,7 @@ fn approval_option(value: &Value) -> Option<ApprovalOption> {
 /// Decode the structured questions of a `user-input.requested` row, dropping any question with no usable option and no
 /// custom-answer flag rather than showing an unanswerable card.
 ///
-/// Native question ids and option labels can be answer keys: they are NOT trimmed or normalised anywhere (§4.5: Claude
+/// Native question ids and option labels can be answer keys: they are NOT trimmed or normalised anywhere (Claude
 /// looks answers up by text).
 fn parse_questions(value: Option<&Value>) -> Vec<UserInputQuestion> {
     let Some(Value::Array(entries)) = value else { return Vec::new() };
@@ -179,7 +179,7 @@ pub fn derive_pending_requests<A: Borrow<ThreadActivityItem>>(activities: &[A], 
         let created_at = activity.created_at.as_str();
 
         if kind == "approval.requested" {
-            // `tool_user_input` is a question, not an approval (§5.1), and a token refresh is not a user-facing decision.
+            // `tool_user_input` is a question, not an approval, and a token refresh is not a user-facing decision.
             if is_closed(&resolved_at, request_id, created_at)
                 || matches!(text("requestType"), Some("tool_user_input" | "auth_tokens_refresh"))
             {

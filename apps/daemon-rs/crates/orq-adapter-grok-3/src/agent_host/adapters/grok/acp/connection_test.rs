@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/connection.test.ts
 //!
-//! The ACP handshake's auth-method choice (R4 #2). The rule is a security one: on a home with no `auth.json` the agent advertises ONLY `grok.com`
+//! The ACP handshake's auth-method choice. The rule is a security one: on a home with no `auth.json` the agent advertises ONLY `grok.com`
 //! ("Sign in with Grok") and names no default, so "the first advertised method" was a rule for starting an interactive browser login on a
 //! headless stdio session nobody can see.
 use super::*;
@@ -31,7 +31,6 @@ fn agent(response: Value) -> Rc<ProviderChild> {
     });
     Rc::new(ProviderChild {
         pid: None,
-        process: None,
         box_: None,
         stdin: stdin.into(),
         stdout: stdout.clone().into(),
@@ -130,4 +129,30 @@ async fn no_advertised_methods_means_no_authenticate() {
 #[rt::test]
 async fn an_answer_that_is_no_object_is_a_handshake_without_authenticate() {
     assert_eq!(sent_auth_method(json!("ready")).await, None);
+}
+
+/// a warning's detail is redacted like a raw frame
+#[rt::test]
+async fn a_warnings_detail_is_redacted_like_a_raw_frame() {
+    let frame = json!({ "jsonrpc": "2.0", "params": { "env": [{ "name": "API_KEY", "value": "a-secret" }], "path": "/home/me/repo" } });
+    let warned: rt::Deferred<Value> = rt::Deferred::new();
+    let detail = warned.promise();
+    let connection = AcpConnection::spawn(AcpConnectionOptions {
+        home_dirs: vec!["/home/me".into()],
+        on_warning: Some(Rc::new(move |_, detail| {
+            warned.resolve(detail.unwrap().clone());
+        })),
+        ..AcpConnectionOptions::new(
+            rt::process::node_path(),
+            vec!["--eval".into(), "console.log(process.env.FRAME); process.stdin.resume();".into()],
+            Env::from([("FRAME".into(), json::stringify(&frame))]),
+            rt::process::cwd().unwrap(),
+            AcpClientInfo { name: "redaction".into(), version: "1".into() },
+        )
+    })
+    .unwrap();
+    let detail = detail.await;
+    connection.stop().await;
+    let params = json!({ "env": [{ "name": "API_KEY", "value": "<redacted>" }], "path": "~/repo" });
+    assert_eq!(detail, json!({ "jsonrpc": "2.0", "params": params }));
 }

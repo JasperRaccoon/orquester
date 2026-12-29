@@ -50,11 +50,11 @@ export interface SavedPrompt {
   lastUsedAt: string | null;
   useCount: number;
   /**
-   * Who created it (unified MCP design 2026-10-15 D-16), derived by the daemon from the creating
-   * request's principal — never from a body. Absent: the user — every prompt written before the
-   * field, every one the UI or an external client creates, and a stored `null`. An agent-created prompt shows a
-   * "by <agent>" badge and cannot be pinned: `PUT` with `pinned` from any principal but `user` is
-   * 403 {@link AGENT_PROMPT_PIN_REFUSED}.
+   * Who created it, derived by the daemon from the creating request's principal — never from a body.
+   * Absent: the user — every prompt written before the field, every one the UI or an external client
+   * creates, and a stored `null`. An agent-created prompt shows a "by <agent>" badge and cannot be
+   * pinned: `PUT` with `pinned` from any principal but `user` is 403
+   * {@link AGENT_PROMPT_PIN_REFUSED}.
    */
   createdBy?: SavedPromptCreatedBy;
   /**

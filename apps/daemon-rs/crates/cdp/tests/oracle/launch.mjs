@@ -39,8 +39,6 @@ const cases = [
   { name: "arguments", script: dumps },
   { name: "port", script: dumps, options: { debuggingPort: 9333, userDataDir: "$DIR/profile", args: ["--one"] } },
   { name: "own port", script: dumps, options: { args: ["--remote-debugging-port=1", "--user-data-dir=$DIR/a=b"] } },
-  { name: "only my arguments", script: dumps, options: { ignoreDefaultArgs: true, args: ["about:blank"] } },
-  { name: "without some", script: dumps, options: { ignoreDefaultArgs: ["--mute-audio", "about:blank", "--enable-automation"], devtools: true } },
   { name: "pipe", script: dumps, options: { pipe: true } },
   { name: "environment", script: `env | grep -v '^PWD=\\|^SHLVL=\\|^_=\\|^OLDPWD=' | sort > "$DIR/args"; exit 3`, options: { env: { A: "1", DIR: "$DIR", PATH: "/usr/bin:/bin" } } },
   { name: "output", script: `echo one >&2; echo >&2; echo '   ' >&2; echo ' two ñ' >&2; exit 7` },

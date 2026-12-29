@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFile, realpath, rename, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   type CreateSavedPromptRequest,
@@ -28,12 +28,15 @@ import {
 import { USER_PRINCIPAL, type CallerPrincipal } from "@orquester/api/agent-chat";
 import { type SavedPromptsFile, parseSavedPromptsConfig } from "@orquester/config";
 import { assertInsideFsRoot } from "@orquester/config/fs";
+import { asRecord, isRecord } from "@orquester/config/json";
 import { writeFileAtomic } from "./agent-hooks.ts";
 import type { Broadcaster } from "./broadcaster.ts";
+import { excerpt } from "./error-text.ts";
 import { GitService } from "./git.ts";
+import { isInside } from "./path-probes.ts";
 import { describeProjectPath } from "./recent-projects.ts";
 import { repoKeyOf } from "./workflows/git-remote/remote-url.ts";
-import type { WorkflowReferenceIndex } from "./workflows/reference-index.ts";
+import { callersKey, type PromptUsesAnswer, type WorkflowReferenceIndex } from "./workflows/reference-index.ts";
 
 /**
  * The prompts a first run starts with, in this order. Seeded exactly once —
@@ -141,8 +144,7 @@ interface SavedPromptsServiceOptions {
  *   library, so it is neither moved nor written over: the library starts
  *   empty and read-only, every mutation a 503 `SAVED_PROMPTS_UNAVAILABLE`
  *   refused before it touches memory — as it is when a corrupt file cannot be
- *   moved aside. Memory and disk never disagree, and no client is told a
- *   change was saved when nothing reached disk;
+ *   moved aside (a later failed write is only logged: see `persist`);
  * - whatever the file holds that this build cannot use — a record in a newer
  *   shape, an unknown top-level key — is written back verbatim by every write:
  *   never listed, never counted toward the cap, never touched by a cascade;
@@ -151,7 +153,7 @@ interface SavedPromptsServiceOptions {
  *
  * `lifecycle` emits `"upserted"` (the whole {@link SavedPrompt}) and
  * `"deleted"` ({@link SavedPromptDeletedPayload}) once per changed prompt — for
- * cascades too — and only after the change is written.
+ * cascades too — and only after its write has ended.
  *
  * Records are never mutated in place: a change replaces the map entry, so an
  * object already handed to a route or an event stays what it was.
@@ -240,7 +242,7 @@ export class SavedPromptsService {
    */
   async list(projectPath: string | null, options: { readOnly?: boolean } = {}): Promise<SavedPromptListResponse> {
     const project = projectPath === null ? null : await this.resolveProjectPath(projectPath);
-    const projectRepoKey = await this.repositoryKey(project);
+    const projectRepoKey = await repositoryKey(this.git, project);
     // Also picks up a remote added since startup, or an old record whose
     // directory was temporarily unavailable when the library loaded.
     if (projectRepoKey !== null && options.readOnly !== true) await this.bindRepositories();
@@ -262,7 +264,7 @@ export class SavedPromptsService {
   }
 
   /**
-   * `principal` is the request's server-stamped caller (unified MCP design 2026-10-15 D-16): an
+   * `principal` is the request's server-stamped caller: an
    * agent's create is stamped `createdBy: {kind: "agent", …}` from it — never from the body, whose
    * `createdBy` is ignored — and may not pin the prompt (403 {@link AGENT_PROMPT_PIN_REFUSED}).
    * Everyone else's prompt is the user's (no `createdBy`).
@@ -284,7 +286,7 @@ export class SavedPromptsService {
       fields.projectPath === undefined || fields.projectPath === null
         ? null
         : await this.resolveProjectPath(fields.projectPath);
-    const repoKey = await this.repositoryKey(projectPath);
+    const repoKey = await repositoryKey(this.git, projectPath);
 
     // Counted after the last await, so two racing creates cannot both take the last slot.
     if (this.prompts.size >= SAVED_PROMPTS_MAX) {
@@ -294,7 +296,7 @@ export class SavedPromptsService {
         `The prompt library is full (${SAVED_PROMPTS_MAX} prompts). Delete one to add another.`
       );
     }
-    const now = this.timestamp();
+    const now = new Date().toISOString();
     const prompt: SavedPrompt = {
       id: randomUUID(),
       title,
@@ -342,7 +344,7 @@ export class SavedPromptsService {
     if (fields.projectPath !== undefined) {
       changes.projectPath =
         fields.projectPath === null ? null : await this.resolveProjectPath(fields.projectPath);
-      changes.repoKey = await this.repositoryKey(changes.projectPath);
+      changes.repoKey = await repositoryKey(this.git, changes.projectPath);
     }
 
     // Re-read after the await: the prompt may have been deleted meanwhile.
@@ -356,7 +358,7 @@ export class SavedPromptsService {
     if (sameContent(current, next)) {
       return current;
     }
-    next.updatedAt = this.timestamp();
+    next.updatedAt = new Date().toISOString();
     this.prompts.set(id, next);
     await this.persist();
     this.lifecycle.emit("upserted", next);
@@ -367,7 +369,7 @@ export class SavedPromptsService {
   async markUsed(id: string): Promise<SavedPrompt> {
     this.requireWritable();
     const current = this.require(id);
-    const next: SavedPrompt = { ...current, lastUsedAt: this.timestamp(), useCount: current.useCount + 1 };
+    const next: SavedPrompt = { ...current, lastUsedAt: new Date().toISOString(), useCount: current.useCount + 1 };
     this.prompts.set(id, next);
     await this.persist();
     this.lifecycle.emit("upserted", next);
@@ -398,63 +400,17 @@ export class SavedPromptsService {
   }
 
   /**
-   * The stored form of a prompt's project, validated the way `POST
-   * /api/projects/recent` validates its path: exactly
-   * `<workspacesDir>/<workspace>/<project>` (both names through
-   * `isValidName`), realpath'd inside the sandbox root, an existing directory.
-   * Answered spelled the way `ProjectSummary.path` is — the raw join, symlinks
-   * NOT resolved, no trailing slash — never the realpath. This is also the
+   * The stored form of a prompt's project ({@link resolveProjectDirectory}). This is also the
    * fallback scope for directories without a Git origin.
    */
-  async resolveProjectPath(value: unknown): Promise<string> {
-    if (typeof value !== "string" || value.length === 0 || !isAbsolute(value)) {
-      throw invalidProject("projectPath must be an absolute project directory, or null for a global prompt.");
-    }
-    // Read once, so one validation never mixes two configurations.
-    const workspacesDir = this.workspacesDir();
-    const fsRoot = this.fsRoot();
-    const described = describeProjectPath(workspacesDir, value);
-    if (!described) {
-      throw invalidProject(
-        `projectPath must be a project directory, <workspaces>/<workspace>/<project>: ${excerpt(value)}`
-      );
-    }
-    const path = join(workspacesDir, described.workspace, described.name);
-    try {
-      await assertInsideFsRoot(fsRoot, path);
-    } catch {
-      throw invalidProject(`projectPath is outside the sandbox: ${excerpt(value)}`);
-    }
-    let isDirectory = false;
-    try {
-      isDirectory = (await stat(path)).isDirectory();
-    } catch {
-      // Missing or unreadable: not a project.
-    }
-    if (!isDirectory) {
-      throw invalidProject(`projectPath is not an existing directory: ${excerpt(value)}`);
-    }
-    return path;
-  }
-
-  /**
-   * Local Git config only: no network access, and no remote credentials leave this method. Only a
-   * project that IS its repository's top level (realpath'd, so a symlinked spelling still counts)
-   * has a key: git searches upward, and a plain folder inside some other repository must not take
-   * that repository's origin and share its prompts — it keeps folder scope.
-   */
-  private async repositoryKey(project: string | null): Promise<string | null> {
-    if (project === null) return null;
-    try {
-      const top = await this.git.topLevel(project);
-      if (top === null) return null;
-      const [topReal, projectReal] = await Promise.all([realpath(top), realpath(project)]);
-      if (topReal !== projectReal) return null;
-      const remote = await this.git.remoteUrl(project);
-      return remote === null ? null : repoKeyOf(remote);
-    } catch {
-      return null;
-    }
+  resolveProjectPath(value: unknown): Promise<string> {
+    return resolveProjectDirectory(value, {
+      workspacesDir: this.workspacesDir(),
+      fsRoot: this.fsRoot(),
+      owner: "prompt",
+      quoteMax: 200,
+      refuse: invalidProject
+    });
   }
 
   /** Upgrade existing project prompts in place, retaining ids, usage and unknown fields. */
@@ -467,7 +423,7 @@ export class SavedPromptsService {
       // Persisted paths can be stale or outside the current sandbox. Validate
       // before reading Git config, just as create and list do.
       const project = await this.resolveProjectPath(path).catch(() => null);
-      return [path, await this.repositoryKey(project)] as const;
+      return [path, await repositoryKey(this.git, project)] as const;
     })));
     const changed: SavedPrompt[] = [];
     for (const [id, prompt] of this.prompts) {
@@ -485,7 +441,7 @@ export class SavedPromptsService {
   private require(id: string): SavedPrompt {
     const prompt = this.prompts.get(id);
     if (!prompt) {
-      throw new SavedPromptError(404, "SAVED_PROMPT_NOT_FOUND", `No saved prompt with id ${excerpt(id)}.`);
+      throw new SavedPromptError(404, "SAVED_PROMPT_NOT_FOUND", `No saved prompt with id ${excerpt(id, 200)}.`);
     }
     return prompt;
   }
@@ -604,9 +560,69 @@ export class SavedPromptsService {
     this.writes = this.writes.then(write, write);
     return this.writes;
   }
+}
 
-  private timestamp(): string {
-    return new Date().toISOString();
+interface ProjectDirectoryCheck {
+  workspacesDir: string;
+  fsRoot: string;
+  /** What the project scopes, as the refusals name it. */
+  owner: "prompt" | "secret";
+  /** The most characters of the value a refusal quotes. */
+  quoteMax: number;
+  refuse: (message: string) => Error;
+}
+
+/**
+ * The stored form of a project path that scopes a saved prompt or a secret, validated the way
+ * `POST /api/projects/recent` validates its path: exactly
+ * `<workspacesDir>/<workspace>/<project>` (both names through `isValidName`), realpath'd inside
+ * the sandbox root, an existing directory. Answered spelled the way `ProjectSummary.path` is — the
+ * raw join, symlinks NOT resolved, no trailing slash — never the realpath.
+ */
+export async function resolveProjectDirectory(value: unknown, check: ProjectDirectoryCheck): Promise<string> {
+  if (typeof value !== "string" || !isAbsolute(value)) {
+    throw check.refuse(`projectPath must be an absolute project directory, or null for a global ${check.owner}.`);
+  }
+  const shown = excerpt(value, check.quoteMax);
+  const described = describeProjectPath(check.workspacesDir, value);
+  if (!described) {
+    throw check.refuse(`projectPath must be a project directory, <workspaces>/<workspace>/<project>: ${shown}`);
+  }
+  const path = join(check.workspacesDir, described.workspace, described.name);
+  try {
+    await assertInsideFsRoot(check.fsRoot, path);
+  } catch {
+    throw check.refuse(`projectPath is outside the sandbox: ${shown}`);
+  }
+  // Missing or unreadable: not a project.
+  const isDirectory = await stat(path).then((stats) => stats.isDirectory(), () => false);
+  if (!isDirectory) {
+    throw check.refuse(`projectPath is not an existing directory: ${shown}`);
+  }
+  return path;
+}
+
+/**
+ * The repo identity that shares a project's saved prompts and secrets with its other checkouts.
+ * Local Git config only: no network access, and no remote credentials leave this function. Only a
+ * project that IS its repository's top level (realpath'd, so a symlinked spelling still counts)
+ * has a key: git searches upward, and a plain folder inside some other repository must not take
+ * that repository's origin and share what is its own — it keeps folder scope.
+ */
+export async function repositoryKey(
+  git: Pick<GitService, "remoteUrl" | "topLevel">,
+  project: string | null
+): Promise<string | null> {
+  if (project === null) return null;
+  try {
+    const top = await git.topLevel(project);
+    if (top === null) return null;
+    const [topReal, projectReal] = await Promise.all([realpath(top), realpath(project)]);
+    if (topReal !== projectReal) return null;
+    const remote = await git.remoteUrl(project);
+    return remote === null ? null : repoKeyOf(remote);
+  } catch {
+    return null;
   }
 }
 
@@ -649,20 +665,13 @@ function pinRefused(): SavedPromptError {
 }
 
 /**
- * The workflows that reference `promptId`, as list rows carry them: every agent block whose prompt
- * is `{kind: "saved", promptId}` (a disabled block too — it is still part of the definition), each
- * workflow once, in the store's order, from the workflow store's reference index (Task 10's rule,
- * `savedPromptIdOfNode`). A referenced prompt is live workflow code (unified MCP design 2026-10-15
- * §4.1): the list rows carry it as `usedByWorkflows`, and an agent's edit of it is a `workflows`
- * approval card naming them (the agent tools read the index themselves, and fail closed when it
- * cannot tell; a list row only names what it knows).
+ * The workflows whose agent blocks use a prompt (disabled blocks too), each once, in the store's
+ * order, as list rows name them (`usedByWorkflows`). An agent's edit of a used prompt needs a
+ * `workflows` approval card; the agent tools read the index themselves and fail closed when it
+ * cannot tell.
  */
-function savedPromptWorkflowUses(
-  index: Pick<WorkflowReferenceIndex, "promptUses">,
-  promptId: string,
-  workspacesDir?: string
-): SavedPromptWorkflowUse[] {
-  return index.promptUses(promptId).workflows.map((use) => {
+function savedPromptWorkflowUses(uses: PromptUsesAnswer["workflows"], workspacesDir?: string): SavedPromptWorkflowUse[] {
+  return uses.map((use) => {
     const workspace = workflowWorkspace(use.project, workspacesDir);
     return { workflowId: use.workflowId, name: use.name, ...(workspace ? { workspace } : {}) };
   });
@@ -676,7 +685,6 @@ function workflowWorkspace(project: Workflow["project"] | undefined, workspacesD
   return null;
 }
 
-/** A prompt as a list row: `usedByWorkflows` from `uses`, never a stored value; absent when none. */
 /** A prompt's workflow uses for a list row: the uses, and whether the index could tell at all. */
 type UsesLookup = (promptId: string) => { workflows: SavedPromptWorkflowUse[]; unknown: boolean };
 
@@ -717,7 +725,10 @@ export function registerSavedPromptRoutes(app: FastifyInstance, deps: SavedPromp
     const index = deps.workflowReferences?.();
     const workspacesDir = deps.workspacesDir?.();
     return index
-      ? (promptId) => ({ workflows: savedPromptWorkflowUses(index, promptId, workspacesDir), unknown: index.promptUses(promptId).unknownReason !== undefined })
+      ? (promptId) => {
+          const answer = index.promptUses(promptId);
+          return { workflows: savedPromptWorkflowUses(answer.workflows, workspacesDir), unknown: answer.unknownReason !== undefined };
+        }
       : NO_USES;
   };
 
@@ -744,7 +755,7 @@ export function registerSavedPromptRoutes(app: FastifyInstance, deps: SavedPromp
     async (request, reply): Promise<GetSavedPromptResponse | void> => {
       const prompt = service.get(request.params.id);
       if (!prompt) {
-        return savedPromptError(reply, new SavedPromptError(404, "SAVED_PROMPT_NOT_FOUND", `No saved prompt with id ${excerpt(request.params.id)}.`));
+        return savedPromptError(reply, new SavedPromptError(404, "SAVED_PROMPT_NOT_FOUND", `No saved prompt with id ${excerpt(request.params.id, 200)}.`));
       }
       return listRow(prompt, uses());
     }
@@ -768,7 +779,7 @@ export function registerSavedPromptRoutes(app: FastifyInstance, deps: SavedPromp
     if (!Array.isArray(expected) || !expected.every((entry) => typeof entry === "string")) {
       throw invalid("expectWorkflowUses must be a list of workflow ids.");
     }
-    const wanted = usesKey(expected);
+    const wanted = callersKey(expected);
     return () => {
       const index = deps.workflowReferences?.();
       // A precondition with no index to check it against cannot hold: refused, never read as "no uses".
@@ -779,7 +790,7 @@ export function registerSavedPromptRoutes(app: FastifyInstance, deps: SavedPromp
       if (now.unknownReason) {
         throw new SavedPromptError(409, SAVED_PROMPT_WORKFLOW_USES_CHANGED, `Orquester cannot tell which workflows use this prompt (${now.unknownReason}); nothing was saved.`);
       }
-      if (usesKey(now.workflows.map((use) => use.workflowId)) !== wanted) {
+      if (callersKey(now.workflows.map((use) => use.workflowId)) !== wanted) {
         throw new SavedPromptError(409, SAVED_PROMPT_WORKFLOW_USES_CHANGED, "The workflows that use this prompt changed since it was read; nothing was saved. Read it again.");
       }
     };
@@ -791,7 +802,7 @@ export function registerSavedPromptRoutes(app: FastifyInstance, deps: SavedPromp
       try {
         // The precondition is not a field of the prompt: taken off the patch (a non-object body is the service's to refuse).
         const body: unknown = request.body;
-        const record = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+        const record = asRecord(body);
         const { expectWorkflowUses, ...patch } = record ?? {};
         const precondition = usesPrecondition(request.params.id, expectWorkflowUses);
         const fields = (record ? patch : body) as UpdateSavedPromptRequest;
@@ -848,17 +859,12 @@ function invalidProject(message: string): SavedPromptError {
   return new SavedPromptError(400, "INVALID_PROJECT_PATH", message);
 }
 
-/** A user-supplied string quoted in an error message, bounded. */
-function excerpt(value: string, max = 200): string {
-  return value.length > max ? `${value.slice(0, max)}…` : value;
-}
-
 /** The request body as a field bag. Every field is checked at runtime: it is JSON off the wire. */
 function fieldsOf(input: unknown): Record<string, unknown> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+  if (!isRecord(input)) {
     throw invalid("The request body must be a JSON object.");
   }
-  return input as Record<string, unknown>;
+  return input;
 }
 
 function normalizeTitle(value: unknown): string {
@@ -955,15 +961,4 @@ function sameContent(a: SavedPrompt, b: SavedPrompt): boolean {
     a.tags.length === b.tags.length &&
     a.tags.every((tag, index) => tag === b.tags[index])
   );
-}
-
-/** A set of workflow ids as one comparable string. */
-function usesKey(ids: readonly string[]): string {
-  return [...new Set(ids)].sort().join(",");
-}
-
-/** `path` is `root` or below it. */
-function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || !(rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel));
 }

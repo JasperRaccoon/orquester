@@ -1,5 +1,5 @@
 /**
- * Refresh scheduling with the real pieces (spec 2026-10-19 boxes §7): the session router's
+ * Refresh scheduling with the real pieces: the session router's
  * host-local account set, `AgentAccountsService`'s single refresher (fetch mocked), and the broker
  * over real files.
  */
@@ -43,11 +43,12 @@ function ptyRow(id: string, projectPath: string, accountId: string, status: Sess
 }
 
 /** A router over a PTY backend that only lists rows, and a real chat backend. */
-function router(ptyRows: SessionSummary[] = []) {
+function router(ptyRows: SessionSummary[] = [], unclaimed: string[] = []) {
   const pty = {
     lifecycle: new EventEmitter(),
     list: () => ptyRows.map((row) => ({ ...row })),
-    liveAccountIds: () => new Set(ptyRows.filter((r) => r.status === "running" && r.accountId).map((r) => r.accountId as string))
+    liveAccountIds: () => new Set(ptyRows.filter((r) => r.status === "running" && r.accountId).map((r) => r.accountId as string)),
+    unclaimedAccountIds: () => new Set(unclaimed)
   } as unknown as ISessionManager;
   const chat = new ChatSessionManager({ requestPersist: () => undefined });
   const sessions = new ChatAwareSessionManager(pty, chat, {
@@ -77,6 +78,11 @@ test("hostLocalAccountIds leaves out box-project sessions; liveAccountIds still 
     ["acc-chat-box", "acc-chat-host", "acc-pty-box", "acc-pty-host"],
     "account removal and the orphan-home sweep still see box sessions"
   );
+});
+
+test("the account of a terminal that lost its tab is host-local, so the daemon does not refresh it", () => {
+  const { sessions } = router([ptyRow("pty-host", HOST_PROJECT, "acc-pty-host")], ["acc-unclaimed"]);
+  assert.deepEqual([...sessions.hostLocalAccountIds()].sort(), ["acc-pty-host", "acc-unclaimed"]);
 });
 
 async function service(t: TestContext, now: number, fetchImpl: typeof fetch) {

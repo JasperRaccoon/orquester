@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/coalesce.ts
 //!
-//! `tool.updated` coalescing and the two snapshot-time drops (spec §5.6).
+//! `tool.updated` coalescing and the two snapshot-time drops.
 //!
 //! Coalescing: `item.updated` coalesces to the latest per stable tool-call id **within the same turn** inside a 50 ms window, capped at
 //! 512 pending rows; a call with no stable id passes through unchanged (labels are not unique under parallel tool use), and any
@@ -12,7 +12,7 @@
 //!
 //! Rows are `Rc`: TS's "returned by reference" is the same `Rc` (or `Cow::Borrowed` for an event).
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    DomainEvent, DomainEventBody, ThreadActivityAppendedPayload, ThreadActivityItem, slim_activity_payload,
+    DomainEvent, DomainEventBody, ThreadActivityAppendedPayload, ThreadActivityItem, as_trimmed_string, slim_activity_payload,
 };
 use rt::json::record;
 use rt::{re, str16};
@@ -21,20 +21,20 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// §5.6: the coalescing window.
+/// The coalescing window.
 pub const COALESCE_WINDOW_MS: i64 = 50;
-/// §5.6: past this many pending rows the window is closed early.
+/// Past this many pending rows the window is closed early.
 pub const MAX_PENDING_UPDATES: usize = 512;
 
-fn as_trimmed_string(value: Option<&Value>) -> Option<&str> {
-    Some(str16::trim(value?.as_str()?)).filter(|trimmed| !trimmed.is_empty())
-}
-
 /// The stable tool-call identity a coalescing run keys on. Only a real id counts: labels are not unique when tools execute in parallel, so
-/// an anonymous call must pass through rather than swallow its siblings.
-fn stable_tool_call_id(activity: &ThreadActivityItem) -> Option<&str> {
-    let payload = record(Some(&activity.payload))?;
-    as_trimmed_string(payload.get("toolUseId")).or_else(|| as_trimmed_string(record(payload.get("data"))?.get("toolUseId")))
+/// an anonymous call must pass through rather than swallow its siblings. It takes the activity's payload.
+pub fn stable_tool_call_id(payload: &Value) -> Option<&str> {
+    let payload = record(Some(payload))?;
+    let nested = record(payload.get("data"));
+    as_trimmed_string(payload.get("toolUseId"))
+        .or_else(|| as_trimmed_string(payload.get("toolCallId")))
+        .or_else(|| as_trimmed_string(nested?.get("toolUseId")))
+        .or_else(|| as_trimmed_string(nested?.get("toolCallId")))
 }
 
 fn coalesce_key(activity: &ThreadActivityItem, identity: &str) -> String {
@@ -48,7 +48,7 @@ pub fn coalesce_tool_updates(activities: &[Rc<ThreadActivityItem>]) -> Vec<Rc<Th
     let mut latest = Vec::new();
     for activity in activities.iter().rev() {
         // An older row of a call already kept.
-        if stable_tool_call_id(activity).is_some_and(|identity| !seen.insert(coalesce_key(activity, identity))) {
+        if stable_tool_call_id(&activity.payload).is_some_and(|identity| !seen.insert(coalesce_key(activity, identity))) {
             continue;
         }
         latest.push(activity.clone());
@@ -57,7 +57,7 @@ pub fn coalesce_tool_updates(activities: &[Rc<ThreadActivityItem>]) -> Vec<Rc<Th
     latest
 }
 
-// --- Snapshot-time drops (§5.6) ---
+// --- Snapshot-time drops ---
 
 /// Matches the validity rule the client's context meter uses: rows without a finite, non-negative `usedTokens` are skipped during its
 /// backward walk, so they must not shadow an earlier resolvable row here.
@@ -90,14 +90,14 @@ fn drop_stale_context_window_activities(activities: Vec<Rc<ThreadActivityItem>>)
         .collect()
 }
 
-/// Identity used to retain only the newest lifecycle row for each call: the stable `toolUseId`, then the nested one, and finally the
+/// Identity used to retain only the newest lifecycle row for each call: the stable tool-call id, and else the
 /// itemType/label/detail triple. Rows with no identity are left untouched.
 ///
 /// The label normalisation mirrors the clients' `normalizeCompactToolLabel`: a completion's title may gain a trailing
 /// "complete"/"completed" the in-flight updates lack.
 fn tool_lifecycle_identity(activity: &ThreadActivityItem) -> Option<String> {
     let payload = record(Some(&activity.payload))?;
-    if let Some(tool_use_id) = stable_tool_call_id(activity) {
+    if let Some(tool_use_id) = stable_tool_call_id(&activity.payload) {
         return Some(format!("id:{tool_use_id}"));
     }
     let item_type = as_trimmed_string(payload.get("itemType")).unwrap_or("");
@@ -144,7 +144,7 @@ fn drop_superseded_tool_updated_activities(activities: &[Rc<ThreadActivityItem>]
         .collect()
 }
 
-/// §5.6 slimming for one activity row, on the way OUT. The full payload stays on disk; `GET …/items/:itemId` is the one read that serves
+/// Slimming for one activity row, on the way OUT. The full payload stays on disk; `GET …/items/:itemId` is the one read that serves
 /// it unslimmed. A row that is already small (`tool.updated` was slimmed at write time) keeps its `Rc`.
 fn slim_activity(activity: &Rc<ThreadActivityItem>) -> Rc<ThreadActivityItem> {
     match slim_activity_payload(&activity.payload) {
@@ -166,9 +166,9 @@ fn slim_activity(activity: &Rc<ThreadActivityItem>) -> Rc<ThreadActivityItem> {
     }
 }
 
-/// §5.6 slimming for a whole domain event, on the way out. Anything that is not an activity row, and a row that is already small, is
+/// Slimming for a whole domain event, on the way out. Anything that is not an activity row, and a row that is already small, is
 /// `Cow::Borrowed`. The live stream, a replay and the snapshot all need it: without it the per-stream byte budget is charged the full
-/// persisted payload, and `payload.truncated` never reaches the UI (R5 #1).
+/// persisted payload, and `payload.truncated` never reaches the UI.
 pub fn slim_activity_event(event: &DomainEvent) -> Cow<'_, DomainEvent> {
     let DomainEventBody::ThreadActivityAppended(payload) = &event.body else {
         return Cow::Borrowed(event);
@@ -180,7 +180,7 @@ pub fn slim_activity_event(event: &DomainEvent) -> Cow<'_, DomainEvent> {
     Cow::Owned(DomainEvent::new(event.base.clone(), ThreadActivityAppendedPayload { activity: slimmed, origin: payload.origin.clone() }))
 }
 
-/// The §5.6 read projection: the two snapshot-time drops, then slimming. Slimming is last because the drops match on `toolUseId`,
+/// The read projection: the two snapshot-time drops, then slimming. Slimming is last because the drops match on `toolUseId`,
 /// `itemType`, `title` and `detail`, and slimming can elide a `detail`. A row that needed no slimming keeps its `Rc`.
 pub fn project_snapshot_activities(activities: &[Rc<ThreadActivityItem>]) -> Vec<Rc<ThreadActivityItem>> {
     drop_stale_context_window_activities(drop_superseded_tool_updated_activities(activities)).iter().map(slim_activity).collect()

@@ -19,8 +19,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 mod reader;
-pub use reader::{RandomAccessReader, ReadStream};
-use reader::{BufferReader, FileReader, Shared, counted, holding};
+pub use reader::ReadStream;
+use reader::{BufferReader, FileReader, RandomAccessReader, counted};
 
 /// `yauzl.Options`; `lazyEntries` is always true.
 #[derive(Clone, Copy, Debug)]
@@ -80,14 +80,6 @@ pub struct Entry {
     pub file_comment: String,
 }
 
-/// Which clock a zip's DOS time is on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Timezone {
-    #[default]
-    Local,
-    Utc,
-}
-
 impl Entry {
     pub fn is_encrypted(&self) -> bool {
         self.general_purpose_bit_flag & 0x1 != 0
@@ -95,47 +87,6 @@ impl Entry {
     pub fn is_compressed(&self) -> bool {
         self.compression_method == 8
     }
-    /// Not encrypted, and stored or deflated.
-    pub fn can_decode_file_data(&self) -> bool {
-        !self.is_encrypted() && matches!(self.compression_method, 0 | 8)
-    }
-    /// `getLastModDate()`, in ms since the epoch: the UT or NTFS extra field, else the DOS time in local time.
-    pub fn get_last_mod_date(&self) -> f64 {
-        for field in &self.extra_fields {
-            let data = &field.data;
-            if field.id == 0x5455 {
-                if data.len() >= 5 && data[0] & 1 != 0 {
-                    return u32_le(data, 1) as i32 as f64 * 1000.0;
-                }
-            } else if field.id == 0x000a && data.len() == 32 && u16_le(data, 4) == 1 && u16_le(data, 6) == 24 {
-                let ticks = u32_le(data, 8) as f64 + 4294967296.0 * (u32_le(data, 12) as i32 as f64);
-                return (ticks / 10000.0 - 11644473600000.0).trunc();
-            }
-        }
-        self.get_last_mod_dos_date(Timezone::Local)
-    }
-    /// `getLastModDate({ forceDosFormat: true, timezone })`.
-    pub fn get_last_mod_dos_date(&self, timezone: Timezone) -> f64 {
-        dos_date_time_to_date(self.last_mod_file_date, self.last_mod_file_time, timezone)
-    }
-}
-
-/// A local file header, as `read_local_file_header` finds it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LocalFileHeader {
-    pub file_data_start: u64,
-    pub version_needed_to_extract: u16,
-    pub general_purpose_bit_flag: u16,
-    pub compression_method: u16,
-    pub last_mod_file_time: u16,
-    pub last_mod_file_date: u16,
-    pub crc32: u32,
-    pub compressed_size: u32,
-    pub uncompressed_size: u32,
-    pub file_name_length: u16,
-    pub extra_field_length: u16,
-    pub file_name: Bytes,
-    pub extra_field: Bytes,
 }
 
 /// `openReadStream`'s options.
@@ -157,7 +108,7 @@ pub struct ReadStreamOptions {
 #[derive(Clone)]
 pub struct ZipFile(Rc<Inner>);
 struct Inner {
-    reader: RefCell<Option<Rc<Shared>>>,
+    reader: RefCell<Option<Rc<dyn RandomAccessReader>>>,
     /// Still read from after `close()`, as yauzl does with a buffer.
     in_memory: bool,
     options: Options,
@@ -175,33 +126,18 @@ struct Inner {
 /// `openPromise(path, options)`.
 pub async fn open(path: &str, options: Options) -> Result<ZipFile> {
     let (reader, size) = FileReader::open(path).await?;
-    open_reader(Box::new(reader), size, options, false).await
-}
-/// `fromFdPromise(fd, options)`: the file is owned from here on. yauzl's own `autoClose` default here is off.
-pub async fn from_file(file: std::fs::File, options: Options) -> Result<ZipFile> {
-    let (reader, size) = FileReader::with_size(file)?;
-    open_reader(Box::new(reader), size, options, false).await
+    open_reader(Rc::new(reader), size, options, false).await
 }
 /// `fromBufferPromise(buffer, options)`.
 pub async fn from_buffer(buffer: impl Into<Bytes>, options: Options) -> Result<ZipFile> {
     let buffer = buffer.into();
     let size = buffer.len() as u64;
-    open_reader(Box::new(BufferReader(buffer)), size, Options { auto_close: false, ..options }, true).await
-}
-/// `fromRandomAccessReaderPromise(reader, totalSize, options)`.
-pub async fn from_random_access_reader(reader: impl RandomAccessReader + 'static, total_size: u64, options: Options) -> Result<ZipFile> {
-    if total_size > (1 << 53) - 1 {
-        return Err(Error::new(
-            "zip file too large. only file sizes up to 2^52 are supported due to JavaScript's Number type being an IEEE 754 double.",
-        ));
-    }
-    open_reader(Box::new(reader), total_size, options, false).await
+    open_reader(Rc::new(BufferReader(buffer)), size, Options { auto_close: false, ..options }, true).await
 }
 
-async fn open_reader(reader: Box<dyn RandomAccessReader>, total_size: u64, options: Options, in_memory: bool) -> Result<ZipFile> {
+async fn open_reader(reader: Rc<dyn RandomAccessReader>, total_size: u64, options: Options, in_memory: bool) -> Result<ZipFile> {
     const EOCDR: usize = 22;
     const ZIP64_LOCATOR: usize = 20;
-    let reader = Rc::new(Shared(reader));
     // The end record is searched backwards: its own variable-length comment comes after it.
     let size = total_size.min((ZIP64_LOCATOR + EOCDR + 0xffff) as u64);
     let buffer = read_exactly(&reader, total_size - size, size as usize).await?;
@@ -250,11 +186,11 @@ async fn open_reader(reader: Box<dyn RandomAccessReader>, total_size: u64, optio
 }
 
 /// `readAndAssertNoEof`.
-async fn read_exactly(reader: &Shared, position: u64, length: usize) -> Result<Bytes> {
+async fn read_exactly(reader: &Rc<dyn RandomAccessReader>, position: u64, length: usize) -> Result<Bytes> {
     if length == 0 {
         return Ok(Bytes::new());
     }
-    let read = reader.0.read(position, length).await?;
+    let read = reader.read(position, length).await?;
     if read.len() < length { Err(Error::new("unexpected EOF")) } else { Ok(read.slice(..length)) }
 }
 
@@ -287,7 +223,7 @@ impl ZipFile {
         }
     }
 
-    fn reader(&self) -> Result<Rc<Shared>> {
+    fn reader(&self) -> Result<Rc<dyn RandomAccessReader>> {
         let reader = self.0.reader.borrow().clone();
         reader.ok_or_else(|| rt_core::error::system_error(libc::EBADF, "read", None, None))
     }
@@ -459,23 +395,20 @@ impl ZipFile {
         } else {
             return Err(Error::new(format!("unsupported compression method: {}", entry.compression_method)));
         };
-        let (file_data_start, _) = self.local_header(entry).await?;
-        self.open_read_stream_low_level(file_data_start, entry.compressed_size, relative_start, relative_end, inflate, entry.uncompressed_size)
+        let file_data_start = self.file_data_start(entry).await?;
+        self.open_read_stream_low_level(file_data_start, relative_start, relative_end, inflate, entry.uncompressed_size)
     }
 
     /// `openReadStreamLowLevel`: no header is read and nothing is validated but the inflated size.
-    pub fn open_read_stream_low_level(
+    fn open_read_stream_low_level(
         &self,
         file_data_start: u64,
-        _compressed_size: u64,
         relative_start: u64,
         relative_end: u64,
         decompress: bool,
         uncompressed_size: u64,
     ) -> Result<ReadStream> {
-        let reader = self.reader()?;
-        let stored = reader.0.create_read_stream(file_data_start.saturating_add(relative_start), file_data_start.saturating_add(relative_end));
-        let stored = holding(reader, stored);
+        let stored = self.reader()?.create_read_stream(file_data_start.saturating_add(relative_start), file_data_start.saturating_add(relative_end));
         if !decompress {
             return Ok(stored);
         }
@@ -483,8 +416,8 @@ impl ZipFile {
         Ok(if self.0.options.validate_entry_sizes { counted(inflated, uncompressed_size) } else { inflated })
     }
 
-    /// Where the entry's data starts, and the 30 header bytes.
-    async fn local_header(&self, entry: &Entry) -> Result<(u64, Bytes)> {
+    /// Where the entry's data starts.
+    async fn file_data_start(&self, entry: &Entry) -> Result<u64> {
         let reader = self.reader()?;
         let at = entry.relative_offset_of_local_header;
         let b = read_exactly(&reader, at, 30).await?;
@@ -501,34 +434,7 @@ impl ZipFile {
                 number(self.0.file_size)
             )));
         }
-        Ok((start, b))
-    }
-
-    /// `readLocalFileHeader(entry, { minimal: true })`: where the entry's data starts.
-    pub async fn read_file_data_start(&self, entry: &Entry) -> Result<u64> {
-        Ok(self.local_header(entry).await?.0)
-    }
-    /// `readLocalFileHeader(entry)`.
-    pub async fn read_local_file_header(&self, entry: &Entry) -> Result<LocalFileHeader> {
-        let reader = self.reader()?;
-        let (file_data_start, b) = self.local_header(entry).await?;
-        let (name, extra) = (u16_le(&b, 26), u16_le(&b, 28));
-        let strings = read_exactly(&reader, entry.relative_offset_of_local_header + 30, usize::from(name) + usize::from(extra)).await?;
-        Ok(LocalFileHeader {
-            file_data_start,
-            version_needed_to_extract: u16_le(&b, 4),
-            general_purpose_bit_flag: u16_le(&b, 6),
-            compression_method: u16_le(&b, 8),
-            last_mod_file_time: u16_le(&b, 10),
-            last_mod_file_date: u16_le(&b, 12),
-            crc32: u32_le(&b, 14),
-            compressed_size: u32_le(&b, 18),
-            uncompressed_size: u32_le(&b, 22),
-            file_name_length: name,
-            extra_field_length: extra,
-            file_name: strings.slice(..usize::from(name)),
-            extra_field: strings.slice(usize::from(name)..),
-        })
+        Ok(start)
     }
 }
 
@@ -553,18 +459,6 @@ impl Drop for EachEntry {
         if self.zip.0.options.auto_close {
             self.zip.close();
         }
-    }
-}
-
-/// `dosDateTimeToDate(date, time, timezone)`, in ms since the epoch.
-pub fn dos_date_time_to_date(date: u16, time: u16, timezone: Timezone) -> f64 {
-    let (date, time) = (i64::from(date), i64::from(time));
-    let months = ((date >> 9 & 0x7f) + 1980) * 12 + (date >> 5 & 0xf) - 1;
-    let days = node_tz::days_from_civil(months / 12, months % 12 + 1, 1) + (date & 0x1f) - 1;
-    let ms = (((days * 24 + (time >> 11 & 0x1f)) * 60 + (time >> 5 & 0x3f)) * 60 + (time & 0x1f) * 2) * 1000;
-    match timezone {
-        Timezone::Local => node_tz::Zone::system().from_local_ms(ms) as f64,
-        Timezone::Utc => ms as f64,
     }
 }
 

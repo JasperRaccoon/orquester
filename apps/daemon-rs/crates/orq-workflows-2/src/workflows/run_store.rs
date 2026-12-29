@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/run-store.ts
 //!
-//! Runs on disk (spec §5.8):
+//! Runs on disk:
 //!
 //! ```text
 //! <runsDir>/<runId>/run.json                    the whole run (atomic rewrite, serialized per run)
@@ -123,7 +123,7 @@ pub fn persisted_run_to_wire(run: &PersistedRun) -> WorkflowRun {
 fn cut_store_keys(run: &mut Value) {
     cut_store_keys_of_blocks(run);
     let Value::Object(run) = run else { return };
-    for key in ["version", "depth", "seededOutputs", "fromNodeId", "subWorkflows", "parentAttempt", "gateNotices"] {
+    for key in ["version", "depth", "seededOutputs", "fromNodeId", "subWorkflows", "parentAttempt", "gateNotices", "secretExpressions"] {
         run.shift_remove(key);
     }
 }
@@ -578,8 +578,7 @@ impl FileRunStore {
     /// Reads one back; fails on a path outside the runs directory.
     pub async fn read_output_file(&self, path: &str) -> Result<Value> {
         let target = path::resolve(&[path]);
-        let relative = path::relative(&self.0.dir, &target);
-        if relative.is_empty() || relative.starts_with("../") || relative == ".." || path::is_absolute(&relative) {
+        if target == self.0.dir || !path::is_inside(&self.0.dir, &target) {
             return Err(Error::new("An output file lies inside the workflow runs directory"));
         }
         json::parse(&fs::read_file_to_string(&target).await?)
@@ -589,12 +588,6 @@ impl FileRunStore {
     pub async fn delete_for_workflow(&self, workflow_id: &str, keep: Option<&IndexSet<String>>) -> Result<()> {
         let runs = self.0.by_workflow.borrow().get(workflow_id).cloned().unwrap_or_default();
         self.delete_runs(runs.iter().map(|run| run.id.clone()).filter(|id| !keep.is_some_and(|keep| keep.contains(id))).collect()).await;
-        {
-            let mut by_workflow = self.0.by_workflow.borrow_mut();
-            if by_workflow.get(workflow_id).is_none_or(Vec::is_empty) {
-                by_workflow.shift_remove(workflow_id);
-            }
-        }
         self.0.persist_index().detach();
         Ok(())
     }

@@ -84,7 +84,6 @@ export interface LendWorld {
   refreshImpl: (agent: BoxAgentId, id: string) => Promise<AccountRefreshOutcome>;
   enabled: { value: boolean };
   published: { count: number };
-  warnings: string[];
   addAccount(agent: BoxLendAgent, id: string, label: string, expiresAt: number): void;
   hostPath(agent: BoxLendAgent, id: string): string;
   /** The login file on the "VM"; the host's are in memory, so one path means one file. */
@@ -144,7 +143,6 @@ export async function lendWorld(t: TestContext, box: Partial<StoredBox> = {}): P
     },
     enabled: { value: true },
     published: { count: 0 },
-    warnings: [],
     addAccount(agent, id, label, expiresAt) {
       accounts.push({ id, agent, label, needsReauth: false });
       files.texts.set(credentialPath(homePath(agent, id), agent), agent === "claude" ? claudeLogin(`${id}-access`, expiresAt) : codexLogin(`${id}-access`, expiresAt));
@@ -202,7 +200,7 @@ export async function lendWorld(t: TestContext, box: Partial<StoredBox> = {}): P
         world.published.count += 1;
       },
       now: () => Date.now(),
-      logger: { warn: (message: string) => void world.warnings.push(message) }
+      logger: { warn: () => undefined }
     });
     registry.setLendRuntime(service.runtimeOf);
     return service;

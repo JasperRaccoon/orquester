@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/http-routes.automation.test.ts
 //!
-//! The automation routes (spec 2026-11-10 §2.4, §3) on the real `create_server` with a real `DesktopManager`: a scripted tmux brings the host
+//! The automation routes on the real `create_server` with a real `DesktopManager`: a scripted tmux brings the host
 //! up at once (as the manager's own tests do) and a fake engine stands in for X. Handoff, the log, a kept screenshot's bytes and their auth.
 use crate::support::{LOCAL, REMOTE, call, resolved, send, server};
 use async_trait::async_trait;

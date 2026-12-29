@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/daemon-mcp.ts
 //!
-//! Daemon-pointing MCP servers (unified MCP design 2026-10-15 §12.1, D-12): every MCP server an agent CLI would load that reaches THIS
+//! Daemon-pointing MCP servers: every MCP server an agent CLI would load that reaches THIS
 //! daemon's full-trust `/mcp`, so Orquester can deny it inside the chats it launches (the manifest's `deny`) and the agent-profile panel can
 //! say "Disabled inside Orquester chats".
 //!
@@ -15,17 +15,14 @@
 //! A chat whose cwd is a subdirectory of its project loads the project-level configs of EVERY directory from the project root down to its
 //! cwd; each server names the directory whose config holds it (`project_path`).
 //!
-//! Codex loads a project-level `.codex/config.toml` only where it TRUSTS the directory (probed on 0.159.0): in a git repository, each
-//! directory from the repository root down to the cwd, a directory trusted when its own `[projects."<dir>"] trust_level` in that home's
-//! `config.toml` is `"trusted"`, else when the repository root's is (an explicit `"untrusted"` wins; keys match exactly); outside a
-//! repository, the cwd's directory alone, by its own entry. That is reported for display only (`loaded_by_homes`): a chat denies every Codex
-//! server found whatever the trust, because the Codex session sends a harmless disabled stub for one its config does not define. For the
+//! Codex loads a project-level `.codex/config.toml` only where it trusts the directory, but a chat denies every Codex server found whatever
+//! the trust: the Codex session sends a harmless disabled stub for one its config does not define (`adapters/codex/session_tools.rs`). For the
 //! same reason every ancestor of a scanned project is read for a `.codex/config.toml` too, up to the filesystem root (Codex starts at its
 //! project root, which may lie above an Orquester project).
 //!
-//! Homes: the daemon user's own (`home: "system"`) and **every managed account home** of the agent's family (`home: <account id>`; spec
-//! S11). A file already read through another home (an account's `config.toml` is a symlink to the system one) is read once, under the first
-//! home. Project-level files carry `home: "system"`.
+//! Homes: the daemon user's own (`home: "system"`) and **every managed account home** of the agent's family (`home: <account id>`).
+//! A file reached through several homes or projects (an account's `config.toml` is a symlink to the system one) is reported under each of
+//! them. Project-level files carry `home: "system"`.
 //!
 //! ## When a server is flagged (most specific reason wins)
 //! 1. `bearer`: one of its header values, environment values or arguments, or an environment variable it names for its bearer
@@ -45,7 +42,8 @@ use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, AgentProfileAgentId, AgentProfileErrorBody, AgentProfileErrorCode, AgentProfileErrorDetail,
-    DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckResponse, DaemonMcpServersResponse, DaemonPointingReason, DaemonPointingScope, DaemonPointingServer,
+    DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckResponse, DaemonMcpReplaced, DaemonMcpServersResponse, DaemonPointingReason, DaemonPointingScope, DaemonPointingServer,
+    MCP_ENV_REF_FIELDS, SESSION_TOOLS_SERVER_NAME,
 };
 use rt::console::Logger;
 use rt::fs::{lstat, read_file_to_string, readdir_types, realpath, stat};
@@ -100,8 +98,6 @@ pub struct McpCandidate {
     pub env_refs: Vec<String>,
 }
 
-/// The name Orquester's own in-chat server uses (`SESSION_TOOLS_SERVER_NAME`).
-const ORQUESTER_NAME: &str = "orquester";
 const MCP_PATH: &str = "/mcp";
 const CLAUDE_JSON: &str = ".claude.json";
 const OPENCODE_FILES: [&str; 3] = ["config.json", "opencode.json", "opencode.jsonc"];
@@ -234,7 +230,7 @@ pub fn pointing_reason(candidate: &McpCandidate, identity: &dyn DaemonMcpIdentit
             return Some(DaemonPointingReason::Url);
         }
     }
-    (candidate.name == ORQUESTER_NAME).then_some(DaemonPointingReason::Name)
+    (candidate.name == SESSION_TOOLS_SERVER_NAME).then_some(DaemonPointingReason::Name)
 }
 
 // --- Config shapes → candidates ---
@@ -263,7 +259,7 @@ fn toml_candidates(doc: &TomlTable) -> Vec<McpCandidate> {
     tables
         .map(|(name, definition)| {
             let values = ["http_headers", "headers", "env", "args", "command"];
-            candidate_of(name, |key| definition.get(key), &values, &["bearer_token_env_var", "env_http_headers", "env_vars"])
+            candidate_of(name, |key| definition.get(key), &values, &MCP_ENV_REF_FIELDS)
         })
         .collect()
 }
@@ -303,13 +299,11 @@ struct ScanTarget {
     local: Option<LocalScope>,
     /// Every home of `agent` loads this file ([`DaemonPointingServer::all_homes`]).
     all_homes: bool,
-    /// A Codex project-level file: the cwd of the chat it is read for (its trust decides who loads it).
-    codex_cwd: Option<String>,
 }
 impl ScanTarget {
     fn user(agent: AgentProfileAgentId, home: &str, path: String, shape: FileShape) -> Self {
         let scope = DaemonPointingScope::User;
-        Self { agent, home: home.to_owned(), scope, project_path: None, path, shape, local: None, all_homes: false, codex_cwd: None }
+        Self { agent, home: home.to_owned(), scope, project_path: None, path, shape, local: None, all_homes: false }
     }
     fn project(agent: AgentProfileAgentId, project: &str, path: String, shape: FileShape) -> Self {
         Self { scope: DaemonPointingScope::Project, project_path: Some(project.to_owned()), ..Self::user(agent, SYSTEM_HOME, path, shape) }
@@ -329,17 +323,6 @@ struct FoundCandidate {
 fn not_contained(message: &str) -> rt::Error {
     AgentProfileError::new(400, AgentProfileErrorCode::PathNotContained, message).into()
 }
-
-/// One Codex home's project trust table (`[projects."<dir>"] trust_level`).
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub struct CodexHomeTrust {
-    /// `"system"` or a managed account id.
-    pub home: String,
-    /// Directory → trust level, as written and by real path.
-    pub levels: IndexMap<String, String>,
-}
-/// Each Codex home's trust table.
-pub type CodexTrust = Vec<CodexHomeTrust>;
 
 /// [`DaemonMcpDetector::detect`]'s options.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -384,24 +367,24 @@ impl DaemonMcpDetector {
             // A project reached through a symlink: Codex may resolve its layers from the LINK's path, so that path's ancestors are read too.
             lexical = Some(resolve(&[project_path])).filter(|path| *path != project);
         }
-        let chat_cwd = cwd.and(dirs.as_ref().and_then(|dirs| dirs.last().cloned()));
-        let targets = self.targets(dirs, chat_cwd, lexical).await;
-        let codex_trust = if targets.iter().any(|target| target.codex_cwd.is_some()) { self.codex_trust().await } else { Vec::new() };
-        let mut git_roots: IndexMap<String, Option<String>> = IndexMap::new();
-        let mut seen_files = IndexSet::new();
+        let targets = self.targets(dirs, lexical).await;
+        let mut texts: IndexMap<String, Option<String>> = IndexMap::new();
+        let mut unparsable = IndexSet::new();
         let mut out: Vec<DaemonPointingServer> = Vec::new();
         // Where each server already found is in `out`.
         let mut seen: IndexMap<(AgentProfileAgentId, String, DaemonPointingScope, String, String), usize> = IndexMap::new();
         for target in &targets {
             let real = realpath_or(&target.path).await;
-            if !seen_files.insert((target.agent, target.shape, real.clone())) {
-                continue;
+            if !texts.contains_key(&real) {
+                texts.insert(real.clone(), read_config(&real).await);
             }
-            let Some(text) = read_config(&real).await else { continue };
-            let found = match candidates_of(target, &text).await {
+            let Some(Some(text)) = texts.get(&real) else { continue };
+            let found = match candidates_of(target, text).await {
                 Ok(found) => found,
                 Err(error) => {
-                    if let Some(logger) = &self.sources.logger {
+                    if unparsable.insert((target.agent, target.shape, real))
+                        && let Some(logger) = &self.sources.logger
+                    {
                         logger.warn(&format!("daemon-pointing MCP scan: {} could not be parsed ({}); skipped.", target.path, error.name()));
                     }
                     continue;
@@ -424,20 +407,6 @@ impl DaemonMcpDetector {
                     continue;
                 }
                 seen.insert(key, out.len());
-                let mut loaded_by_homes = None;
-                if let (Some(codex_cwd), Some(dir)) = (&target.codex_cwd, &target.project_path) {
-                    // Codex matches its trust keys against real paths.
-                    let cwd = realpath_or(codex_cwd).await;
-                    let git_root = match git_roots.get(&cwd) {
-                        Some(root) => root.clone(),
-                        None => {
-                            let root = git_root_of(&cwd).await;
-                            git_roots.insert(cwd.clone(), root.clone());
-                            root
-                        }
-                    };
-                    loaded_by_homes = Some(codex_loading_homes(&realpath_or(dir).await, &cwd, git_root.as_deref(), &codex_trust));
-                }
                 out.push(DaemonPointingServer {
                     agent: target.agent,
                     home: target.home.clone(),
@@ -446,7 +415,6 @@ impl DaemonMcpDetector {
                     name: candidate.name,
                     reason,
                     all_homes: target.all_homes.then_some(true),
-                    loaded_by_homes,
                 });
             }
         }
@@ -470,30 +438,7 @@ impl DaemonMcpDetector {
         (self.sources.account_homes)(agent).await.unwrap_or_default()
     }
 
-    /// The trust table of every Codex home (system and managed accounts); an unreadable one trusts nothing.
-    async fn codex_trust(&self) -> CodexTrust {
-        let accounts = self.accounts(AgentProfileAgentId::Codex).await;
-        let system = DaemonMcpAccountHome { id: SYSTEM_HOME.to_owned(), home: self.sources.homes.codex_home.clone() };
-        let mut out = Vec::new();
-        for DaemonMcpAccountHome { id, home } in std::iter::once(system).chain(accounts) {
-            let mut levels: IndexMap<String, String> = IndexMap::new();
-            let text = read_config(&realpath_or(&join(&[&home, "config.toml"])).await).await;
-            let doc = text.and_then(|text| parse_toml(&text).ok());
-            if let Some(TomlValue::Table(projects)) = doc.as_ref().and_then(|doc| doc.get("projects")) {
-                for (dir, entry) in projects.iter() {
-                    let Some(level) = entry.get("trust_level").and_then(|level| level.as_str()) else { continue };
-                    // As written, and as its real path: a key spelled through a symlink still counts (at worst a server is denied that Codex
-                    // would not load: the thread fails closed, never open).
-                    levels.insert(dir.clone(), level.to_owned());
-                    levels.entry(realpath_or(dir).await).or_insert_with(|| level.to_owned());
-                }
-            }
-            out.push(CodexHomeTrust { home: id, levels });
-        }
-        out
-    }
-
-    async fn targets(&self, dirs: Option<Vec<String>>, cwd: Option<String>, lexical: Option<String>) -> Vec<ScanTarget> {
+    async fn targets(&self, dirs: Option<Vec<String>>, lexical: Option<String>) -> Vec<ScanTarget> {
         use AgentProfileAgentId::{Claude, Codex, Grok, Opencode};
         let homes = &self.sources.homes;
         let local = Some(dirs.as_ref().map_or(LocalScope::All, |dirs| LocalScope::Only(Rc::new(dirs.iter().cloned().collect()))));
@@ -541,11 +486,7 @@ impl DaemonMcpDetector {
                 dir = parent;
             }
         }
-        // A project root read on its own (no chat cwd) is its own cwd.
-        let codex = |dir: &str| ScanTarget {
-            codex_cwd: Some(cwd.as_deref().unwrap_or(dir).to_owned()),
-            ..ScanTarget::project(Codex, dir, join(&[dir, ".codex", "config.toml"]), FileShape::Toml)
-        };
+        let codex = |dir: &str| ScanTarget::project(Codex, dir, join(&[dir, ".codex", "config.toml"]), FileShape::Toml);
         targets.extend(ancestors.iter().map(|dir| codex(dir)));
         for project in &projects {
             targets.push(ScanTarget::project(Claude, project, join(&[project, ".mcp.json"]), FileShape::McpJson));
@@ -576,22 +517,6 @@ async fn config_dirs(project: &str, cwd: Option<&str>) -> rt::Result<Vec<String>
         dirs.push(dir.clone());
     }
     Ok(dirs)
-}
-
-/// The git repository `cwd` is in, as Codex finds it (display only: `loaded_by_homes`).
-async fn git_root_of(cwd: &str) -> Option<String> {
-    let mut dir = cwd.to_owned();
-    loop {
-        if lstat(&join(&[&dir, ".git"])).await.is_ok() {
-            return Some(dir);
-        }
-        // Not here: one level up.
-        let parent = dirname(&dir).to_string();
-        if parent == dir {
-            return None;
-        }
-        dir = parent;
-    }
 }
 
 async fn candidates_of(target: &ScanTarget, text: &str) -> rt::Result<Vec<FoundCandidate>> {
@@ -645,21 +570,6 @@ async fn realpath_or(path: &str) -> String {
     realpath(path).await.unwrap_or_else(|_| path.to_owned())
 }
 
-/// The Codex homes that load the project-level `.codex/config.toml` in `dir` for a chat in `cwd` (see the module header): `dir` is one of the
-/// layers Codex reads there, and that home trusts it.
-pub fn codex_loading_homes(dir: &str, cwd: &str, git_root: Option<&str>, trust: &[CodexHomeTrust]) -> Vec<String> {
-    let within = |path: &str, root: &str| path == root || path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'));
-    let layer = git_root.map_or(dir == cwd, |root| within(dir, root) && within(cwd, dir));
-    if !layer {
-        return Vec::new();
-    }
-    let trusts = |home: &&CodexHomeTrust| {
-        let level = home.levels.get(dir).or_else(|| home.levels.get(git_root?));
-        level.is_some_and(|level| level == "trusted")
-    };
-    trust.iter().filter(trusts).map(|home| home.home.clone()).collect()
-}
-
 /// Every `<root>/<workspace>/<project>` directory (hidden names skipped). A PROJECT that is a symlink to a directory is listed too (one
 /// level, the project's own link, never a workspace's) by the path of its link: its chats load its configs through it. A deliberate exception
 /// to realpath containment, for this detection read only (`session-tools/README.md`). Never fails: an unreadable directory is empty.
@@ -684,8 +594,8 @@ pub async fn list_project_dirs(workspaces_root: &str) -> Vec<String> {
     out
 }
 
-/// The current definition of an MCP item (agent, item id), as a candidate (real values, daemon-side only).
-pub type CurrentMcpCandidate = Rc<dyn Fn(AgentProfileAgentId, String) -> LocalBoxFuture<'static, rt::Result<Option<McpCandidate>>>>;
+/// The current definition of an MCP item (agent, item id) without its replaced parts, as a candidate (real values, daemon-side only).
+pub type CurrentMcpCandidate = Rc<dyn Fn(AgentProfileAgentId, String, DaemonMcpReplaced) -> LocalBoxFuture<'static, rt::Result<Option<McpCandidate>>>>;
 
 rt::string_enum! {
     /// TS `mode: "local" | "remote"`: the transport the routes are registered on.
@@ -722,6 +632,31 @@ pub fn register_daemon_mcp_servers_routes(app: &Fastify, deps: DaemonMcpServersR
 const CHECK_VALUES_MAX: usize = 2_000;
 const CHECK_VALUE_MAX_CHARS: usize = 64 * 1024;
 
+/// A list of strings within the check's limits; an absent one is empty.
+fn check_list(value: Option<&Value>) -> Option<Vec<String>> {
+    match value {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(entries)) if entries.len() <= CHECK_VALUES_MAX => {
+            entries.iter().map(|entry| entry.as_str().filter(|text| str16::len(text) <= CHECK_VALUE_MAX_CHARS).map(str::to_owned)).collect()
+        }
+        Some(_) => None,
+    }
+}
+
+/// A check's `replaced`, or `None` when it is malformed.
+fn parse_replaced(value: Option<&Value>) -> Option<DaemonMcpReplaced> {
+    let Some(value) = value.filter(|value| !value.is_null()) else { return Some(DaemonMcpReplaced::default()) };
+    let parts = value.as_object()?;
+    let is_true = |part: &str| parts.get(part) == Some(&Value::Bool(true));
+    Some(DaemonMcpReplaced {
+        env: check_list(parts.get("env"))?,
+        headers: check_list(parts.get("headers"))?,
+        advanced: check_list(parts.get("advanced"))?,
+        args: is_true("args"),
+        command: is_true("command"),
+    })
+}
+
 fn refuse(reply: &Reply, status: i64, code: AgentProfileErrorCode, message: &str) -> rt::Result<Payload> {
     reply.code(status).send_json(&AgentProfileErrorBody { error: AgentProfileErrorDetail { code, message: message.to_owned() } })
 }
@@ -751,7 +686,7 @@ async fn check_candidate(deps: &DaemonMcpServersRoutesDeps, request: &Request, r
     let bad = |message: &str| refuse(reply, 400, AgentProfileErrorCode::InvalidRequest, message);
     let text = |name: &str| body.get(name).and_then(Value::as_str);
     let (Some(agent), Some(name)) = (text("agent").and_then(AgentProfileAgentId::from_name), text("name")) else {
-        return bad("Expected {agent, name, url?, values?, id?}.");
+        return bad("Expected {agent, name, url?, values?, envRefs?, id?}.");
     };
     if body.get("url").is_some_and(|url| !url.is_string()) {
         return bad("url must be a string.");
@@ -759,22 +694,19 @@ async fn check_candidate(deps: &DaemonMcpServersRoutesDeps, request: &Request, r
     if body.get("id").is_some_and(|id| !id.is_string()) {
         return bad("id must be a string.");
     }
-    let values: Option<Vec<String>> = match body.get("values") {
-        None | Some(Value::Null) => Some(Vec::new()),
-        Some(Value::Array(values)) if values.len() <= CHECK_VALUES_MAX => {
-            values.iter().map(|value| value.as_str().filter(|text| str16::len(text) <= CHECK_VALUE_MAX_CHARS).map(str::to_owned)).collect()
-        }
-        Some(_) => None,
-    };
-    let Some(values) = values else { return bad("values must be a list of strings.") };
+    let Some(values) = check_list(body.get("values")) else { return bad("values must be a list of strings.") };
+    let Some(env_refs) = check_list(body.get("envRefs")) else { return bad("envRefs must be a list of strings.") };
+    let Some(replaced) = parse_replaced(body.get("replaced")) else { return bad("replaced must name what the update replaces.") };
     let url = text("url").filter(|url| !url.is_empty()).map(str::to_owned);
-    let mut candidate = McpCandidate { name: name.to_owned(), url, values, env_refs: Vec::new() };
+    let mut candidate = McpCandidate { name: name.to_owned(), url, values, env_refs };
     if let (Some(id), Some(current)) = (text("id").filter(|id| !id.is_empty()), &deps.current) {
-        match current(agent, id.to_owned()).await {
+        match current(agent, id.to_owned(), replaced).await {
             Ok(Some(current)) => {
-                candidate.values.extend(current.values);
                 candidate.env_refs.extend(current.env_refs);
-                candidate.url = candidate.url.or(current.url);
+                if body.get("transportSwitched") != Some(&Value::Bool(true)) {
+                    candidate.values.extend(current.values);
+                    candidate.url = candidate.url.or(current.url);
+                }
             }
             Ok(None) => {}
             // An item that cannot be read adds nothing.

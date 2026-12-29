@@ -61,11 +61,6 @@ export class AvccDemuxer {
     return chunks;
   }
 
-  /** Bytes held for an incomplete envelope. */
-  get pending(): number {
-    return this.length;
-  }
-
   reset(): void {
     this.length = 0;
   }

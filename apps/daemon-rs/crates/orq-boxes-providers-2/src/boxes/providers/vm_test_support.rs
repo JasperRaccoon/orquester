@@ -1,5 +1,6 @@
 //! What the VM provider tests share: building replay routes and reading results the way the TS assertions do.
 pub use super::super::fixtures::vm_replay::{Replay, ReplayRoute, TEST_BOX_ID, fixture, replay_fetch, replay_options, test_bootstrap, test_create_request};
+pub(crate) use super::super::gpu_testing::shorthand::{assert_fails as assert_rejects, instance as reference};
 pub use orq_api_5::api_pkg::{BoxKind, BoxProviderId};
 pub use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, ProviderCallOptions, ProviderCreateRequest, ProviderInstanceRef, ProviderInstanceState, ProviderInstanceStatus, ProviderOffers,
@@ -12,11 +13,6 @@ pub use serde_json::{Value, json};
 
 pub fn credentials(fields: &[(&str, &str)]) -> ProviderCredentials {
     fields.iter().map(|(id, value)| ((*id).to_owned(), (*value).to_owned())).collect()
-}
-
-/// An instance ref from its JSON.
-pub fn reference(fields: Value) -> ProviderInstanceRef {
-    fields.as_object().unwrap().clone()
 }
 
 /// A route answering 200.
@@ -78,13 +74,6 @@ pub fn refusal(answer: rt::Result<OkOrMessage>) -> String {
 pub fn http_error<T: std::fmt::Debug>(result: rt::Result<T>) -> ProviderHttpError {
     let error = result.unwrap_err();
     error.downcast_ref::<ProviderHttpError>().unwrap_or_else(|| panic!("not a ProviderHttpError: {error:?}")).clone()
-}
-
-/// `assert.rejects(call, /part/)` with a literal part of the message.
-#[track_caller]
-pub fn assert_rejects<T: std::fmt::Debug>(result: rt::Result<T>, part: &str) {
-    let error = result.unwrap_err();
-    assert!(error.message().contains(part), "{error:?} does not say {part:?}");
 }
 
 /// A status answer without a price.

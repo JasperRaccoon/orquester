@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -60,6 +61,11 @@ func TestDesktopSessionExecRunsThroughTheHelperOrFailsNamingTheCause(t *testing.
 
 	hub.wait = desktopHelperWait
 	connectHelper(t, hub, "", func(spec *startSpec) (process, error) { return startProcess(spec) })
+	missingDir := desktopSpec("true")
+	missingDir["cwd"] = filepath.Join(t.TempDir(), "gone")
+	if code := d.openFailedCode(4, missingDir); code != "ENOENT" {
+		t.Fatalf("a missing cwd: %q; want the code a local exec gives", code)
+	}
 	d.openExec(3, desktopSpec(`read line; echo "got $line box=$ORQ_BOX_ID home=${HOME:-none}"; exit 4`))
 	d.sendInput(3, "hi\n")
 	out := d.readUntil(3, "\n")

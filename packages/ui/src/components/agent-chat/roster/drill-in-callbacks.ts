@@ -1,13 +1,13 @@
 /**
- * The drill-in's timeline callbacks (§7.6).
+ * The drill-in's timeline callbacks.
  *
  * "The child view dispatches no commands": no rewind, no approval, no queue
  * inside a child — each of those callbacks is inert here. Navigation and
  * reads are no commands, though: opening a file a child's words link to,
  * reading a call's whole output in the parent's viewer, and opening an agent
  * the child launched (a nested spawn row's member) pass the host's own
- * handlers through, as the thread's timeline has them. One table, pure, so
- * the rule is tested rather than spread over a component's props.
+ * handlers through, as the thread's timeline has them. One pure table, shared
+ * with the knowledge worker transcript dialog.
  */
 
 import type { ChatTimelineProps } from "../contracts";

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/gpt-image/tool-port.ts
 //!
-//! What the `generate_image` tool reaches through `DaemonApi` (design `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §6): the GPT Image
-//! service's one agent operation. Types and one adapter; the types live in the contracts crate, below the tool module.
+//! What the `generate_image` tool reaches through `DaemonApi`: the GPT Image service's one agent
+//! operation. Types and one adapter; the types live in the contracts crate, below the tool module.
 use super::errors::GptImageError;
 use async_trait::async_trait;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonOutcome, DaemonRefusal};

@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/thumbnails.ts: lease thumbnails for the fleet view (phase 2 spec §2.9, §2.11: ≈1 fps JPEGs, ~20
+//! Port of apps/daemon/src/devices/thumbnails.ts: lease thumbnails for the fleet view (≈1 fps JPEGs, ~20
 //! kbit/s per card, never video): the daemon asks the host's hub for a screenshot (serve-emu or serve-sim `POST
 //! …/api/screenshot?device=`, with the hub token), shrinks it to the asked width and re-encodes it as JPEG with the in-tree encoder
 //! (`screenshot_image.rs`) in the image workers (`image_pool.rs`: off the event loop; a lease's queued frame gives way to its newer
@@ -124,13 +124,12 @@ async fn capture(fetch: Option<FetchFn>, lease_id: String, source: ThumbnailSour
         signal: Some(AbortSignal::timeout(HUB_TIMEOUT_MS)),
         ..Default::default()
     };
-    let response = fetch.unwrap_or_else(global_fetch)(url, init)
-        .await
-        .map_err(|error| ThumbnailError::new(format!("The device hub could not be reached ({}).", error.message())))?;
+    let unreachable = |error: rt::Error| ThumbnailError::new(format!("The device hub could not be reached ({}).", error.message()));
+    let response = fetch.unwrap_or_else(global_fetch)(url, init).await.map_err(unreachable)?;
     if !response.ok() {
         return Err(ThumbnailError::new(format!("The device hub answered {} for the screenshot.", response.status())).into());
     }
-    let bytes = Bytes::from(response.bytes().await?);
+    let bytes = Bytes::from(response.bytes().await.map_err(unreachable)?);
     device_images().thumbnail(&lease_id, bytes, width).await.map_err(|error| {
         ThumbnailError::new(if error.is::<ImagePoolBusyError>() {
             "Too many thumbnails are being made right now; the next one follows shortly."

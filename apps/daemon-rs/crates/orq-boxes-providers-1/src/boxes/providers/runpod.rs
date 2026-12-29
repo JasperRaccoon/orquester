@@ -14,10 +14,11 @@
 //! labels: the marker is the pod name `orq-<boxId>` plus an `ORQUESTER_BOX_ID`
 //! env var.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, checked_iso_time, gone, gpu_size_label, hourly, is_not_found, list, no_offers, num, object, sort_by_price, str, text, text_or_null,
-    throw_if_aborted, validate_with,
+    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, ref_field, shown, sort_by_price, str,
+    text_or_null, validate_with,
 };
-use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
+use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_delete, provider_request};
+use super::vm_common;
 use async_trait::async_trait;
 use futures::FutureExt;
 use indexmap::IndexMap;
@@ -89,10 +90,6 @@ fn region_label(region: &str) -> Option<&'static str> {
     })
 }
 
-fn headers(credentials: &ProviderCredentials) -> Result<IndexMap<String, String>> {
-    bearer(credentials, PROVIDER)
-}
-
 fn pod_state(status: Option<&str>) -> ProviderInstanceState {
     match status {
         Some("RUNNING") => ProviderInstanceState::Running,
@@ -108,10 +105,6 @@ fn pod_ip(pod: &Value) -> Result<Option<String>> {
     Ok(ports.iter().find_map(|port| str(port.get("ip"))).map(str::to_owned))
 }
 
-fn pod_id(ref_: &ProviderInstanceRef) -> Result<&str> {
-    str(ref_.get("podId")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no pod id")))
-}
-
 /// A DC's two-letter country from its id (`EU-RO-1` → RO, `US-KS-2` → US, `EUR-IS-1` → IS).
 fn data_center_country(id: &str) -> Option<String> {
     let parts: Vec<&str> = id.split('-').collect();
@@ -124,7 +117,8 @@ fn data_center_country(id: &str) -> Option<String> {
 
 async fn list_gpu_types(credentials: &ProviderCredentials, cloud: RunpodCloud, options: &ProviderCallOptions) -> Result<Vec<Value>> {
     let url = format!("{API}/catalog/gpus?include=AVAILABILITY&product=POD&count=1&cloud={}", cloud.as_str());
-    let data = provider_request(PROVIDER, ProviderRequest { url, headers: headers(credentials)?, ..Default::default() }, options).await?.data;
+    let data =
+        provider_request(PROVIDER, ProviderRequest { url, headers: bearer(credentials, PROVIDER)?, ..Default::default() }, options).await?.data;
     Ok(list(data.get("gpus"), "gpus")?.to_vec())
 }
 
@@ -146,10 +140,10 @@ fn sizes_for(gpus: &[Value], cloud: RunpodCloud) -> Result<Vec<BoxSizeOffer>> {
             continue;
         }
         let Some(price) = hourly(num(json::get(gpu, &["price", key]))) else { continue };
-        let info = BoxGpuInfo { model: text(gpu.get("name")), count: 1, vram_gb: num(gpu.get("memory")) };
-        let data_centers = list(gpu.get("dataCenters"), "dataCenters")?.iter().filter(|dc| available(dc)).map(|dc| text(dc.get("id")));
+        let info = BoxGpuInfo { model: shown(gpu.get("name")), count: 1, vram_gb: num(gpu.get("memory")) };
+        let data_centers = list(gpu.get("dataCenters"), "dataCenters")?.iter().filter(|dc| available(dc)).map(|dc| shown(dc.get("id")));
         sizes.push(BoxSizeOffer {
-            id: format!("{key}:{}", text(gpu.get("id"))),
+            id: format!("{key}:{}", shown(gpu.get("id"))),
             label: gpu_size_label(&info, GpuSizeLabelExtras { note: Some(format!("{label} cloud")), ..Default::default() }),
             // RunPod sizes the pod's vCPU and RAM per GPU at placement; they are known once it exists.
             vcpu: 0.0,
@@ -211,7 +205,12 @@ impl BoxProviderAdapter for RunpodAdapter {
 
     async fn validate(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<OkOrMessage> {
         validate_with(PROVIDER, &options.signal, async {
-            provider_request(PROVIDER, ProviderRequest { url: format!("{API}/pods?limit=1"), headers: headers(credentials)?, ..Default::default() }, options).await
+            provider_request(
+                PROVIDER,
+                ProviderRequest { url: format!("{API}/pods?limit=1"), headers: bearer(credentials, PROVIDER)?, ..Default::default() },
+                options,
+            )
+            .await
         })
         .await
     }
@@ -227,7 +226,8 @@ impl BoxProviderAdapter for RunpodAdapter {
         let data_centers = {
             let (credentials, options) = (credentials.clone(), options.clone());
             async move {
-                let request = ProviderRequest { url: format!("{API}/catalog/datacenters"), headers: headers(&credentials)?, ..Default::default() };
+                let request =
+                    ProviderRequest { url: format!("{API}/catalog/datacenters"), headers: bearer(&credentials, PROVIDER)?, ..Default::default() };
                 let data = provider_request(PROVIDER, request, &options).await?.data;
                 Ok(list(data.get("dataCenters"), "dataCenters")?.to_vec())
             }
@@ -262,9 +262,8 @@ impl BoxProviderAdapter for RunpodAdapter {
         let RunpodSize { cloud, gpu_id } = parse_runpod_size(&request.size)?;
         let image = request.image.as_deref().unwrap_or(RUNPOD_DEFAULT_IMAGE);
         let min_cuda_version = RUNPOD_IMAGES.iter().find(|candidate| candidate.id == image).and_then(|image| image.min_cuda_version);
-        let box_id = request.tags.get("orquester-box").unwrap_or(&request.box_id);
         let mut env = request.bootstrap.env.clone();
-        env.insert("ORQUESTER_BOX_ID".into(), box_id.clone());
+        env.insert("ORQUESTER_BOX_ID".into(), request.box_id.clone());
         let placed = !request.region.is_empty() && request.region != RUNPOD_ANY_REGION;
         let gpu = object([("id", Some(json!(gpu_id))), ("count", Some(json!(1))), ("minCudaVersion", min_cuda_version.map(Value::from))]);
         let body = object([
@@ -286,7 +285,7 @@ impl BoxProviderAdapter for RunpodAdapter {
         let request = ProviderRequest {
             method: Some(ProviderMethod::Post),
             url: format!("{API}/pods"),
-            headers: headers(credentials)?,
+            headers: bearer(credentials, PROVIDER)?,
             body: Some(body.into()),
             attempts: Some(1),
             timeout_ms: Some(60_000),
@@ -316,21 +315,19 @@ impl BoxProviderAdapter for RunpodAdapter {
     ) -> Result<ProviderInstanceStatus> {
         let read = async {
             let request = ProviderRequest {
-                url: format!("{API}/pods/{}", encode_uri_component(pod_id(ref_)?)),
-                headers: headers(credentials)?,
+                url: format!("{API}/pods/{}", encode_uri_component(ref_field(PROVIDER, str(ref_.get("podId")), "pod id")?)),
+                headers: bearer(credentials, PROVIDER)?,
                 ..Default::default()
             };
             let data = provider_request(PROVIDER, request, options).await?.data;
-            if data.is_null() {
-                return Err(Error::type_error("Cannot read properties of null (reading 'status')"));
-            }
-            let state = pod_state(json::get_str(&data, &["status"]));
+            let status = vm_common::read(&data, &["status"])?;
+            let state = pod_state(str(status));
             Ok(ProviderInstanceStatus {
                 state,
                 detail: match state {
                     ProviderInstanceState::Gone => Some("Terminated in RunPod".into()),
                     ProviderInstanceState::Error => Some("RunPod reports the pod failed".into()),
-                    _ => text_or_null(data.get("status")),
+                    _ => text_or_null(status),
                 },
                 public_ip: pod_ip(&data)?,
                 hourly_usd: hourly(num(data.get("cost"))),
@@ -344,24 +341,18 @@ impl BoxProviderAdapter for RunpodAdapter {
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
         // DELETE terminates the pod and its container disk; no volumes are attached. 404 = already gone.
-        let request = ProviderRequest {
-            method: Some(ProviderMethod::Delete),
-            url: format!("{API}/pods/{}", encode_uri_component(pod_id(ref_)?)),
-            headers: headers(credentials)?,
-            ok_statuses: vec![404],
-            ..Default::default()
-        };
-        provider_request(PROVIDER, request, options).await?;
-        Ok(())
+        let id = ref_field(PROVIDER, str(ref_.get("podId")), "pod id")?;
+        provider_delete(PROVIDER, format!("{API}/pods/{}", encode_uri_component(id)), bearer(credentials, PROVIDER)?, options).await
     }
 
     async fn list_managed(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {
         let mut managed = vec![];
         let mut cursor: Option<String> = None;
         loop {
-            throw_if_aborted(&options.signal)?;
+            options.signal.throw_if_aborted()?;
             let after = cursor.map(|cursor| format!("&cursor={}", encode_uri_component(&cursor))).unwrap_or_default();
-            let request = ProviderRequest { url: format!("{API}/pods?limit=500{after}"), headers: headers(credentials)?, ..Default::default() };
+            let request =
+                ProviderRequest { url: format!("{API}/pods?limit=500{after}"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
             let data = provider_request(PROVIDER, request, options).await?.data;
             for pod in list(data.get("pods"), "pods")? {
                 let Some(name) = json::get_str(pod, &["name"]).filter(|name| name.starts_with("orq-")) else { continue };
@@ -374,7 +365,7 @@ impl BoxProviderAdapter for RunpodAdapter {
                     ]),
                     name: name.to_owned(),
                     box_id: str(json::get(pod, &["env", "ORQUESTER_BOX_ID"])).map(str::to_owned).or_else(|| box_id_from_instance_name(name)),
-                    created_at: checked_iso_time(pod.get("createdAt"))?,
+                    created_at: iso_time(pod.get("createdAt"))?,
                     state: pod_state(json::get_str(pod, &["status"])),
                 });
             }

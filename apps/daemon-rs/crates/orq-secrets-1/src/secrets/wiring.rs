@@ -143,9 +143,6 @@ impl SecretRunMachinesPort for MachinesPort {
             ))),
         }
     }
-    fn name(&self, machine_id: &str) -> Option<String> {
-        machine_name(&self.machines, machine_id)
-    }
 }
 
 /// Run processes left on a machine (a stop that could not reach it, an earlier daemon's runs) are stopped when it connects.
@@ -215,12 +212,10 @@ pub fn create_daemon_secrets(deps: DaemonSecretsDeps) -> Rc<DaemonSecrets> {
         machine_name: Some(Rc::new(move |machine_id| machine_name(&named, machine_id))),
         publish: Some(Rc::new(move |payload| broadcaster.publish(SECRETS_CHANNEL, SECRETS_CHANGED, rt::json::to_value(&payload)))),
         logger: Some(logger.clone()),
-        now: None,
     });
     let port: Rc<dyn SecretRunMachinesPort> = Rc::new(MachinesPort { machines: deps.machines.clone() });
     let runs = SecretRuns::new(SecretRunsDeps {
         links: Some(Rc::new(Links { machines: deps.machines.clone() })),
-        logger: Some(logger.clone()),
         ..SecretRunsDeps::new(service.clone(), Rc::new(move || Some(port.clone())))
     });
     let port = Rc::new(ToolPort { runs: runs.clone(), workspaces_dir: deps.workspaces_dir.clone() });

@@ -1,5 +1,5 @@
 /**
- * Claude adapter — the injectable seam (spec §9 "runtime-level tests").
+ * Claude adapter — the injectable seam.
  *
  * The Claude transport is the Agent SDK's `query()`, so the analogue of the
  * other adapters' scripted mock peer is an injected `query`. Production wires
@@ -35,7 +35,7 @@ export interface ClaudeAdapterDeps {
  * long thread (the capture measured 10.3 s on a small one), so it gets its own
  * window rather than the cancel one — but it is still bounded, because an
  * unbounded wait latches the host's `compacting` flag and silently queues every
- * later message (§3.1 "every step that waits on a child has a deadline").
+ * later message.
  */
 export const CLAUDE_COMPACT_DEADLINE_MS = 10 * 60_000;
 

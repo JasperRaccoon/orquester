@@ -134,6 +134,10 @@ impl Error {
     pub fn type_error(message: impl Into<String>) -> Self {
         Self::named("TypeError", message)
     }
+    /// V8's `TypeError` for `undefined.<property>`.
+    pub fn undefined_read(property: &str) -> Self {
+        Self::type_error(format!("Cannot read properties of undefined (reading '{property}')"))
+    }
     pub fn range_error(message: impl Into<String>) -> Self {
         Self::named("RangeError", message)
     }

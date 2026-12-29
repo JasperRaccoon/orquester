@@ -1,3 +1,4 @@
+pub mod clock;
 pub mod contracts;
 pub mod notifier;
 pub mod projects;

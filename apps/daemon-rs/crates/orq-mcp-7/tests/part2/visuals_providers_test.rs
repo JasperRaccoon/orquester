@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/visuals.providers.test.ts
 //!
-//! `html_render` and `html_preview` through every provider (design 2026-10-14 §1.5, §2.1, §2.5): the catalog tool's REAL result, as THE executor
+//! `html_render` and `html_preview` through every provider: the catalog tool's REAL result, as THE executor
 //! answers a chat caller, carried in each provider's own recorded frame shape, through the adapter's normaliser and the host's ingestion (with
 //! the chat catalog's names, as the host passes its tool names) to the rows `events.ndjson` persists and the wire carries.
 //!
@@ -317,7 +317,6 @@ fn open_code_events(tool: &str, args: &Value, result: &Value) -> Vec<RuntimeEven
     let mut state = create_session_state(CreateSessionStateInput {
         thread_id: THREAD.into(),
         open_code_session_id: parts[0]["data"]["properties"]["part"]["sessionID"].as_str().unwrap().into(),
-        directory: "/repo".into(),
         runtime_mode: RuntimeMode::FullAccess,
         context_max_tokens: None,
     });

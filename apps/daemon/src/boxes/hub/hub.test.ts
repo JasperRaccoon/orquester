@@ -1,20 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { lstat, mkdtemp, rm } from "node:fs/promises";
+import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
-import { BOX_NICS_EVENT, boxRoutes, type BoxControlMessage } from "@orquester/api";
+import { BOX_NICS_EVENT, boxRoutes, type BoxControlMessage, type BoxGhConfig } from "@orquester/api";
 import { boxSocketPath } from "@orquester/config";
 
 import { bootstrapSecondStage } from "../bootstrap/bootstrap.ts";
+import { LinkedBoxConnection } from "../client/connection.ts";
 import { connectBoxRelay } from "../client/index.ts";
 import { RELAY_PROTOCOL_VERSION, RelayFrameDecoder, encodeRelayText, parseRelayJson } from "../client/relay-codec.ts";
 import type { VerifyGithubOidc } from "../contracts.ts";
+import { localSysInfo } from "../testing.ts";
 import { hashSecret } from "./auth.ts";
 import type { BoxAgentBuilds } from "./builds.ts";
 import { createBoxHub, type BoxHubServer } from "./hub.ts";
+import { BoxRelayServer } from "./relay.ts";
 import { BOX_HUB_PUBLIC_ROUTES } from "./routes.ts";
 import { FakeBox, MemoryRecords, startHubServer } from "./test-helpers.ts";
 
@@ -68,6 +71,8 @@ describe("box hub authentication", () => {
     },
     resolve: async () => null
   };
+  /** The `gh` login of a connecting box. */
+  let ghLogin: () => Promise<BoxGhConfig | null> = async () => null;
 
   before(async () => {
     appdir = await mkdtemp(join(tmpdir(), "orq-hub-"));
@@ -78,6 +83,7 @@ describe("box hub authentication", () => {
       verifyGithubOidc,
       daemonUrls: () => ["https://orq.example:8443/t4", "http://100.64.0.1:47831"],
       builds,
+      ghLogin: () => ghLogin(),
       now: () => NOW,
       relay: false
     });
@@ -289,6 +295,8 @@ describe("box hub authentication", () => {
     box.send({ t: "open", ch: 1, spec: { kind: "ssh-agent" } });
     const refused = expectT(await box.next(), "open-failed");
     assert.equal(refused.error.code, "UNKNOWN_CHANNEL");
+    box.send({ t: "open", ch: 3 });
+    assert.equal(expectT(await box.next(), "open-failed").error.code, "UNKNOWN_CHANNEL", "a frame without a spec is refused, not thrown on");
     box.close();
     await box.closed;
   });
@@ -418,6 +426,37 @@ describe("box hub authentication", () => {
     assert.notEqual(hub.get("box-oidc-rev01")?.connected, true);
   });
 
+  test("a box whose socket closes while its gh login is resolved is never linked", async () => {
+    records.add("box-gh-gone01");
+    records.add("box-gh-next01");
+    let release!: () => void;
+    const asked = new Promise<void>((reached) => {
+      ghLogin = () => {
+        reached();
+        return new Promise((resolve) => (release = () => resolve(null)));
+      };
+    });
+    const connected: string[] = [];
+    const off = hub.onConnectionChange((id, up) => up && connected.push(id));
+    const gone = await FakeBox.connect(url);
+    gone.hello({ kind: "bootstrap", token: await hub.issueBootstrapToken("box-gh-gone01", 60_000) });
+    await asked;
+    gone.close();
+    await gone.closed;
+    ghLogin = async () => null;
+    release();
+
+    // The next box links after the first one's turn.
+    const next = await FakeBox.connect(url);
+    next.hello({ kind: "bootstrap", token: await hub.issueBootstrapToken("box-gh-next01", 60_000) });
+    await hub.waitConnected("box-gh-next01", { timeoutMs: 5_000 });
+    off();
+    assert.deepEqual(connected, ["box-gh-next01"]);
+    assert.equal(hub.get("box-gh-gone01"), undefined);
+    next.close();
+    await next.closed;
+  });
+
   test("before its hello is authenticated a box can send only small frames, and only a little", async () => {
     // One frame over the pre-auth limit: refused by ws before it is buffered.
     const big = await FakeBox.connect(url);
@@ -514,6 +553,54 @@ describe("box hub relay across a dropped link", () => {
     } finally {
       relay.close();
     }
+  });
+
+  test("a relay that reconnects while the box is away asks for its watches once the box is back", async () => {
+    const path = join(appdir, "watches.sock");
+    const asked: unknown[] = [];
+    const relays: Socket[] = [];
+    const server = createServer((socket) => {
+      const decoder = new RelayFrameDecoder();
+      const send = (t: string, connected: boolean) =>
+        socket.write(encodeRelayText(JSON.stringify({ t, boxId: "b1", connected, sys: localSysInfo(), paths: { kind: "identity" }, agentVersion: "t", procs: [] })));
+      relays.push(socket);
+      socket.on("data", (chunk: Buffer) => {
+        for (const frame of decoder.push(chunk)) {
+          const message = frame.kind === "text" ? parseRelayJson(frame.text) : null;
+          if (message?.t === "relay-hello") {
+            // The second daemon's box connects only after the relay did.
+            send("relay-welcome", relays.length === 1);
+            if (relays.length > 1) send("relay-status", true);
+          } else if (message?.t === "req") {
+            socket.write(encodeRelayText(JSON.stringify({ t: "res", id: message.id, ok: true, result: {} })));
+            asked.push(message.method);
+          }
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    const relay = await connectBoxRelay(path, { boxId: "b1" });
+    try {
+      await relay.request("fs.watch", { watchId: "w", path: "/d", recursive: true });
+      const down = new Promise<void>((resolve) => relay.onStatus((connected) => !connected && resolve()));
+      relays[0]!.destroy();
+      await down;
+      await relay.request("fs.stat", { path: "/d" });
+      assert.deepEqual(asked, ["fs.watch", "fs.watch", "fs.stat"]);
+    } finally {
+      relay.close();
+      server.close();
+    }
+  });
+
+  test("a relay closed while it is still starting leaves no socket", async () => {
+    const info = { sys: localSysInfo(), paths: { kind: "identity" as const }, agentVersion: "test", procs: [] };
+    const path = boxSocketPath(appdir, "box-relay-0003");
+    const relay = new BoxRelayServer("box-relay-0003", new LinkedBoxConnection("box-relay-0003", info), path);
+    const started = relay.start();
+    await relay.close();
+    await started;
+    await assert.rejects(lstat(path), { code: "ENOENT" });
   });
 
   test("an open relayed while the box is away waits for the link instead of failing", async () => {

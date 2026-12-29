@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — Grok's preparer (spec §6.3). A Grok profile chat runs with `GROK_HOME` = the
+ * Agent Profiles — Grok's preparer. A Grok profile chat runs with `GROK_HOME` = the
  * prepared (version) directory and `GROK_AUTH_PATH` = its account's `auth.json` (the launch
  * contribution, `../contributions/grok.ts`), so the directory is a complete Grok home holding
  * only the profile's kit (`../manifest/grok.ts` has the section):
@@ -10,7 +10,7 @@
  *   hooks/orquester.json           Orquester's own status hooks, as `AgentHooks` installs them in a
  *                                  Global home
  *   profile/config.base.toml       the Global `config.toml`'s runtime settings
- *                                  (`grokRuntimeConfig`, §6.0) + the profile's `[mcp_servers]`.
+ *                                  (`grokRuntimeConfig`) + the profile's `[mcp_servers]`.
  *                                  SECRETS: 0600. The adapter renders `config.toml` from it at
  *                                  every spawn with the recipe and the per-spawn exclusion lists
  *                                  (`agent-host/adapters/grok/profile-launch.ts`).
@@ -31,19 +31,23 @@
  * the Global `config.toml` (`inputs`).
  */
 
-import { chmod, copyFile, lstat, mkdir, open, readFile, symlink } from "node:fs/promises";
+import { chmod, copyFile, mkdir, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "@decimalturn/toml-patch";
 import { daemonConfigDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
-import { prepareGrokManagedHooks } from "../../agent-hooks.ts";
+import { prepareGrokManagedHooks, readTextOrNull } from "../../agent-hooks.ts";
 import { copyEntry } from "../../agent-profile/infra/tree.ts";
-import { isPlainObject, readJsonObject } from "../../agent-isolation/claude-names.ts";
+import { readJsonObject } from "../../agent-isolation/claude-names.ts";
 import { grokSkillIgnoreList, renderGrokProfileConfigToml } from "../../agent-isolation/grok.ts";
 import { grokRuntimeConfig } from "../../agent-isolation/runtime-settings.ts";
+import { tomlErrorText } from "../../error-text.ts";
+import { lexists } from "../../path-probes.ts";
 import type { GrokPreparedSection } from "../manifest/grok.ts";
 import type { SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePreparer } from "../preparer.ts";
-import type { ResolvedHook, ResolvedMcpServer } from "../resolve.ts";
+import type { ResolvedMcpServer } from "../resolve.ts";
+import { groupedHooks, writeNew } from "./shared.ts";
 
 /** Bump when the prepared output changes for the same inputs. */
 const GROK_PREPARER_VERSION = "1";
@@ -80,39 +84,15 @@ function grokMcpTable(server: ResolvedMcpServer): Doc {
   return table;
 }
 
-/** The profile's hooks as a Grok hook file (`{hooks: {<Event>: [{matcher?, hooks: [...]}]}}`). */
-function grokHooksFile(hooks: readonly ResolvedHook[]): { hooks: Record<string, Doc[]> } {
-  const out: Record<string, Array<{ matcher?: string; hooks: Doc[] }>> = {};
-  for (const hook of hooks) {
-    const groups = (out[hook.event] ??= []);
-    let group = groups.find((entry) => entry.matcher === hook.matcher);
-    if (group === undefined) {
-      group = { ...(hook.matcher !== undefined ? { matcher: hook.matcher } : {}), hooks: [] };
-      groups.push(group);
-    }
-    group.hooks.push({
-      type: "command",
-      command: hook.command,
-      ...(hook.timeoutSec !== undefined ? { timeout: hook.timeoutSec } : {})
-    });
-  }
-  return { hooks: out };
-}
-
 /** The Global `config.toml`, parsed; `{}` when there is none. Throws when it does not parse. */
 async function readGlobalConfig(path: string): Promise<Doc> {
-  let text: string;
-  try {
-    text = await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw error;
-  }
+  const text = await readTextOrNull(path);
+  if (text === null) return {};
   try {
     const parsed: unknown = parseToml(text);
-    return isPlainObject(parsed) ? parsed : {};
+    return isRecord(parsed) ? parsed : {};
   } catch (error) {
-    throw new Error(`The Global Grok config (${path}) does not parse: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`The Global Grok config (${path}) does not parse: ${tomlErrorText(error)}`);
   }
 }
 
@@ -123,27 +103,6 @@ async function grokPluginName(root: string, fallback: string): Promise<string> {
     if (manifest !== null && typeof manifest.name === "string" && PLUGIN_NAME.test(manifest.name)) return manifest.name;
   }
   return fallback;
-}
-
-/** Writes `text` to a new file with `mode` (dirs made 0700). */
-async function writeNew(path: string, text: string, mode: number): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const handle = await open(path, "wx", mode);
-  try {
-    await handle.writeFile(text);
-  } finally {
-    await handle.close();
-  }
-  await chmod(path, mode);
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function prepareGrok(ctx: SessionProfilePrepareContext<"grok">): Promise<GrokPreparedSection> {
@@ -190,7 +149,7 @@ async function prepareGrok(ctx: SessionProfilePrepareContext<"grok">): Promise<G
       description: `Hooks of the Agent Profile "${resolved.name}" (generated by Orquester).`
     };
     await writeNew(join(staging, path, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, 0o600);
-    await writeNew(join(staging, path, "hooks", "hooks.json"), `${JSON.stringify(grokHooksFile(resolved.hooks), null, 2)}\n`, 0o600);
+    await writeNew(join(staging, path, "hooks", "hooks.json"), `${JSON.stringify({ hooks: groupedHooks(resolved.hooks) }, null, 2)}\n`, 0o600);
     hooksPlugin = { name, path };
   }
 
@@ -219,7 +178,7 @@ async function prepareGrok(ctx: SessionProfilePrepareContext<"grok">): Promise<G
   // History and folder trust are shared with Global (absolute links: they point outside the dir).
   for (const name of ["sessions", "trusted_folders.toml"]) {
     const target = join(globalHome, name);
-    if (await exists(target)) await symlink(target, join(staging, name));
+    if (await lexists(target)) await symlink(target, join(staging, name));
     else ctx.logger.info(`Grok profile ${resolved.profileId}: ${target} does not exist yet; ${name} is not shared.`);
   }
 

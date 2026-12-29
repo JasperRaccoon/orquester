@@ -19,7 +19,7 @@
  *   the most recent lead each group.
  */
 
-import type { ProjectSummary, SessionSummary } from "../../types";
+import type { ProjectSummary, SessionSummary } from "@orquester/api";
 
 /** Lower case, accents dropped, whitespace collapsed. */
 function normalizeSearchText(value: string): string {
@@ -117,8 +117,8 @@ export interface PaletteSession {
   project: ProjectSummary;
 }
 
-export interface PaletteResults {
-  sessions: PaletteSession[];
+export interface PaletteResults<S extends PaletteSession> {
+  sessions: S[];
   projects: ProjectSummary[];
   /** "Open projects" for the empty query's projects with an open tab, else "Projects". */
   projectsLabel: string;
@@ -147,14 +147,14 @@ function ranked<T>(items: readonly T[], fields: (item: T) => string[], recency: 
  * visible ones (past the archived curtain), in their stable order: the tab
  * strip's, and workspace then name.
  */
-export function paletteResults(input: {
+export function paletteResults<S extends PaletteSession>(input: {
   query: string;
-  sessions: readonly PaletteSession[];
+  sessions: readonly S[];
   projects: readonly ProjectSummary[];
   sessionRecency: (session: SessionSummary) => number;
   /** A project's last interaction, 0 when unknown. */
   projectRecency: (project: ProjectSummary) => number;
-}): PaletteResults {
+}): PaletteResults<S> {
   const query = normalizeSearchText(input.query);
   const sessionFields = (row: PaletteSession) => [row.session.title, row.project.name, row.project.workspace];
   const projectFields = (project: ProjectSummary) => [project.name, project.workspace];

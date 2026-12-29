@@ -8,7 +8,7 @@ const apiError = (status: number, body?: unknown, serverMessage: string | null =
 
 it("prefers the daemon's own message", () => {
   assert.equal(
-    repoIdentityErrorText(apiError(502, { code: "FAVICON_UNREACHABLE" }, "Couldn't reach a.com (timeout)."), "a.com"),
+    repoIdentityErrorText(apiError(502, { code: "FAVICON_UNREACHABLE" }, "Couldn't reach a.com (timeout).")),
     "Couldn't reach a.com (timeout)."
   );
 });

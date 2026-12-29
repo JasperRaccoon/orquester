@@ -1,5 +1,5 @@
 /**
- * Agent chat — Orquester approval cards (unified MCP design 2026-10-15 §7): the registry of
+ * Agent chat — Orquester approval cards: the registry of
  * pending cards and their routes. Modelled on `secret-requests.ts`.
  *
  * A chat agent's Admin call and a call across a project boundary its permission mode does not
@@ -41,7 +41,6 @@ import {
   TOOL_APPROVAL_EVENT_TYPE,
   TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES,
   TOOL_APPROVAL_LIMIT,
-  TOOL_APPROVAL_REASON_MAX_CHARS,
   validateToolApprovalAnswer,
   type AgentChatToolApprovalEventPayload,
   type ApprovalFamily,
@@ -62,6 +61,7 @@ import {
 import { writeFileAtomic } from "../agent-hooks.ts";
 import { ToolError } from "../mcp/errors.ts";
 import type { ApprovalOutcome } from "../mcp/catalog/contract.ts";
+import { pattern } from "./route-support.ts";
 
 // ---------------------------------------------------------------------------
 // Inputs and hooks
@@ -88,9 +88,7 @@ export interface ToolApprovalOpenInput {
 export class ToolApprovalAnswerRefusal extends Error {
   constructor(
     readonly code: ToolApprovalErrorCode,
-    message: string,
-    /** The HTTP status (default: 409 for `APPROVAL_NOT_PENDING`, 503 for `AGENT_TOOLS_UNAVAILABLE`, else 400). */
-    readonly status?: number
+    message: string
   ) {
     super(message);
     this.name = "ToolApprovalAnswerRefusal";
@@ -119,8 +117,6 @@ export interface ToolApprovalHooks {
    * (a grant planned). Returns the grant the answer created, if any.
    */
   commitApproval?(answer: ToolApprovalAnswer): { grantId?: string; grantScope?: "chat" | "project" };
-  /** A denial's side effects, if any. */
-  onDenied?(answer: ToolApprovalAnswer): void;
 }
 
 /** The registry's timer source: injected so tests drive the deadline without sleeping. */
@@ -165,7 +161,7 @@ interface Pending {
   readonly hooks: ToolApprovalHooks;
   /** An answer is being prepared: a second answer is 409, the deadline and signal still win. */
   answering: boolean;
-  settle(outcome: ApprovalOutcome, logExtra?: string): boolean;
+  settle(outcome: ApprovalOutcome, logExtra?: string): void;
 }
 
 /** How long a closed card's id is remembered so a late answer reads 409, not 404. */
@@ -257,7 +253,6 @@ export class ToolApprovalRegistry {
       ...full,
       kind: full.kind,
       family: full.family,
-      ...(full.reason !== undefined ? { reason: full.reason.slice(0, TOOL_APPROVAL_REASON_MAX_CHARS) } : {}),
       sections,
       fullPreview
     };
@@ -275,7 +270,7 @@ export class ToolApprovalRegistry {
         hooks,
         answering: false,
         settle: (outcome, logExtra) => {
-          if (settled) return false;
+          if (settled) return;
           settled = true;
           this.clock.clearTimer(timer);
           signal.removeEventListener("abort", onAbort);
@@ -288,7 +283,6 @@ export class ToolApprovalRegistry {
           // The secrets (on an approval) leave here, once, into the call that waits.
           resolve(outcome);
           if (outcome.outcome === "approved") this.watchDelivery(summary, approvalId, hooks.delivered);
-          return true;
         }
       };
       this.pending.set(approvalId, entry);
@@ -322,11 +316,6 @@ export class ToolApprovalRegistry {
     return this.list(threadId).map((summary) => ({ approvalId: summary.approvalId, title: summary.title }));
   }
 
-  /** Whether a card is still pending. */
-  isPending(approvalId: string): boolean {
-    return this.pending.has(approvalId);
-  }
-
   /**
    * Answer one card: validated against the card (`grant ∈ grantOptions`, every secret field, the
    * reason sanitised). 404 when the card is unknown (never existed, or dropped by a restart); 409
@@ -349,14 +338,7 @@ export class ToolApprovalRegistry {
     if (!check.ok) return { ok: false, status: 400, code: "INVALID_ARGUMENT", message: check.message };
     const answer = check.answer;
     if (answer.decision === "deny") {
-      if (!entry.settle({ outcome: "denied", approvalId, ...(answer.reason ? { reason: answer.reason } : {}) })) {
-        return notPending();
-      }
-      try {
-        entry.hooks.onDenied?.(answer);
-      } catch (error) {
-        this.opts.logger?.error?.("tool-approvals: a denial's follow-up failed", errorName(error));
-      }
+      entry.settle({ outcome: "denied", approvalId, ...(answer.reason ? { reason: answer.reason } : {}) });
       return { ok: true, response: { ok: true, outcome: "denied" } };
     }
     entry.answering = true;
@@ -365,7 +347,7 @@ export class ToolApprovalRegistry {
     } catch (error) {
       entry.answering = false;
       if (error instanceof ToolApprovalAnswerRefusal) {
-        const status = error.status ?? (error.code === "APPROVAL_NOT_PENDING" ? 409 : error.code === "AGENT_TOOLS_UNAVAILABLE" ? 503 : 400);
+        const status = error.code === "APPROVAL_NOT_PENDING" ? 409 : error.code === "AGENT_TOOLS_UNAVAILABLE" ? 503 : 400;
         return { ok: false, status, code: error.code, message: error.message };
       }
       if (isUnavailable(error)) return { ok: false, status: 503, code: "AGENT_TOOLS_UNAVAILABLE", message: READ_ONLY_MESSAGE };
@@ -436,7 +418,7 @@ export class ToolApprovalRegistry {
     }
     for (const entry of entries) {
       if (this.pending.has(entry.approvalId)) continue;
-      // Not remembered: an answer to it is 404 like any card a restart dropped (spec §13).
+      // Not remembered: an answer to it is 404 like any card a restart dropped.
       this.publish({ threadId: entry.threadId, closed: { approvalId: entry.approvalId, outcome: "cancelled" } });
       this.decisionLog(entry, entry.approvalId, "cancelled", "Orquester restarted");
     }
@@ -541,12 +523,7 @@ function errorName(error: unknown): string {
 /** An answer carries a decision, a reason and up to a few secret values: anything bigger is refused unread. */
 const ANSWER_BODY_LIMIT = 256 * 1024;
 
-/** The shared builder's path with its percent-encoded `:param` placeholders decoded (as `proxy-routes.ts`). */
-function pattern(path: string): string {
-  return decodeURIComponent(path);
-}
-
-/** The request's server-stamped principal (Task 2's `onRequest` hook); none = the user. */
+/** The request's server-stamped principal (the `onRequest` hook); none = the user. */
 export function requestPrincipal(request: FastifyRequest): CallerPrincipal {
   const principal = (request as FastifyRequest & { principal?: CallerPrincipal }).principal;
   return principal ?? { kind: "user" };

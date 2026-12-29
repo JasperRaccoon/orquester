@@ -1,7 +1,7 @@
 /**
  * Agent Profiles × Knowledge Graph: `settings.knowledgeCollections` — created, replaced, validated,
  * shown on the wire, kept by duplicate and export/import, tolerated when missing, stale or
- * unreadable — and the plugin's reads of it (`profilesForCollection`, `profileKnowledgeCollections`).
+ * unreadable — and the plugin's reads of it (`profilesForCollection`, `profileKnowledgeSelection`).
  */
 
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import { SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, SESSION_PROFILE_KNOWLEDGE_GR
 import { sessionProfileDir } from "@orquester/config";
 
 import { SessionProfileImports, type SessionProfileGlobalConfig, type SessionProfileScanner } from "./imports.ts";
-import { profileKnowledgeCollections, profileKnowledgeSelection, profilesForCollection } from "./knowledge.ts";
+import { profileKnowledgeSelection, profilesForCollection } from "./knowledge.ts";
 import { profileLayout } from "./layout.ts";
 import { registerSessionProfileRoutes } from "./routes.ts";
 import { SessionProfileService } from "./service.ts";
@@ -46,7 +46,7 @@ describe("settings.knowledgeCollections", () => {
     const { store, service } = await setup();
     const bare = await service.create({ name: "Plain" });
     assert.equal("knowledgeCollections" in bare.settings, false, "never set: absent on the wire (none ticked)");
-    assert.deepEqual(await profileKnowledgeCollections(store, bare.id), []);
+    assert.deepEqual(await profileKnowledgeSelection(store, bare.id), { collections: [], graphs: [] });
 
     const created = await service.create({ name: "SaaS expert", settings: { knowledgeCollections: [SEO, ADS, SEO] } });
     assert.deepEqual(created.settings.knowledgeCollections, [SEO, ADS]);
@@ -59,7 +59,7 @@ describe("settings.knowledgeCollections", () => {
     assert.deepEqual(other.settings.knowledgeCollections, [ADS]);
     const cleared = await service.update(created.id, { revision: other.revision, settings: { knowledgeCollections: [] } });
     assert.deepEqual(cleared.settings.knowledgeCollections, []);
-    assert.deepEqual(await profileKnowledgeCollections(store, created.id), []);
+    assert.deepEqual(await profileKnowledgeSelection(store, created.id), { collections: [], graphs: [] });
   });
 
   it("refuses what is not a list of collection ids, or too many", async () => {
@@ -100,7 +100,7 @@ describe("settings.knowledgeCollections", () => {
     await writeFile(zipPath, data);
     const imported = await service.importProfile(fileName, zipPath);
     assert.deepEqual(imported.profile.settings.knowledgeCollections, [SEO, "kc_deleted000"]);
-    assert.deepEqual(await profileKnowledgeCollections(store, imported.profile.id), [SEO, "kc_deleted000"]);
+    assert.deepEqual(await profileKnowledgeSelection(store, imported.profile.id), { collections: [SEO, "kc_deleted000"], graphs: [] });
   });
 
   it("a hand-edited or newer value is kept through a rewrite and reads as none ticked (or its ids only)", async () => {
@@ -110,7 +110,7 @@ describe("settings.knowledgeCollections", () => {
     const raw = JSON.parse(await readFile(file, "utf8"));
     raw.settings = { knowledgeCollections: "all", futureSetting: 1 };
     await writeFile(file, JSON.stringify(raw));
-    assert.deepEqual(await profileKnowledgeCollections(store, profile.manifest.id), []);
+    assert.deepEqual(await profileKnowledgeSelection(store, profile.manifest.id), { collections: [], graphs: [] });
     assert.deepEqual((await service.get(profile.manifest.id)).settings.knowledgeCollections, []);
     await store.update(profile.manifest.id, String(raw.revision), { description: "touched" });
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")).settings, { knowledgeCollections: "all", futureSetting: 1 });
@@ -118,7 +118,7 @@ describe("settings.knowledgeCollections", () => {
     raw.settings = { knowledgeCollections: [SEO, 7, "bad id", SEO] };
     raw.revision += 1;
     await writeFile(file, JSON.stringify(raw));
-    assert.deepEqual(await profileKnowledgeCollections(store, profile.manifest.id), [SEO]);
+    assert.deepEqual(await profileKnowledgeSelection(store, profile.manifest.id), { collections: [SEO], graphs: [] });
   });
 });
 
@@ -167,11 +167,11 @@ describe("the plugin's reads", () => {
     assert.equal(map.size, 2);
   });
 
-  it("profileKnowledgeCollections: a deleted profile is missing; an unreadable one throws (the caller fails closed)", async () => {
+  it("profileKnowledgeSelection: a deleted profile is missing; an unreadable one throws (the caller fails closed)", async () => {
     const { appdir, store } = await setup();
-    assert.equal(await profileKnowledgeCollections(store, "nope"), "missing");
+    assert.equal(await profileKnowledgeSelection(store, "nope"), "missing");
     const profile = await store.create({ name: "Broken" });
     await writeFile(profileLayout(sessionProfileDir(appdir, profile.manifest.id)).manifest, "{ not json");
-    await assert.rejects(profileKnowledgeCollections(store, profile.manifest.id));
+    await assert.rejects(profileKnowledgeSelection(store, profile.manifest.id));
   });
 });

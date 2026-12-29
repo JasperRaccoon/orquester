@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/gates/prompts.ts
 //!
-//! Gates (spec 2026-11-10 §6.3): what an agent decider is told. The reviewer agent's prompt is its decider prompt plus the gate section:
+//! Gates: what an agent decider is told. The reviewer agent's prompt is its decider prompt plus the gate section:
 //! the question and details as the gate's record holds them (rendered, secrets redacted: the reviewer never sees a secret the person does
 //! not), framed as untrusted data like any copied value in an agent prompt; everything else in the section is literal text, escaped for
 //! both of the agent prompt's passes. The launcher's message is plain text built from the same record (a chat turn has no template
@@ -43,7 +43,7 @@ fn minutes(n: i64) -> String {
     format!("{n} minute{}", if n == 1 { "" } else { "s" })
 }
 
-/// The reviewer agent's prompt: the decider prompt, then the gate section (§6.3). `frame_id`: 6 random bytes in hex when `None`.
+/// The reviewer agent's prompt: the decider prompt, then the gate section. `frame_id`: 6 random bytes in hex when `None`.
 pub fn reviewer_prompt(
     decider: &ReviewerDecider,
     gate: &WorkflowGateState,
@@ -134,7 +134,7 @@ pub struct LauncherMessageInput {
     pub max_minutes: i64,
 }
 
-/// The queued message to the chat that launched the run (§6.3). `frame_id`: 6 random bytes in hex when `None`.
+/// The queued message to the chat that launched the run. `frame_id`: 6 random bytes in hex when `None`.
 pub fn launcher_message(gate: &WorkflowGateState, input: &LauncherMessageInput, frame_id: Option<&str>) -> String {
     let frame_id = &frame_id.map_or_else(|| random_hex(6), str::to_owned);
     let LauncherMessageInput { workflow_name, root_run_id, root_workflow_name, max_minutes } = input;

@@ -6,7 +6,9 @@ use orq_boxes_remote_1::boxes::remote::exec::testing::{
     FakeAgentConnection, FakeAgentConnectionOptions, FakeBoxes, FakeProcHandlers, FakeProcStream, box_record, fake_agent_connection, fake_boxes,
 };
 use orq_config_3::config_pkg::StoredBoxProject;
+use orq_workflows_1::workflows::contracts::SandboxResult;
 use rt::abort::{AbortController, AbortSignal};
+use rt::date::Date;
 use rt::testing::{TempDir, temp_dir};
 
 /// The attempts' root and the box project under it.
@@ -94,7 +96,7 @@ struct LocalRig {
     execs: Rc<RefCell<Vec<BoxExecOptions>>>,
     host: Rc<HostRunner>,
     runner: Rc<dyn DetailedSandboxRunner>,
-    _boxes: FakeBoxes,
+    boxes: FakeBoxes,
 }
 fn agent_path() -> BoxSysInfoOverrides {
     BoxSysInfoOverrides { agent_path: Some("/opt/orq/orq-agent".into()), ..Default::default() }
@@ -110,7 +112,7 @@ fn local_rig(dirs: &Dirs) -> LocalRig {
     let boxes = dirs.boxes(connection.clone());
     let host = Rc::new(HostRunner::default());
     let runner = create_box_aware_sandbox_runner(host.clone(), BoxSandboxDeps::new(boxes.registry.clone(), boxes.hub.clone()));
-    LocalRig { connection, execs, host, runner, _boxes: boxes }
+    LocalRig { connection, execs, host, runner, boxes }
 }
 impl LocalRig {
     fn detached(&self) -> BoxExecOptions {
@@ -190,7 +192,7 @@ async fn a_box_that_is_not_connected_fails_the_spawn_with_box_not_ready() {
     assert!(refused.message().contains("not connected"), "{refused}");
 }
 
-/// Not in the TS suite: a block over at once, whose start and end the link reports in one read.
+/// "a block whose exit arrives with its spawn still ends"
 #[rt::test]
 async fn a_block_whose_exit_arrives_with_its_spawn_still_ends() {
     let dirs = Dirs::new().await;
@@ -198,6 +200,21 @@ async fn a_block_whose_exit_arrives_with_its_spawn_still_ends() {
     r.connection.exec.replace(Rc::new(|_| Ok(short_process("done\n", 4))));
     let (exit, stdout, _) = r.run(dirs.request(SandboxKind::Shell, "echo done; exit 4").await).await;
     assert_eq!((exit.code, exit.timed_out, exit.interrupted), (Some(4), false, None));
+    assert_eq!(stdout, "done\n");
+}
+
+/// "a link that comes up while a block's start awaits the box does not end the block"
+#[rt::test]
+async fn a_link_that_comes_up_while_a_blocks_start_awaits_the_box_does_not_end_the_block() {
+    let dirs = Dirs::new().await;
+    let r = local_rig(&dirs);
+    let boxes = r.boxes.clone();
+    r.connection.exec.replace(Rc::new(move |_| {
+        boxes.emit_connection("box-1", true);
+        Ok(short_process("done\n", 4))
+    }));
+    let (exit, stdout, _) = r.run(dirs.request(SandboxKind::Shell, "echo done; exit 4").await).await;
+    assert_eq!((exit.code, exit.interrupted), (Some(4), None));
     assert_eq!(stdout, "done\n");
 }
 
@@ -349,6 +366,150 @@ async fn a_fresh_runner_re_adopts_the_attempt_and_reattaches_from_the_recorded_o
     assert!(!second.is_alive(&handle));
     assert_eq!(second.read_exit(&attempt_dir).await.unwrap().unwrap().code, Some(0));
     assert!(connection.calls.borrow().iter().any(|call| call.method == "proc.release"));
+}
+
+fn result_line(nonce: &str, result: &Value) -> String {
+    format!("\x1eORQ-RESULT:{nonce}:{}\n", base64::encode(json::stringify(result)))
+}
+async fn nonce_of(attempt_dir: &str) -> String {
+    read_json(attempt_dir, "box.json").await["nonce"].as_str().unwrap().to_owned()
+}
+
+/// "stderr that arrives behind a held result line neither costs the result nor is logged twice after a restart"
+#[rt::test]
+async fn stderr_that_arrives_behind_a_held_result_line_neither_costs_the_result_nor_is_logged_twice_after_a_restart() {
+    let dirs = Dirs::new().await;
+    let connection = fake_agent_connection(FakeAgentConnectionOptions::default());
+    let boxes = dirs.boxes(connection.clone());
+    let first_alive = Rc::new(Cell::new(true));
+    let first_hub = Rc::new(FirstHub { hub: boxes.hub.clone(), alive: first_alive.clone() });
+    let first = create_box_aware_sandbox_runner(Rc::new(HostRunner::default()), BoxSandboxDeps::new(boxes.registry.clone(), first_hub));
+    let request = dirs.request(SandboxKind::Code, "export default 1").await;
+    let attempt_dir = request.attempt_dir.clone();
+    let handle = first.spawn(request).await.unwrap();
+    let control = connection.proc(&detached_proc_id(&connection)).unwrap();
+    let line = result_line(&nonce_of(&attempt_dir).await, &json!({ "ok": true, "value": "kept" }));
+
+    let (stdout_kept, stderr_kept) = (Deferred::new(), Deferred::new());
+    let (out, err) = (stdout_kept.clone(), stderr_kept.clone());
+    let on_logs: LogListener = Rc::new(move |stdout, stderr| {
+        if stdout == "log\n".len() as i64 {
+            out.resolve(());
+        }
+        if stderr == "late\n".len() as i64 {
+            err.resolve(());
+        }
+    });
+    let waited_handle = handle.clone();
+    rt::spawn(async move { _ = first.wait(&waited_handle, SandboxWaitOptions { on_logs: Some(on_logs), ..wait_default() }).await }).detach();
+    control.write(format!("log\n{}", &line[..40]), FakeProcStream::Stdout);
+    stdout_kept.promise().await;
+    control.write("late\n", FakeProcStream::Stderr);
+    stderr_kept.promise().await;
+
+    // The daemon restarts with the result line half read.
+    first_alive.set(false);
+    connection.drop_link();
+    control.write("later\n", FakeProcStream::Stderr);
+    control.write(&line[40..], FakeProcStream::Stdout);
+    control.exit(Some(0), None);
+    let second = create_box_aware_sandbox_runner(Rc::new(HostRunner::default()), BoxSandboxDeps::new(boxes.registry.clone(), boxes.hub.clone()));
+    let waited = rt::spawn(async move { second.wait(&handle, wait_default()).await });
+    connection.restore_link();
+    assert_eq!(waited.await.unwrap().result, Some(SandboxResult::Ok { value: "kept".into() }));
+    assert_eq!(fs::read_file_to_string(&join(&[&attempt_dir, "stdout.log"])).await.unwrap(), "log\n");
+    assert_eq!(fs::read_file_to_string(&join(&[&attempt_dir, "stderr.log"])).await.unwrap(), "late\nlater\n");
+}
+
+/// "a block whose start, then whose reattach, loses the link unconfirmed is followed once the box is back"
+#[rt::test]
+async fn a_block_whose_start_then_whose_reattach_loses_the_link_unconfirmed_is_followed_once_the_box_is_back() {
+    let dirs = Dirs::new().await;
+    let connection = fake_agent_connection(FakeAgentConnectionOptions {
+        behavior: Some(Rc::new(|control| {
+            let control = Rc::downgrade(control);
+            // The box's code host: it answers once it was given its input.
+            let on_input = move |data: &str| {
+                let Some(control) = control.upgrade() else { return };
+                let input = json::parse(data).unwrap();
+                control.write(result_line(input["nonce"].as_str().unwrap(), &json!({ "ok": true, "value": "done" })), FakeProcStream::Stdout);
+                control.exit(Some(0), None);
+            };
+            FakeProcHandlers { on_input: Some(Rc::new(on_input)), ..Default::default() }
+        })),
+        ..Default::default()
+    });
+    let boxes = dirs.boxes(connection.clone());
+    let runner = create_box_aware_sandbox_runner(Rc::new(HostRunner::default()), BoxSandboxDeps::new(boxes.registry.clone(), boxes.hub.clone()));
+    connection.withhold_opens(2);
+    let started = connection.next_exec(|spec| spec.detach.is_some());
+    let (spawner, request) = (runner.clone(), dirs.request(SandboxKind::Code, "export default 1").await);
+    let spawning = rt::spawn(async move { spawner.spawn(request).await });
+    started.await;
+    connection.drop_link();
+    let handle = spawning.await.unwrap();
+    let waiting = rt::spawn(async move { runner.wait(&handle, wait_default()).await });
+
+    let reattaching = connection.next_call("proc.list");
+    connection.restore_link();
+    reattaching.await;
+    // Gone and back before the reattach hears of it.
+    connection.drop_link();
+    connection.restore_link();
+    let exit = waiting.await.unwrap();
+    assert_eq!((exit.code, exit.interrupted), (Some(0), None));
+    assert_eq!(exit.result, Some(SandboxResult::Ok { value: "done".into() }));
+}
+
+/// "a code block whose input was not sent before the restart is killed and ends as interrupted"
+#[rt::test]
+async fn a_code_block_whose_input_was_not_sent_before_the_restart_ends_as_interrupted() {
+    let dirs = Dirs::new().await;
+    let connection = fake_agent_connection(FakeAgentConnectionOptions::default());
+    let boxes = dirs.boxes(connection.clone());
+    let first_alive = Rc::new(Cell::new(true));
+    let first_hub = Rc::new(FirstHub { hub: boxes.hub.clone(), alive: first_alive.clone() });
+    let first = create_box_aware_sandbox_runner(Rc::new(HostRunner::default()), BoxSandboxDeps::new(boxes.registry.clone(), first_hub));
+    connection.withhold_opens(1);
+    let started = connection.next_exec(|spec| spec.detach.is_some());
+    let request = dirs.request(SandboxKind::Code, "export default 1").await;
+    let spawning = rt::spawn(async move { first.spawn(request).await });
+    started.await;
+    connection.drop_link();
+    let handle = spawning.await.unwrap();
+
+    // The daemon restarts with the process waiting for its input.
+    first_alive.set(false);
+    let second = create_box_aware_sandbox_runner(Rc::new(HostRunner::default()), BoxSandboxDeps::new(boxes.registry.clone(), boxes.hub.clone()));
+    let waiting = rt::spawn(async move { second.wait(&handle, wait_default()).await });
+    let released = connection.next_call("proc.release");
+    connection.restore_link();
+    assert_eq!(waiting.await.unwrap().interrupted, Some(true));
+    released.await;
+    assert_eq!(connection.detached_procs().len(), 0, "killed and released in the box");
+}
+
+/// "an attempt whose end cannot be written down still ends, with its result"
+#[rt::test]
+async fn an_attempt_whose_end_cannot_be_written_down_still_ends_with_its_result() {
+    let dirs = Dirs::new().await;
+    let connection = fake_agent_connection(FakeAgentConnectionOptions::default());
+    let boxes = dirs.boxes(connection.clone());
+    let runner = create_box_aware_sandbox_runner(Rc::new(HostRunner::default()), BoxSandboxDeps::new(boxes.registry.clone(), boxes.hub.clone()));
+    let request = dirs.request(SandboxKind::Code, "export default 1").await;
+    let attempt_dir = request.attempt_dir.clone();
+    let handle = runner.spawn(request).await.unwrap();
+    let control = connection.proc(&detached_proc_id(&connection)).unwrap();
+    let line = result_line(&nonce_of(&attempt_dir).await, &json!({ "ok": true, "value": 1 }));
+    let waiting = rt::spawn(async move { runner.wait(&handle, wait_default()).await });
+    // The wait must hold the attempt before its directory goes.
+    rt::promise::after_microtasks(12).await;
+    fs::rm(&attempt_dir, RmOptions::RECURSIVE_FORCE).await.unwrap();
+    control.write(line, FakeProcStream::Stdout);
+    control.exit(Some(0), None);
+    let exit = waiting.await.unwrap();
+    assert_eq!(exit.code, Some(0));
+    assert_eq!(exit.result, Some(SandboxResult::Ok { value: 1.into() }));
 }
 
 /// "the deadline SIGTERMs the box process and records a timeout; a cancel records a cancel"

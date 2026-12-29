@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/plugins/ts-rust/installer.ts
 //!
-//! Verified install of one release of a TypeScript 7 engine, tsc-rs (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs), from the npm registry
-//! (spec §4.1–4.2): every network access goes through injected deps so the tests install local fixture tarballs. A [`TsCheckerEngineSpec`]
+//! Verified install of one release of a TypeScript 7 engine, tsc-rs (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs), from the npm registry:
+//! every network access goes through injected deps so the tests install local fixture tarballs. A [`TsCheckerEngineSpec`]
 //! names what differs.
 //!
 //! Layout under an engine's dir (`<appdir>/daemon/plugins/ts-rust/` for tsc-rs, its `tsrs/` subdir for tsrs):
@@ -15,19 +15,20 @@
 //! A release is downloaded into `.tmp/`, its sha512 checked against the registry's `dist.integrity` before anything is extracted,
 //! smoke-tested, and only then renamed into `versions/<version>`. Any failure removes the staging dir and leaves `versions/` as it was. Which
 //! version is current is the plugins service's business (plugins.json); this module never reads or writes it.
+use crate::plugins::install_step::{InstallStep, run_tar, seconds, step};
 use orq_api_5::api_pkg::TsCheckerEngine;
 use orq_config_3::config_pkg::PluginInstalledVersion;
 use rt::abort::AbortSignal;
 use rt::date::Date;
-use rt::fetch::{FetchFn, RequestInit, global_fetch};
+use rt::fetch::{RequestInit, fetch};
 use rt::fs::{self, MkdirOptions, ReadStreamOptions, RmOptions, WriteStreamOptions, create_read_stream, create_write_stream};
 use rt::process::{ExecException, ExecFileOptions, SIGKILL, exec_file};
 use rt::stream::{PipelineOptions, pipeline_with};
-use rt::{Env, Error, ErrorClass, LocalBoxFuture, Regex, Result, crypto, num, path, str16, uri};
+use rt::{Env, Error, ErrorClass, LocalBoxFuture, Regex, Result, crypto, path, str16, uri};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::ops::{Index, IndexMut};
+use std::ops::Index;
 use std::rc::Rc;
 
 pub const NPM_REGISTRY: &str = "https://registry.npmjs.org";
@@ -35,7 +36,7 @@ const REGISTRY_TIMEOUT_MS: i64 = 30_000;
 /// The platform tarballs are ~15–50 MB; a stalled download must not hold the job queue forever.
 const DOWNLOAD_TIMEOUT_MS: i64 = 10 * 60_000;
 const EXTRACT_TIMEOUT_MS: i64 = 2 * 60_000;
-pub const SMOKE_TEST_TIMEOUT_MS: i64 = 30_000;
+const SMOKE_TEST_TIMEOUT_MS: i64 = 30_000;
 
 rt::string_enum! {
     /// Which install step failed; recorded as `last_error.step`.
@@ -59,6 +60,12 @@ impl TsRustInstallError {
     /// `new TsRustInstallError(step, message)`.
     pub fn new(step: TsRustInstallStep, message: impl Into<String>) -> Self {
         Self { step, message: message.into() }
+    }
+}
+impl InstallStep for TsRustInstallStep {
+    type Failure = TsRustInstallError;
+    fn failure(self, message: String) -> TsRustInstallError {
+        TsRustInstallError::new(self, message)
     }
 }
 impl ErrorClass for TsRustInstallError {
@@ -140,14 +147,6 @@ impl<T> Index<TsCheckerEngine> for PerEngine<T> {
         match engine {
             TsCheckerEngine::Tsrs => &self.tsrs,
             TsCheckerEngine::TscRs => &self.tsc_rs,
-        }
-    }
-}
-impl<T> IndexMut<TsCheckerEngine> for PerEngine<T> {
-    fn index_mut(&mut self, engine: TsCheckerEngine) -> &mut T {
-        match engine {
-            TsCheckerEngine::Tsrs => &mut self.tsrs,
-            TsCheckerEngine::TscRs => &mut self.tsc_rs,
         }
     }
 }
@@ -275,8 +274,6 @@ pub struct InstallTsRustOptions {
     /// The daemon's env; the smoke test gets it minus `ORQUESTER_*` keys.
     pub env: Env,
     pub signal: AbortSignal,
-    /// Default [`SMOKE_TEST_TIMEOUT_MS`].
-    pub smoke_test_timeout_ms: Option<i64>,
 }
 
 /// Download, verify, extract and smoke-test `release`, then rename it into `versions/<version>`. A leftover dir of the same version (an older
@@ -332,7 +329,7 @@ async fn install_through(
     step(TsRustInstallStep::Extract, EXTRACT_TIMEOUT_MS, &options.signal, async |bounded: AbortSignal| {
         fs::mkdir(&extract, MkdirOptions::new().mode(0o700)).await?;
         // Relative archive path with cwd: GNU tar would read a `C:`-style path as a remote host.
-        run("tar", &["-xzf", "package.tgz", "-C", "extract"], staging, bounded).await?;
+        run_tar(&["-xzf", "package.tgz", "-C", "extract"], staging, None, bounded).await?;
         if !fs::stat(&binary).await.is_ok_and(|info| info.is_file()) {
             // The path inside the package: `lib/tsc` (tsc-rs), `tsrs`.
             let inside: Vec<&str> = engine.package_dir.split('/').skip(1).chain([binary_name]).collect();
@@ -344,15 +341,19 @@ async fn install_through(
     .await?;
 
     step(TsRustInstallStep::SmokeTest, 0, &options.signal, async |_: AbortSignal| {
-        let timeout_ms = options.smoke_test_timeout_ms.unwrap_or(SMOKE_TEST_TIMEOUT_MS);
-        let smoke = SmokeTestOptions { cwd: install_dir.clone(), env: smoke_test_env(&options.env), timeout_ms, signal: options.signal.clone() };
+        let smoke = SmokeTestOptions {
+            cwd: install_dir.clone(),
+            env: smoke_test_env(&options.env),
+            timeout_ms: SMOKE_TEST_TIMEOUT_MS,
+            signal: options.signal.clone(),
+        };
         let result = (deps.run_smoke_test)(binary.clone(), smoke).await?;
         let id = engine.id;
         if let Some(code) = result.spawn_error.filter(|code| !code.is_empty()) {
             return Err(Error::new(format!("{id} --version failed to start ({code})")));
         }
         if result.timed_out {
-            return Err(Error::new(format!("{id} --version did not finish within {}s", seconds(timeout_ms))));
+            return Err(Error::new(format!("{id} --version did not finish within {}s", seconds(SMOKE_TEST_TIMEOUT_MS))));
         }
         match result.exit_code {
             Some(0) => {}
@@ -418,42 +419,32 @@ pub async fn clear_ts_rust_staging(engine_dir: &str) -> Result<()> {
     fs::rm(&ts_rust_staging_dir(engine_dir), RmOptions::RECURSIVE_FORCE).await
 }
 
-/// Registry access over `fetch_impl` (default: the global fetch), with the real smoke-test runner and clock. The box tooling provisioner
-/// takes an injected fetch through this.
-pub fn ts_rust_installer_deps_with_fetch(fetch_impl: Option<FetchFn>) -> TsRustInstallerDeps {
-    let fetch_impl = fetch_impl.unwrap_or_else(global_fetch);
-    let fetch_tarball = fetch_impl.clone();
+/// Real registry access over the global fetch, looked up at each request.
+pub fn default_ts_rust_installer_deps() -> TsRustInstallerDeps {
     TsRustInstallerDeps {
-        fetch_json: Rc::new(move |url, signal| {
-            let fetch_impl = fetch_impl.clone();
+        fetch_json: Rc::new(|url, signal| {
             Box::pin(async move {
                 let init = RequestInit { signal: Some(signal), headers: [("accept", "application/json")].into(), ..Default::default() };
-                let response = fetch_impl(url.clone(), init).await?;
+                let response = fetch(&url, init).await?;
                 if !response.ok() {
                     return Err(Error::new(format!("HTTP {} from {url}", response.status())));
                 }
                 response.json().await
             })
         }),
-        fetch_tarball: Rc::new(move |url, dest, signal| {
-            let fetch_impl = fetch_tarball.clone();
+        fetch_tarball: Rc::new(|url, dest, signal| {
             Box::pin(async move {
-                let response = fetch_impl(url.clone(), RequestInit { signal: Some(signal.clone()), ..Default::default() }).await?;
+                let response = fetch(&url, RequestInit { signal: Some(signal.clone()), ..Default::default() }).await?;
                 let Some(body) = response.body().filter(|_| response.ok()) else {
                     return Err(Error::new(format!("HTTP {} from {url}", response.status())));
                 };
                 let file = create_write_stream(&dest, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
-                pipeline_with(&[&body.to_readable(), &*file], PipelineOptions { signal: Some(signal), ..Default::default() }).await
+                pipeline_with(&[&body.to_readable(), &*file], PipelineOptions { signal: Some(signal) }).await
             })
         }),
         run_smoke_test: Rc::new(|binary, options| Box::pin(async move { run_version_command(&binary, options).await })),
         now: Rc::new(Date::now),
     }
-}
-
-/// Real registry access over the global fetch. Used by the daemon, never by the tests.
-pub fn default_ts_rust_installer_deps() -> TsRustInstallerDeps {
-    ts_rust_installer_deps_with_fetch(None)
 }
 
 /// `<binary> --version`: no shell, exactly the given env, SIGKILL on timeout. Fails only where Node's `spawn` throws (`spawn ENOEXEC`).
@@ -477,41 +468,6 @@ pub async fn run_version_command(binary: &str, options: SmokeTestOptions) -> Res
         return Ok(SmokeTestResult { stdout, spawn_error: Some(code.to_owned()), ..Default::default() });
     }
     Ok(SmokeTestResult { exit_code: failed.exit_code, stdout, timed_out: failed.killed && failed.signal == Some(SIGKILL), spawn_error: None })
-}
-
-/// `Math.round(ms / 1000)`.
-fn seconds(ms: i64) -> i64 {
-    num::round_i64(ms as f64 / 1000.0)
-}
-
-/// Run one install step: abort-aware, bounded by `timeout_ms` (0 = no own bound), and any failure answered as a [`TsRustInstallError`] for
-/// that step.
-async fn step<T>(name: TsRustInstallStep, timeout_ms: i64, signal: &AbortSignal, body: impl AsyncFnOnce(AbortSignal) -> Result<T>) -> Result<T> {
-    let timeout = (timeout_ms > 0).then(|| AbortSignal::timeout(timeout_ms));
-    let bounded = timeout.as_ref().map_or_else(|| signal.clone(), |timeout| AbortSignal::any(&[signal.clone(), timeout.clone()]));
-    let result = if signal.aborted() { Err(Error::new("cancelled")) } else { body(bounded).await };
-    result.map_err(|error| {
-        if error.is::<TsRustInstallError>() {
-            return error;
-        }
-        let message = if signal.aborted() {
-            "cancelled".to_owned()
-        } else if timeout.is_some_and(|timeout| timeout.aborted()) {
-            format!("timed out after {}s", seconds(timeout_ms))
-        } else {
-            error.message().to_owned()
-        };
-        TsRustInstallError::new(name, message).into()
-    })
-}
-
-async fn run(command: &str, args: &[&str], cwd: &str, signal: AbortSignal) -> Result<()> {
-    let options = ExecFileOptions { cwd: Some(cwd.to_owned()), signal: Some(signal), max_buffer: Some(4 * 1024 * 1024), ..Default::default() };
-    let Err(error) = exec_file(command, args, options).await else { return Ok(()) };
-    // What `spawn` threw: `execFile`'s callback never runs.
-    let Some(failed) = error.downcast_ref::<ExecException>() else { return Err(error) };
-    let detail = rt::re!(r"\r?\n").split(str16::trim(&failed.stderr)).first().copied().unwrap_or_default();
-    Err(Error::new(format!("{command} failed: {}", if detail.is_empty() { error.message() } else { detail })))
 }
 
 /// The base64 sha512 digests an SRI string names (other algorithms are ignored).

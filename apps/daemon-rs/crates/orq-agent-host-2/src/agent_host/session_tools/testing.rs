@@ -109,7 +109,6 @@ pub struct RecordingSessionTools {
     pub calls: RefCell<Vec<SessionToolsCallInput>>,
     /// Every grant issued, in order, with whether it was revoked.
     pub grants: Rc<RefCell<Vec<RecordedGrant>>>,
-    pub aborted_threads: RefCell<Vec<String>>,
     /// The instruction block every prepared list carries.
     pub instructions: String,
     /// Replaces [`SessionToolsHost::issue`]: TS's `{ ...tools, issue }`.
@@ -214,9 +213,7 @@ impl SessionToolsHost for RecordingSessionTools {
     fn denied_url(&self) -> Promise<Option<String>> {
         Promise::resolved(Some("http://127.0.0.1:65000/mcp/denied".to_owned()))
     }
-    fn abort_thread_calls(&self, thread_id: &str) {
-        self.aborted_threads.borrow_mut().push(thread_id.to_owned());
-    }
+    fn abort_thread_calls(&self, _thread_id: &str) {}
     fn forget_thread(&self, thread_id: &str) {
         self.sessions.launched.borrow_mut().shift_remove(thread_id);
     }
@@ -230,20 +227,17 @@ impl SessionToolsHost for RecordingSessionTools {
 pub struct RecordingSessionToolsOptions {
     /// MCP server names every thread denies.
     pub deny: Vec<String>,
-    /// The instruction block (default `TEST_INSTRUCTIONS`).
-    pub instructions: Option<String>,
 }
 
 /// A recording host over `chat_tools` (`None`: `test_chat_tools()`). Starts serialising the definitions, so it needs the runtime.
 pub fn recording_session_tools(chat_tools: Option<Rc<[AnyOrquesterTool]>>, options: RecordingSessionToolsOptions) -> Rc<RecordingSessionTools> {
     let chat_tools: Rc<[AnyOrquesterTool]> = chat_tools.unwrap_or_else(test_chat_tools);
-    let instructions = options.instructions.unwrap_or_else(|| TEST_INSTRUCTIONS.to_owned());
+    let instructions = TEST_INSTRUCTIONS.to_owned();
     let known_names = Rc::new(chat_tools.iter().map(|tool| tool.name.clone()).collect());
     let entries = rt::spawn(async move { Ok(serialize_chat_tools(&chat_tools).await?.into()) });
     Rc::new(RecordingSessionTools {
         calls: RefCell::default(),
         grants: Rc::default(),
-        aborted_threads: RefCell::default(),
         instructions: instructions.clone(),
         issue: Override::default(),
         call_waiters: RefCell::default(),

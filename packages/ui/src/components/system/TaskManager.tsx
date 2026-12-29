@@ -40,9 +40,10 @@ import {
   DropdownSeparator,
   IconButton,
   Input,
+  Segmented,
   type ContextMenuItem
 } from "../ui";
-import { Notice, SegmentedControl } from "../settings/primitives";
+import { Notice } from "../settings/primitives";
 import { ROLE_LABEL } from "./OrquesterCore";
 import { ProcessIcon } from "./ProcessIcon";
 import { SessionChip } from "./SessionChip";
@@ -77,6 +78,10 @@ import {
   killErrorMessage,
   processLabel
 } from "./system-format";
+
+/** Row key → its place on screen. */
+const placesOf = (rows: readonly TableRow[]): ReadonlyMap<string, number> =>
+  new Map(rows.map((row, index) => [row.key, index]));
 
 const COLUMNS_KEY = "orquester:host-status-columns";
 
@@ -549,8 +554,7 @@ const CopyLine: React.FC<{ label: string; value: string | null; placeholder: Rea
           <button
             type="button"
             onClick={() => {
-              void copyText(value);
-              setCopied(true);
+              void copyText(value).then(setCopied);
             }}
             aria-label={`Copy ${label.toLowerCase()}`}
             title={`Copy ${label.toLowerCase()}`}
@@ -874,6 +878,10 @@ export const TaskManager: React.FC<{
   // under it, the row about to be clicked (or stopped) may not.
   const [held, setHeld] = useState<ReadonlyMap<string, number> | undefined>();
   const rows = useMemo(() => buildRows(visible, grouping, sort, toggled, held), [visible, grouping, sort, toggled, held]);
+  // Rows that appear while the pointer is there (a node or group was opened) are held from then on too.
+  useEffect(() => {
+    if (held && rows.some((row) => !held.has(row.key))) setHeld(placesOf(rows));
+  }, [held, rows]);
   const byPid = useMemo(() => new Map(snapshot.processes.map((proc) => [proc.pid, proc])), [snapshot.processes]);
   const selected = selectedPid === null ? undefined : byPid.get(selectedPid);
   // The selected row expands in place; one that is not on screen (filtered out,
@@ -1060,8 +1068,9 @@ export const TaskManager: React.FC<{
             className="pl-8"
           />
         </label>
-        <SegmentedControl<ProcessScope>
-          ariaLabel="Which processes"
+        <Segmented<ProcessScope>
+          wrap
+          label="Which processes"
           value={scope}
           onChange={setScope}
           options={[
@@ -1194,7 +1203,7 @@ export const TaskManager: React.FC<{
             ref={bodyRef}
             onKeyDown={onBodyKeyDown}
             onPointerEnter={(event) => {
-              if (event.pointerType === "mouse") setHeld(new Map(rows.map((row, index) => [row.key, index])));
+              if (event.pointerType === "mouse") setHeld(placesOf(rows));
             }}
             onPointerLeave={() => setHeld(undefined)}
           >

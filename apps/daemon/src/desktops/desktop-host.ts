@@ -14,7 +14,7 @@ import type { DesktopTmux } from "./manager.ts";
 import type { DesktopWindowTrackerOptions } from "./windows.ts";
 import { VOXL_SCRIPT, allocateLoopbackPort } from "./voxl.ts";
 
-// Where a desktop runs (desktop spec §5, boxes: Linux VM desktops). The
+// Where a desktop runs (boxes: Linux VM desktops). The
 // manager does every operation on a desktop's machine — its tmux service
 // session, the files of its directory, the watches on them, signals to its
 // process groups — through a DesktopHost: LocalDesktopHost is this machine
@@ -33,7 +33,7 @@ export type DesktopGroupOwner = { environ: string } | { argument: string };
 export interface DesktopScripts {
   host: string;
   app: string;
-  /** voxl-run.sh (spec 2026-11-10 §5). */
+  /** voxl-run.sh. */
   voxl: string;
 }
 
@@ -85,7 +85,7 @@ export interface DesktopHost {
   signalGroup(pgid: number, signal: NodeJS.Signals, owner?: DesktopGroupOwner): Promise<void>;
   /** Whether the process `pid` carries `XAUTHORITY=<xauthority>` (a desktop app's leader, not a recycled pid). */
   leaderBelongsTo(pid: number, xauthority: string): Promise<boolean>;
-  /** An app's whole environment there (§5.5): that machine's base, the desktop wiring, the user's variables. */
+  /** An app's whole environment there: that machine's base, the desktop wiring, the user's variables. */
   appEnv(options: Omit<AppEnvOptions, "base" | "renderNode">): Promise<Record<string, string>>;
   /** The window tracker's options for a display there. */
   trackerOptions(options: DesktopWindowTrackerOptions): DesktopWindowTrackerOptions;
@@ -93,7 +93,7 @@ export interface DesktopHost {
   connectUnix?(path: string): Promise<Duplex>;
   /** Starts the audio encoder there. Absent: this machine's ffmpeg (the audio hub's own). */
   readonly audioSpawn?: DesktopAudioSpawn;
-  // voxl (spec 2026-11-10 §5)
+  // voxl
   /**
    * The voxl binary there and whether it runs (`--version`). A box gets the host's binary copied in
    * first (content-hashed, once); `probeOnly`: only an existing copy is checked (status reads never copy).
@@ -235,7 +235,7 @@ export class LocalDesktopHost implements DesktopHost {
       renderNode: this.options.renderNode?.() ?? hasRenderNode()
     });
     // An app is a user command like a terminal's: the plugins' NODE_OPTIONS
-    // preload (plugins spec §3.3) goes after the app's own NODE_OPTIONS.
+    // preload goes after the app's own NODE_OPTIONS.
     const nodeOptions = sessionNodeOptions(env.NODE_OPTIONS);
     if (nodeOptions !== undefined) env.NODE_OPTIONS = nodeOptions;
     return env;
@@ -321,9 +321,10 @@ export interface DesktopBoxes {
   status(boxId: string): Promise<DesktopHostStatus>;
   /**
    * Install what the box is missing (once per box), then its status. Throws a
-   * `DesktopError` (409 DESKTOP_UNAVAILABLE, with a hint) when it cannot.
+   * `DesktopError` (409 DESKTOP_UNAVAILABLE, with a hint) when it cannot. `signal`
+   * gives up the wait; the install ends with the last one waiting for it.
    */
-  ensure(boxId: string, onProgress: (line: string) => void): Promise<DesktopHostStatus>;
+  ensure(boxId: string, onProgress: (line: string) => void, signal?: AbortSignal): Promise<DesktopHostStatus>;
   /** A box connected, dropped its link, or changed state (destroyed included). Returns the unsubscribe. */
   onChange(listener: (boxId: string) => void): () => void;
 }

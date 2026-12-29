@@ -87,7 +87,6 @@ export class Machine {
     if (message.t === "eof") channel?.eof?.();
     if (message.t === "signal") channel?.signal?.(message.signal);
     if (message.t === "close") { this.channels.delete(message.ch); channel?.end?.(); }
-    if (message.t === "opened") channel?.opened?.();
   }
 
   /** Requests the daemon makes of a machine. */

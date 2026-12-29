@@ -1,5 +1,5 @@
 /**
- * Math in chat markdown (spec §4): `$…$` and `\(…\)` inline, `$$…$$`,
+ * Math in chat markdown: `$…$` and `\(…\)` inline, `$$…$$`,
  * `\[…\]` and a ```` ```math ```` fence as display math. This file parses;
  * `MarkdownMath.tsx` renders, typeset by a lazily loaded KaTeX
  * (`math-typeset.ts`), so a message without math never loads it.
@@ -51,23 +51,27 @@
 
 import remarkMath from "remark-math";
 
-import { mathTexFlow, mathTexText, type TexConstruct } from "./math-tex";
+import {
+  BACKSLASH,
+  GRAVE_ACCENT,
+  SPACE,
+  TAB,
+  VIRTUAL_SPACE,
+  isDigit,
+  mathTexFlow,
+  mathTexText,
+  type Code,
+  type State,
+  type TexConstruct
+} from "./math-tex";
 
-/** The `micromark` character codes this file cares about. */
+/** The `micromark` character codes only this file reads. */
 const DOLLAR = 36;
-const BACKSLASH = 92;
-const GRAVE_ACCENT = 96;
 const COLON = 58;
 const SLASH = 47;
-const SPACE = 32;
-const TAB = -2;
-const VIRTUAL_SPACE = -1;
 const LINE_FEED = -4;
 const CARRIAGE_RETURN = -5;
 const CRLF = -3;
-
-type Code = number | null;
-type State = (code: Code) => State | undefined;
 
 /** The structural subset of `micromark`'s tokenizer effects this file wraps. */
 interface EffectsLike {
@@ -112,10 +116,6 @@ function isWhitespace(code: Code): boolean {
     code === CARRIAGE_RETURN ||
     code === CRLF
   );
-}
-
-function isDigit(code: Code): boolean {
-  return code !== null && code >= 48 && code <= 57;
 }
 
 /** Whether `consumed` holds `://`, the mark of a URL a dollar run would swallow. */

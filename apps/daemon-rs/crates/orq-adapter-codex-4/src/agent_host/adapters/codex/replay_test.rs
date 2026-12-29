@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/replay.test.ts
 //!
-//! Replay tests against the REAL recorded traffic (spec §9): every fixture in `apps/daemon/test/fixtures/codex/` is fed through the normaliser
+//! Replay tests against the REAL recorded traffic: every fixture in `apps/daemon/test/fixtures/codex/` is fed through the normaliser
 //! exactly as the transport would deliver it, and the emitted `RuntimeEvent` sequence is asserted. These are the tests that catch a protocol
 //! drift the type system cannot: a field that moved, a notification that stopped firing, a shape that only the live CLI produces.
 use super::super::test_support::{find, fixture_names, normaliser, notifications, notify, payload, read_fixture, type_of, types};
@@ -24,7 +24,7 @@ fn item_id(draft: &RuntimeEventDraft) -> String {
     draft.item_id.clone().expect("an item id")
 }
 
-// No item is left dangling inProgress (R3 finding 1)
+// No item is left dangling inProgress
 
 /// Pair `item.started` / `item.completed` by `itemId`: what stays open.
 fn dangling_items(name: &str) -> Vec<String> {
@@ -196,6 +196,18 @@ fn deduplicates_the_diff_on_content() {
     assert_eq!(distinct.len(), emitted, "every emitted diff is distinct");
 }
 
+/// "a turn whose diff equals the turn before's still reports its own"
+#[test]
+fn an_equal_diff_of_the_next_turn_is_reported() {
+    let normaliser = normaliser();
+    let reported = ["turn-1", "turn-1", "turn-2", "turn-2"].into_iter().flat_map(|turn_id| {
+        let params = json!({ "threadId": "thread-1", "turnId": turn_id, "diff": "same edit" });
+        notify(&normaliser, "turn/diff/updated", &params)
+    });
+    let turns: Vec<Option<String>> = reported.map(|event| event.turn_id).collect();
+    assert_eq!(turns, [Some("turn-1".to_owned()), Some("turn-2".to_owned())]);
+}
+
 // 13 error envelopes
 
 const ERRORS: &str = "13-error-envelopes.ndjson";
@@ -234,7 +246,7 @@ fn a_model_metadata_warning_is_a_warning() {
     assert!(failed, "a bad model fails at the TURN, not at the request");
 }
 
-// Account failures carry a structured reason (workflows §5.4)
+// Account failures carry a structured reason
 //
 // No capture holds a limit or a refused login; the frames below follow the recorded envelope of 13-error-envelopes exactly, only the
 // `codexErrorInfo` differs (and the rate-limit body follows 01's).
@@ -428,7 +440,7 @@ fn mcp_calls_carry_their_arguments() {
 
 // Hooks are a Codex notification too
 
-/// "emits hook.started/hook.completed, which §4.2 marks Claude-only"
+/// "emits hook.started/hook.completed, first seen as Claude-only"
 #[test]
 fn emits_hook_events() {
     let events = replay(TEXT_TURN);
@@ -457,9 +469,40 @@ fn reports_a_waiting_thread_as_active() {
     assert_eq!(rows, json!([["thread.state.changed", { "state": "active" }]]));
 }
 
-// Frames that lack a member the protocol always sends (not in the TS suite)
+// Codex frames: a member the protocol always sends is missing, or of another type
 
-/// A usage frame with no `last` still moves the thread's total and the turn's usage.
+/// "a finished command without its output, and with a status this build does not know, is still its row"
+#[test]
+fn a_command_without_its_output_is_still_its_row() {
+    let item = json!({ "type": "commandExecution", "id": "c1", "status": "interrupted", "command": 5, "cwd": "/w" });
+    let rows = notify(&normaliser(), "item/completed", &json!({ "threadId": "t", "turnId": 3, "item": item }));
+    let row = &rows[0];
+    assert_eq!((type_of(row).as_str(), row.item_id.as_deref(), row.turn_id.as_deref()), ("item.completed", Some("c1"), None));
+    assert_eq!(payload(row), json!({ "itemType": "command_execution", "data": { "command": 5, "cwd": "/w" } }));
+    assert_eq!(row.raw.as_ref().unwrap().payload["item"], item, "the raw frame is the one that came");
+}
+
+/// "a sub-agent record whose kind is no text is the unrecognised one"
+#[test]
+fn a_sub_agent_record_whose_kind_is_no_text_is_unrecognised() {
+    let item = json!({ "type": "subAgentActivity", "id": "s1", "kind": ["completed"], "agentThreadId": "c", "agentPath": "/root/c" });
+    let rows = notify(&normaliser(), "item/completed", &json!({ "threadId": "t", "turnId": "turn-1", "item": item }));
+    assert_eq!(payload(rows.last().unwrap()), json!({ "message": "Unrecognised subAgentActivity kind: completed" }));
+}
+
+/// "a delta or an error whose text is none is an empty one"
+#[test]
+fn a_text_that_is_none_is_an_empty_one() {
+    let normaliser = normaliser();
+    let delta = json!({ "threadId": "t", "turnId": "turn-1", "itemId": "m1", "delta": null });
+    let delta = notify(&normaliser, "item/agentMessage/delta", &delta);
+    assert_eq!(payload(&delta[0]), json!({ "streamKind": "assistant_text", "delta": "" }));
+    let failed = json!({ "threadId": "t", "turnId": "turn-1", "willRetry": false, "error": { "message": null, "codexErrorInfo": 5 } });
+    let failed = notify(&normaliser, "error", &failed);
+    assert_eq!(payload(&failed[0]), json!({ "message": "", "class": "unknown", "detail": { "codexErrorInfo": 5 } }));
+}
+
+/// "a usage frame without its last call still counts the turn"
 #[test]
 fn a_usage_frame_without_last_still_counts() {
     let normaliser = normaliser();
@@ -486,7 +529,7 @@ fn an_absent_member_is_no_null_in_a_detail() {
 #[test]
 fn a_malformed_frame_fails_as_ts_does() {
     let failure = |params: Value| normaliser().notification("turn/started", &params).expect_err("a refused frame").message().to_owned();
-    assert_eq!(failure(json!(null)), "Cannot read properties of undefined (reading 'turn')");
+    assert_eq!(failure(json!(null)), "Cannot read properties of undefined (reading 'id')");
     assert_eq!(failure(json!({})), "Cannot read properties of undefined (reading 'id')");
-    assert_eq!(failure(json!({ "turn": null })), "Cannot read properties of null (reading 'id')");
+    assert_eq!(failure(json!({ "turn": null })), "Cannot read properties of undefined (reading 'id')");
 }

@@ -1,6 +1,6 @@
 /**
  * `fork_session` and `merge_back_session` for an external caller (full trust), ported from the
- * pre-catalog definitions' tests (spec §11): the fork cut by transcript turn number, the host's
+ * pre-catalog definitions' tests: the fork cut by transcript turn number, the host's
  * refusal passed through, one fork per call however often the host restarts (the same commandId),
  * a fork's merge back, and `resolve_merge_back` as `merge_back_session {mergeId, action}`.
  * `get_session_lineage` is `get_session`'s `lineage` (`sessions.test.ts`).
@@ -9,22 +9,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agentChatRoutes } from "@orquester/api/agent-chat";
-import type { CallContext } from "../catalog/contract.ts";
+import { externalContext } from "../catalog/approval-double.ts";
 import { chatSummary, head, snapshot, stamp, turn } from "../fixtures.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { lineageFamily } from "./lineage.ts";
 
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const external = (api: FakeDaemonApi): CallContext => ({
-  api,
-  signal: new AbortController().signal,
-  now: () => 0,
-  caller: { kind: "external" },
-  turn: { interactionMode: "default", provenance: (_origin, text) => text }
-});
 const tool = (name: string) => {
   const unified = lineageFamily.find((t) => t.name === name)!;
-  return { run: (args: Record<string, unknown>, api: FakeDaemonApi) => unified.run(args as never, external(api)) as Promise<Record<string, unknown>> };
+  return { run: (args: Record<string, unknown>, api: FakeDaemonApi) => unified.run(args as never, externalContext({ api })) as Promise<Record<string, unknown>> };
 };
 /** A POST body without its minted commandId, which every call must carry. */
 const withoutId = (body: unknown): Record<string, unknown> => {
@@ -59,7 +51,7 @@ test("fork_session forks through a transcript turn number and returns the new se
   assert.equal(result.strategy, "native");
   assert.equal((result.session as { id: string }).id, "f1");
   const post = api.calls.find((c) => c.method === "POST")!;
-  assert.deepEqual(withoutId(post.body), { unattended: true, title: "B", turnId: "t1", role: "assistant" }, "a tool's fork is unattended (Agent Profiles §5.5); no profileId: the original's");
+  assert.deepEqual(withoutId(post.body), { unattended: true, title: "B", turnId: "t1", role: "assistant" }, "a tool's fork is unattended; no profileId: the original's");
 
   await tool("fork_session").run({ sessionId: "c1", throughTurn: 0 }, api);
   assert.deepEqual(withoutId(api.calls.filter((c) => c.method === "POST").at(-1)!.body), { unattended: true, turnId: "t1", role: "user" });
@@ -80,7 +72,7 @@ const PROFILES = { profiles: [
   { id: "prof-2", name: "Ops", description: "", revision: "1", preparation: [] }
 ], errors: [] };
 
-test("fork_session profile (Agent Profiles §5.5): by name or id, null or \"global\" for Global, omitted inherits; the result reports it", async () => {
+test("fork_session profile: by name or id, null or \"global\" for Global, omitted inherits; the result reports it", async () => {
   const { api } = harness();
   api.on("GET", "/api/session-profiles", { status: 200, body: PROFILES });
   // The fork tab as the daemon then lists it: the named profile, else the parent's (prof-2).

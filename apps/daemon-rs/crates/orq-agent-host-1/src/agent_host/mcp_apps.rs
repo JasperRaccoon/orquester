@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/mcp-apps.ts
 //!
-//! Agent host: the requests an MCP App makes of its own MCP server (spec 2026-10-14 §3), `POST /threads/:id/mcp-apps/:operation`.
+//! Agent host: the requests an MCP App makes of its own MCP server, `POST /threads/:id/mcp-apps/:operation`.
 //!
 //! The app is resolved from the tool call that produced it (the stored, unslimmed row the client names by its activity id), so it reaches
 //! only that call's server, and only once the row's reference names that very server and tool
@@ -106,7 +106,7 @@ fn callable_by_app(tool: &AdapterMcpTool) -> bool {
 }
 
 /// Run one request. `body` is the JSON the daemon forwarded: `itemId` plus the operation's own fields (`McpApp…Request`). Fails with an
-/// [`AgentChatCommandError`], which the server maps to the §6.2 envelope, or with what `read_item` failed with.
+/// [`AgentChatCommandError`], which the server maps to the envelope, or with what `read_item` failed with.
 pub async fn run_mcp_app_request(deps: &McpAppRequestDeps, operation: McpAppOperation, body: &Value) -> Result<Value> {
     let named = body.as_object().and_then(|request| Some((request, bounded_string(request.get("itemId"), MAX_ID_LENGTH)?)));
     let (request, item_id) = named.ok_or_else(|| invalid("An MCP app request names its tool call (`itemId`)."))?;

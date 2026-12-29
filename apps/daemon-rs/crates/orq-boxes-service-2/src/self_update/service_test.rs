@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/self-update/service.test.ts
 use super::*;
-use rt::fetch::{Headers, Response, ResponseInit, fetch_fn};
+use rt::fetch::{Headers, ReadableStream, Response, ResponseInit, UnderlyingSource, fetch_fn};
 use rt::fs::FileTime;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
@@ -176,6 +176,40 @@ async fn a_failed_check_keeps_the_last_result() {
     let recovered = s.status().await;
     assert_eq!(recovered.behind_by, 5);
     assert_eq!(recovered.error, None);
+}
+
+/// an answer that breaks off is a failed check with its own reason, silent once stopped
+#[rt::test]
+async fn an_answer_that_breaks_off_is_a_failed_check() {
+    let stopping = Rc::new(RefCell::new(None::<Rc<SelfUpdateService>>));
+    let stopped = stopping.clone();
+    let fetch = fetch_fn(move |_, init| {
+        let (signal, stopped) = (init.signal.unwrap(), stopped.clone());
+        let source = UnderlyingSource::new().high_water_mark(0).pull(move |controller| {
+            let timeout = || Error::dom_exception("TimeoutError", "The operation was aborted due to timeout");
+            let service = stopped.borrow().clone();
+            controller.error(service.map_or_else(timeout, |service| {
+                service.stop();
+                signal.reason().unwrap()
+            }));
+            Ok(())
+        });
+        async move { Response::new(ReadableStream::new(source), ResponseInit::default()) }
+    });
+    let warnings = Rc::new(Warnings::default());
+    let logger = warnings.clone();
+    let s = service(|deps| {
+        deps.fetch = Some(fetch);
+        deps.logger = Some(logger);
+    });
+    s.check().await;
+    assert_eq!(s.status().await.error.as_deref(), Some("GitHub did not answer in time"));
+    assert_eq!(warnings.0.borrow().len(), 1);
+
+    stopping.replace(Some(s.service.clone()));
+    s.check().await;
+    assert_eq!(warnings.0.borrow().len(), 1);
+    stopping.replace(None);
 }
 
 /// overlapping checks share one request

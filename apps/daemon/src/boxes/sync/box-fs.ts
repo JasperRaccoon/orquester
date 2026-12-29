@@ -14,10 +14,10 @@ import { posix } from "node:path";
 import { Readable } from "node:stream";
 import { createGzip } from "node:zlib";
 
-import { hostToBoxPath, type BoxFsStat } from "@orquester/api";
+import { hostToBoxPath, type BoxFsDirEntry, type BoxFsStat } from "@orquester/api";
 
 import type { BoxConnection } from "../contracts.ts";
-import { MAX_SYNC_FILE_BYTES } from "./host-fs.ts";
+import { isAbsentError, MAX_SYNC_FILE_BYTES } from "./host-fs.ts";
 import { isSafeEntryName } from "./rules.ts";
 import { packTar, type TarFileEntry } from "./tar.ts";
 
@@ -31,6 +31,8 @@ export interface BoxFile {
 export interface BoxTree {
   files: Map<string, BoxFile>;
   dirs: Set<string>;
+  /** Paths the box says are there but closed to its agent: what is at or below them is not known. */
+  closed: Set<string>;
 }
 
 const READDIR_CONCURRENCY = 32;
@@ -48,6 +50,31 @@ export async function boxStat(connection: BoxConnection, hostPath: string, signa
   return connection.request("fs.stat", { path: boxPathOf(connection, hostPath), followSymlinks: true }, { signal });
 }
 
+/** The box's agent may not read or change the path (any other failure says nothing about it). */
+export function isClosedError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "EACCES" || code === "EPERM";
+}
+
+/**
+ * The box's answer; null when it says that the path is not there, `"closed"` when its agent may
+ * not read it. Any other failure (a lost link, a timeout) says nothing about the path and is thrown.
+ */
+async function orClosed<T>(answer: Promise<T>): Promise<T | null | "closed"> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (isAbsentError(error)) return null;
+    if (isClosedError(error)) return "closed";
+    throw error;
+  }
+}
+
+/** The entries of a box dir (none when it is gone), or `"closed"` to the box's agent. */
+async function listBoxDir(connection: BoxConnection, hostPath: string, signal?: AbortSignal): Promise<BoxFsDirEntry[] | "closed"> {
+  return (await orClosed(connection.request("fs.readdir", { path: boxPathOf(connection, hostPath) }, { signal }))) ?? [];
+}
+
 /**
  * Walk box dirs below each of `starts` (host paths). `accept(hostPath, isDir)` decides what is
  * entered or reported. Box-side symlinks to files are reported with their target's size;
@@ -62,12 +89,14 @@ export async function walkBox(
   accept: (hostPath: string, isDir: boolean) => boolean,
   signal?: AbortSignal
 ): Promise<BoxTree> {
-  const tree: BoxTree = { files: new Map(), dirs: new Set() };
+  const tree: BoxTree = { files: new Map(), dirs: new Set(), closed: new Set() };
   const queue: { path: string; depth: number }[] = [];
   for (const start of starts) {
-    const info = await boxStat(connection, start, signal);
+    const info = await orClosed(boxStat(connection, start, signal));
     if (info === null) continue;
-    if (info.kind === "dir") {
+    if (info === "closed") {
+      tree.closed.add(start);
+    } else if (info.kind === "dir") {
       if (accept(start, true)) {
         tree.dirs.add(start);
         queue.push({ path: start, depth: 0 });
@@ -86,7 +115,11 @@ export async function walkBox(
         active += 1;
         void (async () => {
           signal?.throwIfAborted();
-          const entries = await connection.request("fs.readdir", { path: boxPathOf(connection, path) }, { signal }).catch(() => []);
+          const entries = await listBoxDir(connection, path, signal);
+          if (entries === "closed") {
+            tree.closed.add(path);
+            return;
+          }
           for (const entry of entries) {
             if (typeof entry?.name !== "string" || !isSafeEntryName(entry.name)) continue;
             const child = `${path}/${entry.name}`;
@@ -96,10 +129,13 @@ export async function walkBox(
                 queue.push({ path: child, depth: depth + 1 });
               }
             } else if (entry.kind === "file") {
-              if (accept(child, false)) tree.files.set(child, { path: child, size: entry.size, mtimeMs: entry.mtimeMs });
+              if (!accept(child, false)) continue;
+              if (entry.closed === true) tree.closed.add(child);
+              else tree.files.set(child, { path: child, size: entry.size, mtimeMs: entry.mtimeMs });
             } else if (entry.kind === "symlink" && accept(child, false)) {
-              const target = await boxStat(connection, child, signal).catch(() => null);
-              if (target?.kind === "file") tree.files.set(child, { path: child, size: target.size, mtimeMs: target.mtimeMs });
+              const target = await orClosed(boxStat(connection, child, signal));
+              if (target === "closed") tree.closed.add(child);
+              else if (target?.kind === "file") tree.files.set(child, { path: child, size: target.size, mtimeMs: target.mtimeMs });
             }
           }
         })()
@@ -136,33 +172,22 @@ async function collect(stream: Readable, maxBytes: number): Promise<Buffer> {
 }
 
 /**
- * A whole box file (or `length` bytes from `offset`); null when it does not exist. At most
- * `maxBytes` (default {@link MAX_SYNC_FILE_BYTES}, always finite) are accepted, whatever size the
- * box claims: a file the stat already shows past it fails before any byte is read. The read
- * always names its `length` (the stat's size from `offset` when the caller gave none), so the box
- * sends no more than that: a file that grew since the stat is read up to the stat's size.
+ * A whole box file; null when it does not exist. At most `maxBytes` (default
+ * {@link MAX_SYNC_FILE_BYTES}) are accepted, whatever size the box claims: a file the stat already
+ * shows past it fails before any byte is read. The read names the stat's size as its `length`, so
+ * a file that grew since the stat is read up to that size.
  */
 export async function readBoxFile(
   connection: BoxConnection,
   hostPath: string,
-  options: { offset?: number; length?: number; maxBytes?: number; signal?: AbortSignal } = {}
+  options: { maxBytes?: number; signal?: AbortSignal } = {}
 ): Promise<Buffer | null> {
   const maxBytes = options.maxBytes ?? MAX_SYNC_FILE_BYTES;
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError(`maxBytes must be a byte count (got ${maxBytes})`);
-  const offset = options.offset ?? 0;
   const info = await boxStat(connection, hostPath, options.signal);
   if (info === null || info.kind !== "file") return null;
-  const available = Math.max(0, info.size - offset);
-  if (Math.min(options.length ?? available, available) > maxBytes) throw new Error(`box file larger than ${maxBytes} bytes`);
-  // An explicit `length` past the stat's size may still find bytes (the file grew): ask for at most
-  // one past `maxBytes` so `collect` can tell such a file from one at the limit.
-  const length = options.length === undefined ? available : Math.min(options.length, maxBytes + 1);
-  if (length === 0) return Buffer.alloc(0);
-  const stream = await connection.readFile(boxPathOf(connection, hostPath), {
-    ...(offset !== 0 ? { offset } : {}),
-    length,
-    signal: options.signal
-  });
+  if (info.size > maxBytes) throw new Error(`box file larger than ${maxBytes} bytes`);
+  if (info.size <= 0) return Buffer.alloc(0);
+  const stream = await connection.readFile(boxPathOf(connection, hostPath), { length: info.size, signal: options.signal });
   return collect(stream, maxBytes);
 }
 
@@ -204,9 +229,10 @@ export async function statBoxFiles(connection: BoxConnection, paths: readonly st
   const out = new Map<string, BoxFile>();
   await forEachLimited([...byDir], STAT_READDIR_CONCURRENCY, async ([dir, names]) => {
     signal?.throwIfAborted();
-    const entries = await connection.request("fs.readdir", { path: boxPathOf(connection, dir) }, { signal }).catch(() => []);
+    const entries = await listBoxDir(connection, dir, signal);
+    if (entries === "closed") return;
     for (const entry of entries) {
-      if (entry?.kind !== "file" || !names.has(entry.name)) continue;
+      if (entry?.kind !== "file" || entry.closed === true || !names.has(entry.name)) continue;
       const path = `${dir}/${entry.name}`;
       out.set(path, { path, size: entry.size, mtimeMs: entry.mtimeMs });
     }
@@ -330,18 +356,13 @@ export function encodePowerShell(script: string): string {
   return Buffer.from(script, "utf16le").toString("base64");
 }
 
-interface RunResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
-
-/** Run one box process to completion with a deadline. */
+/** Run one box process to completion with a deadline. An abort or the deadline rejects with its own reason. */
 export async function runBoxProcess(
   connection: BoxConnection,
-  options: { command: string; args: string[]; stdin?: string | Buffer; cwd?: string; env?: Record<string, string>; timeoutMs: number },
+  options: { command: string; args: string[]; stdin?: string | Buffer; cwd?: string; timeoutMs: number },
   signal?: AbortSignal
-): Promise<RunResult & { stdoutBytes: Buffer }> {
+): Promise<{ code: number | null; stdout: Buffer }> {
+  signal?.throwIfAborted();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error(`box process timed out after ${options.timeoutMs} ms`)), options.timeoutMs);
   timer.unref?.();
@@ -352,13 +373,11 @@ export async function runBoxProcess(
       command: options.command,
       args: options.args,
       cwd: options.cwd,
-      env: options.env,
       signal: controller.signal
     });
     const out: Buffer[] = [];
-    const err: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    child.stderr.resume();
     const exited = new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", (code) => resolve(code));
@@ -368,8 +387,11 @@ export async function runBoxProcess(
     const code = await exited;
     // Output streams may still hold their last chunks after the exit event.
     await Promise.all([finished(child.stdout), finished(child.stderr)]);
-    const stdoutBytes = Buffer.concat(out);
-    return { code, stdout: stdoutBytes.toString("utf8"), stdoutBytes, stderr: Buffer.concat(err).toString("utf8") };
+    return { code, stdout: Buffer.concat(out) };
+  } catch (error) {
+    // The process only says "The operation was aborted".
+    controller.signal.throwIfAborted();
+    throw error;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
@@ -422,7 +444,7 @@ async function execHashBatch(connection: BoxConnection, items: readonly BoxHashI
           signal
         );
   if (result.code !== 0) return null;
-  return parseHashLines(result.stdout, items.length);
+  return parseHashLines(result.stdout.toString("utf8"), items.length);
 }
 
 /** Hash by reading the bytes over the file channel (no hash tool in the box). */

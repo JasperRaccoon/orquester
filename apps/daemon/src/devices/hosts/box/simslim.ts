@@ -1,5 +1,5 @@
 /**
- * simslim on a Mac device host (devices phase 2 §2 goal 7), pure: the Orquester slim profile, the
+ * simslim on a Mac device host, pure: the Orquester slim profile, the
  * argv of every simslim command the host runs, and parsers for their `--json` output (the shapes
  * of simslim 0.13.0's `output.go`, `verify.go` and `measure.go`).
  *
@@ -18,6 +18,7 @@
  */
 
 import { posix } from "node:path";
+import { asRecord } from "@orquester/config/json";
 
 import { SIMSLIM_RELEASE, SIMSLIM_TOOL_PATH } from "../../../boxes/github/device-cache.ts";
 
@@ -155,8 +156,7 @@ export interface SimslimTop {
 
 function json(stdout: string): Record<string, unknown> | null {
   try {
-    const value = JSON.parse(stdout.trim()) as unknown;
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+    return asRecord(JSON.parse(stdout.trim()));
   } catch {
     return null;
   }

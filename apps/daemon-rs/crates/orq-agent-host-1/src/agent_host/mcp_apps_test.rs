@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/mcp-apps.test.ts
 //!
-//! The host's MCP App requests (spec 2026-10-14 §3): the app resolved from its stored row (own server and tool only), every request run
+//! The host's MCP App requests: the app resolved from its stored row (own server and tool only), every request run
 //! against THAT server through the adapter's live session, the visibility rule, the bounds, and the model context.
 use super::*;
 use orq_agent_host_boxes_1::agent_host::adapter::*;
@@ -105,13 +105,12 @@ impl AgentAdapter for FakeAdapter {
     fn respond_to_user_input(&self, _: &str, _: &str, _: Map<String, Value>, _: UserInputResponseOptions) -> Promise<Result<()>> { unreachable!() }
     fn compact(&self, _: &str) -> Promise<Result<()>> { unreachable!() }
     fn read_thread(&self, _: &str) -> Promise<Result<ThreadSnapshot>> { unreachable!() }
-    fn rollback_thread(&self, _: &str, _: i64, _: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> { unreachable!() }
+    fn rollback_thread(&self, _: &str, _: i64, _: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> { unreachable!() }
     fn list_sessions(&self) -> Vec<ProviderSession> { unreachable!() }
     fn has_session(&self, _: &str) -> bool { unreachable!() }
     fn stop_session(&self, _: &str, _: StopSessionOptions) -> Promise<Result<()>> { unreachable!() }
     fn stop_all(&self) -> Promise<Result<()>> { unreachable!() }
     fn refresh_snapshot(&self, _: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> { unreachable!() }
-    fn pending_snapshot(&self, _: &str) -> ProviderSnapshot { unreachable!() }
     fn events(&self) -> Rc<dyn RuntimeEventStream> { unreachable!() }
     fn mcp_apps(&self) -> Option<Rc<dyn AdapterMcpApps>> {
         self.0.clone().map(|apps| apps as Rc<dyn AdapterMcpApps>)
@@ -269,7 +268,7 @@ async fn model_context_is_kept_per_app_and_cleared_by_blank_text() {
 /// a stopped session, a provider failure and an adapter without MCP Apps are refusals the app can show
 #[rt::test]
 async fn provider_failures_are_refusals_the_app_can_show() {
-    let stopped = setup(Options { list_tools_fails: Some(McpAppSessionUnavailableError::default().into()), ..Options::default() });
+    let stopped = setup(Options { list_tools_fails: Some(McpAppSessionUnavailableError.into()), ..Options::default() });
     let answer = stopped.refusal(McpAppOperation::CallTool, json!({ "itemId": "item-1", "name": "reset", "arguments": {} })).await;
     assert_eq!(stopped.last_call().0, "listTools", "the refusal came from the stopped session");
     assert_eq!(answer.code, AgentChatErrorCode::CommandRejected);

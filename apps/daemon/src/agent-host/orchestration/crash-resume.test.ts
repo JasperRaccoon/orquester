@@ -1,5 +1,5 @@
 /**
- * Crash-safe resume (§3.3), headlessly. A "crash" is a host stopped with no
+ * Crash-safe resume, headlessly. A "crash" is a host stopped with no
  * teardown (`TestHost.stop()`: the adapters close, nothing settles the turn) —
  * what an OOM kill, an uncaught error or a killed tmux session leaves: a head
  * that still reads running. The next host resumes such a turn exactly as it
@@ -20,21 +20,21 @@ import {
   type HostThreadBox
 } from "../host-protocol.ts";
 import {
+  activities,
+  continuationSends,
   createScriptedAdapter,
   createTestHost,
+  headOf,
   type FakeThreadStore,
   type TestHost,
   type TestHostOptions
 } from "./testing/index.ts";
-import { isContinuationPrompt } from "./continuation-prompt.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `cr-${(commandSeq += 1)}`;
 
-type HostOptions = TestHostOptions;
-
 /** A host whose turn ids start after `firstTurn` — a provider never reuses an id. */
-function hostFrom(firstTurn: number, options: HostOptions = {}): TestHost {
+function hostFrom(firstTurn: number, options: TestHostOptions = {}): TestHost {
   const adapter = createScriptedAdapter({ id: "claude" });
   // Burn ids on a thread no test reads.
   for (let i = 1; i < firstTurn; i += 1) {
@@ -44,8 +44,8 @@ function hostFrom(firstTurn: number, options: HostOptions = {}): TestHost {
 }
 
 /** A thread mid-turn on a host that then crashed. */
-async function crashedMidTurn(options: HostOptions = {}): Promise<{ store: FakeThreadStore; threadId: string; first: TestHost }> {
-  const first = createTestHost(options);
+async function crashedMidTurn(): Promise<{ store: FakeThreadStore; threadId: string; first: TestHost }> {
+  const first = createTestHost();
   const threadId = await first.createThread();
   await first.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "long job" });
   await first.settle();
@@ -55,25 +55,12 @@ async function crashedMidTurn(options: HostOptions = {}): Promise<{ store: FakeT
 }
 
 const resumesOf = (host: TestHost, threadId: string) =>
-  host.adapter.calls.filter(
-    (call) => call.kind === "sendTurn" && call.threadId === threadId && isContinuationPrompt((call.detail as { input?: string }).input ?? "")
-  );
-
-const activitiesOf = (store: FakeThreadStore, threadId: string) =>
-  (store.logs.get(threadId) ?? []).flatMap((event: DomainEvent) =>
-    event.type === "thread.activity-appended" ? [event.payload.activity] : []
-  );
+  continuationSends(host).filter((call) => call.threadId === threadId);
 
 const crashNotes = (store: FakeThreadStore, threadId: string) =>
-  activitiesOf(store, threadId).filter((activity) => activity.summary === CRASH_RESUME_SUMMARY);
+  activities({ store }, threadId).filter((activity) => activity.summary === CRASH_RESUME_SUMMARY);
 
-function headOf(store: FakeThreadStore, threadId: string) {
-  const head = store.heads.get(threadId);
-  assert.ok(head);
-  return head;
-}
-
-describe("crash-safe resume (§3.3)", () => {
+describe("crash-safe resume", () => {
   it("a crash mid-turn: the next host resumes it once, and says the host stopped unexpectedly", async () => {
     const { store, threadId } = await crashedMidTurn();
     const next = hostFrom(2, { store, continuationEnabled: () => true });
@@ -302,10 +289,43 @@ describe("crash-safe resume (§3.3)", () => {
     await first.stop();
 
     const next = hostFrom(2, { store: first.store, launchConfigs: first.launchConfigs, continuationEnabled: () => true });
+    const overlays: string[] = [];
+    next.snapshots.ensureWorkspaceSnapshot = (_adapterId, cwd) => void overlays.push(cwd);
     await next.orchestrator.reconcile();
     await next.settle();
     assert.equal(resumesOf(next, threadId).length, 1);
     assert.deepEqual(next.adapter.lastStart?.box, box, "the session starts in the thread's box");
+    assert.deepEqual(overlays, [], "this machine's skills around the project's path are not the chat's");
+    await next.stop();
+  });
+
+  it("a box thread whose launch.json is lost is refused, not started or forked on this machine", async () => {
+    const box: HostThreadBox = {
+      boxId: "box-1",
+      socketPath: "/run/box-1.sock",
+      sys: {
+        os: "linux", arch: "x64", libc: "glibc", hostname: "box", osRelease: "", user: "root", isRoot: true, canElevate: true, home: "/root",
+        shell: "/bin/sh", tmux: true, docker: false, cpus: 1, memBytes: 1, gpus: [], agentPath: "/usr/local/bin/orq-agent", dataDir: "", container: false
+      },
+      paths: { kind: "identity" },
+      tooling: { pathPrepend: [], env: {}, nodeRequire: [] }
+    };
+    const first = createTestHost();
+    const threadId = await first.createThread({ box });
+    assert.equal(headOf(first.store, threadId).boxId, "box-1", "the log names the box");
+    await first.stop();
+    first.launchConfigs.entries.delete(threadId);
+
+    const next = createTestHost({ store: first.store, launchConfigs: first.launchConfigs });
+    await next.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "after the restart" });
+    await next.settle();
+    assert.equal(next.adapter.calls.filter((call) => call.kind === "startSession").length, 0, "no provider child was started");
+    assert.match(headOf(next.store, threadId).session.lastError ?? "", /runs in a box/);
+    const fork = {
+      threadId: "child", projectPath: "/work/project", cwd: "/work/project", title: "Fork", refId: "claude", accountId: "acc1", home: "account" as const,
+      modelSelection: undefined, runtimeMode: undefined, fork: {}
+    };
+    await assert.rejects(next.orchestrator.forkThread(threadId, fork), /box the parent chat runs in/);
     await next.stop();
   });
 

@@ -1,5 +1,5 @@
 /**
- * Agent Profiles on the host side (spec 2026-10-18 §5.3, §5.6, §7): the profile a thread was
+ * Agent Profiles on the host side: the profile a thread was
  * created with is recorded in the log, persisted in `launch.json`, handed to EVERY session start,
  * and switched mid-chat through the identity request — a profile-only switch keeping the
  * conversation and never reading as an account switch.
@@ -8,12 +8,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { DomainEvent, ThreadActivityItem } from "@orquester/api/agent-chat";
 import { PROFILE_CHANGED_ACTIVITY_KIND } from "@orquester/api/agent-chat";
 
 import type { StartSessionInput } from "../adapter.ts";
 import type { HostThreadProfile } from "../host-protocol.ts";
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { activities, completeTurn, createScriptedAdapter, createTestHost, logOf, sessionSet, type TestHost } from "./testing/index.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `profile-${(commandSeq += 1)}`;
@@ -34,35 +33,8 @@ const starts = (host: TestHost, threadId = "thread-1"): StartSessionInput[] =>
     .filter((call) => call.kind === "startSession" && call.threadId === threadId)
     .map((call) => call.detail as StartSessionInput);
 
-const logOf = (host: TestHost, threadId = "thread-1"): DomainEvent[] => host.store.logs.get(threadId) ?? [];
-
-const activitiesOf = (host: TestHost, threadId = "thread-1"): ThreadActivityItem[] =>
-  logOf(host, threadId)
-    .filter(
-      (event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-        event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-
 const kinds = (host: TestHost, threadId = "thread-1"): string[] =>
-  activitiesOf(host, threadId).map((activity) => activity.activityKind);
-
-/** As ingestion does at a provider's turn end: the turn settles, the child stays live. */
-async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `turn-end-${threadId}-${cmd()}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status: "ready", activeTurnId: null } },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-  await host.settle();
-}
+  activities(host, threadId).map((activity) => activity.activityKind);
 
 async function turn(host: TestHost, threadId = "thread-1", input = "work"): Promise<void> {
   await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input });
@@ -70,9 +42,7 @@ async function turn(host: TestHost, threadId = "thread-1", input = "work"): Prom
 }
 
 /** A profile thread that ran one turn: it has a cursor, a live session, and is idle. */
-async function idleProfileThread(
-  options: { profile?: HostThreadProfile } = {}
-): Promise<{ host: TestHost; threadId: string }> {
+async function idleProfileThread(): Promise<{ host: TestHost; threadId: string }> {
   const host = createTestHost();
   void host.orchestrator.consume(host.adapter);
   const threadId = await host.createThread({
@@ -80,7 +50,7 @@ async function idleProfileThread(
     home: "account",
     homePath: "/homes/acc1",
     launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc1" },
-    profile: options.profile ?? P1
+    profile: P1
   });
   await turn(host, threadId);
   await completeTurn(host, threadId);
@@ -160,18 +130,7 @@ describe("every session start carries the profile", () => {
 
   it("the restart of a session that crashed into error", async () => {
     const { host, threadId } = await idleProfileThread();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "crash",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "error", activeTurnId: null, lastError: "exited" } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "error", activeTurnId: null, lastError: "exited" }, threadId);
     await host.settle();
     await turn(host, threadId, "again");
     assert.equal(starts(host, threadId).length, 2);
@@ -201,7 +160,7 @@ describe("every session start carries the profile", () => {
     const next = createTestHost({ store: first.store, launchConfigs: first.launchConfigs });
     await turn(next, threadId, "after the restart");
     assert.equal(starts(next, threadId).length, 0, "no provider child was started");
-    const failed = activitiesOf(next, threadId).filter((row) => row.activityKind === "provider.turn.start.failed");
+    const failed = activities(next, threadId).filter((row) => row.activityKind === "provider.turn.start.failed");
     assert.match(String(failed.at(-1)?.payload && (failed.at(-1)?.payload as { detail?: string }).detail), /Agent Profile/);
 
     // Naming the profile again repairs it.
@@ -230,7 +189,7 @@ describe("every session start carries the profile", () => {
   });
 });
 
-describe("switching the profile mid-chat (spec §5.3)", () => {
+describe("switching the profile mid-chat", () => {
   it("profile-only: rewrites launch.json, records it, restarts with reason profile and KEEPS the cursor", async () => {
     const { host, threadId } = await idleProfileThread();
     const cursor = host.store.bindings.get(threadId)?.resumeCursor;
@@ -256,7 +215,7 @@ describe("switching the profile mid-chat (spec §5.3)", () => {
     assert.deepEqual(meta?.payload, { profileId: "p2", profileRevision: "1" }, "no account fields");
     assert.ok(kinds(host, threadId).includes(PROFILE_CHANGED_ACTIVITY_KIND));
     assert.ok(!kinds(host, threadId).includes("session.identity-changed"), "not an account switch");
-    const row = activitiesOf(host, threadId).find((a) => a.activityKind === PROFILE_CHANGED_ACTIVITY_KIND);
+    const row = activities(host, threadId).find((a) => a.activityKind === PROFILE_CHANGED_ACTIVITY_KIND);
     assert.deepEqual(row?.payload, { profileId: "p2", previousProfileId: "p1" });
 
     await turn(host, threadId, "again");
@@ -283,7 +242,7 @@ describe("switching the profile mid-chat (spec §5.3)", () => {
     });
     assert.equal("profile" in (host.launchConfigs.entries.get(threadId) ?? {}), false);
     assert.equal(host.store.heads.get(threadId)?.profileId, undefined);
-    const row = activitiesOf(host, threadId).find((a) => a.activityKind === PROFILE_CHANGED_ACTIVITY_KIND);
+    const row = activities(host, threadId).find((a) => a.activityKind === PROFILE_CHANGED_ACTIVITY_KIND);
     const meta = logOf(host, threadId).filter((event) => event.type === "thread.meta-updated").at(-1);
     assert.deepEqual(meta?.payload, { profileId: "" }, "the log's Global is the empty string");
     assert.deepEqual(row?.payload, { profileId: null, previousProfileId: "p1" });
@@ -294,15 +253,20 @@ describe("switching the profile mid-chat (spec §5.3)", () => {
     await host.stop();
   });
 
-  it("account-only (profile absent): the thread keeps its profile across the account switch", async () => {
+  it("account-only (profile absent, as an older daemon sends it): the thread keeps its profile across the account switch", async () => {
     const { host, threadId } = await idleProfileThread();
     await host.orchestrator.setIdentity(threadId, {
       commandId: cmd(),
       accountId: "acc2",
       home: "account",
-      homePath: "/homes/acc2"
+      homePath: "/homes/acc2",
+      launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" }
     });
-    assert.deepEqual(host.launchConfigs.entries.get(threadId)?.profile, P1);
+    assert.deepEqual(host.launchConfigs.entries.get(threadId), {
+      launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" },
+      homePath: "/homes/acc2",
+      profile: P1
+    });
     assert.equal(host.store.heads.get(threadId)?.profileId, "p1");
     assert.ok(kinds(host, threadId).includes("session.identity-changed"));
     assert.ok(!kinds(host, threadId).includes(PROFILE_CHANGED_ACTIVITY_KIND));

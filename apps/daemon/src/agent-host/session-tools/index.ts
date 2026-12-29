@@ -1,7 +1,7 @@
 /**
- * Agent host — session tools, the host's half (design
- * `2026-10-14-agent-visuals-and-session-tools-design.md` §1; unified MCP design 2026-10-15 §9.4,
- * §12.1, §14.1).
+ * Agent host — session
+ * tools, the host's
+ * half.
  *
  * One {@link SessionToolsHost} per host process, handed to every adapter as
  * `AdapterContext.sessionTools`. It advertises a PER-THREAD list: at every provider-session start
@@ -22,13 +22,13 @@
  * thread's own last manifest for that key, else that key's last manifest of another thread —
  * logged and surfaced on the thread as a warning (`onWarning`), never another home's denials (Codex
  * refuses a thread whose config names a server it does not have). With neither, the denials are
- * UNKNOWN and the session never launches without them (§12.1): the launch waits, bounded by
+ * UNKNOWN and the session never launches without them: the launch waits, bounded by
  * {@link DENIALS_WAIT_MS} from its start, for a manifest — one the daemon pushes for the thread
  * (`applyManifest`, which the daemon sends to a thread it refused once its read succeeds) or one
  * another launch of the same key reads — and otherwise fails with the retryable
  * {@link SessionToolsDenialsUnknownError} (a "turn start failed" row; the next message retries).
  *
- * Per provider (§1.2):
+ * Per provider:
  * - Claude: an in-process SDK server bound to the thread at launch
  *   (`adapters/claude/session-tools.ts`) → {@link SessionToolsHost.call}.
  * - Codex, Grok, OpenCode: {@link SessionToolsHost.issue} a credential per
@@ -39,7 +39,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { AgentAdapterId } from "@orquester/api/agent-chat";
+import { headChars, type AgentAdapterId } from "@orquester/api/agent-chat";
 
 import { cancelledResult, errorResult } from "../../session-tools/results.ts";
 import type { SessionToolsManifest } from "../host-protocol.ts";
@@ -83,7 +83,7 @@ export interface PreparedSessionTools {
   readonly names: ReadonlySet<string>;
   /** The "Orquester" instruction block; "" for none. */
   readonly instructions: string;
-  /** MCP server names to deny in this chat (§12.1), as its CLI's config names them. */
+  /** MCP server names to deny in this chat, as its CLI's config names them. */
   readonly deny: readonly string[];
   /** Equal for equal lists, instructions and denials: a session restarts only when it moved. */
   readonly key: string;
@@ -121,7 +121,7 @@ export interface SessionToolsGrant {
 export interface SessionToolsLaunchResult {
   /** Absent when no credential could be issued (the session runs without Orquester's tools). */
   grant?: SessionToolsGrant;
-  /** The thread's list and denials — present even without a grant (§12.1 never fails open). */
+  /** The thread's list and denials — present even without a grant (it never fails open). */
   prepared: PreparedSessionTools | null;
   /** The inert endpoint for shadows, when the endpoint is up (Grok falls back to an unreachable one). */
   deniedUrl?: string;
@@ -256,7 +256,6 @@ export const DENIALS_UNKNOWN_MESSAGE =
  */
 export class SessionToolsDenialsUnknownError extends Error {
   readonly code = "SESSION_TOOLS_DENIALS_UNKNOWN";
-  readonly retryable = true;
   constructor() {
     super(DENIALS_UNKNOWN_MESSAGE);
     this.name = "SessionToolsDenialsUnknownError";
@@ -307,6 +306,10 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
   const lastByLaunch = new Map<string, PreparedSessionTools>();
   /** Each thread's own last manifest and the launch key it was read for — the first fallback. */
   const lastByThread = new Map<string, { launchKey: string; prepared: PreparedSessionTools }>();
+  const rememberLast = (threadId: string, launchKey: string, prepared: PreparedSessionTools): void => {
+    lastByLaunch.set(launchKey, prepared);
+    lastByThread.set(threadId, { launchKey, prepared });
+  };
   /** The newest manifest stamp each thread launched with, applied or CLAIMED: older refreshes are superseded. */
   const lastSeq = new Map<string, Stamp>();
   /**
@@ -426,8 +429,7 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
     const pending = desiredLaunchKey.get(threadId) === launchKey ? desired.get(threadId) : undefined;
     if (pending !== undefined) {
       // Adopted: it is this key's last list from now on, so a second fallback keeps it too.
-      lastByThread.set(threadId, { launchKey, prepared: pending });
-      lastByLaunch.set(launchKey, pending);
+      rememberLast(threadId, launchKey, pending);
     }
     // A fallback orders nothing: its stamp is the daemon's word on a launch long past (and
     // another thread's stamp orders THAT thread's refreshes, never this one's).
@@ -493,8 +495,7 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
     const prepared = await fromManifest(threadId, manifest);
     // A good manifest ends the thread's degraded state: a later fallback is warned again.
     degradedWarned.delete(threadId);
-    lastByLaunch.set(launchKey, prepared);
-    lastByThread.set(threadId, { launchKey, prepared });
+    rememberLast(threadId, launchKey, prepared);
     offerKeyed(launchKey, prepared);
     return prepared;
   };
@@ -615,7 +616,7 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
 
   const run = async (input: SessionToolsCallInput, grantId: string | undefined): Promise<CallToolResult> => {
     if (!knownNames.has(input.name)) {
-      return errorResult("TOOL_NOT_FOUND", `Session tool ${input.name.slice(0, 100)} not found.`);
+      return errorResult("TOOL_NOT_FOUND", `Session tool ${headChars(input.name, 100)} not found.`);
     }
     const controller = new AbortController();
     const entry: InFlightCall = { threadId: input.threadId, grantId, controller };
@@ -720,6 +721,8 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
       const sameDeny = session.prepared.deny.join("\u0000") === next.deny.join("\u0000");
       if (session.live && sameDeny) {
         launched.set(threadId, { ...session, prepared: next });
+        // A relaunch that cannot ask the daemon falls back to this list, not to the launch's.
+        rememberLast(threadId, session.launchKey, next);
         desired.delete(threadId);
         let relisted = false;
         try {
@@ -831,7 +834,7 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
  * An endpoint provider's way into its session: the context's service issues a grant, and a
  * failure (the endpoint could not bind, the host is stopping) costs the session its TOOLS —
  * logged — never its start, and never its DENIALS: the thread's list and denials are still read
- * and handed back (§12.1 does not fail open). Denials that stay unknown
+ * and handed back (it does not fail open). Denials that stay unknown
  * ({@link SessionToolsDenialsUnknownError}) are thrown: the session does not start.
  * `{prepared: null}` without session tools.
  */
@@ -848,7 +851,7 @@ export async function issueSessionToolsGrant(
     const grant = await host.issue(threadId, launch);
     return { grant, prepared: grant.prepared, deniedUrl: grant.deniedUrl };
   } catch (error) {
-    // Unknown denials refuse the session itself (§12.1), never only its tools.
+    // Unknown denials refuse the session itself, never only its tools.
     if (isSessionToolsDenialsUnknown(error)) throw error;
     context.logger.warn("session tools: no credential for this session; it runs without them (its MCP denials still apply)", {
       threadId,

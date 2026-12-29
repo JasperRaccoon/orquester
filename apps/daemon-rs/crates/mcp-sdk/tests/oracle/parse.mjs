@@ -1,16 +1,11 @@
 // Values, right and wrong, against every schema of types.js, and what the SDK makes of them: tests/golden/parse.json.
 //   node tests/oracle/parse.mjs
 import { createHash } from "node:crypto";
+import { mulberry } from "../../../rt-js/tests/oracle/lib.mjs";
 import { golden, sdk } from "./lib.mjs";
 
 const T = await sdk("types.js");
-let seed = 11;
-const rand = () => {
-  seed = (seed + 0x6d2b79f5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
+const rand = mulberry(11);
 const pick = (list) => list[Math.floor(rand() * list.length)];
 
 function right(s) {
@@ -90,5 +85,5 @@ golden("errors", {
   fromEmpty: error(() => { throw McpError.fromError(-32042, "go", { other: 1 }); }),
   url: error(() => { throw new UrlElicitationRequiredError([{ mode: "url" }, { mode: "url" }]); }),
   codes: Object.entries(T.ErrorCode).filter(([k]) => Number.isNaN(Number(k))),
-  versions: [T.LATEST_PROTOCOL_VERSION, T.DEFAULT_NEGOTIATED_PROTOCOL_VERSION, T.SUPPORTED_PROTOCOL_VERSIONS, T.RELATED_TASK_META_KEY, T.JSONRPC_VERSION]
+  versions: [T.LATEST_PROTOCOL_VERSION, T.SUPPORTED_PROTOCOL_VERSIONS, T.RELATED_TASK_META_KEY, T.JSONRPC_VERSION]
 });

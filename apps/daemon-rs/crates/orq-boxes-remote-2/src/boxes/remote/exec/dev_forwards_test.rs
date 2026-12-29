@@ -1,11 +1,12 @@
 //! Port of apps/daemon/src/boxes/remote/exec/dev-forwards.test.ts
 use super::*;
 use async_trait::async_trait;
-use orq_api_5::api_pkg::{BrowserSummary, RegistryKind};
+use orq_api_5::api_pkg::RegistryKind;
 use orq_boxes_client_1::boxes::testing::{LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_boxes_remote_1::boxes::remote::exec::testing::{FakeBoxes, box_record, fake_boxes};
 use orq_config_3::config_pkg::StoredBoxProject;
 use rt::events::Emitter;
+use rt::testing::temp_dir;
 use rt::http;
 use rt::{Deferred, fetch};
 
@@ -28,7 +29,7 @@ fn session(status: SessionStatus) -> SessionSummary {
     }
 }
 fn tab(url: &str) -> BoxDevForwardTab {
-    BoxDevForwardTab { project_path: PROJECT.into(), url: url.into() }
+    BoxDevForwardTab { id: "tab-1".into(), project_path: PROJECT.into(), url: url.into() }
 }
 fn port(port: u16, address: &str, command: &str) -> BoxListeningPort {
     BoxListeningPort { port, address: address.into(), pid: Some(1), command: Some(command.into()) }
@@ -50,8 +51,20 @@ impl BoxDevForwardSessions for Sessions {
 struct Browsers {
     tabs: RefCell<Vec<BoxDevForwardTab>>,
     lifecycle: BrowserLifecycle,
+    /// `<tab id> <url>` of each load tried again.
+    retried: RefCell<Vec<String>>,
+    /// `<tab id> <url>` of each load replaced.
+    replaced: RefCell<Vec<String>>,
 }
 impl BoxDevForwardBrowsers for Browsers {
+    fn retry_failed_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>> {
+        self.retried.borrow_mut().push(format!("{id} {url}"));
+        Box::pin(async { Ok(()) })
+    }
+    fn replace_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>> {
+        self.replaced.borrow_mut().push(format!("{id} {url}"));
+        Box::pin(async { Ok(()) })
+    }
     fn list(&self, project_path: Option<&str>) -> Vec<BoxDevForwardTab> {
         self.tabs.borrow().iter().filter(|tab| project_path.is_none_or(|path| tab.project_path == path)).cloned().collect()
     }
@@ -88,6 +101,8 @@ struct RigOptions {
     fake_forward: bool,
     browser_in_box: Option<bool>,
     own_ports: Option<Vec<u16>>,
+    host_ports_in_use: Vec<u16>,
+    saved: Option<BoxDevForwardSaved>,
 }
 
 struct Rig {
@@ -100,6 +115,8 @@ struct Rig {
     forward_events: Emitter<u16>,
     sessions: Rc<Sessions>,
     browsers: Rc<Browsers>,
+    /// `(message, port)` of each warning.
+    warnings: Rc<RefCell<Vec<(String, Value)>>>,
 }
 impl Rig {
     fn next_closed(&self) -> Promise<u16> {
@@ -113,7 +130,7 @@ impl Rig {
         self.forwards.suggestions(project_path, &sniffed).await
     }
     fn browser(url: &str) -> BrowserSummary {
-        BrowserSummary { project_path: PROJECT.into(), url: url.into(), ..Default::default() }
+        BrowserSummary { id: "tab-1".into(), project_path: PROJECT.into(), url: url.into(), ..Default::default() }
     }
 }
 
@@ -124,9 +141,13 @@ fn rig(options: RigOptions) -> Rig {
     let forward_events: Emitter<u16> = Emitter::new();
     if options.fake_forward {
         let next = Cell::new(50_000);
+        let in_use = options.host_ports_in_use;
         let (calls, closed, events) = (forward_calls.clone(), closed.clone(), forward_events.clone());
         connection.forward_to_host.replace(Rc::new(move |box_port, asked| {
             calls.borrow_mut().push((box_port, asked.host_port));
+            if asked.host_port.is_some_and(|port| in_use.contains(&port)) {
+                return Box::pin(async { Err(Error::new("listen EADDRINUSE").with_code("EADDRINUSE")) });
+            }
             let host_port = asked.host_port.unwrap_or_else(|| next.replace(next.get() + 1));
             let forward: Rc<dyn BoxHostForward> = Rc::new(FakeForward { host_port, box_port, closed: closed.clone(), events: events.clone() });
             Box::pin(async move { Ok(forward) })
@@ -148,16 +169,20 @@ fn rig(options: RigOptions) -> Rig {
     let sessions = Rc::new(Sessions { list: RefCell::new(vec![session(SessionStatus::Running)]), lifecycle: SessionLifecycle::default() });
     let browsers = Rc::new(Browsers::default());
     let registry = boxes.registry.clone();
+    let warnings: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+    let warned = warnings.clone();
     let forwards = BoxDevForwards::new(BoxDevForwardDeps {
+        logger: Some(Rc::new(move |message, meta| warned.borrow_mut().push((message.to_owned(), meta.get("port").cloned().unwrap_or_default())))),
         browser_runs_in_box: options
             .browser_in_box
             .map(|in_box| Rc::new(move |path: &str| in_box && matches!(registry.locate(path), ProjectLocation::Box { .. })) as Rc<dyn Fn(&str) -> bool>),
         own_ports: options
             .own_ports
             .map(|ports| Rc::new(move |box_id: &str| if box_id == "box-1" { ports.clone() } else { Vec::new() }) as Rc<dyn Fn(&str) -> Vec<u16>>),
+        saved: options.saved,
         ..BoxDevForwardDeps::new(boxes.registry.clone(), boxes.hub.clone(), sessions.clone(), browsers.clone())
     });
-    Rig { connection, boxes, forwards, forward_calls, closed, forward_events, sessions, browsers }
+    Rig { connection, boxes, forwards, forward_calls, closed, forward_events, sessions, browsers, warnings }
 }
 
 /// "a sniffed box dev server is suggested at its host forward, which really reaches it"
@@ -232,7 +257,7 @@ async fn forwards_live_while_the_project_has_sessions_or_a_tab_uses_them_and_a_d
 async fn a_box_tab_opened_on_localhost_gets_a_same_port_forward_and_host_projects_are_untouched() {
     let r = rig(RigOptions { fake_forward: true, ports: Some(Vec::new()), ..Default::default() });
     r.browsers.lifecycle.created.emit(&Rig::browser("http://localhost:7000/"));
-    r.forwards.restore().await;
+    r.forwards.restore(None).await;
     assert_eq!(*r.forward_calls.borrow(), [(7000, Some(7000))]);
     assert_eq!(r.suggest(HOST_PROJECT, &["http://localhost:1234"]).await, ["http://localhost:1234"]);
     r.connection.set_connected(false);
@@ -240,11 +265,103 @@ async fn a_box_tab_opened_on_localhost_gets_a_same_port_forward_and_host_project
     r.forwards.dispose().await;
 }
 
+/// "localhost:<box port> gets its same-port forward also when a suggestion forwarded that port elsewhere"
+#[rt::test]
+async fn localhost_box_port_gets_its_same_port_forward_also_when_a_suggestion_forwarded_it_elsewhere() {
+    let r = rig(RigOptions { fake_forward: true, ports: Some(Vec::new()), ..Default::default() });
+    let suggested = r.suggest(PROJECT, &["http://localhost:5173"]).await;
+    assert_eq!(r.forwards.address_for(PROJECT, "http://localhost:5173/app").await.unwrap(), "http://localhost:5173/app");
+    assert_eq!(r.forwards.address_for(PROJECT, "http://localhost:50000/").await.unwrap(), "http://localhost:50000/");
+    assert_eq!(*r.forward_calls.borrow(), [(5173, None), (5173, Some(5173))]);
+    assert_eq!(r.suggest(PROJECT, &["http://localhost:5173"]).await, suggested);
+    r.forwards.dispose().await;
+}
+
+/// "a box tab on a port the host has in use loads a forward on a free port, never what the host has there"
+#[rt::test]
+async fn a_box_tab_on_a_port_the_host_has_in_use_loads_a_forward_on_a_free_port() {
+    let r = rig(RigOptions { fake_forward: true, ports: Some(Vec::new()), host_ports_in_use: vec![3000], ..Default::default() });
+    assert_eq!(r.forwards.address_for(PROJECT, "http://localhost:3000/app?q=1").await.unwrap(), "http://localhost:50000/app?q=1");
+    let live: Vec<_> = r.forwards.list().iter().map(|forward| (forward.box_port, forward.host_port)).collect();
+    assert_eq!(live, [(3000, Some(50000))]);
+    // The host's own tab keeps the host's port.
+    assert_eq!(r.forwards.address_for(HOST_PROJECT, "http://localhost:3000/").await.unwrap(), "http://localhost:3000/");
+    r.connection.set_connected(false);
+    let away = r.forwards.address_for(PROJECT, "http://localhost:3000/").await.unwrap_err();
+    assert_eq!(away.code(), Some("BOX_NOT_READY"));
+    r.forwards.dispose().await;
+}
+
+/// "a tab a link took to a port the host has in use is moved to the box's own server; the refused port is logged once per tab"
+#[rt::test]
+async fn a_tab_a_link_took_to_a_port_the_host_has_in_use_is_moved() {
+    let r = rig(RigOptions { fake_forward: true, ports: Some(Vec::new()), host_ports_in_use: vec![3000], ..Default::default() });
+    let url = "http://localhost:3000/a";
+    for id in ["tab-1", "tab-1", "tab-2"] {
+        r.browsers.lifecycle.updated.emit(&BrowserSummary { id: id.into(), ..Rig::browser(url) });
+        rt::promise::after_microtasks(20).await;
+    }
+    let moved = ["tab-1 http://localhost:3000/a", "tab-1 http://localhost:3000/a", "tab-2 http://localhost:3000/a"];
+    assert_eq!(*r.browsers.replaced.borrow(), moved);
+    let refused = ("box port forward failed".to_owned(), Value::from(3000));
+    assert_eq!(*r.warnings.borrow(), [refused.clone(), refused]);
+    // The host's own tab keeps the host's service.
+    r.browsers.lifecycle.updated.emit(&BrowserSummary { project_path: HOST_PROJECT.into(), ..Rig::browser(url) });
+    rt::promise::after_microtasks(20).await;
+    assert_eq!(r.browsers.replaced.borrow().len(), 3);
+    r.forwards.dispose().await;
+}
+
+/// "a page that failed without its forward loads again once: when the forward is made, and when its box is back"
+#[rt::test]
+async fn a_page_that_failed_without_its_forward_loads_again_once() {
+    let r = rig(RigOptions { fake_forward: true, ports: Some(Vec::new()), host_ports_in_use: vec![3000], ..Default::default() });
+    let url = "http://localhost:4000/";
+    // The host has the port of tab-3 in use: loading it again is what finds it another.
+    let taken = BoxDevForwardTab { id: "tab-3".into(), ..tab("http://localhost:3000/") };
+    r.browsers.tabs.replace(vec![tab(url), taken, BoxDevForwardTab { id: "tab-2".into(), project_path: HOST_PROJECT.into(), url: url.into() }]);
+    r.browsers.lifecycle.updated.emit(&Rig::browser(url));
+    rt::promise::after_microtasks(20).await;
+    assert_eq!(*r.browsers.retried.borrow(), ["tab-1 http://localhost:4000/"]);
+    r.browsers.lifecycle.updated.emit(&Rig::browser(url));
+    rt::promise::after_microtasks(20).await;
+    assert_eq!(r.browsers.retried.borrow().len(), 1, "its forward was there already");
+    r.connection.set_connected(false);
+    r.connection.set_connected(true);
+    rt::promise::after_microtasks(20).await;
+    let mut again = r.browsers.retried.borrow()[1..].to_vec();
+    again.sort();
+    assert_eq!(again, ["tab-1 http://localhost:4000/", "tab-3 http://localhost:3000/"]);
+    r.forwards.dispose().await;
+}
+
+/// "a tab on a suggested address reaches the same dev server after a restart"
+#[rt::test]
+async fn a_tab_on_a_suggested_address_reaches_the_same_dev_server_after_a_restart() {
+    let dir = temp_dir("orq-dev-forwards-");
+    let saved = BoxDevForwardSaved {
+        file: dir.join("dev-forwards.json"),
+        write_json: Rc::new(|file, value| Box::pin(async move { rt::fs::write_file(&file, rt::json::stringify(&value)).await })),
+    };
+    let options = || RigOptions { fake_forward: true, ports: Some(Vec::new()), saved: Some(saved.clone()), ..Default::default() };
+    let before = rig(options());
+    let url = format!("{}/app", before.suggest(PROJECT, &["http://localhost:5173"]).await[0]);
+    before.browsers.tabs.replace(vec![tab(&url)]);
+    before.browsers.lifecycle.updated.emit(&Rig::browser(&url));
+    before.forwards.dispose().await;
+
+    let after = rig(options());
+    after.browsers.tabs.replace(vec![tab(&url)]);
+    after.forwards.restore(None).await;
+    assert_eq!(*after.forward_calls.borrow(), [(5173, Some(50000))]);
+    after.forwards.dispose().await;
+}
+
 /// "the VM browser's own debugging port in the box is never offered as a dev server"
 #[rt::test]
 async fn the_vm_browsers_own_debugging_port_in_the_box_is_never_offered_as_a_dev_server() {
     let ports = vec![port(37225, "127.0.0.1", "chrome"), port(8000, "0.0.0.0", "python3")];
-    let r = rig(RigOptions { fake_forward: true, browser_in_box: Some(true), own_ports: Some(vec![37225]), ports: Some(ports) });
+    let r = rig(RigOptions { fake_forward: true, browser_in_box: Some(true), own_ports: Some(vec![37225]), ports: Some(ports), ..Default::default() });
     assert_eq!(r.suggest(PROJECT, &["http://127.0.0.1:37225/json"]).await, ["http://localhost:8000"]);
     r.forwards.dispose().await;
 }
@@ -260,7 +377,7 @@ async fn a_box_project_whose_chromium_runs_in_the_box_is_offered_box_local_addre
     r.browsers.tabs.replace(vec![tab("http://localhost:7000/")]);
     r.browsers.lifecycle.created.emit(&Rig::browser("http://localhost:7000/"));
     r.browsers.lifecycle.updated.emit(&Rig::browser("http://localhost:3000/"));
-    r.forwards.restore().await;
+    r.forwards.restore(None).await;
     assert!(r.forward_calls.borrow().is_empty());
     assert!(r.forwards.list().is_empty());
     // Host projects are untouched either way; nothing is offered while the box is away.
@@ -276,7 +393,7 @@ async fn a_box_project_whose_chromium_stays_on_the_host_keeps_the_forwards() {
     let r = rig(RigOptions { fake_forward: true, browser_in_box: Some(false), ports: Some(Vec::new()), ..Default::default() });
     assert_eq!(r.suggest(PROJECT, &["http://localhost:5173"]).await, ["http://localhost:50000"]);
     r.browsers.lifecycle.created.emit(&Rig::browser("http://localhost:7000/"));
-    r.forwards.restore().await;
+    r.forwards.restore(None).await;
     assert_eq!(*r.forward_calls.borrow(), [(5173, None), (7000, Some(7000))]);
     r.forwards.dispose().await;
 }

@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/slim.ts
 //!
-//! Activity payload slimming (spec §5.6). From T3 Code (MIT) `apps/server/src/orchestration/ActivityPayloadProjection.ts`.
+//! Activity payload slimming. From T3 Code (MIT) `apps/server/src/orchestration/ActivityPayloadProjection.ts`.
 //!
 //! The full payload is persisted and this runs before anything goes on the wire, with one exception: a `tool.updated` row
 //! is persisted already slimmed, because a streaming update's `data` carries the whole tool output accumulated so far, so
@@ -24,7 +24,7 @@
 //!   re-stamped with the item status, so a failed tool never renders as a success.
 //!
 //! Only `payload.data` is rebuilt; every other top-level field survives untouched (bar the string cap). That is
-//! load-bearing: the roster fold (§7.6), the presentation resolver (§7.2) and the goal fold (goals §4.4) read the top level
+//! load-bearing: the roster fold, the presentation resolver and the goal fold read the top level
 //! of a SLIMMED payload.
 
 use super::chat_images::{IMAGE_GENERATION_ITEM_TYPE, read_image_tool_reference};
@@ -62,7 +62,8 @@ const MCP_ITEM_KEPT_FIELDS: [&str; 9] = ["type", "id", "tool", "server", "status
 /// How deep the string cap walks before it gives up and drops the branch.
 const MAX_CAP_DEPTH: usize = 12;
 
-fn as_trimmed_string(value: Option<&Value>) -> Option<&str> {
+/// `value` trimmed, or `None` when it is not a string or is blank.
+pub fn as_trimmed_string(value: Option<&Value>) -> Option<&str> {
     Some(rt::str16::trim(value?.as_str()?)).filter(|trimmed| !trimmed.is_empty())
 }
 
@@ -78,22 +79,21 @@ fn keep(target: &mut Map<String, Value>, source: &Map<String, Value>, key: &str)
     }
 }
 
-/// Summarise tool text output to its first meaningful line, elided at [`SLIM_SUMMARY_ELIDE_CHARS`], or `"N lines"` when no
-/// single line is renderable.
+/// Summarise tool text output to its first meaningful line, elided at [`SLIM_SUMMARY_ELIDE_CHARS`] on a whole character, or
+/// `"N lines"` when no single line is renderable.
 fn summarize_tool_text_output(value: &str) -> Option<String> {
     let mut meaningful_line_count = 0;
     for line in value.split('\n') {
-        let line = rt::re!(r"\s+", "g").replace(line, " ");
-        let line = rt::str16::trim(&line);
+        let line = rt::str16::one_line(line);
         if line.is_empty() {
             continue;
         }
         meaningful_line_count += 1;
         if line != "```" {
-            return Some(if rt::str16::len(line) <= SLIM_SUMMARY_ELIDE_CHARS {
-                line.to_owned()
+            return Some(if rt::str16::len(&line) <= SLIM_SUMMARY_ELIDE_CHARS {
+                line
             } else {
-                format!("{}…", rt::str16::trim_end(&rt::str16::slice(line, 0, SLIM_SUMMARY_ELIDE_CHARS as i64 - 1)))
+                format!("{}…", rt::str16::trim_end(&line[..rt::str16::byte_index(&line, SLIM_SUMMARY_ELIDE_CHARS - 1)]))
             });
         }
     }
@@ -289,7 +289,7 @@ fn cap_strings(value: &Value, truncated: &mut bool, depth: usize) -> Option<Valu
     next.map(Value::Object)
 }
 
-/// The single choke point every read passes through (§5.6). `Cow::Borrowed` is TS's "the same reference": nothing needed
+/// The single choke point every read passes through. `Cow::Borrowed` is TS's "the same reference": nothing needed
 /// slimming, and the caller keeps its row.
 pub fn slim_activity_payload(payload: &Value) -> Cow<'_, Value> {
     let mut truncated = false;
@@ -306,7 +306,7 @@ pub fn slim_activity_payload(payload: &Value) -> Cow<'_, Value> {
     let text = |key: &str| record.get(key).and_then(Value::as_str);
     let item_type = text("itemType");
 
-    // A failed tool must never render as a success (§5.6).
+    // A failed tool must never render as a success.
     let item_status = rt::json::record(data.get("item"))
         .and_then(|item| item.get("status"))
         .filter(|status| text("status") == Some("completed") && (*status == "failed" || *status == "declined"));
@@ -344,7 +344,7 @@ pub fn slim_activity_payload(payload: &Value) -> Cow<'_, Value> {
         same = vec!["command", "toolCallId", "kind", "toolName"];
     }
 
-    // MCP Apps (spec 2026-10-14 §3): the app a call produced, kept whole so the timeline frames it from the slim row. Checked
+    // MCP Apps: the app a call produced, kept whole so the timeline frames it from the slim row. Checked
     // against the call's own server and tool here, on the full row, where that identity still is.
     if let Some(mcp_app) = mcp_app_reference_of_activity_payload(payload) {
         projected_data.insert("mcpApp".to_owned(), rt::json::to_value(&mcp_app));
@@ -371,7 +371,7 @@ pub fn slim_activity_payload(payload: &Value) -> Cow<'_, Value> {
         next.insert(key.clone(), entry);
     }
     if !changed_files.is_empty() {
-        // Promoted to the top level: `changedFiles` is one of the fields the §7.2 presentation resolver reads.
+        // Promoted to the top level: `changedFiles` is one of the fields the presentation resolver reads.
         next.insert("changedFiles".to_owned(), changed_files.into_iter().collect());
     }
 

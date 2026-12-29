@@ -1,6 +1,6 @@
 /**
- * Grok adapter — the segments a turn's words and thinking stream into
- * (§4.5): the parent's assistant bubbles, and a subagent's own words and
+ * Grok adapter — the segments a turn's words and thinking stream into:
+ * the parent's assistant bubbles, and a subagent's own words and
  * thinking, which its child session streams as that agent's rows. Functions
  * over the normaliser's state (`normalizer-state.ts`); `normalize.ts` routes
  * the chunks here.

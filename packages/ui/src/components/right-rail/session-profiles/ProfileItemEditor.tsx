@@ -1,5 +1,5 @@
 /**
- * The Agent Profile item editors (spec §5.2): MCP servers, skills, commands
+ * The Agent Profile item editors: MCP servers, skills, commands
  * and hooks written by hand, a plugin's details, and the profile's
  * instructions. They reuse the Agent config editors' frame, shell and form
  * views (`agent-profile/editor/*`: the same fields, the same secret masking
@@ -33,8 +33,6 @@ import {
   type SessionProfileItemKind
 } from "@orquester/api";
 
-import { useApi } from "../../../context/orquester-context";
-import { useMediaQuery } from "../../../hooks/use-media-query";
 import type { ApiClient } from "../../../lib/api-client";
 import { useBoxesEnabled } from "../../../lib/boxes/hooks";
 import {
@@ -52,9 +50,8 @@ import {
   sessionProfileDetailEntry,
   setSessionProfilesNotice
 } from "../../../lib/session-profiles/store";
-import { useAppStore } from "../../../store/app";
 import { CodeArea } from "../agent-profile/editor/CodeArea";
-import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch, type EditorEnv } from "../agent-profile/editor/env";
+import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch } from "../agent-profile/editor/env";
 import { EditorFrame } from "../agent-profile/editor/EditorFrame";
 import { EditorShell } from "../agent-profile/editor/EditorShell";
 import { isAbort, profileError, type ProfileErrorInfo, type ProfileErrorPlacement } from "../agent-profile/editor/errors";
@@ -67,9 +64,10 @@ import {
   validateHookForm,
   type HookForm
 } from "../agent-profile/editor/hook.logic";
-import { FormLoading, TextLoading } from "../agent-profile/editor/ImportSources";
-import { EDITOR_PHONE_QUERY, type EditorVariant } from "../agent-profile/editor/layout.logic";
+import { TextLoading } from "../agent-profile/editor/ImportSources";
+import { ItemLoader } from "../agent-profile/editor/ItemLoader";
 import { MarkdownWriteView } from "../agent-profile/editor/MarkdownEditor";
+import { useEditorDialog } from "../agent-profile/editor/use-editor-dialog";
 import {
   initialMarkdownForm,
   markdownDraftFromForm,
@@ -197,15 +195,8 @@ export const SessionProfileItemEditor: React.FC<{
   onClose: () => void;
   onSaved: (itemId: string | null) => void;
 }> = ({ request, profileName, onClose, onSaved }) => {
-  const api = useApi();
-  const connected = useAppStore((state) => state.connectionStatus === "connected");
-  const variant: EditorVariant = useMediaQuery(EDITOR_PHONE_QUERY) ? "phone" : "desktop";
-  const [confirming, setConfirming] = useState(false);
-  const dirty = useRef(false);
-  const saving = useRef(false);
+  const { env, frame, close } = useEditorDialog(onClose);
   const open = useRef(true);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
   const savedRef = useRef(onSaved);
   savedRef.current = onSaved;
   useEffect(
@@ -215,46 +206,18 @@ export const SessionProfileItemEditor: React.FC<{
     []
   );
 
-  const setDirty = useCallback((value: boolean) => {
-    dirty.current = value;
-  }, []);
-  const setSaving = useCallback((value: boolean) => {
-    saving.current = value;
-  }, []);
-  const requestClose = useCallback(() => {
-    if (dirty.current && !saving.current) setConfirming(true);
-    else closeRef.current();
-  }, []);
-
-  const env = useMemo<EditorEnv>(
-    () => ({
-      agent: "claude",
-      api,
-      variant,
-      connected,
-      requestClose,
-      // The session editors fold their own answers in (`useSessionSubmit`).
-      finish: () => closeRef.current(),
-      setDirty,
-      setSaving,
-      switchKind: () => undefined
-    }),
-    [api, variant, connected, requestClose, setDirty, setSaving]
-  );
-
   const session = useMemo<SessionEditorContext>(
     () => ({
       profileId: request.profileId,
       profileName,
       done: (itemId) => {
-        dirty.current = false;
         setSessionProfilesNotice({ tone: "ok", text: SAVED_NOTICE });
         savedRef.current(itemId);
-        closeRef.current();
+        close();
       },
       alive: () => open.current
     }),
-    [request.profileId, profileName]
+    [request.profileId, profileName, close]
   );
 
   const label =
@@ -265,19 +228,7 @@ export const SessionProfileItemEditor: React.FC<{
         : `New ${PROFILE_KIND_LABELS[request.kind].one}`;
 
   return (
-    <EditorFrame
-      open
-      variant={variant}
-      label={label}
-      onRequestClose={requestClose}
-      confirmingDiscard={confirming}
-      onKeepEditing={() => setConfirming(false)}
-      onDiscard={() => {
-        setConfirming(false);
-        dirty.current = false;
-        closeRef.current();
-      }}
-    >
+    <EditorFrame {...frame} label={label}>
       <EditorEnvContext.Provider value={env}>
         <SessionEditorCtx.Provider value={session}>
           {request.mode === "instructions" ? (
@@ -308,7 +259,7 @@ function useItemSave(base: ItemSaveBase | null) {
       () => {
         const revision = itemSaveRevision(sessionProfileDetailEntry(profileId).detail, base);
         if (revision === null) return Promise.reject(new Error("The profile is not loaded — close this and try again."));
-        return sendItem(api as ApiClient, profileId, revision, base?.item.id ?? null, draft);
+        return sendItem(api, profileId, revision, base?.item.id ?? null, draft);
       },
       "mutation",
       () => base === null || itemUnchanged(sessionProfileDetailEntry(profileId).detail, base)
@@ -336,72 +287,36 @@ const CreateBody: React.FC<{ kind: Exclude<SessionProfileItemKind, "plugin"> }> 
   }
 };
 
-type DetailLoad =
-  | { status: "loading" }
-  | { status: "error"; message: string; code: string | null }
-  | { status: "loaded"; detail: SessionProfileItemDetail; revision: string; seq: number };
-
 const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
   const { api } = useEditorEnv();
   const { profileId, profileName } = useSessionEditor();
-  const [load, setLoad] = useState<DetailLoad>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoad({ status: "loading" });
-    (api as ApiClient).getSessionProfileItem(profileId, itemId, controller.signal).then(
-      (raw) => {
-        const detail = sanitizeSessionProfileItemDetail(raw);
-        const revision = currentRevision(profileId);
-        if (detail === null || revision === null) {
-          setLoad({ status: "error", message: "The item could not be read.", code: null });
-          return;
+  const read = useCallback(
+    async (signal: AbortSignal) => {
+      const detail = sanitizeSessionProfileItemDetail(await api.getSessionProfileItem(profileId, itemId, signal));
+      const revision = currentRevision(profileId);
+      if (detail === null || revision === null) throw new Error("The item could not be read.");
+      return { detail, revision };
+    },
+    [api, profileId, itemId]
+  );
+  return (
+    // The profile's name under the title, as in the loaded editor (not the env's stand-in agent).
+    <ItemLoader read={read} source={`${api.connection.id} ${profileId} ${itemId}`} subtitle={profileName}>
+      {({ detail, revision }, reload) => {
+        const base: ItemSaveBase = { revision, item: detail.item };
+        switch (detail.kind) {
+          case "mcp":
+            return <McpBody base={base} detail={detail} onReload={reload} />;
+          case "hook":
+            return <HookBody base={base} detail={detail} onReload={reload} />;
+          case "plugin":
+            return <PluginDetails detail={detail} />;
+          default:
+            return <MarkdownBody kind={detail.kind} base={base} detail={detail} onReload={reload} />;
         }
-        setLoad({ status: "loaded", detail, revision, seq: attempt });
-      },
-      (error) => {
-        if (controller.signal.aborted || isAbort(error)) return;
-        const info = profileError(error);
-        setLoad({ status: "error", message: info.message, code: info.code });
-      }
-    );
-    return () => controller.abort();
-  }, [api, profileId, itemId, attempt]);
-
-  // "Changed" → Reload: read it again (the store reloaded the profile) and start over.
-  const reload = useCallback(() => setAttempt((n) => n + 1), []);
-
-  if (load.status !== "loaded") {
-    return (
-      // The profile's name under the title, as in the loaded editor (not the env's stand-in agent).
-      <EditorShell title="Edit" subtitle={profileName} primary={null} cancelLabel="Close">
-        {load.status === "loading" ? (
-          <FormLoading label="Reading the item" />
-        ) : (
-          <Banner
-            tone="error"
-            title={load.code === "ITEM_NOT_FOUND" ? "It is gone" : "Couldn't read it"}
-            actions={load.code === "ITEM_NOT_FOUND" ? undefined : <SmallButton onClick={reload}>Retry</SmallButton>}
-          >
-            {load.message}
-          </Banner>
-        )}
-      </EditorShell>
-    );
-  }
-  const { detail, revision } = load;
-  const base: ItemSaveBase = { revision, item: detail.item };
-  switch (detail.kind) {
-    case "mcp":
-      return <McpBody key={load.seq} base={base} detail={detail} onReload={reload} />;
-    case "hook":
-      return <HookBody key={load.seq} base={base} detail={detail} onReload={reload} />;
-    case "plugin":
-      return <PluginDetails detail={detail} />;
-    default:
-      return <MarkdownBody key={load.seq} kind={detail.kind} base={base} detail={detail} onReload={reload} />;
-  }
+      }}
+    </ItemLoader>
+  );
 };
 
 /** The env with the form's agent: the forms read their rules from it. */
@@ -693,16 +608,22 @@ const InstructionsBody: React.FC = () => {
   const [load, setLoad] = useState<InstructionsLoad>({ status: "loading" });
   const [text, setText] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const loadedRef = useRef<string | null>(null);
   const submit = useSessionSubmit();
   const loaded = load.status === "loaded" ? load : null;
   const dirty = loaded !== null && text !== loaded.text;
   useReportDirty(dirty);
 
   useEffect(() => {
+    // The client is replaced on every reconnect: a loaded text keeps what was typed in it.
+    const wanted = `${api.connection.id} ${profileId} ${attempt}`;
+    if (loadedRef.current === wanted) return;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
-    (api as ApiClient).readSessionProfileInstructions(profileId, controller.signal).then(
+    api.readSessionProfileInstructions(profileId, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const record = typeof raw === "object" && raw !== null ? (raw as unknown as Record<string, unknown>) : {};
         const revision = typeof record.revision === "string" ? record.revision : currentRevision(profileId);
         if (revision === null) {
@@ -710,6 +631,7 @@ const InstructionsBody: React.FC = () => {
           return;
         }
         const body = typeof record.text === "string" ? record.text : "";
+        loadedRef.current = wanted;
         setLoad({ status: "loaded", text: body, revision });
         setText(body);
       },
@@ -730,7 +652,7 @@ const InstructionsBody: React.FC = () => {
     // The revision the instructions were read at; after a 409 they are read again, and when
     // only something else changed the draft is kept with the new revision.
     void submit.run(() => api.writeSessionProfileInstructions(profileId, loaded.revision, text), "detail", async () => {
-      const raw = await (api as ApiClient).readSessionProfileInstructions(profileId);
+      const raw = await api.readSessionProfileInstructions(profileId);
       const record = typeof raw === "object" && raw !== null ? (raw as unknown as Record<string, unknown>) : {};
       const fresh = typeof record.text === "string" ? record.text : "";
       const revision = typeof record.revision === "string" ? record.revision : null;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { classifyRequestType, classifyToolItemType } from "./classify.ts";
+import { classifyRequestType, classifyToolItemType, summarizeToolRequest } from "./classify.ts";
 
 describe("classifyToolItemType", () => {
   it("an MCP tool is an MCP call whatever words its name holds", () => {
@@ -29,5 +29,14 @@ describe("classifyToolItemType", () => {
     }
     assert.equal(classifyToolItemType("mcp__todo__todowrite"), "mcp_tool_call");
     assert.equal(classifyToolItemType("WebSearch"), "web_search");
+  });
+});
+
+describe("summarizeToolRequest", () => {
+  it("a cut summary never ends in half a character", () => {
+    const long = `a${"\u{1f600}".repeat(300)}`;
+    assert.equal(summarizeToolRequest("Bash", { command: long }), `Bash: ${long.slice(0, 399)}`);
+    assert.equal(summarizeToolRequest("Agent", { prompt: long }), long.slice(0, 199));
+    assert.equal(summarizeToolRequest("Other", { x: `b${long}` }), `Other: ${JSON.stringify({ x: `b${long}` }).slice(0, 396)}...`);
   });
 });

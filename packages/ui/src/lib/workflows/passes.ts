@@ -1,10 +1,10 @@
 /**
- * A block's passes in a run (spec 2026-11-10 §7.2, §7.4): a loop runs a
- * block again as a new pass; the run keeps every earlier one (status,
- * output, error, report, sessions, decision) in `passes`, and the block's own
- * fields are always the latest pass. Here, as pure functions: the passes in
- * order, one pass as a block record the details pane can draw, the chips
- * (#1, #2, …) that pick one, and which pass a selection shows.
+ * A block's passes in a run: a loop runs a block again as a new pass;
+ * the run keeps every earlier one (status, output, error, report,
+ * sessions, decision) in `passes`, and the block's own fields are
+ * always the latest pass. Here, as pure functions: the passes in
+ * order, one pass as a block record the details pane can draw, the
+ * chips (#1, #2, …) that pick one, and which pass a selection shows.
  */
 
 import type { WorkflowBlockPass, WorkflowBlockRun } from "@orquester/api";
@@ -16,11 +16,6 @@ export function latestPassOf(block: Pick<WorkflowBlockRun, "pass" | "passes"> | 
   if (!block) return 1;
   const kept = (block.passes ?? []).reduce((highest, pass) => Math.max(highest, pass.pass), 0);
   return Math.max(block.pass ?? 1, kept + 1);
-}
-
-/** How many passes the block has had (1 when no loop ran it again). */
-export function passCountOf(block: Pick<WorkflowBlockRun, "pass" | "passes"> | undefined): number {
-  return latestPassOf(block);
 }
 
 /** One earlier pass as a block record (the block's identity, the pass's state); no `passes` of its own. */

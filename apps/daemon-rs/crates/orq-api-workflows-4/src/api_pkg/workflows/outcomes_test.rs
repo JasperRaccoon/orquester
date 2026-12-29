@@ -134,7 +134,7 @@ fn refuses_outputs_that_are_not_an_object() {
     assert!(problems[0].starts_with("outputs must be an object with `pr_url`"), "{problems:?}");
 }
 
-/// "coerces outputs exactly as run inputs are coerced (§4.2): plain decimal numerals, true/false"
+/// "coerces outputs exactly as run inputs are coerced: plain decimal numerals, true/false"
 #[test]
 fn coerces_outputs_exactly_as_run_inputs_are_coerced() {
     let typed = declared(json!({
@@ -188,7 +188,7 @@ fn a_pin_picks_the_outcome_handle_and_needs_a_declared_outcome() {
     assert!(pinned_outcome_problem(&with_outcomes, &json!(5)).unwrap().contains("must include \"outcome\""));
 }
 
-/// "a disabled gate takes its first choice; a pinned gate the choice its pin names (§7.5)"
+/// "a disabled gate takes its first choice; a pinned gate the choice its pin names "
 #[test]
 fn a_disabled_gate_takes_its_first_choice_a_pinned_gate_the_choice_its_pin_names() {
     let choices = json!([{ "id": "approve", "label": "Approve" }, { "id": "reject", "label": "Reject" }]);

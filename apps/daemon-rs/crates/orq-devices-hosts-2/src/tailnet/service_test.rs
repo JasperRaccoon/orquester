@@ -15,6 +15,8 @@ fn denied(stderr: &str) -> Error {
 
 /// `tailscale` and `sudo` on a fake machine: serve routes by port, the operator, what sudo -n may run.
 struct FakeTailscale {
+    /// Signed out or stopped, so no serve route can be read.
+    stopped: Cell<bool>,
     routes: RefCell<IndexMap<u16, String>>,
     operator: RefCell<Option<String>>,
     /// `sudo -n` runs these without a password (a prefix of the command after `sudo -n`).
@@ -23,7 +25,7 @@ struct FakeTailscale {
 }
 impl Default for FakeTailscale {
     fn default() -> Self {
-        Self { routes: RefCell::default(), operator: RefCell::new(Some(USER.to_owned())), sudo_allows: RefCell::default(), calls: RefCell::default() }
+        Self { stopped: Cell::default(), routes: RefCell::default(), operator: RefCell::new(Some(USER.to_owned())), sudo_allows: RefCell::default(), calls: RefCell::default() }
     }
 }
 impl FakeTailscale {
@@ -42,7 +44,8 @@ impl FakeTailscale {
         match line.as_str() {
             "status --json" => {
                 let own = json!({ "DNSName": format!("{NAME}."), "TailscaleIPs": ["100.80.44.62"] });
-                return Ok(json::stringify(&json!({ "BackendState": "Running", "Self": own, "CertDomains": [NAME] })));
+                let state = if self.stopped.get() { "Stopped" } else { "Running" };
+                return Ok(json::stringify(&json!({ "BackendState": state, "Self": own, "CertDomains": [NAME] })));
             }
             "serve status --json" => return Ok(json::stringify(&self.serve_status())),
             "debug prefs" => {
@@ -166,7 +169,6 @@ fn harness(setup: impl FnOnce(&FakeTailscale), more: impl FnOnce(&mut TailnetSer
         host_port_for: None,
         publish: Rc::new(move |payload| events.published(payload)),
         address_users: None,
-        now: None,
         logger: None,
     };
     more(&mut deps);
@@ -191,6 +193,11 @@ fn only_of(thread_id: &str) -> StopPreviewOptions {
 
 fn ports_of(previews: &[TailnetPreviewShare]) -> Vec<i64> {
     previews.iter().map(|preview| preview.port).collect()
+}
+
+/// The chat each share names.
+fn sharers(service: &Rc<dyn TailnetService>) -> Vec<Option<String>> {
+    service.previews(None).into_iter().map(|preview| preview.thread_id).collect()
 }
 
 /// every 30 s the route is recreated when deleted, repointed when the daemon moved, and never taken from another app
@@ -261,7 +268,7 @@ async fn a_route_already_serving_the_daemon_is_adopted_turning_it_off_asks_first
     assert_eq!(stored["https"]["target"], DAEMON);
 
     let refusal = refusal_of(service.disable_https(DisableHttpsOptions::default()).await);
-    assert_eq!(refusal.code, TailnetErrorCodeOrDenied::TailnetConfirmRequired);
+    assert_eq!(refusal.code, TailnetErrorCode::TailnetConfirmRequired);
     assert_eq!(refusal.users, Some(vec!["Tailscale-mode boxes".to_owned()]));
     assert_eq!(*asked.borrow(), [vec![address]]);
     assert!(world.ts.route(10000).is_some(), "nothing removed without the confirm");
@@ -373,5 +380,92 @@ async fn previews_shared_on_the_same_port_gone_when_the_port_stops_listening_or_
     assert!(ts.route(5174).is_none());
     assert_eq!(ports_of(&service.previews(None)), [6000]);
     assert_eq!(refusal_of(service.stop_preview(6000, only_of("t1")).await).status, 404);
+    service.stop().await;
+}
+
+/// turning the address off is refused while the routes cannot be read, instead of leaving one to be adopted again
+#[rt::test]
+async fn turning_the_address_off_is_refused_while_the_routes_cannot_be_read_instead_of_leaving_one_to_be_adopted_again() {
+    let Harness { world, service, dir: _dir } = harness(|_| {}, |_| {});
+    service.start().await;
+    service.enable_https().await.unwrap();
+
+    world.ts.stopped.set(true);
+    let problem = problem_of(service.disable_https(DisableHttpsOptions { confirm: true }).await);
+    assert_eq!(problem.code, MachineProblemCode::TailscaleUnavailable);
+
+    world.ts.stopped.set(false);
+    assert_eq!(service.disable_https(DisableHttpsOptions { confirm: true }).await.unwrap().serve_state, TailnetServeState::Off);
+    service.check().await.unwrap();
+    assert_eq!(service.https_status().await.unwrap().serve_state, TailnetServeState::Off);
+    assert!(world.ts.ports().is_empty());
+    service.stop().await;
+}
+
+/// a chat closed while the routes cannot be read: its preview's route goes with the next check that can
+#[rt::test]
+async fn a_chat_closed_while_the_routes_cannot_be_read_its_previews_route_goes_with_the_next_check_that_can() {
+    let Harness { world, service, dir: _dir } = harness(|_| {}, |_| {});
+    let ts = &world.ts;
+    world.listening.borrow_mut().insert(5173);
+    service.start().await;
+    service.share_preview(share_input(5173, Some("t1"))).await.unwrap();
+
+    ts.stopped.set(true);
+    service.chat_closed("t1");
+    service.check().await.unwrap();
+    ts.stopped.set(false);
+    service.check().await.unwrap();
+    assert!(ts.route(5173).is_none());
+    assert!(service.previews(None).is_empty());
+
+    // Shared again before that check: a new share of its new chat.
+    service.share_preview(share_input(5173, Some("t1"))).await.unwrap();
+    ts.stopped.set(true);
+    service.chat_closed("t1");
+    service.check().await.unwrap();
+    ts.stopped.set(false);
+    service.share_preview(share_input(5173, Some("t2"))).await.unwrap();
+    service.check().await.unwrap();
+    assert!(ts.route(5173).is_some());
+    assert_eq!(sharers(&service), [Some("t2".to_owned())]);
+
+    // Shared again when nothing listens any more: the share fails, and the old one is announced gone.
+    ts.stopped.set(true);
+    service.chat_closed("t2");
+    service.check().await.unwrap();
+    ts.stopped.set(false);
+    world.listening.borrow_mut().shift_remove(&5173);
+    let refused = service.share_preview(share_input(5173, Some("t3"))).await.unwrap_err();
+    assert!(refused.message().contains("Nothing listens on port 5173"), "{refused}");
+    assert!(world.events.borrow().last().unwrap().previews.is_empty());
+    service.stop().await;
+}
+
+/// a port several chats share stays served until the last one stopped sharing it or closed
+#[rt::test]
+async fn a_port_several_chats_share_stays_served_until_the_last_one_stopped_sharing_it_or_closed() {
+    let Harness { world, service, dir: _dir } = harness(|_| {}, |_| {});
+    let ts = &world.ts;
+    world.listening.borrow_mut().insert(5173);
+    service.start().await;
+    service.share_preview(share_input(5173, Some("t1"))).await.unwrap();
+    assert_eq!(service.share_preview(share_input(5173, Some("t2"))).await.unwrap().thread_id.as_deref(), Some("t2"));
+    service.share_preview(share_input(5173, Some("t3"))).await.unwrap();
+    let seen = service.previews(Some("t2"));
+    assert_eq!((ports_of(&seen), seen[0].thread_id.as_deref()), (vec![5173], Some("t2")));
+
+    service.chat_closed("t1");
+    assert!(service.stop_preview(5173, only_of("t2")).await.unwrap().is_empty());
+    assert!(ts.route(5173).is_some());
+    assert_eq!(sharers(&service), [Some("t3".to_owned())]);
+
+    // The owner shares it too, so the last chat's close leaves it.
+    service.share_preview(share_input(5173, None)).await.unwrap();
+    service.chat_closed("t3");
+    service.check().await.unwrap();
+    assert!(ts.route(5173).is_some());
+    assert!(service.stop_preview(5173, StopPreviewOptions::default()).await.unwrap().is_empty());
+    assert!(ts.route(5173).is_none());
     service.stop().await;
 }

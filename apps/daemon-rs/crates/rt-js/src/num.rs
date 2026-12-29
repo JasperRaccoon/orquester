@@ -112,7 +112,7 @@ pub fn to_fixed(n: f64, digits: usize) -> String {
     if n < 0.0 { format!("-{text}") } else { text }
 }
 
-/// `parseInt(s, radix)`: the leading integer, `NaN` when there is none. Radix 0 or 10 also reads `0x…` when 0.
+/// `parseInt(s, radix)`: the leading integer, `NaN` when there is none. Radix 0 or 16 also reads a `0x` prefix; radix 0 is otherwise 10.
 pub fn parse_int(s: &str, radix: u32) -> f64 {
     let mut t = crate::str16::trim_start(s);
     let mut sign = 1.0;
@@ -261,10 +261,6 @@ pub fn min(a: f64, b: f64) -> f64 {
 /// `Math.random()`.
 pub fn random() -> f64 {
     rand::random()
-}
-/// `Math.imul(a, b)`.
-pub fn imul(a: i32, b: i32) -> i32 {
-    a.wrapping_mul(b)
 }
 /// `n | 0`.
 pub fn to_int32(n: f64) -> i32 {

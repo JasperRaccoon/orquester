@@ -1,5 +1,5 @@
 /**
- * The agent profile service (spec §4): the one door every route goes through
+ * The agent profile service: the one door every route goes through
  * to each agent's {@link ProfileAdapter}. Adapters own the formats; this owns
  * everything around them.
  *
@@ -25,7 +25,7 @@
  *   revision differs from the last one noted, whether a mutation, a read or
  *   the file watcher computed it. Revisions computed out of order (a slow read
  *   that started before a faster, later one) are dropped, never noted.
- * - **Change detection is best-effort** (spec §4.7): `fs.watch` on the
+ * - **Change detection is best-effort**: `fs.watch` on the
  *   realpath of every `watchPaths()` entry (a missing path: its nearest
  *   existing ancestor), debounced per agent; every debounced check re-arms the
  *   watchers first (an atomic replace leaves a file watch on a dead inode, a
@@ -50,21 +50,27 @@ import {
   PROFILE_COPYABLE_KINDS,
   PROFILE_ITEM_KIND_LABELS,
   isAgentProfileAgentId,
+  mcpEnvRefs,
   type AgentProfileAgentId,
   type AgentProfileAgentSummary,
   type AgentProfileChangedPayload,
   type AgentProfileOverviewResponse,
   type AgentProfileSnapshot,
+  type DaemonMcpReplaced,
   type MarketplacePluginEntry,
   type ProfileConflictPolicy,
   type ProfileImportScanResponse,
   type ProfileInstructionsResponse,
+  type ProfileItem,
   type ProfileItemDetail,
   type ProfileItemDraft,
   type ProfileItemKind,
   type ProfileMutationResponse
 } from "@orquester/api";
 import type { Broadcaster } from "../broadcaster.ts";
+import { readGitCommit } from "../build-info.ts";
+import { errorText, excerpt } from "../error-text.ts";
+import { KeyedQueue } from "../keyed-queue.ts";
 import type {
   AdapterMutationResult,
   AdapterSnapshot,
@@ -79,7 +85,8 @@ import type { ProfileConverter } from "./convert.ts";
 import type { ProfileImports } from "./import.ts";
 import { assertCommandName, assertMcpServerName, assertSkillName, contentHash, parseItemId, parseMarkdownDocument, serializeMarkdownDocument } from "./infra/index.ts";
 import type { McpCandidate } from "./daemon-mcp.ts";
-import { pluginProvidesOf, readGitCommit, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
+import { pluginName } from "./adapters/claude/plugins.ts";
+import { pluginProvidesOf, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
 import type {
   ProfileCopyPreviewResponse,
   ProfileImportDetailResponse,
@@ -124,9 +131,9 @@ export interface AgentProfileServiceOptions {
   /** The import scanner; absent → every import answers 503. */
   imports?: ProfileImports;
   /**
-   * Called after every successful write to `agent`, fire-and-forget: its
-   * errors (thrown or rejected) are logged and swallowed. The OpenCode server
-   * recycling hook (spec §4.8).
+   * Called after every write to `agent` that succeeded, or failed after
+   * changing something, fire-and-forget: its errors (thrown or rejected) are
+   * logged and swallowed. The OpenCode server recycling hook.
    */
   afterWrite?: (agent: AgentProfileAgentId) => void | Promise<void>;
   logger?: ProfileServiceLogger;
@@ -135,7 +142,7 @@ export interface AgentProfileServiceOptions {
   watch?: ProfileWatchFn;
   /** Injected by tests; defaults to `fs.promises.realpath`. */
   realpath?: (path: string) => Promise<string>;
-  /** The change-detection debounce per agent (spec §4.7: 500 ms). */
+  /** The change-detection debounce per agent (500 ms). */
   debounceMs?: number;
 }
 
@@ -159,13 +166,11 @@ const defaultWatch: ProfileWatchFn = (path, onChange, onError) => {
   return watcher;
 };
 
-const noop = (): void => undefined;
-
 export class AgentProfileService {
   /**
    * Emits `"changed"` with an {@link AgentProfileChangedPayload}, and `"filesChanged"` with
    * `{agent}` after every debounced watcher check, whether or not the snapshot moved (a runtime
-   * setting such as the model is not in the snapshot; Agent Profiles re-prepare on it, spec §6.0).
+   * setting such as the model is not in the snapshot; Agent Profiles re-prepare on it).
    */
   readonly lifecycle = new EventEmitter();
 
@@ -178,8 +183,8 @@ export class AgentProfileService {
   private readonly realpath: (path: string) => Promise<string>;
   private readonly debounceMs: number;
 
-  /** Each agent's mutation chain tail; never rejects. */
-  private readonly queues = new Map<AgentProfileAgentId, Promise<void>>();
+  /** One mutation at a time per agent; a failure does not block the next. */
+  private readonly queue = new KeyedQueue();
   /** The last revision noted per agent, with the sequence number of the read that produced it. */
   private readonly revisions = new Map<AgentProfileAgentId, { revision: string; seq: number }>();
   private readonly watches = new Map<AgentProfileAgentId, WatchState>();
@@ -232,7 +237,7 @@ export class AgentProfileService {
         try {
           await adapter?.close?.();
         } catch (error) {
-          this.logger.warn(`agent profile: closing the ${adapter?.agent} adapter failed: ${describe(error)}`);
+          this.logger.warn(`agent profile: closing the ${adapter?.agent} adapter failed: ${errorText(error)}`);
         }
       })
     );
@@ -269,7 +274,7 @@ export class AgentProfileService {
           }
           return withVersion({ agent, installed: snapshot.installed, counts }, snapshot.version);
         } catch (error) {
-          this.logger.warn(`agent profile: reading ${AGENT_PROFILE_AGENT_LABELS[agent]} for the overview failed: ${describe(error)}`);
+          this.logger.warn(`agent profile: reading ${AGENT_PROFILE_AGENT_LABELS[agent]} for the overview failed: ${errorText(error)}`);
           const info = this.agentInfo(agent);
           return withVersion({ agent, installed: info.installed, counts: {} }, info.version);
         }
@@ -295,7 +300,7 @@ export class AgentProfileService {
   }
 
   // -------------------------------------------------------------------------
-  // Approval-card reads (unified MCP design 2026-10-15 §7.1, §7.2; `@orquester/api` agent-profile.ts)
+  // Approval-card reads (`@orquester/api` agent-profile.ts)
   // -------------------------------------------------------------------------
 
   /** A skill's, command's or installed plugin's files in full, with hashes, and the item's revision now; a plugin's `provides` too. */
@@ -309,14 +314,28 @@ export class AgentProfileService {
     try {
       if (item.kind === "plugin") {
         // Codex reports the unversioned cache directory; the files are in its version directory.
-        const installed = await readInstalledPlugin(item.path, item.meta?.version);
-        return { itemId: id, revision: item.revision, ...installed.tree, provides: installed.provides, ...(installed.unreadable ? { unreadable: installed.unreadable } : {}) };
+        const installed = await readInstalledPlugin(item.path, item.meta?.version, await this.catalogueEntry(agent, item));
+        const { provides, unreadable } = installed;
+        // A plugin that is one file goes by its own name: the stash keeps it as `payload`.
+        const files = provides ? installed.tree.files : installed.tree.files.map((file) => ({ ...file, path: item.name }));
+        return { itemId: id, revision: item.revision, ...installed.tree, files, ...(provides ? { provides } : {}), ...(unreadable ? { unreadable } : {}) };
       }
       const tree = await readPreviewTree(item.path);
       return { itemId: id, revision: item.revision, ...tree };
     } catch (error) {
-      throw profileErrors.unreadable(item.path, describe(error));
+      throw profileErrors.unreadable(item.path, errorText(error));
     }
+  }
+
+  /**
+   * What the catalogue entry of an installed Claude plugin declares of it ({@link PluginSourceLocation.entry}):
+   * Claude reads it from the marketplace's checkout, not from the installed files. Undefined when its
+   * marketplace cannot be read or lists it no more.
+   */
+  private async catalogueEntry(agent: AgentProfileAgentId, item: ProfileItem): Promise<Record<string, unknown> | undefined> {
+    const marketplace = item.meta?.marketplace;
+    if (agent !== "claude" || !marketplace) return undefined;
+    return this.pluginSource(agent, marketplace, pluginName(item)).then((location) => location.entry, () => undefined);
   }
 
   /** An open import scan in full (its source, commit and every candidate's files). */
@@ -393,10 +412,9 @@ export class AgentProfileService {
     this.installedAdapter(toAgent);
     const item = (await this.snapshot(fromAgent)).items.find((entry) => entry.id === id);
     if (item === undefined) throw profileErrors.notFound(id);
-    const portable = await this.enqueue(fromAgent, () => source.exportItem(id));
+    const portable = await this.queue.run(fromAgent, () => source.exportItem(id));
     const owned: PortableItem[] = [portable];
     try {
-      if (!PROFILE_COPYABLE_KINDS.includes(portable.kind)) throw notCopyable(portable.kind);
       const conversion = await this.converter(portable, fromAgent, toAgent);
       owned.push(conversion.item);
       assertPortableReceivable(toAgent, conversion.item);
@@ -429,9 +447,9 @@ export class AgentProfileService {
       return { marketplace, plugin, commit: null, source: { type: "unavailable", reason }, provides };
     }
     const location = await adapter.pluginSource(marketplace, plugin);
-    const commit = location.marketplaceDir !== null ? await readGitCommit(location.marketplaceDir) : null;
+    const commit = location.marketplaceDir !== null ? readGitCommit(location.marketplaceDir) : null;
     const head = { marketplace, plugin, ...(location.version !== undefined ? { version: location.version } : {}), commit };
-    if (location.source.type === "remote") return { ...head, source: location.source, provides };
+    if (location.source.type === "remote") return { ...head, source: location.source, provides: pluginProvidesOf({ files: [], complete: true }, location.entry) };
     // The commit pins the plugin only when its directory really lies in the checkout (realpaths).
     if (location.marketplaceDir === null || !(await realpathInside(location.marketplaceDir, location.source.dir))) {
       Object.assign(head, { outsideCheckout: true });
@@ -440,9 +458,9 @@ export class AgentProfileService {
     try {
       tree = await readPreviewTree(location.source.dir);
     } catch (error) {
-      throw profileErrors.unreadable(location.source.dir, describe(error));
+      throw profileErrors.unreadable(location.source.dir, errorText(error));
     }
-    return { ...head, source: { type: "local", ...tree }, provides: pluginProvidesOf(tree) };
+    return { ...head, source: { type: "local", ...tree }, provides: pluginProvidesOf(tree, location.entry) };
   }
 
   /**
@@ -454,7 +472,7 @@ export class AgentProfileService {
     const idKind = kindOfId(id);
     if (idKind && !PROFILE_COPYABLE_KINDS.includes(idKind)) throw notCopyable(idKind);
     const adapter = this.installedAdapter(agent);
-    return this.enqueue(agent, () => adapter.exportItem(id));
+    return this.queue.run(agent, () => adapter.exportItem(id));
   }
 
   /** Where a marketplace plugin's files are before it is installed (read-only; `ProfileAdapter.pluginSource`). */
@@ -470,24 +488,23 @@ export class AgentProfileService {
    * An MCP item's current definition as a daemon-pointing candidate (`daemon-mcp.ts`): REAL
    * header/env values, for the daemon's own check only — never serialised or logged.
    */
-  async mcpCandidate(agent: AgentProfileAgentId, id: string): Promise<McpCandidate | null> {
+  async mcpCandidate(agent: AgentProfileAgentId, id: string, replaced: DaemonMcpReplaced = {}): Promise<McpCandidate | null> {
     if (!id.startsWith("mcp:")) return null;
     const item = await this.installedAdapter(agent).exportItem(id);
     if (item.kind !== "mcp") return null;
     const server = item.server;
-    // Codex names its bearer by environment variable: `bearer_token_env_var`, the header → variable
-    // map `env_http_headers`, and the passed-through `env_vars`.
-    const names = (value: unknown): string[] =>
-      typeof value === "string" ? [value]
-      : Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string")
-      : value !== null && typeof value === "object" ? Object.values(value).filter((entry): entry is string => typeof entry === "string")
-      : [];
-    const advanced = server.advanced ?? {};
+    const kept = <T>(map: Record<string, T> | undefined, keys: readonly string[] | undefined) =>
+      Object.fromEntries(Object.entries(map ?? {}).filter(([key]) => !keys?.includes(key)));
     return {
       name: server.name,
       ...(server.url !== undefined ? { url: server.url } : {}),
-      values: [...Object.values(server.headers ?? {}), ...Object.values(server.env ?? {}), ...(server.args ?? []), ...(server.command ? [server.command] : [])],
-      envRefs: [...names(advanced.bearer_token_env_var), ...names(advanced.env_http_headers), ...names(advanced.env_vars)]
+      values: [
+        ...Object.values(kept(server.headers, replaced.headers)),
+        ...Object.values(kept(server.env, replaced.env)),
+        ...(replaced.args ? [] : (server.args ?? [])),
+        ...(server.command && !replaced.command ? [server.command] : [])
+      ],
+      envRefs: mcpEnvRefs(kept(server.advanced, replaced.advanced))
     };
   }
 
@@ -508,9 +525,10 @@ export class AgentProfileService {
   }
 
   /**
-   * Imports the picked candidates of a scan (spec §6). The import seam already
-   * produced items for this agent, so no conversion runs; `release()` is called
-   * whatever happens.
+   * Imports the picked candidates of a scan. The import seam already
+   * produced items for this agent, so no conversion runs; what its own
+   * conversion changed comes first in the notes. `release()` is called whatever
+   * happens.
    */
   async createFromImport(
     agent: AgentProfileAgentId,
@@ -531,7 +549,7 @@ export class AgentProfileService {
       }
       return await this.mutate(agent, async (adapter) => {
         const itemIds: string[] = [];
-        const notes: string[] = [];
+        const notes: string[] = [...taken.notes];
         for (const item of taken.items) {
           const result = await adapter.importItem(item, { onConflict });
           itemIds.push(...result.itemIds);
@@ -541,7 +559,7 @@ export class AgentProfileService {
       });
     } finally {
       await taken.release().catch((error) =>
-        this.logger.warn(`agent profile: releasing import ${importId} failed: ${describe(error)}`)
+        this.logger.warn(`agent profile: releasing import ${importId} failed: ${errorText(error)}`)
       );
     }
   }
@@ -579,7 +597,7 @@ export class AgentProfileService {
     return this.mutate(agent, (adapter) => adapter.remove(id, revision));
   }
 
-  /** Codex hooks only (spec §4.6). */
+  /** Codex hooks only. */
   async trust(agent: AgentProfileAgentId, id: string, revision: string): Promise<ProfileMutationResponse> {
     const adapter = this.installedAdapter(agent);
     if (!adapter.trust) {
@@ -608,7 +626,7 @@ export class AgentProfileService {
   }
 
   /**
-   * Copies a copyable item from one agent to another (spec §6). The export
+   * Copies a copyable item from one agent to another. The export
    * runs in the SOURCE's queue and the import in the TARGET's, one after the
    * other — never nested, so two opposite copies cannot deadlock. The response
    * is the target's; converter notes come first. Any skill directory the
@@ -632,12 +650,9 @@ export class AgentProfileService {
     const source = this.installedAdapter(fromAgent);
     this.installedAdapter(toAgent);
 
-    const portable = await this.enqueue(fromAgent, () => source.exportItem(id));
+    const portable = await this.queue.run(fromAgent, () => source.exportItem(id));
     const owned: PortableItem[] = [portable];
     try {
-      if (!PROFILE_COPYABLE_KINDS.includes(portable.kind)) {
-        throw notCopyable(portable.kind);
-      }
       const conversion = await this.converter(portable, fromAgent, toAgent);
       owned.push(conversion.item);
       assertPortableReceivable(toAgent, conversion.item);
@@ -694,14 +709,6 @@ export class AgentProfileService {
     return adapter;
   }
 
-  /** Runs `op` after every earlier op of this agent has settled; a failure does not break the chain. */
-  private enqueue<T>(agent: AgentProfileAgentId, op: () => Promise<T>): Promise<T> {
-    const tail = this.queues.get(agent) ?? Promise.resolve();
-    const result = tail.then(op);
-    this.queues.set(agent, result.then(noop, noop));
-    return result;
-  }
-
   /**
    * One queued write: the adapter call, `afterWrite`, then the fresh snapshot
    * read in the same queue slot (so it shows exactly this write) — which notes
@@ -712,7 +719,7 @@ export class AgentProfileService {
     run: (adapter: ProfileAdapter) => Promise<AdapterMutationResult>
   ): Promise<ProfileMutationResponse> {
     const adapter = this.installedAdapter(agent);
-    return this.enqueue(agent, async () => {
+    return this.queue.run(agent, async () => {
       const before = this.revisions.get(agent)?.revision;
       let result: AdapterMutationResult;
       try {
@@ -741,7 +748,7 @@ export class AgentProfileService {
         this.notifyAfterWrite(agent);
       }
     } catch (error) {
-      this.logger.warn(`agent profile: re-reading ${AGENT_PROFILE_AGENT_LABELS[agent]} after a failed change failed: ${describe(error)}`);
+      this.logger.warn(`agent profile: re-reading ${AGENT_PROFILE_AGENT_LABELS[agent]} after a failed change failed: ${errorText(error)}`);
     }
   }
 
@@ -749,7 +756,7 @@ export class AgentProfileService {
     const hook = this.options.afterWrite;
     if (!hook) return;
     const report = (error: unknown) =>
-      this.logger.warn(`agent profile: the after-write hook for ${AGENT_PROFILE_AGENT_LABELS[agent]} failed: ${describe(error)}`);
+      this.logger.warn(`agent profile: the after-write hook for ${AGENT_PROFILE_AGENT_LABELS[agent]} failed: ${errorText(error)}`);
     try {
       void Promise.resolve(hook(agent)).catch(report);
     } catch (error) {
@@ -818,7 +825,7 @@ export class AgentProfileService {
     }
     for (const dir of dirs) {
       await rm(dir, { recursive: true, force: true }).catch((error) =>
-        this.logger.warn(`agent profile: removing the copy's temp dir ${dir} failed: ${describe(error)}`)
+        this.logger.warn(`agent profile: removing the copy's temp dir ${dir} failed: ${errorText(error)}`)
       );
     }
   }
@@ -861,7 +868,7 @@ export class AgentProfileService {
         closeAll(previous);
       })
       .catch((error) => {
-        this.logger.warn(`agent profile: watching ${AGENT_PROFILE_AGENT_LABELS[agent]}'s files failed: ${describe(error)}`);
+        this.logger.warn(`agent profile: watching ${AGENT_PROFILE_AGENT_LABELS[agent]}'s files failed: ${errorText(error)}`);
         this.disarm(agent);
       })
       .finally(() => {
@@ -931,7 +938,7 @@ export class AgentProfileService {
   private onWatchError(agent: AgentProfileAgentId, error: Error): void {
     if (this.stopped) return;
     this.logger.warn(
-      `agent profile: a watcher on ${AGENT_PROFILE_AGENT_LABELS[agent]}'s files failed (${describe(error)}); it is re-armed on the next read.`
+      `agent profile: a watcher on ${AGENT_PROFILE_AGENT_LABELS[agent]}'s files failed (${errorText(error)}); it is re-armed on the next read.`
     );
     this.disarm(agent);
   }
@@ -944,7 +951,7 @@ export class AgentProfileService {
     try {
       await this.readSnapshot(agent, "watch");
     } catch (error) {
-      this.logger.warn(`agent profile: re-reading ${AGENT_PROFILE_AGENT_LABELS[agent]} after a change failed: ${describe(error)}`);
+      this.logger.warn(`agent profile: re-reading ${AGENT_PROFILE_AGENT_LABELS[agent]} after a change failed: ${errorText(error)}`);
     }
     this.lifecycle.emit("filesChanged", { agent });
   }
@@ -964,7 +971,7 @@ export function publishAgentProfileEvents(
   );
 }
 
-/** The global instruction file each agent loads (spec §3). */
+/** The global instruction file each agent loads. */
 function instructionsPathFor(agent: AgentProfileAgentId, homes: AgentHomes): string {
   switch (agent) {
     case "claude":
@@ -995,7 +1002,7 @@ function compare(a: string, b: string): number {
 
 function assertAgent(agent: string): asserts agent is AgentProfileAgentId {
   if (!isAgentProfileAgentId(agent)) {
-    throw profileErrors.unknownAgent(excerpt(agent));
+    throw profileErrors.unknownAgent(excerpt(agent, 80));
   }
 }
 
@@ -1026,7 +1033,7 @@ function notCopyable(kind: ProfileItemKind): AgentProfileError {
   );
 }
 
-/** The shared per-kind name rules and the agent's MCP transports (spec §4.5). */
+/** The shared per-kind name rules and the agent's MCP transports. */
 function assertDraftValid(agent: AgentProfileAgentId, draft: ProfileItemDraft): void {
   switch (draft.kind) {
     case "mcp":
@@ -1063,7 +1070,7 @@ function assertPortableReceivable(agent: AgentProfileAgentId, item: PortableItem
 
 function assertTransport(agent: AgentProfileAgentId, transport: string): void {
   if (!(MCP_TRANSPORTS[agent] as readonly string[]).includes(transport)) {
-    throw profileErrors.invalidItem(`${AGENT_PROFILE_AGENT_LABELS[agent]} does not support ${excerpt(transport)} MCP servers.`);
+    throw profileErrors.invalidItem(`${AGENT_PROFILE_AGENT_LABELS[agent]} does not support ${excerpt(transport, 80)} MCP servers.`);
   }
 }
 
@@ -1079,16 +1086,6 @@ function closeAll(handles: ProfileWatchHandle[]): void {
       // Already closed.
     }
   }
-}
-
-/** A user-supplied string quoted in a message, bounded. */
-function excerpt(value: string, max = 80): string {
-  return value.length > max ? `${value.slice(0, max)}…` : value;
-}
-
-/** An error for a log line. Adapter errors never carry secret values (the adapter contract). */
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

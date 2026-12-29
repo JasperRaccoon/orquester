@@ -10,6 +10,7 @@ use rt_core::promise::after_microtasks;
 use rt_core::{Error, next_tick};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
 pub(crate) const DEFAULT_HWM: usize = 64 * 1024;
@@ -86,7 +87,6 @@ pub(crate) enum Ev {
     Resume,
     Drain,
     Finish,
-    Prefinish,
     Pipe,
     Unpipe,
     Error,
@@ -438,13 +438,21 @@ impl Core {
         }
         drop(gone);
     }
+    /// A listener that panics breaks the stream: once the others are told it is destroyed, or whoever waits for its end would wait for ever.
     pub fn emit(self: &Rc<Self>, ev: Ev, payload: &Payload) -> bool {
         let now = self.listeners[ev as usize].borrow().clone();
+        let mut panicked = None;
         for l in &now {
             if l.once {
                 self.off(ev, l.id);
             }
-            (l.f)(payload);
+            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| (l.f)(payload))) {
+                panicked.get_or_insert(panic);
+            }
+        }
+        if let Some(panic) = panicked {
+            self.destroy(None);
+            resume_unwind(panic);
         }
         if let (true, Ev::Error, Payload::Error(e)) = (now.is_empty(), ev, payload) {
             uncaught(e);
@@ -542,16 +550,19 @@ impl Core {
             c.check_error(err.as_ref());
             c.set_both(CLOSED);
             next_tick(move || {
-                if let Some(e) = err {
-                    c.emit_error(&e);
-                }
-                if !c.any(HANDLE_CLOSE) {
-                    return c.emit_close();
-                }
-                tokio::task::spawn_local(async move {
-                    after_microtasks(12).await;
+                // 'close' comes whatever a listener of 'error' did.
+                let told = catch_unwind(AssertUnwindSafe(|| err.iter().for_each(|e| c.emit_error(e))));
+                if c.any(HANDLE_CLOSE) {
+                    tokio::task::spawn_local(async move {
+                        after_microtasks(12).await;
+                        c.emit_close();
+                    });
+                } else {
                     c.emit_close();
-                });
+                }
+                if let Err(panic) = told {
+                    resume_unwind(panic);
+                }
             });
         });
         let destroy = self.methods.borrow().destroy.clone();
@@ -1064,20 +1075,9 @@ impl Core {
             self.resume();
         }
     }
-    /// `unpipe(dest)`, or every destination.
-    pub fn unpipe(self: &Rc<Self>, dest: Option<&Rc<Core>>) {
+    /// `unpipe(dest)`.
+    pub fn unpipe(self: &Rc<Self>, dest: &Rc<Core>) {
         let Some(r) = &self.r else { return };
-        if r.pipes.borrow().is_empty() {
-            return;
-        }
-        let Some(dest) = dest else {
-            let all = std::mem::take(&mut *r.pipes.borrow_mut());
-            self.pause();
-            for d in all {
-                d.emit(Ev::Unpipe, &Payload::Pipe(self, &Cell::new(false)));
-            }
-            return;
-        };
         let at = r.pipes.borrow().iter().position(|d| Rc::ptr_eq(d, dest));
         let Some(at) = at else { return };
         r.pipes.borrow_mut().remove(at);
@@ -1348,7 +1348,6 @@ impl Core {
             self.error_or_destroy(err, w.f.has(SYNC));
         } else if Self::need_finish(w) {
             w.f.set(PREFINISHED);
-            self.emit0(Ev::Prefinish);
             // Some streams assume 'finish' comes no sooner than the next tick.
             w.pendingcb.set(w.pendingcb.get() + 1);
             let c = self.clone();
@@ -1368,7 +1367,6 @@ impl Core {
             w.f.clear(SYNC);
         } else {
             w.f.set(FINAL_CALLED | PREFINISHED);
-            self.emit0(Ev::Prefinish);
         }
     }
     fn finish_maybe(self: &Rc<Self>, sync: bool) {
@@ -1428,7 +1426,7 @@ struct Pipe {
 }
 impl Pipe {
     fn unpipe(&self) {
-        self.src.unpipe(Some(&self.dest));
+        self.src.unpipe(&self.dest);
     }
     fn cleanup(self: &Rc<Self>) {
         let had_drain = self.on_drain.borrow().is_some();

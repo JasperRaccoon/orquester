@@ -1,5 +1,5 @@
 /**
- * The host cache of verified tooling archives for boxes (spec §10):
+ * The host cache of verified tooling archives for boxes:
  * `boxToolingArchivePath(appdir, { tool, version, os, arch, libc })`. Only the
  * daemon downloads; a box receives bytes the daemon checked against the
  * release's sha512 integrity. A cached file is hashed again before every use,
@@ -8,13 +8,15 @@
 
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { boxToolingArchivePath, boxToolingCacheDir } from "@orquester/config";
 
+import { abortable } from "../../abortable.ts";
+import { isFile } from "../../path-probes.ts";
 import { sha512Base64, sha512Digests } from "../../plugins/ts-rust/installer.ts";
 import type { ToolTarget } from "../contracts.ts";
 import { type ToolArtifact, ToolingStepError } from "./types.ts";
@@ -58,11 +60,12 @@ export class ToolingArchiveCache {
       pending = this.fill(file, artifact, digests).finally(() => this.inflight.delete(file));
       this.inflight.set(file, pending);
     }
-    return await abortable(pending, signal);
+    // The shared download carries on for others.
+    return await abortable(pending, signal, () => new ToolingStepError("download", "cancelled"));
   }
 
-  /** Delete every cached version of `tool` not in `keep` (all platforms). */
-  async prune(tool: string, keep: ReadonlySet<string>): Promise<void> {
+  /** Delete every cached version of `tool` (all platforms) that `inUse` denies when its turn comes. */
+  async prune(tool: string, inUse: (version: string) => boolean): Promise<void> {
     if (!isSafeToolingSegment(tool)) return;
     const dir = join(boxToolingCacheDir(this.options.baseDir), tool);
     const versions = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
@@ -72,7 +75,7 @@ export class ToolingArchiveCache {
     for (const version of versions) {
       // A download in flight for that version is kept too: a provision is about to use it.
       const downloading = [...this.inflight.keys()].some((file) => resolve(dirname(file)) === resolve(dir, version));
-      if (!keep.has(version) && !downloading) {
+      if (!inUse(version) && !downloading) {
         await rm(join(dir, version), { recursive: true, force: true });
       }
     }
@@ -112,30 +115,4 @@ export class ToolingArchiveCache {
       await rm(partial, { force: true }).catch(() => undefined);
     }
   }
-}
-
-/** `promise`, or a rejection as soon as `signal` aborts (the shared download carries on for others). */
-function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new ToolingStepError("download", "cancelled"));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new ToolingStepError("download", "cancelled"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      }
-    );
-  });
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (info) => info.isFile(),
-    () => false
-  );
 }

@@ -101,8 +101,8 @@ fn format_json(f: &TomlFormat) -> Value {
         "bracketSpacing": f.bracket_spacing, "leadingBom": f.leading_bom, "inlineTableStart": f.inline_table_start,
         "truncateZeroTimeInDates": f.truncate_zero_time_in_dates, "useTabsForIndentation": f.use_tabs_for_indentation,
         "indentWidth": f.indent_width, "minimumDecimals": f.minimum_decimals,
-        "minimumTimeDecimals": f.minimum_time_decimals, "updateOrder": f.update_order,
-        "multilineTable": mode(f.multiline_table), "multilineArray": mode(f.multiline_array),
+        "minimumTimeDecimals": f.minimum_time_decimals, "multilineTable": mode(f.multiline_table),
+        "multilineArray": mode(f.multiline_array),
         "escapeSequenceUpperCase": f.escape_sequence_upper_case,
     })
 }
@@ -114,34 +114,12 @@ pub fn run(call: &Value) -> rt_core::Result<Value> {
         "parse" => Ok(encode_table(&parse_with(text(1), options(&call[2]))?)),
         "stringify" => Ok(json!(stringify_with(&decode(&call[1]), format(&call[2])?)?)),
         "patch" => Ok(json!(patch_with(text(1), &decode(&call[2]), format(&call[3])?)?)),
-        "document" => document(call),
+        "document" => Ok(dump(parse_document(text(1))?.cst())),
         "detect" => Ok(format_json(&TomlFormat::auto_detect(text(1)))),
         other => unreachable!("{other}"),
     }
 }
 
-/// The state after each step, up to the first that fails.
-fn document(call: &Value) -> rt_core::Result<Value> {
-    let state =
-        |doc: &TomlDocument| Ok(json!([doc.to_toml_string(), encode_table(&doc.to_js_object()?), dump(doc.cst())]));
-    let mut doc = TomlDocument::with_options(call[1].as_str().unwrap(), options(&call[2]))?;
-    let mut states = vec![state(&doc)?];
-    for step in call[3].as_array().unwrap() {
-        let result = match step[0].as_str().unwrap() {
-            "patch" => format(&step[2]).and_then(|format| doc.patch_with(&decode(&step[1]), format)),
-            "update" => doc.update(step[1].as_str().unwrap()),
-            _ => doc.overwrite(step[1].as_str().unwrap()),
-        };
-        match result.and_then(|()| state(&doc)) {
-            Ok(state) => states.push(json!({"ok": state})),
-            Err(e) => {
-                states.push(json!({"err": [e.name(), e.message()]}));
-                break;
-            }
-        }
-    }
-    Ok(json!(states))
-}
 fn dump(nodes: &[Node]) -> Value {
     let dump_one = |node: &Node| {
         let Location { start, end } = node.loc();

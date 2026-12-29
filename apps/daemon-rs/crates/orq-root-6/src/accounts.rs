@@ -10,11 +10,14 @@ use orq_providers_1::providers::types::{
     AccountUrlContext, CloneUrls, ConditionalListOptions, ConditionalPage, CreateRepoOpts, GitProvider, GitRemoteError, GitRemoteErrorKind, ParsedRepo, ProviderCreds,
     ProviderIdentity, PullRequestInfo, ReleaseInfo, UrlContext, build_credential_file_line,
 };
-use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, read_text_or_null, write_file_atomic};
+use orq_root_1::shell_quote::sh_quote;
+use orq_root_3::git::err_text;
 use orq_root_3::workflows::git_remote::{
     DEFAULT_CLONE_TIMEOUT_MS, LsRemoteResult, clone_args, clone_ref_problem, is_full_sha, is_missing_remote_ref, may_be_abbreviated_sha, parse_ls_remote,
     parse_remote_url, redact_url_userinfo, remote_url_problem, resolve_abbreviated_sha,
 };
+use orq_root_5::account_error::AccountError;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions, sync};
 use rt::json::{self, Value};
 use rt::process::{self, ExecFileOptions, ExecOutput};
@@ -23,9 +26,6 @@ use rt::url::Url;
 use rt::{Env, Error, LocalBoxFuture, Result, path, str16};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
-
-/// Re-exported so importers keep working after the class moved to its own module.
-pub use orq_root_5::account_error::AccountError;
 
 /// What [`AccountsExec`] runs a command with.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -126,6 +126,9 @@ pub struct LsRemoteOptions {
 /// Default ceiling on one `git ls-remote`.
 const LS_REMOTE_TIMEOUT_MS: i64 = 30_000;
 
+/// A remote advertising every PR ref runs to megabytes; never truncate the list.
+const GIT_MAX_BUFFER: usize = 64 * 1024 * 1024;
+
 /// `promisify(execFile)(file, args, options)`.
 async fn run(file: &str, args: &[impl AsRef<str>], options: AccountsExecOptions) -> Result<ExecOutput> {
     let AccountsExecOptions { cwd, env, timeout, max_buffer } = options;
@@ -147,7 +150,7 @@ fn remote_git_error(what: &str, error: &Error, timeout_ms: i64) -> GitRemoteErro
     if timed_out(error) {
         return GitRemoteError::new(504, format!("{what} timed out after {} s.", rounded_seconds(timeout_ms)), GitRemoteErrorKind::Timeout);
     }
-    let detail = redact_url_userinfo(&err_text(error));
+    let detail = redact_url_userinfo(&err_text(error, 200));
     if rt::re!(
         r"Authentication failed|Permission denied|could not read (Username|Password)|terminal prompts disabled|HTTP (401|403)|Invalid username or password",
         "i"
@@ -168,6 +171,12 @@ const PROVIDER_IDS: [GitProviderId; 3] = [GitProviderId::Github, GitProviderId::
 /// `value || undefined`.
 fn truthy(value: &Option<String>) -> Option<&str> {
     json::non_empty(value.as_deref())
+}
+
+type JsonMap = json::Map<String, Value>;
+/// The object at `key`.
+fn record<'m>(map: &'m mut JsonMap, key: &str) -> Option<&'m mut JsonMap> {
+    map.get_mut(key)?.as_object_mut()
 }
 
 fn provider_of(account: &Account) -> Result<&'static dyn GitProvider> {
@@ -223,11 +232,6 @@ fn ssh_host_from_repos(repos: &[RepoSummary]) -> Option<String> {
     let url = Url::parse(ssh).ok()?;
     let port = if url.port().is_empty() { String::new() } else { format!(":{}", url.port()) };
     Some(format!("{}{port}", url.hostname()))
-}
-
-/// Single-quote a value for a `source`-able env file (`'` → `'\''`).
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
 }
 
 /// The base URL is stored without them, but an older record may have some.
@@ -547,14 +551,14 @@ impl AccountsService {
         if let (GitProviderId::BitbucketServer, Some(base_url)) = (new.provider, &new.base_url) {
             match probe_server(base_url, ca).await {
                 // ed25519 needs Server ≥ 6.6: older instances only accept RSA.
-                Ok(props) if !server_version_supports_ed25519(&props.version) => key_type = &["-t", "rsa", "-b", "4096"],
+                Ok(version) if !server_version_supports_ed25519(&version) => key_type = &["-t", "rsa", "-b", "4096"],
                 Ok(_) => {}
                 Err(error) => {
                     clean_up_key(&key_path, ca).await;
                     if error.is::<AccountError>() {
                         return Err(error);
                     }
-                    return Err(AccountError::new(502, format!("Could not reach the Bitbucket Server instance: {}", err_text(&error))).into());
+                    return Err(AccountError::new(502, format!("Could not reach the Bitbucket Server instance: {}", err_text(&error, 200))).into());
                 }
             }
         }
@@ -564,7 +568,7 @@ impl AccountsService {
         let keygen_args = [key_type, &["-f", &key_path, "-N", "", "-C", &title]].concat();
         if let Err(error) = run("ssh-keygen", &keygen_args, AccountsExecOptions::default()).await {
             clean_up_key(&key_path, ca).await;
-            return Err(AccountError::new(500, format!("Could not generate an SSH key: {}", err_text(&error))).into());
+            return Err(AccountError::new(500, format!("Could not generate an SSH key: {}", err_text(&error, 200))).into());
         }
 
         match self.connect(&id, &key_path, ca, &title, new).await {
@@ -575,7 +579,7 @@ impl AccountsService {
                 if error.is::<AccountError>() {
                     return Err(error);
                 }
-                Err(AccountError::new(502, format!("Could not connect the account: {}", err_text(&error))).into())
+                Err(AccountError::new(502, format!("Could not connect the account: {}", err_text(&error, 200))).into())
             }
         }
     }
@@ -638,7 +642,7 @@ impl AccountsService {
         self.write(&config).await?;
         // CLI auth is global (not workspace-scoped), so wire it as soon as the account is connected; the include file's HTTPS creds follow on
         // bind.
-        self.sync_cli_auth(&account).await?;
+        self.sync_cli_auth(&account).await;
 
         Ok(self.to_summary(&account))
     }
@@ -673,6 +677,22 @@ impl AccountsService {
         remove_file(&self.key_file(&account, "ca.pem")).await;
         let mut config = self.read().await?;
         config.accounts.retain(|account| account.id != id);
+        if account.provider == StoredProviderId::Github
+            && let Some(token) = truthy(&account.token)
+            && !config.accounts.iter().any(|other| other.token.as_deref() == Some(token))
+        {
+            match self.forget_gh_token(token).await {
+                Ok(true) => {
+                    // gh is left without a github.com login: the newest other account that has one to give takes over.
+                    let mut accounts = config.accounts.iter().rev();
+                    if let Some(next) = accounts.find(|other| other.provider == StoredProviderId::Github && truthy(&other.token).is_some()) {
+                        self.sync_cli_auth(next).await;
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => rt::console::warn(&format!("Could not remove the gh login of git account {id}: {}", err_text(&error, 200))),
+            }
+        }
         self.write(&config).await
     }
     /// Probe auth: `ssh -T` against the account's provider with this account's key.
@@ -739,7 +759,8 @@ impl AccountsService {
         // Newly-authorized: refresh the per-account include file (adds the HTTPS credential helper for all its bound workspaces at once) and
         // CLI auth.
         self.write_include_file(&stored).await?;
-        self.sync_cli_auth(&stored).await
+        self.sync_cli_auth(&stored).await;
+        Ok(())
     }
     /// Route-friendly 400 precondition for the REST-backed endpoints.
     fn assert_token(&self, account: &Account) -> Result<()> {
@@ -876,7 +897,7 @@ impl AccountsService {
     /// credential store (plus its CA bundle on DC). With no account (`None`, a public repo) every configured credential helper is reset, so
     /// nothing ambient answers for it; an anonymous SSH read is refused by its callers (it would offer this host's own keys and agent).
     /// `no_prompt` sets `GIT_TERMINAL_PROMPT=0`: an unattended git must fail, never wait on a prompt.
-    async fn remote_transport(&self, account: Option<&Account>, url: &str, opts: RemoteTransportOptions) -> RemoteTransport {
+    async fn remote_transport(&self, account: Option<&Account>, url: &str, opts: RemoteTransportOptions) -> Result<RemoteTransport> {
         let mut config_args = vec![];
         let mut env = self.pinned_env();
         if opts.no_prompt {
@@ -886,6 +907,9 @@ impl AccountsService {
         let mut config = |pair: String| config_args.extend(["-c".to_owned(), pair]);
         match account {
             Some(account) if is_http_url(url) => {
+                if let Some(token) = truthy(&account.token) {
+                    self.write_credentials(account, token).await?;
+                }
                 config(format!("credential.helper=store --file={}", self.credentials_path(account)));
                 if let Some(ca_cert_path) = truthy(&account.ca_cert_path) {
                     config(format!("http.sslCAInfo={ca_cert_path}"));
@@ -898,7 +922,7 @@ impl AccountsService {
             }
             None => {}
         }
-        RemoteTransport { config_args, env }
+        Ok(RemoteTransport { config_args, env })
     }
     /// Clone a repo into a project dir, optionally at a ref (see [`CloneOptions`]), over the account's transport. `cwd` is the workspace dir,
     /// `dest_name` the new project subdir. A clone whose checkout fails is removed again, so a failed ref never leaves a half-made project
@@ -912,14 +936,14 @@ impl AccountsService {
         let timeout_ms = opts.timeout_ms.or(opts.unattended.then_some(DEFAULT_CLONE_TIMEOUT_MS));
         let deadline = timeout_ms.map(|timeout_ms| now_ms() + timeout_ms);
         let transport = RemoteTransportOptions { no_prompt: opts.unattended || opts.no_prompt, ..Default::default() };
-        let RemoteTransport { config_args, env } = self.remote_transport(Some(&account), url, transport).await;
+        let RemoteTransport { config_args, env } = self.remote_transport(Some(&account), url, transport).await?;
         let dest = path::join(&[cwd, dest_name]);
         let git = |args: Vec<String>, at: &str| {
             let options = AccountsExecOptions {
                 cwd: Some(at.to_owned()),
                 env: Some(env.clone()),
                 timeout: deadline.map(|deadline| (deadline - now_ms()).max(1_000)),
-                max_buffer: None,
+                max_buffer: Some(GIT_MAX_BUFFER),
             };
             (self.exec)("git".to_owned(), [config_args.clone(), args].concat(), options)
         };
@@ -930,7 +954,7 @@ impl AccountsService {
                 let message = format!("Could not clone the repository: timed out after {} s.", rounded_seconds(timeout_ms.unwrap_or(0)));
                 return GitRemoteError::new(504, message, GitRemoteErrorKind::Timeout).into();
             }
-            let detail = redact_url_userinfo(&err_text(error));
+            let detail = redact_url_userinfo(&err_text(error, 200));
             // The whole stderr: `err_text` keeps 200 characters, which can cut the line that matters.
             if is_ssh_key_refusal(text_prop(error, "stderr")) {
                 let message = format!("Could not clone the repository over SSH: the key was refused. {detail}");
@@ -948,7 +972,7 @@ impl AccountsService {
         // as a commit.
         let mut commit = r#ref.filter(|r#ref| is_full_sha(r#ref));
         if let Err(error) = git(clone_args(url, dest_name, r#ref.filter(|_| commit.is_none())), cwd).await {
-            let abbreviated = r#ref.filter(|r#ref| may_be_abbreviated_sha(r#ref) && !timed_out(&error) && is_missing_remote_ref(&err_text(&error)));
+            let abbreviated = r#ref.filter(|r#ref| may_be_abbreviated_sha(r#ref) && !timed_out(&error) && is_missing_remote_ref(&err_text(&error, 200)));
             if abbreviated.is_none() {
                 return Err(clone_failure(&error));
             }
@@ -983,7 +1007,7 @@ impl AccountsService {
         if timed_out(&error) {
             return Err(clone_failure(&error));
         }
-        let message = format!("Cloned, but could not check out {commit}: {}", redact_url_userinfo(&err_text(&error)));
+        let message = format!("Cloned, but could not check out {commit}: {}", redact_url_userinfo(&err_text(&error, 200)));
         Err(AccountError::new(400, message).into())
     }
     /// `git ls-remote` over the account's clone transport (plus SSH BatchMode); `account_id: None` reads a public repo anonymously. Returns the
@@ -1004,7 +1028,7 @@ impl AccountsService {
             return Err(GitRemoteError::new(400, message, GitRemoteErrorKind::Unsupported).into());
         }
         let transport = RemoteTransportOptions { batch_ssh: true, no_prompt: true };
-        let RemoteTransport { config_args, env } = self.remote_transport(account.as_ref(), trimmed, transport).await;
+        let RemoteTransport { config_args, env } = self.remote_transport(account.as_ref(), trimmed, transport).await?;
         let timeout_ms = opts.timeout_ms.unwrap_or(LS_REMOTE_TIMEOUT_MS);
         let command: &[&str] = if opts.default_branch == Some(false) {
             &["ls-remote", "--heads", "--tags", "--", trimmed]
@@ -1016,8 +1040,7 @@ impl AccountsService {
             cwd: Some(self.home.clone()),
             env: Some(env),
             timeout: Some(timeout_ms),
-            // A remote advertising every PR ref runs to megabytes; never truncate the list.
-            max_buffer: Some(64 * 1024 * 1024),
+            max_buffer: Some(GIT_MAX_BUFFER),
         };
         match (self.exec)("git".to_owned(), args, options).await {
             Ok(listed) => Ok(parse_ls_remote(&listed.stdout)),
@@ -1112,6 +1135,16 @@ impl AccountsService {
     fn cli_env_path(&self, account: &Account) -> String {
         self.key_file(account, "env")
     }
+    /// Bring the HTTPS credential store in line with the account's `token`: git erases the line of a credential a server refused, and an
+    /// account bound to no workspace has no store until its first use.
+    async fn write_credentials(&self, account: &Account, token: &str) -> Result<()> {
+        let path = self.credentials_path(account);
+        let line = build_credential_file_line(&provider_of(account)?.credential_spec(&self.url_ctx(account))?, token);
+        if fs::read_file_to_string(&path).await.is_ok_and(|stored| stored == line) {
+            return Ok(());
+        }
+        write_file_atomic(&path, &line, 0o600, false, WriteFileAtomicOptions::default()).await
+    }
     /// Write/refresh the per-account include file: identity + sshCommand, and, when a token is present, HTTPS credentials. This file is pulled
     /// into every repo under a bound workspace via the `includeIf` rule, so everything set here applies to that workspace's
     /// terminals/agents and ONLY them.
@@ -1133,7 +1166,7 @@ impl AccountsService {
         let credential_key = format!("credential.https://{}.helper", spec.host);
         match truthy(&account.token) {
             Some(token) => {
-                write_private_file(&creds_path, &build_credential_file_line(&spec, token)).await?;
+                self.write_credentials(account, token).await?;
                 set(&credential_key, &format!("store --file={creds_path}")).await?;
             }
             None => {
@@ -1152,24 +1185,38 @@ impl AccountsService {
     ///
     /// GitHub: `<HOME>/.config/gh/hosts.yml` (0600, under the pinned HOME) so the `gh` CLI is authenticated as this account. `gh` itself must
     /// be installed on the host; when absent this file simply sits unused. hosts.yml is keyed by host, so with multiple accounts the
-    /// most-recently-synced wins.
+    /// most-recently-synced wins; other hosts' logins and gh's own `users` list are kept.
     ///
     /// Bitbucket (both variants): no `gh` equivalent exists, so write a 0600 `<keys>/<id>.env` helper file agents can `source` on demand; it
     /// is never injected into session env.
     ///
-    /// No-op without a token.
-    async fn sync_cli_auth(&self, account: &Account) -> Result<()> {
+    /// No-op without a token. Best-effort: git and the account work without it, so a file that cannot be written is only logged.
+    async fn sync_cli_auth(&self, account: &Account) {
+        if let Err(error) = self.write_cli_auth(account).await {
+            rt::console::warn(&format!("Could not write the CLI login of git account {}: {}", account.id, err_text(&error, 200)));
+        }
+    }
+    async fn write_cli_auth(&self, account: &Account) -> Result<()> {
         let Some(token) = truthy(&account.token) else { return Ok(()) };
         if account.provider == StoredProviderId::Github {
-            let gh_dir = path::join(&[&self.home, ".config", "gh"]);
-            fs::mkdir(&gh_dir, MkdirOptions::RECURSIVE).await?;
-            let hosts = format!("github.com:\n    oauth_token: {token}\n    user: {}\n    git_protocol: ssh\n", account.login);
-            return write_private_file(&path::join(&[&gh_dir, "hosts.yml"]), &hosts).await;
+            let mut hosts = self.read_gh_hosts().await?;
+            let mut entry = record(&mut hosts, "github.com").cloned().unwrap_or_default();
+            entry.entry("git_protocol").or_insert_with(|| "ssh".into());
+            entry.insert("oauth_token".to_owned(), token.into());
+            entry.insert("user".to_owned(), account.login.clone().into());
+            if let Some(users) = record(&mut entry, "users") {
+                let mut user = record(users, &account.login).cloned().unwrap_or_default();
+                user.insert("oauth_token".to_owned(), token.into());
+                users.insert(account.login.clone(), user.into());
+            }
+            hosts.insert("github.com".to_owned(), entry.into());
+            return self.write_gh_hosts(hosts).await;
         }
 
         let cloud = account.provider == StoredProviderId::BitbucketCloud;
         let base_url = if cloud { "https://api.bitbucket.org/2.0" } else { account.base_url.as_deref().unwrap_or("") };
         let user = if cloud { account.email.as_deref().unwrap_or("") } else { &account.login };
+        // Quoted, because a shell sources this file.
         let body = [
             ("PROVIDER", account.provider.as_str()),
             ("BASE_URL", base_url),
@@ -1177,10 +1224,59 @@ impl AccountsService {
             ("TOKEN", token),
             ("AUTH", if cloud { "basic" } else { "bearer" }),
         ]
-        .map(|(name, value)| format!("BITBUCKET_{name}={}\n", shell_quote(value)))
+        .map(|(name, value)| format!("BITBUCKET_{name}={}\n", sh_quote(value)))
         .concat();
         self.ensure_keys_dir().await;
         write_private_file(&self.cli_env_path(account), &body).await
+    }
+    fn gh_hosts_path(&self) -> String {
+        path::join(&[&self.home, ".config", "gh", "hosts.yml"])
+    }
+    /// gh's logins by host. A file that is not one is an error (without its text: it holds tokens), never overwritten.
+    async fn read_gh_hosts(&self) -> Result<JsonMap> {
+        let Some(raw) = read_text_or_null(&self.gh_hosts_path()).await? else { return Ok(JsonMap::new()) };
+        match yaml_js::parse(&raw, &yaml_js::Options { log_level: yaml_js::LogLevel::Error, ..Default::default() }).map(|hosts| hosts.to_json()) {
+            Ok(Value::Object(hosts)) => Ok(hosts),
+            Ok(Value::Null) => Ok(JsonMap::new()),
+            _ => Err(Error::new("gh's hosts.yml is unreadable; refusing to overwrite it.")),
+        }
+    }
+    async fn write_gh_hosts(&self, hosts: JsonMap) -> Result<()> {
+        let text = yaml_js::stringify(Value::Object(hosts), &yaml_js::Options { indent: 4, line_width: 0, ..Default::default() })?;
+        write_file_atomic(&self.gh_hosts_path(), &text, 0o600, false, WriteFileAtomicOptions::default()).await
+    }
+    /// Take `token` out of gh's hosts.yml; another login gh knows for github.com becomes the active one. True when none is left.
+    async fn forget_gh_token(&self, token: &str) -> Result<bool> {
+        let mut hosts = self.read_gh_hosts().await?;
+        let Some(entry) = record(&mut hosts, "github.com") else { return Ok(false) };
+        let active = entry.get("oauth_token").and_then(Value::as_str) == Some(token);
+        let mut next = None;
+        let mut forgotten = false;
+        if let Some(users) = record(entry, "users") {
+            let known = users.len();
+            users.retain(|_, user| user.get("oauth_token").and_then(Value::as_str) != Some(token));
+            forgotten = users.len() < known;
+            next = users.iter().next().map(|(login, user)| (login.clone(), user.get("oauth_token").cloned()));
+        }
+        if !active && !forgotten {
+            return Ok(false);
+        }
+        match next {
+            _ if !active => {}
+            Some((login, token)) => {
+                entry.insert("user".to_owned(), login.into());
+                match token {
+                    Some(token) => entry.insert("oauth_token".to_owned(), token),
+                    None => entry.shift_remove("oauth_token"),
+                };
+            }
+            None => {
+                hosts.shift_remove("github.com");
+            }
+        }
+        let signed_out = !hosts.contains_key("github.com");
+        self.write_gh_hosts(hosts).await?;
+        Ok(signed_out)
     }
     /// git's `includeIf` condition for a workspace dir: case-insensitive `gitdir/i` on macOS/Windows (case-insensitive filesystems),
     /// case-sensitive `gitdir:` on Linux. Trailing slash = the dir and everything under it. `real` must already be realpath-resolved (git
@@ -1194,7 +1290,7 @@ impl AccountsService {
     pub async fn bind_workspace(&self, account_id: &str, workspace_dir: &str) -> Result<()> {
         let account = self.require_account(account_id).await?;
         let include_path = self.write_include_file(&account).await?;
-        self.sync_cli_auth(&account).await?;
+        self.sync_cli_auth(&account).await;
         let real = fs::realpath(workspace_dir).await?;
         self.git(&["config", "--global", &format!("includeIf.{}.path", self.gitdir_condition(&real)), &include_path]).await
     }
@@ -1240,13 +1336,6 @@ impl AccountsService {
 /// A failed exec's whole `stdout` or `stderr`, "" when it has none.
 fn text_prop<'e>(error: &'e Error, name: &str) -> &'e str {
     error.prop(name).and_then(Value::as_str).unwrap_or("")
-}
-
-fn err_text(error: &Error) -> String {
-    match text_prop(error, "stderr") {
-        "" => error.message().to_owned(),
-        stderr => str16::slice(stderr, 0, 200).into_owned(),
-    }
 }
 
 #[cfg(test)]

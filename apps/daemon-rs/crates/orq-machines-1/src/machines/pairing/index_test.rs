@@ -137,7 +137,6 @@ fn target() -> MachineTarget {
     MachineTarget {
         machine_id: "ts:nJasper".into(),
         name: "jasper".into(),
-        hostname: Some("jasper".into()),
         dns_name: None,
         tailnet_ips: vec![ADDRESS.into()],
         os: MachineOs::Linux,
@@ -152,7 +151,6 @@ fn mini_pc() -> MachineTarget {
     MachineTarget {
         machine_id: "ts:nMiniPc".into(),
         name: "minipc".into(),
-        hostname: Some("minipc-desktop-11fqvre".into()),
         os: MachineOs::Windows,
         ssh: logged_in_as("user"),
         ..target()
@@ -258,7 +256,6 @@ fn setup(machine: FakeMachine, serving: bool) -> Setup {
         ssh_binary: None,
         run: Some(Rc::new(move |file, args, options| Box::pin(fake_ssh(machine.clone(), ran.clone(), file, args, options)))),
         temp_dir: Some(temp),
-        now: Some(Rc::new(|| date::parse_ms("2026-11-22T12:00:00.000Z").unwrap())),
         logger: silent(),
     });
     Setup { pairing, calls, byo, events, dir }
@@ -415,6 +412,40 @@ async fn a_windows_machine_is_paired_by_powershell() {
     assert!(probe.problems.is_empty(), "{:?}", probe.problems);
 }
 
+/// a ~/.ssh/config user Orquester wouldn't accept typed is still the one the problems name
+#[rt::test]
+async fn a_config_user_not_accepted_typed_is_named_in_problems() {
+    for user in ["CORP\\bob", "John Doe"] {
+        let aliases = HashMap::from([("minipc", format!("host minipc\nuser {user}\nhostname {ADDRESS}\nport 22\n"))]);
+        let run_with = |bootstrap| {
+            let t = setup(FakeMachine { known: Known::Same, windows: true, aliases: aliases.clone(), bootstrap, ..Default::default() }, false);
+            t.dir.write("home/.ssh/config", "Host minipc\n");
+            t
+        };
+        let nobody = || MachineTarget { ssh: Default::default(), ..mini_pc() };
+        let t = run_with(ran(0, "orq-probe: autologon=off\r\n"));
+        assert!(is_pairing(&t.pair(nobody(), Default::default()).await));
+        let probe = t.pairing.last_probe("ts:nMiniPc").unwrap();
+        let fix = probe.problems[0].fix.as_ref().unwrap();
+        assert!(fix.starts_with(&format!("Turn on automatic sign-in for {user} on minipc")), "{fix}");
+
+        // A command to paste leaves such a user to ~/.ssh/config: a shell would drop its backslash or split it.
+        let refused = run_with(ran(255, "Permission denied (publickey).\r\n"));
+        let fix = problem(refused.pair(nobody(), Default::default()).await).fix.unwrap();
+        assert!(re!(r"`ssh-copy-id -i \S+ minipc`").test(&fix), "{fix}");
+    }
+}
+
+/// the commands to run on a Linux machine quote a domain account
+#[rt::test]
+async fn commands_to_run_on_a_linux_machine_quote_a_domain_account() {
+    let bootstrap = ran(0, "orq-probe: linger=off\norq-probe: kvm=missing:kvm\n");
+    let t = setup(FakeMachine { known: Known::Same, config_user: "CORP\\bob", bootstrap, ..Default::default() }, false);
+    assert!(is_pairing(&t.pair(MachineTarget { ssh: Default::default(), ..target() }, Default::default()).await));
+    let fixes: Vec<_> = t.pairing.last_probe("ts:nJasper").unwrap().problems.into_iter().filter_map(|problem| problem.fix).collect();
+    assert_eq!(fixes, [r"On jasper: sudo loginctl enable-linger 'CORP\bob'", r"On jasper: sudo usermod -aG kvm 'CORP\bob', then restart jasper."]);
+}
+
 /// Windows gaps are named with their fixes, and a non-administrator is refused naming the account
 #[rt::test]
 async fn windows_gaps_are_named_and_a_non_administrator_is_refused() {
@@ -428,7 +459,7 @@ async fn windows_gaps_are_named_and_a_non_administrator_is_refused() {
         [MachineProblemCode::WhpxOff, MachineProblemCode::NoDesktopSession]
     );
     assert!(problems[0].fix.as_ref().unwrap().contains("Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform"));
-    assert!(re!(r"Autologon.*DefaultUserName=user", "s").test(problems[1].fix.as_ref().unwrap()));
+    assert!(re!(r"Autologon.*DefaultUserName=user under HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\.", "s").test(problems[1].fix.as_ref().unwrap()));
     let text = rt::json::stringify(&problems);
     assert!(!re!(r"password=|DefaultPassword", "i").test(&text), "no fix asks to store a password in the registry");
 

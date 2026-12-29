@@ -1,4 +1,4 @@
-// Desktop WebSockets (spec §7.2), following the `/ws-devtools` proxy pattern:
+// Desktop WebSockets, following the `/ws-devtools` proxy pattern:
 // a child context under the root @fastify/websocket, `?token=` checked after the
 // upgrade (close 1008), a bounded pre-open queue and high-water-mark backpressure.
 //
@@ -6,7 +6,7 @@
 //   are RFB bytes both ways; client text frames are a control side channel
 //   (`{type:"ping",t}` → `{type:"pong",t}`), never forwarded to the VNC socket.
 // - `/ws-desktop-audio/:id`: the desktop's Opus stream from the audio hub.
-// - `/ws-desktop-voxl/:id` (spec 2026-11-10 §5, R4.4): a `voxl` desktop's voxl `/ws`, frames 1:1
+// - `/ws-desktop-voxl/:id`: a `voxl` desktop's voxl `/ws`, frames 1:1
 //   (type and boundaries kept) both ways. The daemon dials voxl itself on 127.0.0.1 (a VM's through
 //   the box link's `tcp` channel) with its password as a Bearer token, a loopback Host and no Origin;
 //   the browser never sees voxl or its password. A viewer's `sz,w,h` is clamped to the desktop size
@@ -17,8 +17,10 @@
 import { type Socket, createConnection } from "node:net";
 import type { Duplex } from "node:stream";
 import type { FastifyInstance } from "fastify";
-import { WebSocket } from "ws";
+import { type RawData, WebSocket } from "ws";
 import type { DesktopAudioStateMessage } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
+import { toBuffer, tokenOf } from "../ws-data.ts";
 import { desktopAudioState, type DesktopAudioHub, type DesktopAudioSink, type DesktopAudioSpawn } from "./audio.ts";
 import { filterVoxlClientText } from "./voxl.ts";
 import type { VoxlLease } from "./voxl-streams.ts";
@@ -51,20 +53,9 @@ const PENDING_MAX_BYTES = 8 * 1024 * 1024;
 const PENDING_MAX_MSGS = 512;
 const NOT_RUNNING = "desktop not running";
 
-type RawData = Buffer | ArrayBuffer | Buffer[];
-
-function toBuffer(data: RawData): Buffer {
-  if (Buffer.isBuffer(data)) return data;
-  if (Array.isArray(data)) return Buffer.concat(data);
-  return Buffer.from(data);
-}
-
 function parseControl(data: RawData): Record<string, unknown> | null {
   try {
-    const value: unknown = JSON.parse(toBuffer(data).toString("utf8"));
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
+    return asRecord(JSON.parse(toBuffer(data).toString("utf8")));
   } catch {
     return null;
   }
@@ -89,12 +80,7 @@ function relayCloseCode(code: number): number {
   return 1011;
 }
 
-function tokenOf(query: unknown): string | undefined {
-  const token = (query as { token?: unknown } | undefined)?.token;
-  return typeof token === "string" ? token : undefined;
-}
-
-/** Register both desktop WebSocket routes on a child context (root @fastify/websocket already registered). */
+/** Register the desktop WebSocket routes on a child context (root @fastify/websocket already registered). */
 export async function registerDesktopWsRoutes(app: FastifyInstance, deps: DesktopWsDeps): Promise<void> {
   void app.register(async (instance) => {
     instance.get<{ Params: { id: string } }>("/ws-desktop/:id", { websocket: true }, (socket, request) => {
@@ -138,7 +124,7 @@ export async function registerDesktopWsRoutes(app: FastifyInstance, deps: Deskto
         if (closed) return;
         if (!isBinary) {
           // Control side channel. The pong is queued behind any RFB bytes already
-          // sent, so its round trip includes the video backlog (spec §11.2).
+          // sent, so its round trip includes the video backlog.
           const message = parseControl(data);
           if (message?.type === "ping" && typeof message.t === "number" && Number.isFinite(message.t)) {
             try { socket.send(JSON.stringify({ type: "pong", t: message.t })); } catch { /* closing */ }
@@ -165,7 +151,6 @@ export async function registerDesktopWsRoutes(app: FastifyInstance, deps: Deskto
         closeBoth(1011, NOT_RUNNING);
         return;
       }
-      if (closed) return;
       const onOpen = () => {
         if (closed) return;
         upstreamOpen = true;

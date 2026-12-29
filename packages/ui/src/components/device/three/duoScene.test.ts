@@ -12,12 +12,7 @@ import {
   Vector3,
 } from "three";
 import { createDuoScene, duoDisplayKey } from "./duoScene.ts";
-
-const closeTo = (actual: number | undefined, expected: number, digits = 2) =>
-  assert.ok(
-    actual !== undefined && Math.abs(actual - expected) < 10 ** -digits / 2,
-    `expected ${actual} to be close to ${expected}`,
-  );
+import { closeTo } from "./foldRig.testing.ts";
 
 function fixture() {
   const asset = new Group();
@@ -76,6 +71,19 @@ it("maps active display input through hardware mounting and blocks rear, inactiv
     null,
   );
   assert.equal(scene.screenPoint(x, y, camera, screen, "old"), null);
+  assert.notEqual(scene.screenPoint(x, y, camera, screen, key), null);
+  for (const angle of [180, 100]) {
+    scene.setAngle(angle);
+    // The overlay's projection and the touch mapping are each other's inverse, on both leaves.
+    for (const [rawX, rawY] of [[0.75, 0.75], [0.3, 0.2]] as const) {
+      const seen = scene.viewPoint(3, rawX, rawY, camera);
+      const back = seen && scene.screenPoint(seen.x, seen.y, camera, screen, key);
+      closeTo(back?.x, rawX);
+      closeTo(back?.y, rawY);
+    }
+    assert.equal(scene.viewPoint(1, 0.5, 0.5, camera), null, "the cover faces away");
+  }
+  scene.setAngle(180);
   assert.notEqual(scene.screenPoint(x, y, camera, screen, key), null);
   assert.ok((scene.screenPoint(x, 1.1, camera, screen, key, true)?.x ?? -Infinity) > 1);
   scene.dispose();

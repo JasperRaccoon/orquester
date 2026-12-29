@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/session-tools/index.ts
 //!
-//! Session tools, the host's half (design `2026-10-14-agent-visuals-and-session-tools-design.md` §1; unified MCP design 2026-10-15
-//! §9.4, §12.1, §14.1).
+//! Session tools, the host's
+//! half.
 //!
 //! One [`SessionToolsHost`] per host process, handed to every adapter as `AdapterContext.session_tools`. It advertises a PER-THREAD
 //! list: at every provider-session start the adapter asks [`SessionToolsHost::prepare`] (or [`issue_session_tools_grant`]), which
@@ -18,12 +18,12 @@
 //! with a FALLBACK keyed by (agent, account home, project): the thread's own last manifest for that key, else that key's last
 //! manifest of another thread, logged and surfaced on the thread as a warning (`on_warning`), never another home's denials (Codex
 //! refuses a thread whose config names a server it does not have). With neither, the denials are UNKNOWN and the session never
-//! launches without them (§12.1): the launch waits, bounded by [`DENIALS_WAIT_MS`] from its start, for a manifest (one the daemon
+//! launches without them: the launch waits, bounded by [`DENIALS_WAIT_MS`] from its start, for a manifest (one the daemon
 //! pushes for the thread through `apply_manifest`, which it sends to a thread it refused once its read succeeds, or one another
 //! launch of the same key reads) and otherwise fails with the retryable [`SessionToolsDenialsUnknownError`] (a "turn start failed"
 //! row; the next message retries).
 //!
-//! Per provider (§1.2):
+//! Per provider:
 //! - Claude: an in-process SDK server bound to the thread at launch (`adapters/claude/session_tools.rs`) → [`SessionToolsHost::call`].
 //! - Codex, Grok, OpenCode: [`SessionToolsHost::issue`] a credential per provider session; the provider reaches the loopback endpoint
 //!   (`endpoint.rs`) with it, and the adapter revokes it when the session ends.
@@ -115,7 +115,7 @@ pub struct PreparedSessionTools {
     pub names: IndexSet<String>,
     /// The "Orquester" instruction block; "" for none.
     pub instructions: String,
-    /// MCP server names to deny in this chat (§12.1), as its CLI's config names them.
+    /// MCP server names to deny in this chat, as its CLI's config names them.
     pub deny: Vec<String>,
     /// Equal for equal lists, instructions and denials: a session restarts only when it moved.
     pub key: String,
@@ -175,7 +175,7 @@ impl SessionToolsGrant {
 pub struct SessionToolsLaunchResult {
     /// Absent when no credential could be issued (the session runs without Orquester's tools).
     pub grant: Option<SessionToolsGrant>,
-    /// The thread's list and denials, present even without a grant (§12.1 never fails open).
+    /// The thread's list and denials, present even without a grant (it never fails open).
     pub prepared: Option<Rc<PreparedSessionTools>>,
     /// The inert endpoint for shadows, when the endpoint is up (Grok falls back to an unreachable one).
     pub denied_url: Option<String>,
@@ -343,11 +343,6 @@ pub struct SessionToolsDenialsUnknownError;
 
 impl SessionToolsDenialsUnknownError {
     pub const CODE: &'static str = "SESSION_TOOLS_DENIALS_UNKNOWN";
-
-    /// `error.retryable`: always.
-    pub const fn retryable(&self) -> bool {
-        true
-    }
 }
 
 impl ErrorClass for SessionToolsDenialsUnknownError {
@@ -359,9 +354,6 @@ impl ErrorClass for SessionToolsDenialsUnknownError {
     }
     fn code(&self) -> Option<String> {
         Some(Self::CODE.to_owned())
-    }
-    fn props(&self) -> Map<String, Value> {
-        Map::from_iter([("retryable".to_owned(), Value::Bool(true))])
     }
 }
 
@@ -625,6 +617,11 @@ impl Host {
         Rc::new(prepared)
     }
 
+    fn remember_last(&self, thread_id: &str, launch_key: &str, prepared: &Rc<PreparedSessionTools>) {
+        set(&self.last_by_launch, launch_key, prepared.clone());
+        set(&self.last_by_thread, thread_id, (launch_key.to_owned(), prepared.clone()));
+    }
+
     /// The daemon could not be asked: the denials last known for this launch key (the thread's own last manifest for it, else another
     /// thread's of the same key: same agent, home and project, so its denials are this config's), warned; `None` when none is known.
     /// Never another key's denials: Codex fails a thread whose config lacks a denied name.
@@ -639,8 +636,7 @@ impl Host {
         };
         if let Some(pending) = &pending {
             // Adopted: it is this key's last list from now on, so a second fallback keeps it too.
-            set(&self.last_by_thread, thread_id, (launch_key.to_owned(), pending.clone()));
-            set(&self.last_by_launch, launch_key, pending.clone());
+            self.remember_last(thread_id, launch_key, pending);
         }
         let source = pending
             .or_else(|| own.filter(|(key, _)| key == launch_key).map(|(_, prepared)| prepared))
@@ -709,8 +705,7 @@ impl Host {
         let prepared = self.prepare_manifest(thread_id, manifest).await;
         // A good manifest ends the thread's degraded state: a later fallback is warned again.
         self.degraded_warned.borrow_mut().shift_remove(thread_id);
-        set(&self.last_by_launch, launch_key, prepared.clone());
-        set(&self.last_by_thread, thread_id, (launch_key.to_owned(), prepared.clone()));
+        self.remember_last(thread_id, launch_key, &prepared);
         self.offer_keyed(launch_key, &prepared);
         prepared
     }
@@ -898,6 +893,8 @@ impl Host {
             }
         };
         set(&self.launched, thread_id, LaunchedSession { prepared: next.clone(), ..session.clone() });
+        // A relaunch that cannot ask the daemon falls back to this list, not to the launch's.
+        self.remember_last(thread_id, &session.launch_key, &next);
         delete(&self.desired, thread_id);
         let relisted = live(next.clone()).await.unwrap_or_else(|error| {
             self.warn(
@@ -939,7 +936,7 @@ impl Host {
     async fn run(self: Rc<Self>, input: SessionToolsCallInput, grant_id: Option<String>) -> CallToolResult {
         let SessionToolsCallInput { thread_id, name, arguments, call_id, signal } = input;
         if !self.known_names.contains(&name) {
-            return error_result("TOOL_NOT_FOUND", &format!("Session tool {} not found.", str16::slice(&name, 0, 100)));
+            return error_result("TOOL_NOT_FOUND", &format!("Session tool {} not found.", str16::head(&name, 100)));
         }
         if signal.as_ref().is_some_and(AbortSignal::aborted) {
             return cancelled_result();
@@ -1221,7 +1218,7 @@ pub trait SessionToolsGrantContext {
 
 /// An endpoint provider's way into its session: the context's service issues a grant, and a failure (the endpoint could not bind, the
 /// host is stopping) costs the session its TOOLS, logged, never its start, and never its DENIALS: the thread's list and denials are
-/// still read and handed back (§12.1 does not fail open). Denials that stay unknown ([`SessionToolsDenialsUnknownError`]) are the only
+/// still read and handed back (it does not fail open). Denials that stay unknown ([`SessionToolsDenialsUnknownError`]) are the only
 /// error: the session does not start. `prepared: None` without session tools.
 pub async fn issue_session_tools_grant(
     context: &dyn SessionToolsGrantContext,
@@ -1236,7 +1233,7 @@ pub async fn issue_session_tools_grant(
         }
         Err(error) => error,
     };
-    // Unknown denials refuse the session itself (§12.1), never only its tools.
+    // Unknown denials refuse the session itself, never only its tools.
     if is_session_tools_denials_unknown(&error) {
         return Err(error);
     }

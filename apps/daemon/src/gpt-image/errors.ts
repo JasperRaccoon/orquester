@@ -1,7 +1,7 @@
 /**
- * GPT Image refusals (design `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §11):
- * each carries a code and a message written for the agent and the user. Messages never carry a
- * token, an account id or an upstream body beyond a short refusal text.
+ * GPT Image refusals: each carries a code and a message written
+ * for the agent and the user. Messages never carry a token, an
+ * account id or an upstream body beyond a short refusal text.
  */
 
 export type GptImageErrorCode =
@@ -28,11 +28,7 @@ export class GptImageError extends Error {
   }
 }
 
-export function isGptImageError(error: unknown): error is GptImageError {
-  return error instanceof GptImageError;
-}
-
-/** "This account's Codex limit is used up; it resets at <time>." (§11) */
+/** "This account's Codex limit is used up; it resets at <time>." */
 export function quotaMessage(label: string, resetsAt: number | null): string {
   const when = resetsAt === null ? "" : `; it resets at ${new Date(resetsAt).toISOString().replace(/\.\d{3}Z$/, "Z")}`;
   return `The Codex limit of ${label} is used up${when}. Images count toward the account's Codex limits.`;

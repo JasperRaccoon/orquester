@@ -94,3 +94,16 @@ test("host status: voxl from ORQUESTER_VOXL_BIN, else <appdir>/bin, else PATH; a
   const missing = await probe({ ORQUESTER_VOXL_BIN: join(root, "nope") });
   assert.equal(missing.available, false, "an explicit binary that is not there is not replaced by another");
 });
+
+test("a voxl that did not run is tried again at the next look, though its binary is unchanged", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "orq-voxl-probe-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, "voxl");
+  const library = join(root, "libx264.so.164");
+  writeFileSync(bin, `#!/bin/sh\n[ -e '${library}' ] || { echo 'libx264.so.164: cannot open shared object file' >&2; exit 127; }\necho 'voxl 0.3.4'\n`);
+  chmodSync(bin, 0o755);
+  const probe = new VoxlProbe({ baseDir: root, env: () => ({ ORQUESTER_VOXL_BIN: bin }) });
+  assert.match((await probe.status()).reason ?? "", /libx264\.so\.164/);
+  writeFileSync(library, "");
+  assert.deepEqual(await probe.status(), { available: true, version: "0.3.4", path: bin });
+});

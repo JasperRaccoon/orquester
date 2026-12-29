@@ -1,6 +1,6 @@
 /**
- * Claude adapter — the `stoppedByUser` mark a per-task Stop leaves on a subagent
- * (spec `2026-11-14-per-task-stop-and-live-account-switch-design.md` §2).
+ * Claude adapter — the `stoppedByUser` mark
+ * a per-task Stop leaves on a subagent.
  *
  * The SDK's `stop_task` control (`ClaudeSession.stopTask`) always stops with source "user", and
  * the CLI then records `stoppedByUser: true` on the task — and on every subagent the stop cascades
@@ -22,6 +22,8 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
+import { isRecord } from "@orquester/config/json";
+import { errorText } from "../../../error-text.ts";
 import { locateClaudeTranscript } from "./goal-transcript.ts";
 
 const STOPPED_BY_USER_KEY = "stoppedByUser";
@@ -46,13 +48,7 @@ export async function clearSubagentStopMarkers(input: {
   sessionId: string;
 }): Promise<SubagentMarkerClear> {
   const result: SubagentMarkerClear = { cleared: [], problems: [] };
-  let transcript: string | undefined;
-  try {
-    transcript = await locateClaudeTranscript(input);
-  } catch (error) {
-    result.problems.push({ path: nodePath.join(input.configDir, "projects"), reason: reasonOf(error) });
-    return result;
-  }
+  const transcript = await locateClaudeTranscript(input);
   if (transcript === undefined) return result;
   const dir = nodePath.join(nodePath.dirname(transcript), nodePath.basename(transcript, ".jsonl"), "subagents");
   let names: string[];
@@ -60,7 +56,7 @@ export async function clearSubagentStopMarkers(input: {
     names = await fs.readdir(dir);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT" && code !== "ENOTDIR") result.problems.push({ path: dir, reason: reasonOf(error) });
+    if (code !== "ENOENT" && code !== "ENOTDIR") result.problems.push({ path: dir, reason: errorText(error) });
     return result;
   }
   for (const name of names.filter((entry) => META_FILE_RE.test(entry)).sort()) {
@@ -68,7 +64,7 @@ export async function clearSubagentStopMarkers(input: {
     try {
       if (await clearOne(path)) result.cleared.push(name);
     } catch (error) {
-      result.problems.push({ path, reason: reasonOf(error) });
+      result.problems.push({ path, reason: errorText(error) });
     }
   }
   return result;
@@ -85,9 +81,9 @@ async function clearOne(path: string): Promise<boolean> {
   try {
     doc = JSON.parse(text);
   } catch (error) {
-    throw new Error(`not valid JSON (${reasonOf(error)})`);
+    throw new Error(`not valid JSON (${errorText(error)})`);
   }
-  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) throw new Error("not a JSON object");
+  if (!isRecord(doc)) throw new Error("not a JSON object");
   if (!Object.hasOwn(doc, STOPPED_BY_USER_KEY)) return false;
   const { [STOPPED_BY_USER_KEY]: _dropped, ...kept } = doc as Record<string, unknown>;
   const mode = stat.mode & 0o7777;
@@ -108,8 +104,4 @@ async function clearOne(path: string): Promise<boolean> {
     throw error;
   }
   return true;
-}
-
-function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

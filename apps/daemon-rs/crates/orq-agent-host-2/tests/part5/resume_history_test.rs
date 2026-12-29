@@ -1,48 +1,21 @@
 //! Port of apps/daemon/src/agent-host/orchestration/resume-history.test.ts
 //!
-//! E5 (a conversation already open elsewhere) and E6 (a resumed thread's timeline is empty): the two §6.1/§4.1 resume blockers the E2E run found against
+//! A conversation already open elsewhere and an empty timeline (a resumed thread's timeline was empty): the two resume blockers the E2E run found against
 //! real CLIs.
 use crate::kit::{EPOCH_ISO, activities, assert_code, command, immediate, only, resume, runtime, turn};
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
-    ScriptedAdapterOptions, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter, create_test_host,
+    ScriptedAdapterOptions, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter, create_test_host, history_events,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, StopSessionOptions};
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::AgentChatCommandError;
-use orq_agent_host_support_1::agent_host::host_protocol::{CreateHostThreadRequest, HostThreadCreateFields};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountHomeKind, AdapterCapabilities, AgentAdapterId, AgentChatCommandName, HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent,
+    AdapterCapabilities, AgentAdapterId, AgentChatCommandName, HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot,
     ThreadActivityItem, ThreadActivityTone, ThreadSnapshot,
 };
 use rt::Error;
 use serde_json::json;
 use std::rc::Rc;
-
-/// What an adapter's `project_history` is expected to produce (§4.1).
-fn history_events(thread_id: &str, snapshot: &ThreadSnapshot) -> Vec<RuntimeEvent> {
-    let mut out = vec![];
-    let raw = json!({ "source": HISTORICAL_RAW_SOURCE, "payload": null });
-    for turn in &snapshot.turns {
-        let id = &turn.id;
-        out.push(runtime(json!({
-            "eventId": format!("h-{id}-start"), "threadId": thread_id, "createdAt": EPOCH_ISO, "turnId": id, "type": "turn.started", "payload": {}, "raw": raw
-        })));
-        for (index, item) in turn.items.iter().enumerate() {
-            let item_type = if item["role"] == "user" { "user_message" } else { "assistant_message" };
-            out.push(runtime(json!({
-                "eventId": format!("h-{id}-{index}"), "threadId": thread_id, "createdAt": EPOCH_ISO, "turnId": id, "itemId": format!("h-{id}-{index}"),
-                "type": "item.completed",
-                "payload": { "itemType": item_type, "status": "completed", "title": item["text"], "detail": item["text"] },
-                "raw": raw
-            })));
-        }
-        out.push(runtime(json!({
-            "eventId": format!("h-{id}-end"), "threadId": thread_id, "createdAt": EPOCH_ISO, "turnId": id, "type": "turn.completed",
-            "payload": { "state": "completed", "tokenUsage": { "usageStatus": "unavailable" } }, "raw": raw
-        })));
-    }
-    out
-}
 
 fn snapshot() -> ThreadSnapshot {
     ThreadSnapshot {
@@ -65,7 +38,7 @@ fn info_warning(host: &TestHost, thread_id: &str) -> Option<Rc<ThreadActivityIte
     rows.into_iter().find(|row| row.activity_kind == "runtime.warning" && row.tone == ThreadActivityTone::Info)
 }
 
-// E6: a resumed thread replays the provider's own history
+// a resumed thread replays the provider's own history
 
 /// "says so in the timeline when the resumed session cannot open at all"
 #[rt::test]
@@ -122,7 +95,7 @@ async fn does_not_replay_history_twice() {
     let claude = create_scripted_adapter(ScriptedAdapterOptions {
         id: Some(AgentAdapterId::Claude),
         history: Some(snapshot()),
-        project_history: Some(Rc::new(|snapshot| Ok(history_events("thread-1", snapshot)))),
+        project_history: Some(Rc::new(|snapshot| Ok(history_events(snapshot, EPOCH_ISO)))),
         ..Default::default()
     });
     let host = create_test_host(TestHostOptions { adapters: only(&claude), ..Default::default() });
@@ -149,27 +122,7 @@ async fn does_not_replay_history_twice() {
     host.stop().await.unwrap();
 }
 
-// E5: a conversation already open elsewhere is never silently forked
-
-/// A second thread resuming `conversation_id`.
-fn second(thread_id: &str, conversation_id: &str) -> CreateHostThreadRequest {
-    CreateHostThreadRequest {
-        fields: HostThreadCreateFields {
-            thread_id: thread_id.to_owned(),
-            project_path: "/work/project".to_owned(),
-            cwd: "/work/project".to_owned(),
-            title: "Second".to_owned(),
-            ref_id: "claude".to_owned(),
-            account_id: "acc1".to_owned(),
-            home: Some(AccountHomeKind::Account),
-            model_selection: Some(json!({ "model": "test-model" })),
-            runtime_mode: Some(json!("approval-required")),
-            resume: resume(conversation_id),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
-}
+// a conversation already open elsewhere is never silently forked
 
 /// `owner` announces the provider conversation it holds.
 async fn announce(host: &TestHost, owner: &str, conversation_id: &str) {
@@ -190,7 +143,8 @@ async fn refuses_the_resume_and_names_the_tab_that_owns_it() {
     let consumed = host.orchestrator.consume(host.adapter.clone());
     announce(&host, &owner, "conv-shared").await;
 
-    let refused = assert_code(host.orchestrator.create_thread(second("second-1", "conv-shared")).await, "COMMAND_REJECTED");
+    let second = TestThreadInput { thread_id: Some("second-1".to_owned()), resume: resume("conv-shared"), ..Default::default() };
+    let refused = assert_code(host.create_thread(second).await, "COMMAND_REJECTED");
     let detail = refused.downcast_ref::<AgentChatCommandError>().unwrap().detail.clone().unwrap();
     assert_eq!(detail["code"], "RESUME_UNAVAILABLE");
     assert_eq!(detail["ownerThreadId"], json!(owner));
@@ -212,8 +166,8 @@ async fn allows_it_once_the_owning_session_is_gone() {
     command(&host, &owner, AgentChatCommandName::SessionStop, json!({})).await.unwrap();
     host.settle().await.unwrap();
 
-    let head = host.orchestrator.create_thread(second("second-2", "conv-free")).await.unwrap();
-    assert_eq!(head.id, "second-2");
+    let second = TestThreadInput { thread_id: Some("second-2".to_owned()), resume: resume("conv-free"), ..Default::default() };
+    host.create_thread(second).await.unwrap();
 
     host.adapter.close();
     consumed.await;
@@ -234,8 +188,8 @@ async fn forks_where_the_adapter_declares_it() {
     let consumed = host.orchestrator.consume(claude.clone());
     announce(&host, &owner, "conv-forkable").await;
 
-    let head = host.orchestrator.create_thread(second("second-3", "conv-forkable")).await.unwrap();
-    assert_eq!(head.id, "second-3", "a forkable provider may share a conversation");
+    let second = TestThreadInput { thread_id: Some("second-3".to_owned()), resume: resume("conv-forkable"), ..Default::default() };
+    host.create_thread(second).await.expect("a forkable provider may share a conversation");
 
     claude.close();
     consumed.await;

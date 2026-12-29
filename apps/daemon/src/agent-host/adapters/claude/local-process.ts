@@ -12,7 +12,7 @@
  * read through {@link ClaudeLocalProcess}. Three things the SDK's own spawn
  * did are kept here:
  * - stderr: the SDK never reads it from a custom spawner, so it is handed to
- *   the session's `stderr` callback (the §3.1 capture);
+ *   the session's `stderr` callback (capture);
  * - `exit` waits for stderr to close, at most {@link EXIT_AFTER_STDERR_MS}
  *   (the SDK's `sdk-exit-after-stderr-drained`), so the CLI's last fatal line
  *   reaches the capture before the session handles the end of its stream;
@@ -29,6 +29,7 @@ import { EventEmitter } from "node:events";
 import type { SpawnedProcess, SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 
 import { lifelineLaunch, releaseLifeline } from "../../support/lifeline.ts";
+import { childPipes } from "../../support/spawn.ts";
 
 /** How long `exit` may wait for stderr to close — the SDK's own spawner's cap (0.3.278). */
 const EXIT_AFTER_STDERR_MS = 200;
@@ -44,11 +45,11 @@ class ClaudeLocalProcess extends EventEmitter implements SpawnedProcess {
 
   constructor(private readonly child: ChildProcess) {
     super();
-    // Both are pipes; Node types them nullable once stdio has a fourth entry.
-    this.stdin = child.stdin!;
-    this.stdout = child.stdout!;
+    const { stdin, stdout } = childPipes(child);
+    this.stdin = stdin;
+    this.stdout = stdout;
     let exited: [number | null, NodeJS.Signals | null] | null = null;
-    let stderrClosed = child.stderr === null;
+    let stderrClosed = !child.stderr;
     let emitted = false;
     let timer: NodeJS.Timeout | undefined;
     const emitExit = (): void => {

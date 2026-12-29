@@ -1,13 +1,16 @@
 import { mock, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DesktopHostStatus, DesktopSummary, DesktopVoxlStatus } from "@orquester/api";
+import type { DesktopSummary, DesktopVoxlStatus } from "@orquester/api";
 import { desktopRuntimeDir, desktopsIndexPath } from "@orquester/config";
 import { LocalDesktopHost } from "./desktop-host.ts";
 import { DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./manager.ts";
+import { HOST, atomicWrite, noTracker, until } from "./manager-testing.ts";
 import { VoxlUnavailableError } from "./voxl-streams.ts";
 
 // The manager's voxl backend against a scripted tmux: the host writes `ready`; the `voxl` window
@@ -15,24 +18,11 @@ import { VoxlUnavailableError } from "./voxl-streams.ts";
 // whose `/healthz` answers — or a voxl that cannot bind its port, or one that exits. The manager's own
 // watches drive everything; no X server, no real voxl.
 
-const HOST: DesktopHostStatus = {
-  available: true,
-  audioAvailable: false,
-  tools: [],
-  ffmpegPulse: false,
-  ffmpegOpus: false,
-  renderNode: false,
-  tmuxUsable: true,
-  warnings: [],
-  installHint: null
-};
 const VOXL: DesktopVoxlStatus = { available: true, version: "0.3.4", path: "/opt/orquester-tools/voxl/0.3.4/voxl" };
 const NO_VOXL: DesktopVoxlStatus = { available: false, version: null, path: null, reason: "voxl is not installed on the server." };
 
-async function atomicWrite(path: string, value: string): Promise<void> {
-  await writeFile(`${path}.tmp`, value);
-  await rename(`${path}.tmp`, path);
-}
+/** Above every pid a system gives out. */
+const NO_PID = 0x7fffffff;
 
 /** Every allocated port's `/healthz`: it listens from the allocation on, so no other process can take the port first. */
 const healthServers = new Set<Server>();
@@ -56,12 +46,32 @@ interface Harness {
   sessions: string[];
   /** Every `voxl` window's argv. */
   voxlLaunches: string[][];
+  /** Pane pid of a listed `voxl` window, the host's beside it; null: none is listed, so nothing here is signalled. */
+  voxlPane: number | null;
+  /** How many reads of a session's windows succeed before one fails; null: all do. */
+  windowReads: number | null;
   behaviour: VoxlBehaviour;
+  /** The daemon restarts: another manager finds the desktops still running. */
+  restart(): Promise<void>;
 }
 
 async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<DesktopVoxlStatus>)): Promise<Harness> {
   const appdir = await mkdtemp(join(tmpdir(), "orq-desktop-voxl-"));
-  const h: Harness = { manager: undefined as unknown as DesktopManager, appdir, sessions: [], voxlLaunches: [], behaviour: "listen" };
+  const h: Harness = {
+    manager: undefined as unknown as DesktopManager,
+    appdir,
+    sessions: [],
+    voxlLaunches: [],
+    voxlPane: null,
+    windowReads: null,
+    behaviour: "listen",
+    restart: async () => {
+      await h.manager.shutdown();
+      h.manager = new DesktopManager(options);
+      await h.manager.load();
+      await h.manager.reattach();
+    }
+  };
   let bindFailed = false;
   const tmux: DesktopTmux = {
     newServiceSession: async (opts) => {
@@ -87,20 +97,17 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
       }
       await writeFile(log, `[t INFO  voxl] listening on http://127.0.0.1:${port}\n`);
     },
-    listServiceSessions: async () => [],
-    // No voxl window is ever listed: nothing here is signalled.
-    listServiceWindows: async () => [],
+    listServiceSessions: async () => h.sessions,
+    listServiceWindows: async () => {
+      if (h.windowReads !== null && h.windowReads-- === 0) {
+        h.windowReads = null;
+        throw new Error("the windows could not be read");
+      }
+      return h.voxlPane === null ? [] : [{ name: "host", panePid: NO_PID }, { name: "voxl", panePid: h.voxlPane }];
+    },
     killServiceSession: async () => {}
   };
-  const tracker = {
-    on: () => tracker,
-    start: async () => {
-      throw new Error("no X server in this test");
-    },
-    stop: () => {},
-    snapshot: () => ({ windows: [], activeWindowId: null })
-  };
-  h.manager = new DesktopManager({
+  const options: DesktopManagerOptions = {
     baseDir: appdir,
     indexFile: desktopsIndexPath(appdir),
     tmux,
@@ -108,10 +115,11 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
     voxlStatus: typeof voxl === "function" ? voxl : async () => voxl,
     baseEnv: () => ({ PATH: "/usr/bin:/bin" }),
     renderNode: () => false,
-    createTracker: (() => tracker) as unknown as DesktopManagerOptions["createTracker"],
+    createTracker: (() => noTracker) as unknown as DesktopManagerOptions["createTracker"],
     tmpDir: appdir,
     logger: { warn: () => {}, error: () => {} }
-  });
+  };
+  h.manager = new DesktopManager(options);
   t.after(async () => {
     await h.manager.shutdown();
     for (const server of healthServers) server.close();
@@ -122,18 +130,14 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
   return h;
 }
 
-/** The desktop's summary once it satisfies `predicate` (now, or at an `updated`). */
-function until(manager: DesktopManager, id: string, predicate: (summary: DesktopSummary) => boolean): Promise<DesktopSummary> {
-  const current = manager.get(id);
-  if (current && predicate(current)) return Promise.resolve(current);
-  return new Promise((resolve) => {
-    const listener = (summary: DesktopSummary) => {
-      if (summary.id !== id || !predicate(summary)) return;
-      manager.off("updated", listener);
-      resolve(summary);
-    };
-    manager.on("updated", listener);
-  });
+/** A process playing a voxl started before: its window is listed, and its exit is recorded as voxl-run.sh does. */
+async function leftVoxl(t: TestContext, h: Harness, desktopId: string): Promise<ChildProcess> {
+  const left = spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
+  t.after(() => left.kill("SIGKILL"));
+  await once(left, "spawn");
+  left.once("exit", () => void atomicWrite(join(desktopRuntimeDir(h.appdir, desktopId), "voxl.exit"), "143\n"));
+  h.voxlPane = left.pid!;
+  return left;
 }
 
 test("a new desktop streams with voxl when the host has one, else RFB; a request may name either", async (t) => {
@@ -202,6 +206,27 @@ test("PATCH switches the backend without restarting the desktop; it is persisted
   await h.manager.flush();
   const index = JSON.parse(await readFile(desktopsIndexPath(h.appdir), "utf8")) as { desktops: Array<{ id: string; video?: unknown }> };
   assert.equal(index.desktops.find((record) => record.id === desktop.id)?.video, "rfb");
+});
+
+test("switching to RFB while the machine's voxl is still being looked for stops one left from before", async (t) => {
+  const h = await harness(t, () => new Promise<DesktopVoxlStatus>(() => {}));
+  const desktop = await h.manager.create({ projectPath: h.appdir, projectRealPath: h.appdir, video: "voxl" });
+  const left = await leftVoxl(t, h, desktop.id);
+  await h.manager.update(desktop.id, { video: "rfb" });
+  assert.equal(left.signalCode, "SIGTERM");
+});
+
+test("switching to RFB stops a voxl left from before a daemon restart whose adoption check failed", async (t) => {
+  const h = await harness(t, VOXL);
+  const desktop = await h.manager.create({ projectPath: h.appdir, projectRealPath: h.appdir, video: "voxl" });
+  const left = await leftVoxl(t, h, desktop.id);
+  // The reattach itself reads the session's windows once.
+  h.windowReads = 1;
+  await h.restart();
+  await until(h.manager, desktop.id, (d) => d.voxl?.state === "ready");
+  assert.equal(h.windowReads, null, "the adoption check failed");
+  await h.manager.update(desktop.id, { video: "rfb" });
+  assert.equal(left.signalCode, "SIGTERM");
 });
 
 test("the first viewer starts voxl: loopback port, password only in the 0600 env file; voxl's own exit makes the stream unavailable", async (t) => {

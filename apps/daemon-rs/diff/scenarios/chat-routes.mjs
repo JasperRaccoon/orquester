@@ -1,7 +1,7 @@
 // The routes around an agent chat, with a fake Claude: history, rewind, forks, merges, schedules, limits.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Chat, atGate, bare, fakeLog, forChats, openGate, providerReady, timeless } from "../lib/chat.mjs";
+import { Chat, atGate, bare, fakeLog, fakeTools, forChats, openGate, providerReady, timeless } from "../lib/chat.mjs";
 import { seedProject } from "../lib/seed.mjs";
 import { until } from "../lib/side.mjs";
 import { claudeLogin } from "./kits.mjs";
@@ -307,16 +307,10 @@ async function tools(d) {
     ["POST", "/api/agent-host/threads/launch-profile", { threadId: chat.id, profileId: "none" }, { ...host, step: "the host asks for a profile" }], ["POST", "/api/agent-host/boxes/sync", { op: "turnStarted", boxId: "none", threadId: chat.id }, { ...host, step: "the host reports on a box" }], ["POST", "/api/boxes/internal/token", { boxId: "none", threadId: chat.id }, { ...host, step: "the host asks for a box's token" }]
   ]);
   await d.get(`${chat.at}/lineage`);
-  d.record("what the tools answered", fakeLog(d, "grok").$distinct.flatMap(({ asked = [] }) => asked.filter((entry) => entry.tool)).map(({ tool, answer }) => ({ tool, answer: parsed(answer) })));
+  // What a chat's session does at that moment is timing.
+  d.record("what the tools answered", fakeTools(d, /^(attention|needsAttentionAt|sessionStatus|lastActivityAt)$/));
   await close(d, { content: false });
 }
-
-/** Tool answers carry JSON as text: compared as JSON, so ids and times in it are seen as such. */
-const parsed = (value) => {
-  if (Array.isArray(value)) return value.map(parsed);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) => !/^(attention|needsAttentionAt|sessionStatus|lastActivityAt)$/.test(key)).map(([key, item]) => { if (key === "text") { try { return [key, parsed(JSON.parse(item))]; } catch { /* prose */ } } return [key, parsed(item)]; }));
-  return value;
-};
 
 export default [
   { name: "chat-tools", about: "the daemon's MCP tools as a chat's own agent uses them, and the agent host's requests", world: { fakes: ["grok"] }, run: tools },

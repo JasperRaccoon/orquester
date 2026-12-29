@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/compaction.ts
 //!
-//! The conversation's compaction marker (spec §7.3, §5.5): one rule for every reader. The provider holds nothing from
+//! The conversation's compaction marker: one rule for every reader. The provider holds nothing from
 //! before the LAST settled compaction of the conversation, so "rewind to here" stops there. The MCP's `revert_session`
 //! and the host's thread index (whose `markers` rows a history page's `rewindable` reads) call it here; the UI's window
 //! gates (`rows.logic.ts`, `history.logic.ts`) compose the same parts, and a change to the rule must be mirrored there.
@@ -10,7 +10,7 @@
 //!   `thread.state.changed {state: "compacted"}` an older log recorded instead;
 //! - it is settled ([`compaction_marker_state`] is `Compacted`): one still running, or one that failed, dropped nothing;
 //! - it is the conversation's own ([`is_agent_owned_activity`] is false): a subagent compacting its context leaves the
-//!   parent's untouched, and its row never reaches the parent timeline (§7.2).
+//!   parent's untouched, and its row never reaches the parent timeline.
 //!
 //! The host's index stores rows derived by this rule, so changing it means bumping `INDEX_SCHEMA_VERSION`. The fold's
 //! retention keeps every row [`is_compaction_activity`] names out of the parent window's eviction, so changing that part
@@ -42,7 +42,7 @@ pub fn is_compaction_activity(activity: &ThreadActivityItem) -> bool {
     activity.activity_kind == "thread.state.changed" && json::get_str(&activity.payload, &["state"]) == Some("compacted")
 }
 
-/// Which of the three markers this activity is (§7.3). **Anything unreadable is `Compacted`**: an old log only ever
+/// Which of the three markers this activity is. **Anything unreadable is `Compacted`**: an old log only ever
 /// recorded the settled marker, and reading an unknown spelling as an in-flight phase would leave a resumed thread
 /// shimmering "Compacting context…" for ever.
 pub fn compaction_marker_state(activity: &ThreadActivityItem) -> CompactionMarkerState {
@@ -54,7 +54,7 @@ pub fn compaction_marker_state(activity: &ThreadActivityItem) -> CompactionMarke
 }
 
 /// A row a subagent owns: a non-blank `agentId` on the row or on its payload. The ownership half of the UI's
-/// quiet-timeline rule (§7.2): such a row renders only in its agent's drill-in, never in the parent timeline.
+/// quiet-timeline rule: such a row renders only in its agent's drill-in, never in the parent timeline.
 pub fn is_agent_owned_activity(activity: &ThreadActivityItem) -> bool {
     is_non_blank_string(activity.agent_id.as_deref()) || is_non_blank_string(json::get_str(&activity.payload, &["agentId"]))
 }
@@ -66,7 +66,7 @@ pub fn is_conversation_compaction_activity(activity: &ThreadActivityItem) -> boo
 }
 
 /// The conversation's settled compaction marker: the provider no longer holds anything from before it, so no rewind may
-/// cut across it (§5.5).
+/// cut across it.
 pub fn is_settled_conversation_compaction(item: &ThreadItem) -> bool {
     item.as_activity().is_some_and(|activity| {
         is_conversation_compaction_activity(activity) && compaction_marker_state(activity) == CompactionMarkerState::Compacted

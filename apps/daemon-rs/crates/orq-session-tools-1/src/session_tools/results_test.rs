@@ -15,10 +15,6 @@ fn png() -> SessionToolImage {
 fn results_serialise_as_ts_does() {
     let image = r#"{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}"#;
     let cases = [
-        (
-            json_result(object(json!({ "b": 1, "a": null }))),
-            r#"{"content":[{"type":"text","text":"{\"b\":1,\"a\":null}"}],"structuredContent":{"b":1,"a":null}}"#.to_string(),
-        ),
         (image_result(png(), None), format!(r#"{{"content":[{image}]}}"#)),
         (
             image_result(png(), Some(object(json!({ "width": 1 })))),

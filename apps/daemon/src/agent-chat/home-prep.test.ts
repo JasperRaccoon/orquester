@@ -5,9 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { markClaudeProjectTrusted } from "./home-prep.ts";
 
-// Claude project trust: a reality finding (SEAMS §2) whose write lands on the
-// user's own credential-bearing `~/.claude.json`, so the *how* matters as much
-// as the *what*.
+// The write lands on the user's own credential-bearing `~/.claude.json`, so
+// mode, symlinks and other keys must survive it.
 
 test("a malformed projects map is replaced rather than crashing the launch", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "orq-home-prep-"));
@@ -83,12 +82,33 @@ test("a symlinked config is written THROUGH, never replaced by a regular file", 
 
 test("an unwritable config never fails a launch", async () => {
   const warnings: unknown[] = [];
-  // A directory where a file is expected: the write throws, the launch does not.
+  // No file there, and no room in the name for the temporary file's suffix: the
+  // write throws, the launch does not.
   const dir = await mkdtemp(join(tmpdir(), "orq-home-prep-"));
   assert.equal(
-    await markClaudeProjectTrusted(dir, "/w/p", { warn: (...a) => warnings.push(a) }),
+    await markClaudeProjectTrusted(join(dir, "c".repeat(250)), "/w/p", { warn: (...a) => warnings.push(a) }),
     false
   );
   assert.equal(warnings.length, 1);
   await rm(dir, { recursive: true, force: true });
+});
+
+test("a config that does not parse or cannot be read is left as it is, and the warning quotes none of it", async (t) => {
+  const warnings: unknown[][] = [];
+  const logger = { warn: (...args: unknown[]) => warnings.push(args) };
+  const dir = await mkdtemp(join(tmpdir(), "orq-home-prep-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, ".claude.json");
+  for (const text of ['{"mcpServers":{"m":{"env":{"KEY":"s3cret"}}},}', '["s3cret"]']) {
+    await writeFile(file, text);
+    assert.equal(await markClaudeProjectTrusted(file, "/w/p", logger), false);
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+  // A directory where the file is expected: the read fails with something else than "no such file".
+  assert.equal(await markClaudeProjectTrusted(dir, "/w/p", logger), false);
+  assert.equal(warnings.length, 3);
+  assert.doesNotMatch(warnings.flat().map(String).join("\n"), /s3cret/);
+  // An empty file holds nothing to lose.
+  await writeFile(file, "");
+  assert.equal(await markClaudeProjectTrusted(file, "/w/p", logger), true);
 });

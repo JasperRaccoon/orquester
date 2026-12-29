@@ -2,7 +2,7 @@
 use super::auth_gate::{self, AuthGate};
 use super::routes;
 use super::services::{Services, present};
-use fastify::{Fastify, FastifyOptions, Level, LogStream, LoggerOptions};
+use fastify::{Fastify, FastifyOptions, Level, LogStream, LoggerOptions, TrustProxy};
 use orq_config_3::config_pkg::fs::assert_inside_fs_root;
 use orq_config_3::config_pkg::{ClientConfig, ConfigVars, DaemonConfig};
 use orq_root_2::devtools::redact_url_tokens;
@@ -89,7 +89,6 @@ impl ResolvedPaths {
 /// [`create_server`]'s options.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CreateServerOptions {
-    pub auth_required: bool,
     pub mode: ServerMode,
     /// The live web build's directory (none: this transport serves no web app).
     pub serve_web: Option<String>,
@@ -99,8 +98,8 @@ pub struct CreateServerOptions {
 
 impl CreateServerOptions {
     /// Those of a transport that serves no web app.
-    pub const fn new(auth_required: bool, mode: ServerMode) -> Self {
-        Self { auth_required, mode, serve_web: None, web_fallback: None }
+    pub const fn new(mode: ServerMode) -> Self {
+        Self { mode, serve_web: None, web_fallback: None }
     }
 }
 
@@ -179,7 +178,7 @@ pub fn create_server(
         // Remote requests arrive via Caddy on loopback, so trust ONLY the loopback hop: `request.ip()` is then the closest untrusted
         // address, the real client IP Caddy appended to X-Forwarded-For, which the per-IP login throttle keys on. The unix-socket
         // transport has no proxy.
-        trust_proxy: if options.mode == ServerMode::Remote { "127.0.0.1".into() } else { false.into() },
+        trust_proxy: if options.mode == ServerMode::Remote { "127.0.0.1".into() } else { TrustProxy::None },
         // The router's default (100) is shorter than an agent profile item id in its URL (`command%3A<64>%2F<64>`,
         // `plugin%3A<name>%40<marketplace>`): such a route would 404. Every handler bounds and validates its own parameters.
         max_param_length: 2048,
@@ -197,7 +196,7 @@ pub fn create_server(
     // preClose hook would run once per child.
     let _ = app.register_websocket();
 
-    let auth = Rc::new(AuthGate::new(options.auth_required, &services));
+    let auth = Rc::new(AuthGate::new(options.mode, &services));
     let ctx = Rc::new(ServerContext { app: app.clone(), config, resolved, client_config, services, options, auth });
     auth_gate::register(&ctx);
     routes::config::register(&ctx);

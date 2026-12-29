@@ -1,15 +1,14 @@
-// Catalog family module `agent-profile` (Agent profiles) — plan Task 11 (unified MCP design
-// 2026-10-15 §4 rows 38–39, §4.1, §7, §12.1): each agent CLI's own global configuration — MCP
-// servers, skills, plugins, plugin marketplaces, hooks, slash commands and the global instruction
-// file (docs/superpowers/specs/2026-09-28-agent-profile-design.md).
+// Catalog family module `agent-profile` (Agent profiles):
+// each agent CLI's own global configuration — MCP
+// servers, skills, plugins, plugin marketplaces, hooks,
+// slash commands and the global instruction file.
 //
 // - `get_agent_profile` (Read, `reads`): every CLI's summary; one CLI's items; one item; the
-//   instruction file (paged); a marketplace's plugins. Replaces `list_agent_profiles`,
-//   `get_agent_profile_item`, `get_agent_instructions`, `list_marketplace_plugins`.
+//   instruction file (paged); a marketplace's plugins.
 // - `edit_agent_profile` (Admin `agent-profile`, `agent-profile-editing`): a batch of ≤ 10 changes
 //   under ONE approval card for chat callers — every action, `import_scan` included (network egress
-//   to an arbitrary URL); never grantable; never for workflow-owned chats (the gate). Replaces the
-//   eight write tools. The card, its validation and its pins: `./agent-profile-preview.ts`.
+//   to an arbitrary URL); never grantable; never for workflow-owned chats (the gate). The card,
+//   its validation and its pins: `./agent-profile-preview.ts`.
 //
 // Every tool reaches the daemon's `agentProfileRoutes` through `DaemonApi` only. Secret values — an
 // MCP server's env and headers — are WRITE-ONLY: never returned, quoted or logged; a view names
@@ -42,10 +41,11 @@ import {
   type SecretEntryDraft,
   type SecretEntryView
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { defineTool, DESTRUCTIVE, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim } from "../catalog/contract.ts";
 import { ToolError } from "../errors.ts";
-import { clipText, fitJsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
+import { clipText, fitJsonBytes, fitRows, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
 import {
   CLI_LABELS,
   changeKind,
@@ -54,6 +54,8 @@ import {
   PROFILE_ACTIONS,
   profileClient,
   redactUrlCredentials,
+  sameTransportSide,
+  updateTransportRefusal,
   validateChanges,
   verifyPins,
   type Agent,
@@ -76,11 +78,7 @@ const MAX_TEXT_CHARS = 4 * 1024 * 1024;
 /** Changes one edit_agent_profile call may carry (one card). */
 export const MAX_PROFILE_CHANGES = 10;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-/** Agent profiles are global: no project, no session (§5.2 "Global" row). */
+/** Agent profiles are global: no project, no session. */
 const GLOBAL_SCOPE = (writes: boolean): ScopeClaim => ({ projects: [], sessions: [], reads: writes ? "none" : "metadata", writes, causesTurnIn: [] });
 
 // ---------------------------------------------------------------------------
@@ -138,28 +136,6 @@ function mcpView(mcp: McpServerView): Record<string, unknown> {
   if (headers) view.headers = headers;
   if (mcp.advanced && Object.keys(mcp.advanced).length > 0) view.advanced = mcp.advanced;
   return view;
-}
-
-/** Keep the longest prefix of `rows` under the budget; names what it left out. */
-function fitRows(result: Record<string, unknown>, key: string, rows: unknown[], note: string, budget = PROFILE_RESULT_BUDGET): Record<string, unknown> {
-  result[key] = rows;
-  if (resultBytes(result) <= budget) return result;
-  const place = (n: number) => {
-    result[key] = rows.slice(0, n);
-    result.truncated = true;
-    result.omitted = rows.length - n;
-    result.note = note;
-  };
-  let lo = 0;
-  let hi = rows.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    place(mid);
-    if (resultBytes(result) <= budget) lo = mid;
-    else hi = mid - 1;
-  }
-  place(lo);
-  return result;
 }
 
 /**
@@ -321,7 +297,6 @@ const getAgentProfile = defineTool({
   tier: "read",
   scope: async () => GLOBAL_SCOPE(false),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     const client = profileClient(api);
     const modes = (["itemId", "instructions", "marketplace"] as const).filter((key) => args[key] !== undefined && args[key] !== false);
@@ -472,14 +447,14 @@ function mergeRecord(current: Record<string, unknown> | undefined, patch: Record
 
 /** The whole draft an MCP update sends: the current definition with the patch applied (secrets by key only). */
 function mcpUpdateDraft(current: McpServerView, patch: McpChange, env: Record<string, string | null> | undefined, headers: Record<string, string | null> | undefined): McpServerDraft {
+  const refusal = updateTransportRefusal(patch, current.transport);
+  if (refusal !== null) throw new ToolError("INVALID_ARGUMENT", refusal);
   const transport = patch.transport ?? current.transport;
-  const family = (t: McpTransport) => (t === "stdio" ? "stdio" : "remote");
-  const carry = family(transport) === family(current.transport);
+  const carry = sameTransportSide(transport, current.transport);
   const draft: McpServerDraft = { name: patch.name ?? current.name, transport };
   if (transport === "stdio") {
     const command = patch.command ?? (carry ? current.command : undefined);
-    if (command === undefined) throw new ToolError("INVALID_ARGUMENT", "mcp.command is required when switching the server to stdio.");
-    draft.command = command;
+    if (command !== undefined) draft.command = command;
     const args = patch.args ?? (carry ? current.args : undefined);
     if (args !== undefined) draft.args = args;
     const cwd = patch.cwd === null ? undefined : patch.cwd ?? (carry ? current.cwd : undefined);
@@ -487,8 +462,7 @@ function mcpUpdateDraft(current: McpServerView, patch: McpChange, env: Record<st
     draft.env = mergeSecretEntries(carry ? current.env : [], env);
   } else {
     const url = patch.url ?? (carry ? current.url : undefined);
-    if (url === undefined) throw new ToolError("INVALID_ARGUMENT", `mcp.url is required when switching the server to ${transport}.`);
-    draft.url = url;
+    if (url !== undefined) draft.url = url;
     draft.headers = mergeSecretEntries(carry ? current.headers : [], headers);
   }
   const advanced = mergeRecord(current.advanced, patch.advanced);
@@ -678,7 +652,6 @@ const editAgentProfile = defineTool({
   approval: async (args, ctx) => editPreview(args.agent, args.changes as ProfileChange[], ctx),
   // The most dangerous action deletes; a create (keep-both) is not idempotent.
   annotations: { ...DESTRUCTIVE, idempotentHint: false },
-  resultKind: "json",
   async run(args, ctx) {
     const changes = args.changes as ProfileChange[];
     validateChanges(args.agent, changes, ctx.caller);

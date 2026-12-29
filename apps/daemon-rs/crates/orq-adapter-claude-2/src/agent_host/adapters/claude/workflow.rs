@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/workflow.ts
 //!
-//! Claude adapter: the `Workflow` tool's run, read off the wire (spec §4.2 task linkage, §7.6 roster).
+//! Claude adapter: the `Workflow` tool's run, read off the wire (task linkage, roster).
 //!
 //! A workflow is ONE background task on the SDK channel (`task_type: "local_workflow"`): the CLI runs the script's agents itself and never
 //! forwards their conversation on stdout. What it does send is a snapshot of every agent slot on the coordinator's `task_progress`: the
@@ -13,9 +13,8 @@
 //!
 //! *T3: `ClaudeAdapter.ts:1378-1484` parses the same array.*
 use indexmap::IndexMap;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase, non_blank};
 use rt::json::{self, Map, Value};
-use rt::str16;
 
 /// The coordinator's SDK task type.
 pub const WORKFLOW_TASK_TYPE: &str = "local_workflow";
@@ -47,7 +46,6 @@ pub struct WorkflowAgentEntry {
     pub result_preview: Option<String>,
     pub error: Option<String>,
     pub skipped: Option<bool>,
-    pub blocked: Option<bool>,
 }
 
 /// What [`parse_workflow_progress`] reads, each list by ascending index.
@@ -59,7 +57,7 @@ pub struct WorkflowProgressSnapshot {
 
 /// The string `value` is, as it is written, unless it is blank.
 pub(super) fn as_text(value: Option<&Value>) -> Option<String> {
-    value?.as_str().filter(|text| !str16::trim(text).is_empty()).map(str::to_owned)
+    non_blank(value?.as_str()).map(str::to_owned)
 }
 
 pub(super) fn as_count(value: Option<&Value>) -> Option<i64> {
@@ -112,7 +110,6 @@ pub fn parse_workflow_progress(message: &Value) -> Option<WorkflowProgressSnapsh
                     result_preview: text("resultPreview"),
                     error: text("error"),
                     skipped: flag("skipped"),
-                    blocked: flag("blocked"),
                 };
                 agents.insert(index, parsed);
             }

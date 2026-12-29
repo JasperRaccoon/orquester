@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/workflows/nodes/flow.ts
 //!
-//! The flow blocks: IF, Switch, Merge, Stop, and the triggers (spec §3.2, §4). They read the run context and choose a handle; a
+//! The flow blocks: IF, Switch, Merge, Stop, and the triggers. They read the run context and choose a handle; a
 //! `matches` rule runs in a worker (`regex_worker.rs`).
 use async_trait::async_trait;
 use super::regex_worker::shared_regex_matcher;
-use orq_api_5::api_pkg::{ExpressionContext, SwitchConfigLike, WorkflowNodeType, evaluate_rules_async, evaluate_switch_async};
+use orq_api_5::api_pkg::{ExpressionContext, WorkflowNodeType, evaluate_rules_async, evaluate_switch_async};
 use orq_config_3::config_pkg::{IfConfig, StopConfig, SwitchConfig};
 use orq_workflows_1::workflows::contracts::{NodeExecutionContext, NodeExecutor, NodeResult};
 use rt::json::{self, Map, Value};
@@ -20,7 +20,7 @@ fn written(template: &Option<String>) -> Option<&str> {
     template.as_deref().filter(|text| !str16::trim(text).is_empty())
 }
 
-/// `createTriggerExecutors`'s objects: a trigger's output is the event that fired the run (§6).
+/// `createTriggerExecutors`'s objects: a trigger's output is the event that fired the run.
 struct TriggerExecutor(WorkflowNodeType);
 
 #[async_trait(?Send)]
@@ -75,9 +75,9 @@ impl NodeExecutor for SwitchExecutor {
         WorkflowNodeType::Switch
     }
     async fn execute(&self, ctx: Rc<NodeExecutionContext>) -> Result<NodeResult> {
-        let config = SwitchConfigLike::from(ctx.config::<SwitchConfig>()?);
+        let config = ctx.config::<SwitchConfig>()?;
         let context = rule_context(&ctx);
-        let evaluated = evaluate_switch_async(&config, &context, &shared_regex_matcher().matcher()).await;
+        let evaluated = evaluate_switch_async(config, &context, &shared_regex_matcher().matcher()).await;
         Ok(NodeResult::Succeeded {
             output: context.input,
             // No case and no fallback output: every outgoing edge is dead.

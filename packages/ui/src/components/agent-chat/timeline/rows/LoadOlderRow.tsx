@@ -11,7 +11,7 @@ export interface LoadOlderRowProps {
 
 /**
  * "Load older turns" — the door to the indexed history above the retained
- * window (design 2026-09-23 §C "History page", "Client").
+ * window.
  *
  * **Not a timeline row.** It carries no `data-timeline-row-id`, so the
  * reading-anchor walk and a reveal step over it, and it is never part of the

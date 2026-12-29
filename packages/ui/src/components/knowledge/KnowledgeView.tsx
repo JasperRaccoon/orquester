@@ -1,7 +1,7 @@
 // The Knowledge view (the Knowledge Graph plugin): the server's knowledge graphs,
 // shown over the main area whatever project (or none) is open. One graph at a
-// time, picked in the toolbar's graph selector (multiple graphs spec, "Knowledge
-// tab"); everything else — the concept graph first, with List and (where the
+// time, picked in the toolbar's graph selector;
+// everything else — the concept graph first, with List and (where the
 // daemon serves them) Insights toggles, a side panel for the selected entry or
 // concept, the status bar at the bottom — is that graph's.
 // MainView lazy-loads this module, and the graph canvas (Cytoscape) loads with
@@ -17,21 +17,21 @@ import {
   type KnowledgeItemResponse
 } from "@orquester/api";
 
-import { Button } from "../ui";
+import { Button, Segmented } from "../ui";
 import { ActivityPulse } from "../ui/activity-pulse";
 import { EmptyState } from "../main/EmptyState";
 import { cn } from "../../lib/cn";
-import { SegmentedControl } from "../settings/primitives";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useIsDesktop } from "../../hooks/use-media-query";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { useBackClose } from "../../hooks/use-back-close";
 import { knowledgeGraphApi, type KnowledgeGraphApi } from "../../lib/knowledge/graph-api";
+import { errorStatus } from "../../lib/error-text";
 import { downloadBlob } from "../../lib/files";
 import { importKnowledgeGraph, knowledgeStore, loadKnowledge, loadKnowledgeGraphs, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore, type KnowledgeFocus } from "../../store/app";
-import { Centered, ErrorLine, KNOWLEDGE_CONTAINER, TOOLBAR_SEGMENTED, Waiting } from "./parts";
+import { ErrorLine, KNOWLEDGE_CONTAINER, LoadFailed, TOOLBAR_SEGMENTED, Waiting } from "./parts";
 import { graphFileError, knowledgeErrorCode, knowledgeErrorText, pruneSelectionHistory } from "./knowledge.logic";
 import { KnowledgeGraphView, type ConceptMarksRequest } from "./KnowledgeGraphView";
 import type { ConceptMarks } from "./graph.logic";
@@ -132,7 +132,6 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.nonce]);
   const focusApplied = useCallback(() => setRouted(null), []);
 
@@ -144,7 +143,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
   // A daemon with graphs but without graph files has no such route: it answers 404 (or 415, an
   // upload's raw body having no parser there), and never one of the plugin's own refusals.
   const transferError = (error: unknown): string => {
-    const status = (error as { status?: unknown } | null)?.status;
+    const status = errorStatus(error);
     return (status === 404 || status === 415) && knowledgeErrorCode(error) === null
       ? "This server's Orquester does not export or import graphs yet. Update it first."
       : knowledgeErrorText(error);
@@ -248,6 +247,18 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
   );
 };
 
+/** Over the view: a read that failed while the rest can be used, with a retry of everything. */
+const ReadFailed: React.FC<{ what: string; error: unknown; client: ApiClient | null }> = ({ what, error, client }) => (
+  <div className="flex shrink-0 items-center gap-3 px-4 pt-2">
+    <ErrorLine className="min-w-0 flex-1">
+      Could not read {what}: {knowledgeErrorText(error)}
+    </ErrorLine>
+    <Button size="sm" variant="ghost" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
+      <RefreshCw size={12} /> Retry
+    </Button>
+  </div>
+);
+
 interface KnowledgeGraphBodyProps {
   /** The whole client: the plugin's own reads (a retry reads the graphs too). */
   client: ApiClient | null;
@@ -270,6 +281,8 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   const statusError = useKnowledgeState((s) => s.statusError);
   const collections = useKnowledgeState((s) => s.collections);
   const collectionsError = useKnowledgeState((s) => s.collectionsError);
+  // Without the list there is no selector, and the default graph is shown whichever was open last.
+  const graphsError = useKnowledgeState((s) => (s.graphs === null ? s.graphsError : null));
 
   const [view, setView] = useState<ViewMode>("graph");
   const [selection, setSelection] = useState<KnowledgeSelection | null>(null);
@@ -369,7 +382,6 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
     if (!focus) return;
     select({ kind: focus.kind, id: focus.id });
     onFocusApplied();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.nonce]);
 
   // Filters naming a collection that no longer exists let go of it: at once for one this client
@@ -446,7 +458,7 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
     if (insightsSupported === false) setView((v) => (v === "insights" ? "graph" : v));
   }, [insightsSupported]);
   const viewOptions = insightsSupported === true || view === "insights" ? VIEW_OPTIONS : GRAPH_LIST_OPTIONS;
-  const toggle = <SegmentedControl value={view} options={viewOptions} onChange={setView} size="xs" ariaLabel="View" className={TOOLBAR_SEGMENTED} />;
+  const toggle = <Segmented value={view} options={viewOptions} onChange={setView} size="sm" label="View" className={TOOLBAR_SEGMENTED} />;
   const openPlugins = () => openSettings("plugins");
 
   let body: React.ReactNode;
@@ -491,12 +503,7 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   } else if (status === null) {
     body =
       statusError !== null ? (
-        <Centered>
-          <ErrorLine className="text-ui">{knowledgeErrorText(statusError)}</ErrorLine>
-          <Button size="sm" variant="secondary" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
-            <RefreshCw size={13} /> Retry
-          </Button>
-        </Centered>
+        <LoadFailed message={knowledgeErrorText(statusError)} onRetry={() => client && void loadKnowledge(client).catch(() => undefined)} />
       ) : (
         <Waiting>Opening the knowledge…</Waiting>
       );
@@ -504,14 +511,8 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
     const collectionList = collections?.collections ?? [];
     body = (
       <>
-        {collectionsError !== null && collections === null && (
-          <div className="flex shrink-0 items-center gap-3 px-4 pt-2">
-            <ErrorLine className="min-w-0 flex-1">Could not read the collections: {knowledgeErrorText(collectionsError)}</ErrorLine>
-            <Button size="sm" variant="ghost" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
-              <RefreshCw size={12} /> Retry
-            </Button>
-          </div>
-        )}
+        {graphsError !== null && <ReadFailed what="the list of graphs" error={graphsError} client={client} />}
+        {collectionsError !== null && collections === null && <ReadFailed what="the collections" error={collectionsError} client={client} />}
         {/* Not clipped: the graph search's results may reach past it, over the status bar. */}
         <div className="relative flex min-h-0 flex-1">
           {/* A container of its own, so a view beside an open item lays out by the width it is left. Over the

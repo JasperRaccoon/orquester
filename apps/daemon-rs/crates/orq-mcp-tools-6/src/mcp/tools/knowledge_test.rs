@@ -4,6 +4,7 @@ use super::knowledge_family;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{CallContext, CallTurn, ScopeContext, ThreadCaller, ToolCaller};
 use rt::abort::AbortController;
 use rt::json::{self, Value};
@@ -25,7 +26,8 @@ fn two_graphs() -> Rc<FakeDaemonApi> {
         null
     ]);
     FakeDaemonApi::new().on(GET, "/api/knowledge/graphs", ok(json!({ "graphs": graphs }))).on_fn(GET, "/api/knowledge/collections", |call| {
-        let first = call.query.as_ref().is_some_and(|query| query.get("graph").is_some_and(|graph| graph == "kg_a"));
+        // With no graph named, the one the chat searches.
+        let first = call.query.as_ref().and_then(|query| query.get("graph")).is_none_or(|graph| graph == "kg_a");
         let seo = json!({ "id": "kc_1", "name": "SEO, organic", "description": "Ranking.", "entryCount": 4 });
         Ok(ok(if first {
             json!({ "collections": [seo], "unfiledCount": 1, "totalEntries": 5 })
@@ -42,15 +44,8 @@ async fn run(api: &Rc<FakeDaemonApi>, name: &str, args: Value) -> String {
         project_path: "/w/acme/web".into(),
         workspace: "acme".into(),
         cwd: "/w/acme/web".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: json::from_value(json!("claude")).unwrap(),
-        call_id: "call-1".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     };
     let signal = AbortController::new().signal();
     let scope = ScopeContext { api: api.clone(), signal, now: Rc::new(|| 0), caller: ToolCaller::Thread(caller) };

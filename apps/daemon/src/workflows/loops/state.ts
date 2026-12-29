@@ -1,4 +1,4 @@
-// Automated workflows — bounded loop edges: the run-state side (spec 2026-11-10 §7.2, §7.5).
+// Automated workflows — bounded loop edges: the run-state side.
 //
 // Pure functions over a run and its frozen definition; the engine calls them from a few hooks
 // (engine.ts, search "Loops:"). Taking a loop edge is ONE synchronous mutation of the run — the
@@ -11,6 +11,7 @@
 // `passAttemptBase + attempt` (`storageAttempt`), so pass 2 never re-binds pass 1's child run.
 
 import {
+  headChars,
   isLoopEdge,
   loopEdgeFrom,
   loopResetSet,
@@ -20,13 +21,14 @@ import {
   type WorkflowEdgeLoop,
   type WorkflowNode
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import type { NodeLoopContext, PersistedBlockPass, PersistedBlockState, PersistedRun, WaitingOn } from "../contracts.ts";
 import { isFinishedBlockStatus } from "../run-context.ts";
 
 export type LoopEdge = WorkflowEdge & { loop: WorkflowEdgeLoop };
 
-/** Feedback longer than this is cut (a gate comment has no limit of its own). */
+/** Feedback longer than this is cut (a pinned gate's comment has no limit of its own). */
 const MAX_FEEDBACK_CHARS = 8_000;
 
 const INTERRUPTED_MESSAGE = "A loop ran this block again before it finished.";
@@ -54,18 +56,14 @@ export function loopLimit(run: Pick<PersistedRun, "loopLimits">, edge: LoopEdge)
   return typeof raised === "number" && raised > edge.loop.maxLoops ? raised : edge.loop.maxLoops;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function clipFeedback(text: string): string | undefined {
   const trimmed = text.trim();
   if (trimmed.length === 0) return undefined;
-  return trimmed.length > MAX_FEEDBACK_CHARS ? `${trimmed.slice(0, MAX_FEEDBACK_CHARS)}…` : trimmed;
+  return trimmed.length > MAX_FEEDBACK_CHARS ? `${headChars(trimmed, MAX_FEEDBACK_CHARS)}…` : trimmed;
 }
 
 /**
- * The feedback a loop edge carries into its target's next pass (§7.2): an agent's report `summary`
+ * The feedback a loop edge carries into its target's next pass: an agent's report `summary`
  * (the pass's `report`, else its output's `summary`), a gate decision's choice label and comment
  * (its output `{ choice, comment }`), nothing for If / Switch or any other block.
  */
@@ -121,7 +119,7 @@ export interface LoopReset {
 }
 
 /**
- * Take a loop edge whose count is under its limit (§7.2): count it, give every block of its reset
+ * Take a loop edge whose count is under its limit: count it, give every block of its reset
  * set a new pass (archiving the one it had), reset the counters of loops nested inside the set,
  * and hand the target its feedback. Mutates `run`; the caller saves and then stops `interrupt`.
  */

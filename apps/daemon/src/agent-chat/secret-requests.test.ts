@@ -1,7 +1,7 @@
 /**
- * The daemon's `request_secret` cards (design 2026-10-14 §5 "Secrets"): the
- * wait and its endings, and the answer routes — the value goes to the waiting
- * call and to no response, bus event or log line.
+ * The daemon's `request_secret` cards: the wait and its
+ * endings, and the answer routes — the value goes to the
+ * waiting call and to no response, bus event or log line.
  */
 
 import assert from "node:assert/strict";
@@ -153,15 +153,8 @@ describe("secret requests — delivery", () => {
 describe("secret requests — an unconfirmed delivery", () => {
   it("a result that has not left the daemon within the bound is reported unconfirmed, never not-delivered", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const events: AgentChatSecretRequestEventPayload[] = [];
-    const waiters: Array<() => void> = [];
-    const requests = new SecretRequestRegistry({
-      publish: (payload) => {
-        events.push(payload);
-        for (const waiter of waiters.splice(0)) waiter();
-      }
-    });
-    const opened = new Promise<void>((resolve) => waiters.push(resolve));
+    const { registry: requests, events, next } = registry();
+    const opened = next();
     // The route never says either way (a stalled socket).
     const call = requests.request("t1", INPUT, new AbortController().signal, new Promise<boolean>(() => {}));
     await opened;

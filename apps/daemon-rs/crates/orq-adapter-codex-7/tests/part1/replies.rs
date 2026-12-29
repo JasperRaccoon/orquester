@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-chat/replies.test.ts
 //!
-//! Reply subscriptions (unified MCP design 2026-10-15 §8.3, §8.4, §13 d–e), service level (§14.2.6): turn and steer binding by command id,
-//! persisted-before-post, the waiter/router CAS in both orders, needs-input keeping notify, restart conversion, receipt-deduped re-posts, boot
-//! reconciliation (exactly once; claimed ones resumed), the empty-reply text, notices, hops.
+//! Reply subscriptions, service level: turn and steer binding by command id, persisted-before-post, the
+//! waiter/router CAS in both orders, needs-input keeping notify, restart conversion, receipt-deduped
+//! re-posts, boot reconciliation (exactly once; claimed ones resumed), the empty-reply text, notices, hops.
 //!
 //! The fake host behind the daemon's own routes and the world over it are in `replies_host.rs`.
 use crate::replies_host::{
-    Host, World, WorldOptions, agent, answered, body_of, exchange, exchange_of, fresh, hold_waiter_claim, message, refusal, released, request,
+    Host, World, WorldOptions, agent, answered, body_of, exchange, exchange_of, fresh, hold_waiter_claim, message, outbox_being_written, refusal, released, request,
     request_with, summary, turn, world,
 };
 use orq_agent_chat_1::agent_chat::delegates::{DelegateStopCascade, DelegateStopCascadeOptions, DelegateStopCommand};
@@ -21,9 +21,11 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use rt::abort::AbortController;
 use rt::fs::{MkdirOptions, RmOptions, sync};
+use rt::testing::hold_file_calls;
 use rt::{Result, crypto, json, path};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -174,6 +176,34 @@ async fn a_message_the_idle_target_refuses_for_good_is_taken_back() {
     w.stop().await;
 }
 
+/// a repeat of a message that never ran is refused, never answered as queued
+#[rt::test]
+async fn a_repeat_of_a_message_that_never_ran_is_refused() {
+    let w = fresh().await;
+    w.host.refuse_next_with(refusal(409, "COMMAND_REJECTED", "session in error"));
+    let keyed = request_with("notify", json!({ "idempotencyKey": "k1" }));
+    refused(w.router.subscribe("tgt", &keyed, None).await, ReplyErrorCode::CommandRejected);
+    let again = w.router.subscribe("tgt", &keyed, None).await;
+    assert!(again.as_ref().unwrap_err().to_string().contains("so no reply will come"));
+    refused(again, ReplyErrorCode::CommandRejected);
+    assert_eq!(w.subs().len(), 1);
+    assert!(w.host.posts_to("tgt").is_empty());
+    w.stop().await;
+}
+
+/// a context chip without a kind and a label is refused before anything is saved
+#[rt::test]
+async fn a_context_chip_without_a_kind_and_a_label_is_refused() {
+    let w = fresh().await;
+    w.host.user_turn("tgt", "user-turn");
+    let result = w.router.subscribe("tgt", &request_with("notify", json!({ "context": [{ "kind": "x" }] })), None).await;
+    assert!(result.as_ref().unwrap_err().to_string().contains("context[0] must carry a kind and a label."));
+    refused(result, ReplyErrorCode::InvalidCommand);
+    assert!(w.subs().is_empty());
+    assert!(w.queue.pending().is_empty());
+    w.stop().await;
+}
+
 // reply subscriptions: the waiter and the router (CAS)
 
 /// router first: the attached waiter gets the reply, and nothing is delivered
@@ -192,6 +222,19 @@ async fn router_first_the_attached_waiter_gets_the_reply() {
     w.timers.fire_all();
     w.idle().await;
     assert!(w.deliveries().is_empty());
+    w.stop().await;
+}
+
+/// a reply past the turn cap is delivered cut between characters, naming where the rest is
+#[rt::test]
+async fn a_reply_past_the_turn_cap_is_delivered_cut_between_characters() {
+    let w = fresh().await;
+    w.subscribe("tgt", request("notify")).await;
+    w.host.settle("tgt", &format!("a{}", "😀".repeat(60_000)));
+    w.idle().await;
+    let body = body_of(&w.delivered()[0]);
+    let whole = rt::re!(r#"^a(?:😀)+\n\n\[… cut here: read the whole reply with read_transcript \{sessionId: "tgt"\}\.\]$"#, "u").test(&body);
+    assert!(whole, "{}", &body[body.len() - 120..]);
     w.stop().await;
 }
 
@@ -286,7 +329,7 @@ async fn a_wait_that_would_close_a_cycle_is_refused_and_only_the_requester_may_w
 
 // reply subscriptions: notices
 
-/// an empty final reply delivers the §13 d text; a waiter gets emptyReply and no reply
+/// an empty final reply delivers the d text; a waiter gets emptyReply and no reply
 #[rt::test]
 async fn an_empty_final_reply_delivers_its_text_and_a_waiter_gets_empty_reply() {
     let w = fresh().await;
@@ -449,7 +492,7 @@ async fn caps_pending_subscriptions_honours_an_idempotency_key_and_refuses_anoth
     w.stop().await;
 }
 
-// reply subscriptions: restart (§13 e)
+// reply subscriptions: restart
 
 /// waiting becomes notify on load; a turn that settled while down is delivered exactly once
 #[rt::test]
@@ -525,7 +568,7 @@ async fn a_subscription_whose_message_never_reached_the_queue_is_dropped_at_boot
     w.stop().await;
 }
 
-// fix round 1: released waiters
+// released waiters
 
 /// a released waiter is never handed the reply: it is delivered as a message instead
 #[rt::test]
@@ -664,12 +707,24 @@ fn unavailable() -> DaemonResponse {
     DaemonResponse { status: 503, body: Value::Null }
 }
 
-// fix round 1: crash windows and duplicates
+// crash windows and duplicates
 
 /// the claim and its delivery record are one write: on disk together before the reply is posted
 #[rt::test]
 async fn the_claim_and_its_delivery_record_are_one_write() {
     let w = fresh().await;
+    // How many deliveries each written outbox that holds the claim carries.
+    let claims: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let _writes = hold_file_calls({
+        let (claims, reply_file) = (claims.clone(), w.reply_file.clone());
+        move |call, _| {
+            let written = outbox_being_written(call, &reply_file).and_then(|text| json::parse(&text).ok());
+            if let Some(written) = written.filter(|written| written["subscriptions"][0]["state"] == "claimed-by-router") {
+                claims.borrow_mut().push(written["deliveries"].as_array().unwrap().len());
+            }
+            Box::pin(async { Ok(()) })
+        }
+    });
     let disk: Rc<RefCell<Option<Value>>> = Rc::default();
     w.host.on_before_post({
         let (disk, file) = (disk.clone(), w.reply_file.clone());
@@ -685,6 +740,8 @@ async fn the_claim_and_its_delivery_record_are_one_write() {
     w.idle().await;
     w.host.settle("tgt", "x");
     w.idle().await;
+    let claims: HashSet<_> = claims.take().into_iter().collect();
+    assert_eq!(claims, HashSet::from([1]), "no write holds the claim without its delivery");
     // The requester is busy: the delivery is queued. What is on disk now is what a crash leaves.
     let now = w.reply_disk();
     assert_eq!(now["deliveries"].as_array().unwrap().len(), 1);
@@ -725,7 +782,7 @@ async fn a_wait_that_would_close_a_cycle_is_refused_at_subscribe() {
     w.stop().await;
 }
 
-// fix round 1: late waiters, lost turns, quiet events
+// late waiters, lost turns, quiet events
 
 /// a reply that settled before the waiter attached is returned to it (taken back from the queue), not delivered
 #[rt::test]
@@ -821,7 +878,7 @@ async fn a_sessions_event_that_moves_nothing_reads_no_thread() {
     w.stop().await;
 }
 
-// fix round 1: exchanges
+// exchanges
 
 /// merge-back causedBy must name the merging session
 #[rt::test]
@@ -851,7 +908,7 @@ async fn a_delivery_queued_behind_a_question_keeps_its_caused_by() {
     w.stop().await;
 }
 
-// fix round 2
+// history lookup and take-backs
 
 /// a bound turn that left the snapshot's window is looked up in the history, not declared lost
 #[rt::test]
@@ -952,7 +1009,7 @@ async fn a_take_back_whose_queue_write_fails_leaves_the_reply_queued() {
     w.stop().await;
 }
 
-// fix round 3
+// lost turns, look-up back-off and expiry
 
 /// A settled turn of the target's own at a given time (the window's turns carry real times).
 fn old_turn(host: &Host, turn_id: &str, requested_at: &str) {
@@ -1028,7 +1085,7 @@ async fn expiry_drops_the_still_queued_message() {
     w.stop().await;
 }
 
-// Task 8 fix round 1: the release tombstone
+// the release tombstone
 
 /// a release before the waiter attached: the late wait answers notify at once, and the reply is a message — never claimed-by-waiter
 #[rt::test]
@@ -1105,7 +1162,7 @@ async fn a_reply_taken_back_for_a_late_waiter_then_released_is_put_back() {
     let id = w.subscribe("tgt", request("wait")).await.subscription_id;
     w.host.settle("tgt", "Taken back.");
     w.idle().await;
-    // The requester is busy: the reply waits in its queue; a late waiter takes it back (D-4).
+    // The requester is busy: the reply waits in its queue; a late waiter takes it back.
     assert_eq!(w.wait(&id, 60).await["outcome"], "replied");
     assert_eq!(queued_replies(&w), 0);
     w.release(&id).await;
@@ -1117,7 +1174,7 @@ async fn a_reply_taken_back_for_a_late_waiter_then_released_is_put_back() {
     w.stop().await;
 }
 
-// Task 8 fix round 2: re-delivery after a release
+// re-delivery after a release
 
 /// the tombstone and the re-delivery are one write: a crash before the hand is delivered once by the restarted router
 #[rt::test]
@@ -1233,7 +1290,7 @@ async fn a_host_resending_the_same_call_gets_the_reply_again() {
     w.stop().await;
 }
 
-// Task 8 follow-up: re-delivery edges
+// re-delivery edges
 
 /// a release that lands while a re-sent call's answer is read: that call answers notify, and one message goes out
 #[rt::test]
@@ -1303,7 +1360,7 @@ async fn after_a_restart_a_resent_calls_lost_result_still_delivers_exactly_once(
     again.stop().await;
 }
 
-// final fix wave: re-delivery reads and closed targets
+// re-delivery reads and closed targets
 
 /// a look skipped while the history lookup backs off is no failed read: only lookups that ran count toward giving up
 #[rt::test]
@@ -1382,7 +1439,7 @@ async fn a_target_closed_after_replying_is_never_said_closed_before_replying() {
     again.stop().await;
 }
 
-// final fix wave follow-up: deferred releases and closed-after-reply answers
+// deferred releases and closed-after-reply answers
 
 /// a release that lands while the history lookup backs off is saved: after a restart the reply is re-delivered exactly once
 #[rt::test]
@@ -1439,7 +1496,7 @@ async fn a_wait_on_a_taken_reply_that_is_gone_is_a_truthful_failed_answer() {
     again.stop().await;
 }
 
-// head-only re-checks (follow-up: head reads)
+// head-only re-checks
 
 /// a re-check with every message still queued reads nothing
 #[rt::test]
@@ -1605,11 +1662,13 @@ async fn attention_rehands_a_notice_whose_queue_write_never_landed() {
     w.stop().await;
     // The delivery queue lost its entry; the reply outbox still says `queued`.
     let mut merge = json::parse(&sync::read_file_to_string(&w.merge_file).unwrap()).unwrap();
+    let merge_id = merge["entries"][0]["mergeId"].clone();
     merge["entries"] = json!([]);
     sync::write_file(&w.merge_file, json::stringify(&merge)).unwrap();
     let again = w.restarted().await;
     again.idle().await;
-    assert_eq!(again.queue.pending().len(), 1, "handed to the queue again");
+    let handed: Vec<_> = again.queue.pending().iter().map(|entry| json!(entry.merge_id)).collect();
+    assert_eq!(handed, [merge_id], "handed to the queue again");
     w.host.settle("req", "done");
     again.idle().await;
     assert_eq!(notices(&w.host).len(), 1);
@@ -1660,7 +1719,7 @@ async fn stoppable_with(reply: &str) -> Stoppable {
     let w = fresh().await;
     w.host.set_session("tgt", delegate_of("req"));
     let cascade = DelegateStopCascade::new(DelegateStopCascadeOptions::new(w.host.clone()));
-    cascade.attach_api(w.host.clone());
+    cascade.attach_api(w.host.api());
     cascade.set_listener(w.router.clone());
     let subscription_id = w.subscribe("tgt", request_with(reply, json!({ "origin": "delegated" }))).await.subscription_id;
     w.idle().await;
@@ -1931,6 +1990,65 @@ async fn a_stop_the_host_takes_in_that_window_marks_the_reply_first() {
     assert!(w.delivered().is_empty());
     assert_eq!(w.pending_for("req")[0]["held"], true);
     w.w.stop().await;
+}
+
+/// `req`'s wait takes its delegate's end `end` (attached, or `late`: back from the busy parent's queue), `req` is stopped, and the stopped
+/// call is released.
+async fn taken_then_stopped(late: bool, end: impl Fn(&Host)) -> Stoppable {
+    let w = stoppable_with("wait").await;
+    if late {
+        w.host.user_turn("req", "user-turn");
+        end(&w.host);
+        w.idle().await;
+    }
+    let waiting = w.waiting(&w.subscription_id, 60);
+    w.router.when_idle().await;
+    if !late {
+        end(&w.host);
+    }
+    assert_eq!(answered(waiting).await["outcome"], "replied");
+    w.idle().await;
+    if late {
+        w.host.settle_as("req", None, "interrupted", None);
+    }
+    w.stop_req().await;
+    w.release(&w.subscription_id).await;
+    w.idle().await;
+    assert!(w.delivered().is_empty(), "the stopped parent is not woken");
+    w
+}
+
+/// a reply a wait had already taken when the Stop landed is held once that call is released, never posted
+#[rt::test]
+async fn a_reply_a_wait_had_already_taken_when_the_stop_landed_is_held() {
+    for late in [false, true] {
+        let w = taken_then_stopped(late, |host| {
+            host.settle("tgt", "The fix is in.");
+        })
+        .await;
+        let pending = w.pending_for("req");
+        assert_eq!(pending.len(), 1);
+        assert_eq!((&pending[0]["state"], &pending[0]["held"]), (&json!("failed"), &json!(true)));
+        contains(&pending[0]["preview"], "The fix is in.");
+        let again = answered(w.wait_as_req(5)).await;
+        assert_eq!(again["state"], "failed", "no message is promised for a held reply");
+        contains(&again["error"], "held for the user to deliver or discard");
+        w.w.stop().await;
+    }
+}
+
+/// a failed turn a wait had already heard of when the Stop landed says nothing more once that call is released
+#[rt::test]
+async fn a_failed_turn_a_wait_had_already_heard_of_says_nothing_more() {
+    for late in [false, true] {
+        let w = taken_then_stopped(late, |host| {
+            host.settle_as("tgt", None, "failed", Some("boom"));
+        })
+        .await;
+        assert!(w.pending_for("req").is_empty());
+        assert_eq!(w.own_sub()["ended"], "stopped");
+        w.w.stop().await;
+    }
 }
 
 /// without the stop's own record, the cascade's row on the interrupted turn still keeps the parent asleep

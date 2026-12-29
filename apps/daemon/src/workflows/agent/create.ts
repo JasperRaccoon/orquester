@@ -1,20 +1,20 @@
-// Automated workflows — the catalogue check and the session create of an agent block (spec §5.1).
+// Automated workflows — the catalogue check and the session create of an agent block.
 //
 // The create is the MCP's `create_session`, spelled for an unattended run: `kind: "agent-chat"`,
 // the registry refId, the project as `projectPath` and `cwd`, a title, `accountId` ALWAYS explicit
 // ("system" included — an omitted one would silently become the family default),
 // `chat: {accountId, modelSelection, runtimeMode: "full-access", unattended: true}` and the `owner`
-// that ties the tab to the run. A block's Agent Profile rides as `profileId` (spec 2026-10-18
-// §5.5): the launch is unattended, so a missing or failed profile fails it — never Global. The model is validated against the provider catalogue first (the host only
-// shape-checks), and the account's family is re-checked here: the daemon's create silently degrades a
-// wrong-family id to the system login.
+// that ties the tab to the run. A block's Agent Profile rides as `profileId`: the launch is
+// unattended, so a missing or failed profile fails it — never Global. The model is validated
+// against the provider catalogue first (the host only shape-checks), and the account's family is
+// re-checked here: the daemon's create silently degrades a wrong-family id to the system login.
 //
 // `POST /api/sessions` has no command id, so a create is made idempotent across a restart by its
 // `owner`: a session this block's owner names, created at or after the create began and not one the
 // block already knows, IS the one the lost response would have named.
 
 import { renderTemplate, type CreateSessionRequest, type SessionOwner, type SessionSummary, type WorkflowSessionOwner } from "@orquester/api";
-import type { CreateAgentChatSessionFields } from "@orquester/api/agent-chat";
+import { headChars, type CreateAgentChatSessionFields } from "@orquester/api/agent-chat";
 import {
   expectOk,
   findAgent,
@@ -144,14 +144,10 @@ export function renderSessionTitle(
 export function sessionTitle(workflowName: string, blockName: string, configured?: string): string {
   const title = configured?.trim() ? configured.trim() : `${workflowName} · ${blockName}`;
   if (title.length <= MAX_TITLE_CHARS) return title;
-  let cut = MAX_TITLE_CHARS - 1;
-  // Never split a surrogate pair.
-  const last = title.charCodeAt(cut - 1);
-  if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
-  return `${title.slice(0, cut)}…`;
+  return `${headChars(title, MAX_TITLE_CHARS - 1)}…`;
 }
 
-/** The `POST /api/sessions` body (§5.1 step 2). */
+/** The `POST /api/sessions` body. */
 export function buildCreateBody(input: {
   candidate: AgentCandidate;
   projectPath: string;
@@ -186,7 +182,7 @@ const PROFILE_REFUSALS: ReadonlySet<string> = new Set(["PROFILE_NOT_FOUND", "PRO
 /**
  * A create refused over the block's Agent Profile: the run's error message, or null for any other
  * refusal. Not a candidate's problem — another account or agent would launch without the profile
- * the block names, or hit the same refusal — so the block fails at once (§5.5: never Global).
+ * the block names, or hit the same refusal — so the block fails at once (never Global).
  */
 export function profileRefusalMessage(code: string, message: string, profileId: string | undefined): string | null {
   if (profileId === undefined || !PROFILE_REFUSALS.has(code)) return null;

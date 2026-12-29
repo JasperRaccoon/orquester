@@ -1,7 +1,6 @@
 /**
- * The `visuals` family (unified MCP design 2026-10-15 §4 rows 42–43; design 2026-10-14 §2.1),
- * ported from `session-tools/html/html.test.ts` and run through THE executor as a chat caller:
- * what it may send and what it gets back. Advertised metadata and byte budgets live in
+ * The `visuals` family run through THE executor as a chat caller: what it may
+ * send and what it gets back. Advertised metadata and byte budgets live in
  * `catalog/registry.test.ts`, measured through the serializers clients consume.
  */
 
@@ -13,19 +12,18 @@ import { describe, it } from "node:test";
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  boundSessionToolData,
   HTML_RENDER_MAX_HTML_CHARS,
   IMAGE_CAPTION_MAX_LENGTH,
   IMAGE_TITLE_MAX_LENGTH,
   IMAGE_TOOL_MAX_IMAGES,
-  imageToolReferenceOfActivityPayload,
-  sessionToolMarkedData,
   type HtmlRenderReference
 } from "@orquester/api/agent-chat";
 
 import type { ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { imageRowRef } from "../testing/call-tool.ts";
 
 const THREAD = "thread-1";
 const REFERENCE: HtmlRenderReference = {
@@ -38,12 +36,8 @@ const REFERENCE: HtmlRenderReference = {
   ]
 };
 
-function chatCaller(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: THREAD, title: "Charts", projectPath: "", workspace: "", cwd: "/w/ws/p", agentId: "claude", callId: "call-1",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chatCaller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: THREAD, title: "Charts", cwd: "/w/ws/p", runtimeMode: "approval-required", ...over });
 
 const call = (api: FakeDaemonApi, name: string, args: unknown, opts: { signal?: AbortSignal; caller?: ToolCaller } = {}): Promise<CallToolResult> =>
   executeToolCall(
@@ -51,13 +45,6 @@ const call = (api: FakeDaemonApi, name: string, args: unknown, opts: { signal?: 
     { name, arguments: args },
     { caller: opts.caller ?? chatCaller(), api, signal: opts.signal ?? new AbortController().signal }
   );
-
-/** The image row a chat shows for a completed call: its result as a Claude row, marked and slimmed as ingestion does. */
-function imageRowRef(tool: string, result: CallToolResult) {
-  const text = JSON.stringify(result.structuredContent);
-  const data = sessionToolMarkedData({ toolName: `mcp__orquester__${tool}`, result: { type: "tool_result", content: [{ type: "text", text }] } }, new Set([tool]));
-  return imageToolReferenceOfActivityPayload({ itemType: "mcp_tool_call", status: "completed", data: boundSessionToolData(data) });
-}
 
 function errorOf(result: CallToolResult): { code: string; message: string } {
   assert.equal(result.isError, true);

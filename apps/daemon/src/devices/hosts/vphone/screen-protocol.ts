@@ -1,5 +1,5 @@
 /**
- * The two wire formats the vphone bridge translates between (phase 3 §2.3):
+ * The two wire formats the vphone bridge translates between:
  *
  * - vphone `GET /v1/host/screen` (a WebSocket `vphone-vm` serves on the `--api-listen` proxy): the
  *   client pulls one frame per text request `{"id","codec","box":[w,h],"fps","bitrate","key"}`;
@@ -14,6 +14,8 @@
  *
  * Pure: no I/O. The bridge (`bridge.ts`) drives the sockets.
  */
+
+import { isRecord } from "@orquester/config/json";
 
 /** serve-sim avcc envelope tags. */
 const AVCC_TAG = { description: 1, keyframe: 2, delta: 3, seed: 4 } as const;
@@ -35,18 +37,11 @@ interface HostScreenError {
 
 /** A `/v1/host/screen` answer's header (only the fields the bridge reads). */
 export interface HostScreenHeader {
-  id: number | null;
   status: "frame" | "unchanged" | "dropped" | null;
   error: HostScreenError | null;
   key: boolean;
   /** The decoder configuration record (avcC), decoded; key frames only. */
   record: Buffer | null;
-  session: number | null;
-  width: number | null;
-  height: number | null;
-  sourceWidth: number | null;
-  sourceHeight: number | null;
-  scale: number | null;
 }
 
 export interface HostScreenReply {
@@ -61,8 +56,6 @@ export function encodeScreenRequest(request: HostScreenRequest): string {
   return JSON.stringify({ id: request.id, codec: request.codec, box: request.box, fps: request.fps, bitrate: request.bitrate, key: request.key });
 }
 
-const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
-
 /** Parse one binary answer. Throws on a malformed message (the bridge drops the socket). */
 export function decodeScreenReply(message: Buffer): HostScreenReply {
   if (message.length < 4) throw new Error("host screen reply shorter than its header length");
@@ -74,12 +67,11 @@ export function decodeScreenReply(message: Buffer): HostScreenReply {
   } catch {
     throw new Error("host screen reply header is not JSON");
   }
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("host screen reply header is not an object");
+  if (!isRecord(raw)) throw new Error("host screen reply header is not an object");
   const record = raw as Record<string, unknown>;
   const error = record.error;
   const status = record.status === "frame" || record.status === "unchanged" || record.status === "dropped" ? record.status : null;
   const header: HostScreenHeader = {
-    id: num(record.id),
     status,
     error:
       error !== null && typeof error === "object"
@@ -89,13 +81,7 @@ export function decodeScreenReply(message: Buffer): HostScreenReply {
           }
         : null,
     key: record.key === true,
-    record: typeof record.record === "string" && record.record.length > 0 ? Buffer.from(record.record, "base64") : null,
-    session: num(record.session),
-    width: num(record.width),
-    height: num(record.height),
-    sourceWidth: num(record.sourceWidth),
-    sourceHeight: num(record.sourceHeight),
-    scale: num(record.scale)
+    record: typeof record.record === "string" && record.record.length > 0 ? Buffer.from(record.record, "base64") : null
   };
   if (header.error === null && header.status === null) throw new Error("host screen reply has neither status nor error");
   return { header, payload: message.subarray(4 + headerLength) };

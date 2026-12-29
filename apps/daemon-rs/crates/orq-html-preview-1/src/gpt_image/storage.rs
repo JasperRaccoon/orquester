@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/gpt-image/storage.ts
 //!
-//! Writing a generated image into the caller's project (design `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §7.2–7.4).
+//! Writing a generated image into the caller's project.
 //!
 //! - **Where:** `save_as` (a project-relative file, or a folder ending in `/`) wins over the plugin's `saveTo`; a folder gets a prompt slug name
 //!   (`dog-in-snow.png`).
@@ -12,7 +12,7 @@
 use super::errors::{GptImageError, GptImageErrorCode};
 use orq_api_5::api_pkg::{GPT_IMAGE_DEFAULT_PROJECT_FOLDER, GptImageSaveTo};
 use rt::fs::{self, MkdirOptions};
-use rt::path::{extname, is_absolute, join, relative, resolve};
+use rt::path::{is_inside, join, relative, resolve};
 use rt::stream::Bytes;
 use rt::{Error, Result, re, str16};
 
@@ -42,12 +42,6 @@ pub fn prompt_slug(prompt: &str) -> String {
         slug = next;
     }
     if slug.is_empty() { "image".to_owned() } else { slug }
-}
-
-/// `dir` is `parent` or inside it (both already resolved).
-fn within(dir: &str, parent: &str) -> bool {
-    let rel = relative(parent, dir);
-    rel.is_empty() || (!rel.starts_with("..") && !is_absolute(&rel))
 }
 
 fn not_allowed(what: impl std::fmt::Display) -> Error {
@@ -101,10 +95,11 @@ pub fn planned_save(input: PlannedSaveInput<'_>) -> Result<PlannedSave> {
     }
     let folder = raw.ends_with('/');
     let root = resolve(&[input.project_path]);
-    let rel = relative(&root, &resolve(&[&root, raw]));
-    if rel.starts_with("..") || is_absolute(&rel) {
+    let wanted = resolve(&[&root, raw]);
+    if !is_inside(&root, &wanted) {
         return Err(not_allowed("path is not allowed: it must be inside this chat's project."));
     }
+    let rel = relative(&root, &wanted);
     if rel.is_empty() {
         if !folder {
             return Err(not_allowed("give a file name or a folder ending in /."));
@@ -132,7 +127,7 @@ async fn contained_folder(real_project: &str, rel_dir: &str) -> Result<String> {
             return Err(error);
         }
         let real = fs::realpath(&next).await?;
-        if !within(&real, real_project) {
+        if !is_inside(real_project, &real) {
             return Err(not_allowed("path is not allowed: it leads outside this chat's project."));
         }
         if !fs::lstat(&real).await?.is_directory() {
@@ -168,20 +163,15 @@ pub struct SavedIntoProject {
 pub async fn save_into_project(input: SaveIntoProjectInput) -> Result<SavedIntoProject> {
     let real_root = fs::realpath(&input.fs_root).await?;
     let real_project = fs::realpath(&input.project_path).await?;
-    if !within(&real_project, &real_root) {
+    if !is_inside(&real_root, &real_project) {
         return Err(not_allowed("path is not allowed: this chat's project is outside the workspaces folder."));
     }
     let (rel_dir, name) = input.target.rsplit_once('/').unwrap_or(("", &input.target));
     let folder_target = input.target.ends_with('/');
-    let mut base = if folder_target { prompt_slug(&input.prompt) } else { name.to_owned() };
+    // The image extension a name ends in, or a lone last dot; what follows any other dot is part of the name (`release-2.0`).
+    let named_extension = re!(r"(.)\.(?:avif|bmp|gif|heic|ico|jpe?g|png|svg|tiff?|webp)?$", "i");
     // The bytes decide the extension: `icon.jpg` for a PNG becomes `icon.png`.
-    let given = extname(&base);
-    if !given.is_empty() {
-        base.truncate(base.len() - given.len());
-        if base.is_empty() {
-            base = prompt_slug(&input.prompt);
-        }
-    }
+    let base = if folder_target { prompt_slug(&input.prompt) } else { named_extension.replace(name, "$1") };
     let ext = &input.ext;
     let dir = contained_folder(&real_project, rel_dir).await?;
     for version in 1..=MAX_VERSIONS {

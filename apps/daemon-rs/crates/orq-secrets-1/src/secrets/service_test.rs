@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use orq_api_agent_chat_13::api_pkg::agent_chat::principal::{AgentPrincipal, USER_PRINCIPAL};
 use rt::console::silent;
 use rt::fs::MkdirOptions;
+use rt::path::join;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
 use std::cell::Cell;
@@ -63,7 +64,6 @@ impl Scratch {
             machine_name: None,
             publish: Some(Rc::new(move |payload| published.borrow_mut().push(payload))),
             logger: Some(silent()),
-            now: None,
         });
         service.load().await;
         service

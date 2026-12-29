@@ -84,7 +84,7 @@ impl AgentChatService {
         if adapter == AgentAdapterId::Antigravity {
             return Err(invalid_command("Antigravity uses the CLI login on this host."));
         }
-        // OpenCode runs ONE server per project under the daemon's own identity and refuses a non-system home (§3.2); there is no per-thread account to
+        // OpenCode runs ONE server per project under the daemon's own identity and refuses a non-system home; there is no per-thread account to
         // move.
         if adapter == AgentAdapterId::Opencode {
             return Err(invalid_command("OpenCode threads always run under the server's own identity."));
@@ -108,7 +108,34 @@ impl AgentChatService {
         }
     }
 
-    /// [`Self::switch_account_now`], run to its end.
+    /// One account or profile switch per chat at a time, in arrival order: each sends the host the chat's whole identity, so one composed from what
+    /// the chat ran on before the other would undo it. `switch` runs to its end whether or not its answer is awaited.
+    pub(super) fn identity_switch_turn(
+        self: &Rc<Self>,
+        id: &str,
+        switch: impl Future<Output = Result<CommandReceiptResponse>> + 'static,
+    ) -> Promise<Result<CommandReceiptResponse>> {
+        let before = self.identity_switches.borrow().get(id).cloned();
+        let turn = rt::spawn(async move {
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            switch.await
+        });
+        self.identity_switches.borrow_mut().insert(id.to_owned(), turn.clone());
+        let (service, id, done) = (self.clone(), id.to_owned(), turn.clone());
+        rt::spawn(async move {
+            let _ = done.clone().await;
+            let mut switches = service.identity_switches.borrow_mut();
+            if switches.get(&id).is_some_and(|last| last.ptr_eq(&done)) {
+                switches.shift_remove(&id);
+            }
+        })
+        .detach();
+        turn
+    }
+
+    /// [`Self::switch_account_now`], in its turn.
     pub(super) async fn apply_account_switch(&self, id: &str, input: BusySwitchAccountInput) -> Result<CommandReceiptResponse> {
         let AccountSwitch { summary, entry, adapter, command_id, requested_account_id } =
             self.check_account_switch(id, &input.command_id, &input.account_id)?;
@@ -125,7 +152,7 @@ impl AgentChatService {
         // so the host keeps the thread's. Any other refusal refuses the switch.
         let mut profile = None;
         if let Some(profile_id) = self.chat.profile_of(id).flatten() {
-            match self.profile_launch(profile_id, adapter, &account_id, &summary.project_path, launch_fields.clone()).await {
+            match self.profile_launch(profile_id, adapter, &account_id, launch_fields.clone()).await {
                 Ok(resolved) => {
                     launch_fields = resolved.fields;
                     profile = Some(resolved.profile);
@@ -161,11 +188,6 @@ impl AgentChatService {
             Err(error) => return Err(as_chat_error(error)),
         };
         let value = response.value.unwrap_or_default();
-        if response.status == 404 && json::get(&value, &["error", "code"]).is_none() {
-            // A host that survived a deploy is still running the code it started from (§8) and has no identity route. It is replaced on the next
-            // drain-restart, so this is a retry, not a refusal.
-            return Err(ChatSessionError::with_code("The agent host is still updating. Try again in a moment.", "HOST_UNAVAILABLE").into());
-        }
         if response.status >= 400 {
             let message = json::get_str(&value, &["error", "message"]).unwrap_or(refused);
             let code = json::get_str(&value, &["error", "code"]).unwrap_or("SESSION_UNAVAILABLE");
@@ -191,7 +213,7 @@ impl AgentChatService {
         let Some(profile_id) = requested_profile_id(input.profile_id.as_ref(), true)? else {
             return Err(invalid_command("profileId is required (null for Global)."));
         };
-        // Spec 2026-11-14 §3: a busy account switch in flight owns the chat's launch until it ends.
+        // A busy account switch in flight owns the chat's launch until it ends.
         if self.chat.account_switch_of(id).is_some() {
             let message = "This chat is moving to another account. Switch the profile once the switch is done.";
             return Err(ChatSessionError::with_code(message, "COMMAND_REJECTED").into());
@@ -214,9 +236,11 @@ impl AgentChatService {
                 switches.shift_remove_index(0);
             }
         }
-        let (service, id) = (self.clone(), id.to_owned());
+        let (service, chat) = (self.clone(), id.to_owned());
+        let switch = self.identity_switch_turn(id, async move { service.switch_profile_now(&chat, command_id, profile_id).await });
+        let service = self.clone();
         rt::spawn(async move {
-            let outcome = service.switch_profile_now(&id, command_id, profile_id).await;
+            let outcome = switch.await;
             // A refusal is not remembered: the same commandId may be retried once the reason is gone. Forgotten before the answer settles, so
             // whoever awaited it finds the id free.
             if outcome.is_err() {
@@ -247,7 +271,7 @@ impl AgentChatService {
         let mut launch_fields = Self::account_launch_fields(&entry, adapter, launch.as_ref());
         let mut profile: Option<HostThreadProfile> = None;
         if let Some(profile_id) = &profile_id {
-            let resolved = self.profile_launch(profile_id.clone(), adapter, &account_id, &summary.project_path, launch_fields).await?;
+            let resolved = self.profile_launch(profile_id.clone(), adapter, &account_id, launch_fields).await?;
             launch_fields = resolved.fields;
             profile = Some(resolved.profile);
         }
@@ -307,7 +331,6 @@ impl AgentChatService {
             profile_id: profile_id.to_owned(),
             agent: adapter.as_str().to_owned(),
             account_id,
-            project_path: summary.project_path,
             base: base.clone(),
         };
         let error = match (profiles.resolve)(request).await {

@@ -1,6 +1,6 @@
 /**
  * Agent profile — this client's copy of the connected daemon's per-agent
- * profiles (`/api/agent-profile`, agent profile spec §7.2).
+ * profiles (`/api/agent-profile`).
  *
  * One module-level store, like the saved prompts': every panel instance
  * (docked, a phone's section) and the editor read the same snapshots. The
@@ -47,10 +47,11 @@ import {
   type TrustProfileItemRequest
 } from "@orquester/api";
 
-import { agentProfileErrorCode, agentProfileErrorStatus, agentProfileErrorText } from "./errors";
+import { browserStorage } from "../browser-storage";
+import { errorStatus } from "../error-text";
+import { agentProfileErrorCode, agentProfileErrorText } from "./errors";
 import { sanitizeAgentProfileSnapshot, sanitizeMutationResponse, sanitizeOverview } from "./sanitize";
-
-export { sanitizeAgentProfileSnapshot, sanitizeMutationResponse } from "./sanitize";
+import { asRecord } from "../json-record";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface AgentProfileApi {
@@ -238,7 +239,7 @@ function singleFlight(
 }
 
 function loadFailureText(error: unknown): string {
-  if (agentProfileErrorStatus(error) === 404 && agentProfileErrorCode(error) === null) {
+  if (errorStatus(error) === 404 && agentProfileErrorCode(error) === null) {
     return "This daemon does not support the agent config yet — update it.";
   }
   return agentProfileErrorText(error, "The daemon did not answer.");
@@ -482,21 +483,23 @@ async function mutate(api: AgentProfileApi, spec: MutationSpec): Promise<AgentPr
     if (gen !== generation) {
       return { ok: false, error: "The connection changed before the daemon answered.", code: null, status: null };
     }
-    if (answer.snapshot !== null) {
-      applyAgentProfileSnapshot(answer.snapshot);
+    const answers = spec.answers ?? spec.agent;
+    const snapshot = answer.snapshot?.agent === answers ? answer.snapshot : null;
+    if (snapshot !== null) {
+      applyAgentProfileSnapshot(snapshot);
     } else {
-      // An answer without a usable snapshot: our copy may be wrong.
-      void loadAgentProfile(api, spec.answers ?? spec.agent, { force: true });
+      // An answer without that agent's snapshot: our copy may be wrong.
+      void loadAgentProfile(api, answers, { force: true });
     }
     const notes = answer.notes.join(" ");
     setAgentProfileNotice({
       tone: "ok",
       text: notes.length > 0 ? `${spec.success} ${notes}` : `${spec.success} Applies to new sessions.`
     });
-    return { ok: true, snapshot: answer.snapshot, itemIds: answer.itemIds, notes: answer.notes };
+    return { ok: true, snapshot, itemIds: answer.itemIds, notes: answer.notes };
   } catch (error) {
     const code = agentProfileErrorCode(error);
-    const status = agentProfileErrorStatus(error);
+    const status = errorStatus(error);
     const message = agentProfileErrorText(error);
     if (gen === generation) {
       if (code === "PROFILE_CONFLICT") {
@@ -562,16 +565,11 @@ export function copyAgentProfileItem(
   return mutate(api, {
     agent,
     item,
-    run: async () => {
-      const response = await api.copyAgentProfileItem(agent, item.id, {
+    run: () =>
+      api.copyAgentProfileItem(agent, item.id, {
         toAgent,
         ...(onConflict !== undefined ? { onConflict } : {})
-      });
-      // The answer is the TARGET's snapshot; make sure it lands there only.
-      const parsed = sanitizeAgentProfileSnapshot((response as { snapshot?: unknown } | null)?.snapshot);
-      if (parsed !== null && parsed.agent !== toAgent) return { ...response, snapshot: null };
-      return response;
-    },
+      }),
     success: `Copied ${item.name} to ${target}.`,
     failure: `Couldn't copy ${item.name} to ${target}`,
     quietCodes: onConflict === undefined ? ["ITEM_EXISTS"] : [],
@@ -605,16 +603,6 @@ interface AgentProfilePrefs {
   agent: AgentProfileAgentId | null;
   /** The kind tab last shown per agent — only kinds that agent has. */
   tabs: Partial<Record<AgentProfileAgentId, ProfileItemKind>>;
-}
-
-/** The browser storage methods used by device preferences. */
-interface AgentProfileStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
 function parseJsonRecord(raw: string | null | undefined): Record<string, unknown> | null {
@@ -659,18 +647,10 @@ function serializeAgentProfilePrefs(prefs: AgentProfilePrefs, previous?: string 
 /** Read on first use, so importing this module never touches storage. */
 let prefsCache: AgentProfilePrefs | undefined;
 
-function storage(): AgentProfileStorage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
 function prefs(): AgentProfilePrefs {
   if (prefsCache === undefined) {
     try {
-      prefsCache = parseAgentProfilePrefs(storage()?.getItem(AGENT_PROFILE_STORAGE_KEY));
+      prefsCache = parseAgentProfilePrefs(browserStorage()?.getItem(AGENT_PROFILE_STORAGE_KEY));
     } catch {
       prefsCache = { agent: null, tabs: {} };
     }
@@ -682,7 +662,7 @@ function prefs(): AgentProfilePrefs {
 function writePrefs(next: AgentProfilePrefs): void {
   prefsCache = next;
   try {
-    const store = storage();
+    const store = browserStorage();
     if (store === null) return;
     store.setItem(AGENT_PROFILE_STORAGE_KEY, serializeAgentProfilePrefs(next, store.getItem(AGENT_PROFILE_STORAGE_KEY)));
   } catch {

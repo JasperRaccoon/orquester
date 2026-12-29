@@ -64,7 +64,7 @@ function usingWorkflow(id: string, profileId: string): Workflow {
   } as unknown as Workflow;
 }
 
-describe("session profile delete guard (spec §5.5, the saved-prompt expectWorkflowUses pattern)", () => {
+describe("session profile delete guard (the saved-prompt expectWorkflowUses pattern)", () => {
   async function withProfile(index: WorkflowReferenceIndex | null) {
     const { app } = await harness({ workflowReferences: () => index });
     const created = (await app.inject({ method: "POST", url: sessionProfileRoutes.list, payload: { name: "Ops" } })).json() as SessionProfileDetail;
@@ -236,6 +236,19 @@ describe("session profile routes", () => {
       const res = await app.inject(request);
       assert.equal(res.statusCode, status, `${label}: ${res.body}`);
       assert.equal((res.json() as SessionProfileErrorBody).error.code, code, label);
+    }
+  });
+
+  it("a JSON body over the route limit is 413 naming that limit", async () => {
+    const { app } = await harness();
+    const text = "x".repeat(1024 * 1024);
+    for (const [url, payload, limit] of [
+      [sessionProfileRoutes.profile("p"), { revision: "1", description: text }, 1],
+      [sessionProfileRoutes.instructions("p"), { revision: "1", text: text.repeat(4) }, 4]
+    ] as const) {
+      const res = await app.inject({ method: "PUT", url, payload });
+      assert.equal(res.statusCode, 413, url);
+      assert.deepEqual(res.json(), { error: { code: "INVALID_REQUEST", message: `The request body is larger than ${limit} MiB.` } });
     }
   });
 

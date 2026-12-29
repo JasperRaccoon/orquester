@@ -1,4 +1,4 @@
-// Automated workflows — the REST surface (spec §8.1), every path in `workflowRoutes`.
+// Automated workflows — the REST surface, every path in `workflowRoutes`.
 //
 // Registered on BOTH transports (the unix socket and the HTTP app, whose global bearer hook gates
 // `/api/*` already). Every refusal is `{error: {code, message, problems?}}` (`WorkflowError`).
@@ -14,9 +14,10 @@
 // writes each redacted chunk as the file grows until the block's log is no longer live or the
 // client hangs up; without it one window is answered, its position in `X-Log-*` headers.
 
-import { basename, dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
+  isGateWaiting,
   isRunActive,
   outputHandles,
   validateCron,
@@ -26,6 +27,7 @@ import {
   WORKFLOW_BLOCK_CATALOG,
   WORKFLOW_BLOCK_GUIDES,
   WORKFLOW_EXPRESSION_GUIDE,
+  WORKFLOW_NODE_CATEGORY,
   workflowRoutes,
   type AgentChainEntry,
   type AccountPreviewResponse,
@@ -34,6 +36,7 @@ import {
   type DecideWorkflowGateResponse,
   type ListWorkflowGatesResponse,
   type WorkflowRunStartedBy,
+  type WorkflowRunSummary,
   type GetWorkflowNodeOutputResponse,
   type GetWorkflowResponse,
   type GetWorkflowRunResponse,
@@ -82,16 +85,17 @@ import {
   WORKFLOW_NODE_TYPES,
   WORKFLOW_SECRET_NAME_PATTERN
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { USER_PRINCIPAL, type CallerPrincipal } from "@orquester/api/agent-chat";
 import type { ZodTypeAny } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import type { ProjectOps, WorkflowEngine } from "./contracts.ts";
+import { excerpt } from "../error-text.ts";
+import type { PersistedBlockState, ProjectOps, WorkflowEngine } from "./contracts.ts";
 import { previewExpressions, type ExpressionPreviewRun } from "./expression-preview.ts";
-import { isFinishedBlockStatus, WorkflowEngineError } from "./run-context.ts";
-import { GateRefusal, isWaiting } from "./gates/state.ts";
+import { addParentSecrets, isFinishedBlockStatus, ownRedactSecrets, WorkflowEngineError } from "./run-context.ts";
+import { GateRefusal } from "./gates/state.ts";
 import {
   engineUnavailable,
-  excerpt,
   invalidRequest,
   nodeNotFound,
   runNotFound,
@@ -111,16 +115,16 @@ export interface WorkflowRouteDeps {
   service: WorkflowService;
   secrets: WorkflowSecretsService;
   runStore: FileRunStore;
-  /** The engine once attached (`attachWorkflowEngine`), else null. Read per request. */
+  /** The engine once `startDaemon` has attached it, else null. Read per request. */
   engine: () => WorkflowEngine | null;
   /** Saved prompt ids, for `POST /api/workflows/validate`. */
   savedPromptIds: () => string[];
   /**
    * Resolves `GET /api/workflows?projectPath=` to the project it names — its path as stored and its
-   * workspace NAME — or null when it is not a `<workspaces>/<ws>/<project>` path. Defaults to the
-   * path's parent directory name as the workspace.
+   * workspace NAME — or null when it is not a `<workspaces>/<ws>/<project>` path. Also names the
+   * workspace of a referencing workflow's project.
    */
-  projectPathFilter?: (projectPath: string) => { path: string; workspace: string } | null;
+  projectPathFilter: (projectPath: string) => { path: string; workspace: string } | null;
   /**
    * Deletes a kept temporary project when the engine cannot (not attached yet, or its delete
    * failed) — the delete cascade must not drop the only record naming a directory it left behind.
@@ -175,7 +179,7 @@ function workflowBlockTypes(): WorkflowBlockTypesResponse {
     const entry = WORKFLOW_BLOCK_CATALOG[type];
     return {
       type,
-      category: entry.category,
+      category: WORKFLOW_NODE_CATEGORY[type],
       title: entry.title,
       description: entry.description,
       handles: outputHandles({ id: "example", type, config: entry.example }),
@@ -293,24 +297,33 @@ function sendError(reply: FastifyReply, error: unknown): FastifyReply {
       }
     });
   }
-  // A body over the route's limit (Fastify refuses it before the handler runs).
-  const fastifyCode = (error as { code?: unknown } | null)?.code;
-  if (fastifyCode === "FST_ERR_CTP_BODY_TOO_LARGE" || (error as { statusCode?: unknown } | null)?.statusCode === 413) {
-    return reply.code(413).send({
-      error: { code: "LIMIT_EXCEEDED", message: `The request body is larger than ${WORKFLOW_WRITE_BODY_LIMIT / 1024 / 1024} MiB.` }
-    });
-  }
   reply.log.error({ err: error }, "workflow route failed");
   return reply.code(500).send({ error: { code: "INTERNAL", message: "The workflow request failed; see the daemon log." } });
 }
 
-/** Who starts a run, from the request's principal (spec 2026-11-10 §6.3): a chat, else the person. */
-function startedByOf(principal: CallerPrincipal | undefined): WorkflowRunStartedBy {
-  return principal?.kind === "agent" ? { kind: "thread", sessionId: principal.threadId } : { kind: "human" };
+/**
+ * A body Fastify refuses before the handler runs (over the route's limit, of a media type with no
+ * parser, or not JSON). Fastify's own message can quote the body, so it is never passed on.
+ */
+function sendBodyError(reply: FastifyReply, error: unknown): FastifyReply {
+  const status = (error as { statusCode?: unknown } | null)?.statusCode;
+  if (status === 413) {
+    return reply.code(413).send({
+      error: { code: "LIMIT_EXCEEDED", message: `The request body is larger than ${WORKFLOW_WRITE_BODY_LIMIT / 1024 / 1024} MiB.` }
+    });
+  }
+  if (status === 415) {
+    return reply.code(415).send({ error: { code: "INVALID_REQUEST", message: "Send the request body as application/json." } });
+  }
+  if (typeof status === "number" && status >= 400 && status < 500) {
+    return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "The request body is not valid JSON." } });
+  }
+  return sendError(reply, error);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+/** Who starts a run, from the request's principal: a chat, else the person. */
+function startedByOf(principal: CallerPrincipal | undefined): WorkflowRunStartedBy {
+  return principal?.kind === "agent" ? { kind: "thread", sessionId: principal.threadId } : { kind: "human" };
 }
 
 function intQuery(value: unknown, fallback: number, min: number, max: number, name: string): number {
@@ -324,14 +337,14 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/**
- * The list's `?projectPath=` fallback when no `projectPathFilter` is wired (the parent directory as
- * the workspace, for matching temp workflows). Never used to NAME a workflow's workspace in an answer
- * (the reference routes leave it unknown instead).
- */
-function defaultProjectFilter(projectPath: string): { path: string; workspace: string } {
-  const path = resolve(projectPath);
-  return { path, workspace: basename(dirname(path)) };
+/** A block's whole output: its file, else the inline preview (also when the file is gone or unreadable). */
+async function storedOutput(runStore: FileRunStore, block: PersistedBlockState | undefined): Promise<unknown> {
+  if (block?.outputFile === undefined) return block?.output;
+  return runStore.readOutputFile(block.outputFile).catch(() => block.output);
+}
+
+function logNotRedactable(runId: string, missing: string): WorkflowError {
+  return new WorkflowError(404, "RUN_NOT_FOUND", `The log of run ${excerpt(runId)} cannot be shown: ${missing} is no longer on record, so its secrets cannot be redacted.`);
 }
 
 type WorkflowRequest = FastifyRequest<{
@@ -357,10 +370,10 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       }
     };
 
-  /** Write routes: room for a 2 MiB definition, and a too-big body answered in the workflow shape. */
+  /** Write routes: room for a 2 MiB definition, and a refused body answered in the workflow shape. */
   const writeRoute = {
     bodyLimit: WORKFLOW_WRITE_BODY_LIMIT,
-    errorHandler: (error: unknown, _request: FastifyRequest, reply: FastifyReply) => sendError(reply, error)
+    errorHandler: (error: unknown, _request: FastifyRequest, reply: FastifyReply) => sendBodyError(reply, error)
   };
 
   const requireEngine = (): WorkflowEngine => {
@@ -370,13 +383,36 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
   };
 
   /** A run the store or the engine knows; its workflow id is what redaction and ownership read. */
-  const requireRunSummary = async (runId: string): Promise<{ workflowId: string }> => {
+  const requireRunSummary = async (runId: string): Promise<Pick<WorkflowRunSummary, "workflowId" | "parentRunId">> => {
     const known = runStore.summaryOf(runId);
     if (known) return known;
     const engine = deps.engine();
     const run = engine !== null ? await engine.getRun(runId) : await runStore.load(runId);
     if (!run) throw runNotFound(runId);
     return run;
+  };
+
+  /**
+   * What a run's log is redacted with: what the run redacts of its own, and what the runs above it do
+   * (a parent can render a secret into a child's input). Refused while one of them, or its workflow
+   * (whose secrets went with it), is no longer on record: the log would show those secrets.
+   */
+  const logSecretsOf = async (runId: string, run: Pick<WorkflowRunSummary, "workflowId" | "parentRunId">): Promise<Record<string, string>> => {
+    const redactedBy = async (id: string, workflowId: string): Promise<Record<string, string>> => {
+      if (service.get(workflowId) === null) throw logNotRedactable(runId, `the workflow of run ${excerpt(id)}`);
+      const stored = await runStore.load(id);
+      return ownRedactSecrets(stored?.definition, secrets.resolve(workflowId), stored?.secretExpressions);
+    };
+    const union = await redactedBy(runId, run.workflowId);
+    const seen = new Set<string>();
+    for (let id = run.parentRunId; id !== undefined && !seen.has(id); ) {
+      seen.add(id);
+      const above: Pick<WorkflowRunSummary, "workflowId" | "parentRunId"> | null = runStore.summaryOf(id) ?? (await runStore.load(id));
+      if (above === null) throw logNotRedactable(runId, `run ${excerpt(id)}, which started it,`);
+      addParentSecrets(union, await redactedBy(id, above.workflowId));
+      id = above.parentRunId;
+    }
+    return union;
   };
 
   // ---- Definitions ----------------------------------------------------------------------------
@@ -387,7 +423,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       let workflows = service.list();
       const projectPath = optionalString(request.query.projectPath);
       if (projectPath !== undefined) {
-        const target = (deps.projectPathFilter ?? defaultProjectFilter)(projectPath);
+        const target = deps.projectPathFilter(projectPath);
         if (target === null) throw invalidRequest("projectPath must be a project directory, <workspaces>/<workspace>/<project>.");
         const targetPath = resolve(target.path);
         workflows = workflows.filter((workflow) =>
@@ -530,13 +566,13 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
   // ---- The reference index (read-only) --------------------------------------------------------
 
   /**
-   * The workspace of a workflow's own project, when KNOWN: a temp project's, or what the wired
-   * `projectPathFilter` says. Without one, none — never the path's parent guessed as one (a reader
-   * that hides other workspaces' names treats an unknown workspace as another's).
+   * The workspace of a workflow's own project, when KNOWN: a temp project's, or what
+   * `projectPathFilter` says (a reader that hides other workspaces' names treats an unknown
+   * workspace as another's).
    */
   const workspaceOf = (project: WorkflowProject): string | undefined => {
     if (project.kind === "temp") return project.workspace;
-    return deps.projectPathFilter?.(project.projectPath)?.workspace;
+    return deps.projectPathFilter(project.projectPath)?.workspace;
   };
   const named = <T extends Omit<WorkflowReference, "workspace">>(entry: T): T & { workspace?: string } => {
     const workspace = workspaceOf(entry.project);
@@ -601,17 +637,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     if (!persisted) return null;
     return {
       run: persistedRunToWire(persisted),
-      output: async (nodeId) => {
-        const block = persisted.blocks[nodeId];
-        if (block?.outputFile !== undefined) {
-          try {
-            return await runStore.readOutputFile(block.outputFile);
-          } catch {
-            // The file is gone or unreadable: the inline preview is all there is.
-          }
-        }
-        return block?.output;
-      }
+      output: async (nodeId) => storedOutput(runStore, persisted.blocks[nodeId])
     };
   };
 
@@ -684,7 +710,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       service.require(request.params.id);
       const body = request.body ?? {};
       if (!isRecord(body)) throw invalidRequest("The body must be a JSON object.");
-      // Who started the run is the daemon's word (spec 2026-11-10 §6.3): the request's principal —
+      // Who started the run is the daemon's word: the request's principal —
       // an in-chat agent's minted in-process, never a field a client can send (one is dropped).
       const { startedBy: _ignored, ...rest } = body;
       return engine.run(request.params.id, rest as RunWorkflowRequest, { startedBy: startedByOf(request.principal) });
@@ -743,14 +769,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       if (!run) throw runNotFound(runId);
       const block = run.blocks[nodeId];
       if (!block) throw nodeNotFound(nodeId);
-      if (block.outputFile !== undefined) {
-        try {
-          return { output: await runStore.readOutputFile(block.outputFile) };
-        } catch {
-          // The file is gone or unreadable: the inline preview is all there is.
-        }
-      }
-      return { output: block.output ?? null };
+      return { output: (await storedOutput(runStore, block)) ?? null };
     })
   );
 
@@ -778,13 +797,15 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
           path = block.attempt >= 1 ? join(runStore.attemptPath(runId, nodeId, storageAttempt(block)), `${stream}.log`) : null;
         }
         const isLive = (): boolean => deps.engine()?.isNodeLogLive(runId, nodeId) ?? false;
-        const redactor = createRedactor(secrets.resolve(summary.workflowId));
+        const redactor = createRedactor(await logSecretsOf(runId, summary));
 
         if (!follow) {
           const window =
             path === null
               ? { text: "", nextOffset: offset, eof: true, size: 0 }
               : await readLogWindow(path, offset, maxBytes, redactor, { holdTail: isLive() });
+          // The MCP tools' in-process client sees no headers.
+          if (request.query.format === "json") return window;
           return reply
             .header("x-log-next-offset", String(window.nextOffset))
             .header("x-log-eof", window.eof ? "1" : "0")
@@ -860,7 +881,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     })
   );
 
-  // ---- report_step_result (spec 2026-11-10 §5.2) -------------------------------------------------
+  // ---- report_step_result -------------------------------------------------
 
   // The calling chat is the request's agent principal (minted in-process by the catalog executor for
   // an in-chat tool call), never a body field: any other caller — the GUI, a REST client, an external
@@ -884,7 +905,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     })
   );
 
-  // ---- Gates (spec 2026-11-10 §6, §8) ---------------------------------------------------------------
+  // ---- Gates ---------------------------------------------------------------
 
   app.get(
     workflowRoutes.gates,
@@ -893,7 +914,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       const includeDecided = request.query.includeDecided === "1" || request.query.includeDecided === "true";
       let projectPath: string | undefined;
       if (raw !== undefined) {
-        const target = (deps.projectPathFilter ?? defaultProjectFilter)(raw);
+        const target = deps.projectPathFilter(raw);
         if (target === null) throw invalidRequest("projectPath must be a project directory, <workspaces>/<workspace>/<project>.");
         projectPath = resolve(target.path);
       }
@@ -903,7 +924,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       // No engine yet (boot): the waiting gates the unfinished runs on disk recorded.
       const gates = (await runStore.listUnfinished())
         .filter((run) => projectPath === undefined || (run.projectPath !== undefined && resolve(run.projectPath) === projectPath))
-        .flatMap((run) => Object.values(run.gates ?? {}).filter((gate) => includeDecided || isWaiting(gate)).map((gate) => ({ ...gate, workflowName: run.workflowName, ...(run.projectPath !== undefined ? { projectPath: run.projectPath } : {}) })))
+        .flatMap((run) => Object.values(run.gates ?? {}).filter((gate) => includeDecided || isGateWaiting(gate)).map((gate) => ({ ...gate, workflowName: run.workflowName, ...(run.projectPath !== undefined ? { projectPath: run.projectPath } : {}) })))
         .sort((x, y) => (x.openedAt < y.openedAt ? -1 : x.openedAt > y.openedAt ? 1 : 0));
       return { gates };
     })
@@ -931,7 +952,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       } catch (error) {
         if (error instanceof GateRefusal) {
           if (error.code === "ENGINE_UNAVAILABLE") throw engineUnavailable();
-          throw new WorkflowError(error.statusCode as 400 | 403 | 404 | 409, error.code, error.message);
+          throw new WorkflowError(error.statusCode as 400 | 403 | 404 | 409 | 503, error.code, error.message);
         }
         throw error;
       }

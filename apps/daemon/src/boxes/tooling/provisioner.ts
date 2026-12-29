@@ -1,5 +1,5 @@
 /**
- * `BoxToolingProvisioner` (spec §10): puts every per-session tooling plugin
+ * `BoxToolingProvisioner`: puts every per-session tooling plugin
  * (today Better TS Typecheck) into a box, and tells new sessions in that box
  * what to load — in the box's own paths, so a host path never reaches it.
  *
@@ -100,7 +100,6 @@ export interface BoxToolingProvisionerHandle extends BoxToolingProvisioner {
  * (`hostToBoxPath`: unchanged on POSIX boxes, under `C:\orq\` on Windows).
  */
 export function toolingTargetContext(input: {
-  boxId: string;
   sys: Pick<BoxSysInfo, "os" | "arch" | "libc" | "dataDir">;
   paths: BoxPathMap;
   pluginId: string;
@@ -116,7 +115,6 @@ export function toolingTargetContext(input: {
     if (!workspacesRoots.includes(boxRoot)) workspacesRoots.push(boxRoot);
   }
   return {
-    boxId: input.boxId,
     target: { os, arch, libc },
     path: rules,
     pluginDir: boxToolingPluginDir(os, dataDir, input.pluginId),
@@ -142,6 +140,8 @@ interface BoxEntry {
   contributions: Map<string, SessionToolingContribution>;
   /** Archives the last good plan of each plugin uses (kept in the host cache). */
   artifacts: Map<string, ToolArtifact[]>;
+  /** Archives the running provision needs: a box can be uploading one while another box's provision ends. */
+  installing: ToolArtifact[];
   /** `forget` ran: a provision still running for it changes nothing any more. */
   forgotten: boolean;
 }
@@ -166,6 +166,7 @@ export function createBoxToolingProvisioner(deps: BoxToolingProvisionerDeps): Bo
         statuses: new Map(),
         contributions: new Map(),
         artifacts: new Map(),
+        installing: [],
         forgotten: false
       };
       boxes.set(boxId, entry);
@@ -194,7 +195,6 @@ export function createBoxToolingProvisioner(deps: BoxToolingProvisionerDeps): Bo
     const configured = resolve(deps.workspacesDir());
     const real = await realpath(configured).catch(() => configured);
     return toolingTargetContext({
-      boxId: connection.boxId,
       sys: connection.sys,
       paths: connection.paths,
       pluginId: plugin.id,
@@ -222,6 +222,7 @@ export function createBoxToolingProvisioner(deps: BoxToolingProvisionerDeps): Bo
         return null;
       }
       if (plan.kind === "install") {
+        entry.installing = plan.artifacts;
         for (const artifact of plan.artifacts) {
           step = "download";
           const archivePath = await cache.ensure(artifact, context.target, signal);
@@ -231,7 +232,7 @@ export function createBoxToolingProvisioner(deps: BoxToolingProvisionerDeps): Bo
       }
       step = "files";
       for (const file of plan.files) {
-        await connection.writeFile(file.path, file.content, { mode: file.mode ?? 0o644, mkdirs: true });
+        await connection.writeFile(file.path, file.content, { mode: 0o644, mkdirs: true });
       }
       if (plan.kind === "off") {
         contribute(entry, plugin.id, null);
@@ -253,19 +254,19 @@ export function createBoxToolingProvisioner(deps: BoxToolingProvisionerDeps): Bo
       entry.stale = true;
       setStatus(boxId, entry, plugin.id, "failed", message);
       return message;
+    } finally {
+      entry.installing = [];
     }
   };
 
-  /** Drop cached archives of the tools just installed that no box's last good plan uses. */
+  /** Drop cached archives of the tools just installed that no box's last good plan or running provision uses. */
   const pruneCache = async (tools: ReadonlySet<string>) => {
     for (const tool of tools) {
-      const keep = new Set<string>();
-      for (const box of boxes.values()) {
-        for (const artifacts of box.artifacts.values()) {
-          for (const artifact of artifacts) if (artifact.tool === tool) keep.add(artifact.version);
-        }
-      }
-      await cache.prune(tool, keep).catch((error) => logger.warn(`Failed to prune cached ${tool} archives`, error));
+      const inUse = (version: string) =>
+        [...boxes.values()].some((box) =>
+          [...box.installing, ...[...box.artifacts.values()].flat()].some((artifact) => artifact.tool === tool && artifact.version === version)
+        );
+      await cache.prune(tool, inUse).catch((error) => logger.warn(`Failed to prune cached ${tool} archives`, error));
     }
   };
 

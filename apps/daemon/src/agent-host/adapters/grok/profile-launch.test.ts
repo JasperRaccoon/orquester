@@ -18,14 +18,14 @@ import { parse as parseToml } from "@decimalturn/toml-patch";
 import { GROK_PROFILE_ENV, GROK_USER_SKILL_ROOTS, type GrokPluginNamesResult } from "../../../agent-isolation/grok.ts";
 import { localBoxConnection } from "../../../boxes/testing.ts";
 import { createAgentHostBoxes } from "../../boxes/index.ts";
-import { recordingSync, recordingTokens } from "../../boxes/testing.ts";
+import { recordingSync, recordingTokens, writeLoginShell } from "../../boxes/testing.ts";
 import { writePreparedManifest } from "../../../session-profiles/manifest.ts";
 import { grokPreparer } from "../../../session-profiles/preparers/grok.ts";
 import { GROK_FIXTURE_SECRETS, makeGrokProfileFixture } from "../../../session-profiles/preparers/grok.testing.ts";
-import type { AdapterContext } from "../../adapter.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
 import { ProfileLaunchError } from "../profile-manifest.ts";
 import { boxGrokPluginNames } from "./box-launch.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { createGrokAdapter } from "./index.ts";
 import { prepareGrokProfileSpawn } from "./profile-launch.ts";
 
@@ -146,11 +146,9 @@ describe("prepareGrokProfileSpawn", () => {
 
   it("boxes: a box thread's inspect runs the box's grok in the box, under the profile home; the home is synced again", async () => {
     const { root, preparedDir, profile, env, accountHome } = await setup();
-    // The box's own `grok` in `~/.local/bin` (its login PATH has none, nor does this machine's).
+    // The box's own `grok` in `~/.local/bin` (its login PATH has none).
     const boxHome = join(root, "box-home");
-    await mkdir(join(boxHome, ".local", "bin"), { recursive: true });
-    await writeFile(join(boxHome, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n');
-    await chmod(join(boxHome, "sh"), 0o755);
+    await writeLoginShell(boxHome);
     const boxGrok = join(boxHome, ".local", "bin", "grok");
     const script = (code: number) =>
       `#!/bin/sh\nprintf '{"plugins":[{"name":"in-box"},{"name":"%s"},{"name":"%s"},{"name":"toolbox"}]}' "$GROK_HOME" "$(pwd)"\nexit ${code}\n`;
@@ -245,36 +243,30 @@ describe("Grok adapter — profile starts", () => {
       ].join("\n")
     );
     await chmod(bin, 0o755);
-    const controller = new AbortController();
-    let ids = 0;
-    const quiet = (): void => undefined;
-    const context: AdapterContext = {
-      logger: { debug: quiet, info: quiet, warn: quiet, error: quiet },
-      clock: { now: () => new Date(0), nowIso: () => "2026-10-18T00:00:00.000Z" },
-      ids: { eventId: () => `e${(ids += 1)}`, messageId: (prefix) => `${prefix}-${(ids += 1)}`, uuid: () => `u${(ids += 1)}` },
-      resolveAttachmentPath: async () => await Promise.resolve(root),
-      attachmentsDir: () => root,
-      logRawFrame: () => undefined,
+    const { context, abort } = createFakeContext({
       buildEnv: () => ({ PATH: process.env.PATH ?? "", TMPDIR: root, GROK_MOCK_SCENARIO: "happy", ...env }),
       resolveBin: async () => await Promise.resolve(bin),
-      sessionPath: () => process.env.PATH ?? "",
-      tmpDir: () => root,
-      signal: controller.signal
-    };
+      tmpDir: () => root
+    });
     const adapter = await createGrokAdapter(context);
+    let turnEnded!: () => void;
+    const turnEnd = new Promise<void>((resolve) => {
+      turnEnded = resolve;
+    });
     const drain = (async () => {
-      for await (const _event of adapter.events) {
-        // consumed so the adapter's queue never grows
+      for await (const event of adapter.events) {
+        if (event.type === "turn.completed") turnEnded();
       }
     })();
     const stop = async (): Promise<void> => {
-      controller.abort();
+      abort.abort();
       await adapter.stopAll();
       await drain;
     };
     return {
       adapter,
       stop,
+      turnEnd,
       argv: async () => (await readFile(`${record}.argv`, "utf8")).trim().split("\n"),
       env: async () => Object.fromEntries((await readFile(`${record}.env`, "utf8")).trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)))
     };
@@ -311,6 +303,23 @@ describe("Grok adapter — profile starts", () => {
         GROK_CLAUDE_SKILLS_ENABLED: ""
       });
       assert.deepEqual((await readToml(join(preparedDir, "config.toml"))).plugins, { disabled: ["superpowers"] });
+    } finally {
+      await rig.stop();
+    }
+  });
+
+  it("a profile session's commands never enter the machine's catalog: a Global chat's menu does not offer them", async () => {
+    const { root, profile, preparedDir, env } = await setup();
+    const rig = await adapterRig(root, { ...env, GROK_HOME: preparedDir });
+    try {
+      await rig.adapter.startSession(startInput(root, profile));
+      await rig.adapter.sendTurn({ threadId: "t1", input: "hi", attachments: [], interactionMode: "default" });
+      await rig.turnEnd;
+      const names = (commands?: Array<{ name: string }>): string[] => commands?.map((command) => command.name) ?? [];
+      const own = await rig.adapter.sessionCatalog!("t1");
+      assert.ok(names(own?.slashCommands).includes("loop"), "the profile session reported it");
+      const machine = await rig.adapter.refreshSnapshot();
+      assert.equal(names(machine.slashCommands).includes("loop"), false);
     } finally {
       await rig.stop();
     }

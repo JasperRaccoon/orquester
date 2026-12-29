@@ -1,5 +1,5 @@
 /**
- * Claude adapter — what a profile thread launches with (Agent Profiles spec §6.0, §6.1).
+ * Claude adapter — what a profile thread launches with.
  *
  * Claude keeps the account's `CLAUDE_CONFIG_DIR`; a profile chat differs from a Global one only in
  * its SDK options (`launch.ts`). {@link loadClaudeProfileLaunch} gathers their inputs at every
@@ -8,7 +8,7 @@
  *   FAILS the start — never a Global launch) and the files it names: the generated and copied
  *   plugins, the instructions, the MCP servers (with secrets);
  * - the account's user `settings.json` (`<CLAUDE_CONFIG_DIR>/settings.json`), filtered by
- *   `claudeRuntimeSettings` — the runtime settings a profile chat carries over (§6.0). Missing or
+ *   `claudeRuntimeSettings` — the runtime settings a profile chat carries over. Missing or
  *   invalid reads as `{}`;
  * - what keeps the PROJECT's own files loading as in a Global chat although the recipe would drop
  *   them: its `.claude/` skills and commands are added to the `skills` allow-list, and its
@@ -34,17 +34,16 @@
  * Static imports only (AGENTS.md: no dynamic `import()` under `agent-host`).
  */
 
-import { randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 import type { SdkPluginConfig } from "@anthropic-ai/claude-agent-sdk";
+import { isRecord } from "@orquester/config/json";
 
 import {
   claudeInstalledPluginIds,
   claudeProjectEntryNames,
   claudeProjectMcpServers,
-  isPlainObject,
   mcpServersOf,
   readJsonObject,
   type ClaudeNamesFs
@@ -52,11 +51,12 @@ import {
 import { claudeRuntimeSettings } from "../../../agent-isolation/runtime-settings.ts";
 import type { ClaudePreparedHooks, ClaudePreparedSection } from "../../../session-profiles/manifest/claude.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
+import { replaceFile } from "../../store/files.ts";
 import { loadProfileManifest, ProfileLaunchError } from "../profile-manifest.ts";
 
 type Doc = Record<string, unknown>;
 
-/** Env a profile chat adds (spec §6.1): no claude.ai connectors, no auto-memory. */
+/** Env a profile chat adds: no claude.ai connectors, no auto-memory. */
 export const CLAUDE_PROFILE_ENV: Readonly<Record<string, string>> = {
   ENABLE_CLAUDEAI_MCP_SERVERS: "false",
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"
@@ -175,12 +175,12 @@ export async function loadClaudeProfileLaunch(
     )
   );
   const claudeJson = await readJsonObject(where.claudeJson);
-  const projectEntry = isPlainObject(claudeJson?.projects) ? claudeJson.projects[resolve(input.cwd)] : undefined;
+  const projectEntry = isRecord(claudeJson?.projects) ? claudeJson.projects[resolve(input.cwd)] : undefined;
 
   const disabledMcp = new Set([
     ...stringList(carriedSettings.disabledMcpjsonServers),
     ...projectSettings.flatMap((doc) => stringList(doc?.disabledMcpjsonServers)),
-    ...(isPlainObject(projectEntry) ? stringList(projectEntry.disabledMcpjsonServers) : [])
+    ...(isRecord(projectEntry) ? stringList(projectEntry.disabledMcpjsonServers) : [])
   ]);
   const mcpServers: Record<string, Doc> = {};
   // A managed profile without built-in tools (the Knowledge indexer) gets its own servers only:
@@ -195,7 +195,7 @@ export async function loadClaudeProfileLaunch(
   const disabledPluginIds = [
     ...new Set([
       ...(await claudeInstalledPluginIds(where.configDir)),
-      ...projectSettings.flatMap((doc) => (isPlainObject(doc?.enabledPlugins) ? Object.keys(doc.enabledPlugins) : []))
+      ...projectSettings.flatMap((doc) => (isRecord(doc?.enabledPlugins) ? Object.keys(doc.enabledPlugins) : []))
     ])
   ];
 
@@ -217,17 +217,9 @@ export async function loadClaudeProfileLaunch(
   };
 }
 
-/** Writes `value` as JSON to `path` (0600) via a temp file and a rename. */
+/** Writes `value` as JSON to `path` (0600), whole or not at all. */
 async function writeSecretJson(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  const handle = await open(tmp, "wx", 0o600);
-  try {
-    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`);
-  } finally {
-    await handle.close();
-  }
-  await chmod(tmp, 0o600);
-  await rename(tmp, path);
+  await replaceFile(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /**

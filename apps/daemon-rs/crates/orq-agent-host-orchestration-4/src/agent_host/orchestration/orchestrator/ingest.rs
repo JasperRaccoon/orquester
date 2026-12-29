@@ -16,13 +16,13 @@ use serde_json::{Map, json};
 pub(crate) struct BaselineInput {
     /// The turn it precedes, when it has an id.
     pub turn_id: Option<String>,
-    /// The baseline's own count: the ordinal of the turn it precedes, minus one (§5.5). `None`: the service derives it from the checkpoints.
+    /// The baseline's own count: the ordinal of the turn it precedes, minus one. `None`: the service derives it from the checkpoints.
     pub turn_count: Option<i64>,
 }
 
 impl Core {
     /// One activity per capture: `checkpoint.captured` when the ref landed clean, `checkpoint.capture.failed` when the capture failed **or** only the diff
-    /// summary was unavailable. Never fails the turn (§5.4).
+    /// summary was unavailable. Never fails the turn.
     pub(crate) async fn append_capture_outcome(
         self: &Rc<Self>,
         runtime: &Rc<ThreadRuntime>,
@@ -49,12 +49,12 @@ impl Core {
         .await
     }
 
-    /// A turn's 1-based position among the thread's started turns (§5.5).
+    /// A turn's 1-based position among the thread's started turns.
     pub(crate) fn turn_ordinal_of(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, turn_id: Option<&str>) -> Option<i64> {
         turn_ordinal(&runtime.state.borrow().turns, turn_id?)
     }
 
-    /// The dispatch-time baseline's count (§5.4, §5.5): how many turns have started so far. A steer joins the RUNNING turn rather than starting one, so its
+    /// The dispatch-time baseline's count: how many turns have started so far. A steer joins the RUNNING turn rather than starting one, so its
     /// baseline is that turn's own, already captured.
     pub(crate) fn dispatch_baseline_turn_count(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> i64 {
         let active_turn_id = self.current_session(runtime).active_turn_id;
@@ -65,12 +65,15 @@ impl Core {
         }
     }
 
-    /// Awaitable on purpose (§5.4, R5 #6): the baseline must be "the tree as it was before the turn", so the `/turn` dispatch path waits for it. The
+    /// Awaitable on purpose: the baseline must be "the tree as it was before the turn", so the `/turn` dispatch path waits for it. The
     /// `turn.started` call site stays fire-and-forget: by then it is only the idempotent backstop. A failure is logged.
     pub(crate) fn capture_baseline(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, input: BaselineInput) -> Promise<()> {
         let Some(head) = self.head_of(runtime) else { return Promise::resolved(()) };
         let (core, thread) = (self.clone(), runtime.clone());
         let captured = runtime.captures.run(move || async move {
+            if thread.deleted.get() {
+                return Ok(());
+            }
             let checkpoints = thread.state.borrow().checkpoints.clone();
             let result = core
                 .checkpoints
@@ -82,7 +85,7 @@ impl Core {
                     turn_count: input.turn_count,
                 })
                 .await?;
-            // A non-git project skips silently, and stops the ingestion placeholder of §5.4 being written for it at all.
+            // A non-git project skips silently, and stops the ingestion placeholder being written for it at all.
             let Some(result) = result else {
                 thread.checkpoints_unavailable.set(true);
                 return Ok(());
@@ -102,12 +105,15 @@ impl Core {
         })
     }
 
-    /// `turn_count` is the completing turn's ordinal (§5.5), read when the turn ended, not when the capture queue gets to it, by which time a revert may
+    /// `turn_count` is the completing turn's ordinal, read when the turn ended, not when the capture queue gets to it, by which time a revert may
     /// have truncated the row. `None`: the service falls back to a placeholder's count and then to its own derivation.
     pub(crate) fn capture_turn_end(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, turn_id: Option<&str>, turn_count: Option<i64>) {
         let Some(head) = self.head_of(runtime) else { return };
         let (core, thread, turn_id) = (self.clone(), runtime.clone(), turn_id.map(str::to_owned));
         let captured = runtime.captures.run(move || async move {
+            if thread.deleted.get() {
+                return Ok(());
+            }
             let (assistant_message_id, checkpoints) = {
                 let state = thread.state.borrow();
                 let turn = state.turns.iter().find(|entry| entry.turn_id == turn_id);
@@ -122,7 +128,6 @@ impl Core {
                     assistant_message_id,
                     checkpoints: Some(checkpoints),
                     active_turn_id: core.current_session(&thread).active_turn_id,
-                    started_turn_id: None,
                     turn_count,
                 })
                 .await?;
@@ -169,6 +174,9 @@ impl Core {
                             events.return_();
                             return;
                         }
+                        if let Some(on_event_taken) = &core.options.on_event_taken {
+                            on_event_taken();
+                        }
                         if let Err(error) = core.consume_event(&adapter, Rc::new(event)).await {
                             core.logger.error("agent-host: failed to ingest a runtime event", Some((&error).into()));
                         }
@@ -201,8 +209,8 @@ impl Core {
             mark_write.await;
         }
         let historical = is_historical_runtime_event(&event);
-        // §3.1 for EVERY live turn. A turn the provider starts by itself (a goal's continuation, the turn Codex starts for a host `/goal`, one after a
-        // create-time or a goals §5.5 boot resume) never went through `send_turn_effect`, so nothing armed a watchdog for it: its first `turn.started`
+        // For EVERY live turn. A turn the provider starts by itself (a goal's continuation, the turn Codex starts for a host `/goal`, one after a
+        // create-time or a boot resume) never went through `send_turn_effect`, so nothing armed a watchdog for it: its first `turn.started`
         // does. The explicit arms stay. A replayed turn is the past and is never watched.
         let unwatched = runtime.watchdog.borrow().is_none();
         if matches!(event.body, RuntimeEventBody::TurnStarted(_)) && unwatched && !historical {
@@ -224,17 +232,17 @@ impl Core {
             self.provider_thread_owners.borrow_mut().insert(payload.provider_thread_id.clone(), event.thread_id.clone());
         }
         // `auth.status` and `account.rate-limits.updated` are not thread facts: ingestion hands them to `on_account_event`, which routes them to the
-        // snapshot registry (§5.1). One path, not two.
+        // snapshot registry. One path, not two.
         self.ingestion.ingest(event.clone()).await?;
         // After ingestion, so the fold already holds the turn row the capture reads its `assistant_message_id` from, and the row carries the provider's
-        // id, which is what places the turn in the thread's ORDER (§5.5): its ordinal is the checkpoint's count.
+        // id, which is what places the turn in the thread's ORDER: its ordinal is the checkpoint's count.
         let turn_id = event.turn_id.as_deref();
         match &event.body {
             RuntimeEventBody::TurnStarted(_) => {
-                // A new turn after a rewind legitimately advances the count past the target, so the late-capture guard ends here (§5.5).
+                // A new turn after a rewind legitimately advances the count past the target, so the late-capture guard ends here.
                 if !historical {
                     runtime.reverted_to.set(None);
-                    // Any other turn starting (the provider's own, a continuation's) means the marked turn is behind the thread (§3.3).
+                    // Any other turn starting (the provider's own, a continuation's) means the marked turn is behind the thread.
                     let other_marked = runtime.continue_after_restart.borrow().as_ref().is_some_and(|marker| Some(marker.turn_id.as_str()) != turn_id);
                     if other_marked {
                         self.drop_continuation_marker(&runtime).await;
@@ -252,14 +260,14 @@ impl Core {
                     }
                 }
                 // Backstop for turns the host did not dispatch itself (a continuation, an adapter-initiated turn). The turn id is recorded with it, so a
-                // stale abort for another turn cannot mint a checkpoint later (§5.4).
+                // stale abort for another turn cannot mint a checkpoint later.
                 let ordinal = self.turn_ordinal_of(&runtime, turn_id);
                 let input = BaselineInput { turn_id: event.turn_id.clone(), turn_count: ordinal.map(|ordinal| ordinal - 1) };
                 self.capture_baseline(&runtime, input).detach();
             }
             RuntimeEventBody::TurnCompleted(_) | RuntimeEventBody::TurnAborted(_) => {
                 self.persist_cursor_at_turn_end(&runtime);
-                // The crash-resumed turn ended: the next unexpected stop counts from one, unless the work it started runs on (host updates R3): a host
+                // The crash-resumed turn ended: the next unexpected stop counts from one, unless the work it started runs on (host updates): a host
                 // that dies under those subagents again counts on, so their revivals are bounded too. The count goes when that work ends
                 // (`sync_background_work_mark`).
                 let resumed = runtime.crash_resumed_turn.borrow().as_ref().is_some_and(|resumed| Some(resumed.turn_id.as_str()) == turn_id);
@@ -291,7 +299,7 @@ impl Core {
             }
             _ => {}
         }
-        // Host updates (P2.3 R19): every event may end a retiring host's last live work.
+        // Host updates: every event may end a retiring host's last live work.
         self.retirement.poke(&runtime.id);
         Ok(())
     }
@@ -351,7 +359,7 @@ impl Core {
             if events.is_empty() {
                 return Ok(());
             }
-            // Host updates (P2.3 R19): a released thread's late rows (its closed session's last words) belong to no one here; the next host writes the
+            // Host updates: a released thread's late rows (its closed session's last words) belong to no one here; the next host writes the
             // thread from its own session.
             if core.ownership.is_foreign(&thread_id) {
                 let detail = json!({ "threadId": thread_id, "events": events.len() });
@@ -362,6 +370,10 @@ impl Core {
                 Some(runtime) => runtime,
                 None => core.load_runtime(&thread_id).await?,
             };
+            // A deleted chat's late rows have no log to go to; writing them would make its directory again.
+            if runtime.state.borrow().head.is_none() && runtime.parse_error.borrow().is_none() {
+                return Ok(());
+            }
             // The pending-turn rule is the host's, not any one writer's: an adapter that reports `ready` while a turn start is in flight must not settle
             // the row the command opened. Nor is a closure the host already wrote written twice (`repeats_host_closure`).
             let mut guarded = Vec::with_capacity(events.len());

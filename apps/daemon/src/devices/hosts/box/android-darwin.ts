@@ -1,5 +1,5 @@
 /**
- * Android emulators on an owner's Apple Silicon Mac (tailnet machines spec §4.4 item 2): the
+ * Android emulators on an owner's Apple Silicon Mac: the
  * macOS side of `android-host.ts` (constants and pure functions; the Linux side is
  * `android-remote.ts`). The Mac runs arm64-v8a system images under Hypervisor.framework (`hvf`),
  * beside its iOS simulators (`host.ts`):
@@ -23,6 +23,7 @@ import { FIX_ACTIONS } from "../../android/readiness.ts";
 import { FFMPEG_MAC_ARM64, macFfmpegBinDir, macJreHome, TEMURIN_JRE_MAC_ARM64 } from "../../toolchain/macos.ts";
 import type { AndroidBoxProbe } from "./android-remote.ts";
 import { ANDROID_HOST_HARD_CAP, BOX_DISK_RESERVED_BYTES, BOX_EMULATOR_BYTES, BOX_EMULATOR_DISK_BYTES, VCPUS_PER_EMULATOR } from "./android-remote.ts";
+import { probeValues, versionMajor } from "./remote.ts";
 import { IOS_SIM_CPUS, type MachineDeviceLoad } from "./shared-load.ts";
 
 /** A Mac's Android device root: beside the iOS host's `~/.orquester/devices`, never inside its files. */
@@ -59,7 +60,6 @@ printf 'user=%s\\n' "$user"
 node=$(command -v node 2> /dev/null || true)
 printf 'node=%s\\n' "$node"
 if [ -n "$node" ]; then printf 'node_version=%s\\n' "$("$node" --version 2> /dev/null)"; fi
-printf 'npm=%s\\n' "$(command -v npm 2> /dev/null || true)"
 printf 'hvf=%s\\n' "$(sysctl -n kern.hv_support 2> /dev/null)"
 printf 'vm=%s\\n' "$(sysctl -n kern.hv_vmm_present 2> /dev/null)"
 printf 'chip=%s\\n' "$(sysctl -n machdep.cpu.brand_string 2> /dev/null)"
@@ -108,21 +108,13 @@ export interface MacAndroidProbe extends AndroidBoxProbe {
 }
 
 export function parseMacAndroidProbe(stdout: string): MacAndroidProbe {
-  const values = new Map<string, string>();
-  for (const line of stdout.split(/\r?\n/)) {
-    const at = line.indexOf("=");
-    if (at > 0) values.set(line.slice(0, at), line.slice(at + 1).trim());
-  }
-  const text = (key: string) => {
-    const value = values.get(key);
-    return value === undefined || value === "" ? null : value;
-  };
+  const values = probeValues(stdout);
+  const text = (key: string) => values.get(key) || null;
   const count = (key: string) => {
     const value = Number(values.get(key));
     return values.get(key) !== undefined && values.get(key) !== "" && Number.isFinite(value) && value >= 0 ? value : null;
   };
   const nodeVersion = text("node_version");
-  const major = nodeVersion ? Number(/^v?(\d+)\./.exec(nodeVersion)?.[1]) : NaN;
   const hvf = values.get("hvf") === "1";
   const vm = values.get("vm") === "1" ? true : values.get("vm") === "0" ? false : null;
   const chip = text("chip");
@@ -135,8 +127,7 @@ export function parseMacAndroidProbe(stdout: string): MacAndroidProbe {
     user: text("user") ?? "orquester",
     nodePath: text("node"),
     nodeVersion,
-    nodeMajor: Number.isFinite(major) ? major : null,
-    npmPath: text("npm"),
+    nodeMajor: versionMajor(nodeVersion),
     // The shared code's "hypervisor reachable": Hypervisor.framework needs no group or device node.
     kvm: hvf && vm !== true ? { access: "direct" } : { access: "missing" },
     ffmpeg: ffmpeg === "libx264" || ffmpeg === "no-libx264" ? ffmpeg : "missing",

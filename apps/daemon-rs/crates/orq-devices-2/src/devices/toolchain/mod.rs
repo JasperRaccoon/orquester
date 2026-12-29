@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/toolchain/index.ts: the device toolchain on this host (devices spec §5). The pinned npm tools
+//! Port of apps/daemon/src/devices/toolchain/index.ts: the device toolchain on this host. The pinned npm tools
 //! (`expo-device-hub`, `agent-device`, `tool-versions.json`) under `devicesToolsDir`, and the Android SDK, system image and AVDs
 //! under `androidSdkDir` / `androidAvdDir`, all run with the appdir's private environment (`android/env.rs`).
 //!
@@ -23,12 +23,11 @@ use indexmap::IndexMap;
 use orq_api_5::api_pkg::{ANDROID_SYSTEM_IMAGE, DevicePlatform, DeviceProfile, device_profile};
 use orq_devices_1::devices::android::env::{AndroidEnvOptions, AndroidLayout, adb_server_port, android_layout, build_android_env};
 use orq_devices_1::devices::android::exec::{ExecFn, exec_file_fn};
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, invalid, not_ready, unavailable};
 use orq_devices_1::devices::host::{DeviceHostProgress, DeviceHostProgressState, ProgressFn};
 use orq_devices_1::devices::toolchain::download::{DownloadFn, download_pinned_fn};
 use orq_devices_1::devices::toolchain::npm_tools::{NpmInstallDeps, ToolEntry, find_npm_cli, install_npm_tool, is_tool_installed, tool_dir};
 use rt::abort::AbortSignal;
-use rt::console::Logger;
 use rt::fs::{self, MkdirOptions};
 use rt::path::join;
 use rt::{Env, Error, num};
@@ -111,8 +110,6 @@ pub trait DeviceToolchain {
     fn tool_bin(&self, name: DeviceToolName) -> Option<String>;
     /// The Android SDK's state.
     async fn android_status(&self, profiles: &[String]) -> rt::Result<AndroidSdkStatus>;
-    /// Install the SDK packages and system image, create the AVDs (golden snapshots: the local host, lazily).
-    async fn ensure_android(&self, profiles: &[String], signal: &AbortSignal, on_progress: Option<ProgressFn>) -> rt::Result<()>;
 }
 
 /// The options of [`LocalDeviceToolchain::ensure_avd`].
@@ -149,7 +146,6 @@ pub trait LocalDeviceToolchain: DeviceToolchain {
 pub struct DeviceToolchainDeps {
     pub app_dir: String,
     pub env: Env,
-    pub logger: Rc<dyn Logger>,
     /// Tests: the program runner, the downloader and the node binary.
     pub exec: Option<ExecFn>,
     pub download: Option<DownloadFn>,
@@ -160,15 +156,15 @@ pub struct DeviceToolchainDeps {
 }
 impl DeviceToolchainDeps {
     /// The daemon's: every seam at its default.
-    pub fn new(app_dir: impl Into<String>, env: Env, logger: Rc<dyn Logger>) -> Self {
-        Self { app_dir: app_dir.into(), env, logger, exec: None, download: None, node_path: None, npm_cli: None }
+    pub fn new(app_dir: impl Into<String>, env: Env) -> Self {
+        Self { app_dir: app_dir.into(), env, exec: None, download: None, node_path: None, npm_cli: None }
     }
 }
 
 /// An Android profile.
 fn profile_of(id: &str) -> rt::Result<&'static DeviceProfile> {
     let profile = device_profile(id).filter(|profile| profile.platform == DevicePlatform::Android);
-    profile.ok_or_else(|| DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, format!("{id} is not an Android profile.")).into())
+    profile.ok_or_else(|| invalid(format!("{id} is not an Android profile.")))
 }
 
 /// An install step failed: the message is for the owner (Settings → Devices shows it).
@@ -176,7 +172,7 @@ fn failed(what: &str, error: Error) -> Error {
     if error.is::<DeviceError>() {
         return error;
     }
-    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, format!("{what} failed: {}", error.message())).into()
+    unavailable(format!("{what} failed: {}", error.message()))
 }
 
 /// The install step `what` failed: because it was cancelled, or for its own reason.
@@ -268,7 +264,7 @@ impl DeviceToolchain for Toolchain {
         }
         let Some(npm_cli) = self.npm_cli.clone().filter(|cli| !cli.is_empty()) else {
             let message = format!("npm was not found next to {}; reinstall Node.js with npm.", self.node_path);
-            return Err(DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into());
+            return Err(unavailable(message));
         };
         self.prepare_dirs().await?;
         let step = Step::new(format!("tool:{name}"), format!("Installing {name} {version}"), on_progress);
@@ -307,19 +303,6 @@ impl DeviceToolchain for Toolchain {
             }
         }));
         Ok(AndroidSdkStatus { packages, avds: avds.await? })
-    }
-
-    async fn ensure_android(&self, profiles: &[String], signal: &AbortSignal, on_progress: Option<ProgressFn>) -> rt::Result<()> {
-        self.ensure_android_sdk(signal, on_progress.clone()).await?;
-        self.ensure_system_image(signal, on_progress.clone()).await?;
-        for profile in profiles {
-            let label = device_profile(profile).map_or(profile.as_str(), |profile| &profile.label);
-            let step = Step::new(format!("avd:{profile}"), format!("Creating the {label} emulator"), on_progress.clone());
-            step.running(None);
-            self.ensure_avd(profile, signal, EnsureAvdOptions::default()).await?;
-            step.done(None);
-        }
-        Ok(())
     }
 }
 
@@ -392,7 +375,7 @@ impl LocalDeviceToolchain for Toolchain {
         }
         if !self.package_installed(profile.system_image.as_deref().unwrap_or(ANDROID_SYSTEM_IMAGE)) || !self.package_installed("cmdline-tools") {
             let message = "The Android SDK and system image are not installed yet. Ask the owner to install them in Settings → Devices.";
-            return Err(DeviceError::new(DeviceErrorCodeOrGeneric::PlatformNotReady, message).into());
+            return Err(not_ready(message));
         }
         self.prepare_dirs().await?;
         let deps = CreateAvdDeps { exec: self.sdk_deps.exec.clone(), env: self.env.clone(), executor: None };
@@ -454,6 +437,3 @@ fn safe_user() -> String {
 #[cfg(test)]
 #[path = "index_test.rs"]
 mod index_test;
-#[cfg(test)]
-#[path = "npm_tools_test.rs"]
-mod npm_tools_test;

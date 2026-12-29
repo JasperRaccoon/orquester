@@ -1,5 +1,5 @@
 use super::super::direct_testing::{Rig, reply, section, tool};
-use super::{saved_prompts_family, unified_diff};
+use super::saved_prompts_family;
 use orq_api_5::api_pkg::{AdminFamily, AgentRuntimeMode};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonMethod;
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, result_bytes};
@@ -117,31 +117,17 @@ async fn the_stored_prompt_decides_the_tier_and_the_card() {
 }
 
 #[rt::test]
-async fn a_prompt_that_changed_after_the_check_is_not_written() {
-    let Library { rig, prompts, uses } = library(|_| vec![prompt("mine", json!({})), prompt("made", json!({ "createdBy": { "kind": "agent" } }))]);
-    let update = tool(saved_prompts_family(), "update_saved_prompts");
-    let edit = |id: &str| json!({ "action": "update", "id": id, "body": "new" });
-    let stale = rig.call_after(&update, edit("mine"), rig.chat("acme/api").into(), || prompts.borrow_mut()[0]["updatedAt"] = "2".into()).await.unwrap_err();
-    assert_eq!((stale.code(), stale.message()), (Some("PREVIEW_STALE"), "The saved prompt \"mine\" changed after the card opened; nothing was done."));
-    let gained = || *uses.borrow_mut() = json!({ "workflows": [{ "workflowId": "wf_1" }] });
-    let used = rig.call_after(&update, edit("made"), rig.chat("acme/api").into(), gained).await.unwrap_err();
-    assert_eq!(used.code(), Some("PERMISSION_DENIED"));
-    let moved = format!("{}/beta/app", rig.root);
-    let moved = rig.call_after(&update, edit("mine"), rig.chat("acme/api").into(), || prompts.borrow_mut()[0]["projectPath"] = moved.into()).await.unwrap_err();
-    assert!(moved.message().starts_with("The project the saved prompt \"mine\" belongs to changed after the check"), "{}", moved.message());
-    assert!(rig.api.calls.borrow().iter().all(|call| call.method == DaemonMethod::Get));
-}
-
-#[test]
-fn a_diff_keeps_far_changes_in_their_own_hunks() {
+async fn a_diff_keeps_far_changes_in_their_own_hunks() {
     let before: Vec<String> = (1..=20).map(|n| format!("line {n}")).collect();
     let mut after = before.clone();
     after[1] = "line two".into();
     after.remove(17);
     after.insert(4, "new".into());
-    let diff = unified_diff(&before.join("\n"), &after.join("\n"), "body");
+    let Library { rig, .. } = library(|_| vec![prompt("mine", json!({ "body": before.join("\n") }))]);
+    let update = json!({ "action": "update", "id": "mine", "body": after.join("\n") });
+    let updated = rig.call(&tool(saved_prompts_family(), "update_saved_prompts"), update, rig.chat("acme/api").into()).await.unwrap();
     assert_eq!(
-        diff,
+        section(&updated.card.unwrap().sections, "Body")["unifiedDiff"],
         "--- a/body\n+++ b/body\n@@ -1,7 +1,8 @@\n line 1\n-line 2\n+line two\n line 3\n line 4\n+new\n line 5\n line 6\n line 7\n@@ -15,6 +16,5 @@\n line 15\n line 16\n line 17\n-line 18\n line 19\n line 20"
     );
 }

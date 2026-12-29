@@ -12,14 +12,17 @@
 import { posix } from "node:path";
 
 import { ANDROID_SYSTEM_IMAGE, androidImageAbi, type AndroidAbi, type BoxSizeOffer, type DeviceCapacityBasis, type DeviceProfile, type DevicesSettings, type DeviceScreen, type MachineProblem } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 
 import { ANDROID_CACHE_SOURCE, ANDROID_GOLDEN_SNAPSHOT, ANDROID_RENTED_GPU_MODES, BOX_DEVICES_DIR, BOX_GOLDEN_MARKER } from "../../../boxes/github/device-cache.ts";
 import { BLACKSMITH_LINUX_IMAGES, BLACKSMITH_LINUX_SIZES, blacksmithRunnerLabel } from "../../../boxes/github/workflow-template.ts";
+import { SUDO_STOP_TRAP } from "../../../boxes/service/toolchain.ts";
 import { avdName, avdScreen, parseIni } from "../../android/avd-config.ts";
 import { localCapacity } from "../../android/capacity.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import type { KvmProbe } from "../../android/readiness.ts";
 import { type AvdMarker, avdDir, profileHash } from "../../toolchain/android-sdk.ts";
+import { kilobytes, probeValues, versionMajor } from "./remote.ts";
 import type { DeviceHostRentalSpec } from "./rental.ts";
 
 /** Where a Linux box keeps its device state: the device caches' dir on rented boxes, `~/.orquester/devices` on an owner's own machine. */
@@ -41,7 +44,6 @@ printf 'user=%s\\n' "$user"
 node=$(command -v node 2> /dev/null || true)
 printf 'node=%s\\n' "$node"
 if [ -n "$node" ]; then printf 'node_version=%s\\n' "$("$node" --version 2> /dev/null)"; fi
-printf 'npm=%s\\n' "$(command -v npm 2> /dev/null || true)"
 if [ ! -e /dev/kvm ]; then
   echo kvm=missing
 elif [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
@@ -108,7 +110,6 @@ export interface AndroidBoxProbe {
   nodePath: string | null;
   nodeVersion: string | null;
   nodeMajor: number | null;
-  npmPath: string | null;
   kvm: KvmProbe;
   ffmpeg: "libx264" | "no-libx264" | "missing";
   java: boolean;
@@ -146,26 +147,14 @@ export interface AndroidGpuProbe {
 }
 
 export function parseAndroidProbe(stdout: string): AndroidBoxProbe {
-  const values = new Map<string, string>();
+  const values = probeValues(stdout);
   const render: AndroidGpuProbe["render"] = [];
-  for (const line of stdout.split(/\r?\n/)) {
-    const at = line.indexOf("=");
-    if (at <= 0) continue;
-    const key = line.slice(0, at);
-    const value = line.slice(at + 1).trim();
-    if (key === "render") {
-      const [node, driver, access] = value.split(":");
-      if (node) render.push({ node, driver: driver || "unknown", usable: access === "1" });
-      continue;
-    }
-    values.set(key, value);
+  for (const [, value] of stdout.matchAll(/^render=(.*)$/gm)) {
+    const [node, driver, access] = value!.trim().split(":");
+    if (node) render.push({ node, driver: driver || "unknown", usable: access === "1" });
   }
-  const text = (key: string) => {
-    const value = values.get(key);
-    return value === undefined || value === "" ? null : value;
-  };
+  const text = (key: string) => values.get(key) || null;
   const nodeVersion = text("node_version");
-  const major = nodeVersion ? Number(/^v?(\d+)\./.exec(nodeVersion)?.[1]) : NaN;
   const kvmValue = values.get("kvm");
   const kvm: KvmProbe =
     kvmValue === "direct"
@@ -182,8 +171,7 @@ export function parseAndroidProbe(stdout: string): AndroidBoxProbe {
     user: text("user") ?? "orquester",
     nodePath: text("node"),
     nodeVersion,
-    nodeMajor: Number.isFinite(major) ? major : null,
-    npmPath: text("npm"),
+    nodeMajor: versionMajor(nodeVersion),
     kvm,
     ffmpeg: ffmpeg === "libx264" || ffmpeg === "no-libx264" ? ffmpeg : "missing",
     java: values.get("java") === "1",
@@ -202,11 +190,6 @@ export function parseAndroidProbe(stdout: string): AndroidBoxProbe {
       display: text("x_display") ? { display: text("x_display")!, xauthority: text("x_auth") } : null
     }
   };
-}
-
-function kilobytes(value: string | undefined): number | null {
-  const kb = Number(value);
-  return value !== undefined && value !== "" && Number.isFinite(kb) && kb >= 0 ? kb * 1024 : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -297,20 +280,22 @@ export function hostRenderProblem(surfaceFlingerDump: string, frameBytes: string
 // ---------------------------------------------------------------------------
 
 /**
- * What an own Linux machine's probe found wrong for devices, each with its fix (tailnet machines
- * spec §4.4.8): `/dev/kvm` closed to the account, or open only through the desktop login's ACL
+ * What an own Linux machine's probe found wrong for devices, each with its fix:
+ * `/dev/kvm` closed to the account, or open only through the desktop login's ACL
  * (gone when nobody is logged in), and systemd linger off (orq-agent's user services, and the
- * emulators with them, stop at logout).
+ * emulators with them, stop at logout). root opens every device itself, and its orq-agent is a
+ * system service.
  */
 export function androidProbeProblems(probe: AndroidBoxProbe, machine: string): MachineProblem[] {
   const problems: MachineProblem[] = [];
+  const root = probe.user === "root";
   const kvmFix = `sudo usermod -aG kvm ${probe.user}, then log out and back in on ${machine} (or restart orq-agent there)`;
   if (probe.kvm.access === "denied") {
     problems.push({ code: "kvm-permission", message: `${machine} can't open /dev/kvm for ${probe.user}, so it can't run Android emulators.`, fix: kvmFix });
-  } else if (probe.kvm.access === "direct" && !probe.groups.includes("kvm") && probe.kvmMode !== null && !worldReadWrite(probe.kvmMode)) {
+  } else if (!root && probe.kvm.access === "direct" && !probe.groups.includes("kvm") && probe.kvmMode !== null && !worldReadWrite(probe.kvmMode)) {
     problems.push({ code: "kvm-permission", message: `${machine} opens /dev/kvm only while someone is logged in at its desktop: emulators stop working after logout.`, fix: kvmFix });
   }
-  if (probe.linger === false) {
+  if (!root && probe.linger === false) {
     problems.push({ code: "linger-off", message: `${machine} stops orq-agent and its emulators when ${probe.user} logs out (systemd linger is off).`, fix: `sudo loginctl enable-linger ${probe.user}` });
   }
   return problems;
@@ -333,10 +318,12 @@ export function boxBaseEnv(probe: Pick<AndroidBoxProbe, "path" | "nodePath" | "j
 
 /**
  * Install ffmpeg (Ubuntu/Debian, passwordless sudo: Blacksmith runners). The lists are refreshed
- * only when the first try fails (a fresh runner's lists are often current). Constant text.
+ * only when the first try fails (a fresh runner's lists are often current). Stopping it stops apt too
+ * ({@link SUDO_STOP_TRAP}). Constant text.
  */
 export const FFMPEG_INSTALL_SCRIPT = `set -eu
-apt() { sudo -n env DEBIAN_FRONTEND=noninteractive apt-get "$@"; }
+${SUDO_STOP_TRAP}
+apt() { sudo -n env DEBIAN_FRONTEND=noninteractive apt-get "$@" & wait "$!"; }
 if ! apt install -y -q --no-install-recommends ffmpeg; then
   apt update -q
   apt install -y -q --no-install-recommends ffmpeg
@@ -394,9 +381,10 @@ export async function boxAvdState(x: DeviceExecutor, avdHome: string, profile: D
 }
 
 async function readMarker<T>(x: DeviceExecutor, path: string): Promise<Partial<T> | null> {
+  const text = await x.readText(path);
+  if (text === null) return null;
   try {
-    const value: unknown = JSON.parse((await x.readText(path)) ?? "");
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Partial<T>) : null;
+    return asRecord(JSON.parse(text)) as Partial<T> | null;
   } catch {
     return null;
   }
@@ -431,13 +419,13 @@ export function screenOfConfig(configText: string): DeviceScreen | null {
 // Capacity and rental
 // ---------------------------------------------------------------------------
 
-/** No host runs more than this many emulators (spikes §3: the 17th aborts and may take others down). */
+/** No host runs more than this many emulators (the 17th aborts and may take others down). */
 export const ANDROID_HOST_HARD_CAP = 16;
 const GB = 1024 ** 3;
-/** Spikes §3: a box emulator holds ≈3.5–3.6 GB; the box itself needs little beyond the hub and ffmpeg. */
+/** A box emulator holds ≈3.5–3.6 GB; the box itself needs little beyond the hub and ffmpeg. */
 export const BOX_EMULATOR_BYTES = 3.6 * GB;
 export const BOX_RESERVED_BYTES = 4 * GB;
-/** vCPUs per emulator a box plans for (spikes §3: 8 on 16 vCPU; ~1.8 cores each while swiped). */
+/** vCPUs per emulator a box plans for (8 on 16 vCPU; ~1.8 cores each while swiped). */
 export const VCPUS_PER_EMULATOR = 2;
 /** Disk one read-only emulator instance may write (its overlays, the app under test, logs). */
 export const BOX_EMULATOR_DISK_BYTES = 2 * GB;
@@ -476,7 +464,7 @@ export function androidCapacityBasis(probe: AndroidBoxProbe, memAvailableBytes: 
   };
 }
 
-/** A Blacksmith Linux device host's default size (spikes §3: 8 emulators on 16 vCPU). */
+/** A Blacksmith Linux device host's default size (8 emulators on 16 vCPU). */
 export const DEFAULT_ANDROID_HOST_SIZE = "blacksmith-16vcpu-ubuntu-2404";
 
 /**

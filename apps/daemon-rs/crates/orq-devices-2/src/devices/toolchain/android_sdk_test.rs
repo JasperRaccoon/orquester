@@ -40,9 +40,8 @@ async fn install(root: &str, platform: Option<SdkHostPlatform>) -> (Vec<PinnedDo
 async fn each_platform_gets_its_own_archive() {
     let root = temp_dir("orq-sdk-");
     let (fetched, sdk) = install(&root.join("mac"), Some(SdkHostPlatform::DarwinArm64)).await;
-    assert_eq!(fetched, [CMDLINE_TOOLS_MAC_ARM64.download]);
+    assert_eq!(fetched, [CMDLINE_TOOLS_MAC_ARM64]);
     assert!(fs::sync::exists(&sdkmanager_path(&sdk)));
     let (fetched, _) = install(&root.join("linux"), None).await;
-    assert_eq!(fetched, [CMDLINE_TOOLS.download]);
-    assert_eq!(CMDLINE_TOOLS_MAC_ARM64.revision, CMDLINE_TOOLS.revision);
+    assert_eq!(fetched, [CMDLINE_TOOLS]);
 }

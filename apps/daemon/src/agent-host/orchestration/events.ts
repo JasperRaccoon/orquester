@@ -1,5 +1,5 @@
 /**
- * Agent host — building the persisted envelope (spec §5.1).
+ * Agent host — building the persisted envelope.
  *
  * `{seq, eventId, threadId, type, payload, occurredAt, commandId |
  * null, causationEventId | null, metadata}`. Only the store may assign `seq`,
@@ -21,7 +21,6 @@ type PayloadOf<TType extends DomainEventType> = Extract<DomainEvent, { type: TTy
 
 interface EventBuilderOptions {
   commandId?: string | null;
-  causationEventId?: string | null;
   metadata?: DomainEventMetadata;
   occurredAt?: string;
 }
@@ -41,7 +40,7 @@ export function createEventBuilder(input: { clock: Clock; ids: IdGen }) {
       payload,
       occurredAt: options.occurredAt ?? clock.nowIso(),
       commandId: options.commandId ?? null,
-      causationEventId: options.causationEventId ?? null,
+      causationEventId: null,
       metadata: options.metadata ?? {}
     } as AppendableDomainEvent;
   };

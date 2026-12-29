@@ -1,21 +1,21 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/protocol.ts
 //!
-//! Agent host: OpenCode wire shapes (spec §4.5 OpenCode).
+//! Agent host: OpenCode wire shapes.
 //!
-//! Hand-written from the server's own `GET /doc` (`apps/daemon/test/fixtures/opencode/openapi.json`) and from the real frames in
+//! Hand-written from the server's own OpenAPI document (`GET /doc`) and from the real frames in
 //! `apps/daemon/test/fixtures/opencode/*.ndjson`, captured from **opencode 1.18.5**.
 //!
 //! These are decode-tolerant *views*, not a generated mirror: a field the adapter does not read is left off (or kept in `extra`
 //! where a caller looks further), and a field of the wrong shape reads as absent, so reading one never fails on it. The guards
-//! ([`as_raw_event`], [`as_handled_event`]) are what let an unknown frame reach the §10 fallback (surface + `runtime.warning`). A
+//! ([`as_raw_event`], [`as_handled_event`]) are what let an unknown frame reach the fallback (surface + `runtime.warning`). A
 //! row that carries a frame, or a part, carries the raw `Value` it came as.
-use rt::serde_ext::{lenient, lenient_vec};
+use rt::serde_ext::{lenient, lenient_list, lenient_vec};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-/// The frames the adapter genuinely maps (§4.2/§10): the members of [`OpenCodeHandledEvent`].
+/// The frames the adapter genuinely maps: the members of [`OpenCodeHandledEvent`].
 const HANDLED_EVENT_TYPES: [&str; 19] = [
     "session.created",
     "session.updated",
@@ -162,15 +162,6 @@ fn count_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
     Ok(value.as_i64().or_else(|| value.as_f64().map(|n| n.round() as i64)))
 }
 
-/// `session.time`, in ms since the epoch.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct OpenCodeSessionTime {
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub created: Option<f64>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub updated: Option<f64>,
-}
-
 /// An upstream session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OpenCodeSessionInfo {
@@ -182,10 +173,6 @@ pub struct OpenCodeSessionInfo {
     pub title: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub time: Option<OpenCodeSessionTime>,
     /// Every other key of the object.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -223,12 +210,6 @@ pub struct OpenCodeMessageInfo {
     /// prompt of the conversation. A user message carries its diffs here instead (fixture 09).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Value>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<OpenCodeTokens>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub cost: Option<f64>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub finish: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub time: Option<OpenCodeMessageTime>,
     /// Every other key of the object (`providerID`, `modelID`, `model`, `error`, …).
@@ -271,7 +252,7 @@ pub struct OpenCodeToolState {
 
 /// A field of an object, `None` when absent or of another shape.
 fn field<T: serde::de::DeserializeOwned>(object: &Map<String, Value>, key: &str) -> Option<T> {
-    serde_json::from_value(object.get(key)?.clone()).ok()
+    rt::serde_ext::read(object.get(key)?.clone())
 }
 
 impl From<Map<String, Value>> for OpenCodeToolState {
@@ -412,15 +393,6 @@ impl OpenCodePart {
             Self::Other(part) => &part.message_id,
         }
     }
-    /// `part.sessionID`.
-    pub fn session_id(&self) -> Option<&str> {
-        match self {
-            Self::Text(part) => part.session_id.as_deref(),
-            Self::Tool(part) => part.session_id.as_deref(),
-            Self::StepFinish(part) => part.session_id.as_deref(),
-            Self::Other(part) => part.session_id.as_deref(),
-        }
-    }
 }
 
 /// Fails only on a value that is no object.
@@ -444,6 +416,9 @@ pub struct OpenCodeToolRef {
     pub message_id: String,
     #[serde(rename = "callID", default, deserialize_with = "lenient")]
     pub call_id: String,
+    /// What this build does not know goes on with the request.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 /// `permission.asked`.
@@ -462,7 +437,7 @@ pub struct OpenCodePermissionRequest {
     pub metadata: Option<Map<String, Value>>,
     /// The pattern list an `always` reply would persist: directory-wide, across every session on this server (fixtures README
     /// observation 9/10). It is what the "Allow for workspace" warning names.
-    #[serde(default, deserialize_with = "strings_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub always: Option<Vec<String>>,
     /// Links the ask to the exact tool part, so the card needs no text match.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -598,11 +573,6 @@ pub struct OpenCodeRawEvent {
     pub properties: Option<Value>,
 }
 
-/// Whether this is a JSON object.
-pub fn is_record(value: &Value) -> bool {
-    value.is_object()
-}
-
 /// A frame off the SSE stream, before any type check: `None` unless it is an object with a non-empty `type`.
 pub fn as_raw_event(value: &Value) -> Option<OpenCodeRawEvent> {
     let kind = value.get("type")?.as_str().filter(|kind| !kind.is_empty())?;
@@ -619,7 +589,7 @@ pub fn is_handled_event_type(r#type: &str) -> bool {
 }
 
 /// Structural narrowing for the frames the demux maps. Deliberately shallow: this proves the fields the demux needs exist, nothing
-/// more. A frame whose type is handled but whose shape is wrong is `None`, and falls through to the §10 warning.
+/// more. A frame whose type is handled but whose shape is wrong is `None`, and falls through to the warning.
 pub fn as_handled_event(raw: &OpenCodeRawEvent) -> Option<OpenCodeHandledEvent> {
     let p = raw.properties.as_ref()?.as_object()?;
     let text = |key: &str| p.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -706,7 +676,7 @@ pub fn as_handled_event(raw: &OpenCodeRawEvent) -> Option<OpenCodeHandledEvent> 
             let todos = p.get("todos")?.as_array()?;
             OpenCodeHandledEvent::TodoUpdated {
                 session_id,
-                todos: todos.iter().filter_map(|todo| serde_json::from_value(todo.clone()).ok()).collect(),
+                todos: todos.iter().filter(|todo| todo.is_object()).filter_map(|todo| serde_json::from_value(todo.clone()).ok()).collect(),
             }
         }
         "command.executed" => OpenCodeHandledEvent::CommandExecuted {
@@ -717,12 +687,6 @@ pub fn as_handled_event(raw: &OpenCodeRawEvent) -> Option<OpenCodeHandledEvent> 
         },
         _ => return None,
     })
-}
-
-/// [`strings`] of an array, `None` for anything else.
-fn strings_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
-    let value = Value::deserialize(d)?;
-    Ok(value.is_array().then(|| strings(&value)))
 }
 
 /// The strings of an array.
@@ -740,7 +704,7 @@ pub fn event_session_id(raw: &OpenCodeRawEvent) -> Option<&str> {
     text(properties.get("sessionID")).or_else(|| text(properties.get("info")?.get("id")))
 }
 
-/// Request events are the only child-session frames T3 lets through (§4.5).
+/// Request events are the only child-session frames T3 lets through.
 pub fn is_request_event_type(r#type: &str) -> bool {
     matches!(r#type, "permission.asked" | "permission.replied" | "question.asked" | "question.replied" | "question.rejected")
 }

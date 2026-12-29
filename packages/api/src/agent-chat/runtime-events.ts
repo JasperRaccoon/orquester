@@ -1,11 +1,11 @@
 /**
- * Agent chat — the adapter-boundary runtime event union (spec §4.2).
+ * Agent chat — the adapter-boundary runtime event union.
  *
  * Ported from T3 Code (MIT): `packages/contracts/src/providerRuntime.ts`,
  * translated from Effect Schema into plain TypeScript. Field, event and status
- * names are T3's wherever T3 has one (design decision, spec §1 "Naming").
+ * names are T3's wherever T3 has one (design decision).
  *
- * This is the union every adapter emits and the host's ingestion (§5.1)
+ * This is the union every adapter emits and the host's ingestion
  * consumes. It is NOT what is persisted — `events.ndjson` holds the *domain*
  * events of `domain-events.ts`. Keeping the two layers apart is what lets a
  * provider capability change without changing the persisted shape.
@@ -14,7 +14,7 @@
 import type { GoalUpdatedPayload } from "./goal.ts";
 
 // ---------------------------------------------------------------------------
-// Envelope (§4.2)
+// Envelope
 // ---------------------------------------------------------------------------
 
 /**
@@ -31,16 +31,16 @@ import type { GoalUpdatedPayload } from "./goal.ts";
 export const HISTORICAL_RAW_SOURCE = "history.replay";
 
 /**
- * Native protocol of a `raw` frame, used for normaliser replays (§4.2).
+ * Native protocol of a `raw` frame, used for normaliser replays.
  * T3: `packages/contracts/src/providerRuntime.ts:23-34`.
  */
 export type RuntimeEventRawSource =
   /**
    * Not a provider frame: an event the HOST synthesised from an adapter's own
-   * `readThread` when a resumed thread had no items of its own (§4.1). It is
+   * `readThread` when a resumed thread had no items of its own. It is
    * persisted like any other so the timeline can render, but it describes the
-   * past — so anything that reacts to *new* work (the summary/push gate, the
-   * §5.4 checkpoint baseline) must ignore it. Test with
+   * past — so anything that reacts to *new* work (the summary/push gate,
+   * checkpoint baseline) must ignore it. Test with
    * {@link isHistoricalRuntimeEvent}, never by spelling the literal.
    */
   | typeof HISTORICAL_RAW_SOURCE
@@ -62,7 +62,7 @@ export function isHistoricalRuntimeEvent(event: { raw?: { source: string } }): b
   return event.raw?.source === HISTORICAL_RAW_SOURCE;
 }
 
-/** The untranslated provider frame an event was decoded from (§4.2). */
+/** The untranslated provider frame an event was decoded from. */
 export interface RuntimeEventRaw {
   source: RuntimeEventRawSource;
   method?: string;
@@ -72,7 +72,7 @@ export interface RuntimeEventRaw {
 
 /**
  * The provider's own ids, kept beside ours so a captured log can be correlated
- * with the CLI's own (§4.2).
+ * with the CLI's own.
  */
 export interface ProviderRefs {
   providerTurnId?: string;
@@ -80,7 +80,7 @@ export interface ProviderRefs {
   providerRequestId?: string;
 }
 
-/** Fields every runtime event carries (§4.2). */
+/** Fields every runtime event carries. */
 export interface RuntimeEventBase {
   eventId: string;
   threadId: string;
@@ -89,22 +89,22 @@ export interface RuntimeEventBase {
   turnId?: string;
   itemId?: string;
   requestId?: string;
-  /** Owning subagent when this event happened inside one (§7.2 re-homing rule). */
+  /** Owning subagent when this event happened inside one (re-homing rule). */
   agentId?: string;
   providerRefs?: ProviderRefs;
   raw?: RuntimeEventRaw;
 }
 
 // ---------------------------------------------------------------------------
-// Enumerations (§4.2)
+// Enumerations
 // ---------------------------------------------------------------------------
 
 /**
- * States `session.state.changed` carries (§4.2).
+ * States `session.state.changed` carries.
  *
  * *differs from T3 (`providerRuntime.ts:54-61`), which also has `waiting`:*
  * `waiting` is derived from an unresolved request and is never emitted here;
- * a runtime `waiting` maps to session status `running` (§5.1).
+ * a runtime `waiting` maps to session status `running`.
  */
 export type RuntimeSessionState = "starting" | "ready" | "running" | "stopped" | "error";
 
@@ -128,7 +128,7 @@ export type RuntimeThreadState =
 
 /**
  * Terminal vocabulary of a turn. The ONLY vocabulary used for turn state
- * anywhere in this design (§5.1).
+ * anywhere in this design.
  *
  * *T3: `providerRuntime.ts:74`.*
  */
@@ -153,7 +153,7 @@ export type RuntimeContentStreamKind =
 /** *T3: `providerRuntime.ts:94`.* */
 export type RuntimeSessionExitKind = "graceful" | "error";
 
-/** `class` decides retry vs surface vs re-auth (§4.2). *T3: `providerRuntime.ts:97-103`.* */
+/** `class` decides retry vs surface vs re-auth. *T3: `providerRuntime.ts:97-103`.* */
 export type RuntimeErrorClass =
   | "provider_error"
   | "transport_error"
@@ -162,7 +162,7 @@ export type RuntimeErrorClass =
   | "unknown";
 
 /**
- * The item types that become activity rows (§5.1 ingestion rules).
+ * The item types that become activity rows (ingestion rules).
  * Everything else in `CanonicalItemType` is already represented as a message
  * or as its own event and is dropped from the activity path.
  *
@@ -188,9 +188,9 @@ export function isToolLifecycleItemType(value: string): value is ToolLifecycleIt
 }
 
 /**
- * Closed item vocabulary (§4.2). `review_entered` / `review_exited` stay in the
+ * Closed item vocabulary. `review_entered` / `review_exited` stay in the
  * enum exactly as in T3 — the Codex item classifier needs somewhere to put
- * them — but they never become a timeline row and nothing starts a review (§2).
+ * them — but they never become a timeline row and nothing starts a review.
  *
  * *T3: `providerRuntime.ts:123-134`.*
  */
@@ -207,7 +207,7 @@ export type CanonicalItemType =
   | "unknown";
 
 /**
- * The eleven canonical request types (§4.3). There is no dedicated plan-exit
+ * The eleven canonical request types. There is no dedicated plan-exit
  * kind — Claude's `ExitPlanMode` arrives as `permission_approval`.
  *
  * *T3: `providerRuntime.ts:137-149`.*
@@ -226,8 +226,8 @@ export type CanonicalRequestType =
   | "unknown";
 
 /**
- * The canonical kind the persisted approval activity is classified under
- * (§5.1). Both this and the raw `requestType` are persisted, so a row written
+ * The canonical kind the persisted approval activity is classified under.
+ * Both this and the raw `requestType` are persisted, so a row written
  * by an older adapter is still classifiable.
  *
  * *T3: `packages/contracts/src/orchestration.ts:139-145` (`ProviderRequestKind`).*
@@ -240,7 +240,7 @@ export type ProviderRequestKind =
   | "permission";
 
 // ---------------------------------------------------------------------------
-// Questions (§4.2 / §4.3)
+// Questions
 // ---------------------------------------------------------------------------
 
 /** *T3: `providerRuntime.ts:475-479`.* */
@@ -270,8 +270,8 @@ export function isUserInputPreviewFormat(value: unknown): value is UserInputPrev
 }
 
 /**
- * One structured question (§4.2). `id` must equal the full question text for
- * Claude (§4.5) — the SDK looks answers up by text — so it is NOT trimmed or
+ * One structured question. `id` must equal the full question text for
+ * Claude — the SDK looks answers up by text — so it is NOT trimmed or
  * normalised anywhere.
  *
  * *T3: `providerRuntime.ts:482-491`.*
@@ -291,22 +291,19 @@ export interface UserInputQuestion {
    * composer can render the provider's wording rather than a generic one; a
    * provider that has no such notion leaves it absent.
    *
-   * *Added for the real 0.154.0 shape; `apps/daemon/test/fixtures/codex/README.md`
-   * observation 11.*
+   * *`apps/daemon/test/fixtures/codex/README.md` observation 11.*
    */
   isOther?: boolean;
   /**
    * The answer is a secret and the input must be **masked**, and never carried
    * into a draft or persisted beside the message. Codex's `isSecret`; absent
    * means false.
-   *
-   * *Added for the real 0.154.0 shape; fixtures README observation 11.*
    */
   isSecret?: boolean;
 }
 
 // ---------------------------------------------------------------------------
-// Task linkage (§4.2)
+// Task linkage
 // ---------------------------------------------------------------------------
 
 /**
@@ -327,7 +324,7 @@ export const MONITOR_TASK_TYPES: ReadonlySet<string> = new Set([
  * Task types that are neither agents nor watch loops: plan-mode bookkeeping,
  * and a provider's scheduled prompt (`scheduled`, a Grok `/loop`) — and
  * `goal`, the task type a 2026-09-26/27 build gave a Grok `/goal` before the
- * goal became the thread's goal (goals §6.3); no adapter emits it since, and it
+ * goal became the thread's goal; no adapter emits it since, and it
  * stays here so nothing such a row names can ever read as live work. These
  * run nothing of their own — their fires, turns and subagents are the work,
  * and each is live on its own rows. A row of these types is background, never
@@ -335,7 +332,7 @@ export const MONITOR_TASK_TYPES: ReadonlySet<string> = new Set([
  */
 export const INERT_TASK_TYPES: ReadonlySet<string> = new Set(["plan", "dream", "scheduled", "goal"]);
 
-/** Server-stamped classification carried on every task row (§4.2). */
+/** Server-stamped classification carried on every task row. */
 export type TaskAgentKind = "agent" | "background";
 
 /**
@@ -344,7 +341,7 @@ export type TaskAgentKind = "agent" | "background";
  * A deliberate denylist: agent-flavoured type names drift, and an allowlist
  * silently dropped real subagents. A task launched from inside a subagent is
  * agent-internal background work UNLESS it is itself agent-flavoured — a
- * nested agent can outlive its parent and stays in the roster (§3.1).
+ * nested agent can outlive its parent and stays in the roster.
  *
  * *T3: `providerRuntime.ts:561-572`.*
  */
@@ -389,7 +386,7 @@ export interface RuntimeTaskUsage {
 /**
  * Optional agent-identity linkage repeated on EVERY task lifecycle payload —
  * not just `task.started` — so a client fold can rebuild an agent whose start
- * row aged out of activity retention (§4.2). Every field is optional so old
+ * row aged out of activity retention. Every field is optional so old
  * emitters and old rows decode unchanged.
  *
  * *T3: `providerRuntime.ts:580-618`.*
@@ -419,7 +416,7 @@ export interface TaskAgentLinkage {
   agentPath?: string;
   /**
    * Set on provider-synthesized child-agent events whose activity belongs in
-   * the roster (§7.6), never the parent timeline.
+   * the roster, never the parent timeline.
    */
   timelineBypass?: boolean;
   /**
@@ -436,7 +433,7 @@ export interface TaskAgentLinkage {
 
 /**
  * T3's eight task statuses — used on `task.progress` / `task.updated` and by
- * the roster fold (§7.6), which uses these eight names and no other.
+ * the roster fold, which uses these eight names and no other.
  * `task.completed` narrows to `completed | failed | stopped`, and the roster
  * folds `stopped` to `interrupted`.
  *
@@ -456,7 +453,7 @@ export type RuntimeTaskStatus =
 export type RuntimeTaskCompletedStatus = "completed" | "failed" | "stopped";
 
 // ---------------------------------------------------------------------------
-// Token usage (§4.2)
+// Token usage
 // ---------------------------------------------------------------------------
 
 /**
@@ -490,7 +487,7 @@ export type TurnTokenUsage =
     });
 
 /**
- * The thread-level context-window snapshot that drives the meter (§7.6).
+ * The thread-level context-window snapshot that drives the meter.
  * Without `maxTokens` there is no ring and no percentage, only a bare total.
  *
  * *T3: `providerRuntime.ts:263-285`.*
@@ -530,13 +527,13 @@ export interface ThreadTokenUsage {
 }
 
 // ---------------------------------------------------------------------------
-// Usage limits (§4.1, §4.2)
+// Usage limits
 // ---------------------------------------------------------------------------
 
 /**
  * One rolling quota window. `id` is stable per provider so a sparse
  * turn-driven `account.rate-limits.updated` lands on the same row a full probe
- * produced (§4.1); `kind` only orders and labels the bar.
+ * produced; `kind` only orders and labels the bar.
  *
  * *T3: `packages/contracts/src/providerUsageLimits.ts:20-27`
  * (`ServerProviderUsageWindow`).*
@@ -553,7 +550,7 @@ export interface ProviderUsageWindow {
 
 /**
  * `unsupported` (API key, no subscription) clears the bars; `probeFailed`
- * keeps the last good ones (§4.1).
+ * keeps the last good ones.
  *
  * *T3: `providerUsageLimits.ts:50-60`.*
  */
@@ -577,7 +574,7 @@ export interface ProviderUsageLimitsUpdate {
 }
 
 // ---------------------------------------------------------------------------
-// Payloads (§4.2)
+// Payloads
 // ---------------------------------------------------------------------------
 
 export interface SessionStartedPayload {
@@ -596,8 +593,8 @@ export interface SessionExitedPayload {
   reason?: string;
   /**
    * Whether the next `/turn` may resume from the persisted cursor or the
-   * thread must surface the error. Nothing is ever respawned by a supervisor
-   * (§3.1).
+   * thread must surface the error. Nothing
+   * is ever respawned by a supervisor.
    */
   recoverable: boolean;
   exitKind: RuntimeSessionExitKind;
@@ -620,9 +617,6 @@ export interface ThreadStateChangedPayload {
    * agent's whole memory of it. Claude sends it as a synthetic user message
    * right after the boundary; the marker carries it instead of the timeline
    * showing it as a message nobody typed. A failed compaction has none.
-   *
-   * *Added by the compaction-summary fix; additive (§8 rollback boundary: an
-   * older fold that ignores it still renders the marker).*
    */
   summary?: string;
 }
@@ -700,7 +694,7 @@ export interface ItemLifecyclePayload {
    * keeps a command's `aggregatedOutput` up to 64 KiB (its head); OpenCode's
    * `bash` tool keeps the end of an output past its limits, behind its own
    * note, and its generic cut the head. Ingestion carries it onto the row as
-   * the payload's `truncated` (§5.6), the mark every reader already takes for
+   * the payload's `truncated`, the mark every reader already takes for
    * "the stored item is cut": the MCP's `read_tool_output` then reads the
    * call's streamed join instead of answering the kept part as the whole
    * output. Absent when nothing was cut.
@@ -716,7 +710,7 @@ export interface ContentDeltaPayload {
 }
 
 /**
- * One advertised approval button (§4.3). The provider's own wording is what
+ * One advertised approval button. The provider's own wording is what
  * the user sees; `warning` is a provider-supplied caution such as a
  * prompt-injection notice.
  *
@@ -729,9 +723,9 @@ export interface ApprovalOption {
 }
 
 /**
- * The five approval decisions (§4.3). `cancel` is issued by both sides: by the
+ * The five approval decisions. `cancel` is issued by both sides: by the
  * user, and by the host to settle every request still open when a turn is
- * interrupted or a session stops (§4.1).
+ * interrupted or a session stops.
  *
  * *T3: `packages/contracts/src/orchestration.ts:147-153`.*
  */
@@ -746,7 +740,7 @@ export interface RequestOpenedPayload {
   requestType: CanonicalRequestType;
   /**
    * False for every native-callback approval — the provider is blocked waiting
-   * on a reply and the request must be answered or cancelled (§6.2).
+   * on a reply and the request must be answered or cancelled.
    */
   dismissible: boolean;
   detail?: string;
@@ -766,7 +760,7 @@ export interface RequestOpenedPayload {
    */
   requestingAgentId?: string;
   appName?: string;
-  /** When absent the UI shows the default set of §4.3. */
+  /** When absent the UI shows the default set. */
   options?: ApprovalOption[];
   args?: unknown;
 }
@@ -776,21 +770,13 @@ export interface RequestResolvedPayload {
   decision?: ApprovalDecision;
   resolution?: unknown;
   /**
-   * Nobody answered it, and the wait on it has ended — the adapter settled the
-   * card itself, one of two ways. (1) The session's own teardown — a Stop, an
-   * interrupt, a steer's cancel, a rewind, the process's exit — in all four
-   * adapters: Claude, Codex, Grok and OpenCode each answer the request with
-   * the cancel, deny or reject their protocol expects while the transport
-   * lives, and nothing once it is gone. (2) Codex only: the work that asked
-   * is over (the turn that raised the card ended, or a collab child's own turn
-   * or thread did) or the server resolved the request itself
-   * (`serverRequest/resolved`), and Codex answers nothing on the wire.
-   * Ingestion writes the host's own cancelled row for it
-   * (`cancelledRequestActivity`: "Request cancelled"), never "Approval
-   * resolved", which would say someone answered. `decision` is `"cancel"`.
-   * One closing row per card: an adapter that withdraws a card writes nothing
-   * more for it. The user's own answers, a `cancel` among them, are never
-   * marked.
+   * Nobody answered it, and the wait on it has ended: the adapter settled the
+   * card itself, at the session's teardown (a Stop, an interrupt, a rewind, the
+   * process's exit) or — Codex only — because the work that asked is over or the
+   * server resolved the request (`serverRequest/resolved`). Ingestion writes
+   * the host's own cancelled row for it ("Request cancelled"), never "Approval
+   * resolved". `decision` is `"cancel"`; one closing row per card. The user's
+   * own answers, a `cancel` among them, are never marked.
    */
   withdrawn?: true;
 }
@@ -799,15 +785,13 @@ export interface UserInputRequestedPayload {
   questions: UserInputQuestion[];
   /** `"message"` = answered by an ordinary turn, not a protocol reply. */
   responseMode?: "message";
-  /** `responseMode === "message"`; what gates `/dismiss` (§6.2). */
+  /** `responseMode === "message"`; what gates `/dismiss`. */
   dismissible: boolean;
   /**
    * The provider is **blocked** on this reply. Codex's `isBlocking`, which
    * supersedes its deprecated `autoResolutionMs`; `dismissible` is its inverse
    * for a protocol-reply request, and this field is the provider's own signal
    * rather than our derivation. Absent when the provider does not say.
-   *
-   * *Added for the real 0.154.0 shape; fixtures README observation 11.*
    */
   isBlocking?: boolean;
 }
@@ -837,53 +821,28 @@ export interface TaskStartedPayload extends TaskAgentLinkage {
    * The prompt THIS launch of the agent was given, verbatim — never a summary,
    * never the description (which is the task's name). It rides the first
    * `task.started` of a run; a relaunch's start (a new launch id) carries the
-   * relaunch's own prompt — a resumed Claude agent's message, a Grok
-   * `resume_from`'s, an OpenCode `task_id` re-prompt's, a Codex follow-up's —
-   * when the provider reports one. Absent when it does not, and never on a
-   * shell or a monitor: a shell's command is its description. A start
-   * emitted before the provider could refuse the launch keeps the request it
-   * carried — a Grok spawn whose own card the user declined (fixture 25,
-   * turn 2), which ends `stopped` with the provider's refusal: once emitted,
-   * a start cannot be withdrawn.
-   *
-   * It is what the agent's drill-in shows at its top (spec §7.6, "its prompt
-   * at the top"). Ingestion keeps it on the `task.started` row as
-   * `payload.prompt`, whole up to {@link TASK_PROMPT_MAX_CHARS} UTF-16 units
-   * and marked `promptTruncated` past them; the wire slimmer caps it, like
-   * every string, at 16 KiB of UTF-8 (§5.6, `truncated`) — fewer characters
-   * than that whenever the text is not ASCII — and `GET …/items/:itemId`
-   * then serves the stored value.
+   * relaunch's own prompt. Absent when the provider does not report one, and
+   * never on a shell or a monitor. A start cannot be withdrawn once emitted, so
+   * one emitted before a refusal keeps the request it carried. Ingestion keeps
+   * it on the row as `payload.prompt`, whole up to
+   * {@link TASK_PROMPT_MAX_CHARS} and marked `promptTruncated` past them.
    */
   prompt?: string;
 }
 
 /**
  * How much of an agent's launch prompt ({@link TaskStartedPayload.prompt}) a
- * `task.started` row keeps AT REST: 32 000 UTF-16 code units — one per
- * character, two for a character outside the Basic Multilingual Plane (an
- * emoji) — cut on a code-point boundary and marked `promptTruncated: true`
- * when cut.
+ * `task.started` row keeps AT REST, in UTF-16 code units, cut on a code-point
+ * boundary and marked `promptTruncated: true` when cut. The wire cuts on
+ * another scale (`SLIM_MAX_STRING_BYTES`, 16 KiB of UTF-8, marked `truncated`);
+ * `GET …/items/:itemId` returns the stored value.
  *
- * The wire cuts on another scale. Every string of an activity payload is
- * capped at `SLIM_MAX_STRING_BYTES`, 16 KiB of UTF-8 (§5.6): about 16 000
- * ASCII characters but only about 5 400 CJK ones, so a prompt the row keeps
- * whole can still reach the client cut, stamped `truncated`. The item read,
- * `GET …/items/:itemId`, returns the STORED value: the whole prompt when it
- * fit this cap, else its head marked `promptTruncated`.
- *
- * The rest of a prompt cut here is on no read of the start row. It survives
- * only where the launching call's own rows keep the call's whole input:
- * ingestion stores a `tool.completed` row whole (only a `tool.updated` row is
- * slimmed at rest), and its item read serves it whole where the wire copy
- * drops the call's input. So once the call has completed, its
- * `tool.completed` row — the one whose `toolUseId` is the start's — holds the
- * prompt: Claude's `Agent` call as `data.input.prompt`, Grok's
- * `spawn_subagent` call as `data.rawInput.prompt`, OpenCode's `task` part as
- * `data.state.input.prompt`. A row an adapter or a host writes to close a
- * call nobody answered (a Stop's cut, a first load's closer) may not carry
- * it. Codex keeps it on no row: its collab call's row holds a 180-character
- * `detail` preview. The client reads none of these for a prompt: its prompt
- * row says only that the start was kept.
+ * The whole of a prompt cut here survives only on the launching call's
+ * `tool.completed` row (the one whose `toolUseId` is the start's), stored
+ * unslimmed: Claude's `Agent` call as `data.input.prompt`, Grok's
+ * `spawn_subagent` as `data.rawInput.prompt`, OpenCode's `task` part as
+ * `data.state.input.prompt`; Codex keeps it on no row. A row an adapter or the
+ * host writes to close a call nobody answered may not carry it.
  *
  * Bounded because an agent's start row is never evicted from the fold (it
  * anchors the agent's row): a fleet's prompts stay in memory, in the fold
@@ -904,7 +863,7 @@ export interface TaskProgressPayload extends TaskAgentLinkage {
 
 /**
  * Non-terminal status patch. `killed`→`cancelled` and `paused`→`idle` are
- * mapped at the adapter so the wire only carries the shared vocabulary (§4.2).
+ * mapped at the adapter so the wire only carries the shared vocabulary.
  */
 export interface TaskUpdatedPayload extends TaskAgentLinkage {
   taskId: string;
@@ -961,7 +920,7 @@ export interface ToolProgressPayload {
   taskId?: string;
 }
 
-/** A policy/hook deny with no user approval behind it (§4.2). */
+/** A policy/hook deny with no user approval behind it. */
 export interface ToolDeniedPayload {
   toolName: string;
   toolUseId?: string;
@@ -986,7 +945,7 @@ export interface ModelReroutedPayload {
 }
 
 /**
- * Why a turn could not go on, when the adapter KNOWS (workflows spec §5.4): `usage_limit` — the
+ * Why a turn could not go on, when the adapter KNOWS: `usage_limit` — the
  * account's quota is exhausted (Claude's parked `rate_limit_event`, Codex `usageLimitExceeded` /
  * `rateLimitExceeded` / `sessionBudgetExceeded`, Grok `stopReason: "rate_limit"`); `auth` — the
  * account's login was refused; `overloaded` — the provider had no capacity for the model right
@@ -1014,7 +973,7 @@ export interface RuntimeErrorPayload {
 }
 
 // ---------------------------------------------------------------------------
-// The closed union (§4.2)
+// The closed union
 // ---------------------------------------------------------------------------
 
 type Ev<TType extends string, TPayload> = RuntimeEventBase & {
@@ -1042,10 +1001,10 @@ export type RuntimeThreadTokenUsageUpdatedEvent = Ev<
   ThreadTokenUsageUpdatedPayload
 >;
 /**
- * The provider's goal moved (goals §4.2). The payload is the WHOLE current
+ * The provider's goal moved. The payload is the WHOLE current
  * goal, never a patch. Not transient — every update is written to
  * `raw.ndjson` — and ingestion coalesces nothing: an adapter throttles its own
- * `change: "progress"` updates (goals §6).
+ * `change: "progress"` updates.
  */
 export type RuntimeThreadGoalUpdatedEvent = Ev<"thread.goal.updated", GoalUpdatedPayload>;
 export type RuntimeTurnStartedEvent = Ev<"turn.started", TurnStartedPayload>;
@@ -1088,9 +1047,9 @@ export type RuntimeWarningEvent = Ev<"runtime.warning", RuntimeWarningPayload>;
 export type RuntimeErrorEvent = Ev<"runtime.error", RuntimeErrorPayload>;
 
 /**
- * The closed union at the adapter boundary (§4.2). An unmapped provider
+ * The closed union at the adapter boundary. An unmapped provider
  * message is a typecheck error (`satisfies never` in each adapter's switch)
- * and emits `runtime.warning` at runtime — never a silent drop (§10).
+ * and emits `runtime.warning` at runtime — never a silent drop.
  *
  * Deliberately excluded from T3's own union: `thread.realtime.*`,
  * `session.configured`, `mcp.status.updated`, `tool.summary`,
@@ -1142,7 +1101,7 @@ export type RuntimeEventType = RuntimeEvent["type"];
 /**
  * High-rate delta frames dropped from `raw.ndjson` rather than written: the
  * decoded frame that follows carries the same information without a second
- * copy of every token (§3.1 Observability).
+ * copy of every token (Observability).
  */
 export const TRANSIENT_RUNTIME_EVENT_TYPES: ReadonlySet<RuntimeEventType> = new Set<
   RuntimeEventType

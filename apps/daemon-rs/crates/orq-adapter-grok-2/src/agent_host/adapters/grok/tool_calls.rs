@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/tool-calls.ts
 //!
-//! Grok adapter: tool calls: a call's frames coalesced into its item rows (§4.2), a finished call never started again, and the
+//! Grok adapter: tool calls: a call's frames coalesced into its item rows, a finished call never started again, and the
 //! one-call close the adapter writes itself (a Stop, a steer's cancel, the session's end, a subagent's end). A call's answer may
 //! start or end background work: a `spawn_subagent` call is a roster agent (`subagents.rs`); a shell, a monitor, a poll or a kill
 //! answer is `background_tasks.rs`'s; and a plan-mode write proposes the plan card. `normalize.rs` routes `tool_call` and
@@ -27,15 +27,14 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use rt::str16;
 use serde_json::{Map, Value};
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::rc::Rc;
 
 /// A subagent's own call: its child session made it, and the turn it rides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolOwner {
     pub agent_id: String,
-    /// The turn live when the call's FIRST frame arrived, absent between parent turns, for every row of the call (AGENTS.md, "Agent
-    /// rows must survive resumes and retention", rule 6).
+    /// The turn live when the call's FIRST frame arrived, absent between parent turns, for every row of the call.
     pub turn_id: Option<String>,
 }
 
@@ -44,7 +43,6 @@ pub struct ToolOwner {
 pub struct ToolTrack {
     /// What emission is decided on (reached by deref).
     pub snapshot: ToolCallSnapshot,
-    pub tool_call_id: String,
     pub kind: Option<String>,
     pub raw_input: Option<Value>,
     pub item_type: ToolLifecycleItemType,
@@ -65,12 +63,6 @@ impl Deref for ToolTrack {
     type Target = ToolCallSnapshot;
     fn deref(&self) -> &ToolCallSnapshot {
         &self.snapshot
-    }
-}
-
-impl DerefMut for ToolTrack {
-    fn deref_mut(&mut self) -> &mut ToolCallSnapshot {
-        &mut self.snapshot
     }
 }
 
@@ -179,7 +171,7 @@ pub fn tool_call(
 
     // `_meta["x.ai/tool"].kind` is Grok's own authoritative discriminant, it is finer-grained than ACP's, and it is present on the FIRST
     // frame of a call where ACP's `kind` is still absent, so it leads. A subagent's launch is an agent launch, as Claude's `Agent` call
-    // is. A session tool is an MCP call (design 2026-10-14 §1.5), whatever kind Grok files it under, and sticky, as a later frame may
+    // is. A session tool is an MCP call, whatever kind Grok files it under, and sticky, as a later frame may
     // not repeat the `_meta` that named it (nothing else here is an MCP call).
     let item_type = if let Some(finished) = &finished {
         finished.item_type
@@ -200,7 +192,6 @@ pub fn tool_call(
     });
     let mut next = ToolTrack {
         snapshot: ToolCallSnapshot { title, status: status.as_ref().map(|status| status.as_str().to_owned()), detail, content, raw_output },
-        tool_call_id: tool_call_id.to_owned(),
         kind,
         raw_input,
         item_type,

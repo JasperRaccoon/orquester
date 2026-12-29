@@ -1,7 +1,7 @@
 /**
- * `causedBy` on the turn-start event (unified MCP design 2026-10-15 §8.4): folded onto
- * `Turn.causedBy`, kept by the turn-only reducer and the snapshot cache, tolerant of older logs
- * (no field) and of a value that does not parse.
+ * `causedBy` on the turn-start event: folded onto `Turn.causedBy`,
+ * kept by the turn-only reducer and the snapshot cache, tolerant
+ * of older logs (no field) and of a value that does not parse.
  */
 
 import assert from "node:assert/strict";

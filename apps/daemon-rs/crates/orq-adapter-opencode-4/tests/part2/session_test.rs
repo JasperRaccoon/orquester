@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/session.test.ts
 //!
-//! Lifecycle tests for the OpenCode thread session, against an **injected transport** (spec §9): a fake `fetch` that answers the real routes and an
+//! Lifecycle tests for the OpenCode thread session, against an **injected transport**: a fake `fetch` that answers the real routes and an
 //! SSE stream the test pushes verbatim frames into. The adapter's own code (the three completion machines, the settle-before-interrupt ordering, the
 //! fork-based rollback, the native-command dispatch) is what runs.
 //!
@@ -164,7 +164,7 @@ async fn turn_submits_prompt_async() {
     let system = body["system"].as_str().expect("the per-turn runtime instructions are sent separately from user text");
     assert!(system.contains(", as openrouter/google/gemini-2.5-flash-lite."));
     assert_eq!(body["parts"], json!([{ "type": "text", "text": "hello" }]));
-    // No `reasoningEffort` / `thinking` field is EVER sent (§4.5).
+    // No `reasoningEffort` / `thinking` field is EVER sent.
     assert_eq!((body.get("reasoningEffort"), body.get("thinking")), (None, None));
 
     let started = harness.first("turn.started");
@@ -172,7 +172,7 @@ async fn turn_submits_prompt_async() {
     assert_eq!(started["payload"]["effort"], "high");
 }
 
-/// an xlsx rides as a path line in the text part; a csv is still a native file part (§4.5)
+/// an xlsx rides as a path line in the text part; a csv is still a native file part
 #[rt::test(paused)]
 async fn xlsx_rides_as_a_path_line() {
     let harness = Harness::new();
@@ -199,7 +199,7 @@ async fn attachment_only_turn_sends_the_block() {
     assert_eq!(harness.fake.body_of("POST", "/prompt_async")["parts"], json!([{ "type": "text", "text": text }]));
 }
 
-/// a text file over the native cap rides as a path line, not a file part (§4.5)
+/// a text file over the native cap rides as a path line, not a file part
 #[rt::test(paused)]
 async fn oversized_text_file_rides_as_a_path_line() {
     let harness = Harness::new();
@@ -295,7 +295,27 @@ async fn refused_submit_fails_the_turn() {
     assert!(!harness.of_type("runtime.error").is_empty());
 }
 
-// --- Slash commands (§4.6.5(c)) ---
+/// a session.error before the prompt's message is seen ends the turn once, and leaves the session idle for a recycle
+#[rt::test(paused)]
+async fn failure_before_the_prompts_message_leaves_no_admission() {
+    for refused in [false, true] {
+        let harness = Harness::new();
+        let session = harness.start().await;
+        let session_id = session.session_id();
+        let submit = harness.fake.hold(format!("POST /session/{session_id}/prompt_async"), move |_| if refused { boom() } else { no_content() });
+        let sending = session.send_turn(turn("hi"));
+        submit.sent().await;
+        let error = json!({ "name": "UnknownError", "data": { "message": "Model not found" } });
+        harness.fake.push(frame("session.error", &session_id, json!({ "error": error })));
+        harness.wait_for("turn.completed").await;
+        submit.answer();
+        assert_eq!(sending.await.is_err(), refused);
+        assert_eq!(rows(&harness.of_type("turn.completed"), &["payload.errorMessage"]), ["Model not found"]);
+        assert!(session.is_idle_for_recycle());
+    }
+}
+
+// --- Slash commands ---
 
 /// Its command's user message, once the turn that sent it began; the command's body.
 async fn command_receipt(harness: &Harness, session_id: &str) -> Value {
@@ -339,6 +359,21 @@ async fn command_waits_for_its_receipt() {
     pending.await.unwrap();
 }
 
+/// stopping the session while a native command waits for its message ends the turn once, with no error
+#[rt::test(paused)]
+async fn stop_during_a_commands_submit_ends_the_turn_once() {
+    let harness = Harness::new();
+    harness.fake.commands.replace(vec![json!({ "name": "fixture" })]);
+    let session = harness.start().await;
+    harness.fake.once(format!("POST /session/{}/command", session.session_id()), std::future::pending);
+    let sending = session.send_turn(turn("/fixture hello"));
+    harness.wait_for_request("POST", "/command").await;
+    stop(&session, "tab closed").await;
+    sending.await.unwrap_err();
+    assert_eq!(rows(&harness.of_type("turn.completed"), &["payload.state"]), ["interrupted"]);
+    assert!(harness.of_type("runtime.error").is_empty());
+}
+
 /// a name that is NOT in `command.list` falls through to an ordinary prompt
 #[rt::test(paused)]
 async fn unlisted_command_is_a_prompt() {
@@ -350,7 +385,7 @@ async fn unlisted_command_is_a_prompt() {
     assert_eq!(parts, &json!([{ "type": "text", "text": "/definitely-not-a-command hi" }]));
 }
 
-/// a native command with a non-native file carries the path block in its arguments (§4.5)
+/// a native command with a non-native file carries the path block in its arguments
 #[rt::test(paused)]
 async fn command_carries_the_path_block() {
     let harness = Harness::new();
@@ -361,7 +396,7 @@ async fn command_carries_the_path_block() {
     let body = command_receipt(&harness, &session.session_id()).await;
     pending.await.unwrap();
     assert_eq!(body["command"], "fixture");
-    // The command match runs on the APPENDED text, so the block rides `$ARGUMENTS`, after the typed arguments, never before them (§4.6.9).
+    // The command match runs on the APPENDED text, so the block rides `$ARGUMENTS`, after the typed arguments, never before them.
     assert_eq!(body["arguments"], "hello there\n\nAttached files:\n- q3.xlsx: /attachments/att-x");
     assert_eq!(body["parts"], json!([]), "a non-native file is never a file part");
 }
@@ -495,14 +530,13 @@ async fn rollback_forks_and_repoints() {
     // Rewinding one turn removes m3/m4, so the fork must keep exactly m1+m2.
     harness.fake.fork_messages.replace(vec![message("f1", "user"), message("f2", "assistant")]);
     let before = session.session_id();
-    let snapshot = session.rollback_thread(1, None).await.unwrap();
+    session.rollback_thread(cut("m4", &["m2"])).await.unwrap();
     assert_ne!(session.session_id(), before, "the fork becomes the thread's session");
     assert_eq!(session.resume_cursor().session_id, session.session_id());
     assert_eq!(harness.fake.body_of("POST", &format!("/session/{before}/fork"))["messageID"], "m3");
     let ruled = harness.fake.requests.borrow().iter().any(|request| request.method == "PATCH" && request.path.contains("ses_fork"));
     assert!(ruled, "the fork gets the ruleset");
     assert!(!harness.of_type("thread.started").is_empty());
-    assert_eq!(snapshot.turns.len(), 1);
 }
 
 /// rollback refuses when the fork did not preserve the boundary
@@ -513,7 +547,7 @@ async fn rollback_refuses_a_fork_that_moved_the_boundary() {
     harness.fake.says(&[("m1", "user"), ("m2", "assistant"), ("m3", "user"), ("m4", "assistant")]);
     harness.fake.fork_messages.replace(vec![message("f1", "user")]);
     let before = session.session_id();
-    rejects(session.rollback_thread(1, None).await, "did not preserve the requested rewind");
+    rejects(session.rollback_thread(cut("m4", &["m2"])).await, "did not preserve the requested rewind");
     assert_eq!(session.session_id(), before, "a failed rollback must not re-point the thread");
     let requests = harness.fake.requests.borrow();
     let of_fork = re!(r"^\/session\/(ses_fork_[^/]+)\/message$");
@@ -535,29 +569,30 @@ fn three_exchanges(harness: &Harness) {
 }
 
 /// The host drops one turn, `first_removed`.
-fn cut(first_removed: &str, retained: &[&str]) -> Option<RollbackTarget> {
-    Some(RollbackTarget {
+fn cut(first_removed: &str, retained: &[&str]) -> RollbackTarget {
+    RollbackTarget {
         first_removed_turn_id: first_removed.to_owned(),
         dropped_turn_ids: vec![first_removed.to_owned()],
         retained_turn_ids: retained.iter().map(|id| (*id).to_owned()).collect(),
-    })
+    }
 }
 
-/// rollback by turn ID forks at the NAMED turn's prompt, wherever the count points
+/// rollback by turn ID forks at the NAMED turn's prompt, wherever a count would point
 #[rt::test(paused)]
 async fn rollback_forks_at_the_named_turn() {
     let harness = Harness::new();
     let session = harness.start().await;
     harness.fake.faithful_forks.set(true);
-    // A replayed turn is named by its assistant message (`to_thread_snapshot`). The host drops ONE turn by its count, but a third exchange it never saw
+    // A replayed turn is named by its assistant message (`to_thread_snapshot`). The host drops ONE turn, but a third exchange it never saw
     // (the session went on elsewhere) would put a count-based cut at msg_p3.
     three_exchanges(&harness);
     let before = session.session_id();
-    let snapshot = session.rollback_thread(1, cut("msg_a2", &["msg_a1"])).await.unwrap();
+    session.rollback_thread(cut("msg_a2", &["msg_a1"])).await.unwrap();
     let fork = harness.fake.body_of("POST", &format!("/session/{before}/fork"));
     assert_eq!(fork["messageID"], "msg_p2", "the fork lands on the prompt that opens the named turn");
     assert_ne!(session.session_id(), before, "the fork becomes the thread's session");
-    assert_eq!(snapshot.turns.len(), 1, "exactly the first exchange survives");
+    let kept = rows(&harness.fake.messages_of(&session.session_id()), &["info.role"]);
+    assert_eq!(kept, ["user", "assistant"], "exactly the first exchange survives");
 }
 
 /// a live turn is named by the prompt that opened it, so a rewind finds it again
@@ -577,7 +612,7 @@ async fn live_turn_is_named_by_its_prompt() {
     // A turn that ran tools wrote several assistant messages; its id still names the one prompt that opened it.
     harness.fake.faithful_forks.set(true);
     harness.fake.says(&[("msg_p0", "user"), ("msg_a0", "assistant"), (&prompt_id, "user"), ("msg_step_1", "assistant"), ("msg_step_2", "assistant")]);
-    session.rollback_thread(1, cut(&sent, &["msg_a0"])).await.unwrap();
+    session.rollback_thread(cut(&sent, &["msg_a0"])).await.unwrap();
     assert_eq!(harness.fake.body_of("POST", &format!("/session/{session_id}/fork"))["messageID"], prompt_id);
     assert_ne!(session.session_id(), session_id);
 }
@@ -591,7 +626,7 @@ async fn rollback_refuses_an_unknown_turn() {
     let (before, requests_before) = (session.session_id(), harness.fake.requests.borrow().len());
     // Shaped like the ids live turns carried before they were named by their prompt: nothing in OpenCode answers to it.
     let target = cut("opencode-turn-uuid-7", &["msg_a1", "msg_a2"]);
-    rejects(session.rollback_thread(1, target).await, "opencode: the turn to rewind to is no longer in this session");
+    rejects(session.rollback_thread(target).await, "opencode: the turn to rewind to is no longer in this session");
     let written: Vec<_> = harness.fake.requests.borrow()[requests_before..].iter().filter(|request| request.method != "GET").cloned().collect();
     assert_eq!(written, [], "no fork and no ruleset patch: an unresolvable id is never a count-based guess");
     assert_eq!(session.session_id(), before, "a refused rollback must not re-point the thread");
@@ -604,7 +639,7 @@ async fn rewind_after_reopening_finds_the_turns() {
     harness.fake.faithful_forks.set(true);
     three_exchanges(&harness);
     let session = harness.start().await;
-    session.rollback_thread(1, cut("msg_p3", &["msg_p1", "msg_p2"])).await.unwrap();
+    session.rollback_thread(cut("msg_p3", &["msg_p1", "msg_p2"])).await.unwrap();
     let resume_cursor = session.session().resume_cursor;
     let expected = session.fork_source(Some("msg_p2"));
     stop(&session, "stop").await;
@@ -612,7 +647,7 @@ async fn rewind_after_reopening_finds_the_turns() {
     let input = StartOpenCodeSessionInput { resume_cursor, require_resume: true, ..harness.input() };
     let resumed = harness.start_with(input).await.unwrap();
     assert_eq!(resumed.fork_source(Some("msg_p2")), expected);
-    resumed.rollback_thread(1, cut("msg_p2", &["msg_p1"])).await.unwrap();
+    resumed.rollback_thread(cut("msg_p2", &["msg_p1"])).await.unwrap();
     assert_eq!(harness.fake.messages_of(&resumed.session_id()).len(), 2);
 }
 
@@ -625,21 +660,21 @@ async fn second_rewind_translates_the_kept_ids() {
     three_exchanges(&harness);
 
     // Rewind 1 drops the third exchange; the fork re-mints every id it keeps.
-    session.rollback_thread(1, cut("msg_p3", &["msg_p1", "msg_p2"])).await.unwrap();
+    session.rollback_thread(cut("msg_p3", &["msg_p1", "msg_p2"])).await.unwrap();
     let first_fork = session.session_id();
     let kept = harness.fake.messages_of(&first_fork);
     assert_eq!(kept.len(), 4);
     assert!(kept.iter().all(|entry| !entry["info"]["id"].as_str().unwrap().starts_with("msg_")), "no pre-fork id survives the fork");
 
     // Rewind 2 names msg_p2 as the fold still knows it.
-    session.rollback_thread(1, cut("msg_p2", &["msg_p1"])).await.unwrap();
+    session.rollback_thread(cut("msg_p2", &["msg_p1"])).await.unwrap();
     let second = harness.fake.body_of("POST", &format!("/session/{first_fork}/fork"));
     assert_eq!(second["messageID"], kept[2]["info"]["id"], "translated to the first fork's spelling of msg_p2");
     assert_eq!(harness.fake.messages_of(&session.session_id()).len(), 2, "one exchange left");
 
     // A turn a rewind already cut stays cut.
     let third = session.session_id();
-    rejects(session.rollback_thread(1, cut("msg_p3", &["msg_p1"])).await, "opencode: the turn to rewind to is no longer in this session");
+    rejects(session.rollback_thread(cut("msg_p3", &["msg_p1"])).await, "opencode: the turn to rewind to is no longer in this session");
     assert_eq!(session.session_id(), third);
 }
 
@@ -701,10 +736,11 @@ async fn interrupt_closes_subagents() {
     assert!(harness.last_of("task.completed") < harness.last_of("turn.aborted"));
 }
 
-/// §6.2: an interrupt with NO active turn still stops all background work
+/// an interrupt with NO active turn still stops all background work
 #[rt::test(paused)]
 async fn interrupt_without_a_turn_stops_background_work() {
-    // R6 #1: Stop is addressed to the SESSION, not to a turn, and the client omits `turnId` whenever the session is not `running`.
+    // Stop is addressed to the SESSION: the client omits `turnId` when the session is not `running`. Every roster row must close, or the
+    // background liveness never drops to null.
     let harness = Harness::new();
     let session = harness.start().await;
     let session_id = session.session_id();
@@ -713,7 +749,7 @@ async fn interrupt_without_a_turn_stops_background_work() {
     harness.wait_for("task.started").await;
 
     // The turn settles on its own; the subagent keeps running.
-    drive_turn(&harness, &session_id, &harness.fake.last_prompt());
+    drive_turn(&harness, &session_id, &sent);
     harness.fake.push(status(&session_id, "idle"));
     harness.wait_for("turn.completed").await;
     assert!(session.has_live_subagents(), "the subagent outlived the turn");
@@ -726,10 +762,9 @@ async fn interrupt_without_a_turn_stops_background_work() {
     assert_eq!(rows(&harness.of_type("task.completed"), &["payload.taskId", "payload.status"]), ["ses_child:stopped"]);
     // It really reached the provider, not just the local roster.
     assert!(!harness.fake.paths_after(before, "POST", "/abort").is_empty(), "the session abort is still issued");
-    assert!(!sent.is_empty());
 }
 
-/// §6.2: a session-scoped interrupt with nothing live is a clean no-op
+/// a session-scoped interrupt with nothing live is a clean no-op
 #[rt::test(paused)]
 async fn interrupt_with_nothing_live_is_a_no_op() {
     let harness = Harness::new();
@@ -782,7 +817,6 @@ fn ready() -> (String, Option<String>) {
 async fn background_answer_wakes_the_parent() {
     let harness = Harness::new();
     let (session, session_id) = woken_mid_reply(&harness).await;
-    assert_eq!(harness.turns_of("turn.started"), [FIRST]);
     let order = harness.types();
     let at = |kind: &str| order.iter().position(|other| other == kind);
     assert!(at("turn.started") < at("content.delta"), "the turn opens before any row of the reply");
@@ -881,9 +915,8 @@ async fn answer_after_a_failed_turn_still_wakes_the_parent() {
     session.interrupt_turn(Some(&stopped)).await.unwrap();
     // …then a later one that launches a background task and fails: a rate limit.
     let failing = send(&session, "two").await;
-    let prompt_id = harness.fake.last_prompt();
-    harness.fake.push_all(run_begins(&session_id, &prompt_id));
-    let info = json!({ "id": "msg_two", "role": "assistant", "parentID": prompt_id, "sessionID": session_id });
+    harness.fake.push_all(run_begins(&session_id, &failing));
+    let info = json!({ "id": "msg_two", "role": "assistant", "parentID": failing, "sessionID": session_id });
     harness.fake.push(frame("message.updated", &session_id, json!({ "info": info })));
     harness.fake.push(rate_limited(&session_id));
     assert_eq!(harness.wait_for_end(&failing).await["payload"]["state"], "failed");
@@ -900,9 +933,8 @@ async fn answer_after_a_failed_turn_still_wakes_the_parent() {
 async fn turn_fails_after_launching(harness: &Harness, session: &Session, launch: Launch<'_>) {
     let session_id = session.session_id();
     let sent = send(session, "delegate it").await;
-    let prompt_id = harness.fake.last_prompt();
-    harness.fake.push_all(run_begins(&session_id, &prompt_id));
-    let info = json!({ "id": "msg_delegating", "role": "assistant", "parentID": prompt_id, "sessionID": session_id });
+    harness.fake.push_all(run_begins(&session_id, &sent));
+    let info = json!({ "id": "msg_delegating", "role": "assistant", "parentID": sent, "sessionID": session_id });
     harness.fake.push(frame("message.updated", &session_id, json!({ "info": info })));
     harness.fake.push_all(launched(&session_id, launch));
     harness.wait_for_where("task.started", |event| event["agentId"] == launch.child_id).await;
@@ -916,7 +948,7 @@ async fn rewind_past(harness: &Harness, session: &Session, turn_id: &str) {
     harness.fake.faithful_forks.set(true);
     harness.fake.says(&[(turn_id, "user"), ("msg_turn_reply", "assistant")]);
     harness.fake.has_child("ses_bg");
-    session.rollback_thread(1, cut(turn_id, &[])).await.unwrap();
+    session.rollback_thread(cut(turn_id, &[])).await.unwrap();
 }
 
 /// The log once the host appends the rewind's `thread.reverted` (keeping the first `turn_count` turns), folded in both orders it can land in against
@@ -1055,7 +1087,7 @@ async fn rewind_closes_calls_on_the_kept_turns_only() {
     harness.fake.faithful_forks.set(true);
     harness.fake.says(&[(&kept, "user"), ("msg_kept_reply", "assistant"), (&removed, "user"), ("msg_removed_reply", "assistant")]);
     harness.fake.has_child("ses_bg");
-    session.rollback_thread(1, cut(&removed, &[&kept])).await.unwrap();
+    session.rollback_thread(cut(&removed, &[&kept])).await.unwrap();
     let mut closed = rows(&harness.of_type_from(fed, "item.completed"), &["itemId", "turnId"]);
     closed.sort();
     assert_eq!(
@@ -1553,7 +1585,7 @@ async fn copied_messages_open_no_turn() {
     // The first exchange's reply never completed: its run died with a server (`time.completed` unset). A fork copies it whole, under new ids.
     harness.fake.faithful_forks.set(true);
     harness.fake.says(&[("msg_p0", "user"), ("msg_a0", "assistant"), ("msg_p1", "user"), ("msg_a1", "assistant")]);
-    session.rollback_thread(1, cut("msg_p1", &["msg_a0"])).await.unwrap();
+    session.rollback_thread(cut("msg_p1", &["msg_a0"])).await.unwrap();
     let fork_id = session.session_id();
     // The copy's frames, reaching the stream only after the thread moved onto the fork.
     let (prompt, reply) = (format!("{fork_id}-msg-1"), format!("{fork_id}-msg-2"));
@@ -1947,7 +1979,7 @@ async fn failed_stop_ends_with_the_run() {
 /// a steer after a failed Stop takes the turn back: the run's own end completes it, and the background work it started runs on
 #[rt::test(paused)]
 async fn steer_after_a_failed_stop_takes_the_turn_back() {
-    // Probes S and S2 of the final review B's re-review.
+    // Two late completions.
     let harness = Harness::new();
     let session = harness.start().await;
     let session_id = session.session_id();
@@ -2121,15 +2153,20 @@ async fn late_busy_ends_nothing() {
 
 // --- A reconnect clears the run evidence (`parent_busy`) ---
 
+/// Drop the event stream and wait until the session has opened its next one.
+async fn reconnect(harness: &Harness) {
+    let reconnected = harness.next_stream();
+    harness.fake.end_stream();
+    reconnected.await;
+}
+
 /// The parent at rest after a run's `busy` (its `idle` not yet seen), then the stream dropped and the session reconnected, after the production delay.
 async fn reconnected_after_busy(harness: &Harness) -> (Session, String) {
     let session = harness.start().await;
     let session_id = session.session_id();
     harness.fake.push(status(&session_id, "busy"));
     harness.drained_with(&session_id, "before the gap").await;
-    let reconnected = harness.next_stream();
-    harness.fake.end_stream();
-    reconnected.await;
+    reconnect(harness).await;
     (session, session_id)
 }
 
@@ -2161,6 +2198,47 @@ async fn busy_after_a_reconnect_opens_the_turn() {
     harness.fake.push_all([reply.ends, settles(&session_id)].concat());
     harness.wait_for("turn.completed").await;
     assert_eq!(harness.turn_ends(0), ["msg_injected:completed"]);
+}
+
+/// after a reconnect, a request list that cannot be read closes no card; one that was read closes what the server forgot
+#[rt::test(paused)]
+async fn unread_request_list_closes_no_card() {
+    let harness = Harness::new();
+    let session = session_with_parked_cards(&harness).await;
+    harness.fake.runs(&[&session.session_id()]);
+    harness.fake.boom_once("GET /permission");
+    reconnect(&harness).await;
+
+    harness.wait_for_where("user-input.resolved", |event| event["requestId"] == "que_1").await;
+    assert_eq!(closings_of(&harness, "per_1"), NOTHING, "the server never said it forgot the approval");
+}
+
+/// after a reconnect, a request asked during the gap is shown, a new child's included; an ask nobody waits on is not
+#[rt::test(paused)]
+async fn request_asked_during_the_gap_is_shown() {
+    let harness = Harness::new();
+    let session = harness.start().await;
+    let session_id = session.session_id();
+    send(&session, "run it").await;
+    harness.fake.sessions.borrow_mut().insert("ses_born".to_owned(), json!({ "id": "ses_born", "directory": "/repo", "parentID": session_id }));
+    harness.fake.runs(&[&session_id]);
+    // A status that says nothing is no idle one.
+    harness.fake.statuses.borrow_mut().insert("ses_born".to_owned(), Value::Null);
+    harness.fake.questions_open.replace(vec![question_ask("que_born", "ses_born")]);
+    let open = json!([permission_ask("per_orphan", "ses_idle"), permission_ask("per_gap", &session_id)]);
+    let list = harness.fake.hold("GET /permission", move |_| answer(open, 200));
+    reconnect(&harness).await;
+    list.sent().await;
+    // Asked while the list is read: the list does not name it, and it is no forgotten one.
+    harness.fake.push(asks(permission_ask("per_during", &session_id)));
+    harness.wait_for_where("request.opened", |event| event["requestId"] == "per_during").await;
+    list.answer();
+
+    harness.wait_for_where("user-input.requested", |event| event["requestId"] == "que_born").await;
+    assert_eq!(rows(&harness.of_type("request.opened"), &["requestId"]), ["per_during", "per_gap"]);
+    assert_eq!(closings_of(&harness, "per_during"), NOTHING);
+    session.respond_to_approval("per_gap", ApprovalDecision::Accept, ApprovalResponseOptions::default()).await.unwrap();
+    assert_eq!(harness.fake.body_of("POST", "/permission/per_gap/reply"), json!({ "reply": "once" }));
 }
 
 // --- A request after an interrupt: shown while its asker waits, answered once it is gone ---
@@ -2498,18 +2576,16 @@ async fn answers_prefer_ids_then_headers_then_text() {
     stop(&session, "test").await;
 }
 
-// --- Q1 #21: the ancestry probe is capped, and released ---
+// --- the ancestry probe is capped, and released ---
 //
-// The server is per **project** (§3.2), so this thread's `GET /event` also carries every co-tenant thread's frames. T3 could retry an unresolved `*.asked`
-// ancestry walk forever because its server was per *thread* and a foreign frame could not arrive; here it can, and an uncapped chain meant one live poll per
-// foreign ask for the rest of the session's life, with a map key that was never released.
+// The server is per project: this thread's `GET /event` also carries other threads' frames, so an ancestry probe must be capped and its map key released.
 
 /// Every timer the session may still hold falls due.
 async fn all_timers() {
     rt::time::advance(600_000).await;
 }
 
-/// Q1 #21: a co-tenant thread's ask is probed ONCE, not polled forever
+/// a co-tenant thread's ask is probed ONCE, not polled forever
 #[rt::test(paused)]
 async fn co_tenants_ask_is_probed_once() {
     let harness = Harness::new();
@@ -2525,7 +2601,7 @@ async fn co_tenants_ask_is_probed_once() {
     assert_eq!(harness.of_type("request.opened"), NOTHING);
 }
 
-/// Q1 #21: an unreadable session is retried, but the chain is CAPPED
+/// an unreadable session is retried, but the chain is CAPPED
 #[rt::test(paused)]
 async fn unreadable_session_is_retried_up_to_the_cap() {
     let harness = Harness::new();
@@ -2544,7 +2620,7 @@ async fn unreadable_session_is_retried_up_to_the_cap() {
     assert_eq!(probes(), (5, 5), "no later request survives the cap");
 }
 
-/// Q1 #21: closing the thread abandons an in-flight ancestry chain
+/// closing the thread abandons an in-flight ancestry chain
 #[rt::test(paused)]
 async fn closing_abandons_the_ancestry_chain() {
     let harness = Harness::new();
@@ -2558,7 +2634,7 @@ async fn closing_abandons_the_ancestry_chain() {
     assert_eq!(harness.fake.count("GET", "/session/ses_gone"), 1, "a closed session must not keep polling the provider");
 }
 
-// --- A card nobody answered is withdrawn (final fix wave) ---
+// --- A card nobody answered is withdrawn ---
 
 /// Every closing row the adapter wrote for one request.
 fn closings_of(harness: &Harness, request_id: &str) -> Vec<Value> {
@@ -2657,6 +2733,7 @@ async fn own_answers_are_never_withdrawn() {
     session.respond_to_user_input("que_1", Map::new()).await.unwrap();
     harness.fake.push(frame("permission.replied", &session_id, json!({ "requestID": "per_1", "reply": "reject" })));
     harness.fake.push(frame("question.rejected", &session_id, json!({ "requestID": "que_1" })));
+    harness.drained_with(&session_id, "after the echo").await;
     stop(&session, "test").await;
     let approval = closings_of(&harness, "per_1");
     assert_eq!(approval.len(), 1);
@@ -2666,7 +2743,7 @@ async fn own_answers_are_never_withdrawn() {
     assert_eq!(question[0]["payload"], json!({ "answers": {} }));
 }
 
-// --- Session tools (design 2026-10-14 §1) ---
+// --- Session tools ---
 
 /// The thread's launch, and whether it was revoked.
 fn session_tools_launch() -> (OpenCodeSessionToolsLaunch, Rc<Cell<bool>>) {
@@ -2677,7 +2754,6 @@ fn session_tools_launch() -> (OpenCodeSessionToolsLaunch, Rc<Cell<bool>>) {
         url: "http://127.0.0.1:4711/mcp".to_owned(),
         authorization: "Bearer cred-thread-1-0123456789".to_owned(),
         instructions: "## Orquester\n\nTest toolkit.".to_owned(),
-        deny: None,
         names: None,
         revoke: Rc::new(move || flag.set(true)),
         bridge: None,
@@ -2779,7 +2855,7 @@ fn instance(harness: &Harness, disconnects: bool) {
 }
 
 async fn denying_remote(harness: &Harness) -> Session {
-    let denied_mcp_servers = Some(vec!["remote".to_owned()]);
+    let denied_mcp_servers = vec!["remote".to_owned()];
     harness.start_with(StartOpenCodeSessionInput { isolate_session_tools: true, denied_mcp_servers, ..harness.input() }).await.unwrap()
 }
 
@@ -2886,6 +2962,19 @@ async fn stop_walks_a_cycle_once() {
     session.interrupt_turn(Some(&sent)).await.unwrap();
     assert_eq!(harness.fake.paths_after(0, "POST", "/abort"), [format!("/session/{session_id}/abort"), "/session/ses_child/abort".to_owned()]);
     assert!(session.is_idle_for_recycle());
+}
+
+/// a stored message whose parts are no list costs its parts, never the history
+#[rt::test(paused)]
+async fn a_message_whose_parts_are_no_list_costs_its_parts() {
+    let harness = Harness::new();
+    let session = harness.start().await;
+    let (mut prompt, mut reply) = (message("p1", "user"), message("a1", "assistant"));
+    (prompt["parts"], reply["parts"]) = (json!(5), json!([{ "type": "text", "text": "a1" }]));
+    harness.fake.messages.replace(vec![prompt, reply]);
+    let snapshot = session.read_thread().await.unwrap();
+    let turns: Vec<(&str, usize)> = snapshot.turns.iter().map(|turn| (turn.id.as_str(), turn.items.len())).collect();
+    assert_eq!(turns, [("p1", 1), ("a1", 2)]);
 }
 
 /// `readThread`: a prompt rides its first answer, and one nobody answered is a turn of its own.

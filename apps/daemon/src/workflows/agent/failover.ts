@@ -1,4 +1,4 @@
-// Automated workflows — the usage-limit / auth failover loop's decisions (spec §5.4).
+// Automated workflows — the usage-limit / auth failover loop's decisions.
 //
 // The invariant: **a usage limit or an auth failure never fails an agent block while any eligible
 // candidate remains in its chain.** The loop, per block (the executor drives it, persisting every
@@ -19,9 +19,10 @@
 //      resumes on that account — in the same session when it is the same chain entry.
 //
 // At most 12 hops (`WORKFLOW_LIMITS.maxAgentHops`, the initial one included); an account is tried
-// at most once unless its cooldown expired meanwhile. A hop never spends a `retry`.
+// at most once unless its cooldown expired, or its limit was reset early, meanwhile. A hop never spends a `retry`.
 
 import {
+  headChars,
   SYSTEM_ACCOUNT_ID,
   WORKFLOW_LIMITS,
   type AccountSelectionDecision,
@@ -81,13 +82,16 @@ export function emptyMemory(): FailoverMemory {
   return { tried: {}, unusable: [], badChains: [], extraSkips: [], strikes: {} };
 }
 
-/** Keys the next selection must pass over: unusable ones, and tried ones still cooling down. */
+/**
+ * Keys whose cooldown no early reset may end: the ones this block cooled down twice or more. A limit
+ * the usage windows do not show would otherwise bounce the block between its accounts.
+ */
 function excludedKeys(memory: FailoverMemory, now: Date): Set<string> {
-  const out = new Set(memory.unusable);
+  const out = new Set<string>();
   const nowMs = now.getTime();
   for (const [key, until] of Object.entries(memory.tried)) {
     const t = Date.parse(until);
-    if (!Number.isFinite(t) || t > nowMs) out.add(key);
+    if (!Number.isFinite(t) || (t > nowMs && (memory.strikes?.[key] ?? 1) > 1)) out.add(key);
   }
   return out;
 }
@@ -115,7 +119,7 @@ export function isAccountful(candidate: Pick<AgentCandidate, "agent">): boolean 
   return accountFamilyOf(candidate.agent) !== null;
 }
 
-/** §5.4 step 1: cool the account down in the shared store and remember it in the block. */
+/** Cool the account down in the shared store and remember it in the block. */
 export async function coolDown(
   deps: FailoverDeps,
   memory: FailoverMemory,
@@ -138,7 +142,7 @@ export async function coolDown(
     now,
     reason: failure.reason,
     strikes,
-    ...(failure.message ? { detail: failure.message.slice(0, 500) } : {})
+    ...(failure.message ? { detail: headChars(failure.message, 500) } : {})
   });
   memory.tried[key] = cooldown.until;
   memory.strikes = { ...(memory.strikes ?? {}), [key]: strikes + 1 };
@@ -156,7 +160,8 @@ function selectionInput(deps: FailoverDeps, chain: AgentChainEntry[], memory: Fa
     accounts: deps.accounts.list(),
     cooldowns: deps.cooldowns.list(),
     now,
-    exclude: excludedKeys(memory, now)
+    exclude: excludedKeys(memory, now),
+    unusable: new Set(memory.unusable)
   };
 }
 
@@ -167,7 +172,7 @@ type PickResult =
   | { kind: "none"; decision: AccountSelectionDecision };
 
 /**
- * The first eligible candidate from chain entry `from` on (§5.2, entry by entry), each checked by
+ * The first eligible candidate from chain entry `from` on (entry by entry), each checked by
  * `check` (the catalogue and the family re-check). A refused chain entry is passed over for the rest
  * of the block; a refused account is excluded and its entry evaluated again. The decision carries
  * every skip — selection's and the block's own — and, when nothing is eligible, the earliest instant
@@ -237,7 +242,7 @@ export async function pickCandidate(
 }
 
 /**
- * The hop cap (§5.4): a block runs on at most this many hops, the initial one included. A hop that
+ * The hop cap: a block runs on at most this many hops, the initial one included. A hop that
  * RESUMES after a wait for a reset (`via: "resumed"`) is not counted: it is the same work going on
  * once the quota refilled, and `whenAllBurnt: "wait-for-reset"` bounds those by `maxWaitHours`
  * already — counted, a 48 h wait with hourly unknown-reset cooldowns ran out of hops after 12.

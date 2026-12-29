@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/store/attachments.ts
 //!
-//! Attachment ids and paths (spec §5.1, §6.3).
+//! Attachment ids and paths.
 //!
 //! Bytes live under `<thread>/attachments/`, never in an event and never inline on the wire. An id is `<threadSegment>-<uuid>[-<ext>]` with
 //! the thread segment sanitised to `[a-z0-9_-]`, so an id NAMES its owning thread and a traversal-shaped name cannot survive: every lookup
@@ -25,9 +25,9 @@ fn attachment_id_pattern() -> &'static Regex {
 /// Extensions an attachment file may carry on disk.
 const ATTACHMENT_FILENAME_EXTENSIONS: [&str; 6] = [".gif", ".jpg", ".jpeg", ".png", ".webp", ".bin"];
 
-/// The reserved segment for an upload made before its thread exists (§5.1).
+/// The reserved segment for an upload made before its thread exists.
 pub const PENDING_ATTACHMENT_THREAD_SEGMENT: &str = "pending";
-/// A `pending`-segment upload is swept after this long (§5.1).
+/// A `pending`-segment upload is swept after this long.
 pub const PENDING_ATTACHMENT_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 /// A `.part` file left by an interrupted upload is swept after this long.
 pub const PARTIAL_UPLOAD_MAX_AGE_MS: i64 = 60 * 60 * 1000;

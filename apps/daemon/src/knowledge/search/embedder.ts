@@ -22,8 +22,13 @@ export interface KnowledgeEmbedder {
   embed(texts: readonly string[], kind?: KnowledgeEmbedKind): Promise<Float32Array[]>;
 }
 
-/** all-MiniLM-L6-v2's cut-offs (the model shipped before the retrieval spec). */
+/** all-MiniLM-L6-v2's cut-offs (the model shipped before hybrid retrieval). */
 export const MINILM_THRESHOLDS: KnowledgeVectorThresholds = { minimum: 0.25, good: 0.4, strong: 0.55, duplicate: 0.92 };
+
+/** Small, so search never starves the daemon. */
+const INTRA_OP_THREADS = 2;
+/** Texts per inference. */
+const BATCH_SIZE = 16;
 
 /** The embedder to use right now (null while the runtime is not installed). */
 export interface KnowledgeEmbedderSource {
@@ -44,9 +49,6 @@ export interface OnnxEmbedderOptions {
   passagePrefix?: string;
   /** The model's cut-offs (all-MiniLM-L6-v2's by default). */
   thresholds?: KnowledgeVectorThresholds;
-  /** ONNX intra-op threads; small so search never starves the daemon. */
-  threads?: number;
-  batchSize?: number;
   /** Where the truncation count goes (one line per `embed` call that truncated anything). */
   logger?: Pick<Console, "warn">;
 }
@@ -158,8 +160,6 @@ export class OnnxSentenceEmbedder implements KnowledgeEmbedder {
   readonly maxTokens: number;
   private readonly modelDir: string;
   private readonly prefixes: Record<KnowledgeEmbedKind, string>;
-  private readonly threads: number;
-  private readonly batchSize: number;
   private readonly logger: Pick<Console, "warn">;
   private loading: Promise<Loaded> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
@@ -171,8 +171,6 @@ export class OnnxSentenceEmbedder implements KnowledgeEmbedder {
     this.dimensions = options.dimensions;
     this.maxTokens = Math.max(8, options.maxTokens ?? 256);
     this.prefixes = { query: options.queryPrefix ?? "", passage: options.passagePrefix ?? "" };
-    this.threads = Math.max(1, options.threads ?? 2);
-    this.batchSize = Math.max(1, options.batchSize ?? 16);
     this.thresholds = { ...(options.thresholds ?? MINILM_THRESHOLDS) };
     this.logger = options.logger ?? console;
   }
@@ -204,7 +202,7 @@ export class OnnxSentenceEmbedder implements KnowledgeEmbedder {
     const ort = (ortModule.InferenceSession ? ortModule : ortModule.default) as typeof Ort;
     const session = await ort.InferenceSession.create(join(this.modelDir, "onnx", "model_quantized.onnx"), {
       executionProviders: ["cpu"],
-      intraOpNumThreads: this.threads,
+      intraOpNumThreads: INTRA_OP_THREADS,
       interOpNumThreads: 1,
       graphOptimizationLevel: "all"
     });
@@ -263,8 +261,8 @@ export class OnnxSentenceEmbedder implements KnowledgeEmbedder {
     // Batch similar lengths together so padding stays small.
     const order = encoded.map((ids, index) => ({ ids, index })).sort((a, b) => a.ids.length - b.ids.length);
     const out = new Array<Float32Array>(texts.length);
-    for (let start = 0; start < order.length; start += this.batchSize) {
-      const batch = order.slice(start, start + this.batchSize);
+    for (let start = 0; start < order.length; start += BATCH_SIZE) {
+      const batch = order.slice(start, start + BATCH_SIZE);
       const vectors = await this.runBatch(loaded, batch.map((b) => b.ids));
       batch.forEach((item, i) => (out[item.index] = vectors[i]!));
     }
@@ -300,7 +298,7 @@ export class OnnxSentenceEmbedder implements KnowledgeEmbedder {
  */
 export function runtimeEmbedderSource(
   runtime: KnowledgeRuntimePort,
-  options: Pick<OnnxEmbedderOptions, "threads" | "batchSize" | "maxTokens" | "logger"> = {}
+  options: Pick<OnnxEmbedderOptions, "logger"> = {}
 ): KnowledgeEmbedderSource & { dispose(): Promise<void> } {
   let key: string | null = null;
   let embedder: OnnxSentenceEmbedder | null = null;

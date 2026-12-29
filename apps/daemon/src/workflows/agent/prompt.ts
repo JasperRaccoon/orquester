@@ -1,4 +1,4 @@
-// Automated workflows — the texts an agent block sends (spec §5.1, §5.3, §5.4, §5.5).
+// Automated workflows — the texts an agent block sends.
 //
 // Rendering is two passes, in this order and never the other: `{{…}}` expressions against the run
 // context first, with every inserted value escaped for the saved-prompt `{variables}` pass
@@ -15,13 +15,14 @@ import {
   renderAgentPromptTemplate,
   WORKFLOW_LIMITS,
   type AgentBlockConfig,
-  type AgentFailureReason
+  type AgentFailureReason,
+  type TemplateExpression
 } from "@orquester/api";
 import { HANDOFF_PREAMBLE_BYTES, handoffBudgetBytes } from "@orquester/api/agent-chat";
 import type { NodeExecutionContext, PromptRenderer } from "../contracts.ts";
 import { tailUtf8, truncateUtf8 } from "../run-context.ts";
 
-/** §5.1 step 3 — appended to every prompt this block sends while `autonomyNote` is on. */
+/** Appended to every prompt this block sends while `autonomyNote` is on. */
 const AUTONOMY_NOTE =
   "You are running unattended inside an automated workflow. No human will answer. Never ask questions or wait for confirmation; make reasonable decisions and complete the task fully.";
 
@@ -32,14 +33,14 @@ const AUTONOMY_NOTE =
 const REVIVE_STOPPED_WORK =
   "If subagents or background commands you started were stopped, relaunch the ones whose results you still need with the same instructions; check before repeating anything that changes state.";
 
-/** §5.4 step 3 — the first message after an in-session account switch. */
+/** The first message after an in-session account switch. */
 const CONTINUE_AFTER_SWITCH = `You were interrupted by a usage limit and have been moved to another account. Continue the task from exactly where you stopped. ${REVIVE_STOPPED_WORK}`;
 
-/** §5.5 — the custom answer to a question that allows one. */
+/** The custom answer to a question that allows one. */
 export const AUTONOMOUS_ANSWER = "No user is available. Choose the most reasonable option yourself and proceed autonomously.";
 
 /**
- * §5.4 step 4 — the handoff paragraph (the agent is named), saying why the previous agent stopped:
+ * The handoff paragraph (the agent is named), saying why the previous agent stopped:
  * a usage limit, a refused login, or (with no known reason) neither.
  */
 function handoffNotice(agent: string, reason?: AgentFailureReason): string {
@@ -70,7 +71,7 @@ function clipUtf8Tail(text: string, maxBytes: number): { text: string; truncated
 }
 
 /**
- * §5.4 step 4: the original rendered prompt, the handoff notice, the previous agent's last
+ * The original rendered prompt, the handoff notice, the previous agent's last
  * assistant messages (≤ 32 KiB, newest kept — less when the next model's window leaves less,
  * {@link handoffMessagesBudget}) and `git status --short` (≤ 8 KiB).
  */
@@ -82,12 +83,11 @@ export function buildHandoffPrompt(input: {
   previousMessages: string;
   gitStatus: string | null;
   autonomyNote: boolean;
-  /** The most bytes of the previous agent's messages carried; default the 32 KiB cap. */
-  messagesBudgetBytes?: number;
+  /** The most bytes of the previous agent's messages carried ({@link handoffMessagesBudget}). */
+  messagesBudgetBytes: number;
 }): string {
   const parts = [input.originalPrompt, handoffNotice(input.previousAgent, input.previousReason)];
-  const budget = Math.min(WORKFLOW_LIMITS.handoffMessagesBytes, Math.max(0, input.messagesBudgetBytes ?? WORKFLOW_LIMITS.handoffMessagesBytes));
-  const messages = clipUtf8Tail(input.previousMessages.trim(), budget);
+  const messages = clipUtf8Tail(input.previousMessages.trim(), input.messagesBudgetBytes);
   if (messages.text) {
     parts.push(`The previous agent's last messages${messages.truncated ? " (the oldest part cut)" : ""}:\n\n${messages.text}`);
   }
@@ -114,10 +114,10 @@ export function handoffMessagesBudget(input: { contextWindow: number | undefined
   });
 }
 
-/** §5.4 step 3 for an account whose login was refused (the account moved for a sign-in failure). */
+/** For an account whose login was refused (the account moved for a sign-in failure). */
 const CONTINUE_AFTER_AUTH_SWITCH = `Your previous account's login failed and you have been moved to another account. Continue the task from exactly where you stopped. ${REVIVE_STOPPED_WORK}`;
 
-/** §5.4 — the same session resumed on the same account once its usage limit reset: nothing moved. */
+/** The same session resumed on the same account once its usage limit reset: nothing moved. */
 const CONTINUE_AFTER_RESET = `You were interrupted by a usage limit, which has now reset. Continue the task from exactly where you stopped. ${REVIVE_STOPPED_WORK}`;
 
 /**
@@ -148,12 +148,12 @@ export function promptSource(config: AgentBlockConfig, prompts: Pick<PromptRende
  * Pass 1: `{{…}}` against the run context, every inserted value escaped for the `{variables}`
  * pass and every untrusted one framed. Rendered with the shared renderer rather than `ctx.render`
  * because only the renderer takes the insertion hook. A fresh frame ID prevents inserted text
- * from guessing its delimiter.
+ * from guessing its delimiter. A secret is inserted as `keepSecret` writes it.
  */
 export function renderExpressions(
   template: string,
   ctx: Pick<NodeExecutionContext, "expressionContext" | "secrets" | "workflow" | "node" | "liveInputs">,
-  frameId: string = randomBytes(6).toString("hex")
+  keepSecret: (expr: TemplateExpression) => string
 ): { text: string; warnings: string[] } {
   const context = ctx.expressionContext();
   const trust = createPromptTrust({
@@ -162,7 +162,7 @@ export function renderExpressions(
     trigger: context.trigger,
     liveInputs: ctx.liveInputs?.() ?? []
   });
-  const rendered = renderAgentPromptTemplate(template, { ...context, secrets: ctx.secrets }, { trust, frameId });
+  const rendered = renderAgentPromptTemplate(template, { ...context, secrets: ctx.secrets }, { trust, frameId: randomBytes(6).toString("hex"), keepSecret });
   return { text: rendered.text, warnings: rendered.warnings };
 }
 

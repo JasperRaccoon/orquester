@@ -1,14 +1,18 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/session.ts (lines 1071-1213, 2000-2045, 3441-3446): native compaction, the thread's own turns
 //! and the rewind.
-use super::CodexSession;
 use super::state::object;
+use super::{CodexInterruptOptions, CodexSession};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::ThreadHistoryMode;
+use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
 use orq_agent_host_boxes_1::agent_host::adapter::RollbackTarget;
 use orq_agent_host_store_1::agent_host::orchestration::resume::is_usable_conversation_id;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{ProviderSession, ProviderThreadTurnSnapshot, ThreadSnapshot};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    ProviderSession, ProviderThreadTurnSnapshot, RuntimeEventBody, RuntimeWarningPayload, ThreadSnapshot,
+};
 use rt::{Error, Promise, Result, json};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// `thread/turns/list` paging: 50 turns a page, 20 pages at most, a thousand turns, which bounds even a rewind's lookup of a turn it never finds.
@@ -34,21 +38,46 @@ fn turn_id(turn: &Value) -> Option<&str> {
 }
 
 impl CodexSession {
-    /// Native compaction (§4.1 `compaction: {type:"native"}`).
+    /// Native compaction (`compaction: {type:"native"}`).
     ///
     /// The request returns `{}` immediately; completion is observed through the turn lifecycle, because compaction runs as a **whole extra turn**
-    /// and `thread/compacted` never fires (fixtures README observation 8).
+    /// and `thread/compacted` never fires (fixtures README observation 8). A Stop before that turn's `turn/started` is kept until it arrives.
     pub fn compact(self: &Rc<Self>) -> Promise<Result<()>> {
         let session = self.clone();
         rt::spawn(async move {
             session.require_peer()?;
             let params = json!({ "threadId": session.require_provider_thread_id()? });
-            session.request("thread/compact/start", params, AGENT_HOST_DEADLINES.submit_ms).await?;
-            Ok(())
+            let pending: Rc<Cell<bool>> = Rc::default();
+            session.pending_compaction.replace(Some(pending.clone()));
+            let asked = session.request("thread/compact/start", params, AGENT_HOST_DEADLINES.submit_ms).await;
+            if asked.is_err() {
+                session.pending_compaction.borrow_mut().take_if(|kept| Rc::ptr_eq(kept, &pending));
+            }
+            asked.map(|_| ())
         })
     }
 
-    /// Read the thread out of band (§4.1 `ThreadSnapshot`), oldest turn first.
+    /// The compaction a Stop was kept for has begun: interrupt its turn.
+    pub(super) fn stop_started_compaction(self: &Rc<Self>, turn_id: &str) {
+        let (session, turn_id) = (self.clone(), turn_id.to_owned());
+        let stopping = self.interrupt_turn(Some(&turn_id), CodexInterruptOptions::default());
+        rt::spawn(async move {
+            let Err(error) = stopping.await else { return };
+            if session.exit_handled.get() {
+                return;
+            }
+            let payload = RuntimeWarningPayload {
+                message: "Codex did not stop the context compaction.".to_owned(),
+                detail: Some(error.message().into()),
+                reason: None,
+                resets_at: None,
+            };
+            session.emit(RuntimeEventDraft { turn_id: Some(turn_id), ..RuntimeEventDraft::new(RuntimeEventBody::RuntimeWarning(payload)) });
+        })
+        .detach();
+    }
+
+    /// Read the thread out of band (`ThreadSnapshot`), oldest turn first.
     ///
     /// `thread/resume` hands back `turns: []` with `excludeTurns: true`, so history is hydrated through `thread/turns/list` (fixtures README obs.
     /// 17).
@@ -65,43 +94,36 @@ impl CodexSession {
         })
     }
 
-    /// Roll the conversation back (§5.5). `Some` when the rewind moved the session onto another provider thread (a legacy rollout's fork).
+    /// Roll the conversation back. `Some` when the rewind moved the session onto another provider thread (a legacy rollout's fork).
     ///
     /// Paginated threads use `thread/turns/list` → `thread/revert {beforeTurnId}` (fixtures README observation 7). Legacy rollouts refuse that
     /// endpoint and newer CLIs have removed `thread/rollback`, so fork them at the same id. `beforeTurnId` is the first turn that goes: "excluded
     /// from the replacement history, together with every later turn".
     ///
-    /// With `target` that turn is the one the host NAMED, and `num_turns` is not consulted. The fold's turn ids are Codex's own (`turn/started`'s
-    /// `turn.id` live, `thread/turns/list`'s on a replay), while `num_turns` is counted over the fold, so a thread whose own list is longer or
+    /// That turn is the one the host NAMED, never a count: the fold's turn ids are Codex's own (`turn/started`'s `turn.id` live,
+    /// `thread/turns/list`'s on a replay), while a thread whose own list is longer or
     /// shorter (compaction runs as a whole extra turn, observation 8; a resume replays only the newest page) would take a count-based cut in the
     /// wrong place without refusing. The list is paged newest-first only as far back as that turn, and an id it does not hold is a refusal, never a
-    /// guess. Without `target` (a caller that predates it) the cut is the `num_turns`-th newest.
+    /// guess.
     ///
-    /// Neither endpoint touches the working tree ("This only changes persisted conversation history"), so §5.5's checkpoint restore stays
+    /// Neither endpoint touches the working tree ("This only changes persisted conversation history"), so the checkpoint restore stays
     /// Orquester's job.
-    pub fn rollback_thread(self: &Rc<Self>, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    pub fn rollback_thread(self: &Rc<Self>, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         let session = self.clone();
-        rt::spawn(async move { session.rollback(num_turns, target).await })
+        rt::spawn(async move { session.rollback(target).await })
     }
 
-    async fn rollback(&self, num_turns: i64, target: Option<RollbackTarget>) -> Result<Option<ProviderSession>> {
+    async fn rollback(&self, target: RollbackTarget) -> Result<Option<ProviderSession>> {
         let peer = self.require_peer()?;
         let provider_thread_id = self.require_provider_thread_id()?;
 
         let legacy = *self.history_mode.borrow() == ThreadHistoryMode::Legacy;
-        let through = target.as_ref().map(|target| target.first_removed_turn_id.as_str());
-        let limit = if target.is_some() { i64::MAX } else { num_turns.saturating_add(legacy.into()) };
-        let turns = self.list_turns(limit, ListTurnsOptions { through, include_previous: legacy, ..Default::default() }).await?;
-        let index = match through {
-            Some(through) => turns.iter().position(|turn| turn_id(turn) == Some(through)),
-            None => usize::try_from(num_turns - 1).ok(),
-        };
+        let through = target.first_removed_turn_id.as_str();
+        let turns = self.list_turns(i64::MAX, ListTurnsOptions { through: Some(through), include_previous: legacy, ..Default::default() }).await?;
         let id_at = |index: usize| turns.get(index).and_then(turn_id);
+        let index = turns.iter().position(|turn| turn_id(turn) == Some(through));
         let Some((index, before_turn_id)) = index.and_then(|index| Some((index, id_at(index)?))) else {
-            return Err(Error::new(match target {
-                Some(_) => "codex: the turn to rewind to is no longer in this thread".to_owned(),
-                None => format!("codex: cannot roll back {num_turns} turn(s); the thread has {}", turns.len()),
-            }));
+            return Err(Error::new("codex: the turn to rewind to is no longer in this thread"));
         };
         if legacy {
             return self.fork_legacy_thread(before_turn_id, id_at(index + 1)).await.map(Some);

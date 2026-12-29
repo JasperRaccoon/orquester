@@ -1,5 +1,5 @@
 /**
- * The token broker's rules (spec 2026-10-19 boxes §7): only access tokens leave, box sessions
+ * The token broker's rules: only access tokens leave, box sessions
  * never count as refreshers, concurrent requests share one refresh, a host-local holder's CLI
  * re-reads the file (the daemon refreshes above the floor, or with no usable token left; a Claude
  * CLI holding its refresh lock is waited for), invalid_grant reaches the box.
@@ -10,6 +10,7 @@ import { test } from "node:test";
 
 import { AgentAccountError } from "../../agent-account-paths.ts";
 import type { AccountRefreshOutcome } from "../../agent-accounts.ts";
+import type { AgentTokenBroker } from "../contracts.ts";
 import {
   AgentTokenError,
   COOLDOWN_MIN_LIFE_MS,
@@ -93,9 +94,7 @@ test("a token below minValidSeconds is refreshed when no host-local session hold
   assert.equal(w.refreshCalls.length, 1);
 });
 
-test("concurrent requests for one account share one refresh", async () => {
-  const w = world();
-  w.files.write(grokPath, grokAuth("grok-access-OLD", NOW + MIN));
+async function threeShareOneRefresh(w: BrokerWorld, request: Parameters<AgentTokenBroker["getToken"]>[0]): Promise<void> {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   const original = w.refreshImpl;
@@ -104,12 +103,18 @@ test("concurrent requests for one account share one refresh", async () => {
     return original(agent, id);
   };
   const broker = createAgentTokenBroker(w.deps);
-  const requests = [1, 2, 3].map(() => broker.getToken({ boxId: "box-1", agent: "grok", accountId: GROK_ID }, signal()));
+  const requests = [1, 2, 3].map(() => broker.getToken(request, signal()));
   await settle(() => w.refreshCalls.length > 0);
   release();
   const grants = await Promise.all(requests);
   assert.equal(w.refreshCalls.length, 1, "one refresh for three requests");
   assert.deepEqual(new Set(grants.map((g) => g.accessToken)), new Set(["grok-access-NEW"]));
+}
+
+test("concurrent requests for one account share one refresh", async () => {
+  const w = world();
+  w.files.write(grokPath, grokAuth("grok-access-OLD", NOW + MIN));
+  await threeShareOneRefresh(w, { boxId: "box-1", agent: "grok", accountId: GROK_ID });
 });
 
 const claudeLock = `${homeOf("claude", CLAUDE_ID)}/.oauth_refresh.lock`;
@@ -193,6 +198,40 @@ test("a host-local Claude holder: refreshed above the floor or with nothing usab
   w.files.lockAges.set(claudeLock, 5 * MIN);
   w.files.write(claudePath, claudeCreds("claude-access-OLD", NOW + 30 * MIN));
   assert.equal((await ask()).accessToken, "claude-access-NEW");
+});
+
+test("a waiting request whose CLI releases its refresh lock without a new token, or leaves it to go stale: the daemon refreshes then", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = world();
+  w.hostLocal.add(CLAUDE_ID);
+  const broker = createAgentTokenBroker(w.deps);
+  /** A request that found the lock 2 s old, once it waits. */
+  const waiting = async () => {
+    w.refreshCalls.length = 0;
+    w.files.lockAges.set(claudeLock, 2_000);
+    w.files.write(claudePath, claudeCreds("claude-access-OLD", NOW + 4 * MIN));
+    const pending = broker.getToken({ boxId: "box-1", agent: "claude", accountId: CLAUDE_ID }, signal());
+    await settle(() => w.files.watcherCount(claudeLock) === 1);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    return { pending };
+  };
+
+  // Its refresh failed: the lock is gone, the file as it was.
+  const released = await waiting();
+  assert.equal(w.refreshCalls.length, 0, "the CLI may be renewing");
+  w.files.releaseLock(claudeLock);
+  assert.equal((await released.pending).accessToken, "claude-access-NEW");
+
+  // It crashed: nothing touches the lock again.
+  const crashed = await waiting();
+  w.files.lockAges.set(claudeLock, 60_000);
+  t.mock.timers.tick(57_999);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(w.refreshCalls.length, 0);
+  t.mock.timers.tick(1);
+  assert.equal((await crashed.pending).accessToken, "claude-access-NEW");
+  assert.deepEqual(w.refreshCalls, [{ agent: "claude", id: CLAUDE_ID, allowHeld: true }]);
+  assert.equal(w.files.watcherCount(claudeLock), 0);
 });
 
 test("a waiting request whose holder's session ends: the daemon refreshes then", async () => {
@@ -382,22 +421,7 @@ test("the refresh cooldown: right after a refresh, asking for more life or rejec
 test("concurrent requests rejecting the same token share one refresh", async () => {
   const w = world();
   w.files.write(grokPath, grokAuth("grok-access-REFUSED", NOW + 3 * 60 * MIN));
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  const original = w.refreshImpl;
-  w.refreshImpl = async (agent, id) => {
-    await gate;
-    return original(agent, id);
-  };
-  const broker = createAgentTokenBroker(w.deps);
-  const requests = [1, 2, 3].map(() =>
-    broker.getToken({ boxId: "box-1", agent: "grok", accountId: GROK_ID, rejectedAccessToken: "grok-access-REFUSED" }, signal())
-  );
-  await settle(() => w.refreshCalls.length > 0);
-  release();
-  const grants = await Promise.all(requests);
-  assert.equal(w.refreshCalls.length, 1, "one refresh for three requests");
-  assert.deepEqual(new Set(grants.map((g) => g.accessToken)), new Set(["grok-access-NEW"]));
+  await threeShareOneRefresh(w, { boxId: "box-1", agent: "grok", accountId: GROK_ID, rejectedAccessToken: "grok-access-REFUSED" });
 });
 
 test("a rejected token of a host-held account is renewed by the daemon, above the floor or below it", async () => {

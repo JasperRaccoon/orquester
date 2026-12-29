@@ -1,1 +1,0 @@
-[{"title":"orq-agent-profile-adapters-2: Claude's settings.json, ~/.claude.json, MCP definitions, plugin bookkeeping and the adapter","modules":["src/agent_profile/adapters/claude/settings.rs","src/agent_profile/adapters/claude/claude_json.rs","src/agent_profile/adapters/claude/mcp.rs","src/agent_profile/adapters/claude/plugins.rs","src/agent_profile/adapters/claude/mod.rs"]}]

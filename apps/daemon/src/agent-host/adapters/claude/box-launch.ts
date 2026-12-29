@@ -1,6 +1,6 @@
 /**
- * Claude adapter — a session whose CLI runs in a box (spec 2026-10-19 §7,
- * §8.4, §8.5).
+ * Claude adapter — a session
+ * whose CLI runs in a box.
  *
  * The SDK still runs here and still builds the command line; its
  * `spawnClaudeCodeProcess` hook starts that command in the box
@@ -14,7 +14,7 @@
  *   `<box config dir>/.credentials.json` (0600, atomic), which the running CLI
  *   re-reads on its next request — so it is rewritten with a fresh grant
  *   whenever the token has under 30 minutes left: before and after a turn, and
- *   by a timer mid-turn (`token-policy.ts`), with no restart (spikes doc (a));
+ *   by a timer mid-turn (`token-policy.ts`), with no restart;
  *   at once whenever the account's login on this machine is renewed, which
  *   revokes the token the box holds; and when the API refuses it
  *   ({@link isBoxLoginRefusal});
@@ -29,24 +29,73 @@
  *
  * Host-side readers (history, the goal transcript, forks) keep reading the
  * host's account home, which the transcript mirror keeps current after every
- * turn (spec §8.5).
+ * turn.
  */
 
 import { readFile } from "node:fs/promises";
+import { isRecord } from "@orquester/config/json";
 
 import type { ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
-import { BoxProjectFs } from "../../../boxes/remote/fs/project-fs.ts";
+import type { BoxConnection } from "../../../boxes/contracts.ts";
+import { errnoOf, fsError, linkDownError } from "../../../boxes/remote/fs/errors.ts";
+import { BoxProjectFs, collect } from "../../../boxes/remote/fs/project-fs.ts";
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
-import { claudeMcpSpec, type McpBridgePlan, type McpServerSpec } from "../../boxes/mcp-plan.ts";
+import { claudeMcpSpec, expandEnvReferences, expandMcpSpec, type McpBridgePlan, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { BoxLaunchError } from "../../boxes/errors.ts";
 import { joinBoxPath } from "../../boxes/launch-info.ts";
+import { DeadlineExceededError, withDeadline } from "../../support/deadline.ts";
+import type { TailSource } from "../../support/tail-file.ts";
 import { claudeBoxCredentials, isOwnBoxLogin, NOT_OURS, readOwnBoxFile } from "../../../boxes/broker/credentials.ts";
 import { claudeConfigDir, claudeJsonPath } from "./config-dir.ts";
 import { claudeVersionGateMessage, meetsMinimumClaudeVersion, parseClaudeVersion } from "./models.ts";
 import type { ClaudeProfileLaunch, ClaudeProfileLaunchFiles } from "./profile-launch.ts";
 
 type Doc = Record<string, unknown>;
+
+/**
+ * A link that drops in silence counts as connected until its keepalive notices: a tail asks again
+ * rather than wait for that. Below the deadline of the session's own tail reads, which ends a tail.
+ */
+const BOX_TAIL_ANSWER_TIMEOUT_MS = 3_000;
+
+/** The files a box's CLI writes in its box: a background shell's output, a workflow agent's transcript. */
+export class BoxTailSource implements TailSource {
+  constructor(private readonly connection: BoxConnection) {}
+
+  /** `path` is a BOX path. */
+  async read(path: string, { offset, limit, followLink }: Parameters<TailSource["read"]>[1]): ReturnType<TailSource["read"]> {
+    const { connection } = this;
+    if (!connection.connected) return null;
+    const late = new AbortController();
+    const arrived: Buffer[] = [];
+    let start = 0;
+    const answer = async (): Promise<void> => {
+      const found = await connection.request("fs.stat", { path, followSymlinks: followLink }, { timeoutMs: BOX_TAIL_ANSWER_TIMEOUT_MS });
+      if (found === null) throw fsError("ENOENT", `no such file or directory in the box, '${path}'`);
+      if (found.kind !== "file") throw fsError("EINVAL", `not a file in the box, '${path}'`);
+      start = found.size < offset ? 0 : offset;
+      const length = Math.min(found.size - start, limit);
+      if (length <= 0 || late.signal.aborted) return;
+      await collect(await connection.readFile(path, { offset: start, length, signal: late.signal }), length, arrived);
+    };
+    try {
+      await withDeadline(answer, {
+        label: "claude/box-tail",
+        timeoutMs: BOX_TAIL_ANSWER_TIMEOUT_MS,
+        onTimeout: () => late.abort()
+      });
+    } catch (error) {
+      if (error instanceof DeadlineExceededError) {
+        // What a slow link brought is the file's all the same: the next read goes on after it.
+        return arrived.length > 0 ? { start, bytes: Buffer.concat(arrived) } : null;
+      }
+      if (!connection.connected || errnoOf(error) === "TIMEOUT" || linkDownError(error, connection.boxId) !== null) return null;
+      throw error;
+    }
+    return { start, bytes: Buffer.concat(arrived) };
+  }
+}
 
 /** Everything a box start hands `ClaudeSession`. */
 export interface ClaudeBoxSession {
@@ -63,10 +112,6 @@ export interface ClaudeBoxSession {
   mcpServers: Record<string, Doc>;
   /** The profile's launch with its servers rewritten for the box; absent for a Global chat. */
   profileLaunch?: ClaudeProfileLaunch;
-}
-
-function isRecord(value: unknown): value is Doc {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -117,6 +162,7 @@ export function isBoxLoginRefusal(message: unknown): boolean {
 /**
  * A "Run in box" server's secrets out of the file and into the CLI's env: each env value and
  * header becomes `${ORQ_MCP_<n>_<KEY>}`, which the CLI expands when it loads `--mcp-config`.
+ * Names that differ only in case or punctuation get a numbered variable each.
  */
 function inBoxEntry(def: Doc, index: number, cliEnv: Record<string, string>): Doc {
   const moved = (section: unknown, kind: "E" | "H"): Record<string, string> | undefined => {
@@ -124,8 +170,11 @@ function inBoxEntry(def: Doc, index: number, cliEnv: Record<string, string>): Do
     const out: Record<string, string> = {};
     for (const [key, value] of Object.entries(section)) {
       if (typeof value !== "string") continue;
-      const variable = `ORQ_MCP_${index}_${kind}_${key.replace(/[^A-Za-z0-9]/g, "_").toUpperCase()}`;
-      cliEnv[variable] = value;
+      const base = `ORQ_MCP_${index}_${kind}_${key.replace(/[^A-Za-z0-9]/g, "_").toUpperCase()}`;
+      let variable = base;
+      for (let n = 2; variable in cliEnv; n++) variable = `${base}_${n}`;
+      // The CLI expands the reference written below once: one inside the value is expanded here.
+      cliEnv[variable] = expandEnvReferences(value, cliEnv);
       out[key] = `\${${variable}}`;
     }
     return out;
@@ -219,12 +268,12 @@ export async function prepareClaudeBoxSession(input: {
     // A rented box is a throwaway sandbox, and orq-agent runs as root on most VMs: Claude refuses
     // `--dangerously-skip-permissions` (Full access) as root unless `IS_SANDBOX=1` says so.
     if (launch.sys.isRoot && launch.sys.os !== "win32") env.IS_SANDBOX = "1";
-    // The version gate runs against the BOX's CLI (§10): never started and told to fail later.
+    // The version gate runs against the BOX's CLI: never started and told to fail later.
     const version = parseClaudeVersion((await launch.version(unset)) ?? "");
     if (!meetsMinimumClaudeVersion(version)) {
-      throw new BoxLaunchError("BOX_CLI_VERSION", `In the box: ${claudeVersionGateMessage(version)}`);
+      throw launch.versionRefused(`In the box: ${claudeVersionGateMessage(version)}`);
     }
-    // The login (spikes doc (a)): a refresh-token-free `.credentials.json` in the box's config
+    // The login: a refresh-token-free `.credentials.json` in the box's config
     // dir — `CLAUDE_CODE_OAUTH_TOKEN` would silently switch the default model to Sonnet. The
     // running CLI re-reads the file, so it is rewritten whenever the token runs short.
     const configDir = env.CLAUDE_CONFIG_DIR;
@@ -265,7 +314,7 @@ export async function prepareClaudeBoxSession(input: {
       const servers = loadedProfile.mcpServers;
       const specs = Object.entries(servers).flatMap(([name, def]) => {
         const spec = claudeMcpSpec(name, def);
-        return spec === null ? [] : [spec];
+        return spec === null ? [] : [expandMcpSpec(spec, hostEnv)];
       });
       const plan = await launch.bridgeMcpServers(specs);
       profileLaunch = {
@@ -279,7 +328,7 @@ export async function prepareClaudeBoxSession(input: {
       // copy has its env and header values blanked, so it is given again from the host's
       // definition with those values moved into the CLI's env (`${VAR}` in the entry).
       const account = await accountMcpServers(claudeJsonPath(hostEnv), start.cwd);
-      const plan = await launch.bridgeMcpServers(account.specs);
+      const plan = await launch.bridgeMcpServers(account.specs.map((spec) => expandMcpSpec(spec, hostEnv)));
       const replaced = new Set([...plan.bridged, ...plan.inBox].map((server) => server.name));
       mcpServers = rewriteServers(
         Object.fromEntries(Object.entries(account.defs).filter(([name]) => replaced.has(name))),

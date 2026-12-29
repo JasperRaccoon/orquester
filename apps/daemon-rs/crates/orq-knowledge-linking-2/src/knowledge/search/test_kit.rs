@@ -2,9 +2,10 @@
 use orq_api_5::api_pkg::{KnowledgeConceptDetail, KnowledgeEntryMeta, KnowledgeVisibility};
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeRoundTask;
 use orq_knowledge_search_1::knowledge::search::concept_attribution::ConceptAttribution;
-use orq_knowledge_search_1::knowledge::search::graph::{KnowledgeGraph, KnowledgeGraphOptions};
+use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
 use orq_knowledge_search_2::knowledge::search::similarity::KnowledgeSimilarityStore;
 use orq_knowledge_search_3::knowledge::search::search::{KnowledgeSearch, KnowledgeSearchOptions, KnowledgeSearchStore};
+pub(crate) use orq_knowledge_search_3::knowledge::search::test_fakes::graph_over;
 use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeEmbedderSource, FakeStore, node, silent_logger};
 use rt::date::Date;
 use rt::json::{self, Value};
@@ -61,9 +62,6 @@ pub(crate) fn attribution(entry_id: &str, person_id: &str, basis: &str) -> Conce
     ConceptAttribution { entry_id: entry_id.into(), person_id: person_id.into(), basis: vec![basis.into()] }
 }
 
-pub(crate) fn graph_over(store: &Rc<FakeStore>) -> Rc<KnowledgeGraph> {
-    KnowledgeGraph::new(KnowledgeGraphOptions { entries: store.lookup(), logger: Some(silent_logger()) })
-}
 /// The summaries' `meta`, `body` and `now` options over a store.
 pub(crate) type MetaOf = Rc<dyn Fn(&str) -> Option<Rc<KnowledgeEntryMeta>>>;
 pub(crate) type BodyOf = Rc<dyn Fn(&str) -> LocalBoxFuture<'static, Result<Option<String>>>>;
@@ -102,9 +100,6 @@ pub(crate) async fn seen_from(search: &KnowledgeSearch, id: &str, collection: &s
     search.concept_detail(id, &KnowledgeVisibility::Collections { ids: vec![collection.into()] }).await
 }
 
-pub(crate) async fn read_file(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
 /// Whether an unreadable `name` was moved aside in `dir`.
 pub(crate) async fn moved_aside(dir: &TempDir, name: &str) -> bool {
     fs::readdir(dir.path()).await.unwrap().iter().any(|file| file.starts_with(&format!("{name}.unreadable-")))

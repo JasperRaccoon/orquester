@@ -4,8 +4,8 @@
 # remote-update.sh that has that exact line; an older release is deployed by this script itself.)
 #
 # Runs ON the VPS: delivered by ./deploy.sh via scp (never `bash -s`), or as root from
-# orquester-update.service (self-update; no ssh session, SUDO unset). One directory per release
-# (docs/superpowers/specs/2026-11-13-staged-release-updates-design.md):
+# orquester-update.service (self-update; no ssh
+# session, SUDO unset). One directory per release:
 #   $RELEASES_DIR/repo.git    the shared git dir; the update lock (orq-deploy.lock) and the last
 #                             successful deploy (orq-last-deployed-head) live here
 #   $RELEASES_DIR/<sha12>/    one release: a linked worktree of repo.git at that commit, complete once
@@ -375,6 +375,8 @@ elif [ "$target_dir" = "$live_dir" ] || [ "$target_dir" = "$prev_dir_before" ]; 
   # Never delete the release that runs (or the previous one) to rebuild it. Its tree may have been
   # reset in place to another commit (see is_complete): build the one it is deployed as.
   warn "WARNING: $target_dir is not a complete build of ${new_head:0:7}; building it in place."
+  # Its marker may name this very commit: after the reset, a run that takes over or comes later would believe it.
+  $SUDO rm -f -- "$target_dir/$COMPLETE_FILE"
   $SUDO git -C "$target_dir" reset --hard -q "$new_head"
 elif [ "$from_layout_script" -eq 1 ] && [ "$($SUDO git -C "$target_dir" rev-parse HEAD 2>/dev/null)" = "$new_head" ]; then
   fresh=1 # created by the script that handed over, just before
@@ -448,6 +450,26 @@ build_daemon() { # <release dir>
 box_agent="reused"
 voxl="reused"
 gdu="reused"
+# Runs deploy/install-<name>.sh of the release in the current directory. Best-effort: a failure only
+# warns, and refs without the script (old rollbacks) skip it. Sets optional_status: the version, "ok",
+# "skipped" or "FAILED: <why>".
+optional_install() { # <name> <what the host does without it>
+  local log
+  optional_status="skipped"
+  [ -f "deploy/install-$1.sh" ] || return 0
+  log="$(mktemp)"
+  if $SUDO bash "deploy/install-$1.sh" </dev/null 2>&1 | tee "$log"; then
+    optional_status="$(sed -n "s/^\[install-$1\] $1 \([^ ]*\) at .*/\1/p" "$log" | tail -n1)"
+    [ -n "$optional_status" ] || optional_status="ok"
+  else
+    optional_status="FAILED: $(sed -n "s/^\[install-$1\] ERROR: //p" "$log" | tail -n1)"
+    [ "$optional_status" != "FAILED: " ] || optional_status="FAILED: deploy/install-$1.sh"
+    echo "[remote-update] WARNING: $1 not installed — $optional_status (see output above)." >&2
+    echo "[remote-update]          Continuing: $2." >&2
+  fi
+  rm -f "$log"
+}
+
 build_tree() { # <release dir>
   # CI=1: non-interactive (a pnpm-version-mismatch prompt would wedge the deploy).
   # </dev/null: pnpm must never read stdin.
@@ -475,39 +497,12 @@ build_tree() { # <release dir>
     fi
   fi
   # voxl, the optional H.264 desktop streamer: runtime libraries plus the pinned build (once per
-  # version; a no-op afterwards). Best-effort — a failure warns and desktops stream with RFB.
-  # Refs without the script (old rollbacks) skip this.
-  voxl="skipped"
-  if [ -f deploy/install-voxl.sh ]; then
-    voxl_log="$(mktemp)"
-    if $SUDO bash deploy/install-voxl.sh </dev/null 2>&1 | tee "$voxl_log"; then
-      voxl="$(sed -n 's/^\[install-voxl\] voxl \([^ ]*\) at .*/\1/p' "$voxl_log" | tail -n1)"
-      [ -n "$voxl" ] || voxl="ok"
-    else
-      voxl="FAILED: $(sed -n 's/^\[install-voxl\] ERROR: //p' "$voxl_log" | tail -n1)"
-      [ "$voxl" != "FAILED: " ] || voxl="FAILED: deploy/install-voxl.sh"
-      echo "[remote-update] WARNING: voxl not installed — $voxl (see output above)." >&2
-      echo "[remote-update]          Continuing: desktops stream with RFB/noVNC until it is." >&2
-    fi
-    rm -f "$voxl_log"
-  fi
+  # version; a no-op afterwards).
+  optional_install voxl "desktops stream with RFB/noVNC until it is"
+  voxl="$optional_status"
   # gdu, the Storage view's disk scanner: the pinned release binary (a no-op once installed).
-  # Best-effort — a failure warns and the Storage view shows how to install it. Refs without the
-  # script (old rollbacks) skip this.
-  gdu="skipped"
-  if [ -f deploy/install-gdu.sh ]; then
-    gdu_log="$(mktemp)"
-    if $SUDO bash deploy/install-gdu.sh </dev/null 2>&1 | tee "$gdu_log"; then
-      gdu="$(sed -n 's/^\[install-gdu\] gdu \([^ ]*\) at .*/\1/p' "$gdu_log" | tail -n1)"
-      [ -n "$gdu" ] || gdu="ok"
-    else
-      gdu="FAILED: $(sed -n 's/^\[install-gdu\] ERROR: //p' "$gdu_log" | tail -n1)"
-      [ "$gdu" != "FAILED: " ] || gdu="FAILED: deploy/install-gdu.sh"
-      echo "[remote-update] WARNING: gdu not installed — $gdu (see output above)." >&2
-      echo "[remote-update]          Continuing: the Storage view shows an install hint until it is." >&2
-    fi
-    rm -f "$gdu_log"
-  fi
+  optional_install gdu "the Storage view shows an install hint until it is"
+  gdu="$optional_status"
   # The TypeScript daemon loads better-sqlite3 and node-pty under /usr/bin/node (what the unit starts
   # it with): prove they load there, rebuilding any that don't, BEFORE the switch, so a deploy never
   # restarts into a daemon that cannot start and ORQUESTER_DAEMON_RUNTIME=node always has one to run.
@@ -626,21 +621,16 @@ prepare_host() { # <release dir>
 # gets the whole HEALTH_WAIT. Polls once a second (systemd and /health offer nothing to wait on); the
 # retries are quiet and a last plain request shows why the check failed.
 restart_healthy() {
-  local base restarts waited=0
+  local base restarts started=$SECONDS left
   $SUDO systemctl restart orquester || return 1
   base="$(systemctl show -p NRestarts --value orquester 2>/dev/null || true)"
   [[ "$base" =~ ^[0-9]+$ ]] || base=0
-  while [ "$waited" -lt "$HEALTH_WAIT" ]; do
-    if curl -fsS --max-time 10 "$HEALTH_URL" >/dev/null 2>&1; then
-      curl -fsS --max-time 10 "$HEALTH_URL" || return 1
-      echo
-      [ "$(systemctl is-active orquester 2>/dev/null || true)" = "active" ]
-      return
-    fi
+  # Measured on the clock: one request to a daemon that hangs takes its whole --max-time.
+  while left=$((HEALTH_WAIT - (SECONDS - started))); [ "$left" -gt 0 ]; do
+    if curl -fsS --max-time "$((left < 10 ? left : 10))" "$HEALTH_URL" >/dev/null 2>&1; then break; fi
     restarts="$(systemctl show -p NRestarts --value orquester 2>/dev/null || true)"
     if [[ "$restarts" =~ ^[0-9]+$ ]] && [ "$((restarts - base))" -ge "$CRASH_RESTARTS" ]; then
       echo "[remote-update] the daemon crashed and was restarted $((restarts - base)) times — not waiting longer." >&2
-      curl -fsS --max-time 10 "$HEALTH_URL" >/dev/null 2>&1 || true
       return 1
     fi
     if systemctl is-failed --quiet orquester 2>/dev/null; then
@@ -648,7 +638,6 @@ restart_healthy() {
       return 1
     fi
     sleep 1
-    waited=$((waited + 1))
   done
   curl -fsS --max-time 10 "$HEALTH_URL" || return 1
   echo

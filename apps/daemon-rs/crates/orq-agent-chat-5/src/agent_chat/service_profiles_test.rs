@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/service-profiles.test.ts
 //!
-//! Agent Profiles' launch plumbing on the daemon side (spec 2026-10-18 §5.3, §5.5, §5.6, §6.5, §7): create, fork, its reconcile, the account
+//! Agent Profiles' launch plumbing on the daemon side: create, fork, its reconcile, the account
 //! switch and the profile switch all resolve the profile (a fake lifecycle + contributor), apply the contribution over the account's launch, send
 //! `profile` to the host and persist `profileId` on the tab; the refresh the host asks before every session start; the leases read; the capability
 //! refusal; the unattended fail-fast.
@@ -279,7 +279,7 @@ async fn a_create_with_a_profile_applies_its_contribution_sends_it_to_the_host_a
         let resolves = f.resolves.borrow();
         assert_eq!(resolves.len(), 1);
         let r = &resolves[0];
-        assert_eq!([&*r.profile_id, &*r.agent, &*r.account_id, &*r.project_path], ["p1", "codex", "acc-1", "/w/p"]);
+        assert_eq!([&*r.profile_id, &*r.agent, &*r.account_id], ["p1", "codex", "acc-1"]);
     }
     let body = f.created(0);
     assert_eq!(body["profile"], prepared("p1", "acc-1"));
@@ -479,6 +479,35 @@ async fn a_profile_switch_resolves_the_profile_switches_the_host_with_it_then_re
     assert_eq!(back["launchEnv"]["CODEX_HOME"], "/homes/acc-1");
     assert_eq!(f.tab(&summary.id).profile_id, GLOBAL);
     assert!(f.record(&summary.id)["chat"].get("profileId").is_none());
+    f.cleanup().await;
+}
+
+/// "an account switch and a profile switch asked together run in turn: neither undoes the other"
+#[rt::test]
+async fn an_account_switch_and_a_profile_switch_asked_together_run_in_turn_neither_undoes_the_other() {
+    let f = Fixture::new().await;
+    let id = f.create(json!({})).await.unwrap().id;
+    let to_account = |command_id: &str, account_id: &str| {
+        let input = from_value(json!({ "commandId": command_id, "accountId": account_id })).unwrap();
+        let (service, id) = (f.service.clone(), id.clone());
+        rt::spawn(async move { service.switch_account(&id, input).await })
+    };
+    let (account, profile) = (to_account("c1", "acc-2"), f.switch_profile(&id, "c2", json!("p1")));
+    account.await.unwrap();
+    profile.await.unwrap();
+    let (profile, account) = (f.switch_profile(&id, "c3", json!("p2")), to_account("c4", "acc-1"));
+    profile.await.unwrap();
+    account.await.unwrap();
+    let sent: Vec<_> = f.state.identities.borrow().iter().map(|body| (body["accountId"].clone(), body["profile"]["preparedDir"].clone())).collect();
+    let expected = [
+        (json!("acc-2"), Value::Null),
+        (json!("acc-2"), json!("/prepared/p1/codex/acc-2")),
+        (json!("acc-2"), json!("/prepared/p2/codex/acc-2")),
+        (json!("acc-1"), json!("/prepared/p2/codex/acc-1")),
+    ];
+    assert_eq!(sent, expected, "each is composed from what the one before left");
+    let tab = f.tab(&id);
+    assert_eq!((tab.account_id.as_deref(), tab.profile_id), (Some("acc-1"), named("p2")));
     f.cleanup().await;
 }
 

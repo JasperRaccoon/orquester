@@ -37,26 +37,6 @@
   "signal": 0,
   "output": "speed 38400 baud; rows 24; columns 80; line = 0;\r\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = M-^?; eol2 = M-^?;\r\nswtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R; werase = ^W;\r\nlnext = ^V; discard = ^O; min = 1; time = 0;\r\n-parenb -parodd -cmspar cs8 hupcl -cstopb cread -clocal -crtscts\r\n-ignbrk brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\r\n-iuclc ixany imaxbel iutf8\r\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\r\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\r\nechoctl echoke -flusho -extproc\r\n"
  },
- "line discipline, encoding null": {
-  "case": {
-   "file": "sh",
-   "args": [
-    "-c",
-    "stty -a"
-   ],
-   "options": {
-    "env": {
-     "PATH": "/usr/local/bin:/usr/bin:/bin",
-     "LC_ALL": "C"
-    },
-    "cwd": "/tmp",
-    "encoding": null
-   }
-  },
-  "exitCode": 0,
-  "signal": 0,
-  "output": "speed 38400 baud; rows 24; columns 80; line = 0;\r\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = M-^?; eol2 = M-^?;\r\nswtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R; werase = ^W;\r\nlnext = ^V; discard = ^O; min = 1; time = 0;\r\n-parenb -parodd -cmspar cs8 hupcl -cstopb cread -clocal -crtscts\r\n-ignbrk brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\r\n-iuclc ixany imaxbel -iutf8\r\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\r\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\r\nechoctl echoke -flusho -extproc\r\n"
- },
  "size given": {
   "case": {
    "file": "sh",

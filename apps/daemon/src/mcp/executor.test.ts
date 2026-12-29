@@ -1,7 +1,7 @@
 /**
- * THE executor (unified MCP design 2026-10-15 §3.3, §14.2.2–3): strict parse per audience and its
- * stripped keys, TOOL_NOT_FOUND, deny / card / allow through the ApprovalPort double, grants,
- * frozen arguments and pins, PREVIEW_TOO_LARGE, the re-run gate after a card, the turn policy and
+ * THE executor: strict parse per audience and its stripped keys, TOOL_NOT_FOUND,
+ * deny / card / allow through the ApprovalPort double, grants, frozen arguments
+ * and pins, PREVIEW_TOO_LARGE, the re-run gate after a card, the turn policy and
  * the exchange, the principal on every daemon request.
  */
 
@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { agentChatRoutes, parseThreadMessage, type CallerPrincipal } from "@orquester/api/agent-chat";
 
-import { FakeApprovalPort } from "./catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "./catalog/approval-double.ts";
 import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim, type ThreadCaller } from "./catalog/contract.ts";
 import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "./daemon-api.ts";
 import { executeToolCall, type ExecutorDeps } from "./executor.ts";
@@ -32,7 +32,7 @@ class PrincipalApi extends FakeDaemonApi {
   }
 }
 
-// Real directories: the gate canonicalises projects and refuses one that no longer exists (§13).
+// Real directories: the gate canonicalises projects and refuses one that no longer exists.
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "umcp-exec-")));
 const WS = join(ROOT, "w");
 const OWN = join(WS, "acme/api");
@@ -41,12 +41,8 @@ const OTHER = join(WS, "beta/app");
 for (const dir of [OWN, SAME, OTHER]) mkdirSync(dir, { recursive: true });
 test.after(() => rmSync(ROOT, { recursive: true, force: true }));
 
-function caller(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, agentId: "claude", callId: "call-1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, runtimeMode: "full-access", ...over });
 
 const claim = (over: Partial<ScopeClaim> = {}): ScopeClaim => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [], ...over });
 
@@ -61,11 +57,11 @@ function rig(over: { tools?: AnyOrquesterTool[]; port?: FakeApprovalPort | null;
     defineTool({
       name: "both_ways", title: "Both ways", description: "d", input: { text: z.string(), delegate: z.boolean().optional(), value: z.string().optional() },
       chatOnlyInput: ["delegate"], externalOnlyInput: ["value"], audiences: ["external", "chat"], toolset: "core", tier: "read",
-      scope: async () => claim(), annotations: READ_ONLY, resultKind: "json", run: async (args, ctx) => record(args, ctx)
+      scope: async () => claim(), annotations: READ_ONLY, run: async (args, ctx) => record(args, ctx)
     }),
     defineTool({
       name: "chat_only", title: "Chat only", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "read",
-      scope: async () => claim(), annotations: READ_ONLY, resultKind: "json", run: async (args, ctx) => record(args, ctx)
+      scope: async () => claim(), annotations: READ_ONLY, run: async (args, ctx) => record(args, ctx)
     }),
     defineTool({
       name: "open_desktop", title: "Open a desktop", description: "d", input: { command: z.string(), reason: z.string().optional(), big: z.boolean().optional() },
@@ -77,33 +73,33 @@ function rig(over: { tools?: AnyOrquesterTool[]; port?: FakeApprovalPort | null;
         sections: [{ kind: "code", title: "Command", text: args.big ? "x".repeat(1_100_000) : args.command }],
         pins: { "desktop:revision": "r1" }
       }),
-      annotations: MUTATING, resultKind: "json", run: async (args, ctx) => record(args, ctx)
+      annotations: MUTATING, run: async (args, ctx) => record(args, ctx)
     }),
     defineTool({
       name: "create_wf", title: "Create a workflow", description: "d", input: { name: z.string() },
       audiences: ["chat"], toolset: "core", tier: "admin", adminFamily: "workflows",
       scope: async () => claim({ projects: [OWN], writes: true }),
       approval: async () => ({ title: "Create", scopeLabel: "acme/api", sections: [{ kind: "text", text: "a workflow" }] }),
-      annotations: MUTATING, resultKind: "json", run: async (args, ctx) => ({ ...record(args, ctx), workflowId: "wf_new" })
+      annotations: MUTATING, run: async (args, ctx) => ({ ...record(args, ctx), workflowId: "wf_new" })
     }),
     defineTool({
       name: "act_in", title: "Act in a project", description: "d", input: { project: z.string() },
       audiences: ["chat"], toolset: "core", tier: "act",
-      scope: async (args) => claim({ projects: [args.project], writes: true }), annotations: MUTATING, resultKind: "json", run: async (args, ctx) => record(args, ctx)
+      scope: async (args) => claim({ projects: [args.project], writes: true }), annotations: MUTATING, run: async (args, ctx) => record(args, ctx)
     }),
     defineTool({
       name: "message", title: "Message", description: "d", input: { to: z.string() },
       audiences: ["external", "chat"], toolset: "core", tier: "act",
-      scope: async (args) => claim({ sessions: [args.to], causesTurnIn: [args.to] }), annotations: MUTATING, resultKind: "json",
+      scope: async (args) => claim({ sessions: [args.to], causesTurnIn: [args.to] }), annotations: MUTATING,
       run: async (args, ctx) => ({ ...record(args, ctx), text: ctx.turn.provenance("sent", "hello", "notify") })
     }),
     defineTool({
       name: "boom", title: "Boom", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "read",
-      scope: async () => claim(), annotations: READ_ONLY, resultKind: "json", run: async () => { throw new Error("/secret/host/path exploded"); }
+      scope: async () => claim(), annotations: READ_ONLY, run: async () => { throw new Error("/secret/host/path exploded"); }
     }),
     defineTool({
       name: "image", title: "Image", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "read",
-      scope: async () => claim(), annotations: READ_ONLY, resultKind: "image",
+      scope: async () => claim(), annotations: READ_ONLY,
       run: async (): Promise<CallToolResult> => ({ content: [{ type: "image", data: "AA==", mimeType: "image/png" }] })
     }),
     ...(over.tools ?? [])
@@ -325,7 +321,7 @@ test("turn policy and the exchange: hop + 1, a new exchange at hop 1, EXCHANGE_L
 test("a session the call creates takes the exchange but no mode check", async () => {
   const opens = defineTool({
     name: "opens", title: "Opens", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "act",
-    scope: async () => claim({ causesTurnIn: [NEW_SESSION] }), annotations: MUTATING, resultKind: "json",
+    scope: async () => claim({ causesTurnIn: [NEW_SESSION] }), annotations: MUTATING,
     run: async (_args, ctx) => ({ causedBy: ctx.turn.causedBy })
   });
   const r = rig({ tools: [opens] });
@@ -337,7 +333,7 @@ test("every daemon request carries the caller's principal, forced: a tool cannot
   const reads = defineTool({
     name: "reads", title: "Reads", description: "d", input: {}, audiences: ["external", "chat"], toolset: "core", tier: "read",
     scope: async (_args, ctx) => { await ctx.api.request("GET", "/api/x"); return claim(); },
-    annotations: READ_ONLY, resultKind: "json",
+    annotations: READ_ONLY,
     run: async (_args, ctx) => { await ctx.api.request("GET", "/api/y"); await ctx.api.request("GET", "/api/z", { principal: { kind: "user" } }); return {}; }
   });
   const r = rig({ tools: [reads] });
@@ -400,7 +396,7 @@ test("tier(args, scope): the tier and family the scope resolved drive the gate, 
       ...(args.id === "mine" ? { resolved: { tier: "act" as const } } : args.id === "theirs" ? { resolved: { tier: "admin" as const, adminFamily: "desktops" as const } } : {})
     }),
     approval: async () => ({ title: "Edit", scopeLabel: "acme/api", sections: [{ kind: "text", text: "x" }] }),
-    annotations: MUTATING, resultKind: "json", run: async () => ({ done: true })
+    annotations: MUTATING, run: async () => ({ done: true })
   });
   const port = new FakeApprovalPort().grant({ family: "desktops", scope: "chat", threadId: "me", projectPath: OWN });
   const r = rig({ tools: [resolvedBy], port });
@@ -426,7 +422,7 @@ test("Admin cards: the computed adminFamily is the card's; a preview may only ma
       name, title: name, description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "admin", adminFamily: computed,
       scope: async () => claim({ projects: [OWN], writes: true }),
       approval: async () => ({ title: "x", scopeLabel: "acme/api", sections: [{ kind: "text", text: "x" }], family: asked }),
-      annotations: MUTATING, resultKind: "json", run: async () => ({})
+      annotations: MUTATING, run: async () => ({})
     });
   const r = rig({
     tools: [
@@ -454,7 +450,7 @@ test("a tier or adminFamily function that throws: the call is an error and run i
       adminFamily: which === "family" ? () => { throw new Error("no family"); } : "desktops",
       scope: async () => claim({ projects: [OWN], writes: true }),
       approval: async () => ({ title: "x", scopeLabel: "acme/api", sections: [{ kind: "text", text: "x" }] }),
-      annotations: MUTATING, resultKind: "json", run: async () => ((ran += 1), {})
+      annotations: MUTATING, run: async () => ((ran += 1), {})
     });
   const r = rig({ tools: [throwing("tier"), throwing("family")] });
   for (const name of ["throws_tier", "throws_family"]) {
@@ -493,7 +489,7 @@ test("the card carries what the port re-checks: pending temp projects and a work
     audiences: ["chat"], toolset: "core", tier: "admin", adminFamily: "workflows",
     scope: async () => claim({ projects: [OWN], pendingProjects: [{ workspace: "acme" }], writes: true }),
     approval: async () => ({ title: "Create", scopeLabel: "acme/api", sections: [{ kind: "text", text: "a workflow" }], workflowReferencedPrompt: true }),
-    annotations: MUTATING, resultKind: "json", run: async () => ({})
+    annotations: MUTATING, run: async () => ({})
   });
   const r = rig({ tools: [pendingTool] });
   await r.call("wf_pending", {});

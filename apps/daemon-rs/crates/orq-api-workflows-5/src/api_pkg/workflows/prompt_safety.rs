@@ -15,7 +15,7 @@
 //! - a sub-workflow's `trigger.input` when the parent passed untrusted data in.
 //! - the output of a Code, Shell or flow block (IF, Switch, Merge, Wait, Stop) when the run carries untrusted data it could have
 //!   read: a git-triggered run, a child given untrusted input, or an HTTP / Run workflow block that is not after it in the graph.
-//! - a loop's feedback (`loop.feedback`, spec 2026-11-10 §7.2): a reviewer's summary or a gate decision's comment, carried back into
+//! - a loop's feedback (`loop.feedback`): a reviewer's summary or a gate decision's comment, carried back into
 //!   the step a loop edge runs again.
 //!
 //! Agent outputs, secrets, project, run and workflow fields, a manual run's input and a schedule's times are the author's own and
@@ -26,7 +26,7 @@ use std::collections::HashMap;
 
 use orq_api_3::api_pkg::saved_prompts::escape_prompt_variables;
 use orq_api_workflows_1::api_pkg::workflows::expressions::{
-    ExpressionContext, ExpressionPathKey, ExpressionRoot, RenderOptions, expression_value_to_text, render_template,
+    ExpressionContext, ExpressionPathKey, ExpressionRoot, RenderOptions, TemplateExpression, expression_value_to_text, render_template,
 };
 use orq_api_workflows_2::api_pkg::workflows::types::{Workflow, WorkflowNode, WorkflowNodeType};
 use orq_api_workflows_3::api_pkg::workflows::graph::downstream_of;
@@ -257,8 +257,9 @@ impl<'a> Trust<'a> {
     fn output_untrusted(&self, node: &'a WorkflowNode, path: &[ExpressionPathKey]) -> bool {
         match node.node_type() {
             WorkflowNodeType::TriggerGit => git_path_untrusted(path),
-            // Its output is the run's payload: a sub-workflow child's carries the parent's input.
-            WorkflowNodeType::TriggerManual => self.trigger_input_untrusted(path),
+            // The output is the run's payload: a sub-workflow child's carries the parent's input. A child without a manual
+            // trigger starts from its schedule trigger.
+            WorkflowNodeType::TriggerManual | WorkflowNodeType::TriggerSchedule => self.trigger_input_untrusted(path),
             WorkflowNodeType::Http => !starts_with(path, "status"),
             WorkflowNodeType::Workflow => true,
             WorkflowNodeType::Code
@@ -268,11 +269,7 @@ impl<'a> Trust<'a> {
             | WorkflowNodeType::Merge
             | WorkflowNodeType::Wait
             | WorkflowNodeType::Stop => self.derived_untrusted(&node.id),
-            WorkflowNodeType::TriggerSchedule
-            | WorkflowNodeType::Agent
-            | WorkflowNodeType::Gate
-            | WorkflowNodeType::Note
-            | WorkflowNodeType::Unknown(_) => false,
+            WorkflowNodeType::Agent | WorkflowNodeType::Gate | WorkflowNodeType::Note | WorkflowNodeType::Unknown(_) => false,
         }
     }
 }
@@ -339,6 +336,8 @@ pub struct AgentPromptRender {
 pub struct RenderAgentPromptOptions<'a> {
     pub trust: &'a PromptTrust<'a>,
     pub frame_id: &'a str,
+    /// What stands in for a `{{ secrets.X … }}` that has a value (`None`: the value).
+    pub keep_secret: Option<&'a dyn Fn(&TemplateExpression) -> String>,
 }
 
 /// Render an agent prompt's `{{…}}`: every inserted value escaped for the `{variables}` pass, and an untrusted one (per `trust`)
@@ -355,7 +354,10 @@ pub fn render_agent_prompt_template(template: &str, ctx: &ExpressionContext, opt
                 }
                 text
             }
-            _ => escape_prompt_variables(&expression_value_to_text(value)),
+            _ => {
+                let kept = opts.keep_secret.filter(|_| expr.root == ExpressionRoot::Secrets && value.is_some());
+                escape_prompt_variables(&kept.map_or_else(|| expression_value_to_text(value), |keep| keep(expr)))
+            }
         })),
         ..Default::default()
     };

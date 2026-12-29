@@ -1,6 +1,6 @@
 /**
- * Agent chat — an agent's launch prompt, at the head of its drill-in (§7.6:
- * "its prompt at the top").
+ * Agent chat — an agent's launch prompt, at the
+ * head of its drill-in ("its prompt at the top").
  *
  * The prompt rides the agent's `task.started` activity as `payload.prompt`:
  * verbatim, what THIS launch was given — a relaunch's start carries its own —
@@ -29,12 +29,13 @@ import type { ThreadActivityItem, ThreadItem, ThreadMessageItem } from "@orquest
 import { TASK_PROMPT_MAX_CHARS } from "@orquester/api/agent-chat";
 
 import { agentItemFilter } from "./entries.logic";
+import { asRecord } from "../json-record";
 
 /** What the prompt row says of the prompt beside its text. */
 export interface AgentPrompt {
   /** The launch's activity: the item read that holds the whole stored prompt. */
   readonly itemId: string;
-  /** The wire cut it (§5.6): the whole of it is one item read away. */
+  /** The wire cut it: the whole of it is one item read away. */
   readonly truncated: boolean;
   /** Ingestion cut it at rest: only its start was ever kept ({@link PROMPT_CUT_AT_REST_NOTE}). */
   readonly cutAtRest: boolean;
@@ -67,11 +68,6 @@ const messageByLaunch = new WeakMap<ThreadActivityItem, { agentId: string; messa
 export function agentPromptOf(message: ThreadMessageItem): AgentPrompt | null {
   return promptByMessage.get(message) ?? null;
 }
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 /** The launch `item` is, of `agentId`: a `task.started` naming it. */
 function launchOf(item: ThreadItem, agentId: string): ThreadActivityItem | null {
@@ -123,16 +119,10 @@ export interface DrillInWindow {
 }
 
 /**
- * One agent's drill-in window, in one pass over the thread's items — plus
- * `agentItemFilter`'s call-owner map, a second walk whenever the window holds
- * an unstamped output chunk, which the parent's own streamed command output
- * nearly always is (AGENTS.md: never add per-event work that walks the
- * window): its own items, in order,
- * with the prompt of each launch that carries one just before the launch's
- * place, and the time of its latest launch (where a live run starts when the
- * roster names none). A launch delivered twice is one prompt, the first: the
- * same launch id (`payload.toolUseId`), or — for a start that names none — the
- * same prompt.
+ * One agent's window in one pass (`agentItemFilter` may add a second for unstamped
+ * output chunks): its own items in order, each launch's prompt just before its place,
+ * and the latest launch time. A re-delivered launch is one prompt: same toolUseId,
+ * else same text.
  */
 export function drillInWindow(items: readonly ThreadItem[], agentId: string): DrillInWindow {
   const owns = agentItemFilter(items, agentId);

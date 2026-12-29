@@ -3,6 +3,11 @@
 //! Expected USD examples are fixed to the captured catalog and bundled currency/licence assumptions.
 use super::vm_test_support::*;
 use orq_boxes_providers_1::boxes::providers::hetzner::hetzner_adapter;
+use rt::Error;
+use rt::abort::AbortSignal;
+use rt::fetch::{ReadableStream, Response, UnderlyingSource, fetch_fn, override_fetch};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 const API: &str = "https://api.hetzner.cloud/v1";
 
@@ -115,6 +120,27 @@ async fn a_failed_create_is_not_retried() {
     assert_eq!(error.status, 503);
     assert!(error.message.starts_with("Hetzner: server type cx23 is unavailable in this location"), "{}", error.message);
     assert_eq!(replay.count("POST"), 1);
+}
+
+/// a connection lost while the answer is read is retried, and ends a create as Hetzner's error
+#[rt::test]
+async fn a_connection_lost_while_the_answer_is_read() {
+    let methods = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&methods);
+    let _fetch = override_fetch(fetch_fn(move |_, init| {
+        seen.borrow_mut().push(init.method.unwrap_or_default());
+        let answer = if seen.borrow().len() == 2 {
+            Response::from_json(&recorded("pricing"), ())
+        } else {
+            let source = UnderlyingSource::new().start(|controller| controller.error(Error::type_error("terminated")));
+            Response::new(ReadableStream::new(source), ())
+        };
+        async move { answer }
+    }));
+    let options = ProviderCallOptions { signal: AbortSignal::timeout(10_000) };
+    let error = http_error(hetzner_adapter().create(&token(), &test_create_request("cx23", "fsn1"), &options).await);
+    assert_eq!((error.status, error.message.as_str()), (0, "Hetzner: terminated"));
+    assert_eq!(*methods.borrow(), ["GET", "GET", "POST"]);
 }
 
 /// status: maps server states, 404 is gone, 429 is retried

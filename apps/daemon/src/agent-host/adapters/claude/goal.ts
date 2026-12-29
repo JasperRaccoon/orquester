@@ -1,6 +1,6 @@
 /**
- * Claude adapter — the CLI's `/goal`, mirrored (goals §3.1, §6.1:
- * `docs/superpowers/specs/2026-09-24-agent-goals-design.md`).
+ * Claude adapter — the CLI's
+ * `/goal`, mirrored.
  *
  * `/goal <condition>` registers a session-scoped PROMPT Stop hook inside the
  * CLI, evaluated by a small model at every turn end. The goal is the CLI's;
@@ -21,8 +21,8 @@
  *   reads them).
  *
  * {@link ClaudeGoalTracker} holds what this session last emitted, seeded from
- * the host's `knownGoal`, and decides what earns a `thread.goal.updated`
- * (goals §6): a real change of state only, and `progress` at most once per
+ * the host's `knownGoal`, and decides what earns a `thread.goal.updated`:
+ * a real change of state only, and `progress` at most once per
  * 30 s.
  *
  * Pure: no filesystem, no timers. The normaliser feeds it frame by frame, and
@@ -34,17 +34,19 @@ import type {
   AgentGoalChange,
   GoalUpdatedPayload
 } from "@orquester/api/agent-chat";
-import { parseAgentGoal, sameGoalState } from "@orquester/api/agent-chat";
+import { nonNegativeNumber, parseAgentGoal, sameGoalState } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { Clock } from "../../adapter.ts";
+import { extractTextContent, trimmedString } from "./classify.ts";
 
-/** At most one `progress` update per this window, per thread (goals §6). */
+/** At most one `progress` update per this window, per thread. */
 const GOAL_PROGRESS_THROTTLE_MS = 30_000;
 
 /**
  * The phase of a goal whose evaluation the CLI deferred because background
- * work (a subagent, a background shell) was still running at turn end
- * (goals §3.1): it is re-evaluated only once a later turn ends with nothing in
+ * work (a subagent, a background shell) was still running at turn end:
+ * it is re-evaluated only once a later turn ends with nothing in
  * the background.
  */
 export const GOAL_WAITING_BACKGROUND_PHASE = "waiting-background";
@@ -66,7 +68,7 @@ const GOAL_CHECK_IN_PREFIX = "Goal check-in: «";
 const STOP_HOOK_CONDITION_CUT = 500;
 
 // ---------------------------------------------------------------------------
-// The /goal command's output (goals §6.1.2)
+// The /goal command's output
 // ---------------------------------------------------------------------------
 
 /** What one `/goal` output says. `other`: a refusal or anything else — no goal change. */
@@ -165,21 +167,11 @@ const LOCAL_COMMAND_OUTPUT_RE = /<local-command-(stdout|stderr)>([\s\S]*?)<\/loc
 /**
  * A local command's printed text: the text blocks of the frame's content, or
  * — when those are empty — `local_command_source` without its
- * `<local-command-stdout>` tags (goals §6.1.2).
+ * `<local-command-stdout>` tags.
  */
 export function localCommandOutputText(content: unknown, source: unknown): string | undefined {
   if (Array.isArray(content)) {
-    const text = content
-      .map((block) =>
-        block !== null &&
-        typeof block === "object" &&
-        (block as { type?: unknown }).type === "text" &&
-        typeof (block as { text?: unknown }).text === "string"
-          ? (block as { text: string }).text
-          : ""
-      )
-      .join("")
-      .trim();
+    const text = extractTextContent(content).trim();
     if (text.length > 0) {
       return text;
     }
@@ -192,7 +184,7 @@ export function localCommandOutputText(content: unknown, source: unknown): strin
 }
 
 // ---------------------------------------------------------------------------
-// Stop-hook feedback and the check-in (goals §6.1.3)
+// Stop-hook feedback and the check-in
 // ---------------------------------------------------------------------------
 
 /** `…`, optionally `… [+<n> chars]` — how the CLI marks a cut condition. */
@@ -260,7 +252,7 @@ export function parseGoalCheckIn(text: string): { backgroundRunning: boolean } |
 }
 
 // ---------------------------------------------------------------------------
-// active_goal (goals §6.1.6)
+// active_goal
 // ---------------------------------------------------------------------------
 
 /** The last instant a `Date` can hold (ECMA-262 §21.4.1.22, TimeClip). */
@@ -309,10 +301,7 @@ export function parseActiveGoalValue(value: unknown): ClaudeActiveGoal | null | 
     setAtMs <= MAX_DATE_MS
       ? new Date(setAtMs).toISOString()
       : undefined;
-  const lastReason =
-    typeof record.last_reason === "string" && record.last_reason.trim().length > 0
-      ? record.last_reason.trim()
-      : undefined;
+  const lastReason = trimmedString(record.last_reason);
   return {
     condition,
     iterations,
@@ -322,7 +311,7 @@ export function parseActiveGoalValue(value: unknown): ClaudeActiveGoal | null | 
 }
 
 // ---------------------------------------------------------------------------
-// The transcript's goal_status rows (goals §3.1, §6.1.4-5)
+// The transcript's goal_status rows
 // ---------------------------------------------------------------------------
 
 /**
@@ -349,13 +338,9 @@ export interface ClaudeGoalStatusRow {
   tokens?: number;
 }
 
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 /** A transcript row as a {@link ClaudeGoalStatusRow}, or `undefined` for every other row. */
 export function parseGoalStatusRow(value: unknown): ClaudeGoalStatusRow | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const row = value as { type?: unknown; attachment?: unknown };
@@ -366,13 +351,10 @@ export function parseGoalStatusRow(value: unknown): ClaudeGoalStatusRow | undefi
   if (attachment.type !== "goal_status") {
     return undefined;
   }
-  const reason =
-    typeof attachment.reason === "string" && attachment.reason.trim().length > 0
-      ? attachment.reason.trim()
-      : undefined;
-  const iterations = count(attachment.iterations);
-  const durationMs = count(attachment.durationMs);
-  const tokens = count(attachment.tokens);
+  const reason = trimmedString(attachment.reason);
+  const iterations = nonNegativeNumber(attachment.iterations);
+  const durationMs = nonNegativeNumber(attachment.durationMs);
+  const tokens = nonNegativeNumber(attachment.tokens);
   return {
     met: attachment.met === true,
     sentinel: attachment.sentinel === true,
@@ -385,7 +367,7 @@ export function parseGoalStatusRow(value: unknown): ClaudeGoalStatusRow | undefi
   };
 }
 
-/** What a resumed CLI makes of its transcript's goal (goals §6.1.5). */
+/** What a resumed CLI makes of its transcript's goal. */
 export type ClaudeTranscriptGoal =
   /** No `goal_status` row that names a goal: nothing is re-armed. */
   | { kind: "none" }
@@ -459,7 +441,7 @@ export function reviseGoal(
 
 /**
  * The goal as it ended — the `previous` of an `achieved`, `failed` or
- * `cleared` update (goals §4.1, §6.1.4). A phase means nothing once the goal
+ * `cleared` update. A phase means nothing once the goal
  * is over. Met and impossible take the CLI's own totals from the row
  * (`iterations` → rounds, `durationMs` → elapsed, `tokens`), and the
  * evaluator's verdict becomes the last check.
@@ -487,7 +469,7 @@ export function endedGoal(
 }
 
 // ---------------------------------------------------------------------------
-// The tracker (goals §6)
+// The tracker
 // ---------------------------------------------------------------------------
 
 /** What {@link ClaudeGoalTracker.apply} decided. */
@@ -499,7 +481,7 @@ export type ClaudeGoalDecision =
 
 interface ClaudeGoalTrackerOptions {
   clock: Clock;
-  /** The fold's goal when the session starts (goals §5.3). */
+  /** The fold's goal when the session starts. */
   knownGoal?: AgentGoal | null;
 }
 

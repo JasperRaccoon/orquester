@@ -1,12 +1,13 @@
 /**
- * Knowledge Graph plugin — building an updated copy (update-from-file spec, "Keep their own",
- * "Mirror"): the unpacked file, made into the copy's new graph directory, in place. The service then
+ * Knowledge Graph plugin — building an updated copy: the unpacked file,
+ * made into the copy's new graph directory, in place. The service then
  * swaps it with the copy's directory (`graphs.ts`) and writes the record.
  */
 
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { KNOWLEDGE_COLLECTION_NAME_MAX, type KnowledgeGraphUpdateMode } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   emptyKnowledgeConceptMergesFile,
   emptyKnowledgeLinkingState,
@@ -14,6 +15,7 @@ import {
   knowledgeCollectionsPath,
   knowledgeConceptMergesPath,
   knowledgeEntriesDir,
+  knowledgeMykgDir,
   knowledgeStatePath,
   parseKnowledgeCollectionsConfig,
   parseKnowledgeConceptMergesFile,
@@ -23,13 +25,17 @@ import {
   serializeKnowledgeLinkingState,
   type KnowledgeCollectionRecordConfig,
   type KnowledgeCollectionsFile,
+  type KnowledgeConceptMergeRejection,
   type KnowledgeConceptMergesFile,
   type KnowledgeLinkingStateRead
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
+import { mykgSessionPaths } from "../linking/mykg-files.ts";
+import { attributeText, conceptNameKey } from "../search/text.ts";
 import { parseEntryFile, serializeEntryFile, type ParsedEntryFile } from "../store/entry-file.ts";
-import { readTextOrNull, writeFileAtomic } from "../store/fs.ts";
-import { baselineOf, writeGraphBaseline } from "./baseline.ts";
+import { jsonOrUndefined, readTextOrNull, writeFileAtomic } from "../store/fs.ts";
+import { baselineOf, entryFileNames, writeGraphBaseline } from "./baseline.ts";
 import type { KnowledgeGraphUpdatePlan } from "./update-plan.ts";
 
 /** Entry files read or written at once. */
@@ -104,7 +110,7 @@ export async function buildUpdatedGraph(options: BuildUpdatedGraphOptions): Prom
   if (keptIds.size > 0) await carryMemberships(copyEntries, dirEntries, fileEntryIds, keptIds);
 
   // e. What was undone here stays undone.
-  await keepUndoneMerges(knowledgeConceptMergesPath(appdir, copyDir), knowledgeConceptMergesPath(appdir, dir));
+  await keepUndoneMerges(appdir, copyDir, dir);
 
   return { linking: copied.length };
 }
@@ -115,15 +121,10 @@ async function inBatches<T>(items: readonly T[], task: (item: T) => Promise<void
   }
 }
 
-/** The entry file in `entriesDir`, or null when it is not there or does not read. */
+/** The entry file in `entriesDir`, or null when it is not there. One that does not read throws: skipped, the swap would lose it. */
 async function readEntry(entriesDir: string, id: string): Promise<ParsedEntryFile | null> {
-  const text = await readFile(join(entriesDir, `${id}.md`), "utf8").catch(() => null);
-  if (text === null) return null;
-  try {
-    return parseEntryFile(text, id);
-  } catch {
-    return null;
-  }
+  const text = await readTextOrNull(join(entriesDir, `${id}.md`));
+  return text === null ? null : parseEntryFile(text, id);
 }
 
 async function listPending(path: string, ids: readonly string[], now: Date): Promise<void> {
@@ -142,7 +143,7 @@ async function listPending(path: string, ids: readonly string[], now: Date): Pro
 }
 
 async function readCollections(path: string): Promise<KnowledgeCollectionsFile | null> {
-  const text = await readTextOrNull(path).catch(() => null);
+  const text = await readTextOrNull(path);
   if (text === null) return null;
   try {
     return parseKnowledgeCollectionsConfig(JSON.parse(text));
@@ -158,7 +159,7 @@ function freeName(name: string, taken: ReadonlySet<string>): string {
   if (!taken.has(nameKey(name))) return name;
   for (let n = 2; ; n += 1) {
     const suffix = ` (${n})`;
-    const candidate = `${name.trim().slice(0, KNOWLEDGE_COLLECTION_NAME_MAX - suffix.length)}${suffix}`;
+    const candidate = `${headChars(name.trim(), KNOWLEDGE_COLLECTION_NAME_MAX - suffix.length)}${suffix}`;
     if (!taken.has(nameKey(candidate))) return candidate;
   }
 }
@@ -195,8 +196,7 @@ async function keepCollections(copyPath: string, dirPath: string, keep: (id: str
 
 /** For every file entry the copy also has: its memberships in `keptIds`, added to the entry in the new directory. */
 async function carryMemberships(copyEntries: string, dirEntries: string, fileEntryIds: ReadonlySet<string>, keptIds: ReadonlySet<string>): Promise<void> {
-  const names = await readdir(copyEntries).catch(() => [] as string[]);
-  const shared = names.filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).filter((id) => fileEntryIds.has(id) && isKnowledgeEntryId(id));
+  const shared = (await entryFileNames(copyEntries)).map((name) => name.slice(0, -3)).filter((id) => fileEntryIds.has(id));
   await inBatches(shared, async (id) => {
     const inCopy = await readEntry(copyEntries, id);
     const memberships = inCopy?.meta.collections.filter((collection) => keptIds.has(collection)) ?? [];
@@ -214,7 +214,7 @@ async function carryMemberships(copyEntries: string, dirEntries: string, fileEnt
 
 /** The file as this build reads it; null when it is not there or is not this build's to rewrite. */
 async function readMerges(path: string): Promise<KnowledgeConceptMergesFile | null> {
-  const text = await readTextOrNull(path).catch(() => null);
+  const text = await readTextOrNull(path);
   if (text === null) return null;
   try {
     return parseKnowledgeConceptMergesFile(JSON.parse(text));
@@ -223,29 +223,84 @@ async function readMerges(path: string): Promise<KnowledgeConceptMergesFile | nu
   }
 }
 
+/** The type and name of every concept of the graph in `dir`, by id; none before its first link. */
+async function readConcepts(appdir: string, dir: string): Promise<Map<string, { type: string; name: string }>> {
+  const concepts = new Map<string, { type: string; name: string }>();
+  const state = await readTextOrNull(knowledgeStatePath(appdir, dir));
+  const session = state === null ? null : readKnowledgeLinkingState(JSON.parse(state)).state.session;
+  if (session === null) return concepts;
+  const nodes = await readTextOrNull(mykgSessionPaths(knowledgeMykgDir(appdir, dir), session).nodes);
+  for (const line of nodes?.split("\n") ?? []) {
+    const node = jsonOrUndefined(line);
+    if (!isRecord(node) || typeof node.id !== "string" || typeof node.type !== "string" || concepts.has(node.id)) continue;
+    const name = isRecord(node.attributes) ? attributeText(node.attributes.name) : null;
+    concepts.set(node.id, { type: node.type, name: name ?? node.id });
+  }
+  return concepts;
+}
+
 /**
- * The copy's undone merges kept undone: its rejections the file lacks are added, and the file's
- * merges one of them forbids (two of the merge's concepts in one rejection, as
+ * The copy's undone merges. One stored without its concepts' names (an older build's) gets them from
+ * the copy's graph or checks, which the update replaces: only the names find the concepts again
+ * under other ids.
+ */
+async function readUndoneMerges(appdir: string, copyDir: string): Promise<KnowledgeConceptMergeRejection[]> {
+  const copy = await readMerges(knowledgeConceptMergesPath(appdir, copyDir));
+  if (copy === null || copy.rejected.every(({ concepts, names }) => concepts.every((_, i) => names?.[i]))) return copy?.rejected ?? [];
+  const nameOf = new Map<string, string>();
+  for (const { a, b, nameA, nameB } of copy.checks) nameOf.set(a, nameA).set(b, nameB);
+  for (const [id, { name }] of await readConcepts(appdir, copyDir)) nameOf.set(id, name);
+  return copy.rejected.map((rejection) => {
+    const names = rejection.concepts.map((id, i) => rejection.names?.[i] || (nameOf.get(id) ?? ""));
+    return names.some(Boolean) ? { ...rejection, names } : rejection;
+  });
+}
+
+/**
+ * The copy's undone merges kept undone: its rejections the file lacks are added, those the file has
+ * without their concepts' names get the copy's, and the file's merges one of them forbids (two of
+ * the merge's concepts in one rejection, one whose id the file's graph lacks found by its name, as
  * `search/concept-merges.ts` reads them) are dropped, so they are not applied again.
  */
-async function keepUndoneMerges(copyPath: string, dirPath: string): Promise<void> {
-  const rejected = (await readMerges(copyPath))?.rejected ?? [];
+async function keepUndoneMerges(appdir: string, copyDir: string, dir: string): Promise<void> {
+  const dirPath = knowledgeConceptMergesPath(appdir, dir);
+  const rejected = await readUndoneMerges(appdir, copyDir);
   if (rejected.length === 0) return;
   const exists = (await readTextOrNull(dirPath)) !== null;
   const file = exists ? await readMerges(dirPath) : emptyKnowledgeConceptMergesFile();
   // A file a newer build wrote is not this build's to rewrite (the daemon then applies no merges).
   if (file === null) return;
-  const forbidden = rejected.map((rejection) => new Set(rejection.concepts));
+  const named = file.merges.length > 0 && rejected.some((rejection) => rejection.names?.some(Boolean));
+  const inFile = named ? await readConcepts(appdir, dir) : new Map<string, { type: string; name: string }>();
+  const idsOfKey = new Map<string, string[]>();
+  for (const [id, { type, name }] of inFile) {
+    const key = conceptNameKey(type, name);
+    idsOfKey.set(key, [...(idsOfKey.get(key) ?? []), id]);
+  }
+  // Per undone concept, the ids it has in the file's graph (concepts that share its name all stand for it).
+  const undone = rejected.map(({ type, concepts, names }) =>
+    concepts.map((id, i) => {
+      const name = names?.[i];
+      return inFile.has(id) || !name ? [id] : (idsOfKey.get(conceptNameKey(type, name)) ?? [id]);
+    })
+  );
   const merges = file.merges.filter((merge) => {
     const concepts = new Set([merge.into, ...merge.merged]);
-    return !forbidden.some((set) => {
-      let shared = 0;
-      for (const concept of concepts) if (set.has(concept) && ++shared >= 2) return true;
-      return false;
+    return !undone.some((rejection) => {
+      const held = rejection.map((ids) => ids.filter((id) => concepts.has(id)));
+      return held.some((ids, i) => held.slice(i + 1).some((others) => ids.some((a) => others.some((b) => a !== b))));
     });
   });
   const known = new Set(file.rejected.map((rejection) => rejection.id));
   const added = rejected.filter((rejection) => !known.has(rejection.id));
-  if (added.length === 0 && merges.length === file.merges.length) return;
-  await writeFileAtomic(dirPath, serializeKnowledgeConceptMergesFile({ ...file, merges, rejected: [...file.rejected, ...added] }));
+  let filled = false;
+  const inBoth = file.rejected.map((rejection) => {
+    const copy = rejected.find((own) => own.id === rejection.id);
+    const names = rejection.concepts.map((id, i) => rejection.names?.[i] || (copy?.names?.[copy.concepts.indexOf(id)] ?? ""));
+    if (names.every((name, i) => name === (rejection.names?.[i] ?? ""))) return rejection;
+    filled = true;
+    return { ...rejection, names };
+  });
+  if (added.length === 0 && !filled && merges.length === file.merges.length) return;
+  await writeFileAtomic(dirPath, serializeKnowledgeConceptMergesFile({ ...file, merges, rejected: [...inBoth, ...added] }));
 }

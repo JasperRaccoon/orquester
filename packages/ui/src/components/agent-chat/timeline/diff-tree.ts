@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT): apps/web/src/lib/turnDiffTree.ts
 
 /**
- * The changed-files card's tree model (spec §7.3).
+ * The changed-files card's tree model.
  *
  * A turn's `CheckpointFile[]` is a flat list of paths with add/delete counts.
  * The card shows it as a real tree, because a turn that touched
@@ -61,11 +61,9 @@ function readStat(file: CheckpointFile): DiffStat | null {
   return { additions: file.additions, deletions: file.deletions };
 }
 
+/** Folds a chain of only children into one node; `node`'s own children are compacted already. */
 function compactDirectory(node: DiffTreeDirectoryNode): DiffTreeDirectoryNode {
-  let compacted: DiffTreeDirectoryNode = {
-    ...node,
-    children: node.children.map((child) => (child.kind === "directory" ? compactDirectory(child) : child))
-  };
+  let compacted = node;
   while (compacted.children.length === 1 && compacted.children[0]?.kind === "directory") {
     const onlyChild = compacted.children[0];
     compacted = {

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { promises as dns } from "node:dns";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,8 +8,7 @@ import test, { type TestContext } from "node:test";
 import Fastify, { type InjectOptions, type LightMyRequestResponse } from "fastify";
 import { Agent, MockAgent } from "undici";
 import { REPO_ICON_MAX_BYTES, type RepoIdentity, repoIdentityRoutes } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { registerRepoIdentityRoutes } from "./routes.ts";
 import { RepoIdentitiesService } from "./service.ts";
 import { testAuthSessions } from "../auth/testing.ts";
@@ -192,7 +190,7 @@ test("upload, GET with the security headers, replace removes the old file, DELET
   assert.deepEqual((await h.inject({ method: "DELETE", url: `${repoIdentityRoutes.icon}?repoKey=${KEY}` })).json(), { identity: null });
 });
 
-test("upload refusals: content type, magic bytes, declared ≠ sniffed, ICO, broken SVG, empty", async (t) => {
+test("upload refusals: content type, declared ≠ sniffed, ICO", async (t) => {
   const h = await harness(t);
   refused(await h.upload(PNG, "image/gif"), 400, "INVALID_ICON");
   refused(await h.upload(PNG, ""), 400, "INVALID_ICON");
@@ -311,23 +309,10 @@ test("the daemon serves the routes on both transports; the remote one requires t
   const service = new RepoIdentitiesService({ file: join(root, "repo-identities.json"), iconsDir: join(root, "icons"), logger: quiet });
   await service.load();
   await service.setEmoji(KEY, "🦷");
-  type Args = Parameters<typeof createServer>;
-  const passwordHash = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
   const { authSessions, bearer } = await testAuthSessions();
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = "admin";
-  config.transports.http.passwordHash = passwordHash;
-  const build = (options: Args[5]) =>
-    createServer(
-      config,
-      { daemonDir: root, workspacesDir: root, fsRoot: root } as unknown as Args[1],
-      createDefaultClientConfig(join(root, "daemon.sock")),
-      createWriteStream("/dev/null"),
-      { repoIdentities: service, authSessions } as unknown as Args[4],
-      options
-    );
-  const local = build({ authRequired: false, mode: "local" });
-  const remote = build({ authRequired: true, mode: "remote" });
+  const services = { repoIdentities: service, authSessions };
+  const local = testServer(root, services, "local");
+  const remote = testServer(root, services, "remote");
   t.after(async () => {
     await local.close();
     await remote.close();

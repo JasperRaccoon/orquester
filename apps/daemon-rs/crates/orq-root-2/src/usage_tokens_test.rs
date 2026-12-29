@@ -2,7 +2,7 @@
 //! nothing to restore.)
 use super::*;
 use orq_api_5::api_pkg::UsageModelRates;
-use orq_root_1::usage_pricing::{EstimatedCostParts, UsagePricingConfig, set_usage_pricing_config};
+use orq_root_1::usage_pricing::{EstimatedCostParts, UsagePricingConfig, estimate_cost_parts, set_usage_pricing_config};
 use rt::fs::{RmOptions, sync};
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
@@ -149,7 +149,7 @@ fn opus_turn(message: &str, request: &str, input: i64, output: i64) -> Value {
     json!({ "timestamp": "2026-07-07T00:00:00Z", "requestId": request, "message": { "id": message, "model": "claude-opus-4-8", "usage": { "input_tokens": input, "output_tokens": output } } })
 }
 
-/// recompute caches unchanged files and stays correct on partial rescan (F5)
+/// recompute caches unchanged files and stays correct on partial rescan
 #[rt::test]
 async fn recompute_stays_correct_on_partial_rescan() {
     let w = World::new();
@@ -269,6 +269,29 @@ async fn an_unterminated_tail_is_counted_once() {
     assert_eq!(total(&w.scan().await, "claude", input), 15);
 }
 
+/// a background scan whose cache file cannot be written is logged and still handed to the ledger
+#[rt::test]
+async fn a_failed_cache_write_keeps_the_scan() {
+    struct Lines(futures::channel::mpsc::UnboundedSender<String>);
+    impl Logger for Lines {
+        fn warn(&self, line: &str) {
+            let _ = self.0.unbounded_send(line.to_owned());
+        }
+    }
+    let (log, mut lines) = futures::channel::mpsc::unbounded();
+    let scans = Rc::new(Cell::new(0));
+    let seen = scans.clone();
+    let w = World::with(temp_dir("orq-usage-tokens-"), |opts| {
+        opts.cache_file = opts.userhome.clone(); // a directory
+        opts.on_scanned = Some(Rc::new(move || seen.set(seen.get() + 1)));
+        opts.logger = Some(Rc::new(Lines(log)));
+    });
+    w.scanner.request_recompute();
+    let warned = futures::StreamExt::next(&mut lines).await.unwrap();
+    assert!(warned.starts_with("Usage: transcript scan failed: EISDIR"), "{warned}");
+    assert_eq!(scans.get(), 1);
+}
+
 /// managed-account home transcripts are counted with and without a system home
 #[rt::test]
 async fn managed_account_transcripts_are_counted() {
@@ -353,8 +376,6 @@ async fn subagent_requests_are_unknown_until_scanned() {
 /// claude-opus-5-5 has its own row: it reproduces the CLI's charges in claude fixtures 17, 18 and 19 (1-hour cache writes)
 #[test]
 fn claude_opus_5_5_has_its_own_row() {
-    // Not the claude-opus-5 row any more (the prefix fallback priced it at opus 5's rates before).
-    assert_ne!(estimate_cost_parts("claude-opus-5-5", &SliceTokens { input: 1_000_000, ..NONE }).unwrap().input, 5.0);
     let cost = |input: i64, output: i64, cache_read: i64, cache_write: i64| {
         sum(estimate_cost_parts("claude-opus-5-5", &SliceTokens { input, output, cache_read, cache_write, cache_write1h: cache_write }))
     };

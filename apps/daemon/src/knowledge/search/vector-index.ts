@@ -16,7 +16,7 @@ const FLUSH_EVERY = 64;
 /** Chunks a save waits to embed (~0.1 s each on two CPU threads); the rest are embedded after it returns. */
 export const SYNC_EMBED_CHUNKS = 12;
 /**
- * The longest a save waits for those embeddings (spec: a save returns within about 2 s). The
+ * The longest a save waits for those embeddings (a save returns within about 2 s). The
  * first one after a start also loads the model; whatever is not done by then finishes in the
  * background, and the entry is searchable by text meanwhile.
  */
@@ -26,8 +26,8 @@ export const SYNC_EMBED_WAIT_MS = 1_200;
 export type VectorEntryText = { title: string; author: string | null; handle: string | null; kind: string; body: string };
 
 /**
- * The vector cache key of an entry (retrieval spec, "Contextual chunks"): the sha256 of its
- * embedding header and body, so a title, author, handle or kind edit re-embeds and a relabel never does.
+ * The vector cache key of an entry: the sha256 of its embedding header and body, so a title, author,
+ * handle or kind edit re-embeds and a relabel never does.
  */
 function vectorCacheKey(header: string, body: string): string {
   return createHash("sha256").update(`${header}\u0000${body}`, "utf8").digest("hex");
@@ -55,10 +55,10 @@ export interface InProcessVectorIndexOptions {
 }
 
 /**
- * The in-process {@link KnowledgeVectorIndex} (retrieval spec, "The vector index port"): every
- * entry's chunk vectors in memory, filled from the on-disk {@link VectorCache} and by an embed
- * queue (saves first, then a once-per-model backfill), scored brute force. Each chunk is embedded
- * as a passage with its entry's context header; queries are embedded as queries.
+ * The in-process {@link KnowledgeVectorIndex}: every entry's chunk vectors in memory, filled from
+ * the on-disk {@link VectorCache} and by an embed queue (saves first, then a once-per-model
+ * backfill), scored brute force. Each chunk is embedded as a passage with its entry's context
+ * header; queries are embedded as queries.
  *
  * Vectors are only answered for the current, usable embedder's model: while there is none (no
  * runtime, or the model failed) every read is empty and callers fall back to text.
@@ -73,8 +73,7 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
   private changes = 0;
 
   private cache: VectorCache | null = null;
-  /** The cache being opened, and the embedder it is opened for. */
-  private cacheOpening: { embedder: KnowledgeEmbedder; done: Promise<VectorCache> } | null = null;
+  private cacheOpening: Promise<void> | null = null;
   private failedEmbedder: KnowledgeEmbedder | null = null;
   private backfilledModel: string | null = null;
   private readonly embedQueue: string[] = [];
@@ -185,13 +184,9 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
   async loadCached(): Promise<void> {
     const embedder = this.usableEmbedder();
     if (!embedder || this.stopped) return;
-    try {
-      const cache = await this.cacheFor(embedder);
-      if (!cache || !this.isCurrent(embedder, cache)) return;
-      for (const doc of this.docs.values()) this.attachCached(doc, cache, embedder);
-    } catch (error) {
-      this.logger.warn(`knowledge: the embedding cache could not be read (${(error as Error).message})`);
-    }
+    const cache = await this.cacheFor(embedder);
+    if (!cache || !this.isCurrent(embedder, cache)) return;
+    for (const doc of this.docs.values()) this.attachCached(doc, cache, embedder);
   }
 
   /**
@@ -336,6 +331,8 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
   }
 
   private embedderFailed(embedder: KnowledgeEmbedder, error: unknown): void {
+    // A replaced embedder (released by its source) failing is no news about the current one.
+    if (this.embedders.current() !== embedder) return;
     if (this.failedEmbedder !== embedder) {
       this.logger.warn(`knowledge: embeddings are unavailable, searching by text only (${(error as Error).message ?? String(error)})`);
       this.changes += 1;
@@ -363,14 +360,13 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
       if (this.cache && this.cacheMatches(this.cache, embedder)) return this.cache;
       const opening = this.cacheOpening;
       if (opening) {
-        // Another model's cache is being opened: wait for it, then look again.
-        if (opening.embedder !== embedder) await opening.done.catch(() => undefined);
-        else await opening.done;
+        // Maybe another model's: look again once it is open.
+        await opening;
         continue;
       }
       const done = (async () => {
         await this.cache?.flush().catch(() => undefined);
-        const cache = await VectorCache.open({
+        this.cache = await VectorCache.open({
           dir: this.indexDir,
           modelId: embedder.modelId,
           dimensions: embedder.dimensions,
@@ -378,12 +374,10 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
           input: EMBEDDING_INPUT_VERSION,
           logger: this.logger
         });
-        this.cache = cache;
-        return cache;
       })().finally(() => {
-        if (this.cacheOpening?.done === done) this.cacheOpening = null;
+        if (this.cacheOpening === done) this.cacheOpening = null;
       });
-      this.cacheOpening = { embedder, done };
+      this.cacheOpening = done;
     }
   }
 
@@ -486,13 +480,12 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
           }
           sinceFlush += todo.length;
           if (sinceFlush >= FLUSH_EVERY && this.isCurrent(embedder, cache)) {
-            await cache.flush();
+            await cache.flush().catch(() => undefined);
             sinceFlush = 0;
           }
         }
       } catch (error) {
-        // A replaced embedder (released by its source) failing is no news about the current one.
-        if (this.embedders.current() === embedder) this.embedderFailed(embedder, error);
+        this.embedderFailed(embedder, error);
       } finally {
         this.release(ids);
       }

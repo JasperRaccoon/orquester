@@ -1,23 +1,23 @@
 /**
- * The phone's sheet (workflows spec §7.4): slides up from the bottom, a drag
+ * The phone's sheet: slides up from the bottom, a drag
  * handle to pull it down, a header, a body that scrolls, an optional footer.
  * `size="full"` is the inspector's full-height sheet; `"auto"` fits its
  * content (menus, pickers).
  *
  * A fixed overlay, so it keeps itself above the soft keyboard — it is laid out
  * inside the VISUAL viewport (`useVisualViewportBox`) and scrolls the focused
- * field into view — and pads its own bottom safe-area inset (the app-shell
- * rule, AGENTS.md). An open layer (`useOpenLayer`) and a keyboard surface
- * while it shows: Escape and the phone's Back button close it.
+ * field into view — and pads its own bottom safe-area inset, since it sits
+ * outside the app shell. An open layer (`useTrackedLayer`) and a keyboard
+ * surface while it shows: Escape and the phone's Back button close it.
  */
 
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
-import { useOpenLayer } from "../../../hooks/use-open-layer";
+import { useTrackedLayer } from "../../../hooks/use-open-layer";
 import { cn } from "../../../lib/cn";
-import { openTrackedLayer } from "../../../lib/open-layers";
+import { isComposingKey } from "../../../lib/ime";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
 import { pushBackClose } from "../../../lib/back-close";
 import { PhoneLayoutContext } from "./phone-context";
@@ -33,13 +33,8 @@ export interface WorkflowSheetProps {
   subtitle?: React.ReactNode;
   /** Beside the title (a tile, an icon). */
   leading?: React.ReactNode;
-  /** Right of the title, before the close button. */
-  actions?: React.ReactNode;
   footer?: React.ReactNode;
   size?: "full" | "auto";
-  /** Draw the close button (the drag handle, Escape and Back close it anyway). */
-  closeButton?: boolean;
-  bodyClassName?: string;
   /** The body scrolls itself (default) — or its child does (an inspector with its own scroll). */
   scroll?: boolean;
   /** Stacked over another sheet. */
@@ -54,37 +49,22 @@ export const WorkflowSheet: React.FC<WorkflowSheetProps> = (props) => {
   return createPortal(<SheetFrame {...props} />, document.body);
 };
 
+/** Mounted only while the sheet is open. */
 const SheetFrame: React.FC<WorkflowSheetProps> = ({
-  open,
   onClose,
   label,
   title,
   subtitle,
   leading,
-  actions,
   footer,
   size = "auto",
-  closeButton = true,
-  bodyClassName,
   scroll = true,
   level = 0,
   children
 }) => {
-  // Mounted only while open; holds its layer with that state.
-  useOpenLayer(open);
   // Its place among the open layers: a dropdown or menu opened inside it is newer, and owns Escape.
-  const tracked = useRef<{ release: () => void; isTopmost: () => boolean } | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    const layer = openTrackedLayer();
-    tracked.current = layer;
-    return () => {
-      layer.release();
-      if (tracked.current === layer) tracked.current = null;
-    };
-  }, [open]);
+  const tracked = useTrackedLayer(true);
   const box = useVisualViewportBox(true);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -93,7 +73,7 @@ const SheetFrame: React.FC<WorkflowSheetProps> = ({
   // Escape (unless something inside took it) and Back close it.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isComposingKey(event)) return;
       const sheets = document.querySelectorAll("[data-wf-sheet]");
       if (sheets[sheets.length - 1] !== sheetRef.current) return; // only the topmost
       if (tracked.current && !tracked.current.isTopmost()) return; // a layer above it (a dropdown) takes it
@@ -203,25 +183,19 @@ const SheetFrame: React.FC<WorkflowSheetProps> = ({
                   </div>
                 ) : null}
               </div>
-              {actions}
-              {closeButton ? (
-                <button
-                  type="button"
-                  aria-label="Close"
-                  onClick={onClose}
-                  className="-mr-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors active:bg-neutral-800 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  <X size={18} />
-                </button>
-              ) : null}
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={onClose}
+                className="-mr-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors active:bg-neutral-800 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <X size={18} />
+              </button>
             </div>
           ) : null}
         </div>
         <PhoneLayoutContext.Provider value={true}>
-          <div
-            ref={bodyRef}
-            className={cn("min-h-0 flex-1", scroll ? "overflow-y-auto overscroll-contain" : "flex flex-col overflow-hidden", bodyClassName)}
-          >
+          <div className={cn("min-h-0 flex-1", scroll ? "overflow-y-auto overscroll-contain" : "flex flex-col overflow-hidden")}>
             {children}
           </div>
           {footer ? <div className="shrink-0 border-t border-neutral-800 bg-neutral-950 px-4 py-3">{footer}</div> : null}

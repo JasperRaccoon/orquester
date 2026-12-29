@@ -2,8 +2,8 @@ import { SYSTEM_ACCOUNT_ID, type AgentAccountsResponse, type SessionSummary } fr
 
 /**
  * Removing a managed account frees it first: every chat tab still pinned to it that is not working
- * moves to another account of the same agent, so only a working session keeps an account from
- * being removed.
+ * moves to another account of the same agent, so only a working session or an open terminal tab
+ * keeps an account from being removed.
  */
 export interface AccountReleaseDeps {
   sessions: readonly SessionSummary[];
@@ -14,7 +14,7 @@ export interface AccountReleaseDeps {
 }
 
 export type AccountReleaseOutcome =
-  | { ok: true; movedTo: string | null; moved: SessionSummary[] }
+  | { ok: true }
   | { ok: false; error: string };
 
 export async function releaseAccountForRemoval(accountId: string, deps: AccountReleaseDeps): Promise<AccountReleaseOutcome> {
@@ -28,22 +28,31 @@ export async function releaseAccountForRemoval(accountId: string, deps: AccountR
       error: `This account is in use by ${one ? "a session that is" : "sessions that are"} still working: ${titles}. Wait for ${one ? "it" : "them"} to finish or stop ${one ? "it" : "them"}, then remove the account.`
     };
   }
-  const idleChats = using.filter((session) => session.kind === "agent-chat");
-  if (idleChats.length === 0) return { ok: true, movedTo: null, moved: [] };
+  // Nothing can move a terminal tab off its account, so it refuses before any chat moves.
+  const openTabs = using.filter((session) => session.kind !== "agent-chat" && session.status === "running");
+  if (openTabs.length > 0) return { ok: false, error: accountStillInUseError(openTabs) };
 
   const movedTo = replacementFor(accountId, deps.accounts);
-  const moved: SessionSummary[] = [];
-  for (const session of idleChats) {
+  for (const session of using.filter((s) => s.kind === "agent-chat")) {
     try {
       await deps.switchAccount(session.id, { commandId: deps.newCommandId(), accountId: movedTo });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       return { ok: false, error: `Could not move "${session.title}" to another account (${reason}). Try removing the account again.` };
     }
-    moved.push(session);
   }
-  return { ok: true, movedTo, moved };
+  return { ok: true };
 }
+
+/** The refusal that names the tabs to close; `using` may be empty when the holder is not listed. */
+export function accountStillInUseError(using: readonly SessionSummary[]): string {
+  const titles = using.map((session) => `"${session.title}"`);
+  return `This account is still in use by ${titles.length > 0 ? titles.join(", ") : "an open tab"}. Close ${titles.length === 1 ? "that tab" : "those tabs"} first, then remove it.`;
+}
+
+/** The refusal while a terminal that lost its tab record runs under the account, or may. */
+export const ACCOUNT_IN_UNCLAIMED_PANE_ERROR =
+  "A terminal that lost its tab when the server's session list could not be read is still running and may use this account. End that terminal's command first, then remove the account.";
 
 /** Working means what the sidebar's status light shows as working: the daemon's activity state, nothing else. */
 function isBusy(session: SessionSummary): boolean {

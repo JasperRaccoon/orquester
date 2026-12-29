@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/store.ts
 //!
-//! Agent Profiles, the on-disk profile store (spec §4.4). Every profile is one directory under `session_profile_sources_dir(appdir)` laid out
+//! Agent Profiles, the on-disk profile store. Every profile is one directory under `session_profile_sources_dir(appdir)` laid out
 //! as `layout.rs` describes; this is the ONLY writer.
 //!
 //! - Concurrency: one optimistic `revision` per profile (the manifest's counter, a decimal string on the wire). Every mutation names the
@@ -45,20 +45,19 @@ use orq_config_3::config_pkg::{
     serialize_session_profile_manifest, serialize_session_profile_secrets, session_profile_deleted_file, session_profile_dir,
     session_profile_sources_dir,
 };
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_3::session_profiles::errors::{SessionProfileError, session_profile_errors as errors};
-use orq_root_3::session_profiles::files::{PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, ZipEntry, measure_tree, normalize_profile_modes};
+use orq_root_3::session_profiles::files::{CHECKOUT_ENTRY, PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, ZipEntry, measure_tree, normalize_profile_modes};
 use orq_root_3::session_profiles::layout::{PROFILE_DIR_MODE, PROFILE_FILE_MODE, ProfileLayout, profile_layout};
-use orq_root_3::session_profiles::resolve::SessionProfileSource;
+use orq_root_3::session_profiles::resolve::{SessionProfileSource, missing_secret_keys};
 use rt::crypto::random_uuid;
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Map, Value};
 use rt::path::join;
 use rt::sort::sort;
-use rt::{Deferred, Promise, str16};
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::future::Future;
+use rt::str16;
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
 /// A profile as read from disk, no secret values.
@@ -70,6 +69,8 @@ pub struct StoredSessionProfile {
     pub has_instructions: bool,
     /// Plugin items whose cache directory holds files.
     pub cached_plugins: IndexSet<String>,
+    /// By MCP item, the env and header keys without a stored value; none while the secrets file does not read.
+    pub missing_secrets: IndexMap<String, Vec<String>>,
 }
 
 /// A skill's or command's file, read: `{ frontmatter, body }`. For the wire, `frontmatter_to_json`.
@@ -87,6 +88,8 @@ pub struct StoredSessionProfileItem {
     pub files: Option<Vec<String>>,
     /// A plugin's cache holds files.
     pub cached: Option<bool>,
+    /// An MCP item's env and header keys without a stored value.
+    pub missing_secrets: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -161,6 +164,8 @@ pub enum SessionProfileImportEntry {
         agents: SessionProfileScopeRecord,
         enabled: Option<bool>,
         server: PortableMcpServer,
+        /// boxes: the server's "Run in box" switch.
+        run_in_box: Option<bool>,
     },
     Hook {
         /// An agent id (`SessionProfileAgentId::as_str`).
@@ -223,7 +228,7 @@ pub struct SessionProfileExportContent {
 }
 
 /// Largest export, in bytes of file content.
-const EXPORT_MAX_BYTES: i64 = 200 * 1024 * 1024;
+pub(super) const EXPORT_MAX_BYTES: i64 = 200 * 1024 * 1024;
 
 #[derive(Clone, Default)]
 pub struct SessionProfileStoreOptions {
@@ -307,38 +312,6 @@ impl BackupStore for NoBackups {
 /// TS `WRITE`.
 fn write_options() -> ProfileWriteOptions {
     ProfileWriteOptions::new(Rc::new(NoBackups), "session-profiles").with_default_mode(PROFILE_FILE_MODE)
-}
-
-/// Runs tasks one at a time per key: each key's last task, settled once it is done.
-#[derive(Default)]
-struct KeyedQueue {
-    tails: RefCell<HashMap<String, Promise<()>>>,
-}
-impl KeyedQueue {
-    /// `task` runs to its end once `key`'s earlier ones are done, also when the answer is dropped.
-    async fn run<T: 'static>(self: &Rc<Self>, key: &str, task: impl Future<Output = T> + 'static) -> T {
-        let done = Deferred::new();
-        let tail = done.promise();
-        let previous = self.tails.borrow_mut().insert(key.to_owned(), tail.clone());
-        let result = Rc::new(RefCell::new(None));
-        let (queue, key, own, slot) = (self.clone(), key.to_owned(), tail.clone(), result.clone());
-        rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            let settled = task.await;
-            slot.replace(Some(settled));
-            let mut tails = queue.tails.borrow_mut();
-            if tails.get(&key).is_some_and(|last| last.ptr_eq(&own)) {
-                tails.remove(&key);
-            }
-            drop(tails);
-            done.resolve(());
-        })
-        .detach();
-        tail.await;
-        result.take().expect("a queued task leaves its result")
-    }
 }
 
 /// Undoes what a failed mutation did before its commit.
@@ -504,10 +477,6 @@ async fn dir_has_entries(path: &str) -> bool {
     fs::readdir(path).await.is_ok_and(|names| !names.is_empty())
 }
 
-async fn file_exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|st| st.is_file())
-}
-
 async fn read_manifest(profile_id: &str, layout: &ProfileLayout) -> rt::Result<SessionProfileManifestFile> {
     let unreadable = |detail: &str| rt::Error::from(errors::unreadable(profile_id, detail));
     let text = read_text_if_exists(&layout.manifest).await.map_err(|error| unreadable(error.message()))?;
@@ -527,7 +496,7 @@ fn parse_manifest_text(text: &str) -> rt::Result<SessionProfileManifestFile> {
     parse_session_profile_manifest(&json::parse(text)?)
 }
 
-async fn read_stored(layout: &ProfileLayout, file: SessionProfileManifestFile) -> StoredSessionProfile {
+async fn read_stored(profile_id: &str, layout: &ProfileLayout, file: SessionProfileManifestFile) -> StoredSessionProfile {
     let instructions = fs::stat(&layout.instructions).await;
     let mut cached_plugins = IndexSet::new();
     for record in file.items.iter().filter_map(SessionProfileItemEntry::record) {
@@ -535,13 +504,36 @@ async fn read_stored(layout: &ProfileLayout, file: SessionProfileManifestFile) -
             cached_plugins.insert(record.id.clone());
         }
     }
+    let missing_secrets = read_missing_secrets(profile_id, layout, file.items.iter().filter_map(SessionProfileItemEntry::record)).await;
     StoredSessionProfile {
         dir: layout.dir.clone(),
         manifest: file.manifest,
         items: file.items,
         has_instructions: instructions.is_ok_and(|st| st.is_file() && st.size > 0),
         cached_plugins,
+        missing_secrets,
     }
+}
+
+/// The keys without a stored value of the MCP items among `records`, by item. A secrets file that does not read marks none: a launch reports it.
+async fn read_missing_secrets<'r>(
+    profile_id: &str,
+    layout: &ProfileLayout,
+    records: impl Iterator<Item = &'r SessionProfileItemRecord>,
+) -> IndexMap<String, Vec<String>> {
+    let named = |keys: &Option<Vec<String>>| keys.as_ref().is_some_and(|keys| !keys.is_empty());
+    let servers: Vec<_> = records
+        .filter_map(|record| match &record.body {
+            SessionProfileItemRecordBody::Mcp { mcp } if named(&mcp.env_keys) || named(&mcp.header_keys) => Some((&record.id, mcp)),
+            _ => None,
+        })
+        .collect();
+    if servers.is_empty() {
+        return IndexMap::new();
+    }
+    let Ok(secrets) = read_secrets(profile_id, layout).await else { return IndexMap::new() };
+    let missing = servers.into_iter().map(|(id, mcp)| (id.clone(), missing_secret_keys(mcp, secrets.items.get(id))));
+    missing.filter(|(_, keys)| !keys.is_empty()).collect()
 }
 
 async fn read_secrets(profile_id: &str, layout: &ProfileLayout) -> rt::Result<SessionProfileSecretsFile> {
@@ -583,9 +575,20 @@ async fn read_document(path: &str) -> rt::Result<StoredSessionProfileDocument> {
 
 const COPY_REFUSING_SYMLINKS: CopyTreeOptions = CopyTreeOptions { refuse_symlinks: true };
 
+/// Copies a skill's or plugin's folder, measured before ([`measure_tree`]), to `dest`, which must not exist.
+pub async fn copy_item_tree(src: &str, dest: &str) -> rt::Result<()> {
+    fs::mkdir(dest, MkdirOptions::new().mode(PROFILE_DIR_MODE)).await?;
+    for name in fs::readdir(src).await? {
+        if name != CHECKOUT_ENTRY {
+            copy_entry(&join(&[src, &name]), &join(&[dest, &name]), CopyEntryOptions::new(SymlinkPolicy::Refuse)).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Copies `src` to `dest` when there is something at `src`.
 async fn copy_if_there(src: &str, dest: &str) -> rt::Result<()> {
-    if fs::lstat(src).await.is_ok() {
+    if fs::lexists(src).await {
         copy_tree(src, dest, COPY_REFUSING_SYMLINKS).await?;
     }
     Ok(())
@@ -602,7 +605,7 @@ pub struct SessionProfileStore {
     appdir: String,
     now: Rc<dyn Fn() -> Date>,
     new_id: Rc<dyn Fn() -> String>,
-    queue: Rc<KeyedQueue>,
+    queue: KeyedQueue,
     this: Weak<Self>,
 }
 impl SessionProfileStore {
@@ -613,7 +616,7 @@ impl SessionProfileStore {
             appdir,
             now: now.unwrap_or_else(|| Rc::new(Date::now)),
             new_id: new_id.unwrap_or_else(|| Rc::new(random_uuid)),
-            queue: Rc::default(),
+            queue: KeyedQueue::default(),
             this: this.clone(),
         })
     }
@@ -659,7 +662,7 @@ impl SessionProfileStore {
     pub async fn read(&self, profile_id: &str) -> rt::Result<StoredSessionProfile> {
         let layout = self.layout(profile_id)?;
         let file = read_manifest(profile_id, &layout).await?;
-        Ok(read_stored(&layout, file).await)
+        Ok(read_stored(profile_id, &layout, file).await)
     }
 
     /// One item with its content.
@@ -673,7 +676,7 @@ impl SessionProfileStore {
             }
             Some(SessionProfileItemEntry::Ok { record }) => record,
         };
-        let mut item = StoredSessionProfileItem { record, document: None, files: None, cached: None };
+        let mut item = StoredSessionProfileItem { record, document: None, files: None, cached: None, missing_secrets: Vec::new() };
         let id = &item.record.id;
         match item.record.kind() {
             SessionProfileItemRecordKind::Skill => {
@@ -684,7 +687,10 @@ impl SessionProfileStore {
             }
             SessionProfileItemRecordKind::Command => item.document = Some(read_document(&layout.command_file(id)).await?),
             SessionProfileItemRecordKind::Plugin => item.cached = Some(dir_has_entries(&layout.plugin_cache_dir(id)).await),
-            SessionProfileItemRecordKind::Mcp | SessionProfileItemRecordKind::Hook => {}
+            SessionProfileItemRecordKind::Mcp => {
+                item.missing_secrets = read_missing_secrets(profile_id, &layout, [&item.record].into_iter()).await.shift_remove(id).unwrap_or_default();
+            }
+            SessionProfileItemRecordKind::Hook => {}
         }
         Ok(item)
     }
@@ -746,11 +752,6 @@ impl SessionProfileStore {
     pub async fn deleted_name(&self, profile_id: &str) -> Option<String> {
         let mut file = self.read_deleted().await.ok()?;
         file.profiles.shift_remove(profile_id).map(|entry| entry.name)
-    }
-
-    /// A plugin item's cache slot: where the plugin flow puts its files (spec §4.5). An invalid profile id is 404 `PROFILE_NOT_FOUND`.
-    pub fn plugin_cache_dir(&self, profile_id: &str, item_id: &str) -> rt::Result<String> {
-        Ok(self.layout(profile_id)?.plugin_cache_dir(item_id))
     }
 
     // Profiles
@@ -839,7 +840,7 @@ impl SessionProfileStore {
                 return Err(errors::conflict().into());
             }
             // Its name first (kept for good): a chat of this profile falls back to Global at its next start, maybe after a restart, with a
-            // notice that names the profile (spec §5.6).
+            // notice that names the profile.
             let (store, deleted, name) = (this.clone(), id.clone(), file.manifest.name);
             this.queue.run(DELETED, async move { store.record_deleted(&deleted, name).await }).await?;
             if let Some(precondition) = options.precondition {
@@ -941,7 +942,7 @@ impl SessionProfileStore {
         Ok(profile)
     }
 
-    // Imports, copies, plugins, export (spec §4.5)
+    // Imports, copies, plugins, export
 
     /// Adds `entries` (and the instructions) to the profile in ONE mutation: one revision bump, all or nothing. A name the profile already has
     /// for an overlapping scope follows `options.on_conflict` (`fail` refuses the whole import); every rename, replace or skip is a note. Skill
@@ -1027,6 +1028,8 @@ impl SessionProfileStore {
                 if st.is_directory() {
                     let mut names = fs::readdir(&path).await?;
                     sort(&mut names);
+                    // A profile an older version filled can hold a checkout's.
+                    names.retain(|name| name != CHECKOUT_ENTRY);
                     pending.extend(names.iter().rev().map(|name| (join(&[&path, name]), format!("{rel}/{name}"))));
                 } else if st.is_file() {
                     bytes += st.size;
@@ -1064,8 +1067,8 @@ impl SessionProfileStore {
         for record in file.items.iter().filter_map(SessionProfileItemEntry::record) {
             let id = &record.id;
             let present = match record.kind() {
-                SessionProfileItemRecordKind::Skill => file_exists(&layout.skill_file(id)).await,
-                SessionProfileItemRecordKind::Command => file_exists(&layout.command_file(id)).await,
+                SessionProfileItemRecordKind::Skill => fs::is_file(&layout.skill_file(id)).await,
+                SessionProfileItemRecordKind::Command => fs::is_file(&layout.command_file(id)).await,
                 SessionProfileItemRecordKind::Plugin => dir_has_entries(&layout.plugin_cache_dir(id)).await,
                 SessionProfileItemRecordKind::Mcp | SessionProfileItemRecordKind::Hook => true,
             };
@@ -1141,7 +1144,7 @@ impl SessionProfileStore {
             && existing.items.is_empty()
             && current_instructions == instructions;
         if same {
-            return Ok(EnsuredManagedProfile { profile: read_stored(&layout, existing).await, changed: false });
+            return Ok(EnsuredManagedProfile { profile: read_stored(&id, &layout, existing).await, changed: false });
         }
         let change = async move |_: &Self, state: &mut MutationState| {
             state.file.manifest.name = name;
@@ -1186,8 +1189,7 @@ impl SessionProfileStore {
 
     async fn create_from_export_now(&self, dir: &str, source: SessionProfileManifestFile) -> rt::Result<StoredSessionProfile> {
         let wanted = profile_name(&source.manifest.name)?;
-        let profiles = self.list().await?.profiles;
-        let taken = profiles.iter().any(|profile| profile.manifest.name.to_lowercase() == wanted.to_lowercase());
+        let taken = self.taken_names(None).await?.contains(&wanted.to_lowercase());
         let name = if taken { self.copy_name(&wanted).await? } else { wanted };
         let id = (self.new_id)();
         let now = (self.now)().to_iso_string()?;
@@ -1204,19 +1206,23 @@ impl SessionProfileStore {
         file.manifest.updated_at = now;
         let build = async |tmp: &str| {
             let (from, target) = (profile_layout(dir), profile_layout(tmp));
-            let copy = async |src: String, dest: String| {
-                if fs::lstat(&src).await.is_err() {
+            let copy_file = async |src: String, dest: String| {
+                make_dir(&join(&[&dest, ".."])).await?;
+                copy_if_there(&src, &dest).await
+            };
+            let copy_dir = async |src: String, dest: String| {
+                if !fs::lexists(&src).await {
                     return Ok(());
                 }
                 make_dir(&join(&[&dest, ".."])).await?;
-                copy_tree(&src, &dest, COPY_REFUSING_SYMLINKS).await.map(drop)
+                copy_item_tree(&src, &dest).await
             };
-            copy(from.instructions.clone(), target.instructions.clone()).await?;
+            copy_file(from.instructions.clone(), target.instructions.clone()).await?;
             for SessionProfileItemRecord { id, body, .. } in file.items.iter().filter_map(SessionProfileItemEntry::record) {
                 match body {
-                    SessionProfileItemRecordBody::Skill => copy(from.skill_dir(id), target.skill_dir(id)).await?,
-                    SessionProfileItemRecordBody::Command => copy(from.command_file(id), target.command_file(id)).await?,
-                    SessionProfileItemRecordBody::Plugin { .. } => copy(from.plugin_cache_dir(id), target.plugin_cache_dir(id)).await?,
+                    SessionProfileItemRecordBody::Skill => copy_dir(from.skill_dir(id), target.skill_dir(id)).await?,
+                    SessionProfileItemRecordBody::Command => copy_file(from.command_file(id), target.command_file(id)).await?,
+                    SessionProfileItemRecordBody::Plugin { .. } => copy_dir(from.plugin_cache_dir(id), target.plugin_cache_dir(id)).await?,
                     SessionProfileItemRecordBody::Mcp { .. } | SessionProfileItemRecordBody::Hook { .. } => {}
                 }
             }
@@ -1244,7 +1250,7 @@ impl SessionProfileStore {
                     make_dir(&state.layout.skills_dir).await?;
                     let skill_dir = state.layout.skill_dir(id);
                     state.rollback.push(Undo::Remove(skill_dir.clone()));
-                    copy_tree(&dir, &skill_dir, COPY_REFUSING_SYMLINKS).await?;
+                    copy_item_tree(&dir, &skill_dir).await?;
                     normalize_profile_modes(&skill_dir).await?;
                 }
                 self.apply_draft(state, id, None, draft(enabled, ItemDraftContent::Document { skill: true, name, frontmatter, body })).await
@@ -1252,15 +1258,15 @@ impl SessionProfileStore {
             SessionProfileImportEntry::Command { enabled, frontmatter, body, .. } => {
                 self.apply_draft(state, id, None, draft(enabled, ItemDraftContent::Document { skill: false, name, frontmatter, body })).await
             }
-            SessionProfileImportEntry::Mcp { enabled, server, .. } => {
+            SessionProfileImportEntry::Mcp { enabled, server, run_in_box, .. } => {
                 let secrets = |values: Option<IndexMap<String, String>>| {
                     values.map(|values| values.into_iter().map(|(key, value)| SecretEntryDraft::Value { key, value }).collect())
                 };
                 let PortableMcpServer { name: _, transport, command, args, cwd, env, url, headers, advanced } = server;
                 let mcp = if transport == McpTransport::Stdio {
-                    McpServerDraft { name, transport, command, args, cwd, env: secrets(env), advanced, ..McpServerDraft::default() }
+                    McpServerDraft { name, transport, command, args, cwd, env: secrets(env), advanced, run_in_box, ..McpServerDraft::default() }
                 } else {
-                    McpServerDraft { name, transport, url, headers: secrets(headers), advanced, ..McpServerDraft::default() }
+                    McpServerDraft { name, transport, url, headers: secrets(headers), advanced, run_in_box, ..McpServerDraft::default() }
                 };
                 self.apply_draft(state, id, None, draft(enabled, ItemDraftContent::Mcp(mcp))).await
             }
@@ -1274,7 +1280,7 @@ impl SessionProfileStore {
                 // `apply_draft` made the empty cache slot (and its rollback); the plugin's files take its place.
                 let cache_dir = state.layout.plugin_cache_dir(id);
                 fs::rm(&cache_dir, RmOptions::RECURSIVE_FORCE).await?;
-                copy_tree(&dir, &cache_dir, COPY_REFUSING_SYMLINKS).await?;
+                copy_item_tree(&dir, &cache_dir).await?;
                 normalize_profile_modes(&cache_dir).await?;
                 if let (SessionProfileItemRecordBody::Plugin { plugin }, Some(source)) = (&mut record.body, source) {
                     plugin.source = Some(json::to_value(&source));
@@ -1335,7 +1341,7 @@ impl SessionProfileStore {
     /// before the commit is restored when it fails ([`MutationState::keep_for_rollback`]; new files and dirs are removed by their own rollback
     /// entries). A managed profile (`manifest.managed`) is only changed by [`ensure_managed`](Self::ensure_managed) (`managed`); to anyone else it
     /// is not there.
-    async fn mutate<T: 'static>(
+    async fn mutate<T: Clone + 'static>(
         &self,
         profile_id: &str,
         revision: &str,
@@ -1374,7 +1380,7 @@ impl SessionProfileStore {
             for removed in std::mem::take(&mut state.after_commit) {
                 let _ = state.clean_up(removed).await;
             }
-            Ok((read_stored(&state.layout, state.file).await, result))
+            Ok((read_stored(&state.profile_id, &state.layout, state.file).await, result))
         };
         self.queue.run(profile_id, mutation).await
     }
@@ -1397,23 +1403,25 @@ impl SessionProfileStore {
         Ok(result)
     }
 
-    async fn assert_name_free(&self, name: &str, except_id: Option<&str>) -> rt::Result<()> {
+    /// The lower-case names of the user's profiles; a managed profile's name is free to the user.
+    async fn taken_names(&self, except_id: Option<&str>) -> rt::Result<HashSet<String>> {
         let profiles = self.list().await?.profiles;
-        let lower = name.to_lowercase();
-        let taken = profiles.iter().map(|profile| &profile.manifest).any(|manifest| {
-            !is_managed(manifest) && Some(manifest.id.as_str()) != except_id && manifest.name.to_lowercase() == lower
-        });
+        let manifests = profiles.iter().map(|profile| &profile.manifest);
+        let users = manifests.filter(|manifest| !is_managed(manifest) && Some(manifest.id.as_str()) != except_id);
+        Ok(users.map(|manifest| manifest.name.to_lowercase()).collect())
+    }
+
+    async fn assert_name_free(&self, name: &str, except_id: Option<&str>) -> rt::Result<()> {
+        let taken = self.taken_names(except_id).await?.contains(&name.to_lowercase());
         if taken { Err(errors::name_taken(name).into()) } else { Ok(()) }
     }
 
     async fn copy_name(&self, name: &str) -> rt::Result<String> {
-        let profiles = self.list().await?.profiles;
-        let taken: HashSet<String> =
-            profiles.iter().filter(|profile| !is_managed(&profile.manifest)).map(|profile| profile.manifest.name.to_lowercase()).collect();
+        let taken = self.taken_names(None).await?;
         let mut n = 1;
         loop {
             let suffix = if n == 1 { " copy".to_owned() } else { format!(" copy {n}") };
-            let candidate = format!("{}{suffix}", str16::slice(name, 0, (SESSION_PROFILE_NAME_MAX - suffix.len()) as i64));
+            let candidate = format!("{}{suffix}", str16::head(name, SESSION_PROFILE_NAME_MAX - suffix.len()));
             if !taken.contains(&candidate.to_lowercase()) {
                 return Ok(candidate);
             }
@@ -1790,37 +1798,24 @@ fn merge_settings(record: SessionProfileSettingsRecord, draft: Option<SessionPro
         next.claude_workflow_tool = Some(keep.into());
     }
     if let Some(ids) = draft.knowledge_collections {
-        next.knowledge_collections = Some(knowledge_collection_ids(ids)?);
+        next.knowledge_collections = Some(knowledge_ids(ids, "knowledgeCollections", SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, "collection")?);
     }
     if let Some(ids) = draft.knowledge_graphs {
-        next.knowledge_graphs = Some(knowledge_graph_ids(ids)?);
+        next.knowledge_graphs = Some(knowledge_ids(ids, "knowledgeGraphs", SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX, "graph")?);
     }
     Ok(next)
 }
 
-/// Knowledge Graph: the graph ids a profile selects whole, checked and deduplicated like [`knowledge_collection_ids`].
-fn knowledge_graph_ids(ids: Vec<String>) -> rt::Result<Value> {
+/// Knowledge Graph: the collection or graph ids of a profile (`settings.<field>`), checked and deduplicated (order kept). Ids are never checked
+/// against the collections that exist: a collection deleted later stays listed and is ignored (`resolve_session_profile_settings`), and an export
+/// carries ids from its server.
+fn knowledge_ids(ids: Vec<String>, field: &str, max: usize, noun: &str) -> rt::Result<Value> {
     let unique: IndexSet<String> = ids.into_iter().collect();
-    if unique.len() > SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX {
-        let message = format!("settings.knowledgeGraphs names more than {SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX} graphs.");
-        return Err(errors::invalid(message).into());
+    if unique.len() > max {
+        return Err(errors::invalid(format!("settings.{field} names more than {max} {noun}s.")).into());
     }
     if !unique.iter().all(|id| SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)) {
-        return Err(errors::invalid("settings.knowledgeGraphs holds a value that is not a graph id.").into());
-    }
-    Ok(unique.into_iter().collect())
-}
-
-/// Knowledge Graph: a profile's ticked collection ids, checked and deduplicated (order kept). Ids are never checked against the collections that
-/// exist: a collection deleted later stays listed and is ignored (`resolve_session_profile_settings`), and an export carries ids from its server.
-fn knowledge_collection_ids(ids: Vec<String>) -> rt::Result<Value> {
-    let unique: IndexSet<String> = ids.into_iter().collect();
-    if unique.len() > SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX {
-        let message = format!("settings.knowledgeCollections names more than {SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX} collections.");
-        return Err(errors::invalid(message).into());
-    }
-    if !unique.iter().all(|id| SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)) {
-        return Err(errors::invalid("settings.knowledgeCollections holds a value that is not a collection id.").into());
+        return Err(errors::invalid(format!("settings.{field} holds a value that is not a {noun} id.")).into());
     }
     Ok(unique.into_iter().collect())
 }
@@ -1855,25 +1850,6 @@ fn validate_mcp_draft(draft: &McpServerDraft) -> rt::Result<()> {
     Ok(())
 }
 
-/// A name every JS object has: TS's `key in values` finds it in an empty one, so a secret of that name is refused.
-fn is_inherited_key(key: &str) -> bool {
-    matches!(
-        key,
-        "constructor"
-            | "__defineGetter__"
-            | "__defineSetter__"
-            | "hasOwnProperty"
-            | "__lookupGetter__"
-            | "__lookupSetter__"
-            | "isPrototypeOf"
-            | "propertyIsEnumerable"
-            | "toString"
-            | "valueOf"
-            | "__proto__"
-            | "toLocaleString"
-    )
-}
-
 /// The keys (in order) and values a secret draft leaves (`None`: no key); `keep` needs a stored value. Never quotes a value.
 fn apply_secret_drafts(
     drafts: Option<Vec<SecretEntryDraft>>,
@@ -1886,7 +1862,7 @@ fn apply_secret_drafts(
         if key.is_empty() || has_control_chars(&key) || str16::len(&key) > 256 {
             return Err(errors::invalid_item(format!("{field} has an invalid key.")).into());
         }
-        if values.contains_key(&key) || is_inherited_key(&key) {
+        if values.contains_key(&key) {
             return Err(errors::invalid_item(format!("{field} names the key \"{key}\" twice.")).into());
         }
         let value = match entry {

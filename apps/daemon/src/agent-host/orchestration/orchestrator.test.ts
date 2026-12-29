@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it, mock, type TestContext } from "node:test";
@@ -25,6 +26,7 @@ import {
   type ThreadItem
 } from "@orquester/api/agent-chat";
 
+import type BetterSqlite3 from "better-sqlite3";
 import type { SendTurnInput } from "../adapter.ts";
 import { createLivenessRegistry } from "./liveness.ts";
 import { createIngestion } from "../ingestion/index.ts";
@@ -32,54 +34,29 @@ import { runtimeEvent } from "../ingestion/test-harness.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import { applyEventsChunked } from "./fold-ops.ts";
+import { createThreadStore } from "../store/index.ts";
 import { createThreadIndex, createUnavailableThreadIndex, type ThreadIndex } from "../index/index.ts";
-import { createTestHost, createScriptedAdapter, createRecordingLogger, type TestHost } from "./testing/index.ts";
+import {
+  activities,
+  callsOf,
+  completeTurn,
+  createMemoryLaunchConfigStore,
+  createRecordingLogger,
+  createScriptedAdapter,
+  createTestHost,
+  gateStart,
+  openApproval,
+  pushActivity,
+  sessionSet,
+  until,
+  type TestHost
+} from "./testing/index.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `cmd-${(commandSeq += 1)}`;
 
-function activityEvents(host: TestHost, threadId = "thread-1"): ThreadActivityItem[] {
-  return (host.store.logs.get(threadId) ?? [])
-    .filter((event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-      event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
-
 function typesOf(host: TestHost, threadId = "thread-1"): string[] {
   return (host.store.logs.get(threadId) ?? []).map((event) => event.type);
-}
-
-/** Push an approval request into the thread the way ingestion would. */
-async function openApproval(
-  host: TestHost,
-  requestId: string,
-  threadId = "thread-1"
-): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `ingest-${requestId}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id: `approval:${requestId}`,
-          tone: "approval",
-          activityKind: "approval.requested",
-          summary: "Run a command?",
-          payload: { requestId, requestKind: "command" },
-          turnId: null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso()
-        }
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
 }
 
 async function openQuestion(
@@ -88,35 +65,19 @@ async function openQuestion(
   options: { dismissible: boolean; turnId?: string | null },
   threadId = "thread-1"
 ): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `ingest-q-${requestId}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id: `question:${requestId}`,
-          tone: "approval",
-          activityKind: "user-input.requested",
-          summary: "Which branch?",
-          payload: {
-            requestId,
-            questions: [{ id: "Which branch?", header: "Branch", question: "Which branch?", options: [] }],
-            ...(options.dismissible ? { responseMode: "message" } : {}),
-            dismissible: options.dismissible
-          },
-          turnId: options.turnId ?? null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso()
-        }
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
+  await pushActivity(host, threadId, {
+    id: `question:${requestId}`,
+    tone: "approval",
+    activityKind: "user-input.requested",
+    summary: "Which branch?",
+    payload: {
+      requestId,
+      questions: [{ id: "Which branch?", header: "Branch", question: "Which branch?", options: [] }],
+      ...(options.dismissible ? { responseMode: "message" } : {}),
+      dismissible: options.dismissible
+    },
+    turnId: options.turnId ?? null
+  });
 }
 
 describe("orchestrator — commands", () => {
@@ -138,7 +99,7 @@ describe("orchestrator — commands", () => {
     await host.stop();
   });
 
-  it("never rewrites the turn text of a slash invocation (§4.6.9)", async () => {
+  it("never rewrites the turn text of a slash invocation", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", {
@@ -198,7 +159,7 @@ describe("orchestrator — commands", () => {
 
   it("a steer records its own interaction mode on its message: a default turn steered into plan plans", async () => {
     const host = createTestHost();
-    // A real adapter answers a steer with the turn it steers (§4.1); the scripted one mints a new id.
+    // A real adapter answers a steer with the turn it steers; the scripted one mints a new id.
     const send = host.adapter.sendTurn.bind(host.adapter);
     let steered: string | undefined;
     host.adapter.sendTurn = async (input) => {
@@ -255,7 +216,7 @@ describe("orchestrator — commands", () => {
       requestId: "q-async"
     });
     await host.settle();
-    const dismissal = activityEvents(host).find((row) => row.id === "async-dismiss:q-async");
+    const dismissal = activities(host).find((row) => row.id === "async-dismiss:q-async");
     assert.ok(dismissal, "the deterministic dismissal row is appended");
     assert.equal(dismissal?.tone, "info");
     assert.equal(dismissal?.activityKind, "user-input.resolved");
@@ -288,7 +249,7 @@ describe("orchestrator — commands", () => {
   });
 });
 
-describe("orchestrator — receipts (§6.2)", () => {
+describe("orchestrator — receipts", () => {
   it("replays the recorded sequence for a repeated commandId", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -357,7 +318,7 @@ describe("orchestrator — approvals", () => {
     });
     await host.settle();
     assert.ok(receipt.seq > 0);
-    const failures = activityEvents(host).filter((row) => row.activityKind === "provider.approval.respond.failed");
+    const failures = activities(host).filter((row) => row.activityKind === "provider.approval.respond.failed");
     assert.equal(failures.length, 1);
     assert.equal(failures[0]?.tone, "error");
     await host.stop();
@@ -372,7 +333,7 @@ describe("orchestrator — approvals", () => {
     });
     await host.settle();
     assert.ok(result.seq > 0);
-    const failures = activityEvents(host).filter(
+    const failures = activities(host).filter(
       (row) => row.activityKind === "provider.approval.respond.failed"
     );
     assert.equal(failures.length, 1);
@@ -418,7 +379,7 @@ async function adapterResolution(
 
 /** The persisted resolutions of one request in log order. */
 function closingRows(host: TestHost, requestId: string): ThreadActivityItem[] {
-  return activityEvents(host)
+  return activities(host)
     .filter(
       (row) =>
         (row.activityKind === "approval.resolved" || row.activityKind === "user-input.resolved") &&
@@ -525,30 +486,13 @@ describe("orchestrator — a request the host closed itself keeps one closing ro
     await host.settle();
 
     host.clock.advance(1_000);
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ingest-req-3-again",
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "approval:req-3:again",
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId: "req-3", requestKind: "command" },
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await pushActivity(host, threadId, {
+      id: "approval:req-3:again",
+      tone: "approval",
+      activityKind: "approval.requested",
+      summary: "Run a command?",
+      payload: { requestId: "req-3", requestKind: "command" }
+    });
     await host.settle();
     assert.equal(host.orchestrator.summary(threadId)?.hasPendingApprovals, true, "the new request is open");
     host.clock.advance(1_000);
@@ -603,25 +547,21 @@ function consumed(host: TestHost, threadId: string) {
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
-  /** Every emitted event handled — without `settle()`, so an effect may wait on it. */
-  const caughtUp = async (): Promise<void> => {
+  const handledAll = async (): Promise<void> => {
     for (let turn = 0; turn < 10_000 && handled.length < emitted; turn += 1) {
       await new Promise((resolve) => setImmediate(resolve));
     }
     assert.equal(handled.length, emitted, "the host handled every event emitted");
-  };
-  const handledAll = async (): Promise<void> => {
-    await caughtUp();
     await host.settle();
   };
-  return { emit, caughtUp, handledAll, loop };
+  return { emit, handledAll, loop };
 }
 
-describe("orchestrator — a card waiting on the user is never a stall (§3.1)", () => {
+describe("orchestrator — a card waiting on the user is never a stall", () => {
   beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
   afterEach(() => mock.timers.reset());
   const cancelRows = (host: TestHost): ThreadActivityItem[] =>
-    activityEvents(host).filter((row) => row.activityKind === "runtime.error");
+    activities(host).filter((row) => row.activityKind === "runtime.error");
 
   it("a question an earlier turn raised keeps a turn the provider started from being cancelled; closed, a quiet turn is", async () => {
     const host = createTestHost();
@@ -669,7 +609,7 @@ describe("orchestrator — a card waiting on the user is never a stall (§3.1)",
     assert.equal(host.orchestrator.summary(threadId)?.hasPendingUserInput, false);
     await advance(10 * 60_000);
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "interruptTurn").map((call) => call.detail),
+      callsOf(host, "interruptTurn"),
       ["turn-wake"]
     );
     assert.equal(cancelRows(host).length, 1);
@@ -679,7 +619,7 @@ describe("orchestrator — a card waiting on the user is never a stall (§3.1)",
   });
 });
 
-describe("orchestrator — a quiet shell is live until its work ends, never swept by a turn (§3.1)", () => {
+describe("orchestrator — a quiet shell is live until its work ends, never swept by a turn", () => {
   const liveness = (host: TestHost, threadId: string) =>
     host.orchestrator.summary(threadId)?.backgroundLiveness ?? null;
   const shell = { payload: { taskId: "sh-1", taskType: "shell", description: "npm run dev" } };
@@ -700,8 +640,8 @@ describe("orchestrator — a quiet shell is live until its work ends, never swep
     await handledAll();
     assert.equal(liveness(host, threadId), "monitoring", "a wake's end sweeps nothing");
 
-    // The user's own turn, with the shell silent through it (the 2026-10-23
-    // incident's test suite, its output in a file).
+    // The user's own turn, with the shell silent through it (a test suite, its
+    // output in a file).
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "status?" });
     await host.settle();
     const first = host.adapter.turnIds[0]!;
@@ -724,10 +664,11 @@ describe("orchestrator — a quiet shell is live until its work ends, never swep
   });
 });
 
-describe("orchestrator — interrupt (§4.1, §6.2)", () => {
+describe("orchestrator — interrupt", () => {
   it("ends the thread's session-tool calls before the adapter is interrupted", async () => {
     const order: string[] = [];
     const host = createTestHost({ onTurnInterrupt: (threadId) => order.push(`tools:${threadId}`) });
+    host.adapter.interruptTurn = async () => void order.push("interrupt");
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
@@ -736,9 +677,7 @@ describe("orchestrator — interrupt (§4.1, §6.2)", () => {
       turnId: host.adapter.turnIds[0]
     });
     await host.settle();
-    const interrupt = host.adapter.calls.findIndex((call) => call.kind === "interruptTurn");
-    assert.ok(interrupt >= 0);
-    assert.deepEqual(order, [`tools:${threadId}`]);
+    assert.deepEqual(order, [`tools:${threadId}`, "interrupt"]);
     await host.stop();
   });
 
@@ -751,14 +690,14 @@ describe("orchestrator — interrupt (§4.1, §6.2)", () => {
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd(), turnId: host.adapter.turnIds[0], cause });
     await host.settle();
     assert.ok(host.adapter.calls.some((call) => call.kind === "interruptTurn"), "it still interrupts");
-    const marks = activityEvents(host, threadId).filter((row) => row.activityKind === "session.stop-cascaded");
+    const marks = activities(host, threadId).filter((row) => row.activityKind === "session.stop-cascaded");
     assert.equal(marks.length, 1);
     assert.equal(marks[0]!.summary, "Stopped because “Plan the release” was interrupted");
     assert.deepEqual(marks[0]!.payload, cause);
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd(), cause: { kind: "parent-stopped", action: "nuked" } });
     await host.settle();
-    assert.equal(activityEvents(host, threadId).filter((row) => row.activityKind === "session.stop-cascaded").length, 1, "no cause, no mark");
+    assert.equal(activities(host, threadId).filter((row) => row.activityKind === "session.stop-cascaded").length, 1, "no cause, no mark");
     await host.stop();
   });
 
@@ -786,7 +725,7 @@ describe("orchestrator — interrupt (§4.1, §6.2)", () => {
     const cancelCall = host.adapter.calls[cancelIndex];
     assert.deepEqual(cancelCall?.detail, { requestId: "req-1", decision: "cancel" });
     // …and the resolutions are on the wire as resolved rows.
-    const resolved = activityEvents(host).filter((row) =>
+    const resolved = activities(host).filter((row) =>
       row.activityKind === "approval.resolved" || row.activityKind === "user-input.resolved"
     );
     assert.equal(resolved.length, 2);
@@ -798,11 +737,7 @@ describe("orchestrator — interrupt (§4.1, §6.2)", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "settled-before-stop", "thread.session-set", {
-        session: { status: "ready", activeTurnId: null }
-      })
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
     assert.equal(host.orchestrator.summary(threadId)?.latestTurn?.state, "completed");
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
     await host.settle();
@@ -844,7 +779,7 @@ describe("orchestrator — interrupt (§4.1, §6.2)", () => {
     const result = await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
     await host.settle();
     assert.ok(result.seq > 0, "the command still answers with a sequence");
-    const failures = activityEvents(host).filter(
+    const failures = activities(host).filter(
       (row) => row.activityKind === "provider.turn.interrupt.failed"
     );
     assert.equal(failures.length, 1);
@@ -858,12 +793,12 @@ describe("orchestrator — interrupt (§4.1, §6.2)", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd(), cascade: false });
     await host.settle();
-    assert.ok(!activityEvents(host).some((row) => row.activityKind === "provider.turn.interrupt.failed"));
+    assert.ok(!activities(host).some((row) => row.activityKind === "provider.turn.interrupt.failed"));
     await host.stop();
   });
 });
 
-describe("orchestrator — compaction (§3.4)", () => {
+describe("orchestrator — compaction", () => {
   it("refuses compaction while a turn is running", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -888,18 +823,7 @@ describe("orchestrator — compaction (§3.4)", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
     await host.settle();
     // Settle the turn so /compact is allowed.
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "settle",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
 
     // Hold the compaction open so the next /turn genuinely lands during it.
     let releaseCompact: () => void = () => undefined;
@@ -940,18 +864,7 @@ describe("orchestrator — compaction (§3.4)", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "settle",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
 
     let releaseCompact: () => void = () => undefined;
     const compactGate = new Promise<void>((resolve) => {
@@ -969,10 +882,108 @@ describe("orchestrator — compaction (§3.4)", () => {
     releaseCompact();
     await host.settle();
 
-    const rows = activityEvents(host);
+    const rows = activities(host);
     const failures = rows.filter((row) => row.activityKind === "provider.turn.start.failed");
     assert.equal(failures.length, 2, "both compaction and queued message have a visible failure");
     assert.equal(host.adapter.lastTurn?.input, "first", "the queued input was never sent");
+    await host.stop();
+  });
+
+  for (const stop of ["interrupt", "session/stop"] as const) {
+    it(`${stop} during a compaction reaches the provider at once and cancels the queued message`, async () => {
+      const host = createTestHost();
+      const threadId = await host.createThread();
+      await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
+      await host.settle();
+      await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
+      // The compaction ends only when the provider is stopped, as an error.
+      let asked: () => void = () => undefined;
+      const compacting = new Promise<void>((resolve) => (asked = resolve));
+      let end: (error: Error) => void = () => undefined;
+      host.adapter.compact = () => {
+        asked();
+        return new Promise<void>((_, reject) => (end = reject));
+      };
+      const reached = stop === "interrupt" ? "interruptTurn" : "stopSession";
+      const original = host.adapter[reached].bind(host.adapter);
+      host.adapter[reached] = async (id: string) => {
+        await original(id);
+        end(new Error("aborted"));
+      };
+
+      await host.orchestrator.command(threadId, "compact", { commandId: cmd() });
+      await compacting;
+      await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "before the stop" });
+      await host.orchestrator.command(threadId, stop, { commandId: cmd() });
+      await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "after the stop" });
+      await host.settle();
+
+      const failures = activities(host).filter((row) => row.activityKind === "provider.turn.start.failed");
+      assert.deepEqual(
+        failures.map((row) => (row.payload as { detail?: unknown }).detail),
+        ["Context compaction was interrupted. Send this message again to continue."]
+      );
+      const sends = host.adapter.calls.filter((call) => call.kind === "sendTurn");
+      assert.deepEqual(
+        sends.map((call) => (call.detail as { input: string }).input),
+        ["first", "after the stop"]
+      );
+      await host.stop();
+    });
+  }
+
+  it("a stop that comes before the compaction's turn has opened interrupts that turn", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
+    await host.settle();
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
+    let asked: () => void = () => undefined;
+    const compacting = new Promise<void>((resolve) => (asked = resolve));
+    let open: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    // Answers as its turn begins, the way a slash command does.
+    host.adapter.compact = async (id: string) => {
+      asked();
+      await opened;
+      await host.adapter.sendTurn({ threadId: id, input: "/compact", attachments: [], interactionMode: "default" });
+    };
+    const interruptTurn = host.adapter.interruptTurn.bind(host.adapter);
+    host.adapter.interruptTurn = async (id: string, turnId?: string) => {
+      await interruptTurn(id, turnId);
+      open();
+    };
+
+    await host.orchestrator.command(threadId, "compact", { commandId: cmd() });
+    await compacting;
+    await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
+    await host.settle();
+
+    assert.deepEqual(
+      callsOf(host, "interruptTurn"),
+      [null, "turn-2"]
+    );
+    await host.stop();
+  });
+
+  it("a stop that comes before the provider was asked to compact leaves it unasked", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
+    await host.settle();
+    await host.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
+    await host.settle();
+    const gate = gateStart(host);
+
+    await host.orchestrator.command(threadId, "compact", { commandId: cmd() });
+    await until(gate.reached);
+    await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
+    gate.release();
+    await host.settle();
+
+    assert.equal(host.adapter.calls.some((call) => call.kind === "compact"), false);
+    assert.equal(host.adapter.calls.filter((call) => call.kind === "interruptTurn").length, 1);
+    assert.equal((await snapshotRead(host, threadId)).head.session.status, "ready", "not left starting");
     await host.stop();
   });
 
@@ -981,18 +992,7 @@ describe("orchestrator — compaction (§3.4)", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "hello" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "settle",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: " /Compact " });
     await host.settle();
 
@@ -1020,16 +1020,13 @@ describe("orchestrator — compaction (§3.4)", () => {
   });
 });
 
-describe("orchestrator — session restart policy (§3.4)", () => {
+describe("orchestrator — session restart policy", () => {
   it("a runtime-mode change at an idle point restarts the session carrying the cursor", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "turn-end", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
 
     await host.orchestrator.command(threadId, "mode", {
       commandId: cmd(),
@@ -1058,10 +1055,7 @@ describe("orchestrator — session restart policy (§3.4)", () => {
     );
     assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 1, "the running turn lives on");
 
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "turn-end", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "next" });
     await host.settle();
     assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 2, "the next idle send applies it");
@@ -1076,19 +1070,7 @@ describe("orchestrator — session restart policy (§3.4)", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
     // The provider finished: ingestion settles the session (`thread.session-set`, as identity.test does).
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: `turn-end-${threadId}`,
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     assert.equal(host.orchestrator.threadContext(threadId)?.session?.activeTurnId ?? null, null, "idle");
     stale = true;
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "continue" });
@@ -1114,10 +1096,7 @@ describe("orchestrator — session restart policy (§3.4)", () => {
     await host.settle();
     assert.equal(starts(), 1, "a running turn is left alone");
 
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "turn-end", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "next" });
     await host.settle();
     assert.equal(starts(), 2);
@@ -1141,10 +1120,7 @@ describe("orchestrator — session restart policy (§3.4)", () => {
       payload: { taskId: "t1", taskType: "subagent" }
     } as unknown as RuntimeEvent);
     await new Promise((resolve) => setImmediate(resolve));
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, `turn-end-${threadId}`, "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     assert.equal(host.orchestrator.threadContext(threadId)?.session?.activeTurnId ?? null, null, "the turn is over");
     assert.deepEqual(host.orchestrator.backgroundWorkThreadIds(), [threadId], "its subagent still runs");
 
@@ -1160,10 +1136,7 @@ describe("orchestrator — session restart policy (§3.4)", () => {
       payload: { taskId: "t1", taskType: "subagent", status: "completed" }
     } as unknown as RuntimeEvent);
     await new Promise((resolve) => setImmediate(resolve));
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, `turn-end-2-${threadId}`, "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "now" });
     await host.settle();
     assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 2, "restarted once nothing runs");
@@ -1186,10 +1159,7 @@ describe("orchestrator — session restart policy (§3.4)", () => {
     await host.settle();
     assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 1, "a steer never restarts the session");
 
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, `turn-end-${threadId}`, "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "resume them" });
     await host.settle();
     const kinds = host.adapter.calls.map((call) => call.kind);
@@ -1247,7 +1217,7 @@ describe("orchestrator — session restart policy (§3.4)", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
     assert.equal(opencode.calls.filter((call) => call.kind === "startSession").length, 0);
-    const rows = activityEvents(host);
+    const rows = activities(host);
     const failure = rows.find((row) => row.activityKind === "provider.turn.start.failed");
     assert.ok(failure);
     await host.stop();
@@ -1274,8 +1244,34 @@ function sinkEvent<TType extends AppendableDomainEvent["type"]>(
   } as AppendableDomainEvent;
 }
 
+/** One row of a subagent (`agentId`), or its anchor in the main timeline (none). */
+function agentRow(
+  host: TestHost,
+  threadId: string,
+  id: string,
+  turnId: string | null,
+  activityKind: string,
+  payload: Record<string, unknown>,
+  agentId?: string
+): AppendableDomainEvent {
+  return sinkEvent(host, threadId, `ingest-${id}`, "thread.activity-appended", {
+    activity: {
+      kind: "activity",
+      id,
+      tone: "tool",
+      activityKind,
+      summary: activityKind,
+      payload,
+      turnId,
+      createdAt: host.clock.nowIso(),
+      updatedAt: host.clock.nowIso(),
+      ...(agentId !== undefined ? { agentId } : {})
+    }
+  });
+}
+
 /**
- * One turn, seeded the way a real thread gets it (§5.1): the user's message
+ * One turn, seeded the way a real thread gets it: the user's message
  * and the `/turn` command's pending row, the provider's id adopted by a
  * `running` session, the turn settled by `ready` — each through the sink, in
  * that order. `settle: false` leaves it running; `checkpointTurnCount` adds
@@ -1330,12 +1326,6 @@ async function seedTurn(
   }
 }
 
-function rollbackDetails(host: TestHost): unknown[] {
-  return host.adapter.calls
-    .filter((call) => call.kind === "rollbackThread")
-    .map((call) => call.detail);
-}
-
 /** The `turnCount` of every `thread.reverted` in the log, in order. */
 function revertedTargets(host: TestHost, threadId = "thread-1"): number[] {
   return (host.store.logs.get(threadId) ?? []).flatMap((event) =>
@@ -1357,18 +1347,6 @@ async function headTurnCount(host: TestHost, threadId = "thread-1"): Promise<num
   return read.kind === "snapshot" ? read.thread.head.turnCount : null;
 }
 
-/**
- * Yield to the event loop until `done()` holds: `consume` runs on the
- * adapter's stream, so there is no receipt to wait on. Bounded, and never a
- * timed sleep (§9).
- */
-async function until(done: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100 && !done(); attempt += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  assert.ok(done(), "the runtime event was never consumed");
-}
-
 function turnBoundary(
   host: TestHost,
   type: "turn.started" | "turn.completed",
@@ -1385,7 +1363,7 @@ function turnBoundary(
   } as unknown as RuntimeEvent;
 }
 
-describe("orchestrator — revert (§5.5)", () => {
+describe("orchestrator — revert", () => {
   it("resumes a stopped conversation from its binding before the first rewind after a restart", async () => {
     const first = createTestHost({ adapters: { codex: createScriptedAdapter({ id: "codex" }) } });
     const threadId = await first.createThread();
@@ -1483,7 +1461,7 @@ describe("orchestrator — revert (§5.5)", () => {
         error.code === "COMMAND_REJECTED"
     );
     await host.settle();
-    assert.deepEqual(rollbackDetails(host), []);
+    assert.deepEqual(callsOf(host, "rollbackThread"), []);
     assert.deepEqual(host.checkpoints.pruned, []);
     assert.deepEqual(revertedTargets(host), []);
     await host.stop();
@@ -1502,7 +1480,7 @@ describe("orchestrator — revert (§5.5)", () => {
         isAgentChatCommandError(error) && error.code === "COMMAND_REJECTED"
     );
     await host.settle();
-    assert.deepEqual(rollbackDetails(host), []);
+    assert.deepEqual(callsOf(host, "rollbackThread"), []);
     await host.stop();
   });
 
@@ -1516,7 +1494,7 @@ describe("orchestrator — revert (§5.5)", () => {
 
     assert.equal(grok.calls.filter((call) => call.kind === "rollbackThread").length, 0);
     assert.equal(host.checkpoints.pruned.length, 0, "nothing on disk was touched");
-    const failure = activityEvents(host).find(
+    const failure = activities(host).find(
       (row) => row.activityKind === "checkpoint.revert.failed"
     );
     assert.ok(failure);
@@ -1536,7 +1514,7 @@ describe("orchestrator — revert (§5.5)", () => {
     await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 1 });
     await host.settle();
 
-    assert.deepEqual(rollbackDetails(host), [
+    assert.deepEqual(callsOf(host, "rollbackThread"), [
       {
         numTurns: 2,
         target: {
@@ -1551,7 +1529,7 @@ describe("orchestrator — revert (§5.5)", () => {
     ]);
     assert.deepEqual(revertedTargets(host), [1]);
     assert.equal(
-      activityEvents(host).filter((row) => row.activityKind === "checkpoint.revert.failed")
+      activities(host).filter((row) => row.activityKind === "checkpoint.revert.failed")
         .length,
       0
     );
@@ -1572,7 +1550,7 @@ describe("orchestrator — revert (§5.5)", () => {
     await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 3 });
     await host.settle();
 
-    assert.deepEqual(rollbackDetails(host), [
+    assert.deepEqual(callsOf(host, "rollbackThread"), [
       {
         numTurns: 1,
         target: {
@@ -1590,6 +1568,27 @@ describe("orchestrator — revert (§5.5)", () => {
     await host.stop();
   });
 
+  it("a rewind whose refs cannot be deleted still cuts the timeline, and says so", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await seedTurn(host, "p-1", { checkpointTurnCount: 1 });
+    await seedTurn(host, "p-2", { checkpointTurnCount: 2 });
+    host.checkpoints.pruneAbove = async () => {
+      throw new Error("the box cannot be reached");
+    };
+
+    await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 1 });
+    await host.settle();
+
+    assert.equal(callsOf(host, "rollbackThread").length, 1);
+    assert.deepEqual(revertedTargets(host), [1]);
+    assert.deepEqual(
+      activities(host).map((row) => [row.activityKind, (row.payload as { detail?: string }).detail]),
+      [["runtime.warning", "the box cannot be reached"]]
+    );
+    await host.stop();
+  });
+
   it("a target equal to the started turns rolls nothing back and still records the revert", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -1599,7 +1598,7 @@ describe("orchestrator — revert (§5.5)", () => {
     await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 2 });
     await host.settle();
 
-    assert.deepEqual(rollbackDetails(host), [], "nothing to cut, so the provider is not asked");
+    assert.deepEqual(callsOf(host, "rollbackThread"), [], "nothing to cut, so the provider is not asked");
     assert.deepEqual(host.checkpoints.pruned, [
       { threadId, targetTurnCount: 2, droppedTurnCounts: [] }
     ]);
@@ -1674,20 +1673,9 @@ describe("orchestrator — revert (§5.5)", () => {
   });
 });
 
-describe("orchestrator — error state and session stop (§6.2)", () => {
-  const errorSession = (host: ReturnType<typeof createTestHost>, threadId: string) =>
-    host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "err",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "error", activeTurnId: null, lastError: "boom" } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+describe("orchestrator — error state and session stop", () => {
+  const errorSession = (host: TestHost, threadId: string) =>
+    sessionSet(host, { status: "error", activeTurnId: null, lastError: "boom" }, threadId);
 
   it("refuses interrupt in an error session while accepting session stop", async () => {
     const host = createTestHost();
@@ -1784,10 +1772,7 @@ describe("orchestrator — error state and session stop (§6.2)", () => {
     const restarted = await host.createThread({ threadId: "thread-restarted" });
     await host.orchestrator.command(restarted, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
-    await host.orchestrator.ingestionSink(restarted, [
-      sinkEvent(host, restarted, "turn-end", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, restarted);
     // A permission-mode change at an idle point restarts the session: the
     // thread goes on, and so must what its agent left running.
     await host.orchestrator.command(restarted, "mode", { commandId: cmd(), runtimeMode: "full-access" });
@@ -1833,9 +1818,141 @@ describe("orchestrator — error state and session stop (§6.2)", () => {
     );
     await host.stop();
   });
+
+  it("a deleted thread's checkpoint refs go after its running capture, with its launch config still there", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread({ cwd: "/work/project" });
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
+    await host.settle();
+    const turnId = host.adapter.turnIds[0];
+    assert.ok(turnId);
+
+    const steps: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const captureTurnEnd = host.checkpoints.captureTurnEnd.bind(host.checkpoints);
+    host.checkpoints.captureTurnEnd = async (input) => {
+      const summary = await captureTurnEnd(input);
+      await held;
+      steps.push("captured");
+      return summary;
+    };
+    host.checkpoints.deleteThreadRefs = async ({ cwd }) => {
+      steps.push(host.orchestrator.launchConfigForCwd(cwd) === null ? "refs of an unknown project" : "refs");
+    };
+    const consumed = host.orchestrator.consume(host.adapter);
+    host.adapter.emit(turnBoundary(host, "turn.completed", turnId));
+    await until(() => host.checkpoints.turnEndRequests.length > 0);
+
+    const stopped = new Promise<void>((resolve) => {
+      const append = host.store.append.bind(host.store);
+      host.store.append = async (input) => {
+        const result = await append(input);
+        if (result.events.some((event) => event.type === "thread.deleted")) resolve();
+        return result;
+      };
+    });
+    const deleted = host.orchestrator.deleteThread(threadId);
+    await stopped;
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    await deleted;
+    assert.deepEqual(steps, ["captured", "refs"]);
+    host.adapter.close();
+    await consumed;
+    await host.stop();
+  });
+
+  it("thread.deleted is a log's last word: a row that comes while the thread is deleted is dropped", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    const seen: string[] = [];
+    host.checkpoints.deleteThreadRefs = async () => {
+      await adapterResolution(host, "late", "approval", {}, threadId);
+      seen.push(typesOf(host, threadId).at(-1)!);
+    };
+    await host.orchestrator.deleteThread(threadId);
+    assert.deepEqual(seen, ["thread.deleted"]);
+    await host.stop();
+  });
+
+  it("a deleted chat's late rows are dropped, never a new log", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await host.orchestrator.deleteThread(threadId);
+    await adapterResolution(host, "late", "approval", {}, threadId);
+    assert.deepEqual(await host.store.listThreads(), []);
+    await host.stop();
+  });
 });
 
-describe("orchestrator — readiness gate (§3.1)", () => {
+describe("orchestrator — a thread file that could not be read", () => {
+  for (const file of ["events.ndjson", "meta.json"]) {
+    it(`takes messages again once ${file} can be read`, async (t) => {
+      const rootDir = await mkdtemp(join(tmpdir(), "orq-unreadable-"));
+      t.after(() => rm(rootDir, { recursive: true, force: true }));
+      const openHost = () => {
+        const store = createThreadStore({ rootDir });
+        t.after(() => store.close());
+        return createTestHost({ store });
+      };
+      const first = openHost();
+      const threadId = await first.createThread();
+      await first.settle();
+      await first.stop();
+      const metaPath = join(rootDir, "threads", threadId, "meta.json");
+      await writeFile(metaPath, JSON.stringify({ ...JSON.parse(await readFile(metaPath, "utf8")), forkStrategy: "native" }));
+
+      // A directory in the file's place: every read of it fails, whoever runs the test.
+      const filePath = join(rootDir, "threads", threadId, file);
+      await rename(filePath, `${filePath}.aside`);
+      await mkdir(filePath);
+      const next = openHost();
+      const say = (input: string) => next.orchestrator.command(threadId, "turn", { commandId: cmd(), input });
+      await assert.rejects(say("too early"));
+      await rmdir(filePath);
+      await rename(`${filePath}.aside`, filePath);
+
+      await say("hello again");
+      await next.settle();
+      assert.equal(next.adapter.lastTurn?.input, "hello again");
+      assert.equal(next.store.threadError(threadId), null);
+      assert.equal((await next.store.loadHead(threadId))?.forkStrategy, "native", "what only meta.json holds is kept");
+      await next.stop();
+    });
+  }
+
+  it("resumes from the binding once binding.json can be read", async (t) => {
+    const rootDir = await mkdtemp(join(tmpdir(), "orq-unreadable-"));
+    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    const openHost = () => {
+      const store = createThreadStore({ rootDir });
+      t.after(() => store.close());
+      return createTestHost({ store });
+    };
+    const first = openHost();
+    const threadId = await first.createThread();
+    await first.store.upsertSessionBinding({ threadId, adapter: "claude", patch: { resumeCursor: { cursor: "stored" } } });
+    await first.stop();
+
+    const filePath = join(rootDir, "threads", threadId, "binding.json");
+    await rename(filePath, `${filePath}.aside`);
+    await mkdir(filePath);
+    const next = openHost();
+    await next.orchestrator.readThread(threadId);
+    await rmdir(filePath);
+    await rename(`${filePath}.aside`, filePath);
+
+    await next.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go on" });
+    await next.settle();
+    assert.deepEqual(next.adapter.lastStart?.resumeCursor, { cursor: "stored" });
+    await next.stop();
+  });
+});
+
+describe("orchestrator — readiness gate", () => {
   it("queues commands until the gate opens and runs them in arrival order", async () => {
     const host = createTestHost({ openGate: false });
     const order: string[] = [];
@@ -1856,6 +1973,7 @@ describe("orchestrator — readiness gate (§3.1)", () => {
       .readThread("thread-1")
       .then(() => order.push("read"));
 
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(order, [], "nothing runs before the gate opens");
     host.orchestrator.openGate();
     await Promise.all([first, second]);
@@ -1879,7 +1997,7 @@ describe("orchestrator — readiness gate (§3.1)", () => {
   });
 });
 
-describe("orchestrator — reads (§6.3)", () => {
+describe("orchestrator — reads", () => {
   it("forces a snapshot when the range contains the thread's creation", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -1892,31 +2010,7 @@ describe("orchestrator — reads (§6.3)", () => {
     const host = createTestHost();
     const threadId = await host.createThread();
     // Grow the log past the 1 000-row replay budget.
-    await host.orchestrator.ingestionSink(
-      threadId,
-      Array.from({ length: 1_001 }, (_unused, index) => ({
-        eventId: `bulk-${index}`,
-        threadId,
-        type: "thread.activity-appended" as const,
-        payload: {
-          activity: {
-            kind: "activity" as const,
-            id: `bulk-${index}`,
-            tone: "info" as const,
-            activityKind: "runtime.warning",
-            summary: "noise",
-            payload: {},
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }))
-    );
+    await bulkActivities(host, null, 1_001, threadId);
     const read = await host.orchestrator.readThread(threadId, 1);
     assert.equal(read.kind, "snapshot");
     await host.stop();
@@ -1942,7 +2036,7 @@ describe("orchestrator — reads (§6.3)", () => {
   });
 });
 
-describe("orchestrator — queue while the session is down (§3.4)", () => {
+describe("orchestrator — queue while the session is down", () => {
   it("persists the user message before any provider work, even when the start fails", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -1962,14 +2056,12 @@ describe("orchestrator — queue while the session is down (§3.4)", () => {
     assert.equal(messages.length, 1);
     assert.equal(messages[0]?.payload.text, "still mine");
     // The message survives; the failure is a timeline row, not a lost turn.
-    const failure = activityEvents(host).find(
+    const failure = activities(host).find(
       (row) => row.activityKind === "provider.turn.start.failed"
     );
     assert.ok(failure);
 
-    // A retry re-adopts the thread: session/stop clears the error state first.
-    await host.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
-    await host.settle();
+    // A retry starts the session again.
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "again" });
     await host.settle();
     assert.equal(host.adapter.calls.filter((call) => call.kind === "sendTurn").length, 1);
@@ -1993,10 +2085,10 @@ describe("orchestrator — moving a running command to the background (Ctrl+B)",
     assert.ok(receipt.seq > 0);
     const call = host.adapter.calls.find((entry) => entry.kind === "backgroundTasks");
     assert.deepEqual(call?.detail, { toolUseId: "toolu_01" });
-    const requested = activityEvents(host).find((row) => row.activityKind === "background.requested");
+    const requested = activities(host).find((row) => row.activityKind === "background.requested");
     assert.ok(requested, "the user's request is a timeline activity");
     assert.equal(
-      activityEvents(host).some((row) => row.activityKind === "provider.background.failed"),
+      activities(host).some((row) => row.activityKind === "provider.background.failed"),
       false
     );
     await host.stop();
@@ -2035,31 +2127,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
     payload: Record<string, unknown>
   ): Promise<void> {
     taskRows += 1;
-    const at = host.clock.nowIso();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: `task-row-${taskRows}`,
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: `task-row-${taskRows}`,
-            tone: "info",
-            activityKind,
-            summary: activityKind,
-            payload,
-            turnId: null,
-            createdAt: at,
-            updatedAt: at
-          }
-        },
-        occurredAt: at,
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await pushActivity(host, threadId, { id: `task-row-${taskRows}`, activityKind, payload });
   }
   /** A thread with a live session running a Claude workflow run. */
   async function withWorkflow(capabilities: { supportsTaskStop?: boolean } = { supportsTaskStop: true }) {
@@ -2082,10 +2150,10 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
     await host.orchestrator.command(threadId, "task/stop", { commandId: cmd(), taskId: WF });
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "stopTask").map((call) => call.detail),
+      callsOf(host, "stopTask"),
       [{ taskId: WF }]
     );
-    const requested = activityEvents(host, threadId).find((row) => row.activityKind === "task-stop.requested");
+    const requested = activities(host, threadId).find((row) => row.activityKind === "task-stop.requested");
     assert.deepEqual(requested?.payload, { targetTaskId: WF });
     await finish();
   });
@@ -2102,7 +2170,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
     );
     assert.equal(host.adapter.calls.some((call) => call.kind === "stopTask"), false);
     assert.equal(
-      activityEvents(host, threadId).some((row) => row.activityKind === "task-stop.requested"),
+      activities(host, threadId).some((row) => row.activityKind === "task-stop.requested"),
       false
     );
     await finish();
@@ -2123,7 +2191,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
     host.adapter.failNext("failStopTask", new Error("control request timed out"));
     await host.orchestrator.command(threadId, "task/stop", { commandId: cmd(), taskId: WF });
     await host.settle();
-    const failed = activityEvents(host, threadId).find((row) => row.activityKind === "provider.task.stop.failed");
+    const failed = activities(host, threadId).find((row) => row.activityKind === "provider.task.stop.failed");
     assert.ok(failed, "the failure is a timeline row");
     assert.equal(failed.tone, "error");
     assert.equal((failed.payload as { targetTaskId?: unknown }).targetTaskId, WF);
@@ -2132,7 +2200,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
   });
 });
 
-describe("orchestrator — answering a question (§6.2)", () => {
+describe("orchestrator — answering a question", () => {
   it("answers a message-mode (Codex async) question as a steered message, never over RPC", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -2167,11 +2235,37 @@ describe("orchestrator — answering a question (§6.2)", () => {
         event.type === "thread.message-sent" && event.payload.text === "Which branch?\nmain"
     );
     assert.ok(message, "the answer is a user message row");
-    const resolved = activityEvents(host).find(
+    const resolved = activities(host).find(
       (row) => row.activityKind === "user-input.resolved" && row.id === "async-answer:codex-async:t:1"
     );
     assert.ok(resolved, "the card closes through the same activity a dismissal writes");
     await host.stop();
+  });
+
+  it("a message-mode answer after a host restart keeps the thread in plan mode", async () => {
+    const first = createTestHost();
+    const threadId = await first.createThread();
+    await first.orchestrator.command(threadId, "turn", {
+      commandId: cmd(),
+      input: "plan it",
+      interactionMode: "plan"
+    });
+    await first.settle();
+    await openQuestion(first, "codex-async:t:3", { dismissible: true });
+    await sessionSet(first, { status: "ready", activeTurnId: null }, threadId);
+    await first.stop();
+
+    const next = createTestHost({ store: first.store });
+    await next.orchestrator.command(threadId, "answer", {
+      commandId: cmd(),
+      requestId: "codex-async:t:3",
+      answers: { "Which branch?": "main" }
+    });
+    await next.settle();
+
+    assert.equal(next.adapter.lastTurn?.interactionMode, "plan");
+    assert.equal((await snapshotRead(next, threadId)).turns.at(-1)?.interactionMode, "plan");
+    await next.stop();
   });
 
   it("force-resolves a STRANDED native question when its turn ends — never a message-mode one", async () => {
@@ -2193,20 +2287,13 @@ describe("orchestrator — answering a question (§6.2)", () => {
     await host.settle();
     assert.equal(host.orchestrator.summary(threadId)?.hasPendingUserInput, true);
 
-    host.adapter.emit({
-      eventId: "turn-end-1",
-      threadId,
-      turnId,
-      createdAt: host.clock.nowIso(),
-      type: "turn.completed",
-      payload: {}
-    } as unknown as RuntimeEvent);
+    host.adapter.emit(turnBoundary(host, "turn.completed", turnId, threadId));
     await host.settle();
 
     const open = new Set(
       (host.orchestrator.summary(threadId)?.pendingRequests ?? []).map((entry) => entry.requestId)
     );
-    const dismissed = activityEvents(host).filter(
+    const dismissed = activities(host).filter(
       (row) => row.activityKind === "user-input.resolved"
     );
     assert.deepEqual(
@@ -2243,7 +2330,7 @@ describe("orchestrator — answering a question (§6.2)", () => {
 
     const call = host.adapter.calls.find((entry) => entry.kind === "respondToUserInput");
     const answers = (call?.detail as { answers: Record<string, string> }).answers;
-    // The same `Attached file: <name> (<absolute path>)` line a message-mode echo prints (§6.2).
+    // The same `Attached file: <name> (<absolute path>)` line a message-mode echo prints.
     assert.match(answers["Which branch?"] ?? "", /^main\n\nAttached file: notes\.md \(\/tmp\/notes\.md\)$/);
 
     // The question text is persisted so an answered card renders without the
@@ -2291,7 +2378,7 @@ describe("orchestrator — answering a question (§6.2)", () => {
   });
 });
 
-describe("orchestrator — the §6.4 summary fields", () => {
+describe("orchestrator — the summary fields", () => {
   it("reports pending approvals, questions and the latest turn", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -2315,7 +2402,7 @@ describe("orchestrator — the §6.4 summary fields", () => {
     const summary = host.orchestrator.summary(threadId);
     assert.equal(summary?.hasPendingApprovals, true);
     assert.equal(summary?.hasPendingUserInput, true);
-    // The ids and labels `agentChat.pending` needs (§6.4): a boolean says that
+    // The ids and labels `agentChat.pending` needs: a boolean says that
     // something is pending, not which.
     assert.deepEqual(summary?.pendingRequests.map(({ requestId, kind }) => ({ requestId, kind })), [
       { requestId: "req-1", kind: "approval" },
@@ -2343,12 +2430,12 @@ async function ingestDiff(host: TestHost, turnId: string): Promise<void> {
   await ingestion.drain();
 }
 
-describe("orchestrator — the ingestion hooks (§5.1, §5.4)", () => {
+describe("orchestrator — the ingestion hooks", () => {
   it("the client's first-message seed writes the title without marking it manual", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
 
-    // §7.7: the client seeds every thread's title from its first message
+    // the client seeds every thread's title from its first message
     // through this same route. Treating that as a rename marked EVERY real
     // thread manually-renamed, so a provider's generated name could never land.
     await host.orchestrator.updateThread(threadId, { title: "fix the login bug", seed: true });
@@ -2435,7 +2522,7 @@ describe("orchestrator — the ingestion hooks (§5.1, §5.4)", () => {
   });
 });
 
-describe("orchestrator — the §6.1 launch config (§3.1)", () => {
+describe("orchestrator — the launch config", () => {
   it("persists the launcher env at create and hands it back for the child's env", async () => {
     const host = createTestHost();
     const threadId = await host.createThread({
@@ -2463,6 +2550,24 @@ describe("orchestrator — the §6.1 launch config (§3.1)", () => {
     await host.stop();
   });
 
+  it("refuses a create whose launch config cannot be saved, and the same create goes through later", async () => {
+    const launchConfigs = createMemoryLaunchConfigStore();
+    const { save } = launchConfigs;
+    launchConfigs.save = async () => {
+      throw new Error("disk full");
+    };
+    const host = createTestHost({ launchConfigs });
+    const request = { threadId: "thread-1", launchEnv: { A: "1" } };
+    await assert.rejects(host.createThread(request), /disk full/);
+    assert.deepEqual(typesOf(host), []);
+    assert.equal(host.orchestrator.launchConfig("thread-1"), null);
+    launchConfigs.save = save;
+    await host.createThread(request);
+    assert.deepEqual(typesOf(host), ["thread.created"]);
+    assert.deepEqual(host.orchestrator.launchConfig("thread-1"), { launchEnv: { A: "1" } });
+    await host.stop();
+  });
+
   it("resolves a project's launcher env for OpenCode's shared server", async () => {
     const opencode = createScriptedAdapter({ id: "opencode" });
     const host = createTestHost({ adapters: { opencode } });
@@ -2473,7 +2578,7 @@ describe("orchestrator — the §6.1 launch config (§3.1)", () => {
       launchEnv: { OPENCODE_CONFIG_CONTENT: '{"provider":{}}' }
     });
 
-    // The server is per PROJECT and belongs to no single thread (§3.2).
+    // The server is per PROJECT and belongs to no single thread.
     assert.deepEqual(host.orchestrator.launchConfigForCwd("/work/project")?.launchEnv, {
       OPENCODE_CONFIG_CONTENT: '{"provider":{}}'
     });
@@ -2587,10 +2692,10 @@ describe("orchestrator — runtime events", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Thread index and lazy boot (design 2026-09-23)
+// Thread index and lazy boot
 // ---------------------------------------------------------------------------
 
-describe("fold-ops — the chunked fold (design 2026-09-23, invariant 7)", () => {
+describe("fold-ops — the chunked fold", () => {
 
   it("a long cold fold yields to the event loop and retains the final activity", async () => {
     const host = createTestHost();
@@ -2634,27 +2739,8 @@ async function bulkActivities(
   );
 }
 
-/** A settled compaction marker, as ingestion writes the `compact_boundary`. */
-async function compactionMarker(host: TestHost, id: string, threadId = "thread-1"): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    sinkEvent(host, threadId, id, "thread.activity-appended", {
-      activity: {
-        kind: "activity",
-        id,
-        tone: "info",
-        activityKind: "context-compaction",
-        summary: "Context compacted",
-        payload: { state: "compacted" },
-        turnId: null,
-        createdAt: host.clock.nowIso(),
-        updatedAt: host.clock.nowIso()
-      }
-    })
-  ]);
-}
-
-async function snapshotRead(host: TestHost, threadId = "thread-1") {
-  const read = await host.orchestrator.readThread(threadId);
+async function snapshotRead(host: TestHost, threadId = "thread-1", options?: { window?: "recent" }) {
+  const read = await host.orchestrator.readThread(threadId, undefined, options);
   assert.equal(read.kind, "snapshot");
   if (read.kind !== "snapshot") throw new Error("unreachable");
   return read.thread;
@@ -2673,7 +2759,7 @@ async function threadWithHistory(): Promise<TestHost> {
   return host;
 }
 
-describe("orchestrator — the fold snapshot (design 2026-09-23, A2)", () => {
+describe("orchestrator — the fold snapshot", () => {
   it("restores events appended after a valid snapshot", async () => {
     const first = await threadWithHistory();
     await first.stop();
@@ -2792,8 +2878,8 @@ async function walkHistory(
  * appended, no activity on two pages, and no message on two pages. A page may
  * repeat only the window's OLDEST activities, only at the newest page's newest
  * end, and at most a slack's worth: under batch retention the window holds up
- * to `ACTIVITY_RETENTION_SLACK` rows past its positional boundary between trims
- * (design 2026-09-23 fold performance), and the client renders such a row once.
+ * to `ACTIVITY_RETENTION_SLACK` rows past its positional boundary between trims,
+ * and the client renders such a row once.
  */
 function assertLossless(
   host: TestHost,
@@ -2801,13 +2887,7 @@ function assertLossless(
   window: readonly ThreadItem[],
   pages: readonly ThreadHistoryPage[]
 ): void {
-  const everyActivity = new Set(
-    host.store.logs
-      .get(threadId)!
-      .flatMap((event) =>
-        event.type === "thread.activity-appended" ? [event.payload.activity.id] : []
-      )
-  );
+  const everyActivity = new Set(activities(host, threadId).map((row) => row.id));
   const windowActivities = activityIds(window);
   const paged = pages.flatMap((page) => activityIds(page.items));
   assert.equal(new Set(paged).size, paged.length, "no activity on two pages");
@@ -2832,7 +2912,7 @@ function assertLossless(
  * Every page names the row it ends at: the first page the window's first row
  * (the newest `ACTIVITY_RETENTION_LIMIT` parent rows' oldest), every older
  * page the first row of the page above it — what the client needs to keep the
- * timeline in log order (design 2026-09-23 fold performance, "Client").
+ * timeline in log order.
  */
 function assertPageEnds(window: readonly ThreadItem[], pages: readonly ThreadHistoryPage[]): void {
   const parentRows = window.filter((item) => item.kind === "activity" && item.agentId === undefined);
@@ -2858,10 +2938,10 @@ async function indexedHost(t: TestContext) {
     await index.stop();
     await rm(dir, { recursive: true, force: true });
   });
-  return { host, index };
+  return { host, index, filePath: join(dir, "index.sqlite") };
 }
 
-describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
+describe("orchestrator — the thread index", () => {
 
   it("an index that throws never fails the command whose events landed", async (t) => {
     const { index, host } = await indexedHost(t);
@@ -2891,9 +2971,9 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
     const { index, host } = await indexedHost(t);
     const threadId = await host.createThread();
     await seedTurn(host, "f-1");
-    // Batch retention (design 2026-09-23 fold performance) lets the window grow
-    // past its limit before the first trim. As long as every row is still
-    // there, there is nothing older to offer, however many rows it holds.
+    // Batch retention lets the window grow past its limit before the first
+    // trim. As long as every row is still there, there is nothing older to
+    // offer, however many rows it holds.
     const nothingOlder = {
       indexed: true,
       hasOlder: false,
@@ -2960,6 +3040,49 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
       });
       await host.stop();
     }
+  });
+
+  it("a failed index read is INDEX_UNAVAILABLE, never the end of the history or an empty search", async (t) => {
+    const { index, host, filePath } = await indexedHost(t);
+    const threadId = await host.createThread();
+    await seedTurn(host, "d-1");
+    await bulkActivities(host, "d-1", 600, threadId);
+    const { history } = await snapshotRead(host, threadId);
+    assert.equal(history?.hasOlder, true);
+    const page = await host.orchestrator.readHistory(threadId, {});
+
+    // Another connection takes the index's tables away under it: its reads fail, the file stays open.
+    const Database = createRequire(import.meta.url)("better-sqlite3") as typeof BetterSqlite3;
+    const damaging = new Database(filePath);
+    damaging.exec("ALTER TABLE items RENAME TO lost_items; ALTER TABLE threads RENAME TO lost_threads;");
+    assert.equal(index.available, true);
+    assert.equal((await snapshotRead(host, threadId)).history?.indexed, false);
+    await assert.rejects(
+      host.orchestrator.readHistory(threadId, {}),
+      (error: unknown) => isAgentChatCommandError(error) && error.code === "INDEX_UNAVAILABLE" && error.status === 503
+    );
+    assert.equal(host.orchestrator.searchThreads({ q: "hello", limit: 5 }).indexed, false);
+
+    damaging.exec("ALTER TABLE lost_items RENAME TO items; ALTER TABLE lost_threads RENAME TO threads;");
+    damaging.close();
+    assert.deepEqual((await snapshotRead(host, threadId)).history, history);
+    assert.deepEqual(await host.orchestrator.readHistory(threadId, {}), page, "the same request answers again");
+  });
+
+  it("a history block that does not read back whole is INDEX_UNAVAILABLE, never the end of the history", async (t) => {
+    const { host } = await indexedHost(t);
+    const threadId = await host.createThread();
+    await seedTurn(host, "h-1");
+    await bulkActivities(host, "h-1", 600, threadId);
+    const { readEventRange } = host.store;
+    host.store.readEventRange = async () => ({ events: [], truncated: true });
+    await assert.rejects(
+      host.orchestrator.readHistory(threadId, {}),
+      (error: unknown) => isAgentChatCommandError(error) && error.code === "INDEX_UNAVAILABLE" && error.status === 503
+    );
+    host.store.readEventRange = readEventRange;
+    assert.ok((await host.orchestrator.readHistory(threadId, {})).items.length > 0, "the same request answers again");
+    await host.stop();
   });
 
   it("walks one monster turn back in blocks of 400 — contiguous, lossless, no row twice", async (t) => {
@@ -3119,13 +3242,67 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
     await host.stop();
   });
 
+  it("a page of a resumed, rewound thread holds every kept turn's prompt and nothing of a removed one", async (t) => {
+    const { index, host } = await indexedHost(t);
+    const threadId = await host.createThread();
+    const ingest = (id: string, type: AppendableDomainEvent["type"], payload: unknown) =>
+      host.orchestrator.ingestionSink(threadId, [sinkEvent(host, threadId, id, type, payload as never)]);
+    const prompt = (id: string, turnId: string | null) =>
+      ingest(`${id}:message`, "thread.message-sent", { messageId: id, role: "user", text: `prompt ${id}`, streaming: false, turnId });
+    // Requested before the history is replayed, so the live turn is the first by ordinal and the last in the log.
+    await prompt("user:live", null);
+    await ingest("live:start", "thread.turn-start-requested", { turnId: null, messageId: "user:live", interactionMode: "default" });
+    for (const turnId of ["old-1", "old-2", "old-3"]) {
+      await prompt(`user:${turnId}`, turnId);
+      await bulkActivities(host, turnId, 2, threadId);
+      await ingest(`${turnId}:start`, "thread.turn-start-requested", {
+        turnId,
+        messageId: `user:${turnId}`,
+        interactionMode: "default",
+        settled: { state: "completed", completedAt: host.clock.nowIso() }
+      });
+    }
+    await ingest("live:running", "thread.session-set", { session: { status: "running", activeTurnId: "live" } });
+    await bulkActivities(host, "live", 2, threadId);
+    await ingest("live:ready", "thread.session-set", { session: { status: "ready", activeTurnId: null } });
+    await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 3 });
+    await host.settle();
+    await index.drain();
+    const live = index.turnById(threadId, "live");
+    const lastRow = index.itemPosition(threadId, "live-bulk-1");
+    assert.ok(live && lastRow);
+    assert.equal(live.ordinal, 1);
+    const before = encodeHistoryCursor({
+      threadId,
+      beforeAnchorAt: live.requestedAt,
+      beforeTurnId: "live",
+      beforeSeq: lastRow.seq
+    });
+    const rows = async () => (await host.orchestrator.readHistory(threadId, { before })).items.map((item) => item.id);
+    assert.deepEqual(
+      await rows(),
+      ["user:live", "user:old-1", "old-1-bulk-0", "old-1-bulk-1", "user:old-2", "old-2-bulk-0", "old-2-bulk-1", "live-bulk-0"]
+    );
+    // Only the live turn is kept: every removed one lies before it.
+    await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 1 });
+    await host.settle();
+    await index.drain();
+    assert.deepEqual(await rows(), ["user:live", "live-bulk-0"]);
+    await host.stop();
+  });
+
   it("an old row retention keeps out of order does not pull the boundary back", async (t) => {
     const { index, host } = await indexedHost(t);
     const threadId = await host.createThread();
     await seedTurn(host, "k-1", { settle: false });
-    // A compaction marker is exempt from the window: it outlives the rows
-    // around it, and must not become where history begins.
-    await compactionMarker(host, "kept-marker", threadId);
+    // A settled compaction marker, as ingestion writes the `compact_boundary`: exempt from the
+    // window, it outlives the rows around it, and must not become where history begins.
+    await pushActivity(host, threadId, {
+      id: "kept-marker",
+      activityKind: "context-compaction",
+      summary: "Context compacted",
+      payload: { state: "compacted" }
+    });
     await bulkActivities(host, "k-1", 600, threadId);
     const thread = await snapshotRead(host, threadId);
     assert.ok(thread.items.some((item) => item.id === "kept-marker"));
@@ -3198,12 +3375,7 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
     return threadId;
   }
 
-  async function recentRead(host: TestHost, threadId: string) {
-    const read = await host.orchestrator.readThread(threadId, undefined, { window: "recent" });
-    assert.equal(read.kind, "snapshot");
-    if (read.kind !== "snapshot") throw new Error("unreachable");
-    return read.thread;
-  }
+  const recentRead = (host: TestHost, threadId: string) => snapshotRead(host, threadId, { window: "recent" });
 
   const rowKey = (item: ThreadItem) => `${item.kind}:${item.id}`;
 
@@ -3309,21 +3481,6 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
   it("a bounded snapshot with on-demand agent rows: the trim first, then the settled agents' rows; their anchors stay in trimmed turns, and the frame brings every row back", async (t) => {
     const { index, host } = await indexedHost(t);
     const threadId = await host.createThread();
-    const agentRow = (id: string, turnId: string, activityKind: string, payload: Record<string, unknown>, agentId?: string) =>
-      sinkEvent(host, threadId, `ingest-${id}`, "thread.activity-appended", {
-        activity: {
-          kind: "activity",
-          id,
-          tone: "tool",
-          activityKind,
-          summary: activityKind,
-          payload,
-          turnId,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso(),
-          ...(agentId !== undefined ? { agentId } : {})
-        }
-      });
     for (let n = 1; n <= 15; n += 1) {
       host.clock.advance(1_000);
       await seedTurn(host, `w-${n}`, { threadId });
@@ -3332,10 +3489,10 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
         const agent = n === 2 ? "old-a" : "new-b";
         const turnId = `w-${n}`;
         await host.orchestrator.ingestionSink(threadId, [
-          agentRow(`${agent}-launch`, turnId, "task.started", { taskId: agent, agentKind: "agent", title: agent }),
-          agentRow(`${agent}-1-start`, turnId, "tool.started", { toolUseId: `${agent}-1`, title: "Bash" }, agent),
-          agentRow(`${agent}-1-done`, turnId, "tool.completed", { toolUseId: `${agent}-1`, title: "Bash" }, agent),
-          agentRow(`${agent}-end`, turnId, "task.completed", { taskId: agent, agentKind: "agent", status: "completed" })
+          agentRow(host, threadId, `${agent}-launch`, turnId, "task.started", { taskId: agent, agentKind: "agent", title: agent }),
+          agentRow(host, threadId, `${agent}-1-start`, turnId, "tool.started", { toolUseId: `${agent}-1`, title: "Bash" }, agent),
+          agentRow(host, threadId, `${agent}-1-done`, turnId, "tool.completed", { toolUseId: `${agent}-1`, title: "Bash" }, agent),
+          agentRow(host, threadId, `${agent}-end`, turnId, "task.completed", { taskId: agent, agentKind: "agent", status: "completed" })
         ]);
       }
     }
@@ -3379,6 +3536,27 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
     await behind.stop();
   });
 
+  it("a bounded read whose cut was judged by a failed index read is the whole window", async (t) => {
+    const { index } = await indexedHost(t);
+    let failures = 0;
+    const failing: ThreadIndex = {
+      ...index,
+      readFailures: () => index.readFailures() + failures,
+      // What a failed read answers: counted, and as if nothing was ever reverted.
+      latestRevertSeq: () => {
+        failures += 1;
+        return 0;
+      }
+    };
+    const host = createTestHost({ index: failing });
+    const threadId = await fifteenTurns(host, index);
+    const bounded = await recentRead(host, threadId);
+    assert.equal(failures, 1, "the cut was judged by the failed read");
+    assert.deepEqual(bounded, await snapshotRead(host, threadId));
+    assert.equal(bounded.history?.indexed, true);
+    await host.stop();
+  });
+
   it("searches through the index, and answers `indexed: false` without one", async (t) => {
     const none = createTestHost();
     assert.deepEqual(none.orchestrator.searchThreads({ q: "hello", limit: 5 }), {
@@ -3403,10 +3581,10 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
     await host.stop();
   });});
 
-describe("orchestrator — attachment delivery (§4.1, §6.3)", () => {
+describe("orchestrator — attachment delivery", () => {
   /**
    * Real files, because the turn effect stats every attachment before it
-   * sends (§6.3). The fake store maps an id straight to its `sourcePath`, so
+   * sends. The fake store maps an id straight to its `sourcePath`, so
    * `<dir>/<name>` is also the path `resolveAttachment` answers (and a
    * message-mode echo names).
    */
@@ -3592,17 +3770,13 @@ describe("orchestrator — attachment delivery (§4.1, §6.3)", () => {
     await host.settle();
 
     assert.equal(sentTurns(host).length, 0);
-    const refused = (host.store.logs.get(threadId) ?? []).filter(
-      (event) =>
-        event.type === "thread.activity-appended" &&
-        event.payload.activity.activityKind === "provider.turn.start.failed"
-    );
+    const refused = activities(host, threadId).filter((row) => row.activityKind === "provider.turn.start.failed");
     assert.equal(refused.length, 1);
     await host.stop();
   });
 });
 
-describe("orchestrator — the box turn-start hook (boxes spec 2026-10-19 §8.3)", () => {
+describe("orchestrator — the box turn-start hook", () => {
   it("is told of every live turn start with the thread's launch, never of a replayed one", async () => {
     const started: Array<{ threadId: string; launch: unknown }> = [];
     const host = createTestHost({ onTurnStarted: (input) => void started.push(input) });
@@ -3801,7 +3975,7 @@ describe("orchestrator — an approval is answered once, whoever answers first",
     await host.settle();
 
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [
         { requestId: "req-1", decision: "accept" },
         { requestId: "req-2", decision: "decline", redirect: true }
@@ -3815,7 +3989,7 @@ describe("orchestrator — an approval is answered once, whoever answers first",
       { requestId: "req-1", decision: "accept" },
       { requestId: "req-2", decision: "decline" }
     ]);
-    assert.equal(activityEvents(host).filter((row) => row.activityKind === "provider.approval.respond.failed").length, 0);
+    assert.equal(activities(host).filter((row) => row.activityKind === "provider.approval.respond.failed").length, 0);
     await host.stop();
   });
 
@@ -3832,7 +4006,7 @@ describe("orchestrator — an approval is answered once, whoever answers first",
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "stop that", declineApprovals: ["req-1"] });
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [
         { requestId: "req-2", decision: "accept" },
         { requestId: "req-1", decision: "decline", redirect: true }
@@ -3925,7 +4099,7 @@ describe("orchestrator — a question is answered once, whoever answers first", 
     );
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToUserInput").map((call) => call.detail),
+      callsOf(host, "respondToUserInput"),
       [{ requestId: "q-1", answers: { "Which branch?": "main" } }]
     );
 
@@ -3963,32 +4137,6 @@ describe("orchestrator — a question is answered once, whoever answers first", 
 });
 
 describe("orchestrator — a message over a subagent's approval goes to that subagent", () => {
-  async function openSubagentApproval(host: TestHost, requestId: string, agentId: string | null): Promise<void> {
-    await host.orchestrator.ingestionSink("thread-1", [
-      {
-        eventId: `ingest-${requestId}`,
-        threadId: "thread-1",
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: `approval:${requestId}`,
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId, requestKind: "command", ...(agentId !== null ? { requestingAgentId: agentId } : {}) },
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
-  }
   const feedbackHost = (supports = true) =>
     createTestHost({
       adapters: {
@@ -4003,7 +4151,7 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     const host = feedbackHost();
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
-    await openSubagentApproval(host, "req-sub", "task-1");
+    await openApproval(host, "req-sub", threadId, { requestingAgentId: "task-1" });
     await host.settle();
     const sendsBefore = host.adapter.calls.filter((call) => call.kind === "sendTurn").length;
     const startsBefore = (host.store.logs.get(threadId) ?? []).filter((event) => event.type === "thread.turn-start-requested").length;
@@ -4026,7 +4174,7 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     await host.settle();
 
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [{ requestId: "req-sub", decision: "decline", redirect: true, feedback: "use the fixtures dir" }]
     );
     assert.equal(host.adapter.calls.filter((call) => call.kind === "sendTurn").length, sendsBefore, "no steer");
@@ -4047,8 +4195,8 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     const host = feedbackHost();
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
-    await openSubagentApproval(host, "req-main", null);
-    await openSubagentApproval(host, "req-sub", "task-1");
+    await openApproval(host, "req-main");
+    await openApproval(host, "req-sub", threadId, { requestingAgentId: "task-1" });
     await host.settle();
     await host.orchestrator.command(threadId, "turn", {
       commandId: cmd(),
@@ -4057,7 +4205,7 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     });
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [
         { requestId: "req-main", decision: "decline", redirect: true },
         { requestId: "req-sub", decision: "decline", redirect: true, feedback: "stop and summarise" }
@@ -4071,12 +4219,12 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     const host = feedbackHost(false);
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
-    await openSubagentApproval(host, "req-sub", "child-1");
+    await openApproval(host, "req-sub", threadId, { requestingAgentId: "child-1" });
     await host.settle();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "do it later", declineApprovals: ["req-sub"] });
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [{ requestId: "req-sub", decision: "decline", redirect: true }]
     );
     assert.equal(host.adapter.lastTurn?.input, "do it later");
@@ -4088,37 +4236,13 @@ describe("orchestrator — on-demand agent rows", () => {
   /** A settled agent `a` (a big call), a running agent `b`, as an adapter's ingested rows. */
   async function fleet(host: TestHost): Promise<string> {
     const threadId = await host.createThread();
-    const at = "1970-01-01T00:00:01.000Z";
-    const row = (id: string, activityKind: string, payload: Record<string, unknown>, agentId?: string): AppendableDomainEvent => ({
-      eventId: `ingest-${id}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id,
-          tone: "tool",
-          activityKind,
-          summary: activityKind,
-          payload,
-          turnId: null,
-          createdAt: at,
-          updatedAt: at,
-          ...(agentId !== undefined ? { agentId } : {})
-        }
-      },
-      occurredAt: at,
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    });
     await host.orchestrator.ingestionSink(threadId, [
-      row("a-launch", "task.started", { taskId: "a", agentKind: "agent" }),
-      row("b-launch", "task.started", { taskId: "b", agentKind: "agent" }),
-      // Persisted whole, slimmed on the way to the wire (§5.6).
-      row("a1-done", "tool.completed", { toolUseId: "a1", output: "x".repeat(200_000) }, "a"),
-      row("b1-start", "tool.started", { toolUseId: "b1" }, "b"),
-      row("a-end", "task.completed", { taskId: "a", agentKind: "agent", status: "completed" })
+      agentRow(host, threadId, "a-launch", null, "task.started", { taskId: "a", agentKind: "agent" }),
+      agentRow(host, threadId, "b-launch", null, "task.started", { taskId: "b", agentKind: "agent" }),
+      // Persisted whole, slimmed on the way to the wire.
+      agentRow(host, threadId, "a1-done", null, "tool.completed", { toolUseId: "a1", output: "x".repeat(200_000) }, "a"),
+      agentRow(host, threadId, "b1-start", null, "tool.started", { toolUseId: "b1" }, "b"),
+      agentRow(host, threadId, "a-end", null, "task.completed", { taskId: "a", agentKind: "agent", status: "completed" })
     ]);
     await host.settle();
     return threadId;

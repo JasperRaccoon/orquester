@@ -1,6 +1,6 @@
 /**
- * Agent host — the turn liveness watchdog (spec §3.1 "Turn liveness watchdogs
- * pause on the user").
+ * Agent host — the turn liveness
+ * watchdog.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/Layers/GrokAdapter.ts`
  * `:94-101` (the two windows and why), `:507-510` (`hasLivenessPause`),
@@ -11,11 +11,11 @@
  * Differs from T3 in one way that matters: T3 runs it inside the Grok adapter,
  * so only Grok gets it. Here it is host-side, fed from the same runtime event
  * stream ingestion reads, so every adapter is covered and no adapter can forget
- * it (§4.1 "enforced by the orchestration layer").
+ * it.
  *
  * Three rules, all load-bearing:
  * - **10 minutes** with no activity, **30 minutes** while a tool call is open —
- *   and **an hour** while the thread's goal is active (goals §5.2), the longer
+ *   and **an hour** while the thread's goal is active, the longer
  *   window always winning;
  * - the deadline does not start until the protocol has produced observable
  *   progress;
@@ -38,7 +38,7 @@ interface TurnWatchdogOptions {
   threadId: string;
   clock: Clock;
   /**
-   * Whether the thread's goal is active right now (goals §5.2). While it is,
+   * Whether the thread's goal is active right now. While it is,
    * the window is `max(goalMs, the normal window)`: a goal run's verifier
    * rounds can go quiet for longer than a turn's idle window, and cancelling
    * one would end the goal the user left running. No single timer sleeps past
@@ -98,7 +98,7 @@ export function createTurnWatchdog(options: TurnWatchdogOptions): TurnWatchdog {
       return;
     }
     const elapsed = options.clock.now().getTime() - lastActivityAt;
-    // Never sleep past the NORMAL window on the goal's word (goals §5.2): the
+    // Never sleep past the NORMAL window on the goal's word: the
     // goal row lands after the event that armed this timer — the watchdog
     // observes an event before ingestion folds it — so a goal that just ended
     // still reads active here. Every wake re-reads the window; a goal that is
@@ -219,7 +219,7 @@ export function createTurnWatchdog(options: TurnWatchdogOptions): TurnWatchdog {
   };
 }
 
-/** The message a stalled turn is settled with (§3.1). */
+/** The message a stalled turn is settled with. */
 export function stalledTurnMessage(elapsedMs: number, windowMs: number): string {
   const minutes = Math.max(1, Math.round(windowMs / 60_000));
   const elapsedMinutes = Math.max(1, Math.round(elapsedMs / 60_000));

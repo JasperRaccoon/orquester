@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EMBEDDING_MODEL } from "../../install/pins.ts";
-import { OnnxSentenceEmbedder } from "../embedder.ts";
-import { FakeEmbedder } from "../test-fakes.ts";
+import { FakeEmbedder, pinned } from "../test-fakes.ts";
 import { EVAL_ENTRIES, EVAL_QUERIES } from "./corpus.ts";
 import { calibrationData, describeReport, describeSpread, evaluate, openEvalSearch } from "./harness.ts";
 
-// The retrieval evaluation (retrieval spec P0.4). The real-model test runs only with the pinned
+// The retrieval evaluation. The real-model test runs only with the pinned
 // model's files: ORQUESTER_KG_MODEL_DIR is a transformers.js `localModelPath` holding
 // Xenova/multilingual-e5-small (as for embedder.model.test.ts; an installed runtime's
 // `versions/<mykg>/models` is one). It also prints the calibration data the thresholds in
@@ -28,15 +27,7 @@ test("the evaluation harness retrieves known English and Spanish answers from th
 });
 
 test("the pinned model: recall@5 ≥ 0.8 on the evaluation set, and thresholds that fit its calibration", { skip: SKIP_MODEL }, async (t) => {
-  const embedder = new OnnxSentenceEmbedder({
-    modelDir: MODEL_DIR!,
-    modelId: EMBEDDING_MODEL.id,
-    dimensions: EMBEDDING_MODEL.dimensions,
-    maxTokens: EMBEDDING_MODEL.maxTokens,
-    queryPrefix: EMBEDDING_MODEL.queryPrefix,
-    passagePrefix: EMBEDDING_MODEL.passagePrefix,
-    thresholds: EMBEDDING_MODEL.thresholds
-  });
+  const embedder = pinned(MODEL_DIR!);
   t.after(() => embedder.dispose());
   const evalSearch = await openEvalSearch(EVAL_ENTRIES, embedder);
   t.after(() => evalSearch.close());
@@ -72,15 +63,7 @@ test("the pinned model: recall@5 ≥ 0.8 on the evaluation set, and thresholds t
 });
 
 test("the pinned model: the similarity graph over the evaluation set has several topic clusters, none holding half of it", { skip: SKIP_MODEL }, async (t) => {
-  const embedder = new OnnxSentenceEmbedder({
-    modelDir: MODEL_DIR!,
-    modelId: EMBEDDING_MODEL.id,
-    dimensions: EMBEDDING_MODEL.dimensions,
-    maxTokens: EMBEDDING_MODEL.maxTokens,
-    queryPrefix: EMBEDDING_MODEL.queryPrefix,
-    passagePrefix: EMBEDDING_MODEL.passagePrefix,
-    thresholds: EMBEDDING_MODEL.thresholds
-  });
+  const embedder = pinned(MODEL_DIR!);
   t.after(() => embedder.dispose());
   const evalSearch = await openEvalSearch(EVAL_ENTRIES, embedder);
   t.after(() => evalSearch.close());

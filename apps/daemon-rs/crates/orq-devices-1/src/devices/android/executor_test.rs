@@ -75,3 +75,19 @@ async fn a_detached_process_leads_its_group_and_logs_to_its_file() {
     }
     assert!(free);
 }
+
+/// local executor: a detached program that cannot start rejects, with no error left unhandled
+#[rt::test]
+async fn a_program_that_cannot_start_leaves_no_unhandled_error() {
+    let dir = temp_dir("orq-exec-");
+    let unhandled = Rc::new(std::cell::Cell::new(0));
+    let _handler = rt::tick::on_uncaught({
+        let unhandled = unhandled.clone();
+        move |_| unhandled.set(unhandled.get() + 1)
+    });
+    let options = DetachedSpawn { cwd: Some(dir.path().to_owned()), log_path: dir.join("out.log"), ..Default::default() };
+    let error = local_executor().spawn_detached(&dir.join("missing"), &[], options).await.unwrap_err();
+    assert!(error.message().ends_with("did not start"), "{}", error.message());
+    rt::promise::tick().await; // the child's `error` event has fired
+    assert_eq!(unhandled.get(), 0);
+}

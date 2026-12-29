@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -19,26 +18,23 @@ import {
   pluginRoutes
 } from "@orquester/api";
 import { readFile } from "node:fs/promises";
-import { createDefaultClientConfig, createDefaultDaemonConfig, pluginsConfigPath } from "@orquester/config";
+import { pluginsConfigPath } from "@orquester/config";
 import Fastify, { type InjectOptions } from "fastify";
 import { Broadcaster } from "../broadcaster.ts";
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { PluginsService, publishPluginEvents } from "./plugins-service.ts";
 import { registerPluginRoutes } from "./routes.ts";
 import { combinedRegistryDeps, fakeRegistry, publish, tempRoot } from "./testing.ts";
 import { TSC_RS_ENGINE, TSRS_ENGINE } from "./ts-rust/installer.ts";
 import { testAuthSessions } from "../auth/testing.ts";
 
-// Route-level coverage for /api/plugins (spec §5.3) through the daemon's own
+// Route-level coverage for /api/plugins through the daemon's own
 // router — the real createServer and a real PluginsService over a temp appdir,
 // in-memory registries of both engines (tsrs is the default on the linux-x64
 // glibc host it fakes) and a stub preload writer: validation (404/400/409),
 // enabling triggering the first install, the broadcast payload, and auth on
 // the remote transport. Nothing listens.
 
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 const ID = TS_RUST_PLUGIN_ID;
 
@@ -53,10 +49,10 @@ async function harness(t: TestContext, options: { mode?: "local" | "remote"; see
     await writeFile(pluginsConfigPath(baseDir), options.seed, "utf8");
   }
   const sessionPreload: Array<string | null> = [];
-  const registry = fakeRegistry(undefined, TSRS_ENGINE);
+  const registry = fakeRegistry(TSRS_ENGINE);
   await publish(registry, root, "0.7.0");
   registry.latest = "0.7.0";
-  const tscRsRegistry = fakeRegistry(undefined, TSC_RS_ENGINE);
+  const tscRsRegistry = fakeRegistry(TSC_RS_ENGINE);
   await publish(tscRsRegistry, root, "0.6.0");
   tscRsRegistry.latest = "0.6.0";
 
@@ -85,22 +81,9 @@ async function harness(t: TestContext, options: { mode?: "local" | "remote"; see
   publishPluginEvents(plugins, broadcaster);
   await plugins.start();
 
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const resolved = {
-    baseDir,
-    daemonDir: join(baseDir, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(baseDir, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
   const mode = options.mode ?? "local";
-  const app = createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
+  const app = testServer(
+    workspacesDir,
     {
       authSessions: AUTH_SESSIONS,
       plugins,
@@ -112,8 +95,8 @@ async function harness(t: TestContext, options: { mode?: "local" | "remote"; see
       accounts: { unbindWorkspace: async () => {} },
       todos: { deleteByWorkspace: async () => {} },
       savedPrompts: { deleteForWorkspace: async () => {} }
-    } as unknown as CreateServerArgs[4],
-    { authRequired: mode === "remote", mode }
+    },
+    mode
   );
   t.after(async () => {
     await app.close();
@@ -211,7 +194,7 @@ test("refusals: unknown plugin 404, no previous version 409", async (t) => {
   assert.equal(h.registry.calls.latest, 0);
 });
 
-test("turning tsc-rs on answers its state, installs it, turns on the session preload, and broadcasts every step", async (t) => {
+test("turning the typecheck plugin on answers its state, installs it, turns on the session preload, and broadcasts every step", async (t) => {
   const h = await harness(t);
   const res = await h.inject({ method: "PUT", url: pluginRoutes.plugin(ID), payload: { enabled: true } });
   assert.equal(res.statusCode, 200);

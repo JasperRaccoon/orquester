@@ -1,6 +1,6 @@
 /**
  * Agent profile — Grok Build (1.0.34) adapter: every read and write of
- * `~/.grok` the profile makes (spec §3, §4.6 "Grok").
+ * `~/.grok` the profile makes.
  *
  * What lives where, and how "off" works:
  *
@@ -14,7 +14,7 @@
  * | marketplace | `[[marketplace.sources]]` | `extraKnownMarketplaces` in `settings.json` (read-only) | — |
  * | hook | handlers in `hooks/*.json`; new ones in `hooks/profile.json` | — | stash (Grok has no per-hook off in its files) |
  *
- * Deliberate deviations from the spec's "through `grok …`", each observed
+ * Deliberately not done through `grok …`, each observed
  * against the real CLI on a temp `GROK_HOME`:
  * - MCP create/edit/delete and every on/off write `config.toml` through
  *   `toml-patch.ts`, never `grok mcp add|remove|enable|disable`: `grok mcp
@@ -45,10 +45,11 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import {
+  headChars,
   type HookDraft,
   MCP_ADVANCED_FIELDS,
   MCP_TRANSPORTS,
@@ -76,6 +77,8 @@ import {
   PROFILE_MCP_NAME_MAX
 } from "@orquester/api";
 import { agentProfileImportsDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
+import { errorText, tomlErrorText } from "../../../error-text.ts";
 import { AgentProfileError, profileErrors } from "../../errors.ts";
 import {
   type AgentCliResult,
@@ -92,6 +95,7 @@ import {
   isValidMcpServerName,
   isValidSkillName,
   itemId,
+  lineCount,
   parseMarkdownDocument,
   pathKind,
   readSkillFiles,
@@ -124,7 +128,6 @@ import {
   type JsonObject,
   hookId,
   insertHandler,
-  isJsonObject,
   listHandlers,
   normalizeMatcher,
   parseHookFile,
@@ -227,6 +230,7 @@ interface InspectResult {
 interface Model {
   config: ConfigState;
   hookFiles: Map<string, HookFileState>;
+  inspect: InspectResult;
   entries: Entry[];
   fileErrors: ProfileFileError[];
 }
@@ -237,29 +241,22 @@ interface GrokProfileAdapterDeps {
   runCli?: typeof runAgentCliOrThrow;
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * A parser's complaint without the text it quotes: TOML and JSON errors
- * echo the offending line, which can hold a secret (an MCP env value).
- */
-function safeParseError(kind: "TOML" | "JSON", error: unknown): string {
-  const text = message(error);
-  const at = /\((\d+), (\d+)\)/.exec(text) ?? /line (\d+) column (\d+)/i.exec(text);
+/** {@link tomlErrorText} for `JSON.parse`, whose errors quote the text around the fault too. */
+function jsonErrorText(error: unknown): string {
+  const text = errorText(error);
+  const at = /line (\d+) column (\d+)/i.exec(text);
   if (at !== null) {
-    return `Not valid ${kind} (line ${at[1]}, column ${at[2]}).`;
+    return `Not valid JSON (line ${at[1]}, column ${at[2]}).`;
   }
   const position = /position (\d+)/.exec(text);
-  return position !== null ? `Not valid ${kind} (at character ${position[1]}).` : `Not valid ${kind}.`;
+  return position !== null ? `Not valid JSON (at character ${position[1]}).` : "Not valid JSON.";
 }
 
 function verifyToml(text: string): void {
   try {
     parseToml(text);
   } catch (error) {
-    throw new Error(safeParseError("TOML", error));
+    throw new Error(tomlErrorText(error));
   }
 }
 
@@ -267,7 +264,7 @@ function verifyHookFile(text: string): void {
   try {
     parseHookFile(text);
   } catch (error) {
-    throw new Error(safeParseError("JSON", error));
+    throw new Error(jsonErrorText(error));
   }
 }
 
@@ -318,6 +315,17 @@ function listEdit(
     return { op: "delete", path };
   }
   return { op: "set", path, value: next };
+}
+
+/** The edit that puts `to` in the off list at `path` for `from`, or beside it (`keepFrom`); `null` when `from` is not in it. */
+function renameInList(doc: TomlTable, path: readonly string[], from: string, to: string, keepFrom = false): TomlEdit | null {
+  if (!stringsIn(getTomlPath(doc, path)).includes(from)) return null;
+  return listEdit(doc, path, { add: [to], ...(keepFrom ? {} : { remove: (entry) => entry === from }) }, true);
+}
+
+/** Whether another skill or command than item `id` has this name: they share their entry in `[skills] disabled`. */
+function isNameShared(model: Model, name: string, id: string): boolean {
+  return model.entries.some(({ item, ref }) => (ref.type === "skill" || ref.type === "command") && ref.name === name && item.id !== id);
 }
 
 function transportOf(def: Record<string, unknown>): McpTransport {
@@ -379,6 +387,29 @@ function grokSkillName(frontmatter: Record<string, unknown>, fallback: string): 
   return raw.trim().replace(/[\s_]+/g, "-");
 }
 
+/** A skill or command found in one of the user-level roots. */
+interface FoundMarkdown {
+  kind: "skill" | "command";
+  /** The directory or file name: the id's. */
+  fileName: string;
+  /** The name Grok loads it under. */
+  name: string;
+  description?: string;
+  frontmatter: Record<string, unknown>;
+  error?: string;
+  /** The item's path: a skill's directory, a command's file. */
+  path: string;
+  file: string;
+}
+
+function foundSkill(skill: ScannedSkill): FoundMarkdown {
+  return { ...skill, kind: "skill", fileName: skill.name, name: grokSkillName(skill.frontmatter, skill.name), path: skill.dir, file: skill.skillFile };
+}
+
+function foundCommand(command: ScannedCommand): FoundMarkdown {
+  return { ...command, kind: "command", fileName: command.name, path: command.file };
+}
+
 function isCommandPath(path: string | undefined): boolean {
   return path !== undefined && /[\\/]commands[\\/][^\\/]+\.md$/.test(path);
 }
@@ -390,7 +421,7 @@ const NO_NAMES: ReadonlySet<string> = new Set();
 function nextFreeName(base: string, taken: (name: string) => boolean, max: number, valid: (name: string) => boolean): string {
   for (let n = 2; n < 1000; n += 1) {
     const suffix = `-${n}`;
-    const candidate = `${base.slice(0, max - suffix.length)}${suffix}`;
+    const candidate = `${headChars(base, max - suffix.length)}${suffix}`;
     if (valid(candidate) && !taken(candidate)) return candidate;
   }
   throw profileErrors.exists(base);
@@ -403,14 +434,18 @@ function cliArgument(value: unknown, what: string): string {
   }
   const trimmed = value.trim();
   if (trimmed.startsWith("-") || /[\0\r\n]/.test(trimmed) || trimmed.length > 2000) {
-    throw profileErrors.invalidItem(`${what} is not valid: ${JSON.stringify(trimmed.slice(0, 80))}.`);
+    throw profileErrors.invalidItem(`${what} is not valid: ${JSON.stringify(headChars(trimmed, 80))}.`);
   }
   return trimmed;
 }
 
-/** Credentials must stay out of process arguments (AGENTS.md): no `scheme://user:secret@host` sources. */
+/**
+ * Credentials must stay out of process arguments (AGENTS.md): no `scheme://user:secret@host` sources.
+ * Only an ssh URL may name a user: it is the login name, while an https one may be a token.
+ */
 function refuseUrlCredentials(value: string): void {
-  if (/^[a-z][a-z0-9+.-]*:\/\/[^/@]*@/i.test(value)) {
+  const hasUserinfo = /^[a-z][a-z0-9+.-]*:\/\/[^/@]*@/i.test(value);
+  if (hasUserinfo && !/^ssh:\/\/[^/@:-][^/@:]*@[^/@]*(?:\/|$)/i.test(value)) {
     throw profileErrors.invalidItem("Put git credentials in a credential helper, not in the URL.");
   }
 }
@@ -511,7 +546,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       case "mcp-own":
         return { kind: "mcp", item, mcp: mcpView(ref.name, ref.table) };
       case "mcp-inherited":
-        return { kind: "mcp", item, mcp: mcpView(ref.name, (await this.inheritedMcpDefinition(ref)) ?? {}) };
+        return { kind: "mcp", item, mcp: mcpView(ref.name, (await this.inheritedMcpDefinition(ref)) ?? { type: ref.transport }) };
       case "skill":
       case "command": {
         const document = await this.readDocument(ref.file);
@@ -566,17 +601,11 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async readDocument(file: string): Promise<{ frontmatter: Record<string, unknown>; body: string }> {
-    let text: string;
     try {
-      text = await readFile(file, "utf8");
-    } catch (error) {
-      throw profileErrors.unreadable(file, message(error));
-    }
-    try {
-      const { frontmatter, body } = parseMarkdownDocument(text);
+      const { frontmatter, body } = parseMarkdownDocument(await readFile(file, "utf8"));
       return { frontmatter, body };
     } catch (error) {
-      throw profileErrors.unreadable(file, message(error));
+      throw profileErrors.unreadable(file, errorText(error));
     }
   }
 
@@ -604,12 +633,12 @@ export class GrokProfileAdapter implements ProfileAdapter {
     const inspect = await this.inspect();
     const entries: Entry[] = [
       ...(await this.mcpEntries(config.doc, inspect, fileErrors)),
-      ...(await this.markdownEntries(config.doc, inspect)),
+      ...(await this.markdownEntries(config.doc, inspect, fileErrors)),
       ...(await this.hookEntries(config.doc, hookFiles)),
       ...(await this.pluginEntries(config.doc, inspect)),
       ...(await this.marketplaceEntries(config.doc, fileErrors))
     ];
-    return { config, hookFiles, entries, fileErrors };
+    return { config, hookFiles, inspect, entries, fileErrors };
   }
 
   private async readConfig(): Promise<ConfigState> {
@@ -618,7 +647,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       text = await readTextIfExists(path);
     } catch (error) {
-      return { path, text: null, doc: {}, error: message(error) };
+      return { path, text: null, doc: {}, error: errorText(error) };
     }
     if (text === null) {
       return { path, text: null, doc: {} };
@@ -626,7 +655,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       return { path, text, doc: parseToml(text) };
     } catch (error) {
-      return { path, text, doc: {}, error: safeParseError("TOML", error) };
+      return { path, text, doc: {}, error: tomlErrorText(error) };
     }
   }
 
@@ -645,13 +674,13 @@ export class GrokProfileAdapter implements ProfileAdapter {
         text = await readFile(path, "utf8");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EISDIR") continue;
-        states.set(name, { path, text: "", data: null, error: message(error) });
+        states.set(name, { path, text: "", data: null, error: errorText(error) });
         continue;
       }
       try {
         states.set(name, { path, text, data: parseHookFile(text) });
       } catch (error) {
-        const detail = error instanceof SyntaxError ? safeParseError("JSON", error) : message(error);
+        const detail = error instanceof SyntaxError ? jsonErrorText(error) : errorText(error);
         states.set(name, { path, text, data: null, error: detail });
       }
     }
@@ -694,8 +723,8 @@ export class GrokProfileAdapter implements ProfileAdapter {
       const data = parseGrokInspect(output.stdout);
       return data === null ? { data: null, error: "`grok inspect --json` did not print an inspect report." } : { data };
     } catch (error) {
-      this.ctx.logger.warn(`agent-profile grok: grok inspect failed: ${message(error)}`);
-      return { data: null, error: message(error) };
+      this.ctx.logger.warn(`agent-profile grok: grok inspect failed: ${errorText(error)}`);
+      return { data: null, error: errorText(error) };
     }
   }
 
@@ -708,7 +737,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
 
   private inspectWarning(inspect: InspectResult): ProfileItemWarning[] {
     if (inspect.data !== null) return [];
-    const detail = (inspect.error ?? "unknown error").slice(0, 300);
+    const detail = headChars(inspect.error ?? "unknown error", 300);
     return [
       {
         code: "inspect-failed",
@@ -802,7 +831,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       }
     } else if (getTomlPath(doc, ["compat", "claude", "mcps"]) !== false) {
       const warnings = this.inspectWarning(inspect);
-      for (const [name, def] of Object.entries(await this.readClaudeServers(fileErrors))) {
+      for (const [name, def] of Object.entries(await this.readMcpServers(this.ctx.homes.claudeJson, { fileErrors }))) {
         if (taken.has(name)) continue;
         taken.add(name);
         entries.push(
@@ -816,14 +845,16 @@ export class GrokProfileAdapter implements ProfileAdapter {
     return entries;
   }
 
-  /** `~/.claude.json`'s user-level `mcpServers` (never a project's). */
-  private async readClaudeServers(fileErrors?: ProfileFileError[]): Promise<Record<string, Record<string, unknown>>> {
-    const path = this.ctx.homes.claudeJson;
+  /** The top-level `mcpServers` of another tool's JSON file; a plugin's may also be the whole file (`bare`). */
+  private async readMcpServers(
+    path: string,
+    { fileErrors, bare = false }: { fileErrors?: ProfileFileError[]; bare?: boolean } = {}
+  ): Promise<Record<string, Record<string, unknown>>> {
     let text: string | null;
     try {
       text = await readTextIfExists(path);
     } catch (error) {
-      fileErrors?.push({ path, message: message(error) });
+      fileErrors?.push({ path, message: errorText(error) });
       return {};
     }
     if (text === null) return {};
@@ -831,127 +862,114 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       parsed = JSON.parse(text);
     } catch (error) {
-      fileErrors?.push({ path, message: safeParseError("JSON", error) });
+      fileErrors?.push({ path, message: jsonErrorText(error) });
       return {};
     }
-    const servers = isJsonObject(parsed) && isJsonObject(parsed.mcpServers) ? parsed.mcpServers : {};
+    const servers = isRecord(parsed) ? (isRecord(parsed.mcpServers) ? parsed.mcpServers : bare ? parsed : {}) : {};
     const out: Record<string, Record<string, unknown>> = {};
     for (const [name, def] of Object.entries(servers)) {
-      if (isJsonObject(def)) out[name] = def;
+      if (isRecord(def)) out[name] = def;
     }
     return out;
   }
 
   private async inheritedMcpDefinition(ref: Extract<Ref, { type: "mcp-inherited" }>): Promise<Record<string, unknown> | null> {
     if (ref.origin === "claude") {
-      return (await this.readClaudeServers())[ref.name] ?? null;
+      return (await this.readMcpServers(this.ctx.homes.claudeJson))[ref.name] ?? null;
     }
     if (ref.origin === "plugin" && ref.sourcePath !== undefined) {
-      try {
-        const parsed: unknown = JSON.parse(await readFile(join(ref.sourcePath, ".mcp.json"), "utf8"));
-        const servers = isJsonObject(parsed) && isJsonObject(parsed.mcpServers) ? parsed.mcpServers : parsed;
-        const def = isJsonObject(servers) ? servers[ref.name] : undefined;
-        return isJsonObject(def) ? def : null;
-      } catch {
-        return null;
-      }
+      return (await this.readMcpServers(join(ref.sourcePath, ".mcp.json"), { bare: true }))[ref.name] ?? null;
     }
     return null;
   }
 
+  /**
+   * Whether removing the user's own server `name` must leave the name in `disabled_mcp_servers`: it is off, and Claude, Cursor or
+   * a plugin has one of that name (`grok inspect` does not list those behind an own one) or may have one.
+   */
+  private async keepsMcpNameOff(model: Model, ref: Extract<Ref, { type: "mcp-own" }>): Promise<boolean> {
+    const { name, table } = ref;
+    if (table.enabled !== false && !stringsIn(getTomlPath(model.config.doc, ["disabled_mcp_servers"])).includes(name)) return false;
+    if (model.inspect.data === null) return true;
+    const fileErrors: ProfileFileError[] = [];
+    for (const path of [this.ctx.homes.claudeJson, join(this.ctx.homes.home, ".cursor", "mcp.json")]) {
+      if (Object.hasOwn(await this.readMcpServers(path, { fileErrors }), name)) return true;
+    }
+    for (const plugin of model.inspect.data.plugins) {
+      const servers =
+        plugin.path === undefined ? {} : await this.readMcpServers(join(plugin.path, ".mcp.json"), { fileErrors, bare: true });
+      if (Object.hasOwn(servers, name)) return true;
+      // Its servers are declared somewhere else.
+      if (Object.keys(servers).length === 0 && (plugin.provides?.mcpServers ?? 0) > 0) return true;
+    }
+    return fileErrors.length > 0;
+  }
+
   // --- Skills and commands --------------------------------------------------
 
-  private async markdownEntries(doc: TomlTable, inspect: InspectResult): Promise<Entry[]> {
+  private async markdownEntries(doc: TomlTable, inspect: InspectResult, fileErrors: ProfileFileError[]): Promise<Entry[]> {
     const disabled = new Set(stringsIn(getTomlPath(doc, ["skills", "disabled"])));
     const claudeCompat = getTomlPath(doc, ["compat", "claude", "skills"]) !== false;
     /** Grok name → the label of the source Grok loads it from (the first, by priority). */
     const winners = new Map<string, string>();
     const entries: Entry[] = [];
 
-    const addSkill = async (skill: ScannedSkill, scope: Exclude<MarkdownScope, "plugin">, source: ProfileItemSource): Promise<void> => {
-      const name = grokSkillName(skill.frontmatter, skill.name);
+    const add = async (found: FoundMarkdown, scope: Exclude<MarkdownScope, "plugin">, source: ProfileItemSource): Promise<void> => {
+      const { kind, fileName, name, path, file } = found;
       const own = scope === "user";
-      const id = own ? itemId("skill", skill.name) : itemId("skill", `${scope}/${skill.name}`);
-      let content: unknown = { path: skill.skillFile, frontmatter: skill.frontmatter };
-      const warnings: ProfileItemWarning[] = skill.error !== undefined ? [{ code: "unreadable", message: skill.error }] : [];
-      if (own && skill.error === undefined) {
-        content = await readFile(skill.skillFile, "utf8").catch(() => content);
+      let content: unknown = { path: file, frontmatter: found.frontmatter };
+      const warnings: ProfileItemWarning[] = found.error !== undefined ? [{ code: "unreadable", message: found.error }] : [];
+      if (own && found.error === undefined) {
+        content = await readFile(file, "utf8").catch(() => content);
       }
       const winner = winners.get(name);
       if (winner !== undefined) {
-        warnings.push({ code: "shadowed", message: `Grok loads the ${winner} skill named "${name}" instead.` });
+        warnings.push({ code: "shadowed", message: `Grok loads the ${winner} ${kind === "skill" ? "skill" : "one"} named "${name}" instead.` });
       } else {
         winners.set(name, source.label);
       }
       entries.push({
         item: makeItem(
           {
-            id,
-            kind: "skill",
+            id: itemId(kind, own ? fileName : `${scope}/${fileName}`),
+            kind,
             name,
-            ...(skill.description !== undefined ? { description: skill.description } : {}),
+            ...(found.description !== undefined ? { description: found.description } : {}),
             enabled: !disabled.has(name),
             toggleable: winner === undefined,
-            editable: own && skill.error === undefined,
+            editable: own && found.error === undefined,
             deletable: own,
             locked: false,
             source,
-            path: skill.dir,
+            path,
             warnings
           },
           content
         ),
-        ref: { type: "skill", scope, name, dirName: skill.name, dir: skill.dir, file: skill.skillFile }
+        ref: kind === "skill" ? { type: kind, scope, name, dirName: fileName, dir: path, file } : { type: kind, scope, name, file }
       });
     };
 
-    const addCommand = async (command: ScannedCommand, scope: Exclude<MarkdownScope, "plugin" | "bundled">, source: ProfileItemSource): Promise<void> => {
-      const own = scope === "user";
-      const id = own ? itemId("command", command.name) : itemId("command", `${scope}/${command.name}`);
-      let content: unknown = { path: command.file, frontmatter: command.frontmatter };
-      const warnings: ProfileItemWarning[] = command.error !== undefined ? [{ code: "unreadable", message: command.error }] : [];
-      if (own && command.error === undefined) {
-        content = await readFile(command.file, "utf8").catch(() => content);
-      }
-      const winner = winners.get(command.name);
-      if (winner !== undefined) {
-        warnings.push({ code: "shadowed", message: `Grok loads the ${winner} one named "${command.name}" instead.` });
-      } else {
-        winners.set(command.name, source.label);
-      }
-      entries.push({
-        item: makeItem(
-          {
-            id,
-            kind: "command",
-            name: command.name,
-            ...(command.description !== undefined ? { description: command.description } : {}),
-            enabled: !disabled.has(command.name),
-            toggleable: winner === undefined,
-            editable: own && command.error === undefined,
-            deletable: own,
-            locked: false,
-            source,
-            path: command.file,
-            warnings
-          },
-          content
-        ),
-        ref: { type: "command", scope, name: command.name, file: command.file }
+    // A directory that cannot be listed is a file error; the others are still shown.
+    const listed = <T>(root: string, scanned: Promise<T[]>): Promise<T[]> =>
+      scanned.catch((error: unknown) => {
+        fileErrors.push({ path: root, message: errorText(error) });
+        return [];
       });
-    };
+    const skillsIn = (root: string) => listed(root, scanSkills(root));
+    const commandsIn = (root: string) => listed(root, scanCommands(root, { nested: false }));
 
-    for (const skill of await scanSkills(this.skillsDir)) await addSkill(skill, "user", USER);
-    for (const command of await scanCommands(this.commandsDir, { nested: false })) await addCommand(command, "user", USER);
-    for (const skill of await scanSkills(this.ctx.homes.agentsSkillsDir)) await addSkill(skill, "agents", SHARED_AGENTS);
-    for (const command of await scanCommands(this.agentsCommandsDir, { nested: false })) await addCommand(command, "agents", SHARED_AGENTS);
+    for (const skill of await skillsIn(this.skillsDir)) await add(foundSkill(skill), "user", USER);
+    for (const command of await commandsIn(this.commandsDir)) await add(foundCommand(command), "user", USER);
+    for (const skill of await skillsIn(this.ctx.homes.agentsSkillsDir)) await add(foundSkill(skill), "agents", SHARED_AGENTS);
+    for (const command of await commandsIn(this.agentsCommandsDir)) await add(foundCommand(command), "agents", SHARED_AGENTS);
     if (claudeCompat) {
-      for (const skill of await scanSkills(join(this.ctx.homes.claudeDir, "skills"))) await addSkill(skill, "claude", FROM_CLAUDE);
-      for (const command of await scanCommands(join(this.ctx.homes.claudeDir, "commands"), { nested: false })) {
-        await addCommand(command, "claude", FROM_CLAUDE);
+      for (const skill of await skillsIn(join(this.ctx.homes.claudeDir, "skills"))) await add(foundSkill(skill), "claude", FROM_CLAUDE);
+      for (const command of await commandsIn(join(this.ctx.homes.claudeDir, "commands"))) {
+        await add(foundCommand(command), "claude", FROM_CLAUDE);
       }
     }
-    for (const skill of await scanSkills(join(this.grokHome, "bundled", "skills"))) await addSkill(skill, "bundled", BUNDLED);
+    for (const skill of await skillsIn(join(this.grokHome, "bundled", "skills"))) await add(foundSkill(skill), "bundled", BUNDLED);
 
     // Plugin skills and commands never override a native one (they stay
     // invocable as `plugin:name`), but `[skills] disabled` takes bare names:
@@ -1065,7 +1083,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private fragmentLocation(data: unknown): HookLocation | null {
-    if (!isJsonObject(data) || typeof data.file !== "string" || typeof data.event !== "string" || !isJsonObject(data.handler)) {
+    if (!isRecord(data) || typeof data.file !== "string" || typeof data.event !== "string" || !isRecord(data.handler)) {
       return null;
     }
     if (!data.file.endsWith(".json") || data.file.includes("/") || data.file.includes("\\") || data.file.startsWith(".")) {
@@ -1104,13 +1122,13 @@ export class GrokProfileAdapter implements ProfileAdapter {
     } catch {
       return out;
     }
-    const repos = isJsonObject(parsed) && isJsonObject(parsed.repos) ? parsed.repos : {};
+    const repos = isRecord(parsed) && isRecord(parsed.repos) ? parsed.repos : {};
     for (const repo of Object.values(repos)) {
-      if (!isJsonObject(repo) || !isJsonObject(repo.plugins)) continue;
-      const marketplace = isJsonObject(repo.marketplace) && typeof repo.marketplace.source_display_name === "string" ? repo.marketplace.source_display_name : undefined;
+      if (!isRecord(repo) || !isRecord(repo.plugins)) continue;
+      const marketplace = isRecord(repo.marketplace) && typeof repo.marketplace.source_display_name === "string" ? repo.marketplace.source_display_name : undefined;
       const names = Object.keys(repo.plugins);
       for (const [name, info] of Object.entries(repo.plugins)) {
-        const version = isJsonObject(info) && typeof info.version === "string" ? info.version : undefined;
+        const version = isRecord(info) && typeof info.version === "string" ? info.version : undefined;
         out.set(name, {
           ...(typeof repo.path === "string" ? { path: repo.path } : {}),
           ...(version !== undefined ? { version } : {}),
@@ -1127,7 +1145,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     for (const candidate of [".grok-plugin/plugin.json", ".claude-plugin/plugin.json", "plugin.json"]) {
       try {
         const parsed: unknown = JSON.parse(await readFile(join(path, candidate), "utf8"));
-        if (!isJsonObject(parsed)) continue;
+        if (!isRecord(parsed)) continue;
         return {
           ...(typeof parsed.name === "string" ? { name: parsed.name } : {}),
           ...(typeof parsed.version === "string" ? { version: parsed.version } : {}),
@@ -1245,12 +1263,12 @@ export class GrokProfileAdapter implements ProfileAdapter {
         if (text === null) continue;
         parsed = JSON.parse(text);
       } catch (error) {
-        if (own) fileErrors.push({ path, message: error instanceof SyntaxError ? safeParseError("JSON", error) : message(error) });
+        if (own) fileErrors.push({ path, message: error instanceof SyntaxError ? jsonErrorText(error) : errorText(error) });
         continue;
       }
-      const extra = isJsonObject(parsed) && isJsonObject(parsed.extraKnownMarketplaces) ? parsed.extraKnownMarketplaces : {};
+      const extra = isRecord(parsed) && isRecord(parsed.extraKnownMarketplaces) ? parsed.extraKnownMarketplaces : {};
       for (const [name, value] of Object.entries(extra)) {
-        if (seen.has(name) || !isJsonObject(value) || !isJsonObject(value.source)) continue;
+        if (seen.has(name) || !isRecord(value) || !isRecord(value.source)) continue;
         const src = value.source;
         const kind = src.source;
         const market: MarketplaceSource | null =
@@ -1353,7 +1371,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       path,
       exists: current !== null,
       bytes: current === null ? 0 : Buffer.byteLength(current, "utf8"),
-      lines: current === null || current.length === 0 ? 0 : current.split("\n").length - (current.endsWith("\n") ? 1 : 0),
+      lines: lineCount(current ?? ""),
       ...(mtime !== undefined ? { mtime } : {}),
       revision: current === null ? "" : contentHash(current),
       warnings,
@@ -1366,7 +1384,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       text = await readTextIfExists(this.agentsPath);
     } catch (error) {
-      throw profileErrors.unreadable(this.agentsPath, message(error));
+      throw profileErrors.unreadable(this.agentsPath, errorText(error));
     }
     return { text: text ?? "", info: await this.instructionsInfo(text) };
   }
@@ -1389,7 +1407,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       legacy = await readTextIfExists(this.legacyPath);
     } catch (error) {
-      throw profileErrors.unreadable(this.legacyPath, message(error));
+      throw profileErrors.unreadable(this.legacyPath, errorText(error));
     }
     if (legacy === null) {
       throw profileErrors.invalid("There is no GROK.md to move.");
@@ -1407,7 +1425,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       return await readTextIfExists(this.agentsPath);
     } catch (error) {
-      throw profileErrors.unreadable(this.agentsPath, message(error));
+      throw profileErrors.unreadable(this.agentsPath, errorText(error));
     }
   }
 
@@ -1415,14 +1433,14 @@ export class GrokProfileAdapter implements ProfileAdapter {
   // Writing
   // -------------------------------------------------------------------------
 
-  private requireConfig(model: Model): void {
+  private requireConfig(model: Pick<Model, "config">): void {
     if (model.config.error !== undefined) {
       throw profileErrors.unreadable(model.config.path, model.config.error);
     }
   }
 
   /** Applies `edits` to `config.toml`, comment-preserving and verified; refuses an unreadable or moved file. */
-  private async writeConfig(model: Model, edits: readonly (TomlEdit | null)[]): Promise<void> {
+  private async writeConfig(model: Pick<Model, "config">, edits: readonly (TomlEdit | null)[]): Promise<void> {
     const list = edits.filter((edit): edit is TomlEdit => edit !== null);
     if (list.length === 0) return;
     this.requireConfig(model);
@@ -1436,7 +1454,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       next = editToml(before, list);
     } catch (error) {
-      throw new AgentProfileError(500, "WRITE_VERIFY_FAILED", `${config.path} could not be edited safely (${message(error)}); nothing was written.`);
+      throw new AgentProfileError(500, "WRITE_VERIFY_FAILED", `${config.path} could not be edited safely (${errorText(error)}); nothing was written.`);
     }
     if (next === before) return;
     try {
@@ -1535,7 +1553,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async createMcp(draft: McpServerDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft)) throw profileErrors.invalid("An MCP server draft is required.");
+    if (!isRecord(draft)) throw profileErrors.invalid("An MCP server draft is required.");
     assertMcpServerName(draft.name);
     const model = await this.load();
     this.requireConfig(model);
@@ -1556,7 +1574,11 @@ export class GrokProfileAdapter implements ProfileAdapter {
       }
     }
     const table = this.buildMcpTable(draft, existing, false);
-    await this.writeConfig(model, [{ op: "set", path: ["mcp_servers", name], value: table }]);
+    await this.writeConfig(model, [
+      { op: "set", path: ["mcp_servers", name], value: table },
+      // The off list can still have the name of a server that is gone.
+      mcpTaken(name) ? null : listEdit(model.config.doc, ["disabled_mcp_servers"], { remove: (entry) => entry === name }, true)
+    ]);
     return { itemIds: [itemId("mcp", name)], notes };
   }
 
@@ -1605,7 +1627,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     if (Object.keys(headers).length > 0) table.headers = headers;
 
     const advanced = draft.advanced ?? {};
-    if (!isJsonObject(advanced)) throw profileErrors.invalidItem("Advanced settings must be an object.");
+    if (!isRecord(advanced)) throw profileErrors.invalidItem("Advanced settings must be an object.");
     for (const key of Object.keys(advanced)) {
       if (!GROK_ADVANCED_KEYS.includes(key)) throw profileErrors.invalidItem(`Grok has no MCP setting "${key}".`);
     }
@@ -1648,8 +1670,8 @@ export class GrokProfileAdapter implements ProfileAdapter {
     if (entries === undefined) return out;
     if (!Array.isArray(entries)) throw profileErrors.invalidItem(`The ${what}s must be a list.`);
     for (const entry of entries) {
-      if (!isJsonObject(entry) || typeof entry.key !== "string" || !keyPattern.test(entry.key)) {
-        throw profileErrors.invalidItem(`${JSON.stringify(isJsonObject(entry) ? entry.key : entry)} is not a valid ${what} name.`);
+      if (!isRecord(entry) || typeof entry.key !== "string" || !keyPattern.test(entry.key)) {
+        throw profileErrors.invalidItem(`${JSON.stringify(isRecord(entry) ? entry.key : entry)} is not a valid ${what} name.`);
       }
       if (Object.hasOwn(out, entry.key)) throw profileErrors.invalidItem(`The ${what} ${entry.key} is listed twice.`);
       if ("keep" in entry && entry.keep === true) {
@@ -1667,31 +1689,33 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async createSkill(document: MarkdownDocumentDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document)) throw profileErrors.invalid("A skill document is required.");
+    if (!isRecord(document)) throw profileErrors.invalid("A skill document is required.");
     assertSkillName(document.name);
     assertSafeSegment(document.name);
-    let name = document.name;
     const notes: string[] = [];
-    const taken = async (candidate: string): Promise<boolean> => (await pathKind(join(this.skillsDir, candidate))) !== null;
-    let replace = false;
-    if (await taken(name)) {
-      if (onConflict === "fail") throw profileErrors.exists(name);
-      if (onConflict === "keep-both") {
-        name = await this.nextFreeSkillName(name);
-        notes.push(`Added as "${name}".`);
-      } else {
-        replace = true;
-      }
-    }
-    if (replace) {
-      // The old skill goes (backed up) before the new one is written: its other
-      // files must not linger, and a symlinked skill loses only its link — never
-      // is the shared skill it points at (Claude's, ~/.agents') overwritten.
-      await removeProfilePath(join(this.skillsDir, name), { backups: this.backups, agent: AGENT });
-    }
+    const name = await this.claimSkillName(document.name, onConflict, notes);
     await writeSkill(this.skillsDir, { ...document, name }, { backups: this.backups, agent: AGENT, mergeExisting: false });
     this.invalidate();
     return { itemIds: [itemId("skill", name)], notes };
+  }
+
+  /**
+   * The name a new skill takes, per `onConflict` when `name` is in use. "replace"
+   * removes the old skill (backed up) before the new one is written: its other
+   * files must not linger, and a symlinked skill loses only its link — never is
+   * the shared skill it points at (Claude's, ~/.agents') overwritten.
+   */
+  private async claimSkillName(name: string, onConflict: ProfileConflictPolicy, notes: string[]): Promise<string> {
+    const dir = join(this.skillsDir, name);
+    if ((await pathKind(dir)) === null) return name;
+    if (onConflict === "fail") throw profileErrors.exists(name);
+    if (onConflict === "keep-both") {
+      const free = await this.nextFreeSkillName(name);
+      notes.push(`Added as "${free}".`);
+      return free;
+    }
+    await removeProfilePath(dir, { backups: this.backups, agent: AGENT });
+    return name;
   }
 
   private assertFlatCommand(name: string): void {
@@ -1702,24 +1726,19 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async createCommand(document: MarkdownDocumentDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document)) throw profileErrors.invalid("A command document is required.");
+    if (!isRecord(document)) throw profileErrors.invalid("A command document is required.");
     this.assertFlatCommand(document.name);
     let name = document.name;
     const notes: string[] = [];
-    const taken = (candidate: string): Promise<boolean> => this.commandNameTaken(candidate);
-    let replace = false;
-    if (await taken(name)) {
+    if (await this.commandNameTaken(name)) {
       if (onConflict === "fail") throw profileErrors.exists(name);
       if (onConflict === "keep-both") {
         name = await this.nextFreeCommandName(name);
         notes.push(`Added as "${name}".`);
       } else {
-        replace = true;
+        // As for skills: a symlinked command loses only its link, never its target's text.
+        await removeProfilePath(join(this.commandsDir, `${name}.md`), { backups: this.backups, agent: AGENT });
       }
-    }
-    if (replace) {
-      // As for skills: a symlinked command loses only its link, never its target's text.
-      await removeProfilePath(join(this.commandsDir, `${name}.md`), { backups: this.backups, agent: AGENT });
     }
     await writeCommand(this.commandsDir, { ...document, name }, { backups: this.backups, agent: AGENT, mergeExisting: false });
     this.invalidate();
@@ -1728,7 +1747,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
 
   /** A hook draft as Grok's handler JSON; `base` keeps a handler's other fields on edit. */
   private hookFromDraft(draft: HookDraft, file: string, base?: JsonObject): HookLocation {
-    if (!isJsonObject(draft)) throw profileErrors.invalid("A hook draft is required.");
+    if (!isRecord(draft)) throw profileErrors.invalid("A hook draft is required.");
     const events = PROFILE_HOOK_EVENTS.grok ?? [];
     if (typeof draft.event !== "string" || !events.includes(draft.event)) {
       throw profileErrors.invalidItem(`"${String(draft.event)}" is not a Grok hook event (${events.join(", ")}).`);
@@ -1764,7 +1783,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async installPlugin(draft: PluginInstallDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft)) throw profileErrors.invalid("A plugin draft is required.");
+    if (!isRecord(draft)) throw profileErrors.invalid("A plugin draft is required.");
     let source: string;
     let knownName: string | undefined;
     if ("spec" in draft) {
@@ -1787,7 +1806,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async addMarketplace(draft: MarketplaceDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft) || !isJsonObject(draft.source)) throw profileErrors.invalid("A marketplace source is required.");
+    if (!isRecord(draft) || !isRecord(draft.source)) throw profileErrors.invalid("A marketplace source is required.");
     const source = draft.source;
     let argument: string;
     let ref: string | undefined;
@@ -1840,7 +1859,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     const entry = this.find(model, id, revision);
     const { item, ref } = entry;
     if (item.locked) throw profileErrors.locked(item.name);
-    if (!isJsonObject(draft) || draft.kind !== item.kind) {
+    if (!isRecord(draft) || draft.kind !== item.kind) {
       throw profileErrors.invalid(`The draft is not a ${item.kind}.`);
     }
     if (!item.editable) throw profileErrors.notEditable(item.name);
@@ -1865,7 +1884,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async updateMcp(model: Model, ref: Extract<Ref, { type: "mcp-own" }>, draft: McpServerDraft): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft)) throw profileErrors.invalid("An MCP server draft is required.");
+    if (!isRecord(draft)) throw profileErrors.invalid("An MCP server draft is required.");
     assertMcpServerName(draft.name);
     const table = this.buildMcpTable(draft, ref.table, true);
     if (draft.name === ref.name) {
@@ -1875,19 +1894,20 @@ export class GrokProfileAdapter implements ProfileAdapter {
     if (model.entries.some((entry) => entry.item.kind === "mcp" && entry.item.name === draft.name)) {
       throw profileErrors.exists(draft.name);
     }
-    const wasOff = stringsIn(getTomlPath(model.config.doc, ["disabled_mcp_servers"])).includes(ref.name);
+    const { doc } = model.config;
+    const listPath = ["disabled_mcp_servers"];
     await this.writeConfig(model, [
       { op: "delete", path: ["mcp_servers", ref.name] },
       { op: "set", path: ["mcp_servers", draft.name], value: table },
-      wasOff
-        ? listEdit(model.config.doc, ["disabled_mcp_servers"], { add: [draft.name], remove: (entry) => entry === ref.name }, true)
-        : null
+      (await this.keepsMcpNameOff(model, ref))
+        ? listEdit(doc, listPath, { add: [ref.name, draft.name] }, true)
+        : (renameInList(doc, listPath, ref.name, draft.name) ?? listEdit(doc, listPath, { remove: (entry) => entry === draft.name }, true))
     ]);
     return { itemIds: [itemId("mcp", draft.name)], notes: [] };
   }
 
   private async updateSkill(ref: Extract<Ref, { type: "skill" }>, document: MarkdownDocumentDraft): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document)) throw profileErrors.invalid("A skill document is required.");
+    if (!isRecord(document)) throw profileErrors.invalid("A skill document is required.");
     if (document.name !== ref.dirName) {
       throw profileErrors.invalid("Grok skills cannot be renamed here: create one under the new name and delete this one.");
     }
@@ -1897,7 +1917,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async updateCommand(model: Model, ref: Extract<Ref, { type: "command" }>, document: MarkdownDocumentDraft): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document)) throw profileErrors.invalid("A command document is required.");
+    if (!isRecord(document)) throw profileErrors.invalid("A command document is required.");
     this.assertFlatCommand(document.name);
     if (document.name === ref.name) {
       await writeCommand(this.commandsDir, document, { backups: this.backups, agent: AGENT, mergeExisting: true });
@@ -1909,19 +1929,25 @@ export class GrokProfileAdapter implements ProfileAdapter {
     }
     const current = await this.readDocument(ref.file);
     const wasOff = stringsIn(getTomlPath(model.config.doc, ["skills", "disabled"])).includes(ref.name);
-    if (wasOff) this.requireConfig(model);
     await writeCommand(
       this.commandsDir,
       { name: document.name, frontmatter: { ...current.frontmatter, ...document.frontmatter }, body: document.body },
       { backups: this.backups, agent: AGENT, mergeExisting: false }
     );
-    await removeProfilePath(ref.file, { backups: this.backups, agent: AGENT });
     this.invalidate();
-    if (wasOff) {
-      await this.writeConfig(await this.load(), [
-        listEdit(model.config.doc, ["skills", "disabled"], { add: [document.name], remove: (entry) => entry === ref.name }, true)
+    try {
+      // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
+      const fresh = { config: await this.readConfig() };
+      if (wasOff) this.requireConfig(fresh);
+      await this.writeConfig(fresh, [
+        renameInList(fresh.config.doc, ["skills", "disabled"], ref.name, document.name, isNameShared(model, ref.name, itemId("command", ref.name)))
       ]);
+    } catch (error) {
+      // The old command and its entry in the off list are untouched: only the new file goes.
+      await rm(join(this.commandsDir, `${document.name}.md`), { force: true });
+      throw error;
     }
+    await removeProfilePath(ref.file, { backups: this.backups, agent: AGENT });
     return { itemIds: [itemId("command", document.name)], notes: [] };
   }
 
@@ -2049,7 +2075,12 @@ export class GrokProfileAdapter implements ProfileAdapter {
       case "mcp-own":
         await this.writeConfig(model, [
           { op: "delete", path: ["mcp_servers", ref.name] },
-          listEdit(doc, ["disabled_mcp_servers"], { remove: (entry) => entry === ref.name }, true)
+          listEdit(
+            doc,
+            ["disabled_mcp_servers"],
+            (await this.keepsMcpNameOff(model, ref)) ? { add: [ref.name] } : { remove: (entry) => entry === ref.name },
+            true
+          )
         ]);
         break;
       case "skill":
@@ -2057,10 +2088,11 @@ export class GrokProfileAdapter implements ProfileAdapter {
         if (ref.scope !== "user") throw profileErrors.notDeletable(item.name);
         await removeProfilePath(ref.type === "skill" ? ref.dir : ref.file, { backups: this.backups, agent: AGENT });
         this.invalidate();
-        const cleanup = model.config.error === undefined ? listEdit(doc, ["skills", "disabled"], { remove: (entry) => entry === ref.name }, true) : null;
-        if (cleanup !== null) {
-          await this.writeConfig(await this.load(), [cleanup]);
-        }
+        // Its entry in the off list also keeps the others of its name off.
+        if (isNameShared(model, ref.name, id)) break;
+        // As for a rename: the off list as it is on disk, not as it was before the inspect.
+        const fresh = { config: await this.readConfig() };
+        await this.writeConfig(fresh, [listEdit(fresh.config.doc, ["skills", "disabled"], { remove: (entry) => entry === ref.name }, true)]);
         break;
       }
       case "hook-file": {
@@ -2116,7 +2148,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     }
     const byName = new Map<string, MarketplacePluginEntry>();
     for (const raw of Array.isArray(parsed) ? parsed : []) {
-      if (!isJsonObject(raw) || raw.marketplace !== marketplace || typeof raw.name !== "string") continue;
+      if (!isRecord(raw) || raw.marketplace !== marketplace || typeof raw.name !== "string") continue;
       const installed = raw.status === "installed";
       const previous = byName.get(raw.name);
       byName.set(raw.name, {
@@ -2144,7 +2176,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       try {
         return { marketplaceDir: source.path, ...(await catalogPluginSource(source.path, plugin)) };
       } catch (error) {
-        throw profileErrors.unreadable(source.path, message(error));
+        throw profileErrors.unreadable(source.path, errorText(error));
       }
     }
     const url = source.type === "github" ? `https://github.com/${source.repo}.git` : source.url;
@@ -2233,7 +2265,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   private mcpNameTaken(model: Awaited<ReturnType<GrokProfileAdapter["load"]>>): (candidate: string) => boolean {
     const servers = tableAt(model.config.doc, ["mcp_servers"]);
     const mcpNames = new Set(model.entries.filter((entry) => entry.item.kind === "mcp").map((entry) => entry.item.name));
-    return (candidate) => mcpNames.has(candidate) || servers[candidate] !== undefined;
+    return (candidate) => mcpNames.has(candidate) || Object.hasOwn(servers, candidate);
   }
 
   private async commandNameTaken(candidate: string): Promise<boolean> {
@@ -2284,20 +2316,11 @@ export class GrokProfileAdapter implements ProfileAdapter {
   private async importSkill(requested: string, dir: string, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
     assertSkillName(requested);
     assertSafeSegment(requested);
-    let name = requested;
     const notes: string[] = [];
-    const target = (candidate: string): string => join(this.skillsDir, candidate);
-    if ((await pathKind(target(name))) !== null) {
-      if (onConflict === "fail") throw profileErrors.exists(name);
-      if (onConflict === "keep-both") {
-        name = await this.nextFreeSkillName(name);
-        notes.push(`Added as "${name}".`);
-      } else {
-        await removeProfilePath(target(name), { backups: this.backups, agent: AGENT });
-      }
-    }
-    await copyTree(dir, target(name), { refuseSymlinks: true });
-    const document = await this.readDocument(join(target(name), "SKILL.md"));
+    const name = await this.claimSkillName(requested, onConflict, notes);
+    const target = join(this.skillsDir, name);
+    await copyTree(dir, target, { refuseSymlinks: true });
+    const document = await this.readDocument(join(target, "SKILL.md"));
     if (document.frontmatter.name !== name) {
       await writeSkill(this.skillsDir, { name, frontmatter: {}, body: document.body }, { backups: this.backups, agent: AGENT, mergeExisting: true });
     }

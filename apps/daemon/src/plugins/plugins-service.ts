@@ -1,6 +1,6 @@
 /**
- * The built-in plugins behind Settings → Plugins (spec §3.3, §4.3–4.4, §5).
- * Both are turned on once for the whole server (`enabled`). "Better TS
+ * The built-in plugins behind Settings → Plugins.
+ * Each is turned on once for the whole server (`enabled`). "Better TS
  * Typecheck" is one engine — tsrs or tsc-rs, native ports of TypeScript 7 —
  * installed and kept up to date under `<appdir>/daemon/plugins/ts-rust/`, and
  * redirected to from every `tsc` an Orquester session runs inside a workspace
@@ -36,7 +36,7 @@
  * `events` emits `"changed"` with the whole {@link PluginsResponse} after every
  * state or job change, in order.
  *
- * Boxes (Ephemeral AI VMs spec §10): the box tooling provisioner reads ts-rust's
+ * Boxes: the box tooling provisioner reads ts-rust's
  * state through `tsRustToolingState` and reports each box's install back
  * (`setBoxToolingStatusSource`, `boxToolingChanged`) as `PluginInfo.boxes`.
  *
@@ -48,7 +48,7 @@
  * live on its record (`settings`; `pluginSettings` / `updatePluginSettings`).
  */
 import { EventEmitter } from "node:events";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   type PluginBoxToolingStatus,
@@ -73,8 +73,10 @@ import {
   storedTsCheckerEngine,
   tsRustPreloadPath
 } from "@orquester/config";
+import { asRecord } from "@orquester/config/json";
 import type { Broadcaster } from "../broadcaster.ts";
 import { createKnowledgeGraphUpdater } from "../knowledge/install/updater.ts";
+import { isFile } from "../path-probes.ts";
 import { BUILT_IN_PLUGINS, pluginCatalogEntry } from "./catalog.ts";
 import { PluginsError } from "./errors.ts";
 import { setSessionNodePreload } from "./session-env.ts";
@@ -292,9 +294,7 @@ export class PluginsService {
     await this.ensureReadable();
     const settings = await this.mutate((config) => {
       const state = stateIn(config, id);
-      const current = state.settings;
-      const next: Record<string, unknown> =
-        typeof current === "object" && current !== null && !Array.isArray(current) ? { ...(current as Record<string, unknown>) } : {};
+      const next: Record<string, unknown> = { ...asRecord(state.settings) };
       for (const [key, value] of Object.entries(patch)) {
         if (value === undefined) delete next[key];
         else next[key] = value;
@@ -397,11 +397,13 @@ export class PluginsService {
     await this.ensureReadable();
     this.assertIdle(lane);
     await this.onJobQueue(lane, async () => {
-      if (this.state(id).enabled === true) {
-        throw new PluginsError(409, "PLUGIN_ENABLED", "Turn the plugin off before removing its downloads.");
-      }
+      // Checked on the fresh record: turning the plugin on may be queued ahead of this write.
       await this.mutate((config) => {
-        lane.updater.clearRecords(stateIn(config, id));
+        const state = stateIn(config, id);
+        if (state.enabled === true) {
+          throw new PluginsError(409, "PLUGIN_ENABLED", "Turn the plugin off before removing its downloads.");
+        }
+        lane.updater.clearRecords(state);
       });
       this.emitChanged();
       await lane.updater.removeFiles();
@@ -409,7 +411,7 @@ export class PluginsService {
     return this.get(id);
   }
 
-  // ---- boxes (Ephemeral AI VMs spec §10) -----------------------------------------------------
+  // ---- boxes -----------------------------------------------------
 
   /**
    * ts-rust's state as the box tooling needs it: on or off, the engine
@@ -881,11 +883,4 @@ function installedFiles(target: PluginUpdateTarget, version: string): Promise<bo
 
 function installedInfo(version: PluginInstalledVersion | undefined): PluginInfo["current"] {
   return version ? { version: version.version, integrity: version.integrity, installedAt: version.installedAt } : null;
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (info) => info.isFile(),
-    () => false
-  );
 }

@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/web/src/pendingUserInput.ts
 /**
- * The question card's answer model (spec §7.5).
+ * The question card's answer model.
  *
  * One draft per question, resolved into the `answers` map `/answer` takes. The
  * rules that are not obvious:
@@ -170,26 +170,11 @@ export function buildPendingUserInputAnswers(
   return answers;
 }
 
-function countAnsweredPendingUserInputQuestions(
-  questions: readonly UserInputQuestion[],
-  draftAnswers: Record<string, PendingAnswerDraft>
-): number {
-  return questions.reduce(
-    (count, question) =>
-      resolvePendingUserInputAnswer(question, draftAnswers[question.id]) !== null ? count + 1 : count,
-    0
-  );
-}
-
 export interface PendingUserInputProgress {
   questionIndex: number;
   activeQuestion: UserInputQuestion | null;
-  activeDraft: PendingAnswerDraft | undefined;
   selectedOptionValues: string[];
   customAnswer: string;
-  resolvedAnswer: string | string[] | null;
-  usingCustomAnswer: boolean;
-  answeredQuestionCount: number;
   isLastQuestion: boolean;
   isComplete: boolean;
   canAdvance: boolean;
@@ -213,12 +198,8 @@ export function derivePendingUserInputProgress(
   return {
     questionIndex: normalizedIndex,
     activeQuestion,
-    activeDraft,
     selectedOptionValues: normalizeSelectedOptionValues(activeDraft?.selectedOptionValues),
     customAnswer,
-    resolvedAnswer,
-    usingCustomAnswer: customAnswer.trim().length > 0,
-    answeredQuestionCount: countAnsweredPendingUserInputQuestions(questions, draftAnswers),
     isLastQuestion: questions.length === 0 ? true : normalizedIndex >= questions.length - 1,
     isComplete: buildPendingUserInputAnswers(questions, draftAnswers) !== null,
     canAdvance: resolvedAnswer !== null
@@ -319,7 +300,7 @@ export interface QuestionShortcutInput {
  * The 1–9 shortcut: which option (0-based) a keydown picks, or `null`.
  *
  * An answer cannot be taken back, so every doubt is a `null`. A hidden tab's
- * card stays mounted (Q2-2), a digit typed into a field is text, and a chord
+ * card stays mounted, a digit typed into a field is text, and a chord
  * with a modifier is somebody else's. **An open layer keeps the key** — the
  * one rule the chat's Escape follows too: while a modal, a sheet, a menu or a
  * popover is up, keys that would act on the chat behind it stand down. Focus

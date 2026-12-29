@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/orchestration/fix-wave.test.ts
 //!
-//! Regression tests for the fix wave. Each one fails against the code as it was before its fix; the finding id is named so the pairing stays legible.
+//! Orchestrator regressions: cold load, failed sends, deletion, watchdog, payload slimming, plans, attachment caps, reverts.
 use crate::assert_matches_re;
-use crate::support::{activities, command, count_calls, head_of, ingest, runtime_event, text};
+use crate::support::{activities, command, ingest, runtime_event, text};
 use orq_agent_host_1::agent_host::services::{AttachmentPutInput, ThreadStore};
 use orq_agent_host_2::agent_host::orchestration::testing::{
-    ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, create_test_host,
+    ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, count_calls, create_test_host, push_activity,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{ThreadReadOptions, ThreadSubscription};
@@ -41,16 +41,6 @@ async fn snapshot(host: &TestHost, thread_id: &str) -> Value {
     json::to_value(&read)["thread"].clone()
 }
 
-/// A row, `activity`'s fields over the defaults.
-async fn push_activity(host: &TestHost, thread_id: &str, activity: Value) {
-    let now = host.clock.now_iso();
-    let mut row = json!({
-        "kind": "activity", "tone": "info", "summary": activity["activityKind"], "payload": {}, "turnId": null, "createdAt": now, "updatedAt": now
-    });
-    row.as_object_mut().unwrap().extend(activity.as_object().unwrap().clone());
-    ingest(host, thread_id, &format!("ing-{}", text(&row["id"])), "thread.activity-appended", json!({ "activity": row })).await;
-}
-
 /// A settled turn with its completion checkpoint, the way a real thread gets one: the prompt and the `/turn` command's pending row, the provider's id
 /// adopted by a `running` session, `ready`, then the checkpoint.
 async fn seed_checkpointed_turn(host: &TestHost, thread_id: &str, turn_id: &str, turn_count: i64) {
@@ -76,7 +66,7 @@ fn start_failure(host: &TestHost, thread_id: &str) -> String {
     row.map(|row| json::stringify(&row["payload"])).unwrap_or_default()
 }
 
-/// Q1-1: one runtime per thread under concurrent first-touches — a subscription taken while the thread is cold still receives events
+/// one runtime per thread under concurrent first-touches — a subscription taken while the thread is cold still receives events
 #[rt::test]
 async fn a_subscription_taken_while_the_thread_is_cold_receives_events() {
     let first = host();
@@ -112,7 +102,7 @@ async fn a_subscription_taken_while_the_thread_is_cold_receives_events() {
     next.stop().await.unwrap();
 }
 
-/// Q1-8: a failed sendTurn settles the session instead of leaving it starting — persists error, so /session/stop and /revert can still recover the
+/// a failed sendTurn settles the session instead of leaving it starting — persists error, so /session/stop and /revert can still recover the
 /// thread
 #[rt::test]
 async fn a_failed_send_turn_settles_the_session() {
@@ -122,7 +112,7 @@ async fn a_failed_send_turn_settles_the_session() {
     turn(&host, &thread_id, "go").await;
     host.settle().await.unwrap();
 
-    let head = head_of(&host.store, &thread_id);
+    let head = host.store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Error);
     assert_eq!(head.session.active_turn_id, None);
     assert_matches_re!(head.session.last_error.unwrap(), "provider refused the turn");
@@ -130,7 +120,33 @@ async fn a_failed_send_turn_settles_the_session() {
     host.stop().await.unwrap();
 }
 
-/// Q1-9 / Q1-25: deleting a thread frees what the host held for it — delivers the terminal deletion event to subscribers
+/// a failed sendTurn settles the session instead of leaving it starting — a send the host's own stop tears down is no failure of the turn
+#[rt::test]
+async fn a_send_the_hosts_own_stop_tears_down_is_no_failure() {
+    let host = host();
+    let thread_id = new_thread(&host).await;
+    let (sending, asked) = (Rc::new(Deferred::new()), Rc::new(Deferred::new()));
+    let (stopped, reached) = (sending.clone(), asked.clone());
+    host.adapter.overrides.send_turn.set(Rc::new(move |_| {
+        reached.resolve(());
+        let stopped = stopped.promise();
+        rt::spawn(async move {
+            stopped.await;
+            Err(Error::new("the session was stopped"))
+        })
+    }));
+    turn(&host, &thread_id, "go").await;
+    asked.promise().await;
+    host.orchestrator.begin_teardown();
+    sending.resolve(());
+    host.settle().await.unwrap();
+
+    assert_eq!(activities(&host.store, &thread_id), Vec::<Value>::new());
+    assert_eq!(host.store.head(&thread_id).session.status, ThreadSessionStatus::Starting, "the next host settles it");
+    host.stop().await.unwrap();
+}
+
+/// deleting a thread tells its open streams — delivers the terminal deletion event to subscribers
 #[rt::test]
 async fn deleting_a_thread_delivers_the_terminal_event() {
     let host = host();
@@ -148,7 +164,7 @@ async fn deleting_a_thread_delivers_the_terminal_event() {
     host.stop().await.unwrap();
 }
 
-/// Q1-10: a continuation arms the turn watchdog — the resumed turn has a liveness bound like any other
+/// a continuation arms the turn watchdog — the resumed turn has a liveness bound like any other
 #[rt::test(paused)]
 async fn a_continuation_arms_the_turn_watchdog() {
     let opted = || TestHostOptions { continuation_enabled: Some(Rc::new(|_| true)), ..Default::default() };
@@ -159,8 +175,7 @@ async fn a_continuation_arms_the_turn_watchdog() {
     first.stop().await.unwrap();
 
     let next = create_test_host(TestHostOptions { store: Some(first.store.clone()), ..opted() });
-    next.orchestrator.reconcile().await;
-    next.settle().await.unwrap();
+    next.boot().await;
     assert_eq!(count_calls(&next.adapter, ScriptedCallKind::SendTurn), 1);
 
     // The watchdog only arms once the protocol shows observable progress, so drive it: without a watchdog on the continuation path the consumer
@@ -178,7 +193,7 @@ async fn a_continuation_arms_the_turn_watchdog() {
     next.clock.advance(10 * 60_000);
     time::advance(10 * 60_000).await;
     next.settle().await.unwrap();
-    let head = head_of(&next.store, &thread_id);
+    let head = next.store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Error);
     assert_eq!(head.session.active_turn_id, None);
     assert!(activities(&next.store, &thread_id).iter().any(|row| row["activityKind"] == "runtime.error"));
@@ -187,7 +202,7 @@ async fn a_continuation_arms_the_turn_watchdog() {
     next.stop().await.unwrap();
 }
 
-/// R5-1: activity payloads are slimmed on the way out, not on disk — the snapshot caps a huge tool payload and stamps truncated
+/// activity payloads are slimmed on the way out, not on disk — the snapshot caps a huge tool payload and stamps truncated
 #[rt::test]
 async fn the_snapshot_caps_a_huge_tool_payload() {
     let host = host();
@@ -210,7 +225,7 @@ async fn the_snapshot_caps_a_huge_tool_payload() {
     host.stop().await.unwrap();
 }
 
-/// R6-3: hasActionableProposedPlan means the LATEST plan is unimplemented — clears once the user sends the implementation turn
+/// hasActionableProposedPlan means the LATEST plan is unimplemented — clears once the user sends the implementation turn
 #[rt::test]
 async fn an_actionable_plan_clears_once_it_is_implemented() {
     let host = host();
@@ -243,7 +258,7 @@ async fn oversized_image(host: &TestHost, dir: &TempDir, thread_id: &str) -> Val
 }
 const OVER_THE_CAP: &str = "10485761 bytes.*10485760-byte limit";
 
-/// S1-7: the image cap is re-checked against the stat'd file at dispatch — refuses a 'small image' that is really a large file
+/// the image cap is re-checked against the stat'd file at dispatch — refuses a 'small image' that is really a large file
 #[rt::test]
 async fn a_small_image_that_is_really_a_large_file_is_refused() {
     let dir = temp_dir("agent-host-attach-");
@@ -257,8 +272,7 @@ async fn a_small_image_that_is_really_a_large_file_is_refused() {
     host.stop().await.unwrap();
 }
 
-// S1-7 on every path: the re-check used to live in the direct path only, so a turn queued behind a compaction and a message-mode answer's steer reached
-// the provider with a "small image" the file itself contradicted.
+// Every path to the provider re-checks the stored file's real size, not the size the client claimed.
 
 /// a turn queued behind a compaction
 #[rt::test]
@@ -322,7 +336,7 @@ async fn a_message_mode_answers_steer_is_re_checked() {
     host.stop().await.unwrap();
 }
 
-/// E2: a pending turn row is adopted, never settled — a `ready` session state while a turn start is in flight does not complete it
+/// a pending turn row is adopted, never settled — a `ready` session state while a turn start is in flight does not complete it
 #[rt::test]
 async fn a_ready_session_does_not_complete_a_turn_start_in_flight() {
     let host = host();
@@ -340,12 +354,12 @@ async fn a_ready_session_does_not_complete_a_turn_start_in_flight() {
     host.stop().await.unwrap();
 }
 
-/// E8: a capture for a reverted turn never resurrects the head — drops a turn-diff whose turn count is above the revert target
+/// a capture for a reverted turn never resurrects the head — drops a turn-diff whose turn count is above the revert target
 #[rt::test]
 async fn a_capture_for_a_reverted_turn_never_resurrects_the_head() {
     let host = host();
     let thread_id = new_thread(&host).await;
-    // Three started turns, each with its checkpoint: turns count by ORDER (§5.5), so a rewind to 2 needs two turns to keep.
+    // Three started turns, each with its checkpoint: turns count by ORDER, so a rewind to 2 needs two turns to keep.
     for turn_count in 1..=3 {
         seed_checkpointed_turn(&host, &thread_id, &format!("turn-{turn_count}"), turn_count).await;
     }

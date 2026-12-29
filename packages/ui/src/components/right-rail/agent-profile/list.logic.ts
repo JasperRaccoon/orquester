@@ -1,10 +1,10 @@
 /**
  * The Agent profile panel's pure rules: the kind tabs and their counts, which
- * tab is shown, the search (across every kind), what "+ Add" lists first, the
- * grouping in `AGENT_PROFILE_KINDS` order, which state the list
- * shows instead of rows, what a row's switch says and why it may be disabled,
- * where an item can be copied to, and the instructions card's line. No React,
- * no store — `list.logic.test.ts` owns them.
+ * tab is shown, the search (across every kind), the grouping in
+ * `AGENT_PROFILE_KINDS` order, which state the list shows instead of rows, what
+ * a row's switch says and why it may be disabled, where an item can be copied
+ * to, and the instructions card's line. No React, no store —
+ * `list.logic.test.ts` owns them.
  */
 
 import {
@@ -23,7 +23,8 @@ import {
   type ProfileItemKind
 } from "@orquester/api";
 
-import { formatAgo } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
+import { instructionsFileName } from "./editor/instructions.logic";
 
 /** The tabs' short labels ("MCP" rather than "MCP servers"). */
 const PROFILE_KIND_TAB_LABELS: Record<ProfileItemKind, string> = {
@@ -396,20 +397,15 @@ export function manageInAgent(item: ProfileItem): AgentProfileAgentId | null {
 // The instructions card
 // ---------------------------------------------------------------------------
 
-function fileNameOf(path: string): string {
-  const parts = path.split(/[\\/]/).filter((part) => part.length > 0);
-  return parts[parts.length - 1] ?? "";
-}
-
 /** "CLAUDE.md" and "42 lines · edited 2h ago" (or "Not created yet"). */
 export function instructionsLine(
   info: ProfileInstructionsInfo,
   now: number
 ): { fileName: string; detail: string } {
-  const fileName = fileNameOf(info.path) || "Instructions";
+  const fileName = instructionsFileName(info.path) || "Instructions";
   if (!info.exists) return { fileName, detail: "Not created yet — click to write it" };
   const parts = [`${info.lines} ${info.lines === 1 ? "line" : "lines"}`];
-  const ago = formatAgo(info.mtime ?? null, now);
+  const ago = relativeTime(info.mtime ?? null, now);
   if (ago.length > 0) parts.push(`edited ${ago}`);
   return { fileName, detail: parts.join(" · ") };
 }
@@ -423,8 +419,7 @@ export function instructionsLine(
  * segmented control of four icon + name buttons: those measure about 308 px
  * with a wide system font (DejaVu Sans at 12 px) — the buttons, their gaps
  * and the group's padding — and the panel keeps 24 px of padding, so a panel
- * any narrower would clip "OpenCode". The dock's default 320 px (319 inside
- * its border) shows the dropdown; a 360 px phone's section (352) the segments.
+ * any narrower would clip "OpenCode".
  */
 const AGENT_PICKER_SEGMENTED_MIN_WIDTH = 336;
 

@@ -1,5 +1,5 @@
 /**
- * The touch gesture recogniser for the desktop view (spec 2026-11-10 R3.1–R3.2).
+ * The touch gesture recogniser for the desktop view.
  * Touch pointer sequences go in; pointer, button, key and scroll calls on a
  * `DesktopInputSink` and local zoom / cursor changes come out. Pure apart from
  * the long-press timer (`setTimeout`, mockable).
@@ -129,10 +129,6 @@ export class DesktopGestureRecognizer {
     this.inputMode = mode;
   }
 
-  get mode(): DesktopInputMode {
-    return this.inputMode;
-  }
-
   set mode(mode: DesktopInputMode) {
     if (mode === this.inputMode) return;
     this.cancel();
@@ -141,10 +137,6 @@ export class DesktopGestureRecognizer {
 
   get state(): DesktopGestureState {
     return { zoom: this.zoomState, cursor: this.cursorAt };
-  }
-
-  get active(): boolean {
-    return this.gesture !== null;
   }
 
   // ---- Pointer input --------------------------------------------------------

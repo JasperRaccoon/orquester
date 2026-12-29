@@ -36,6 +36,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxExecOptions, BoxHostForward, BoxHub, BoxProcess, BoxProcessExt, BoxRegistry, ProjectLocation,
 };
 use orq_config_3::config_pkg::StoredBox;
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_2::browsers::{BrowserChrome, BrowserError, RemoteChromeLaunchOptions, RemoteChromeLauncher, is_retryable_sandbox_failure};
 use rt::abort::{AbortController, AbortSignal};
 use rt::events::Subscription;
@@ -91,8 +92,6 @@ pub struct BoxBrowsersDeps {
     pub reconnect_deadline_ms: Option<i64>,
     /// Deadline for a stopping Chromium to exit before it is SIGKILLed (and again after). Default 5 s.
     pub exit_deadline_ms: Option<i64>,
-    /// Largest CDP message accepted from a box Chromium. Default [`BOX_CDP_MAX_PAYLOAD`].
-    pub cdp_max_payload: Option<i32>,
 }
 impl BoxBrowsersDeps {
     /// The required ones; every other field is `None`.
@@ -105,7 +104,6 @@ impl BoxBrowsersDeps {
             launch_deadline_ms: None,
             reconnect_deadline_ms: None,
             exit_deadline_ms: None,
-            cdp_max_payload: None,
         }
     }
 }
@@ -128,7 +126,7 @@ const STDERR_TAIL_CHARS: i64 = 2_000;
 /// The box's output buffer for a Chromium process. Its stderr is read as it comes; the buffer only absorbs bursts while the link is
 /// slow (a viewer that falls behind it ends with an error).
 const PROC_BUFFER_BYTES: i64 = 1024 * 1024;
-const PROGRESS_MAX_CHARS: i64 = 200;
+const PROGRESS_MAX_CHARS: usize = 200;
 
 /// A project box whose Browser tab runs Chromium in the box: the Linux kinds.
 fn box_runs_browser(record: &StoredBox) -> bool {
@@ -180,13 +178,13 @@ fn box_chromium_args(profile_dir: &str, no_sandbox: bool) -> Vec<String> {
 }
 
 /// A CDP transport over `ws` with a message size cap and a handshake deadline (puppeteer's own allows 256 MiB messages and waits on
-/// the handshake without one). `handshake_timeout`: ms, 10 s when `None`.
-pub async fn connect_bounded_transport(url: &str, max_payload: i32, handshake_timeout: Option<i64>) -> Result<Rc<dyn ConnectionTransport>> {
+/// the handshake without one).
+pub async fn connect_bounded_transport(url: &str, max_payload: i32) -> Result<Rc<dyn ConnectionTransport>> {
     let options = ClientOptions {
         per_message_deflate: false.into(),
         allow_synchronous_events: Some(false),
         max_payload: Some(max_payload.into()),
-        handshake_timeout: Some(handshake_timeout.unwrap_or(CDP_HANDSHAKE_DEADLINE_MS)),
+        handshake_timeout: Some(CDP_HANDSHAKE_DEADLINE_MS),
         ..Default::default()
     };
     let ws = WebSocket::new(url, options)?;
@@ -373,14 +371,15 @@ pub struct BoxBrowsers {
     /// Closes under way per project hash. A Chromium can close on its own (its channel failed, it crashed) while `BrowserManager`
     /// already relaunches: the new one waits for the old one's end.
     closing_by_project: RefCell<IndexMap<String, Vec<Promise<()>>>>,
-    /// In-flight leftover sweeps per box, so a launch waits for one already running.
-    sweeping: RefCell<IndexMap<String, Promise<()>>>,
+    /// Starts under way, until their Chromium is tracked or torn down.
+    starting: RefCell<Vec<Promise<()>>>,
+    /// One leftover sweep at a time per box, so a launch waits for one already running.
+    sweeping: KeyedQueue,
     unsubscribe: RefCell<Vec<Subscription>>,
     stopping: AbortController,
     launch_deadline_ms: i64,
     reconnect_deadline_ms: i64,
     exit_deadline_ms: i64,
-    cdp_max_payload: i32,
 }
 impl BoxBrowsers {
     /// Starts listening: a box back on its link is swept, a destroyed one's Chromiums are closed.
@@ -390,13 +389,13 @@ impl BoxBrowsers {
             owned: RefCell::default(),
             debug_ports: RefCell::default(),
             closing_by_project: RefCell::default(),
-            sweeping: RefCell::default(),
+            starting: RefCell::default(),
+            sweeping: KeyedQueue::default(),
             unsubscribe: RefCell::default(),
             stopping: AbortController::new(),
             launch_deadline_ms: deps.launch_deadline_ms.unwrap_or(DEFAULT_LAUNCH_DEADLINE_MS),
             reconnect_deadline_ms: deps.reconnect_deadline_ms.unwrap_or(DEFAULT_RECONNECT_DEADLINE_MS),
             exit_deadline_ms: deps.exit_deadline_ms.unwrap_or(DEFAULT_EXIT_DEADLINE_MS),
-            cdp_max_payload: deps.cdp_max_payload.unwrap_or(BOX_CDP_MAX_PAYLOAD),
             deps,
         });
         let this = Rc::downgrade(&browsers);
@@ -448,8 +447,12 @@ impl BoxBrowsers {
         self.stopping.abort();
         let unsubscribe = std::mem::take(&mut *self.unsubscribe.borrow_mut());
         unsubscribe.iter().for_each(Subscription::off);
+        // A start the abort just cancelled and a close already under way still need the links for their kill.
+        let mut ending = self.starting.borrow().clone();
+        ending.extend(self.closing_by_project.borrow().values().flatten().cloned());
         let box_ids: Vec<String> = self.live.borrow().keys().cloned().collect();
-        futures::future::join_all(box_ids.iter().map(|box_id| self.close_box(box_id))).await;
+        let closing = futures::future::join_all(box_ids.iter().map(|box_id| self.close_box(box_id)));
+        futures::join!(futures::future::join_all(ending), closing);
     }
 
     /// The box ports this module's Chromiums listen on (their debugging endpoints): not a dev server, so never offered as one
@@ -497,7 +500,7 @@ impl BoxBrowsers {
         let progress = Rc::new(move |line: &str| {
             let text = str16::trim(line);
             if !text.is_empty() && !silenced.aborted() {
-                on_progress(&str16::slice(text, 0, PROGRESS_MAX_CHARS));
+                on_progress(str16::head(text, PROGRESS_MAX_CHARS));
             }
         });
         let connection = match connection.or_else(|| self.deps.hub.get(&box_id)).filter(|connection| connection.connected()) {
@@ -543,7 +546,15 @@ impl BoxBrowsers {
         }
 
         progress("Starting Chromium in the VM…");
-        let start = |sandboxed| self.start(&connection, &box_id, &hash, &runtime.chromium_path, &profile_dir, sandboxed, &signal);
+        let start = async |sandboxed| {
+            let ended = Deferred::new();
+            let run = ended.promise();
+            self.starting.borrow_mut().push(run.clone());
+            let started = self.start(&connection, &box_id, &hash, &runtime.chromium_path, &profile_dir, sandboxed, &signal).await;
+            self.starting.borrow_mut().retain(|start| !start.ptr_eq(&run));
+            ended.resolve(());
+            started
+        };
         let started = match start(!runtime.no_sandbox).await {
             // As on the host: a sandbox that is not usable in the box is the one retryable failure, retried once unsandboxed and
             // flagged (never silently). Only while the link is up and the first process is known to have ended: a link lost
@@ -649,8 +660,7 @@ impl BoxBrowsers {
             let forward = unless_aborted(forwarding, signal, |late| rt::spawn(async move { late.close().await }).detach()).await?;
             started.forward = Some(forward.clone());
             let url = format!("ws://127.0.0.1:{}{}", forward.host_port(), endpoint.path);
-            let max_payload = self.cdp_max_payload;
-            let connecting = rt::spawn(async move { connect_bounded_transport(&url, max_payload, None).await });
+            let connecting = rt::spawn(async move { connect_bounded_transport(&url, BOX_CDP_MAX_PAYLOAD).await });
             let cdp = unless_aborted(connecting, signal, |late| late.close()).await?;
             transport = Some(cdp.clone());
             let options = ConnectOptions {
@@ -717,19 +727,18 @@ impl BoxBrowsers {
         let aborted = found.clone();
         let listener = signal.on_abort(move |_| _ = aborted.reject(cancelled()));
         let (announced, pending) = (found.clone(), RefCell::new(String::new()));
-        let data = stderr.on_data(move |chunk| {
+        let data = stderr.on_text(move |text| {
             if announced.is_settled() {
                 return;
             }
-            let text = rt::stream::text(chunk);
             {
                 let mut tail = tail.borrow_mut();
-                tail.push_str(&text);
+                tail.push_str(text);
                 let kept = str16::slice_from(&tail, -STDERR_TAIL_CHARS).into_owned();
                 *tail = kept;
             }
             let mut pending = pending.borrow_mut();
-            pending.push_str(&text);
+            pending.push_str(text);
             if let Some((lines, rest)) = pending.rsplit_once('\n') {
                 if let Some(endpoint) = lines.split('\n').find_map(parse_devtools_listening) {
                     announced.resolve(Ok(endpoint));
@@ -865,11 +874,13 @@ impl BoxBrowsers {
     async fn teardown(&self, connection: &Rc<dyn BoxConnection>, proc_id: &str, started: Started) -> bool {
         let Started { proc, forward, browser } = started;
         let mut ended = proc.is_none();
+        let had_browser = browser.is_some();
         if let Some(browser) = browser.filter(|browser| browser.connected()) {
             let _ = with_deadline(browser.close(), self.exit_deadline_ms).await;
         }
         if let Some(proc) = proc.filter(|_| connection.connected()) {
-            ended = proc.wait_exit(self.exit_deadline_ms).await;
+            // Without a browser nothing has asked the process to exit: there is no exit to wait for.
+            ended = if had_browser { proc.wait_exit(self.exit_deadline_ms).await } else { proc.has_exited() };
             if !ended && !proc.unobservable.get() && connection.connected() {
                 proc.proc.kill(Some(SIGKILL));
                 let _ = sigkill(connection, proc_id).await;
@@ -905,29 +916,8 @@ impl BoxBrowsers {
     /// Stop and release the box's Chromium processes this daemon does not own whose id starts with `prefix` (all of them, or one
     /// project's). With a connection (a launch), a leftover that does not end fails the launch; a reconnect's sweep only logs.
     fn sweep_box(self: &Rc<Self>, box_id: &str, prefix: &str, launching: Option<Rc<dyn BoxConnection>>) -> Promise<Result<()>> {
-        let previous = self.sweeping.borrow().get(box_id).cloned();
         let (this, own_box, prefix) = (self.clone(), box_id.to_owned(), prefix.to_owned());
-        let run = rt::spawn(async move {
-            // `previous.then(…)`: never within this call.
-            rt::promise::tick().await;
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            this.sweep(&own_box, &prefix, launching).await
-        });
-        let swept = run.clone();
-        let settled = rt::spawn(async move { _ = swept.await });
-        self.sweeping.borrow_mut().insert(box_id.to_owned(), settled.clone());
-        let (this, box_id) = (self.clone(), box_id.to_owned());
-        rt::spawn(async move {
-            settled.clone().await;
-            let mut sweeping = this.sweeping.borrow_mut();
-            if sweeping.get(&box_id).is_some_and(|last| last.ptr_eq(&settled)) {
-                sweeping.shift_remove(&box_id);
-            }
-        })
-        .detach();
-        run
+        self.sweeping.run(box_id, async move { this.sweep(&own_box, &prefix, launching).await })
     }
 
     async fn sweep(&self, box_id: &str, prefix: &str, launching: Option<Rc<dyn BoxConnection>>) -> Result<()> {

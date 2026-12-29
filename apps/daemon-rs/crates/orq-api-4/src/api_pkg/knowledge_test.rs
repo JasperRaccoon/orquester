@@ -121,6 +121,15 @@ fn file_names_citations_and_filter_lists_are_cut_and_escaped_as_the_ts_ones() {
     assert_eq!(encode_knowledge_filter_list::<&str>(&[]), None);
 }
 
+/// knowledgeCitation: a long title is cut before an emoji, never through it
+#[test]
+fn knowledge_citation_cuts_a_long_title_before_an_emoji() {
+    let cited = |title: &str| knowledge_citation(KnowledgeCitationEntry { id: "ke_abcdefghijkl", title, ..Default::default() });
+    let x = |count: usize| "x".repeat(count);
+    assert_eq!(cited(&format!("{}😀 more", x(78))), format!("[{}…](orquester-knowledge:entry/ke_abcdefghijkl)", x(78)));
+    assert_eq!(cited(&format!("{}😀 more", x(77))), format!("[{}😀…](orquester-knowledge:entry/ke_abcdefghijkl)", x(77)));
+}
+
 /// Not in the TS suite: a legacy account id's policy, and back.
 #[test]
 fn a_legacy_account_id_means_a_fixed_order_and_none_the_least_used() {

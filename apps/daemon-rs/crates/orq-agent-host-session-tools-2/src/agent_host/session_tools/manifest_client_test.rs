@@ -1,12 +1,14 @@
 //! Port of apps/daemon/src/agent-host/session-tools/manifest-client.test.ts
 //!
-//! The host's manifest read (unified MCP design 2026-10-15 §9.4, §14.1) over a real unix socket: the daemon's manifest; a daemon without
+//! The host's manifest read over a real unix socket: the daemon's manifest; a daemon without
 //! the route (its generic route-miss 404) → the legacy definitions; a thread it has no tab for → none; anything else → unavailable (the
 //! fallback list).
 use super::*;
-use rt::http::{Server, ServerResponse, create_server};
+use rt::buffer;
+use rt::http::{HttpHeaders, Server, ServerResponse, create_server};
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
+use std::cell::RefCell;
 
 /// `(url, authorization, body)` of a request.
 type Asked = (String, Option<String>, String);
@@ -70,7 +72,6 @@ async fn the_daemons_manifest_is_asked_with_the_hosts_bearer_for_a_launch() {
         tools: vec!["list_sessions".into()],
         instructions: "## Orquester".into(),
         deny: vec!["remote".into()],
-        toolsets: Some(vec!["core".into()]),
         ..Default::default()
     };
     assert_eq!(daemon.client("host-token", None)("thread-1").await, expected.into());

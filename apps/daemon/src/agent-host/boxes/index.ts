@@ -1,5 +1,5 @@
 /**
- * Agent host — agent CLIs in boxes (spec 2026-10-19 §7, §8.4, §8.5).
+ * Agent host — agent CLIs in boxes.
  *
  * An agent chat whose project is a box runs its CLI IN the box and behaves
  * like a host chat. The adapters stay the owners of their protocols; what is
@@ -34,22 +34,23 @@ import type { BoxDetachedProcInfo, BoxPathMap, BoxSysInfo } from "@orquester/api
 import { agentAccountsDir, boxMcpSettingsPath, runInBoxServerNames, sessionProfileDir } from "@orquester/config";
 
 import { credentialPath, grantFromCredentials, nodeCredentialFiles, type CredentialFiles } from "../../boxes/broker/credentials.ts";
-import { BOX_DISCONNECTED } from "../../boxes/client/mux.ts";
 import type { AgentTokenGrant, BoxConnection } from "../../boxes/contracts.ts";
+import { KeyedQueue } from "../../keyed-queue.ts";
 import type { AdapterContext, AdapterLogger } from "../adapter.ts";
 import type { HostThreadBox, HostThreadProfile } from "../host-protocol.ts";
 import { createBoxGitRunner } from "../checkpoints/box-git.ts";
 import type { GitRunner } from "../checkpoints/git.ts";
 import { ACCOUNT_HOME_ENV_VAR } from "../support/env.ts";
-import type { ChildExitReason, ProviderChild } from "../support/spawn.ts";
+import type { ProviderChild } from "../support/spawn.ts";
 import { buildBoxProviderEnv, type BoxEnvResult } from "./box-env.ts";
 import { boxLoginPath, ensureBoxAgentCli, probeBoxVersion } from "./box-tools.ts";
 import { boxClaudeSpawner } from "./claude-process.ts";
 import { BoxConnectionPool, type BoxConnector } from "./connections.ts";
 import { BoxDaemonCallError, type BoxSyncClient, type BoxTokenSource } from "./daemon-client.ts";
-import { BoxLaunchError, describeBoxFailure } from "./errors.ts";
+import { BoxLaunchError, describeBoxFailure, isLinkDrop } from "./errors.ts";
 import { mapHostValue } from "./launch-info.ts";
 import {
+  clearMcpBridgeEntries,
   MCP_BRIDGE_ENTRY_VERSION,
   removeMcpBridgeEntries,
   writeMcpBridgeEntry,
@@ -75,12 +76,6 @@ function isTokenAgent(agent: AgentAdapterId): agent is TokenAgent {
   return agent === "claude" || agent === "codex" || agent === "grok";
 }
 
-/** A failure that only says the box's link went away: the daemon's (`BOX_NOT_READY`, `BOX_DISCONNECTED`) or this host's own. */
-function isLinkDrop(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return code === BOX_DISCONNECTED || code === "BOX_NOT_READY";
-}
-
 /** How long a SIGKILLed leftover CLI may take to be reported gone before the start fails. */
 const LEFTOVER_STOP_DEADLINE_MS = 15_000;
 
@@ -97,6 +92,8 @@ export interface BoxLaunchInput {
    * account home; a Codex profile's prepared home). Default: `home.path`.
    */
   configRoot?: string;
+  /** HOST paths of further config directories the CLI loads beside `configRoot`: synced, never holding transcripts. */
+  extraConfigRoots?: readonly string[];
   /** The provider session this start resumes: its transcript is pushed into the box first. */
   resumeSessionRef?: string | null;
   /** False for a short-lived helper (a fork's process, a probe): no config sync. Default true. */
@@ -108,8 +105,6 @@ export interface BoxLaunchInput {
 
 /** The CLI configuration a launch's MCP servers came from. */
 export interface BoxMcpBridgeResult extends McpBridgePlan {
-  /** Names the owner switched to "Run in box" (for the adapter's in-box handling). */
-  runInBox: ReadonlySet<string>;
   /** Ends caller-owned registrations (`owner: "caller"`); a no-op for the launch's own. */
   release: () => Promise<void>;
 }
@@ -235,8 +230,14 @@ export class BoxLaunch {
     );
   }
 
+  /** The error for a CLI below its minimum version, which is asked again on the next start: it may be updated in place. */
+  versionRefused(message: string): BoxLaunchError {
+    this.host.forgetVersion(this.connection, this.bin);
+    return new BoxLaunchError("BOX_CLI_VERSION", message);
+  }
+
   /**
-   * A fresh access token for the launch's account (spec §7) — never a refresh token. Claude's
+   * A fresh access token for the launch's account — never a refresh token. Claude's
    * expiry is tracked for the restart-before-expiry policy. `rejectedAccessToken`: the token the
    * CLI was refused with, which the broker renews instead of answering again. Fails with a
    * {@link BoxLaunchError}.
@@ -440,11 +441,6 @@ export class BoxLaunch {
     await this.connection.request("agent.ensurePaths", { paths: hostPaths.map((path) => this.toBox(path)) });
   }
 
-  /** The server names the owner switched to "Run in box" for this agent (Agent config, and the chat's profile). */
-  runInBoxNames(): Promise<Set<string>> {
-    return this.host.runInBoxNames(this.input.agent, this.input.profile);
-  }
-
   /**
    * Plan the launch's MCP servers (`mcp-plan.ts`) and register every bridged one, so the box's
    * `orq-agent mcp-bridge <serverId>` reaches the real server here. The adapter writes the plan
@@ -461,18 +457,20 @@ export class BoxLaunch {
       owner?: "launch" | "caller";
     } = {}
   ): Promise<BoxMcpBridgeResult> {
-    const runInBox = await this.runInBoxNames();
+    const runInBox = await this.host.runInBoxNames(this.input.agent, this.input.profile);
     const plan = planMcpBridges(servers, { runInBox, sys: this.sys });
     const owned = options.owner !== "caller";
-    const ids: string[] = [];
-    for (const server of plan.bridged) {
-      await this.register(server.name, server.serverId, server.target, owned);
-      ids.push(server.serverId);
-    }
+    const ids = plan.bridged.map((server) => server.serverId);
     const release = owned
       ? () => Promise.resolve()
       : () => removeMcpBridgeEntries(this.host.appdir, this.box.boxId, ids).catch(() => undefined);
-    return { ...plan, runInBox, release };
+    try {
+      for (const server of plan.bridged) await this.register(server.name, server.serverId, server.target, owned);
+    } catch (error) {
+      await release();
+      throw error;
+    }
+    return { ...plan, release };
   }
 
   /**
@@ -492,7 +490,8 @@ export class BoxLaunch {
     target: Parameters<typeof writeMcpBridgeEntry>[1]["target"],
     owned = true
   ): Promise<void> {
-    if (this.closed && owned) throw new BoxLaunchError("BOX_UNAVAILABLE", "This box launch has already ended.");
+    const ended = () => new BoxLaunchError("BOX_UNAVAILABLE", "This box launch has already ended.");
+    if (this.closed && owned) throw ended();
     await writeMcpBridgeEntry(this.host.appdir, {
       version: MCP_BRIDGE_ENTRY_VERSION,
       boxId: this.box.boxId,
@@ -502,10 +501,16 @@ export class BoxLaunch {
       target,
       createdAt: new Date(this.host.now()).toISOString()
     });
-    if (owned) this.bridgeIds.push(serverId);
+    if (!owned) return;
+    if (this.closed) {
+      // Closed during the write: close() did not know this entry.
+      await removeMcpBridgeEntries(this.host.appdir, this.box.boxId, [serverId]);
+      throw ended();
+    }
+    this.bridgeIds.push(serverId);
   }
 
-  /** The Grok `auth_provider_command` for this launch's account (`orq-agent token grok`, spec §7). */
+  /** The Grok `auth_provider_command` for this launch's account (`orq-agent token grok`). */
   grokAuthCommand(): string {
     const agentPath = this.sys.agentPath;
     const quoted = this.sys.os === "win32" ? `"${agentPath.replace(/"/g, "")}"` : `'${agentPath.replace(/'/g, "'\\''")}'`;
@@ -579,7 +584,7 @@ export interface AgentHostBoxes {
   turnEnded(input: BoxTurnEnd): void;
   /**
    * The orchestrator's `onTurnStarted` for a box thread: mark the turn in the daemon's config
-   * sync, so the box changes it makes become its change set (spec §8.3).
+   * sync, so the box changes it makes become its change set.
    */
   turnStarted(input: BoxTurnStart): void;
   /** The checkpoint service's git runner for a box project's repository. */
@@ -596,7 +601,11 @@ export interface AgentHostBoxesOptions {
   now?: () => number;
   /** Run `callback` after `delayMs` (unref'd); answers its cancel. Tests: a manual clock. */
   schedule?: (callback: () => void, delayMs: number) => () => void;
-  connectTimeoutMs?: number;
+  /**
+   * True while another host still serves threads of this appdir (a host update): its MCP bridge
+   * entries are left alone. Otherwise every entry found at the start is a dead host's, and goes.
+   */
+  otherHostServes?: boolean;
   /** Install commands by agent instead of the registry's (tests: a stand-in CLI, no network). */
   installCommands?: Partial<Record<AgentAdapterId, string>>;
   /** Reads and watches the accounts' login files on this machine. Default: node:fs. */
@@ -623,6 +632,17 @@ export function boxConfigRootOf(input: {
   return input.launchEnv?.[ACCOUNT_HOME_ENV_VAR[input.adapter]] ?? input.homePath ?? null;
 }
 
+function versionKey(connection: BoxConnection, bin: string): string {
+  return `${connection.boxId}\u0000${bin}`;
+}
+
+/** A box's git runner, on `connection` with the login PATH `path`. */
+interface BoxGit {
+  connection: BoxConnection;
+  path: string;
+  runner: GitRunner;
+}
+
 class AgentHostBoxesImpl implements AgentHostBoxes {
   readonly appdir: string;
   readonly tokens: BoxTokenSource;
@@ -632,19 +652,20 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
   readonly now: () => number;
   readonly schedule: (callback: () => void, delayMs: number) => () => void;
   private readonly pool: BoxConnectionPool;
-  private readonly connectTimeoutMs: number | undefined;
+  /** The entries of hosts that died without closing their launches are gone; no launch starts before. */
+  private readonly staleBridgesCleared: Promise<void>;
   private readonly installCommands: Partial<Record<AgentAdapterId, string>> | undefined;
   /** One install (or lookup) of a CLI per box at a time. */
   private readonly cliLookups = new Map<string, Promise<{ bin: string; path: string }>>();
   private readonly versions = new Map<string, Promise<string | null>>();
-  private readonly gitRunners = new Map<string, Promise<GitRunner>>();
+  private readonly gitRunners = new Map<string, Promise<BoxGit>>();
   /** The live launch of each thread whose CLI reads its login from a file in the box (Claude). */
   readonly credentialLaunches = new Map<string, BoxLaunch>();
   private readonly loginFiles: Pick<CredentialFiles, "read" | "watch">;
   /** Per login file on this machine, its watch and the launches whose box holds a copy of it. */
   private readonly loginWatches = new Map<string, { launches: Set<BoxLaunch>; stop: () => void }>();
-  /** Per thread, the tail of its turn-start and turn-end daemon calls (see {@link inTurnOrder}). */
-  private readonly turnCalls = new Map<string, Promise<void>>();
+  /** Per thread, its turn-start and turn-end daemon calls (see {@link inTurnOrder}). */
+  private readonly turnCalls = new KeyedQueue();
   private procSeq = 0;
 
   constructor(options: AgentHostBoxesOptions) {
@@ -662,7 +683,12 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
       });
     this.tracker = new BoxTokenTracker(this.now);
     this.pool = new BoxConnectionPool(options.connector);
-    this.connectTimeoutMs = options.connectTimeoutMs;
+    this.staleBridgesCleared =
+      options.otherHostServes === true
+        ? Promise.resolve()
+        : clearMcpBridgeEntries(options.appdir).catch((error: unknown) => {
+            this.logger.warn("boxes: could not remove the MCP bridge entries an earlier host left", error);
+          });
     this.installCommands = options.installCommands;
     this.loginFiles = options.loginFiles ?? nodeCredentialFiles(agentAccountsDir(options.appdir));
   }
@@ -724,7 +750,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
   }
 
   cachedVersion(connection: BoxConnection, bin: string, probe: () => Promise<string | null>): Promise<string | null> {
-    const key = `${connection.boxId}\u0000${bin}`;
+    const key = versionKey(connection, bin);
     let entry = this.versions.get(key);
     if (entry === undefined) {
       entry = probe();
@@ -737,9 +763,13 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
     return entry;
   }
 
+  forgetVersion(connection: BoxConnection, bin: string): void {
+    this.versions.delete(versionKey(connection, bin));
+  }
+
   async launch(input: BoxLaunchInput): Promise<BoxLaunch> {
     const accountId = input.home.kind === "account" ? (input.home.accountId ?? "") : "";
-    // Spec §7: the System account (the daemon user's own CLI logins) never runs in a box — its
+    // The System account (the daemon user's own CLI logins) never runs in a box — its
     // tokens are refreshed outside Orquester, so the broker cannot hand one out safely.
     if (isTokenAgent(input.agent) && accountId.length === 0) {
       throw new BoxLaunchError(
@@ -747,6 +777,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
         "Chats in a box project run with an Orquester-managed account. Pick an account for this chat (Settings → Accounts adds one), then send the message again."
       );
     }
+    await this.staleBridgesCleared;
     try {
       return await this.launchOnce(input, accountId);
     } catch (error) {
@@ -760,10 +791,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
   }
 
   private async launchOnce(input: BoxLaunchInput, accountId: string): Promise<BoxLaunch> {
-    const connection = await this.pool.get(input.box, {
-      ...(this.connectTimeoutMs !== undefined ? { timeoutMs: this.connectTimeoutMs } : {}),
-      ...(input.signal !== undefined ? { signal: input.signal } : {})
-    });
+    const connection = await this.pool.get(input.box, input.signal !== undefined ? { signal: input.signal } : {});
     // The live connection's facts win: a re-provisioned agent may report a new path.
     const box: HostThreadBox = { ...input.box, sys: connection.sys, paths: connection.paths };
 
@@ -771,7 +799,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
     // keep appending to the very transcript a resume pushes (and the push compares against).
     if (input.sync !== false && input.agent !== "opencode") await this.sweepThreadProcs(connection, input);
     if (input.sync !== false) {
-      const configRoots = [input.configRoot ?? input.home.path, ...(input.profile !== undefined ? [input.profile.preparedDir] : [])].filter(
+      const configRoots = [input.configRoot ?? input.home.path, ...(input.extraConfigRoots ?? []), ...(input.profile !== undefined ? [input.profile.preparedDir] : [])].filter(
         (root, index, all): root is string => typeof root === "string" && root.length > 0 && all.indexOf(root) === index
       );
       try {
@@ -949,12 +977,8 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
    * the turn (callers do not wait); every call has its own deadline, so the chain always moves on.
    */
   private inTurnOrder(threadId: string, run: () => Promise<void>): void {
-    const next = (this.turnCalls.get(threadId) ?? Promise.resolve()).then(run).catch((error: unknown) => {
+    void this.turnCalls.run(threadId, run).catch((error: unknown) => {
       this.logger.warn(`agent-host: a box turn call of ${threadId} failed`, error);
-    });
-    this.turnCalls.set(threadId, next);
-    void next.then(() => {
-      if (this.turnCalls.get(threadId) === next) this.turnCalls.delete(threadId);
     });
   }
 
@@ -963,14 +987,32 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
     if (entry === undefined) {
       entry = (async () => {
         const connection = await this.pool.get(box);
-        return createBoxGitRunner({ connection, path: await boxLoginPath(connection) });
+        const path = await boxLoginPath(connection);
+        return { connection, path, runner: createBoxGitRunner({ connection, path }) };
       })();
       this.gitRunners.set(box.boxId, entry);
       entry.catch(() => {
         if (this.gitRunners.get(box.boxId) === entry) this.gitRunners.delete(box.boxId);
       });
+    } else {
+      this.renewGitRunner(box.boxId, entry);
     }
-    return entry;
+    return entry.then(({ runner }) => runner);
+  }
+
+  /**
+   * Replace a box's git runner once its login PATH is another: a runner made while the PATH probe
+   * failed has only the fallback one. The probe may take its whole deadline again, so no git
+   * command waits for it.
+   */
+  private renewGitRunner(boxId: string, entry: Promise<BoxGit>): void {
+    void entry
+      .then(async ({ connection, path: held }) => {
+        const path = await boxLoginPath(connection);
+        if (path === held || this.gitRunners.get(boxId) !== entry) return;
+        this.gitRunners.set(boxId, Promise.resolve({ connection, path, runner: createBoxGitRunner({ connection, path }) }));
+      })
+      .catch(() => undefined);
   }
 
   /** The "Run in box" switches for `agent`: Agent config's (`box-mcp.json`) plus the profile's own items. */
@@ -1015,6 +1057,3 @@ export function requireBoxes(context: { boxes?: AgentHostBoxes }): AgentHostBoxe
   }
   return context.boxes;
 }
-
-/** A remote child's outcome is a local one's: re-exported for adapters that only import this module. */
-export type { ChildExitReason, BoxProviderChild };

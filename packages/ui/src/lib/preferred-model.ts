@@ -1,3 +1,8 @@
+import type { ModelSelection } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
+
+import { loadStringMap, saveStringMap } from "./stored-string-map";
+
 /** Client-local memory of the last model chosen per agent in the new-tab
  *  launcher, so opening several tabs for the same agent reuses the pick instead
  *  of falling back to the catalogue's default each time. */
@@ -5,53 +10,24 @@ const STORAGE_KEY = "orquester:preferred-model-by-agent";
 
 /** Load the persisted per-agent model map (empty/safe on any failure). */
 export function loadPreferredModels(): Record<string, string> {
-  try {
-    if (typeof localStorage === "undefined") {
-      return {};
-    }
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return {};
-    }
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const result: Record<string, string> = {};
-    for (const [agent, model] of Object.entries(parsed)) {
-      if (typeof model === "string") {
-        result[agent] = model;
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
+  return loadStringMap(STORAGE_KEY);
 }
 
 /** Persist the per-agent model map; a storage failure is non-fatal. */
 export function savePreferredModels(map: Record<string, string>): void {
-  try {
-    if (typeof localStorage === "undefined") {
-      return;
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    /* ignore quota/availability errors — the selection stays in-memory only */
-  }
+  saveStringMap(STORAGE_KEY, map);
 }
 
-import type { ModelSelection } from "@orquester/api/agent-chat";
-
 /**
- * The whole last selection per agent — model AND its options (effort,
- * thinking, fast mode, ultracode…) — so a new chat opens exactly as the last
- * one was left (owner request 2026-09-22: "not have to pick Fable 5.1 /
- * effort high every time"). Written from the composer's own pickers as well
- * as the launcher chips. Loaded field-wise with a fallback (persisted-shape
- * rule): a blob from an older bundle must never reach typed code raw.
+ * The whole last selection per agent, model AND options, so a new chat opens as
+ * the last one was left. Written by the composer's pickers and the launcher
+ * chips. Loaded field-wise: a blob from an older bundle must never reach typed
+ * code raw.
  */
 const SELECTION_STORAGE_KEY = "orquester:preferred-model-selection-by-agent";
 
 function sanitizeSelection(value: unknown): ModelSelection | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   const record = value as Record<string, unknown>;
   if (typeof record.model !== "string" || record.model.length === 0) return null;
   const options: ModelSelection["options"] = [];
@@ -73,9 +49,9 @@ export function loadPreferredModelSelections(): Record<string, ModelSelection> {
     const raw = localStorage.getItem(SELECTION_STORAGE_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    if (!isRecord(parsed)) return {};
     const result: Record<string, ModelSelection> = {};
-    for (const [agent, value] of Object.entries(parsed as Record<string, unknown>)) {
+    for (const [agent, value] of Object.entries(parsed)) {
       const selection = sanitizeSelection(value);
       if (agent.length > 0 && selection) result[agent] = selection;
     }

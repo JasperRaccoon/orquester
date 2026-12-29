@@ -9,12 +9,15 @@ import {
   Info,
   Laptop,
   Loader2,
+  RefreshCw,
   Server,
   XCircle
 } from "lucide-react";
+import type { MachineProblem } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { Badge as UiBadge, type BadgeTone } from "../ui/badge";
-import { Glide } from "../ui/glide";
+import { Button } from "../ui/button";
+import { CodeText } from "../ui/code-text";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 
@@ -598,66 +601,6 @@ export const ChoiceCard: React.FC<{
   );
 };
 
-export interface SegmentedOption<T extends string> {
-  value: T;
-  label: React.ReactNode;
-  icon?: React.ReactNode;
-  title?: string;
-}
-
-/** Picking one of a few values, all visible; the chosen one glides. */
-export function SegmentedControl<T extends string>({
-  value,
-  options,
-  onChange,
-  size = "sm",
-  ariaLabel,
-  className
-}: {
-  value: T;
-  options: readonly SegmentedOption<T>[];
-  onChange: (value: T) => void;
-  size?: "xs" | "sm";
-  ariaLabel?: string;
-  className?: string;
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label={ariaLabel}
-      className={cn("relative inline-flex max-w-full flex-wrap gap-0.5 rounded-lg bg-neutral-800/50 p-0.5", className)}
-    >
-      <Glide active={value} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
-      {options.map((o) => {
-        const selected = o.value === value;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            title={o.title}
-            data-glide={selected ? "" : undefined}
-            onClick={() => onChange(o.value)}
-            className={cn(
-              // `flex-auto`: when a narrow row wraps the group, each line fills
-              // the width instead of leaving ragged pills.
-              "relative inline-flex flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors duration-150",
-              "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-              // Finger-sized on touch: the pill grows, the group's look stays.
-              size === "xs" ? "h-6 px-2 text-xs coarse:h-9 coarse:px-2.5" : "h-7 px-2.5 text-xs coarse:h-9 coarse:px-3",
-              selected ? "text-neutral-50" : "text-neutral-400 can-hover:hover:text-neutral-200 active:text-neutral-100"
-            )}
-          >
-            {o.icon}
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 /** A native select (the platform's own list on a phone) in the look of the other fields. */
 export const SelectField = React.forwardRef<
   HTMLSelectElement,
@@ -740,6 +683,28 @@ export const Notice: React.FC<{
     {/* Phones: the action drops under the text instead of squeezing it. */}
     {action && <div className="shrink-0 self-center max-sm:basis-full max-sm:pl-6">{action}</div>}
   </div>
+);
+
+/** What could not be read, the error as its body, and a Retry button. */
+export const LoadErrorNotice: React.FC<{ title: string; onRetry: () => void; children: React.ReactNode }> = ({ title, onRetry, children }) => (
+  <Notice
+    tone="danger"
+    title={title}
+    action={
+      <Button size="sm" variant="secondary" onClick={onRetry}>
+        <RefreshCw size={13} /> Retry
+      </Button>
+    }
+  >
+    {children}
+  </Notice>
+);
+
+/** A machine or tailnet problem and how to fix it (fixes name commands in backticks). */
+export const ProblemNotice: React.FC<{ problem: MachineProblem; tone?: "warn" | "danger" }> = ({ problem, tone = "warn" }) => (
+  <Notice tone={tone} title={<CodeText text={problem.message} />}>
+    {problem.fix && <p className="whitespace-pre-wrap"><CodeText text={problem.fix} /></p>}
+  </Notice>
 );
 
 /** An empty list: what goes here, and the way to put something in it. */

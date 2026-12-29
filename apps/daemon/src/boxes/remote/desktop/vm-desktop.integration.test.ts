@@ -1,4 +1,4 @@
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, watch } from "node:fs";
@@ -9,9 +9,10 @@ import type { Duplex } from "node:stream";
 import type { DesktopHostStatus, DesktopSummary, DesktopWindowsPayload } from "@orquester/api";
 import { desktopsIndexPath, desktopsRuntimeDir, type StoredBox } from "@orquester/config";
 import { DesktopAudioHub, type DesktopAudioSink } from "../../../desktops/audio.ts";
-import { DesktopHostProbe, resolveTool } from "../../../desktops/host-status.ts";
+import { DesktopHostProbe } from "../../../desktops/host-status.ts";
+import { desktopSkipReason, liveMembers, untilDesktop } from "../../../desktops/integration-testing.ts";
 import { DesktopManager } from "../../../desktops/manager.ts";
-import { Tmux, tmuxAvailable, tmuxVersionOk } from "../../../tmux.ts";
+import { Tmux } from "../../../tmux.ts";
 import type { BoxHub, BoxRegistry } from "../../contracts.ts";
 import { localBoxConnection, type LocalBoxConnection } from "../../testing.ts";
 import { BoxDesktops } from "./index.ts";
@@ -24,14 +25,7 @@ import type { BoxGuiInstaller } from "../gui/index.ts";
 // `BoxConnection`. Its tmux is a throwaway `tmux -L` server — never the
 // daemon's — and its home a temp dir. Every wait is an event with a timeout.
 
-const REQUIRED = ["Xvnc", "openbox", "dbus-daemon", "tmux", "xterm"];
-const missing = REQUIRED.filter((tool) => resolveTool(tool) === null);
-const skipReason =
-  missing.length > 0
-    ? `missing ${missing.join(", ")}`
-    : !tmuxAvailable() || !tmuxVersionOk()
-      ? "tmux ≥ 3.2 unavailable"
-      : null;
+const skipReason = desktopSkipReason("xterm");
 
 const BOX_ID = "vm-desktop-it";
 const TMUX_SERVER = `orq-vmdesk-it-${process.pid}`;
@@ -110,41 +104,6 @@ async function hostPanePid(id: string): Promise<number> {
   return Number(line.split(" ")[0]);
 }
 
-function nextEvent<T>(
-  emitter: DesktopManager,
-  event: "updated" | "windows" | "closed",
-  predicate: (payload: T) => boolean,
-  timeoutMs: number
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const listener = (payload: T) => {
-      if (!predicate(payload)) return;
-      clearTimeout(timer);
-      emitter.off(event, listener as never);
-      resolve(payload);
-    };
-    const timer = setTimeout(() => {
-      emitter.off(event, listener as never);
-      reject(new Error(`timed out waiting for ${event} last: ${JSON.stringify(emitter.list().map((d) => ({ status: d.status, box: d.box, apps: d.apps.map((a) => a.status) })))}`));
-    }, timeoutMs);
-    emitter.on(event, listener as never);
-  });
-}
-
-/** The desktop's summary once `predicate` holds: checked now, then on every update. */
-async function until(
-  target: DesktopManager,
-  id: string,
-  predicate: (summary: DesktopSummary) => boolean,
-  timeoutMs = 20_000
-): Promise<DesktopSummary> {
-  const current = target.get(id);
-  if (current && predicate(current)) return current;
-  return nextEvent<DesktopSummary>(target, "updated", function untilPredicate(summary) { return summary.id === id && predicate(summary); }, timeoutMs).catch((error: Error) => {
-    throw new Error(`${error.message} — waiting for ${predicate.toString()}`);
-  });
-}
-
 /**
  * The window `appId` owns: in the summary now, or from the next `windows` event — or
  * `updated` summary (a tracker that just (re)started reports its first list there) — that has it.
@@ -199,24 +158,6 @@ function boxDir(id: string): string {
 
 async function readPgid(id: string, appId: string): Promise<number> {
   return Number((await readFile(join(boxDir(id), "apps", `${appId}.pgid`), "utf8")).trim());
-}
-
-/** Live (non-zombie) processes whose process group is in `pgids`, from /proc. */
-async function liveMembers(pgids: Set<number>): Promise<string[]> {
-  const found: string[] = [];
-  for (const entry of await readdir("/proc")) {
-    if (!/^\d+$/.test(entry)) continue;
-    let stat: string;
-    try {
-      stat = await readFile(`/proc/${entry}/stat`, "utf8");
-    } catch {
-      continue;
-    }
-    const close = stat.lastIndexOf(")");
-    const [state, , pgrp] = stat.slice(close + 2).split(" ");
-    if (pgids.has(Number(pgrp)) && state !== "Z") found.push(`${entry} ${stat.slice(0, close + 1)} ${state}`);
-  }
-  return found;
 }
 
 /** Read from `stream` until `bytes` bytes arrived. */
@@ -278,6 +219,11 @@ after(async () => {
   await rm(appdir, { recursive: true, force: true });
 });
 
+// A test that failed while the link was down leaves it up for the next one.
+afterEach(() => {
+  if (!skipReason && !connection.connected) setLink(true);
+});
+
 test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete teardown", { skip: skipReason ?? false }, async (t) => {
   const created = await manager.create({ projectPath: project, projectRealPath: project, title: "VM", size: { width: 1024, height: 768 }, boxId: BOX_ID });
   const desktopId = created.id;
@@ -305,7 +251,7 @@ test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete 
 
   {
     const app = await manager.launchApp(desktopId, { command: "xterm -e cat", cwd: project, env: { ORQ_IT_VALUE: "x" } });
-    await until(manager, desktopId, (d) => d.apps.some((a) => a.id === app.id && a.status === "running"));
+    await untilDesktop(manager, desktopId, (d) => d.apps.some((a) => a.id === app.id && a.status === "running"));
     groups.add(await readPgid(desktopId, app.id));
     const window = await windowOf(manager, desktopId, app.id);
     assert.equal(window.wmClass?.toLowerCase().includes("xterm"), true, String(window.wmClass));
@@ -313,7 +259,7 @@ test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete 
     assert.equal(existsSync(join(boxDir(desktopId), "apps", `${app.id}.env`)), false);
 
     await manager.windowAction(desktopId, window.id, "close");
-    const summary = await until(manager, desktopId, (d) => d.apps.some((a) => a.id === app.id && a.status === "exited"));
+    const summary = await untilDesktop(manager, desktopId, (d) => d.apps.some((a) => a.id === app.id && a.status === "exited"));
     assert.equal(summary.status, "running");
   }
 
@@ -339,11 +285,11 @@ test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete 
 
   {
     const app = await manager.launchApp(desktopId, { command: "sleep 600", cwd: project, env: {} });
-    await until(manager, desktopId, (d) => d.apps.some((a) => a.id === app.id && a.status === "running"));
+    await untilDesktop(manager, desktopId, (d) => d.apps.some((a) => a.id === app.id && a.status === "running"));
     const pgid = await readPgid(desktopId, app.id);
     groups.add(pgid);
 
-    const down = until(manager, desktopId, (d) => d.box?.connected === false);
+    const down = untilDesktop(manager, desktopId, (d) => d.box?.connected === false);
     setLink(false);
     const outage = await down;
     assert.equal(outage.status, "running", "the desktop keeps running in the box");
@@ -357,15 +303,15 @@ test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete 
     assert.equal(manager.get(desktopId)?.apps.find((a) => a.id === app.id)?.status, "running", "unseen while the link is down");
 
     setLink(true);
-    const back = await until(manager, desktopId, (d) => d.box?.connected === true && d.apps.some((a) => a.id === app.id && a.status === "exited"));
+    const back = await untilDesktop(manager, desktopId, (d) => d.box?.connected === true && d.apps.some((a) => a.id === app.id && a.status === "exited"));
     assert.equal(back.status, "running");
     // The window tracker is back: a new app's window is mapped again.
     const again = await manager.launchApp(desktopId, { command: "xterm -e cat", cwd: project, env: {} });
-    await until(manager, desktopId, (d) => d.apps.some((a) => a.id === again.id && a.status === "running"));
+    await untilDesktop(manager, desktopId, (d) => d.apps.some((a) => a.id === again.id && a.status === "running"));
     groups.add(await readPgid(desktopId, again.id));
     await windowOf(manager, desktopId, again.id);
     manager.stopApp(desktopId, again.id, true);
-    await until(manager, desktopId, (d) => d.apps.some((a) => a.id === again.id && a.status === "exited"));
+    await untilDesktop(manager, desktopId, (d) => d.apps.some((a) => a.id === again.id && a.status === "exited"));
   }
 
   {
@@ -381,7 +327,7 @@ test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete 
     assert.equal(waiting.box?.connected, false);
     assert.match(waiting.statusDetail ?? "", /VM/);
     setLink(true);
-    const summary = await until(manager, desktopId, (d) => d.status === "running");
+    const summary = await untilDesktop(manager, desktopId, (d) => d.status === "running");
     assert.equal(summary.display, display);
     assert.equal(summary.box?.connected, true);
     assert.ok(summary.apps.every((a) => a.status === "exited"));
@@ -398,17 +344,18 @@ test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete 
   {
     const pane = await hostPanePid(desktopId);
     groups.add(pane);
-    const { stdout: serverPid } = await boxTmux(["list-sessions", "-F", "#{pid}"]);
+    const server = Number((await boxTmux(["list-sessions", "-F", "#{pid}"])).stdout.split("\n")[0]);
     setLink(false);
     // The restart: every process of the desktop dies at once (no trap runs, nothing writes
-    // host.exit), and so does the box's tmux server.
+    // host.exit), and so does the box's tmux server, stopped first: it ends by itself with its last pane.
+    process.kill(server, "SIGSTOP");
     process.kill(-pane, "SIGKILL");
-    process.kill(Number(serverPid.split("\n")[0]), "SIGKILL");
+    process.kill(server, "SIGKILL");
     assert.equal(existsSync(join(boxDir(desktopId), "host.exit")), false);
     assert.equal(manager.get(desktopId)?.status, "running", "unseen while the link is down");
 
     setLink(true);
-    const stopped = await until(manager, desktopId, (d) => d.status === "stopped");
+    const stopped = await untilDesktop(manager, desktopId, (d) => d.status === "stopped");
     assert.match(stopped.error ?? "", /ended while the VM was out of reach/);
     assert.equal(manager.vncStream(desktopId), null);
 
@@ -419,7 +366,7 @@ test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete 
 
   {
     const app = await manager.launchApp(desktopId, { command: "sleep 600", cwd: project, env: {} });
-    await until(manager, desktopId, (d) => d.apps.some((a) => a.id === app.id && a.status === "running"));
+    await untilDesktop(manager, desktopId, (d) => d.apps.some((a) => a.id === app.id && a.status === "running"));
     groups.add(await readPgid(desktopId, app.id));
     assert.ok((await liveMembers(groups)).length > 0, "the desktop's processes are running before close");
     await manager.close(desktopId);
@@ -436,7 +383,7 @@ test("8. a desktop closed while its VM is away is reaped there once the VM is ba
   const host = await hostPanePid(created.id);
   groups.add(host);
   const app = await manager.launchApp(created.id, { command: "sleep 600", cwd: project, env: {} });
-  await until(manager, created.id, (d) => d.apps.some((a) => a.id === app.id && a.status === "running"));
+  await untilDesktop(manager, created.id, (d) => d.apps.some((a) => a.id === app.id && a.status === "running"));
   groups.add(await readPgid(created.id, app.id));
 
   setLink(false);
@@ -455,7 +402,7 @@ test("9. a desktop whose VM is destroyed ends stopped", { skip: skipReason ?? fa
   const created = await manager.create({ projectPath: project, projectRealPath: project, boxId: BOX_ID });
   assert.equal(created.status, "running", created.error);
   groups.add(await hostPanePid(created.id));
-  const stopped = until(manager, created.id, (d) => d.status === "stopped");
+  const stopped = untilDesktop(manager, created.id, (d) => d.status === "stopped");
   record = { ...record, state: "destroyed" };
   for (const listener of registryListeners) listener(BOX_ID);
   const summary = await stopped;

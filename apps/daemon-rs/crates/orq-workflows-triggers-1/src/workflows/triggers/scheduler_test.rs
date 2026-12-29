@@ -4,7 +4,7 @@ use crate::workflows::triggers::test_support::{FakeHost, MemoryState, advance, f
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::{Workflow, WorkflowNode};
 use orq_workflows_2::workflows::state_store::WorkflowStateStoreOptions;
-use orq_workflows_testing_1::workflows::testing::manual_trigger_clock::ManualClock;
+use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use rt::fs::sync as fs_sync;
 use rt::json::{self, Value};
 use rt::testing::temp_dir;
@@ -36,7 +36,7 @@ impl Setup {
 }
 
 fn setup(start: &str, workflows: Vec<Rc<Workflow>>) -> Setup {
-    let (clock, host, state) = (ManualClock::new(start), fake_host(workflows), memory_state());
+    let (clock, host, state) = (ManualClock::starting_at(start), fake_host(workflows), memory_state());
     let scheduler =
         create_scheduler(SchedulerDeps { host: host.clone(), state: state.clone(), clock: clock.clone(), logger: silent_logger() });
     Setup { clock, host, state, scheduler }
@@ -92,7 +92,7 @@ async fn the_cursor_is_persisted_before_the_fire() {
     let root = temp_dir("orq-scheduler-durable-");
     let file = root.join("workflow-state.json");
     let state = WorkflowStateStore::new(WorkflowStateStoreOptions { path: file.clone(), logger: None });
-    let clock = ManualClock::new("2026-09-28T10:14:00.000Z");
+    let clock = ManualClock::starting_at("2026-09-28T10:14:00.000Z");
     let host = fake_host(every_15());
     let seen: Rc<RefCell<Vec<Value>>> = Rc::default();
     let kept = seen.clone();
@@ -115,7 +115,7 @@ async fn a_clock_jump_is_noticed_within_a_minute() {
     s.scheduler.start().await;
     s.run(10 * MIN).await;
     // The machine sleeps through tomorrow's 09:00 by 5 minutes; the next tick fires it (within grace).
-    s.clock.jump("2026-09-29T09:05:00.000Z");
+    s.clock.jump_to("2026-09-29T09:05:00.000Z");
     s.run(60_000).await;
     assert_eq!(s.host.fired().len(), 1);
     assert_eq!(scheduled_for(&s.host.fired()[0]), "2026-09-29T09:00:00.000Z");
@@ -185,7 +185,7 @@ async fn edits_rearm() {
     hourly(Some(json!({ "enabled": false, "settings": { "timezone": "Asia/Kolkata" } }))).await;
     assert_eq!(s.scheduler.trigger_state("wf", "s1"), None);
     assert!(s.state.get().schedules.is_empty());
-    s.clock.jump("2026-09-28T10:40:00.000Z");
+    s.clock.jump_to("2026-09-28T10:40:00.000Z");
 
     // Re-enabled after 10:30Z passed: computed from now, the 10:30 slot is not fired.
     hourly(Some(json!({ "settings": { "timezone": "Asia/Kolkata" } }))).await;
@@ -213,7 +213,7 @@ async fn an_unrelated_edit_keeps_the_cursor() {
     s.scheduler.start().await;
     assert_eq!(s.scheduler.trigger_state("wf", "off"), None);
     assert_eq!(s.scheduler.trigger_state("wf", "bad"), state_of(None, None));
-    s.clock.jump("2026-09-28T10:16:00.000Z");
+    s.clock.jump_to("2026-09-28T10:16:00.000Z");
     s.host.changed();
     s.scheduler.idle().await;
     let fired = s.host.fired();
@@ -236,7 +236,7 @@ fn mute_store(path: &str) -> Rc<WorkflowStateStore> {
 /// a failed cursor write skips that one run but never stops the timer
 #[rt::test]
 async fn a_failed_cursor_write_skips_one_run_only() {
-    let clock = ManualClock::new("2026-09-28T10:14:00.000Z");
+    let clock = ManualClock::starting_at("2026-09-28T10:14:00.000Z");
     let host = fake_host(every_15());
     let root = temp_dir("orq-scheduler-recovery-");
     let file = root.join("workflow-state.json");
@@ -260,7 +260,7 @@ async fn a_failed_cursor_write_skips_one_run_only() {
 /// a failed write while reconciling still arms the timer
 #[rt::test]
 async fn a_failed_write_while_reconciling_still_arms_the_timer() {
-    let clock = ManualClock::new("2026-09-28T10:14:00.000Z");
+    let clock = ManualClock::starting_at("2026-09-28T10:14:00.000Z");
     let host = fake_host(every_15());
     let root = temp_dir("orq-scheduler-recovery-");
     let file = root.join("workflow-state.json");
@@ -291,7 +291,7 @@ async fn an_invalid_cron_warns_once() {
     let bad = |cron: &str| vec![workflow("wf", vec![schedule("bad", cron, json!({ "kind": "cron" }))], None)];
     let host = fake_host(bad("* * *"));
     let (state, logger) = (memory_state(), Rc::new(Warnings::default()));
-    let clock = ManualClock::new("2026-09-28T10:07:00.000Z");
+    let clock = ManualClock::starting_at("2026-09-28T10:07:00.000Z");
     let scheduler = create_scheduler(SchedulerDeps { host: host.clone(), state: state.clone(), clock, logger: logger.clone() });
     let count = async || {
         scheduler.idle().await;

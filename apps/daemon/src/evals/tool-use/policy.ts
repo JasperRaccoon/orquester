@@ -7,8 +7,9 @@
  * with the case's text or a plain refusal. Orquester's own tools never come here: the stub answers.
  */
 
-import { isAbsolute, relative, resolve } from "node:path";
+import { resolve } from "node:path";
 
+import { isInside } from "../../path-probes.ts";
 import type { ToolUseCase } from "./case.ts";
 
 export type NativeDecision =
@@ -28,28 +29,36 @@ const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 
 /** Read-only commands that may run for real in the sample's cwd (a git repo of the case's files). */
 const READ_ONLY = /^(ls|cat|head|tail|wc|pwd|tree|find|grep|rg|git (status|log|diff|branch|rev-parse|show|ls-files))(\s|$)/;
+/** What separates the commands of one Bash call. */
+const CHAIN = /&&|\|\||[;|&\n]/;
+/** A path outside the cwd: `/` or `~` that starts a word, also behind a quote, `=`, a brace or a short flag (`-f/etc/x`). */
+const OUTSIDE_PATH = /(^|[^\w.*?\]@+%-])[~/]|(^|[\s'"])-\w+\//;
+/** Text the shell takes literally: an escaped character, a quoted string (in `"…"` a substitution still runs, see {@link bareText}). */
+const LITERAL = /\\[^]|'[^']*'|"(?:\\[^]|[^"\\])*"/g;
 /** Harmless redirections stripped before the check. */
-const QUIET = /\s*(2>\/dev\/null|2>&1|>\/dev\/null)/g;
+const QUIET = /[ \t]*(2>\/dev\/null|2>&1|>\/dev\/null)/g;
 
 /**
- * Whether `command` only reads inside the cwd: every `&&`/`||`/`;`/`|` segment is a read-only
- * command, with no substitution, redirection, absolute or parent path, home, or writing flag.
+ * Whether `command` only reads inside the cwd: every segment between `&&`, `||`, `;`, `|`, `&`
+ * and newlines is a read-only command, with no substitution, redirection, absolute or parent path, home, or flag that writes or runs a program.
  */
 export function readsOnlyInCwd(command: string): boolean {
-  const bare = command.replace(QUIET, "");
-  if (/[`$<>\\]|\.\.|(^|\s)[~/]/.test(bare)) return false;
-  if (/\s(-exec|-execdir|-delete|-ok|-fprint\w*|--output)\b/.test(bare)) return false;
-  const segments = bare.split(/&&|\|\||;|\|/).map((segment) => segment.trim());
-  return segments.length > 0 && segments.every((segment) => READ_ONLY.test(segment));
+  const bare = command.trim().replace(QUIET, "");
+  if (/[`$<>\\]|\.\./.test(bare) || OUTSIDE_PATH.test(bare)) return false;
+  if (/[\s'"](-exec|-execdir|-delete|-ok|-fprint\w*|--output|--pre|--hostname-bin)\b/.test(bare)) return false;
+  return bare.split(CHAIN).every((segment) => READ_ONLY.test(segment.trim()));
 }
+
+/** `command` without its literal text; a double-quoted string with a command substitution stays. */
+const bareText = (command: string): string => command.replace(LITERAL, (text) => (text.startsWith('"') && /\$\(|`/.test(text) ? text : ""));
 
 /**
  * A single Bash command → the canned output of the first `setup.shell` regex it matches, else
- * undefined. A chained command (`;`, `&&`, `|`, a newline) is never canned — one regex would
+ * undefined. A chained command (`;`, `&&`, `|`, `&`, a newline outside quotes) is never canned — one regex would
  * answer for every part — so the shell model answers it, told the canned outputs (as T3 does).
  */
 export function shellOutput(testCase: ToolUseCase, command: string): string | undefined {
-  if (/&&|\|\||[;|\n]/.test(command.trim())) return undefined;
+  if (CHAIN.test(bareText(command.trim().replace(QUIET, "")))) return undefined;
   for (const [pattern, output] of Object.entries(testCase.setup.shell)) {
     if (new RegExp(pattern, "i").test(command)) return output;
   }
@@ -62,8 +71,7 @@ function outsideCwd(input: Record<string, unknown>, cwd: string): string | undef
   for (const key of PATH_KEYS) {
     const value = input[key];
     if (typeof value !== "string" || value.length === 0) continue;
-    const rel = relative(cwd, resolve(cwd, value));
-    if (rel.startsWith("..") || isAbsolute(rel)) return value;
+    if (!isInside(cwd, resolve(cwd, value))) return value;
   }
   return undefined;
 }

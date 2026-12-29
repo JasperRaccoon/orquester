@@ -7,6 +7,7 @@
  */
 
 import type { SessionProfileErrorCode } from "@orquester/api";
+import { excerpt } from "../error-text.ts";
 
 export class SessionProfileError extends Error {
   constructor(
@@ -25,8 +26,8 @@ export const sessionProfileErrors = {
   invalidItem: (message: string) => new SessionProfileError(400, "INVALID_ITEM", message),
   kindNotSupported: (message: string) => new SessionProfileError(400, "KIND_NOT_SUPPORTED", message),
   notFound: (profileId: string) =>
-    new SessionProfileError(404, "PROFILE_NOT_FOUND", `No Agent Profile "${profileId.slice(0, 80)}".`),
-  itemNotFound: (itemId: string) => new SessionProfileError(404, "ITEM_NOT_FOUND", `No item "${itemId.slice(0, 80)}".`),
+    new SessionProfileError(404, "PROFILE_NOT_FOUND", `No Agent Profile "${excerpt(profileId, 80)}".`),
+  itemNotFound: (itemId: string) => new SessionProfileError(404, "ITEM_NOT_FOUND", `No item "${excerpt(itemId, 80)}".`),
   nameTaken: (name: string) =>
     new SessionProfileError(409, "PROFILE_NAME_TAKEN", `An Agent Profile named "${name}" already exists.`),
   itemExists: (kind: string, name: string) =>
@@ -38,7 +39,7 @@ export const sessionProfileErrors = {
   /** The agent has no preparer yet: its profile chats cannot launch (never a Global fallback). */
   unsupportedAgent: (agentLabel: string) =>
     new SessionProfileError(400, "PROFILE_UNSUPPORTED_AGENT", `Agent Profiles are not supported for ${agentLabel} yet.`),
-  /** The delete guard (§5.5): the workflows using the profile are not the ones the caller confirmed. */
+  /** The delete guard: the workflows using the profile are not the ones the caller confirmed. */
   workflowUsesChanged: (message: string) => new SessionProfileError(409, "WORKFLOW_USES_CHANGED", message),
   unreadable: (profileId: string, detail: string) =>
     new SessionProfileError(500, "PROFILE_UNREADABLE", `Agent Profile "${profileId}" could not be read: ${detail}`)

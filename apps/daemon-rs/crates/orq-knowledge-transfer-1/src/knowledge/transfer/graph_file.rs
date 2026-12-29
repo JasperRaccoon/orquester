@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/knowledge/transfer/graph-file.ts
 //!
-//! Knowledge Graph plugin: the graph file (spec
-//! docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md): one graph, complete,
-//! as a `.zip` another Orquester imports as a new graph without linking anything again.
+//! Knowledge Graph plugin: the graph file: one graph,
+//! complete, as a `.zip` another Orquester imports as
+//! a new graph without linking anything again.
 //!
 //! ## The format (`KNOWLEDGE_GRAPH_EXPORT_FORMAT`, version 1)
 //!
@@ -57,11 +57,14 @@
 //! later format version, an entry file that does not read, a collections, state or derived file that
 //! does not parse, a state from a newer Orquester, a concept graph other than the session the state
 //! names, or one without its nodes and edges.
+use super::baseline::entry_file_names;
 use super::unpack_worker::{UnpackJob, UnpackReply, unpack_worker};
 use super::zip_writer::{ZipFileWriter, ZipFileWriterOptions, ZipItem, ZipTooLargeError, ask_worker};
+use crate::knowledge::search::text::one_line;
 use crate::knowledge::store::entry_file::{parse_entry_file, serialize_entry_file};
-use crate::knowledge::store::fs::{is_temp_name, read_text_or_null};
+use orq_knowledge_linking_1::knowledge::store::fs::{is_temp_name, read_text_or_null};
 use crate::knowledge::store::ids::new_knowledge_collection_id;
+use crate::knowledge::store::store::entry_id_of;
 use futures::StreamExt;
 use orq_agent_profile_import_1::agent_profile::import::zip::ZipLimits;
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
@@ -73,7 +76,7 @@ use orq_config_3::config_pkg::{
     KNOWLEDGE_GRAPH_EXPORT_FORMAT, KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE, KNOWLEDGE_GRAPH_EXPORT_VERSION, KNOWLEDGE_GRAPH_ID_PATTERN,
     KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS, KnowledgeGraphExportCounts, KnowledgeGraphExportGraph, KnowledgeGraphExportMarker, KnowledgeGraphExportMarkerRead,
     KnowledgeGraphExportMykg, KnowledgeLinkingStateRead, KnowledgeLinkingStateRecord, KnowledgeRelinkAttemptRecord, KnowledgeRelinkStateRecord,
-    KnowledgeSchemaGrowthRecord, empty_knowledge_linking_state, is_knowledge_entry_id, knowledge_cluster_labels_path, knowledge_collections_path,
+    KnowledgeSchemaGrowthRecord, empty_knowledge_linking_state, knowledge_cluster_labels_path, knowledge_collections_path,
     knowledge_concept_families_path, knowledge_concept_merges_path, knowledge_concept_summaries_path, knowledge_entries_dir, knowledge_mykg_dir,
     knowledge_pair_checks_path, knowledge_state_path, parse_knowledge_collections_config, read_knowledge_graph_export_marker, read_knowledge_linking_state,
     serialize_knowledge_collections_file, serialize_knowledge_linking_state,
@@ -82,10 +85,10 @@ use orq_knowledge_linking_1::knowledge::linking::mykg_files::{
     COMMITTED_MANIFEST_FILE, GOOD_GRAPH_DIR, MYKG_MANIFEST_FILE, MYKG_SESSIONS_DIR, MykgSessionPaths, is_mykg_session_name, mykg_session_paths,
     read_failed_entry_ids,
 };
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid};
 use orq_root_5::ts_worker::start_ts_worker;
 use rt::date::Date;
-use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file, read_file_to_string, readdir, readdir_types, rm, stat, write_file_with};
+use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file, read_file_to_string, readdir, readdir_types, rm, write_file_with};
 use rt::json::{self, Value};
 use rt::path::{basename, join};
 use rt::{Error, LocalBoxFuture, Result, promise, re, str16};
@@ -120,29 +123,20 @@ fn is_top_level(name: &str) -> bool {
 const SESSION_PATH_FILES: [&str; 2] = ["raw_input_folder.json", "working_directory.json"];
 const SESSION_LOG_FILE: &str = "run.log";
 
-/// Entry files read at once while exporting.
+/// Entry files read (exporting) or rewritten (importing) at once.
 const ENTRY_READ_BATCH: usize = 64;
 
 fn refused(message: impl AsRef<str>) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, format!("The graph file was refused: {}", message.as_ref())).into()
+    invalid(format!("The graph file was refused: {}", message.as_ref()))
 }
 
 const NOT_AN_EXPORT: &str = "it is not a graph exported from Orquester's Knowledge tab.";
 const NEWER_ORQUESTER: &str = "a newer Orquester made it. Update this Orquester, then import it again.";
 const UNNAMED_CONCEPT_GRAPH: &str = "it holds a concept graph its linking state does not name.";
 
-async fn is_file(path: &str) -> bool {
-    stat(path).await.is_ok_and(|found| found.is_file())
-}
-
 /// Writes a file only this user reads.
 async fn write_private(path: &str, content: impl AsRef<[u8]>) -> Result<()> {
     write_file_with(path, content, WriteFileOptions::new().mode(0o600)).await
-}
-
-/// `<entryId>.md` → the entry id.
-fn entry_id_of(name: &str) -> Option<&str> {
-    name.strip_suffix(".md").filter(|id| is_knowledge_entry_id(id))
 }
 
 /// What an unpacked graph file may hold. The upload is at most the shared upload limit; this bounds what it inflates to (text compresses about
@@ -225,8 +219,6 @@ pub struct WriteGraphFileOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WrittenGraphFile {
     pub bytes: i64,
-    pub entries: i64,
-    pub collections: i64,
 }
 
 /// Writes the graph's file. The caller holds linking runs off the graph for as long as this takes; a run that is recorded all the same (a
@@ -312,15 +304,12 @@ async fn fill_graph_file(
         ..KnowledgeGraphExportMarker::default()
     };
     zip.add(KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE, format!("{}\n", json::stringify_pretty(&marker, 2)).as_bytes()).await?;
-    let bytes = zip.finish().await?;
-    Ok(WrittenGraphFile { bytes, entries: contents.entries, collections: contents.collections })
+    Ok(WrittenGraphFile { bytes: zip.finish().await? })
 }
 
 /// The graph's entries and collections, into the zip.
 async fn write_contents(zip: Rc<ZipFileWriter>, entries_dir: String, collections_path: String) -> Result<GraphFileContents> {
-    let mut names = readdir(&entries_dir).await.unwrap_or_default();
-    rt::sort::sort(&mut names);
-    names.retain(|name| entry_id_of(name).is_some());
+    let names = entry_file_names(&entries_dir).await?;
     // Read several at a time (one turn of the event loop each would take long on a busy daemon), packed at once.
     let mut items = Vec::new();
     for batch in names.chunks(ENTRY_READ_BATCH) {
@@ -348,14 +337,13 @@ async fn write_contents(zip: Rc<ZipFileWriter>, entries_dir: String, collections
 
 /// The state on disk; a missing one is the empty state, a newer Orquester's or an unreadable one refuses the export.
 async fn read_state(path: &str) -> Result<KnowledgeLinkingStateRecord> {
-    let invalid = |message: &str| Err(KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into());
     let Some(text) = read_text_or_null(path).await? else { return Ok(empty_knowledge_linking_state()) };
     match json::parse(&text).and_then(|raw| read_knowledge_linking_state(&raw)) {
         Ok(KnowledgeLinkingStateRead::Current { state }) => Ok(state),
         Ok(KnowledgeLinkingStateRead::Newer { .. }) => {
-            invalid("This graph's linking state was written by a newer Orquester. Update Orquester to export it.")
+            Err(invalid("This graph's linking state was written by a newer Orquester. Update Orquester to export it."))
         }
-        Err(_) => invalid("This graph's linking state does not read, so it cannot be exported."),
+        Err(_) => Err(invalid("This graph's linking state does not read, so it cannot be exported.")),
     }
 }
 
@@ -363,7 +351,7 @@ async fn read_state(path: &str) -> Result<KnowledgeLinkingStateRecord> {
 async fn completed_session<'a>(mykg_dir: &str, session: Option<&'a str>) -> Option<&'a str> {
     let session = session.filter(|session| is_mykg_session_name(session))?;
     let paths = mykg_session_paths(mykg_dir, session);
-    (is_file(&paths.nodes).await && is_file(&paths.edges).await).then_some(session)
+    (fs::is_file(&paths.nodes).await && fs::is_file(&paths.edges).await).then_some(session)
 }
 
 /// What an import changes in an entry: its collections' ids, and the link state it found ([`imported_link_state`]).
@@ -590,7 +578,7 @@ async fn unpack(options: &UnpackGraphFileOptions) -> Result<UnpackedGraphFile> {
     extract(options).await?;
     for name in readdir(dir).await? {
         if !is_top_level(&name) {
-            return Err(refused(format!("it holds \"{}\", which is not part of a graph file.", str16::slice(&name, 0, 80))));
+            return Err(refused(format!("it holds \"{}\", which is not part of a graph file.", str16::head(&name, 80))));
         }
     }
     let marker = read_marker(dir).await?;
@@ -614,9 +602,12 @@ async fn unpack(options: &UnpackGraphFileOptions) -> Result<UnpackedGraphFile> {
     for batch in entries.chunks(ENTRY_READ_BATCH) {
         // Several at a time: one by one, each takes turns of a busy daemon's event loop.
         let writes = batch.iter().map(|entry| {
-            let link_state = imported_link_state(entry, listed.contains(entry.id.as_str()), held.as_ref());
             // Without a concept graph every entry is still to be linked.
-            if session.is_none() || link_state == KnowledgeLinkState::Pending {
+            let link_state = match session {
+                Some(_) => imported_link_state(entry, listed.contains(entry.id.as_str()), held.as_ref()),
+                None => KnowledgeLinkState::Pending,
+            };
+            if link_state == KnowledgeLinkState::Pending {
                 pending.push(entry.id.clone());
             }
             let (id, path) = (entry.id.clone(), join(&[dir, ENTRIES_DIR, &format!("{}.md", entry.id)]));
@@ -687,8 +678,8 @@ struct HeldEntries {
     failed: HashSet<String>,
 }
 
-/// The link state an imported entry starts with (see the header). `listed`: the file's state says it waits. `held`: `None` when there is no
-/// concept graph, or its record of its entries does not read (the entry then keeps its state).
+/// The link state an imported entry of a file with a concept graph starts with (see the header). `listed`: the file's state says it waits.
+/// `held`: `None` when the concept graph's record of its entries does not read (the entry then keeps its state).
 fn imported_link_state(entry: &FileEntry, listed: bool, held: Option<&HeldEntries>) -> KnowledgeLinkState {
     if listed || entry.link_state == KnowledgeLinkState::Pending {
         return KnowledgeLinkState::Pending;
@@ -727,13 +718,9 @@ async fn read_marker(dir: &str) -> Result<KnowledgeGraphExportMarker> {
     }
 }
 
-/// `text`'s first `max` characters, trimmed.
+/// `text`'s first `max` UTF-16 units without half a character, trimmed.
 fn cut(text: &str, max: usize) -> String {
-    str16::trim(&str16::slice(text, 0, max as i64)).to_owned()
-}
-
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
+    str16::trim(str16::head(text, max)).to_owned()
 }
 
 /// The record fields, cut to this build's limits (the registry numbers a name that is taken).
@@ -771,8 +758,8 @@ async fn check_entries(dir: &str) -> Result<Vec<FileEntry>> {
     for name in names {
         let path = join(&[dir, &name]);
         let id = match entry_id_of(&name) {
-            Some(id) if is_file(&path).await => id,
-            _ => return Err(refused(format!("\"{ENTRIES_DIR}/{}\" is not an entry.", str16::slice(&name, 0, 80)))),
+            Some(id) if fs::is_file(&path).await => id,
+            _ => return Err(refused(format!("\"{ENTRIES_DIR}/{}\" is not an entry.", str16::head(&name, 80)))),
         };
         match read_file_to_string(&path).await.and_then(|text| parse_entry_file(&text, id)) {
             Ok(parsed) => entries.push(FileEntry { id: id.to_owned(), link_state: parsed.meta.link_state }),
@@ -853,7 +840,7 @@ async fn check_concept_graph<'a>(mykg_dir: &str, session: Option<&'a str>) -> Re
         return Err(refused(UNNAMED_CONCEPT_GRAPH));
     }
     let paths = mykg_session_paths(mykg_dir, session);
-    if !is_file(&paths.nodes).await || !is_file(&paths.edges).await {
+    if !fs::is_file(&paths.nodes).await || !fs::is_file(&paths.edges).await {
         return Err(refused("its concept graph is incomplete (no nodes or no edges)."));
     }
     for name in SESSION_PATH_FILES {

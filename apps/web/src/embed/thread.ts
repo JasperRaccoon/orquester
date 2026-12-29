@@ -1,27 +1,17 @@
 /**
  * The embed's one thread: the frames it was handed, folded by the app's own
- * reducer, and the rows the app's own projection makes of them (design
- * `docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md` §5.4).
+ * reducer, and the rows the app's own projection makes of them.
  *
  * The app's thread store (`lib/agent-chat/store.ts`) owns a transport, a
  * queue, drafts and a registry; none of that exists here, so this holds only
  * what the timeline renders from: the reducer state (`reducer.logic.ts`), the
- * projection layers `store.ts`'s `project` keeps, and the "load older" chain
- * that store runs, asking the host's loader instead of a transport. The
- * projection is that function's, layer for layer, minus what only the app
- * has: no queue, no providers (so no "rewind to here"), no plans.
+ * projection's layers (`projection.logic.ts`), and the "load older" chain
+ * (`history-load.logic.ts`), asking the host's loader instead of a transport.
  *
  * No React here; the element reads it through `subscribe`/`getView`.
  */
 
-import {
-  messageStreamingContext,
-  repairsReEmittedAssistantCopies,
-  THREAD_HISTORY_DEFAULT_TURNS,
-  type AgentChatStreamFrame,
-  type RuntimeSubagent,
-  type ThreadHistoryPage
-} from "@orquester/api/agent-chat";
+import type { AgentChatStreamFrame, ThreadHistoryPage } from "@orquester/api/agent-chat";
 
 import type {
   AgentChatHistoryState,
@@ -29,34 +19,17 @@ import type {
   AgentChatTimelineRow,
   DisclosureState
 } from "../../../../packages/ui/src/lib/agent-chat/contracts";
-import {
-  deriveTimelineEntriesFromItems,
-  EMPTY_TIMELINE_PROJECTION,
-  type ThreadTimelineProjection
-} from "../../../../packages/ui/src/lib/agent-chat/entries.logic";
+import { loadHistoryPageChain } from "../../../../packages/ui/src/lib/agent-chat/history-load.logic";
 import {
   canLoadOlderHistory,
-  collectHistoryItems,
-  EMPTY_HISTORY_ITEMS,
-  EMPTY_HISTORY_ROWS,
-  EMPTY_LIVE_SPLIT,
-  hasSettledCompaction,
   HISTORY_PAGES_PER_LOAD,
-  historyErrorMessage,
-  historyWithinCap,
-  historyWithPage,
-  mergeTimelineRows,
-  nextHistoryCursor,
-  nextHistoryWindowCut,
-  projectHistoryRows,
-  showsNewRow,
-  splitLiveItems,
-  windowHasDropped,
-  withoutOrphanBridge,
-  type HistoryItemsState,
-  type HistoryRowsState,
-  type LiveSplit
+  historyWithinCap
 } from "../../../../packages/ui/src/lib/agent-chat/history.logic";
+import {
+  EMPTY_TIMELINE_LAYERS,
+  projectTimeline,
+  type TimelineLayers
+} from "../../../../packages/ui/src/lib/agent-chat/projection.logic";
 import {
   applyFrame,
   createReducerState,
@@ -64,19 +37,10 @@ import {
   patchSlice,
   type AgentChatReducerState
 } from "../../../../packages/ui/src/lib/agent-chat/reducer.logic";
-import { liveAgentTaskIds } from "../../../../packages/ui/src/lib/agent-chat/roster.logic";
-import {
-  computeStableRows,
-  deriveTimelineRowsWithState,
-  deriveUnsettledTurnId,
-  EMPTY_STABLE_ROWS,
-  type StableRowsState,
-  type TimelineRowsProjection
-} from "../../../../packages/ui/src/lib/agent-chat/rows.logic";
-import { isCompactingThread } from "../../../../packages/ui/src/lib/agent-chat/status.logic";
-import { disclosureSets } from "../../../../packages/ui/src/lib/agent-chat/timeline-position";
 
 import type { EmbedLoaders, EmbedPendingRequest } from "./types";
+import { isRecord } from "../../../../packages/ui/src/lib/json-record";
+import { listenerSet } from "../../../../packages/ui/src/lib/listeners";
 
 /** What the element renders: replaced whole on every change, kept otherwise. */
 export interface EmbedThreadView {
@@ -91,179 +55,13 @@ export interface EmbedThreadView {
   failure: { requestId: string; message: string } | null;
 }
 
-/** The store's projection layers (`store.ts` `InternalState`), each kept for its fast path. */
-interface Projection {
-  timeline: ThreadTimelineProjection;
-  rowsProjection: TimelineRowsProjection | null;
-  stableRows: StableRowsState;
-  historyItems: HistoryItemsState;
-  liveSplit: LiveSplit;
-  rowTimeline: ThreadTimelineProjection;
-  historyRows: HistoryRowsState;
-  rowsSource: { history: HistoryRowsState; live: readonly AgentChatTimelineRow[] };
-  rows: AgentChatTimelineRow[];
-  retentionDropped: boolean;
-  derivedSets: {
-    disclosures: DisclosureState;
-    roster: readonly RuntimeSubagent[];
-    expandedTurnIds: ReadonlySet<string>;
-    expandedGroupIds: ReadonlySet<string>;
-    liveAgentTaskIds: ReadonlySet<string>;
-  } | null;
-}
-
-const NO_ROWS: AgentChatTimelineRow[] = [];
-
-const EMPTY_PROJECTION: Projection = {
-  timeline: EMPTY_TIMELINE_PROJECTION,
-  rowsProjection: null,
-  stableRows: EMPTY_STABLE_ROWS,
-  historyItems: EMPTY_HISTORY_ITEMS,
-  liveSplit: EMPTY_LIVE_SPLIT,
-  rowTimeline: EMPTY_TIMELINE_PROJECTION,
-  historyRows: EMPTY_HISTORY_ROWS,
-  rowsSource: { history: EMPTY_HISTORY_ROWS, live: NO_ROWS },
-  rows: NO_ROWS,
-  retentionDropped: false,
-  derivedSets: null
-};
-
-/** `store.ts`'s `project`, over this thread's reducer state. */
-function project(reducer: AgentChatReducerState, state: Projection): Projection {
-  const slice = reducer.slice;
-  // Only a Claude log can hold the re-emitted opening paragraphs older hosts
-  // wrote; the window, its row timeline and the history pages all ask alike.
-  const repair = repairsReEmittedAssistantCopies(slice.head?.adapter)
-    ? ({ dropRepeatedAssistantMessages: true } as const)
-    : undefined;
-  const timeline = deriveTimelineEntriesFromItems(slice.entries, state.timeline, repair);
-  const sets =
-    state.derivedSets &&
-    state.derivedSets.disclosures === slice.disclosures &&
-    state.derivedSets.roster === slice.roster
-      ? state.derivedSets
-      : (() => {
-          const fresh = disclosureSets(slice.disclosures);
-          return {
-            disclosures: slice.disclosures,
-            roster: slice.roster,
-            expandedTurnIds: fresh.expandedTurnIds,
-            expandedGroupIds: fresh.expandedGroupIds,
-            liveAgentTaskIds: liveAgentTaskIds(slice.roster) as ReadonlySet<string>
-          };
-        })();
-  const historyItems = collectHistoryItems(state.historyItems, slice.history.pages, slice.history.bridge);
-  const liveSplit =
-    historyItems.ids.size === 0
-      ? EMPTY_LIVE_SPLIT
-      : splitLiveItems(state.liveSplit, slice.entries, historyItems, slice.history.windowCut);
-  const rowTimeline =
-    historyItems.ids.size === 0 || liveSplit.rowItems === slice.entries
-      ? timeline
-      : deriveTimelineEntriesFromItems(liveSplit.rowItems, state.rowTimeline, repair);
-  const runningTurnId = slice.head?.session.activeTurnId ?? null;
-  const messageStreaming = messageStreamingContext(slice);
-  const latestTurn = slice.turns.at(-1) ?? null;
-  const latestTurnSummary = latestTurn
-    ? {
-        turnId: latestTurn.turnId,
-        state: latestTurn.state,
-        startedAt: latestTurn.startedAt,
-        completedAt: latestTurn.completedAt
-      }
-    : null;
-  const isWorking =
-    slice.sessionStatus === "running" || slice.turnStatus === "running" || slice.turnStatus === "pending";
-  const activeTurnStartedAt = latestTurn?.startedAt ?? latestTurn?.requestedAt ?? null;
-  const isCompacting = isCompactingThread({
-    activities: timeline.activities,
-    sessionStatus: slice.sessionStatus,
-    turnStatus: slice.turnStatus
-  });
-  const retentionDropped = windowHasDropped(reducer.fold, slice.history);
-  const activeTurnHeaderInHistory =
-    historyItems.ids.size > 0 &&
-    !liveSplit.rowsHavePrompt &&
-    (historyItems.hasPrompt || liveSplit.sharedHavePrompt);
-  const historyRows = projectHistoryRows(state.historyRows, {
-    history: historyItems,
-    sharedLive: liveSplit.shared,
-    expandedTurnIds: sets.expandedTurnIds,
-    expandedWorkGroupIds: sets.expandedGroupIds,
-    turns: slice.turns,
-    // No "rewind to here" in the embed (design §2 non-goals).
-    supportsConversationRollback: false,
-    liveCompacted: historyItems.ids.size > 0 && hasSettledCompaction(rowTimeline.workEntries),
-    unsettledTurnId: deriveUnsettledTurnId(latestTurnSummary, runningTurnId),
-    isWorking,
-    isCompacting,
-    activeTurnStartedAt,
-    activeTurnHeaderHere: activeTurnHeaderInHistory,
-    liveAgentTaskIds: sets.liveAgentTaskIds,
-    messageStreaming,
-    dropRepeatedAssistantMessages: repair !== undefined
-  });
-  const rowsProjection = deriveTimelineRowsWithState(
-    {
-      timelineEntries: rowTimeline.entries,
-      latestTurn: latestTurnSummary,
-      runningTurnId,
-      expandedTurnIds: sets.expandedTurnIds,
-      expandedWorkGroupIds: sets.expandedGroupIds,
-      isWorking,
-      isCompacting,
-      activeTurnStartedAt,
-      checkpoints: slice.checkpoints,
-      turns: slice.turns,
-      supportsConversationRollback: false,
-      liveAgentTaskIds: sets.liveAgentTaskIds,
-      messageStreaming,
-      activeTurnHeader: activeTurnHeaderInHistory ? "above" : "here",
-      liveActivityAbove: historyRows.hasActivityRow
-    },
-    state.rowsProjection
-  );
-  const stableRows = computeStableRows(rowsProjection.rows, state.stableRows);
-  const rowsSource =
-    state.rowsSource.history === historyRows && state.rowsSource.live === stableRows.result
-      ? state.rowsSource
-      : { history: historyRows, live: stableRows.result };
-  const rows = rowsSource === state.rowsSource ? state.rows : mergeTimelineRows(historyRows, stableRows.result);
-  if (
-    timeline === state.timeline &&
-    rowsProjection === state.rowsProjection &&
-    stableRows === state.stableRows &&
-    historyItems === state.historyItems &&
-    liveSplit === state.liveSplit &&
-    rowTimeline === state.rowTimeline &&
-    historyRows === state.historyRows &&
-    rows === state.rows &&
-    retentionDropped === state.retentionDropped &&
-    sets === state.derivedSets
-  ) {
-    return state;
-  }
-  return {
-    timeline,
-    rowsProjection,
-    stableRows,
-    historyItems,
-    liveSplit,
-    rowTimeline,
-    historyRows,
-    rowsSource,
-    rows,
-    retentionDropped,
-    derivedSets: sets
-  };
-}
+/** The app's own projection; no "rewind to here" and no queue in the embed. */
+const project = (reducer: AgentChatReducerState, layers: TimelineLayers): TimelineLayers =>
+  projectTimeline(reducer, layers, { supportsConversationRollback: false });
 
 // ---------------------------------------------------------------------------
 // Frames from the host
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * A frame this bundle knows, by the fields `applyFrame` reads first — or
@@ -321,7 +119,7 @@ const samePending = (left: readonly EmbedPendingRequest[], right: readonly Embed
 
 export class EmbedThread {
   private reducer: AgentChatReducerState = createReducerState("");
-  private projection: Projection = EMPTY_PROJECTION;
+  private projection: TimelineLayers = EMPTY_TIMELINE_LAYERS;
   /** Bumped by `reset`: a read started before it lands on nothing. */
   private generation = 0;
   /** The one "load older" chain in flight; overlapping loads share it. */
@@ -331,16 +129,13 @@ export class EmbedThread {
   private commands = new Map<string, string>();
   private failure: EmbedThreadView["failure"] = null;
   private view: EmbedThreadView;
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = listenerSet();
 
   constructor(private readonly readLoaders: () => EmbedLoaders) {
     this.view = this.makeView(null);
   }
 
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
+  readonly subscribe = this.listeners.subscribe;
 
   readonly getView = (): EmbedThreadView => this.view;
 
@@ -384,7 +179,7 @@ export class EmbedThread {
     }
     // A snapshot replaces loaded history: every layer cached against the old
     // one goes (the store's epoch rule).
-    if (reducer.historyEpoch !== this.reducer.historyEpoch) this.projection = EMPTY_PROJECTION;
+    if (reducer.historyEpoch !== this.reducer.historyEpoch) this.projection = EMPTY_TIMELINE_LAYERS;
     this.commit(reducer);
     return { resync };
   }
@@ -397,7 +192,7 @@ export class EmbedThread {
     this.historyInFlight = null;
     this.commands.clear();
     this.failure = null;
-    this.projection = EMPTY_PROJECTION;
+    this.projection = EMPTY_TIMELINE_LAYERS;
     this.commit(createReducerState(""));
   }
 
@@ -415,10 +210,8 @@ export class EmbedThread {
   }
 
   /**
-   * "Load older turns": the store's `loadHistoryPages`, asking the host's
-   * `history` loader. Up to {@link HISTORY_PAGES_PER_LOAD} pages, one after
-   * the other, past a page only while it showed no row the timeline did not
-   * already show; `loading` holds for the whole chain.
+   * "Load older turns": {@link loadHistoryPageChain} over the host's `history`
+   * loader, up to {@link HISTORY_PAGES_PER_LOAD} pages.
    */
   loadOlder(): Promise<void> {
     if (this.historyInFlight !== null) return this.historyInFlight;
@@ -428,58 +221,21 @@ export class EmbedThread {
       return Promise.resolve();
     }
     const generation = this.generation;
-    const closed = (): boolean => generation !== this.generation;
     const controller = new AbortController();
     this.historyAbort = controller;
-    // From here until the chain ends, what the window evicts goes onto the
-    // bridge (`historyAfterEvent` reads `loading`).
-    this.patchHistory((history) => (history.loading ? history : { ...history, loading: true }));
-    const run = (async (): Promise<void> => {
-      for (let loaded = 0; loaded < HISTORY_PAGES_PER_LOAD; loaded += 1) {
-        const asked = this.reducer.slice.history;
-        if (loaded > 0 && !canLoadOlderHistory(asked)) break;
-        const before = nextHistoryCursor(asked);
-        const windowCut = nextHistoryWindowCut(asked);
-        // A snapshot (or a rewind into a page, or the cap) replaces `pages`:
-        // a page asked against the old ones belongs to a log this thread no
-        // longer shows, and is dropped.
-        const superseded = (history: AgentChatHistoryState): boolean =>
-          history.pages !== asked.pages || history.bounds !== asked.bounds;
-        let page: ThreadHistoryPage;
-        try {
-          page = await loader(
-            {
-              sessionId,
-              ...(before === undefined ? {} : { before }),
-              ...(windowCut === undefined ? {} : { windowCut }),
-              turns: THREAD_HISTORY_DEFAULT_TURNS
-            },
-            controller.signal
-          );
+    const run = loadHistoryPageChain(
+      {
+        readPage: async (query) => {
+          const page = await loader({ sessionId, ...query }, controller.signal);
           if (!isHistoryPage(page)) throw new Error("Couldn't load older turns.");
-        } catch (error) {
-          if (closed()) return;
-          this.patchHistory((history) =>
-            withoutOrphanBridge(
-              superseded(history)
-                ? { ...history, loading: false }
-                : { ...history, loading: false, error: historyErrorMessage(error) }
-            )
-          );
-          return;
-        }
-        if (closed()) return;
-        if (superseded(this.reducer.slice.history)) {
-          this.patchHistory((history) => withoutOrphanBridge({ ...history, loading: false }));
-          return;
-        }
-        const shown = this.projection.rows;
-        const windowItems = this.reducer.slice.entries;
-        this.patchHistory((history) => ({ ...historyWithPage(history, page, windowItems), error: null }));
-        if (showsNewRow(shown, this.projection.rows)) break;
-      }
-      if (!closed()) this.patchHistory((history) => (history.loading ? { ...history, loading: false } : history));
-    })().finally(() => {
+          return page;
+        },
+        shown: () => ({ slice: this.reducer.slice, rows: this.projection.rows }),
+        patchHistory: (mutate) => this.patchHistory(mutate),
+        closed: () => generation !== this.generation
+      },
+      HISTORY_PAGES_PER_LOAD
+    ).finally(() => {
       if (this.historyInFlight === run) this.historyInFlight = null;
       if (this.historyAbort === controller) this.historyAbort = null;
     });
@@ -534,7 +290,7 @@ export class EmbedThread {
     this.reducer = reducer;
     this.projection = project(reducer, this.projection);
     this.view = this.makeView(this.view);
-    for (const listener of [...this.listeners]) listener();
+    this.listeners.emit();
   }
 
   private makeView(previous: EmbedThreadView | null): EmbedThreadView {

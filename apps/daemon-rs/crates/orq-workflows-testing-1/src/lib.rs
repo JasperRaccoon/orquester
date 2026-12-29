@@ -1,10 +1,9 @@
-//! orq-workflows-testing-1: port of 3 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-workflows-testing-1: port of 2 TypeScript modules (see plan/PORTMAP.tsv).
 pub mod workflows {
-    /// `src/workflows/testing/`: the engine's neighbours in memory, an engine wired to them, and the triggers' manual clock.
+    /// `src/workflows/testing/`: the engine's neighbours in memory and an engine wired to them.
     pub mod testing {
         pub mod fakes;
         pub mod harness;
-        pub mod manual_trigger_clock;
     }
 
     #[cfg(test)]

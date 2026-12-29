@@ -1,5 +1,5 @@
 /**
- * Agent profile — content hashes and item ids (spec §4.3).
+ * Agent profile — content hashes and item ids.
  *
  * Ids are derived from content, never from positions: `<kind>:<name>` for
  * named items and `hook:<event>:<16 hex>` for hooks, whose only identity is
@@ -63,18 +63,17 @@ function serialize(value: unknown): string | undefined {
   return `{${parts.join(",")}}`;
 }
 
-function sha256Hex(data: string | Uint8Array): string {
+function sha256Hex(data: string): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
 /**
  * A revision: the first {@link PROFILE_HASH_LENGTH} hex characters of a
- * sha256. A string or bytes are hashed as they are (a file's text); any other
- * value through {@link stableStringify}, so key order never moves it.
+ * sha256. A string is hashed as it is (a file's text); any other value
+ * through {@link stableStringify}, so key order never moves it.
  */
 export function contentHash(value: unknown): string {
-  const data = typeof value === "string" || value instanceof Uint8Array ? value : stableStringify(value);
-  return sha256Hex(data).slice(0, PROFILE_HASH_LENGTH);
+  return sha256Hex(typeof value === "string" ? value : stableStringify(value)).slice(0, PROFILE_HASH_LENGTH);
 }
 
 /** A named item's id: `<kind>:<name>` (`mcp:jira-cloud`, `plugin:superpowers@claude-plugins-official`). */
@@ -94,7 +93,7 @@ interface HookIdentity {
 
 /**
  * A hook's id: `hook:<event>:<16 hex of sha256(stableStringify({matcher, handler}))>`
- * where `handler` is every field but `matcher` (spec §4.3). An absent or empty
+ * where `handler` is every field but `matcher`. An absent or empty
  * matcher hashes as `null` — "" and no matcher mean the same to every CLI —
  * and `undefined` handler fields vanish, so optional fields left unset do not
  * move the id.

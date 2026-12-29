@@ -1,7 +1,7 @@
-// A graph's file on its way (export/import spec, "What the user sees"): the graph
-// shown being written to a file and downloaded, or a picked graph file being
-// uploaded and made a new graph. One dialog for both: what is happening, then
-// what arrived (or why not). It cannot be dismissed while the work is in flight.
+// A graph's file on its way: the graph shown being written to a file and
+// downloaded, or a picked graph file being uploaded and made a new graph. One
+// dialog for both: what is happening, then what arrived (or why not). It cannot
+// be dismissed while the work is in flight.
 
 import React from "react";
 import { CheckCircle2 } from "lucide-react";

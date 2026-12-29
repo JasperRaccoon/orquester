@@ -1,7 +1,6 @@
 //! Port of `jsonc-parser/lib/umd/impl/format.js` and `string-intern.js`.
 use crate::scanner::{JSONScanner, ScanError, SyntaxKind};
-use crate::text::{char_code_at, decode, encode, substring};
-use crate::{Edit, EditResult, Range};
+use crate::text::{char_code_at, encode, substring};
 use std::borrow::Cow;
 
 /// How to lay the text out; usable in a `const` (`eol: Some(Cow::Borrowed("\n"))`).
@@ -15,17 +14,6 @@ pub struct FormattingOptions {
     pub eol: Option<Cow<'static, str>>,
     /// End the text with a line break.
     pub insert_final_newline: bool,
-    /// Keep the line breaks as they are.
-    pub keep_lines: bool,
-}
-
-/// The edits that format `range` of the text, or all of it; apply them with [`crate::apply_edits`].
-pub fn format(document_text: &str, range: Option<Range>, options: &FormattingOptions) -> EditResult {
-    let content = |content: Option<Vec<u16>>| content.map_or_else(|| "undefined".to_owned(), |units| decode(&units));
-    format_units(&encode(document_text), range, options)
-        .into_iter()
-        .map(|edit| Edit { offset: edit.offset, length: edit.length, content: content(edit.content) })
-        .collect()
 }
 
 /// An edit on UTF-16 text. `content` is `None` where the original's is `undefined`: see `CACHED_BREAK_LINES`.
@@ -43,14 +31,14 @@ const SPACE: &[u16] = &[0x20];
 struct Formatter<'a> {
     document_text: &'a [u16],
     options: &'a FormattingOptions,
-    keep_lines: bool,
-    range: Option<(i64, i64)>,
+    range: (i64, i64),
     scanner: JSONScanner<'a>,
     eol: Vec<u16>,
     indent_value: Vec<u16>,
     initial_indent_level: i64,
     indent_level: i64,
-    number_line_breaks: i64,
+    /// Whether a line break came before the last token.
+    line_break: bool,
     has_error: bool,
     edit_operations: Vec<UnitEdit>,
 }
@@ -58,27 +46,20 @@ struct Formatter<'a> {
 impl Formatter<'_> {
     fn new_lines_and_indent(&self) -> Option<Vec<u16>> {
         let level = self.initial_indent_level + self.indent_level;
-        let with_indent = |mut text: Vec<u16>| {
-            text.extend(repeat(&self.indent_value, level));
-            Some(text)
-        };
-        if self.number_line_breaks > 1 {
-            return with_indent(repeat(&self.eol, self.number_line_breaks));
-        }
         let eol_fast_path_supported = matches!(self.eol.as_slice(), [0x0a] | [0x0d] | [0x0d, 0x0a]);
         if eol_fast_path_supported && self.indent_value.len() as i64 * level == CACHED_BREAK_LINES {
             return None;
         }
-        with_indent(self.eol.clone())
+        let mut text = self.eol.clone();
+        text.extend(repeat(&self.indent_value, level));
+        Some(text)
     }
 
     fn scan_next(&mut self) -> SyntaxKind {
         let mut token = self.scanner.scan();
-        self.number_line_breaks = 0;
+        self.line_break = false;
         while matches!(token, SyntaxKind::Trivia | SyntaxKind::LineBreakTrivia) {
-            if token == SyntaxKind::LineBreakTrivia {
-                self.number_line_breaks = if self.keep_lines { self.number_line_breaks + 1 } else { 1 };
-            }
+            self.line_break |= token == SyntaxKind::LineBreakTrivia;
             token = self.scanner.scan();
         }
         self.has_error = token == SyntaxKind::Unknown || self.scanner.get_token_error() != ScanError::None;
@@ -86,8 +67,10 @@ impl Formatter<'_> {
     }
 
     fn add_edit(&mut self, text: Option<Vec<u16>>, start_offset: i64, end_offset: i64) {
+        let (start, end) = self.range;
         if !self.has_error
-            && self.range.is_none_or(|(start, end)| start_offset < end && end_offset > start)
+            && start_offset < end
+            && end_offset > start
             && text.as_deref() != Some(substring(self.document_text, start_offset, end_offset))
         {
             self.edit_operations.push(UnitEdit { offset: start_offset, length: end_offset - start_offset, content: text });
@@ -95,46 +78,36 @@ impl Formatter<'_> {
     }
 }
 
-pub(crate) fn format_units(document_text: &[u16], range: Option<Range>, options: &FormattingOptions) -> Vec<UnitEdit> {
-    let (format_text, format_text_start, initial_indent_level) = match range {
-        Some(range) => {
-            let mut start = range.offset;
-            while start > 0 && !is_eol(document_text, start - 1) {
-                start -= 1;
-            }
-            let mut end_offset = range.offset + range.length;
-            while end_offset < document_text.len() as i64 && !is_eol(document_text, end_offset) {
-                end_offset += 1;
-            }
-            let format_text = substring(document_text, start, end_offset);
-            (format_text, start, compute_indent_level(format_text, options))
-        }
-        None => (document_text, 0, 0),
-    };
+/// The edits that format the lines of `range` (start, end).
+pub(crate) fn format_units(document_text: &[u16], range: (i64, i64), options: &FormattingOptions) -> Vec<UnitEdit> {
+    let (mut format_text_start, mut end_offset) = range;
+    while format_text_start > 0 && !is_eol(document_text, format_text_start - 1) {
+        format_text_start -= 1;
+    }
+    while end_offset < document_text.len() as i64 && !is_eol(document_text, end_offset) {
+        end_offset += 1;
+    }
+    let format_text = substring(document_text, format_text_start, end_offset);
+    let initial_indent_level = compute_indent_level(format_text, options);
     let indent_value = if options.insert_spaces { repeat(SPACE, tab_size(options)) } else { vec![0x09] };
     let mut f = Formatter {
         document_text,
         options,
-        keep_lines: options.keep_lines,
-        range: range.map(|r| (r.offset, r.offset + r.length)),
-        scanner: JSONScanner::new(Cow::Borrowed(format_text), false),
+        range,
+        scanner: JSONScanner::new(format_text),
         eol: get_eol(options, document_text),
         indent_value,
         initial_indent_level,
         indent_level: 0,
-        number_line_breaks: 0,
+        line_break: false,
         has_error: false,
         edit_operations: Vec::new(),
     };
-    let keep_lines = options.keep_lines;
     let space = || Some(SPACE.to_vec());
     let empty = || Some(Vec::new());
     let is_comment = |token| matches!(token, SyntaxKind::LineCommentTrivia | SyntaxKind::BlockCommentTrivia);
 
     let mut first_token = f.scan_next();
-    if keep_lines && f.number_line_breaks > 0 {
-        f.add_edit(Some(repeat(&f.eol, f.number_line_breaks)), 0, 0);
-    }
     if first_token != SyntaxKind::EOF {
         let first_token_start = f.scanner.get_token_offset() + format_text_start;
         let initial_indent = repeat(&f.indent_value, initial_indent_level);
@@ -145,7 +118,7 @@ pub(crate) fn format_units(document_text: &[u16], range: Option<Range>, options:
         let mut second_token = f.scan_next();
         let mut replace_content = empty();
         let mut needs_line_break = false;
-        while f.number_line_breaks == 0 && is_comment(second_token) {
+        while !f.line_break && is_comment(second_token) {
             let comment_token_start = f.scanner.get_token_offset() + format_text_start;
             f.add_edit(space(), first_token_end, comment_token_start);
             first_token_end = f.scanner.get_token_offset() + f.scanner.get_token_length() + format_text_start;
@@ -153,7 +126,6 @@ pub(crate) fn format_units(document_text: &[u16], range: Option<Range>, options:
             replace_content = if needs_line_break { f.new_lines_and_indent() } else { empty() };
             second_token = f.scan_next();
         }
-        let kept_line = keep_lines && f.number_line_breaks > 0;
         let closes = match second_token {
             SyntaxKind::CloseBraceToken => Some(SyntaxKind::OpenBraceToken),
             SyntaxKind::CloseBracketToken => Some(SyntaxKind::OpenBracketToken),
@@ -162,11 +134,7 @@ pub(crate) fn format_units(document_text: &[u16], range: Option<Range>, options:
         if let Some(open) = closes {
             if first_token != open {
                 f.indent_level -= 1;
-            }
-            if kept_line || !keep_lines && first_token != open {
                 replace_content = f.new_lines_and_indent();
-            } else if keep_lines {
-                replace_content = space();
             }
         } else {
             match first_token {
@@ -174,28 +142,19 @@ pub(crate) fn format_units(document_text: &[u16], range: Option<Range>, options:
                     if first_token != SyntaxKind::CommaToken {
                         f.indent_level += 1;
                     }
-                    replace_content = if kept_line || !keep_lines { f.new_lines_and_indent() } else { space() };
+                    replace_content = f.new_lines_and_indent();
                 }
                 SyntaxKind::LineCommentTrivia => replace_content = f.new_lines_and_indent(),
                 SyntaxKind::BlockCommentTrivia => {
-                    if f.number_line_breaks > 0 {
+                    if f.line_break {
                         replace_content = f.new_lines_and_indent();
                     } else if !needs_line_break {
                         replace_content = space();
                     }
                 }
                 SyntaxKind::ColonToken => {
-                    if kept_line {
-                        replace_content = f.new_lines_and_indent();
-                    } else if !needs_line_break {
+                    if !needs_line_break {
                         replace_content = space();
-                    }
-                }
-                SyntaxKind::StringLiteral => {
-                    if kept_line {
-                        replace_content = f.new_lines_and_indent();
-                    } else if second_token == SyntaxKind::ColonToken && !needs_line_break {
-                        replace_content = empty();
                     }
                 }
                 SyntaxKind::NullKeyword
@@ -204,29 +163,21 @@ pub(crate) fn format_units(document_text: &[u16], range: Option<Range>, options:
                 | SyntaxKind::NumericLiteral
                 | SyntaxKind::CloseBraceToken
                 | SyntaxKind::CloseBracketToken => {
-                    if kept_line {
-                        replace_content = f.new_lines_and_indent();
-                    } else if is_comment(second_token) && !needs_line_break {
+                    if is_comment(second_token) && !needs_line_break {
                         replace_content = space();
                     } else if second_token != SyntaxKind::CommaToken && second_token != SyntaxKind::EOF {
                         f.has_error = true;
                     }
                 }
                 SyntaxKind::Unknown => f.has_error = true,
-                SyntaxKind::Trivia | SyntaxKind::LineBreakTrivia | SyntaxKind::EOF => {}
+                SyntaxKind::StringLiteral | SyntaxKind::Trivia | SyntaxKind::LineBreakTrivia | SyntaxKind::EOF => {}
             }
-            if f.number_line_breaks > 0 && is_comment(second_token) {
+            if f.line_break && is_comment(second_token) {
                 replace_content = f.new_lines_and_indent();
             }
         }
         if second_token == SyntaxKind::EOF {
-            replace_content = if kept_line {
-                f.new_lines_and_indent()
-            } else if f.options.insert_final_newline {
-                Some(f.eol.clone())
-            } else {
-                empty()
-            };
+            replace_content = if f.options.insert_final_newline { Some(f.eol.clone()) } else { empty() };
         }
         let second_token_start = f.scanner.get_token_offset() + format_text_start;
         f.add_edit(replace_content, first_token_end, second_token_start);

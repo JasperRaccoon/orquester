@@ -1,6 +1,7 @@
 import React from "react";
 import { Minus, Square, X } from "lucide-react";
 import { useOrquester } from "../../context/orquester-context";
+import { cn } from "../../lib/cn";
 
 /**
  * Windows-style caption buttons (minimize / maximize / close) for a frameless
@@ -37,7 +38,7 @@ export const WindowControls: React.FC = () => {
         type="button"
         aria-label="Close"
         title="Close"
-        className={`${buttonClass} hover:bg-danger-600 hover:text-white`}
+        className={cn(buttonClass, "hover:bg-danger-600 hover:text-white")}
         onClick={() => windowControls?.close()}
       >
         <X size={16} />

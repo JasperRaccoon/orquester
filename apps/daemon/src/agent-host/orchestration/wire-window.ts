@@ -12,7 +12,7 @@
  * turns whole and drops, of the settled turns before them, exactly the rows a
  * history page serves and nothing the client derives live state from. The
  * fold, `state.json`, the fold snapshot and the log are untouched: this is a
- * read-time projection, like the §5.6 slimming it runs after.
+ * read-time projection, like the slimming it runs after.
  *
  * Two halves, both pure:
  * - {@link wireWindowCut} picks the oldest turn the frame keeps whole: the
@@ -42,7 +42,7 @@
  *     message of each role: whatever "latest of" reading a surface makes —
  *     the plan checklist, the context meter — answers what it answered. Not
  *     where a row is only read beside another the trim may drop: request
- *     rows go by the rule above, a plan's deltas only with their plan, and
+ *     rows go by the rule above, a plan's deltas like any row, and
  *     the newest plan proposal only while no later prompt implemented it (a
  *     kept plan whose implementing prompt went would read as not
  *     implemented, and the composer would offer it again);
@@ -60,6 +60,7 @@ import {
   isAgentOwnedActivity,
   isCompactionActivity,
   isPlanImplementationMessage,
+  nonBlank,
   openWorkOf,
   REQUEST_ACTIVITY_KINDS,
   SETTLED_TURN_STATES,
@@ -69,6 +70,7 @@ import {
   type ThreadItem,
   type Turn
 } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 /** At most this many started turns are sent whole; older ones are a "load older" away. */
 const WIRE_WINDOW_MAX_TURNS = 10;
@@ -183,8 +185,8 @@ export function trimToWireWindow(
   }
   // The newest parent row of each kind and the newest parent message of each role — but
   // never a request row (the rule above decides those as a pair: a lone `*.requested` would
-  // reopen as pending on the client) nor a plan's streamed delta (it is read only with its
-  // plan, below).
+  // reopen as pending on the client) nor a proposal still streaming (the client draws
+  // only a completed one).
   const newest = new Set<ThreadItem>();
   const seen = new Set<string>();
   for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -202,11 +204,7 @@ export function trimToWireWindow(
       newest.add(item);
     }
   }
-  // The newest plan proposal is kept only while nothing implemented it: the client retires a
-  // plan by the first later prompt that implements it, which a trimmed turn takes with it, and
-  // a kept plan without it would offer "Implement" again. Implemented, it goes with its turn
-  // like any row; the composer then offers nothing, as it does for an implemented plan. A
-  // plan that streamed its text keeps its turn's deltas, which hold it.
+  // An implemented plan goes with its turn (module doc).
   for (const item of newest) {
     if (item.kind !== "activity" || item.activityKind !== PLAN_COMPLETED_KIND) continue;
     const implemented = items.some(
@@ -219,10 +217,6 @@ export function trimToWireWindow(
     );
     if (implemented) {
       newest.delete(item);
-    } else if (typeof asRecord(item.payload)?.planMarkdown !== "string") {
-      for (const delta of activities) {
-        if (delta.activityKind === PLAN_DELTA_KIND && delta.turnId === item.turnId) newest.add(delta);
-      }
     }
   }
   const isProtected = (item: ThreadItem): boolean => {
@@ -271,15 +265,8 @@ export function trimToWireWindow(
 const PLAN_COMPLETED_KIND = "turn.proposed.completed";
 const PLAN_DELTA_KIND = "turn.proposed.delta";
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function idIn(activity: ThreadActivityItem, key: "toolUseId" | "taskId"): string | null {
-  const id = asRecord(activity.payload)?.[key];
-  return typeof id === "string" && id.trim().length > 0 ? id : null;
+  return nonBlank(asRecord(activity.payload)?.[key]) ?? null;
 }
 
 function requestIdOf(activity: ThreadActivityItem): string | null {

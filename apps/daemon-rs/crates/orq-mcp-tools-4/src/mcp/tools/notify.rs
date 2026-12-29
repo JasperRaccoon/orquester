@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/mcp/tools/notify.ts
 //!
-//! Catalog family module `notify` (notify_user) (unified MCP design 2026-10-15 §4 row 19, §4.1, §5.6).
-use super::{object, tool_error, with_body};
+//! Catalog family module `notify` (notify_user).
+use super::{object, with_body};
 use orq_api_5::api_pkg::{PUSH_NOTIFY_BODY_MAX_CHARS, PUSH_NOTIFY_TITLE_MAX_CHARS, PushNotifyResponse, ToolsetId, sanitize_approval_label};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonMethod;
-use orq_mcp_1::mcp::errors::expect_ok;
+use orq_mcp_1::mcp::errors::{expect_ok, tool_error};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, ScopeContext, Tier, ToolResultKind, ToolSpec, define_tool,
+    AnyOrquesterTool, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, ScopeContext, Tier, ToolSpec, define_tool,
 };
 use rt::json::{self, Map, Value};
 use serde::Deserialize;
@@ -50,7 +50,6 @@ fn notify_user() -> AnyOrquesterTool {
         toolset: ToolsetId::ChatExtras,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: NotifyArgs, _ctx: ScopeContext| Ok(ScopeClaim::default());
     define_tool(

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/image-generation.test.ts
 //!
-//! Codex's own image tool (design 2026-11-10 §9.4), against the scripted mock peer: a completed `imageGeneration` item's picture is stored as a
+//! Codex's own image tool, against the scripted mock peer: a completed `imageGeneration` item's picture is stored as a
 //! thread attachment and its row carries only the reference; a failed item is a failed row that says why.
 //!
 //! The item frames are observed-shape, built from the generated binding (`_generated/protocol/ImageGenerationItem.ts`) with a tiny valid PNG: no

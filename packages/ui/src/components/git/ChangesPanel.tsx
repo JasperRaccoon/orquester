@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, Check, Copy, GitCommitHorizontal, Loader2, MoreVertical, Undo2 } from "lucide-react";
-import type { GitFileChange, GitStatusResponse } from "@orquester/api";
+import { GIT_WORKING_DIFF_MAX_BYTES, type GitFileChange, type GitStatusResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { EmptyState } from "../main/EmptyState";
 import { PANE_BAR, PANE_BAR_LINE } from "../files/pane-bar";
@@ -11,14 +11,15 @@ import { FileStatusList, PathLabel } from "./FileStatusList";
 import { StashSection } from "./StashSection";
 import { LineCounts, StatusMark } from "./StatusMark";
 import { countOf, nextSync, type SyncOp } from "./sync";
-import { MAX_WORKING_DIFF_BYTES, useLineCounts } from "./use-line-counts";
+import { useLineCounts } from "./use-line-counts";
 import { useApi } from "../../context/orquester-context";
 import { useIsDesktop } from "../../hooks";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { copyText } from "../../lib/clipboard";
-import { useAppStore, usePaneSizes } from "../../store/app";
-import { PANE_DEFAULTS, PANE_FLEX_RESERVE, clampPaneWidth } from "../../lib/panel-sizes";
+import { isComposingKey } from "../../lib/ime";
+import { paneSeam, usePaneSizes } from "../../store/app";
+import { PANE_DEFAULTS, PANE_FLEX_RESERVE } from "../../lib/panel-sizes";
 
 /** Room the row needs for the list beside a readable diff (default list + ~310px). */
 const fitsSideBySide = (width: number) => width >= 600;
@@ -33,8 +34,10 @@ interface ChangesPanelProps {
   projectPath: string;
   status: GitStatusResponse | null;
   onChanged: () => void;
-  /** Bumped by GitView after every mutation — re-reads the stash list. */
+  /** Bumped when the tree may have changed: re-reads the stash list, the line counts and the open diff. */
   reloadToken: number;
+  /** Marks a read `reloadToken` restarts as in flight, until the returned function is called. */
+  startRead: () => () => void;
   /** Surface a failed op (stash) in GitView's error banner. */
   onError: (error: unknown) => void;
   /** The remote or branch op in flight, if any. */
@@ -50,6 +53,8 @@ interface ShownDiff {
   path: string;
   diff: string;
   binary: boolean;
+  cut?: boolean;
+  failed?: boolean;
 }
 
 /**
@@ -80,14 +85,13 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   status,
   onChanged,
   reloadToken,
+  startRead,
   onError,
   syncing,
   onSync
 }) => {
   const api = useApi();
   const isDesktop = useIsDesktop();
-  const setPaneSize = useAppStore((s) => s.setPaneSize);
-  const resetPaneSize = useAppStore((s) => s.resetPaneSize);
   // The flex row (list pane + seam + diff), measured live for the seam clamp.
   const rowRef = useRef<HTMLDivElement | null>(null);
   // List and diff side by side only when the row has room for both — a tablet,
@@ -169,29 +173,25 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     const file = files.find((f) => f.path === selectedPath);
     const staged = file ? !file.unstaged && file.staged : false;
     let active = true;
+    const endRead = startRead();
     const read =
       file?.status === "conflicted"
         ? // Git's own diff of a conflict compares three versions at once. Against the
           // last commit it reads like any other, with the markers to edit out in it.
           api
-            .gitWorkingDiff(projectPath, MAX_WORKING_DIFF_BYTES)
-            .then((res) => {
-              const diff = fileSection(res.diff, selectedPath);
-              // Past the size cap the file is not in there: git's own diff of it, then.
-              return diff ? { diff, binary: false } : api.gitDiff(projectPath, selectedPath, { staged });
-            })
+            .gitWorkingDiff(projectPath, GIT_WORKING_DIFF_MAX_BYTES)
+            .then((res) => ({ ...fileSection(res, selectedPath), binary: false }))
         : api.gitDiff(projectPath, selectedPath, { staged });
     read
-      .then((res) => active && setShown({ path: selectedPath, diff: res.diff, binary: res.binary }))
-      .catch(() => active && setShown({ path: selectedPath, diff: "", binary: false }));
+      .then((res) => active && setShown({ path: selectedPath, ...res }))
+      .catch(() => active && setShown({ path: selectedPath, diff: "", binary: false, failed: true }))
+      .finally(endRead);
     return () => {
       active = false;
+      endRead();
     };
-    // Deps use `selectedSignature` (path + staged/unstaged flags) rather than the
-    // whole `files` array: a 3s poll returns a fresh `files` reference every tick,
-    // but the signature only changes when the selected file's state actually does.
-    // `reloadToken` is a real change on disk: the file open here may be the one.
-  }, [api, projectPath, selectedPath, selectedSignature, reloadToken]);
+    // `reloadToken`: the file open here may have been written again, its status unchanged.
+  }, [api, projectPath, selectedPath, selectedSignature, reloadToken, startRead]);
 
   const stage = useCallback(
     async (paths: string[], stageIt: boolean) => {
@@ -224,7 +224,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     () => new Set(files.filter((f) => f.staged && f.unstaged && f.status !== "conflicted" && checked.has(f.path)).map((f) => f.path)),
     [files, checked]
   );
-  const counts = useLineCounts(projectPath, files, reloadToken);
+  const counts = useLineCounts(projectPath, files, reloadToken, startRead);
   const toggle = (path: string) => void stage([path], !checked.has(path) || partial.has(path));
   const toggleAll = () => {
     const allChecked = files.length > 0 && files.every((f) => checked.has(f.path) && !partial.has(f.path));
@@ -285,6 +285,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       projectPath={projectPath}
       hasChanges={files.length > 0}
       reloadToken={reloadToken}
+      startRead={startRead}
       onChanged={onChanged}
       onError={onError}
     />
@@ -441,7 +442,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 value={summary}
                 onChange={(e) => setSummary(e.target.value.replace(/\s*\n\s*/g, " "))}
                 onKeyDown={(e) => {
-                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  if (e.key !== "Enter" || isComposingKey(e)) return;
                   e.preventDefault();
                   if (e.metaKey || e.ctrlKey) void commit();
                   else descriptionRef.current?.focus();
@@ -509,13 +510,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
         aria-label="Resize changed-files list"
         // Disabled when stacked (display:none but still mounted).
         disabled={!split}
-        getCurrent={() =>
-          useAppStore.getState().paneSizesByProject[projectPath]?.gitChanges ?? PANE_DEFAULTS.gitChanges
-        }
-        clamp={(px) => clampPaneWidth(px, rowRef.current)}
-        onResize={(px) => setPaneSize(projectPath, "gitChanges", px, false)}
-        onCommit={(px) => setPaneSize(projectPath, "gitChanges", px)}
-        onReset={() => resetPaneSize(projectPath, "gitChanges")}
+        {...paneSeam(projectPath, "gitChanges", rowRef)}
       />
 
       {/* Diff of the selected file (full width on mobile when a file is open). */}
@@ -545,12 +540,16 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               diff={shown?.diff ?? ""}
               path={selectedPath}
               binary={shown?.binary}
+              cut={shown?.cut}
+              failed={shown?.failed}
               loading={shown?.path !== selectedPath}
               emptyLabel={selectedPath.endsWith("/")
                   ? "A new folder. Tick it to commit everything inside."
                   : selectedFile?.status === "untracked"
                     ? "This file is empty"
-                    : "No changes to its lines"}
+                    : selectedFile?.status === "renamed"
+                      ? "Renamed, its lines are the same"
+                      : "No changes to its lines"}
             />
           </>
         ) : (

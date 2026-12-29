@@ -16,11 +16,13 @@ use orq_agent_chat_1::agent_chat::html_render_publish::PublishHtmlRenderInput;
 use orq_agent_chat_2::agent_chat::secret_requests::{SecretRequestRegistry, SecretRequestRegistryOptions};
 use orq_agent_chat_3::agent_chat::proxy_routes::AgentChatRouteDeps;
 use orq_agent_chat_5::agent_chat::service::UploadAttachmentQuery;
-use orq_agent_profile_2::agent_profile::routes::AgentProfileRouteService;
+use orq_agent_profile_2::agent_profile::routes::{AgentProfilePreviewReads, AgentProfileRouteService};
+use orq_agent_profile_2::agent_profile::service::ImportDetailOrder;
 use orq_api_5::api_pkg::{
     AgentProfileAgentId, AgentProfileOverviewResponse, AgentProfileSnapshot, CreateSessionProfileRequest, HookView, MarketplacePluginEntry,
-    ProfileConflictPolicy, ProfileImportScanResponse, ProfileInstructionsResponse, ProfileItemDetail, ProfileItemDraft, ProfileMutationResponse,
-    agent_profile_routes, knowledge_routes, session_profile_routes,
+    ProfileConflictPolicy, ProfileCopyPreviewResponse, ProfileCopyableKind, ProfileImportDetailResponse, ProfileImportScanResponse,
+    ProfileInstructionsResponse, ProfileItemDetail, ProfileItemDraft, ProfileItemFilesResponse, ProfileMutationResponse, ProfilePluginPreviewResponse,
+    ProfileTakenNames, agent_profile_routes, knowledge_routes, session_profile_routes,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{HtmlRenderReference, agent_chat_routes};
 use orq_auth_1::auth::testing::{TestAuthSessions, test_auth_sessions};
@@ -124,6 +126,37 @@ impl AgentProfileRouteService for AgentConfig {
         unasked()
     }
 }
+#[async_trait(?Send)]
+impl AgentProfilePreviewReads for AgentConfig {
+    async fn item_files(&self, _: AgentProfileAgentId, _: &str) -> Result<ProfileItemFilesResponse> {
+        unasked()
+    }
+    async fn import_detail(
+        &self,
+        _: AgentProfileAgentId,
+        _: &str,
+        _: ProfileConflictPolicy,
+        _: ImportDetailOrder,
+    ) -> Result<ProfileImportDetailResponse> {
+        unasked()
+    }
+    async fn plugin_preview(&self, _: AgentProfileAgentId, _: &str, _: &str) -> Result<ProfilePluginPreviewResponse> {
+        unasked()
+    }
+    async fn keep_both_name(&self, _: AgentProfileAgentId, _: ProfileCopyableKind, _: &str, _: Option<&ProfileTakenNames>) -> Result<String> {
+        unasked()
+    }
+    async fn copy_preview(
+        &self,
+        _: AgentProfileAgentId,
+        _: &str,
+        _: AgentProfileAgentId,
+        _: ProfileConflictPolicy,
+        _: Option<&ProfileTakenNames>,
+    ) -> Result<ProfileCopyPreviewResponse> {
+        unasked()
+    }
+}
 
 /// the bearer hook refuses percent-encoded spellings of a gated path
 #[rt::test]
@@ -201,10 +234,11 @@ async fn agent_profile_item_routes_match_ids_longer_than_the_routers_default_par
     app.close().await.unwrap();
 }
 
-/// A healthy host with the one chat `t1`, whose attachments are all gone; the ones asked for.
+/// A healthy host with the one chat `t1`, whose attachments are all gone; the ones asked for, and the bearers the socket's callers sent.
 #[derive(Default)]
 struct OneChat {
     resolved: Rc<RefCell<Vec<String>>>,
+    seen: RefCell<Vec<Option<String>>>,
 }
 #[async_trait(?Send)]
 impl ChatUploads for OneChat {
@@ -233,6 +267,10 @@ impl AgentChatRoutes for OneChat {
     }
     fn protected_pids(&self) -> Result<Vec<i64>> {
         Ok(Vec::new())
+    }
+    fn authorize_host_request(&self, authorization: Option<&str>) -> bool {
+        self.seen.borrow_mut().push(authorization.map(str::to_owned));
+        authorization == Some("Bearer host-token")
     }
 }
 
@@ -279,31 +317,6 @@ async fn an_agent_pages_signed_route_passes_the_bearer_hook_on_its_signature_alo
     app.close().await.unwrap();
 }
 
-/// The agent chat as far as the socket-only routes need it.
-#[derive(Default)]
-struct HostBearer {
-    seen: RefCell<Vec<Option<String>>>,
-}
-#[async_trait(?Send)]
-impl ChatUploads for HostBearer {
-    async fn upload_attachment(self: Rc<Self>, _: &str, _: UploadAttachmentQuery, _: Readable) -> Result<UploadAttachmentResponse> {
-        unreachable!("no upload is made here")
-    }
-    async fn publish_html_render(self: Rc<Self>, _: PublishHtmlRenderInput) -> Result<HtmlRenderReference> {
-        unreachable!("no page is published here")
-    }
-    async fn preview_html_render(self: Rc<Self>, _: HtmlPreviewRequest) -> Result<HtmlPreview> {
-        unreachable!("no page is previewed here")
-    }
-}
-#[async_trait(?Send)]
-impl AgentChatRoutes for HostBearer {
-    fn authorize_host_request(&self, authorization: Option<&str>) -> bool {
-        self.seen.borrow_mut().push(authorization.map(str::to_owned));
-        authorization == Some("Bearer host-token")
-    }
-}
-
 /// the session-tool call route is socket-only, and the socket still requires the agent host's bearer
 #[rt::test]
 async fn the_session_tool_call_route_is_socket_only_and_requires_the_agent_hosts_bearer() {
@@ -316,7 +329,7 @@ async fn the_session_tool_call_route_is_socket_only_and_requires_the_agent_hosts
     assert_eq!(res.status_code, 404);
     app.close().await.unwrap();
     // The unix socket: mounted, but only the host's own token passes.
-    let chat = Rc::new(HostBearer::default());
+    let chat = Rc::new(OneChat::default());
     let services = Services { agent_chat: Some(chat.clone()), ..Services::default() };
     let local = server(ROOT, services, LOCAL);
     let anonymous = local.inject(Inject::post(route).json(&body)).await.unwrap();

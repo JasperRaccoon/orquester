@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/chat-sessions.test.ts
 //!
-//! §5.2 tab records: the tolerant parse, the legacy `agent` migration, and the one per-project order that spans both kinds.
+//! Tab records: the tolerant parse, and the one per-project order that spans both kinds.
 use super::super::session_router::{ChatAwareSessionManager, ChatSessionLifecycle};
 use super::*;
 use async_trait::async_trait;
@@ -72,7 +72,6 @@ fn a_created_tab_round_trips_through_its_record() {
     assert_eq!(summary.kind, RegistryKind::AgentChat);
     assert_eq!(summary.order, 0);
     assert_eq!(summary.account_id.as_deref(), Some("acc-1"));
-    assert_eq!(reloaded.last_seq("t1"), 0);
 }
 
 /// one bad chat record never poisons the index
@@ -96,7 +95,6 @@ fn one_bad_chat_record_never_poisons_the_index() {
     assert_eq!(chat.get("good").unwrap().id, "good");
     assert!(chat.get("bad").is_none());
     assert!(chat.get("terminal").is_none(), "a shell record is not a chat tab");
-    assert_eq!(chat.last_seq("good"), 3);
 }
 
 /// a chat record without a chat block is skipped, not resurrected as a half-thread
@@ -112,7 +110,7 @@ fn a_record_without_a_chat_block_is_skipped() {
 #[test]
 fn closing_a_tab_queues_a_durable_delete() {
     // Regression: the cascade was fire-and-forget over the host socket. With the host down at close time no `thread.deleted` is ever written,
-    // and §3.3's reconcile then finds an orphan with a cursor and a continuation marker and RESUMES it: a provider child and tokens spent for
+    // and the reconcile then finds an orphan with a cursor and a continuation marker and RESUMES it: a provider child and tokens spent for
     // a tab nobody has.
     let (chat, persists) = counting_manager();
     seed(&chat, "t1", 0);
@@ -139,24 +137,11 @@ fn a_malformed_queued_id_is_dropped() {
     assert_eq!(chat.pending_thread_deletes(), ["good", "also-good"]);
 }
 
-/// lastSeq is monotonic: a stale frame cannot rewind a tab's cursor
-#[test]
-fn last_seq_is_monotonic() {
-    let (chat, persists) = counting_manager();
-    seed(&chat, "t1", 0);
-    let base = persists.get();
-    chat.note_seq("t1", 10);
-    assert_eq!(chat.last_seq("t1"), 10);
-    chat.note_seq("t1", 4);
-    assert_eq!(chat.last_seq("t1"), 10);
-    assert_eq!(persists.get(), base + 1, "only the advancing write persists");
-}
-
 fn fields(value: Value) -> AgentChatSessionSummaryFields {
     from_value(value).unwrap()
 }
 
-/// the derived §6.4 fields publish only when one actually moved
+/// the derived fields publish only when one actually moved
 #[test]
 fn derived_fields_publish_only_when_one_moved() {
     let chat = chat_manager();
@@ -193,7 +178,7 @@ fn a_delegated_childs_view_rides_the_tab() {
     assert_eq!(updates.borrow().len(), 4);
 }
 
-/// the goal rides the tab and republishes only when it moves (goals §4.7)
+/// the goal rides the tab and republishes only when it moves
 #[test]
 fn the_goal_rides_the_tab() {
     let chat = chat_manager();
@@ -226,6 +211,7 @@ struct FakePty {
     lifecycle: SessionLifecycle,
     sessions: RefCell<IndexMap<String, SessionSummary>>,
     persisted: Cell<usize>,
+    subscribed: RefCell<Vec<String>>,
 }
 impl FakePty {
     fn add(&self, id: &str, order: i64) {
@@ -264,9 +250,6 @@ impl ISessionManager for FakePty {
     async fn scrollback(&self, _: &str) -> String {
         "pty".into()
     }
-    fn buffer(&self, _: &str) -> String {
-        "pty".into()
-    }
     fn activity(&self, _: &str) -> Option<SessionActivity> {
         None
     }
@@ -290,11 +273,11 @@ impl ISessionManager for FakePty {
         self.sessions.borrow_mut().shift_remove(id).is_some()
     }
     fn close_by_project_prefix(&self, _: &str) {}
-    fn subscribe(&self, _: &str, _: Rc<dyn Fn(&str)>, _: Rc<dyn Fn(i64)>) -> Subscription {
+    fn subscribe(&self, id: &str, _: Rc<dyn Fn(&str)>, _: Rc<dyn Fn(i64)>) -> Subscription {
+        self.subscribed.borrow_mut().push(id.into());
         Subscription::new(|| {})
     }
     fn shutdown(&self) {}
-    fn close_all(&self) {}
     async fn reattach(&self) -> Result<()> {
         Ok(())
     }
@@ -395,16 +378,16 @@ fn an_agent_event_for_a_chat_is_accepted() {
 /// the PTY-only surface is inert for a chat tab
 #[rt::test]
 async fn the_pty_only_surface_is_inert_for_a_chat() {
-    let (router, _, chat, _) = make_router();
+    let (router, pty, chat, _) = make_router();
     seed(&chat, "chat-1", 0);
     assert_eq!(router.scrollback("chat-1").await, "");
-    assert_eq!(router.buffer("chat-1"), "");
     router.subscribe("chat-1", Rc::new(|_| {}), Rc::new(|_| {})).off();
+    assert!(pty.subscribed.borrow().is_empty());
     // …and untouched for a terminal.
-    assert_eq!(router.buffer("bash-1"), "pty");
+    assert_eq!(router.scrollback("bash-1").await, "pty");
 }
 
-// --- §3.4 account switch ---------------------------------------------------
+// --- account switch ---------------------------------------------------
 
 /// setAccount moves the summary AND the persisted chat block together
 #[test]

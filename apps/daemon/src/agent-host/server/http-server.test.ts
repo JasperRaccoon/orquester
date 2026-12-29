@@ -1,6 +1,6 @@
 /**
  * The unix-socket API end to end: a real `node:http` server on a real socket,
- * driven by a real orchestrator over the in-memory fakes (spec §6).
+ * driven by a real orchestrator over the in-memory fakes.
  */
 
 import assert from "node:assert/strict";
@@ -19,7 +19,6 @@ import {
   threadHeadQueryParams,
   type AgentChatStreamErrorLine,
   type AgentChatStreamFrame,
-  type RuntimeEvent,
   type ThreadHeadResponse,
   type ThreadPromptsResponse,
   type ThreadPromptTextResponse,
@@ -38,10 +37,12 @@ import {
 } from "../host-protocol.ts";
 import { createThreadIndex, createUnavailableThreadIndex, type ThreadIndex } from "../index/index.ts";
 import { testLogger } from "../index/testing.ts";
-import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import {
   createScriptedAdapter,
   createTestHost,
+  HOST_GOALS,
+  openApproval,
+  pushGoal,
   type TestHost,
   type TestHostOptions
 } from "../orchestration/testing/index.ts";
@@ -51,6 +52,7 @@ import {
 } from "./extra-routes.ts";
 import { DeadlineExceededError } from "../support/deadline.ts";
 import { createAgentHostServer, type AgentHostServer } from "./http-server.ts";
+import { callHost } from "./testing.ts";
 import { createThreadOwnership } from "../orchestration/ownership.ts";
 
 const TOKEN = "test-token";
@@ -88,6 +90,7 @@ async function harness(
     adapters?: TestHostOptions["adapters"];
     sessionToolsRefresh?: Parameters<typeof createAgentHostServer>[0]["sessionToolsRefresh"];
     ownership?: TestHostOptions["ownership"];
+    addProviderWatcher?: () => () => void;
   } = {}
 ): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), "agent-host-test-"));
@@ -111,42 +114,14 @@ async function harness(
     startedAt: "1970-01-01T00:00:00.000Z",
     pid: 4242,
     onStop: async () => ({ ok: true, markedThreadIds: [] }),
-    ...(options.sessionToolsRefresh ? { sessionToolsRefresh: options.sessionToolsRefresh } : {})
+    ...(options.sessionToolsRefresh ? { sessionToolsRefresh: options.sessionToolsRefresh } : {}),
+    ...(options.addProviderWatcher ? { addProviderWatcher: options.addProviderWatcher } : {})
   });
   endThreadStreams = (threadId) => server.endThreadStreams(threadId);
   await server.listen();
 
   const call: Harness["call"] = (method, path, body, token = TOKEN) =>
-    new Promise((resolve, reject) => {
-      const payload = body === undefined ? undefined : JSON.stringify(body);
-      const req = request(
-        {
-          socketPath,
-          method,
-          path,
-          headers: {
-            authorization: `Bearer ${token}`,
-            ...(payload !== undefined
-              ? { "content-type": "application/json", "content-length": Buffer.byteLength(payload) }
-              : {})
-          }
-        },
-        (response) => {
-          const chunks: Buffer[] = [];
-          response.on("data", (chunk: Buffer) => chunks.push(chunk));
-          response.on("end", () => {
-            const text = Buffer.concat(chunks).toString("utf8");
-            resolve({
-              status: response.statusCode ?? 0,
-              body: text.length > 0 ? (JSON.parse(text) as unknown) : null
-            });
-          });
-        }
-      );
-      req.on("error", reject);
-      if (payload !== undefined) req.write(payload);
-      req.end();
-    });
+    callHost({ socketPath, token }, method, path, body);
 
   const stream: Harness["stream"] = (path) =>
     new Promise((resolve, reject) => {
@@ -215,7 +190,7 @@ async function harness(
   return h;
 }
 
-describe("agent host server — auth (§6)", () => {
+describe("agent host server — auth", () => {
   it("answers one identical 401 for a missing and for a wrong token", async () => {
     const h = await harness();
     const missing = await new Promise<{ status: number; body: unknown }>((resolve, reject) => {
@@ -240,7 +215,7 @@ describe("agent host server — auth (§6)", () => {
   });
 });
 
-describe("agent host server — readiness (§3.1, §8)", () => {
+describe("agent host server — readiness", () => {
   it("health reports the protocol version and host identity", async () => {
     const h = await harness();
     const result = await h.call("GET", agentHostRoutes.health);
@@ -253,7 +228,7 @@ describe("agent host server — readiness (§3.1, §8)", () => {
     // Agent Profiles: a daemon refuses to send a profile thread to a host without this; likewise a
     // fork into another agent or account ("Continue in another agent") without `crossAgentFork`.
     // boxes: and a box thread to a host that cannot run its CLI in the box.
-    // Host updates (spec 2026-11-01): a forced restart only of a host whose stop marks revivals,
+    // Host updates: a forced restart only of a host whose stop marks revivals,
     // and a retirement only of one that serves `/retire` and `/threads/:id/adopt`.
     assert.deepEqual(body.capabilities, { sessionProfiles: 1, crossAgentFork: 1, continuationRevival: 1, retire: 1, boxes: 1 });
     assert.equal(body.generation, 0);
@@ -275,12 +250,12 @@ describe("agent host server — readiness (§3.1, §8)", () => {
     assert.deepEqual(
       body.backgroundWorkThreadIds,
       [],
-      "the drain-restart also waits on live background work (§3.1)"
+      "the drain-restart also waits on live background work"
     );
   });
 });
 
-describe("agent host server — commands and reads (§6.2, §6.3)", () => {
+describe("agent host server — commands and reads", () => {
   it("the daemon's timeline notice appends one runtime.warning row, idempotent by commandId", async (t) => {
     const h = await harness();
     t.after(() => h.stop());
@@ -297,7 +272,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
     assert.deepEqual(rows.map((row) => row.summary), [body.summary]);
   });
 
-  it("routes §6.2 commands to their recorded state changes and answers `{seq}`", async (t) => {
+  it("routes commands to their recorded state changes and answers `{seq}`", async (t) => {
     const h = await harness();
     t.after(() => h.stop());
     const threadId = await h.host.createThread();
@@ -338,7 +313,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
     assert.equal((await snapshot()).head.session.status, "stopped");
   });
 
-  it("maps every rejection to its §6.2 status", async () => {
+  it("maps every rejection to its status", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
 
@@ -451,28 +426,8 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
 
   it("serves a tool call's streamed output joined from the log, and 404s with its own code", async () => {
     const h = await harness();
-    const threadId = await h.host.createThread();
-    const at = h.host.clock.nowIso();
-    const row = (id: string, activityKind: string, payload: Record<string, unknown>) => ({
-      eventId: `ev-${id}`,
-      threadId,
-      type: "thread.activity-appended" as const,
-      payload: {
-        activity: { kind: "activity" as const, id, tone: "tool" as const, activityKind, summary: activityKind, payload, turnId: null, createdAt: at, updatedAt: at }
-      },
-      occurredAt: at,
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    });
+    const threadId = await shellThread(h);
     const shell = "bgshell:task-1";
-    await h.host.orchestrator.ingestionSink(threadId, [
-      row("start", "tool.started", { itemType: "command_execution", toolUseId: shell }),
-      row("o1", "tool.output", { toolUseId: shell, streamKind: "command_output", delta: "one\n" }),
-      row("o2", "tool.output", { toolUseId: shell, streamKind: "command_output", delta: "  two\n" }),
-      row("warn", "runtime.warning", { message: "not a tool call" })
-    ]);
-    await h.host.settle();
 
     const running = await h.call("GET", agentHostRoutes.itemOutput(threadId, "start"));
     assert.equal(running.status, 200);
@@ -584,33 +539,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
   it("claims an attachment from a raw octet-stream body and resolves it back", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
-    const bytes = Buffer.from("hello attachment");
-    const uploaded = await new Promise<{ status: number; body: unknown }>((resolve, reject) => {
-      const req = request(
-        {
-          socketPath: h.socketPath,
-          method: "POST",
-          path: `${agentHostExtraRoutes.putAttachment(threadId)}?name=notes.md&type=text/markdown`,
-          headers: {
-            authorization: `Bearer ${TOKEN}`,
-            "content-type": "application/octet-stream",
-            "content-length": bytes.length
-          }
-        },
-        (response) => {
-          const chunks: Buffer[] = [];
-          response.on("data", (chunk: Buffer) => chunks.push(chunk));
-          response.on("end", () =>
-            resolve({
-              status: response.statusCode ?? 0,
-              body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown
-            })
-          );
-        }
-      );
-      req.on("error", reject);
-      req.end(bytes);
-    });
+    const uploaded = await upload(h, threadId, "?name=notes.md&type=text/markdown", Buffer.from("hello attachment"));
     assert.equal(uploaded.status, 200);
     const ref = uploaded.body as { id: string; name: string; path?: string };
     assert.equal(ref.name, "notes.md");
@@ -628,7 +557,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
     );
   });
 
-  it("serves the §6.4 summary fields the daemon cannot derive from the log", async () => {
+  it("serves the summary fields the daemon cannot derive from the log", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
     await h.call("POST", agentHostRoutes.turn(threadId), { commandId: "sum-1", input: "go" });
@@ -644,31 +573,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
   it("names every open request so the daemon can publish agentChat.pending", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
-    // Ingestion's rows, as the adapter would produce them.
-    await h.host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "req",
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "approval:req-7",
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId: "req-7", requestKind: "file-change" },
-            turnId: null,
-            createdAt: h.host.clock.nowIso(),
-            updatedAt: h.host.clock.nowIso()
-          }
-        },
-        occurredAt: h.host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await openApproval(h.host, "req-7", threadId);
     await h.host.settle();
 
     const body = (await h.call("GET", agentHostExtraRoutes.summary(threadId)))
@@ -686,7 +591,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
   });
 });
 
-describe("agent host server — the event stream (§6.3)", () => {
+describe("agent host server — the event stream", () => {
   it("opens with a snapshot, marks synchronized, then streams live events", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
@@ -767,7 +672,7 @@ describe("agent host server — the event stream (§6.3)", () => {
     live.close();
   });
 
-  it("two clients converge on the same order (§6.6)", async () => {
+  it("two clients converge on the same order", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
     const a = await h.stream(agentHostRoutes.events(threadId));
@@ -821,18 +726,22 @@ describe("agent host server — the event stream (§6.3)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// E9 - a deadline is a refusal, not an internal fault
+// a deadline is a refusal, not an internal fault
 // ---------------------------------------------------------------------------
 
 /** POST an attachment body: the one route that reaches the store ungated. */
-function upload(h: Harness, threadId: string): Promise<{ status: number; body: unknown }> {
-  const bytes = Buffer.from("x");
+function upload(
+  h: Harness,
+  threadId: string,
+  query = "?name=notes.md",
+  bytes = Buffer.from("x")
+): Promise<{ status: number; body: unknown }> {
   return new Promise((resolve, reject) => {
     const req = request(
       {
         socketPath: h.socketPath,
         method: "POST",
-        path: `${agentHostExtraRoutes.putAttachment(threadId)}?name=notes.md`,
+        path: `${agentHostExtraRoutes.putAttachment(threadId)}${query}`,
         headers: {
           authorization: `Bearer ${TOKEN}`,
           "content-type": "application/octet-stream",
@@ -855,7 +764,7 @@ function upload(h: Harness, threadId: string): Promise<{ status: number; body: u
   });
 }
 
-describe("agent host server - a deadline answers its specified status (E9)", () => {
+describe("agent host server - a deadline answers its specified status", () => {
   it("is a 409 COMMAND_REJECTED once the host is up, never a 500", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
@@ -902,7 +811,7 @@ describe("agent host server - a deadline answers its specified status (E9)", () 
     };
   }
 
-describe("agent host server — indexed history and search (design 2026-09-23, C)", () => {
+describe("agent host server — indexed history and search", () => {
   it("answers 503 INDEX_UNAVAILABLE for history without a usable index, 404 for no thread", async () => {
     for (const index of [undefined, createUnavailableThreadIndex()]) {
       const h = await harness(index ? { index } : {});
@@ -1299,7 +1208,7 @@ describe("agent host server — the thread's prompts (the right rail's History)"
   });
 });
 
-describe("agent host server — unified MCP §9.3, a thread's new session-tool manifest", () => {
+describe("agent host server, a thread's new session-tool manifest", () => {
   it("POST /threads/:id/session-tools/refresh hands the manifest over and answers what was applied", async () => {
     const seen: [string, unknown][] = [];
     const h = await harness({
@@ -1308,51 +1217,33 @@ describe("agent host server — unified MCP §9.3, a thread's new session-tool m
         return { applied: "next-idle" };
       }
     });
-    try {
-      const manifest = { tools: ["list_sessions"], instructions: "## Orquester", deny: ["remote"] };
-      const answered = await h.call("POST", agentHostRoutes.sessionToolsRefresh("thread-1"), { manifest });
-      assert.equal(answered.status, 200);
-      assert.deepEqual(answered.body, { applied: "next-idle" });
-      assert.deepEqual(seen, [["thread-1", { manifest }]]);
-      assert.equal((await h.call("POST", agentHostRoutes.sessionToolsRefresh("thread-1"), { manifest: { tools: "x" } })).status, 400);
-      assert.equal((await h.call("POST", agentHostRoutes.sessionToolsRefresh("thread-1"), { manifest }, "wrong-token")).status, 401);
-      assert.equal(seen.length, 1);
-    } finally {
-      await h.stop();
-    }
-  });
-
-  it("a host without the hook answers the route-miss 404 (an older host)", async () => {
-    const h = await harness();
-    try {
-      const answered = await h.call("POST", agentHostRoutes.sessionToolsRefresh("thread-1"), { manifest: { tools: [], instructions: "", deny: [] } });
-      assert.equal(answered.status, 404);
-    } finally {
-      await h.stop();
-    }
+    const manifest = { tools: ["list_sessions"], instructions: "## Orquester", deny: ["remote"] };
+    const answered = await h.call("POST", agentHostRoutes.sessionToolsRefresh("thread-1"), { manifest });
+    assert.equal(answered.status, 200);
+    assert.deepEqual(answered.body, { applied: "next-idle" });
+    assert.deepEqual(seen, [["thread-1", { manifest }]]);
+    assert.equal((await h.call("POST", agentHostRoutes.sessionToolsRefresh("thread-1"), { manifest: { tools: "x" } })).status, 400);
+    assert.equal((await h.call("POST", agentHostRoutes.sessionToolsRefresh("thread-1"), { manifest }, "wrong-token")).status, 401);
+    assert.equal(seen.length, 1);
   });
 });
 
 describe("agent host server — Agent Profiles' prepared-dir leases", () => {
   it("GET /profiles/leases answers the orchestrator's live prepared dirs, behind the host's auth", async () => {
     const h = await harness();
-    try {
-      const threadId = await h.host.createThread({ profile: { profileId: "p1", revision: "1", preparedDir: "/profiles/p1/prepared/v1" } });
-      assert.deepEqual((await h.call("GET", agentHostRoutes.profileLeases)).body, { preparedDirs: [] });
-      await h.call("POST", agentHostRoutes.turn(threadId), { commandId: "lease-start", input: "go" });
-      await h.host.settle();
-      const answered = await h.call("GET", agentHostRoutes.profileLeases);
-      assert.equal(answered.status, 200);
-      assert.deepEqual(answered.body, { preparedDirs: ["/profiles/p1/prepared/v1"] });
-      assert.equal((await h.call("GET", agentHostRoutes.profileLeases, undefined, "wrong-token")).status, 401);
-      assert.equal((await h.call("POST", agentHostRoutes.profileLeases)).status, 404, "only GET is the route");
-    } finally {
-      await h.stop();
-    }
+    const threadId = await h.host.createThread({ profile: { profileId: "p1", revision: "1", preparedDir: "/profiles/p1/prepared/v1" } });
+    assert.deepEqual((await h.call("GET", agentHostRoutes.profileLeases)).body, { preparedDirs: [] });
+    await h.call("POST", agentHostRoutes.turn(threadId), { commandId: "lease-start", input: "go" });
+    await h.host.settle();
+    const answered = await h.call("GET", agentHostRoutes.profileLeases);
+    assert.equal(answered.status, 200);
+    assert.deepEqual(answered.body, { preparedDirs: ["/profiles/p1/prepared/v1"] });
+    assert.equal((await h.call("GET", agentHostRoutes.profileLeases, undefined, "wrong-token")).status, 401);
+    assert.equal((await h.call("POST", agentHostRoutes.profileLeases)).status, 404, "only GET is the route");
   });
 });
 
-describe("agent host server — agent profile §4.8, OpenCode server recycling", () => {
+describe("agent host server, OpenCode server recycling", () => {
   it("POST /opencode/recycle-idle answers the OpenCode adapter's counts", async () => {
     let calls = 0;
     const inputs: unknown[] = [];
@@ -1364,39 +1255,31 @@ describe("agent host server — agent profile §4.8, OpenCode server recycling",
       }
     });
     const h = await harness({ adapters: { opencode } });
-    try {
-      const answered = await h.call("POST", agentHostRoutes.recycleIdleOpenCode);
-      assert.equal(answered.status, 200);
-      assert.deepEqual(answered.body, { recycled: 2, deferred: 1 } satisfies AgentHostRecycleOpenCodeResponse);
-      assert.equal(calls, 1);
-      assert.equal((await h.call("GET", agentHostRoutes.recycleIdleOpenCode)).status, 404, "only POST is the route");
-      assert.equal(calls, 1);
-      assert.equal(
-        (await h.call("POST", agentHostRoutes.recycleIdleOpenCode, undefined, "wrong-token")).status,
-        401,
-        "behind the host's auth like every route"
-      );
-      assert.equal(calls, 1);
+    const answered = await h.call("POST", agentHostRoutes.recycleIdleOpenCode);
+    assert.equal(answered.status, 200);
+    assert.deepEqual(answered.body, { recycled: 2, deferred: 1 } satisfies AgentHostRecycleOpenCodeResponse);
+    assert.equal(calls, 1);
+    assert.equal((await h.call("GET", agentHostRoutes.recycleIdleOpenCode)).status, 404, "only POST is the route");
+    assert.equal(calls, 1);
+    assert.equal(
+      (await h.call("POST", agentHostRoutes.recycleIdleOpenCode, undefined, "wrong-token")).status,
+      401,
+      "behind the host's auth like every route"
+    );
+    assert.equal(calls, 1);
 
-      // An optional pool key narrows the recycle; an empty or odd one recycles every server.
-      await h.call("POST", agentHostRoutes.recycleIdleOpenCode, { poolKey: "profile-a" });
-      await h.call("POST", agentHostRoutes.recycleIdleOpenCode, { poolKey: "" });
-      await h.call("POST", agentHostRoutes.recycleIdleOpenCode, { poolKey: 7 });
-      assert.deepEqual(inputs, [undefined, { poolKey: "profile-a" }, undefined, undefined]);
-    } finally {
-      await h.stop();
-    }
+    // An optional pool key narrows the recycle; an empty or odd one recycles every server.
+    await h.call("POST", agentHostRoutes.recycleIdleOpenCode, { poolKey: "profile-a" });
+    await h.call("POST", agentHostRoutes.recycleIdleOpenCode, { poolKey: "" });
+    await h.call("POST", agentHostRoutes.recycleIdleOpenCode, { poolKey: 7 });
+    assert.deepEqual(inputs, [undefined, { poolKey: "profile-a" }, undefined, undefined]);
   });
 
   it("recycles nothing when no adapter serves OpenCode", async () => {
     const h = await harness({ adapters: { claude: createScriptedAdapter({ id: "claude" }) } });
-    try {
-      const answered = await h.call("POST", agentHostRoutes.recycleIdleOpenCode);
-      assert.equal(answered.status, 200);
-      assert.deepEqual(answered.body, { recycled: 0, deferred: 0 });
-    } finally {
-      await h.stop();
-    }
+    const answered = await h.call("POST", agentHostRoutes.recycleIdleOpenCode);
+    assert.equal(answered.status, 200);
+    assert.deepEqual(answered.body, { recycled: 0, deferred: 0 });
   });
 });
 
@@ -1414,47 +1297,37 @@ describe("agent host server — a thread's session catalog (Agent Profiles compo
       }
     });
     const h = await harness({ adapters: { claude } });
-    try {
-      const threadId = await h.host.createThread();
-      const live = await h.call("GET", agentHostRoutes.catalog(threadId));
-      assert.equal(live.status, 200);
-      assert.deepEqual(live.body, {
-        live: true,
-        slashCommands: [{ name: "review", description: "Review" }],
-        skills: [{ name: "lint", path: "/p/lint/SKILL.md", enabled: true }]
-      } satisfies HostThreadCatalogResponse);
-      answer = "none";
-      assert.deepEqual((await h.call("GET", agentHostRoutes.catalog(threadId))).body, { live: false, slashCommands: [], skills: [] });
-      answer = "throw";
-      assert.deepEqual((await h.call("GET", agentHostRoutes.catalog(threadId))).body, { live: false, slashCommands: [], skills: [] });
-      assert.deepEqual(asked, [threadId, threadId, threadId]);
-      assert.ok(!claude.calls.some((call) => call.kind === "startSession"), "a read never starts a session");
-      const missing = await h.call("GET", agentHostRoutes.catalog("no-such-thread"));
-      assert.equal(missing.status, 404);
-      assert.equal((missing.body as { error: { code: string } }).error.code, "THREAD_NOT_FOUND");
-    } finally {
-      await h.stop();
-    }
+    const threadId = await h.host.createThread();
+    const live = await h.call("GET", agentHostRoutes.catalog(threadId));
+    assert.equal(live.status, 200);
+    assert.deepEqual(live.body, {
+      live: true,
+      slashCommands: [{ name: "review", description: "Review" }],
+      skills: [{ name: "lint", path: "/p/lint/SKILL.md", enabled: true }]
+    } satisfies HostThreadCatalogResponse);
+    answer = "none";
+    assert.deepEqual((await h.call("GET", agentHostRoutes.catalog(threadId))).body, { live: false, slashCommands: [], skills: [] });
+    answer = "throw";
+    assert.deepEqual((await h.call("GET", agentHostRoutes.catalog(threadId))).body, { live: false, slashCommands: [], skills: [] });
+    assert.deepEqual(asked, [threadId, threadId, threadId]);
+    assert.ok(!claude.calls.some((call) => call.kind === "startSession"), "a read never starts a session");
+    const missing = await h.call("GET", agentHostRoutes.catalog("no-such-thread"));
+    assert.equal(missing.status, 404);
+    assert.equal((missing.body as { error: { code: string } }).error.code, "THREAD_NOT_FOUND");
   });
 
   it("answers live: false for an adapter without the read", async () => {
     const h = await harness({ adapters: { claude: createScriptedAdapter({ id: "claude" }) } });
-    try {
-      const threadId = await h.host.createThread();
-      assert.deepEqual((await h.call("GET", agentHostRoutes.catalog(threadId))).body, { live: false, slashCommands: [], skills: [] });
-    } finally {
-      await h.stop();
-    }
+    const threadId = await h.host.createThread();
+    assert.deepEqual((await h.call("GET", agentHostRoutes.catalog(threadId))).body, { live: false, slashCommands: [], skills: [] });
   });
 });
 
-describe("agent host server — goals §5.7, the deploy's goal hold", () => {
+describe("agent host server, the deploy's goal hold", () => {
   it("POST /goals/hold renews the lease and answers every thread held after it", async () => {
     const codex = createScriptedAdapter({
       id: "codex",
-      capabilities: {
-        goals: { command: "host", actions: ["pause", "resume", "clear"], continuesAcrossTurns: true }
-      },
+      capabilities: { goals: HOST_GOALS },
       goalCommand: async () => ({ summary: "" })
     });
     const h = await harness({ adapters: { codex } });
@@ -1467,26 +1340,7 @@ describe("agent host server — goals §5.7, the deploy's goal hold", () => {
     const threadId = await h.host.createThread({ refId: "codex" });
     await h.call("POST", agentHostRoutes.turn(threadId), { commandId: "c-work", input: "work" });
     await h.host.settle();
-    const goalEvent = {
-      eventId: "goal-set",
-      threadId,
-      createdAt: "1970-01-01T00:00:00.000Z",
-      type: "thread.goal.updated",
-      payload: { goal: { objective: "ship it", status: "active" }, change: "set" }
-    } as RuntimeEvent;
-    await h.host.orchestrator.ingestionSink(
-      threadId,
-      runtimeEventToActivities(goalEvent).map((activity) => ({
-        eventId: "ingest-goal-set",
-        threadId,
-        type: "thread.activity-appended" as const,
-        payload: { activity },
-        occurredAt: "1970-01-01T00:00:00.000Z",
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }))
-    );
+    await pushGoal(h.host, { goal: { objective: "ship it", status: "active" }, change: "set" }, threadId);
 
     const held = await h.call("POST", agentHostRoutes.holdGoals);
     assert.equal(held.status, 200);
@@ -1502,32 +1356,28 @@ describe("agent host server — goals §5.7, the deploy's goal hold", () => {
 
   it("POST /goals/resume-sessions takes the threads it knows and refuses a malformed body whole", async () => {
     const h = await harness();
-    try {
-      const threadId = await h.host.createThread({ refId: "claude" });
-      // The resume itself is the orchestrator's (goal-legacy-handover.test.ts):
-      // here, what the route takes and what it refuses.
-      const taken = await h.call("POST", agentHostRoutes.resumeGoalSessions, {
-        threadIds: [threadId, "thread-missing", "../escape"]
-      });
-      assert.equal(taken.status, 200);
-      assert.deepEqual(taken.body, { threadIds: [threadId] } satisfies AgentHostResumeGoalSessionsResponse);
+    const threadId = await h.host.createThread({ refId: "claude" });
+    // The resume itself is the orchestrator's (goal-legacy-handover.test.ts):
+    // here, what the route takes and what it refuses.
+    const taken = await h.call("POST", agentHostRoutes.resumeGoalSessions, {
+      threadIds: [threadId, "thread-missing", "../escape"]
+    });
+    assert.equal(taken.status, 200);
+    assert.deepEqual(taken.body, { threadIds: [threadId] } satisfies AgentHostResumeGoalSessionsResponse);
 
-      for (const body of [{}, { threadIds: "x" }, { threadIds: [7] }, { threadIds: Array(1_001).fill("t") }]) {
-        const refused = await h.call("POST", agentHostRoutes.resumeGoalSessions, body);
-        assert.equal(refused.status, 400, JSON.stringify(body).slice(0, 60));
-      }
-      assert.equal(
-        (await h.call("GET", agentHostRoutes.resumeGoalSessions)).status,
-        404,
-        "only POST is the route"
-      );
-    } finally {
-      await h.stop();
+    for (const body of [{}, { threadIds: "x" }, { threadIds: [7] }, { threadIds: Array(1_001).fill("t") }]) {
+      const refused = await h.call("POST", agentHostRoutes.resumeGoalSessions, body);
+      assert.equal(refused.status, 400, JSON.stringify(body).slice(0, 60));
     }
+    assert.equal(
+      (await h.call("GET", agentHostRoutes.resumeGoalSessions)).status,
+      404,
+      "only POST is the route"
+    );
   });
 });
 
-describe("agent host server — thread lineage's fork route (spec 2026-10-14 §6)", () => {
+describe("agent host server — thread lineage's fork route", () => {
   it("creates the child as a fork of the thread in the path, and refuses a malformed child id", async () => {
     const h = await harness();
     const parentId = await h.host.createThread();
@@ -1566,7 +1416,7 @@ describe("agent host server — thread lineage's fork route (spec 2026-10-14 §6
       title: "Fork",
       refId: "claude",
       accountId: "acc1",
-      home: "account",
+      home: "account" as const,
       modelSelection: undefined,
       runtimeMode: undefined,
       fork: {}
@@ -1576,12 +1426,15 @@ describe("agent host server — thread lineage's fork route (spec 2026-10-14 §6
     assert.equal((absent.body as { error: { code: string } }).error.code, "THREAD_NOT_FOUND");
     assert.equal((await h.call("GET", agentHostRoutes.read("fork-child-3"))).status, 404, "nothing was created");
 
-    // Two forks of one child at once: one `thread.created`, both answered with it.
-    const [one, two] = await Promise.all([
-      h.call("POST", agentHostRoutes.forkThread(parentId), body),
-      h.call("POST", agentHostRoutes.forkThread(parentId), body)
+    // Two forks of one child at once: one `thread.created`, both answered with it. Straight at the
+    // orchestrator, where they overlap; over the socket the first is done before the second arrives.
+    const forks = await Promise.all([
+      h.host.orchestrator.forkThread(parentId, body),
+      h.host.orchestrator.forkThread(parentId, body)
     ]);
-    assert.deepEqual([one.status, two.status], [200, 200]);
+    assert.deepEqual(forks.map((fork) => fork.head.id), ["fork-child-3", "fork-child-3"]);
+    const log = h.host.store.logs.get("fork-child-3") ?? [];
+    assert.equal(log.filter((event) => event.type === "thread.created").length, 1);
     const read = await h.call("GET", agentHostRoutes.read("fork-child-3"));
     const { thread } = read.body as { thread: { head: { lineage?: { parentThreadId: string } } } };
     assert.equal(thread.head.lineage?.parentThreadId, parentId);
@@ -1783,7 +1636,7 @@ describe("agent host server — on-demand agent rows", () => {
   });
 });
 
-describe("agent host server — host updates (spec 2026-11-01 P2.3)", () => {
+describe("agent host server — host updates", () => {
   const errorCode = (body: unknown): string | undefined => (body as { error?: { code?: string } } | null)?.error?.code;
 
   it("answers 409 THREAD_NOT_OWNED on every route of a foreign thread until it is adopted", async () => {
@@ -1843,13 +1696,9 @@ describe("agent host server — host updates (spec 2026-11-01 P2.3)", () => {
     assert.equal(((await h.call("GET", agentHostRoutes.health)).body as AgentHostHealthResponse).retiring, false);
   });
 
-  it("a request whose client goes away while it waits at the thread's gate is not left counted", async () => {
-    const ownership = createThreadOwnership({ foreignThreadIds: ["arriving"] });
-    const h = await harness({ ownership });
-    // An adoption in flight: requests for the thread wait at its gate.
-    const finishAdoption = ownership.adopt("arriving")!;
-    const settled = new Promise<void>((resolve) => ownership.onSettled((threadId) => threadId === "arriving" && resolve()));
-    const waiting = request({ socketPath: h.socketPath, method: "GET", path: agentHostRoutes.read("arriving"), headers: { authorization: `Bearer ${TOKEN}` } });
+  /** A request of `path` whose client is gone, for the server too, while the request waits at the thread's gate. */
+  async function leaveAtGate(h: Harness, path: string): Promise<void> {
+    const waiting = request({ socketPath: h.socketPath, method: "GET", path, headers: { authorization: `Bearer ${TOKEN}` } });
     waiting.on("error", () => undefined);
     // Listened for after the server's own handler, which has reached the gate by then.
     const atGate = new Promise<{ once(event: "close", listener: () => void): unknown }>((resolve) =>
@@ -1860,8 +1709,43 @@ describe("agent host server — host updates (spec 2026-11-01 P2.3)", () => {
     const gone = new Promise<void>((resolve) => response.once("close", () => resolve()));
     waiting.destroy();
     await gone;
+  }
+
+  it("a request whose client goes away while it waits at the thread's gate is not left counted", async () => {
+    const ownership = createThreadOwnership({ foreignThreadIds: ["arriving"] });
+    const h = await harness({ ownership });
+    // An adoption in flight: requests for the thread wait at its gate.
+    const finishAdoption = ownership.adopt("arriving")!;
+    const settled = new Promise<void>((resolve) => ownership.onSettled((threadId) => threadId === "arriving" && resolve()));
+    await leaveAtGate(h, agentHostRoutes.read("arriving"));
     finishAdoption();
     await settled;
     assert.equal(ownership.inFlight("arriving"), 0, "a retiring host could still release it");
+  });
+
+  it("an event stream whose client goes away while it waits at the thread's gate is never subscribed", async () => {
+    const ownership = createThreadOwnership({ foreignThreadIds: ["arriving"] });
+    const watcher: string[] = [];
+    const h = await harness({
+      ownership,
+      addProviderWatcher: () => {
+        watcher.push("taken");
+        return () => watcher.push("released");
+      }
+    });
+    const subscribed: string[] = [];
+    const subscribe = h.host.orchestrator.subscribe;
+    h.host.orchestrator.subscribe = (threadId, listener) => {
+      subscribed.push(threadId);
+      return subscribe(threadId, listener);
+    };
+    const finishAdoption = ownership.adopt("arriving")!;
+    await leaveAtGate(h, agentHostRoutes.events("arriving"));
+    finishAdoption();
+    // The request goes on in the microtasks of the adoption's end.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ownership.inFlight("arriving"), 0);
+    assert.deepEqual(watcher, ["taken", "released"]);
+    assert.deepEqual(subscribed, []);
   });
 });

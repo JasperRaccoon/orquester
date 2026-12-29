@@ -7,11 +7,10 @@ use super::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
 use claude_sdk::SDKMessage;
 use orq_adapter_claude_1::agent_host::adapters::claude::usage::claude_prompt_cache_ttl_ms;
 use orq_agent_host_boxes_1::agent_host::adapter::Clock;
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::FakeClock;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeEvent, ThreadTokenUsage};
-use rt::date::Date;
 use rt::json::Value;
 use serde_json::json;
-use std::cell::RefCell;
 use std::rc::Rc;
 
 const HOUR: i64 = 60 * 60_000;
@@ -19,25 +18,6 @@ const MINUTE: i64 = 60_000;
 
 fn readings(events: &[RuntimeEvent]) -> Vec<ThreadTokenUsage> {
     events.iter().filter_map(|event| Some(event.as_thread_token_usage_updated()?.payload.usage.clone())).collect()
-}
-
-/// A clock the test moves.
-struct MovableClock(RefCell<String>);
-impl MovableClock {
-    fn new(iso: &str) -> Rc<Self> {
-        Rc::new(Self(RefCell::new(iso.to_owned())))
-    }
-    fn set(&self, iso: &str) {
-        *self.0.borrow_mut() = iso.to_owned();
-    }
-}
-impl Clock for MovableClock {
-    fn now(&self) -> Date {
-        Date::parse(&self.0.borrow())
-    }
-    fn now_iso(&self) -> String {
-        self.0.borrow().clone()
-    }
 }
 
 fn normalizer(clock: Rc<dyn Clock>) -> ClaudeNormalizer {
@@ -101,10 +81,10 @@ fn fixture_15_the_1h_write_expires_an_hour_after_the_request() {
 /// measures from the request's start, not from its response; a 5m write expires five minutes after it
 #[test]
 fn measures_from_the_requests_start_not_from_its_response() {
-    let clock = MovableClock::new("2026-10-22T10:00:00.000Z");
+    let clock = FakeClock::new(Some("2026-10-22T10:00:00.000Z"));
     let normalizer = normalizer(clock.clone());
     normalizer.handle_message(&message_start("m1", json!({ "ephemeral_5m_input_tokens": 2_000, "ephemeral_1h_input_tokens": 0 })));
-    clock.set("2026-10-22T10:00:40.000Z");
+    clock.advance(40_000);
     let usage = &readings(&normalizer.handle_message(&message_delta(500)))[0];
     assert_eq!(usage.prompt_cache_ttl_ms, Some(5 * MINUTE));
     assert_eq!(usage.prompt_cache_expires_at.as_deref(), Some("2026-10-22T10:05:00.000Z"));
@@ -113,7 +93,7 @@ fn measures_from_the_requests_start_not_from_its_response() {
 /// every later reading carries the latest request's expiry; a request that wrote nothing makes it unknown
 #[test]
 fn every_later_reading_carries_the_latest_requests_expiry() {
-    let clock = MovableClock::new("2026-10-22T10:00:00.000Z");
+    let clock = FakeClock::new(Some("2026-10-22T10:00:00.000Z"));
     let normalizer = normalizer(clock.clone());
     normalizer.handle_message(&message_start("m1", json!({ "ephemeral_1h_input_tokens": 2_000, "ephemeral_5m_input_tokens": 0 })));
     normalizer.handle_message(&message_delta(500));
@@ -123,14 +103,14 @@ fn every_later_reading_carries_the_latest_requests_expiry() {
     assert_eq!(context.prompt_cache_expires_at.as_deref(), Some("2026-10-22T11:00:00.000Z"));
 
     // The next request, served whole from the cache: no entry written, expiry unknown.
-    clock.set("2026-10-22T10:20:00.000Z");
+    clock.advance(20 * MINUTE);
     normalizer.handle_message(&message_start("m2", json!({ "ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0 })));
     let cached = &readings(&normalizer.handle_message(&message_delta(900)))[0];
     assert_eq!(cached.prompt_cache_expires_at, None);
     assert_eq!(cached.prompt_cache_ttl_ms, None);
 
     // A later request that writes again: a fresh expiry, from its own start.
-    clock.set("2026-10-22T10:30:00.000Z");
+    clock.advance(10 * MINUTE);
     normalizer.handle_message(&message_start("m3", json!({ "ephemeral_1h_input_tokens": 4_000, "ephemeral_5m_input_tokens": 0 })));
     let fresh = &readings(&normalizer.handle_message(&message_delta(1_200)))[0];
     assert_eq!(fresh.prompt_cache_expires_at.as_deref(), Some("2026-10-22T11:30:00.000Z"));
@@ -139,11 +119,11 @@ fn every_later_reading_carries_the_latest_requests_expiry() {
 /// a message held for its turn and replayed into it keeps its own request time
 #[test]
 fn a_message_held_and_replayed_keeps_its_own_request_time() {
-    let clock = MovableClock::new("2026-10-22T10:00:00.000Z");
+    let clock = FakeClock::new(Some("2026-10-22T10:00:00.000Z"));
     let normalizer = normalizer(clock.clone());
     // The same message_start seen twice (held, then replayed): timed once.
     normalizer.handle_message(&message_start("m1", json!({ "ephemeral_1h_input_tokens": 2_000 })));
-    clock.set("2026-10-22T10:00:30.000Z");
+    clock.advance(30_000);
     normalizer.handle_message(&message_start("m1", json!({ "ephemeral_1h_input_tokens": 2_000 })));
     let usage = &readings(&normalizer.handle_message(&message_delta(500)))[0];
     assert_eq!(usage.prompt_cache_expires_at.as_deref(), Some("2026-10-22T11:00:00.000Z"));
@@ -152,11 +132,11 @@ fn a_message_held_and_replayed_keeps_its_own_request_time() {
 /// only the expiry moving is still a new reading
 #[test]
 fn only_the_expiry_moving_is_still_a_new_reading() {
-    let clock = MovableClock::new("2026-10-22T10:00:00.000Z");
+    let clock = FakeClock::new(Some("2026-10-22T10:00:00.000Z"));
     let normalizer = normalizer(clock.clone());
     normalizer.handle_message(&message_start("m1", json!({ "ephemeral_1h_input_tokens": 2_000 })));
     assert_eq!(readings(&normalizer.handle_message(&message_delta(500))).len(), 1);
-    clock.set("2026-10-22T10:10:00.000Z");
+    clock.advance(10 * MINUTE);
     normalizer.handle_message(&message_start("m2", json!({ "ephemeral_1h_input_tokens": 2_000 })));
     let same = &readings(&normalizer.handle_message(&message_delta(500)))[0];
     assert_eq!(same.prompt_cache_expires_at.as_deref(), Some("2026-10-22T11:10:00.000Z"));
@@ -188,7 +168,7 @@ fn a_subagents_request_never_moves_the_cache_and_a_compaction_forgets_it() {
 #[test]
 fn a_readings_keys_stand_as_ts_sets_them() {
     let keys = |events: &[RuntimeEvent]| rt::json::to_value(&readings(events)[0]).as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(",");
-    let normalizer = normalizer(MovableClock::new("2026-10-22T10:00:00.000Z"));
+    let normalizer = normalizer(FakeClock::new(Some("2026-10-22T10:00:00.000Z")));
     normalizer.handle_message(&message_start("m1", json!({ "ephemeral_5m_input_tokens": 2_000 })));
     assert_eq!(keys(&normalizer.handle_message(&message_delta(500))), "usedTokens,promptCacheTtlMs,promptCacheExpiresAt");
     let answer = json!({ "totalTokens": 300_000, "rawMaxTokens": 1_000_000, "isAutoCompactEnabled": true, "autoCompactThreshold": 900_000 });

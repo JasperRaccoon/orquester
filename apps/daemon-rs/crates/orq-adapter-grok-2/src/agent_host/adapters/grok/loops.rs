@@ -2,7 +2,7 @@
 //!
 //! Grok adapter: loops, the scheduler's prompts (`/loop`, `scheduler_create`, reported as `_x.ai/scheduled_task_*`), each a roster
 //! row typed `scheduled` and never live work: each fire is a subagent the CLI spawns itself (fixture 29, observation 52). The
-//! session's goal is no roster row: it is the thread's goal (`goal.rs`, goals §6.3; fixture 30, observations 53 and 57).
+//! session's goal is no roster row: it is the thread's goal (`goal.rs`; fixture 30, observations 53 and 57).
 use super::normalizer_state::{GrokNormalizerState, event, evict_oldest, text_argument};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeEvent, RuntimeEventBody, RuntimeEventRaw, RuntimeTaskCompletedStatus, TaskAgentLinkage, TaskCompletedPayload,
@@ -148,7 +148,7 @@ fn loop_row(track: &RefCell<LoopTrack>) -> (LoopLinkage, String, Option<String>)
     (loop_linkage(&track), track.task_id.clone(), track.turn_id.clone())
 }
 
-/// A loop's end. TS spreads the linkage's `description` here too, which the payload does not have and nothing reads.
+/// A loop's end.
 pub(super) fn loop_completed(
     state: &GrokNormalizerState,
     track: &RefCell<LoopTrack>,
@@ -166,7 +166,7 @@ pub(super) fn loop_completed(
 pub struct LoopLinkage {
     /// `task_type` (`scheduled`), `title` and `tool_use_id` (`loop-run:<task>:<launch>:<run>`).
     pub linkage: TaskAgentLinkage,
-    /// For the rows whose payload has a description.
+    /// For the rows of a loop that has not ended.
     pub description: String,
 }
 

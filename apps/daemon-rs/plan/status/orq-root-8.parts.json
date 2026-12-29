@@ -1,1 +1,0 @@
-[{"title":"The binary: daemon boot, signals and shutdown, subcommand dispatch","modules":["src/cli.rs","src/main.rs"]}]

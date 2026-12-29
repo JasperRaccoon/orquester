@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/index.ts
 //!
-//! The box service (spec §8, §9, §12, §13): records, registry, lifecycle, reconciler, project integration, settings and routes, behind one
+//! The box service: records, registry, lifecycle, reconciler, project integration, settings and routes, behind one
 //! [`create_box_service`]. The hub, provider adapters, bootstrap, Tailscale, config sync, tooling and the Blacksmith GitHub driver are injected
 //! (`boxes::contracts` and the interfaces below).
 //!
@@ -21,11 +21,10 @@ use orq_boxes_service_1::boxes::service::settings::{BoxSettings, BoxSettingsDeps
 use orq_boxes_service_1::boxes::tailscale::local::{DaemonHttpAddress, LocalTailscale};
 use orq_config_3::config_pkg::StoredBox;
 use orq_root_4::boxes::service::box_exec::BoxSetupLog;
-use orq_root_4::boxes::service::errors::{BoxServiceErrorCode, error_line};
+use orq_root_4::boxes::service::errors::{BoxServiceErrorCode, boxes_disabled, error_line, invalid};
 use orq_root_4::boxes::service::registry::{StoreBoxRegistry, project_deleted};
 use orq_root_4::boxes::service::store::{BlacksmithSettingsRecord, BoxStore, BoxStoreOptions, SectionChange};
 use orq_root_4::boxes::service::summary::{boxes_totals, is_active_record, utc_month_start};
-use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::events::Subscription;
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, json, str16};
@@ -107,7 +106,7 @@ pub struct CreateTemporaryBoxRequest {
     pub purpose_note: String,
 }
 
-/// A device host the device service rents (devices spec §6.3): purpose `device-host`, no chat.
+/// A device host the device service rents: purpose `device-host`, no chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreateDeviceHostBoxRequest {
     pub kind: BoxKind,
@@ -148,21 +147,13 @@ pub struct BoxService {
     device_host_preparer: Rc<RefCell<Option<DeviceHostPreparer>>>,
     machine_access: RefCell<Option<Rc<dyn MachineAccessPort>>>,
     unsubscribers: RefCell<Vec<Subscription>>,
-    blacksmith_test: RefCell<Option<Promise<()>>>,
+    blacksmith_testing: Cell<bool>,
     background: RefCell<Vec<(u64, Promise<()>)>>,
-}
-
-fn disabled() -> Error {
-    BoxError::new(409, BoxErrorCode::BoxesDisabled, "Ephemeral AI VMs is turned off in Settings → Plugins.").into()
-}
-
-fn invalid(message: &str) -> Error {
-    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
 }
 
 /// One line, cut to [`MAX_PURPOSE_NOTE`].
 fn purpose_note(note: &str) -> String {
-    str16::slice(&rt::re!(r"\s+", "g").replace(str16::trim(note), " "), 0, MAX_PURPOSE_NOTE as i64).into_owned()
+    str16::head(&str16::one_line(note), MAX_PURPOSE_NOTE).to_owned()
 }
 
 fn id_value(id: Option<String>) -> Value {
@@ -192,7 +183,7 @@ impl BoxService {
     pub fn enabled(&self) -> bool {
         self.enabled.get()
     }
-    /// Machines (tailnet machines spec §4.1.6): the owner's per-machine policy, read by the box routes so an agent is offered only the machines it may run
+    /// Machines: the owner's per-machine policy, read by the box routes so an agent is offered only the machines it may run
     /// commands on (only `allows_box` is used). `None` (the default): every one.
     pub fn set_machine_access(&self, access: Option<Rc<dyn MachineAccessPort>>) {
         self.machine_access.replace(access);
@@ -207,6 +198,9 @@ impl BoxService {
     pub async fn start(self: &Rc<Self>) {
         self.store.load().await;
         self.prune_old_records().await;
+        if let Err(error) = self.settings.fail_interrupted_blacksmith_steps().await {
+            self.logger.warn(&format!("Could not reset the interrupted Blacksmith steps {}", error_line(&error)));
+        }
         let this = Rc::downgrade(self);
         let changed = self.registry.on_change(Rc::new(move |_| {
             let Some(this) = this.upgrade() else { return };
@@ -236,6 +230,7 @@ impl BoxService {
         self.started.set(true);
         self.enabled.set((self.deps.plugin_enabled)().await.unwrap_or(false));
         self.follow_activity();
+        self.lifecycle.resume_cleanups();
         self.publish_changed();
         self.publish_providers();
     }
@@ -315,7 +310,7 @@ impl BoxService {
     /// arrive as registry changes).
     pub async fn start_temporary_box(&self, request: CreateTemporaryBoxRequest) -> Result<BoxSummary> {
         if !self.enabled.get() {
-            return Err(disabled());
+            return Err(boxes_disabled());
         }
         if request.thread_id.as_deref() == Some("") {
             return Err(invalid("`threadId` must be the chat's id."));
@@ -348,20 +343,10 @@ impl BoxService {
     fn shown(&self, record: &StoredBox, problem: &str) -> Result<BoxSummary> {
         self.registry.summarize(record).ok_or_else(|| BoxError::new(500, BoxServiceErrorCode::BoxesUnavailable, problem).into())
     }
-    /// Create a temporary box and resolve once it is ready (fails, torn down, when setup fails). Aborting destroys it.
-    pub async fn create_temporary_box(&self, request: CreateTemporaryBoxRequest, signal: Option<AbortSignal>) -> Result<BoxSummary> {
-        let throw_if_aborted = || signal.as_ref().map_or(Ok(()), AbortSignal::throw_if_aborted);
-        throw_if_aborted()?;
+    /// Create a temporary box and resolve once it is ready (fails, torn down, when setup fails).
+    pub async fn create_temporary_box(&self, request: CreateTemporaryBoxRequest) -> Result<BoxSummary> {
         let id = self.start_temporary_box(request).await?.id;
-        let aborting = signal.as_ref().map(|signal| {
-            let (lifecycle, id) = (self.lifecycle.clone(), id.clone());
-            signal.on_abort(move |_| lifecycle.destroy(&id, BoxDestroyedReason::Agent, None).detach())
-        });
         self.lifecycle.when_provisioned(&id).await;
-        if let (Some(signal), Some(listener)) = (&signal, aborting) {
-            signal.off(listener);
-        }
-        throw_if_aborted()?;
         let last = self.store.get(&id);
         match last.as_ref().filter(|last| last.state == "ready") {
             Some(ready) => self.shown(ready, "The new box's record cannot be shown."),
@@ -388,7 +373,7 @@ impl BoxService {
     /// once the record exists.
     pub async fn start_device_host_box(&self, request: CreateDeviceHostBoxRequest) -> Result<BoxSummary> {
         if !self.enabled.get() {
-            return Err(disabled());
+            return Err(boxes_disabled());
         }
         if request.provider == BoxProviderId::Byo {
             return Err(invalid("Your own machines become device hosts from their own row, not by renting."));
@@ -417,19 +402,22 @@ impl BoxService {
         if !self.settings.blacksmith_ready() {
             return Err(BoxError::new(409, BoxErrorCode::BoxProviderNotConfigured, "Finish the Blacksmith setup steps first.").into());
         }
-        if self.blacksmith_test.borrow().is_some() {
+        if self.blacksmith_testing.get() {
             return Err(BoxError::new(409, BoxErrorCode::BoxInvalidRequest, "A test run is already in progress.").into());
         }
-        self.test_step(BlacksmithSetupStepState::Running, "Starting a test macOS box…").await?;
+        self.blacksmith_testing.set(true);
+        if let Err(error) = self.test_step(BlacksmithSetupStepState::Running, "Starting a test macOS box…").await {
+            self.blacksmith_testing.set(false);
+            return Err(error);
+        }
         let done = Deferred::new();
-        self.blacksmith_test.replace(Some(done.promise()));
         let id = self.track(done.promise());
         let this = self.clone();
         rt::spawn(async move {
             if let Err(error) = this.run_blacksmith_test().await {
                 _ = this.test_step(BlacksmithSetupStepState::Failed, &error_line(&error)).await;
             }
-            this.blacksmith_test.replace(None);
+            this.blacksmith_testing.set(false);
             this.background.borrow_mut().retain(|(tracked, _)| *tracked != id);
             done.resolve(());
         })
@@ -450,7 +438,7 @@ impl BoxService {
             lifetime_minutes: 30,
             purpose_note: "Blacksmith setup test run".into(),
         };
-        let created = self.create_temporary_box(request, None).await?;
+        let created = self.create_temporary_box(request).await?;
         self.destroy_box(&created.id, BoxDestroyedReason::Deleted, None).await?;
         let at = rt::date::iso(self.clock.now());
         let tested = move |setup: &mut BlacksmithSettingsRecord| {
@@ -470,7 +458,7 @@ impl BoxService {
     /// Start the Blacksmith device-cache workflow for one OS (the device service's "Warm caches"); resolves its run id. Bills the org for the run.
     pub async fn dispatch_device_cache_warm(&self, request: &DeviceCacheWarmRequest) -> Result<DeviceCacheWarmRun> {
         if !self.enabled.get() {
-            return Err(disabled());
+            return Err(boxes_disabled());
         }
         self.settings.dispatch_device_cache_warm(request).await
     }
@@ -480,7 +468,7 @@ impl BoxService {
     }
     /// One reconcile pass now.
     pub async fn reconcile_now(&self) -> Result<()> {
-        self.reconciler.run_once().await.map(drop)
+        self.reconciler.run_once().await
     }
     /// Every background setup and destroy has finished (tests).
     pub async fn settled(&self) {
@@ -623,7 +611,7 @@ pub fn create_box_service(deps: BoxServiceDeps) -> Rc<BoxService> {
             device_host_preparer,
             machine_access: RefCell::default(),
             unsubscribers: RefCell::default(),
-            blacksmith_test: RefCell::default(),
+            blacksmith_testing: Cell::default(),
             background: RefCell::default(),
         }
     })

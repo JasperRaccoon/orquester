@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/infra/names.ts
 //!
-//! Name and path guards (spec §4.5). Every name that becomes a file or directory name passes one of these before anything is written; a
+//! Name and path guards. Every name that becomes a file or directory name passes one of these before anything is written; a
 //! refusal is a 400 the panel shows as it is.
 use crate::agent_profile::adapters::types::KeepBothTaken;
 use crate::agent_profile::errors::profile_errors;

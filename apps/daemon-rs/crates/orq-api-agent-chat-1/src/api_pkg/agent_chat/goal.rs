@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/goal.ts
 //!
-//! Provider-native goals (goals spec §4.1, §4.3). A goal is the PROVIDER's: Claude's `/goal` Stop hook, Codex's thread
+//! Provider-native goals. A goal is the PROVIDER's: Claude's `/goal` Stop hook, Codex's thread
 //! goal, Grok's goal workflow. Orquester only mirrors it: an adapter normalises what its provider says into
 //! [`AgentGoal`] and emits `thread.goal.updated`, ingestion writes one `goal.updated` activity per update, and the fold
 //! keeps the last one as the thread's [`ThreadGoal`].
@@ -26,7 +26,7 @@ pub enum AgentGoalStatus {
     Failed,
 }
 
-/// Every [`AgentGoalStatus`], in the spec's order: what the parsers accept.
+/// Every [`AgentGoalStatus`]: what the parsers accept.
 pub const AGENT_GOAL_STATUSES: [AgentGoalStatus; 7] = [
     AgentGoalStatus::Active,
     AgentGoalStatus::Paused,
@@ -135,7 +135,7 @@ pub enum AgentGoalChange {
     Cleared,
 }
 
-/// Every [`AgentGoalChange`], in the spec's order: what the parsers accept.
+/// Every [`AgentGoalChange`]: what the parsers accept.
 pub const AGENT_GOAL_CHANGES: [AgentGoalChange; 12] = [
     AgentGoalChange::Set,
     AgentGoalChange::Replaced,
@@ -222,7 +222,8 @@ fn non_empty_string(value: Option<&Value>) -> Option<String> {
     value?.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
-fn count(value: Option<&Value>) -> Option<f64> {
+/// A finite number of at least 0; anything else is `None`.
+pub fn non_negative_number(value: Option<&Value>) -> Option<f64> {
     value?.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
 }
 
@@ -239,14 +240,14 @@ pub fn parse_agent_goal(value: &Value) -> Option<AgentGoal> {
         status,
         goal_id: non_empty_string(value.get("goalId")),
         phase: non_empty_string(value.get("phase")),
-        rounds: count(value.get("rounds")),
+        rounds: non_negative_number(value.get("rounds")),
         last_check: non_empty_string(value.get("lastCheck")),
-        tokens_used: count(value.get("tokensUsed")),
+        tokens_used: non_negative_number(value.get("tokensUsed")),
         token_budget: match value.get("tokenBudget") {
             Some(Value::Null) => Some(None),
-            budget => count(budget).map(Some),
+            budget => non_negative_number(budget).map(Some),
         },
-        elapsed_ms: count(value.get("elapsedMs")),
+        elapsed_ms: non_negative_number(value.get("elapsedMs")),
         set_at: non_empty_string(value.get("setAt")),
     })
 }
@@ -289,11 +290,11 @@ deserialize_by_parser! {
 }
 
 /// Free text a goal row's summary quotes (the objective, the last check) is cut to this many UTF-16 units, the last one
-/// an ellipsis (§4.3). The payload keeps the whole text; the summary is a row label and must stay one.
-pub const GOAL_SUMMARY_TEXT_CHARS: usize = 200;
+/// an ellipsis. The payload keeps the whole text; the summary is a row label and must stay one.
+const GOAL_SUMMARY_TEXT_CHARS: usize = 200;
 
-/// Cut to [`GOAL_SUMMARY_TEXT_CHARS`], never splitting a surrogate pair.
-fn clip(text: &str) -> String {
+/// Cut to `GOAL_SUMMARY_TEXT_CHARS`, never splitting a surrogate pair.
+pub fn clip_goal_text(text: &str) -> String {
     if str16::len(text) <= GOAL_SUMMARY_TEXT_CHARS {
         return text.to_owned();
     }
@@ -304,16 +305,16 @@ fn clip(text: &str) -> String {
     format!("{}…", str16::trim_end(&str16::slice(text, 0, end as i64)))
 }
 
-/// The summary of a `goal.updated` row (§4.3). It reads the current goal, or, on the achieved/failed/cleared rows whose
+/// The summary of a `goal.updated` row. It reads the current goal, or, on the achieved/failed/cleared rows whose
 /// goal is null, the one that ended; a row naming neither still gets its bare label. The text it quotes is cut to
-/// [`GOAL_SUMMARY_TEXT_CHARS`].
+/// `GOAL_SUMMARY_TEXT_CHARS`.
 pub fn goal_activity_summary(payload: &GoalUpdatedPayload) -> String {
     let subject = payload.goal.as_ref().or(payload.previous.as_ref());
     let naming = |label: &str, source: Option<&AgentGoal>| match source {
         None => label.to_owned(),
-        Some(source) => format!("{label}: {}", clip(&source.objective)),
+        Some(source) => format!("{label}: {}", clip_goal_text(&source.objective)),
     };
-    let last_check = subject.and_then(|goal| goal.last_check.as_deref()).map(clip);
+    let last_check = subject.and_then(|goal| goal.last_check.as_deref()).map(clip_goal_text);
     match payload.change {
         AgentGoalChange::Set => naming("Goal set", subject),
         AgentGoalChange::Replaced => naming("Goal replaced", subject),
@@ -355,6 +356,18 @@ pub fn is_hidden_goal_change(change: AgentGoalChange) -> bool {
     change == AgentGoalChange::Progress
 }
 
+/// The change a move to `to` names: never `progress`, which the timeline hides.
+pub fn goal_status_change(to: AgentGoalStatus) -> AgentGoalChange {
+    match to {
+        AgentGoalStatus::Active => AgentGoalChange::Resumed,
+        AgentGoalStatus::Paused => AgentGoalChange::Paused,
+        AgentGoalStatus::Blocked => AgentGoalChange::Blocked,
+        AgentGoalStatus::BudgetLimited | AgentGoalStatus::UsageLimited => AgentGoalChange::Limited,
+        AgentGoalStatus::Complete => AgentGoalChange::Achieved,
+        AgentGoalStatus::Failed => AgentGoalChange::Failed,
+    }
+}
+
 /// A goal that is still being worked towards. The chip and the tab marker show exactly these. No goal is not one.
 pub fn is_unfinished_goal(goal: Option<&AgentGoal>) -> bool {
     goal.is_some_and(|goal| goal.status != AgentGoalStatus::Complete && goal.status != AgentGoalStatus::Failed)
@@ -374,7 +387,7 @@ pub fn same_goal_state(a: Option<&AgentGoal>, b: Option<&AgentGoal>) -> bool {
         && a.last_check == b.last_check
 }
 
-/// Whether typed text is a `/goal …` command (goals §5.1): the trimmed text is `/goal` followed by whitespace or
+/// Whether typed text is a `/goal …` command: the trimmed text is `/goal` followed by whitespace or
 /// nothing, in any case; `/goals` is not one. Where goals are the host's to parse (`capabilities.goals.command ===
 /// "host"`, Codex) such a text is a goal command and never a prompt; where the provider parses it (Claude, Grok) it is
 /// an ordinary one. The ONE recognition rule: the host's parser, the composer's send path and the MCP's `send_message`

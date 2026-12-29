@@ -26,7 +26,7 @@ describe("reportRequired / stepReportDecl", () => {
   });
 });
 
-describe("checkStepReport (spec 2026-11-10 §5.2)", () => {
+describe("checkStepReport", () => {
   it("accepts a valid report, coercing number and boolean text and nothing else", () => {
     const check = checkStepReport(decl, { outcome: "approved", summary: " Looks good. ", outputs: { pr_url: "https://x/1", count: "42", ok: "true", env: "prd", data: { a: [1] } } });
     assert.deepEqual(check, { ok: true, report: { outcome: "approved", summary: "Looks good.", outputs: { pr_url: "https://x/1", count: 42, ok: true, env: "prd", data: { a: [1] } } } });
@@ -84,7 +84,7 @@ describe("checkStepReport (spec 2026-11-10 §5.2)", () => {
     assert.ok(!check.ok && check.problems[0]!.startsWith("outputs must be an object with `pr_url`"));
   });
 
-  it("coerces outputs exactly as run inputs are coerced (§4.2): plain decimal numerals, true/false", () => {
+  it("coerces outputs exactly as run inputs are coerced: plain decimal numerals, true/false", () => {
     const typed: StepReportDecl = {
       outputs: [
         { name: "n", type: "number", required: false },
@@ -104,7 +104,7 @@ describe("checkStepReport (spec 2026-11-10 §5.2)", () => {
   });
 });
 
-describe("disabled and pinned blocks with outcomes (§7.5)", () => {
+describe("disabled and pinned blocks with outcomes", () => {
   const withOutcomes = testNode("Review", "agent", { outcomes: [{ id: "approved" }, { id: "changes_requested" }] });
   const plain = testNode("Plain", "agent");
 
@@ -124,7 +124,7 @@ describe("disabled and pinned blocks with outcomes (§7.5)", () => {
     assert.match(pinnedOutcomeProblem(withOutcomes, 5)!, /must include "outcome"/);
   });
 
-  it("a disabled gate takes its first choice; a pinned gate the choice its pin names (§7.5)", () => {
+  it("a disabled gate takes its first choice; a pinned gate the choice its pin names", () => {
     const gate = testNode("Gate", "gate", { question: "Ship?", choices: [{ id: "approve", label: "Approve" }, { id: "reject", label: "Reject" }] });
     assert.equal(passThroughHandle(gate), "choice:approve");
     assert.equal(pinnedHandle(gate, { choice: "reject" }), "choice:reject");

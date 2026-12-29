@@ -1,6 +1,6 @@
 /**
- * Headless Chromium for agent pages (design 2026-10-14 §2.1, §2.2): the
- * `html_preview` screenshot and the heights `html_render` publishes with.
+ * Headless Chromium for agent pages: the `html_preview` screenshot and
+ * the heights `html_render` publishes with.
  *
  * Ported from T3 Code (MIT): `apps/server/src/htmlRender/headlessChrome.ts`,
  * on puppeteer-core and the Chromium the daemon's browser tabs already use
@@ -42,6 +42,8 @@ import puppeteer, {
 } from "puppeteer-core";
 
 import { isRetryableSandboxFailure } from "../browsers.ts";
+import { excerpt } from "../error-text.ts";
+import { SlotGate } from "../slot-gate.ts";
 import { startPublicProxy, type PublicProxyOptions } from "./public-proxy.ts";
 
 export type HtmlPreviewErrorCode = "browser-unavailable" | "browser-failed" | "busy" | "timeout" | "cancelled";
@@ -173,10 +175,7 @@ class ConsoleLog {
       return;
     }
     const text = raw.replace(PAGE_URL_PATTERN, PAGE_NAME);
-    this.messages.push({
-      level,
-      text: text.length > MAX_CONSOLE_TEXT_CHARS ? `${text.slice(0, MAX_CONSOLE_TEXT_CHARS)}…` : text
-    });
+    this.messages.push({ level, text: excerpt(text, MAX_CONSOLE_TEXT_CHARS) });
   }
 
   list(): HtmlConsoleMessage[] {
@@ -243,7 +242,8 @@ class PipeTransport implements ConnectionTransport {
 
 /** A Chromium this module started, from its first instant. */
 interface Chromium {
-  readonly transport: ConnectionTransport;
+  /** Null when it never started for want of file descriptors: such a child has no pipes, only its "error". */
+  readonly transport: ConnectionTransport | null;
   /** Kills it and every process it started, now (until it has exited). */
   kill(): void;
   /** Resolves once its process has exited; with the error when it never started (a missing binary). */
@@ -319,55 +319,12 @@ function startChromium(executable: string, args: string[]): Chromium {
       resolve(error);
     });
   });
-  return { transport: new PipeTransport(child.stdio[3] as Writable, child.stdio[4] as Readable), kill, exited };
+  const [, , , toChromium, fromChromium] = child.stdio ?? [];
+  const transport = toChromium && fromChromium ? new PipeTransport(toChromium as Writable, fromChromium as Readable) : null;
+  return { transport, kill, exited };
 }
 
 export const PREVIEWS_BUSY_MESSAGE = "Previews are busy right now; try again in a few seconds.";
-
-/**
- * A counting semaphore: a freed slot passes straight to the next waiter,
- * waits honour an abort signal, and at most `maxWaiting` wait — past that a
- * call is refused as busy at once.
- */
-class Gate {
-  private active = 0;
-  private readonly waiters: Array<() => void> = [];
-
-  constructor(
-    private readonly limit: number,
-    private readonly maxWaiting = Number.POSITIVE_INFINITY
-  ) {}
-
-  async enter(signal: AbortSignal): Promise<() => void> {
-    signal.throwIfAborted();
-    if (this.active < this.limit) {
-      this.active += 1;
-    } else {
-      if (this.waiters.length >= this.maxWaiting) throw new HtmlPreviewError("busy", PREVIEWS_BUSY_MESSAGE);
-      await new Promise<void>((resolve, reject) => {
-        const onAbort = (): void => {
-          const index = this.waiters.indexOf(handOver);
-          if (index !== -1) this.waiters.splice(index, 1);
-          reject(signal.reason);
-        };
-        const handOver = (): void => {
-          signal.removeEventListener("abort", onAbort);
-          resolve();
-        };
-        this.waiters.push(handOver);
-        signal.addEventListener("abort", onAbort, { once: true });
-      });
-    }
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const next = this.waiters.shift();
-      if (next) next();
-      else this.active -= 1;
-    };
-  }
-}
 
 /** What previewing and measuring need of a browser (tests pass a fake). */
 export type HtmlPageRenderer = Pick<HtmlPreviewBrowser, "available" | "capture" | "measure">;
@@ -386,9 +343,10 @@ export const PREVIEW_PROFILE_PREFIX = "orq-html-preview-";
 export const STALE_PROFILE_AGE_MS = 10 * 60_000;
 
 export class HtmlPreviewBrowser {
-  private readonly gate = new Gate(MAX_CONCURRENT_BROWSERS, MAX_WAITING_CALLS);
-  /** Learnt once per daemon: false after the sandbox failed to start here. */
-  private sandboxWorks = true;
+  private readonly gate = new SlotGate(MAX_CONCURRENT_BROWSERS, {
+    max: MAX_WAITING_CALLS,
+    refusal: () => new HtmlPreviewError("busy", PREVIEWS_BUSY_MESSAGE)
+  });
   /** The calls in flight: `stop()` cancels each and waits for it to clean up. */
   private readonly inFlight = new Map<AbortController, Promise<unknown>>();
   private closed = false;
@@ -396,7 +354,7 @@ export class HtmlPreviewBrowser {
   constructor(private readonly opts: HtmlPreviewBrowserOptions) {}
 
   /**
-   * The daemon is stopping (D-M4): every preview or measurement in flight is cancelled — its
+   * The daemon is stopping: every preview or measurement in flight is cancelled — its
    * Chromium process group killed, its profile and proxy removed — and none starts after this.
    */
   async stop(): Promise<void> {
@@ -408,8 +366,8 @@ export class HtmlPreviewBrowser {
   }
 
   /**
-   * At boot (D-M4): remove the temporary profiles a daemon that died mid-preview left behind —
-   * this process's own `PREVIEW_PROFILE_PREFIX` directories older than `STALE_PROFILE_AGE_MS`
+   * At boot: remove the temporary profiles a daemon that died mid-preview left behind —
+   * this user's own `PREVIEW_PROFILE_PREFIX` directories older than `STALE_PROFILE_AGE_MS`
    * (younger ones may be another daemon's running preview sharing the temp dir). Never throws.
    */
   async sweepStaleProfiles(now = Date.now()): Promise<string[]> {
@@ -422,8 +380,8 @@ export class HtmlPreviewBrowser {
       const info = await lstat(path).catch(() => null);
       if (info === null || !info.isDirectory() || now - info.mtimeMs < STALE_PROFILE_AGE_MS) continue;
       if (typeof process.getuid === "function" && info.uid !== process.getuid()) continue;
-      await rm(path, { recursive: true, force: true }).catch(() => undefined);
-      removed.push(entry);
+      const gone = await rm(path, { recursive: true, force: true }).then(() => true, () => false);
+      if (gone) removed.push(entry);
     }
     return removed;
   }
@@ -612,9 +570,10 @@ export class HtmlPreviewBrowser {
 
   /**
    * Starts Chromium with the sandbox, and once more without it where it
-   * cannot start (as `../browsers.ts`). Each Chromium goes to `started` the
-   * moment it is spawned, so a stop kills even one still starting; a failed
-   * attempt's has exited before this goes on.
+   * cannot start (as `../browsers.ts`). Every launch tries the sandbox first:
+   * a Chromium that merely died as it started looks just the same. Each
+   * Chromium goes to `started` the moment it is spawned, so a stop kills even
+   * one still starting; a failed attempt's has exited before this goes on.
    */
   private async launch(
     executable: string,
@@ -644,7 +603,7 @@ export class HtmlPreviewBrowser {
           // WebRTC would otherwise send UDP, which no proxy carries.
           "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
           // QUIC is UDP, which no SOCKS proxy here carries: TCP only, as every
-          // other connection (S-M3 hardening; HTTP/3 falls back to HTTP/2).
+          // other connection (HTTP/3 falls back to HTTP/2).
           "--disable-quic",
           ...(sandboxed ? [] : ["--no-sandbox"])
         ]
@@ -652,6 +611,7 @@ export class HtmlPreviewBrowser {
       const chromium = startChromium(executable, [...args, "--remote-debugging-pipe"]);
       started(chromium);
       try {
+        if (chromium.transport === null) throw new Error("Chromium has no pipes");
         const browser = await untilStopped(
           puppeteer.connect({ transport: chromium.transport, defaultViewport: null, downloadBehavior: { policy: "deny" } })
         );
@@ -674,13 +634,11 @@ export class HtmlPreviewBrowser {
         );
       }
     };
-    if (!this.sandboxWorks) return attempt(false);
     try {
       return await attempt(true);
     } catch (error) {
       if (signal.aborted || error instanceof HtmlPreviewError || !isRetryableSandboxFailure(error)) throw error;
-      this.sandboxWorks = false;
-      this.opts.log?.("[html-preview] Chromium's sandbox is unavailable here; previews run without it", error);
+      this.opts.log?.("[html-preview] Chromium did not start with its sandbox; this page runs without it", error);
       return attempt(false);
     }
   }

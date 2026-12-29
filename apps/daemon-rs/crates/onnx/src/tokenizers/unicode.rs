@@ -1,6 +1,8 @@
 //! The JS string primitives the tokenizer is written with, at Node's Unicode version (the crates'
 //! own tables are older or newer than it).
 use super::unicode_tables::{ALPHABETIC, GC, GC_NAMES, LOWERCASE, UPPERCASE};
+/// JS `\s`, and what `trim` removes.
+pub use rt_js::str16::is_whitespace as is_js_space;
 use std::cmp::Ordering;
 use unicode_normalization::UnicodeNormalization;
 
@@ -20,11 +22,6 @@ pub fn general_category(c: char) -> &'static str {
         Ok(i) => GC_NAMES[GC[i].2 as usize],
         Err(_) => "Cn",
     }
-}
-
-/// JS `\s`, and what `trim` removes (`White_Space` plus U+FEFF, minus U+0085).
-pub fn is_js_space(c: char) -> bool {
-    matches!(c, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
 /// The package's `PUNCTUATION_REGEX` class: `\p{P}` and the ASCII symbols.

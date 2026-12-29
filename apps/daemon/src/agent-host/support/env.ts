@@ -1,6 +1,6 @@
 /**
- * Agent host — the launch environment for provider children
- * (spec §3.1 "Launch environment for provider children").
+ * Agent host — the launch
+ * environment for provider children.
  *
  * Built **explicitly, never by spreading `process.env`**: the daemon's own
  * environment holds push and daemon secrets, and a provider child has no
@@ -17,7 +17,7 @@
  * - **Values are passed verbatim.** `child_process.spawn` does not shell-expand
  *   env values, so any path the host injects must already be absolute — a
  *   `CODEX_HOME=~/.codex_work` reaches codex as the literal `~/...` and it
- *   errors that the path does not exist (§4.5 Codex).
+ *   errors that the path does not exist.
  */
 
 import { readFileSync, statSync } from "node:fs";
@@ -42,7 +42,7 @@ export const ACCOUNT_HOME_ENV_VAR: Record<AgentAdapterId, string> = {
   /**
    * `CLAUDE_CONFIG_DIR` only. `HOME` is **never** overridden for Claude:
    * relocating `HOME` also relocates the macOS keychain lookup and the CLI
-   * then reports "Not logged in" (§4.5 Claude).
+   * then reports "Not logged in".
    */
   claude: "CLAUDE_CONFIG_DIR",
   codex: "CODEX_HOME",
@@ -128,7 +128,7 @@ interface BuildProviderEnvInput {
 
 /**
  * The TypeScript engine preload (tsrs or tsc-rs) a provider child loads through NODE_OPTIONS, or
- * `undefined` (plugins spec §3.3). Read from disk at every spawn — the host
+ * `undefined`. Read from disk at every spawn — the host
  * has no plugin state of its own: the preload must exist (Node refuses to
  * start on a missing `--require`) and plugins.json must turn the plugin on
  * (`enabled`). Any read or parse failure means no preload; the

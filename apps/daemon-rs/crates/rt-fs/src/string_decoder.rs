@@ -65,8 +65,4 @@ impl StringDecoder {
         self.missing = 0;
         String::from_utf8_lossy(&std::mem::take(&mut self.held)).into_owned()
     }
-    /// `decoder.end(chunk)`.
-    pub fn end_with(&mut self, chunk: &[u8]) -> String {
-        self.write(chunk) + &self.end()
-    }
 }

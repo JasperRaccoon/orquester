@@ -1,62 +1,25 @@
 //! TS has no test file for this module (the gate block's tests cover it): these pin the delivery on its own.
 use super::super::test_support::{MINUTE, Quiet, START};
 use super::*;
-use async_trait::async_trait;
-use orq_api_5::api_pkg::HtmlRenderReference;
-use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonEventListener, DaemonMethod, DaemonOutcome, DaemonRefusal, DaemonRequestOptions, DaemonResponse, HtmlPreview, HtmlPreviewRequest,
-    HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
-};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
+use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
-use rt::events::Subscription;
 use rt::json::Value;
-use rt::stream::Readable;
 use std::cell::RefCell;
 
-/// Answers each post with the next scripted error, then takes it; lists no session.
-#[derive(Default)]
-struct Scripted {
-    errors: RefCell<Vec<(u16, &'static str)>>,
-    posts: RefCell<Vec<Value>>,
+fn answer(status: i64, body: Value) -> DaemonResponse {
+    DaemonResponse { status, body }
 }
 
-#[async_trait(?Send)]
-impl DaemonApi for Scripted {
-    async fn request(&self, method: DaemonMethod, _: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse> {
-        if method == DaemonMethod::Get {
-            return Ok(DaemonResponse { status: 200, body: json!([]) });
-        }
-        self.posts.borrow_mut().extend(opts.body);
-        let mut errors = self.errors.borrow_mut();
-        if errors.is_empty() {
-            return Ok(DaemonResponse { status: 200, body: json!({ "seq": 1 }) });
-        }
-        let (status, code) = errors.remove(0);
-        Ok(DaemonResponse { status: status.into(), body: json!({ "code": code, "message": "no" }) })
-    }
-    async fn upload_attachment(&self, _: &str, _: UploadAttachmentMeta, _: Readable) -> Result<UploadAttachmentResponse> {
-        Err(rt::Error::new("no uploads in tests"))
-    }
-    fn subscribe(&self, _: DaemonEventListener) -> Subscription {
-        Subscription::new(|| ())
-    }
-    async fn publish_html_render(&self, _: HtmlRenderPublishRequest) -> Result<DaemonOutcome<HtmlRenderReference>> {
-        Ok(Err(DaemonRefusal::new("UNAVAILABLE", "no pages in tests")))
-    }
-    async fn preview_html_render(&self, _: HtmlPreviewRequest) -> Result<DaemonOutcome<HtmlPreview>> {
-        Ok(Err(DaemonRefusal::new("UNAVAILABLE", "no pages in tests")))
-    }
-    fn fs_root(&self) -> String {
-        "/w".into()
-    }
-    fn workspaces_dir(&self) -> String {
-        "/w".into()
-    }
-}
-
-/// What a delivery that may take `minutes` ends on, the posts it made, and the fake time it took.
-async fn deliver(errors: Vec<(u16, &'static str)>, minutes: i64) -> (LauncherDelivery, Vec<Value>, i64) {
-    let api = Rc::new(Scripted { errors: RefCell::new(errors), ..Default::default() });
+/// What a delivery that may take `minutes` ends on when its posts first meet `errors` in turn, the posts it made, and the fake time it took. No session
+/// is listed.
+async fn deliver(errors: Vec<(i64, &'static str)>, minutes: i64) -> (LauncherDelivery, Vec<Value>, i64) {
+    let errors = RefCell::new(errors.into_iter());
+    let post = move |_: &_| {
+        let error = errors.borrow_mut().next();
+        Ok(error.map_or_else(|| answer(200, json!({ "seq": 1 })), |(status, code)| answer(status, json!({ "code": code, "message": "no" }))))
+    };
+    let api = FakeDaemonApi::new().on(DaemonMethod::Get, "*", answer(200, json!([]))).on_fn(DaemonMethod::Post, "*", post);
     let clock = FakeClock::starting_at(START);
     let start = clock.now().get_time();
     let input = DeliverToLauncherInput {
@@ -71,7 +34,7 @@ async fn deliver(errors: Vec<(u16, &'static str)>, minutes: i64) -> (LauncherDel
     };
     let work = rt::spawn(deliver_to_launcher(input));
     let delivery = clock.drive(work).await.unwrap();
-    let posts = api.posts.borrow().clone();
+    let posts = api.calls.take().into_iter().filter_map(|call| call.body).collect();
     (delivery, posts, (clock.now().get_time() - start) as i64)
 }
 

@@ -1,6 +1,6 @@
 /**
- * An agent's published page inline in the thread (spec 2026-10-14 §2.4,
- * §2.5): the page itself on the thread's own background, at its measured
+ * An agent's published page inline in the thread:
+ * the page itself on the thread's own background, at its measured
  * height for this width until it reports its own, with a full-screen viewer.
  *
  * Ported from T3 Code (MIT): `apps/web/src/components/chat/HtmlRenderFrame.tsx`,

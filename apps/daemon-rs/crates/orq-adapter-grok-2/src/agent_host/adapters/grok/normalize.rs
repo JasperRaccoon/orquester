@@ -1,20 +1,20 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/normalize.ts
 //!
-//! Grok adapter: provider frames → the §4.2 runtime event union.
+//! Grok adapter: provider frames → the runtime event union.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/acp/AcpRuntimeModel.ts` (the `session/update` switch),
 //! `apps/server/src/provider/acp/AcpCoreRuntimeEvents.ts` (normalised → runtime events) and
 //! `apps/server/src/provider/Layers/GrokAdapter.ts` (the notification pump).
 //!
 //! This module is **deliberately transport-free**: it takes decoded frames and returns events, so a replay test can feed it a recorded
-//! `.ndjson` and assert the emitted sequence without a child process (§9). Everything stateful it needs lives on the instance.
+//! `.ndjson` and assert the emitted sequence without a child process. Everything stateful it needs lives on the instance.
 //!
 //! [`GrokNormalizer`] is the class the session and the tests drive, and the frame routing: the ACP `session/update` switch and the
 //! private channel's, a subagent's child session's frames included. What a frame does to the work the normaliser tracks is in the module
 //! for its concern: `segments.rs`, `tool_calls.rs`, `subagents.rs`, `background_tasks.rs`, `loops.rs`. The session's goal is the
-//! thread's goal: `GrokGoalTracker` (`goal.rs`, goals §6.3), which this one holds, as it holds the replayed history.
+//! thread's goal: `GrokGoalTracker` (`goal.rs`), which this one holds, as it holds the replayed history.
 //!
-//! §10's rule: every unrecognised `sessionUpdate`, ACP's or the vendor's, emits `runtime.warning`, which never ends an active turn.
+//! The rule: every unrecognised `sessionUpdate`, ACP's or the vendor's, emits `runtime.warning`, which never ends an active turn.
 use super::background_tasks::{
     self, BackgroundTaskRun, BackgroundTaskType, PARENT_SCOPE, TaskEndSource, TaskScope, end_shell, fold_background_tasks, monitor_event,
     shell_linkage, task_backgrounded, task_completed,
@@ -34,13 +34,15 @@ use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::{XaiAsk
 use orq_adapter_grok_1::agent_host::adapters::grok::goal::{GrokGoalTracker, GrokGoalTrackerOptions, GrokSessionOpened};
 use orq_adapter_grok_1::agent_host::adapters::grok::usage::{parse_response_completed_usage, parse_xai_usage, turn_token_usage};
 use orq_adapter_grok_1::agent_host::adapters::grok::xai_meta::{context_tokens_of, is_replay_frame};
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ApprovalDecision, CanonicalRequestType, HookCompletedPayload, HookOutcome, HookStartedPayload, ProviderThreadTurnSnapshot,
     RequestOpenedPayload, RequestResolvedPayload, RuntimeContentStreamKind, RuntimeEvent, RuntimeEventBody, RuntimeEventRaw,
     RuntimePlanStep, RuntimePlanStepStatus, RuntimeSessionState, RuntimeTaskCompletedStatus, RuntimeThreadState, RuntimeTurnState,
     RuntimeWarningPayload, SessionStateChangedPayload, SlashCommand, SlashCommandInput, TaskCompletedPayload, TaskProgressPayload,
-    ThreadMetadataUpdatedPayload, ThreadStateChangedPayload, ThreadTokenUsage, ThreadTokenUsageUpdatedPayload, TurnCompletedPayload,
-    TurnPlanUpdatedPayload, UserInputQuestion, UserInputQuestionOption, UserInputRequestedPayload, UserInputResolvedPayload,
+    ThreadMetadataUpdatedPayload, ThreadStateChangedPayload, ThreadTokenUsage, ThreadTokenUsageUpdatedPayload, ToolLifecycleItemType,
+    TurnCompletedPayload, TurnPlanUpdatedPayload, UserInputQuestion, UserInputQuestionOption, UserInputRequestedPayload, UserInputResolvedPayload,
+    non_negative_number,
 };
 use rt::{json, str16};
 use serde_json::{Map, Value};
@@ -56,9 +58,8 @@ pub struct GrokTurnOutcome {
     pub usage: Option<XaiUsage>,
     pub context_tokens: Option<i64>,
     /// Grok's own reason for a `cancelled` stop: `"PermissionRejected"` (fixture 04) or `"MidTurnAbort"` (fixture 05), so a declined
-    /// tool is distinguishable from a user Stop without inferring it from the `permission_denied` hook or from "no cancel was sent".
+    /// tool is distinguishable from a user Stop.
     pub cancellation_category: Option<String>,
-    pub cancellation_reason: Option<String>,
 }
 
 /// The `_x.ai` `sessionUpdate` names this adapter knows. The last two are a goal run's other private traffic, read off 1.0.3 sessions
@@ -165,16 +166,15 @@ pub struct GrokNormalizer {
     /// are the session-level readings only this class touches.
     state: GrokNormalizerState,
     /// What `session/load` replayed. Collected rather than emitted (see [`handle_session_update`](Self::handle_session_update)) so a
-    /// thread whose timeline the host has never seen can still be reconstructed through `projectHistory` (E6).
+    /// thread whose timeline the host has never seen can still be reconstructed through `projectHistory`.
     history: RefCell<GrokHistoryCollector>,
-    /// The provider's goal, live and replayed (goals §6.3): the THREAD's goal (`thread.goal.updated`), never a roster row.
+    /// The provider's goal, live and replayed: the THREAD's goal (`thread.goal.updated`), never a roster row.
     goals: GrokGoalTracker,
     /// The open retry episode's last attempt; `None` when none is open.
     retry_attempt: Cell<Option<f64>>,
     hooks: RefCell<IndexMap<String, String>>,
     /// Slash commands, refreshed from `available_commands_update` (69, not 7).
     commands: RefCell<Vec<SlashCommand>>,
-    current_model_id: RefCell<Option<String>>,
     current_mode_id: RefCell<Option<String>>,
     context_tokens: Cell<Option<i64>>,
     /// The model's window (fixtures README observation 14). The session owns the handshake that learns it and pushes it here, because
@@ -185,13 +185,13 @@ pub struct GrokNormalizer {
     pub auto_compact_percent: Cell<Option<i64>>,
     last_turn_usage: RefCell<Option<XaiUsage>>,
     last_response_usage: RefCell<Option<XaiUsage>>,
-    /// Counts the `pending_interaction`s that were resolved with no request of ours.
+    /// Interactions the CLI resolved for a call `support_permission` makes it ask about.
     self_resolved_interactions: Cell<i64>,
     /// `session/request_permission`s the CLI sent us, carded or answered without a card: any one proves `support_permission` reached the
     /// CLI, so the interactions it resolves after our answer are not self-resolved.
     asked_requests: Cell<i64>,
     /// The CLI fires a `permission_denied` hook when the user declines a tool: the fallback discriminant for README 12's ambiguous
-    /// `stopReason:"cancelled"` when no `prompt_complete` carried a `cancellationCategory` (R4 #9).
+    /// `stopReason:"cancelled"` when no `prompt_complete` carried a `cancellationCategory`.
     permission_denied: Cell<bool>,
 }
 
@@ -210,7 +210,6 @@ impl GrokNormalizer {
             retry_attempt: Cell::default(),
             hooks: RefCell::default(),
             commands: RefCell::default(),
-            current_model_id: RefCell::default(),
             current_mode_id: RefCell::default(),
             context_tokens: Cell::default(),
             context_window: Cell::default(),
@@ -274,10 +273,6 @@ impl GrokNormalizer {
     /// The CLI's slash commands, as it last listed them.
     pub fn slash_commands(&self) -> Vec<SlashCommand> {
         self.commands.borrow().clone()
-    }
-
-    pub fn model_id(&self) -> Option<String> {
-        self.current_model_id.borrow().clone()
     }
 
     pub fn mode_id(&self) -> Option<String> {
@@ -383,9 +378,8 @@ impl GrokNormalizer {
     ///
     /// A REPLAY frame (`_meta.isReplay`) produces **no events at all**, a deliberate, declared deviation from README 27: the HOST owns
     /// the thread history (`events.ndjson`), so re-emitting the replayed rows would duplicate the timeline rather than restore it. They
-    /// are collected instead, and a thread whose log is empty is rebuilt from them by `projectHistory` (`history.rs`). A replayed
-    /// `turn_completed` is still read for its usage block, and a replayed `goal_updated` for the goal it leaves (see
-    /// [`handle_xai_notification`](Self::handle_xai_notification)); nothing else is.
+    /// are collected instead, and a thread whose log is empty is rebuilt from them by `projectHistory` (`history.rs`). Only a
+    /// replayed `goal_updated` is still read, for the goal it leaves (see [`handle_xai_notification`](Self::handle_xai_notification)).
     pub fn handle_session_update(&self, params: &Value) -> Vec<RuntimeEvent> {
         let meta = params.get("_meta");
         let update = params.get("update").unwrap_or(&Value::Null);
@@ -455,7 +449,7 @@ impl GrokNormalizer {
                 let commands = listed.filter(|command| command.is_object()).map(|command| SlashCommand {
                     name: text(command, &["name"]),
                     description: Some(text(command, &["description"])).filter(|description| !str16::trim(description).is_empty()),
-                    input: json::get(command, &["input", "hint"]).map(|_| SlashCommandInput { hint: text(command, &["input", "hint"]), origin: rt::Origin::new() }),
+                    input: json::get_str(command, &["input", "hint"]).map(|hint| SlashCommandInput { hint: hint.to_owned(), origin: rt::Origin::new() }),
                     origin: rt::Origin::new(),
                 });
                 *self.commands.borrow_mut() = commands.collect();
@@ -467,16 +461,8 @@ impl GrokNormalizer {
                 *self.current_mode_id.borrow_mut() = json::non_empty(Some(mode_id)).map(str::to_owned);
                 Vec::new()
             }
-            SessionUpdate::ConfigOptionUpdate(update) => {
-                for option in update.config_options.as_array().into_iter().flatten() {
-                    if let Some(model) = option.get("currentValue").and_then(Value::as_str)
-                        && json::get_str(option, &["id"]) == Some("model")
-                    {
-                        *self.current_model_id.borrow_mut() = Some(model.to_owned());
-                    }
-                }
-                Vec::new()
-            }
+            // The session reads its model from the handshake and `models/update`.
+            SessionUpdate::ConfigOptionUpdate(_) => Vec::new(),
             SessionUpdate::SessionInfoUpdate(update) => {
                 let title = update.title.flatten();
                 let Some(title) = json::non_empty(title.as_deref().map(str16::trim)) else { return Vec::new() };
@@ -491,8 +477,8 @@ impl GrokNormalizer {
 
     /// One `session/update` of a subagent's child session: the agent's own rows (its thinking, its words, its tool calls) owned by it and
     /// riding the turn live when each started. Never the parent's state: a child's `_meta.totalTokens` is its own context, not the
-    /// thread's (the meter would jump to the child's size and back; AGENTS.md, "The context meter is per adapter and never a
-    /// subagent's"), and its catalog, mode, title and model are its session's, not the thread's.
+    /// thread's (the meter would jump to the child's size and back), and its catalog, mode, title and model are its session's, not the
+    /// thread's.
     fn child_session_update(&self, child: &mut ChildOf<'_>, body: &Value, params: &Value) -> Option<Vec<RuntimeEvent>> {
         let state = &self.state;
         let raw = || raw_frame(ACP_RAW_SOURCE, "session/update", params.clone());
@@ -525,7 +511,7 @@ impl GrokNormalizer {
     fn unmapped_acp_update(&self, body: &Value, child_session: bool) -> RuntimeEvent {
         let mut detail = Map::new();
         if let Some(name) = body.get("sessionUpdate") {
-            detail.insert("sessionUpdate".to_owned(), name.clone());
+            detail.insert("sessionUpdate".to_owned(), scrub_frame(name, &[]));
         }
         if child_session {
             detail.insert("childSession".to_owned(), true.into());
@@ -563,8 +549,8 @@ impl GrokNormalizer {
     /// envelope: `params`, `{sessionId, update, _meta}` as it came. **Both names must be registered**: an adapter that knows only the
     /// first silently loses the replayed `turn_completed`, `hook_execution` and usage rows (observation 10).
     pub fn handle_xai_notification(&self, method: &str, params: &Value) -> Vec<RuntimeEvent> {
-        let body = params.get("update").unwrap_or(&Value::Null);
-        let Some((update, name)) = body.as_object().and_then(|update| Some((update, update.get("sessionUpdate")?.as_str()?))) else {
+        let update = params.get("update").and_then(Value::as_object);
+        let Some((update, name)) = update.and_then(|update| Some((update, update.get("sessionUpdate")?.as_str()?))) else {
             return vec![self.warning(format!("grok: {method} without an update body"), None, None)];
         };
         let replayed = is_replay_frame(params.get("_meta"));
@@ -578,21 +564,14 @@ impl GrokNormalizer {
             // Replay is history the HOST already holds for a thread it has seen; for one it has not, `project_grok_history` rebuilds it
             // from here.
             self.history.borrow_mut().observe_xai_update(update);
-            self.absorb_replay_usage(name, update);
             if name == "goal_updated" {
-                // Goals §6.3 item 4: a replayed goal is the past. It is remembered as the provider's state and compared ONCE, by
+                // A replayed goal is the past. It is remembered as the provider's state and compared ONCE, by
                 // `reconcile_goal`, when the load has completed, never emitted as it arrives.
-                self.goals.replayed(body);
+                self.goals.replayed(update);
             }
             return Vec::new();
         }
-        self.handle_xai_update(method, name, body, update, params)
-    }
-
-    fn absorb_replay_usage(&self, name: &str, update: &Map<String, Value>) {
-        if name == "turn_completed" {
-            self.note_turn_usage(update);
-        }
+        self.handle_xai_update(method, name, update, params)
     }
 
     /// A usage block it cannot read leaves the one before.
@@ -606,21 +585,14 @@ impl GrokNormalizer {
         &self,
         method: &str,
         name: &str,
-        body: &Value,
         update: &Map<String, Value>,
         params: &Value,
     ) -> Vec<RuntimeEvent> {
         let state = &self.state;
         let raw = || raw_frame(XAI_RAW_SOURCE, method, params.clone());
         match name {
-            "model_changed" => {
-                if let Some(model_id) = text_argument(Some(update), "model_id") {
-                    *self.current_model_id.borrow_mut() = Some(model_id.to_owned());
-                }
-                // `reasoning_effort` here reported `"high"` even when the process was launched with `--reasoning-effort low`, so it is NOT
-                // a confirmation of what was requested and is deliberately not stored.
-                Vec::new()
-            }
+            // Its `reasoning_effort` says `"high"` whatever the launch asked for: no confirmation of anything.
+            "model_changed" => Vec::new(),
             "turn_completed" => {
                 self.note_turn_usage(update);
                 Vec::new()
@@ -635,9 +607,14 @@ impl GrokNormalizer {
             // emitting these would flood the bus for nothing.
             "tool_call_delta_chunk" | "pending_interaction" => Vec::new(),
             "interaction_resolved" => {
-                // With `support_permission` off the agent opens and resolves its own interaction 6 ms apart and never asks us (observation
-                // 5). Counted so the adapter can warn once per session rather than per tool call.
-                self.self_resolved_interactions.set(self.self_resolved_interactions.get() + 1);
+                // With `support_permission` off the agent resolves its own interaction and never asks us (observation 5), as it always does
+                // for a tool it does not gate (observations 7, 33). Only a call the captures show it asking about counts, so the adapter can
+                // warn once per session.
+                let tools = state.tools.borrow();
+                let call = text_argument(Some(update), "tool_call_id").and_then(|call_id| tools.get(call_id));
+                if call.is_some_and(|call| call.item_type == ToolLifecycleItemType::FileChange || call.spawns_subagent || call.uses_tool) {
+                    self.self_resolved_interactions.set(self.self_resolved_interactions.get() + 1);
+                }
                 Vec::new()
             }
             "hook_run_started" => {
@@ -647,9 +624,9 @@ impl GrokNormalizer {
                 }
                 let hook_id = (state.deps.uuid)();
                 self.hooks.borrow_mut().insert(hook_key(&event, update), hook_id.clone());
-                let hook_name = match update.get("tool_name") {
+                let hook_name = match update.get("tool_name").and_then(Value::as_str) {
                     None => event.clone(),
-                    Some(tool) => format!("{event} ({})", json::string(tool)),
+                    Some(tool) => format!("{event} ({tool})"),
                 };
                 let payload = HookStartedPayload { hook_id, hook_name, hook_event: event };
                 vec![self.event(RuntimeEventBody::HookStarted(payload), None, Some(&raw()))]
@@ -657,7 +634,8 @@ impl GrokNormalizer {
             "hook_execution" => {
                 let started = self.hooks.borrow_mut().shift_remove(&hook_key(&hook_event_of(update), update));
                 let hook_id = started.unwrap_or_else(|| (state.deps.uuid)());
-                let runs = update.get("runs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+                let runs = update.get("runs").and_then(Value::as_array).into_iter().flatten();
+                let runs: Vec<&Value> = runs.filter(|run| run.is_object()).collect();
                 let failed = runs.iter().any(|run| json::get_str(run, &["status", "status"]) != Some("success"));
                 let mut payload = HookCompletedPayload::new(hook_id, if failed { HookOutcome::Error } else { HookOutcome::Success });
                 if failed {
@@ -667,16 +645,19 @@ impl GrokNormalizer {
                 }
                 vec![self.event(RuntimeEventBody::HookCompleted(payload), None, Some(&raw()))]
             }
-            "background_tasks" => fold_background_tasks(state, &background_tasks_of(update), &raw(), &PARENT_SCOPE),
+            "background_tasks" => self.background_tasks(update, &raw(), &PARENT_SCOPE),
             "auto_compact_completed" => {
                 let after = whole(update.get("tokens_after"));
-                if let Some(after) = after.filter(|after| *after > 0) {
-                    self.context_tokens.set(Some(after));
-                }
                 let mut payload = ThreadStateChangedPayload::new(RuntimeThreadState::Compacted);
                 payload.before_tokens = whole(update.get("tokens_before"));
                 payload.after_tokens = after;
-                vec![self.event(RuntimeEventBody::ThreadStateChanged(payload), None, Some(&raw()))]
+                let mut events = vec![self.event(RuntimeEventBody::ThreadStateChanged(payload), None, Some(&raw()))];
+                if let Some(after) = after.filter(|after| *after > 0) {
+                    // `/compact` streams no chunk and answers a context size of 0, so this is the only reading of what it left.
+                    self.context_tokens.set(Some(after));
+                    events.push(self.token_usage_event(after, None, Some(&raw())));
+                }
+                events
             }
             // The model's own one-line recap. `session_info_update` already carries the title; there is no runtime event for a turn summary
             // and inventing one would put model prose in the timeline twice.
@@ -689,16 +670,15 @@ impl GrokNormalizer {
             "subagent_finished" => subagent_finished(state, update, &raw()),
             "scheduled_task_created" | "scheduled_task_fired" | "scheduled_task_deleted" => scheduled_task(state, update, &raw()),
             "goal_updated" => {
-                // Goals §6.3: the whole goal, on every change and whenever its counters move. Whatever method carried it (a frame that is
+                // The whole goal, on every change and whenever its counters move. Whatever method carried it (a frame that is
                 // not a replay is live) it becomes at most one goal row, never a warning.
-                let payload = self.goals.live(body);
+                let payload = self.goals.live(update);
                 payload.map(|payload| self.event(RuntimeEventBody::ThreadGoalUpdated(payload), None, Some(&raw()))).into_iter().collect()
             }
             "retry_state" => self.retry_state(update, raw).into_iter().collect(),
             // The CLI's own rewind checkpoint at the compaction boundary, written 1–36 ms BEFORE `auto_compact_completed`, which carries the
             // boundary itself (observation 58). A row here would mark one compaction twice.
             "compaction_checkpoint" => Vec::new(),
-            known if KNOWN_XAI_UPDATES.contains(&known) => Vec::new(),
             _ => vec![self.unmapped_xai_update(method, name, false, &raw())],
         }
     }
@@ -723,7 +703,7 @@ impl GrokNormalizer {
             "turn_completed" => close_child_segments(state, &*child()?, None),
             "background_tasks" => {
                 let scope = scope(&*child()?);
-                fold_background_tasks(state, &background_tasks_of(update), &raw(), &scope)
+                self.background_tasks(update, &raw(), &scope)
             }
             "task_backgrounded" => {
                 let scope = scope(&*child()?);
@@ -747,7 +727,7 @@ impl GrokNormalizer {
         self.warning(format!("grok: unmapped {method} update"), Some(detail), Some(raw))
     }
 
-    /// Goals §6.3 item 4: once the session is up, the provider's goal against the goal the thread shows. At most one
+    /// Once the session is up, the provider's goal against the goal the thread shows. At most one
     /// `thread.goal.updated`, live. A fresh session has no goal; a load that replayed no goal row is no evidence of anything
     /// (`GrokGoalTracker::reconcile`).
     pub fn reconcile_goal(&self, opened: GrokSessionOpened) -> Vec<RuntimeEvent> {
@@ -756,6 +736,20 @@ impl GrokNormalizer {
     }
 
     // --- background tasks ---
+
+    /// One `background_tasks` snapshot. One whose `tasks` is not a list says nothing about any task: a warning.
+    fn background_tasks(&self, update: &Map<String, Value>, raw: &RuntimeEventRaw, scope: &TaskScope) -> Vec<RuntimeEvent> {
+        let listed = match update.get("tasks") {
+            None | Some(Value::Null) => &[][..],
+            Some(Value::Array(tasks)) => tasks,
+            Some(_) => {
+                let detail = Map::from_iter([("sessionUpdate".to_owned(), Value::from("background_tasks"))]);
+                return vec![self.warning("grok: a background_tasks listing whose tasks are not a list".to_owned(), Some(detail), Some(raw))];
+            }
+        };
+        let tasks: Vec<XaiBackgroundTask> = listed.iter().filter(|task| task.is_object()).filter_map(|task| json::from_ref(task).ok()).collect();
+        fold_background_tasks(&self.state, &tasks, raw, scope)
+    }
 
     /// The monitors a wake carries lines of, re-armed as its turn opens. A monitor's line arrives just BEFORE the wake it causes (fixture
     /// 20), so the liveness registry's turn-boundary sweep read the monitor as silent through that wake and dropped it at its end, and a
@@ -782,14 +776,14 @@ impl GrokNormalizer {
     }
 
     /// Close every live background task and every live subagent. Called before `session.exited`, on the session's stop and on a
-    /// session-scoped Stop, because a running state must never outlive its process (§3.1), and because a background run's own end shows
+    /// session-scoped Stop, because a running state must never outlive its process, and because a background run's own end shows
     /// only when the CLI reports it. The session closes the open calls FIRST ([`fail_open_tools`](Self::fail_open_tools)): calls before
     /// tasks, as every adapter's teardown orders them.
     ///
     /// These are the adapter's own ends, not the CLI's: a session-scoped Stop's `session/cancel` cancels a background subagent while a
     /// background shell runs on, and on past the CLI's own exit (fixture 21), so a later report that a task still runs counts it live
     /// again. The session's goal is no row of its own: the thread's goal stays as the provider last reported it, and the next session's
-    /// [`reconcile_goal`](Self::reconcile_goal) compares (goals §6.3 item 4).
+    /// [`reconcile_goal`](Self::reconcile_goal) compares.
     pub fn stop_background_tasks(&self, notes: GrokStopNotes) -> Vec<RuntimeEvent> {
         let GrokStopNotes { left_running, ended } = notes;
         // A child whose launch is not decided yet is decided first, by the rule before the wait: its run is ended with its agent, and a later
@@ -893,12 +887,12 @@ impl GrokNormalizer {
     /// own request's, and its liveness rides `subagent_progress` (fixtures README observation 58).
     fn retry_state(&self, update: &Map<String, Value>, raw: impl FnOnce() -> RuntimeEventRaw) -> Option<RuntimeEvent> {
         let turn_id = (self.state.deps.active_turn_id)()?;
-        let attempt = non_negative_count(update.get("attempt")).unwrap_or(1.0);
+        let attempt = non_negative_number(update.get("attempt")).unwrap_or(1.0);
         let fresh = self.retry_attempt.replace(Some(attempt)).is_none_or(|last| attempt <= last);
         if !fresh {
             return None;
         }
-        let max = non_negative_count(update.get("max_retries")).map(|max| format!("/{}", rt::num::to_string(max))).unwrap_or_default();
+        let max = non_negative_number(update.get("max_retries")).map(|max| format!("/{}", rt::num::to_string(max))).unwrap_or_default();
         let mut payload = SessionStateChangedPayload::new(RuntimeSessionState::Running);
         payload.reason = Some(format!("retry_state:{}{max}", rt::num::to_string(attempt)));
         payload.detail = text_argument(Some(update), "reason").map(|reason| serde_json::json!({ "reason": reason }));
@@ -907,8 +901,8 @@ impl GrokNormalizer {
 
     // --- requests ---
 
-    /// `session/request_permission` → `request.opened`. Never dismissible: it blocks the agent's JSON-RPC response until it is answered
-    /// (§6.2). `options` is deliberately ABSENT: the UI then shows §4.3's canonical four buttons, and `select_permission_option_id`
+    /// `session/request_permission` → `request.opened`. Never dismissible: it blocks the agent's JSON-RPC response until it is answered.
+    /// `options` is deliberately ABSENT: the UI then shows the canonical four buttons, and `select_permission_option_id`
     /// translates the chosen decision back into Grok's own option id; forwarding the provider's list would expose "always allow" only
     /// when Grok happened to offer it and would defeat the adapter's session-grant emulation.
     pub fn request_opened(&self, input: GrokRequestOpened) -> RuntimeEvent {
@@ -1011,22 +1005,26 @@ impl GrokNormalizer {
 
 /// A `session/update` body, typed. One whose fields do not read is an unknown one: a warning, never a loss.
 fn session_update_of(body: &Value) -> SessionUpdate {
-    json::from_ref(body).unwrap_or_else(|_| SessionUpdate::Unrecognized(body.clone()))
-}
-
-/// A `background_tasks` snapshot's entries.
-fn background_tasks_of(update: &Map<String, Value>) -> Vec<XaiBackgroundTask> {
-    update.get("tasks").and_then(Value::as_array).into_iter().flatten().filter_map(|task| json::from_ref(task).ok()).collect()
+    // Serde takes a number in the tag for a variant's position.
+    let named = body.get("sessionUpdate").is_some_and(Value::is_string);
+    let read = named.then(|| json::from_ref(body).ok()).flatten();
+    let mut update = read.unwrap_or_else(|| SessionUpdate::Unrecognized(body.clone()));
+    if let SessionUpdate::UserMessageChunk(chunk) | SessionUpdate::AgentMessageChunk(chunk) | SessionUpdate::AgentThoughtChunk(chunk) = &mut update
+        && json::get_str(body, &["content", "type"]).is_none()
+    {
+        chunk.content = ContentBlock::default();
+    }
+    update
 }
 
 /// A hook frame's `event_name`, `"hook"` without one.
 fn hook_event_of(update: &Map<String, Value>) -> String {
-    update.get("event_name").filter(|name| !name.is_null()).map_or_else(|| "hook".to_owned(), json::string)
+    update.get("event_name").and_then(Value::as_str).unwrap_or("hook").to_owned()
 }
 
 /// What pairs a hook's start with its end: the event and the tool.
 fn hook_key(event: &str, update: &Map<String, Value>) -> String {
-    let tool = update.get("tool_name").filter(|tool| !tool.is_null()).map(json::string).unwrap_or_default();
+    let tool = update.get("tool_name").and_then(Value::as_str).unwrap_or_default();
     format!("{event}:{tool}")
 }
 
@@ -1035,16 +1033,11 @@ fn whole(value: Option<&Value>) -> Option<i64> {
     json::num(value?).map(|count| count as i64)
 }
 
-/// A finite count ≥ 0, or `None`.
-fn non_negative_count(value: Option<&Value>) -> Option<f64> {
-    json::num(value?).filter(|count| count.is_finite() && *count >= 0.0)
-}
-
 /// Grok's `stopReason: "cancelled"` is ambiguous: ACP reserves it for "the client sent `session/cancel`", and this CLI also uses it for "the
 /// user declined a tool" (observation 12). Mapping it straight onto the Stop button would label a declined approval as an interrupt.
 ///
-/// `cancellationCategory` on `_x.ai/session/prompt_complete` disambiguates them exactly: `"PermissionRejected"` vs `"MidTurnAbort"`. The
-/// `permission_denied` hook event and "no cancel was sent" are still honoured, through `error_message`, when the category is absent.
+/// `cancellationCategory` on `_x.ai/session/prompt_complete` disambiguates them exactly: `"PermissionRejected"` vs `"MidTurnAbort"`
+/// (observation 32). When the category is absent, the session sets it from the `permission_denied` hook.
 fn turn_state_from_outcome(outcome: &GrokTurnOutcome, error_message: Option<&str>) -> RuntimeTurnState {
     if error_message.is_some() {
         return RuntimeTurnState::Failed;

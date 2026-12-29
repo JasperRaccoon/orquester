@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/voxl.test.ts
 use super::*;
-use rt::fs::MkdirOptions;
+use rt::fs::{MkdirOptions, WriteFileOptions};
 use rt::process::{SpawnSyncOptions, exec_file_sync};
 use rt::testing::temp_dir;
 
@@ -66,6 +66,13 @@ fn a_viewers_sz_is_clamped_or_dropped_other_commands_pass() {
     }
 }
 
+/// An executable `sh` script at `path`. Another process writes it: a child forked by a parallel test would briefly hold our own write descriptor
+/// (ETXTBSY).
+fn script(path: &str, body: &str) {
+    let options = SpawnSyncOptions { input: Some(format!("#!/bin/sh\n{body}\n").into_bytes()), ..Default::default() };
+    exec_file_sync("/bin/sh", &["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh", path], options).unwrap();
+}
+
 /// "host status: voxl from ORQUESTER_VOXL_BIN, else <appdir>/bin, else PATH; a binary that does not run is unavailable"
 #[rt::test]
 async fn host_status_finds_voxl_and_a_binary_that_does_not_run_is_unavailable() {
@@ -73,11 +80,6 @@ async fn host_status_finds_voxl_and_a_binary_that_does_not_run_is_unavailable() 
     let (appdir, path_dir) = (root.join("appdir"), root.join("path"));
     sync::mkdir(&path::join(&[&appdir, "bin"]), MkdirOptions::RECURSIVE).unwrap();
     sync::mkdir(&path_dir, MkdirOptions::new()).unwrap();
-    // Another process writes the executable: a child forked by a parallel test would briefly hold our own write descriptor (ETXTBSY).
-    let script = |path: &str, body: &str| {
-        let options = SpawnSyncOptions { input: Some(format!("#!/bin/sh\n{body}\n").into_bytes()), ..Default::default() };
-        exec_file_sync("/bin/sh", &["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh", path], options).unwrap();
-    };
     let probe = async |bin: Option<&str>| {
         let env: Env = bin.map(|bin| ("ORQUESTER_VOXL_BIN".to_owned(), bin.to_owned())).into_iter().collect();
         let path_dir = path_dir.clone();
@@ -85,9 +87,8 @@ async fn host_status_finds_voxl_and_a_binary_that_does_not_run_is_unavailable() 
             base_dir: appdir.clone(),
             env: Some(Rc::new(move || env.clone())),
             path: Some(Rc::new(move || path_dir.clone())),
-            version: None,
         };
-        VoxlProbe::new(options).status().await.unwrap()
+        VoxlProbe::new(options).status().await
     };
 
     // (A host with deploy's /usr/local/bin/voxl finds that one last.)
@@ -116,4 +117,17 @@ async fn host_status_finds_voxl_and_a_binary_that_does_not_run_is_unavailable() 
 
     let missing = probe(Some(&root.join("nope"))).await;
     assert!(!missing.available, "an explicit binary that is not there is not replaced by another");
+}
+
+/// "a voxl that did not run is tried again at the next look, though its binary is unchanged"
+#[rt::test]
+async fn a_voxl_that_did_not_run_is_tried_again_at_the_next_look() {
+    let root = temp_dir("orq-voxl-probe-");
+    let (bin, library) = (root.join("voxl"), root.join("libx264.so.164"));
+    script(&bin, &format!("[ -e '{library}' ] || {{ echo 'libx264.so.164: cannot open shared object file' >&2; exit 127; }}\necho 'voxl 0.3.4'"));
+    let env = Env::from([("ORQUESTER_VOXL_BIN".to_owned(), bin.clone())]);
+    let probe = VoxlProbe::new(VoxlProbeOptions { base_dir: root.path().to_owned(), env: Some(Rc::new(move || env.clone())), path: None });
+    assert!(probe.status().await.reason.unwrap().contains("libx264.so.164"));
+    sync::write_file_with(&library, "", WriteFileOptions::new()).unwrap();
+    assert_eq!(probe.status().await, DesktopVoxlStatus { available: true, version: Some("0.3.4".into()), path: Some(bin), reason: None });
 }

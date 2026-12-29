@@ -1,6 +1,6 @@
 /**
- * Verified install of the Knowledge Graph runtime (spec "Install and
- * updates"), in the ts-rust installer's discipline: every network access and
+ * Verified install of the Knowledge Graph runtime,
+ * in the ts-rust installer's discipline: every network access and
  * every child process goes through injected deps (the tests use fixtures), a
  * release is built in `.tmp/<version>-<uuid>/`, verified and smoke-tested
  * there, and only then renamed into `versions/<version>/`. Any failure
@@ -40,9 +40,11 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { KNOWLEDGE_CONCURRENCY_DEFAULT } from "@orquester/api";
+import { headChars, KNOWLEDGE_CONCURRENCY_DEFAULT } from "@orquester/api";
 import type { PluginInstalledVersion } from "@orquester/config";
+import { isFile } from "../../path-probes.ts";
 import type { KnowledgeRuntime } from "../ports.ts";
+import { installSteps, runTar } from "../../plugins/install-step.ts";
 import type { PluginRelease } from "../../plugins/updater.ts";
 import { MYKG_PROFILE, writeMykgConfig } from "../linking/mykg-config.ts";
 import {
@@ -60,7 +62,7 @@ import {
   type UvBuild,
   tiktokenCacheKey
 } from "./pins.ts";
-import { MYKG_PROMPTS_ROOT, applyOverlay, overlayApplied, overlayDigest } from "./overlay.ts";
+import { applyOverlay, overlayApplied, overlayDigest } from "./overlay.ts";
 
 const REGISTRY_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
@@ -97,6 +99,8 @@ export class KnowledgeInstallError extends Error {
     this.name = "KnowledgeInstallError";
   }
 }
+
+const step = installSteps(KnowledgeInstallError);
 
 /** A myKG release resolved from PyPI. */
 export interface MykgRelease extends PluginRelease {
@@ -416,13 +420,9 @@ export interface InstallKnowledgeRuntimeOptions {
   /** The daemon's env: only PATH and proxy/TLS settings reach the children. */
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
-  /** The prompt overlay root and the locks dir (the shipped ones by default; tests pass fixtures). */
-  overlayRoot?: string;
-  locksDir?: string;
   /** The embedding model and the tiktoken encodings (the pinned ones by default). */
   model?: EmbeddingModelSpec;
   encodings?: readonly TiktokenEncodingSpec[];
-  smokeTestTimeoutMs?: number;
 }
 
 /**
@@ -446,8 +446,6 @@ export async function installKnowledgeRuntime(
   if (!SHA256_PATTERN.test(release.wheelSha256)) {
     throw new KnowledgeInstallError("install", `invalid wheel sha256 for myKG ${release.version}`);
   }
-  const overlayRoot = options.overlayRoot ?? MYKG_PROMPTS_ROOT;
-  const locksDir = options.locksDir ?? MYKG_LOCKS_DIR;
   const model = options.model ?? EMBEDDING_MODEL;
   const encodings = options.encodings ?? TIKTOKEN_ENCODINGS;
   const { uv: build, signal } = options;
@@ -484,14 +482,14 @@ export async function installKnowledgeRuntime(
     await step("extract", EXTRACT_TIMEOUT_MS, signal, async (bounded) => {
       await mkdir(join(staging, "uv"), { mode: 0o700 });
       // Relative archive path with cwd: GNU tar would read a `C:`-style path as a remote host.
-      await runTar(["-xzf", "uv.tar.gz", "-C", "uv"], staging, knowledgeChildEnv(runtimeDir, options.env), bounded);
+      await runTar(["-xzf", "uv.tar.gz", "-C", "uv"], { cwd: staging, env: knowledgeChildEnv(runtimeDir, options.env), signal: bounded });
       if (!(await isFile(uvBin))) throw new Error(`the uv archive has no uv-${build.target}/uv`);
       await chmod(uvBin, 0o755);
     });
 
     await runStep("python", PYTHON_TIMEOUT_MS, uvBin, ["python", "install", PYTHON_VERSION, "--no-bin"]);
 
-    await mkdir(built, { mode: 0o700 });
+    await step("venv", 0, signal, () => mkdir(built, { mode: 0o700 }));
     await runStep("venv", VENV_TIMEOUT_MS, uvBin, [
       "venv",
       "--relocatable",
@@ -503,9 +501,7 @@ export async function installKnowledgeRuntime(
       venv
     ]);
 
-    const requirements = await step("packages", 0, signal, () =>
-      writeRequirements(staging, release, locksDir)
-    );
+    const requirements = await step("packages", 0, signal, () => writeRequirements(staging, release));
     await runStep("packages", PACKAGES_TIMEOUT_MS, uvBin, [
       "pip",
       "install",
@@ -518,9 +514,9 @@ export async function installKnowledgeRuntime(
 
     const overlay = await step("overlay", 0, signal, async () => {
       const promptsDir = await installedPromptsDir(venv);
-      const files = await applyOverlay(MYKG_LINE, promptsDir, overlayRoot);
-      if (!(await overlayApplied(MYKG_LINE, promptsDir, overlayRoot))) throw new Error("the prompt overlay did not take");
-      return { line: MYKG_LINE, digest: await overlayDigest(MYKG_LINE, overlayRoot), files };
+      const files = await applyOverlay(MYKG_LINE, promptsDir);
+      if (!(await overlayApplied(MYKG_LINE, promptsDir))) throw new Error("the prompt overlay did not take");
+      return { line: MYKG_LINE, digest: await overlayDigest(MYKG_LINE), files };
     });
 
     await step("tiktoken", DOWNLOAD_TIMEOUT_MS, signal, async (bounded) => {
@@ -535,7 +531,7 @@ export async function installKnowledgeRuntime(
     });
 
     await step("smoke-test", 0, signal, async () => {
-      const timeoutMs = options.smokeTestTimeoutMs ?? KNOWLEDGE_SMOKE_TEST_TIMEOUT_MS;
+      const timeoutMs = KNOWLEDGE_SMOKE_TEST_TIMEOUT_MS;
       const env = { ...mykgEnv(runtimeDir, venv, options.env), TIKTOKEN_CACHE_DIR: tiktokenDir };
       const help = await deps.run(join(venv, "bin", "mykg"), ["--help"], { cwd: staging, env, timeoutMs, signal });
       assertSucceeded(help, "mykg --help", timeoutMs);
@@ -624,7 +620,7 @@ function manifestModel(model: EmbeddingModelSpec): KnowledgeRuntimeManifest["emb
  * Whether an install of `release` can be done by {@link installKnowledgeModel}: that version is
  * already in `versions/` from the same wheel, its myKG is complete as an install of this
  * Orquester would leave it (the shipped overlay, every encoding), and only `model` is missing or
- * another one (retrieval spec P0.2: an install from before the model change).
+ * another one (an install from before the model change).
  */
 export async function knowledgeModelRepairable(
   runtimeDir: string,
@@ -748,12 +744,12 @@ function parseConfigCheck(stdout: string): { profile?: unknown } | null {
  * checks a constraint's hashes, and `--require-hashes` refuses a package with
  * none, so no byte installs unverified on either path.
  */
-async function writeRequirements(staging: string, release: MykgRelease, locksDir: string): Promise<string[]> {
+async function writeRequirements(staging: string, release: MykgRelease): Promise<string[]> {
   const own = MYKG_LOCKS[release.version];
-  if (own) return ["--require-hashes", "-r", join(locksDir, own)];
+  if (own) return ["--require-hashes", "-r", join(MYKG_LOCKS_DIR, own)];
   const pinnedLock = MYKG_LOCKS[MYKG_PINNED_VERSION];
   if (!pinnedLock) throw new Error(`no lock for myKG ${MYKG_PINNED_VERSION}`);
-  const constraints = lockWithout(await readFile(join(locksDir, pinnedLock), "utf8"), MYKG_PACKAGE);
+  const constraints = lockWithout(await readFile(join(MYKG_LOCKS_DIR, pinnedLock), "utf8"), MYKG_PACKAGE);
   await writeFile(join(staging, "constraints.txt"), constraints);
   await writeFile(join(staging, "requirements.txt"), `${MYKG_PACKAGE}==${release.version} --hash=sha256:${release.wheelSha256}\n`);
   return ["--require-hashes", "-r", join(staging, "requirements.txt"), "-c", join(staging, "constraints.txt")];
@@ -802,7 +798,7 @@ function lastLines(text: string): string {
     .map((line) => line.trim())
     .filter(Boolean);
   const tail = lines.slice(-3).join(" | ");
-  return tail.length > 400 ? `${tail.slice(0, 399)}…` : tail;
+  return tail.length > 400 ? `${headChars(tail, 399)}…` : tail;
 }
 
 // ---- prune, remove, staging ---------------------------------------------------------------------
@@ -831,34 +827,29 @@ export async function clearKnowledgeStaging(runtimeDir: string): Promise<void> {
 
 // ---- real deps -----------------------------------------------------------------------------------
 
-/** Network over `fetchImpl` (the global `fetch` by default), the real process runner and clock. */
-export function knowledgeInstallerDepsWithFetch(
-  fetchImpl: typeof fetch = (input, init) => fetch(input, init)
-): KnowledgeInstallerDeps {
-  const get = async (url: string, signal: AbortSignal, accept?: string): Promise<Response> => {
-    const response = await fetchImpl(url, { signal, redirect: "follow", ...(accept ? { headers: { accept } } : {}) });
-    if (!response.ok) throw new Error(`HTTP ${response.status} from ${url}`);
-    return response;
-  };
-  return {
-    fetchJson: async (url, signal) => (await get(url, signal, "application/json")).json(),
-    fetchText: async (url, signal) => (await get(url, signal)).text(),
-    download: async (url, dest, signal) => {
-      const response = await get(url, signal);
-      if (!response.body) throw new Error(`HTTP ${response.status} from ${url} had no body`);
-      await pipeline(
-        Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
-        createWriteStream(dest, { mode: 0o644 }),
-        { signal }
-      );
-    },
-    run: runCommand,
-    now: () => new Date()
-  };
+/** A successful answer of `url`, redirects followed. */
+async function get(url: string, signal: AbortSignal, accept?: string): Promise<Response> {
+  const response = await fetch(url, { signal, redirect: "follow", ...(accept ? { headers: { accept } } : {}) });
+  if (!response.ok) throw new Error(`HTTP ${response.status} from ${url}`);
+  return response;
 }
 
-/** The real deps over the global `fetch`. Used by the daemon, never by the unit tests. */
-export const defaultKnowledgeInstallerDeps: KnowledgeInstallerDeps = knowledgeInstallerDepsWithFetch();
+/** The global `fetch`, the real process runner and clock. Used by the daemon, never by the unit tests. */
+export const defaultKnowledgeInstallerDeps: KnowledgeInstallerDeps = {
+  fetchJson: async (url, signal) => (await get(url, signal, "application/json")).json(),
+  fetchText: async (url, signal) => (await get(url, signal)).text(),
+  download: async (url, dest, signal) => {
+    const response = await get(url, signal);
+    if (!response.body) throw new Error(`HTTP ${response.status} from ${url} had no body`);
+    await pipeline(
+      Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
+      createWriteStream(dest, { mode: 0o644 }),
+      { signal }
+    );
+  },
+  run: runCommand,
+  now: () => new Date()
+};
 
 /** execFile: no shell, exactly the given env, SIGKILL on timeout, output captured (16 MB cap). */
 export function runCommand(command: string, args: readonly string[], options: CommandOptions): Promise<CommandResult> {
@@ -899,51 +890,8 @@ export function runCommand(command: string, args: readonly string[], options: Co
 
 // ---- helpers -------------------------------------------------------------------------------------
 
-/**
- * Run one install step: abort-aware, bounded by `timeoutMs` (0 = no own bound),
- * and any failure rethrown as a {@link KnowledgeInstallError} for that step.
- */
-async function step<T>(
-  name: KnowledgeInstallStep,
-  timeoutMs: number,
-  signal: AbortSignal,
-  body: (bounded: AbortSignal) => Promise<T>
-): Promise<T> {
-  const timeout = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
-  const bounded = timeout ? AbortSignal.any([signal, timeout]) : signal;
-  try {
-    if (signal.aborted) throw new Error("cancelled");
-    return await body(bounded);
-  } catch (error) {
-    if (error instanceof KnowledgeInstallError) throw error;
-    if (signal.aborted) throw new KnowledgeInstallError(name, "cancelled");
-    if (timeout?.aborted) throw new KnowledgeInstallError(name, `timed out after ${Math.round(timeoutMs / 1000)}s`);
-    throw new KnowledgeInstallError(name, error instanceof Error ? error.message : String(error));
-  }
-}
-
-function runTar(args: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile("tar", args, { cwd, env, signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, _stdout, stderr) => {
-      if (error) {
-        const detail = String(stderr).trim().split(/\r?\n/)[0];
-        reject(new Error(detail ? `tar failed: ${detail}` : `tar failed: ${error.message}`));
-        return;
-      }
-      resolve();
-    });
-  });
-}
-
 export async function sha256Hex(file: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
   return hash.digest("hex");
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (info) => info.isFile(),
-    () => false
-  );
 }

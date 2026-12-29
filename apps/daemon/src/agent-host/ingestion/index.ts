@@ -1,11 +1,11 @@
 // Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/ProviderRuntimeIngestion.ts
 /**
- * Ingestion — the runtime → domain hop (spec §5.1 ingestion rules, §5.6
+ * Ingestion — the runtime → domain hop (ingestion rules,
  * batching).
  *
- * This is where the §5.1 rules live, so no adapter decides which runtime event
+ * This is where the rules live, so no adapter decides which runtime event
  * becomes a message, an activity, a session transition or nothing at all. It
- * is also the write-side batcher of §5.6: assistant, reasoning and plan deltas
+ * is also the write-side batcher: assistant, reasoning and plan deltas
  * buffer per message and flush every 250 ms or 8 KB, whichever first.
  *
  * Batching uses the host timer clock; timestamps and event ids are provided
@@ -13,32 +13,31 @@
  *
  * Invariants:
  * - **it never throws on a provider event.** A malformed frame produces a
- *   `runtime.warning` activity and ingestion continues (§10);
+ *   `runtime.warning` activity and ingestion continues;
  * - **per-thread ordering is total.** Domain events reach `sink` in the order
  *   they were produced, one `sink` call at a time per thread;
- * - **a `tool.updated` row is persisted already slimmed** (§5.6), because a
+ * - **a `tool.updated` row is persisted already slimmed**, because a
  *   streaming update's `data` carries the whole output accumulated so far.
  */
 
 import {
   DEFAULT_INTERACTION_MODE,
-  HISTORICAL_RAW_SOURCE,
+  isHistoricalRuntimeEvent,
   isToolLifecycleItemType,
-  slimActivityPayload,
   type AgentAdapterId,
   type DomainEvent,
   type RuntimeEvent,
   type ThreadActivityItem,
-  type ThreadMessageRole,
   type ThreadSessionState
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { Clock, IdGen } from "../adapter.ts";
 import type { AppendableDomainEvent, Ingestion, LivenessRegistry } from "../services.ts";
-import { systemClock } from "../orchestration/runtime-seams.ts";
+import { systemClock, systemIdGen } from "../orchestration/runtime-seams.ts";
 import { runtimeEventToActivities } from "./activities.ts";
 import { DeltaBufferSet, type BufferFlush } from "./buffer.ts";
-import { COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, coalesceToolUpdates } from "./coalesce.ts";
+import { COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, coalesceToolUpdates, slimActivity } from "./coalesce.ts";
 import {
   ownedBaseKey,
   proposedPlanActivityId,
@@ -59,25 +58,31 @@ import {
 } from "./session-status.ts";
 import { hasRenderableText, truncateDetail } from "./text-boundary.ts";
 
-export { projectSnapshotActivities, slimActivityEvent } from "./coalesce.ts";
+export {
+  COALESCE_WINDOW_MS,
+  MAX_PENDING_UPDATES,
+  projectSnapshotActivities,
+  slimActivityEvent,
+  stableToolCallId
+} from "./coalesce.ts";
 
 /**
  * What the host knows about a thread that ingestion cannot derive from the
  * event stream alone. Read lazily on every event, so a head rewritten by the
- * §3.3 reconcile is picked up without a restart.
+ * reconcile is picked up without a restart.
  */
 interface IngestionThreadContext {
   /** The head's session state, used as the base after a host restart. */
   session?: ThreadSessionState;
   /**
    * The adapter that produced this thread's frames, stamped into
-   * {@link DomainEventMetadata.adapterKey} (§5.1). Without it a forensic read
+   * {@link DomainEventMetadata.adapterKey}. Without it a forensic read
    * of `events.ndjson` can only join against the head's *current* adapter,
-   * which a model change may have moved (R5 #17).
+   * which a model change may have moved.
    */
   adapter?: AgentAdapterId;
   /**
-   * True when the user renamed the thread. §5.1: a manual rename is **never**
+   * True when the user renamed the thread. A manual rename is **never**
    * overwritten by `thread.metadata.updated`.
    */
   titleManual?: boolean;
@@ -88,16 +93,16 @@ interface IngestionLogger {
 }
 
 export interface IngestionOptions {
-  /** Where translated domain events go — W1 appends them through the store, in order, per thread. */
+  /** Where translated domain events go — the orchestrator appends them through the store, in order, per thread. */
   sink: (threadId: string, events: AppendableDomainEvent[]) => Promise<void>;
-  /** Fed on every task transition (§3.1 background liveness). */
+  /** Fed on every task transition (background liveness). */
   liveness: LivenessRegistry;
   clock?: Clock;
   idGen?: IdGen;
-  /** The head's view of a thread (§5.1 title rule, §3.3 restart, §5.1 metadata). */
+  /** The head's view of a thread (title rule, restart, metadata). */
   threadContext?: (threadId: string) => IngestionThreadContext | null | undefined;
   /**
-   * §5.4: `turn.diff.updated` produces a **placeholder** checkpoint. The turn
+   * `turn.diff.updated` produces a **placeholder** checkpoint. The turn
    * count is the checkpoint service's to know, so it is resolved through this
    * hook; returning `null` (no git repo, a real checkpoint already exists, the
    * turn is not running) skips the placeholder entirely.
@@ -105,32 +110,30 @@ export interface IngestionOptions {
   placeholderCheckpoint?: (input: {
     threadId: string;
     turnId: string;
-    eventId: string;
-    createdAt: string;
   }) => { turnCount: number } | null | undefined;
   /**
-   * §5.1: `auth.status` and `account.rate-limits.updated` are **not thread
-   * facts** — they update the provider snapshot (§6.3) and surface in §7.7.
+   * `auth.status` and `account.rate-limits.updated` are **not thread
+   * facts** — they update the provider snapshot and surface.
    * Ingestion writes nothing for them and hands them here instead, so the
    * "which runtime event becomes what" decision still lives in exactly one
-   * place. W1 routes them to `ProviderSnapshotRegistry.applyUsageLimits`.
+   * place. They go to `ProviderSnapshotRegistry.applyUsageLimits`.
    */
   onAccountEvent?: (
     event: Extract<RuntimeEvent, { type: "auth.status" | "account.rate-limits.updated" }>
   ) => void;
   logger?: IngestionLogger;
   /**
-   * The host's registered session-tool names (design 2026-10-14 §1.5): an MCP
+   * The host's registered session-tool names: an MCP
    * call naming one is stamped `data.sessionTool`, the provenance marker
    * slimming and the UI read. Absent: no session tools, nothing stamped.
    */
   sessionToolNames?: ReadonlySet<string>;
   /**
-   * Session-tool secrets (design 2026-10-14 §5 "Secrets",
-   * `session-tools/secret-redaction.ts`): every runtime event passes
-   * `redactEvent` before anything else reads it, so no value a tool handed the
-   * thread reaches a row, a log line or the index; `forget` drops a released
-   * thread's values.
+   * Session-tool secrets (`session-tools/secret-redaction.ts`):
+   * every runtime event passes `redactEvent` before
+   * anything else reads it, so no value a tool handed
+   * the thread reaches a row, a log line or the
+   * index; `forget` drops a released thread's values.
    */
   secrets?: {
     redactEvent(event: RuntimeEvent): RuntimeEvent;
@@ -153,14 +156,26 @@ interface SegmentState {
   baseKey: string;
   nextSegmentIndex: number;
   activeMessageId: string | null;
+  /**
+   * Whether text of these segments reached the log: an assistant item's, or for
+   * reasoning, whose segments run on across items, the author's in the turn.
+   */
+  delivered: boolean;
+}
+
+interface AssistantItemPhase {
+  phase: "answer" | "commentary";
+  turnId: string | null;
+  /** The id of the item's first message, whose kind is set before it opens. */
+  messageId: string;
 }
 
 interface ThreadState {
   session: ThreadSessionState;
-  /** Stamped into every event's `metadata.adapterKey` (§5.1). */
+  /** Stamped into every event's `metadata.adapterKey`. */
   adapter?: AgentAdapterId;
   /**
-   * Turns being REPLAYED from the provider's transcript (E6), keyed by turn
+   * Turns being REPLAYED from the provider's transcript, keyed by turn
    * id: the stamp its `turn.started` carried, the first user message it
    * appended and the turn's answer. A historical turn's row is written once,
    * already settled, at its `turn.completed` — so everything the row needs is
@@ -183,18 +198,14 @@ interface ThreadState {
   /** turnId → every message id the turn has opened. */
   turnMessageIds: Map<string, Set<string>>;
   /**
-   * turnId → the assistant message ids that reached the log WITH TEXT during
-   * that live turn. Unlike `projected` it survives `finalizeMessage`: a prompt
-   * can close a message before its `item.completed` arrives (OpenCode flushes a
-   * text part's closing snapshot after the tool call that follows it), and the
-   * completion's `detail` then stood in as if nothing had streamed — the bubble
-   * printed its text twice. T3 asks its projection the same question
-   * (`ProviderRuntimeIngestion.ts`: fallback only onto a missing or empty
-   * message). Dropped with its turn in `finalizeTurn` (Q1 #9).
+   * turnId → the assistant message ids whose text reached the log in that live
+   * turn. Survives `finalizeMessage`, because a prompt can close a message
+   * before its `item.completed` arrives (OpenCode), whose `detail` must not be
+   * appended again. Dropped in `finalizeTurn`.
    */
   turnDeliveredMessageIds: Map<string, Set<string>>;
   /**
-   * messageId → the subagent that owns it (§7.6). Every
+   * messageId → the subagent that owns it. Every
    * `thread.message-sent` for that message — the streaming flushes, the
    * completion with the buffered text and the empty `streaming:false` close —
    * carries it, or the fold files the row under the parent and the drill-in
@@ -205,7 +216,7 @@ interface ThreadState {
    * Message ids whose text already reached the log, so a completion is owed.
    * Scoped to the live turn: `finalizeMessage` drops each id as it closes it,
    * and `finalizeTurn` sweeps whatever a provider left open — without that it
-   * grew by one entry per streamed message for the life of the host (Q1 #9).
+   * grew by one entry per streamed message for the life of the host.
    */
   projected: Set<string>;
   /** messageId → the turn it belongs to. */
@@ -213,19 +224,19 @@ interface ThreadState {
   /** messageId → the last reasoning part index seen (Codex splits traces). */
   reasoningPartIndex: Map<string, number>;
   /**
-   * §7.3 `messageKind`. Codex's `agentMessage` carries a `phase`
+   * `messageKind`. Codex's `agentMessage` carries a `phase`
    * (`final_answer` vs `commentary`), which the adapter surfaces as the
    * assistant item's `data.phase` (see `assistantPhase`) — but the message
    * itself is built from `content.delta`, which has no phase. So the phase is
    * remembered per provider item id and stamped onto whichever message that
-   * item opened.
+   * item opened. Dropped with its turn, or with the item of no turn.
    */
-  assistantPhaseByItemId: Map<string, "answer" | "commentary">;
+  assistantPhaseByItemId: Map<string, AssistantItemPhase>;
   /** messageId → the resolved {@link ThreadMessageItem.messageKind}. */
   messageKind: Map<string, "answer" | "commentary">;
   /**
    * planId → the accumulated proposal markdown, the turn it belongs to and the
-   * subagent that streamed it (§5.1 attribution; the completion may arrive
+   * subagent that streamed it (attribution; the completion may arrive
    * without an `agentId`).
    */
   plans: Map<
@@ -233,7 +244,7 @@ interface ThreadState {
     { text: string; createdAt: string; turnId: string | null; agentId?: string }
   >;
   /**
-   * §5.6: plan deltas buffer like assistant and reasoning text. The proposal
+   * Plan deltas buffer like assistant and reasoning text. The proposal
    * row is a single stable id carrying the WHOLE markdown so far, so this
    * buffer is used only for its 250 ms / 8 KB pacing and its timer — the
    * accumulated text comes from `plans`.
@@ -252,27 +263,12 @@ interface ThreadState {
   chain: Promise<void>;
 }
 
-function defaultIdGen(): IdGen {
-  let counter = 0;
-  const mint = (prefix: string): string => {
-    counter += 1;
-    return `${prefix}${Date.now().toString(36)}-${counter.toString(36)}-${Math.random()
-      .toString(36)
-      .slice(2, 10)}`;
-  };
-  return {
-    eventId: () => mint("evt_"),
-    messageId: (prefix: string) => mint(prefix),
-    uuid: () => mint("")
-  };
-}
-
 /**
  * A segment belongs to a turn, a role **and an owner**. A subagent's blocks
  * arrive on the parent's stream, inside the parent's turn: keyed by turn and
  * role alone, an agent's text opened, closed and finalised the PARENT's
  * segments — its prose landed in the parent's bubble and its first visible
- * word ended the parent's thinking block (owner report, 2026-09-22).
+ * word ended the parent's thinking block.
  * `undefined` is the thread's own agent, the parent.
  */
 function segmentKey(turnId: string, role: MessageStreamRole, agentId?: string): string {
@@ -297,7 +293,7 @@ function ownerOf(event: { agentId?: string }): string | undefined {
 
 export function createIngestion(options: IngestionOptions): Ingestion {
   const clock = options.clock ?? systemClock;
-  const ids = options.idGen ?? defaultIdGen();
+  const ids = options.idGen ?? systemIdGen;
   const logger = options.logger;
 
   const threads = new Map<string, ThreadState>();
@@ -312,11 +308,19 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       return existing;
     }
     const context = safeContext(threadId);
+    const buffer = (deliver: (flush: BufferFlush) => void): DeltaBufferSet =>
+      new DeltaBufferSet({
+        now: () => clock.now().getTime(),
+        onTimerFlush: (flush) => {
+          deliver(flush);
+          void commit(threadId, state);
+        }
+      });
     const state: ThreadState = {
       session: context?.session ?? { status: "idle", activeTurnId: null },
       ...(context?.adapter !== undefined ? { adapter: context.adapter } : {}),
-      messages: undefined as unknown as DeltaBufferSet,
-      toolOutput: undefined as unknown as DeltaBufferSet,
+      messages: buffer((flush) => emitMessageDelta(threadId, state, flush)),
+      toolOutput: buffer((flush) => emitToolOutput(threadId, state, flush)),
       segments: new Map(),
       turnMessageIds: new Map(),
       turnDeliveredMessageIds: new Map(),
@@ -328,7 +332,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       assistantPhaseByItemId: new Map(),
       messageKind: new Map(),
       plans: new Map(),
-      planPacer: undefined as unknown as DeltaBufferSet,
+      planPacer: buffer((flush) => emitBufferedPlan(threadId, state, flush.key, null)),
       taskTitles: new Map(),
       outputMeta: new Map(),
       outbox: [],
@@ -336,28 +340,6 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       coalesceTimer: null,
       chain: Promise.resolve()
     };
-    const now = () => clock.now().getTime();
-    state.messages = new DeltaBufferSet({
-      now,
-      onTimerFlush: (flush) => {
-        emitMessageDelta(threadId, state, flush);
-        void commit(threadId, state);
-      }
-    });
-    state.toolOutput = new DeltaBufferSet({
-      now,
-      onTimerFlush: (flush) => {
-        emitToolOutput(threadId, state, flush);
-        void commit(threadId, state);
-      }
-    });
-    state.planPacer = new DeltaBufferSet({
-      now,
-      onTimerFlush: (flush) => {
-        emitBufferedPlan(threadId, state, flush.key, null);
-        void commit(threadId, state);
-      }
-    });
     threads.set(threadId, state);
     return state;
   }
@@ -426,17 +408,6 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   }
 
   /**
-   * True for an event projected from the provider's OWN transcript
-   * (`AgentAdapter.projectHistory`, §4.2) rather than decoded from a live
-   * frame. It describes something that already happened, so it must not move
-   * the session, feed the liveness registry, mint a checkpoint or raise
-   * attention — only rebuild the timeline (E6).
-   */
-  function isHistorical(event: RuntimeEvent): boolean {
-    return event.raw?.source === HISTORICAL_RAW_SOURCE;
-  }
-
-  /**
    * The text of a replayed message item. `data.text` wins over `detail`
    * because an adapter may elide `detail` for the row label while keeping the
    * whole message in `data` — Claude does exactly that
@@ -448,7 +419,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     data?: unknown;
   }): string | undefined {
     const data = payload.data;
-    if (typeof data === "object" && data !== null && !Array.isArray(data)) {
+    if (isRecord(data)) {
       const text = (data as { text?: unknown }).text;
       if (typeof text === "string" && text.trim().length > 0) {
         return text;
@@ -464,17 +435,11 @@ export function createIngestion(options: IngestionOptions): Ingestion {
    * drift apart.
    *
    * The phase is Codex's `agentMessage` phase
-   * (`apps/daemon/test/fixtures/codex/README.md` observation 18:
-   * `"final_answer"` vs `"commentary"` — the running "I'll do X next"
-   * narration), read from `data.phase` on every path. Codex's live normaliser
-   * sends it there and mirrors it into `detail` (`adapters/codex/items.ts`);
-   * its history projection sends it only there, because a replayed row's
-   * `detail` IS the text (`adapters/codex/history.ts`). Every other producer
-   * puts text in `detail` too — OpenCode's live completion, every history row
-   * — so `detail` is the marker only when it names the phase `data.phase`
-   * carries. Guessing the phase from `detail` filed a resumed thread's
-   * commentary as its answer, and swallowed a reply whose whole text was
-   * "commentary" as a marker.
+   * (`apps/daemon/test/fixtures/codex/README.md` observation 18), read from
+   * `data.phase` on every path. Codex's live normaliser mirrors it into
+   * `detail`; its history projection does not, because a replayed row's `detail`
+   * IS the text, as every other producer's is. So `detail` is the marker only
+   * when it names the phase `data.phase` carries.
    */
   function assistantPhase(payload: { detail?: string; data?: unknown }): {
     phase: "answer" | "commentary" | null;
@@ -516,8 +481,9 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     agentId?: string
   ): void {
     const baseKey = ownedBaseKey(itemId, agentId);
-    state.assistantPhaseByItemId.set(itemId, phase);
-    state.messageKind.set(segmentMessageId(baseKey, 0, "assistant"), phase);
+    const messageId = segmentMessageId(baseKey, 0, "assistant");
+    state.assistantPhaseByItemId.set(itemId, { phase, turnId, messageId });
+    state.messageKind.set(messageId, phase);
     if (turnId === null) {
       return;
     }
@@ -527,8 +493,17 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     }
   }
 
+  /** Forget the phase of an assistant item no more text can arrive for. */
+  function forgetAssistantPhase(state: ThreadState, itemId: string): void {
+    const noted = state.assistantPhaseByItemId.get(itemId);
+    if (noted !== undefined) {
+      state.assistantPhaseByItemId.delete(itemId);
+      state.messageKind.delete(noted.messageId);
+    }
+  }
+
   /**
-   * The §7.3 badge fields, resolved once so every `thread.message-sent` — the
+   * The badge fields, resolved once so every `thread.message-sent` — the
    * first delta, a later spill and the completion alike — carries them.
    * `reasoningKind` is read straight off the message id (the stream key is
    * baked into the base key); `messageKind` comes from the provider's message
@@ -537,14 +512,11 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   function messageKindFields(
     state: ThreadState,
     messageId: string,
-    role: ThreadMessageRole
+    role: MessageStreamRole
   ): { reasoningKind?: "text" | "summary"; messageKind?: "answer" | "commentary" } {
     if (role === "reasoning") {
       const reasoningKind = reasoningKindOfMessageId(messageId);
       return reasoningKind !== undefined ? { reasoningKind } : {};
-    }
-    if (role !== "assistant") {
-      return {};
     }
     return { messageKind: state.messageKind.get(messageId) ?? "answer" };
   }
@@ -600,7 +572,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   }
 
   /**
-   * Ship the outbox, running the §5.6 coalescer over it: `tool.updated` rows
+   * Ship the outbox, running the coalescer over it: `tool.updated` rows
    * queue for 50 ms (512 max) so a burst of `item.updated` frames for one call
    * becomes one row; any other event closes the window immediately, which is
    * what preserves ordering.
@@ -609,8 +581,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     if (state.outbox.length === 0 && !final) {
       return state.chain;
     }
-    // Streamed text is masked here, joined, not chunk by chunk at `ingest`
-    // (design 2026-10-14 §5 "Secrets"): a value split across deltas or flushes.
+    // Streamed text is masked here, joined, not chunk by chunk at `ingest`:
+    // a value split across deltas or flushes.
     const outbox = options.secrets?.maskOutgoing
       ? options.secrets.maskOutgoing(threadId, state.outbox, () => ids.eventId(), final)
       : state.outbox;
@@ -655,8 +627,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         await options.sink(threadId, events);
       } catch (error) {
         // The sink is the store. A failed append must not take the host down;
-        // the thread's own error surfacing is W1's (§5.1 "a thread directory
-        // that fails to parse marks that thread error").
+        // the thread's own error surfacing
+        // is the orchestrator's.
         logger?.warn("agent-chat/ingestion: sink failed", error);
       }
     });
@@ -693,10 +665,10 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   /**
    * Close an open coalescing window and ship its survivors immediately, ahead
    * of anything the flush itself is about to emit. Every explicit flush seam
-   * (`flushTurn`, `finalizeReasoning`, `flushThread`, `drain`) goes through
-   * this — otherwise a `tool.updated` that arrived less than 50 ms before a
-   * drain would sit in memory forever. It cannot go back through `commit`,
-   * which would simply re-open the window on the same rows.
+   * (`flushThread`, `drain`) goes through this — otherwise a `tool.updated`
+   * that arrived less than 50 ms before a drain would sit in memory forever. It
+   * cannot go back through `commit`, which would simply re-open the window on
+   * the same rows.
    */
   function closeCoalesceWindow(threadId: string, state: ThreadState): void {
     cancelCoalesceWindow(state);
@@ -729,11 +701,22 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   }
 
   /**
-   * An assistant message of a live turn reached the log with text. Kept past
-   * `finalizeMessage` on purpose — see `turnDeliveredMessageIds`.
+   * A message of a live turn reached the log with text. Kept past
+   * `finalizeMessage` on purpose — see `SegmentState.delivered` and
+   * `turnDeliveredMessageIds`.
    */
   function noteDelivered(state: ThreadState, turnId: string | null, messageId: string): void {
-    if (turnId === null || messageStreamRoleOf(messageId) !== "assistant") {
+    if (turnId === null) {
+      return;
+    }
+    const role = messageStreamRoleOf(messageId);
+    const segment = state.segments.get(
+      segmentKey(turnId, role, state.messageAgent.get(messageId))
+    );
+    if (segment !== undefined) {
+      segment.delivered = true;
+    }
+    if (role !== "assistant") {
       return;
     }
     const delivered = state.turnDeliveredMessageIds.get(turnId) ?? new Set<string>();
@@ -773,7 +756,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       next = {
         baseKey,
         nextSegmentIndex: 1,
-        activeMessageId: segmentMessageId(baseKey, 0, role)
+        activeMessageId: segmentMessageId(baseKey, 0, role),
+        delivered: false
       };
     } else {
       // Reasoning never resets the index on a new base key: one item can
@@ -784,7 +768,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       next = {
         baseKey,
         nextSegmentIndex: reuseIndex ? existing.nextSegmentIndex + 1 : 1,
-        activeMessageId: segmentMessageId(baseKey, segmentIndex, role)
+        activeMessageId: segmentMessageId(baseKey, segmentIndex, role),
+        delivered: reuseIndex && existing.delivered
       };
     }
     state.segments.set(key, next);
@@ -802,8 +787,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
 
   /**
    * Close the open segment: deliver whatever is buffered, then write the
-   * completion. A completion with empty text keeps the accumulated body
-   * (§5.1), which is exactly what a finalise after a flush needs.
+   * completion. A completion with empty text keeps the accumulated body,
+   * which is exactly what a finalise after a flush needs.
    */
   function finalizeSegment(
     threadId: string,
@@ -840,13 +825,12 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     input: { cause: RuntimeEvent | null; occurredAt: string; fallbackText?: string }
   ): void {
     const buffered = state.messages.take(messageId);
-    const openedAt = state.messages.openedAt(messageId, input.occurredAt);
     const role = messageStreamRoleOf(messageId);
     const agentId = state.messageAgent.get(messageId);
     const owner = agentId !== undefined ? { agentId } : {};
     const text =
-      buffered.length > 0
-        ? buffered
+      buffered !== null && hasRenderableText(buffered.text)
+        ? buffered.text
         : hasRenderableText(input.fallbackText)
           ? input.fallbackText!
           : "";
@@ -858,7 +842,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         state,
         threadId,
         input.cause,
-        role === "reasoning" ? openedAt : input.occurredAt,
+        role === "reasoning" ? (buffered?.openedAt ?? input.occurredAt) : input.occurredAt,
         "thread.message-sent",
         { messageId, role, text, streaming: true, turnId, ...owner, ...kindFields }
       );
@@ -884,15 +868,26 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       return;
     }
     for (const messageId of [...messageIds]) {
-      const text = state.messages.take(messageId);
-      if (!hasRenderableText(text)) {
-        continue;
-      }
-      emitMessageDelta(threadId, state, {
-        key: messageId,
-        text,
-        openedAt: state.messages.openedAt(messageId, clock.nowIso())
-      });
+      flushMessage(threadId, state, messageId);
+    }
+  }
+
+  /**
+   * Deliver what one message has buffered, leaving it open. Blank text stays
+   * buffered: it separates what was delivered from what is still to come.
+   */
+  function flushMessage(threadId: string, state: ThreadState, messageId: string): void {
+    const flush = state.messages.takeText(messageId);
+    if (flush !== null) {
+      emitMessageDelta(threadId, state, flush);
+    }
+  }
+
+  /** Deliver what one item's output has buffered. */
+  function flushToolOutput(threadId: string, state: ThreadState, key: string): void {
+    const flush = state.toolOutput.take(key);
+    if (flush !== null) {
+      emitToolOutput(threadId, state, flush);
     }
   }
 
@@ -919,23 +914,16 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     for (const key of segmentKeys) {
       state.segments.delete(key);
     }
-    finalizePlansForTurn(threadId, state, turnId, input);
-    // Nothing keyed on this turn can still be written to, so the dedupe and
-    // phase bookkeeping for it goes with it (Q1 #9).
-    for (const [messageId, messageTurnId] of [...state.messageTurn]) {
-      if (messageTurnId === turnId) {
-        forgetMessage(state, turnId, messageId);
-      }
-    }
+    finalizePlan(threadId, state, `plan:${threadId}:turn:${turnId}`, turnId, input.cause);
     state.turnDeliveredMessageIds.delete(turnId);
   }
 
   // -------------------------------------------------------------------------
-  // The proposal buffer (§5.1 `plan_text` / `turn.proposed.*`)
+  // The proposal buffer (`plan_text` / `turn.proposed.*`)
   // -------------------------------------------------------------------------
 
   /**
-   * Accumulate a proposal delta and report whether §5.6's pacing says it is
+   * Accumulate a proposal delta and report whether the pacing says it is
    * time to publish. The row is replace-by-id, so what gets published is the
    * whole accumulation — the pacer only decides *when*.
    */
@@ -956,7 +944,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         ? { agentId: existing?.agentId ?? agentId }
         : {}
     });
-    return state.planPacer.append(planId, delta, createdAt).length > 0;
+    return state.planPacer.append(planId, delta, createdAt) !== null;
   }
 
   /** Publish the accumulated proposal for `planId`, if there is any. */
@@ -982,9 +970,9 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     activityKind: "turn.proposed.delta" | "turn.proposed.completed",
     cause: RuntimeEvent | null
   ): void {
-    // §5.1: a catch-all row carries that event's payload and its
+    // A catch-all row carries that event's payload and its
     // `turnId`/`agentId`. A proposal streamed inside a subagent keeps its
-    // attribution, so it can be tied to a §7.6 roster row (R5 #8). The buffer
+    // attribution, so it can be tied to a roster row. The buffer
     // remembers the agent, because the completion may arrive without one.
     const agentId = cause?.agentId ?? entry.agentId;
     // One stable id per proposal, so a streaming card is replaced rather than
@@ -1026,27 +1014,13 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         text,
         createdAt: entry?.createdAt ?? clock.nowIso(),
         // The completion often arrives without an agentId; the buffer is what
-        // remembers which subagent streamed the proposal (R5 #8).
+        // remembers which subagent streamed the proposal.
         ...(entry?.agentId !== undefined ? { agentId: entry.agentId } : {})
       },
       turnId ?? entry?.turnId ?? null,
       "turn.proposed.completed",
       cause
     );
-  }
-
-  function finalizePlansForTurn(
-    threadId: string,
-    state: ThreadState,
-    turnId: string,
-    input: { cause: RuntimeEvent | null }
-  ): void {
-    const prefix = `plan:${threadId}:turn:${turnId}`;
-    for (const planId of [...state.plans.keys()]) {
-      if (planId === prefix) {
-        finalizePlan(threadId, state, planId, turnId, input.cause);
-      }
-    }
   }
 
   // -------------------------------------------------------------------------
@@ -1056,56 +1030,42 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   async function ingest(incoming: RuntimeEvent): Promise<void> {
     // First, before a warning could quote it: a secret never goes further.
     const event = options.secrets ? options.secrets.redactEvent(incoming) : incoming;
-    let state: ThreadState | null = null;
+    if (
+      event === null ||
+      typeof event !== "object" ||
+      typeof event.type !== "string" ||
+      typeof event.threadId !== "string" ||
+      event.threadId.length === 0
+    ) {
+      logger?.warn("agent-chat/ingestion: unusable runtime event", event);
+      return;
+    }
+    const state = stateFor(event.threadId);
     try {
-      if (
-        event === null ||
-        typeof event !== "object" ||
-        typeof event.type !== "string" ||
-        typeof event.threadId !== "string" ||
-        event.threadId.length === 0
-      ) {
-        logger?.warn("agent-chat/ingestion: unusable runtime event", event);
-        return;
-      }
-      state = stateFor(event.threadId);
       translate(event.threadId, state, event);
     } catch (error) {
-      // §10: a malformed provider event is surfaced, never dropped by a
+      // A malformed provider event is surfaced, never dropped by a
       // catch-all, and it never ends the turn.
       const message =
         error instanceof Error ? error.message : `ingestion failed: ${String(error)}`;
       logger?.warn("agent-chat/ingestion: translate failed", error);
-      const threadId =
-        typeof (event as RuntimeEvent | undefined)?.threadId === "string"
-          ? (event as RuntimeEvent).threadId
-          : null;
-      if (threadId !== null) {
-        const warned = state ?? stateFor(threadId);
-        const occurredAt =
-          typeof (event as RuntimeEvent).createdAt === "string"
-            ? (event as RuntimeEvent).createdAt
-            : clock.nowIso();
-        emitActivity(warned, threadId, null, {
-          kind: "activity",
-          id: ids.eventId(),
-          tone: "info",
-          activityKind: "runtime.warning",
-          summary: truncateDetail(`Ingestion could not decode a provider event: ${message}`, 120),
-          payload: {
-            message: truncateDetail(message),
-            detail: { eventType: (event as RuntimeEvent).type ?? null }
-          },
-          turnId: null,
-          createdAt: occurredAt,
-          updatedAt: occurredAt
-        });
-        state = warned;
-      }
+      const occurredAt = typeof event.createdAt === "string" ? event.createdAt : clock.nowIso();
+      emitActivity(state, event.threadId, null, {
+        kind: "activity",
+        id: ids.eventId(),
+        tone: "info",
+        activityKind: "runtime.warning",
+        summary: truncateDetail(`Ingestion could not decode a provider event: ${message}`, 120),
+        payload: {
+          message: truncateDetail(message),
+          detail: { eventType: event.type }
+        },
+        turnId: null,
+        createdAt: occurredAt,
+        updatedAt: occurredAt
+      });
     }
-    if (state !== null) {
-      await commit(event.threadId, state);
-    }
+    await commit(event.threadId, state);
   }
 
   function translate(threadId: string, state: ThreadState, event: RuntimeEvent): void {
@@ -1114,8 +1074,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     const isTerminalTurn = event.type === "turn.completed" || event.type === "turn.aborted";
 
     // History is replayed through the same translator, but it is NOT live: it
-    // rebuilds the timeline and touches nothing else (E6).
-    if (isHistorical(event)) {
+    // rebuilds the timeline and touches nothing else.
+    if (isHistoricalRuntimeEvent(event)) {
       translateHistorical(threadId, state, event, now, eventTurnId);
       return;
     }
@@ -1125,7 +1085,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       handleContentDelta(threadId, state, event, now, eventTurnId);
     }
 
-    // --- mandatory flush points (§5.6) ------------------------------------
+    // --- mandatory flush points ------------------------------------
     // A `request.opened` and a BLOCKING `user-input.requested` flush and
     // finalise the buffered assistant and reasoning text for that turn BEFORE
     // the request activity is appended, or the approval banner appears above
@@ -1207,7 +1167,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       }
     }
 
-    // --- the provider's assistant-message phase (§7.3 `messageKind`) -------
+    // --- the provider's assistant-message phase (`messageKind`) -------
     if (
       (event.type === "item.started" ||
         event.type === "item.updated" ||
@@ -1223,26 +1183,19 @@ export function createIngestion(options: IngestionOptions): Ingestion {
 
     // --- an item's completion ends its tool-output buffer -----------------
     if (event.type === "item.completed" && event.itemId !== undefined) {
-      // Q1-9: `outputMeta` is keyed by item, so a completed item's entry is
+      // `outputMeta` is keyed by item, so a completed item's entry is
       // dead — one small record per tool call otherwise survives until the
       // thread is forgotten. Drained first: `emitToolOutput` reads the meta,
       // so dropping it before the final spill would silently discard the last
       // chunk of a command's output.
       const key = toolOutputBufferKey(threadId, event.itemId);
-      const trailing = state.toolOutput.take(key);
-      if (trailing.length > 0) {
-        emitToolOutput(threadId, state, {
-          key,
-          text: trailing,
-          openedAt: state.toolOutput.openedAt(key, now)
-        });
-      }
+      flushToolOutput(threadId, state, key);
       state.outputMeta.delete(key);
     }
 
     // A LIVE `user_message` item is the provider echoing back the prompt the
     // `/turn` command already appended (Codex does this, `items.ts` marks it
-    // `timelineBypass`), so it is never a row — only the replayed one is (E6).
+    // `timelineBypass`), so it is never a row — only the replayed one is.
 
     // --- item completions that close a message ----------------------------
     if (event.type === "item.completed" && eventTurnId !== null) {
@@ -1283,6 +1236,11 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     // completion never arrives after the turn has been folded shut.
     if (isTerminalTurn && eventTurnId !== null) {
       finalizeTurn(threadId, state, eventTurnId, { cause: event, occurredAt: now });
+      for (const [itemId, noted] of [...state.assistantPhaseByItemId]) {
+        if (noted.turnId === eventTurnId) {
+          forgetAssistantPhase(state, itemId);
+        }
+      }
     }
     if (event.type === "session.exited") {
       flushThreadState(threadId, state, { cause: event, occurredAt: now });
@@ -1291,15 +1249,15 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     // --- session lifecycle ------------------------------------------------
     if (isSessionLifecycleEvent(event)) {
       // Ingestion's own memory is authoritative once it has seen the thread:
-      // the head is written by W1 *from* these events, so re-reading it per
-      // event would race a not-yet-applied `turn.started` and map the next
-      // `session.started` to `ready` instead of `running`. The head is the
-      // SEED only — `stateFor` takes it when the thread is first touched,
-      // which is exactly the §3.3 post-restart case.
+      // the head is written by the orchestrator *from* these events, so
+      // re-reading it per event would race a not-yet-applied `turn.started`
+      // and map the next `session.started` to `ready` instead of `running`.
+      // The head is the SEED only — `stateFor` takes it when the thread is
+      // first touched, which is exactly the post-restart case.
       const previous = state.session;
       const next = nextSessionState({ event, previous });
-      // The provider's per-turn numbers ride the event that settles the turn
-      // (E10): `turn.completed` is the only frame that carries them, and the
+      // The provider's per-turn numbers ride the event that settles the turn:
+      // `turn.completed` is the only frame that carries them, and the
       // fold settles from session status, so anywhere else they would arrive
       // after the turn had already closed.
       const turnResult =
@@ -1338,12 +1296,12 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       }
     }
 
-    // --- placeholder checkpoint (§5.4) ------------------------------------
+    // --- placeholder checkpoint ------------------------------------
     if (event.type === "turn.diff.updated" && eventTurnId !== null) {
       handleProviderDiff(threadId, state, event, now, eventTurnId);
     }
 
-    // --- background liveness (§3.1) ---------------------------------------
+    // --- background liveness ---------------------------------------
     if (
       event.type === "task.started" ||
       event.type === "task.progress" ||
@@ -1384,10 +1342,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     const taskTitle =
       event.type === "task.completed" ? state.taskTitles.get(event.payload.taskId) : undefined;
     if (event.type === "task.completed") {
-      // Q1-9: the remembered description exists to title exactly this event,
-      // so its life ends here. Without the delete a long session accumulates
-      // one entry per subagent task for as long as the thread is open — the
-      // map was only ever cleared when the whole thread was forgotten.
+      // The description exists to title exactly this event, so its life ends here.
       state.taskTitles.delete(event.payload.taskId);
     }
     const activities = runtimeEventToActivities(event, {
@@ -1398,7 +1353,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       emitActivity(state, threadId, event, maybeSlim(activity));
     }
 
-    // Segment state and buffered text die with the session (§5.1).
+    // Segment state and buffered text die with the session.
     if (event.type === "session.exited") {
       clearThreadState(state);
     }
@@ -1406,7 +1361,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
 
   /**
    * Rebuild the timeline of a thread whose provider replays nothing onto its
-   * message stream (§4.5): every event here describes something that already
+   * message stream: every event here describes something that already
    * happened.
    *
    * What it deliberately does NOT do, because a replayed row must never look
@@ -1558,21 +1513,11 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   }
 
   /**
-   * §5.6: a `tool.updated` row is persisted **already slimmed**. Every other
+   * A `tool.updated` row is persisted **already slimmed**. Every other
    * row keeps its full payload on disk and is slimmed on the way to the wire.
    */
   function maybeSlim(activity: ThreadActivityItem): ThreadActivityItem {
-    if (activity.activityKind !== "tool.updated") {
-      return activity;
-    }
-    try {
-      const slimmed = slimActivityPayload(activity.payload);
-      return slimmed === activity.payload ? activity : { ...activity, payload: slimmed };
-    } catch (error) {
-      // W2 owns `slimActivityPayload`. A failure there must not cost the row.
-      logger?.warn("agent-chat/ingestion: slimActivityPayload failed", error);
-      return activity;
-    }
+    return activity.activityKind === "tool.updated" ? slimActivity(activity) : activity;
   }
 
   function handleContentDelta(
@@ -1592,12 +1537,12 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     if (streamKind === "reasoning_text" || streamKind === "reasoning_summary_text") {
       const baseKey = reasoningSegmentBaseKeyFromEvent(event, streamKind);
       // Every SEGMENTED close path for a thinking block is keyed by turn. T3
-      // drops a turnless reasoning delta for that reason, but §5.1 states the
-      // rule unconditionally and grok really does emit one before
+      // drops a turnless reasoning delta for that reason, but the rule here
+      // is unconditional and grok really does emit one before
       // `turn.started` — so it is buffered under its own event-derived id
       // instead, exactly as turnless assistant text already was. It closes
       // from `flushThreadState`, which walks `messageTurn` rather than the
-      // segment map (R5 #7).
+      // segment map.
       let messageId: string;
       if (eventTurnId === null) {
         messageId = segmentMessageId(baseKey, 0, "reasoning");
@@ -1634,12 +1579,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         state.reasoningPartIndex.set(messageId, partIndex);
       }
       const spill = state.messages.append(messageId, text, now);
-      if (spill.length > 0) {
-        emitMessageDelta(threadId, state, {
-          key: messageId,
-          text: spill,
-          openedAt: state.messages.openedAt(messageId, now)
-        });
+      if (spill !== null) {
+        emitMessageDelta(threadId, state, spill);
       }
       return;
     }
@@ -1672,18 +1613,14 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       rememberMessage(state, eventTurnId, messageId, owner);
       // The phase may have arrived on the item BEFORE the first delta.
       if (event.itemId !== undefined && !state.messageKind.has(messageId)) {
-        const phase = state.assistantPhaseByItemId.get(event.itemId);
-        if (phase !== undefined) {
-          state.messageKind.set(messageId, phase);
+        const noted = state.assistantPhaseByItemId.get(event.itemId);
+        if (noted !== undefined) {
+          state.messageKind.set(messageId, noted.phase);
         }
       }
       const spill = state.messages.append(messageId, delta, now);
-      if (spill.length > 0) {
-        emitMessageDelta(threadId, state, {
-          key: messageId,
-          text: spill,
-          openedAt: state.messages.openedAt(messageId, now)
-        });
+      if (spill !== null) {
+        emitMessageDelta(threadId, state, spill);
       }
       return;
     }
@@ -1697,14 +1634,14 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     }
 
     if (streamKind === "command_output" || streamKind === "file_change_output") {
-      // §5.6: command and file-change output deltas use the same buffer,
+      // Command and file-change output deltas use the same buffer,
       // keyed by item id.
       if (event.itemId === undefined) {
         return;
       }
-      // §5.6: keyed by ITEM ID, so one item that emits both a command-output
+      // Keyed by ITEM ID, so one item that emits both a command-output
       // and a file-change-output stream shares one 250 ms / 8 KB buffer and
-      // one row rather than two interleaved ones (R5 #9).
+      // one row rather than two interleaved ones.
       const key = toolOutputBufferKey(threadId, event.itemId);
       state.outputMeta.set(key, {
         toolUseId: event.itemId,
@@ -1713,12 +1650,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         ...(event.agentId !== undefined ? { agentId: event.agentId } : {})
       });
       const spill = state.toolOutput.append(key, delta, now);
-      if (spill.length > 0) {
-        emitToolOutput(threadId, state, {
-          key,
-          text: spill,
-          openedAt: state.toolOutput.openedAt(key, now)
-        });
+      if (spill !== null) {
+        emitToolOutput(threadId, state, spill);
       }
       return;
     }
@@ -1737,11 +1670,13 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     const ownerFields = owner !== undefined ? { agentId: owner } : {};
     const active = activeSegmentId(state, turnId, "reasoning", owner);
     const detail = event.payload.detail;
+    // The item detail is a whole-block snapshot, so it may only stand in for
+    // text that never arrived. Appending it to a trace this author already
+    // streamed in the turn would print the reasoning twice.
+    const streamed =
+      state.segments.get(segmentKey(turnId, "reasoning", owner))?.delivered === true ||
+      (active !== null && state.messages.hasText(active));
     if (active !== null) {
-      // The item detail is a whole-block snapshot, so it may only stand in for
-      // deltas that never arrived. Appending it to a streamed block would
-      // print the reasoning twice.
-      const streamed = state.projected.has(active) || state.messages.has(active);
       finalizeSegment(
         threadId,
         state,
@@ -1756,11 +1691,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       );
       return;
     }
-    // Segment state outlives a closed block, so its presence means this turn
-    // already streamed a trace — this author's — and the snapshot would
-    // duplicate it.
-    const alreadyStreamed = state.segments.has(segmentKey(turnId, "reasoning", owner));
-    if (alreadyStreamed || !hasRenderableText(detail)) {
+    if (streamed || !hasRenderableText(detail)) {
       return;
     }
     // A provider can report a whole block at once without streaming it. The id
@@ -1807,8 +1738,10 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       { cause: event, occurredAt: now },
       owner
     );
-    const active = activeSegmentId(state, turnId, "assistant", owner);
-    const messageId = active ?? segmentMessageId(segmentBaseKeyFromEvent(event), 0, "assistant");
+    const segment = state.segments.get(segmentKey(turnId, "assistant", owner));
+    const active = segment?.activeMessageId ?? null;
+    const baseKey = segmentBaseKeyFromEvent(event);
+    const messageId = active ?? segmentMessageId(baseKey, 0, "assistant");
     // A `detail` that IS Codex's phase marker is metadata, not the message
     // body, so it alone is dropped: `data.text` is always text, and it wins
     // where an adapter elides `detail` for the label.
@@ -1818,10 +1751,12 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     // `projected` forgets a message the moment a prompt finalises it, so the
     // turn's own delivered record is asked too: a completion arriving after a
     // prompt closed its message must write nothing — the prompt already sent
-    // the close — rather than append its text a second time.
+    // the close — rather than append its text a second time. A prompt splits an
+    // item into several messages, so what its earlier ones delivered counts too.
     const streamed =
       state.projected.has(messageId) ||
-      state.messages.has(messageId) ||
+      state.messages.hasText(messageId) ||
+      (segment?.delivered === true && (active !== null || segment.baseKey === baseKey)) ||
       (state.turnDeliveredMessageIds.get(turnId)?.has(messageId) ?? false);
     if (active === null && !streamed && !hasRenderableText(text)) {
       // Nothing to complete: no stream ever opened and the completion is empty.
@@ -1832,7 +1767,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       cause: event,
       occurredAt: now,
       // The completion's text is a whole-message snapshot: it may only stand
-      // in for deltas that never arrived, or the text prints twice.
+      // in for text that never arrived, or it prints twice.
       ...(!streamed && hasRenderableText(text) ? { fallbackText: text } : {})
     };
     if (active !== null) {
@@ -1877,18 +1812,28 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       : historicalItemText(
           assistantPhase(event.payload).detailIsMarker ? { data: event.payload.data } : event.payload
         );
+    // Reasoning has two possible messages and one text, so what either streamed
+    // counts for both, and the text stands in once.
+    let fallbackText =
+      hasRenderableText(text) &&
+      !messageIds.some((id) => state.projected.has(id) || state.messages.hasText(id))
+        ? text
+        : undefined;
     for (const messageId of messageIds) {
       // Turnless only: the same id inside a turn is that turn's segment, and
       // the turn's own close paths own it.
       if (!state.messageTurn.has(messageId) || state.messageTurn.get(messageId) !== null) {
         continue;
       }
-      const streamed = state.projected.has(messageId) || state.messages.has(messageId);
       finalizeMessage(threadId, state, messageId, null, {
         cause: event,
         occurredAt: now,
-        ...(!streamed && hasRenderableText(text) ? { fallbackText: text } : {})
+        ...(fallbackText !== undefined ? { fallbackText } : {})
       });
+      fallbackText = undefined;
+    }
+    if (!reasoning && event.itemId !== undefined) {
+      forgetAssistantPhase(state, event.itemId);
     }
   }
 
@@ -1906,9 +1851,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     try {
       resolved = options.placeholderCheckpoint({
         threadId,
-        turnId,
-        eventId: event.eventId,
-        createdAt: now
+        turnId
       });
     } catch (error) {
       logger?.warn("agent-chat/ingestion: placeholderCheckpoint failed", error);
@@ -1923,13 +1866,9 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       ref: `provider-diff:${event.eventId}`,
       status: "missing",
       files: [],
-      // The turn's REAL anchor, or null — never a synthesised one. The
-      // `itemId` on a `turn.diff.updated` frame names the diff item, not an
-      // assistant message, so `assistant:<diffItemId>` used to name a message
-      // that never exists; the fold's `payload.assistantMessageId ??
-      // turn.assistantMessageId` then made that phantom permanent, because
-      // `stampAssistantMessage` only ever fills a null. Emitting null lets the
-      // fold keep what it stamped from the real assistant message (R5 #3).
+      // The turn's real anchor or null, never one built from `itemId`: that
+      // names the diff item, and the fold would keep the phantom for good. Null
+      // lets the fold keep the anchor it stamped.
       assistantMessageId: activeSegmentId(state, turnId, "assistant"),
       completedAt: now
     });
@@ -1947,14 +1886,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       finalizeMessage(threadId, state, messageId, state.messageTurn.get(messageId) ?? null, input);
     }
     for (const key of state.toolOutput.keys()) {
-      const text = state.toolOutput.take(key);
-      if (text.length > 0) {
-        emitToolOutput(threadId, state, {
-          key,
-          text,
-          openedAt: state.toolOutput.openedAt(key, input.occurredAt)
-        });
-      }
+      flushToolOutput(threadId, state, key);
     }
     for (const planId of [...state.plans.keys()]) {
       finalizePlan(threadId, state, planId, null, input.cause);
@@ -1978,35 +1910,6 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     state.planPacer.clear();
     state.taskTitles.clear();
     state.outputMeta.clear();
-  }
-
-  async function flushTurn(threadId: string, turnId: string | undefined): Promise<void> {
-    const state = threads.get(threadId);
-    if (state === undefined) {
-      return;
-    }
-    const occurredAt = clock.nowIso();
-    if (turnId === undefined) {
-      flushThreadState(threadId, state, { cause: null, occurredAt });
-    } else {
-      finalizeTurn(threadId, state, turnId, { cause: null, occurredAt });
-    }
-    closeCoalesceWindow(threadId, state);
-    await commit(threadId, state);
-  }
-
-  async function finalizeReasoning(threadId: string, turnId: string | undefined): Promise<void> {
-    const state = threads.get(threadId);
-    if (state === undefined) {
-      return;
-    }
-    const occurredAt = clock.nowIso();
-    const turnIds = turnId === undefined ? [...state.turnMessageIds.keys()] : [turnId];
-    for (const id of turnIds) {
-      finalizeSegment(threadId, state, id, "reasoning", { cause: null, occurredAt });
-    }
-    closeCoalesceWindow(threadId, state);
-    await commit(threadId, state);
   }
 
   async function flushThread(threadId: string): Promise<void> {
@@ -2047,24 +1950,10 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     // synchronisation point, not a turn end.
     for (const [threadId, state] of [...threads]) {
       for (const messageId of [...state.messageTurn.keys()]) {
-        const text = state.messages.take(messageId);
-        if (hasRenderableText(text)) {
-          emitMessageDelta(threadId, state, {
-            key: messageId,
-            text,
-            openedAt: state.messages.openedAt(messageId, clock.nowIso())
-          });
-        }
+        flushMessage(threadId, state, messageId);
       }
       for (const key of state.toolOutput.keys()) {
-        const text = state.toolOutput.take(key);
-        if (text.length > 0) {
-          emitToolOutput(threadId, state, {
-            key,
-            text,
-            openedAt: state.toolOutput.openedAt(key, clock.nowIso())
-          });
-        }
+        flushToolOutput(threadId, state, key);
       }
       for (const planId of state.planPacer.keys()) {
         state.planPacer.take(planId);
@@ -2078,5 +1967,5 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     await Promise.all([...threads.values()].map((state) => state.chain));
   }
 
-  return { ingest, flushTurn, finalizeReasoning, flushThread, forget, drain };
+  return { ingest, flushThread, forget, drain };
 }

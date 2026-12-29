@@ -1,5 +1,5 @@
 /**
- * Agent-created saved prompts in the right rail (unified MCP D-16, §14.2.10): a visible "by
+ * Agent-created saved prompts in the right rail (unified MCP): a visible "by
  * <agent>" badge, and no one-click pin — rendered, not mounted.
  */
 

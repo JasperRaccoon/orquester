@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/protocol.ts
 //!
-//! Codex adapter: the `codex app-server` NDJSON peer (spec §4.5 Codex "Transport", §3.1).
+//! Codex adapter: the `codex app-server` NDJSON peer.
 //!
 //! Ported from T3 Code (MIT): `packages/effect-codex-app-server/src/protocol.ts` and `client.ts`.
 //!
@@ -35,7 +35,7 @@ const MAX_IN_FLIGHT_SERVER_REQUESTS: usize = 32;
 const TOO_MANY_REQUESTS_CODE: i64 = -32001;
 const TOO_MANY_REQUESTS_MESSAGE: &str = "Too many Codex requests are already active.";
 
-/// Every unhandled server→client request is refused with this (§4.5).
+/// Every unhandled server→client request is refused with this.
 const METHOD_NOT_FOUND_CODE: i64 = -32601;
 const METHOD_NOT_FOUND_MESSAGE: &str = "methodNotFound";
 
@@ -57,7 +57,7 @@ pub struct CodexRpcError {
     pub method: String,
     pub data: Option<Value>,
     /// The peer's own words, without our `<method> failed:` prefix: what a refusal the user caused is shown as ("…: no goal
-    /// exists", goals §6.2.3).
+    /// exists").
     pub provider_message: String,
 }
 
@@ -216,10 +216,10 @@ pub trait CodexPeerHandlers {
     /// no such key. Never awaited: a slow consumer must not stall the loop. An `Err` goes to [`Self::on_unknown_frame`].
     fn on_notification(&self, method: &str, params: Option<&Value>) -> Result<()>;
     /// A frame that is neither a known request, a response to one of ours, nor a known notification. Surfaced, **never** dropped
-    /// by a catch-all (§10).
+    /// by a catch-all.
     fn on_unknown_frame(&self, frame: &Value, reason: &str);
     /// A line that did not parse as JSON.
-    fn on_malformed_line(&self, line: &str, error: &Error);
+    fn on_malformed_line(&self, line: &str);
 }
 
 /// Which way a frame went, for [`CodexPeerOptions::on_frame`].
@@ -258,7 +258,7 @@ struct PendingRequest {
 /// `stdout`.
 ///
 /// Nothing here has a timeout: `with_deadline` at the call site is what bounds a wait, so a slow provider is the caller's problem
-/// and never a silent hang in the transport (§3.1).
+/// and never a silent hang in the transport.
 pub struct CodexPeer {
     stdin: Writable,
     handlers: Rc<dyn CodexPeerHandlers>,
@@ -311,7 +311,7 @@ impl CodexPeer {
     /// Resolve once every parked server request has been **answered on the wire**; at once when there is none, or when closed.
     ///
     /// Settling a request resolves its handler's future, but the reply is only written on the microtask that follows, so a caller
-    /// that settles and then immediately sends `turn/interrupt` would put the interrupt on the wire FIRST. §4.1's "settle before
+    /// that settles and then immediately sends `turn/interrupt` would put the interrupt on the wire FIRST.  "settle before
     /// interrupt" is an ordering guarantee about the bytes, so the interrupt path awaits this.
     pub fn when_server_requests_settled(&self) -> Promise<()> {
         if self.in_flight_server_requests.borrow().is_empty() || self.is_closed() {
@@ -380,7 +380,7 @@ impl CodexPeer {
     }
 
     /// Fail every pending request **once** and refuse everything after. Called when the child exits or the session is torn down,
-    /// so a running state never outlives its process (§3.1). Idempotent: the first reason stays.
+    /// so a running state never outlives its process. Idempotent: the first reason stays.
     pub fn close(&self, reason: &str) {
         if self.is_closed() {
             return;
@@ -410,7 +410,7 @@ impl CodexPeer {
         let frame = match parse_ndjson_line(line) {
             Ok(Some(frame)) => frame,
             Ok(None) => return,
-            Err(error) => return self.handlers.on_malformed_line(line, &error),
+            Err(_) => return self.handlers.on_malformed_line(line),
         };
         self.log_frame(CodexFrameDirection::Recv, &frame);
         let Some(record) = frame.as_object() else {
@@ -487,7 +487,7 @@ impl CodexPeer {
                 Err(error) if error.is::<CodexRequestWithdrawn>() => {}
                 Err(error) => match error.downcast_ref::<CodexRequestRefusal>() {
                     Some(refusal) => peer.respond_error(&id, refusal.code, &refusal.message),
-                    None => peer.respond_error(&id, -32603, &describe_error(&error)),
+                    None => peer.respond_error(&id, -32603, error.message()),
                 },
             }
             peer.in_flight_server_requests.borrow_mut().remove(&key);
@@ -500,7 +500,7 @@ impl CodexPeer {
     fn handle_notification(&self, frame: &Value, record: &Map<String, Value>, method: &str) {
         if let Err(error) = self.handlers.on_notification(method, record.get("params")) {
             // A consumer that fails must not take the read loop down with it.
-            self.handlers.on_unknown_frame(frame, &format!("notification handler threw: {}", describe_error(&error)));
+            self.handlers.on_unknown_frame(frame, &format!("notification handler threw: {}", error.message()));
         }
     }
 
@@ -521,7 +521,7 @@ impl CodexPeer {
         let Ok(mut line) = json::try_stringify(frame, "") else { return false };
         line.push('\n');
         if self.stdin.destroyed() || self.stdin.writable_ended() {
-            // Logged AFTER the writability check, so an unwritten frame is never recorded as sent (Q1 finding 33).
+            // Logged AFTER the writability check, so an unwritten frame is never recorded as sent.
             return false;
         }
         self.stdin.write(line);
@@ -552,11 +552,6 @@ fn to_rpc_error_shape(value: &Value) -> CodexRpcErrorShape {
         message: message.unwrap_or_else(|| json::stringify(value)),
         data: value.get("data").cloned(),
     }
-}
-
-/// An error's message.
-pub fn describe_error(error: &Error) -> String {
-    error.message().to_string()
 }
 
 #[cfg(test)]

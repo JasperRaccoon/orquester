@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/transfer/zip-writer.ts
 //!
-//! Knowledge Graph plugin: the graph file's zip writer (spec docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md,
-//! "Constraints").
+//! Knowledge Graph plugin: the graph file's zip
+//! writer.
 //!
 //! A graph is tens of files per entry, so its file passes what the Agent Profile export's in-memory writer (`build_zip`) can hold: this one
 //! appends each file to the zip on disk as it is added (one file in memory at a time) and writes the zip64 end records when there are more
@@ -16,11 +16,12 @@
 //! **Many files at once off the event loop** ([`ZipFileWriter::add_many`]): the list goes to a worker thread (`zip_pack_worker.rs`) that reads
 //! and deflates them several at a time and writes their records straight into the zip, in order; only the central directory comes back.
 use super::zip_pack_worker::zip_pack_worker;
+use orq_root_3::zip_records::{ZipEntryRecords, ZipStamp, dos_date_time, zip_entry_records};
 use orq_root_5::ts_worker::{Worker, start_ts_worker};
 use rt::date::Date;
 use rt::fs::{FileHandle, open_with_mode};
 use rt::zlib::{self, ZlibOptions};
-use rt::{Deferred, Error, ErrorClass, Result, str16};
+use rt::{Deferred, Error, ErrorClass, Result};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -41,63 +42,6 @@ impl ZipItem {
             ZipItem::Path { name, .. } | ZipItem::Data { name, .. } => name,
         }
     }
-}
-
-/// The DOS date and time every entry carries.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ZipStamp {
-    pub time: u16,
-    pub date: u16,
-}
-
-/// What [`zip_entry_records`] answers.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ZipEntryRecords {
-    /// Header, name, body.
-    pub record: Vec<u8>,
-    /// Central directory header, name.
-    pub central: Vec<u8>,
-}
-
-/// One entry's records: the local one (header, name, body) written at `offset`, and the central directory one (header, name). `deflated`:
-/// `data` deflated (stored instead when not smaller).
-pub fn zip_entry_records(name: &str, data: &[u8], deflated: &[u8], offset: i64, stamp: ZipStamp) -> Result<ZipEntryRecords> {
-    let Ok(name_len) = u16::try_from(name.len()) else {
-        return Err(Error::new(format!("\"{}…\" is too long a name for a zip.", str16::slice(name, 0, 80))));
-    };
-    let stored = deflated.len() >= data.len();
-    let body = if stored { data } else { deflated };
-    let method: u16 = if stored { 0 } else { 8 };
-
-    // What both headers hold alike, from the flags to the name's length.
-    let mut shared = Vec::with_capacity(22);
-    shared.u16(0x0800); // UTF-8 names
-    shared.u16(method);
-    shared.u16(stamp.time);
-    shared.u16(stamp.date);
-    shared.u32(zlib::crc32(data));
-    shared.u32(body.len() as u32);
-    shared.u32(data.len() as u32);
-    shared.u16(name_len);
-
-    let mut record = Vec::with_capacity(30 + name.len() + body.len());
-    record.u32(0x04034b50);
-    record.u16(20);
-    record.extend_from_slice(&shared);
-    record.u16(0);
-    record.extend_from_slice(name.as_bytes());
-    record.extend_from_slice(body);
-
-    let mut central = Vec::with_capacity(46 + name.len());
-    central.u32(0x02014b50);
-    central.u16((3 << 8) | 20); // made by unix
-    central.u16(20);
-    central.extend_from_slice(&shared);
-    central.extend_from_slice(&[0; 8]); // no extra field, comment, disk or internal attributes
-    central.u32((0o100000 | 0o644) << 16); // a regular file
-    central.u32(offset as u32);
-    central.extend_from_slice(name.as_bytes());
-    Ok(ZipEntryRecords { record, central })
 }
 
 /// The little-endian numbers of a zip's records.
@@ -167,12 +111,13 @@ where
 const PLAIN_LIMIT: i64 = 0xffff_ffff;
 const PLAIN_ENTRIES: u64 = 0xffff;
 
-fn dos_date_time(when: Date) -> ZipStamp {
-    let year = when.get_full_year().clamp(1980, 2107);
-    ZipStamp {
-        time: ((when.get_hours() << 11) | (when.get_minutes() << 5) | (when.get_seconds() >> 1)) as u16,
-        date: (((year - 1980) << 9) | ((when.get_month() + 1) << 5) | when.get_date()) as u16,
+/// Writes all of `data` at `position`: one write may take only a part of it (a nearly full disk) without an error.
+pub(super) async fn write_all_at(file: &FileHandle, data: &[u8], position: i64) -> Result<()> {
+    let mut done = 0;
+    while done < data.len() {
+        done += file.write(&data[done..], Some(position + done as i64)).await?;
     }
+    Ok(())
 }
 
 fn finished() -> Error {
@@ -227,7 +172,7 @@ impl ZipFileWriter {
             file,
             path: path.to_owned(),
             max_bytes: options.max_bytes.min(PLAIN_LIMIT - 1),
-            stamp: dos_date_time(options.when.unwrap_or_else(Date::now)),
+            stamp: dos_date_time(&options.when.unwrap_or_else(Date::now)),
             central: RefCell::default(),
             names: RefCell::default(),
             offset: Cell::new(0),
@@ -253,13 +198,13 @@ impl ZipFileWriter {
         self.claim(name)?;
         let deflated = if data.is_empty() { Vec::new() } else { zlib::deflate_raw(data.to_vec(), ZlibOptions::level(ZIP_DEFLATE_LEVEL)).await? };
         let offset = self.offset.get();
-        let ZipEntryRecords { record, central } = zip_entry_records(name, data, &deflated, offset, self.stamp)?;
+        let ZipEntryRecords { record, central } = zip_entry_records(name, data, &deflated, offset, self.stamp, 0o644)?;
         let end = offset + record.len() as i64;
         // The end records are counted too: the finished file never passes the limit.
         if end + self.central_bytes() + central.len() as i64 + END_RECORDS_MAX > self.max_bytes {
             return Err(ZipTooLargeError { max_bytes: self.max_bytes }.into());
         }
-        self.file.write(record, Some(offset)).await?;
+        write_all_at(&self.file, &record, offset).await?;
         self.offset.set(end);
         self.central.borrow_mut().extend_from_slice(&central);
         self.entries.set(self.entries.get() + 1);
@@ -340,7 +285,7 @@ impl ZipFileWriter {
         tail.u32(directory_offset as u32);
         tail.u16(0);
         let size = directory_offset + tail.len() as i64;
-        self.file.write(tail, Some(directory_offset)).await?;
+        write_all_at(&self.file, &tail, directory_offset).await?;
         self.offset.set(size);
         Ok(size)
     }

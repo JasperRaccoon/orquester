@@ -1,5 +1,5 @@
 /**
- * The hook editor's rules (agent profile spec §7.4): the agent's own event
+ * The hook editor's rules: the agent's own event
  * list, the matcher only where the event reads one, a command, a timeout.
  */
 

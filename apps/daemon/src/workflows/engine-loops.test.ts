@@ -3,22 +3,16 @@ import { describe, test } from "node:test";
 
 import { isGateWaiting, type Workflow, type WorkflowGateState, type WorkflowRun } from "@orquester/api";
 
-import type { NodeExecutionContext, NodeExecutor, NodeExecutorRegistry, NodeResult, WaitingOn, WorkflowNotifier } from "./contracts.ts";
+import type { NodeExecutionContext, NodeExecutor, NodeResult, WaitingOn, WorkflowNotifier } from "./contracts.ts";
 import {
   controlledExecutor,
   edge,
-  FakeProjects,
-  FakeSandbox,
   flush,
-  InMemoryRunStore,
-  InMemorySecretStore,
-  InMemoryWorkflowStore,
-  ManualClock,
+  HeldRunStore,
   node,
-  sequentialIds,
   workflow
 } from "./testing/fakes.ts";
-import { createHarness, scripted, type Harness } from "./testing/harness.ts";
+import { createHarness, restartable, runToEnd, scripted, type Harness } from "./testing/harness.ts";
 import { loopTemplate, previousSessionId } from "./agent/loop-turn.ts";
 import { createGateExecutor } from "./nodes/gate.ts";
 
@@ -45,14 +39,6 @@ async function limitGate(h: Harness, runId: string): Promise<WorkflowGateState> 
   const waiting = Object.values(run?.gates ?? {}).filter((gate) => gate.source === "loop_limit" && isGateWaiting(gate));
   assert.equal(waiting.length, 1, `one waiting loop-limit gate: ${JSON.stringify(run?.gates)}`);
   return waiting[0]!;
-}
-
-async function runToEnd(h: Harness, workflowId: string, request: Parameters<Harness["engine"]["run"]>[1] = {}) {
-  const response = await h.engine.run(workflowId, request);
-  assert.ok(response.runId, "the run started");
-  const result = await h.engine.waitForRun(response.runId);
-  const run = (await h.engine.getRun(response.runId))!;
-  return { runId: response.runId, result, run };
 }
 
 /** A reviewer whose n-th pass (1-based) answers `outcomes[n - 1]` (the last one after that), with a summary. */
@@ -86,7 +72,7 @@ function fixReview(maxLoops = 3, extra: { revRetry?: number; errorEdge?: boolean
   );
 }
 
-describe("engine: loop edges (spec 2026-11-10 §7.2)", () => {
+describe("engine: loop edges", () => {
   test("under its limit a loop edge runs its reset set again as new passes; the latest pass is what reads", async () => {
     const seen: { pass?: number; feedback?: string; reviewLatest?: unknown; attempt: number }[] = [];
     const agent = scripted("agent", {
@@ -404,16 +390,22 @@ describe("engine: loop edges (spec 2026-11-10 §7.2)", () => {
   });
 
   test("a run that ends as a source finishes on its loop handle takes no loop", async () => {
-    const agent = controlledExecutor("agent");
+    const agent = scripted("agent", {
+      // Its answer is ready as the run is cancelled.
+      Rev: (ctx) =>
+        new Promise((resolve) => {
+          ctx.signal.addEventListener("abort", () => resolve({ status: "succeeded", output: { text: "again" }, handle: "outcome:changes" }), { once: true });
+        })
+    });
     const h = createHarness({ workflows: [fixReview(2)], executors: { agent } });
     const { runId } = await h.engine.run("w1", {});
     await flush();
-    agent.calls[0]!.resolve({ status: "succeeded", output: { text: "fixed" } });
-    await flush();
+    assert.deepEqual(agent.seen, ["Fix", "Rev"]);
     await h.engine.cancel(runId!);
     await h.engine.waitForRun(runId!);
     const cancelled = (await h.engine.getRun(runId!))!;
     assert.equal(cancelled.status, "cancelled");
+    assert.equal(cancelled.blocks.Rev!.handle, "outcome:changes");
     assert.equal(cancelled.loopCounters, undefined);
     assert.equal(cancelled.blocks.Fix!.pass, undefined);
   });
@@ -584,40 +576,6 @@ describe("engine: loop edges (spec 2026-11-10 §7.2)", () => {
 // Restart safety
 // ---------------------------------------------------------------------------
 
-function restartable(workflows: Workflow[], runStore = new InMemoryRunStore()) {
-  const shared = {
-    clock: new ManualClock(),
-    runStore,
-    store: new InMemoryWorkflowStore(workflows),
-    secrets: new InMemorySecretStore(),
-    projects: new FakeProjects(),
-    sandbox: new FakeSandbox(),
-    mintId: sequentialIds("run")
-  };
-  return {
-    shared,
-    boot: (executors: NodeExecutorRegistry = {}, notifier?: WorkflowNotifier): Harness => createHarness({ ...shared, executors, ...(notifier ? { notifier } : {}) })
-  };
-}
-
-class HeldRunStore extends InMemoryRunStore {
-  private held: Promise<void> | null = null;
-  private releaseHeld: (() => void) | null = null;
-  hold(): void {
-    this.held = new Promise((resolve) => {
-      this.releaseHeld = resolve;
-    });
-  }
-  release(): void {
-    this.releaseHeld?.();
-    this.held = null;
-  }
-  override async save(run: Parameters<InMemoryRunStore["save"]>[0]): Promise<void> {
-    if (this.held) await this.held;
-    return super.save(run);
-  }
-}
-
 /** A "shell" block that persists a process wait and runs until stopped; it records how each execution began and ended. */
 function longRunning() {
   const log: { resumed: boolean; abortedAtStart: boolean; ended?: string }[] = [];
@@ -681,7 +639,7 @@ describe("engine: loops across a daemon restart", () => {
     const env = restartable([fixReview(1)]);
     const pushed: WorkflowGateState[] = [];
     const rev = reviewing("Rev", ["changes", "changes", "approved"]);
-    const first = env.boot({ agent: scripted("agent", { Rev: rev }), code: scripted("code") }, pushing(pushed));
+    const first = env.boot({ agent: scripted("agent", { Rev: rev }), code: scripted("code") }, { notifier: pushing(pushed) });
     const { runId } = await first.engine.run("w1", {});
     await flush();
     const gate = await limitGate(first, runId!);
@@ -689,7 +647,7 @@ describe("engine: loops across a daemon restart", () => {
     await first.engine.stop();
 
     const agent = scripted("agent", { Rev: rev });
-    const second = env.boot({ agent, code: scripted("code") }, pushing(pushed));
+    const second = env.boot({ agent, code: scripted("code") }, { notifier: pushing(pushed) });
     await second.engine.resume();
     await flush();
     const resumed = await limitGate(second, runId!);
@@ -723,7 +681,7 @@ describe("engine: loops across a daemon restart", () => {
     delete stored.pendingPersonGates;
     await env.shared.runStore.save(stored);
 
-    const second = env.boot({ agent: scripted("agent", { Rev: rev }) }, pushing(pushed));
+    const second = env.boot({ agent: scripted("agent", { Rev: rev }) }, { notifier: pushing(pushed) });
     await second.engine.resume();
     await flush();
     const reopened = await limitGate(second, runId!);
@@ -827,7 +785,7 @@ describe("engine: loops across a daemon restart", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Gates inside loops (spec 2026-11-10 §6, §7.2, §7.3)
+// Gates inside loops
 // ---------------------------------------------------------------------------
 
 /** Fix → G (a gate); G.reject ↺ Fix; G.approve → Done. */

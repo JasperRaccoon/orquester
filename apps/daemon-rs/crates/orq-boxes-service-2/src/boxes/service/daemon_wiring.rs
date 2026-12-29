@@ -124,7 +124,7 @@ struct AgentClis;
 impl BoxAgentClis for AgentClis {
     async fn ensure(&self, connection: Rc<dyn BoxConnection>, agent: BoxAgentId, on_progress: Rc<dyn for<'l> Fn(&'l str)>) -> Result<BoxAgentCliEnsured> {
         // A fresh PATH probe: the toolchain step may just have put Node.js on it.
-        let input = EnsureBoxAgentCliInput { path: box_login_path(&connection, true).await, on_progress: Some(on_progress), ..Default::default() };
+        let input = EnsureBoxAgentCliInput { path: box_login_path(&connection, true).await?, on_progress: Some(on_progress), ..Default::default() };
         let adapter = match agent {
             BoxAgentId::Claude => AgentAdapterId::Claude,
             BoxAgentId::Codex => AgentAdapterId::Codex,

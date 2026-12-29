@@ -19,10 +19,20 @@ import type {
   RuntimeMode,
   SelectProviderOptionDescriptor
 } from "@orquester/api/agent-chat";
-import { RUNTIME_MODE_LABELS, RUNTIME_MODE_SHORT_HINTS as RUNTIME_MODE_HINTS, RUNTIME_MODES } from "@orquester/api/agent-chat";
+import {
+  currentOptionValue,
+  modelChipLabel,
+  optionChoiceLabel,
+  optionDescriptors,
+  REASONING_OPTION_IDS,
+  RUNTIME_MODE_LABELS,
+  RUNTIME_MODE_SHORT_HINTS as RUNTIME_MODE_HINTS,
+  RUNTIME_MODES
+} from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
 import { forgeLinksInText } from "../../../lib/github-links/text-links";
+import { isComposingKey } from "../../../lib/ime";
 import { useMediaQuery } from "../../../hooks/use-media-query";
 import { useUsageNow } from "../../../hooks/use-usage-display";
 import { LoginExpiryWarning } from "../../auth/LoginExpiryWarning";
@@ -30,7 +40,7 @@ import { loginExpiryWarning } from "../../../lib/login-expiry";
 import type { ChatAccountOption } from "../../../lib/agent-chat/account-switch";
 import { Glide } from "../../ui/glide";
 import { ForgeLinkPill } from "../forge-links/ForgeLinkPill";
-import { Kbd } from "../primitives";
+import { Kbd } from "../../ui/kbd";
 import {
   ComposerMenuLabel,
   ComposerMenuNote,
@@ -39,19 +49,12 @@ import {
   ComposerPopover
 } from "../primitives/ComposerPopover";
 import { COMPOSER_CHIP, COMPOSER_CHIP_ON, COMPOSER_CHIP_WIDE_ONLY, COMPOSER_CHIP_WORD } from "./chip";
-import {
-  applyModelSelection,
-  applyOptionSelection,
-  currentOptionValue,
-  modelChipLabel,
-  optionChoiceLabel,
-  optionDescriptors,
-  REASONING_OPTION_IDS
-} from "./composer-model";
-import { shortcutLabelFor, type ComposerShortcutCommand } from "./composer-shortcuts";
+import { applyModelSelection, applyOptionSelection } from "./composer-model";
+import type { ComposerControlCommand } from "../../../lib/agent-chat/keybindings.logic";
+import { shortcutLabelFor } from "./composer-shortcuts";
 
 /**
- * The composer's controls that say how the next message runs (spec §7.4): the
+ * The composer's controls that say how the next message runs: the
  * access level, plan mode, the account, and the model with its options.
  *
  * They read as a sentence of the current choices — "Full access … Opus 5.6
@@ -62,13 +65,13 @@ import { shortcutLabelFor, type ComposerShortcutCommand } from "./composer-short
  * **Every one that does something is a `<button>` carrying a
  * `data-composer-shortcut` token**, which is what lets one keybinding handler
  * drive them all (see `composer-shortcuts.ts`); the model's button answers both
- * `model` and `effort`. The account's carries one too now that it is a picker
- * (§3.4), but no chord is bound to it — a token makes a control addressable, a
- * chord is a separate decision (§7.4).
+ * `model` and `effort`. The account's carries one too now that it is a picker,
+ * but no chord is bound to it — a token makes a control addressable, a
+ * chord is a separate decision.
  */
 
 /** What `openControl` is opening right now; null for a click. Read in the click it causes. */
-export type RequestedControl = React.MutableRefObject<ComposerShortcutCommand | null>;
+export type RequestedControl = React.MutableRefObject<ComposerControlCommand | null>;
 
 export interface ModelChipProps {
   models: readonly ProviderModel[];
@@ -217,7 +220,7 @@ function ModelMenu({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              if (event.key !== "Enter" || isComposingKey(event)) return;
               event.preventDefault();
               if (shown[0]) pickModel(shown[0]);
             }}
@@ -290,7 +293,6 @@ function OptionChoices({
     chosen?.focus({ preventScroll: true });
     chosen?.scrollIntoView?.({ block: "nearest" });
     // On open only: a pick must not pull focus back here.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Only the reasoning select answers to `/effort` and the effort chord.
   const combo = isReasoning(descriptor) ? shortcutLabelFor("effort") : null;
@@ -421,7 +423,7 @@ export function RuntimeModeRows({
  * The access level.
  *
  * Its menu says out loud that a change restarts the session — every provider
- * expresses the mode as launch configuration (§4.4), so this is not a setting
+ * expresses the mode as launch configuration, so this is not a setting
  * that quietly takes effect next turn.
  */
 export function RuntimeModeChip({
@@ -579,12 +581,12 @@ export function accountShownInRow(props: AccountChipProps, now: number): boolean
 /**
  * The account chip.
  *
- * It is a **picker** (§3.4's account switch): the switch is applied on the
+ * It is a **picker** (account switch): the switch is applied on the
  * next message by restarting the provider child. On a busy chat the pick goes
- * through the view's warning modal, which has the daemon stop the work first
- * (spec 2026-11-14 §3). It carries a
- * `data-composer-shortcut` token so the one keybinding handler can address it,
- * but deliberately **no chord** (§7.4).
+ * through the view's warning modal, which has the daemon stop the work first.
+ * It carries a `data-composer-shortcut`
+ * token so the one keybinding handler can
+ * address it, but deliberately **no chord**.
  */
 export function AccountChip(props: AccountChipProps): React.ReactElement {
   const { label, options, selectedId, returnFocusTo, note } = props;

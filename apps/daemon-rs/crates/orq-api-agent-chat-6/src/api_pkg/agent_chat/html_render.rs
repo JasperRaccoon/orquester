@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/html-render.ts
 //!
-//! Agent visuals: the page an agent publishes with the `orquester` MCP server's `html_render` tool (spec 2026-10-14 §2),
+//! Agent visuals: the page an agent publishes with the `orquester` MCP server's `html_render` tool,
 //! and the bridge between that page and the client that frames it. From T3 Code (MIT) `packages/shared/src/htmlRender.ts`
 //! (reference, sizing, theme tokens, bootstrap, JSON-RPC bridge), with Orquester's names.
 //!
@@ -69,8 +69,8 @@ pub fn clamp_html_render_height(height: f64) -> i64 {
     rt::num::min(max, rt::num::max(min, rt::num::round(height))) as i64
 }
 
-/// Whether an attachment id is a published page's (`…-html`). TS takes `unknown`: for a loosely read value,
-/// `value.as_str().is_some_and(is_html_render_attachment_id)`.
+/// Whether an attachment id is a stored HTML document's (`…-html`): a published page or an MCP App. TS takes `unknown`:
+/// for a loosely read value, `value.as_str().is_some_and(is_html_render_attachment_id)`.
 pub fn is_html_render_attachment_id(value: &str) -> bool {
     // `<thread segment>-<uuid>-html`: the attachment store's id shape, html only.
     rt::str16::len(value) <= 256
@@ -99,21 +99,14 @@ pub fn read_html_render_reference(value: &Value) -> Option<HtmlRenderReference> 
     let attachment_id = record.get("attachmentId")?.as_str().filter(|id| is_html_render_attachment_id(id))?;
     let title = record.get("title")?.as_str()?;
     let height = rt::json::num(record.get("height")?).filter(|height| height.is_finite())?;
-    let title = rt::str16::slice(rt::str16::trim(title), 0, HTML_RENDER_MAX_TITLE_LENGTH as i64);
+    let title = rt::str16::trim(title);
+    let title = &title[..rt::str16::byte_index(title, HTML_RENDER_MAX_TITLE_LENGTH)];
     Some(HtmlRenderReference {
         attachment_id: attachment_id.to_owned(),
-        title: if title.is_empty() { "HTML".to_owned() } else { title.into_owned() },
+        title: if title.is_empty() { "HTML".to_owned() } else { title.to_owned() },
         height: clamp_html_render_height(height),
         heights: read_measured_heights(record.get("heights")),
     })
-}
-
-/// Whether two references show the same page at the same sizes (no heights equals an empty list of them).
-pub fn html_render_references_equal(left: &HtmlRenderReference, right: &HtmlRenderReference) -> bool {
-    left.attachment_id == right.attachment_id
-        && left.title == right.title
-        && left.height == right.height
-        && left.heights.as_deref().unwrap_or_default() == right.heights.as_deref().unwrap_or_default()
 }
 
 /// The taller of the heights measured at the nearest widths on each side: a breakpoint between two measured widths can make
@@ -143,15 +136,14 @@ pub fn html_render_frame_height(reference: &HtmlRenderReference, width: f64, con
 /// A readable download name: the title without characters file systems reject.
 pub fn html_render_file_name(title: &str) -> String {
     let name = rt::re!(r#"[\\/:*?"<>|\p{Cc}]+"#, "gu").replace(title, " ");
-    let name = rt::re!(r"\s+", "g").replace(&name, " ");
-    let name = rt::str16::slice(rt::str16::trim(&name), 0, 120);
-    let name = rt::str16::trim(&name);
+    let name = rt::str16::one_line(&name);
+    let name = rt::str16::trim(&name[..rt::str16::byte_index(&name, 120)]);
     format!("{}.html", if name.is_empty() { "Page" } else { name })
 }
 
 // --- Finding the reference in a tool row, whatever the provider ---
 
-/// The result field the reference travels in, and its slim-kept session-tool reference key (§1.5).
+/// The result field the reference travels in, and its slim-kept session-tool reference key.
 const HTML_RENDER_REFERENCE_KEY: &str = "htmlRender";
 
 /// The page reference on a tool row of the session tools' `html_render` call, or `None`. The row must carry the host
@@ -362,7 +354,7 @@ fn mix(top: Rgb, base: Rgb, amount: f64) -> Rgb {
     [(r, base_r), (g, base_g), (b, base_b)].map(|(top, base)| top * amount + base * (1.0 - amount))
 }
 
-/// Maps a palette to the variables a page styles against (spec §2.3), as hex. `--background` is the thread surface behind
+/// Maps a palette to the variables a page styles against, as hex. `--background` is the thread surface behind
 /// the frame; `--accent` is the first lane hue, since every scheme's neutrals are greys. A palette variable that does not
 /// read as a triple falls back to the stock palette's for the same mode, so a page always gets every token. `fonts`
 /// defaults to [`HTML_RENDER_DEFAULT_FONTS`].
@@ -748,11 +740,11 @@ pub fn inject_html_render_bootstrap(html: &str) -> String {
 
 // --- Serving ---
 
-/// The CSP every served page carries (spec §2.2): an opaque origin, scripts and forms, popups and downloads; no modals, no
+/// The CSP every served page carries: an opaque origin, scripts and forms, popups and downloads; no modals, no
 /// same-origin, no top navigation. The web's Caddy adds `frame-ancestors 'self'` on its own.
 pub const HTML_RENDER_CONTENT_SECURITY_POLICY: &str = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
-/// A signed page URL lives at most this long (spec §2.2).
+/// A signed page URL lives at most this long.
 pub const HTML_RENDER_URL_MAX_LIFETIME_MS: i64 = 15 * 60_000;
 /// A frame mounting with less life than this left on a cached URL mints a new one.
 pub const HTML_RENDER_URL_MIN_REMAINING_MS: i64 = 5 * 60_000;

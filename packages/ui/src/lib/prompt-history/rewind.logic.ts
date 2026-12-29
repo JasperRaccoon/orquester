@@ -1,5 +1,5 @@
 /**
- * "Rewind to here" from the right rail's History (spec §5.5) — the pure half.
+ * "Rewind to here" from the right rail's History — the pure half.
  *
  * The same, existing rewind the timeline offers: conversation only, files are
  * never touched, and the rewound prompt comes back to the composer

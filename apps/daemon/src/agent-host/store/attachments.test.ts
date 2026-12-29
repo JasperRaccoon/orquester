@@ -1,5 +1,5 @@
 /**
- * Attachment ids and paths (§5.1). Cases ported from T3 Code (MIT):
+ * Attachment ids and paths. Cases ported from T3 Code (MIT):
  * `apps/server/src/attachmentStore.ts` + `attachmentPaths.ts`.
  */
 

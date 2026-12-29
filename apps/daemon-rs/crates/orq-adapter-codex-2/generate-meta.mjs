@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// generate-meta.mjs [out]: rewrites generated/meta.rs, the method catalogue of `codex app-server`, from
+// generate-meta.mjs [out]: rewrites generated/meta.rs, the methods of `codex app-server`, from
 // apps/daemon/src/agent-host/adapters/codex/_generated/meta.ts. Run it again after that file is regenerated; the types
 // under generated/protocol come from `node crates/orq-adapter-codex-1/generate.mjs orq-adapter-codex-2`.
 import fs from "node:fs"; import path from "node:path"; import { createRequire } from "node:module";
@@ -14,7 +14,7 @@ const words = s => (/^[A-Z0-9_]+$/.test(s) ? s.toLowerCase() : s).split(/[^A-Za-
 const pascal = s => words(s).map(w => w[0].toUpperCase() + w.slice(1)).join("");
 const q = s => JSON.stringify(s);
 
-const tables = new Map(), types = new Map(), docs = new Map(), imported = new Map();
+const tables = new Map(), types = new Map(), docs = new Map(), imported = new Map(), literals = new Map();
 const nameOf = m => m.name.text;
 for (const s of sf.statements) {
   const at = (ts.getLeadingCommentRanges(text, s.getFullStart()) ?? []).filter(r => text.startsWith("/**", r.pos)).pop();
@@ -22,27 +22,23 @@ for (const s of sf.statements) {
   if (ts.isImportDeclaration(s)) for (const e of s.importClause.namedBindings.elements) imported.set(e.name.text, s.moduleSpecifier.text.replace("./protocol/", ""));
   if (ts.isInterfaceDeclaration(s)) { docs.set(s.name.text, doc); types.set(s.name.text, new Map(s.members.map(m => [nameOf(m), ts.isTypeReferenceNode(m.type) ? m.type.typeName.text : null]))); }
   if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) {
-    const v = ts.isAsExpression(d.initializer) ? d.initializer.expression : d.initializer; docs.set(d.name.text, doc);
-    tables.set(d.name.text, ts.isStringLiteral(v) ? v.text : ts.isArrayLiteralExpression(v) ? v.elements.map(e => e.text)
-      : new Map(v.properties.map(p => [nameOf(p), ts.isStringLiteral(p.initializer) ? p.initializer.text : null])));
+    docs.set(d.name.text, doc); tables.set(d.name.text, d.initializer.expression.properties.map(nameOf));
   }
+  if (ts.isTypeAliasDeclaration(s) && ts.isLiteralTypeNode(s.type)) literals.set(s.name.text, [s.type.literal.text]);
 }
 // `V2X` is `v2::X`; one root type and its v2 twin keep apart that way.
 const rust = alias => { const m = alias && imported.get(alias); return !alias ? "()" : m.startsWith("v2/") ? `v2::${m.slice(3)}` : `protocol::${m}`; };
 
-const list = name => `${docs.get(name)}pub const ${name}: &[&str] = &[\n${[...(tables.get(name).keys?.() ?? [])].map(k => { const v = Array.isArray(tables.get(name)) ? tables.get(name)[k] : k; return `    ${q(v)},\n`; }).join("")}];\n`;
-const typeNames = name => { const t = tables.get(name), open = [...t.values()].includes(null);
-  return `${docs.get(name)}pub const ${name}: &[(&str, ${open ? "Option<&str>" : "&str"})] = &[\n${[...t].map(([k, v]) => `    (${q(k)}, ${open ? (v === null ? "None" : `Some(${q(v)})`) : q(v)}),\n`).join("")}];\n`; };
-const methods = (name, table) => { const m = [...tables.get(table).keys()], v = m.map(pascal); if (new Set(v).size !== v.length) throw new Error(`${table}: variants collide`);
-  return `orq_adapter_codex_1::string_enum! {\n    /// A key of [\`${table}\`]; any other method is kept in \`Unrecognized\`.\n    pub enum ${name} {\n${m.map((k, i) => `        ${v[i]} = ${q(k)},\n`).join("")}    }\n}\n`; };
-const calls = (mod, macro, table, params, results) => `${macro}! {\n${[...tables.get(table).keys()].map(k => `    ${pascal(k)}: ${rust(types.get(params).get(k))}${results ? ` => ${rust(types.get(results).get(k))}` : ""},\n`).join("")}}\n`;
+const list = name => `${docs.get(name)}pub const ${name}: &[&str] = &[\n${tables.get(name).map(k => `    ${q(k)},\n`).join("")}];\n`;
+const methods = (name, of, m) => { const v = m.map(pascal); if (new Set(v).size !== v.length) throw new Error(`${name}: variants collide`);
+  return `orq_adapter_codex_1::string_enum! {\n    /// ${of}; any other method is kept in \`Other\`.\n    pub enum ${name} {\n${m.map((k, i) => `        ${v[i]} = ${q(k)},\n`).join("")}    }\n}\n`; };
+const calls = (mod, macro, params, results) => `${macro}! {\n${[...types.get(params)].map(([k, type]) => `    ${pascal(k)}: ${rust(type)}${results ? ` => ${rust(types.get(results).get(k))}` : ""},\n`).join("")}}\n`;
 
-const all = [...tables.keys()], METHODS = all.filter(n => /^(CLIENT|SERVER)_.*_METHODS$/.test(n)), TYPES = all.filter(n => n.endsWith("_TYPES")), ONLY = all.filter(n => n.startsWith("EXPERIMENTAL_ONLY_"));
 fs.writeFileSync(out, `//! Port of ${TS}
 //! Written by \`generate-meta.mjs\`; do not edit by hand.
 //!
-//! The method catalogue of the app-server protocol, with the params/result type of every client->server request,
-//! server->client request and server notification.
+//! The methods of the app-server protocol with their params/result types: the client->server requests the chat adapter
+//! sends, and every server->client request and server notification.
 //!
 //! TS indexes its \`…ByMethod\` interfaces with a method name. Here every method is also a type, in the module of its
 //! direction, and \`ClientRequestParamsByMethod<client_request::ThreadStart>\` is \`v2::ThreadStartParams\`: a generic
@@ -50,8 +46,7 @@ fs.writeFileSync(out, `//! Port of ${TS}
 use super::protocol::{self, v2};
 use serde::{Serialize, de::DeserializeOwned};
 
-${METHODS.map(list).join("\n")}
-${TYPES.map(typeNames).join("\n")}
+${list("SERVER_REQUEST_METHODS")}
 /// One client->server request method, as a type.
 pub trait ClientRequestOf: 'static {
     /// The method on the wire.
@@ -106,10 +101,7 @@ macro_rules! methods {
     };
 }
 
-${[["client_request", "Every client->server request method, as a type.", "ClientRequest", "CLIENT_REQUEST_METHODS", "ClientRequestResultsByMethod"], ["server_request", "Every server->client request method, as a type.", "ServerRequest", "SERVER_REQUEST_METHODS", "ServerRequestResultsByMethod"], ["server_notification", "Every server notification method, as a type.", "ServerNotification", "SERVER_NOTIFICATION_METHODS", null]]
-  .map(([mod, doc, base, table, results]) => calls(mod, "methods", table, `${base}ParamsByMethod`, results).replace("methods! {\n", `methods! {\n    /// ${doc}\n    ${mod}, ${base}Of, ${base}Method {\n`).replace(/^    (\w+: .*,)$/gm, "        $1").replace(/\}\n$/, "    }\n}\n")).join("\n")}
-${[["ClientRequestMethod", "CLIENT_REQUEST_METHODS"], ["ClientNotificationMethod", "CLIENT_NOTIFICATION_METHODS"], ["ServerRequestMethod", "SERVER_REQUEST_METHODS"], ["ServerNotificationMethod", "SERVER_NOTIFICATION_METHODS"]].map(a => methods(...a)).join("\n")}
-${ONLY.map(n => list(n).replace(docs.get(n), docs.get(n) || `/// The same for ${words(n).slice(2).join(" ")}.\n`)).join("\n")}
-${docs.get("CODEX_PROTOCOL_CLI_VERSION")}pub const CODEX_PROTOCOL_CLI_VERSION: &str = ${q(tables.get("CODEX_PROTOCOL_CLI_VERSION"))};
-`);
-console.log(`meta.rs: ${METHODS.map(m => `${tables.get(m).size} ${m}`).join(", ")}`);
+${[["client_request", "Every client->server request method the chat adapter sends, as a type.", "ClientRequest", "ClientRequestResultsByMethod"], ["server_request", "Every server->client request method, as a type.", "ServerRequest", "ServerRequestResultsByMethod"], ["server_notification", "Every server notification method, as a type.", "ServerNotification", null]]
+  .map(([mod, doc, base, results]) => calls(mod, "methods", `${base}ParamsByMethod`, results).replace("methods! {\n", `methods! {\n    /// ${doc}\n    ${mod}, ${base}Of, ${base}Method {\n`).replace(/^    (\w+: .*,)$/gm, "        $1").replace(/\}\n$/, "    }\n}\n")).join("\n")}
+${[["ClientRequestMethod", "A client->server request the chat adapter sends", [...types.get("ClientRequestParamsByMethod").keys()]], ["ClientNotificationMethod", "A client->server notification", literals.get("ClientNotificationMethod")], ["ServerRequestMethod", "A server->client request", tables.get("SERVER_REQUEST_METHODS")], ["ServerNotificationMethod", "A server->client notification", [...types.get("ServerNotificationParamsByMethod").keys()]]].map(a => methods(...a)).join("\n")}`);
+console.log(`meta.rs: ${[...types].filter(([n]) => n.includes("Params")).map(([n, m]) => `${m.size} ${n}`).join(", ")}`);

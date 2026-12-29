@@ -158,7 +158,6 @@ async function fixture(t: TestContext): Promise<{ appdir: string; copyDir: strin
   const plan: KnowledgeGraphUpdatePlan = {
     fileEntryIds: [FILE_A, FILE_B],
     ownEntryIds: [OWN_B, OWN_A, VANISHED],
-    removedEntryIds: [REMOVED],
     hereCollectionIds: [HERE_NOTES, HERE_MINE],
     removedCollectionIds: [REMOVED_KEPT, REMOVED_GONE],
     collections: { [SOURCE_CONTRACTS]: CONTRACTS, [SOURCE_NOTES]: FILE_NOTES },
@@ -260,6 +259,59 @@ test("keep-own: merges undone in the copy stay undone, and the file's merges the
   assert.deepEqual(merges.unreadable.rejected, ["unreadable"]);
 });
 
+test("keep-own: a merge undone in the copy stays undone when the file's concepts have other ids", async (t) => {
+  const { appdir, copyDir, dir, plan } = await fixture(t);
+  await put(join(copyDir, "state.json"), serializeKnowledgeLinkingState({ ...emptyKnowledgeLinkingState(), session: SESSION }));
+  const undone = { id: "cm_undone2", type: "Party", concepts: ["party-globex", "party-globexltd"], names: ["Globex", "Globex Ltd."], rejectedAt: "" };
+  // Undone by a build that stored no names: one is in the copy's graph, the other only in a check.
+  const unnamed = { id: "cm_undone3", type: "Party", concepts: ["party-initech", "party-initechinc"], rejectedAt: "" };
+  const check = { a: "party-initechinc", b: "party-other", type: "Party", nameA: "Initech Inc.", nameB: "Other", same: false, keep: null, reason: "", similarity: 0.9, checkedAt: "" };
+  await put(join(copyDir, "concept-merges.json"), JSON.stringify({ version: 1, merges: [], rejected: [undone, unnamed], checks: [check] }));
+  const putNodes = (graphDir: string, nodes: [id: string, type: string, name: string][]): Promise<void> =>
+    put(
+      join(graphDir, "mykg", "mykg_sessions", SESSION, "output", "nodes.jsonl"),
+      nodes.map(([id, type, name]) => JSON.stringify({ id, type, attributes: { name: { value: name, confidence: 1 } } })).join("\n")
+    );
+  await putNodes(copyDir, [["party-initech", "Party", "Initech"]]);
+  await putNodes(dir, [
+    ["party-1", "Party", "GLOBEX"],
+    ["party-2", "Party", "Globex Ltd"],
+    ["party-3", "Party", "Globex Group"],
+    ["brand-1", "Brand", "Globex Ltd"],
+    ["party-4", "Party", "Initech"],
+    ["party-5", "Party", "Initech Inc"]
+  ]);
+  const merge = (id: string, type: string, into: string, merged: string[]): object => ({ id, type, into, merged, similarity: 0.9, createdAt: "" });
+  await put(
+    join(dir, "concept-merges.json"),
+    JSON.stringify({
+      version: 1,
+      merges: [
+        merge("cm_again", "Party", "party-2", ["party-3", "party-1"]),
+        merge("cm_again_unnamed", "Party", "party-4", ["party-5"]),
+        merge("cm_fine", "Party", "party-1", ["party-3", "brand-1"])
+      ]
+    })
+  );
+
+  await buildUpdatedGraph({ appdir, copyDir, dir, plan, mode: "keep-own", now: NOW });
+
+  const { merges, rejected } = parseKnowledgeConceptMergesFile(await readJson(join(dir, "concept-merges.json")));
+  assert.deepEqual(merges.map((m) => m.id), ["cm_fine"]);
+  assert.deepEqual(rejected, [undone, { ...unnamed, names: ["Initech", "Initech Inc."] }]);
+});
+
+test("keep-own: a merge undone in the copy that the file lists without its concepts' names gets the copy's names", async (t) => {
+  const { appdir, copyDir, dir, plan } = await fixture(t);
+  const undone = { id: "cm_shared", type: "Party", concepts: ["party-x", "party-y"], rejectedAt: "2026-11-05T00:00:00.000Z" };
+  await put(join(copyDir, "concept-merges.json"), JSON.stringify({ version: 1, merges: [], rejected: [{ ...undone, names: ["X", "Y"] }] }));
+
+  await buildUpdatedGraph({ appdir, copyDir, dir, plan, mode: "keep-own", now: NOW });
+
+  const { rejected } = parseKnowledgeConceptMergesFile(await readJson(join(dir, "concept-merges.json")));
+  assert.deepEqual(rejected, [{ ...undone, names: ["X", "Y"] }]);
+});
+
 test("both choices write a baseline of exactly the file's entries as the file has them, over the source's collections", async (t) => {
   for (const mode of ["keep-own", "mirror"] as const) {
     const { appdir, copyDir, dir, plan } = await fixture(t);
@@ -275,6 +327,17 @@ test("both choices write a baseline of exactly the file's entries as the file ha
     assert.equal(baseline.exportedAt, plan.exportedAt, mode);
     assert.equal(baseline.receivedAt, NOW.toISOString(), mode);
     assert.equal((await stat(join(dir, "origin.json"))).mode & 0o777, 0o600, mode);
+  }
+});
+
+test("keep-own: something of the copy that cannot be read refuses the update instead of losing it", async (t) => {
+  for (const unreadable of [`entries/${OWN_A}.md`, `entries/${FILE_A}.md`, "collections.json", "concept-merges.json"]) {
+    const { appdir, copyDir, dir, plan } = await fixture(t);
+    // A directory in the file's place: it is there, and reading it fails.
+    await rm(join(copyDir, unreadable));
+    await mkdir(join(copyDir, unreadable));
+
+    await assert.rejects(buildUpdatedGraph({ appdir, copyDir, dir, plan, mode: "keep-own", now: NOW }), { code: "EISDIR" }, unreadable);
   }
 });
 

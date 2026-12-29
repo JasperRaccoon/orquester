@@ -12,7 +12,7 @@ use orq_knowledge_search_3::knowledge::search::concept_summaries::{
     parse_concept_summary_answer, validate_concept_summary_answer,
 };
 use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeStore, edge, load_graph, node, silent_logger};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{fs, json, re, str16};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -168,6 +168,10 @@ async fn the_task_shows_the_concept_and_its_entries() {
     let many = concept_summary_input(&gmail, &(0..CONCEPT_SUMMARY_MAX_ENTRIES).map(entry).collect::<Vec<_>>());
     assert!(many.contains("ENTRIES (8)"));
     assert!(many.contains("Title: (untitled)\nBy: unknown\nKind: note"));
+    // A long description is cut, never inside an emoji.
+    let description = Some(format!("{}😀 and more", "x".repeat(599)));
+    let long = concept_summary_input(&ConceptSummaryConcept { description, ..gmail }, &[]);
+    assert!(long.contains(&format!("only): {} […]\n", "x".repeat(599))), "{long}");
 }
 
 /// answers: exactly {text, positions}; bounded; entry ids of the input, once; no entry's numbers in the text
@@ -221,7 +225,7 @@ async fn a_summary_is_kept_until_its_entries_change() {
     summaries.record(&warmup.payload, &warmup_answer(warmup)).await.unwrap();
     summaries.record(&warmup.payload, "not json").await.unwrap(); // ignored
     summaries.record(&json!({ "nonsense": true }), &warmup_answer(warmup)).await.unwrap(); // ignored
-    let file = read_file(&f.path).await;
+    let file = read_json(&f.path);
     assert_eq!(file["version"], KNOWLEDGE_CONCEPT_SUMMARIES_VERSION);
     let kept = file["summaries"].as_array().unwrap();
     assert_eq!(kept.len(), 1);
@@ -272,15 +276,35 @@ async fn a_summary_is_kept_until_its_entries_change() {
 #[rt::test]
 async fn a_newer_file_is_never_written_and_a_given_up_concept_is_skipped() {
     let f = fixture().await;
-    let newer = json!({ "version": KNOWLEDGE_CONCEPT_SUMMARIES_VERSION + 1, "summaries": [] });
-    fs::write_file(&f.path, json::stringify(&newer)).await.unwrap();
-    assert_eq!(tasks(&*f.loaded().await).await.len(), 0);
+    let asked = tasks(&f.make()).await.remove(0);
+    let text = json::stringify(&json!({ "version": KNOWLEDGE_CONCEPT_SUMMARIES_VERSION + 1, "summaries": [] }));
+    fs::write_file(&f.path, &text).await.unwrap();
+    let newer = f.loaded().await;
+    assert_eq!(tasks(&newer).await.len(), 0);
+    newer.record(&asked.payload, &warmup_answer(&asked)).await.unwrap();
+    assert_eq!(fs::read_file_to_string(&f.path).await.unwrap(), text);
     fs::rm(&f.path, fs::RmOptions::default()).await.unwrap();
     let summaries = KnowledgeConceptSummaries::new(KnowledgeConceptSummariesOptions { limit: Some(1), ..f.options() });
     summaries.load().await;
     let first = tasks(&summaries).await.remove(0).label;
     let next = summaries.tasks(KnowledgeRoundTaskOptions { skip: Some(Rc::new(move |task| task.label == first)) }).await.unwrap();
     assert_eq!(next[0].label, format!("{CONCEPT_SUMMARY_STEP} tool-gmail"));
+}
+
+/// a summaries file that is there but cannot be read is not written over
+#[rt::test]
+async fn a_file_that_cannot_be_read_is_not_written_over() {
+    let f = fixture().await;
+    let asked = tasks(&f.make()).await.remove(0);
+    // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+    fs::symlink(&f.path, &f.path).await.unwrap();
+    let logger = silent_logger();
+    let summaries = KnowledgeConceptSummaries::new(KnowledgeConceptSummariesOptions { logger: Some(logger.clone()), ..f.options() });
+    summaries.load().await;
+    assert!(logger.lines.borrow()[0].contains("concept-summaries.json could not be read"));
+    assert_eq!(tasks(&summaries).await.len(), 0);
+    summaries.record(&asked.payload, &warmup_answer(&asked)).await.unwrap();
+    assert_eq!(fs::sync::readlink(&f.path).unwrap(), f.path);
 }
 
 fn position(id: &str, title: &str, author: &str, claim: &str) -> KnowledgeConceptPosition {
@@ -358,7 +382,7 @@ async fn an_authors_own_entry_is_read_and_its_basis_must_be_visible() {
     let claim = "Views matter less than replays.";
     let answer = json!({ "text": "How many people watched.", "positions": [{ "entryId": DAN, "claim": claim }] });
     summaries.record(&task.payload, &json::stringify(&answer)).await.unwrap();
-    let file = read_file(&f.path).await;
+    let file = read_json(&f.path);
     let kept = file["summaries"].as_array().unwrap().iter().find(|s| s["conceptId"] == "metric-alone").unwrap();
     assert_eq!(kept["attributed"], json!([DAN]));
 

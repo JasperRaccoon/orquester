@@ -12,6 +12,7 @@ import {
   Tray,
   type IpcMainEvent
 } from "electron";
+import type { DesktopNotificationTarget } from "@orquester/ui";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -27,6 +28,7 @@ import {
 import { daemonCommand } from "./daemon-command";
 import { startDeviceRelay, type DeviceRelay } from "./device-relay";
 import { pipeHttpStream } from "./http-stream";
+import { headersForBody, roundTrip, type BridgeBody, type BytesResponse } from "./http-round-trip";
 import { daemonAnswers, startLocalDaemon, type LocalDaemon } from "./local-daemon";
 import { applicationMenuTemplate, contextMenuTemplate } from "./menus";
 import {
@@ -34,8 +36,7 @@ import {
   badgeOverlayBitmap,
   NotificationRegistry,
   parseBadgeCount,
-  parseNotificationRequest,
-  type NotificationTarget
+  parseNotificationRequest
 } from "./native-notifications";
 import {
   DEFAULT_WINDOW_STATE,
@@ -51,13 +52,6 @@ import {
 } from "./window-state";
 import { RendererOutbox } from "./window-lifecycle";
 
-/**
- * A bridged request body: JSON as a string, or an upload's raw bytes as the
- * ArrayBuffer the renderer cloned over IPC (Electron may deliver it as a
- * Uint8Array on the main side — both are accepted).
- */
-type BridgeBody = string | ArrayBuffer | Uint8Array;
-
 interface DaemonRequest {
   method?: string;
   path?: string;
@@ -67,14 +61,13 @@ interface DaemonRequest {
   requestId?: string;
 }
 
-interface DaemonResponse {
-  status: number;
-  ok: boolean;
-  headers: http.IncomingHttpHeaders;
-  body: string;
+type DaemonResponse = Omit<BytesResponse, "body"> & { body: string };
+
+function asText(response: BytesResponse): DaemonResponse {
+  return { ...response, body: Buffer.from(response.body).toString("utf8") };
 }
 
-// --- Agent visuals: the page scheme (spec 2026-10-14 §2.2) ---
+// --- Agent visuals: the page scheme ---
 //
 // An agent-published page renders in a sandboxed iframe from a short-lived
 // signed URL. The renderer is a file:// document talking to the daemon over
@@ -174,20 +167,17 @@ async function checkExistingDaemon(socketPath: string): Promise<boolean> {
 
 function listenForDaemonShutdown(): void {
   if (!daemonSocketPath) return;
-  const req = http.request({ socketPath: daemonSocketPath, path: "/events", method: "GET" }, (res) => {
-    res.setEncoding("utf8");
-    res.on("data", (chunk: string) => {
+  const req = http.request({ socketPath: daemonSocketPath, path: "/events", method: "GET" });
+  pipeHttpStream(req, {
+    data: (chunk) => {
       if (chunk.includes('"daemon.shutdown"')) {
         quitting = true;
         app.quit();
       }
-    });
-    res.on("end", () => {
+    },
+    end: () => {
       if (!quitting && !isDaemonOwner) app.quit();
-    });
-  });
-  req.on("error", () => {
-    if (!quitting && !isDaemonOwner) app.quit();
+    }
   });
   req.end();
 }
@@ -243,15 +233,10 @@ const useTitlebar = () => readAppConfig().useTitlebar !== false;
 interface WindowTheme {
   /** `#rrggbb` — the scheme's base surface (`--n-950`, what the app paints). */
   background: string;
-  /** Which palette the colour came from. Informational: it makes the file
-   *  self-describing and lets native chrome couple to it later without
-   *  re-deriving the mode from the colour. */
-  resolvedMode: "light" | "dark";
 }
 
-// The stock dark scheme's `--n-950`. (Was #111111, which matched no palette:
-// the app root paints bg-neutral-950 = #0a0a0a in the default scheme.)
-const DEFAULT_WINDOW_THEME: WindowTheme = { background: "#0a0a0a", resolvedMode: "dark" };
+// The stock dark scheme's `--n-950`, which the app root paints.
+const DEFAULT_WINDOW_THEME: WindowTheme = { background: "#0a0a0a" };
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 const windowThemePath = () => path.join(appDir(), "window-theme.json");
@@ -269,11 +254,7 @@ function readWindowTheme(): WindowTheme {
       background:
         typeof record.background === "string" && HEX_COLOR.test(record.background)
           ? record.background.toLowerCase()
-          : DEFAULT_WINDOW_THEME.background,
-      resolvedMode:
-        record.resolvedMode === "light" || record.resolvedMode === "dark"
-          ? record.resolvedMode
-          : DEFAULT_WINDOW_THEME.resolvedMode
+          : DEFAULT_WINDOW_THEME.background
     };
   } catch {
     return DEFAULT_WINDOW_THEME;
@@ -290,20 +271,9 @@ function applyWindowBackground(payload: unknown): void {
   if (typeof record.background !== "string" || !HEX_COLOR.test(record.background)) {
     return;
   }
-  // A mode we don't recognise means the sender is not the shape we expect, so
-  // reject the whole payload rather than persisting a colour under a guessed
-  // "dark" — a light hex filed as dark would mislead any later native-chrome
-  // coupling that trusts this field.
-  if (record.resolvedMode !== "light" && record.resolvedMode !== "dark") {
-    return;
-  }
-  const next: WindowTheme = {
-    background: record.background.toLowerCase(),
-    resolvedMode: record.resolvedMode
-  };
+  const next: WindowTheme = { background: record.background.toLowerCase() };
 
-  const current = readWindowTheme();
-  if (current.background !== next.background || current.resolvedMode !== next.resolvedMode) {
+  if (readWindowTheme().background !== next.background) {
     try {
       fs.mkdirSync(appDir(), { recursive: true });
       fs.writeFileSync(windowThemePath(), `${JSON.stringify(next, null, 2)}\n`);
@@ -507,90 +477,22 @@ function abortUnaryRequest(event: IpcMainEvent, requestId: string): void {
   }
 }
 
-/** Wire form of a bridged body — a binary body is wrapped without copying. */
-function bodyToWire(body: BridgeBody): string | Buffer {
-  if (typeof body === "string") return body;
-  return ArrayBuffer.isView(body) ? Buffer.from(body.buffer, body.byteOffset, body.byteLength) : Buffer.from(body);
-}
-
-/**
- * A binary body is sent with an explicit Content-Length (JSON keeps chunked
- * encoding as before): the daemon refuses an over-cap upload from the header
- * alone, before reading a single byte of it.
- */
-function headersForBody(headers: http.OutgoingHttpHeaders | undefined, body: BridgeBody | undefined): http.OutgoingHttpHeaders {
-  const base = headers || {};
-  if (body === undefined || typeof body === "string") return base;
-  return { ...base, "content-length": String(body.byteLength) };
-}
-
-/** Write a bridged body (if any) and finish the request. */
-function endWithBody(req: http.ClientRequest, body: BridgeBody | undefined): void {
-  if (body !== undefined) {
-    const wire = bodyToWire(body);
-    if (wire.length > 0) req.write(wire);
-  }
-  req.end();
-}
-
-/** HTTP request to the daemon over its unix socket (the renderer's transport). */
-function requestOverSocket({ method, path: requestPath, headers, body, requestId }: DaemonRequest, senderId?: number): Promise<DaemonResponse> {
-  return new Promise((resolve, reject) => {
-    if (!daemonSocketPath) {
-      reject(new Error("Orquester daemon is not running."));
-      return;
-    }
-
-    const req = http.request(
-      { socketPath: daemonSocketPath, path: requestPath || "/", method: method || "GET", headers: headersForBody(headers, body) },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => {
-          const status = res.statusCode ?? 0;
-          resolve({ status, ok: status >= 200 && status < 300, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") });
-        });
-      }
-    );
-    trackUnaryRequest(req, requestId, senderId);
-    req.on("error", reject);
-    endWithBody(req, body);
+/** HTTP request to the daemon over its unix socket (the renderer's transport), its answer as raw bytes. */
+async function requestBytesOverSocket({ method, path: requestPath, headers, body, requestId }: DaemonRequest, senderId?: number): Promise<BytesResponse> {
+  if (!daemonSocketPath) throw new Error("Orquester daemon is not running.");
+  const req = http.request({
+    socketPath: daemonSocketPath,
+    path: requestPath || "/",
+    method: method || "GET",
+    headers: headersForBody(headers, body)
   });
+  trackUnaryRequest(req, requestId, senderId);
+  return roundTrip(req, body);
 }
 
-interface DaemonBytesResponse {
-  status: number;
-  ok: boolean;
-  headers: http.IncomingHttpHeaders;
-  body: ArrayBuffer;
-}
-
-function toArrayBuffer(buf: Buffer): ArrayBuffer {
-  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-}
-
-/** Like requestOverSocket but preserves raw bytes (file preview). */
-function requestBytesOverSocket({ method, path: requestPath, headers, body, requestId }: DaemonRequest, senderId?: number): Promise<DaemonBytesResponse> {
-  return new Promise((resolve, reject) => {
-    if (!daemonSocketPath) {
-      reject(new Error("Orquester daemon is not running."));
-      return;
-    }
-    const req = http.request(
-      { socketPath: daemonSocketPath, path: requestPath || "/", method: method || "GET", headers: headersForBody(headers, body) },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => {
-          const status = res.statusCode ?? 0;
-          resolve({ status, ok: status >= 200 && status < 300, headers: res.headers, body: toArrayBuffer(Buffer.concat(chunks)) });
-        });
-      }
-    );
-    trackUnaryRequest(req, requestId, senderId);
-    req.on("error", reject);
-    endWithBody(req, body);
-  });
+/** Like requestBytesOverSocket, with the answer decoded as text. */
+async function requestOverSocket(request: DaemonRequest, senderId?: number): Promise<DaemonResponse> {
+  return asText(await requestBytesOverSocket(request, senderId));
 }
 
 // Open streams, with the webContents that opened them: a window that is
@@ -606,6 +508,30 @@ function closeStreamsOf(senderId: number): void {
   }
 }
 
+/** Send a stream's chunks and its single end, a cut mid-body included, to the page on `<channel>:data` and `<channel>:end`. */
+function forwardStream(
+  event: IpcMainEvent,
+  streamId: string,
+  channel: "orquester:stream" | "orquester:http-stream",
+  req: http.ClientRequest
+): void {
+  pipeHttpStream(req, {
+    data: (chunk) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(`${channel}:data`, { streamId, chunk });
+      }
+    },
+    end: (status) => {
+      streams.delete(streamId);
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(`${channel}:end`, status === undefined ? { streamId } : { streamId, status });
+      }
+    }
+  });
+  req.end();
+  streams.set(streamId, { req, senderId: event.sender.id });
+}
+
 function openStreamOverSocket(event: IpcMainEvent, { streamId, path: streamPath }: { streamId: string; path: string }): void {
   if (!daemonSocketPath) {
     if (!event.sender.isDestroyed()) {
@@ -615,22 +541,7 @@ function openStreamOverSocket(event: IpcMainEvent, { streamId, path: streamPath 
   }
 
   const req = http.request({ socketPath: daemonSocketPath, path: streamPath, method: "GET" });
-  // The embedded daemon restarting cuts the stream mid-body: reported at once, like the remote path.
-  pipeHttpStream(req, {
-    data: (chunk) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send("orquester:stream:data", { streamId, chunk });
-      }
-    },
-    end: (status) => {
-      streams.delete(streamId);
-      if (!event.sender.isDestroyed()) {
-        event.sender.send("orquester:stream:end", status === undefined ? { streamId } : { streamId, status });
-      }
-    }
-  });
-  req.end();
-  streams.set(streamId, { req, senderId: event.sender.id });
+  forwardStream(event, streamId, "orquester:stream", req);
 }
 
 // --- Remote HTTP transport (desktop → VPS over TCP, in the main process) ---
@@ -655,58 +566,18 @@ function httpModuleFor(target: URL): typeof http | typeof https {
   return target.protocol === "https:" ? https : http;
 }
 
-/** One unary request/response round trip to a remote daemon over TCP. */
-function requestOverHttp({ url, method, headers, body, requestId }: RemoteHttpRequest, senderId?: number): Promise<DaemonResponse> {
-  rememberRemoteBase(url);
-  return new Promise((resolve, reject) => {
-    let target: URL;
-    try {
-      target = new URL(url);
-    } catch (error) {
-      reject(error instanceof Error ? error : new Error(String(error)));
-      return;
-    }
-
-    const req = httpModuleFor(target).request(
-      target,
-      { method: method || "GET", headers: headersForBody(headers, body) },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => {
-          const status = res.statusCode ?? 0;
-          resolve({ status, ok: status >= 200 && status < 300, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") });
-        });
-      }
-    );
-    trackUnaryRequest(req, requestId, senderId);
-    req.on("error", reject);
-    endWithBody(req, body);
-  });
+/** One unary request/response round trip to a remote daemon over TCP, its answer as raw bytes. */
+async function requestBytesOverHttp({ url, method, headers, body, requestId }: RemoteHttpRequest, senderId?: number): Promise<BytesResponse> {
+  const target = new URL(url);
+  const req = httpModuleFor(target).request(target, { method: method || "GET", headers: headersForBody(headers, body) });
+  trackUnaryRequest(req, requestId, senderId);
+  return roundTrip(req, body);
 }
 
-/** Like requestOverHttp but preserves raw bytes (file preview over TCP). */
-function requestBytesOverHttp({ url, method, headers, body, requestId }: RemoteHttpRequest, senderId?: number): Promise<DaemonBytesResponse> {
-  return new Promise((resolve, reject) => {
-    let target: URL;
-    try {
-      target = new URL(url);
-    } catch (error) {
-      reject(error instanceof Error ? error : new Error(String(error)));
-      return;
-    }
-    const req = httpModuleFor(target).request(target, { method: method || "GET", headers: headersForBody(headers, body) }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer) => chunks.push(chunk));
-      res.on("end", () => {
-        const status = res.statusCode ?? 0;
-        resolve({ status, ok: status >= 200 && status < 300, headers: res.headers, body: toArrayBuffer(Buffer.concat(chunks)) });
-      });
-    });
-    trackUnaryRequest(req, requestId, senderId);
-    req.on("error", reject);
-    endWithBody(req, body);
-  });
+/** Like requestBytesOverHttp, with the answer decoded as text; its remote becomes one a page URL or a download may name. */
+async function requestOverHttp(request: RemoteHttpRequest, senderId?: number): Promise<DaemonResponse> {
+  rememberRemoteBase(request.url);
+  return asText(await requestBytesOverHttp(request, senderId));
 }
 
 /** Open a chunked GET stream (event bus / session output) to a remote daemon. */
@@ -725,21 +596,7 @@ function openHttpStream(
   }
 
   const req = httpModuleFor(target).request(target, { method: "GET", headers: headers || {} });
-  pipeHttpStream(req, {
-    data: (chunk) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send("orquester:http-stream:data", { streamId, chunk });
-      }
-    },
-    end: (status) => {
-      streams.delete(streamId);
-      if (!event.sender.isDestroyed()) {
-        event.sender.send("orquester:http-stream:end", status === undefined ? { streamId } : { streamId, status });
-      }
-    }
-  });
-  req.end();
-  streams.set(streamId, { req, senderId: event.sender.id });
+  forwardStream(event, streamId, "orquester:http-stream", req);
 }
 
 function closeStream(streamId: string): void {
@@ -788,7 +645,7 @@ function showNotification(payload: unknown): void {
   notification.on("click", () => {
     release();
     showWindow();
-    if (request.target) sendToRenderer("orquester:notification-open", request.target satisfies NotificationTarget);
+    if (request.target) sendToRenderer("orquester:notification-open", request.target satisfies DesktopNotificationTarget);
   });
   notification.on("close", release);
   notification.on("failed", release);
@@ -1018,7 +875,7 @@ function createWindow(replacing?: BrowserWindow): void {
   // system browser, as on the web it goes to a new tab. A remote's file
   // download is downloaded here, and a URL carrying the connection's
   // password never reaches the system browser. Anything else is refused
-  // (spec 2026-10-14 §2.2; the decisions are `navigation.ts`'s).
+  // (the decisions are `navigation.ts`'s).
   const contents = win.webContents;
   const perform = (action: NavigationAction): void => {
     if (action.kind === "download") contents.downloadURL(action.url);

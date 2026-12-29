@@ -1,15 +1,15 @@
 //! Port of apps/daemon/src/agent-host/index/queries.ts
 //!
-//! Agent host: the thread index's reads: turn lookups, history paging and search (design 2026-09-23 "thread index and lazy boot", §C
-//! "History page", "Search"), and the thread's own prompts (the right rail's History).
+//! Agent host: the thread index's reads: turn lookups, history paging and search,
+//! and the thread's own prompts (the right rail's History).
 //!
 //! Nothing here trusts a row's shape: the file is a cache another build may have written, so every column is checked before it reaches a
 //! caller.
-use super::indexer::MAX_INDEXED_TEXT_CHARS;
+use super::indexer::{MAX_INDEXED_TEXT_CHARS, cap_text};
 use super::sqlite::SqliteDatabase;
 use super::{
     ActivitySeqBeforeInput, IndexedItemPosition, IndexedPrompt, IndexedPromptsPage, IndexedTurn, LatestSeqs, LatestSeqsQuery, PromptsInput,
-    SearchInput, SeqRange, SpanningMessage, TurnsBeforeInput,
+    SearchInput, SeqRange, SpanningMessage,
 };
 use ::sqlite::{Row, Statement, params};
 use indexmap::IndexMap;
@@ -42,9 +42,6 @@ pub struct ThreadIndexQueries {
     revert_seq: Statement,
     keeps_user_message: Statement,
     total_turns: Statement,
-    newest_turns: Statement,
-    turns_below_ordinal: Statement,
-    first_ordinal_from_anchor: Statement,
     item_position: Statement,
     item_position_by_seq: Statement,
     has_items_before: Statement,
@@ -83,16 +80,6 @@ pub fn create_thread_index_queries(db: &SqliteDatabase) -> Result<ThreadIndexQue
         // A user message's row outlives every revert that keeps it, and no other (`drop_reverted_user_messages` in `indexer.rs`).
         keeps_user_message: db.prepare("SELECT 1 AS hit FROM message_docs WHERE thread_id = ? AND message_id = ? AND role = 'user' LIMIT 1")?,
         total_turns: db.prepare("SELECT COUNT(*) AS total FROM turns WHERE thread_id = ?")?,
-        newest_turns: db.prepare(select_turn!("WHERE thread_id = ? ORDER BY ordinal DESC LIMIT ?"))?,
-        turns_below_ordinal: db.prepare(select_turn!(
-            "WHERE thread_id = ? AND ordinal < ?
-       ORDER BY ordinal DESC LIMIT ?"
-        ))?,
-        // A cursor whose own turn is gone (reverted since the page was served): the first turn at or after its anchor, in content order.
-        first_ordinal_from_anchor: db.prepare(
-            "SELECT MIN(ordinal) AS ordinal FROM turns
-       WHERE thread_id = ? AND (requested_at > ? OR (requested_at = ? AND turn_id >= ?))",
-        )?,
         item_position: db.prepare("SELECT seq, byte_offset, byte_length FROM items WHERE thread_id = ? AND item_id = ?")?,
         item_position_by_seq: db.prepare("SELECT seq, byte_offset, byte_length FROM items WHERE thread_id = ? AND seq = ? LIMIT 1")?,
         has_items_before: db.prepare("SELECT 1 AS hit FROM items WHERE thread_id = ? AND seq < ? LIMIT 1")?,
@@ -215,17 +202,6 @@ pub fn create_thread_index_queries(db: &SqliteDatabase) -> Result<ThreadIndexQue
 }
 
 impl ThreadIndexQueries {
-    /// The exclusive upper ordinal of the page below `turn_id`: its own ordinal while the turn is indexed, else the first turn at or after
-    /// the content anchor, so a cursor still means "older than this" after a revert or a rebuild, which is why it names content and not a
-    /// row (T3's rule).
-    fn upper_ordinal(&self, thread_id: &str, anchor_at: &str, turn_id: &str) -> Result<i64> {
-        if let Some(own) = self.turn_by_id(thread_id, turn_id)? {
-            return Ok(own.ordinal);
-        }
-        let row = self.first_ordinal_from_anchor.get((thread_id, anchor_at, anchor_at, turn_id))?;
-        Ok(row.and_then(|row| row.int("ordinal")).unwrap_or(MAX_SAFE_INTEGER))
-    }
-
     /// [`ThreadIndex::turn_by_ordinal`](super::ThreadIndex::turn_by_ordinal).
     pub fn turn_by_ordinal(&self, thread_id: &str, ordinal: i64) -> Result<Option<IndexedTurn>> {
         if !(1..=MAX_SAFE_INTEGER).contains(&ordinal) {
@@ -350,32 +326,10 @@ impl ThreadIndexQueries {
     pub fn total_turns(&self, thread_id: &str) -> Result<i64> {
         Ok(self.total_turns.get(thread_id)?.and_then(|row| row.int("total")).unwrap_or(0))
     }
-    /// [`ThreadIndex::turns_before`](super::ThreadIndex::turns_before).
-    ///
-    /// Pages walk the ORDINAL order, the log's own order, which is what makes a page's turns one contiguous byte range. The cursor's
-    /// `(requested_at, turn_id)` locates the boundary; it orders nothing itself, because two turns replayed in the same millisecond, or a
-    /// clock stepped backwards, would otherwise interleave pages.
-    pub fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Result<Vec<IndexedTurn>> {
-        let limit = input.limit;
-        if limit < 1 {
-            return Ok(Vec::new());
-        }
-        let before = input.before.filter(|before| before.thread_id == thread_id);
-        let upper = match (&before, &input.before_turn) {
-            (Some(before), _) => Some(self.upper_ordinal(thread_id, &before.before_anchor_at, &before.before_turn_id)?),
-            (None, Some(turn)) => Some(self.upper_ordinal(thread_id, &turn.requested_at, &turn.turn_id)?),
-            (None, None) => None,
-        };
-        let rows = match upper {
-            None => self.newest_turns.all((thread_id, limit))?,
-            Some(upper) => self.turns_below_ordinal.all((thread_id, upper, limit))?,
-        };
-        Ok(rows.iter().rev().filter_map(to_indexed_turn).collect())
-    }
     /// [`ThreadIndex::rewindable`](super::ThreadIndex::rewindable).
     ///
     /// A rewind to `turn` cuts the conversation just before its opening prompt (`target_turn_count = ordinal - 1`), so any SETTLED compaction
-    /// after that prompt lies between the cut and now: the provider no longer holds what it would roll back to, and refuses (§5.5). The
+    /// after that prompt lies between the cut and now: the provider no longer holds what it would roll back to, and refuses. The
     /// window's rule, exactly: "no compacted marker after the message"; an in-flight or failed compaction dropped nothing and withholds
     /// nothing. `markers` holds only the conversation's own markers (`schema.rs` `IndexedMarkerKind`), so a `compacted` row here is what
     /// `is_settled_conversation_compaction` accepts. The history page's turns and the prompt list's entries both ask here.
@@ -536,14 +490,14 @@ impl ThreadIndexQueries {
 
     fn prompt_entry(&self, thread_id: &str, candidate: PromptCandidate, text: &str) -> Result<ThreadPromptEntry> {
         let opened = self.turn_opened_by(thread_id, &candidate.message_id)?;
-        let shown = head_of(text, THREAD_PROMPT_TEXT_MAX_CHARS);
+        let shown = cap_text(text, THREAD_PROMPT_TEXT_MAX_CHARS);
         Ok(ThreadPromptEntry {
             message_id: candidate.message_id,
             turn_ordinal: opened.as_ref().map(|turn| turn.ordinal),
             rewindable: opened.as_ref().map(|turn| self.rewindable(thread_id, turn)).transpose()?,
             turn_id: opened.map(|turn| turn.turn_id).or(candidate.turn_id),
             truncated: shown.len() < text.len(),
-            text: shown.to_owned(),
+            text: shown.into_owned(),
             created_at: candidate.created_at,
             seq: candidate.seq,
         })
@@ -554,19 +508,6 @@ impl ThreadIndexQueries {
 fn clamp_prompts_limit(limit: f64) -> i64 {
     let requested = limit.floor();
     if requested.is_finite() { requested.clamp(1.0, THREAD_PROMPTS_MAX_LIMIT as f64) as i64 } else { THREAD_PROMPTS_DEFAULT_LIMIT }
-}
-
-/// The first `max` UTF-16 units of `text`, one fewer when the cut would leave the high half of a surrogate pair as the last unit
-/// (`cap_text`'s rule).
-fn head_of(text: &str, max: usize) -> &str {
-    let mut units = 0;
-    for (at, char) in text.char_indices() {
-        units += char.len_utf16();
-        if units > max {
-            return &text[..at];
-        }
-    }
-    text
 }
 
 /// The prompt list's cursor, opaque on the wire: `base64url(JSON {t, s})`, unpadded: the thread, and the seq of the oldest prompt the

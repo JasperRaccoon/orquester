@@ -87,10 +87,6 @@ pub fn fstat(fd: RawFd) -> Result<Stats> {
 pub fn fsync(fd: RawFd) -> Result<()> {
     on_fd(sys::fsync(fd), "fsync")
 }
-/// `fdatasyncSync(fd)`.
-pub fn fdatasync(fd: RawFd) -> Result<()> {
-    on_fd(sys::fdatasync(fd), "fdatasync")
-}
 /// `ftruncateSync(fd, len)`.
 pub fn ftruncate(fd: RawFd, len: i64) -> Result<()> {
     on_fd(sys::ftruncate(fd, len.max(0)), "ftruncate")
@@ -98,10 +94,6 @@ pub fn ftruncate(fd: RawFd, len: i64) -> Result<()> {
 /// `fchmodSync(fd, mode)`.
 pub fn fchmod(fd: RawFd, mode: i64) -> Result<()> {
     on_fd(sys::fchmod(fd, mode), "fchmod")
-}
-/// `fchownSync(fd, uid, gid)`.
-pub fn fchown(fd: RawFd, uid: i64, gid: i64) -> Result<()> {
-    on_fd(sys::fchown(fd, uid, gid), "fchown")
 }
 /// `futimesSync(fd, atime, mtime)`.
 pub fn futimes(fd: RawFd, atime: impl Into<FileTime>, mtime: impl Into<FileTime>) -> Result<()> {
@@ -167,14 +159,6 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
 /// `readFileSync(path, "utf8")`: invalid bytes read as U+FFFD, a BOM stays.
 pub fn read_file_to_string(path: &str) -> Result<String> {
     Ok(into_text(read_file(path)?))
-}
-/// `readFileSync(path, encoding)`.
-pub fn read_file_encoded(path: &str, encoding: Encoding) -> Result<String> {
-    Ok(encoding.decode(&read_file(path)?))
-}
-/// `readFileSync(fd)`: the rest of an open file, which stays open.
-pub fn read_file_fd(fd: RawFd) -> Result<Vec<u8>> {
-    read_all(fd, &unchecked)
 }
 pub(crate) fn into_text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
@@ -288,11 +272,6 @@ pub fn chmod(path: &str, mode: i64) -> Result<()> {
     valid(path, "path")?;
     at(sys::chmod(os(path), mode), "chmod", path)
 }
-/// `chownSync(path, uid, gid)`; -1 leaves one as it is.
-pub fn chown(path: &str, uid: i64, gid: i64) -> Result<()> {
-    valid(path, "path")?;
-    at(sys::chown(os(path), uid, gid), "chown", path)
-}
 /// `lchownSync(path, uid, gid)`: a link itself.
 pub fn lchown(path: &str, uid: i64, gid: i64) -> Result<()> {
     valid(path, "path")?;
@@ -301,12 +280,7 @@ pub fn lchown(path: &str, uid: i64, gid: i64) -> Result<()> {
 /// `utimesSync(path, atime, mtime)`: seconds, or `FileTime::date(ms)`.
 pub fn utimes(path: &str, atime: impl Into<FileTime>, mtime: impl Into<FileTime>) -> Result<()> {
     valid(path, "path")?;
-    at(sys::utimes(os(path), atime.into(), mtime.into(), true), "utime", path)
-}
-/// `lutimesSync(path, atime, mtime)`: a link itself.
-pub fn lutimes(path: &str, atime: impl Into<FileTime>, mtime: impl Into<FileTime>) -> Result<()> {
-    valid(path, "path")?;
-    at(sys::utimes(os(path), atime.into(), mtime.into(), false), "lutime", path)
+    at(sys::utimes(os(path), atime.into(), mtime.into()), "utime", path)
 }
 /// `mkdtempSync(prefix)`: the directory it made, `prefix` and six random characters.
 pub fn mkdtemp(prefix: &str) -> Result<String> {
@@ -406,23 +380,6 @@ pub fn readdir_recursive(path: &str) -> Result<Vec<String>> {
     }
     Ok(out)
 }
-/// `readdirSync(path, { recursive: true, withFileTypes: true })`. Follows links to directories.
-pub fn readdir_types_recursive(path: &str) -> Result<Vec<Dirent>> {
-    valid(path, "path")?;
-    let mut out = Vec::new();
-    let mut todo = VecDeque::from([path.to_owned()]);
-    while let Some(dir) = todo.pop_front() {
-        for (name, kind) in list(&dir)? {
-            let entry = dirent(&dir, name, kind);
-            let full = path::join(&[&dir, &entry.name]);
-            if entry.is_directory() || is_dir(&full) {
-                todo.push_back(full);
-            }
-            out.push(entry);
-        }
-    }
-    Ok(out)
-}
 /// The promise version of `readdir_recursive`: the same names, deepest directory last first.
 pub(crate) fn readdir_recursive_promise(path: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
@@ -439,7 +396,7 @@ pub(crate) fn readdir_recursive_promise(path: &str) -> Result<Vec<String>> {
     }
     Ok(out)
 }
-/// The promise version of `readdir_types_recursive`, which does not follow links.
+/// `readdir(path, { recursive: true, withFileTypes: true })`, in the same order; it does not follow links.
 pub(crate) fn readdir_types_recursive_promise(path: &str) -> Result<Vec<Dirent>> {
     let mut out = Vec::new();
     let mut todo = vec![(path.to_owned(), list(path)?)];

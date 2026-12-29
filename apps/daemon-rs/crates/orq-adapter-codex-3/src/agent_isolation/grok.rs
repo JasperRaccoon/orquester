@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-isolation/grok.ts
 //!
-//! Agent isolation: Grok exclusion lists and the profile `config.toml` (spec §6.3).
+//! Agent isolation: Grok exclusion lists and the profile `config.toml`.
 //!
 //! Verified with Grok 1.0.46:
 //! - `[skills] ignore` skips a listed directory's REAL entries but follows SYMLINKED ones, so every entry of `~/.claude/skills`,
@@ -14,15 +14,13 @@
 //!   `.claude/skills` is lost too (and `[skills] paths` cannot bring it back), so it stays on and the user path is ignored instead.
 //!   The same cells are also forced off by env ([`GROK_PROFILE_ENV`]), never `GROK_CLAUDE_SKILLS_ENABLED`.
 //! - Grok rewrites its `config.toml` itself: render it at every spawn.
+use super::cli_output::cli_output;
 use super::runtime_settings::{grok_runtime_config, structured_clone};
 use indexmap::IndexSet;
-use orq_agent_host_session_tools_1::agent_host::support::spawn::{SpawnProviderChildOptions, describe_exit, spawn_provider_child};
-use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
+use orq_agent_host_session_tools_1::agent_host::support::spawn::SpawnProviderChildOptions;
 use rt::path::join;
 use rt::sort::sort;
-use rt::{Env, Result, fs, json, str16};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use rt::{Env, Result, fs, json};
 use toml_patch::{PartialTomlFormat, TomlTable, TomlValue};
 
 /// Env for a profile Grok process: Claude and Cursor rules, agents, MCP servers and hooks off, Cursor skills off. Claude skills
@@ -96,7 +94,6 @@ async fn is_symlink(path: &str) -> bool {
 // --- [plugins] disabled: `grok inspect --json` ---
 
 const DEFAULT_INSPECT_TIMEOUT_MS: i64 = 30_000;
-const INSPECT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// `{ ok: true, names }` is `Ok(names)`, `{ ok: false, error }` is `Err(error)`.
 pub type GrokPluginNamesResult = std::result::Result<Vec<String>, String>;
@@ -117,54 +114,15 @@ pub struct GrokDiscoveredPluginNamesOptions {
 /// values, in report order, without duplicates. A spawn failure, a non-zero exit, a deadline or an unreadable report is an error
 /// text.
 pub async fn grok_discovered_plugin_names(options: GrokDiscoveredPluginNamesOptions) -> GrokPluginNamesResult {
-    let child = spawn_provider_child(SpawnProviderChildOptions {
+    let run = SpawnProviderChildOptions {
         command: options.grok_bin,
         args: options.args.unwrap_or_else(|| vec!["inspect".into(), "--json".into()]),
         env: options.env,
         cwd: options.cwd,
         kill_grace_ms: None,
-    })
-    .map_err(|error| format!("grok inspect could not start: {}", error.message()))?;
-    child.stdin.end();
-    let stdout: Rc<RefCell<Vec<u8>>> = Rc::default();
-    let stdout_bytes = Rc::new(Cell::new(0));
-    let stderr: Rc<RefCell<String>> = Rc::default();
-    let (out, bytes) = (stdout.clone(), stdout_bytes.clone());
-    child.stdout.on_data(move |chunk| {
-        if bytes.get() < INSPECT_MAX_BYTES {
-            out.borrow_mut().extend_from_slice(chunk);
-        }
-        bytes.set(bytes.get() + chunk.len());
-    });
-    let err = stderr.clone();
-    child.stderr.on_data(move |chunk| {
-        let mut err = err.borrow_mut();
-        err.push_str(&rt::stream::text(chunk));
-        let kept = str16::slice_from(&err, -2048).into_owned();
-        *err = kept;
-    });
-    let (exited, expired) = (child.exited.clone(), child.clone());
-    let deadline = DeadlineOptions::new("grok inspect --json", options.timeout_ms.unwrap_or(DEFAULT_INSPECT_TIMEOUT_MS))
-        .on_timeout(move || expired.kill().detach());
-    let reason = match with_deadline(async move { Ok(exited.await) }, deadline).await {
-        Ok(reason) => reason,
-        Err(error) => {
-            child.kill().await;
-            return Err(error.message().to_owned());
-        }
     };
-    if reason.code() != Some(0) {
-        let stderr = stderr.borrow();
-        let lines: Vec<&str> = str16::trim(&stderr).split('\n').collect();
-        let tail = lines[lines.len().saturating_sub(3)..].join("\n");
-        let tail = if tail.is_empty() { tail } else { format!(": {tail}") };
-        return Err(format!("grok inspect --json {}{tail}", describe_exit(&reason)));
-    }
-    if stdout_bytes.get() > INSPECT_MAX_BYTES {
-        return Err(format!("grok inspect --json printed more than {INSPECT_MAX_BYTES} bytes"));
-    }
-    let stdout = stdout.take();
-    parse_plugin_names(&String::from_utf8_lossy(&stdout))
+    let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_INSPECT_TIMEOUT_MS);
+    parse_plugin_names(&cli_output(run, "grok inspect --json", timeout_ms).await?)
 }
 
 /// `.plugins[].name` of an inspect report (exact strings; non-string names skipped).

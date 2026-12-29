@@ -9,6 +9,7 @@ import { watch } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { TestContext } from "node:test";
 
 import Fastify, { type FastifyInstance, type InjectOptions, type LightMyRequestResponse } from "fastify";
 import type { AgentAccountsResponse, EventMessage, UsageResponse } from "@orquester/api";
@@ -18,10 +19,15 @@ import { Broadcaster } from "../../broadcaster.ts";
 import { GitService } from "../../git.ts";
 import { InjectDaemonApi, type DaemonApi } from "../../mcp/daemon-api.ts";
 import { registerPrincipalHook } from "../../mcp/principal.ts";
+import { describeProjectPath } from "../../recent-projects.ts";
 import type { LsRemoteResult } from "../git-remote/index.ts";
 import type { ConditionalListOptions, ConditionalPage, PullRequestInfo, ReleaseInfo } from "../../providers/types.ts";
 import type { AccountsReader, UsageReader, WorkflowEngine } from "../contracts.ts";
+import type { FakeChatHost } from "../agent/testing/fake-chat-host.ts";
+import type { FakeClock } from "../agent/testing/fake-clock.ts";
+import { staticAccounts, staticUsage } from "../agent/testing/fake-context.ts";
 import { createWorkflowDaemon, type WorkflowDaemon } from "../daemon-wiring.ts";
+import { realClock } from "../clock.ts";
 import { registerWorkflowRoutes } from "../routes.ts";
 import type { ValidationCatalog } from "../agent/validation-catalog.ts";
 import { FileRunStore } from "../run-store.ts";
@@ -29,7 +35,7 @@ import { WorkflowSecretsService } from "../secrets.ts";
 import { WorkflowService, publishWorkflowEvents } from "../service.ts";
 import { WorkflowStateStore } from "../state-store.ts";
 import type { GitRemoteReader } from "../triggers/git-poller.ts";
-import { silentLogger } from "./fakes.ts";
+import { flush, silentLogger } from "./fakes.ts";
 
 const quietStoreLogger = { warn: () => undefined, error: () => undefined };
 
@@ -135,6 +141,10 @@ export async function boot(root: string, opts: BootOptions = {}): Promise<Booted
     runStore,
     engine: () => engine,
     savedPromptIds: () => [],
+    projectPathFilter: (projectPath) => {
+      const described = describeProjectPath(workspacesDir, projectPath);
+      return described ? { path: join(workspacesDir, described.workspace, described.name), workspace: described.workspace } : null;
+    },
     agentCatalogReady: async () => catalogRef?.ready()
   });
   await app.ready();
@@ -211,11 +221,56 @@ export async function boot(root: string, opts: BootOptions = {}): Promise<Booted
   };
 }
 
+/** One JSON request to the app; `body` is null when the answer has none. */
+export async function json<T>(h: Booted, method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: unknown): Promise<{ status: number; body: T }> {
+  const res = await h.inject({ method, url, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  return { status: res.statusCode, body: (res.body ? JSON.parse(res.body) : null) as T };
+}
+
 /** A run's end on the bus. */
 export const runFinished =
   (runId: string) =>
   (event: EventMessage): boolean =>
     event.channel === "workflows" && event.type === "workflowRun.finished" && (event.payload as { run?: { id?: string } })?.run?.id === runId;
+
+/** Whether the run's end was on the bus. */
+export const finishedIn = (h: Booted, runId: string) => (): boolean => h.events.some(runFinished(runId));
+
+/**
+ * Run the fake clock until `done()`: let real I/O (run.json writes, the routes) settle, then jump to
+ * the next fake timer — the agent block's waits, the fake provider's steps, the engine's throttles.
+ */
+export async function driveUntil(h: Booted, clock: FakeClock, done: () => boolean | Promise<boolean>, label: string): Promise<void> {
+  for (let step = 0; step < 20_000; step += 1) {
+    await flush(8);
+    await Promise.all([h.runStore.flush(), h.state.flush()]);
+    if (await done()) return;
+    const timer = clock.nextTimer();
+    await clock.advance(timer ? Math.min(1_000, Math.max(0, timer.at - clock.now().getTime())) : 0);
+  }
+  throw new Error(`driveUntil gave up: ${label}`);
+}
+
+/** A daemon over the fake chats of `host`, everything it times on `clock`; its temp appdir goes when the test ends. */
+export class Chats {
+  readonly projectPath: string;
+  private constructor(private readonly host: FakeChatHost, readonly dir: Awaited<ReturnType<typeof tempAppdir>>) {
+    this.projectPath = join(dir.workspacesDir, "acme", "app");
+  }
+
+  static async create(host: FakeChatHost, clock: FakeClock, t: TestContext): Promise<Chats> {
+    const dir = await tempAppdir();
+    t.after(() => dir.cleanup());
+    t.mock.method(realClock, "now", () => clock.now());
+    t.mock.method(realClock, "setTimeout", (fn: () => void, ms: number) => clock.setTimeout(fn, ms));
+    return new Chats(host, dir);
+  }
+
+  /** The daemon, or its restart. */
+  boot(): Promise<Booted> {
+    return boot(this.dir.root, { engineApi: () => this.host, accounts: staticAccounts(this.host), usage: staticUsage() });
+  }
+}
 
 /** Await a persisted-state change without sleeps; subscribe before the first read to avoid races. */
 export async function waitForFileState<T>(file: string, read: () => Promise<T>, ready: (value: T) => boolean): Promise<T> {

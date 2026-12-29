@@ -2,9 +2,7 @@ import React, { useId, useState } from "react";
 import { AlertCircle, ChevronDown, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Button, IconButton } from "../ui";
-import { gitProblem, type SyncOp } from "./sync";
-
-const NEXT_LABEL: Record<SyncOp, string> = { fetch: "Fetch", pull: "Pull", push: "Push" };
+import { gitProblem, SYNC_NAME, type SyncOp } from "./sync";
 
 /**
  * A git action that failed: what it means and the step that fixes it. Git's
@@ -53,7 +51,7 @@ export const GitProblemBanner: React.FC<{
             )}
             {next && (
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => onSync(next)}>
-                {NEXT_LABEL[next]}
+                {SYNC_NAME[next]}
               </Button>
             )}
           </div>

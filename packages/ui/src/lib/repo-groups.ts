@@ -1,6 +1,6 @@
 /**
- * The open workspace's projects grouped by the repo they are clones of
- * (spec 2026-10-18 §1): one group per `ProjectSummary.repoKey`, then every
+ * The open workspace's projects grouped by the repo they are clones of:
+ * one group per `ProjectSummary.repoKey`, then every
  * project without one under "OTHER PROJECTS". Pure — the sidebar feeds it the
  * store's projects, the repo identities and the collapsed set.
  */
@@ -42,12 +42,12 @@ export interface GroupProjectsInput {
 /** Project order: by name, as the daemon lists them. */
 const byName = (a: ProjectSummary, b: ProjectSummary): number => a.name.localeCompare(b.name);
 
-/** Group order: natural, case-insensitive. */
-const naturally = (a: string, b: string): number =>
+/** Label order: natural, case-insensitive. */
+export const naturally = (a: string, b: string): number =>
   a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
 /** `github.com/owner/repo` → `owner/repo`. */
-function withoutHost(repoKey: string): string {
+export function withoutHost(repoKey: string): string {
   const slash = repoKey.indexOf("/");
   return slash === -1 ? repoKey : repoKey.slice(slash + 1);
 }

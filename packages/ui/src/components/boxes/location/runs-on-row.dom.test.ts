@@ -1,73 +1,36 @@
 /**
- * The New project dialog's "Runs on" row (Ephemeral AI VMs spec §8.1): shown
+ * The New project dialog's "Runs on" row: shown
  * only while the plugin is on, a box choice loads its offers, and every tab
  * submits its usual request plus the box `location` through the server-side
  * create — the typed `git clone` path included.
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
-import type { BoxKind, BoxProviderId, CreateProjectRequest, PluginInfo } from "@orquester/api";
+import type { BoxKind, BoxProviderId, CreateProjectRequest } from "@orquester/api";
 
 import { useAppStore } from "../../../store/app";
 import { resetBoxes } from "../../../lib/boxes/store";
 import { box, change, kind, offers, provider } from "../../../lib/boxes/fixtures.test-helpers";
+import { pluginInfo } from "../../../lib/plugins.test-helpers";
 import type { NewProjectPreset } from "../../sidebar/NewProjectModal";
+import { buttonNamed, click, installDom, settle, type } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let NewProjectModal: typeof import("../../sidebar/NewProjectModal").NewProjectModal;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ NewProjectModal } = await import("../../sidebar/NewProjectModal"));
 });
 
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
-
-const plugin = (enabled: boolean): PluginInfo => ({
-  id: "ephemeral-vms",
-  name: "Ephemeral AI VMs",
-  description: "",
-  source: { label: "Built in", url: "" },
-  provider: "Orquester",
-  scope: "global",
-  updates: false,
-  platform: "supported",
-  enabled,
-  enabledWorkspaces: [],
-  current: null,
-  previous: null,
-  skippedVersion: null,
-  lastCheckAt: null,
-  lastError: null,
-  job: "idle"
-});
+const plugin = (enabled: boolean) => pluginInfo({ id: "ephemeral-vms", name: "Ephemeral AI VMs", updates: false, enabled });
 
 const MACOS = kind({ kind: "macos", providers: ["blacksmith"], fromHourlyUsd: 4.8, maxLifetimeMinutes: 7200 });
 const MAC_OFFERS = offers({
@@ -162,27 +125,10 @@ describe("the Runs on row of the new-project modal", () => {
     await settle();
   };
 
-  const settle = async () => {
-    for (let i = 0; i < 5; i += 1) {
-      await act(async () => {
-        for (let j = 0; j < 10; j += 1) await Promise.resolve();
-      });
-    }
-  };
-
   const text = () => document.body.textContent ?? "";
-  const buttonNamed = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name);
   const card = (title: string) =>
     [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent?.startsWith(title));
   const select = (label: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
-  const type = async (input: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  };
   const choose = async (el: HTMLSelectElement, value: string) => {
     const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, "value")!.set!;
     await act(async () => {
@@ -191,16 +137,11 @@ describe("the Runs on row of the new-project modal", () => {
     });
     await settle();
   };
-  const click = async (el: HTMLElement | undefined) => {
-    assert.ok(el, "element present");
-    await act(async () => el.click());
-    await settle();
-  };
 
   it("is hidden while the plugin is off", async () => {
     await open(false);
     assert.equal(text().includes("Runs on"), false);
-    assert.equal(document.querySelector('[role="radio"]') === null, true);
+    assert.equal(card("This host"), undefined);
   });
 
   it("shows this host, one card per rented kind and Set up more…, and names the kinds nobody rents once", async () => {

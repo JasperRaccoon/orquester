@@ -1,5 +1,5 @@
 /**
- * Thread lineage × session tools (spec 2026-10-14 §1.2, §6), at the adapter:
+ * Thread lineage × session tools, at the adapter:
  * a fork's child thread runs under its OWN per-thread `orquester-<key>`
  * registration and its own grant, and its ruleset allows only its own server —
  * never the parent's, whose ruleset OpenCode's fork may have copied.
@@ -15,10 +15,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { createOpenCodeAdapter } from "./index.ts";
 import { openCodeSessionToolsServerName } from "./session-tools.ts";
 import { makePeer } from "./testing/peer.ts";
@@ -127,26 +128,14 @@ function decides(ruleset: readonly Rule[], permission: string): string | undefin
   return ruleset.filter((rule) => matches(rule.permission)).at(-1)?.action;
 }
 
-test("a fork's child registers its own server under its own grant, and its ruleset allows only that server", async (t) => {
+/** The real adapter with `tools` over a peer in front of a fake of its own; all of it ends with the test. */
+async function rig(t: TestContext, tools: NonNullable<AdapterContext["sessionTools"]>) {
   const fake = new FakeOpenCode();
   await new Promise<void>((resolve) => fake.http.listen(0, "127.0.0.1", resolve));
   const upstream = `http://127.0.0.1:${(fake.http.address() as AddressInfo).port}`;
   const peer = makePeer();
-  const project = await mkdtemp(join(tmpdir(), "orq-opencode-fork-tools-"));
-  const abort = new AbortController();
-  const tools = recordingSessionTools();
-  let ids = 0;
-  const ctx: AdapterContext = {
-    logger: { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined },
-    clock: { now: () => new Date(0), nowIso: () => "2026-10-14T00:00:00.000Z" },
-    ids: {
-      eventId: () => `evt-${(ids += 1)}`,
-      messageId: (prefix: string) => `${prefix}-${(ids += 1)}`,
-      uuid: () => `uuid-${(ids += 1)}`
-    },
-    resolveAttachmentPath: async (_threadId, attachmentId) => join(peer.dir, attachmentId),
-    attachmentsDir: () => peer.dir,
-    logRawFrame: () => undefined,
+  const project = await mkdtemp(join(tmpdir(), "orq-opencode-session-tools-"));
+  const { context, abort } = createFakeContext({
     buildEnv: () => ({
       PATH: process.env.PATH ?? "",
       HOME: peer.dir,
@@ -155,16 +144,13 @@ test("a fork's child registers its own server under its own grant, and its rules
       MOCK_UPSTREAM: upstream
     }),
     resolveBin: async () => peer.bin,
-    sessionPath: () => "/usr/bin",
     tmpDir: () => peer.dir,
-    signal: abort.signal,
     sessionTools: tools
-  };
-  const adapter = await createOpenCodeAdapter(ctx);
+  });
+  const adapter = await createOpenCodeAdapter(context);
   // The host's one consumer of the adapter's stream.
-  const events: unknown[] = [];
   const consumed = (async () => {
-    for await (const event of adapter.events) events.push(event);
+    for await (const _event of adapter.events) void _event;
   })();
   t.after(async () => {
     await adapter.stopAll();
@@ -175,6 +161,12 @@ test("a fork's child registers its own server under its own grant, and its rules
     peer.cleanup();
     await rm(project, { recursive: true, force: true });
   });
+  return { fake, adapter, peer, project };
+}
+
+test("a fork's child registers its own server under its own grant, and its ruleset allows only that server", async (t) => {
+  const tools = recordingSessionTools();
+  const { fake, adapter, peer, project } = await rig(t, tools);
   const base: Omit<StartSessionInput, "threadId"> = {
     projectPath: project,
     cwd: project,
@@ -225,44 +217,11 @@ test("a fork's child registers its own server under its own grant, and its rules
   assert.equal(parentGrant!.revoked, false);
 });
 
-test("the thread's denied MCP servers are disconnected and ruled out — also without a grant (§12.1)", async (t) => {
+test("the thread's denied MCP servers are disconnected and ruled out — also without a grant", async (t) => {
   for (const failGrant of [false, true]) {
-    const fake = new FakeOpenCode();
-    await new Promise<void>((resolve) => fake.http.listen(0, "127.0.0.1", resolve));
-    const upstream = `http://127.0.0.1:${(fake.http.address() as AddressInfo).port}`;
-    const peer = makePeer();
-    const project = await mkdtemp(join(tmpdir(), "orq-opencode-deny-"));
-    const abort = new AbortController();
     const recording = recordingSessionTools(undefined, { deny: ["remote"] });
     const tools = failGrant ? { ...recording, issue: async () => Promise.reject(new Error("the endpoint could not bind")) } : recording;
-    let ids = 0;
-    const ctx: AdapterContext = {
-      logger: { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined },
-      clock: { now: () => new Date(0), nowIso: () => "2026-10-14T00:00:00.000Z" },
-      ids: { eventId: () => `evt-${(ids += 1)}`, messageId: (prefix: string) => `${prefix}-${(ids += 1)}`, uuid: () => `uuid-${(ids += 1)}` },
-      resolveAttachmentPath: async (_threadId, attachmentId) => join(peer.dir, attachmentId),
-      attachmentsDir: () => peer.dir,
-      logRawFrame: () => undefined,
-      buildEnv: () => ({ PATH: process.env.PATH ?? "", HOME: peer.dir, TMPDIR: peer.dir, MOCK_VERSION: "1.18.32", MOCK_UPSTREAM: upstream }),
-      resolveBin: async () => peer.bin,
-      sessionPath: () => "/usr/bin",
-      tmpDir: () => peer.dir,
-      signal: abort.signal,
-      sessionTools: tools
-    };
-    const adapter = await createOpenCodeAdapter(ctx);
-    const consumed = (async () => {
-      for await (const _event of adapter.events) void _event;
-    })();
-    t.after(async () => {
-      await adapter.stopAll();
-      abort.abort();
-      await consumed;
-      fake.http.closeAllConnections();
-      await new Promise<void>((resolve) => fake.http.close(() => resolve()));
-      peer.cleanup();
-      await rm(project, { recursive: true, force: true });
-    });
+    const { fake, adapter, peer, project } = await rig(t, tools);
     const started = await adapter.startSession({
       threadId: "thread-d",
       projectPath: project,

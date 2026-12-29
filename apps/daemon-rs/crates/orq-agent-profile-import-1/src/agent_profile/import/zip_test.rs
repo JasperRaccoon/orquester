@@ -1,69 +1,7 @@
 //! TS covers this module from `import.test.ts` (its store's crate); the outcomes here are what the TS module answers.
 use super::*;
+use crate::agent_profile::import::zip_testing::{ZipEntrySpec, make_zip, zipped};
 use rt::testing::temp_dir;
-
-/// An entry of [`make_zip`]; `declared` overrides the uncompressed size the headers state.
-#[derive(Default)]
-struct Spec {
-    name: &'static str,
-    data: Vec<u8>,
-    mode: Option<u32>,
-    deflate: bool,
-    declared: Option<u32>,
-    encrypted: bool,
-    bad_local: bool,
-    /// Bytes that are no deflated data.
-    corrupt: bool,
-}
-
-fn file(name: &'static str, data: &str) -> Spec {
-    Spec { name, data: data.into(), ..Spec::default() }
-}
-
-/// A minimal zip: stored or deflated entries with unix attributes.
-fn make_zip(entries: &[Spec]) -> Vec<u8> {
-    let (mut out, mut directory) = (Vec::new(), Vec::new());
-    let (u16, u32) = (|n: usize| (n as u16).to_le_bytes(), |n: u32| n.to_le_bytes());
-    for entry in entries {
-        let data = if entry.corrupt {
-            vec![0xff; 4]
-        } else if entry.deflate { rt::zlib::deflate_raw_sync(&entry.data, Default::default()).unwrap().to_vec() } else { entry.data.clone() };
-        let method = if entry.deflate || entry.corrupt { 8 } else { 0 };
-        let mode = entry.mode.unwrap_or(if entry.name.ends_with('/') { 0o040755 } else { 0o100644 });
-        let offset = out.len() as u32;
-        let mut common = Vec::new();
-        common.extend(u16(20));
-        common.extend(u16(0x0800 | usize::from(entry.encrypted)));
-        common.extend(u16(method));
-        common.extend([0; 4]);
-        common.extend(u32(rt::zlib::crc32(&entry.data)));
-        common.extend(u32(data.len() as u32));
-        common.extend(u32(entry.declared.unwrap_or(entry.data.len() as u32)));
-        common.extend(u16(entry.name.len()));
-        common.extend(u16(0));
-        out.extend(u32(if entry.bad_local { 1 } else { 0x04034b50 }));
-        out.extend(&common);
-        out.extend(entry.name.as_bytes());
-        out.extend(&data);
-        directory.extend(u32(0x02014b50));
-        directory.extend(u16(3 << 8 | 20));
-        directory.extend(&common);
-        directory.extend([0; 6]);
-        directory.extend(u32(mode << 16));
-        directory.extend(u32(offset));
-        directory.extend(entry.name.as_bytes());
-    }
-    let offset = out.len() as u32;
-    out.extend(&directory);
-    out.extend(u32(0x06054b50));
-    out.extend([0; 4]);
-    out.extend(u16(entries.len()));
-    out.extend(u16(entries.len()));
-    out.extend(u32(directory.len() as u32));
-    out.extend(u32(offset));
-    out.extend(u16(0));
-    out
-}
 
 const LIMITS: ZipLimits = ZipLimits { max_entries: 5, max_bytes: 1000 };
 
@@ -73,11 +11,11 @@ async fn extracts_files_folders_and_the_executable_bit() {
     let zip = dir.write(
         "ok.zip",
         make_zip(&[
-            file("p/", ""),
-            Spec { mode: Some(0o100755), ..file("p/run", "1") },
-            Spec { deflate: true, ..file("p/x/f", "two") },
-            file("__MACOSX/z", "junk"),
-            Spec { mode: Some(0o040755), ..file("d", "") },
+            zipped("p/", ""),
+            ZipEntrySpec { mode: Some(0o100755), ..zipped("p/run", "1") },
+            ZipEntrySpec { deflate: true, ..zipped("p/x/f", "two") },
+            zipped("__MACOSX/z", "junk"),
+            ZipEntrySpec { mode: Some(0o040755), ..zipped("d", "") },
         ]),
     );
     let dest = dir.join("out");
@@ -93,37 +31,37 @@ async fn extracts_files_folders_and_the_executable_bit() {
 
 #[rt::test]
 async fn refuses_the_whole_archive_on_any_bad_entry() {
-    let many = ["a", "b", "c", "d", "e", "f"].map(|name| file(name, ""));
+    let many = ["a", "b", "c", "d", "e", "f"].map(|name| zipped(name, ""));
     let refused = |why: &str| format!("The zip file was refused: {why}");
     let broken = |why: &str| format!("The zip file could not be extracted ({why}).");
     let shared = refused("two entries share one path.");
     let too_big = refused("it holds more than 1000 bytes uncompressed.");
-    let cases: Vec<(Vec<Spec>, String)> = vec![
-        (vec![file("a", "1"), file("a", "2")], shared.clone()),
-        (vec![file("a", "1"), Spec { deflate: true, ..file("a", "2") }], shared.clone()),
-        (vec![file("a", "1"), Spec { corrupt: true, ..file("a", "2") }], shared.clone()),
-        (vec![file("a/", ""), file("a", "1")], shared),
-        (vec![file("a", "1"), file("a/b", "2")], refused("\"a/b\" clashes with a file of the same name.")),
-        (vec![file("a", "1"), file("a/", "")], refused("\"a/\" clashes with a file of the same name.")),
-        (vec![file("a", "1"), file("a/b/c", "2")], refused("\"a/b/c\" clashes with a file of the same name.")),
-        (vec![file("../e", "1")], broken("invalid relative path: ../e")),
-        (vec![file("..\\e", "1")], broken("invalid relative path: ../e")),
-        (vec![file("/e", "1")], broken("absolute path: /e")),
-        (vec![file("C:/e", "1")], broken("absolute path: C:/e")),
-        (vec![file("./e", "1")], refused("\"./e\" leaves the archive's folder.")),
-        (vec![file("e\0x", "1")], refused("\"e\\0x\" has an invalid name.")),
-        (vec![Spec { mode: Some(0o120777), ..file("l", "/etc") }], refused("\"l\" is a symlink.")),
-        (vec![Spec { mode: Some(0o010644), ..file("l", "") }], refused("\"l\" is not a file or folder.")),
-        (vec![Spec { encrypted: true, declared: Some(1), ..file("l", "0123456789abc") }], refused("\"l\" is encrypted.")),
-        (vec![file("a", &"y".repeat(600)), file("b", &"y".repeat(600))], too_big),
+    let cases: Vec<(Vec<ZipEntrySpec>, String)> = vec![
+        (vec![zipped("a", "1"), zipped("a", "2")], shared.clone()),
+        (vec![zipped("a", "1"), ZipEntrySpec { deflate: true, ..zipped("a", "2") }], shared.clone()),
+        (vec![zipped("a", "1"), ZipEntrySpec { corrupt: true, ..zipped("a", "2") }], shared.clone()),
+        (vec![zipped("a/", ""), zipped("a", "1")], shared),
+        (vec![zipped("a", "1"), zipped("a/b", "2")], refused("\"a/b\" clashes with a file of the same name.")),
+        (vec![zipped("a", "1"), zipped("a/", "")], refused("\"a/\" clashes with a file of the same name.")),
+        (vec![zipped("a", "1"), zipped("a/b/c", "2")], refused("\"a/b/c\" clashes with a file of the same name.")),
+        (vec![zipped("../e", "1")], broken("invalid relative path: ../e")),
+        (vec![zipped("..\\e", "1")], broken("invalid relative path: ../e")),
+        (vec![zipped("/e", "1")], broken("absolute path: /e")),
+        (vec![zipped("C:/e", "1")], broken("absolute path: C:/e")),
+        (vec![zipped("./e", "1")], refused("\"./e\" leaves the archive's folder.")),
+        (vec![zipped("e\0x", "1")], refused("\"e\\0x\" has an invalid name.")),
+        (vec![ZipEntrySpec { mode: Some(0o120777), ..zipped("l", "/etc") }], refused("\"l\" is a symlink.")),
+        (vec![ZipEntrySpec { mode: Some(0o010644), ..zipped("l", "") }], refused("\"l\" is not a file or folder.")),
+        (vec![ZipEntrySpec { encrypted: true, declared_size: Some(1), ..zipped("l", "0123456789abc") }], refused("\"l\" is encrypted.")),
+        (vec![zipped("a", "y".repeat(600)), zipped("b", "y".repeat(600))], too_big),
         (
-            vec![Spec { deflate: true, declared: Some(10), ..file("b", &"x".repeat(5000)) }],
+            vec![ZipEntrySpec { deflate: true, declared_size: Some(10), ..zipped("b", "x".repeat(5000)) }],
             broken("too many bytes in the stream. expected 10. got at least 5000"),
         ),
         (many.into(), refused("it has more than 5 entries.")),
-        (vec![Spec { corrupt: true, ..file("b", "x") }], broken("invalid block type")),
-        (vec![Spec { deflate: true, declared: Some(50), ..file("b", "hello") }], broken("not enough bytes in the stream. expected 50. got only 5")),
-        (vec![Spec { bad_local: true, ..file("b", "x") }], broken("invalid local file header signature: 0x1")),
+        (vec![ZipEntrySpec { corrupt: true, ..zipped("b", "x") }], broken("invalid block type")),
+        (vec![ZipEntrySpec { deflate: true, declared_size: Some(50), ..zipped("b", "hello") }], broken("not enough bytes in the stream. expected 50. got only 5")),
+        (vec![ZipEntrySpec { bad_local: true, ..zipped("b", "x") }], broken("invalid local file header signature: 0x1")),
     ];
     let dir = temp_dir("orquester-import-zip-");
     for (i, (entries, why)) in cases.into_iter().enumerate() {

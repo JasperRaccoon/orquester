@@ -193,24 +193,20 @@ describe("wire window — what the frame leaves to load older", () => {
     assert.ok(kept && !kept.includes(asked) && !kept.includes(answered));
   });
 
-  it("keeps the newest plan proposal only while nothing implemented it, with the deltas that hold its text", () => {
+  it("keeps the newest plan proposal only while nothing implemented it", () => {
     const t = long();
-    const plan = row("plan-2", "t-2", "turn.proposed.completed", {});
-    const deltas = [
-      row("delta-a", "t-2", "turn.proposed.delta", { delta: "# Plan\n" }),
-      row("delta-b", "t-2", "turn.proposed.delta", { delta: "step one" })
-    ];
-    const withPlan = [...t.items.slice(0, 4), ...t.items.slice(4, 8), ...deltas, plan, ...t.items.slice(8)];
+    const plan = row("plan-2", "t-2", "turn.proposed.completed", { planMarkdown: "# Plan\nstep one" });
+    const streaming = row("plan-1", "t-2", "turn.proposed.delta", { planMarkdown: "# Pl" });
+    const withPlan = [...t.items.slice(0, 8), streaming, plan, ...t.items.slice(8)];
     const open = trimToWireWindow(withPlan, cutOf(t), everyRowBelow);
     assert.ok(open?.includes(plan), "not implemented: the composer still offers it");
-    assert.ok(deltas.every((delta) => open?.includes(delta)), "its text streamed: its deltas stay with it");
+    assert.ok(!open?.includes(streaming), "cut off while it streamed: nothing draws it");
     // The next turn's prompt implemented it: kept, the plan would read as not implemented.
     const implementing = { ...prompt(3), text: "PLEASE IMPLEMENT THIS PLAN:\n# Plan\nstep one", createdAt: "2026-10-24T00:00:01.000Z" };
     const plan2 = { ...plan, createdAt: AT };
     const implemented = withPlan.map((item) => (item.id === "user:t-3" ? implementing : item === plan ? plan2 : item));
     const gone = trimToWireWindow(implemented, cutOf(t), everyRowBelow);
     assert.ok(gone && !gone.includes(plan2) && !gone.includes(implementing));
-    assert.ok(!deltas.some((delta) => gone.includes(delta)));
   });
 
   it("drops a call whole or keeps it whole", () => {

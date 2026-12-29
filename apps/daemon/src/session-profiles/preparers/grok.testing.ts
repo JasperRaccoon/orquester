@@ -7,9 +7,10 @@
  * `resolveForAgent` would answer for it, plus a prepare context.
  */
 
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentHomes } from "../../agent-profile/adapters/types.ts";
+import { write } from "../../fs-testing.ts";
+import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import type { SessionProfilePrepareContext } from "../preparer.ts";
 import type { ResolvedAgentProfile } from "../resolve.ts";
 
@@ -54,11 +55,6 @@ export interface GrokProfileFixture {
   pluginCacheDir: string;
   context(input: { stagingDir: string; preparedDir: string }): SessionProfilePrepareContext<"grok">;
   warnings: string[];
-}
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
 }
 
 export async function makeGrokProfileFixture(
@@ -126,15 +122,7 @@ export async function makeGrokProfileFixture(
     skipped: []
   };
 
-  const systemHomes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: globalHome,
-    opencodeDir: join(home, ".config", "opencode"),
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const systemHomes = resolveAgentHomes({}, home);
   const appdir = join(root, "appdir");
   return {
     root,
@@ -152,7 +140,6 @@ export async function makeGrokProfileFixture(
       systemHomes,
       stagingDir,
       preparedDir,
-      previousPreparedDir: null,
       appdir,
       logger: { info: () => {}, warn: (message) => warnings.push(message) }
     })

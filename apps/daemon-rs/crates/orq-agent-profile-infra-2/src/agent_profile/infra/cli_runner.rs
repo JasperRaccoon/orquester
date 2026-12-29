@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/infra/cli-runner.ts
 //!
-//! Running an agent's own CLI (`claude plugin …`, `grok mcp …`, spec §4.1).
+//! Running an agent's own CLI (`claude plugin …`, `grok mcp …`).
 //!
 //! - argv only, never a shell: names and URLs in `args` come from the client.
 //! - An environment built explicitly, NEVER a spread of the daemon's own (it holds `ORQUESTER_*` secrets). The child gets
@@ -59,8 +59,6 @@ pub struct AgentCliRun {
     /// Deadline for the whole run.
     pub timeout_ms: i64,
     pub cwd: Option<String>,
-    /// Written to stdin, which is then closed; without it stdin is `/dev/null`.
-    pub input: Option<String>,
     /// Added to the built environment last. May deliberately set an agent home (`CODEX_HOME=<homes.codex_home>`); `ORQUESTER_*`
     /// names are refused.
     pub env: Option<IndexMap<String, String>>,
@@ -142,7 +140,8 @@ pub fn build_agent_cli_env(options: AgentCliEnvOptions<'_>, process_env: Option<
     Ok(env)
 }
 
-fn current_user(process_env: &Env) -> Option<String> {
+/// The name of the user the daemon runs as; without a passwd entry, what the environment calls it.
+pub fn current_user(process_env: &Env) -> Option<String> {
     match rt::os::user_info() {
         Ok(user) => Some(user.username),
         Err(_) => process_env.get("USER").or_else(|| process_env.get("LOGNAME")).cloned(),
@@ -170,18 +169,17 @@ impl CappedOutput {
     }
 }
 
-/// Runs the CLI and resolves when it has exited and its output is drained, whatever the exit code. Fails only when it could not be
-/// started (a missing binary, a bad cwd, a refused env name).
+/// Runs the CLI and resolves when it has exited and its output is drained, whatever the exit code; past the deadline it no longer
+/// waits for the output. Fails only when it could not be started (a missing binary, a bad cwd, a refused env name).
 pub async fn run_agent_cli(run: AgentCliRun) -> rt::Result<AgentCliResult> {
     let env = build_agent_cli_env(AgentCliEnvOptions { bin: Some(&run.bin), extra: run.env.as_ref() }, None)?;
     let grace_ms = run.kill_grace_ms.unwrap_or(CLI_KILL_GRACE_MS);
-    let stdin = if run.input.is_none() { Stdio::Ignore } else { Stdio::Pipe };
     let options = SpawnOptions {
         cwd: run.cwd,
         env: Some(env),
         // Its own process group, so a deadline also reaches the helpers it spawned.
         detached: true,
-        stdio: [stdin, Stdio::Pipe, Stdio::Pipe].into(),
+        stdio: [Stdio::Ignore, Stdio::Pipe, Stdio::Pipe].into(),
         ..SpawnOptions::default()
     };
     let child = process::spawn(&run.bin, &run.args, options)?;
@@ -200,12 +198,24 @@ pub async fn run_agent_cli(run: AgentCliRun) -> rt::Result<AgentCliResult> {
             }
         }
     };
+    // A helper that escaped the group could hold the pipes open forever.
+    let drop_output = {
+        let streams = [child.stdout.clone(), child.stderr.clone()];
+        move || {
+            for stream in streams.iter().flatten() {
+                stream.destroy();
+            }
+        }
+    };
     let deadline = {
-        let (timed_out, kill_timer) = (timed_out.clone(), kill_timer.clone());
+        let (timed_out, kill_timer, drop_output) = (timed_out.clone(), kill_timer.clone(), drop_output.clone());
         set_timeout(run.timeout_ms, move || {
             timed_out.set(true);
             signal_group(SIGTERM);
-            let timer = set_timeout(grace_ms, move || signal_group(SIGKILL));
+            let timer = set_timeout(grace_ms, move || {
+                signal_group(SIGKILL);
+                drop_output();
+            });
             kill_timer.replace(Some(timer));
         })
     };
@@ -233,13 +243,10 @@ pub async fn run_agent_cli(run: AgentCliRun) -> rt::Result<AgentCliResult> {
         });
     }
     {
-        let (streams, timed_out) = ([child.stdout.clone(), child.stderr.clone()], timed_out.clone());
+        let timed_out = timed_out.clone();
         child.once_exit(move |_, _| {
             if timed_out.get() {
-                // A helper that escaped the group could hold the pipes open forever; the CLI itself is gone.
-                for stream in streams.iter().flatten() {
-                    stream.destroy();
-                }
+                drop_output();
             }
         });
     }
@@ -253,12 +260,6 @@ pub async fn run_agent_cli(run: AgentCliRun) -> rt::Result<AgentCliResult> {
             let (stdout, stderr) = (stdout.borrow().text(), stderr.borrow().text());
             settled.resolve(Ok(AgentCliResult { code, signal, stdout, stderr, timed_out: timed_out.get() }));
         });
-    }
-
-    if let (Some(stdin), Some(input)) = (&child.stdin, run.input) {
-        // A child that exits without reading its input must not crash the daemon with EPIPE.
-        stdin.on_error(|_| {});
-        stdin.end_with(input);
     }
     settled.promise().await
 }
@@ -295,7 +296,7 @@ pub fn redact_cli_output(text: &str, options: &RedactCliOutputOptions) -> String
 
 fn cap_detail(text: &str) -> String {
     let trimmed = str16::trim(text);
-    if str16::len(trimmed) > CLI_ERROR_DETAIL_MAX { format!("{}…", str16::slice(trimmed, 0, CLI_ERROR_DETAIL_MAX as i64 - 1)) } else { trimmed.to_owned() }
+    if str16::len(trimmed) > CLI_ERROR_DETAIL_MAX { format!("{}…", str16::head(trimmed, CLI_ERROR_DETAIL_MAX - 1)) } else { trimmed.to_owned() }
 }
 
 /// [`run_agent_cli`], but a start failure, a deadline or a non-zero exit fails with 502 `AGENT_CLI_FAILED` carrying the redacted stderr

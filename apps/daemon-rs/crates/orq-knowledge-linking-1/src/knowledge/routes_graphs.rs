@@ -1,22 +1,22 @@
 //! Port of apps/daemon/src/knowledge/routes-graphs.ts
 //!
-//! Knowledge Graph plugin: the graph routes (paths from `knowledge_routes`; spec
-//! docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Routes and events"). Both transports, behind the same bearer hook as
-//! every `/api` route. Every refusal is `{ code, message }` with a `KnowledgeErrorCode`; every route refuses with 409 `KNOWLEDGE_DISABLED` while
-//! the plugin is off.
+//! Knowledge Graph plugin: the graph routes (paths from `knowledge_routes`).
+//! Both transports, behind the same bearer hook as every `/api` route. Every
+//! refusal is `{ code, message }` with a `KnowledgeErrorCode`; every route
+//! refuses with 409 `KNOWLEDGE_DISABLED` while the plugin is off.
 //!
 //! - `GET graphs`: `KnowledgeGraphsResponse`: every graph for the user; for a chat (an in-chat agent's server-stamped principal, else
 //!   `?sessionId=`), only the graphs it knows.
 //! - `POST graphs`, `PATCH graphs/:id`, `DELETE graphs/:id`: the USER's only: an in-chat agent is refused (agents do not create, rename or delete
 //!   graphs; the user does that in the Knowledge tab).
-//! - `GET graphs/:id/export`: the graph as one graph file (`application/zip`, an attachment), and `POST graphs/import`: a NEW graph from one, 201
-//!   (spec 2026-12-03-knowledge-graph-export-import-design.md). The USER's only. The upload is the raw `application/octet-stream` body (never
-//!   base64 in JSON), streamed to a scratch file capped at `MAX_UPLOAD_BYTES` and removed before the answer; a refusal that leaves the body unread
-//!   closes the connection.
-//! - Updating a copy (spec 2026-12-12-knowledge-graph-update-from-file-design.md): `POST graphs/import?offerUpdate=1` answers 200
-//!   `KnowledgeGraphUpdateOffer` when the file's graph is a copy here (without the flag: 409 `KNOWLEDGE_GRAPH_EXISTS`); `POST graphs/:id/update`
-//!   applies the preview, 200; `DELETE graphs/:id/update/:previewId` drops it, 204 (also for one already gone). The USER's only.
-use super::store::errors::{KnowledgeError, KnowledgeLogger, knowledge_framework_error};
+//! - `GET graphs/:id/export`: the graph as one graph file (`application/zip`, an attachment), and `POST graphs/import`: a NEW graph from one, 201.
+//!   The USER's only. The upload is the raw `application/octet-stream` body (never
+//!   base64 in JSON), streamed to a scratch file capped at `MAX_UPLOAD_BYTES` and removed once it is answered; a refusal that leaves the body
+//!   unread closes the connection.
+//! - Updating a copy: `POST graphs/import?offerUpdate=1` answers 200 `KnowledgeGraphUpdateOffer` when the file's graph is a copy here (without
+//!   the flag: 409 `KNOWLEDGE_GRAPH_EXISTS`); `POST graphs/:id/update` applies the preview, 200; `DELETE graphs/:id/update/:previewId` drops it,
+//!   204 (also for one already gone). The USER's only.
+use super::store::errors::{KnowledgeError, KnowledgeLogger, knowledge_framework_error, parse};
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_api_5::api_pkg::{
@@ -32,10 +32,9 @@ use rt::fs::{self, ReadStreamOptions};
 use rt::json::{self, Value};
 use rt::{Error, LocalBoxFuture, Result, str16};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 use serde_json::json;
 use std::rc::Rc;
-use zod::{Schema, z};
+use zod::z;
 
 /// What [`KnowledgeGraphRoutesDeps::export_graph`] wrote.
 #[derive(Clone)]
@@ -103,18 +102,6 @@ zod::schema! {
         ("mode", z::enum_(KNOWLEDGE_GRAPH_UPDATE_MODES.iter().map(|mode| mode.as_str()))),
     ])
     .strict();
-}
-
-/// `value ?? {}` as `schema` reads it.
-fn parse<T: DeserializeOwned>(schema: &Schema, value: Option<Value>, what: &str) -> Result<T> {
-    let value = value.filter(|value| !value.is_null()).unwrap_or_else(|| json!({}));
-    let parsed = schema.safe_parse(&value).map_err(|error| {
-        let issue = error.first();
-        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(String::new, |issue| format!("{}: ", issue.path_join(".")));
-        let message = issue.map_or("invalid", |issue| &issue.message);
-        KnowledgeError::new(KnowledgeErrorCode::Invalid, format!("Invalid {what} — {place}{message}."))
-    })?;
-    json::from_value(parsed)
 }
 
 /// `?offerUpdate=1` (or `true`): the client can show an update instead of the refusal.

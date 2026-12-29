@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/session-tools/route.ts
 //!
-//! Session tools: the daemon's socket-only route (design §1.1), `POST /api/agent-host/session-tools/call`: the in-chat transport of the unified
-//! catalog (design 2026-10-15 §3.3). Every call runs through THE executor (`mcp/executor.rs`) over the catalog's chat tools, as a `Thread` caller
+//! Session tools: the daemon's socket-only route, `POST /api/agent-host/session-tools/call`: the in-chat transport of the unified
+//! catalog. Every call runs through THE executor (`mcp/executor.rs`) over the catalog's chat tools, as a `Thread` caller
 //! built here from the thread's own tab and head: its title, permission mode, whether its running turn plans, the workflow-owned trait (owner +
 //! lineage walk) and the exchange (`caused_by` of its running turn). Never from the arguments.
 //!
@@ -24,7 +24,7 @@ use orq_mcp_1::mcp::result::to_safe_tool_error;
 use orq_mcp_2::mcp::addressing::canonical_project;
 use orq_mcp_4::mcp::reads::{list_sessions, read_thread_head};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, RefreshCaller, ToolCall, execute_tool_call};
-use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, ApprovalPort, Audience, NowFn, ThreadCaller, ToolCaller};
+use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience, ThreadCaller, ToolCaller};
 use orq_mcp_gate_1::mcp::gate::scope::is_workflow_owned;
 use orq_mcp_gate_1::mcp::gate::turn_policy::exchange_of_turn;
 use orq_session_tools_1::session_tools::contract::SessionSecretRequests;
@@ -66,14 +66,10 @@ pub struct SessionToolRouteDeps {
     pub resolve_thread: Rc<dyn Fn(&str) -> Option<SessionToolThread>>,
     /// The daemon's in-process API for handlers; `None` while it does not exist yet.
     pub api: Rc<dyn Fn() -> Option<Rc<dyn DaemonApi>>>,
-    /// The chat tools by name (default: the catalog's `chat` audience, then the legacy aliases, spec §14.1).
+    /// The chat tools by name (default: the catalog's `chat` audience, then the legacy aliases).
     pub lookup: Option<Rc<dyn Fn(&str) -> Option<AnyOrquesterTool>>>,
-    /// Cards and grants. `None`: the daemon's wiring (`executor_ports`); `Some(None)` (TS `null`): every card is refused.
-    pub approvals: Option<Option<Rc<dyn ApprovalPort>>>,
     /// The daemon's secret requests (`request_secret`); absent where none is wired.
     pub secret_requests: Option<Rc<dyn SessionSecretRequests>>,
-    /// Default: `rt::time::now_ms`.
-    pub now: Option<NowFn>,
 }
 impl SessionToolRouteDeps {
     /// Only what is required; the defaults for the rest.
@@ -87,14 +83,12 @@ impl SessionToolRouteDeps {
             resolve_thread: Rc::new(resolve_thread),
             api: Rc::new(api),
             lookup: None,
-            approvals: None,
             secret_requests: None,
-            now: None,
         }
     }
 }
 
-/// The calling chat as the gate judges it, read NOW from its tab and its head (§3.2 `ToolCaller`): the project canonical when it is one, else "" (no
+/// The calling chat as the gate judges it, read NOW from its tab and its head (`ToolCaller`): the project canonical when it is one, else "" (no
 /// own project: every target is "other"; the contract's `project_path`). Fails with a `ToolError` `THREAD_NOT_FOUND` when no tab has the thread, or
 /// with the read's own error.
 pub async fn build_thread_caller(
@@ -176,7 +170,7 @@ async fn call_session_tool(deps: &SessionToolRouteDeps, request: &Request, reply
     // A Knowledge Graph worker chat reads untrusted entry text: whatever its manifest advertised (a fallback, a degraded read), it may call its two
     // worker tools and nothing else.
     if thread.owner_kind.as_deref() == Some(KNOWLEDGE_WORKER_OWNER_KIND) && !KNOWLEDGE_WORKER_TOOLS.contains(&call.name.as_str()) {
-        let message = format!("Session tool {} not found.", str16::slice(&call.name, 0, 100));
+        let message = format!("Session tool {} not found.", str16::head(&call.name, 100));
         return reply.code(200).send_json(&to_safe_tool_error(&ToolError::new("TOOL_NOT_FOUND", message).into()));
     }
     let Some(api) = (deps.api)() else {
@@ -219,10 +213,10 @@ async fn call_session_tool(deps: &SessionToolRouteDeps, request: &Request, reply
             }
             lookup.as_ref().map_or_else(|| chat_tool_by_name(name, None), |lookup| lookup(name))
         })),
-        approvals: deps.approvals.clone(),
+        approvals: None,
         refresh_caller: Some(refresh_caller),
         secret_requests: deps.secret_requests.clone(),
-        now: deps.now.clone(),
+        now: None,
         new_id: None,
     };
     let result: CallToolResult = match build_thread_caller(&*api, &call.thread_id, &thread, &call.call_id, Some(delivered)).await {

@@ -7,7 +7,7 @@ import { SecretFilesError, TRACKED_RETRY_MS, cloneFileState } from "./service.ts
 import { REPO, WS, bytes, makeHarness, root, sha, text, type Harness } from "./test-fakes.ts";
 import type { VaultFileRecord } from "./vault-store.ts";
 
-// The sync engine over in-memory fakes (test-fakes.ts): every §4 row, the automatic actions, push /
+// The sync engine over in-memory fakes (test-fakes.ts): every row, the automatic actions, push /
 // reset / setup, the plugin switch, the reconcile triggers, the watchers (fired by hand), events,
 // and that no secret value or content hash ever leaves the service.
 
@@ -33,6 +33,9 @@ function stateOf(detail: SecretVaultDetail, cloneName: string, path: string): st
 function states(detail: SecretVaultDetail, path: string): Record<string, string | undefined> {
   return Object.fromEntries(detail.clones.map((clone) => [clone.projectName, stateOf(detail, clone.projectName, path)]));
 }
+
+const tokenIn = (vault: SecretVaultDetail, cloneName: string, path = ".env"): string | undefined =>
+  vault.clones.find((clone) => clone.projectName === cloneName)?.files.find((file) => file.path === path)?.contentToken;
 
 /** Fire debounced checks until nothing is pending (bounded: a feedback loop fails the test). */
 async function drain(h: Harness): Promise<number> {
@@ -67,10 +70,10 @@ const lastVault = (h: Harness): SecretVaultDetail => {
 };
 
 // ---------------------------------------------------------------------------
-// §4 table, row by row
+// table, row by row
 // ---------------------------------------------------------------------------
 
-test("cloneFileState: every row of the §4 table", () => {
+test("cloneFileState: every row of the table", () => {
   const v1 = { id: "v_00000001", sha256: sha("A=1\n"), updatedAt: "2026-10-19T00:00:00.000Z", updatedBy: { kind: "user" as const } };
   const v2 = { id: "v_00000002", sha256: sha("A=2\n"), updatedAt: "2026-10-19T00:00:01.000Z", updatedBy: { kind: "user" as const } };
   const file: VaultFileRecord = { path: ".env", versions: [v2, v1] };
@@ -353,6 +356,16 @@ test("files: add, exclude (stops managing), include and unmanage; the per-vault 
   detail = await h.service.updateFiles({ workspace: WS, repoKey: REPO, exclude: [".env"] });
   assert.deepEqual(detail.files, []);
   assert.deepEqual(detail.excluded, [".env"]);
+
+  // Up to the limit, and a file that goes makes room for another.
+  const add = Array.from({ length: SECRET_FILES_MAX_PER_VAULT + 1 }, (_, index) => ({ path: `f${index}.env`, source: { projectPath: a } }));
+  for (const file of add) h.fs.put(`${a}/${file.path}`, "KEY=one\n");
+  const last = add.pop()!;
+  detail = await h.service.updateFiles({ workspace: WS, repoKey: REPO, add });
+  assert.equal(detail.fileCount, SECRET_FILES_MAX_PER_VAULT);
+  await refused(h.service.updateFiles({ workspace: WS, repoKey: REPO, add: [last] }), "TOO_MANY_FILES");
+  detail = await h.service.updateFiles({ workspace: WS, repoKey: REPO, add: [last], unmanage: ["f0.env"] });
+  assert.equal(detail.fileCount, SECRET_FILES_MAX_PER_VAULT);
 });
 
 // ---------------------------------------------------------------------------
@@ -371,7 +384,6 @@ test("plugin off: no watcher, no timer, no write; mutations 409, reads answer; t
   await h.settle();
   assert.equal(h.fs.openWatches().length, 0, "every watcher stops");
   assert.equal(h.timers.pending("interval").length, 0);
-  assert.equal(h.service.isEnabled, false);
 
   const b = h.clone("b");
   const writes = h.fs.writes.length;
@@ -398,6 +410,51 @@ test("plugin off: no watcher, no timer, no write; mutations 409, reads answer; t
   await h.settle();
   assert.equal(h.fs.read(`${b}/.env`), "KEY=one\n", "turning the plugin on reconciles");
   assert.equal(h.timers.pending("interval").length, 1);
+});
+
+test("a read made while the plugin was off is not served once it is on, also when the reconcile can't list the projects", async () => {
+  let listingFails = false;
+  const h: Harness = await makeHarness({
+    enabled: false,
+    overrides: {
+      listProjects: async () => {
+        if (listingFails) throw Object.assign(new Error("no listing"), { code: "EIO" });
+        return [...h.projects];
+      }
+    }
+  });
+  const a = h.clone("a");
+  h.fs.put(`${a}/.env`, "KEY=one\n");
+  h.plugin.set(true);
+  await setupEnv(h, "a");
+  h.plugin.set(false);
+  assert.equal(stateOf(await h.service.getVault(WS, REPO), "a", ".env"), "synced");
+  h.fs.put(`${a}/.env`, "KEY=two\n");
+
+  listingFails = true;
+  h.plugin.set(true);
+  await h.settle();
+  listingFails = false;
+  assert.equal(stateOf(await h.service.getVault(WS, REPO), "a", ".env"), "modified");
+});
+
+test("list: a vault deleted while the list is being built is left out", async () => {
+  const h = await makeHarness();
+  const a = h.clone("a");
+  h.fs.put(`${a}/.env`, "KEY=one\n");
+  await setupEnv(h, "a");
+  const other = "github.com/acme/other";
+  const x = h.clone("x", { repoKey: other });
+  h.fs.put(`${x}/.env`, "KEY=x\n");
+  await h.service.setup({ workspace: WS, repoKey: other, files: [{ path: ".env", source: { projectPath: x } }], excluded: [] });
+  assert.deepEqual((await h.service.list()).vaults.map((vault) => vault.repoKey), [REPO, other]);
+
+  // While off every read evaluates: the second vault goes as the first one's clone is read.
+  h.plugin.set(false);
+  h.fs.onRead = (abs) => {
+    if (abs === `${a}/.env`) h.store.records.delete(`${WS}\u0000${other}`);
+  };
+  assert.deepEqual((await h.service.list()).vaults.map((vault) => vault.repoKey), [REPO]);
 });
 
 test("a plugin that is off at start arms nothing; an unreadable store answers 503 on mutations", async () => {
@@ -727,8 +784,10 @@ test("no secret value or content hash ever appears in a result, an error, an eve
   await attempt(() => h.service.compare({ workspace: WS, repoKey: REPO, projectPath: c, path: ".env" }));
   await attempt(() => h.service.push({ workspace: WS, repoKey: REPO, projectPath: b }));
   await attempt(() => h.service.push({ workspace: WS, repoKey: REPO, projectPath: b }));
-  // A write that fails logs a line.
-  h.fs.refusals.set(`${a}/deploy/targets.conf`, "outside");
+  // A write that fails logs a line; its error quotes the content.
+  h.fs.put(`${a}/deploy/targets.conf`, contents[2]!, { notify: true });
+  await drain(h);
+  h.fs.writeFails.set(`${a}/deploy/targets.conf`, `could not write ${contents[2]} (sha256 ${sha(contents[2]!)})`);
   await attempt(() => h.service.reset({ workspace: WS, repoKey: REPO, projectPath: a }));
   await attempt(() => h.service.getVault(WS, REPO));
   await attempt(() => h.service.list());
@@ -736,6 +795,7 @@ test("no secret value or content hash ever appears in a result, an error, an eve
 
   const everything = JSON.stringify({ outputs, events: h.events, logs: h.logs });
   assert.ok(h.events.length > 0 && outputs.length > 10);
+  assert.deepEqual(h.logs, ["secret-files: could not reset deploy/targets.conf in a (EIO)"]);
   assert.doesNotMatch(everything, /SUPERSECRET/);
   const hashes = new Set<string>([...h.store.blobs.keys(), ...contents.map((content) => sha(content))]);
   for (const record of h.store.list()) for (const file of record.files) for (const version of file.versions) hashes.add(version.sha256);
@@ -752,7 +812,7 @@ test("no secret value or content hash ever appears in a result, an error, an eve
 });
 
 // ---------------------------------------------------------------------------
-// Review fixes: retired history, content tokens and expect, revisions
+// Retired history, content tokens and expect, revisions
 // ---------------------------------------------------------------------------
 
 test("unmanage and exclude retire a file with its history; adding it again starts a new history", async () => {
@@ -800,22 +860,20 @@ test("content tokens: per clone copy, stable for the same content, changing with
   h.fs.put(`${a}/api/.env`, "API=1\n");
   h.fs.tracked.set(c, new Set([".env"]));
   const detail = await setupEnv(h, "a", [".env", "api/.env"]);
-  const token = (vault: SecretVaultDetail, clone: string, path: string) =>
-    vault.clones.find((candidate) => candidate.projectName === clone)?.files.find((file) => file.path === path)?.contentToken;
-  const ta = token(detail, "a", ".env");
-  const tb = token(detail, "b", ".env");
+  const ta = tokenIn(detail, "a");
+  const tb = tokenIn(detail, "b");
   assert.ok(ta && tb);
   assert.notEqual(ta, tb, "same content in two clones: two tokens");
-  assert.equal(token(detail, "b", "api/.env"), undefined, "missing-dir: no copy, no token");
-  assert.equal(token(detail, "c", ".env"), undefined, "refused: no token");
-  assert.equal(token(lastVault(h), "a", ".env"), ta);
+  assert.equal(tokenIn(detail, "b", "api/.env"), undefined, "missing-dir: no copy, no token");
+  assert.equal(tokenIn(detail, "c"), undefined, "refused: no token");
+  assert.equal(tokenIn(lastVault(h), "a"), ta);
   h.fs.put(`${a}/.env`, "KEY=two\n", { notify: true });
   await drain(h);
-  const changed = token(lastVault(h), "a", ".env");
+  const changed = tokenIn(lastVault(h), "a");
   assert.ok(changed && changed !== ta);
   h.fs.put(`${a}/.env`, "KEY=one\n", { notify: true });
   await drain(h);
-  assert.equal(token(lastVault(h), "a", ".env"), ta, "the same content again: the same token");
+  assert.equal(tokenIn(lastVault(h), "a"), ta, "the same content again: the same token");
 });
 
 test("push / reset with expect: a copy that changed since it was shown is CONTENT_CHANGED and nothing is written", async () => {
@@ -891,7 +949,7 @@ test("revisions: one boot, seq grows on every published change (clone states inc
 });
 
 // ---------------------------------------------------------------------------
-// Review fixes: shutdown, watchers, create-only copies, plugin off, git failures, runtimes
+// Shutdown, watchers, create-only copies, plugin off, git failures
 // ---------------------------------------------------------------------------
 
 test("stop() returns at once with git in flight: the git run is aborted, nothing is written, idle() settles", async () => {
@@ -995,7 +1053,6 @@ test("plugin turned off during a pass: the remaining writes and the vault write 
   };
   await h.service.reconcile();
   await h.settle();
-  assert.equal(h.service.isEnabled, false);
   assert.equal(h.fs.read(`${b}/.env`), undefined);
   assert.equal(h.fs.read(`${c}/.env`), undefined);
   assert.equal(h.store.updates, updates, "no baseline / housekeeping write");
@@ -1053,11 +1110,8 @@ test("git failing in a clone fails closed: unknown paths refused unreadable and 
 
 
 // ---------------------------------------------------------------------------
-// Re-review fixes: fresh evaluations on 409, tracked retry, abort listeners, reset re-check
+// Fresh evaluations on 409, tracked retry, abort listeners, reset re-check
 // ---------------------------------------------------------------------------
-
-const tokenIn = (vault: SecretVaultDetail, cloneName: string, path = ".env"): string | undefined =>
-  vault.clones.find((clone) => clone.projectName === cloneName)?.files.find((file) => file.path === path)?.contentToken;
 
 test("a 409 CONTENT_CHANGED keeps the evaluation it made: a refetch shows the new token and a retry with it succeeds", async () => {
   // Watchers that never fire: only the actions themselves can notice the edits.

@@ -3,7 +3,7 @@
  * time, `live` on painted frames, `stalled` after silence (the canvas keeps its
  * last frame), a reconnect after long silence or a failure with jittered
  * backoff (the shared daemon reconnect policy, woken early when the page comes
- * back), fatal errors that stop retrying, and rolling stats.
+ * back), and fatal errors that stop retrying.
  */
 
 import {
@@ -15,45 +15,13 @@ import {
 import {
   DeviceStreamError,
   type DeviceStreamCallbacks,
-  type DeviceStreamState,
-  type DeviceStreamStats,
-  type DeviceTransport
+  type DeviceStreamState
 } from "./types.ts";
 
 const DEFAULT_STALL_MS = 2_000;
 const DEFAULT_RECONNECT_AFTER_MS = 15_000;
 /** Consecutive attempts without a frame before the state reads `error` (retries continue). */
 const ERROR_AFTER_FAILURES = 3;
-const RATE_WINDOW_MS = 2_000;
-
-/** Frames and bytes over a sliding window. */
-class RateMeter {
-  private readonly samples: Array<{ at: number; frames: number; bytes: number }> = [];
-
-  add(frames: number, bytes: number): void {
-    this.samples.push({ at: performance.now(), frames, bytes });
-    this.prune();
-  }
-
-  rates(): { fps: number; kbps: number } {
-    this.prune();
-    let frames = 0;
-    let bytes = 0;
-    for (const sample of this.samples) {
-      frames += sample.frames;
-      bytes += sample.bytes;
-    }
-    const seconds = RATE_WINDOW_MS / 1000;
-    return { fps: Math.round((frames / seconds) * 10) / 10, kbps: Math.round((bytes * 8) / 1000 / seconds) };
-  }
-
-  private prune(): void {
-    const cutoff = performance.now() - RATE_WINDOW_MS;
-    let drop = 0;
-    while (drop < this.samples.length && this.samples[drop]!.at <= cutoff) drop++;
-    if (drop) this.samples.splice(0, drop);
-  }
-}
 
 /** One connection attempt. Its signal aborts when it is superseded or the session closes. */
 export interface StreamAttempt {
@@ -63,7 +31,6 @@ export interface StreamAttempt {
 }
 
 export interface StreamLifecycleOptions {
-  readonly transport: DeviceTransport;
   readonly callbacks: DeviceStreamCallbacks;
   readonly connect: (attempt: StreamAttempt) => void;
   /** `null` disables stall detection (input-only sockets, slow screenshot polls use their own). */
@@ -89,18 +56,12 @@ export class StreamLifecycle {
   private failures = 0;
   private started = false;
   private everPainted = false;
-  private readonly meter: RateMeter;
-  private framesPainted = 0;
-  private bytesReceived = 0;
-  private reconnects = 0;
   private width = 0;
   private height = 0;
-  private decoder: string | null = null;
   private readonly stallMs: number | null;
   private readonly reconnectAfterMs: number;
 
   constructor(private readonly options: StreamLifecycleOptions) {
-    this.meter = new RateMeter();
     this.stallMs = options.stallMs === undefined ? DEFAULT_STALL_MS : options.stallMs;
     this.reconnectAfterMs = options.reconnectAfterMs ?? DEFAULT_RECONNECT_AFTER_MS;
   }
@@ -126,8 +87,6 @@ export class StreamLifecycle {
   /** A frame was painted; `width`×`height` is its size. */
   frame(width: number, height: number): void {
     if (this.closed) return;
-    this.framesPainted++;
-    this.meter.add(1, 0);
     this.failures = 0;
     this.backoffAttempt = 0;
     this.everPainted = true;
@@ -141,13 +100,6 @@ export class StreamLifecycle {
     this.options.callbacks.onFrame?.();
   }
 
-  /** Payload bytes arrived (counted for kbps whether or not they paint). */
-  received(bytes: number): void {
-    if (this.closed) return;
-    this.bytesReceived += bytes;
-    this.meter.add(0, bytes);
-  }
-
   /** Mark the attempt usable without frames (input-only sockets). */
   ready(): void {
     if (this.closed) return;
@@ -155,10 +107,6 @@ export class StreamLifecycle {
     this.failures = 0;
     this.backoffAttempt = 0;
     if (this.stateValue !== "live") this.setState("live", null);
-  }
-
-  setDecoder(name: string | null): void {
-    this.decoder = name;
   }
 
   warn(message: string): void {
@@ -184,35 +132,32 @@ export class StreamLifecycle {
     });
   }
 
+  /** Replace the running attempt with a fresh one; the last frame stays, and a live stream stays live. */
+  reopen(): void {
+    // Between attempts, or ended by a fatal error: nothing is running.
+    if (this.closed || !this.controller) return;
+    this.endAttempt();
+    this.beginAttempt();
+    this.armWatchdog(this.stateValue === "live");
+  }
+
   close(): void {
     if (this.closed) return;
     this.endAttempt();
     this.setState("closed", null);
   }
 
-  stats(): DeviceStreamStats {
-    const { fps, kbps } = this.meter.rates();
-    return {
-      transport: this.options.transport,
-      fps,
-      kbps,
-      decoder: this.decoder,
-      framesPainted: this.framesPainted,
-      bytesReceived: this.bytesReceived,
-      reconnects: this.reconnects,
-      width: this.width,
-      height: this.height
-    };
-  }
-
   private connectNext(): void {
     if (this.closed) return;
-    if (this.attemptId > 0) this.reconnects++;
+    if (this.stateValue !== "connecting" && this.stateValue !== "error") this.setState("connecting", this.errorValue);
+    this.armWatchdog(false);
+    this.beginAttempt();
+  }
+
+  private beginAttempt(): void {
     const id = ++this.attemptId;
     const controller = new AbortController();
     this.controller = controller;
-    if (this.stateValue !== "connecting" && this.stateValue !== "error") this.setState("connecting", this.errorValue);
-    this.armWatchdog(false);
     const attempt: StreamAttempt = {
       signal: controller.signal,
       current: () => !this.closed && this.attemptId === id && this.controller === controller

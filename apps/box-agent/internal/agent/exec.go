@@ -157,24 +157,7 @@ func (a *Agent) processEnv(extra map[string]string, unset []string, pty *wire.Pt
 		env.setDefault("USER", info.User)
 		env.setDefault("LOGNAME", info.User)
 	}
-	if pty != nil {
-		term := pty.Term
-		if term == "" {
-			term = "xterm-256color"
-		}
-		env.set("TERM", term)
-	}
-	for _, key := range unset {
-		env.del(key)
-	}
-	keys := make([]string, 0, len(extra))
-	for key := range extra {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		env.set(key, extra[key])
-	}
+	env.applyRequest(extra, unset, pty)
 	return env.list()
 }
 
@@ -223,6 +206,29 @@ func (m *envMap) setDefault(key, value string) {
 
 func (m *envMap) del(key string) {
 	delete(m.values, envKey(key))
+}
+
+// applyRequest applies an exec request: TERM for a pty, then `unset` removed, then `extra`
+// merged over the rest.
+func (m *envMap) applyRequest(extra map[string]string, unset []string, pty *wire.PtySpec) {
+	if pty != nil {
+		term := pty.Term
+		if term == "" {
+			term = "xterm-256color"
+		}
+		m.set("TERM", term)
+	}
+	for _, key := range unset {
+		m.del(key)
+	}
+	keys := make([]string, 0, len(extra))
+	for key := range extra {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		m.set(key, extra[key])
+	}
 }
 
 func (m *envMap) list() []string {
@@ -432,7 +438,6 @@ func (a *Agent) openExec(ch *Channel, spec *wire.ExecSpec) {
 		ch.OpenFailed(err)
 		return
 	}
-	var exited sync.Once
 	exitedCh := make(chan struct{})
 	ch.SetHandlers(
 		func(cols, rows int) { _ = proc.resize(cols, rows) },
@@ -474,7 +479,7 @@ func (a *Agent) openExec(ch *Channel, spec *wire.ExecSpec) {
 		pumpPair{ch.StreamWriter(wire.StreamStderr), proc.stderr()},
 	)
 	code, signal := proc.wait()
-	exited.Do(func() { close(exitedCh) })
+	close(exitedCh)
 	pumps.drain(proc)
 	// A pump that still has not returned (a read that ignored the close) can
 	// no longer write: EOF fences both streams first.
@@ -502,26 +507,16 @@ func (a *Agent) openDetached(ch *Channel, spec *wire.ExecSpec, start *startSpec)
 			return
 		}
 	}
-	proc, err := start.launch()
+	d, err := a.launchDetached(spec.Detach.ProcID, capacity, start)
 	if err != nil {
 		ch.OpenFailed(err)
 		return
 	}
-	d := &detachedProc{
-		id:      spec.Detach.ProcID,
-		proc:    proc,
-		pty:     start.pty != nil,
-		ring:    newRing(capacity),
-		running: true,
-		pid:     proc.pid(),
-		stdin:   proc.stdin(),
-		startID: processStartID(proc.pid()),
-	}
-	if !a.procs.add(d) {
-		proc.kill()
-		ch.OpenFailed(rpcErr("EEXIST", "a detached process with this id is running"))
+	if d == nil {
+		// orq-agent is stopping: the link is about to close, which ends this open too.
 		return
 	}
+	proc := d.proc
 	a.log.Printf("detached process %s started", d.id)
 	a.persistProcs()
 	go func() {
@@ -544,6 +539,35 @@ func (a *Agent) openDetached(ch *Channel, spec *wire.ExecSpec, start *startSpec)
 		a.log.Printf("detached process %s ended", d.id)
 	}()
 	a.runViewer(ch, d, 0, true)
+}
+
+// launchDetached starts and registers a detached process; nil without an error when orq-agent
+// is stopping (an update was installed).
+func (a *Agent) launchDetached(id string, capacity int64, start *startSpec) (*detachedProc, error) {
+	a.startMu.RLock()
+	defer a.startMu.RUnlock()
+	if a.installed || a.stopped() {
+		return nil, nil
+	}
+	proc, err := start.launch()
+	if err != nil {
+		return nil, err
+	}
+	d := &detachedProc{
+		id:      id,
+		proc:    proc,
+		pty:     start.pty != nil,
+		ring:    newRing(capacity),
+		running: true,
+		pid:     proc.pid(),
+		stdin:   proc.stdin(),
+		startID: processStartID(proc.pid()),
+	}
+	if !a.procs.add(d) {
+		proc.kill()
+		return nil, rpcErr("EEXIST", "a detached process with this id is running")
+	}
+	return d, nil
 }
 
 type ringWriter struct {

@@ -1,17 +1,16 @@
 /**
- * Agent profile — the right rail's manager for each agent CLI's own global
- * configuration: MCP servers, skills, plugins, plugin marketplaces, hooks,
- * slash commands and the global instruction file
- * (docs/superpowers/specs/2026-09-28-agent-profile-design.md).
+ * Agent profile (Settings > Agent config): the manager for each agent CLI's
+ * own global configuration: MCP servers, skills, plugins, plugin marketplaces,
+ * hooks, slash commands and the global instruction file.
  *
  * The CLIs' own files are the only source of truth: the daemon reads them for
  * every snapshot and writes them through each vendor's own path. Nothing here
  * is persisted by Orquester except the stash of items that have no native
- * "off" (spec §4.4).
+ * "off".
  *
  * Secret values (an MCP server's env and headers) never cross the wire: a
  * view carries `{key, set: true}` and a draft sends a new value, `keep`, or
- * nothing (spec §8).
+ * nothing.
  */
 
 import type { DaemonPointingReason } from "./index.ts";
@@ -51,7 +50,7 @@ export const PROFILE_ITEM_KIND_LABELS: Record<ProfileItemKind, { one: string; ma
   command: { one: "Command", many: "Commands" }
 };
 
-/** The kinds each agent has (spec §3), in the order the panel lists them. */
+/** The kinds each agent has, in the order the panel lists them. */
 export const AGENT_PROFILE_KINDS: Record<AgentProfileAgentId, readonly ProfileItemKind[]> = {
   claude: ["mcp", "skill", "plugin", "marketplace", "hook", "command"],
   codex: ["mcp", "skill", "plugin", "marketplace", "hook", "command"],
@@ -71,7 +70,7 @@ export const AGENT_PROFILE_CREATABLE_KINDS: Record<AgentProfileAgentId, readonly
   opencode: ["mcp", "skill", "plugin", "command"]
 };
 
-/** The kinds "Copy to…" moves between agents (spec §6). */
+/** The kinds "Copy to…" moves between agents. */
 export const PROFILE_COPYABLE_KINDS: readonly ProfileItemKind[] = ["mcp", "skill", "command"];
 
 // ---------------------------------------------------------------------------
@@ -108,7 +107,7 @@ export interface ProfileItemWarning {
 }
 
 export interface ProfileItem {
-  /** Stable, content-derived: `<kind>:<name>`; hooks `hook:<event>:<16 hex>` (spec §4.3). */
+  /** Stable, content-derived: `<kind>:<name>`; hooks `hook:<event>:<16 hex>`. */
   id: string;
   kind: ProfileItemKind;
   name: string;
@@ -123,7 +122,7 @@ export interface ProfileItem {
   source: ProfileItemSource;
   /** Display only: the file or directory the item lives in (a stash path while off by stash). */
   path?: string;
-  /** Off by stash (spec §4.4) rather than by a native flag. */
+  /** Off by stash rather than by a native flag. */
   stashed?: boolean;
   /** Content hash of the item and its on/off state; every mutation of the item carries it back. */
   revision: string;
@@ -133,7 +132,7 @@ export interface ProfileItem {
 }
 
 export interface ProfileInstructionsInfo {
-  /** The global instruction file this agent loads (spec §3), whether or not it exists yet. */
+  /** The global instruction file this agent loads, whether or not it exists yet. */
   path: string;
   exists: boolean;
   bytes: number;
@@ -187,6 +186,8 @@ export interface AgentProfileOverviewResponse {
 export interface SecretEntryView {
   key: string;
   set: true;
+  /** The key is configured but its value is not stored (a profile made from an export): `keep` is refused, enter one. */
+  missing?: true;
 }
 
 /** An env or header entry as the client sends it: a new value, or keep the current one. Absent = removed. */
@@ -206,7 +207,7 @@ export interface McpServerView {
   /** Per-agent, non-secret extras ({@link MCP_ADVANCED_FIELDS}). */
   advanced?: Record<string, unknown>;
   /**
-   * boxes (spec 2026-10-19 §8.4): in a chat whose project runs in a box, run this server INSIDE
+   * boxes: in a chat whose project runs in a box, run this server INSIDE
    * the box rather than on the host behind `orq-agent mcp-bridge` — for a server that must act on
    * the box. Its env and header secrets then reach the box, in process env only. Absent = false.
    */
@@ -222,6 +223,7 @@ export interface McpServerDraft {
   env?: SecretEntryDraft[];
   url?: string;
   headers?: SecretEntryDraft[];
+  /** On update, `null` removes a key; Grok keeps the ones left out as they are on disk. */
   advanced?: Record<string, unknown>;
   /** boxes: see {@link McpServerView.runInBox}. Absent: unchanged on update, false on create. */
   runInBox?: boolean;
@@ -343,11 +345,6 @@ export interface CopyProfileItemRequest {
   onConflict?: ProfileConflictPolicy;
 }
 
-/** `DELETE /api/agent-profile/:agent/items/:id?revision=` */
-export interface DeleteProfileItemQuery {
-  revision: string;
-}
-
 /**
  * Every mutation answers the agent's fresh snapshot (for a copy: the TARGET
  * agent's), the ids it created or changed, and notes worth telling the owner
@@ -440,7 +437,6 @@ export const agentProfileRoutes = {
 
 /** The `/events` channel every profile change is broadcast on. */
 export const AGENT_PROFILE_CHANNEL = "agent-profile";
-export type AgentProfileEventType = "agentProfile.changed";
 
 /** `agentProfile.changed`: refetch the agent when `revision` differs from the one held. */
 export interface AgentProfileChangedPayload {
@@ -610,6 +606,18 @@ export const MCP_ADVANCED_FIELDS: Record<AgentProfileAgentId, readonly ProfileFi
   opencode: [{ key: "timeout", label: "Timeout (ms)", type: "number" }]
 };
 
+/** The fields of a Codex or Grok MCP server that name environment variables the CLI reads for it. */
+const MCP_ENV_REF_FIELDS = ["bearer_token_env_var", "env_http_headers", "env_vars"] as const;
+
+/** The environment variable names an MCP server's config table, or its `advanced` settings, refers to. */
+export function mcpEnvRefs(config: Record<string, unknown>): string[] {
+  return MCP_ENV_REF_FIELDS.flatMap((field) => {
+    const value = config[field];
+    const names: unknown[] = typeof value === "object" && value !== null ? Object.values(value) : [value];
+    return names.filter((name): name is string => typeof name === "string");
+  });
+}
+
 /** The MCP transports each agent accepts. */
 export const MCP_TRANSPORTS: Record<AgentProfileAgentId, readonly McpTransport[]> = {
   claude: ["stdio", "http", "sse"],
@@ -673,7 +681,7 @@ export const PROFILE_HOOK_EVENTS: Partial<Record<AgentProfileAgentId, readonly s
 export const PROFILE_HOOK_EVENTS_WITHOUT_MATCHER: readonly string[] = ["UserPromptSubmit", "Stop", "Interrupt"];
 
 // ---------------------------------------------------------------------------
-// Approval-card reads (unified MCP design 2026-10-15 §7.1, §7.2)
+// Approval-card reads
 // ---------------------------------------------------------------------------
 //
 // What an `edit_agent_profile` approval card reads: an item's files in full, an import scan's
@@ -714,7 +722,7 @@ export interface ProfilePreviewTree {
 export interface ProfileItemFilesResponse extends ProfilePreviewTree {
   itemId: string;
   revision: string;
-  /** An installed plugin: what it ships (as {@link ProfilePluginPreviewResponse.provides}). */
+  /** An installed plugin: what it ships (as {@link ProfilePluginPreviewResponse.provides}); absent when the plugin is one file. */
   provides?: ProfilePluginPreviewResponse["provides"];
   /** An installed plugin whose files cannot be read (its cache is missing or empty): why. `files` is then empty. */
   unreadable?: string;
@@ -793,9 +801,21 @@ export interface ProfilePluginPreviewResponse {
 /**
  * `POST` (socket-only): would this MCP definition reach this daemon's `/mcp`? The values may hold
  * a credential: the daemon compares them with its verifier and answers the reason only.
- * `id`: the item's current values (read daemon-side) are checked too.
+ * `envRefs`: names of environment variables the server's credential is read from ({@link mcpEnvRefs}).
+ * `id`: the item's current values (read daemon-side) are checked too. `transportSwitched`: the item
+ * moves between stdio and remote, so of its current values only its environment references remain.
+ * `replaced`: what an update writes over or removes, so the item's current values there are left out.
  */
 export const DAEMON_MCP_SERVERS_CHECK_ROUTE = "/api/agent-profile/daemon-mcp-servers/check";
+
+/** The parts of an MCP item an update replaces: the keys of its maps it names, and its arguments and command. */
+export interface DaemonMcpReplaced {
+  env?: string[];
+  headers?: string[];
+  advanced?: string[];
+  args?: boolean;
+  command?: boolean;
+}
 
 export interface DaemonMcpCheckRequest {
   agent: AgentProfileAgentId;
@@ -803,6 +823,9 @@ export interface DaemonMcpCheckRequest {
   name: string;
   url?: string;
   values?: string[];
+  envRefs?: string[];
+  transportSwitched?: boolean;
+  replaced?: DaemonMcpReplaced;
 }
 
 export interface DaemonMcpCheckResponse {

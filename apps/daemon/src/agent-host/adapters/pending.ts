@@ -1,7 +1,9 @@
 /**
  * Pending snapshots seed the registry synchronously before cache reads and probes.
- * They use unknown status/auth and installed:false to avoid premature auth errors.
- * Include only model catalogs available without I/O.
+ * They use unknown status/auth and installed:false: status "error" would raise the
+ * client's "sign in again" toast for a provider nobody has looked at.
+ * Each carries the best model catalog the adapter can name without I/O: a snapshot
+ * with no model is unlaunchable.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/makeManagedServerProvider.ts:69-73`

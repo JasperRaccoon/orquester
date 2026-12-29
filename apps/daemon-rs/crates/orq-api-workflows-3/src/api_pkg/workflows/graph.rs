@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/graph.ts
 //!
-//! Automated workflows, the graph: handles, order, reachability and the engine's readiness step (spec §3.4). Pure functions over
+//! Automated workflows, the graph: handles, order, reachability and the engine's readiness step. Pure functions over
 //! a definition; shared by the daemon's engine and the MCP.
 //!
 //! In this port TS's structural `NodeLike`, `EdgeLike` and `GraphLike` are traits. A [`Workflow`] is a graph as it is; any other
@@ -96,7 +96,7 @@ impl NodeLike for RawNode {
     }
 }
 
-/// An edge as the helpers read it; `has_loop` marks a loop edge (spec 2026-11-10 §7.1), which every order, readiness and
+/// An edge as the helpers read it; `has_loop` marks a loop edge, which every order, readiness and
 /// reachability helper leaves out.
 pub trait EdgeLike {
     fn id(&self) -> &str;
@@ -235,7 +235,7 @@ pub fn output_handles(node: &(impl NodeLike + ?Sized)) -> Vec<String> {
     match node.node_type() {
         WorkflowNodeType::TriggerManual | WorkflowNodeType::TriggerSchedule | WorkflowNodeType::TriggerGit => handles(&["success"]),
         WorkflowNodeType::Agent => {
-            // Declared outcomes replace `success` (spec 2026-11-10 §5.1).
+            // Declared outcomes replace `success`.
             let outcomes = agent_outcome_ids(node);
             if outcomes.is_empty() {
                 return handles(&["success", "error"]);
@@ -303,12 +303,12 @@ pub fn workflow_handle_label(node: &(impl NodeLike + ?Sized), handle: &str) -> S
     handle.to_owned()
 }
 
-/// A loop edge (spec 2026-11-10 §7.1): it carries `loop` settings and points back to an ancestor.
+/// A loop edge: it carries `loop` settings and points back to an ancestor.
 pub fn is_loop_edge(edge: &(impl EdgeLike + ?Sized)) -> bool {
     edge.has_loop()
 }
 
-/// The graph without its loop edges: the forward graph (§7.1). The edges stay borrowed when none is a loop edge. Every order,
+/// The graph without its loop edges: the forward graph. The edges stay borrowed when none is a loop edge. Every order,
 /// readiness and reachability helper here already reads only it; this is for callers that walk `edges` themselves.
 pub fn without_loop_edges<G: GraphLike + ?Sized>(graph: &G) -> GraphView<'_, G::Node, G::Edge> {
     let edges = graph.edges();
@@ -316,11 +316,6 @@ pub fn without_loop_edges<G: GraphLike + ?Sized>(graph: &G) -> GraphView<'_, G::
         return GraphView::new(graph.nodes(), edges);
     }
     GraphView { nodes: graph.nodes(), edges: edges.iter().filter(|edge| !is_loop_edge(*edge)).cloned().collect() }
-}
-
-/// The loop edges of a graph, in definition order.
-pub fn loop_edges<G: GraphLike + ?Sized>(graph: &G) -> Vec<&G::Edge> {
-    graph.edges().iter().filter(|edge| is_loop_edge(*edge)).collect()
 }
 
 /// Triggers start runs and notes never run: neither takes an input edge.
@@ -343,7 +338,7 @@ struct Adjacency<'a> {
 }
 
 /// Adjacency over executable nodes, forward edges only: edges naming a missing or note node are ignored, and so are loop edges; a
-/// loop edge is followed only by the engine's loop mechanism, never by an order, a readiness step or a reachability walk (§7.1).
+/// loop edge is followed only by the engine's loop mechanism, never by an order, a readiness step or a reachability walk.
 fn adjacency<G: GraphLike + ?Sized>(workflow: &G) -> Adjacency<'_> {
     let ids: Vec<&str> = executable_nodes(workflow).into_iter().map(NodeLike::id).collect();
     let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(position, &id)| (id, position)).collect();
@@ -483,13 +478,13 @@ pub fn downstream_of<G: GraphLike + ?Sized>(workflow: &G, node_id: &str) -> Inde
     walk(node_id, &adjacency(workflow).out).into_iter().map(str::to_owned).collect()
 }
 
-/// The loop edge leaving `node_id` on `handle`, when there is one (a handle with a loop edge carries exactly that edge, §7.1; the
+/// The loop edge leaving `node_id` on `handle`, when there is one (a handle with a loop edge carries exactly that edge; the
 /// first one is returned if a definition breaks that rule).
 pub fn loop_edge_from<'a, G: GraphLike + ?Sized>(workflow: &'a G, node_id: &str, handle: &str) -> Option<&'a G::Edge> {
     workflow.edges().iter().find(|edge| edge.source() == node_id && edge.source_handle() == handle && is_loop_edge(*edge))
 }
 
-/// The reset set (§3, §7.2) of a loop edge pointing at `target`: the blocks taking it runs again, its target and every block
+/// The reset set of a loop edge pointing at `target`: the blocks taking it runs again, its target and every block
 /// downstream of the target through forward edges (the loop's source among them). Notes never are.
 pub fn loop_reset_set<G: GraphLike + ?Sized>(workflow: &G, target: &str) -> IndexSet<String> {
     let mut set = downstream_of(workflow, target);
@@ -513,7 +508,7 @@ pub fn reachable_from_triggers<G: GraphLike + ?Sized>(workflow: &G) -> IndexSet<
     seen
 }
 
-// Readiness (dead-path elimination, §3.4)
+// Readiness (dead-path elimination)
 
 rt::string_enum! {
     /// How an edge stands in a run.

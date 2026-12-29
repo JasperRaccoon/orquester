@@ -1,14 +1,15 @@
 /**
  * The small pieces the right rail's panels are built from, so Saved prompts,
  * History, Secrets, workflows and Agent Profiles read as one surface: the
- * search field, the scope switch, the section label, the chip, the switch,
- * the row chrome, the notice, the loading shape and the empty state.
+ * search field, the scope switch, the section label, the chip, the row chrome,
+ * the notice, the loading shape and the empty state.
  */
 
 import React from "react";
 import { AlertTriangle, Check, Search, X } from "lucide-react";
 
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { Glide } from "../ui/glide";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
@@ -33,9 +34,8 @@ export const RailSearchInput: React.FC<{
   placeholder: string;
   /** Accessible name; defaults to the placeholder. */
   label?: string;
-  autoFocus?: boolean;
   id?: string;
-}> = ({ value, onChange, placeholder, label, autoFocus, id }) => (
+}> = ({ value, onChange, placeholder, label, id }) => (
   <div className="relative min-w-0 flex-1">
     <Search
       size={14}
@@ -46,13 +46,12 @@ export const RailSearchInput: React.FC<{
       id={id}
       type="search"
       value={value}
-      autoFocus={autoFocus}
       aria-label={label ?? placeholder}
       placeholder={placeholder}
       spellCheck={false}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && value.length > 0) {
+        if (event.key === "Escape" && value.length > 0 && !isComposingKey(event)) {
           event.preventDefault();
           event.stopPropagation();
           onChange("");
@@ -259,63 +258,6 @@ export const RailNotice: React.FC<{
       </button>
     ) : null}
   </div>
-);
-
-/**
- * An on/off switch on a card (a workflow's Enabled, an agent-profile item's
- * on/off): a 20 px track in a fixed-size target — 40 px tall on a phone
- * (`sheet`) — so a row never shifts around it. `label` is its accessible name,
- * `title` its tooltip. Disabled, it keeps its size. The track is `ui/switch`'s.
- */
-export const RailSwitch: React.FC<{
-  checked: boolean;
-  label: string;
-  title?: string;
-  sheet: boolean;
-  onChange: (checked: boolean) => void;
-  disabled?: boolean;
-  /** A change is in flight: it refuses clicks, yet keeps its focus. */
-  busy?: boolean;
-  className?: string;
-}> = ({ checked, label, title, sheet, onChange, disabled = false, busy = false, className }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    aria-label={label}
-    aria-busy={busy ? true : undefined}
-    aria-disabled={busy ? true : undefined}
-    title={title}
-    disabled={disabled}
-    onClick={() => {
-      if (!busy) onChange(!checked);
-    }}
-    className={cn(
-      "group inline-flex shrink-0 items-center justify-center rounded-md",
-      "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-      "disabled:cursor-not-allowed aria-disabled:cursor-progress",
-      sheet ? "h-10 w-12" : "h-7 w-10 coarse:h-10 coarse:w-12",
-      className
-    )}
-  >
-    <span
-      aria-hidden
-      className={cn(
-        "relative inline-flex h-5 w-9 items-center rounded-full transition-colors duration-150",
-        "group-disabled:opacity-40 group-aria-disabled:opacity-60",
-        checked
-          ? "bg-accent-solid can-hover:group-enabled:group-hover:bg-accent-solid-hover"
-          : "bg-neutral-700 can-hover:group-enabled:group-hover:bg-neutral-600"
-      )}
-    >
-      <span
-        className={cn(
-          "inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ease-out-expo motion-reduce:transition-none",
-          checked ? "translate-x-[18px]" : "translate-x-[3px]"
-        )}
-      />
-    </span>
-  </button>
 );
 
 /**

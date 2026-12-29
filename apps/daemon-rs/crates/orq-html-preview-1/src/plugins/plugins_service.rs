@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/plugins/plugins-service.ts
 //!
-//! The built-in plugins behind Settings → Plugins (spec §3.3, §4.3–4.4, §5). Both are turned on once for the whole server (`enabled`). "Better TS
+//! The built-in plugins behind Settings → Plugins. Each is turned on once for the whole server (`enabled`). "Better TS
 //! Typecheck" is one engine (tsrs or tsc-rs, native ports of TypeScript 7) installed and kept up to date under `<appdir>/daemon/plugins/ts-rust/`, and
 //! redirected to from every `tsc` an Orquester session runs inside a workspace while the plugin is on. "Excalidraw Whiteboard" ships with the app: its
 //! state is only `enabled`, which the clients read to offer the whiteboard tab; it has no jobs.
@@ -22,7 +22,7 @@
 //!
 //! `events` emits TS's `"changed"` with the whole [`PluginsResponse`] after every state or job change, in order.
 //!
-//! Boxes (Ephemeral AI VMs spec §10): the box tooling provisioner reads ts-rust's state through `ts_rust_tooling_state` and reports each box's install back
+//! Boxes: the box tooling provisioner reads ts-rust's state through `ts_rust_tooling_state` and reports each box's install back
 //! (`set_box_tooling_status_source`, `box_tooling_changed`) as `PluginInfo::boxes`.
 //!
 //! Every plugin the daemon downloads (`updates: true`) has a [`PluginUpdater`] and its own job lane: checks, installs, rollback and removing downloads run
@@ -54,7 +54,7 @@ use orq_root_3::broadcaster::EventPublisher;
 use rt::abort::{AbortController, AbortSignal};
 use rt::console::{Logger, console};
 use rt::events::{Emitter, Subscription};
-use rt::promise::Deferred;
+use rt::promise::enqueue_on;
 use rt::time::{Timer, set_interval};
 use rt::{Env, Error, LocalBoxFuture, Promise, Result, fs, json, path};
 use serde_json::{Map, Value};
@@ -197,23 +197,6 @@ pub struct PluginsService {
     inflight: RefCell<IndexMap<u64, Promise<()>>>,
     next_inflight: Cell<u64>,
     stopped: Cell<bool>,
-}
-
-/// Runs `task` after everything queued, whether that failed or not. The queue moves on once whoever waits for `task` has been told.
-fn enqueue_on<T: Clone + 'static>(queue: &RefCell<Promise<()>>, task: impl Future<Output = T> + 'static) -> Promise<T> {
-    let settled = Deferred::new();
-    let previous = queue.replace(settled.promise());
-    let run = rt::spawn(async move {
-        previous.await;
-        task.await
-    });
-    let ran = run.clone();
-    rt::spawn(async move {
-        ran.await;
-        settled.resolve(());
-    })
-    .detach();
-    run
 }
 
 impl PluginsService {
@@ -523,13 +506,14 @@ impl PluginsService {
         Self::assert_idle(&lane)?;
         let (this, own) = (self.this(), lane.clone());
         let run: Promise<Result<()>> = enqueue_on(&lane.job_queue, async move {
-            if this.state(id).enabled == Some(true) {
-                let message = "Turn the plugin off before removing its downloads.";
-                return Err(PluginsError::new(409, PluginsErrorCode::PluginEnabled, message).into());
-            }
             let updater = own.updater.clone();
+            // Checked on the fresh record: turning the plugin on may be queued ahead of this write.
             let cleared = this.mutate(async move |config: &mut PluginsConfig| {
                 let mut state = plugin_state_of(config, id.as_str())?;
+                if state.enabled == Some(true) {
+                    let message = "Turn the plugin off before removing its downloads.";
+                    return Err(PluginsError::new(409, PluginsErrorCode::PluginEnabled, message).into());
+                }
                 updater.clear_records(&mut state);
                 put_state(config, id, &state);
                 Ok(())
@@ -542,7 +526,7 @@ impl PluginsService {
         self.get(id).await
     }
 
-    // Boxes (Ephemeral AI VMs spec §10)
+    // Boxes
 
     /// ts-rust's state as the box tooling needs it: on or off, the engine plugins.json names, and the host's current version of each engine. `None` while
     /// plugins.json does not read.
@@ -809,7 +793,7 @@ impl PluginsService {
         let root = fs::realpath(&workspaces_dir).await.unwrap_or_else(|_| configured.clone());
         let roots = format!("{root}\0{configured}");
         let written = |roots: &String| self.preload_root.borrow().as_ref() == Some(roots);
-        if !written(&roots) && (enabled || is_file(&self.preload_path).await) {
+        if !written(&roots) && (enabled || fs::is_file(&self.preload_path).await) {
             let supported = |engine: &&TsCheckerEngine| self.ts_rust.platform_packages()[**engine].is_some();
             let options = TsRustPreloadOptions {
                 state_path: self.config_file.clone(),
@@ -1110,10 +1094,6 @@ fn installed_info(version: PluginInstalledVersion) -> PluginInstalledVersionInfo
     PluginInstalledVersionInfo { version: version.version, integrity: version.integrity, installed_at: version.installed_at }
 }
 
-async fn is_file(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|info| info.is_file())
-}
-
 #[cfg(test)]
 #[path = "plugins_service_test.rs"]
-mod plugins_service_test;
+pub(crate) mod plugins_service_test;

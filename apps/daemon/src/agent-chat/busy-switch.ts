@@ -1,7 +1,7 @@
 /**
- * Switching a chat's account while it is busy (spec
- * `docs/superpowers/specs/2026-11-14-per-task-stop-and-live-account-switch-design.md` §3–§4,
- * `@orquester/api` `agent-chat/busy-switch.ts`).
+ * Switching a chat's account while it is busy
+ * (`@orquester/api`
+ * `agent-chat/busy-switch.ts`).
  *
  * The account route with `whileBusy: true` lands here ({@link ChatBusySwitch.run}). For a chat
  * that is busy — a turn, live background work, an open approval or question, a continuing goal or
@@ -83,7 +83,7 @@ export const BUSY_SWITCH_FENCE_MESSAGE = "This chat is moving to another account
  */
 const OWED = Symbol("owed");
 
-/** A refusal or a failure the account route maps onto the §6.2 envelope. */
+/** A refusal or a failure the account route maps onto the envelope. */
 export class BusySwitchError extends Error {
   [OWED]?: true;
   constructor(
@@ -145,7 +145,7 @@ export function busySwitchCommandId(sessionId: string, state: Pick<SwitchState, 
 
 /** The chat commands the fence holds back: each starts (or rewrites) agent work. */
 const FENCED_COMMANDS: Readonly<Record<string, { code: "TURN_NOT_IDLE" | "COMMAND_REJECTED"; message: string }>> = {
-  turn: { code: "TURN_NOT_IDLE", message: "This chat is moving to another account. Send the message again once the switch is done." },
+  turn: { code: "TURN_NOT_IDLE", message: BUSY_SWITCH_FENCE_MESSAGE },
   // A message-mode answer starts a turn; a compaction started now would fail the switch.
   answer: { code: "TURN_NOT_IDLE", message: "This chat is moving to another account. Answer again once the switch is done." },
   compact: { code: "TURN_NOT_IDLE", message: "This chat is moving to another account. Compact once the switch is done." },
@@ -177,7 +177,7 @@ function summaryGoalBusy(tab: SessionSummary): boolean {
 }
 
 /**
- * The goal the switch handles (§4), decided from the host's live head before anything happens:
+ * The goal the switch handles, decided from the host's live head before anything happens:
  * - `held` only when the head carries an update's hold (`goalHeldForHandover`) on a goal that may
  *   still go on — a goal the host has just set going again reads `paused` and continuing too, but
  *   it is going, not held;
@@ -436,9 +436,6 @@ export class ChatBusySwitch {
     if (tab.chatSessionStatus === "starting" && goal !== "held") {
       throw new BusySwitchError("Wait for the agent to start before switching accounts.", "COMMAND_REJECTED");
     }
-    if (this.opts.chat.accountSwitchOf(id) !== null) {
-      throw new BusySwitchError("An account switch is already in progress in this chat.", "COMMAND_REJECTED");
-    }
     const state: SwitchState = {
       commandId: input.commandId,
       fromAccountId: input.from,
@@ -615,22 +612,24 @@ export class ChatBusySwitch {
       state.goal === "held"
         ? "Nothing was stopped: the chat stays on its current account, and its goal still resumes by itself after the Orquester update."
         : `The chat stays on its current account and was not asked to continue. Switch accounts again, or tell the agent to continue.${
-            state.goal === "continuing" ? " The goal stays paused; send /goal resume to set it going again." : ""
+            state.goal !== "continuing"
+              ? ""
+              : stopped
+                ? " The goal stays paused; send /goal resume to set it going again."
+                : " If the goal is paused, send /goal resume to set it going again."
           }`;
     await this.notice(id, state, { summary, detail: `${sentence(reason)} ${advice}` });
   }
 
   /** What the route answers for a failed switch. */
   private failureAnswer(state: SwitchState, reason: string): string {
-    if (state.goal === "held") return `The account was not switched: ${reason}`;
+    if (state.goal === "held" || state.step === "stopping") return `The account was not switched: ${reason}`;
     return `The account was not switched after stopping the work: ${reason}`;
   }
 
   private async notice(id: string, state: SwitchState, row: { summary: string; detail: string }): Promise<void> {
     // One row per switch and step it ended at: a later switch (its own command and nonce) gets its own.
-    await this.opts.appendNotice(id, { commandId: busySwitchCommandId(id, state, `notice-${state.step}`), ...row }).catch((error: unknown) => {
-      this.opts.logger?.warn?.("[busy-switch] the warning row could not be written", { sessionId: id, error: describe(error).message });
-    });
+    await this.opts.appendNotice(id, { commandId: busySwitchCommandId(id, state, `notice-${state.step}`), ...row });
   }
 
   private requireApi(): DaemonApi {

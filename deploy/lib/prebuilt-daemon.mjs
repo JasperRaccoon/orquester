@@ -38,6 +38,10 @@ const POLL_MS = Number(process.env.PREBUILT_POLL_MS ?? 20_000);
 const WAIT_MS = Number(process.env.PREBUILT_WAIT_MS ?? 40 * 60_000);
 /** GitHub's API answers 60 requests an hour without a login, so it is asked once in this many polls. */
 const POLLS_PER_API_CALL = 6;
+/** How often a request that GitHub did not answer is made before giving up. */
+const TRIES = 4;
+/** The pause after the first of them; doubles. */
+const RETRY_MS = Math.min(1_000, POLL_MS);
 /** A daemon is ~60 MB compressed; more than this is not one. */
 const MAX_BYTES = 512 * 1024 * 1024;
 
@@ -47,6 +51,8 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** No binary to use, for a reason worth telling; anything else thrown is told the same way. */
 class Unavailable extends Error {}
+/** An answer that another try may change: a server error, or too many requests. */
+class Unanswered extends Unavailable {}
 
 function buildName(dir, arch = process.arch) {
   const cpu = { x64: "x86_64", arm64: "aarch64" }[arch] ?? arch;
@@ -61,20 +67,42 @@ function githubRepo(dir) {
   return found[1];
 }
 
-/** The response, or null for a 404. */
-async function get(url, timeoutMs, headers = {}) {
-  const response = await fetch(url, { headers: { "User-Agent": "orquester-deploy", ...headers }, signal: AbortSignal.timeout(timeoutMs) });
-  if (response.ok) return response;
-  await response.body?.cancel().catch(() => undefined);
-  if (response.status === 404) return null;
-  throw new Unavailable(`${new URL(url).host} answered ${response.status}`);
+/**
+ * What `read` makes of the response, or null for a 404. A request that fails on the network, also while it is read, or is
+ * `Unanswered`, is made up to `tries` times, all of them within `timeoutMs`.
+ */
+async function get(url, timeoutMs, read, { tries = TRIES, headers = {} } = {}) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url, { headers: { "User-Agent": "orquester-deploy", ...headers }, signal });
+      if (response.ok) return await read(response);
+      await response.body?.cancel().catch(() => undefined);
+      if (response.status === 404) return null;
+      const Refusal = response.status >= 500 || response.status === 429 ? Unanswered : Unavailable;
+      throw new Refusal(`${new URL(url).host} answered ${response.status}`);
+    } catch (error) {
+      const final = error instanceof Unavailable && !(error instanceof Unanswered);
+      if (final || signal.aborted || attempt >= tries) throw error;
+    }
+    await sleep(RETRY_MS * 2 ** (attempt - 1));
+  }
 }
 
-/** The signed description of build `name`, checked; null while there is none. */
-async function manifestOf(downloads, name) {
-  const response = await get(`${downloads}/${name}.json`, 30_000);
-  if (response === null) return null;
-  const [text, signature = ""] = (await response.text()).split("\n");
+/**
+ * The signed description of build `name`, checked; null while there is none.
+ * With `waiting`, undefined when GitHub did not answer: that one question does not end a wait, and the next poll asks again.
+ */
+async function manifestOf(downloads, name, waiting = false) {
+  let body;
+  try {
+    body = await get(`${downloads}/${name}.json`, 30_000, (response) => response.text(), waiting ? { tries: 1 } : {});
+    if (body === null) return null;
+  } catch (error) {
+    if (waiting) return undefined;
+    throw error;
+  }
+  const [text, signature = ""] = body.split("\n");
   if (!verify(null, Buffer.from(text), createPublicKey(PUBLIC_KEY), Buffer.from(signature, "base64"))) {
     throw new Unavailable("its signature is not ours");
   }
@@ -85,9 +113,12 @@ async function manifestOf(downloads, name) {
 }
 
 /** Whether GitHub is building (or about to build) `commit`. */
-async function isBuilding(api, commit) {
-  const response = await get(`${api}/actions/workflows/${WORKFLOW}/runs?head_sha=${commit}&per_page=20`, 30_000, { Accept: "application/vnd.github+json" });
-  const runs = response === null ? [] : (await response.json()).workflow_runs;
+async function isBuilding(api, commit, waiting) {
+  const answer = await get(`${api}/actions/workflows/${WORKFLOW}/runs?head_sha=${commit}&per_page=20`, 30_000, (response) => response.json(), {
+    tries: waiting ? 1 : TRIES,
+    headers: { Accept: "application/vnd.github+json" }
+  });
+  const runs = answer === null ? [] : answer.workflow_runs;
   return runs.some((run) => run.status !== "completed");
 }
 
@@ -119,7 +150,7 @@ async function waitForManifest(downloads, api, name, commit) {
       // Also asked again at once after a "no": a run can show up seconds after its push.
       if (poll <= 1 || poll % POLLS_PER_API_CALL === 0) {
         // Once it was seen being built, a question GitHub does not answer does not end the wait.
-        const building = await isBuilding(api, commit).catch((error) => {
+        const building = await isBuilding(api, commit, waiting).catch((error) => {
           if (waiting) return true;
           throw error;
         });
@@ -129,14 +160,14 @@ async function waitForManifest(downloads, api, name, commit) {
           recordWaiting(true);
         } else if (!building && poll > 0) {
           // It may have ended between the two questions.
-          const ended = await manifestOf(downloads, name);
+          const ended = await manifestOf(downloads, name, waiting);
           if (ended) return ended;
-          throw new Unavailable("GitHub has none for this version and is not building one");
+          if (ended === null) throw new Unavailable("GitHub has none for this version and is not building one");
         }
       }
       if (Date.now() >= deadline) throw new Unavailable(`GitHub did not finish it in ${Math.round(WAIT_MS / 60_000)} minutes`);
       await sleep(POLL_MS);
-      const manifest = await manifestOf(downloads, name);
+      const manifest = await manifestOf(downloads, name, waiting);
       if (manifest) return manifest;
     }
   } finally {
@@ -153,17 +184,18 @@ async function install(release) {
   const manifest = await waitForManifest(downloads, api, name, git(release, "rev-parse", "HEAD"));
 
   log(`downloading ${name} (${Math.ceil(manifest.size / 1024 / 1024)} MB)`);
-  const response = await get(`${downloads}/${name}.zst`, 15 * 60_000);
-  if (response === null) throw new Unavailable("its file is missing");
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    if (size > manifest.size) break;
-    chunks.push(chunk);
-  }
-  const packed = Buffer.concat(chunks);
-  if (size !== manifest.size || createHash("sha256").update(packed).digest("hex") !== manifest.sha256) {
+  const packed = await get(`${downloads}/${name}.zst`, 15 * 60_000, async (response) => {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size > manifest.size) break;
+    }
+    return Buffer.concat(chunks);
+  });
+  if (packed === null) throw new Unavailable("its file is missing");
+  if (packed.length !== manifest.size || createHash("sha256").update(packed).digest("hex") !== manifest.sha256) {
     throw new Unavailable("the download is not the file that was signed");
   }
 

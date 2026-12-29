@@ -6,6 +6,8 @@ use super::{
     claude_project_entry_names, claude_project_mcp_servers, claude_skill_names_in, is_valid_claude_plugin_name, mcp_servers_of,
     read_json_object,
 };
+use orq_boxes_remote_1::boxes::remote::fs::project_fs::BoxProjectFs;
+use orq_boxes_remote_2::boxes::remote::fs::test_box::{BoxDiskOptions, box_disk_connection};
 use rt::fs::sync;
 use rt::json::{Value, stringify};
 use rt::testing::{TempDir, temp_dir};
@@ -120,7 +122,44 @@ async fn project_entries_of_the_cwd_and_its_ancestors_below_the_home() {
     dir.write("home/work/proj/.claude/commands/git/x.md", "x");
     let sub = dir.join("home/work/proj/sub");
     sync::mkdir(&sub, rt::fs::MkdirOptions::RECURSIVE).unwrap();
-    assert_eq!(claude_project_entry_names(&sub, &dir.join("home"), None).await, ["git:x", "proj-skill", "above"]);
+    assert_eq!(claude_project_entry_names(&sub, &dir.join("home"), None).await, ["git:x", "above", "proj-skill"]);
+    dir.write("home/work/proj/.git/HEAD", "");
+    let of_the_checkout = claude_project_entry_names(&sub, &dir.join("home"), None).await;
+    assert_eq!(of_the_checkout, ["git:x", "proj-skill"], "a checkout's root ends the walk");
+}
+
+/// project entries of a linked worktree: the main checkout's skills or commands where its root has none
+#[rt::test]
+async fn project_entries_of_a_linked_worktree() {
+    let dir = root();
+    let worktree = dir.join("wt");
+    dir.write("wt/.git", format!("gitdir: {}\n", dir.join("main/.git/worktrees/wt")));
+    dir.write("main/.git/worktrees/wt/commondir", "../..\n");
+    dir.write("main/.git/worktrees/wt/gitdir", format!("{worktree}/.git\n"));
+    dir.write("main/.claude/skills/main-skill/SKILL.md", skill(None));
+    dir.write("main/.claude/commands/main-command.md", "x");
+    assert_eq!(claude_project_entry_names(&worktree, "/none", None).await, ["main-command", "main-skill"]);
+    sync::mkdir(&dir.join("wt/.claude/skills"), rt::fs::MkdirOptions::RECURSIVE).unwrap();
+    assert_eq!(claude_project_entry_names(&worktree, "/none", None).await, ["main-command"]);
+}
+
+/// project entries of a box's linked worktree: its git files name box paths
+#[rt::test]
+async fn project_entries_of_a_boxs_linked_worktree() {
+    for windows in [false, true] {
+        let disk = root();
+        let fs = BoxProjectFs::new(box_disk_connection(BoxDiskOptions { disk: disk.to_string(), windows, ..Default::default() }));
+        // git writes `/` on Windows too.
+        let named = |path: &str| fs.to_box(path).unwrap().replace('\\', "/");
+        disk.write("ws/wt/.git", format!("gitdir: {}\n", named("/ws/main/.git/worktrees/wt")));
+        disk.write("ws/main/.git/worktrees/wt/commondir", "../..\n");
+        disk.write("ws/main/.git/worktrees/wt/gitdir", format!("{}\n", named("/ws/wt/.git")));
+        disk.write("ws/main/.claude/skills/main-skill/SKILL.md", skill(None));
+        assert_eq!(claude_project_entry_names("/ws/wt", "/none", Some(&fs)).await, ["main-skill"], "windows: {windows}");
+        disk.write("ws/wt/.git", "gitdir: D:/elsewhere/.git/worktrees/wt\n");
+        let names = claude_project_entry_names("/ws/wt", "/none", Some(&fs)).await;
+        assert_eq!(names, [""; 0], "a path outside the mapping keeps the checkout");
+    }
 }
 
 /// project MCP: every `.mcp.json` from the cwd up, the nearest definition winning
@@ -179,7 +218,7 @@ async fn plugin_ids_of_odd_manifests() {
     );
     let trailing = format!("{dir}/");
     let manifest = doc(json!({ "commands": "a.md" }));
-    assert_eq!(claude_plugin_entry_ids(&trailing, "p", Some(&manifest)).await, ["p:root-skill"], "no path is inside `<root>/` + `/`");
+    assert_eq!(claude_plugin_entry_ids(&trailing, "p", Some(&manifest)).await, ["p:a", "p:root-skill"], "a root spelled with a trailing slash is the same root");
 }
 
 /// commands: ICU order, the depth limit, dot entries, dangling links
@@ -200,7 +239,7 @@ async fn command_names_order_depth_and_what_is_skipped() {
     assert_eq!(claude_command_names_in(&c, Some(0), None).await, ["_z", "10", "9", "a", "b", "B", "é", "lnk"]);
 }
 
-/// MCP servers: only object values, in JS key order; names every object inherits are never taken from a project's file
+/// MCP servers: only object values, in JS key order; `__proto__` never becomes one
 #[rt::test]
 async fn mcp_servers_of_odd_documents() {
     let names = |text: &str| mcp_servers_of(rt::json::parse(text).unwrap().as_object()).into_keys().collect::<Vec<_>>();
@@ -213,7 +252,7 @@ async fn mcp_servers_of_odd_documents() {
     dir.write("q/.mcp.json", r#"{"toString":{"c":1},"__proto__":{"y":1},"z":{"n":1},"5":{}}"#);
     dir.write(".mcp.json", r#"{"mcpServers":{"z":{"n":2},"3":{},"constructor":{}}}"#);
     let servers = claude_project_mcp_servers(&dir.join("q"), None).await;
-    assert_eq!(servers.keys().collect::<Vec<_>>(), ["3", "5", "z"]);
+    assert_eq!(servers.keys().collect::<Vec<_>>(), ["3", "5", "toString", "z", "constructor"]);
     assert_eq!(servers.get("z"), Some(&doc(json!({ "n": 1 }))));
 }
 

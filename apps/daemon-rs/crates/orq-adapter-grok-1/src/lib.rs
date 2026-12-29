@@ -1,7 +1,7 @@
-//! orq-adapter-grok-1: port of 12 TypeScript modules (see plan/PORTMAP.tsv): the ACP catalog, errors and peer, and the Grok
+//! orq-adapter-grok-1: port of 10 TypeScript modules (see plan/PORTMAP.tsv): the ACP types, errors and peer, and the Grok
 //! adapter's goal, plan, tool-output, usage and `_meta` readers. The rest of the adapter is in `orq-adapter-grok-2` and `-3`.
 //!
-//! `acp/generated/*.rs` are written by `generate.mjs` from the TypeScript catalog. How those types read a frame: the daemon never
+//! `acp/generated/*.rs` are written by `generate.mjs` from the TypeScript types. How those types read a frame: the daemon never
 //! validates one (TS only casts), so a present field of the wrong shape, like an absent one, is its type's default, and
 //! only a frame that is no object fails. Further:
 //! - an unknown string is kept in `Other(String)`, an unknown tag in `Unrecognized(Value)`;

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/supervisor.generations.test.ts
 //!
-//! Host updates (spec 2026-11-01 P2.4, P2.7 daemon tests): the multi-generation supervisor against fake hosts, one per generation, each in
+//! Host updates, the daemon side: the multi-generation supervisor against fake hosts, one per generation, each in
 //! its own fake tmux session, with the paused clock driving every timer. No process is ever spawned.
 use super::*;
 use crate::agent_chat::host_directory::{HostDirectory, HostRole};
@@ -11,7 +11,8 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
     agent_host_service_session,
 };
 use orq_config_3::config_pkg::{
-    AgentHostRegistryEntry, AgentHostRole, agent_host_foreign_threads_path, agent_host_registry_path, agent_host_token_path,
+    AgentHostRegistryEntry, AgentHostRole, agent_host_foreign_threads_path, agent_host_registry_path, agent_host_socket_path,
+    agent_host_token_path,
 };
 use rt::console::Logger;
 use rt::date::iso;
@@ -237,9 +238,6 @@ async fn settle() {
         rt::promise::tick().await;
     }
 }
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
-}
 fn entry(generation: i64, role: AgentHostRole) -> AgentHostRegistryEntry {
     AgentHostRegistryEntry { generation, role, retiring_since: None, owned_thread_ids: None, extra: Map::new(), key_order: Default::default() }
 }
@@ -261,9 +259,9 @@ impl SupervisorTmux for FakeTmux {
         }
         Ok(h.sessions.borrow().contains(name))
     }
-    async fn list_service_sessions(&self, prefix: &str) -> rt::Result<Option<Vec<String>>> {
+    async fn list_service_sessions(&self, prefix: &str) -> rt::Result<Vec<String>> {
         let h = self.0.upgrade().unwrap();
-        Ok(Some(h.sessions.borrow().iter().filter(|name| name.starts_with(prefix)).cloned().collect()))
+        Ok(h.sessions.borrow().iter().filter(|name| name.starts_with(prefix)).cloned().collect())
     }
     async fn kill_service_session(&self, name: &str) -> rt::Result<()> {
         let h = self.0.upgrade().unwrap();
@@ -421,7 +419,6 @@ fn make_harness(direct: bool) -> Rc<Harness> {
         adapters,
         code_stamp: Some(new_code()),
         pending_wake_cap_ms: None,
-        background_end_grace_ms: None,
         platform: Some("linux".into()),
         create_client: None,
     });
@@ -498,7 +495,7 @@ async fn a_replacement_that_never_becomes_ready_is_killed_the_old_host_unretired
     assert_eq!(*h.retires.borrow(), [0]);
     assert_eq!(*h.unretires.borrow(), [0]);
     assert!(!h.has_session(1), "the failed replacement is killed");
-    assert!(!exists(&h.token_path(1)).await);
+    assert!(!fs::exists(&h.token_path(1)).await);
     assert_eq!(h.primary(), Some(0), "the old host serves everything again");
     assert_eq!(h.recorded().await, [(0, AgentHostRole::Primary)]);
     let pending = h.sup().restart_status().pending_restart.expect("the Phase 1 fallback: a restart is pending");
@@ -591,7 +588,7 @@ async fn a_409_thread_not_owned_from_the_retiring_host_adopts_the_thread_before_
     let h = make_harness(false);
     h.stale_busy_primary(&["t-busy"]);
     h.init().await;
-    // A 409 alone moves nothing while the retiring host still lists the thread as its own (I1).
+    // A 409 alone moves nothing while the retiring host still lists the thread as its own.
     h.sup().ownership_stale("t-busy", 0).await.unwrap();
     assert!(h.adopted().is_empty());
     assert_eq!(h.routed("t-busy").await, Some(0));
@@ -609,12 +606,17 @@ async fn a_retiring_host_that_owns_nothing_is_stopped_its_files_removed_and_its_
     let h = make_harness(false);
     h.stale_busy_primary(&["t-busy"]);
     h.init().await;
+    let (socket_path, foreign_path) = (agent_host_socket_path(&h.dir, "linux", 0), agent_host_foreign_threads_path(&h.dir, 0));
+    fs::sync::write_file(&socket_path, "").unwrap();
+    fs::sync::write_file(&foreign_path, "{}").unwrap();
     h.release_all(0);
     h.pass_time(RETIRING_HOST_POLL_MS).await;
 
     assert_eq!(*h.stops.borrow(), [0]);
     assert!(!h.has_session(0));
-    assert!(!exists(&h.token_path(0)).await);
+    for path in [socket_path, h.token_path(0), foreign_path] {
+        assert!(!fs::exists(&path).await, "{path}");
+    }
     assert_eq!(h.adopted(), pairs(&[(1, "t-busy")]), "its last thread was released, then adopted");
     assert_eq!(h.listed(), [(1, true)]);
     assert_eq!(h.recorded().await, [(1, AgentHostRole::Primary)]);
@@ -756,11 +758,11 @@ async fn daemon_restart_a_dead_mid_update_host_is_discarded_its_retiring_predece
     let h = make_harness(false);
     h.seed(retiring_host(0, "t-a"));
     h.seed_registry(vec![retiring_entry(0, now_ms(), &["t-a"]), entry(1, AgentHostRole::Starting)], &[]).await;
-    fs::write_file(&agent_host_foreign_threads_path(&h.dir, 1), "{}").await.unwrap();
+    fs::sync::write_file(&agent_host_foreign_threads_path(&h.dir, 1), "{}").unwrap();
     h.init().await;
 
     assert_eq!(h.spawn_list(), [(2, Some(ids(&["t-a"])))]);
-    assert!(!exists(&agent_host_foreign_threads_path(&h.dir, 1)).await);
+    assert!(!fs::exists(&agent_host_foreign_threads_path(&h.dir, 1)).await);
     h.cleanup().await;
 }
 

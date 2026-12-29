@@ -3,7 +3,7 @@ use crate::agent_account_identity::{
     ClaudeLoginStatus, claude_blob_has_tokens, claude_login_status, claude_plan_from_blob, decode_jwt_payload, detect_agent_from_blob, grok_auth_entry,
     parse_codex_identity, parse_codex_plan, parse_grok_identity,
 };
-use crate::agent_account_paths::{ACCOUNT_ID_PATTERN, ACCOUNT_MARKER, AgentAccountError, assert_owned_account_home};
+use crate::agent_account_paths::{ACCOUNT_ID_PATTERN, ACCOUNT_MARKER, AgentAccountError, assert_owned_account_home, credential_filename};
 use crate::agent_account_refresh::{
     CLAUDE_REFRESH_LOCK_STALE_MS, REFRESH_INTERVAL_MS, REFRESH_MARGIN_MS, claude_refresh_lock_paths, merge_claude_refreshed_creds,
     merge_codex_refreshed_tokens, merge_grok_refreshed_auth, refresh_claude_token, refresh_codex_token, refresh_grok_token, select_accounts_to_refresh,
@@ -13,6 +13,7 @@ use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{self, AgentAccount, AgentAccountsResponse, SYSTEM_ACCOUNT_ID, SetAgentAccountDefaultsRequest};
 use orq_config_3::config_pkg::{AgentAccountAgent, AgentAccountRecord, AgentAccountsIndex, create_default_agent_accounts, parse_agent_accounts};
 use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::console::Logger;
 use rt::events::Emitter;
 use rt::fs::{self, CpOptions, MkdirOptions, RmOptions, WriteFileOptions};
@@ -31,13 +32,6 @@ const CODEX_AUTH_ENV_UNSET: &[&str] = &["OPENAI_API_KEY"];
 const GROK_AUTH_ENV_UNSET: &[&str] = &["XAI_API_KEY"];
 
 const MANAGED_AGENTS: [ManagedAgent; 3] = [ManagedAgent::Claude, ManagedAgent::Codex, ManagedAgent::Grok];
-
-const fn cred_filename(agent: ManagedAgent) -> &'static str {
-    match agent {
-        ManagedAgent::Claude => ".credentials.json",
-        ManagedAgent::Codex | ManagedAgent::Grok => "auth.json",
-    }
-}
 
 fn refuse<T>(message: impl Into<String>) -> Result<T> {
     Err(AgentAccountError::new(message).into())
@@ -127,18 +121,26 @@ pub struct AgentAccountsService {
     me: Weak<Self>,
     opts: AgentAccountsOptions,
     index: RefCell<AgentAccountsIndex>,
+    /// Records of the index file this version cannot use (an agent a newer one added), written back unchanged.
+    unusable_records: RefCell<Vec<Value>>,
+    /// Why the index file must not be overwritten in this run, if so.
+    read_only_reason: RefCell<Option<String>>,
     login_statuses: RefCell<IndexMap<String, ClaudeLoginStatus>>,
     refresh_timer: RefCell<Option<Timer>>,
     /// Account id → its in-flight refresh, so the hourly loop, the usage path and the box token broker never double-spend one
     /// account's single-use refresh token: a second caller awaits the first one's outcome instead of starting its own.
     refreshing: RefCell<IndexMap<String, Promise<Result<AccountRefreshOutcome>>>>,
+    /// Account id → its refreshed login being saved: a deletion waits for it, then removes it with the home.
+    saving_logins: RefCell<IndexMap<String, Promise<Result<()>>>>,
+    /// Accounts being deleted: a refresh still waiting for its answer saves nothing for them.
+    removing: RefCell<IndexSet<String>>,
     /// [`AgentAccountsService::start_refresher`]'s source, re-read just before a refresh spends an account's single-use refresh
     /// token: a chat (Global or Agent Profile, whose Grok CLI refreshes the same `auth.json` through `GROK_AUTH_PATH`) may have
     /// started since the caller's snapshot.
     live_account_ids: RefCell<Option<LiveAccountIds>>,
-    /// Per agent: the tail of its account-home syncs. Two launches (of one account or of two) merge into the same shared dirs, so
-    /// their syncs never interleave.
-    sync_chains: RefCell<IndexMap<ManagedAgent, Promise<()>>>,
+    /// One account-home sync at a time per agent: two launches (of one account or of two) merge into the same shared dirs, so their
+    /// syncs never interleave.
+    syncs: KeyedQueue,
 }
 
 impl AgentAccountsService {
@@ -149,21 +151,90 @@ impl AgentAccountsService {
             me: me.clone(),
             opts,
             index: RefCell::new(create_default_agent_accounts()),
+            unusable_records: RefCell::default(),
+            read_only_reason: RefCell::default(),
             login_statuses: RefCell::default(),
             refresh_timer: RefCell::default(),
             refreshing: RefCell::default(),
+            saving_logins: RefCell::default(),
+            removing: RefCell::default(),
             live_account_ids: RefCell::default(),
-            sync_chains: RefCell::default(),
+            syncs: KeyedQueue::default(),
         })
     }
 
-    /// Creates the accounts dir and reads the index (an unreadable one counts as empty).
+    /// Creates the accounts dir and reads the index.
     pub async fn init(&self) -> Result<()> {
         fs::mkdir(&self.opts.accounts_dir, MkdirOptions::RECURSIVE).await?;
-        let index = read_json(&self.opts.index_file).await.and_then(|raw| parse_agent_accounts(&raw));
-        *self.index.borrow_mut() = index.unwrap_or_else(|_| create_default_agent_accounts());
+        self.load_index().await;
         self.refresh_login_statuses().await;
         Ok(())
+    }
+
+    /// A missing file is an empty index. One that is no index at all is moved aside, so the next save does not replace the owner's
+    /// only list; one that cannot be read or moved makes the accounts read-only.
+    async fn load_index(&self) {
+        *self.index.borrow_mut() = create_default_agent_accounts();
+        self.unusable_records.borrow_mut().clear();
+        *self.read_only_reason.borrow_mut() = None;
+        let file = &self.opts.index_file;
+        let name = basename(file);
+        let text = match fs::read_file_to_string(file).await {
+            Ok(text) => text,
+            Err(e) if e.code() == Some("ENOENT") => return,
+            Err(e) => return self.refuse_writes(format!("{name} could not be read ({})", e.code().unwrap_or("unknown error"))),
+        };
+        let Err(e) = json::parse(&text).and_then(|value| self.accept_index(&value)) else { return };
+        let detail = e.message();
+        let aside = format!("{file}.corrupt-{}", date::now_iso().replace([':', '.'], "-"));
+        match fs::rename(file, &aside).await {
+            Ok(()) => self.warn(&format!("{name} was corrupt ({detail}) and was moved to {aside}; its account homes are kept.")),
+            Err(e) => {
+                let code = e.code().unwrap_or("unknown error");
+                self.refuse_writes(format!("{name} is corrupt ({detail}) and could not be moved aside ({code})"));
+            }
+        }
+    }
+
+    /// Takes every record this version can use; an error when the value is no accounts index.
+    fn accept_index(&self, value: &Value) -> Result<()> {
+        let Some(file) = value.as_object() else { return Err(Error::new("not a JSON object")) };
+        let accounts = match file.get("accounts") {
+            None => &[][..],
+            Some(Value::Array(accounts)) => accounts,
+            Some(_) => return Err(Error::new("accounts is not a list")),
+        };
+        let mut index = file
+            .get("defaults")
+            .and_then(|defaults| parse_agent_accounts(&json!({ "defaults": defaults })).ok())
+            .unwrap_or_else(create_default_agent_accounts);
+        index.extra = file.iter().filter(|(key, _)| !matches!(key.as_str(), "accounts" | "defaults")).map(|(key, value)| (key.clone(), value.clone())).collect();
+        let mut unusable = Vec::new();
+        for record in accounts {
+            match parse_agent_accounts(&json!({ "accounts": [record] })) {
+                Ok(parsed) => index.accounts.extend(parsed.accounts),
+                Err(_) => unusable.push(record.clone()),
+            }
+        }
+        if !unusable.is_empty() {
+            let name = basename(&self.opts.index_file);
+            self.warn(&format!("{name}: {} account record(s) this version cannot use are kept as they are.", unusable.len()));
+        }
+        *self.index.borrow_mut() = index;
+        *self.unusable_records.borrow_mut() = unusable;
+        Ok(())
+    }
+
+    fn refuse_writes(&self, reason: String) {
+        self.warn(&format!("{reason}; the agent accounts are read-only until the next start."));
+        *self.read_only_reason.borrow_mut() = Some(reason);
+    }
+
+    fn assert_writable(&self) -> Result<()> {
+        match &*self.read_only_reason.borrow() {
+            Some(reason) => refuse(format!("{reason}; the agent accounts are read-only until the next start.")),
+            None => Ok(()),
+        }
     }
 
     /// The accounts and the defaults as the API shows them.
@@ -230,6 +301,7 @@ impl AgentAccountsService {
 
     /// Registers a credential file as a new account with its own home. A refusal is an `AgentAccountError`.
     pub async fn import_account(&self, input: ImportAccountInput, identity: ImportAccountIdentity) -> Result<AgentAccount> {
+        self.assert_writable()?;
         let raw = read_blob(&input).await?;
         let Ok(parsed) = json::parse(&raw) else { return refuse("Credential file is not valid JSON.") };
         let Some(agent) = detect_agent_from_blob(&parsed) else {
@@ -267,7 +339,7 @@ impl AgentAccountsService {
         fs::chmod(&home, 0o700).await?;
         fs::write_file_with(&join(&[&home, ACCOUNT_MARKER]), &id, WriteFileOptions::new().mode(0o600)).await?;
         assert_owned_account_home(&self.opts.accounts_dir, agent.as_str(), &id, &home).await?;
-        fs::write_file_with(&join(&[&home, cred_filename(agent)]), &raw, WriteFileOptions::new().mode(0o600)).await?;
+        fs::write_file_with(&join(&[&home, credential_filename(agent)]), &raw, WriteFileOptions::new().mode(0o600)).await?;
 
         let now_iso = date::iso((self.opts.now)());
         let record = AgentAccountRecord {
@@ -279,6 +351,7 @@ impl AgentAccountsService {
             needs_reauth: false,
             created_at: now_iso.clone(),
             imported_at: now_iso,
+            extra: Map::new(),
         };
         self.index.borrow_mut().accounts.push(record.clone());
         if agent == ManagedAgent::Claude {
@@ -298,6 +371,7 @@ impl AgentAccountsService {
 
     /// Deletes the account and its home; an unknown id is a no-op, a home that is not its own an `AgentAccountError`.
     pub async fn remove_account(&self, id: &str) -> Result<()> {
+        self.assert_writable()?;
         let Some(record) = self.get_record(id) else { return Ok(()) };
         let agent = record.agent.as_str();
         let home = self.home_path(agent, id);
@@ -305,7 +379,14 @@ impl AgentAccountsService {
         if assert_owned_account_home(&self.opts.accounts_dir, agent, id, &home).await.is_err() {
             return refuse(format!("Refusing to remove unverified account home: {id}"));
         }
-        fs::rm(&join(&[&self.opts.accounts_dir, agent, id]), RmOptions::RECURSIVE_FORCE).await?;
+        self.removing.borrow_mut().insert(id.to_owned());
+        let saving = self.saving_logins.borrow().get(id).cloned();
+        if let Some(saving) = saving {
+            let _ = saving.await;
+        }
+        let removed = fs::rm(&join(&[&self.opts.accounts_dir, agent, id]), RmOptions::RECURSIVE_FORCE).await;
+        self.removing.borrow_mut().shift_remove(id);
+        removed?;
         self.login_statuses.borrow_mut().shift_remove(id);
         {
             let mut index = self.index.borrow_mut();
@@ -326,8 +407,9 @@ impl AgentAccountsService {
     /// registered accounts are synced). Such a home showed up in the conversation list as an account that does not exist.
     ///
     /// Its shared history is first moved into the shared store (only what the store lacks); a home holding a transcript the store
-    /// has with DIFFERENT content is left alone and reported, never deleted. Homes of accounts a live session still names
-    /// (`in_use`) are skipped. Answers the paths removed.
+    /// has with DIFFERENT content is left alone and reported, never deleted. So is a home that has its account marker: deleting the
+    /// account would have removed the marker, so the index lost the record and the home may hold the only copy of a login. Homes of
+    /// accounts a live session still names (`in_use`) are skipped. Answers the paths removed.
     pub async fn prune_orphan_homes(&self, in_use: &IndexSet<String>) -> Vec<String> {
         let mut removed = Vec::new();
         let registered: IndexSet<String> = self.index.borrow().accounts.iter().map(|account| account.id.clone()).collect();
@@ -341,7 +423,7 @@ impl AgentAccountsService {
                 let dir = join(&[&family_dir, &id]);
                 let Some(me) = self.me.upgrade() else { continue };
                 let (orphan, name) = (dir.clone(), id.clone());
-                let run = self.chain_sync(agent, async move { me.prune_orphan_home(agent, &name, &orphan).await });
+                let run = self.syncs.run(agent.as_str(), async move { me.prune_orphan_home(agent, &name, &orphan).await });
                 match run.await {
                     Ok(true) => removed.push(dir),
                     Ok(false) => {}
@@ -354,6 +436,10 @@ impl AgentAccountsService {
 
     /// Whether the home was removed.
     async fn prune_orphan_home(&self, agent: ManagedAgent, id: &str, dir: &str) -> Result<bool> {
+        if fs::lstat(&join(&[dir, "home", ACCOUNT_MARKER])).await.is_ok() {
+            self.warn(&format!("account home {agent}/{id} kept: no usable record in the index, but it was never deleted"));
+            return Ok(false);
+        }
         let shared = self.shared_history_dir(agent);
         let own = join(&[dir, "home", &basename(&shared)]);
         if fs::lstat(&own).await.is_ok_and(|stats| stats.is_directory()) {
@@ -361,27 +447,13 @@ impl AgentAccountsService {
                 self.warn(&format!("orphan account home {agent}/{id} kept: {conflict} differs from the shared copy"));
                 return Ok(false);
             }
-            merge_into(&own, &shared).await;
+            if !self.merge_into(&own, &shared, id).await {
+                self.warn(&format!("orphan account home {agent}/{id} kept: not all of its history could be moved"));
+                return Ok(false);
+            }
         }
         fs::rm(dir, RmOptions::RECURSIVE_FORCE).await?;
         Ok(true)
-    }
-
-    /// Runs `work` once the agent's earlier account-home work is over, whatever became of it.
-    fn chain_sync<T: Clone + 'static>(&self, agent: ManagedAgent, work: impl Future<Output = T> + 'static) -> Promise<T> {
-        let previous = self.sync_chains.borrow().get(&agent).cloned();
-        let run = rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            work.await
-        });
-        let ended = run.clone();
-        let tail = rt::spawn(async move {
-            ended.await;
-        });
-        self.sync_chains.borrow_mut().insert(agent, tail);
-        run
     }
 
     /// The shared conversation-history dir every account home of `agent` links to.
@@ -402,16 +474,18 @@ impl AgentAccountsService {
     /// Changes the defaults `patch` names; an id that is no account of that agent is an `AgentAccountError`.
     pub async fn set_defaults(&self, patch: SetAgentAccountDefaultsRequest) -> Result<AgentAccountsResponse> {
         let changes = [(ManagedAgent::Claude, patch.claude), (ManagedAgent::Codex, patch.codex), (ManagedAgent::Grok, patch.grok)];
+        self.assert_writable()?;
+        let mut defaults = self.index.borrow().defaults.clone();
         for (agent, value) in changes {
             let Some(value) = value else { continue };
-            let mut index = self.index.borrow_mut();
             if let Some(id) = &value
-                && !index.accounts.iter().any(|account| account.id == *id && account.agent == agent)
+                && !self.index.borrow().accounts.iter().any(|account| account.id == *id && account.agent == agent)
             {
                 return refuse(format!("No {agent} account with id {id}"));
             }
-            index.defaults.set(agent, value);
+            defaults.set(agent, value);
         }
+        self.index.borrow_mut().defaults = defaults;
         self.persist().await?;
         self.emit_changed();
         Ok(self.list())
@@ -476,7 +550,7 @@ impl AgentAccountsService {
     fn serialized_sync(&self, agent: ManagedAgent, account_id: &str, home: &str) -> Promise<()> {
         let Some(me) = self.me.upgrade() else { return Promise::resolved(()) };
         let (account_id, home) = (account_id.to_owned(), home.to_owned());
-        self.chain_sync(agent, async move {
+        self.syncs.run(agent.as_str(), async move {
             if let Err(e) = me.sync_account_home(agent, &account_id, &home).await {
                 me.warn(&format!("account home sync failed for {agent}/{account_id}: {e}"));
             }
@@ -489,6 +563,9 @@ impl AgentAccountsService {
             ManagedAgent::Grok => {
                 let system = self.system_grok_home();
                 let shared = |name: &str| join(&[&system, name]);
+                if same_path(home, &system).await {
+                    return Ok(()); // the "shared" home IS this account's
+                }
                 // config.toml carries the critical `[compat.claude] hooks = false` (grok reads Claude-compat surfaces via $HOME, and
                 // double-reporting hooks would corrupt session status) plus the enabled-plugins list; trusted_folders keeps the
                 // workspace pre-trusted. Both are user/daemon-written and identity-free: share them, like codex's config.toml.
@@ -500,8 +577,8 @@ impl AgentAccountsService {
                 self.ensure_symlink(&shared("plugins"), &mine("plugins")).await;
                 self.ensure_symlink(&shared("skills"), &mine("skills")).await;
                 // Conversation history: every account sees the same resume list.
-                self.ensure_shared_dir_symlink(&shared("sessions"), &mine("sessions")).await;
-                // Agent profile §5: the global instruction file, slash commands and rules are the owner's and account-agnostic: one
+                self.ensure_shared_dir_symlink(&shared("sessions"), &mine("sessions"), account_id).await;
+                // The global instruction file, slash commands and rules are the owner's and account-agnostic: one
                 // copy, edited once, loaded by every account. (`agents/` is deliberately not shared: out of scope.)
                 self.ensure_shared_user_file_symlink(&shared("AGENTS.md"), &mine("AGENTS.md"), account_id).await;
                 self.ensure_shared_config_dir_symlink(&shared("commands"), &mine("commands"), account_id, None).await;
@@ -511,6 +588,9 @@ impl AgentAccountsService {
                 let system = self.system_claude_dir();
                 let shared = |name: &str| join(&[&system, name]);
                 self.seed_claude_config(home).await?;
+                if same_path(home, &system).await {
+                    return Ok(()); // the "shared" home IS this account's
+                }
                 self.ensure_symlink(&shared("skills"), &mine("skills")).await;
                 self.ensure_symlink(&shared("plugins"), &mine("plugins")).await;
                 // settings.json (user hooks + permissions + the daemon's managed hook) is account-agnostic (the managed hook command
@@ -519,23 +599,26 @@ impl AgentAccountsService {
                 self.ensure_shared_file_symlink(&shared("settings.json"), &mine("settings.json")).await;
                 // Conversation history lives in projects/: share it so every account sees (and appends to) the same "resume session"
                 // list.
-                self.ensure_shared_dir_symlink(&shared("projects"), &mine("projects")).await;
-                // Agent profile §5: the global instructions and slash commands.
+                self.ensure_shared_dir_symlink(&shared("projects"), &mine("projects"), account_id).await;
+                // The global instructions and slash commands.
                 self.ensure_shared_user_file_symlink(&shared("CLAUDE.md"), &mine("CLAUDE.md"), account_id).await;
                 self.ensure_shared_config_dir_symlink(&shared("commands"), &mine("commands"), account_id, None).await;
             }
             ManagedAgent::Codex => {
                 let system = self.system_codex_home();
                 let shared = |name: &str| join(&[&system, name]);
+                if same_path(home, &system).await {
+                    return Ok(()); // the "shared" home IS this account's
+                }
                 // config.toml (MCPs, model defaults, project trust) and hooks.json hold no identity (auth.json carries that), so
                 // share them live. Both are written by the daemon's hook installer, which follows the symlink.
                 self.ensure_shared_file_symlink(&shared("config.toml"), &mine("config.toml")).await;
                 self.ensure_shared_file_symlink(&shared("hooks.json"), &mine("hooks.json")).await;
-                self.ensure_shared_dir_symlink(&shared("sessions"), &mine("sessions")).await;
+                self.ensure_shared_dir_symlink(&shared("sessions"), &mine("sessions"), account_id).await;
                 for marker in [".personality_migration", ".sandbox_migration"] {
                     copy_if_missing(&shared(marker), &mine(marker)).await;
                 }
-                // Agent profile §5: user skills. Codex writes its bundled skills into `<CODEX_HOME>/skills/.system` at every start,
+                // User skills. Codex writes its bundled skills into `<CODEX_HOME>/skills/.system` at every start,
                 // so an account that has run holds a real `skills/` with at least that in it; the merge drops the account's `.system`
                 // when the shared dir has one (Codex re-creates it, through the link, on the next start) and never loses a user skill.
                 self.ensure_shared_config_dir_symlink(&shared("skills"), &mine("skills"), account_id, Some(".system")).await;
@@ -546,7 +629,7 @@ impl AgentAccountsService {
         Ok(())
     }
 
-    /// Share a user-authored config DIR (Claude/Grok `commands/`, Grok `rules/`, Codex `skills/`): agent profile §5.
+    /// Share a user-authored config DIR (Claude/Grok `commands/`, Grok `rules/`, Codex `skills/`).
     ///
     /// - The shared dir is created (0700) when absent, so the link never dangles and an item the owner adds later is seen by every
     ///   account at once. It is only created inside an agent home that exists.
@@ -649,7 +732,7 @@ impl AgentAccountsService {
         }
     }
 
-    /// Share a user-authored config FILE (Claude `CLAUDE.md`, Grok `AGENTS.md`): agent profile §5. Unlike `ensure_shared_file_symlink`
+    /// Share a user-authored config FILE (Claude `CLAUDE.md`, Grok `AGENTS.md`). Unlike `ensure_shared_file_symlink`
     /// (daemon-written files, where a stale home copy is simply replaced) this file is the owner's text, so an account's own copy is
     /// never deleted unread:
     ///
@@ -707,8 +790,8 @@ impl AgentAccountsService {
     }
 
     /// Share a conversation-history DIR (Claude projects/, Codex sessions/). If the home already has its own, best-effort merge its
-    /// contents into the shared store (moving only entries the store lacks), then replace it with the symlink.
-    async fn ensure_shared_dir_symlink(&self, target: &str, link_path: &str) {
+    /// contents into the shared store ([`Self::merge_into`]), then replace it with the symlink.
+    async fn ensure_shared_dir_symlink(&self, target: &str, link_path: &str, account_id: &str) {
         if fs::lstat(target).await.is_err() {
             return; // no shared store yet
         }
@@ -719,7 +802,10 @@ impl AgentAccountsService {
                 }
                 let _ = fs::rm(link_path, RmOptions::FORCE).await;
             } else if st.is_directory() {
-                merge_into(link_path, target).await;
+                if same_path(link_path, target).await {
+                    return; // the "shared" store IS this account's
+                }
+                self.merge_into(link_path, target, account_id).await;
                 if !is_empty_dir(link_path).await {
                     return; // un-mergeable leftovers: leave as-is
                 }
@@ -738,7 +824,17 @@ impl AgentAccountsService {
     async fn seed_claude_config(&self, home: &str) -> Result<()> {
         let Ok(sys) = read_json(&self.system_claude_config_file()).await else { return Ok(()) }; // no system config to seed from
         let home_file = join(&[home, ".claude.json"]);
-        let existing = read_json(&home_file).await.unwrap_or(Value::Null); // none: first seed
+        let existing = match fs::read_file_to_string(&home_file).await {
+            Ok(text) if str16::trim(&text).is_empty() => Some(Value::Null),
+            Ok(text) => json::parse(&text).ok().filter(Value::is_object),
+            Err(error) if error.code() == Some("ENOENT") => Some(Value::Null), // first seed
+            Err(_) => None,
+        };
+        // It holds the account's identity: never seeded over, and the error is not logged, since a parser's quotes the file.
+        let Some(existing) = existing else {
+            self.warn(&format!("{home_file} could not be read as a JSON object, so it was left as it is."));
+            return Ok(());
+        };
         let mut next = Map::new();
         if existing.as_object().is_none_or(Map::is_empty) {
             json::spread(&mut next, &sys);
@@ -767,6 +863,56 @@ impl AgentAccountsService {
         if let Err(e) = fs::symlink(target, link_path).await {
             self.warn(&format!("symlink {link_path} failed: {e}"));
         }
+    }
+
+    /// Recursively move everything from `src` into `dst`: move whole entries the store lacks, and for a directory that exists on both
+    /// sides recurse so differently-named session files inside a shared project dir all land in the store. Any other same-named entry stays
+    /// as the store has it: an identical one is dropped from `src`, and one that differs is kept beside the store's as
+    /// `<name>.account-<id8>.bak`. An entry the store links to stays. A directory with an entry that was not moved is kept. Answers
+    /// whether everything was moved.
+    fn merge_into<'a>(&'a self, src: &'a str, dst: &'a str, account_id: &'a str) -> LocalBoxFuture<'a, bool> {
+        Box::pin(async move {
+            let Ok(entries) = fs::readdir_types(src).await else { return false };
+            let _ = fs::mkdir(dst, MkdirOptions::RECURSIVE).await;
+            let mut moved = true;
+            for e in entries {
+                let s = join(&[src, &e.name]);
+                let d = join(&[dst, &e.name]);
+                match fs::lstat(&d).await {
+                    // Move the whole entry.
+                    Err(_) => {
+                        if let Err(error) = move_entry(&s, &d).await {
+                            self.warn(&format!("moving {s} to {d} failed: {error}"));
+                            moved = false;
+                        }
+                    }
+                    Ok(stats) if e.is_directory() && stats.is_directory() => {
+                        if self.merge_into(&s, &d, account_id).await {
+                            let _ = fs::rm(&s, RmOptions::RECURSIVE_FORCE).await; // drop the emptied subtree
+                        } else {
+                            moved = false;
+                        }
+                    }
+                    Ok(_) if same_tree(&s, &d).await => {
+                        let _ = fs::rm(&s, RmOptions::FORCE).await;
+                    }
+                    // The store's entry is a link to this one: moving it would break the link.
+                    Ok(stats) if stats.is_symbolic_link() && same_path(&s, &d).await => moved = false,
+                    Ok(_) => {
+                        let name = format!("{}.account-{}.bak", e.name, account_prefix(account_id));
+                        let backup = join(&[dst, &free_name(dst, &name, true).await]);
+                        match move_entry(&s, &backup).await {
+                            Ok(()) => self.warn(&format!("{s} differed from the shared {d}; the account's copy was kept as {backup}")),
+                            Err(error) => {
+                                self.warn(&format!("moving {s} to {backup} failed: {error}"));
+                                moved = false;
+                            }
+                        }
+                    }
+                }
+            }
+            moved
+        })
     }
 
     /// Like `ensure_symlink`, but for daemon-written shared config FILES (settings.json, config.toml, hooks.json): replace a stale
@@ -813,12 +959,7 @@ impl AgentAccountsService {
         let run = move || {
             let Some(me) = me.upgrade() else { return };
             let live = get_live_account_ids();
-            rt::spawn(async move {
-                if let Err(e) = me.refresh_due_accounts(&live).await {
-                    me.warn(&format!("account refresh failed: {e}"));
-                }
-            })
-            .detach();
+            rt::spawn(async move { me.refresh_due_accounts(&live).await }).detach();
         };
         *self.refresh_timer.borrow_mut() = Some(set_interval(REFRESH_INTERVAL_MS, run.clone()).unref());
         run(); // once on start (after reattach, callers pass current live ids)
@@ -832,51 +973,12 @@ impl AgentAccountsService {
         }
     }
 
-    /// Refresh one managed account now, for the box token broker (spec 2026-10-19 boxes §7), through the same single refresher,
+    /// Refresh one managed account now, for the box token broker, through the same single refresher,
     /// dedupe and `invalid_grant` → `needsReauth` handling as the hourly loop. `allow_held` lets the refresh go ahead while a
     /// host-local session holds the account; the broker passes it only for a CLI shown to adopt a daemon-refreshed credential file
-    /// before it spends its own copy of the refresh token (docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-spikes.md). Starts
-    /// now, and finishes whether or not the promise is awaited.
+    /// before it spends its own copy of the refresh token. De-duped per account: a refresh token is single-use. Starts now, and
+    /// finishes whether or not the promise is awaited.
     pub fn refresh_now(&self, agent: ManagedAgent, id: &str, options: RefreshNowOptions) -> Promise<Result<AccountRefreshOutcome>> {
-        self.refresh_account(agent, id, options)
-    }
-
-    /// Access-token expiry in unix ms, or `None` if unknown. Claude stores it in `.credentials.json`; Codex embeds it in the
-    /// access-token JWT `exp` (seconds).
-    async fn read_expiry(&self, agent: ManagedAgent, id: &str) -> Option<i64> {
-        let creds = read_json(&join(&[&self.home_path(agent.as_str(), id), cred_filename(agent)])).await.ok()?;
-        match agent {
-            ManagedAgent::Claude => json::get_num(&creds, &["claudeAiOauth", "expiresAt"]).map(|at| at as i64),
-            ManagedAgent::Grok => grok_auth_entry(&creds)?.get("expires_at")?.as_str().and_then(date::parse_ms),
-            ManagedAgent::Codex => {
-                let claims = json::get_str(&creds, &["tokens", "access_token"]).and_then(decode_jwt_payload)?;
-                claims.get("exp").and_then(json::num).map(|exp| (exp * 1000.0) as i64)
-            }
-        }
-    }
-
-    /// A managed Codex account's current login, read-only, for a daemon-side call to the ChatGPT backend (GPT Image, design
-    /// 2026-11-10 §5): the access token, the ChatGPT account id, the token's expiry and the plan its claims name. `None` when the
-    /// account is not a Codex one, its home is not its own, or its `auth.json` has no usable access token. Renewing it is
-    /// [`AgentAccountsService::refresh_now`]'s alone; the caller never writes the file.
-    pub async fn codex_login(&self, id: &str) -> Option<CodexLogin> {
-        self.get_record(id).filter(|record| record.agent == ManagedAgent::Codex)?;
-        let home = self.home_path("codex", id);
-        assert_owned_account_home(&self.opts.accounts_dir, "codex", id, &home).await.ok()?;
-        let parsed = read_json(&join(&[&home, cred_filename(ManagedAgent::Codex)])).await.ok()?;
-        let access_token = json::get_str(&parsed, &["tokens", "access_token"]).filter(|token| !token.is_empty())?;
-        let exp = decode_jwt_payload(access_token).and_then(|claims| claims.get("exp").and_then(json::num));
-        Some(CodexLogin {
-            access_token: access_token.to_owned(),
-            chatgpt_account_id: parse_codex_identity(&parsed).account_id,
-            expires_at: exp.filter(|exp| exp.is_finite()).map(|exp| (exp * 1000.0) as i64),
-            plan: parse_codex_plan(&parsed),
-        })
-    }
-
-    /// Refresh one managed account's OAuth token and persist it in place. De-duped per account so two callers can't spend the same
-    /// single-use refresh token.
-    fn refresh_account(&self, agent: ManagedAgent, id: &str, options: RefreshNowOptions) -> Promise<Result<AccountRefreshOutcome>> {
         if let Some(in_flight) = self.refreshing.borrow().get(id) {
             return in_flight.clone();
         }
@@ -895,13 +997,46 @@ impl AgentAccountsService {
         run
     }
 
+    /// Access-token expiry in unix ms, or `None` if unknown. Claude stores it in `.credentials.json`; Codex embeds it in the
+    /// access-token JWT `exp` (seconds).
+    async fn read_expiry(&self, agent: ManagedAgent, id: &str) -> Option<i64> {
+        let creds = read_json(&join(&[&self.home_path(agent.as_str(), id), credential_filename(agent)])).await.ok()?;
+        match agent {
+            ManagedAgent::Claude => json::get_num(&creds, &["claudeAiOauth", "expiresAt"]).map(|at| at as i64),
+            ManagedAgent::Grok => grok_auth_entry(&creds)?.get("expires_at")?.as_str().and_then(date::parse_ms),
+            ManagedAgent::Codex => {
+                let claims = json::get_str(&creds, &["tokens", "access_token"]).and_then(decode_jwt_payload)?;
+                claims.get("exp").and_then(json::num).map(|exp| (exp * 1000.0) as i64)
+            }
+        }
+    }
+
+    /// A managed Codex account's current login, read-only, for a daemon-side call to the ChatGPT backend:
+    /// the access token, the ChatGPT account id, the token's expiry and the plan its claims name. `None` when the
+    /// account is not a Codex one, its home is not its own, or its `auth.json` has no usable access token. Renewing it is
+    /// [`AgentAccountsService::refresh_now`]'s alone; the caller never writes the file.
+    pub async fn codex_login(&self, id: &str) -> Option<CodexLogin> {
+        self.get_record(id).filter(|record| record.agent == ManagedAgent::Codex)?;
+        let home = self.home_path("codex", id);
+        assert_owned_account_home(&self.opts.accounts_dir, "codex", id, &home).await.ok()?;
+        let parsed = read_json(&join(&[&home, credential_filename(ManagedAgent::Codex)])).await.ok()?;
+        let access_token = json::get_str(&parsed, &["tokens", "access_token"]).filter(|token| !token.is_empty())?;
+        let exp = decode_jwt_payload(access_token).and_then(|claims| claims.get("exp").and_then(json::num));
+        Some(CodexLogin {
+            access_token: access_token.to_owned(),
+            chatgpt_account_id: parse_codex_identity(&parsed).account_id,
+            expires_at: exp.filter(|exp| exp.is_finite()).map(|exp| (exp * 1000.0) as i64),
+            plan: parse_codex_plan(&parsed),
+        })
+    }
+
     async fn run_refresh(&self, agent: ManagedAgent, id: &str, options: RefreshNowOptions) -> Result<AccountRefreshOutcome> {
         if self.get_record(id).is_none_or(|record| record.agent != agent) {
             return Ok(AccountRefreshOutcome::Unavailable);
         }
         let home = self.home_path(agent.as_str(), id);
         assert_owned_account_home(&self.opts.accounts_dir, agent.as_str(), id, &home).await?;
-        let creds_path = join(&[&home, cred_filename(agent)]);
+        let creds_path = join(&[&home, credential_filename(agent)]);
         let Ok(creds) = read_json(&creds_path).await else { return Ok(AccountRefreshOutcome::Unavailable) };
         // A session took the account since the snapshot.
         let live = self.live_account_ids.borrow().clone();
@@ -920,9 +1055,19 @@ impl AgentAccountsService {
         };
         match refreshed {
             Ok(merged) => {
+                let merged = json::stringify(&merged?);
+                // The account was deleted while the token endpoint answered: saving would re-create its home.
+                if self.removing.borrow().contains(id) || self.get_record(id).is_none() {
+                    return Ok(AccountRefreshOutcome::Unavailable);
+                }
                 // Replaced by rename: the old refresh token is already spent, so a crash mid-save must not lose the file, and a running
                 // CLI (Codex reloads it before refreshing, Grok reads it through `GROK_AUTH_PATH` or its home) never sees a torn one.
-                write_file_atomic(&creds_path, &json::stringify(&merged?), 0o600, true, WriteFileAtomicOptions { durable: true }).await?;
+                let saving =
+                    rt::spawn(async move { write_file_atomic(&creds_path, &merged, 0o600, true, WriteFileAtomicOptions { durable: true }).await });
+                self.saving_logins.borrow_mut().insert(id.to_owned(), saving.clone());
+                let saved = saving.await;
+                self.saving_logins.borrow_mut().shift_remove(id);
+                saved?;
                 if self.get_record(id).is_some_and(|record| record.needs_reauth) {
                     self.mark_needs_reauth(id, false).await?;
                 }
@@ -955,11 +1100,11 @@ impl AgentAccountsService {
         if self.read_expiry(agent, id).await.is_some_and(|exp| exp > (self.opts.now)() + REFRESH_MARGIN_MS) {
             return Ok(());
         }
-        self.refresh_account(agent, id, RefreshNowOptions::default()).await?;
+        self.refresh_now(agent, id, RefreshNowOptions::default()).await?;
         Ok(())
     }
 
-    async fn refresh_due_accounts(&self, live: &IndexSet<String>) -> Result<()> {
+    async fn refresh_due_accounts(&self, live: &IndexSet<String>) {
         self.refresh_login_statuses().await;
         let now = (self.opts.now)();
         let mut expiries: IndexMap<String, Option<i64>> = IndexMap::new();
@@ -972,7 +1117,7 @@ impl AgentAccountsService {
         }
         let accounts = self.index.borrow().accounts.clone();
         for account in select_accounts_to_refresh(&accounts, live, &expiries, now, REFRESH_MARGIN_MS) {
-            self.refresh_account(account.agent, &account.id, RefreshNowOptions::default()).await?;
+            self.refresh_due_account(&account, RefreshNowOptions::default()).await;
         }
         // Held accounts too, ahead of their CLIs, while above the floor: a box launch (or a CLI after a long idle) never finds one run
         // down to where only the holder may renew it.
@@ -981,9 +1126,15 @@ impl AgentAccountsService {
             if account.agent == ManagedAgent::Claude && self.claude_refresh_lock_held(&account.id).await {
                 continue; // its CLI is refreshing
             }
-            self.refresh_account(account.agent, &account.id, RefreshNowOptions { allow_held: true }).await?;
+            self.refresh_due_account(&account, RefreshNowOptions { allow_held: true }).await;
         }
-        Ok(())
+    }
+
+    /// One account that cannot be refreshed (its home is gone) must not stop the others.
+    async fn refresh_due_account(&self, account: &AgentAccountRecord, options: RefreshNowOptions) {
+        if let Err(e) = self.refresh_now(account.agent, &account.id, options).await {
+            self.warn(&format!("account refresh failed for {}/{}: {e}", account.agent, account.id));
+        }
     }
 
     /// Whether a Claude CLI holds its refresh lock in the account's home right now (a fresh lock dir).
@@ -999,7 +1150,11 @@ impl AgentAccountsService {
     }
 
     async fn persist(&self) -> Result<()> {
-        let index = json::stringify_pretty(&*self.index.borrow(), 2);
+        let mut file = json::to_value(&*self.index.borrow());
+        if let Some(accounts) = file.get_mut("accounts").and_then(Value::as_array_mut) {
+            accounts.extend(self.unusable_records.borrow().iter().cloned());
+        }
+        let index = json::stringify_pretty(&file, 2);
         write_file_atomic(&self.opts.index_file, &index, 0o600, false, WriteFileAtomicOptions { durable: true }).await
     }
 
@@ -1070,31 +1225,6 @@ fn first_differing_file<'a>(src: &'a str, dst: &'a str, rel: &'a str) -> LocalBo
     })
 }
 
-/// Recursively move everything from `src` into `dst`: move whole entries the store lacks, and for a directory that exists on both sides
-/// recurse so differently-named session files inside a shared project dir all land in the store. A same-named file (same session id ⇒ a
-/// duplicate) is left in the store and its src copy dropped, so `src` ends up empty and can become the symlink.
-fn merge_into<'a>(src: &'a str, dst: &'a str) -> LocalBoxFuture<'a, ()> {
-    Box::pin(async move {
-        let Ok(entries) = fs::readdir_types(src).await else { return };
-        let _ = fs::mkdir(dst, MkdirOptions::RECURSIVE).await;
-        for e in entries {
-            let s = join(&[src, &e.name]);
-            let d = join(&[dst, &e.name]);
-            match fs::lstat(&d).await {
-                Err(_) => {
-                    let _ = fs::rename(&s, &d).await; // move the whole entry
-                }
-                Ok(stats) if e.is_directory() && stats.is_directory() => {
-                    merge_into(&s, &d).await; // recurse into a colliding dir
-                    let _ = fs::rm(&s, RmOptions::RECURSIVE_FORCE).await; // drop the now-duplicate-only subtree
-                }
-                // A file/type collision (duplicate): keep the store's, drop nothing here.
-                Ok(_) => {}
-            }
-        }
-    })
-}
-
 async fn copy_if_missing(src: &str, dst: &str) {
     if fs::lstat(dst).await.is_ok() {
         return;
@@ -1149,7 +1279,19 @@ async fn move_entry(src: &str, dst: &str) -> Result<()> {
     if e.code() != Some("EXDEV") && !(e.code() == Some("EPERM") && !is_directory) {
         return Err(e);
     }
-    fs::cp(src, dst, CpOptions::new().recursive(true).error_on_exist(true).force(false).verbatim_symlinks(true)).await?;
+    // Copied beside `dst` first: a copy cut short under the final name would pass for the whole entry.
+    let staged = format!("{dst}.{}.tmp", crypto::random_uuid());
+    let copied = async {
+        fs::cp(src, &staged, CpOptions::new().recursive(true).verbatim_symlinks(true).preserve_timestamps(true)).await?;
+        if fs::lstat(dst).await.is_ok() {
+            return Err(Error::new(format!("{dst} was created meanwhile")));
+        }
+        fs::rename(&staged, dst).await
+    };
+    if let Err(e) = copied.await {
+        let _ = fs::rm(&staged, RmOptions::RECURSIVE_FORCE).await;
+        return Err(e);
+    }
     fs::rm(src, RmOptions::RECURSIVE_FORCE).await
 }
 

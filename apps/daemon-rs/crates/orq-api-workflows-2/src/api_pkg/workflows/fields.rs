@@ -3,7 +3,7 @@
 //! Automated workflows: which fields of a block are `{{ … }}` templates. One list, read by the validator (syntax, references,
 //! secrets) and by renames (rewriting `nodes.<Name>`), so the two can never disagree about where a reference may hide.
 //!
-//! A shell script is deliberately NOT a template field: values reach it only through `env` (§4). A code block's source is
+//! A shell script is deliberately NOT a template field: values reach it only through `env`. A code block's source is
 //! JavaScript, not a template: it reads `nodes` as an argument.
 use orq_config_3::config_pkg::{AgentSessionMode, HttpBody};
 
@@ -136,16 +136,9 @@ pub fn node_template_fields(node: &WorkflowNode) -> Vec<TemplateField> {
     out
 }
 
-/// A copy of the block with every template field passed through `rewrite(value, field)`.
-pub fn map_node_template_fields(node: &WorkflowNode, mut rewrite: impl FnMut(&str, &TemplateField) -> String) -> WorkflowNode {
+/// A copy of the block with every template field passed through `rewrite`.
+pub fn map_node_template_fields(node: &WorkflowNode, mut rewrite: impl FnMut(&str) -> String) -> WorkflowNode {
     let mut copy = node.clone();
-    each_template_field!(
-        copy,
-        |path: String, role, value: &mut String| {
-            let field = TemplateField { field: format!("config.{path}"), value: value.clone(), role };
-            *value = rewrite(&field.value, &field);
-        },
-        mut
-    );
+    each_template_field!(copy, |_: String, _, value: &mut String| *value = rewrite(value), mut);
     copy
 }

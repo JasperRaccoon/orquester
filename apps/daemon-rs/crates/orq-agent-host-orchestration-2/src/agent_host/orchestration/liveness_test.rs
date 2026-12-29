@@ -1,19 +1,9 @@
 //! Port of apps/daemon/src/agent-host/orchestration/liveness.test.ts
 use super::*;
 use BackgroundLiveness::{Monitoring, Working};
-use rt::date::Date;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{TestClock, create_test_clock};
 use serde_json::{Value, json};
 use std::cell::Cell;
-
-struct TestClock(Cell<i64>);
-impl Clock for TestClock {
-    fn now(&self) -> Date {
-        Date::from_ms(self.0.get())
-    }
-    fn now_iso(&self) -> String {
-        rt::date::iso(self.0.get())
-    }
-}
 
 const HOUR: i64 = 60 * 60_000;
 
@@ -23,7 +13,7 @@ fn event(r#type: &str, payload: Value) -> RuntimeEvent {
 }
 
 fn clocked(probe: Option<TaskLivenessProbe>) -> (Rc<TestClock>, Rc<dyn LivenessRegistry>) {
-    let clock = Rc::new(TestClock(Cell::new(0)));
+    let clock = create_test_clock(0);
     (clock.clone(), create_liveness_registry(LivenessRegistryOptions { clock: Some(clock), probe }))
 }
 
@@ -31,7 +21,7 @@ fn registry() -> Rc<dyn LivenessRegistry> {
     create_liveness_registry(LivenessRegistryOptions::default())
 }
 
-// background liveness registry (§3.1)
+// background liveness registry
 
 /// "a status-free progress row never resurrects a finished task"
 #[test]
@@ -57,7 +47,6 @@ fn a_subagents_shell_is_background_work_a_nested_agent_is_an_agent() {
     let registry = registry();
     registry.observe(&event("task.started", json!({ "taskId": "s1", "taskType": "shell", "agentId": "agent-1" })));
     assert_eq!(registry.liveness("t1"), Some(Monitoring), "an agent's shell is still running work");
-    assert_eq!(registry.live_agent_count("t1"), 0, "a shell is not an agent");
     registry.observe(&event("task.started", json!({ "taskId": "n1", "taskType": "subagent", "agentId": "agent-1" })));
     assert_eq!(registry.liveness("t1"), Some(Working), "a nested agent counts on its own");
 }
@@ -97,11 +86,11 @@ fn classification_is_per_transition_not_sticky() {
 fn a_shell_silent_for_17_minutes_still_runs() {
     let (clock, registry) = clocked(None);
     registry.observe(&event("task.started", json!({ "taskId": "suite", "taskType": "local_bash", "title": "pnpm test" })));
-    clock.0.set(1_000);
+    clock.set(1_000);
     registry.observe(&event("turn.started", json!({})));
-    clock.0.set(2_000);
+    clock.set(2_000);
     registry.observe(&event("turn.completed", json!({ "state": "completed" })));
-    clock.0.set(17 * 60_000);
+    clock.set(17 * 60_000);
     assert_eq!(registry.liveness("t1"), Some(Monitoring), "silence is not an end");
     registry.observe(&event("turn.aborted", json!({ "reason": "" })));
     assert_eq!(registry.liveness("t1"), Some(Monitoring));
@@ -134,7 +123,7 @@ fn leaves_on_its_own_terminal_row_or_with_its_session() {
 fn an_adapter_that_says_the_shell_runs_keeps_it_live() {
     let (clock, registry) = clocked(Some(Rc::new(|_, _| Some(true))));
     registry.observe(&event("task.started", json!({ "taskId": "dev", "taskType": "shell" })));
-    clock.0.set(48 * HOUR);
+    clock.set(48 * HOUR);
     assert_eq!(registry.liveness("t1"), Some(Monitoring));
 }
 
@@ -170,9 +159,9 @@ fn a_probe_installed_later_and_one_that_fails_are_honoured() {
 fn only_a_shell_its_adapter_cannot_answer_for_is_bounded() {
     let (clock, registry) = clocked(Some(Rc::new(|_, _| None)));
     registry.observe(&event("task.started", json!({ "taskId": "m1", "taskType": "monitor" })));
-    clock.0.set(6 * HOUR - 1);
+    clock.set(6 * HOUR - 1);
     assert_eq!(registry.liveness("t1"), Some(Monitoring));
-    clock.0.set(6 * HOUR);
+    clock.set(6 * HOUR);
     assert_eq!(registry.liveness("t1"), None, "the guard against a provider that never reports an end");
 }
 
@@ -181,7 +170,7 @@ fn only_a_shell_its_adapter_cannot_answer_for_is_bounded() {
 fn a_subagent_with_no_bound_counts_until_its_end() {
     let (clock, registry) = clocked(None);
     registry.observe(&event("task.started", json!({ "taskId": "a1", "taskType": "subagent" })));
-    clock.0.set(30 * HOUR);
+    clock.set(30 * HOUR);
     assert_eq!(registry.liveness("t1"), Some(Working));
 }
 
@@ -196,7 +185,6 @@ fn a_self_stamped_grok_shell_is_monitoring_work() {
         json!({ "taskId": "01a0c1a7-3335", "taskType": "shell", "agentKind": "background", "agentId": "01a0c1a7-3335", "toolUseId": "call-1" }),
     ));
     assert_eq!(registry.liveness("t1"), Some(Monitoring));
-    assert_eq!(registry.live_agent_count("t1"), 0, "a shell is not an agent");
 }
 
 /// "Codex's and OpenCode's shapes are unchanged: a self-stamped agent works, rests, stops"
@@ -246,12 +234,10 @@ fn reads_working_for_the_ttl_then_drops_out() {
     let (clock, registry) = clocked(None);
     registry.observe(&grok_start());
     assert_eq!(registry.liveness("t1"), Some(Working));
-    clock.0.set(HOUR - 1);
+    clock.set(HOUR - 1);
     assert_eq!(registry.liveness("t1"), Some(Working), "still inside the hour");
-    assert_eq!(registry.live_agent_count("t1"), 1);
-    clock.0.set(HOUR);
+    clock.set(HOUR);
     assert_eq!(registry.liveness("t1"), None, "an hour with no row naming it");
-    assert_eq!(registry.live_agent_count("t1"), 0);
 }
 
 /// "a running poll re-arms the hour; a status-free row after expiry does not revive it"
@@ -259,11 +245,11 @@ fn reads_working_for_the_ttl_then_drops_out() {
 fn a_running_poll_re_arms_the_hour() {
     let (clock, registry) = clocked(None);
     registry.observe(&grok_start());
-    clock.0.set(HOUR - 1);
+    clock.set(HOUR - 1);
     registry.observe(&grok_poll(Some("running")));
-    clock.0.set(2 * HOUR - 2);
+    clock.set(2 * HOUR - 2);
     assert_eq!(registry.liveness("t1"), Some(Working), "re-armed at the poll");
-    clock.0.set(2 * HOUR - 1);
+    clock.set(2 * HOUR - 1);
     assert_eq!(registry.liveness("t1"), None);
 
     registry.observe(&grok_poll(None));
@@ -277,7 +263,7 @@ fn a_running_poll_re_arms_the_hour() {
 fn an_adapter_that_answers_overrides_the_ttl() {
     let (clock, registry) = clocked(Some(Rc::new(|_, _| Some(true))));
     registry.observe(&grok_start());
-    clock.0.set(HOUR * 3);
+    clock.set(HOUR * 3);
     assert_eq!(registry.liveness("t1"), Some(Working));
 }
 
@@ -287,18 +273,19 @@ fn an_agent_without_a_ttl_never_expires() {
     let (clock, registry) = clocked(None);
     registry.observe(&grok_start());
     registry.observe(&event("task.started", json!({ "taskId": "claude-agent", "taskType": "local_agent" })));
-    clock.0.set(HOUR * 5);
+    clock.set(HOUR * 5);
     assert_eq!(registry.liveness("t1"), Some(Working));
-    assert_eq!(registry.live_agent_count("t1"), 1, "the Grok agent expired, the other did not");
+    let live: Vec<String> = registry.live_tasks("t1").into_iter().map(|row| row.task_id).collect();
+    assert_eq!(live, ["claude-agent"], "the Grok agent expired, the other did not");
 }
 
 /// A bound past what an `i64` clock can hold is a bound that never comes, not an overflow (no TS test of its own: a JS number has the room).
 #[test]
 fn a_ttl_past_the_clocks_range_never_expires() {
     let (clock, registry) = clocked(None);
-    clock.0.set(HOUR);
+    clock.set(HOUR);
     registry.observe(&event("task.started", json!({ "taskId": "a1", "taskType": "subagent", "livenessTtlMs": 1e300 })));
     assert_eq!(registry.liveness("t1"), Some(Working));
-    clock.0.set(48 * HOUR);
+    clock.set(48 * HOUR);
     assert_eq!(registry.liveness("t1"), Some(Working));
 }

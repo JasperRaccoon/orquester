@@ -1,15 +1,14 @@
 /**
- * The entry panel in a DOM (retrieval spec, "Entry panel and citations"): the
- * body as safe Markdown or plain text, the similar entries with their reasons
- * and "More like this", the fallback to related entries from an older daemon,
- * and the possible-duplicates banner (Open, Keep both, Merge).
+ * The entry panel in a DOM: the body as safe Markdown or plain text, the
+ * similar entries with their reasons and "More like this", the fallback to
+ * related entries from an older daemon, and the possible-duplicates banner
+ * (Open, Keep both, Merge).
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement, useState } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import {
   KNOWLEDGE_CHANGED_EVENT,
   KNOWLEDGE_CHANNEL,
@@ -23,6 +22,7 @@ import {
 
 import { collection, collections, entry, event, status, summary } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeSelection } from "./KnowledgePanel";
+import { buttonNamed, click, installDom, matchMediaStub, settle } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -32,56 +32,14 @@ let knowledgeStore: typeof import("../../lib/knowledge/store").knowledgeStore;
 let setPlainTextBody: typeof import("./panel.logic").setPlainTextBody;
 let KnowledgePanel: typeof import("./KnowledgePanel").KnowledgePanel;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "Element",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "FocusEvent",
-  "Event",
-  "getComputedStyle",
-  "requestAnimationFrame",
-  "cancelAnimationFrame"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub() });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = () => ({
-    matches: false,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ resetKnowledge, applyKnowledgeEvent, knowledgeStore } = await import("../../lib/knowledge/store"));
   ({ setPlainTextBody } = await import("./panel.logic"));
   ({ KnowledgePanel } = await import("./KnowledgePanel"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 let OPEN: string;
@@ -206,12 +164,6 @@ describe("the entry panel", () => {
     setPlainTextBody(false);
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 30; i += 1) await Promise.resolve();
-    });
-  };
-
   const show = async (detail: KnowledgeEntryDetail | KnowledgeConceptDetail, opts: { findSimilar?: boolean; api?: object } = {}) => {
     const first: KnowledgeSelection =
       "concept" in detail ? { kind: "concept", id: detail.concept.id } : { kind: "entry", id: detail.entry.id };
@@ -240,17 +192,6 @@ describe("the entry panel", () => {
   const text = () => doc().body.textContent ?? "";
   const buttons = (name: string) =>
     [...doc().querySelectorAll("button")].filter((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name);
-  const buttonNamed = (name: string, within: ParentNode = doc()) => {
-    const found = [...within.querySelectorAll("button")].find((b) => b.textContent?.trim() === name);
-    assert.ok(found, `a button "${name}"`);
-    return found as HTMLButtonElement;
-  };
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
-  };
 
   it("renders the body as Markdown without raw HTML or unsafe links, and as plain text on request", async () => {
     await show(openDetail());
@@ -266,7 +207,7 @@ describe("the entry panel", () => {
     assert.equal((body.querySelector("img")) === null, true, "raw HTML is not rendered");
 
     const toggle = buttonNamed("Plain text");
-    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(toggle?.getAttribute("aria-pressed"), "false");
     await click(toggle);
     const plain = doc().querySelector('[data-knowledge-body="plain"]');
     assert.ok(plain);
@@ -277,7 +218,7 @@ describe("the entry panel", () => {
     root = createRoot(doc().body.appendChild(doc().createElement("div")));
     await show(openDetail());
     assert.ok(doc().querySelector('[data-knowledge-body="plain"]'));
-    assert.equal(buttonNamed("Plain text").getAttribute("aria-pressed"), "true");
+    assert.equal(buttonNamed("Plain text")?.getAttribute("aria-pressed"), "true");
   });
 
   it("loads a remote image in the body only when clicked (no tracking pixel on open)", async () => {

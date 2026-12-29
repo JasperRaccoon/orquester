@@ -39,7 +39,6 @@ fn an_answer_is_a_little_endian_header_length_the_json_header_then_the_access_un
     assert_eq!(answer.header.status, Some(HostScreenStatus::Frame));
     assert!(answer.header.key);
     assert_eq!(answer.header.record.as_deref(), Some(FIXTURE_AVCC));
-    assert_eq!(answer.header.source_width, Some(1290.0));
     assert_eq!(answer.payload, FIXTURE_KEY_AU);
 
     let error = reply(json!({ "id": 2, "error": { "code": "codec_unavailable", "message": "no encoder" } }), &[]);

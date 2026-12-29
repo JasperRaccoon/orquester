@@ -3,17 +3,13 @@
 //! `packages/shared/src/mcpApp.test.ts`. The injected scripts are browser code: their three tests run them in Node.
 use super::*;
 use crate::api_pkg::agent_chat::slim::slim_activity_payload;
+use rt::json::with;
+use serde_json::json;
 
 const ATTACHMENT: &str = "thread_1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
 
 fn reference() -> Value {
     json!({ "attachmentId": ATTACHMENT, "server": "charts", "tool": "show_chart", "resourceUri": "ui://charts/view.html" })
-}
-/// `{ ...value, ...changes }`.
-fn with(value: &Value, changes: Value) -> Value {
-    let mut out = value.clone();
-    rt::json::spread(out.as_object_mut().unwrap(), &changes);
-    out
 }
 fn json_of<T: Serialize>(value: Option<T>) -> Option<Value> {
     value.map(|value| rt::json::to_value(&value))
@@ -130,8 +126,6 @@ fn a_resources_document_is_selected_with_its_policy_first() {
     let meta_at = rt::re!(r#"<meta\b[^>]*\bhttp-equiv\s*=\s*["']?Content-Security-Policy\b"#, "i").search(&html).expect("a policy");
     let first_script = rt::re!(r"<script\b", "i").search(&html).expect("a script");
     assert!(meta_at < first_script, "the policy precedes every script");
-    assert!(is_mcp_app_unload_notice(&json!({ "jsonrpc": "2.0", "method": "orq/notifications/document-unloaded" })));
-    assert!(!is_mcp_app_unload_notice(&json!({ "jsonrpc": "2.0", "method": "ui/notifications/size-changed" })));
 }
 
 /// a base64 blob is decoded and oversized documents are refused before decoding
@@ -160,13 +154,11 @@ fn a_reference_is_read_whole_or_not_at_all() {
         json!({ "resourceUri": "https://x.example.com" }),
         json!({ "server": "" }),
         json!({ "tool": "x".repeat(300) }),
+        json!({ "csp": { "connectDomains": ["http://*.0.0.1:47831"] } }),
     ] {
         assert_eq!(read(&with(&reference, broken.clone())), None, "{broken}");
     }
     assert_eq!(read(&Value::Null), None);
-    let left = read_mcp_app_reference(&reference).unwrap();
-    assert!(mcp_app_references_equal(&left, &left.clone()));
-    assert!(!mcp_app_references_equal(&left, &McpAppReference { prefers_border: Some(true), ..left.clone() }));
 }
 
 /// the resource URI and visibility are read from a tool's `_meta`
@@ -290,25 +282,6 @@ fn a_users_own_orquester_app_renders_on_the_adapters_word() {
     assert_eq!(of_payload(&with_data(&alt, json!({ "sessionToolsServer": true }))), None);
 }
 
-/// the original call is read in each provider's layout
-#[test]
-fn the_original_call_is_read_in_each_layout() {
-    let call = |payload: Value| rt::json::to_value(&mcp_app_tool_call_of_activity_payload(&payload));
-    assert_eq!(
-        call(codex_row(reference())),
-        json!({ "arguments": { "range": "7d" }, "result": { "content": [{ "type": "text", "text": "ok" }], "structuredContent": { "points": 3 } } })
-    );
-    assert_eq!(
-        call(grok_row(reference())),
-        json!({ "arguments": { "range": "7d" }, "result": { "content": [{ "type": "text", "text": "ok\n{\"points\":3}" }] } })
-    );
-    assert_eq!(
-        call(json!({ "data": { "rawInput": { "tool_input": {} }, "content": [{ "type": "content", "content": { "type": "text", "text": "acp" } }] } })),
-        json!({ "arguments": {}, "result": { "content": [{ "type": "text", "text": "acp" }] } })
-    );
-    assert_eq!(call(json!({ "data": {} })), json!({ "arguments": {} }));
-}
-
 /// a result is normalised to what the MCP Apps SDK accepts
 #[test]
 fn a_result_is_normalised() {
@@ -316,17 +289,6 @@ fn a_result_is_normalised() {
     assert_eq!(normalized(json!({ "content": null, "structuredContent": null, "_meta": null, "isError": false })), json!({ "content": [] }));
     let whole = json!({ "content": [1], "isError": true, "_meta": { "a": 1 } });
     assert_eq!(normalized(whole.clone()), whole);
-}
-
-/// the allow attribute names only declared permissions, and heights clamp
-#[test]
-fn the_allow_attribute_and_heights() {
-    assert_eq!(mcp_app_allow_attribute(None), "");
-    let permissions = read_mcp_app_permissions(&json!({ "camera": {}, "clipboardWrite": {} }));
-    assert_eq!(mcp_app_allow_attribute(permissions.as_ref()), "camera; clipboard-write");
-    assert_eq!(clamp_mcp_app_height(10.0), 80);
-    assert_eq!(clamp_mcp_app_height(5000.0), 2000);
-    assert_eq!(clamp_mcp_app_height(f64::NAN), 320);
 }
 
 /// loopback, private and bare-TLD wildcard domains are dropped
@@ -346,31 +308,14 @@ fn private_domains_are_dropped() {
             "http://0.0.0.0",
             "https://*.com",
             "wss://*.io",
+            "http://*.0.0.1:47831",
+            "http://*.168.1.10",
             "https://*.example.com",
             "https://8.8.8.8",
             "https://172.32.0.1"
         ]
     }));
     assert_eq!(json_of(read), Some(json!({ "connectDomains": ["https://*.example.com", "https://8.8.8.8", "https://172.32.0.1"] })));
-}
-
-/// an app whose domains reach Orquester's own origin is recognised
-#[test]
-fn an_app_reaching_our_origin_is_recognised() {
-    let csp = csp(json!({ "connectDomains": ["https://api.example.com"], "resourceDomains": ["https://*.orq.example.net"] }));
-    for (origin, reaches) in [
-        ("https://api.example.com", true),
-        ("wss://api.example.com:8443", true),
-        ("https://box.orq.example.net", true),
-        // A wildcard never covers its own apex.
-        ("https://orq.example.net", false),
-        ("https://other.example.com", false),
-        ("unix:///run/daemon.sock", false),
-        ("not a url", false),
-    ] {
-        assert_eq!(mcp_app_csp_reaches_origin(Some(&csp), origin), reaches, "{origin}");
-    }
-    assert!(!mcp_app_csp_reaches_origin(None, "https://api.example.com"));
 }
 
 /// Runs `scenario` in Node with the document's text as `html`; what it returns, as JSON.

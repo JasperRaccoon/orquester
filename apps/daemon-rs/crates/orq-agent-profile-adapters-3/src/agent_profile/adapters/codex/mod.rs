@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/codex/index.ts
 //!
-//! Agent profile: the Codex adapter (spec §3 Codex column, §4.6 Codex).
+//! Agent profile: the Codex adapter.
 //!
 //! Where each kind lives and how it is written:
 //!
@@ -66,13 +66,13 @@ use mcp::{
 use orq_adapter_codex_3::agent_host::adapters::codex::protocol::CodexRpcError;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterFuture, AdapterMutationResult, AdapterSnapshot, KeepBothRequest, KeepBothTaken, PluginFetchSource, PluginSource, PluginSourceLocation,
-    PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
+    PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger, item_source, meta, user_source,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     CopyTreeOptions, FrontmatterYamlOptions, MarkdownDocument, MarkdownItemDraft, MarkdownWriteOptions, ProfileBackups, ProfileWriteOptions,
     RedactCliOutputOptions, SKILL_FILE, ScanCommandsOptions, SecretDigester, assert_mcp_server_name, assert_skill_name, content_hash, copy_tree,
-    frontmatter_to_json, item_id, keep_both_taken_sets, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists,
+    frontmatter_to_json, item_id, keep_both_taken_sets, line_count, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists,
     redact_cli_output, remove_profile_path, resolve_write_target, scan_commands, scan_skills, unique_name, unique_name_async, write_profile_file,
     write_profile_file_verified, write_skill,
 };
@@ -213,25 +213,13 @@ struct ValidHook {
 /// The handler that gets fresh state after an edit of `hooks.json` (a new or edited hook), and that state.
 type FreshHook = Option<(Rc<CodexHookHandler>, HookStateEntry)>;
 
-fn user_source() -> ProfileItemSource {
-    source(ProfileItemSourceType::User, "User")
-}
-
-fn source(kind: ProfileItemSourceType, label: impl Into<String>) -> ProfileItemSource {
-    ProfileItemSource { r#type: kind, label: label.into(), ..Default::default() }
-}
-
 fn plugin_source(plugin_id: &str) -> ProfileItemSource {
     let label = format!("Plugin · {}", split_plugin_id(plugin_id).0);
-    ProfileItemSource { plugin_id: Some(plugin_id.to_owned()), ..source(ProfileItemSourceType::Plugin, label) }
+    ProfileItemSource { plugin_id: Some(plugin_id.to_owned()), ..item_source(ProfileItemSourceType::Plugin, label) }
 }
 
 fn warning(code: &str, message: impl Into<String>, action: Option<ProfileItemWarningAction>) -> ProfileItemWarning {
     ProfileItemWarning { code: code.to_owned(), message: message.into(), action }
-}
-
-fn meta<const N: usize>(entries: [(&str, Option<String>); N]) -> Option<IndexMap<String, String>> {
-    Some(entries.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect())
 }
 
 fn mutated(kind: ProfileItemKind, name: &str, notes: Vec<String>) -> AdapterMutationResult {
@@ -267,13 +255,6 @@ async fn readable_text(path: &str) -> Option<String> {
 
 async fn is_there(path: &str) -> bool {
     path_kind(path).await.ok().flatten().is_some()
-}
-
-fn line_count(text: &str) -> i64 {
-    if text.is_empty() {
-        return 0;
-    }
-    text.split('\n').count() as i64 - i64::from(text.ends_with('\n'))
 }
 
 /// `superpowers@openai-curated` → `("superpowers", "openai-curated")`.
@@ -641,7 +622,7 @@ impl CodexProfileAdapter {
                     toggleable: true,
                     editable: user && skill.error.is_none(),
                     deletable: user,
-                    source: if user { user_source() } else { source(ProfileItemSourceType::Inherited, "Shared · ~/.agents") },
+                    source: if user { user_source() } else { item_source(ProfileItemSourceType::Inherited, "Shared · ~/.agents") },
                     path: Some(skill.dir.clone()),
                     revision: content_hash(json!({ "text": text, "error": skill.error, "enabled": enabled })),
                     warnings,
@@ -661,7 +642,7 @@ impl CodexProfileAdapter {
                 (SkillOrigin::Plugin, skill.name.clone(), plugin_source(plugin_id))
             } else if matches!(skill.scope, CodexSkillScope::System | CodexSkillScope::Admin) {
                 let label = if skill.scope == CodexSkillScope::System { "Bundled" } else { "Admin" };
-                (SkillOrigin::Bundled, format!("{}/{}", skill.scope, skill.name), source(ProfileItemSourceType::Bundled, label))
+                (SkillOrigin::Bundled, format!("{}/{}", skill.scope, skill.name), item_source(ProfileItemSourceType::Bundled, label))
             } else {
                 // A repo skill (never with `cwds: [home]`), or a user skill outside the scanned roots.
                 continue;
@@ -801,7 +782,7 @@ impl CodexProfileAdapter {
                 name: marketplace.name.clone(),
                 description: non_empty(marketplace.interface.as_ref().and_then(|interface| interface.display_name.clone())),
                 enabled: true,
-                source: source(ProfileItemSourceType::Bundled, "Built in"),
+                source: item_source(ProfileItemSourceType::Bundled, "Built in"),
                 path: marketplace.path.clone(),
                 revision: content_hash(json!({ "name": marketplace.name, "path": marketplace.path })),
                 ..Default::default()
@@ -875,7 +856,7 @@ impl CodexProfileAdapter {
                 editable: !entry.managed && is_command,
                 deletable: !entry.managed,
                 locked: entry.managed,
-                source: if entry.managed { source(ProfileItemSourceType::Orquester, "Orquester") } else { user_source() },
+                source: if entry.managed { item_source(ProfileItemSourceType::Orquester, "Orquester") } else { user_source() },
                 path: Some(hooks_path.clone()),
                 revision: content_hash(json!({ "event": entry.event, "identity": hook_identity(entry), "enabled": enabled })),
                 warnings,
@@ -932,7 +913,7 @@ impl CodexProfileAdapter {
                 description: command.description,
                 enabled: false,
                 deletable: true,
-                source: source(ProfileItemSourceType::User, "Legacy prompt"),
+                source: item_source(ProfileItemSourceType::User, "Legacy prompt"),
                 path: Some(command.file.clone()),
                 revision: content_hash(json!({ "text": text, "error": command.error })),
                 warnings,
@@ -1308,9 +1289,11 @@ impl CodexProfileAdapter {
                 }
             }
         }
-        let state = trusted_state(item.enabled, codex_hook_hash(&event_snake(&hook.event), &handler, hook.matcher.as_deref()));
         let same_place =
             hook.event == entry.event && hook.matcher.as_deref().unwrap_or_default() == entry.matcher.as_deref().unwrap_or_default();
+        // An edit in place keeps the group's own matcher, and Codex hashes an empty one unlike a missing one.
+        let matcher = if same_place { &entry.matcher } else { &hook.matcher };
+        let state = trusted_state(item.enabled, codex_hook_hash(&event_snake(&hook.event), &handler, matcher.as_deref()));
         let handler = Rc::new(handler);
         let edited = handler.clone();
         let entries = self
@@ -1436,7 +1419,13 @@ impl CodexProfileAdapter {
         Ok(mutated(ProfileItemKind::Mcp, next, Vec::new()))
     }
 
-    async fn update_skill(&self, item: &ProfileItem, skill: &SkillRef, document: MarkdownDocumentDraft) -> Result<AdapterMutationResult> {
+    async fn update_skill(
+        &self,
+        loaded: &Loaded,
+        item: &ProfileItem,
+        skill: &SkillRef,
+        document: MarkdownDocumentDraft,
+    ) -> Result<AdapterMutationResult> {
         let Some(dir) = skill.dir.as_ref().filter(|_| skill.origin == SkillOrigin::User) else {
             return Err(profile_errors::not_editable(&item.name).into());
         };
@@ -1451,15 +1440,29 @@ impl CodexProfileAdapter {
         if path_kind(&dest).await?.is_some() {
             return Err(profile_errors::exists(&name).into());
         }
-        copy_tree(dir, &dest, CopyTreeOptions { refuse_symlinks: false }).await?;
-        write_skill(&self.skills_root(), document, &options).await?;
+        let copied = copy_tree(dir, &dest, CopyTreeOptions { refuse_symlinks: false }).await?;
+        let write = async {
+            write_skill(&self.skills_root(), document, &options).await?;
+            if !item.enabled {
+                // The off switch is keyed by path: carry it over.
+                self.write_skill_switch(Some(join(&[&dest, SKILL_FILE])), None, false).await?;
+            }
+            Result::Ok(())
+        };
+        if let Err(error) = write.await {
+            // The old skill and its switch are untouched: only the copy goes.
+            fs::rm(&dest, fs::RmOptions::RECURSIVE_FORCE).await?;
+            return Err(error);
+        }
         if !item.enabled {
-            // The off switch is keyed by path: carry it over, and drop the old entry while its path still resolves.
-            self.write_skill_switch(Some(join(&[&dest, SKILL_FILE])), None, false).await?;
-            self.clear_skill_switch(&skill.config_path).await;
+            self.clear_skill_switch(loaded, skill).await;
         }
         remove_profile_path(dir, &self.write_options()).await?;
-        Ok(mutated(ProfileItemKind::Skill, &name, Vec::new()))
+        let mut notes = Vec::new();
+        if !copied.skipped.is_empty() {
+            notes.push(format!("Left out while renaming (symlinks): {}.", copied.skipped.join(", ")));
+        }
+        Ok(mutated(ProfileItemKind::Skill, &name, notes))
     }
 
     async fn write_skill_switch(&self, path: Option<String>, name: Option<String>, enabled: bool) -> Result<()> {
@@ -1467,9 +1470,14 @@ impl CodexProfileAdapter {
     }
 
     /// Drops a skill's `[[skills.config]]` off entry (enabling does that) before the skill goes away: Codex canonicalizes the path, so it
-    /// must still exist. Best effort: a leftover entry for a missing path is harmless.
-    async fn clear_skill_switch(&self, config_path: &str) {
-        if let Err(error) = self.write_skill_switch(Some(config_path.to_owned()), None, true).await {
+    /// must still exist. Another listed skill behind the same realpath shares the entry and keeps it (`loaded` is [`Self::locate`]'s,
+    /// without `skill` itself). Best effort: a leftover entry for a missing path is harmless.
+    async fn clear_skill_switch(&self, loaded: &Loaded, skill: &SkillRef) {
+        let mut others = loaded.refs.0.values();
+        if others.any(|(_, other)| matches!(other, ItemRef::Skill(other) if other.config_path == skill.config_path)) {
+            return;
+        }
+        if let Err(error) = self.write_skill_switch(Some(skill.config_path.clone()), None, true).await {
             self.warn("clearing a skill's off switch failed", &error);
         }
     }
@@ -1612,7 +1620,7 @@ impl ProfileAdapter for CodexProfileAdapter {
         }
         match (&target, draft) {
             (ItemRef::Mcp { name, entry, .. }, ProfileItemDraft::Mcp { mcp }) => self.update_mcp(&loaded, name, entry, &mcp).await,
-            (ItemRef::Skill(skill), ProfileItemDraft::Skill { document }) => self.update_skill(&item, skill, document).await,
+            (ItemRef::Skill(skill), ProfileItemDraft::Skill { document }) => self.update_skill(&loaded, &item, skill, document).await,
             (ItemRef::Hook(entry), ProfileItemDraft::Hook { hook }) => self.update_hook(&loaded, &item, entry, &hook).await,
             _ => Err(profile_errors::not_editable(&item.name).into()),
         }
@@ -1662,7 +1670,7 @@ impl ProfileAdapter for CodexProfileAdapter {
             ItemRef::Skill(skill) => {
                 let Some(dir) = &skill.dir else { return Err(profile_errors::not_deletable(&item.name).into()) };
                 if !item.enabled {
-                    self.clear_skill_switch(&skill.config_path).await;
+                    self.clear_skill_switch(&loaded, skill).await;
                 }
                 remove_profile_path(dir, &self.write_options()).await?;
             }
@@ -1833,7 +1841,7 @@ pub fn codex_plugin_location(manifest_path: Option<&str>, summary: &CodexPluginS
             PluginSource::Remote { description, fetch: json::non_empty(url).map(|url| PluginFetchSource { url: url.to_owned(), ..Default::default() }) }
         }
     };
-    PluginSourceLocation { marketplace_dir: root, version, source }
+    PluginSourceLocation { marketplace_dir: root, version, entry: None, source }
 }
 
 /// The checkout a marketplace manifest belongs to: `<root>/.agents/plugins/marketplace.json` → `<root>`;

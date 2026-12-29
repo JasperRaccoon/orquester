@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { copyProduced, type CopyClipboard } from "./copy-produced.ts";
+import { deferred } from "./deferred.test-helpers.ts";
 
 /** A stand-in for `ClipboardItem`: keeps the data it was built with. */
 class FakeClipboardItem {
@@ -21,19 +22,7 @@ function recordingClipboard(options: { write?: boolean } = {}) {
 }
 
 /** A read still in flight: the whole plan being fetched back. */
-function pendingRead(): {
-  promise: Promise<string>;
-  resolve: (text: string) => void;
-  reject: (error: Error) => void;
-} {
-  let resolve!: (text: string) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<string>((settle, fail) => {
-    resolve = settle;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
+const pendingRead = () => deferred<string>();
 
 test("a string is written with writeText at once, inside the click", async () => {
   const { clipboard, log } = recordingClipboard();
@@ -129,7 +118,7 @@ test("a write refused without reading its item leaves nothing unhandled when the
   }
 });
 
-test("with no async clipboard at all (an insecure origin) nothing is copied, and a failing read is still observed", async () => {
+test("with no way to copy at all it rejects, and a failing read is still observed", async () => {
   await assert.rejects(copyProduced("fix the tests", undefined, FakeClipboardItem), /clipboard.*not available/i);
   // Left unobserved, this read's failure would be an unhandled rejection.
   const failed = Promise.reject(new Error("The full plan could not be loaded."));

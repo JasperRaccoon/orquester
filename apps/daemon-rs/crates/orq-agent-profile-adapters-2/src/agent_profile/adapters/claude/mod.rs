@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/claude/index.ts
 //!
-//! Claude Code (2.1.280) adapter: ALL of Claude's global configuration format knowledge (spec §3, §4.6).
+//! Claude Code (2.1.280) adapter: ALL of Claude's global configuration format knowledge.
 //!
 //! | Kind | Where | Off |
 //! |---|---|---|
@@ -26,19 +26,19 @@ pub mod plugins;
 pub mod settings;
 
 use async_trait::async_trait;
-use claude_json::{ClaudeJsonDoc, ClaudeJsonUpdateOptions, mcp_servers_of, parse_claude_json, update_claude_json_mcp_servers};
+use claude_json::{ClaudeJsonDoc, ClaudeJsonUpdateOptions, mcp_servers_of, update_claude_json_mcp_servers};
 use indexmap::{IndexMap, IndexSet};
 use mcp::{definition_from_draft, definition_from_portable, mcp_target, mcp_transport_of, mcp_view, portable_from_definition};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterFuture, AdapterMutationResult, AdapterSnapshot, KeepBothRequest, KeepBothTaken, PluginSource, PluginSourceLocation, PortableItem,
-    ProfileAdapter, ProfileAdapterContext,
+    ProfileAdapter, ProfileAdapterContext, item_source, meta, open_file_warning, user_source, warning,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     AgentCliRun, CopyTreeOptions, FrontmatterYamlOptions, MarkdownDocument, MarkdownItemDraft, MarkdownWriteOptions, ProfileBackups,
     ProfileStash, ProfileWriteOptions, RedactCliOutputOptions, RunAgentCliFn, ScanCommandsOptions, ScannedCommand, ScannedSkill, SecretDigester,
-    StashEntry, assert_command_name, assert_mcp_server_name, assert_safe_segment, assert_skill_name, content_hash, copy_tree, frontmatter_to_json,
-    item_id, keep_both_taken_sets, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists, remove_profile_path,
+    StashEntry, assert_command_name, assert_mcp_server_name, assert_safe_segment, assert_skill_name, content_hash, copy_tree, frontmatter_description,
+    frontmatter_to_json, item_id, keep_both_taken_sets, line_count, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists, remove_profile_path,
     run_agent_cli_or_throw, scan_commands, scan_skills, serialize_markdown_document, unique_name, unique_name_async, write_command,
     write_profile_file, write_profile_file_verified, write_skill,
 };
@@ -47,7 +47,6 @@ use orq_api_5::api_pkg::{
     MarketplacePluginEntry, MarketplaceSource, MarketplaceView, McpServerDraft, PROFILE_HOOK_EVENTS, PROFILE_HOOK_EVENTS_WITHOUT_MATCHER,
     PluginInstallDraft, PluginView, ProfileConflictPolicy, ProfileCopyableKind, ProfileFileError, ProfileInstructionsInfo,
     ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind, ProfileItemSource, ProfileItemSourceType,
-    ProfileItemWarning, ProfileItemWarningAction,
 };
 use orq_config_3::config_pkg::agent_profile_imports_dir;
 use plugins::{
@@ -61,8 +60,8 @@ use rt::path::join;
 use rt::{path, str16};
 use serde_json::json;
 use settings::{
-    HookFragment, SettingsDoc, SettingsHook, allow_mcp, claude_hook_id, deny_mcp, has_key, insert_settings_hook, is_mcp_denied, is_plugin_enabled,
-    list_settings_hooks, normalize_matcher, parse_settings, patch_settings, remove_settings_hook, replace_settings_hook, set_plugin_enabled,
+    HookFragment, SettingsDoc, SettingsHook, allow_mcp, claude_hook_id, deny_mcp, insert_settings_hook, is_mcp_denied, is_plugin_enabled,
+    list_settings_hooks, normalize_matcher, parse_json_object, patch_settings, remove_settings_hook, replace_settings_hook, set_plugin_enabled,
     set_skill_override, skill_override,
 };
 use std::rc::Rc;
@@ -78,12 +77,8 @@ const CLI_TIMEOUT_MS: i64 = 120_000;
 /// The note of every change that a running session does not see.
 const NEW_SESSIONS_NOTE: &str = "Applies to new Claude sessions.";
 
-fn user_source() -> ProfileItemSource {
-    ProfileItemSource { r#type: ProfileItemSourceType::User, label: "User".to_owned(), ..Default::default() }
-}
-
 fn orquester_source() -> ProfileItemSource {
-    ProfileItemSource { r#type: ProfileItemSourceType::Orquester, label: "Orquester".to_owned(), ..Default::default() }
+    item_source(ProfileItemSourceType::Orquester, "Orquester")
 }
 
 fn plugin_item_source(plugin: &InstalledPlugin) -> ProfileItemSource {
@@ -93,14 +88,6 @@ fn plugin_item_source(plugin: &InstalledPlugin) -> ProfileItemSource {
         plugin_id: Some(plugin.id.clone()),
         ..Default::default()
     }
-}
-
-fn warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
-    ProfileItemWarning { code: code.to_owned(), message: message.into(), action: None }
-}
-
-fn unreadable_warning(message: &str) -> ProfileItemWarning {
-    ProfileItemWarning { action: Some(ProfileItemWarningAction::OpenFile), ..warning("unreadable", message) }
 }
 
 /// What an item is besides what the panel shows of it. `plugin` marks one a plugin ships: read-only here.
@@ -304,10 +291,6 @@ fn type_label(def: &Map<String, Value>) -> String {
     def.get("type").map_or_else(|| "undefined".to_owned(), json::string)
 }
 
-fn meta<const N: usize>(entries: [(&str, Option<String>); N]) -> Option<IndexMap<String, String>> {
-    Some(entries.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect())
-}
-
 /// The text of a field of a plugin's manifest.
 fn manifest_text(manifest: Option<&Map<String, Value>>, field: &str) -> Option<String> {
     manifest?.get(field)?.as_str().map(str::to_owned)
@@ -375,9 +358,9 @@ async fn read_document_view(file: &str) -> rt::Result<MarkdownDocumentView> {
 impl ClaudeProfileAdapter {
     async fn load(&self) -> rt::Result<LoadedState> {
         let mut file_errors = Vec::new();
-        let (settings, settings_error) = read_parsed(&self.settings_path(), parse_settings, &mut file_errors).await;
+        let (settings, settings_error) = read_parsed(&self.settings_path(), parse_json_object, &mut file_errors).await;
         let parse_live = |text: &str| {
-            let doc = parse_claude_json(text)?;
+            let doc = parse_json_object(text)?;
             mcp_servers_of(&doc)?;
             Ok(doc)
         };
@@ -461,7 +444,7 @@ impl ClaudeProfileAdapter {
             let mut warnings = Vec::new();
             let mut text = None;
             if let Some(error) = &skill.error {
-                warnings.push(unreadable_warning(error));
+                warnings.push(open_file_warning("unreadable", error));
                 state.file_error(&skill.skill_file, error);
             } else {
                 text = read_text_if_exists(&skill.skill_file).await.ok().flatten();
@@ -632,7 +615,7 @@ impl ClaudeProfileAdapter {
             let mut warnings = Vec::new();
             let mut text = None;
             if let Some(error) = &command.error {
-                warnings.push(unreadable_warning(error));
+                warnings.push(open_file_warning("unreadable", error));
                 state.file_error(&command.file, error);
             } else {
                 text = read_text_if_exists(&command.file).await.ok().flatten();
@@ -658,12 +641,11 @@ impl ClaudeProfileAdapter {
             let Some(payload_path) = entry.payload_path.clone() else { continue };
             let text = read_text_if_exists(&payload_path).await.ok().flatten();
             let document = text.as_deref().and_then(|text| parse_markdown_document(text, FrontmatterYamlOptions::default()).ok());
-            let description = document.as_ref().and_then(|document| Some(str16::trim(document.frontmatter.get("description")?.as_str()?)));
             let item = ProfileItem {
                 id: entry.id.clone(),
                 kind: ProfileItemKind::Command,
                 name: entry.name.clone(),
-                description: json::non_empty(description).map(str::to_owned),
+                description: document.and_then(|document| frontmatter_description(&document.frontmatter)),
                 enabled: false,
                 toggleable: true,
                 editable: false,
@@ -762,7 +744,7 @@ impl ClaudeProfileAdapter {
             .update_mcp_servers(|servers| {
                 let mut target = name.to_owned();
                 let mut existing = None;
-                if has_key(servers, name) {
+                if servers.contains_key(name) {
                     match on_conflict {
                         ProfileConflictPolicy::Fail => return Err(profile_errors::exists(name).into()),
                         ProfileConflictPolicy::KeepBoth => target = keep_both_mcp_name(servers, name, &IndexSet::new()),
@@ -946,11 +928,13 @@ impl ClaudeProfileAdapter {
         // validated.
         if next_name != name {
             assert_mcp_server_name(next_name)?;
+            // An off switch is keyed by name: without a readable settings.json a rename could lose one.
+            self.require_settings(state)?;
         }
         let enabled = !is_mcp_denied(state.settings.as_ref(), name);
         self.update_mcp_servers(|servers| {
             let current = self.unchanged_server(servers, name, enabled, revision)?;
-            if next_name != name && has_key(servers, next_name) {
+            if next_name != name && servers.contains_key(next_name) {
                 return Err(profile_errors::exists(next_name).into());
             }
             let def = definition_from_draft(draft, Some(&current))?;
@@ -966,7 +950,6 @@ impl ClaudeProfileAdapter {
         .await?;
         let mut result = mutated(ProfileItemKind::Mcp, next_name);
         if next_name != name && !enabled {
-            self.require_settings(state)?;
             self.patch_settings(|doc| {
                 allow_mcp(doc, name);
                 deny_mcp(doc, next_name);
@@ -987,10 +970,9 @@ impl ClaudeProfileAdapter {
             if name == SYNCED_DIR || path_kind(&next).await?.is_some() {
                 return Err(profile_errors::exists(&name).into());
             }
+            // As for an MCP server: the override is keyed by name.
+            self.require_settings(state)?;
             let override_ = skill_override(state.settings.as_ref(), &skill.name);
-            if override_.is_some() {
-                self.require_settings(state)?;
-            }
             // A rename loses nothing (a symlinked skill renames its link), so no backup is taken.
             fs::rename(&skill.dir, &next).await?;
             if let Some(override_) = override_ {
@@ -1358,7 +1340,7 @@ impl ProfileAdapter for ClaudeProfileAdapter {
             path,
             exists: true,
             bytes: text.len() as i64,
-            lines: count_lines(&text),
+            lines: line_count(&text),
             mtime,
             revision: content_hash(&text),
             // TS sets `mtime` last.
@@ -1404,10 +1386,10 @@ impl ProfileAdapter for ClaudeProfileAdapter {
             let state = self.load().await?;
             let Some(location) = known_marketplace(&state, marketplace)?.install_location.as_deref() else {
                 let source = PluginSource::Remote { description: "a marketplace with no local checkout".to_owned(), fetch: None };
-                return Ok(PluginSourceLocation { marketplace_dir: None, version: None, source });
+                return Ok(PluginSourceLocation { marketplace_dir: None, version: None, entry: None, source });
             };
             let found = claude_plugin_source(location, plugin, None).await.map_err(|error| unreadable_catalog(location, &error))?;
-            Ok(PluginSourceLocation { marketplace_dir: Some(location.to_owned()), version: found.version, source: found.source })
+            Ok(PluginSourceLocation { marketplace_dir: Some(location.to_owned()), version: found.version, entry: found.entry, source: found.source })
         }))
     }
 
@@ -1506,13 +1488,8 @@ fn unreadable_catalog(install_location: &str, error: &rt::Error) -> rt::Error {
 
 /// `name`, or the first free `name-<n>` among `servers` (`create_mcp`'s keep-both).
 fn keep_both_mcp_name(servers: &Map<String, Value>, name: &str, also_taken: &IndexSet<String>) -> String {
-    let taken = |candidate: &str| has_key(servers, candidate) || also_taken.contains(candidate);
+    let taken = |candidate: &str| servers.contains_key(candidate) || also_taken.contains(candidate);
     if taken(name) { unique_name(name, taken) } else { name.to_owned() }
-}
-
-fn count_lines(text: &str) -> i64 {
-    let newlines = text.matches('\n').count() as i64;
-    if text.is_empty() || text.ends_with('\n') { newlines } else { newlines + 1 }
 }
 
 /// Plugin and marketplace names as argv tokens: never an option, never a path.

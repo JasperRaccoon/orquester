@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/index/queries.test.ts
 //!
-//! The index's reads (design 2026-09-23 §C "History page", "Search"): paging by cursor and by turn, the rewind gate, search that can never
+//! The index's reads: paging by activity count, the rewind gate, search that can never
 //! be a query syntax error, and the thread's own prompts (the right rail's History).
 use super::super::testing::{
     ActivityInput, CompactionOwnerOn, Draft, LiveTurnInput, TestLog, checkpoint, compaction, created, created_in, delta, done, legacy_compaction,
-    live_turn, replayed_turn, reverted, session, stamp_at, subagent_compaction, test_logger, turn_start, user_message, user_message_of,
+    live_turn, open_index, replayed_turn, reverted, session, stamp_at, subagent_compaction, turn_start, user_message, user_message_of,
 };
 use super::super::*;
 use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadMessageRole::Assistant;
@@ -47,7 +47,7 @@ impl Fixture {
     fn new() -> Self {
         let dir = temp_dir("orq-index-");
         let file_path = dir.join("index.sqlite");
-        let index = create_thread_index(ThreadIndexOptions { file_path: file_path.clone(), logger: test_logger(), clock: None });
+        let index = open_index(&file_path);
         Self { file_path, index, _dir: dir }
     }
     /// `index.observe({ threadId, ...meta, ...log.append(...drafts) })`.
@@ -69,10 +69,6 @@ impl Fixture {
     #[track_caller]
     fn turn(&self, thread_id: &str, ordinal: i64) -> IndexedTurn {
         self.turn_by_ordinal(thread_id, ordinal).unwrap()
-    }
-    /// A newest page, or the one before `before_turn`.
-    fn turns(&self, thread_id: &str, before_turn: Option<&IndexedTurn>, limit: i64) -> Vec<IndexedTurn> {
-        self.turns_before(thread_id, TurnsBeforeInput { before: None, before_turn: before_turn.cloned(), limit })
     }
     fn found(&self, q: &str, limit: f64, project_path: Option<&str>) -> Vec<ThreadSearchHit> {
         self.search(SearchInput { q: q.into(), limit, project_path: project_path.map(str::to_owned) })
@@ -100,9 +96,6 @@ impl Fixture {
     }
 }
 
-fn ordinals(turns: &[IndexedTurn]) -> Vec<i64> {
-    turns.iter().map(|turn| turn.ordinal).collect()
-}
 fn turn_ids(turns: &[IndexedTurn]) -> Vec<&str> {
     turns.iter().map(|turn| turn.turn_id.as_str()).collect()
 }
@@ -113,22 +106,6 @@ fn live(n: i64, prompt: &str) -> Vec<Draft> {
 }
 fn live_with(n: i64, prompt: &str, extra: Vec<Draft>) -> Vec<Draft> {
     live_turn(LiveTurnInput { n, prompt: prompt.to_owned(), extra, ..LiveTurnInput::default() })
-}
-
-fn seven_turns() -> Vec<Draft> {
-    drafts![created(), ..(1..=7).flat_map(|n| live(n, &format!("prompt number {n}")))]
-}
-
-fn cursor_at(turn: &IndexedTurn, thread_id: &str) -> HistoryCursor {
-    HistoryCursor {
-        thread_id: thread_id.to_owned(),
-        before_anchor_at: turn.requested_at.clone(),
-        before_turn_id: turn.turn_id.clone(),
-        before_seq: None,
-    }
-}
-fn before(cursor: HistoryCursor, limit: i64) -> TurnsBeforeInput {
-    TurnsBeforeInput { before: Some(cursor), before_turn: None, limit }
 }
 
 /// An activity of a turn, with nothing else set.
@@ -145,82 +122,6 @@ fn activity_saying(id: &str, kind: &str, summary: &str) -> Draft {
 fn line(log: &TestLog, seq: i64) -> Option<IndexedItemPosition> {
     let position = log.at(seq);
     Some(IndexedItemPosition { seq, byte_offset: position.byte_offset, byte_length: position.byte_length })
-}
-
-// thread index: turnsBefore
-
-/// pages from the newest turns down, oldest first within a page
-#[rt::test]
-async fn pages_from_the_newest_turns_down_oldest_first_within_a_page() {
-    let index = Fixture::new();
-    let log = TestLog::default();
-    index.indexed(&log, seven_turns()).await;
-    let id = log.thread_id.as_str();
-
-    let newest = index.turns(id, None, 3);
-    assert_eq!(ordinals(&newest), [5, 6, 7]);
-
-    let by_turn = index.turns(id, Some(&newest[0]), 3);
-    assert_eq!(ordinals(&by_turn), [2, 3, 4]);
-
-    let third = index.turn(id, 3);
-    let by_cursor = index.turns_before(id, before(cursor_at(&third, id), 3));
-    assert_eq!(ordinals(&by_cursor), [1, 2], "a short last page");
-
-    let first = index.turn(id, 1);
-    assert_eq!(index.turns_before(id, before(cursor_at(&first, id), 3)), []);
-    assert_eq!(index.turns(id, None, 0), []);
-    assert_eq!(index.turns("no-such-thread", None, 3), []);
-}
-
-/// the cursor wins over beforeTurn, and a foreign cursor reads as none
-#[rt::test]
-async fn the_cursor_wins_over_before_turn_and_a_foreign_cursor_reads_as_none() {
-    let index = Fixture::new();
-    let log = TestLog::default();
-    index.indexed(&log, seven_turns()).await;
-    let id = log.thread_id.as_str();
-    let second = index.turn(id, 2);
-    let sixth = index.turn(id, 6);
-
-    let own = TurnsBeforeInput { before_turn: Some(sixth.clone()), ..before(cursor_at(&second, id), 3) };
-    assert_eq!(ordinals(&index.turns_before(id, own)), [1]);
-    let foreign = TurnsBeforeInput { before_turn: Some(sixth), ..before(cursor_at(&second, "another-thread"), 2) };
-    assert_eq!(ordinals(&index.turns_before(id, foreign)), [4, 5]);
-}
-
-/// a cursor whose turn is gone still means 'older than its anchor'
-#[rt::test]
-async fn a_cursor_whose_turn_is_gone_still_means_older_than_its_anchor() {
-    let index = Fixture::new();
-    let log = TestLog::default();
-    index.indexed(&log, seven_turns()).await;
-    let id = log.thread_id.as_str();
-    let gone = HistoryCursor { before_turn_id: "t-reverted".into(), ..cursor_at(&index.turn(id, 4), id) };
-    assert_eq!(ordinals(&index.turns_before(id, before(gone, 10))), [1, 2, 3]);
-}
-
-/// pages by the log's order even when turn timestamps tie or run backwards
-#[rt::test]
-async fn pages_by_the_logs_order_even_when_turn_timestamps_tie_or_run_backwards() {
-    let index = Fixture::new();
-    let log = TestLog::default();
-    let replayed = |prompt: &str, turn_id: &str| {
-        let user_id = format!("u-{turn_id}");
-        [user_message(&user_id, prompt, None), turn_start(&user_id, Some(turn_id)), session(Ready, None, Some(turn_id))]
-            .map(|draft| Draft { occurred_at: Some("2026-01-01T00:00:00.000Z".into()), ..draft })
-    };
-    // Ordinal order is t-z, t-a, t-m; (requested_at, turn_id) order is not.
-    index.indexed(&log, drafts![created(), ..replayed("zulu", "t-z"), ..replayed("alpha", "t-a"), ..replayed("mike", "t-m")]).await;
-    let id = log.thread_id.as_str();
-    let newest = index.turns(id, None, 1);
-    assert_eq!(turn_ids(&newest), ["t-m"]);
-    let rest = index.turns(id, Some(&newest[0]), 5);
-    assert_eq!(turn_ids(&rest), ["t-z", "t-a"]);
-    assert!(
-        rest[0].end_byte == rest[1].first_byte && rest[1].end_byte == newest[0].first_byte,
-        "the three ranges meet in ordinal order"
-    );
 }
 
 // thread index: rewindable
@@ -502,6 +403,26 @@ async fn turns_in_seq_range_every_turn_whose_range_meets_from_to_ordinal_order()
         let turns = index.turns_in_seq_range(&log.thread_id, SeqRange { from_seq, to_seq });
         assert_eq!(turn_ids(&turns), expected, "[{from_seq}, {to_seq})");
     }
+}
+
+/// turnsInSeqRange: the log's order even when turn timestamps tie or run backwards
+#[rt::test]
+async fn turns_in_seq_range_the_logs_order_even_when_turn_timestamps_tie_or_run_backwards() {
+    let index = Fixture::new();
+    let log = TestLog::default();
+    let replayed = |prompt: &str, turn_id: &str| {
+        let user_id = format!("u-{turn_id}");
+        [user_message(&user_id, prompt, None), turn_start(&user_id, Some(turn_id)), session(Ready, None, Some(turn_id))]
+            .map(|draft| Draft { occurred_at: Some("2026-01-01T00:00:00.000Z".into()), ..draft })
+    };
+    // Ordinal order is t-z, t-a, t-m; (requested_at, turn_id) order is not.
+    index.indexed(&log, drafts![created(), ..replayed("zulu", "t-z"), ..replayed("alpha", "t-a"), ..replayed("mike", "t-m")]).await;
+    let turns = index.turns_in_seq_range(&log.thread_id, SeqRange { from_seq: 1, to_seq: log.last_seq() + 1 });
+    assert_eq!(turn_ids(&turns), ["t-z", "t-a", "t-m"]);
+    assert!(
+        turns[0].end_byte == turns[1].first_byte && turns[1].end_byte == turns[2].first_byte,
+        "the three ranges meet in ordinal order"
+    );
 }
 
 /// turnOfSeq: the containing turn, the newest start when ranges overlap

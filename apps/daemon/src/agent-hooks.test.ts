@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, stat, lstat, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgentHooks } from "./agent-hooks.ts";
+import { AgentHooks, codexTrustHash } from "./agent-hooks.ts";
 
 const silent = { error: () => {} };
 const run = promisify(execFile);
@@ -140,8 +140,8 @@ test("codex trust block is keyed to the managed group's actual index when it is 
     const codexHome = join(s, "h", ".codex");
     await mkdir(codexHome, { recursive: true });
     // Pre-existing hooks.json where the managed group sits BEFORE a user group
-    // and already matches what the installer would write (so the unchanged/else
-    // branch preserves this order). Trust must key on index 0, not length-1.
+    // and already matches what the installer would write (so the install
+    // preserves this order). Trust must key on index 0, not length-1.
     const scriptPath = join(daemonDir, "hooks", "agent-hook.sh");
     const managed = {
       hooks: [{ type: "command", command: `'${scriptPath}' codex Stop`, timeout: 10 }]
@@ -168,6 +168,16 @@ test("codex trust block is keyed to the managed group's actual index when it is 
   } finally {
     await rm(s, { recursive: true, force: true });
   }
+});
+
+test("codex trust hash covers the event, the handler and the matcher, which a stop event drops", () => {
+  // Codex silently drops a hook whose recorded hash differs from its own.
+  assert.equal(codexTrustHash("stop", "'/a b' codex Stop"), "sha256:c3cdd4d0829db46f714bad19c4f8317c4db2acf6409f1eae28325862d9bcc8b2");
+  assert.equal(codexTrustHash("stop", "c", "*"), "sha256:47cbc81c0d5a0bacdb88beea9795f099a57773094ba310378cae9e26631c9400");
+  assert.equal(
+    codexTrustHash("pre_tool_use", "'/x/agent-hook.sh' codex PreToolUse", "*"),
+    "sha256:b9ceed5619db151defc36eabdffcc88e2f82321e26c1c793dc0e45e7dcba0d3d"
+  );
 });
 
 test("codex install refuses a multiline-string config.toml BEFORE touching hooks.json", async () => {

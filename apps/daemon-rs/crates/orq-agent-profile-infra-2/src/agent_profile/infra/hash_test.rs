@@ -11,7 +11,7 @@ fn id_of(event: &str, hook: Value) -> String {
 #[test]
 fn hook_item_id_hashes_the_normalized_matcher_and_handler_and_ignores_key_order() {
     let id = id_of("PreToolUse", json!({ "matcher": "Bash", "type": "command", "command": "echo hi", "timeoutSec": 5 }));
-    // Persisted ID format from the profile design §4.3; literal SHA-256 vector.
+    // Persisted ID format; literal SHA-256 vector.
     assert_eq!(id, "hook:PreToolUse:b976b1ed3ad45e74");
     assert_eq!(id_of("PreToolUse", json!({ "timeoutSec": 5, "command": "echo hi", "type": "command", "matcher": "Bash" })), id);
     // Event, matcher and handler each move the id.

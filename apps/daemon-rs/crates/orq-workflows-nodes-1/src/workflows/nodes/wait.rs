@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/wait.ts
 //!
-//! The Wait block (spec §4): a duration, or the next HH:MM in a time zone; at most 7 days. Resumable through the `timer` `WaitingOn`:
+//! The Wait block: a duration, or the next HH:MM in a time zone; at most 7 days. Resumable through the `timer` `WaitingOn`:
 //! a restart re-arms at the same wall-clock instant. The output is the input, passed through.
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{WORKFLOW_LIMITS, WorkflowBlockError, WorkflowBlockErrorKind, WorkflowNodeType, next_schedule_run};

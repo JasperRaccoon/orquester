@@ -38,65 +38,6 @@ pub struct AgentCapabilities {
     pub session_capabilities: Option<SessionCapabilities>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AgentNotification {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub method: String,
-    #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub params: Option<Value>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AgentRequest {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub id: RequestId,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub method: String,
-    #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub params: Option<Value>,
-}
-
-/// `AgentResponse` with `error`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AgentResponseError {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub error: AcpError,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub id: RequestId,
-}
-
-/// `AgentResponse` without `error`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AgentResponseResult {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub id: RequestId,
-    /// All possible responses that an agent can send to a client.
-    pub result: Value,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum AgentResponse {
-    /// With `error`.
-    Error(AgentResponseError),
-    Result(AgentResponseResult),
-}
-impl Default for AgentResponse {
-    fn default() -> Self {
-        Self::Result(Default::default())
-    }
-}
-impl<'de> Deserialize<'de> for AgentResponse {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(d)?;
-        if value.get("error").is_some() { serde_json::from_value(value).map(Self::Error) } else { serde_json::from_value(value).map(Self::Result) }.map_err(serde::de::Error::custom)
-    }
-}
-
 /// Optional annotations for the client.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -123,36 +64,6 @@ pub struct AudioContent {
     pub data: String,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mime_type: String,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AuthCapabilities {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Whether the client supports `terminal` authentication methods.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub terminal: Option<bool>,
-}
-
-/// Request parameters for the authenticate method.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct AuthenticateRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The ID of the authentication method to use.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub method_id: String,
-}
-
-/// Response to the `authenticate` method.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AuthenticateResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
 }
 
 /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
@@ -250,7 +161,7 @@ pub struct AuthMethodTerminal {
     #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
     /// Additional arguments to pass when running the agent binary for terminal auth.
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     /// Optional description providing more details about this authentication method.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
@@ -309,141 +220,6 @@ pub struct BlobResourceContents {
     pub mime_type: Option<Option<String>>,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub uri: String,
-}
-
-/// Schema for boolean properties in an elicitation form.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct BooleanPropertySchema {
-    /// Default value.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub default: Option<Option<bool>>,
-    /// Human-readable description.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub description: Option<Option<String>>,
-    /// Optional title for the property.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub title: Option<Option<String>>,
-}
-
-/// Notification to cancel ongoing operations for a session.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CancelNotification {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The ID of the session to cancel operations for.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CancelRequestNotification {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The ID of the request to cancel.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub request_id: RequestId,
-}
-
-/// Capabilities supported by the client.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClientCapabilities {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub auth: Option<AuthCapabilities>,
-    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub elicitation: Option<Option<ElicitationCapabilities>>,
-    /// File system capabilities supported by the client.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub fs: Option<FileSystemCapabilities>,
-    /// Whether the Client support all `terminal/*` methods.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub terminal: Option<bool>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClientNotification {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub method: String,
-    #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub params: Option<Value>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClientRequest {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub id: RequestId,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub method: String,
-    #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub params: Option<Value>,
-}
-
-/// `ClientResponse` with `error`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClientResponseError {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub error: AcpError,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub id: RequestId,
-}
-
-/// `ClientResponse` without `error`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClientResponseResult {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub id: RequestId,
-    /// All possible responses that a client can send to an agent.
-    pub result: Value,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum ClientResponse {
-    /// With `error`.
-    Error(ClientResponseError),
-    Result(ClientResponseResult),
-}
-impl Default for ClientResponse {
-    fn default() -> Self {
-        Self::Result(Default::default())
-    }
-}
-impl<'de> Deserialize<'de> for ClientResponse {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(d)?;
-        if value.get("error").is_some() { serde_json::from_value(value).map(Self::Error) } else { serde_json::from_value(value).map(Self::Result) }.map_err(serde::de::Error::custom)
-    }
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CloseSessionRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The ID of the session to close.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CloseSessionResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
 }
 
 /// Session configuration options have been updated.
@@ -530,43 +306,6 @@ pub struct Cost {
     pub currency: String,
 }
 
-/// Request to create a new terminal and execute a command.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CreateTerminalRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Array of command arguments.
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
-    pub args: Option<Vec<String>>,
-    /// The command to execute.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub command: String,
-    /// Working directory for the command (absolute path).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<Option<String>>,
-    /// Environment variables for the command.
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
-    pub env: Option<Vec<EnvVariable>>,
-    /// Maximum number of output bytes to retain.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub output_byte_limit: Option<Option<i64>>,
-    /// The session ID for this request.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
-/// Response containing the ID of the created terminal.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CreateTerminalResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The unique identifier for the created terminal.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub terminal_id: String,
-}
-
 /// The current mode of the session has changed See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes)
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -593,248 +332,6 @@ pub struct Diff {
     /// The file path being modified.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub path: String,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ElicitationAcceptAction {
-    /// The user-provided content, if any, as an object matching the requested schema.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub content: Option<Option<IndexMap<String, ElicitationContentValue>>>,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "action")]
-pub enum ElicitationAction {
-    #[serde(rename = "accept")]
-    Accept(ElicitationAcceptAction),
-    #[serde(rename = "decline")]
-    Decline,
-    #[serde(rename = "cancel")]
-    Cancel,
-    /// A `action` this build does not know: the object as it came.
-    #[serde(untagged)]
-    Unrecognized(Value),
-}
-impl ElicitationAction {
-    /// Its `action`, `""` without one.
-    pub fn action(&self) -> &str {
-        match self {
-            Self::Accept(_) => "accept",
-            Self::Decline => "decline",
-            Self::Cancel => "cancel",
-            Self::Unrecognized(value) => value.get("action").and_then(Value::as_str).unwrap_or(""),
-        }
-    }
-}
-impl Default for ElicitationAction {
-    fn default() -> Self {
-        Self::Unrecognized(Value::Null)
-    }
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ElicitationCapabilities {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Whether the client supports form-based elicitation.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub form: Option<Option<ElicitationFormCapabilities>>,
-    /// Whether the client supports URL-based elicitation.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub url: Option<Option<ElicitationUrlCapabilities>>,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ElicitationCompleteNotification {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The ID of the elicitation that completed.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub elicitation_id: ElicitationId,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum ElicitationContentValue {
-    String(String),
-    Number(serde_json::Number),
-    Boolean(bool),
-    Strings(Vec<String>),
-}
-impl Default for ElicitationContentValue {
-    fn default() -> Self {
-        Self::String(String::new())
-    }
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ElicitationFormCapabilities {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ElicitationFormMode {
-    /// A JSON Schema describing the form fields to present to the user.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub requested_schema: ElicitationSchema,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-pub type ElicitationId = String;
-
-/// Property schema for elicitation form fields.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum ElicitationPropertySchema {
-    #[serde(rename = "string")]
-    String(StringPropertySchema),
-    #[serde(rename = "number")]
-    Number(NumberPropertySchema),
-    #[serde(rename = "integer")]
-    Integer(IntegerPropertySchema),
-    #[serde(rename = "boolean")]
-    Boolean(BooleanPropertySchema),
-    #[serde(rename = "array")]
-    Array(MultiSelectPropertySchema),
-    /// A `type` this build does not know: the object as it came.
-    #[serde(untagged)]
-    Unrecognized(Value),
-}
-impl ElicitationPropertySchema {
-    /// Its `type`, `""` without one.
-    pub fn type_name(&self) -> &str {
-        match self {
-            Self::String(_) => "string",
-            Self::Number(_) => "number",
-            Self::Integer(_) => "integer",
-            Self::Boolean(_) => "boolean",
-            Self::Array(_) => "array",
-            Self::Unrecognized(value) => value.get("type").and_then(Value::as_str).unwrap_or(""),
-        }
-    }
-}
-impl Default for ElicitationPropertySchema {
-    fn default() -> Self {
-        Self::Unrecognized(Value::Null)
-    }
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "mode")]
-pub enum ElicitationRequest {
-    #[serde(rename = "form")]
-    Form(ElicitationFormMode),
-    #[serde(rename = "url")]
-    Url(ElicitationUrlMode),
-    /// A `mode` this build does not know: the object as it came.
-    #[serde(untagged)]
-    Unrecognized(Value),
-}
-impl ElicitationRequest {
-    /// Its `mode`, `""` without one.
-    pub fn mode(&self) -> &str {
-        match self {
-            Self::Form(_) => "form",
-            Self::Url(_) => "url",
-            Self::Unrecognized(value) => value.get("mode").and_then(Value::as_str).unwrap_or(""),
-        }
-    }
-}
-impl Default for ElicitationRequest {
-    fn default() -> Self {
-        Self::Unrecognized(Value::Null)
-    }
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ElicitationResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The user's action in response to the elicitation.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub action: ElicitationAction,
-}
-
-/// Type-safe elicitation schema for requesting structured user input.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ElicitationSchema {
-    /// Optional description of what this schema represents.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub description: Option<Option<String>>,
-    /// Property definitions (must be primitive types).
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub properties: Option<IndexMap<String, ElicitationPropertySchema>>,
-    /// List of required property names.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub required: Option<Option<Vec<String>>>,
-    /// Optional title for the schema.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub title: Option<Option<String>>,
-    /// Type discriminator.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub r#type: Option<ElicitationSchemaType>,
-}
-
-rt::string_enum! {
-    /// Type discriminator for elicitation schemas.
-    pub enum ElicitationSchemaType {
-        Object = "object",
-        ..Other
-    }
-}
-impl Default for ElicitationSchemaType {
-    fn default() -> Self {
-        Self::Object
-    }
-}
-
-rt::string_enum! {
-    /// Items definition for untitled multi-select enum properties.
-    pub enum ElicitationStringType {
-        String = "string",
-        ..Other
-    }
-}
-impl Default for ElicitationStringType {
-    fn default() -> Self {
-        Self::String
-    }
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ElicitationUrlCapabilities {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ElicitationUrlMode {
-    /// The unique identifier for this elicitation.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub elicitation_id: ElicitationId,
-    /// The URL to direct the user to.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub url: String,
 }
 
 /// The contents of a resource, embedded into a prompt or tool call result.
@@ -869,18 +366,6 @@ impl<'de> Deserialize<'de> for EmbeddedResourceResource {
     }
 }
 
-/// A titled enum option with a const value and human-readable title.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EnumOption {
-    /// The constant value for this option.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub r#const: String,
-    /// Human-readable title for this option.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub title: String,
-}
-
 /// An environment variable to set when launching an MCP server.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -893,84 +378,6 @@ pub struct EnvVariable {
     /// The value to set for the environment variable.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub value: String,
-}
-
-/// JSON-RPC error object.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AcpError {
-    /// A number indicating the error type that occurred.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub code: ErrorCode,
-    /// Optional primitive or structured value that contains additional information about the error.
-    #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
-    /// A string providing a short description of the error.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub message: String,
-}
-
-/// Predefined error codes for common JSON-RPC and ACP-specific errors.
-pub type ErrorCode = i64;
-
-/// Allows the Agent to send an arbitrary notification that is not part of the ACP spec.
-pub type ExtNotification = Value;
-
-/// Allows for sending an arbitrary request that is not part of the ACP spec.
-pub type ExtRequest = Value;
-
-/// Allows for sending an arbitrary response to an \[`ExtRequest`] that is not part of the ACP spec.
-pub type ExtResponse = Value;
-
-/// File system capabilities that a client may support.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct FileSystemCapabilities {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Whether the Client supports `fs/read_text_file` requests.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub read_text_file: Option<bool>,
-    /// Whether the Client supports `fs/write_text_file` requests.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub write_text_file: Option<bool>,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ForkSessionRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The working directory for this session.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub cwd: String,
-    /// List of MCP servers to connect to for this session.
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
-    pub mcp_servers: Option<Vec<McpServer>>,
-    /// The ID of the session to fork.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ForkSessionResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Initial session configuration options if supported by the Agent.
-    #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub config_options: Option<Value>,
-    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub models: Option<Option<SessionModelState>>,
-    /// Initial mode state if supported by the Agent See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes)
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub modes: Option<Option<SessionModeState>>,
-    /// Unique identifier for the newly created forked session.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
 }
 
 /// An HTTP header to set when making requests to the MCP server.
@@ -1020,23 +427,6 @@ pub struct Implementation {
     pub version: String,
 }
 
-/// Request parameters for the initialize method.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct InitializeRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Capabilities supported by the client.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub client_capabilities: Option<ClientCapabilities>,
-    /// Information about the Client name and version sent to the Agent.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub client_info: Option<Option<Implementation>>,
-    /// The latest protocol version supported by the client.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub protocol_version: ProtocolVersion,
-}
-
 /// Response to the `initialize` method.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1050,99 +440,11 @@ pub struct InitializeResponse {
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub agent_info: Option<Option<Implementation>>,
     /// Authentication methods supported by the agent.
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub auth_methods: Option<Vec<AuthMethod>>,
     /// The protocol version the client specified if supported by the agent, or the latest protocol version supported by the agent.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub protocol_version: ProtocolVersion,
-}
-
-/// Schema for integer properties in an elicitation form.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct IntegerPropertySchema {
-    /// Default value.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub default: Option<Option<i64>>,
-    /// Human-readable description.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub description: Option<Option<String>>,
-    /// Maximum value (inclusive).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub maximum: Option<Option<i64>>,
-    /// Minimum value (inclusive).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub minimum: Option<Option<i64>>,
-    /// Optional title for the property.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub title: Option<Option<String>>,
-}
-
-/// Request to kill a terminal without releasing it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct KillTerminalRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The session ID for this request.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    /// The ID of the terminal to kill.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub terminal_id: String,
-}
-
-/// Response to `terminal/kill` method
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KillTerminalResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-/// Request parameters for listing existing sessions.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ListSessionsRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Opaque cursor token from a previous response's nextCursor field for cursor-based pagination
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<Option<String>>,
-    /// Filter sessions by working directory.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<Option<String>>,
-}
-
-/// Response from listing sessions.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ListSessionsResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Opaque cursor token.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<Option<String>>,
-    /// Array of session information objects
-    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
-    pub sessions: Vec<SessionInfo>,
-}
-
-/// Request parameters for loading an existing session.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct LoadSessionRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The working directory for this session.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub cwd: String,
-    /// List of MCP servers to connect to for this session.
-    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
-    pub mcp_servers: Vec<McpServer>,
-    /// The ID of the session to load.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
 }
 
 /// Response from loading an existing session.
@@ -1166,22 +468,6 @@ pub struct LoadSessionResponse {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LogoutCapabilities {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LogoutRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LogoutResponse {
     #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
 }
@@ -1302,64 +588,6 @@ pub struct ModelInfo {
     pub name: String,
 }
 
-/// Items for a multi-select (array) property schema.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum MultiSelectItems {
-    /// With `anyOf`.
-    Titled(TitledMultiSelectItems),
-    Untitled(UntitledMultiSelectItems),
-}
-impl Default for MultiSelectItems {
-    fn default() -> Self {
-        Self::Untitled(Default::default())
-    }
-}
-impl<'de> Deserialize<'de> for MultiSelectItems {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(d)?;
-        if value.get("anyOf").is_some() { serde_json::from_value(value).map(Self::Titled) } else { serde_json::from_value(value).map(Self::Untitled) }.map_err(serde::de::Error::custom)
-    }
-}
-
-/// Schema for multi-select (array) properties in an elicitation form.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct MultiSelectPropertySchema {
-    /// Default selected values.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub default: Option<Option<Vec<String>>>,
-    /// Human-readable description.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub description: Option<Option<String>>,
-    /// The items definition describing allowed values.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub items: MultiSelectItems,
-    /// Maximum number of items to select.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub max_items: Option<Option<i64>>,
-    /// Minimum number of items to select.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub min_items: Option<Option<i64>>,
-    /// Optional title for the property.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub title: Option<Option<String>>,
-}
-
-/// Request parameters for creating a new session.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct NewSessionRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The working directory for this session.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub cwd: String,
-    /// List of MCP (Model Context Protocol) servers the agent should connect to.
-    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
-    pub mcp_servers: Vec<McpServer>,
-}
-
 /// Response from creating a new session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1378,27 +606,6 @@ pub struct NewSessionResponse {
     /// Unique identifier for the created session.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub session_id: SessionId,
-}
-
-/// Schema for number (floating-point) properties in an elicitation form.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct NumberPropertySchema {
-    /// Default value.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub default: Option<Option<f64>>,
-    /// Human-readable description.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub description: Option<Option<String>>,
-    /// Maximum value (inclusive).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub maximum: Option<Option<f64>>,
-    /// Minimum value (inclusive).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub minimum: Option<Option<f64>>,
-    /// Optional title for the property.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub title: Option<Option<String>>,
 }
 
 /// An option presented to the user when requesting permission.
@@ -1512,23 +719,6 @@ pub struct PromptCapabilities {
     pub image: Option<bool>,
 }
 
-/// Request parameters for sending a user prompt to the agent.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PromptRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub message_id: Option<Option<String>>,
-    /// The blocks of content that compose the user's message.
-    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
-    pub prompt: Vec<ContentBlock>,
-    /// The ID of the session to send this user message to
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
 /// Response from processing a user prompt.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1548,68 +738,6 @@ pub struct PromptResponse {
 
 /// Protocol version identifier.
 pub type ProtocolVersion = i64;
-
-/// Request to read content from a text file.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ReadTextFileRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Maximum number of lines to read.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub limit: Option<Option<i64>>,
-    /// Line number to start reading from (1-based).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub line: Option<Option<i64>>,
-    /// Absolute path to the file to read.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub path: String,
-    /// The session ID for this request.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
-/// Response containing the contents of a text file.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ReadTextFileResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub content: String,
-}
-
-/// Request to release a terminal and free its resources.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ReleaseTerminalRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The session ID for this request.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    /// The ID of the terminal to release.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub terminal_id: String,
-}
-
-/// Response to terminal/release method
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ReleaseTerminalResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-/// JSON RPC Request Id An identifier established by the Client that MUST contain a String, Number, or NULL value if included.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RequestId {
-    #[default]
-    Null,
-    Number(serde_json::Number),
-    String(String),
-}
 
 /// The outcome of a permission request.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1689,40 +817,6 @@ pub struct ResourceLink {
     pub uri: String,
 }
 
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ResumeSessionRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The working directory for this session.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub cwd: String,
-    /// List of MCP servers to connect to for this session.
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
-    pub mcp_servers: Option<Vec<McpServer>>,
-    /// The ID of the session to resume.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ResumeSessionResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Initial session configuration options if supported by the Agent.
-    #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub config_options: Option<Value>,
-    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub models: Option<Option<SessionModelState>>,
-    /// Initial mode state if supported by the Agent See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes)
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub modes: Option<Option<SessionModeState>>,
-}
-
 rt::string_enum! {
     /// The sender or recipient of messages and data in a conversation.
     pub enum Role {
@@ -1788,9 +882,6 @@ pub struct SessionConfigBoolean {
 /// Unique identifier for a session configuration option value group.
 pub type SessionConfigGroupId = String;
 
-/// Unique identifier for a session configuration option.
-pub type SessionConfigId = String;
-
 /// A session configuration option selector and its current state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -1816,21 +907,6 @@ impl SessionConfigOption {
 impl Default for SessionConfigOption {
     fn default() -> Self {
         Self::Unrecognized(Value::Null)
-    }
-}
-
-rt::string_enum! {
-    /// Semantic category for a session configuration option.
-    pub enum SessionConfigOptionCategory {
-        Mode = "mode",
-        Model = "model",
-        ThoughtLevel = "thought_level",
-        ..Other
-    }
-}
-impl Default for SessionConfigOptionCategory {
-    fn default() -> Self {
-        Self::Other(String::new())
     }
 }
 
@@ -1913,26 +989,6 @@ pub struct SessionForkCapabilities {
 
 /// A unique identifier for a conversation session between a client and agent.
 pub type SessionId = String;
-
-/// Information about a session returned by session/list
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SessionInfo {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The working directory for this session.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub cwd: String,
-    /// Unique identifier for the session
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    /// Human-readable title for the session
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub title: Option<Option<String>>,
-    /// ISO 8601 timestamp of last activity
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<Option<String>>,
-}
 
 /// Update to session metadata.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2079,113 +1135,6 @@ impl Default for SessionUpdate {
 }
 
 rt::string_enum! {
-    /// `SetSessionConfigOptionRequestBoolean.type`.
-    pub enum SetSessionConfigOptionRequestBooleanType {
-        Boolean = "boolean",
-        ..Other
-    }
-}
-impl Default for SetSessionConfigOptionRequestBooleanType {
-    fn default() -> Self {
-        Self::Boolean
-    }
-}
-
-/// `SetSessionConfigOptionRequest` with `type`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SetSessionConfigOptionRequestBoolean {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub r#type: SetSessionConfigOptionRequestBooleanType,
-    /// The boolean value.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub value: bool,
-}
-
-/// `SetSessionConfigOptionRequest` without `type`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SetSessionConfigOptionRequestValue {
-    /// The value ID.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub value: SessionConfigValueId,
-}
-
-/// Request parameters for setting a session configuration option.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum SetSessionConfigOptionRequest {
-    /// With `type`.
-    Boolean(SetSessionConfigOptionRequestBoolean),
-    Value(SetSessionConfigOptionRequestValue),
-}
-impl Default for SetSessionConfigOptionRequest {
-    fn default() -> Self {
-        Self::Value(Default::default())
-    }
-}
-impl<'de> Deserialize<'de> for SetSessionConfigOptionRequest {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(d)?;
-        if value.get("type").is_some() { serde_json::from_value(value).map(Self::Boolean) } else { serde_json::from_value(value).map(Self::Value) }.map_err(serde::de::Error::custom)
-    }
-}
-
-/// Response to `session/set_config_option` method.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SetSessionConfigOptionResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The full set of configuration options and their current values.
-    pub config_options: Value,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SetSessionModelRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The ID of the model to set.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub model_id: ModelId,
-    /// The ID of the session to set the model for.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
-/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SetSessionModelResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-/// Request parameters for setting a session mode.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SetSessionModeRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The ID of the mode to set.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub mode_id: SessionModeId,
-    /// The ID of the session to set the mode for.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
-/// Response to `session/set_mode` method.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SetSessionModeResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-rt::string_enum! {
     /// Reasons why an agent stops processing a prompt turn.
     pub enum StopReason {
         EndTurn = "end_turn",
@@ -2202,55 +1151,6 @@ impl Default for StopReason {
     }
 }
 
-rt::string_enum! {
-    /// String format types for string properties in elicitation schemas.
-    pub enum StringFormat {
-        Email = "email",
-        Uri = "uri",
-        Date = "date",
-        DateTime = "date-time",
-        ..Other
-    }
-}
-impl Default for StringFormat {
-    fn default() -> Self {
-        Self::Other(String::new())
-    }
-}
-
-/// Schema for string properties in an elicitation form.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct StringPropertySchema {
-    /// Default value.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub default: Option<Option<String>>,
-    /// Human-readable description.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub description: Option<Option<String>>,
-    /// Enum values for untitled single-select enums.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub r#enum: Option<Option<Vec<String>>>,
-    /// String format.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub format: Option<Option<StringFormat>>,
-    /// Maximum string length.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub max_length: Option<Option<i64>>,
-    /// Minimum string length.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub min_length: Option<Option<i64>>,
-    /// Titled enum options for titled single-select enums.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub one_of: Option<Option<Vec<EnumOption>>>,
-    /// Pattern the string must match.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<Option<String>>,
-    /// Optional title for the property.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub title: Option<Option<String>>,
-}
-
 /// Embed a terminal created with `terminal/create` by its id.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -2259,51 +1159,6 @@ pub struct Terminal {
     pub meta: Option<Value>,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub terminal_id: String,
-}
-
-/// Exit status of a terminal command.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TerminalExitStatus {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The process exit code (may be null if terminated by signal).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<Option<i64>>,
-    /// The signal that terminated the process (may be null if exited normally).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub signal: Option<Option<String>>,
-}
-
-/// Request to get the current output and status of a terminal.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TerminalOutputRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The session ID for this request.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    /// The ID of the terminal to get output from.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub terminal_id: String,
-}
-
-/// Response containing the terminal output and exit status.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TerminalOutputResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// Exit status if the command has completed.
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub exit_status: Option<Option<TerminalExitStatus>>,
-    /// The terminal output captured so far.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub output: String,
-    /// Whether the output was truncated due to byte limits.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub truncated: bool,
 }
 
 /// Text provided to or from an LLM.
@@ -2330,15 +1185,6 @@ pub struct TextResourceContents {
     pub text: String,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub uri: String,
-}
-
-/// Items definition for titled multi-select enum properties.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TitledMultiSelectItems {
-    /// Titled enum options.
-    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
-    pub any_of: Vec<EnumOption>,
 }
 
 /// Represents a tool call that the language model has requested.
@@ -2503,18 +1349,6 @@ pub struct UnstructuredCommandInput {
     pub hint: String,
 }
 
-/// Items definition for untitled multi-select enum properties.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct UntitledMultiSelectItems {
-    /// Allowed enum values.
-    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
-    pub r#enum: Vec<String>,
-    /// Item type discriminator.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub r#type: ElicitationStringType,
-}
-
 /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -2554,57 +1388,4 @@ pub struct UsageUpdate {
     /// Tokens currently in context.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub used: i64,
-}
-
-/// Request to wait for a terminal command to exit.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct WaitForTerminalExitRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The session ID for this request.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    /// The ID of the terminal to wait for.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub terminal_id: String,
-}
-
-/// Response containing the exit status of a terminal command.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct WaitForTerminalExitResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The process exit code (may be null if terminated by signal).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<Option<i64>>,
-    /// The signal that terminated the process (may be null if exited normally).
-    #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
-    pub signal: Option<Option<String>>,
-}
-
-/// Request to write content to a text file.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct WriteTextFileRequest {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-    /// The text content to write to the file.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub content: String,
-    /// Absolute path to the file to write.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub path: String,
-    /// The session ID for this request.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-}
-
-/// Response to `fs/write_text_file`
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WriteTextFileResponse {
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
 }

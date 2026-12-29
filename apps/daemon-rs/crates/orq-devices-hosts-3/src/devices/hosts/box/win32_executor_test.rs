@@ -3,60 +3,20 @@ use super::super::win32_remote::WindowsGpuMode;
 use super::*;
 use orq_api_5::api_pkg::{BoxChannelSpec, BoxDetachedProcInfo, BoxPathMap, BoxSysInfo};
 use orq_boxes_1::boxes::contracts::{
-    BoxConnection, BoxFileData, BoxForwardToHostOptions, BoxHostForward, BoxProcess, BoxProcessEvents, BoxReadFileOptions, BoxReadTarOptions, BoxRequestOptions,
+    BoxConnection, BoxFileData, BoxForwardToHostOptions, BoxHostForward, BoxProcess, BoxReadFileOptions, BoxReadTarOptions, BoxRequestOptions,
     BoxWriteFileOptions, BoxWriteTarOptions,
 };
 use orq_devices_1::devices::android::emulator::{EmulatorLaunch, emulator_args};
+use orq_devices_hosts_2::devices::hosts::r#box::testing::FakeProcess;
 use rt::events::Subscription;
 use rt::process::SIGTERM;
-use rt::stream::{Duplex, PassThrough, Readable, Writable};
+use rt::stream::{Duplex, Readable};
 use std::cell::Cell;
 
 const ROOT: &str = "C:/Users/user/.orquester/devices";
 
 fn fixture(name: &str) -> String {
     rt::testing::fixture(&format!("devices/fixtures/win32/{name}"))
-}
-
-/// A box process that writes its output and exits 0, or whose open fails with a code.
-struct ScriptedProcess {
-    stdin: PassThrough,
-    stdout: PassThrough,
-    stderr: PassThrough,
-    events: BoxProcessEvents,
-}
-impl BoxProcess for ScriptedProcess {
-    fn stdin(&self) -> Writable {
-        self.stdin.as_writable().clone()
-    }
-    fn stdout(&self) -> Readable {
-        self.stdout.as_readable().clone()
-    }
-    fn stderr(&self) -> Readable {
-        self.stderr.as_readable().clone()
-    }
-    fn pid(&self) -> Option<i64> {
-        Some(1)
-    }
-    fn proc_id(&self) -> Option<&str> {
-        None
-    }
-    fn exit_code(&self) -> Option<i64> {
-        None
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _signal: Option<Signal>) -> bool {
-        false
-    }
-    fn resize(&self, _cols: i64, _rows: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
 }
 
 /// `Ok(stdout)`, or `Err(code)`: the box refuses the exec.
@@ -107,22 +67,19 @@ impl BoxConnection for WindowsLink {
     fn exec(&self, options: BoxExecOptions) -> rt::Result<Rc<dyn BoxProcess>> {
         let answer = (self.answer)(&options);
         self.execs.borrow_mut().push(options);
-        let (stdin, stdout, stderr) = (PassThrough::new(), PassThrough::new(), PassThrough::new());
-        let proc = Rc::new(ScriptedProcess { stdin, stdout, stderr, events: BoxProcessEvents::default() });
-        let ending = proc.clone();
-        rt::spawn(async move {
-            rt::promise::tick().await;
-            match answer {
-                Err(code) => ending.events.emit_error(&Error::new(format!("refused: {code}")).with_code(code)),
-                Ok(stdout) => {
-                    ending.stdout.end_with(stdout);
-                    ending.stderr.end();
-                    ending.events.emit_exit(Some(0), None);
-                }
+        let process = FakeProcess::new(1, None, None);
+        match answer {
+            Ok(stdout) => process.finish(0, stdout, ""),
+            Err(code) => {
+                let refused = process.clone();
+                rt::spawn(async move {
+                    rt::promise::tick().await;
+                    refused.events().emit_error(&Error::new(format!("refused: {code}")).with_code(code));
+                })
+                .detach();
             }
-        })
-        .detach();
-        Ok(proc)
+        }
+        Ok(process)
     }
     fn attach(&self, _: &str, _: i64) -> rt::Result<Rc<dyn BoxProcess>> {
         unreachable!()
@@ -212,8 +169,7 @@ async fn starts_host_emulators_in_the_desktop_session() {
     let desktop = windows_link(|_| Ok("#< CLIXML\r\n{\"pid\":4242}\r\n".into()), &[BoxAgentCapability::DesktopSession]);
     let pid = desktop.executor().spawn_detached(&emulator(), &args, options.clone()).await.unwrap();
     assert_eq!(pid, 4242);
-    let execs = desktop.execs.borrow();
-    let exec = &execs[0];
+    let exec = desktop.execs.borrow()[0].clone();
     assert_eq!(exec.command, "powershell.exe");
     assert_eq!(exec.session, Some(BoxExecSession::Desktop));
     let sent = exec.env.as_ref().unwrap();
@@ -221,7 +177,7 @@ async fn starts_host_emulators_in_the_desktop_session() {
     assert_eq!(sent["ORQ_LOG"], r"C:\Users\user\.orquester\devices\logs\emulator-5586.log");
     assert!(rt::re!(r"^-read-only -avd orq-pixel-9 .* -gpu host -port 5586 ").test(&sent["ORQ_ARGS"]), "{}", sent["ORQ_ARGS"]);
     // The script is constant text: no value is spliced into it.
-    let script = script_of(exec);
+    let script = script_of(&exec);
     assert!(!script.contains("orq-pixel-9") && !script.contains("emulator-5586"));
 
     let service = windows_link(|_| Ok(r#"{"pid":77}"#.into()), &[]);

@@ -190,6 +190,19 @@ describe("editor-store: autosave", () => {
     assert.equal(api.server.name, "Kept");
   });
 
+  it("a draft that could not be saved is not run or enabled as the daemon's older version; it can still be disabled", async () => {
+    const { api, editor } = await setup();
+    api.replaceWorkflow = async () => {
+      throw Object.assign(new Error("Network down"), { status: 0 });
+    };
+    editor.change(rename("Mine"));
+    assert.equal(await editor.savePending(), "Your changes aren't saved: Network down");
+    assert.equal(await editor.setEnabled(true), "Your changes aren't saved: Network down");
+    assert.equal(api.patches.length, 0);
+    assert.equal(await editor.setEnabled(false), null);
+    assert.equal(api.patches.length, 1);
+  });
+
   it("an enabled draft the daemon refuses as invalid is saved disabled, and the editor says so", async () => {
     const { api, timers, editor } = await setup(workflow([node("t", "trigger.manual")], [], { enabled: true }));
     const real = api.replaceWorkflow.bind(api);
@@ -220,6 +233,16 @@ describe("editor-store: conflicts", () => {
     timers.advance(1_800);
     await settle();
     assert.equal(api.puts.length, 1, "no autosave while in conflict");
+  });
+
+  it("the draft does not count as saved while the conflict stands", async () => {
+    const { api, editor } = await setup();
+    api.saveElsewhere(rename("Theirs"));
+    editor.change(rename("Mine"));
+    assert.equal(await editor.savePending(), "Resolve the conflict first.");
+    await editor.keepMine();
+    assert.equal(await editor.savePending(), null);
+    assert.equal(api.server.name, "Mine");
   });
 
   it("Reload takes their copy and drops the edits (and the undo history)", async () => {
@@ -339,7 +362,7 @@ function providerSnapshot(id: string, status: ProviderSnapshot["status"], slugs:
   } as unknown as ProviderSnapshot;
 }
 
-describe("editor-store: Agent Profiles (spec 2026-10-18 §5.5)", () => {
+describe("editor-store: Agent Profiles", () => {
   it("a block naming a profile the loaded list does not hold is flagged as the daemon flags it; none is checked before the list loads", async () => {
     const chain = [{ agent: "claude", model: "opus", accounts: { strategy: "least-used" } }];
     const { timers, editor } = await setup(
@@ -455,6 +478,31 @@ describe("editor-store: review fixes", () => {
     assert.equal(editor.state.revision, 2);
     assert.equal(editor.state.draft?.enabled, true);
     assert.equal(editor.state.conflict, null);
+  });
+
+  it("an edit made while an enable is on its way is saved on the revision the enable answers", async () => {
+    const { api, timers, editor } = await setup();
+    const realPatch = api.patchWorkflow.bind(api);
+    let release: () => void = () => undefined;
+    api.patchWorkflow = async (id, req) => {
+      const answer = await realPatch(id, req);
+      await new Promise<void>((resolve) => (release = resolve));
+      return answer;
+    };
+    const enabling = editor.setEnabled(true);
+    await settle();
+    editor.change(rename("Mine"));
+    timers.advance(600);
+    const reconnected = editor.onReconnect(); // reads the daemon's raised revision
+    await settle();
+    release();
+    await reconnected;
+    assert.equal(await enabling, null);
+    await settle();
+    assert.equal(editor.state.conflict, null);
+    assert.equal(editor.state.saveState, "saved");
+    assert.equal(api.server.name, "Mine");
+    assert.equal(api.server.enabled, true);
   });
 
   it("undo never flips enabled", async () => {

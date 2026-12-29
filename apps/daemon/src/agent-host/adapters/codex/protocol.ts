@@ -1,6 +1,6 @@
 /**
- * Codex adapter — the `codex app-server` NDJSON peer (spec §4.5 Codex
- * "Transport", §3.1).
+ * Codex adapter — the `codex app-server`
+ * NDJSON peer.
  *
  * Ported from T3 Code (MIT): `packages/effect-codex-app-server/src/protocol.ts`
  * and `packages/effect-codex-app-server/src/client.ts`, reimplemented in plain
@@ -20,8 +20,7 @@
  * 3. **Inbound server requests must not block the read loop.** A handler is
  *    started and awaited off the loop, because an approval can be parked for
  *    minutes. The real bound is a **32 in-flight server-request cap**, beyond
- *    which the peer is answered `-32001` — T3's in-source "inline on the read
- *    loop" rationale is stale (brief, W7).
+ *    which the peer is answered `-32001`.
  * 4. **There are no request timeouts at all.** Callers add their own deadlines
  *    (`support/deadline.ts`), and termination fails every pending request
  *    exactly once, after which later sends fail fast.
@@ -29,6 +28,8 @@
 
 import type { Writable } from "node:stream";
 
+import { isRecord } from "@orquester/config/json";
+import { errorText } from "../../../error-text.ts";
 import { NdjsonLineReader, parseNdjsonLine } from "../../support/ndjson.ts";
 import {
   SERVER_REQUEST_METHODS,
@@ -56,7 +57,7 @@ const MAX_IN_FLIGHT_SERVER_REQUESTS = 32;
 const TOO_MANY_REQUESTS_CODE = -32001;
 const TOO_MANY_REQUESTS_MESSAGE = "Too many Codex requests are already active.";
 
-/** Every unhandled server→client request is refused with this (§4.5). */
+/** Every unhandled server→client request is refused with this. */
 const METHOD_NOT_FOUND_CODE = -32601;
 const METHOD_NOT_FOUND_MESSAGE = "methodNotFound";
 
@@ -81,7 +82,7 @@ export class CodexRpcError extends Error {
   readonly data: unknown;
   /**
    * The peer's own words, without our `<method> failed:` prefix — what a
-   * refusal the user caused is shown as ("…: no goal exists", goals §6.2.3).
+   * refusal the user caused is shown as ("…: no goal exists").
    */
   readonly providerMessage: string;
 
@@ -195,11 +196,11 @@ interface CodexPeerHandlers {
   ): void;
   /**
    * A frame that is neither a known request, a response to one of ours, nor a
-   * known notification. Surfaced, **never** dropped by a catch-all (§10).
+   * known notification. Surfaced, **never** dropped by a catch-all.
    */
   onUnknownFrame(frame: unknown, reason: string): void;
   /** A line that did not parse as JSON. */
-  onMalformedLine(line: string, error: unknown): void;
+  onMalformedLine(line: string): void;
 }
 
 interface CodexPeerOptions {
@@ -226,7 +227,7 @@ const SERVER_REQUEST_METHOD_SET: ReadonlySet<string> = new Set<string>(
  *
  * Nothing here has a timeout: `withDeadline` at the call site is what bounds a
  * wait, so a slow provider is the caller's problem and never a silent hang in
- * the transport (§3.1).
+ * the transport.
  */
 export class CodexPeer {
   private readonly reader = new NdjsonLineReader();
@@ -260,7 +261,7 @@ export class CodexPeer {
    * Settling a request resolves its handler's promise, but the reply is only
    * written on the microtask that follows, so a caller that settles and then
    * immediately sends `turn/interrupt` would put the interrupt on the wire
-   * FIRST. §4.1's "settle before interrupt" is an ordering guarantee about the
+   * FIRST.  "settle before interrupt" is an ordering guarantee about the
    * bytes, not about the local bookkeeping, so the interrupt path awaits this.
    */
   whenServerRequestsSettled(): Promise<void> {
@@ -314,7 +315,7 @@ export class CodexPeer {
   /**
    * Fail every pending request **once** and refuse everything after. Called
    * when the child exits or the session is torn down, so a running state never
-   * outlives its process (§3.1).
+   * outlives its process.
    */
   close(reason: string): void {
     if (this.closedReason !== null) {
@@ -348,15 +349,15 @@ export class CodexPeer {
     let frame: unknown;
     try {
       frame = parseNdjsonLine(line);
-    } catch (error) {
-      this.options.handlers.onMalformedLine(line, error);
+    } catch {
+      this.options.handlers.onMalformedLine(line);
       return;
     }
     if (frame === undefined) {
       return;
     }
     this.logFrame("recv", frame);
-    if (typeof frame !== "object" || frame === null || Array.isArray(frame)) {
+    if (!isRecord(frame)) {
       this.options.handlers.onUnknownFrame(frame, "not a JSON object");
       return;
     }
@@ -439,7 +440,7 @@ export class CodexPeer {
           this.respondError(id, error.code, error.message);
           return;
         }
-        this.respondError(id, -32603, describeError(error));
+        this.respondError(id, -32603, errorText(error));
       } finally {
         this.inFlightServerRequests.delete(id);
         this.releaseSettledWaiters();
@@ -455,7 +456,7 @@ export class CodexPeer {
       );
     } catch (error) {
       // A consumer that throws must not take the read loop down with it.
-      this.options.handlers.onUnknownFrame(record, `notification handler threw: ${describeError(error)}`);
+      this.options.handlers.onUnknownFrame(record, `notification handler threw: ${errorText(error)}`);
     }
   }
 
@@ -484,7 +485,7 @@ export class CodexPeer {
     const stdin = this.options.stdin;
     if (stdin.destroyed || stdin.writableEnded) {
       // Logged AFTER the writability check, so an unwritten frame is never
-      // recorded as sent (Q1 finding 33).
+      // recorded as sent.
       return false;
     }
     try {
@@ -497,10 +498,8 @@ export class CodexPeer {
   }
 
   /**
-   * `AdapterContext.logRawFrame` is documented "best-effort and never
-   * blocking", but it runs on a stream event and inside the request-handler
-   * IIFE's `finally`. A throw there would be an uncaught exception that kills
-   * the host, so it is contained here (Q1 finding 33).
+   * Best-effort diagnostics: this runs on a stream event and in the request
+   * handler, where a throw would be uncaught and kill the host.
    */
   private logFrame(direction: "send" | "recv", frame: unknown): void {
     try {
@@ -521,11 +520,4 @@ function toRpcErrorShape(value: unknown): CodexRpcErrorShape {
     message: typeof record.message === "string" ? record.message : JSON.stringify(value),
     data: record.data
   };
-}
-
-export function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }

@@ -15,8 +15,6 @@ const catalogue = [
 ];
 
 test("a launch always names a model, so the host cannot refuse it", () => {
-  // The regression: the project overview posted `{ model: "" }` and every
-  // one-click launcher died with "modelSelection.model is required".
   const resolved = resolveLaunchModel({ snapshot: { models: catalogue } });
   assert.equal(resolved, "big-pickle");
 });
@@ -38,6 +36,12 @@ test("a remembered pick the catalogue dropped falls back to the default", () => 
 
 test("no default flag at all falls back to the first entry", () => {
   assert.equal(resolveLaunchModel({ snapshot: { models: [model("only")] } }), "only");
+});
+
+test("a legacy default is passed over, but a remembered legacy pick is honoured", () => {
+  const snapshot = { models: [model("old", { isDefault: true, isLegacy: true }), model("current")] };
+  assert.equal(resolveLaunchModel({ snapshot }), "current");
+  assert.equal(resolveLaunchModel({ snapshot, preferred: "old" }), "old");
 });
 
 test("no catalogue yields null, so the caller can refuse instead of posting", () => {
@@ -77,4 +81,14 @@ test("a query with no match shows nothing but the selection", () => {
     ["big-pickle"]
   );
   assert.equal(list.hidden, 0);
+});
+
+test("the hidden count is every match left out, whether or not the selection matches", () => {
+  const models = [model("big-pickle"), ...Array.from({ length: 30 }, (_, i) => model(`haiku-${i}`))];
+  const leftOut = (selected: string | null) => {
+    const list = launchModelList({ models, selected, query: "haiku" });
+    return { matching: list.shown.filter((choice) => choice.slug !== "big-pickle").length, hidden: list.hidden };
+  };
+  assert.deepEqual(leftOut("big-pickle"), { matching: 23, hidden: 7 });
+  assert.deepEqual(leftOut("haiku-29"), { matching: 24, hidden: 6 });
 });

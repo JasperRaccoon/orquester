@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  forgeLinkDescription,
   forgeLinkLabel,
   githubPreviewKey,
   githubPreviewTarget,
@@ -132,6 +133,11 @@ describe("parseGitHubLink", () => {
     assert.deepEqual(target("https://github.com/acme/app/actions/runs/1234567"), { kind: "actions-run", runId: 1234567 });
     assert.deepEqual(target("https://github.com/acme/app/actions/runs/1234567/attempts/2"), { kind: "actions-run", runId: 1234567 });
     assert.deepEqual(target("https://github.com/acme/app/actions/runs/1234567/job/89"), { kind: "actions-run", runId: 1234567, jobId: 89 });
+    assert.deepEqual(target("https://github.com/acme/app/actions/runs/17500000000/job/49700000000"), {
+      kind: "actions-run",
+      runId: 17_500_000_000,
+      jobId: 49_700_000_000
+    });
     assert.equal(target("https://github.com/acme/app/actions"), null);
     assert.equal(target("https://github.com/acme/app/actions/runs/x"), null);
   });
@@ -168,6 +174,7 @@ describe("parseGitHubLink", () => {
       "https://github.com/acme",
       "https://github.com/settings/tokens",
       "https://github.com/orgs/acme/people",
+      "https://github.com/enterprises/acme",
       "https://github.com/marketplace/actions/checkout",
       "https://github.com/notifications/beta",
       "https://github.com/pulls/assigned",
@@ -275,6 +282,9 @@ describe("forgeLinkLabel", () => {
   it("names GitLab MRs with ! and Bitbucket PRs with #", () => {
     assert.equal(label("https://gitlab.com/g/p/-/merge_requests/42"), "g/p!42");
     assert.equal(label("https://bitbucket.org/team/repo/pull-requests/8"), "team/repo#8");
+    const described = (href: string) => forgeLinkDescription(parseForgeLink(href) as ForgeLink);
+    assert.equal(described("https://gitlab.com/g/p/-/merge_requests/42"), "GitLab merge request g/p!42");
+    assert.equal(described("https://bitbucket.org/team/repo/pull-requests/8"), "Bitbucket pull request team/repo#8");
   });
 });
 

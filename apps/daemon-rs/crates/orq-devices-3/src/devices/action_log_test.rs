@@ -12,7 +12,7 @@ fn the_log_keeps_the_last_rows_per_lease() {
         let row = DeviceActionDraft::new(DeviceActor::Agent, DeviceActionKind::Tap, format!("Tap\n{i}"), true);
         log.append("l1", DeviceActionDraft { point: Some(DevicePoint { x: f64::from(i), y: f64::from(i) }), ..row });
     }
-    let row = DeviceActionDraft::new(DeviceActor::User, DeviceActionKind::Type, "x".repeat(500), false);
+    let row = DeviceActionDraft::new(DeviceActor::User, DeviceActionKind::Type, "😀".repeat(250), false);
     log.append("l2", DeviceActionDraft { error: Some("nope".into()), ..row });
     let kept = log.list("l1");
     assert_eq!(kept.len(), 200);
@@ -23,7 +23,7 @@ fn the_log_keeps_the_last_rows_per_lease() {
     let row = &rows[0];
     assert_eq!(row.lease_id, "l2");
     assert_eq!(row.at, NOW);
-    assert!(row.summary.len() < 500);
+    assert_eq!(row.summary, format!("{}…", "😀".repeat(99)));
     log.forget("l1");
     assert_eq!(log.list("l1"), []);
     // A copy: callers cannot change the log.

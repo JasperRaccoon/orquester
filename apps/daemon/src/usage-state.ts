@@ -68,7 +68,8 @@ function parseUsageRecord(value: unknown): ClaudeUsageRecord | undefined {
     lastFetchAt: finiteNumber(row.lastFetchAt),
     retryAt: finiteNumber(row.retryAt),
     liveAt: finiteNumber(row.liveAt),
-    failed: row.failed === true
+    failed: row.failed === true,
+    ...(typeof row.account === "string" ? { account: row.account } : {})
   };
 }
 

@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { ChevronRight, FolderPlus, MoreVertical } from "lucide-react";
 import type { FsEntry } from "@orquester/api";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { FileTypeIcon } from "../../icons/files";
 import { StatusMark } from "../git/StatusMark";
 import { Input, Skeleton } from "../ui";
 import type { GitMarks } from "./use-git-marks";
 
-export type MenuTarget = { path: string; name: string; kind: "dir" | "file" };
+export type MenuTarget = Pick<FsEntry, "path" | "name" | "kind" | "link">;
 
 const LONG_PRESS_MS = 500;
 const MOVE_SLOP_PX = 10;
@@ -87,8 +88,8 @@ export const FileTree: React.FC<FileTreeProps> = (props) => {
     if (!row || event.ctrlKey || event.metaKey || event.altKey) return;
     const rows = rowsOf(ref.current);
     const at = rows.indexOf(row);
-    const { path = "", name = "", kind } = row.dataset;
-    const target: MenuTarget = { path, name, kind: kind === "dir" ? "dir" : "file" };
+    const { path = "", name = "", kind, link } = row.dataset;
+    const target: MenuTarget = { path, name, kind: kind === "dir" ? "dir" : "file", ...(link ? { link: true } : {}) };
     const open = row.getAttribute("aria-expanded") === "true";
     const go = (to: HTMLElement | undefined) => to?.focus();
     const act: Record<string, () => void> = {
@@ -170,19 +171,16 @@ const Level: React.FC<LevelProps> = (props) => {
               <span className="pl-1">Empty folder</span>
             </p>
           )}
-          {entries.map((entry) =>
-            props.renaming?.path === entry.path ? (
-              <React.Fragment key={entry.path}>
+          {entries.map((entry) => (
+            <React.Fragment key={entry.path}>
+              {props.renaming?.path === entry.path ? (
                 <RenameRow entry={entry} inset={inset} {...props} />
-                {entry.kind === "dir" && <Unfold {...props} dir={entry.path} depth={depth + 1} />}
-              </React.Fragment>
-            ) : (
-              <React.Fragment key={entry.path}>
+              ) : (
                 <Row {...props} entry={entry} />
-                {entry.kind === "dir" && <Unfold {...props} dir={entry.path} depth={depth + 1} />}
-              </React.Fragment>
-            )
-          )}
+              )}
+              {entry.kind === "dir" && <Unfold {...props} dir={entry.path} depth={depth + 1} />}
+            </React.Fragment>
+          ))}
         </>
       )}
     </>
@@ -241,7 +239,7 @@ const Row: React.FC<LevelProps & { entry: FsEntry }> = ({ entry, ...props }) => 
   const isDir = entry.kind === "dir";
   const isOpen = isDir && props.expanded.has(entry.path);
   const isSelected = entry.path === props.selectedFile;
-  const target: MenuTarget = { path: entry.path, name: entry.name, kind: entry.kind };
+  const target: MenuTarget = { path: entry.path, name: entry.name, kind: entry.kind, link: entry.link };
   const menuDir = isDir ? entry.path : parentOf(entry.path);
   const status = props.marks.status.get(entry.path);
   const inside = isDir && !isOpen ? props.marks.inside.get(entry.path) : undefined;
@@ -263,6 +261,7 @@ const Row: React.FC<LevelProps & { entry: FsEntry }> = ({ entry, ...props }) => 
         data-path={entry.path}
         data-name={entry.name}
         data-kind={entry.kind}
+        data-link={entry.link}
         tabIndex={tabIndex}
         title={entry.name}
         aria-expanded={isDir ? isOpen : undefined}
@@ -426,6 +425,7 @@ const CreateRow: React.FC<{
         autoCapitalize="off"
         spellCheck={false}
         onKeyDown={(e) => {
+          if (isComposingKey(e)) return;
           if (e.key === "Enter" && name.trim()) onSubmit(name.trim());
           else if (e.key === "Escape") onCancel();
         }}
@@ -462,6 +462,7 @@ const RenameRow: React.FC<LevelProps & { entry: FsEntry; inset: React.CSSPropert
         // doesn't blur), so the conflict flow never hits this.
         onBlur={props.onCancelRename}
         onKeyDown={(e) => {
+          if (isComposingKey(e)) return;
           if (e.key === "Enter") {
             e.preventDefault();
             props.onSubmitRename(entry, value);

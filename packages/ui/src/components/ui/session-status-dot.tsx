@@ -4,8 +4,7 @@ import { cn } from "../../lib/cn";
 import { goalSummaryMarker } from "../../lib/agent-chat/goal.logic";
 import { useSessionActivity } from "../../store/app";
 import { ActivityPulse } from "./activity-pulse";
-import type { AgentChatBackgroundLiveness, AgentChatGoalSummary } from "@orquester/api";
-import type { SessionStatus } from "../../types";
+import type { AgentChatBackgroundLiveness, AgentChatGoalSummary, SessionStatus } from "@orquester/api";
 
 /**
  * Per-session status light shown on tabs and grid-cell headers, driven entirely
@@ -24,8 +23,8 @@ export const SessionStatusDot: React.FC<{
   sessionId: string;
   status: SessionStatus;
   /**
-   * A chat session's §6.4 background-liveness column, read straight off
-   * `SessionSummary` — this surface re-derives nothing (chat spec §7.7).
+   * A chat session's background-liveness column, read straight off
+   * `SessionSummary` — this surface re-derives nothing.
    *
    * `"monitoring"` (a watch loop still running after the turn settled) borrows
    * the in-motion colour **without its pulse**: it is not finished, but nothing
@@ -34,26 +33,15 @@ export const SessionStatusDot: React.FC<{
    */
   backgroundLiveness?: AgentChatBackgroundLiveness | null;
   /**
-   * This client has not looked at the thread since its latest turn finished
-   * (§7.7). **Refines the daemon's signal, never replaces it:** the daemon
-   * owns `attention`/`needsAttentionAt` and decides *whether* a thread is
-   * finished; unread is per-device and decides only how loudly a finished one
-   * is drawn. A finished-and-read thread keeps its colour and drops the pulse,
-   * so "act now" is reserved for what the user has genuinely not seen.
-   *
-   * Only passed by surfaces that have the mark; everywhere else the dot
-   * behaves exactly as before.
+   * This device has not looked at the thread since its latest turn finished.
+   * It only decides whether a finished dot pulses; the daemon decides that it
+   * is finished. Omitted: never dimmed.
    */
   unread?: boolean;
   /**
-   * The thread's unfinished goal, read straight off `SessionSummary` (goals
-   * §8.3): a 9px target before the dot, in the in-motion tone while the goal
-   * is active and the warn tone once it has stopped short — except a goal a
-   * deploy holds (§5.7, paused and still continuing), which keeps the
-   * in-motion tone beside its working dot and says why it is paused.
-   * Validated field-wise — the summary is wire data from a host that may be
-   * older or newer than this client — and a goal it cannot read draws nothing.
-   * Without one the dot renders exactly as it always did, unwrapped.
+   * The thread's unfinished goal, off `SessionSummary`: a small target before
+   * the dot, its tone and label from `goalSummaryMarker`. A goal it cannot read
+   * draws nothing.
    */
   goal?: AgentChatGoalSummary | null;
   className?: string;
@@ -95,7 +83,7 @@ export const SessionStatusDot: React.FC<{
   // Monitoring only reads through where nothing louder is showing: the daemon
   // resolves a monitoring thread to `idle` with NO "finished" stamp precisely so
   // that a settled turn whose watch loops are still running isn't called
-  // finished (§6.4). Anything with an attention stamp or a non-idle state
+  // finished. Anything with an attention stamp or a non-idle state
   // outranks it.
   const monitoring = backgroundLiveness === "monitoring" && state === "idle" && attention === null;
   // A "finished" the user has already read still shows as finished — it just

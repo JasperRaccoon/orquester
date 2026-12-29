@@ -1,8 +1,8 @@
 /**
- * Ephemeral AI VMs — the daemon-side seams between the box modules (spec
- * docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md). Every module
- * under `boxes/` codes against these interfaces, not against each other's
- * classes, so they can be built and tested independently (fakes in
+ * Ephemeral AI VMs — the daemon-side seams between the box modules.
+ * Every module under `boxes/` codes against these
+ * interfaces, not against each other's classes, so
+ * they can be built and tested independently (fakes in
  * `boxes/testing.ts`). Module map: `boxes/README.md`.
  */
 
@@ -93,7 +93,6 @@ export interface BoxProcess {
   once(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
   once(event: "error", listener: (error: Error) => void): this;
   once(event: "spawn", listener: () => void): this;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   off(event: string, listener: (...args: any[]) => void): this;
 }
 
@@ -135,7 +134,7 @@ export interface BoxConnection {
 
   exec(options: BoxExecOptions): BoxProcess;
   attach(procId: string, fromOffset: number): BoxProcess;
-  /** A TCP stream to `host:port` as seen from the box. */
+  /** A TCP stream to `host:port` as seen from the box (default: loopback, 127.0.0.1 then ::1). */
   openTcp(port: number, host?: string): Promise<Duplex>;
   /** Listen on a host loopback port and pipe each connection to the box port (dev servers, OpenCode). */
   forwardToHost(boxPort: number, options?: { hostPort?: number }): Promise<BoxHostForward>;
@@ -359,7 +358,7 @@ export interface TailscaleKeys {
   removeNode(options: { boxId: string; signal: AbortSignal }): Promise<void>;
 }
 
-/** Claims the daemon checks on a GitHub Actions OIDC token (spec §11.2). */
+/** Claims the daemon checks on a GitHub Actions OIDC token. */
 export interface GithubOidcExpectation {
   /** `owner/name` of the control repo. */
   repository: string;
@@ -408,7 +407,7 @@ export interface AgentTokenGrant {
   extra?: Record<string, string>;
 }
 
-/** Spec §7: hands out access tokens; never a refresh token; never a second refresher. */
+/** Hands out access tokens; never a refresh token; never a second refresher. */
 export interface AgentTokenBroker {
   getToken(
     /** `rejectedAccessToken`: the token the CLI was refused with; renewed (holder rules apply) while it is still current. */
@@ -416,7 +415,7 @@ export interface AgentTokenBroker {
     signal: AbortSignal
   ): Promise<AgentTokenGrant>;
   /**
-   * For the host-side lend keeper only (lending spec §7): never reachable from a box. An account
+   * For the host-side lend keeper only: never reachable from a box. An account
    * lent to this box needs no session in it, and no token can be named as refused, so nothing on
    * the box can force a renewal.
    */
@@ -460,14 +459,25 @@ export interface BoxConfigSync {
   turnStarted?(boxId: string, threadId: string): void;
 }
 
-export interface BoxTranscriptSync {
-  /** Before a CLI resumes in a box: push the session's provider files from the host. */
-  pushForResume(boxId: string, request: { agent: BoxAgentId | "opencode"; configRoot: string; cwd: string; sessionRef: string | null }, signal: AbortSignal): Promise<void>;
-  /** After each turn: copy what the CLI appended back to the host at the same paths. */
-  pullAfterTurn(boxId: string, request: { agent: BoxAgentId | "opencode"; configRoot: string; cwd: string; sessionRef: string | null }, signal: AbortSignal): Promise<void>;
+/** Whose session files a {@link BoxTranscriptSync} copies. */
+export interface BoxTranscriptRequest {
+  agent: BoxAgentId | "opencode";
+  /** The config root the CLI ran with (host path): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`. */
+  configRoot: string;
+  /** The session's cwd (host path). */
+  cwd: string;
+  /** The provider session id; null = a session whose id is not known yet (pull every changed file). */
+  sessionRef: string | null;
 }
 
-/** The target a session runs on, for plugins that contribute per-session tooling (spec §10). */
+export interface BoxTranscriptSync {
+  /** Before a CLI resumes in a box: push the session's provider files from the host. */
+  pushForResume(boxId: string, request: BoxTranscriptRequest, signal: AbortSignal): Promise<void>;
+  /** After each turn: copy what the CLI appended back to the host at the same paths. */
+  pullAfterTurn(boxId: string, request: BoxTranscriptRequest, signal: AbortSignal): Promise<void>;
+}
+
+/** The target a session runs on, for plugins that contribute per-session tooling. */
 export interface ToolTarget {
   os: BoxOs;
   arch: BoxArch;

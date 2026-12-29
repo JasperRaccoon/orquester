@@ -1,8 +1,8 @@
 /**
- * Ephemeral AI VMs — the small badges a box project carries in the sidebar
- * (spec 2026-10-19 §8.10): on its project row, on its archived row, and on
+ * Ephemeral AI VMs — the small badges a box project carries in the sidebar:
+ * on its project row, on its archived row, and on
  * each of its chats' "Opened agents" cards, plus the destroyed banner inside
- * such a card (§9.3). The wording is `box-surfaces.logic.ts`'s; the clock is
+ * such a card. The wording is `box-surfaces.logic.ts`'s; the clock is
  * the shared minute tick.
  */
 
@@ -60,7 +60,7 @@ export const ProjectRowBoxBadge: React.FC<{ view: ProjectBoxView }> = ({ view })
   return <BoxBadge model={projectBoxBadge(view.info, now, view.setupStep)} />;
 };
 
-/** An archived box project's "still billing" note (§8.11); nothing for a project on this host. */
+/** An archived box project's "still billing" note; nothing for a project on this host. */
 export const ArchivedBoxNote: React.FC<{ projectPath: string; listed?: ProjectBoxInfo }> = ({ projectPath, listed }) => {
   const view = useProjectBox(projectPath, listed);
   const note = archivedBoxNote(view?.info);
@@ -92,7 +92,7 @@ export const AgentCardBoxBadge: React.FC<{ view: ProjectBoxView }> = ({ view }) 
 };
 
 /**
- * The destroyed banner inside an "Opened agents" card (§9.3). Text only: the card is a button.
+ * The destroyed banner inside an "Opened agents" card. Text only: the card is a button.
  * Two lines at most — a box with several chats would otherwise fill the sidebar with the same
  * paragraph; the whole message is the tooltip, and the chat itself shows it in full.
  */

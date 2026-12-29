@@ -1,5 +1,5 @@
 /**
- * A workflow's runs (spec §7.3's runs list), newest first and grouped by day:
+ * A workflow's runs (the runs list), newest first and grouped by day:
  * what started each one, how it went — a failure says why, a live run says
  * where it is, one that waits says it needs the user — and when and how long.
  * A flask marks test runs. Status filters over the loaded runs; "Load more"
@@ -16,7 +16,8 @@ import { FlaskConical, Loader2 } from "lucide-react";
 import type { WorkflowRunSummary } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
-import { formatAgo, formatDuration, runElapsedMs } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
+import { formatDuration, runElapsedMs } from "../../../lib/workflows/format";
 import { runGateBadge } from "../../../lib/workflows/gates";
 import {
   filterRuns,
@@ -35,7 +36,7 @@ import { Glide } from "../../ui/glide";
 import { SkeletonRows } from "../../ui/skeleton";
 import { FOCUS_RING, startedByText, StatusGlyph, type RunsVariant } from "./shared";
 
-export interface RunsListProps {
+interface RunsListProps {
   runs: readonly WorkflowRunSummary[];
   selectedRunId: string | null;
   onSelect: (runId: string) => void;
@@ -234,7 +235,7 @@ const RunRow: React.FC<{
   const note = runNote(run, now);
   const elapsed = skipped ? null : runElapsedMs(run, now);
   const at = run.startedAt ?? run.queuedAt;
-  const when = today ? formatAgo(at, now) : (formatClock(at, now).split(" ").at(-1) ?? "");
+  const when = today ? relativeTime(at, now) : (formatClock(at, now).split(" ").at(-1) ?? "");
   return (
     <li data-flip={run.id}>
       <button

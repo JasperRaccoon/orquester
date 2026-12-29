@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { BoxProjectFs } from "../../../boxes/remote/fs/project-fs.ts";
@@ -208,6 +208,16 @@ describe("Claude profile launch files", () => {
     await removeClaudeProfileLaunchFiles(files);
     await assert.rejects(stat(files.dir));
     await removeClaudeProfileLaunchFiles(files);
+  });
+
+  it("a write that fails leaves no temp file with the secrets", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orq-claude-profile-files-"));
+    roots.push(root);
+    const files = claudeProfileLaunchFiles(root, "thread-1");
+    await mkdir(files.dir, { recursive: true, mode: 0o700 });
+    await mkdir(files.settings);
+    await assert.rejects(writeClaudeProfileLaunchFiles(files, { settings: { secret: 1 } }));
+    assert.deepEqual(await readdir(files.dir), [basename(files.settings)]);
   });
 
   it("create their 0700 parent and refuse one that is not a private, real directory of this user", async () => {

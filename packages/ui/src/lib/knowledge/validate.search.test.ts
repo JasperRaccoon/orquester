@@ -1,31 +1,12 @@
-// Search, facets and the entries list on the wire (retrieval spec): the new optional fields, an
+// Search, facets and the entries list on the wire: the new optional fields, an
 // older daemon's answers without them, malformed values, and what the client sends.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { parseKnowledgeFacetsResponse, parseKnowledgeSearchResponse } from "./validate.ts";
-import { ApiClient } from "../api-client.ts";
-import type { TransportRequest, Transporter } from "../transporter.ts";
-
-const entry = (id = "ke_aaaaaaaaaaaa") => ({
-  id,
-  title: "Alternatives pages",
-  kind: "post",
-  author: "Hridoy",
-  handle: "hridoyreh",
-  url: null,
-  postedAt: "2026-10-11",
-  savedAt: "2026-10-20T10:00:00.000Z",
-  updatedAt: "2026-10-20T10:00:00.000Z",
-  savedFrom: { by: "agent" },
-  collections: ["kc_seo"],
-  contentHash: "abc",
-  linkState: "linked",
-  snippet: "Make a page for every competitor",
-  linkCount: 2,
-  citation: "[c](orquester-knowledge:entry/ke_aaaaaaaaaaaa)"
-});
+import { fakeClient } from "./fake-client.test-helpers.ts";
+import { summary } from "./fixtures.test-helpers.ts";
 
 const MATCH = {
   band: "strong",
@@ -39,7 +20,7 @@ describe("search answers", () => {
   it("read every new field: match, totals, cursor, facets, concept hits' entries", () => {
     const parsed = parseKnowledgeSearchResponse({
       hits: [
-        { kind: "entry", score: 0.92, entry: entry(), match: MATCH },
+        { kind: "entry", score: 0.92, entry: summary(), match: MATCH },
         {
           kind: "concept",
           score: 0.5,
@@ -73,7 +54,7 @@ describe("search answers", () => {
   it("leave the new fields absent from an older daemon's answer", () => {
     const parsed = parseKnowledgeSearchResponse({
       hits: [
-        { kind: "entry", score: 0.9, entry: entry() },
+        { kind: "entry", score: 0.9, entry: summary() },
         { kind: "concept", score: 0.4, concept: { id: "c", name: "C", type: "Tool" }, entryIds: [] }
       ],
       searched: []
@@ -108,7 +89,7 @@ describe("search answers", () => {
       "strong",
       null
     ]) {
-      const parsed = parseKnowledgeSearchResponse({ hits: [{ kind: "entry", score: 1, entry: entry(), match }], searched: [] });
+      const parsed = parseKnowledgeSearchResponse({ hits: [{ kind: "entry", score: 1, entry: summary(), match }], searched: [] });
       assert.ok(parsed?.hits[0]?.kind === "entry");
       assert.equal(parsed.hits[0].match, undefined, JSON.stringify(match));
     }
@@ -124,12 +105,12 @@ describe("search answers", () => {
       { start: 0, end: 5 },
       "chunk 1"
     ]) {
-      const parsed = parseKnowledgeSearchResponse({ hits: [{ kind: "entry", score: 1, entry: entry(), match: { ...MATCH, passage } }], searched: [] });
+      const parsed = parseKnowledgeSearchResponse({ hits: [{ kind: "entry", score: 1, entry: summary(), match: { ...MATCH, passage } }], searched: [] });
       const hit = parsed?.hits[0];
       assert.ok(hit?.kind === "entry");
       assert.equal(hit.match?.passage, null, JSON.stringify(passage));
     }
-    const parsed = parseKnowledgeSearchResponse({ hits: [{ kind: "entry", score: 1, entry: entry(), match: { band: "weak", via: ["concept", "future-signal", "keyword", "keyword"], terms: [3, "seo", "seo"], passage: null } }], searched: [] });
+    const parsed = parseKnowledgeSearchResponse({ hits: [{ kind: "entry", score: 1, entry: summary(), match: { band: "weak", via: ["concept", "future-signal", "keyword", "keyword"], terms: [3, "seo", "seo"], passage: null } }], searched: [] });
     const hit = parsed?.hits[0];
     assert.ok(hit?.kind === "entry");
     assert.deepEqual(hit.match, { band: "weak", via: ["keyword", "concept"], terms: ["seo"], passage: null, concepts: [] });
@@ -164,18 +145,9 @@ describe("facets", () => {
 });
 
 describe("the client", () => {
-  const client = (answer: () => unknown) => {
-    const sent: TransportRequest[] = [];
-    const transporter = {
-      kind: "fake",
-      request: async (req: TransportRequest) => (sent.push(req), { status: 200, ok: true, data: answer() }),
-      openStream: () => ({ close: () => undefined })
-    } as unknown as Transporter;
-    return { api: new ApiClient({ id: "c1" } as never, transporter), sent };
-  };
-
   it("sends every search field and validates the answer", async () => {
-    const { api, sent } = client(() => ({ hits: [], searched: [], total: 0, nextCursor: null }));
+    const { client, requests, answer } = fakeClient();
+    answer({ hits: [], searched: [], total: 0, nextCursor: null });
     const req = {
       query: "seo",
       similarTo: ["ke_aaaaaaaaaaaa"],
@@ -187,30 +159,31 @@ describe("the client", () => {
       facets: true,
       limit: 25
     };
-    assert.deepEqual(await api.searchKnowledge(req), { hits: [], searched: [], total: 0, nextCursor: null });
-    assert.equal(sent[0]?.method, "POST");
-    assert.equal(sent[0]?.path, "/api/knowledge/search");
-    assert.deepEqual(sent[0]?.body, req);
+    assert.deepEqual(await client.searchKnowledge(req), { hits: [], searched: [], total: 0, nextCursor: null });
+    assert.equal(requests[0]?.method, "POST");
+    assert.equal(requests[0]?.path, "/api/knowledge/search");
+    assert.deepEqual(requests[0]?.body, req);
   });
 
   it("posts facets and refuses an answer it cannot read", async () => {
-    let answer: unknown = { facets: { kinds: [{ value: "post", label: "post", count: 2 }] }, total: 2 };
-    const { api, sent } = client(() => answer);
-    const facets = await api.getKnowledgeFacets({ collections: ["kc_seo"], filters: { authors: ["@om"] } });
+    const { client, requests, answer } = fakeClient();
+    answer({ facets: { kinds: [{ value: "post", label: "post", count: 2 }] }, total: 2 });
+    const facets = await client.getKnowledgeFacets({ collections: ["kc_seo"], filters: { authors: ["@om"] } });
     assert.deepEqual(facets.facets.kinds, [{ value: "post", label: "post", count: 2 }]);
-    assert.equal(sent[0]?.method, "POST");
-    assert.equal(sent[0]?.path, "/api/knowledge/facets");
-    assert.deepEqual(sent[0]?.body, { collections: ["kc_seo"], filters: { authors: ["@om"] } });
-    answer = "<html>";
-    await assert.rejects(api.getKnowledgeFacets({}));
+    assert.equal(requests[0]?.method, "POST");
+    assert.equal(requests[0]?.path, "/api/knowledge/facets");
+    assert.deepEqual(requests[0]?.body, { collections: ["kc_seo"], filters: { authors: ["@om"] } });
+    answer("<html>");
+    await assert.rejects(client.getKnowledgeFacets({}));
   });
 
   it("lists entries with the filter params on the query string", async () => {
-    const { api, sent } = client(() => ({ entries: [entry()], nextCursor: null }));
-    await api.listKnowledgeEntries({ collection: "kc_seo", limit: 50, kinds: "thread,post", authors: "om_patel5", years: "2026", savedBefore: "2026-09-01" });
-    assert.equal(sent[0]?.method, "GET");
-    assert.equal(sent[0]?.path, "/api/knowledge/entries");
-    const query = Object.fromEntries(Object.entries(sent[0]?.query ?? {}).filter(([, value]) => value !== undefined));
+    const { client, requests, answer } = fakeClient();
+    answer({ entries: [summary()], nextCursor: null });
+    await client.listKnowledgeEntries({ collection: "kc_seo", limit: 50, kinds: "thread,post", authors: "om_patel5", years: "2026", savedBefore: "2026-09-01" });
+    assert.equal(requests[0]?.method, "GET");
+    assert.equal(requests[0]?.path, "/api/knowledge/entries");
+    const query = Object.fromEntries(Object.entries(requests[0]?.query ?? {}).filter(([, value]) => value !== undefined));
     assert.deepEqual(query, {
       collection: "kc_seo",
       limit: 50,

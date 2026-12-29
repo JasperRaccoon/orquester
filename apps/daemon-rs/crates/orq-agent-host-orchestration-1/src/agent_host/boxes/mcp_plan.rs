@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/mcp-plan.ts
 //!
-//! Box MCP bridge: what happens to each MCP server a box chat's CLI is configured with (spec 2026-10-19 §8.4).
+//! Box MCP bridge: what happens to each MCP server a box chat's CLI is configured with.
 //!
 //! - **Bridged** (the default for anything that must run, or reach, HERE): a stdio server, whose command and secrets stay on the
 //!   host; an HTTP server on host loopback, which the box cannot reach; an HTTP server whose headers are secrets. The box's config
@@ -13,6 +13,7 @@
 use super::mcp_bridge_registry::{McpBridgeHttpTarget, McpBridgeHttpTransport, McpBridgeStdioTarget, McpBridgeTarget, new_mcp_bridge_server_id};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::BoxSysInfo;
+use rt::Env;
 use rt::url::Url;
 use serde_json::Value;
 
@@ -32,11 +33,13 @@ pub struct McpServerSpec {
     pub cwd: Option<String>,
     pub url: Option<String>,
     pub headers: Option<IndexMap<String, String>>,
+    /// Host path of the file whose token every request carries (Grok's `bearer_token_file`).
+    pub bearer_token_file: Option<String>,
 }
 impl McpServerSpec {
     /// `{ name, transport }`: every optional field absent.
     pub fn new(name: impl Into<String>, transport: McpServerTransport) -> Self {
-        Self { name: name.into(), transport, command: None, args: None, env: None, cwd: None, url: None, headers: None }
+        Self { name: name.into(), transport, command: None, args: None, env: None, cwd: None, url: None, headers: None, bearer_token_file: None }
     }
 }
 
@@ -116,7 +119,9 @@ fn bridge_target(server: &McpServerSpec) -> Option<McpBridgeTarget> {
     };
     let url = server.url.clone().filter(|url| rt::re!(r"^https?:\/\/", "i").test(url))?;
     let headers = server.headers.clone().unwrap_or_default();
-    (is_loopback_url(&url) || !headers.is_empty()).then_some(McpBridgeTarget::Http(McpBridgeHttpTarget { transport, url, headers }))
+    let bearer_token_file = server.bearer_token_file.clone();
+    (is_loopback_url(&url) || !headers.is_empty() || bearer_token_file.is_some())
+        .then_some(McpBridgeTarget::Http(McpBridgeHttpTarget { transport, url, headers, bearer_token_file }))
 }
 
 /// Plan every server. A server the box's config cannot express (a stdio server without a command) is left as it is.
@@ -200,9 +205,37 @@ pub fn toml_mcp_spec(name: &str, entry: &Value, process_env: &IndexMap<String, S
     })
 }
 
-/// An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`).
+/// `${VAR}` and `${VAR:-default}`, as the Claude and Grok CLIs expand them in an MCP definition: a bridged server's definition never reaches
+/// the CLI. A variable that is not set and has no default stays as written.
+pub fn expand_env_references(text: &str, env: &Env) -> String {
+    rt::re!(r"\$\{([^}]+)\}", "g").replace_with(text, |found| {
+        let reference = found.str(1);
+        let (name, default) = reference.split_once(":-").map_or((reference, None), |(name, default)| (name, Some(default)));
+        env.get(name).map(String::as_str).or(default).unwrap_or(found.text()).to_owned()
+    })
+}
+
+/// `spec` with the variable references of its command, args, env, URL and headers expanded from `env`.
+pub fn expand_mcp_spec(spec: McpServerSpec, env: &Env) -> McpServerSpec {
+    let expand = |text: String| expand_env_references(&text, env);
+    let values = |record: IndexMap<String, String>| record.into_iter().map(|(key, value)| (key, expand(value))).collect();
+    McpServerSpec {
+        command: spec.command.map(expand),
+        args: spec.args.map(|args| args.into_iter().map(expand).collect()),
+        env: spec.env.map(values),
+        url: spec.url.map(expand),
+        headers: spec.headers.map(values),
+        ..spec
+    }
+}
+
+/// An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`), switched off by `enabled: false` or, without `enabled`, `disabled: true`.
 pub fn open_code_mcp_spec(name: &str, entry: &Value) -> Option<McpServerSpec> {
-    let entry = entry.as_object().filter(|entry| entry.get("enabled") != Some(&Value::Bool(false)))?;
+    let entry = entry.as_object()?;
+    let flag = |key: &str| entry.get(key).and_then(Value::as_bool);
+    if !flag("enabled").unwrap_or(flag("disabled") != Some(true)) {
+        return None;
+    }
     let string = |key: &str| entry.get(key).and_then(Value::as_str);
     let kind = string("type");
     if kind == Some("remote") {

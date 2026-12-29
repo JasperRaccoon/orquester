@@ -10,7 +10,7 @@
 //!
 //! The envelope is shared; `agentSection` is per agent (`manifest/<agent>.rs` of orq-session-profiles-1, each owned by that agent's
 //! preparer). A launch whose manifest is missing, does not read, or names another profile, revision or agent FAILS with the reason: it never
-//! falls back to Global (spec §2 anti-goals).
+//! falls back to Global.
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_session_profiles_1::session_profiles::manifest::claude::{CLAUDE_PREPARED_SECTION_SCHEMA, ClaudePreparedSection};
 use orq_session_profiles_1::session_profiles::manifest::codex::{CODEX_PREPARED_SECTION_SCHEMA, CodexPreparedSection};
@@ -265,7 +265,7 @@ pub async fn write_prepared_manifest(dir: &str, manifest: &PreparedManifest) -> 
 }
 
 /// Writes `text` to a new 0600 file and syncs it to disk.
-pub(super) async fn write_new_synced(path: &str, text: &str) -> rt::Result<()> {
+async fn write_new_synced(path: &str, text: &str) -> rt::Result<()> {
     let handle = fs::open_with_mode(path, "wx", 0o600).await?;
     let written = async {
         handle.write_file(text).await?;

@@ -13,27 +13,10 @@ import assert from "node:assert/strict";
 
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
+import { eventsOfType as only } from "../../ingestion/test-harness.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createTestClock } from "../../orchestration/testing/fakes.ts";
-import { driveCapture, type DrivenCapture } from "./testing/capture-driver.ts";
-
-type TaskRow = Extract<
-  RuntimeEvent,
-  { type: "task.started" | "task.progress" | "task.updated" | "task.completed" }
->;
-
-function taskRows(events: readonly RuntimeEvent[], taskId: string): TaskRow[] {
-  return events.filter(
-    (event): event is TaskRow => event.type.startsWith("task.") && (event.payload as { taskId?: string }).taskId === taskId
-  );
-}
-
-function only<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Array<Extract<RuntimeEvent, { type: T }>> {
-  return events.filter((event): event is Extract<RuntimeEvent, { type: T }> => event.type === type);
-}
+import { driveCapture, taskRows, type DrivenCapture } from "./testing/capture-driver.ts";
 
 function warnings(run: DrivenCapture): string[] {
   return only(run.events, "runtime.warning").map(
@@ -152,7 +135,7 @@ test("29 a loop never holds a deploy: only its fire's run is live work", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 30 — `/goal`: the thread's goal (goals §6.3), never a roster row
+// 30 — `/goal`: the thread's goal, never a roster row
 // ---------------------------------------------------------------------------
 
 test("30 the goal is the thread's goal: set, stopped by its budget, cleared by /goal clear", () => {

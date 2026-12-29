@@ -1,12 +1,12 @@
 /**
- * The MCP server editor (agent profile spec §7.4): name, transport, the
+ * The MCP server editor: name, transport, the
  * command and its arguments (a pasted command line is split into them), or
  * the URL; env and headers as key/value rows whose values on disk show only
- * as "••• set" with Replace and Remove; and an Advanced disclosure of the
+ * as "Value set" with Replace and Remove; and an Advanced disclosure of the
  * agent's own extra fields. The rules are `mcp.logic.ts`.
  */
 
-import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { KeyRound, Plus } from "lucide-react";
 
 import type { BoxMcpRunInBoxResponse, ProfileItemDetail } from "@orquester/api";
@@ -34,6 +34,7 @@ import {
 } from "./fields";
 import { kindTitle } from "./layout.logic";
 import {
+  argRows,
   hasAdvancedValues,
   initialMcpForm,
   mcpAdvancedFields,
@@ -45,6 +46,7 @@ import {
   parsePastedCommandLine,
   saveGlobalRunInBox,
   validateMcpForm,
+  type ArgRow,
   type McpForm,
   type McpValidation,
   type SecretRow,
@@ -88,7 +90,7 @@ export const McpEditor: React.FC<{ detail?: McpDetail; onReload?: () => void }> 
       setShowErrors(true);
       return;
     }
-    const mcp = mcpDraftFromForm(agent, form, origin);
+    const mcp = mcpDraftFromForm(agent, form, origin, { nullCleared: true });
     // Only a switch that was read and shown is written.
     const settings = boxesOn ? runInBox.settings : null;
     void submit.run(async (onConflict) => {
@@ -136,8 +138,12 @@ export const McpEditor: React.FC<{ detail?: McpDetail; onReload?: () => void }> 
 /** boxes: every Global server's "Run in box" setting, read once while the plugin is on. */
 function useGlobalRunInBox(api: ApiClient, enabled: boolean): { settings: BoxMcpRunInBoxResponse | null; error: string | null } {
   const [state, setState] = useState<{ settings: BoxMcpRunInBoxResponse | null; error: string | null }>({ settings: null, error: null });
+  const loadedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!enabled) return;
+    // The client is replaced on every reconnect: settings that were read stay, or a save would skip the switch.
+    if (enabled && loadedRef.current === api.connection.id) return undefined;
+    loadedRef.current = null;
+    if (!enabled) return undefined;
     const controller = new AbortController();
     setState({ settings: null, error: null });
     api
@@ -145,6 +151,7 @@ function useGlobalRunInBox(api: ApiClient, enabled: boolean): { settings: BoxMcp
       .then((raw: unknown) => {
         if (controller.signal.aborted) return;
         const settings = sanitizeBoxMcpRunInBoxResponse(raw);
+        if (settings) loadedRef.current = api.connection.id;
         setState(settings ? { settings, error: null } : { settings: null, error: "Couldn't read this setting: the daemon answered in an unexpected shape." });
       })
       .catch((error: unknown) => {
@@ -178,7 +185,7 @@ export interface RunInBoxSwitch {
   note?: string;
 }
 
-/** boxes: the switch's help text (spec 2026-10-19 §8.4). */
+/** boxes: the switch's help text. */
 export const RUN_IN_BOX_HELP = "Runs this server inside the VM for box chats; its secrets will be present in the VM while it runs.";
 
 export const McpFormView: React.FC<McpFormViewProps> = ({
@@ -206,7 +213,7 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
     event.preventDefault();
     onChange({
       command: parsed.command,
-      args: parsed.args,
+      args: argRows(parsed.args),
       env: [...form.env, ...parsed.env.map((entry) => newSecretRow(entry.key, entry.value))]
     });
   };
@@ -241,7 +248,7 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
           <Segmented
             label="Transport"
             options={transports.map((transport) => ({
-              id: transport,
+              value: transport,
               label: TRANSPORT_LABELS[transport] ?? transport,
               shortLabel: TRANSPORT_SHORT[transport]
             }))}
@@ -357,7 +364,7 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
   );
 };
 
-const ArgsEditor: React.FC<{ idPrefix: string; args: string[]; onChange: (args: string[]) => void }> = ({
+const ArgsEditor: React.FC<{ idPrefix: string; args: ArgRow[]; onChange: (args: ArgRow[]) => void }> = ({
   idPrefix,
   args,
   onChange
@@ -365,7 +372,7 @@ const ArgsEditor: React.FC<{ idPrefix: string; args: string[]; onChange: (args: 
   <div className="space-y-1.5">
     <SectionHeading
       aside={
-        <SmallButton tone="ghost" className="-mr-2" onClick={() => onChange([...args, ""])}>
+        <SmallButton tone="ghost" className="-mr-2" onClick={() => onChange([...args, { value: "", emptyKept: false }])}>
           <Plus size={13} aria-hidden /> Add argument
         </SmallButton>
       }
@@ -382,8 +389,9 @@ const ArgsEditor: React.FC<{ idPrefix: string; args: string[]; onChange: (args: 
             id={`${idPrefix}-${index}`}
             mono
             aria-label={`Argument ${index + 1}`}
-            value={arg}
-            onChange={(event) => onChange(args.map((entry, at) => (at === index ? event.target.value : entry)))}
+            value={arg.value}
+            placeholder={arg.emptyKept ? "(empty)" : undefined}
+            onChange={(event) => onChange(args.map((entry, at) => (at === index ? { ...entry, value: event.target.value } : entry)))}
           />
           <IconAction label={`Remove argument ${index + 1}`} tone="danger" onClick={() => onChange(args.filter((_, at) => at !== index))}>
             <RemoveIcon />
@@ -411,7 +419,8 @@ const SECRET_COPY: Record<SecretRowsKind, { heading: string; add: string; keyLab
 
 /**
  * Key/value rows. A value on disk is never shown or prefilled: its row says
- * "••• set" and offers Replace (an empty input for the new value) and Remove.
+ * "Value set" and offers Replace (an empty input for the new value) and Remove.
+ * One whose value is gone shows the empty input at once.
  * Side by side when the editor is wide, stacked when narrow.
  */
 const SecretRowsEditor: React.FC<{
@@ -471,10 +480,10 @@ const SecretRowsEditor: React.FC<{
                 mono
                 autoComplete="off"
                 autoFocus={row.state === "replace"}
-                aria-label={row.state === "replace" ? `New value for ${row.key}` : `Value for ${row.key.trim() || copy.keyLabel.toLowerCase()}`}
-                placeholder={row.state === "replace" ? "New value" : "Value"}
+                aria-label={row.state !== "new" ? `New value for ${row.key}` : `Value for ${row.key.trim() || copy.keyLabel.toLowerCase()}`}
+                placeholder={row.state === "missing" ? "Value missing" : row.state === "replace" ? "New value" : "Value"}
                 value={row.value}
-                invalid={Boolean(error) && row.state === "replace"}
+                invalid={Boolean(error) && row.state !== "new"}
                 onChange={(event) => update(row.id, { value: event.target.value })}
               />
             );

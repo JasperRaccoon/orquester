@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/boxes/launch.test.ts
 use crate::support::{
-    Quiet, account, assert_matches_re, box_connection, box_options, connector, grant, launch_box, launch_refusal, mkdirs, model, read_json, system,
-    write_executable, write_json, write_login_shell,
+    account, assert_matches_re, box_connection, box_options, connector, grant, launch_box, launch_refusal, mkdirs, model, system, write_executable,
+    write_json, write_login_shell,
 };
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -10,7 +10,8 @@ use orq_adapter_claude_5::agent_host::adapters::claude::box_launch::{
 };
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::create_fake_context;
 use orq_adapter_grok_3::agent_host::adapters::grok::launch::{GrokOverlayOptions, render_grok_overlay_config};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, LogDetail, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{Quiet, Warnings};
 use orq_agent_host_boxes_1::agent_host::boxes::daemon_client::{BoxDaemonCallError, BoxSyncClient, BoxTokenSource};
 use orq_agent_host_boxes_1::agent_host::boxes::token_policy::{
     BOX_TOKEN_REFUSAL_GRACE_MS, BOX_TOKEN_RENEW_MAX_DELAY_MS, BOX_TOKEN_RESTART_MARGIN_MS,
@@ -20,10 +21,13 @@ use orq_agent_host_boxes_1::agent_host::boxes::{
     BoxTurnEnd, BoxTurnStart, create_agent_host_boxes,
 };
 use orq_agent_host_index_1::agent_host::boxes::testing::{
-    RecordedSyncCall, RecordingSync, reattachable_box_connection, recording_sync, recording_tokens, redirected_box_connection,
+    RecordedSyncCall, RecordingSync, hide_host_bin_dirs, reattachable_box_connection, recording_sync, recording_tokens, redirected_box_connection,
     rooted_reads_box_connection,
 };
-use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::read_mcp_bridge_entry;
+use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::{
+    MCP_BRIDGE_ENTRY_VERSION, McpBridgeEntry, McpBridgeStdioTarget, McpBridgeTarget, new_mcp_bridge_server_id, read_mcp_bridge_entry,
+    write_mcp_bridge_entry,
+};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpServerSpec, McpServerTransport};
 use orq_agent_host_support_1::agent_host::host_protocol::{BoxTokenRequest, HostThreadBox, HostThreadProfile};
 use orq_agent_isolation_1::agent_isolation::claude_names::claude_project_mcp_servers;
@@ -40,7 +44,7 @@ use rt::abort::AbortSignal;
 use rt::events::Subscription;
 use rt::fs::{MkdirOptions, WriteFileOptions, sync};
 use rt::path::{dirname, join};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{Deferred, Env, Error, LocalBoxFuture, Promise, Result, json, str16, time};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -155,7 +159,7 @@ fn token_in(path: &str) -> String {
     read_json(path)["claudeAiOauth"]["accessToken"].as_str().unwrap().to_owned()
 }
 
-/// the System account never launches in a box (spec §7); OpenCode, which has no managed accounts, may
+/// the System account never launches in a box; OpenCode, which has no managed accounts, may
 #[rt::test]
 async fn the_system_account_never_launches_in_a_box() {
     let home = box_home(&["opencode", "claude"]);
@@ -232,6 +236,7 @@ async fn a_launch_whose_sync_loses_the_link_runs_again() {
 async fn a_cli_missing_in_the_box_is_installed_on_first_use() {
     let home = box_home(&[]);
     let connection = box_connection(&home);
+    hide_host_bin_dirs(&connection);
     let make = |install_command: &str| {
         boxes_on(&home.join("appdir"), connection.clone(), plain_tokens(), recording_sync(), |options| {
             options.install_commands = Some(IndexMap::from([(AgentAdapterId::Codex, install_command.to_owned())]));
@@ -785,6 +790,63 @@ async fn bridged_mcp_servers_are_registered_for_the_box() {
     assert!(sync::readdir(&join(&[&appdir, "daemon", "boxes", "mcp-bridge", connection.box_id()])).unwrap().is_empty());
 }
 
+/// an MCP registration in flight when the launch closes leaves no entry behind
+#[rt::test]
+async fn an_mcp_registration_in_flight_when_the_launch_closes_leaves_no_entry() {
+    let home = box_home(&["claude"]);
+    let appdir = temp_dir("box-appdir-");
+    let connection = box_connection(&home);
+    let closing: Rc<RefCell<Option<Rc<BoxLaunch>>>> = Rc::default();
+    let on_now = closing.clone();
+    let boxes = boxes_on(&appdir, connection.clone(), plain_tokens(), recording_sync(), |options| {
+        options.now = Some(Rc::new(move || {
+            if let Some(launch) = on_now.take() {
+                launch.close().detach();
+            }
+            T0
+        }));
+    });
+    let launch = boxes.launch(claude_input("t1", &*connection, "/accounts/claude/a/home")).await.unwrap();
+    // The entry's `createdAt` is read once the registration has begun and before its file is written.
+    closing.replace(Some(launch.clone()));
+    let github = McpServerSpec {
+        command: Some("gh-mcp".to_owned()),
+        env: Some(string_map(&[("GITHUB_TOKEN", "ghp_secret")])),
+        ..McpServerSpec::new("github", McpServerTransport::Stdio)
+    };
+    let refused = launch.bridge_mcp_servers(&[github], BoxMcpBridgeOwner::Launch).await;
+    assert_eq!(launch_refusal(refused).0, "BOX_UNAVAILABLE");
+    assert!(sync::readdir(&join(&[&appdir, "daemon", "boxes", "mcp-bridge", connection.box_id()])).unwrap().is_empty());
+}
+
+/// the MCP entries a dead host left are gone before a launch; those of a host that still serves threads stay
+#[rt::test]
+async fn the_mcp_entries_a_dead_host_left_are_gone_before_a_launch() {
+    let home = box_home(&["claude"]);
+    let connection = box_connection(&home);
+    for other_host_serves in [false, true] {
+        let appdir = temp_dir("box-appdir-");
+        let server_id = new_mcp_bridge_server_id();
+        let target = McpBridgeStdioTarget { command: "gh-mcp".into(), env: string_map(&[("GITHUB_TOKEN", "ghp_secret")]), ..Default::default() };
+        let entry = McpBridgeEntry {
+            version: MCP_BRIDGE_ENTRY_VERSION,
+            box_id: connection.box_id().to_owned(),
+            server_id: server_id.clone(),
+            name: "github".into(),
+            thread_id: "t1".into(),
+            target: McpBridgeTarget::Stdio(target),
+            created_at: "2027-01-01T00:00:00.000Z".into(),
+        };
+        write_mcp_bridge_entry(&appdir, &entry).await.unwrap();
+        let boxes = boxes_on(&appdir, connection.clone(), plain_tokens(), recording_sync(), |options| {
+            options.other_host_serves = other_host_serves;
+        });
+        let launch = boxes.launch(claude_input("t2", &*connection, "/accounts/claude/a/home")).await.unwrap();
+        assert_eq!(read_mcp_bridge_entry(&appdir, connection.box_id(), &server_id).await.is_some(), other_host_serves);
+        launch.close().await;
+    }
+}
+
 /// The end of a Codex turn of `thread_id`, on account `a`.
 fn codex_turn_end(thread_id: &str, box_: HostThreadBox, profile: Option<HostThreadProfile>, resume_cursor: Value) -> BoxTurnEnd {
     BoxTurnEnd {
@@ -829,18 +891,6 @@ async fn a_turns_end_mirrors_the_transcript_back() {
             call("turnEnded", "t1".into()),
         ]
     );
-}
-
-/// Keeps its warnings.
-#[derive(Default)]
-struct Warnings(RefCell<Vec<String>>);
-impl AdapterLogger for Warnings {
-    fn debug(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn info(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn warn(&self, message: &str, _detail: Option<LogDetail<'_>>) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-    fn error(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
 }
 
 /// a turn's start is marked in the daemon in turn order per thread, and a failing mark holds nothing up
@@ -1106,7 +1156,7 @@ async fn a_run_in_box_server_gets_its_secrets_in_the_clis_env_only() {
     let config_dir = root.join("accounts/claude/acct-1/home");
     let servers = json!({
         "mcpServers": {
-            "local-db": { "type": "stdio", "command": "db-mcp", "args": [], "env": { "DB_PASSWORD": "db-host-secret" } },
+            "local-db": { "type": "stdio", "command": "db-mcp", "args": [], "env": { "DB_PASSWORD": "db-host-secret", "db_password": "db-other-secret" } },
             "remote": { "type": "stdio", "command": "remote-mcp", "args": [], "env": { "REMOTE_TOKEN": "remote-host-secret" } }
         }
     });
@@ -1122,10 +1172,13 @@ async fn a_run_in_box_server_gets_its_secrets_in_the_clis_env_only() {
     // is handed.
     let local_db = &session.mcp_servers["local-db"];
     assert_eq!(local_db["command"], "db-mcp");
-    let reference = local_db["env"].as_object().unwrap().values().next().and_then(Value::as_str).unwrap_or_default();
-    let variable = rt::re!(r"^\$\{(ORQ_MCP_\d+_E_DB_PASSWORD)\}$").exec(reference).and_then(|found| found.get(1).map(str::to_owned));
-    let variable = variable.unwrap_or_else(|| panic!("a ${{VAR}} reference, got {reference}"));
-    assert_eq!(session.env[&variable], "db-host-secret");
+    let value_of = |key: &str| {
+        let reference = local_db["env"][key].as_str().unwrap_or_default();
+        let variable = rt::re!(r"^\$\{(ORQ_MCP_\d+_E_DB_PASSWORD\w*)\}$").exec(reference).and_then(|found| found.get(1).map(str::to_owned));
+        session.env[&variable.unwrap_or_else(|| panic!("a ${{VAR}} reference, got {reference}"))].clone()
+    };
+    assert_eq!(value_of("DB_PASSWORD"), "db-host-secret");
+    assert_eq!(value_of("db_password"), "db-other-secret", "names that differ only in case keep their own values");
     assert!(!json::stringify(&session.mcp_servers).contains("db-host-secret"));
     // The bridged one is `orq-agent mcp-bridge`; its secret stays in the host registry.
     let remote = &session.mcp_servers["remote"];
@@ -1151,4 +1204,49 @@ async fn a_claude_box_start_as_root_says_the_box_is_a_sandbox() {
         assert_eq!(session.env.get("IS_SANDBOX").map(String::as_str), is_root.then_some("1"), "is_root {is_root}");
         session.launch.close().await;
     }
+}
+
+/// a CLI refused as too old and then updated in the box is accepted on the next start
+#[rt::test]
+async fn a_cli_refused_as_too_old_and_then_updated_is_accepted() {
+    let home = box_home(&["claude"]);
+    let root = temp_dir("box-root-");
+    let cli = join(&[&home, ".local", "bin", "claude"]);
+    write_executable(&cli, "#!/bin/sh\necho 1.0.0\n");
+    let connection = redirected_box_connection(box_connection(&home), &root.join("box"));
+    let boxes = boxes_on(&root.join("appdir"), connection.clone(), plain_tokens(), recording_sync(), |_| {});
+    let context = claude_context(&boxes, &root);
+    let config_dir = root.join("home");
+    let start = || prepare_claude_box_session(claude_start(&context, &*connection, &config_dir, RuntimeMode::ApprovalRequired));
+    assert_eq!(launch_refusal(start().await).0, "BOX_CLI_VERSION");
+    write_executable(&cli, "#!/bin/sh\necho 9.9.9\n");
+    start().await.unwrap().launch.close().await;
+}
+
+/// a Claude box start expands ${VAR} of an MCP definition from the host's env, in the registry and in a "Run in box" server's env
+#[rt::test]
+async fn a_claude_box_start_expands_the_references_of_an_mcp_definition() {
+    let home = box_home(&["claude"]);
+    let root = temp_dir("box-root-");
+    let appdir = root.join("appdir");
+    let headers = json!({ "Authorization": "Bearer ${API_KEY}", "Other": "${UNSET}" });
+    let api = json!({ "type": "http", "url": "${API_BASE:-https://x}/mcp", "headers": headers });
+    root.write("home/.claude.json", json::stringify(&json!({ "mcpServers": { "api": api, "in-box": api } })));
+    let settings = box_mcp_settings_path(&appdir);
+    mkdirs(&dirname(&settings));
+    write_json(&settings, &with_run_in_box(&json!({}), "claude", "in-box", true));
+    let connection = redirected_box_connection(box_connection(&home), &root.join("box"));
+    let boxes = boxes_on(&appdir, connection.clone(), plain_tokens(), recording_sync(), |_| {});
+    let context = claude_context(&boxes, &root);
+    let mut input = claude_start(&context, &*connection, &root.join("home"), RuntimeMode::ApprovalRequired);
+    input.host_env.insert("API_KEY".to_owned(), "host-key".to_owned());
+    let session = prepare_claude_box_session(input).await.unwrap();
+    let server_id = session.mcp_servers["api"]["args"][1].as_str().unwrap();
+    let entry = read_mcp_bridge_entry(&appdir, connection.box_id(), server_id).await.unwrap();
+    assert_eq!(
+        json::to_value(&entry.target),
+        json!({ "transport": "http", "url": "https://x/mcp", "headers": { "Authorization": "Bearer host-key", "Other": "${UNSET}" } })
+    );
+    assert_eq!(session.env["ORQ_MCP_0_H_AUTHORIZATION"], "Bearer host-key");
+    session.launch.close().await;
 }

@@ -1,5 +1,5 @@
 /**
- * A connection's settings (spec 2026-11-10 §7.4): for a loop edge its limit
+ * A connection's settings: for a loop edge its limit
  * ("at most N times per run", 1–20) and what the agent steps it runs again
  * do ("Continue in the same chat" / "Start a new chat"), which blocks it runs
  * again, and making it ordinary when nothing makes it point back any more;
@@ -28,7 +28,7 @@ import {
   loopResetSet,
   setLoopSettings
 } from "../../../lib/workflows/loops";
-import { listWords } from "../steps/StepsView";
+import { listWords } from "../../../lib/workflows/trigger-text";
 import { Button } from "../../ui/button";
 import { Callout, FOCUS_RING, IconButton, ReadOnlyFieldset, Segmented } from "../ui/controls";
 import { GroupLabel, Hint } from "./form";
@@ -52,13 +52,12 @@ export interface EdgeDetailsProps {
 const LOOP_HINT =
   "Each time round is a new pass. At the limit you are asked: allow one more, or stop.";
 
-export const LoopLimitStepper: React.FC<{
+const LoopLimitStepper: React.FC<{
   value: number;
   onValue: (value: number) => void;
   sheet?: boolean;
-  disabled?: boolean;
-  labelId?: string;
-}> = ({ value, onValue, sheet = false, disabled = false, labelId }) => {
+  labelId: string;
+}> = ({ value, onValue, sheet = false, labelId }) => {
   const { min, max } = WORKFLOW_LIMITS.loops;
   const button = cn(
     "inline-flex shrink-0 items-center justify-center text-neutral-400 transition-colors",
@@ -69,15 +68,13 @@ export const LoopLimitStepper: React.FC<{
   return (
     <div className="flex flex-wrap items-center gap-2.5">
       <div className="flex items-center overflow-hidden rounded-md border border-neutral-700/80 bg-neutral-900/60 focus-within:border-accent">
-        <button type="button" aria-label="One loop fewer" disabled={disabled || value <= min} onClick={() => onValue(clampMaxLoops(value - 1))} className={button}>
+        <button type="button" aria-label="One loop fewer" disabled={value <= min} onClick={() => onValue(clampMaxLoops(value - 1))} className={button}>
           <Minus size={sheet ? 18 : 14} aria-hidden />
         </button>
         <input
           type="text"
           inputMode="numeric"
           aria-labelledby={labelId}
-          aria-label={labelId ? undefined : "Most loops per run"}
-          disabled={disabled}
           value={value}
           onChange={(event) => {
             const parsed = Number.parseInt(event.target.value, 10);
@@ -93,7 +90,7 @@ export const LoopLimitStepper: React.FC<{
             sheet ? "h-11 text-base" : "h-8 text-ui coarse:text-base"
           )}
         />
-        <button type="button" aria-label="One loop more" disabled={disabled || value >= max} onClick={() => onValue(clampMaxLoops(value + 1))} className={button}>
+        <button type="button" aria-label="One loop more" disabled={value >= max} onClick={() => onValue(clampMaxLoops(value + 1))} className={button}>
           <Plus size={sheet ? 18 : 14} aria-hidden />
         </button>
       </div>

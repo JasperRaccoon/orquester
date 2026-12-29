@@ -1,6 +1,6 @@
-import type { DaemonResponse } from "./daemon-api.ts";
+import type { DaemonOutcome, DaemonResponse } from "./daemon-api.ts";
 
-/** Every tool failure. `code` is a daemon code passed through or an MCP-level one (spec §4.5). */
+/** Every tool failure. `code` is a daemon code passed through or an MCP-level one. */
 export class ToolError extends Error {
   constructor(readonly code: string, message: string, readonly detail?: unknown) {
     super(message);
@@ -27,7 +27,7 @@ function isUncaughtError(body: Record<string, unknown>): boolean {
 }
 
 /**
- * Map a failed daemon response to a ToolError (spec §4.5). A deliberate code passes through: the
+ * Map a failed daemon response to a ToolError. A deliberate code passes through: the
  * chat envelope `{error: {code, message, detail?}}` or a route's flat `{code, message}`. A 5xx without
  * one is a crash or an unreachable service whose text can carry a host path or a stack, so it is
  * never echoed: it becomes INTERNAL (HOST_UNAVAILABLE for 502/503). A 4xx `{error: "…"}` or
@@ -64,4 +64,10 @@ export function daemonError(res: DaemonResponse, fallback?: { code: string; mess
 export function expectOk<T = unknown>(res: DaemonResponse): T {
   if (res.status >= 400) throw daemonError(res);
   return res.body as T;
+}
+
+/** The value of a daemon operation's outcome, or its refusal as a ToolError (the daemon's message is written for the agent). */
+export function unwrap<T>(outcome: DaemonOutcome<T>): T {
+  if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
+  return outcome.value;
 }

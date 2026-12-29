@@ -17,7 +17,7 @@ use orq_api_5::api_pkg::{
     ReportWorkflowStepResponse, RunWorkflowRequest, RunWorkflowResponse, StepReportArgs, UsageResponse, Workflow, WorkflowBlockError,
     WorkflowBlockErrorKind, WorkflowBlockLogs, WorkflowBlockPass, WorkflowBlockRun, WorkflowGateDeciderKind, WorkflowGateDecision, WorkflowGatePhase, WorkflowGateState,
     WorkflowLoopSessionMode, WorkflowNode, WorkflowNodeType, WorkflowRun, WorkflowRunSkipReason, WorkflowRunStartedBy, WorkflowRunSummary,
-    WorkflowSecretName, WorkflowStepReport, WorkflowSummary, WorkflowTriggerKind, WorkflowTriggerPayload,
+    WorkflowStepReport, WorkflowSummary, WorkflowTriggerKind, WorkflowTriggerPayload,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_api_workflows_2::api_pkg::workflows::types::lenient_definition;
@@ -26,46 +26,20 @@ use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::events::Subscription;
-use rt::serde_ext::{AsRead, lenient, lenient_vec};
+use rt::serde_ext::{AsRead, lenient, lenient_list, lenient_map_opt, lenient_vec};
 use rt::{ErrorClass, LocalBoxFuture, Promise, Result, json};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 type Map = serde_json::Map<String, Value>;
 
-/// The entries of `map` that read as a `T`; the others are dropped.
-fn readable<T: DeserializeOwned>(map: Map) -> IndexMap<String, T> {
-    map.into_iter().filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?))).collect()
-}
-/// `lenient` for a map, entry by entry; anything that is no object is an error.
+/// [`lenient_map_opt`] for a required map: anything that is no object is an error.
 fn lenient_map<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> std::result::Result<IndexMap<String, T>, D::Error> {
-    Map::deserialize(from).map(readable)
-}
-/// [`lenient_map`] for an optional map: anything that is no object is absent.
-fn lenient_map_opt<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> std::result::Result<Option<IndexMap<String, T>>, D::Error> {
-    Ok(lenient::<D, Option<Map>>(from)?.map(readable))
-}
-
-/// TS `interface A extends B`: `A` derefs to its flattened `B` field.
-macro_rules! extends {
-    ($name:ident.$field:ident: $base:ident) => {
-        impl Deref for $name {
-            type Target = $base;
-            fn deref(&self) -> &$base {
-                &self.$field
-            }
-        }
-        impl DerefMut for $name {
-            fn deref_mut(&mut self) -> &mut $base {
-                &mut self.$field
-            }
-        }
-    };
+    Ok(Map::deserialize(from)?.into_iter().filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?))).collect())
 }
 
 // Clock / ids (injectable for tests: no sleeps anywhere)
@@ -121,23 +95,12 @@ pub trait WorkflowStore {
     fn on_deleted(&self, listener: Rc<dyn Fn(&str)>) -> Subscription;
 }
 
-// Secrets (secrets.rs, §5.7)
+// Secrets (secrets.rs)
 
-/// `Pick<SecretStore, "resolve">`: all the engine needs of the store.
+/// What the engine reads of the secrets (TS `SecretStore`).
 pub trait SecretResolver {
     /// name -> value, a workflow's own secrets shadowing global ones. Engine-internal only.
     fn resolve(&self, workflow_id: &str) -> IndexMap<String, String>;
-}
-
-/// The workflow secrets.
-#[async_trait(?Send)]
-pub trait SecretStore: SecretResolver {
-    /// Names only: values never leave the daemon.
-    fn list(&self, workflow_id: Option<&str>) -> Vec<WorkflowSecretName>;
-    async fn set(&self, name: &str, value: &str, workflow_id: Option<&str>) -> Result<()>;
-    /// False when there was none.
-    async fn delete(&self, name: &str, workflow_id: Option<&str>) -> Result<bool>;
-    async fn delete_for_workflow(&self, workflow_id: &str) -> Result<()>;
 }
 
 /// Replaces every secret value (≥ 4 chars) with `«secret:NAME»`, deep through JSON values.
@@ -153,7 +116,7 @@ pub fn redact_as<T: Serialize + DeserializeOwned>(redactor: &(impl Redactor + ?S
     json::from_value(redactor.value(json::to_value(value)))
 }
 
-// Runs on disk (run-store.rs, §5.8)
+// Runs on disk (run-store.rs)
 
 rt::string_enum! {
     /// The command an agent wait's id belongs to.
@@ -287,7 +250,7 @@ pub struct GateWaitLoopLimit {
     pub handle: String,
 }
 
-/// A gate's wait (spec 2026-11-10 §6.2): a gate block's, or a loop-limit gate's on a loop edge's source block (§7.2). Persisted
+/// A gate's wait: a gate block's, or a loop-limit gate's on a loop edge's source block. Persisted
 /// BEFORE any notification or decider launch; a wait state (no agent or process slot). The gate's full record is
 /// `PersistedRun.gates[gate_id]`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -326,7 +289,7 @@ pub struct GateWait {
     /// re-post after a restart); `delivered` once the chat took it.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub launcher: Option<GateWaitLauncher>,
-    /// A loop-limit gate (§7.2), engine-owned: the block finished (its output kept) on `handle`, whose loop edge `edge_id` was at
+    /// A loop-limit gate, engine-owned: the block finished (its output kept) on `handle`, whose loop edge `edge_id` was at
     /// its limit. Its gate id is minted and persisted here with the block's finish, BEFORE the record is stored and the person
     /// pushed; a restart re-opens or re-awaits exactly that gate. The block's executor never resumes this wait.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -370,10 +333,6 @@ impl WaitingOn {
     pub fn as_gate(&self) -> Option<&GateWait> {
         if let Self::Gate(wait) = self { Some(wait) } else { None }
     }
-    /// The wait, when it is a gate's.
-    pub fn as_gate_mut(&mut self) -> Option<&mut GateWait> {
-        if let Self::Gate(wait) = self { Some(wait) } else { None }
-    }
 }
 macro_rules! waits {
     ($($variant:ident($wait:ty)),*) => {
@@ -402,7 +361,7 @@ pub struct PersistedBlockState {
     /// The whole output, when it is bigger than the inline preview (the file under the attempt dir).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub output_file: Option<String>,
-    // Loops (spec 2026-11-10 §7.2; engine-internal, never on the wire)
+    // Loops (engine-internal, never on the wire)
     /// Earlier passes, as persisted (their output files; an interruption still to settle).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub passes: Option<Vec<PersistedBlockPass>>,
@@ -415,7 +374,7 @@ pub struct PersistedBlockState {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub loop_edge_id: Option<String>,
 }
-extends!(PersistedBlockState.block: WorkflowBlockRun);
+rt::extends!(PersistedBlockState.block: WorkflowBlockRun);
 impl From<WorkflowBlockRun> for PersistedBlockState {
     /// `block` with none of the store's own fields (its `passes` are kept, as persisted ones).
     fn from(mut block: WorkflowBlockRun) -> Self {
@@ -555,14 +514,14 @@ pub struct PersistedBlockPass {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub interrupted_from: Option<WaitingOn>,
 }
-extends!(PersistedBlockPass.pass: WorkflowBlockPass);
+rt::extends!(PersistedBlockPass.pass: WorkflowBlockPass);
 impl From<WorkflowBlockPass> for PersistedBlockPass {
     fn from(pass: WorkflowBlockPass) -> Self {
         Self { pass, output_file: None, interrupted_from: None }
     }
 }
 
-/// What an executor knows of the loop that ran its block again (spec 2026-11-10 §7.3): set on [`NodeExecutionContext`] from a
+/// What an executor knows of the loop that ran its block again: set on [`NodeExecutionContext`] from a
 /// block's second pass on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeLoopContext {
@@ -668,10 +627,14 @@ pub struct PersistedRun {
     /// attempt). Absent on a child recorded by an older build.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub parent_attempt: Option<i64>,
-    /// Gates whose person-phase push went out, by gate id → that phase's start (spec 2026-11-10 §6.4): a restart never pushes the
+    /// Gates whose person-phase push went out, by gate id → that phase's start: a restart never pushes the
     /// same phase twice. Engine bookkeeping, never on the wire.
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub gate_notices: Option<IndexMap<String, String>>,
+    /// The expressions that filter a secret in the saved prompts this run rendered (`secrets.X | upper`): no definition holds them, and
+    /// the run, its children and its logs redact what they make. Never on the wire.
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
+    pub secret_expressions: Option<Vec<String>>,
     /// The record this run was read from, when these fields do not say all of it (another version's): written back with it.
     #[serde(skip)]
     pub as_read: Option<Rc<AsRead>>,
@@ -692,14 +655,14 @@ impl PartialEq for RunKeys {
 
 /// A run's keys in the order the engine sets them, for the ones set in one go.
 #[rustfmt::skip]
-const RUN_KEYS: [&str; 45] = [
+const RUN_KEYS: [&str; 46] = [
     "version", "id", "workflowId", "workflowName", "status", "trigger", "test", "queuedAt", "definition", "triggerPayload",
     "blocks", "takenEdges", "deadEdges", "depth", "parentRunId", "retryOf", "fromNodeId", "testNodeOnly", "usePinned", "startedBy",
     "queuedFor", "subWorkflows", "parentAttempt", "startedAt", "tempProject", "projectPath", "loopCounters", "parkedMs",
     "loopLimits", "current", "parked", "parkedSince", "gates", "pendingGates", "pendingPersonGates", "gateNotices", "finalOutputNodeId",
-    "finalOutput", "endedAt", "durationMs", "skipReason", "skipDetail", "error", "errorKind", "seededOutputs",
+    "finalOutput", "endedAt", "durationMs", "skipReason", "skipDetail", "error", "errorKind", "seededOutputs", "secretExpressions",
 ];
-extends!(PersistedRun.summary: WorkflowRunSummary);
+rt::extends!(PersistedRun.summary: WorkflowRunSummary);
 fn shared_definition<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Rc<Workflow>, D::Error> {
     lenient_definition(from).map(Rc::new)
 }
@@ -728,6 +691,7 @@ impl PersistedRun {
             "parked" => self.parked.is_some(),
             "parkedSince" => self.parked_since.is_some(),
             "gateNotices" => self.gate_notices.is_some(),
+            "secretExpressions" => self.secret_expressions.is_some(),
             "finalOutputNodeId" => self.final_output_node_id.is_some(),
             "finalOutput" => self.final_output.is_some(),
             "endedAt" => self.ended_at.is_some(),
@@ -801,6 +765,7 @@ impl PersistedRun {
             sub_workflows: None,
             parent_attempt: None,
             gate_notices: None,
+            secret_expressions: None,
             as_read: None,
             keys: RunKeys::default(),
         }
@@ -874,7 +839,7 @@ pub struct FinishedRun {
     pub summary: WorkflowRunSummary,
     pub final_output: Option<Value>,
 }
-extends!(FinishedRun.summary: WorkflowRunSummary);
+rt::extends!(FinishedRun.summary: WorkflowRunSummary);
 
 /// [`WorkflowEngine::node_output`]'s answer.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -893,7 +858,7 @@ rt::string_enum! {
 pub trait WorkflowEngine {
     /// Manual / test / retry runs (routes, MCP). Applies the overlap policy unless `force`.
     async fn run(&self, workflow_id: &str, request: RunWorkflowRequest, caller: RunCaller) -> Result<RunWorkflowResponse>;
-    /// Decide (or, for an agent decider, escalate) a waiting gate (spec 2026-11-10 §6.2, §6.3): the first decision wins and is
+    /// Decide (or, for an agent decider, escalate) a waiting gate: the first decision wins and is
     /// persisted before the run moves on. `principal` is the route's: who decides is the daemon's record, never an argument.
     async fn decide_gate(
         &self,
@@ -919,7 +884,7 @@ pub trait WorkflowEngine {
     /// Whether the block's log may still grow (follow mode ends when false).
     fn is_node_log_live(&self, run_id: &str, node_id: &str) -> bool;
     async fn delete_temp_project(&self, run_id: &str) -> Result<bool>;
-    /// `report_step_result` (spec 2026-11-10 §5.2): record `report` on the running pass of the agent block whose recorded sessions
+    /// `report_step_result`: record `report` on the running pass of the agent block whose recorded sessions
     /// include `session_id` (the calling chat), persisted before it resolves. Fails with `WorkflowEngineError`
     /// NOT_A_WORKFLOW_STEP / INVALID_REPORT. The arguments are the agent's, unchecked: `StepReportArgs::from(&body)`.
     async fn report_step_result(&self, session_id: &str, report: StepReportArgs) -> Result<ReportWorkflowStepResponse>;
@@ -1049,6 +1014,9 @@ pub trait NodeExecutionHost {
     fn expression_context(&self) -> ExpressionContext;
     /// Persist what the block waits on BEFORE the side effect. `None` clears.
     async fn set_waiting_on(&self, waiting_on: Option<WaitingOn>) -> Result<()>;
+    /// What the run redacts of its own, by name: its secrets, and the texts its templates' filters make of them. `template`: one the
+    /// definition does not hold (a saved prompt's body), redacted from here on.
+    fn own_redact_secrets(&self, template: Option<&str>) -> IndexMap<String, String>;
     /// Live fields for the run view (throttled broadcast; persisted).
     fn update(&self, patch: NodeRunPatch);
     /// `<runsDir>/<runId>/nodes/<nodeId>/<attempt>/`
@@ -1058,7 +1026,7 @@ pub trait NodeExecutionHost {
     fn live_inputs(&self) -> Vec<LiveInput> {
         Vec::new()
     }
-    /// The current pass's latest valid `report_step_result` (spec 2026-11-10 §5.2), as the run holds it (persisted before the tool
+    /// The current pass's latest valid `report_step_result`, as the run holds it (persisted before the tool
     /// acknowledged it); `None` until the agent reports. The engine always has it; a hand-built test host need not.
     fn step_report(&self) -> Option<WorkflowStepReport> {
         None
@@ -1142,9 +1110,11 @@ pub struct NodeExecutionContext {
     pub project: ProjectContext,
     /// Resolved secret values (name -> value); never persist these.
     pub secrets: Rc<IndexMap<String, String>>,
+    /// What the run redacts, by name: its secrets, the texts its templates' filters make of them, and those of the runs above it.
+    pub redact_secrets: Rc<IndexMap<String, String>>,
     /// Present when resuming after a restart.
     pub resume_from: Option<WaitingOn>,
-    /// Set from a block's second pass on: the loop that ran it again (spec 2026-11-10 §7.3).
+    /// Set from a block's second pass on: the loop that ran it again.
     pub r#loop: Option<NodeLoopContext>,
     /// The node's timeout in ms (per-type default and max applied); infinite for none.
     pub timeout_ms: f64,
@@ -1178,6 +1148,10 @@ impl NodeExecutionContext {
     /// See [`NodeExecutionHost::set_waiting_on`].
     pub async fn set_waiting_on(&self, waiting_on: Option<WaitingOn>) -> Result<()> {
         self.host.set_waiting_on(waiting_on).await
+    }
+    /// See [`NodeExecutionHost::own_redact_secrets`].
+    pub fn own_redact_secrets(&self, template: Option<&str>) -> IndexMap<String, String> {
+        self.host.own_redact_secrets(template)
     }
     /// See [`NodeExecutionHost::update`].
     pub fn update(&self, patch: NodeRunPatch) {
@@ -1364,7 +1338,7 @@ pub trait WorkflowNotifier {
     fn gate_waiting(&self, _gate: &WorkflowGateState, _workflow: &Workflow) {}
 }
 
-// Gates (spec 2026-11-10 §6; gates/host.rs implements this for the gate executor)
+// Gates (gates/host.rs implements this for the gate executor)
 
 rt::string_enum! {
     /// What happened to a waiting gate.
@@ -1411,7 +1385,7 @@ pub trait GateServices {
     fn started_by(&self, run_id: &str) -> Option<WorkflowRunStartedBy>;
     /// The top-level run's id (the run itself at depth 0).
     fn root_run_id(&self, run_id: &str) -> String;
-    /// A test run (its gates are answered by the person in the editor only, §7.5).
+    /// A test run (its gates are answered by the person in the editor only).
     fn is_test(&self, run_id: &str) -> bool;
     /// The top-level run's workflow name (a sub-workflow's gate names it to the launcher).
     fn root_workflow_name(&self, run_id: &str) -> Option<String>;

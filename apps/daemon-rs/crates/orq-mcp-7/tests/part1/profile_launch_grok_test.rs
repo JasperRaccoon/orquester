@@ -13,12 +13,15 @@ use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{
     GrokPluginInspect, GrokProfileSpawn, GrokProfileSpawnInput, prepare_grok_profile_spawn,
 };
 use orq_adapters_1::agent_host::adapters::profile_manifest::ProfileLaunchError;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AgentAdapter, Clock, IdGen, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, RefreshSnapshotInput, SendTurnInput, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, BoxConnector, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes};
-use orq_agent_host_index_1::agent_host::boxes::testing::{RecordedSyncCall, recording_sync, recording_tokens};
+use orq_agent_host_index_1::agent_host::boxes::testing::{RecordedSyncCall, recording_sync, recording_tokens, write_executable, write_login_shell};
 use orq_agent_host_index_1::agent_host::index::testing::test_logger;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, ModelSelection, RuntimeMode};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    AccountHome, AccountHomeKind, InteractionMode, ModelSelection, RuntimeEventBody, RuntimeMode, SlashCommand,
+};
 use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxConnection};
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnectionOptions, local_box_connection};
 use orq_html_preview_1::agent_host::adapters::grok::create_grok_adapter;
@@ -27,24 +30,19 @@ use orq_session_profiles_3::session_profiles::manifest::{PreparedManifestFor, wr
 use orq_session_profiles_3::session_profiles::preparer::SessionProfilePreparer;
 use orq_session_profiles_3::session_profiles::preparers::grok::GrokPreparer;
 use rt::abort::AbortController;
-use rt::date::Date;
 use rt::fs::{MkdirOptions, sync as fs};
 use rt::path::join;
 use rt::process::node_path;
 use rt::testing::fixture_path;
-use rt::{Env, Error, Promise, json};
+use rt::{Deferred, Env, Error, Promise, json};
 use serde_json::{Map, Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// TOML read back as plain objects.
 fn read_toml(dir: &str) -> Value {
     let text = fs::read_file_to_string(&join(&[dir, "config.toml"])).unwrap();
     toml_patch::parse(text).unwrap().to_json().unwrap().into()
-}
-fn write_script(path: &str, text: &str) {
-    fs::write_file(path, text).unwrap();
-    fs::chmod(path, 0o755).unwrap();
 }
 fn path_env() -> String {
     rt::env::get("PATH").unwrap_or_default()
@@ -198,7 +196,7 @@ async fn runs_the_real_inspect_path() {
     let setup = setup().await;
     let bin = setup.root.join("grok");
     let (node, fake) = (json::stringify(&node_path()), json::stringify(&fixture_path("agent-isolation/testing/fake-grok-inspect.mjs")));
-    write_script(&bin, &format!("#!/bin/sh\nexec {node} {fake} \"$@\"\n"));
+    write_executable(&bin, &format!("#!/bin/sh\nexec {node} {fake} \"$@\"\n"));
     prepare_grok_profile_spawn(setup.input(&bin, None)).await.unwrap();
     // The fake reports $GROK_HOME and its cwd as plugin names: both the home.
     assert_eq!(setup.plugins(), json!({"disabled": [setup.prepared_dir]}));
@@ -208,15 +206,13 @@ async fn runs_the_real_inspect_path() {
 #[rt::test]
 async fn a_box_threads_inspect_runs_the_boxs_grok_in_the_box() {
     let setup = setup().await;
-    // The box's own `grok` in `~/.local/bin` (its login PATH has none, nor does this machine's).
+    // The box's own `grok` in `~/.local/bin` (its login PATH has none).
     let box_home = setup.root.join("box-home");
-    fs::mkdir(&join(&[&box_home, ".local", "bin"]), MkdirOptions::RECURSIVE).unwrap();
-    let shell = join(&[&box_home, "sh"]);
-    write_script(&shell, "#!/bin/sh\nprintf \"%s\" \"/usr/bin:/bin\"\n");
+    let shell = write_login_shell(&box_home);
     let box_grok = join(&[&box_home, ".local", "bin", "grok"]);
     let script = |code: i64| {
         let report = r#"{"plugins":[{"name":"in-box"},{"name":"%s"},{"name":"%s"},{"name":"toolbox"}]}"#;
-        write_script(&box_grok, &format!("#!/bin/sh\nprintf '{report}' \"$GROK_HOME\" \"$(pwd)\"\nexit {code}\n"));
+        write_executable(&box_grok, &format!("#!/bin/sh\nprintf '{report}' \"$GROK_HOME\" \"$(pwd)\"\nexit {code}\n"));
     };
     script(0);
     let connection = local_box_connection(LocalBoxConnectionOptions {
@@ -314,45 +310,17 @@ async fn fails_when_the_prepared_manifest_names_another_revision() {
 // Grok adapter — profile starts: through the real spawn path, a wrapper `grok` answers `inspect` itself and records the ACP spawn's argv and
 // env before handing over to the mock ACP peer.
 
-struct Epoch;
-impl Clock for Epoch {
-    fn now(&self) -> Date {
-        Date::new(0.0)
-    }
-    fn now_iso(&self) -> String {
-        "2026-10-18T00:00:00.000Z".into()
-    }
-}
-#[derive(Default)]
-struct CountedIds(Cell<i64>);
-impl CountedIds {
-    fn next(&self) -> i64 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountedIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}-{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("u{}", self.next())
-    }
-}
-
 struct Rig {
     adapter: Rc<dyn AgentAdapter>,
     controller: AbortController,
     drain: Promise<()>,
+    turn_ended: Deferred<()>,
     record: String,
 }
 async fn adapter_rig(root: &str, extra: Env, inspect_exit: i64) -> Rig {
     let (record, bin) = (join(&[root, "spawn-record"]), join(&[root, "grok-wrapper"]));
     let quoted = |text: &str| json::stringify(&text);
-    write_script(
+    write_executable(
         &bin,
         &[
             "#!/bin/sh".to_owned(),
@@ -374,38 +342,17 @@ async fn adapter_rig(root: &str, extra: Env, inspect_exit: i64) -> Rig {
     let mut child_env =
         Env::from([("PATH".into(), path_env()), ("TMPDIR".into(), root.into()), ("GROK_MOCK_SCENARIO".into(), "happy".into())]);
     child_env.extend(extra);
-    let (attachment, attachments, tmp) = (root.to_owned(), root.to_owned(), root.to_owned());
-    let adapter = create_grok_adapter(AdapterContext {
-        logger: test_logger(),
-        clock: Rc::new(Epoch),
-        ids: Rc::new(CountedIds::default()),
-        resolve_attachment_path: Rc::new(move |_, _| {
-            let path = attachment.clone();
-            Box::pin(async move { Ok(path) })
-        }),
-        attachments_dir: Rc::new(move |_| attachments.clone()),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
-        build_env: Rc::new(move |_| Ok(child_env.clone())),
-        resolve_bin: Rc::new(move |_| {
-            let bin = bin.clone();
-            Box::pin(async move { Ok(Some(bin)) })
-        }),
-        session_path: Rc::new(path_env),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal: controller.signal(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
-    })
-    .await
-    .unwrap();
-    // Consumed so the adapter's queue never grows.
-    let stream = adapter.events();
-    let drain = rt::spawn(async move { while stream.next().await.unwrap().is_some() {} });
-    Rig { adapter, controller, drain, record }
+    let adapter = create_grok_adapter(adapter_context(root, Some(bin), child_env, controller.signal())).await.unwrap();
+    let (stream, turn_ended) = (adapter.events(), Deferred::new());
+    let ended = turn_ended.clone();
+    let drain = rt::spawn(async move {
+        while let Some(event) = stream.next().await.unwrap() {
+            if matches!(event.body, RuntimeEventBody::TurnCompleted(_)) {
+                ended.resolve(());
+            }
+        }
+    });
+    Rig { adapter, controller, drain, turn_ended, record }
 }
 impl Rig {
     async fn stop(self) {
@@ -467,6 +414,30 @@ async fn a_profile_start_spawns_with_the_profile_options_and_env() {
     );
     assert_eq!(rig.env(), spawned_env(&setup.prepared_dir, &setup.env["GROK_AUTH_PATH"], "false"));
     assert_eq!(setup.plugins(), json!({"disabled": ["superpowers"]}));
+    rig.stop().await;
+}
+
+/// a profile session's commands never enter the machine's catalog: a Global chat's menu does not offer them
+#[rt::test]
+async fn a_profile_sessions_commands_never_enter_the_machines_catalog() {
+    let setup = setup().await;
+    let rig = setup.rig(0).await;
+    rig.adapter.start_session(start_input(&setup.root.path, Some(&setup.profile))).await.unwrap();
+    let turn = SendTurnInput {
+        thread_id: "t1".into(),
+        input: "hi".into(),
+        attachments: vec![],
+        model_selection: None,
+        interaction_mode: InteractionMode::Default,
+        continuation: None,
+    };
+    rig.adapter.send_turn(turn).await.unwrap();
+    rig.turn_ended.promise().await;
+    let offers_loop = |commands: &[SlashCommand]| commands.iter().any(|command| command.name == "loop");
+    let own = rig.adapter.session_catalog("t1").await.unwrap().unwrap();
+    assert!(offers_loop(&own.slash_commands), "the profile session reported it");
+    let machine = rig.adapter.refresh_snapshot(RefreshSnapshotInput::default()).await.unwrap();
+    assert!(!offers_loop(&machine.slash_commands));
     rig.stop().await;
 }
 

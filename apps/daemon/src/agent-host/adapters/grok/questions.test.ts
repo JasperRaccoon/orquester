@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { XaiAskUserQuestionParams } from "./acp/_generated/xai.ts";
+import { readableQuestion } from "./frames.ts";
 import { answersToXaiResponse } from "./questions.ts";
 
 /** Verbatim from the capture: note the question carries no `id`. */
@@ -39,6 +40,18 @@ test("an array of answers is accepted, trimmed, and blanks dropped", () => {
   assert.deepEqual(answersToXaiResponse(REAL, { [TEXT]: [" alpha.txt ", "", "beta.txt"] }), {
     outcome: "accepted",
     answers: { [TEXT]: ["alpha.txt", "beta.txt"] }
+  });
+});
+
+test("an option whose label has surrounding whitespace is still the user's pick", () => {
+  const padded: XaiAskUserQuestionParams = {
+    ...REAL,
+    questions: [{ question: TEXT, options: [{ label: "alpha.txt ", preview: "creates alpha" }], multiSelect: null }]
+  };
+  assert.deepEqual(answersToXaiResponse(padded, { [TEXT]: "alpha.txt " }), {
+    outcome: "accepted",
+    answers: { [TEXT]: ["alpha.txt "] },
+    annotations: { [TEXT]: { preview: "creates alpha" } }
   });
 });
 
@@ -86,4 +99,12 @@ test("a preview rides as an annotation on a single-select question only", () => 
     questions: [{ ...withPreview.questions[0], multiSelect: true }]
   };
   assert.equal(answersToXaiResponse(multi, { [TEXT]: "alpha.txt" }).annotations, undefined);
+});
+
+test("a question with odd options is still answered", () => {
+  const odd = readableQuestion({ questions: [null, { question: TEXT, options: [3, { label: "alpha.txt", preview: 4 }] }] });
+  assert.deepEqual(answersToXaiResponse(odd, { [TEXT]: "alpha.txt" }), {
+    outcome: "accepted",
+    answers: { [TEXT]: ["alpha.txt"] }
+  });
 });

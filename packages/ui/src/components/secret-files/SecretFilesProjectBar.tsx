@@ -2,17 +2,15 @@ import React, { useEffect, useState } from "react";
 import { GitCompare, Info, KeyRound, Loader2, RotateCcw, Upload, X } from "lucide-react";
 
 import { useApi } from "../../context/orquester-context";
-import { ApiError } from "../../lib/api-client";
 import { cn } from "../../lib/cn";
 import { useRepoIdentity } from "../../lib/repo-identities/hooks";
 import { useProjectSecretFiles, useSecretFilesEnabled } from "../../lib/secret-files/hooks";
-import { isContentChangedError, pushSecretFiles, resetCloneSecretFiles } from "../../lib/secret-files/store";
+import { pushSecretFiles, resetCloneSecretFiles } from "../../lib/secret-files/store";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, IconButton } from "../ui";
 import { SecretFileCompareModal } from "./SecretFileCompareModal";
 import { lazyDialog, lazyNamed } from "../ui/lazy";
 import {
-  CONTENT_CHANGED_TEXT,
   addBarDismissal,
   type BarDismissal,
   compareSummaryText,
@@ -23,8 +21,10 @@ import {
   projectBarMessage,
   projectBarModel,
   pushConfirmText,
-  resetConfirmText
+  resetConfirmText,
+  secretFilesErrorText
 } from "./drift.logic";
+import { listenerSet } from "../../lib/listeners";
 
 // Loads with its first opening.
 const SecretFilesDialog = lazyDialog(lazyNamed(() => import("./SecretFilesDialog"), "SecretFilesDialog"));
@@ -33,7 +33,7 @@ const DISMISS_STORAGE_KEY = "orquester:secret-files-bar-dismissed";
 
 /** This tab session's dismissals; memory first, mirrored into sessionStorage when it is there. */
 let dismissals: BarDismissal[] | null = null;
-const dismissListeners = new Set<() => void>();
+const dismissListeners = listenerSet();
 
 function loadDismissals(): BarDismissal[] {
   if (dismissals === null) {
@@ -54,7 +54,7 @@ function dismiss(dismissal: BarDismissal): void {
   } catch {
     /* quota / availability: the dismissal stays in memory only */
   }
-  for (const listener of dismissListeners) listener();
+  dismissListeners.emit();
 }
 
 /**
@@ -64,13 +64,7 @@ function dismiss(dismissal: BarDismissal): void {
  */
 function useDismissed(current: BarDismissal | null): boolean {
   const [, rerender] = useState(0);
-  useEffect(() => {
-    const listener = () => rerender((n) => n + 1);
-    dismissListeners.add(listener);
-    return () => {
-      dismissListeners.delete(listener);
-    };
-  }, []);
+  useEffect(() => dismissListeners.subscribe(() => rerender((n) => n + 1)), []);
   const match = current === null ? undefined : findBarDismissal(loadDismissals(), current);
   const restamp = current !== null && match !== undefined && match.boot !== current.boot ? current : null;
   useEffect(() => {
@@ -79,16 +73,10 @@ function useDismissed(current: BarDismissal | null): boolean {
   return match !== undefined;
 }
 
-const errorText = (err: unknown, fallback: string): string => {
-  if (isContentChangedError(err)) return CONTENT_CHANGED_TEXT;
-  if (err instanceof ApiError) return err.serverMessage ?? fallback;
-  return err instanceof Error && err.message ? err.message : fallback;
-};
-
 type Busy = "push" | "reset" | null;
 
 /**
- * The open project's secret-file drift (spec §7): a slim bar at the top of the
+ * The open project's secret-file drift: a slim bar at the top of the
  * main view while one of its files differs from the vault (`modified` /
  * `deleted`) — Push to vault, Reset to vault, Compare — or, for files it can't
  * get (`missing-dir` / `refused`), an informational variant pointing at the
@@ -118,6 +106,11 @@ const ProjectBar: React.FC<{
   const dismissed = useDismissed(dismissal);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
+  // An error belongs to the drift it was tried on: it goes with the bar, not into the next one.
+  const hidden = dismissal === null || dismissed;
+  useEffect(() => {
+    if (hidden) setError(null);
+  }, [hidden, error]);
   // What the confirm was opened on: the paths and the content tokens shown then.
   const [confirm, setConfirm] = useState<{
     kind: "push" | "reset";
@@ -215,7 +208,7 @@ const ProjectBar: React.FC<{
     try {
       await (kind === "push" ? pushSecretFiles(api, req) : resetCloneSecretFiles(api, req));
     } catch (err) {
-      setError(errorText(err, kind === "push" ? "Could not push to the vault." : "Could not reset to the vault."));
+      setError(secretFilesErrorText(err));
     } finally {
       setBusy(null);
     }

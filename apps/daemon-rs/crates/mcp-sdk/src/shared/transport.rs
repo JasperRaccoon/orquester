@@ -2,7 +2,6 @@
 use crate::types::{JSONRPCMessage, RequestId};
 use async_trait::async_trait;
 use rt::fetch::Headers;
-use rt::json::Value;
 use rt::{Error, Result};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,7 +9,6 @@ use std::rc::Rc;
 pub type OnClose = Rc<dyn Fn()>;
 pub type OnError = Rc<dyn Fn(Error)>;
 pub type OnMessage = Rc<dyn Fn(JSONRPCMessage, MessageExtraInfo)>;
-pub type OnResumptionToken = Rc<dyn Fn(&str)>;
 
 /// What carries messages to the other side, used as `Rc<dyn Transport>`. An implementation keeps a [`Callbacks`] and gives it
 /// in `callbacks`; its `start`, `send` and `close` run at once up to where they wait, as any promise's body.
@@ -94,24 +92,12 @@ impl Callbacks {
 pub struct TransportSendOptions {
     /// The request this one belongs to, whose stream it goes on.
     pub related_request_id: Option<RequestId>,
-    /// Takes up a stream that broke off, from this event on.
-    pub resumption_token: Option<String>,
-    /// Told each event id, to resume from.
-    pub onresumptiontoken: Option<OnResumptionToken>,
-    /// Given to the other side of an in-memory pair as `extra.authInfo`.
-    pub auth_info: Option<Value>,
 }
 
 /// What a transport knows about a message besides itself.
 #[derive(Clone, Default)]
 pub struct MessageExtraInfo {
     pub request_info: Option<RequestInfo>,
-    /// `req.auth`.
-    pub auth_info: Option<Value>,
-    /// Ends the stream of this request, so that the client comes back for the rest. Only with an event store.
-    pub close_sse_stream: Option<Rc<dyn Fn()>>,
-    /// The same for the stream of a GET.
-    pub close_standalone_sse_stream: Option<Rc<dyn Fn()>>,
 }
 
 /// The HTTP request a message came in.

@@ -5,15 +5,16 @@
 //!   like the local runner it answers `-1` when the program could not start (the box link down included).
 //! - `spawn_detached` starts a program with `setsid` in its own session (it outlives the exec, the box link and this daemon), output
 //!   appended to a 0600 log file in the box; its pid is its group.
-//! - `/proc` reads, signals and port checks are small `cat`/`kill` execs. Unlike `exec`, they fail when the box cannot be reached, so
-//!   an unreachable box never reads as "the process is gone".
+//! - `/proc` reads, signals and port checks are small `cat`/`kill` execs. Unlike `exec`, they and the file reads fail when the box
+//!   cannot be reached, so an unreachable box never reads as "the process is gone" or "there is no such file".
 //! - Downloads run `curl` in the box and check the pinned SHA-256 there (`sha256sum`).
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{BoxFsMkdirParams, BoxFsRenameParams, BoxFsRmParams, BoxFsStatParams, BoxPathParams, box_methods};
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxExecOptions, BoxExit, BoxProcess, BoxProcessExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions,
 };
-use orq_devices_1::devices::android::exec::{ExecFn, ExecOptions, ExecResult, split_lines};
+use orq_boxes_client_1::boxes::client::mux::BOX_DISCONNECTED;
+use orq_devices_1::devices::android::exec::{ExecFn, ExecOptions, ExecResult, KILL_GRACE_MS, cap, split_lines};
 use orq_devices_1::devices::android::executor::{DetachedSpawn, DeviceExecutor};
 use orq_devices_1::devices::android::procs::{ProcSource, ProcStat, TcpRow, parse_mem_available, parse_proc_net_tcp, parse_proc_stat};
 use orq_devices_1::devices::toolchain::download::DownloadFn;
@@ -31,8 +32,6 @@ use std::rc::Rc;
 /// The box's connection object, read per use (it stays valid across reconnects); an error while the box has never connected.
 pub type BoxLinkFn = Rc<dyn Fn() -> rt::Result<Rc<dyn BoxConnection>>>;
 
-const OUTPUT_CAP: usize = 1024 * 1024;
-const KILL_GRACE_MS: i64 = 5_000;
 const PROC_READ_MS: i64 = 20_000;
 /// Ports the hub may take in a box.
 const HUB_PORT_MIN: i64 = 20_000;
@@ -75,11 +74,11 @@ struct BoxExecutor {
     location: OnceCell<String>,
 }
 impl BoxExecutor {
-    /// A small read-only command whose failure to run (the box unreachable) is an error.
+    /// A small read-only command whose failure to run (the box unreachable) is an error; so is an end by a signal: a link lost while it runs reads as SIGHUP.
     async fn read(&self, command: &str, args: &[&str]) -> rt::Result<ExecResult> {
         require_connected(&self.link)?;
         let result = run_in_box(&self.link, command, &strings(args), ExecOptions { timeout_ms: Some(PROC_READ_MS), ..Default::default() }).await;
-        if result.exit_code == -1 || result.timed_out {
+        if result.exit_code == -1 || result.exit_code >= 128 || result.timed_out {
             return Err(Error::new(format!("reading the box failed: {}", or(str16::trim(&result.stderr), "no answer"))));
         }
         Ok(result)
@@ -144,14 +143,14 @@ impl DeviceExecutor for BoxExecutor {
     async fn read_text(&self, path: &str) -> rt::Result<Option<String>> {
         let read = async {
             let options = BoxReadFileOptions { length: Some(4 * 1024 * 1024), ..Default::default() };
-            let mut chunks = (self.link)()?.read_file(path, options).await?.iter();
-            let mut text = String::new();
-            while let Some(chunk) = chunks.next().await {
-                text.push_str(&rt::buffer::to_utf8(&chunk?));
-            }
-            rt::Result::<String>::Ok(text)
+            (self.link)()?.read_file(path, options).await?.collect_text().await
         };
-        Ok(read.await.ok())
+        match read.await {
+            Ok(text) => Ok(Some(text)),
+            // The link may be back already: its loss is no answer about the file.
+            Err(error) if error.code() == Some(BOX_DISCONNECTED) || !(self.link)()?.connected() => Err(error),
+            Err(_) => Ok(None),
+        }
     }
     async fn write_text(&self, path: &str, text: &str, mode: Option<u32>) -> rt::Result<()> {
         (self.link)()?.write_file(path, text.into(), BoxWriteFileOptions { mode: mode.map(i64::from), mkdirs: Some(true) }).await
@@ -169,7 +168,7 @@ impl DeviceExecutor for BoxExecutor {
         (self.link)()?.request(box_methods::FsRm, params, BoxRequestOptions::default()).await
     }
     async fn rename(&self, from: &str, to: &str) -> rt::Result<()> {
-        let params = BoxFsRenameParams { from: from.to_owned(), to: to.to_owned() };
+        let params = BoxFsRenameParams { from: from.to_owned(), to: to.to_owned(), ..Default::default() };
         (self.link)()?.request(box_methods::FsRename, params, BoxRequestOptions::default()).await
     }
     async fn list(&self, path: &str) -> rt::Result<Vec<String>> {
@@ -179,7 +178,8 @@ impl DeviceExecutor for BoxExecutor {
         };
         match listed.await {
             Ok(entries) => Ok(entries.into_iter().map(|entry| entry.name).collect()),
-            Err(error) if !(self.link)()?.connected() => Err(Error::new(error.message())),
+            // The link may be back already: its loss is no answer about the dir.
+            Err(error) if error.code() == Some(BOX_DISCONNECTED) || !(self.link)()?.connected() => Err(Error::new(error.message())),
             Err(_) => Ok(Vec::new()),
         }
     }
@@ -464,13 +464,4 @@ impl Run {
         let end = self.end.borrow().clone();
         self.done.resolve(end);
     }
-}
-
-/// The tail of a stream's output, in UTF-16 units.
-fn cap(text: String) -> String {
-    // No more bytes than the cap: no more UTF-16 units either.
-    if text.len() <= OUTPUT_CAP || str16::len(&text) <= OUTPUT_CAP {
-        return text;
-    }
-    str16::slice_from(&text, -(OUTPUT_CAP as i64)).into_owned()
 }

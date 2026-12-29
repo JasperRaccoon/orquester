@@ -1,6 +1,6 @@
 /**
- * Provider-native goals — the normalised shape, its parsers and the row text
- * (goals §4.1, §4.3; `docs/superpowers/specs/2026-09-24-agent-goals-design.md`).
+ * Provider-native goals — the normalised
+ * shape, its parsers and the row text.
  *
  * Every parser here reads a provider- or disk-shaped value, so each is tested
  * against what it must refuse as much as against what it keeps.
@@ -196,7 +196,7 @@ test("anything that is not a record is no payload", () => {
   }
 });
 
-// --- goalActivitySummary (§4.3) -----------------------------------------------------
+// --- goalActivitySummary -----------------------------------------------------
 
 test("a truncated goal summary never splits a surrogate pair", () => {
   const emoji = goalActivitySummary({ goal: goal("🙂".repeat(150)), change: "set" });
@@ -274,7 +274,7 @@ test("a thread goal without a string updatedAt, or whose goal does not parse, is
 });
 
 // ---------------------------------------------------------------------------
-// The typed command (§5.1) and the capability block (§4.5)
+// The typed command and the capability block
 // ---------------------------------------------------------------------------
 
 test("isGoalCommandText is `/goal` then whitespace or nothing, in any case, after trimming", () => {

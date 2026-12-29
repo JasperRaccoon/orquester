@@ -109,12 +109,12 @@ function errorPayload(error: unknown): BoxRpcError {
 export class MuxChannel {
   readonly id: number;
   readonly opened: Promise<BoxChannelOpenedInfo>;
+  /** What `opened` resolves with, there as soon as the peer's frame was handled. */
+  openedInfo: BoxChannelOpenedInfo | null = null;
   onData: ((stream: BoxStream, chunk: Buffer) => void) | null = null;
   onEof: ((stream: BoxStream) => void) | null = null;
   onExit: ((code: number | null, signal: string | null) => void) | null = null;
   onClose: ((error: BoxError | null) => void) | null = null;
-  onResize: ((cols: number, rows: number) => void) | null = null;
-  onSignal: ((signal: string) => void) | null = null;
 
   private readonly mux: BoxMux;
   private credit = BOX_CHANNEL_WINDOW_BYTES;
@@ -125,7 +125,6 @@ export class MuxChannel {
   private creditTimer: NodeJS.Immediate | null = null;
   private resolveOpen!: (info: BoxChannelOpenedInfo) => void;
   private rejectOpen!: (error: Error) => void;
-  private isOpen = false;
   private dead = false;
 
   constructor(mux: BoxMux, id: number, alreadyOpen: boolean) {
@@ -138,8 +137,8 @@ export class MuxChannel {
     // Callers that never await `opened` must not cause unhandled rejections.
     this.opened.catch(() => undefined);
     if (alreadyOpen) {
-      this.isOpen = true;
-      this.resolveOpen({});
+      this.openedInfo = {};
+      this.resolveOpen(this.openedInfo);
     }
   }
 
@@ -149,8 +148,8 @@ export class MuxChannel {
 
   /** @internal */
   handleOpened(info: BoxChannelOpenedInfo): void {
-    if (this.isOpen || this.dead) return;
-    this.isOpen = true;
+    if (this.openedInfo || this.dead) return;
+    this.openedInfo = info;
     this.resolveOpen(info);
   }
 
@@ -188,7 +187,7 @@ export class MuxChannel {
   handlePeerClose(error: BoxError | null): void {
     if (this.dead) return;
     this.markDead();
-    if (!this.isOpen) this.rejectOpen(error ?? new BoxError("CLOSED", "Channel closed before it opened"));
+    if (!this.openedInfo) this.rejectOpen(error ?? new BoxError("CLOSED", "Channel closed before it opened"));
     this.onClose?.(error);
   }
 
@@ -250,10 +249,6 @@ export class MuxChannel {
     if (!this.dead) this.mux.sendControl({ t: "eof", ch: this.id, stream });
   }
 
-  sendExit(code: number | null, signal: string | null): void {
-    if (!this.dead) this.mux.sendControl({ t: "exit", ch: this.id, code, signal });
-  }
-
   resize(cols: number, rows: number): void {
     if (!this.dead) this.mux.sendControl({ t: "resize", ch: this.id, cols, rows });
   }
@@ -268,7 +263,7 @@ export class MuxChannel {
     this.flushCredit();
     this.markDead();
     this.mux.sendControl(error ? { t: "close", ch: this.id, error } : { t: "close", ch: this.id });
-    if (!this.isOpen) this.rejectOpen(new BoxError("CLOSED", "Channel closed before it opened"));
+    if (!this.openedInfo) this.rejectOpen(new BoxError("CLOSED", "Channel closed before it opened"));
   }
 }
 
@@ -344,10 +339,6 @@ export class BoxMux {
       });
       this.sendControl({ t: "req", id, method, params });
     });
-  }
-
-  sendEvent(name: string, data: unknown): void {
-    this.sendControl({ t: "event", name, data });
   }
 
   /** Open a channel; frames may be written before `opened` resolves. */
@@ -467,7 +458,7 @@ export class BoxMux {
         channel.handleOpened(message.info ?? {});
         return;
       case "open-failed":
-        channel.handleOpenFailed(message.error);
+        channel.handleOpenFailed(message.error ?? { code: "INTERNAL", message: "The channel could not be opened" });
         return;
       case "eof":
         channel.onEof?.(message.stream);
@@ -477,12 +468,6 @@ export class BoxMux {
         return;
       case "credit":
         channel.handleCredit(message.bytes);
-        return;
-      case "resize":
-        channel.onResize?.(message.cols, message.rows);
-        return;
-      case "signal":
-        channel.onSignal?.(message.signal);
         return;
       case "close":
         channel.handlePeerClose(message.error ? BoxError.from(message.error) : null);
@@ -502,7 +487,8 @@ export class BoxMux {
       start = null;
     }
     if (!start) {
-      this.sendControl({ t: "open-failed", ch: id, error: { code: "UNKNOWN_CHANNEL", message: `No handler for ${spec.kind} channels` } });
+      // The peer may have sent no spec at all.
+      this.sendControl({ t: "open-failed", ch: id, error: { code: "UNKNOWN_CHANNEL", message: `No handler for ${spec?.kind} channels` } });
       return;
     }
     const channel = new MuxChannel(this, id, true);

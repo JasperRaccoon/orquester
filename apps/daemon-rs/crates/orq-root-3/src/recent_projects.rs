@@ -1,14 +1,15 @@
 //! Port of apps/daemon/src/recent-projects.ts
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::RecentProjectSummary;
 use orq_config_3::config_pkg::{MAX_RECENT_PROJECTS, RecentProject, WorkspacesConfig, is_valid_name, parse_recent_projects_config};
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use rt::console::{self, Logger, console};
 use rt::events::Emitter;
-use rt::fs::{self, MkdirOptions};
-use rt::path::{dirname, is_absolute, relative, resolve};
-use rt::{LocalBoxFuture, date, json, sort, str16};
+use rt::fs;
+use rt::path::{is_absolute, relative, resolve};
+use rt::{LocalBoxFuture, Promise, date, json, sort, str16};
 use serde::Serialize;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -75,48 +76,112 @@ pub struct RecentProjectsLifecycle {
 /// tmp+rename write and reloaded on boot: the durability model of the todo/session indexes. Server-side (not per-browser
 /// localStorage) so every device sees the same list. Shared as `Rc<RecentProjectsService>`.
 pub struct RecentProjectsService {
-    entries: RefCell<Vec<RecentProject>>,
-    /// `<workspace>/<project>` keys behind the archive curtain, as of the last `list()`.
+    index: Rc<RecentProjectsIndex>,
+    /// The latest write of the index, for the next one to wait on.
+    writes: RefCell<Promise<()>>,
+    /// `<workspace>/<project>` keys behind the archive curtain, as of the last `refresh_archived()`.
     archived: RefCell<IndexSet<String>>,
-    /// Workspace names archived wholesale, as of the last `list()`.
+    /// Workspace names archived wholesale, as of the last `refresh_archived()`.
     archived_workspaces: RefCell<IndexSet<String>>,
     pub lifecycle: RecentProjectsLifecycle,
-    index_path: String,
-    /// Root the `<workspace>/<project>` shape of an entry's path is measured from.
-    workspaces_dir: String,
-    logger: Rc<dyn Logger>,
+    /// Root the `<workspace>/<project>` shape of an entry's path is measured from; read per mark, for a running daemon can move it.
+    workspaces_dir: Rc<dyn Fn() -> String>,
     read_workspaces_meta: Option<ReadWorkspacesMeta>,
+}
+
+/// The list and its file.
+struct RecentProjectsIndex {
+    path: String,
+    entries: RefCell<Vec<RecentProject>>,
+    /// The index is on disk but could not be read: nothing is written over it until it is.
+    unread: Cell<bool>,
+    logger: Rc<dyn Logger>,
+}
+
+impl RecentProjectsIndex {
+    /// See [`RecentProjectsService::load`].
+    async fn load(&self) {
+        let was_unread = self.unread.replace(false);
+        let text = match fs::read_file_to_string(&self.path).await {
+            Ok(text) => text,
+            Err(error) if error.code() == Some("ENOENT") => return,
+            Err(error) => {
+                self.unread.set(true);
+                if !was_unread {
+                    self.logger.warn(&format!("Failed to read recent projects index: {error}"));
+                }
+                return;
+            }
+        };
+        let mut stored = match json::parse(&text).and_then(|value| parse_recent_projects_config(&value)) {
+            Ok(config) => config.projects,
+            Err(error) => return self.quarantine(&error.message(), was_unread).await,
+        };
+        sort::sort_by(&mut stored, by_recency);
+        let counts: IndexMap<String, i64> = stored.iter().map(|entry| (entry.path.clone(), entry.interaction_count)).collect();
+        let mut entries = self.entries.borrow_mut();
+        for entry in entries.iter_mut() {
+            entry.interaction_count += counts.get(&entry.path).copied().unwrap_or(0);
+        }
+        stored.retain(|entry| !entries.iter().any(|marked| marked.path == entry.path));
+        entries.extend(stored);
+        entries.truncate(MAX_RECENT_PROJECTS);
+    }
+
+    async fn quarantine(&self, detail: &str, was_unread: bool) {
+        let aside = format!("{}.corrupt-{}", self.path, date::now_iso().replace([':', '.'], "-"));
+        if fs::rename(&self.path, &aside).await.is_ok() {
+            self.logger.warn(&format!("recent-projects.json did not parse ({detail}); it was moved to {aside}, and the list starts empty."));
+            return;
+        }
+        self.unread.set(true);
+        if !was_unread {
+            self.logger.warn(&format!("recent-projects.json did not parse ({detail}) and could not be moved aside; recent projects are not saved."));
+        }
+    }
+
+    async fn write(&self) {
+        if self.unread.get() {
+            self.load().await;
+        }
+        if self.unread.get() {
+            return;
+        }
+        let text = format!("{}\n", json::stringify_pretty(&RecentProjectsFile { version: 1, projects: &self.entries.borrow() }, 2));
+        if let Err(error) = write_file_atomic(&self.path, &text, 0o600, false, WriteFileAtomicOptions::default()).await {
+            console::error(&format!("Failed to persist recent projects index {error:?}"));
+        }
+    }
 }
 
 impl RecentProjectsService {
     /// `logger`: `console` when `None`. Without `read_workspaces_meta` nothing is ever reported archived.
-    pub fn new(index_path: &str, workspaces_dir: &str, logger: Option<Rc<dyn Logger>>, read_workspaces_meta: Option<ReadWorkspacesMeta>) -> Self {
+    pub fn new(
+        index_path: &str,
+        workspaces_dir: Rc<dyn Fn() -> String>,
+        logger: Option<Rc<dyn Logger>>,
+        read_workspaces_meta: Option<ReadWorkspacesMeta>,
+    ) -> Self {
         Self {
-            entries: RefCell::default(),
+            index: Rc::new(RecentProjectsIndex {
+                path: index_path.to_owned(),
+                entries: RefCell::default(),
+                unread: Cell::new(false),
+                logger: logger.unwrap_or_else(console),
+            }),
+            writes: RefCell::new(Promise::resolved(())),
             archived: RefCell::default(),
             archived_workspaces: RefCell::default(),
             lifecycle: RecentProjectsLifecycle::default(),
-            index_path: index_path.to_owned(),
-            workspaces_dir: workspaces_dir.to_owned(),
-            logger: logger.unwrap_or_else(console),
+            workspaces_dir,
             read_workspaces_meta,
         }
     }
 
-    /// Reads the file. A corrupt or unreadable one leaves the list empty (warned about) and is NOT overwritten.
+    /// Reads the index, behind the entries marked before it could be read. A missing file is the first run, one that does not parse is
+    /// moved aside, and one that cannot be read or moved stays as it is, tried again before each write.
     pub async fn load(&self) {
-        let read = async { json::parse(&fs::read_file_to_string(&self.index_path).await?) };
-        match read.await {
-            Ok(value) => {
-                let mut entries = parse_recent_projects_config(&value).projects;
-                sort::sort_by(&mut entries, by_recency);
-                entries.truncate(MAX_RECENT_PROJECTS);
-                *self.entries.borrow_mut() = entries;
-            }
-            // Corrupt/unreadable: keep the list empty but DON'T overwrite the file.
-            Err(error) if error.code() != Some("ENOENT") => self.logger.warn(&format!("Failed to read recent projects index: {error}")),
-            Err(_) => {}
-        }
+        self.index.load().await;
     }
 
     /// The list as clients see it, minus entries whose directory is gone: a deleted project must not linger. Best-effort: a `stat`
@@ -124,17 +189,23 @@ impl RecentProjectsService {
     /// something actually disappeared.
     pub async fn list(&self) -> Vec<RecentProjectSummary> {
         self.refresh_archived().await;
-        let paths: Vec<String> = self.entries.borrow().iter().map(|entry| entry.path.clone()).collect();
+        let looked = self.index.entries.borrow().clone();
         let stat = |path: String| async move {
             match fs::stat(&path).await {
                 Ok(stat) => stat.is_directory(),
                 Err(error) => error.code() != Some("ENOENT"),
             }
         };
-        let alive = rt::promise::all_settled(paths.into_iter().map(stat)).await;
-        if alive.contains(&false) {
-            let mut kept = alive.into_iter();
-            self.entries.borrow_mut().retain(|_| kept.next() == Some(true));
+        let alive = rt::promise::all_settled(looked.iter().map(|entry| stat(entry.path.clone()))).await;
+        // By entry, not by position: a mark or another `list()` may have changed the list during the stats.
+        let gone: Vec<RecentProject> = looked.into_iter().zip(alive).filter(|(_, alive)| !alive).map(|(entry, _)| entry).collect();
+        let pruned = {
+            let mut entries = self.index.entries.borrow_mut();
+            let before = entries.len();
+            entries.retain(|entry| !gone.contains(entry));
+            entries.len() < before
+        };
+        if pruned {
             self.persist().await;
             self.lifecycle.changed.emit(&self.decorate());
         }
@@ -156,7 +227,7 @@ impl RecentProjectsService {
             let hidden = workspaces.contains(&entry.workspace) || archived.contains(&format!("{}/{}", entry.workspace, entry.name));
             summary_of(entry, hidden.then_some(true))
         };
-        self.entries.borrow().iter().map(decorate).collect()
+        self.index.entries.borrow().iter().map(decorate).collect()
     }
 
     /// Rebuild the archived key set from `workspaces.json`. A project counts as archived when it is listed in its workspace's
@@ -179,24 +250,22 @@ impl RecentProjectsService {
         *self.archived_workspaces.borrow_mut() = workspaces;
     }
 
+    /// Writes run one after another, each with the list as it is when it runs.
     async fn persist(&self) {
-        let written = async {
-            let tmp_path = format!("{}.tmp", self.index_path);
-            fs::mkdir(&dirname(&self.index_path), MkdirOptions::RECURSIVE).await?;
-            let text = json::stringify_pretty(&RecentProjectsFile { version: 1, projects: &self.entries.borrow() }, 2);
-            fs::write_file(&tmp_path, format!("{text}\n")).await?;
-            fs::rename(&tmp_path, &self.index_path).await
-        };
-        if let Err(error) = written.await {
-            console::error(&format!("Failed to persist recent projects index {error:?}"));
-        }
+        let (index, previous) = (self.index.clone(), self.writes.borrow().clone());
+        let written = rt::spawn(async move {
+            previous.await;
+            index.write().await;
+        });
+        self.writes.replace(written.clone());
+        written.await;
     }
 
     /// Record one interaction with `raw_path` (already sandbox-validated by the caller). `None` when the path is not a project:
     /// "nothing to record", never an error. The path is normalized (but not realpath'd) so it stays comparable to
     /// `ProjectSummary.path`, and so a trailing slash can't create a duplicate entry.
     pub async fn mark_interacted(&self, raw_path: &str) -> Option<RecentProjectSummary> {
-        let described = describe_project_path(&self.workspaces_dir, raw_path)?;
+        let described = describe_project_path(&(self.workspaces_dir)(), raw_path)?;
         let path = resolve(&[raw_path]);
         // Only real directories get in: `list()` prunes what disappears, so an
         // entry for a path that never existed (a typo'd client POST) would
@@ -205,7 +274,7 @@ impl RecentProjectsService {
             return None;
         }
         let recorded = {
-            let mut entries = self.entries.borrow_mut();
+            let mut entries = self.index.entries.borrow_mut();
             let count = entries.iter().find(|entry| entry.path == path).map_or(0, |entry| entry.interaction_count);
             entries.retain(|entry| entry.path != path);
             let DescribedProject { name, workspace } = described;

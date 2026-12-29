@@ -1,5 +1,5 @@
 /**
- * Thread lineage (spec 2026-10-14 §6): a fork whose outcome is unknown — the
+ * Thread lineage: a fork whose outcome is unknown — the
  * daemon answered HOST_UNAVAILABLE, or nothing came back — is retried by the
  * next "Fork from here" on the same point under the SAME `commandId`, so the
  * daemon answers the fork it may already hold instead of opening a second one

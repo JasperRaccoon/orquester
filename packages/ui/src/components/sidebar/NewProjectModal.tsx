@@ -12,7 +12,7 @@ import {
   Settings2
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { ProjectTemplateSummary, ProjectTemplateVariantSummary } from "@orquester/api";
+import type { AccountSummary, CreateProjectRequest, OwnerSummary, ProjectTemplateSummary, ProjectTemplateVariantSummary, RepoSummary } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import {
   Button,
@@ -27,11 +27,12 @@ import {
   Switch
 } from "../ui";
 import { useAppStore } from "../../store/app";
-import { CommandPreview, DialogHeader, Field, SelectTrigger } from "./dialog-parts";
+import { DialogHeader } from "../right-rail/workflows/dialog-parts";
+import { CommandPreview, Field, SelectTrigger } from "./dialog-parts";
 import { ApiError } from "../../lib/api-client";
+import { isComposingKey } from "../../lib/ime";
 import { ProjectSetupError } from "../../lib/project-setup-error";
-import type { AccountSummary, OwnerSummary, RepoSummary } from "../../types";
-// boxes: the "Runs on" row (Ephemeral AI VMs spec §8.1; hidden while the plugin is off).
+// boxes: the "Runs on" row (hidden while the plugin is off).
 import { RunsOnRow, useRunsOn } from "../boxes/location/RunsOnRow";
 import { useOpenBoxesSettings } from "../../lib/boxes/hooks";
 
@@ -79,7 +80,6 @@ const CLONE_PLACEHOLDER: Record<string, string> = {
  */
 function isPlausibleCloneUrl(value: string): boolean {
   const url = value.trim();
-  // eslint-disable-next-line no-control-regex -- the point is to reject controls
   if (!url || /\s/.test(url) || url.includes("'") || /[^\x21-\x7e]/.test(url)) {
     return false;
   }
@@ -229,8 +229,7 @@ const TemplateCard: React.FC<{
 );
 
 /**
- * Create-project modal mirroring {@link WorkspaceList}'s Modal + Dropdown
- * patterns. Four modes:
+ * Create-project modal. Four modes:
  * - **Empty** — a plain directory (always available).
  * - **Clone** — pick a repo the workspace's account can reach, or paste a URL.
  *   With a token-bearing account the daemon clones server-side (private repos,
@@ -315,6 +314,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
 
   // Create mode.
   const [owners, setOwners] = useState<OwnerSummary[] | null>(null);
+  const [ownersError, setOwnersError] = useState<string | null>(null);
   const [owner, setOwner] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<Visibility>("private");
   const [description, setDescription] = useState("");
@@ -348,6 +348,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
     setTypedFallback(false);
     setReviewArmed(false);
     setOwners(null);
+    setOwnersError(null);
     setOwner(null);
     setVisibility("private");
     setDescription("");
@@ -384,9 +385,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
     close();
   };
 
-  // Lazily load repos + owners when the modal opens with repo access. Reset to
-  // Empty mode each open (account/access may have changed since last time). A
-  // clone preset fixes the repo instead, so there is nothing to pick from.
+  // Each opening starts on its flow; whatever loads later leaves the mode to the user.
   useEffect(() => {
     if (!open) {
       return;
@@ -394,15 +393,22 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
     if (preset) {
       setMode("clone");
       setUrl(preset.url);
-      return;
+    } else {
+      setMode("empty");
     }
-    setMode("empty");
-    if (!account || !repoAccess) {
+  }, [open, preset]);
+
+  // Lazily load repos + owners when the modal opens with repo access, and again
+  // after a reconnect (every connect installs new account objects). A clone
+  // preset fixes the repo instead, so there is nothing to pick from.
+  useEffect(() => {
+    if (!open || preset || !account || !repoAccess) {
       return;
     }
     let active = true;
     setReposLoading(true);
     setReposError(null);
+    setOwnersError(null);
     listRepos(account.id)
       .then((list) => {
         if (active) setRepos(list);
@@ -417,8 +423,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
       .then((list) => {
         if (active) setOwners(list);
       })
-      .catch(() => {
-        if (active) setOwners([]);
+      .catch((err) => {
+        if (active) setOwnersError(err instanceof Error ? err.message : "Could not load owners.");
       });
     return () => {
       active = false;
@@ -709,11 +715,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
       return;
     }
 
-    let req:
-      | { source?: "empty"; name: string }
-      | { source: "clone"; url: string; name?: string }
-      | { source: "create"; owner: string; name: string; visibility: Visibility; description?: string }
-      | null = null;
+    let req: CreateProjectRequest;
 
     if (mode === "empty") {
       const trimmed = name.trim();
@@ -723,15 +725,11 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
       req = { source: "empty", name: trimmed };
     } else if (mode === "clone") {
       const override = name.trim();
-      if (picked) {
-        req = { source: "clone", url: picked.sshUrl, ...(override ? { name: override } : {}) };
-      } else {
-        const trimmedUrl = url.trim();
-        if (!trimmedUrl) {
-          return;
-        }
-        req = { source: "clone", url: trimmedUrl, ...(override ? { name: override } : {}) };
+      const cloneUrl = picked?.sshUrl ?? url.trim();
+      if (!cloneUrl) {
+        return;
       }
+      req = { source: "clone", url: cloneUrl, ...(override ? { name: override } : {}) };
     } else {
       const trimmed = name.trim();
       if (!trimmed || !resolvedOwner) {
@@ -789,6 +787,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
   })();
 
   const onEnter = (e: React.KeyboardEvent) => {
+    if (isComposingKey(e)) return;
     if (e.key === "Enter" && canSubmit) {
       e.preventDefault();
       void submit();
@@ -1060,7 +1059,10 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
 
           {mode === "create" && canServerClone && (
             <div className="space-y-4">
-              <Field label="Owner">
+              <Field
+                label="Owner"
+                hint={ownersError && ownerList.length === 0 ? <p role="alert" className="text-danger">{ownersError}</p> : null}
+              >
                 <Dropdown width="w-[26rem]" triggerClassName="w-full max-w-full" trigger={<SelectTrigger>{ownerLabel}</SelectTrigger>}>
                   <DropdownLabel>Owner</DropdownLabel>
                   {ownerList.map((o) => (

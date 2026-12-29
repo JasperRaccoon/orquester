@@ -1,18 +1,14 @@
 /**
- * Codex adapter — token usage and rate limits (spec §4.2, §4.1).
+ * Codex adapter — token usage and rate limits.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexAdapter.ts:538-617, 1589, 2417-2444`.
  *
- * **Reality beats the spec here.** §4.5 says `thread/tokenUsage/updated`
- * "carries *cumulative thread* totals, so the adapter keeps a baseline and
- * diffs per turn". On 0.154.0 the notification carries **both** `total` (the
- * thread) and `last` (the most recent model call), plus `modelContextWindow`
- * (fixtures README observation 6). So there is no baseline arithmetic: the
- * turn total is the `total` observed at the end of the turn minus the `total`
- * observed when it started — a single subtraction of two reported numbers, not
- * a running sum of `last` values, because the notification fires three to five
- * times per turn.
+ * `thread/tokenUsage/updated` carries **both** `total` (the thread) and `last`
+ * (the most recent model call), plus `modelContextWindow` (fixtures README
+ * observation 6). A turn's usage is the `total` observed at its end minus the
+ * `total` observed when it started, not a sum of `last` values, because the
+ * notification fires three to five times per turn.
  *
  * `turn/completed` carries **no** token usage at all, so the adapter stamps it
  * from the last observed notification exactly as T3 does.
@@ -40,7 +36,7 @@ const ZERO: Breakdown = {
 /** Per-thread usage accumulator. One instance per live session. */
 export class CodexUsageTracker {
   private latestTotal: Breakdown | null = null;
-  /** The most recent model call — the context meter's numerator (§7.6). */
+  /** The most recent model call — the context meter's numerator. */
   private latestLast: Breakdown | null = null;
   private contextWindow: number | null = null;
   /** `total` as it stood when the current turn started, keyed by turn id. */
@@ -59,10 +55,11 @@ export class CodexUsageTracker {
     // Captured BEFORE the overwrite: for a turn we never saw start, the
     // thread total as it stood a moment ago is the only honest baseline.
     // Using `ZERO` instead would charge that turn the whole thread — the exact
-    // thing the rule below forbids (Q1 finding 18).
+    // thing the rule below forbids.
     const previousTotal = this.latestTotal;
-    this.latestTotal = notification.tokenUsage.total;
-    this.latestLast = notification.tokenUsage.last;
+    const { total = ZERO, last = ZERO } = notification.tokenUsage;
+    this.latestTotal = total;
+    this.latestLast = last;
     this.contextWindow = notification.tokenUsage.modelContextWindow;
     if (notification.turnId.length > 0) {
       this.turnObserved.add(notification.turnId);
@@ -78,7 +75,7 @@ export class CodexUsageTracker {
         // thing to a pre-turn snapshot that exists.
         this.turnBaselines.set(
           notification.turnId,
-          previousTotal ?? subtractLast(notification.tokenUsage)
+          previousTotal ?? subtractLast(total, last)
         );
       }
     }
@@ -86,7 +83,7 @@ export class CodexUsageTracker {
   }
 
   /**
-   * The current context-meter snapshot (§7.6).
+   * The current context-meter snapshot.
    *
    * The numerator is the **last model call**, never `total`: `total` is the
    * thread's cumulative spend across every turn, so a long thread sailed past
@@ -94,7 +91,7 @@ export class CodexUsageTracker {
    * `last.total_tokens − last.reasoning_output_tokens` against
    * `model_context_window` — reasoning output is billed but dropped from the
    * next request, so it never occupies the window. `total` still answers
-   * §7.6's "total processed across the thread".
+   * the "total processed across the thread".
    */
   threadUsage(): ThreadTokenUsage {
     const total = this.latestTotal ?? ZERO;
@@ -113,7 +110,7 @@ export class CodexUsageTracker {
    *
    * `complete` when the delta is real; `partial` for an interrupted turn whose
    * counts are valid but whose total is not the whole story; `unavailable`
-   * when the turn produced no observation at all (§4.5).
+   * when the turn produced no observation at all.
    */
   completeTurn(
     turnId: string,
@@ -162,10 +159,9 @@ export class CodexUsageTracker {
 /**
  * `total - last`: the thread's totals as they stood immediately before this
  * model call. The one baseline available for a turn whose start we never saw
- * and for which no earlier observation exists (Q1 finding 18).
+ * and for which no earlier observation exists.
  */
-function subtractLast(usage: CodexProtocol.v2.ThreadTokenUsage): Breakdown {
-  const { total, last } = usage;
+function subtractLast(total: Breakdown, last: Breakdown): Breakdown {
   return {
     totalTokens: clampNonNegative(total.totalTokens - last.totalTokens),
     inputTokens: clampNonNegative(total.inputTokens - last.inputTokens),
@@ -185,11 +181,11 @@ function clampNonNegative(value: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// Rate limits (§4.1 usage windows)
+// Rate limits (usage windows)
 // ---------------------------------------------------------------------------
 
 /**
- * `limitId` is the stable per-window id §4.1's sparse merge needs; a snapshot
+ * `limitId` is the stable per-window id the sparse merge needs; a snapshot
  * with no `limitId` falls back to `"codex"` so a later update still lands on
  * the same row. `windowDurationMins: 10080` is the weekly window (fixtures
  * README observation 18).
@@ -199,11 +195,11 @@ export function usageWindowsFromRateLimits(
 ): ProviderUsageWindow[] {
   const limitId = snapshot.limitId ?? "codex";
   const windows: ProviderUsageWindow[] = [];
-  const primary = toWindow(`${limitId}:primary`, snapshot.primary, snapshot.limitName);
+  const primary = toWindow(`${limitId}:primary`, snapshot.primary ?? null, snapshot.limitName);
   if (primary !== undefined) {
     windows.push(primary);
   }
-  const secondary = toWindow(`${limitId}:secondary`, snapshot.secondary, snapshot.limitName);
+  const secondary = toWindow(`${limitId}:secondary`, snapshot.secondary ?? null, snapshot.limitName);
   if (secondary !== undefined) {
     windows.push(secondary);
   }
@@ -219,14 +215,14 @@ function toWindow(
     return undefined;
   }
   const durationMins = window.windowDurationMins;
+  // A stamp no date can hold is left out: the window itself still counts.
+  const resetsAt = window.resetsAt === null ? undefined : new Date(window.resetsAt * 1000);
   return {
     id,
     kind: windowKind(durationMins),
     label: windowLabel(durationMins, limitName),
     usedPercent: clampPercent(window.usedPercent),
-    ...(window.resetsAt !== null
-      ? { resetsAt: new Date(window.resetsAt * 1000).toISOString() }
-      : {}),
+    ...(resetsAt !== undefined && !Number.isNaN(resetsAt.getTime()) ? { resetsAt: resetsAt.toISOString() } : {}),
     ...(durationMins !== null ? { windowDurationMins: durationMins } : {})
   };
 }

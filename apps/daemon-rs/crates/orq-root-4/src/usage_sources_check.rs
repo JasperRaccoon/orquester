@@ -44,7 +44,7 @@ async fn claude(userhome: &TempDir, claude_home: Option<String>) -> Option<Agent
     create_claude_source(opts).read().await.unwrap()
 }
 async fn codex(userhome: &TempDir, codex_home: Option<String>) -> Option<AgentUsage> {
-    let opts = CodexSourceOptions { userhome: userhome.path().into(), now: Rc::new(now), codex_home, logger: None };
+    let opts = CodexSourceOptions { userhome: userhome.path().into(), now: Rc::new(now), codex_home, shared_sessions: None, logger: None };
     create_codex_source(opts)().await.unwrap()
 }
 
@@ -104,7 +104,7 @@ async fn codex_falls_back_to_the_rollout_logs() {
     home.write(".codex/auth.json", json!({ "OPENAI_API_KEY": "sk-x" }).to_string());
     assert_eq!(codex(&home, None).await, None, "api-key mode");
 
-    // REGRESSION (F8): auth.json missing (or no access_token) must NOT return null: usage rendered purely from rollout token_count
+    // REGRESSION: auth.json missing (or no access_token) must NOT return null: usage rendered purely from rollout token_count
     // events must still fall back to the log-scrape reading.
     let no_auth = temp_dir("usage-codex-noauth-");
     set_time(&no_auth.write(&format!("{day}/rollout-2026-07-07T06-00-00-cccc.jsonl"), &count), now() - 3_600_000);
@@ -189,6 +189,8 @@ async fn grok_billing() {
     let stale = limited().await.unwrap().unwrap();
     assert!(stale.stale);
     assert_eq!(percent(&stale.weekly), Some(50.0), "last-good carried through the 429");
+    let row = &stale.accounts.as_deref().unwrap()[0];
+    assert_eq!((row.stale, percent(&row.weekly)), (true, Some(50.0)), "the account row says so too");
     let stale = limited().await.unwrap().unwrap();
     assert_eq!(calls.get(), 2, "backed off after the 429");
     assert!(stale.stale);
@@ -232,8 +234,11 @@ async fn home_overrides() {
     assert_eq!(claude(&empty, Some(empty.join(".claude"))).await, None, "an explicit claudeHome wins over CLAUDE_CONFIG_DIR");
     drop(ok);
 
-    env::set("CODEX_HOME", codex_dir.path());
     let _down = answer(|_, _| json_res(500, json!({}), &[]));
+    env::set("CODEX_HOME", codex_logs.path());
+    let via_env = codex(&empty, None).await.unwrap();
+    assert_eq!(percent(&via_env.session), Some(9.0), "CODEX_HOME wins over userhome, as the CLI reads it");
+    env::set("CODEX_HOME", codex_dir.path());
     let pinned = codex(&empty, Some(codex_logs.path().into())).await.unwrap();
     assert_eq!(percent(&pinned.session), Some(9.0), "an explicit codexHome wins over CODEX_HOME");
     clear_overrides();

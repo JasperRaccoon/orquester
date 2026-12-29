@@ -6,7 +6,9 @@ import type {
   RegistryKind,
   RegistryResponse
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { REGISTRY, type RegistryEntryDef } from "@orquester/registry";
+import { isRecord } from "@orquester/config/json";
 import { exec, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { accessSync, constants, readdirSync } from "node:fs";
@@ -28,7 +30,7 @@ interface RegistryDef {
   versionFlag?: string;
   installCmd?: string;
   updateCmd?: string;
-  /** Chat design spec §5.3 — the adapter this agent opens a chat tab with. */
+  /** The adapter this agent opens a chat tab with. */
   chat?: { adapter: AgentAdapterId };
 }
 
@@ -150,11 +152,8 @@ function materialize(list: readonly RegistryEntryDef[]): RegistryDef[] {
   });
 }
 
-const DEFAULT_SHELLS: RegistryDef[] = materialize(REGISTRY.shells as readonly RegistryEntryDef[]);
-const DEFAULT_AGENTS: RegistryDef[] = materialize(REGISTRY.agents as readonly RegistryEntryDef[]);
-const DEFAULT_IDES: RegistryDef[] = materialize(REGISTRY.ides as readonly RegistryEntryDef[]);
-const DEFAULT_FILE_EXPLORERS: RegistryDef[] = materialize(REGISTRY.fileExplorers as readonly RegistryEntryDef[]);
-const DEFAULT_BROWSERS: RegistryDef[] = materialize(REGISTRY.browsers as readonly RegistryEntryDef[]);
+/** How long {@link RegistryService.versionDetected} waits for a CLI that does not answer: a hung one holds nothing back. */
+const VERSION_DETECTION_WAIT_MS = 10_000;
 
 /**
  * Owns the catalog of launchable shells, agents, IDEs, file explorers and
@@ -166,6 +165,8 @@ export class RegistryService {
   private entries = new Map<string, RegistryEntry>();
   /** Runtime defs, keyed by id — retained so an install can re-resolve its bin. */
   private defs = new Map<string, RegistryDef>();
+  /** The version detections `init()` started, by entry. */
+  private readonly detecting = new Map<string, Promise<void>>();
   /** Emits "changed" with the updated RegistryEntry (broadcast to clients). */
   readonly events = new EventEmitter();
 
@@ -173,11 +174,7 @@ export class RegistryService {
 
   async init(): Promise<void> {
     const defs: RegistryDef[] = [
-      ...DEFAULT_SHELLS,
-      ...DEFAULT_AGENTS,
-      ...DEFAULT_IDES,
-      ...DEFAULT_FILE_EXPLORERS,
-      ...DEFAULT_BROWSERS,
+      ...[REGISTRY.shells, REGISTRY.agents, REGISTRY.ides, REGISTRY.fileExplorers, REGISTRY.browsers].flatMap((list) => materialize(list)),
       ...(await this.loadOverrides("shells.json", "shell")),
       ...(await this.loadOverrides("agents.json", "agent")),
       ...(await this.loadOverrides("ides.json", "ide")),
@@ -193,7 +190,15 @@ export class RegistryService {
     }
     // Detect installed agent versions in the background (cached); each result
     // patches the entry and emits "changed".
-    void this.detectVersions();
+    this.detectVersions();
+  }
+
+  /**
+   * Settles when the detection {@link init} started for this entry is over, whatever it found, or
+   * {@link VERSION_DETECTION_WAIT_MS} after its start; at once when there was none.
+   */
+  versionDetected(id: string): Promise<void> {
+    return this.detecting.get(id) ?? Promise.resolve();
   }
 
   list(): RegistryResponse {
@@ -222,8 +227,10 @@ export class RegistryService {
     const arg = entry.kind === "browser" ? pathToFileURL(path).href : path;
     try {
       const child = spawn(entry.resolvedBin, [arg], { detached: true, stdio: "ignore" });
+      // A program that cannot start has no pid; its `error` event ends the daemon when nobody listens.
+      child.on("error", () => {});
       child.unref();
-      return { ok: true };
+      return child.pid === undefined ? { ok: false, message: `Could not start ${entry.resolvedBin}.` } : { ok: true };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : "spawn failed" };
     }
@@ -289,12 +296,19 @@ export class RegistryService {
     this.events.emit("changed", publicEntry(entry));
   }
 
-  private async detectVersions(): Promise<void> {
-    await Promise.all(
-      [...this.entries.values()]
-        .filter((e) => e.kind === "agent" && e.enabled && e.versionFlag)
-        .map((e) => this.detectVersion(e.id))
-    );
+  private detectVersions(): void {
+    this.detecting.clear();
+    for (const { id, kind, enabled, versionFlag } of this.entries.values()) {
+      if (kind !== "agent" || !enabled || !versionFlag) continue;
+      const detection = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, VERSION_DETECTION_WAIT_MS);
+        void this.detectVersion(id).finally(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      this.detecting.set(id, detection);
+    }
   }
 
   private async detectVersion(id: string): Promise<void> {
@@ -304,7 +318,8 @@ export class RegistryService {
     }
     const result = await run(`"${entry.resolvedBin}" ${entry.versionFlag}`);
     if (result.ok) {
-      const version = result.output.split("\n").find((l) => l.trim())?.trim().slice(0, 80);
+      const line = result.output.split("\n").find((l) => l.trim())?.trim();
+      const version = line === undefined ? undefined : headChars(line, 80);
       this.patch(id, { version });
     }
   }
@@ -344,7 +359,7 @@ export class RegistryService {
       installCmd: def.installCmd,
       updateCmd: def.updateCmd,
       installState: "idle",
-      // Chat design spec §5.3: the adapter an agent row opens a chat tab with.
+      // The adapter an agent row opens a chat tab with.
       // Carried verbatim from the static catalog — an agent WITHOUT it cannot
       // open a chat tab, which is how `deepseek` stays detect-only.
       chat: def.chat ? { adapter: def.chat.adapter } : undefined
@@ -402,12 +417,8 @@ function normalizeDef(item: unknown, defaultKind: RegistryKind): RegistryDef | n
         ? obj.args.filter((a): a is string => typeof a === "string")
         : undefined;
   const env =
-    typeof obj.env === "object" && obj.env !== null && !Array.isArray(obj.env)
-      ? Object.fromEntries(
-          Object.entries(obj.env as Record<string, unknown>).filter(
-            (e): e is [string, string] => typeof e[1] === "string"
-          )
-        )
+    isRecord(obj.env)
+      ? Object.fromEntries(Object.entries(obj.env).filter((e): e is [string, string] => typeof e[1] === "string"))
       : undefined;
   const envFile = typeof obj.envFile === "string" ? obj.envFile : undefined;
 
@@ -485,13 +496,8 @@ function parseEnvLine(line: string): { key: string; value: string } | undefined 
 
 function parseEnvValue(value: string): string {
   if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-    return value
-      .slice(1, -1)
-      .replace(/\\n/g, "\n")
-      .replace(/\\r/g, "\r")
-      .replace(/\\t/g, "\t")
-      .replace(/\\"/g, '"')
-      .replace(/\\\\/g, "\\");
+    const escapes: Record<string, string> = { n: "\n", r: "\r", t: "\t" };
+    return value.slice(1, -1).replace(/\\([nrt"\\])/g, (_, c: string) => escapes[c] ?? c);
   }
   if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
     return value.slice(1, -1);
@@ -503,7 +509,7 @@ function parseEnvValue(value: string): string {
 function run(command: string): Promise<RegistryActionResult> {
   return new Promise((resolve) => {
     exec(command, { timeout: 10 * 60_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
-      const output = `${stdout ?? ""}${stderr ?? ""}`.slice(0, 64_000);
+      const output = headChars(`${stdout ?? ""}${stderr ?? ""}`, 64_000);
       const exitCode = error && typeof error.code === "number" ? error.code : error ? 1 : 0;
       resolve({ ok: !error, exitCode, output });
     });

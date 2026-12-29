@@ -1,21 +1,22 @@
 /**
- * Codex adapter — `codex app-server` notification → `RuntimeEvent` (spec §4.2,
- * §4.5 Codex "Notifications").
+ * Codex adapter — `codex app-server` notification
+ * → `RuntimeEvent` (Codex "Notifications").
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexAdapter.ts:1304-2223`.
  *
  * The switch over `ServerNotificationMethod` is **exhaustive and ends in
- * `satisfies never`** (§4.2): a protocol release that adds a notification is a
+ * `satisfies never`**: a protocol release that adds a notification is a
  * typecheck error here, and at runtime a method this build has never heard of
- * emits `runtime.warning` rather than being dropped by a catch-all (§10). A
+ * emits `runtime.warning` rather than being dropped by a catch-all. A
  * warning never ends an active turn.
  *
  * Everything in this module is pure over its own state, so `raw.ndjson` can be
- * replayed straight back through it in a test (§9).
+ * replayed straight back through it in a test.
  */
 
 import {
+  headChars,
   isToolLifecycleItemType,
   type CanonicalItemType,
   type CanonicalRequestType,
@@ -30,8 +31,12 @@ import {
   type UserInputQuestion
 } from "@orquester/api/agent-chat";
 
+import { isRecord } from "@orquester/config/json";
+import { scrubFrame } from "../../store/raw-log.ts";
+import { asReceived } from "../../support/frame-shape.ts";
 import type { CodexProtocol, ServerNotificationMethod } from "./_generated/index.ts";
 import { childItemId, notificationThreadId, routeCodexChildNotification } from "./child-routing.ts";
+import { readableParams } from "./frames.ts";
 import { CodexGoalTracker, agentGoalFromCodex } from "./goal.ts";
 import { classifyItem, type ClassifiedItem, type CodexThreadItem } from "./items.ts";
 import { usageWindowsFromRateLimits, CodexUsageTracker } from "./usage.ts";
@@ -45,7 +50,7 @@ export type RuntimeEventDraft = {
   [T in RuntimeEvent as T["type"]]: Omit<T, "eventId" | "threadId" | "createdAt">;
 }[RuntimeEvent["type"]];
 
-/** Codex's two raw sources (§4.2 `RuntimeEventRawSource`). */
+/** Codex's two raw sources (`RuntimeEventRawSource`). */
 const CODEX_RAW_NOTIFICATION = "codex.app-server.notification" as const;
 export const CODEX_RAW_REQUEST = "codex.app-server.request" as const;
 
@@ -59,7 +64,7 @@ interface CodexNormaliserOptions {
    */
   ownThreadId?: () => string | null;
   /**
-   * The thread's goal as this session knows it (goals §6). The session owns
+   * The thread's goal as this session knows it. The session owns
    * it — it seeds it from the fold, weighs the resume snapshot with it and
    * feeds it the responses to its own goal requests — and shares it here, as
    * it shares `usage`. A replay test gets a fresh one.
@@ -79,9 +84,8 @@ interface OpenChildItem {
   /**
    * The PARENT turn live when the call started, or null between parent turns:
    * every row of the call rides it, its output chunks and its end included —
-   * one call, one turn key (AGENTS.md, "A call's rows are one owner's and one
-   * turn's"). A child's own turn is a turn of another provider thread, which
-   * this thread's fold, index and rewinds know nothing of.
+   * one call, one turn key. A child's own turn is a turn of another provider
+   * thread, which this thread's fold, index and rewinds know nothing of.
    */
   turnId: string | null;
   providerItemId: string;
@@ -89,7 +93,6 @@ interface OpenChildItem {
   title?: string;
 }
 
-/** Per-session normalisation state. */
 /**
  * How many settled turn ids the normaliser remembers. The guard's only
  * question is whether the turn whose `turn/start` reply is arriving right now
@@ -120,24 +123,25 @@ const RUN_PROMPTING_COLLAB_TOOLS: ReadonlySet<CodexProtocol.v2.CollabAgentTool> 
  */
 const COLLAB_PROMPT_MEMORY = 256;
 
+/** Per-session normalisation state. */
 export class CodexNormaliser {
   private readonly usage: CodexUsageTracker;
   private readonly ownThreadId: () => string | null;
   private readonly goals: CodexGoalTracker;
-  /** `turn/diff/updated` is cumulative and repeats; de-duplicate on content. */
-  private lastDiff: string | null = null;
+  /** `turn/diff/updated` is cumulative per turn and repeats; de-duplicate on turn and content. */
+  private lastDiff: { turnId: string; diff: string } | null = null;
   /** itemId → canonical item type, while the item is still `inProgress`. */
   private readonly openItems = new Map<string, CanonicalItemType>();
   /** itemId → the turn it belongs to, so a settle closes only that turn's items. */
   private readonly openItemTurns = new Map<string, string>();
   /**
    * A collab child's calls still in progress, by namespaced id. Kept apart from
-   * {@link openItems}: a child works on past the parent's turn (§3.1), so the
+   * {@link openItems}: a child works on past the parent's turn, so the
    * parent's `turn/completed` must not close them — the child's own does, or
    * its `thread/closed`, or a Stop or the exit ({@link closeOpenItems}).
    */
   private readonly openChildItems = new Map<string, OpenChildItem>();
-  /** Set while a turn is live, so `turn.completed` can carry the usage. */
+  /** The parent turn live now: the turn a collab child's rows are filed under. */
   private activeTurnId: string | null = null;
   private turnModel: string | null = null;
   private turnEffort: string | null = null;
@@ -154,17 +158,17 @@ export class CodexNormaliser {
   /**
    * The account's rate-limit windows as `account/rateLimits/updated` last
    * reported them, keyed `<limitId>:<primary|secondary>`, so a terminal
-   * usage-limit error can say when the exhausted window resets (workflows
-   * §5.4) — the error itself names no reset time. Sparse updates merge: a
+   * usage-limit error can say when the exhausted window resets
+   * — the error itself names no reset time. Sparse updates merge: a
    * `null` window is "not reported", never "cleared".
    */
   private readonly rateLimitWindows = new Map<
     string,
     { usedPercent: number; resetsAt: number | null }
   >();
-  /** Agent paths seen, so the `/root` trap never registers the root as a child. */
+  /** Agent paths engaged this turn with no end record yet: `hasSubagents` of its usage. */
   private readonly knownAgentPaths = new Set<string>();
-  /** Child thread id → its live turn id, so Stop can reach the fleet (§4.5). */
+  /** Child thread id → its live turn id, so Stop can reach the fleet. */
   private readonly childTurns = new Map<string, string>();
   /**
    * Child thread id → the linkage of the launch record this session saw
@@ -215,7 +219,7 @@ export class CodexNormaliser {
   private readonly relaunchedTurns = new Set<string>();
   /**
    * What a collab call asked a child to do, waiting for the start of the run
-   * it prompts — the top of the agent's drill-in (§7.6): by the child the call
+   * it prompts — the top of the agent's drill-in: by the child the call
    * addresses (`receiverThreadIds`), and a spawn's also by its own call id,
    * the id a launch record (`subAgentActivity`) carries before any receiver
    * is named. {@link takeChildPrompt} gives it to one start. Not captured
@@ -234,17 +238,10 @@ export class CodexNormaliser {
    */
   private readonly spentCalls = new Set<string>();
   /**
-   * Turns already settled by `turn/completed`. `turn/start`'s response can
-   * arrive AFTER the completion notification for the same turn — re-activating
-   * it would leave the session `running` forever (Q1 finding 3).
-   *
-   * Bounded to the most recent {@link SETTLED_TURNS_CAP}: the guard only ever
-   * asks about the turn whose `turn/start` is still in flight, so an id older
-   * than that is dead weight — and `forgetAgents()` never clears this set, so
-   * unbounded it grew with every turn of the session (V1 §10 #4). Insertion
-   * order is eviction order. The child bookkeeping above is never cleared
-   * either (`launchedChildren`, `settledChildren`), and needs no cap: it grows
-   * by one entry per child thread a session sees, not per turn.
+   * Turns settled by `turn/completed`. `turn/start`'s response can arrive AFTER
+   * that; re-activating the turn would leave the session `running` forever.
+   * Bounded by {@link SETTLED_TURNS_CAP}, oldest first. The child maps above
+   * need no cap: one entry per child thread.
    */
   private readonly settledTurns = new Set<string>();
 
@@ -257,7 +254,7 @@ export class CodexNormaliser {
     this.goals = options.goals ?? new CodexGoalTracker();
   }
 
-  /** True when `turn/completed` has already settled this turn (Q1 finding 3). */
+  /** True when `turn/completed` has already settled this turn. */
   hasSettled(turnId: string): boolean {
     return this.settledTurns.has(turnId);
   }
@@ -265,8 +262,8 @@ export class CodexNormaliser {
   private rememberRateLimitWindows(snapshot: CodexProtocol.v2.RateLimitSnapshot): void {
     const limitId = snapshot.limitId ?? "codex";
     for (const [slot, window] of [
-      ["primary", snapshot.primary],
-      ["secondary", snapshot.secondary]
+      ["primary", snapshot.primary ?? null],
+      ["secondary", snapshot.secondary ?? null]
     ] as const) {
       if (window === null) {
         continue;
@@ -320,7 +317,7 @@ export class CodexNormaliser {
     if (this.turnLimitRaised) {
       return [];
     }
-    const info = turn.error?.codexErrorInfo ?? null;
+    const info = errorInfoOf(turn.error);
     const previous = this.lastTurnErrorInfo;
     const decidedByCompletion =
       info !== null &&
@@ -347,21 +344,11 @@ export class CodexNormaliser {
     ];
   }
 
-  /**
-   * Record a settled turn, evicting the oldest past the cap. A re-add moves
-   * the id to the back, which is why the delete comes first.
-   */
   private rememberSettledTurn(turnId: string): void {
-    this.settledTurns.delete(turnId);
-    this.settledTurns.add(turnId);
-    while (this.settledTurns.size > SETTLED_TURNS_CAP) {
-      const oldest = this.settledTurns.values().next();
-      if (oldest.done === true) break;
-      this.settledTurns.delete(oldest.value);
-    }
+    remember(this.settledTurns, turnId, SETTLED_TURNS_CAP);
   }
 
-  /** Live collab children as `[childThreadId, childTurnId]` (§4.5 step 3). */
+  /** Live collab children as `[childThreadId, childTurnId]`. */
   liveChildTurns(): [string, string][] {
     return [...this.childTurns.entries()];
   }
@@ -376,8 +363,8 @@ export class CodexNormaliser {
   }
 
   /**
-   * The thread's settings moved without a turn (`thread/settings/update`,
-   * goals §4.6): the turns Codex starts next — a goal's — run on them, so
+   * The thread's settings moved without a turn (`thread/settings/update`):
+   * the turns Codex starts next — a goal's — run on them, so
    * their `turn.started` names them. An effort left out is left as it was, as
    * the provider leaves it.
    */
@@ -401,7 +388,7 @@ export class CodexNormaliser {
   }
 
   /**
-   * Forget the agent bookkeeping a dead child abandoned (Q1 finding 19).
+   * Forget the agent bookkeeping a dead child abandoned.
    *
    * `knownAgentPaths` is otherwise pruned only by a terminal
    * `subAgentActivity`, which an interrupted fleet never sends, so
@@ -443,22 +430,10 @@ export class CodexNormaliser {
   }
 
   /**
-   * Forget the agents a SETTLED turn started, once its usage has been read
-   * (Q1 finding 19, W1's report).
-   *
-   * `knownAgentPaths` answers one question — "did *this* turn have subagents?"
-   * — and is otherwise pruned only by a terminal `subAgentActivity`, which a
-   * turn whose fleet was interrupted, wedged or simply still running never
-   * sends. Left alone it makes `hasSubagents` true for every later turn in the
-   * session; cleared at interrupt time instead, it reports `false` for the very
-   * turn that HAD the subagents. So it is cleared here: after the read, at the
-   * only moment the answer is final.
-   *
-   * Deliberately NOT {@link forgetAgents}: `childTurns` must outlive its parent
-   * turn. A collab child keeps working after `turn/completed` (§3.1 "background
-   * work outlives the turn"), and it is the only thing §6.2's session-scoped
-   * Stop has left to reach the fleet with (R6). Clearing it here silently
-   * un-fixes that blocker — verified by watching its regression test fail.
+   * Forget a SETTLED turn's agents, after its usage is read: an interrupted or
+   * still-running fleet never sends the record that prunes them. `childTurns`
+   * stays: a child outlives its parent turn, and a session-scoped Stop reaches
+   * the fleet through it.
    */
   forgetTurnAgents(): void {
     this.knownAgentPaths.clear();
@@ -473,7 +448,7 @@ export class CodexNormaliser {
   }
 
   /**
-   * Close every item still `inProgress` and forget it (R3 finding 1, Q1 19).
+   * Close every item still `inProgress` and forget it.
    *
    * `turn/interrupt` **silently abandons** in-progress items — no
    * `item/completed` ever arrives for them (fixtures README obs. 5), and a
@@ -614,7 +589,7 @@ export class CodexNormaliser {
    * Translate one server notification.
    *
    * Returns `[]` for a notification that is deliberately not represented in the
-   * §4.2 union — those are listed explicitly in the switch, never reached by a
+   * union — those are listed explicitly in the switch, never reached by a
    * default arm.
    */
   notification<TMethod extends ServerNotificationMethod>(
@@ -628,15 +603,16 @@ export class CodexNormaliser {
     });
 
     // Collab children are separate threads on the SAME connection, so the
-    // first question about any notification is whose thread it is about
-    // (§4.5 "Trap"; R3 finding 2). A `null` threadId means the notification is
+    // first question about any notification is whose thread it is about.
+    // A `null` threadId means the notification is
     // connection-scoped (`account/rateLimits/updated`) and is ours.
     const own = this.ownThreadId();
     const about = notificationThreadId(method, params);
+    const readable = readableParams(method, params);
     if (own !== null && about !== null && about !== own) {
-      return this.childNotification(method, about, params, raw());
+      return this.childNotification(method, about, readable, raw());
     }
-    return this.notificationForOwnThread(method, params);
+    return this.notificationForOwnThread(method, readable);
   }
 
   /**
@@ -651,7 +627,7 @@ export class CodexNormaliser {
     const raw = (): RuntimeEventRaw => ({
       source: CODEX_RAW_NOTIFICATION,
       method,
-      payload: params
+      payload: asReceived(params)
     });
 
     switch (method) {
@@ -665,10 +641,10 @@ export class CodexNormaliser {
       case "thread/status/changed": {
         const p = params as CodexProtocol.v2.ThreadStatusChangedNotification;
         // `activeFlags: ["waitingOnApproval"]` IS emitted on this CLI, contrary
-        // to §4.2's "waiting is never emitted". `waiting` has no arm in
+        // to "waiting is never emitted". `waiting` has no arm in
         // `RuntimeThreadState`, so the flag is carried as state `active` — the
         // host still derives "waiting on you" from the open request, and this
-        // must not choke (SEAMS, Codex cross-cutting note).
+        // must not choke.
         return [{ type: "thread.state.changed", payload: { state: threadState(p.status) }, raw: raw() }];
       }
       case "thread/archived":
@@ -753,7 +729,7 @@ export class CodexNormaliser {
         this.forgetTurnError();
         this.rememberSettledTurn(p.turn.id);
         // A turn the provider abandoned leaves its in-progress items with no
-        // `item/completed` of their own (R3 finding 1). Close them BEFORE the
+        // `item/completed` of their own. Close them BEFORE the
         // turn row so the timeline never shows a tool still running under a
         // finished turn.
         return [
@@ -775,11 +751,12 @@ export class CodexNormaliser {
       case "turn/diff/updated": {
         const p = params as CodexProtocol.v2.TurnDiffUpdatedNotification;
         // Cumulative and repeated — five notifications for two distinct diffs
-        // in `11-…`. De-duplicate on CONTENT, not on arrival.
-        if (p.diff === this.lastDiff) {
+        // in `11-…`. De-duplicate on CONTENT, not on arrival, and within one
+        // turn only: two turns that make the same edit each have a diff.
+        if (this.lastDiff !== null && p.turnId === this.lastDiff.turnId && p.diff === this.lastDiff.diff) {
           return [];
         }
-        this.lastDiff = p.diff;
+        this.lastDiff = { turnId: p.turnId, diff: p.diff };
         return [
           {
             type: "turn.diff.updated",
@@ -797,7 +774,7 @@ export class CodexNormaliser {
             type: "turn.plan.updated",
             payload: {
               explanation: p.explanation,
-              plan: p.plan.map((step) => ({ step: step.step, status: step.status }))
+              plan: p.plan.map((step) => ({ step: step.step, status: step.status ?? "pending" }))
             },
             turnId: p.turnId,
             providerRefs: { providerTurnId: p.turnId },
@@ -819,7 +796,7 @@ export class CodexNormaliser {
         return [
           {
             type: "item.updated",
-            payload: { itemType: "file_change", status: "inProgress", data: p },
+            payload: { itemType: "file_change", status: "inProgress", data: asReceived(p) },
             turnId: p.turnId,
             itemId: p.itemId,
             providerRefs: { providerTurnId: p.turnId, providerItemId: p.itemId },
@@ -833,7 +810,7 @@ export class CodexNormaliser {
           {
             type: "tool.progress",
             payload: {
-              toolUseId: p.itemId,
+              toolUseId: p.itemId ?? "",
               ...(typeof p.message === "string" && p.message.length > 0
                 ? { summary: p.message }
                 : {})
@@ -886,7 +863,7 @@ export class CodexNormaliser {
       }
 
       // ----------------------------------------------------------------- hooks
-      // §4.2 marks the hook group "Claude only" — it is a Codex notification
+      // The hook group began as Claude only — it is a Codex notification
       // too, and on an Orquester host it is ALWAYS present because the daemon
       // installs its own agent hooks: 140 started + 140 completed across the
       // captures (fixtures README observation 18).
@@ -927,8 +904,9 @@ export class CodexNormaliser {
         const p = params as CodexProtocol.v2.ErrorNotification;
         const message = presentableError(p.error.message);
         this.lastTurnError = p.error.message;
-        this.lastTurnErrorInfo = p.error.codexErrorInfo;
-        // `willRetry` maps DIRECTLY onto §10's "retryable provider errors are
+        const info = errorInfoOf(p.error);
+        this.lastTurnErrorInfo = info;
+        // `willRetry` maps DIRECTLY onto "retryable provider errors are
         // runtime.warning, terminal ones runtime.error" — no heuristic needed
         // (fixtures README observation 13).
         if (p.willRetry) {
@@ -941,9 +919,9 @@ export class CodexNormaliser {
             }
           ];
         }
-        // Only the TERMINAL error names an account failure (workflows §5.4):
+        // Only the TERMINAL error names an account failure:
         // a retry that may still succeed is not acted on.
-        const reason = failureReasonOf(p.error.codexErrorInfo);
+        const reason = failureReasonOf(info);
         const resetsAt = reason === "usage_limit" ? this.exhaustedWindowResetsAt() : undefined;
         if (reason === "usage_limit") {
           this.turnLimitRaised = true;
@@ -953,7 +931,7 @@ export class CodexNormaliser {
             type: "runtime.error",
             payload: {
               message,
-              class: errorClassOf(p.error.codexErrorInfo),
+              class: errorClassOf(info),
               detail: { codexErrorInfo: p.error.codexErrorInfo },
               ...(reason !== undefined ? { reason } : {}),
               ...(resetsAt !== undefined ? { resetsAt } : {})
@@ -963,40 +941,29 @@ export class CodexNormaliser {
           }
         ];
       }
-      case "warning": {
-        const p = params as CodexProtocol.v2.WarningNotification;
-        return [{ type: "runtime.warning", payload: { message: p.message }, raw: raw() }];
-      }
+      case "warning":
       case "guardianWarning": {
-        const p = params as CodexProtocol.v2.GuardianWarningNotification;
+        const p = params as
+          | CodexProtocol.v2.WarningNotification
+          | CodexProtocol.v2.GuardianWarningNotification;
         return [{ type: "runtime.warning", payload: { message: p.message }, raw: raw() }];
       }
-      case "configWarning": {
-        // §4.2 deliberately has no `config.warning` arm; surfacing it as a
-        // runtime warning is what keeps §10's "never dropped by a catch-all".
-        // It arrives BEFORE the first request, so the session must already be
+      case "configWarning":
+      case "deprecationNotice": {
+        // There is deliberately no `config.warning` event; surfacing it as a
+        // runtime warning is what keeps "never dropped by a catch-all".
+        // `configWarning` arrives BEFORE the first request, so the session must already be
         // listening (fixtures README observation 18) — on this host it is
         // always the bubblewrap notice.
-        const p = params as CodexProtocol.v2.ConfigWarningNotification;
+        const p = params as
+          | CodexProtocol.v2.ConfigWarningNotification
+          | CodexProtocol.v2.DeprecationNoticeNotification;
         return [
           {
             type: "runtime.warning",
             payload: {
               message: p.summary,
-              ...(p.details !== null ? { detail: p.details } : {})
-            },
-            raw: raw()
-          }
-        ];
-      }
-      case "deprecationNotice": {
-        const p = params as CodexProtocol.v2.DeprecationNoticeNotification;
-        return [
-          {
-            type: "runtime.warning",
-            payload: {
-              message: p.summary,
-              ...(p.details !== null ? { detail: p.details } : {})
+              ...(p.details !== null ? { detail: scrubFrame(p.details) } : {})
             },
             raw: raw()
           }
@@ -1004,7 +971,7 @@ export class CodexNormaliser {
       }
       case "windows/worldWritableWarning": {
         const p = params as CodexProtocol.v2.WindowsWorldWritableWarningNotification;
-        return [{ type: "runtime.warning", payload: { message: JSON.stringify(p) }, raw: raw() }];
+        return [{ type: "runtime.warning", payload: { message: JSON.stringify(asReceived(p)) }, raw: raw() }];
       }
 
       // --------------------------------------------------------------- account
@@ -1053,7 +1020,7 @@ export class CodexNormaliser {
 
       // ----------------------------------------------------------------- goals
       //
-      // The provider's own goal (goals §6.2.1): after every set, on the model's
+      // The provider's own goal: after every set, on the model's
       // `create_goal` / `update_goal`, on progress flushes and at turn stop —
       // and once as a snapshot after every `thread/resume`, which is the
       // `cleared` fixture 07 records. The tracker names the change and decides
@@ -1064,13 +1031,13 @@ export class CodexNormaliser {
         const goal = agentGoalFromCodex(p.goal);
         if (goal === null) {
           // A status this build does not know: surfaced, never folded as a
-          // clear and never dropped (§10). The tracked goal stays as it was,
+          // clear and never dropped. The tracked goal stays as it was,
           // but the provider did speak — counted, and a snapshot it was is over.
           this.goals.unreadable();
           return [
             {
               type: "runtime.warning",
-              payload: { message: "Unrecognised codex goal", detail: p.goal },
+              payload: { message: "Unrecognised codex goal", detail: scrubFrame(p.goal) },
               raw: raw()
             }
           ];
@@ -1087,10 +1054,10 @@ export class CodexNormaliser {
       //
       // Every method below is KNOWN and deliberately produces no runtime event.
       // Listing them one by one rather than letting a default arm swallow them
-      // is the whole point of §10: adding a notification to the protocol
+      // is the whole point: adding a notification to the protocol
       // breaks this switch instead of silently disappearing.
       case "thread/settings/updated": // sticky thread config; read by the session, not the timeline
-      case "thread/reverted": // §5.5 revert is host-orchestrated; the ack adds nothing
+      case "thread/reverted": // Revert is host-orchestrated; the ack adds nothing
       case "thread/queue/changed":
       case "thread/project/updated":
       case "thread/environment/connected":
@@ -1110,9 +1077,9 @@ export class CodexNormaliser {
       case "process/outputDelta":
       case "process/exited":
       case "mcpServer/startupStatus/updated": // 190 across the captures; pure noise
-      case "mcpServer/oauthLogin/completed": // §4.2 excludes `mcp.oauth.completed`
+      case "mcpServer/oauthLogin/completed": // Excluded on purpose: `mcp.oauth.completed`
       case "mcpServer/event/stream/notification":
-      case "account/updated": // §4.2 excludes `account.updated`
+      case "account/updated": // Excluded on purpose: `account.updated`
       case "app/list/updated":
       case "remoteControl/status/changed":
       case "externalAgentConfig/import/progress":
@@ -1123,7 +1090,7 @@ export class CodexNormaliser {
       case "fuzzyFileSearch/sessionUpdated":
       case "fuzzyFileSearch/sessionCompleted":
       case "windowsSandbox/setupCompleted":
-      // §4.2 excludes every `thread.realtime.*`; voice mode is out of scope (§2).
+      // Excluded on purpose: every `thread.realtime.*`; voice mode is out of scope.
       case "thread/realtime/started":
       case "thread/realtime/itemAdded":
       case "thread/realtime/item/started":
@@ -1140,15 +1107,15 @@ export class CodexNormaliser {
       default: {
         // A method the generated catalogue does not contain. `satisfies never`
         // proves every catalogued method is handled above — adding one to the
-        // protocol is a TYPE ERROR here (§4.2) — and the runtime arm surfaces
-        // the unknown one as a warning (§10), which never ends the turn.
+        // protocol is a TYPE ERROR here — and the runtime arm surfaces
+        // the unknown one as a warning, which never ends the turn.
         method satisfies never;
         return [
           {
             type: "runtime.warning",
             payload: {
               message: `Unrecognised codex notification: ${String(method)}`,
-              detail: params
+              detail: scrubFrame(asReceived(params))
             },
             raw: raw()
           }
@@ -1210,21 +1177,21 @@ export class CodexNormaliser {
       raw
     });
 
-    // The REPLY-LESS question path (§4.5 "Two question paths"; R3 finding 3).
-    // An `agentMessage` completing with `delivery: "async"` and questions is
-    // Codex asking without blocking on a JSON-RPC reply: the answer goes back
-    // as an ordinary turn, so no pending request is created and the id is
-    // synthetic. Never observed in the captures, but fully typed in the
-    // bindings (`AgentMessageDelivery`, `AsyncUserInputQuestion`).
+    // The REPLY-LESS question path. An `agentMessage` completing with
+    // `delivery: "async"` and questions is Codex asking without blocking on a
+    // JSON-RPC reply: the answer goes back as an ordinary turn, so no pending
+    // request is created and the id is synthetic. Never observed in the
+    // captures, but fully typed in the bindings (`AgentMessageDelivery`,
+    // `AsyncUserInputQuestion`).
     if (phase === "completed" && item.type === "agentMessage" && item.delivery === "async") {
-      const asyncQuestions = toAsyncUserInputQuestions(item.questions);
+      const asyncQuestions = toAsyncUserInputQuestions(item.questions ?? null);
       if (asyncQuestions.length > 0) {
         events.push({
           type: "user-input.requested",
           payload: {
             questions: asyncQuestions,
             // The answer is an ordinary `sendTurn`, not a protocol reply —
-            // which is exactly what makes it dismissible (§4.2).
+            // which is exactly what makes it dismissible.
             responseMode: "message",
             dismissible: true
           },
@@ -1235,7 +1202,7 @@ export class CodexNormaliser {
       }
     }
 
-    // The plan item's completed text is the proposal §4.2 shows as a plan card;
+    // The plan item's completed text is the proposal shown as a plan card;
     // `item/plan/delta` streamed it, and this is the authoritative final form.
     if (phase === "completed" && item.type === "plan") {
       events.push({
@@ -1247,7 +1214,7 @@ export class CodexNormaliser {
     }
 
     // Compaction on this CLI is a whole extra turn signalled by this item
-    // (fixtures README observation 8), so the §4.2 `compacted` thread state has
+    // (fixtures README observation 8), so the  `compacted` thread state has
     // to be synthesised here.
     if (phase === "completed" && item.type === "contextCompaction") {
       events.push({
@@ -1310,7 +1277,7 @@ export class CodexNormaliser {
         this.spawnPrompts.delete(oldest.value);
       }
     }
-    for (const receiver of item.receiverThreadIds) {
+    for (const receiver of item.receiverThreadIds ?? []) {
       if (!this.childTurns.has(receiver)) {
         this.childPrompts.set(receiver, { callId: callKey, prompt });
       }
@@ -1360,22 +1327,15 @@ export class CodexNormaliser {
     }
   }
 
-  /** Oldest first out, so the memory stays within {@link COLLAB_PROMPT_MEMORY}. */
   private rememberSpentCall(callId: string): void {
-    this.spentCalls.delete(callId);
-    this.spentCalls.add(callId);
-    while (this.spentCalls.size > COLLAB_PROMPT_MEMORY) {
-      const oldest = this.spentCalls.values().next();
-      if (oldest.done === true) break;
-      this.spentCalls.delete(oldest.value);
-    }
+    remember(this.spentCalls, callId, COLLAB_PROMPT_MEMORY);
   }
 
   /**
-   * A notification about a collab CHILD thread (R3 finding 2).
+   * A notification about a collab CHILD thread.
    *
-   * Three routes, and the default is deliberately `"parent"`: §4.5's "Trap"
-   * records that *two shipped bugs came from a catch-all*, so an unknown method
+   * Three routes, and the default is deliberately `"parent"`: two shipped bugs came from a
+   * catch-all, so an unknown method
    * is forwarded and surfaced rather than swallowed.
    */
   private childNotification(
@@ -1442,8 +1402,8 @@ export class CodexNormaliser {
         // it, and the launch's own first turn — whose start the launch record
         // already wrote — drops it, so no LATER run ever carries it.
         const prompt = this.takeChildPrompt(childThreadId);
-        // Remembered so Stop can interrupt the fleet before the parent (§4.5
-        // step 3) — the child turn id exists nowhere else.
+        // Remembered so Stop can interrupt the fleet before the parent
+        // — the child turn id exists nowhere else.
         this.childTurns.set(childThreadId, p.turn.id);
         this.settledChildren.delete(childThreadId);
         this.childAnswers.delete(childThreadId);
@@ -1462,7 +1422,6 @@ export class CodexNormaliser {
               description: launch?.title ?? `agent ${childThreadId}`,
               toolUseId: `codex-run:${p.turn.id}`,
               ...linkage,
-              ...(launch !== undefined ? { agentPath: launch.agentPath, title: launch.title } : {}),
               ...(prompt !== undefined ? { prompt } : {})
             },
             ...base
@@ -1487,7 +1446,7 @@ export class CodexNormaliser {
         const ended = this.endRecorded.has(childThreadId);
         return [
           // A turn the provider abandoned leaves its in-progress items with no
-          // `item/completed` of their own (R3 finding 1) — a child's as the
+          // `item/completed` of their own — a child's as the
           // parent's, and closed by the same rule, before the task row.
           ...this.closeChildItems(
             interrupted ? "failed" : "completed",
@@ -1594,8 +1553,8 @@ export class CodexNormaliser {
         return [
           {
             type: "item.updated",
-            payload: { itemType: "file_change", status: "inProgress", data: p, agentId: childThreadId },
-            ...this.childCallEnvelope(childThreadId, p.turnId, p.itemId),
+            payload: { itemType: "file_change", status: "inProgress", data: asReceived(p), agentId: childThreadId },
+            ...this.childCallEnvelope(childThreadId, p.turnId, p.itemId ?? ""),
             raw
           }
         ];
@@ -1605,7 +1564,7 @@ export class CodexNormaliser {
         // writes no row); a child's is the child's heartbeat — its task, so it
         // persists as the agent's "what it is doing now", named by the call.
         const p = params as CodexProtocol.v2.McpToolCallProgressNotification;
-        const envelope = this.childCallEnvelope(childThreadId, p.turnId, p.itemId);
+        const envelope = this.childCallEnvelope(childThreadId, p.turnId, p.itemId ?? "");
         const title = this.openChildItems.get(envelope.itemId)?.title;
         return [
           {
@@ -1634,7 +1593,7 @@ export class CodexNormaliser {
                 method === "item/commandExecution/outputDelta" ? "command_output" : "file_change_output",
               delta: p.delta
             },
-            ...this.childCallEnvelope(childThreadId, p.turnId, p.itemId),
+            ...this.childCallEnvelope(childThreadId, p.turnId, p.itemId ?? ""),
             raw
           }
         ];
@@ -1708,8 +1667,8 @@ export class CodexNormaliser {
    * Only a call is a row. The child's text streams stay chatter
    * (`child-routing.ts`), so its message and reasoning items would be empty
    * rows, and the parent-only extras of {@link itemLifecycle} — a plan
-   * proposal, a compaction marker, an async question, a `subAgentActivity`
-   * task — would rewrite the PARENT's thread; those items stay roster ticks.
+   * proposal, a compaction marker, an async question — would rewrite the
+   * PARENT's thread; those items write no row and no tick.
    * The child's approvals stay the parent's to answer (`session.ts`).
    */
   private childItemEvents(
@@ -1774,9 +1733,9 @@ export class CodexNormaliser {
   }
 
   /**
-   * `subAgentActivity` → the §4.2 task events.
+   * `subAgentActivity` → the task events.
    *
-   * **The trap (§4.5).** Codex emits `subAgentActivity {agentPath:"/root"}`
+   * **The trap.** Codex emits `subAgentActivity {agentPath:"/root"}`
    * *about the root thread*; registering that as its own child made threads
    * hang "working" forever. The root path is therefore never a task.
    *
@@ -1801,12 +1760,7 @@ export class CodexNormaliser {
     if (this.seenAgentRecords.has(recordKey)) {
       return [];
     }
-    this.seenAgentRecords.add(recordKey);
-    while (this.seenAgentRecords.size > COLLAB_PROMPT_MEMORY) {
-      const oldest = this.seenAgentRecords.values().next();
-      if (oldest.done === true) break;
-      this.seenAgentRecords.delete(oldest.value);
-    }
+    remember(this.seenAgentRecords, recordKey, COLLAB_PROMPT_MEMORY);
     const linkage = {
       taskType: "subagent",
       agentKind: "agent" as const,
@@ -1865,44 +1819,31 @@ export class CodexNormaliser {
           }
         ];
       case "interrupted":
+      case "completed": {
         this.knownAgentPaths.delete(item.agentPath);
         this.settledChildren.add(item.agentThreadId);
         if (this.relaunchedTurns.has(item.agentThreadId)) {
           return []; // about the run before (`relaunchedTurns`)
         }
         this.endRecorded.add(item.agentThreadId);
-        this.childAnswers.delete(item.agentThreadId);
-        return [
-          {
-            type: "task.completed",
-            payload: { taskId: item.agentThreadId, status: "stopped", ...linkage },
-            ...base,
-            raw
-          }
-        ];
-      case "completed":
-        this.knownAgentPaths.delete(item.agentPath);
-        this.settledChildren.add(item.agentThreadId);
-        if (this.relaunchedTurns.has(item.agentThreadId)) {
-          return []; // about the run before (`relaunchedTurns`)
-        }
-        this.endRecorded.add(item.agentThreadId);
-        // The child's last message is its answer: the agent's result.
+        // The child's last message is its answer: a completed agent's result.
         const answer = this.childAnswers.get(item.agentThreadId);
         this.childAnswers.delete(item.agentThreadId);
+        const completed = item.kind === "completed";
         return [
           {
             type: "task.completed",
             payload: {
               taskId: item.agentThreadId,
-              status: "completed",
-              ...(answer !== undefined ? { summary: answer } : {}),
+              status: completed ? "completed" : "stopped",
+              ...(completed && answer !== undefined ? { summary: answer } : {}),
               ...linkage
             },
             ...base,
             raw
           }
         ];
+      }
       default: {
         const exhaustive: never = item.kind;
         return [
@@ -1936,11 +1877,11 @@ export class CodexNormaliser {
 }
 
 // ---------------------------------------------------------------------------
-// Request classification (§4.3)
+// Request classification
 // ---------------------------------------------------------------------------
 
 /**
- * The reply-less path's questions (§4.5; R3 finding 3).
+ * The reply-less path's questions.
  *
  * `AsyncUserInputQuestion` is `{title, options: Array<string> | null}` — a
  * DIFFERENT shape from the RPC path's `{id, header, question, options:[{label,
@@ -1976,7 +1917,7 @@ function toAsyncUserInputQuestions(
   return out;
 }
 
-/** Server→client request method → §4.3's canonical request type. */
+/** Server→client request method → the canonical request type. */
 export function canonicalRequestType(method: string): CanonicalRequestType {
   switch (method) {
     case "item/commandExecution/requestApproval":
@@ -2003,7 +1944,7 @@ export function canonicalRequestType(method: string): CanonicalRequestType {
 }
 
 // ---------------------------------------------------------------------------
-// Goals (goals §4.2, §6.2)
+// Goals
 // ---------------------------------------------------------------------------
 
 /**
@@ -2133,7 +2074,13 @@ function extractMessage(value: unknown): string | undefined {
 const MAX_ERROR_CHARS = 600;
 
 function truncate(value: string): string {
-  return value.length <= MAX_ERROR_CHARS ? value : `${value.slice(0, MAX_ERROR_CHARS - 1)}…`;
+  return value.length <= MAX_ERROR_CHARS ? value : `${headChars(value, MAX_ERROR_CHARS - 1)}…`;
+}
+
+/** An error's `codexErrorInfo` variant: a name, or an object with that one key. */
+function errorInfoOf(error: { codexErrorInfo?: unknown } | null | undefined): CodexProtocol.v2.CodexErrorInfo | null {
+  const info = error?.codexErrorInfo;
+  return typeof info === "string" || isRecord(info) ? (info as CodexProtocol.v2.CodexErrorInfo) : null;
 }
 
 /** The `codexErrorInfo` variant's name: the string itself, or the object's one key. */
@@ -2159,7 +2106,7 @@ function exhaustionHttpStatus(info: CodexProtocol.v2.CodexErrorInfo | null): num
 }
 
 /**
- * The account failure a TERMINAL error names (workflows §5.4), read off
+ * The account failure a TERMINAL error names, read off
  * `codexErrorInfo` alone — never the message. A connection failure the
  * server stamped 401 is a refused login too. Retries exhausted on 429 are a
  * usage or rate limit; exhaustion on any other status stays a transport
@@ -2236,7 +2183,7 @@ function errorClassOf(info: CodexProtocol.v2.CodexErrorInfo | null): RuntimeErro
 
 /**
  * The root thread's own path. `subAgentActivity {agentPath:"/root"}` is ABOUT
- * the root thread and must never become a child task (§4.5 "Trap").
+ * the root thread and must never become a child task.
  */
 function isRootAgentPath(path: string): boolean {
   const trimmed = path.trim();
@@ -2298,8 +2245,19 @@ function hookOutcome(status: CodexProtocol.v2.HookRunStatus): "success" | "error
   }
 }
 
+/** Put `id` at the back of `memory` (a re-add moves it there) and evict the oldest past `cap`. */
+function remember(memory: Set<string>, id: string, cap: number): void {
+  memory.delete(id);
+  memory.add(id);
+  while (memory.size > cap) {
+    const oldest = memory.values().next();
+    if (oldest.done === true) break;
+    memory.delete(oldest.value);
+  }
+}
+
 function hookStderr(run: CodexProtocol.v2.HookRunSummary): string | undefined {
-  const lines = run.entries
+  const lines = (run.entries ?? [])
     .filter((entry) => entry.kind === "error" || entry.kind === "warning")
     .map((entry) => entry.text)
     .filter((text) => text.length > 0);

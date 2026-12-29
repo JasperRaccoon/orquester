@@ -1,5 +1,5 @@
 /**
- * Signed URLs for agent-published pages (spec 2026-10-14 §2.2).
+ * Signed URLs for agent-published pages.
  *
  * A page is framed by an `<iframe>`, which cannot send the bearer every other
  * chat route needs, so the client first mints a short-lived URL over its
@@ -22,7 +22,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 /**
- * The response headers every served page carries (spec §2.2). The sandbox
+ * The response headers every served page carries. The sandbox
  * CSP gives the document an opaque origin whatever embeds it: scripts and
  * forms run, but the app's cookies, storage and API are out of reach.
  * `frame-ancestors` is deliberately not here — the web's Caddy adds

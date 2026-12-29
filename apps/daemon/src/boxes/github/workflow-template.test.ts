@@ -185,8 +185,10 @@ test("the input check rejects values that could break out of the run", () => {
   assert.equal(check({ ...good, OS: "windows" }), 1);
   assert.equal(check({ ...good, PREPARE: "everything" }), 1);
   assert.equal(check({ ...good, BOX_ID: "x; curl evil" }), 1);
+  assert.equal(check({ ...good, BOX_ID: `${good.BOX_ID}\nurl = "https://evil.example.com` }), 1, "a second line would be a curl option");
   assert.equal(check({ ...good, DAEMON_URL: "http://orq.example.com" }), 1);
   assert.equal(check({ ...good, DAEMON_URL: "https://orq.example.com/$(id)" }), 1);
+  assert.equal(check({ ...good, DAEMON_URL: `${good.DAEMON_URL}\nx` }), 1);
   assert.equal(check({ ...good, LIFETIME: "7201" }), 1);
   assert.equal(check({ ...good, LIFETIME: "0" }), 1);
   assert.equal(check({ ...good, LIFETIME: "1e3" }), 1);
@@ -196,6 +198,7 @@ test("the input check rejects values that could break out of the run", () => {
   const cache = { REQUEST_ID: "6f1c1d1e-4a1b-4c7d-9e2f-0a1b2c3d4e5f", OS: "linux", RUNNER: "blacksmith-8vcpu-ubuntu-2404" };
   assert.equal(cacheCheck(cache), 0);
   assert.equal(cacheCheck({ ...cache, REQUEST_ID: "x; id" }), 1);
+  assert.equal(cacheCheck({ ...cache, REQUEST_ID: `${cache.REQUEST_ID}\nx` }), 1);
   assert.equal(cacheCheck({ ...cache, OS: "macos" }), 1);
 });
 

@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT): apps/web/src/markdown-incremental.ts
 
 /**
- * The incremental markdown prefix cache (spec §7.3).
+ * The incremental markdown prefix cache.
  *
  * A streaming assistant message re-parses its whole text on every token. For a
  * long, code-heavy answer that is the single most expensive thing the timeline
@@ -89,13 +89,15 @@ function cloneNodes(nodes: readonly MdNode[]): MdNode[] {
 }
 
 /**
- * Wraps a parser with the prefix cache. One cache per streaming renderer —
- * the returned function is stateful and must not be shared between messages.
+ * A parse through the prefix cache. One cache per streaming renderer — the
+ * returned function is stateful and must not be shared between messages. The
+ * parser is an argument: each processor's own one reads the syntax extensions
+ * of that render, and math can join them in the middle of a stream.
  */
-function createIncrementalMarkdownParser(parse: MarkdownParser): MarkdownParser {
+function createIncrementalMarkdownParser(): (parse: MarkdownParser, source: string, file: unknown) => MdRoot {
   let cached: ParsedPrefix | undefined;
 
-  return (source, file) => {
+  return (parse, source, file) => {
     if (source.includes("\r") || source.includes("﻿")) return parse(source, file);
 
     const prefix = cached && source.startsWith(cached.source) ? cached : undefined;
@@ -145,17 +147,15 @@ function createIncrementalMarkdownParser(parse: MarkdownParser): MarkdownParser 
  * only the first parse of each processor goes through the incremental path.
  */
 export function createIncrementalMarkdownPlugin(): (this: MarkdownProcessorLike) => void {
-  let parser: MarkdownParser | undefined;
+  const parseDocument = createIncrementalMarkdownParser();
   return function incrementalMarkdown(this: MarkdownProcessorLike): void {
     const original = this.parser;
     if (!original) return;
-    parser ??= createIncrementalMarkdownParser((source, file) => original(source, file));
-    const parseDocument = parser;
     let documentParsed = false;
     this.parser = (source, file) => {
       if (documentParsed) return original(source, file);
       documentParsed = true;
-      return parseDocument(source, file);
+      return parseDocument(original, source, file);
     };
   };
 }

@@ -1,5 +1,6 @@
 //! Port of apps/daemon/src/desktops/x11/connection.test.ts
 use super::super::protocol::{encode_select_input, longs, opcode, u32_at};
+use super::super::testing::reply_fixture;
 use super::*;
 use rt::stream::DuplexOptions;
 
@@ -78,20 +79,11 @@ fn setup_success() -> Bytes {
     [head, body].concat().into()
 }
 
-fn reply_with(sequence: u16, fields: &[u32], byte1: u8, extra: &[u8]) -> Bytes {
-    let mut buf = vec![1, byte1];
-    buf.extend(sequence.to_le_bytes());
-    buf.extend(longs(&[extra.len() as u32 / 4]));
-    buf.extend(longs(fields));
-    buf.resize(32, 0);
-    buf.extend_from_slice(extra);
-    buf.into()
-}
 fn reply(sequence: u16) -> Bytes {
-    reply_with(sequence, &[], 0, &[])
+    reply_fixture(sequence, 0, &[], &[])
 }
 fn atom_reply(sequence: u16, atom: u32) -> Bytes {
-    reply_with(sequence, &[atom], 0, &[])
+    reply_fixture(sequence, 0, &longs(&[atom]), &[])
 }
 fn xerror(sequence: u16, code: u8, bad_value: u32, major: u8) -> Bytes {
     let mut buf = vec![0, code];
@@ -104,7 +96,7 @@ fn xerror(sequence: u16, code: u8, bad_value: u32, major: u8) -> Bytes {
 
 async fn connected() -> (Rc<FakeServer>, Rc<X11Connection>) {
     let server = FakeServer::new();
-    let pending = X11Connection::handshake(server.stream.clone(), None, None);
+    let pending = X11Connection::handshake(server.stream.clone(), None);
     // The setup reply may arrive in pieces.
     let setup = setup_success();
     server.push(setup.slice(..5));
@@ -137,7 +129,7 @@ async fn handshake_exposes_the_root_and_rejects_a_refusal() {
     assert_eq!(conn.setup.screens[0].width, 1024);
 
     let server = FakeServer::new();
-    let pending = X11Connection::handshake(server.stream.clone(), None, None);
+    let pending = X11Connection::handshake(server.stream.clone(), None);
     let reason = b"No protocol specified\n\0\0";
     server.push([&[0, 22, 0, 0, 0, 0, (reason.len() / 4) as u8, 0], &reason[..]].concat());
     let error = pending.await.err().unwrap();
@@ -148,7 +140,7 @@ async fn handshake_exposes_the_root_and_rejects_a_refusal() {
 #[rt::test]
 async fn handshake_fails_when_the_stream_closes_first() {
     let server = FakeServer::new();
-    let pending = X11Connection::handshake(server.stream.clone(), None, None);
+    let pending = X11Connection::handshake(server.stream.clone(), None);
     server.stream.destroy();
     assert!(pending.await.err().unwrap().is::<X11ConnectionClosedError>());
 }
@@ -157,8 +149,8 @@ async fn handshake_fails_when_the_stream_closes_first() {
 #[rt::test]
 async fn replies_resolve_the_matching_request() {
     let (server, conn) = connected().await;
-    let a = conn.intern_atom("A", false);
-    let b = conn.intern_atom("B", false);
+    let a = conn.intern_atom("A");
+    let b = conn.intern_atom("B");
     server.until_requests(2).await;
     assert_eq!(server.request(0)[0], opcode::INTERN_ATOM);
     // Both replies in one chunk.
@@ -172,7 +164,7 @@ async fn replies_resolve_the_matching_request() {
 async fn an_error_rejects_only_its_own_request() {
     let (server, conn) = connected().await;
     let bad = conn.get_geometry(0x999);
-    let good = conn.intern_atom("OK", false);
+    let good = conn.intern_atom("OK");
     server.until_requests(2).await;
     server.push(xerror(1, 9, 0x999, opcode::GET_GEOMETRY));
     server.push(atom_reply(2, 0x200));
@@ -202,12 +194,12 @@ async fn void_requests_resolve_or_reject_with_their_own_error() {
 async fn sequence_numbers_widen_across_the_wrap() {
     let (server, conn) = connected().await;
     for sequence in 1..=0xfffe {
-        let pending = conn.intern_atom("padding", false);
+        let pending = conn.intern_atom("padding");
         server.push(atom_reply(sequence, 7));
         pending.await.unwrap();
     }
-    let a = conn.intern_atom("A", false); // wire 0xffff
-    let b = conn.intern_atom("B", false); // wire 0x0000
+    let a = conn.intern_atom("A"); // wire 0xffff
+    let b = conn.intern_atom("B"); // wire 0x0000
     server.until_requests(0x10000).await;
     server.push(atom_reply(0xffff, 1));
     server.push(atom_reply(0x0000, 2));
@@ -223,7 +215,7 @@ async fn get_property_reads_a_long_value_in_chunks() {
     let value: Vec<u8> = (0..CHUNK + 12).map(|i| i as u8).collect();
     let property = conn.get_property(0x1e5, 0x150, Some(0), None);
     server.until_requests(1).await;
-    let chunk = |sequence, part: &[u8], after| reply_with(sequence, &[0x150, after, part.len() as u32], 8, part);
+    let chunk = |sequence, part: &[u8], after| reply_fixture(sequence, 8, &longs(&[0x150, after, part.len() as u32]), part);
     server.push(chunk(1, &value[..CHUNK], 12));
     server.until_requests(2).await;
     assert_eq!(u32_at(&server.request(1), 16), 16_384, "the second read starts at the next long");
@@ -251,7 +243,7 @@ async fn a_multi_mib_reply_in_small_reads_is_dispatched_whole() {
     for (i, page) in pixels.chunks_mut(4096).enumerate() {
         page[0] = i as u8;
     }
-    let image = reply_with(1, &[0x21], 24, &pixels);
+    let image = reply_fixture(1, 24, &longs(&[0x21]), &pixels);
     let pending = conn.get_image(0x1e5, &DesktopRect { x: 0, y: 0, width: 1024, height: 768 });
     server.until_requests(1).await;
     assert_eq!(server.request(0)[0], opcode::GET_IMAGE);
@@ -313,21 +305,21 @@ async fn events_split_across_chunks_are_dispatched_whole() {
 #[rt::test]
 async fn an_unexpected_close_rejects_pending_requests() {
     let (server, conn) = connected().await;
-    let pending = conn.intern_atom("A", false);
+    let pending = conn.intern_atom("A");
     let closed = once(&conn.events.close);
     server.stream.destroy_with(Error::new("reset"));
     assert!(is_closed_error(pending.await));
     let error = closed.await.unwrap();
     assert!(error.is::<X11ConnectionClosedError>());
     assert!(error.message().contains("reset"));
-    assert!(is_closed_error(conn.intern_atom("B", false).await));
+    assert!(is_closed_error(conn.intern_atom("B").await));
 }
 
 /// a reply declaring more than the cap closes the connection instead of buffering it
 #[rt::test]
 async fn an_oversized_reply_closes_the_connection() {
     let (server, conn) = connected().await;
-    let pending = conn.intern_atom("A", false);
+    let pending = conn.intern_atom("A");
     let closed = once(&conn.events.close);
     // A reply header whose length field says ~16 GiB follows.
     let mut huge = reply(1).to_vec();

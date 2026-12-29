@@ -11,11 +11,16 @@ async fn dir(path: String) -> String {
     rt::fs::mkdir(&path, MkdirOptions::RECURSIVE).await.unwrap();
     path
 }
+/// A workspaces root that stays `root`.
+fn at(root: &TempDir) -> Rc<dyn Fn() -> String> {
+    let path = root.path().to_owned();
+    Rc::new(move || path.clone())
+}
 fn quiet() -> Option<Rc<dyn Logger>> {
     Some(rt::console::silent())
 }
 fn service(root: &TempDir, logger: Option<Rc<dyn Logger>>) -> RecentProjectsService {
-    RecentProjectsService::new(&root.join("recent-projects.json"), root.path(), logger, None)
+    RecentProjectsService::new(&root.join("recent-projects.json"), at(root), logger, None)
 }
 /// A service whose side-table is what `meta` holds.
 fn with_meta(root: &TempDir, meta: &Rc<RefCell<WorkspacesConfig>>) -> RecentProjectsService {
@@ -24,7 +29,7 @@ fn with_meta(root: &TempDir, meta: &Rc<RefCell<WorkspacesConfig>>) -> RecentProj
         let meta = meta.borrow().clone();
         Box::pin(async { Ok(meta) })
     });
-    RecentProjectsService::new(&root.join("recent-projects.json"), root.path(), None, Some(read))
+    RecentProjectsService::new(&root.join("recent-projects.json"), at(root), None, Some(read))
 }
 fn meta(workspaces: Value) -> WorkspacesConfig {
     json::from_value(json!({ "version": 1, "workspaces": workspaces })).unwrap()
@@ -97,7 +102,7 @@ async fn a_mark_pruned_meanwhile_answers_its_record() {
             Ok(meta(json!([])))
         })
     });
-    let service = Rc::new(RecentProjectsService::new(&root.join("recent-projects.json"), root.path(), None, Some(read)));
+    let service = Rc::new(RecentProjectsService::new(&root.join("recent-projects.json"), at(&root), None, Some(read)));
     *marked.borrow_mut() = Rc::downgrade(&service);
 
     let recorded = service.mark_interacted(&site).await.expect("the interaction was recorded");
@@ -105,12 +110,27 @@ async fn a_mark_pruned_meanwhile_answers_its_record() {
     assert_eq!(service.snapshot().await, []);
 }
 
+/// markInteracted follows a workspaces directory moved while the daemon runs
+#[rt::test]
+async fn follows_a_moved_workspaces_directory() {
+    let root = scratch();
+    let workspaces_dir = Rc::new(RefCell::new(root.join("old")));
+    let current = workspaces_dir.clone();
+    let service = RecentProjectsService::new(&root.join("recent-projects.json"), Rc::new(move || current.borrow().clone()), None, None);
+    service.load().await;
+    let project = dir(root.join("new/acme/site")).await;
+
+    *workspaces_dir.borrow_mut() = root.join("new");
+    service.mark_interacted(&project).await;
+    assert_eq!(paths(&service.list().await), [project]);
+}
+
 /// markInteracted upserts newest-first, counts, caps, and persists
 #[rt::test]
 async fn upserts_newest_first() {
     let root = scratch();
     let index_path = root.join("daemon/recent-projects.json");
-    let service = RecentProjectsService::new(&index_path, root.path(), None, None);
+    let service = RecentProjectsService::new(&index_path, at(&root), None, None);
     service.load().await;
     let mut projects = Vec::new();
     for i in 0..35 {
@@ -133,7 +153,7 @@ async fn upserts_newest_first() {
 
     // Everything survives a reload from disk. Ordering after a reload comes from the (millisecond-resolution) timestamps, so compare
     // the set, not the order.
-    let reloaded = RecentProjectsService::new(&index_path, root.path(), None, None);
+    let reloaded = RecentProjectsService::new(&index_path, at(&root), None, None);
     reloaded.load().await;
     let after = reloaded.list().await;
     let set = |list: &[RecentProjectSummary]| list.iter().map(|entry| entry.path.clone()).collect::<std::collections::BTreeSet<_>>();
@@ -161,8 +181,27 @@ async fn list_prunes_gone_directories() {
     service.list().await;
     assert_eq!(changes.borrow().len(), 1);
 
-    let on_disk = json::parse(&rt::fs::read_file_to_string(&root.join("recent-projects.json")).await.unwrap()).unwrap();
-    assert_eq!(on_disk["projects"].as_array().unwrap().iter().map(|entry| &entry["path"]).collect::<Vec<_>>(), [&json!(kept)]);
+    let written = on_disk(&root).await;
+    assert_eq!(written["projects"].as_array().unwrap().iter().map(|entry| &entry["path"]).collect::<Vec<_>>(), [&json!(kept)]);
+}
+
+/// two lists at once prune the gone project only, with one event
+#[rt::test]
+async fn two_lists_at_once_prune_the_gone_project_only() {
+    let root = scratch();
+    let service = service(&root, None);
+    service.load().await;
+    let (first, gone, last) = (root.join("acme/first"), root.join("acme/gone"), root.join("acme/last"));
+    for path in [&first, &gone, &last] {
+        service.mark_interacted(&dir(path.clone()).await).await;
+    }
+    let changes = record_changes(&service);
+    rt::fs::rm(&gone, RmOptions { recursive: true, ..RmOptions::FORCE }).await.unwrap();
+
+    for list in futures::future::join_all([service.list(), service.list()]).await {
+        assert_eq!(paths(&list), [&last, &first]);
+    }
+    assert_eq!(changes.borrow().len(), 1);
 }
 
 /// list joins the workspaces side-table for the archive curtain
@@ -221,7 +260,7 @@ async fn an_unreadable_side_table_keeps_the_curtain() {
         let failing = failing.get();
         Box::pin(async move { if failing { Err(rt::Error::new("workspaces.json is unreadable")) } else { Ok(meta(json!([acme_hides_hidden()]))) } })
     });
-    let service = RecentProjectsService::new(&root.join("recent-projects.json"), root.path(), quiet(), Some(read));
+    let service = RecentProjectsService::new(&root.join("recent-projects.json"), at(&root), quiet(), Some(read));
     service.load().await;
     service.mark_interacted(&hidden).await;
     assert_eq!(service.list().await[0].is_archived, Some(true));
@@ -229,18 +268,57 @@ async fn an_unreadable_side_table_keeps_the_curtain() {
     assert_eq!(service.list().await[0].is_archived, Some(true));
 }
 
-/// load survives a corrupt file and drops only the bad entries
+async fn on_disk(root: &TempDir) -> Value {
+    json::parse(&rt::fs::read_file_to_string(&root.join("recent-projects.json")).await.unwrap()).unwrap()
+}
+
+/// a file that does not parse is kept aside, not written over
 #[rt::test]
-async fn load_survives_a_corrupt_file() {
+async fn an_unparsable_file_is_kept_aside() {
+    let root = scratch();
+    let project = dir(root.join("acme/site")).await;
+    for content in ["{ not json", r#"{"version":2,"projects":[]}"#] {
+        root.write("recent-projects.json", content);
+        let service = service(&root, quiet());
+        service.load().await;
+        assert_eq!(service.list().await, []);
+        service.mark_interacted(&project).await;
+        assert_eq!(on_disk(&root).await["projects"][0]["path"], project);
+        let names = rt::fs::readdir(root.path()).await.unwrap();
+        let asides: Vec<&String> = names.iter().filter(|name| name.starts_with("recent-projects.json.corrupt-")).collect();
+        assert_eq!(asides.len(), 1, "{names:?}");
+        let aside = root.join(asides[0]);
+        assert_eq!(rt::fs::read_file_to_string(&aside).await.unwrap(), content);
+        rt::fs::rm(&aside, RmOptions::default()).await.unwrap();
+    }
+}
+
+/// a file that cannot be read is not written over, and its entries join the list once it can
+#[rt::test]
+async fn an_unreadable_file_joins_the_list_later() {
+    let root = scratch();
+    let index_path = dir(root.join("recent-projects.json")).await; // reading a directory fails
+    let (stored, marked) = (dir(root.join("acme/stored")).await, dir(root.join("acme/marked")).await);
+    let service = service(&root, quiet());
+    service.load().await;
+    service.mark_interacted(&marked).await;
+    assert_eq!(paths(&service.list().await), [&marked]);
+
+    rt::fs::rm(&index_path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
+    let entry = |path: &str| json!({ "name": "x", "workspace": "acme", "path": path, "lastInteractedAt": "2026-01-01T00:00:00.000Z", "interactionCount": 3 });
+    root.write("recent-projects.json", json!({ "version": 1, "projects": [entry(&stored), entry(&marked)] }).to_string());
+    service.mark_interacted(&marked).await;
+    let written = on_disk(&root).await;
+    let counts: Vec<_> = written["projects"].as_array().unwrap().iter().map(|entry| (&entry["path"], &entry["interactionCount"])).collect();
+    assert_eq!(counts, [(&json!(marked), &json!(5)), (&json!(stored), &json!(3))]);
+    assert_eq!(paths(&service.list().await), [&marked, &stored]);
+}
+
+/// load drops only the bad entries
+#[rt::test]
+async fn load_drops_only_the_bad_entries() {
     let root = scratch();
     let good = dir(root.join("acme/good")).await;
-    let index_path = root.write("recent-projects.json", "{ not json");
-    let broken = service(&root, quiet());
-    broken.load().await;
-    assert_eq!(broken.list().await, []);
-    // A corrupt file must not be clobbered on read.
-    assert_eq!(rt::fs::read_file_to_string(&index_path).await.unwrap(), "{ not json");
-
     let content = json!({ "version": 1, "projects": [
         { "name": "good", "workspace": "acme", "path": good, "lastInteractedAt": "2026-01-01T00:00:00.000Z" },
         { "name": "", "workspace": "acme", "path": "/nope", "lastInteractedAt": "2026-01-02T00:00:00.000Z" },

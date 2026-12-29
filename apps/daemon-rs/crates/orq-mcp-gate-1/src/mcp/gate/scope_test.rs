@@ -4,11 +4,11 @@ use crate::mcp::gate::policy::{GateWorkspaceTarget, TargetClass};
 use orq_api_5::api_pkg::{SessionOwner, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeMode, ThreadLineage, ThreadLineageRelation};
 use orq_api_workflows_2::api_pkg::workflows::types::WorkflowSessionOwner;
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_2::mcp::addressing::{CanonicalProject, PathClass, canonical_project, classify_path, classify_target};
 use orq_mcp_3::mcp::fixtures::chat_summary;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{PendingProject, ScopeClaim, ThreadCaller};
 use rt::fs::MkdirOptions;
 use rt::fs::sync::{mkdir, realpath, symlink, write_file};
@@ -70,20 +70,10 @@ fn named(project: &CanonicalProject) -> String {
 
 fn caller() -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
-        title: "Me".into(),
-        project_path: String::new(),
-        workspace: String::new(),
         cwd: String::new(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
         call_id: "c".into(),
         runtime_mode: RuntimeMode::Auto,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 
@@ -126,7 +116,7 @@ async fn a_file_beside_the_projects_is_no_project() {
     }
     assert_eq!(t.project_at(&cwd).await.canonical, cwd);
     assert_eq!(named(&t.project_at("README.md").await), "acme/api");
-    // The gate denies the workspace-level file for a chat caller (S6).
+    // The gate denies the workspace-level file for a chat caller.
     let me = ThreadCaller { project_path: cwd.clone(), workspace: "acme".into(), cwd, ..caller() };
     let claim = ScopeClaim { paths: Some(vec![notes.clone()]), ..Default::default() };
     assert_eq!(gate_facts(&*t.api, &me, &claim).await.unwrap().denied_paths, [notes]);

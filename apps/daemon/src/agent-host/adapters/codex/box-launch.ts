@@ -1,6 +1,6 @@
 /**
- * Codex adapter — `codex app-server` in a box (spec 2026-10-19 §7, §8.4,
- * §8.5).
+ * Codex adapter —
+ * `codex app-server` in a box.
  *
  * - The launch (`boxes/index.ts`): the System account refused, the config
  *   (the account home, or a profile's prepared home) synced, the thread's
@@ -17,8 +17,8 @@
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
-import { BoxLaunchError } from "../../boxes/errors.ts";
-import { MINIMUM_CODEX_VERSION, meetsMinimumVersion } from "./probe.ts";
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
+import { MINIMUM_CODEX_VERSION } from "./probe.ts";
 import type { CodexProfileLaunch } from "./profile.ts";
 import { CODEX_SESSION_TOOLS_TOKEN_ENV } from "./session-tools.ts";
 
@@ -55,8 +55,7 @@ export async function launchCodexInBox(
   const version = parseCodexVersion((await launch.version()) ?? "");
   if (!meetsMinimumVersion(version, MINIMUM_CODEX_VERSION)) {
     await launch.close();
-    throw new BoxLaunchError(
-      "BOX_CLI_VERSION",
+    throw launch.versionRefused(
       `In the box: codex ${version ?? "(version unreadable)"} is below the required ${MINIMUM_CODEX_VERSION}. Update it in the box's terminal (npm update -g @openai/codex), then send the message again.`
     );
   }
@@ -74,6 +73,8 @@ export async function codexBoxSessionPieces(input: {
 }): Promise<{
   env: Record<string, string>;
   envUnset: string[];
+  /** `hostEnv` without the session-tool bearer. */
+  hostEnv: Record<string, string>;
   cwd: string;
   codexHome: string | undefined;
   profile: CodexProfileLaunch | undefined;
@@ -101,5 +102,5 @@ export async function codexBoxSessionPieces(input: {
     input.grant !== undefined
       ? await launch.bridgeHttp("orquester", input.grant.url, { Authorization: `Bearer ${input.grant.token}` })
       : undefined;
-  return { env, envUnset: unset, cwd: launch.toBox(input.cwd), codexHome, profile, bridge };
+  return { env, envUnset: unset, hostEnv, cwd: launch.toBox(input.cwd), codexHome, profile, bridge };
 }

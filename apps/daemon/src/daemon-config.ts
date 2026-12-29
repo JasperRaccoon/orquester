@@ -11,7 +11,7 @@
  *   restores that copy instead of crash-looping.
  */
 
-import { readFile, rename } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import bcrypt from "bcryptjs";
 import {
   createDefaultDaemonConfig,
@@ -19,7 +19,7 @@ import {
   type DaemonConfig,
   type DaemonPaths
 } from "@orquester/config";
-import { writeFileAtomic } from "./agent-hooks.ts";
+import { readTextOrNull, writeFileAtomic } from "./agent-hooks.ts";
 
 export function lastGoodDaemonConfigPath(configPath: string): string {
   return `${configPath}.last-good`;
@@ -64,7 +64,8 @@ export async function loadDaemonConfig(paths: DaemonPaths, env: NodeJS.ProcessEn
     try {
       config = parseFromDisk(raw, defaults);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      // A JSON error's message can quote the text, a hand-written password included.
+      const reason = error instanceof SyntaxError ? "not JSON" : error instanceof Error ? error.message : String(error);
       const restored = await readLastGood(lastGood, defaults);
       if (!restored) {
         throw new Error(`daemon.json is unreadable (${reason}) and ${lastGood} is missing or unreadable; fix daemon.json by hand.`);
@@ -118,13 +119,4 @@ async function readLastGood(path: string, defaults: DaemonConfig): Promise<Daemo
 
 function serialize(config: DaemonConfig): string {
   return `${JSON.stringify(config, null, 2)}\n`;
-}
-
-async function readTextOrNull(path: string): Promise<string | null> {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
 }

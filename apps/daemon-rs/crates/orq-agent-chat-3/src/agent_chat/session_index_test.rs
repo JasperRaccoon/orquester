@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/session-index.test.ts
 //!
-//! `sessions.json` is shared by two owners (chat spec §5.2). These pin the three rules that makes safe: the PTY manager is the only WRITER, a
-//! chat record is routed to its contributor instead of being reattached or reaped, and a legacy `kind: "agent"` record is migrated per §5.2.
+//! `sessions.json` is shared by two owners. These pin the three rules that makes safe: the PTY manager is the only WRITER, a
+//! chat record is routed to its contributor instead of being reattached or reaped, and a legacy `kind: "agent"` record is migrated.
 use super::chat_sessions::{ChatSessionManager, ChatSessionManagerOptions};
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -13,7 +13,7 @@ use orq_root_6::sessions::{
     SessionsIndexUnreadableError, drain_session_index_writes,
 };
 use rt::json::{self, Value, from_value, stringify};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{Result, fs};
 use serde_json::json;
 use std::cell::RefCell;
@@ -44,11 +44,11 @@ impl SessionTmux for FakeTmux {
         String::new()
     }
     /// The harmless attach client exits; the fixture pane remains live independently.
-    async fn has_session(&self, id: &str) -> bool {
-        self.live.iter().any(|live| live == id)
+    async fn has_session(&self, id: &str) -> Result<bool> {
+        Ok(self.live.iter().any(|live| live == id))
     }
-    async fn list_sessions(&self) -> Vec<String> {
-        self.live.clone()
+    async fn list_sessions(&self) -> Result<Vec<String>> {
+        Ok(self.live.clone())
     }
     async fn window_sizes(&self) -> IndexMap<String, TerminalSize> {
         IndexMap::new()
@@ -59,6 +59,9 @@ impl SessionTmux for FakeTmux {
     async fn set_window_size_latest(&self) {}
     async fn scrub_global_secrets(&self) {}
     async fn inherited_env_value(&self, _key: &str) -> Option<String> {
+        None
+    }
+    async fn session_env(&self, _id: &str) -> Option<rt::Env> {
         None
     }
     async fn kill_session(&self, id: &str) {
@@ -119,10 +122,6 @@ fn index_of(records: Vec<Value>) -> String {
     stringify(&json!({ "version": 1, "sessions": records }))
 }
 
-async fn read_index(index_path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(index_path).await.unwrap()).unwrap()
-}
-
 fn record_of<'a>(index: &'a Value, id: &str) -> Option<&'a Value> {
     index["sessions"].as_array().unwrap().iter().find(|record| record["id"] == id)
 }
@@ -170,7 +169,6 @@ async fn reattach_routes_chat_records_to_their_contributor() {
     let h = Harness::new(vec![chat_record("chat-1", 0), terminal_record("bash-1", "shell", 1)], &["chat-1", "bash-1"]);
     h.manager.reattach().await.unwrap();
     assert_eq!(h.chat.get("chat-1").unwrap().kind, RegistryKind::AgentChat);
-    assert_eq!(h.chat.last_seq("chat-1"), 7, "the render cursor survives a daemon restart");
     assert!(h.manager.get("chat-1").is_none(), "the PTY manager never holds a chat tab");
     let bash = h.manager.get("bash-1").unwrap();
     assert_eq!(bash.id, "bash-1");
@@ -187,7 +185,7 @@ async fn a_chat_record_is_never_reaped_as_an_orphan() {
     h.close().await;
 }
 
-/// §5.2 migration: a legacy `agent` record with a live pane stays a terminal, flagged
+/// migration: a legacy `agent` record with a live pane stays a terminal, flagged
 #[rt::test]
 async fn a_legacy_agent_record_with_a_live_pane_stays_a_flagged_terminal() {
     let h = Harness::new(vec![terminal_record("legacy-1", "agent", 0)], &["legacy-1"]);
@@ -198,7 +196,7 @@ async fn a_legacy_agent_record_with_a_live_pane_stays_a_flagged_terminal() {
     h.close().await;
 }
 
-/// §5.2 migration: a legacy `agent` record with NO live pane is forgotten
+/// migration: a legacy `agent` record with NO live pane is forgotten
 #[rt::test]
 async fn a_legacy_agent_record_with_no_live_pane_is_forgotten() {
     let h = Harness::new(vec![terminal_record("legacy-1", "agent", 0)], &[]);
@@ -212,14 +210,16 @@ async fn a_legacy_agent_record_with_no_live_pane_is_forgotten() {
 async fn one_persisted_index_holds_updated_chat_and_terminal_records() {
     let h = Harness::new(vec![chat_record("chat-1", 1), terminal_record("bash-1", "shell", 0)], &["bash-1"]);
     h.manager.reattach().await.unwrap();
-    h.chat.note_seq("chat-1", 11);
+    h.chat.rename("chat-1", "renamed", "claude");
     h.manager.persist_index_now();
     h.drain().await;
-    let index = read_index(&h.index_path).await;
+    let index = read_json(&h.index_path);
     let mut rows = ids(&index);
     rows.sort_unstable();
     assert_eq!(rows, ["bash-1", "chat-1"]);
-    assert_eq!(record_of(&index, "chat-1").unwrap()["chat"]["lastSeq"], 11);
+    let chat = record_of(&index, "chat-1").unwrap();
+    assert_eq!(chat["title"], "renamed");
+    assert_eq!(chat["chat"]["lastSeq"], 7, "the stored `lastSeq` is written back as it was");
     h.close().await;
 }
 
@@ -243,7 +243,7 @@ async fn concurrent_writes_retain_the_latest_complete_index() {
         h.manager.persist_index_now();
     }
     h.drain().await;
-    let index = read_index(&h.index_path).await;
+    let index = read_json(&h.index_path);
     assert_eq!(ids(&index), ["short"]);
     assert_eq!(index["sessions"][0]["chat"]["lastSeq"], 7);
     h.close().await;
@@ -254,7 +254,7 @@ fn local(index_path: &str) -> (Rc<ChatSessionManager>, Rc<LocalSessionManager>) 
     (chat, LocalSessionManager::new(Rc::new(NoEntries), options, Some(index_path.into())))
 }
 
-/// the direct-PTY backend's reattach also fails on an unreadable index, and not on a missing one (D-M2)
+/// the direct-PTY backend's reattach also fails on an unreadable index, and not on a missing one
 #[rt::test]
 async fn the_direct_pty_reattach_fails_on_an_unreadable_index_not_on_a_missing_one() {
     let dir = temp_dir("orq-session-index-local-");
@@ -290,9 +290,18 @@ async fn tmux_an_unreadable_index_is_never_written_over() {
     h.close().await;
 }
 
-/// tmux: a corrupt index is moved aside, kept whole, before anything new is written
+/// tmux: a corrupt index fails reattach, so nothing takes a missing tab for a deleted thread, and is moved aside, kept whole
 #[rt::test]
-async fn tmux_a_corrupt_index_is_moved_aside_kept_whole() {
+async fn tmux_a_corrupt_index_fails_the_reattach_and_is_moved_aside_kept_whole() {
+    // What reaches `console.error` is seen from outside: this test runs itself once more and reads that process's stderr.
+    const INNER: &str = "ORQ_SESSION_INDEX_TEST_INNER";
+    if std::env::var_os(INNER).is_none() {
+        let name = "agent_chat::session_index_test::tmux_a_corrupt_index_fails_the_reattach_and_is_moved_aside_kept_whole";
+        let run = std::process::Command::new(std::env::current_exe().unwrap()).args([name, "--exact"]).env(INNER, "1").output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+        assert!(!run.stderr.is_empty(), "logged");
+        return;
+    }
     let h = Harness::new(vec![], &[]);
     let torn = r#"{"version":1,"sessions":[{"id":"chat-1""#;
     fs::write_file(&h.index_path, torn).await.unwrap();
@@ -314,7 +323,7 @@ async fn tmux_what_this_build_cannot_read_is_written_back_as_found() {
     h.manager.reattach().await.unwrap();
     h.manager.persist_index_now();
     h.drain().await;
-    let written = read_index(&h.index_path).await;
+    let written = read_json(&h.index_path);
     assert_eq!(written["newerKey"], json!({ "keep": true }));
     assert_eq!(record_of(&written, "future-1"), Some(&future));
     assert!(record_of(&written, "chat-1").is_some(), "the chat tab too");
@@ -345,7 +354,7 @@ async fn direct_pty_never_writes_over_the_unreadable_and_keeps_unknown_records()
     assert_eq!(chat.get("chat-1").unwrap().kind, RegistryKind::AgentChat);
     readable.persist_index_now();
     drain_session_index_writes(Some(&index_path)).await;
-    let written = read_index(&index_path).await;
+    let written = read_json(&index_path);
     assert_eq!(written["newerKey"], 1);
     assert_eq!(record_of(&written, "future-1"), Some(&future));
 }
@@ -362,18 +371,20 @@ async fn tmux_panes_that_survived_a_corrupt_index_are_never_reaped_until_they_en
     };
     let unclaimed = async || {
         drain_session_index_writes(Some(&index_path)).await;
-        read_index(&index_path).await.get("unclaimedPanes").cloned()
+        read_json(&index_path).get("unclaimedPanes").cloned()
     };
     // The corrupt index is moved aside; the surviving pane has no record, so it is written as unclaimed.
     let first = boot(&["bash-1"]);
     assert_unreadable(first.reattach().await);
     assert_eq!(unclaimed().await, Some(json!(["bash-1"])));
+    assert_eq!(first.unclaimed_panes(), ["bash-1"], "the boot sweeps learn that the pane is alive");
     first.close_all();
     // The next boot reads the fresh index: the pane is not reaped, and stays listed while it lives.
     let second = boot(&["bash-1", "orphan-2"]);
     second.reattach().await.unwrap();
     assert_eq!(*killed.borrow(), ["orphan-2"], "only a genuine orphan is reaped");
     assert_eq!(unclaimed().await, Some(json!(["bash-1"])));
+    assert_eq!(second.unclaimed_panes(), ["bash-1"]);
     second.close_all();
     // Once it has ended, it leaves the list.
     let third = boot(&[]);

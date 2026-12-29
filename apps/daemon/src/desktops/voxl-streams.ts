@@ -1,5 +1,6 @@
 import type { Duplex } from "node:stream";
 import type { DesktopVoxlStream } from "@orquester/api";
+import { errorText } from "../error-text.ts";
 import { type DesktopHost, type DesktopWatch, waitFor } from "./desktop-host.ts";
 import type { DesktopLayout } from "./host-env.ts";
 import {
@@ -15,7 +16,7 @@ import {
   voxlListening
 } from "./voxl.ts";
 
-// The voxl process of each running `voxl` desktop (spec 2026-11-10 §5, R4.3/R4.9).
+// The voxl process of each running `voxl` desktop.
 //
 // voxl costs CPU whenever the screen changes, viewers or not, so it runs only while someone
 // watches: the first relay viewer starts it (as the `voxl` window of the desktop's tmux service
@@ -78,6 +79,8 @@ interface Entry {
   starting: Promise<VoxlProcess> | null;
   /** The check for the machine's voxl while the state is `starting` (a viewer waits for it). */
   probing: Promise<void> | null;
+  /** The check for a voxl left from before a daemon restart failed: one may still run. */
+  leftUnchecked: boolean;
   viewers: number;
   idleTimer: NodeJS.Timeout | null;
   /** Turns an `unavailable` stream back to `ready` after a failure. */
@@ -150,6 +153,7 @@ export class DesktopVoxlStreams {
       proc: null,
       starting: null,
       probing: null,
+      leftUnchecked: false,
       viewers: 0,
       idleTimer: null,
       retryTimer: null,
@@ -165,7 +169,8 @@ export class DesktopVoxlStreams {
 
   /**
    * The desktop stops streaming with voxl (switched to RFB, stopped, gone). `kill`: stop a running
-   * voxl too (a switch); a teardown leaves that to the session's end. Its viewers' relays close.
+   * voxl too (a switch), also one an unfinished or failed check has not adopted; a teardown leaves
+   * that to the session's end. Its viewers' relays close.
    */
   async detach(desktopId: string, options: { kill?: boolean } = {}): Promise<void> {
     const entry = this.entries.get(desktopId);
@@ -173,7 +178,7 @@ export class DesktopVoxlStreams {
     this.dropEntry(desktopId);
     if (!options.kill) return;
     const proc = entry.proc ?? (await entry.starting?.catch(() => null)) ?? null;
-    if (proc || entry.starting) await this.stopProcess(entry.desktop, proc);
+    if (proc || entry.starting || entry.probing || entry.leftUnchecked) await this.stopProcess(entry.desktop, proc);
   }
 
   /**
@@ -225,7 +230,7 @@ export class DesktopVoxlStreams {
       proc = started;
     } catch (error) {
       this.leave(entry, epoch);
-      throw error instanceof VoxlUnavailableError ? error : new VoxlUnavailableError(errorMessage(error));
+      throw error instanceof VoxlUnavailableError ? error : new VoxlUnavailableError(errorText(error));
     }
     if (!this.current(entry, epoch)) {
       throw new VoxlUnavailableError("This desktop no longer streams with voxl.");
@@ -258,10 +263,15 @@ export class DesktopVoxlStreams {
       if (status.available && status.path) entry.binary = status.path;
       else reason = status.reason ?? "voxl is not available.";
     } catch (error) {
-      reason = `voxl could not be checked: ${errorMessage(error)}`;
+      reason = `voxl could not be checked: ${errorText(error)}`;
     }
     if (!this.current(entry, epoch)) return;
-    if (options.adopt) await this.adoptOrClean(entry).catch((error) => this.options.logger.warn(`Desktop ${desktop.id}: voxl reattach failed`, error));
+    if (options.adopt) {
+      await this.adoptOrClean(entry).catch((error) => {
+        entry.leftUnchecked = true;
+        this.options.logger.warn(`Desktop ${desktop.id}: voxl reattach failed`, error);
+      });
+    }
     if (!this.current(entry, epoch)) return;
     entry.probing = null;
     entry.state = entry.binary !== null || entry.proc !== null ? { state: "ready" } : { state: "unavailable", reason: reason ?? "voxl is not available." };
@@ -317,7 +327,7 @@ export class DesktopVoxlStreams {
       if (entry.viewers === 0) this.leave(entry, epoch);
       return proc;
     } catch (error) {
-      const reason = error instanceof VoxlUnavailableError ? error.message : `voxl could not start: ${errorMessage(error)}`;
+      const reason = error instanceof VoxlUnavailableError ? error.message : `voxl could not start: ${errorText(error)}`;
       if (this.current(entry, epoch)) {
         this.options.logger.warn(`Desktop ${desktop.id}: ${reason}`);
         this.failed(entry, epoch, reason);
@@ -367,7 +377,7 @@ export class DesktopVoxlStreams {
       if (exited) {
         const log = await tail();
         if (voxlBindFailed(log) && attempt === 1) continue;
-        const code = parseCode(await machine.readText(files.exit).catch(() => null));
+        const code = parseIntText(await machine.readText(files.exit).catch(() => null));
         const line = voxlFailureLine(log);
         throw new VoxlUnavailableError(`voxl exited while starting${code === null ? "" : ` (${code})`}${line ? `: ${line}` : "."}`);
       }
@@ -406,7 +416,7 @@ export class DesktopVoxlStreams {
           proc.exitWatch?.close();
           proc.exitWatch = null;
           entry.proc = null;
-          const code = parseCode(await machine.readText(files.exit).catch(() => null));
+          const code = parseIntText(await machine.readText(files.exit).catch(() => null));
           const line = voxlFailureLine(await machine.readTail(files.log, LOG_TAIL_BYTES).catch(() => ""));
           if (!this.current(entry, epoch)) return;
           this.failed(entry, epoch, `voxl exited${code === null ? "" : ` (${code})`}${line ? `: ${line}` : "."}`);
@@ -459,20 +469,22 @@ export class DesktopVoxlStreams {
   /** After a daemon restart: take over a voxl that still answers, else stop what is left of one. */
   private async adoptOrClean(entry: Entry): Promise<void> {
     const { machine, layout, session } = entry.desktop;
+    const epoch = entry.epoch;
     const files = voxlFiles(layout.dir);
     const windows = await machine.tmux.listServiceWindows(session);
     if (!windows.some((window) => window.name === VOXL_WINDOW)) return;
     const saved = parseVoxlEnvFile(await machine.readText(files.env));
     const alive = saved !== null && !(await machine.exists(files.exit)) && (await this.healthy(machine, saved.port));
+    if (!this.current(entry, epoch)) return;
     if (!alive || saved === null) {
       await this.stopProcess(entry.desktop, null);
       return;
     }
     const proc: VoxlProcess = { port: saved.port, password: saved.password, exitWatch: null, stopping: false };
     entry.proc = proc;
-    this.watchExit(entry, entry.epoch, proc);
+    this.watchExit(entry, epoch, proc);
     // No viewer survives a daemon restart: it stops unless one comes back within the grace period.
-    this.leave(entry, entry.epoch);
+    this.leave(entry, epoch);
   }
 
   /**
@@ -497,11 +509,8 @@ export class DesktopVoxlStreams {
   }
 }
 
-function parseCode(text: string | null): number | null {
+/** The integer a small status file (`ready`, `.pgid`, `.exit`) holds, or null. */
+export function parseIntText(text: string | null): number | null {
   const trimmed = text?.trim() ?? "";
   return /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

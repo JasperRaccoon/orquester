@@ -1,5 +1,5 @@
 /**
- * Host updates (spec 2026-11-01 P2.7): two real agent host processes on one appdir — the retiring
+ * Host updates: two real agent host processes on one appdir — the retiring
  * generation 0 and its replacement, generation 1 — each the real host (`startAgentHost`) with a
  * scripted provider (`two-hosts.fixture.ts`). A thread keeps running on the old host while a new
  * thread runs on the new one; at the end of its turn the old host releases it (session closed),
@@ -30,6 +30,7 @@ import {
 } from "@orquester/config";
 
 import { AGENT_HOST_ENV, agentHostRoutes, type AgentHostHealthResponse } from "./host-protocol.ts";
+import { callHost } from "./server/testing.ts";
 
 const FIXTURE = join(import.meta.dirname, "two-hosts.fixture.ts");
 
@@ -91,33 +92,6 @@ async function startHost(appdir: string, generation: number, foreignThreadIds?: 
   await line((entry) => entry.ready === true);
   const token = (await readFile(tokenPath, "utf8")).trim();
 
-  const call: HostProcess["call"] = (method, path, body) =>
-    new Promise((resolve, reject) => {
-      const payload = body === undefined ? undefined : JSON.stringify(body);
-      const req = request(
-        {
-          socketPath,
-          method,
-          path,
-          headers: {
-            authorization: `Bearer ${token}`,
-            ...(payload !== undefined ? { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } : {})
-          }
-        },
-        (response) => {
-          const chunks: Buffer[] = [];
-          response.on("data", (chunk: Buffer) => chunks.push(chunk));
-          response.on("end", () => {
-            const text = Buffer.concat(chunks).toString("utf8");
-            resolve({ status: response.statusCode ?? 0, body: text.length > 0 ? (JSON.parse(text) as unknown) : null });
-          });
-        }
-      );
-      req.on("error", reject);
-      if (payload !== undefined) req.write(payload);
-      req.end();
-    });
-
   const stream: HostProcess["stream"] = (path) =>
     new Promise((resolve, reject) => {
       const req = request({ socketPath, method: "GET", path, headers: { authorization: `Bearer ${token}` } }, (response) => {
@@ -135,7 +109,7 @@ async function startHost(appdir: string, generation: number, foreignThreadIds?: 
     line,
     lines,
     emit: (event) => child.stdin.write(`${JSON.stringify({ emit: event })}\n`),
-    call,
+    call: (method, path, body) => callHost({ socketPath, token }, method, path, body),
     stream
   };
 }
@@ -168,7 +142,7 @@ async function logSeqs(appdir: string, threadId: string): Promise<number[]> {
     .map((line) => (JSON.parse(line) as { seq: number }).seq);
 }
 
-describe("two agent hosts on one appdir (host updates P2.7)", () => {
+describe("two agent hosts on one appdir (host updates)", () => {
   it("a running thread stays on the retiring host, new work runs on the new one, then it moves with one writer", async () => {
     const appdir = await mkdtemp(join(tmpdir(), "agent-host-two-"));
     const hosts: HostProcess[] = [];

@@ -1,8 +1,8 @@
 /**
- * The inspector's Data tab (workflows spec §7.2, §7.6): what the block
- * produced and received in the workflow's latest run, with "Test block"; its
- * pinned output (what a test of a later block gets instead of running this
- * one); and how later blocks read its output.
+ * The inspector's Data tab: what the block produced and
+ * received in the workflow's latest run, with "Test block";
+ * its pinned output (what a test of a later block gets instead
+ * of running this one); and how later blocks read its output.
  */
 
 import React, { useMemo, useState } from "react";
@@ -18,7 +18,7 @@ import {
 
 import { useApi } from "../../../context/orquester-context";
 import { cn } from "../../../lib/cn";
-import { formatAgo } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
 import { blockOutputGuide } from "../../../lib/workflows/guide-text";
 import { useWorkflowRun, useWorkflowRuns } from "../../../lib/workflows/hooks";
 import {
@@ -34,13 +34,14 @@ import {
 import { blockElapsedMs, blockStatusView, formatStepDuration, runStatusView, type StatusView } from "../../../lib/workflows/run-view";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
+import { CodeText } from "../../ui/code-text";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { SkeletonRows } from "../../ui/skeleton";
 import { usePhoneLayout } from "../phone/phone-context";
 import { JsonTree } from "../runs/JsonTree";
 import { StatusGlyph, statusText, useNow } from "../runs/shared";
 import { Callout, CopyChip, Disclosure, SmallButton, TextArea } from "../ui/controls";
-import { GuideItems, GuideSections, GuideText } from "../ui/GuideText";
+import { GuideItems, GuideSections } from "../ui/GuideText";
 import { GateRunSection } from "../gates/GateDecision";
 import { ASIDE_BUTTON, FormSection, GroupLabel, Hint, Messages } from "./form";
 import { fieldMessages, useInspector } from "./inspector-context";
@@ -71,7 +72,7 @@ const UseItsData: React.FC = () => {
     return (
       <FormSection title="Read it from other blocks">
         <p className={MUTED}>
-          <GuideText text={entry.output} /> Nothing runs after it.
+          <CodeText text={entry.output} /> Nothing runs after it.
         </p>
       </FormSection>
     );
@@ -112,14 +113,13 @@ const UseItsData: React.FC = () => {
           What it holds
         </GroupLabel>
         <p className="break-words text-xs text-neutral-300">
-          <GuideText text={entry.output} />
+          <CodeText text={entry.output} />
         </p>
       </div>
     </FormSection>
   );
 };
 
-/** A run's or a block's state: running work moves the way it does everywhere, the rest is its glyph. */
 /** How the block (or the run) went, as the run views say it. */
 const State: React.FC<{ view: StatusView; asks: boolean }> = ({ view, asks }) => (
   <span className="inline-flex items-center gap-1.5">
@@ -179,7 +179,12 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
     setTesting(true);
     setTestNote(null);
     try {
-      await editor.flush();
+      // The daemon tests the version it holds, so nothing runs while that is not the one on screen.
+      const unsaved = await editor.savePending();
+      if (unsaved) {
+        setTestNote(unsaved);
+        return;
+      }
       const answer = await api.testWorkflowNode(workflow.id, node.id, { usePinned: true });
       setTestNote(testStartedNote(answer));
       if (answer.runId) onOpenRun?.(answer.runId);
@@ -327,7 +332,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
               <State view={blockView ?? runView} asks={block?.status === "waiting" && (node.type === "gate" || block.gateId !== undefined)} />
               {block && block.attempt > 1 ? <span>after {block.attempt} tries</span> : null}
               <span className="tabular-nums">
-                {live ? `for ${formatStepDuration(blockElapsedMs(block, now))}` : formatAgo(latest.startedAt ?? latest.queuedAt, now)}
+                {live ? `for ${formatStepDuration(blockElapsedMs(block, now))}` : relativeTime(latest.startedAt ?? latest.queuedAt, now)}
               </span>
               {latest.test ? <Badge>Test run</Badge> : null}
               {block?.pinned ? <Badge>Pinned output</Badge> : null}
@@ -349,7 +354,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
               )
             ) : (
               <>
-                {/* A test run's gate is answered here and in the run view (spec 2026-11-10 §7.5). */}
+                {/* A test run's gate is answered here and in the run view. */}
                 <GateRunSection
                   runId={latest.id}
                   nodeId={node.id}

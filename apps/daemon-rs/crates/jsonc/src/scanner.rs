@@ -1,11 +1,10 @@
 //! Port of `jsonc-parser/lib/umd/impl/scanner.js`.
-use crate::text::{char_code_at, decode, encode, substring};
-use std::borrow::Cow;
+use crate::text::{char_code_at, decode, substring};
 
 /// The kind of a scanned token; `kind as i32` is the TS enum's number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(i32)]
-pub enum SyntaxKind {
+pub(crate) enum SyntaxKind {
     OpenBraceToken = 1,
     CloseBraceToken = 2,
     OpenBracketToken = 3,
@@ -28,7 +27,7 @@ pub enum SyntaxKind {
 /// What was wrong with the last scanned token; `error as i32` is the TS enum's number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(i32)]
-pub enum ScanError {
+pub(crate) enum ScanError {
     None = 0,
     UnexpectedEndOfComment = 1,
     UnexpectedEndOfString = 2,
@@ -38,24 +37,14 @@ pub enum ScanError {
     InvalidCharacter = 6,
 }
 
-/// Creates a scanner on `text`; with `ignore_trivia`, whitespace, line breaks and comments are skipped.
-pub fn create_scanner(text: &str, ignore_trivia: bool) -> JSONScanner<'static> {
-    JSONScanner::new(Cow::Owned(encode(text)), ignore_trivia)
-}
-
-/// The token reader behind every function here; made by [`create_scanner`].
-pub struct JSONScanner<'a> {
-    text: Cow<'a, [u16]>,
-    ignore_trivia: bool,
+/// The token reader behind every function here.
+pub(crate) struct JSONScanner<'a> {
+    text: &'a [u16],
     len: i64,
     pos: i64,
     value: Vec<u16>,
     token_offset: i64,
     token: SyntaxKind,
-    line_number: i64,
-    line_start_offset: i64,
-    token_line_start_offset: i64,
-    prev_token_line_start_offset: i64,
     scan_error: ScanError,
 }
 
@@ -63,44 +52,18 @@ const LF: u16 = 0x0a;
 const CR: u16 = 0x0d;
 
 impl<'a> JSONScanner<'a> {
-    pub(crate) fn new(text: Cow<'a, [u16]>, ignore_trivia: bool) -> Self {
+    pub fn new(text: &'a [u16]) -> Self {
         let len = text.len() as i64;
-        Self {
-            text,
-            ignore_trivia,
-            len,
-            pos: 0,
-            value: Vec::new(),
-            token_offset: 0,
-            token: SyntaxKind::Unknown,
-            line_number: 0,
-            line_start_offset: 0,
-            token_line_start_offset: 0,
-            prev_token_line_start_offset: 0,
-            scan_error: ScanError::None,
-        }
+        Self { text, len, pos: 0, value: Vec::new(), token_offset: 0, token: SyntaxKind::Unknown, scan_error: ScanError::None }
     }
 
-    /// Moves to `pos`; the line counters keep their values.
-    pub fn set_position(&mut self, pos: i64) {
-        self.pos = pos;
-        self.value.clear();
-        self.token_offset = 0;
-        self.token = SyntaxKind::Unknown;
-        self.scan_error = ScanError::None;
-    }
-    /// The offset after the last read token; one past the end of the text after an unclosed block comment.
-    pub fn get_position(&self) -> i64 {
-        self.pos
-    }
     /// Reads the next token.
     pub fn scan(&mut self) -> SyntaxKind {
-        loop {
-            let result = self.scan_next();
-            if !(self.ignore_trivia && (SyntaxKind::LineCommentTrivia as i32..=SyntaxKind::Trivia as i32).contains(&(result as i32))) {
-                return result;
-            }
-        }
+        self.value.clear();
+        self.scan_error = ScanError::None;
+        self.token_offset = self.pos;
+        self.token = self.read_token();
+        self.token
     }
     /// The last read token.
     pub fn get_token(&self) -> SyntaxKind {
@@ -110,24 +73,13 @@ impl<'a> JSONScanner<'a> {
     pub fn get_token_value(&self) -> String {
         decode(&self.value)
     }
-    pub(crate) fn token_value_units(&self) -> &[u16] {
-        &self.value
-    }
     /// Where the last read token starts.
     pub fn get_token_offset(&self) -> i64 {
         self.token_offset
     }
-    /// The last read token's length.
+    /// The last read token's length; an unclosed block comment's counts one past the end of the text.
     pub fn get_token_length(&self) -> i64 {
         self.pos - self.token_offset
-    }
-    /// The zero-based line the last read token starts on.
-    pub fn get_token_start_line(&self) -> i64 {
-        self.line_start_offset
-    }
-    /// The zero-based column the last read token starts at.
-    pub fn get_token_start_character(&self) -> i64 {
-        self.token_offset - self.prev_token_line_start_offset
     }
     /// The error of the last scan.
     pub fn get_token_error(&self) -> ScanError {
@@ -135,7 +87,7 @@ impl<'a> JSONScanner<'a> {
     }
 
     fn code(&self, pos: i64) -> Option<u16> {
-        char_code_at(&self.text, pos)
+        char_code_at(self.text, pos)
     }
     fn digit_at(&self, pos: i64) -> bool {
         self.code(pos).is_some_and(is_digit)
@@ -172,7 +124,7 @@ impl<'a> JSONScanner<'a> {
             self.pos += 1;
             if !self.digit_at(self.pos) {
                 self.scan_error = ScanError::UnexpectedEndOfNumber;
-                self.value.extend_from_slice(substring(&self.text, start, self.pos));
+                self.value.extend_from_slice(substring(self.text, start, self.pos));
                 return;
             }
             self.skip_digits();
@@ -190,24 +142,24 @@ impl<'a> JSONScanner<'a> {
                 self.scan_error = ScanError::UnexpectedEndOfNumber;
             }
         }
-        self.value.extend_from_slice(substring(&self.text, start, end));
+        self.value.extend_from_slice(substring(self.text, start, end));
     }
 
     fn scan_string(&mut self) {
         let mut start = self.pos;
         loop {
             let Some(ch) = self.code(self.pos) else {
-                self.value.extend_from_slice(substring(&self.text, start, self.pos));
+                self.value.extend_from_slice(substring(self.text, start, self.pos));
                 self.scan_error = ScanError::UnexpectedEndOfString;
                 return;
             };
             if ch == '"' as u16 {
-                self.value.extend_from_slice(substring(&self.text, start, self.pos));
+                self.value.extend_from_slice(substring(self.text, start, self.pos));
                 self.pos += 1;
                 return;
             }
             if ch == '\\' as u16 {
-                self.value.extend_from_slice(substring(&self.text, start, self.pos));
+                self.value.extend_from_slice(substring(self.text, start, self.pos));
                 self.pos += 1;
                 let Some(ch2) = self.code(self.pos) else {
                     self.scan_error = ScanError::UnexpectedEndOfString;
@@ -232,7 +184,7 @@ impl<'a> JSONScanner<'a> {
             }
             if ch <= 0x1f {
                 if is_line_break(ch) {
-                    self.value.extend_from_slice(substring(&self.text, start, self.pos));
+                    self.value.extend_from_slice(substring(self.text, start, self.pos));
                     self.scan_error = ScanError::UnexpectedEndOfString;
                     return;
                 }
@@ -243,22 +195,11 @@ impl<'a> JSONScanner<'a> {
         }
     }
 
-    fn scan_next(&mut self) -> SyntaxKind {
-        self.value.clear();
-        self.scan_error = ScanError::None;
-        self.token_offset = self.pos;
-        self.line_start_offset = self.line_number;
-        self.prev_token_line_start_offset = self.token_line_start_offset;
-        self.token = self.read_token();
-        self.token
-    }
-
     fn read_token(&mut self) -> SyntaxKind {
         if self.pos >= self.len {
             self.token_offset = self.len;
             return SyntaxKind::EOF;
         }
-        // Only a caller's negative `set_position` has no unit here; JS reads `NaN`, which is an unknown symbol.
         let code = self.code(self.pos).unwrap_or(0);
         if is_white_space(code) {
             while let Some(c) = self.code(self.pos).filter(|c| is_white_space(*c)) {
@@ -274,8 +215,6 @@ impl<'a> JSONScanner<'a> {
                 self.pos += 1;
                 self.value.push(LF);
             }
-            self.line_number += 1;
-            self.token_line_start_offset = self.pos;
             return SyntaxKind::LineBreakTrivia;
         }
         let punctuation = match char::from_u32(code.into()) {
@@ -318,7 +257,7 @@ impl<'a> JSONScanner<'a> {
             while self.pos < self.len && !self.code(self.pos).is_some_and(is_line_break) {
                 self.pos += 1;
             }
-            self.value.extend_from_slice(substring(&self.text, start, self.pos));
+            self.value.extend_from_slice(substring(self.text, start, self.pos));
             return SyntaxKind::LineCommentTrivia;
         }
         if self.is(self.pos + 1, '*') {
@@ -333,19 +272,15 @@ impl<'a> JSONScanner<'a> {
                     break;
                 }
                 self.pos += 1;
-                if ch.is_some_and(is_line_break) {
-                    if ch == Some(CR) && self.code(self.pos) == Some(LF) {
-                        self.pos += 1;
-                    }
-                    self.line_number += 1;
-                    self.token_line_start_offset = self.pos;
+                if ch == Some(CR) && self.code(self.pos) == Some(LF) {
+                    self.pos += 1;
                 }
             }
             if !comment_closed {
                 self.pos += 1;
                 self.scan_error = ScanError::UnexpectedEndOfComment;
             }
-            self.value.extend_from_slice(substring(&self.text, start, self.pos));
+            self.value.extend_from_slice(substring(self.text, start, self.pos));
             return SyntaxKind::BlockCommentTrivia;
         }
         self.value.push(code);
@@ -358,7 +293,7 @@ impl<'a> JSONScanner<'a> {
         while self.pos < self.len && self.code(self.pos).is_none_or(is_unknown_content_character) {
             self.pos += 1;
         }
-        self.value.extend_from_slice(substring(&self.text, self.token_offset, self.pos));
+        self.value.extend_from_slice(substring(self.text, self.token_offset, self.pos));
         let is_word = |word: &str| self.value.iter().copied().eq(word.encode_utf16());
         if is_word("true") {
             SyntaxKind::TrueKeyword

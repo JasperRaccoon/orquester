@@ -1,95 +1,20 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import type { AgentChatSessionSummaryFields, EventMessage, SessionSummary } from "@orquester/api";
+import type { AgentChatSessionSummaryFields, SessionSummary } from "@orquester/api";
 import {
   BUSY_SWITCH_CONTINUE_MESSAGE,
   BUSY_SWITCH_CONTINUE_MESSAGE_PLAIN,
   type ChatBusySwitchState
 } from "@orquester/api/agent-chat";
 
-import type { DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
-import type { Clock } from "../workflows/contracts.ts";
+import { busEvent } from "../mcp/testing.ts";
 import { ChatSessionManager } from "./chat-sessions.ts";
 import { BUSY_SWITCH_FENCE_MESSAGE, ChatBusySwitch, busySwitchCommandId, busySwitchCommandRefusal } from "./busy-switch.ts";
+import { FakeApi, FakeClock } from "./testing.ts";
 
 const T0 = Date.parse("2026-11-14T06:00:00.000Z");
 const SETTLE_MS = 10_000;
-
-/** Manual timers: `advance` runs what came due, in order. Never a real sleep. */
-class FakeClock implements Clock {
-  t = T0;
-  private timers: { at: number; fn: () => void; cancelled: boolean }[] = [];
-  now(): Date {
-    return new Date(this.t);
-  }
-  setTimeout(fn: () => void, ms: number): { cancel(): void } {
-    const timer = { at: this.t + Math.max(0, ms), fn, cancelled: false };
-    this.timers.push(timer);
-    return { cancel: () => void (timer.cancelled = true) };
-  }
-  advance(ms: number): void {
-    this.t += ms;
-    for (;;) {
-      const due = this.timers.filter((timer) => !timer.cancelled && timer.at <= this.t).sort((a, b) => a.at - b.at)[0];
-      if (!due) return;
-      due.cancelled = true;
-      due.fn();
-    }
-  }
-}
-
-/** The daemon's own routes, faked: the head read, the interrupt and turn commands, the bus. */
-class FakeApi implements DaemonApi {
-  readonly fsRoot = "/w";
-  readonly workspacesDir = "/w";
-  posts: { path: string; body: Record<string, unknown> }[] = [];
-  listeners = new Set<(event: EventMessage) => void>();
-  receipts = new Map<string, number>();
-  onInterrupt?: (body: Record<string, unknown>) => void;
-  turnAnswer: DaemonResponse = { status: 200, body: { seq: 9 } };
-  /** What the host's live head read adds (`compacting`, `goal`, `goalContinuesAcrossTurns`). */
-  head: Record<string, unknown> = {};
-
-  async request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
-    if (method === "GET" && path.endsWith("/head")) {
-      return { status: 200, body: { head: { session: { status: "ready", activeTurnId: null } }, interactionMode: "default", goal: null, ...this.head } };
-    }
-    const body = (opts?.body ?? {}) as Record<string, unknown>;
-    this.posts.push({ path, body });
-    const commandId = String(body.commandId ?? "");
-    if (this.receipts.has(commandId)) return { status: 200, body: { seq: this.receipts.get(commandId) } };
-    if (path.endsWith("/interrupt")) {
-      this.receipts.set(commandId, 6);
-      this.onInterrupt?.(body);
-      return { status: 200, body: { seq: 6 } };
-    }
-    if (this.turnAnswer.status < 400) this.receipts.set(commandId, 9);
-    return this.turnAnswer;
-  }
-  async uploadAttachment(): Promise<{ status: number; value: unknown }> {
-    return { status: 500, value: null };
-  }
-  subscribe(listener: (event: EventMessage) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-  emit(id: string): void {
-    for (const listener of [...this.listeners]) listener({ id: "e", channel: "sessions", type: "session.updated", createdAt: new Date(T0).toISOString(), payload: { id } });
-  }
-  async publishHtmlRender(): Promise<never> {
-    throw new Error("unused");
-  }
-  async previewHtmlRender(): Promise<never> {
-    throw new Error("unused");
-  }
-  interrupts(): Record<string, unknown>[] {
-    return this.posts.filter((post) => post.path.endsWith("/interrupt")).map((post) => post.body);
-  }
-  turns(): Record<string, unknown>[] {
-    return this.posts.filter((post) => post.path.endsWith("/turn")).map((post) => post.body);
-  }
-}
 
 const IDLE: AgentChatSessionSummaryFields = {
   hasPendingApprovals: false,
@@ -125,8 +50,8 @@ interface Harness {
 /** The switch `sw-1`'s command-id key (its id and the nonce the daemon gave it). */
 const sw1 = (h: Harness): { commandId: string; nonce?: string } => ({ commandId: "sw-1", ...(h.nonce !== undefined ? { nonce: h.nonce } : {}) });
 
-function harness(opts: { refId?: string; fields?: AgentChatSessionSummaryFields; chat?: ChatSessionManager; clock?: FakeClock; attach?: boolean } = {}): Harness {
-  const clock = opts.clock ?? new FakeClock();
+function harness(opts: { refId?: string; fields?: AgentChatSessionSummaryFields; chat?: ChatSessionManager; clock?: FakeClock } = {}): Harness {
+  const clock = opts.clock ?? new FakeClock(T0);
   const chat = opts.chat ?? new ChatSessionManager();
   if (!opts.chat) {
     chat.create({ id: "s1", refId: opts.refId ?? "claude", title: "chat", projectPath: "/w/p", cwd: "/w/p", order: 0, accountId: "acc1", home: "account" });
@@ -140,7 +65,7 @@ function harness(opts: { refId?: string; fields?: AgentChatSessionSummaryFields;
     if (step !== undefined && step !== lastStep) log.push(`persist:${step}`);
     lastStep = step;
     h.nonce = chat.accountSwitchNonceOf("s1") ?? h.nonce;
-    api.emit(summary.id);
+    api.emit(busEvent("session.updated", { id: summary.id }));
   });
   const h: Harness = {
     nonce: chat.accountSwitchNonceOf("s1") ?? undefined,
@@ -184,7 +109,7 @@ function harness(opts: { refId?: string; fields?: AgentChatSessionSummaryFields;
   };
   if (opts.fields) h.fields(opts.fields);
   h.busy.start();
-  if (opts.attach !== false) h.busy.attachApi(api);
+  h.busy.attachApi(api);
   return h;
 }
 
@@ -393,8 +318,21 @@ test("a host that refuses the switch after the stop fails it the same way", asyn
   assert.match(h.notices[0]!.detail, /refused the switch: Wait for the context compaction/);
 });
 
+test("a host that refuses the stop fails the switch as not switched, never as after stopping the work", async () => {
+  const h = harness({ refId: "codex", fields: { ...RUNNING, goal: { objective: "ship it", status: "active", continuing: true } } });
+  const request = h.api.request.bind(h.api);
+  h.api.request = async (method, path, requestOpts) =>
+    path.endsWith("/interrupt")
+      ? { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "Nothing can be stopped." } } }
+      : request(method, path, requestOpts);
+  await assert.rejects(h.busy.run("s1", { commandId: "sw-1", accountId: "acc2" }), /^BusySwitchError: The account was not switched: The running work could not be stopped: /);
+  assert.equal(h.chat.get("s1")?.accountSwitch, null);
+  assert.equal(h.notices[0]?.summary, "Account switch failed while stopping the work");
+  assert.match(h.notices[0]!.detail, /tell the agent to continue\. If the goal is paused, send \/goal resume/);
+});
+
 test("a restart finishes a persisted switch from its step under the same command ids", async () => {
-  const clock = new FakeClock();
+  const clock = new FakeClock(T0);
   const chat = new ChatSessionManager();
   chat.create({ id: "s1", refId: "grok", title: "chat", projectPath: "/w/p", cwd: "/w/p", order: 0, accountId: "acc1", home: "account" });
   const persisted: ChatBusySwitchState = {
@@ -416,7 +354,7 @@ test("a restart finishes a persisted switch from its step under the same command
 });
 
 test("a restart abandons a switch still stopping past the settle bound, with the warning row", async () => {
-  const clock = new FakeClock();
+  const clock = new FakeClock(T0);
   const chat = new ChatSessionManager();
   chat.create({ id: "s1", refId: "claude", title: "chat", projectPath: "/w/p", cwd: "/w/p", order: 0, accountId: "acc1", home: "account" });
   chat.setAccountSwitch("s1", {

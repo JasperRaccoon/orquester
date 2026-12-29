@@ -9,6 +9,7 @@ import type { ColorScheme, ResolvedMode } from "../../../../packages/ui/src/lib/
 import { COLOR_SCHEMES } from "../../../../packages/ui/src/lib/theme";
 
 import type { EmbedLoaders } from "./types";
+import { listenerSet } from "../../../../packages/ui/src/lib/listeners";
 
 export interface EmbedAppearance {
   mode: ResolvedMode;
@@ -51,12 +52,9 @@ export class EmbedSettings {
     workspaceRoot: undefined,
     loaders: loadersOf(undefined)
   };
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = listenerSet();
 
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
+  readonly subscribe = this.listeners.subscribe;
 
   readonly get = (): EmbedSettingsState => this.state;
 
@@ -76,6 +74,6 @@ export class EmbedSettings {
 
   private update(patch: Partial<EmbedSettingsState>): void {
     this.state = { ...this.state, ...patch };
-    for (const listener of [...this.listeners]) listener();
+    this.listeners.emit();
   }
 }

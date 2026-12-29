@@ -1,5 +1,5 @@
 /**
- * The todo tools' access to the shared todo lists (unified MCP design 2026-10-15 D-19): every read
+ * The todo tools' access to the shared todo lists: every read
  * and write goes through the daemon's own `/api/todos` routes over `DaemonApi`, so the lists an
  * agent changes are the GUI's by construction (the `todos` bus channel included). Pure: no daemon
  * service is imported (the agent host loads the catalog statically).
@@ -8,40 +8,24 @@
  * finds the id among that scope's lists, so the scope a tool claims to the gate is the list's own.
  */
 
-import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { todoToggleRoute, type CreateTodoRequest, type TodoListRecord, type TodoScope, type ToggleTodoItemRequest, type ToggleTodoItemResponse, type UpdateTodoRequest } from "@orquester/api";
 import { isValidName } from "@orquester/config";
+import { isDirectory } from "./addressing.ts";
 import type { DaemonApi, DaemonResponse } from "./daemon-api.ts";
 import { ToolError } from "./errors.ts";
-import { clipText, MAX_ECHO_CHARS } from "./result.ts";
+import { quoted } from "./result.ts";
 
-export type TodoProjection = {
-  id: string;
-  name: string;
-  scope: "workspace" | "project";
-  body: string;
-  createdAt: string;
-  updatedAt: string;
-};
+/** A list as the tools show it: the record without its `refKey`. */
+export type TodoProjection = Omit<TodoListRecord, "refKey">;
 
 export type TodoSelector = { workspace: string; project?: string };
-
-type TodoToggleResult = { id: string; item: string; checked: boolean; body: string };
 
 /** Where a list lives on the wire: `scope` + `refKey` (the workspace name, or the project path). */
 export type TodoListRef = {
   scope: TodoScope;
   refKey: string;
 };
-
-async function isDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 function projectTodo(record: TodoListRecord): TodoProjection {
   return {
@@ -54,9 +38,6 @@ function projectTodo(record: TodoListRecord): TodoProjection {
   };
 }
 
-/** A caller's value as a refusal quotes it: capped, quoted and escaped onto one line. */
-const quoted = (text: string): string => JSON.stringify(clipText(text, MAX_ECHO_CHARS));
-
 /** The 404 for a list a scope does not have, said where the id is known: the id, quoted, and where the ids are. */
 function missingList(id: string): ToolError {
   return new ToolError("NOT_FOUND", `No todo list with id ${quoted(id)} there; list_todos shows the ids.`);
@@ -64,16 +45,15 @@ function missingList(id: string): ToolError {
 
 /**
  * A failed `/api/todos` request as a ToolError. The routes answer `{code: "TODO_ERROR", message}` with
- * the store's status: 404 is the list named by `id` (reworded to name it), 409 CONFLICT, any other
- * 4xx INVALID_ARGUMENT with the store's (safe) text — the codes the in-process store's refusals
- * always mapped to. A 5xx is never echoed (`daemonError`).
+ * the store's status: 404 is the list named by `id` (reworded to name it), any other 4xx
+ * INVALID_ARGUMENT with the store's (safe) text. A 5xx is never echoed: its text can carry a host path.
  */
 function todoError(res: DaemonResponse, id?: string): ToolError {
   if (res.status === 404 && id !== undefined) return missingList(id);
   if (res.status >= 500) return new ToolError("INTERNAL", "The daemon failed handling the todo request.");
   const body = res.body !== null && typeof res.body === "object" ? (res.body as { message?: unknown }) : {};
   const message = typeof body.message === "string" && body.message.trim() !== "" ? body.message : `The daemon answered ${res.status}.`;
-  return new ToolError(res.status === 404 ? "NOT_FOUND" : res.status === 409 ? "CONFLICT" : "INVALID_ARGUMENT", message);
+  return new ToolError(res.status === 404 ? "NOT_FOUND" : "INVALID_ARGUMENT", message);
 }
 
 /**
@@ -134,19 +114,15 @@ export async function createTodoList(api: DaemonApi, sel: TodoSelector, name: st
 }
 
 /** Rename and/or replace the whole body of the selector's list `id`. */
-export async function updateTodoList(api: DaemonApi, sel: TodoSelector, id: string, patch: { name?: string; body?: string }): Promise<TodoProjection> {
+export async function updateTodoList(api: DaemonApi, sel: TodoSelector, id: string, patch: UpdateTodoRequest): Promise<TodoProjection> {
   await findRecord(api, sel, id);
-  const body: UpdateTodoRequest = {};
-  if (patch.name !== undefined) body.name = patch.name;
-  if (patch.body !== undefined) body.body = patch.body;
-  return projectTodo(await putRecord(api, id, body));
+  return projectTodo(await putRecord(api, id, patch));
 }
 
-export async function deleteTodoList(api: DaemonApi, sel: TodoSelector, id: string): Promise<{ deleted: true }> {
+export async function deleteTodoList(api: DaemonApi, sel: TodoSelector, id: string): Promise<void> {
   await findRecord(api, sel, id);
   const res = await api.request("DELETE", `/api/todos/${encodeURIComponent(id)}`);
   if (res.status >= 400) throw todoError(res, id);
-  return { deleted: true };
 }
 
 /**
@@ -162,7 +138,7 @@ export async function toggleTodoItem(
   id: string,
   item: string | number,
   checked?: boolean
-): Promise<TodoToggleResult> {
+): Promise<ToggleTodoItemResponse> {
   await findRecord(api, sel, id);
   const body: ToggleTodoItemRequest = { item, ...(checked !== undefined ? { checked } : {}) };
   const res = await api.request("POST", todoToggleRoute(id), { body });

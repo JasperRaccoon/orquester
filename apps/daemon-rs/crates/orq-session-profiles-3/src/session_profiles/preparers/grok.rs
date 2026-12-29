@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/preparers/grok.ts
 //!
-//! Agent Profiles, Grok's preparer (spec §6.3). A Grok profile chat runs with `GROK_HOME` = the prepared (version) directory and
+//! Agent Profiles, Grok's preparer. A Grok profile chat runs with `GROK_HOME` = the prepared (version) directory and
 //! `GROK_AUTH_PATH` = its account's `auth.json` (the launch contribution, `contributions/grok.rs`), so the directory is a complete Grok home
 //! holding only the profile's kit (`manifest/grok.rs` has the section):
 //!
@@ -9,7 +9,7 @@
 //! skills/<name>/                 the profile's skills
 //! commands/<name>.md             the profile's commands (git/pr → commands/git/pr.md)
 //! hooks/orquester.json           Orquester's own status hooks, as AgentHooks installs them in a Global home
-//! profile/config.base.toml       the Global config.toml's runtime settings (grok_runtime_config, §6.0) + the profile's [mcp_servers].
+//! profile/config.base.toml       the Global config.toml's runtime settings (grok_runtime_config) + the profile's [mcp_servers].
 //!                                SECRETS: 0600. The adapter renders config.toml from it at every spawn with the recipe and the per-spawn
 //!                                exclusion lists (agent_host/adapters/grok/profile_launch.rs).
 //! profile/plugins/<itemId>/<name>/   a COPY of each enabled Grok plugin (--plugin-dir)
@@ -25,7 +25,7 @@
 //! Grok's own user-plugin scan never sees them twice.
 //!
 //! Shared by every account (`per_account: false`: the account only changes `GROK_AUTH_PATH`); reads the Global `config.toml` (`inputs`).
-use super::{DIR_MODE, exists, grouped_hooks, write_new};
+use super::{DIR_MODE, grouped_hooks, write_new};
 use crate::session_profiles::manifest::PreparedSections;
 use crate::session_profiles::preparer::{SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePreparer};
 use async_trait::async_trait;
@@ -37,7 +37,7 @@ use orq_agent_profile_infra_1::agent_profile::infra::tree::{CopyEntryOptions, Sy
 use orq_api_5::api_pkg::{McpTransport, SessionProfileAgentId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::SESSION_TOOLS_SERVER_NAME;
 use orq_config_3::config_pkg::daemon_config_dir;
-use orq_root_1::agent_hooks::prepare_grok_managed_hooks;
+use orq_root_1::agent_hooks::{prepare_grok_managed_hooks, read_text_or_null};
 use orq_root_3::session_profiles::resolve::ResolvedMcpServer;
 use orq_session_profiles_1::session_profiles::manifest::grok::{GrokPreparedPlugin, GrokPreparedPluginRef, GrokPreparedSection};
 use rt::fs::{self, MkdirOptions};
@@ -95,12 +95,8 @@ fn grok_mcp_table(server: &ResolvedMcpServer) -> TomlTable {
 
 /// The Global `config.toml`, parsed; empty when there is none. Fails when it does not parse.
 async fn read_global_config(path: &str) -> rt::Result<TomlTable> {
-    let text = match fs::read_file_to_string(path).await {
-        Ok(text) => text,
-        Err(error) if error.code() == Some("ENOENT") => return Ok(TomlTable::new()),
-        Err(error) => return Err(error),
-    };
-    toml_patch::parse(&text).map_err(|error| Error::new(format!("The Global Grok config ({path}) does not parse: {}", error.message())))
+    let Some(text) = read_text_or_null(path).await? else { return Ok(TomlTable::new()) };
+    toml_patch::parse(&text).map_err(|error| Error::new(format!("The Global Grok config ({path}) does not parse: {}", toml_patch::error_text(&error))))
 }
 
 /// The name Grok gives the plugin at `root`: its manifest's `name`, else `fallback`.
@@ -206,7 +202,7 @@ async fn prepare_grok(ctx: &SessionProfilePrepareContext) -> rt::Result<GrokPrep
     // History and folder trust are shared with Global (absolute links: they point outside the dir).
     for name in ["sessions", "trusted_folders.toml"] {
         let target = join(&[global_home, name]);
-        if exists(&target).await {
+        if fs::lexists(&target).await {
             fs::symlink(&target, &join(&[staging, name])).await?;
         } else {
             ctx.logger.info(&format!("Grok profile {profile_id}: {target} does not exist yet; {name} is not shared."));

@@ -1,1 +1,0 @@
-[{"title":"orq-mcp-tools-1 bodies: history paging walk, the agent-profile tools with their batch preview and pins, the boxes and account-lending tools","modules":["src/mcp/history.rs","src/mcp/tools/agent_profile_preview.rs","src/mcp/tools/agent_profile.rs","src/mcp/tools/boxes.rs"]}]

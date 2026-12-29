@@ -145,6 +145,16 @@ describe("the timeline", () => {
     assert.equal(notify.notReached, false);
   });
 
+  it("the hops of an agent block whose loop reached its limit end in the decision, not in a reset", () => {
+    const waiting = (overrides: Partial<WorkflowBlockRun>) => {
+      const hops = [hop({ accountLabel: "a", reason: "usage_limit" }), hop({ accountLabel: "b", via: "switched" })];
+      const blocks = { Deploy: block("Deploy", { type: "agent", status: "waiting", hops, ...overrides }) };
+      return runTimeline({ status: "running", blocks }, workflow, NOW).find((item) => item.nodeId === "Deploy")!.hopsSummary;
+    };
+    assert.equal(waiting({ gateId: "g1" }), "claude/a → usage limit → claude/b → needs your decision");
+    assert.equal(waiting({}), "claude/a → usage limit → claude/b → waiting for a reset");
+  });
+
   it("builds a block's input from its live upstreams", () => {
     const blocks = {
       Start: block("Start", { output: { kind: "manual", input: { ticket: "APP-1" } } }),
@@ -186,7 +196,7 @@ describe("the timeline", () => {
     assert.equal(input.truncated, true);
   });
 
-  it("a loop edge is neither order, outline nor input (spec 2026-11-10 §7.1)", () => {
+  it("a loop edge is neither order, outline nor input", () => {
     // Start → Fix → Check(if) ─true→ Done; false loops back to Fix.
     const wf = {
       nodes: [node("Start", "trigger.manual"), node("Fix", "agent"), node("Check", "if"), node("Done", "code")],
@@ -204,14 +214,14 @@ describe("the timeline", () => {
     };
     const items = runTimeline({ status: "running", blocks }, wf, NOW);
     assert.deepEqual(
-      items.map((item) => [item.kind, item.nodeId, item.step]),
+      items.map((item) => [item.kind, item.nodeId]),
       [
-        ["step", "Start", 1],
-        ["step", "Fix", 2],
-        ["step", "Check", 3],
-        ["step", "Done", 4]
+        ["step", "Start"],
+        ["step", "Fix"],
+        ["step", "Check"],
+        ["step", "Done"]
       ],
-      "a topological order exists and no 'continues at Fix' row"
+      "no 'continues at Fix' row"
     );
     const input = blockInput({ blocks: { ...blocks, Check: block("Check", { handle: "false", output: "feedback" }) } }, wf, "Fix");
     assert.deepEqual(input.from.map((source) => source.name), ["Start"], "the loop's source is no input of its target");
@@ -322,7 +332,7 @@ describe("runs mode", () => {
   });
 });
 
-describe("agent outcomes in the run view (spec 2026-11-10 §5)", () => {
+describe("agent outcomes in the run view", () => {
   const review = node("r", "agent", {
     config: { outcomes: [{ id: "approved", label: "Approved" }, { id: "changes_requested" }], outputs: [{ name: "pr_url", type: "string" }, { name: "count", type: "number" }] }
   });
@@ -349,7 +359,7 @@ describe("agent outcomes in the run view (spec 2026-11-10 §5)", () => {
   });
 });
 
-describe("a run held back by a gate (spec 2026-11-10 §6.2)", () => {
+describe("a run held back by a gate", () => {
   it("says why it was skipped or is queued", () => {
     const detail = "previous run is waiting on gate “Deploy?”";
     assert.equal(runOutcomeText(summary({ status: "skipped", skipReason: "overlap", skipDetail: detail }), NOW), `Skipped — ${detail}`);

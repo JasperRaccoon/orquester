@@ -1,5 +1,5 @@
 /**
- * What the agent does, drawn over the desktop (spec 2026-11-10 R2.4): a ripple where it clicked
+ * What the agent does, drawn over the desktop: a ripple where it clicked
  * (a right click in another colour, the count shown), the trail of a drag, chevrons for a scroll, a
  * bubble with typed text, a chip for a key combo. Each mark fades in and out over
  * {@link DESKTOP_MARK_MS}; with `prefers-reduced-motion` it shows still, then disappears.
@@ -15,24 +15,10 @@ import { Keyboard, TextCursorInput } from "lucide-react";
 
 import type { DesktopActionEntry } from "@orquester/api";
 
+import { useTransientMarks } from "../../../hooks/use-transient-marks";
 import { cn } from "../../../lib/cn";
-import { DESKTOP_MARK_MS, desktopOverlayMark, newDesktopEntries, type DesktopOverlayMark, type MapDisplayPoint } from "./overlay.logic";
-
-function reducedMotion(): boolean {
-  try {
-    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
-
-/** Run a Web Animation where there is one (and motion is welcome). */
-function animate(node: Element | null, frames: Keyframe[], options: KeyframeAnimationOptions): void {
-  if (!node || reducedMotion() || typeof (node as HTMLElement).animate !== "function") return;
-  (node as HTMLElement).animate(frames, options);
-}
-
-const FADE: Keyframe[] = [{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }];
+import { animate, BubbleMark, FADE } from "../../ui/overlay-motion";
+import { DESKTOP_MARK_MS, desktopOverlayMark, type DesktopOverlayMark, type MapDisplayPoint } from "./overlay.logic";
 
 function useFade<T extends Element>(): React.MutableRefObject<T | null> {
   const ref = React.useRef<T | null>(null);
@@ -125,34 +111,6 @@ function ScrollMark({ mark }: { mark: Extract<DesktopOverlayMark, { kind: "scrol
   );
 }
 
-function BubbleMark({ mark, icon, text }: { mark: DesktopOverlayMark; icon: React.ReactNode; text: string }) {
-  const root = React.useRef<HTMLDivElement | null>(null);
-  React.useEffect(() => {
-    animate(root.current, FADE.map((frame, index) => ({ ...frame, transform: index === 0 ? "translate(-50%, 6px)" : "translate(-50%, 0)" })), {
-      duration: DESKTOP_MARK_MS,
-      fill: "forwards"
-    });
-  }, []);
-  const at = "at" in mark ? mark.at : null;
-  return (
-    <div
-      ref={root}
-      className="absolute"
-      style={at ? { left: at.x, top: at.y + 14, transform: "translate(-50%, 0)" } : { left: "50%", bottom: 16, transform: "translate(-50%, 0)" }}
-    >
-      <span
-        className={cn(
-          "inline-flex max-w-[20rem] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs shadow-lg ring-1",
-          mark.failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-neutral-100 ring-accent/40"
-        )}
-      >
-        <span className={cn("shrink-0", mark.failed ? "text-danger" : "text-accent")}>{icon}</span>
-        <span className="truncate">{text}</span>
-      </span>
-    </div>
-  );
-}
-
 function LabelMark({ mark }: { mark: Extract<DesktopOverlayMark, { kind: "label" }> }) {
   const root = useFade<HTMLDivElement>();
   return (
@@ -163,6 +121,7 @@ function LabelMark({ mark }: { mark: Extract<DesktopOverlayMark, { kind: "label"
 }
 
 function Mark({ mark }: { mark: DesktopOverlayMark }) {
+  const bubble = { failed: mark.failed, durationMs: DESKTOP_MARK_MS, className: "max-w-[20rem]" };
   switch (mark.kind) {
     case "click":
     case "press":
@@ -174,16 +133,16 @@ function Mark({ mark }: { mark: DesktopOverlayMark }) {
     case "scroll":
       return <ScrollMark mark={mark} />;
     case "text":
-      return <BubbleMark mark={mark} icon={<TextCursorInput size={14} aria-hidden />} text={`“${mark.text}”`} />;
+      return <BubbleMark {...bubble} at={mark.at} icon={<TextCursorInput size={14} aria-hidden />} text={`“${mark.text}”`} />;
     case "key":
-      return <BubbleMark mark={mark} icon={<Keyboard size={14} aria-hidden />} text={mark.label} />;
+      return <BubbleMark {...bubble} at={null} icon={<Keyboard size={14} aria-hidden />} text={mark.label} />;
     case "label":
       return <LabelMark mark={mark} />;
   }
 }
 
 /** At most this many marks at once (a burst of moves must not pile up). */
-const MAX_MARKS = 8;
+const MARK_LIMITS = { fresh: 8, kept: 8, ttlMs: DESKTOP_MARK_MS };
 
 export interface DesktopAgentOverlayProps {
   entries: readonly DesktopActionEntry[];
@@ -194,46 +153,7 @@ export interface DesktopAgentOverlayProps {
 }
 
 export function DesktopAgentOverlay({ entries, mapPoint, active }: DesktopAgentOverlayProps): React.ReactElement | null {
-  const seen = React.useRef<Set<string> | null>(null);
-  const [marks, setMarks] = React.useState<DesktopOverlayMark[]>([]);
-  const mapRef = React.useRef(mapPoint);
-  mapRef.current = mapPoint;
-  const timers = React.useRef(new Set<ReturnType<typeof setTimeout>>());
-
-  React.useEffect(() => {
-    // The first look (and every look while inactive) only records what is there.
-    if (seen.current === null || !active) {
-      seen.current = new Set(entries.map((entry) => entry.id));
-      return;
-    }
-    const fresh = newDesktopEntries(entries, seen.current);
-    if (fresh.length === 0) return;
-    for (const entry of fresh) seen.current.add(entry.id);
-    const next = fresh
-      .slice(-MAX_MARKS)
-      .map((entry) => desktopOverlayMark(entry, mapRef.current))
-      .filter((mark): mark is DesktopOverlayMark => mark !== null);
-    if (next.length === 0) return;
-    setMarks((current) => [...current, ...next].slice(-MAX_MARKS));
-    const ids = new Set(next.map((mark) => mark.id));
-    const timer = setTimeout(() => {
-      timers.current.delete(timer);
-      setMarks((current) => current.filter((mark) => !ids.has(mark.id)));
-    }, DESKTOP_MARK_MS);
-    timers.current.add(timer);
-  }, [entries, active]);
-
-  React.useEffect(() => {
-    if (!active) setMarks([]);
-  }, [active]);
-
-  React.useEffect(
-    () => () => {
-      for (const timer of timers.current) clearTimeout(timer);
-      timers.current.clear();
-    },
-    []
-  );
+  const marks = useTransientMarks(entries, active, (entry) => desktopOverlayMark(entry, mapPoint), MARK_LIMITS);
 
   if (marks.length === 0) return null;
   return (

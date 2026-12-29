@@ -1,14 +1,15 @@
 use super::*;
 use orq_api_workflows_2::api_pkg::workflows::types::{Workflow, WorkflowNodeType};
+use rt::json::with;
 use serde_json::json;
 
 use super::super::testing::{test_edge, test_node, test_workflow};
 
 type Spec = WorkflowTypedValueSpec<'static>;
-const STRING: Spec = Spec::of(WorkflowOutputType::String);
-const NUMBER: Spec = Spec::of(WorkflowOutputType::Number);
-const BOOLEAN: Spec = Spec::of(WorkflowOutputType::Boolean);
-const JSON: Spec = Spec::of(WorkflowOutputType::Json);
+const STRING: Spec = Spec { r#type: WorkflowOutputType::String, values: None };
+const NUMBER: Spec = Spec { r#type: WorkflowOutputType::Number, values: None };
+const BOOLEAN: Spec = Spec { r#type: WorkflowOutputType::Boolean, values: None };
+const JSON: Spec = Spec { r#type: WorkflowOutputType::Json, values: None };
 
 fn decl(value: Value) -> WorkflowInputDecl {
     rt::json::from_value(value).unwrap()
@@ -34,11 +35,6 @@ fn note_json() -> Value {
 fn decls() -> Vec<WorkflowInputDecl> {
     [env_json(), count_json(), dry_json(), note_json()].map(decl).into()
 }
-fn with(mut value: Value, more: Value) -> Value {
-    rt::json::spread(value.as_object_mut().unwrap(), &more);
-    value
-}
-
 fn validate(inputs: &[WorkflowInputDecl], input: Value) -> WorkflowInputCheck {
     validate_workflow_input(Some(inputs), Some(&input), ValidateWorkflowInputOptions::default()).unwrap()
 }
@@ -242,7 +238,13 @@ fn quotes_long_values_short() {
     assert!(rt::str16::len(&result.errors[0].message) < 100);
 }
 
-/// How an error quotes a value, in full: TS only checks that the message is short. The cut counts UTF-16 units and may split a pair.
+/// a quoted value is never cut inside an emoji
+#[test]
+fn a_quoted_value_is_never_cut_inside_an_emoji() {
+    assert_eq!(describe_typed_value(&json!("x".repeat(39) + "😀")), format!("\"{}…\"", "x".repeat(39)));
+}
+
+/// How an error quotes a value, in full: TS only checks that the message is short. The cut counts UTF-16 units.
 #[test]
 fn values_as_an_error_quotes_them() {
     let x = |count: usize| "x".repeat(count);
@@ -256,7 +258,6 @@ fn values_as_an_error_quotes_them() {
         (json!(x(41)), format!("\"{}…\"", x(40))),
         (json!(x(38) + "😀"), format!("\"{}😀\"", x(38))),
         (json!(x(38) + "😀x"), format!("\"{}😀…\"", x(38))),
-        (json!(x(39) + "😀"), format!("\"{}\\ud83d…\"", x(39))),
     ] {
         assert_eq!(describe_typed_value(&raw), shown);
     }

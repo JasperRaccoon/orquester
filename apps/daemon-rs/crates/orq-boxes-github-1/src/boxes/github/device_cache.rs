@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/github/device-cache.ts
 //!
-//! Device-host caches on Blacksmith boxes (Devices phase 2, spec §2 goal 6 and §5): where a device host keeps the Android SDK,
+//! Device-host caches on Blacksmith boxes: where a device host keeps the Android SDK,
 //! AVDs and device tools in the box, the `actions/cache` keys and paths the workflows restore and save them under, and the shell
 //! scripts the cache-warming workflow (`orquester-device-cache.yml`) runs to build them.
 //!
@@ -23,6 +23,7 @@ use orq_devices_1::devices::android::golden::{
 use orq_devices_1::devices::toolchain::npm_tools::NPM_CI_SCRIPT;
 use orq_devices_2::devices::toolchain::DeviceToolName;
 use orq_devices_2::devices::toolchain::android_sdk::{CMDLINE_TOOLS, SDK_PACKAGES, profile_hash};
+use orq_root_1::shell_quote::sh_quote;
 use rt::{json, str16};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -93,11 +94,6 @@ const ANDROID_CACHE_VERSION: &str = "v2";
 
 // Android step scripts (bash; constants only: no workflow input reaches them)
 
-/// Single-quote a value for bash.
-fn sq(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
-}
-
 /// Install cmdline-tools (the box host's pinned build, checksum verified) and the SDK packages into [`BOX_ANDROID_SDK_DIR`] (needs
 /// Java 17+).
 pub static ANDROID_SDK_STEP_SCRIPT: LazyLock<String> = LazyLock::new(|| {
@@ -120,9 +116,9 @@ yes 2> /dev/null | "$SM" --sdk_root="$SDK" --licenses > /dev/null || true
 "$SM" --sdk_root="$SDK" --install {packages}
 "$SDK/emulator/emulator" -version | head -1
 "#,
-    url = sq(&CMDLINE_TOOLS.download.url),
-    sha256 = sq(&CMDLINE_TOOLS.download.sha256),
-    packages = ANDROID_SDK_PACKAGES.iter().map(|id| sq(id)).collect::<Vec<_>>().join(" ")
+    url = sh_quote(&CMDLINE_TOOLS.url),
+    sha256 = sh_quote(&CMDLINE_TOOLS.sha256),
+    packages = ANDROID_SDK_PACKAGES.iter().map(|id| sh_quote(id)).collect::<Vec<_>>().join(" ")
 )
 });
 
@@ -142,7 +138,7 @@ fn golden_boot_args() -> String {
         "ORQ_GPU" => "\"$gpu\"".to_owned(),
         "65531" => "\"$CONSOLE_PORT\"".to_owned(),
         "65533" => "\"$GRPC_PORT\"".to_owned(),
-        arg => sq(arg),
+        arg => sh_quote(arg),
     });
     args.collect::<Vec<_>>().join(" ")
 }
@@ -208,7 +204,7 @@ fn make_profile_call(profile: &DeviceProfile) -> String {
         profile.id.clone(),
         profile_hash(profile),
     ];
-    format!("make_profile {}", args.map(|arg| sq(&arg)).join(" "))
+    format!("make_profile {}", args.map(|arg| sh_quote(&arg)).join(" "))
 }
 
 /// Create the cached profiles' AVDs and golden snapshots exactly as a Linux box host makes its own
@@ -415,9 +411,9 @@ timeout 30 adb kill-server || true
     avd_tuning = str16::trim_end(AVD_TUNING_SOURCE),
     tune_driver = str16::trim_end(&avd_tune_driver()),
     grpc_port = grpc_port_for(CONSOLE_PORT_MIN),
-    rect_lookup = sq(CUTOUT_RECT_LOOKUP),
-    fill_lookup = sq(CUTOUT_FILL_LOOKUP),
-    pidof = sq(SYSTEM_UI_PIDOF),
+    rect_lookup = sh_quote(CUTOUT_RECT_LOOKUP),
+    fill_lookup = sh_quote(CUTOUT_FILL_LOOKUP),
+    pidof = sh_quote(SYSTEM_UI_PIDOF),
     poll_tries = SYSTEM_UI_POLL.tries,
     poll_s = SYSTEM_UI_POLL.interval_ms as f64 / 1000.0,
     ui_settle_s = SYSTEM_UI_SETTLE_MS as f64 / 1000.0,
@@ -426,9 +422,9 @@ timeout 30 adb kill-server || true
     window_s = SETTLE_WINDOW_MS / 1000,
     settle_max_min = SETTLE_MAX_MS / 60_000,
     settle_max_s = SETTLE_MAX_MS / 1000,
-    guest_settings = sq(GUEST_SETTINGS_SCRIPT),
-    close_dialogs = sq(CLOSE_SYSTEM_DIALOGS_SCRIPT),
-    gpu_mode = sq(EMULATOR_GPU_MODE),
+    guest_settings = sh_quote(GUEST_SETTINGS_SCRIPT),
+    close_dialogs = sh_quote(CLOSE_SYSTEM_DIALOGS_SCRIPT),
+    gpu_mode = sh_quote(EMULATOR_GPU_MODE),
     gpu_modes = ANDROID_RENTED_GPU_MODES.join(" "),
     make_profiles = android_cache_profiles().map(make_profile_call).collect::<Vec<_>>().join("\n")
 )
@@ -443,7 +439,7 @@ fn short_hash(value: &Value) -> String {
 /// The Android cache's key: a hash of everything the cache holds (the pinned cmdline-tools, the packages, the script that makes the
 /// AVDs), so a change to any of it is a new key.
 pub static ANDROID_CACHE_KEY: LazyLock<String> = LazyLock::new(|| {
-    let hash = short_hash(&json!({ "cmdlineTools": CMDLINE_TOOLS.download.sha256, "packages": ANDROID_SDK_PACKAGES, "avds": *ANDROID_AVD_STEP_SCRIPT }));
+    let hash = short_hash(&json!({ "cmdlineTools": CMDLINE_TOOLS.sha256, "packages": ANDROID_SDK_PACKAGES, "avds": *ANDROID_AVD_STEP_SCRIPT }));
     format!("orq-devices-android-{hash}-{ANDROID_CACHE_VERSION}")
 });
 pub const ANDROID_CACHE_PATHS: &[&str] = &[BOX_ANDROID_SDK_DIR, BOX_ANDROID_AVD_DIR];
@@ -500,9 +496,9 @@ chmod 755 "$tmp/simslim"
 mv "$tmp/simslim" "$bin"
 "$bin" --version
 "#,
-    version = sq(&format!("simslim {}", SIMSLIM_RELEASE.version)),
-    url = sq(SIMSLIM_RELEASE.url),
-    sha256 = sq(SIMSLIM_RELEASE.sha256)
+    version = sh_quote(&format!("simslim {}", SIMSLIM_RELEASE.version)),
+    url = sh_quote(SIMSLIM_RELEASE.url),
+    sha256 = sh_quote(SIMSLIM_RELEASE.sha256)
 )
 });
 
@@ -570,7 +566,7 @@ fi
     package_json = str16::trim_end(BOX_TOOLS_PACKAGE_JSON),
     package_lock = str16::trim_end(BOX_TOOLS_PACKAGE_LOCK),
     npm_ci = *NPM_CI_SCRIPT,
-    simslim_install = sq(&SIMSLIM_INSTALL_SCRIPT)
+    simslim_install = sh_quote(&SIMSLIM_INSTALL_SCRIPT)
 )
 });
 

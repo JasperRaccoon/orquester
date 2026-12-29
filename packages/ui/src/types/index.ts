@@ -1,21 +1,3 @@
-import type {
-  AccountSummary,
-  AccountTestResult,
-  CreateAccountRequest,
-  CreateProjectRequest,
-  EventMessage,
-  GitProviderId,
-  OwnerSummary,
-  ProjectSummary,
-  RegistryEntry,
-  RegistryKind,
-  RegistryResponse,
-  RepoSummary,
-  SessionStatus,
-  SessionSummary,
-  WorkspaceSummary
-} from "@orquester/api";
-
 export type Runtime = "desktop" | "web";
 
 export type ConnectionKind = "local" | "remote";
@@ -36,21 +18,3 @@ export interface UiConnection {
   /** Bearer token for authenticated (remote/http) daemons. */
   password?: string;
 }
-
-export type {
-  AccountSummary,
-  AccountTestResult,
-  CreateAccountRequest,
-  CreateProjectRequest,
-  EventMessage,
-  GitProviderId,
-  OwnerSummary,
-  ProjectSummary,
-  RegistryEntry,
-  RegistryKind,
-  RegistryResponse,
-  RepoSummary,
-  SessionStatus,
-  SessionSummary,
-  WorkspaceSummary
-};

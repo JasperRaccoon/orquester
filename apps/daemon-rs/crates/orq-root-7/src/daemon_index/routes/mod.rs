@@ -3,9 +3,10 @@ use super::server::ServerContext;
 use fastify::{Payload, Reply, Request};
 use orq_config_3::config_pkg::fs::FsSandboxError;
 use orq_root_3::git::GitError;
-use rt::json::{Value, not_a_string};
-use rt::{Error, Result, json};
+use rt::json::Value;
+use rt::{Error, ErrorClass, Result, json};
 use serde_json::json;
+use std::borrow::Cow;
 use std::future::Future;
 use std::rc::Rc;
 
@@ -22,9 +23,12 @@ pub(super) mod streams;
 pub(super) mod system;
 pub(super) mod web;
 
-/// Answer an error of a git route: a sandbox escape is 403 FS_FORBIDDEN, a `GitError` its status and code (GIT_ERROR without one),
-/// anything else 500 GIT_ERROR.
+/// Answer an error of a git route: a field of the wrong type is 400 INVALID_REQUEST, a sandbox escape 403 FS_FORBIDDEN, a `GitError` its
+/// status and code (GIT_ERROR without one), anything else 500 GIT_ERROR.
 pub(super) fn git_error(reply: &Reply, error: &Error) -> Result<Payload> {
+    if error.is::<RequestFieldError>() {
+        return refuse(reply, 400, "INVALID_REQUEST", error.message());
+    }
     if error.is::<FsSandboxError>() {
         return refuse(reply, 403, "FS_FORBIDDEN", error.message());
     }
@@ -88,22 +92,43 @@ fn filled<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
     json::non_empty(text(body, name))
 }
 
-/// V8's error for a method called on `value`, which has none: `call` is the text up to the parentheses (`ids.forEach`).
-fn no_method(call: &str, value: Option<&Value>) -> Error {
-    let method = call.rsplit('.').next().unwrap_or(call);
-    Error::type_error(match value {
-        None => format!("Cannot read properties of undefined (reading '{method}')"),
-        Some(Value::Null) => format!("Cannot read properties of null (reading '{method}')"),
-        Some(_) => format!("{call} is not a function"),
-    })
+/// A field of a request's body or query that holds another type than its own.
+struct RequestFieldError {
+    name: &'static str,
+    kind: &'static str,
+}
+impl RequestFieldError {
+    fn no_text(name: &'static str) -> Self {
+        Self { name, kind: "a string" }
+    }
+    fn no_text_list(name: &'static str) -> Self {
+        Self { name, kind: "a list of strings" }
+    }
+}
+impl ErrorClass for RequestFieldError {
+    fn name(&self) -> Cow<'static, str> {
+        "Error".into()
+    }
+    fn message(&self) -> String {
+        format!("{} must be {}.", self.name, self.kind)
+    }
 }
 
-/// `body[name]`, `None` when it is missing or null; for anything but a string the error of `call`, the `.trim` on it.
-fn words<'a>(body: &'a Value, name: &str, call: &str) -> Result<Option<&'a str>> {
-    given(body, name).map(|value| value.as_str().ok_or_else(|| no_method(call, Some(value)))).transpose()
+/// `from[name]`, `None` when it is missing or null; a [`RequestFieldError`] for anything but a string.
+fn text_field<'a>(from: &'a Value, name: &'static str) -> Result<Option<&'a str>> {
+    given(from, name).map(|value| value.as_str().ok_or_else(|| RequestFieldError::no_text(name).into())).transpose()
 }
 
-/// A path a file route is given: `resolve(value)`, which throws for anything but a string.
-fn path_argument(value: Option<&Value>) -> Result<String> {
-    value.and_then(Value::as_str).map(str::to_owned).ok_or_else(|| not_a_string("paths[0]", value))
+/// `from[name]`, `None` when it is missing or null; a [`RequestFieldError`] for anything but a list of strings.
+fn text_list_field(from: &Value, name: &'static str) -> Result<Option<Vec<String>>> {
+    let texts = |value: &Value| value.as_array()?.iter().map(|item| item.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>();
+    given(from, name).map(|value| texts(value).ok_or_else(|| RequestFieldError::no_text_list(name).into())).transpose()
+}
+
+/// Answer a [`RequestFieldError`] as 400 INVALID_REQUEST; anything else is thrown on.
+fn field_error(reply: &Reply, error: Error) -> Result<Payload> {
+    if !error.is::<RequestFieldError>() {
+        return Err(error);
+    }
+    refuse(reply, 400, "INVALID_REQUEST", error.message())
 }

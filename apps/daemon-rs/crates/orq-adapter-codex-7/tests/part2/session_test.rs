@@ -1,24 +1,23 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/session.test.ts
 //!
-//! The Codex session's life against a SCRIPTED MOCK PEER (spec §9): a real child process launched through the same `support/spawn` path as the real
+//! The Codex session's life against a SCRIPTED MOCK PEER: a real child process launched through the same `support/spawn` path as the real
 //! CLI and speaking the same NDJSON framing, so the transport, the deadlines and the exit handling are under test. Every wait is on an event.
 use crate::support::{assert_matches_re, cwd, model, payload};
 use async_trait::async_trait;
 use orq_adapter_codex_3::agent_host::adapters::codex::protocol::CodexTransportClosedError;
-use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
 use orq_adapter_codex_5::agent_host::adapters::codex::session::{
-    CodexBoxHost, CodexBoxLaunch, CodexInterruptOptions, CodexSendTurnInput, CodexSession, CodexSessionOptions,
+    CodexBoxHost, CodexBoxLaunch, CodexInterruptOptions, CodexSendTurnInput, CodexSessionOptions,
 };
 use orq_adapter_codex_6::agent_host::adapters::codex::create_codex_adapter;
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::AsyncEventQueue;
+use orq_adapter_codex_7::agent_host::adapters::codex::session_testing::{CodexSessionRig, codex_session_rig};
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{
-    EventCollector, FakeLog, MockChildApprovalTurn, MockChildAskStep, MockChildItem, MockCodexServer, MockCommandApprovalTurn, MockConfig,
-    MockElicitationTurn, MockExitMidTurn, MockFileChangeApprovalTurn, MockGoal, MockHistoryMode, MockMcpFormTurn, MockParentAskEnd,
+    EventCollector, MockChildApprovalTurn, MockChildAskStep, MockChildItem, MockCodexServer, MockCommandApprovalTurn, MockConfig,
+    MockElicitationTurn, MockExitMidTurn, MockFileChangeApprovalTurn, MockGoal, MockHistoryMode, MockMcpAppContents, MockMcpApps, MockMcpFormTurn, MockParentAskEnd,
     MockParentAskStep, MockParentSettles, MockReceived, MockRpcError, MockSpawnChildTurn, MockTurnScript, MockUserInputOption, MockUserInputTurn,
-    MockAsyncQuestionsTurn, RawFrame, create_fake_context, write_mock_codex_server,
+    MockAsyncQuestionsTurn, create_fake_context, write_mock_codex_server,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    GoalCommandOptions, GoalCommandResult, HostGoalCommand, RefreshSnapshotInput, RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput,
+    GoalCommandOptions, GoalCommandResult, HostGoalCommand, McpAppReadResourceInput, RefreshSnapshotInput, RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput,
 };
 use orq_agent_host_boxes_1::agent_host::boxes::BoxSpawnInput;
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpBridgePlan, McpServerSpec};
@@ -32,21 +31,13 @@ use rt::fs::{RmOptions, sync};
 use rt::json::to_value;
 use rt::process::SIGTERM;
 use rt::stream::PassThrough;
-use rt::{Deferred, Env, Promise, Result, env, json, str16};
+use rt::{Deferred, Env, Promise, Result, json, str16};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
+use std::ops::Deref;
 use std::rc::Rc;
 
 type Event = Rc<RuntimeEvent>;
-
-/// Resolves at the next frame the session logs or event it emits.
-#[derive(Clone, Default)]
-struct Wire(Rc<RefCell<Deferred<()>>>);
-impl Wire {
-    fn emit(&self) {
-        self.0.replace(Deferred::new()).resolve(());
-    }
-}
 
 /// Removes the mock's temp dir.
 struct ServerDir(MockCodexServer);
@@ -57,24 +48,15 @@ impl Drop for ServerDir {
 }
 
 struct Rig {
-    session: Rc<CodexSession>,
-    events: EventCollector,
+    rig: CodexSessionRig,
     /// `None`: the rig was given a bin of its own.
     server: Option<ServerDir>,
-    wire: Wire,
-    queue: Rc<AsyncEventQueue<RuntimeEvent>>,
-    closed: Rc<Cell<bool>>,
-    logs: Rc<RefCell<Vec<FakeLog>>>,
-    /// Every frame the session logged, both directions, in the order it read or wrote them.
-    raw_frames: Rc<RefCell<Vec<RawFrame>>>,
 }
-
-fn stamped(thread_id: &'static str, queue: &Rc<AsyncEventQueue<RuntimeEvent>>) -> Rc<dyn Fn(RuntimeEventDraft)> {
-    let (queue, seq) = (queue.clone(), Cell::new(0));
-    Rc::new(move |draft| {
-        seq.set(seq.get() + 1);
-        queue.push(draft.stamp(format!("ev-{}", seq.get()), thread_id.to_owned(), "2026-09-21T00:00:00.000Z".to_owned()));
-    })
+impl Deref for Rig {
+    type Target = CodexSessionRig;
+    fn deref(&self) -> &CodexSessionRig {
+        &self.rig
+    }
 }
 
 fn rig(mock: MockConfig) -> Rig {
@@ -82,55 +64,13 @@ fn rig(mock: MockConfig) -> Rig {
 }
 
 fn rig_with(mock: MockConfig, overrides: impl FnOnce(&mut CodexSessionOptions)) -> Rig {
-    rig_on(Ok(ServerDir(write_mock_codex_server(mock).unwrap())), overrides)
+    let server = ServerDir(write_mock_codex_server(mock).unwrap());
+    Rig { rig: codex_session_rig(&server.0.bin, None, overrides), server: Some(server) }
 }
 
-/// A rig over the mock, or over a bin of the test's own.
-fn rig_on(server: std::result::Result<ServerDir, &str>, overrides: impl FnOnce(&mut CodexSessionOptions)) -> Rig {
-    let mut fake = create_fake_context(|_| {});
-    let wire = Wire::default();
-    let (log_raw_frame, on_frame) = (fake.context.log_raw_frame.clone(), wire.clone());
-    fake.context.log_raw_frame = Rc::new(move |thread_id, frame| {
-        log_raw_frame(thread_id, frame);
-        on_frame.emit();
-    });
-    let queue: Rc<AsyncEventQueue<RuntimeEvent>> = Rc::default();
-    let on_event = wire.clone();
-    let events = EventCollector::new(queue.clone(), Some(Rc::new(move || on_event.emit())));
-    let closed = Rc::new(Cell::new(false));
-    let on_closed = closed.clone();
-    let bin = match &server {
-        Ok(server) => server.0.bin.clone(),
-        Err(bin) => (*bin).to_owned(),
-    };
-    let mut options = CodexSessionOptions {
-        context: fake.context.clone(),
-        thread_id: "thread-1".to_owned(),
-        cwd: cwd(),
-        codex_home: None,
-        bin,
-        env: Env::from([
-            ("PATH".to_owned(), env::get("PATH").unwrap_or_default()),
-            ("HOME".to_owned(), env::get("HOME").unwrap_or_else(|| "/tmp".to_owned())),
-        ]),
-        runtime_mode: RuntimeMode::ApprovalRequired,
-        model_selection: model("gpt-5.5"),
-        auto_compact: None,
-        resume_cursor: None,
-        require_resume: false,
-        known_goal: None,
-        carry_goal: false,
-        emit: stamped("thread-1", &queue),
-        on_closed: Rc::new(move |_| on_closed.set(true)),
-        session_tools: None,
-        denied_mcp_servers: vec![],
-        app_context: None,
-        mcp_app_snapshots: None,
-        profile: None,
-        box_: None,
-    };
-    overrides(&mut options);
-    Rig { session: CodexSession::new(options), events, server: server.ok(), wire, queue, closed, logs: fake.logs, raw_frames: fake.raw_frames }
+/// A rig over a bin of the test's own.
+fn rig_on(bin: &str, overrides: impl FnOnce(&mut CodexSessionOptions)) -> Rig {
+    Rig { rig: codex_session_rig(bin, None, overrides), server: None }
 }
 
 impl Rig {
@@ -183,15 +123,6 @@ impl Rig {
     /// wrote before it is in the log, and every earlier provider frame has been read and its events emitted.
     async fn barrier(&self) {
         self.session.read_thread().await.unwrap();
-    }
-    async fn wait_for_wire(&self, predicate: impl Fn() -> bool) {
-        loop {
-            let next = self.wire.0.borrow().promise();
-            if predicate() {
-                return;
-            }
-            next.await;
-        }
     }
     /// Whether the session logged a sent frame `matches` accepts.
     fn logged_send(&self, matches: impl Fn(&Value) -> bool) -> bool {
@@ -247,6 +178,11 @@ impl Rig {
         let request_id = opened.request_id.clone();
         self.wait(move |event| is_resolution(event) && event.request_id == request_id, "the card settled").await
     }
+    /// The turn's end.
+    async fn turn_over(&self, turn: &SendTurnResult) -> Event {
+        let turn_id = turn.turn_id.clone();
+        self.wait(move |event| event.event_type() == T::TurnCompleted && event.turn_id.as_ref() == Some(&turn_id), "the turn's end").await
+    }
     /// The child's task row of this type.
     async fn child_task(&self, r#type: T) -> Event {
         self.wait(move |event| of_task(event, r#type, "child-1"), "the child's task row").await
@@ -254,10 +190,6 @@ impl Rig {
     /// The `task.completed { status: "stopped" }` of the child.
     async fn child_stopped(&self) -> Event {
         self.wait(|event| of_task(event, T::TaskCompleted, "child-1") && payload(event)["status"] == "stopped", "the child's task stopped").await
-    }
-    async fn stop(&self) {
-        self.session.stop().await;
-        self.queue.close();
     }
 
     // Goals
@@ -335,7 +267,7 @@ fn command_then(command: &str, after_asking: Option<MockParentAskEnd>) -> MockTu
     MockTurnScript::CommandApproval(MockCommandApprovalTurn { command: command.to_owned(), reason: None, after_asking })
 }
 fn file_change(path: &str, diff: &str) -> MockFileChangeApprovalTurn {
-    MockFileChangeApprovalTurn { path: path.to_owned(), diff: diff.to_owned(), hold_after_approval: None }
+    MockFileChangeApprovalTurn { path: path.to_owned(), diff: diff.to_owned(), ..Default::default() }
 }
 fn user_input(id: &str, header: &str, question: &str, options: &[(&str, &str)]) -> MockUserInputTurn {
     let option = |(label, description): &(&str, &str)| MockUserInputOption { label: (*label).to_owned(), description: (*description).to_owned() };
@@ -455,7 +387,7 @@ async fn keeps_image_numbers_and_resolves_overflow_images_as_paths() {
 /// only reloads MCP config before a turn once a server has announced itself
 #[rt::test]
 async fn only_reloads_mcp_config_before_a_turn_once_a_server_has_announced_itself() {
-    // R3 finding 10: an MCP server added to `config.toml` mid-session is not picked up until the thread restarts, so the turn is preceded by a
+    // An MCP server added to `config.toml` mid-session is not picked up until the thread restarts, so the turn is preceded by a
     // `config/mcpServer/reload`, gated on the one live signal that MCP is configured at all.
     let r = rig(MockConfig::turns([text("a")]));
     r.start().await;
@@ -562,7 +494,7 @@ async fn accept_always_rides_the_execpolicy_amendment_the_server_proposed() {
     r.stop().await;
 }
 
-/// the file-change card carries the PATH and the diff, joined on itemId (E2E E7)
+/// the file-change card carries the PATH and the diff, joined on itemId
 #[rt::test]
 async fn the_file_change_card_carries_the_path_and_the_diff_joined_on_item_id() {
     // Fixture `04-…`: the approval request carries no path and no diff at all; they live on the `item/started` `fileChange` that precedes it. The card
@@ -578,6 +510,23 @@ async fn the_file_change_card_carries_the_path_and_the_diff_joined_on_item_id() 
     r.approve(&opened, ApprovalDecision::Accept);
     r.wait_type(T::TurnCompleted).await;
     r.stop().await;
+}
+
+/// the file-change card counts the lines of a new, a deleted and a changed file, whatever they start with
+#[rt::test]
+async fn the_file_change_card_counts_the_lines_of_a_new_a_deleted_and_a_changed_file_whatever_they_start_with() {
+    for (change, diff, detail) in [
+        (None, "- one\n- two\nthree\n", "a.sql +3 −0"),
+        (Some("delete"), "+ one\ntwo\n", "a.sql +0 −2"),
+        (Some("update"), "@@ -1,2 +1 @@\n--- a comment\n-one\n+two\n", "a.sql +1 −2"),
+    ] {
+        let turn = MockFileChangeApprovalTurn { change, ..file_change("a.sql", diff) };
+        let r = rig(MockConfig::turns([MockTurnScript::FileChangeApproval(turn)]));
+        r.start().await;
+        r.send("write").await;
+        assert_eq!(payload(&*r.wait_type(T::RequestOpened).await)["detail"], detail);
+        r.stop().await;
+    }
 }
 
 /// a file-change approval falls back to the default four options
@@ -596,7 +545,7 @@ async fn a_file_change_approval_falls_back_to_the_default_four_options() {
     r.stop().await;
 }
 
-/// an item declined with no request behind it is a CLI policy deny (§4.2)
+/// an item declined with no request behind it is a CLI policy deny
 #[rt::test]
 async fn an_item_declined_with_no_request_behind_it_is_a_cli_policy_deny() {
     let r = rig(MockConfig::turns([text("a")]));
@@ -604,7 +553,7 @@ async fn an_item_declined_with_no_request_behind_it_is_a_cli_policy_deny() {
     r.send("x").await;
     r.wait_type(T::TurnCompleted).await;
     // Feed an item that completes `declined` without any preceding request: exactly what a CLI-side refusal looks like on the wire. The session's OWN
-    // provider thread id: a notification for any other thread is routed as collab-child traffic (R3 finding 2).
+    // provider thread id: a notification for any other thread is routed as collab-child traffic.
     let item = json!({
         "type": "commandExecution", "id": "policy-denied-1", "pluginId": null, "scriptPath": null, "command": "rm -rf /", "cwd": cwd(),
         "processId": null, "source": "agent", "status": "declined", "commandActions": [], "aggregatedOutput": null, "exitCode": null, "durationMs": null
@@ -619,7 +568,7 @@ async fn an_item_declined_with_no_request_behind_it_is_a_cli_policy_deny() {
 /// an MCP elicitation answers {action, content, _meta}, not {decision}
 #[rt::test]
 async fn an_mcp_elicitation_answers_action_content_and_meta() {
-    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow \"replace_in_files\"?".to_owned(), turnless: None };
+    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow \"replace_in_files\"?".to_owned(), ..Default::default() };
     let r = rig(MockConfig::turns([MockTurnScript::Elicitation(ask)]));
     r.start().await;
     r.send("edit").await;
@@ -634,10 +583,40 @@ async fn an_mcp_elicitation_answers_action_content_and_meta() {
     r.stop().await;
 }
 
+/// 'Always allow this session' on an MCP tool names the scope in its answer
+#[rt::test]
+async fn always_allow_this_session_on_an_mcp_tool_names_the_scope_in_its_answer() {
+    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow it?".to_owned(), ..Default::default() };
+    let r = rig(MockConfig::turns([MockTurnScript::Elicitation(ask)]));
+    r.start().await;
+    r.send("edit").await;
+    let opened = r.wait_type(T::RequestOpened).await;
+    r.approve(&opened, ApprovalDecision::AcceptForSession);
+    r.wait_type(T::TurnCompleted).await;
+    assert_eq!(r.last_result(), Some(json!({ "action": "accept", "content": null, "_meta": { "persist": "session" } })));
+    r.stop().await;
+}
+
+/// an MCP tool approval offers the session only when Codex would remember it
+#[rt::test]
+async fn an_mcp_tool_approval_offers_the_session_only_when_codex_would_remember_it() {
+    for (persist, offered) in [(json!("session"), true), (json!(["always"]), false), (Value::Null, false)] {
+        let ask =
+            MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow it?".to_owned(), persist: Some(persist), ..Default::default() };
+        let r = rig(MockConfig::turns([MockTurnScript::Elicitation(ask)]));
+        r.start().await;
+        r.send("edit").await;
+        let card = payload(&*r.wait_type(T::RequestOpened).await);
+        let expected: &[&str] = if offered { &["cancel", "decline", "acceptForSession", "accept"] } else { &["cancel", "decline", "accept"] };
+        assert_eq!(list_of(&card["options"], "decision"), expected);
+        r.stop().await;
+    }
+}
+
 /// declines a GENUINE MCP form rather than accepting it with no fields
 #[rt::test]
 async fn declines_a_genuine_mcp_form_rather_than_accepting_it_with_no_fields() {
-    // `mode:"form"` is used for both an approval and a real form; `_meta.codex_approval_kind` tells them apart (R3 finding 11). Answering a real form
+    // `mode:"form"` is used for both an approval and a real form; `_meta.codex_approval_kind` tells them apart. Answering a real form
     // Approve/Decline sends `content: null`: the MCP server gets an accepted elicitation with none of the fields it asked for.
     let form = MockMcpFormTurn { server_name: "serena".to_owned(), message: "Which branch?".to_owned() };
     let r = rig(MockConfig::turns([MockTurnScript::McpForm(form)]));
@@ -664,8 +643,8 @@ async fn refused_question(r: &Rig) -> Option<Value> {
 /// refuses a PARTIALLY renderable question set rather than answering half of it
 #[rt::test]
 async fn refuses_a_partially_renderable_question_set_rather_than_answering_half_of_it() {
-    // §4.5 maps a per-question validation failure to `invalidParams`; answering only the survivors tells the model the dropped question never existed
-    // and it proceeds on an answer it never got (R3 finding 12).
+    // A per-question validation failure maps to `invalidParams`; answering only the survivors tells the model the dropped question never existed
+    // and it proceeds on an answer it never got.
     let ask = MockUserInputTurn { with_unrenderable: Some(true), ..user_input("q", "H", "Q?", &[("a", "b")]) };
     let r = rig(MockConfig::turns([MockTurnScript::UserInput(ask)]));
     r.start().await;
@@ -674,10 +653,34 @@ async fn refuses_a_partially_renderable_question_set_rather_than_answering_half_
     r.stop().await;
 }
 
+/// a request that lacks its questions is refused, and one with odd fields still gets its card
+#[rt::test]
+async fn a_request_that_lacks_its_questions_is_refused_and_one_with_odd_fields_gets_its_card() {
+    let odd = json!({ "command": 5, "reason": " why ", "availableDecisions": [3, "accept"] });
+    let request = |method: &str, params: Value| MockTurnScript::ServerRequest { method: method.to_owned(), params };
+    let r = rig(MockConfig::turns([
+        request("item/tool/requestUserInput", json!({})),
+        request("item/commandExecution/requestApproval", odd),
+    ]));
+    r.start().await;
+    r.send("x").await;
+    r.wait_type(T::TurnCompleted).await;
+    let refusal = r.received().into_iter().find_map(|frame| frame.error);
+    assert_eq!(refusal, Some(json!({ "code": -32602, "message": "no answerable questions in the request" })));
+    r.send("x").await;
+    let card = payload(&*r.wait_type(T::RequestOpened).await);
+    assert_eq!((card.get("detail"), &card["reason"]), (None, &json!("why")));
+    assert_eq!(list_of(&card["options"], "decision"), ["accept"]);
+    assert_eq!(card["args"], json!({ "command": 5, "reason": " why " }));
+    let warned: Vec<Value> = r.of_type(T::RuntimeWarning).iter().map(|event| payload(&**event)["message"].clone()).collect();
+    assert_eq!(warned, ["codex advertised unknown approval decisions: 3"]);
+    r.stop().await;
+}
+
 /// asks the reply-less async questions as a dismissible message-mode card
 #[rt::test]
 async fn asks_the_reply_less_async_questions_as_a_dismissible_message_mode_card() {
-    // §4.5's second question path: the answer is an ordinary turn, not a JSON-RPC reply, so there is no pending request (R3 finding 3).
+    // The second question path: the answer is an ordinary turn, not a JSON-RPC reply, so there is no pending request.
     let ask = MockAsyncQuestionsTurn { title: "Which branch?".to_owned(), options: vec!["main".to_owned(), "dev".to_owned()] };
     let r = rig(MockConfig::turns([MockTurnScript::AsyncQuestions(ask)]));
     r.start().await;
@@ -817,9 +820,8 @@ async fn settles_a_pending_approval_as_cancel_before_turn_interrupt_reaches_the_
 /// a turn/interrupt failure that is NOT the benign race REJECTS
 #[rt::test]
 async fn a_turn_interrupt_failure_that_is_not_the_benign_race_rejects() {
-    // V1: the catch swallowed the whole `CodexRpcError` class, so every failure looked like a successful Stop. `-32600` is this server's catch-all (a
-    // malformed `turn/interrupt` of OURS lands on it too, `13-error-envelopes.ndjson` case (c)), so only the message separates "already settled" from
-    // "the interrupt did not happen".
+    // `-32600` is this server's catch-all (a malformed `turn/interrupt` of OURS lands on it too, `13-error-envelopes.ndjson` case (c)), so only the
+    // message separates "already settled" from "the interrupt did not happen".
     let interrupt_error = Some(MockRpcError::new(-32600, "Invalid request: missing field `turnId`"));
     let r = rig(MockConfig { interrupt_error, ..silent() });
     r.start().await;
@@ -839,7 +841,7 @@ async fn a_turn_interrupt_failure_that_is_not_the_benign_race_rejects() {
 /// still swallows the benign "no active turn" race and clears the stale turn
 #[rt::test]
 async fn still_swallows_the_benign_no_active_turn_race_and_clears_the_stale_turn() {
-    // The other half of the same branch (Q1 finding 3): the turn settled underneath us, the user's Stop got what they asked for, and the session must
+    // The other half of the same branch: the turn settled underneath us, the user's Stop got what they asked for, and the session must
     // not stay `running` for ever.
     let r = rig(MockConfig { interrupt_error: Some(MockRpcError::new(-32600, "no active turn to interrupt")), ..silent() });
     r.start().await;
@@ -854,13 +856,13 @@ async fn still_swallows_the_benign_no_active_turn_race_and_clears_the_stale_turn
     r.stop().await;
 }
 
-// codex session — a live turn's children are interrupted first (R3 finding 4)
+// codex session — a live turn's children are interrupted first
 
 /// interrupts every child BEFORE the parent's own turn/interrupt
 #[rt::test]
 async fn interrupts_every_child_before_the_parent_s_own_turn_interrupt() {
     // Collab children are full threads on the same connection, so interrupting only the parent leaves the fleet running and spending tokens. Order is
-    // load-bearing (§4.5 "Interrupt, in order"): the parent's interrupt can settle the turn and tear down the bookkeeping that names the children.
+    // load-bearing: the parent's interrupt can settle the turn and tear down the bookkeeping that names the children.
     let r = rig(MockConfig::turns([spawn_child(true)]));
     r.start().await;
     let turn = r.send("spawn").await;
@@ -877,7 +879,7 @@ async fn interrupts_every_child_before_the_parent_s_own_turn_interrupt() {
     r.stop().await;
 }
 
-// codex session — hasSubagents is per TURN (Q1 finding 19)
+// codex session — hasSubagents is per TURN
 
 /// reports true for the turn that had subagents and false for the next
 #[rt::test]
@@ -900,7 +902,7 @@ async fn reports_true_for_the_turn_that_had_subagents_and_false_for_the_next() {
     r.stop().await;
 }
 
-// codex session — session-scoped Stop with no running turn (R6)
+// codex session — session-scoped Stop with no running turn
 
 /// stops the background fleet instead of returning a no-op
 #[rt::test]
@@ -908,7 +910,7 @@ async fn stops_the_background_fleet_instead_of_returning_a_no_op() {
     let r = rig(MockConfig::turns([spawn_child(false)]));
     r.start().await;
     r.send("spawn").await;
-    // The parent turn finishes while the child keeps working: §3.1's "background work outlives the turn".
+    // The parent turn finishes while the child keeps working: "background work outlives the turn".
     r.wait_type(T::TurnCompleted).await;
     r.barrier().await;
     r.wait_type(T::TaskStarted).await;
@@ -928,7 +930,7 @@ async fn stops_the_background_fleet_instead_of_returning_a_no_op() {
     r.stop().await;
 }
 
-// codex session — Stop closes a child re-engaged after it completed (I5)
+// codex session — Stop closes a child re-engaged after it completed
 
 /// the relaunch registers the new run, so a session-scoped Stop closes it `stopped`
 #[rt::test]
@@ -957,7 +959,7 @@ async fn the_relaunch_registers_the_new_run_so_a_session_scoped_stop_closes_it_s
     r.stop().await;
 }
 
-// codex session — a collab child's own calls (Task 3)
+// codex session — a collab child's own calls
 
 /// A child's item as its own thread reports it: the child's call, under the child's namespace.
 fn child_command(id: &str, status: &str) -> Value {
@@ -1076,11 +1078,10 @@ async fn a_child_s_approval_rows_ride_the_parent_turn_live_when_the_request_arri
     idle.stop().await;
 }
 
-// codex session — a collab child's open cards end with the child (follow-ups 2026-09-25)
+// codex session — a collab child's open cards end with the child
 //
-// The gap: a child's own turn was interrupted (or failed, or its thread closed) with one of its cards open, and the card stayed open, blocking the
-// composer and the MCP's send_message, until the user answered it or pressed Stop. Nothing waits on an answer to it any more (fixtures README observation
-// 20). The card is settled as a Stop settles one, once, on the turn stamp it was opened with, and nothing is answered on the wire.
+// Nothing waits on an answer once the child's turn or thread ended (fixtures README observation 20). The card is settled as a Stop settles one: once, on
+// its opening turn stamp, nothing answered on the wire.
 
 async fn an_approval_open_as_the_child_s_turn_ends(step: MockChildAskStep) {
     let r = rig(child_ends(MockChildItem::Command, &[step, MockChildAskStep::Resolved]));
@@ -1249,7 +1250,7 @@ async fn another_child_s_end_leaves_this_child_s_card_open_for_its_answer() {
 #[rt::test]
 async fn the_parent_s_own_cards_are_untouched_by_a_child_s_end_or_another_request_s_resolution() {
     // A child's end reaches the child's cards only, and a resolution only the card it names. A message-mode question is never a parked request, so
-    // nothing here can reach it either (§6.2).
+    // nothing here can reach it either.
     let r = rig(MockConfig::turns([command_approval("ls -1")]));
     r.start().await;
     let turn = r.send("ls").await;
@@ -1276,13 +1277,12 @@ async fn the_parent_s_own_cards_are_untouched_by_a_child_s_end_or_another_reques
     r.approve(&opened, ApprovalDecision::Accept);
     let resolved = r.wait_type(T::RequestResolved).await;
     assert_eq!(payload(&resolved), json!({ "requestType": "command_execution_approval", "decision": "accept" }));
-    let turn_id = turn.turn_id;
-    r.wait(move |event| event.event_type() == T::TurnCompleted && event.turn_id.as_ref() == Some(&turn_id), "the parent's turn ran on").await;
+    r.turn_over(&turn).await;
     assert_eq!(r.answers_to(&opened), [json!({ "decision": "accept" })]);
     r.stop().await;
 }
 
-// codex session — the parent's own card nobody answered (sweep, follow-ups 2026-09-25)
+// codex session — the parent's own card nobody answered
 //
 // Its turn's end, its thread's close, or a `serverRequest/resolved` naming it ends the wait on it (a card still parked is never the ack of our own answer:
 // every path that answers takes the card out before it writes). Left parked, the card paused the session's watchdog for every later turn, held one of the
@@ -1318,6 +1318,7 @@ async fn a_parent_card_resolved_mid_turn_is_cancelled_once_frees_its_slot_and_wa
     for card in [Card::Approval, Card::Question] {
         let r = rig(MockConfig::turns([ask(card, vec![MockParentAskStep::Resolved])]));
         r.start().await;
+        mock_timers();
         let turn = r.plan("go").await;
         let opened = r.card().await;
         let resolved = r.settled(&opened).await;
@@ -1327,9 +1328,12 @@ async fn a_parent_card_resolved_mid_turn_is_cancelled_once_frees_its_slot_and_wa
         r.barrier().await;
         assert_eq!(r.session.summary().active_turn_id.as_ref(), Some(&turn.turn_id), "the turn runs on");
 
-        // A later Stop writes nothing more for it, and never answers it.
-        r.interrupt(Some(&turn.turn_id)).await;
-        r.barrier().await;
+        // The provider stays silent for a whole window, the longer one while the command's item is open. The watchdog's Stop writes nothing more for the
+        // card, and never answers it.
+        let minutes = if card == Card::Approval { 30 } else { 10 };
+        tick(minutes * 60_000).await;
+        r.turn_over(&turn).await;
+        assert_eq!(r.sent("turn/interrupt").len(), 1, "the watchdog fired");
         assert_eq!(r.resolutions_of(&opened).len(), 1);
         assert!(r.answers_to(&opened).is_empty());
         r.stop().await;
@@ -1344,11 +1348,10 @@ async fn a_parent_card_open_as_its_turn_ends_is_cancelled_once_after_the_end_and
         for steps in [vec![TurnInterrupted], vec![TurnInterrupted, Resolved]] {
             let r = rig(MockConfig::turns([ask(card, steps.clone()), MockTurnScript::Silent]));
             r.start().await;
+            mock_timers();
             let turn = r.plan("go").await;
             let opened = r.card().await;
-            let turn_id = turn.turn_id.clone();
-            let ended = move |event: &RuntimeEvent| event.event_type() == T::TurnCompleted && event.turn_id.as_ref() == Some(&turn_id);
-            let turn_ended = r.wait(ended, "the turn's end").await;
+            let turn_ended = r.turn_over(&turn).await;
             let resolved = r.settled(&opened).await;
             assert_eq!(payload(&resolved)["withdrawn"], true, "{card:?} {steps:?}");
             assert_eq!(resolved.turn_id.as_ref(), Some(&turn.turn_id), "the card's own turn, ended as it was");
@@ -1360,8 +1363,10 @@ async fn a_parent_card_open_as_its_turn_ends_is_cancelled_once_after_the_end_and
             let next = r.plan("again").await;
             assert_eq!(r.session.summary().active_turn_id.as_ref(), Some(&next.turn_id));
 
-            r.interrupt(None).await;
             r.barrier().await;
+            tick(10 * 60_000).await;
+            r.turn_over(&next).await;
+            assert_eq!(r.sent("turn/interrupt").len(), 1, "the watchdog fired");
             assert_eq!(r.resolutions_of(&opened).len(), 1, "a later Stop writes nothing more");
             assert!(r.answers_to(&opened).is_empty(), "and sends nothing");
             r.stop().await;
@@ -1391,7 +1396,7 @@ async fn the_parent_s_own_thread_closing_with_a_card_open_cancels_it_once_never_
 #[rt::test]
 async fn a_card_no_turn_raised_outlives_a_turn_s_end_and_its_thread_s_close_ends_it() {
     // An MCP server may ask outside any turn (`turnId: null`): a turn's end says nothing about whether anything still waits on it.
-    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow it?".to_owned(), turnless: Some(true) };
+    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow it?".to_owned(), turnless: Some(true), ..Default::default() };
     let r = rig(MockConfig::turns([MockTurnScript::Elicitation(ask)]));
     r.start().await;
     let turn = r.send("go").await;
@@ -1410,7 +1415,7 @@ async fn a_card_no_turn_raised_outlives_a_turn_s_end_and_its_thread_s_close_ends
     r.stop().await;
 }
 
-// codex session — the liveness watchdog really pauses (Q1 finding 16)
+// codex session — the liveness watchdog really pauses
 
 /// answering a card that outlived the window does not kill the turn
 #[rt::test]
@@ -1451,7 +1456,7 @@ async fn settles_the_turn_fails_parked_requests_and_only_then_emits_session_exit
     assert_eq!(payload(&events[turn])["state"], "failed", "a non-zero exit settles the turn failed");
 
     // A SIGTERM'd child writes not one further byte (fixtures README obs. 16), so the exit is the ONLY thing that can close its in-progress item: the
-    // `14-…` capture's dangling `command_execution` (R3 finding 1).
+    // `14-…` capture's dangling `command_execution`.
     let (closed, opened) = (r.of_type(T::ItemCompleted), r.of_type(T::ItemStarted));
     assert!(!opened.is_empty(), "the turn really opened a tool item");
     for open in &opened {
@@ -1467,6 +1472,59 @@ async fn settles_the_turn_fails_parked_requests_and_only_then_emits_session_exit
     assert!(r.closed.get());
     let refused = r.session.send_turn(CodexSendTurnInput::text("y")).await.unwrap_err();
     assert_matches_re!(refused.message(), "not connected");
+    r.stop().await;
+}
+
+/// a crash is reported as itself, not as an earlier turn's error
+#[rt::test]
+async fn a_crash_is_reported_as_itself_not_as_an_earlier_turn_s_error() {
+    let turns = MockConfig::turns([MockTurnScript::Silent, MockTurnScript::ExitMidTurn(MockExitMidTurn { exit_code: 1 })]);
+    let r = rig(MockConfig { thread_id: Some("own".to_owned()), ..turns });
+    r.start().await;
+    let turn_id = r.send("x").await.turn_id;
+    let error = json!({ "message": "You've hit your usage limit.", "codexErrorInfo": null, "additionalDetails": null });
+    r.notify("error", json!({ "error": error, "willRetry": false, "threadId": "own", "turnId": turn_id })).await;
+    assert_eq!(r.session.summary().last_error.as_deref(), Some("You've hit your usage limit."));
+    r.interrupt(Some(&turn_id)).await;
+    r.wait_type(T::TurnCompleted).await;
+    assert_eq!(r.session.summary().last_error, None, "the turn that failed is over");
+
+    r.send("y").await;
+    r.wait_type(T::SessionExited).await;
+    let settled = r.of_type(T::TurnCompleted);
+    assert_matches_re!(payload(settled.last().unwrap())["errorMessage"].as_str().unwrap(), "code 1");
+    r.stop().await;
+}
+
+/// a crash's exit says what the child wrote to stderr
+#[rt::test]
+async fn a_crash_s_exit_says_what_the_child_wrote_to_stderr() {
+    let turns = MockConfig::turns([MockTurnScript::ExitMidTurn(MockExitMidTurn { exit_code: 1 })]);
+    let r = rig(MockConfig { stderr: Some("ERROR codex: the state store is corrupt\n".to_owned()), ..turns });
+    r.start().await;
+    let is_row = |event: &RuntimeEvent| payload(event)["message"].as_str().is_some_and(|message| message.contains("state store"));
+    r.events.wait_for(is_row, "the stderr row").await.unwrap();
+    r.send("x").await;
+    let exited = payload(&*r.wait_type(T::SessionExited).await);
+    assert_matches_re!(exited["reason"].as_str().unwrap(), "code 1\n.*the state store is corrupt$");
+    r.stop().await;
+}
+
+/// a slow MCP App request fails alone, without the turn that is running
+#[rt::test]
+async fn a_slow_mcp_app_request_fails_alone_without_the_turn_that_is_running() {
+    let mcp_apps = MockMcpApps { contents: Some(MockMcpAppContents::Hang), tools: None };
+    let r = rig(MockConfig { mcp_apps: Some(mcp_apps), ..silent() });
+    r.start().await;
+    r.send("x").await;
+    mock_timers();
+    let read = r.session.mcp_read_resource(McpAppReadResourceInput { server: "apps".to_owned(), uri: "ui://apps/data.json".to_owned() });
+    r.wait_for_sent("mcpServer/resource/read").await;
+    tick(120_000).await;
+    assert_matches_re!(read.await.unwrap_err().message(), "mcpServer/resource/read timed out after 120000ms");
+    r.barrier().await;
+    assert!(r.session.is_live());
+    assert!(!r.has(T::TurnCompleted), "the turn runs on");
     r.stop().await;
 }
 
@@ -1511,7 +1569,7 @@ async fn an_interrupt_withdraws_a_parked_card_one_row_on_its_own_stamps_and_stil
         assert_eq!(payload(&rows[0]), withdrawn(card), "nobody answered it");
         assert_eq!(rows[0].turn_id, opened.turn_id, "on the turn the card was opened with");
         let answer = if card == Card::Approval { json!({ "decision": "cancel" }) } else { json!({ "answers": {} }) };
-        assert_eq!(r.last_result(), Some(answer), "the server's request is still answered before the interrupt (§4.1)");
+        assert_eq!(r.last_result(), Some(answer), "the server's request is still answered before the interrupt");
         r.stop().await;
         assert_eq!(r.resolutions_of(&opened).len(), 1, "a later Stop writes nothing more");
     }
@@ -1557,7 +1615,7 @@ async fn the_user_s_own_cancel_is_an_answer_its_normal_row_never_withdrawn() {
 /// a missing binary is an outcome, not an exception that hides the cause
 #[rt::test]
 async fn a_missing_binary_is_an_outcome_not_an_exception_that_hides_the_cause() {
-    let r = rig_on(Err("/nonexistent/codex-binary"), |_| {});
+    let r = rig_on("/nonexistent/codex-binary", |_| {});
     r.session.start().await.unwrap_err();
     let exited = payload(&*r.wait_type(T::SessionExited).await);
     assert_eq!(exited["exitKind"], "error");
@@ -1588,7 +1646,6 @@ async fn a_child_that_never_answers_initialize_is_killed_by_the_deadline() {
     let (stdout, stderr) = (PassThrough::new(), PassThrough::new());
     let child = Rc::new(ProviderChild {
         pid: None,
-        process: None,
         box_: None,
         stdin: PassThrough::new().into(),
         stdout: stdout.clone().into(),
@@ -1610,8 +1667,8 @@ async fn a_child_that_never_answers_initialize_is_killed_by_the_deadline() {
             Promise::resolved(reason)
         }),
     });
-    let launch = CodexBoxLaunch { launch: Rc::new(ScriptedBox(child.clone())), env_unset: vec![], host_codex_home: None };
-    let r = rig_on(Err("/mock/codex"), |options| options.box_ = Some(launch));
+    let launch = CodexBoxLaunch { launch: Rc::new(ScriptedBox(child.clone())), env_unset: vec![], host_env: Env::new(), host_codex_home: None };
+    let r = rig_on("/mock/codex", |options| options.box_ = Some(launch));
     mock_timers();
     let outcome = r.session.start();
     r.wait_for_sent("initialize").await;
@@ -1635,14 +1692,14 @@ async fn a_child_that_exits_before_the_handshake_settles_the_session() {
     r.stop().await;
 }
 
-// codex session — request ids are unique across a thread's SESSIONS (R2-1)
+// codex session — request ids are unique across a thread's SESSIONS
 
 /// a second session of the same thread never reuses the first's request ids
 #[rt::test]
 async fn a_second_session_of_the_same_thread_never_reuses_the_first_s_request_ids() {
     // A thread outlives its provider sessions (host restart → `thread/resume`), but the request counter restarts at 1 with each one. Spelled
     // `codex-<threadId>-<n>`, the first approval of session two was identical to the first approval of session one, which the host had already resolved
-    // and TOMBSTONED, so the new card was swallowed and the turn hung on a prompt the user never saw (E2E round 2).
+    // and TOMBSTONED, so the new card was swallowed and the turn hung on a prompt the user never saw.
     //
     // One shared context across both sessions, exactly as the host has one adapter context for every session it opens.
     let context = create_fake_context(|_| {}).context;
@@ -1703,10 +1760,21 @@ async fn a_failed_resume_falls_back_to_a_fresh_thread_and_tells_the_user() {
     r.start().await;
     assert_eq!(r.sent("thread/start").len(), 1, "fell back to a fresh thread");
     // A `runtime.warning` renders tone `info` and got buried among the host's bubblewrap notices, so the user believed they had reopened their
-    // conversation (E2E E5/E19). Losing a conversation is an ERROR row.
+    // conversation. Losing a conversation is an ERROR row.
     let errors = r.of_type(T::RuntimeError);
     let surfaced = errors.first().expect("never a silent degrade");
     assert_eq!(payload(surfaced)["class"], "provider_error");
+    r.stop().await;
+}
+
+/// an app-server that dies while resuming fails the start and claims no new conversation
+#[rt::test]
+async fn an_app_server_that_dies_while_resuming_fails_the_start_and_claims_no_new_conversation() {
+    let mock = MockConfig { exit_on_resume: Some(true), ..Default::default() };
+    let r = rig_with(mock, |options| options.resume_cursor = Some(json!({ "threadId": "prior-thread" })));
+    r.session.start().await.unwrap_err();
+    r.wait_type(T::SessionExited).await;
+    assert!(r.of_type(T::RuntimeError).is_empty());
     r.stop().await;
 }
 
@@ -1734,13 +1802,48 @@ async fn sends_native_compaction_to_the_provider_thread() {
     r.stop().await;
 }
 
+/// a Stop before the compaction's turn has started interrupts it when it does
+#[rt::test]
+async fn a_stop_before_the_compactions_turn_interrupts_it() {
+    let r = rig(MockConfig { thread_id: Some("provider-compact".to_owned()), ..MockConfig::turns([]) });
+    r.start().await;
+    r.session.compact().await.unwrap();
+    r.session.interrupt_turn(None, CodexInterruptOptions::default()).await.unwrap();
+    assert_eq!(r.sent("turn/interrupt").len(), 0, "no turn to name yet");
+
+    let started = |id: &str| json!({ "threadId": "provider-compact", "turn": turn_of(id, "inProgress") });
+    r.notify("turn/started", started("compact-1")).await;
+    r.wait_for_sent("turn/interrupt").await;
+    r.session.read_thread().await.unwrap();
+    assert_eq!(r.sent("turn/interrupt"), [json!({ "threadId": "provider-compact", "turnId": "compact-1" })]);
+
+    // The Stop was that compaction's: the next turn runs.
+    r.notify("turn/started", started("later")).await;
+    assert_eq!(r.sent("turn/interrupt").len(), 1);
+    r.stop().await;
+}
+
+/// a message sent after that Stop is not interrupted in the compaction's place
+#[rt::test]
+async fn a_message_after_that_stop_is_not_interrupted() {
+    let r = rig(MockConfig::turns([MockTurnScript::Silent]));
+    r.start().await;
+    r.session.compact().await.unwrap();
+    r.session.interrupt_turn(None, CodexInterruptOptions::default()).await.unwrap();
+    r.send("go on").await;
+    r.wait_type(T::TurnStarted).await;
+    r.session.read_thread().await.unwrap();
+    assert_eq!(r.sent("turn/interrupt").len(), 0);
+    r.stop().await;
+}
+
 // codex session — rollback
 
 fn ids(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|id| (*id).to_owned()).collect()
 }
-fn target(first_removed: &str, dropped: &[&str], retained: &[&str]) -> Option<RollbackTarget> {
-    Some(RollbackTarget { first_removed_turn_id: first_removed.to_owned(), dropped_turn_ids: ids(dropped), retained_turn_ids: ids(retained) })
+fn target(first_removed: &str, dropped: &[&str], retained: &[&str]) -> RollbackTarget {
+    RollbackTarget { first_removed_turn_id: first_removed.to_owned(), dropped_turn_ids: ids(dropped), retained_turn_ids: ids(retained) }
 }
 /// A thread with this history, newest first.
 fn history(turn_ids: &[&str]) -> MockConfig {
@@ -1773,7 +1876,7 @@ async fn rewinds_a_legacy_thread_through_a_verified_fork_and_continues_on_its_ne
     };
     let r = rig_with(mock, |options| options.resume_cursor = Some(json!({ "threadId": "old" })));
     r.start().await;
-    let replacement = r.session.rollback_thread(2, target("t2", &["t2", "t3"], &["t1"])).await.unwrap();
+    let replacement = r.session.rollback_thread(target("t2", &["t2", "t3"], &["t1"])).await.unwrap();
     assert_eq!(replacement.unwrap().resume_cursor, Some(json!({ "threadId": "cut" })));
     let turns = r.session.read_thread().await.unwrap().turns;
     assert_eq!(turns.iter().map(|turn| turn.id.as_str()).collect::<Vec<_>>(), ["t1"]);
@@ -1796,7 +1899,7 @@ async fn keeps_the_original_legacy_thread_when_a_fork_ignored_the_cut() {
         ..Default::default()
     });
     r.start().await;
-    assert_matches_re!(r.session.rollback_thread(1, None).await.unwrap_err().message(), "did not preserve");
+    assert_matches_re!(r.session.rollback_thread(target("t2", &["t2"], &["t1"])).await.unwrap_err().message(), "did not preserve");
     assert_eq!(r.session.summary().resume_cursor, Some(json!({ "threadId": "old" })));
     r.barrier().await;
     assert_eq!(r.sent("thread/unsubscribe"), [json!({ "threadId": "uncut" })]);
@@ -1808,11 +1911,11 @@ async fn keeps_the_original_legacy_thread_when_a_fork_ignored_the_cut() {
 async fn never_calls_the_dead_thread_rollback_it_lists_turns_then_reverts() {
     let r = rig(history(&["turn-newest", "turn-older", "turn-oldest"]));
     r.start().await;
-    r.session.rollback_thread(1, None).await.unwrap();
+    r.session.rollback_thread(target("turn-newest", &["turn-newest"], &["turn-oldest", "turn-older"])).await.unwrap();
 
     assert_eq!(r.sent("thread/rollback").len(), 0, "that endpoint is dead");
     assert!(!r.sent("thread/turns/list").is_empty());
-    assert_eq!(r.sent("thread/revert")[0]["beforeTurnId"], "turn-newest", "rolling back one turn reverts before the newest");
+    assert_eq!(r.sent("thread/revert")[0]["beforeTurnId"], "turn-newest");
     // History is still available to an explicit reader.
     let snapshot = r.session.read_thread().await.unwrap();
     assert_eq!(snapshot.thread_id, "thread-1");
@@ -1821,24 +1924,14 @@ async fn never_calls_the_dead_thread_rollback_it_lists_turns_then_reverts() {
     r.stop().await;
 }
 
-/// reverting further back than the history refuses rather than half-performing
+/// reverts before the turn the host NAMED, even where a count would point elsewhere
 #[rt::test]
-async fn reverting_further_back_than_the_history_refuses_rather_than_half_performing() {
-    let r = rig(history(&["only-one"]));
-    r.start().await;
-    assert_matches_re!(r.session.rollback_thread(5, None).await.unwrap_err().message(), "cannot roll back 5 turn");
-    assert_eq!(r.sent("thread/revert").len(), 0, "nothing was touched");
-    r.stop().await;
-}
-
-/// reverts before the turn the host NAMED, even where its count points elsewhere
-#[rt::test]
-async fn reverts_before_the_turn_the_host_named_even_where_its_count_points_elsewhere() {
+async fn reverts_before_the_turn_the_host_named_even_where_a_count_would_point_elsewhere() {
     // Compaction runs as a whole extra turn (fixtures README observation 8): the provider's list holds a turn the host's fold did not count, so the
     // 2nd-newest turn is not the one the user rewound to.
     let r = rig(history(&["turn-3", "turn-compact", "turn-2", "turn-1"]));
     r.start().await;
-    r.session.rollback_thread(2, target("turn-2", &["turn-2", "turn-3"], &["turn-1"])).await.unwrap();
+    r.session.rollback_thread(target("turn-2", &["turn-2", "turn-3"], &["turn-1"])).await.unwrap();
 
     let reverts = r.sent("thread/revert");
     assert_eq!(reverts.len(), 1);
@@ -1855,7 +1948,7 @@ async fn reverts_before_the_turn_the_host_named_even_where_its_count_points_else
 async fn refuses_a_turn_the_thread_no_longer_holds_and_reverts_nothing() {
     let r = rig(history(&["turn-2", "turn-1"]));
     r.start().await;
-    let refused = r.session.rollback_thread(1, target("turn-gone", &["turn-gone"], &["turn-1", "turn-2"])).await.unwrap_err();
+    let refused = r.session.rollback_thread(target("turn-gone", &["turn-gone"], &["turn-1", "turn-2"])).await.unwrap_err();
     assert_matches_re!(refused.message(), "codex: the turn to rewind to is no longer in this thread");
     assert_eq!(r.sent("thread/revert").len(), 0, "an unresolvable id is a refusal, never a count-based guess");
     r.stop().await;
@@ -1866,7 +1959,7 @@ async fn refuses_a_turn_the_thread_no_longer_holds_and_reverts_nothing() {
 async fn pages_back_only_as_far_as_the_named_turn_and_reads_ids_without_items() {
     let r = rig(MockConfig { turns_page_size: Some(2), ..history(&["t7", "t6", "t5", "t4", "t3", "t2", "t1"]) });
     r.start().await;
-    r.session.rollback_thread(1, target("t3", &["t3", "t4", "t5", "t6", "t7"], &["t1", "t2"])).await.unwrap();
+    r.session.rollback_thread(target("t3", &["t3", "t4", "t5", "t6", "t7"], &["t1", "t2"])).await.unwrap();
 
     let frames = r.received();
     let revert_at = first_of(&frames, "thread/revert").expect("the revert was sent");
@@ -1879,12 +1972,12 @@ async fn pages_back_only_as_far_as_the_named_turn_and_reads_ids_without_items() 
     r.stop().await;
 }
 
-// codex session — stderr is home-path redacted (S1 finding 4)
+// codex session — stderr is home-path redacted
 
 /// collapses the account home and HOME to ~ before the line leaves the host
 #[rt::test]
 async fn collapses_the_account_home_and_home_to_a_tilde_before_the_line_leaves_the_host() {
-    // §3.1: the excerpt is "redacted before it leaves the host, home paths collapsed to `~`". The redaction only collapses the dirs it is HANDED, so this is
+    // The excerpt is "redacted before it leaves the host, home paths collapsed to `~`". The redaction only collapses the dirs it is HANDED, so this is
     // a call-site test: its own tests cannot catch a `StderrCapture` built with no options.
     let account_home = "/var/lib/orquester/daemon/agent-accounts/codex/acc-secret/home";
     let stderr = Some(format!("ERROR codex: cannot read {account_home}/auth.json (HOME=/var/lib/orquester)\n"));
@@ -1926,7 +2019,7 @@ async fn logs_sent_and_received_frames_under_their_owning_thread() {
     r.stop().await;
 }
 
-// Goals (goals §6.2)
+// Goals
 
 /// The mock's default stored goal, normalised: what the fold would hold.
 fn known_goal(status: AgentGoalStatus) -> AgentGoal {
@@ -1992,7 +2085,7 @@ fn goals_disabled() -> Option<MockRpcError> {
     Some(MockRpcError::new(-32600, "goals feature is disabled"))
 }
 
-// codex session — /goal is mapped onto thread/goal/* (goals §6.2.3)
+// codex session — /goal is mapped onto thread/goal/*
 
 /// status with no goal says so, and asks only thread/goal/get
 #[rt::test]
@@ -2056,7 +2149,7 @@ async fn edit_changes_the_objective_in_place_replaced_status_kept() {
 /// edit with no goal says so and changes nothing — never a set
 #[rt::test]
 async fn edit_with_no_goal_says_so_and_changes_nothing() {
-    // A bare `set {objective}` would CREATE an active goal here, which is not what "edit" asked for (fix round 1, ruling 1).
+    // A bare `set {objective}` would CREATE an active goal here, which is not what "edit" asked for.
     let r = rig(silent());
     r.start().await;
     assert_eq!(r.goal(edit("Ship it")).await, said("No goal is set. Use /goal <objective> to set one."));
@@ -2126,7 +2219,7 @@ async fn a_provider_error_rejects_with_the_provider_s_own_message() {
     r.stop().await;
 }
 
-/// a get a notification overtook is discarded (goals §6.2.5)
+/// a get a notification overtook is discarded
 #[rt::test]
 async fn a_get_a_notification_overtook_is_discarded() {
     // #8615: re-emitting a stale `get` put an older goal back over a newer one.
@@ -2138,7 +2231,7 @@ async fn a_get_a_notification_overtook_is_discarded() {
     r.stop().await;
 }
 
-// codex session — Stop pauses an active goal first (goals §6.2.4)
+// codex session — Stop pauses an active goal first
 
 /// still interrupts when the pause fails, and logs why
 #[rt::test]
@@ -2228,7 +2321,7 @@ async fn stopping_the_session_never_pauses() {
     assert_eq!(r.sent("turn/interrupt").len(), 1, "the turn itself still stops");
 }
 
-// codex session — the adapter's own watchdog stands down for an active goal (fix round 1)
+// codex session — the adapter's own watchdog stands down for an active goal
 
 /// with no goal it fires as it always did, and pauses nothing
 #[rt::test]
@@ -2287,7 +2380,7 @@ async fn an_open_tool_does_not_bring_it_back_either() {
     r.stop().await;
 }
 
-// codex session — the resume snapshot against the fold's goal (goals §6.2.2)
+// codex session — the resume snapshot against the fold's goal
 
 /// the goal the fold already has is no news, and nothing is asked on session start
 #[rt::test]
@@ -2365,7 +2458,7 @@ async fn with_no_snapshot_the_first_turn_closes_the_window_and_a_later_update_is
     r.stop().await;
 }
 
-// codex adapter — the goal surface (goals §4.6)
+// codex adapter — the goal surface
 
 /// goalCommand needs a live session, exactly as sendTurn does
 #[rt::test]
@@ -2421,7 +2514,7 @@ async fn hands_the_fold_s_goal_and_the_carry_to_the_session_and_stop_pauses_befo
     let pause = received.iter().position(is_pause).expect("the adapter's Stop paused the goal");
     assert!(pause < first_of(&received, "turn/interrupt").unwrap());
 
-    // Goals §4.6 `GoalCommandOptions`: the adapter hands the model through.
+    // `GoalCommandOptions`: the adapter hands the model through.
     let options = GoalCommandOptions { model_selection: Some(model("gpt-5.6-luna")), ..Default::default() };
     adapter.goal_command("thread-1", HostGoalCommand::Status, options).await.unwrap();
     let updates = sent_frames(&server.0.received().unwrap(), "thread/settings/update");
@@ -2429,7 +2522,7 @@ async fn hands_the_fold_s_goal_and_the_carry_to_the_session_and_stop_pauses_befo
     adapter.stop_all().await.unwrap();
 }
 
-// codex session — a /goal right after an account switch waits for the carry (fix round 1)
+// codex session — a /goal right after an account switch waits for the carry
 
 /// Switched with a paused goal to carry.
 fn switched(options: &mut CodexSessionOptions) {
@@ -2481,7 +2574,7 @@ async fn a_reply_read_before_the_snapshot_is_stale_and_the_carry_still_happens()
     r.stop().await;
 }
 
-// codex session — replies are read only where no notification follows (fix round 1)
+// codex session — replies are read only where no notification follows
 
 /// a stale update trailing the pause's reply makes no `resumed` flicker
 #[rt::test]
@@ -2499,7 +2592,7 @@ async fn a_stale_update_trailing_the_pause_s_reply_makes_no_resumed_flicker() {
     r.stop().await;
 }
 
-// codex session — the host's conditional resume of a held goal (goals §5.7)
+// codex session — the host's conditional resume of a held goal
 
 fn only_if_paused() -> GoalCommandOptions {
     GoalCommandOptions { only_if_paused: true, ..Default::default() }
@@ -2552,7 +2645,7 @@ async fn decides_on_codex_s_reply_not_on_a_stale_update_the_get_let_through_firs
     r.stop().await;
 }
 
-// codex session — one deadline per /goal command (fix round 1)
+// codex session — one deadline per /goal command
 
 /// a slow goal store fails the whole command at ONE deadline, and starts nothing after it
 #[rt::test]
@@ -2574,7 +2667,7 @@ async fn a_slow_goal_store_fails_the_whole_command_at_one_deadline_and_starts_no
     r.stop().await;
 }
 
-// codex session — a model picked with /goal reaches the goal's turns (final fix wave)
+// codex session — a model picked with /goal reaches the goal's turns
 
 fn with_luna() -> GoalCommandOptions {
     let luna: ModelSelection = json::from_value(json!({ "model": "gpt-5.6-luna", "options": [{ "id": "effort", "value": "high" }] })).unwrap();
@@ -2622,7 +2715,7 @@ async fn a_refused_settings_update_is_logged_and_the_goal_command_still_runs() {
     r.stop().await;
 }
 
-// codex session — a pause never waits for the goal to settle (final fix wave)
+// codex session — a pause never waits for the goal to settle
 
 /// answers at once while a resume snapshot is still outstanding
 #[rt::test]
@@ -2642,7 +2735,7 @@ async fn answers_at_once_while_a_resume_snapshot_is_still_outstanding() {
     r.stop().await;
 }
 
-// codex session — a "no goal" answer reconciles a drifted fold (micro-fix)
+// codex session — a "no goal" answer reconciles a drifted fold
 
 /// {pause, resume, edit, clear} with no goal on the provider clears the goal the fold still shows
 #[rt::test]
@@ -2675,7 +2768,7 @@ async fn a_no_goal_answer_clears_the_goal_the_fold_still_shows() {
     }
 }
 
-// codex session — a typed /goal pause on a goal at its budget (micro-fix)
+// codex session — a typed /goal pause on a goal at its budget
 
 /// says it already stopped there, and sends nothing
 #[rt::test]

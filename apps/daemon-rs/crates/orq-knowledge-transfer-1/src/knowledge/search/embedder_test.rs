@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/knowledge/search/embedder.test.ts
 use super::{
-    KnowledgeEmbedKind, KnowledgeEmbedder, KnowledgeEmbedderSource, OnnxEmbedderOptions, OnnxSentenceEmbedder, RuntimeEmbedderOptions, runtime_embedder_source,
+    KnowledgeEmbedKind, KnowledgeEmbedder, KnowledgeEmbedderSource, OnnxEmbedderOptions, OnnxSentenceEmbedder, runtime_embedder_source,
 };
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use onnx::testing::{MockGuard, mock_create};
-use onnx::{InferenceSession, InferenceSessionHandler, RunOptions, Tensor};
+use onnx::{InferenceSession, InferenceSessionHandler, Tensor};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRuntime, KnowledgeRuntimePort, KnowledgeVectorThresholds};
 use rt::Result;
 use rt::console::{Logger, silent};
@@ -96,7 +96,7 @@ impl InferenceSessionHandler for FakeSession {
     fn output_names(&self) -> Vec<String> {
         vec!["last_hidden_state".into()]
     }
-    async fn run(&self, feeds: IndexMap<String, Tensor>, _fetches: Vec<String>, _options: RunOptions) -> Result<IndexMap<String, Tensor>> {
+    async fn run(&self, feeds: IndexMap<String, Tensor>) -> Result<IndexMap<String, Tensor>> {
         assert_eq!(feeds.len(), 2);
         let [rows, width] = feeds["input_ids"].dims[..] else { panic!("not a matrix") };
         let ids = feeds["input_ids"].data.as_i64().unwrap();
@@ -287,7 +287,7 @@ async fn runtime_availability_and_model_changes_configure_actual_embedding_and_p
     let (native, _guard) = native_session();
     let dir = model_dir();
     let runtime = Rc::<FakeRuntime>::default();
-    let source = runtime_embedder_source(runtime.clone(), RuntimeEmbedderOptions { logger: Some(silent()), ..Default::default() });
+    let source = runtime_embedder_source(runtime.clone(), Some(silent()));
     let changes = Rc::new(Cell::new(0));
     let seen = changes.clone();
     source.on_change(Rc::new(move || seen.set(seen.get() + 1)));

@@ -1,5 +1,5 @@
 /**
- * The skill and command editor's "Write" rules (agent profile spec §7.4): the
+ * The skill and command editor's "Write" rules: the
  * frontmatter fields it shows for the agent and kind, the form, and the draft.
  *
  * A skill's name is its directory name and its frontmatter `name`, one input.

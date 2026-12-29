@@ -1,19 +1,19 @@
-// Workflows family (unified MCP design 2026-10-15 §4.1, §7.1, §7.2, D-25) — owned by plan Task 10.
+// Workflows family.
 //
-// The pure half the workflow tools (`./workflows.ts`) and the saved-prompt tools (Task 12) share,
+// The pure half the workflow tools (`./workflows.ts`) and the saved-prompt tools share,
 // reaching the daemon through `DaemonApi` only (the catalog's import-graph rule):
 //
 // - the workflow route helpers (errors, problems, reads);
-// - a workflow's project UNION (D-25): its project (an existing one, or a temporary one in a
+// - a workflow's project UNION: its project (an existing one, or a temporary one in a
 //   workspace), every block's `projectOverride`, a `set_project` op's project, and — recursively —
 //   every sub-workflow a `workflow` block runs;
-// - the Admin cards' COMPLETE previews (§7.1): triggers, every block with code/shell sources, HTTP
+// - the Admin cards' COMPLETE previews: triggers, every block with code/shell sources, HTTP
 //   requests and agent prompts in full (a saved prompt's current body in full, labelled with its
 //   title), the union with each workspace's git identity, validation problems, and for an edit the
 //   ops and a graph diff;
-// - the pins those previews freeze (§7.2: the workflow revision, each shown prompt's SHA-256) and
+// - the pins those previews freeze (the workflow revision, each shown prompt's SHA-256) and
 //   their re-verification (`PREVIEW_STALE`);
-// - for Task 12: which workflows reference a saved prompt (`workflowsReferencingPrompt`);
+// - which workflows reference a saved prompt (`workflowsReferencingPrompt`);
 // - the workflows that run one as a sub-workflow (`workflowCallers`).
 // The last two read the daemon's reference index (`workflowRoutes.workflowReferences` /
 // `promptReferences`), which the workflow store keeps in step with every save; an answer the index
@@ -45,19 +45,16 @@ import {
   type WorkspaceSummary
 } from "@orquester/api";
 
+import { isRecord } from "@orquester/config/json";
 import { canonicalProject, projectNamesFor } from "../addressing.ts";
 import type { ScopeClaim, ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonResponse } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { daemonError, expectOk, ToolError } from "../errors.ts";
 import { clipText } from "../result.ts";
 
 // ---------------------------------------------------------------------------
 // Route helpers
 // ---------------------------------------------------------------------------
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 const ERROR_HINTS: Record<string, string> = {
   WORKFLOW_NOT_FOUND: " list_workflows shows the workflows and their ids.",
@@ -213,13 +210,6 @@ export async function validateDefinition(api: DaemonApi, workflow: unknown): Pro
 // Labels
 // ---------------------------------------------------------------------------
 
-const AGENT_LABELS: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
-
-/** "Claude" for a chat caller's agent; "An agent" otherwise. */
-export function agentLabel(caller: ToolCaller): string {
-  return caller.kind === "thread" ? (AGENT_LABELS[caller.agentId] ?? caller.agentId) : "An agent";
-}
-
 /** "ws/project" for an existing project, words for a temp one. */
 export function workflowProjectLabel(project: WorkflowProject, workspacesDir: string): string {
   if (project.kind === "existing") {
@@ -237,7 +227,7 @@ function canonicalLabel(path: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// The project union (D-25)
+// The project union
 // ---------------------------------------------------------------------------
 
 export interface WorkflowUnion {
@@ -266,7 +256,7 @@ async function addMembers(api: DaemonApi, union: WorkflowUnion, members: Workflo
 }
 
 /**
- * The union of every project `definitions` touch (D-25), sub-workflows included (a `workflow` block
+ * The union of every project `definitions` touch, sub-workflows included (a `workflow` block
  * runs its child in the child's own projects: they are part of what the parent does). Stored
  * members are lenient — a project removed since is listed in `missing`, not refused, so a broken
  * workflow can still be fixed or deleted; members a caller names in ARGUMENTS are resolved strictly
@@ -306,7 +296,7 @@ export async function workflowUnion(api: DaemonApi, definitions: readonly { id?:
 }
 
 /**
- * What a card needs for grants (§7.6): every sub-workflow the call runs must be covered by the same
+ * What a card needs for grants: every sub-workflow the call runs must be covered by the same
  * grant (`childWorkflowIds`), and a member that no longer resolves to a project can be judged by no
  * grant — fail closed (`ungrantable`).
  */
@@ -319,7 +309,7 @@ export function unionGrantFields(union: WorkflowUnion): { childWorkflowIds?: str
 }
 
 // ---------------------------------------------------------------------------
-// Callers: the workflows that run one as a sub-workflow (final review: the reverse direction)
+// Callers: the workflows that run one as a sub-workflow (the reverse direction)
 // ---------------------------------------------------------------------------
 
 export interface WorkflowCaller {
@@ -394,39 +384,52 @@ export function callerParts(callers: readonly WorkflowCaller[] | null, verb: "ch
 }
 
 // ---------------------------------------------------------------------------
-// Secrets: a change to what a workflow does with one is never granted (final review)
+// Secrets: a change to what a workflow does with one is never granted
 // ---------------------------------------------------------------------------
 
-/** A `{{ … secrets … }}` template (any field); in a Code block, `secrets` in its source beyond the argument list. */
-const SECRET_TEMPLATE = /\{\{[^}]*\bsecrets\b/;
+/** A `{{ secrets… }}` template (any field): `secrets` as its root, not a block or key of that name. In a Code block, `secrets` in its source beyond the argument list. */
+const SECRET_TEMPLATE = /\{\{\s*secrets\b/;
 const SECRET_IDENTIFIER = /\bsecrets\b/;
-/** A module's destructured argument list (`function ({ input, secrets, … })`, `({ … }) =>`): naming `secrets` there reads nothing. */
+/** A module's destructured argument list: `function ({ input, secrets, … })`, `({ … }) =>`. */
 const ARGUMENT_LISTS = /function\s*\w*\s*\(\s*\{[^}]*\}\s*\)|\(\s*\{[^}]*\}\s*\)\s*=>/g;
+/** `secrets` first taken there under its own name, which reads nothing by itself; a rename (`secrets: s`) or a later default (`s = [secrets]`) gives it another name. */
+const SECRETS_ARGUMENT = /([{,]\s*)secrets(?=\s*[,}=])/;
+/** A destructured list of plain names, one level nested. Quotes, `/`, `[`, `\` and `.` (a string, a comment, a computed key, a rest element) are not read. */
+const PLAIN_LIST = /\{(?:[^{}[\]\\"'`/.]|\{[^{}[\]\\"'`/.]*\})*\}/.source;
+const PLAIN_PARAMETER = `\\(\\s*(?:${PLAIN_LIST}\\s*(?:=\\s*\\{\\s*\\}\\s*)?)?\\)`;
+/** A Code block's entry that takes nothing, or such a list. */
+const PLAIN_ENTRY = new RegExp(`\\bexport\\s+default\\b\\s*(?:async\\b\\s*)?(?:function\\b\\s*[\\w$]*\\s*${PLAIN_PARAMETER}|${PLAIN_PARAMETER}\\s*=>)`, "g");
+/** An export that may be the block's entry. */
+const ENTRY_EXPORT = /\bexport\s*(?:default\b|[{*/])/;
 /** Any template other than a secret's: the block interpolates data another block can shape. */
 const ANY_TEMPLATE = /\{\{/g;
+
+/** A block's config as text to search for templates: its JSON with every escape (a newline, a tab, a quote) as a space, so none joins the word after it. */
+const templateText = (config: unknown): string => JSON.stringify(config ?? {}).replace(/\\./g, " ");
 
 /**
  * Whether a block can read a workflow secret: a `{{ secrets.NAME }}` template in any config field
  * (HTTP URL/headers/query/body, a Shell `env` value, an agent prompt…) or, in a Code block, the
  * `secrets` argument used in its body (the standard `function ({ …, secrets, … })` signature alone
- * does not count). Textual, so best-effort for Code (its process receives every secret); over-matching
- * only costs a card.
+ * does not count) or an entry that can reach its argument whole. Textual, so best-effort for Code (its
+ * process receives every secret); over-matching only costs a card.
  */
 function blockUsesSecrets(node: Pick<WorkflowNode, "type" | "config">): boolean {
   if (node.type === "code") {
     const config: unknown = node.config;
     const source = isRecord(config) && typeof config.source === "string" ? config.source : JSON.stringify(config ?? {});
-    return SECRET_IDENTIFIER.test(source.replace(ARGUMENT_LISTS, ""));
+    if (/\barguments\b/.test(source) || ENTRY_EXPORT.test(source.replace(PLAIN_ENTRY, " "))) return true;
+    return SECRET_IDENTIFIER.test(source.replace(ARGUMENT_LISTS, (list) => list.replace(SECRETS_ARGUMENT, "$1")));
   }
-  return SECRET_TEMPLATE.test(JSON.stringify(node.config ?? {}));
+  return SECRET_TEMPLATE.test(templateText(node.config));
 }
 
 /** Whether a secret-reading block also takes data another block shapes (code reads `nodes`/`input`; a non-secret template). */
 function interpolatesOtherData(node: Pick<WorkflowNode, "type" | "config">): boolean {
   if (node.type === "code") return true;
-  const text = JSON.stringify(node.config ?? {});
+  const text = templateText(node.config);
   const templates = text.match(ANY_TEMPLATE)?.length ?? 0;
-  const secretTemplates = text.match(/\{\{[^}]*\bsecrets\b/g)?.length ?? 0;
+  const secretTemplates = text.match(/\{\{\s*secrets\b/g)?.length ?? 0;
   return templates > secretTemplates;
 }
 
@@ -494,8 +497,6 @@ export interface ReferencedPrompt {
   id: string;
   title: string;
   body: string;
-  /** `null` = global. */
-  projectPath: string | null;
   sha256: string;
 }
 
@@ -517,35 +518,30 @@ export async function resolveSavedPrompts(api: DaemonApi, ids: readonly string[]
       found.set(id, null);
       continue;
     }
-    if (res.status >= 400) throw daemonError(res);
-    const prompt = res.body as SavedPrompt | null;
+    const prompt = expectOk<SavedPrompt | null>(res);
     found.set(id, prompt && typeof prompt.body === "string"
-      ? { id, title: String(prompt.title ?? ""), body: prompt.body, projectPath: prompt.projectPath ?? null, sha256: sha256(prompt.body) }
+      ? { id, title: String(prompt.title ?? ""), body: prompt.body, sha256: sha256(prompt.body) }
       : null);
   }
   return found;
 }
 
-/** A workflow that references a saved prompt, and the blocks that do. */
+/** A workflow that references a saved prompt. */
 export interface PromptWorkflowUse {
   workflowId: string;
   name: string;
-  revision: number;
-  project: WorkflowProject;
   /** The workspace of its own project, when known. */
   workspace?: string;
-  /** The agent blocks whose prompt is `{kind: "saved", promptId}`. */
-  nodes: { id: string; name: string }[];
 }
 
 /**
- * For Task 12's `update_saved_prompts` (spec §4.1 "Saved prompts", §7.1 "saved prompt edit"):
- * every workflow whose agent blocks reference `promptId`. A non-empty answer makes an agent's
- * update/delete of that prompt Admin `workflows` (`ApprovalPreview.workflowReferencedPrompt: true`,
- * never grantable); the card names these workflows, and `workflowUnion(api, <their definitions>)`
- * is the scope such an edit touches. From the daemon's reference index (one read). Null when the
- * answer may be incomplete (a definition this build cannot read) or cannot be read: the caller treats
- * the prompt as used — fail closed.
+ * For `update_saved_prompts`: every workflow whose agent blocks reference
+ * `promptId`. A non-empty answer makes an agent's update/delete of that prompt Admin
+ * `workflows` (`ApprovalPreview.workflowReferencedPrompt: true`, never grantable);
+ * the card names these workflows, and `workflowUnion(api, <their definitions>)` is
+ * the scope such an edit touches. From the daemon's reference index (one read). Null
+ * when the answer may be incomplete (a definition this build cannot read) or cannot
+ * be read: the caller treats the prompt as used — fail closed.
  */
 export async function workflowsReferencingPrompt(api: DaemonApi, promptId: string): Promise<PromptWorkflowUse[] | null> {
   const res = await api.request("GET", workflowRoutes.promptReferences(promptId));
@@ -558,17 +554,14 @@ export async function workflowsReferencingPrompt(api: DaemonApi, promptId: strin
     uses.push({
       workflowId: entry.workflowId,
       name: typeof entry.name === "string" ? entry.name : entry.workflowId,
-      revision: typeof entry.revision === "number" ? entry.revision : 0,
-      project: entry.project as WorkflowProject,
-      ...(typeof entry.workspace === "string" ? { workspace: entry.workspace } : {}),
-      nodes: Array.isArray(entry.nodes) ? entry.nodes.filter(isRecord).map((node) => ({ id: String(node.id), name: String(node.name) })) : []
+      ...(typeof entry.workspace === "string" ? { workspace: entry.workspace } : {})
     });
   }
   return uses;
 }
 
 // ---------------------------------------------------------------------------
-// Pins (§7.2)
+// Pins
 // ---------------------------------------------------------------------------
 
 const WORKFLOW_PIN = "workflow:";
@@ -603,7 +596,7 @@ const stale = (what: string, via: PassedBy | undefined) =>
   new ToolError("PREVIEW_STALE", `${what} changed ${passedPhrase(via)}; nothing was done. Re-read it (get_workflow) and call again: what was allowed is what runs.`);
 
 /**
- * Re-verify a card's pins immediately before the write (§7.2): the workflow's revision, then each
+ * Re-verify a card's pins immediately before the write: the workflow's revision, then each
  * shown prompt's body hash. Any mismatch is `PREVIEW_STALE`, nothing written. `current` is the
  * definition the caller just read (it saves a read).
  */
@@ -657,7 +650,7 @@ export function frozenChildMismatch(pins: Readonly<Record<string, string>>, pare
 }
 
 // ---------------------------------------------------------------------------
-// Preview sections (§7.1)
+// Preview sections
 // ---------------------------------------------------------------------------
 
 /** Each workspace's git account label (best effort: a card still opens without them). */
@@ -668,7 +661,7 @@ export async function gitIdentities(api: DaemonApi): Promise<Map<string, string>
     if (workspaces.status >= 400 || !Array.isArray(workspaces.body)) return labels;
     const byId = new Map<string, AccountSummary>(accounts.status < 400 && Array.isArray(accounts.body) ? (accounts.body as AccountSummary[]).map((account) => [account.id, account]) : []);
     for (const workspace of workspaces.body as WorkspaceSummary[]) {
-      const account = workspace.gitAccount ?? (workspace.gitAccountId ? byId.get(workspace.gitAccountId) : undefined);
+      const account = workspace.gitAccountId ? byId.get(workspace.gitAccountId) : undefined;
       if (account?.label) labels.set(workspace.name, `${account.label}${account.login ? ` (${account.login})` : ""}`);
     }
   } catch {
@@ -678,7 +671,7 @@ export async function gitIdentities(api: DaemonApi): Promise<Map<string, string>
 }
 
 /**
- * The union with each member's git identity (§5.5: a workflow runs with each member project's
+ * The union with each member's git identity (a workflow runs with each member project's
  * workspace identity), the caller's own project marked, temp workspaces and missing members named.
  */
 export async function unionSections(api: DaemonApi, union: WorkflowUnion, caller: ToolCaller, opts: { childrenJoinGrant?: boolean } = {}): Promise<ApprovalPreviewSection[]> {
@@ -705,7 +698,7 @@ export async function unionSections(api: DaemonApi, union: WorkflowUnion, caller
     sections.push({ kind: "text", title: "Sub-workflow", text: `Runs the workflow "${child.name}" (${child.workflowId}, revision ${child.revision ?? "?"}) in ${child.project ? workflowProjectLabel(child.project, api.workspacesDir) : "its project"}; its projects are counted above.${disabled}` });
   }
   if (union.children.length > 0) {
-    // A chat grant chosen on this card covers these too (§7.6): each is named, with the revision it is at.
+    // A chat grant chosen on this card covers these too: each is named, with the revision it is at.
     sections.push({
       kind: "fields",
       // Only where a grant chosen on this card really records them (grantable update / run / create cards).
@@ -742,12 +735,32 @@ function nodeExtras(node: WorkflowNode, workspacesDir: string): { label: string;
 const keyValues = (list: unknown): { name: string; value: string }[] =>
   Array.isArray(list) ? list.filter(isRecord).map((entry) => ({ name: String(entry.name ?? ""), value: String(entry.value ?? "") })) : [];
 
+/** An agent block's other settings where they differ from the defaults, and all it must report. */
+function agentSettings(config: Record<string, unknown>): { label: string; value: string }[] {
+  const rows: { label: string; value: string }[] = [];
+  const described = (text: string, entry: Record<string, unknown>) => `${text}${entry.description ? `: ${String(entry.description)}` : ""}`;
+  const outcomes = Array.isArray(config.outcomes) ? config.outcomes.filter(isRecord) : [];
+  if (outcomes.length > 0) rows.push({ label: "Outcomes", value: outcomes.map((o) => described(`${String(o.id)}${o.label ? ` (${String(o.label)})` : ""}`, o)).join("; ") });
+  const outputs = Array.isArray(config.outputs) ? config.outputs.filter(isRecord) : [];
+  if (outputs.length > 0) {
+    rows.push({
+      label: "Outputs",
+      value: outputs.map((o) => described(`${String(o.name)} (${Array.isArray(o.values) ? o.values.map(String).join(" | ") : String(o.type)}${o.required === false ? ", optional" : ""})`, o)).join("; ")
+    });
+  }
+  if (config.autonomyNote === false) rows.push({ label: "Tell the agent no one will reply", value: "no" });
+  if (config.whenOnlyWatchLoopsRemain === "wait") rows.push({ label: "If it leaves a process running", value: "waits until it ends" });
+  const burnt = isRecord(config.whenAllBurnt) ? config.whenAllBurnt : {};
+  if (burnt.kind === "wait-for-reset") rows.push({ label: "If every account is out of quota", value: `waits up to ${String(burnt.maxWaitHours)} h for quota` });
+  return rows;
+}
+
 /**
- * One block, complete (§7.1): code and shell sources in full, an HTTP request whole (secret refs by
- * name — a definition never holds a value), an agent's chain, session, accounts and its prompt in
- * full (a saved prompt's current body, labelled with its title), anything else as its config JSON.
+ * One block, complete: code and shell sources in full, an HTTP request whole (secret refs by
+ * name — a definition never holds a value), an agent's chain, session, accounts, profile (its name in
+ * `profiles`, by id), settings and its prompt in full (a saved prompt's current body, labelled with its title), anything else as its config JSON.
  */
-export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, ReferencedPrompt | null>, workspacesDir: string): ApprovalPreviewSection[] {
+export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, ReferencedPrompt | null>, profiles: ReadonlyMap<string, string>, workspacesDir: string): ApprovalPreviewSection[] {
   const config: Record<string, unknown> = isRecord(node.config) ? (node.config as Record<string, unknown>) : {};
   const extras = nodeExtras(node, workspacesDir);
   const sections: ApprovalPreviewSection[] = [];
@@ -781,6 +794,7 @@ export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, R
     case "agent": {
       const chain = Array.isArray(config.chain) ? config.chain.filter(isRecord) : [];
       const session = isRecord(config.session) ? config.session : { kind: "new" };
+      const profile = String(config.profileId ?? "Global");
       const rows = [
         ...chain.map((entry, index) => {
           const accounts = isRecord(entry.accounts) ? entry.accounts : {};
@@ -791,7 +805,10 @@ export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, R
         // Workflow agent sessions run unattended in Full access (`workflows/agent/create.ts`).
         { label: "Permission mode", value: "Full access, unattended", state: "flagged" as const },
         { label: "Session", value: session.kind === "continue" ? `continues the session of block ${String(session.fromNode)}` : `a new chat${session.title ? ` "${String(session.title)}"` : ""}` },
+        // A continued chat keeps the profile it was opened with.
+        ...(session.kind === "continue" ? [] : [{ label: "Agent Profile", value: profiles.get(profile) ?? profile }]),
         { label: "Runs up to", value: `${String(config.maxMinutes ?? 240)} min` },
+        ...agentSettings(config),
         ...extras
       ];
       sections.push({ kind: "fields", title: nodeTitle(node, "Agent"), rows });
@@ -865,7 +882,7 @@ export function problemSections(problems: readonly WorkflowProblem[]): ApprovalP
 }
 
 /** The whole definition, complete: settings, triggers, every block, connections. */
-export function definitionSections(workflow: Workflow, prompts: ReadonlyMap<string, ReferencedPrompt | null>, workspacesDir: string, only?: ReadonlySet<string>): ApprovalPreviewSection[] {
+export function definitionSections(workflow: Workflow, prompts: ReadonlyMap<string, ReferencedPrompt | null>, profiles: ReadonlyMap<string, string>, workspacesDir: string, only?: ReadonlySet<string>): ApprovalPreviewSection[] {
   const sections: ApprovalPreviewSection[] = [triggerSection(workflow)];
   const unchanged: string[] = [];
   for (const node of workflow.nodes) {
@@ -874,7 +891,7 @@ export function definitionSections(workflow: Workflow, prompts: ReadonlyMap<stri
       unchanged.push(`${node.type} · ${node.name}${node.disabled ? " (disabled)" : ""}`);
       continue;
     }
-    sections.push(...blockSections(node, prompts, workspacesDir));
+    sections.push(...blockSections(node, prompts, profiles, workspacesDir));
   }
   if (unchanged.length > 0) sections.push({ kind: "text", title: "Unchanged blocks", text: unchanged.join("\n") });
   const connections = connectionsOf(workflow);
@@ -953,7 +970,7 @@ export interface GraphDiff {
   sections: ApprovalPreviewSection[];
 }
 
-/** The graph diff of an edit (§7.1): blocks, connections, settings, project, name, enabled, pinned data. */
+/** The graph diff of an edit: blocks, connections, settings, project, name, enabled, pinned data. */
 export function graphDiff(before: Workflow, after: Workflow, workspacesDir: string): GraphDiff {
   const items: { label: string; change: "added" | "removed" | "changed"; detail?: string }[] = [];
   const diffs: ApprovalPreviewSection[] = [];

@@ -37,11 +37,8 @@ import {
   type SessionProfileImportConflictPolicy,
   type SessionProfileInstructionsMode,
   type TakeSessionProfileImportRequest,
-  type HookDraft,
-  type MarkdownDocumentDraft,
   type McpServerDraft,
   type McpTransport,
-  type SecretEntryDraft,
   type SessionProfileAgentScope,
   type SessionProfileErrorBody,
   type SessionProfileItemDraft,
@@ -49,7 +46,23 @@ import {
   type SessionProfileSettingsDraft,
   type UpdateSessionProfileRequest
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { AgentProfileError } from "../agent-profile/errors.ts";
+import {
+  BODY_LIMIT,
+  LIST_MAX,
+  NAME_MAX,
+  TEXT_MAX,
+  URL_MAX,
+  bodyTooLargeText,
+  objectBody,
+  optionalString,
+  parseDocumentDraft,
+  parseHookDraft,
+  parseSecretEntries,
+  stringField,
+  uploadName
+} from "../agent-profile/request-fields.ts";
 import {
   acceptRawBody,
   declaredLengthExceedsCap,
@@ -60,54 +73,21 @@ import {
 } from "../upload-stream.ts";
 import { SessionProfileError, sessionProfileErrors } from "./errors.ts";
 import type { SessionProfileService } from "./service.ts";
-import type { WorkflowReferenceIndex } from "../workflows/reference-index.ts";
+import { callersKey, type WorkflowReferenceIndex } from "../workflows/reference-index.ts";
 
 export interface SessionProfileRouteDeps {
-  service: Pick<
-    SessionProfileService,
-    | "list"
-    | "get"
-    | "create"
-    | "update"
-    | "remove"
-    | "duplicate"
-    | "readItem"
-    | "createItem"
-    | "updateItem"
-    | "setItemEnabled"
-    | "deleteItem"
-    | "readInstructions"
-    | "writeInstructions"
-    | "prepareStatus"
-    | "globalSource"
-    | "importFromGlobal"
-    | "scanGit"
-    | "scanUpload"
-    | "assertCanScanUpload"
-    | "takeScan"
-    | "copyFrom"
-    | "addPlugin"
-    | "exportProfile"
-    | "importProfile"
-    | "assertCanImportProfile"
-  >;
+  service: SessionProfileService;
   /** Where an upload is streamed before the service reads it (`agentProfileImportsDir(appdir)`). */
   importsDir: string;
   /**
    * The workflow store's reference index, read per delete: a delete's `expectWorkflowUses` (the
-   * delete guard, spec §5.5) is checked against its `profileUses` in the delete's own step. Absent
+   * delete guard) is checked against its `profileUses` in the delete's own step. Absent
    * or null: no index — a delete that names the precondition is refused (never read as "no uses").
    */
   workflowReferences?: () => Pick<WorkflowReferenceIndex, "profileUses"> | null | undefined;
 }
 
-/** A JSON body carrying a skill, a command or the instructions: room for large markdown. */
-const BODY_LIMIT = 4 * 1024 * 1024;
-const TEXT_MAX = BODY_LIMIT;
-const NAME_MAX = 256;
 const ID_MAX = 128;
-const URL_MAX = 4096;
-const LIST_MAX = 500;
 const MCP_TRANSPORT_VALUES: readonly McpTransport[] = ["stdio", "http", "sse"];
 
 // Fastify route patterns, derived from the shared builders so they cannot drift.
@@ -131,7 +111,7 @@ const P = {
 };
 
 /**
- * The delete guard's precondition (spec §5.5; the saved-prompt `expectWorkflowUses` pattern):
+ * The delete guard's precondition (the saved-prompt `expectWorkflowUses` pattern):
  * `?expectWorkflowUses=a,b` (empty: none) — the workflows the caller showed as using the profile.
  * Re-read from the reference index when the delete runs; unknown uses, or no index, refuse.
  */
@@ -144,7 +124,7 @@ function workflowUsesPrecondition(
   if (typeof value !== "string" || value.length > LIST_MAX * (ID_MAX + 1)) {
     throw sessionProfileErrors.invalid("expectWorkflowUses must be a comma-separated list of workflow ids.");
   }
-  const wanted = usesKey(value.split(",").filter((id) => id !== ""));
+  const wanted = callersKey(value.split(",").filter((id) => id !== ""));
   return () => {
     const index = references?.();
     if (!index) throw sessionProfileErrors.workflowUsesChanged("Orquester cannot check which workflows use this profile (no workflow index); nothing was deleted.");
@@ -152,17 +132,13 @@ function workflowUsesPrecondition(
     if (now.unknownReason) {
       throw sessionProfileErrors.workflowUsesChanged(`Orquester cannot tell which workflows use this profile (${now.unknownReason}); nothing was deleted.`);
     }
-    if (usesKey(now.workflows.map((use) => use.workflowId)) !== wanted) {
+    if (callersKey(now.workflows.map((use) => use.workflowId)) !== wanted) {
       const names = now.workflows.map((use) => `"${use.name}"`).join(", ");
       throw sessionProfileErrors.workflowUsesChanged(
         `The workflows that use this profile changed${names ? ` (now: ${names})` : " (now: none)"}; nothing was deleted. Review them and delete again.`
       );
     }
   };
-}
-
-function usesKey(ids: readonly string[]): string {
-  return [...new Set(ids)].sort().join(",");
 }
 
 function pattern(path: string): string {
@@ -285,7 +261,7 @@ export function registerSessionProfileRoutes(app: FastifyInstance, deps: Session
       run(request, reply, () => service.prepareStatus(profileParam(request.params)))
     );
 
-    // --- Filling a profile (spec §4.5) ------------------------------------------------------
+    // --- Filling a profile ------------------------------------------------------
 
     scope.get<{ Params: ProfileParams; Querystring: Record<string, unknown> }>(P.importGlobal, async (request, reply) =>
       run(request, reply, () => service.globalSource(profileParam(request.params), agentField(request.query?.agent, "agent query parameter")))
@@ -413,12 +389,6 @@ function assertOctetStream(contentType: string | undefined): void {
   }
 }
 
-function uploadName(value: unknown): string {
-  const name = stringField(value, "name query parameter", { max: NAME_MAX });
-  if (/[\\/]/.test(name) || name === "." || name === "..") throw invalid("name must be a file name, not a path.");
-  return name;
-}
-
 // ---------------------------------------------------------------------------
 // Responses
 // ---------------------------------------------------------------------------
@@ -448,7 +418,7 @@ function sendError(request: FastifyRequest, reply: FastifyReply, error: unknown)
   const frameworkCode = (error as { code?: unknown } | null)?.code;
   const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
   if (frameworkCode === "FST_ERR_CTP_BODY_TOO_LARGE" || statusCode === 413) {
-    return reply.code(413).send(errorBody("INVALID_REQUEST", `The request body is larger than ${BODY_LIMIT / 1024 / 1024} MiB.`));
+    return reply.code(413).send(errorBody("INVALID_REQUEST", bodyTooLargeText(request.routeOptions.bodyLimit)));
   }
   if (frameworkCode === "FST_ERR_CTP_INVALID_MEDIA_TYPE" || statusCode === 415) {
     return reply.code(415).send(errorBody("INVALID_REQUEST", "Send the request body as application/json."));
@@ -466,41 +436,6 @@ function sendError(request: FastifyRequest, reply: FastifyReply, error: unknown)
 // ---------------------------------------------------------------------------
 
 const invalid = sessionProfileErrors.invalid;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function objectBody(body: unknown): Record<string, unknown> {
-  if (!isRecord(body)) throw invalid("The request body must be a JSON object.");
-  return body;
-}
-
-function hasControlChars(value: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  return /[\u0000-\u001f\u007f]/.test(value);
-}
-
-function stringField(
-  value: unknown,
-  field: string,
-  options: { allowEmpty?: boolean; max?: number; multiline?: boolean } = {}
-): string {
-  if (typeof value !== "string") throw invalid(`${field} must be a string.`);
-  if (!options.allowEmpty && value.trim() === "") throw invalid(`${field} is required.`);
-  const max = options.max ?? NAME_MAX;
-  if (value.length > max) throw invalid(`${field} is longer than ${max} characters.`);
-  if (!options.multiline && hasControlChars(value)) throw invalid(`${field} must not contain control characters.`);
-  return value;
-}
-
-function optionalString(
-  value: unknown,
-  field: string,
-  options: { allowEmpty?: boolean; max?: number; multiline?: boolean } = {}
-): string | undefined {
-  return value === undefined ? undefined : stringField(value, field, options);
-}
 
 function profileParam(params: { profileId: string }): string {
   return stringField(params.profileId, "profile id", { max: ID_MAX });
@@ -715,29 +650,18 @@ function parseDraft(raw: unknown, field: string): SessionProfileItemDraft {
   switch (raw.kind) {
     case "skill":
     case "command":
-      return { ...common, kind: raw.kind, document: parseDocument(raw.document, `${field}.document`) };
+      return { ...common, kind: raw.kind, document: parseDocumentDraft(raw.document, `${field}.document`) };
     case "mcp":
       return { ...common, kind: "mcp", mcp: parseMcp(raw.mcp, `${field}.mcp`) };
     case "hook": {
       const name = optionalString(raw.name, `${field}.name`, { allowEmpty: true, max: NAME_MAX });
-      return { ...common, kind: "hook", ...(name !== undefined ? { name } : {}), hook: parseHook(raw.hook, `${field}.hook`) };
+      return { ...common, kind: "hook", ...(name !== undefined ? { name } : {}), hook: parseHookDraft(raw.hook, `${field}.hook`) };
     }
     case "plugin":
       return { ...common, kind: "plugin", plugin: parsePlugin(raw.plugin, `${field}.plugin`) };
     default:
       throw invalid(`${field}.kind must be one of ${SESSION_PROFILE_ITEM_KINDS.join(", ")}.`);
   }
-}
-
-function parseDocument(raw: unknown, field: string): MarkdownDocumentDraft {
-  if (!isRecord(raw)) throw invalid(`${field} must be an object.`);
-  const frontmatter = raw.frontmatter === undefined ? {} : raw.frontmatter;
-  if (!isRecord(frontmatter)) throw invalid(`${field}.frontmatter must be an object.`);
-  return {
-    name: stringField(raw.name, `${field}.name`),
-    frontmatter: { ...frontmatter },
-    body: stringField(raw.body, `${field}.body`, { allowEmpty: true, max: TEXT_MAX, multiline: true })
-  };
 }
 
 function parseMcp(raw: unknown, field: string): McpServerDraft {
@@ -764,42 +688,6 @@ function parseMcp(raw: unknown, field: string): McpServerDraft {
   if (raw.runInBox !== undefined) {
     if (typeof raw.runInBox !== "boolean") throw invalid(`${field}.runInBox must be true or false.`);
     draft.runInBox = raw.runInBox;
-  }
-  return draft;
-}
-
-/** `{key, value}` (set or replace) or `{key, keep: true}`; an absent key is removed. Messages name the key, NEVER the value. */
-function parseSecretEntries(raw: unknown, field: string): SecretEntryDraft[] {
-  if (!Array.isArray(raw)) throw invalid(`${field} must be an array of {key, value} or {key, keep: true}.`);
-  if (raw.length > LIST_MAX) throw invalid(`${field} has more than ${LIST_MAX} entries.`);
-  return raw.map((entry, index): SecretEntryDraft => {
-    const at = `${field}[${index}]`;
-    if (!isRecord(entry)) throw invalid(`${at} must be {key, value} or {key, keep: true}.`);
-    const key = stringField(entry.key, `${at}.key`);
-    if (entry.value !== undefined && entry.keep !== undefined) throw invalid(`${at} must carry either value or keep, not both.`);
-    if (entry.value !== undefined) {
-      if (typeof entry.value !== "string") throw invalid(`${at}.value must be a string.`);
-      if (entry.value.length > URL_MAX * 4) throw invalid(`${at}.value is too long.`);
-      return { key, value: entry.value };
-    }
-    if (entry.keep !== true) throw invalid(`${at} must carry a value or keep: true.`);
-    return { key, keep: true };
-  });
-}
-
-function parseHook(raw: unknown, field: string): HookDraft {
-  if (!isRecord(raw)) throw invalid(`${field} must be an object.`);
-  const draft: HookDraft = {
-    event: stringField(raw.event, `${field}.event`),
-    command: stringField(raw.command, `${field}.command`, { max: TEXT_MAX, multiline: true })
-  };
-  const matcher = optionalString(raw.matcher, `${field}.matcher`, { allowEmpty: true, max: URL_MAX });
-  if (matcher !== undefined) draft.matcher = matcher;
-  if (raw.timeoutSec !== undefined) {
-    if (typeof raw.timeoutSec !== "number" || !Number.isFinite(raw.timeoutSec) || raw.timeoutSec <= 0) {
-      throw invalid(`${field}.timeoutSec must be a positive number of seconds.`);
-    }
-    draft.timeoutSec = raw.timeoutSec;
   }
   return draft;
 }

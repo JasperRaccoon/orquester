@@ -18,7 +18,7 @@ import {
 import { OrquesterProvider, type OrquesterProviderProps } from "../../../context/orquester-context";
 import { ensureThreadStore, releaseThreadStore } from "../../../lib/agent-chat/store";
 import type { AgentChatTransport } from "../../../lib/agent-chat/transport";
-import { head, snapshot } from "../../../lib/agent-chat/test-helpers";
+import { head, inertTransport, snapshot, subagent } from "../../../lib/agent-chat/test-helpers";
 import type { AgentDrillInProps } from "../contracts";
 import { AgentDrillIn } from "./AgentDrillIn";
 
@@ -41,29 +41,11 @@ console.error = (...args: unknown[]) => {
 // ---------------------------------------------------------------------------
 
 const frameHandlers = new Map<string, (frame: AgentChatStreamFrame) => void>();
-const unused = async (): Promise<never> => {
-  throw new Error("unused");
-};
 const transport: AgentChatTransport = {
+  ...inertTransport,
   stream(sessionId, _options, handlers) {
-    frameHandlers.set(sessionId, handlers.onFrame);
-    return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
-  },
-  command: unused,
-  switchAccount: unused,
-  switchProfile: unused,
-  read: unused,
-  readItem: unused,
-  readHistory: unused,
-  search: unused,
-  turnDiff: unused,
-  async providers() {
-    return { providers: [], hostInstanceId: "h1" };
-  },
-  refreshProvider: unused,
-  upload: unused,
-  async fetchAttachment() {
-    return new ArrayBuffer(0);
+    frameHandlers.set(sessionId, (frame) => handlers.onFrames([frame]));
+    return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
   }
 };
 
@@ -71,7 +53,7 @@ const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve
 
 let sessions = 0;
 
-/** A fresh thread whose store holds `thread`, as a snapshot frame delivers it — on `session`, when given. */
+/** A fresh thread whose store holds `thread`, as a snapshot frame delivers it. */
 async function seededThread(thread: Partial<ThreadSnapshotPayload>): Promise<string> {
   sessions += 1;
   const sessionId = `drill-${sessions}`;
@@ -93,41 +75,8 @@ function render(props: AgentDrillInProps): string {
 
 const NOOP = (): void => {};
 
-function rosterRow(id: string, overrides: Partial<RuntimeSubagent> = {}): RuntimeSubagent {
-  return {
-    id,
-    kind: "subagent",
-    agentKind: "agent",
-    title: id,
-    role: null,
-    model: null,
-    effort: null,
-    status: "running",
-    activationCount: 1,
-    usage: null,
-    progress: null,
-    lastToolName: null,
-    result: null,
-    error: null,
-    outputFile: null,
-    exitCode: null,
-    isBackgrounded: null,
-    parentAgentId: null,
-    agentIndex: null,
-    phaseIndex: null,
-    phaseTitle: null,
-    attempt: null,
-    workflowName: null,
-    phases: [],
-    runHandles: null,
-    recentActivity: [],
-    firstSeenAt: "2026-09-21T10:00:00.000Z",
-    startedAt: "2026-09-21T10:00:00.000Z",
-    completedAt: null,
-    updatedAt: "2026-09-21T10:00:00.000Z",
-    ...overrides
-  };
-}
+const rosterRow = (id: string, overrides: Partial<RuntimeSubagent>): RuntimeSubagent =>
+  subagent(id, { startedAt: "2026-09-21T10:00:00.000Z", ...overrides });
 
 let itemSeq = 0;
 
@@ -154,7 +103,7 @@ function wireActivity(
 }
 
 // ---------------------------------------------------------------------------
-// A background shell: its drill-in is ONE row, the shell's own (§7.6)
+// A background shell: its drill-in is ONE row, the shell's own
 // ---------------------------------------------------------------------------
 
 const SHELL = "task-bg-1";

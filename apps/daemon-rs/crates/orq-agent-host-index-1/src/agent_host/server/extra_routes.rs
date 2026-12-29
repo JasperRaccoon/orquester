@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/server/extra-routes.ts
 //!
-//! Agent host: the host-local routes the shared `agent_host_routes` table does not carry (spec §5.1 attachments, §6.4 derived summary
+//! Agent host: the host-local routes the shared `agent_host_routes` table does not carry (attachments, derived summary
 //! fields). They are host↔daemon internals no client ever sees: take the paths from [`agent_host_extra_routes`], never write them by hand.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, AgentChatSessionSummaryFields, IdleCompactionCandidate, McpAppOperation, ProviderUsageWindow, ThreadUsageLimitNotice,
@@ -18,7 +18,7 @@ pub mod agent_host_extra_routes {
     }
     /// `POST` the file bytes as `application/octet-stream` with `name` and optional `type` in the query string, the same shape
     /// `POST /api/sessions/:id/upload` uses (uploads are raw binary streams, never base64 JSON). The host claims the file into the
-    /// thread's attachment namespace and answers the `AttachmentRef` together with its absolute `path` (§7.4).
+    /// thread's attachment namespace and answers the `AttachmentRef` together with its absolute `path`.
     pub fn put_attachment(thread_id: &str) -> String {
         format!("{}/attachments", thread(thread_id))
     }
@@ -26,12 +26,12 @@ pub mod agent_host_extra_routes {
     pub fn attachment(thread_id: &str, attachment_id: &str) -> String {
         format!("{}/attachments/{}", thread(thread_id), encode_uri_component(attachment_id))
     }
-    /// `POST {itemId, …}`: one request of the MCP App a completed tool row carries (spec 2026-10-14 §3, [`McpAppOperation`]), run through
+    /// `POST {itemId, …}`: one request of the MCP App a completed tool row carries ([`McpAppOperation`]), run through
     /// the thread's live provider session. The daemon forwards the client's `agent_chat_routes::mcp_app` here with the row's id in the body.
     pub fn mcp_app(thread_id: &str, operation: McpAppOperation) -> String {
         format!("{}/mcp-apps/{}", thread(thread_id), operation.as_str())
     }
-    /// The seven derived `SessionSummary` fields of §6.4 (goals §4.7 added `goal`). `background_liveness` is in-memory in the host, so the
+    /// The derived `SessionSummary` fields. `background_liveness` is in-memory in the host, so the
     /// daemon cannot compute it from the log.
     pub fn summary(thread_id: &str) -> String {
         format!("{}/summary", thread(thread_id))
@@ -43,8 +43,8 @@ rt::string_enum! {
     pub enum AgentHostPendingRequestKind { Approval = "approval", Question = "question" }
 }
 
-/// One open request, as `GET …/summary` reports it. The daemon publishes `agentChat.pending {id, requestId, kind, title, open}` from this
-/// (§6.4); the booleans on [`AgentChatSessionSummaryFields`] say *that* something is pending, not *which*, and a coarse bus event needs the
+/// One open request, as `GET …/summary` reports it. The daemon publishes `agentChat.pending {id, requestId, kind, title, open}` from this;
+/// the booleans on [`AgentChatSessionSummaryFields`] say *that* something is pending, not *which*, and a coarse bus event needs the
 /// id and a label.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,15 +55,15 @@ pub struct AgentHostPendingRequest {
     pub title: String,
 }
 
-/// `GET …/summary`. The seven §6.4 fields the daemon hangs on `SessionSummary`, plus the open requests behind two of those booleans.
+/// `GET …/summary`. The derived fields the daemon hangs on `SessionSummary`, plus the open requests behind two of those booleans.
 /// The daemon reads the answer field-wise off its JSON (`agent-chat/summary.ts`): a host of another version may answer it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHostThreadSummary {
     #[serde(flatten)]
     pub fields: AgentChatSessionSummaryFields,
-    /// The latest turn's usage. On the wire as `latestTurn.tokenUsage`, which the shared `latestTurn` does not declare and no reader keeps:
-    /// written, never read.
+    /// The latest turn's usage. On the wire as `latestTurn.tokenUsage`, which the shared `latestTurn` does not declare: the daemon reads it off the
+    /// JSON for `agentChat.turn`.
     #[serde(skip)]
     pub latest_turn_token_usage: Option<TurnTokenUsage>,
     #[serde(default)]

@@ -1,6 +1,6 @@
 //! Shared by this crate's tests: the helpers each TS test file declares for itself, and short ways to say what TS says with plain objects.
 //! Runs are read as JSON (`run["blocks"]["A"]["status"]`): an absent field is `Value::Null`, as TS's `run.blocks.A?.status`.
-use super::testing::fakes::{InMemoryRunStore, edge_on, node};
+use super::testing::fakes::{InMemoryRunStore, Patched, edge_on, node};
 use super::testing::harness::{Harness, HarnessOptions, create_harness};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{
@@ -207,7 +207,7 @@ impl Env {
     pub fn new(workflows: Vec<Rc<Workflow>>, prefix: &str) -> Self {
         use super::testing::fakes::*;
         Self(HarnessOptions {
-            clock: Some(ManualClock::new()),
+            clock: Some(ManualClock::starting_at("2026-09-28T10:00:00.000Z")),
             run_store: Some(InMemoryRunStore::new()),
             store: Some(InMemoryWorkflowStore::new(workflows)),
             secrets: Some(InMemorySecretStore::new()),
@@ -334,16 +334,20 @@ pub fn later(iso: &Value, ms: i64) -> String {
     rt::date::iso(rt::date::parse_ms(iso.as_str().expect("an instant")).expect("an instant") + ms)
 }
 impl Hold {
-    /// Every save of `store` passes here first (what it saves is as it was when called).
-    pub fn hold_saves(&self, store: &InMemoryRunStore) {
+    /// Every call of a fake's `method` passes here first, then answers `answer` (`None`: goes on with the fake's own method).
+    pub fn hold_calls<A: 'static, R: Clone + 'static>(&self, method: &Patched<A, R>, answer: Option<R>) {
         let held = self.clone();
-        store.on_save.set(move |_| {
-            let held = held.clone();
+        method.set(move |_| {
+            let (held, answer) = (held.clone(), answer.clone());
             async move {
                 held.passed().await;
-                Ok(None)
+                Ok(answer)
             }
         });
+    }
+    /// Every save of `store` passes here first (what it saves is as it was when called).
+    pub fn hold_saves(&self, store: &InMemoryRunStore) {
+        self.hold_calls(&store.on_save, None);
     }
 }
 /// `delete value[key]`, for each key.

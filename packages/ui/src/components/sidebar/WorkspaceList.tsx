@@ -24,7 +24,8 @@ import {
 } from "../ui";
 import { useAppStore } from "../../store/app";
 import { copyText } from "../../lib/clipboard";
-import type { WorkspaceSummary } from "../../types";
+import { noticeOnFailure } from "../../lib/launch-notice";
+import type { WorkspaceSummary } from "@orquester/api";
 import { ArchivedFooter } from "./ArchivedFooter";
 import { Count, ROW, ROW_BUTTON, ROW_ICON, ROW_IDLE, ROW_ROOM_COUNTED, ROW_TRAILING, RowActions, RowActionsButton, SectionHeader } from "./parts";
 import { Unfold } from "./unfold";
@@ -116,7 +117,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
     {
       label: "Archive",
       icon: <Archive size={13} />,
-      onClick: () => void setWorkspaceArchived(workspace.name, true)
+      onClick: () => void noticeOnFailure(setWorkspaceArchived(workspace.name, true), `Could not archive ${workspace.name}`)
     },
     {
       label: "Delete",
@@ -275,7 +276,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
           const name = pendingDelete?.name;
           setPendingDelete(null);
           if (name) {
-            void deleteWorkspace(name);
+            void noticeOnFailure(deleteWorkspace(name), `Could not delete ${name}`);
           }
         }}
       />

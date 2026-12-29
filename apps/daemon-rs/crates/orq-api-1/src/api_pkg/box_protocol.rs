@@ -7,8 +7,9 @@
 //! [`BoxWelcome`] or [`BoxReject`] and closes on reject. No other frame may precede `welcome`.
 //!
 //! **Requests.** Either side may send `req`; the other answers `res` with the same `id`. Ids are per sender, from 1.
-//! Unknown methods answer `UNKNOWN_METHOD`. Methods are namespaced ([`BOX_RPC_NAMESPACES`]); typed core methods are
-//! [`BoxHostToBoxMethods`] and [`BoxBoxToHostMethods`]; features type theirs where they live.
+//! Unknown methods answer `UNKNOWN_METHOD`. Methods are namespaced (`fs.stat`); typed core methods are
+//! [`BoxHostToBoxMethods`] and [`BoxBoxToHostMethods`]; a feature adds methods only under its own namespace and types them
+//! where they live.
 //!
 //! **Channels.** `open` → `opened` | `open-failed`, then data frames, `eof` (half-close of one stream), `exit` (exec
 //! only, after all its output) and `close` (either side; frees the id). The daemon opens EVEN ids, the box ODD ids.
@@ -298,7 +299,6 @@ pub enum BoxAgentCapability {
     #[serde(untagged)]
     Other(String),
 }
-pub const BOX_AGENT_CAPABILITIES: &[BoxAgentCapability] = &[BoxAgentCapability::SshServer, BoxAgentCapability::DesktopSession, BoxAgentCapability::WakeSender];
 impl BoxAgentCapability {
     /// The wire string.
     pub fn as_str(&self) -> &str {
@@ -363,8 +363,9 @@ pub fn parse_box_nics(value: &Value) -> Option<Vec<BoxNic>> {
         let prefix = raw.get("prefixLength").and_then(rt::json::int).filter(|prefix| (0..=32).contains(prefix));
         let (ipv4, prefix_length) = ipv4.zip(prefix).unzip();
         let broadcast = text("broadcast").filter(|broadcast| ipv4.is_some() && is_ipv4(broadcast));
+        let name = text("name").unwrap_or_default();
         nics.push(BoxNic {
-            name: rt::str16::slice(text("name").unwrap_or_default(), 0, 64).into_owned(),
+            name: name[..rt::str16::byte_index(name, 64)].to_owned(),
             mac,
             ipv4: ipv4.map(str::to_owned),
             prefix_length,
@@ -404,7 +405,7 @@ pub struct BoxHello {
     #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub procs: Vec<BoxDetachedProcInfo>,
     /// Optional features this build supports; entries that are no string are dropped. Absent: none.
-    #[serde(default, deserialize_with = "capabilities", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Vec<BoxAgentCapability>>,
     /// With `ssh-server`: the built-in server's persistent host public key (`ssh-ed25519 AAAA…`); the daemon pins it
     /// for the box's `orq-<name>` alias.
@@ -413,12 +414,6 @@ pub struct BoxHello {
     /// NICs for Wake-on-LAN at connect (`BoxNic[]`), as sent: read them with [`parse_box_nics`]. Absent: not reported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nics: Option<Value>,
-}
-fn capabilities<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<BoxAgentCapability>>, D::Error> {
-    Ok(match Value::deserialize(d)? {
-        list @ Value::Array(_) => Some(rt::serde_ext::lenient_vec(list).unwrap_or_default()),
-        _ => None,
-    })
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -559,22 +554,6 @@ pub struct BoxEventMessage {
     pub data: Value,
 }
 
-/// Reserved method namespaces; a feature adds methods only under its own.
-pub const BOX_RPC_NAMESPACES: &[&str] = &[
-    "fs",      // file system (host → box)
-    "sys",     // machine info, ports, stats (host → box)
-    "proc",    // detached processes (host → box)
-    "forward", // port forwards (host → box)
-    "agent",   // orq-agent self-management (host → box)
-    "token",   // agent access tokens (box → host)
-    "git",     // git credentials (box → host)
-    "sync",    // config and transcript sync (both)
-    "tooling", // plugin tooling installs (host → box)
-    "mcp",     // MCP bridge bookkeeping (both)
-    "ssh",     // the built-in SSH server's authorized keys (host → box)
-    "net",     // sending onto the box's LAN: Wake-on-LAN (host → box)
-];
-
 string_enum! {
     /// `BoxFsStat.kind`, `BoxFsDirEntry.kind`.
     #[derive(Default)]
@@ -612,6 +591,9 @@ pub struct BoxFsDirEntry {
     /// Fractional milliseconds.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mtime_ms: f64,
+    /// The box's agent could not stat it: `size` and `mtime_ms` are 0 and say nothing. An older agent leaves this out.
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -779,12 +761,15 @@ pub struct BoxFsMkdirParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<i64>,
 }
-/// `fs.rename` params.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// `fs.rename` params: replaces a file at `to`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoxFsRenameParams {
     pub from: String,
     pub to: String,
+    /// Fail with `EEXIST` on anything at `to` (files only); an older agent ignores it, so the caller also checks `to` first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_replace: Option<bool>,
 }
 /// `fs.rm` params.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1009,7 +994,7 @@ pub enum BoxChannelSpec {
     Exec(BoxExecSpec),
     /// Host → box: reattach to a detached process, replaying output from `fromOffset`. Input works as for `exec`.
     Attach { proc_id: String, from_offset: i64 },
-    /// Host → box: TCP connection to `host:port` as seen from the box (default host 127.0.0.1).
+    /// Host → box: TCP connection to `host:port` as seen from the box (default: loopback, 127.0.0.1 then ::1).
     Tcp {
         #[serde(skip_serializing_if = "Option::is_none")]
         host: Option<String>,

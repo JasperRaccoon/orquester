@@ -1,6 +1,6 @@
 /**
  * Local image inlining for `html_render` / `html_preview` when the thread's
- * project lives in a box (spec §8.9): the agent's page names images by the
+ * project lives in a box: the agent's page names images by the
  * paths it sees in the box, so they are realpath'd, checked and read there,
  * with the guarantees of the host reader (`html-render-publish.ts`): only a
  * regular file whose realpath is inside the project, at most limit + 1 bytes,
@@ -8,17 +8,11 @@
  * reads by path, so a swap is caught after the read instead of by O_NOFOLLOW).
  */
 
-import { posix } from "node:path";
-
 import type { LocalImageReader } from "../../../agent-chat/html-render-publish.ts";
+import { isInside } from "../../../path-probes.ts";
 import type { BoxRegistry } from "../../contracts.ts";
 import { BoxFsUnavailableError } from "./errors.ts";
 import { locateProjectFs, type BoxProjectFs, type ProjectFsStat } from "./project-fs.ts";
-
-function isInside(root: string, child: string): boolean {
-  const relative = posix.relative(root, child);
-  return relative === "" || (!relative.startsWith("..") && !posix.isAbsolute(relative));
-}
 
 function sameFile(a: ProjectFsStat | null, b: ProjectFsStat): boolean {
   if (a === null || a.kind !== "file") return false;

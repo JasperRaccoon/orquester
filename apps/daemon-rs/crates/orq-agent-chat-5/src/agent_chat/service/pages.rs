@@ -44,8 +44,15 @@ fn counting_limit(source: &Readable, limit: i64) -> Transform {
 }
 
 impl AgentChatService {
-    /// [`Self::upload_attachment`].
-    pub(super) async fn forward_upload(&self, session_id: &str, query: UploadAttachmentQuery, body: Readable) -> Result<UploadAttachmentResponse> {
+    /// A chat attachment. The bytes are streamed straight through to the host, which claims the file into the thread's attachment namespace
+    /// and answers the `AttachmentRef`: the host, not the daemon, mints the id and re-checks the bounds against the file it stat'd, and its
+    /// thread-delete cascade is what cleans the file up. Answers the host's status and JSON body (`null` when it is not JSON).
+    ///
+    /// The daemon deliberately does not write into the thread directory itself: that directory is the host's, and a file the host never claimed could
+    /// not be resolved by `GET …/attachments/:id` when an adapter goes looking for it.
+    ///
+    /// `body` is never destroyed here: the caller owns it. Fails with an `UploadTooLargeError` past `MAX_UPLOAD_BYTES`, or a `HostUnavailableError`.
+    pub async fn upload_attachment(&self, session_id: &str, query: UploadAttachmentQuery, body: Readable) -> Result<UploadAttachmentResponse> {
         let mut params = UrlSearchParams::new();
         for (key, value) in [("name", query.name), ("type", query.r#type)] {
             if let Some(value) = value.filter(|value| !value.is_empty()) {
@@ -87,17 +94,24 @@ impl AgentChatService {
         Ok(UploadAttachmentResponse { status: stream.status, value })
     }
 
-    /// [`Self::publish_html_render`].
-    pub(super) async fn publish_page(self: &Rc<Self>, input: PublishHtmlRenderInput) -> Result<HtmlRenderReference> {
-        let measure = self.opts.html_preview.clone().filter(|_| input.heights.is_none()).map(|browser| -> HtmlRenderMeasure {
+    /// Publish an agent's HTML page into its thread: the `orquester` server's `html_render` handler calls this. The
+    /// page is prepared here (bootstrap, local images inlined from inside the thread's project only), measured at every client width when a browser
+    /// is there (`html_preview`; never waited for past its budget), and stored through the host's attachment upload, like any chat attachment; the
+    /// answer is the reference the tool returns. Refusals are an `HtmlRenderPublishError` with an agent-facing message.
+    ///
+    /// `input.measure` is this service's own: what the caller sets is ignored.
+    pub async fn publish_html_render(self: &Rc<Self>, input: PublishHtmlRenderInput) -> Result<HtmlRenderReference> {
+        let measure = self.opts.html_preview.clone().map(|browser| -> HtmlRenderMeasure {
             let signal = input.signal.clone();
             Rc::new(move |prepared| Box::pin(measure_html_page(&*browser, &prepared, signal.clone())))
         });
         publish_html_render(&PublishOverHost(self.clone()), PublishHtmlRenderInput { measure, ..input }).await
     }
 
-    /// [`Self::preview_html_render`].
-    pub(super) async fn preview_page(&self, input: HtmlPreviewRequest) -> Result<HtmlPreview> {
+    /// Screenshot an agent's page as a reader would see it (`html_preview`), local images inlined from the thread's project
+    /// only. Fails with an `HtmlPreviewError` (no browser, timeout, cancelled) or an `HtmlRenderPublishError` (an image or the page too large), both
+    /// with agent-facing messages.
+    pub async fn preview_html_render(&self, input: HtmlPreviewRequest) -> Result<HtmlPreview> {
         let Some(browser) = self.opts.html_preview.clone() else {
             return Err(HtmlPreviewError::new(HtmlPreviewErrorCode::BrowserUnavailable, "This Orquester cannot render pages.").into());
         };
@@ -127,8 +141,12 @@ impl AgentChatService {
         }
     }
 
-    /// [`Self::attachment_path`].
-    pub(super) async fn read_attachment_path(&self, session_id: &str, attachment_id: &str) -> Result<Option<String>> {
+    /// Resolve an attachment id to its absolute host path (read-back); `None` when the host does not name one.
+    ///
+    /// The daemon cannot serve it through `/api/fs/download`: that route is confined to `fsRoot` (`<appdir>/workspaces`) and the thread's
+    /// attachments live under `<appdir>/daemon/agent/threads/<id>/attachments`. So the host resolves the id (it owns the namespace and the traversal
+    /// guard) and the daemon streams what it names.
+    pub async fn attachment_path(&self, session_id: &str, attachment_id: &str) -> Result<Option<String>> {
         let path = agent_host_extra_routes::attachment(session_id, attachment_id);
         let response = self.client.json("GET", &path, None, HostJsonInit::default()).await?;
         if response.status != 200 {

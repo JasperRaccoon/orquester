@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { resolveSessionOwner } from "./session-owner";
-import type { ProjectSummary, SessionSummary, WorkspaceSummary } from "../../types";
+import type { ProjectSummary, SessionSummary, WorkspaceSummary } from "@orquester/api";
 
 const session = (id: string, projectPath: string, title = id): SessionSummary =>
   ({

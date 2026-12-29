@@ -32,5 +32,5 @@ async fn new_sessions_keep_the_clients_scrollback_existing_panes_keep_theirs() {
 
     assert_eq!(limit("orq-new").await, TERMINAL_SCROLLBACK_LINES.to_string());
     assert_eq!(limit("orq-old").await, before, "an existing pane's history is untouched");
-    assert!(tmux.has_session("old").await);
+    assert!(tmux.has_session("old").await.unwrap());
 }

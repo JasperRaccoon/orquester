@@ -1,6 +1,6 @@
 /**
- * A session-tool secret split across streamed chunks (design 2026-10-14 §5
- * "Secrets"): ingestion joins assistant deltas and tool output into the rows
+ * A session-tool secret split across streamed chunks:
+ * ingestion joins assistant deltas and tool output into the rows
  * it writes, and the redactor masks AFTER that join, holding back a tail that
  * could still begin a value — across the 250 ms flush boundary too. Native
  * timer mocks; nothing sleeps.
@@ -121,6 +121,39 @@ describe("streamed text is masked after it is joined", () => {
     assert.equal(outputText(sink, "call-1"), `TOKEN=${SECRET_REDACTED_TEXT}\nHOME=/x\n`);
     assert.ok(!JSON.stringify(sink.batches).includes(VALUE));
   });
+
+  it("a value that begins with another held value is masked whole across chunks", async () => {
+    const { ingestion, sink, redactor, advance } = harness();
+    redactor.remember("t1", [`${VALUE}-long-tail`]);
+    const call = { turnId: "turn-1", itemId: "call-prefix" };
+    for (const delta of [`TOKEN=${VALUE}`, `-long-tail\nOTHER=${VALUE}`]) {
+      await ingestion.ingest(runtimeEvent("content.delta", { streamKind: "command_output", delta }, call));
+      advance(250);
+      await settle();
+    }
+    // The last chunk ends in the shorter value: held as the longer one's beginning, released masked.
+    await ingestion.ingest(runtimeEvent("item.completed", { itemType: "command_execution", status: "completed", data: {} }, call));
+    await ingestion.drain();
+    assert.equal(outputText(sink, call.itemId), `TOKEN=${SECRET_REDACTED_TEXT}\nOTHER=${SECRET_REDACTED_TEXT}`);
+  });
+
+  for (const type of ["content.delta", "turn.proposed.delta"] as const) {
+    it(`a value split across two ${type} chunks of a plan`, async () => {
+      const { ingestion, sink, advance } = harness();
+      const turn = { turnId: "turn-1" };
+      for (const delta of [`# Plan\nuse ${VALUE.slice(0, 9)}`, `${VALUE.slice(9)}, end Zq7`]) {
+        await ingestion.ingest(
+          type === "content.delta" ? runtimeEvent(type, { streamKind: "plan_text", delta }, turn) : runtimeEvent(type, { delta }, turn)
+        );
+        advance(250);
+        await settle();
+      }
+      await ingestion.ingest(runtimeEvent("turn.completed", { state: "completed" }, turn));
+      await ingestion.drain();
+      const plans = sink.activities().map((event) => (event.payload.activity.payload as { planMarkdown: string }).planMarkdown);
+      assert.deepEqual(plans, ["# Plan\nuse ", `# Plan\nuse ${SECRET_REDACTED_TEXT}, end `, `# Plan\nuse ${SECRET_REDACTED_TEXT}, end Zq7`]);
+    });
+  }
 
   it("a tool's held tail is released when its call ends", async () => {
     const { ingestion, sink, advance } = harness();

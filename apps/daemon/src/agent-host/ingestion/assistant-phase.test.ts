@@ -1,92 +1,45 @@
 /**
- * An assistant message's phase (§7.3 `messageKind`) is read from `data.phase`
- * on every path, never guessed from `detail` (final fix wave D3).
+ * An assistant message's phase (`messageKind`) is read from `data.phase`
+ * on every path, never guessed from `detail`.
  *
  * `detail` means two things on an `assistant_message`. Codex's LIVE normaliser
  * mirrors the phase into it next to `data.phase` (`adapters/codex/items.ts`);
  * every history row, and OpenCode's live completion, carry the message TEXT in
- * it (`adapters/codex/history.ts`, `adapters/opencode/normalize.ts`). Reading
- * the phase from `detail` therefore filed a resumed Codex thread's commentary
- * as its answer, and demoted — then swallowed as a marker — a reply whose whole
- * text happened to be "commentary" or "final_answer".
+ * it (`adapters/codex/history.ts`, `adapters/opencode/normalize.ts`).
  *
- * A message also keeps the kind of the item that OPENED it, so an item that
- * never completes must not lend its message to the next one (final fix wave
- * D4): Codex abandons an `agentMessage` mid-stream when the upstream stream is
- * cut and silently re-samples, and the re-sample's text — the final answer,
- * possibly — used to be glued onto the abandoned commentary and filed as
- * commentary with it.
+ * A message keeps the kind of the item that OPENED it. Codex abandons an
+ * `agentMessage` when the upstream stream is cut and silently re-samples, so a
+ * new item closes the open one instead of continuing it.
  *
  * Everything is asserted on the REAL fold, because that is what the timeline
- * and the MCP's `lastReply` read. Nothing here sleeps: every test waits on
- * `drain()`.
+ * reads. Nothing here sleeps: every test waits on `drain()`.
  */
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
-  HISTORICAL_RAW_SOURCE,
-  applyDomainEvent,
-  createEmptyThreadState,
-  type DomainEvent,
   type RuntimeEvent,
   type ThreadMessageItem
 } from "@orquester/api/agent-chat";
 
 import { projectCodexHistory } from "../adapters/codex/history.ts";
 import { CodexNormaliser } from "../adapters/codex/normalise.ts";
+import { agentMessageItem } from "../adapters/codex/testing.ts";
 import { CodexUsageTracker } from "../adapters/codex/usage.ts";
 import type { AppendableDomainEvent } from "../services.ts";
-import { createIngestion } from "./index.ts";
 import {
-  FakeClock,
-  RecordingLiveness,
-  RecordingSink,
-  counterIdGen
+  codexPhase,
+  foldAppended,
+  historical,
+  ingested,
+  runtimeEvent as live
 } from "./test-harness.ts";
 
 const THREAD_ID = "t1";
 const CREATED_AT = "2026-09-21T10:00:00.000Z";
 
 let eventCounter = 0;
-
-/** One event as a live adapter delivers it. */
-function live<TType extends RuntimeEvent["type"]>(
-  type: TType,
-  payload: Extract<RuntimeEvent, { type: TType }>["payload"],
-  overrides: Partial<Omit<RuntimeEvent, "type" | "payload">> = {}
-): RuntimeEvent {
-  return {
-    eventId: `pe${++eventCounter}`,
-    threadId: THREAD_ID,
-    createdAt: CREATED_AT,
-    ...overrides,
-    type,
-    payload
-  } as RuntimeEvent;
-}
-
-/**
- * The same, tagged the way every `projectHistory` tags a replayed row. Built
- * here rather than delegating to `live`: re-forwarding the generic collapses
- * the payload's type to `never`.
- */
-function historical<TType extends RuntimeEvent["type"]>(
-  type: TType,
-  payload: Extract<RuntimeEvent, { type: TType }>["payload"],
-  overrides: Partial<Omit<RuntimeEvent, "type" | "payload">> = {}
-): RuntimeEvent {
-  return {
-    eventId: `pe${++eventCounter}`,
-    threadId: THREAD_ID,
-    createdAt: CREATED_AT,
-    ...overrides,
-    raw: { source: HISTORICAL_RAW_SOURCE, payload: null },
-    type,
-    payload
-  } as RuntimeEvent;
-}
 
 /** Stamp an adapter draft into a runtime event, as the session does. */
 function stamped(draft: object): RuntimeEvent {
@@ -98,56 +51,9 @@ function stamped(draft: object): RuntimeEvent {
   } as RuntimeEvent;
 }
 
-async function ingestAll(events: readonly RuntimeEvent[]): Promise<AppendableDomainEvent[]> {
-  const clock = new FakeClock();
-  const sink = new RecordingSink();
-  const ingestion = createIngestion({
-    sink: sink.sink,
-    liveness: new RecordingLiveness(),
-    clock,
-    idGen: counterIdGen(),
-
-  });
-  for (const event of events) {
-    await ingestion.ingest(event);
-  }
-  await ingestion.drain();
-  return sink.events();
-}
-
-/**
- * Stamp sequences the way the store does and fold. `thread.created` is the
- * host's, not ingestion's, so it is prepended here.
- */
+/** The messages of the thread these events fold to, by id. */
 function foldMessages(events: readonly AppendableDomainEvent[]): Map<string, ThreadMessageItem> {
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: THREAD_ID,
-    occurredAt: "2026-09-21T09:59:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "codex",
-      refId: "codex",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "gpt-5.5" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let state = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of events) {
-    seq += 1;
-    state = applyDomainEvent(state, { ...event, seq } as DomainEvent);
-  }
-  const messages = state.items.filter(
+  const messages = foldAppended(events).items.filter(
     (item): item is ThreadMessageItem => item.kind === "message"
   );
   return new Map(messages.map((message) => [message.id, message]));
@@ -160,14 +66,6 @@ function seen(
   return message === undefined
     ? undefined
     : { text: message.text, messageKind: message.messageKind };
-}
-
-/**
- * A Codex `agentMessage`: complete, as `thread/turns/list` returns it, or as
- * the live `item/*` notifications carry it (`text` empty on `item/started`).
- */
-function agentMessage(id: string, text: string, phase: "commentary" | "final_answer") {
-  return { type: "agentMessage", id, text, phase, memoryCitation: null, delivery: null, questions: null };
 }
 
 /** Server notifications through a fresh, REAL Codex normaliser, stamped as the session stamps them. */
@@ -211,13 +109,13 @@ describe("(a) a resumed Codex thread reads the phase from data.phase", () => {
         {
           id: "turn-1",
           items: [
-            agentMessage("a1", "commentary", "commentary"),
-            agentMessage("a2", "final_answer", "final_answer")
+            agentMessageItem("a1", "commentary", "commentary"),
+            agentMessageItem("a2", "final_answer", "final_answer")
           ]
         }
       ]
     });
-    const messages = foldMessages(await ingestAll(drafts.map(stamped)));
+    const messages = foldMessages(await ingested(drafts.map(stamped)));
     assert.deepEqual(seen(messages.get("assistant:a1")), {
       text: "commentary",
       messageKind: "commentary"
@@ -239,7 +137,7 @@ describe("(b) a reply whose whole text is a phase word, with no data.phase, is a
   it(`live, streamed then completed (OpenCode's shape): "commentary"`, async () => {
     const turn = { turnId: "turn-1", itemId: "part-1" };
     const messages = foldMessages(
-      await ingestAll([
+      await ingested([
         live("content.delta", { streamKind: "assistant_text", delta: text }, turn),
         // `adapters/opencode/normalize.ts`: the completion repeats the text.
         live(
@@ -260,7 +158,7 @@ describe("(b) a reply whose whole text is a phase word, with no data.phase, is a
   for (const text of ["commentary", "Final_Answer"]) {
     it(`live, a completion standing in for deltas that never came: ${JSON.stringify(text)}`, async () => {
       const messages = foldMessages(
-        await ingestAll([
+        await ingested([
           live(
             "item.completed",
             {
@@ -279,7 +177,7 @@ describe("(b) a reply whose whole text is a phase word, with no data.phase, is a
 
   it(`history (Grok's and OpenCode's shape): "commentary"`, async () => {
     const messages = foldMessages(
-      await ingestAll([
+      await ingested([
         historical("turn.started", {}, { turnId: "turn-1" }),
         historical(
           "item.completed",
@@ -360,7 +258,7 @@ describe("(c) Codex live items carry the phase in detail AND data.phase: unchang
       .sort();
     for (const name of names) {
       const { events, phases, completedTexts, streamedTexts } = replayCodexCapture(name);
-      const bubbles = foldMessages(await ingestAll(events));
+      const bubbles = foldMessages(await ingested(events));
       for (const bubble of bubbles.values()) {
         if (bubble.role !== "assistant") {
           continue;
@@ -370,7 +268,7 @@ describe("(c) Codex live items carry the phase in detail AND data.phase: unchang
         assert.ok(phases.has(itemId), `${name}: ${bubble.id} is not a recorded agentMessage`);
         const expected = phases.get(itemId) === "commentary" ? "commentary" : "answer";
         assert.equal(bubble.messageKind, expected, `${name} ${bubble.id}`);
-        // …and never becomes its text — nor does another item's (D4). A
+        // …and never becomes its text — nor does another item's. A
         // completed item reads exactly what its `item/completed` recorded; the
         // one item the corpus abandons (05) reads exactly the deltas it
         // streamed before its re-sample opened a bubble of its own.
@@ -388,21 +286,12 @@ describe("(c) Codex live items carry the phase in detail AND data.phase: unchang
         }
       }
     }
-    // The corpus really exercises both phases. 14 commentary bubbles where D3
-    // counted 13: 05's abandoned agentMessage (…0bfd06c10b98) and its re-sample
-    // (…2840b954d7ce) are two bubbles now — the re-sample used to be glued onto
-    // the abandoned one and was never counted on its own.
   });
 });
 
 // ---------------------------------------------------------------------------
-// (D4) An abandoned assistant message is closed before the next one starts
+// An abandoned assistant message is closed before the next one starts
 // ---------------------------------------------------------------------------
-
-/** An `agentMessage` phase exactly as Codex's live normaliser reports it: in `detail` AND in `data.phase`. */
-function codexLive(phase: "commentary" | "final_answer"): { detail: string; data: unknown } {
-  return { detail: phase, data: { phase, delivery: null, questions: null } };
-}
 
 /** Every `thread.message-sent` of one message, in log order: its deltas and its close. */
 function messageRows(
@@ -416,23 +305,23 @@ function messageRows(
   );
 }
 
-describe("(D4) a live assistant item.started closes the abandoned message of its turn and owner", () => {
-  it("(a) abandoned commentary, then the final answer: two messages, and lastReply reads the answer alone", async () => {
+describe("a live assistant item.started closes the abandoned message of its turn and owner", () => {
+  it("(a) abandoned commentary, then the final answer: two messages", async () => {
     const at = { threadId: "codex-thread", turnId: "turn-1" };
     const fragment = "I'll keep the plan self-contained and mark the one repo-derived";
     const answer = "LICENSE is MIT, held by the project authors.";
     const events = throughCodexNormaliser([
       { method: "turn/started", params: { threadId: at.threadId, turn: codexTurn("turn-1", "inProgress") } },
-      { method: "item/started", params: { ...at, startedAtMs: 1, item: agentMessage("msg-a", "", "commentary") } },
+      { method: "item/started", params: { ...at, startedAtMs: 1, item: agentMessageItem("msg-a", "", "commentary") } },
       { method: "item/agentMessage/delta", params: { ...at, itemId: "msg-a", delta: "I'll keep the plan self-contained " } },
       { method: "item/agentMessage/delta", params: { ...at, itemId: "msg-a", delta: "and mark the one repo-derived" } },
       // The upstream stream is cut here: `msg-a` never completes, and Codex
       // silently re-samples — fixture 05's own shape (t 17754–21063), with the
       // re-sample being the final answer, the case that lost the answer.
-      { method: "item/started", params: { ...at, startedAtMs: 2, item: agentMessage("msg-b", "", "final_answer") } },
+      { method: "item/started", params: { ...at, startedAtMs: 2, item: agentMessageItem("msg-b", "", "final_answer") } },
       { method: "item/agentMessage/delta", params: { ...at, itemId: "msg-b", delta: "LICENSE is MIT, " } },
       { method: "item/agentMessage/delta", params: { ...at, itemId: "msg-b", delta: "held by the project authors." } },
-      { method: "item/completed", params: { ...at, completedAtMs: 3, item: agentMessage("msg-b", answer, "final_answer") } },
+      { method: "item/completed", params: { ...at, completedAtMs: 3, item: agentMessageItem("msg-b", answer, "final_answer") } },
       { method: "turn/completed", params: { threadId: at.threadId, turn: codexTurn("turn-1", "completed") } }
     ]);
     // The adapter really abandons `msg-a`: its only completion is the empty
@@ -444,7 +333,7 @@ describe("(D4) a live assistant item.started closes the abandoned message of its
       [{ itemType: "assistant_message", status: "completed" }]
     );
 
-    const domain = await ingestAll(events);
+    const domain = await ingested(events);
     const messages = foldMessages(domain);
     assert.deepEqual(
       [...messages.values()].filter((message) => message.role === "assistant").map((message) => message.id),
@@ -457,19 +346,18 @@ describe("(D4) a live assistant item.started closes the abandoned message of its
     const closeA = messageRows(domain, "assistant:msg-a").filter((row) => !row.streaming);
     assert.equal(closeA.length, 1);
     assert.ok(closeA[0]!.index < messageRows(domain, "assistant:msg-b")[0]!.index);
-    // lastReply's input: the answer, whole, and nothing of the fragment.
   });
 
   it("(c) a restarted SAME item keeps its one message", async () => {
     const item = { turnId: "turn-1", itemId: "msg-a" };
-    const domain = await ingestAll([
-      live("item.started", { itemType: "assistant_message", ...codexLive("commentary") }, item),
+    const domain = await ingested([
+      live("item.started", { itemType: "assistant_message", ...codexPhase("commentary") }, item),
       live("content.delta", { streamKind: "assistant_text", delta: "Hello, " }, item),
       // The same item announced again — the same base key, so nothing was
       // abandoned.
-      live("item.started", { itemType: "assistant_message", ...codexLive("commentary") }, item),
+      live("item.started", { itemType: "assistant_message", ...codexPhase("commentary") }, item),
       live("content.delta", { streamKind: "assistant_text", delta: "world." }, item),
-      live("item.completed", { itemType: "assistant_message", ...codexLive("commentary") }, item),
+      live("item.completed", { itemType: "assistant_message", ...codexPhase("commentary") }, item),
       live("turn.completed", { state: "completed" }, { turnId: "turn-1" })
     ]);
     const messages = foldMessages(domain);
@@ -488,7 +376,7 @@ describe("(D4) a live assistant item.started closes the abandoned message of its
 
   it("(c) an item.started that names no item proves no abandonment", async () => {
     const item = { turnId: "turn-1", itemId: "msg-a" };
-    const domain = await ingestAll([
+    const domain = await ingested([
       live("content.delta", { streamKind: "assistant_text", delta: "Hello, " }, item),
       // No item id: nothing says this is another item, so nothing is closed.
       live("item.started", { itemType: "assistant_message", status: "inProgress" }, { turnId: "turn-1" }),
@@ -509,7 +397,7 @@ describe("(D4) a live assistant item.started closes the abandoned message of its
   it("(c) a subagent's assistant item leaves the parent's open message alone", async () => {
     const parent = { turnId: "turn-1", itemId: "msg-p" };
     const agent = { turnId: "turn-1", itemId: "msg-s", agentId: "task-1" };
-    const domain = await ingestAll([
+    const domain = await ingested([
       live("item.started", { itemType: "assistant_message", status: "inProgress" }, parent),
       live("content.delta", { streamKind: "assistant_text", delta: "Parent, " }, parent),
       // A subagent narrates inside the parent's turn: Claude's nested block,
@@ -538,7 +426,7 @@ describe("(D4) a live assistant item.started closes the abandoned message of its
 
   it("(c) …and a parent's new item leaves a subagent's open message alone", async () => {
     const agent = { turnId: "turn-1", itemId: "msg-s", agentId: "task-1" };
-    const domain = await ingestAll([
+    const domain = await ingested([
       live("item.started", { itemType: "assistant_message", status: "inProgress", agentId: "task-1" }, agent),
       live("content.delta", { streamKind: "assistant_text", delta: "Agent " }, agent),
       live("item.started", { itemType: "assistant_message", status: "inProgress" }, { turnId: "turn-1", itemId: "msg-p" }),
@@ -560,15 +448,15 @@ describe("(D4) a live assistant item.started closes the abandoned message of its
 });
 
 // ---------------------------------------------------------------------------
-// (D4) The completion drops a phase-marker `detail`, never `data.text`
+// The completion drops a phase-marker `detail`, never `data.text`
 // ---------------------------------------------------------------------------
 
-describe("(D4) a phase-marker detail is dropped from the completion, never data.text", () => {
+describe("a phase-marker detail is dropped from the completion, never data.text", () => {
   it("data.text stands in for deltas that never arrived, even beside a marker detail", async () => {
     // Codex does not forward `item.text` today; the day it does, it rides
     // `data.text` next to the marker, and the marker must not take it along.
     const messages = foldMessages(
-      await ingestAll([
+      await ingested([
         live(
           "item.completed",
           {
@@ -589,8 +477,8 @@ describe("(D4) a phase-marker detail is dropped from the completion, never data.
   it("…and never prints a streamed message twice", async () => {
     const item = { turnId: "turn-1", itemId: "a1" };
     const messages = foldMessages(
-      await ingestAll([
-        live("item.started", { itemType: "assistant_message", ...codexLive("commentary") }, item),
+      await ingested([
+        live("item.started", { itemType: "assistant_message", ...codexPhase("commentary") }, item),
         live("content.delta", { streamKind: "assistant_text", delta: "I'll read the config first." }, item),
         live(
           "item.completed",

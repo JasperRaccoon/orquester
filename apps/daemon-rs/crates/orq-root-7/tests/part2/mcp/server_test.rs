@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/mcp/server.test.ts
-use crate::support::{EmptyRegistry, InertSessions, LOCAL, NoAgentAccounts, REMOTE, body, call, server, session, ticks};
+use crate::support::{EmptyRegistry, FakeSessions, LOCAL, NoAgentAccounts, REMOTE, body, call, server, session, ticks};
 use async_trait::async_trait;
 use fastify::{Fastify, FastifyOptions, Inject, Reply};
 use orq_api_5::api_pkg::{AgentUsage, SessionSummary, UsageResponse, UsageWindow};
@@ -14,7 +14,7 @@ use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Spec §12's tools/list snapshot, a guard against drift: required params and annotations per tool. The annotations are spec §4.5's rules
+/// the tools/list snapshot, a guard against drift: required params and annotations per tool. The annotations are the rules
 /// spelled out literally, so a drifting constant fails here too. A read, a todo tool and a file tool touch only the daemon's own state
 /// (`openWorldHint: false`); a tool that drives an agent keeps the default.
 fn contract() -> Vec<(&'static str, &'static [&'static str], Value)> {
@@ -24,7 +24,7 @@ fn contract() -> Vec<(&'static str, &'static [&'static str], Value)> {
     let destroy = json!({ "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true });
     // Destructive, and a retry is not harmless.
     let destroy_once = json!({ "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false });
-    // One tool for every write of the daemon's own lists (Task 12): the most dangerous is delete, and a toggle that flips is not idempotent.
+    // One tool for every write of the daemon's own lists: the most dangerous is delete, and a toggle that flips is not idempotent.
     let closed_destroy_once = json!({ "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false });
     /// Tools with the properties each requires, and the hints they share.
     type Row<'a> = (&'static [(&'static str, &'static [&'static str])], &'a Value);
@@ -63,14 +63,14 @@ fn contract() -> Vec<(&'static str, &'static [&'static str], Value)> {
             &[
                 // `project` is required of external callers in the tool (a chat's defaults to its own; one shared schema).
                 ("create_session", &[]),
-                // Thread lineage (spec 2026-10-14 §6): a retry forks again, and merges again. `sessionId` is required of external callers in the
+                // Thread lineage: a retry forks again, and merges again. `sessionId` is required of external callers in the
                 // tool (a chat's defaults to itself).
                 ("fork_session", &[]),
                 ("merge_back_session", &[]),
                 ("send_message", &["sessionId"]),
                 ("respond_to_request", &["sessionId"]),
                 ("notify_user", &["title"]),
-                // Automated workflows (workflows spec §8.3). run_workflow drives agents, so no tool that writes claims a closed world.
+                // Automated workflows. run_workflow drives agents, so no tool that writes claims a closed world.
                 ("create_workflow", &["name", "project", "nodes"]),
                 ("update_workflow", &["workflowId", "revision", "ops"]),
                 ("run_workflow", &["workflowId", "revision"]),
@@ -81,7 +81,7 @@ fn contract() -> Vec<(&'static str, &'static [&'static str], Value)> {
             &[
                 ("update_session", &["sessionId"]),
                 ("cancel_workflow_run", &["runId"]),
-                // Gates (spec 2026-11-10 §8): a repeated decision answers alreadyDecided.
+                // Gates: a repeated decision answers alreadyDecided.
                 ("decide_workflow_gate", &["runId"]),
             ],
             &write_idempotent,
@@ -99,10 +99,10 @@ fn contract() -> Vec<(&'static str, &'static [&'static str], Value)> {
                 // Interrupt, stop, compact, rewind, close: the most dangerous action names the hints (close and rewind discard); a retried
                 // interrupt goes on to stop background work, so not idempotent.
                 ("control_session", &["sessionId", "action"]),
-                // A batch of changes (Task 11): its most dangerous action deletes, and a create is not idempotent. The writes change the agent
+                // A batch of changes: its most dangerous action deletes, and a create is not idempotent. The writes change the agent
                 // CLIs' own files, so no closed world is claimed.
                 ("edit_agent_profile", &["agent", "changes"]),
-                // Desktops (desktop tab spec §7.4): launching an app runs anything, and input can do anything an app lets a person do.
+                // Desktops: launching an app runs anything, and input can do anything an app lets a person do.
                 ("control_desktop", &["action"]),
                 ("desktop_action", &["desktopId", "action"]),
             ],
@@ -171,7 +171,7 @@ fn api_with(sessions: Vec<SessionSummary>) -> Rc<FakeDaemonApi> {
         .on(DaemonMethod::Get, "/api/agent/providers", DaemonResponse { status: 503, body: Value::Null })
 }
 
-/// tools/list pins every tool's required params and annotations (spec §12 snapshot)
+/// tools/list pins every tool's required params and annotations (snapshot)
 #[rt::test]
 async fn tools_list_pins_every_tools_required_params_and_annotations() {
     let app = mcp_app(&FakeDaemonApi::new());
@@ -266,7 +266,7 @@ async fn each_tools_defaults_apply_before_it_runs() {
     app.close().await.unwrap();
 }
 
-/// arguments a tool's schema refuses answer the §4.5 envelope: isError, INVALID_ARGUMENT, one line naming the fields
+/// arguments a tool's schema refuses answer the envelope: isError, INVALID_ARGUMENT, one line naming the fields
 #[rt::test]
 async fn arguments_a_tools_schema_refuses_answer_one_line_naming_the_fields() {
     let app = mcp_app(&FakeDaemonApi::new());
@@ -341,7 +341,7 @@ async fn the_route_takes_a_two_mib_tools_call() {
     let api = FakeDaemonApi::new();
     let seen = Rc::new(Cell::new(0));
     let read = seen.clone();
-    // read_file reads through DaemonApi's read_file_range (unified MCP Task 9).
+    // read_file reads through DaemonApi's read_file_range.
     api.optional.borrow_mut().list_directory = Some(Rc::new(|_| {
         Box::pin(async { Ok(rt::json::from_value(json!({ "path": "/w", "entries": [], "truncated": false })).unwrap()) })
     }));
@@ -443,7 +443,7 @@ struct Usage {
 }
 #[async_trait(?Send)]
 impl UsageReadings for Usage {
-    async fn snapshot(&self, force: bool) -> UsageResponse {
+    async fn snapshot(self: Rc<Self>, force: bool) -> UsageResponse {
         self.calls.borrow_mut().push(force);
         let session = Some(UsageWindow { percent: 51.0, ..Default::default() });
         UsageResponse { agents: vec![AgentUsage { id: "claude".into(), available: true, session, ..Default::default() }] }
@@ -457,7 +457,7 @@ async fn the_daemon_mounts_mcp_behind_the_bearer_hook_and_every_daemon_call_carr
     let usage = Rc::new(Usage::default());
     let services = Services {
         auth_sessions: Some(auth.auth_sessions.clone()),
-        sessions: Some(InertSessions::listing(vec![chat_summary()])),
+        sessions: Some(FakeSessions::listing(vec![chat_summary()])),
         registry: Some(Rc::new(EmptyRegistry)),
         agent_accounts: Some(Rc::new(NoAgentAccounts)),
         usage: Some(usage.clone()),

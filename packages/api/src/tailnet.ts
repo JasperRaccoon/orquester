@@ -1,8 +1,8 @@
 /**
- * Tailscale on the daemon host, beyond box connections (spec
- * docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.7): the daemon's
- * tailnet HTTPS address for web clients (Settings → Server), the one-time operator grant, and
- * dev-server previews shared on the tailnet.
+ * Tailscale on the daemon host, beyond box connections:
+ * the daemon's tailnet HTTPS address for web clients
+ * (Settings → Server), the one-time operator grant,
+ * and dev-server previews shared on the tailnet.
  *
  * The raw facts come from the same `LocalTailscale` (`apps/daemon/src/boxes/tailscale/local.ts`)
  * that fills `BoxLocalTailscale` (`boxes.ts`); {@link TailnetHttpsStatus} is Settings → Server's
@@ -38,12 +38,12 @@ export interface TailnetHttpsStatus {
   problem?: MachineProblem;
 }
 
-/** A dev-server port shared on the tailnet as `https://<host>.ts.net:<port>` (spec §4.7.4). */
+/** A dev-server port shared on the tailnet as `https://<host>.ts.net:<port>`. */
 export interface TailnetPreviewShare {
   /** The local port; the tailnet HTTPS port is the same number. */
   port: number;
   url: string;
-  /** The chat that shared it (removed when it closes); null when shared from the UI outside a chat. */
+  /** The chat that shared it (removed when the last chat sharing it closes); null when shared from the UI outside a chat. A chat's own list names that chat. */
   threadId: string | null;
   /** ISO time it was shared. */
   createdAt: string;
@@ -108,5 +108,5 @@ export interface TailnetConfirmRequired {
   users: string[];
 }
 
-// Which addresses are tailnet ones (§4.7.5): by interface or Tailscale's IPv6 range, never 100.64/10 alone.
+// Which hosts are on the tailnet: MagicDNS names and Tailscale's IPv6 range, never 100.64/10 alone.
 export * from "./tailnet-address.ts";

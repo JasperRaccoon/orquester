@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 rt-core.workspace = true
+rt-js.workspace = true
 serde_json.workspace = true
 ryu-js.workspace = true
 

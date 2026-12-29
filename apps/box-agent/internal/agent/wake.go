@@ -1,13 +1,13 @@
 package agent
 
-// Wake-on-LAN sender (spec 2026-11-22-tailnet-machines-and-agent-ssh-design.md
-// §4.8 item 2): "net.wake" sends the standard magic packet — six 0xFF bytes,
-// then the target's MAC sixteen times — as an IPv4 UDP broadcast onto one of
-// this machine's own LANs, so the daemon (often elsewhere) can wake a machine
-// that sleeps next to this one. The broadcast address must be one of this
-// machine's own interfaces': the daemon cannot use a box to send UDP anywhere
-// else. Ports 9 (discard) and 7 (echo) are the two NICs listen on; both are
-// sent unless one is asked for.
+// Wake-on-LAN sender: "net.wake" sends the standard magic packet
+// — six 0xFF bytes, then the target's MAC sixteen times — as an
+// IPv4 UDP broadcast onto one of this machine's own LANs, so the
+// daemon (often elsewhere) can wake a machine that sleeps next
+// to this one. The broadcast address must be one of this
+// machine's own interfaces': the daemon cannot use a box to send
+// UDP anywhere else. Ports 9 (discard) and 7 (echo) are the two
+// NICs listen on; both are sent unless one is asked for.
 
 import (
 	"bytes"
@@ -76,10 +76,7 @@ func parseWakeMAC(text string) (net.HardwareAddr, error) {
 	if !wakeMACPattern.MatchString(text) {
 		return nil, rpcErr("BAD_REQUEST", "mac must be six hex pairs joined by ':' (aa:bb:cc:dd:ee:ff)")
 	}
-	mac, err := net.ParseMAC(text)
-	if err != nil || len(mac) != 6 {
-		return nil, rpcErr("BAD_REQUEST", "mac is not a MAC address")
-	}
+	mac, _ := net.ParseMAC(text) // cannot fail: the pattern admits only six hex pairs
 	if bytes.Equal(mac, make(net.HardwareAddr, 6)) || mac[0]&1 == 1 {
 		return nil, rpcErr("BAD_REQUEST", "mac must be a network adapter's own (unicast) address")
 	}

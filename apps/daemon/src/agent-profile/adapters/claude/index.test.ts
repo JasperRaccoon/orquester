@@ -3,8 +3,10 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ProfileItem, ProfileItemDetail } from "@orquester/api";
+import type { ProfileItem, ProfileItemDetail, SecretEntryDraft } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
+import { write as writeText } from "../../../fs-testing.ts";
+import { resolveAgentHomes } from "../../homes.ts";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, parseMarkdownDocument } from "../../infra/index.ts";
 import type { AdapterSnapshot, ProfileAdapterContext } from "../types.ts";
@@ -28,14 +30,8 @@ interface Fixture {
 }
 
 async function writeJson(path: string, value: unknown, mode?: number): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
+  await writeText(path, `${JSON.stringify(value, null, 2)}\n`);
   if (mode !== undefined) await chmod(path, mode);
-}
-
-async function writeText(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
 }
 
 /**
@@ -236,15 +232,7 @@ async function fixture(t: test.TestContext): Promise<Fixture> {
 
   const makeAdapter = (options: { bin?: string | null; claudeDir?: string } = {}): ClaudeProfileAdapter => {
     const ctx: ProfileAdapterContext = {
-      homes: {
-        home,
-        claudeDir: options.claudeDir ?? claudeDir,
-        claudeJson,
-        codexHome: join(home, ".codex"),
-        grokHome: join(home, ".grok"),
-        opencodeDir: join(home, ".config", "opencode"),
-        agentsSkillsDir: join(home, ".agents", "skills")
-      },
+      homes: { ...resolveAgentHomes({}, home), claudeDir: options.claudeDir ?? claudeDir },
       appdir,
       bin: options.bin === undefined ? bin : options.bin,
       accountHomes: async () => [],
@@ -969,6 +957,19 @@ test("a settings.json that does not parse: the snapshot is partial, its writes r
     f.adapter.create({ kind: "hook", hook: { event: "Stop", command: "x" } }, { onConflict: "fail" }),
     assertCode("CONFIG_UNREADABLE")
   );
+  // Whether the name is off is unknown: a rename could turn it on.
+  const claudeJson = await readFile(f.claudeJson, "utf8");
+  await assert.rejects(
+    f.adapter.update(centur.id, centur.revision, { kind: "mcp", mcp: { name: "renamed", transport: "stdio", command: "x" } }),
+    assertCode("CONFIG_UNREADABLE")
+  );
+  assert.equal(await readFile(f.claudeJson, "utf8"), claudeJson);
+  const handoff = byId(snapshot, "skill:handoff");
+  await assert.rejects(
+    f.adapter.update(handoff.id, handoff.revision, { kind: "skill", document: { name: "renamed", frontmatter: {}, body: "" } }),
+    assertCode("CONFIG_UNREADABLE")
+  );
+  assert.ok(await item(f.adapter, "skill:handoff"));
   assert.equal(await readFile(f.settingsPath, "utf8"), '{ "hooks": { oops');
   // .claude.json is its own file: MCP definitions can still be created.
   await f.adapter.create({ kind: "mcp", mcp: { name: "ok", transport: "sse", url: "https://sse.example/sse" } }, { onConflict: "fail" });
@@ -1215,4 +1216,20 @@ test("keepBothNames: the names Claude's own writes would collide with — claude
   // And a keep-both create lands exactly there.
   const created = await f.adapter.create({ kind: "command", document: { name: "deploy", frontmatter: {}, body: "y\n" } }, { onConflict: "keep-both" });
   assert.deepEqual(created.itemIds, ["command:deploy-2"]);
+});
+
+test("a server named like an Object.prototype member is new, and a kept env entry named like one needs a saved value", async (t) => {
+  const f = await fixture(t);
+  const server = (name: string, env: SecretEntryDraft[] = []) => ({ kind: "mcp" as const, mcp: { name, transport: "stdio" as const, command: "x", env } });
+  await assert.rejects(
+    f.adapter.create(server("constructor", [{ key: "toString", keep: true }]), { onConflict: "fail" }),
+    assertCode("INVALID_ITEM")
+  );
+  assert.deepEqual(await f.adapter.keepBothNames([{ kind: "mcp", name: "valueOf" }]), ["valueOf"]);
+  assert.deepEqual((await f.adapter.create(server("constructor"), { onConflict: "fail" })).itemIds, ["mcp:constructor"]);
+  const created = await item(f.adapter, "mcp:constructor");
+  await f.adapter.update(created.id, created.revision, server("toString", [{ key: "__proto__", value: "x" }, { key: "A", value: "1" }]));
+  const live = JSON.parse(await readFile(f.claudeJson, "utf8")) as { mcpServers: Record<string, unknown> };
+  assert.deepEqual(Object.keys(live.mcpServers), ["centur", "jira-cloud", "remote", "toString"]);
+  assert.deepEqual(live.mcpServers.toString, { type: "stdio", command: "x", args: [], env: { A: "1" } });
 });

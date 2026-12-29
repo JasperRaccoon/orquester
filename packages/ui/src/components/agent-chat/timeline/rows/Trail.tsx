@@ -46,14 +46,13 @@ export function TrailSlot({
 }
 
 /** Beside the label, and quiet until the row is under the pointer; always there on touch and while open. */
-export function TrailChevron({ open, className }: { open: boolean; className?: string }): React.ReactElement {
+export function TrailChevron({ open }: { open: boolean }): React.ReactElement {
   return (
     <span
       className={cn(
         "-ms-1.5 flex h-5 shrink-0 items-center transition-opacity duration-150",
         !open &&
-          "can-hover:opacity-0 can-hover:group-hover/timeline-row:opacity-100 can-hover:group-focus-visible/timeline-row:opacity-100",
-        className
+          "can-hover:opacity-0 can-hover:group-hover/timeline-row:opacity-100 can-hover:group-focus-visible/timeline-row:opacity-100"
       )}
     >
       <DisclosureChevron open={open} />

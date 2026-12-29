@@ -1,1 +1,0 @@
-[{"title":"GitHub link previews (service, route) and OpenCode CLI inventory with its promise utilities; service_test, cli_inventory_test","modules":["src/agent_host/adapters/opencode/util.rs","src/agent_host/adapters/opencode/cli_inventory.rs","src/github_links/service.rs","src/github_links/routes.rs"]}]

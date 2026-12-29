@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/support/env.ts
 //!
-//! The launch environment for provider children (spec §3.1 "Launch environment for provider children").
+//! The launch environment for provider children.
 //!
 //! Built **explicitly, never by copying the process's own**: the daemon's environment holds push and daemon secrets, and a
 //! provider child has no business seeing them. Two further rules from the same section:
@@ -8,7 +8,7 @@
 //!   win**, so a thread can never silently bill a different identity: nothing is inherited, and an explicit denylist covers
 //!   what a caller passes in through `extra_env`.
 //! - **Values are passed verbatim.** Nothing shell-expands an env value, so any path the host injects must already be absolute
-//!   (§4.5 Codex: `CODEX_HOME=~/.codex_work` reaches codex as the literal `~/...`).
+//!   (`CODEX_HOME=~/.codex_work` reaches codex as the literal `~/...`).
 use super::leftover_processes::AGENT_LAUNCH_ENV_VAR;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::PluginId;
@@ -23,7 +23,7 @@ const TS_RUST_PLUGIN_ID: PluginId = PluginId::TsRust;
 pub const fn account_home_env_var(adapter: AgentAdapterId) -> &'static str {
     match adapter {
         // `CLAUDE_CONFIG_DIR` only. `HOME` is **never** overridden for Claude: that also relocates the macOS keychain lookup, and
-        // the CLI then reports "Not logged in" (§4.5 Claude).
+        // the CLI then reports "Not logged in".
         AgentAdapterId::Claude => "CLAUDE_CONFIG_DIR",
         AgentAdapterId::Codex => "CODEX_HOME",
         AgentAdapterId::Opencode => "OPENCODE_DATA",
@@ -105,7 +105,7 @@ pub struct BuildProviderEnvInput {
     pub node_preload_path: Option<String>,
 }
 
-/// The TypeScript engine preload (tsrs or tsc-rs) a provider child loads through NODE_OPTIONS, or `None` (plugins spec §3.3).
+/// The TypeScript engine preload (tsrs or tsc-rs) a provider child loads through NODE_OPTIONS, or `None`.
 /// Read from disk at every spawn, as the host has no plugin state of its own: the preload must exist (Node refuses to start on a
 /// missing `--require`) and plugins.json must turn the plugin on (`enabled`). Any read or parse failure means no preload.
 pub fn provider_node_preload(appdir: &str) -> Option<String> {

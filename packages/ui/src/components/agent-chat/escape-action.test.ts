@@ -17,6 +17,7 @@ const base: ChatEscapeInput = {
   drillInOpen: false,
   turnActive: false,
   repeat: false,
+  composing: false,
   secondPress: false,
   rewindAvailable: false
 };
@@ -36,7 +37,7 @@ test("Escape interrupts a running turn from anywhere in the tab", () => {
 });
 
 test("a hidden tab never acts, whatever it is doing", () => {
-  // Every chat tab stays mounted (§7.1), so without this one Escape would stop
+  // Every chat tab stays mounted, so without this one Escape would stop
   // an agent in a thread the user cannot see.
   assert.equal(
     resolveChatEscape({ ...base, isActiveTab: false, turnActive: true }),
@@ -53,6 +54,12 @@ test("a blocking layer keeps the key: Escape closes the modal, not the thread", 
     resolveChatEscape({ ...base, blockingLayerOpen: true, turnActive: true }),
     "ignore"
   );
+});
+
+test("an Escape that dismisses an input-method candidate stops nothing", () => {
+  assert.equal(resolveChatEscape({ ...base, composing: true, turnActive: true }), "ignore");
+  assert.equal(resolveChatEscape({ ...base, composing: true, drillInOpen: true }), "ignore");
+  assert.equal(chatEscapeSequenceStep({ ...base, composing: true }), "reset");
 });
 
 test("focus inside the composer belongs to the composer's own arm, not this one", () => {
@@ -93,7 +100,7 @@ test("only Escape", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The double Escape — the CLI's "jump to a previous message" (§5.5)
+// The double Escape — the CLI's "jump to a previous message"
 // ---------------------------------------------------------------------------
 
 const rewindReady: ChatEscapeInput = { ...base, secondPress: true, rewindAvailable: true };

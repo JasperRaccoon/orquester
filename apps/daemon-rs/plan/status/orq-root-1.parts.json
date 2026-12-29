@@ -1,1 +1,0 @@
-[{"title": "orq-root-1: managed agent hooks and the atomic file write, daemon.json at boot, subagent cache lifetime, usage prices and their store, and all their tests", "modules": ["src/agent_hooks.rs", "src/daemon_config.rs", "src/subagent_cache_ttl.rs", "src/usage_pricing.rs", "src/usage_pricing_store.rs"]}]

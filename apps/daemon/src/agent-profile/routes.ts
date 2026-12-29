@@ -1,5 +1,5 @@
 /**
- * Agent profile — the REST surface (spec §8), every path in
+ * Agent profile — the REST surface, every path in
  * `agentProfileRoutes`. Registered on BOTH transports (the unix socket and the
  * HTTP app, whose global bearer hook gates `/api/*`).
  *
@@ -31,17 +31,14 @@ import {
   isAgentProfileAgentId,
   type AgentProfileAgentId,
   type AgentProfileErrorBody,
-  type HookDraft,
   type MarketplaceDraft,
   type MarketplaceSource,
-  type MarkdownDocumentDraft,
   type McpServerDraft,
   type McpTransport,
   type PluginInstallDraft,
   type ProfileConflictPolicy,
   type ProfileItemDraft,
-  type ProfileTakenNames,
-  type SecretEntryDraft
+  type ProfileTakenNames
 } from "@orquester/api";
 import {
   acceptRawBody,
@@ -51,8 +48,25 @@ import {
   receiveUpload,
   uploadTempPath
 } from "../upload-stream.ts";
+import { excerpt } from "../error-text.ts";
 import { AgentProfileError, profileErrors } from "./errors.ts";
 import { agentProfilePreviewRoutes } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
+import {
+  BODY_LIMIT,
+  LIST_MAX,
+  NAME_MAX,
+  TEXT_MAX,
+  URL_MAX,
+  bodyTooLargeText,
+  objectBody,
+  optionalString,
+  parseDocumentDraft,
+  parseHookDraft,
+  parseSecretEntries,
+  stringField,
+  uploadName
+} from "./request-fields.ts";
 import type { AgentProfileService } from "./service.ts";
 
 export interface AgentProfileRouteDeps {
@@ -75,21 +89,17 @@ export interface AgentProfileRouteDeps {
     | "scanUpload"
     | "assertCanScanUpload"
     | "listMarketplacePlugins"
-  > &
-    /** The approval-card reads (`@orquester/api` agent-profile.ts); a route answers 503 without them. */
-    Partial<Pick<AgentProfileService, "itemFiles" | "importDetail" | "pluginPreview" | "keepBothName" | "copyPreview">>;
+    | "itemFiles"
+    | "importDetail"
+    | "pluginPreview"
+    | "keepBothName"
+    | "copyPreview"
+  >;
   /** `agentProfileImportsDir(appdir)`: where an upload is streamed before its scan. */
   importsDir: string;
 }
 
-/** A JSON body carrying a skill, a command or an instruction file: room for large markdown. */
-const AGENT_PROFILE_BODY_LIMIT = 4 * 1024 * 1024;
-
-const TEXT_MAX = AGENT_PROFILE_BODY_LIMIT;
-const NAME_MAX = 256;
 const ID_MAX = 1024;
-const URL_MAX = 4096;
-const LIST_MAX = 500;
 const CONFLICT_POLICIES: readonly ProfileConflictPolicy[] = ["fail", "replace", "keep-both"];
 const MCP_TRANSPORT_VALUES: readonly McpTransport[] = ["stdio", "http", "sse"];
 
@@ -147,7 +157,7 @@ export function registerAgentProfileRoutes(app: FastifyInstance, deps: AgentProf
 
     scope.post<{ Params: AgentParams; Body: unknown }>(
       P.items,
-      { bodyLimit: AGENT_PROFILE_BODY_LIMIT },
+      { bodyLimit: BODY_LIMIT },
       async (request, reply) =>
         run(
           request,
@@ -165,7 +175,7 @@ export function registerAgentProfileRoutes(app: FastifyInstance, deps: AgentProf
 
     scope.put<{ Params: ItemParams; Body: unknown }>(
       P.item,
-      { bodyLimit: AGENT_PROFILE_BODY_LIMIT },
+      { bodyLimit: BODY_LIMIT },
       async (request, reply) =>
         run(request, reply, () => {
           const agent = agentParam(request.params);
@@ -224,7 +234,7 @@ export function registerAgentProfileRoutes(app: FastifyInstance, deps: AgentProf
 
     scope.put<{ Params: AgentParams; Body: unknown }>(
       P.instructions,
-      { bodyLimit: AGENT_PROFILE_BODY_LIMIT },
+      { bodyLimit: BODY_LIMIT },
       async (request, reply) =>
         run(request, reply, () => {
           const agent = agentParam(request.params);
@@ -264,21 +274,16 @@ export function registerAgentProfileRoutes(app: FastifyInstance, deps: AgentProf
       })
     );
 
-    // The approval-card reads (unified MCP design 2026-10-15 §7.1): whole files with hashes.
-    const unavailable = () => new AgentProfileError(503, "AGENT_PROFILE_ERROR", "This read is not available.");
+    // The approval-card reads: whole files with hashes.
     scope.get<{ Params: ItemParams }>(P.itemFiles, async (request, reply) =>
-      run(request, reply, () => {
-        if (!service.itemFiles) throw unavailable();
-        return service.itemFiles(agentParam(request.params), idParam(request.params));
-      })
+      run(request, reply, () => service.itemFiles(agentParam(request.params), idParam(request.params)))
     );
 
     scope.get<{ Params: { agent: string; importId: string }; Querystring: Record<string, unknown> }>(P.importDetail, async (request, reply) =>
       run(request, reply, () => {
-        if (!service.importDetail) throw unavailable();
         const importId = stringField(request.params.importId, "importId", { max: ID_MAX });
         const onConflict = request.query?.onConflict === undefined ? "fail" : conflictPolicy(request.query.onConflict);
-        const picks = request.query?.picks === undefined ? undefined : jsonStringList(request.query.picks, "picks");
+        const picks = request.query?.picks === undefined ? undefined : checkedStringList(jsonParam(request.query.picks), "picks");
         return service.importDetail(agentParam(request.params), importId, onConflict, {
           ...(picks ? { picks } : {}),
           ...(request.query?.taken !== undefined ? { taken: takenNames(request.query.taken) } : {})
@@ -288,7 +293,6 @@ export function registerAgentProfileRoutes(app: FastifyInstance, deps: AgentProf
 
     scope.get<{ Params: AgentParams; Querystring: Record<string, unknown> }>(P.keepBothName, async (request, reply) =>
       run(request, reply, async () => {
-        if (!service.keepBothName) throw unavailable();
         const kind = request.query?.kind;
         if (kind !== "mcp" && kind !== "skill" && kind !== "command") throw invalid("kind must be mcp, skill or command.");
         const name = stringField(request.query?.name, "name", { max: NAME_MAX });
@@ -299,7 +303,6 @@ export function registerAgentProfileRoutes(app: FastifyInstance, deps: AgentProf
 
     scope.get<{ Params: ItemParams; Querystring: Record<string, unknown> }>(P.copyPreview, async (request, reply) =>
       run(request, reply, () => {
-        if (!service.copyPreview) throw unavailable();
         const toAgent = request.query?.toAgent;
         if (!isAgentProfileAgentId(toAgent)) throw invalid("toAgent must be an agent.");
         const onConflict = request.query?.onConflict === undefined ? "fail" : conflictPolicy(request.query.onConflict);
@@ -310,7 +313,6 @@ export function registerAgentProfileRoutes(app: FastifyInstance, deps: AgentProf
 
     scope.get<{ Params: { agent: string; name: string; plugin: string } }>(P.pluginPreview, async (request, reply) =>
       run(request, reply, () => {
-        if (!service.pluginPreview) throw unavailable();
         const name = stringField(request.params.name, "marketplace name", { max: NAME_MAX });
         const plugin = stringField(request.params.plugin, "plugin name", { max: NAME_MAX });
         return service.pluginPreview(agentParam(request.params), name, plugin);
@@ -335,30 +337,27 @@ export function registerAgentProfileRoutes(app: FastifyInstance, deps: AgentProf
           return refuseUnread(request, reply, error);
         }
 
-        let tmp: string | undefined;
         try {
           await mkdir(deps.importsDir, { recursive: true, mode: 0o700 });
-          tmp = uploadTempPath(deps.importsDir);
+          const tmp = uploadTempPath(deps.importsDir);
           try {
             await receiveUpload(request.raw, tmp, 0o600);
           } catch (error) {
             // receiveUpload already removed the partial file; the body may be partly unread.
-            tmp = undefined;
             return refuseUnread(
               request,
               reply,
               isUploadTooLarge(error) ? profileErrors.uploadTooLarge(MAX_UPLOAD_BYTES) : error
             );
           }
-          return await service.scanUpload(agent, name, tmp);
+          try {
+            return await service.scanUpload(agent, name, tmp);
+          } finally {
+            // Deleted BEFORE any answer is sent: a client acting on it never finds the temp file.
+            await discardUpload(tmp);
+          }
         } catch (error) {
-          // Deleted BEFORE the error answer is sent (a `finally` would run after `sendError`
-          // already answered): a client acting on the answer never finds the temp file.
-          if (tmp) await discardUpload(tmp);
-          tmp = undefined;
           return sendError(request, reply, error);
-        } finally {
-          if (tmp) await discardUpload(tmp);
         }
       });
     });
@@ -395,9 +394,7 @@ function sendError(request: FastifyRequest, reply: FastifyReply, error: unknown)
   const frameworkCode = (error as { code?: unknown } | null)?.code;
   const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
   if (frameworkCode === "FST_ERR_CTP_BODY_TOO_LARGE" || statusCode === 413) {
-    return reply
-      .code(413)
-      .send(errorBody("INVALID_REQUEST", `The request body is larger than ${AGENT_PROFILE_BODY_LIMIT / 1024 / 1024} MiB.`));
+    return reply.code(413).send(errorBody("INVALID_REQUEST", bodyTooLargeText(request.routeOptions.bodyLimit)));
   }
   if (frameworkCode === "FST_ERR_CTP_INVALID_MEDIA_TYPE" || statusCode === 415) {
     return reply.code(415).send(errorBody("INVALID_REQUEST", "Send the request body as application/json."));
@@ -424,18 +421,9 @@ function refuseUnread(request: FastifyRequest, reply: FastifyReply, error: unkno
 
 const invalid = profileErrors.invalid;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function objectBody(body: unknown): Record<string, unknown> {
-  if (!isRecord(body)) throw invalid("The request body must be a JSON object.");
-  return body;
-}
-
 function agentParam(params: { agent: string }): AgentProfileAgentId {
   if (!isAgentProfileAgentId(params.agent)) {
-    throw profileErrors.unknownAgent(params.agent.length > 40 ? `${params.agent.slice(0, 40)}…` : params.agent);
+    throw profileErrors.unknownAgent(excerpt(params.agent, 40));
   }
   return params.agent;
 }
@@ -444,48 +432,23 @@ function idParam(params: { id: string }): string {
   return stringField(params.id, "item id", { max: ID_MAX });
 }
 
-function hasControlChars(value: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  return /[\u0000-\u001f\u007f]/.test(value);
-}
-
-function stringField(
-  value: unknown,
-  field: string,
-  options: { allowEmpty?: boolean; max?: number; multiline?: boolean } = {}
-): string {
-  if (typeof value !== "string") throw invalid(`${field} must be a string.`);
-  if (!options.allowEmpty && value.trim() === "") throw invalid(`${field} is required.`);
-  const max = options.max ?? NAME_MAX;
-  if (value.length > max) throw invalid(`${field} is longer than ${max} characters.`);
-  if (!options.multiline && hasControlChars(value)) {
-    throw invalid(`${field} must not contain control characters.`);
-  }
-  return value;
-}
-
-function optionalString(
-  value: unknown,
-  field: string,
-  options: { allowEmpty?: boolean; max?: number } = {}
-): string | undefined {
-  return value === undefined ? undefined : stringField(value, field, options);
-}
-
 /** An item revision: required and non-empty (every listed item has one). */
 function revisionField(value: unknown, field: string): string {
   if (value === undefined || value === null) throw invalid(`${field} is required.`);
   return stringField(value, field, { max: ID_MAX });
 }
 
-/** A JSON-encoded list of strings in a query parameter (bounded). */
-function jsonStringList(value: unknown, field: string): string[] {
-  let parsed: unknown;
+/** The JSON in a query parameter; undefined when it is not one string holding JSON. */
+function jsonParam(value: unknown): unknown {
   try {
-    parsed = typeof value === "string" ? JSON.parse(value) : undefined;
+    return typeof value === "string" ? JSON.parse(value) : undefined;
   } catch {
-    parsed = undefined;
+    return undefined;
   }
+}
+
+/** A parsed list of strings (bounded). */
+function checkedStringList(parsed: unknown, field: string): string[] {
   if (!Array.isArray(parsed) || parsed.length > LIST_MAX || !parsed.every((entry) => typeof entry === "string" && entry.length <= URL_MAX)) {
     throw invalid(`${field} must be a JSON list of strings.`);
   }
@@ -494,17 +457,12 @@ function jsonStringList(value: unknown, field: string): string[] {
 
 /** `taken`: JSON `{mcp?: [...], skill?: [...], command?: [...]}` (`ProfileTakenNames`). */
 function takenNames(value: unknown): ProfileTakenNames {
-  let parsed: unknown;
-  try {
-    parsed = typeof value === "string" ? JSON.parse(value) : undefined;
-  } catch {
-    parsed = undefined;
-  }
+  const parsed = jsonParam(value);
   if (!isRecord(parsed)) throw invalid("taken must be a JSON object of name lists.");
   const out: ProfileTakenNames = {};
   for (const [kind, names] of Object.entries(parsed)) {
     if (kind !== "mcp" && kind !== "skill" && kind !== "command") throw invalid("taken lists mcp, skill or command names.");
-    out[kind] = jsonStringList(JSON.stringify(names), `taken.${kind}`);
+    out[kind] = checkedStringList(names, `taken.${kind}`);
   }
   return out;
 }
@@ -532,14 +490,6 @@ function stringList(
       multiline: options.multiline
     })
   );
-}
-
-function uploadName(value: unknown): string {
-  const name = stringField(value, "name query parameter", { max: NAME_MAX });
-  if (/[\\/]/.test(name) || name === "." || name === "..") {
-    throw invalid("name must be a file name, not a path.");
-  }
-  return name;
 }
 
 function isOctetStream(contentType: string | undefined): boolean {
@@ -610,60 +560,6 @@ function parseMcpDraft(raw: unknown, field: string): McpServerDraft {
   if (raw.advanced !== undefined) {
     if (!isRecord(raw.advanced)) throw invalid(`${field}.advanced must be an object.`);
     draft.advanced = { ...raw.advanced };
-  }
-  return draft;
-}
-
-/**
- * `{key, value}` (set or replace) or `{key, keep: true}` (unchanged); an
- * absent key is removed (spec §8). Messages name the key and the index,
- * NEVER the value.
- */
-function parseSecretEntries(raw: unknown, field: string): SecretEntryDraft[] {
-  if (!Array.isArray(raw)) throw invalid(`${field} must be an array of {key, value} or {key, keep: true}.`);
-  if (raw.length > LIST_MAX) throw invalid(`${field} has more than ${LIST_MAX} entries.`);
-  const seen = new Set<string>();
-  return raw.map((entry, index): SecretEntryDraft => {
-    const at = `${field}[${index}]`;
-    if (!isRecord(entry)) throw invalid(`${at} must be {key, value} or {key, keep: true}.`);
-    const key = stringField(entry.key, `${at}.key`);
-    if (seen.has(key)) throw invalid(`${field} names the key "${key}" twice.`);
-    seen.add(key);
-    const hasValue = entry.value !== undefined;
-    const keep = entry.keep;
-    if (hasValue && keep !== undefined) throw invalid(`${at} must carry either value or keep, not both.`);
-    if (hasValue) {
-      if (typeof entry.value !== "string") throw invalid(`${at}.value must be a string.`);
-      if (entry.value.length > URL_MAX * 4) throw invalid(`${at}.value is too long.`);
-      return { key, value: entry.value };
-    }
-    if (keep !== true) throw invalid(`${at} must carry a value or keep: true.`);
-    return { key, keep: true };
-  });
-}
-
-function parseDocumentDraft(raw: unknown, field: string): MarkdownDocumentDraft {
-  if (!isRecord(raw)) throw invalid(`${field} must be an object.`);
-  const name = stringField(raw.name, `${field}.name`);
-  const frontmatter = raw.frontmatter === undefined ? {} : raw.frontmatter;
-  if (!isRecord(frontmatter)) throw invalid(`${field}.frontmatter must be an object.`);
-  const body = stringField(raw.body, `${field}.body`, { allowEmpty: true, max: TEXT_MAX, multiline: true });
-  return { name, frontmatter: { ...frontmatter }, body };
-}
-
-function parseHookDraft(raw: unknown, field: string): HookDraft {
-  if (!isRecord(raw)) throw invalid(`${field} must be an object.`);
-  const draft: HookDraft = {
-    event: stringField(raw.event, `${field}.event`),
-    command: stringField(raw.command, `${field}.command`, { max: TEXT_MAX, multiline: true })
-  };
-  const matcher = optionalString(raw.matcher, `${field}.matcher`, { allowEmpty: true, max: URL_MAX });
-  if (matcher !== undefined) draft.matcher = matcher;
-  if (raw.timeoutSec !== undefined) {
-    if (typeof raw.timeoutSec !== "number" || !Number.isFinite(raw.timeoutSec) || raw.timeoutSec <= 0) {
-      throw invalid(`${field}.timeoutSec must be a positive number of seconds.`);
-    }
-    draft.timeoutSec = raw.timeoutSec;
   }
   return draft;
 }

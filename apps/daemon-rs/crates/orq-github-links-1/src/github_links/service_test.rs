@@ -435,6 +435,20 @@ async fn reads_429_with_retry_after_as_rate_limited() {
     assert_eq!(error.retry_after_ms, Some(90_000));
 }
 
+/// a cached RATE_LIMITED answer names the wait that is left
+#[rt::test(paused)]
+async fn a_cached_rate_limited_answer_names_the_wait_that_is_left() {
+    mock_now(0);
+    let reply = Reply::Answer { status: 429, body: None, headers: vec![("retry-after", "900".into())] };
+    let (calls, fetch) = scripted(vec![(PULL_PATH, vec![reply])]);
+    let h = service(fetch);
+    assert_eq!(h.refusal(&pull()).await.retry_after_ms, Some(900_000));
+    advance(14 * 60_000).await;
+    let again = h.refusal(&pull()).await;
+    assert_eq!((again.code, again.retry_after_ms), (GitHubLinkPreviewErrorCode::RateLimited, Some(60_000)));
+    assert_eq!(calls.borrow().len(), 1);
+}
+
 /// maps network failures and 5xx to UPSTREAM, cached briefly
 #[rt::test(paused)]
 async fn maps_network_failures_and_5xx_to_upstream_cached_briefly() {

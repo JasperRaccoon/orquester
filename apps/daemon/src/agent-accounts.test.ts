@@ -1,25 +1,29 @@
 import { after, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdtemp, readFile, stat, mkdir, writeFile, lstat, readlink, readdir, rm, symlink } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, stat, mkdir, writeFile, lstat, readlink, readdir, rm, symlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { AgentAccountsService } from "./agent-accounts.ts";
+import { jwt } from "./jwt-testing.ts";
 
 const fixtureRoot = await mkdtemp(join(tmpdir(), "orq-accounts-fixtures-"));
 after(() => rm(fixtureRoot, { recursive: true, force: true }));
 
-function jwt(payload: Record<string, unknown>): string {
-  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  return `${b64({ alg: "none" })}.${b64(payload)}.`;
-}
-
-async function makeService() {
-  const base = await mkdtemp(join(fixtureRoot, "orq-accts-"));
+/**
+ * A service on a directory (a new one by default) that is also the daemon user's home. A test run by an agent inherits
+ * its agent home override, which names a real account's home, so every service here is made without them.
+ */
+async function makeService(options: { base?: string; now?: () => number; warnings?: string[] } = {}) {
+  delete process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CODEX_HOME;
+  delete process.env.GROK_HOME;
+  const base = options.base ?? (await mkdtemp(join(fixtureRoot, "orq-accts-")));
   const svc = new AgentAccountsService({
     indexFile: join(base, "agent-accounts.json"),
     accountsDir: join(base, "agent-accounts"),
     userhome: base,
-    now: () => 1_000
+    now: options.now ?? (() => 1_000),
+    logger: { warn: (line: string) => void options.warnings?.push(line) }
   });
   await svc.init();
   return { base, svc };
@@ -131,6 +135,82 @@ test("remove deletes the home and clears it from defaults", async () => {
   await assert.rejects(() => stat(svc.homePath("codex", acct.id)));
 });
 
+test("setDefaults refuses the whole patch when one of its ids is unknown", async () => {
+  const { svc } = await makeService();
+  const a = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "A" });
+  const b = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "u" } }), label: "B" });
+  await assert.rejects(() => svc.setDefaults({ claude: b.id, codex: "unknown" }), /No codex account with id unknown/);
+  assert.equal(svc.list().defaults.claude, a.id);
+});
+
+test("an accounts index that is not JSON is moved aside, and the sweep removes no account home it named", async () => {
+  const { base, svc } = await makeService();
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "Work" });
+  const index = join(base, "agent-accounts.json");
+  await writeFile(index, (await readFile(index, "utf8")).slice(0, -20));
+
+  const warnings: string[] = [];
+  const { svc: next } = await makeService({ base, warnings });
+  assert.deepEqual(next.list().accounts, []);
+  assert.deepEqual(await next.pruneOrphanHomes(new Set()), []);
+  await lstat(join(next.homePath("claude", acct.id), ".credentials.json"));
+  const aside = (await readdir(base)).find((name) => name.startsWith("agent-accounts.json.corrupt-"));
+  assert.ok(aside && warnings.some((line) => line.includes(aside)), JSON.stringify(warnings));
+  assert.match(await readFile(join(base, aside), "utf8"), /"Work"/);
+
+  // Nor once a new sign-in has saved an index without it.
+  await next.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "u" } }), label: "Again" });
+  const { svc: later } = await makeService({ base });
+  assert.deepEqual(await later.pruneOrphanHomes(new Set()), []);
+  await lstat(join(later.homePath("claude", acct.id), ".credentials.json"));
+});
+
+test("an account record this version cannot use neither hides the others nor is lost on the next save", async () => {
+  const { base, svc } = await makeService();
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "Work" });
+  const index = join(base, "agent-accounts.json");
+  const file = JSON.parse(await readFile(index, "utf8"));
+  const newer = { id: "n1", agent: "newer", label: "N", createdAt: "t", importedAt: "t", region: "eu" };
+  file.accounts.unshift(newer);
+  await writeFile(index, JSON.stringify(file));
+
+  const { svc: next } = await makeService({ base });
+  assert.deepEqual(next.list().accounts.map((account) => account.id), [acct.id]);
+  assert.equal(next.list().defaults.claude, acct.id);
+  await next.setDefaults({ claude: null });
+  const saved = JSON.parse(await readFile(index, "utf8"));
+  assert.deepEqual(saved.accounts.find((record: { id: string }) => record.id === "n1"), newer);
+  assert.equal(saved.accounts.length, 2);
+});
+
+test("what a newer version stored in a usable record, the defaults or the index survives a save, and no answer shows it", async () => {
+  const { base, svc } = await makeService();
+  await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "Work" });
+  const index = join(base, "agent-accounts.json");
+  const file = JSON.parse(await readFile(index, "utf8"));
+  Object.assign(file, { theme: "x-top" });
+  Object.assign(file.accounts[0], { region: "x-region" });
+  Object.assign(file.defaults, { newer: "x-default" });
+  await writeFile(index, JSON.stringify(file));
+
+  const { svc: next } = await makeService({ base });
+  const answer = await next.setDefaults({ claude: null });
+  assert.doesNotMatch(JSON.stringify(answer), /x-/);
+  file.defaults.claude = null;
+  assert.deepEqual(JSON.parse(await readFile(index, "utf8")), file);
+});
+
+test("an accounts index that cannot be read refuses changes instead of being replaced", async () => {
+  const { base } = await makeService();
+  await mkdir(join(base, "agent-accounts.json")); // reading it fails with EISDIR, whoever runs the test
+  const { svc } = await makeService({ base });
+  await assert.rejects(
+    () => svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "Work" }),
+    (e: Error) => e.name === "AgentAccountError" && /could not be read \(EISDIR\)/.test(e.message)
+  );
+  assert.deepEqual(await readdir(join(base, "agent-accounts")), [], "no home without a record");
+});
+
 test("index and API responses carry no token material", async () => {
   const { svc, base } = await makeService();
   await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "SECRET" } }), label: "L" });
@@ -141,14 +221,7 @@ test("index and API responses carry no token material", async () => {
 
 async function makeServiceWithFetch(t: TestContext, now: number | (() => number), fetchImpl: typeof fetch) {
   t.mock.method(globalThis, "fetch", fetchImpl);
-  const base = await mkdtemp(join(fixtureRoot, "orq-fresh-"));
-  const svc = new AgentAccountsService({
-    indexFile: join(base, "agent-accounts.json"),
-    accountsDir: join(base, "agent-accounts"),
-    userhome: base,
-    now: typeof now === "number" ? () => now : now
-  });
-  await svc.init();
+  const { svc } = await makeService({ now: typeof now === "number" ? () => now : now });
   return svc;
 }
 
@@ -291,16 +364,13 @@ test("an account the retired model proxy owned is refreshed by the account servi
 });
 
 test("resolveLaunchEnv seeds a Claude home: onboarding, mcps, stripped identity, symlinked skills/plugins", async () => {
-  delete process.env.CLAUDE_CONFIG_DIR;
-  const base = await mkdtemp(join(fixtureRoot, "orq-seed-"));
+  const { base, svc } = await makeService();
   await writeFile(
     join(base, ".claude.json"),
     JSON.stringify({ oauthAccount: { emailAddress: "sys@x" }, userID: "u1", mcpServers: { foo: { command: "x" } }, hasCompletedOnboarding: false, tipsHistory: { a: 1 } })
   );
   await mkdir(join(base, ".claude", "skills"), { recursive: true });
   await mkdir(join(base, ".claude", "plugins"), { recursive: true });
-  const svc = new AgentAccountsService({ indexFile: join(base, "idx.json"), accountsDir: join(base, "agent-accounts"), userhome: base, now: () => 1 });
-  await svc.init();
   const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
   await svc.resolveLaunchEnv("claude", acct.id);
   const home = svc.homePath("claude", acct.id);
@@ -315,12 +385,9 @@ test("resolveLaunchEnv seeds a Claude home: onboarding, mcps, stripped identity,
 });
 
 test("Claude re-sync refreshes mcpServers but preserves the account's own identity", async () => {
-  delete process.env.CLAUDE_CONFIG_DIR;
-  const base = await mkdtemp(join(fixtureRoot, "orq-seed2-"));
+  const { base, svc } = await makeService();
   await mkdir(join(base, ".claude"), { recursive: true });
   await writeFile(join(base, ".claude.json"), JSON.stringify({ mcpServers: { foo: {} }, hasCompletedOnboarding: false }));
-  const svc = new AgentAccountsService({ indexFile: join(base, "idx.json"), accountsDir: join(base, "agent-accounts"), userhome: base, now: () => 1 });
-  await svc.init();
   const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
   const home = svc.homePath("claude", acct.id);
   await svc.resolveLaunchEnv("claude", acct.id);
@@ -334,14 +401,25 @@ test("Claude re-sync refreshes mcpServers but preserves the account's own identi
   assert.equal(cj2.oauthAccount.emailAddress, "acct@x");
 });
 
+test("Claude re-sync leaves an account's .claude.json that does not parse as it is, and the warning quotes none of it", async () => {
+  const warnings: string[] = [];
+  const { base, svc } = await makeService({ warnings });
+  await writeFile(join(base, ".claude.json"), JSON.stringify({ mcpServers: {} }));
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const file = join(svc.homePath("claude", acct.id), ".claude.json");
+  for (const broken of ['{"oauthAccount":{"emailAddress":"acct@x"},}', '["acct@x"]']) {
+    await writeFile(file, broken);
+    await svc.resolveLaunchEnv("claude", acct.id);
+    assert.equal(await readFile(file, "utf8"), broken);
+    assert.deepEqual(warnings.splice(0), [`${file} could not be read as a JSON object, so it was left as it is.`]);
+  }
+});
+
 test("resolveLaunchEnv shares Claude settings.json (symlink, replaces a stale real file)", async () => {
-  delete process.env.CLAUDE_CONFIG_DIR;
-  const base = await mkdtemp(join(fixtureRoot, "orq-set-"));
+  const { base, svc } = await makeService();
   await mkdir(join(base, ".claude"), { recursive: true });
   await writeFile(join(base, ".claude.json"), JSON.stringify({ mcpServers: {} }));
   await writeFile(join(base, ".claude", "settings.json"), JSON.stringify({ hooks: { Stop: [{ user: 1 }] } }));
-  const svc = new AgentAccountsService({ indexFile: join(base, "idx.json"), accountsDir: join(base, "agent-accounts"), userhome: base, now: () => 1 });
-  await svc.init();
   const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
   const home = svc.homePath("claude", acct.id);
   await writeFile(join(home, "settings.json"), JSON.stringify({ hooks: { Stop: [{ managed: 1 }] } })); // stale daemon-written file
@@ -352,15 +430,12 @@ test("resolveLaunchEnv shares Claude settings.json (symlink, replaces a stale re
 });
 
 test("resolveLaunchEnv shares Codex config.toml + hooks.json (replaces stale real files)", async () => {
-  delete process.env.CODEX_HOME;
-  const base = await mkdtemp(join(fixtureRoot, "orq-chooks-"));
+  const { base, svc } = await makeService();
   await mkdir(join(base, ".codex"), { recursive: true });
   await writeFile(join(base, ".codex", "config.toml"), "model='sys'\n[mcp_servers.foo]\n");
   await writeFile(join(base, ".codex", ".personality_migration"), "1");
   await writeFile(join(base, ".codex", ".sandbox_migration"), "2");
   await writeFile(join(base, ".codex", "hooks.json"), JSON.stringify({ hooks: { Stop: [{ user: 1 }] } }));
-  const svc = new AgentAccountsService({ indexFile: join(base, "idx.json"), accountsDir: join(base, "agent-accounts"), userhome: base, now: () => 1 });
-  await svc.init();
   const acct = await svc.importAccount({ content: JSON.stringify({ tokens: { access_token: "a", id_token: jwt({ email: "z@z" }) } }) });
   const home = svc.homePath("codex", acct.id);
   await writeFile(join(home, "config.toml"), "model='stale'\n"); // stale real file (old daemon trust write)
@@ -373,11 +448,8 @@ test("resolveLaunchEnv shares Codex config.toml + hooks.json (replaces stale rea
 });
 
 test("resolveLaunchEnv symlinks an empty/absent Codex sessions/ to the shared store", async () => {
-  delete process.env.CODEX_HOME;
-  const base = await mkdtemp(join(fixtureRoot, "orq-hist2-"));
+  const { base, svc } = await makeService();
   await mkdir(join(base, ".codex", "sessions", "s1"), { recursive: true });
-  const svc = new AgentAccountsService({ indexFile: join(base, "idx.json"), accountsDir: join(base, "agent-accounts"), userhome: base, now: () => 1 });
-  await svc.init();
   const acct = await svc.importAccount({ content: JSON.stringify({ tokens: { access_token: "a", id_token: jwt({ email: "z@z" }) } }) });
   const home = svc.homePath("codex", acct.id);
   await svc.resolveLaunchEnv("codex", acct.id);
@@ -386,12 +458,9 @@ test("resolveLaunchEnv symlinks an empty/absent Codex sessions/ to the shared st
 });
 
 test("shared history recursively merges a COLLIDING project dir, then symlinks", async () => {
-  delete process.env.CLAUDE_CONFIG_DIR;
-  const base = await mkdtemp(join(fixtureRoot, "orq-histc-"));
+  const { base, svc } = await makeService();
   await mkdir(join(base, ".claude", "projects", "P"), { recursive: true }); // system project P
   await writeFile(join(base, ".claude", "projects", "P", "s1.jsonl"), "sys");
-  const svc = new AgentAccountsService({ indexFile: join(base, "idx.json"), accountsDir: join(base, "agent-accounts"), userhome: base, now: () => 1 });
-  await svc.init();
   const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
   const home = svc.homePath("claude", acct.id);
   await mkdir(join(home, "projects", "P"), { recursive: true }); // SAME project name (collides)
@@ -404,6 +473,53 @@ test("shared history recursively merges a COLLIDING project dir, then symlinks",
   assert.equal(await readFile(join(base, ".claude", "projects", "P", "s2.jsonl"), "utf8"), "acct"); // account's merged in
   assert.equal(await readFile(join(home, "projects", "P", "s1.jsonl"), "utf8"), "sys");
   assert.equal(await readFile(join(base, ".claude", "projects", "Q", "s3.jsonl"), "utf8"), "other project");
+});
+
+test("a transcript that differs from the shared copy of the same name is kept beside it, and an identical one is dropped", async () => {
+  const warnings: string[] = [];
+  const { base, svc } = await makeService({ warnings });
+  const shared = join(base, ".claude", "projects", "P");
+  await mkdir(shared, { recursive: true });
+  await writeFile(join(shared, "s.jsonl"), "shared");
+  await writeFile(join(shared, "same.jsonl"), "same");
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const home = svc.homePath("claude", acct.id);
+  await mkdir(join(home, "projects", "P"), { recursive: true });
+  await writeFile(join(home, "projects", "P", "s.jsonl"), "the account's");
+  await writeFile(join(home, "projects", "P", "same.jsonl"), "same");
+  await svc.resolveLaunchEnv("claude", acct.id);
+  const kept = `s.jsonl.account-${acct.id.slice(0, 8)}.bak`;
+  assert.deepEqual((await readdir(shared)).sort(), ["s.jsonl", kept, "same.jsonl"]);
+  assert.equal(await readFile(join(shared, "s.jsonl"), "utf8"), "shared");
+  assert.equal(await readFile(join(shared, kept), "utf8"), "the account's");
+  assert.equal((await lstat(join(home, "projects"))).isSymbolicLink(), true);
+  assert.ok(warnings.some((line) => line.includes(kept)), JSON.stringify(warnings));
+});
+
+test("an account home the daemon user's own ~/.claude names keeps its transcripts and settings", async () => {
+  const { base, svc } = await makeService();
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const home = svc.homePath("claude", acct.id);
+  await mkdir(join(home, "projects", "P"), { recursive: true });
+  await writeFile(join(home, "projects", "P", "s.jsonl"), "only copy");
+  await writeFile(join(home, "settings.json"), "{}");
+  await symlink(home, join(base, ".claude"));
+  await svc.resolveLaunchEnv("claude", acct.id);
+  assert.equal(await readFile(join(home, "projects", "P", "s.jsonl"), "utf8"), "only copy");
+  assert.equal(await readFile(join(home, "settings.json"), "utf8"), "{}");
+});
+
+test("a project dir the shared store links to in the account home stays where the link finds it", async () => {
+  const { base, svc } = await makeService();
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const own = join(svc.homePath("claude", acct.id), "projects", "P");
+  await mkdir(own, { recursive: true });
+  await writeFile(join(own, "s.jsonl"), "only copy");
+  const shared = join(base, ".claude", "projects");
+  await mkdir(shared, { recursive: true });
+  await symlink(own, join(shared, "P"));
+  await svc.resolveLaunchEnv("claude", acct.id);
+  assert.equal(await readFile(join(shared, "P", "s.jsonl"), "utf8"), "only copy");
 });
 
 const GROK_BLOB = JSON.stringify({
@@ -547,6 +663,41 @@ test("the refresher renews held accounts before their CLI, respects its lock, an
   assert.equal(credentials.claudeAiOauth.refreshToken, "NEWR");
 });
 
+test("an account whose home is gone does not stop the refresh of the accounts after it", async (t) => {
+  const now = 1_000_000;
+  let refreshRequested: () => void = () => {};
+  const requested = new Promise<void>((resolve) => { refreshRequested = resolve; });
+  const svc = await makeServiceWithFetch(t, now, async () => {
+    refreshRequested();
+    return new Response(JSON.stringify({ access_token: "NEW", refresh_token: "NEWR" }), { status: 200 });
+  });
+  t.after(() => svc.stopRefresher());
+  const broken = await svc.importAccount({ content: codexBlob(Math.floor((now + 60_000) / 1000)) });
+  const idle = await svc.importAccount({ content: codexBlob(Math.floor((now + 60_000) / 1000)) });
+  await rm(svc.homePath("codex", broken.id), { recursive: true });
+  svc.startRefresher(() => new Set());
+  await requested;
+  assert.equal(await svc.refreshNow("codex", idle.id), "refreshed");
+});
+
+test("an account deleted while its refresh is in flight does not get its credentials written back", async (t) => {
+  const now = 1_000_000;
+  let refreshRequested: () => void = () => {};
+  const requested = new Promise<void>((resolve) => { refreshRequested = resolve; });
+  let answer: (response: Response) => void = () => {};
+  const svc = await makeServiceWithFetch(t, now, () => {
+    refreshRequested();
+    return new Promise<Response>((resolve) => { answer = resolve; });
+  });
+  const acct = await svc.importAccount({ content: codexBlob(Math.floor((now + 60_000) / 1000)) });
+  const refresh = svc.refreshNow("codex", acct.id);
+  await requested;
+  await svc.removeAccount(acct.id);
+  answer(new Response(JSON.stringify({ access_token: "NEW", refresh_token: "NEWR" }), { status: 200 }));
+  assert.equal(await refresh, "unavailable");
+  await assert.rejects(lstat(svc.homePath("codex", acct.id)), { code: "ENOENT" });
+});
+
 test("an invalid_grant for a refresh token a host CLI already rotated is that CLI's refresh, not a login to redo", async (t) => {
   const now = 1_000_000;
   let home = "";
@@ -566,19 +717,14 @@ test("an invalid_grant for a refresh token a host CLI already rotated is that CL
 });
 
 // ---------------------------------------------------------------------------
-// Agent profile §5: the owner's instructions, commands, rules and skills are
+// the owner's instructions, commands, rules and skills are
 // shared into every managed account home.
 // ---------------------------------------------------------------------------
 
 async function linkingFixture(agent: "claude" | "codex" | "grok") {
-  delete process.env.CLAUDE_CONFIG_DIR;
-  delete process.env.CODEX_HOME;
-  delete process.env.GROK_HOME;
-  const base = await mkdtemp(join(fixtureRoot, `orq-link-${agent}-`));
+  const { base, svc } = await makeService();
   const system = join(base, agent === "claude" ? ".claude" : agent === "codex" ? ".codex" : ".grok");
   await mkdir(system, { recursive: true });
-  const svc = new AgentAccountsService({ indexFile: join(base, "idx.json"), accountsDir: join(base, "agent-accounts"), userhome: base, now: () => 1 });
-  await svc.init();
   const blob =
     agent === "claude"
       ? { content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" }
@@ -724,10 +870,7 @@ test("Grok: AGENTS.md, commands/ and rules/ are shared; agents/ is not", async (
 });
 
 test("nothing is linked into an agent home the daemon user does not have", async () => {
-  delete process.env.GROK_HOME;
-  const base = await mkdtemp(join(fixtureRoot, "orq-link-nohome-"));
-  const svc = new AgentAccountsService({ indexFile: join(base, "idx.json"), accountsDir: join(base, "agent-accounts"), userhome: base, now: () => 1 });
-  await svc.init();
+  const { base, svc } = await makeService();
   const acct = await svc.importAccount({ content: GROK_BLOB });
   await svc.resolveLaunchEnv("grok", acct.id);
   const home = svc.homePath("grok", acct.id);
@@ -858,4 +1001,48 @@ test("pruneOrphanHomes never touches a registered account, one in use, or a fore
   await lstat(svc.homePath("claude", acct.id));
   await lstat(inUse);
   await lstat(foreign);
+});
+
+test("a transcript that cannot be moved into the shared store stays in its account home", async (t) => {
+  if (process.getuid?.() === 0) return t.skip("root ignores file modes");
+  const { base, svc } = await makeService();
+  const shared = join(base, ".claude", "projects", "-w-p");
+  await mkdir(shared, { recursive: true });
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const own = join(svc.homePath("claude", acct.id), "projects", "-w-p");
+  await mkdir(own, { recursive: true });
+  await writeFile(join(own, "mine.jsonl"), "mine\n");
+  const orphan = await orphanHome(base, "claude", ORPHAN, { "projects/-w-p/only-here.jsonl": "kept\n" });
+  await chmod(shared, 0o500);
+  t.after(() => chmod(shared, 0o700));
+
+  await svc.resolveLaunchEnv("claude", acct.id);
+  assert.equal(await readFile(join(own, "mine.jsonl"), "utf8"), "mine\n");
+  assert.deepEqual(await svc.pruneOrphanHomes(new Set()), []);
+  assert.equal(await readFile(join(orphan, "home", "projects", "-w-p", "only-here.jsonl"), "utf8"), "kept\n");
+});
+
+test("history moves into a shared store on another filesystem", async (t) => {
+  const { base, svc } = await makeService();
+  const other = await mkdtemp("/dev/shm/orquester-accounts-").catch(() => null);
+  if (other === null) return t.skip("no /dev/shm");
+  t.after(() => rm(other, { recursive: true, force: true }));
+  if ((await stat(other)).dev === (await stat(base)).dev) return t.skip("/dev/shm is on the same filesystem");
+  process.env.CLAUDE_CONFIG_DIR = other;
+  t.after(() => delete process.env.CLAUDE_CONFIG_DIR);
+  await mkdir(join(other, "projects", "P"), { recursive: true });
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const own = join(svc.homePath("claude", acct.id), "projects");
+  await mkdir(join(own, "P"), { recursive: true });
+  await writeFile(join(own, "P", "s2.jsonl"), "file");
+  await utimes(join(own, "P", "s2.jsonl"), 1_000, 1_000);
+  await mkdir(join(own, "Q"));
+  await writeFile(join(own, "Q", "s3.jsonl"), "dir");
+
+  await svc.resolveLaunchEnv("claude", acct.id);
+  assert.equal(await readlink(own), join(other, "projects"));
+  assert.equal(await readFile(join(other, "projects", "P", "s2.jsonl"), "utf8"), "file");
+  assert.equal((await stat(join(other, "projects", "P", "s2.jsonl"))).mtimeMs, 1_000_000, "a conversation keeps its age");
+  assert.equal(await readFile(join(other, "projects", "Q", "s3.jsonl"), "utf8"), "dir");
+  assert.deepEqual((await readdir(join(other, "projects"))).sort(), ["P", "Q"]);
 });

@@ -1,5 +1,5 @@
 /**
- * The agent block's Result section (spec 2026-11-10 §5.1): named outcomes —
+ * The agent block's Result section: named outcomes —
  * each its own output on the canvas, in this order — and typed outputs the
  * agent reports with `report_step_result`. The id of an outcome is its
  * handle, so the edits go through `outcomes-edit` (connections follow a
@@ -9,7 +9,7 @@
  * field.
  */
 
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import { Plus } from "lucide-react";
 
 import { WORKFLOW_LIMITS, type AgentBlockConfig, type WorkflowOutcomeDecl, type WorkflowOutputDecl, type WorkflowOutputType } from "@orquester/api";
@@ -33,7 +33,7 @@ import {
   withOutputType
 } from "../../../lib/workflows/outcomes-edit";
 import { CopyChip, Field, SelectInput, SmallButton, TextArea, TextInput, ToggleRow } from "../ui/controls";
-import { GroupLabel, Hint, Item, ITEM_NAME_INPUT, ItemIndex, ItemList, Messages, useMoveFocus } from "./form";
+import { GroupLabel, Hint, Item, ITEM_NAME_INPUT, ItemIndex, ItemList, Messages, useMoveFocus, useRowKeys } from "./form";
 import {
   FieldAnchor,
   InspectorSection,
@@ -51,40 +51,6 @@ const OUTPUT_TYPE_LABELS: Record<WorkflowOutputType, string> = {
   enum: "One of a list",
   json: "Any JSON"
 };
-
-/**
- * A stable key per row, so a row's drafts follow its entry when entries move or
- * go (as the inputs and gate choices do). Rows added or removed elsewhere (undo,
- * another client) keep the first keys and mint the rest.
- */
-function useRowKeys(count: number): { keys: readonly number[]; isNew: (key: number) => boolean; add: () => void; move: (index: number, delta: number) => void; remove: (index: number) => void } {
-  const nextKey = useRef(count);
-  // Rows this form added: their settings start open.
-  const added = useRef(new Set<number>());
-  const [keys, setKeys] = useState<number[]>(() => Array.from({ length: count }, (_, index) => index));
-  if (keys.length !== count) {
-    const fitted = keys.slice(0, count);
-    while (fitted.length < count) fitted.push((nextKey.current += 1));
-    setKeys(fitted);
-  }
-  return {
-    keys,
-    isNew: (key) => added.current.has(key),
-    add: () => {
-      const key = (nextKey.current += 1);
-      added.current.add(key);
-      setKeys([...keys, key]);
-    },
-    move: (index, delta) => {
-      const target = index + delta;
-      if (target < 0 || target >= keys.length) return;
-      const moved = [...keys];
-      [moved[index], moved[target]] = [moved[target]!, moved[index]!];
-      setKeys(moved);
-    },
-    remove: (index) => setKeys(keys.filter((_, i) => i !== index))
-  };
-}
 
 /** A name/id field that keeps what is typed while it cannot be applied, and says why. */
 const DraftNameInput: React.FC<{
@@ -424,7 +390,7 @@ export const AgentReportSection: React.FC<{ config: AgentBlockConfig }> = ({ con
                     outcomes={outcomes}
                     onMoved={(delta) => {
                       outcomeFocus.moved(key, delta);
-                      outcomeKeys.move(index, delta);
+                      outcomeKeys.move(index, index + delta);
                     }}
                     onRemoved={() => outcomeKeys.remove(index)}
                   />
@@ -466,7 +432,7 @@ export const AgentReportSection: React.FC<{ config: AgentBlockConfig }> = ({ con
                     count={outputs.length}
                     onMoved={(delta) => {
                       outputFocus.moved(key, delta);
-                      outputKeys.move(index, delta);
+                      outputKeys.move(index, index + delta);
                     }}
                     onRemoved={() => outputKeys.remove(index)}
                   />

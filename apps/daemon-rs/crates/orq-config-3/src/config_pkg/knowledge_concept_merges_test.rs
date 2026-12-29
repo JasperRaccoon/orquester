@@ -1,6 +1,6 @@
 //! Port of packages/config/src/knowledge-concept-merges.test.ts
 use crate::config_pkg::{KnowledgeConceptMergesFile, parse_knowledge_concept_merges_file, serialize_knowledge_concept_merges_file};
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use serde_json::json;
 
 fn read(raw: Value) -> KnowledgeConceptMergesFile {
@@ -8,11 +8,6 @@ fn read(raw: Value) -> KnowledgeConceptMergesFile {
 }
 fn written(file: &KnowledgeConceptMergesFile) -> Value {
     json::parse(&serialize_knowledge_concept_merges_file(file)).unwrap()
-}
-fn with(value: &Value, over: Value) -> Value {
-    let mut out = value.clone();
-    json::spread(out.as_object_mut().unwrap(), &over);
-    out
 }
 
 /// a record this build cannot read is kept verbatim; unknown fields and keys survive a rewrite
@@ -27,7 +22,7 @@ fn an_unreadable_record_is_kept_and_unknown_fields_survive() {
             { "id": "cm_c", "type": "Tool", "into": "tool-a", "merged": ["tool-b"], "similarity": "high" }
         ],
         "rejected": [
-            { "id": "cm_z", "type": "Tactic", "concepts": ["tactic-p", "tactic-q"], "rejectedAt": "t" },
+            { "id": "cm_z", "type": "Tactic", "concepts": ["tactic-p", "tactic-q"], "names": "bad", "rejectedAt": "t" },
             { "id": "cm_y", "concepts": ["one"] }
         ],
         "future": { "kept": true }
@@ -38,6 +33,7 @@ fn an_unreadable_record_is_kept_and_unknown_fields_survive() {
     assert_eq!(file.merges[0].extra["note"], "newer");
     assert_eq!(file.unreadable.merges.len(), 2);
     assert_eq!(file.rejected.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["cm_z"]);
+    assert_eq!(file.rejected[0].names, None);
     let written = written(&file);
     assert_eq!(written["future"], json!({ "kept": true }));
     assert_eq!(written["merges"].as_array().unwrap().len(), 4);

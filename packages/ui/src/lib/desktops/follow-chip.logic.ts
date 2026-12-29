@@ -1,5 +1,5 @@
 /**
- * Desktops — "Following the agent" (spec 2026-11-10 R2.5), pure: the chip a chat shows near its
+ * Desktops — "Following the agent", pure: the chip a chat shows near its
  * composer while its agent works on a desktop the user is not looking at — "<label> is using
  * <desktop> · Show". It never switches tabs by itself.
  *

@@ -1,5 +1,5 @@
 /**
- * The forms of the blocks that run something (workflows spec §4, §5.6, §7.2):
+ * The forms of the blocks that run something:
  * Code (a JavaScript module in the sandbox), Shell (a script, with values
  * passed only through environment variables) and HTTP (a request, templates
  * and secrets welcome). Each section says what it holds while collapsed, and
@@ -50,6 +50,7 @@ import {
 } from "../../../lib/workflows/process-settings";
 import { Editor } from "../../files/Editor";
 import { Button } from "../../ui/button";
+import { CodeText } from "../../ui/code-text";
 import { Dropdown, DropdownEmpty, DropdownItem, DropdownLabel, DropdownSeparator } from "../../ui/dropdown";
 import { Modal, ModalCloseButton } from "../../ui/modal";
 import { FullScreenEditor } from "../phone/FullScreenEditor";
@@ -71,7 +72,7 @@ import {
   ViewButton,
   type KeyValueRow
 } from "../ui/controls";
-import { GuideItems, GuideSections, GuideText } from "../ui/GuideText";
+import { GuideItems, GuideSections } from "../ui/GuideText";
 import { Hint, OpenLargerButton } from "./form";
 import {
   ConfigField,
@@ -337,7 +338,7 @@ export const CodeSettings: React.FC = () => {
   );
 };
 
-/** A single-line template value with a secret picker beside it. */
+/** A single-line template value, in the block's completion scope. */
 const TemplateValue: React.FC<{ value: string; onChange: (value: string) => void; ariaLabel: string; placeholder?: string; invalid?: boolean }> = ({
   value,
   onChange,
@@ -665,16 +666,14 @@ const JSON_BODY_HELP = (
     <p>Put a value in as {"{{ … | json }}"} (no quotes around it): the filter writes it as JSON, so text with quotes or line breaks can't break the body.</p>
     {HTTP_BODY_GUIDE !== undefined ? (
       <p>
-        <GuideText text={HTTP_BODY_GUIDE} />
+        <CodeText text={HTTP_BODY_GUIDE} />
       </p>
     ) : null}
     <p>If the filled-in text isn't valid JSON, the block fails without sending.</p>
   </>
 );
 
-type BodyKind = HttpBodyKind;
-
-const BODY_OPTIONS: { id: BodyKind; label: string; description: string }[] = [
+const BODY_OPTIONS: { id: HttpBodyKind; label: string; description: string }[] = [
   { id: "none", label: "None", description: "Nothing is sent." },
   { id: "json", label: "JSON", description: "Sent as application/json." },
   { id: "text", label: "Text", description: "Sent as written, with the content type below." },
@@ -720,7 +719,7 @@ export const HttpSettings: React.FC = () => {
   // The latest explicit list, so switching to "Any 2xx" and back restores it.
   const lastList = useRef<number[]>([200]);
   if (config.successStatuses !== "2xx" && config.successStatuses.length > 0) lastList.current = config.successStatuses;
-  const bodyKind: BodyKind = config.body?.kind ?? "none";
+  const bodyKind: HttpBodyKind = config.body?.kind ?? "none";
   const sends = methodSendsBody(config.method);
   const effectiveTimeout = httpTimeout(config.timeoutSeconds, node.timeoutMinutes);
   const jsonProblem = config.body?.kind === "json" && bodyValue.error === null ? jsonBodyProblem(config.body.value) : null;

@@ -17,7 +17,8 @@ use std::rc::Rc;
 /// The call whose subagent sent this frame; `None` for the parent's own. Any id but `null` marks a nested frame: one that is no string finds no
 /// owner and waits, rather than reading as the parent's work.
 pub(super) fn nested_parent(message: &SDKMessage) -> Option<String> {
-    message.get("parent_tool_use_id").filter(|parent| !parent.is_null()).map(json::string)
+    let parent = message.get("parent_tool_use_id").filter(|parent| !parent.is_null())?;
+    Some(parent.as_str().map_or_else(|| json::stringify(parent), str::to_owned))
 }
 
 /// One complete nested block: the assistant's prose, or its reasoning summary.
@@ -32,7 +33,7 @@ struct NestedMessage<'a> {
 impl ClaudeNormalizer {
     /// The task a nested frame belongs to: by the parent id, an alias, or the `task_description` the frame carries.
     pub(super) fn resolve_nested_owner(&self, parent_tool_use_id: &str, frame: &Value) -> Option<String> {
-        if let Some(direct) = self.agent_id_for_parent_tool_use(Some(parent_tool_use_id)) {
+        if let Some(direct) = self.agent_id_for_parent_tool_use(parent_tool_use_id) {
             return Some(direct);
         }
         if let Some(alias) = self.nested_parent_aliases.borrow().get(parent_tool_use_id) {
@@ -190,8 +191,7 @@ impl ClaudeNormalizer {
     }
 
     /// The task launched by this tool call.
-    pub(super) fn agent_id_for_parent_tool_use(&self, parent_tool_use_id: Option<&str>) -> Option<String> {
-        let parent_tool_use_id = parent_tool_use_id?;
+    pub(super) fn agent_id_for_parent_tool_use(&self, parent_tool_use_id: &str) -> Option<String> {
         let agents = self.task_agents.borrow();
         agents.values().find(|agent| agent.tool_use_id.as_deref() == Some(parent_tool_use_id)).map(|agent| agent.task_id.clone())
     }

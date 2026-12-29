@@ -82,7 +82,7 @@ async fn offers_list_in_stock_types_per_cloud() {
 async fn create_sends_one_post() {
     let stub = routed_fetch(vec![route("POST", "/v2/pods", [answer(201, f("pod-create.json"))])]);
     let request =
-        ProviderCreateRequest { size: "community:NVIDIA RTX A4500".into(), region: "any".into(), ..sample_create_request(None) };
+        ProviderCreateRequest { size: "community:NVIDIA RTX A4500".into(), region: "any".into(), ..sample_create_request() };
     let result = runpod_adapter().create(&creds(), &request, &call_options(&stub.fetch)).await.unwrap();
     let seen = stub.seen.borrow();
     assert_eq!(seen.len(), 1);
@@ -110,7 +110,7 @@ async fn create_pins_a_data_center_and_never_retries() {
         size: "secure:NVIDIA L4".into(),
         region: "US-MO-2".into(),
         image: Some("runpod/base:1.4.1-ubuntu2404".into()),
-        ..sample_create_request(None)
+        ..sample_create_request()
     };
     let error = runpod_adapter().create(&creds(), &request, &call_options(&stub.fetch)).await.unwrap_err();
     assert_eq!(error.downcast_ref::<ProviderHttpError>().unwrap().status, 500);

@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, lstat, mkdir, readFile, readdir, readlink, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { tempDir } from "../../fs-testing.ts";
 import { ProfileBackups } from "./backups.ts";
-
-async function scratch(t: test.TestContext): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "orquester-profile-backups-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return root;
-}
 
 /** A clock that ticks one second per call. */
 function ticking(): () => Date {
@@ -18,7 +12,7 @@ function ticking(): () => Date {
 }
 
 test("save copies a file with its mode, and answers null for a missing path", async (t) => {
-  const root = await scratch(t);
+  const root = await tempDir(t);
   const backups = new ProfileBackups({ dir: join(root, "backups"), now: ticking() });
   const file = join(root, "claude.json");
   await writeFile(file, '{"a":1}\n');
@@ -35,7 +29,7 @@ test("save copies a file with its mode, and answers null for a missing path", as
 });
 
 test("save copies a directory tree, keeping inner symlinks as symlinks", async (t) => {
-  const root = await scratch(t);
+  const root = await tempDir(t);
   const backups = new ProfileBackups({ dir: join(root, "backups"), now: ticking() });
   const skill = join(root, "skills", "review");
   await mkdir(join(skill, "refs"), { recursive: true });
@@ -52,7 +46,7 @@ test("save copies a directory tree, keeping inner symlinks as symlinks", async (
 });
 
 test("the ring keeps the newest 50 entries per agent", async (t) => {
-  const root = await scratch(t);
+  const root = await tempDir(t);
   const backups = new ProfileBackups({ dir: join(root, "backups"), now: ticking() });
   const file = join(root, "settings.json");
   for (let i = 0; i < 52; i += 1) {
@@ -73,7 +67,7 @@ test("the ring keeps the newest 50 entries per agent", async (t) => {
 });
 
 test("two saves in one millisecond both survive, in order", async (t) => {
-  const root = await scratch(t);
+  const root = await tempDir(t);
   const fixed = new Date(Date.UTC(2026, 8, 28));
   const backups = new ProfileBackups({ dir: join(root, "backups"), now: () => fixed });
   const file = join(root, "a.md");

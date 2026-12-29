@@ -11,14 +11,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { SavedPrompt } from "@orquester/api";
+import { normalizePromptProjectPath, type SavedPrompt } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
 import { activeChatTab } from "../../../lib/agent-chat-active-tab";
 import { savedPromptLabels } from "../../../lib/saved-prompts/context";
 import { useSavedPrompts } from "../../../lib/saved-prompts/hooks";
 import {
-  normalizeProjectPath,
   savedPromptSections,
   savedPromptsEmptyState,
   savedPromptsLoadErrorLine,
@@ -37,15 +36,10 @@ import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { deliveredText, insertIntoChat, sendToChat } from "../chat-target";
 import type { RightRailPanelProps } from "../types";
 import { createSavedPromptDeliverer, type SavedPromptDeliveryAction } from "./deliver";
-import {
-  openSavedPromptEditor,
-  subscribeSavedPromptSaved,
-  type SavedPromptEditorRequest
-} from "./editor-bridge";
+import { openSavedPromptEditor, subscribeSavedPromptSaved } from "./editor-bridge";
 import { duplicateRequest } from "./editor.logic";
 import { useIsomorphicLayoutEffect } from "./layout-effect";
 import { planListFocus } from "./list-focus";
-import { SavedPromptEditor } from "./SavedPromptEditor";
 import { CARD_FOCUS_ATTRIBUTE, type SavedPromptFeedback } from "./SavedPromptItem";
 import { SavedPromptsPanelView, type SavedPromptListActions } from "./SavedPromptsPanelView";
 
@@ -107,7 +101,7 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
 }) => {
   const api = useApi();
   const view = useSavedPrompts(projectPath);
-  const projectAvailable = normalizeProjectPath(projectPath).length > 0;
+  const projectAvailable = normalizePromptProjectPath(projectPath).length > 0;
 
   const [query, setQuery] = useState("");
   const [scope, setScopeState] = useState<SavedPromptScopeFilter>(() => remembered.scope);
@@ -115,12 +109,6 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
   const [busy, setBusy] = useState<{ id: string; action: SavedPromptDeliveryAction } | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [pendingDelete, setPendingDelete] = useState<SavedPrompt | null>(null);
-  // The editor normally opens in the rail's one host; this is the fallback
-  // for a panel mounted without it, so "New prompt" never does nothing.
-  const [localEditor, setLocalEditor] = useState<{
-    key: number;
-    request: SavedPromptEditorRequest;
-  } | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -239,10 +227,6 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
     }
   }, [order]);
 
-  const openEditor = useCallback((request: SavedPromptEditorRequest) => {
-    if (!openSavedPromptEditor(request)) setLocalEditor({ key: Date.now(), request });
-  }, []);
-
   const confirmDelete = useCallback(() => {
     setPendingDelete(null);
     if (pendingDelete === null) return;
@@ -279,8 +263,8 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
       expand,
       deliver: (prompt, action) => void deliver(prompt, action),
       togglePin: (prompt) => void toggleSavedPromptPin(api, prompt.id),
-      edit: (prompt) => openEditor({ mode: "edit", projectPath: projectPath || null, prompt }),
-      duplicate: (prompt) => openEditor(duplicateRequest(prompt, projectPath || null)),
+      edit: (prompt) => openSavedPromptEditor({ mode: "edit", projectPath: projectPath || null, prompt }),
+      duplicate: (prompt) => openSavedPromptEditor(duplicateRequest(prompt, projectPath || null)),
       move: (prompt, to) =>
         void updateSavedPrompt(
           api,
@@ -292,7 +276,7 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
       confirmRemove: confirmDelete,
       cancelRemove: () => setPendingDelete(null)
     }),
-    [api, confirmDelete, deliver, expand, openEditor, projectPath]
+    [api, confirmDelete, deliver, expand, projectPath]
   );
 
   // Docked, Delete asks in a dialog. On a phone the card asks in place,
@@ -322,7 +306,7 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
         actions={actions}
         listRef={listRef}
         onNewPrompt={() =>
-          openEditor({
+          openSavedPromptEditor({
             mode: "create",
             projectPath: projectPath || null,
             initial: { scope: effectiveScope === "project" ? "project" : "global" }
@@ -337,13 +321,6 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
         onCancel={() => setPendingDelete(null)}
         onConfirm={confirmDelete}
       />
-      {localEditor !== null ? (
-        <SavedPromptEditor
-          key={localEditor.key}
-          request={localEditor.request}
-          onClose={() => setLocalEditor(null)}
-        />
-      ) : null}
     </>
   );
 };

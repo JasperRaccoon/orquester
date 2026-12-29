@@ -376,6 +376,36 @@ test("a host drained near its deadline reads `deadline`: Resume is refused with 
   }
 });
 
+test("a drained host whose teardown fails is destroyed again only after a pause, not at once", async () => {
+  const clock = { now: T0 };
+  const box = boxFactory();
+  const host = box.makeBox("box:x");
+  let attempts = 0;
+  host.destroy = async () => {
+    attempts += 1;
+    // Without a pause the attempts follow each other without end: the third never answers.
+    if (attempts < 3) throw new Error("the provider answered 401");
+    await new Promise(() => undefined);
+  };
+  box.factory.hosts.push(host);
+  const { t } = await start({ local: null, box, clock });
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    t.service.setHostDraining("box:x", true);
+    t.service.pool.tick();
+    await settle();
+    t.service.pool.tick();
+    await settle();
+    assert.equal(attempts, 1);
+    clock.now += 5 * MIN;
+    t.service.pool.tick();
+    await settle();
+    assert.equal(attempts, 2);
+  } finally {
+    await t.cleanup();
+  }
+});
+
 test("idle teardown after idleTeardownMinutes, sparing minWarmHosts", async () => {
   const clock = { now: T0 };
   const box = boxFactory();
@@ -501,6 +531,42 @@ test("cache warming: the owner's Warm caches, a cache miss (once a day) and the 
   }
 });
 
+test("a weekly refresh whose run fails is no warm: cacheWarmedAt keeps the last good one, and it runs again after an hour, then after ever longer pauses", async () => {
+  const clock = { now: T0 };
+  let dispatched = 0;
+  let conclusion = "success";
+  const warmer: DeviceCacheWarmer = {
+    dispatch: async () => ({ runId: String(++dispatched), htmlUrl: null }),
+    status: async () => ({ state: "completed", conclusion, htmlUrl: null })
+  };
+  const { t } = await start({ box: boxFactory(), clock, warmer, pool: { rentWithoutAsking: true } });
+  const pass = async (minutes: number) => {
+    clock.now += minutes * MIN;
+    t.service.pool.tick();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await t.service.pool.pollCacheRun(warmer, "android");
+    return dispatched;
+  };
+  const warmedAt = () => t.service.poolSummary().cacheWarmedAt?.android;
+  try {
+    assert.equal(await pass(0), 1);
+    assert.equal(warmedAt(), new Date(T0).toISOString());
+    conclusion = "failure";
+    assert.equal(await pass(6 * 24 * 60), 2);
+    assert.equal(warmedAt(), new Date(T0).toISOString());
+    assert.equal(await pass(59), 2);
+    assert.equal(await pass(1), 3);
+    assert.equal(await pass(60), 4);
+    assert.equal(await pass(60), 4);
+    conclusion = "success";
+    assert.equal(await pass(60), 5);
+    assert.equal(warmedAt(), new Date(clock.now).toISOString());
+    assert.equal(await pass(24 * 60), 5);
+  } finally {
+    await t.cleanup();
+  }
+});
+
 test("a cache run in flight at a restart is resumed from device-pool.json and polled to its end; a concluded one is not", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-pool-resume-"));
   const file = join(dir, "device-pool.json");
@@ -617,7 +683,7 @@ test("placement is atomic with the lease: concurrent opens never put more leases
     await t.service.releaseThread("t3");
     local.total = 1;
     const named = await Promise.all(
-      ["u1", "u2"].map((thread) => codeOf(t.service.openLease({ threadId: thread, platform: "android", hostId: "local", openedBy: "user", rentalApproved: true }, signal())))
+      ["u1", "u2"].map((thread) => codeOf(t.service.beginOpen({ threadId: thread, platform: "android", hostId: "local", openedBy: "user", rentalApproved: true }, signal()).then((opened) => opened.done)))
     );
     assert.deepEqual(named.sort(), ["DEVICE_CAPACITY", "resolved"]);
     assert.equal(t.service.leaseSummaries().length, 1);

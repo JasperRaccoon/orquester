@@ -1,6 +1,6 @@
-// The entry panel's retrieval sections (retrieval spec, "Entry panel and citations (U2)"): the
-// body as Markdown or plain text, the possible-duplicates banner with its merge, and the similar
-// entries with their reasons. Logic in `panel.logic.ts`.
+// The entry panel's retrieval sections: the body as Markdown or
+// plain text, the possible-duplicates banner with its merge, and the
+// similar entries with their reasons. Logic in `panel.logic.ts`.
 
 import React, { useState, useSyncExternalStore } from "react";
 import { Copy, Gem, Loader2, Sparkles, Swords } from "lucide-react";
@@ -191,7 +191,7 @@ const DuplicateRow: React.FC<{
 };
 
 // ---------------------------------------------------------------------------
-// Disagreements and novelty (phase 2 spec)
+// Disagreements and novelty
 // ---------------------------------------------------------------------------
 
 /** "Disagrees with": entries that contradict this one, each with the note and the concepts that clash. */
@@ -278,7 +278,7 @@ export const SimilarEntries: React.FC<{
   onOpen: (id: string) => void;
   onFindSimilar?: ((entryId: string) => void) | undefined;
 }> = ({ detail, onOpen, onFindSimilar }) => {
-  const { items } = similarSection(detail);
+  const items = similarSection(detail);
   if (items.length === 0 && !onFindSimilar) return null;
   return (
     <section aria-label="Similar entries">

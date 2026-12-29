@@ -10,28 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use zod::ZodError;
 
-/// Claude Code discards MCP results above ~25k tokens; stay well under (spec §4.5).
+/// Claude Code discards MCP results above ~25k tokens; stay well under.
 pub const MAX_RESULT_BYTES: i64 = 60_000;
 
-/// A prefix of a text, and whether anything was left out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CappedText<'a> {
-    pub text: &'a str,
-    pub truncated: bool,
-}
-
-/// Cut `text` to at most `max_chars` characters, counted and cut in code points.
-pub fn cap_text(text: &str, max_chars: i64) -> CappedText<'_> {
-    if text.len() as i64 <= max_chars {
-        return CappedText { text, truncated: false }; // never more code points than bytes
-    }
-    for (chars, (end, _)) in text.char_indices().enumerate() {
-        if chars as i64 >= max_chars {
-            return CappedText { text: &text[..end], truncated: true };
-        }
-    }
-    CappedText { text, truncated: false }
-}
+pub use orq_api_agent_chat_13::api_pkg::agent_chat::{CappedText, cap_code_points as cap_text};
 
 /// `text` in at most `max` code points, ending in "…" when cut.
 pub fn clip_text(text: &str, max: i64) -> String {
@@ -40,6 +22,12 @@ pub fn clip_text(text: &str, max: i64) -> String {
 
 /// The most of a caller's value (an id, a tool name, an item) a message quotes back, in code points.
 pub const MAX_ECHO_CHARS: i64 = 100;
+
+/// A caller's value (a list id, an item's text) as a refusal quotes it: capped, quoted and escaped onto one line. The cap is in code
+/// points and comes BEFORE the escaping, so a control character costs six characters: a quote is at most 602.
+pub fn quoted(text: &str) -> String {
+    json::quote(&clip_text(text, MAX_ECHO_CHARS))
+}
 
 /// The most an error's message takes, in code points. A message quotes what the caller sent, and an error is not a result:
 /// `ok()`'s cap never sees it, so a 2 MiB argument echoed back would make a 2 MiB error. The messages built to be long stay
@@ -56,6 +44,47 @@ pub fn result_bytes<T: Serialize + ?Sized>(value: &T) -> i64 {
 /// A string's size inside a JSON result: escaped, UTF-8, without its quotes.
 pub fn json_bytes(text: &str) -> i64 {
     json::quote(text).len() as i64 - 2
+}
+
+/// How many of the first `rows` fit `budget` bytes of a JSON list, its brackets not counted.
+pub fn fitting_rows<T: Serialize>(rows: &[T], budget: i64) -> usize {
+    let mut used = 0;
+    for (kept, row) in rows.iter().enumerate() {
+        used += result_bytes(row) + i64::from(kept > 0); // the separating comma
+        if used > budget {
+            return kept;
+        }
+    }
+    rows.len()
+}
+
+/// `result` with `result[key]` = the longest prefix of `rows` that keeps it under the budget (TS default: `MAX_RESULT_BYTES - 4_000`); says how
+/// many it left out (`truncated`, `omitted`, and `note` when there is one).
+pub fn fit_rows<T: Serialize>(mut result: Map<String, Value>, key: &str, rows: &[T], note: Option<&str>, budget: i64) -> Map<String, Value> {
+    json::set(&mut result, key, rows);
+    if result_bytes(&result) <= budget {
+        return result;
+    }
+    let mut place = |n: usize| {
+        json::set(&mut result, key, &rows[..n]);
+        json::set(&mut result, "truncated", true);
+        json::set(&mut result, "omitted", rows.len() - n);
+        if let Some(note) = note {
+            json::set(&mut result, "note", note);
+        }
+        result_bytes(&result)
+    };
+    let (mut lo, mut hi) = (0, rows.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if place(mid) <= budget {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    place(lo);
+    result
 }
 
 /// The longest prefix of `text` (never splitting a character) whose JSON size fits `budget` bytes.
@@ -183,6 +212,8 @@ pub fn to_safe_tool_error(err: &rt::Error) -> SafeToolError {
             "NOT_FOUND"
         } else if status == 409.0 {
             "CONFLICT"
+        } else if status == 503.0 {
+            "UNAVAILABLE"
         } else {
             "INVALID_ARGUMENT"
         }

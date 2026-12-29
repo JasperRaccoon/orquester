@@ -1,13 +1,13 @@
 //! `Date`. A `Date` is its millisecond value, `NaN` when invalid. The local zone is `TZ`, else the host's.
 //! Shortcuts for what the daemon does most: `iso(ms)` = `new Date(ms).toISOString()`, `now_iso()`, `parse(s)`.
 /// A time zone; `Zone::find(name)` finds one, `offset_seconds(ms)` is how far ahead of UTC it is.
-pub use node_tz::Zone;
+pub use node_tz::{Zone, zone_of_file};
 use rt_core::{Error, Result, time};
 use std::fmt;
 
 const DAY: f64 = 86_400_000.0;
-const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS: [&str; 12] =
+pub(crate) const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+pub(crate) const MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /// The local zone (`.name()` is its IANA name). Follows changes to `TZ`.
@@ -47,10 +47,6 @@ fn full_year(year: f64) -> f64 {
 /// Pass 1 for a day TS leaves out, 0 for the rest.
 pub fn utc(year: i64, month: i64, day: i64, hours: i64, minutes: i64, seconds: i64, ms: i64) -> i64 {
     clip(make(full_year(year as f64), month as f64, day as f64, hours as f64, minutes as f64, seconds as f64, ms as f64)) as i64
-}
-/// `Date.UTC` of numbers that may be `NaN` or fractional.
-pub fn utc_f64(year: f64, month: f64, day: f64, hours: f64, minutes: f64, seconds: f64, ms: f64) -> f64 {
-    clip(make(full_year(year), month, day, hours, minutes, seconds, ms))
 }
 /// `Date.now()`; follows the mocked clock in tests.
 pub fn now() -> i64 {
@@ -94,24 +90,16 @@ pub struct Fields {
 }
 /// The UTC fields of `ms`, a valid time.
 pub fn fields(ms: f64) -> Fields {
-    let days = (ms / DAY).floor() as i64;
-    let rest = ms.rem_euclid(DAY) as i64;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let month = if mp < 10 { mp + 2 } else { mp - 10 };
+    let f = node_tz::fields_of(ms.floor() as i64);
     Fields {
-        year: yoe + era * 400 + (month < 2) as i64,
-        month,
-        day: doy - (153 * mp + 2) / 5 + 1,
-        weekday: (days + 4).rem_euclid(7),
-        hours: rest / 3_600_000,
-        minutes: rest / 60_000 % 60,
-        seconds: rest / 1000 % 60,
-        ms: rest % 1000,
+        year: f.year,
+        month: i64::from(f.month) - 1,
+        day: f.day.into(),
+        weekday: f.weekday.into(),
+        hours: f.hour.into(),
+        minutes: f.minute.into(),
+        seconds: f.second.into(),
+        ms: f.millisecond.into(),
     }
 }
 
@@ -180,6 +168,17 @@ impl Date {
             ),
         }
     }
+    /// `String(date)`: `Tue Nov 15 1994 09:12:31 GMT+0100 (Central European Standard Time)`, or `Invalid Date`.
+    pub fn to_js_string(&self) -> String {
+        let (Some(ms), Some(f)) = (self.ms(), self.local_fields()) else { return "Invalid Date".into() };
+        let offset = -self.get_timezone_offset();
+        let (sign, o) = (if offset < 0 { '-' } else { '+' }, offset.abs());
+        format!(
+            "{} {} {:02} {} {:02}:{:02}:{:02} GMT{sign}{:02}{:02} ({})",
+            &DAYS[f.weekday as usize][..3], &MONTHS[f.month as usize][..3], f.day, signed_year(f.year), f.hours, f.minutes, f.seconds, o / 60, o % 60,
+            zone_name(ms.div_euclid(1000), offset)
+        )
+    }
     /// The UTC fields, `None` when invalid.
     pub fn utc_fields(&self) -> Option<Fields> {
         self.is_valid().then(|| fields(self.0))
@@ -201,31 +200,68 @@ impl Date {
     pub fn get_timezone_offset(&self) -> i64 {
         if self.is_valid() { i64::from(-local_zone().offset_seconds(self.0 as i64) / 60) } else { 0 }
     }
-    fn edit(&self, zone: &Zone, f: impl FnOnce(&mut Fields)) -> Date {
-        let Some(mut x) = self.fields_in(zone) else { return *self };
+    fn edit(&self, f: impl FnOnce(&mut Fields)) -> Date {
+        let zone = local_zone();
+        let Some(mut x) = self.fields_in(&zone) else { return *self };
         f(&mut x);
         let wall = make(x.year as f64, x.month as f64, x.day as f64, x.hours as f64, x.minutes as f64, x.seconds as f64, x.ms as f64);
-        Date::new(to_utc(zone, wall))
+        Date::new(to_utc(&zone, wall))
     }
     /// `date.setHours(hours, minutes, seconds, ms)` in the local zone.
     pub fn set_hours(&self, hours: i64, minutes: i64, seconds: i64, ms: i64) -> Date {
-        self.edit(&local_zone(), |f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
+        self.edit(|f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
     }
     /// `date.setDate(day)` in the local zone; overflow moves the month.
     pub fn set_date(&self, day: i64) -> Date {
-        self.edit(&local_zone(), |f| f.day = day)
-    }
-    /// `date.setUTCHours(hours, minutes, seconds, ms)`.
-    pub fn set_utc_hours(&self, hours: i64, minutes: i64, seconds: i64, ms: i64) -> Date {
-        self.edit(&Zone::utc(), |f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
-    }
-    /// `date.setUTCDate(day)`.
-    pub fn set_utc_date(&self, day: i64) -> Date {
-        self.edit(&Zone::utc(), |f| f.day = day)
+        self.edit(|f| f.day = day)
     }
 }
 fn signed_year(y: i64) -> String {
-    if y < 0 { format!("-{:06}", -y) } else { format!("{y:04}") }
+    format!("{}{:04}", if y < 0 { "-" } else { "" }, y.abs())
+}
+/// ICU's name of the local zone for the common ones, the C library's abbreviation otherwise.
+fn zone_name(secs: i64, offset: i64) -> String {
+    let abbreviation = abbreviation(secs);
+    match (abbreviation.as_str(), offset) {
+        ("UTC" | "", _) => "Coordinated Universal Time",
+        ("GMT", 0) => "Greenwich Mean Time",
+        ("BST", 60) => "British Summer Time",
+        ("IST", 60) => "Irish Standard Time",
+        ("IST", 330) => "India Standard Time",
+        ("WET", _) => "Western European Standard Time",
+        ("WEST", _) => "Western European Summer Time",
+        ("CET", _) => "Central European Standard Time",
+        ("CEST", _) => "Central European Summer Time",
+        ("EET", _) => "Eastern European Standard Time",
+        ("EEST", _) => "Eastern European Summer Time",
+        ("MSK", _) => "Moscow Standard Time",
+        ("EST", -300) => "Eastern Standard Time",
+        ("EDT", -240) => "Eastern Daylight Time",
+        ("CST", -360) => "Central Standard Time",
+        ("CDT", -300) => "Central Daylight Time",
+        ("MST", -420) => "Mountain Standard Time",
+        ("MDT", -360) => "Mountain Daylight Time",
+        ("PST", -480) => "Pacific Standard Time",
+        ("PDT", -420) => "Pacific Daylight Time",
+        ("CST", 480) => "China Standard Time",
+        ("JST", _) => "Japan Standard Time",
+        ("KST", _) => "Korean Standard Time",
+        ("AEST", _) => "Australian Eastern Standard Time",
+        ("AEDT", _) => "Australian Eastern Daylight Time",
+        _ => return abbreviation,
+    }
+    .into()
+}
+fn abbreviation(secs: i64) -> String {
+    // SAFETY: `localtime_r` fills `tm`; `tm_zone` is a NUL-terminated string the C library keeps alive.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        let t = secs as libc::time_t;
+        if libc::localtime_r(&t, &mut tm).is_null() || tm.tm_zone.is_null() {
+            return String::new();
+        }
+        std::ffi::CStr::from_ptr(tm.tm_zone).to_string_lossy().into_owned()
+    }
 }
 /// The ISO text, or `Invalid Date`.
 impl fmt::Debug for Date {

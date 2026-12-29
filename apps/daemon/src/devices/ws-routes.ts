@@ -1,5 +1,5 @@
 /**
- * The devices WebSocket relay (devices spec §8): `/ws-device/:hostId/*` to the host's hub, on
+ * The devices WebSocket relay: `/ws-device/:hostId/*` to the host's hub, on
  * the desktops' model — a child context under the root @fastify/websocket, `?token=` checked after
  * the upgrade (close 1008). Viewing needs a live lease on the host; the hub proxy (`hub-proxy.ts`)
  * owns the allowlist, back-pressure and the controller handoff on the first input frame.
@@ -8,6 +8,7 @@
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 
+import { tokenOf } from "../ws-data.ts";
 import { hubSearch } from "./http-routes.ts";
 import type { HubProxy } from "./hub-proxy.ts";
 import type { DeviceService } from "./service.ts";
@@ -25,11 +26,6 @@ interface DeviceWsDeps {
 
 /** The WebSocket route (`deviceRoutes.socket`). */
 const DEVICE_WS_ROUTE = "/ws-device/:hostId/*";
-
-function tokenOf(query: unknown): string | undefined {
-  const token = (query as { token?: unknown } | undefined)?.token;
-  return typeof token === "string" ? token : undefined;
-}
 
 /** Register the relay on a child context (root @fastify/websocket already registered). */
 export async function registerDeviceWsRoutes(app: FastifyInstance, deps: DeviceWsDeps): Promise<void> {

@@ -151,18 +151,6 @@ pub(crate) fn max_rank(graph: &Graph) -> f64 {
     max_of(graph.nodes().iter().map(|v| node(graph, v).get().rank.unwrap_or(5e-324)))
 }
 
-/// `util.time(name, fn)`: runs `f` and prints how long it took.
-pub fn time<T>(name: &str, f: impl FnOnce() -> T) -> T {
-    let start = std::time::Instant::now();
-    let result = f();
-    println!("{name} time: {}ms", start.elapsed().as_millis());
-    result
-}
-/// `util.notime(name, fn)`: runs `f`.
-pub fn notime<T>(_name: &str, f: impl FnOnce() -> T) -> T {
-    f()
-}
-
 /// The order two edges leaving (or entering) one node had in the previous layout; 0 when it is not known.
 pub(crate) fn compare_by_old_order(old: Option<&OldNodes>, a: Option<&Shared<NodeLabel>>, b: Option<&Shared<NodeLabel>>) -> f64 {
     let (Some(old), Some(a), Some(b)) = (old, a, b) else { return 0.0 };

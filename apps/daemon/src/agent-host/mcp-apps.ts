@@ -1,6 +1,6 @@
 /**
- * Agent host — the requests an MCP App makes of its own MCP server (spec
- * 2026-10-14 §3), `POST /threads/:id/mcp-apps/:operation`.
+ * Agent host — the requests an MCP App makes of its own MCP server,
+ * `POST /threads/:id/mcp-apps/:operation`.
  *
  * The app is resolved from the tool call that produced it — the stored,
  * unslimmed row the client names by its activity id — so it reaches only that
@@ -30,8 +30,9 @@ import {
   type ThreadItem
 } from "@orquester/api/agent-chat";
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { McpAppSessionUnavailableError, type AgentAdapter } from "./adapter.ts";
-import { AgentChatCommandError } from "./orchestration/errors.ts";
+import { AgentChatCommandError, commandRejected as rejected, invalidCommand as invalid } from "./orchestration/errors.ts";
 
 const MAX_ID_LENGTH = 512;
 const MAX_NAME_LENGTH = 256;
@@ -47,20 +48,6 @@ export interface McpAppRequestDeps {
 
 export function isMcpAppOperation(value: string): value is McpAppOperation {
   return (MCP_APP_OPERATIONS as readonly string[]).includes(value);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function invalid(message: string): AgentChatCommandError {
-  return new AgentChatCommandError("INVALID_COMMAND", message);
-}
-
-function rejected(message: string): AgentChatCommandError {
-  return new AgentChatCommandError("COMMAND_REJECTED", message);
 }
 
 function boundedString(value: unknown, max: number): string | undefined {
@@ -123,7 +110,7 @@ function modelContextText(body: Record<string, unknown>): string {
 /**
  * Run one request. `body` is the JSON the daemon forwarded: `itemId` plus
  * the operation's own fields (`packages/api` `McpApp…Request`). Throws
- * {@link AgentChatCommandError}s, which the server maps to the §6.2 envelope.
+ * {@link AgentChatCommandError}s, which the server maps to the envelope.
  */
 export async function runMcpAppRequest(
   deps: McpAppRequestDeps,

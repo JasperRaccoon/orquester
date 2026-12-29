@@ -10,12 +10,10 @@ import { VoxlStreamSession, type VoxlDecoder } from "./session";
 
 /** What a connection reports to the client. */
 export type VoxlConnectionEvent =
-  | { t: "open" }
   | { t: "closed"; reason?: string }
   | { t: "hello"; hello: VoxlHello }
   | { t: "clip"; d: string }
   | { t: "cursor"; buf: ArrayBuffer }
-  | { t: "stats"; fps: number; kbps: number }
   | { t: "log"; s: string };
 
 export interface VoxlConnectionHandle {
@@ -31,7 +29,7 @@ const STALE_AFTER_MS = 10_000;
  * for the first viewer (up to 30 s) and dials it (up to 10 s), then answers or closes.
  */
 const HELLO_WITHIN_MS = 45_000;
-const STATS_INTERVAL_MS = 1000;
+const SILENCE_CHECK_MS = 1000;
 
 type Painter = { drawImage(image: VideoFrame, dx: number, dy: number): void };
 type AnyCanvas = OffscreenCanvas | HTMLCanvasElement;
@@ -68,7 +66,6 @@ export function openVoxlConnection(url: string, canvas: AnyCanvas, emit: (event:
   let painter: Painter | null = null;
   let closed = false;
   let lastMessageAt = now();
-  let lastStatsAt = now();
   let helloSeen = false;
   const socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
@@ -107,15 +104,10 @@ export function openVoxlConnection(url: string, canvas: AnyCanvas, emit: (event:
   });
 
   const timer = setInterval(() => {
-    const t = now();
-    if (socket.readyState === WebSocket.OPEN && t - lastMessageAt > (helloSeen ? STALE_AFTER_MS : HELLO_WITHIN_MS)) {
+    if (socket.readyState === WebSocket.OPEN && now() - lastMessageAt > (helloSeen ? STALE_AFTER_MS : HELLO_WITHIN_MS)) {
       finish("The stream went silent");
-      return;
     }
-    const stats = session.takeStats(t - lastStatsAt);
-    lastStatsAt = t;
-    if (socket.readyState === WebSocket.OPEN) emit({ t: "stats", fps: stats.fps, kbps: stats.kbps });
-  }, STATS_INTERVAL_MS);
+  }, SILENCE_CHECK_MS);
 
   function finish(reason?: string): void {
     if (closed) return;
@@ -134,7 +126,6 @@ export function openVoxlConnection(url: string, canvas: AnyCanvas, emit: (event:
     if (closed) return;
     lastMessageAt = now();
     session.open();
-    emit({ t: "open" });
   });
   socket.addEventListener("message", (e: MessageEvent<string | ArrayBuffer>) => {
     if (closed) return;

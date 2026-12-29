@@ -1,5 +1,5 @@
 /**
- * Reading a managed account's credential file for the token broker (spec 2026-10-19 boxes §7):
+ * Reading a managed account's credential file for the token broker:
  * which file each CLI keeps, how to pull ONLY the access token (and the non-secret facts a box
  * CLI needs next to it) out of it, and the node:fs implementation of {@link CredentialFiles}.
  *
@@ -8,30 +8,19 @@
  */
 
 import { watch } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import type { BoxLendAgent } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { decodeJwtPayload, grokAuthEntry } from "../../agent-account-identity.ts";
-import { assertOwnedAccountHome } from "../../agent-account-paths.ts";
+import { assertOwnedAccountHome, CREDENTIAL_FILENAME } from "../../agent-account-paths.ts";
+import { readTextOrNull } from "../../agent-hooks.ts";
 import type { AgentTokenGrant, BoxAgentId, BoxConnection } from "../contracts.ts";
-
-/** The file each CLI keeps its login in, inside the account home (`agent-accounts.ts`). */
-export const CREDENTIAL_FILENAME: Readonly<Record<BoxAgentId, string>> = {
-  claude: ".credentials.json",
-  codex: "auth.json",
-  grok: "auth.json"
-};
 
 export function credentialPath(home: string, agent: BoxAgentId): string {
   return join(home, CREDENTIAL_FILENAME[agent]);
-}
-
-export { CLAUDE_REFRESH_LOCK_STALE_MS, claudeRefreshLockPaths } from "../../agent-account-refresh.ts";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -44,7 +33,7 @@ function nonEmptyString(value: unknown): string | null {
  * - Claude: `claudeAiOauth.accessToken` and `expiresAt`; `extra` carries `subscriptionType`,
  *   `rateLimitTier` and `scopes` (space-separated). They are not secrets: with them the box can
  *   write a `.credentials.json` holding no refresh token that still selects the subscription's
- *   default model (the spike found a bare `CLAUDE_CODE_OAUTH_TOKEN` falls back to Sonnet).
+ *   default model (tests found a bare `CLAUDE_CODE_OAUTH_TOKEN` falls back to Sonnet).
  * - Codex: `tokens.access_token`, its JWT `exp`; `extra.chatgptAccountId` from `tokens.account_id`
  *   (else the token's `chatgpt_account_id` claim). `app-server`'s `chatgptAuthTokens` login needs
  *   nothing else — no id token.
@@ -111,7 +100,7 @@ export const BOX_FILE_MARKER = { lentBy: "orquester" } as const;
 const UNKNOWN_EXPIRY_MS = 60 * 60_000;
 
 /**
- * The box's `.credentials.json` for a grant (spikes doc (a)): the access token, its expiry and
+ * The box's `.credentials.json` for a grant: the access token, its expiry and
  * the non-secret `scopes` (space-separated in `extra`), `subscriptionType` and `rateLimitTier`
  * that give the CLI its subscription defaults. NEVER a `refreshToken`: without one the CLI cannot
  * refresh, so it can never race the host's refresher.
@@ -150,7 +139,7 @@ function syntheticCodexIdToken(accessToken: string): string {
 }
 
 /**
- * A lent Codex login's `auth.json` (lending spec §5). `refresh_token` is `""` because Codex needs
+ * A lent Codex login's `auth.json`. `refresh_token` is `""` because Codex needs
  * the field to parse the file (posting it is refused and consumes nothing); `last_refresh` is the
  * write time, so its age-based refresh does not fire during a lend.
  */
@@ -230,9 +219,11 @@ export async function readOwnBoxFile(connection: BoxConnection, path: string): P
     const stats = await connection.request("fs.stat", { path, followSymlinks: false });
     if (stats === null) return null;
     if (stats.kind !== "file" || stats.size > MAX_OWN_FILE_BYTES) return NOT_OURS;
+    // The box can swap or grow the file after the stat, so the read is bounded too: one byte past the limit tells.
     const chunks: Buffer[] = [];
-    for await (const chunk of await connection.readFile(path)) chunks.push(Buffer.from(chunk as Uint8Array));
-    return Buffer.concat(chunks).toString("utf8");
+    for await (const chunk of await connection.readFile(path, { length: MAX_OWN_FILE_BYTES + 1 })) chunks.push(Buffer.from(chunk as Uint8Array));
+    const bytes = Buffer.concat(chunks);
+    return bytes.length > MAX_OWN_FILE_BYTES ? NOT_OURS : bytes.toString("utf8");
   } catch (error) {
     if (!connection.connected) throw error;
     return NOT_OURS;
@@ -248,8 +239,8 @@ export interface CredentialFiles {
   /** Milliseconds since the newest of `paths` was modified; null when none exists. */
   ageOfNewest(paths: string[]): Promise<number | null>;
   /**
-   * Calls `onChange` whenever `path` is created, rewritten or replaced by a rename (the CLIs and
-   * the daemon refresher do both). Returns the unsubscribe function.
+   * Calls `onChange` whenever `path` is created, removed, rewritten or replaced by a rename (the
+   * CLIs and the daemon refresher do both). Returns the unsubscribe function.
    */
   watch(path: string, onChange: () => void): () => void;
 }
@@ -257,14 +248,7 @@ export interface CredentialFiles {
 export function nodeCredentialFiles(accountsDir: string): CredentialFiles {
   return {
     assertOwnedHome: (agent, accountId, home) => assertOwnedAccountHome(accountsDir, agent, accountId, home),
-    async read(path) {
-      try {
-        return await readFile(path, "utf8");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-        throw error;
-      }
-    },
+    read: readTextOrNull,
     async ageOfNewest(paths) {
       let newest: number | null = null;
       for (const path of paths) {

@@ -1,30 +1,15 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/goal.test.ts
 //!
-//! The Claude `/goal` mirror's pure half (goals §3.1, §6.1): every text the CLI prints for `/goal`, the Stop-hook feedback and check-in
+//! The Claude `/goal` mirror's pure half: every text the CLI prints for `/goal`, the Stop-hook feedback and check-in
 //! frames, `active_goal`, the transcript's `goal_status` rows with the CLI's own restore rule, and the tracker that decides what is worth an
-//! update (§6).
+//! update.
 //!
-//! The texts are the CLI's own (Claude Code 2.1.280, read out of the installed binary for the goals spec); the conditions are invented.
+//! The texts are the CLI's own (Claude Code 2.1.280, read out of the installed binary); the conditions are invented.
 use super::*;
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::FakeClock;
 use serde_json::json;
 
-struct MovableClock(Cell<i64>);
-impl MovableClock {
-    fn new() -> Rc<Self> {
-        Rc::new(Self(Cell::new(rt::date::parse_ms("2026-09-24T10:00:00.000Z").unwrap())))
-    }
-    fn advance(&self, ms: i64) {
-        self.0.set(self.0.get() + ms);
-    }
-}
-impl Clock for MovableClock {
-    fn now(&self) -> Date {
-        Date::from_ms(self.0.get())
-    }
-    fn now_iso(&self) -> String {
-        rt::date::iso(self.0.get())
-    }
-}
+const NOW: &str = "2026-09-24T10:00:00.000Z";
 
 fn goal_status_row(attachment: Value) -> Value {
     let mut fields = serde_json::Map::from_iter([("type".to_owned(), json!("goal_status"))]);
@@ -38,7 +23,7 @@ fn goal_status_row(attachment: Value) -> Value {
     })
 }
 
-// --- claude goal: the /goal command's own output (goals §6.1.2) ---
+// --- claude goal: the /goal command's own output ---
 
 fn read(text: &str) -> ClaudeGoalCommandOutput {
     parse_goal_command_output(text, None)
@@ -122,7 +107,7 @@ fn takes_the_text_from_the_content_or_the_tagged_source() {
     assert_eq!(text(Some(json!("not blocks")), Some(json!(42))), None);
 }
 
-// --- claude goal: Stop-hook feedback and the check-in (goals §6.1.3) ---
+// --- claude goal: Stop-hook feedback and the check-in ---
 
 fn reason(text: &str) -> Option<GoalStopHookFeedback> {
     Some(GoalStopHookFeedback { reason: text.into() })
@@ -215,7 +200,7 @@ fn reads_the_re_prompt_as_not_waiting() {
     );
 }
 
-// --- claude goal: active_goal (goals §6.1.6) ---
+// --- claude goal: active_goal ---
 
 fn ship_it(iterations: f64) -> ClaudeActiveGoal {
     ClaudeActiveGoal { condition: "ship it".into(), iterations, set_at: None, last_reason: None }
@@ -265,7 +250,7 @@ fn reads_null_as_no_goal_and_a_malformed_value_as_nothing() {
     }
 }
 
-// --- claude goal: goal_status rows and the restore rule (goals §3.1, §6.1.4-5) ---
+// --- claude goal: goal_status rows and the restore rule ---
 
 fn row(attachment: Value) -> Option<ClaudeGoalStatusRow> {
     parse_goal_status_row(&goal_status_row(attachment))
@@ -345,7 +330,7 @@ fn the_last_row_decides() {
     assert_eq!(restored(json!({ "met": false, "condition": "" })), ClaudeTranscriptGoal::None);
 }
 
-// --- claude goal: the tracker (goals §6 preamble) ---
+// --- claude goal: the tracker (preamble) ---
 
 fn active() -> AgentGoal {
     AgentGoal { rounds: Some(0.0), ..AgentGoal::new("ship it", AgentGoalStatus::Active) }
@@ -368,14 +353,14 @@ fn deferred(decision: ClaudeGoalDecision) -> bool {
 fn drops_a_seeded_goals_updated_at() {
     let known = json!({ "objective": "ship it", "status": "active", "rounds": 0, "updatedAt": "2026-09-24T00:00:00.000Z" });
     let known: AgentGoal = json::from_value(known).unwrap();
-    let tracker = ClaudeGoalTracker::new(ClaudeGoalTrackerOptions { clock: MovableClock::new(), known_goal: Some(known) });
+    let tracker = ClaudeGoalTracker::new(ClaudeGoalTrackerOptions { clock: FakeClock::new(Some(NOW)), known_goal: Some(known) });
     assert_eq!(progress(&tracker, active()), ClaudeGoalDecision::Unchanged);
 }
 
 /// never throttles anything but progress, and a real change supersedes a deferred one
 #[test]
 fn never_throttles_anything_but_progress() {
-    let clock = MovableClock::new();
+    let clock = FakeClock::new(Some(NOW));
     let tracker = ClaudeGoalTracker::new(ClaudeGoalTrackerOptions { clock: clock.clone(), known_goal: Some(active()) });
     assert!(emitted(progress(&tracker, AgentGoal { phase: Some("waiting-background".into()), ..active() })));
     clock.advance(1_000);
@@ -392,7 +377,7 @@ fn never_throttles_anything_but_progress() {
 /// a progress back to the emitted state cancels the deferred one
 #[test]
 fn a_progress_back_to_the_emitted_state_cancels_the_deferred_one() {
-    let tracker = ClaudeGoalTracker::new(ClaudeGoalTrackerOptions { clock: MovableClock::new(), known_goal: Some(active()) });
+    let tracker = ClaudeGoalTracker::new(ClaudeGoalTrackerOptions { clock: FakeClock::new(Some(NOW)), known_goal: Some(active()) });
     assert!(emitted(progress(&tracker, rounds(1.0))));
     assert!(deferred(progress(&tracker, rounds(2.0))));
     assert_eq!(progress(&tracker, rounds(1.0)), ClaudeGoalDecision::Unchanged);
@@ -511,11 +496,11 @@ fn names_what_a_row_ends() {
 /// A deferred progress is due 30 s after the last one and is sent once; an immediate one and an ending never wait.
 #[test]
 fn flushes_a_deferred_progress_once_and_never_holds_an_immediate_one() {
-    let clock = MovableClock::new();
+    let clock = FakeClock::new(Some(NOW));
     let tracker = ClaudeGoalTracker::new(ClaudeGoalTrackerOptions { clock: clock.clone(), known_goal: Some(active()) });
     assert!(emitted(progress(&tracker, rounds(1.0))));
     clock.advance(1_000);
-    let due_at_ms = clock.0.get() + 29_000;
+    let due_at_ms = clock.now().ms().unwrap() + 29_000;
     assert_eq!(progress(&tracker, rounds(2.0)), ClaudeGoalDecision::Deferred { due_at_ms });
     assert_eq!((tracker.goal(), tracker.last_emitted()), (Some(rounds(2.0)), Some(rounds(1.0))));
     assert_eq!(tracker.pending_progress_due_at_ms(), Some(due_at_ms));

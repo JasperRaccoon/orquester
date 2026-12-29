@@ -1,14 +1,14 @@
 /**
- * Grok adapter — plan mode and proposed plans (spec §4.5 Grok "Plan mode is
- * detected, not declared", §7.3's plan row).
+ * Grok adapter — plan mode and proposed plans (Grok "Plan mode is
+ * detected, not declared", plan row).
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/acp/XAiAcpExtension.ts:269-408` (the path matcher
  * and the plan-markdown extractor) and
  * `apps/server/src/provider/Layers/GrokAdapter.ts:233-272` (the mode machine).
  *
- * **Reality correction** (fixtures observation 15): the spec and T3 both
- * *infer* plan mode from tool titles. CLI 1.0.34 **declares** it on every tool
+ * **Reality correction** (fixtures observation 15): T3 *infers* plan mode
+ * from tool titles. CLI 1.0.34 **declares** it on every tool
  * call:
  *
  * ```json
@@ -29,6 +29,7 @@
 
 import { homedir } from "node:os";
 
+import { isRecord } from "@orquester/config/json";
 import { xaiToolMeta } from "./xai-meta.ts";
 
 /** Returned when the agent exits plan mode without having written one. */
@@ -80,9 +81,9 @@ function planSessionPrefixes(host: PlanPathHost): readonly string[] {
     prefixes.add(nested ? `${normalized}/.grok/sessions/` : `${normalized}/sessions/`);
   };
 
-  // The managed account home, which is what §3.1 binds. Both layouts are
-  // accepted because `GROK_HOME` may point at either a `.grok` dir or its
-  // parent depending on how the account was created.
+  // The managed account home, which is what the process binds. Both
+  // layouts are accepted because `GROK_HOME` may point at either a
+  // `.grok` dir or its parent depending on how the account was created.
   add(host.env["GROK_HOME"], false);
   add(host.env["GROK_HOME"], true);
   add(host.env["HOME"], true);
@@ -160,7 +161,7 @@ export function planMarkdownFromToolCall(
   };
 
   const raw = input.rawInput;
-  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+  if (isRecord(raw)) {
     const record = raw as Record<string, unknown>;
     const path = record["file_path"] ?? record["path"] ?? record["target_file"];
     const found = take(record["content"], path);
@@ -210,10 +211,7 @@ function isEnterPlanToolCall(call: PlanToolCallView): boolean {
     return meta.kind === "enter_plan";
   }
   const title = call.title?.trim().toLowerCase() ?? "";
-  if (title === "enter_plan_mode" || title === "plan: enter" || title === "plan mode entered") {
-    return true;
-  }
-  if (title.includes("enter_plan_mode")) {
+  if (title.includes("enter_plan_mode") || title === "plan: enter" || title === "plan mode entered") {
     return true;
   }
   const raw = call.rawInput;

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/embedder.ts
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use onnx::tokenizers::{EncodeOptions, Tokenizer};
+use onnx::tokenizers::Tokenizer;
 use onnx::{GraphOptimizationLevel, InferenceSession, SessionOptions, Tensor};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRuntimePort, KnowledgeVectorThresholds};
 use rt::console::Logger;
@@ -9,6 +9,7 @@ use rt::events::{Emitter, Subscription};
 use rt::fs::read_file_to_string;
 use rt::json::{self, Value};
 use rt::path::join;
+use rt::promise::enqueue_on;
 use rt::{Error, Promise, Result};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -37,7 +38,7 @@ pub trait KnowledgeEmbedder {
     async fn embed(&self, texts: &[String], kind: KnowledgeEmbedKind) -> Result<Vec<Rc<[f32]>>>;
 }
 
-/// all-MiniLM-L6-v2's cut-offs (the model shipped before the retrieval spec).
+/// all-MiniLM-L6-v2's cut-offs (the model shipped before hybrid retrieval).
 pub const MINILM_THRESHOLDS: KnowledgeVectorThresholds = KnowledgeVectorThresholds { minimum: 0.25, good: 0.4, strong: 0.55, duplicate: 0.92 };
 
 /// The embedder to use right now.
@@ -66,15 +67,14 @@ pub struct OnnxEmbedderOptions {
     pub passage_prefix: Option<String>,
     /// The model's cut-offs ([`MINILM_THRESHOLDS`] by default).
     pub thresholds: Option<KnowledgeVectorThresholds>,
-    /// ONNX intra-op threads (2 by default); small so search never starves the daemon.
-    pub threads: Option<i64>,
-    /// 16 by default.
-    pub batch_size: Option<i64>,
     /// Where the truncation count goes (one line per `embed` call that truncated anything); `console` by default.
     pub logger: Option<Rc<dyn Logger>>,
 }
 
-const BARE: EncodeOptions<'static> = EncodeOptions { text_pair: None, add_special_tokens: false, return_token_type_ids: false };
+/// Small, so search never starves the daemon.
+const INTRA_OP_THREADS: u16 = 2;
+/// Texts per inference.
+const BATCH_SIZE: usize = 16;
 
 /// How the model's tokenizer frames one sequence, read from the tokenizer itself (never BERT's ids): the special tokens its post-processor
 /// puts before and after the text (XLM-R: `<s>` … `</s>`; BERT: `[CLS]` … `[SEP]`), and its padding token.
@@ -87,8 +87,8 @@ struct TokenFrame {
 /// The tokenizer's [`TokenFrame`]: a probe word encoded with and without special tokens shows what the post-processor adds on each side; the
 /// padding token is `tokenizer_config.json`'s `pad_token` (else the end token: padding is masked out anyway).
 fn token_frame_of(tokenizer: &Tokenizer, config: &Value) -> Result<TokenFrame> {
-    let framed = tokenizer.encode("a")?.ids;
-    let bare = tokenizer.encode_with("a", &BARE)?.ids;
+    let framed = tokenizer.encode("a")?;
+    let bare = tokenizer.encode_with("a", false)?;
     let at = if bare.is_empty() { None } else { framed.windows(bare.len()).position(|ids| ids == bare) };
     let Some(at) = at else { return Err(Error::new("the tokenizer's special tokens could not be told apart from the text")) };
     let before = framed[..at].to_vec();
@@ -154,8 +154,6 @@ pub struct OnnxSentenceEmbedder {
     model_dir: String,
     query_prefix: String,
     passage_prefix: String,
-    threads: usize,
-    batch_size: usize,
     logger: Rc<dyn Logger>,
     loading: RefCell<Option<Promise<Result<Rc<Loaded>>>>>,
     /// Settled once every inference asked for so far is done.
@@ -172,8 +170,6 @@ impl OnnxSentenceEmbedder {
             max_tokens: options.max_tokens.unwrap_or(256).max(8) as usize,
             query_prefix: options.query_prefix.unwrap_or_default(),
             passage_prefix: options.passage_prefix.unwrap_or_default(),
-            threads: options.threads.unwrap_or(2).max(1) as usize,
-            batch_size: options.batch_size.unwrap_or(16).max(1) as usize,
             thresholds: options.thresholds.unwrap_or(MINILM_THRESHOLDS),
             logger: options.logger.unwrap_or_else(rt::console::console),
             loading: RefCell::default(),
@@ -200,7 +196,7 @@ impl OnnxSentenceEmbedder {
     async fn open_session(&self) -> Result<InferenceSession> {
         let options = SessionOptions {
             execution_providers: vec!["cpu".to_owned()],
-            intra_op_num_threads: Some(u16::try_from(self.threads).unwrap_or(u16::MAX)),
+            intra_op_num_threads: Some(INTRA_OP_THREADS),
             inter_op_num_threads: Some(1),
             graph_optimization_level: Some(GraphOptimizationLevel::All),
             ..SessionOptions::default()
@@ -242,7 +238,7 @@ impl OnnxSentenceEmbedder {
         let mut truncated = 0;
         let mut encoded = Vec::with_capacity(texts.len());
         for (index, text) in texts.iter().enumerate() {
-            let bare = loaded.tokenizer.encode_with(&format!("{prefix}{text}"), &BARE)?.ids;
+            let bare = loaded.tokenizer.encode_with(&format!("{prefix}{text}"), false)?;
             let (ids, cut) = frame_ids(&loaded.frame, &bare, self.max_tokens);
             truncated += usize::from(cut);
             encoded.push((ids, index));
@@ -259,7 +255,7 @@ impl OnnxSentenceEmbedder {
         // Batch similar lengths together so padding stays small.
         encoded.sort_by_key(|(ids, _)| ids.len());
         let mut out: Vec<Rc<[f32]>> = vec![Rc::default(); texts.len()];
-        for batch in encoded.chunks(self.batch_size) {
+        for batch in encoded.chunks(BATCH_SIZE) {
             let ids: Vec<&[i64]> = batch.iter().map(|(ids, _)| ids.as_slice()).collect();
             let vectors = self.run_batch(&loaded, &ids).await?;
             for ((_, index), vector) in batch.iter().zip(vectors) {
@@ -320,26 +316,8 @@ impl KnowledgeEmbedder for OnnxSentenceEmbedder {
     async fn embed(&self, texts: &[String], kind: KnowledgeEmbedKind) -> Result<Vec<Rc<[f32]>>> {
         let Some(this) = self.this.upgrade() else { return Ok(Vec::new()) };
         let texts = texts.to_vec();
-        let before = self.queue.borrow().clone();
-        let run = rt::spawn(async move {
-            before.await;
-            this.embed_now(&texts, kind).await
-        });
-        let settled = run.clone();
-        *self.queue.borrow_mut() = rt::spawn(async move {
-            let _ = settled.await;
-        });
-        run.await
+        enqueue_on(&self.queue, async move { this.embed_now(&texts, kind).await }).await
     }
-}
-
-/// TS `Pick<OnnxEmbedderOptions, "threads" | "batchSize" | "maxTokens" | "logger">`; the runtime's own `max_tokens` wins.
-#[derive(Clone, Default)]
-pub struct RuntimeEmbedderOptions {
-    pub threads: Option<i64>,
-    pub batch_size: Option<i64>,
-    pub max_tokens: Option<i64>,
-    pub logger: Option<Rc<dyn Logger>>,
 }
 
 /// What an embedder is made of: another one means another embedder.
@@ -357,7 +335,7 @@ struct RuntimeEmbedderSpec {
 /// What [`runtime_embedder_source`] answers.
 pub struct RuntimeEmbedderSource {
     runtime: Rc<dyn KnowledgeRuntimePort>,
-    options: RuntimeEmbedderOptions,
+    logger: Option<Rc<dyn Logger>>,
     /// The embedder of the runtime as last asked, and what it was made of.
     current: RefCell<Option<(RuntimeEmbedderSpec, Rc<OnnxSentenceEmbedder>)>>,
     listeners: Rc<Emitter<()>>,
@@ -383,13 +361,11 @@ impl KnowledgeEmbedderSource for RuntimeEmbedderSource {
                     model_dir: spec.model_dir.clone(),
                     model_id: spec.model_id.clone(),
                     dimensions: usize::try_from(spec.dimensions).unwrap_or(0),
-                    max_tokens: spec.max_tokens.or(self.options.max_tokens),
+                    max_tokens: spec.max_tokens,
                     query_prefix: spec.query_prefix.clone(),
                     passage_prefix: spec.passage_prefix.clone(),
                     thresholds: spec.thresholds,
-                    threads: self.options.threads,
-                    batch_size: self.options.batch_size,
-                    logger: self.options.logger.clone(),
+                    logger: self.logger.clone(),
                 });
                 (spec, embedder)
             });
@@ -417,13 +393,13 @@ impl KnowledgeEmbedderSource for RuntimeEmbedderSource {
 /// The embedder for the installed runtime (`KnowledgeRuntime::embedding_*`), made lazily and replaced (the old one released) when the
 /// runtime changes. `None` while none is installed or while the runtime lacks its model's files (`embedding_model_ready: Some(false)`, an
 /// install from before a model change): search then runs on BM25 and the graph alone.
-pub fn runtime_embedder_source(runtime: Rc<dyn KnowledgeRuntimePort>, options: RuntimeEmbedderOptions) -> Rc<RuntimeEmbedderSource> {
+pub fn runtime_embedder_source(runtime: Rc<dyn KnowledgeRuntimePort>, logger: Option<Rc<dyn Logger>>) -> Rc<RuntimeEmbedderSource> {
     let listeners = Rc::new(Emitter::new());
     let told = listeners.clone();
     let unsubscribe = runtime.on_change(Rc::new(move |_| {
         told.emit(&());
     }));
-    Rc::new(RuntimeEmbedderSource { runtime, options, current: RefCell::default(), listeners, unsubscribe })
+    Rc::new(RuntimeEmbedderSource { runtime, logger, current: RefCell::default(), listeners, unsubscribe })
 }
 
 #[cfg(test)]

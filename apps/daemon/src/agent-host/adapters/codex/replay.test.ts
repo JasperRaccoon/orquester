@@ -1,5 +1,5 @@
 /**
- * Codex adapter — replay tests against the REAL recorded traffic (spec §9).
+ * Codex adapter — replay tests against the REAL recorded traffic.
  *
  * Every fixture in `apps/daemon/test/fixtures/codex/` is fed through the
  * normaliser exactly as the transport would deliver it, and the emitted
@@ -67,7 +67,7 @@ function inbound(lines: FixtureLine[]): {
 }
 
 function replay(name: string): {
-  events: { type: string; payload: unknown; turnId?: string; itemId?: string }[];
+  events: { type: string; payload: unknown; itemId?: string }[];
   notifications: { method: string; params: unknown }[];
 } {
   const lines = readFixture(name);
@@ -75,46 +75,23 @@ function replay(name: string): {
   const normaliser = new CodexNormaliser({ usage: new CodexUsageTracker() });
   const events: ReturnType<typeof replay>["events"] = [];
   for (const notification of notifications) {
-    for (const draft of normaliser.notification(
-      notification.method as never,
-      notification.params
-    )) {
-      events.push({
-        type: draft.type,
-        payload: draft.payload,
-        ...(draft.turnId !== undefined ? { turnId: draft.turnId } : {}),
-        ...(draft.itemId !== undefined ? { itemId: draft.itemId } : {})
-      });
-    }
+    events.push(...normaliser.notification(notification.method as never, notification.params));
   }
   return { events, notifications };
 }
 
-describe("codex replay — no item is left dangling inProgress (R3 finding 1)", () => {
-  /**
-   * The reviewer's exact reproduction: replay each capture and pair
-   * `item.started` / `item.completed` by `itemId`. Before the fix, `06-…`,
-   * `14-…` and `05-…` each left one.
-   *
-   * `14-…` is SIGTERM with no `turn/completed`. The session exit regression
-   * owns that teardown; a notification replay cannot prove process cleanup.
-   */
+describe("codex replay — no item is left dangling inProgress", () => {
+  /** Pairs `item.started` / `item.completed` by `itemId`: what stays open. */
   function danglingItems(name: string): string[] {
-    const normaliser = new CodexNormaliser({ usage: new CodexUsageTracker() });
-    const open = new Map<string, string>();
-    const apply = (drafts: ReturnType<CodexNormaliser["notification"]>): void => {
-      for (const draft of drafts) {
-        if (draft.type === "item.started") {
-          open.set(String(draft.itemId), draft.payload.itemType);
-        } else if (draft.type === "item.completed") {
-          open.delete(String(draft.itemId));
-        }
+    const open = new Set<string>();
+    for (const event of replay(name).events) {
+      if (event.type === "item.started") {
+        open.add(String(event.itemId));
+      } else if (event.type === "item.completed") {
+        open.delete(String(event.itemId));
       }
-    };
-    for (const notification of inbound(readFixture(name)).notifications) {
-      apply(normaliser.notification(notification.method as never, notification.params));
     }
-    return [...open.keys()];
+    return [...open];
   }
 
   it("every capture that ends with a settled turn closes all its items", () => {
@@ -309,6 +286,16 @@ describe("codex replay — 11 turn diff", () => {
     );
     assert.equal(diffs.size, emitted, "every emitted diff is distinct");
   });
+
+  it("a turn whose diff equals the turn before's still reports its own", () => {
+    const normaliser = new CodexNormaliser({ usage: new CodexUsageTracker() });
+    const turns = ["turn-1", "turn-1", "turn-2", "turn-2"].flatMap((turnId) =>
+      normaliser
+        .notification("turn/diff/updated", { threadId: "thread-1", turnId, diff: "same edit" })
+        .map((event) => event.turnId)
+    );
+    assert.deepEqual(turns, ["turn-1", "turn-2"]);
+  });
 });
 
 describe("codex replay — 13 error envelopes", () => {
@@ -356,7 +343,7 @@ describe("codex replay — 13 error envelopes", () => {
   });
 });
 
-describe("codex — account failures carry a structured reason (workflows §5.4)", () => {
+describe("codex — account failures carry a structured reason", () => {
   // No capture holds a limit or a refused login; the frames below follow the
   // recorded envelope of 13-error-envelopes exactly, only the
   // `codexErrorInfo` differs (and the rate-limit body follows 01's).
@@ -601,7 +588,7 @@ describe("codex replay — 15 MCP elicitation", () => {
 });
 
 describe("codex replay — hooks are a Codex notification too", () => {
-  it("emits hook.started/hook.completed, which §4.2 marks Claude-only", () => {
+  it("emits hook.started/hook.completed, first seen as Claude-only", () => {
     const { events } = replay("01-initialize-thread-start-text-turn.ndjson");
     const started = events.filter((event) => event.type === "hook.started");
     const completed = events.filter((event) => event.type === "hook.completed");
@@ -630,5 +617,53 @@ describe("codex replay — thread/status/changed carries waitingOnApproval", () 
     assert.deepEqual(events.map((event) => [event.type, event.payload]), [
       ["thread.state.changed", { state: "active" }]
     ]);
+  });
+});
+
+describe("codex frames — a member the protocol always sends is missing, or of another type", () => {
+  const usage = { totalTokens: 7, inputTokens: 5, outputTokens: 2 };
+  const fold = (frames: readonly [string, unknown][]) => {
+    const normaliser = new CodexNormaliser({ usage: new CodexUsageTracker() });
+    return frames.flatMap(([method, params]) => normaliser.notification(method as never, params));
+  };
+  const turn = (status: string) => ({ threadId: "t", turn: { id: "turn-1", status } });
+
+  it("a finished command without its output, and with a status this build does not know, is still its row", () => {
+    const item = { type: "commandExecution", id: "c1", status: "interrupted", command: 5, cwd: "/w" };
+    const [row] = fold([["item/completed", { threadId: "t", turnId: 3, item }]]);
+    assert.deepEqual(
+      [row?.type, row?.itemId, row?.turnId, JSON.parse(JSON.stringify(row?.payload))],
+      ["item.completed", "c1", undefined, { itemType: "command_execution", data: { command: 5, cwd: "/w" } }]
+    );
+    assert.deepEqual((row?.raw?.payload as { item: unknown }).item, item, "the raw frame is the one that came");
+  });
+
+  it("a usage frame without its last call still counts the turn", () => {
+    const events = fold([
+      ["turn/started", turn("inProgress")],
+      ["thread/tokenUsage/updated", { threadId: "t", turnId: "turn-1", tokenUsage: { total: usage } }],
+      ["turn/completed", turn("completed")]
+    ]);
+    const used = events.find((event) => event.type === "thread.token-usage.updated");
+    assert.deepEqual(used?.payload, {
+      usage: { usedTokens: 0, totalProcessedTokens: 7, compactsAutomatically: true }
+    });
+    const settled = events.find((event) => event.type === "turn.completed");
+    assert.equal((settled?.payload as { tokenUsage: { inputTokens: number } }).tokenUsage.inputTokens, 5);
+  });
+
+  it("a sub-agent record whose kind is no text is the unrecognised one", () => {
+    const item = { type: "subAgentActivity", id: "s1", kind: ["completed"], agentThreadId: "c", agentPath: "/root/c" };
+    const rows = fold([["item/completed", { threadId: "t", turnId: "turn-1", item }]]);
+    assert.deepEqual(rows.at(-1)?.payload, { message: "Unrecognised subAgentActivity kind: completed" });
+  });
+
+  it("a delta or an error whose text is none is an empty one", () => {
+    const [delta, failed] = fold([
+      ["item/agentMessage/delta", { threadId: "t", turnId: "turn-1", itemId: "m1", delta: null }],
+      ["error", { threadId: "t", turnId: "turn-1", willRetry: false, error: { message: null, codexErrorInfo: 5 } }]
+    ]);
+    assert.deepEqual(delta?.payload, { streamKind: "assistant_text", delta: "" });
+    assert.deepEqual(failed?.payload, { message: "", class: "unknown", detail: { codexErrorInfo: 5 } });
   });
 });

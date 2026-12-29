@@ -1,12 +1,8 @@
 //! Port of packages/config/src/secrets.test.ts
 use crate::config_pkg::{SecretsFile, parse_secrets_file, serialize_secrets_file};
-use rt::json::{self, Value};
+use rt::json::{Value, with};
 use serde_json::json;
 
-fn with(mut value: Value, overrides: Value) -> Value {
-    json::spread(value.as_object_mut().unwrap(), &overrides);
-    value
-}
 fn allowed(overrides: Value) -> Value {
     with(json!({ "id": "cmd_aaaaaaaaaa", "command": "./sign.sh", "machineId": null, "createdAt": "2026-12-19T10:00:00.000Z" }), overrides)
 }

@@ -1,20 +1,20 @@
-// Built-in plugins listed in Settings → Plugins: "Better TS Typecheck" (tsc-rs,
-// see docs/superpowers/specs/2026-10-14-plugins-ts-rust-design.md) and the
-// Excalidraw whiteboard (docs/superpowers/specs/2026-10-15-excalidraw-whiteboard-design.md).
+// Built-in plugins listed in Settings → Plugins: "Better TS Typecheck" (tsc-rs)
+// and the Excalidraw
+// whiteboard.
 
-// "Device simulators" (docs/superpowers/specs/2026-10-27-devices-phase-1-core.md): its id is
-// declared with its contracts in `devices.ts`.
+// "Device simulators": its id is declared
+// with its contracts in `devices.ts`.
 import { DEVICES_PLUGIN_ID } from "./devices.ts";
-// "GPT Image" (docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md): contracts in `gpt-image.ts`.
+// "GPT Image": contracts in `gpt-image.ts`.
 import { GPT_IMAGE_PLUGIN_ID } from "./gpt-image.ts";
 
 export const TS_RUST_PLUGIN_ID = "ts-rust";
 export const EXCALIDRAW_PLUGIN_ID = "excalidraw";
-/** "Secret files" (docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md; contracts in `secret-files.ts`). */
+/** "Secret files" (contracts in `secret-files.ts`). */
 export const SECRET_FILES_PLUGIN_ID = "secret-files";
-/** "Ephemeral AI VMs" (docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md; contracts in `boxes.ts`). */
+/** "Ephemeral AI VMs" (contracts in `boxes.ts`). */
 export const EPHEMERAL_VMS_PLUGIN_ID = "ephemeral-vms";
-/** "Knowledge Graph" (docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md; contracts in `knowledge.ts`). */
+/** "Knowledge Graph" (contracts in `knowledge.ts`). */
 export const KNOWLEDGE_GRAPH_PLUGIN_ID = "knowledge-graph";
 export type PluginId =
   | typeof TS_RUST_PLUGIN_ID
@@ -127,9 +127,9 @@ export interface PluginInfo {
   engines?: PluginEngineInfo[];
   /**
    * boxes: plugins with per-session tooling only — how its install stands in
-   * each box it was provisioned to since the daemon started (Ephemeral AI VMs
-   * spec §10; the Status section shows a line for a box whose install failed).
-   * Absent when no box has one, and from daemons without boxes.
+   * each box it was provisioned to since the daemon started (the Status
+   * section shows a line for a box whose install failed). Absent when no box
+   * has one, and from daemons without boxes.
    */
   boxes?: PluginBoxToolingStatus[];
 }

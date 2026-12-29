@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-isolation/claude-names.ts
 //!
-//! Agent isolation: what Claude Code calls the skills, commands, plugins and project MCP servers it finds on disk (spec §6.1). A
+//! Agent isolation: what Claude Code calls the skills, commands, plugins and project MCP servers it finds on disk. A
 //! profile chat passes the SDK `skills` allow-list, which hides every skill or command NOT on it from the model, so the launcher must
 //! name everything a profile chat is meant to keep: the profile's plugins' entries and the project's own `.claude/` skills and
 //! commands. And it runs with `strictMcpConfig`, which drops the project's `.mcp.json` and every plugin's MCP servers, so those are
@@ -15,7 +15,8 @@
 //! - A plugin's `plugin.json` `skills` paths ADD to `skills/`; its `commands` paths REPLACE `commands/` (a file path is one command
 //!   named by its stem).
 //! - Project skills and commands come from `.claude/` of the cwd and every ancestor below the user's home (the home itself is the
-//!   user scope).
+//!   user scope), up to the root of the cwd's git checkout (2.1.354). For a linked worktree whose root has no `.claude/skills`, the main
+//!   checkout's is read as well; the same goes for `.claude/commands`, each on its own.
 //! - Project `.mcp.json` files are read from the cwd up to `/` (the home included); the nearest definition of a name wins. In an SDK
 //!   session they load without an approval prompt, minus `disabledMcpjsonServers`.
 //!
@@ -26,10 +27,10 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{FrontmatterYamlOptions, parse_markdown_document};
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
-    HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsDirEntry, ProjectFsEntryKind, ProjectFsStat, ProjectFsStatOptions,
+    BoxProjectFs, HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsDirEntry, ProjectFsEntryKind, ProjectFsStat, ProjectFsStatOptions,
 };
 use rt::json::{self, Map, Value};
-use rt::path::{SEP, dirname, is_absolute, join, resolve};
+use rt::path::{SEP, basename, dirname, is_absolute, is_inside, join, resolve};
 use rt::stream::Bytes;
 use rt::{LocalBoxFuture, Result, intl, sort, str16};
 
@@ -37,7 +38,7 @@ use rt::{LocalBoxFuture, Result, intl, sort, str16};
 pub type Doc = Map<String, Value>;
 
 /// The reads this module makes, against HOST paths: this machine's files, or a box project's. TS `Pick<ProjectFs, "stat" | "readdir" |
-/// "read">`: every [`ProjectFs`] is one, and a test double needs only these three.
+/// "read">` with an optional `resolvePointer`; a test double needs only the three reads.
 #[async_trait(?Send)]
 pub trait ClaudeNamesFs {
     /// `None` when nothing is there.
@@ -46,10 +47,28 @@ pub trait ClaudeNamesFs {
     async fn readdir(&self, path: &str) -> Result<Vec<ProjectFsDirEntry>>;
     /// At most `options.length` bytes of a file.
     async fn read(&self, path: &str, options: ProjectFsBoundedReadOptions) -> Result<Bytes>;
+    /// The host path of what a file in the host directory `dir` calls `path` (absolute, or relative to `dir`), `None` when it is outside
+    /// the box's mapping. By default the names are host paths.
+    fn resolve_pointer(&self, dir: &str, path: &str) -> Option<String> {
+        Some(resolve(&[dir, path]))
+    }
 }
 
 #[async_trait(?Send)]
-impl<T: ProjectFs + ?Sized> ClaudeNamesFs for T {
+impl ClaudeNamesFs for HostProjectFs {
+    async fn stat(&self, path: &str, options: ProjectFsStatOptions) -> Result<Option<ProjectFsStat>> {
+        HostProjectFs::stat(self, path, options).await
+    }
+    async fn readdir(&self, path: &str) -> Result<Vec<ProjectFsDirEntry>> {
+        HostProjectFs::readdir(self, path).await
+    }
+    async fn read(&self, path: &str, options: ProjectFsBoundedReadOptions) -> Result<Bytes> {
+        HostProjectFs::read(self, path, options).await
+    }
+}
+
+#[async_trait(?Send)]
+impl ClaudeNamesFs for BoxProjectFs {
     async fn stat(&self, path: &str, options: ProjectFsStatOptions) -> Result<Option<ProjectFsStat>> {
         ProjectFs::stat(self, path, options).await
     }
@@ -58,6 +77,9 @@ impl<T: ProjectFs + ?Sized> ClaudeNamesFs for T {
     }
     async fn read(&self, path: &str, options: ProjectFsBoundedReadOptions) -> Result<Bytes> {
         ProjectFs::read(self, path, options).await
+    }
+    fn resolve_pointer(&self, dir: &str, path: &str) -> Option<String> {
+        BoxProjectFs::resolve_pointer(self, dir, path)
     }
 }
 
@@ -111,11 +133,6 @@ pub async fn read_json_object(file: &str, fs: Option<&dyn ClaudeNamesFs>) -> Opt
         Value::Object(object) => Some(object),
         _ => None,
     }
-}
-
-/// Whether `value` is a JSON object; [`Value::as_object`] is the narrowing the TS type guard gives.
-pub fn is_plain_object(value: &Value) -> bool {
-    value.is_object()
 }
 
 /// Claude Code refuses to load a plugin whose name is empty or holds `@`, `:`, whitespace, a path separator or an invisible/control
@@ -208,8 +225,7 @@ fn manifest_paths(root: &str, value: Option<&Value>) -> Vec<String> {
         _ => Vec::new(),
     };
     let relative = list.into_iter().filter(|entry| !is_absolute(entry));
-    let inside = |path: &String| path.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with(SEP));
-    relative.map(|entry| resolve(&[root, entry])).filter(inside).collect()
+    relative.map(|entry| resolve(&[root, entry])).filter(|path| is_inside(root, path)).collect()
 }
 
 /// `path.slice(path.lastIndexOf(sep) + 1)`.
@@ -278,40 +294,86 @@ pub async fn claude_plugin_entry_ids(root: &str, plugin_name: &str, manifest: Op
     unique(command_names.iter().map(|name| format!("{plugin_name}:{name}")).chain(skill_ids))
 }
 
-/// The project's own skill and command names, as Claude would list them for a session in `cwd`: `.claude/skills` and
-/// `.claude/commands` of `cwd` and each ancestor, stopping BELOW `home` (whose `.claude` is the user scope). `fs`: where the project's
-/// files are (a box project's box).
-pub async fn claude_project_entry_names(cwd: &str, home: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
-    let mut names = Vec::new();
+/// `cwd` and each ancestor, nearest first, up to the root of its git checkout and always stopping BELOW `home` (whose `.claude` is the
+/// user scope).
+async fn claude_project_dirs(cwd: &str, home: &str, fs: &dyn ClaudeNamesFs) -> Vec<String> {
+    let mut dirs = Vec::new();
     let stop = resolve(&[home]);
     let mut dir = resolve(&[cwd]);
     while dir != stop {
-        names.extend(claude_command_names_in(&join(&[&dir, ".claude", "commands"]), None, fs).await);
-        names.extend(claude_skill_names_in(&join(&[&dir, ".claude", "skills"]), fs).await);
         let parent = dirname(&dir);
-        if parent == dir {
+        let is_last = parent == dir || kind_of(&join(&[&dir, ".git"]), fs).await.is_some();
+        dirs.push(std::mem::replace(&mut dir, parent));
+        if is_last {
             break;
         }
-        dir = parent;
+    }
+    dirs
+}
+
+/// A small file's trimmed text; empty when it does not read.
+async fn trimmed_text(file: &str, fs: &dyn ClaudeNamesFs) -> String {
+    str16::trim(&read_text(file, fs).await.unwrap_or_default()).to_owned()
+}
+
+/// Whether both paths lead to one existing file: by identity, by name where the box tells none.
+async fn is_same_file(a: &str, b: &str, fs: &dyn ClaudeNamesFs) -> bool {
+    let stat = async |path| fs.stat(path, ProjectFsStatOptions::default()).await.ok().flatten();
+    let (Some(one), Some(other)) = (stat(a).await, stat(b).await) else { return false };
+    match (one.identity, other.identity) {
+        (Some(one), Some(other)) => one == other,
+        _ => a == b,
+    }
+}
+
+/// The main checkout of the git checkout at `root`: `root` itself, unless it is a linked worktree (a `.git` FILE pointing at
+/// `<common>/worktrees/<name>`, whose `gitdir` backlink comes back to it). `fs`: where the checkout is (a box project's box).
+// Adapted from T3 Code (MIT): apps/server/src/provider/Drivers/ClaudeSkills.ts
+pub async fn claude_main_checkout(root: &str, fs: Option<&dyn ClaudeNamesFs>) -> String {
+    linked_main_checkout(root, or_host(fs)).await.unwrap_or_else(|| root.to_owned())
+}
+
+async fn linked_main_checkout(root: &str, fs: &dyn ClaudeNamesFs) -> Option<String> {
+    let git_file = trimmed_text(&join(&[root, ".git"]), fs).await;
+    let git_directory = fs.resolve_pointer(root, str16::trim(git_file.strip_prefix("gitdir:")?))?;
+    let common_file = trimmed_text(&join(&[&git_directory, "commondir"]), fs).await;
+    let worktree_file = trimmed_text(&join(&[&git_directory, "gitdir"]), fs).await;
+    if common_file.is_empty() || worktree_file.is_empty() {
+        return None;
+    }
+    let common_directory = fs.resolve_pointer(&git_directory, &common_file)?;
+    let backlink = fs.resolve_pointer(&git_directory, &worktree_file)?;
+    if dirname(&git_directory) != join(&[&common_directory, "worktrees"]) || !is_same_file(&backlink, &join(&[root, ".git"]), fs).await {
+        return None;
+    }
+    Some(if basename(&common_directory) == ".git" { dirname(&common_directory) } else { common_directory })
+}
+
+/// The `.claude/<kind>` directories (`skills` or `commands`) a session in `cwd` loads as project scope, nearest first: those of its
+/// `claude_project_dirs`, then the main checkout's when the cwd's checkout is a linked worktree whose root has none.
+pub async fn claude_project_entry_dirs(cwd: &str, home: &str, kind: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
+    let fs = or_host(fs);
+    let mut dirs = claude_project_dirs(cwd, home, fs).await;
+    if let Some(root) = dirs.last()
+        && !is_dir(&join(&[root, ".claude", kind]), fs).await
+    {
+        dirs.extend(linked_main_checkout(root, fs).await);
+    }
+    dirs.iter().map(|dir| join(&[dir, ".claude", kind])).collect()
+}
+
+/// The project's own skill and command names, as Claude would list them for a session in `cwd`: those of its
+/// [`claude_project_entry_dirs`]. `fs`: where the project's files are (a box project's box).
+pub async fn claude_project_entry_names(cwd: &str, home: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
+    let mut names = Vec::new();
+    for dir in claude_project_entry_dirs(cwd, home, "commands", fs).await {
+        names.extend(claude_command_names_in(&dir, None, fs).await);
+    }
+    for dir in claude_project_entry_dirs(cwd, home, "skills", fs).await {
+        names.extend(claude_skill_names_in(&dir, fs).await);
     }
     unique(names)
 }
-
-/// The own names of `Object.prototype`.
-const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
-    "constructor",
-    "__defineGetter__",
-    "__defineSetter__",
-    "hasOwnProperty",
-    "__lookupGetter__",
-    "__lookupSetter__",
-    "isPrototypeOf",
-    "propertyIsEnumerable",
-    "toString",
-    "valueOf",
-    "__proto__",
-    "toLocaleString",
-];
 
 /// The object-valued entries of `map`.
 fn objects_of(map: Doc) -> IndexMap<String, Doc> {
@@ -330,8 +392,7 @@ pub async fn claude_project_mcp_servers(cwd: &str, fs: Option<&dyn ClaudeNamesFs
     loop {
         let doc = read_json_object(&join(&[&dir, ".mcp.json"]), fs).await;
         for (name, def) in mcp_servers_of(doc.as_ref()) {
-            // TS asks `name in found`, which is also true of what every object inherits.
-            if !OBJECT_PROTOTYPE_KEYS.contains(&name.as_str()) && !found.contains_key(&name) {
+            if !found.contains_key(&name) {
                 found.insert(name, Value::Object(def));
             }
         }

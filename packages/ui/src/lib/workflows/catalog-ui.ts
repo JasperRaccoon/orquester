@@ -1,5 +1,5 @@
 /**
- * How the editor draws the block catalogue (workflows spec §7.2): each type's
+ * How the editor draws the block catalogue: each type's
  * icon, accent and palette group, the rule operators in words, and the one-line
  * summary a block card shows under its name ("Claude Opus · High → Codex
  * fallback", "Every 15 min", "POST api.atlassian.com/…", "2 rules · all").
@@ -40,6 +40,8 @@ import {
   type WorkflowRule
 } from "@orquester/api";
 
+import { formatMinutes } from "./durations";
+
 // ---------------------------------------------------------------------------
 // Categories, accents, icons
 // ---------------------------------------------------------------------------
@@ -65,7 +67,7 @@ const ACCENT: Record<WorkflowNodeType, BlockAccent> = {
   note: "note"
 };
 
-export function blockAccent(type: WorkflowNodeType): BlockAccent {
+function blockAccent(type: WorkflowNodeType): BlockAccent {
   return ACCENT[type] ?? "flow";
 }
 
@@ -324,16 +326,6 @@ function shortUrl(url: string): string {
   }
 }
 
-function formatMinutes(minutes: number): string {
-  if (minutes < 60) return `${Math.round(minutes * 10) / 10} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = Math.round(minutes % 60);
-  if (hours < 24) return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
-  const days = Math.floor(hours / 24);
-  const restHours = hours % 24;
-  return restHours === 0 ? `${days} d` : `${days} d ${restHours} h`;
-}
-
 /** Who decides a gate, in a few words: "You decide", "Claude decides", "The launching chat decides". */
 export function gateDeciderText(node: Extract<WorkflowNode, { type: "gate" }>, ctx: NodeSummaryContext = {}): string {
   const decider = node.config.decider;
@@ -346,7 +338,7 @@ export function gateDeciderText(node: Extract<WorkflowNode, { type: "gate" }>, c
 }
 
 /**
- * A gate's line (spec 2026-11-10 §6.1): its question when it has one, else its
+ * A gate's line: its question when it has one, else its
  * choices ("Approve / Reject"), after who decides when that is not the user.
  */
 function gateSummary(node: Extract<WorkflowNode, { type: "gate" }>, ctx: NodeSummaryContext): string {

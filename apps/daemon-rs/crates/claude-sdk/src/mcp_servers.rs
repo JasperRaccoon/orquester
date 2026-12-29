@@ -82,7 +82,7 @@ impl Serialize for McpSdkServerConfigWithInstance {
 
 /// The `instance` of an SDK MCP server: an [`McpServer`], a [`Server`], or anything that takes a transport.
 pub trait SdkMcpInstance {
-    /// `instance.connect(transport)`: called at once by `query()` and `setMcpServers`. When the query ends the transport
+    /// `instance.connect(transport)`: called at once by `query()`. When the query ends the transport
     /// closes (`onclose`); the server itself is the caller's.
     fn connect(self: Rc<Self>, transport: Rc<dyn Transport>) -> LocalBoxFuture<'static, Result<()>>;
 }
@@ -179,39 +179,26 @@ impl Bridges {
             closed: Cell::new(false),
         });
         self.all.borrow_mut().insert(name.into(), Bridge { transport: transport.clone(), timeout: config.timeout });
-        let connecting = config.instance.connect(transport.clone());
+        let connecting = config.instance.connect(transport);
         let (bridges, name) = (self.clone(), name.to_string());
         rt::spawn(async move {
             if connecting.await.is_err() {
                 // `initialize` names it all the same.
                 rt::promise::tick().await;
-                let mut all = bridges.all.borrow_mut();
-                if all.get(&name).is_some_and(|b| Rc::ptr_eq(&b.transport, &transport)) {
-                    all.shift_remove(&name);
-                }
+                bridges.all.borrow_mut().shift_remove(&name);
             }
         })
         .detach();
     }
-    /// Closes the servers `keep` does not name.
-    pub fn retain(&self, keep: impl Fn(&str) -> bool) {
-        for name in self.names().into_iter().filter(|name| !keep(name)) {
-            self.disconnect(&name);
-        }
-    }
-    pub fn has(&self, name: &str) -> bool {
-        self.all.borrow().contains_key(name)
-    }
-    fn disconnect(&self, name: &str) {
-        let Some(Bridge { transport, .. }) = self.all.borrow_mut().shift_remove(name) else { return };
-        let waiting = transport.waiting.take();
-        rt::spawn(async move { transport.close().await }).detach();
-        for asked in waiting.into_values() {
-            asked.resolve(None);
-        }
-    }
+    /// Closes every server; their requests at hand stay without an answer.
     pub fn close(&self) {
-        self.retain(|_| false);
+        for Bridge { transport, .. } in self.all.take().into_values() {
+            let waiting = transport.waiting.take();
+            rt::spawn(async move { transport.close().await }).detach();
+            for asked in waiting.into_values() {
+                asked.resolve(None);
+            }
+        }
     }
     /// An `mcp_message` of the CLI: what to answer it with. `None`: the query ended first.
     pub async fn receive(&self, request: &Value) -> Result<Option<Value>> {

@@ -4,13 +4,11 @@
  * route reads the stored list, edits that one item's mark and hands the store the new body
  * without yielding between the read and the write — `TodoListManager.update` replaces the record
  * synchronously before it persists — so no other write can land in between and be lost.
- *
- * Pure parsing (no service is imported for values): the daemon's routes use it.
  */
 
 import type { FastifyInstance } from "fastify";
 import type { ToggleTodoItemRequest, ToggleTodoItemResponse } from "@orquester/api";
-import { clipText, MAX_ECHO_CHARS } from "./mcp/result.ts";
+import { clipText, quoted } from "./mcp/result.ts";
 import type { TodoListManager } from "./todos.ts";
 
 type BodyLine = {
@@ -79,13 +77,6 @@ function availableItems(tasks: TaskLine[]): string {
   const listed = tasks.slice(0, MAX_LISTED_ITEMS).map((task) => `${task.index}. ${clipText(task.item, MAX_LISTED_ITEM_CHARS)}`).join(", ");
   return tasks.length > MAX_LISTED_ITEMS ? `${listed}, … (${tasks.length} items)` : listed;
 }
-
-/**
- * A caller's value — a list id, an item's text — as a refusal quotes it: capped, quoted and escaped onto one line. The
- * cap is in code points and comes BEFORE the escaping, so a control character or a lone surrogate costs six characters:
- * a quote is at most 602.
- */
-const quoted = (text: string): string => JSON.stringify(clipText(text, MAX_ECHO_CHARS));
 
 /** A refusal of the caller's item (400 on the route): the message names the list's items. */
 export class TodoItemError extends Error {

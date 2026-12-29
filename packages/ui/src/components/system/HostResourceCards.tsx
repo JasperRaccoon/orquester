@@ -2,7 +2,7 @@ import React from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { SystemResourcesResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
-import { Sparkline, useResourceHistory, type ResourceSample } from "./sparkline";
+import { Sparkline, type ResourceSample } from "./sparkline";
 import { levelTone } from "./SystemResources";
 import { barWidth, formatBitRate, formatByteRate, formatBytes, formatPercent } from "./system-format";
 
@@ -126,8 +126,3 @@ export const HostResources: React.FC<{ resources: SystemResourcesResponse; histo
     </div>
   );
 };
-
-/** {@link HostResources} keeping its own history, for a surface that shows nothing else of the host. */
-export const HostResourceCards: React.FC<{ resources: SystemResourcesResponse }> = ({ resources }) => (
-  <HostResources resources={resources} history={useResourceHistory(resources)} />
-);

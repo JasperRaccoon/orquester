@@ -20,7 +20,7 @@ import {
   type ThreadUsageReading
 } from "./summary.ts";
 
-// §6.4: the six derived fields, the coarse bus events, and the pushes the
+// the six derived fields, the coarse bus events, and the pushes the
 // protocol now produces instead of bells and hooks.
 
 interface Published {
@@ -34,6 +34,9 @@ interface Harness {
   chat: ChatSessionManager;
   published: Published[];
   pushes: Array<{ id: string; type: string }>;
+  approvalPushes: Array<{ id: string; title: string }>;
+  /** Moves the clock while the host answers, as a slow read does. */
+  answerAt: number | null;
   read(id: string, fields: unknown, pendingRequests?: unknown[], status?: number): Promise<void>;
 }
 
@@ -43,7 +46,6 @@ async function harness(
   onTurnSettled?: () => void,
   onBackgroundWorkEnded?: () => void,
   onUsageLimits?: (reading: ThreadUsageReading) => void,
-  approvalPushes?: Array<{ id: string; title: string }>,
   onUsageLimitNotice?: (threadId: string, notice: ThreadUsageLimitNotice | null) => void
 ): Promise<Harness> {
   t.mock.timers.enable({ apis: ["Date"], now: now() });
@@ -52,6 +54,7 @@ async function harness(
   const responses = new Map<string, { status: number; body: unknown }>();
   const server = createServer((req, res) => {
     const response = responses.get(req.url ?? "") ?? { status: 200, body: {} };
+    if (h.answerAt !== null) t.mock.timers.setTime(h.answerAt);
     res.writeHead(response.status, { "content-type": "application/json" }).end(JSON.stringify(response.body));
   });
   await new Promise<void>((resolve) => server.listen(socketPath, resolve));
@@ -62,23 +65,22 @@ async function harness(
   const chat = new ChatSessionManager({ requestPersist: () => undefined });
   const published: Published[] = [];
   const pushes: Array<{ id: string; type: string }> = [];
+  const approvalPushes: Array<{ id: string; title: string }> = [];
   const service = new AgentChatSummaryService({
     client: new AgentHostClient({ socketPath, token: () => "tok" }),
     chat,
     broadcaster: { publish: (channel, type, payload) => published.push({ channel, type, payload }) },
     push: {
       notifyStructural: async (session: SessionSummary, type) => { pushes.push({ id: session.id, type }); },
-      ...(approvalPushes
-        ? { notifyApprovalNeeded: async (session: SessionSummary, title: string) => { approvalPushes.push({ id: session.id, title }); } }
-        : {})
+      notifyApprovalNeeded: async (session: SessionSummary, title: string) => { approvalPushes.push({ id: session.id, title }); }
     },
     onTurnSettled,
     onBackgroundWorkEnded,
     onUsageLimits,
     onUsageLimitNotice
   });
-  return {
-    service, chat, published, pushes,
+  const h: Harness = {
+    service, chat, published, pushes, approvalPushes, answerAt: null,
     async read(id, fields, pendingRequests, status = 200) {
       t.mock.timers.setTime(now());
       responses.set(`/threads/${encodeURIComponent(id)}/summary`, {
@@ -88,6 +90,7 @@ async function harness(
       await service.refreshAll();
     }
   };
+  return h;
 }
 
 function seedTab(chat: ChatSessionManager, id: string): void {
@@ -167,7 +170,7 @@ test("a re-adopted thread (after forget) also seeds silently", async (t) => {
   assert.equal(h.pushes.length, before, "a host handover is not a new attention");
 });
 
-test("a continuing goal never feeds the drain's background-work view (goals §4.7)", async (t) => {
+test("a continuing goal never feeds the drain's background-work view", async (t) => {
   // A Codex goal survives a drain-restart — the resume continues it — so it
   // must never hold a deploy's handover open the way a subagent fleet does.
   const h = await harness(t);
@@ -180,7 +183,7 @@ test("a continuing goal never feeds the drain's background-work view (goals §4.
 });
 
 test("an errored thread keeps status 'running' — the TAB is live — and shows the error via activity", async (t) => {
-  // E2E E18: `SessionSummary.status` is the tab's liveness, not the thread's.
+  // `SessionSummary.status` is the tab's liveness, not the thread's.
   // `exited` would make every client drop a tab the user can still recover
   // with `/session/stop` or a new turn; the error reaches the tab strip and the
   // Attention Center through `activity` + `chatSessionStatus`.
@@ -213,7 +216,7 @@ test("needsAttentionAt is stamped when attention rises and cleared when it clear
   assert.equal(h.chat.get("t1")?.activity?.needsAttentionAt, null);
 });
 
-// --- the stamp is the MCP wait's cursor (MCP v2 spec §9.2) --------------------
+// --- the stamp is the MCP wait's cursor --------------------
 //
 // `wait_for_session` reports a session only once its `needsAttentionAt` passes
 // the caller's cursor, so the stamp must move whenever something NEW calls for
@@ -312,6 +315,35 @@ test("the same turn settling under a still-open question restamps too", async (t
   assert.equal(h.chat.get("c1")?.activity?.needsAttentionAt, iso(2_500));
 });
 
+test("a turn that settles while its summary is still being read restamps on the next poll, once", async (t) => {
+  let clock = 1_000;
+  const h = await harness(t, () => clock);
+  seedTab(h.chat, "c1");
+  const question = [{ requestId: "q1", kind: "question" as const, title: "Which branch?" }];
+  const turn = (state: "running" | "completed", completedAt: string | null) => ({
+    chatSessionStatus: "ready",
+    hasPendingUserInput: true,
+    latestTurn: { turnId: "t1", state, startedAt: iso(500), completedAt }
+  });
+  // The host answers with the turn running, the turn settles at 1_001, the daemon folds the answer at 1_003.
+  h.answerAt = 1_003;
+  await h.read("c1", turn("running", null), question);
+  clock = 2_500;
+  h.answerAt = 2_503;
+  await h.read("c1", turn("completed", iso(1_001)), question);
+  assert.equal(h.chat.get("c1")?.activity?.needsAttentionAt, iso(2_503));
+
+  // A settle inside a read whose answer already shows it is not news again.
+  clock = 4_000;
+  h.answerAt = 4_003;
+  await h.read("c1", turn("completed", iso(4_001)), question);
+  assert.equal(h.chat.get("c1")?.activity?.needsAttentionAt, iso(4_003));
+  clock = 5_500;
+  h.answerAt = 5_503;
+  await h.read("c1", turn("completed", iso(4_001)), question);
+  assert.equal(h.chat.get("c1")?.activity?.needsAttentionAt, iso(4_003));
+});
+
 test("a request that stays open keeps its stamp; only a request id the last poll lacked restamps", async (t) => {
   let clock = 1_000;
   const h = await harness(t, () => clock);
@@ -365,6 +397,18 @@ test("a restamp alone never pushes: pushes stay gated on the attention VALUE cha
     ],
     "one push per attention VALUE change; neither restamp pushed"
   );
+});
+
+test("a chat that fails while background work is live pushes finished once that work ends", async (t) => {
+  const h = await harness(t);
+  seedTab(h.chat, "t1");
+  await h.read("t1", { chatSessionStatus: "running", backgroundLiveness: "monitoring" });
+  await h.read("t1", { chatSessionStatus: "error", backgroundLiveness: "monitoring" });
+  await h.read("t1", { chatSessionStatus: "error", backgroundLiveness: "monitoring" });
+  assert.deepEqual(h.pushes, [], "work is still live in the thread");
+  await h.read("t1", { chatSessionStatus: "error", backgroundLiveness: null });
+  await h.read("t1", { chatSessionStatus: "error", backgroundLiveness: null });
+  assert.deepEqual(h.pushes, [{ id: "t1", type: "finished" }]);
 });
 
 // A turn restamps only when it settled SINCE the last poll: its `completedAt`
@@ -491,6 +535,23 @@ test("a turn transition becomes the coarse agentChat.turn bus event", async (t) 
   );
 });
 
+test("agentChat.turn carries the settled turn's token usage, which the tab does not", async (t) => {
+  const h = await harness(t);
+  seedTab(h.chat, "t1");
+  const tokenUsage = { usageScope: "main_agent", usageStatus: "complete", inputTokens: 3, outputTokens: 5, hasSubagents: false };
+  const running = { turnId: "a", state: "running", startedAt: null, completedAt: null };
+  await h.read("t1", { latestTurn: { ...running, tokenUsage: "x" } });
+  await h.read("t1", { latestTurn: { ...running, state: "completed", tokenUsage } });
+  assert.deepEqual(
+    h.published.filter((p) => p.type === "agentChat.turn").map((p) => p.payload),
+    [
+      { id: "t1", turnId: "a", state: "running" },
+      { id: "t1", turnId: "a", state: "completed", tokenUsage }
+    ]
+  );
+  assert.deepEqual(h.chat.get("t1")?.latestTurn, { ...running, state: "completed" });
+});
+
 test("a settled turn reopens the version drain window", async (t) => {
   const settled: number[] = [];
   const h = await harness(
@@ -602,6 +663,21 @@ test("a thread the host no longer has closes out its open requests", async (t) =
   ]);
 });
 
+test("a thread the host no longer has leaves nothing to answer on its tab", async (t) => {
+  const h = await harness(t);
+  seedTab(h.chat, "t1");
+  await h.read("t1", awaitingApproval, [approval("r1")]);
+  h.published.length = 0;
+  await h.read("t1", {}, undefined, 404);
+  await h.read("t1", {}, undefined, 404);
+  const tab = h.chat.get("t1");
+  assert.equal(tab?.hasPendingApprovals, false, "said, not left out: a client merges summaries field-wise");
+  assert.equal(tab?.chatSessionStatus, "stopped");
+  const activity = { state: "idle", attention: null, lastOutputAt: null, needsAttentionAt: null };
+  assert.deepEqual(tab?.activity, activity);
+  assert.deepEqual(activityEvents(h).map((event) => event.payload), [{ id: "t1", activity }]);
+});
+
 test("a failed read leaves the last known state alone rather than blanking the tab", async (t) => {
   const h = await harness(t);
   seedTab(h.chat, "t1");
@@ -636,7 +712,7 @@ test("a summary body is validated field-wise before it reaches typed code", asyn
 });
 
 test("the daemon's own background-liveness view feeds the drain, and its ending reopens the window", async (t) => {
-  // The §3.1 drain-restart also waits on subagent fleets and watch loops. A
+  // The drain-restart also waits on subagent fleets and watch loops. A
   // host from before `/health` reported them cannot say so itself, so the
   // supervisor reads the summary poll's `backgroundLiveness` too.
   let reopened = 0;
@@ -721,7 +797,7 @@ test("a thread's live usage reading is handed on once per new reading, with the 
   assert.equal(readings.length, 2);
 });
 
-test("a pending request_secret card is a pending question: tab, attention, agentChat.pending, push (design 2026-10-14 §5)", async (t) => {
+test("a pending request_secret card is a pending question: tab, attention, agentChat.pending, push", async (t) => {
   const h = await harness(t);
   const cards = new Map<string, Array<{ requestId: string; name: string; prompt: string }>>();
   h.service.setSecretRequests({ list: (threadId) => cards.get(threadId) ?? [] });
@@ -761,9 +837,8 @@ test("a pending request_secret card is a pending question: tab, attention, agent
   );
 });
 
-test("a pending Orquester approval card is pending user input: tab, attention, agentChat.pending, one titled push (unified MCP §7.5)", async (t) => {
-  const approvalPushes: Array<{ id: string; title: string }> = [];
-  const h = await harness(t, undefined, undefined, undefined, undefined, approvalPushes);
+test("a pending Orquester approval card is pending user input: tab, attention, agentChat.pending, one titled push", async (t) => {
+  const h = await harness(t);
   const cards = new Map<string, Array<{ approvalId: string; title: string }>>();
   h.service.setSecretRequests({ list: () => [], approvals: (threadId) => cards.get(threadId) ?? [] });
   seedTab(h.chat, "t1");
@@ -777,7 +852,7 @@ test("a pending Orquester approval card is pending user input: tab, attention, a
   h.service.secretRequestsChanged("t1");
   assert.equal(h.chat.get("t1")?.hasPendingUserInput, true);
   assert.equal(h.chat.get("t1")?.activity?.attention, "needs-input");
-  assert.deepEqual(approvalPushes, [{ id: "t1", title: "Claude wants to run the workflow Deploy" }]);
+  assert.deepEqual(h.approvalPushes, [{ id: "t1", title: "Claude wants to run the workflow Deploy" }]);
   assert.deepEqual(h.pushes, [], "the card's own push replaces the generic needs-input one");
   assert.deepEqual(
     h.published.filter((p) => p.type === "agentChat.pending").map((p) => p.payload),
@@ -788,7 +863,7 @@ test("a pending Orquester approval card is pending user input: tab, attention, a
   await h.read("t1", working);
   cards.set("t1", [...cards.get("t1")!, { approvalId: "a2", title: "Claude wants to open a desktop" }]);
   h.service.secretRequestsChanged("t1");
-  assert.deepEqual(approvalPushes.map((p) => p.title), ["Claude wants to run the workflow Deploy", "Claude wants to open a desktop"]);
+  assert.deepEqual(h.approvalPushes.map((p) => p.title), ["Claude wants to run the workflow Deploy", "Claude wants to open a desktop"]);
 
   // Answered: the attention clears at once.
   cards.delete("t1");
@@ -800,20 +875,8 @@ test("a pending Orquester approval card is pending user input: tab, attention, a
   );
 });
 
-test("without an approval push the card's needs-input transition pushes the structural one", async (t) => {
-  const h = await harness(t);
-  const cards: Array<{ approvalId: string; title: string }> = [];
-  h.service.setSecretRequests({ list: () => [], approvals: () => cards });
-  seedTab(h.chat, "t1");
-  await h.read("t1", { chatSessionStatus: "running", latestTurn: { turnId: "a", state: "running", startedAt: "2026-09-21T00:00:00.000Z", completedAt: null } });
-  cards.push({ approvalId: "a1", title: "Claude wants to open a desktop" });
-  h.service.secretRequestsChanged("t1");
-  assert.deepEqual(h.pushes, [{ id: "t1", type: "needs-input" }]);
-});
-
 test("an approval card on a knowledge indexer's worker chat pushes nothing (neither the card's push nor the structural one)", async (t) => {
-  const approvalPushes: Array<{ id: string; title: string }> = [];
-  const h = await harness(t, undefined, undefined, undefined, undefined, approvalPushes);
+  const h = await harness(t);
   const cards = new Map<string, Array<{ approvalId: string; title: string }>>();
   h.service.setSecretRequests({ list: () => [], approvals: (threadId) => cards.get(threadId) ?? [] });
   h.chat.create({
@@ -835,34 +898,33 @@ test("an approval card on a knowledge indexer's worker chat pushes nothing (neit
     h.service.secretRequestsChanged(id);
   }
   assert.equal(h.chat.get("w1")?.activity?.attention, "needs-input", "the tab still shows it");
-  assert.deepEqual(approvalPushes, [{ id: "t1", title: "Claude wants to open a desktop" }], "only the ordinary chat's card pushes");
+  assert.deepEqual(h.approvalPushes, [{ id: "t1", title: "Claude wants to open a desktop" }], "only the ordinary chat's card pushes");
   assert.deepEqual(h.pushes, []);
 });
 
 test("an approval card pushes once for its life, even when its thread is forgotten and re-adopted", async (t) => {
-  const approvalPushes: Array<{ id: string; title: string }> = [];
-  const h = await harness(t, undefined, undefined, undefined, undefined, approvalPushes);
+  const h = await harness(t);
   const cards = [{ approvalId: "a1", title: "Claude wants to open a desktop" }];
   h.service.setSecretRequests({ list: () => [], approvals: () => cards });
   seedTab(h.chat, "t1");
   const working = { chatSessionStatus: "running" as const, latestTurn: { turnId: "a", state: "running" as const, startedAt: "2026-09-21T00:00:00.000Z", completedAt: null } };
   await h.read("t1", working);
-  assert.equal(approvalPushes.length, 1);
+  assert.equal(h.approvalPushes.length, 1);
   // The host answers 404 once (state dropped), then the thread is re-adopted; and a forget/re-read.
   await h.read("t1", {}, undefined, 404);
   await h.read("t1", working);
   h.service.forget("t1");
   await h.read("t1", working);
-  assert.equal(approvalPushes.length, 1, "no duplicate push for the same card");
+  assert.equal(h.approvalPushes.length, 1, "no duplicate push for the same card");
   // A new card still pushes.
   cards.push({ approvalId: "a2", title: "Claude wants to run the workflow Deploy" });
   h.service.secretRequestsChanged("t1");
-  assert.deepEqual(approvalPushes.map((p) => p.title), ["Claude wants to open a desktop", "Claude wants to run the workflow Deploy"]);
+  assert.deepEqual(h.approvalPushes.map((p) => p.title), ["Claude wants to open a desktop", "Claude wants to run the workflow Deploy"]);
 });
 
 test("a thread's usage-limit notice is handed on when it moves, never for a host without the field", async (t) => {
   const notices: Array<[string, ThreadUsageLimitNotice | null]> = [];
-  const h = await harness(t, undefined, undefined, undefined, undefined, undefined, (threadId, notice) => notices.push([threadId, notice]));
+  const h = await harness(t, undefined, undefined, undefined, undefined, (threadId, notice) => notices.push([threadId, notice]));
   seedTab(h.chat, "t1");
   await h.read("t1", {});
   assert.equal(notices.length, 0, "an older host sends no field: nothing is said");
@@ -880,7 +942,7 @@ test("a thread's usage-limit notice is handed on when it moves, never for a host
 });
 
 test("during an update every thread is read from its own host: liveness is the union, and a retiring host's thread fires every listener", async () => {
-  // Host updates (spec 2026-11-01 P2.4 R25). Each fake host answers only the threads it owns.
+  // Host updates. Each fake host answers only the threads it owns.
   const summaries = new Map<string, unknown>();
   let primaryDown = false;
   const host = (owned: string, down: () => boolean = () => false): HostClient => ({
@@ -914,7 +976,7 @@ test("during an update every thread is read from its own host: liveness is the u
     client: new RoutingHostClient(directory),
     chat,
     broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined },
+    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
     isHostHealthy: () => !primaryDown,
     directory,
     onTurnSettled: (threadId) => settled.push(threadId),

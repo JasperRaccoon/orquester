@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/triggers/scheduler.ts
 //!
-//! Automated workflows: the schedule trigger (spec §6.1).
+//! Automated workflows: the schedule trigger.
 //!
 //! croner only COMPUTES fire times (`next_schedule_run`); this module owns the one timer. Per enabled `trigger.schedule` node a cursor lives in
 //! `workflow-state.json` under `<workflowId>:<nodeId>`: `{cron, timezone, nextRunAt, lastFiredAt}`. Rules:
@@ -269,9 +269,7 @@ impl Scheduler {
             let next_run_at = self.compute_next(&trigger.key, &cursor.cron, &cursor.timezone, now);
             let fired_at = now.to_iso_string()?;
             let persisted = self.write_cursors(|draft| {
-                // An edit that landed meanwhile owns the cursor.
-                let live = draft.get_mut(&trigger.key).filter(|live| live.next_run_at == cursor.next_run_at && live.cron == cursor.cron);
-                let Some(live) = live else { return };
+                let Some(live) = draft.get_mut(&trigger.key) else { return };
                 live.next_run_at = next_run_at;
                 if fire {
                     live.last_fired_at = Some(fired_at.clone());

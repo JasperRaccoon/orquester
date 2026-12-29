@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
@@ -10,6 +10,7 @@ import {
   type TsCheckerEngine
 } from "@orquester/api";
 import { pluginsConfigPath, tsRustPluginDir, tsRustPreloadPath, tsrsEngineDir } from "@orquester/config";
+import { exists } from "../path-probes.ts";
 import { PLUGIN_CHECK_INTERVAL_MS, PluginsError, PluginsService } from "./plugins-service.ts";
 import { type FakeRegistry, combinedRegistryDeps, fakeRegistry, publish, tempRoot } from "./testing.ts";
 import { type HostLibc, TS_CHECKER_ENGINE_SPECS } from "./ts-rust/installer.ts";
@@ -65,7 +66,6 @@ async function harness(
     libc?: HostLibc;
     start?: boolean;
     seed?: unknown;
-    workspaces?: string[];
   } = {}
 ): Promise<Harness> {
   const platform = options.platform ?? "linux";
@@ -74,7 +74,7 @@ async function harness(
   const root = await tempRoot("orq-plugins-service-");
   const baseDir = join(root, "appdir");
   const workspacesDir = { current: join(root, "workspaces") };
-  for (const name of options.workspaces ?? ["acme", "beta"]) {
+  for (const name of ["acme", "beta"]) {
     await mkdir(join(workspacesDir.current, name), { recursive: true });
   }
   const file = pluginsConfigPath(baseDir);
@@ -86,7 +86,7 @@ async function harness(
   const registries = Object.fromEntries(
     ENGINES.map((engine) => {
       const spec = TS_CHECKER_ENGINE_SPECS[engine];
-      return [engine, fakeRegistry(undefined, spec, spec.platformPackage(platform, arch, libc) ?? `@${engine}/none`)];
+      return [engine, fakeRegistry(spec, spec.platformPackage(platform, arch, libc) ?? `@${engine}/none`)];
     })
   ) as Record<TsCheckerEngine, FakeRegistry>;
   const engine: TsCheckerEngine =
@@ -169,22 +169,15 @@ async function onDisk(h: Harness): Promise<any> {
   return JSON.parse(await readFile(h.file, "utf8"));
 }
 
-/** An engine's versions in the stored ts-rust record (the default engine's by default). */
-function engineRecord(h: Harness, stored: any, engine: TsCheckerEngine = h.engine): any {
-  return engine === "tsrs" ? (stored.tsrs ?? {}) : stored;
+/** The default engine's versions in the stored ts-rust record. */
+function engineRecord(h: Harness, stored: any): any {
+  return h.engine === "tsrs" ? (stored.tsrs ?? {}) : stored;
 }
 
 async function versions(h: Harness, engine: TsCheckerEngine = h.engine): Promise<string[]> {
   return readdir(join(h.engineDirs[engine], "versions")).then(
     (names) => names.sort(),
     () => []
-  );
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false
   );
 }
 
@@ -417,6 +410,23 @@ test("remove downloads is refused while enabled, then clears the versions but ne
   assert.equal(await exists(tsRustPreloadPath(h.baseDir)), true);
   const stored = engineRecord(h, (await onDisk(h)).plugins[ID]);
   assert.equal("current" in stored || "previous" in stored || "skippedVersion" in stored, false);
+});
+
+test("remove downloads is refused while the plugin is being turned on", async (t) => {
+  const h = await harness(t);
+  await publish(h.registry, h.root, "0.7.0");
+  h.registry.latest = "0.7.0";
+  await enable(h);
+  await h.service.update(ID, { enabled: false });
+
+  const turnedOn = h.service.update(ID, { enabled: true });
+  await refusal(h.service.removeDownloads(ID), 409, "PLUGIN_ENABLED");
+  await turnedOn;
+  await h.service.settled();
+  const info = await plugin(h);
+  assert.equal(info.enabled, true);
+  assert.equal(info.current?.version, "0.7.0");
+  assert.deepEqual(await versions(h), ["0.7.0"]);
 });
 
 test("start turns a per-workspace record on for the whole server, keeping its list until turned off", async (t) => {

@@ -205,7 +205,6 @@ fn decide(case: Case) -> PoolDecision {
         offers: case.offers,
         learned: &case.learned,
         month_spent_usd: case.month_spent_usd,
-        host_wait_seconds: None,
     })
 }
 
@@ -343,7 +342,7 @@ fn decide_pool_uses_starting_hosts_future_slots_before_renting() {
         host.started_at = Some(NOW);
     });
     assert_eq!(queued(&decide(Case { hosts: vec![pending], requests: vec![req("r1")], ..Default::default() })), expect(&[("r1", "host-starting:-")]));
-    // Waiting on a starting host is cut at hostWaitSeconds.
+    // Waiting on a starting host is cut at HOST_WAIT_SECONDS.
     let late = decide(Case { hosts: vec![starting], requests: vec![made_at("r1", NOW - 11 * MIN)], ..Default::default() });
     assert_eq!(failed(&late), expect(&[("r1", "DEVICE_CAPACITY")]));
 }
@@ -459,6 +458,26 @@ fn decide_pool_scale_down() {
     assert_eq!(downs(&decide(Case { hosts: drained, ..Default::default() })), ["box:x:drained"]);
     // A host that just got a request is not idle.
     assert_eq!(downs(&decide(Case { hosts: vec![idle("box:a", 60)], requests: vec![req("r1")], ..Default::default() })), [""; 0]);
+}
+
+/// "decidePool scale down: the spare host is kept while the pool would rent it again"
+#[test]
+fn decide_pool_keeps_the_spare_host_it_would_rent_again() {
+    let idle = |id: &str, minutes: i64| pool_host(id, |host| host.idle_since = Some(NOW - minutes * MIN));
+    let down = |used: i64, settings: DevicesSettings, spares: Vec<PoolHost>| {
+        let hosts = std::iter::once(busy("box:a", used, 8)).chain(spares).collect();
+        downs(&decide(Case { hosts, settings, ..Default::default() }))
+    };
+    let spare = || vec![idle("box:b", 30)];
+    // box:a alone has 1 of 8 slots free: fewer than the headroom of 2.
+    assert_eq!(down(7, pool_settings(no_patch), spare()), [""; 0]);
+    assert_eq!(down(6, pool_settings(no_patch), spare()), ["box:b:idle"]);
+    // One spare host is enough.
+    assert_eq!(down(7, pool_settings(no_patch), vec![idle("box:b", 30), idle("box:c", 25)]), ["box:b:idle"]);
+    // No rental would follow: no standing approval, or the caps leave no room for it.
+    assert_eq!(down(7, pool_settings(|s| s.pool.rent_without_asking = false), spare()), ["box:b:idle"]);
+    assert_eq!(down(7, pool_settings(|s| s.pool.max_hosts = 1), spare()), ["box:b:idle"]);
+    assert_eq!(down(7, pool_settings(|s| s.pool.max_hourly_usd = 2.0), spare()), ["box:b:idle"]);
 }
 
 /// "decidePool: a platform switched off fails its queued requests; platforms are planned apart"

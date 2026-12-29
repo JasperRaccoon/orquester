@@ -1,5 +1,5 @@
 /**
- * The GitHub side of the Blacksmith macOS setup (spec §11.2): the {@link BlacksmithSetupDriver}
+ * The GitHub side of the Blacksmith macOS setup: the {@link BlacksmithSetupDriver}
  * the box settings run step by step, over the control repo client. The token is the Git hosting
  * account's and is only ever sent to the GitHub API.
  *
@@ -32,10 +32,6 @@ export interface BlacksmithSetupDriverOptions {
   apiUrl?: string;
 }
 
-function orgPath(org: string): string {
-  return encodeURIComponent(org);
-}
-
 function actionNeeded(message: string, actionUrl: string | null): BlacksmithCheck {
   return { ok: false, message, actionUrl };
 }
@@ -66,10 +62,10 @@ export function createBlacksmithSetupDriver(options: BlacksmithSetupDriverOption
       const result = await checkGithubAccount(org, call(token, signal));
       if (result.problem !== null) {
         let actionUrl: string;
-        if (result.scopes === null || result.missingScopes.length > 0) actionUrl = TOKENS_URL;
-        else if (result.orgRole === null) actionUrl = `https://github.com/orgs/${orgPath(org)}/people`;
-        else if (result.membershipState === "pending") actionUrl = `https://github.com/orgs/${orgPath(org)}/invitation`;
-        else actionUrl = `https://github.com/organizations/${orgPath(org)}/settings/member_privileges`;
+        if (result.scopes === null || result.missingScopes.length > 0 || result.membershipRefusal !== null) actionUrl = TOKENS_URL;
+        else if (result.orgRole === null) actionUrl = `https://github.com/orgs/${encodeURIComponent(org)}/people`;
+        else if (result.membershipState === "pending") actionUrl = `https://github.com/orgs/${encodeURIComponent(org)}/invitation`;
+        else actionUrl = `https://github.com/organizations/${encodeURIComponent(org)}/settings/member_privileges`;
         return actionNeeded(result.problem, actionUrl);
       }
       if (result.canCreateRepo === null) {
@@ -97,7 +93,7 @@ export function createBlacksmithSetupDriver(options: BlacksmithSetupDriverOption
       if (app.suspended) {
         return actionNeeded(
           `The Blacksmith GitHub App is suspended on ${org}; unsuspend it in the org's GitHub Apps settings.`,
-          `https://github.com/organizations/${orgPath(org)}/settings/installations`
+          `https://github.com/organizations/${encodeURIComponent(org)}/settings/installations`
         );
       }
       if (app.repositorySelection === "selected") {

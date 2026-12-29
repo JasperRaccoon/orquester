@@ -22,19 +22,19 @@ use std::rc::Rc;
 /// running old code silently.
 const RESTART_PENDING_WARN_MS: i64 = 6 * 60 * 60_000;
 
-/// Agent goals §5.7, a host from before the goal hold: how young a Codex goal's running turn must be for the daemon to stop that
+/// A host from before the goal hold: how young a Codex goal's running turn must be for the daemon to stop that
 /// thread's session at the turn's boundary (`stop_legacy_goals_at_their_boundary`): at most this much of its work is lost; an older
 /// one is left to finish, and its own boundary comes. In a goal loop the next turn is already running when the summary poll looks,
 /// so no settled turn re-evaluates the drain: the 15 s health tick does, and the age is read after its probe and the snapshot reads
 /// (≤ 5 s each). The window covers one tick and those reads with room to spare.
 const LEGACY_GOAL_TURN_BOUNDARY_MS: i64 = 45_000;
 
-/// Agent goals §5.7, a host from before the goal hold: how soon after the previous turn settled a turn must have started to be
+/// A host from before the goal hold: how soon after the previous turn settled a turn must have started to be
 /// Codex continuing a goal. Codex starts the next goal turn within milliseconds of the last one's end; a turn with no user message
 /// that starts later (a `/compact` typed after a goal turn, which such a host records the same way) is not stopped.
 const LEGACY_GOAL_CONTINUATION_GAP_MS: i64 = 3_000;
 
-/// P2.4 R26: after this many failed attempts a thread's adoption is reported on the Host status page (`stuck_adoptions`) and
+/// After this many failed attempts a thread's adoption is reported on the Host status page (`stuck_adoptions`) and
 /// logged as an error: the chat is unreachable until it lands. It is still retried.
 pub(super) const ADOPT_ATTEMPTS_BEFORE_REPORTING: i64 = 5;
 
@@ -86,8 +86,8 @@ impl AgentHostSupervisor {
         response
     }
 
-    /// Re-evaluate the drain window (§3.1 case 3). Called when a turn settles, so a deploy's version handover happens the moment
-    /// the host goes quiet rather than on the next 15 s tick. Still blocked, it renews the agent goals §5.7 hold instead.
+    /// Re-evaluate the drain window. Called when a turn settles, so a deploy's version handover happens the moment
+    /// the host goes quiet rather than on the next 15 s tick. Still blocked, it renews the hold instead.
     pub fn handle_turn_settled(&self, thread_id: Option<&str>) {
         // A turn that settled after the thread's background work ended was the wake an older host could not report: that thread
         // waits no longer.
@@ -127,7 +127,7 @@ impl AgentHostSupervisor {
     }
 
     /// The daemon-side liveness view (`None` = not known yet); no reader at all means "none". Only the primary's threads: the
-    /// summary merges every host's (P2.4 R25), and work on a thread a retiring host owns neither holds the primary's drain nor is
+    /// summary merges every host's, and work on a thread a retiring host owns neither holds the primary's drain nor is
     /// cut by its restart.
     pub(super) fn daemon_background_work(&self) -> Option<Vec<String>> {
         let Some(read) = &self.opts.adapters.background_work_thread_ids else { return Some(Vec::new()) };
@@ -138,20 +138,17 @@ impl AgentHostSupervisor {
 
     /// Restart only once the host is genuinely drained, decided on a FRESH probe, never on `self.health`.
     ///
-    /// `handle_turn_settled()` fires whenever *any* thread's turn settles, so the cached snapshot can be up to a health interval
-    /// (15 s) old: probe at T shows no active turn, thread A starts one at T+2 s, thread B settles at T+4 s, and the stale empty
-    /// list would let the restart kill the host with A's turn live. Readiness and drain are decided on a fresh report, never a
-    /// cached one (§8, T3 `server-updates.md`). The mirror case only costs a delay.
+    /// A settled turn says nothing about other threads and `self.health` can be 15 s old, so a restart decided on it could kill a turn
+    /// started since.
     ///
-    /// "Drained" means no active turn AND no live background work. A subagent fleet or a background shell keeps running inside the
-    /// provider process after the turn that launched it settled, and a restart kills it exactly as it kills a turn (owner incident
-    /// 2026-09-23: a code-only deploy restarted the host the moment the parent's turn settled, under five working subagents).
-    /// Background work ending is reported by the daemon's summary poll; the 15 s health tick is the fallback.
+    /// "Drained" is no active turn AND no live background work: a fleet or a background shell runs on inside the provider process
+    /// after its turn settled, and a restart kills it too. Background work ending re-runs this through
+    /// [`Self::handle_background_work_ended`]; the 15 s health tick is the fallback.
     pub(super) async fn restart_if_drained(&self) {
         if !self.pending_version_restart.get() {
             return;
         }
-        // I1: no replacement may start while a host that could not be stopped may own chats.
+        // No replacement may start while a host that could not be stopped may own chats.
         if !self.unstoppable.borrow().is_empty() {
             return;
         }
@@ -172,8 +169,8 @@ impl AgentHostSupervisor {
             self.drain_and_restart(false).await;
             return;
         };
-        // Host updates (spec 2026-11-01 P2.4 R23): a host that can retire keeps its working chats while a new host on this
-        // checkout's code takes everything else: nothing is waited on or interrupted. Phase 1 below is the fallback (P2.6).
+        // Host updates: a host that can retire keeps its working chats while a new host on this
+        // checkout's code takes everything else: nothing is waited on or interrupted. Phase 1 below is the fallback.
         if self.phase2_available(&health) {
             use super::updates::SwitchOutcome::{Blocked, Drained, Restart, Switched, Unavailable};
             match self.retire_and_switch(&health, &blockers).await {
@@ -194,7 +191,7 @@ impl AgentHostSupervisor {
             self.log(&format!("agent host restart deferred: {blockers}"));
         }
         self.warn_if_restart_long_pending(&blockers);
-        // Spec 2026-11-01 P1.4 R12/R13: a host that resumes what a restart cuts waits for the drain only for the update grace, then
+        // A host that resumes what a restart cuts waits for the drain only for the update grace, then
         // restarts through the same `/stop`, which marks every working chat for continuation. One that cannot keeps waiting without
         // limit.
         if let Some(deadline) = self.grace_deadline(&health) {
@@ -209,15 +206,11 @@ impl AgentHostSupervisor {
             }
             self.arm_grace_timer(deadline);
         }
-        // Agent goals §5.7. A continuing Codex goal starts its next turn within milliseconds of the last, so
-        // `active_turn_thread_ids` is almost never empty and this drain used to wait out the whole goal: hours. Ask the host to hold
-        // it between two turns: the running one finishes, none follows, and that settle re-runs this on a drained host
-        // (`handle_turn_settled`). Asked on EVERY blocked evaluation (boot adoption, a settled turn, ended background work, the 15 s
-        // tick) because the hold is a lease: when the asking stops (a withdrawn deploy) the host resumes what it held. Whatever the
-        // blocker: only the host can tell whether goals are all that is in the way, and it holds nothing while a fleet in another
-        // tab would leave a goal idle for as long as it ran. NOT awaited: supervision (boot adoption, before the daemon listens,
-        // above all) never waits on the host's answer. A `/stop` that overtakes a hold still being applied is safe: the host skips a
-        // pause queued behind it and keeps the mark of one it cut short.
+        // A continuing Codex goal starts its next turn within milliseconds, so it never leaves the host idle by itself: held between
+        // two turns, its last settle re-runs this (`handle_turn_settled`). Asked on EVERY blocked evaluation, because the hold is a
+        // lease, and whatever the blocker, because only the host can tell whether goals are all that is in the way. NOT awaited: boot
+        // adoption never waits on the answer, and a `/stop` that overtakes the hold is safe (the host keeps the mark of a pause it cut
+        // short).
         self.renew_goal_hold(&health.host_instance_id);
         let hold = self.goal_hold.borrow().clone();
         if hold.is_some_and(|hold| hold.unsupported.get() && hold.host_instance_id == health.host_instance_id) {
@@ -225,10 +218,10 @@ impl AgentHostSupervisor {
         }
     }
 
-    /// One agent goals §5.7 hold request against the host instance the drain waits on. It never fails and decides nothing about the
+    /// One hold request against the host instance the drain waits on. It never fails and decides nothing about the
     /// drain. A failure is logged once per change of reason and simply asked again on the next evaluation: the lease outlives
     /// several missed renewals. A host that predates the route (`None`) is remembered and not asked again until a different instance
-    /// is adopted: the deploy that ships §5.7 falls back to stopping Codex goal loops at their turn boundaries
+    /// is adopted: the deploy that ships falls back to stopping Codex goal loops at their turn boundaries
     /// ([`Self::stop_legacy_goals_at_their_boundary`]), the next one holds. The held set is logged when it changes, never per tick:
     /// the host answers the whole set on every renewal.
     fn renew_goal_hold(&self, host_instance_id: &str) {
@@ -308,9 +301,8 @@ impl AgentHostSupervisor {
             let held = wakes.iter().filter(|wake| rt::date::parse_ms(&wake.since).is_some_and(|since| now - since < cap));
             return held.map(|wake| wake.thread_id.clone()).collect::<IndexSet<_>>().into_iter().collect();
         }
-        let grace = self.opts.background_end_grace_ms.unwrap_or(BACKGROUND_END_GRACE_MS);
         let mut ended = self.background_ended_at.borrow_mut();
-        ended.retain(|_, ended_at| now - *ended_at < grace);
+        ended.retain(|_, ended_at| now - *ended_at < BACKGROUND_END_GRACE_MS);
         ended.keys().cloned().collect()
     }
 
@@ -329,7 +321,7 @@ impl AgentHostSupervisor {
         *self.last_background_threads.borrow_mut() = working;
     }
 
-    /// Agent goals §5.7 for a host from before the goal hold (its route-miss 404). Such a host knows nothing of goals and cannot
+    /// For a host from before the goal hold (its route-miss 404). Such a host knows nothing of goals and cannot
     /// pause one, and a continuing Codex goal starts its next turn within milliseconds of the last, so its drain would wait out the
     /// whole goal. So once the drain's ONLY blockers are Codex goal loops (every running turn one Codex started by itself, right
     /// after another it started) each goal thread's provider session is stopped the moment its next turn has just begun (within
@@ -417,7 +409,7 @@ impl AgentHostSupervisor {
         }
     }
 
-    /// Spec 2026-11-01 P1.4 R12/R13: when a pending restart of `health`'s host goes ahead although the host has not drained:
+    /// When a pending restart of `health`'s host goes ahead although the host has not drained:
     /// `AGENT_HOST_UPDATE_GRACE_MS` after the restart was first deferred. `None` before that, and for a host without
     /// `continuationRevival`: its `/stop` would leave the chats it cut stopped, so it is never forced.
     fn grace_deadline(&self, health: &AgentHostHealthResponse) -> Option<i64> {
@@ -468,7 +460,7 @@ impl AgentHostSupervisor {
         self.warn(&format!("agent host restart pending for {} h: {blockers}", pending_ms / 3_600_000));
     }
 
-    /// §3.1 case 3: a protocol mismatch, or a known code stamp that moved.
+    /// A protocol mismatch, or a known code stamp that moved.
     pub(super) fn is_stale(&self, health: &AgentHostHealthResponse) -> bool {
         health.protocol_version != AGENT_HOST_PROTOCOL_VERSION || code_stamps_differ(code_stamp_of(health), self.opts.code_stamp.as_deref())
     }
@@ -545,7 +537,7 @@ pub(super) fn host_has_work(health: &AgentHostHealthResponse, daemon_view: Optio
     !health.active_turn_thread_ids.is_empty() || !background_work_thread_ids(health, daemon_view).is_empty()
 }
 
-/// Why the §3.1 drain cannot proceed yet, as one log-ready sentence, or `None` when the host is drained. A host that does not report
+/// Why the drain cannot proceed yet, as one log-ready sentence, or `None` when the host is drained. A host that does not report
 /// background work itself is held while the daemon's own view is still unknown: at boot the supervisor adopts before the summary poll
 /// has run, and an empty view would otherwise read as "nothing running" and kill a fleet on the very deploy that ships this rule.
 fn drain_blockers(health: &AgentHostHealthResponse, daemon_view: Option<&[String]>, pending_wakes: &[String]) -> Option<String> {
@@ -566,7 +558,7 @@ fn drain_blockers(health: &AgentHostHealthResponse, daemon_view: Option<&[String
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
-/// Agent goals §5.7: [`LegacyGoalTurn`] off what a host from before the goal hold answered `GET /threads/:id/thread`
+/// [`LegacyGoalTurn`] off what a host from before the goal hold answered `GET /threads/:id/thread`
 /// (`{kind: "snapshot", thread}`), another version's wire data, read field-wise. `None` when it names no running turn to judge (the
 /// turn settled since `/health` was read, or the body is not a snapshot). A turn "Codex started by itself" is a turn row without a
 /// `userMessageId`, and a goal CONTINUES only when it started within 3 s of the previous turn's end.

@@ -4,16 +4,27 @@
  * `gpu-providers.ts` so adapters do not import the module that imports them.
  */
 
-import type { BoxGpuInfo } from "@orquester/api";
+import { headChars, type BoxGpuInfo } from "@orquester/api";
 
 import type { ProviderCallOptions, ProviderCredentials } from "../contracts.ts";
-import { ProviderHttpError, isAuthError, providerRequest } from "./http.ts";
+import { ProviderHttpError, abortableDelay, isAuthError, providerRequest } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
 
 /** A required credential field, trimmed; throws a plain message (never the value) when it is missing. */
 export function requireCredential(credentials: ProviderCredentials, field: string, provider: string): string {
   const value = credentials[field]?.trim();
   if (!value) throw new ProviderHttpError(provider, 401, `${provider}: the ${field} credential is not set`, null);
+  return value;
+}
+
+/** `Authorization: Bearer <apiKey>`. */
+export function bearer(credentials: ProviderCredentials, provider: string): Record<string, string> {
+  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", provider)}` };
+}
+
+/** What an adapter read of a box's stored instance ref; throws when the ref lacks it. */
+export function refField<T>(provider: string, value: T | null, what: string): T {
+  if (value === null) throw new Error(`${provider}: the box record has no ${what}`);
   return value;
 }
 
@@ -50,15 +61,10 @@ export async function providerRequestWorded<T>(provider: string, request: Provid
     const body = error instanceof ProviderHttpError ? (error.body as Record<string, unknown> | null) : null;
     const sentence = body && typeof body === "object" ? [body.msg, body.message].find((value) => typeof value === "string" && value.trim()) : undefined;
     if (error instanceof ProviderHttpError && typeof body?.error === "string" && !/\s/.test(body.error) && typeof sentence === "string") {
-      throw new ProviderHttpError(provider, error.status, `${provider}: ${sentence.trim().slice(0, 300)}`, error.body);
+      throw new ProviderHttpError(provider, error.status, `${provider}: ${headChars(sentence.trim(), 300)}`, error.body);
     }
     throw error;
   }
-}
-
-/** `ProviderHttpError` with a 404: the instance (or resource) no longer exists. */
-export function isNotFound(error: unknown): boolean {
-  return error instanceof ProviderHttpError && error.status === 404;
 }
 
 /** A finite number from a provider field that may be a number, a numeric string, or missing. */
@@ -90,10 +96,9 @@ export function gpuSizeLabel(gpu: BoxGpuInfo, extras: { vcpu?: number; ramGb?: n
   return parts.join(" · ");
 }
 
-/** ISO string from an epoch-seconds number, an ISO/date string, or null. */
+/** ISO string from an epoch number (seconds or milliseconds) or an ISO/date string; else null. */
 export function isoTime(value: unknown): string | null {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    // Epoch seconds (providers here never send ms below year 2001 in seconds form).
     return new Date(value < 1e12 ? value * 1000 : value).toISOString();
   }
   if (typeof value === "string" && value.length > 0) {
@@ -117,21 +122,7 @@ export async function pollUntil<T>(
     if (value !== null) return value;
     const wait = Math.min(1000 * 2 ** attempt, 10_000);
     if (Date.now() + wait > deadline) return null;
-    await new Promise<void>((resolve, reject) => {
-      if (options.signal.aborted) {
-        reject(options.signal.reason);
-        return;
-      }
-      const timer = setTimeout(() => {
-        options.signal.removeEventListener("abort", onAbort);
-        resolve();
-      }, wait);
-      const onAbort = (): void => {
-        clearTimeout(timer);
-        reject(options.signal.reason);
-      };
-      options.signal.addEventListener("abort", onAbort, { once: true });
-    });
+    await abortableDelay(wait, options.signal);
   }
 }
 
@@ -159,9 +150,4 @@ export function selfDeletingScript(posixScript: string): string {
 export function detachedStartCommand(posixScript: string): string {
   const encoded = Buffer.from(selfDeletingScript(posixScript), "utf8").toString("base64");
   return `f=$(mktemp) && echo ${encoded} | base64 -d > "$f" && { nohup sh "$f" > "$f.log" 2>&1 & }`;
-}
-
-/** Throws `signal.reason` when aborted (between multi-call steps). */
-export function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) throw signal.reason;
 }

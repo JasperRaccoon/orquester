@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/notifier.ts
 //!
-//! Automated workflows: the Web Push for a finished run (spec §5.11), per `settings.notify`: on failure by default, on success
+//! Automated workflows: the Web Push for a finished run, per `settings.notify`: on failure by default, on success
 //! when asked. Debounced per workflow and kind, so a schedule failing every minute pushes once a window. The toast and the
 //! Attention Center entry are client-side, driven by `workflowRun.finished`.
 use super::contracts::{Clock, WorkflowLogger, WorkflowNotifier};
@@ -26,7 +26,7 @@ pub struct WorkflowPushPayload {
     pub run_id: String,
 }
 
-/// A gate waiting for the person (spec 2026-11-10 §6.4): the push deep-links to the run with the gate selected.
+/// A gate waiting for the person: the push deep-links to the run with the gate selected.
 /// `workflow_id`/`run_id` are the gate's own run (a sub-workflow's child run for a gate inside one).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,7 +64,7 @@ pub struct WorkflowNotifierDeps {
 }
 
 /// In UTF-16 units.
-const MAX_BODY: i64 = 240;
+const MAX_BODY: usize = 240;
 const DEBOUNCE_MS: i64 = 60_000;
 
 /// "" for an unknown duration.
@@ -83,7 +83,7 @@ fn format_duration(ms: Option<i64>) -> String {
 }
 
 fn clip_body(body: String) -> String {
-    if str16::len(&body) as i64 > MAX_BODY { format!("{}…", str16::slice(&body, 0, MAX_BODY - 1)) } else { body }
+    if str16::len(&body) > MAX_BODY { format!("{}…", &body[..str16::byte_index(&body, MAX_BODY - 1)]) } else { body }
 }
 
 /// Starts a push nobody waits for; its failure is logged as `failed`.

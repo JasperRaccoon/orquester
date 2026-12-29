@@ -1,11 +1,11 @@
 /**
- * The knowledge tools (Knowledge Graph plugin spec, "Agent tools", "Citations"), through the
- * executor: inputs mirror the contract's limits, every request names the calling session, results
- * are compact text with collections by name and each entry's citation, and the daemon's refusals
- * (plugin off, not a worker, an invalid worker answer) come back as clean tool errors. The retrieval
- * spec's additions (filters, examples, paging, match explanations, body windows, similar entries and
- * duplicates) render when the daemon sends them and are left out when an older one does not; so do
- * the phase 2 ones (insights, disagreements, novelty, clusters, merged and similar concepts).
+ * The knowledge tools, through the executor: inputs mirror the contract's limits, every request
+ * names the calling session, results are compact text with collections by name and each entry's
+ * citation, and the daemon's refusals (plugin off, not a worker, an invalid worker answer) come back
+ * as clean tool errors. The hybrid retrieval additions (filters, examples, paging, match
+ * explanations, body windows, similar entries and duplicates) render when the daemon sends them and
+ * are left out when an older one does not; so do the phase 2 ones (insights, disagreements, novelty,
+ * clusters, merged and similar concepts).
  */
 
 import assert from "node:assert/strict";
@@ -37,16 +37,15 @@ import {
 } from "@orquester/api";
 
 import type { ThreadCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { splitWorkerText } from "./knowledge.ts";
 import { KNOWLEDGE_QUERY_MAX } from "../../knowledge/search/search.ts";
 import { KNOWLEDGE_AUTHOR_MAX, KNOWLEDGE_HANDLE_MAX, KNOWLEDGE_KIND_MAX, KNOWLEDGE_URL_MAX } from "../../knowledge/store/validate.ts";
 
-const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-  kind: "thread", threadId: "chat-1", title: "Landing page", projectPath: "/w/acme/web", workspace: "acme", cwd: "/w/acme/web", agentId: "claude", callId: "call-1",
-  runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-});
+const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: "chat-1", title: "Landing page", projectPath: "/w/acme/web", workspace: "acme", cwd: "/w/acme/web", runtimeMode: "approval-required", ...over });
 
 const run = (api: FakeDaemonApi, name: string, args: Record<string, unknown>, who: ThreadCaller = caller()): Promise<CallToolResult> =>
   executeToolCall({ approvals: null }, { name, arguments: args }, { caller: who, api, signal: new AbortController().signal });
@@ -638,26 +637,25 @@ test("worker tools: a part of a task the chat does not hold, a part out of range
   assert.equal(textOf(await run(api, "knowledge_worker_next_task", { taskId: TASK_ID, part: 2 })), "No task (run-finished). End your turn now.");
 });
 
-test("worker tools: no result of any step exceeds the budget, whatever the task's size, characters or lines", async () => {
+test("worker tools: no result exceeds the budget, whatever the task's size, characters or lines", async () => {
   const long = (bytes: number) => "Pass 2 document with no line break at all, 中文 and 😀 emoji, \"quoted\" \\ back\tslash. ".repeat(Math.ceil(bytes / 90));
   const inputs = [nameList(10_000), nameList(49_500), nameList(52_000), nameList(75_000), long(50_000), long(130_000), `${"\u0001".repeat(9_000)}\n${"😀".repeat(12_000)}`];
-  const step = "normalize_names";
   for (const [i, input] of inputs.entries()) {
     for (const instructions of ["I".repeat(6_000), null]) {
-      const task = workerTask({ step, input, instructions, sameInstructionsAs: instructions === null ? "t0" : null, taskId: `${step}-${i}`.padEnd(200, "0") });
+      const task = workerTask({ input, instructions, sameInstructionsAs: instructions === null ? "t0" : null, taskId: `task-${i}`.padEnd(200, "0") });
       const api = new FakeDaemonApi()
         .on("POST", knowledgeRoutes.workerNext, { status: 200, body: { kind: "task", task } })
         .on("POST", knowledgeRoutes.workerSubmit, { status: 200, body: { accepted: true, next: { kind: "task", task } } });
       const first = await run(api, "knowledge_worker_next_task", {});
-      assert.ok(resultSize(first) <= KNOWLEDGE_WORKER_RESULT_MAX, `${step} ${i}: ${resultSize(first)}`);
+      assert.ok(resultSize(first) <= KNOWLEDGE_WORKER_RESULT_MAX, `input ${i}: ${resultSize(first)}`);
       const submitted = await run(api, "knowledge_worker_submit", { taskId: task.taskId, answer: "{}" });
-      assert.ok(resultSize(submitted) <= KNOWLEDGE_WORKER_RESULT_MAX, `${step} ${i} after submit: ${resultSize(submitted)}`);
+      assert.ok(resultSize(submitted) <= KNOWLEDGE_WORKER_RESULT_MAX, `input ${i} after submit: ${resultSize(submitted)}`);
       if (knowledgeWorkerTextSize(bodyOf(task)) <= KNOWLEDGE_WORKER_PART_MAX) {
-        assert.doesNotMatch(textOf(first), /This task is in/, `${step} ${i}: one result`);
+        assert.doesNotMatch(textOf(first), /This task is in/, `input ${i}: one result`);
         continue;
       }
       const { body } = await readParts(api, textOf(first), task.taskId);
-      assert.equal(body, bodyOf(task), `${step} ${i}: rebuilt`);
+      assert.equal(body, bodyOf(task), `input ${i}: rebuilt`);
     }
   }
 });
@@ -726,7 +724,7 @@ test("knowledge_get: a concept's text fields are bounded — a text result is no
 });
 
 // ---------------------------------------------------------------------------
-// Retrieval (spec 2026-10-27-knowledge-retrieval-phase0-1-design.md, "Agent tools (A1)")
+// Retrieval
 // ---------------------------------------------------------------------------
 
 const emptySearch: KnowledgeSearchResponse = { hits: [], searched: ["kc_seo0000000"], total: 0, nextCursor: null };
@@ -800,6 +798,7 @@ test("knowledge_search: refuses what the daemon would — no query and no exampl
     { query: "x", postedAfter: "last week" },
     { query: "x", postedBefore: "2026-13-45" },
     { query: "x", savedAfter: "" },
+    { query: "x", savedAfter: "2026-12-01T25:00" },
     { query: "x", savedBefore: "27/10/2026" },
     { query: "x", sort: "oldest" },
     { query: "x", cursor: "" },
@@ -1021,7 +1020,7 @@ test("knowledge_save: a saved entry close in meaning to one already there gets a
 });
 
 // ---------------------------------------------------------------------------
-// Phase 2 (docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "Agent tools")
+// Phase 2
 // ---------------------------------------------------------------------------
 
 const concept = (id: string, name: string, type = "Tactic"): KnowledgeConceptRef => ({ id, name, type });
@@ -1120,6 +1119,20 @@ test("knowledge_insights: an empty list says none; nothing anywhere is one line;
   const unknown = await run(api, "knowledge_insights", { collections: ["Nope, none"] });
   assert.equal(errorOf(unknown).code, "INVALID_ARGUMENT");
   assert.match(errorOf(unknown).message, /No collection named "Nope, none"/);
+});
+
+test("knowledge_insights: a collection name holding a comma is looked up in the graph the route answers from, whose refusal passes through", async () => {
+  const graphs = [{ id: "kg_a", name: "Marketing", searchable: true }, { id: "kg_b", name: "Marketing copy", searchable: true }];
+  const api = new FakeDaemonApi()
+    .on("GET", knowledgeRoutes.graphs, { status: 200, body: { graphs } })
+    .on("GET", knowledgeRoutes.insights, { status: 200, body: INSIGHTS })
+    .on("GET", knowledgeRoutes.collections, ({ query }) =>
+      query?.graph
+        ? { status: 200, body: { ...COLLECTIONS, collections: [{ ...COLLECTIONS.collections[0]!, id: ["kg_b", "Marketing copy"].includes(query.graph) ? "kc_bbbbbbbbbb" : "kc_aaaaaaaaaa", name: "Growth, paid" }] } }
+        : { status: 400, body: { code: "KNOWLEDGE_INVALID", message: "Name the knowledge graph (graph): Marketing, Marketing copy." } });
+  await run(api, "knowledge_insights", { graph: "Marketing copy", collections: ["Growth, paid"] });
+  assert.deepEqual(api.calls.at(-1)!.query, { sessionId: "chat-1", limit: "10", graph: "Marketing copy", collections: "kc_bbbbbbbbbb" });
+  assert.match(errorOf(await run(api, "knowledge_insights", { collections: ["Growth, paid"] })).message, /Name the knowledge graph/);
 });
 
 test("knowledge_insights: inputs (limit 1..20, collection refs) are checked before any request; an older daemon's 404 says it has no insights; knowledge refusals pass through", async () => {

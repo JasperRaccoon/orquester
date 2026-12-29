@@ -7,10 +7,11 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
+
+import { installDom, key } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -18,34 +19,13 @@ let ComposerPopover: typeof import("./ComposerPopover").ComposerPopover;
 let ComposerMenuRow: typeof import("./ComposerPopover").ComposerMenuRow;
 let PortalContainerProvider: typeof import("../../../lib/portal-container").PortalContainerProvider;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ComposerPopover, ComposerMenuRow } = await import("./ComposerPopover"));
   ({ PortalContainerProvider } = await import("../../../lib/portal-container"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 describe("ComposerPopover inside a shadow root", () => {
@@ -137,5 +117,16 @@ describe("ComposerPopover inside a shadow root", () => {
     press(sibling);
     assert.equal(menu(), false, "a press elsewhere in the shadow root");
     assert.equal(chosen, 0);
+  });
+
+  it("leaves the Escape of an input-method candidate to the input method", () => {
+    // jsdom has no layout, and Escape is the visible chat's alone.
+    trigger().getClientRects = () => [{}] as unknown as DOMRectList;
+    press(trigger());
+    key(document.body, { key: "Escape", isComposing: true });
+    key(document.body, { key: "Escape", keyCode: 229 });
+    assert.ok(menu(), "the popover stays open");
+    key(document.body, { key: "Escape" });
+    assert.equal(menu(), false);
   });
 });

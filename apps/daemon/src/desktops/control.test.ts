@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { DesktopActor, DesktopControl } from "@orquester/api";
 import { agentInputControl, requestedControl } from "./control.ts";
 
-// The handoff rules (spec 2026-11-10 §3.1 R2.2). The lapse timer lives in the automation service
+// The handoff rules. The lapse timer lives in the automation service
 // (automation-service.test.ts).
 
 const CLAUDE: DesktopActor = { kind: "chat", threadId: "t1", label: "Claude" };

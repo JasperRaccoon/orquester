@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/history.ts
 //!
-//! Codex adapter: projecting a resumed thread's native history into runtime events (spec §4.5 "`readThread` must read the provider's native
-//! history out-of-band"; §7.3 renders it; E2E finding E6).
+//! Codex adapter: projecting a resumed thread's native history
+//! into runtime events (renders it).
 //!
 //! A resumed thread's timeline is otherwise empty: `thread/resume` hands back `turns: []` by design and the conversation is re-hydrated
 //! through `thread/turns/list` (fixtures README obs. 17). That hydration produces `ThreadSnapshot`, which is opaque by contract: only the
@@ -28,7 +28,7 @@ fn historical_usage() -> TurnTokenUsage {
     TurnTokenUsage::new(TurnTokenUsageStatus::Unavailable, false)
 }
 
-/// Project one `readThread` result into the events §7.3 renders.
+/// Project one `readThread` result into the events renders.
 ///
 /// Per turn, in order: `turn.started`, one `item.completed` per message or tool-lifecycle item, then `turn.completed {state:"completed"}`.
 /// Turns arrive oldest-first (that is what `readThread` guarantees), so the emitted sequence reads top-to-bottom like the original
@@ -80,8 +80,8 @@ fn project_item(item: &Value, turn_id: &str) -> Option<RuntimeEventDraft> {
 
     let classified = classify_item(item, None);
 
-    // Messages. `detail` IS the message text on an `item.completed`: ingestion treats it as "a snapshot standing in for deltas that never
-    // arrived", which is precisely the history case.
+    // Messages. `detail` IS the message text on an `item.completed`: ingestion treats it as a snapshot standing in for deltas that never
+    // arrived, which is precisely the history case.
     if item_type == "userMessage" {
         let text = user_message_text(item.get("content"))?;
         return completed(ItemLifecyclePayload { detail: Some(text), ..ItemLifecyclePayload::new(CanonicalItemType::UserMessage) });
@@ -101,7 +101,7 @@ fn project_item(item: &Value, turn_id: &str) -> Option<RuntimeEventDraft> {
     }
 
     // Everything but the tool lifecycle (reasoning, plan, the two review markers, compaction, subagent bookkeeping, hook prompts) is either
-    // already represented elsewhere or never a timeline row (§4.2). A resumed transcript shows the conversation, not the provider's internal
+    // already represented elsewhere or never a timeline row. A resumed transcript shows the conversation, not the provider's internal
     // chatter.
     classified.item_type.tool_lifecycle()?;
     // A history item is finished by construction; an `inProgress` status read back from the rollout would put a spinner on a dead turn.

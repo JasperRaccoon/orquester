@@ -1,6 +1,6 @@
 /**
- * Automated workflows — finished-run notifications in the open clients
- * (workflows spec §5.11): a toast when a run fails (and, when the workflow
+ * Automated workflows — finished-run notifications in the open clients:
+ * a toast when a run fails (and, when the workflow
  * asks for it, when one succeeds), and a "Workflow failed" entry in the
  * Attention Center that opens the run, is dismissible, and clears once the
  * run is viewed. The Web Push is the daemon's; this is the in-app half.
@@ -15,8 +15,9 @@ import { createStore } from "zustand/vanilla";
 
 import type { WorkflowRunSummary, WorkflowSettings } from "@orquester/api";
 
-import { sanitizeRunSummary, isRecord } from "./sanitize";
+import { sanitizeRunSummary } from "./sanitize";
 import { workflowsStore } from "./store";
+import { isRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Rules
@@ -46,7 +47,7 @@ type RunOutcomeKind = "failure" | "success" | "quiet";
 
 /**
  * How a finished run counts for notifications: failed/interrupted are
- * failures; succeeded and a Stop block's end are successes (§3.4); a user's
+ * failures; succeeded and a Stop block's end are successes; a user's
  * cancel and a skipped fire say nothing (the user did it, or nothing ran).
  */
 function runOutcomeKind(status: WorkflowRunSummary["status"]): RunOutcomeKind {
@@ -122,7 +123,7 @@ export interface WorkflowAttentionEntry {
 }
 
 /** An Attention Center entry for a failed run (never a test run, never a sub-workflow's), or `null`. */
-export function attentionEntryFor(run: WorkflowRunSummary, context: NoticeContext): WorkflowAttentionEntry | null {
+function attentionEntryFor(run: WorkflowRunSummary, context: NoticeContext): WorkflowAttentionEntry | null {
   if (context.viewing || run.parentRunId || run.test) return null;
   if (runOutcomeKind(run.status) !== "failure" || !context.prefs.onFailure) return null;
   const entry: WorkflowAttentionEntry = {
@@ -189,14 +190,11 @@ export function notifyPrefsForRun(run: Pick<WorkflowRunSummary, "id" | "workflow
 }
 
 /** Record a finished run: raise its toast and attention entry per the rules. */
-export function notifyWorkflowRunFinished(
-  run: WorkflowRunSummary,
-  context: { prefs?: WorkflowNotifyPrefs; viewing?: boolean } = {}
-): void {
+export function notifyWorkflowRunFinished(run: WorkflowRunSummary): void {
   if (runOutcomeKind(run.status) === "quiet") return;
   if (!remember(run.id)) return;
-  const viewing = context.viewing === true || viewed.has(run.id) || isRunOnScreen(run.id);
-  const prefs = context.prefs ?? notifyPrefsForRun(run);
+  const viewing = viewed.has(run.id) || isRunOnScreen(run.id);
+  const prefs = notifyPrefsForRun(run);
   const toast = finishedRunNotice(run, { prefs, viewing });
   const entry = attentionEntryFor(run, { prefs, viewing });
   if (!toast && !entry) return;
@@ -215,14 +213,11 @@ export function notifyWorkflowRunFinished(
  * screen is read from the run views' own reports (`setRunOnScreen`): a tab
  * in Editor mode, hidden, or a hidden document shows nothing.
  */
-export function observeWorkflowRunEvent(
-  event: { type: string; payload: unknown },
-  context: { viewingRunId?: string | null } = {}
-): void {
+export function observeWorkflowRunEvent(event: { type: string; payload: unknown }): void {
   if (event.type !== "workflowRun.finished" || !isRecord(event.payload)) return;
   const run = sanitizeRunSummary(event.payload.run);
   if (run === null) return;
-  notifyWorkflowRunFinished(run, { viewing: context.viewingRunId === run.id });
+  notifyWorkflowRunFinished(run);
 }
 
 /** Close the toasts (the newest and the ones behind it). */

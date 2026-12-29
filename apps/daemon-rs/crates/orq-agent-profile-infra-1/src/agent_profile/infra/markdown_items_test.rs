@@ -24,6 +24,10 @@ async fn scan_skills_lists_skill_dirs_follows_and_marks_symlinks_tolerates_broke
     fs::symlink(&root.join("shared/brainstorming"), &root.join("skills/brainstorming")).await.unwrap();
     fs::symlink(&root.join("shared/gone"), &root.join("skills/dangling")).await.unwrap();
     fs::mkdir(&root.join("skills/dir-skill-file/SKILL.md"), MkdirOptions::RECURSIVE).await.unwrap();
+    // A name no file system takes: stat fails with neither a missing target nor a loop.
+    fs::symlink(&"x".repeat(300), &root.join("skills/unreachable")).await.unwrap();
+    fs::mkdir(&root.join("skills/unreachable-file"), MkdirOptions::RECURSIVE).await.unwrap();
+    fs::symlink(&"x".repeat(300), &root.join("skills/unreachable-file/SKILL.md")).await.unwrap();
 
     let found = scan_skills(&skills).await.unwrap();
     assert_eq!(
@@ -34,6 +38,8 @@ async fn scan_skills_lists_skill_dirs_follows_and_marks_symlinks_tolerates_broke
             ("dangling", true, None, true),
             ("dir-skill-file", false, None, true),
             ("review", false, Some("Review it"), false),
+            ("unreachable", true, None, true),
+            ("unreachable-file", false, None, true),
         ]
     );
     let review = &found[4];
@@ -63,6 +69,7 @@ async fn scan_commands_lists_md_files_one_folder_level_when_nested() {
     root.write("elsewhere/linked.md", "---\ndescription: Linked\n---\n");
     fs::symlink(&root.join("elsewhere/linked.md"), &root.join("commands/linked.md")).await.unwrap();
     fs::symlink(&root.join("elsewhere/missing.md"), &root.join("commands/dangling.md")).await.unwrap();
+    fs::symlink(&"x".repeat(300), &root.join("commands/unreachable.md")).await.unwrap();
 
     let flat = scan_commands(&commands, ScanCommandsOptions { nested: false }).await.unwrap();
     assert_eq!(
@@ -73,13 +80,31 @@ async fn scan_commands_lists_md_files_one_folder_level_when_nested() {
             ("linked", Some("Linked"), true, false),
             ("plain", None, false, false),
             ("review", Some("Review"), false, false),
+            ("unreachable", None, true, true),
         ]
     );
     let nested = scan_commands(&commands, ScanCommandsOptions { nested: true }).await.unwrap();
     let names: Vec<_> = nested.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["broken", "dangling", "git/pr", "linked", "plain", "review"]);
+    assert_eq!(names, ["broken", "dangling", "git/pr", "linked", "plain", "review", "unreachable"]);
     assert_eq!(nested[2].file, root.join("commands/git/pr.md"));
     assert_eq!(scan_commands(&root.join("missing"), ScanCommandsOptions { nested: true }).await.unwrap(), []);
+}
+
+/// scanCommands lists a folder it cannot read with an error, beside the other commands
+#[rt::test]
+async fn scan_commands_lists_a_folder_it_cannot_read_with_an_error_beside_the_other_commands() {
+    if rt::process::getuid() == 0 {
+        return; // root reads any folder
+    }
+    let root = temp_dir("orquester-profile-md-");
+    let (commands, folder) = (root.join("commands"), root.join("commands/git"));
+    root.write("commands/git.md", "body");
+    root.write("commands/git/pr.md", "body");
+    fs::chmod(&folder, 0o000).await.unwrap();
+    let found = scan_commands(&commands, ScanCommandsOptions { nested: true }).await;
+    fs::chmod(&folder, 0o700).await.unwrap();
+    let found: Vec<_> = found.unwrap().into_iter().map(|c| (c.name, c.file, c.error.is_some())).collect();
+    assert_eq!(found, [("git/".to_owned(), folder, true), ("git".to_owned(), root.join("commands/git.md"), false)]);
 }
 
 /// readSkillFiles lists the other files, skipping node_modules and .git, never following links

@@ -1,26 +1,22 @@
 //! Port of apps/daemon/src/session-tools/instructions.ts
 //!
-//! The "Orquester" instruction block of the in-chat `orquester` server (unified MCP design 2026-10-15 §10, D-13): composed PER THREAD by the
-//! manifest (`manifest`): a fixed part, for a chat inside an automated workflow the line saying approvals are not available, and (Knowledge
-//! Graph plugin) for a chat that can see at least one knowledge collection the knowledge line naming them, (boxes) the machines line while the
-//! box tools are advertised, and (Device simulators plugin) the devices line while the device tools are advertised, and (GPT Image plugin) the
-//! images line while `generate_image` is advertised, and (machines) the machines line while a machine is visible to agents. Every chat tool is
-//! on in every chat, so nothing here names tools that are off. Detail stays in tool descriptions.
-//! Without boxes or devices, the worst case stays under 2 048 bytes, plus exactly [`KNOWLEDGE_LINE_MAX_BYTES`] when the knowledge line is
-//! present (asserted by the tests; [`KNOWLEDGE_GRAPHS_LINE_MAX_BYTES`] for a chat that searches several knowledge graphs), and exactly 160 more
-//! with the images line. Boxes, devices and images add their lines only while advertised. A knowledge worker session gets
+//! The "Orquester" instruction block of the in-chat `orquester` server: composed PER THREAD by the manifest (`manifest`) as a fixed part, then one
+//! line per field of [`OrquesterInstructionsInput`] that is on. Every chat tool is on in every chat, so nothing here names tools that are off.
+//! Detail stays in tool descriptions.
+//! Fixed part plus workflow line stay within 2 048 bytes; the images line adds at most 160, the knowledge line [`KNOWLEDGE_LINE_MAX_BYTES`] or
+//! [`KNOWLEDGE_GRAPHS_LINE_MAX_BYTES`] (asserted by the tests); the other lines have no cap. A knowledge worker session gets
 //! [`KNOWLEDGE_WORKER_INSTRUCTIONS`] instead.
 //!
 //! Pure: the daemon composes it; the agent host only passes it on.
 
-/// Knowledge Graph spec, "Agent tools": the knowledge line's cap. The block's cap rises by exactly this much only when the line is present, so a
+/// The knowledge line's cap. The block's cap rises by exactly this much only when the line is present, so a
 /// chat without knowledge pays nothing.
 const KNOWLEDGE_LINE_MAX_BYTES: usize = 256;
-/// The knowledge line's cap for a chat that can search in several graphs (multiple graphs spec, "Agent tools"): it names each graph with its
+/// The knowledge line's cap for a chat that can search in several graphs: it names each graph with its
 /// collections. A chat that searches one graph gets the line above, unchanged.
 pub const KNOWLEDGE_GRAPHS_LINE_MAX_BYTES: usize = 448;
 
-/// The fixed part: spec §10, revised with T3 Code's orchestration wording: tools a harness loads on demand, which chat to open for delegated
+/// The fixed part, revised with T3 Code's orchestration wording: tools a harness loads on demand, which chat to open for delegated
 /// work, and when to show a visual instead of offering one.
 const ORQUESTER_INSTRUCTIONS_FIXED: &str = r#"## Orquester
 
@@ -35,23 +31,23 @@ Secrets: never ask for one in chat or invent one; call request_secret and never 
 
 Changes outside your sandbox (workflows, agent profiles, desktops, other projects) wait for the user's approval card; batch related changes into one call. If denied, don't retry: ask the user."#;
 
-/// Spec §10's workflow-owned line.
+/// The workflow-owned line.
 const WORKFLOW_OWNED_LINE: &str = "This chat runs inside an automated workflow: changes that need approval are not available.";
 
 /// boxes: the one line the boxes toolset adds while it is advertised. Without it, agents asked to rent a VM advised the user which server to buy,
 /// or reached for the provider's CLI (tool-use eval).
-const BOXES_LINE: &str = "Machines: asked to rent a VM or server (any provider), or short of CPU, RAM, an OS or a GPU: create_box, never a provider's CLI or API token. Work on a box with plain `ssh orq-<name>`, scp or rsync (the ssh_command create_box and list_boxes give); box_exec, box_upload and box_download remain available.";
+const BOXES_LINE: &str = "Machines: asked to rent a VM or server (any provider), or short of CPU, RAM, an OS or a GPU: create_box, never a provider's CLI or API token. Work on a box from bash with the ssh_command create_box and list_boxes give (same -F file for scp, rsync); box_exec, box_upload and box_download remain available.";
 
-/// Devices spec §9: the one line the devices toolset adds (the rest travels in `open_device`'s quick start).
+/// The one line the devices toolset adds (the rest travels in `open_device`'s quick start).
 const DEVICES_LINE: &str = "Mobile devices: list_devices, open_device; prefer device_action snapshot refs to coordinates; the user watches the Device panel and may take control.";
 
-/// GPT Image design 2026-11-10 §10: the one line the images toolset adds; it must keep agents off hand-written image API scripts. Its allowance is
+/// The one line the images toolset adds; it must keep agents off hand-written image API scripts. Its allowance is
 /// 160 bytes with its line break: like the knowledge line's, the block's cap rises by exactly that much only while the line is present.
 const IMAGES_LINE: &str = "Images: to make or edit a picture call generate_image (GPT Image on the user's ChatGPT plan; recent:1 or paths to edit); never write image API scripts.";
 
-/// Tailnet machines spec §4.1.8: the one line added while at least one of the owner's machines is visible to agents. It names no machine: Hidden
+/// The one line added while at least one of the owner's machines is visible to agents. It names no machine: Hidden
 /// ones are never mentioned, and list_machines shows only the visible ones.
-const MACHINES_LINE: &str = "Owner's machines: list_machines shows the ones you may use (OS, state, SSH alias); use one only when the task needs it.";
+const MACHINES_LINE: &str = "Owner's machines: list_machines shows the ones you may use (OS, state, ssh_command); use one only when the task needs it.";
 
 /// Secrets management: the one line added while its tools are advertised (the plugin is on). Without it an agent asks for a password the owner
 /// already saved (request_secret) instead of using it.
@@ -158,7 +154,7 @@ pub struct KnowledgeGraphNames {
 /// What a thread's block is composed from ([`compose_orquester_instructions`]); each `bool` left out in TypeScript is `false`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OrquesterInstructionsInput {
-    /// The chat is workflow-owned (spec §5.4).
+    /// The chat is workflow-owned.
     pub workflow_owned: bool,
     /// boxes: the box tools are advertised to it (the boxes line is added).
     pub boxes: bool,

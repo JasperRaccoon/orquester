@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/reconciler.ts
 //!
-//! The reconciler (spec §9.2–9.5): compares what each connected provider reports with the box records, at start, every 5 minutes, after a provider error,
+//! The reconciler: compares what each connected provider reports with the box records, at start, every 5 minutes, after a provider error,
 //! whenever a box drops, at the next box deadline or retry, and 60 s after a drop. It runs while the plugin is on, and while it is off as long as any
 //! record is not `destroyed` (deadlines and retries still hold; setup is not resumed).
 //!
@@ -26,7 +26,9 @@ use orq_boxes_1::boxes::contracts::{
     BoxHub, BoxProviderRegistry, ProviderCallOptions, ProviderCredentials, ProviderInstanceRef, ProviderInstanceState, ProviderInstanceStatus,
     ProviderManagedInstance,
 };
-use orq_boxes_service_1::boxes::service::lifecycle::{BoxClock, BoxConnectivity, BoxLifecycle, DESTROY_CONFIRM_MS, PENDING_DESTROY_REASON, instance_marker};
+use orq_boxes_service_1::boxes::service::lifecycle::{
+    BoxClock, BoxConnectivity, BoxLifecycle, DESTROY_CONFIRM_MS, PENDING_DESTROY_MESSAGE, PENDING_DESTROY_REASON, instance_marker,
+};
 use orq_config_3::config_pkg::StoredBox;
 use orq_root_4::boxes::service::errors::error_line;
 use orq_root_4::boxes::service::store::BoxStore;
@@ -68,17 +70,6 @@ impl ReconcileAction {
             Self::Resume { .. } => "resume",
             Self::Release { .. } => "release",
             Self::MarkUnreachable { .. } => "mark-unreachable",
-        }
-    }
-    /// The box it acts on; `None` for an orphan.
-    pub fn box_id(&self) -> Option<&str> {
-        match self {
-            Self::DestroyOrphan { .. } => None,
-            Self::Destroy { box_id, .. }
-            | Self::MarkGone { box_id, .. }
-            | Self::Resume { box_id, .. }
-            | Self::Release { box_id, .. }
-            | Self::MarkUnreachable { box_id } => Some(box_id),
         }
     }
 }
@@ -244,13 +235,14 @@ pub fn decide_reconcile(input: &ReconcileInput) -> ReconcileDecision {
         let gone =
             instances.is_some() && record.provider_ref.is_some() && instance.is_none() && status.is_some_and(|status| status.state == ProviderInstanceState::Gone);
         let pending_reason = record.extra.get(PENDING_DESTROY_REASON).and_then(BoxDestroyedReason::from_value).unwrap_or(BoxDestroyedReason::Deleted);
+        let pending_message = record.extra.get(PENDING_DESTROY_MESSAGE).and_then(serde_json::Value::as_str).filter(|message| !message.is_empty()).map(str::to_owned);
         let found_ref = instance.filter(|_| record.provider_ref.is_none()).map(|instance| instance.ref_.clone());
 
         match record.state.as_str() {
-            "destroying" => actions.push(ReconcileAction::Destroy { box_id, reason: pending_reason, message: None, ref_: None }),
+            "destroying" => actions.push(ReconcileAction::Destroy { box_id, reason: pending_reason, message: pending_message, ref_: None }),
             "destroy-failed" => {
                 if gone {
-                    actions.push(ReconcileAction::MarkGone { box_id, reason: pending_reason, message: None });
+                    actions.push(ReconcileAction::MarkGone { box_id, reason: pending_reason, message: pending_message });
                     continue;
                 }
                 // First seen failed: the destroy that failed just ran, so the first retry waits.
@@ -262,7 +254,7 @@ pub fn decide_reconcile(input: &ReconcileInput) -> ReconcileDecision {
                     retries.insert(box_id, previous_retry);
                     continue;
                 }
-                actions.push(ReconcileAction::Destroy { box_id: box_id.clone(), reason: pending_reason, message: None, ref_: found_ref });
+                actions.push(ReconcileAction::Destroy { box_id: box_id.clone(), reason: pending_reason, message: pending_message, ref_: found_ref });
                 let attempt = previous_retry.attempt + 1;
                 retries.insert(box_id, DestroyRetry { attempt, at: now + retry_delay(attempt) });
             }
@@ -423,9 +415,6 @@ impl BoxReconciler {
             started_at,
         })
     }
-    pub fn is_active(&self) -> bool {
-        self.active.get()
-    }
     /// Arm the timers and run once now.
     pub fn start(self: &Rc<Self>) {
         if self.active.replace(true) {
@@ -540,8 +529,8 @@ impl BoxReconciler {
         });
         self.deadline_timer.replace(Some(timer.unref()));
     }
-    /// One full pass: list, decide, act. Public for tests and for the routes' "check now".
-    pub async fn run_once(self: &Rc<Self>) -> Result<Vec<ReconcileAction>> {
+    /// One full pass: list, decide, act. Public for tests (`reconcile_now`).
+    pub async fn run_once(self: &Rc<Self>) -> Result<()> {
         let BoxReconcilerDeps { store, providers, hub, lifecycle, connectivity, logger, .. } = &self.deps;
         let mut listings = IndexMap::new();
         let mut credentials: IndexMap<BoxProviderId, ProviderCredentials> = IndexMap::new();
@@ -629,7 +618,7 @@ impl BoxReconciler {
                 logger.error(&format!("Box reconcile: {} failed {}", action.kind(), error_line(&error)));
             }
         }
-        Ok(decision.actions)
+        Ok(())
     }
 
     async fn act(self: &Rc<Self>, action: &ReconcileAction, credentials: &IndexMap<BoxProviderId, ProviderCredentials>) -> Result<()> {

@@ -1,4 +1,4 @@
-// Automated workflows — parked runs (spec 2026-11-10 §6.2). A run is PARKED when every block it has
+// Automated workflows — parked runs. A run is PARKED when every block it has
 // in flight waits on a gate, a timer, or a child run that is itself parked (so it propagates up
 // through sub-workflows). Gate and Wait blocks count as waiting for their whole life in flight (they
 // do nothing else), so a run never flickers out of parked while one of them starts or ends.
@@ -15,8 +15,8 @@
 
 import type { WorkflowNodeType } from "@orquester/api";
 
-import type { Clock, PersistedRun, WorkflowLogger } from "../contracts.ts";
-import { sleepUntil } from "../run-context.ts";
+import type { Clock, PersistedRun } from "../contracts.ts";
+import { rootRun, sleepUntil } from "../run-context.ts";
 
 /** One active run, as parking sees it (the engine's ActiveRun). */
 export interface ParkingRun {
@@ -28,7 +28,6 @@ export interface ParkingRun {
 
 export interface ParkingDeps {
   clock: Clock;
-  logger: WorkflowLogger;
   maxConcurrentRuns(): number;
   get(runId: string): ParkingRun | undefined;
   all(): ParkingRun[];
@@ -79,16 +78,6 @@ export function createParking(deps: ParkingDeps): Parking {
   const admissions = new Map<string, Set<(admitted: boolean) => void>>();
 
   const parentOf = (r: ParkingRun): ParkingRun | undefined => (r.run.parentRunId !== undefined ? deps.get(r.run.parentRunId) : undefined);
-
-  const rootOf = (r: ParkingRun): ParkingRun => {
-    let cursor = r;
-    const seen = new Set<string>([r.run.id]);
-    for (let parent = parentOf(cursor); parent && !seen.has(parent.run.id); parent = parentOf(cursor)) {
-      seen.add(parent.run.id);
-      cursor = parent;
-    }
-    return cursor;
-  };
 
   const isParked = (r: ParkingRun): boolean => {
     if (!deps.walking(r)) return false;
@@ -167,7 +156,7 @@ export function createParking(deps: ParkingDeps): Parking {
     mustHold(r, types) {
       // Starting only blocks that wait at once never un-parks anything.
       if (types !== undefined && types.every((type) => type !== undefined && WAITING_TYPES.has(type))) return false;
-      const root = rootOf(r);
+      const root = rootRun(r, parentOf);
       if (root.run.parked !== true || root.run.depth !== 0) return false;
       const running = deps.all().filter((other) => other !== root && deps.counts(other)).length;
       return running >= deps.maxConcurrentRuns();
@@ -220,7 +209,7 @@ export function createParking(deps: ParkingDeps): Parking {
           continue;
         }
         // Room for its top-level run (which is parked while held): admit it.
-        const root = rootOf(r);
+        const root = rootRun(r, parentOf);
         const running = deps.all().filter((other) => other !== root && deps.counts(other)).length;
         if (running >= deps.maxConcurrentRuns()) break;
         unhold(r);

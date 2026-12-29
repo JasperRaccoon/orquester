@@ -1,34 +1,31 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ClipboardPaste, KeyboardOff } from "lucide-react";
+import { useHiddenInputText } from "../../hooks/use-hidden-input-text";
 import type { LatchSet } from "../../lib/modifier-latch";
 import { KEY_BAR_KEY_CLASS, KeyBarButton, LatchKeyButton } from "../ui/key-bar";
-import { LATCH_MODIFIERS, XK, functionKeysym, keysymForNamedKey, type LatchModifier } from "./desktop-keys";
+import { LATCH_MODIFIERS, XK, functionKeysym, keysymForCodePoint, keysymForNamedKey, type LatchModifier } from "./desktop-keys";
 
 /**
  * Wire the touch keyboard's hidden input: text and IME output → `onText`,
  * non-text keys (Backspace, Enter, arrows…) and modifier chords from a
  * hardware keyboard → `onKey`.
  *
- * Native listeners rather than React's synthetic ones, for the reason spelled
- * out in `BrowserView`: Android soft keyboards deliver letters through
- * input/composition events only, and React's onBeforeInput polyfill drops them.
- * The field is cleared after every forward, so Backspace on an empty field is
- * always a real keydown.
+ * On Apple platforms (`apple`) Option composes characters, as AltGr does elsewhere:
+ * those are text, which the browser types into the field.
  */
 export function useDesktopHiddenInput(
   inputRef: React.RefObject<HTMLInputElement | null>,
   onText: (text: string) => void,
-  onKey: (keysym: number, modifiers: LatchModifier[]) => void
+  onKey: (keysym: number, modifiers: LatchModifier[]) => void,
+  apple: boolean
 ): void {
-  const textRef = useRef(onText);
+  useHiddenInputText(inputRef, onText);
   const keyRef = useRef(onKey);
-  textRef.current = onText;
   keyRef.current = onKey;
 
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    let composing = false;
     const keydown = (e: KeyboardEvent) => {
       if (e.key === "Unidentified" || e.keyCode === 229) return; // IME noise
       // The paste chord must stay a browser paste: the view's paste handler
@@ -45,46 +42,19 @@ export function useDesktopHiddenInput(
         keyRef.current(named, modifiers);
         return;
       }
+      const optionText = apple && e.altKey && !e.ctrlKey && !e.metaKey;
+      const altGrText = e.getModifierState("AltGraph") && e.ctrlKey && e.altKey;
+      if (optionText || altGrText) return;
       if (e.key.length === 1 && (e.ctrlKey || e.altKey || e.metaKey)) {
         // A chord (Ctrl+C on a tablet keyboard) inserts no text: send it here.
         e.preventDefault();
-        const cp = e.key.toLowerCase().codePointAt(0);
-        if (cp !== undefined && cp >= 0x20 && cp <= 0xff) keyRef.current(cp, modifiers);
+        const keysym = keysymForCodePoint(e.key.toLowerCase().codePointAt(0)!);
+        if (keysym !== null) keyRef.current(keysym, modifiers);
       }
-    };
-    const input = (e: Event) => {
-      if (composing || (e as InputEvent).isComposing) return;
-      if (el.value) {
-        textRef.current(el.value);
-        el.value = "";
-      }
-    };
-    const compStart = () => {
-      composing = true;
-    };
-    const compEnd = (e: CompositionEvent) => {
-      composing = false;
-      const text = e.data || el.value;
-      if (text) textRef.current(text);
-      el.value = "";
-    };
-    const blur = () => {
-      el.value = "";
-      composing = false;
     };
     el.addEventListener("keydown", keydown);
-    el.addEventListener("input", input);
-    el.addEventListener("compositionstart", compStart);
-    el.addEventListener("compositionend", compEnd);
-    el.addEventListener("blur", blur);
-    return () => {
-      el.removeEventListener("keydown", keydown);
-      el.removeEventListener("input", input);
-      el.removeEventListener("compositionstart", compStart);
-      el.removeEventListener("compositionend", compEnd);
-      el.removeEventListener("blur", blur);
-    };
-  }, [inputRef]);
+    return () => el.removeEventListener("keydown", keydown);
+  }, [inputRef, apple]);
 }
 
 type BarKey = { label: React.ReactNode; aria: string; keysym: number };
@@ -120,7 +90,7 @@ const MODIFIER_LABEL: Record<LatchModifier, string> = { shift: "Shift", ctrl: "C
 const Divider = () => <span aria-hidden className="w-2 shrink-0" />;
 
 /**
- * The desktop's touch key bar (spec 2026-11-10 R3.3): `Esc Tab | Shift Ctrl Alt
+ * The desktop's touch key bar: `Esc Tab | Shift Ctrl Alt
  * Super | ← ↑ ↓ → | Home End PgUp PgDn | Fn ▸ | Alt+Tab Ctrl+Alt+Del | Paste |
  * Hide`, in the terminal key bar's look. Modifiers latch for the next key or
  * click (one tap armed, a quick second tap locked). Keys act on pointerdown

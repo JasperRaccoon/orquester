@@ -1,5 +1,5 @@
 /**
- * A profile's golden snapshot (spikes §2): one writable cold boot of its AVD, wait for
+ * A profile's golden snapshot: one writable cold boot of its AVD, wait for
  * `sys.boot_completed`, wait for the first-boot work to settle (a fresh AVD burns 200–400 % CPU
  * for ~3.5 min), apply the guest settings every lease wants (animations off, screen never off,
  * error dialogs hidden), pre-install agent-device's helper APKs, then `adb emu kill`, which saves
@@ -18,7 +18,7 @@ import { type ExecFn, lastLine } from "./exec.ts";
 import { type DeviceExecutor, LOCAL_EXECUTOR } from "./executor.ts";
 import { delay, isProcessAlive } from "./procs.ts";
 
-/** Guest settings baked into every golden snapshot (and re-applied after each lease boot). */
+/** Guest settings baked into every golden snapshot ({@link LEASE_BOOT_SCRIPT} re-applies only the animations). */
 export const GUEST_SETTINGS_SCRIPT = [
   "settings put global window_animation_scale 0",
   "settings put global transition_animation_scale 0",
@@ -58,9 +58,9 @@ export interface GoldenDeps {
   kvm: KvmMode;
   /** A console/gRPC port pair reserved for this boot; `release` frees it. */
   reservePorts(): Promise<{ consolePort: number; grpcPort: number; release(): void }>;
-  /** Record the running golden boot (orphan reaping after a crash), and forget it. */
+  /** Record the running golden boot (orphan reaping after a crash), and that it ended; `stopped` false: it may still run. */
   track(record: { serial: string; pid: number; pgid: number; consolePort: number; grpcPort: number; logPath: string; startTicks?: number }): Promise<void>;
-  untrack(serial: string): Promise<void>;
+  untrack(serial: string, stopped: boolean): Promise<void>;
   /** agent-device's helper APKs to pre-install (best effort; paths where the emulator runs). */
   helperApks: readonly string[];
   logger: Pick<Console, "info" | "warn" | "error">;
@@ -288,9 +288,10 @@ export async function createGoldenSnapshot(profile: DeviceProfile, deps: GoldenD
     deps.logger.info(`[devices] golden ${profile.id}: saved after ${Math.round((Date.now() - started) / 1000)} s in total`);
     saved = true;
   } finally {
-    if (!saved && pid !== null) await stopEmulator({ exec: deps.exec, adb, env: deps.env, serial, pid, pgid, marker: deps.marker, startTicks, graceMs: 5_000, executor: x }).catch(() => undefined);
+    let stopped = true;
+    if (!saved && pid !== null) stopped = await stopEmulator({ exec: deps.exec, adb, env: deps.env, serial, pid, pgid, marker: deps.marker, startTicks, graceMs: 5_000, executor: x }).then(() => true, () => false);
     else if (!saved && pgid !== null) await signalLauncher(x, pgid, deps.marker, "SIGKILL").catch(() => false);
-    await deps.untrack(serial).catch(() => undefined);
+    await deps.untrack(serial, stopped).catch(() => undefined);
     ports.release();
   }
 }

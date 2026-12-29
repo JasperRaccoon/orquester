@@ -1,14 +1,15 @@
-/** Agent chat draft persistence and field-wise attachment/context validation (§7.4). */
+/** Agent chat draft persistence and field-wise attachment/context validation. */
 
 import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
-// Drafts (§7.4)
+// Drafts
 // ---------------------------------------------------------------------------
 
 /**
  * A composer draft: what the user has typed, attached and not sent.
  *
- * Unlike a queued message — a live intent held in memory (§7.4) — this is
+ * Unlike a queued message — a live intent held in memory — this is
  * persisted per thread, and the mounted composer writes it on every change
  * (debounced) so it genuinely survives what the component does not: a tab
  * switch, a switch to a project whose tabs unmount it, and a reload.
@@ -20,7 +21,6 @@ import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-
 export interface ComposerDraft {
   text: string;
   attachments: AttachmentRef[];
-  context: ComposerContextRecord[];
   /**
    * Passages quoted from the agent's replies, in the order they were added.
    * Absent when there are none, so a draft without quotes keeps the shape an
@@ -55,19 +55,18 @@ export const MAX_COMPOSER_QUOTES = 20;
  */
 export const MAX_COMPOSER_QUOTE_CHARS = 50_000;
 
-export const EMPTY_DRAFT: ComposerDraft = { text: "", attachments: [], context: [] };
+export const EMPTY_DRAFT: ComposerDraft = { text: "", attachments: [] };
 
 function draftIsEmpty(draft: ComposerDraft): boolean {
   return (
     draft.text.trim().length === 0 &&
     draft.attachments.length === 0 &&
-    draft.context.length === 0 &&
     (draft.quotes?.length ?? 0) === 0
   );
 }
 
 /**
- * The absolute host path an upload answered for a ref (§7.4), or undefined —
+ * The absolute host path an upload answered for a ref, or undefined —
  * the `unknown` arm never has one, an older bundle never wrote one.
  */
 export function attachmentPathOf(ref: AttachmentRef | undefined): string | undefined {
@@ -86,7 +85,8 @@ function normalisePersistedAttachment(ref: AttachmentRef): AttachmentRef {
   return rest;
 }
 
-const DRAFTS_KEY = "orquester:agent-chat-drafts";
+/** Where every thread's draft is stored (`localStorage`). */
+export const DRAFTS_KEY = "orquester:agent-chat-drafts";
 const MAX_PERSISTED_DRAFTS = 50;
 
 function isAttachmentRef(value: unknown): value is AttachmentRef {
@@ -172,11 +172,11 @@ export function parsePersistedDrafts(raw: string | null): Record<string, Compose
   } catch {
     return {};
   }
-  if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded)) {
+  if (!isRecord(decoded)) {
     return {};
   }
   const result: Record<string, ComposerDraft> = {};
-  for (const [sessionId, value] of Object.entries(decoded as Record<string, unknown>)) {
+  for (const [sessionId, value] of Object.entries(decoded)) {
     if (typeof value !== "object" || value === null) {
       continue;
     }
@@ -188,7 +188,6 @@ export function parsePersistedDrafts(raw: string | null): Record<string, Compose
     result[sessionId] = {
       text: record.text,
       attachments: parsePersistedAttachmentRefs(record.attachments),
-      context: parsePersistedContextRecords(record.context),
       ...(quotes.length > 0 ? { quotes } : {})
     };
   }

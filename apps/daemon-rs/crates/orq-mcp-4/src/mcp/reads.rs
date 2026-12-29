@@ -55,25 +55,35 @@ pub async fn require_chat_session(api: &dyn DaemonApi, session_id: &str) -> Resu
 
 /// The thread's whole retained window; any answer that is not a snapshot is an INTERNAL `ToolError`.
 pub async fn read_thread(api: &dyn DaemonApi, session_id: &str) -> Result<ThreadSnapshotPayload> {
+    json::from_value(read_thread_value(api, session_id).await?)
+}
+
+/// [`read_thread`] as it came, for a reader that an item it does not know must not stop.
+pub async fn read_thread_value(api: &dyn DaemonApi, session_id: &str) -> Result<Value> {
     let res = api.request(DaemonMethod::Get, &agent_chat_routes::thread(session_id), DaemonRequestOptions::default()).await?;
     let mut body: Value = expect_ok(res)?;
     if json::get_str(&body, &["kind"]) != Some("snapshot") {
         return Err(ToolError::new("INTERNAL", "Expected a thread snapshot.").into());
     }
-    json::from_value(body.get_mut("thread").map(Value::take).unwrap_or_default())
+    Ok(body.get_mut("thread").map(Value::take).unwrap_or_default())
 }
 
 /// The thread's head, for a reader that needs its status, its running or latest turns, its open requests, its goal, its modes or
 /// (with `reply_chars`) its last reply, and none of the retained window [`read_thread`] carries. TS's default `query` is
 /// `&ThreadHeadQuery::default()`.
 pub async fn read_thread_head(api: &dyn DaemonApi, session_id: &str, query: &ThreadHeadQuery) -> Result<ThreadHeadResponse> {
+    json::from_value(read_thread_head_value(api, session_id, query).await?)
+}
+
+/// [`read_thread_head`] as it came, like [`read_thread_value`].
+pub async fn read_thread_head_value(api: &dyn DaemonApi, session_id: &str, query: &ThreadHeadQuery) -> Result<Value> {
     let params = thread_head_query_params(query);
     let opts = DaemonRequestOptions { query: (!params.is_empty()).then_some(params), ..Default::default() };
     let body: Value = expect_ok(api.request(DaemonMethod::Get, &agent_chat_routes::thread_head(session_id), opts).await?)?;
     if !json::truthy_opt(body.get("head")) {
         return Err(ToolError::new("INTERNAL", "Expected a thread head.").into());
     }
-    json::from_value(body)
+    Ok(body)
 }
 
 fn default_retry_delay(attempt: i64) -> i64 {
@@ -82,7 +92,7 @@ fn default_retry_delay(attempt: i64) -> i64 {
 
 const RETRIES: i64 = 3;
 
-/// What [`send_command`] posts: a §6.2 command, or the account switch, which is a route of its own.
+/// What [`send_command`] posts: a command, or the account switch, which is a route of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SendCommandName {
     Command(AgentChatCommandName),
@@ -132,7 +142,7 @@ pub async fn send_command(
     Ok(CommandReceiptResponse { seq: json::get_int(&receipt, &["seq"]).unwrap_or_default() })
 }
 
-/// POST a body carrying a fresh `commandId` to any route that is idempotent by it (a §6.2 command, a fork, a merge back), retrying
+/// POST a body carrying a fresh `commandId` to any route that is idempotent by it (a command, a fork, a merge back), retrying
 /// 503 HOST_UNAVAILABLE and a request that failed with the SAME id up to 3 times: [`send_command`]'s rule. TS only casts the
 /// answer: `T = Value` never fails on a success.
 pub async fn post_idempotent<T: DeserializeOwned>(api: &dyn DaemonApi, path: &str, body: impl Serialize, opts: SendCommandOptions) -> Result<T> {

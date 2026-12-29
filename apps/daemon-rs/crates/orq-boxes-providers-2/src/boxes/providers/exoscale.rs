@@ -4,7 +4,7 @@
 //!
 //! - Auth: an IAM API key (`EXO…`) and secret. Every call is signed with
 //!   EXO2-HMAC-SHA256 (https://openapi-v2.exoscale.com/#topic-api-request-signature),
-//!   implemented here with node:crypto.
+//!   implemented here with rt::crypto.
 //! - The API is per zone (`https://api-<zone>.exoscale.com/v2`): instances live
 //!   in one zone, so the ref carries it and listing walks every zone. Instance
 //!   types and templates have the same ids in every zone.
@@ -27,12 +27,12 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::gpu_common::object;
-use orq_boxes_providers_1::boxes::providers::http::{ProviderMethod, ProviderRequest, provider_request};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{gone, iso_time, object, present, shown};
+use orq_boxes_providers_1::boxes::providers::http::{ProviderMethod, ProviderRequest, abortable_delay, is_not_found, provider_request};
 use orq_boxes_providers_1::boxes::providers::price_tables::round_usd;
 use orq_boxes_providers_1::boxes::providers::vm_common::{
-    BOX_TAG_KEY, ProviderInputError, abortable_delay, assert_kind, base64, instance_ref, is_managed_name, is_not_found, is_windows_kind, iso_or_null,
-    items, managed_box_id, number, present, read, ref_string, require_credential, shown, sort_sizes, spread, text, user_data_for, validate_with,
+    BOX_TAG_KEY, ProviderInputError, assert_kind, base64, is_managed_name, is_windows_kind, items, managed_box_id, number, read, ref_string,
+    require_credential, sort_sizes, spread, text, user_data_for, validate_with,
 };
 use rt::json::{get, truthy_opt};
 use rt::uri::encode_uri_component;
@@ -519,7 +519,7 @@ impl BoxProviderAdapter for ExoscaleAdapter {
             windows_password = password.get("password").and_then(Value::as_str).filter(|password| !password.is_empty()).map(str::to_owned);
         }
         Ok(ProviderCreateResult {
-            ref_: instance_ref([("instanceId", Some(instance_id)), ("zone", Some(zone.into()))]),
+            ref_: object([("instanceId", Some(instance_id)), ("zone", Some(zone.into()))]),
             hourly_usd,
             windows_password,
             ..Default::default()
@@ -547,12 +547,7 @@ impl BoxProviderAdapter for ExoscaleAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The instance no longer exists in Exoscale".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_not_found(&error) => Ok(gone("The instance no longer exists in Exoscale")),
             status => status,
         }
     }
@@ -591,10 +586,10 @@ impl BoxProviderAdapter for ExoscaleAdapter {
                     continue;
                 }
                 managed.push(ProviderManagedInstance {
-                    ref_: instance_ref([("instanceId", instance.get("id").cloned()), ("zone", Some(zone.as_str().into()))]),
+                    ref_: object([("instanceId", instance.get("id").cloned()), ("zone", Some(zone.as_str().into()))]),
                     box_id: managed_box_id(tag.and_then(Value::as_str), &name),
                     name,
-                    created_at: iso_or_null(instance.get("created-at"))?,
+                    created_at: iso_time(instance.get("created-at"))?,
                     state: map_state(instance.get("state")),
                 });
             }

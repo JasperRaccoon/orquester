@@ -3,7 +3,6 @@ use super::embedder::{KnowledgeEmbedKind, KnowledgeEmbedder, KnowledgeEmbedderSo
 use super::text::{CHUNKER_VERSION, EMBEDDING_INPUT_VERSION, TextSpan, chunk_body, embedding_header, embedding_passage};
 use super::vector_cache::{VectorCache, VectorCacheOptions};
 use async_trait::async_trait;
-use orq_api_5::api_pkg::KnowledgeEntry;
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeChunkScore, KnowledgeVectorHit, KnowledgeVectorIndex, KnowledgeVectorThresholds};
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
 use indexmap::IndexMap;
@@ -22,7 +21,7 @@ const FLUSH_EVERY: usize = 64;
 
 /// Chunks a save waits to embed (~0.1 s each on two CPU threads); the rest are embedded after it returns.
 pub const SYNC_EMBED_CHUNKS: usize = 12;
-/// The longest a save waits for those embeddings (spec: a save returns within about 2 s). The first one after a start also loads the model;
+/// The longest a save waits for those embeddings (a save returns within about 2 s). The first one after a start also loads the model;
 /// whatever is not done by then finishes in the background, and the entry is searchable by text meanwhile.
 pub const SYNC_EMBED_WAIT_MS: i64 = 1_200;
 
@@ -35,14 +34,8 @@ pub struct VectorEntryText {
     pub kind: String,
     pub body: Rc<str>,
 }
-impl From<&KnowledgeEntry> for VectorEntryText {
-    fn from(entry: &KnowledgeEntry) -> Self {
-        let meta = &entry.meta;
-        Self { title: meta.title.clone(), author: meta.author.clone(), handle: meta.handle.clone(), kind: meta.kind.clone(), body: entry.body.as_str().into() }
-    }
-}
 
-/// The vector cache key of an entry (retrieval spec, "Contextual chunks"): the sha256 of its embedding header and body, so a title, author,
+/// The vector cache key of an entry: the sha256 of its embedding header and body, so a title, author,
 /// handle or kind edit re-embeds and a relabel never does.
 fn vector_cache_key(header: &str, body: &str) -> String {
     crypto::sha256().update(header).update("\0").update(body).digest_hex()
@@ -72,12 +65,6 @@ impl VectorDoc {
     }
 }
 
-/// The cache being opened, and the embedder it is opened for.
-struct CacheOpening {
-    embedder: Rc<dyn KnowledgeEmbedder>,
-    done: Promise<Result<Rc<VectorCache>>>,
-}
-
 /// [`InProcessVectorIndex::embedded_ids`]'s last list: the generation and model it is of.
 type EmbeddedIds = (i64, String, Rc<[String]>);
 
@@ -91,7 +78,7 @@ pub struct InProcessVectorIndexOptions {
     pub logger: Option<Rc<dyn KnowledgeLogger>>,
 }
 
-/// The in-process [`KnowledgeVectorIndex`] (retrieval spec, "The vector index port"): every entry's chunk vectors in memory, filled from the
+/// The in-process [`KnowledgeVectorIndex`]: every entry's chunk vectors in memory, filled from the
 /// on-disk `VectorCache` and by an embed queue (saves first, then a once-per-model backfill), scored brute force. Each chunk is embedded as a
 /// passage with its entry's context header; queries are embedded as queries.
 ///
@@ -106,7 +93,7 @@ pub struct InProcessVectorIndex {
     stopped: Cell<bool>,
     changes: Cell<i64>,
     cache: RefCell<Option<Rc<VectorCache>>>,
-    cache_opening: RefCell<Option<CacheOpening>>,
+    cache_opening: RefCell<Option<Promise<()>>>,
     failed_embedder: RefCell<Option<Rc<dyn KnowledgeEmbedder>>>,
     backfilled_model: RefCell<Option<String>>,
     embed_queue: RefCell<Vec<String>>,
@@ -275,14 +262,9 @@ impl InProcessVectorIndex {
     /// Attach cached vectors to every entry now (reading the cache does not load the model).
     pub async fn load_cached(&self) {
         let Some(embedder) = self.usable_embedder().filter(|_| !self.stopped.get()) else { return };
-        match self.cache_for(&embedder).await {
-            Ok(Some(cache)) if self.is_current(&embedder, &cache) => {
-                for doc in self.all_docs() {
-                    self.attach_cached(&doc, &cache, &*embedder);
-                }
-            }
-            Ok(_) => {}
-            Err(error) => self.logger.warn(&format!("knowledge: the embedding cache could not be read ({})", error.message())),
+        let Some(cache) = self.cache_for(&embedder).await.filter(|cache| self.is_current(&embedder, cache)) else { return };
+        for doc in self.all_docs() {
+            self.attach_cached(&doc, &cache, &*embedder);
         }
     }
     /// Embed these entries first. Resolves when (up to [`SYNC_EMBED_CHUNKS`] chunks in total, and for at most [`SYNC_EMBED_WAIT_MS`], so a
@@ -342,6 +324,10 @@ impl InProcessVectorIndex {
     }
 
     fn embedder_failed(&self, embedder: &Rc<dyn KnowledgeEmbedder>, error: &Error) {
+        // A replaced embedder (released by its source) failing is no news about the current one.
+        if !self.embedders.current().is_some_and(|current| Rc::ptr_eq(&current, embedder)) {
+            return;
+        }
         let known = self.failed_embedder.borrow().as_ref().is_some_and(|failed| Rc::ptr_eq(failed, embedder));
         if !known {
             self.logger.warn(&format!("knowledge: embeddings are unavailable, searching by text only ({})", error.message()));
@@ -365,28 +351,25 @@ impl InProcessVectorIndex {
 
     /// The open cache of `embedder`'s model (opened when needed, one at a time; the cache directory holds one model's vectors). `None` once
     /// `embedder` is no longer the one to use: a cache opened for an older model is never handed out for a newer one.
-    async fn cache_for(&self, embedder: &Rc<dyn KnowledgeEmbedder>) -> Result<Option<Rc<VectorCache>>> {
+    async fn cache_for(&self, embedder: &Rc<dyn KnowledgeEmbedder>) -> Option<Rc<VectorCache>> {
         loop {
             if self.stopped.get() || !self.is_usable(embedder) {
-                return Ok(None);
+                return None;
             }
             let open = self.cache.borrow().clone();
             if let Some(cache) = open.filter(|cache| cache_matches(cache, &**embedder)) {
-                return Ok(Some(cache));
+                return Some(cache);
             }
-            let opening = self.cache_opening.borrow().as_ref().map(|opening| (Rc::ptr_eq(&opening.embedder, embedder), opening.done.clone()));
-            if let Some((same, done)) = opening {
-                // Another model's cache is being opened: wait for it, then look again.
-                let opened = done.await;
-                if same {
-                    opened?;
-                }
+            let opening = self.cache_opening.borrow().clone();
+            if let Some(opening) = opening {
+                // Maybe another model's: look again once it is open.
+                opening.await;
                 continue;
             }
-            let Some(this) = self.this.upgrade() else { return Ok(None) };
+            let this = self.this.upgrade()?;
             let opened = Deferred::new();
             let done = opened.promise();
-            *self.cache_opening.borrow_mut() = Some(CacheOpening { embedder: embedder.clone(), done: done.clone() });
+            *self.cache_opening.borrow_mut() = Some(done.clone());
             let embedder = embedder.clone();
             rt::spawn(async move {
                 this.flush_cache().await;
@@ -399,11 +382,9 @@ impl InProcessVectorIndex {
                     logger: Some(this.logger.clone()),
                 })
                 .await;
-                if let Ok(cache) = &cache {
-                    *this.cache.borrow_mut() = Some(cache.clone());
-                }
-                this.cache_opening.borrow_mut().take_if(|opening| opening.done.ptr_eq(&done));
-                opened.resolve(cache);
+                *this.cache.borrow_mut() = Some(cache);
+                this.cache_opening.borrow_mut().take_if(|opening| opening.ptr_eq(&done));
+                opened.resolve(());
             })
             .detach();
         }
@@ -502,10 +483,7 @@ impl InProcessVectorIndex {
             };
             let embedded = self.embed_batch(&ids, &embedder, &mut since_flush).await;
             if let Err(error) = &embedded {
-                // A replaced embedder (released by its source) failing is no news about the current one.
-                if self.embedders.current().is_some_and(|current| Rc::ptr_eq(&current, &embedder)) {
-                    self.embedder_failed(&embedder, error);
-                }
+                self.embedder_failed(&embedder, error);
             }
             self.release(ids);
             if matches!(embedded, Ok(BatchEnd::Stopped)) {
@@ -520,7 +498,7 @@ impl InProcessVectorIndex {
     async fn embed_batch(&self, ids: &[String], embedder: &Rc<dyn KnowledgeEmbedder>, since_flush: &mut usize) -> Result<BatchEnd> {
         // As in JS, the model is never called on the caller's stack: a query asked for right after the backfill it started goes first.
         rt::promise::after_microtasks(1).await;
-        let cache = self.cache_for(embedder).await?;
+        let cache = self.cache_for(embedder).await;
         // The embedder changed meanwhile: drop the batch (the new embedder's backfill embeds it).
         let Some(cache) = cache.filter(|cache| self.is_current(embedder, cache)) else { return Ok(BatchEnd::Next) };
         let mut todo = Vec::new();
@@ -569,7 +547,7 @@ impl InProcessVectorIndex {
         }
         *since_flush += todo.len();
         if *since_flush >= FLUSH_EVERY && self.is_current(embedder, &cache) {
-            cache.flush().await?;
+            let _ = cache.flush().await;
             *since_flush = 0;
         }
         Ok(BatchEnd::Next)

@@ -8,10 +8,9 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import {
   KNOWLEDGE_CHANNEL,
   KNOWLEDGE_DEFAULT_ACCOUNT_POLICY as AUTO,
@@ -22,6 +21,7 @@ import {
 } from "@orquester/api";
 
 import { event, graph, graphs, legalGraph, status } from "../../lib/knowledge/fixtures.test-helpers";
+import { buttonNamed, click, installDom, settle, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -33,19 +33,11 @@ let KnowledgePluginSection: typeof import("./KnowledgePluginSection").KnowledgeP
 let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
 let ApiError: typeof import("../../lib/api-client").ApiError;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "Node", "navigator", "KeyboardEvent", "MouseEvent", "FocusEvent", "Event", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
   // The transcript's timeline scrolls its list; jsdom lays nothing out.
   dom.window.HTMLElement.prototype.scrollTo = () => {};
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ useAppStore } = await import("../../store/app"));
@@ -53,15 +45,6 @@ before(async () => {
   ({ KnowledgePluginSection } = await import("./KnowledgePluginSection"));
   ({ OrquesterProvider } = await import("../../context/orquester-context"));
   ({ ApiError } = await import("../../lib/api-client"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const ACCOUNTS: AgentAccountsResponse = {
@@ -90,7 +73,7 @@ describe("the Knowledge Graph plugin section", () => {
   const agentChat = {
     stream: (sessionId: string) => {
       streamed.push(sessionId);
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
     },
     command: pending,
     switchAccount: pending,
@@ -146,12 +129,6 @@ describe("the Knowledge Graph plugin section", () => {
     resetKnowledge();
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
-
   const show = async (enabled = true) => {
     useAppStore.setState({
       api: api as never,
@@ -177,30 +154,12 @@ describe("the Knowledge Graph plugin section", () => {
 
   const doc = () => dom.window.document;
   const text = () => doc().body.textContent ?? "";
-  const buttonNamed = (name: string) => {
-    const found = [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name);
-    assert.ok(found, `a button "${name}"`);
-    return found as HTMLButtonElement;
-  };
   /** Save is offered only while there is something to save. */
   const canSave = () => [...doc().querySelectorAll("button")].some((b) => b.textContent?.trim() === "Save" && !b.disabled);
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
-  };
   const field = <T extends HTMLElement>(label: string): T => {
     const element = [...doc().querySelectorAll("label")].find((l) => l.textContent?.trim() === label);
     assert.ok(element, `a field "${label}"`);
     return doc().getElementById(element.htmlFor) as T;
-  };
-  const type = async (input: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
   };
   /** A strategy card of the account policy editor. */
   const radioNamed = (name: string): HTMLButtonElement => {
@@ -260,8 +219,8 @@ describe("the Knowledge Graph plugin section", () => {
     assert.match(text(), /Linking paused: every Claude account is at its usage limit/);
     assert.match(text(), /Every account is limited\./);
     assert.match(text(), /Update · finished · 2h ago · took 4m/);
-    assert.match(text(), /3 entries · 48 tasks · 1.2M in · 34k out/);
-    assert.match(text(), /Tokens this week\s*2k in · 500 out/);
+    assert.match(text(), /3 entries · 48 tasks · 1.23M in · 34K out/);
+    assert.match(text(), /Tokens this week\s*2K in · 500 out/);
     assert.match(text(), /Tokens in total\s*9M in · 1M out/);
     assert.match(text(), /myKG exited with 1/);
   });
@@ -363,7 +322,7 @@ describe("the Knowledge Graph plugin section", () => {
       "Main2 entries · 3 concepts · 2 collections · Linking idle",
       "Legalprivate37 entries · 210 concepts · 2 collections · Linking…"
     ]);
-    assert.match(text(), /Tokens this week\s*3k in · 300 out/, "every graph's tokens together");
+    assert.match(text(), /Tokens this week\s*3K in · 300 out/, "every graph's tokens together");
     assert.equal(rows.querySelector('[data-knowledge-graph="kg_root000000"]')?.getAttribute("aria-pressed"), "true", "the graph the Knowledge tab shows");
     assert.doesNotMatch(text(), /A contract could not be linked/);
 
@@ -412,12 +371,35 @@ describe("the Knowledge Graph plugin section", () => {
     }
   });
 
+  it("a refused rebuild's message goes when another graph is picked", async () => {
+    await show();
+    const whole = {
+      ...api,
+      listKnowledgeGraphs: async () => graphs([graph(), legalGraph()]),
+      getKnowledgeStatus: async (_signal?: AbortSignal, graphId?: string | null) => status({ graphId: graphId ?? "kg_root000000" }),
+      rebuildKnowledge: async () => {
+        throw new ApiError(409, "POST", "/api/knowledge/rebuild", {}, { code: "KNOWLEDGE_BUSY", message: "A run is already going." });
+      }
+    };
+    useAppStore.setState({ api: whole as never });
+    await settle();
+    // The graph picked is remembered between sessions.
+    await click(doc().querySelector('[data-knowledge-graph="kg_root000000"]')!);
+    await click(buttonNamed("Rebuild “Main”"));
+    await click(buttonNamed("Rebuild"));
+    assert.match(text(), /A run is already going\./);
+
+    await click(doc().querySelector('[data-knowledge-graph="kg_legal00000"]')!);
+    assert.ok(buttonNamed("Rebuild “Legal”"));
+    assert.doesNotMatch(text(), /A run is already going/);
+  });
+
   it("opens the Knowledge view and closes Settings, with no project open too", async () => {
     await show();
     useAppStore.setState({ currentProject: null, settingsOpen: true });
     await settle();
     const open = buttonNamed("Open Knowledge");
-    assert.equal(open.disabled, false);
+    assert.equal(open?.disabled, false);
     await click(open);
     assert.equal(useAppStore.getState().settingsOpen, false);
     assert.equal(useAppStore.getState().knowledgeView.open, true);

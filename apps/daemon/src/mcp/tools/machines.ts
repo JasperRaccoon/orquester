@@ -1,7 +1,7 @@
 /**
- * Catalog family `machines` (tailnet machines spec 2026-11-22 §4.1.8, §4.8, §5): `list_machines`, the
- * owner's tailnet and paired machines this chat may use, and `wake_machine`, Wake-on-LAN for one of
- * them. Chat-only, advertised only while at least one machine is visible to agents
+ * Catalog family `machines`: `list_machines`, the owner's tailnet and paired machines
+ * this chat may use, and `wake_machine`, Wake-on-LAN for one of them. Chat-only,
+ * advertised only while at least one machine is visible to agents
  * (`session-tools/manifest.ts`).
  *
  * `wake_machine` follows the machine's visibility: a Free-use machine wakes without a card; an
@@ -14,18 +14,19 @@
  *
  * The daemon decides what is visible: `GET machineRoutes.list` with the chat's agent principal
  * answers only machines that are not Hidden, not the daemon's own host and not switched off for
- * every use, with the SSH alias this chat may use right now. Nothing here filters or knows about
+ * every use, with the SSH command this chat may use right now. Nothing here filters or knows about
  * Hidden machines.
  *
- * Everything goes through `DaemonApi` (D-1): this module imports types and pure contracts only.
+ * Everything goes through `DaemonApi`: this module imports types and pure contracts only.
  */
 
 import { z } from "zod";
 import { machineRoutes, MACHINE_OS_LABELS, type ApprovalPreviewSection, type MachineResponse, type MachinesResponse, type MachineSummary, type WakeMachineResponse } from "@orquester/api";
 
-import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext } from "../catalog/contract.ts";
+import { chatCaller, defineTool, MUTATING, ownChatClaim, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { expectOk, ToolError, unwrap } from "../errors.ts";
+import { UNATTENDED_WARNING } from "./boxes.ts";
 
 /** One machine as `list_machines` shows it. */
 function machineView(machine: MachineSummary): Record<string, unknown> {
@@ -40,7 +41,9 @@ function machineView(machine: MachineSummary): Record<string, unknown> {
       commands_and_ssh: machine.capabilities.commands,
       agent_chats_and_projects: machine.capabilities.chats
     },
-    ...(machine.sshAlias ? { ssh_alias: machine.sshAlias } : {}),
+    can_create_box: !machine.createBoxBlock,
+    ...(machine.createBoxBlock ? { create_box_block: machine.createBoxBlock } : {}),
+    ...(machine.sshAlias && machine.sshCommand ? { ssh_alias: machine.sshAlias, ssh_command: machine.sshCommand } : {}),
     can_wake: machine.wake.canWake
   };
 }
@@ -49,32 +52,24 @@ const listMachines = defineTool({
   name: "list_machines",
   title: "List the owner's machines",
   description:
-    "The owner's own machines you may use: name, OS, state (ready, offline, asleep, not-paired, pairing), visibility, capabilities, ssh_alias (run `ssh <alias>` from bash when present) and can_wake (wake_machine turns it on). \"ask first\": using it needs the owner's approval card (create_box with provider \"byo\"); \"free use\": no card.",
+    "The owner's own machines you may use: name, OS, state (ready, offline, asleep, not-paired, pairing), visibility, capabilities, can_create_box (whether create_box with provider \"byo\" can take it now; if not, create_box_block says why it is not), ssh_command (when present, run it from bash as it is) and can_wake (wake_machine turns it on). \"ask first\": using it needs the owner's approval card (create_box); \"free use\": no card.",
   input: {},
   audiences: ["chat"],
   toolset: "machines",
   tier: "read",
-  scope: async (_args, ctx) => ({ projects: [], sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [], self: "allow", reads: "metadata", writes: false, causesTurnIn: [] }),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "metadata", false),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(_args, { api, caller }) {
-    if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "list_machines is a chat tool.");
-    const res = await api.request("GET", machineRoutes.list);
-    if (res.status >= 400) throw daemonError(res);
-    const machines = (res.body as MachinesResponse).machines.map(machineView);
+    chatCaller(caller, "list_machines");
+    const machines = expectOk<MachinesResponse>(await api.request("GET", machineRoutes.list)).machines.map(machineView);
     return machines.length > 0 ? { machines } : { machines, note: "None of the owner's machines is available to agents right now." };
   }
 });
 
 /** The machine as this chat may see it; throws the daemon's refusal (`MACHINE_NOT_FOUND` for an unknown or Hidden one). */
 async function visibleMachine(api: DaemonApi, machineId: string): Promise<MachineSummary> {
-  const res = await api.request("GET", machineRoutes.machine(machineId));
-  if (res.status >= 400) throw daemonError(res);
-  return (res.body as MachineResponse).machine;
+  return expectOk<MachineResponse>(await api.request("GET", machineRoutes.machine(machineId))).machine;
 }
-
-const UNATTENDED_WARNING =
-  "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
 
 /** The "Wake <machine>" card of an Ask-first machine. */
 function wakeCard(machine: MachineSummary, unattended: boolean): ApprovalPreview {
@@ -98,10 +93,6 @@ function wakeCard(machine: MachineSummary, unattended: boolean): ApprovalPreview
   return { title: `Wake ${machine.name}`, scopeLabel: "Your own machine", sections, pins: { machineId: machine.id }, ungrantable: true };
 }
 
-function wakeScope(ctx: ScopeContext): ScopeClaim {
-  return { projects: [], sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [], self: "allow", reads: "metadata", writes: true, causesTurnIn: [] };
-}
-
 const wakeMachine = defineTool({
   name: "wake_machine",
   title: "Wake one of the owner's machines",
@@ -116,7 +107,7 @@ const wakeMachine = defineTool({
   // A card unless `scope` found a Free-use machine.
   spendFamily: (_args, scope) => (scope.resolved && scope.resolved.spendFamily === undefined ? undefined : "machines"),
   async scope(args, ctx) {
-    const claim = wakeScope(ctx);
+    const claim = ownChatClaim(ctx, "metadata", true);
     if (ctx.caller.kind !== "thread") return claim;
     try {
       const machine = await visibleMachine(ctx.api, args.machine_id);
@@ -127,14 +118,13 @@ const wakeMachine = defineTool({
     }
   },
   async approval(args, ctx) {
-    if (ctx.caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "wake_machine is a chat tool.");
+    const caller = chatCaller(ctx.caller, "wake_machine");
     const machine = await visibleMachine(ctx.api, args.machine_id);
-    return wakeCard(machine, ctx.caller.workflowOwned || ctx.caller.exchange !== null);
+    return wakeCard(machine, caller.workflowOwned || caller.exchange !== null);
   },
   annotations: { ...MUTATING, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, approval }) {
-    if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "wake_machine is a chat tool.");
+    chatCaller(caller, "wake_machine");
     const machine = await visibleMachine(api, args.machine_id);
     const approved = approval?.pins?.machineId === machine.id;
     // Fail closed: without the approved card only a machine that is Free use now.
@@ -146,13 +136,9 @@ const wakeMachine = defineTool({
     if (approved) {
       // After the card: the daemon-internal wake (the route wakes only Free-use machines for an agent).
       if (!api.machineWakeApproved) throw new ToolError("MACHINES_UNAVAILABLE", "Waking machines is not available here.");
-      const outcome = await api.machineWakeApproved(machine.id);
-      if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
-      result = outcome.value;
+      result = unwrap(await api.machineWakeApproved(machine.id));
     } else {
-      const res = await api.request("POST", machineRoutes.wake(machine.id));
-      if (res.status >= 400) throw daemonError(res);
-      result = res.body as WakeMachineResponse;
+      result = expectOk<WakeMachineResponse>(await api.request("POST", machineRoutes.wake(machine.id)));
     }
     if (!result.sent) {
       return { machine_id: machine.id, sent: false, problem: result.problem?.message ?? "Nothing could send the wake packet.", ...(result.problem?.fix ? { fix: result.problem.fix } : {}) };

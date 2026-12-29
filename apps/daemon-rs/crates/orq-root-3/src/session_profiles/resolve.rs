@@ -1,25 +1,26 @@
 //! Port of apps/daemon/src/session-profiles/resolve.ts
 //!
-//! Agent Profiles, what one agent gets from a profile (spec §4.1, §4.2): the input every per-agent preparer consumes
+//! Agent Profiles, what one agent gets from a profile: the input every per-agent preparer consumes
 //! ([`ResolvedAgentProfile`]).
 //!
 //! Pure: `store.read_source(profile_id)` does the reading (and holds the secret values); [`resolve_for_agent`] only filters and
 //! shapes. An item is in the result when it is enabled, readable, its scope includes the agent, and the agent can express it. An
-//! enabled, in-scope item that cannot be used is listed in `skipped` with the reason: never silently dropped, and it never blocks
-//! the other items or agents.
+//! enabled, in-scope item that cannot be used is listed in `skipped` with the reason (the lifecycle logs it): never silently
+//! dropped, and it never blocks the other items or agents.
 //!
-//! Commands are NOT converted here: Codex ships them as skills, and that is the Codex preparer's job (spec §4.1).
+//! Commands are NOT converted here: Codex ships them as skills, and that is the Codex preparer's job.
 //!
 //! The result carries REAL secret values (MCP env/headers): never log it (its `Debug` text included), never return it from a route,
 //! never put it in argv.
 use indexmap::{IndexMap, IndexSet};
 use super::layout::profile_layout;
 use orq_api_5::api_pkg::{
-    MCP_TRANSPORTS, McpTransport, PROFILE_HOOK_EVENTS, SESSION_PROFILE_AGENTS, SESSION_PROFILE_DEFAULT_SETTINGS, SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN,
-    SessionProfileAgentId, SessionProfileAgentScope, SessionProfileItemKind, SessionProfileSettings, session_profile_scope_problem,
+    AGENT_PROFILE_AGENT_LABELS, MCP_TRANSPORTS, McpTransport, PROFILE_HOOK_EVENTS, SESSION_PROFILE_AGENTS, SESSION_PROFILE_DEFAULT_SETTINGS,
+    SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN, SessionProfileAgentId, SessionProfileAgentScope, SessionProfileItemKind, SessionProfileSettings,
+    session_profile_scope_problem,
 };
 use orq_config_3::config_pkg::{
-    SessionProfileItemEntry, SessionProfileItemRecord, SessionProfileItemRecordBody, SessionProfileItemRecordKind, SessionProfileItemSecrets, SessionProfileMcpTransport, SessionProfileScopeRecord, SessionProfileSettingsRecord,
+    SessionProfileItemEntry, SessionProfileItemRecord, SessionProfileItemRecordBody, SessionProfileItemRecordKind, SessionProfileItemSecrets, SessionProfileMcpRecord, SessionProfileMcpTransport, SessionProfileScopeRecord, SessionProfileSettingsRecord,
 };
 use rt::json::{Map, Value};
 use serde::{Deserialize, Serialize};
@@ -158,7 +159,7 @@ pub struct ResolvedAgentProfile {
     pub skipped: Vec<ResolvedSkippedItem>,
 }
 
-/// The profile's settings with every default filled in (spec §4.3). The record keeps values raw (a newer build's shape survives a
+/// The profile's settings with every default filled in. The record keeps values raw (a newer build's shape survives a
 /// rewrite); one that does not read is the default here.
 pub fn resolve_session_profile_settings(record: Option<&SessionProfileSettingsRecord>) -> SessionProfileSettings {
     let defaults = &*SESSION_PROFILE_DEFAULT_SETTINGS;
@@ -216,21 +217,13 @@ pub fn item_unsupported_reason(record: &SessionProfileItemRecord, agent: Session
     }
     match &record.body {
         SessionProfileItemRecordBody::Mcp { mcp } if !MCP_TRANSPORTS[agent].contains(&mcp_transport(mcp.transport)) => {
-            Some(format!("{} has no {} MCP transport.", agent_label(agent), mcp.transport))
+            Some(format!("{} has no {} MCP transport.", AGENT_PROFILE_AGENT_LABELS[agent], mcp.transport))
         }
         SessionProfileItemRecordBody::Hook { hook } if !PROFILE_HOOK_EVENTS[agent].contains(&hook.event.as_str()) => {
-            Some(format!("{} has no \"{}\" hook event.", agent_label(agent), hook.event))
+            Some(format!("{} has no \"{}\" hook event.", AGENT_PROFILE_AGENT_LABELS[agent], hook.event))
         }
         _ => None,
     }
-}
-
-fn agent_label(agent: SessionProfileAgentId) -> String {
-    if agent == SessionProfileAgentId::Opencode {
-        return "OpenCode".to_owned();
-    }
-    let (first, rest) = agent.as_str().split_at(1);
-    first.to_uppercase() + rest
 }
 
 fn in_scope(record: &SessionProfileItemRecord, agent: SessionProfileAgentId) -> bool {
@@ -240,7 +233,8 @@ fn in_scope(record: &SessionProfileItemRecord, agent: SessionProfileAgentId) -> 
     }
 }
 
-fn mcp_transport(transport: SessionProfileMcpTransport) -> McpTransport {
+/// The wire's name of a stored server's transport.
+pub fn mcp_transport(transport: SessionProfileMcpTransport) -> McpTransport {
     match transport {
         SessionProfileMcpTransport::Stdio => McpTransport::Stdio,
         SessionProfileMcpTransport::Http => McpTransport::Http,
@@ -248,7 +242,8 @@ fn mcp_transport(transport: SessionProfileMcpTransport) -> McpTransport {
     }
 }
 
-fn item_kind(kind: SessionProfileItemRecordKind) -> SessionProfileItemKind {
+/// The wire's name of a stored record's kind.
+pub fn item_kind(kind: SessionProfileItemRecordKind) -> SessionProfileItemKind {
     match kind {
         SessionProfileItemRecordKind::Skill => SessionProfileItemKind::Skill,
         SessionProfileItemRecordKind::Command => SessionProfileItemKind::Command,
@@ -258,11 +253,20 @@ fn item_kind(kind: SessionProfileItemRecordKind) -> SessionProfileItemKind {
     }
 }
 
-/// Picks `keys` out of `values`; the first missing key when one has no value. (TS tells the two apart by a `missing` property, so
-/// there a variable named `missing` reads as a missing one and its VALUE ends up in the reason; here it is a variable like any other.)
+/// Picks `keys` out of `values`; the first missing key when one has no value.
 fn pick_secrets(keys: Option<&[String]>, values: Option<&IndexMap<String, String>>) -> Result<IndexMap<String, String>, String> {
     let pick = |key: &String| values.and_then(|values| values.get(key)).map(|value| (key.clone(), value.clone())).ok_or_else(|| key.clone());
     keys.unwrap_or_default().iter().map(pick).collect()
+}
+
+/// The env and header keys of an MCP item that have no stored value.
+pub fn missing_secret_keys(mcp: &SessionProfileMcpRecord, secrets: Option<&SessionProfileItemSecrets>) -> Vec<String> {
+    let without = |keys: &Option<Vec<String>>, values: Option<&IndexMap<String, String>>| -> Vec<String> {
+        keys.iter().flatten().filter(|key| values.is_none_or(|values| !values.contains_key(*key))).cloned().collect()
+    };
+    let mut missing = without(&mcp.env_keys, secrets.and_then(|secrets| secrets.env.as_ref()));
+    missing.extend(without(&mcp.header_keys, secrets.and_then(|secrets| secrets.headers.as_ref())));
+    missing
 }
 
 /// [`ResolvedAgentProfile`] of `source` for `agent` (see the module header).

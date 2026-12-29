@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/projects.ts
 //!
-//! Automated workflows: the projects a run works in (spec §5.10). Existing projects resolve by the MCP's rule
+//! Automated workflows: the projects a run works in. Existing projects resolve by the MCP's rule
 //! (`resolve_project`: `<workspacesDir>/<ws>/<project>`, realpath inside fsRoot, an existing directory). Temporary projects are
 //! made and removed through the daemon's OWN routes (`POST/DELETE /api/workspaces/:ws/projects…`, in-process over
 //! [`DaemonApi`]), so every gate a user meets applies: the workspace's git account for a clone, the non-empty-directory

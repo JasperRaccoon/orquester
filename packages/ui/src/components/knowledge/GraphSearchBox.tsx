@@ -9,17 +9,12 @@ import type { KnowledgeCollectionView, KnowledgeMatchBand, KnowledgeSearchHit, K
 
 import { Input, SkeletonRows } from "../ui";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { ErrorLine } from "./parts";
 import { SearchClearButton } from "../right-rail/primitives";
 import { entryByline, searchHitKey, viaBadges } from "./knowledge.logic";
-import {
-  bandLabel,
-  highlightParts,
-  readEntryMatch,
-  SEARCH_NAV_EMPTY,
-  searchNavReducer,
-  showAllLabel
-} from "./graph-search.logic";
+import { Highlighted } from "./KnowledgeResultCards";
+import { BAND_LABEL, SEARCH_NAV_EMPTY, searchNavReducer, showAllLabel } from "./graph-search.logic";
 
 export type GraphSearchState =
   | { status: "idle" }
@@ -109,6 +104,7 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
   }, [showing]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKey(event)) return;
     if (event.key === "Escape") {
       event.stopPropagation();
       // A search input clears itself on Escape (Chromium, Electron): the first press only closes the list.
@@ -225,21 +221,6 @@ const BAND_CLASS: Record<KnowledgeMatchBand, string> = {
   weak: "text-neutral-500"
 };
 
-/** Text with the query terms marked; every part is rendered as text, never as HTML. */
-const Highlighted: React.FC<{ text: string; terms: readonly string[] }> = ({ text, terms }) => (
-  <>
-    {highlightParts(text, terms).map((part, i) =>
-      part.hit ? (
-        <mark key={i} className="rounded-[2px] bg-warn-soft/60 px-px text-neutral-50">
-          {part.text}
-        </mark>
-      ) : (
-        <React.Fragment key={i}>{part.text}</React.Fragment>
-      )
-    )}
-  </>
-);
-
 const SearchOption: React.FC<{
   id: string;
   index: number;
@@ -249,7 +230,7 @@ const SearchOption: React.FC<{
   onPick: (hit: KnowledgeSearchHit) => void;
   onPoint: () => void;
 }> = ({ id, index, hit, selected, collections, onPick, onPoint }) => {
-  const match = readEntryMatch(hit);
+  const match = hit.kind === "entry" ? hit.match : undefined;
   const terms = match?.terms ?? [];
   return (
     <li
@@ -279,7 +260,7 @@ const SearchOption: React.FC<{
             </span>
             {match && (
               <span className="flex flex-wrap items-baseline gap-x-1.5 text-xs text-neutral-500">
-                <span className={BAND_CLASS[match.band]}>{bandLabel(match.band)}</span>
+                <span className={BAND_CLASS[match.band]}>{BAND_LABEL[match.band]}</span>
                 {viaBadges(match).map((badge) => (
                   <span key={badge.key} className="max-w-[12rem] truncate">
                     {badge.label}

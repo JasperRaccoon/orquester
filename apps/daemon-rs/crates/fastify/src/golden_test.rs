@@ -1,9 +1,10 @@
 //! The apps of `tests/oracle/apps.mjs`, answering what the real fastify did: on the wire, to `inject`, and in the log.
 use crate::*;
 use bytes::Bytes;
+use rt::buffer::{from_latin1, to_latin1};
 use rt::net::{ConnectOptions, connect};
-use rt::stream::{Readable, Transform, TransformOptions};
-use rt::{Error, json, spawn};
+use rt::stream::Readable;
+use rt::{Error, json};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -66,9 +67,6 @@ fn replies(options: FastifyOptions, _: Say) -> Fastify {
     });
     app.get("/send-error", |_, reply| async move { reply.code(503).send(Error::new("later")) });
     app.get("/type-error", |_, _| async { Err::<(), _>(Error::type_error("not a thing")) });
-    app.get("/redirect", |_, reply| async move { reply.redirect("/else where") });
-    app.get("/redirect-301", |_, reply| async move { reply.redirect_with("/moved", 301) });
-    app.get("/redirect-code", |_, reply| async move { reply.code(307).redirect("/kept") });
     app.get("/json-text", |_, reply| async move { reply.type_("application/json").send("{\"raw\":1}") });
     app.get("/json-object", |_, reply| async move { reply.type_("application/problem+json").send(json!({ "a": 1 })) });
     app.get("/json-semicolon", |_, reply| async move { reply.type_("application/json;").send(json!({ "a": 1 })) });
@@ -99,7 +97,6 @@ fn replies(options: FastifyOptions, _: Say) -> Fastify {
     app.get("/bad-code", |_, reply| async move { reply.code(999).send("never") });
     app.get("/bad-header", |_, reply| async move { reply.header("x-bad", "a\nb").send("never") });
     app.get("/length", |_, reply| async move { reply.header("content-length", "3").send("wrong") });
-    app.get("/serializer", |_, reply| async move { reply.type_("text/yaml").serializer(|o| Ok(format!("a: {}", o["a"]))).send(json!({ "a": 5 })) });
     app.get("/stream-fails", |_, _| async {
         Ok(Readable::new(rt::stream::ReadableOptions::new().read(|this, _| this.destroy_with(error("no disk", json!({ "statusCode": 507 }))))))
     });
@@ -111,9 +108,7 @@ fn replies(options: FastifyOptions, _: Say) -> Fastify {
     app.get("/get-headers", |_, reply| async move {
         reply.header("X-One", "1");
         let text = |name: &str| reply.get_header(name).map(|v| v.to_string());
-        let all: serde_json::Map<String, Value> = reply.get_headers().iter().map(|(k, v)| (k.to_string(), v.to_string().into())).collect();
-        let (has, one, none) = (reply.has_header("x-one"), text("X-ONE"), text("no"));
-        Ok(json!({ "has": has, "one": one, "none": none, "all": all, "code": reply.status_code(), "sent": reply.sent() }))
+        Ok(json!({ "one": text("X-ONE"), "none": text("no"), "code": reply.status_code(), "sent": reply.sent() }))
     });
     app
 }
@@ -202,28 +197,11 @@ fn scopes(options: FastifyOptions, say: Say) -> Fastify {
     };
     app.on_request(note("root onRequest"));
     let s = say.clone();
-    app.pre_parsing(move |request, _, payload| {
-        s("root preParsing".into());
-        async move {
-            if request.header("x-upper").is_none() {
-                return Ok(Some(payload));
-            }
-            let upper = Transform::new(TransformOptions::new().transform(|_, c, done| done.push(rt::stream::text(&c).to_uppercase())));
-            payload.pipe(&*upper);
-            Ok(Some(upper.as_readable().clone()))
-        }
-    });
-    let s = say.clone();
     app.pre_validation(move |request, _| {
         s(format!("root preValidation {}", if request.body().is_undefined() { "undefined" } else if request.body().text().is_some() { "string" } else { "object" }));
         async { Ok(()) }
     });
     app.pre_handler(note("root preHandler"));
-    let s = say.clone();
-    app.pre_serialization(move |_, _, payload| {
-        s("root preSerialization".into());
-        async move { Ok(payload.to_value().filter(Value::is_array).map(|v| json!({ "wrapped": v }))) }
-    });
     let s = say.clone();
     app.on_send(move |_, reply, payload| {
         let kind = match payload {
@@ -241,23 +219,16 @@ fn scopes(options: FastifyOptions, say: Say) -> Fastify {
         s(format!("root onResponse {}", reply.status_code()));
         async { Ok(()) }
     });
-    let s = say.clone();
-    app.on_error(move |_, _, error| {
-        s(format!("root onError {}", error.message()));
-        async { Ok(()) }
-    });
     app.get("/plain", |_, _| async { Ok("plain") });
     app.post("/plain", |request, _| async move { Ok(request.body_value()) });
     let s = say.clone();
-    let mut own = RouteOptions::default()
-        .on_request(note("own onRequest 1"))
-        .on_request(note("own onRequest 2"))
-        .pre_handler(move |_, reply| {
-            s("own preHandler".into());
-            reply.header("x-own", "1");
-            async { Ok(()) }
-        })
-        .error_handler(|error, _, reply| async move { reply.code(400).send(json!({ "own": error.message() })) });
+    let mut own = RouteOptions::default().error_handler(|error, _, reply| async move { reply.code(400).send(json!({ "own": error.message() })) });
+    own.hooks.on_request = vec![handler(note("own onRequest 1")), handler(note("own onRequest 2"))];
+    own.hooks.pre_handler.push(handler(move |_, reply| {
+        s("own preHandler".into());
+        reply.header("x-own", "1");
+        async { Ok(()) }
+    }));
     own.hooks.on_send.push(Rc::new(|_, _, payload| Box::pin(async move { Ok(Some(format!("[{}]", payload.text().unwrap_or("[object Object]")).into())) })));
     let s = say.clone();
     own.hooks.on_response.push(handler(move |_, _| {
@@ -285,10 +256,11 @@ fn scopes(options: FastifyOptions, say: Say) -> Fastify {
             async move { reply.code(status).send(json!({ "a": error.message() })) }
         });
         let (first, then) = (s.clone(), s.clone());
-        let options = RouteOptions::default().pre_handler(move |_, _| {
+        let mut options = RouteOptions::default();
+        options.hooks.pre_handler.push(handler(move |_, _| {
             first("a 404 preHandler".into());
             async { Ok(()) }
-        });
+        }));
         scope.set_not_found_handler_with(options, move |request, reply| {
             then("a 404".into());
             async move { reply.code(404).send(json!({ "a": "none", "url": request.url(), "is404": request.is_404() })) }
@@ -327,8 +299,7 @@ fn scopes(options: FastifyOptions, say: Say) -> Fastify {
     });
     let s = say.clone();
     app.register_with(RegisterOptions::prefix("c"), move |scope| async move {
-        let slash = RouteOptions { prefix_trailing_slash: PrefixTrailingSlash::Slash, ..Default::default() };
-        scope.get_with("/", slash, |_, _| async { Ok("c with a slash") });
+        scope.get("/", |_, _| async { Ok("c root") });
         scope.get("/late", |_, _| async { Ok("late") });
         scope.on_request(move |_, reply| {
             s("c onRequest".into());
@@ -379,9 +350,6 @@ fn golden() -> indexmap::IndexMap<String, Entry> {
     serde_json::from_str(include_str!("../tests/golden/http.json")).unwrap()
 }
 
-pub(crate) fn latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| char::from(*b)).collect()
-}
 /// Sends the bytes of `text`, and answers everything until the server closes.
 pub(crate) async fn exchange(port: u16, text: &str) -> String {
     let socket = connect(ConnectOptions { port, host: Some("127.0.0.1".into()), ..Default::default() });
@@ -394,9 +362,9 @@ pub(crate) async fn exchange(port: u16, text: &str) -> String {
     socket.once_close(move || {
         close.resolve(());
     });
-    socket.write(text.chars().map(|c| c as u8).collect::<Vec<u8>>());
+    socket.write(from_latin1(text));
     closed.promise().await;
-    let got = latin1(&got.borrow());
+    let got = to_latin1(&got.borrow());
     rt::re!(r"\r\nDate: [^\r]*", "g").replace(&got, "\r\nDate: now")
 }
 /// A line without what changes from run to run. The order of an error's own properties is not kept.
@@ -462,7 +430,7 @@ async fn run(name: &str, build: fn(FastifyOptions, Say) -> Fastify) {
                 (k.to_string(), v)
             })
             .collect();
-        let got = (r.status_code, r.status_message.clone(), headers, latin1(&r.raw_payload), said.take());
+        let got = (r.status_code, r.status_message.clone(), headers, to_latin1(&r.raw_payload), said.take());
         let want = (i.status, i.message, i.headers, i.body, i.said);
         if got != want {
             failures.push(format!("{line}\n  want {want:?}\n  got  {got:?}"));
@@ -500,5 +468,4 @@ async fn log_lines() {
     let host = json::quote(&rt::os::hostname());
     let want = format!(r#"^\{{"level":40,"time":\d+,"pid":{},"hostname":{host},"module":"m","n":1,"msg":"text \\"quoted\\"\\n"\}}\n$"#, rt::process::pid());
     assert!(rt::Regex::new(&want, "").unwrap().test(&line), "{line}");
-    spawn(async {}).detach();
 }

@@ -1,20 +1,19 @@
 //! Port of apps/daemon/src/mcp/tools/messages.ts
 //!
-//! Catalog family module `messages` (Conversation: `create_session`, `send_message`; unified MCP design 2026-10-15 §4 rows 10 and 13,
-//! §8).
+//! Catalog family module `messages` (Conversation:
+//! `create_session`, `send_message`).
 //!
 //! The agent-to-agent conversation: `create_session` opens a chat (for a chat caller as its `opened` child or its `delegate` task,
-//! `agent_created`, §13 c) and `send_message` talks to one, each with a reply mode: `wait` returns the final reply of the turn that
+//! `agent_created`) and `send_message` talks to one, each with a reply mode: `wait` returns the final reply of the turn that
 //! accepts the message, `notify` (chat only) delivers it later as a new message, `none` is fire and forget. Reply-requesting messages
 //! go through the reply-subscription routes (socket-only): persisted before posting and bound to the turn that accepts them.
 //!
-//! The steer-and-await path (`dispatch_turn` with `wait`, `await_turn`) serves an old agent host's `thread_send {wait}` alias (spec
-//! §14.1); `reply: "none"` is `dispatch_turn` without the wait.
-use super::{object_of, row, set, set_text, spread};
+//! The steer-and-await path (`dispatch_turn` with `wait`, `await_turn`) serves an old agent host's `thread_send {wait}` alias;
+//! `reply: "none"` is `dispatch_turn` without the wait.
 use indexmap::IndexMap;
 use orq_agent_chat_2::agent_chat::waits::as_waiter;
 use orq_api_5::api_pkg::{
-    AgentConversationHome, ApprovalPreviewFieldRow, ApprovalPreviewSection, CreateSessionRequest, RegistryKind, SessionStatus,
+    AgentConversationHome, ApprovalPreviewFieldRow, CreateSessionRequest, RegistryKind, SessionStatus,
     SessionSummary, ToolsetId,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -29,7 +28,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonChatBoxTarget, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes, to_safe_tool_error};
 use orq_mcp_2::mcp::addressing::{caller_host_path, canonical_project, real_path_in_sandbox, resolve_project};
 use orq_mcp_2::mcp::attachments::{ATTACHMENT_INPUT_SCHEMA, AttachmentInput, MAX_ATTACHMENTS, UploadInlineAttachmentsOptions, upload_inline_attachments};
@@ -41,24 +40,25 @@ use orq_mcp_4::mcp::profiles::{ResolvedProfile, resolve_profile_arg};
 use orq_mcp_4::mcp::reads::{SendCommandOptions, list_sessions, read_session, read_thread, read_thread_head, require_chat_session, send_command};
 use orq_mcp_4::mcp::views::{PendingRequestViews, SessionDetail, build_view_context, chat_detail, fit_detail};
 use orq_mcp_5::mcp::wait::{
-    Off, TurnBaseline, TurnOutcome, WaitForTurnOptions, WaitWhileWorkingOptions, WorkState, await_reply_subscription, pause, remaining_from, turn_baseline,
+    SessionEvents, TurnBaseline, TurnOutcome, WaitForTurnOptions, WaitWhileWorkingOptions, WorkState, await_reply_subscription, remaining_from, turn_baseline,
     wait_for_turn, wait_while_working,
 };
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, ProvenanceOptions, ScopeClaim, ScopeContext, ScopeReads,
-    ScopeSelf, ThreadCaller, Tier, ToolResultKind, ToolSpec, define_tool,
+    ScopeSelf, ThreadCaller, Tier, ToolSpec, agent_label, define_tool,
 };
 use orq_mcp_gate_1::mcp::gate::turn_policy::{NEW_SESSION, opened_thread_runtime_mode, runtime_modes_up_to};
 use orq_mcp_tools_1::mcp::tools::boxes::{ACCOUNT_SPEND, BOX_ACCOUNT_PIN, BoxAccountExposure, box_account_card, exposed_box, require_box_account_card};
-use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, agent_label, chat_thread_ref, session_card, session_claim};
+use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, chat_thread_ref, session_card, session_claim};
 use orq_mcp_tools_3::mcp::tools::sessions::{MAX_RUNNING_SESSIONS_PER_PROJECT, OPTIONS_SCHEMA, RUNTIME_MODE_SCHEMA};
-use rt::json::{self, Map, Value};
-use rt::path::{is_absolute, relative, resolve};
+use rt::json::{self, Map, Value, object_of, set, set_text};
+use rt::path::{is_inside, resolve};
 use rt::promise::Deferred;
 use rt::time::monotonic_ms;
-use rt::{Result, crypto, date, fs, str16};
+use rt::{Promise, Result, crypto, date, fs, str16};
 use serde::{Deserialize, Serialize};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use zod::z;
@@ -66,7 +66,7 @@ use zod::z;
 /// How long a needs-input the snapshot contradicts waits for the summary to move before looking again anyway: just past one host poll
 /// (`SUMMARY_POLL_INTERVAL_MS`, 1.5 s, `agent_chat/summary.rs`). The session's next bus event normally ends the wait first.
 const STALE_RECHECK_MS: f64 = 2_000.0;
-/// How long send_message waits for the answer to a `/goal` the host runs itself (goals §5.1), counted from when the session is up (the
+/// How long send_message waits for the answer to a `/goal` the host runs itself, counted from when the session is up (the
 /// host starts one first when there is none: after stop_session, a host restart, an account switch) and never past the call's timeout:
 /// Codex's own deadline for the command (`CODEX_GOAL_COMMAND_MS`, 10 s) with room to spare. A command that changes nothing (a pause of
 /// a paused goal) writes no row.
@@ -97,9 +97,9 @@ fn open_requests(snap: &ThreadSnapshotPayload) -> Option<(String, Map<String, Va
     Some((open, detail))
 }
 
-/// The send preconditions the GUI applies (spec §7.4), and the snapshot they were checked on. An open request holds back every message
-/// but a `/goal` the host runs itself (`host_goal`), as the composer's `pendingRequestBlocksSend` has it: that one starts no turn, so it
-/// cannot steer the agent past the request, and pausing or clearing the goal is what a user may want most while an approval waits.
+/// The send_message precondition, and the snapshot it was checked on. An open request holds back every message (in the GUI one sent
+/// over an approval redirects the agent) but a `/goal` the host runs itself (`host_goal`): that one starts no turn, so it cannot steer
+/// the agent past the request, and pausing or clearing the goal is what a user may want most while an approval waits.
 async fn ready_to_send(api: &dyn DaemonApi, summary: &SessionSummary, host_goal: bool) -> Result<ThreadSnapshotPayload> {
     let snap = read_thread(api, &summary.id).await?;
     if host_goal {
@@ -219,7 +219,7 @@ struct SendResult {
     session: SessionDetail,
 }
 
-/// Post the turn (§7.4) and, with `wait_ms`, block per §9.1; the result is read from the fresh snapshot. `checked` is the snapshot the
+/// Post the turn and, with `wait_ms`, block; the result is read from the fresh snapshot. `checked` is the snapshot the
 /// send was checked on. The baseline is the summary read right before the POST: the checks, the catalogue read and the uploads take
 /// time, and a turn that ended meanwhile must not read as this message's outcome.
 async fn dispatch_turn(ctx: &ScopeContext, session_id: &str, checked: &ThreadSnapshotPayload, body: &TurnBody, wait_ms: Option<f64>) -> Result<SendResult> {
@@ -249,56 +249,15 @@ fn turns_over_before(checked: &ThreadSnapshotPayload, summary: &SessionSummary) 
     turns.filter(|(_, state)| SETTLED_TURN_STATES.contains(state)).filter_map(|(id, _)| json::non_empty(id.as_deref()).map(str::to_owned)).collect()
 }
 
-/// What the bus says about one session while a wait on it goes on.
-#[derive(Default)]
-struct Heard {
-    events: Cell<u64>,
-    closed: Cell<bool>,
-    wake: RefCell<Option<Deferred<()>>>,
+/// The refusal of a wait whose session was closed.
+fn check_open(events: &SessionEvents, session_id: &str) -> Result<()> {
+    if events.closed() {
+        return Err(ToolError::new("SESSION_NOT_FOUND", format!("Session \"{session_id}\" was closed while waiting.")).into());
+    }
+    Ok(())
 }
 
-impl Heard {
-    /// Listens until the returned guard drops.
-    fn listen(api: &dyn DaemonApi, session_id: &str) -> (Rc<Self>, Off) {
-        let heard = Rc::new(Self::default());
-        let (listener, id) = (heard.clone(), session_id.to_owned());
-        let off = Off(api.subscribe(Rc::new(move |event| {
-            if event.channel != "sessions" || json::get_str(&event.payload, &["id"]) != Some(&id) {
-                return Ok(());
-            }
-            listener.events.set(listener.events.get() + 1);
-            if event.r#type == "session.closed" {
-                listener.closed.set(true);
-            }
-            let wake = listener.wake.take();
-            if let Some(wake) = wake {
-                wake.resolve(());
-            }
-            Ok(())
-        })));
-        (heard, off)
-    }
-
-    fn check_open(&self, session_id: &str) -> Result<()> {
-        if self.closed.get() {
-            return Err(ToolError::new("SESSION_NOT_FOUND", format!("Session \"{session_id}\" was closed while waiting.")).into());
-        }
-        Ok(())
-    }
-
-    /// Until the next event about the session, `ms` or an abort; at once when one came after `seen` was read.
-    async fn next(&self, seen: u64, ms: f64, ctx: &ScopeContext) {
-        if self.events.get() != seen {
-            return;
-        }
-        let wake = Deferred::new();
-        self.wake.replace(Some(wake.clone()));
-        pause(ms, &ctx.signal, wake).await;
-        self.wake.replace(None);
-    }
-}
-
-/// §9.1's wait, then the detail the result is built from. A needs-input the snapshot does not confirm is no outcome: the summary trails
+/// The wait, then the detail the result is built from. A needs-input the snapshot does not confirm is no outcome: the summary trails
 /// the host by up to one poll, so right after respond_to_request answers it can still flag the request just settled. The wait then goes
 /// on until a real outcome or the timeout, resuming on the session's next bus event (or after [`STALE_RECHECK_MS`]), never looping on
 /// the stale summary. For the same lag, a verdict on a turn that was already `over` when the message was posted is the list catching up,
@@ -311,10 +270,10 @@ async fn await_turn(
     timeout_ms: f64,
 ) -> Result<(TurnOutcome, SessionDetail)> {
     let remaining = remaining_from(timeout_ms, &ctx.now);
-    let (heard, _off) = Heard::listen(&*ctx.api, session_id);
+    let events = SessionEvents::new(&*ctx.api, [session_id]);
     loop {
-        heard.check_open(session_id)?;
-        let seen = heard.events.get();
+        check_open(&events, session_id)?;
+        let seen = events.count();
         let opts = WaitForTurnOptions { timeout_ms: remaining().max(0.0), signal: ctx.signal.clone(), now: ctx.now.clone() };
         let waited = wait_for_turn(&*ctx.api, session_id, &baseline, opts).await?;
         let outcome = waited.outcome;
@@ -336,7 +295,7 @@ async fn await_turn(
             return Ok((TurnOutcome::Timeout, session));
         }
         // Nothing about the session moved since that verdict: wait until something does.
-        heard.next(seen, left.min(STALE_RECHECK_MS), ctx).await;
+        events.next(seen, left.min(STALE_RECHECK_MS), &ctx.signal).await;
     }
 }
 
@@ -344,7 +303,7 @@ async fn await_turn(
 /// `create_session` answer it whole (`reply: "none"`, and `"wait"` through [`dispatch_next_turn`]); an old host's `thread_send {wait}`
 /// alias ([`send_from_chat`]'s legacy path) answers the same reply without the detail.
 fn send_result(seq: i64, outcome: SendOutcome, session: SessionDetail, over: &HashSet<String>) -> SendResult {
-    // The message's turn: one not over when it was posted: a new turn, or the running turn it steered (spec §7.4).
+    // The message's turn: one not over when it was posted: a new turn, or the running turn it steered.
     let ours = |turn_id: Option<&str>| json::non_empty(turn_id).filter(|id| !over.contains(*id)).map(str::to_owned);
     let settled = !matches!(outcome, SendOutcome::Sent | SendOutcome::NeedsInput | SendOutcome::Timeout);
     let replied = session.last_reply.as_ref().filter(|_| settled).and_then(|reply| ours(Some(&reply.turn_id)));
@@ -363,7 +322,7 @@ fn send_result(seq: i64, outcome: SendOutcome, session: SessionDetail, over: &Ha
     SendResult { head, session }
 }
 
-/// A `/goal` the host runs itself (goals §5.1, Codex): posted as the composer posts it, as a turn, and the host records the message,
+/// A `/goal` the host runs itself: posted as the composer posts it, as a turn, and the host records the message,
 /// starts NO turn and answers in a row, so there is no turn to wait for, and a turn wait would sit out its whole timeout and then call
 /// the command a turn still running. With `wait_ms`, the call waits for that answer instead ([`await_goal_answer`]): outcome `failed`
 /// when the command failed, `goal` otherwise, with `answer` whenever a row came and `hint` when none did. No `turn_id` and no `reply`:
@@ -406,7 +365,7 @@ async fn dispatch_goal_command(
     Ok(SendResult { head, session })
 }
 
-/// Whether the goal the send was checked on makes this command one the host answers with no row (goals §5.1): a pause of a paused goal,
+/// Whether the goal the send was checked on makes this command one the host answers with no row: a pause of a paused goal,
 /// a resume of an active one; the argument read whole, in any case, as the host's parser reads it. Its answer window is then a settle's
 /// worth, in case the goal moved meanwhile, rather than [`GOAL_ANSWER_WAIT_MS`].
 fn goal_command_changes_nothing(input: &str, goal: Option<&ThreadGoal>) -> bool {
@@ -424,7 +383,7 @@ struct GoalAnswerRow {
 }
 
 /// The rows a host `/goal` wrote, in log order: those after its own message (the last user message not in `seen` with the command's
-/// text) or, when the window no longer shows it, every row not in `seen`. Three kinds answer (goals §5.1): the status it asked for
+/// text) or, when the window no longer shows it, every row not in `seen`. Three kinds answer: the status it asked for
 /// (`goal.status`) and why it failed (`goal.command.failed`), which the host appends LAST, once the provider has answered, so either
 /// settles the command; and the goal's new state (a `goal.updated` row the GUI shows, never a hidden `progress` tick), which can still
 /// have siblings on their way.
@@ -446,7 +405,7 @@ fn goal_answer_rows(items: &[ThreadItem], input: &str, seen: &HashSet<String>) -
                 };
                 rows.push(GoalAnswerRow { text, failed: true, settles: true });
             }
-            // A deploy's hold writes one of these too (goals §5.7, `heldForUpdate`): it answers nobody's `/goal`.
+            // A deploy's hold writes one of these too (`heldForUpdate`): it answers nobody's `/goal`.
             GOAL_STATUS_ACTIVITY_KIND if json::get_bool(&item.payload, &["heldForUpdate"]) != Some(true) => {
                 rows.push(GoalAnswerRow { text: summary.clone(), failed: false, settles: true });
             }
@@ -489,13 +448,13 @@ async fn await_goal_answer(
             failed: rows.iter().any(|r| r.failed),
         })
     };
-    let (heard, _off) = Heard::listen(&*ctx.api, session_id);
+    let events = SessionEvents::new(&*ctx.api, [session_id]);
     // Since when the session has been up, and since when the first goal update has been in.
     let mut up = None;
     let mut settling = None;
     loop {
-        heard.check_open(session_id)?;
-        let events = heard.events.get();
+        check_open(&events, session_id)?;
+        let heard = events.count();
         let snap = read_thread(&*ctx.api, session_id).await?;
         let rows = goal_answer_rows(&snap.items, input, seen);
         if rows.iter().any(|r| r.settles) {
@@ -512,12 +471,8 @@ async fn await_goal_answer(
             return Ok(answer_of(&rows));
         }
         // Nothing about the session moved during that read: wait until something does, or look again shortly.
-        heard.next(events, left.min(GOAL_ANSWER_RECHECK_MS), ctx).await;
+        events.next(heard, left.min(GOAL_ANSWER_RECHECK_MS), &ctx.signal).await;
     }
-}
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 /// The plan the GUI's Implement button sends: the LATEST proposed plan, unless a later user message already implemented it. That is the
@@ -547,23 +502,23 @@ async fn actionable_plan_markdown(api: &dyn DaemonApi, session_id: &str, snap: &
     Ok(markdown.to_owned())
 }
 
-// --- The catalog tools (unified MCP design 2026-10-15 §4 rows 10 and 13, §8) ---
+// --- The catalog tools ---
 
 const MAX_REPLY_WAIT_SECONDS: i64 = 600;
 const DEFAULT_REPLY_WAIT_SECONDS: i64 = 120;
-/// The most unfinished children a chat's tools may have made (§5.6: every relation, agent-created only, §13 c).
+/// The most unfinished children a chat's tools may have made (every relation, agent-created only).
 pub const MAX_OPEN_CHILDREN: usize = 6;
-/// Agent depth (§5.6, D-15): agent-created delegate and opened links, a top-level chat's child being 1.
+/// Agent depth: agent-created delegate and opened links, a top-level chat's child being 1.
 pub const MAX_AGENT_DEPTH: i64 = 2;
 /// How long a child with no turn on its summary yet counts as unfinished (its first turn shows within a host poll).
 const NEW_CHILD_GRACE_MS: f64 = 60_000.0;
-/// A chat caller's text, room left for the provenance header (§8.2). UTF-16 units.
+/// A chat caller's text, room left for the provenance header. UTF-16 units.
 const CHAT_TEXT_MAX_CHARS: usize = MAX_TURN_INPUT_CHARS - THREAD_MESSAGE_OVERHEAD_CHARS;
 /// A reply's ceiling in a result, in UTF-8 bytes of its JSON.
 const REPLY_RESULT_MAX_BYTES: i64 = 40_000;
 
-/// The provenance-headed text of a turn a chat causes (§8.2), through the executor's one header builder. With `reply: "none"` the header
-/// tells the receiver how to answer, truthfully: a receiver narrower than the sender may not message it (never broader, §5.3), so it is
+/// The provenance-headed text of a turn a chat causes, through the executor's one header builder. With `reply: "none"` the header
+/// tells the receiver how to answer, truthfully: a receiver narrower than the sender may not message it (never broader), so it is
 /// told its answer stays visible in its own chat instead (`sender_reachable`).
 fn provenance_for(
     ctx: &CallContext,
@@ -573,11 +528,11 @@ fn provenance_for(
     reply: ThreadReplyMode,
     receiver_mode: RuntimeMode,
 ) -> String {
-    let sender_reachable = Some(runtime_modes_up_to(receiver_mode.as_str()).contains(&caller.runtime_mode));
+    let sender_reachable = Some(runtime_modes_up_to(receiver_mode).contains(&caller.runtime_mode));
     ctx.turn.provenance(origin, text, reply, ProvenanceOptions { sender_reachable })
 }
 
-/// Refused for an external caller: the chat-only reply mode (§13: "External client calls a chat-only field").
+/// Refused for an external caller: the chat-only reply mode ("External client calls a chat-only field").
 fn external_reply(reply: Option<ThreadReplyMode>) -> Result<()> {
     if reply == Some(ThreadReplyMode::Notify) {
         return Err(invalid("reply \"notify\" delivers the answer as a message to the calling chat: it is for in-chat agents. Use \"wait\" or \"none\"."));
@@ -694,7 +649,7 @@ struct ConverseInput {
     tool: &'static str,
 }
 
-/// Send a chat caller's reply-requesting message (§8.3): the subscription is persisted before the message is posted or queued for
+/// Send a chat caller's reply-requesting message: the subscription is persisted before the message is posted or queued for
 /// delivery (the socket-only route); with `Wait`, the caller's waiter attaches until the bound turn's reply, the timeout or a question
 /// (then the reply comes as a message: `willNotify`). A cancelled call releases its waiter.
 async fn converse(ctx: &CallContext, caller: &ThreadCaller, target: &Target, input: ConverseInput) -> Result<Map<String, Value>> {
@@ -743,7 +698,7 @@ async fn converse(ctx: &CallContext, caller: &ThreadCaller, target: &Target, inp
             wait_failure(&failure.code, &failure.message)
         }
     };
-    spread(&mut result, answer);
+    result.extend(answer);
     Ok(result)
 }
 
@@ -764,7 +719,7 @@ async fn target_plan_mode(api: &dyn DaemonApi, ref_id: &str) -> Result<Option<bo
     Ok(caps.map(|caps| supports_from(Some(caps)).plan_mode))
 }
 
-/// External `reply: "wait"` (§11): a working target gets the message as its NEXT turn, never a steer. Posted with the host's `ifIdle`
+/// External `reply: "wait"`: a working target gets the message as its NEXT turn, never a steer. Posted with the host's `ifIdle`
 /// precondition (refused `TURN_NOT_IDLE`, unrecorded) and, while the target works or waits for its user, posted again under the SAME
 /// command id once it is idle, then waited on as a turn. Still busy at the timeout: nothing was sent (`sent: false`). Inline attachments
 /// (`upload`) are uploaded only once the session reads idle, right before the first post, and reused by every retry; the call stops
@@ -861,7 +816,7 @@ fn attachment_rows(attachments: &[AttachmentInput]) -> impl Iterator<Item = Appr
     })
 }
 
-/// Filesystem paths among the attachments, as the gate classifies them (each must lie inside a project, §5.1) and the upload reads them.
+/// Filesystem paths among the attachments, as the gate classifies them (each must lie inside a project) and the upload reads them.
 fn attachment_paths(api: &dyn DaemonApi, caller: &ThreadCaller, attachments: &[AttachmentInput]) -> Result<Vec<String>> {
     let root = api.fs_root();
     let paths = attachments.iter().filter_map(|file| match file {
@@ -886,7 +841,7 @@ fn seconds_to_ms(seconds: i64) -> f64 {
     (seconds * 1000) as f64
 }
 
-// --- send_message (§4 row 13, §8.1) ---
+// --- send_message ---
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -913,7 +868,7 @@ async fn scope_send_message(args: SendArgs, ctx: ScopeContext) -> Result<ScopeCl
         let message = "You are planning: implementing a plan starts editing work. Propose it in your plan instead.";
         return Err(ToolError::new("PERMISSION_DENIED", message).into());
     }
-    // A turn-causing Act (plan carries on, §5.3); its reply is read with the Act's own rights (§5.2).
+    // A turn-causing Act (plan carries on); its reply is read with the Act's own rights.
     let claim = ScopeClaim { causes_turn_in: vec![args.session_id.clone()], self_: Some(ScopeSelf::Refuse), ..Default::default() };
     let claim = session_claim(&ctx, &args.session_id, claim).await?;
     let paths = attachment_paths(&*ctx.api, caller, &args.attachments)?;
@@ -969,7 +924,7 @@ async fn send_external(
     let api = &*ctx.api;
     let timeout_ms = seconds_to_ms(timeout_seconds);
     let (id, ref_id) = (summary.id.as_str(), summary.ref_id.as_str());
-    // goals §5.1: where the HOST runs goals (Codex), `/goal …` is a goal command and never a prompt.
+    // Where the HOST runs goals (Codex), `/goal …` is a goal command and never a prompt.
     let goal_text = !args.implement_plan && is_goal_command_text(text);
     let view = if goal_text || args.plan_mode { Some(build_view_context(api).await?) } else { None };
     let adapter = view.as_ref().and_then(|view| view.adapter_by_ref_id.get(ref_id).copied());
@@ -982,7 +937,7 @@ async fn send_external(
     if host_goal && !args.attachments.is_empty() {
         return Err(invalid("A goal can't include attachments."));
     }
-    // A steer is held back by an open request; a message for the next turn waits behind it (§4.1).
+    // A steer is held back by an open request; a message for the next turn waits behind it.
     let checked = if reply == ThreadReplyMode::None || host_goal { ready_to_send(api, summary, host_goal).await? } else { read_thread(api, id).await? };
     if args.plan_mode && !supports_from(caps).plan_mode {
         return Err(invalid(if caps.is_some() {
@@ -1024,7 +979,7 @@ async fn send_from_chat(
     let reference = chat_thread_ref(&ctx.caller, &sessions, summary, None);
     let target = Target { id: summary.id.clone(), title: summary.title.clone() };
     let ref_id = &summary.ref_id;
-    // Plan carries on (§5.3): a planning caller's message plans too; an agent with no plan mode is refused.
+    // Plan carries on: a planning caller's message plans too; an agent with no plan mode is refused.
     let planning = ctx.turn.interaction_mode == InteractionMode::Plan;
     let interaction_mode = if planning || args.plan_mode { InteractionMode::Plan } else { InteractionMode::Default };
     let planned = interaction_mode == InteractionMode::Plan;
@@ -1071,10 +1026,10 @@ async fn send_from_chat(
             if planned {
                 set(&mut result, "planMode", true);
             }
-            spread(&mut result, reference);
+            result.extend(reference);
             return Ok(result);
         }
-        // The legacy `thread_send {wait}` alias (§14.1): the old semantics: a working target is steered and that turn waited on; a timeout
+        // The legacy `thread_send {wait}` alias: the old semantics: a working target is steered and that turn waited on; a timeout
         // just returns (nothing is delivered later).
         let wait_ms = Some(seconds_to_ms(timeout_seconds));
         let mut sent = as_waiter(&caller.thread_id, &summary.id, || dispatch_turn(ctx, &summary.id, &checked, &body, wait_ms)).await?.head;
@@ -1084,14 +1039,14 @@ async fn send_from_chat(
             set(&mut result, "notice", UNTRUSTED_NOTICE);
         }
         set(&mut result, "sessionId", &summary.id);
-        spread(&mut result, object_of(&sent));
+        result.extend(object_of(&sent));
         if let Some(words) = words {
             set(&mut result, "reply", words);
             if truncated {
                 set(&mut result, "replyTruncated", true);
             }
         }
-        spread(&mut result, reference);
+        result.extend(reference);
         return Ok(result);
     }
     let input = ConverseInput { text: input, reply, origin: ThreadMessageOrigin::Sent, interaction_mode, attachments, timeout_seconds, tool: "send_message" };
@@ -1100,11 +1055,11 @@ async fn send_from_chat(
         set(&mut result, "notice", notice);
     }
     set(&mut result, "sessionId", &summary.id);
-    spread(&mut result, answered);
+    result.extend(answered);
     if planned {
         set(&mut result, "planMode", true);
     }
-    spread(&mut result, reference);
+    result.extend(reference);
     Ok(result)
 }
 
@@ -1129,7 +1084,6 @@ fn build_send_message() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_send_message, run_send_message)
@@ -1139,10 +1093,10 @@ fn build_send_message() -> AnyOrquesterTool {
     )
 }
 
-// --- create_session (§4 row 10, §4.1) ---
+// --- create_session ---
 
 rt::string_enum! {
-    /// Where a launch's account came from (D-24).
+    /// Where a launch's account came from.
     pub enum AccountSource { Requested = "requested", Inherited = "inherited", FamilyDefault = "family-default" }
 }
 
@@ -1185,7 +1139,7 @@ fn delegate_title(prompt: &str) -> String {
     if line.is_empty() {
         return "Task".to_owned();
     }
-    if str16::len(line) > 60 { format!("Task: {}…", str16::slice(line, 0, 59)) } else { format!("Task: {line}") }
+    if str16::len(line) > 60 { format!("Task: {}…", &line[..str16::byte_index(line, 59)]) } else { format!("Task: {line}") }
 }
 
 /// A child that has not finished: working, waiting for its user, or opened a moment ago with no turn yet.
@@ -1224,7 +1178,7 @@ fn agent_depth(sessions: &[SessionSummary], thread_id: &str) -> i64 {
     depth
 }
 
-/// The model a launch gets (D-23, `resolve_launch_model`, the one function `list_agents` reports its default with): the named one
+/// The model a launch gets (`resolve_launch_model`, the one function `list_agents` reports its default with): the named one
 /// (legacy accepted and marked), else the inherited one while the catalogue still lists it, else the catalogue default (never a legacy
 /// model). Fails on an unknown `requested` model, and while the catalogue is still loading. `agent` comes from `load_agents` with
 /// `include_legacy_models`.
@@ -1253,7 +1207,7 @@ pub fn launch_model(agent: &AgentView, requested: Option<&str>, inherited: Optio
     Ok(LaunchModel { slug: pick.slug.clone(), is_legacy: pick.is_legacy == Some(true) })
 }
 
-/// The account a launch names and where it came from (D-24): requested, this chat's (same agent), or the family default. A transcript in
+/// The account a launch names and where it came from: requested, this chat's (same agent), or the family default. A transcript in
 /// a managed account's home is visible only from there, so `resume` forces that account (the GUI's `resumeAccountId`). Fails only on a
 /// `requested` account the agent does not have.
 pub fn launch_account(agent: &AgentView, requested: Option<&str>, inherited: Option<&str>, resume: Option<&ResumeRow>) -> Result<LaunchAccount> {
@@ -1294,7 +1248,7 @@ async fn cwd_in_project(api: &dyn DaemonApi, caller: Option<&ThreadCaller>, proj
         real => real?,
     };
     let root = real_path_in_sandbox(api, project_path).await;
-    let inside = root.map(|root| relative(&root, &real)).is_some_and(|rel| !rel.starts_with("..") && !is_absolute(&rel));
+    let inside = root.is_some_and(|root| is_inside(&root, &real));
     let shown = clip_text(input, MAX_ECHO_CHARS);
     if !inside {
         return Err(ToolError::new("PERMISSION_DENIED", format!("cwd \"{shown}\" is not inside the project the session opens in.")).into());
@@ -1341,7 +1295,7 @@ const CREATE_OUTCOME_UNKNOWN: &[&str] = &["HOST_UNAVAILABLE", "INTERNAL"];
 /// Appended to a [`CREATE_OUTCOME_UNKNOWN`] failure's message.
 pub const CREATE_OUTCOME_UNKNOWN_HINT: &str = "The chat may have been opened anyway: check list_sessions before retrying.";
 
-/// `POST /api/sessions` for a tool's create. Every tool launch is unattended (spec 2026-10-18 §5.5): `chat.unattended`, and the profile,
+/// `POST /api/sessions` for a tool's create. Every tool launch is unattended: `chat.unattended`, and the profile,
 /// when one is named, as `profile_id`. A profile that is gone or cannot be prepared fails the call, never Global, and its refusal names
 /// the profile.
 async fn post_create(
@@ -1367,6 +1321,54 @@ async fn post_create(
         };
         ToolError { code, message, detail }.into()
     })
+}
+
+thread_local! {
+    /// The last create of each line: a project's, by its canonical path, and a calling chat's, as `chat:<id>`.
+    static CREATING: RefCell<HashMap<String, Promise<()>>> = RefCell::default();
+}
+
+/// A create's place in its lines, held until it drops.
+struct CreateTurn {
+    lines: Vec<String>,
+    over: Deferred<()>,
+}
+
+impl Drop for CreateTurn {
+    fn drop(&mut self) {
+        let own = self.over.promise();
+        CREATING.with_borrow_mut(|creating| {
+            for line in &self.lines {
+                if creating.get(line).is_some_and(|last| last.ptr_eq(&own)) {
+                    creating.remove(line);
+                }
+            }
+        });
+        self.over.resolve(());
+    }
+}
+
+/// `create` (the caps check and the create itself) once every earlier one of the same project or calling chat is over: calls made at
+/// once would each count the open tabs before the others' are there, and all pass the cap. A call cancelled by then creates nothing.
+pub async fn create_in_turn<T>(
+    ctx: &CallContext,
+    project_path: &str,
+    caller: Option<&ThreadCaller>,
+    create: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    let project = canonical_project(&*ctx.api, project_path).await.map_or_else(|| project_path.to_owned(), |project| project.canonical);
+    let lines: Vec<String> = std::iter::once(project).chain(caller.map(|caller| format!("chat:{}", caller.thread_id))).collect();
+    let over = Deferred::new();
+    let earlier: Vec<Promise<()>> =
+        CREATING.with_borrow_mut(|creating| lines.iter().filter_map(|line| creating.insert(line.clone(), over.promise())).collect());
+    let _turn = CreateTurn { lines, over };
+    for earlier in earlier {
+        earlier.await;
+    }
+    if ctx.signal.aborted() {
+        return Err(ToolError::new("CANCELLED", "The call was cancelled.").into());
+    }
+    create.await
 }
 
 /// The project a create opens in: the named one, else (chat) the caller's own.
@@ -1438,7 +1440,7 @@ async fn create_box_account(args: &CreateArgs, api: &dyn DaemonApi, caller: &Thr
     Ok(Some(BoxAccountExposure { r#box, account_id, label, agent: agent.id.clone() }))
 }
 
-/// The reply mode a create asks for (§4.1): chat `delegate` → notify, else none; `wait`/`notify` need a prompt.
+/// The reply mode a create asks for: chat `delegate` → notify, else none; `wait`/`notify` need a prompt.
 fn create_reply(args: &CreateArgs, chat: bool) -> Result<ThreadReplyMode> {
     let reply = args.reply.unwrap_or(if chat && args.delegate { ThreadReplyMode::Notify } else { ThreadReplyMode::None });
     if reply != ThreadReplyMode::None && args.prompt.is_none() {
@@ -1458,7 +1460,7 @@ async fn scope_create_session(args: CreateArgs, ctx: ScopeContext) -> Result<Sco
     }
     create_reply(&args, true)?;
     // Turn policy (a) before any card: a mode broader than this chat's is refused at once, never a card the call could not honour.
-    opened_thread_runtime_mode(&caller.into(), args.runtime_mode)?;
+    opened_thread_runtime_mode(caller.runtime_mode, args.runtime_mode)?;
     let path = create_target(api, Some(caller), args.project.as_deref()).await?;
     let Some(project) = canonical_project(api, &path).await else {
         let shown = clip_text(args.project.as_deref().unwrap_or(&path), MAX_ECHO_CHARS);
@@ -1471,7 +1473,7 @@ async fn scope_create_session(args: CreateArgs, ctx: ScopeContext) -> Result<Sco
     Ok(ScopeClaim {
         // A resumed conversation's words come into a tab this chat can read.
         reads: if args.resume.is_some() { ScopeReads::Content } else { ScopeReads::None },
-        // The first turn is agent-caused (§8.4); the opened chat runs no broader than this one (turn policy a).
+        // The first turn is agent-caused; the opened chat runs no broader than this one (turn policy a).
         causes_turn_in: if args.prompt.is_some() { vec![NEW_SESSION.to_owned()] } else { vec![] },
         paths,
         resolved: create_box_account(&args, api, caller).await?.map(|_| ACCOUNT_SPEND),
@@ -1504,7 +1506,7 @@ async fn approve_create_session(args: CreateArgs, ctx: ScopeContext) -> Result<A
     }
     // The mode the chat will really get (an unknown caller mode opens the narrowest): what is approved is what runs.
     let mode = match caller {
-        Some(caller) => opened_thread_runtime_mode(&caller.into(), args.runtime_mode)?,
+        Some(caller) => opened_thread_runtime_mode(caller.runtime_mode, args.runtime_mode)?,
         None => args.runtime_mode.unwrap_or_else(|| default_runtime_mode_for(args.agent.as_deref().unwrap_or_default())),
     };
     rows.push(row("Permission mode", mode.as_str()));
@@ -1522,9 +1524,9 @@ async fn approve_create_session(args: CreateArgs, ctx: ScopeContext) -> Result<A
         let default = if args.delegate { ThreadReplyMode::Notify } else { ThreadReplyMode::None };
         rows.push(row("Reply", args.reply.unwrap_or(default).as_str()));
     }
-    let mut sections = vec![ApprovalPreviewSection::Fields { title: Some("Request".to_owned()), rows }];
+    let mut sections = vec![fields("Request", rows)];
     if let Some(prompt) = &args.prompt {
-        sections.push(ApprovalPreviewSection::Text { title: Some("First message".to_owned()), text: prompt.clone(), partial: None });
+        sections.push(titled_text("First message", prompt));
     }
     let base = ApprovalPreview {
         title: format!("{} wants to open a chat in {place}", agent_label(&ctx.caller)),
@@ -1604,11 +1606,6 @@ async fn create_external(args: &CreateArgs, ctx: &CallContext) -> Result<Map<Str
         None => None,
         Some(profile) => resolve_profile_arg(api, profile).await?,
     };
-    let running = list_sessions(api, Some(&project_path)).await?.iter().filter(|s| s.status == SessionStatus::Running).count();
-    if running >= MAX_RUNNING_SESSIONS_PER_PROJECT {
-        let message = format!("{running} sessions are open in this project (limit {MAX_RUNNING_SESSIONS_PER_PROJECT}); close some first.");
-        return Err(ToolError::new("SESSION_BUSY", message).into());
-    }
     let account_id = account.account_id.clone().filter(|id| !id.is_empty());
     let chat = CreateAgentChatSessionFields {
         account_id: account_id.clone(),
@@ -1621,13 +1618,21 @@ async fn create_external(args: &CreateArgs, ctx: &CallContext) -> Result<Map<Str
     let body = CreateSessionRequest {
         kind: RegistryKind::AgentChat,
         ref_id: ref_id.to_owned(),
-        project_path: Some(project_path),
+        project_path: Some(project_path.clone()),
         cwd: Some(cwd),
         title: Some(title),
         account_id,
         ..Default::default()
     };
-    let summary = post_create(api, body, chat, profile.as_ref()).await?;
+    let create = async {
+        let running = list_sessions(api, Some(&project_path)).await?.iter().filter(|s| s.status == SessionStatus::Running).count();
+        if running >= MAX_RUNNING_SESSIONS_PER_PROJECT {
+            let message = format!("{running} sessions are open in this project (limit {MAX_RUNNING_SESSIONS_PER_PROJECT}); close some first.");
+            return Err(ToolError::new("SESSION_BUSY", message).into());
+        }
+        post_create(api, body, chat, profile.as_ref()).await
+    };
+    let summary = create_in_turn(ctx, &project_path, None, create).await?;
     let mut created = Map::new();
     set(&mut created, "sessionId", &summary.id);
     set(&mut created, "accountId", account_got(&summary, &account));
@@ -1639,13 +1644,18 @@ async fn create_external(args: &CreateArgs, ctx: &CallContext) -> Result<Map<Str
     set(&mut created, "profile", &profile);
     if let Some(prompt) = &args.prompt {
         let first = async {
-            let checked = read_thread(api, &summary.id).await?;
             let turn = TurnBody::new(prompt, InteractionMode::Default);
-            if reply == ThreadReplyMode::Wait {
-                let timeout_ms = seconds_to_ms(args.timeout_seconds.unwrap_or(DEFAULT_REPLY_WAIT_SECONDS));
-                return dispatch_next_turn(ctx, &summary.id, turn, timeout_ms, None).await;
+            let timeout_ms = seconds_to_ms(args.timeout_seconds.unwrap_or(DEFAULT_REPLY_WAIT_SECONDS));
+            if reply != ThreadReplyMode::Wait {
+                let checked = read_thread(api, &summary.id).await?;
+                return Ok(object_of(&dispatch_turn(ctx, &summary.id, &checked, &turn, None).await?));
             }
-            Ok(object_of(&dispatch_turn(ctx, &summary.id, &checked, &turn, None).await?))
+            // As send_message: a `/goal` the host runs starts no turn to wait for, and answers in a row.
+            if is_goal_command_text(prompt) && agent.supports.goals.as_ref().is_some_and(|goals| goals.command == AdapterGoalCommand::Host) {
+                let checked = read_thread(api, &summary.id).await?;
+                return Ok(object_of(&dispatch_goal_command(ctx, &summary.id, &checked, prompt, turn.interaction_mode, Some(timeout_ms)).await?));
+            }
+            dispatch_next_turn(ctx, &summary.id, turn, timeout_ms, None).await
         };
         let mut first = first.await.map_err(|error| created_but_failed(&summary.id, FIRST_MESSAGE_FAILED, &error, FIRST_MESSAGE_ADVICE))?;
         // The first turn's own detail is the session's: returned once, as `session`.
@@ -1674,14 +1684,13 @@ fn created_but_failed(session_id: &str, what: &str, error: &rt::Error, advice: &
     ToolError::with_detail(failure.code, format!("Session {session_id} was created but {what}: {}{advice}", failure.message), detail).into()
 }
 
-async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadCaller) -> Result<Map<String, Value>> {
+/// The caps on what a chat may open: the project's open chats, this chat's unfinished children, agent depth. Returns the open sessions,
+/// the chat's own tab among them.
+async fn room_for_child(ctx: &CallContext, caller: &ThreadCaller, project_path: &str) -> Result<Vec<SessionSummary>> {
     let api = &*ctx.api;
-    let project_path = create_target(api, Some(caller), args.project.as_deref()).await?;
-    let reply = create_reply(args, true)?;
     let sessions = list_sessions(api, None).await?;
-    let tab = own_tab(&sessions, caller)?;
-    // Caps (§5.6): the project's open chats, this chat's unfinished children, agent depth.
-    let canonical = canonical_project(api, &project_path).await.map(|project| project.canonical);
+    own_tab(&sessions, caller)?;
+    let canonical = canonical_project(api, project_path).await.map(|project| project.canonical);
     let mut roots: HashMap<&str, Option<String>> = HashMap::new();
     let mut running = 0;
     for s in sessions.iter().filter(|tab| tab.status == SessionStatus::Running) {
@@ -1714,6 +1723,15 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
         );
         return Err(ToolError::new("DELEGATION_LIMIT", message).into());
     }
+    Ok(sessions)
+}
+
+async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadCaller) -> Result<Map<String, Value>> {
+    let api = &*ctx.api;
+    let project_path = create_target(api, Some(caller), args.project.as_deref()).await?;
+    let reply = create_reply(args, true)?;
+    let sessions = room_for_child(ctx, caller, &project_path).await?;
+    let tab = own_tab(&sessions, caller)?;
     let resume = resume_row_for(api, &project_path, args.resume.as_ref()).await?;
     let resume = resume.as_ref();
     let ref_id = args.agent.as_deref().or(resume.map(|resume| resume.agent.as_str())).unwrap_or(&tab.ref_id);
@@ -1722,7 +1740,7 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
     let agent = find_agent(&agents, ref_id)?;
     check_enabled(agent, ref_id)?;
     // Turn policy (a): this chat's permission mode, or a narrower one, never broader.
-    let runtime_mode = opened_thread_runtime_mode(&caller.into(), args.runtime_mode)?;
+    let runtime_mode = opened_thread_runtime_mode(caller.runtime_mode, args.runtime_mode)?;
     // Turn policy (b): a planning caller's first turn plans too; an agent with no plan mode is refused.
     let interaction_mode = ctx.turn.interaction_mode;
     let planned = args.prompt.is_some() && interaction_mode == InteractionMode::Plan;
@@ -1742,7 +1760,7 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
     }
     let launched = account.account_id.as_deref().unwrap_or(&agent.default_account_id);
     require_box_account_card(ctx, &box_target(&project_path), Some(launched), "create_session")?;
-    let own_project = canonical.is_some_and(|canonical| canonical == caller.project_path);
+    let own_project = canonical_project(api, &project_path).await.is_some_and(|project| project.canonical == caller.project_path);
     let cwd = match &args.cwd {
         Some(cwd) => cwd_in_project(api, Some(caller), &project_path, cwd).await?,
         None if own_project && !caller.cwd.is_empty() => caller.cwd.clone(),
@@ -1759,7 +1777,7 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
         model_selection: Some(ModelSelection { instance_id: None, model: selection.model.clone(), options: Some(selection.options), origin: rt::Origin::new() }),
         runtime_mode: Some(runtime_mode),
         resume: resume_field(resume),
-        // The caller's own child (§13 c): honoured because this request's principal is the caller's agent.
+        // The caller's own child: honoured because this request's principal is the caller's agent.
         lineage: Some(CreateAgentChatLineage {
             parent_thread_id: caller.thread_id.clone(),
             relation: if args.delegate { CreateAgentChatRelation::Delegate } else { CreateAgentChatRelation::Opened },
@@ -1776,13 +1794,18 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
     let body = CreateSessionRequest {
         kind: RegistryKind::AgentChat,
         ref_id: ref_id.to_owned(),
-        project_path: Some(project_path),
+        project_path: Some(project_path.clone()),
         cwd: Some(cwd),
         title: Some(title),
         account_id,
         ..Default::default()
     };
-    let summary = post_create(api, body, chat, profile.as_ref()).await?;
+    let create = async {
+        // The chats opened since the first check count too.
+        room_for_child(ctx, caller, &project_path).await?;
+        post_create(api, body, chat, profile.as_ref()).await
+    };
+    let summary = create_in_turn(ctx, &project_path, Some(caller), create).await?;
     let relation = if args.delegate { ThreadToolRelation::Delegate } else { ThreadToolRelation::Opened };
     let mut created = Map::new();
     set(&mut created, "sessionId", &summary.id);
@@ -1808,7 +1831,7 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
         chat_thread_ref(&ctx.caller, &sessions, &summary, Some(relation))
     };
     let Some(prompt) = &args.prompt else {
-        spread(&mut created, reference);
+        created.extend(reference);
         return Ok(created);
     };
     let origin = if args.delegate { ThreadMessageOrigin::Delegated } else { ThreadMessageOrigin::Opened };
@@ -1834,9 +1857,9 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
     if let Some(notice) = json::delete(&mut first, "notice") {
         set(&mut result, "notice", notice);
     }
-    spread(&mut result, created);
-    spread(&mut result, first);
-    spread(&mut result, reference);
+    result.extend(created);
+    result.extend(first);
+    result.extend(reference);
     Ok(result)
 }
 
@@ -1866,7 +1889,6 @@ fn build_create_session() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_create_session, run_create_session)

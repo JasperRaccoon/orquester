@@ -1,14 +1,11 @@
 /**
- * What Escape does inside a chat tab (§7.4 "Escape interrupts when a turn is
- * active", §7.6 "read-only, with a breadcrumb and Escape back to main", and
- * the CLI's double Escape — "press Esc twice to jump to a previous message" —
- * which opens the rewind picker, §5.5).
+ * What Escape does inside a chat tab (and
+ * the CLI's double Escape — "press Esc
+ * twice to jump to a previous message" —
+ * which opens the rewind picker).
  *
- * Pure, because the listener that used to hold this logic had no test at all:
- * it is a `window` handler in a package with no DOM, so the only way to pin the
- * rules is to lift the decision out of the event plumbing. The listener keeps
- * the three lines that touch the event; every rule about *whether* to act is
- * here.
+ * Pure: the window listener only touches the event; every rule about whether to
+ * act is here.
  *
  * **The shell and the composer share Escape by scope, never by order.** Two
  * capture-phase `window` listeners for the same key cannot be ordered reliably
@@ -44,7 +41,7 @@ export interface ChatEscapeInput {
   key: string;
   /** Another listener already acted on this event. */
   defaultPrevented: boolean;
-  /** This tab is the visible one (every tab stays mounted, §7.1). */
+  /** This tab is the visible one (every tab stays mounted). */
   isActiveTab: boolean;
   /**
    * A layer that closes on Escape is up anywhere in the app —
@@ -78,6 +75,11 @@ export interface ChatEscapeInput {
    * once the repeats found nothing else open.
    */
   repeat: boolean;
+  /**
+   * `isComposingKey`: the Escape dismisses an input-method candidate — in the
+   * question card's answer, say — and is the input method's alone.
+   */
+  composing: boolean;
   /**
    * This Escape completes a double press: the listener's
    * `createEscapeSequence()` answered `true` for it. The listener only presses
@@ -185,6 +187,7 @@ function isIdleChatEscape(input: ChatEscapeGate): boolean {
   return (
     input.key === "Escape" &&
     !input.repeat &&
+    !input.composing &&
     !input.defaultPrevented &&
     input.isActiveTab &&
     !input.blockingLayerOpen &&
@@ -225,7 +228,7 @@ export function chatEscapeSequenceStep(input: ChatEscapeGate): "press" | "keep" 
  * an idle Escape does, and only the second of two.
  */
 export function resolveChatEscape(input: ChatEscapeInput): ChatEscapeAction {
-  if (input.key !== "Escape" || input.defaultPrevented || input.repeat) {
+  if (input.key !== "Escape" || input.defaultPrevented || input.repeat || input.composing) {
     return "ignore";
   }
   if (

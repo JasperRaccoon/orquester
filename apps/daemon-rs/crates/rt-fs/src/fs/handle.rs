@@ -192,17 +192,9 @@ impl FileHandle {
         crate::testing::file_syncing(self.fd());
         self.call("fsync", sync::fsync).await
     }
-    /// `handle.datasync()`.
-    pub async fn datasync(&self) -> Result<()> {
-        self.call("fdatasync", sync::fdatasync).await
-    }
     /// `handle.chmod(mode)`.
     pub async fn chmod(&self, mode: i64) -> Result<()> {
         self.call("fchmod", move |fd| sync::fchmod(fd, mode)).await
-    }
-    /// `handle.chown(uid, gid)`.
-    pub async fn chown(&self, uid: i64, gid: i64) -> Result<()> {
-        self.call("fchown", move |fd| sync::fchown(fd, uid, gid)).await
     }
     /// `handle.utimes(atime, mtime)`: seconds, or `FileTime::date(ms)`.
     pub async fn utimes(&self, atime: impl Into<FileTime>, mtime: impl Into<FileTime>) -> Result<()> {

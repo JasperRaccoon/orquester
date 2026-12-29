@@ -5,15 +5,54 @@
  * errors, validates and clamps on load. Deliberately NOT synced via the daemon's
  * app config — sizes are viewport-specific, so they stay per-device.
  *
- * Three independent stores:
+ * Independent stores:
  * - the sidebar width (a global scalar),
- * - per-project pane split widths (file tree / git list columns), and
- * - per-project grid-view track fraction weights.
+ * - per-project pane split widths (file tree / git list columns),
+ * - per-project grid-view track fraction weights, and
+ * - the browser DevTools split (a global fraction).
  */
 
 const SIDEBAR_KEY = "orquester:sidebar-width";
 const PANE_SIZES_KEY = "orquester:pane-sizes-by-project";
 const GRID_TRACKS_KEY = "orquester:grid-tracks-by-project";
+
+/* ── Storage helpers ────────────────────────────────────────────────────── */
+
+/** Load a per-project map, keeping the entries `validate` accepts (empty/safe on any failure). */
+function loadMap<T>(key: string, validate: (value: unknown) => T | null): Record<string, T> {
+  try {
+    if (typeof localStorage === "undefined") {
+      return {};
+    }
+    const raw = localStorage.getItem(key);
+    if (!raw) {
+      return {};
+    }
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const result: Record<string, T> = {};
+    for (const [path, value] of Object.entries(parsed)) {
+      const valid = validate(value);
+      if (valid) {
+        result[path] = valid;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+/** Write one stored value; a storage failure is non-fatal (it stays in-memory only). */
+function writeStored(key: string, value: string): void {
+  try {
+    if (typeof localStorage === "undefined") {
+      return;
+    }
+    localStorage.setItem(key, value);
+  } catch {
+    /* ignore quota/availability errors */
+  }
+}
 
 /* ── Sidebar (global scalar px) ─────────────────────────────────────────── */
 
@@ -176,40 +215,14 @@ export function loadSidebarWidth(): number {
 
 /** Persist the sidebar width; a storage failure is non-fatal (in-memory only). */
 export function saveSidebarWidth(px: number): void {
-  try {
-    if (typeof localStorage === "undefined") {
-      return;
-    }
-    localStorage.setItem(SIDEBAR_KEY, String(px));
-  } catch {
-    /* ignore quota/availability errors — width stays in-memory only */
-  }
+  writeStored(SIDEBAR_KEY, String(px));
 }
 
 /* ── Pane-sizes load/save ───────────────────────────────────────────────── */
 
 /** Load the per-project pane-split map (empty/safe on any failure). */
 export function loadPaneSizes(): Record<string, PaneSizes> {
-  try {
-    if (typeof localStorage === "undefined") {
-      return {};
-    }
-    const raw = localStorage.getItem(PANE_SIZES_KEY);
-    if (!raw) {
-      return {};
-    }
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const result: Record<string, PaneSizes> = {};
-    for (const [path, value] of Object.entries(parsed)) {
-      const sizes = validatePaneSizes(value);
-      if (sizes) {
-        result[path] = sizes;
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
+  return loadMap(PANE_SIZES_KEY, validatePaneSizes);
 }
 
 /** Keep only finite, positive, clamped per-key widths; drop everything else. */
@@ -230,14 +243,7 @@ function validatePaneSizes(value: unknown): PaneSizes | null {
 
 /** Persist the pane-split map; a storage failure is non-fatal. */
 export function savePaneSizes(map: Record<string, PaneSizes>): void {
-  try {
-    if (typeof localStorage === "undefined") {
-      return;
-    }
-    localStorage.setItem(PANE_SIZES_KEY, JSON.stringify(map));
-  } catch {
-    /* ignore quota/availability errors — sizes stay in-memory only */
-  }
+  writeStored(PANE_SIZES_KEY, JSON.stringify(map));
 }
 
 /**
@@ -270,26 +276,7 @@ export function persistPaneSizeReset(projectPath: string, key: PaneSizeKey): voi
 
 /** Load the per-project grid-track map (empty/safe on any failure). */
 export function loadGridTracks(): Record<string, GridTracks> {
-  try {
-    if (typeof localStorage === "undefined") {
-      return {};
-    }
-    const raw = localStorage.getItem(GRID_TRACKS_KEY);
-    if (!raw) {
-      return {};
-    }
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const result: Record<string, GridTracks> = {};
-    for (const [path, value] of Object.entries(parsed)) {
-      const tracks = validateGridTracks(value);
-      if (tracks) {
-        result[path] = tracks;
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
+  return loadMap(GRID_TRACKS_KEY, validateGridTracks);
 }
 
 /** Both `cols` and `rows` must be arrays of positive finite numbers, else drop. */
@@ -320,24 +307,12 @@ function validateTrackArray(value: unknown): number[] | null {
     }
     out.push(n);
   }
-  if (out.length === 0) {
-    return null;
-  }
-  // Belt-and-suspenders: the total must stay finite for `weight/total` to hold.
-  const total = out.reduce((a, b) => a + b, 0);
-  return Number.isFinite(total) ? out : null;
+  return out.length > 0 ? out : null;
 }
 
 /** Persist the grid-track map; a storage failure is non-fatal. */
 export function saveGridTracks(map: Record<string, GridTracks>): void {
-  try {
-    if (typeof localStorage === "undefined") {
-      return;
-    }
-    localStorage.setItem(GRID_TRACKS_KEY, JSON.stringify(map));
-  } catch {
-    /* ignore quota/availability errors — tracks stay in-memory only */
-  }
+  writeStored(GRID_TRACKS_KEY, JSON.stringify(map));
 }
 
 /**
@@ -402,12 +377,5 @@ export function loadDevtoolsSplit(): number {
 
 /** Persist the split fraction; a storage failure is non-fatal. */
 export function persistDevtoolsSplit(fraction: number): void {
-  try {
-    if (typeof localStorage === "undefined") {
-      return;
-    }
-    localStorage.setItem(DEVTOOLS_SPLIT_KEY, String(clampDevtoolsSplit(fraction)));
-  } catch {
-    /* ignore quota/availability errors — the split stays in-memory only */
-  }
+  writeStored(DEVTOOLS_SPLIT_KEY, String(clampDevtoolsSplit(fraction)));
 }

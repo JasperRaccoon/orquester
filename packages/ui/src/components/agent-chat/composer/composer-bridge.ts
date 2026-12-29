@@ -1,5 +1,5 @@
 /**
- * The one way other chat surfaces reach the composer (spec §7.4).
+ * The one way other chat surfaces reach the composer.
  *
  * The timeline's "return this queued message to the composer", a browser-pick
  * payload, a session upload targeting a chat tab and a displaced custom answer
@@ -8,7 +8,7 @@
  * they do not render, so the composer registers a tiny handle per session and
  * they call it by session id.
  *
- * The goal chip's actions (goals §8.2) and the right rail's Send (a saved
+ * The goal chip's actions and the right rail's Send (a saved
  * prompt, a prompt from the thread's history) are the callers that SEND
  * rather than insert, and they send through the composer too, never around
  * it: the message must be the user's, refused for whatever refuses the user's
@@ -23,7 +23,7 @@ import type { AttachmentRef } from "@orquester/api/agent-chat";
 
 import type { ComposerDraft } from "../../../lib/agent-chat/composer.logic";
 import type { StagedAttachment } from "./ComposerAttachments";
-import type { ComposerShortcutCommand } from "./composer-shortcuts";
+import type { ComposerControlCommand } from "../../../lib/agent-chat/keybindings.logic";
 import type { FailedSendRestore } from "./composer-submission";
 
 /**
@@ -46,7 +46,7 @@ export const COMPOSER_NOT_MOUNTED_REASON = "This chat isn't ready for input yet.
 export interface ComposerHandle {
   /**
    * Insert text into the draft at the caret (or append it). Focus stays where
-   * it is (§7.4) unless `options.focus` asks for it — the right rail's Insert,
+   * it is unless `options.focus` asks for it — the right rail's Insert,
    * a user's click that means "put this in the composer and let me type" —
    * which focuses the textarea with the caret right after the inserted text.
    */
@@ -63,12 +63,12 @@ export interface ComposerHandle {
    */
   stageAttachment: (ref: AttachmentRef) => boolean;
   /**
-   * Merge a message coming BACK into the live draft (§7.4) — a queued message
+   * Merge a message coming BACK into the live draft — a queued message
    * returned, the queue a Stop drained, a rewound message — behind what it
    * holds (`draftAfterReturn`): its text after a blank line, its `[Image #N]`
    * following its own images, every file staged as a returning chip (never
-   * refused for the count — the send gate holds a draft over the attachment limit) and
-   * its context records carried with the draft. Answers the refs a bound
+   * refused for the count — the send gate holds a draft over the attachment limit).
+   * Answers the refs a bound
    * still refused, for the caller to write into the draft as their paths.
    */
   returnMessage: (message: ComposerDraft) => AttachmentRef[];
@@ -76,13 +76,13 @@ export interface ComposerHandle {
   focusAtEnd: () => void;
   /**
    * Un-collapse, focus, then find and click the control advertising this
-   * token — the `data-composer-shortcut` convention (§7.4).
+   * token — the `data-composer-shortcut` convention.
    */
-  openControl: (command: ComposerShortcutCommand) => void;
+  openControl: (command: ComposerControlCommand) => void;
   /**
    * Send `text` as the user's message through the composer's own send path —
    * its guards, the thread's interaction mode and model, `/turn` — leaving the
-   * draft exactly as it is (goals §8.2: a goal chip action). `false` when the
+   * draft exactly as it is (a goal chip action). `false` when the
    * composer refused it; the reason is then the composer's own notice.
    */
   sendText: (text: string) => boolean;
@@ -97,7 +97,7 @@ export interface ComposerHandle {
    */
   submitText: (text: string) => ComposerSubmitResult;
   /**
-   * Put a failed send's draft back into this composer's live draft (§7.4) —
+   * Put a failed send's draft back into this composer's live draft —
    * `draftAfterSend` over what it holds now, the send's notice with it — for
    * a send from this thread that the composer it left from can no longer put
    * back itself (a project switch unmounted it — or, defensively, it shows
@@ -173,7 +173,7 @@ export function stageComposerAttachment(sessionId: string, ref: AttachmentRef): 
 }
 
 /**
- * Hand a message coming back to the composer that shows its thread (§7.4).
+ * Hand a message coming back to the composer that shows its thread.
  * `null` when none is mounted — the caller merges it into the thread's
  * persisted draft instead, where the next mount loads it — else the refs the
  * composer could not stage, which the caller writes into the draft as their
@@ -189,7 +189,7 @@ export function returnComposerMessage(
 }
 
 /**
- * Hand a failed send's draft to the composer that shows its thread (§7.4).
+ * Hand a failed send's draft to the composer that shows its thread.
  * `false` when none takes it — nothing is mounted for that thread, or
  * (defensively) the one registered no longer shows it — and the caller then
  * writes the thread's persisted draft, where the next composer to show the
@@ -203,7 +203,7 @@ export function restoreComposerFailedSend(
 }
 
 /** Open a composer control by its `data-composer-shortcut` token. */
-export function openComposerControl(sessionId: string, command: ComposerShortcutCommand): void {
+export function openComposerControl(sessionId: string, command: ComposerControlCommand): void {
   composerHandle(sessionId)?.openControl(command);
 }
 
@@ -212,7 +212,7 @@ export function focusComposer(sessionId: string): void {
 }
 
 /**
- * Send `text` from a session's composer as the user's message (goals §8.2).
+ * Send `text` from a session's composer as the user's message.
  * `false` when no composer is mounted for that session or it refused.
  */
 export function sendComposerText(sessionId: string, text: string): boolean {

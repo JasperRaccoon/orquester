@@ -28,6 +28,13 @@ describe("the log buffer", () => {
     assert.deepEqual(visibleLogLines(state), ["red"]);
   });
 
+  it("carries an OSC or DCS string split inside its terminator", () => {
+    for (const opening of ["]0;title", "]8;;https://x.dev", "Pq\u0007data"]) {
+      const state = appendLog(appendLog(EMPTY_LOG, `a${ESC}${opening}${ESC}`), "\\text\n");
+      assert.deepEqual(visibleLogLines(state), ["atext"], opening);
+    }
+  });
+
   it("keeps what a terminal would show", () => {
     let state = appendLog(EMPTY_LOG, "10%\r");
     state = appendLog(state, "60%\r");

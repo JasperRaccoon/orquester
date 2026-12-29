@@ -4,7 +4,7 @@ Real Agent Client Protocol traffic recorded from the Grok CLI installed on this 
 Grok adapter (`apps/daemon/src/agent-host/adapters/grok/`) and its ACP client are written
 against what the CLI *does* rather than what the spec assumes.
 
-The method/type catalog derived from these captures lives in
+The ACP types the adapter uses, and the `x.ai/*` surface derived from these captures, live in
 `apps/daemon/src/agent-host/adapters/grok/acp/_generated/` (see its own `README.md`).
 
 ## Provenance
@@ -20,7 +20,7 @@ The method/type catalog derived from these captures lives in
 | Transport | `grok … agent stdio`, JSON-RPC 2.0, one JSON object per line, both directions |
 | Working directory | a throwaway `git init` sandbox outside any real project (two files: `add.js`, `README.md`) |
 | Account | the Orquester **managed** Grok account home bound with `GROK_HOME=<appdir>/daemon/agent-accounts/grok/<id>/home` — the host CLI's own `~/.grok/auth.json` does not exist (see observation 2) |
-| Harness | a plain Node script kept **outside** the repo at `/var/lib/orquester/tmp/agent-chat-fixtures/grok/` (not committed, by design — §9 says there is no record mode) |
+| Harness | a plain Node script kept **outside** the repo at `/var/lib/orquester/tmp/agent-chat-fixtures/grok/` (not committed, by design — the design says there is no record mode) |
 
 ### The 2026-09-25 captures (15–23)
 
@@ -58,8 +58,8 @@ left uncaptured.
 
 ### The 2026-10-14 capture (32)
 
-How Grok calls an MCP server's tool, for the session tools (design
-`2026-10-14-agent-visuals-and-session-tools-design.md` §1.5): the frames of one call, excerpted.
+How Grok calls an MCP server's tool, for the session tools:
+the frames of one call, excerpted.
 
 | | |
 |---|---|
@@ -73,7 +73,7 @@ How Grok calls an MCP server's tool, for the session tools (design
 
 ### The 2026-10-14 capture (33)
 
-What Grok asks before an MCP tool runs, for the session tools' card-free pre-approval (design §1.3).
+What Grok asks before an MCP tool runs, for the session tools' card-free pre-approval.
 
 | | |
 |---|---|
@@ -247,7 +247,8 @@ mcpServers: []}` unless stated otherwise. `argv` below excludes the binary path.
 
 ## Protocol observations
 
-Every difference between this CLI's real behaviour and what spec §4.5 (Grok) or T3 Code's
+Every difference between this CLI's real behaviour and what the original spec (a design
+document no longer in the tree, "the spec" here) or T3 Code's
 `apps/server/src/provider/{Layers/Grok*,acp/*}.ts` assume. Frames are quoted from the files above.
 
 ### 1. `_x.ai/mcp/servers_updated` leaks the host's credentials — redact before logging
@@ -264,8 +265,8 @@ each server's environment**:
           {"name":"JIRA_HOST","value":"<redacted>"}]}]}}
 ```
 
-In the original capture those values were the real Atlassian token, password and e-mail. Spec
-§3.1 says `raw.ndjson` holds "untranslated provider frames"; for Grok that is a credential sink.
+In the original capture those values were the real Atlassian token, password and e-mail. The design
+says `raw.ndjson` holds "untranslated provider frames"; for Grok that is a credential sink.
 **The raw writer must redact `mcpServers[].env[].value` before the line is written**, not after.
 Nothing in T3 does this — it has no handler for the method at all, so the frame is dropped at the
 adapter, but a raw logger sitting below the adapter would still persist it.
@@ -293,12 +294,12 @@ halves of that are worth knowing:
   `_meta.defaultAuthMethodId` over a hard-coded id, because that is the field that actually tracks
   the login state.
 
-**Consequence for Orquester:** §3.1 binds the managed account with `GROK_HOME`, and that is what
+**Consequence for Orquester:** the host binds the managed account with `GROK_HOME`, and that is what
 makes `cached_token` appear. A thread launched without it reaches a CLI that is not logged in.
 
 ### 3. `sessionCapabilities.resume` **is** declared — the spec says it is not
 
-Spec §4.5: *"never `session/resume` (that branch exists in the shared ACP runtime but is gated on
+The design said: *"never `session/resume` (that branch exists in the shared ACP runtime but is gated on
 an agent capability Grok does not declare)"*. This CLI declares it:
 
 ```json
@@ -318,7 +319,7 @@ would be sending a content block the agent says it cannot take.
 
 ### 4. `initialize._meta.modeState` does not exist
 
-Spec §4.5: *"What actually matters is `initialize._meta`: `modelState` → models,
+The design said: *"What actually matters is `initialize._meta`: `modelState` → models,
 `availableCommands` → slash commands, `modeState`."* The `_meta` block contains
 `grokShell`, `defaultAuthMethodId`, `x.ai/mcp/sdk`, `x.ai/pluginDirs`, `currentWorkingDirectory`,
 `agentVersion`, `agentId`, `agentInstanceId`, `hostname`, `modelState`, `mcpServers`, `mcpApps`,
@@ -346,7 +347,7 @@ support_permission = false   # prompt before tool execution
 
 Every permission fixture here was captured with `support_permission = true` in the sandbox's
 project config. **The agent host must write this key into the config layer it controls**, or the
-approvals surface of §4.3 silently never fires and the user gets an agent that approves itself.
+approvals surface silently never fires and the user gets an agent that approves itself.
 Neither the spec nor T3 mentions the setting.
 
 ### 6. The CLI-level permission flags do not mean what T3's argv table says
@@ -393,12 +394,12 @@ file write this CLI offers all three, in this order:
 Note `allow_always` is **first**, so "pick options[0]" is a dangerous default. There is no
 `reject_always`. The option ids are stable strings (`allow-edits-session` / `allow-once` /
 `reject-once`) but the adapter must still echo back the `optionId` it was given, not a constant.
-§4.3's four buttons map cleanly: Approve → `allow-once`, Always allow this session →
+The four buttons map cleanly: Approve → `allow-once`, Always allow this session →
 `allow-edits-session`, Decline → `reject-once`, Cancel → `{"outcome":"cancelled"}`.
 
 ### 9. `session/load` answers its RPC — the 2 s replay-idle race is no longer needed
 
-Spec §4.5 describes a 2 s replay-idle gate and a synthetic `LoadSessionResponse` because *"the CLI
+The design describes a 2 s replay-idle gate and a synthetic `LoadSessionResponse` because *"the CLI
 replays history as notifications and may never answer the RPC"*. Here the RPC answered in **266 ms**,
 after 5 replayed notifications:
 
@@ -435,7 +436,7 @@ not reconstructable from the replay alone.
 
 ### 11. `session/cancel` settles the turn by itself; a pending permission does not have to be answered first
 
-Spec §4.5 and T3 both settle pending approvals as `cancelled` *before* sending the cancel, on the
+The design and T3 both settle pending approvals as `cancelled` *before* sending the cancel, on the
 grounds that "the ACP spec requires a cancel to answer every pending permission request with
 `cancelled`". This CLI does not wait for it. With the permission request still open, the cancel
 notification went out at `t=3995` and:
@@ -468,7 +469,7 @@ the user's Stop button" will label a declined approval as an interrupt. Disambig
 
 ### 13. `tool_call_update` really does resend the whole accumulated output
 
-Confirmed, so §4.5's truncate-and-coalesce rule is necessary. `03b`, one `echo hi`:
+Confirmed, so the truncate-and-coalesce rule is necessary. `03b`, one `echo hi`:
 
 ```
 status=in_progress  content=[…{"text":""}]      rawOutput.output_for_prompt=""          total_bytes=0
@@ -483,7 +484,7 @@ carries `output` as a **byte array** (`[104,105,10]`), `exit_code`, `signal`, `t
 
 ### 14. Grok emits token usage everywhere. The spec says it emits none
 
-Spec §4.5: *"**Grok emits no token usage at all** — no `thread.token-usage.updated`, no
+The design said: *"**Grok emits no token usage at all** — no `thread.token-usage.updated`, no
 `turn.completed.tokenUsage`. The context meter and per-turn cost are simply absent on Grok
 (`reportsContextWindow: false`)."* That was true of the version T3 was written against. It is
 false here, in four independent places.
@@ -530,7 +531,7 @@ does not use them, preferring `_meta`.
 **The window and the size arrive on different frames, and both halves must ride every emission.**
 The size is on each chunk's `_meta.totalTokens` (dozens per turn); the window is on the
 handshake's `modelState`, which no chunk repeats. The client keeps only the LATEST
-`context-window.updated` row (§7.6), so a chunk-driven row that carried the size and no
+`context-window.updated` row, so a chunk-driven row that carried the size and no
 `maxTokens` **erased** the ring the session-level row had just drawn — the meter appeared and
 disappeared throughout a turn. The normaliser therefore holds the resolved window
 (`setContextWindow`, pushed by the session at the handshake and on `_x.ai/models_update`) and
@@ -598,7 +599,7 @@ Note the question has **no `id`**, so T3's "key the answers map by question text
 one that can work. It is gated behind `GROK_ASK_USER_QUESTION=1` in the child environment; without
 that variable the model never called the tool in any capture.
 
-### 17. A 116-second silent gap mid-turn — the §3.1 watchdog is justified, and 10 minutes is not generous
+### 17. A 116-second silent gap mid-turn — the watchdog is justified, and 10 minutes is not generous
 
 In `07b-ask-user-question.ndjson`, after the question was answered at `t=4824` the agent emitted
 `session_info_update` at `t=9666` and then **nothing at all** until `t=125828`. No chunk, no tool
@@ -612,13 +613,13 @@ it is completely invisible to ACP:
 [131224] _x.ai/session/prompt_complete
 ```
 
-Spec §3.1's 10-minute inactivity window with a 30-minute widening while a tool is open is the right
+The 10-minute inactivity window with a 30-minute widening while a tool is open is the right
 shape, and the rule that the clock must not start until observable progress is essential. But the
 observed gap is ~19 % of the 10-minute budget on a *trivial* prompt — do not shorten those windows.
 
 ### 18. `session/prompt` always returned, and `prompt_complete` always arrived first
 
-Spec §4.5 says *"`session/prompt` may never return"*. Across 14 turns it always did. Where a
+The design says *"`session/prompt` may never return"*. Across 14 turns it always did. Where a
 `_x.ai/session/prompt_complete` was emitted it preceded the RPC result by 1–3 ms, carrying the same
 stop reason:
 
@@ -646,7 +647,7 @@ Two overlapping `session/prompt` requests both succeeded, in order, each with it
 ```
 
 The second prompt did **not** interrupt the first; the model finished counting to 20 and only then
-answered. So "steering" in the §7.4 sense is not available over ACP: a mid-turn message is a queued
+answered. So "steering" is not available over ACP: a mid-turn message is a queued
 follow-up turn. If the UI promises interruption it must send `session/cancel` first. `_x.ai/queue/changed`
 is the wire signal for the queued-message UI.
 
@@ -662,7 +663,7 @@ namespaced: `hooks-trust`, `hooks-list`, `plugins`, `reload-plugins`, `feedback`
 `user:docs`, `bundled:imagine`, `hookify:help`, `brainstorming`, `writing-plans`, `code-review`, …
 
 T3's provider probe reads only the `initialize` list (it deliberately never calls `session/new`).
-That keeps the probe cheap but means §4.6's catalog is missing ~90 % of the commands the user can
+That keeps the probe cheap but means the catalog is missing ~90 % of the commands the user can
 actually type. The catalog should be refreshed from `available_commands_update` once a session
 exists, and the command list arrives **more than once** per session (it grows as plugins load), so
 the last one wins rather than the first.
@@ -682,7 +683,7 @@ completes in 15 ms with no output at all:
   "update":{"sessionUpdate":"auto_compact_completed","tokens_before":22462,"tokens_after":22462,"summary_preview":null}}}
 ```
 
-That maps directly onto §4.5's `thread.state.changed {compacted, beforeTokens, afterTokens}`. The
+That maps directly onto the `thread.state.changed {compacted, beforeTokens, afterTokens}`. The
 turn itself settles `end_turn` with `_meta.totalTokens: 0`. (`tokens_before == tokens_after` here
 only because the conversation was two messages long.) There is no ACP-standard signal for this;
 without the `_x.ai` channel compaction is invisible.
@@ -742,7 +743,7 @@ does not fail on a missing login; the failure would surface later, on the first 
 `code: 143` with `signal: null` means the CLI installs its own SIGTERM handler and exits
 deliberately; Node reports an exit code, not a signal, so a supervisor keying on `signal ===
 "SIGTERM"` will misclassify it. The in-flight `session/prompt` gets **no response and no error** —
-the adapter owns settling that turn (§4.1's teardown). No SIGKILL escalation was needed in any run.
+the adapter owns settling that turn (teardown). No SIGKILL escalation was needed in any run.
 
 ### 25. stderr is empty
 
@@ -771,7 +772,7 @@ one `"agentVersion":"1.0.34"`, with different models (`grok-4.5` → `grok-4.6` 
 `authMethods`, a new `xhigh` reasoning effort and an extra `feedbackTraceOffer` flag. `~/.grok/bin/`
 holds both binaries and `grok -> grok-1.0.34` is a symlink.
 
-Spec §10 says each adapter "pins the CLI version range it was validated against". For Grok the
+The design says each adapter "pins the CLI version range it was validated against". For Grok the
 version can change **between two spawns of the same thread**. The adapter must read
 `initialize._meta.agentVersion` on every handshake — not cache it per host — and the deployment
 guidance should recommend `auto_update = false` for the managed account home.
@@ -799,7 +800,7 @@ Requests Simple OK Response"}`) — worth surfacing as the thread name rather th
 Never observed: `plan`, `config_option_update`, `elicitation`, any `terminal/*` or `fs/*` callback
 (as expected — the client declares `fs.readTextFile: false`, `fs.writeTextFile: false`,
 `terminal: false`). Grok's plan output arrives as `_x.ai/exit_plan_mode` and a `plan.md` write, never
-as ACP's own `plan` variant, so §7.3's plan row has to be built from the extension.
+as ACP's own `plan` variant, so the plan row has to be built from the extension.
 
 ### 28. The private `_x.ai` event channel is where most of the state lives
 
@@ -870,7 +871,7 @@ and a third signal, a method of its very own rather than a `session_notification
 
 That one is the cleanest join between a tool call and a task: it is the only frame that carries
 `tool_call_id` **and** `task_id` together. `background_tasks` is a complete snapshot with `status`,
-so §7.6's roster can fold it directly instead of inferring lifecycle from discriminants. Two details for whoever ports T3's reader:
+so the roster can fold it directly instead of inferring lifecycle from discriminants. Two details for whoever ports T3's reader:
 the field is `task_id` (snake_case) — T3 reads `output.task_id ?? output.taskId`, which is right —
 and the tool call that starts the task reports `status: "completed"` immediately, with the
 **title rewritten** to `"[bg] sleep 25 (01a0c1a7)"`.
@@ -918,7 +919,7 @@ turn*, ending with:
 157 tools from 4 servers, and the servers are discovered from the host's Claude Code configuration
 (`~/.claude.json`) via `[compat.claude]`, not just from `~/.grok/`. That is why T3's provider probe
 deliberately stops at `initialize`. Orquester's probe must do the same, and the launch environment
-of §3.1 should decide explicitly which MCP servers a chat thread inherits rather than getting the
+should decide explicitly which MCP servers a chat thread inherits rather than getting the
 user's whole Claude Code fleet by default.
 
 ### 31. Odds and ends worth knowing
@@ -926,7 +927,7 @@ user's whole Claude Code fleet by default.
 - `initialize` returns `agentCapabilities._meta["x.ai/hooks"]`:
   `{"blockingEvents":["pre_tool_use","stop","subagent_stop"],"decisions":["deny","block"],"stopSignals":["continue","stopReason","additionalContext"]}`.
   The user's own hooks then run inside the turn and report as `hook_run_started` / `hook_execution`
-  on the private channel. §3.1 says managed hooks are not installed into chat sessions; the user's
+  on the private channel. The design said managed hooks are not installed into chat sessions; the user's
   own still are, and their failures are visible only there.
 - `agentCapabilities.mcpCapabilities` advertises `{"http":true,"sse":true}` — **no `stdio`** — even
   though every server it actually runs is stdio. Do not gate on that field.
@@ -939,7 +940,7 @@ user's whole Claude Code fleet by default.
   notification reports the model's default. Do not trust `model_changed.reasoning_effort` as a
   confirmation of what was requested.
 - `_x.ai/sessions/changed` exposes `activity: "working"` and `resident: true` per session — a
-  ready-made signal for §6.4's coarse activity events.
+  ready-made signal for the coarse activity events.
 - `session/list` works and returns `{sessionId, cwd, title, updatedAt, _meta["x.ai/session"]}` with
   git facets (`branch`, `gitRoot`, `repo`). A useful resume picker without touching the on-disk
   transcript format.
@@ -1361,7 +1362,7 @@ normaliser), `fold-seam.test.ts` (ingestion, the fold, the liveness registry) an
   `resumed_from`, and its child session's words are messages of their own.
 - **Its prompt** rides its start: the call's own `prompt` argument, verbatim (fixture 15, line 83;
   every captured spawn carries one), as `prompt` on the run's `task.started` — the top of the
-  agent's drill-in (spec §7.6) — and a `resume_from` that reopens a settled agent carries the
+  agent's drill-in — and a `resume_from` that reopens a settled agent carries the
   resume's own (fixture 17, line 212: ``"Now run the shell command `echo resumed-ok`…"``). The
   child's live `user_message_chunk` (observation 38; fixture 15, line 98) repeats it after the start
   and stays dropped. None rides a start that opens no run: a `resume_from` naming an agent still
@@ -1572,7 +1573,7 @@ first 8 hex digits of its launch id): every launch builds its normaliser afresh 
 from 1, so a loop a LATER launch reports again — a `durable` loop the CLI restores on
 `session/load`, uncaptured, so PLAUSIBLE — opens a run the roster reopens its row for. Without the
 launch it reused the id of the run a deploy had ended, and the roster read the new start as a late
-delivery of that run: the row stayed ended while the loop fired (final review A, M4).
+delivery of that run: the row stayed ended while the loop fired.
 
 ### 53. `/goal`: `goal_updated`, and a planner the CLI spawns
 
@@ -1598,7 +1599,7 @@ every few seconds while its planner ran:
   "idle", …}` — every id and text emptied — in a turn of its own with no model call.
 
 Before 2026-09-26 every update was an "unmapped" warning — eleven in this short run. The adapter
-mirrors the goal as the thread's goal (`goal.ts`, goals spec §6.3; observation 57 is the 1.0.3
+mirrors the goal as the thread's goal (`goal.ts`; observation 57 is the 1.0.3
 evidence it was first built on): `thread.goal.updated` rows the fold reads — `set` on
 `goal_created` (the frame's `token_budget` with it), no row for a token tick alone (a hidden
 `progress` only when its state moved, throttled), the planner's run as the goal's `planning` phase
@@ -1714,7 +1715,7 @@ written by **`grok 1.0.3`**, the only binary installed then (`~/.grok/bin/grok-1
 arrived 2026-09-21) — through the CLI's own `sessions/<cwd>/<id>/updates.jsonl` (119
 `goal_updated` rows), `goal/state.json` and `chat_history.jsonl`. The `strings` of the 1.0.34
 binary name the same update and fields (`goal_updated`, `verifying_completion`,
-`last_classifier_verdict`, …). The goal adapter code is `adapters/grok/goal.ts` (goals spec §6.3);
+`last_classifier_verdict`, …). The goal adapter code is `adapters/grok/goal.ts`;
 its tests build their frames on this shape with invented text.
 
 **Where it travels.** `updates.jsonl` is what `session/load` replays, verbatim: `06`'s six replayed

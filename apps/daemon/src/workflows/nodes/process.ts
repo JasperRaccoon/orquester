@@ -1,5 +1,5 @@
 // Automated workflows — running one sandbox attempt for a code or shell block, resumable across a
-// daemon restart through the `process` WaitingOn (spec §5.6, §5.8).
+// daemon restart through the `process` WaitingOn.
 
 import type { NodeExecutionContext, SandboxExit, SandboxHandle, SandboxSpawnRequest } from "../contracts.ts";
 

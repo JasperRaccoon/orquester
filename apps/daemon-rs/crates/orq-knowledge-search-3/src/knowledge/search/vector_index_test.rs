@@ -35,11 +35,14 @@ struct Harness {
     logger: Rc<SilentLogger>,
 }
 fn harness(dir: &TempDir, embedder: Option<&Rc<FakeEmbedder>>) -> Harness {
+    harness_at(dir.path(), embedder)
+}
+fn harness_at(index_dir: &str, embedder: Option<&Rc<FakeEmbedder>>) -> Harness {
     let embedders = FakeEmbedderSource::new(embedder.map(|embedder| embedder.clone() as Rc<dyn KnowledgeEmbedder>));
     let logger = silent_logger();
     let index = InProcessVectorIndex::new(InProcessVectorIndexOptions {
         embedders: embedders.clone(),
-        index_dir: dir.path().into(),
+        index_dir: index_dir.into(),
         logger: Some(logger.clone()),
     });
     index.start();
@@ -239,6 +242,50 @@ async fn a_failing_model_answers_nothing_until_the_runtime_changes() {
     embedders.set(Some(fake()));
     assert_eq!(index.model_id().as_deref(), Some("fake/semantic"));
     assert!(index.entry_vector(ADS_ID).is_some(), "the same model's vectors are usable again");
+    index.stop().await;
+}
+
+/// an embedding cache that cannot be written does not turn embeddings off
+#[rt::test]
+async fn an_unwritable_cache_does_not_turn_embeddings_off() {
+    let dir = dir();
+    let index_dir = dir.write("index", "a file where the directory belongs");
+    let Harness { index, logger, .. } = harness_at(&index_dir, Some(&fake()));
+    embed_all(&index, [(ADS_ID, ads())]).await;
+    assert_eq!(index.model_id().as_deref(), Some("fake/semantic"));
+    assert!(index.entry_vector(ADS_ID).is_some());
+    let logged = |text: &str| logger.lines.borrow().iter().any(|line| line.contains(text));
+    assert!(logged("embedding cache write failed"));
+    assert!(!logged("embeddings are unavailable"));
+    index.stop().await;
+}
+
+/// a query whose embedder was replaced meanwhile says nothing about the new one
+#[rt::test]
+async fn a_replaced_embedders_query_says_nothing_about_the_new_one() {
+    let dir = dir();
+    let embedder = fake();
+    let Harness { index, embedders, logger } = harness(&dir, Some(&embedder));
+    let gate: Rc<Deferred<()>> = Rc::new(Deferred::new());
+    let started: Rc<Deferred<()>> = Rc::new(Deferred::new());
+    let (held, entered) = (gate.promise(), started.clone());
+    embedder.embed_with.replace(Some(Rc::new(move |_, _| {
+        let (held, entered) = (held.clone(), entered.clone());
+        Box::pin(async move {
+            entered.resolve(());
+            held.await;
+            Err(Error::new("the embedder was disposed"))
+        })
+    })));
+    let asked = index.clone();
+    let query = rt::spawn(async move { asked.embed_query("budget").await.unwrap() });
+    started.promise().await;
+    embedders.set(Some(FakeEmbedder::new(FakeEmbedderOptions { model_id: Some("fake/other".into()), ..Default::default() })));
+    let generation = index.generation();
+    gate.resolve(());
+    assert_eq!(query.await, None);
+    assert!(logger.lines.borrow().is_empty());
+    assert_eq!(index.generation(), generation);
     index.stop().await;
 }
 

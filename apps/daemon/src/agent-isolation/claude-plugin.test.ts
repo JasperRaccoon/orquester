@@ -40,19 +40,12 @@ describe("generateClaudeLocalPlugin", () => {
   });
 
   it("writes a valid plugin layout and returns Claude's ids", async () => {
-    const result = await generateClaudeLocalPlugin(input());
-    assert.deepEqual(result, {
-      path: pluginDir,
-      name: "orquester-profile",
-      skillIds: ["orquester-profile:pdf", "orquester-profile:code-review"],
-      commandIds: ["orquester-profile:deploy", "orquester-profile:git:pr"],
-      allowlist: [
-        "orquester-profile:pdf",
-        "orquester-profile:code-review",
-        "orquester-profile:deploy",
-        "orquester-profile:git:pr"
-      ]
-    });
+    assert.deepEqual(await generateClaudeLocalPlugin(input()), [
+      "orquester-profile:pdf",
+      "orquester-profile:code-review",
+      "orquester-profile:deploy",
+      "orquester-profile:git:pr"
+    ]);
     const manifest = JSON.parse(await readFile(join(pluginDir, ".claude-plugin", "plugin.json"), "utf8")) as Record<string, unknown>;
     assert.equal(manifest.name, "orquester-profile");
     assert.equal(typeof manifest.description, "string");
@@ -67,23 +60,12 @@ describe("generateClaudeLocalPlugin", () => {
     assert.equal(await readFile(join(pluginDir, "commands", "git", "pr.md"), "utf8"), "Open a PR\n");
   });
 
-  it("replaces a previous generation as a whole and leaves no staging behind", async () => {
-    await generateClaudeLocalPlugin(input());
-    const result = await generateClaudeLocalPlugin({ ...input(), skills: [], commands: [{ name: "only", markdown: "x" }] });
-    assert.deepEqual(result.allowlist, ["orquester-profile:only"]);
-    assert.deepEqual((await readdir(pluginDir)).sort(), [".claude-plugin", "commands"]);
-    assert.deepEqual(await readdir(join(pluginDir, "commands")), ["only.md"]);
-    assert.deepEqual(await readdir(join(root, "prepared", "claude")), ["plugin"]);
-  });
-
   it("writes an empty plugin (manifest only) for an empty kit", async () => {
-    const result = await generateClaudeLocalPlugin({ dir: pluginDir, name: "p", skills: [], commands: [] });
-    assert.deepEqual(result.allowlist, []);
+    assert.deepEqual(await generateClaudeLocalPlugin({ dir: pluginDir, name: "p", skills: [], commands: [] }), []);
     assert.deepEqual(await readdir(pluginDir), [".claude-plugin"]);
   });
 
-  it("refuses bad names, clashing ids and a skill without SKILL.md, keeping the previous plugin", async () => {
-    await generateClaudeLocalPlugin(input());
+  it("refuses bad names, clashing ids and a skill without SKILL.md, writing nothing", async () => {
     await assert.rejects(generateClaudeLocalPlugin({ ...input(), name: "bad:name" }), /plugin name/);
     await assert.rejects(generateClaudeLocalPlugin({ ...input(), name: "a b" }), /plugin name/);
     await assert.rejects(
@@ -99,7 +81,6 @@ describe("generateClaudeLocalPlugin", () => {
       generateClaudeLocalPlugin({ ...input(), skills: [{ name: "empty", sourceDir: join(root, "nowhere") }] }),
       /no SKILL\.md/
     );
-    assert.deepEqual((await readdir(pluginDir)).sort(), [".claude-plugin", "commands", "skills"]);
-    assert.deepEqual(await readdir(join(root, "prepared", "claude")), ["plugin"]);
+    await assert.rejects(lstat(pluginDir), { code: "ENOENT" });
   });
 });

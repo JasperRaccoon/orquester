@@ -1,5 +1,5 @@
 //! Managed agent accounts and their sign-in links (`/api/agent-accounts`).
-use super::{answer, body, no_method, on, text, words};
+use super::{RequestFieldError, answer, body, on, text, text_field};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::{AgentAccountHomes, ClaudeSignIn, Services, present};
 use fastify::{Payload, Reply, Request};
@@ -9,10 +9,10 @@ use orq_root_4::agent_account_paths::AgentAccountError;
 use orq_root_4::agent_accounts::ImportAccountInput;
 use orq_root_4::claude_oauth_link::ClaudeLinkErrorCode;
 use orq_root_4::device_link::{DeviceLinkErrorCode, DeviceLinkService};
-use orq_root_5::agent_account_removal::{AccountReleaseDeps, AccountReleaseOutcome, release_account_for_removal};
+use orq_root_5::agent_account_removal::{ACCOUNT_IN_UNCLAIMED_PANE_ERROR, AccountReleaseDeps, account_still_in_use_error, release_account_for_removal};
 use rt::json::Value;
 use rt::path::join;
-use rt::{Error, Result, crypto, env, json, str16};
+use rt::{Result, crypto, env, json, str16};
 use serde::Serialize;
 use serde_json::json;
 use std::rc::Rc;
@@ -56,18 +56,24 @@ fn refuse(reply: &Reply, status: i64, error: &str) -> Result<Payload> {
     reply.code(status).send(json!({ "error": error }))
 }
 
-/// The result, or 400 with an `AgentAccountError`'s message; any other error is thrown.
+/// The result, or 400 with the message of an `AgentAccountError` or a field of the wrong type; any other error is thrown.
 fn settle<T: Serialize>(reply: &Reply, result: Result<T>) -> Result<Payload> {
     match result {
         Ok(value) => answer(&value),
-        Err(error) if error.is::<AgentAccountError>() => refuse(reply, 400, error.message()),
+        Err(error) if error.is::<AgentAccountError>() || error.is::<RequestFieldError>() => refuse(reply, 400, error.message()),
         Err(error) => Err(error),
     }
 }
 
 async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
-    let from = words(&body, "from", if ctx.options.mode == ServerMode::Remote { "body.from?.trim" } else { "input.from?.trim" })?.map(str::to_owned);
+    let grok_login = text(&body, "fromSystem") == Some("grok");
+    // The host's own login has a path of its own.
+    let from = if grok_login && ctx.options.mode == ServerMode::Local { Ok(None) } else { text_field(&body, "from") };
+    let from = match from {
+        Ok(from) => from.map(str::to_owned),
+        Err(error) => return settle::<()>(&reply, Err(error)),
+    };
     // Reading an arbitrary host path bypasses the file API's sandbox, so it is allowed only over the local unix socket; remote clients must
     // upload `content`.
     if ctx.options.mode == ServerMode::Remote && from.as_deref().is_some_and(|from| !str16::trim(from).is_empty()) {
@@ -77,37 +83,36 @@ async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
             "Importing from a host path is only allowed locally over the unix socket; upload the file content instead.",
         );
     }
-    let label = words(&body, "label", "input.label?.trim").map(|label| label.map(str::to_owned));
     // `fromSystem: "grok"` adopts the host's own terminal `grok login`: a FIXED server-side path (no traversal surface), so it stays allowed
     // on the remote transport.
-    if text(&body, "fromSystem") == Some("grok") {
+    if grok_login {
         let home = env::get("GROK_HOME").filter(|home| !home.is_empty()).unwrap_or_else(|| join(&[&ctx.resolved.vars.userhome, ".grok"]));
         let from = Some(join(&[&home, "auth.json"]));
-        let imported = accounts(&ctx, "importAccount")?.import_account(ImportAccountInput { from, label: label?, content: None }).await;
+        let imported = accounts(&ctx, "importAccount")?.import_account(ImportAccountInput { from, label: text(&body, "label").map(str::to_owned), content: None }).await;
         if imported.as_ref().is_err_and(|error| error.code() == Some("ENOENT")) {
             return refuse(&reply, 400, "No grok login found on the server — run `grok login` in a terminal first.");
         }
         return settle(&reply, imported);
     }
-    // `content` is read only once there is no host path beside it.
-    let content = match body.get("content") {
-        None => None,
-        Some(Value::String(content)) => Some(content.clone()),
-        Some(_) if from.as_deref().is_some_and(|from| !str16::trim(from).is_empty()) => Some(String::new()),
-        content => return Err(no_method("input.content.trim", content)),
+    let imported = async {
+        let content = text_field(&body, "content")?.map(str::to_owned);
+        let label = text_field(&body, "label")?.map(str::to_owned);
+        accounts(&ctx, "importAccount")?.import_account(ImportAccountInput { content, from, label }).await
     };
-    // The label is read only once there is a credential file to name.
-    let given = |text: &Option<String>| text.as_deref().is_some_and(|text| !str16::trim(text).is_empty());
-    let label = if given(&content) || given(&from) { label? } else { None };
-    let input = ImportAccountInput { content, from, label };
-    settle(&reply, accounts(&ctx, "importAccount")?.import_account(input).await)
+    settle(&reply, imported.await)
 }
 
 async fn remove(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let id = request.param("id");
     let sessions = present(&ctx.services.sessions, "list")?;
     let accounts = accounts(&ctx, "list")?;
-    // Idle chats on the account move to another one first; a working session refuses the removal.
+    // Before any chat moves: a pane without a tab record cannot be asked to move, only waited for.
+    sessions.release_ended_panes().await;
+    if sessions.unclaimed_account_ids().contains(id) {
+        return refuse(&reply, 409, ACCOUNT_IN_UNCLAIMED_PANE_ERROR);
+    }
+    // Idle chats on the account move to another one first; a working session or an open terminal tab refuses
+    // the removal.
     if let Some(agent_chat) = ctx.services.agent_chat.clone() {
         let deps = AccountReleaseDeps {
             sessions: sessions.list(None),
@@ -121,18 +126,16 @@ async fn remove(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
             }),
             new_command_id: Rc::new(crypto::random_uuid),
         };
-        if let AccountReleaseOutcome::Refused { error } = release_account_for_removal(id, &deps).await {
+        if let Err(error) = release_account_for_removal(id, &deps).await {
             return refuse(&reply, 409, &error);
         }
     }
     // A session still running under the account would write its next line into the deleted home and re-create it as an orphan, so it goes
     // first.
     if sessions.live_account_ids().contains(id) {
-        let users = sessions.list(None).into_iter().filter(|session| session.account_id.as_deref() == Some(id));
-        let titles: Vec<String> = users.map(|session| format!("\"{}\"", session.title)).collect();
-        let used_by = if titles.is_empty() { "an open tab".to_owned() } else { titles.join(", ") };
-        let which = if titles.len() == 1 { "that tab" } else { "those tabs" };
-        return refuse(&reply, 409, &format!("This account is still in use by {used_by}. Close {which} first, then remove it."));
+        let listed = sessions.list(None);
+        let using = listed.iter().filter(|session| session.account_id.as_deref() == Some(id));
+        return refuse(&reply, 409, &account_still_in_use_error(using));
     }
     settle(&reply, accounts.remove_account(id).await.map(|()| json!({ "ok": true })))
 }
@@ -177,7 +180,7 @@ async fn submit_claude_code(ctx: Rc<ServerContext>, request: Request, reply: Rep
 async fn set_defaults(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
     if !body.is_object() && !body.is_array() {
-        return Err(Error::type_error(format!("Cannot use 'in' operator to search for 'claude' in {}", json::string(&body))));
+        return refuse(&reply, 400, "The body must be an object.");
     }
     // A null clears the default; an absent agent keeps it. Anything that is no string names no account.
     let patched = |agent: &str| body.get(agent).map(|id| if id.is_null() { None } else { Some(json::string(id)) });

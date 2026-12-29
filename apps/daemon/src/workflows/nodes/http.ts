@@ -1,12 +1,13 @@
-// Automated workflows — the HTTP block (spec §4, §5.9). Global `fetch`; method, URL, query, headers
+// Automated workflows — the HTTP block. Global `fetch`; method, URL, query, headers
 // and body are templates (secrets allowed). The response body is read as a stream and refused past
 // `maxHttpBodyBytes`; JSON responses are parsed. A status outside `successStatuses` fails the block
 // with `http_status` and the response still attached (the failure edge can read it). After a
 // restart a GET/HEAD is re-issued; any other method fails `interrupted` (retryable by policy).
 
-import { singleExpression, WORKFLOW_LIMITS } from "@orquester/api";
+import { headChars, singleExpression, WORKFLOW_LIMITS } from "@orquester/api";
 
 import type { NodeExecutionContext, NodeExecutor, NodeResult } from "../contracts.ts";
+import { WaitNotSavedError } from "../run-context.ts";
 import { createRedactor } from "../sandbox/redact.ts";
 import { describeDuration } from "./process.ts";
 
@@ -71,7 +72,7 @@ function buildRequest(ctx: NodeExecutionContext<"http">): BuiltRequest {
     url = new URL(rawUrl);
   } catch {
     // Redacted BEFORE the cut: a cut secret no longer matches the engine's whole-value redactor.
-    return fail("validation", `"${createRedactor(ctx.secrets).text(rawUrl).slice(0, 200)}" is not a valid URL.`);
+    return fail("validation", `"${headChars(createRedactor(ctx.redactSecrets).text(rawUrl), 200)}" is not a valid URL.`);
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return fail("validation", "Only http:// and https:// URLs are supported.");
   for (const entry of config.query) {
@@ -180,6 +181,8 @@ export function createHttpExecutor(): NodeExecutor<"http"> {
         }
         return warnings.length > 0 ? { status: "succeeded", output, warnings } : { status: "succeeded", output };
       } catch (error) {
+        // Nothing was sent: the engine reports it.
+        if (error instanceof WaitNotSavedError) throw error;
         if (error instanceof BodyTooLargeError) {
           return {
             status: "failed",

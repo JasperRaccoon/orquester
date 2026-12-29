@@ -1,8 +1,8 @@
 /**
- * One ready device, live (spec §10.1): its stream in the 3D or flat frame, touch and keyboard
+ * One ready device, live: its stream in the 3D or flat frame, touch and keyboard
  * input, the controller pill and handoff, the agent overlay, the toolbar, and the action log.
  *
- * - Connects only while `visible` (the panel is on screen and the page is not hidden).
+ * - Connects while mounted (the panel is on screen) and the page is not hidden.
  * - The root is `data-device-view` (the app's shortcuts stand down inside it) and focusable: keys
  *   go to the device while it has focus, paste types the clipboard's text, and a 1×1 input raises a
  *   phone's keyboard.
@@ -15,14 +15,17 @@ import { Hand, RefreshCw, VideoOff } from "lucide-react";
 
 import { DEVICE_PROFILES, DEVICE_STREAM_TICKET_PARAM, type DeviceActionEntry, type DeviceController, type DeviceLeaseSummary } from "@orquester/api";
 
+import { useDocumentVisible } from "../../hooks/use-document-visible";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { attachmentRefFromUpload } from "../../lib/agent-chat/transport";
 import type { ApiClient } from "../../lib/api-client";
+import { errorText } from "../../lib/error-text";
 import { copyText } from "../../lib/clipboard";
 import { cn } from "../../lib/cn";
 import { deliverToComposerDraft } from "../../lib/composer-inbox";
 import { deviceViewKey, effectiveDeviceViewMode, readDeviceViewPrefs, writeDeviceViewPrefs, type DeviceViewPrefs } from "../../lib/devices/device-view-prefs";
 import { useDeviceHosts } from "../../lib/devices/hooks";
+import { isComposingKey } from "../../lib/ime";
 import { logLocalDeviceAction } from "../../lib/devices/local-actions";
 import { runDeviceUserAction, setDeviceController } from "../../lib/devices/store";
 import { ControlPill } from "../desktop/ControlPill";
@@ -46,42 +49,31 @@ import {
   rotateControl,
   takeOverToast
 } from "./device-panel.logic";
-import { DeviceToolbar, type ToolbarLayout } from "./DeviceToolbar";
-import { requestAndroidFold, type AndroidFoldState } from "./fold";
+import { DeviceToolbar, type ToolbarFold, type ToolbarLayout } from "./DeviceToolbar";
+import { androidFoldPose, requestAndroidFold, type AndroidFoldState } from "./fold";
 import { uprightCanvas } from "./screenshot";
 import { flatMediaRotation } from "./three/flat";
 import { useDeviceStream, type DeviceButton, type DeviceOrientation } from "./stream";
 import { directStreamUrls, routeLabel } from "./stream/routes";
+import { displayedPoint } from "./stream/serveSimInput";
+import type { DuoPose } from "./stream/types";
 import { useStreamRoute } from "./stream/useStreamRoute";
 import { androidFoldAngle } from "./three/DeviceAndroidFoldControls";
 import { DeviceViewport, type DeviceViewportHandle, type DeviceViewUnavailable } from "./three/DeviceViewport";
+import { resolveDeviceModelId } from "./three/model";
+import { useDuoFold } from "./useDuoFold";
 
 const BUTTON_WORDS: Record<DeviceButton, string> = { home: "Pressed Home", back: "Pressed Back", recents: "Opened the app switcher", power: "Pressed Power" };
-const NEXT_ORIENTATION: Record<DeviceOrientation, DeviceOrientation> = {
-  portrait: "landscape_left",
-  landscape_left: "portrait",
-  landscape_right: "portrait",
-  portrait_upside_down: "portrait"
+const FOLD_WORDS: Record<DuoPose, string> = {
+  closed: "Folded the device",
+  book: "Folded the device half open",
+  open: "Unfolded the device",
+  laptop: "Stood the device like a laptop",
+  tent: "Stood the device like a tent"
 };
 const NOT_READY = "Waiting for the device's input to connect";
 /** A direct route that shows no video this long is left for the next route. */
 const DIRECT_CONNECT_TIMEOUT_MS = 15_000;
-
-function useDocumentVisible(): boolean {
-  const [visible, setVisible] = React.useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
-  React.useEffect(() => {
-    const update = () => setVisible(document.visibilityState !== "hidden");
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
-  return visible;
-}
-
-function errorText(err: unknown): string {
-  const server = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  if (typeof server === "string" && server) return server;
-  return err instanceof Error && err.message ? err.message : "The request failed.";
-}
 
 /** Above the device: who drives it, and the handoff button. */
 export function ControllerPill(props: { lease: DeviceLeaseSummary; agentName: string; busy: boolean; onChange: (controller: DeviceController) => void }) {
@@ -112,7 +104,6 @@ export interface DeviceLiveViewProps {
   agentName: string;
   /** The visible chat (screenshots land in its composer). */
   sessionId: string;
-  visible: boolean;
   layout: ToolbarLayout;
   actions: readonly DeviceActionEntry[];
   logRows: readonly ActionLogRow[];
@@ -130,8 +121,8 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
   const { lease, api } = props;
   const docVisible = useDocumentVisible();
   const daemonUrls = React.useMemo(() => (api ? deviceStreamUrls(api, lease) : null), [api, lease.hostId, lease.stream?.kind, lease.stream?.deviceParam]);
-  // Straight from the owner's machine when this client reaches it, else through the daemon (spec §4.5).
-  const streamRoute = useStreamRoute({ api, hostId: lease.hostId, deviceParam: lease.stream?.deviceParam ?? null, enabled: props.visible && docVisible && daemonUrls !== null });
+  // Straight from the owner's machine when this client reaches it, else through the daemon.
+  const streamRoute = useStreamRoute({ api, hostId: lease.hostId, deviceParam: lease.stream?.deviceParam ?? null, enabled: docVisible && daemonUrls !== null });
   const route = streamRoute.route;
   const urls = React.useMemo(() => {
     if (!route || !lease.stream) return null;
@@ -164,7 +155,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
     platform: lease.platform,
     urls: streamUrls,
     hostCaps,
-    enabled: props.visible && docVisible && urls !== null && !restarting,
+    enabled: docVisible && urls !== null && !restarting,
     onFrame: () => viewport.current?.notifyFrame()
   });
   // A direct route whose stream fails (or never connects) is left for the next one; the daemon's retries itself.
@@ -230,9 +221,8 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
 
   // --- Touch -------------------------------------------------------------------------------
   const gesture = React.useRef<{ x: number; y: number; at: number } | null>(null);
-  const onTouch = React.useCallback(
+  const noteTouch = React.useCallback(
     (phase: "begin" | "move" | "end", x: number, y: number) => {
-      stream.sendTouch(phase, x, y);
       if (phase === "begin") {
         noteInput();
         gesture.current = { x, y, at: Date.now() };
@@ -242,7 +232,14 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
         logLocalDeviceAction(lease.id, gestureSummary(start, { x, y }, Date.now() - start.at));
       }
     },
-    [stream.sendTouch, noteInput, lease.id]
+    [noteInput, lease.id]
+  );
+  const onTouch = React.useCallback(
+    (phase: "begin" | "move" | "end", x: number, y: number) => {
+      stream.sendTouch(phase, x, y);
+      noteTouch(phase, x, y);
+    },
+    [stream.sendTouch, noteTouch]
   );
 
   // --- Keyboard ----------------------------------------------------------------------------
@@ -267,7 +264,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
     []
   );
   const onKey = (event: React.KeyboardEvent, phase: "down" | "up") => {
-    if (event.nativeEvent.isComposing) return;
+    if (isComposingKey(event)) return;
     // Keys typed into the menus or buttons stay theirs.
     const target = event.target as HTMLElement;
     if (target !== rootRef.current && target !== hiddenInput.current) return;
@@ -286,13 +283,17 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
   React.useEffect(() => {
     const input = hiddenInput.current;
     if (!input) return;
+    const type = (text: string | null) => {
+      if (!text) return;
+      noteInput();
+      stream.sendText(text);
+      noteTyping(text.length);
+    };
     const onBeforeInput = (event: InputEvent) => {
-      if (event.inputType === "insertText" || event.inputType === "insertReplacementText" || event.inputType === "insertCompositionText") {
-        if (event.data) {
-          noteInput();
-          stream.sendText(event.data);
-          noteTyping(event.data.length);
-        }
+      // While a keyboard composes, each event carries the whole word so far: `compositionend` has the text.
+      if (event.isComposing) return;
+      if (event.inputType === "insertText" || event.inputType === "insertReplacementText") {
+        type(event.data);
         event.preventDefault();
       } else if (event.inputType === "deleteContentBackward") {
         stream.sendKey({ key: "Backspace", code: "Backspace" }, "down");
@@ -304,8 +305,16 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
         event.preventDefault();
       }
     };
+    const onCompositionEnd = (event: CompositionEvent) => {
+      type(event.data);
+      input.value = "";
+    };
     input.addEventListener("beforeinput", onBeforeInput);
-    return () => input.removeEventListener("beforeinput", onBeforeInput);
+    input.addEventListener("compositionend", onCompositionEnd);
+    return () => {
+      input.removeEventListener("beforeinput", onBeforeInput);
+      input.removeEventListener("compositionend", onCompositionEnd);
+    };
   });
   const onPaste = (event: React.ClipboardEvent) => {
     const target = event.target as HTMLElement;
@@ -314,8 +323,10 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
     if (!text) return;
     event.preventDefault();
     noteInput();
-    if (stream.sendText(text)) logLocalDeviceAction(lease.id, `Pasted ${text.length} character${text.length === 1 ? "" : "s"}`);
-    else props.onNotice("The device isn't taking input yet.", "danger");
+    const { sent, problem } = stream.sendText(text);
+    if (sent > 0) logLocalDeviceAction(lease.id, `Pasted ${sent} character${sent === 1 ? "" : "s"}`);
+    if (problem) props.onNotice(problem, "danger");
+    else if (sent === 0) props.onNotice("The device isn't taking input yet.", "danger");
   };
   const toggleKeyboard = () => {
     const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
@@ -349,6 +360,11 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
       .catch((err) => props.onNotice(errorText(err), "danger"))
       .finally(() => setPending(null));
   };
+  /** Where the last turn left the device: an app that keeps its orientation reports no change. */
+  const turned = React.useRef(orientation);
+  React.useEffect(() => {
+    turned.current = orientation;
+  }, [orientation]);
   const rotate = () => {
     // Android emulators turn through their accelerometer (the daemon), so the captured video turns too.
     if (lease.platform === "android") {
@@ -356,8 +372,11 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
       return;
     }
     noteInput();
-    const next = NEXT_ORIENTATION[orientation];
-    if (stream.sendOrientation(next)) logLocalDeviceAction(lease.id, next.startsWith("landscape") ? "Rotated to landscape" : "Rotated to portrait");
+    const next: DeviceOrientation = nextRotation(turned.current) === "landscape" ? "landscape_left" : "portrait";
+    if (stream.sendOrientation(next)) {
+      turned.current = next;
+      logLocalDeviceAction(lease.id, next === "portrait" ? "Rotated to portrait" : "Rotated to landscape");
+    }
   };
   const [shooting, setShooting] = React.useState(false);
   const screenshot = async (download: boolean) => {
@@ -393,7 +412,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
     }
   };
 
-  // --- Fold (Android foldables) -------------------------------------------------------------
+  // --- Fold ----------------------------------------------------------------------------------
   const profile = DEVICE_PROFILES.find((entry) => entry.id === lease.profile);
   const foldable = lease.platform === "android" && profile?.formFactor === "foldable";
   const foldTarget = React.useMemo(
@@ -404,31 +423,61 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
   const [foldPending, setFoldPending] = React.useState(false);
   const [foldError, setFoldError] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (!foldTarget || !props.visible) return;
+    if (!foldTarget) return;
     const abort = new AbortController();
     requestAndroidFold(foldTarget, undefined, abort.signal).then(setFold, (err) => {
       if (!abort.signal.aborted) setFoldError(errorText(err));
     });
     return () => abort.abort();
-  }, [foldTarget, props.visible]);
-  const changeFold = (posture: "closed" | "opened") => {
+  }, [foldTarget]);
+  const changeFold = (pose: DuoPose) => {
     if (!foldTarget) return;
+    const posture = pose === "closed" ? "closed" : "opened";
     noteInput();
     setFoldPending(true);
     setFoldError(null);
     requestAndroidFold(foldTarget, posture)
       .then((state) => {
         setFold(state);
-        logLocalDeviceAction(lease.id, posture === "closed" ? "Folded the device" : "Unfolded the device");
+        logLocalDeviceAction(lease.id, FOLD_WORDS[pose]);
       })
       .catch((err) => setFoldError(errorText(err)))
       .finally(() => setFoldPending(false));
   };
+  const viewMode = unavailable ? "flat" : mode;
+  const isDuo = resolveDeviceModelId(lease.platform, lease.name, lease.profile) === "iphone-duo";
+  const duo = useDuoFold({
+    stream,
+    in3d: viewMode === "3d",
+    onInput: noteInput,
+    onTouch: (phase, x, y) => {
+      stream.sendRawTouch(phase, x, y);
+      const seen = displayedPoint(stream.screenConfig, x, y);
+      noteTouch(phase, seen.x, seen.y);
+    },
+    onFolded: (pose) => logLocalDeviceAction(lease.id, FOLD_WORDS[pose]),
+    notReady: NOT_READY
+  });
+  // The agent's points are on the display that is lit now; the lease keeps the size it booted with.
+  const litScale = lease.screen?.scale ?? 3;
+  const overlayScreen =
+    isDuo && stream.screenConfig ? { width: stream.screenConfig.width / litScale, height: stream.screenConfig.height / litScale } : lease.screen;
+  const toolbarFold: ToolbarFold | null = isDuo
+    ? duo.toolbar
+    : foldable
+      ? {
+          poses: ["closed", "open"],
+          pose: androidFoldPose(fold?.posture ?? null),
+          enabled: Boolean(foldTarget) && (fold?.supported ?? true) && !foldPending,
+          reason: foldPending ? "Folding…" : foldError,
+          error: foldError,
+          onChange: changeFold
+        }
+      : null;
 
   // --- Derived ------------------------------------------------------------------------------
   const live = stream.state === "live" || stream.state === "stalled";
   const inputControl = { enabled: stream.inputReady, reason: stream.inputReady ? null : NOT_READY };
-  const screenSize = stream.screenConfig ? { width: stream.screenConfig.width, height: stream.screenConfig.height } : null;
   const inputBlocked = stream.screenConfig?.inputUnavailable === true;
 
   // The room for the device and its toolbar (above the activity drawer): a rail taller than it becomes the bar.
@@ -445,7 +494,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
   }, []);
   // On a landscape phone everything stacked would leave the device a stamp: it takes the height, the rest sits beside it.
   const beside = useMediaQuery(BESIDE);
-  const layout = beside ? "bar" : deviceToolbarLayout(props.layout, areaHeight, railToolbarHeight({ platform: lease.platform, foldable, foldError: foldError !== null }));
+  const layout = beside ? "bar" : deviceToolbarLayout(props.layout, areaHeight, railToolbarHeight({ platform: lease.platform, foldButtons: toolbarFold?.poses.length ?? 0, foldError: Boolean(toolbarFold?.error) }));
 
   const toolbar = (
     <DeviceToolbar
@@ -457,23 +506,12 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
       screenshot={{ enabled: live && !shooting, reason: shooting ? "Taking a screenshot…" : "Waiting for video", pending: shooting, onShot: (download) => void screenshot(download) }}
       keyboard={{ enabled: stream.inputReady, reason: NOT_READY, active: focused, onToggle: toggleKeyboard }}
       view={{
-        mode: unavailable ? "flat" : mode,
+        mode: viewMode,
         unavailable: unavailable?.message ?? null,
-        enabled: true,
         onMode: setMode,
         onReset: () => viewport.current?.resetView()
       }}
-      {...(foldable
-        ? {
-            fold: {
-              posture: fold?.posture ?? null,
-              pending: foldPending,
-              enabled: Boolean(foldTarget) && (fold?.supported ?? true),
-              error: foldError,
-              onChange: changeFold
-            }
-          }
-        : {})}
+      {...(toolbarFold ? { fold: toolbarFold } : {})}
       more={{
         releasing: props.releasing,
         restarting: pending === "restart_app",
@@ -531,6 +569,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
         if (next !== rootRef.current && next !== hiddenInput.current) {
           setFocused(false);
           viewport.current?.cancelInput();
+          stream.releaseKeys();
         }
       }}
     >
@@ -549,16 +588,17 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
               platform={lease.platform}
               deviceName={lease.name}
               profileName={lease.profile}
-              screen={screenSize}
+              screen={stream.screenConfig}
               orientation={orientation}
               mode={mode}
               onTouch={onTouch}
               onModeUnavailable={setUnavailable}
               foldAngle={foldable ? androidFoldAngle(fold?.posture ?? null, fold?.hingeAngle ?? null) : null}
+              {...(isDuo ? { duo: duo.binding } : {})}
             />
             <DeviceAgentOverlay
               entries={props.actions}
-              screen={lease.screen}
+              screen={overlayScreen}
               orientation={orientation}
               project={(x, y) => viewport.current?.projectPoint(x, y) ?? null}
               active={live}

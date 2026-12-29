@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   createLocalTailscale,
   parseServeRoutes,
-  parseServeStatus,
   parseTailscaleStatus,
   serveTarget,
   type CommandRunner,
@@ -52,22 +51,6 @@ test("parseTailscaleStatus: state, DNS name without the trailing dot, first IPv4
   assert.deepEqual(parseTailscaleStatus(STATUS_STOPPED), { running: false, dnsName: NAME, tailnetIp: null, httpsCerts: false });
   assert.deepEqual(parseTailscaleStatus(JSON.stringify({ BackendState: "Running", Self: { DNSName: "" } })), { running: true, dnsName: null, tailnetIp: null, httpsCerts: false });
   assert.equal(parseTailscaleStatus("not json"), null);
-});
-
-test("parseServeStatus: finds the port proxied to the daemon, not one serving another target", () => {
-  assert.deepEqual(parseServeStatus(SERVE_DAEMON, NAME, DAEMON), { daemonPorts: [10000], usedPorts: [10000] });
-  assert.deepEqual(parseServeStatus(SERVE_OTHER, NAME, DAEMON).daemonPorts, []);
-  assert.deepEqual(parseServeStatus(SERVE_OTHER, NAME, DAEMON).usedPorts, [10000]);
-  assert.deepEqual(parseServeStatus("{}", NAME, DAEMON), { daemonPorts: [], usedPorts: [] });
-  // Short proxy forms, another machine name, and a TLS-terminated TCP forward.
-  const short = JSON.stringify({ Web: { [`${NAME}:443`]: { Handlers: { "/": { Proxy: "localhost:47831" } } } } });
-  assert.deepEqual(parseServeStatus(short, NAME, DAEMON).daemonPorts, [443]);
-  const otherName = JSON.stringify({ Web: { "other.taila64f1b.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:47831" } } } } });
-  assert.deepEqual(parseServeStatus(otherName, NAME, DAEMON).daemonPorts, []);
-  const tcp = JSON.stringify({ TCP: { "8443": { TCPForward: "127.0.0.1:47831", TerminateTLS: NAME } } });
-  assert.deepEqual(parseServeStatus(tcp, NAME, DAEMON).daemonPorts, [8443]);
-  // A daemon bound to its LAN address is not reached through loopback.
-  assert.deepEqual(parseServeStatus(SERVE_DAEMON, NAME, { host: "192.168.1.5", port: 47831 }).daemonPorts, []);
 });
 
 test("parseServeRoutes: each port's kind and proxy target, files and paths without one", () => {
@@ -122,6 +105,53 @@ test("an unreadable serve response isn't an empty set of routes available to ove
   const runner = new FakeRunner((line) => ok(line === "tailscale status --json" ? STATUS_RUNNING : "The Tailscale GUI failed to start"));
   const local = createLocalTailscale({ daemonHttp: () => DAEMON, run: runner.run });
   assert.equal((await local.snapshot()).serveKnown, false);
+  const state = await local.state();
+  assert.deepEqual([state.running, state.serving, state.suggestedUrl, state.serveCommand], [true, false, null, null]);
+});
+
+test("state: a port serves the daemon by any proxy form or a TLS-terminated forward, never on another machine's name or an address the daemon isn't bound to", async () => {
+  const stateOf = (serve: string, daemon = DAEMON) =>
+    createLocalTailscale({ daemonHttp: () => daemon, run: new FakeRunner((line) => ok(line === "tailscale status --json" ? STATUS_RUNNING : serve)).run }).state();
+  const short = await stateOf(JSON.stringify({ Web: { [`${NAME}:443`]: { Handlers: { "/": { Proxy: "localhost:47831" } } } } }));
+  assert.deepEqual([short.serving, short.servePort, short.suggestedUrl], [true, 443, `https://${NAME}`]);
+  const tcp = await stateOf(JSON.stringify({ TCP: { "8443": { TCPForward: "127.0.0.1:47831", TerminateTLS: NAME } } }));
+  assert.deepEqual([tcp.serving, tcp.servePort], [true, 8443]);
+  const otherName = JSON.stringify({ Web: { "other.taila64f1b.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:47831" } } } } });
+  assert.equal((await stateOf(otherName)).serving, false);
+  // A daemon bound to its LAN address is not reached through loopback.
+  assert.equal((await stateOf(SERVE_DAEMON, { host: "192.168.1.5", port: 47831 })).serving, false);
+  const nothing = await stateOf("{}");
+  assert.deepEqual([nothing.serving, nothing.servePort], [false, 10000]);
+});
+
+test("state: a read begun before a serve change is neither joined nor cached after it", async () => {
+  let serving = false;
+  let atPrefs!: () => void;
+  const reached = new Promise<void>((resolve) => (atPrefs = resolve));
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let prefsReads = 0;
+  const runner = new FakeRunner((line) => {
+    if (line === "tailscale status --json") return ok(STATUS_RUNNING);
+    if (line === "tailscale serve status --json") return ok(serving ? SERVE_DAEMON : "{}");
+    if (line.startsWith("tailscale serve --bg")) serving = true;
+    return ok("{}");
+  });
+  const run: CommandRunner = async (file, args, options) => {
+    if (args.includes("prefs") && (prefsReads += 1) === 1) {
+      atPrefs();
+      await released;
+    }
+    return await runner.run(file, args, options);
+  };
+  const local = createLocalTailscale({ daemonHttp: () => DAEMON, run, user: () => "orquester", isRoot: () => false });
+  const before = local.state();
+  await reached;
+  assert.ok((await local.serve(10000)).ok);
+  assert.equal((await local.state({ fresh: true })).serving, true);
+  release();
+  assert.equal((await before).serving, false);
+  assert.equal(local.cached()?.serving, true);
 });
 
 test("state: serving the daemon, cached until fresh is asked", async () => {
@@ -198,6 +228,16 @@ test("serve: another failure is reported with Tailscale's line and link", async 
   assert.equal(runner.calls.length, 1);
 });
 
+test("a command killed by its timeout is reported as Tailscale not answering", async () => {
+  const runner = new FakeRunner((line) => Object.assign(new Error(`Command failed: ${line}\n`), { killed: true, signal: "SIGTERM", code: null, stdout: "", stderr: "" }));
+  const local = createLocalTailscale({ daemonHttp: () => DAEMON, run: runner.run, user: () => "orquester", isRoot: () => false });
+  const served = await local.serve(10000);
+  assert.deepEqual(served, { ok: false, reason: "failed", message: "tailscale serve failed: Tailscale did not answer in time" });
+  const operator = await local.setOperator();
+  assert.ok(!operator.ok && operator.reason === "failed");
+  assert.equal(operator.message, "tailscale set --operator failed: Tailscale did not answer in time");
+});
+
 test("state: operatorOk follows Tailscale's OperatorUser, and is absent when it can't be told", async () => {
   const answer = (prefs: RunResult | Error) => (line: string) =>
     line === "tailscale status --json" ? ok(STATUS_RUNNING) : line === "tailscale debug prefs" ? prefs : ok(SERVE_DAEMON);
@@ -220,6 +260,26 @@ test("setOperator: sudo -n tailscale set --operator=<user>; without passwordless
   const result = await refused.setOperator();
   assert.ok(!result.ok && result.reason === "permission");
   assert.equal(result.command, "sudo tailscale set --operator=orquester");
+});
+
+test("setOperator: another failure is reported with the command's own line", async () => {
+  for (const stderr of ["failed to connect to local tailscaled; it doesn't appear to be running", "sudo: tailscale: command not found"]) {
+    const runner = new FakeRunner((line) => failed(stderr, { message: `Command failed: ${line}\n${stderr}` }));
+    const result = await createLocalTailscale({ daemonHttp: () => DAEMON, run: runner.run, user: () => "orquester", isRoot: () => false }).setOperator();
+    assert.deepEqual(result, { ok: false, reason: "failed", message: stderr, command: "sudo tailscale set --operator=orquester" });
+  }
+});
+
+test("setOperator: sudo's warning about this machine's name does not hide the command's error", async () => {
+  const warning = "sudo: unable to resolve host box-1: Name or service not known";
+  for (const [stderr, message] of [
+    [`${warning}\nfailed to connect to local tailscaled`, "failed to connect to local tailscaled"],
+    [warning, warning]
+  ] as const) {
+    const runner = new FakeRunner(() => failed(stderr));
+    const result = await createLocalTailscale({ daemonHttp: () => DAEMON, run: runner.run, user: () => "orquester", isRoot: () => false }).setOperator();
+    assert.equal(result.ok === false && result.message, message);
+  }
 });
 
 test("unserve: removes one port's handler, through sudo -n when Tailscale refuses the user", async () => {

@@ -6,17 +6,17 @@
  * not the plugin is on so they can be set before turning it on.
  *
  * Activity reads the knowledge store's status, which `knowledge.status` events
- * keep live. With several graphs (multiple graphs spec, "Settings → Plugins")
- * it lists each graph with what it holds and its linking state, and its details
- * (linking, the last run, errors, workers, "Rebuild") are those of the graph
- * picked there — the one the Knowledge tab shows; the tokens are every graph's; the settings are read here and saved with the settings PUT, whose
- * `{ code, message }` refusals are shown under the form. A server that predates
- * account policies (its settings carry none) gets its one-account picker
+ * keep live. With several graphs it lists each graph with what it holds and its
+ * linking state, and its details (linking, the last run, errors, workers, "Rebuild")
+ * are those of the graph picked there — the one the Knowledge tab shows; the tokens
+ * are every graph's; the settings are read here and saved with the settings PUT,
+ * whose `{ code, message }` refusals are shown under the form. A server that
+ * predates account policies (its settings carry none) gets its one-account picker
  * instead of the policy editor, so nothing is shown that it would not keep.
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AlertTriangle, Check, Copy, Hammer, Loader2, RefreshCw, ScrollText, Waypoints } from "lucide-react";
+import { AlertTriangle, Check, Copy, Hammer, Loader2, ScrollText, Waypoints } from "lucide-react";
 import {
   KNOWLEDGE_CONCURRENCY_MIN,
   type KnowledgeGraphView,
@@ -36,7 +36,7 @@ import type { KnowledgeSettingsAnswer } from "../../lib/knowledge/validate";
 import { relativeTime } from "../../lib/relative-time";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, Input, Switch } from "../ui";
-import { InfoRow, Notice, RowsSkeleton, SelectField, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
+import { InfoRow, LoadErrorNotice, Notice, RowsSkeleton, SelectField, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
 import { conceptMergesText, knowledgeCountsText, knowledgeErrorText, linkingView } from "./knowledge.logic";
 import {
   KNOWLEDGE_DEFAULT_MODEL,
@@ -96,17 +96,9 @@ const KnowledgeActivity: React.FC = () => {
       {status === null ? (
         statusError ? (
           <div className="px-4 py-3">
-            <Notice
-              tone="danger"
-              title="Could not read the knowledge status"
-              action={
-                <Button size="sm" variant="secondary" onClick={() => api && void loadKnowledgeStatus(api).catch(() => undefined)}>
-                  <RefreshCw size={13} /> Retry
-                </Button>
-              }
-            >
+            <LoadErrorNotice title="Could not read the knowledge status" onRetry={() => api && void loadKnowledgeStatus(api).catch(() => undefined)}>
               {knowledgeErrorText(statusError)}
-            </Notice>
+            </LoadErrorNotice>
           </div>
         ) : (
           <RowsSkeleton />
@@ -120,7 +112,8 @@ const KnowledgeActivity: React.FC = () => {
         />
       )}
       <div className="flex flex-wrap gap-2 px-4 py-3">
-        <RebuildButton disabled={status === null || !status.installed} graph={shown} />
+        {/* Keyed: a refusal is about the graph it was asked for. */}
+        <RebuildButton key={shown?.id ?? ""} disabled={status === null || !status.installed} graph={shown} />
         <Button size="sm" variant="secondary" onClick={openView}>
           <Waypoints size={13} /> Open Knowledge
         </Button>
@@ -433,17 +426,9 @@ const KnowledgeIndexingSettings: React.FC = () => {
       <SettingsSection title="Indexing">
         {loadError ? (
           <div className="px-4 py-3">
-            <Notice
-              tone="danger"
-              title="Could not read the indexing settings"
-              action={
-                <Button size="sm" variant="secondary" onClick={load}>
-                  <RefreshCw size={13} /> Retry
-                </Button>
-              }
-            >
+            <LoadErrorNotice title="Could not read the indexing settings" onRetry={load}>
               {loadError}
-            </Notice>
+            </LoadErrorNotice>
           </div>
         ) : (
           <RowsSkeleton />

@@ -130,9 +130,6 @@ pub struct MuxChannel {
     pub on_exit: MuxCallback<dyn Fn(Option<i64>, Option<&str>)>,
     /// The peer closed it, or the transport is gone; not for a local [`MuxChannel::close`].
     pub on_close: MuxCallback<dyn Fn(Option<&BoxError>)>,
-    /// `(cols, rows)`.
-    pub on_resize: MuxCallback<dyn Fn(i64, i64)>,
-    pub on_signal: MuxCallback<dyn Fn(&str)>,
 
     /// Strong, as in TS: the mux's own reference to the channel ends with the channel ([`BoxMux::forget`]).
     mux: Rc<BoxMux>,
@@ -163,8 +160,6 @@ impl MuxChannel {
             on_eof: RefCell::default(),
             on_exit: RefCell::default(),
             on_close: RefCell::default(),
-            on_resize: RefCell::default(),
-            on_signal: RefCell::default(),
             mux: mux.clone(),
             open,
             credit: Cell::new(BOX_CHANNEL_WINDOW_BYTES),
@@ -259,8 +254,6 @@ impl MuxChannel {
         self.on_eof.take();
         self.on_exit.take();
         self.on_close.take();
-        self.on_resize.take();
-        self.on_signal.take();
     }
     fn clear_flush(&self) {
         self.flush_queued.set(false);
@@ -326,12 +319,6 @@ impl MuxChannel {
     pub fn send_eof(&self, stream: BoxStream) {
         if !self.dead.get() {
             self.mux.send_control(BoxControlMessage::Eof { ch: self.id, stream });
-        }
-    }
-    /// Tell the peer the process behind the channel ended.
-    pub fn send_exit(&self, code: Option<i64>, signal: Option<&str>) {
-        if !self.dead.get() {
-            self.mux.send_control(BoxControlMessage::Exit { ch: self.id, code, signal: signal.map(str::to_owned) });
         }
     }
     /// Resize the peer's PTY.
@@ -490,10 +477,6 @@ impl BoxMux {
         entry.cleanup();
         Some(entry)
     }
-    /// Send an event.
-    pub fn send_event(&self, name: &str, data: Value) {
-        self.send_control(BoxControlMessage::Event(BoxEventMessage { name: name.to_owned(), data }));
-    }
     /// Open a channel; frames may be written before `opened` resolves.
     pub fn open(self: &Rc<Self>, spec: BoxChannelSpec) -> Rc<MuxChannel> {
         let id = self.allocate_id();
@@ -627,6 +610,10 @@ impl BoxMux {
         let Some(channel) = self.channel(ch) else { return };
         match message {
             BoxControlMessage::Opened { info, .. } => channel.handle_opened(info.unwrap_or_default()),
+            // An absent `error` reads as the default.
+            BoxControlMessage::OpenFailed { error, .. } if error == BoxRpcError::default() => {
+                channel.handle_open_failed(BoxRpcError { code: "INTERNAL".into(), message: "The channel could not be opened".into() });
+            }
             BoxControlMessage::OpenFailed { error, .. } => channel.handle_open_failed(error),
             BoxControlMessage::Eof { stream, .. } => {
                 let on_eof = channel.on_eof.borrow().clone();
@@ -641,18 +628,6 @@ impl BoxMux {
                 }
             }
             BoxControlMessage::Credit { bytes, .. } => channel.handle_credit(bytes),
-            BoxControlMessage::Resize { cols, rows, .. } => {
-                let on_resize = channel.on_resize.borrow().clone();
-                if let Some(on_resize) = on_resize {
-                    on_resize(cols, rows);
-                }
-            }
-            BoxControlMessage::Signal { signal, .. } => {
-                let on_signal = channel.on_signal.borrow().clone();
-                if let Some(on_signal) = on_signal {
-                    on_signal(&signal);
-                }
-            }
             BoxControlMessage::Close { error, .. } => channel.handle_peer_close(error.as_ref().map(BoxError::from)),
             _ => {}
         }

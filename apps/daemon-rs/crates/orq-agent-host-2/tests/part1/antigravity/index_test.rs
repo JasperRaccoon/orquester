@@ -1,23 +1,24 @@
 //! Port of apps/daemon/src/agent-host/adapters/antigravity/index.test.ts
-use orq_adapters_2::agent_host::adapters::adapter_factory;
+use orq_adapters_2::agent_host::adapters::{ADAPTER_PENDING_SNAPSHOTS, adapter_factory};
 use orq_agent_host_2::agent_host::session_tools::testing::{RecordingSessionTools, recording_session_tools};
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AgentAdapter, Clock, IdGen, RefreshSnapshotInput, RuntimeEventStream, SendTurnInput, StartSessionInput,
+    AdapterContext, AgentAdapter, RefreshSnapshotInput, RuntimeEventStream, SendTurnInput, StartSessionInput,
 };
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_agent_host_support_2::agent_host::support::env::{BuildProviderEnvInput, build_provider_env};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountHome, AccountHomeKind, AgentAdapterId, ApprovalDecision, AttachmentRef, InteractionMode, ModelSelection, ProviderAuthStatus,
-    ProviderOptionSelection, ProviderOptionSelectionValue, RuntimeMode, default_runtime_mode_for, find_reasoning_descriptor,
+    AccountHome, AccountHomeKind, AgentAdapterId, ApprovalDecision, AttachmentRef, InteractionMode, ModelSelection, ProviderAuth, ProviderAuthStatus,
+    ProviderOptionSelection, ProviderOptionSelectionValue, ProviderSnapshot, ProviderSnapshotStatus, RuntimeMode, default_runtime_mode_for, find_reasoning_descriptor,
 };
 use rt::abort::AbortSignal;
 use rt::crypto::random_uuid;
-use rt::date::Date;
 use rt::testing::{TempDir, temp_dir};
-use rt::{fs, json};
+use rt::{Env, fs, json};
 use serde_json::{Map, Value, json};
+use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::support::DebugLines;
 
 /// A synthetic ACP v1 subprocess. It has no network access requirements or Google credentials.
 const MOCK_CLI: &str = r#"#!/usr/bin/env node
@@ -92,34 +93,14 @@ lines.on("line", line => {
   process.exit(5);
 });"#;
 
-struct RealClock;
-impl Clock for RealClock {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn now_iso(&self) -> String {
-        rt::date::now_iso()
-    }
-}
-struct RandomIds;
-impl IdGen for RandomIds {
-    fn event_id(&self) -> String {
-        random_uuid()
-    }
-    fn message_id(&self, _prefix: &str) -> String {
-        random_uuid()
-    }
-    fn uuid(&self) -> String {
-        random_uuid()
-    }
-}
-
 struct Setup {
     adapter: Rc<dyn AgentAdapter>,
     start: StartSessionInput,
     tools: Rc<RecordingSessionTools>,
     events: Rc<dyn RuntimeEventStream>,
     cwd: TempDir,
+    logged_in: Rc<Cell<bool>>,
+    installed: Rc<Cell<bool>>,
 }
 impl Setup {
     /// The next event of a type; the end of the session or of a turn before it fails.
@@ -160,24 +141,23 @@ fn model(model: &str) -> ModelSelection {
 }
 
 async fn setup(logged_in: bool) -> Setup {
+    let logged_in = Rc::new(Cell::new(logged_in));
+    let login = logged_in.clone();
+    let installed = Rc::new(Cell::new(true));
+    let found = installed.clone();
     let cwd = temp_dir("orq-agy-test-");
     let bin = cwd.write("agy.cjs", MOCK_CLI);
     fs::chmod(&bin, 0o700).await.unwrap();
     let path = || rt::env::get("PATH").unwrap();
     let tools = recording_session_tools(None, Default::default());
     let dir = cwd.path().to_owned();
-    let (home, tmp, attachments, image) = (dir.clone(), dir.clone(), dir.clone(), cwd.join("image"));
+    let (home, image) = (dir.clone(), cwd.join("image"));
     let context = AdapterContext {
-        logger: Rc::new(DebugLines::default()),
-        clock: Rc::new(RealClock),
-        ids: Rc::new(RandomIds),
+        clock: system_clock(),
         resolve_attachment_path: Rc::new(move |_, _| {
             let image = image.clone();
             Box::pin(async move { Ok(image) })
         }),
-        attachments_dir: Rc::new(move |_| attachments.clone()),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
         build_env: Rc::new(move |_| {
             Ok(build_provider_env(BuildProviderEnvInput {
                 adapter: AgentAdapterId::Antigravity,
@@ -185,7 +165,7 @@ async fn setup(logged_in: bool) -> Setup {
                 tmp_dir: home.clone(),
                 home_dir: home.clone(),
                 account_home_dir: None,
-                extra_env: [("GEMINI_API_KEY".to_owned(), Some("ambient".to_owned())), ("NO_LOGIN".to_owned(), (!logged_in).then(|| "1".to_owned()))]
+                extra_env: [("GEMINI_API_KEY".to_owned(), Some("ambient".to_owned())), ("NO_LOGIN".to_owned(), (!login.get()).then(|| "1".to_owned()))]
                     .into_iter()
                     .collect(),
                 session_id: "t".to_owned(),
@@ -194,17 +174,11 @@ async fn setup(logged_in: bool) -> Setup {
             }))
         }),
         resolve_bin: Rc::new(move |ref_id| {
-            let found = (ref_id == "agy").then(|| bin.clone());
+            let found = (ref_id == "agy" && found.get()).then(|| bin.clone());
             Box::pin(async move { Ok(found) })
         }),
-        session_path: Rc::new(path),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal: AbortSignal::never(),
         session_tools: Some(tools.clone()),
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context(&dir, None, Env::new(), AbortSignal::never())
     };
     let adapter = adapter_factory(AgentAdapterId::Antigravity)(context).await.unwrap();
     let start = StartSessionInput::new(
@@ -215,7 +189,7 @@ async fn setup(logged_in: bool) -> Setup {
         default_runtime_mode_for("agy"),
     );
     let events = adapter.events();
-    Setup { adapter, start, tools, events, cwd }
+    Setup { adapter, start, tools, events, cwd, logged_in, installed }
 }
 
 /// "a missing Google login stays in the CLI and does not expose RPC error details"
@@ -237,7 +211,7 @@ async fn catalog_live_model_and_plan_attachments_approval_resume_and_stop() {
     let t = setup(true).await;
     let adapter = &t.adapter;
     let refresh = |background| adapter.refresh_snapshot(RefreshSnapshotInput { background, ..Default::default() });
-    let background = refresh(Some(adapter.pending_snapshot("2026-01-01T00:00:00Z"))).await.unwrap();
+    let background = refresh(Some((ADAPTER_PENDING_SNAPSHOTS.antigravity)("2026-01-01T00:00:00Z"))).await.unwrap();
     assert_eq!(background.auth.status, ProviderAuthStatus::Authenticated);
     assert_eq!(background.models[0].slug, "default", "automatic checks do not create a discovery session");
     let status = refresh(None).await.unwrap();
@@ -276,6 +250,34 @@ async fn catalog_live_model_and_plan_attachments_approval_resume_and_stop() {
     t.next("request.opened").await;
     adapter.interrupt_turn("t", None).await.unwrap();
     assert_eq!(t.payload("turn.completed").await["state"], "interrupted");
+    t.close().await;
+}
+
+/// "a check that fails, finds no binary or finds another version keeps the models and commands"
+#[rt::test]
+async fn a_check_that_learns_no_models_keeps_the_known_ones() {
+    let t = setup(true).await;
+    let refresh = |background| t.adapter.refresh_snapshot(RefreshSnapshotInput { background, ..Default::default() });
+    let known = refresh(None).await.unwrap();
+    assert_eq!((known.models.len(), known.slash_commands.len()), (2, 1));
+    let keeps = |snapshot: &ProviderSnapshot, status| {
+        assert_eq!(snapshot.status, status);
+        assert_eq!((&snapshot.models, &snapshot.slash_commands), (&known.models, &known.slash_commands));
+    };
+    for lost in [&t.logged_in, &t.installed] {
+        for background in [Some(known.clone()), None] {
+            lost.set(false);
+            let failed = refresh(background).await.unwrap();
+            keeps(&failed, ProviderSnapshotStatus::Error);
+            lost.set(true);
+            // What the registry stores after a turn-time auth error.
+            let stored = ProviderSnapshot { auth: ProviderAuth::new(ProviderAuthStatus::Unknown), ..failed };
+            keeps(&refresh(Some(stored)).await.unwrap(), ProviderSnapshotStatus::Ready);
+        }
+    }
+    let updated = refresh(Some(ProviderSnapshot { version: Some("1.5.29".to_owned()), ..known.clone() })).await.unwrap();
+    assert_eq!(updated.version.as_deref(), Some("1.5.30"));
+    keeps(&updated, ProviderSnapshotStatus::Ready);
     t.close().await;
 }
 

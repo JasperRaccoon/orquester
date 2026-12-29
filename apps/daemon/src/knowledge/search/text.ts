@@ -1,6 +1,12 @@
 /**
- * Text helpers shared by BM25, chunking and snippets. Deterministic and dependency-free.
+ * Text helpers shared by BM25, chunking and snippets. Deterministic.
  */
+
+import { oneLine } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
+
+export { oneLine };
 
 // English and Spanish function words (the saved material mixes both).
 const STOPWORDS = new Set(
@@ -25,12 +31,64 @@ export function tokenize(text: string): string[] {
   return out;
 }
 
+/**
+ * Lower case, without the accents of Latin, Greek and Cyrillic letters. The marks that spell other
+ * scripts (a vowel sign, a voiced kana) stay: without them two names would read the same.
+ */
+export function foldAccents(text: string): string {
+  return text.normalize("NFKD").replace(/[\u0300-\u036f\ufe00-\ufe0f\u20d0-\u20f0]/g, "").toLowerCase();
+}
+
+/**
+ * The words of a {@link foldAccents folded} text: runs of letters and digits of any script, with
+ * their marks. Latin letters and digits are words apart from another script's letters beside them
+ * ("tiktok" in "次にtiktokで").
+ */
+export function scriptWords(folded: string): string[] {
+  return folded.match(/[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{N}\p{M}]*|\p{L}(?:(?!\p{Script=Latin})[\p{L}\p{M}])*/gu) ?? [];
+}
+
+/** Letters of scripts that write no spaces between words. */
+const SPACELESS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+export function isSpaceless(word: string): boolean {
+  return SPACELESS.test(word);
+}
+
+/** Whether a word is too short to say what a name is about: under 3 letters, under 2 in a script without spaces ("広告"). */
+export function isShortWord(word: string): boolean {
+  return word.length < (isSpaceless(word) ? 2 : 3);
+}
+
 function stem(word: string): string {
   if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
   if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") && !word.endsWith("us") && !word.endsWith("is")) {
     return word.slice(0, -1);
   }
   return word;
+}
+
+/** A concept's type and name without case, accents or punctuation: finds a concept again when its id changed. */
+export function conceptNameKey(type: string, name: string): string {
+  const plain = name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  return `${type}\u0000${plain.replace(/[^\p{L}\p{N}]+/gu, " ").trim()}`;
+}
+
+/** The text of a myKG node's attribute, plain or `{value, confidence}`; null when it has none (myKG writes nulls for unknown attributes). */
+export function attributeText(raw: unknown): string | null {
+  const wrapped = isRecord(raw) && "value" in raw;
+  return plainText(wrapped ? raw.value : raw);
+}
+
+function plainText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value.trim() || null;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    const parts = value.map(plainText).filter((v): v is string => v !== null);
+    return parts.length > 0 ? parts.join(", ") : null;
+  }
+  return null;
 }
 
 /** A chunk of an entry body, as character offsets into it. */
@@ -90,7 +148,7 @@ function capTokens(text: string, budget: number): string {
 }
 
 /**
- * The context line embedded with every chunk of an entry (retrieval spec, "Contextual chunks"):
+ * The context line embedded with every chunk of an entry:
  * title, author and handle, kind — so a chunk deep in a long article still carries what the
  * article is. Collections are left out on purpose: relabelling never re-embeds. Capped at
  * {@link HEADER_TOKEN_BUDGET} estimated tokens: a long byline and kind are cut first to a share
@@ -99,12 +157,12 @@ function capTokens(text: string, budget: number): string {
 export function embeddingHeader(meta: { title: string; author: string | null; handle: string | null; kind: string }): string {
   const handle = meta.handle ? `@${meta.handle.trim().replace(/^@+/, "")}` : "";
   const who = capTokens(
-    [meta.author?.replace(/\s+/g, " ").trim() ?? "", handle].filter((part) => part.length > 0 && part !== "@").join(" "),
+    [oneLine(meta.author ?? ""), handle].filter((part) => part.length > 0 && part !== "@").join(" "),
     HEADER_WHO_TOKENS
   );
-  const rest = [who ? `by ${who}` : "", capTokens(meta.kind.replace(/\s+/g, " ").trim(), HEADER_KIND_TOKENS)].filter((part) => part.length > 0);
+  const rest = [who ? `by ${who}` : "", capTokens(oneLine(meta.kind), HEADER_KIND_TOKENS)].filter((part) => part.length > 0);
   const restTokens = rest.length > 0 ? estimateTextTokens(HEADER_SEPARATOR + rest.join(HEADER_SEPARATOR)) : 0;
-  const title = capTokens(meta.title.replace(/\s+/g, " ").trim(), HEADER_TOKEN_BUDGET - restTokens);
+  const title = capTokens(oneLine(meta.title), HEADER_TOKEN_BUDGET - restTokens);
   return [title, ...rest].filter((part) => part.length > 0).join(HEADER_SEPARATOR);
 }
 
@@ -258,13 +316,9 @@ export function chunkBody(body: string): TextSpan[] {
 
 const SNIPPET_MAX = 240;
 
-function squash(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
 function cut(text: string, max = SNIPPET_MAX): string {
   if (text.length <= max) return text;
-  const slice = text.slice(0, max - 1);
+  const slice = headChars(text, max - 1);
   const space = slice.lastIndexOf(" ");
   return `${(space > max * 0.6 ? slice.slice(0, space) : slice).trimEnd()}…`;
 }
@@ -274,7 +328,7 @@ function passages(text: string): string[] {
   const out: string[] = [];
   for (const line of text.split(/\n+/)) {
     for (const piece of line.split(/(?<=[.!?])\s+(?=\S)/)) {
-      const clean = squash(piece);
+      const clean = oneLine(piece);
       if (clean.length > 0) out.push(clean);
     }
   }
@@ -298,15 +352,15 @@ const NUMBER_WEIGHT = 0.5;
 export type AnswerShape = "duration" | "count" | null;
 
 /**
- * How well a passage answers a query: how many of its terms it holds (a term may be a group of
+ * How well a passage answers a query: how many of its terms it holds (a term is a group of
  * alternatives: its forms and synonyms, counted once), plus {@link DURATION_WEIGHT} for a stated
  * duration when the query asks how long, or {@link NUMBER_WEIGHT} for a stated number beside a
  * term it holds when the query asks how many.
  */
-export function passageScore(text: string, groups: readonly (string | readonly string[])[], shape: AnswerShape = null): number {
+export function passageScore(text: string, groups: readonly (readonly string[])[], shape: AnswerShape = null): number {
   const tokens = new Set(tokenize(text));
   let held = 0;
-  for (const group of groups) if ((typeof group === "string" ? [group] : group).some((term) => tokens.has(term))) held += 1;
+  for (const group of groups) if (group.some((term) => tokens.has(term))) held += 1;
   if (shape === "duration" && DURATION.test(text)) return held + DURATION_WEIGHT;
   if (shape === "count" && held > 0 && NUMBER.test(text)) return held + NUMBER_WEIGHT;
   return held;
@@ -316,7 +370,7 @@ export function passageScore(text: string, groups: readonly (string | readonly s
  * One or two lines from `body` (inside `span` when given): the passage that answers the query best
  * ({@link passageScore}), followed by the next one while it fits; the span's opening otherwise.
  */
-export function bestSnippet(body: string, queryTerms: readonly (string | readonly string[])[], span?: TextSpan, shape: AnswerShape = null): string {
+export function bestSnippet(body: string, queryTerms: readonly (readonly string[])[], span?: TextSpan, shape: AnswerShape = null): string {
   const region = span ? body.slice(span.start, span.end) : body;
   const pieces = passages(region);
   if (pieces.length === 0) return "";

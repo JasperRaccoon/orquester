@@ -1,20 +1,19 @@
 //! Port of apps/daemon/src/agent-host/orchestration/session-policy.ts
 //!
-//! Agent host: the session restart policy (spec §3.4).
+//! Agent host: the session restart policy.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/orchestration/Layers/ProviderCommandReactor.ts:752-779` (`runtimeModeChanged` / `cwdChanged` /
 //! `instanceChanged` / `shouldRestartForModelChange` / `shouldRestartForModelSelectionChange`).
 //!
 //! This lives in orchestration, not in an adapter: a thread's session restarts, carrying its resume cursor, when any of runtime mode, cwd, account,
-//! autocompact limit or (Claude only) the whole model-selection object changed. A model change on an adapter declaring
-//! `session_model_switch: "in-session"` is applied live, and plan mode is a per-turn field that never restarts anything.
+//! autocompact limit or (Claude only) the whole model-selection object changed. On the other adapters a model change is
+//! applied live, whatever `session_model_switch` they declare, and plan mode is a per-turn field that never restarts anything.
 use indexmap::IndexMap;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, AgentAdapterId, ModelSelection, ProviderSession, RuntimeMode, SessionModelSwitch, ThreadSessionStatus,
+    AgentAdapterId, ModelSelection, ProviderSession, RuntimeMode, ThreadSessionStatus,
 };
 use rt::{json, str16};
-use std::ops::{Deref, DerefMut};
 
 /// What the thread now wants, as the head (and its `launch.json`) records it.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +25,7 @@ pub struct DesiredSessionShape {
     pub model_selection: ModelSelection,
     /// The Agent Profile the thread launches with, as [`profile_key_of`] spells it: `""` for Global. Kept apart from `account_key` on purpose: a
     /// profile change restarts the session with reason `"profile"` and carries the cursor, and is never an account switch (transcripts and session
-    /// stores are shared across profiles, spec 2026-10-18 §7 "Resume identity").
+    /// stores are shared across profiles).
     pub profile_key: String,
     /// The autocompact limits the session's CLI starts with, as [`auto_compact_key_of`] spells them.
     pub auto_compact_key: String,
@@ -43,17 +42,7 @@ pub struct BoundSessionShape {
     pub prepared_dir: Option<String>,
 }
 
-impl Deref for BoundSessionShape {
-    type Target = DesiredSessionShape;
-    fn deref(&self) -> &DesiredSessionShape {
-        &self.shape
-    }
-}
-impl DerefMut for BoundSessionShape {
-    fn deref_mut(&mut self) -> &mut DesiredSessionShape {
-        &mut self.shape
-    }
-}
+rt::extends!(BoundSessionShape.shape: DesiredSessionShape);
 
 /// A launch profile as one comparable string: `""` without one (Global), else its id, revision and prepared directory, so switching to another
 /// revision of the same profile restarts too.
@@ -82,21 +71,17 @@ pub struct RestartDecision {
     pub restart: bool,
     /// Every trigger that fired, for the log and for the tests.
     pub reasons: Vec<&'static str>,
-    /// False when the model itself changed on an adapter that cannot switch in session: the cursor is dropped so the provider starts a clean thread.
-    /// *T3: `ProviderCommandReactor.ts:781-784`.*
-    pub carry_resume_cursor: bool,
 }
 
 /// Deep structural equality over a [`ModelSelection`], option order included.
-pub fn model_selection_equals(left: Option<&ModelSelection>, right: Option<&ModelSelection>) -> bool {
-    let (Some(left), Some(right)) = (left, right) else { return left.is_none() && right.is_none() };
+pub fn model_selection_equals(left: &ModelSelection, right: &ModelSelection) -> bool {
     left.model == right.model
         && left.instance_id == right.instance_id
         && left.options.as_deref().unwrap_or_default() == right.options.as_deref().unwrap_or_default()
 }
 
-/// §3.4. A restart is a no-op when nothing changed, so the common case costs one comparison.
-pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessionShape, capabilities: &AdapterCapabilities) -> RestartDecision {
+/// A restart is a no-op when nothing changed, so the common case costs one comparison.
+pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessionShape) -> RestartDecision {
     let mut reasons = Vec::new();
 
     if desired.adapter != bound.adapter {
@@ -118,23 +103,16 @@ pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessio
         reasons.push("autoCompact");
     }
 
-    let model_changed = desired.model_selection.model != bound.model_selection.model;
-    let model_restart = model_changed && capabilities.session_model_switch == SessionModelSwitch::Unsupported;
-    if model_restart {
-        reasons.push("model");
-    }
-
     // Claude only, and compared by deep equality on the WHOLE selection object: thinking level and fast mode are launch configuration there.
-    let selection_restart =
-        desired.adapter == AgentAdapterId::Claude && !model_selection_equals(Some(&desired.model_selection), Some(&bound.model_selection));
-    if selection_restart && !model_restart {
+    let selection_restart = desired.adapter == AgentAdapterId::Claude && !model_selection_equals(&desired.model_selection, &bound.model_selection);
+    if selection_restart {
         reasons.push("modelSelection");
     }
 
-    RestartDecision { restart: !reasons.is_empty(), reasons, carry_resume_cursor: !model_restart }
+    RestartDecision { restart: !reasons.is_empty(), reasons }
 }
 
-// §3.4: switching the account of an EXISTING thread
+// Switching the account of an EXISTING thread
 
 /// Everything the identity gate reads, as data.
 ///
@@ -155,13 +133,13 @@ pub struct IdentitySwitchState {
     pub compacting: bool,
     /// A background shell or task is still reporting.
     pub background_live: bool,
-    /// The thread's goal is CONTINUING, in the summary's sense (goals §4.7, §5.5): `active` on an adapter whose provider starts its next turn by itself
+    /// The thread's goal is CONTINUING, in the summary's sense: `active` on an adapter whose provider starts its next turn by itself
     /// (`goals.continues_across_turns`, Codex), with a live session running a turn or inside the continuation grace, or a restart's resume still owed.
     /// Between its turns the thread only looks idle: a turn the provider starts under the old account would be killed by the next message's account
     /// restart. A stopped or errored session is not continuing, and may switch, unless its resume mark is still pending (after a handover the head may
     /// read `stopped` or `error`), which reads as continuing.
     pub goal_continuing: bool,
-    /// The thread's goal is HELD for an Orquester update (goals §5.7): a deploy's drain paused it between two of its turns, and the next host, or this
+    /// The thread's goal is HELD for an Orquester update: a deploy's drain paused it between two of its turns, and the next host, or this
     /// one, once the lease runs out, sets it going again by itself. It reads as continuing, but it is paused already, so "pause the goal" is the wrong
     /// advice: the user's own `/goal pause` takes it back instead, and the goal then stays paused, continues no more and may switch. A held goal the
     /// host has just set going again is not held any more: it continues.
@@ -178,7 +156,7 @@ pub struct IdentitySwitchState {
 /// The refusal for a continuing goal: the composer mirror shows these very words.
 const GOAL_CONTINUING_SWITCH_REFUSAL: &str = "Pause the goal before switching accounts.";
 
-/// The refusal for a goal held for an Orquester update (goals §5.7): the composer mirror shows these very words. It says what waiting would bring (the
+/// The refusal for a goal held for an Orquester update: the composer mirror shows these very words. It says what waiting would bring (the
 /// goal going again, which refuses the switch too) and what takes the goal back.
 const GOAL_HELD_SWITCH_REFUSAL: &str = "The goal is paused for an Orquester update and resumes by itself once the agent host has restarted. Send /goal pause to keep it paused, then switch accounts.";
 
@@ -192,8 +170,9 @@ rt::string_enum! {
     }
 }
 
-/// The refusal message for an account switch, or `None` when the thread is idle enough to take one. One expression, so the host's 409 and the composer's
-/// disabled chip can never disagree about what "idle" means.
+/// The refusal message for an account switch, or `None` when the thread is idle enough to take one. The composer mirrors this by hand
+/// (`packages/ui/src/lib/agent-chat/account-switch.ts`: `canSwitchChatAccount`, `chatAccountSwitchGate`, `chatAccountSwitchRefusal`): change both together;
+/// the host's 409 is authoritative.
 ///
 /// `subject` names what is being switched in the words: an Agent Profile switch restarts the session exactly as an account switch does, so it is gated
 /// by the same rule and only says "profiles" instead.
@@ -211,9 +190,9 @@ fn identity_switch_refusal_words(state: &IdentitySwitchState) -> Option<&'static
     }
     // Ahead of the turn check: between a continuing goal's turns idle never comes, so waiting is the wrong advice; pausing the goal is the one that
     // works. Behind the compaction, which a goal command waits for too. A held goal continues as well, but its pause is the deploy's: its own words
-    // say how to take it back (goals §5.7).
-    // A busy switch keeps a held goal held (it reads continuing, maybe still `active` while its pause's update trails); any other goal it may switch
-    // only once the stop paused it.
+    // say how to take it back. A busy switch keeps a held goal held (it
+    // reads continuing, maybe still `active` while its pause's update
+    // trails); any other goal it may switch only once the stop paused it.
     let busy_may_switch_goal = state.busy_switch && (state.goal_held_for_update || !state.goal_running);
     if state.goal_held_for_update && !busy_may_switch_goal {
         return Some(GOAL_HELD_SWITCH_REFUSAL);

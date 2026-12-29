@@ -33,7 +33,7 @@ pub struct RegistryEntryDef {
     /// Windows override for `install_cmd`; the daemon picks this on win32. `install_cmd` stays the POSIX form.
     pub install_cmd_win32: Option<&'static str>,
     pub update_cmd: Option<&'static str>,
-    /// The chat adapter that drives this entry in an agent-chat tab (agent chat design spec §5.3). Present on every agent row that
+    /// The chat adapter that drives this entry in an agent-chat tab. Present on every agent row that
     /// has an adapter. Absent means the entry can only be launched as a legacy terminal: the catalog may list a detect-only agent
     /// (`deepseek`) that no adapter serves.
     pub chat: Option<RegistryChat>,
@@ -146,7 +146,6 @@ pub static REGISTRY: Registry = Registry {
             env: Some(&[("GROK_DISABLE_AUTOUPDATER", "1")]),
             version_flag: Some("--version"),
             install_cmd: Some("npm install -g @xai-official/grok"),
-            install_cmd_win32: Some("npm install -g @xai-official/grok"),
             update_cmd: Some("npm update -g @xai-official/grok"),
             resume_args: Some(&["--resume", "{id}"]),
             chat: Some(RegistryChat { adapter: AgentAdapterId::Grok }),

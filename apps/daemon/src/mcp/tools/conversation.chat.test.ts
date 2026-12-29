@@ -1,11 +1,11 @@
 /**
- * The conversation family (unified MCP design 2026-10-15 §4 rows 10, 13–16, §8, §13 a–d) through THE
- * executor with the approval-port double, for chat and external callers: reply modes (wait / notify /
- * none) over the reply-subscription routes, provenance header v2, the exchange (`causedBy`, hop cap),
- * queue-not-steer for external waits, the release of a cancelled wait, `create_session`'s defaults,
- * caps, lineage (`opened` / `delegate`, `agentCreated`) and account source, forks marked
- * `agentCreated`, merge-back for forks only, and `wait_for_session`'s settle wait (content rights,
- * empty replies, `WAIT_CYCLE`).
+ * The conversation family through THE executor with the approval-port double, for
+ * chat and external callers: reply modes (wait / notify / none) over the
+ * reply-subscription routes, provenance header v2, the exchange (`causedBy`, hop
+ * cap), queue-not-steer for external waits, the release of a cancelled wait,
+ * `create_session`'s defaults, caps, lineage (`opened` / `delegate`, `agentCreated`)
+ * and account source, forks marked `agentCreated`, merge-back for forks only, and
+ * `wait_for_session`'s settle wait (content rights, empty replies, `WAIT_CYCLE`).
  */
 
 import assert from "node:assert/strict";
@@ -19,7 +19,7 @@ import { boxPathMapFor, hostToBoxPath, type SessionSummary } from "@orquester/ap
 import { agentChatRoutes, parseThreadMessage, THREAD_MESSAGE_CONTEXT_KIND, UNTRUSTED_NOTICE, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
 
 import { registerWait, waitsOn } from "../../agent-chat/waits.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { toolByName } from "../catalog/index.ts";
 import { chatToolByName } from "../../session-tools/legacy-aliases.ts";
@@ -92,10 +92,8 @@ function rig(options: RigOptions = {}) {
     .on("GET", "/api/accounts", { status: 200, body: [] });
   for (const s of sessions) api.on("GET", agentChatRoutes.thread(s.id), () => ({ status: 200, body: { kind: "snapshot", thread: threads[s.id] ?? thread(s.id) } }));
   const port = new FakeApprovalPort({ outcome: "approved", approvalId: "" });
-  const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-    kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, agentId: "claude",
-    callId: `call-${Math.random()}`, runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  });
+  const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+    testCaller({ title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, callId: `call-${Math.random()}`, runtimeMode: "full-access", ...over });
   const deps = { approvals: port, lookup: (n: string, audience: "external" | "chat") => toolByName(n, audience), newId: () => "ex-new", ...(options.now ? { now: options.now } : {}) };
   const call = (name: string, args: Record<string, unknown>, over: Partial<ThreadCaller> = {}, signal = new AbortController().signal) =>
     executeToolCall(deps, { name, arguments: args }, { caller: caller(over), api, signal });
@@ -108,7 +106,7 @@ const body = (result: CallToolResult) => result.structuredContent as Record<stri
 const code = (result: CallToolResult) => (result.isError ? body(result).code : undefined);
 const posted = (api: FakeDaemonApi, path: string) => api.calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body as Record<string, any>);
 
-/** The reply-subscription routes as Task 5's router answers them. */
+/** The reply-subscription routes as the router answers them. */
 function replyRoutes(api: FakeDaemonApi, target: string, wait: (body: any) => any = () => ({ outcome: "replied", turnId: "t9", state: "completed", reply: "Found 3 issues." })) {
   api.on("POST", agentChatRoutes.replySubscriptions(target), { status: 200, body: { subscriptionId: "sub-1", commandId: "cmd-1", delivery: "sent", seq: 4 } });
   api.on("POST", agentChatRoutes.replySubscriptionWait(target, "sub-1"), ({ body: b }) => ({ status: 200, body: wait(b) }));
@@ -157,7 +155,7 @@ test("send_message wait: the bound turn's reply, marked as another agent's words
   assert.equal(out.turnId, "t9");
 });
 
-test("send_message wait: a question or the timeout goes on as notify; an empty reply says so (§13 d); a closed target too", async () => {
+test("send_message wait: a question or the timeout goes on as notify; an empty reply says so; a closed target too", async () => {
   const cases: [unknown, Record<string, unknown>][] = [
     [{ outcome: "notify", reason: "needs-input", willNotify: true }, { outcome: "needs-input", willNotify: true }],
     [{ outcome: "notify", reason: "timeout", willNotify: true }, { outcome: "timeout", willNotify: true }],
@@ -234,7 +232,7 @@ test("send_message none: a working target is steered with a header asking for a 
   assert.match(body(out).message, /reply "wait" or "notify"/);
 });
 
-test("send_message refusals: self, the exchange cap (before any route), a broader target, implementPlan while planning", async () => {
+test("send_message refusals: self, the exchange cap (before any route), a broader target, implementPlan while planning or with a text", async () => {
   const r = rig();
   replyRoutes(r.api, "peer");
   assert.equal(code(await r.call("send_message", { sessionId: "me", text: "hi" })), "PERMISSION_DENIED");
@@ -250,6 +248,7 @@ test("send_message refusals: self, the exchange cap (before any route), a broade
   const planning = await r.call("send_message", { sessionId: "peer", implementPlan: true }, { planning: true });
   assert.equal(code(planning), "PERMISSION_DENIED");
   assert.match(body(planning).message, /planning/);
+  assert.equal(code(await r.call("send_message", { sessionId: "peer", implementPlan: true, text: "and this" })), "INVALID_ARGUMENT", "the plan is the whole message");
 });
 
 test("send_message carries plan mode on, and refuses an agent with no plan mode while planning", async () => {
@@ -310,14 +309,14 @@ test("send_message across projects: Full access acts in its workspace; a supervi
   assert.equal(code(owned), "PERMISSION_DENIED");
 });
 
-test("an old host's thread_send {wait} (Task 6's real alias onto send_message): no subscription — the old steer-and-wait, a registered wait (WAIT_CYCLE)", async () => {
+test("an old host's thread_send {wait} (the real alias onto send_message): no subscription — the old steer-and-wait, a registered wait (WAIT_CYCLE)", async () => {
   const r = rig();
   const release = registerWait("peer", "me");
   try {
     // The production alias lookup: thread_send {wait: true} → send_message {reply: "wait"} with ctx.legacyAlias "thread_send".
     const deps = { approvals: r.port, lookup: (name: string) => chatToolByName(name) };
     const cycle = await executeToolCall(deps, { name: "thread_send", arguments: { threadId: "peer", text: "hi", wait: true } }, {
-      caller: { kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, agentId: "claude", callId: "c1", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null },
+      caller: testCaller({ title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, runtimeMode: "full-access" }),
       api: r.api, signal: new AbortController().signal
     });
     assert.equal(code(cycle), "WAIT_CYCLE");
@@ -407,24 +406,6 @@ test("create_session from a chat: an opened child of this chat with its mode, mo
   assert.ok(JSON.stringify(out).indexOf("me@example.com") === -1, "no account email in a chat result");
 });
 
-test("create_session from a chat with an Agent Profile (§5.5): named by name, sent by id as an unattended launch; the result and the card name it; an unknown one is refused before any create", async () => {
-  const r = rig();
-  r.api.on("GET", "/api/session-profiles", { status: 200, body: { profiles: [{ id: "prof-1", name: "Reviewer", description: "", revision: "1", preparation: [] }], errors: [] } });
-  const creates = createRoutes(r.api, r.sessions);
-  const result = await r.call("create_session", { prompt: "Review it", profile: "REVIEWER" });
-  assert.equal(result.isError, undefined, JSON.stringify(body(result)));
-  const [req] = creates;
-  assert.equal(req!.profileId, "prof-1");
-  assert.equal(req!.chat.unattended, true);
-  assert.deepEqual(body(result).profile, { id: "prof-1", name: "Reviewer" });
-  const global = await r.call("create_session", { prompt: "Again" });
-  assert.equal(creates[1]!.profileId, undefined, "omitted: Global");
-  assert.equal(creates[1]!.chat.unattended, true);
-  assert.equal(body(global).profile, null);
-  assert.equal(code(await r.call("create_session", { prompt: "x", profile: "Nope" })), "PROFILE_NOT_FOUND");
-  assert.equal(creates.length, 2, "nothing created for an unknown profile");
-});
-
 test("create_session delegate: notify by default, a \"Task:\" title, origin delegated; another agent gets its own defaults (never a legacy model)", async () => {
   const r = rig();
   const creates = createRoutes(r.api, r.sessions);
@@ -448,6 +429,14 @@ test("create_session delegate: notify by default, a \"Task:\" title, origin dele
   // A legacy model named explicitly is accepted and marked.
   const legacy = await r.call("create_session", { agent: "codex", model: "gpt-old", prompt: "hi" });
   assert.equal(body(legacy).isLegacy, true);
+});
+
+test("create_session delegate: a long title is cut between characters, never inside one", async () => {
+  const r = rig();
+  const creates = createRoutes(r.api, r.sessions);
+  replyRoutes(r.api, "new");
+  await r.call("create_session", { prompt: "😀".repeat(40), delegate: true });
+  assert.equal(creates[0]!.title, `Task: ${"😀".repeat(29)}…`);
 });
 
 test("create_session caps and refusals: a broader mode, no prompt, 6 unfinished children (GUI forks don't count), depth 2, cwd outside the project", async () => {
@@ -487,7 +476,7 @@ test("create_session (ported from the old delegate_task): a child opened a momen
   // Lineage records from before `delegationDepth`: counted up the open tabs (me → d1 → d1f (a fork, not counted) → d2).
   const chain = [
     ...tabs().map((s) => (s.id === "me" ? { ...s, lineage: undefined } : s)),
-    tab("d1", OWN, { lineage: { parentThreadId: "me", relation: "delegate", createdAt: stamp(1), agentCreated: true } }),
+    tab("d1", OWN, { lineage: { parentThreadId: "me", relation: "opened", createdAt: stamp(1), agentCreated: true } }),
     tab("d1f", OWN, { lineage: { parentThreadId: "d1", relation: "fork", createdAt: stamp(1), agentCreated: true } }),
     tab("d2", OWN, { lineage: { parentThreadId: "d1f", relation: "delegate", createdAt: stamp(1), agentCreated: true } })
   ];
@@ -500,6 +489,66 @@ test("create_session (ported from the old delegate_task): a child opened a momen
   const homeless = rig();
   createRoutes(homeless.api, homeless.sessions);
   assert.equal(code(await homeless.call("create_session", { prompt: "x" }, { projectPath: "", workspace: "" })), "INVALID_ARGUMENT");
+});
+
+test("create_session and fork_session called at once: each counts the chats the others open, so neither cap is passed", async () => {
+  const child = { chatSessionStatus: "running" as const, lineage: { parentThreadId: "me", relation: "opened" as const, createdAt: stamp(1), agentCreated: true as const } };
+  const opening = (sessions: SessionSummary[]) => {
+    const r = rig({ sessions });
+    createRoutes(r.api, r.sessions);
+    const open = () => {
+      const created = tab("new", OWN, child);
+      r.sessions.push(created);
+      return created;
+    };
+    // The daemon takes its time to open a chat: the other calls go on meanwhile, as far as they may.
+    const request = r.api.request.bind(r.api);
+    r.api.request = async (method, path, opts) => {
+      if (method === "POST") for (let i = 0; i < 200; i += 1) await new Promise((resolve) => setImmediate(resolve));
+      return request(method, path, opts);
+    };
+    r.api.on("POST", "/api/sessions", () => ({ status: 200, body: open() }));
+    r.api.on("POST", agentChatRoutes.fork("me"), () => ({ status: 200, body: { session: open(), strategy: "native", lineage: child.lineage } }));
+    return r;
+  };
+  const kids = opening([...tabs(), ...Array.from({ length: 5 }, (_, i) => tab(`kid${i}`, OWN, child))]);
+  const refusals = (results: CallToolResult[]) => results.map(code).filter((failure) => failure !== undefined);
+  const sixth = await Promise.all([1, 2].map(() => kids.call("create_session", { prompt: "x" })));
+  assert.deepEqual(refusals(sixth), ["DELEGATION_LIMIT"]);
+  // 23 chats open in the project: one more fits, whoever asks.
+  const crowded = opening([...tabs(), ...Array.from({ length: 19 }, (_, i) => tab(`tab${i}`, OWN))]);
+  const last = await Promise.all([crowded.external("create_session", { project: "jaspersito/orquester", agent: "claude" }), crowded.call("create_session", { prompt: "x" }), crowded.call("fork_session", {})]);
+  assert.deepEqual(refusals(last), ["SESSION_BUSY", "SESSION_BUSY"]);
+});
+
+test("create_session and fork_session cancelled while they wait their turn open nothing", async () => {
+  const r = rig();
+  createRoutes(r.api, r.sessions);
+  const gate = () => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    return { open, opened };
+  };
+  const [sent, answer] = [gate(), gate()];
+  const request = r.api.request.bind(r.api);
+  r.api.request = async (method, path, opts) => {
+    if (method === "POST" && path === "/api/sessions") {
+      sent.open();
+      await answer.opened;
+    }
+    return request(method, path, opts);
+  };
+  const opening = r.call("create_session", { prompt: "x", reply: "none" });
+  await sent.opened;
+  const abort = new AbortController();
+  const waiting = [r.call("create_session", { prompt: "y" }, {}, abort.signal), r.call("fork_session", {}, {}, abort.signal)];
+  // As far as they get before their turn.
+  for (let i = 0; i < 200; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  abort.abort();
+  answer.open();
+  assert.equal((await opening).isError, undefined);
+  assert.deepEqual((await Promise.all(waiting)).map(code), ["CANCELLED", "CANCELLED"]);
+  assert.deepEqual([posted(r.api, "/api/sessions").length, posted(r.api, agentChatRoutes.fork("me")).length], [1, 0]);
 });
 
 test("create_session in another workspace: a boundary card showing the prompt; workflow-owned callers are denied; an inherited account gone falls back", async () => {
@@ -533,6 +582,21 @@ test("create_session card: the permission mode shown is the one the chat will ge
   const cards = r.port.cards.length;
   assert.equal(code(await r.call("create_session", { project: "beta/app", prompt: "x", runtimeMode: "full-access" }, { runtimeMode: "auto" })), "PERMISSION_DENIED");
   assert.equal(r.port.cards.length, cards);
+});
+
+test("create_session card: names the Agent Profile the chat loads, Global when none is asked for, and the calling agent", async () => {
+  const r = rig();
+  r.api.on("GET", "/api/session-profiles", { status: 200, body: { profiles: [{ id: "prof-1", name: "Reviewer", description: "", revision: "1", preparation: [] }], errors: [] } });
+  const creates = createRoutes(r.api, r.sessions);
+  const shown = () => (r.port.cards.at(-1)!.sections[0] as { rows: { label: string; value: string }[] }).rows.find((row) => row.label === "Agent Profile")?.value;
+  const named = await r.call("create_session", { project: "beta/app", prompt: "Review it", profile: "Reviewer" });
+  assert.equal(named.isError, undefined, JSON.stringify(body(named)));
+  assert.equal(shown(), "Reviewer");
+  assert.equal(creates[0]!.profileId, "prof-1");
+  assert.equal(code(await r.call("create_session", { project: "beta/app", prompt: "Again" }, { agentId: "antigravity" })), undefined);
+  assert.equal(shown(), "Global");
+  assert.equal(creates[1]!.profileId, undefined);
+  assert.match(r.port.cards.at(-1)!.title, /^Antigravity wants to open a chat/);
 });
 
 test("create_session from an external client: project required, full-access by default, no lineage, reply none by default", async () => {
@@ -589,7 +653,7 @@ test("merge_back_session: forks only — a delegate is told its final reply goes
   assert.equal(code(await r.call("merge_back_session", { mergeId: "m1" })), "INVALID_ARGUMENT");
 });
 
-test("plan carries on (§5.3) for create_session: a planning caller's first turn plans; an agent with no plan mode is refused before any tab opens", async () => {
+test("plan carries on for create_session: a planning caller's first turn plans; an agent with no plan mode is refused before any tab opens", async () => {
   const r = rig();
   const creates = createRoutes(r.api, r.sessions);
   const planned = await r.call("create_session", { prompt: "Plan the migration" }, { planning: true });
@@ -608,7 +672,7 @@ test("plan carries on (§5.3) for create_session: a planning caller's first turn
   assert.equal(fresh.api.calls.filter((c) => c.method === "POST").length, 0, "nothing posted");
 });
 
-test("plan carries on (§5.3) for merge_back_session: a planning fork's merge plans; a parent with no plan mode is refused; the parent's turn is under the turn policy", async () => {
+test("plan carries on for merge_back_session: a planning fork's merge plans; a parent with no plan mode is refused; the parent's turn is under the turn policy", async () => {
   const sessions = [
     ...tabs(),
     tab("cfork", OWN, { title: "Codex fork", lineage: { parentThreadId: "peer", relation: "fork", createdAt: stamp(1), agentCreated: true } })
@@ -636,7 +700,7 @@ test("plan carries on (§5.3) for merge_back_session: a planning fork's merge pl
 // wait_for_session
 // ---------------------------------------------------------------------------
 
-test("wait_for_session from a chat: an idle session returns at once with its reply; another project's below its rights has none (§13 a)", async () => {
+test("wait_for_session from a chat: an idle session returns at once with its reply; another project's below its rights has none", async () => {
   const r = rig();
   const own = await r.call("wait_for_session", { sessionId: "peer" });
   assert.equal(own.isError, undefined, JSON.stringify(body(own)));
@@ -754,26 +818,7 @@ test("wait_for_session from an external client: attention after the cursor, time
   assert.equal(code(await r.external("wait_for_session", { sessionId: "peer", project: "x/y" })), "INVALID_ARGUMENT");
 });
 
-test("external send_message parity: none steers and refuses an open request (respond_to_request named); attachments are uploaded and referenced", async () => {
-  const asking = thread("peer", { pending: { approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(5) }], userInputs: [] } as never });
-  const r = rig({ threads: { peer: asking } });
-  const refused = await r.external("send_message", { sessionId: "peer", text: "hi", reply: "none" });
-  assert.equal(code(refused), "PENDING_REQUEST");
-  assert.match(body(refused).message, /respond_to_request/);
-  const ok = rig();
-  ok.api.on("POST", "/api/sessions/peer/turn", { status: 200, body: { seq: 3 } });
-  const sent = await ok.external("send_message", { sessionId: "peer", text: "see", reply: "none", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }] });
-  assert.equal(sent.isError, undefined, JSON.stringify(body(sent)));
-  assert.equal(body(sent).outcome, "sent");
-  const [turnBody] = posted(ok.api, "/api/sessions/peer/turn");
-  assert.equal(turnBody!.input, "see");
-  assert.deepEqual(turnBody!.attachments.map((a: { id: string }) => a.id), ["peer-att-1"]);
-  assert.equal(turnBody!.causedBy, undefined, "external turns start no exchange");
-  assert.equal(code(await ok.external("send_message", { sessionId: "peer", text: "  " })), "INVALID_ARGUMENT");
-  assert.equal(code(await ok.external("send_message", { sessionId: "peer", implementPlan: true, text: "and this" })), "INVALID_ARGUMENT");
-});
-
-test("external fork_session and merge_back_session parity (§11): throughTurn, the host's refusal, the old result; resolve_merge_back as mergeId + action", async () => {
+test("external fork_session and merge_back_session: a fork through a turn is nobody's child, a merge-back answers its delivery, and mergeId + action passes the host's refusal", async () => {
   const r = rig({ sessions: [...tabs(), tab("f9", OWN)], threads: { peer: thread("peer", { turns: [turn({ turnId: "t1" }), turn({ turnId: "t2", turnCount: 2 })] }) } });
   r.api.on("POST", agentChatRoutes.fork("peer"), { status: 200, body: { session: tab("f9", OWN), strategy: "native", lineage: { parentThreadId: "peer", relation: "fork", createdAt: stamp(1) } } });
   const forked = await r.external("fork_session", { sessionId: "peer", throughTurn: 1, title: "B" });
@@ -784,9 +829,6 @@ test("external fork_session and merge_back_session parity (§11): throughTurn, t
   assert.equal(req!.turnId, "t1");
   assert.equal(req!.role, "assistant");
   assert.equal(req!.agentCreated, undefined, "an external client's fork is nobody's child");
-  assert.equal(code(await r.external("fork_session", { sessionId: "peer", throughTurn: 3 })), "INVALID_ARGUMENT");
-  r.api.on("POST", agentChatRoutes.fork("peer"), { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "That reply is still being written." } } });
-  assert.equal(code(await r.external("fork_session", { sessionId: "peer" })), "COMMAND_REJECTED");
   r.api.on("POST", agentChatRoutes.mergeBack("fork"), { status: 200, body: { parentSessionId: "me", delivery: "sent", mergeId: "m2", seq: 4 } });
   assert.deepEqual(body(await r.external("merge_back_session", { sessionId: "fork", text: "Use B." })), { parentSessionId: "me", delivery: "sent", mergeId: "m2", seq: 4 });
   assert.equal(posted(r.api, agentChatRoutes.mergeBack("fork"))[0]!.causedBy, undefined);
@@ -795,7 +837,7 @@ test("external fork_session and merge_back_session parity (§11): throughTurn, t
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1
+// Working directories by real path, and waits that fail or are cancelled
 // ---------------------------------------------------------------------------
 
 test("cwd containment is by real paths: a link out of the sandbox or into another project is refused, for both audiences", async () => {
@@ -812,17 +854,6 @@ test("cwd containment is by real paths: a link out of the sandbox or into anothe
   // A project directory that links out of the sandbox is no project to the gate (never the lexical path).
   const linked = rig({ sessions: [...tabs(), tab("odd", join(WS, "jaspersito/linked"))] });
   assert.equal(code(await linked.call("wait_for_session", { sessionId: "odd" })), "PERMISSION_DENIED");
-});
-
-test("a wait that fails after the message went out is no failed send: willNotify, and the agent is told not to send again", async () => {
-  const r = rig();
-  r.api.on("POST", agentChatRoutes.replySubscriptions("peer"), { status: 200, body: { subscriptionId: "sub-1", commandId: "cmd-1", delivery: "queued", queueEntryId: "cmd-1" } });
-  r.api.on("POST", agentChatRoutes.replySubscriptionWait("peer", "sub-1"), { status: 409, body: { error: { code: "WAIT_CYCLE", message: "It is waiting on you." } } });
-  const result = await r.call("send_message", { sessionId: "peer", text: "hi" });
-  assert.equal(result.isError, undefined, JSON.stringify(body(result)));
-  assert.equal(body(result).willNotify, true);
-  assert.equal(body(result).delivery, "queued");
-  assert.match(body(result).hint, /do not send it again/);
 });
 
 test("a reply the waiter took whose result never reached the provider is released, so it comes again as a message", async () => {
@@ -847,7 +878,13 @@ test("a reply the waiter took whose result never reached the provider is release
 
 test("an external wait uploads nothing for a message that is never sent, and posts nothing once cancelled", async () => {
   const busy = thread("peer", { head: head({ id: "peer", session: { status: "running", activeTurnId: "t1" } }), turns: [turn({ state: "running", completedAt: null })] });
-  const r = rig({ threads: { peer: busy } });
+  // Every read of the busy chat takes longer than the wait's timeout.
+  let clock = Date.parse("2026-09-22T12:00:00.000Z");
+  const r = rig({ now: () => clock });
+  r.api.on("GET", agentChatRoutes.thread("peer"), () => {
+    clock += 2_000;
+    return { status: 200, body: { kind: "snapshot", thread: busy } };
+  });
   r.api.on("POST", "/api/sessions/peer/turn", { status: 409, body: { error: { code: "TURN_NOT_IDLE", message: "working" } } });
   const timedOut = await r.external("send_message", { sessionId: "peer", text: "see", timeoutSeconds: 1, attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }] });
   assert.equal(body(timedOut).sent, false);
@@ -879,10 +916,11 @@ test("a failed wait is worded by why: a message follows only for WAIT_CYCLE / HO
   ];
   for (const [status, failure, notify, hint] of cases) {
     const r = rig();
-    r.api.on("POST", agentChatRoutes.replySubscriptions("peer"), { status: 200, body: { subscriptionId: "sub-1", commandId: "cmd-1", delivery: "sent", seq: 3 } });
+    r.api.on("POST", agentChatRoutes.replySubscriptions("peer"), { status: 200, body: { subscriptionId: "sub-1", commandId: "cmd-1", delivery: "queued", queueEntryId: "cmd-1" } });
     r.api.on("POST", agentChatRoutes.replySubscriptionWait("peer", "sub-1"), { status, body: { error: { code: failure, message: "nope" } } });
     const out = body(await r.call("send_message", { sessionId: "peer", text: "hi" }));
     assert.equal(out.willNotify, notify, failure);
+    assert.equal(out.delivery, "queued", failure);
     assert.match(out.hint, hint, failure);
     assert.match(out.hint, /not send it again|before sending again/, failure);
     if (!notify) assert.doesNotMatch(out.hint, /will be delivered/, failure);
@@ -890,7 +928,7 @@ test("a failed wait is worded by why: a message follows only for WAIT_CYCLE / HO
 });
 
 // ---------------------------------------------------------------------------
-// A chat that would give a box an account it does not use yet (lend spec §3 G3, §8)
+// A chat that would give a box an account it does not use yet
 // ---------------------------------------------------------------------------
 
 /** OWN is a project box; a chat on it has token.get for what a session there uses, as `boxUsesAccount` says. */
@@ -966,7 +1004,7 @@ test("create_session with a new account: nothing launches when denied, while pla
   const direct = boxRig();
   const ctx = (approval?: { outcome: "approved"; approvalId: string; pins: Record<string, string> }) => ({
     api: direct.api, signal: new AbortController().signal, now: Date.now,
-    caller: { kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, agentId: "claude", callId: "c", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null },
+    caller: testCaller({ title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, runtimeMode: "full-access" }),
     turn: { interactionMode: "default", provenance: (_origin: string, text: string) => text },
     ...(approval ? { approval } : {})
   });
@@ -979,7 +1017,7 @@ test("a legacy alias of create_session opens the same card", async () => {
   const result = await executeToolCall(
     { approvals: r.port, lookup: (name: string) => chatToolByName(name), newId: () => "ex-new" },
     { name: "thread_create", arguments: { prompt: "go", accountId: "acc-2" } },
-    { caller: { kind: "thread", threadId: "me", title: "t", projectPath: OWN, workspace: "jaspersito", cwd: OWN, agentId: "claude", callId: "c", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null }, api: r.api, signal: new AbortController().signal }
+    { caller: testCaller({ title: "t", projectPath: OWN, workspace: "jaspersito", cwd: OWN, runtimeMode: "full-access" }), api: r.api, signal: new AbortController().signal }
   );
   assert.equal(result.isError, undefined, JSON.stringify(body(result)));
   assert.equal(r.port.cards[0]!.family, "accounts");

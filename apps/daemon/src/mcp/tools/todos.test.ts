@@ -1,8 +1,8 @@
 /**
- * list_todos / update_todos (unified MCP design 2026-10-15 §4 rows 22–23): the ported external
- * behaviour (scopes, results that always fit, whole writes) and the chat rules (own project by
- * default, the gate's matrix, plan mode) — through the executor, the in-process client and the
- * daemon's real `/api/todos` routes over a real store.
+ * list_todos / update_todos: the ported external behaviour (scopes, results that always fit,
+ * whole writes) and the chat rules (own project by default, the gate's matrix, plan mode) —
+ * through the executor, the in-process client and the daemon's real `/api/todos` routes over a
+ * real store.
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -10,17 +10,13 @@ import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../../index.ts";
+import { testServer } from "../../server-testing.ts";
 import { TodoListManager } from "../../todos.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { InjectDaemonApi } from "../daemon-api.ts";
-import { executeToolCall } from "../executor.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
-type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
 type Listed = { id: string; name: string; body: string; bodyTruncated?: true };
 
 /** Workspaces `acme` (projects `api`, `web`) and `beta` (project `app`); the daemon's todo routes over a real store. */
@@ -29,15 +25,7 @@ async function harness(t: TestContext) {
   const workspacesDir = join(root, "workspaces");
   for (const dir of ["acme/api/src", "acme/web", "beta/app"]) await mkdir(join(workspacesDir, dir), { recursive: true });
   const manager = new TodoListManager(join(root, "todos.json"), { warn() {} });
-  const resolved = { daemonDir: join(root, "daemon"), workspacesDir, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: workspacesDir };
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved as unknown as CreateServerArgs[1],
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    { write() {} },
-    { todos: manager } as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
-  );
+  const app = testServer(workspacesDir, { todos: manager }, "local");
   t.after(async () => {
     await app.close();
     await rm(root, { recursive: true, force: true });
@@ -45,20 +33,11 @@ async function harness(t: TestContext) {
   const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: { add() {}, remove() {} } as never, fsRoot: workspacesDir, workspacesDir });
   const port = new FakeApprovalPort({ outcome: "approved", approvalId: "" });
   const own = join(workspacesDir, "acme", "api");
-  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-    kind: "thread", threadId: "me", title: "Plan", projectPath: own, workspace: "acme", cwd: own, agentId: "claude", callId: "c1",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  });
+  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+    testCaller({ title: "Plan", projectPath: own, workspace: "acme", cwd: own, runtimeMode: "approval-required", ...over });
   /** One call through the executor: external by default, or as `caller`. */
-  const call = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller): Promise<Outcome> => {
-    const result: CallToolResult = await executeToolCall(
-      { approvals: port },
-      { name, arguments: args },
-      { caller: caller ?? { kind: "external" }, api, signal: new AbortController().signal }
-    );
-    const content = result.structuredContent as Record<string, unknown>;
-    return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content };
-  };
+  const call = (name: string, args: Record<string, unknown>, caller?: ThreadCaller): Promise<ToolOutcome> =>
+    callTool(api, name, args, { caller: caller ?? { kind: "external" }, port });
   const value = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller): Promise<Record<string, unknown>> => {
     const outcome = await call(name, args, caller);
     assert.ok(outcome.ok, `${name}: ${outcome.ok ? "" : `${outcome.code} ${outcome.message}`}`);
@@ -205,7 +184,7 @@ test("a name too long for any result is the one thing cut, never the id", async 
   assert.equal(h.manager.get(todo.id)!.name, name, "stored whole");
 });
 
-// --- Chat callers (§5.2) -------------------------------------------------------------------------
+// --- Chat callers -------------------------------------------------------------------------
 
 test("chat: without workspace or project a call is on this chat's project; its own lists are Act with no card", async (t) => {
   const h = await harness(t);
@@ -233,7 +212,7 @@ test("chat: another project of the workspace reads freely and acts behind a card
   assert.equal(h.manager.get(id)!.name, "Web 3");
 });
 
-test("chat: another workspace's own lists (S13 workspace target) — a read below Full access is a card, a write always cards; never grantable", async (t) => {
+test("chat: another workspace's own lists (workspace target) — a read below Full access is a card, a write always cards; never grantable", async (t) => {
   const h = await harness(t);
   const id = await h.create({ workspace: "beta" }, "Beta");
   await h.value("update_todos", { action: "update", workspace: "beta", id, body: "- [ ] review" });

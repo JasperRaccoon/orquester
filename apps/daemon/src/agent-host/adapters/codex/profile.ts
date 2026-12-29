@@ -1,5 +1,5 @@
 /**
- * Codex adapter — an Agent Profile thread's own config (spec 2026-10-18 §6.2).
+ * Codex adapter — an Agent Profile thread's own config.
  *
  * A profile thread runs in its prepared `CODEX_HOME` (the daemon's launch contribution points
  * `CODEX_HOME` and the thread's home at it), which already holds only the profile's skills, MCP
@@ -80,7 +80,7 @@ export function codexProfileSkillsConfig(paths: readonly string[]): ThreadConfig
  * The session's {@link CodexProfileLaunch} for a prepared home and its manifest section, with the
  * child's own `$HOME` roots added and every path also by realpath. Throws
  * {@link ProfileLaunchError} when the home's seeded state DB is gone (never launch an unseeded
- * home: it would rescan the whole history first, spec §6.2 — the daemon prepares a new version).
+ * home: it would rescan the whole history first — the daemon prepares a new version).
  */
 export async function codexProfileLaunch(
   preparedDir: string,

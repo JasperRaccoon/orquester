@@ -24,7 +24,7 @@ import { MermaidBlock } from "./MermaidBlock";
 import { isMermaidFence } from "./mermaid-engine";
 
 /**
- * Assistant markdown (spec §7.3).
+ * Assistant markdown.
  *
  * `react-markdown` + `remark-gfm`, **never an HTML string**: provider text is
  * untrusted by construction, and `dangerouslySetInnerHTML` on it is stored XSS
@@ -164,8 +164,8 @@ export const chatUrlTransform: UrlTransform = (url, key) =>
     : defaultUrlTransform(url);
 
 /**
- * An image source naming a chat image (`attachment:<id>`, `recent:N`, design
- * 2026-11-10 §9.2), exactly as written: never a URL — `resolveMarkdownImageSource`
+ * An image source naming a chat image (`attachment:<id>`, `recent:N`),
+ * exactly as written: never a URL — `resolveMarkdownImageSource`
  * reads it, and only a well-formed attachment id ever loads anything.
  */
 function isChatImageSourceText(url: string): boolean {
@@ -259,8 +259,8 @@ function MissingImage({ label }: { label: string }): React.ReactElement {
 
 /**
  * A file on the daemon's host, read through the file API (`local-image.ts`),
- * or a stored image of the chat being viewed (`attachment:<id>`, design
- * 2026-11-10 §9.2), read through its attachment route — an id of another
+ * or a stored image of the chat being viewed (`attachment:<id>`),
+ * read through its attachment route — an id of another
  * chat is not found there, and shows as unavailable. Either enlarges on
  * click, with the chat image's actions.
  */
@@ -525,5 +525,3 @@ export const ChatInlineMarkdown = React.memo(function ChatInlineMarkdown({
     </span>
   );
 });
-
-export default ChatMarkdown;

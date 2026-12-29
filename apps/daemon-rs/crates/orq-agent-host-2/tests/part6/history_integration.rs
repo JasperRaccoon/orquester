@@ -53,7 +53,7 @@ fn history_api(host: &TestHost) -> HostApi {
     HostApi { api, history_reads }
 }
 
-/// Turn `n`, seeded as a real thread gets it (§5.1): its opening; `rows` activity rows, one stamp apart; the reply; the turn settled.
+/// Turn `n`, seeded as a real thread gets it: its opening; `rows` activity rows, one stamp apart; the reply; the turn settled.
 async fn seed_turn(host: &TestHost, n: usize, rows: usize) {
     let turn_id = format!("turn-{n}");
     host.clock.advance(1_000);
@@ -107,7 +107,7 @@ fn log_rows_of(host: &TestHost, from: i64, to: i64) -> Vec<String> {
         id.and_then(|id| id.strip_prefix(prefix)?.parse::<i64>().ok()).is_some_and(|n| n >= from && n <= to)
     };
     let mut rows = vec![];
-    for event in log(host, THREAD) {
+    for event in host.store.log(THREAD) {
         if let Some(event) = event.as_activity_appended() {
             let activity = &event.payload.activity;
             if in_range(activity.turn_id.as_deref(), "turn-") {
@@ -149,7 +149,7 @@ fn unread(from: i64, to: i64, reason: HistoryUnavailableReason) -> Option<Histor
     Some(HistoryUnavailable { turns: (from, to), reason })
 }
 
-/// read_transcript's older history against the real orchestrator (design 2026-09-23, C) > paging back by olderTurns through the tool never skips a turn, however much each read sheds
+/// read_transcript's older history against the real orchestrator > paging back by olderTurns through the tool never skips a turn, however much each read sheds
 #[rt::test]
 async fn paging_back_by_older_turns_through_the_tool_never_skips_a_turn_however_much_each_read_sheds() {
     let seeded = thread_of(&[60; 20]).await;
@@ -184,7 +184,7 @@ async fn paging_back_by_older_turns_through_the_tool_never_skips_a_turn_however_
     seeded.index.stop().await;
 }
 
-/// read_transcript's older history against the real orchestrator (design 2026-09-23, C) > a turn larger than five pages: its latest rows are returned, and the hint names the call for the turns before it
+/// read_transcript's older history against the real orchestrator > a turn larger than five pages: its latest rows are returned, and the hint names the call for the turns before it
 #[rt::test]
 async fn a_turn_larger_than_five_pages_its_latest_rows_are_returned_and_the_hint_names_the_call_for_the_turns_before_it() {
     // Turn 3 alone is 2 600 rows, entirely below the window; turn 5's evicted part is 2 500 rows below the window's start.
@@ -216,7 +216,7 @@ async fn a_turn_larger_than_five_pages_its_latest_rows_are_returned_and_the_hint
     index.stop().await;
 }
 
-/// read_transcript's older history against the real orchestrator (design 2026-09-23, C) > restarted onto a fresh index: the turns the window no longer holds are named until the catch-up, then read whole
+/// read_transcript's older history against the real orchestrator > restarted onto a fresh index: the turns the window no longer holds are named until the catch-up, then read whole
 #[rt::test]
 async fn restarted_onto_a_fresh_index_the_turns_the_window_no_longer_holds_are_named_until_the_catch_up_then_read_whole() {
     let first = thread_of(&[60; 20]).await;

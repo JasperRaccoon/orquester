@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/agent-host/orchestration/launch-config.ts
 //!
-//! The per-thread launch configuration (spec §3.1 "Launch environment for provider children", §6.1).
+//! The per-thread launch configuration.
 //!
 //! `CreateHostThreadRequest` carries `launch_env` / `unset_env` / `home_path`: **exactly** what a terminal launch of the same registry
 //! entry gets today, composed by the daemon because only the daemon has the sources (the entry's own env, `<appdir>/daemon/env/<id>.env`,
 //! and every `resolveExtraEnv` contributor), and `server_pool`, the keyed provider server an OpenCode thread runs on, and `profile`, the
 //! Agent Profile the thread launches with ([`HostThreadProfile`], handed to every session start).
 //!
-//! It has to be **persisted**: the daemon sends it once, at create, and a session is started long afterwards, by lazy recovery (§4.1) or
-//! by the §3.3 reconcile, both of which can run in a host that started after the daemon did. A host that kept this in memory would
+//! It has to be **persisted**: the daemon sends it once, at create, and a session is started long afterwards, by lazy recovery or
+//! by the reconcile, both of which can run in a host that started after the daemon did. A host that kept this in memory would
 //! relaunch a thread without its launcher env (an `opencode.env` proxy, the account home) and talk to the wrong endpoint, or as the wrong
 //! identity, without saying so.
 //!
@@ -18,10 +18,9 @@ use crate::agent_host::boxes::launch_info::{parse_host_thread_box, string_list, 
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_agent_host_support_1::agent_host::host_protocol::{
-    CreateHostThreadRequest, ForkHostThreadRequest, HostThreadBox, HostThreadCreateFields, HostThreadProfile, HostThreadServerPool, SetThreadIdentityRequest,
-    ThreadLaunchProfileResponse,
+    HostThreadBox, HostThreadCreateFields, HostThreadProfile, HostThreadServerPool, SetThreadIdentityRequest, ThreadLaunchProfileResponse,
 };
-use rt::fs::{self, MkdirOptions, WriteFileOptions};
+use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::serde_ext::is_false;
 use rt::{Result, path};
 use serde::Serialize;
@@ -29,14 +28,14 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 /// `launch.json`. Written as this serialises, read back only through the store's field-wise parse (which is why it has no
-/// `Deserialize`): the file outlives the build that wrote it (§8).
+/// `Deserialize`): the file outlives the build that wrote it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadLaunchConfig {
     /// Layered over the adapter's own extras; the daemon's values win.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_env: Option<IndexMap<String, String>>,
-    /// Ambient vars removed from the built env: the `unset` half of §3.1.
+    /// Ambient vars removed from the built env: the `unset` half.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unset_env: Option<Vec<String>>,
     /// The daemon's resolved absolute home dir. Never on a client wire.
@@ -49,12 +48,12 @@ pub struct ThreadLaunchConfig {
     /// The Agent Profile the thread launches with, handed to the adapter as `StartSessionInput.profile`. Omitted: Global.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<HostThreadProfile>,
-    /// The file named a `profile` that does not read, so the session start FAILS rather than quietly launching a profile thread as Global
-    /// (spec 2026-10-18 §2 anti-goals). Set on load and kept by a rewrite of the same config (a rolled-back switch); a profile switch
+    /// The file named a `profile` that does not read, so the session start FAILS rather than quietly launching a profile thread as Global.
+    /// Set on load and kept by a rewrite of the same config (a rolled-back switch); a profile switch
     /// writes a fresh config without it. `true` or absent.
     #[serde(skip_serializing_if = "is_false")]
     pub profile_unreadable: bool,
-    /// boxes: the box the thread's CLI runs in (spec 2026-10-19 §8.5), handed to the adapter as `StartSessionInput.box`. Omitted: this
+    /// boxes: the box the thread's CLI runs in, handed to the adapter as `StartSessionInput.box`. Omitted: this
     /// machine.
     #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
     pub box_: Option<HostThreadBox>,
@@ -70,9 +69,11 @@ pub trait LaunchConfigStore {
     /// The thread's configuration, or `None` when it has none or the file does not read.
     async fn load(&self, thread_id: &str) -> Result<Option<ThreadLaunchConfig>>;
     async fn save(&self, thread_id: &str, config: &ThreadLaunchConfig) -> Result<()>;
+    /// The thread is left with no launch config; fine when it had none.
+    async fn remove(&self, thread_id: &str) -> Result<()>;
 }
 
-/// Field-wise with a fallback: the file outlives the build that wrote it (§8), so an unreadable or half-understood one degrades to "no
+/// Field-wise with a fallback: the file outlives the build that wrote it, so an unreadable or half-understood one degrades to "no
 /// launcher env" rather than failing the thread. Any other field (an older build's `proxyRefId` among them) is ignored.
 pub(super) fn parse_thread_launch_config(value: &Value) -> Option<ThreadLaunchConfig> {
     let value = value.as_object()?;
@@ -137,16 +138,6 @@ impl From<&HostThreadCreateFields> for LaunchConfigRequest {
         }
     }
 }
-impl From<&CreateHostThreadRequest> for LaunchConfigRequest {
-    fn from(request: &CreateHostThreadRequest) -> Self {
-        (&request.fields).into()
-    }
-}
-impl From<&ForkHostThreadRequest> for LaunchConfigRequest {
-    fn from(request: &ForkHostThreadRequest) -> Self {
-        (&request.fields).into()
-    }
-}
 impl From<&SetThreadIdentityRequest> for LaunchConfigRequest {
     fn from(request: &SetThreadIdentityRequest) -> Self {
         Self {
@@ -209,6 +200,9 @@ impl LaunchConfigStore for FileLaunchConfigStore {
         let tmp = format!("{path}.tmp");
         fs::write_file_with(&tmp, rt::json::stringify_pretty(config, 2), WriteFileOptions::new().mode(0o600)).await?;
         fs::rename(&tmp, &path).await
+    }
+    async fn remove(&self, thread_id: &str) -> Result<()> {
+        fs::rm(&self.path_for(thread_id), RmOptions::FORCE).await
     }
 }
 

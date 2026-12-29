@@ -28,7 +28,7 @@ fn reads_the_chat_envelope_the_flat_shape_and_a_bare_string() {
     assert_eq!(e.code, "HOST_UNAVAILABLE");
 }
 
-/// a 5xx without a deliberate code never echoes the body (spec §4.5)
+/// a 5xx without a deliberate code never echoes the body
 #[test]
 fn a_5xx_without_a_deliberate_code_never_echoes_the_body() {
     let crash = error_of(500, json!({ "statusCode": 500, "error": "Internal Server Error", "message": "ENOENT: /home/x/secret" }));

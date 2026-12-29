@@ -6,7 +6,7 @@ import { desktopCloseMessage } from "../../lib/desktop-state";
 /**
  * The single close-confirm prompt for tabs whose close ends something running:
  * live sessions (gated by `appConfig.confirmCloseSession`) and desktops with
- * running apps (always; spec §10.6). State lives in the store
+ * running apps (always). State lives in the store
  * (`pendingCloseTabId`) so every entry point — tab "x", context menu, grid
  * cell, mobile switcher, a desktop's own toolbar — shares one dialog; the
  * title and body come from whichever tab is pending.

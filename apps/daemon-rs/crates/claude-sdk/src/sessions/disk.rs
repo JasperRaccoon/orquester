@@ -130,20 +130,6 @@ async fn worktrees(dir: &str) -> Vec<String> {
     let Ok(out) = exec_file("git", &["worktree", "list", "--porcelain"], options).await else { return vec![] };
     out.stdout.split('\n').filter_map(|l| l.strip_prefix("worktree ")).map(str16::nfc).collect()
 }
-/// Every `.jsonl` under a directory, each directory in name order.
-pub(super) async fn transcripts_under(dir: &str) -> Vec<String> {
-    let (mut found, mut left) = (vec![], vec![(dir.to_string(), true)]);
-    while let Some((path, is_dir)) = left.pop() {
-        if !is_dir {
-            found.push(path);
-            continue;
-        }
-        let mut inside = fs::readdir_types(&path).await.unwrap_or_default();
-        inside.sort_by(|a, b| b.name.cmp(&a.name));
-        left.extend(inside.iter().filter(|e| e.is_directory() || e.is_file() && e.name.ends_with(".jsonl")).map(|e| (join(&[&path, &e.name]), e.is_directory())));
-    }
-    found
-}
 
 /// Its lines that are JSON.
 pub(super) fn parse(text: &str) -> Vec<Value> {

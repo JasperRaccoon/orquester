@@ -71,17 +71,17 @@ async fn the_same_command_id_again_is_answered_from_its_receipt() {
 async fn refuses_without_a_receipt_and_the_same_id_compacts_once_idle() {
     let host = create_test_host(TestHostOptions::default());
     let turn_id = idle_thread(&host).await;
-    let before = log(&host, THREAD).len();
+    let before = host.store.log(THREAD).len();
     assert_eq!(refused(compact(&host, "older-turn").await), "TURN_NOT_IDLE");
     assert_eq!(refused(compact(&host, "").await), "INVALID_COMMAND");
 
-    open_approval(&host, THREAD, "r1").await;
+    open_approval(&host, "r1", THREAD).await;
     host.settle().await.unwrap();
-    let with_approval = log(&host, THREAD).len();
+    let with_approval = host.store.log(THREAD).len();
     assert_eq!(with_approval, before + 1);
     let body = json!({ "commandId": cmd(), "idle": { "turnId": turn_id } });
     assert_eq!(refused(command(&host, THREAD, "compact", body.clone()).await), "TURN_NOT_IDLE");
-    assert_eq!(log(&host, THREAD).len(), with_approval, "nothing was recorded");
+    assert_eq!(host.store.log(THREAD).len(), with_approval, "nothing was recorded");
     assert_eq!(compact_calls(&host), 0);
 
     // The approval is answered: the SAME id, retried inside the window, compacts: no receipt replays the refusal.
@@ -89,7 +89,7 @@ async fn refuses_without_a_receipt_and_the_same_id_compacts_once_idle() {
         "id": "approval-resolved:r1", "tone": "approval", "activityKind": "approval.resolved", "summary": "Approval resolved",
         "payload": { "requestId": "r1", "decision": "accept" },
     });
-    activity(&host, THREAD, resolved).await;
+    push_activity(&host, THREAD, resolved).await;
     host.settle().await.unwrap();
     run(&host, THREAD, "compact", body).await;
     assert_eq!(compact_calls(&host), 1);

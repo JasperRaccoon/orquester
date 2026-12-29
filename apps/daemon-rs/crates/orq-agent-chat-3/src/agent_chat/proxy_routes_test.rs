@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/proxy-routes.test.ts
 //!
-//! §6.2/§6.3 route coverage. A fake host on a real unix socket stands in for `agent-host.sock`, so the proxy hop (auth header, body
+//! route coverage. A fake host on a real unix socket stands in for `agent-host.sock`, so the proxy hop (auth header, body
 //! passthrough, error envelope passthrough, streaming and client-disconnect cancellation) is exercised end to end without an agent host ever
 //! being started.
 use super::super::busy_switch::{SwitchPart, SwitchState, busy_switch_command_id, busy_switch_command_refusal};
@@ -116,10 +116,9 @@ struct Harness {
     app: Fastify,
     host: FakeHost,
     healthy: Rc<Cell<bool>>,
-    seqs: Rc<RefCell<Vec<(String, i64)>>>,
     provider_broadcasts: Rc<RefCell<Vec<String>>>,
     restart_result: Rc<RefCell<RestartHostResult>>,
-    /// Per §3.4 account switch reaching the service.
+    /// Per account switch reaching the service.
     account_switches: Rc<RefCell<Vec<(String, AccountCommandBody)>>>,
 }
 impl Harness {
@@ -127,12 +126,11 @@ impl Harness {
         let host = FakeHost::start().await;
         let app = Fastify::new(FastifyOptions::default());
         let healthy = Rc::new(Cell::new(true));
-        let seqs: Rc<RefCell<Vec<(String, i64)>>> = Rc::default();
         let provider_broadcasts: Rc<RefCell<Vec<String>>> = Rc::default();
         let restart_result =
             Rc::new(RefCell::new(RestartHostResult { host_instance_id: Some("host-2".into()), marked_thread_ids: vec!["t1".into()] }));
         let account_switches: Rc<RefCell<Vec<(String, AccountCommandBody)>>> = Rc::default();
-        let (is_healthy, noted, broadcasts) = (healthy.clone(), seqs.clone(), provider_broadcasts.clone());
+        let (is_healthy, broadcasts) = (healthy.clone(), provider_broadcasts.clone());
         let (restarted, switched) = (restart_result.clone(), account_switches.clone());
         let mut deps = AgentChatRouteDeps {
             client: Rc::new(AgentHostClient::new(AgentHostClientOptions {
@@ -142,7 +140,6 @@ impl Harness {
             is_host_healthy: Rc::new(move || is_healthy.get()),
             chat_session: Rc::new(move |id| sessions.iter().find(|session| session.id == id).cloned()),
             host_instance_id: None,
-            note_seq: Rc::new(move |id, seq| noted.borrow_mut().push((id.into(), seq))),
             agent_run_refusal: None,
             switch_account: Rc::new(move |id, body| {
                 let account_id = body.account_id.clone();
@@ -152,7 +149,7 @@ impl Harness {
                     if let Some(code) = account_id.strip_prefix("throw:") {
                         return Err(Error::new(format!("Refused with {account_id}.")).with_code(code));
                     }
-                    Ok(CommandReceiptResponse { seq: 7, ..receipt() })
+                    Ok(CommandReceiptResponse { seq: 7 })
                 })
             }),
             command_refusal: None,
@@ -175,7 +172,7 @@ impl Harness {
         overrides(&mut deps);
         register_agent_chat_routes(&app, deps);
         app.ready().await.unwrap();
-        Self { app, host, healthy, seqs, provider_broadcasts, restart_result, account_switches }
+        Self { app, host, healthy, provider_broadcasts, restart_result, account_switches }
     }
     /// One tab, `t1`.
     async fn new() -> Self {
@@ -193,9 +190,6 @@ impl Harness {
     async fn post(&self, url: impl Into<String>, body: Value) -> InjectResponse {
         self.send("POST", url, body).await
     }
-    fn seqs(&self) -> Vec<(String, i64)> {
-        self.seqs.borrow().clone()
-    }
     /// Listens on a free port; the origin.
     async fn listen(&self) -> String {
         self.app.listen(ListenOptions { host: Some("127.0.0.1".into()), port: 0, ..Default::default() }).await.unwrap()
@@ -204,10 +198,6 @@ impl Harness {
         self.app.close().await.unwrap();
         self.host.server.close().await.unwrap();
     }
-}
-
-fn receipt() -> CommandReceiptResponse {
-    from_value(json!({ "seq": 0 })).unwrap()
 }
 
 fn tab(id: &str) -> SessionSummary {
@@ -465,47 +455,14 @@ async fn a_malformed_turn_count_is_rejected_before_the_hop() {
     h.close().await;
 }
 
-/// a thread read records the sequence it served (§5.2 lastSeq)
+/// a thread read passes the cursor and the window it asks for on to the host
 #[rt::test]
-async fn a_thread_read_records_the_sequence_it_served() {
+async fn a_thread_read_passes_its_cursor_and_window_on_to_the_host() {
     let h = Harness::new().await;
     h.host.answers(200, json!({ "kind": "snapshot", "thread": { "seq": 17 } }));
-    h.get(format!("{}?after=3", agent_chat_routes::thread("t1"))).await;
-    assert_eq!(h.seqs(), [("t1".into(), 17)]);
-    assert_eq!(h.host.urls(), ["/threads/t1/thread?after=3"]);
-    h.close().await;
-}
-
-/// a thread read passes the window it asks for on to the host
-#[rt::test]
-async fn a_thread_read_passes_its_window_on_to_the_host() {
-    let h = Harness::new().await;
-    h.host.answers(200, json!({ "kind": "snapshot", "thread": { "seq": 17 } }));
-    h.get(format!("{}?window=recent", agent_chat_routes::thread("t1"))).await;
+    h.get(format!("{}?after=3&window=recent", agent_chat_routes::thread("t1"))).await;
     h.get(agent_chat_routes::thread("t1")).await;
-    assert_eq!(h.host.urls(), ["/threads/t1/thread?window=recent", "/threads/t1/thread"]);
-    h.close().await;
-}
-
-/// an events-shaped read records its sequence too
-#[rt::test]
-async fn an_events_shaped_read_records_its_sequence_too() {
-    let h = Harness::new().await;
-    h.host.answers(200, json!({ "kind": "events", "seq": 9, "events": [] }));
-    h.get(agent_chat_routes::thread("t1")).await;
-    assert_eq!(h.seqs(), [("t1".into(), 9)]);
-    h.close().await;
-}
-
-/// Not in the TS suite: TS drops a sequence that is no integer in `noteSeq`, which takes integers alone here.
-#[rt::test]
-async fn a_read_notes_no_sequence_that_is_no_integer() {
-    let h = Harness::new().await;
-    for seq in [json!(9.5), json!("9"), Value::Null] {
-        h.host.answers(200, json!({ "kind": "events", "seq": seq, "events": [] }));
-        h.get(agent_chat_routes::thread("t1")).await;
-    }
-    assert!(h.seqs().is_empty());
+    assert_eq!(h.host.urls(), ["/threads/t1/thread?after=3&window=recent", "/threads/t1/thread"]);
     h.close().await;
 }
 
@@ -577,7 +534,7 @@ async fn the_host_status_route_answers_the_pending_restart_and_404_without_one()
     bare.close().await;
 }
 
-// --- the long-lived §6.3 stream ---
+// --- the long-lived stream ---
 
 fn synchronized() -> Value {
     json!({ "kind": "synchronized", "hostInstanceId": "host-1" })
@@ -720,7 +677,7 @@ async fn a_stream_refusal_answers_the_hosts_envelope() {
     h.close().await;
 }
 
-// --- §3.4 the account switch ---
+// --- the account switch ---
 
 /// the account route is daemon-owned: it never hits the host socket itself
 #[rt::test]
@@ -808,11 +765,10 @@ async fn the_account_route_is_404_for_an_unknown_tab_and_503_while_the_host_is_d
     h.close().await;
 }
 
-/// a daemon-side refusal answers the §6.2 status of its code, INDEX_UNAVAILABLE included
+/// a daemon-side refusal answers the status of its code, INDEX_UNAVAILABLE included
 #[rt::test]
 async fn a_daemon_side_refusal_answers_the_status_of_its_code() {
-    // The account route is the one place the daemon maps a code onto a status itself; a code must never fall through to a 409 it was not
-    // documented as.
+    // A code must never fall through to a 409 it was not documented as.
     let h = Harness::new().await;
     let expected = [
         ("INVALID_COMMAND", 400),
@@ -851,7 +807,7 @@ async fn the_profile_route_is_daemon_owned_like_the_accounts() {
                 match input.profile_id.as_ref().and_then(Value::as_str) {
                     Some("not-ready") => Err(Error::new("Preparing Codex failed.").with_code("PROFILE_NOT_READY")),
                     Some("conflict") => Err(Error::new("Send a new commandId.").with_code("COMMAND_ID_CONFLICT")),
-                    _ => Ok(CommandReceiptResponse { seq: 9, ..receipt() }),
+                    _ => Ok(CommandReceiptResponse { seq: 9 }),
                 }
             })
         }));
@@ -878,7 +834,7 @@ async fn the_profile_route_is_daemon_owned_like_the_accounts() {
     h.close().await;
 }
 
-// --- indexed history and search (design 2026-09-23) ---
+// --- indexed history and search ---
 
 fn history_page() -> Value {
     json!({
@@ -911,9 +867,6 @@ async fn a_history_read_forwards_its_query_verbatim_and_passes_the_page_through(
     assert_eq!(body(&response), history_page());
     assert_eq!(h.host.count(), 1);
     h.host.assert_seen(0, "GET", &format!("/threads/t1/history{query}"));
-    // The page names the thread's CURRENT seq but delivers only old turns: noting it would move the tab's §6.3 reconnect cursor past live
-    // events the client was never sent.
-    assert!(h.seqs().is_empty());
     h.close().await;
 }
 
@@ -1054,8 +1007,6 @@ async fn a_prompts_read_forwards_its_query_verbatim_and_passes_the_page_through(
     assert_eq!(response.status_code, 200);
     assert_eq!(body(&response), page);
     h.host.assert_seen(0, "GET", "/threads/t1/prompts?before=eyJ0IjoidDEifQ&limit=9999");
-    // A page of old prompts says nothing about the live stream's cursor.
-    assert!(h.seqs().is_empty());
 
     h.get(agent_chat_routes::prompts("t1")).await;
     h.host.assert_seen(1, "GET", "/threads/t1/prompts");
@@ -1135,7 +1086,7 @@ async fn an_unindexed_page_and_index_unavailable_pass_through_verbatim() {
     h.close().await;
 }
 
-// --- Agent pages (spec 2026-10-14 §2.2) ---
+// --- Agent pages ---
 
 const PAGE_ID: &str = "t1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
 const PAGE_CSP: &str = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
@@ -1297,9 +1248,9 @@ async fn on_instance(instance: &str) -> (Harness, Rc<RefCell<String>>) {
     (h, instance)
 }
 
-/// a head read is the host's own head, its query forwarded, its seq noted
+/// a head read is the host's own head, its query forwarded
 #[rt::test]
-async fn a_head_read_is_the_hosts_own_head_its_query_forwarded_its_seq_noted() {
+async fn a_head_read_is_the_hosts_own_head_its_query_forwarded() {
     let (h, _) = on_instance("host-1").await;
     let host_head = head_of(ThreadHeadQuery { reply_chars: Some(100), ..Default::default() });
     head_host(&h, Some(host_head.clone()));
@@ -1308,7 +1259,6 @@ async fn a_head_read_is_the_hosts_own_head_its_query_forwarded_its_seq_noted() {
     assert_eq!(body(&response), host_head);
     // No snapshot read.
     assert_eq!(h.host.urls(), ["/threads/t1/head?replyChars=100&turnIds=turn-1&messageIds=u%252C1"]);
-    assert_eq!(h.seqs(), [("t1".into(), 31)]);
     h.close().await;
 }
 

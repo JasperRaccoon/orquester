@@ -10,8 +10,8 @@ import type { LineCount } from "./use-line-counts";
 
 // Git names an untracked folder whole, "/"-ended: its name is the last part, slash included.
 const nameStart = (p: string) => p.lastIndexOf("/", p.length - 2) + 1;
-const dirOf = (p: string) => p.slice(0, nameStart(p));
-const baseName = (p: string) => p.slice(nameStart(p));
+export const dirOf = (p: string) => p.slice(0, nameStart(p));
+export const baseName = (p: string) => p.slice(nameStart(p));
 
 /**
  * A repo path as "folder/" muted, then the file name. When it doesn't fit the

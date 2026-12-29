@@ -8,7 +8,8 @@
 //! The rule is injected: `KnowledgeGraph::set_same_question` takes any [`SameQuestion`] (concept families, when there are some:
 //! [`same_question_with_families`]); without one the graph answers with [`same_question_by_vectors`], this module's fallback: same type, concept
 //! vectors at [`SAME_QUESTION_MIN_SIMILARITY`] and a telling name word in common ([`question_words`]). Callers only ever ask about two concepts of
-//! one type. The ids asked about are the graph's own (`canonical_concept_id`: a merged concept under the one kept).
+//! one type. `KnowledgeGraph::set_concept_families` plugs concept families in and reads them live. The ids asked about are the graph's own
+//! (`canonical_concept_id`: a merged concept under the one kept).
 use super::concept_merges::{compound_parts, concept_name_tokens};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::KnowledgeConceptRef;
@@ -141,9 +142,10 @@ pub fn compound_main_step(name: &str) -> Option<String> {
     if parts.len() < 2 {
         return None;
     }
-    // The first colon outside parentheses (masked byte for byte).
+    // The first colon outside parentheses (masked byte for byte) that ends what it follows: not one between two digits, as in a time or a ratio
+    // ("18:00", "9:16").
     let masked = re!(r"\([^)]*\)", "g").replace_with(name, |inside| "\0".repeat(inside.text().len()));
-    if let Some(colon) = masked.find(':').filter(|colon| *colon > 0) {
+    if let Some(colon) = re!(r"(?<!\d):|:(?!\d)").exec(&masked).map(|found| found.start()).filter(|colon| *colon > 0) {
         return Some(str16::trim(&name[..colon]).to_owned());
     }
     if parts.iter().any(|part| concept_name_tokens(part).len() < 2) {
@@ -151,9 +153,7 @@ pub fn compound_main_step(name: &str) -> Option<String> {
     }
     // A qualifier after a compound's first step ("… with fresh Gmail"): a detail of the step, not the step.
     let first = parts.into_iter().next()?;
-    let step = re!(r"\s+(?:with|using|via|through)\s+.*$", "i").replace(&first, "");
-    let step = str16::trim(&step);
-    Some(if step.is_empty() { first } else { step.to_owned() })
+    Some(re!(r"\s+(?:with|using|via|through)\s+.*$", "i").replace(&first, ""))
 }
 
 /// A name's words as [`names_topic`] compares them: [`tokenize`]'s, "-ing" folded ("Starting" / "Start").
@@ -224,20 +224,15 @@ pub fn answered_elsewhere_test(others: OtherConcepts, same_question: Option<Same
     })
 }
 
-/// The concepts linked to `entry_ids` (each once, `skip` aside), by lower-cased type ([`OtherConcepts`]).
+/// The concepts linked to `entry_ids` (each once), by lower-cased type ([`OtherConcepts`]).
 pub fn concepts_by_type(
     entry_ids: impl IntoIterator<Item = impl AsRef<str>>,
     concepts_of: impl Fn(&str) -> Vec<SameQuestionConcept>,
-    skip: Option<&str>,
 ) -> OtherConcepts {
     let mut out = OtherConcepts::new();
     let mut seen = HashSet::new();
     for entry_id in entry_ids {
-        let entry_id = entry_id.as_ref();
-        if Some(entry_id) == skip {
-            continue;
-        }
-        for concept in concepts_of(entry_id) {
+        for concept in concepts_of(entry_id.as_ref()) {
             if seen.insert(concept.id.clone()) {
                 out.entry(concept.r#type.to_lowercase()).or_default().push(concept);
             }

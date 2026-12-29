@@ -52,7 +52,6 @@ describe("ServeSimMjpegSession", () => {
     await settle();
     assert.deepEqual(t.painted, [1, 2]);
     assert.equal(t.session.state, "live");
-    assert.equal(t.session.stats().decoder, "mjpeg");
   });
 
   it("keeps only the newest frame while a decode is running", async () => {

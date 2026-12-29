@@ -9,7 +9,6 @@
 //! that record stands, the daemon refuses every other turn into the chat with `TURN_NOT_IDLE`.
 
 use rt::serde_ext::lenient;
-use rt::str16;
 use serde::{Deserialize, Serialize};
 
 rt::string_enum! {
@@ -73,12 +72,6 @@ pub const BUSY_SWITCH_CONTINUE_MESSAGE: &str = "This chat was moved to another a
 
 /// Sent after a busy switch into a Codex or Grok chat: no resumable subagents there.
 pub const BUSY_SWITCH_CONTINUE_MESSAGE_PLAIN: &str = "This chat was moved to another account. Orquester stopped your subagents and background commands to do it; the user did not cancel them. Continue where you left off: relaunch the subagents and rerun the background commands whose results you still need; check before repeating anything that changes state.";
-
-/// Whether a prompt is one of the daemon's busy-switch continue messages.
-pub fn is_busy_switch_continue_message(text: &str) -> bool {
-    let trimmed = str16::trim(text);
-    trimmed == BUSY_SWITCH_CONTINUE_MESSAGE || trimmed == BUSY_SWITCH_CONTINUE_MESSAGE_PLAIN
-}
 
 #[cfg(test)]
 #[path = "busy_switch_test.rs"]

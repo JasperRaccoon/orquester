@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -146,6 +146,9 @@ test("the task: the concept (its description marked as maybe one source's) and i
   );
   assert.match(many, /ENTRIES \(8\)/);
   assert.match(many, /Title: \(untitled\)\nBy: unknown\nKind: note/);
+  // A long description is cut, never inside an emoji.
+  const long = conceptSummaryInput({ type: "Tool", name: "Gmail", aliases: [], description: `${"x".repeat(599)}😀 and more` }, []);
+  assert.match(long, /only\): x{599} \[…\]\n/);
 });
 
 test("answers: exactly {text, positions}; bounded; entry ids of the input, once; no entry's numbers in the text", () => {
@@ -218,10 +221,14 @@ test("persistence: a summary is kept per concept with its members' hashes; asked
 
 test("a newer build's file is read but never written; rounds that gave up on a concept skip to the next", async (t) => {
   const { path, make } = await fixture(t);
-  await writeFile(path, JSON.stringify({ version: KNOWLEDGE_CONCEPT_SUMMARIES_VERSION + 1, summaries: [] }));
+  const [asked] = await make().tasks();
+  const text = JSON.stringify({ version: KNOWLEDGE_CONCEPT_SUMMARIES_VERSION + 1, summaries: [] });
+  await writeFile(path, text);
   const newer = make();
   await newer.load();
   assert.deepEqual(await newer.tasks(), []);
+  await newer.record(asked!.payload, warmupAnswer(asked!));
+  assert.equal(await readFile(path, "utf8"), text);
   await rm(path);
   const summaries = make({ limit: 1 });
   await summaries.load();
@@ -230,18 +237,29 @@ test("a newer build's file is read but never written; rounds that gave up on a c
   assert.equal(next!.label, `${CONCEPT_SUMMARY_STEP} tool-gmail`);
 });
 
+test("a summaries file that is there but cannot be read is not written over", async (t) => {
+  const { path, make } = await fixture(t);
+  const [asked] = await make().tasks();
+  // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+  await symlink(path, path);
+  const logger = silentLogger();
+  const summaries = make({ logger });
+  await summaries.load();
+  assert.match(logger.lines[0]!, /concept-summaries\.json could not be read/);
+  assert.deepEqual(await summaries.tasks(), []);
+  await summaries.record(asked!.payload, warmupAnswer(asked!));
+  assert.equal(await readlink(path), path);
+});
+
 test("visibility: a summary is served only to a caller who can see every entry it was written from, with the positions it can see; never a leak", async (t) => {
-  const { store, graph, make } = await fixture(t);
+  const { dir, store, graph, make } = await fixture(t);
   const summaries = make();
   await summaries.load();
   const [warmup] = await summaries.tasks();
   await summaries.record(warmup!.payload, warmupAnswer(warmup!));
-  const indexDir = join(await mkdtemp(join(tmpdir(), "kg-summaries-index-")), "index");
+  const indexDir = join(dir, "index");
   const search = new KnowledgeSearch({ store, graph, embedders: new FakeEmbedderSource(null), indexDir, logger: silentLogger() });
-  t.after(async () => {
-    await search.stop();
-    await rm(indexDir, { recursive: true, force: true });
-  });
+  t.after(() => search.stop());
   await search.start();
   search.connectConceptSummaries(summaries);
 
@@ -289,7 +307,7 @@ function warmupOrder(task: KnowledgeRoundTask): string[] {
 }
 
 test("attribution: an author's own entry the graph links only through the author is read, served as a position, and its basis must be visible", async (t) => {
-  const { store, graph, path, make } = await fixture(t);
+  const { dir, store, graph, path, make } = await fixture(t);
   // "Views" has one entry (Alex's); a note links dan as recommending it, and dan's thread is not behind it.
   const summaries = make({ attributed: () => new Map([["metric-alone", [{ entryId: dan, personId: "person-dan", basis: [synth] }]]]) });
   await summaries.load();
@@ -307,12 +325,9 @@ test("attribution: an author's own entry the graph links only through the author
   const file = JSON.parse(await readFile(path, "utf8")) as { summaries: { conceptId: string; attributed?: string[] }[] };
   assert.deepEqual(file.summaries.find((s) => s.conceptId === "metric-alone")?.attributed, [dan]);
 
-  const indexDir = join(await mkdtemp(join(tmpdir(), "kg-summaries-index-")), "index");
+  const indexDir = join(dir, "index");
   const search = new KnowledgeSearch({ store, graph, embedders: new FakeEmbedderSource(null), indexDir, logger: silentLogger() });
-  t.after(async () => {
-    await search.stop();
-    await rm(indexDir, { recursive: true, force: true });
-  });
+  t.after(() => search.stop());
   await search.start();
   search.connectConceptSummaries(summaries);
   const all = await search.conceptDetail("metric-alone", { kind: "all" });

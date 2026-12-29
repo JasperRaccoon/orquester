@@ -1,4 +1,4 @@
-//! What the port adds to goal.ts: serde reads a goal by the parsers' rule, and the row texts of §4.3.
+//! What the port adds to goal.ts: serde reads a goal by the parsers' rule, and the row texts.
 use super::*;
 use serde_json::json;
 

@@ -1,8 +1,10 @@
-// Automated workflows — an agent block's typed outcomes and outputs (spec 2026-11-10 §5): whether a
+// Automated workflows — an agent block's typed outcomes and outputs: whether a
 // block needs a report, how a `report_step_result` call is checked against its declarations, and the
-// handle a disabled or pinned block with outcomes takes (§7.5). Pure; shared by the daemon (the
+// handle a disabled or pinned block with outcomes takes. Pure; shared by the daemon (the
 // engine and the tool), the validator and the editor.
 
+import { isRecord } from "@orquester/config/json";
+import { headChars } from "../agent-chat/goal.ts";
 import { agentOutcomeIds, choiceHandle, gateChoiceIds, outcomeHandle, outputHandles } from "./graph.ts";
 import { coerceTypedValue } from "./inputs.ts";
 import { WORKFLOW_LIMITS, type WorkflowNode, type WorkflowOutcomeDecl, type WorkflowOutputDecl } from "./types.ts";
@@ -25,7 +27,7 @@ export function stepReportDecl(node: NodeLike): StepReportDecl {
   };
 }
 
-/** A block that declared outcomes or outputs must report with `report_step_result` (§5.1). */
+/** A block that declared outcomes or outputs must report with `report_step_result`. */
 export function reportRequired(decl: StepReportDecl): boolean {
   return (decl.outcomes?.length ?? 0) > 0 || (decl.outputs?.length ?? 0) > 0;
 }
@@ -60,17 +62,15 @@ export type StepReportCheck =
   | { ok: true; report: { outcome?: string; summary: string; outputs?: Record<string, unknown> } }
   | { ok: false; problems: string[] };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-
 /** UTF-8 bytes of a JSON value. */
 function jsonBytes(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 
 /**
- * Check a report against the block's declarations (§5.2): the outcome is a declared id (required when
+ * Check a report against the block's declarations: the outcome is a declared id (required when
  * outcomes are declared, refused when none are), the summary is text of at most
- * `reportSummaryChars`, every required output is present, each output fits its type (with §4.2's
+ * `reportSummaryChars`, every required output is present, each output fits its type (with the
  * coercion) and enum values, there is no undeclared output, and the outputs are at most
  * `reportOutputsBytes` as JSON. Every problem is listed, each naming what is allowed.
  */
@@ -84,7 +84,7 @@ export function checkStepReport(decl: StepReportDecl, args: StepReportArgs): Ste
     if (args.outcome === undefined || args.outcome === null || args.outcome === "") {
       problems.push(`outcome is required: one of ${oneOf(outcomes)}.`);
     } else if (typeof args.outcome !== "string" || !outcomes.includes(args.outcome)) {
-      problems.push(`outcome ${JSON.stringify(args.outcome).slice(0, 60)} is not one of this step's outcomes: use ${oneOf(outcomes)}.`);
+      problems.push(`outcome ${headChars(JSON.stringify(args.outcome), 60)} is not one of this step's outcomes: use ${oneOf(outcomes)}.`);
     } else outcome = args.outcome;
   } else if (args.outcome !== undefined && args.outcome !== null && args.outcome !== "") {
     problems.push("This step declares no outcomes: leave outcome out.");
@@ -111,7 +111,7 @@ export function checkStepReport(decl: StepReportDecl, args: StepReportArgs): Ste
     if (unknown.length > 0) {
       problems.push(
         names.size > 0
-          ? `Unknown output${unknown.length === 1 ? "" : "s"} ${oneOf(unknown.map((key) => key.slice(0, 40)))}: this step's outputs are ${oneOf([...names])}.`
+          ? `Unknown output${unknown.length === 1 ? "" : "s"} ${oneOf(unknown.map((key) => headChars(key, 40)))}: this step's outputs are ${oneOf([...names])}.`
           : "This step declares no outputs: leave outputs out."
       );
     }
@@ -121,7 +121,7 @@ export function checkStepReport(decl: StepReportDecl, args: StepReportArgs): Ste
         if (outputRequired(output)) problems.push(`outputs.${output.name} is required: ${outputTypeText(output)}.`);
         continue;
       }
-      // The run inputs' coercion (§4.2): numbers and booleans may come as their text.
+      // The run inputs' coercion: numbers and booleans may come as their text.
       const coerced = coerceTypedValue(output, given[output.name]);
       if (!coerced.ok) problems.push(`outputs.${output.name} must be ${outputTypeText(output)}.`);
       else outputs[output.name] = coerced.value;
@@ -147,11 +147,11 @@ export function checkStepReport(decl: StepReportDecl, args: StepReportArgs): Ste
 }
 
 /**
- * The handle a disabled block passes through on (§7.5): a gate takes its first choice, an agent
+ * The handle a disabled block passes through on: a gate takes its first choice, an agent
  * block with outcomes its first outcome; every other block `success` (a trigger's only handle).
  */
 export function passThroughHandle(node: NodeLike): string {
-  // A disabled gate takes its first choice (spec 2026-11-10 §7.5).
+  // A disabled gate takes its first choice.
   const choices = gateChoiceIds(node);
   if (choices.length > 0) return choiceHandle(choices[0]!);
   const outcomes = agentOutcomeIds(node);
@@ -159,12 +159,12 @@ export function passThroughHandle(node: NodeLike): string {
 }
 
 /**
- * The handle a pinned output takes (§7.5): `success` for a block that has one; for an agent block
+ * The handle a pinned output takes: `success` for a block that has one; for an agent block
  * with outcomes, the pin's `outcome`, and for a gate its `choice` (each must be a declared id). Null when the pin cannot stand
  * in for the block (no `success` handle, or an agent pin without a valid `outcome`).
  */
 export function pinnedHandle(node: NodeLike, value: unknown): string | null {
-  // A pinned gate takes the choice its pin names (§7.5); a pin without a valid one is not used.
+  // A pinned gate takes the choice its pin names; a pin without a valid one is not used.
   if (node.type === "gate") {
     const choice = isRecord(value) ? value.choice : undefined;
     return typeof choice === "string" && gateChoiceIds(node).includes(choice) ? choiceHandle(choice) : null;

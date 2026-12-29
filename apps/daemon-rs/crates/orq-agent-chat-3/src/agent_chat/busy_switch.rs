@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/busy-switch.ts
 //!
-//! Switching a chat's account while it is busy (spec
-//! `docs/superpowers/specs/2026-11-14-per-task-stop-and-live-account-switch-design.md` §3–§4, `busy_switch.rs` of the agent-chat API).
+//! Switching a chat's account while it is busy
+//! (`busy_switch.rs` of the agent-chat API).
 //!
 //! The account route with `whileBusy: true` lands here ([`ChatBusySwitch::run`]). For a chat that is busy (a turn, live background work, an
 //! open approval or question, a continuing goal or one held for an Orquester update) the daemon runs one sequence:
@@ -45,7 +45,6 @@ use rt::{Error, ErrorClass, LocalBoxFuture, Result, date, str16};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 /// How long the stopped work may take to settle before the switch gives up (limit recovery's bound).
@@ -66,7 +65,7 @@ const GOAL_RESUME_OWED_REFUSAL: &str = "The goal is resuming after an Orquester 
 /// The words the `/turn` fence refuses with.
 pub const BUSY_SWITCH_FENCE_MESSAGE: &str = "This chat is moving to another account. Send the message again once the switch is done.";
 
-/// A refusal or a failure the account route maps onto the §6.2 envelope.
+/// A refusal or a failure the account route maps onto the envelope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BusySwitchError {
     pub message: String,
@@ -143,8 +142,8 @@ pub struct BusySwitchOptions {
     pub chat: Rc<dyn BusySwitchChat>,
     /// `(session_id, input)`: the ordinary account switch (`AgentChatService::switch_account_now`) under `command_id`.
     pub switch_account: Rc<dyn Fn(String, BusySwitchAccountInput) -> LocalBoxFuture<'static, Result<CommandReceiptResponse>>>,
-    /// `(session_id, notice)`: one warning row on the chat's timeline (the host's `notice` route). A failure is only logged.
-    pub append_notice: Rc<dyn Fn(String, BusySwitchNotice) -> LocalBoxFuture<'static, Result<()>>>,
+    /// `(session_id, notice)`: one warning row on the chat's timeline (the host's `notice` route). Never fails.
+    pub append_notice: Rc<dyn Fn(String, BusySwitchNotice) -> LocalBoxFuture<'static, ()>>,
     /// A registry entry's chat adapter, or `None`.
     pub adapter_of: Rc<dyn Fn(&str) -> Option<AgentAdapterId>>,
     pub clock: Rc<dyn Clock>,
@@ -173,17 +172,7 @@ impl From<ChatBusySwitchState> for SwitchState {
         Self { state, nonce: None }
     }
 }
-impl Deref for SwitchState {
-    type Target = ChatBusySwitchState;
-    fn deref(&self) -> &ChatBusySwitchState {
-        &self.state
-    }
-}
-impl DerefMut for SwitchState {
-    fn deref_mut(&mut self) -> &mut ChatBusySwitchState {
-        &mut self.state
-    }
-}
+rt::extends!(SwitchState.state: ChatBusySwitchState);
 
 /// The side effect a derived command id names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -277,7 +266,7 @@ fn summary_goal_busy(tab: &SessionSummary) -> bool {
     goal_of(tab).is_some_and(|goal| goal.continuing)
 }
 
-/// The goal the switch handles (§4), decided from the host's live head before anything happens:
+/// The goal the switch handles, decided from the host's live head before anything happens:
 /// - `Held` only when the head carries an update's hold (`goal_held_for_handover`) on a goal that may still go on; a goal the host has just set
 ///   going again reads `paused` and continuing too, but it is going, not held;
 /// - `Continuing` for any goal going on by itself: `active` on an adapter that continues goals across turns (the Stop pauses it, whatever the
@@ -350,8 +339,9 @@ fn sentence(reason: &str) -> String {
 
 /// What the route answers for a failed switch.
 fn failure_answer(state: &SwitchState, reason: &str) -> String {
-    let stopping = if state.goal == Some(ChatBusySwitchGoal::Held) { "" } else { " after stopping the work" };
-    format!("The account was not switched{stopping}: {reason}")
+    let nothing_stopped = state.goal == Some(ChatBusySwitchGoal::Held) || state.step == ChatBusySwitchStep::Stopping;
+    let after = if nothing_stopped { "" } else { " after stopping the work" };
+    format!("The account was not switched{after}: {reason}")
 }
 
 /// The busy account switch.
@@ -591,9 +581,6 @@ impl ChatBusySwitch {
         if tab.chat_session_status == Some(ThreadSessionStatus::Starting) && !held {
             return refuse("Wait for the agent to start before switching accounts.", AgentChatErrorCode::CommandRejected);
         }
-        if self.opts.chat.account_switch_of(id).is_some() {
-            return refuse(IN_PROGRESS, AgentChatErrorCode::CommandRejected);
-        }
         let state = SwitchState {
             state: ChatBusySwitchState {
                 command_id: input.command_id,
@@ -796,6 +783,9 @@ impl ChatBusySwitch {
                 "Nothing was stopped: the chat stays on its current account, and its goal still resumes by itself after the Orquester update."
                     .to_owned()
             }
+            Some(ChatBusySwitchGoal::Continuing) if state.step == ChatBusySwitchStep::Stopping => {
+                format!("{stays} If the goal is paused, send /goal resume to set it going again.")
+            }
             Some(ChatBusySwitchGoal::Continuing) => format!("{stays} {GOAL_STAYS_PAUSED}"),
             None => stays.to_owned(),
         };
@@ -806,9 +796,7 @@ impl ChatBusySwitch {
         // One row per switch and step it ended at: a later switch (its own command and nonce) gets its own.
         let command_id = state.command_id(id, SwitchPart::Notice(state.step));
         let row = BusySwitchNotice { command_id, summary: summary.to_owned(), detail };
-        if let Err(error) = (self.opts.append_notice)(id.to_owned(), row).await {
-            self.warn("[busy-switch] the warning row could not be written", id, error.message());
-        }
+        (self.opts.append_notice)(id.to_owned(), row).await;
     }
 
     fn require_api(&self) -> std::result::Result<Rc<dyn DaemonApi>, StepFailure> {

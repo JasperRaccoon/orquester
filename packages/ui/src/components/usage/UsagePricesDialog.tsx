@@ -4,6 +4,7 @@ import type { UsagePricesResponse } from "@orquester/api";
 
 import { getRegistryIcon } from "../../icons";
 import { ApiError } from "../../lib/api-client";
+import { errorText } from "../../lib/error-text";
 import { cn } from "../../lib/cn";
 import { formatTokens } from "../../lib/usage-history-format";
 import { emitUsagePricesChanged } from "../../lib/usage-prices-events";
@@ -48,11 +49,6 @@ const PhoneLabel: React.FC<{ children: string }> = ({ children }) => (
   </span>
 );
 
-function errorText(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return error.serverMessage ?? fallback;
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
 /** "Model prices": the user's per-model price overrides and "map to" aliases on the connected daemon. */
 export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onClose, initialModel }) => {
   const api = useAppStore((s) => s.api);
@@ -73,9 +69,14 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
   const seenListId = `${listId}-seen`;
   const knownListId = `${listId}-known`;
 
+  /** The connection the open draft was read from. */
+  const loadedFrom = useRef<string | null>(null);
+
   // Each opening reads the daemon's prices afresh and drafts from them; a close drops the draft.
+  // The client is replaced on every reconnect: that keeps the draft.
   useEffect(() => {
     if (!open) {
+      loadedFrom.current = null;
       setPrices(null);
       setLoadError(null);
       setRows([]);
@@ -89,6 +90,8 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
       setLoadError("Not connected to a daemon.");
       return undefined;
     }
+    if (loadedFrom.current === api.connection.id) return undefined;
+    loadedFrom.current = null;
     const abort = new AbortController();
     setLoadError(null);
     api
@@ -107,6 +110,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
             focusNext.current = { key: added.key, field: "input" };
           }
         }
+        loadedFrom.current = api.connection.id;
         setPrices(answer);
         setRows(draft);
         setPristine(JSON.stringify(draft));

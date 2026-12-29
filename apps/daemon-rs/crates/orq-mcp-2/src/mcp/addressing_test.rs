@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/mcp/addressing.test.ts
-use super::{CanonicalProject, FixedRoots, PathClass, ProjectRef, caller_host_path, canonical_project, classify_path, resolve_project};
+use super::{CanonicalProject, FixedRoots, PathClass, ProjectRef, caller_host_path, canonical_project, classify_path, project_names_for, resolve_project};
 use orq_api_5::api_pkg::{BoxOs, box_path_map_for, host_to_box_path};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::ThreadCaller;
 use rt::fs::sync::{mkdir, symlink};
 use rt::fs::MkdirOptions;
@@ -47,20 +47,12 @@ async fn refusal(api: &FixedRoots, input: &str, caller: Option<&ThreadCaller>) -
 /// A chat in `project` whose CLI runs on the host.
 fn host_caller(project: &str) -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
-        title: "Me".into(),
         project_path: project.into(),
         workspace: "acme".into(),
         cwd: project.into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
         call_id: "c1".into(),
         runtime_mode: RuntimeMode::Auto,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 
@@ -76,7 +68,7 @@ async fn an_absolute_path_inside_the_sandbox_resolves_and_is_normalised() {
     assert_eq!(resolve_project(&s.api, &format!("{}/", s.at("acme/api")), None).await.unwrap(), s.project());
 }
 
-/// "a Windows box chat's C:\\orq\\… project path resolves as its host path; ws/project and host paths as for everyone; a host
+/// "a Windows box chat's C:\\orq\\… or /c/orq/… project path resolves as its host path; ws/project and host paths as for everyone; a host
 /// chat's C:\\… is no project"
 #[rt::test]
 async fn a_windows_box_chats_project_path_resolves_as_its_host_path() {
@@ -85,12 +77,23 @@ async fn a_windows_box_chats_project_path_resolves_as_its_host_path() {
     let host = host_caller(&project.path);
     let windows = windows_caller(&project.path);
     let boxed = host_to_box_path(&box_path_map_for(BoxOs::Win32), &project.path).unwrap();
-    let respelled = format!("c:{}\\", str16::slice_from(&boxed, 2).replace('\\', "/"));
-    for input in [boxed.as_str(), &respelled, "acme/api", &project.path] {
+    let slashed = str16::slice_from(&boxed, 2).replace('\\', "/");
+    let drive = format!("c:{slashed}\\");
+    let (git_bash, cygwin, trailing) = (format!("/c{slashed}"), format!("/cygdrive/c{slashed}/"), format!("{}/", project.path));
+    for input in [boxed.as_str(), &drive, &git_bash, &cygwin, "acme/api", &project.path, &trailing] {
         assert_eq!(resolve_project(&s.api, input, Some(&windows)).await.unwrap(), project, "{input}");
     }
     assert_eq!(s.refusal("D:\\acme\\api", Some(&windows)).await.code, "PERMISSION_DENIED");
     assert_eq!(s.refusal(&boxed, Some(&host)).await.code, "PROJECT_NOT_FOUND");
+}
+
+/// "a directory under the root whose name begins with two dots is inside it; the root's parent is not"
+#[test]
+fn a_directory_whose_name_begins_with_two_dots_is_inside_the_root() {
+    for (path, workspace, name) in [("/w/..cache/api", Some("..cache"), Some("api")), ("/w/../x/y", None, None), ("/x", None, None)] {
+        let names = project_names_for(path, "/w");
+        assert_eq!((names.workspace.as_deref(), names.name.as_deref()), (workspace, name), "{path}");
+    }
 }
 
 /// "missing project, bad names and escapes are refused with codes"

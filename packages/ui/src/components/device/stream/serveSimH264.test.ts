@@ -89,7 +89,6 @@ describe("ServeSimH264Session", () => {
     ]);
     assert.deepEqual(t.frames, ["603x1311", "1206x2622", "1206x2622"]);
     assert.equal(t.session.state, "live");
-    assert.equal(t.session.stats().decoder, "avc1.640033");
   });
 
   it("never paints a late seed over decoded video, and gates deltas until a keyframe", async () => {

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { connect, createServer, type AddressInfo } from "node:net";
+import { PassThrough } from "node:stream";
 import { finished } from "node:stream/promises";
 import { test } from "node:test";
+import { setImmediate as immediate } from "node:timers/promises";
 
 import {
   BOX_CHANNEL_WINDOW_BYTES,
@@ -235,4 +239,174 @@ test("an unwatch asked while the link is down is not undone by the next link's r
     requests.map((m) => [m.method, (m.params as { watchId: string }).watchId]).sort(),
     [["fs.unwatch", "w1"], ["fs.watch", "w2"]]
   );
+});
+
+/** Lets a {@link failingMux}'s answers arrive and be handled. */
+async function answered(): Promise<void> {
+  await immediate();
+  await immediate();
+}
+
+/** A mux that answers a request by failing it while `failures` last; `asked` lists the watches asked for on it. */
+function failingMux(failures: number): { mux: BoxMux; asked: string[] } {
+  const asked: string[] = [];
+  const mux: BoxMux = new BoxMux({
+    sendText: (text) => {
+      const message = parseControlMessage(text)!;
+      if (message.t !== "req") return;
+      if (message.method === "fs.watch") asked.push((message.params as { watchId: string }).watchId);
+      const failed = failures-- > 0;
+      const answer = failed
+        ? { t: "res" as const, id: message.id, ok: false as const, error: { code: "ENOENT", message: "no such directory" } }
+        : { t: "res" as const, id: message.id, ok: true as const, result: null };
+      setImmediate(() => mux.receiveControl(answer));
+    },
+    sendBinary: () => {}
+  });
+  return { mux, asked };
+}
+
+test("a watch the box fails to restore on a new link is told once and asked for again until the box has it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const info = { sys: localSysInfo(), paths: { kind: "identity" as const }, agentVersion: "v", procs: [] };
+  const lost: string[] = [];
+  const connection = new LinkedBoxConnection("b1", info, {
+    replay: true,
+    onWatchLost: (watchId, error) => lost.push(`${watchId} ${(error as Error & { code: string }).code}`)
+  });
+  const first = failingMux(0);
+  connection.attachLink(first.mux, info);
+  await connection.request("fs.watch", { watchId: "w1", path: "/d", recursive: false });
+  await connection.request("fs.watch", { watchId: "w2", path: "/e", recursive: false });
+  connection.detachLink(first.mux);
+
+  // Both fail twice; w2 is given up between its second and third time.
+  const second = failingMux(4);
+  connection.attachLink(second.mux, info);
+  await answered();
+  t.mock.timers.tick(1_000);
+  await answered();
+  assert.deepEqual(second.asked, ["w1", "w2", "w1", "w2"]);
+  assert.deepEqual(lost, ["w1 ENOENT", "w2 ENOENT"]);
+  await connection.request("fs.unwatch", { watchId: "w2" });
+  t.mock.timers.tick(2_000);
+  await answered();
+  t.mock.timers.tick(60_000);
+  await answered();
+  assert.deepEqual(second.asked, ["w1", "w2", "w1", "w2", "w1"]);
+});
+
+test("a watch waiting to be asked for again is asked for once when the same mux is attached again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const info = { sys: localSysInfo(), paths: { kind: "identity" as const }, agentVersion: "v", procs: [] };
+  const connection = new LinkedBoxConnection("b1", info, { replay: true });
+  const first = failingMux(0);
+  connection.attachLink(first.mux, info);
+  await connection.request("fs.watch", { watchId: "w1", path: "/d", recursive: false });
+  connection.detachLink(first.mux);
+
+  // A relay socket outlives the box's links: its mux is detached and attached again.
+  const relay = failingMux(2);
+  connection.attachLink(relay.mux, info);
+  await answered();
+  connection.detachLink(relay.mux);
+  connection.attachLink(relay.mux, info);
+  await answered();
+  t.mock.timers.tick(1_000);
+  await answered();
+  assert.deepEqual(relay.asked, ["w1", "w1", "w1"]);
+});
+
+test("an `exit` that arrives together with `opened` still comes after spawn", async () => {
+  const { connection, mux, sent, nextOpen } = linked();
+  const proc = connection.exec({ command: "x" });
+  const events: unknown[] = [];
+  proc.on("spawn", () => events.push(["spawn", proc.pid]));
+  proc.on("exit", (code, signal) => events.push(["exit", code, signal]));
+  proc.kill();
+  const { ch } = await nextOpen();
+  mux.receiveControl({ t: "opened", ch, info: { pid: 5 } });
+  mux.receiveControl({ t: "exit", ch, code: null, signal: "SIGTERM" });
+  mux.receiveControl({ t: "close", ch });
+  await immediate();
+  assert.deepEqual(events, [["spawn", 5], ["exit", null, "SIGTERM"]]);
+  assert.ok(sent.some((m) => m.t === "signal" && m.ch === ch && m.signal === "SIGTERM"));
+});
+
+test("an aborted process whose open fails reports one error", async () => {
+  for (const abortFirst of [true, false]) {
+    const away = new LinkedBoxConnection("b1", { sys: localSysInfo(), paths: { kind: "identity" }, agentVersion: "v", procs: [] });
+    const abort = new AbortController();
+    const proc = away.exec({ command: "x", signal: abort.signal });
+    const errors: string[] = [];
+    proc.on("error", (error) => errors.push((error as Error & { code: string }).code));
+    if (abortFirst) abort.abort();
+    away.rejectWaiters(Object.assign(new Error("gone"), { code: "BOX_REVOKED" }));
+    await immediate();
+    abort.abort();
+    assert.deepEqual(errors, [abortFirst ? "ABORT_ERR" : "BOX_REVOKED"]);
+  }
+});
+
+test("an upload whose source fails is given up, also before the channel opened", async () => {
+  for (const early of [true, false]) {
+    const { connection, mux, sent, nextOpen } = linked();
+    const source = new PassThrough();
+    const upload = connection.writeFile("/f", source);
+    upload.catch(() => undefined);
+    const { ch } = await nextOpen();
+    if (early) {
+      source.destroy(new Error("broken"));
+      await immediate();
+    }
+    mux.receiveControl({ t: "opened", ch });
+    await immediate();
+    source.destroy(new Error("broken"));
+    await assert.rejects(upload, { message: "broken" });
+    assert.deepEqual(sent.find((m) => m.t === "close"), { t: "close", ch, error: { code: "SOURCE_FAILED", message: "broken" } });
+  }
+});
+
+test("a forward refuses the host port a service on [::1] has", async (t) => {
+  const { connection } = linked();
+  const service = createServer();
+  const v6 = await new Promise<boolean>((resolve) => {
+    service.once("error", () => resolve(false));
+    service.listen(0, "::1", () => resolve(true));
+  });
+  if (!v6) return t.skip("no IPv6 loopback here");
+  const { port: hostPort } = service.address() as AddressInfo;
+  await assert.rejects(connection.forwardToHost(3000, { hostPort }), { code: "EADDRINUSE" });
+  await new Promise((resolve) => service.close(resolve));
+  const forward = await connection.forwardToHost(3000, { hostPort });
+  assert.equal(forward.hostPort, hostPort);
+  // Nor can a service take it there while the forward is up.
+  const refused = once(service, "error");
+  service.listen(hostPort, "::1");
+  assert.equal((await refused)[0].code, "EADDRINUSE");
+  await forward.close();
+});
+
+test("a forwarded client that is gone before the channel opens closes the channel", async () => {
+  for (const reset of [true, false]) {
+    let onClosed!: (ch: number) => void;
+    const closed = new Promise<number>((resolve) => (onClosed = resolve));
+    const { connection, mux, nextOpen } = linked((message) => {
+      if (message.t === "close") onClosed(message.ch);
+    });
+    const forward = await connection.forwardToHost(3000);
+    const client = connect(forward.hostPort, "127.0.0.1");
+    client.on("error", () => undefined);
+    client.resume();
+    const gone = once(client, "close");
+    const { ch } = await nextOpen();
+    if (reset) client.resetAndDestroy();
+    else await forward.close();
+    await gone;
+    // The server reads the reset in the next turn of the event loop.
+    await immediate();
+    mux.receiveControl({ t: "opened", ch });
+    assert.equal(await closed, ch);
+    await forward.close();
+  }
 });

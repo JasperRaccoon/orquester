@@ -5,7 +5,7 @@ use orq_adapter_claude_1::agent_host::adapters::claude::classify::{non_negative_
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeErrorClass, RuntimeFailureReason, RuntimeTurnState};
 use rt::json::{self, Value};
 
-/// The structured failure a warning or error carries (workflows §5.4).
+/// The structured failure a warning or error carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClaudeFailure {
     pub reason: RuntimeFailureReason,
@@ -21,7 +21,7 @@ pub(super) struct ResultOutcome {
 }
 
 /// The CLI reports repeated 529 overload failures as a **success**-subtype result with `api_error_status: 529` and an empty error list; the
-/// status code is the only structured failure signal (§4.5 "Traps").
+/// status code is the only structured failure signal.
 fn is_overloaded_result(result: &SDKMessage) -> bool {
     result.subtype() == Some("success") && result.get("api_error_status").and_then(json::num) == Some(529.0)
 }
@@ -55,7 +55,7 @@ fn terminal_result_error(reason: Option<&str>, failure_hint: Option<&str>) -> Op
 }
 
 /// The CLI stamps user aborts explicitly. Interrupting mid-stream yields `aborted_streaming`, which is what the interrupt capture actually
-/// recorded, NOT the `aborted_tools` §4.5 predicts (fixtures README observation 13), so both are matched and neither alone is relied on.
+/// recorded, NOT the `aborted_tools` first expected (fixtures README observation 13), so both are matched and neither alone is relied on.
 fn is_interrupted_result(result: &SDKMessage) -> bool {
     if matches!(result.str("terminal_reason"), Some("aborted_tools" | "aborted_streaming")) {
         return true;
@@ -66,7 +66,7 @@ fn is_interrupted_result(result: &SDKMessage) -> bool {
     }
     result.subtype() == Some("error_during_execution")
         && result.get("is_error") == Some(&Value::Bool(false))
-        && (errors.contains("request was aborted") || errors.contains("interrupted by user") || errors.contains("aborted"))
+        && errors.contains("aborted")
 }
 
 /// Turn status and error from one `result`.
@@ -94,7 +94,7 @@ pub(super) fn result_outcome(result: &SDKMessage, failure_hint: Option<&str>) ->
         terminal_error
     };
 
-    // CLI diagnostic entries must never become the error banner: the interrupt result carries `[ede_diagnostic] …` and nothing else (§4.5).
+    // CLI diagnostic entries must never become the error banner: the interrupt result carries `[ede_diagnostic] …` and nothing else.
     let listed_error = if success && !success_tagged_failure {
         None
     } else {
@@ -119,7 +119,7 @@ pub(super) fn result_outcome(result: &SDKMessage, failure_hint: Option<&str>) ->
     ResultOutcome { status, error_message }
 }
 
-/// Why a FAILED result failed, when it is an account's doing (workflows §5.4), read off the same structured signals the failure hint is built
+/// Why a FAILED result failed, when it is an account's doing, read off the same structured signals the failure hint is built
 /// from, never off the message text. An auth failure wins: a refused login says nothing about the account's limits. A usage limit's reset is
 /// the LATEST the rejected windows name, since the account works again only once every one of them has reset. A 529 result is `overloaded`: not
 /// the account's failure.
@@ -144,7 +144,7 @@ pub(super) fn result_failure(result: &SDKMessage, turn: Option<&ClaudeTurnState>
     None
 }
 
-/// `class` decides retry vs surface vs re-auth (§4.2).
+/// `class` decides retry vs surface vs re-auth.
 pub(super) fn claude_error_class(result: &SDKMessage) -> RuntimeErrorClass {
     match non_negative_int(result.get("api_error_status")) {
         Some(401 | 403) => RuntimeErrorClass::PermissionError,

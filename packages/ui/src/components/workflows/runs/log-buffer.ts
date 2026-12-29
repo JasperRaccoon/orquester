@@ -1,5 +1,5 @@
 /**
- * The log viewer's buffer (workflows spec §7.3: "a live log tail, following,
+ * The log viewer's buffer ("a live log tail, following,
  * with download full log"): text chunks from the chunked log route in, a
  * bounded list of display lines out.
  *
@@ -20,17 +20,15 @@ export const LOG_MAX_LINE_CHARS = 4_000;
 
 // CSI: ESC [ params intermediates final. OSC: ESC ] … (BEL | ESC \). Other two/three-byte escapes.
 // A C1 CSI (U+009B) reads as a CSI too.
-// eslint-disable-next-line no-control-regex
 const CSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g;
-// eslint-disable-next-line no-control-regex
 const OSC = /\u001b\][\s\S]*?(?:\u0007|\u001b\\)/g;
-// eslint-disable-next-line no-control-regex
 const DCS = /\u001b[PX^_][\s\S]*?\u001b\\/g;
-// eslint-disable-next-line no-control-regex
 const SHORT_ESC = /\u001b[ -/]*[0-~]/g;
 // Every other control character but tab, newline and carriage return.
-// eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c-\u001f\u007f]/g;
+
+// An OSC or DCS string no terminator ended yet: the text's end, or only the ESC of its ESC \.
+const OPEN_STRING = /\u001b(?:\][^\u0007\u001b]*|[PX^_][^\u001b]*)\u001b?$/;
 
 /** Text without ANSI escape sequences or stray control characters (tabs, newlines and CRs stay). */
 function stripAnsi(text: string): string {
@@ -44,7 +42,8 @@ function stripAnsi(text: string): string {
  * characters is not an escape we will ever complete: it is let through.
  */
 function splitIncompleteEscape(text: string): [string, string] {
-  const at = text.lastIndexOf("\u001b");
+  const open = text.search(OPEN_STRING);
+  const at = open >= 0 && text.length - open <= 256 ? open : text.lastIndexOf("\u001b");
   if (at < 0 || text.length - at > 256) return [text, ""];
   const tail = text.slice(at);
   // Complete forms end the tail exactly; anything else is still arriving.
@@ -125,14 +124,6 @@ export function visibleLogLines(state: LogBufferState): string[] {
 export function droppedLinesText(dropped: number): string | null {
   if (dropped <= 0) return null;
   return `${dropped.toLocaleString("en-US")} earlier ${dropped === 1 ? "line is" : "lines are"} not shown here.`;
-}
-
-/** A human size: "812 B", "14.2 KB", "3.1 MB". */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** A file name for a downloaded log: "Build-stdout.log". */

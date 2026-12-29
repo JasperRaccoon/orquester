@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/byo.test.ts
 use super::*;
-use crate::boxes::service::testing::{FakeHub, TestService, TestServiceOptions, isolated_box_connection, test_box_service, test_clock};
+use crate::boxes::service::testing::{FakeHub, TestService, TestServiceOptions, isolated_box_connection, test_box_service, test_clock, until};
 use crate::boxes::service::{BoxService, CreateTemporaryBoxRequest};
 use orq_api_5::api_pkg::{BoxDestroyedReason, BoxKind};
 use orq_boxes_1::boxes::contracts::{BoxExecOptions, BoxRegistry};
@@ -55,17 +55,8 @@ impl Setup {
     }
     /// Resolves once the machine's record is `state` (checked on every change).
     async fn until(&self, id: &str, state: &'static str) {
-        let done = rt::Deferred::new();
-        let (registry, wanted, reached) = (self.service().registry.clone(), id.to_owned(), done.clone());
-        let check = move || {
-            if registry.get(&wanted).is_some_and(|record| record.state == state) {
-                reached.resolve(());
-            }
-        };
-        check();
-        let changes = self.service().registry.on_change(Rc::new(move |_| check()));
-        done.promise().await;
-        changes.off();
+        let (registry, id) = (self.service().registry.clone(), id.to_owned());
+        until(self.service(), move || registry.get(&id).is_some_and(|record| record.state == state)).await;
     }
     /// A Linux machine, paired, connected over `connection`.
     async fn paired(&self, connection: impl FnOnce(&str) -> Rc<LocalBoxConnection>) -> String {
@@ -378,7 +369,7 @@ async fn a_chat_borrows_an_idle_machine() {
     let service = setup.service();
     let id = setup.paired(local).await;
 
-    let lent = service.create_temporary_box(chat("chat-1", 30, "run the tests"), None).await.unwrap();
+    let lent = service.create_temporary_box(chat("chat-1", 30, "run the tests")).await.unwrap();
     assert_eq!(lent.id, id, "the machine itself, not a new box");
     assert_eq!(lent.purpose, BoxPurpose::Temporary);
     assert_eq!(lent.thread_id.as_deref(), Some("chat-1"));
@@ -403,7 +394,7 @@ async fn a_device_host_machine_is_never_lent() {
     let service = setup.service();
     let id = setup.paired(local).await;
     service.byo.update(&id, &json!({ "deviceHost": true })).await.unwrap();
-    assert_refused(service.create_temporary_box(chat("chat-1", 10, "x"), None).await, 409, BoxErrorCode::BoxNotReady);
+    assert_refused(service.create_temporary_box(chat("chat-1", 10, "x")).await, 409, BoxErrorCode::BoxNotReady);
     let project = StoredBoxProject { workspace: "w".into(), name: "p".into(), path: "/ws/w/p".into(), ..Default::default() };
     assert_refused(service.byo.lease_project(&id, project).await, 409, BoxErrorCode::BoxInUse);
     let lease = TemporaryLease { thread_id: Some("chat-1".into()), purpose_note: "x".into(), lifetime_minutes: Some(10) };
@@ -417,7 +408,7 @@ async fn a_device_host_machine_is_never_lent() {
 async fn an_expired_lease_is_released() {
     let setup = Setup::new().await;
     let id = setup.paired(local).await;
-    setup.service().create_temporary_box(chat("chat-1", 10, "x"), None).await.unwrap();
+    setup.service().create_temporary_box(chat("chat-1", 10, "x")).await.unwrap();
     setup.advance(11 * 60_000);
     setup.service().reconcile_now().await.unwrap();
     setup.service().settled().await;

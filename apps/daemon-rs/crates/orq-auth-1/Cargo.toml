@@ -13,7 +13,6 @@ indexmap.workspace = true
 fastify.workspace = true
 mcp-sdk.workspace = true
 zod.workspace = true
-orq-adapters-2.workspace = true
 orq-agent-chat-2.workspace = true
 orq-agent-host-support-1.workspace = true
 orq-api-5.workspace = true

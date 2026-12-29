@@ -56,14 +56,14 @@ fn collections_file_survives_a_rewrite() {
     assert_eq!(written["collections"][2], raw["collections"][1]);
 }
 
-/// collections file: a bare array reads as version 1; a wrong outer shape throws
+/// collections file: a missing version and colour have defaults; a wrong outer shape throws
 #[test]
-fn collections_file_a_bare_array_reads_as_version_1() {
+fn collections_file_a_missing_version_and_colour_have_defaults() {
     let mut colorless = collection(json!({}));
     json::delete(colorless.as_object_mut().unwrap(), "color");
-    let from_array = parse_knowledge_collections_config(&json!([colorless])).unwrap();
-    assert_eq!(from_array.collections.len(), 1);
-    assert_eq!(from_array.collections[0].color, "chart-1");
+    let file = parse_knowledge_collections_config(&json!({ "collections": [colorless] })).unwrap();
+    assert_eq!(file.collections.len(), 1);
+    assert_eq!(file.collections[0].color, "chart-1");
     for raw in [json!({ "version": 2, "collections": [] }), json!("nope"), json!({ "collections": {} })] {
         assert!(parse_knowledge_collections_config(&raw).is_err(), "{raw}");
     }
@@ -79,11 +79,11 @@ fn frontmatter(over: Value) -> KnowledgeEntryFrontmatterConfig {
 /// entry frontmatter: defaults, tolerated variants, and unknown keys kept
 #[test]
 fn entry_frontmatter_defaults_and_tolerated_variants() {
-    let parsed = frontmatter(json!({ "savedFrom": "session-1", "linkState": "something-new", "author": "", "future": [1, 2] }));
+    let parsed = frontmatter(json!({ "linkState": "something-new", "author": "", "future": [1, 2] }));
     assert_eq!(parsed.kind, "note");
     assert_eq!(parsed.author, None);
     assert_eq!(parsed.handle, None);
-    assert_eq!(json::to_value(&parsed.saved_from), json!({ "by": "agent", "sessionId": "session-1" }));
+    assert_eq!(json::to_value(&parsed.saved_from), json!({ "by": "user" }));
     assert_eq!(parsed.link_state, KnowledgeEntryLinkState::Pending);
     assert_eq!(parsed.collections, [] as [&str; 0]);
     assert_eq!(parsed.extra["future"], json!([1, 2]));

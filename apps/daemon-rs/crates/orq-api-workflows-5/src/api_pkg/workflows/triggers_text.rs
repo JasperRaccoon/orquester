@@ -21,21 +21,35 @@ pub struct TriggerSummaryOptions {
     pub now: Option<Date>,
 }
 
-/// "owner/repo" from a clone URL (https, ssh, scp-style; Bitbucket Server's `/scm/PROJ/repo`).
+/// "owner/repo" from any clone URL a git trigger accepts (`scheme://`, `[user@]host:path`), with every GitLab subgroup
+/// ("group/sub/repo"); Bitbucket Server's `/scm/PROJ/repo` and `/projects/PROJ/repos/repo` read "PROJ/repo".
 pub fn repo_display_name(url: &str) -> String {
-    let trimmed = re!(r"\/+$").replace(str16::trim(url), "");
-    let trimmed = re!(r"\.git$", "i").replace(&trimmed, "");
-    // scp-style: git@host:owner/repo
-    let path = match re!(r"^[^/@\s]+@[^:/\s]+:(.+)$").exec(&trimmed) {
-        Some(scp) => scp.str(1).to_owned(),
-        None => re!(r"^[a-z][a-z0-9+.-]*:\/\/[^/]+", "i").replace(&trimmed, ""),
-    };
-    let segments: Vec<&str> = path.split('/').filter(|segment| !segment.is_empty()).collect();
-    match segments.as_slice() {
-        [.., owner, repo] => format!("{owner}/{repo}"),
-        [repo] => (*repo).to_owned(),
-        [] => trimmed,
+    let trimmed = str16::trim(url);
+    let remote = re!(r"^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#]*@)?([^/?#]*?)(?::\d*)?(\/[^?#]*)?(?:[?#].*)?$", "i")
+        .exec(trimmed)
+        .or_else(|| re!(r"^(?:[^@/:\s]+@)?([^:/\s]+):(.+)$").exec(trimmed));
+    let path = remote.as_ref().map_or(trimmed, |remote| remote.str(2));
+    // Forges whose repository path is always `owner/repo`; anything after it is a browse suffix.
+    let two_segments = re!(r"^(?:(?:www|ssh)\.github\.com|github\.com|(?:(?:www|ssh|altssh)\.)?bitbucket\.org)$", "i");
+    let mut segments: Vec<&str> = path.split('/').filter(|segment| !segment.is_empty()).collect();
+    let host = remote.as_ref().map_or("", |remote| remote.str(1));
+    let two_segments = two_segments.test(host);
+    if two_segments {
+        segments.truncate(2);
     }
+    let name = re!(r"\/?\.git$", "i").replace(&segments.join("/"), "");
+    // On GitLab.com, too, a group may be named `scm` or `projects`: Bitbucket Server's markers mean nothing there.
+    if two_segments || re!(r"^(?:altssh\.)?gitlab\.com$", "i").test(host) {
+        return if name.is_empty() { trimmed.to_owned() } else { name };
+    }
+    if let Some(scm) = re!(r"(?:^|\/)scm\/([^/]+\/[^/]+)$").exec(&name) {
+        return scm.str(1).to_owned();
+    }
+    if let Some(browsed) = re!(r"(?:^|\/)(projects|users)\/([^/]+)\/repos\/([^/]+)").exec(&name) {
+        let personal = if browsed.str(1) == "users" { "~" } else { "" };
+        return format!("{personal}{}/{}", browsed.str(2), re!(r"\.git$", "i").replace(browsed.str(3), ""));
+    }
+    if name.is_empty() { trimmed.to_owned() } else { name }
 }
 
 /// "14:45" today, "Tue 14:45" within the week, "Oct 3 14:45" later, in `time_zone` (the runtime's own when absent or unknown).

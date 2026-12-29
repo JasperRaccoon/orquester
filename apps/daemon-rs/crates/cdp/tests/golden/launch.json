@@ -820,68 +820,6 @@
    ]
   },
   {
-   "name": "only my arguments",
-   "script": "printf '%s\\n' \"$@\" > \"$DIR/args\"; exit 3",
-   "options": {
-    "ignoreDefaultArgs": true,
-    "args": [
-     "about:blank"
-    ]
-   },
-   "error": "Error: Failed to launch the browser process:  Code: 3\n\nstderr:\n\n\nTROUBLESHOOTING: https://pptr.dev/troubleshooting\n",
-   "args": [
-    "about:blank",
-    "--remote-debugging-port=0",
-    "--user-data-dir=$TMP"
-   ]
-  },
-  {
-   "name": "without some",
-   "script": "printf '%s\\n' \"$@\" > \"$DIR/args\"; exit 3",
-   "options": {
-    "ignoreDefaultArgs": [
-     "--mute-audio",
-     "about:blank",
-     "--enable-automation"
-    ],
-    "devtools": true
-   },
-   "error": "Error: Failed to launch the browser process:  Code: 3\n\nstderr:\n\n\nTROUBLESHOOTING: https://pptr.dev/troubleshooting\n",
-   "args": [
-    "--allow-pre-commit-input",
-    "--disable-background-networking",
-    "--disable-background-timer-throttling",
-    "--disable-backgrounding-occluded-windows",
-    "--disable-breakpad",
-    "--disable-client-side-phishing-detection",
-    "--disable-component-extensions-with-background-pages",
-    "--disable-crash-reporter",
-    "--disable-default-apps",
-    "--disable-dev-shm-usage",
-    "--disable-hang-monitor",
-    "--disable-infobars",
-    "--disable-ipc-flooding-protection",
-    "--disable-popup-blocking",
-    "--disable-prompt-on-repost",
-    "--disable-renderer-backgrounding",
-    "--disable-search-engine-choice-screen",
-    "--disable-sync",
-    "--export-tagged-pdf",
-    "--force-color-profile=srgb",
-    "--generate-pdf-document-outline",
-    "--metrics-recording-only",
-    "--no-first-run",
-    "--password-store=basic",
-    "--use-mock-keychain",
-    "--disable-features=Translate,AcceptCHFrame,MediaRouter,OptimizationHints,WebUIReloadButton,ProcessPerSiteUpToMainFrameThreshold,IsolateSandboxedIframes",
-    "--enable-features=PdfOopif",
-    "--auto-open-devtools-for-tabs",
-    "--disable-extensions",
-    "--remote-debugging-port=0",
-    "--user-data-dir=$TMP"
-   ]
-  },
-  {
    "name": "pipe",
    "script": "printf '%s\\n' \"$@\" > \"$DIR/args\"; exit 3",
    "options": {

@@ -1,8 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  KNOWLEDGE_CHANGED_EVENT,
-  KNOWLEDGE_CHANNEL,
   KNOWLEDGE_COLORS,
   KNOWLEDGE_FILTER_MAX_VALUES,
   KNOWLEDGE_GRAPH_MAX_NODES,
@@ -16,7 +14,6 @@ import {
   type KnowledgeCollection,
   type KnowledgeCollectionView,
   type KnowledgeCollectionsResponse,
-  type KnowledgeConceptMerge,
   type KnowledgeConceptMergesResponse,
   type KnowledgeEntriesResponse,
   type KnowledgeEntryDetail,
@@ -29,50 +26,33 @@ import {
   type KnowledgeSimilarityGraphResponse,
   type KnowledgeVisibility
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
-import type { KnowledgeLinkingPort, KnowledgeSettingsPort, KnowledgeVisibilityPort } from "./ports.ts";
+import type { KnowledgeLinkingPort, KnowledgeSettingsPort } from "./ports.ts";
+import type { KnowledgeConceptMerges } from "./search/concept-merges.ts";
 import { computeKnowledgeFacets } from "./search/facets.ts";
 import { entryMatchesFilter, parseKnowledgeFilters } from "./search/filters.ts";
 import type { KnowledgeSearch } from "./search/search.ts";
 import { KNOWLEDGE_INSIGHTS_MAX_LIMIT } from "./search/insights.ts";
 import type { KnowledgeInsightsResponse } from "@orquester/api";
 import { entryInScope, type KnowledgeScope } from "./search/visibility.ts";
-import { KnowledgeError, type KnowledgeLogger, knowledgeFrameworkError } from "./store/errors.ts";
+import { KnowledgeError, type KnowledgeLogger, knowledgeFrameworkError, parse } from "./store/errors.ts";
 import type { KnowledgeStore } from "./store/store.ts";
 
-/**
- * What the data routes need. Every field is a seam the service composes (`ports.ts`). `store` and
- * `search` are read per request, after `ready()`: the service opens them when the plugin is
- * switched on (and anew after it was switched off), so it passes them as getters.
- */
+/** What the data routes need. Every field is a seam the service composes (`ports.ts`). */
 export interface KnowledgeDataRoutesDeps {
-  store: KnowledgeStore;
-  search: KnowledgeSearch;
   /** Every route answers 409 `KNOWLEDGE_DISABLED` while `enabled()` is false. */
   settings: Pick<KnowledgeSettingsPort, "enabled">;
   /**
-   * Awaited after the plugin gate, before the handler: resolves once `store` and `search` are open,
-   * or throws a `KnowledgeError` (the refusal answered). Absent: they are always open.
+   * Which graph a request is for, and what its caller sees of it:
+   * the service resolves `?graph=`, the graph that holds the entry a path names, or the
+   * caller's default graph, and answers that graph's modules. Awaited after the plugin gate;
+   * throws the refusal answered (no such graph, the caller must name one).
    */
-  ready?(): Promise<void>;
-  visibility: KnowledgeVisibilityPort;
-  /** Read after a save's store change was emitted (the service forwards changes to linking). */
-  linking: Pick<KnowledgeLinkingPort, "status">;
-  /** The `/events` broadcaster (`Broadcaster` satisfies it). */
-  publisher: { publish(channel: string, type: string, payload: unknown): void };
+  resolve(request: KnowledgeGraphRequest): Promise<KnowledgeRequestContext>;
   /** Agent Profiles that include each collection id (`knowledgeCollections`), by collection id. */
   profilesForCollection(): Promise<Map<string, { id: string; name: string }[]>>;
   logger?: KnowledgeLogger;
-  /** Automatic concept merges (`search/concept-merges.ts`), read per request; absent: none to list or undo. */
-  conceptMerges?: KnowledgeConceptMergesRoutePort | null;
-  /**
-   * Which graph a request is for, and what its caller sees of it (multiple graphs spec, "Routes and
-   * events"): the service resolves `?graph=`, the graph that holds the entry a path names, or the
-   * caller's default graph, and answers that graph's modules. Awaited after the plugin gate, in
-   * place of `ready()`; throws the refusal answered (no such graph, the caller must name one).
-   * Absent: one knowledge base, the fields above.
-   */
-  resolve?(request: KnowledgeGraphRequest): Promise<KnowledgeRequestContext>;
 }
 
 /** What a data route asks the service to resolve. */
@@ -89,20 +69,15 @@ export interface KnowledgeGraphRequest {
 export interface KnowledgeRequestContext {
   store: KnowledgeStore;
   search: KnowledgeSearch;
-  conceptMerges: KnowledgeConceptMergesRoutePort | null;
+  /** Automatic concept merges (`search/concept-merges.ts`); null: none to list or undo. */
+  conceptMerges: Pick<KnowledgeConceptMerges, "list" | "undo"> | null;
+  /** Read after a save's store change was emitted (the service forwards changes to linking). */
   linking: Pick<KnowledgeLinkingPort, "status">;
   visibility: KnowledgeVisibility;
-  /** The graph's id (an item's answer names it); absent: the one knowledge base. */
-  graphId?: string;
+  /** The graph's id (an item's answer names it). */
+  graphId: string;
   /** Publish `knowledge.changed` for this graph. */
   changed(event: KnowledgeChangedEvent): void;
-}
-
-/** What the concept merge routes need (`KnowledgeConceptMerges` satisfies it). */
-export interface KnowledgeConceptMergesRoutePort {
-  list(scope: KnowledgeScope): KnowledgeConceptMerge[];
-  /** False when the scope sees no such merge. */
-  undo(id: string, scope: KnowledgeScope): Promise<boolean>;
 }
 
 /** A save can carry KNOWLEDGE_SAVE_MAX_ENTRIES bodies of KNOWLEDGE_ENTRY_MAX_BYTES, JSON-escaped. */
@@ -113,11 +88,9 @@ const ENTRY_BODY_LIMIT = 2 * 1024 * 1024;
 // Request shapes (the store and search check limits and meaning)
 // ---------------------------------------------------------------------------
 
-/** An optional text field an agent may also send as `null` (read as absent). */
-const optionalText = z
-  .string()
-  .nullish()
-  .transform((value) => value ?? undefined);
+/** A field an agent may also send as `null` (read as absent). */
+const nullish = <T extends z.ZodTypeAny>(schema: T) => schema.nullish().transform((value) => value ?? undefined);
+const optionalText = nullish(z.string());
 const nullableText = z.string().nullable().optional();
 const sessionId = z.string().min(1).max(200).optional();
 const color = z.enum(KNOWLEDGE_COLORS as unknown as [string, ...string[]]);
@@ -169,14 +142,9 @@ const saveSchema = z.object({
       collections: z.array(z.string())
     })
   ),
-  newCollections: z
-    .array(z.object({ name: z.string(), description: z.string() }))
-    .nullish()
-    .transform((value) => value ?? undefined),
+  newCollections: nullish(z.array(z.object({ name: z.string(), description: z.string() }))),
   sessionId
 });
-/** A field an agent may also send as `null` (read as absent). */
-const nullish = <T extends z.ZodTypeAny>(schema: T) => schema.nullish().transform((value) => value ?? undefined);
 const filterValue = z.string().max(200);
 /** ISO dates are checked by the search's filter parser (`search/filters.ts`), which says what is wrong. */
 const isoBound = nullish(z.string().max(40));
@@ -258,13 +226,12 @@ const sessionQuerySchema = z.object({ sessionId });
 /** `?graph=` on any data route: a graph id or name (a name is at most KNOWLEDGE_GRAPH_NAME_MAX characters). */
 const graphQueryParam = z.string().min(1).max(200);
 
-function parse<T extends z.ZodTypeAny>(schema: T, value: unknown, what: string): z.output<T> {
-  const parsed = schema.safeParse(value ?? {});
-  if (parsed.success) return parsed.data;
-  const issue = parsed.error.issues[0];
-  const where = issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-  throw new KnowledgeError("KNOWLEDGE_INVALID", `Invalid ${what} — ${where}${issue?.message ?? "invalid"}.`);
-}
+/** A comma-separated list of collection refs. */
+const refsOf = (collections: string | undefined): string[] =>
+  (collections ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
 
 // ---------------------------------------------------------------------------
 // Routes
@@ -303,14 +270,6 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
 
   app.setErrorHandler((error, _request, reply) => fail(reply, knowledgeFrameworkError(error) ?? error));
 
-  const changed = (event: KnowledgeChangedEvent): void => {
-    try {
-      deps.publisher.publish(KNOWLEDGE_CHANNEL, KNOWLEDGE_CHANGED_EVENT, event);
-    } catch (error) {
-      logger.warn(`knowledge: publishing a change failed (${(error as Error).message})`);
-    }
-  };
-
   /** The calling chat: an in-chat agent's server-stamped principal, else the request's `sessionId`; none: the user. */
   const callerOf = (request: FastifyRequest, requested: string | undefined): string | undefined => {
     const principal = (request as unknown as { principal?: CallerPrincipal }).principal;
@@ -319,25 +278,17 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
 
   /**
    * The graph the request is for and what its caller sees of it: `?graph=`, else the graph of
-   * `entryIds`, else the caller's default graph. Without `deps.resolve`, the one knowledge base.
+   * `entryIds`, else the caller's default graph.
    */
   const contextOf = async (request: FastifyRequest, requested: string | undefined, entryIds?: readonly string[]): Promise<KnowledgeRequestContext> => {
-    const sessionId = callerOf(request, requested);
-    if (deps.resolve) {
-      const raw = (request.query as { graph?: unknown } | null | undefined)?.graph;
-      const graph = raw === undefined ? undefined : parse(graphQueryParam, raw, "graph");
-      return deps.resolve({ sessionId, graph, ...(entryIds ? { entryIds } : {}) });
-    }
-    await deps.ready?.();
-    return {
-      store: deps.store,
-      search: deps.search,
-      conceptMerges: deps.conceptMerges ?? null,
-      linking: deps.linking,
-      visibility: await deps.visibility.forSession(sessionId),
-      changed
-    };
+    const raw = (request.query as { graph?: unknown } | null | undefined)?.graph;
+    const graph = raw === undefined ? undefined : parse(graphQueryParam, raw, "graph");
+    return deps.resolve({ sessionId: callerOf(request, requested), graph, ...(entryIds ? { entryIds } : {}) });
   };
+
+  /** The caller's scope, narrowed by collection refs (ids or names); none: not narrowed. */
+  const narrowedScope = ({ search, visibility }: KnowledgeRequestContext, refs: readonly string[]): KnowledgeScope =>
+    search.scope(visibility, refs.length > 0 ? search.resolveVisible(refs, visibility, true) : null);
 
   /** The plugin gate, then the handler; every error answers `{ code, message }`. */
   const handle =
@@ -413,7 +364,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
       const metas = ctx.store.listMeta();
       const known = scope.known;
       // Every collection, whoever asks: a profile chat chooses where to save from this list and may
-      // save into collections it cannot see (spec goal 3, "Agent tools"). Names and counts are not
+      // save into collections it cannot see. Names and counts are not
       // the entries; the totals below are the caller's.
       return {
         collections: ctx.store.listCollections().map((c) => collectionView(c, counts, byCollection)),
@@ -553,7 +504,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
       const scope = ctx.search.scope(ctx.visibility);
       for (const id of body.ids) {
         const meta = ctx.store.getMeta(id);
-        if (!meta || !entryInScope(meta, scope)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No such entry: ${id.slice(0, 80)}.`);
+        if (!meta || !entryInScope(meta, scope)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No such entry: ${headChars(id, 80)}.`);
       }
       const outcome = await ctx.store.mergeEntries({ ids: body.ids, keep: body.keep, title: body.title, body: body.body });
       const keptId = outcome.kept.id;
@@ -582,7 +533,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
       const ctx = await contextOf(request, query.sessionId, [id]);
       const item = await ctx.search.item(id, ctx.visibility);
       if (!item) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "Nothing visible has that id.");
-      return ctx.graphId !== undefined ? { ...item, graphId: ctx.graphId } : item;
+      return { ...item, graphId: ctx.graphId };
     })
   );
 
@@ -591,7 +542,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request): Promise<KnowledgeGraphResponse> => {
       const query = parse(graphQuerySchema, request.query, "query");
       const ctx = await contextOf(request, query.sessionId);
-      return ctx.search.graphView({ collections: query.collections, focus: query.focus, depth: query.depth, limit: query.limit }, ctx.visibility);
+      return ctx.search.graphView({ focus: query.focus, depth: query.depth, limit: query.limit }, narrowedScope(ctx, refsOf(query.collections)));
     })
   );
 
@@ -600,13 +551,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request): Promise<KnowledgeSimilarityGraphResponse> => {
       const query = parse(similarityGraphQuerySchema, request.query, "query");
       const ctx = await contextOf(request, query.sessionId);
-      const visibility = ctx.visibility;
-      const refs = (query.collections ?? "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      const narrow = refs.length > 0 ? ctx.search.resolveVisible(refs, visibility, true) : null;
-      return ctx.search.similarity.graph({ k: query.k, limit: query.limit }, ctx.search.scope(visibility, narrow));
+      return ctx.search.similarity.graph({ k: query.k, limit: query.limit }, narrowedScope(ctx, refsOf(query.collections)));
     })
   );
 
@@ -628,10 +573,8 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request): Promise<KnowledgeFacetsResponse> => {
       const body = parse(facetsSchema, request.body, "facets request");
       const ctx = await contextOf(request, body.sessionId);
-      const visibility = ctx.visibility;
-      const narrow = body.collections && body.collections.length > 0 ? ctx.search.resolveVisible(body.collections, visibility, true) : null;
+      const scope = narrowedScope(ctx, body.collections ?? []);
       const filter = parseKnowledgeFilters(body.filters);
-      const scope = ctx.search.scope(visibility, narrow);
       const kept = ctx.store.listMeta().filter((meta) => entryInScope(meta, scope) && entryMatchesFilter(meta, filter));
       return { facets: computeKnowledgeFacets(kept, scope, ctx.store.listCollections()), total: kept.length };
     })
@@ -670,7 +613,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     })
   );
 
-  // --- concept merges (phase 2 spec, "Concept merges") ---------------------
+  // --- concept merges ---------------------
 
   app.get(
     knowledgeRoutes.conceptMerges,
@@ -695,7 +638,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     })
   );
 
-  // --- insights (phase 2 spec, "Insights") ----------------------------------
+  // --- insights ----------------------------------
 
   // Scoped exactly like the similarity graph: the caller's visibility, narrowed by `collections`.
   app.get(
@@ -703,13 +646,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request): Promise<KnowledgeInsightsResponse> => {
       const query = parse(insightsQuerySchema, request.query, "query");
       const ctx = await contextOf(request, query.sessionId);
-      const visibility = ctx.visibility;
-      const refs = (query.collections ?? "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      const narrow = refs.length > 0 ? ctx.search.resolveVisible(refs, visibility, true) : null;
-      return ctx.search.insights.list({ limit: query.limit }, ctx.search.scope(visibility, narrow));
+      return ctx.search.insights.list({ limit: query.limit }, narrowedScope(ctx, refsOf(query.collections)));
     })
   );
 }

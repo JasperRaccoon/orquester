@@ -17,6 +17,12 @@ it("matches simulator device names exactly and case-insensitively", () => {
   for (const [name, id] of cases) assert.equal(resolveDeviceModelId("ios", name), id, name);
 });
 
+it("takes the profile's model when the device's own name has none", () => {
+  assert.equal(resolveDeviceModelId("ios", "iPad Pro 13-inch", "ipad-pro-13"), "ipad-pro-13-m5");
+  assert.equal(resolveDeviceModelId("ios", "my foldable", "iphone-duo"), "iphone-duo");
+  assert.equal(resolveDeviceModelId("ios", "iPhone 17", "iphone-duo"), "iphone-17");
+});
+
 it("never gives an Android device an Apple model", () => {
   assert.equal(resolveDeviceModelId("android", "iPhone 17"), null);
   assert.equal(resolveDeviceModelId("android", "Pixel 9"), null);

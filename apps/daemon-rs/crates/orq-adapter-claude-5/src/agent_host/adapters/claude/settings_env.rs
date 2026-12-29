@@ -152,7 +152,8 @@ async fn git_checkout_of(cwd: &str, project: &dyn ClaudeNamesFs) -> Option<Strin
 
 /// A worktree's main checkout: its `.git` file names `<main>/.git/worktrees/<name>`, whose `commondir` leads back to `<main>/.git` and whose
 /// `gitdir` points back at the worktree. Anything that does not line up keeps the checkout itself. A bare repository's worktree resolves to the
-/// bare repository when it has no `.git` of its own (whose local file then never qualifies: no `.git`).
+/// bare repository when it has no `.git` of its own (whose local file then never qualifies: no `.git`). A box's pointers are host paths here:
+/// only a Windows box maps paths, and its local file is the cwd's.
 async fn canonical_git_root(checkout: &str, project: &dyn ClaudeNamesFs) -> String {
     main_checkout_of(checkout, project).await.unwrap_or_else(|| checkout.to_owned())
 }

@@ -85,7 +85,7 @@ interface RepoIdentitiesServiceOptions {
 }
 
 /**
- * The daemon-owned repo identities behind `/api/repo-identities` (spec 2026-10-18 §2): a label and
+ * The daemon-owned repo identities behind `/api/repo-identities`: a label and
  * an icon per `repoKey`, shared by every client. The `SavedPromptsService` durability model:
  *
  * - an in-memory map mirrored to `repo-identities.json` with serialized atomic 0600 writes, each
@@ -108,7 +108,7 @@ export class RepoIdentitiesService {
   private readonly records = new Map<string, RepoIdentityRecord>();
   readonly lifecycle = new EventEmitter();
   /**
-   * The repo keys with a favicon fetch running (spec §3b "Rate"). Kept here, not in the routes, so
+   * The repo keys with a favicon fetch running. Kept here, not in the routes, so
    * the lock holds across every server the routes are registered on (the socket and HTTP).
    */
   readonly faviconFetches = new Set<string>();
@@ -166,11 +166,6 @@ export class RepoIdentitiesService {
 
   list(): RepoIdentity[] {
     return [...this.records.values()].map(toWire);
-  }
-
-  get(repoKey: string): RepoIdentity | null {
-    const record = this.records.get(repoKey);
-    return record ? toWire(record) : null;
   }
 
   /** `null` or blank clears the label. */

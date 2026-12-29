@@ -1,6 +1,6 @@
 //! Port of packages/api/src/self-update.ts
 //!
-//! Self-update of a VPS install (spec docs/superpowers/specs/2026-11-13-self-update-design.md).
+//! Self-update of a VPS install.
 //!
 //! The daemon compares the commit it runs with the head of its checkout's `origin` branch on GitHub (at boot and hourly) and reports
 //! it at `GET /api/self-update`. `POST /api/self-update` asks the host's root `orquester-update.service` (started by a systemd path

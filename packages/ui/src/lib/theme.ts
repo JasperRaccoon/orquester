@@ -14,6 +14,7 @@ import {
   htmlRenderThemeFromPalette,
   type HtmlRenderTheme
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 export type ColorScheme = "mono" | "warm" | "slate" | "rose" | "matcha" | "dune" | "amethyst";
 
@@ -94,7 +95,7 @@ export function applyTheme(scheme: ColorScheme, mode: ResolvedMode): void {
   const triple = baseSurfaceTriple(root);
   if (triple) {
     syncThemeColorMeta(root, triple);
-    notifyHostBackground(tripleToHex(triple), mode);
+    notifyHostBackground(tripleToHex(triple));
   }
 }
 
@@ -109,7 +110,7 @@ function baseSurfaceTriple(root: HTMLElement): string | null {
 }
 
 /**
- * Agent visuals (spec 2026-10-14 §2.3): the live theme as the tokens an
+ * Agent visuals: the live theme as the tokens an
  * agent-published page styles against — T3's names, as hex — mapped from
  * this scheme's `--n-*` and the mode's `--sem-*` / `--lane-*` triples (the
  * mapping is `@orquester/api`'s, which the daemon's bootstrap shares for its
@@ -168,16 +169,16 @@ function syncThemeColorMeta(root: HTMLElement, base: string): void {
  * web host injects no bridge and this is a silent no-op there.
  */
 interface DesktopThemeHost {
-  setWindowBackground?: (payload: { background: string; resolvedMode: ResolvedMode }) => void;
+  setWindowBackground?: (payload: { background: string }) => void;
 }
 
-function notifyHostBackground(background: string, mode: ResolvedMode): void {
+function notifyHostBackground(background: string): void {
   if (typeof window === "undefined") {
     return;
   }
   const host = (window as unknown as { orquesterDesktop?: DesktopThemeHost }).orquesterDesktop;
   try {
-    host?.setWindowBackground?.({ background, resolvedMode: mode });
+    host?.setWindowBackground?.({ background });
   } catch {
     /* host chrome is cosmetic — a bridge failure must never break theming */
   }
@@ -225,7 +226,7 @@ export function loadThemePrefs(): ThemePrefs {
       return fallback;
     }
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    if (!isRecord(parsed)) {
       return fallback;
     }
     const rec = parsed as Record<string, unknown>;

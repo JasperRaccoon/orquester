@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -73,6 +73,8 @@ function hubCapture(): { hub: { handleChannel: (kind: string, handler: BoxChanne
 
 const context = (boxId: string): BoxRequestContext => ({ boxId, record: { id: boxId } as BoxRequestContext["record"] });
 
+const pathOnly = (): Record<string, string> => ({ PATH: process.env.PATH ?? "" });
+
 function entry(overrides: Partial<McpBridgeEntry>): McpBridgeEntry {
   return {
     version: MCP_BRIDGE_ENTRY_VERSION,
@@ -109,7 +111,7 @@ test("a bridged stdio server runs on the host with its own env, piped to the box
   });
   registerMcpBridge(capture.hub, {
     appdir,
-    baseEnv: () => ({ PATH: process.env.PATH ?? "" }),
+    baseEnv: pathOnly,
     logger: {
       info: (message, detail) => {
         if (message.includes("exited")) exited(detail);
@@ -137,7 +139,7 @@ test("an id the box's directory does not hold is refused: the channel closes, no
   await writeMcpBridgeEntry(appdir, entry({ boxId: "box-1" }));
   const capture = hubCapture();
   let starts = 0;
-  registerMcpBridge(capture.hub, { appdir, spawn: () => { starts++; throw new Error("test spawn"); } });
+  registerMcpBridge(capture.hub, { appdir, baseEnv: pathOnly, spawn: () => { starts++; throw new Error("test spawn"); } });
   const link = channel();
   // Another box naming box-1's server id.
   capture.handler()(context("box-2"), { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" }, link.stream);
@@ -147,6 +149,65 @@ test("an id the box's directory does not hold is refused: the channel closes, no
   capture.handler()(context("box-1"), { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" }, own.stream);
   await own.closed;
   assert.equal(starts, 1, "the stored entry is usable by its own box");
+});
+
+test("an entry whose write fails leaves no temp file with its secrets", async (t) => {
+  const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
+  t.after(() => rm(appdir, { recursive: true, force: true }));
+  const dir = join(appdir, "daemon", "boxes", "mcp-bridge", "box-1");
+  const { serverId } = entry({ boxId: "box-1" });
+  await mkdir(join(dir, `${serverId}.json`), { recursive: true });
+  await assert.rejects(writeMcpBridgeEntry(appdir, entry({ boxId: "box-1" })));
+  assert.deepEqual(await readdir(dir), [`${serverId}.json`]);
+});
+
+test("a channel the box closes with an error during the lookup starts nothing", async (t) => {
+  const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
+  t.after(() => rm(appdir, { recursive: true, force: true }));
+  await writeMcpBridgeEntry(appdir, entry({ boxId: "box-1" }));
+  const capture = hubCapture();
+  let starts = 0;
+  registerMcpBridge(capture.hub, { appdir, baseEnv: pathOnly, spawn: () => { starts++; throw new Error("test spawn"); } });
+  const spec = { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" } as const;
+  const gone = channel();
+  capture.handler()(context("box-1"), spec, gone.stream);
+  gone.stream.destroy(new Error("reset by the box"));
+  await gone.closed;
+  // A later channel's lookup ends after the first one's.
+  const next = channel();
+  capture.handler()(context("box-1"), spec, next.stream);
+  await next.closed;
+  assert.equal(starts, 1);
+});
+
+test("what a stdio server wrote before it exited reaches a box that reads slowly", async (t) => {
+  const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
+  t.after(() => rm(appdir, { recursive: true, force: true }));
+  const args = ["-e", "process.stdout.write('x'.repeat(100000))"];
+  await writeMcpBridgeEntry(appdir, entry({ target: { transport: "stdio", command: process.execPath, args, env: {} } }));
+  const capture = hubCapture();
+  let exited!: () => void;
+  const serverExit = new Promise<void>((resolve) => {
+    exited = resolve;
+  });
+  registerMcpBridge(capture.hub, { appdir, baseEnv: pathOnly, logger: { info: (message) => void (message.includes("exited") && exited()) } });
+  let received = 0;
+  const stream = new Duplex({
+    read() {},
+    // The link takes nothing until the server exited.
+    write(chunk: Buffer, _encoding, callback) {
+      received += chunk.length;
+      void serverExit.then(() => callback());
+    }
+  });
+  const done = new Promise<void>((resolve) => {
+    stream.once("finish", resolve);
+    stream.once("close", resolve);
+  });
+  t.after(() => stream.destroy());
+  capture.handler()(context("box-1"), { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" }, stream);
+  await done;
+  assert.equal(received, 100_000);
 });
 
 test("a bridged HTTP server is reached from the host with its headers; the box never sees them", async (t) => {
@@ -184,7 +245,7 @@ test("a bridged HTTP server is reached from the host with its headers; the box n
       })
     );
     const capture = hubCapture();
-    registerMcpBridge(capture.hub, { appdir });
+    registerMcpBridge(capture.hub, { appdir, baseEnv: pathOnly });
     const link = channel();
     capture.handler()(context("box-1"), { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" }, link.stream);
     const replies = lines(link.fromHost);
@@ -199,6 +260,68 @@ test("a bridged HTTP server is reached from the host with its headers; the box n
   } finally {
     await new Promise<void>((resolve) => http.close(() => resolve()));
   }
+});
+
+test("a bridged HTTP server gets the token its bearer_token_file holds at each request", async (t) => {
+  const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
+  t.after(() => rm(appdir, { recursive: true, force: true }));
+  const http = createServer((request: IncomingMessage, response) => {
+    let body = "";
+    request.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
+    request.on("end", () => {
+      const { id } = JSON.parse(body) as { id: number };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ jsonrpc: "2.0", id, result: { authorization: request.headers.authorization ?? null } }));
+    });
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  t.after(() => http.close());
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+  const file = join(appdir, "token");
+  await writeFile(file, "first\n");
+  const target = { transport: "http" as const, url, headers: { Authorization: "Bearer first" }, bearerTokenFile: file };
+  await writeMcpBridgeEntry(appdir, entry({ target }));
+  const capture = hubCapture();
+  const problems: unknown[] = [];
+  registerMcpBridge(capture.hub, { appdir, baseEnv: pathOnly, logger: { warn: (_message, detail) => problems.push(detail?.problem) } });
+  const link = channel();
+  t.after(() => link.stream.destroy());
+  capture.handler()(context("box-1"), { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" }, link.stream);
+  const replies = lines(link.fromHost);
+  const sent = async (id: number) => {
+    link.toHost.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" })}\n`);
+    return ((await replies.next()).result as { authorization: string | null }).authorization;
+  };
+  assert.equal(await sent(1), "Bearer first");
+  await writeFile(file, "rotated\n");
+  assert.equal(await sent(2), "Bearer rotated");
+  await writeFile(file, "not\na token");
+  assert.equal(await sent(3), null);
+  assert.deepEqual(problems, ["the file holds no usable token"]);
+});
+
+test("a channel closed while its SSE server has not answered yet ends the connection to that server", async (t) => {
+  const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
+  t.after(() => rm(appdir, { recursive: true, force: true }));
+  let asked!: () => void;
+  const reached = new Promise<void>((resolve) => (asked = resolve));
+  let dropped!: () => void;
+  const left = new Promise<void>((resolve) => (dropped = resolve));
+  const http = createServer((_request, response) => {
+    response.once("close", dropped);
+    asked();
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  t.after(() => http.close());
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/sse`;
+  await writeMcpBridgeEntry(appdir, entry({ target: { transport: "sse", url, headers: {} } }));
+  const capture = hubCapture();
+  registerMcpBridge(capture.hub, { appdir, baseEnv: pathOnly });
+  const link = channel();
+  capture.handler()(context("box-1"), { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" }, link.stream);
+  await reached;
+  link.stream.destroy();
+  await left;
 });
 
 test("a box holds at most maxChannelsPerBox open bridges: more are refused until one ends; other boxes are not affected", async (t) => {
@@ -234,7 +357,7 @@ test("a box holds at most maxChannelsPerBox open bridges: more are refused until
       spawned.shift()?.();
       return child;
     }) as typeof nodeSpawn,
-    baseEnv: () => ({ PATH: process.env.PATH ?? "" })
+    baseEnv: pathOnly
   });
   const open = async (boxId: string): Promise<ReturnType<typeof channel>> => {
     const link = channel();

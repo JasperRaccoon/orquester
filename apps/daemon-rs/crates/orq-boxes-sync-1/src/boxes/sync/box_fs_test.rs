@@ -24,34 +24,24 @@ fn scratch() -> TempDir {
     temp_dir("orq-box-fs-")
 }
 
-async fn read_text(connection: &LocalBoxConnection, file: &str, options: ReadBoxFileOptions) -> String {
-    let bytes = read_box_file(connection, file, options).await.unwrap().unwrap();
+async fn read_text(connection: &LocalBoxConnection, file: &str) -> String {
+    let bytes = read_box_file(connection, file, ReadBoxFileOptions::default()).await.unwrap().unwrap();
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
-/// readBoxFile always names a length: the stat's size, or what is left past the offset
+/// readBoxFile always names the stat's size as its length
 #[rt::test]
 async fn read_box_file_always_names_a_length() {
     let dir = scratch();
     let file = dir.write("f.txt", "0123456789");
     let (connection, reads) = spy_box(false);
-    let last = || reads.borrow().last().cloned().unwrap();
 
-    assert_eq!(read_text(&connection, &file, ReadBoxFileOptions::default()).await, "0123456789");
-    assert_eq!(last().length, Some(10));
-    assert_eq!(read_text(&connection, &file, ReadBoxFileOptions { offset: Some(4), ..Default::default() }).await, "456789");
-    assert_eq!(last().length, Some(6));
-    assert_eq!(last().offset, Some(4));
-    assert_eq!(read_text(&connection, &file, ReadBoxFileOptions { offset: Some(2), length: Some(3), ..Default::default() }).await, "234");
-    assert_eq!(last().length, Some(3));
-    // An explicit length past the file asks for at most one byte over the limit.
-    let options = ReadBoxFileOptions { length: Some(1_000), max_bytes: Some(100.0), ..Default::default() };
-    assert_eq!(read_text(&connection, &file, options).await, "0123456789");
-    assert_eq!(last().length, Some(101));
+    assert_eq!(read_text(&connection, &file).await, "0123456789");
+    assert_eq!(reads.borrow().last().unwrap().length, Some(10));
 
     let reading = reads.borrow().len();
     dir.write("f.txt", "");
-    assert_eq!(read_text(&connection, &file, ReadBoxFileOptions::default()).await, "", "an empty file needs no read");
+    assert_eq!(read_text(&connection, &file).await, "", "an empty file needs no read");
     assert_eq!(read_box_file(&*connection, &dir.join("missing"), ReadBoxFileOptions::default()).await.unwrap(), None);
     assert_eq!(reads.borrow().len(), reading);
 }
@@ -62,21 +52,12 @@ async fn read_box_file_refuses_a_file_past_max_bytes() {
     let dir = scratch();
     let file = dir.write("big.bin", [1; 64]);
     let (connection, reads) = spy_box(false);
-    let read = async |options| read_box_file(&*connection, &file, options).await;
+    let read = async |max_bytes| read_box_file(&*connection, &file, ReadBoxFileOptions { max_bytes: Some(max_bytes), ..Default::default() }).await;
 
-    for length in [None, Some(64)] {
-        let error = read(ReadBoxFileOptions { length, max_bytes: Some(63.0), ..Default::default() }).await.unwrap_err();
-        assert!(error.message().contains("larger than 63 bytes"), "{error}");
-    }
+    let error = read(63).await.unwrap_err();
+    assert!(error.message().contains("larger than 63 bytes"), "{error}");
     assert!(reads.borrow().is_empty());
-    let whole = read(ReadBoxFileOptions { max_bytes: Some(64.0), ..Default::default() }).await.unwrap().unwrap();
-    assert_eq!(whole.len(), 64, "a file at the limit is read");
-    let rest = read(ReadBoxFileOptions { offset: Some(1), max_bytes: Some(63.0), ..Default::default() }).await.unwrap().unwrap();
-    assert_eq!(rest.len(), 63, "the limit counts the bytes read");
-    for max_bytes in [f64::INFINITY, f64::NAN, -1.0, 1.5] {
-        let error = read(ReadBoxFileOptions { max_bytes: Some(max_bytes), ..Default::default() }).await.unwrap_err();
-        assert_eq!(error.name(), "RangeError", "{max_bytes}");
-    }
+    assert_eq!(read(64).await.unwrap().unwrap().len(), 64, "a file at the limit is read");
 }
 
 /// the read-back hasher (no hash tool in the box) hashes whole files and requested prefixes
@@ -94,4 +75,54 @@ async fn the_read_back_hasher_hashes_whole_files_and_prefixes() {
     ];
     let hello_sha256 = Some("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824".to_owned());
     assert_eq!(exec_box_hasher(connection, items, None).await.unwrap(), [hello_sha256.clone(), hello_sha256, None]);
+}
+
+/// a box dir that is gone lists nothing and a closed one is reported; a listing the link lost fails the walk
+#[rt::test]
+async fn a_listing_the_link_lost_fails_the_walk() {
+    let dir = scratch();
+    let file = dir.write("f.txt", "x");
+    let (connection, _) = spy_box(false);
+    let code = Rc::new(RefCell::new(""));
+    let (request, answered) = (connection.request.borrow().clone(), code.clone());
+    connection.request.replace(Rc::new(move |method, params, options| {
+        if method != "fs.readdir" {
+            return request(method, params, options);
+        }
+        let error = Error::new("no listing").with_code(*answered.borrow());
+        Box::pin(async move { Err(error) })
+    }));
+    let starts = [dir.path().to_owned()];
+
+    for (answer, closed) in [("ENOENT", IndexSet::new()), ("EACCES", starts.iter().cloned().collect())] {
+        code.replace(answer);
+        let tree = walk_box(&*connection, &starts, &|_, _| true, None).await.unwrap();
+        assert_eq!((tree.dirs, tree.files.len(), tree.closed), (starts.iter().cloned().collect(), 0, closed), "{answer}");
+    }
+    code.replace("BOX_DISCONNECTED");
+    let error = walk_box(&*connection, &starts, &|_, _| true, None).await.unwrap_err();
+    assert_eq!(error.code(), Some("BOX_DISCONNECTED"));
+    let error = stat_box_files(&*connection, &[file], None).await.unwrap_err();
+    assert_eq!(error.code(), Some("BOX_DISCONNECTED"));
+}
+
+/// runBoxProcess reports its timeout and starts nothing for an aborted signal
+#[rt::test]
+async fn run_box_process_reports_its_timeout_and_heeds_an_aborted_signal() {
+    let (connection, _) = spy_box(false);
+    let sleep = |timeout_ms| RunBoxProcessOptions { command: "sleep".to_owned(), args: vec!["60".to_owned()], timeout_ms, ..Default::default() };
+    let error = run_box_process(&*connection, sleep(20), None).await.unwrap_err();
+    assert_eq!(error.message(), "box process timed out after 20 ms");
+
+    let started = Rc::new(std::cell::Cell::new(0));
+    let starts = started.clone();
+    connection.exec.replace(Rc::new(move |_| {
+        starts.set(starts.get() + 1);
+        Err(Error::new("started"))
+    }));
+    let caller = AbortController::new();
+    caller.abort_with(Error::new("the caller went away"));
+    let error = run_box_process(&*connection, sleep(60_000), Some(&caller.signal())).await.unwrap_err();
+    assert_eq!(error.message(), "the caller went away");
+    assert_eq!(started.get(), 0);
 }

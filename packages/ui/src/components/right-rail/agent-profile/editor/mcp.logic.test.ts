@@ -90,6 +90,16 @@ test("secret rows: bad keys, duplicates (headers case-insensitively) and an empt
   assert.deepEqual(Object.keys(headers).sort(), ["2", "3"]);
 });
 
+test("a key whose stored value is missing needs a new one: it is never sent as kept", () => {
+  const view: McpServerView = { ...STDIO, env: [{ key: "JIRA_TOKEN", set: true, missing: true }] };
+  const form = initialMcpForm("claude", view);
+  const row = form.env[0]!;
+  assert.deepEqual(Object.keys(validateMcpForm("claude", form).errors.env), [row.id]);
+  const typed = { ...form, env: [{ ...row, value: "again" }] };
+  assert.equal(validateMcpForm("claude", typed).valid, true);
+  assert.deepEqual(mcpDraftFromForm("claude", typed, mcpFormOrigin(view)).env, [{ key: "JIRA_TOKEN", value: "again" }]);
+});
+
 test("the stdio draft carries command, args, cwd and env; the http draft url and headers only", () => {
   const form = initialMcpForm("claude", STDIO);
   form.cwd = " /srv/jira ";
@@ -147,9 +157,27 @@ test("advanced fields are coerced by type; unknown keys on disk pass through; bl
     bearer_token_env_var: "TOKEN_VAR"
   });
   assert.equal(
-    mcpDraftFromForm("codex", { ...initialMcpForm("codex"), advanced: { required: false } }, { name: "x", advanced: { required: true } }).advanced?.required,
+    mcpDraftFromForm("codex", { ...initialMcpForm("codex"), advanced: { required: false } }, { advanced: { required: true } }).advanced?.required,
     false
   );
+});
+
+test("clearing an advanced field that is on disk sends null, so an agent that keeps unmentioned keys drops it", () => {
+  const view: McpServerView = { name: "s", transport: "stdio", command: "srv", advanced: { startup_timeout_sec: 45, bearer_token_env_var: "TOKEN_VAR" } };
+  const form = initialMcpForm("grok", view);
+  form.advanced.startup_timeout_sec = "";
+  assert.deepEqual(mcpDraftFromForm("grok", form, mcpFormOrigin(view), { nullCleared: true }).advanced, {
+    startup_timeout_sec: null,
+    bearer_token_env_var: "TOKEN_VAR"
+  });
+  assert.deepEqual(mcpDraftFromForm("grok", form, mcpFormOrigin(view)).advanced, { bearer_token_env_var: "TOKEN_VAR" });
+});
+
+test("empty arguments on disk are saved again; a blank added row is not an argument", () => {
+  const view: McpServerView = { name: "s", transport: "stdio", command: "srv", args: ["--prefix", "", "--port", "3"] };
+  const form = initialMcpForm("codex", view);
+  form.args = [...form.args, { value: "", emptyKept: false }, { value: "--fast", emptyKept: false }];
+  assert.deepEqual(mcpDraftFromForm("codex", form, mcpFormOrigin(view)).args, ["--prefix", "", "--port", "3", "--fast"]);
 });
 
 test("validation: stdio needs a command, http a real http(s) URL, numbers must parse", () => {

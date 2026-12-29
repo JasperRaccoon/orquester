@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/http-routes.test.ts
 //!
-//! Route-level coverage for /api/desktops (desktop spec §7.1): the real `create_server` with a stubbed desktops service, so the sandbox,
+//! Route-level coverage for /api/desktops: the real `create_server` with a stubbed desktops service, so the sandbox,
 //! validation and error mapping are the daemon's own.
 use crate::support::{LOCAL, REMOTE, call, q, resolved, send, server};
 use async_trait::async_trait;
@@ -49,7 +49,8 @@ pub struct Desktops {
     project: String,
     create: RefCell<Vec<CreateDesktopInput>>,
     launch: RefCell<Vec<(String, LaunchAppInput)>>,
-    list: RefCell<Vec<Option<String>>>,
+    /// The project path and its realpath.
+    list: RefCell<Vec<(Option<String>, Option<String>)>>,
     update: RefCell<Vec<(String, UpdateDesktopRequest)>>,
     create_error: RefCell<Option<DesktopError>>,
 }
@@ -70,8 +71,8 @@ impl DesktopRoutesService for Desktops {
     async fn box_host_status(&self, _: &str) -> Result<DesktopHostStatus> {
         unreachable!("no box here")
     }
-    fn list(&self, project_path: Option<&str>, _: Option<&str>) -> Vec<DesktopSummary> {
-        self.list.borrow_mut().push(project_path.map(str::to_owned));
+    fn list(&self, project_path: Option<&str>, real_path: Option<&str>) -> Vec<DesktopSummary> {
+        self.list.borrow_mut().push((project_path.map(str::to_owned), real_path.map(str::to_owned)));
         vec![summary(&self.project)]
     }
     fn get(&self, id: &str) -> Option<DesktopSummary> {
@@ -147,6 +148,8 @@ struct Harness {
     auth: TestAuthSessions,
     root: String,
     project: String,
+    /// A link to the project: a spelling whose realpath differs.
+    link: String,
     desktops: Rc<Desktops>,
     _root: TempDir,
 }
@@ -155,11 +158,13 @@ async fn harness_with(options: CreateServerOptions) -> Harness {
     let root = fs::realpath(temp.path()).await.unwrap();
     let project = format!("{root}/ws/proj");
     fs::mkdir(&format!("{project}/sub"), fs::MkdirOptions::RECURSIVE).await.unwrap();
+    let link = format!("{root}/ws/link");
+    fs::symlink(&project, &link).await.unwrap();
     let desktops = Rc::new(Desktops { project: project.clone(), ..Desktops::default() });
     let auth = test_auth_sessions().await;
     let services = Services { auth_sessions: Some(auth.auth_sessions.clone()), desktops: Some(desktops.clone()), ..Services::default() };
     let app = server(resolved(&root, &root), services, options);
-    Harness { app, auth, root, project, desktops, _root: temp }
+    Harness { app, auth, root, project, link, desktops, _root: temp }
 }
 async fn harness() -> Harness {
     harness_with(LOCAL).await
@@ -197,12 +202,11 @@ async fn create_in_a_missing_project_directory_is_400() {
 #[rt::test]
 async fn create_keeps_the_clients_project_path_beside_its_realpath() {
     let h = harness().await;
-    let spelled = rt::path::join(&[h.project.as_str(), "sub", ".."]);
     let res = h
         .post(
             "/api/desktops",
             json!({
-                "projectPath": spelled,
+                "projectPath": h.link,
                 "title": "Editor",
                 "size": { "width": 1600, "height": 900 },
                 "app": { "command": "  xterm  ", "cwd": "sub", "env": { "FOO": "bar" } }
@@ -216,7 +220,7 @@ async fn create_keeps_the_clients_project_path_beside_its_realpath() {
         env: [("FOO".to_owned(), "bar".to_owned())].into(),
     };
     let expected = CreateDesktopInput {
-        project_path: spelled,
+        project_path: h.link.clone(),
         project_real_path: h.project.clone(),
         title: Some("Editor".into()),
         size: Some(RequestedDesktopSize { width: 1600.0, height: 900.0 }),
@@ -361,9 +365,9 @@ async fn window_action_must_be_activate_maximize_or_close() {
 async fn list_sandboxes_and_realpaths_the_project_path_and_lists_all_without_one() {
     let h = harness().await;
     assert_eq!(h.status("GET", "/api/desktops?projectPath=/etc").await, 403);
-    h.status("GET", &format!("/api/desktops?projectPath={}", q(&rt::path::join(&[h.project.as_str(), "sub", ".."])))).await;
+    h.status("GET", &format!("/api/desktops?projectPath={}", q(&h.link))).await;
     h.status("GET", "/api/desktops").await;
-    assert_eq!(*h.desktops.list.borrow(), [Some(h.project.clone()), None]);
+    assert_eq!(*h.desktops.list.borrow(), [(Some(h.link.clone()), Some(h.project.clone())), (None, None)]);
     h.app.close().await.unwrap();
 }
 

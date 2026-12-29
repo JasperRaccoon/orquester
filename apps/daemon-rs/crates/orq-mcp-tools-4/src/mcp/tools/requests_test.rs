@@ -6,9 +6,8 @@ use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::to_safe_tool_error;
 use orq_mcp_2::mcp::attachments::MAX_ATTACHMENTS;
 use orq_mcp_3::mcp::fixtures::{activity, chat_summary, head, shell_summary, snapshot, stamp};
-use orq_mcp_3::mcp::testing::FakeDaemonApi;
+use orq_mcp_3::mcp::testing::{FakeDaemonApi, Root, SessionHarness, session_harness};
 use orq_mcp_catalog_1::mcp::catalog::contract::ToolCaller;
-use rt::testing::{TempDir, temp_dir};
 use rt::{Result, base64, json, re};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -21,26 +20,13 @@ const MODEL: &str = "claude-fable-5-1[1m]";
 
 struct Harness {
     api: Rc<FakeDaemonApi>,
-    _dir: TempDir,
+    _root: Root,
 }
 
 impl Harness {
     fn new(sessions: Vec<Value>, snap: Value) -> Self {
-        let dir = temp_dir("mcp-req-");
-        let root = dir.path().to_owned();
-        let project = format!("{root}/acme/api");
-        std::fs::create_dir_all(&project).unwrap();
-        let api = FakeDaemonApi::new();
-        api.set_roots(&root);
-        let here = json!({ "projectPath": project, "cwd": project });
-        let thread = with(&snap, json!({ "head": with(&snap["head"], here.clone()) }));
-        let sessions: Value = sessions.iter().map(|session| with(session, here.clone())).collect();
-        api.on(DaemonMethod::Get, "/api/sessions", reply(200, sessions))
-            .on(DaemonMethod::Get, "/api/sessions/c1/thread", reply(200, json!({ "kind": "snapshot", "thread": thread })))
-            .on(DaemonMethod::Get, "/api/registry", reply(200, registry()))
-            .on(DaemonMethod::Get, "/api/agent/providers", reply(200, providers()))
-            .on(DaemonMethod::Get, "/api/agent-accounts", reply(200, accounts()));
-        Self { api, _dir: dir }
+        let SessionHarness { api, root, .. } = session_harness(sessions, snap);
+        Self { api, _root: root }
     }
 
     /// A chat with a question open.
@@ -71,29 +57,6 @@ impl Harness {
     fn uploaded(&self) -> Vec<String> {
         self.api.uploads.borrow().iter().map(|upload| upload.meta.name.clone()).collect()
     }
-}
-
-fn registry() -> Value {
-    json!({ "shells": [], "ides": [], "fileExplorers": [], "browsers": [], "agents": [
-        { "id": "claude", "kind": "agent", "name": "Claude Code", "bin": ["claude"], "enabled": true, "installState": "idle", "chat": { "adapter": "claude" } },
-        { "id": "grok", "kind": "agent", "name": "Grok Build", "bin": ["grok"], "enabled": false, "installState": "idle", "chat": { "adapter": "grok" } }
-    ] })
-}
-
-fn providers() -> Value {
-    let effort = json!({ "id": "effort", "label": "Effort", "type": "select", "options": [{ "id": "medium", "label": "Medium", "isDefault": true }, { "id": "high", "label": "High" }] });
-    json!({ "hostInstanceId": "h", "providers": [{
-        "id": "claude", "refIds": ["claude"], "installed": true, "version": "2", "status": "ready", "auth": { "status": "authenticated" }, "checkedAt": stamp(0), "slashCommands": [], "skills": [],
-        "capabilities": { "sessionModelSwitch": "in-session", "supportsConversationRollback": true, "showPlanModeToggle": true, "reportsContextWindow": true, "compaction": { "type": "slash-command", "command": "/compact" } },
-        "models": [{ "slug": "default", "name": "Default", "isDefault": true, "capabilities": { "optionDescriptors": [effort] } }, { "slug": "haiku", "name": "Haiku", "capabilities": null }]
-    }] })
-}
-
-fn accounts() -> Value {
-    json!({ "accounts": [
-        { "id": "acc-1", "agent": "claude", "label": "jasperclaude", "email": null, "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) },
-        { "id": "acc-2", "agent": "codex", "label": "e@x.io", "email": "e@x.io", "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) }
-    ], "defaults": { "claude": "acc-1", "codex": "acc-2", "grok": null } })
 }
 
 fn questions() -> [Value; 3] {

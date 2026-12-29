@@ -1,23 +1,24 @@
-// The Knowledge Graph plugin's persisted records (spec
-// docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md, "Storage"):
+// The Knowledge Graph plugin's
+// persisted records:
 //
 // - `collections.json` — `{ version: 1, collections: [...] }`, a tolerant store;
 // - `entries/<entryId>.md` — one file per entry, its YAML frontmatter validated by
 //   `knowledgeEntryFrontmatterSchema` (the daemon parses the YAML; this package has no YAML dep).
 //
-// This module imports only zod. `@orquester/config` does not depend on `@orquester/api`, so the
-// id formats and the colour palette are MIRRORED from `packages/api/src/knowledge.ts`; keep them in
-// step.
+// This module imports only zod (and this package's own helpers). `@orquester/config` does not
+// depend on `@orquester/api`, so the id formats and the colour palette are MIRRORED from
+// `packages/api/src/knowledge.ts`; keep them in step.
 //
 // Tolerance (AGENTS.md), the `parseSecretVaultsConfig` pattern: every object is `passthrough`, so a
 // field a newer build added survives this build's rewrite; a collection this build cannot read (a
 // hand edit, a newer shape, a repeated id) is kept VERBATIM in `rejected` and written back
 // unchanged; the outer shape THROWS, so the daemon moves the file aside rather than writing an
-// empty store over it. A bare array (the spec's first sketch of the file) is read as version 1.
+// empty store over it.
 //
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { readRecordStore } from "./records.ts";
 
 /**
  * `ke_` + 12 lowercase characters (mirrors the contract and `parseKnowledgeCitationHref`). The
@@ -39,10 +40,6 @@ export function isKnowledgeColorKey(value: unknown): value is (typeof KNOWLEDGE_
 
 export function isKnowledgeEntryId(value: unknown): value is string {
   return typeof value === "string" && KNOWLEDGE_ENTRY_ID_PATTERN.test(value);
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 const timestamp = z.string().datetime({ offset: true });
@@ -85,32 +82,14 @@ export interface KnowledgeCollectionsFile {
 
 /** Entry-wise tolerant; the outer shape (a `version` other than 1 included) throws. */
 export function parseKnowledgeCollectionsConfig(raw: unknown): KnowledgeCollectionsFile {
-  const source = Array.isArray(raw) ? { version: 1, collections: raw } : raw;
-  const outer = z
-    .object({ version: z.literal(1).default(1), collections: z.array(z.unknown()).default([]) })
-    .safeParse(source);
-  if (!outer.success || !isPlainRecord(source)) {
-    const issue = outer.success ? undefined : outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 knowledge collections file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const collections: KnowledgeCollectionRecordConfig[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  const names = new Set<string>();
-  for (const entry of outer.data.collections) {
-    const parsed = knowledgeCollectionRecordSchema.safeParse(entry);
-    const nameKey = parsed.success ? parsed.data.name.trim().toLowerCase() : "";
-    if (parsed.success && !ids.has(parsed.data.id) && !names.has(nameKey)) {
-      ids.add(parsed.data.id);
-      names.add(nameKey);
-      collections.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
-  const extra = Object.fromEntries(Object.entries(source).filter(([key]) => key !== "version" && key !== "collections"));
+  const { records: collections, rejected, extra } = readRecordStore(
+    raw,
+    "knowledge collections",
+    "collections",
+    knowledgeCollectionRecordSchema,
+    ({ id }) => id,
+    ({ name }) => name.trim().toLowerCase()
+  );
   return { version: 1, collections, rejected, extra };
 }
 
@@ -129,13 +108,12 @@ const nullableText = z
   .transform((value) => (typeof value === "string" && value.length > 0 ? value : null));
 
 /**
- * `savedFrom`: the object the contract describes, or a bare session id (the spec's sketch). Its
- * unknown keys pass through, and `by` is any non-empty string: a value this build does not know (a
- * newer build's) still reads — the daemon shows a fallback and writes the stored value back.
+ * `savedFrom`: the object the contract describes; null: the user. Its unknown keys pass through, and
+ * `by` is any non-empty string: a value this build does not know (a newer build's) still reads — the
+ * daemon shows a fallback and writes the stored value back.
  */
 const savedFromSchema = z.union([
   z.object({ by: z.string().min(1), sessionId: z.string().min(1).optional() }).passthrough(),
-  z.string().min(1).transform((sessionId) => ({ by: "agent" as const, sessionId })),
   z.null().transform(() => ({ by: "user" as const }))
 ]);
 
@@ -164,7 +142,7 @@ export const knowledgeEntryFrontmatterSchema = z
 export type KnowledgeEntryFrontmatterConfig = z.infer<typeof knowledgeEntryFrontmatterSchema>;
 
 /**
- * `linkContext` (phase 2 spec, "Context version"): the linking-context version the entry was last
+ * `linkContext`: the linking-context version the entry was last
  * linked with. Optional, and kept with the entry's other extra keys (written back verbatim on every
  * rewrite); a file without it, or with a value that is not a non-negative integer, reads as null
  * (linked before neighbour context existed).

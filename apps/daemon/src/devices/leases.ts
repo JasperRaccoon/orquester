@@ -1,5 +1,5 @@
 /**
- * Lease and controller rules (devices spec §7), pure: every function takes records and a clock
+ * Lease and controller rules, pure: every function takes records and a clock
  * and returns new records or a refusal, so the service's state changes are testable on their own.
  *
  * - One device ↔ at most one active lease; a chat holds at most `maxLeasesPerChat`.
@@ -177,7 +177,7 @@ export function withController(lease: StoredDeviceLease, controller: DeviceContr
   return { ...lease, controller, lastUsedAt: now };
 }
 
-/** The user touched or typed on the device: they take control at once (spec §7). */
+/** The user touched or typed on the device: they take control at once. */
 export function userInput(lease: StoredDeviceLease, now: string): StoredDeviceLease {
   return withController(lease, "user", now);
 }

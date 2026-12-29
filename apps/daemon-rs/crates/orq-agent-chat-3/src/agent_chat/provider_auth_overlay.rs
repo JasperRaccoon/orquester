@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/provider-auth-overlay.ts
 //!
-//! Managed-account overlay for a provider snapshot's `auth` (spec §7.7).
+//! Managed-account overlay for a provider snapshot's `auth`.
 //!
 //! Provider probes use the host's system identity, without a thread account. A usable managed account still authenticates that provider; the
 //! daemon overlays it here to avoid a false sign-in warning for an expired system login.

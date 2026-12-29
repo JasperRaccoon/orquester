@@ -1,1 +1,0 @@
-[{"title":"boxes/broker and boxes/github bodies with their six test files","modules":["src/boxes/broker/broker.rs","src/boxes/broker/credentials.rs","src/boxes/broker/register.rs","src/boxes/broker/testing.rs","src/boxes/github/control_repo.rs","src/boxes/github/device_cache.rs","src/boxes/github/fake_github.rs","src/boxes/github/workflow_template.rs"]}]

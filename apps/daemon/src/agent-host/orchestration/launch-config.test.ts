@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 
 import { createFileLaunchConfigStore } from "./launch-config.ts";
 
-describe("thread launch config (§3.1, §6.1)", () => {
+describe("thread launch config", () => {
   it("keeps only well-formed persisted fields and drops the empty ones", async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "launch-config-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -60,6 +60,9 @@ describe("thread launch config (§3.1, §6.1)", () => {
 
       const reread = createFileLaunchConfigStore({ rootDir: dir });
       assert.deepEqual(await reread.load("t1"), config);
+      await reread.remove("t1");
+      await reread.remove("t1");
+      assert.equal(await reread.load("t1"), null, "removed, and nothing to remove is fine");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

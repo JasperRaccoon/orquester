@@ -1,5 +1,5 @@
 // concept-families.json — the names and neutral summaries an LLM wrote of concept families
-// (Knowledge Graph plugin, quality round 5: `apps/daemon/src/knowledge/search/concept-family-summaries.ts`).
+// (Knowledge Graph plugin: `apps/daemon/src/knowledge/search/concept-family-summaries.ts`).
 // One record per family (`familyId`): its member concepts (`concepts`, the graph's ids after the
 // merge overlay), every entry the family's text was written from with its content hash (`members`;
 // `hash` = a hash of the concepts and members, so a family is named again only when it or its
@@ -7,8 +7,8 @@
 // author rather than the graph (`attributed`), the question it answers (`name`), the neutral text
 // and each entry's own position.
 //
-// This module imports only zod: the path helper (`knowledgeConceptFamiliesPath`) lives in index.ts,
-// which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper
+// (`knowledgeConceptFamiliesPath`) lives in index.ts, which re-exports this file.
 //
 // Tolerance (AGENTS.md), as `concept-summaries.json`: records are `passthrough`; a record this build
 // cannot read is kept verbatim and written back; unknown top-level keys too. A file of a newer
@@ -18,6 +18,8 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const KNOWLEDGE_CONCEPT_FAMILIES_VERSION = 1;
 
@@ -58,26 +60,11 @@ export function emptyKnowledgeConceptFamiliesFile(): KnowledgeConceptFamiliesFil
   return { version: KNOWLEDGE_CONCEPT_FAMILIES_VERSION, families: [], unreadable: [], extra: {}, readOnly: false };
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Reads a `concept-families.json` value; anything that is not an object reads as an empty file. A family's first readable record wins. */
 export function readKnowledgeConceptFamiliesFile(value: unknown): KnowledgeConceptFamiliesFile {
-  if (!isPlainObject(value)) return emptyKnowledgeConceptFamiliesFile();
+  if (!isRecord(value)) return emptyKnowledgeConceptFamiliesFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_CONCEPT_FAMILIES_VERSION;
-  const families: KnowledgeConceptFamilyRecord[] = [];
-  const unreadable: unknown[] = [];
-  const ids = new Set<string>();
-  for (const item of Array.isArray(value.families) ? value.families : []) {
-    const parsed = knowledgeConceptFamilyRecordSchema.safeParse(item);
-    if (parsed.success && !ids.has(parsed.data.familyId)) {
-      ids.add(parsed.data.familyId);
-      families.push(parsed.data);
-    } else {
-      unreadable.push(item);
-    }
-  }
+  const { good: families, bad: unreadable } = readRecords(value.families, knowledgeConceptFamilyRecordSchema, (record) => record.familyId);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
   const extra = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "version" && key !== "families"));
   return {

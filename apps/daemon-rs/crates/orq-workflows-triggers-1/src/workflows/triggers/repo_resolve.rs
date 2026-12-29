@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/triggers/repo-resolve.ts
 //!
-//! Automated workflows: which repository a git trigger watches, and with which account (spec §6.2).
+//! Automated workflows: which repository a git trigger watches, and with which account.
 //!
 //!   repo.kind "url"      → the URL as given, its `account_id` (none = a public repository).
 //!   repo.kind "project"  → an existing project: its `origin` URL (credentials stripped by `GitService::remote_url`) + its workspace's
@@ -51,7 +51,7 @@ pub struct RepoResolverDeps {
 /// `<workspaces_dir>/<ws>/<project>` → `<ws>`; `None` for any other shape.
 fn workspace_of_project(workspaces_dir: &str, project_path: &str) -> Option<String> {
     let rel = path::relative(workspaces_dir, project_path);
-    if rel.is_empty() || rel.starts_with("..") || path::is_absolute(&rel) {
+    if rel.is_empty() || !path::is_inside(workspaces_dir, project_path) {
         return None;
     }
     let parts: Vec<&str> = rel.split(path::SEP).filter(|part| !part.is_empty()).collect();

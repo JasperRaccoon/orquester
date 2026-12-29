@@ -8,7 +8,8 @@
 
 import type { AgentProfileAgentId } from "@orquester/api";
 
-import { applyAgentProfileSnapshot, sanitizeMutationResponse } from "../../../../lib/agent-profile/store";
+import { sanitizeMutationResponse } from "../../../../lib/agent-profile/sanitize";
+import { applyAgentProfileSnapshot } from "../../../../lib/agent-profile/store";
 import { notifyAgentProfileEditorSaved } from "../editor-bridge";
 
 export function publishSaved(agent: AgentProfileAgentId, response: unknown): void {

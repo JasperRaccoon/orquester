@@ -1,4 +1,4 @@
-// The built-in plugins Settings → Plugins lists (spec §5.2). Static on purpose:
+// The built-in plugins Settings → Plugins lists. Static on purpose:
 // a later built-in plugin needs an entry here and its own service handler, and
 // there is no generic plugin runtime.
 
@@ -90,7 +90,7 @@ export const BUILT_IN_PLUGINS: readonly PluginCatalogEntry[] = [
   },
   {
     // Part of Orquester; `generate_image` calls the ChatGPT image endpoint with a connected Codex
-    // account's login, only while it's on (docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md).
+    // account's login, only while it's on.
     id: GPT_IMAGE_PLUGIN_ID,
     name: "GPT Image",
     description: "Let your agents generate and edit images with GPT Image on a connected ChatGPT plan.",

@@ -1,9 +1,9 @@
 //! `ort.InferenceSession` and the Node backend behind it (`inference_session_wrap.cc`).
-use crate::api::{self, Handle, Ort, Owned, c_string};
+use crate::api::{self, Handle, Ort, Owned};
 use crate::tensor::{Tensor, TensorData, type_id, type_name};
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use rt_core::{Error, Result, blocking};
+use rt_core::{Error, Result, blocking, c_string};
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::PathBuf;
@@ -36,12 +36,6 @@ pub enum GraphOptimizationLevel {
     Layout = 3,
     All = 99,
 }
-/// `executionMode`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExecutionMode {
-    Sequential = 0,
-    Parallel = 1,
-}
 
 /// `InferenceSession.SessionOptions`; what is `None` stays ONNX Runtime's default.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -52,22 +46,6 @@ pub struct SessionOptions {
     pub intra_op_num_threads: Option<u16>,
     pub inter_op_num_threads: Option<u16>,
     pub graph_optimization_level: Option<GraphOptimizationLevel>,
-    pub enable_cpu_mem_arena: Option<bool>,
-    pub enable_mem_pattern: Option<bool>,
-    pub execution_mode: Option<ExecutionMode>,
-    pub log_id: Option<String>,
-    /// 0 (verbose) to 4 (fatal).
-    pub log_severity_level: Option<u8>,
-    /// Where to write the optimised model.
-    pub optimized_model_file_path: Option<String>,
-    /// `extra`, flattened: `"session.intra_op.allow_spinning"` → `"0"`.
-    pub extra: IndexMap<String, String>,
-}
-/// `InferenceSession.RunOptions`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RunOptions {
-    pub log_severity_level: Option<u8>,
-    pub tag: Option<String>,
 }
 
 /// One dimension of a model's input or output.
@@ -96,8 +74,8 @@ pub trait InferenceSessionHandler {
     fn output_metadata(&self) -> Vec<ValueMetadata> {
         Vec::new()
     }
-    /// `feeds` holds every input name; `fetches` is the wanted output names.
-    async fn run(&self, feeds: IndexMap<String, Tensor>, fetches: Vec<String>, options: RunOptions) -> Result<IndexMap<String, Tensor>>;
+    /// `feeds` holds every input name.
+    async fn run(&self, feeds: IndexMap<String, Tensor>) -> Result<IndexMap<String, Tensor>>;
     async fn dispose(&self) -> Result<()>;
 }
 
@@ -135,26 +113,13 @@ impl InferenceSession {
     pub fn output_metadata(&self) -> Vec<ValueMetadata> {
         self.handler.output_metadata()
     }
-    /// `session.run(feeds)`: every output, off the event loop. Feeds the model has no input for are ignored.
+    /// `session.run(feeds)`: every output, in the model's order, off the event loop. Feeds the model has no input
+    /// for are ignored.
     pub async fn run(&self, feeds: IndexMap<String, Tensor>) -> Result<IndexMap<String, Tensor>> {
-        self.run_with(feeds, None, RunOptions::default()).await
-    }
-    /// `session.run(feeds, fetches, options)`; `fetches` names the outputs wanted, `None` all of them.
-    /// Results are in the model's output order.
-    pub async fn run_with(&self, feeds: IndexMap<String, Tensor>, fetches: Option<&[&str]>, options: RunOptions) -> Result<IndexMap<String, Tensor>> {
-        let outputs = self.output_names();
-        let fetches = match fetches {
-            Some([]) => return Err(Error::type_error("'fetches' cannot be an empty array.")),
-            Some(names) => names.iter().map(|n| n.to_string()).collect(),
-            None => outputs.clone(),
-        };
-        if let Some(name) = fetches.iter().find(|n| !outputs.contains(n)) {
-            return Err(Error::range_error(format!("'fetches' contains invalid output name: {name}.")));
-        }
         if let Some(name) = self.input_names().into_iter().find(|n| !feeds.contains_key(n)) {
             return Err(Error::new(format!("input '{name}' is missing in 'feeds'.")));
         }
-        self.handler.run(feeds, fetches, options).await
+        self.handler.run(feeds).await
     }
     /// `session.release()`: later runs and a second release fail with "Session already disposed.".
     /// A run in flight finishes; the memory goes after it.
@@ -198,9 +163,9 @@ impl InferenceSessionHandler for NativeHandler {
     fn output_metadata(&self) -> Vec<ValueMetadata> {
         self.outputs.clone()
     }
-    async fn run(&self, feeds: IndexMap<String, Tensor>, fetches: Vec<String>, options: RunOptions) -> Result<IndexMap<String, Tensor>> {
+    async fn run(&self, feeds: IndexMap<String, Tensor>) -> Result<IndexMap<String, Tensor>> {
         let native = self.native.borrow().clone().ok_or_else(disposed)?;
-        blocking(move || native.run(&feeds, &fetches, &options)).await
+        blocking(move || native.run(&feeds)).await
     }
     async fn dispose(&self) -> Result<()> {
         let native = self.native.take().ok_or_else(disposed)?;
@@ -244,7 +209,7 @@ impl Native {
         Ok(Self { ort, session, inputs, outputs })
     }
 
-    fn run(&self, feeds: &IndexMap<String, Tensor>, fetches: &[String], options: &RunOptions) -> Result<IndexMap<String, Tensor>> {
+    fn run(&self, feeds: &IndexMap<String, Tensor>) -> Result<IndexMap<String, Tensor>> {
         let ort = self.ort;
         // OrtDeviceAllocator, OrtMemTypeDefault.
         let memory = ort.create(ort.api.release_memory_info, |api, out| unsafe { (api.create_cpu_memory_info)(0, 0, out) })?;
@@ -254,23 +219,16 @@ impl Native {
                 inputs.push((c_string(&value.name), from_tensor(ort, tensor, memory.handle)?));
             }
         }
-        let names: Vec<&String> = self.outputs.iter().map(|v| &v.name).filter(|n| fetches.contains(n)).collect();
-        let c_names: Vec<CString> = names.iter().map(|n| c_string(n)).collect();
+        let c_names: Vec<CString> = self.outputs.iter().map(|v| c_string(&v.name)).collect();
         let input_names: Vec<*const c_char> = inputs.iter().map(|(n, _)| n.as_ptr()).collect();
         let input_values: Vec<Handle> = inputs.iter().map(|(_, v)| v.handle).collect();
         let output_names: Vec<*const c_char> = c_names.iter().map(|n| n.as_ptr()).collect();
-        let mut output_values: Vec<Handle> = vec![ptr::null_mut(); names.len()];
-        let run_options = ort.create(ort.api.release_run_options, |api, out| unsafe { (api.create_run_options)(out) })?;
-        if let Some(level) = options.log_severity_level {
-            ort.check(unsafe { (ort.api.run_options_set_run_log_severity_level)(run_options.handle, level.into()) })?;
-        }
-        if let Some(tag) = &options.tag {
-            ort.check(unsafe { (ort.api.run_options_set_run_tag)(run_options.handle, c_string(tag).as_ptr()) })?;
-        }
+        let mut output_values: Vec<Handle> = vec![ptr::null_mut(); self.outputs.len()];
         let status = unsafe {
             (ort.api.run)(
                 self.session.handle,
-                run_options.handle,
+                // The default run options.
+                ptr::null_mut(),
                 input_names.as_ptr(),
                 input_values.as_ptr(),
                 input_values.len(),
@@ -282,7 +240,7 @@ impl Native {
         // Owned before the status is looked at: a failed run may have made some of them.
         let outputs: Vec<Owned> = output_values.into_iter().map(|handle| Owned { handle, release: ort.api.release_value }).collect();
         ort.check(status)?;
-        names.into_iter().zip(&outputs).map(|(name, value)| Ok((name.clone(), to_tensor(ort, value.handle)?))).collect()
+        self.outputs.iter().zip(&outputs).map(|(output, value)| Ok((output.name.clone(), to_tensor(ort, value.handle)?))).collect()
     }
 }
 
@@ -352,27 +310,6 @@ fn parse_options(ort: &'static Ort, options: &SessionOptions) -> Result<Owned> {
         if let Some(level) = options.graph_optimization_level {
             ort.check((api.set_session_graph_optimization_level)(handle, level as c_int))?;
         }
-        if let Some(on) = options.enable_cpu_mem_arena {
-            ort.check((if on { api.enable_cpu_mem_arena } else { api.disable_cpu_mem_arena })(handle))?;
-        }
-        if let Some(on) = options.enable_mem_pattern {
-            ort.check((if on { api.enable_mem_pattern } else { api.disable_mem_pattern })(handle))?;
-        }
-        if let Some(path) = &options.optimized_model_file_path {
-            ort.check((api.set_optimized_model_file_path)(handle, c_string(path).as_ptr()))?;
-        }
-        for (key, value) in &options.extra {
-            ort.check((api.add_session_config_entry)(handle, c_string(key).as_ptr(), c_string(value).as_ptr()))?;
-        }
-        if let Some(mode) = options.execution_mode {
-            ort.check((api.set_session_execution_mode)(handle, mode as c_int))?;
-        }
-        if let Some(id) = &options.log_id {
-            ort.check((api.set_session_log_id)(handle, c_string(id).as_ptr()))?;
-        }
-        if let Some(level) = options.log_severity_level {
-            ort.check((api.set_session_log_severity_level)(handle, level.into()))?;
-        }
     }
     Ok(native)
 }
@@ -381,20 +318,11 @@ fn parse_options(ort: &'static Ort, options: &SessionOptions) -> Result<Owned> {
 fn from_tensor(ort: &'static Ort, tensor: &Tensor, memory: Handle) -> Result<Owned> {
     let (dims, count) = (tensor.dims.as_ptr(), tensor.dims.len());
     let element = type_id(tensor.kind).ok_or_else(|| Error::type_error(format!("Tensor.type is not supported: {}", tensor.kind)))?;
-    let release = ort.api.release_value;
-    if let Some((data, bytes)) = tensor.data.bytes() {
-        return ort.create(release, |api, out| unsafe {
-            // Declared mutable, but inputs are only read.
-            (api.create_tensor_with_data_as_ort_value)(memory, data.cast_mut().cast(), bytes, dims, count, element, out)
-        });
-    }
-    let value = ort.create(release, |api, out| unsafe { (api.create_tensor_as_ort_value)(ort.allocator, dims, count, element, out) })?;
-    let strings: Vec<CString> = tensor.data.as_strings().unwrap_or_default().iter().map(|s| c_string(s)).collect();
-    if !strings.is_empty() {
-        let pointers: Vec<*const c_char> = strings.iter().map(|s| s.as_ptr()).collect();
-        ort.check(unsafe { (ort.api.fill_string_tensor)(value.handle, pointers.as_ptr(), pointers.len()) })?;
-    }
-    Ok(value)
+    let (data, bytes) = tensor.data.bytes();
+    ort.create(ort.api.release_value, |api, out| unsafe {
+        // Declared mutable, but inputs are only read.
+        (api.create_tensor_with_data_as_ort_value)(memory, data.cast_mut().cast(), bytes, dims, count, element, out)
+    })
 }
 
 /// `OrtValueToNapiValue`: a copy.
@@ -403,12 +331,9 @@ fn to_tensor(ort: &'static Ort, value: Handle) -> Result<Tensor> {
     let Some((element, dims, _)) = tensor_info(ort, info.handle)? else {
         return Err(Error::new("Non tensor type is temporarily not supported."));
     };
-    let kind = type_name(element).filter(|_| element < 14).ok_or_else(|| Error::new(format!("Tensor type ({element}) is not supported.")))?;
+    let kind = type_name(element).filter(|_| element < 14 && element != 8).ok_or_else(|| Error::new(format!("Tensor type ({element}) is not supported.")))?;
     let tensor_info = ort.get(ptr::null_mut(), |api, out| unsafe { (api.cast_type_info_to_tensor_info)(info.handle, out) })?;
     let size = ort.get(0, |api, out| unsafe { (api.get_tensor_shape_element_count)(tensor_info, out) })?;
-    if kind == "string" {
-        return Tensor::new(kind, strings(ort, value, size)?, &dims);
-    }
     let raw = ort.get(ptr::null_mut(), |api, out| unsafe { (api.get_tensor_mutable_data)(value, out) })?;
     fn copy<T: Copy>(raw: *const c_void, size: usize) -> TensorData
     where
@@ -433,18 +358,6 @@ fn to_tensor(ort: &'static Ort, value: Handle) -> Result<Tensor> {
         _ => copy::<u64>(raw, size),
     };
     Tensor::new(kind, data, &dims)
-}
-
-fn strings(ort: &'static Ort, value: Handle, size: usize) -> Result<Vec<String>> {
-    if size == 0 {
-        return Ok(Vec::new());
-    }
-    let length = ort.get(0, |api, out| unsafe { (api.get_string_tensor_data_length)(value, out) })?;
-    let (mut bytes, mut offsets) = (vec![0u8; length + 1], vec![0usize; size]);
-    ort.check(unsafe { (ort.api.get_string_tensor_content)(value, bytes.as_mut_ptr().cast(), length, offsets.as_mut_ptr(), size) })?;
-    offsets.push(length);
-    let text = offsets.windows(2).map(|w| String::from_utf8_lossy(bytes.get(w[0]..w[1]).unwrap_or_default()).into_owned());
-    Ok(text.collect())
 }
 
 #[cfg(test)]

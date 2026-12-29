@@ -8,6 +8,7 @@ import { WebSocket } from "ws";
 
 import { deviceRoutes } from "@orquester/api";
 
+import { closeOf } from "../ws-testing.ts";
 import type { HubProxy } from "./hub-proxy.ts";
 import type { DeviceService } from "./service.ts";
 import { FakeDeviceHost, FakeHostFactory, startTestDeviceService } from "./testing.ts";
@@ -28,10 +29,6 @@ async function startApp(t: TestContext, service: () => DeviceService | null, pro
 }
 
 const url = (port: number, hostId: string, token = TOKEN) => `ws://127.0.0.1:${port}${deviceRoutes.socket(hostId, "vendor/serve-emu/ws")}?device=d1&token=${token}`;
-
-function closeOf(client: WebSocket): Promise<{ code: number; reason: string }> {
-  return new Promise((resolve) => client.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
-}
 
 test("the device relay checks the token, the plugin, the host and its lease before handing over", async (t) => {
   const host = new FakeDeviceHost();

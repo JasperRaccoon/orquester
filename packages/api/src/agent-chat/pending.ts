@@ -1,14 +1,14 @@
 /**
- * Agent chat — pending approvals and questions, derived from the activity fold
- * (spec §5.1, §6.2).
+ * Agent chat — pending approvals and
+ * questions, derived from the activity fold.
  *
  * Ported from T3 Code (MIT): `packages/client-runtime/src/pendingRequests.ts`.
  *
  * Rules the implementation owes:
  * - the fold keeps a **tombstone set**: a `*.resolved` row — including the
- *   `user-input.resolved` row `/dismiss` appends — closes the request id
- *   permanently, so a `*.requested` row arriving out of order can never
- *   reopen it;
+ *   `user-input.resolved` row `/dismiss` appends — closes the request id for
+ *   requests stamped at or before it, so an out-of-order or replayed
+ *   `*.requested` row cannot reopen it; a later-stamped one opens fresh;
  * - a `provider.*.respond.failed` row closes a request **only** when its
  *   detail says the request was stale or unknown; any other failure leaves it
  *   open so the user can retry;
@@ -16,6 +16,7 @@
  *   rather than shown as an unanswerable card.
  */
 
+import { asRecord } from "@orquester/config/json";
 import { isUserInputPreviewFormat } from "./runtime-events.ts";
 import type { ProviderRequestKind, UserInputQuestion } from "./runtime-events.ts";
 import type {
@@ -37,7 +38,7 @@ export const REQUEST_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Rewrite a native request type to the canonical approval kind (§5.1). Both
+ * Rewrite a native request type to the canonical approval kind. Both
  * the canonical kind and the raw `requestType` are persisted, so a row written
  * by an older adapter is still classifiable.
  *
@@ -110,12 +111,6 @@ function isStaleRequestFailure(
   return STALE_REQUEST_FAILURE_DETAILS[kind].some((fragment) => detail.includes(fragment));
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function isApprovalOption(value: unknown): value is ApprovalOption {
   const record = asRecord(value);
   if (!record) {
@@ -136,7 +131,7 @@ function isApprovalOption(value: unknown): value is ApprovalOption {
  * showing an unanswerable card.
  *
  * Native question ids and option labels can be answer keys — they are NOT
- * trimmed or normalised anywhere (§4.5: Claude looks answers up by text).
+ * trimmed or normalised anywhere (Claude looks answers up by text).
  *
  * *T3: `pendingRequests.ts:67-87` (`parseQuestions`).*
  */
@@ -197,28 +192,16 @@ function parseQuestions(value: unknown): UserInputQuestion[] {
  * Reduce request state once for the host and every client. Layout stays with
  * each surface.
  *
- * Request ids are unique, so a terminal row stays final even when provider
- * sequences and host-generated activities arrive in a different order.
+ * **Tombstones are ORDER-AWARE.** A resolution removes whatever is open under
+ * its id and closes the requests stamped at or before it. A request stamped
+ * strictly later is a different one that reuses the id (Codex restarts its
+ * counter with each provider session) and opens fresh. Without the closing
+ * half, a replayed `*.requested` reopens a dead card once its `*.resolved` row
+ * has aged out of the retention window; without the opening half, an old
+ * tombstone swallows a real approval and the provider blocks forever.
  *
- * **Tombstones are ORDER-AWARE.** A resolution closes the request that
- * *precedes* it; a request that arrives *after* it is a different request and
- * opens fresh. Both halves are load-bearing and each one is a shipped bug:
- * - without the closing half, a `*.resolved` row that aged out of the 500-row
- *   retention window stopped closing its request, so a replayed `*.requested`
- *   reopened a dead card and the provider rejected the answer (R5 #4);
- * - without the opening half, a provider that RECYCLES a request id had its
- *   new request swallowed by the old tombstone. Codex mints
- *   `codex-<threadId>-<n>` from a per-provider-session counter, but a thread
- *   outlives its provider sessions: after a restart and a `thread/resume` the
- *   counter restarted at 1 and a real file-change approval was deleted by a
- *   resolution from minutes earlier — no card, no attention flag, composer
- *   unblocked, and the provider blocked forever (E2E R2-1).
- *
- * Inside `activities` the list order decides, so a resolution simply removes
- * whatever is open and a later row re-opens. `closed` covers the ids whose
- * resolution is no longer IN the list; `closedAt` carries when that resolution
- * happened, which is what lets a genuinely newer request through. A seed
- * without stamps stays conservative and closes unconditionally.
+ * `closed` covers the ids whose resolution is no longer IN the list,
+ * `closedAt` when that resolution happened.
  */
 export function derivePendingRequests(
   activities: readonly ThreadActivityItem[],
@@ -278,7 +261,7 @@ export function derivePendingRequests(
     if (activity.activityKind === "approval.requested") {
       if (
         isClosed(requestId, activity.createdAt) ||
-        // A question, not an approval (§5.1), and a token refresh is not a
+        // A question, not an approval, and a token refresh is not a
         // user-facing decision at all.
         payload.requestType === "tool_user_input" ||
         payload.requestType === "auth_tokens_refresh"
@@ -309,7 +292,7 @@ export function derivePendingRequests(
         ...(typeof payload.appName === "string" && payload.appName
           ? { appName: payload.appName }
           : {}),
-        // Carries the join key to the card (E2E E7); absent on adapters that
+        // Carries the join key to the card; absent on adapters that
         // do not know which call they are gating, which the card handles.
         ...(typeof payload.toolUseId === "string" && payload.toolUseId
           ? { toolUseId: payload.toolUseId }
@@ -324,7 +307,7 @@ export function derivePendingRequests(
       if (questions.length === 0) {
         continue;
       }
-      // `responseMode` is promoted onto the entry (§6.2): the four behaviours
+      // `responseMode` is promoted onto the entry: the four behaviours
       // that branch on it — dismiss legality, the terminal-turn cleanup,
       // settle eligibility and the turn-pause gate — read one field rather
       // than each re-deriving it from the raw payload.

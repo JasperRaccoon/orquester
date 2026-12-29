@@ -1,6 +1,6 @@
 /**
- * Claude adapter — the `orquester` session-tool server (design 2026-10-14
- * §1.2, §1.3; unified MCP design 2026-10-15 §9.3, §9.4, §12.1).
+ * Claude adapter — the `orquester`
+ * session-tool server.
  *
  * An in-process SDK server — `mcpServers.orquester = {type: "sdk", name,
  * instance}`, the very config `createSdkMcpServer` returns — bound to its
@@ -17,7 +17,7 @@
  * schema and forwards the arguments raw; the daemon is the one validator.
  *
  * **The list is the thread's** (its manifest), and it changes IN-SESSION: Claude Code 2.1.285
- * re-lists on `notifications/tools/list_changed` from an in-process server (Task 6 probe), so a
+ * re-lists on `notifications/tools/list_changed` from an in-process server (probed), so a
  * new list the daemon pushes mid-chat reaches the model's next request ({@link ClaudeSessionToolsLaunch.names}
  * follows it, for `canUseTool`).
  *
@@ -26,7 +26,7 @@
  * short-circuits the session's current names should it ask anyway (`session.ts`, a tool turned on
  * later included). Each tool, never the server-wide `mcp__orquester` rule.
  *
- * **Denials (§12.1).** Every MCP server the manifest names is denied twice over: `disallowedTools`
+ * **Denials.** Every MCP server the manifest names is denied twice over: `disallowedTools`
  * `mcp__<name>` (the server-level rule — probed: it removes every tool of the server from the
  * model's context) and the flag-settings `deniedMcpServers: [{serverName}]` (probed: the server is
  * never even connected, the SDK's own server untouched). A user-config server named `orquester` is
@@ -42,7 +42,7 @@ import { buildSessionToolsMcpServer, type SessionToolsMcpServer } from "../../se
 import { sessionMentionHint } from "../../session-tools/mention-hint.ts";
 
 /**
- * How long a live apply waits for the CLI's own `tools/list` after the notification (Task 6 probe:
+ * How long a live apply waits for the CLI's own `tools/list` after the notification (measured:
  * 2.1.285 re-lists within ~70 ms). Past it the apply answers truthfully that only a restart is
  * certain (`next-idle`), and the host restarts the session at its next idle point.
  */
@@ -62,7 +62,7 @@ export interface ClaudeSessionToolsLaunch {
   instructions: string;
   /** `allowedTools`: each launched tool by its Claude name. */
   allowedTools: string[];
-  /** The MCP servers the manifest denies in this chat (§12.1), by their config names. */
+  /** The MCP servers the manifest denies in this chat, by their config names. */
   deny: readonly string[];
   /** The bare names the session advertises NOW (an in-session refresh moves them). */
   names(): ReadonlySet<string>;

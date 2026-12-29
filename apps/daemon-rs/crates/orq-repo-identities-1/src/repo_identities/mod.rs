@@ -2,5 +2,4 @@
 pub mod favicon;
 pub mod image_sniff;
 pub mod routes;
-pub mod safe_fetch;
 pub mod service;

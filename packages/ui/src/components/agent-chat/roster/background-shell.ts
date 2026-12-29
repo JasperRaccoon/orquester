@@ -1,5 +1,5 @@
 /**
- * The drill-in body of a **background shell** (§7.6).
+ * The drill-in body of a **background shell**.
  *
  * A Claude shell's output arrives as ordinary tool-lifecycle activities
  * attributed to the shell itself (`agentId === <taskId>`): one
@@ -11,7 +11,7 @@
  * into the ONE timeline row the drill-in renders, and it exists as its own
  * projection rather than reusing the shared one for two reasons:
  *
- *  - **The shared derivation hides these rows on purpose.** §7.2's
+ *  - **The shared derivation hides these rows on purpose.** the
  *    quiet-timeline rule (`isAgentInternalActivity`) drops every activity
  *    stamped with an `agentId` so a child's work never clutters the parent
  *    timeline. Inside the child's own view that filter has already been
@@ -32,10 +32,11 @@
  * joined the shell's whole output again every time.
  */
 
-import type { ThreadActivityItem, ThreadItem } from "@orquester/api/agent-chat";
+import { nonBlank, type ThreadActivityItem, type ThreadItem } from "@orquester/api/agent-chat";
 
 import type { AgentChatTimelineRow, WorkLogEntry } from "../../../lib/agent-chat/contracts";
-import { itemsForAgent, workLogEntryFromActivity } from "../../../lib/agent-chat/entries.logic";
+import { itemsForAgent, sameItems, workLogEntryFromActivity } from "../../../lib/agent-chat/entries.logic";
+import { asRecord } from "../../../lib/json-record";
 
 /** The three frames of one tool call's lifecycle; they are one row. */
 const LIFECYCLE_KINDS: ReadonlySet<string> = new Set([
@@ -52,12 +53,6 @@ const TASK_KINDS: ReadonlySet<string> = new Set([
   "task.completed"
 ]);
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 /**
  * The command, from the tool call's own input.
  *
@@ -68,8 +63,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  */
 function commandFromToolInput(payload: Record<string, unknown> | null): string | undefined {
   const input = asRecord(asRecord(payload?.data)?.input);
-  const command = input?.command;
-  return typeof command === "string" && command.trim().length > 0 ? command : undefined;
+  return nonBlank(input?.command);
 }
 
 /**
@@ -215,13 +209,8 @@ export interface BackgroundShellProjection {
 /**
  * The shell's command rows, held: `previous` itself while the shell's own
  * items are the same objects, in the same order, under the same title. The
- * thread's items change on every token of any stream — the parent's answer,
- * another agent's thought — and a row rebuilt for each of them made `WorkRow`
- * join the shell's whole output again every time (a dev server's log: ~0.8 ms
- * and a fresh ~780 KiB string per token, final review C's M1). A chunk of the
- * shell's own, or a row the store replaced, is a new item: the rows are
- * derived again. What the rows are held with is what they read, so a held row
- * is exactly the row a fresh derivation would make.
+ * thread's items change on every token of any stream; rebuilt rows would make
+ * `WorkRow` join the shell's whole output again.
  */
 export function projectBackgroundShell(
   previous: BackgroundShellProjection | null,
@@ -239,18 +228,6 @@ export function projectBackgroundShell(
     return previous;
   }
   return { agentId, title: fallbackTitle, own, rows: shellRowsOf(own, agentId, fallbackTitle) };
-}
-
-function sameItems(left: readonly ThreadItem[], right: readonly ThreadItem[]): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-  for (let index = 0; index < left.length; index += 1) {
-    if (left[index] !== right[index]) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /**

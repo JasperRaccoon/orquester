@@ -1,13 +1,13 @@
 /**
- * Agent chat — images in the chat (design 2026-11-10 §9): the pure half of
+ * Agent chat — images in the chat: the pure half of
  * the inline image row's actions. "Save to project…" proposes a project path
- * and never overwrites a file (`-v2`, `-v3`, … as the image service does,
- * §7.3); "Copy image" needs to know what the bytes are.
+ * and never overwrites a file (`-v2`, `-v3`, … as the image service does);
+ * "Copy image" needs to know what the bytes are.
  *
  * No React import.
  */
 
-import type { ChatImageMimeType } from "@orquester/api/agent-chat";
+import { CHAT_IMAGE_EXTENSIONS, type ChatImageMimeType } from "@orquester/api/agent-chat";
 
 /** Where "Save to project…" proposes to put an image, relative to the project. */
 export const SAVED_IMAGE_DIRECTORY = "assets/generated";
@@ -18,16 +18,9 @@ export const SAVED_IMAGE_DIRECTORY = "assets/generated";
  */
 export const SAVE_IMAGE_MAX_ATTEMPTS = 20;
 
-const EXTENSIONS: Readonly<Record<ChatImageMimeType, string>> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif"
-};
-
 /** The file extension for an image type; PNG when the type is not known. */
 export function imageFileExtension(mimeType: string | undefined): string {
-  return (mimeType !== undefined && EXTENSIONS[mimeType as ChatImageMimeType]) || "png";
+  return (mimeType !== undefined && CHAT_IMAGE_EXTENSIONS[mimeType as ChatImageMimeType]) || "png";
 }
 
 /** The image type a file's leading bytes name (PNG, JPEG, WebP or GIF), or null. */
@@ -41,7 +34,7 @@ export function sniffImageMimeType(bytes: ArrayBuffer | Uint8Array): ChatImageMi
   return null;
 }
 
-/** ASCII words of `text`, hyphen-joined, at most about 40 characters (the image service's slug, §7.2). */
+/** ASCII words of `text`, hyphen-joined, at most about 40 characters (the image service's slug). */
 function slug(text: string): string {
   const words = text
     .normalize("NFKD")

@@ -1,5 +1,5 @@
 /**
- * Box → host config changes over HTTP (spec §8.3; paths from `boxRoutes`), on both transports:
+ * Box → host config changes over HTTP (paths from `boxRoutes`), on both transports:
  *
  * - `GET boxRoutes.configChanges` → `BoxConfigChangesResponse` (pending first).
  * - `POST boxRoutes.configChange(id)` `DecideBoxConfigChangeRequest` → `{ change }`. Only a person
@@ -20,6 +20,7 @@ import {
   type DecideBoxConfigChangeRequest
 } from "@orquester/api";
 
+import { pattern } from "../../agent-chat/route-support.ts";
 import { requestPrincipal } from "../../agent-chat/tool-approvals.ts";
 import type { Broadcaster } from "../../broadcaster.ts";
 import { BoxSyncError, type BoxConfigSyncService } from "./config-sync.ts";
@@ -30,11 +31,6 @@ export interface BoxConfigChangeRoutesDeps {
 }
 
 const DECIDE_BODY_LIMIT = 4 * 1024;
-
-/** `boxRoutes` builders percent-encode `:id`; Fastify wants the placeholder itself. */
-function pattern(path: string): string {
-  return decodeURIComponent(path);
-}
 
 function parseDecision(body: unknown): DecideBoxConfigChangeRequest["decision"] | null {
   const decision = (body as { decision?: unknown } | null)?.decision;

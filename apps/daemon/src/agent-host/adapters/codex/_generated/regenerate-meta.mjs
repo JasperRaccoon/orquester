@@ -1,236 +1,159 @@
-// Builds meta.ts for the committed Codex protocol bindings out of the generator's own output.
-// Run:  node build-meta.mjs <ts-exp-dir> <ts-stable-dir> <out-file> <cliVersion>
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+// Writes ./protocol and ./meta.ts from the full output of `codex app-server generate-ts --experimental`:
+// only the client requests listed here, everything the server can send, and the types those need.
+// Run:  node regenerate-meta.mjs <full-ts-dir> <cliVersion>      (see ./README.md)
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const [, , EXP, STABLE, OUT, CLI_VERSION] = process.argv;
+const [, , FULL, CLI_VERSION] = process.argv;
+if (!FULL || !CLI_VERSION) throw new Error("usage: regenerate-meta.mjs <full-ts-dir> <cliVersion>");
+const HERE = import.meta.dirname;
+const OUT = path.join(HERE, "protocol");
+if (path.resolve(FULL) === OUT) throw new Error("the input is the FULL generator output, not the trimmed ./protocol");
 
-const read = (p) => readFileSync(p, "utf8");
+/** The roots: the client requests the chat adapter sends through `CodexPeer.request`. Add one here to send a new one. */
+const CLIENT_REQUESTS = [
+  "initialize",
+  "account/login/start",
+  "account/rateLimits/read",
+  "account/read",
+  "config/mcpServer/reload",
+  "config/read",
+  "mcpServer/resource/read",
+  "mcpServer/tool/call",
+  "mcpServerStatus/list",
+  "model/list",
+  "skills/list",
+  "thread/compact/start",
+  "thread/fork",
+  "thread/goal/clear",
+  "thread/goal/get",
+  "thread/goal/set",
+  "thread/resume",
+  "thread/revert",
+  "thread/settings/update",
+  "thread/start",
+  "thread/turns/list",
+  "thread/unsubscribe",
+  "turn/interrupt",
+  "turn/start"
+];
 
-/** Parse a `ts-rs` union of `{ "method": "x", id: RequestId, params: T, }` arms. */
-function parseRequestUnion(src, exportName) {
-  const i = src.indexOf(`export type ${exportName} =`);
-  if (i < 0) throw new Error(`${exportName} not found`);
-  const body = src.slice(i);
-  const out = [];
-  const re = /\{\s*"method":\s*"([^"]+)",\s*id:\s*RequestId,\s*params\??:\s*([A-Za-z0-9_]+)(?:\s*\|\s*undefined)?\s*,?\s*\}/g;
-  let m;
-  while ((m = re.exec(body))) out.push({ method: m[1], params: m[2] === "undefined" ? null : m[2] });
-  return out;
+/** Results the `FooParams` -> `FooResponse` rule cannot reach, resolved by hand against the generated file list. */
+const RESULT_OVERRIDES = { "config/mcpServer/reload": "McpServerRefreshResponse" };
+
+const read = (rel) => readFileSync(path.join(FULL, rel), "utf8");
+
+/** The `{ "method": "x", …, params: T }` arms of a generated union, as `{ method, params }`. */
+function parseUnion(name) {
+  const src = read(`${name}.ts`);
+  const at = src.indexOf(`export type ${name} =`);
+  if (at < 0) throw new Error(`${name} not found`);
+  const arm = /\{\s*"method":\s*"([^"]+)"(?:,\s*id:\s*RequestId)?(?:,\s*"?params"?\??:\s*([A-Za-z0-9_]+)(?:\s*\|\s*(?:undefined|null))?)?\s*,?\s*\}/g;
+  const body = src.slice(at);
+  const arms = [...body.matchAll(arm)].map((m) => ({ method: m[1], params: m[2] === "undefined" ? null : (m[2] ?? null) }));
+  if (arms.length !== body.split('"method":').length - 1) throw new Error(`${name}: an arm of a shape this parser does not know`);
+  return arms;
 }
 
-/** Parse the `ServerNotificationEnvelope` union of `{ "method": "x", "params": T }` arms. */
-function parseNotificationUnion(src) {
-  const i = src.indexOf("export type ServerNotificationEnvelope =");
-  if (i < 0) throw new Error("ServerNotificationEnvelope not found");
-  const body = src.slice(i);
-  const out = [];
-  const re = /\{\s*"method":\s*"([^"]+)",\s*"params":\s*([A-Za-z0-9_]+)\s*\}/g;
-  let m;
-  while ((m = re.exec(body))) out.push({ method: m[1], params: m[2] });
-  return out;
+/** Type name -> its module relative to ./protocol; the root wins over v2. */
+const resolveType = (name) => [name, `v2/${name}`].find((module) => existsSync(path.join(FULL, `${module}.ts`))) ?? null;
+
+function paramsOf({ method, params }) {
+  if (params === null) return null;
+  const module = resolveType(params);
+  if (!module) throw new Error(`${method}: no params type ${params}`);
+  return module;
 }
 
-function parseClientNotifications(src) {
-  const i = src.indexOf("export type ClientNotification =");
-  const body = src.slice(i);
-  const out = [];
-  const re = /\{\s*"method":\s*"([^"]+)"(?:,\s*params\??:\s*([A-Za-z0-9_]+))?\s*\}/g;
-  let m;
-  while ((m = re.exec(body))) out.push({ method: m[1], params: m[2] ?? null });
-  return out;
-}
-
-/** Map every exported type name -> its module path relative to ./protocol. */
-function typeIndex(dir) {
-  const index = new Map();
-  for (const f of readdirSync(dir)) {
-    if (f.endsWith(".ts") && f !== "index.ts") index.set(f.slice(0, -3), f.slice(0, -3));
-  }
-  if (existsSync(path.join(dir, "v2"))) {
-    for (const f of readdirSync(path.join(dir, "v2"))) {
-      if (f.endsWith(".ts") && f !== "index.ts") {
-        const name = f.slice(0, -3);
-        // v2 wins only when the root does not already define the name; both are recorded.
-        index.set(`v2:${name}`, `v2/${name}`);
-      }
-    }
-  }
-  return index;
-}
-
-const idx = typeIndex(EXP);
-const resolveType = (name) => {
-  if (idx.has(name)) return { name, module: idx.get(name), ns: "root" };
-  if (idx.has(`v2:${name}`)) return { name, module: idx.get(`v2:${name}`), ns: "v2" };
-  return null;
-};
-
-const expClientRequests = parseRequestUnion(read(path.join(EXP, "ClientRequest.ts")), "ClientRequest");
-const expServerRequests = parseRequestUnion(read(path.join(EXP, "ServerRequest.ts")), "ServerRequest");
-const expServerNotifications = parseNotificationUnion(read(path.join(EXP, "ServerNotificationEnvelope.ts")));
-const expClientNotifications = parseClientNotifications(read(path.join(EXP, "ClientNotification.ts")));
-
-const stableClientRequests = new Set(
-  parseRequestUnion(read(path.join(STABLE, "ClientRequest.ts")), "ClientRequest").map((e) => e.method),
-);
-const stableServerRequests = new Set(
-  parseRequestUnion(read(path.join(STABLE, "ServerRequest.ts")), "ServerRequest").map((e) => e.method),
-);
-const stableServerNotifications = new Set(
-  parseNotificationUnion(read(path.join(STABLE, "ServerNotificationEnvelope.ts"))).map((e) => e.method),
-);
-
-/**
- * Six methods whose result type the `Params`->`Response` rule cannot reach, resolved by hand
- * against the generated file list (and cross-checked against T3's meta.gen.ts).
- */
-const RESULT_OVERRIDES = {
-  "config/mcpServer/reload": "McpServerRefreshResponse",
-  "account/logout": "LogoutAccountResponse",
-  "account/workspaceMessages/read": "GetWorkspaceMessagesResponse",
-  "externalAgentConfig/import/readHistories": "ExternalAgentConfigImportHistoriesReadResponse",
-  "config/value/write": "ConfigWriteResponse",
-  "config/batchWrite": "ConfigWriteResponse",
-};
-
-/** `FooParams` -> `FooResponse`; else derive from the method path. */
-function responseFor(method, paramsType) {
-  const candidates = [];
-  if (RESULT_OVERRIDES[method]) candidates.push(RESULT_OVERRIDES[method]);
-  if (paramsType?.endsWith("Params")) candidates.push(paramsType.slice(0, -"Params".length) + "Response");
+function resultOf({ method, params }) {
   const camel = method
     .split(/[/_]/)
     .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
     .join("");
-  candidates.push(camel + "Response", camel);
-  for (const c of candidates) {
-    const hit = resolveType(c);
-    if (hit) return hit;
+  const candidates = [RESULT_OVERRIDES[method], params?.replace(/Params$/, "Response"), `${camel}Response`, camel];
+  for (const candidate of candidates) {
+    const module = candidate && candidate !== params && resolveType(candidate);
+    if (module) return module;
   }
-  return null;
+  throw new Error(`${method}: no result type found; add it to RESULT_OVERRIDES`);
 }
 
-const unresolved = [];
-function entry(method, paramsType, { withResponse }) {
-  const params = paramsType ? resolveType(paramsType) : null;
-  if (paramsType && !params) unresolved.push(`params ${paramsType} (${method})`);
-  const response = withResponse ? responseFor(method, paramsType) : null;
-  if (withResponse && !response) unresolved.push(`response for ${method}`);
-  return { method, params, response };
+const allClientRequests = parseUnion("ClientRequest");
+for (const method of CLIENT_REQUESTS) {
+  if (!allClientRequests.some((e) => e.method === method)) throw new Error(`${method} is not a client request of this CLI`);
 }
+const withResult = (e) => ({ method: e.method, params: paramsOf(e), result: resultOf(e) });
+const clientRequests = allClientRequests.filter((e) => CLIENT_REQUESTS.includes(e.method)).map(withResult);
+const serverRequests = parseUnion("ServerRequest").map(withResult);
+const serverNotifications = parseUnion("ServerNotificationEnvelope").map((e) => ({ method: e.method, params: paramsOf(e) }));
+const clientNotifications = parseUnion("ClientNotification");
 
-const clientRequests = expClientRequests.map((e) => entry(e.method, e.params, { withResponse: true }));
-const serverRequests = expServerRequests.map((e) => entry(e.method, e.params, { withResponse: true }));
-const serverNotifications = expServerNotifications.map((e) => entry(e.method, e.params, { withResponse: false }));
-const clientNotifications = expClientNotifications.map((e) => entry(e.method, e.params, { withResponse: false }));
-
-if (unresolved.length) {
-  console.error("UNRESOLVED:\n  " + unresolved.join("\n  "));
-}
-
-const imports = new Map(); // alias -> module
-function alias(ref) {
-  if (!ref) return "undefined";
-  const a = ref.ns === "v2" ? `V2${ref.name}` : ref.name;
-  imports.set(a, ref.module);
-  return a;
-}
-
-// Pre-resolve aliases so the import block is complete before rendering.
-for (const list of [clientRequests, serverRequests, serverNotifications, clientNotifications]) {
-  for (const e of list) {
-    e.paramsAlias = alias(e.params);
-    e.responseAlias = alias(e.response);
+// ./protocol: the types the methods name and what those import, as the generator wrote them.
+const methodTypes = [...clientRequests, ...serverRequests, ...serverNotifications].flatMap((e) => [e.params, e.result]).filter(Boolean);
+const kept = new Set(methodTypes);
+for (const module of kept) {
+  for (const [, from] of read(`${module}.ts`).matchAll(/^import type .* from "(.+)";$/gm)) {
+    kept.add(path.posix.join(path.posix.dirname(module), from));
   }
 }
+rmSync(OUT, { recursive: true, force: true });
+for (const module of kept) {
+  mkdirSync(path.dirname(path.join(OUT, module)), { recursive: true });
+  cpSync(path.join(FULL, `${module}.ts`), path.join(OUT, `${module}.ts`));
+}
+for (const dir of ["", "v2/"]) {
+  const lines = read(`${dir}index.ts`).split("\n");
+  const barrel = lines.filter((line) => {
+    const from = /^export type .* from "\.\/(.+)";$/.exec(line)?.[1];
+    return from === undefined || kept.has(dir + from);
+  });
+  writeFileSync(path.join(OUT, dir, "index.ts"), barrel.join("\n"));
+}
 
-const key = (m) => (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(m) ? m : JSON.stringify(m));
-
-const methodConst = (name, entries, doc) =>
-  `/** ${doc} */\nexport const ${name} = {\n` +
-  entries.map((e) => `  ${key(e.method)}: ${JSON.stringify(e.method)},`).join("\n") +
-  `\n} as const;\n`;
-
-const nameConst = (name, entries, field, doc) =>
-  `/** ${doc} */\nexport const ${name} = {\n` +
-  entries
-    .map((e) => `  ${key(e.method)}: ${JSON.stringify(e[field] ? (e[field].ns === "v2" ? "v2/" : "") + e[field].name : null)},`)
-    .join("\n") +
-  `\n} as const;\n`;
-
-const ifaceMap = (name, entries, field, doc) =>
-  `/** ${doc} */\nexport interface ${name} {\n` +
-  entries.map((e) => `  readonly ${key(e.method)}: ${e[field] ?? "undefined"};`).join("\n") +
-  `\n}\n`;
-
-const experimentalOnly = (entries, stableSet) => entries.filter((e) => !stableSet.has(e.method)).map((e) => e.method);
-
-const expOnlyClient = experimentalOnly(clientRequests, stableClientRequests);
-const expOnlyServerReq = experimentalOnly(serverRequests, stableServerRequests);
-const expOnlyNotif = experimentalOnly(serverNotifications, stableServerNotifications);
-
-const importBlock = [...imports.entries()]
-  .sort(([a], [b]) => a.localeCompare(b))
-  .map(([a, mod]) => {
-    const base = mod.split("/").pop();
-    return a === base
-      ? `import type { ${base} } from "./protocol/${mod}";`
-      : `import type { ${base} as ${a} } from "./protocol/${mod}";`;
+// ./meta.ts
+const baseOf = (module) => path.posix.basename(module);
+const alias = (module) => (module ? (module.startsWith("v2/") ? "V2" : "") + baseOf(module) : "undefined");
+const importBlock = [...new Set(methodTypes)]
+  .sort((a, b) => alias(a).localeCompare(alias(b)))
+  .map((module) => {
+    const as = alias(module) === baseOf(module) ? "" : ` as ${alias(module)}`;
+    return `import type { ${baseOf(module)}${as} } from "./protocol/${module}";`;
   })
   .join("\n");
 
-const out = `// GENERATED — do not edit by hand. See ./README.md for the regeneration commands.
+const key = (method) => (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(method) ? method : JSON.stringify(method));
+const byMethod = (name, entries, field, doc) =>
+  `/** ${doc} */\nexport interface ${name} {\n` +
+  entries.map((e) => `  readonly ${key(e.method)}: ${alias(e[field])};`).join("\n") +
+  `\n}\n`;
+
+writeFileSync(
+  path.join(HERE, "meta.ts"),
+  `// GENERATED — do not edit by hand. See ./README.md for the regeneration commands.
 // Source: \`codex app-server generate-ts --experimental\` from codex-cli ${CLI_VERSION}.
 //
-// The equivalent of T3 Code's \`packages/effect-codex-app-server/src/_generated/meta.gen.ts\`:
-// the full method catalogue of the app-server protocol, with the params/result type of every
-// client->server request, server->client request and server notification.
-//
-// Every value here is derived mechanically from ./protocol, so the "every method in a capture
-// routes somewhere" assertion of spec §9 can be written against it.
+// The methods of the app-server protocol with their params/result types: the client->server requests this
+// program sends (the list in ./regenerate-meta.mjs), and every server->client request and server notification.
 
 ${importBlock}
 
-${methodConst("CLIENT_REQUEST_METHODS", clientRequests, "Every client->server request method.")}
-${methodConst("CLIENT_NOTIFICATION_METHODS", clientNotifications, "Every client->server notification method.")}
-${methodConst("SERVER_REQUEST_METHODS", serverRequests, "Every server->client request method. Each one MUST be answered or the turn wedges.")}
-${methodConst("SERVER_NOTIFICATION_METHODS", serverNotifications, "Every server->client notification method.")}
-${nameConst("CLIENT_REQUEST_PARAM_TYPES", clientRequests, "params", "method -> params type name (as it is spelled in ./protocol).")}
-${nameConst("CLIENT_REQUEST_RESULT_TYPES", clientRequests, "response", "method -> result type name.")}
-${nameConst("SERVER_REQUEST_PARAM_TYPES", serverRequests, "params", "method -> params type name.")}
-${nameConst("SERVER_REQUEST_RESULT_TYPES", serverRequests, "response", "method -> result type name; this is the shape WE must send back.")}
-${nameConst("SERVER_NOTIFICATION_PARAM_TYPES", serverNotifications, "params", "method -> params type name.")}
-${ifaceMap("ClientRequestParamsByMethod", clientRequests, "paramsAlias", "Typed params map for client->server requests.")}
-${ifaceMap("ClientRequestResultsByMethod", clientRequests, "responseAlias", "Typed result map for client->server requests.")}
-${ifaceMap("ServerRequestParamsByMethod", serverRequests, "paramsAlias", "Typed params map for server->client requests.")}
-${ifaceMap("ServerRequestResultsByMethod", serverRequests, "responseAlias", "Typed result map for server->client requests.")}
-${ifaceMap("ServerNotificationParamsByMethod", serverNotifications, "paramsAlias", "Typed params map for server notifications.")}
-export type ClientRequestMethod = keyof typeof CLIENT_REQUEST_METHODS;
-export type ClientNotificationMethod = keyof typeof CLIENT_NOTIFICATION_METHODS;
+/** Every server->client request method. Each one MUST be answered or the turn wedges. */
+export const SERVER_REQUEST_METHODS = {
+${serverRequests.map((e) => `  ${key(e.method)}: ${JSON.stringify(e.method)},`).join("\n")}
+} as const;
+
+${byMethod("ClientRequestParamsByMethod", clientRequests, "params", "Typed params map for client->server requests.")}
+${byMethod("ClientRequestResultsByMethod", clientRequests, "result", "Typed result map for client->server requests.")}
+${byMethod("ServerRequestParamsByMethod", serverRequests, "params", "Typed params map for server->client requests.")}
+${byMethod("ServerRequestResultsByMethod", serverRequests, "result", "Typed result map for server->client requests.")}
+${byMethod("ServerNotificationParamsByMethod", serverNotifications, "params", "Typed params map for server notifications.")}
+export type ClientRequestMethod = keyof ClientRequestParamsByMethod;
+export type ClientNotificationMethod = ${clientNotifications.map((e) => JSON.stringify(e.method)).join(" | ")};
 export type ServerRequestMethod = keyof typeof SERVER_REQUEST_METHODS;
-export type ServerNotificationMethod = keyof typeof SERVER_NOTIFICATION_METHODS;
-
-/**
- * Methods and notifications that \`generate-ts\` emits ONLY with \`--experimental\`.
- * The stable generator output omits them, but the shipped server answers several of them
- * (see ./README.md, "Stable vs --experimental"), so the bindings are generated with
- * \`--experimental\` and the gap is recorded here instead of being silently lost.
- */
-export const EXPERIMENTAL_ONLY_CLIENT_REQUEST_METHODS = ${JSON.stringify(expOnlyClient, null, 2).replace(/\n/g, "\n")} as const;
-export const EXPERIMENTAL_ONLY_SERVER_REQUEST_METHODS = ${JSON.stringify(expOnlyServerReq, null, 2)} as const;
-export const EXPERIMENTAL_ONLY_SERVER_NOTIFICATION_METHODS = ${JSON.stringify(expOnlyNotif, null, 2)} as const;
-
-/** The codex-cli release these bindings were generated from. */
-export const CODEX_PROTOCOL_CLI_VERSION = ${JSON.stringify(CLI_VERSION)};
-`;
-
-const { writeFileSync } = await import("node:fs");
-writeFileSync(OUT, out);
-console.log(
-  `wrote ${OUT}: ${clientRequests.length} client requests, ${serverRequests.length} server requests, ` +
-    `${serverNotifications.length} notifications, ${clientNotifications.length} client notifications`,
+export type ServerNotificationMethod = keyof ServerNotificationParamsByMethod;
+`
 );
-console.log("experimental-only client requests:", expOnlyClient.length);
-console.log("experimental-only server requests:", expOnlyServerReq.length);
-console.log("experimental-only notifications:", expOnlyNotif.length);
+console.log(
+  `${kept.size} types, ${clientRequests.length} client requests, ${serverRequests.length} server requests, ` +
+    `${serverNotifications.length} server notifications`
+);

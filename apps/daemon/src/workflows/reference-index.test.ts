@@ -18,12 +18,12 @@ import {
   type WorkflowPatchOp,
   type WorkflowReferencesResponse
 } from "@orquester/api";
-import { WorkflowError } from "./errors.ts";
 import { WorkflowReferenceIndex } from "./reference-index.ts";
 import { FileRunStore } from "./run-store.ts";
 import { registerWorkflowRoutes } from "./routes.ts";
 import { WorkflowSecretsService } from "./secrets.ts";
 import { WorkflowService } from "./service.ts";
+import { rejects } from "./testing/rejects.ts";
 
 const roots: string[] = [];
 const flushers: { flush(): Promise<void> }[] = [];
@@ -82,7 +82,6 @@ test("index: direct and transitive callers, cycles, calls each once; prompt uses
   assert.deepEqual(ids(index.callers("top")), []);
   assert.deepEqual(ids(index.callers("loop1")), ["loop2"], "a cycle stops, never names the workflow itself");
   assert.deepEqual(ids(index.callers("ghost")), [], "an id nobody runs");
-  assert.equal(index.callersKey("leaf"), "mid,top");
   const p1 = index.promptUses("p1");
   assert.deepEqual(p1.workflows.map((use) => [use.workflowId, use.nodes.map((node) => node.id)]), [["loop2", ["x", "y"]]], "agent blocks only; a disabled one counts");
   assert.equal(p1.unknownReason, undefined);
@@ -94,7 +93,6 @@ test("index fails closed: before a rebuild, while the file is unreadable, and fo
   assert.equal(index.callers("x").callers, null, "not loaded: unknown, never none");
   assert.match(index.callers("x").unknownReason ?? "", /not loaded/);
   assert.match(index.promptUses("p").unknownReason ?? "", /not loaded/);
-  assert.equal(index.callersKey("x"), null);
   index.rebuild({ workflows: [stored("a")], unavailable: "workflows.json could not be read (EACCES)" });
   assert.equal(index.callers("a").callers, null);
   assert.match(index.promptUses("p").unknownReason ?? "", /EACCES/);
@@ -147,18 +145,6 @@ async function service(file: string): Promise<WorkflowService> {
   return store;
 }
 
-async function rejects(promise: Promise<unknown>, status: number, code: string): Promise<WorkflowError> {
-  try {
-    await promise;
-  } catch (error) {
-    assert.ok(error instanceof WorkflowError, String(error));
-    assert.equal(error.status, status, error.message);
-    assert.equal(error.code, code, error.message);
-    return error;
-  }
-  assert.fail(`expected ${code}`);
-}
-
 test("the store keeps the index through create, patch, replace, duplicate and delete; a reload rebuilds the same answers from disk", async () => {
   const dir = await scratch();
   const file = join(dir, "workflows.json");
@@ -166,7 +152,7 @@ test("the store keeps the index through create, patch, replace, duplicate and de
   const child = (await store.create(createRequest("Child"))).workflow;
   const parent = (await store.create(createRequest("Parent", [{ id: "s", type: "workflow", name: "Call", config: { workflowId: child.id } }]))).workflow;
   assert.deepEqual(ids(store.references.callers(child.id)), [parent.id]);
-  // Patched: the block re-targeted to nothing it knows, then back.
+  // Patched: the block re-targeted to another workflow.
   const other = (await store.create(createRequest("Other"))).workflow;
   const retarget: WorkflowPatchOp[] = [{ op: "update_node", node: "Call", set: { config: { workflowId: other.id } } }];
   await store.patch(parent.id, { revision: 0, ops: retarget });
@@ -226,7 +212,6 @@ test("startup tolerates other builds' records: an unreadable one that names a wo
   const blockedDir = await scratch();
   await mkdir(join(blockedDir, "workflows.json"));
   const blocked = await service(join(blockedDir, "workflows.json"));
-  assert.ok(blocked.blocked);
   assert.equal(blocked.references.callers("anything").callers, null);
   assert.match(blocked.references.promptUses("p1").unknownReason ?? "", /could not be read/);
 });
@@ -323,24 +308,4 @@ test("a load that fails part-way never leaves a known index: every answer is unk
   assert.equal(answer.callers, null, "never the partial map as known");
   assert.match(answer.unknownReason ?? "", /could not be loaded/);
   assert.match(store.references.promptUses("p1").unknownReason ?? "", /could not be loaded/);
-});
-
-test("routes without a wired projectPathFilter name no guessed workspace for an existing project (a temp project's stays)", async () => {
-  const dir = await scratch();
-  const secrets = new WorkflowSecretsService({ file: join(dir, "workflow-secrets.json"), logger: quiet });
-  await secrets.load();
-  const store = await service(join(dir, "workflows.json"));
-  const runStore = new FileRunStore({ dir: join(dir, "workflow-runs"), logger: quiet });
-  await runStore.init();
-  flushers.push(secrets, runStore);
-  const app = Fastify({ logger: false });
-  registerWorkflowRoutes(app, { service: store, secrets, runStore, engine: () => null, savedPromptIds: () => [] });
-  await app.ready();
-  after(() => app.close());
-  const child = (await store.create(createRequest("Child"))).workflow;
-  const callNode = { id: "s", type: "workflow" as const, name: "Call", config: { workflowId: child.id } };
-  const existing = (await store.create(createRequest("Existing", [callNode]))).workflow;
-  const temp = (await store.create({ ...createRequest("Temp", [callNode]), project: { kind: "temp", workspace: "beta", source: { kind: "empty" } } })).workflow;
-  const refs = (await app.inject({ method: "GET", url: workflowRoutes.workflowReferences(child.id) })).json() as WorkflowReferencesResponse;
-  assert.deepEqual(refs.callers?.map((caller) => [caller.workflowId, caller.workspace]), [[existing.id, undefined], [temp.id, "beta"]]);
 });

@@ -1,7 +1,7 @@
 /**
  * `edit_agent_profile`'s batch: the change model, its validation (before any card), the daemon
- * reads a card needs, the card itself (unified MCP design 2026-10-15 §7.1) and the pins that make
- * what was approved what runs (§7.2).
+ * reads a card needs, the card itself and the pins that make
+ * what was approved what runs.
  *
  * - **Validation first.** Every change of the batch is checked for its action's fields, the
  *   agent's creatable kinds, duplicates (one change per item; one instruction write) and `{ask:
@@ -15,7 +15,7 @@
  *   too large to read whole is `PREVIEW_TOO_LARGE`, never shown in part.
  * - **Secrets.** MCP `env` / `headers` values are `string | null | {ask: true}`: an asked value is
  *   a masked card field (`c<i>.env.<KEY>`) the user types; the agent never sees it. Plain values
- *   that look like secrets are flagged and masked on the card.
+ *   that look like secrets are shown in full and flagged on the card.
  * - **Daemon-pointing.** An MCP server the change would leave pointing at this daemon's `/mcp`
  *   (bearer or URL, `daemon-mcp.ts`) is flagged in red.
  * - **Pins.** Every revision, file-tree digest and commit the preview read is pinned
@@ -30,11 +30,13 @@ import {
   AGENT_PROFILE_CREATABLE_KINDS,
   PROFILE_ITEM_KIND_LABELS,
   agentProfileRoutes,
+  mcpEnvRefs,
   type AgentProfileAgentId,
   type AgentProfileOverviewResponse,
   type AgentProfileSnapshot,
   type ApprovalPreviewSection,
   type MarketplacePluginsResponse,
+  type McpTransport,
   type ProfileConflictPolicy,
   type ProfileImportScanResponse,
   type ProfileInstructionsResponse,
@@ -45,6 +47,7 @@ import {
   type CreateProfileItemRequest,
   type ProfileItemDraft
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { serializeMarkdownDocument, mergeFrontmatter } from "../../agent-profile/infra/frontmatter.ts";
 import {
@@ -52,6 +55,7 @@ import {
   DAEMON_MCP_SERVERS_CHECK_ROUTE,
   type DaemonMcpCheckRequest,
   type DaemonMcpCheckResponse,
+  type DaemonMcpReplaced,
   type ProfileCopyPreviewResponse,
   type ProfileImportDetailResponse,
   type ProfileItemFilesResponse,
@@ -61,16 +65,15 @@ import {
   type ProfilePreviewFile,
   type ProfilePreviewTree
 } from "@orquester/api";
-import type { ApprovalPreview, ScopeContext, ToolCaller } from "../catalog/contract.ts";
+import { agentLabel, type ApprovalPreview, type ScopeContext, type ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonMethod, DaemonResponse } from "../daemon-api.ts";
 import { daemonError, ToolError } from "../errors.ts";
-import { clipText, MAX_ECHO_CHARS } from "../result.ts";
+import { clipText, MAX_ECHO_CHARS, quoted } from "../result.ts";
 
 export type Agent = AgentProfileAgentId;
 
 /** The CLIs as a card names them. */
 export const CLI_LABELS: Readonly<Record<Agent, string>> = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
-const CALLER_LABELS: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
 
 // ---------------------------------------------------------------------------
 // The change model (as the tool's schema parses it)
@@ -84,7 +87,7 @@ export type SecretInput = string | null | { ask: true };
 
 export interface McpChange {
   name?: string;
-  transport?: "stdio" | "http" | "sse";
+  transport?: McpTransport;
   command?: string;
   args?: string[];
   cwd?: string | null;
@@ -247,12 +250,37 @@ function validateCreate(change: ProfileChange, kind: ProfileItemKind, at: string
 const REMOTE_ONLY = ["url", "headers"] as const;
 const STDIO_ONLY = ["command", "args", "cwd", "env"] as const;
 
-function validateMcpTransport(mcp: McpChange, transport: McpChange["transport"], at: string, create: boolean): void {
-  if (transport === undefined) return;
+/** The refusal for fields of `mcp` a server of this transport does not take, or null. */
+function wrongTransportFields(mcp: McpChange, transport: McpTransport): string | null {
   const wrong = (transport === "stdio" ? REMOTE_ONLY : STDIO_ONLY).filter((key) => mcp[key] !== undefined && mcp[key] !== null);
-  if (wrong.length > 0) {
-    throw new ToolError("INVALID_ARGUMENT", `${at}: mcp ${wrong.join(", ")} ${wrong.length === 1 ? "is" : "are"} not for a${transport === "stdio" ? " stdio" : `n ${transport}`} server (stdio takes command, args, cwd, env; http and sse take url, headers).`);
+  if (wrong.length === 0) return null;
+  return `mcp ${wrong.join(", ")} ${wrong.length === 1 ? "is" : "are"} not for a${transport === "stdio" ? " stdio" : `n ${transport}`} server (stdio takes command, args, cwd, env; http and sse take url, headers).`;
+}
+
+/**
+ * The refusal for an update that cannot apply to the server's current transport, or null: fields it would drop, or a
+ * switch between stdio and remote without the command or url the server then needs.
+ */
+export function updateTransportRefusal(patch: McpChange, current: McpTransport): string | null {
+  const { transport } = patch;
+  if (transport === undefined) {
+    const wrong = wrongTransportFields(patch, current);
+    return wrong && `${wrong} Pass mcp.transport to switch the server.`;
   }
+  if (sameTransportSide(transport, current)) return null;
+  if (transport === "stdio") return patch.command === undefined ? "mcp.command is required when switching the server to stdio." : null;
+  return patch.url === undefined ? `mcp.url is required when switching the server to ${transport}.` : null;
+}
+
+/** Whether both are stdio or both remote. A server moved to the other side keeps none of its URL, headers, env and command line. */
+export function sameTransportSide(a: McpTransport, b: McpTransport): boolean {
+  return (a === "stdio") === (b === "stdio");
+}
+
+function validateMcpTransport(mcp: McpChange, transport: McpTransport | undefined, at: string, create: boolean): void {
+  if (transport === undefined) return;
+  const wrong = wrongTransportFields(mcp, transport);
+  if (wrong !== null) throw new ToolError("INVALID_ARGUMENT", `${at}: ${wrong}`);
   if (create && transport === "stdio" && mcp.command === undefined) throw new ToolError("INVALID_ARGUMENT", `${at}: mcp.command is required for a stdio server (or pass url for an http one).`);
   if (create && transport !== "stdio" && mcp.url === undefined) throw new ToolError("INVALID_ARGUMENT", `${at}: mcp.url is required for an ${transport} server.`);
 }
@@ -315,13 +343,13 @@ export function profileClient(api: DaemonApi) {
     marketplacePlugins: (agent: Agent, marketplace: string) =>
       call<MarketplacePluginsResponse>("GET", agentProfileRoutes.marketplacePlugins(agent, marketplace)),
     itemFiles: (agent: Agent, id: string) => call<ProfileItemFilesResponse>("GET", agentProfilePreviewRoutes.itemFiles(agent, id)),
-    importDetail: (agent: Agent, importId: string, onConflict: ProfileConflictPolicy = "fail", order: { picks?: string[]; taken?: ProfileTakenNames } = {}) =>
+    importDetail: (agent: Agent, importId: string, onConflict: ProfileConflictPolicy, picks: readonly string[], taken: Required<ProfileTakenNames>) =>
       call<ProfileImportDetailResponse>("GET", agentProfilePreviewRoutes.importDetail(agent, importId), {
-        query: { onConflict, ...(order.picks ? { picks: JSON.stringify(order.picks) } : {}), ...takenQuery(order.taken) }
+        query: { onConflict, picks: JSON.stringify(picks), ...takenQuery(taken) }
       }),
-    keepBothName: (agent: Agent, kind: "mcp" | "skill" | "command", name: string, taken?: ProfileTakenNames) =>
+    keepBothName: (agent: Agent, kind: "mcp" | "skill" | "command", name: string, taken: Required<ProfileTakenNames>) =>
       call<ProfileKeepBothNameResponse>("GET", agentProfilePreviewRoutes.keepBothName(agent), { query: { kind, name, ...takenQuery(taken) } }),
-    copyPreview: (agent: Agent, id: string, toAgent: Agent, onConflict: ProfileConflictPolicy, taken?: ProfileTakenNames) =>
+    copyPreview: (agent: Agent, id: string, toAgent: Agent, onConflict: ProfileConflictPolicy, taken: Required<ProfileTakenNames>) =>
       call<ProfileCopyPreviewResponse>("GET", agentProfilePreviewRoutes.copyPreview(agent, id), { query: { toAgent, onConflict, ...takenQuery(taken) } }),
     pluginPreview: (agent: Agent, marketplace: string, plugin: string) =>
       call<ProfilePluginPreviewResponse>("GET", agentProfilePreviewRoutes.pluginPreview(agent, marketplace, plugin)),
@@ -331,8 +359,8 @@ export function profileClient(api: DaemonApi) {
 export type ProfileClient = ReturnType<typeof profileClient>;
 
 /** `taken` as the reads take it: only when some name was claimed. */
-function takenQuery(taken: ProfileTakenNames | undefined): { taken?: string } {
-  return taken && Object.values(taken).some((names) => names !== undefined && names.length > 0) ? { taken: JSON.stringify(taken) } : {};
+function takenQuery(taken: Required<ProfileTakenNames>): { taken?: string } {
+  return Object.values(taken).some((names) => names.length > 0) ? { taken: JSON.stringify(taken) } : {};
 }
 
 // ---------------------------------------------------------------------------
@@ -497,11 +525,11 @@ function findItem(snapshot: AgentProfileSnapshot, agent: Agent, id: string, inde
 
 /**
  * Every definition of one MCP server a plugin's own JSON files carry (its URL, command line,
- * header and env values) — one per file, so several installed versions defining the same name
- * are each checked: what the CLI loads may be any of them.
+ * header and env values, the environment variables it names) — one per file, so several installed
+ * versions defining the same name are each checked: what the CLI loads may be any of them.
  */
-function pluginServerDefinitions(files: readonly ProfilePreviewFile[], name: string): { url?: string; values: string[] }[] {
-  const out: { url?: string; values: string[] }[] = [];
+function pluginServerDefinitions(files: readonly ProfilePreviewFile[], name: string): Pick<DaemonMcpCheckRequest, "url" | "values" | "envRefs">[] {
+  const out: Pick<DaemonMcpCheckRequest, "url" | "values" | "envRefs">[] = [];
   const strings = (value: unknown): string[] =>
     typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : value !== null && typeof value === "object" ? Object.values(value).filter((v): v is string => typeof v === "string") : [];
   for (const file of files) {
@@ -516,11 +544,13 @@ function pluginServerDefinitions(files: readonly ProfilePreviewFile[], name: str
     const record = doc as Record<string, unknown>;
     const servers = record.mcpServers !== null && typeof record.mcpServers === "object" ? (record.mcpServers as Record<string, unknown>) : record;
     const def = servers[name];
-    if (def === null || typeof def !== "object" || Array.isArray(def)) continue;
+    if (!isRecord(def)) continue;
     const server = def as Record<string, unknown>;
+    const envRefs = mcpEnvRefs(server);
     out.push({
       ...(typeof server.url === "string" ? { url: server.url } : {}),
-      values: [...strings(server.headers), ...strings(server.env), ...strings(server.args), ...strings(server.command)]
+      values: [...strings(server.headers), ...strings(server.http_headers), ...strings(server.env), ...strings(server.args), ...strings(server.command)],
+      ...(envRefs.length > 0 ? { envRefs } : {})
     });
   }
   return out;
@@ -547,7 +577,7 @@ async function pluginPointing(
       }))
     ];
     for (const definition of definitions) {
-      const { reason } = await client.daemonPointing({ agent, name, ...(definition.url ? { url: definition.url } : {}), values: definition.values });
+      const { reason } = await client.daemonPointing({ ...definition, agent, name });
       if (reason) {
         out.push({ name, reason });
         break;
@@ -557,11 +587,24 @@ async function pluginPointing(
   return out;
 }
 
-/** The MCP definition values a daemon-pointing check sends (plain values only; asked ones are unknown yet). */
-function plainValues(mcp: McpChange): string[] {
+/** What a daemon-pointing check reads in an MCP change: its plain values (asked ones are unknown yet) and the environment variables it names. */
+function writtenValues(mcp: McpChange): Pick<DaemonMcpCheckRequest, "values" | "envRefs"> {
   const values: string[] = [];
   for (const map of [mcp.env, mcp.headers]) for (const value of Object.values(map ?? {})) if (typeof value === "string") values.push(value);
-  return [...values, ...(mcp.args ?? []), ...(mcp.command ? [mcp.command] : [])];
+  const envRefs = mcpEnvRefs(mcp.advanced ?? {});
+  return { values: [...values, ...(mcp.args ?? []), ...(mcp.command ? [mcp.command] : [])], ...(envRefs.length > 0 ? { envRefs } : {}) };
+}
+
+/** What an update replaces of an MCP server: its current values there are not checked again. */
+function replacedParts(mcp: McpChange): Pick<DaemonMcpCheckRequest, "replaced"> {
+  const replaced: DaemonMcpReplaced = {
+    ...(mcp.env ? { env: Object.keys(mcp.env) } : {}),
+    ...(mcp.headers ? { headers: Object.keys(mcp.headers) } : {}),
+    ...(mcp.advanced ? { advanced: Object.keys(mcp.advanced) } : {}),
+    ...(mcp.args ? { args: true } : {}),
+    ...(mcp.command ? { command: true } : {})
+  };
+  return Object.keys(replaced).length > 0 ? { replaced } : {};
 }
 
 /**
@@ -575,14 +618,15 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
   const facts: ChangeFacts[] = [];
   let snapshot: AgentProfileSnapshot | undefined;
   const snap = async () => (snapshot ??= await client.snapshot(agent));
+  const namesOf = (store: Map<Agent, Required<ProfileTakenNames>>, target: Agent): Required<ProfileTakenNames> => {
+    let names = store.get(target);
+    if (!names) store.set(target, (names = { mcp: [], skill: [], command: [] }));
+    return names;
+  };
   // The names earlier changes of this batch write, per target agent and kind: the writes run in
   // order, so a later keep-both finds them taken (and gets the next suffix), exactly as on disk.
   const claimed = new Map<Agent, Required<ProfileTakenNames>>();
-  const takenOf = (target: Agent): Required<ProfileTakenNames> => {
-    let names = claimed.get(target);
-    if (!names) claimed.set(target, (names = { mcp: [], skill: [], command: [] }));
-    return names;
-  };
+  const takenOf = (target: Agent) => namesOf(claimed, target);
   const claim = (index: number, target: Agent, kind: "mcp" | "skill" | "command", name: string) => {
     const names = takenOf(target)[kind];
     if (names.includes(name)) {
@@ -594,13 +638,9 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
   // Names an earlier change deletes or renames (from and to). The agents' naming reads the disk,
   // which cannot know a name will be freed or taken half-way through the batch: a later change
   // landing on one of them is refused before the card rather than shown under a name it would
-  // not get (ruling: refuse, not predict).
+  // not get (refuse, not predict).
   const moved = new Map<Agent, Required<ProfileTakenNames>>();
-  const movedOf = (target: Agent): Required<ProfileTakenNames> => {
-    let names = moved.get(target);
-    if (!names) moved.set(target, (names = { mcp: [], skill: [], command: [] }));
-    return names;
-  };
+  const movedOf = (target: Agent) => namesOf(moved, target);
   const refuseMoved = (index: number, target: Agent, kind: "mcp" | "skill" | "command", names: readonly string[]) => {
     const hit = names.find((name) => movedOf(target)[kind].includes(name));
     if (hit !== undefined) {
@@ -617,7 +657,7 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
         const kind = changeKind(change)!;
         if (kind === "mcp") {
           const mcp = change.mcp!;
-          fact.pointing = (await client.daemonPointing({ agent, name: mcp.name!, ...(mcp.url ? { url: mcp.url } : {}), values: plainValues(mcp) })).reason;
+          fact.pointing = (await client.daemonPointing({ agent, name: mcp.name!, ...(mcp.url ? { url: mcp.url } : {}), ...writtenValues(mcp) })).reason;
         }
         if (kind === "plugin" && change.plugin!.plugin !== undefined) {
           fact.plugin = await client.pluginPreview(agent, change.plugin!.marketplace!, change.plugin!.plugin);
@@ -667,6 +707,10 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
         if (fact.item.kind === "mcp" || fact.item.kind === "hook" || fact.item.kind === "plugin" || fact.item.kind === "marketplace" || change.action === "update") {
           fact.detail = await client.item(agent, change.id!);
         }
+        if (change.mcp && fact.detail?.kind === "mcp") {
+          const refusal = updateTransportRefusal(change.mcp, fact.detail.mcp.transport);
+          if (refusal !== null) throw new ToolError("INVALID_ARGUMENT", `${where(index)}: ${refusal}`);
+        }
         // A delete frees the item's name; a rename frees the old one and takes the new one.
         const named = fact.item.kind === "mcp" || fact.item.kind === "skill" || fact.item.kind === "command" ? fact.item.kind : null;
         if (named !== null && change.action === "delete") movedOf(agent)[named].push(fact.item.name);
@@ -701,24 +745,33 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
         }
         if (change.action === "update" && change.mcp) {
           const detail = fact.detail?.kind === "mcp" ? fact.detail.mcp : undefined;
-          const url = change.mcp.url ?? detail?.url;
-          fact.pointing = (await client.daemonPointing({ agent, id: change.id!, name: change.mcp.name ?? fact.item.name, ...(url ? { url } : {}), values: plainValues(change.mcp) })).reason;
+          const switched = detail !== undefined && change.mcp.transport !== undefined && !sameTransportSide(change.mcp.transport, detail.transport);
+          const url = change.mcp.url ?? (switched ? undefined : detail?.url);
+          fact.pointing = (await client.daemonPointing({
+            agent,
+            id: change.id!,
+            name: change.mcp.name ?? fact.item.name,
+            ...(url ? { url } : {}),
+            ...writtenValues(change.mcp),
+            ...(switched ? { transportSwitched: true } : {}),
+            ...replacedParts(change.mcp)
+          })).reason;
         }
         break;
       }
       case "write_instructions": {
         fact.instructions = await client.instructions(agent);
         if (change.revision !== undefined && change.revision !== fact.instructions.info.revision) {
-          throw new ToolError("PROFILE_CONFLICT", `${where(index)}: the instruction file changed since revision ${JSON.stringify(clipText(change.revision, MAX_ECHO_CHARS))} was read; it is now at ${JSON.stringify(fact.instructions.info.revision)}. Re-read it and merge your change.`);
+          throw new ToolError("PROFILE_CONFLICT", `${where(index)}: the instruction file changed since revision ${quoted(change.revision)} was read; it is now at ${JSON.stringify(fact.instructions.info.revision)}. Re-read it and merge your change.`);
         }
         pins["instructions.revision"] = fact.instructions.info.revision;
         break;
       }
       case "import_pick": {
-        fact.importDetail = await client.importDetail(agent, change.importId!, change.onConflict ?? "fail", { picks: change.picks!, taken: takenOf(agent) });
+        fact.importDetail = await client.importDetail(agent, change.importId!, change.onConflict ?? "fail", change.picks!, takenOf(agent));
         const known = new Set(fact.importDetail.candidates.map((candidate) => candidate.ref));
         const missing = change.picks!.filter((ref) => !known.has(ref));
-        if (missing.length > 0) throw new ToolError("INVALID_ARGUMENT", `${where(index)}: the import has no item ${missing.slice(0, 3).map((ref) => JSON.stringify(clipText(ref, MAX_ECHO_CHARS))).join(", ")}.`);
+        if (missing.length > 0) throw new ToolError("INVALID_ARGUMENT", `${where(index)}: the import has no item ${missing.slice(0, 3).map(quoted).join(", ")}.`);
         // In pick order, as the import writes them.
         const byRef = new Map(fact.importDetail.candidates.map((candidate) => [candidate.ref, candidate]));
         for (const ref of new Set(change.picks!)) {
@@ -771,7 +824,7 @@ export async function verifyPins(api: DaemonApi, agent: Agent, changes: readonly
 
 const KIND_ONE: Record<ProfileItemKind, string> = { mcp: "MCP server", skill: "skill", plugin: "plugin", marketplace: "plugin marketplace", hook: "hook", command: "command" };
 
-function quoted(text: string): string {
+function ticked(text: string): string {
   return `\`${clipText(text, 80)}\``;
 }
 
@@ -780,22 +833,22 @@ export function changePhrase(agent: Agent, change: ProfileChange, fact: ChangeFa
   const label = CLI_LABELS[agent];
   const target = fact?.item;
   const kindOf = (item: ProfileItem | undefined) => (item ? KIND_ONE[item.kind] : "item");
-  const named = quoted(itemName(target, change.id));
+  const named = ticked(itemName(target, change.id));
   switch (change.action) {
     case "create": {
       const kind = changeKind(change)!;
       if (kind === "plugin") {
         const plugin = change.plugin!;
-        return plugin.spec !== undefined ? `install the plugin ${quoted(plugin.spec)} in ${label}` : `install the plugin ${quoted(plugin.plugin!)} from ${quoted(plugin.marketplace!)} in ${label}`;
+        return plugin.spec !== undefined ? `install the plugin ${ticked(plugin.spec)} in ${label}` : `install the plugin ${ticked(plugin.plugin!)} from ${ticked(plugin.marketplace!)} in ${label}`;
       }
       if (kind === "hook") return `add a ${clipText(change.hook!.event!, 40)} hook to ${label}`;
       if (kind === "marketplace") {
         const source = change.marketplace!.source;
         const name = change.marketplace!.name ?? (source.type === "github" ? source.repo : source.type === "git" ? redactUrlCredentials(source.url) : source.path);
-        return `add the plugin marketplace ${quoted(name)} to ${label}`;
+        return `add the plugin marketplace ${ticked(name)} to ${label}`;
       }
       const name = kind === "mcp" ? change.mcp!.name! : change[kind]!.name!;
-      return `add the ${KIND_ONE[kind]} ${quoted(kind === "command" ? `/${name}` : name)} to ${label}`;
+      return `add the ${KIND_ONE[kind]} ${ticked(kind === "command" ? `/${name}` : name)} to ${label}`;
     }
     case "update":
       return `change the ${kindOf(target)} ${named} in ${label}`;
@@ -966,12 +1019,6 @@ function skillFrontmatter(frontmatter: Record<string, unknown>, name: string): R
   return "name" in frontmatter ? { ...frontmatter, name } : { name, ...frontmatter };
 }
 
-/** The new document an update writes: the current one with the patch applied (frontmatter merged). */
-function updatedDocument(detail: ProfileItemDetail | undefined, patch: DocumentChange): { frontmatter: Record<string, unknown>; body: string } | null {
-  if (!detail || (detail.kind !== "skill" && detail.kind !== "command")) return null;
-  return { frontmatter: mergeFrontmatter(detail.document.frontmatter, patch.frontmatter ?? {}), body: patch.body ?? detail.document.body };
-}
-
 function itemFields(item: ProfileItem): ApprovalPreviewSection {
   const rows = [
     { label: "Kind", value: PROFILE_ITEM_KIND_LABELS[item.kind].one },
@@ -1068,7 +1115,7 @@ function pluginSections(plugin: ProfilePluginPreviewResponse, pointing: ChangeFa
 /** The card for the whole batch, from facts read now. */
 export function buildPreview(batch: BatchFacts, caller: ToolCaller): ApprovalPreview {
   const { agent, changes, facts } = batch;
-  const who = caller.kind === "thread" ? CALLER_LABELS[caller.agentId] ?? caller.agentId : "An agent";
+  const who = agentLabel(caller);
   const sections: ApprovalPreviewSection[] = [];
   const secretFields: { key: string; label: string }[] = [];
   const targets = new Set<Agent>([agent, ...changes.flatMap((change) => (change.toAgent ? [change.toAgent] : []))]);
@@ -1109,7 +1156,7 @@ export function buildPreview(batch: BatchFacts, caller: ToolCaller): ApprovalPre
           );
         } else if (kind === "plugin") {
           if (change.plugin!.spec !== undefined) {
-            sections.push({ kind: "warning", level: "danger", text: `OpenCode loads ${quoted(change.plugin!.spec)} as code (an npm package or a local file) in every OpenCode session. Orquester cannot show its contents here.` });
+            sections.push({ kind: "warning", level: "danger", text: `OpenCode loads ${ticked(change.plugin!.spec)} as code (an npm package or a local file) in every OpenCode session. Orquester cannot show its contents here.` });
           } else sections.push(...pluginSections(fact.plugin!, fact.pluginPointing));
         } else if (kind === "marketplace") {
           const source = change.marketplace!.source;
@@ -1140,12 +1187,15 @@ export function buildPreview(batch: BatchFacts, caller: ToolCaller): ApprovalPre
           sections.push(...built.sections);
           secretFields.push(...built.asked);
         } else if (kind === "skill" || kind === "command") {
-          const doc = updatedDocument(fact.detail, change[kind]!);
-          if (doc && fact.detail && (fact.detail.kind === "skill" || fact.detail.kind === "command")) {
-            const name = change[kind]!.name ?? fact.item!.name;
+          if (fact.detail?.kind === "skill" || fact.detail?.kind === "command") {
+            // The new document the update writes: the current one with the patch applied (frontmatter merged).
+            const patch = change[kind]!;
+            const current = fact.detail.document;
+            const merged = mergeFrontmatter(current.frontmatter, patch.frontmatter ?? {});
+            const name = patch.name ?? fact.item!.name;
             const file = kind === "skill" ? `${name}/SKILL.md` : `commands/${name}.md`;
-            const before = documentText(agent, fact.detail.document.frontmatter, fact.detail.document.body);
-            const after = documentText(agent, kind === "skill" ? skillFrontmatter(doc.frontmatter, name) : doc.frontmatter, doc.body);
+            const before = documentText(agent, current.frontmatter, current.body);
+            const after = documentText(agent, kind === "skill" ? skillFrontmatter(merged, name) : merged, patch.body ?? current.body);
             sections.push({ kind: "diff", title: `${file} — changes`, unifiedDiff: unifiedDiff(before, after, `a/${file}`, `b/${file}`) });
             sections.push({ kind: "code", title: `${file} — as it will be`, language: "markdown", text: after });
             const others = kind === "skill" ? (fact.files?.files ?? []).filter((entry) => entry.path !== "SKILL.md") : [];
@@ -1157,10 +1207,17 @@ export function buildPreview(batch: BatchFacts, caller: ToolCaller): ApprovalPre
           const next = {
             event: hook.event ?? current.event,
             matcher: hook.matcher === null ? undefined : hook.matcher ?? current.matcher,
-            command: hook.command ?? current.command
+            command: hook.command ?? current.command,
+            timeoutSec: hook.timeoutSec === null ? undefined : hook.timeoutSec ?? current.timeoutSec
           };
+          const rows = [{ label: "Event", value: next.event }];
+          if (next.matcher) rows.push({ label: "Matcher", value: next.matcher });
+          else if (current.matcher) rows.push({ label: "Matcher", value: `removed, so it runs on every such event (was ${current.matcher})` });
+          const seconds = (value: number | undefined) => (value ? `${value} s` : "the default");
+          if (next.timeoutSec !== current.timeoutSec) rows.push({ label: "Timeout", value: `${seconds(next.timeoutSec)} (was ${seconds(current.timeoutSec)})` });
+          else if (next.timeoutSec) rows.push({ label: "Timeout", value: seconds(next.timeoutSec) });
           sections.push(
-            { kind: "fields", rows: [{ label: "Event", value: next.event }, ...(next.matcher ? [{ label: "Matcher", value: next.matcher }] : [])] },
+            { kind: "fields", rows },
             { kind: "diff", title: "Command", unifiedDiff: unifiedDiff(`${current.command}\n`, `${next.command}\n`, "a/command", "b/command") },
             { kind: "code", title: "Command it will run", language: "bash", text: next.command }
           );

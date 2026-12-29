@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/import/git-clone.ts
 //!
-//! Agent profile imports: the default `git clone` (spec §6): argv only (no shell), a shallow single-branch clone with no tags and
+//! Agent profile imports: the default `git clone`: argv only (no shell), a shallow single-branch clone with no tags and
 //! `core.symlinks=false`, the agent-CLI environment (no daemon secrets) plus git's no-prompt switches, a protocol allowlist, and a
 //! deadline after which the process group is killed.
 //!
@@ -45,7 +45,7 @@ fn git_clone_args(url: &str, r#ref: Option<&str>, dest: &str) -> Vec<String> {
 fn detail(text: &str) -> String {
     let redacted = redact_cli_output(text, &RedactCliOutputOptions::default());
     let trimmed = str16::trim(&redacted);
-    if str16::len(trimmed) > DETAIL_MAX { format!("{}…", str16::slice(trimmed, 0, DETAIL_MAX as i64 - 1)) } else { trimmed.to_owned() }
+    if str16::len(trimmed) > DETAIL_MAX { format!("{}…", str16::head(trimmed, DETAIL_MAX - 1)) } else { trimmed.to_owned() }
 }
 
 /// The default [`GitCloneFn`]. Every failure is a 400 `IMPORT_FAILED` with git's redacted stderr.

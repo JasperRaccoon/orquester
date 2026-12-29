@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT): apps/server/src/orchestration/ThreadLiveEventCoalescer.ts:18-94
 // and apps/server/src/orchestration/ActivityPayloadProjection.ts:505-643
 /**
- * `tool.updated` coalescing and the two snapshot-time drops (spec §5.6).
+ * `tool.updated` coalescing and the two snapshot-time drops.
  *
  * Coalescing: `item.updated` coalesces to the latest per stable tool-call id
  * **within the same turn** inside a 50 ms window, capped at 512 pending rows;
@@ -17,39 +17,31 @@
  * leave the dropped update unrepresented.
  */
 
-import { slimActivityPayload, type ThreadActivityItem } from "@orquester/api/agent-chat";
+import { asTrimmedString, slimActivityPayload, type ThreadActivityItem } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
-/** §5.6: the coalescing window. */
+/** The coalescing window. */
 export const COALESCE_WINDOW_MS = 50;
-/** §5.6: past this many pending rows the window is closed early. */
+/** Past this many pending rows the window is closed early. */
 export const MAX_PENDING_UPDATES = 512;
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function asTrimmedString(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
 
 /**
  * The stable tool-call identity a coalescing run keys on. Only a real id
  * counts: labels are not unique when tools execute in parallel, so an
  * anonymous call must pass through rather than swallow its siblings.
  */
-function stableToolCallId(activity: ThreadActivityItem): string | null {
+export function stableToolCallId(activity: ThreadActivityItem): string | null {
   const payload = asRecord(activity.payload);
   if (payload === null) {
     return null;
   }
   const nested = asRecord(payload.data);
-  return asTrimmedString(payload.toolUseId) ?? asTrimmedString(nested?.toolUseId) ?? null;
+  return (
+    asTrimmedString(payload.toolUseId) ??
+    asTrimmedString(payload.toolCallId) ??
+    asTrimmedString(nested?.toolUseId) ??
+    asTrimmedString(nested?.toolCallId)
+  );
 }
 
 function coalesceKey(activity: ThreadActivityItem, identity: string): string {
@@ -84,7 +76,7 @@ export function coalesceToolUpdates(
 }
 
 // ---------------------------------------------------------------------------
-// Snapshot-time drops (§5.6)
+// Snapshot-time drops
 // ---------------------------------------------------------------------------
 
 /**
@@ -127,8 +119,8 @@ function dropStaleContextWindowActivities(
 
 /**
  * Identity used to retain only the newest lifecycle row for each call.
- * Prefer the stable `toolUseId`, then the nested one, and finally the
- * itemType/label/detail triple. Rows with no identity are left untouched.
+ * Prefer the stable tool-call id, and else the itemType/label/detail triple.
+ * Rows with no identity are left untouched.
  *
  * The label normalisation mirrors the clients' `normalizeCompactToolLabel`: a
  * completion's title may gain a trailing "complete"/"completed" the in-flight
@@ -193,37 +185,30 @@ function dropSupersededToolUpdatedActivities(
 }
 
 /**
- * §5.6 slimming for one activity row, on the way OUT. The full payload stays
+ * Slimming for one activity row, on the way OUT. The full payload stays
  * on disk; `GET …/items/:itemId` is the one read that serves it unslimmed, and
  * is what the UI's "load full output" affordance fetches.
  *
- * A `tool.updated` row was already slimmed at write time (§5.6's one
+ * A `tool.updated` row was already slimmed at write time (one
  * exception), and `slimActivityPayload` returns its argument by reference when
  * nothing needed slimming — so a row that is already small costs no
  * allocation and keeps its identity, which the client's row memoisation
  * depends on.
- *
- * Never throws: W2 owns the slimmer, and a failure there must cost the row its
- * size, not its existence.
  */
-function slimActivity(activity: ThreadActivityItem): ThreadActivityItem {
-  try {
-    const payload = slimActivityPayload(activity.payload);
-    return payload === activity.payload ? activity : { ...activity, payload };
-  } catch {
-    return activity;
-  }
+export function slimActivity(activity: ThreadActivityItem): ThreadActivityItem {
+  const payload = slimActivityPayload(activity.payload);
+  return payload === activity.payload ? activity : { ...activity, payload };
 }
 
 /**
- * §5.6 slimming for a whole domain event, on the way out. Anything that is not
+ * Slimming for a whole domain event, on the way out. Anything that is not
  * an activity row passes through by reference.
  *
  * This is the hook the LIVE stream needs (`server/stream.ts`): without it the
  * per-stream byte budget is charged the full persisted payload, so a client on
  * a slow link is cut with "the live event buffer is full" on ordinary tool
  * output, and `payload.truncated` never reaches the UI so "load full output"
- * can never appear (R5 #1).
+ * can never appear.
  */
 export function slimActivityEvent<TEvent extends { type: string; payload: unknown }>(
   event: TEvent
@@ -243,15 +228,9 @@ export function slimActivityEvent<TEvent extends { type: string; payload: unknow
 }
 
 /**
- * The §5.6 read projection: the two snapshot-time drops, then slimming.
- *
- * This is T3's "single choke point every read passes through"
- * (`ActivityPayloadProjection.ts:645-689`, `projectThreadDetailSnapshot`),
- * which applies `projectActivityPayload` alongside the drops rather than
- * leaving the second half to each caller. Slimming last is deliberate: the
- * drops match on `toolUseId`, `itemType`, `title` and `detail`, and the
- * allow-list rebuild can elide a `detail` — dropping first keeps the matching
- * honest.
+ * The read projection: the two snapshot drops, then slimming. Slimming is last
+ * because the drops match on `toolUseId`, `itemType`, `title` and `detail`, and
+ * slimming can elide a `detail`.
  */
 export function projectSnapshotActivities(
   activities: readonly ThreadActivityItem[]

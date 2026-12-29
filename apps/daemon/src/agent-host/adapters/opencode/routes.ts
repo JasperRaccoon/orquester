@@ -1,13 +1,13 @@
 /**
- * Agent host — the exact OpenCode routes this adapter uses, in one place
- * (spec §4.5 OpenCode), plus the request/response views they exchange.
+ * Agent host — the exact OpenCode routes this adapter uses, in one place,
+ * plus the request/response views they exchange.
  *
  * 1.18.5 ships **three** spellings of "reply to a permission" (fixtures README
  * observation 3):
  *
  * ```
  * POST /permission/{requestID}/reply                             ← the one that works
- * POST /session/{sessionID}/permissions/{permissionID}           ← the SDK trap §4.5 names
+ * POST /session/{sessionID}/permissions/{permissionID}           ← the SDK trap
  * POST /api/session/{sessionID}/permission/{requestID}/reply     ← new in 1.18.5
  * ```
  *
@@ -15,7 +15,7 @@
  * call site later.
  */
 
-import type { OpenCodeMessageInfo, OpenCodePart, OpenCodeSessionInfo } from "./protocol.ts";
+import type { OpenCodeMessageInfo, OpenCodePart } from "./protocol.ts";
 import type { OpenCodePermissionRuleset } from "./ruleset.ts";
 
 export const openCodeRoutes = {
@@ -40,7 +40,7 @@ export const openCodeRoutes = {
   fork: (id: string) => `/session/${id}/fork`,
   permissionReply: (requestId: string) => `/permission/${requestId}/reply`,
   questionReply: (requestId: string) => `/question/${requestId}/reply`,
-  /** The route T3 never calls; §6.2's `/dismiss` uses it. */
+  /** The route T3 never calls; the `/dismiss` uses it. */
   questionReject: (requestId: string) => `/question/${requestId}/reject`,
   /** `POST {name, config}`: add an MCP server to the directory's instance, in memory (`session-tools.ts`). */
   mcp: "/mcp",
@@ -111,7 +111,6 @@ export interface SummarizeBody {
 export interface ForkBody {
   /** Absent = fork the whole history (and re-mint every message id). */
   messageID?: string;
-  directory?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -132,9 +131,6 @@ export interface OpenCodeCommandRow {
   source?: string;
   /** Present on every row in 1.18.5, but one optional field from throwing. */
   hints?: string[];
-  agent?: string;
-  model?: string;
-  subtask?: boolean;
 }
 
 export interface OpenCodeAgentRow {
@@ -156,7 +152,7 @@ export interface OpenCodeModelRow {
   /** An **object**, not an array — and its values name the reasoning effort. */
   variants?: Record<string, { reasoning?: { effort?: string } } | undefined>;
   /**
-   * `context` is the model's window — §7.6's denominator. Present on every row
+   * `context` is the model's window — the denominator. Present on every row
    * in 1.18.5, optional here because a provider the catalogue only partly
    * describes must degrade the meter, not break the snapshot.
    */
@@ -175,5 +171,3 @@ export interface ProviderListResponse {
   connected: string[];
   default?: Record<string, string>;
 }
-
-export type { OpenCodeSessionInfo };

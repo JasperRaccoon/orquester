@@ -1,11 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { UsageAccount } from "@orquester/api";
+import { claudeUsageFixture } from "./usage-claude.testing.ts";
 import { parseClaudeUsage } from "./usage-parse.ts";
-import { createClaudeSource } from "./usage-sources.ts";
 import { aggregateWorstAccountUsage } from "./index.ts";
 
 const NOW = Date.parse("2026-08-17T00:00:00Z");
@@ -108,63 +105,28 @@ test("aggregateWorstAccountUsage carries scoped windows on account rows and the 
 });
 
 test("stale last-known reading drops scoped windows whose reset has passed", async (t) => {
-  const savedEnv = process.env.CLAUDE_CONFIG_DIR;
-  delete process.env.CLAUDE_CONFIG_DIR;
-  t.after(() => {
-    if (savedEnv === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-    else process.env.CLAUDE_CONFIG_DIR = savedEnv;
-  });
-
-  const claudeHome = await mkdtemp(join(tmpdir(), "orq-usage-scoped-"));
-  const userhome = await mkdtemp(join(tmpdir(), "orq-usage-scoped-home-"));
-  t.after(async () => {
-    await rm(claudeHome, { recursive: true, force: true });
-    await rm(userhome, { recursive: true, force: true });
-  });
-
-  // Token expires 90m after the first (successful) fetch.
-  await writeFile(
-    join(claudeHome, ".credentials.json"),
-    JSON.stringify({ claudeAiOauth: { accessToken: "tok", expiresAt: NOW + 90 * 60_000, subscriptionType: "max" } })
-  );
-
-  let clock = NOW;
-  let fetches = 0;
-  t.mock.method(globalThis, "fetch", (async () => {
-    fetches++;
-    return {
-      ok: true,
-      status: 200,
-      headers: { get: () => null },
-      json: async () => ({
-        seven_day: { utilization: 96, resets_at: new Date(NOW + 4 * 3_600_000).toISOString() },
-        limits: [
-          {
-            kind: "weekly_scoped",
-            percent: 100,
-            // Fable window resets 1h after the fetch
-            resets_at: new Date(NOW + 3_600_000).toISOString(),
-            scope: { model: { display_name: "Fable" } }
-          }
-        ]
-      })
-    } as unknown as Response;
-  }) as unknown as typeof fetch);
-  const source = createClaudeSource({
-    userhome,
-    claudeHome,
-    now: () => clock
+  const { source, state } = await claudeUsageFixture(t, NOW, {
+    seven_day: { utilization: 96, resets_at: new Date(NOW + 4 * 3_600_000).toISOString() },
+    limits: [
+      {
+        kind: "weekly_scoped",
+        percent: 100,
+        // Fable window resets 1h after the fetch
+        resets_at: new Date(NOW + 3_600_000).toISOString(),
+        scope: { model: { display_name: "Fable" } }
+      }
+    ]
   });
 
   const fresh = await source();
-  assert.equal(fetches, 1);
+  assert.equal(state.fetches, 1);
   assert.equal(fresh?.scopedWindows?.[0].percent, 100);
 
   // 2h later: token expired (no refetch) and the Fable window has reset — the
   // served last-known reading must not keep claiming Fable is at 100%.
-  clock = NOW + 2 * 3_600_000;
+  state.clock = NOW + 2 * 3_600_000;
   const served = await source();
-  assert.equal(fetches, 1, "expired token must not refetch");
+  assert.equal(state.fetches, 1, "expired token must not refetch");
   assert.equal(served?.stale, true);
   assert.equal(served?.weekly?.percent, 96); // still inside its window → kept
   assert.equal(served?.scopedWindows, undefined); // Fable window reset → dead reading

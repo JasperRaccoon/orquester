@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-host/ingestion/session-status.ts
 //!
-//! Runtime session/turn lifecycle → `thread.session-set` (spec §5.1).
+//! Runtime session/turn lifecycle → `thread.session-set`.
 //!
 //! `session.*`, `thread.started`, the turn lifecycle and `runtime.error` all fold onto one [`ThreadSessionState`]. The turn itself is
 //! settled **by the fold from session status**, not by `turn.completed`: leaving `running` for `idle`/`ready` settles it `completed`, for
 //! `stopped` `interrupted`, for `error` `failed`. That keeps a late checkpoint or diff from extending the recorded duration.
 //!
-//! There is no `interrupted` session status: §5.1 folds it into `stopped`.
+//! There is no `interrupted` session status: it is folded into `stopped`.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeEvent, RuntimeEventBody, RuntimeEventType, RuntimeSessionExitKind, RuntimeSessionState, RuntimeTurnState, ThreadSessionState,
     ThreadSessionStatus,
@@ -28,8 +28,7 @@ pub const fn is_session_lifecycle_event(event: &RuntimeEvent) -> bool {
     )
 }
 
-/// TS also takes a `waiting` and any unknown state here, both as `running`; [`RuntimeSessionState`] is closed, so an adapter that sees one
-/// on the wire (Codex's `thread/status/changed` active flag) has to emit `Running` for it (§5.1).
+/// TS maps an unknown state to `running`; [`RuntimeSessionState`] is closed, so there is none here.
 const fn thread_status_from_runtime_state(state: RuntimeSessionState) -> ThreadSessionStatus {
     match state {
         RuntimeSessionState::Starting => ThreadSessionStatus::Starting,
@@ -78,8 +77,8 @@ pub fn next_session_state(input: NextSessionStateInput<'_>) -> ThreadSessionStat
         RuntimeEventBody::SessionStateChanged(payload) => thread_status_from_runtime_state(payload.state),
         RuntimeEventBody::TurnStarted(_) => ThreadSessionStatus::Running,
         RuntimeEventBody::SessionExited(_) | RuntimeEventBody::TurnAborted(_) => ThreadSessionStatus::Stopped,
-        // The WHOLE `RuntimeTurnState` vocabulary counts here, because §5.1 settles the turn from the session status and nowhere else:
-        // letting `interrupted`/`cancelled` fall through to `ready` would record every user Stop as a completed turn (R5 #2).
+        // The WHOLE `RuntimeTurnState` vocabulary counts here, because ingestion settles the turn from the session status and nowhere
+        // else: letting `interrupted`/`cancelled` fall through to `ready` would record every user Stop as a completed turn.
         RuntimeEventBody::TurnCompleted(payload) => turn_status_from_turn_state(payload.state),
         RuntimeEventBody::RuntimeError(_) => ThreadSessionStatus::Error,
         // A provider thread/session start notification can arrive during an active turn; preserve that lifecycle state.

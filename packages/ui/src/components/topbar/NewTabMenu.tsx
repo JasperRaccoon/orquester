@@ -21,9 +21,10 @@ import { getRegistryIcon } from "../../icons";
 import { useMediaQuery, useRegistry } from "../../hooks";
 import { useAppStore, useCurrentContext, type TabContext } from "../../store/app";
 import { cn } from "../../lib/cn";
-import { launchWithNotice } from "../../lib/launch-notice";
+import { launchWithNotice, noticeOnFailure } from "../../lib/launch-notice";
 import { canOpenChat } from "../../lib/session-kind";
 import { copyText } from "../../lib/clipboard";
+import { isComposingKey } from "../../lib/ime";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { isWhiteboardFile, whiteboardTitle, whiteboardsDirOf } from "../../lib/whiteboard";
 // boxes:
@@ -36,7 +37,6 @@ import { bestEntry, filterEntries, type LaunchEntry } from "./new-tab.logic";
 /** An entry of the launcher that is not an agent (those carry their own row). */
 interface PlainEntry extends LaunchEntry {
   icon: React.ReactNode;
-  title?: string;
   run: () => void;
 }
 
@@ -86,7 +86,7 @@ function useVmDesktopNote(projectPath: string, inVm: boolean): string | null {
 }
 
 /**
- * Why the host cannot run desktops (spec §10.2), with a button that installs its
+ * Why the host cannot run desktops, with a button that installs its
  * missing packages when the daemon can run apt-get as root (else the command to copy).
  */
 const DesktopHostGap: React.FC = () => {
@@ -120,7 +120,7 @@ const DesktopHostGap: React.FC = () => {
           <code className="min-w-0 flex-1 break-all rounded bg-neutral-950 px-1.5 py-1 font-mono text-micro text-neutral-300">{hint}</code>
           <IconButton
             label={copied ? "Copied" : "Copy install command"}
-            onClick={() => void copyText(hint).then(() => setCopied(true))}
+            onClick={() => void copyText(hint).then(setCopied)}
           >
             <Copy size={13} />
           </IconButton>
@@ -163,7 +163,7 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
   const openWhiteboard = useAppStore((s) => s.openWhiteboard);
   const whiteboardsOn = useAppStore((s) => isGlobalPluginEnabled(s.plugins, EXCALIDRAW_PLUGIN_ID));
   const registry = useRegistry();
-  // boxes: a box project offers agent chats and plain shells of the box's OS (spec §8.8);
+  // boxes: a box project offers agent chats and plain shells of the box's OS;
   // desktops in a Linux VM run inside it, and are not offered in macOS / Windows VMs.
   const boxView = useProjectBox(projectPath, ctx.project.box);
   const boxGates = newTabMenuGates(boxView?.info);
@@ -171,8 +171,8 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
 
   const shells = boxShellChoices(registry.shells.filter((s) => s.enabled), boxView?.info.kind ?? null);
   // Only installed agents an adapter can actually drive: agent tabs are chat
-  // only now (§1), so a catalog row with no `chat` block (the detect-only
-  // `deepseek`) has no launch path left and must not be offered one (§5.3).
+  // only now, so a catalog row with no `chat` block (the detect-only
+  // `deepseek`) has no launch path left and must not be offered one.
   const agents = registry.agents.filter((a) =>
     a.enabled && canOpenChat(a.id) && !(boxView?.info && a.chat?.adapter === "antigravity")
   );
@@ -212,7 +212,7 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
           }
         ]
       : []),
-    { id: "todo", label: "New to-do list", keywords: "tasks", icon: <ListTodo size={15} />, run: () => void createTodo("project", ctx.key, "to-dos") },
+    { id: "todo", label: "New to-do list", keywords: "tasks", icon: <ListTodo size={15} />, run: () => void noticeOnFailure(createTodo("project", ctx.key, "to-dos"), "Could not create the to-do list") },
     ...(whiteboardsOn
       ? [{ id: "whiteboard", label: "New whiteboard", keywords: "excalidraw drawing", icon: <PenTool size={15} />, run: () => void createWhiteboard() }]
       : [])
@@ -279,7 +279,7 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
     // An input method's own keys (picking a candidate) are not the menu's.
-    if (event.nativeEvent.isComposing) return;
+    if (isComposingKey(event)) return;
     const typing = event.target instanceof HTMLInputElement;
     // The search field of an agent's models keeps its own keys.
     if (typing && event.target !== inputRef.current) return;
@@ -306,7 +306,7 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
     }
   };
   const plain = (entry: PlainEntry) => (
-    <LaunchRow key={entry.id} id={entry.id} icon={entry.icon} label={entry.label} title={entry.title ?? entry.label} onLaunch={entry.run} />
+    <LaunchRow key={entry.id} id={entry.id} icon={entry.icon} label={entry.label} title={entry.label} onLaunch={entry.run} />
   );
   const twoColumns = (shownAgents.length > 0 || !filtering) && (side.length > 0 || !filtering);
 
@@ -417,7 +417,7 @@ const WorkspaceMenu: React.FC<{ contextKey: string }> = ({ contextKey }) => {
   const openTodo = useAppStore((s) => s.openTodo);
   return (
     <>
-      <DropdownItem icon={<Plus size={14} />} onClick={() => void createTodo("workspace", contextKey)}>
+      <DropdownItem icon={<Plus size={14} />} onClick={() => void noticeOnFailure(createTodo("workspace", contextKey), "Could not create the to-do list")}>
         New to-do list
       </DropdownItem>
       {todos

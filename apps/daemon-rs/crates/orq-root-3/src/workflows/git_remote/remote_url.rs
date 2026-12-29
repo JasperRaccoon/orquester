@@ -1,8 +1,7 @@
 //! Port of apps/daemon/src/workflows/git-remote/remote-url.ts
 //!
-//! Pure helpers over git remote URLs: the repo key one git-trigger poller is shared under, the display name a trigger card shows,
-//! and the shape check every URL passes before it reaches `git ls-remote` / `git clone` (spec
-//! 2026-09-28-automated-workflows-design.md §6.2, §5.10).
+//! Pure helpers over git remote URLs: the repo key one git-trigger poller is shared under, and the shape check
+//! every URL passes before it reaches `git ls-remote` / `git clone`.
 use rt::str16;
 
 /// A remote URL split into its host (lowercased, no port, no userinfo) and its path segments.
@@ -20,10 +19,14 @@ const HOST_ALIASES: &[(&str, &str)] = &[
     ("ssh.bitbucket.org", "bitbucket.org"),
     ("www.bitbucket.org", "bitbucket.org"),
     ("altssh.bitbucket.org", "bitbucket.org"),
+    ("altssh.gitlab.com", "gitlab.com"),
 ];
 
 /// Forges whose repo path is always exactly `owner/repo` (anything after is a browse suffix).
 const TWO_SEGMENT_HOSTS: &[&str] = &["github.com", "bitbucket.org"];
+
+/// Hosts that are no Bitbucket Server: there `scm`, `projects` and `repos` are ordinary names.
+const NOT_BITBUCKET_SERVER: [&str; 3] = ["github.com", "bitbucket.org", "gitlab.com"];
 
 /// Why `url` may not be handed to git, or `None` when it may. Accepted: `https://`, `http://`, `ssh://`, `git://` and the scp-like
 /// `[user@]host:path`. Refused: anything starting with `-` (an option to git), whitespace/control characters, `file://`, local paths
@@ -75,7 +78,9 @@ pub fn parse_remote_url(input: &str) -> Option<ParsedRemote> {
     if let Some(last) = segments.last_mut() {
         *last = without_git_suffix(last);
     }
-    let mut segments = dc_segments(&segments).unwrap_or(segments);
+    if !NOT_BITBUCKET_SERVER.contains(&host.as_str()) {
+        segments = dc_segments(&segments).unwrap_or(segments);
+    }
     if TWO_SEGMENT_HOSTS.contains(&host.as_str()) {
         segments = segments.iter().take(2).map(|segment| without_git_suffix(segment)).collect();
     }
@@ -115,12 +120,6 @@ fn dc_segments(segments: &[String]) -> Option<Vec<String>> {
 pub fn repo_key_of(url: &str) -> Option<String> {
     let parsed = parse_remote_url(url)?;
     Some(format!("{}/{}", parsed.host, parsed.segments.join("/")).to_lowercase())
-}
-
-/// "owner/repo" as the trigger card shows it (original case; DC `PROJECT/repo`, a GitLab subgroup `group/sub/repo`). Falls back to
-/// the trimmed input when it cannot be parsed.
-pub fn repo_display_name(url: &str) -> String {
-    parse_remote_url(url).map_or_else(|| str16::trim(url).to_owned(), |parsed| parsed.segments.join("/"))
 }
 
 /// The URL with its credentials removed, so a remote read off a checkout (or typed into a trigger) never carries a token into a

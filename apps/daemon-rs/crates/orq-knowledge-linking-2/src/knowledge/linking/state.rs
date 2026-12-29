@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/linking/state.ts
 //!
 //! Knowledge Graph linking: `state.json` on disk (`knowledge_state_path(appdir)`, schema in `config_pkg/knowledge_linking.rs`). Writes are atomic
-//! (temp + rename) and serialized; a file that does not read is moved aside (`state.json.unreadable-<time>`) and the state starts empty, so a hand
+//! (temp + rename) and serialized; a file that does not parse is moved aside (`state.json.unreadable-<time>`) and the state starts empty, so a hand
 //! edit never stops linking and is never silently overwritten.
 //!
 //! A file a newer Orquester wrote (a higher `version`, e.g. after a rollback) is kept in place: [`LinkingStateFile::newer`] says so, and the service
@@ -10,9 +10,10 @@
 use orq_config_3::config_pkg::{
     KnowledgeLinkingStateRead, KnowledgeLinkingStateRecord, empty_knowledge_linking_state, read_knowledge_linking_state, serialize_knowledge_linking_state,
 };
+use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
 use rt::date::Date;
-use rt::fs::{MkdirOptions, WriteFileOptions};
-use rt::{Promise, Result, crypto, fs, json, path, re};
+use rt::fs::MkdirOptions;
+use rt::{Promise, Result, fs, json, path, re};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -30,9 +31,7 @@ pub(super) fn write_after(before: Promise<()>, file: String, text: String) -> Pr
     rt::spawn(async move {
         before.await;
         fs::mkdir(&path::dirname(&file), MkdirOptions { mode: 0o700, ..MkdirOptions::RECURSIVE }).await?;
-        let tmp = format!("{file}.{}.tmp", crypto::random_uuid());
-        fs::write_file_with(&tmp, text, WriteFileOptions::new().mode(0o600)).await?;
-        fs::rename(&tmp, &file).await
+        write_file_atomic(&file, text).await
     })
 }
 
@@ -58,11 +57,11 @@ impl LinkingStateFile {
     pub fn newer(&self) -> Option<NewerLinkingState> {
         self.newer.get()
     }
-    /// The state on disk; empty when there is no file or it does not read (it is moved aside). Never fails.
-    pub async fn load(&self) -> KnowledgeLinkingStateRecord {
+    /// The state on disk, empty when there is no file. Fails when there is one and reading it fails: linking on an empty state would write over it.
+    pub async fn load(&self) -> Result<KnowledgeLinkingStateRecord> {
         self.newer.set(None);
-        let Ok(text) = fs::read_file_to_string(&self.path).await else { return empty_knowledge_linking_state() };
-        match json::parse(&text).and_then(|value| read_knowledge_linking_state(&value)) {
+        let Some(text) = read_text_or_null(&self.path).await? else { return Ok(empty_knowledge_linking_state()) };
+        Ok(match json::parse(&text).and_then(|value| read_knowledge_linking_state(&value)) {
             Ok(read) => {
                 if let KnowledgeLinkingStateRead::Newer { version, intact, .. } = &read {
                     self.newer.set(Some(NewerLinkingState { version: *version, writable: *intact }));
@@ -74,7 +73,7 @@ impl LinkingStateFile {
                 let _ = fs::rename(&self.path, &format!("{}.unreadable-{time}", self.path)).await;
                 empty_knowledge_linking_state()
             }
-        }
+        })
     }
     /// Resolves once every write asked for so far has landed (or failed).
     pub fn flush(&self) -> Promise<()> {
@@ -98,3 +97,7 @@ impl LinkingStateFile {
         next
     }
 }
+
+#[cfg(test)]
+#[path = "state_test.rs"]
+mod state_test;

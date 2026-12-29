@@ -1,5 +1,5 @@
 /**
- * The decisions of the client-side icon shrink (spec 2026-10-18 §3a), as pure
+ * The decisions of the client-side icon shrink, as pure
  * functions over measured sizes — `shrink.ts` is the thin canvas wrapper that
  * measures and encodes.
  */
@@ -66,11 +66,4 @@ export function nextShrinkStep(attempt: ShrinkAttempt, bytes: number): ShrinkSte
     return { kind: "give-up", reason: IMAGE_TOO_LARGE };
   }
   return { kind: "encode", attempt: { ...attempt, width, height } };
-}
-
-/** "6.3 MB", "84 KB", "512 B". */
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

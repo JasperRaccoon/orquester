@@ -13,7 +13,7 @@ import {
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import type { DeviceAssetSource } from "./model.ts";
+import type { DeviceModelSource } from "./model.ts";
 import { createDisplayProjection, createDisplayViewPoint, updateDisplayUv, type PhoneDisplayLayout } from "./phoneScene.ts";
 
 /** GLB resources belong to one viewer; the live framebuffer texture belongs to its stream presentation. */
@@ -150,7 +150,7 @@ function bakeDisplayTransform(root: Object3D) {
 const isIdentity = (matrix: Matrix4) =>
   matrix.elements.every((value, index) => Math.abs(value - (index % 5 === 0 ? 1 : 0)) <= 1e-6);
 
-export async function loadDeviceModel(source: DeviceAssetSource, signal: AbortSignal) {
+export async function loadDeviceModel(source: DeviceModelSource, signal: AbortSignal) {
   const response = await fetch(source.url, { signal });
   if (!response.ok) throw new Error(`Device model request failed: ${response.status}`);
   const data = await response.arrayBuffer();

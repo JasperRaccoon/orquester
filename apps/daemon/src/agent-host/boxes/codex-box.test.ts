@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile, chmod } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -15,7 +15,7 @@ import type { HostThreadBox } from "../host-protocol.ts";
 import { RawFrameLog } from "../store/raw-log.ts";
 import { createAgentHostBoxes } from "./index.ts";
 import { readMcpBridgeEntry } from "./mcp-bridge-registry.ts";
-import { recordingSync, writeReplayPeer } from "./testing.ts";
+import { recordingSync, writeLoginShell, writeReplayPeer } from "./testing.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "../../../test/fixtures/codex/01-initialize-thread-start-text-turn.ndjson");
 
@@ -29,14 +29,12 @@ interface Frame {
 test("Codex in a box: app-server spawned there, logged in with chatgptAuthTokens, refresh answered by the broker, MCP bridged (fixture 01 replayed)", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "codex-box-home-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  await mkdir(join(home, ".local", "bin"), { recursive: true });
-  await writeFile(join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', "utf8");
-  await chmod(join(home, "sh"), 0o755);
+  await writeLoginShell(home);
   const appdir = await mkdtemp(join(tmpdir(), "codex-box-appdir-"));
   t.after(() => rm(appdir, { recursive: true, force: true }));
   // The box's `codex`: a peer answering every request with fixture 01's recorded frames; the
-  // login and the refresh request it raises right after are the frames the spikes doc records
-  // (spike 2: `{type: "chatgptAuthTokens"}`, then `{reason: "unauthorized", previousAccountId}`).
+  // login and the refresh request it raises right after are as recorded live (
+  // `{type: "chatgptAuthTokens"}`, then `{reason: "unauthorized", previousAccountId}`).
   const peer = writeReplayPeer(FIXTURE, {
     version: "codex-cli 0.159.0",
     results: {
@@ -48,7 +46,8 @@ test("Codex in a box: app-server spawned there, logged in with chatgptAuthTokens
         config: {
           mcp_servers: {
             github: { command: "gh-mcp", args: ["--stdio"], env: { GITHUB_TOKEN: "" } },
-            "local-db": { command: "db-mcp", args: [], env: { DB_PASSWORD: "" } }
+            "local-db": { command: "db-mcp", args: [], env: { DB_PASSWORD: "" }, env_vars: ["GH_TOKEN"] },
+            tracker: { command: "tracker-mcp", args: [], env_vars: ["GITHUB_TOKEN"] }
           }
         },
         origins: {},
@@ -70,7 +69,7 @@ test("Codex in a box: app-server spawned there, logged in with chatgptAuthTokens
   await mkdir(accountHome, { recursive: true });
   await writeFile(
     join(accountHome, "config.toml"),
-    '[mcp_servers.github]\ncommand = "gh-mcp"\nargs = ["--stdio"]\nenv = { GITHUB_TOKEN = "ghp_host_secret" }\n\n[mcp_servers.local-db]\ncommand = "db-mcp"\nenv = { DB_PASSWORD = "db-host-secret" }\n',
+    '[mcp_servers.github]\ncommand = "gh-mcp"\nargs = ["--stdio"]\nenv = { GITHUB_TOKEN = "ghp_host_secret" }\n\n[mcp_servers.local-db]\ncommand = "db-mcp"\nenv = { DB_PASSWORD = "db-host-secret" }\nenv_vars = ["GH_TOKEN"]\n\n[mcp_servers.tracker]\ncommand = "tracker-mcp"\nenv_vars = ["GITHUB_TOKEN"]\n',
     "utf8"
   );
   await mkdir(dirname(boxMcpSettingsPath(appdir)), { recursive: true });
@@ -97,7 +96,7 @@ test("Codex in a box: app-server spawned there, logged in with chatgptAuthTokens
   const fake = createFakeContext({
     boxes,
     tmpDir: () => join(appdir, "tmp"),
-    buildEnv: () => ({ PATH: "/host/bin", HOME: "/var/lib/orquester", OPENAI_API_KEY: "sk-host", ORQUESTER_SESSION_ID: "t1" })
+    buildEnv: () => ({ PATH: "/host/bin", HOME: "/var/lib/orquester", OPENAI_API_KEY: "sk-host", ORQUESTER_SESSION_ID: "t1", GITHUB_TOKEN: "ghp_from_env", GH_TOKEN: "gh_from_env" })
   });
   let refreshWritten!: () => void;
   const refreshSent = new Promise<void>((resolve) => { refreshWritten = resolve; });
@@ -170,8 +169,13 @@ test("Codex in a box: app-server spawned there, logged in with chatgptAuthTokens
     // Its definition is the HOST's: the box's blanked copy would start it without its secret.
     const entry = await readMcpBridgeEntry(appdir, connection.boxId, github!.args[1]!);
     assert.deepEqual(entry?.target, { transport: "stdio", command: "gh-mcp", args: ["--stdio"], env: { GITHUB_TOKEN: "ghp_host_secret" } });
-    // The "Run in box" server keeps running in the box; its blanked env value is merged back from
-    // the host's definition through the thread's config (stdio), never a box file.
+    // A host definition's variables are the host's, which the box env leaves out.
+    const tracker = await readMcpBridgeEntry(appdir, connection.boxId, config["mcp_servers.tracker"]!.args[1]!);
+    assert.deepEqual(tracker?.target, { transport: "stdio", command: "tracker-mcp", args: [], env: { GITHUB_TOKEN: "ghp_from_env" } });
+    assert.equal(/ghp_from_env|gh_from_env/.test(JSON.stringify(start)), false);
+    // The "Run in box" server keeps running in the box, and reads its variables there; its blanked
+    // env value is merged back from the host's definition through the thread's config (stdio),
+    // never a box file.
     assert.deepEqual(config["mcp_servers.local-db"], { env: { DB_PASSWORD: "db-host-secret" } });
     // …and the raw frame log keeps none of it (the session's frames through the real writer).
     const rawPath = join(appdir, "raw.ndjson");

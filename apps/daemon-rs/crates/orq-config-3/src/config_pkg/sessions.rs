@@ -160,6 +160,16 @@ zod::schema! {
                     ("accountId", or_absent(z::string().max(200))),
                     ("startedAt", z::string().max(64)),
                     ("automatic", or_absent(z::boolean())),
+                    (
+                        "replaced",
+                        or_absent(
+                            z::object([
+                                ("autoResume", z::enum_(["armed", "resuming", "off", "unscheduled"])),
+                                ("resumeAt", iso_time_or_null()),
+                            ])
+                            .passthrough(),
+                        ),
+                    ),
                 ])
                 .passthrough(),
             ),
@@ -258,12 +268,17 @@ zod::schema! {
         ("lineage", or_absent(THREAD_LINEAGE_RECORD_SCHEMA.clone())),
         ("boxId", or_absent(z::string().min(1))),
     ]);
+}
 
-    pub static SESSIONS_CONFIG_SCHEMA = z::object([
-        ("version", z::literal(1).default(1)),
-        ("sessions", z::array(SESSION_RECORD_SCHEMA.clone()).default(json!([]))),
-        ("pendingThreadDeletes", z::array(z::string().min(1)).default(json!([]))),
-    ]);
+/// `ChatUsageLimitRecord["action"]["replaced"]`: the schedule the action replaced.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatUsageLimitScheduleRecord {
+    pub auto_resume: ChatUsageLimitAutoResume,
+    pub resume_at: Option<String>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// `ChatUsageLimitRecord["action"]`: the recovery step in flight.
@@ -277,6 +292,8 @@ pub struct ChatUsageLimitActionRecord {
     pub started_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automatic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<ChatUsageLimitScheduleRecord>,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
@@ -428,7 +445,7 @@ pub struct SessionChatRecord {
     pub thread_id: String,
     pub account_id: String,
     pub home: AgentChatHome,
-    /// Last sequence this tab is known to have been rendered at.
+    /// Read by nothing: a stored value is written back as it was, for the versions that keep a cursor here.
     #[serde(with = "rt::serde_ext::int")]
     pub last_seq: i64,
     /// A fork tab opened under a `commandId`: the fork point that key asked for, so a repeat after a restart is told from a

@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/orchestration/errors.ts
 //!
-//! Command rejections (spec §6.2 "Failures").
+//! Command rejections.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/orchestration/Errors.ts` (`OrchestrationCommandInvariantError`,
 //! `…CommandIdConflictError`, `…CommandPreviouslyRejectedError`), collapsed into one error class because the wire carries a closed code
 //! list rather than a tagged union.
 //!
 //! A *provider-side* failure is never one of these: `/turn` answers as soon as the command is recorded, and a provider that then refuses
-//! appends an activity with tone `error` (§6.2).
+//! appends an activity with tone `error`.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatErrorBody, AgentChatErrorCode, AgentChatErrorEnvelope};
 use rt::{Error, ErrorClass};
 use serde_json::{Map, Value};
@@ -34,10 +34,10 @@ impl AgentChatCommandError {
         status_for_code(self.code)
     }
     /// True when the rejection is persisted as a receipt and replayed on retry, so retrying the same `commandId` never turns a
-    /// validation failure into a second attempt (§5.1 "Receipts").
+    /// validation failure into a second attempt.
     ///
     /// `COMMAND_ID_CONFLICT` is not, because the conflicting receipt already exists and belongs to another thread; `HOST_UNAVAILABLE` is
-    /// not, because §6.2 tells the client to retry the same `commandId` once the host is back.
+    /// not, because tells the client to retry the same `commandId` once the host is back.
     pub fn recorded(&self) -> bool {
         use AgentChatErrorCode as Code;
         matches!(self.code, Code::InvalidCommand | Code::ThreadNotFound | Code::CommandRejected | Code::CompactionUnavailable)
@@ -90,7 +90,7 @@ pub fn compaction_unavailable(message: impl Into<String>) -> AgentChatCommandErr
     AgentChatCommandError::new(AgentChatErrorCode::CompactionUnavailable, message)
 }
 
-/// Rebuild the recorded rejection of a previously-rejected `commandId` (§6.2). A code this build does not know is `COMMAND_REJECTED`.
+/// Rebuild the recorded rejection of a previously-rejected `commandId`. A code this build does not know is `COMMAND_REJECTED`.
 pub fn replay_recorded_rejection(code: &str, message: &str, detail: Option<Value>) -> AgentChatCommandError {
     let code = AgentChatErrorCode::from_name(code).unwrap_or(AgentChatErrorCode::CommandRejected);
     AgentChatCommandError { code, message: message.to_owned(), detail }
@@ -109,7 +109,7 @@ pub const fn status_for_code(code: AgentChatErrorCode) -> i64 {
         // `GET …/items/:itemId/output` and `GET …/prompts/:messageId` alone. Codes of their own, so a route miss on an older host (a
         // generic 404 `THREAD_NOT_FOUND`) can be told apart. Reads, never recorded.
         AgentChatErrorCode::ItemNotFound | AgentChatErrorCode::PromptNotFound => 404,
-        // `turn` with `ifIdle: true` while a turn is active (unified MCP §8.3): a refusal of the moment, never recorded; the same
+        // `turn` with `ifIdle: true` while a turn is active: a refusal of the moment, never recorded; the same
         // command id may land at the next idle point.
         AgentChatErrorCode::TurnNotIdle => 409,
         // `POST …/agent-rows` alone: no open stream with that id on the thread; the client asks again on its next stream. A read.

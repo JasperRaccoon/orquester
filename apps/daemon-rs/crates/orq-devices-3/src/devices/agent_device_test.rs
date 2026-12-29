@@ -115,9 +115,6 @@ impl DeviceToolchain for Toolchain {
     async fn android_status(&self, _profiles: &[String]) -> rt::Result<AndroidSdkStatus> {
         Ok(AndroidSdkStatus::default())
     }
-    async fn ensure_android(&self, _profiles: &[String], _signal: &AbortSignal, _on_progress: Option<ProgressFn>) -> rt::Result<()> {
-        Ok(())
-    }
 }
 fn client(bin: Option<String>, env: Env) -> Rc<dyn AgentDeviceClient> {
     create_agent_device_client(AgentDeviceDeps { toolchain: Rc::new(Toolchain(bin)), env })

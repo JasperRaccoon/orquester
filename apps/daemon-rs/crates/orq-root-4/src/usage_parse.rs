@@ -2,7 +2,6 @@
 use orq_api_5::api_pkg::{AgentUsage, ScopedUsageWindow, UsageWindow};
 use rt::date::{self, Date};
 use rt::{json, num, re, str16};
-use rt::Result;
 use serde_json::Value;
 
 /// The plan fields of a Claude credential file.
@@ -28,8 +27,9 @@ fn iso_or_undefined(v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).filter(|s| !s.is_empty() && !date::parse(s).is_nan()).map(str::to_owned)
 }
 
-fn epoch_seconds_to_iso(v: Option<&Value>) -> Result<Option<String>> {
-    v.and_then(json::num).filter(|v| v.is_finite()).map(|v| Date::new(v * 1000.0).to_iso_string()).transpose()
+/// A stamp no date can hold is left out: the window itself still counts.
+fn epoch_seconds_to_iso(v: Option<&Value>) -> Option<String> {
+    v.and_then(json::num).and_then(|v| Date::new(v * 1000.0).to_iso_string().ok())
 }
 
 /// `s.charAt(0).toUpperCase() + s.slice(1)`.
@@ -144,14 +144,14 @@ fn with_window_minutes(win: UsageWindow, limit_seconds: Option<f64>) -> UsageWin
     }
 }
 
-fn codex_window(w: Option<&Value>, now: i64) -> Result<Option<UsageWindow>> {
-    let Some(w) = w.filter(|w| json::truthy(w)) else { return Ok(None) };
-    let resets_at = epoch_seconds_to_iso(w.get("resets_at"))?;
+fn codex_window(w: Option<&Value>, now: i64) -> Option<UsageWindow> {
+    let w = w.filter(|w| json::truthy(w))?;
+    let resets_at = epoch_seconds_to_iso(w.get("resets_at"));
     if resets_at.as_deref().is_some_and(|at| date::parse(at) < now as f64) {
-        return Ok(None); // stale window
+        return None; // stale window
     }
-    Ok(clamp_percent(w.get("used_percent"))
-        .map(|percent| with_window_minutes(UsageWindow { percent, resets_at, ..Default::default() }, codex_limit_seconds(Some(w)))))
+    clamp_percent(w.get("used_percent"))
+        .map(|percent| with_window_minutes(UsageWindow { percent, resets_at, ..Default::default() }, codex_limit_seconds(Some(w))))
 }
 
 /// Codex historically mapped primary→session (5h) and secondary→weekly (7d). Some plans (and current Pro/Plus) expose only a
@@ -194,25 +194,30 @@ fn codex_slot_for(win: &UsageWindow, limit_seconds: Option<f64>, now: i64) -> Co
     CodexSlot::Session
 }
 
-/// Slot raw Codex windows into (session, weekly) by duration, not primary/secondary.
+/// Slot raw Codex windows into (session, weekly) by duration. Primary/secondary only decides when both look like the 5h window: a weekly
+/// one does too in its last hours, when its length is not stated.
 fn assign_codex_windows(windows: [(Option<UsageWindow>, Option<f64>); 2], now: i64) -> (Option<UsageWindow>, Option<UsageWindow>) {
+    let primary_stated = windows[0].1.is_some();
     let mut session = None;
     let mut weekly = None;
     for (win, limit_seconds) in windows {
         let Some(win) = win else { continue };
         match codex_slot_for(&win, limit_seconds, now) {
-            CodexSlot::Session => session = Some(win),
             CodexSlot::Weekly => weekly = Some(win),
+            CodexSlot::Session if session.is_none() => session = Some(win),
+            CodexSlot::Session if limit_seconds.is_none() => weekly = Some(win),
+            CodexSlot::Session if primary_stated => session = Some(win),
+            CodexSlot::Session => weekly = session.replace(win),
         }
     }
     (session, weekly)
 }
-/// The `rate_limits` of a Codex rollout `token_count` event. Fails with a `RangeError` when a reset time is no valid date.
-pub fn parse_codex_usage(rate_limits: &Value, now: i64) -> Result<AgentUsage> {
+/// The `rate_limits` of a Codex rollout `token_count` event.
+pub fn parse_codex_usage(rate_limits: &Value, now: i64) -> AgentUsage {
     let (primary, secondary) = (rate_limits.get("primary"), rate_limits.get("secondary"));
-    let windows = [(codex_window(primary, now)?, codex_limit_seconds(primary)), (codex_window(secondary, now)?, codex_limit_seconds(secondary))];
+    let windows = [(codex_window(primary, now), codex_limit_seconds(primary)), (codex_window(secondary, now), codex_limit_seconds(secondary))];
     let (session, weekly) = assign_codex_windows(windows, now);
-    Ok(AgentUsage {
+    AgentUsage {
         id: "codex".into(),
         available: session.is_some() || weekly.is_some(),
         stale: false,
@@ -220,27 +225,26 @@ pub fn parse_codex_usage(rate_limits: &Value, now: i64) -> Result<AgentUsage> {
         session,
         weekly,
         ..Default::default()
-    })
+    }
 }
 
-fn wham_window(w: Option<&Value>, now: i64) -> Result<Option<UsageWindow>> {
-    let Some(pct) = at(w, &["used_percent"]).and_then(json::num) else { return Ok(None) };
+fn wham_window(w: Option<&Value>, now: i64) -> Option<UsageWindow> {
+    let pct = at(w, &["used_percent"]).and_then(json::num)?;
     let mut win = UsageWindow { percent: num::max(0.0, num::min(100.0, pct)), ..Default::default() };
-    if let Some(reset_sec) = at(w, &["reset_at"]).and_then(json::num)
-        && reset_sec * 1000.0 > (now - 86_400_000) as f64
-    {
-        win.resets_at = Some(Date::new(reset_sec * 1000.0).to_iso_string()?);
+    let reset_at = at(w, &["reset_at"]);
+    if reset_at.and_then(json::num).is_some_and(|reset_sec| reset_sec * 1000.0 > (now - 86_400_000) as f64) {
+        win.resets_at = epoch_seconds_to_iso(reset_at);
     }
-    Ok(Some(with_window_minutes(win, codex_limit_seconds(w))))
+    Some(with_window_minutes(win, codex_limit_seconds(w)))
 }
-/// The answer of the ChatGPT backend's usage endpoint. Fails with a `RangeError` when a reset time is no valid date.
-pub fn parse_codex_wham_usage(json: &Value, now: i64) -> Result<AgentUsage> {
+/// The answer of the ChatGPT backend's usage endpoint.
+pub fn parse_codex_wham_usage(json: &Value, now: i64) -> AgentUsage {
     let window = |key: &str| json::get(json, &["rate_limit", key]);
     let (primary, secondary) = (window("primary_window"), window("secondary_window"));
-    let windows = [(wham_window(primary, now)?, codex_limit_seconds(primary)), (wham_window(secondary, now)?, codex_limit_seconds(secondary))];
+    let windows = [(wham_window(primary, now), codex_limit_seconds(primary)), (wham_window(secondary, now), codex_limit_seconds(secondary))];
     let (session, weekly) = assign_codex_windows(windows, now);
     let available = session.is_some() || weekly.is_some();
-    Ok(AgentUsage {
+    AgentUsage {
         id: "codex".into(),
         available,
         stale: false,
@@ -249,7 +253,7 @@ pub fn parse_codex_wham_usage(json: &Value, now: i64) -> Result<AgentUsage> {
         weekly,
         as_of: available.then(|| date::iso(now)),
         ..Default::default()
-    })
+    }
 }
 
 /// Grok Build subscription usage from `GET {cli-chat-proxy}/billing?format=credits` (the endpoint behind the grok CLI's own /usage
@@ -287,8 +291,16 @@ pub fn parse_grok_billing(json: &Value, now: i64) -> AgentUsage {
     }
 }
 
-/// Scan rollout JSONL lines from the end for the last token_count event's rate_limits.
-pub fn find_last_codex_token_count(lines: &[&str]) -> Option<Value> {
+/// A rollout's token count.
+#[derive(Clone, Debug)]
+pub struct CodexTokenCount {
+    pub rate_limits: Value,
+    /// When it was logged (ms epoch, NaN when the line does not say).
+    pub at: f64,
+}
+
+/// Scan rollout JSONL lines from the end for the last token_count event's rate_limits, and when it was logged.
+pub fn find_last_codex_token_count(lines: &[&str]) -> Option<CodexTokenCount> {
     for line in lines.iter().rev() {
         let line = str16::trim(line);
         if line.is_empty() {
@@ -297,8 +309,9 @@ pub fn find_last_codex_token_count(lines: &[&str]) -> Option<Value> {
         let Ok(obj) = json::parse(line) else { continue };
         if json::get_str(&obj, &["type"]) == Some("event_msg") && json::get_str(&obj, &["payload", "type"]) == Some("token_count") {
             let rate_limits = json::get(&obj, &["payload", "rate_limits"]);
-            if json::truthy_opt(rate_limits) {
-                return rate_limits.cloned();
+            if let Some(rate_limits) = rate_limits.filter(|limits| json::truthy(limits)) {
+                let at = json::get_str(&obj, &["timestamp"]).map_or(f64::NAN, date::parse);
+                return Some(CodexTokenCount { rate_limits: rate_limits.clone(), at });
             }
         }
     }

@@ -1,5 +1,5 @@
 /**
- * Attachment ids and paths (spec §5.1, §6.3).
+ * Attachment ids and paths.
  *
  * Ported from T3 Code (MIT): `apps/server/src/attachmentStore.ts` and
  * `apps/server/src/attachmentPaths.ts`.
@@ -27,9 +27,9 @@ const ATTACHMENT_ID_PATTERN = new RegExp(
   "i"
 );
 
-/** The reserved segment for an upload made before its thread exists (§5.1). */
+/** The reserved segment for an upload made before its thread exists. */
 export const PENDING_ATTACHMENT_THREAD_SEGMENT = "pending";
-/** A `pending`-segment upload is swept after this long (§5.1). */
+/** A `pending`-segment upload is swept after this long. */
 export const PENDING_ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** A `.part` file left by an interrupted upload is swept after this long. */
 export const PARTIAL_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000;

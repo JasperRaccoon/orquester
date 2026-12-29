@@ -191,9 +191,8 @@ export default [
       await d.daemon.printed(/http transport on[\s\S]*http transport on/);
       await d.get("/api/info", { step: "info with a token from before the new password" });
       await d.post("/api/auth/login", { username: "mapacho", password: "a-new-password" }, { auth: null });
-      // Eight characters are asked for, but only the client checks it.
+      // Under eight characters: refused, and the password stays.
       await d.put("/api/config/daemon", { transports: { http: { password: "short" } } }, local);
-      await d.daemon.printed(/(?:http transport on[\s\S]*){3}/);
       await d.post("/api/auth/login", { username: "mapacho", password: "short" }, { auth: null });
       await d.get("/api/workspaces", local);
       await d.put("/api/config/daemon", { transports: { http: { enabled: false } } }, local);

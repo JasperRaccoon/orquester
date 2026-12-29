@@ -11,7 +11,7 @@
 //! Every per-source read is best-effort: `/proc` entries appear and vanish between the directory scan and the per-pid read, so an ENOENT
 //! (or an EACCES on another user's process) skips that entry instead of failing the request.
 use crate::tmux::Tmux;
-use futures::stream::{FuturesUnordered, StreamExt};
+use futures::stream::StreamExt;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_support_2::agent_host::support::leftover_processes::AGENT_LAUNCH_ENV_VAR;
 use orq_api_5::api_pkg::{
@@ -71,8 +71,8 @@ pub struct ProtectedPid {
 /// What [`SystemStatusService::new`] takes. An optional supplier that fails yields nothing.
 #[derive(Clone)]
 pub struct SystemStatusOptions {
-    /// Volume to report disk usage for: the file-browser sandbox root.
-    pub fs_root: String,
+    /// Volume to report disk usage for: the file-browser sandbox root, read per request (a running daemon can move it).
+    pub fs_root: Rc<dyn Fn() -> String>,
     /// Socket of the dedicated tmux server that owns session panes.
     pub tmux_socket: String,
     /// Ids of the sessions the daemon currently tracks (labels tree nodes).
@@ -80,8 +80,8 @@ pub struct SystemStatusOptions {
     /// Extra pids `kill` must refuse, alongside the daemon and the tmux server: infrastructure that happens to sit in the daemon's own tree
     /// (today the agent host). Read at kill time (not construction): the set changes as things respawn.
     pub protected_pids: Option<Rc<dyn Fn() -> Result<Vec<ProtectedPid>>>>,
-    /// Extra tree ROOTS to descend from, beyond this process and the `orq-*` tmux panes: today the agent host (chat design spec §3.1 "Kill
-    /// guard"), whose service session `pane_pids()` deliberately excludes. The host pid itself stays in `protected_pids`; only its
+    /// Extra tree ROOTS to descend from, beyond this process and the `orq-*` tmux panes: today the agent host,
+    /// whose service session `pane_pids()` deliberately excludes. The host pid itself stays in `protected_pids`; only its
     /// descendants become reachable.
     pub extra_root_pids: Option<Rc<dyn Fn() -> Result<Vec<i64>>>>,
 }
@@ -173,13 +173,6 @@ pub struct LaunchMarker {
     pub session_id: Option<String>,
 }
 
-/// ppid + starttime of a process.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ProcIdentity {
-    pub ppid: i64,
-    pub starttime: i64,
-}
-
 /// [`parse_net_dev`]'s answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NetCounters {
@@ -231,13 +224,13 @@ fn stat_fields(content: &str) -> Option<Vec<&str>> {
 }
 
 /// Sum the aggregate `cpu ` line of /proc/stat. `idle` counts iowait too (procps' convention): a process blocked on I/O is not consuming
-/// the CPU.
+/// the CPU. `total` leaves out the last two fields (guest, guest_nice): the kernel already counts them in user and nice.
 pub fn parse_cpu_sample(content: &str) -> Option<CpuSample> {
     let line = content.split('\n').find(|line| line.starts_with("cpu "))?;
     let words = words(line);
     let fields: Option<Vec<i64>> = (1..words.len()).map(|index| finite(number(&words, index))).collect();
     let fields = fields.filter(|fields| fields.len() >= 4)?;
-    Some(CpuSample { total: fields.iter().sum(), idle: fields.get(3)? + fields.get(4).unwrap_or(&0) })
+    Some(CpuSample { total: fields.iter().take(8).sum(), idle: fields.get(3)? + fields.get(4).unwrap_or(&0) })
 }
 
 /// Busy share (whole percent) of the jiffies between two /proc/stat samples, or `None` if unusable.
@@ -298,13 +291,6 @@ pub fn launch_marker_of(environ: &str) -> Option<LaunchMarker> {
     Some(LaunchMarker { launch_id, session_id: session_id.filter(|id| !id.is_empty()).map(str::to_owned) })
 }
 
-/// ppid (field 4) and starttime (field 22) of /proc/<pid>/stat: the identity re-check the kill guard runs against its snapshot. Field 2
-/// (`comm`) may itself contain spaces AND parentheses, so the split starts after its LAST ")".
-pub fn parse_proc_stat(content: &str) -> Option<ProcIdentity> {
-    let fields = stat_fields(content)?;
-    Some(ProcIdentity { ppid: integer(number(&fields, 1))?, starttime: finite(number(&fields, 19))? })
-}
-
 /// The one-letter state of /proc/<pid>/stat as a named state.
 pub fn process_state_of(code: &str) -> SystemProcessState {
     match code {
@@ -319,7 +305,7 @@ pub fn process_state_of(code: &str) -> SystemProcessState {
 }
 
 /// State, ppid, the kernel-thread flag (field 9), CPU ticks (fields 14 and 15), thread count (field 20) and starttime (field 22) of
-/// /proc/<pid>/stat, split as in [`parse_proc_stat`].
+/// /proc/<pid>/stat. Field 2 (`comm`) may itself contain spaces AND parentheses, so the split starts after its LAST ")".
 pub fn parse_proc_stat_detail(content: &str) -> Option<ProcStatDetail> {
     let fields = stat_fields(content)?;
     let state = fields.first().filter(|state| !state.is_empty())?;
@@ -349,10 +335,10 @@ pub fn parse_proc_io(content: &str) -> Option<ProcIo> {
     Some(ProcIo { read_bytes: finite(read_bytes?)?, write_bytes: finite(write_bytes?)? })
 }
 
-/// Interfaces whose traffic is not the host's own wire traffic: loopback, and container/VPN plumbing whose bytes ALSO cross the physical
-/// interface (counting both would double them).
+/// Interfaces whose traffic is not the host's own wire traffic: loopback, and devices stacked on a physical interface (veth pairs, taps of
+/// virtual machines, bridges, bonds, VLANs, overlays and tunnels) whose bytes ALSO cross it (counting both would double them).
 pub fn is_virtual_interface(name: &str) -> bool {
-    re!(r"^(lo|veth|docker|br-|virbr|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)").test(name)
+    re!(r"^(lo|veth|docker|podman|br|virbr|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|kube|lxc|lxd|incusbr|vxlan|tailscale|tun|tap|vnet|vmnet|vboxnet|wg|zt)|\.\d+$").test(name)
 }
 
 /// Summed rx/tx bytes of /proc/net/dev over every non-virtual interface.
@@ -599,24 +585,7 @@ async fn read_text_file(path: &str) -> Option<String> {
 
 /// `items.map(f)` with at most `limit` calls in flight; order is preserved.
 async fn map_limited<T, R, F: Future<Output = R>>(items: Vec<T>, limit: usize, f: impl Fn(T) -> F) -> Vec<R> {
-    let results: RefCell<Vec<Option<R>>> = RefCell::new(items.iter().map(|_| None).collect());
-    let workers = limit.min(items.len());
-    let next = RefCell::new(items.into_iter().enumerate());
-    let worker = || async {
-        loop {
-            let Some((index, item)) = next.borrow_mut().next() else {
-                return;
-            };
-            let result = f(item).await;
-            if let Some(slot) = results.borrow_mut().get_mut(index) {
-                *slot = Some(result);
-            }
-        }
-    };
-    let mut running: FuturesUnordered<_> = (0..workers).map(|_| worker()).collect();
-    while running.next().await.is_some() {}
-    drop(running);
-    results.into_inner().into_iter().flatten().collect()
+    futures::stream::iter(items.into_iter().map(f)).buffered(limit).collect().await
 }
 
 /// `total` and `free` in bytes → the used share, in whole percent.
@@ -643,9 +612,9 @@ fn started_at(boot_time: i64, starttime: i64) -> i64 {
     rt::num::round_i64((boot_time as f64 + starttime as f64 / USER_HZ as f64) * 1000.0)
 }
 
-/// ppid + starttime of a live pid, or `None` when it is gone or unreadable.
-pub async fn read_proc_identity(pid: i64) -> Option<ProcIdentity> {
-    parse_proc_stat(&read_text_file(&format!("/proc/{pid}/stat")).await?)
+/// The stat of a live pid (ppid + starttime identify it), or `None` when it is gone or unreadable.
+pub async fn read_proc_identity(pid: i64) -> Option<ProcStatDetail> {
+    parse_proc_stat_detail(&read_text_file(&format!("/proc/{pid}/stat")).await?)
 }
 
 /// Confirm a pid is still the process the /proc snapshot saw, and hand back its starttime as a stable handle on that identity.
@@ -875,7 +844,7 @@ impl SystemStatusService {
     /// CPU, memory, disk and network. A volume that cannot be measured is `None`, never 0.
     pub async fn resources(&self) -> SystemResourcesResponse {
         if !SYSTEM_STATUS_SUPPORTED {
-            return unsupported_resources(&self.options.fs_root);
+            return unsupported_resources(&(self.options.fs_root)());
         }
         let now = now_ms();
         if let Some((at, value)) = &*self.resources_cache.borrow()
@@ -918,7 +887,8 @@ impl SystemStatusService {
     }
 
     async fn read_resources(&self) -> SystemResourcesResponse {
-        let (rates, mem_raw, disk) = futures::join!(self.read_host_rates(), read_text_file("/proc/meminfo"), fs::statfs(&self.options.fs_root));
+        let fs_root = (self.options.fs_root)();
+        let (rates, mem_raw, disk) = futures::join!(self.read_host_rates(), read_text_file("/proc/meminfo"), fs::statfs(&fs_root));
 
         let memory = mem_raw.and_then(|raw| parse_mem_info(&raw)).unwrap_or_default();
         // bavail (not bfree) is the space an unprivileged process can actually use: bfree includes the root-reserved blocks. A failed statfs
@@ -937,7 +907,7 @@ impl SystemStatusService {
                 total_bytes: disk.map(|(total, _)| total),
                 free_bytes: disk.map(|(_, free)| free),
                 used_percent: disk.map(|(total, free)| used_percent(total, free)),
-                path: self.options.fs_root.clone(),
+                path: fs_root,
             },
             network: Some(rates.network),
             disk_io: Some(rates.disk_io),
@@ -1047,7 +1017,8 @@ impl SystemStatusService {
     /// Signal `pid` (as in [`Self::process_details`]) and everything under it: SIGTERM when `signal` is `None`, else the string "SIGTERM" or
     /// "SIGKILL"; any other value is refused. Refused unless `pid` is inside this daemon's own tree or runs as the daemon's own user, and
     /// refused outright for the daemon itself, every process it runs under, the tmux server (the session-persistence layer) and anything
-    /// the host reports via `protected_pids`.
+    /// the host reports via `protected_pids`. Refused too when the system let no signal through because every process left runs as another
+    /// user.
     pub async fn kill(self: &Rc<Self>, pid: f64, signal: Option<&Value>) -> KillResult {
         if !SYSTEM_STATUS_SUPPORTED {
             return refused(KillProcessErrorCode::UnsupportedPlatform, "Process management is only available on Linux.");
@@ -1111,18 +1082,24 @@ impl SystemStatusService {
             }
         }
 
-        let mut killed = 0;
+        let (mut killed, mut denied) = (0, false);
         for (target, starttime) in targets {
             if read_proc_identity(target).await.is_none_or(|identity| identity.starttime != starttime) {
                 continue;
             }
-            // Already gone (ESRCH) or not ours (EPERM): best-effort by design.
-            if process::kill(target, if signal == KillProcessSignal::Sigkill { process::SIGKILL } else { process::SIGTERM }).is_ok() {
-                killed += 1;
+            match process::kill(target, if signal == KillProcessSignal::Sigkill { process::SIGKILL } else { process::SIGTERM }) {
+                Ok(()) => killed += 1,
+                // Best-effort: already gone (ESRCH) or another user's (EPERM).
+                Err(error) => denied |= error.code() == Some("EPERM"),
             }
         }
         // The tree just changed; don't let a poll a moment later show the corpses.
         self.tree_cache.replace(None);
+        // Our tree can hold another user's process (a `sudo` in a terminal tab).
+        if killed == 0 && denied {
+            let error = "Process runs as another user, so the daemon is not allowed to signal it.";
+            return refused(KillProcessErrorCode::ProcessNotManaged, error);
+        }
         KillResult::Killed { killed, signal }
     }
 
@@ -1230,8 +1207,7 @@ impl SystemStatusService {
                 roots.insert(pid, known.contains(&session_id).then(|| session_id.clone()));
             }
         }
-        // Service-session infrastructure whose CHILDREN are legal targets even though its own pane is excluded from the scan: the agent host
-        // and every provider child it spawns. The host pid itself is refused by `protected_pids`, which is checked before the tree.
+        // Infrastructure whose children are legal targets though its own pane is not (see extra_root_pids).
         let extra = self.options.extra_root_pids.as_ref().and_then(|supplier| supplier().ok()).unwrap_or_default();
         for pid in extra.into_iter().filter(|pid| *pid > 0) {
             roots.entry(pid).or_insert(None);
@@ -1244,19 +1220,22 @@ async fn read_boot_time() -> Option<i64> {
     parse_boot_time(&read_text_file("/proc/stat").await?)
 }
 
-/// The orphans a provider CLI left behind, as extra roots: every process of ours OUTSIDE the tree whose parent is init, or gone, and whose
-/// environment carries the agent host's launch marker ([`launch_marker_of`]), labelled with its chat when the daemon knows it. What an
-/// orphan started comes with it as its descendant ([`collect_tree`]), never as a root of its own; and a marked process whose parent still
-/// runs outside every root is that parent's. A gap by construction: an orphan a SUBREAPER adopted (`systemd --user` around the desktop app,
-/// a container's non-pid-1 init) has a live parent that is not init, and is not rooted either.
+/// A `systemd --user`: the subreaper that adopts, in init's place, the orphans of a user's login session or service.
+fn is_user_manager(proc: &ProcSnapshot) -> bool {
+    proc.name == "systemd" && proc.cmdline.split(' ').any(|arg| arg == "--user")
+}
+
+/// The orphans a provider CLI left behind, as extra roots: every process of ours OUTSIDE the tree whose parent is init, the user's own
+/// service manager ([`is_user_manager`]) or gone, and whose environment carries the agent host's launch marker ([`launch_marker_of`]),
+/// labelled with its chat when the daemon knows it. What an orphan started comes with it as its descendant ([`collect_tree`]), never as a root of
+/// its own; and a marked process whose parent still runs outside every root is that parent's. A gap by construction: an orphan another
+/// subreaper adopted (a container's non-pid-1 init) has a live parent that looks like any other, and is not rooted either.
 ///
-/// The Grok CLI starts its background shells and MCP servers in sessions of their own, so they outlive it reparented to init; the host stops
-/// its MCP servers at every session end but the work its agent started only when the user ends the session (a deploy must never kill running
-/// work), so a dev server runs on here by design, and a host that crashed swept nothing. A parent chain is gone once a process is orphaned;
-/// its environment is not. Only processes of this daemon's own uid are read, and only those no root already reaches.
+/// Such orphans outlive a session, a deploy or a host crash by design (see `leftover_processes`); their environment still names them. Only
+/// processes of this daemon's own uid are read, and only those no root already reaches.
 async fn launched_orphans(procs: &IndexMap<i64, ProcSnapshot>, tree: &SessionTree, known: &IndexSet<String>) -> SessionTree {
     let uid = process::getuid();
-    let orphaned = |proc: &&ProcSnapshot| proc.ppid == 1 || !procs.contains_key(&proc.ppid);
+    let orphaned = |proc: &&ProcSnapshot| proc.ppid == 1 || procs.get(&proc.ppid).is_none_or(is_user_manager);
     let candidates = procs.values().filter(|proc| !tree.contains_key(&proc.pid) && proc.pid > 1 && proc.uid == Some(uid)).filter(orphaned);
     let markers = map_limited(candidates.map(|proc| proc.pid).collect(), PROC_READ_CONCURRENCY, |pid| async move {
         // latin1: an environment is bytes; the marker is ASCII and must not hide behind a value elsewhere that is not UTF-8.

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/visual-urls.ts
 //!
-//! Signed URLs for agent-published pages (spec 2026-10-14 §2.2).
+//! Signed URLs for agent-published pages.
 //!
 //! A page is framed by an `<iframe>`, which cannot send the bearer every other chat route needs, so the client first mints a short-lived URL
 //! over its authenticated transport and the frame loads that. The signature is an HMAC-SHA256 under a key the daemon generates at start and
@@ -13,7 +13,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::url::UrlSearchParams;
 use std::rc::Rc;
 
-/// The response headers every served page carries (spec §2.2). The sandbox CSP gives the document an opaque origin whatever embeds it:
+/// The response headers every served page carries. The sandbox CSP gives the document an opaque origin whatever embeds it:
 /// scripts and forms run, but the app's cookies, storage and API are out of reach. `frame-ancestors` is deliberately not here: the web's
 /// Caddy adds `'self'`, and the desktop serves the page through its own scheme, whose parent is a `file://` document no `'self'` would match.
 pub const VISUAL_PAGE_HEADERS: &[(&str, &str)] = &[

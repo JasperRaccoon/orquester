@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-chat/lineage.test.ts
 //!
-//! Thread lineage, the daemon side (spec 2026-10-14 §6): the lineage read, and the merge back: sent at once to an idle parent,
+//! Thread lineage, the daemon side: the lineage read, and the merge back: sent at once to an idle parent,
 //! queued (and persisted) for a busy one, delivered on the parent's next idle point, idempotent by its id, surviving a restart.
 use super::*;
 use async_trait::async_trait;
 use orq_api_5::api_pkg::EventMessage;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    HtmlRenderReference, ThreadHeadQuery, ThreadLineage, ThreadLineageRelation, thread_head_of,
+    HtmlRenderReference, ThreadHeadQuery, ThreadLineage, ThreadLineageRelation, ThreadSnapshotPayload, thread_head_of,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{
     DaemonEventListener, DaemonOutcome, DaemonRefusal, DaemonResponse, HtmlPreview, HtmlPreviewRequest, HtmlRenderPublishRequest,
@@ -376,7 +376,7 @@ async fn a_merge_from_a_planning_turn_reaches_the_parent_in_plan_mode() {
     busy.cleanup().await;
 }
 
-/// a merge keeps a planning parent in plan mode — sent at once or delivered later (D-I1)
+/// a merge keeps a planning parent in plan mode — sent at once or delivered later
 #[rt::test]
 async fn a_merge_keeps_a_planning_parent_in_plan_mode() {
     let now = idle().await;
@@ -384,7 +384,7 @@ async fn a_merge_keeps_a_planning_parent_in_plan_mode() {
     now.merge(json!({ "text": "Plain." })).await.unwrap();
     let body = now.world.last_body();
     assert_eq!(body["interactionMode"], "plan", "the parent's own mode, not default");
-    // Marked as Orquester's merge, never a header the user typed (T6-M3).
+    // Marked as Orquester's merge, never a header the user typed.
     assert_eq!(body["context"], json::to_value(&[merge_back_context(body["commandId"].as_str().unwrap())]));
     now.cleanup().await;
 
@@ -399,7 +399,7 @@ async fn a_merge_keeps_a_planning_parent_in_plan_mode() {
     later.cleanup().await;
 }
 
-/// never answers queued for a merge it could not save: refused, nothing left queued (D-M1)
+/// never answers queued for a merge it could not save: refused, nothing left queued
 #[rt::test]
 async fn never_answers_queued_for_a_merge_it_could_not_save() {
     let s = busy().await;
@@ -411,7 +411,7 @@ async fn never_answers_queued_for_a_merge_it_could_not_save() {
     s.cleanup().await;
 }
 
-/// a corrupt outbox, or another version, is moved aside and never overwritten (D-I2)
+/// a corrupt outbox, or another version, is moved aside and never overwritten
 #[rt::test]
 async fn a_corrupt_outbox_or_another_version_is_moved_aside_and_never_overwritten() {
     for body in ["{not json", r#"{"version":2,"entries":[{"future":true}]}"#] {
@@ -425,7 +425,7 @@ async fn a_corrupt_outbox_or_another_version_is_moved_aside_and_never_overwritte
     }
 }
 
-/// an unreadable outbox makes merges that would queue refused for the run, the file left alone (D-I2)
+/// an unreadable outbox makes merges that would queue refused for the run, the file left alone
 #[rt::test]
 async fn an_unreadable_outbox_makes_merges_that_would_queue_refused_for_the_run() {
     let s = setup(SetupOptions { parent_busy: true, outbox_is_directory: true, ..Default::default() }).await;
@@ -434,7 +434,7 @@ async fn an_unreadable_outbox_makes_merges_that_would_queue_refused_for_the_run(
     s.cleanup().await;
 }
 
-/// unknown top-level keys and entries of a newer build survive a rewrite (D-I2)
+/// unknown top-level keys and entries of a newer build survive a rewrite
 #[rt::test]
 async fn unknown_top_level_keys_and_entries_of_a_newer_build_survive_a_rewrite() {
     let outbox = json!({ "version": 1, "entries": [{ "fromTheFuture": 1 }], "newerBuild": { "keep": true } }).to_string();
@@ -447,7 +447,7 @@ async fn unknown_top_level_keys_and_entries_of_a_newer_build_survive_a_rewrite()
     s.cleanup().await;
 }
 
-/// drops a merge once its parent and its fork are both closed — never while either is open (D-T2)
+/// drops a merge once its parent and its fork are both closed — never while either is open
 #[rt::test]
 async fn drops_a_merge_once_its_parent_and_its_fork_are_both_closed() {
     let s = busy().await;
@@ -507,6 +507,14 @@ async fn queues_for_a_busy_parent_persists_it_and_delivers_it_on_its_next_idle_p
     assert_eq!(s.service.pending().len(), 0);
     assert_eq!(s.disk().await["entries"], json!([]));
     s.cleanup().await;
+}
+
+/// previews a long result cut between characters, never inside one
+#[rt::test]
+async fn previews_a_long_result_cut_between_characters() {
+    let s = busy().await;
+    s.merge(json!({ "text": "😀".repeat(200) })).await.unwrap();
+    assert_eq!(s.service.view("parent").unwrap().pending_merges[0].preview, format!("{}…", "😀".repeat(99)));
 }
 
 /// keeps a queued merge across a restart, and a host restart, until delivered
@@ -589,6 +597,27 @@ async fn the_hosts_deadline_refusal_is_retried_under_a_new_command_id_once_its_d
     s.cleanup().await;
 }
 
+/// a merge delivered on a retry is not posted again when its id is repeated after a restart
+#[rt::test]
+async fn a_merge_delivered_on_a_retry_is_not_posted_again_after_a_restart() {
+    let first = idle().await;
+    first.world.refuse_with_deadline(true);
+    assert_eq!(first.merge(json!({ "commandId": "m1" })).await.unwrap().delivery, MergeBackDelivery::Queued);
+    first.world.set_turn_status(200);
+    first.advance(1_000);
+    first.touched().await;
+    assert_eq!(first.world.command_ids(), ["m1", "m1:1"]);
+    first.service.stop().await.unwrap();
+
+    let second = LineageService::new(first.opts.clone());
+    second.load().await;
+    second.attach_api(first.world.clone());
+    let repeated = second.merge_back("child", &json!({ "commandId": "m1" })).await.unwrap();
+    assert_eq!(json::to_value(&repeated), json!({ "parentSessionId": "parent", "delivery": "sent", "mergeId": "m1", "seq": 9 }));
+    assert_eq!(first.world.turn_count(), 2);
+    second.stop().await.unwrap();
+}
+
 /// three deadline refusals a delay apart fail it; Retry then delivers under a fresh id
 #[rt::test]
 async fn three_deadline_refusals_a_delay_apart_fail_it_and_retry_delivers_under_a_fresh_id() {
@@ -630,6 +659,10 @@ async fn a_deadline_refusal_of_a_merge_sent_at_once_queues_it_rather_than_refusi
     s.touched().await;
     assert_eq!(s.world.command_ids(), ["m7", "m7:1"]);
     assert_eq!(s.service.pending().len(), 0);
+    // The caller repeats its request: the merge was delivered, so it is answered and not sent again.
+    let repeat = s.merge(json!({ "commandId": "m7" })).await.unwrap();
+    assert_eq!((repeat.delivery, repeat.seq.is_some()), (MergeBackDelivery::Sent, true));
+    assert_eq!(s.world.turn_count(), 2);
     s.cleanup().await;
 }
 

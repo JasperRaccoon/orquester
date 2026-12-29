@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph — the built-in "Knowledge Graph" plugin (spec
- * docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md).
+ * Knowledge Graph — the built-in
+ * "Knowledge Graph" plugin.
  *
  * One server-wide knowledge base of **entries** (saved posts, threads,
  * articles, notes), labelled with **collections**. myKG extracts **concepts**
@@ -63,17 +63,15 @@ export type KnowledgeColor = "chart-1" | "chart-2" | "chart-3" | "chart-4" | "ch
 export const KNOWLEDGE_COLORS: readonly KnowledgeColor[] = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6"];
 
 // ---------------------------------------------------------------------------
-// Graphs (docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md)
+// Graphs
 // ---------------------------------------------------------------------------
 
 export const KNOWLEDGE_GRAPHS_MAX = 20;
 export const KNOWLEDGE_GRAPH_NAME_MAX = 60;
 export const KNOWLEDGE_GRAPH_DESCRIPTION_MAX = 200;
 export const KNOWLEDGE_GRAPH_SUBJECT_MAX = 600;
-/** `kg_` + 10 lowercase characters (mirrored in `@orquester/config` `knowledge-graphs.ts`). */
-export const KNOWLEDGE_GRAPH_ID_PATTERN = /^kg_[a-z0-9]{10}$/;
-/** The root graph's fixed id: the knowledge base from before graphs existed (mirrored in `@orquester/config`). */
-export const KNOWLEDGE_ROOT_GRAPH_ID = "kg_root000000";
+/** `kg_` + 10 lowercase characters, and the root graph's fixed id: the knowledge base from before graphs existed. */
+export { KNOWLEDGE_GRAPH_ID_PATTERN, KNOWLEDGE_ROOT_GRAPH_ID } from "@orquester/config";
 
 export type KnowledgeGraphPrompts = "original" | "neutral";
 
@@ -104,7 +102,7 @@ export interface KnowledgeGraphInfo {
    * prompts ({@link prompts}), the root graph included.
    */
   subject: string;
-  /** The root graph ({@link KNOWLEDGE_ROOT_GRAPH_ID}). */
+  /** The root graph (`KNOWLEDGE_ROOT_GRAPH_ID`). */
   root: boolean;
   /**
    * The indexing prompts the graph is linked with: `original`, the prompts written for the first
@@ -158,7 +156,7 @@ export interface UpdateKnowledgeGraphRequest {
   globalChats?: boolean;
 }
 
-/** A graph file's name ends with this (docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md). */
+/** A graph file's name ends with this. */
 export const KNOWLEDGE_GRAPH_FILE_SUFFIX = ".orquester-graph.zip";
 
 /** The file name a graph is exported under: its name without the characters a file system refuses, then the suffix. */
@@ -183,8 +181,8 @@ export interface ImportKnowledgeGraphResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Updating a copy from a newer graph file
-// (docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md)
+// Updating a copy from a newer graph
+// file
 // ---------------------------------------------------------------------------
 
 /**
@@ -546,8 +544,8 @@ export interface KnowledgeSaveResult {
    */
   similar?: { entryId: string; title: string; similarity: number; citation: string }[];
   /**
-   * The similarity cluster a `saved` entry joins, by its nearest embedded neighbours (phase 2 spec,
-   * "Novelty"); null when none or not embedded within the save's wait. Absent from an older daemon.
+   * The similarity cluster a `saved` entry joins, by its nearest embedded neighbours;
+   * null when none or not embedded within the save's wait. Absent from an older daemon.
    */
   cluster?: { label: string | null; size: number } | null;
 }
@@ -618,7 +616,7 @@ export interface KnowledgeConceptDetail {
   collections: string[];
   entries: KnowledgeEntrySummary[];
   neighbors: { edge: KnowledgeEdge; concept: KnowledgeConceptRef }[];
-  /** Concepts merged into this one as duplicates (phase 2 spec, "Concept merges"). Absent from an older daemon. */
+  /** Concepts merged into this one as duplicates. Absent from an older daemon. */
   mergedFrom?: KnowledgeConceptRef[];
   /** Other concepts of the same type close in meaning but below the merge bar, closest first, up to 5. Absent from an older daemon. */
   similarConcepts?: { concept: KnowledgeConceptRef; similarity: number }[];
@@ -628,13 +626,13 @@ export interface KnowledgeConceptDetail {
    */
   entryIds?: string[];
   /**
-   * A neutral summary written from every visible entry behind the concept (quality round 4): what
+   * A neutral summary written from every visible entry behind the concept: what
    * the concept is, and each entry's own position on it, attributed. Absent from an older daemon,
    * for a concept with one entry, or before it is written.
    */
   summary?: KnowledgeConceptSummary;
   /**
-   * The concept family this concept belongs to (quality round 5): concepts of one type that answer
+   * The concept family this concept belongs to: concepts of one type that answer
    * the same question in different ways ("Warm up for 48 hours", "… 5-7 days"), with one neutral
    * summary of every member's positions. Absent from an older daemon or for a concept with no family.
    */
@@ -659,7 +657,7 @@ export interface KnowledgeConceptSummary {
   positions: { entryId: string; title: string; author: string | null; claim: string }[];
 }
 
-/** One automatic concept merge (phase 2 spec, "Concept merges"). */
+/** One automatic concept merge. */
 export interface KnowledgeConceptMerge {
   /** Stable id of the merge (undo with DELETE `knowledgeRoutes.conceptMerge(id)`). */
   id: string;
@@ -678,17 +676,17 @@ export interface KnowledgeConceptMergesResponse {
   merges: KnowledgeConceptMerge[];
 }
 
-/** Why another entry is shown next to this one (labelled in the UI, spec "Similar entries"). */
+/** Why another entry is shown next to this one (labelled in the UI). */
 export type KnowledgeRelatedReason =
   /** Close in meaning (embeddings). */
   | { kind: "meaning"; similarity: number }
   /**
    * Shares concepts from linking (up to 3 named). `distinctive`: those of them that few entries
-   * have (phase 2 spec, "Hybrid similarity"); absent from an older daemon.
+   * have; absent from an older daemon.
    */
   | { kind: "concepts"; concepts: KnowledgeConceptRef[]; shared: number; distinctive?: KnowledgeConceptRef[] }
   /**
-   * The two entries disagree (phase 2 spec, "Contradictions"): `graph` when a concept of one
+   * The two entries disagree: `graph` when a concept of one
    * contradicts a concept of the other in the concept graph, `checked` when an LLM pair check said so.
    */
   | { kind: "contradicts"; source: "graph" | "checked"; pairs: { from: KnowledgeConceptRef; to: KnowledgeConceptRef }[]; note: string | null }
@@ -710,7 +708,7 @@ export interface KnowledgeEntryDetail {
   related: KnowledgeEntrySummary[];
   /**
    * Visible entries related by meaning, shared concepts or author, best first, each with its
-   * reasons (up to 8). Absent from a daemon that predates the retrieval spec.
+   * reasons (up to 8). Absent from a daemon that predates hybrid retrieval.
    */
   similar?: KnowledgeSimilarEntry[];
   /**
@@ -719,7 +717,7 @@ export interface KnowledgeEntryDetail {
    */
   possibleDuplicates?: KnowledgeSimilarEntry[];
   /**
-   * What this entry adds (phase 2 spec, "Novelty"): its concepts no other visible entry has, and the
+   * What this entry adds: its concepts no other visible entry has, and the
    * similarity cluster it sits in. Absent from an older daemon, or before the entry has vectors.
    */
   novelty?: KnowledgeNovelty;
@@ -733,7 +731,7 @@ export interface KnowledgeEntryDetail {
   citation: string;
 }
 
-/** One entry an entry disagrees with (phase 2 spec, "Contradictions"). */
+/** One entry an entry disagrees with. */
 export interface KnowledgeDisagreement {
   entry: KnowledgeEntrySummary;
   /** Similarity of the two entries; null when either has no vectors. */
@@ -814,7 +812,7 @@ export interface KnowledgeSearchRequest {
 /** Which signals found an entry. */
 export type KnowledgeMatchSignal = "keyword" | "meaning" | "concept" | "similar";
 
-/** How strong a hit is, from the model's thresholds and keyword coverage (spec "Match bands"). */
+/** How strong a hit is, from the model's thresholds and keyword coverage. */
 export type KnowledgeMatchBand = "strong" | "good" | "weak";
 
 export interface KnowledgeEntryMatch {
@@ -834,7 +832,7 @@ export type KnowledgeSearchHit =
       kind: "entry";
       score: number;
       entry: KnowledgeEntrySummary;
-      /** Absent from a daemon that predates the retrieval spec. */
+      /** Absent from a daemon that predates hybrid retrieval. */
       match?: KnowledgeEntryMatch;
     }
   | {
@@ -890,7 +888,7 @@ export interface KnowledgeFacetsResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Similarity graph (spec "Similarity layer")
+// Similarity graph
 // ---------------------------------------------------------------------------
 
 export interface KnowledgeSimilarityGraphQuery {
@@ -923,9 +921,9 @@ export interface KnowledgeSimilarityEdge {
   similarity: number;
   /** Part of the maximum spanning forest (keeps every component connected); the rest are k-NN edges. */
   tree: boolean;
-  /** Concepts the two entries share (phase 2 spec, "Hybrid similarity"). Absent from an older daemon. */
+  /** Concepts the two entries share. Absent from an older daemon. */
   sharedConcepts?: number;
-  /** True when the two entries contradict each other (phase 2 spec, "Contradictions"). Absent from an older daemon. */
+  /** True when the two entries contradict each other. Absent from an older daemon. */
   contradicts?: boolean;
 }
 
@@ -935,7 +933,7 @@ export interface KnowledgeSimilarityCluster {
   size: number;
   /** Its most distinctive topic concept (never a person or organization), else its most distinctive title words; null for singletons. */
   label: string | null;
-  /** Its most distinctive concepts, best first, up to 5 (phase 2 spec, "Cross navigation"). Absent from an older daemon. */
+  /** Its most distinctive concepts, best first, up to 5. Absent from an older daemon. */
   concepts?: KnowledgeConceptRef[];
 }
 
@@ -951,7 +949,7 @@ export interface KnowledgeSimilarityGraphResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Insights (phase 2 spec, "Insights")
+// Insights
 // ---------------------------------------------------------------------------
 
 export interface KnowledgeInsightsQuery {
@@ -1105,11 +1103,11 @@ export interface KnowledgeStatus {
    */
   embeddingModelReady?: boolean;
   /**
-   * Automatic re-linking (phase 2 spec, "Re-linking"): entries still to re-link with neighbour
+   * Automatic re-linking: entries still to re-link with neighbour
    * context or as link gaps; null when nothing is left. Absent from an older daemon.
    */
   relink?: { pending: number; done: number; total: number } | null;
-  /** Automatic concept merges in effect (phase 2 spec). Absent from an older daemon. */
+  /** Automatic concept merges in effect. Absent from an older daemon. */
   conceptMerges?: number;
 }
 
@@ -1318,7 +1316,13 @@ const CITATION_LABEL_MAX = 80;
 export function knowledgeCitation(entry: Pick<KnowledgeEntryMeta, "id" | "title" | "author" | "handle">): string {
   const who = entry.handle ? `@${entry.handle}` : entry.author;
   let label = entry.title.replace(/\s+/g, " ").trim() || entry.id;
-  if (label.length > CITATION_LABEL_MAX) label = `${label.slice(0, CITATION_LABEL_MAX - 1)}…`;
+  if (label.length > CITATION_LABEL_MAX) {
+    let end = CITATION_LABEL_MAX - 1;
+    const last = label.charCodeAt(end - 1);
+    // Never half of a surrogate pair.
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+    label = `${label.slice(0, end)}…`;
+  }
   if (who) label = `${label} · ${who}`;
   label = label.replace(/[[\]\\]/g, (ch) => `\\${ch}`);
   return `[${label}](${KNOWLEDGE_CITATION_SCHEME}entry/${entry.id})`;

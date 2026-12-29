@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/classify.ts
 //!
-//! What a watched session's thread says about the block (spec §5.4, §5.5).
+//! What a watched session's thread says about the block.
 //!
 //! Account failures are read STRUCTURALLY: `failure_reason_of_activity` reads the `reason` / `resetsAt` every adapter stamps on its
 //! `runtime.error` / `runtime.warning` rows, with the documented legacy-prefix fallback only for a row that carries no `reason` at all.
@@ -19,7 +19,7 @@ use rt::{json, str16};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-/// Where a block started watching a session: persisted with the command it precedes (§5.8). Read a persisted one with
+/// Where a block started watching a session: persisted with the command it precedes. Read a persisted one with
 /// [`parse_baseline`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -195,7 +195,7 @@ fn trimmed(text: Option<&str>) -> Option<&str> {
 }
 
 fn clip_line(line: &str) -> String {
-    if str16::len(line) > 160 { format!("{}…", str16::slice(line, 0, 157)) } else { line.to_owned() }
+    if str16::len(line) > 160 { format!("{}…", &line[..str16::byte_index(line, 157)]) } else { line.to_owned() }
 }
 
 #[cfg(test)]

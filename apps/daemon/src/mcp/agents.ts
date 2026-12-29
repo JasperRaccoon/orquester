@@ -1,29 +1,27 @@
 import type { AgentAccountsResponse, RegistryEntry, RegistryResponse } from "@orquester/api";
-import { agentChatRoutes, defaultRuntimeModeFor, parseGoalSupport, providerPickerView, RUNTIME_MODES, type AdapterCapabilities, type AdapterGoalSupport, type AgentAdapterId, type ModelSelection, type ProviderModel, type ProviderOptionDescriptor, type ProviderSnapshot, type RuntimeMode } from "@orquester/api/agent-chat";
+import { agentChatRoutes, defaultRuntimeModeFor, parseGoalSupport, providerPickerView, RUNTIME_MODES, type AdapterCapabilities, type AdapterGoalSupport, type AgentAdapterId, type ModelSelection, type PickerOptionView, type ProviderModel, type ProviderOptionDescriptor, type ProviderSnapshot, type RuntimeMode } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import type { DaemonApi } from "./daemon-api.ts";
 import { ToolError } from "./errors.ts";
 import { clipText, MAX_ECHO_CHARS, resultBytes } from "./result.ts";
 
 const EFFORT_OPTION_IDS: Record<AgentAdapterId, string> = { claude: "effort", codex: "effort", opencode: "variant", grok: "reasoningEffort", antigravity: "thought_level" };
-/** One model option as the composer picker shows it; `default` is the value a launch naming no options gets. */
-interface AgentModelOptionView { id: string; label: string; type: "select" | "boolean"; description?: string; values?: { id: string; label: string; description?: string; isDefault?: boolean }[]; default?: string | boolean }
 /**
  * One model as the composer picker shows it (`providerPickerView`, `@orquester/api` model-selection.ts): `shortName` is
  * the chip label (listed only when it differs from `name`), `hint` the picker row's hint, `isDefault` the model a launch naming none gets (exactly one per
  * catalogue, never a legacy one while another exists), `contextWindow` its window in tokens where the catalogue states one.
- * `shortName`/`hint` are optional only for hand-built views.
  */
-interface AgentModelView { slug: string; name: string; shortName?: string; subProvider?: string; hint?: string; isDefault: boolean; isLegacy?: boolean; contextWindow?: number; options: AgentModelOptionView[] }
+interface AgentModelView { slug: string; name: string; shortName?: string; subProvider?: string; hint?: string; isDefault: boolean; isLegacy?: boolean; contextWindow?: number; options: PickerOptionView[] }
 interface AgentAccountView { id: string; label: string; email: string | null; plan: string | null; needsReauth: boolean; isDefault: boolean }
 /** What an agent supports, as list_agents and get_session both report it (`supportsFrom`). */
 export interface AgentSupports { planMode: boolean; rollback: boolean; compaction: boolean; backgroundTasks: boolean; taskStop: boolean; goals: AdapterGoalSupport | null }
 /**
  * `enabled` is the registry's: false when the agent's CLI was not found on this host. `defaultModel` is what a launch
  * naming no model gets (`resolveLaunchModel`, the picker's default; null with no models); `catalogueLoading` is true
- * while a ready-or-unknown provider lists no model yet. Both are optional only for hand-built views.
+ * while a ready-or-unknown provider lists no model yet.
  */
 export interface AgentView { id: string; name: string; adapter: AgentAdapterId; enabled: boolean; installed: boolean; version: string | null; status: string; message?: string; auth: { status: string; label?: string; email?: string };
-  models: AgentModelView[]; defaultModel?: string | null; catalogueLoading?: boolean; effortOptionId: string; runtimeModes: readonly RuntimeMode[]; defaultRuntimeMode: RuntimeMode; supports: AgentSupports & { contextWindow: boolean }; accounts: AgentAccountView[]; defaultAccountId: string }
+  models: AgentModelView[]; defaultModel: string | null; catalogueLoading: boolean; effortOptionId: string; runtimeModes: readonly RuntimeMode[]; defaultRuntimeMode: RuntimeMode; supports: AgentSupports & { contextWindow: boolean }; accounts: AgentAccountView[]; defaultAccountId: string }
 
 /**
  * The capability flags list_agents and get_session both report. No snapshot, or an absent flag, reads false — and so
@@ -36,7 +34,6 @@ export function supportsFrom(caps: AdapterCapabilities | undefined): AgentSuppor
 }
 
 type Raw = Record<string, unknown>;
-const isRecord = (v: unknown): v is Raw => v !== null && typeof v === "object" && !Array.isArray(v);
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v !== "";
 
 /**
@@ -82,7 +79,7 @@ export function pickerModels(row: { status: string; models: readonly ProviderMod
   return {
     // The chip label is listed only where it differs from the name (most catalogues: never): a big catalogue's rows stay
     // as small as before the picker view.
-    models: view.models.map(({ shortName, ...m }) => ({ ...m, ...(shortName !== m.name ? { shortName } : {}), options: m.options.map((o) => ({ ...o })) })),
+    models: view.models.map(({ shortName, ...m }) => ({ ...m, ...(shortName !== m.name ? { shortName } : {}) })),
     defaultModel: view.defaultModel,
     catalogueLoading: view.catalogueLoading
   };
@@ -156,9 +153,8 @@ const withoutOptions = ({ options: _options, ...model }: AgentModelView): Listed
 
 /**
  * The agents within `budget` bytes of `{agents}` JSON — list_agents' result, as ok() measures it. Every agent is listed,
- * its header (everything but `models`) whole. Its default model stays whole too: the one flagged default (OpenCode can
- * flag two: both), else the first — what a launch that names none gets (`resolveModelSelection`, the GUI's
- * `resolveLaunchModel`). Over budget,
+ * its header (everything but `models`) whole. Its default model stays whole too; when a `query` filtered it out,
+ * the first listed model does. Over budget,
  * the rest is shed in two passes, each walking the catalogues largest first (by bytes) and each catalogue from its END,
  * so the oldest-listed models go last: (a) the options of every other model, which is then marked `optionsOmitted` — a
  * model with no options has nothing to shed and is never marked; (b) only once no catalogue has any options left to
@@ -241,8 +237,7 @@ export interface ResolvedSelection { model: string; options: { id: string; value
 export function resolveModelSelection(agent: AgentView, input: { model?: string; options?: Record<string, string | boolean>; current?: ModelSelection }): ResolvedSelection {
   // `||`, not `??`: an empty model is "none" (the daemon's spelling of "the provider's own default"), so it never wins.
   // The launch default is the picker's (`resolveLaunchModel`): what list_agents reports as `defaultModel`.
-  const launchDefault = agent.models.some((m) => m.slug === agent.defaultModel) ? agent.defaultModel : undefined;
-  const model = input.model || input.current?.model || launchDefault || agent.models.find((m) => m.isDefault)?.slug || agent.models[0]?.slug;
+  const model = input.model || input.current?.model || agent.models.find((m) => m.isDefault)?.slug;
   if (!model) throw new ToolError("INVALID_ARGUMENT", `Still loading ${agent.id}'s models — retry in a moment (list_agents).`);
   const modelView = agent.models.find((m) => m.slug === model);
   if (agent.models.length && !modelView) throw unknownModel(agent, model);

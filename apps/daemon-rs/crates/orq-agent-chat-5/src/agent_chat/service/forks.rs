@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/service.ts
 //!
-//! Forks and continuations (thread lineage, spec 2026-10-14 §6), their idempotency by `commandId`, and the reconcile of every tab the host has not
+//! Forks and continuations, their idempotency by `commandId`, and the reconcile of every tab the host has not
 //! answered for.
 use super::create::requested_profile_id;
 use super::launch::{available, explicit_account, host_home_kind, lay_launch, resolve_home_kind};
@@ -181,7 +181,7 @@ impl AgentChatService {
         let key = format!("{parent_id}\0{command_id}");
         let id = fork_id_for(parent_id, command_id);
         loop {
-            // COMMAND_ID_CONFLICT, as a §6.2 command answers a reused id: the same key with another fork point, or a key whose fork was closed
+            // COMMAND_ID_CONFLICT, as a command answers a reused id: the same key with another fork point, or a key whose fork was closed
             // meanwhile: never the first fork in its place, and never a closed one back.
             let record = self.fork_records.borrow().get(&key).cloned();
             if let Some(record) = record {
@@ -220,8 +220,9 @@ impl AgentChatService {
             let (service, key, parent_id, req) = (self.clone(), key.clone(), parent_id.to_owned(), req.clone());
             rt::spawn(async move {
                 let answer = service.fork_session_now(&parent_id, &req, order, &id, Some(fingerprint)).await;
-                // A fork that never landed leaves the key free for a retry.
-                if answer.is_err() && !service.chat.has(&id) {
+                // A fork that never landed leaves the key free for a retry; one the user closed does not.
+                let closed = service.fork_records.borrow().get(&key).is_some_and(|record| record.closed);
+                if answer.is_err() && !service.chat.has(&id) && !closed {
                     service.fork_records.borrow_mut().shift_remove(&key);
                 }
                 service.forks_in_flight.borrow_mut().shift_remove(&key);
@@ -278,7 +279,7 @@ impl AgentChatService {
         };
         let title = optional_field(req, "title", 200)?.map(str16::trim).filter(|title| !title.is_empty()).map(str::to_owned);
         // PRINCIPAL-GATED (`ForkSessionRequest.agentCreated`): the fork route removed it unless the request's principal is the forked chat's own
-        // agent, so a `true` here is one (§13 c). A repeat of a keyed fork keeps what the first recorded.
+        // agent, so a `true` here is one. A repeat of a keyed fork keeps what the first recorded.
         let recorded = self.chat.get(id).and_then(|tab| tab.lineage).map(|lineage| lineage.agent_created);
         let agent_created = recorded.unwrap_or_else(|| json::get_bool(req, &["agentCreated"]) == Some(true));
         // "Continue in another agent": the agent and account the request names. Another adapter, or another account of this one, is a CONTINUATION:
@@ -331,7 +332,7 @@ impl AgentChatService {
         if continuation && requested_account_id.is_some_and(|account| account != child_account) {
             return Err(refuse(format!("That account is not available to \"{}\" any more.", entry.name), "INVALID_COMMAND"));
         }
-        // The child's Agent Profile (spec 2026-10-18 §5.5): the parent's unless the request names one (`null` = Global). A fork of an unattended chat
+        // The child's Agent Profile: the parent's unless the request names one (`null` = Global). A fork of an unattended chat
         // is unattended too.
         let requested_profile = requested_profile_id(req.get("profileId"), true)?;
         let unattended = json::get_bool(req, &["unattended"]) == Some(true) || self.chat.is_unattended(parent_id);
@@ -339,14 +340,14 @@ impl AgentChatService {
         let mut launch_fields = Self::account_launch_fields(&entry, adapter, launch.as_ref());
         let mut profile_fields = if requested_profile == Some(None) { ForkProfileFields::global() } else { ForkProfileFields::default() };
         if let Some(profile_id) = child_profile_id.clone() {
-            match self.profile_launch(profile_id.clone(), adapter, &child_account, &parent.project_path, launch_fields.clone()).await {
+            match self.profile_launch(profile_id.clone(), adapter, &child_account, launch_fields.clone()).await {
                 Ok(resolved) => {
                     launch_fields = resolved.fields;
                     profile_fields = ForkProfileFields::of(resolved.profile);
                 }
                 Err(error) => {
                     // The parent's profile was deleted: an interactive fork goes ahead as Global under the account's launch, SAID explicitly
-                    // (inheriting would hand the child the parent's `launch.json` version, which the delete may have collected), with the §5.6 notice
+                    // (inheriting would hand the child the parent's `launch.json` version, which the delete may have collected), with the notice
                     // on the child. A continuation whose inherited profile has nothing for its new agent goes Global the same way. A profile the
                     // request named, an unattended fork, or any other refusal fails.
                     let code = error.downcast_ref::<ChatSessionError>().map(|refusal| refusal.code.as_str());
@@ -473,8 +474,19 @@ impl AgentChatService {
         let provisional = || summary.lineage.clone().unwrap_or_else(|| ThreadLineage::new(parent_id, ThreadLineageRelation::Fork, rt::date::now_iso()));
         let resolved = parse_thread_lineage(answered).unwrap_or_else(provisional);
         let lineage = with_lineage_stamps(resolved, depth(), agent_created, workflow_owned());
+        let Some(session) = self.chat.set_lineage(id, &lineage) else {
+            // Closed while the host forked. A host that answered the close's delete before it had the child holds it now, so it is deleted again; a
+            // delete still queued does that by itself.
+            if !self.chat.pending_thread_deletes().iter().any(|pending| pending == id) {
+                self.chat.adopt_pending_deletes(&[id.to_owned()]);
+                self.request_persist();
+                let (service, id) = (self.clone(), id.to_owned());
+                rt::spawn(async move { service.attempt_thread_delete(&id).await }).detach();
+            }
+            return Err(refuse("The fork's tab was closed before the fork was ready.".into(), "COMMAND_REJECTED"));
+        };
         Ok(ForkSessionResponse {
-            session: self.chat.set_lineage(id, &lineage).unwrap_or(summary),
+            session,
             lineage,
             strategy: json::get_str(&result, &["strategy"]).map(ThreadForkStrategy::from).unwrap_or(ThreadForkStrategy::Native),
             handoff: result.get("handoff").and_then(|handoff| json::from_ref(handoff).ok()),
@@ -619,7 +631,7 @@ impl AgentChatService {
         if response.status < 500 {
             // Not "no such thread", but not a confirmation either: asked again with a doubling backoff (never every tick, never forever, and the
             // launch environment recomposed only then); after FORK_CONFIRM_MAX_REFUSALS the tab is taken back like a fork the host never created: no
-            // host delete is queued, so a child the host does hold is never deleted by this (D-T2).
+            // host delete is queued, so a child the host does hold is never deleted by this.
             let count = self.fork_refusals.borrow().get(id).map_or(0, |refusal| refusal.count) + 1;
             let reason = format!("{} {}", response.status, message.unwrap_or_default());
             let reason = str16::trim(&reason);
@@ -654,7 +666,7 @@ impl AgentChatService {
         let mut profile_fields = ForkProfileFields::default();
         // The child's profile, recomposed as the fork composed it (the tab mirrors it).
         if let Some(profile_id) = self.chat.profile_of(id).flatten() {
-            let resolved = self.profile_launch(profile_id, adapter, account_id, &tab.project_path, fields).await?;
+            let resolved = self.profile_launch(profile_id, adapter, account_id, fields).await?;
             fields = resolved.fields;
             profile_fields = ForkProfileFields::of(resolved.profile);
         } else if self.host_supports_session_profiles() {
@@ -669,7 +681,7 @@ impl AgentChatService {
 
     /// Plain chat tabs whose host create never answered because the daemon restarted in between (`chat.createUnconfirmed`, persisted; the tab reads as
     /// starting meanwhile): the host holds the thread → confirmed; the host never got it ("no such thread") → the tab is taken back, as a fork the host
-    /// never created is (D-T2). Anything else leaves it for a later reconcile. Never fails.
+    /// never created is. Anything else leaves it for a later reconcile. Never fails.
     async fn reconcile_creates(&self) {
         for id in self.chat.unconfirmed_creates() {
             if self.stopped.get() {

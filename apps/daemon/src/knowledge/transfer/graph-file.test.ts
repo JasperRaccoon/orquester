@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import yauzl from "yauzl";
+import { KNOWLEDGE_GRAPH_DESCRIPTION_MAX, KNOWLEDGE_GRAPH_NAME_MAX, KNOWLEDGE_GRAPH_SUBJECT_MAX } from "@orquester/api";
 import {
   KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE,
   emptyKnowledgeLinkingState,
@@ -15,6 +16,8 @@ import {
 } from "@orquester/config";
 
 import { parseKnowledgeCollectionsConfig } from "@orquester/config";
+import { write as put } from "../../fs-testing.ts";
+import { exists } from "../../path-probes.ts";
 import { parseEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError } from "../store/errors.ts";
 import { peekGraphFile, unpackGraphFile, writeGraphFile } from "./graph-file.ts";
@@ -47,11 +50,6 @@ function entryText(id: string, savedFrom: string, linkState = "linked"): string 
     "---",
     "The supplier shall deliver the service.\n"
   ].join("\n");
-}
-
-async function put(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, content);
 }
 
 /** A linked graph as its server keeps it: a finished concept graph, and everything of that server around it. */
@@ -211,9 +209,11 @@ test("a graph's file holds the graph and nothing of its server: no chat, run, wo
 test("a graph with a linking run recorded is not exported; one whose concept graph was never finished exports its documents only", async (t) => {
   const busy = await sourceGraph(t, { currentRun: { id: "kr_2", mode: "update", startedAt: NOW.toISOString(), session: SESSION, entryIds: [ENTRY_B], entryHashes: {}, tasks: 0, tokensIn: 0, tokensOut: 0, pid: null, pidStartTime: null } });
   await assert.rejects(exported(busy), (error) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_BUSY" && /once linking has finished/.test(error.message));
-  assert.equal(await stat(join(busy.root, "legal.zip")).then(() => true, () => false), false, "no half-written file is left");
+  assert.equal(await exists(join(busy.root, "legal.zip")), false, "no half-written file is left");
 
-  const unlinked = await sourceGraph(t, { session: null });
+  const unlinked = await sourceGraph(t, { session: null, pendingEntryIds: [ENTRY_B] });
+  // As a rebuild that failed before any concept graph was finished left it.
+  await put(join(unlinked.graphDir, "entries", `${ENTRY_A}.md`), entryText(ENTRY_A, "savedFrom:\n  by: user", "failed"));
   const files = await unzip(await exported(unlinked));
   assert.ok(![...files.keys()].some((name) => name.startsWith("mykg/")), "an unfinished session is not a concept graph");
   assert.equal(parseKnowledgeLinkingState(JSON.parse(files.get("state.json")!)).session, null);
@@ -225,6 +225,15 @@ test("a graph with a linking run recorded is not exported; one whose concept gra
   assert.equal(unpacked.counts.concepts, 0);
   const state = parseKnowledgeLinkingState(JSON.parse(await readFile(join(dir, "state.json"), "utf8")));
   assert.deepEqual({ session: state.session, pending: state.pendingEntryIds, since: state.pendingSince }, { session: null, pending: [ENTRY_A, ENTRY_B], since: "2026-12-01T00:00:00.000Z" });
+  for (const id of [ENTRY_A, ENTRY_B]) assert.equal(parseEntryFile(await readFile(join(dir, "entries", `${id}.md`), "utf8"), id).meta.linkState, "pending", id);
+});
+
+test("a graph whose entries cannot be listed is not exported", async (t) => {
+  const source = await sourceGraph(t);
+  await rm(join(source.graphDir, "entries"), { recursive: true });
+  await writeFile(join(source.graphDir, "entries"), "not a directory");
+  await assert.rejects(exported(source), { code: "ENOTDIR" });
+  assert.equal(await exists(join(source.root, "legal.zip")), false, "no file without its documents is left");
 });
 
 test("a graph file unpacks into a graph directory ready for its record: the same documents and concept graph, private files, nothing that ties it to another server", async (t) => {
@@ -335,6 +344,23 @@ test("a file made by hand cannot carry what an export leaves out: the saving cha
   assert.deepEqual({ rebuild: read.rebuildRequested, resume: read.resumeSession, tokens: read.tokens.total, workers: read.workers }, { rebuild: false, resume: null, tokens: { in: 0, out: 0 }, workers: [] });
 });
 
+test("a graph's name, description and subject cut to this build's limits do not end in half an emoji", async (t) => {
+  const source = await sourceGraph(t);
+  const files = await unzip(await exported(source));
+  const cut = (max: number): string => "x".repeat(max - 1);
+  const long = (max: number): string => `${cut(max)}\u{1F600} and more`;
+  const graph = { name: long(KNOWLEDGE_GRAPH_NAME_MAX), description: long(KNOWLEDGE_GRAPH_DESCRIPTION_MAX), subject: long(KNOWLEDGE_GRAPH_SUBJECT_MAX), prompts: "neutral" };
+  const marker = { ...(JSON.parse(files.get(KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE)!) as Record<string, unknown>), graph };
+  const file = await zipOf(join(source.root, "long.zip"), { ...Object.fromEntries(files), [KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE]: JSON.stringify(marker) });
+  const unpacked = await unpackGraphFile({ file, dir: join(source.root, "unpacked"), now: NOW });
+  assert.deepEqual(unpacked.graph, {
+    name: cut(KNOWLEDGE_GRAPH_NAME_MAX),
+    description: cut(KNOWLEDGE_GRAPH_DESCRIPTION_MAX),
+    subject: cut(KNOWLEDGE_GRAPH_SUBJECT_MAX),
+    prompts: "neutral"
+  });
+});
+
 test("anything that is not a graph file this build reads refuses the whole file and leaves nothing unpacked", async (t) => {
   const source = await sourceGraph(t);
   const files = Object.fromEntries(await unzip(await exported(source)));
@@ -361,7 +387,7 @@ test("anything that is not a graph file this build reads refuses the whole file 
     const dir = join(source.root, `refused-${index}`);
     const file = await zipOf(join(source.root, `refused-${index}.zip`), item.files);
     await assert.rejects(unpackGraphFile({ file, dir, now: NOW }), refusal(item.says), item.name);
-    assert.equal(await stat(dir).then(() => true, () => false), false, `${item.name}: nothing is left unpacked`);
+    assert.equal(await exists(dir), false, `${item.name}: nothing is left unpacked`);
   }
   const notZip = join(source.root, "notes.zip");
   await writeFile(notZip, "these are my notes");

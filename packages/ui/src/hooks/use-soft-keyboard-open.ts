@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { onViewportChange } from "./on-viewport-change";
+
 /**
  * How much of the layout viewport the visual viewport must lose before it
  * reads as an on-screen keyboard rather than a browser toolbar sliding away
@@ -7,7 +9,7 @@ import { useEffect, useState } from "react";
  */
 const KEYBOARD_MIN_PX = 150;
 
-function measure(): boolean {
+export function isSoftKeyboardOpen(): boolean {
   const viewport = window.visualViewport;
   if (!viewport) return false;
   // A pinch zoom shrinks the visual viewport too; that is not a keyboard.
@@ -23,28 +25,9 @@ function measure(): boolean {
  * focused. Always false where there is no visual viewport.
  */
 export function useSoftKeyboardOpen(): boolean {
-  const [open, setOpen] = useState(() => (typeof window === "undefined" ? false : measure()));
+  const [open, setOpen] = useState(() => (typeof window === "undefined" ? false : isSoftKeyboardOpen()));
 
-  useEffect(() => {
-    let frame = 0;
-    const update = () => {
-      if (frame !== 0) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        setOpen(measure());
-      });
-    };
-    setOpen(measure());
-    window.visualViewport?.addEventListener("resize", update);
-    window.visualViewport?.addEventListener("scroll", update);
-    window.addEventListener("resize", update);
-    return () => {
-      if (frame !== 0) cancelAnimationFrame(frame);
-      window.visualViewport?.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-    };
-  }, []);
+  useEffect(() => onViewportChange(() => setOpen(isSoftKeyboardOpen())), []);
 
   return open;
 }

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/host-registry.test.ts
 //!
-//! Host updates (spec 2026-11-01 P2.2): the registry is tolerant like every persisted store: a rewrite by this daemon keeps what a
+//! Host updates: the registry is tolerant like every persisted store: a rewrite by this daemon keeps what a
 //! newer one recorded.
 use super::*;
 use rt::testing::temp_dir;

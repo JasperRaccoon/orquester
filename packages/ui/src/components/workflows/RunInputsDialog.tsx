@@ -1,5 +1,5 @@
 /**
- * Run now with typed inputs (spec 2026-11-10 §4.3): a form built from the
+ * Run now with typed inputs: a form built from the
  * manual trigger's declared inputs — text (a textarea when multi-line), a
  * number, a switch for a boolean, a choice for an enum — with the required
  * ones marked, each description as help text and the defaults filled in. The
@@ -12,7 +12,7 @@
  */
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Braces, ListChecks, Loader2, Play } from "lucide-react";
+import { Braces, ListChecks, Loader2, Play } from "lucide-react";
 
 import { validateWorkflowInput, type WorkflowInputDecl, type WorkflowInputError } from "@orquester/api";
 
@@ -31,7 +31,7 @@ import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Modal } from "../ui/modal";
 import { WorkflowSheet } from "./phone/WorkflowSheet";
-import type { RunNowResult } from "./RunNowPopover";
+import { RunNotices, type RunNowResult } from "./RunNowPopover";
 import {
   Callout,
   Field,
@@ -386,24 +386,7 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
       )}
 
       {problem ? <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">{problem}</p> : null}
-      {blockingErrors > 0 ? (
-        <p className="flex items-start gap-1.5 text-xs text-warn">
-          <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0" />
-          {blockingErrors === 1 ? "1 problem" : `${blockingErrors} problems`} may stop the run: see the red badges.
-        </p>
-      ) : null}
-      {skipped ? (
-        <Callout
-          tone="warn"
-          action={
-            <SmallButton onClick={() => void run(true)} disabled={busy} className={cn(phone && "h-10 px-3")}>
-              Run anyway
-            </SmallButton>
-          }
-        >
-          {skipped.detail ? `This run was skipped: ${skipped.detail}.` : "It is already running, so this run was skipped (overlap: skip)."}
-        </Callout>
-      ) : null}
+      <RunNotices blockingErrors={blockingErrors} skipped={skipped} busy={busy} phone={phone} onRunAnyway={() => void run(true)} />
     </form>
   );
 

@@ -1,10 +1,8 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/history.test.ts
 //!
-//! `projectHistory` (E6), replayed from the real `session/load` capture.
+//! `projectHistory`, replayed from the real `session/load` capture.
 //!
-//! Fixture `06-session-load-replay.ndjson` is a fresh process loading the session `02` created: the agent replays the transcript as
-//! `session/update` frames with `_meta.isReplay: true` plus the xAI-private ones under `_x.ai/session/update`, the method name T3 does not
-//! register, which is why an adapter that knows only `_x.ai/session_notification` sees none of the `turn_completed` rows that delimit the turns.
+//! Fixture `06-session-load-replay.ndjson` is a fresh process loading the session `02` created (see `history.rs`).
 use crate::grok_rows::{activity_payload, completed_item, grok_normalizer, only, table, turn_cursor, with};
 use orq_adapter_grok_2::agent_host::adapters::grok::history::{GrokHistoryCollector, ProjectHistoryDeps, project_grok_history};
 use orq_adapter_grok_2::agent_host::adapters::grok::normalize::{GrokEventStamp, GrokNormalizer};
@@ -13,6 +11,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent, ThreadSnapshot, html_render_reference_of_activity_payload, slim_activity_payload,
 };
 use orq_html_preview_1::agent_host::adapters::grok::fixtures::{JsonRpcFrame, agent_frames, read_capture};
+use orq_html_preview_1::agent_host::adapters::grok::testing::spawn_frames::spawn_start;
 use rt::json;
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -90,13 +89,6 @@ impl Replay {
     }
 }
 
-/// a live turn contributes nothing — its events are already in the host's log
-#[test]
-fn a_live_turn_contributes_nothing() {
-    let items = vec![json!({ "kind": "observed_turn", "providerPromptId": "p1", "stopReason": "end_turn" })];
-    assert_eq!(project(vec![ProviderThreadTurnSnapshot { id: "grok-turn-1".to_owned(), items }]), []);
-}
-
 /// each replayed turn projects started / items / completed, in order
 #[test]
 fn each_replayed_turn_projects_in_order() {
@@ -170,7 +162,7 @@ fn a_replayed_prompt_loses_the_attached_files_block() {
 /// a replayed goal <system-reminder> projects as the /goal that set it, and the goal rows project nothing
 #[test]
 fn a_replayed_goal_reminder_projects_as_its_goal_command() {
-    // Goals §6.3 items 4–5, shaped on a real goal session (fixtures README observation 57): the goal's `goal_updated` rows arrive BEFORE its user
+    // shaped on a real goal session (fixtures README observation 57): the goal's `goal_updated` rows arrive BEFORE its user
     // message, and that message is a ~6 KB reminder block, never what the user typed. Text invented.
     let objective = "Audit every request handler for cross-clinic data access and fix each hole.";
     let block = format!(
@@ -380,15 +372,7 @@ fn a_replayed_shell_is_a_command_row_and_a_cut_call_failed() {
 #[test]
 fn a_replayed_spawn_subagent_call_is_a_launch_row() {
     let mut replay = Replay::default();
-    let spawn =
-        json!({ "version": 1, "name": "spawn_subagent", "kind": "other", "namespace": "grok_build", "label": "Spawn Subagent", "read_only": false });
-    replay.acp(&json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "call-spawn",
-        "title": "spawn_subagent",
-        "rawInput": { "description": "look around" },
-        "_meta": { "x.ai/tool": spawn },
-    }));
+    replay.acp(&spawn_start("call-spawn", json!({ "description": "look around" })));
     replay.acp(&json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-spawn", "status": "completed" }));
     replay.turn_completed("p1");
     assert_eq!(only(&replay.project(), "item.completed")[0]["payload"]["itemType"], "collab_agent_tool_call");

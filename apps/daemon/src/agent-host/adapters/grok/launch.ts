@@ -1,5 +1,5 @@
 /**
- * Grok adapter — launch configuration (spec §3.2, §4.4, §4.5 Grok, §10).
+ * Grok adapter — launch configuration.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/acp/GrokAcpSupport.ts`.
  *
@@ -14,6 +14,8 @@ import { join } from "node:path";
 
 import type { ModelSelection, RuntimeMode } from "@orquester/api/agent-chat";
 
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
+
 /**
  * Argv per runtime mode. **The flag position moves**: `--permission-mode` is a
  * *global* option and must precede the `agent` subcommand, while
@@ -26,7 +28,7 @@ import type { ModelSelection, RuntimeMode } from "@orquester/api/agent-chat";
  * 6): measured against a file write with `support_permission = true`,
  * `default` asks, `auto` does not, `agent --always-approve` does not — and
  * `acceptEdits` **still asks**, i.e. the flag is a no-op for the ACP edit
- * gate. The argv below is still the spec's, because it is what the CLI
+ * gate. The argv below is kept, because it is what the CLI
  * documents and a later release may honour; the *behaviour* the mode promises
  * is delivered by {@link autoApprovesEdits} instead, which makes the adapter
  * answer edit approvals itself. Without that compensation the mode would be a
@@ -62,7 +64,7 @@ export function autoApprovesEdits(mode: RuntimeMode): boolean {
   return mode === "auto-accept-edits" || mode === "auto" || mode === "full-access";
 }
 
-/** True where EVERY approval is answered by the adapter without a card (§4.3). */
+/** True where EVERY approval is answered by the adapter without a card. */
 export function autoApprovesEverything(mode: RuntimeMode): boolean {
   return mode === "full-access";
 }
@@ -85,12 +87,12 @@ export function expectsApprovalCards(mode: RuntimeMode): boolean {
  * - `GROK_OAUTH2_REFERRER` is T3's marker (`GrokAcpSupport.ts:48-63`).
  * - `GROK_ASK_USER_QUESTION=1` turns on the `ask_user_question` tool. It is
  *   off by default and **in every capture without this variable the model
- *   never called the tool** (observation 16), so the §7.5 question card would
+ *   never called the tool** (observation 16), so the question card would
  *   simply never appear on Grok. It is opt-in per spawn, not a user setting.
  * - `GROK_HOME` is NOT set here — `support/env.ts` binds the managed account
  *   home through `ACCOUNT_HOME_ENV_VAR`, and `XAI_API_KEY` is stripped by the
  *   same module's ambient-credential denylist so a thread can never silently
- *   bill an identity the user did not select (§3.1).
+ *   bill an identity the user did not select.
  */
 export const GROK_EXTRA_ENV: Readonly<Record<string, string>> = {
   GROK_OAUTH2_REFERRER: "orquester",
@@ -122,7 +124,7 @@ export function grokAutoCompactRange(contextWindow: number): { maxTokens: number
 }
 
 /**
- * The lowest CLI this adapter will start a session against (§3.2, §10). A CLI
+ * The lowest CLI this adapter will start a session against. A CLI
  * below it is **refused with the required version in the message** rather than
  * started and allowed to fail on the first unrecognised frame.
  *
@@ -139,31 +141,11 @@ export function parseGrokVersion(output: string): string | null {
   return match === null ? null : match[1];
 }
 
-/** Numeric-segment compare; a non-numeric suffix is ignored. -1 / 0 / 1. */
-function compareVersions(a: string, b: string): number {
-  const left = a.split(/[.+-]/).map((part) => Number.parseInt(part, 10));
-  const right = b.split(/[.+-]/).map((part) => Number.parseInt(part, 10));
-  const length = Math.max(left.length, right.length);
-  for (let index = 0; index < length; index += 1) {
-    const l = Number.isFinite(left[index]) ? (left[index] as number) : 0;
-    const r = Number.isFinite(right[index]) ? (right[index] as number) : 0;
-    if (l !== r) {
-      return l < r ? -1 : 1;
-    }
-  }
-  return 0;
-}
-
 export function meetsMinimumGrokVersion(version: string | null): boolean {
-  // §10: "a CLI whose version cannot be read is treated as unsupported
-  // wherever a window exists" — but Grok's version is read from the handshake
-  // itself, so a null here means the handshake told us nothing, which is a
-  // protocol surprise rather than an old binary. Allowing it keeps a working
-  // CLI usable; the advisory still reports `unknown`.
-  if (version === null) {
-    return true;
-  }
-  return compareVersions(version, MINIMUM_GROK_VERSION) >= 0;
+  // A CLI whose version cannot be read normally counts as unsupported. Grok's
+  // is read from the handshake itself, so null means a protocol surprise, not
+  // an old binary: allowing it keeps a working CLI usable.
+  return version === null || meetsMinimumVersion(version, MINIMUM_GROK_VERSION);
 }
 
 export function versionGateMessage(version: string | null): string {
@@ -171,8 +153,8 @@ export function versionGateMessage(version: string | null): string {
 }
 
 // ---------------------------------------------------------------------------
-// Model + reasoning effort (§4.5 "Model switching uses the unstable
-// `session/set_model` RPC")
+// Model + reasoning
+// effort
 // ---------------------------------------------------------------------------
 
 /**
@@ -187,7 +169,7 @@ const REASONING_EFFORT_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/i;
 
 /**
  * The descriptor id Grok's model options use. Carried as ACP `_meta`, not as
- * a config option (§4.1 "Grok `reasoningEffort` carried as ACP `_meta`").
+ * a config option.
  */
 export const GROK_EFFORT_OPTION_ID = "reasoningEffort";
 
@@ -266,84 +248,13 @@ function grokReasoningEffort(selection: ModelSelection | undefined): string | nu
 // The one piece of on-disk configuration the host owns
 // ---------------------------------------------------------------------------
 
-/**
- * The config the adapter needs the CLI to see, as an **overlay it owns
- * outright** — never a key written into a file somebody else's process owns.
- *
- * - `[features] support_permission = true`. The single biggest behavioural
- *   surprise in the capture set (observation 5): with the stock configuration
- *   a file write under `--permission-mode default` produces **no
- *   `session/request_permission` at all` — the agent resolves the interaction
- *   itself, 6 ms apart, and the whole approvals surface of §4.3 silently never
- *   fires while the UI claims the thread is supervised. Neither the spec nor
- *   T3 mentions the setting.
- * - `[cli] auto_update = false`. The stock home ships `auto_update = true` and
- *   the binary replaced itself *mid-capture* (1.0.3 → 1.0.34), changing the
- *   model list, the auth methods and the effort catalog between two spawns of
- *   one thread (observation 26). **Measured caveat:** `grok inspect --json`
- *   reports the overlay as `sections: features` only, so the CLI appears to
- *   honour `[cli]` at user scope alone — pinning the version is a deployment
- *   concern, not something this adapter can enforce. It is emitted anyway
- *   because it costs nothing and a later release may widen the overlay; the
- *   adapter's real defence is reading `agentVersion` on every handshake.
- *
- * **Deliberately NOT here: `[ui] permission_mode`.** The user's own config
- * may say `permission_mode = "always-approve"` (this host's does), so pinning
- * the mode per thread was the obvious move — and the overlay cannot carry it.
- * Verified against grok 1.0.34 (2026-09-22): the key is `[ui]
- * permission_mode`, its values `default` / `ask` / `auto` / `always-approve`
- * (the CLI's own config reference; `acceptEdits` is a `--permission-mode`
- * value, not a config one), but a `GROK_CONFIG_PATH` / `GROK_CONFIG` overlay
- * keeps only `models`, `features`, a narrowed `toolset` and
- * `shell_environment_policy` and drops every other table. `grok inspect
- * --json` reports an overlay of `[features]` + `[cli]` + `[ui]` as `sections:
- * features`, and one of `[ui]` + `[models]` as `sections: models`. A `[ui]`
- * line would pin nothing, so the mode rides argv instead ({@link
- * grokSpawnArgs}: every runtime mode names itself there) — the CLI-flag tier,
- * which the CLI documents as overriding config for that process.
- *
- * Nor is it written "for a later release" the way `[cli] auto_update` is.
- * Where argv is honoured it wins regardless — the config reference ranks CLI
- * flags layer 8 of 8, above a `GROK_CONFIG_PATH` overlay (layer 5) and the
- * user's `config.toml` (layer 3) — and an unsupported value in the overlay
- * (`acceptEdits`) risks the CLI rejecting the whole overlay, and
- * `support_permission` with it.
- *
- * **UNMEASURED: that argv beats this host's user-level `always-approve`.**
- * That precedence is the CLI's documentation, not an observation. Fixture
- * observation 6 saw `--permission-mode default … agent stdio` ask for an
- * edit, but the captures predate the last change to this host's
- * `config.toml`, and it found `agent stdio` honours that global flag for some
- * values only. Whether a Supervised thread here really gets its approval card
- * stays open until a live Supervised Grok chat is asked to write a file; if
- * it gets none, neither argv nor this overlay is the lever.
- *
- * **Why an overlay and not the account home.** The previous revision patched
- * `<accountHome>/config.toml`. On this host that path is a SYMLINK:
- *
- * ```
- * …/agent-accounts/grok/<id>/home/config.toml -> /var/lib/orquester/.grok/config.toml
- * ```
- *
- * so `writeFile` followed it and rewrote the daemon user's **global** Grok
- * configuration for every Grok process on the box, terminal tabs included
- * (R4 #4; the orchestrator restored the file). The host owns its appdir and
- * nothing else — so the settings now ride `GROK_CONFIG_PATH`, which the CLI
- * applies as an `env_overlay` layer ON TOP of whatever the user's own config
- * says, touching no shared file at all.
- */
-const GROK_MANAGED_CONFIG: ReadonlyArray<{ section: string; key: string; value: string }> = [
-  { section: "features", key: "support_permission", value: "true" },
-  { section: "cli", key: "auto_update", value: "false" }
-];
-
 /** The env var the CLI reads an additional config layer from. */
 export const GROK_CONFIG_PATH_ENV = "GROK_CONFIG_PATH";
 
 /**
- * boxes (spec 2026-10-19 §7): the box's Grok gets its login from `orq-agent token grok`, never a
- * credential file. The command is written as `[auth] auth_provider_command` into the overlay,
- * as the spec prescribes — and ALSO set as `GROK_AUTH_PROVIDER_COMMAND`, because grok 1.0.46
+ * boxes: the box's Grok gets its login from `orq-agent token grok`, never a
+ * credential file. The command is written as `[auth] auth_provider_command` into the overlay and
+ * ALSO set as `GROK_AUTH_PROVIDER_COMMAND`, because grok 1.0.46
  * keeps only `[features]` of a `GROK_CONFIG_PATH` overlay (`grok inspect --json` reports
  * `sections: features` for an overlay holding `[features]` + `[auth]`, measured 2026-10-20); its
  * own config reference documents the variable as the same setting ("Also
@@ -358,28 +269,50 @@ function tomlLiteral(value: string): string {
 }
 
 /**
- * The overlay's contents. Fully host-owned, so it is rendered, not patched. `authProviderCommand`
- * (a box launch only) adds the `[auth]` table.
+ * The config the adapter needs the CLI to see, as an **overlay it owns
+ * outright**, so it is rendered, not patched — never a key written into a file
+ * somebody else's process owns (an account home's `config.toml` can be a
+ * symlink to the user's global one). `authProviderCommand` (a box launch only)
+ * adds the `[auth]` table.
+ *
+ * - `[features] support_permission = true` (observation 5): with the stock
+ *   configuration a file write under `--permission-mode default` produces **no
+ *   `session/request_permission` at all**; the agent resolves the interaction
+ *   itself and the approvals surface silently never fires while the UI claims
+ *   the thread is supervised.
+ * - `[cli] auto_update = false`: the stock home ships `true` and the binary
+ *   replaced itself *mid-capture* (observation 26). `grok inspect --json`
+ *   reports the overlay as `sections: features` only, so the CLI appears to
+ *   honour `[cli]` at user scope alone. It is emitted anyway because it costs
+ *   nothing; the adapter's real defence is reading `agentVersion` on every
+ *   handshake.
+ *
+ * **Deliberately NOT here: `[ui] permission_mode`.** An overlay keeps only
+ * `models`, `features`, a narrowed `toolset` and `shell_environment_policy`
+ * and drops every other table (1.0.34), so the line would pin nothing; an
+ * unsupported value (`acceptEdits` is a flag value, not a config one) risks
+ * the CLI rejecting the whole overlay. The mode rides argv instead ({@link
+ * grokSpawnArgs}): the CLI documents its flags as layer 8, above an overlay
+ * (5) and the user's `config.toml` (3). **UNMEASURED: that argv beats a
+ * user-level `always-approve`** — a live supervised chat asked to write a file
+ * would show it, by its approval card.
  */
 export function renderGrokOverlayConfig(options: { authProviderCommand?: string } = {}): string {
-  const bySection = new Map<string, string[]>();
-  for (const { section, key, value } of GROK_MANAGED_CONFIG) {
-    const lines = bySection.get(section) ?? [];
-    lines.push(`${key} = ${value}`);
-    bySection.set(section, lines);
-  }
-  if (options.authProviderCommand !== undefined) {
-    bySection.set("auth", [`auth_provider_command = ${tomlLiteral(options.authProviderCommand)}`]);
-  }
-  const blocks: string[] = [
+  const lines = [
     "# Written by Orquester for one agent-chat thread. Not the user's config:",
     "# it reaches the CLI through GROK_CONFIG_PATH as an overlay layer.",
+    "",
+    "[features]",
+    "support_permission = true",
+    "",
+    "[cli]",
+    "auto_update = false",
     ""
   ];
-  for (const [section, lines] of bySection) {
-    blocks.push(`[${section}]`, ...lines, "");
+  if (options.authProviderCommand !== undefined) {
+    lines.push("[auth]", `auth_provider_command = ${tomlLiteral(options.authProviderCommand)}`, "");
   }
-  return blocks.join("\n");
+  return lines.join("\n");
 }
 
 /**

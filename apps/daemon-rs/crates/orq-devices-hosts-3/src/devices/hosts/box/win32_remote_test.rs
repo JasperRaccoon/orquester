@@ -26,9 +26,7 @@ fn reads_the_mini_pcs_probe() {
     let probe = mini_pc();
     assert_eq!(probe.root.as_deref(), Some("C:/Users/user/.orquester/devices"));
     assert_eq!(probe.console_user.as_deref(), Some(r"DESKTOP-EXAMPLE\user"));
-    assert_eq!(probe.desktop_sessions, [1]);
     assert_eq!(probe.cpus, 16);
-    assert_eq!(probe.node, None);
     assert_eq!(probe.accel, None);
     assert!(whpx_ready(&probe));
     // The USB monitor's virtual adapter is no GPU to render on.
@@ -40,18 +38,17 @@ fn reads_the_mini_pcs_probe() {
 #[test]
 fn takes_the_json_line_among_other_output() {
     let probe = parse_windows_probe(&format!("#< CLIXML\r\n{}<Objs Version=\"1.1.0.1\"></Objs>\r\n", fixture("probe-minipc.txt"))).unwrap();
-    assert_eq!(probe.build, "19045");
+    assert_eq!(probe.cpus, 16);
     assert!(parse_windows_probe("#< CLIXML\r\n<Objs/>").unwrap_err().message().contains("no result"));
 }
 
 /// reads emulator -accel-check: usable, or the reason it is not
 #[test]
 fn reads_accel_check() {
-    let kvm = AccelCheck { status: Some(0), message: "KVM (version 12) is installed and usable.".into(), hypervisor: Some(AccelHypervisor::Kvm) };
+    let kvm = AccelCheck { status: Some(0), message: "KVM (version 12) is installed and usable.".into() };
     assert_eq!(parse_accel_check(&fixture("accel-check-kvm.txt")), kvm);
     let off = parse_accel_check("accel:\r\n4\r\nWHPX is not installed or not enabled.\r\naccel\r\n");
     assert_eq!(off.status, Some(4));
-    assert_eq!(off.hypervisor, Some(AccelHypervisor::Whpx));
     assert!(!whpx_ready(&WindowsAndroidProbe { accel: Some(off), ..mini_pc() }));
 }
 
@@ -73,7 +70,11 @@ fn names_a_missing_desktop_session_with_its_fix() {
     assert!(signed_in[0].fix.as_ref().unwrap().contains("Sign out of minipc and back in"));
     let nobody = problems(&WindowsAndroidProbe { console_user: None, ..mini_pc() }, false, None);
     assert!(nobody[0].fix.as_ref().unwrap().contains("automatic sign-in for user on minipc: run Sysinternals Autologon"));
+    // The helper is installed, but no session runs it.
+    assert_eq!(problems(&WindowsAndroidProbe { console_user: None, ..mini_pc() }, true, None), nobody);
     assert_eq!(problems(&mini_pc(), false, Some("angle_indirect")), []);
+    // A `-gpu host` snapshot is no use without the session: its leases boot cold in another mode.
+    assert_eq!(problems(&mini_pc(), false, Some("host"))[0].code, MachineProblemCode::NoDesktopSession);
 }
 
 // Windows capacity
@@ -151,8 +152,20 @@ async fn falls_back_in_order() {
     );
     assert_eq!(worked.await.unwrap().gpu, WINDOWS_SOFTWARE_GPU_MODE);
     assert_eq!(*remembered.borrow(), ["angle_indirect:true"]);
-    let error = try_gpu_modes(&plan, async |_| Err(Error::new("no boot")), async |_, _| Ok(()), &signal).await.unwrap_err();
-    assert!(error.message().contains("host: no boot; angle_indirect: no boot; swiftshader_indirect: no boot"));
+}
+
+/// remembers no GPU failure when no mode works: the machine has another problem
+#[rt::test]
+async fn remembers_no_failure_when_no_mode_works() {
+    let plan = plan(true, Some(radeon()), &WindowsGpuFailures::new(), "37.3.10");
+    let remembered = RefCell::new(Vec::new());
+    let remember = async |attempt: WindowsGpuAttempt, failed: bool| {
+        remembered.borrow_mut().push(format!("{}:{failed}", attempt.gpu));
+        Ok(())
+    };
+    let tried = try_gpu_modes(&plan, async |_| Err(Error::new("KO: disk full")), remember, &AbortController::new().signal()).await;
+    assert_eq!(tried.unwrap_err().message(), "host: KO: disk full; angle_indirect: KO: disk full; swiftshader_indirect: KO: disk full");
+    assert_eq!(*remembered.borrow(), Vec::<String>::new());
 }
 
 /// boots a lease from a -gpu host snapshot only with a desktop session, else cold with the service session's best mode

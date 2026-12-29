@@ -12,6 +12,7 @@ use orq_config_3::config_pkg::{
     BOX_CONFIG_CHANGES_VERSION, BOX_SYNC_BASELINE_ENTRY_SCHEMA, BOX_SYNC_BASELINE_SCHEMA, BOX_SYNC_BASELINE_VERSION, BoxSyncBaselineEntry,
     StoredBoxConfigChangeSet, box_config_changes_path, box_sync_baseline_path, parse_box_config_changes_store,
 };
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, read_text_or_null, write_file_atomic};
 use rt::date::Date;
 use rt::fs::{MkdirOptions, RmOptions};
 use rt::path::posix::dirname;
@@ -27,26 +28,11 @@ pub const MAX_DECIDED_SETS: usize = 500;
 
 const DECIDED_STATES: [&str; 3] = ["approved", "denied", "stale"];
 
-/// `value` is asked for once the file is open.
+/// `value` is asked for once the directory is there.
 async fn write_json_atomic(path: &str, value: impl FnOnce() -> Value) -> Result<()> {
     rt::fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE.mode(0o700)).await?;
-    let tmp = format!("{path}.{}.{}.tmp", rt::process::pid(), rt::crypto::random_uuid());
-    let written = async {
-        let handle = rt::fs::open_with_mode(&tmp, "w", 0o600).await?;
-        let filled = async {
-            handle.write_file(format!("{}\n", rt::json::stringify_pretty(&value(), 2))).await?;
-            handle.sync().await
-        }
-        .await;
-        handle.close().await?;
-        filled?;
-        rt::fs::rename(&tmp, path).await
-    }
-    .await;
-    if written.is_err() {
-        let _ = rt::fs::rm(&tmp, RmOptions::FORCE).await;
-    }
-    written
+    let text = format!("{}\n", rt::json::stringify_pretty(&value(), 2));
+    write_file_atomic(path, &text, 0o600, false, WriteFileAtomicOptions { durable: true }).await
 }
 
 /// The parsed file; `None` when it is missing or not JSON (an empty store; the next write replaces it).
@@ -107,25 +93,26 @@ impl BoxConfigChangeStore {
             loading: RefCell::default(),
         })
     }
-    /// Read the file once (concurrent callers share the read, and its failure).
+    /// Read the file once (concurrent callers share the read, and its failure; the next call after a failure reads again).
     pub fn load(self: &Rc<Self>) -> Promise<Result<()>> {
         let loading = self.loading.borrow().clone();
         if let Some(loading) = loading {
             return loading;
         }
         let this = self.clone();
-        let loading = rt::spawn(async move { this.read().await });
+        let loading = rt::spawn(async move {
+            let read = this.read().await;
+            if read.is_err() {
+                this.loading.replace(None);
+            }
+            read
+        });
         self.loading.replace(Some(loading.clone()));
         loading
     }
     async fn read(&self) -> Result<()> {
-        let text = match rt::fs::read_file_to_string(&self.path).await {
-            Ok(text) => Some(text),
-            Err(error) if error.code() == Some("ENOENT") => None,
-            Err(error) => return Err(error),
-        };
         let mut value = Value::Object(Map::new());
-        if let Some(text) = text {
+        if let Some(text) = read_text_or_null(&self.path).await? {
             match rt::json::parse(&text) {
                 Ok(parsed) => value = parsed,
                 // Not JSON: keep it aside for the owner instead of overwriting it with the next write.

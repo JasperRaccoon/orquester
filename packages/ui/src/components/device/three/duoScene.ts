@@ -16,15 +16,19 @@ import {
   type PerspectiveCamera,
   type Texture,
 } from "three";
+import type { DuoPanelId } from "./duoControl.ts";
 import type { DuoRestFrame } from "./duoSnap.ts";
 import type { DeviceScreenSize } from "./types.ts";
 
-export type DuoPanelId = 1 | 3;
 export type DuoHingeLeaf = "left" | "right";
 export type DuoFrameLayout = { width: number; height: number };
 
 function duoRawPoint(panel: DuoPanelId, x: number, y: number) {
   return panel === 1 ? { x, y } : { x: y, y: 1 - x };
+}
+/** The inverse of {@link duoRawPoint}. */
+function duoSurfacePoint(panel: DuoPanelId, x: number, y: number) {
+  return panel === 1 ? { x, y } : { x: 1 - y, y: x };
 }
 export function duoFrameMatches(frame: DuoFrameLayout, screen: DeviceScreenSize) {
   return (
@@ -173,6 +177,30 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
         object = object.parent ?? undefined;
       }
       return null;
+    },
+    /** Where a point of a display's raw frame shows (0..1 of the canvas); null while that display faces away. */
+    viewPoint(panel: DuoPanelId, x: number, y: number, camera: PerspectiveCamera) {
+      const { bounds, size } = boundsByPanel[panel === 1 ? 0 : 1]!;
+      const at = duoSurfacePoint(panel, x, y);
+      const localX = bounds.min.x + (panel === 1 ? 1 - at.x : at.x) * size.x;
+      const mesh =
+        surfaces[panel].find((mesh) => mesh.geometry.boundingBox!.max.x >= localX) ??
+        surfaces[panel].at(-1)!;
+      root.updateMatrixWorld(true);
+      camera.updateMatrixWorld(true);
+      const point = mesh.localToWorld(
+        new Vector3(
+          localX,
+          bounds.min.y + (1 - at.y) * size.y,
+          mesh.geometry.boundingBox!.getCenter(new Vector3()).z,
+        ),
+      );
+      const normal = new Vector3()
+        .fromBufferAttribute(mesh.geometry.getAttribute("normal"), 0)
+        .transformDirection(mesh.matrixWorld);
+      if (normal.dot(point.clone().sub(camera.position)) >= 0) return null;
+      point.project(camera);
+      return { x: (point.x + 1) / 2, y: (1 - point.y) / 2 };
     },
     cancelInput() {
       captured = null;

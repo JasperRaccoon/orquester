@@ -2,13 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
 
-const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-  kind: "thread", threadId: "me", title: "Me", projectPath: "", workspace: "", cwd: "/", agentId: "codex", callId: "call-1",
-  runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-});
+const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ agentId: "codex", runtimeMode: "approval-required", ...over });
 
 async function notify(api: FakeDaemonApi, who: ToolCaller, args: Record<string, unknown>): Promise<CallToolResult> {
   return executeToolCall({ approvals: null }, { name: "notify_user", arguments: args }, { caller: who, api, signal: new AbortController().signal });

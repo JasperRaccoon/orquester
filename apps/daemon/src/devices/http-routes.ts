@@ -1,10 +1,10 @@
 /**
- * The devices HTTP routes (`deviceRoutes`, devices spec §8, §10): state, hosts, leases, the
+ * The devices HTTP routes (`deviceRoutes`): state, hosts, leases, the
  * controller, the action log, kept screenshots, settings and setup jobs, and (phase 2) host
- * drain, cache warms, the pool summary and lease thumbnails, a lease's port forwards (tailnet
- * machines spec §4.6), and the hub proxy, on both transports
- * (the bearer hook gates remote HTTP like every other route; the desktop app reaches the proxy on
- * the unix socket through its loopback relay, `apps/desktop/src/device-relay.ts`).
+ * drain, cache warms, the pool summary and lease thumbnails, a lease's port forwards,
+ * and the hub proxy, on both transports (the bearer hook gates remote HTTP like every other
+ * route; the desktop app reaches the proxy on the unix socket through its loopback relay,
+ * `apps/desktop/src/device-relay.ts`).
  *
  * While the plugin is off there is no service: `GET /api/devices` answers `enabled: false` with
  * the default settings, everything else 409 `DEVICES_DISABLED`.
@@ -46,6 +46,7 @@ import {
   type DeviceStreamTicketResponse,
   type DeviceUserActionResponse
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { DeviceError, devicesDisabled, isDeviceError } from "./errors.ts";
 import type { HubProxy } from "./hub-proxy.ts";
@@ -82,15 +83,18 @@ function pageOrigin(value: string | string[] | undefined): string | null {
   return value === "null" || /^https?:\/\/[^/\s?#]+$/i.test(value) ? value : null;
 }
 
-/** The panel's own changes: an agent's (or external client's) principal is refused — agents change forwards with `device_forward_port`, for their own chat only. */
-function refuseAgents(request: FastifyRequest): void {
+/** Refuses an agent's (or an external client's) principal with `message`. */
+function refuseAgents(request: FastifyRequest, message: string): void {
   const principal = (request as FastifyRequest & { principal?: { kind: string } | null }).principal;
-  if (principal && principal.kind !== "user") throw new DeviceError("PERMISSION_DENIED", "Only a person changes port forwards here; agents use device_forward_port.");
+  if (principal && principal.kind !== "user") throw new DeviceError("PERMISSION_DENIED", message);
 }
+
+/** The panel's own changes: agents change forwards with `device_forward_port`, for their own chat only. */
+const FORWARDS_ARE_A_PERSONS = "Only a person changes port forwards here; agents use device_forward_port.";
 
 /** The body of POST {@link deviceRoutes.forwards}: ports as whole numbers (the service checks their ranges). */
 function parseAddForwardRequest(value: unknown): { ok: true; value: AddDevicePortForwardRequest } | { ok: false; message: string } {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return { ok: false, message: "The body must be a JSON object." };
+  if (!isRecord(value)) return { ok: false, message: "The body must be a JSON object." };
   const { devicePort, targetPort } = value as Record<string, unknown>;
   if (typeof devicePort !== "number" || !Number.isInteger(devicePort)) return { ok: false, message: "`devicePort` must be a whole number." };
   if (targetPort !== undefined && (typeof targetPort !== "number" || !Number.isInteger(targetPort))) return { ok: false, message: "`targetPort` must be a whole number." };
@@ -137,14 +141,13 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
     })
   );
 
-  // The viewer's stream routes and a ticket for the direct ones (tailnet machines spec §4.5): a
+  // The viewer's stream routes and a ticket for the direct ones: a
   // person's only (agents and external clients use screenshots and actions through the daemon).
   // The ticket is bound to the asking page's origin, so the machine's gate answers CORS for it alone.
   app.post<Params<"hostId">>(
     `${deviceRoutes.hosts}/:hostId/stream-ticket`,
     withService((service, request: FastifyRequest<Params<"hostId">>): DeviceStreamTicketResponse => {
-      const principal = (request as FastifyRequest & { principal?: { kind: string } | null }).principal;
-      if (principal && principal.kind !== "user") throw new DeviceError("PERMISSION_DENIED", "Only a person's device viewer streams directly; agents use device_action.");
+      refuseAgents(request, "Only a person's device viewer streams directly; agents use device_action.");
       const parsed = parseDeviceStreamTicketRequest(request.body);
       if (!parsed.ok) throw new DeviceError("INVALID_ARGUMENT", parsed.message);
       return service.streamTicket(request.params.hostId, parsed.value, { client: parsed.value.client ?? "browser", origin: pageOrigin(request.headers.origin) });
@@ -227,8 +230,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
   app.post<Params<"leaseId">>(
     `${deviceRoutes.leases}/:leaseId/user-action`,
     withService(async (service, request: FastifyRequest<Params<"leaseId">>, reply): Promise<DeviceUserActionResponse> => {
-      const principal = (request as FastifyRequest & { principal?: { kind: string } | null }).principal;
-      if (principal && principal.kind !== "user") throw new DeviceError("PERMISSION_DENIED", "Only a person uses the Device panel's buttons; agents use device_action.");
+      refuseAgents(request, "Only a person uses the Device panel's buttons; agents use device_action.");
       const parsed = parseDeviceUserActionRequest(request.body);
       if (!parsed.ok) throw new DeviceError("INVALID_ARGUMENT", parsed.message);
       const abort = new AbortController();
@@ -249,7 +251,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
   app.post<Params<"leaseId">>(
     `${deviceRoutes.leases}/:leaseId/forwards`,
     withService(async (service, request: FastifyRequest<Params<"leaseId">>): Promise<DevicePortForwardsResponse> => {
-      refuseAgents(request);
+      refuseAgents(request, FORWARDS_ARE_A_PERSONS);
       const parsed = parseAddForwardRequest(request.body);
       if (!parsed.ok) throw new DeviceError("INVALID_ARGUMENT", parsed.message);
       return { forwards: await service.addLeaseForward(request.params.leaseId, parsed.value) };
@@ -259,7 +261,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
   app.delete<Params<"leaseId" | "port">>(
     `${deviceRoutes.leases}/:leaseId/forwards/:port`,
     withService(async (service, request: FastifyRequest<Params<"leaseId" | "port">>): Promise<DevicePortForwardsResponse> => {
-      refuseAgents(request);
+      refuseAgents(request, FORWARDS_ARE_A_PERSONS);
       const port = Number(request.params.port);
       if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new DeviceError("INVALID_ARGUMENT", "The port must be a whole number from 1 to 65535.");
       return { forwards: await service.removeLeaseForward(request.params.leaseId, port) };
@@ -334,7 +336,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
     })
   );
 
-  // The hub proxy (spec §8): the bearer hook already authenticated a remote request (the
+  // The hub proxy: the bearer hook already authenticated a remote request (the
   // `Authorization` header only: no `?token=` here, `deviceQueryTokenAllowed`); viewing a
   // host's hub needs a live lease on it. Its own scope hands every body through raw, so the proxy
   // can stream it upstream; the proxy owns the allowlists and header rewriting.

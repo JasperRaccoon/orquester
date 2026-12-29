@@ -1,92 +1,33 @@
 //! Port of apps/daemon/src/agent-tools/approval-port.test.ts
+use super::super::testing::OpenedCards;
 use super::*;
 use indexmap::IndexMap;
-use orq_agent_chat_2::agent_chat::tool_approvals::{ToolApprovalAnswerFailure, ToolApprovalAnswerResult, ToolApprovalTimer};
+use orq_agent_chat_2::agent_chat::tool_approvals::{ToolApprovalAnswerFailure, ToolApprovalAnswerResult, ToolApprovalClock};
+use orq_agent_chat_2::agent_chat::tool_approvals_testing::FakeApprovalClock;
 use orq_api_5::api_pkg::{ToolApprovalScope, ToolApprovalScopeProject, WorkflowSessionOwner};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatToolApprovalEventPayload, ThreadLineageRelation, ToolApprovalOutcome};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonResponse;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovedOutcome, PendingProject, WorkspaceTarget};
+use rt::Promise;
 use rt::abort::AbortController;
 use rt::fs::MkdirOptions;
-use rt::promise::Deferred;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
 use std::cell::Cell;
-use std::collections::VecDeque;
-
-/// A clock the test advances by hand: no sleeps.
-struct FakeClock {
-    t: Cell<i64>,
-    timers: RefCell<IndexMap<i64, (i64, Box<dyn FnOnce()>)>>,
-    next: Cell<i64>,
-}
-impl FakeClock {
-    fn new() -> Rc<Self> {
-        Rc::new(Self { t: Cell::new(rt::date::parse_ms("2026-10-15T10:00:00.000Z").unwrap()), timers: RefCell::default(), next: Cell::new(1) })
-    }
-    fn advance(&self, ms: i64) {
-        self.t.set(self.t.get() + ms);
-        let due: Vec<i64> = self.timers.borrow().iter().filter(|(_, (at, _))| *at <= self.t.get()).map(|(id, _)| *id).collect();
-        for id in due {
-            let timer = self.timers.borrow_mut().shift_remove(&id);
-            if let Some((_, f)) = timer {
-                f();
-            }
-        }
-    }
-}
-impl ToolApprovalClock for FakeClock {
-    fn now(&self) -> i64 {
-        self.t.get()
-    }
-    fn set_timer(&self, f: Box<dyn FnOnce()>, ms: i64) -> ToolApprovalTimer {
-        let id = self.next.replace(self.next.get() + 1);
-        self.timers.borrow_mut().insert(id, (self.t.get() + ms, f));
-        Rc::new(id)
-    }
-    fn clear_timer(&self, handle: &ToolApprovalTimer) {
-        let timer = self.timers.borrow_mut().shift_remove(handle.downcast_ref::<i64>().unwrap());
-        drop(timer);
-    }
-}
 
 const PROJECT: &str = "/w/ws/p";
-
-/// The cards opened and not yet taken, and whoever waits for the next one (event-driven, no polling).
-#[derive(Default)]
-struct Opened {
-    ids: RefCell<VecDeque<String>>,
-    waiters: RefCell<VecDeque<Deferred<String>>>,
-}
-impl Opened {
-    fn push(&self, id: String) {
-        let waiter = self.waiters.borrow_mut().pop_front();
-        match waiter {
-            Some(waiter) => drop(waiter.resolve(id)),
-            None => self.ids.borrow_mut().push_back(id),
-        }
-    }
-    fn next(&self) -> Promise<String> {
-        if let Some(id) = self.ids.borrow_mut().pop_front() {
-            return Promise::resolved(id);
-        }
-        let waiter = Deferred::new();
-        self.waiters.borrow_mut().push_back(waiter.clone());
-        waiter.promise()
-    }
-}
 
 struct Harness {
     _dir: TempDir,
     registry: Rc<ToolApprovalRegistry>,
     tools: Rc<AgentToolsService>,
     port: Rc<AgentToolsApprovalPort>,
-    clock: Rc<FakeClock>,
+    clock: Rc<FakeApprovalClock>,
     events: Rc<RefCell<Vec<AgentChatToolApprovalEventPayload>>>,
     traits: Rc<RefCell<IndexMap<String, CallerTraits>>>,
     owned: Rc<RefCell<HashSet<String>>>,
-    opened: Rc<Opened>,
+    opened: Rc<OpenedCards>,
 }
 
 async fn harness() -> Harness {
@@ -95,9 +36,9 @@ async fn harness() -> Harness {
 
 async fn harness_with(read_only: bool) -> Harness {
     let dir = temp_dir("orq-approval-port-");
-    let clock = FakeClock::new();
+    let clock = FakeApprovalClock::new();
     let events: Rc<RefCell<Vec<AgentChatToolApprovalEventPayload>>> = Rc::default();
-    let opened: Rc<Opened> = Rc::default();
+    let opened: Rc<OpenedCards> = Rc::default();
     let n = Cell::new(0);
     let (publishing, opening) = (events.clone(), opened.clone());
     let registry = ToolApprovalRegistry::new(ToolApprovalRegistryOptions {
@@ -429,7 +370,7 @@ fn workflow_card(workflow_id: Option<&str>) -> ApprovalRequest {
     }
 }
 
-/// workflows grants (ruling): a create joins the chat's grant and the card says so; approving a run once never widens it
+/// workflows grants: a create joins the chat's grant and the card says so; approving a run once never widens it
 #[rt::test]
 async fn workflows_grants() {
     let h = harness().await;
@@ -594,7 +535,6 @@ async fn thread_info_is_canonical() {
         api: Rc::new(|| None),
         project_exists: None,
         logger: Some(console::silent()),
-        clock: None,
         timeout_ms: None,
     });
     runtime.load().await;
@@ -611,5 +551,51 @@ async fn thread_info_is_canonical() {
     assert_eq!(info.project_path, canonical);
     let ids: Vec<_> = runtime.tools.thread_view("t1", &info).grants.into_iter().map(|grant| grant.id).collect();
     assert_eq!(ids, [grant_id]);
+    runtime.shutdown().await;
+}
+
+/// a chat closed while commitGrant reads its mode leaves no grant behind
+#[rt::test]
+async fn a_chat_closed_while_its_mode_is_read() {
+    let dir = temp_dir("orq-closed-commit-");
+    let (open, close_on_read) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(false)));
+    let opened: Rc<OpenedCards> = Rc::default();
+    let closing: Rc<RefCell<Option<Rc<AgentToolsRuntime>>>> = Rc::default();
+    let api = {
+        let (open, close_on_read, closing) = (open.clone(), close_on_read.clone(), closing.clone());
+        FakeDaemonApi::new().on_fn(DaemonMethod::Get, "/api/sessions/*", move |_| {
+            if close_on_read.get() {
+                open.set(false);
+                closing.borrow_mut().take().unwrap().thread_closed("t1");
+            }
+            Ok(DaemonResponse { status: 200, body: json!({ "head": { "runtimeMode": "full-access" } }) })
+        })
+    };
+    let opening = opened.clone();
+    let runtime = create_agent_tools_runtime(AgentToolsRuntimeDeps {
+        base_dir: dir.path().into(),
+        publish: Rc::new(move |_, _, payload| {
+            if let Some(id) = payload.pointer("/opened/approvalId").and_then(Value::as_str) {
+                opening.push(id.to_owned());
+            }
+        }),
+        on_approvals_changed: Rc::new(|_| {}),
+        tab: Rc::new(move |id| (open.get() && id == "t1").then(|| AgentToolsTab { project_path: PROJECT.into(), ..Default::default() })),
+        agent_of: Rc::new(|_| Some("claude".into())),
+        api: Rc::new(move || Some(api.clone())),
+        project_exists: None,
+        logger: Some(console::silent()),
+        timeout_ms: None,
+    });
+    runtime.load().await;
+    closing.replace(Some(runtime.clone()));
+    let port = runtime.port.clone();
+    let waiting = rt::spawn(async move { port.request(card(), AbortSignal::never()).await });
+    let id = opened.next().await;
+    runtime.approvals.answer("t1", &id, &json!({ "decision": "approve", "grant": "chat" })).await.unwrap();
+    let outcome = approved(waiting).await;
+    close_on_read.set(true);
+    assert_eq!(committed(&outcome).await, None);
+    assert!(runtime.tools.settings_view().grants.is_empty());
     runtime.shutdown().await;
 }

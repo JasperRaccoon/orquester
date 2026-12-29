@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/gpt-image/errors.ts
 //!
-//! GPT Image refusals (design `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §11): each carries a code and a message written for the
-//! agent and the user. Messages never carry a token, an account id or an upstream body beyond a short refusal text.
+//! GPT Image refusals: each carries a code and a message written for the agent and the user.
+//! Messages never carry a token, an account id or an upstream body beyond a short refusal text.
 use rt::date::Date;
-use rt::{Error, ErrorClass, Result, re};
+use rt::{ErrorClass, Result, re};
 use std::borrow::Cow;
 
 rt::string_enum! {
@@ -48,12 +48,7 @@ impl ErrorClass for GptImageError {
     }
 }
 
-/// Whether `error` is a [`GptImageError`].
-pub fn is_gpt_image_error(error: &Error) -> bool {
-    error.downcast_ref::<GptImageError>().is_some()
-}
-
-/// "This account's Codex limit is used up; it resets at <time>." (§11) `resets_at` is unix ms; a `RangeError` when it is no date.
+/// "This account's Codex limit is used up; it resets at <time>." `resets_at` is unix ms; a `RangeError` when it is no date.
 pub fn quota_message(label: &str, resets_at: Option<i64>) -> Result<String> {
     let when = match resets_at {
         None => String::new(),

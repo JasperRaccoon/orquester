@@ -1,5 +1,5 @@
 /**
- * The Sessions family for CHAT callers (unified MCP design 2026-10-15 §4.1, §5, §13 a–c), through THE executor with
+ * The Sessions family for CHAT callers, through THE executor with
  * the approval-port double: own project by default, `"all"` narrowed per mode (never a card), content omitted on
  * metadata reads without content rights, boundary cards for content reads and cross-project Act, own children =
  * `agentCreated` children only (a GUI fork is the user's), self, the plan-mode data-change refusal, and
@@ -16,7 +16,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { SessionSummary } from "@orquester/api";
 import { agentChatRoutes, UNTRUSTED_NOTICE, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
 
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { toolByName } from "../catalog/index.ts";
 import { executeToolCall } from "../executor.ts";
@@ -85,7 +85,7 @@ function rig(threads: Record<string, ThreadSnapshotPayload> = {}, extra: Session
     executeToolCall(
       { approvals: port, lookup: (n, audience) => toolByName(n, audience) },
       { name, arguments: args },
-      { caller: { kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, agentId: "claude", callId: "c", runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over }, api, signal: new AbortController().signal }
+      { caller: testCaller({ title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, runtimeMode: "approval-required", ...over }), api, signal: new AbortController().signal }
     );
   return { api, port, call };
 }
@@ -129,7 +129,7 @@ test("list_sessions \"all\": narrowed below Full access to the workspace, never 
   assert.ok((full.sessions as { id: string }[]).some((row) => row.id === "far"));
 });
 
-test("list_sessions of another workspace's project: a cross-workspace-read card below Full access (S13), none in it", async () => {
+test("list_sessions of another workspace's project: a cross-workspace-read card below Full access, none in it", async () => {
   const r = rig();
   const result = await r.call("list_sessions", { project: "beta/app" });
   assert.equal(result.isError, undefined);
@@ -141,7 +141,7 @@ test("list_sessions of another workspace's project: a cross-workspace-read card 
   assert.equal(full.port.cards.length, 0);
 });
 
-test("get_session (§13 a): another project's chat without content rights is metadata only, never a content card", async () => {
+test("get_session: another project's chat without content rights is metadata only, never a content card", async () => {
   const r = rig({ web1: thread("web1", { pending: { approvals: [], userInputs: [QUESTION] }, roster: [] }) });
   const result = body(await r.call("get_session", { sessionId: "web1" }));
   assert.equal(r.port.cards.length, 0, "same workspace metadata: no card");
@@ -176,7 +176,7 @@ test("get_session: lineage, a delegate's settled reply as its result, and the ca
   assert.deepEqual(self.lineage.children.map((c: { sessionId: string }) => c.sessionId), ["child"]);
 });
 
-test("get_session of another workspace below Full access: a metadata card (S13); content still omitted after approval", async () => {
+test("get_session of another workspace below Full access: a metadata card; content still omitted after approval", async () => {
   const r = rig();
   const result = body(await r.call("get_session", { sessionId: "far" }, { runtimeMode: "auto" }));
   assert.equal(r.port.cards[0]?.family, "cross-workspace-read");
@@ -244,7 +244,7 @@ test("search_sessions: own project by default; \"all\" narrowed per mode and nev
   assert.deepEqual(ids(other), ["far"]);
 });
 
-test("control_session: interrupt any chat but self; stop_process/compact/rewind/close only on agent-created children (§13 c)", async () => {
+test("control_session: interrupt any chat but self; stop_process/compact/rewind/close only on agent-created children", async () => {
   const r = rig();
   assert.equal((await r.call("control_session", { sessionId: "sib", action: "interrupt" })).isError, undefined, "interrupt only stops work");
   const self = await r.call("control_session", { sessionId: "me", action: "interrupt" });
@@ -332,7 +332,7 @@ test("a workflow-owned caller's \"all\" is narrowed too, and a would-be card is 
   assert.equal(r.port.cards.length, 0);
 });
 
-test("§4.3: another chat's words are marked — list rows with goal text, and the session detail an Act returns", async () => {
+test("another chat's words are marked — list rows with goal text, and the session detail an Act returns", async () => {
   const r = rig({ child: thread("child", { pending: { approvals: [], userInputs: [QUESTION] } }) });
   r.api.on("PUT", "/api/sessions/me", { status: 200, body: {} }).on("PUT", "/api/sessions/child", { status: 200, body: {} });
   assert.equal(body(await r.call("list_sessions", {})).notice, UNTRUSTED_NOTICE, "sib's goal objective is another chat's words");

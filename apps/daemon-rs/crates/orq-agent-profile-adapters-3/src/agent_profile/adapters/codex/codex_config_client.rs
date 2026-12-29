@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/codex/codex-config-client.ts
 //!
-//! Agent profile: a short-lived `codex app-server` for Codex's own config API (spec §4.1, §4.6 Codex).
+//! Agent profile: a short-lived `codex app-server` for Codex's own config API.
 //!
 //! The chat adapter's transport is reused as it is: `spawn_provider_child` (own process group, SIGTERM then SIGKILL), `CodexPeer`
 //! and `with_deadline`, with the same `initialize` / `initialized` handshake. What is different here is the lifecycle:
@@ -43,7 +43,7 @@ const CODEX_CONFIG_CALL_TIMEOUT_MS: i64 = 10_000;
 /// `plugin/install` clones and materializes a plugin: a longer deadline.
 pub const CODEX_PLUGIN_INSTALL_TIMEOUT_MS: i64 = 120_000;
 /// Bytes of stderr kept for an error message.
-const STDERR_TAIL_BYTES: i64 = 4096;
+const STDERR_TAIL_BYTES: usize = 4096;
 
 // --- Protocol subset (v2) ---
 //
@@ -617,16 +617,15 @@ impl From<CodexConfigClientOptions> for CodexAppServerClientOptions {
 #[derive(Default)]
 struct StderrTail {
     chunks: VecDeque<String>,
-    /// Can fall below zero, as in TS: bytes that are no UTF-8 are counted out longer than they came in.
-    bytes: i64,
+    bytes: usize,
 }
 impl StderrTail {
-    fn push(&mut self, chunk: &[u8]) {
-        self.chunks.push_back(String::from_utf8_lossy(chunk).into_owned());
-        self.bytes += chunk.len() as i64;
+    fn push(&mut self, chunk: &str) {
+        self.chunks.push_back(chunk.to_owned());
+        self.bytes += chunk.len();
         while self.bytes > STDERR_TAIL_BYTES && self.chunks.len() > 1 {
             let Some(dropped) = self.chunks.pop_front() else { return };
-            self.bytes -= dropped.len() as i64;
+            self.bytes -= dropped.len();
         }
     }
     fn text(&self) -> String {
@@ -654,7 +653,7 @@ impl CodexPeerHandlers for ConfigPeerHandlers {
         Ok(())
     }
     fn on_unknown_frame(&self, _frame: &Value, _reason: &str) {}
-    fn on_malformed_line(&self, _line: &str, _error: &Error) {}
+    fn on_malformed_line(&self, _line: &str) {}
 }
 
 /// The real client: one `codex app-server` child at a time, started by the first call.
@@ -721,7 +720,7 @@ impl CodexAppServerClient {
         })?;
         let stderr = Rc::new(RefCell::new(StderrTail::default()));
         let tail = stderr.clone();
-        child.stderr.on_data(move |chunk| tail.borrow_mut().push(chunk));
+        child.stderr.on_text(move |chunk| tail.borrow_mut().push(chunk));
         let peer = CodexPeer::new(CodexPeerOptions {
             stdin: child.stdin.clone(),
             stdout: child.stdout.clone(),
@@ -805,7 +804,7 @@ impl CodexAppServerClient {
         };
         let text = if tail.is_empty() { base } else { format!("{base}: {tail}") };
         let detail = redact_cli_output(&text, &RedactCliOutputOptions { home_dirs: Some(vec![self.options.home.clone()]), ..Default::default() });
-        profile_errors::cli_failed(&format!("codex app-server {method}"), &str16::slice(str16::trim(&detail), 0, 2000)).into()
+        profile_errors::cli_failed(&format!("codex app-server {method}"), str16::head(str16::trim(&detail), 2000)).into()
     }
 }
 
@@ -871,7 +870,7 @@ pub fn to_profile_error(method: &str, error: Error, redact: &RedactCliOutputOpti
     match code {
         Some("configVersionConflict") => profile_errors::conflict(),
         Some("configValidationError") => profile_errors::invalid_item(format!("Codex refused the change: {message}")),
-        _ => profile_errors::cli_failed(&format!("codex app-server {method}"), &str16::slice(message, 0, 2000)),
+        _ => profile_errors::cli_failed(&format!("codex app-server {method}"), str16::head(message, 2000)),
     }
     .into()
 }

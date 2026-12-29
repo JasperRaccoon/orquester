@@ -1,5 +1,5 @@
 /**
- * The hook editor (agent profile spec §7.4): the agent's own events, a
+ * The hook editor: the agent's own events, a
  * matcher only where the event reads one (empty = every tool), the command
  * (monospace, several lines allowed) and a timeout. Rules: `hook.logic.ts`.
  */

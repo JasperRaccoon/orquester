@@ -10,7 +10,7 @@ use std::cell::Cell;
 #[rt::test(paused)]
 async fn the_mutex_is_fifo_and_a_dropped_caller_leaves_the_queue() {
     let (mutex, order) = (Mutex::new(), Rc::new(RefCell::new(vec![])));
-    let gate = deferred::<()>();
+    let gate = Deferred::<()>::new();
     let caller = |name: &'static str, until: rt::Promise<()>| {
         let order = order.clone();
         mutex.run(move || async move {

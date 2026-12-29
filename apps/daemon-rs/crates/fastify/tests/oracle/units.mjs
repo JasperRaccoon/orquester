@@ -9,7 +9,6 @@ const { safeParse } = fastify("fast-content-type-parse");
 const secureJson = fastify("secure-json-parse");
 const proxyAddr = fastify("proxy-addr");
 const ipaddr = createRequire(fastify.resolve("proxy-addr"))("ipaddr.js");
-const negotiate = createRequire(daemon.resolve("@fastify/static"))("@fastify/accept-negotiator").negotiate;
 
 let seed = 7;
 const random = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
@@ -34,7 +33,7 @@ const routers = [];
 for (let i = 0; i < 150; i++) {
   const routes = Array.from({ length: 1 + random(9) }, () => "/" + Array.from({ length: 1 + random(3) }, () => pick(segments)).join("/"));
   const urls = Array.from({ length: 25 }, () => "/" + Array.from({ length: 1 + random(4) }, () => pick(pieces)).join("/") + pick(["", "", "", "/", "?q=1&q=%20"]));
-  const options = pick([{}, {}, { ignoreTrailingSlash: true }, { ignoreDuplicateSlashes: true }, { caseSensitive: false }, { useSemicolonDelimiter: false }, { maxParamLength: 2 }]);
+  const options = pick([{}, {}, { useSemicolonDelimiter: false }, { maxParamLength: 2 }]);
   routers.push(router({ useSemicolonDelimiter: true, ...options }, routes, urls));
 }
 routers.push(router({}, ["*", "/a", "", "a", "/*/b", "/a/:x(", "/a/:x(()"], ["/a", "/b", "*", "", "x", "http://h/a", "https://h/zz", "ftp://h/a"]));
@@ -48,7 +47,6 @@ const chains = [undefined, "", "1.2.3.4", "1.2.3.4, 10.0.0.9", "1.2.3.4,127.0.0.
 // `getTrustProxyFn` of fastify's lib/request.js.
 const compile = (text) => proxyAddr.compile(text.split(",").map((it) => it.trim()));
 const ips = ["1.2.3.4", "0x1.2.3.4", "01.2.3.4", "08.1.1.1", "1.2.3", "1.2", "16909060", "0x01020304", "256.1.1.1", "1.2.3.4.5", "", "::", "::1", "1::2::3", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7", "::ffff:1.2.3.4", "1:2:3:4:5:6:1.2.3.4", "fe80::1%eth0", "fe80::1%", "::g", "1.2.3.4 ", "4294967296", "::1.2.3.4", "64:ff9b::1.2.3.4", "::ffff:1.2.3", "0x100.1.1.1", "-1.1.1.1", "::", "1::", "::1::", "1:::2", "12345::", ":1", "1:", ":", "::ffff:1.2.3.4%1", "::ffff:01.0x2.3.4", "1::2:1.2.3.4", "019.1.1.1", "0", "00", "1:2:3:4:5:6:7::8", "1:2:3:4:5:6::7", "1::2:3:4:5:6:7:8:9"];
-const accepts = ["", "*", "br", "gzip", "gzip, br", "gzip;q=0.5,br;q=0.4", "deflate;q=0.9, gzip;q=0.9", "br;q=0, *", "identity", "gzip;q=0", "x, y;q=1, gzip", "gzip gzip2, br;q=0.2", "br;q=abc", "br;q=0.5x,gzip;q=.6", "br ; q = 1", "BR", ",,br", ";q=1,gzip", "deflate, gzip;q=1.0, *;q=0.5"];
 
 const golden = {
   routers,
@@ -64,7 +62,6 @@ const golden = {
       return [peer, chain ?? null, proxyAddr.all(req, fn)];
     })) };
   }),
-  ips: ips.map((text) => [text, ipaddr.isValid(text) ? ipaddr.parse(text).toByteArray() : null]),
-  accepts: accepts.map((text) => text.toLowerCase().replaceAll("*", "gzip")).map((text) => [text, negotiate(text, ["br", "gzip", "deflate"])])
+  ips: ips.map((text) => [text, ipaddr.isValid(text) ? ipaddr.parse(text).toByteArray() : null])
 };
 writeFileSync(`${here}/../golden/units.json`, `${JSON.stringify(golden)}\n`);

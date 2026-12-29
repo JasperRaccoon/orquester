@@ -2,9 +2,10 @@ import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useBackClose } from "../../hooks/use-back-close";
+import { useTrackedLayer } from "../../hooks/use-open-layer";
 import { useViewportHeight } from "../../hooks/use-viewport-height";
 import { cn } from "../../lib/cn";
-import { openTrackedLayer } from "../../lib/open-layers";
+import { isComposingKey } from "../../lib/ime";
 import { usePortalContainer } from "../../lib/portal-container";
 import { IconButton } from "./icon-button";
 import { isLeaving, leave } from "./leave";
@@ -21,16 +22,8 @@ export interface ModalProps {
 }
 
 /**
- * Open modals in the order they opened. Every modal listens for Escape on
- * `document`, and a listener cannot stop another one on the same node, so a
- * dialog opened from inside another (a confirm inside Settings) would close
- * both on one keypress; only the topmost acts on it.
- */
-const escapeStack: object[] = [];
-
-/**
  * Centered modal dialog rendered in a portal; closes on backdrop click / Escape.
- * An open layer while it is up (`openTrackedLayer`), so the app-level key
+ * An open layer while it is up (`useTrackedLayer`), so the app-level key
  * handlers that run before its `document` listener leave its Escape to it.
  *
  * Its Escape is its own only while it is the newest open layer: a menu opened
@@ -38,23 +31,15 @@ const escapeStack: object[] = [];
  * editor over Settings), takes that Escape and the modal stays. Which layer is
  * newest is read in the capture phase, before any handler runs — a menu that
  * closes on the same key has already let go of its layer by the time the
- * bubbling listener here runs.
+ * bubbling listener here runs. It is read again there: a layer opened by the
+ * same keypress (a confirm over this modal) keeps the modal open too.
  *
  * On a phone, Back closes it too (`useBackClose`): one modal at a time, the
  * newest first.
  */
 export const Modal: React.FC<ModalProps> = ({ open, onClose, onBackdropClick, children, className, ariaLabel }) => {
-  const layerRef = useRef<{ release: () => void; isTopmost: () => boolean } | null>(null);
+  const layerRef = useTrackedLayer(open);
   const portalContainer = usePortalContainer();
-  useEffect(() => {
-    if (!open) return undefined;
-    const layer = openTrackedLayer();
-    layerRef.current = layer;
-    return () => {
-      layer.release();
-      if (layerRef.current === layer) layerRef.current = null;
-    };
-  }, [open]);
   useBackClose(open, onClose);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   // What had focus when the modal opened. Read while rendering, before the
@@ -85,31 +70,16 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, onBackdropClick, ch
       }, 0);
     };
   }, [open]);
-  const escapeToken = useRef({});
-  // Keyed on `open` alone: `onClose` is usually a fresh closure each render,
-  // and re-registering on every parent render would reorder the stack.
-  useEffect(() => {
-    if (!open) return undefined;
-    const token = escapeToken.current;
-    escapeStack.push(token);
-    return () => {
-      const at = escapeStack.lastIndexOf(token);
-      if (at >= 0) escapeStack.splice(at, 1);
-    };
-  }, [open]);
   useEffect(() => {
     if (!open) {
       return;
     }
     let newestAtPress = false;
     const onCapture = (e: KeyboardEvent) => {
-      if (e.key === "Escape") newestAtPress = layerRef.current?.isTopmost() ?? false;
+      if (e.key === "Escape") newestAtPress = !isComposingKey(e) && (layerRef.current?.isTopmost() ?? false);
     };
     const onKey = (e: KeyboardEvent) =>
-      e.key === "Escape" &&
-      newestAtPress &&
-      escapeStack[escapeStack.length - 1] === escapeToken.current &&
-      onClose();
+      e.key === "Escape" && newestAtPress && layerRef.current?.isTopmost() && onClose();
     document.addEventListener("keydown", onCapture, true);
     document.addEventListener("keydown", onKey);
     return () => {

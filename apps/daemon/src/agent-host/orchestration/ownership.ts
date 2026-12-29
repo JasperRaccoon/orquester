@@ -1,5 +1,5 @@
 /**
- * Agent host — which threads this host may touch (spec 2026-11-01 P2.3 R15–R21, P2.5 I1/I2/I4).
+ * Agent host — which threads this host may touch.
  *
  * Every thread has exactly one writing host. A host knows two kinds of thread it does NOT own:
  *
@@ -14,7 +14,7 @@
  * A foreign thread is never folded, written, reconciled, swept, indexed, or given a provider
  * session, and every request naming it answers 409 `THREAD_NOT_OWNED` ({@link enter}). A thread
  * being released still counts as owned — its provider session is being closed and its last rows
- * written (I4: the session is closed BEFORE the thread leaves `ownedThreadIds`) — but a request
+ * written (the session is closed BEFORE the thread leaves `ownedThreadIds`) — but a request
  * that arrives meanwhile waits for the release, then answers as the release left it.
  *
  * Requests in flight are counted per thread ({@link enter}, {@link track}): a thread with one is
@@ -22,28 +22,25 @@
  * ({@link onSettled}).
  */
 
+import { asRecord } from "@orquester/config/json";
 import { AgentChatCommandError } from "./errors.ts";
 
-/** A thread id the host's routes accept (`server/http-server.ts`): a directory name, never a path. */
-const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** A thread id as the host's routes, its foreign-threads file and its store take it: a directory name, never a path. */
+export const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**
- * P2.3 R15: the foreign-threads file, `{ "threadIds": string[] }`. Anything else throws — a host
+ * The foreign-threads file, `{ "threadIds": string[] }`. Anything else throws — a host
  * that cannot tell which threads another host serves must not boot and guess.
  */
 export function parseForeignThreadsFile(raw: string): string[] {
-  const parsed = JSON.parse(raw) as unknown;
-  const threadIds =
-    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as { threadIds?: unknown }).threadIds
-      : undefined;
+  const threadIds = asRecord(JSON.parse(raw))?.threadIds;
   if (!Array.isArray(threadIds) || !threadIds.every((id) => typeof id === "string" && THREAD_ID_PATTERN.test(id))) {
     throw new Error('The foreign-threads file must be { "threadIds": [<thread id>, …] }.');
   }
   return threadIds as string[];
 }
 
-/** The 409 every route answers for a thread another host owns (P2.3 R16, R19). */
+/** The 409 every route answers for a thread another host owns. */
 export function threadNotOwned(threadId: string): AgentChatCommandError {
   return new AgentChatCommandError(
     "THREAD_NOT_OWNED",
@@ -52,7 +49,7 @@ export function threadNotOwned(threadId: string): AgentChatCommandError {
   );
 }
 
-/** The 409 a retiring host answers a thread creation with (P2.3 R18). */
+/** The 409 a retiring host answers a thread creation with. */
 export function hostRetiring(): AgentChatCommandError {
   return new AgentChatCommandError(
     "HOST_RETIRING",
@@ -74,17 +71,17 @@ export interface ThreadOwnership {
   /** While retiring: the threads this host still owns, releasing ones included. Else null. */
   ownedThreadIds(): string[] | null;
   /**
-   * R17: take a foreign thread in — owned at once (the adoption's own reconcile writes it), while
+   * Take a foreign thread in — owned at once (the adoption's own reconcile writes it), while
    * requests for it wait for the returned finisher. Null when it was not foreign (nothing to do).
    * Throws `HOST_RETIRING` on a retiring host: only the primary adopts.
    */
   adopt(threadId: string): (() => void) | null;
-  /** R18: retire, keeping `owned`. Repeatable: a second call keeps the current owned set. */
+  /** Retire, keeping `owned`. Repeatable: a second call keeps the current owned set. */
   retire(owned: Iterable<string>): string[];
-  /** R21: stop retiring; every released thread is owned again (the boot-foreign ones stay foreign). */
+  /** Stop retiring; every released thread is owned again (the boot-foreign ones stay foreign). */
   unretire(): void;
   /**
-   * R19: start releasing an owned thread, when nothing is in flight for it. Answers the finisher —
+   * Start releasing an owned thread, when nothing is in flight for it. Answers the finisher —
    * `true` makes the thread foreign, `false` keeps it owned (the release found live work) — or
    * null when the thread cannot be released now (not retiring, not owned, already releasing, a
    * request in flight). Requests arriving meanwhile wait for the finisher.
@@ -236,12 +233,13 @@ const THREAD_WRITES: Readonly<Record<string, (args: readonly unknown[]) => unkno
   deleteThread: (args) => args[0],
   copyPages: (args) => args[1],
   logRawFrame: (args) => args[0],
-  // `launch.json` and `fork-handoff.json` (`LaunchConfigStore`, `ForkHandoffStore`): `save(threadId, …)`.
-  save: (args) => args[0]
+  // `launch.json` and `fork-handoff.json` (`LaunchConfigStore`, `ForkHandoffStore`): `save(threadId, …)`, `remove(threadId)`.
+  save: (args) => args[0],
+  remove: (args) => args[0]
 };
 
 /**
- * I1 (spec 2026-11-01 P2.5) at the one place every thread write passes: the store, wrapped so a
+ * Ownership, held at the one place every thread write passes: the store, wrapped so a
  * write naming a thread this host does not own never reaches its files — whatever path asked for
  * it (a timer that still holds a released runtime, a late adapter row, a route). Reads pass
  * through untouched. A thread being released is still owned, so its last rows land.

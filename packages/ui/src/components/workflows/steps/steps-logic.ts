@@ -1,5 +1,5 @@
 /**
- * The phone's Steps view (workflows spec §7.4), as pure functions: the rows
+ * The phone's Steps view, as pure functions: the rows
  * it draws — the shared outline (`buildStepOutline`) dressed with each
  * block's name, summary, problems and outputs — and the edits it makes, each
  * a recipe over a definition the editor store turns into one undo step:
@@ -7,7 +7,7 @@
  * output to a block, move a block to another output, delete a block and heal
  * the chain around it, duplicate a block right after itself, disable it.
  *
- * Loop edges (spec 2026-11-10 §7.1) are never rows: the outline is the
+ * Loop edges are never rows: the outline is the
  * forward graph, and each loop is a "↺ back to …" line of its source's row,
  * with its settings. Connecting an output to a block that runs before it
  * makes a loop; moving, deleting and duplicating leave loops where they are.
@@ -28,7 +28,6 @@ import {
   withoutLoopEdges,
   workflowHandleLabel,
   type Workflow,
-  type WorkflowEdgeLoop,
   type WorkflowNode,
   type WorkflowNodeType,
   type WorkflowProblem
@@ -61,12 +60,8 @@ export interface StepOutput {
 /** A loop edge leaving a step: its row under the step. */
 export interface StepLoop {
   edgeId: string;
-  handle: string;
   /** The output's label, when the step has several ("changes", "false"). */
   handleLabel: string | null;
-  targetId: string;
-  targetName: string;
-  loop: WorkflowEdgeLoop;
   /** "↺ back to Fix (max 2, same chat)". */
   text: string;
   /** The validator's words about this loop edge, errors first. */
@@ -216,11 +211,7 @@ function stepLoops(workflow: Graph, node: WorkflowNode, problems: ReadonlyMap<st
       const problem = problems.get(edge.id);
       return {
         edgeId: edge.id,
-        handle: edge.sourceHandle,
         handleLabel: several ? workflowHandleLabel(node, edge.sourceHandle) : null,
-        targetId: edge.target,
-        targetName,
-        loop: edge.loop!,
         text: loopRowText(targetName, edge.loop!),
         problem: problem ? { severity: problem.severity === "error" ? "error" : "warning", message: problem.message } : null
       };

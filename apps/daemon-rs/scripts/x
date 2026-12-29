@@ -30,7 +30,8 @@ while :; do
       if [ "$sub" = test ] || [ "$sub" = exec ]; then
         export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
         for v in $(compgen -e | grep -E '^(CLAUDE|ANTHROPIC|CODEX|OPENAI|GROK|XAI|OPENCODE|ORQUESTER|XDG_)' || true); do
-          case "$v" in ORQUESTER_NODE_MODULES|ORQUESTER_KG_MODEL_DIR|ORQUESTER_SPEECH_MODEL_DIR|ORQUESTER_ONNXRUNTIME_LIB) ;; *) unset "$v";; esac
+          case "$v" in ORQUESTER_NODE_MODULES|ORQUESTER_KG_MODEL_DIR|ORQUESTER_SPEECH_MODEL_DIR|ORQUESTER_ONNXRUNTIME_LIB) ;;
+            ORQUESTER_CLAUDE_LIVE*|ORQUESTER_GROK_LIVE*|ORQUESTER_OPENCODE_LIVE*|ORQUESTER_CLAUDE_BIN|ORQUESTER_GROK_BIN|ORQUESTER_OPENCODE_BIN) ;; *) unset "$v";; esac
         done
         export HOME="$base/home-$i"; mkdir -p "$HOME"
       fi

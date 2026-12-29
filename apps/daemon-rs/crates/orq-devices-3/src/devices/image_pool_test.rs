@@ -1,11 +1,10 @@
-//! Port of apps/daemon/src/devices/image-pool.test.ts (`image_pool.rs` is in orq-devices-2; `solid_png` is here).
+//! Port of apps/daemon/src/devices/image-pool.test.ts (`image_pool.rs` is in orq-devices-2; `raw_png` is here).
 use super::test_support::immediate;
-use super::testing::solid_png;
+use super::testing::{raw_png, solid_png};
 use bytes::Bytes;
 use orq_devices_1::devices::host::DeviceImageMimeType;
 use orq_devices_2::devices::image_pool::{ImagePoolBusyError, ImageWorker, ImageWorkerPool, ImageWorkerRequest, PostMessageFn};
 use orq_devices_2::devices::screenshot_image::{DEVICE_SCREENSHOT_MAX_BASE64_CHARS, FittedScreenshot};
-use rt::zlib::{ZlibOptions, crc32, deflate_sync};
 use rt::{Deferred, Promise};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,18 +20,7 @@ fn screen_png(width: u32, height: u32) -> Bytes {
             raw.push((seed >> 16) as u8);
         }
     }
-    let mut ihdr = Vec::from(width.to_be_bytes());
-    ihdr.extend(height.to_be_bytes());
-    ihdr.extend([8, 2, 0, 0, 0]);
-    let idat = deflate_sync(raw, ZlibOptions::default()).unwrap();
-    let mut png = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-    for (kind, body) in [(b"IHDR", &ihdr[..]), (b"IDAT", &idat[..]), (b"IEND", &[][..])] {
-        png.extend((body.len() as u32).to_be_bytes());
-        let checked = [&kind[..], body].concat();
-        png.extend(&checked);
-        png.extend(crc32(&checked).to_be_bytes());
-    }
-    png.into()
+    raw_png(width, height, 2, raw)
 }
 
 fn jpeg_width(jpeg: &[u8]) -> i64 {

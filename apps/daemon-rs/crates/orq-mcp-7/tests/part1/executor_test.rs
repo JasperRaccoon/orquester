@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/executor.test.ts
 //!
-//! THE executor (unified MCP design 2026-10-15 §3.3, §14.2.2–3): strict parse per audience and its stripped keys, TOOL_NOT_FOUND,
-//! deny / card / allow through the ApprovalPort double, grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the re-run gate after a card,
-//! the turn policy and the exchange, the principal on every daemon request.
+//! THE executor: strict parse per audience and its stripped keys, TOOL_NOT_FOUND, deny / card / allow through the ApprovalPort
+//! double, grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the re-run gate after a card, the turn policy and the exchange, the
+//! principal on every daemon request.
 use crate::assert_matches_re;
 use crate::support::*;
 use mcp_sdk::types::{CallToolResult, ContentBlock};
@@ -17,10 +17,9 @@ use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, RefreshCaller, ToolCall, execute_tool_call};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPreview, ApprovedOutcome, Audience, CallApproval,
-    CallApprovalOutcome, CallContext, CallerExchange, CommitGrant, CommittedGrant, MUTATING, OrquesterTool, PendingProject, PerCall,
-    ProvenanceOptions, READ_ONLY, ScopeClaim, ScopeContext, ScopeResolution, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolResultKind,
-    ToolRunResult, ToolSpec, ToolsetId, WorkflowInGrant, define_tool,
+    AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPreview, ApprovedOutcome, Audience, CallApproval, CallApprovalOutcome, CallContext,
+    CallerExchange, CommitGrant, CommittedGrant, MUTATING, OrquesterTool, PendingProject, PerCall, ProvenanceOptions, READ_ONLY, ScopeClaim, ScopeContext,
+    ScopeResolution, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolRunResult, ToolSpec, ToolsetId, WorkflowInGrant, define_tool,
 };
 use orq_mcp_gate_1::mcp::gate::turn_policy::NEW_SESSION;
 use rt::abort::{AbortController, AbortSignal};
@@ -39,7 +38,7 @@ struct Run {
     ctx: CallContext,
 }
 
-/// Real directories: the gate canonicalises projects and refuses one that no longer exists (§13).
+/// Real directories: the gate canonicalises projects and refuses one that no longer exists.
 struct Rig {
     root: Root,
     runs: Rc<RefCell<Vec<Run>>>,
@@ -79,7 +78,6 @@ fn spec(name: &str, title: &str, input: ZodRawShape, audiences: &[Audience], tie
         toolset: ToolsetId::Core,
         tier,
         annotations,
-        result_kind: ToolResultKind::Json,
     }
 }
 fn no_input() -> ZodRawShape {
@@ -135,8 +133,7 @@ fn rig(over: Over) -> Rig {
     };
     let both_input = z::shape([("text", z::string()), ("delegate", z::boolean().optional()), ("value", z::string().optional())]);
     let desktop_input = z::shape([("command", z::string()), ("reason", z::string().optional()), ("big", z::boolean().optional())]);
-    let mut image = spec("image", "Image", no_input(), CHAT, Tier::Read);
-    image.result_kind = ToolResultKind::Image;
+    let image = spec("image", "Image", no_input(), CHAT, Tier::Read);
     let mut tools: Vec<AnyOrquesterTool> = vec![
         define_tool(
             OrquesterTool::new(spec("both_ways", "Both ways", both_input, BOTH, Tier::Read), fixed(claim()), record(nothing))

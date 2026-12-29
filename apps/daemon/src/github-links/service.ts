@@ -2,6 +2,7 @@ import {
   GITHUB_COMMIT_BODY_MAX,
   GITHUB_TITLE_MAX,
   githubPreviewKey,
+  headChars,
   type GitHubChecksSummary,
   type GitHubCommitPreview,
   type GitHubIssuePreview,
@@ -11,6 +12,7 @@ import {
   type GitHubPreviewTarget,
   type GitHubPullPreview
 } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 
 import { retryAfterMs as parseRetryAfter } from "../providers/types.ts";
 
@@ -45,9 +47,9 @@ const UPSTREAM_TTL_MS = 30_000;
 const RATE_LIMIT_MIN_MS = 30_000;
 const RATE_LIMIT_DEFAULT_MS = 60_000;
 const RATE_LIMIT_MAX_MS = 15 * 60_000;
-const DEFAULT_TIMEOUT_MS = 8_000;
+const TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_CONCURRENT = 4;
-const DEFAULT_MAX_ENTRIES = 500;
+const MAX_ENTRIES = 500;
 
 /** A stored token to read with. Lives only inside the daemon. */
 export interface GitHubReadCredential {
@@ -80,9 +82,7 @@ export class GitHubLinkPreviewError extends Error {
 export interface GitHubLinkPreviewServiceOptions {
   /** Picks the stored token for `owner`, preferring the account bound to `projectPath`'s workspace. */
   resolveCredential: (input: { owner: string; projectPath?: string }) => Promise<GitHubReadCredential | null>;
-  timeoutMs?: number;
   maxConcurrent?: number;
-  maxEntries?: number;
   logger?: Pick<Console, "warn">;
 }
 
@@ -125,7 +125,7 @@ function countOrNull(value: unknown): number | null {
 }
 
 function object(value: unknown): Json {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
+  return asRecord(value) ?? {};
 }
 
 function loginOf(value: unknown): string | null {
@@ -133,7 +133,7 @@ function loginOf(value: unknown): string | null {
 }
 
 function cap(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  return value.length > max ? `${headChars(value, max - 1)}…` : value;
 }
 
 /** Only a URL on github.com may come back as an item's `url`; anything else is rebuilt. */
@@ -291,14 +291,10 @@ export class GitHubLinkPreviewService {
   private readonly inflight = new Map<string, Promise<Outcome>>();
   /** Credential key → when its spent quota resets. */
   private readonly blockedUntil = new Map<string, number>();
-  private readonly timeoutMs: number;
-  private readonly maxEntries: number;
   private readonly limiter: Limiter;
   private readonly logger: Pick<Console, "warn">;
 
   constructor(private readonly options: GitHubLinkPreviewServiceOptions) {
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_MAX_ENTRIES);
     this.limiter = new Limiter(Math.max(1, options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT));
     this.logger = options.logger ?? console;
   }
@@ -316,7 +312,8 @@ export class GitHubLinkPreviewService {
     const key = `${credentialKey}|${githubPreviewKey(target)}`;
 
     const cached = this.cache.get(key);
-    if (cached && cached.expiresAt > Date.now()) return this.settle(cached.outcome);
+    const left = cached ? cached.expiresAt - Date.now() : 0;
+    if (cached && left > 0) return this.settle(cached.outcome, left);
     if (cached) this.cache.delete(key);
 
     let pending = this.inflight.get(key);
@@ -331,9 +328,12 @@ export class GitHubLinkPreviewService {
     return this.settle(await pending);
   }
 
-  private settle(outcome: Outcome): GitHubLinkPreview {
+  /** `cachedForMs`: how long a cached outcome still holds. A kept rate limit ends with its entry, so that is the wait left. */
+  private settle(outcome: Outcome, cachedForMs?: number): GitHubLinkPreview {
     if (outcome.ok) return outcome.preview;
-    throw outcome.error;
+    const { error } = outcome;
+    if (cachedForMs !== undefined && error.code === "RATE_LIMITED") throw new GitHubLinkPreviewError(error.code, error.message, cachedForMs);
+    throw error;
   }
 
   private remember(key: string, outcome: Outcome): void {
@@ -345,7 +345,7 @@ export class GitHubLinkPreviewService {
     else ttl = UPSTREAM_TTL_MS;
     this.cache.delete(key);
     this.cache.set(key, { expiresAt: now + ttl, outcome });
-    while (this.cache.size > this.maxEntries) {
+    while (this.cache.size > MAX_ENTRIES) {
       const oldest = this.cache.keys().next().value;
       if (oldest === undefined) break;
       this.cache.delete(oldest);
@@ -458,7 +458,7 @@ export class GitHubLinkPreviewService {
           "X-GitHub-Api-Version": "2022-11-28",
           "User-Agent": "orquester"
         },
-        signal: AbortSignal.timeout(this.timeoutMs)
+        signal: AbortSignal.timeout(TIMEOUT_MS)
       });
     } catch {
       throw new RefusalError({ kind: "upstream" });

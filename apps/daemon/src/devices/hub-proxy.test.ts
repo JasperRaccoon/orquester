@@ -16,6 +16,7 @@ import { WebSocket, WebSocketServer } from "ws";
 
 import { deviceRoutes } from "@orquester/api";
 
+import { closeOf, opened } from "../ws-testing.ts";
 import { registerDeviceHttpRoutes } from "./http-routes.ts";
 import { createHubProxy } from "./hub-proxy.ts";
 import type { DeviceService } from "./service.ts";
@@ -182,6 +183,22 @@ test("HTTP: a hub without a token gets no authorization header; a POST body stre
   assert.equal(seen.body, JSON.stringify({ format: "jpeg" }));
 });
 
+test("HTTP: a hub that does not answer is a 502, for a POST whose body was already read too", async (t) => {
+  const { base, host, lease } = await setup(t);
+  const closed = createServer();
+  closed.listen(0, "127.0.0.1");
+  await once(closed, "listening");
+  host.hubOriginValue = `http://127.0.0.1:${(closed.address() as AddressInfo).port}`;
+  closed.close();
+  await once(closed, "close");
+  const url = `${base}${deviceRoutes.hub("local", "vendor/serve-emu/api/fold")}?device=${lease.deviceId}`;
+  for (const init of [{}, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ posture: "closed" }) }]) {
+    const response = await fetch(url, init);
+    assert.equal(response.status, 502);
+    assert.equal(((await response.json()) as { code: string }).code, "UNAVAILABLE");
+  }
+});
+
 test("HTTP: the fold route — reading is watching, a POST is the user's input; the panel's URL (with ?token=) works", async (t) => {
   const { base, svc, lease, hub } = await setup(t);
   const device = lease.deviceId!;
@@ -237,17 +254,6 @@ test("HTTP: an MJPEG stream repeats its still frame, counts viewers, and leaves 
     { deviceId: lease.deviceId, count: 0 }
   ]);
 });
-
-function opened(socket: WebSocket): Promise<void> {
-  return new Promise((resolve, reject) => {
-    socket.once("open", () => resolve());
-    socket.once("error", reject);
-  });
-}
-
-function closeOf(socket: WebSocket): Promise<{ code: number; reason: string }> {
-  return new Promise((resolve) => socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
-}
 
 test("WebSocket: the relay adds the hub token, drops client token subprotocols, pumps frames, and hands control over on input only", async (t) => {
   const { port, hub, svc, lease, host, viewersClosed } = await setup(t);

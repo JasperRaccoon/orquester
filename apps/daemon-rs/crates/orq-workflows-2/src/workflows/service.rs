@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/service.ts
 //!
-//! The definitions store, `<appdir>/daemon/workflows.json` (spec §3.1, §8.1). Durability is the saved-prompts model, record for record:
+//! The definitions store, `<appdir>/daemon/workflows.json`. Durability is the saved-prompts model, record for record:
 //!
 //! - the parse is entry-wise tolerant (`parse_workflows_file`): a record this build cannot read (a newer shape, a repeated id) and every
 //!   unknown top-level key are written back VERBATIM on every save: never listed, never counted, never touched;
@@ -24,7 +24,7 @@
 //!
 //! In this port a request body is the JSON the client sent (as `apply_workflow_patch` and `create_workflow_from_request` take it), every
 //! refusal a `WorkflowError`.
-use super::errors::{WorkflowError, excerpt_max, invalid_request};
+use super::errors::{WorkflowError, invalid_request};
 use super::run_context::json_bytes;
 use super::secrets::WorkflowSecretsService;
 use indexmap::IndexMap;
@@ -134,7 +134,7 @@ impl Inner {
 
     async fn quarantine(&self, detail: &str) {
         let aside = format!("{}.corrupt-{}", self.file, date::now_iso().replace([':', '.'], "-"));
-        let detail = excerpt_max(detail, 300);
+        let detail = str16::excerpt(detail, 300);
         if let Err(error) = fs::rename(&self.file, &aside).await {
             let code = error.code().unwrap_or("unknown error");
             return self.block(format!("workflows.json is corrupt and could not be moved aside ({code})"), format!("{detail}; {error}"));
@@ -366,9 +366,9 @@ impl WorkflowService {
         }
         copy.pinned = copy.pinned.map(|pinned| pinned.into_iter().map(|(node_id, value)| (renamed(&node_id), value)).collect());
         let suffix = " (copy)";
-        let kept = str16::slice(&source.name, 0, (WORKFLOW_LIMITS.max_name_length - suffix.len()) as i64);
+        let kept = &source.name[..str16::byte_index(&source.name, WORKFLOW_LIMITS.max_name_length - suffix.len())];
         copy.id = crypto::random_uuid();
-        copy.name = format!("{}{suffix}", str16::trim_end(&kept));
+        copy.name = format!("{}{suffix}", str16::trim_end(kept));
         copy.enabled = false;
         copy.revision = 0;
         copy.created_at = date::now_iso();

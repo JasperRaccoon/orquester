@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/decisions.ts
 //!
-//! Claude adapter: approval decisions (spec §4.3, Claude's column).
+//! Claude adapter: approval decisions (Claude's column).
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts:312-331` (`toSessionPermissionUpdates`) and `:4802-4823` (the
 //! decision mapping).

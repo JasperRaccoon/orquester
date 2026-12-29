@@ -160,6 +160,19 @@ async fn box_opened_channels_refused_without_a_handler_odd_ids_only() {
     assert_eq!(error.code, "BAD_CHANNEL");
 }
 
+/// "an open without a spec is refused, and an open-failed without an error fails the open"
+#[rt::test]
+async fn an_open_without_a_spec_and_an_open_failed_without_an_error() {
+    let (mux, sent, _) = capture();
+    mux.receive_control(parse_control_message(r#"{"t":"open","ch":1}"#).unwrap());
+    let error = BoxRpcError { code: "UNKNOWN_CHANNEL".into(), message: "No handler for undefined channels".into() };
+    assert_eq!(sent.borrow().last(), Some(&BoxControlMessage::OpenFailed { ch: 1, error }));
+    let channel = mux.open(BoxChannelSpec::Tcp { host: None, port: 80 });
+    mux.receive_control(parse_control_message(&format!(r#"{{"t":"open-failed","ch":{}}}"#, channel.id)).unwrap());
+    let error = channel.opened.clone().await.unwrap_err();
+    assert_eq!((error.code(), error.message()), (Some("INTERNAL"), "The channel could not be opened"));
+}
+
 /// "LinkedBoxConnection: requests wait for a link until their timeout"
 #[rt::test(paused)]
 async fn linked_box_connection_requests_wait_for_a_link_until_their_timeout() {

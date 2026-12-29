@@ -7,14 +7,15 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { SessionSummary, UsageHistoryResponse, UsagePricesResponse, UsageResponse } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
+import { bucket, historyResponse, tokens } from "./fixtures.test-helpers";
+import { buttonNamed, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -30,21 +31,9 @@ let OrquesterProvider: typeof import("../../context/orquester-context").Orqueste
 let useAppStore: typeof import("../../store/app").useAppStore;
 let ApiError: typeof import("../../lib/api-client").ApiError;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ActivityBar } = await import("../sidebar/ActivityBar"));
@@ -59,38 +48,12 @@ before(async () => {
   ({ ApiError } = await import("../../lib/api-client"));
 });
 
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
-
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 /** A closed Modal decides where focus goes a tick after it closes: let that tick run. */
 const modalTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-function answer(range: string, over: Partial<UsageHistoryResponse> = {}): UsageHistoryResponse {
-  return {
-    range,
-    resolution: range === "24h" ? "hour" : "day",
-    timeZone: "UTC",
-    since: "2026-10-04T00:00:00.000Z",
-    until: "2026-11-03T00:00:00.000Z",
-    periods: ["2026-11-01", "2026-11-02"],
-    buckets: [],
-    projectBuckets: [],
-    sessions: { total: 0, byAgent: {}, byModel: {}, byProject: {}, byProjectAgent: {} },
-    sources: [],
-    recordedSince: null,
-    scanning: false,
-    asOf: new Date().toISOString(),
-    costSource: "api_equivalent",
-    ...over
-  };
-}
+const answer = (range: string, over: Partial<UsageHistoryResponse> = {}): UsageHistoryResponse =>
+  historyResponse({ range, resolution: range === "24h" ? "hour" : "day", asOf: new Date().toISOString(), ...over });
 
 interface FakeApi {
   /** `${range}:${force}` per history request. */
@@ -175,8 +138,6 @@ describe("the Usage view", () => {
       await settle();
     });
   };
-  const buttonNamed = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name) ?? null;
   const checkedIn = (group: string) =>
     document.querySelector(`[role="radiogroup"][aria-label="${group}"] [aria-checked="true"]`)?.textContent ?? null;
   const press = async (init: KeyboardEventInit, target: EventTarget = window) => {
@@ -246,7 +207,7 @@ describe("the Usage view", () => {
         children: [createElement(TopBar, { key: "top" }), createElement(MainView, { key: "main" })]
       })
     );
-    assert.equal(buttonNamed("Close Usage"), null);
+    assert.equal(buttonNamed("Close Usage"), undefined);
     await act(async () => store().openUsageView());
     await act(async () => {
       await import("./UsageView");
@@ -306,19 +267,15 @@ describe("the Usage view", () => {
   });
 
   it("Set price moves focus into the price editor while it loads, and its close lands on the model's row", async () => {
-    const unpriced = {
+    const unpriced = bucket({
       period: 1,
       agent: "codex",
       model: "gpt-6-mystery",
-      speed: "standard" as const,
-      tokens: { input: 5000, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0, reasoning: 0 },
-      requests: 1,
+      tokens: tokens({ input: 5000 }),
       costUsd: null,
-      cost: null,
-      costSource: "unpriced" as const,
-      cacheSavingsUsd: 0,
+      costSource: "unpriced",
       unpricedTokens: 5000
-    };
+    });
     const api = fakeApi([answer("30d", { buckets: [unpriced] })]);
     useAppStore.setState({ api, activeConnectionId: "c1" });
     await render(createElement(UsageView));
@@ -348,7 +305,7 @@ describe("the Usage view", () => {
     useAppStore.setState({ api: old, activeConnectionId: "c1" });
     await render(createElement(UsageView));
     assert.ok(document.querySelector('[data-usage-notice="too-old"]'));
-    assert.equal(buttonNamed("Retry"), null, "nothing to retry: the route is missing");
+    assert.equal(buttonNamed("Retry"), undefined, "nothing to retry: the route is missing");
     await act(async () => root.unmount());
 
     const host = document.createElement("div");
@@ -393,7 +350,7 @@ describe("the Usage view", () => {
     await click(buttonNamed("Open usage")!);
     assert.equal(store().usageViewOpen, true);
     assert.equal(store().usageViewTab, "limits", "from the Windows tab");
-    assert.equal(buttonNamed("Open usage"), null, "the popover closed");
+    assert.equal(buttonNamed("Open usage"), undefined, "the popover closed");
 
     store().closeUsageView();
     useAppStore.setState({ settingsOpen: true });

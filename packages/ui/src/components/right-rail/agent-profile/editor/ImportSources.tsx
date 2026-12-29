@@ -1,5 +1,5 @@
 /**
- * A skill or command from elsewhere (agent profile spec §6): Git URL and
+ * A skill or command from elsewhere: Git URL and
  * Upload scan into a checklist of what they found, and Import takes the ticked
  * ones — asking Replace or Keep both first when a ticked one already exists;
  * Copy from agent takes one of another agent's own items of the same kind.
@@ -16,8 +16,10 @@ import type {
   ProfileImportScanResponse
 } from "@orquester/api";
 
-import { agentProfileStore, sanitizeAgentProfileSnapshot } from "../../../../lib/agent-profile/store";
+import { sanitizeAgentProfileSnapshot } from "../../../../lib/agent-profile/sanitize";
+import { agentProfileStore } from "../../../../lib/agent-profile/store";
 import { cn } from "../../../../lib/cn";
+import { isComposingKey } from "../../../../lib/ime";
 import { ActivityPulse } from "../../../ui/activity-pulse";
 import { Badge } from "../../../ui/badge";
 import { Skeleton } from "../../../ui/skeleton";
@@ -92,17 +94,35 @@ function useImportStep() {
       <SubmitStatus state={submit} onResolveConflict={submit.resolveConflict} onDismiss={submit.clear} />
     </>
   );
+  const setPicks = (picks: string[]) => {
+    if (!state) return;
+    setState({ ...state, picks });
+    if (pickedCollisions(state.scan.candidates, picks).length === 0) setAsking(false);
+  };
+  const importAction = state
+    ? {
+        label: importLabel(state.picks.length),
+        busyLabel: "Importing…",
+        busy: submit.busy,
+        disabled: state.picks.length === 0,
+        title: state.picks.length === 0 ? "Tick what to import" : undefined,
+        onClick: importSelected
+      }
+    : null;
+  const checklist = state ? (
+    <CandidateChecklist candidates={state.scan.candidates} picks={state.picks} notes={state.scan.notes} onChange={setPicks} />
+  ) : null;
   return {
     state,
-    setPicks: (picks: string[]) => setState((current) => (current ? { ...current, picks } : current)),
     reset: () => {
       setState(null);
       setAsking(false);
       submit.clear();
     },
     accept,
-    importSelected,
-    submit,
+    /** The primary action once something was scanned, else `null`. */
+    importAction,
+    checklist,
     status
   };
 }
@@ -263,18 +283,7 @@ export const GitSource: React.FC<{
       }
       summary={scanned ? stepSummary(scanned) : undefined}
       secondary={scanned ? <SmallButton tone="ghost" onClick={step.reset}>Scan another</SmallButton> : undefined}
-      primary={
-        scanned
-          ? {
-              label: importLabel(scanned.picks.length),
-              busyLabel: "Importing…",
-              busy: step.submit.busy,
-              disabled: scanned.picks.length === 0,
-              title: scanned.picks.length === 0 ? "Tick what to import" : undefined,
-              onClick: step.importSelected
-            }
-          : { label: "Scan", busyLabel: "Cloning…", busy: scanning, onClick: () => void scan() }
-      }
+      primary={step.importAction ?? { label: "Scan", busyLabel: "Cloning…", busy: scanning, onClick: () => void scan() }}
     >
       <Field
         id={`${ids}-url`}
@@ -290,7 +299,7 @@ export const GitSource: React.FC<{
           inputMode="url"
           value={url}
           placeholder="https://github.com/owner/repo"
-          readOnly={scanned !== null}
+          readOnly={scanning || scanned !== null}
           autoFocus={!touch}
           invalid={Boolean(urlMessage)}
           aria-required
@@ -300,7 +309,7 @@ export const GitSource: React.FC<{
             setScanError(null);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && scanned === null && !scanning) {
+            if (event.key === "Enter" && !isComposingKey(event) && scanned === null && !scanning) {
               event.preventDefault();
               void scan();
             }
@@ -308,14 +317,7 @@ export const GitSource: React.FC<{
         />
       </Field>
       {scanning ? <Progress label="Cloning and scanning…" /> : null}
-      {scanned ? (
-        <CandidateChecklist
-          candidates={scanned.scan.candidates}
-          picks={scanned.picks}
-          notes={scanned.scan.notes}
-          onChange={step.setPicks}
-        />
-      ) : null}
+      {step.checklist}
     </EditorShell>
   );
 };
@@ -375,18 +377,7 @@ export const UploadSource: React.FC<{
         </>
       }
       summary={scanned ? stepSummary(scanned) : undefined}
-      primary={
-        scanned
-          ? {
-              label: importLabel(scanned.picks.length),
-              busyLabel: "Importing…",
-              busy: step.submit.busy,
-              disabled: scanned.picks.length === 0,
-              title: scanned.picks.length === 0 ? "Tick what to import" : undefined,
-              onClick: step.importSelected
-            }
-          : { label: "Choose a file", busyLabel: "Uploading…", busy: uploading, onClick: pick }
-      }
+      primary={step.importAction ?? { label: "Choose a file", busyLabel: "Uploading…", busy: uploading, onClick: pick }}
     >
       <input
         ref={inputRef}
@@ -411,14 +402,7 @@ export const UploadSource: React.FC<{
         onFile={desktop ? (file) => void upload(file) : undefined}
       />
       {uploading ? <Progress label={`Uploading ${fileName ?? "file"}…`} value={progress} /> : null}
-      {scanned ? (
-        <CandidateChecklist
-          candidates={scanned.scan.candidates}
-          picks={scanned.picks}
-          notes={scanned.scan.notes}
-          onChange={step.setPicks}
-        />
-      ) : null}
+      {step.checklist}
     </EditorShell>
   );
 };
@@ -570,15 +554,22 @@ export const CopySource: React.FC<{
   const [load, setLoad] = useState<SnapshotLoad>({ status: "loading" });
   const [selected, setSelected] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const loadedRef = useRef<string | null>(null);
   const submit = useProfileSubmit();
   useReportDirty(carriedDirty);
 
   useEffect(() => {
+    // The client is replaced on every reconnect: a loaded list stays on screen.
+    const wanted = `${api.connection.id} ${from} ${attempt}`;
+    if (loadedRef.current === wanted) return undefined;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     api.getAgentProfile(from, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const snapshot = sanitizeAgentProfileSnapshot(raw);
+        if (snapshot) loadedRef.current = wanted;
         setLoad(snapshot ? { status: "loaded", snapshot } : { status: "error", message: "The daemon's answer could not be read." });
       },
       (error) => {

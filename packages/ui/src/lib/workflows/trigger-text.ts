@@ -1,6 +1,6 @@
 /**
- * The trigger inspector's words (TriggerSettings): a schedule as a headline
- * and a one-line summary, the time zone's offset, what a monthly day 29–31
+ * The trigger inspector's words (TriggerSettings): a schedule as a headline,
+ * the time zone's offset, what a monthly day 29–31
  * skips, a git trigger's repository / event / polling in plain language, the
  * pull-request actions' labels, and the manual trigger's JSON example checks.
  *
@@ -23,6 +23,8 @@ import {
   type GitTriggerEvent,
   type SchedulePreset
 } from "@orquester/api";
+
+import { pad } from "./format";
 
 // ---------------------------------------------------------------------------
 // Schedule
@@ -47,17 +49,6 @@ export function scheduleHeadline(preset: SchedulePreset, cron: string): string {
   const described = describeSchedule(preset, cron);
   if (!described.startsWith("Cron ")) return described;
   return cronInWords(cron) ?? "Custom schedule";
-}
-
-/**
- * The collapsed section's one-liner: the headline and, when the schedule runs
- * at clock times (anything but "every N minutes"), the zone they are read in —
- * "Weekdays at 09:00 (Europe/Madrid)".
- */
-export function scheduleSummary(preset: SchedulePreset, cron: string, timeZone: string): string {
-  const headline = scheduleHeadline(preset, cron);
-  const matchesPreset = !describeSchedule(preset, cron).startsWith("Cron ");
-  return matchesPreset && preset.kind === "minutes" ? headline : `${headline} (${timeZone})`;
 }
 
 /** `timeZone`'s current UTC offset ("GMT+2", "GMT+5:30"), or null for UTC itself or an unknown zone. */
@@ -89,14 +80,12 @@ export function lastDayOfMonthCron(time: string): string {
   return `${minute} ${hour} L * *`;
 }
 
-const pad2 = (value: number): string => String(value).padStart(2, "0");
-
 /** The first fire times of an "every N hours at minute M" schedule, counted from midnight: "00:30, 03:30, 06:30, …". */
 export function hourlyStartsText(every: number, atMinute: number): string {
   const hours: number[] = [];
   for (let hour = 0; hour < 24 && hours.length < 3; hour += Math.max(1, every)) hours.push(hour);
   const more = hours.length === 3 && hours[2]! + every < 24;
-  return `${hours.map((hour) => `${pad2(hour)}:${pad2(atMinute)}`).join(", ")}${more ? ", …" : ""}`;
+  return `${hours.map((hour) => `${pad(hour)}:${pad(atMinute)}`).join(", ")}${more ? ", …" : ""}`;
 }
 
 /** The weekday chips, Monday first; values are cron's day numbers (0 = Sunday) as strings. */
@@ -142,7 +131,7 @@ export const PR_ACTION_TEXT: Readonly<Record<GitPullRequestAction, { label: stri
 };
 
 /** "a, b and c". */
-function listWords(items: readonly string[], last = "and"): string {
+export function listWords(items: readonly string[], last: "and" | "or" = "and"): string {
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} ${last} ${items[items.length - 1]}`;
 }

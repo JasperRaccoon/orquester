@@ -10,9 +10,9 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    DeviceActionInput, DeviceCapacity, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness, DeviceHostStatus, DeviceHostStreamInfo,
-    DevicePlatform, DeviceReadinessCheck, DeviceReadinessState, DeviceScreen, DeviceStreamInfo, DeviceStreamKind, DeviceSummary, DevicesEventType,
-    DevicesSettings, MachineCapabilities, MachineCapability, MachineProblem, MachineVisibility,
+    DeviceActionInput, DeviceCapacity, DeviceCapacityBasis, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness,
+    DeviceHostStatus, DeviceHostStreamInfo, DevicePlatform, DeviceReadinessCheck, DeviceReadinessState, DeviceScreen, DeviceStreamInfo,
+    DeviceStreamKind, DeviceSummary, DevicesEventType, DevicesSettings, MachineCapabilities, MachineCapability, MachineProblem, MachineVisibility,
 };
 use orq_boxes_service_2::machines::ports::MachineBoxPolicy;
 use orq_config_3::config_pkg::StoredDeviceLease;
@@ -86,6 +86,8 @@ pub struct FakeDeviceHost {
     pub status: RefCell<DeviceHostState>,
     pub checks: RefCell<Vec<DeviceReadinessCheck>>,
     pub total: Cell<i64>,
+    /// Set: what `total` was measured from.
+    pub capacity_basis: RefCell<Option<DeviceCapacityBasis>>,
     /// Set: a research host with this notice.
     pub research_notice: RefCell<Option<String>>,
     /// Set: a box host (rented, or the owner's machine) on this box.
@@ -107,6 +109,8 @@ pub struct FakeDeviceHost {
     pub agent_device_config: RefCell<Option<String>>,
     pub agent_device_command: RefCell<Option<Rc<dyn Fn() -> Option<AgentDeviceCommand>>>>,
     pub perform_action: RefCell<Option<FakePerformActionFn>>,
+    /// What `front_app` answers.
+    pub front_app: RefCell<Option<String>>,
     pub install_app: RefCell<Option<FakeInstallAppFn>>,
     pub cache_state: RefCell<Option<Rc<dyn Fn() -> Option<DeviceHostCacheState>>>>,
     /// Tests that extend the TS class or assign these methods set them here.
@@ -146,6 +150,7 @@ impl FakeDeviceHost {
                 status: RefCell::new(DeviceHostState { status: DeviceHostStatus::Ready, detail: None }),
                 checks: RefCell::default(),
                 total: Cell::new(2),
+                capacity_basis: RefCell::default(),
                 research_notice: RefCell::default(),
                 box_info: RefCell::default(),
                 problem_list: RefCell::default(),
@@ -168,6 +173,7 @@ impl FakeDeviceHost {
                 agent_device_config: RefCell::default(),
                 agent_device_command: RefCell::default(),
                 perform_action: RefCell::default(),
+                front_app: RefCell::default(),
                 install_app: RefCell::default(),
                 cache_state: RefCell::default(),
                 direct_stream: RefCell::default(),
@@ -229,7 +235,7 @@ impl DeviceHost for FakeDeviceHost {
         Ok(self.readiness())
     }
     fn capacity(&self) -> DeviceCapacity {
-        DeviceCapacity { used: 0, total: self.total.get(), ..Default::default() }
+        DeviceCapacity { used: 0, total: self.total.get(), basis: self.capacity_basis.borrow().clone() }
     }
     fn box_info(&self) -> Option<DeviceHostBoxInfo> {
         self.box_info.borrow().clone()
@@ -283,6 +289,9 @@ impl DeviceHost for FakeDeviceHost {
             Some(perform) => perform(lease.clone(), action.clone(), signal.clone()).await,
             None => Ok(None),
         }
+    }
+    async fn front_app(&self, _lease: &StoredDeviceLease, _signal: &AbortSignal) -> rt::Result<Option<String>> {
+        Ok(self.front_app.borrow().clone())
     }
     fn can_install_app(&self) -> bool {
         self.install_app.borrow().is_some()
@@ -674,10 +683,15 @@ pub fn solid_png(width: u32, height: u32) -> Bytes {
 pub fn solid_png_rgba(width: u32, height: u32, rgba: [u8; 4]) -> Bytes {
     let mut row = vec![0];
     row.extend(rgba.repeat(width as usize));
+    raw_png(width, height, 6, row.repeat(height as usize))
+}
+
+/// `raw` (each row behind its filter byte) as an 8-bit PNG: color type 2 is RGB, 6 is RGBA.
+pub fn raw_png(width: u32, height: u32, color_type: u8, raw: Vec<u8>) -> Bytes {
     let mut ihdr = Vec::from(width.to_be_bytes());
     ihdr.extend(height.to_be_bytes());
-    ihdr.extend([8, 6, 0, 0, 0]);
-    let idat = zlib::deflate_sync(row.repeat(height as usize), ZlibOptions::default()).expect("the default options deflate");
+    ihdr.extend([8, color_type, 0, 0, 0]);
+    let idat = zlib::deflate_sync(raw, ZlibOptions::default()).expect("the default options deflate");
     let mut png = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
     for (kind, body) in [(b"IHDR", &ihdr[..]), (b"IDAT", &idat[..]), (b"IEND", &[][..])] {
         png.extend((body.len() as u32).to_be_bytes());

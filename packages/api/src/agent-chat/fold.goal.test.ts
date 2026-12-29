@@ -1,8 +1,8 @@
 /**
- * The fold's goal (goals §4.4): the last `goal.updated` row that parses wins,
+ * The fold's goal: the last `goal.updated` row that parses wins,
  * a row that does not is still appended but moves nothing, and nothing else —
  * not retention, not a rewind — ever touches it: it is the provider's state,
- * not the conversation's. It rides the §6.3 snapshot. How `state.json` stores and checks it is
+ * not the conversation's. It rides the snapshot. How `state.json` stores and checks it is
  * `fold-snapshot.test.ts`'s.
  */
 
@@ -34,7 +34,7 @@ const SHIP: AgentGoal = {
   setAt: "2026-09-24T10:00:00.000Z"
 };
 
-/** One `goal.updated` row as ingestion writes it (goals §4.3). */
+/** One `goal.updated` row as ingestion writes it. */
 function goalRow(
   payload: GoalUpdatedPayload | unknown,
   overrides: Partial<ThreadActivityItem> = {}

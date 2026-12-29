@@ -1,5 +1,5 @@
 /**
- * The "Secret files…" dialog's pure rules (spec §6): which candidates start
+ * The "Secret files…" dialog's pure rules: which candidates start
  * ticked, which copy each file's first version comes from, the request a setup
  * or an add sends, the variable comparison table (value classes as letters,
  * never values), state labels, and when Push / Reset / Compare apply.
@@ -15,12 +15,11 @@ import {
   type SecretFileState,
   type SecretFileVariant,
   type SecretFilesClone,
-  type SecretVaultDetail,
   type SetupSecretVaultRequest,
   type UpdateSecretFilesRequest
 } from "@orquester/api";
 
-import { CONTENT_CHANGED_TEXT, pushReach } from "./drift.logic";
+import { timeOf } from "../../lib/relative-time";
 
 // ---------------------------------------------------------------------------
 // Sources
@@ -31,11 +30,6 @@ export type SourceChoice =
   | { kind: "variant"; variantId: string }
   /** Union of every copy's variables; `primary`'s value wins where they differ. */
   | { kind: "merge"; primary: string };
-
-function timeOf(iso: string): number {
-  const time = Date.parse(iso);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-}
 
 /** The newest copy: the daemon's pick when it names one of the variants, else the latest `modifiedAt`. */
 export function newestVariant(candidate: SecretFileCandidate): SecretFileVariant | null {
@@ -314,79 +308,6 @@ export function canReset(clone: SecretFilesClone): boolean {
 /** Compare shows the clone's files that differ from the vault (changed or deleted). */
 export function canCompare(clone: SecretFilesClone): boolean {
   return canReset(clone);
-}
-
-/**
- * What a push of `files` (default: every changed copy) from `source` does to
- * the other clones, per file: a clone whose copy of a pushed file is in sync,
- * merely behind or missing gets the new version; one with its own changes to a
- * pushed file keeps them, still flagged — a clone can be in both lists.
- */
-export function pushImpact(
-  vault: SecretVaultDetail,
-  source: SecretFilesClone,
-  files: readonly string[] = pushableFiles(source)
-): { overwritten: SecretFilesClone[]; keptFlagged: SecretFilesClone[] } {
-  const reach = pushReach(vault.clones, source.projectPath, files);
-  return { overwritten: reach.receives, keptFlagged: reach.keepsChanges };
-}
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
-function codeText(code: string): string | null {
-  switch (code) {
-    case "SECRET_FILES_DISABLED":
-      return "The Secret files plugin is off. Turn it on in Settings → Plugins.";
-    case "VAULT_NOT_FOUND":
-      return "This repo has no vault any more.";
-    case "INVALID_PATH":
-      return "That path can't be used.";
-    case "INVALID_CLONE":
-      return "That project isn't a clone of this repo here any more.";
-    case "FILE_NOT_MANAGED":
-      return "That file isn't in the vault.";
-    case "FILE_REFUSED":
-      return "That copy can't be used (tracked by git, a symlink or too large).";
-    case "SOURCE_MISSING":
-      return "The chosen clone no longer has that file.";
-    case "NOT_ENV_FORMAT":
-      return "Only KEY=VALUE files can be merged.";
-    case "TOO_MANY_FILES":
-      return `A vault holds at most ${SECRET_FILES_MAX_PER_VAULT} files.`;
-    case "NOTHING_TO_PUSH":
-      return "Nothing in that clone differs from the vault any more.";
-    case "SECRET_FILES_UNAVAILABLE":
-      return "The vault store can't be read right now, so changes are refused.";
-    default:
-      return null;
-  }
-}
-
-/**
- * The words a failure is shown with: the daemon's own message when it sent
- * one (except CONTENT_CHANGED, always "review it again"), else a friendly text
- * for its refusal code, else its status or message.
- * Duck-typed on `ApiError`.
- */
-export function secretFilesErrorText(error: unknown): string {
-  if (typeof error === "object" && error !== null) {
-    const body = (error as { body?: unknown }).body;
-    const code = typeof body === "object" && body !== null ? (body as { code?: unknown }).code : undefined;
-    // What to do next matters more than the daemon's wording here.
-    if (code === "CONTENT_CHANGED") return CONTENT_CHANGED_TEXT;
-    const server = (error as { serverMessage?: unknown }).serverMessage;
-    if (typeof server === "string" && server.trim().length > 0) return server.trim();
-    const text = typeof code === "string" ? codeText(code) : null;
-    if (text !== null) return text;
-    const status = (error as { status?: unknown }).status;
-    if (status === 404) return "This daemon doesn't support secret files yet — update it.";
-    if (typeof status === "number") return `The daemon refused the request (${status}).`;
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === "string" && message.trim().length > 0) return message.trim();
-  }
-  return "Something went wrong.";
 }
 
 /** The project name a clone path is shown with. */

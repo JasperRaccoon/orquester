@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
+import { profileItem } from "../../../../lib/agent-profile/fixtures.test-helpers";
 import { agentProfileStore, resetAgentProfile } from "../../../../lib/agent-profile/store";
 import { subscribeAgentProfileEditorSaved, type AgentProfileEditorSaved } from "../editor-bridge";
 import { publishSaved } from "./saved";
@@ -21,21 +22,7 @@ test("a save puts the answer's snapshot in the store and tells the panel what ch
       installed: true,
       revision: "r2",
       instructions: { path: "/h/.grok/AGENTS.md", exists: true, bytes: 1, lines: 1, revision: "i", warnings: [] },
-      items: [
-        {
-          id: "mcp:docs",
-          kind: "mcp",
-          name: "docs",
-          enabled: true,
-          toggleable: true,
-          editable: true,
-          deletable: true,
-          locked: false,
-          source: { type: "user", label: "User" },
-          revision: "x",
-          warnings: []
-        }
-      ],
+      items: [profileItem({ id: "mcp:docs" })],
       fileErrors: [],
       readAt: "2026-09-28T00:00:00.000Z"
     },

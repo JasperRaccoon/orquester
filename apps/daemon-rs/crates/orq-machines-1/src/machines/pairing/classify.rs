@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/pairing/classify.ts
 //!
-//! SSH failures as [`MachineProblem`]s (tailnet machines spec §4.10): `ssh` exits 255 for its own errors, and its stderr names which one. The problem
+//! SSH failures as [`MachineProblem`]s: `ssh` exits 255 for its own errors, and its stderr names which one. The problem
 //! names the machine and the fix; raw stderr is never kept, returned or logged (a banner or a remote line may carry keys or `tskey-` values).
 use super::runner::SshRunResult;
 use orq_api_5::api_pkg::{MachineProblem, MachineProblemCode};
@@ -39,7 +39,10 @@ pub fn classify_ssh_failure(result: &SshRunResult, context: &SshFailureContext) 
         return None;
     }
     let user = context.user.as_deref().filter(|user| !user.is_empty());
-    let login = user.map_or_else(|| destination.clone(), |user| format!("{user}@{destination}"));
+    // A user a shell would split or unescape (`CORP\bob`) can only come from `~/.ssh/config`, which applies it without being named.
+    let login = user.filter(|user| re!(r"^[\w.@$-]+$").test(user)).map_or_else(|| destination.clone(), |user| format!("{user}@{destination}"));
+    // For a command to paste: a shell would expand the `$@` of `svc$@host`.
+    let pasted_login = if login.contains('$') { format!("'{login}'") } else { login.clone() };
     let port = context.port.filter(|port| *port != 22).map(|port| format!(":{port}")).unwrap_or_default();
     // `jasper` or `jasper (jasper.tail1234.ts.net:2222)`: what the owner recognizes.
     let where_ =
@@ -69,7 +72,7 @@ pub fn classify_ssh_failure(result: &SshRunResult, context: &SshFailureContext) 
                 MachineProblemCode::SshAuthRefused,
                 format!("SSH from the Orquester server to {machine_name} must log in without a password, and {login} refused its key."),
                 format!(
-                    "Add the Orquester server's key ({public_key}) to {whose} ~/.ssh/authorized_keys on {machine_name} (for example `ssh-copy-id -i {public_key} {login}` from the Orquester server), or set the right user or identity file, then pair again."
+                    "Add the Orquester server's key ({public_key}) to {whose} ~/.ssh/authorized_keys on {machine_name} (for example `ssh-copy-id -i {public_key} {pasted_login}` from the Orquester server), or set the right user or identity file, then pair again."
                 ),
             )
         }
@@ -88,7 +91,7 @@ pub fn classify_ssh_failure(result: &SshRunResult, context: &SshFailureContext) 
         "proxy" => problem(
             MachineProblemCode::SshUnreachable,
             format!("The jump host or ProxyCommand that ~/.ssh/config uses to reach {where_} couldn't connect to it."),
-            format!("Check that {machine_name} is on and that `ssh {login} true` works on the Orquester server, then pair again."),
+            format!("Check that {machine_name} is on and that `ssh {pasted_login} true` works on the Orquester server, then pair again."),
         ),
         "dropped" => problem(
             MachineProblemCode::SshUnreachable,
@@ -100,7 +103,7 @@ pub fn classify_ssh_failure(result: &SshRunResult, context: &SshFailureContext) 
         _ => problem(
             MachineProblemCode::SshUnreachable,
             format!("SSH from the Orquester server to {where_} failed."),
-            format!("Run `ssh {login} true` on the Orquester server to see why, fix it, then pair again."),
+            format!("Run `ssh {pasted_login} true` on the Orquester server to see why, fix it, then pair again."),
         ),
     }
 }

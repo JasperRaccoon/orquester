@@ -1,20 +1,19 @@
 //! Port of apps/daemon/src/agent-chat/host-registry.ts
 //!
-//! Host updates (spec 2026-11-01 P2.2): the daemon's record of every agent host generation and its role,
+//! Host updates: the daemon's record of every agent host generation and its role,
 //! `<appdir>/daemon/agent-hosts.json` (`agent_host_registry_path`), and the foreign-threads file a host boots with
-//! (`agent_host_foreign_threads_path`, P2.3 R15).
+//! (`agent_host_foreign_threads_path`).
 //!
-//! The registry is how a restarted daemon finds the hosts it left running (P2.4 R29), so it is written before every step a crash
-//! could leave half-done (I5): atomically (tmp + rename), 0600. It is tolerant like every other persisted store here: an entry
+//! The registry is how a restarted daemon finds the hosts it left running, so it is written before every step a crash
+//! could leave half-done: atomically (tmp + rename), 0600. It is tolerant like every other persisted store here: an entry
 //! this daemon cannot parse is kept out of the live set but written back unchanged, and unknown fields of an entry it understands,
 //! or of the file, survive its rewrite.
 use indexmap::IndexSet;
+use orq_agent_host_support_1::agent_host::store::files::atomic_write_file;
 use orq_config_3::config_pkg::{AGENT_HOST_REGISTRY_ENTRY_SCHEMA, AGENT_HOST_REGISTRY_SCHEMA, AgentHostRegistry, AgentHostRegistryEntry};
-use rt::path::dirname;
 use rt::{Error, ErrorClass, fs, json};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::cell::Cell;
 
 /// The registry file as read, and as handed back to be written.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,7 +24,7 @@ pub struct HostRegistryFile {
     pub unparsed: Vec<Value>,
     /// Top-level fields besides `hosts` and `pendingAdoptions`, written back as they were.
     pub extra: Map<String, Value>,
-    /// Threads whose adoption by the primary had not completed (P2.5 I5); absent = none.
+    /// Threads whose adoption by the primary had not completed; absent = none.
     pub pending_adoptions: Option<Vec<String>>,
 }
 
@@ -98,13 +97,13 @@ pub async fn write_host_registry(path: &str, registry: &HostRegistryFile) -> rt:
     if !pending.is_empty() {
         file.insert("pendingAdoptions".into(), pending.into());
     }
-    write_atomic(path, format!("{}\n", json::stringify_pretty(&file, 2))).await
+    atomic_write_file(path, &format!("{}\n", json::stringify_pretty(&file, 2))).await
 }
 
-/// P2.3 R15: the `{ "threadIds": string[] }` file a host boots with, naming every thread another live host owns (I3). Sorted,
+/// The `{ "threadIds": string[] }` file a host boots with, naming every thread another live host owns. Sorted,
 /// without duplicates. Atomic and 0600, like the token beside it.
 pub async fn write_foreign_threads(path: &str, thread_ids: impl IntoIterator<Item = String>) -> rt::Result<()> {
-    write_atomic(path, format!("{}\n", json::stringify(&serde_json::json!({ "threadIds": sorted_set(thread_ids) })))).await
+    atomic_write_file(path, &format!("{}\n", json::stringify(&serde_json::json!({ "threadIds": sorted_set(thread_ids) })))).await
 }
 
 /// The highest generation any registry record names, parsed or not: a generation a newer daemon recorded is never handed out
@@ -128,20 +127,6 @@ fn sorted_set(list: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut list: Vec<String> = list.into_iter().collect::<IndexSet<_>>().into_iter().collect();
     rt::sort::sort(&mut list);
     list
-}
-
-thread_local! {
-    static TMP_COUNTER: Cell<u64> = const { Cell::new(0) };
-}
-
-async fn write_atomic(path: &str, content: String) -> rt::Result<()> {
-    fs::mkdir(&dirname(path), fs::MkdirOptions::RECURSIVE).await?;
-    let counter = TMP_COUNTER.get() + 1;
-    TMP_COUNTER.set(counter);
-    let tmp = format!("{path}.{}.{counter}.tmp", rt::process::pid());
-    fs::write_file_with(&tmp, content, fs::WriteFileOptions::default().mode(0o600)).await?;
-    let _ = fs::chmod(&tmp, 0o600).await;
-    fs::rename(&tmp, path).await
 }
 
 #[cfg(test)]

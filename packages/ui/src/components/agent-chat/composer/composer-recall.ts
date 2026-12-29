@@ -1,5 +1,5 @@
 /**
- * ArrowUp / ArrowDown prompt recall (§7.4): walk back through this chat's own
+ * ArrowUp / ArrowDown prompt recall: walk back through this chat's own
  * sent prompts from an empty composer, and forward again to the empty draft.
  *
  * The rules are T3's:

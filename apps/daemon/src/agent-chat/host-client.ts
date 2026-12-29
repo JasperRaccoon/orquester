@@ -1,5 +1,5 @@
 /**
- * The daemon's HTTP client for the agent host's unix socket (spec §3.1, §6).
+ * The daemon's HTTP client for the agent host's unix socket.
  *
  * Every chat route is a proxy hop: the daemon authenticates the browser and
  * then re-issues the request over `<appdir>/daemon/agent-host.sock` with the
@@ -7,7 +7,7 @@
  *
  * Two shapes, because the surface has two shapes: `json()` for a bounded
  * request/response (commands, reads, health) and `open()` for the long-lived
- * NDJSON streams of §6.3, which must be piped with backpressure and cancelled
+ * NDJSON streams, which must be piped with backpressure and cancelled
  * the moment the client disconnects.
  */
 
@@ -33,7 +33,7 @@ const HOST_RESPONSE_LIMIT_BYTES = 64 * 1024 * 1024;
 
 /**
  * The host is not answering: no socket, connection refused, or the request
- * timed out. Every route maps this to 503 `HOST_UNAVAILABLE` (§6.2) — the one
+ * timed out. Every route maps this to 503 `HOST_UNAVAILABLE` — the one
  * error the client is told to retry with the same `commandId`.
  *
  * `cause` is the failure it wraps, kept whole. That includes a request body
@@ -64,7 +64,7 @@ export interface HostJsonResponse<T> {
 }
 
 export interface HostOpenInit {
-  body?: string | Buffer | Readable;
+  body?: string | Readable;
   headers?: Record<string, string>;
   timeoutMs?: number;
   /** Aborts the upstream when it fires (client disconnect). */
@@ -73,8 +73,8 @@ export interface HostOpenInit {
 
 /**
  * What every caller of "the agent host" depends on: one socket's {@link AgentHostClient}, or the
- * {@link RoutingHostClient} that picks the host per request during an update (spec 2026-11-01
- * P2.4 R24). A caller cannot tell them apart, and must not need to.
+ * {@link RoutingHostClient} that picks the host per request during an update.
+ * A caller cannot tell them apart, and must not need to.
  */
 export interface HostClient {
   open(method: string, path: string, init?: HostOpenInit): Promise<HostStream>;
@@ -95,7 +95,7 @@ export class AgentHostClient implements HostClient {
    * Open a request and resolve once the response headers are in. The caller
    * owns the body stream and MUST either consume it or call `abort()`.
    *
-   * `timeoutMs` bounds the *headers*, never the body: a §6.3 stream is
+   * `timeoutMs` bounds the *headers*, never the body: a stream is
    * deliberately long-lived, and a socket timeout on it would cut a healthy
    * subscription every N seconds.
    */
@@ -111,8 +111,8 @@ export class AgentHostClient implements HostClient {
         [AGENT_HOST_AUTH_HEADER]: agentHostAuthValue(token),
         ...init.headers
       };
-      if (typeof init.body === "string" || Buffer.isBuffer(init.body)) {
-        headers["content-length"] = String(Buffer.byteLength(init.body as string | Buffer));
+      if (typeof init.body === "string") {
+        headers["content-length"] = String(Buffer.byteLength(init.body));
       }
       let settled = false;
       let req: ClientRequest;
@@ -175,7 +175,7 @@ export class AgentHostClient implements HostClient {
         // as soon as it starts reading), and `fail` no-ops once settled — so
         // destroy the request explicitly or the half-written upload stays open
         // until the host's own timeout. Covers both an aborting client and the
-        // §6.3 byte cap tripping mid-stream.
+        // byte cap tripping mid-stream.
         init.body.on("error", (error) => {
           req.destroy(error instanceof Error ? error : new Error(String(error)));
           fail(error);
@@ -202,31 +202,11 @@ export class AgentHostClient implements HostClient {
       headers: payload === undefined ? {} : { "content-type": "application/json" },
       timeoutMs: init.timeoutMs
     });
-    const chunks: Buffer[] = [];
-    let received = 0;
-    try {
-      for await (const chunk of stream.body) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
-        received += buffer.length;
-        // A bounded call must stay bounded in memory too: `GET …/thread` is a
-        // whole snapshot and is unbounded by construction, so a runaway host
-        // could otherwise push the daemon into an OOM one read at a time.
-        if (received > HOST_RESPONSE_LIMIT_BYTES) {
-          stream.abort();
-          throw new HostUnavailableError(
-            `agent host response exceeded ${HOST_RESPONSE_LIMIT_BYTES} bytes`
-          );
-        }
-        chunks.push(buffer);
-      }
-    } catch (error) {
-      stream.abort();
-      throw new HostUnavailableError(
-        error instanceof Error ? error.message : String(error),
-        error
-      );
-    }
-    const raw = Buffer.concat(chunks).toString("utf8");
+    // A bounded call must stay bounded in memory too: `GET …/thread` is a
+    // whole snapshot and is unbounded by construction, so a runaway host
+    // could otherwise push the daemon into an OOM one read at a time.
+    const tooLong = `agent host response exceeded ${HOST_RESPONSE_LIMIT_BYTES} bytes`;
+    const raw = (await readBody(stream, HOST_RESPONSE_LIMIT_BYTES, tooLong)).toString("utf8");
     let value: T | null = null;
     if (raw.trim()) {
       try {
@@ -239,8 +219,26 @@ export class AgentHostClient implements HostClient {
   }
 }
 
+/** The whole body; past `limit` bytes, or on a read error, the stream is aborted and {@link HostUnavailableError} thrown. */
+async function readBody(stream: HostStream, limit: number, tooLong: string): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of stream.body) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      size += buffer.length;
+      if (size > limit) throw new Error(tooLong);
+      chunks.push(buffer);
+    }
+  } catch (error) {
+    stream.abort();
+    throw new HostUnavailableError(error instanceof Error ? error.message : String(error), error);
+  }
+  return Buffer.concat(chunks);
+}
+
 // ---------------------------------------------------------------------------
-// Routing over several hosts (spec 2026-11-01 P2.4 R24)
+// Routing over several hosts
 // ---------------------------------------------------------------------------
 
 /** The host-only 409 codes that mean "ask another host". Never answered to a client. */
@@ -296,20 +294,7 @@ interface Answer<R> {
  */
 async function inspectStream(stream: HostStream, pathThreadId: string | null): Promise<Answer<HostStream>> {
   if (stream.status !== 409) return { misroute: null, result: stream };
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    for await (const chunk of stream.body) {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-      size += buffer.length;
-      if (size > MISROUTE_BODY_LIMIT_BYTES) throw new Error("agent host 409 body is not an error envelope");
-      chunks.push(buffer);
-    }
-  } catch (error) {
-    stream.abort();
-    throw new HostUnavailableError(error instanceof Error ? error.message : String(error), error);
-  }
-  const raw = Buffer.concat(chunks);
+  const raw = await readBody(stream, MISROUTE_BODY_LIMIT_BYTES, "agent host 409 body is not an error envelope");
   let value: unknown = null;
   try {
     value = JSON.parse(raw.toString("utf8"));
@@ -333,7 +318,7 @@ function misrouted(endpoint: HostEndpoint, misroute: Misroute | OtherThread, pat
 }
 
 /**
- * "The agent host" while an update may have several (spec 2026-11-01 P2.4 R24), behind the same
+ * "The agent host" while an update may have several, behind the same
  * {@link HostClient} surface as one socket's client, so no caller changes:
  *
  * - A thread-scoped path (`/threads/:id…`, the id decoded) goes to

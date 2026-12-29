@@ -1,5 +1,5 @@
 /**
- * The local Android host (devices spec §6.2, spikes §2): Android emulators on this machine.
+ * The local Android host: Android emulators on this machine.
  *
  * - Readiness: /dev/kvm openable (directly, or through `sg kvm` while the daemon process lacks the
  *   group /etc/group gives its user), Node ≥ 22, ffmpeg with libx264, the SDK and system image, an
@@ -23,13 +23,12 @@ import { EventEmitter } from "node:events";
 import { createWriteStream } from "node:fs";
 import { mkdir, open, readdir, readFile, rm, stat, statfs } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import {
   ANDROID_SYSTEM_IMAGE,
-  deviceKey,
   deviceProfile,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
@@ -64,10 +63,13 @@ import { HUB_LAUNCHER, HubSupervisor } from "../android/hub.ts";
 import { delay, isProcessAlive, listProcStats, processMatches, readMemAvailable, signalGroup, waitForExit } from "../android/procs.ts";
 import { evaluateReadiness, ffmpegHasLibx264, FIX_ACTIONS, groupMembers, type KvmProbe, type ReadinessProbe } from "../android/readiness.ts";
 import { type EmulatorRecord, emptyHostState, type HostStateFile, type HubRecord, planReattach, readHostState, writeHostState } from "../android/state.ts";
-import { DeviceError } from "../errors.ts";
+import { errorText } from "../../error-text.ts";
+import { KeyedQueue } from "../../keyed-queue.ts";
+import { DeviceError, releasedWhileBooting } from "../errors.ts";
 import type { AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostFactory, DeviceHostFactoryContext, DeviceHostProgress, DeviceHostState } from "../host.ts";
-import { clearGolden, goldenReady, readAvdMarker, writeGoldenMarker } from "../toolchain/android-sdk.ts";
+import { adbPath, clearGolden, goldenReady, readAvdMarker, writeGoldenMarker } from "../toolchain/android-sdk.ts";
 import { DEVICE_TOOL_NAMES, type LocalDeviceToolchain } from "../toolchain/index.ts";
+import { goldenRecord, helperApks, notPrepared, notStarted, runningDevice, safeFileName, shutdownDevice } from "./android-common.ts";
 
 export interface LocalAndroidHostDeps {
   toolchain: LocalDeviceToolchain;
@@ -75,7 +77,6 @@ export interface LocalAndroidHostDeps {
   /** Tests: the program runner and the KVM probe. */
   exec?: ExecFn;
   probeKvm?: () => Promise<KvmProbe>;
-  nodePath?: string;
 }
 
 const BOOT_TIMEOUT_MS = 5 * 60_000;
@@ -84,6 +85,7 @@ const TEARDOWN_BOOT_WAIT_MS = 2 * 60_000;
 const SAMPLE_MS = 15_000;
 const AGENT_DEVICE_CHECK_MS = 30_000;
 const UPLOAD_MAX_AGE_MS = 24 * 60 * 60_000;
+const RECORD_UNREAD = "The record of the emulators running on this machine cannot be read; Orquester keeps trying.";
 
 /** How this process can open /dev/kvm (directly, or through `sg kvm`). */
 export async function probeKvmAccess(exec: ExecFn = execFile, user = process.env.USER ?? ""): Promise<KvmProbe> {
@@ -125,27 +127,6 @@ function androidProfiles(settings: DevicesSettings): string[] {
   return settings.android.profiles.filter((id) => deviceProfile(id)?.platform === "android");
 }
 
-function safeFileName(name: string): string {
-  const base = basename(name).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
-  return base.slice(0, 120) || "upload";
-}
-
-/** One-at-a-time per key. */
-class KeyedQueue {
-  private readonly tails = new Map<string, Promise<unknown>>();
-
-  run<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const previous = this.tails.get(key) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(fn);
-    const tail = next.catch(() => undefined);
-    this.tails.set(key, tail);
-    void tail.then(() => {
-      if (this.tails.get(key) === tail) this.tails.delete(key);
-    });
-    return next;
-  }
-}
-
 export class LocalAndroidHost implements DeviceHost {
   readonly id = LOCAL_DEVICE_HOST_ID;
   readonly kind = "local" as const;
@@ -167,6 +148,10 @@ export class LocalAndroidHost implements DeviceHost {
   private readonly reserved = new Set<number>();
   private readonly profileQueue = new KeyedQueue();
   private hubRecord: HubRecord | null = null;
+  /** `hub.json` could not be read: what it records may run, so until it is read nothing is started, stopped or written over it. */
+  private recordUnread = false;
+  /** The reattach under way after {@link recordUnread}. */
+  private reattaching: Promise<void> | null = null;
   private stateExtra: HostStateFile["extra"] = {};
   private stateWrites: Promise<void> = Promise.resolve();
   private checks: DeviceReadinessCheck[];
@@ -193,7 +178,7 @@ export class LocalAndroidHost implements DeviceHost {
     this.env = deps.toolchain.env;
     this.layout = deps.toolchain.layout;
     this.marker = appdirMarker(this.layout);
-    this.nodePath = deps.nodePath ?? process.execPath;
+    this.nodePath = process.execPath;
     this.checks = placeholderChecks(androidProfiles(ctx.settings()));
     this.hub = new HubSupervisor({
       nodePath: this.nodePath,
@@ -224,21 +209,27 @@ export class LocalAndroidHost implements DeviceHost {
   // Lifecycle
   // -------------------------------------------------------------------------
 
-  /** Reattach to what a previous daemon left running and reap the rest. Fast (no installs). */
+  /** Reattach to what a previous daemon left running and reap the rest. Fast (no installs). A failed read of the record rejects; {@link reattachPending} tries it again. */
   async reattach(): Promise<void> {
     await mkdir(this.layout.devices, { recursive: true, mode: 0o700 }).catch(() => undefined);
+    this.recordUnread = true;
     const state = await readHostState(this.layout.stateFile);
     this.stateExtra = state.extra;
     const ours = new Set<number>();
-    for (const emulator of state.emulators) if (await verifyEmulator(LOCAL_EXECUTOR, emulator.pid, this.marker, emulator.startTicks)) ours.add(emulator.pid);
-    if (state.hub && (await processMatches(state.hub.pid, this.marker, [HUB_LAUNCHER]))) ours.add(state.hub.pid);
+    for (const emulator of state.emulators) {
+      // A check that got no answer says nothing about the process: it stays, and the next sample (or hub start) asks again.
+      if (await verifyEmulator(LOCAL_EXECUTOR, emulator.pid, this.marker, emulator.startTicks).catch(() => true)) ours.add(emulator.pid);
+    }
+    if (state.hub && (await processMatches(state.hub.pid, this.marker, [HUB_LAUNCHER]).catch(() => true))) ours.add(state.hub.pid);
     const live = new Set(this.ctx.activeLeases(this.id).map((lease) => lease.id));
     const plan = planReattach(state, ours, live);
-    for (const emulator of plan.keep) this.emulators.set(emulator.serial, emulator);
+    // One to stop stays recorded until it is stopped.
+    for (const emulator of [...plan.reap, ...plan.keep]) this.emulators.set(emulator.serial, emulator);
+    this.recordUnread = false;
     if (plan.keep.length > 0) this.deps.logger.info(`[devices] reattached to ${plan.keep.length} running emulator(s)`);
-    if (state.hub && plan.hub === "reattach" && !(await this.hub.attach(state.hub))) {
-      // Ours but not answering: stop it; the services start a fresh one.
-      signalGroup(state.hub.pid, state.hub.pid, "SIGTERM");
+    if (state.hub && plan.hub === "reattach" && !(await this.hub.attach(state.hub).catch(() => false))) {
+      // Ours but not answering: stop it; the services start a fresh one. One that cannot be stopped stays recorded.
+      await this.hub.stop().catch((error) => this.deps.logger.warn("[devices] stopping the device hub failed", errorText(error)));
     }
     this.hubRecord = this.hub.pid() !== null && state.hub ? state.hub : null;
     await this.persistState();
@@ -247,6 +238,21 @@ export class LocalAndroidHost implements DeviceHost {
       await this.stopRecord(emulator).catch(() => undefined);
     }
     await this.reapStrays();
+  }
+
+  /** Reattach when the record could not be read before; never rejects. */
+  private reattachPending(): Promise<void> {
+    if (this.recordUnread) {
+      this.reattaching ??= this.reattach()
+        .catch((error) => this.deps.logger.warn("[devices] reattaching to running emulators failed", errorText(error)))
+        .finally(() => (this.reattaching = null));
+    }
+    return this.reattaching ?? Promise.resolve();
+  }
+
+  private async requireRecord(): Promise<void> {
+    await this.reattachPending();
+    if (this.recordUnread) throw new DeviceError("UNAVAILABLE", RECORD_UNREAD);
   }
 
   /** Probe, then start the hub and agent-device when everything is installed (not awaited by the factory). */
@@ -265,11 +271,11 @@ export class LocalAndroidHost implements DeviceHost {
   async dispose(): Promise<void> {
     this.disposed = true;
     for (const timer of this.timers.splice(0)) clearInterval(timer);
-    if (this.emulators.size === 0) {
+    if (this.emulators.size === 0 && !this.recordUnread) {
       // Nothing to reattach to: leave nothing running.
       await this.hub.stop().catch(() => undefined);
-      await this.agentDevice.stop().catch(() => undefined);
-      await this.exec(join(this.layout.sdk, "platform-tools", "adb"), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
+      await this.agentDevice.close().catch(() => undefined);
+      await this.exec(adbPath(this.layout.sdk), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
     } else {
       this.hub.detach();
     }
@@ -288,6 +294,7 @@ export class LocalAndroidHost implements DeviceHost {
       await Promise.race([Promise.allSettled([...this.inFlight]), new Promise<void>((resolve) => (timer = setTimeout(resolve, TEARDOWN_BOOT_WAIT_MS)))]);
       clearTimeout(timer);
     }
+    await this.reattachPending();
     for (const record of [...this.emulators.values()]) await this.stopRecord(record).catch((error) => this.deps.logger.warn(`[devices] stopping ${record.serial} failed`, errorText(error)));
     this.disposed = true;
     for (const timer of this.timers.splice(0)) clearInterval(timer);
@@ -295,7 +302,7 @@ export class LocalAndroidHost implements DeviceHost {
     await this.servicesStarting?.catch(() => undefined);
     await this.hub.stop().catch(() => undefined);
     await this.agentDevice.stop().catch(() => undefined);
-    await this.exec(join(this.layout.sdk, "platform-tools", "adb"), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
+    await this.exec(adbPath(this.layout.sdk), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
     await this.stateWrites;
     this.events.removeAllListeners();
   }
@@ -312,6 +319,7 @@ export class LocalAndroidHost implements DeviceHost {
     if (this.installing) return { status: "installing", detail: "Installing device tools" };
     const notOk = this.checks.find((check) => check.state !== "ok");
     if (notOk) return { status: "needs-setup", detail: `${notOk.label}: ${notOk.detail ?? notOk.state}` };
+    if (this.recordUnread) return { status: "failed", detail: RECORD_UNREAD };
     const hub = this.hub.status();
     if (hub === "failed") return { status: "failed", detail: this.hub.detail() };
     if (hub !== "running") return { status: "starting", detail: "Starting the device hub" };
@@ -364,14 +372,25 @@ export class LocalAndroidHost implements DeviceHost {
   }
 
   private capacityNumbers() {
-    return localCapacity({ maxLocalDevices: this.ctx.settings().android.maxLocalDevices, memAvailableBytes: this.memAvailable, running: this.emulators.size, threads: this.threads });
+    return localCapacity({ maxLocalDevices: this.ctx.settings().android.maxLocalDevices, memAvailableBytes: this.memAvailable, running: this.live().length, threads: this.threads });
+  }
+
+  /** The emulators but those that only wait to be stopped. */
+  private live(): EmulatorRecord[] {
+    return [...this.emulators.values()].filter((record) => !record.stopping);
   }
 
   private leasedCount(): number {
-    return [...this.emulators.values()].filter((record) => record.leaseId !== null).length;
+    return this.live().filter((record) => record.leaseId !== null).length;
   }
 
   private async sample(): Promise<void> {
+    if (this.recordUnread) {
+      await this.reattachPending();
+      if (!this.recordUnread && this.readiness().ready) void this.startServices().catch((error) => this.deps.logger.warn("[devices] the local device services did not start", errorText(error)));
+    }
+    // A check that got no answer (out of file descriptors) says nothing about an emulator: the next sample asks again.
+    await this.dropDead().catch((error) => this.deps.logger.warn("[devices] checking the running emulators failed", errorText(error)));
     const before = this.capacityNumbers().total;
     this.memAvailable = await readMemAvailable();
     this.diskFree = await statfs(this.layout.devices)
@@ -379,6 +398,20 @@ export class LocalAndroidHost implements DeviceHost {
       .catch(() => this.diskFree);
     this.sampledAt = new Date().toISOString();
     if (this.capacityNumbers().total !== before) this.changed();
+  }
+
+  /** An emulator that died by itself frees its slot, and its lease becomes lost: `listDevices` no longer has it. One whose stop failed is stopped again. */
+  private async dropDead(): Promise<void> {
+    for (const record of [...this.emulators.values()]) {
+      if (record.stopping) {
+        await this.stopRecord(record).catch((error) => this.deps.logger.warn(`[devices] stopping ${record.serial} failed`, errorText(error)));
+        continue;
+      }
+      // A golden boot watches its own process.
+      if (record.golden || (await verifyEmulator(LOCAL_EXECUTOR, record.pid, this.marker, record.startTicks)) || this.emulators.get(record.serial) !== record) continue;
+      this.deps.logger.warn(`[devices] ${record.serial} (${record.profile}) is no longer running (log: ${record.logPath})`);
+      await this.stopRecord(record);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -390,6 +423,7 @@ export class LocalAndroidHost implements DeviceHost {
     this.installing = true;
     this.changed();
     try {
+      await this.requireRecord();
       await this.refreshReadiness();
       const missing = this.checks.filter((check) => check.state !== "ok");
       const wanted = new Set(actions ?? missing.flatMap((check) => (check.fixActionId ? [check.fixActionId] : [])));
@@ -420,7 +454,7 @@ export class LocalAndroidHost implements DeviceHost {
     } catch (error) {
       if (signal.aborted) throw new DeviceError("CANCELLED", "The setup was cancelled.");
       if (error instanceof DeviceError) throw error;
-      throw new DeviceError("UNAVAILABLE", error instanceof Error ? error.message : String(error));
+      throw new DeviceError("UNAVAILABLE", errorText(error));
     } finally {
       this.installing = false;
       this.changed();
@@ -478,6 +512,7 @@ export class LocalAndroidHost implements DeviceHost {
   /** The hub, then the agent-device daemon (whose failure leaves streaming working). */
   private startServices(signal?: AbortSignal): Promise<void> {
     this.servicesStarting ??= (async () => {
+      await this.requireRecord();
       await mkdir(this.layout.logs, { recursive: true });
       await mkdir(this.layout.runtime, { recursive: true, mode: 0o700 });
       this.changed();
@@ -495,7 +530,7 @@ export class LocalAndroidHost implements DeviceHost {
 
   private async checkAgentDevice(): Promise<void> {
     if (this.disposed || this.tearingDown || this.hub.status() !== "running") return;
-    if (await this.agentDevice.check()) return;
+    if ((await this.agentDevice.check()) || this.disposed) return;
     await this.agentDevice.ensure().catch(() => undefined);
     this.changed();
   }
@@ -522,6 +557,7 @@ export class LocalAndroidHost implements DeviceHost {
       }
       if (!this.kvm) throw new DeviceError("PLATFORM_NOT_READY", "/dev/kvm is not usable; see Settings → Devices.");
       await clearGolden(this.layout.avd, profile.id);
+      const agentDevice = toolchain.toolEntry("agent-device");
       const deviceDensity = (await readAvdMarker(this.layout.avd, profile.id))?.deviceDensity;
       await createGoldenSnapshot(
         profile,
@@ -534,14 +570,16 @@ export class LocalAndroidHost implements DeviceHost {
           kvm: this.kvm,
           reservePorts: () => this.reservePorts(),
           track: async (record) => {
-            this.emulators.set(record.serial, { ...record, profile: profile.id, avd: avdName(profile.id), leaseId: null, golden: true, startedAt: new Date().toISOString() });
+            this.emulators.set(record.serial, goldenRecord(record, profile.id));
             await this.persistState();
           },
-          untrack: async (serial) => {
-            this.emulators.delete(serial);
+          untrack: async (serial, stopped) => {
+            const record = this.emulators.get(serial);
+            if (!stopped && record) record.stopping = true;
+            else this.emulators.delete(serial);
             await this.persistState();
           },
-          helperApks: await this.helperApks(),
+          helperApks: agentDevice ? await helperApks(LOCAL_EXECUTOR, dirname(dirname(agentDevice))) : [],
           marker: this.marker,
           density: avdHardware(profile).density,
           ...(deviceDensity ? { cutoutDensity: deviceDensity } : {}),
@@ -554,19 +592,6 @@ export class LocalAndroidHost implements DeviceHost {
       // The profile's check reads "Ready" now, not "prepared on first use" (a first open makes it).
       void this.refreshReadiness().catch(() => undefined);
     });
-  }
-
-  /** agent-device's Android helper APKs, pre-installed into golden snapshots (its first snapshot then skips the install). */
-  private async helperApks(): Promise<string[]> {
-    const entry = this.deps.toolchain.toolEntry("agent-device");
-    if (!entry) return [];
-    const pkg = dirname(dirname(entry));
-    const apks: string[] = [];
-    for (const helper of ["snapshot-helper", "ime-helper"]) {
-      const dir = join(pkg, "android", helper, "dist");
-      for (const file of await readdir(dir).catch(() => [] as string[])) if (file.endsWith(".apk")) apks.push(join(dir, file));
-    }
-    return apks;
   }
 
   private instancesOf(profileId: string): number {
@@ -620,24 +645,9 @@ export class LocalAndroidHost implements DeviceHost {
       const profile = deviceProfile(profileId)!;
       const status = await this.deps.toolchain.avdStatus(profileId);
       if (!status.created && !status.outdated) continue;
-      const name = avdName(profileId);
-      devices.push({ key: deviceKey(this.id, name), hostId: this.id, id: name, platform: "android", name: profile.label, osVersion: profile.os, profile: profileId, booted: false, leaseId: null });
+      devices.push(shutdownDevice(this.id, profile));
     }
-    for (const record of this.emulators.values()) {
-      if (record.golden) continue;
-      const profile = deviceProfile(record.profile);
-      devices.push({
-        key: deviceKey(this.id, record.serial),
-        hostId: this.id,
-        id: record.serial,
-        platform: "android",
-        name: profile?.label ?? record.avd,
-        osVersion: profile?.os ?? "Android",
-        profile: record.profile,
-        booted: true,
-        leaseId: record.leaseId
-      });
-    }
+    for (const record of this.live()) if (!record.golden) devices.push(runningDevice(this.id, record));
     return devices;
   }
 
@@ -660,6 +670,7 @@ export class LocalAndroidHost implements DeviceHost {
       const missing = this.checks.filter((check) => check.state !== "ok").map((check) => check.label);
       throw new DeviceError("PLATFORM_NOT_READY", `Android emulators on this machine need setup first: ${missing.join(", ")}. Ask the owner to open Settings → Devices.`);
     }
+    await this.requireRecord();
     if (request.deviceId !== undefined) return this.attachExisting(request);
     if (this.hub.status() !== "running") {
       progress("start-hub", "Starting the device hub");
@@ -674,11 +685,11 @@ export class LocalAndroidHost implements DeviceHost {
       try {
         await this.ensureGolden(profile, signal, (p) => onProgress?.({ ...p, step: "prepare-device" }));
       } catch (error) {
-        if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+        if (signal.aborted) throw releasedWhileBooting();
         if (error instanceof DeviceError) throw error;
         // The details (paths, emulator output) go to the daemon log; the agent gets what to do next.
         this.deps.logger.warn(`[devices] preparing ${profile.id} failed: ${errorText(error)}`);
-        throw new DeviceError("UNAVAILABLE", `Preparing ${profile.label} for first use failed. Try again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
+        throw notPrepared(profile);
       }
     }
     signal.throwIfAborted();
@@ -691,7 +702,7 @@ export class LocalAndroidHost implements DeviceHost {
     try {
       await rm(logPath, { force: true });
       if (!this.kvm) throw new DeviceError("PLATFORM_NOT_READY", "/dev/kvm is not usable; see Settings → Devices.");
-      await this.exec(join(this.layout.sdk, "platform-tools", "adb"), ["start-server"], { env: this.env, timeoutMs: 30_000 });
+      await this.exec(adbPath(this.layout.sdk), ["start-server"], { env: this.env, timeoutMs: 30_000 });
       pgid = (await spawnEmulator({ sdk: this.layout.sdk, env: this.env, kvm: this.kvm, launch: { avd: avdName(profile.id), consolePort: ports.consolePort, grpcPort: ports.grpcPort }, logPath })).pgid;
       let pid: number | null = null;
       for (let tries = 0; tries < 150 && pid === null; tries++) {
@@ -725,25 +736,25 @@ export class LocalAndroidHost implements DeviceHost {
       const qemu = pid;
       await waitForBootCompleted({
         exec: this.exec,
-        adb: join(this.layout.sdk, "platform-tools", "adb"),
+        adb: adbPath(this.layout.sdk),
         env: this.env,
         serial,
         alive: () => isProcessAlive(qemu),
         signal,
         timeoutMs: BOOT_TIMEOUT_MS
       });
-      await this.exec(join(this.layout.sdk, "platform-tools", "adb"), ["-s", serial, "shell", LEASE_BOOT_SCRIPT], { env: this.env, timeoutMs: 30_000 });
+      await this.exec(adbPath(this.layout.sdk), ["-s", serial, "shell", LEASE_BOOT_SCRIPT], { env: this.env, timeoutMs: 30_000 });
     } catch (error) {
       ports.release();
       if (record) await this.stopRecord(record).catch(() => undefined);
       else if (pgid !== null) await signalLauncher(LOCAL_EXECUTOR, pgid, this.marker, "SIGKILL").catch(() => false);
       this.changed();
-      if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      if (signal.aborted) throw releasedWhileBooting();
       if (error instanceof DeviceError) throw error;
       // The details (the log path, emulator output) go to the daemon log only.
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = errorText(error);
       this.deps.logger.warn(`[devices] ${profile.id} on ${serial} did not boot: ${reason} (log: ${logPath})`);
-      throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
+      throw notStarted(profile);
     }
     return this.bootResult(record);
   }
@@ -761,7 +772,7 @@ export class LocalAndroidHost implements DeviceHost {
 
   private async attachExisting(request: DeviceBootRequest): Promise<DeviceBootResult> {
     const record = this.emulators.get(request.deviceId!);
-    if (!record || record.golden || (record.leaseId !== null && record.leaseId !== request.leaseId) || request.fresh) {
+    if (!record || record.golden || record.stopping || (record.leaseId !== null && record.leaseId !== request.leaseId) || request.fresh) {
       throw new DeviceError("DEVICE_NOT_FOUND", `${request.deviceId} is not a free emulator on this machine. Open a new device instead.`);
     }
     if (!(await isProcessAlive(record.pid))) throw new DeviceError("DEVICE_NOT_FOUND", `${request.deviceId} is no longer running.`);
@@ -789,13 +800,16 @@ export class LocalAndroidHost implements DeviceHost {
   private async stopRecord(record: EmulatorRecord): Promise<void> {
     const how = await stopEmulator({
       exec: this.exec,
-      adb: join(this.layout.sdk, "platform-tools", "adb"),
+      adb: adbPath(this.layout.sdk),
       env: this.env,
       serial: record.serial,
       pid: record.pid,
       pgid: record.pgid,
       marker: this.marker,
       startTicks: record.startTicks ?? null
+    }).catch(async (error: unknown) => {
+      await this.keepStopping(record);
+      throw error;
     });
     if (how === "sigkill") this.deps.logger.warn(`[devices] ${record.serial} needed SIGKILL to stop`);
     if (this.emulators.get(record.serial) === record) this.emulators.delete(record.serial);
@@ -804,9 +818,17 @@ export class LocalAndroidHost implements DeviceHost {
     this.changed();
   }
 
+  /** `record`'s stop failed: the next samples try it again. */
+  private async keepStopping(record: EmulatorRecord): Promise<void> {
+    if (record.stopping || this.emulators.get(record.serial) !== record) return;
+    record.stopping = true;
+    await this.persistState();
+    this.changed();
+  }
+
   async run(command: "simctl" | "adb", args: readonly string[], options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<DeviceCommandResult> {
     if (command !== "adb") throw new DeviceError("INVALID_ARGUMENT", `${command} does not run on an Android host.`);
-    const result = await this.exec(join(this.layout.sdk, "platform-tools", "adb"), args, {
+    const result = await this.exec(adbPath(this.layout.sdk), args, {
       env: this.env,
       timeoutMs: options.timeoutMs ?? 120_000,
       ...(options.signal ? { signal: options.signal } : {})
@@ -875,6 +897,7 @@ export class LocalAndroidHost implements DeviceHost {
   }
 
   private persistState(): Promise<void> {
+    if (this.recordUnread) return this.stateWrites;
     const write = async () => {
       await mkdir(dirname(this.layout.stateFile), { recursive: true, mode: 0o700 });
       await writeHostState(this.layout.stateFile, { ...emptyHostState(), hub: this.hubRecord, emulators: [...this.emulators.values()], extra: this.stateExtra });
@@ -916,10 +939,6 @@ export class LocalAndroidHost implements DeviceHost {
       if (info && now - info.mtimeMs > UPLOAD_MAX_AGE_MS) await rm(join(this.layout.uploads, entry), { recursive: true, force: true });
     }
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

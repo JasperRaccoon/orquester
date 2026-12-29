@@ -40,6 +40,25 @@ async fn stderr_is_piped() {
     assert_eq!(*output.borrow(), b"boom\n");
 }
 
+/// a write the child no longer reads is not an uncaught error
+#[rt::test]
+async fn a_write_the_child_no_longer_reads_is_not_uncaught() {
+    let uncaught: Rc<RefCell<Vec<String>>> = Rc::default();
+    let into = uncaught.clone();
+    let _listening = rt::tick::on_uncaught(move |error| into.borrow_mut().push(error.message().to_owned()));
+    let proc = child("require('fs').closeSync(0); process.stdout.write('up'); setInterval(() => {}, 1000)", None);
+    let closed = Deferred::new();
+    let done = closed.clone();
+    proc.stdin.once_close(move || { done.resolve(()); });
+    proc.stdout.once_data().await.unwrap();
+    proc.stdin.write("{}\n");
+    closed.promise().await;
+    let error = proc.stdin.errored().expect("the write failed");
+    assert!(matches!(error.code(), Some("EPIPE" | "ECONNRESET")), "{error}");
+    proc.kill().await;
+    assert_eq!(*uncaught.borrow(), Vec::<String>::new());
+}
+
 /// the child runs at a lower CPU priority than the host
 #[rt::test]
 async fn the_child_runs_at_a_lower_cpu_priority() {
@@ -75,7 +94,7 @@ async fn kill_is_idempotent_after_the_child_is_gone() {
     assert_eq!(a, ChildExitReason::Exit { code: 0 });
 }
 
-/// exitOutcome follows the §3.1 rule
+/// exitOutcome follows the rule
 #[test]
 fn exit_outcome_follows_the_rule() {
     let zero = ChildExitReason::Exit { code: 0 };

@@ -1,6 +1,7 @@
-//! Port of packages/api/src/agent-chat/fold.test.ts: the shared thread fold (§5.1, §5.5), from T3 Code (MIT):
+//! Port of packages/api/src/agent-chat/fold.test.ts: the shared thread fold, from T3 Code (MIT):
 //! `apps/server/src/orchestration/projector.ts`.
 use super::super::test_helpers::*;
+use super::fold_thread as fold;
 use super::*;
 use ThreadMessageRole::{Assistant, Reasoning, User};
 use ThreadSessionStatus::{Ready, Running, Starting, Stopped};
@@ -9,23 +10,15 @@ use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{AccountHomeKind, 
 use orq_api_agent_chat_4::api_pkg::agent_chat::lineage::{ThreadLineage, ThreadLineageRelation};
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{CheckpointFile, RuntimeSubagentStatus};
 use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::{
-    ThreadApprovalResponseRequestedPayload, ThreadDeletedPayload, ThreadRevertedPayload, ThreadRuntimeModeSetPayload,
+    ThreadApprovalResponseRequestedPayload, ThreadDeletedPayload, ThreadMetaUpdatedPayload, ThreadRevertedPayload, ThreadRuntimeModeSetPayload,
     ThreadTurnInterruptRequestedPayload, ThreadTurnStartSettled, ThreadUserInputResponseRequestedPayload,
 };
 use serde_json::json;
 
 /// Enough unrelated parent rows, after two early rows, for batch retention to trim once and take both: the window trims only when
-/// more than `500 + 50` droppable parent rows pile up (design `2026-09-23-fold-performance-design.md`, B), and then cuts back to
+/// more than `500 + 50` droppable parent rows pile up, and then cuts back to
 /// the limit. The approved design's numbers, independent of the production constants.
 const PAST_THE_PARENT_TRIM: usize = 500 + 50 + 10;
-
-fn fold(events: &[DomainEvent]) -> ThreadFoldState {
-    fold_thread(events)
-}
-
-fn meta(payload: ThreadMetaUpdatedPayload) -> DomainEvent {
-    ev(payload)
-}
 
 fn title(title: &str) -> ThreadMetaUpdatedPayload {
     ThreadMetaUpdatedPayload { title: Some(title.into()), ..Default::default() }
@@ -92,8 +85,8 @@ fn created_builds_the_head_and_updates_patch_it() {
             home: AccountHomeKind::Account,
             ..created_payload()
         }),
-        meta(account("acc-new", AccountHomeKind::Account)),
-        meta(ThreadMetaUpdatedPayload { model_selection: Some(model("opus")), ..title("Renamed") }),
+        ev(account("acc-new", AccountHomeKind::Account)),
+        ev(ThreadMetaUpdatedPayload { model_selection: Some(model("opus")), ..title("Renamed") }),
         ev(ThreadRuntimeModeSetPayload { runtime_mode: RuntimeMode::Auto, origin: rt::Origin::new() }),
     ]);
     let patched = head(&state);
@@ -106,7 +99,7 @@ fn created_builds_the_head_and_updates_patch_it() {
     assert_eq!(patched.account_id, "acc-new", "a title-only update preserves the switched account");
     assert_eq!(patched.home, AccountHomeKind::Account);
 
-    let system = apply_domain_event(state, &meta(account("", AccountHomeKind::System)));
+    let system = apply_domain_event(state, &ev(account("", AccountHomeKind::System)));
     assert_eq!(head(&system).account_id, "");
     assert_eq!(head(&system).home, AccountHomeKind::System);
 }
@@ -119,11 +112,11 @@ fn the_agent_profile_follows_created_and_switches() {
     };
     let profile_of = |events: &[DomainEvent]| head(&fold(events)).profile_id.clone();
     reset();
-    let mut events = vec![created_with("p1"), meta(title("Renamed")), meta(account("acc-2", AccountHomeKind::Account))];
+    let mut events = vec![created_with("p1"), ev(title("Renamed")), ev(account("acc-2", AccountHomeKind::Account))];
     assert_eq!(profile_of(&events).as_deref(), Some("p1"), "a rename or an account-only switch keeps it");
-    events.push(meta(ThreadMetaUpdatedPayload { profile_revision: Some("1".into()), ..profile("p2") }));
+    events.push(ev(ThreadMetaUpdatedPayload { profile_revision: Some("1".into()), ..profile("p2") }));
     assert_eq!(profile_of(&events).as_deref(), Some("p2"));
-    events.push(meta(profile("")));
+    events.push(ev(profile("")));
     let global = fold(&events);
     assert_eq!(head(&global).profile_id, None, "\"\" switches back to Global");
     assert_eq!(head(&global).account_id, "acc-2");
@@ -155,6 +148,16 @@ fn a_created_lineage_is_read_not_copied() {
     assert_eq!(lineage_of(&blank), None, "no readable parent: no lineage, and the thread still folds");
 }
 
+/// the box a thread was created in stays on the head
+#[test]
+fn the_box_a_thread_was_created_in_stays_on_the_head() {
+    reset();
+    let state = fold(&[ev(ThreadCreatedPayload { box_id: Some("box-1".into()), ..created_payload() }), ev(title("Renamed"))]);
+    assert_eq!(head(&state).box_id.as_deref(), Some("box-1"));
+    reset();
+    assert_eq!(head(&fold(&[created()])).box_id, None, "an older log names none");
+}
+
 /// an event with seq <= the state's is dropped (overlapping replay windows)
 #[test]
 fn an_event_already_applied_is_dropped() {
@@ -163,7 +166,7 @@ fn an_event_already_applied_is_dropped() {
     let replay = apply_domain_event(first, &ev(ThreadCreatedPayload { title: "again".into(), ..created_payload() }));
     assert_eq!(head(&replay).title, "again", "a higher seq applies");
 
-    let mut stale = meta(title("old"));
+    let mut stale = ev(title("old"));
     stale.seq = 1;
     let state = apply_domain_event(replay, &stale);
     assert_eq!(head(&state).title, "again", "a stale event cannot rename the thread");
@@ -175,7 +178,7 @@ fn an_event_already_applied_is_dropped() {
 fn an_event_for_another_thread_is_not_this_folds() {
     reset();
     let state = apply_domain_event(create_empty_thread_state(), &created());
-    let mut hijack = meta(title("hijack"));
+    let mut hijack = ev(title("hijack"));
     hijack.thread_id = "thread-2".into();
     let other = apply_domain_event(state.clone(), &hijack);
     assert_eq!(head(&other).id, "thread-1");
@@ -445,7 +448,7 @@ fn an_aged_out_user_input_resolution_keeps_its_question_closed() {
     assert_eq!(state.pending.user_inputs, []);
 }
 
-/// a RECYCLED request id opens a fresh card even across retention (R2-1)
+/// a RECYCLED request id opens a fresh card even across retention
 #[test]
 fn a_recycled_request_id_opens_a_fresh_card() {
     // The other side of the same rule: a provider that reuses an id for a genuinely new request must not have it swallowed by the
@@ -516,14 +519,14 @@ fn the_roster_rederives_and_a_dead_session_interrupts_it() {
     assert_eq!(state.roster[0].status, RuntimeSubagentStatus::Interrupted, "a dead session orphans live agents");
 }
 
-// --- revert (§5.5) ---
+// --- revert ---
 
 struct LiveTurnOptions {
     /// The count this turn's checkpoint is captured at; `None` captures none.
     checkpoint: Option<i64>,
     /// Whether `turn-start-requested` names the prompt.
     link_prompt: bool,
-    /// A second user message sent while the turn runs (§4.1 steering).
+    /// A second user message sent while the turn runs (steering).
     steer: bool,
 }
 
@@ -642,7 +645,14 @@ fn a_revert_rederives_pending_and_roster() {
         turn_id: Some("T-3".into()),
         ..activity_with_id("task.started", agent_task("late-agent", json!({})), "task")
     });
-    let state = fold_with(events, [late_agent, reverted(1)]);
+    let approval = appended(ThreadActivityItem {
+        turn_id: Some("T-3".into()),
+        ..activity("approval.requested", json!({ "requestId": "R3", "requestType": "command_execution_approval" }))
+    });
+    let before = fold_with(events, [late_agent, approval]);
+    assert_eq!((before.pending.approvals.len(), before.roster.len()), (1, 1));
+    let state = apply_domain_event(before, &reverted(1));
+    assert!(state.pending.approvals.is_empty(), "an approval card owned by a truncated turn is gone");
     assert!(state.roster.is_empty(), "a roster row owned by a truncated turn is gone");
 }
 
@@ -662,7 +672,7 @@ fn assert_two_turns_and_no_checkpoint(state: &ThreadFoldState) {
 #[test]
 fn a_revert_with_no_checkpoints_keeps_the_first_turns() {
     reset();
-    // A non-git project captures nothing (§5.4).
+    // A non-git project captures nothing.
     let events = thread_with_turns(4, |n| LiveTurnOptions { checkpoint: None, ..plain(n) });
     assert_two_turns_and_no_checkpoint(&fold_with(events, [reverted(2)]));
 }
@@ -789,7 +799,7 @@ fn the_legacy_fallback_truncates_by_checkpoint_count() {
 
 // --- snapshot ---
 
-/// toThreadSnapshot projects the §6.3 read shape
+/// toThreadSnapshot projects the read shape
 #[test]
 fn to_thread_snapshot_projects_the_read_shape() {
     reset();
@@ -1047,4 +1057,19 @@ fn a_thread_of_an_adapter_this_build_does_not_know_folds_and_keeps_its_name() {
     // What a daemon does with a host's snapshot.
     let read: ThreadSnapshotPayload = serde_json::from_value(written.clone()).unwrap();
     assert_eq!(rt::json::to_value(&read), written);
+}
+
+/// No TS counterpart: `meta.json` is what TS's literals and spreads write.
+#[test]
+fn a_head_is_written_in_the_key_order_of_its_literals() {
+    let keys = |events: Vec<DomainEvent>| {
+        let head = serde_json::to_value(head(&fold(events))).unwrap();
+        head.as_object().unwrap().keys().skip_while(|key| *key != "turnCount").cloned().collect::<Vec<_>>().join(" ")
+    };
+    reset();
+    let with_profile = ev(ThreadCreatedPayload { profile_id: Some("p1".into()), box_id: Some("b1".into()), ..created_payload() });
+    assert_eq!(keys(vec![with_profile, ev(profile("p2"))]), "turnCount seq createdAt updatedAt profileId boxId");
+    reset();
+    let in_a_box = ev(ThreadCreatedPayload { box_id: Some("b1".into()), ..created_payload() });
+    assert_eq!(keys(vec![in_a_box, ev(profile("p1"))]), "turnCount seq createdAt updatedAt boxId profileId");
 }

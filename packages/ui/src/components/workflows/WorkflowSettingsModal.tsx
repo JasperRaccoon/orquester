@@ -1,9 +1,9 @@
 /**
- * A workflow's settings (workflows spec §3.1, §5.10, §5.11, §7.2): where it
- * runs (an existing project, or a temporary one per run), what happens when a
- * trigger fires while it is still running, its time zone, run timeout,
- * notifications, how long a failed temporary project is kept, and its secrets.
- * Every change is an edit of the draft — autosaved and undoable like the rest.
+ * A workflow's settings: where it runs (an existing project, or a temporary
+ * one per run), what happens when a trigger fires while it is still running,
+ * its time zone, run timeout, notifications, how long a failed temporary
+ * project is kept, and its secrets. Every change is an edit of the draft —
+ * autosaved and undoable like the rest.
  */
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -14,7 +14,7 @@ import { isValidTimeZone, type Workflow, type WorkflowProject, type WorkflowSett
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
 import type { WorkflowEditor } from "../../lib/workflows/editor-store";
-import { browserTimeZone } from "../../lib/workflows/templates";
+import { localTimeZone } from "../../lib/usage-history-format";
 import { useAppStore } from "../../store/app";
 import { WorkspaceRepoPicker } from "./RepoPicker";
 import { DialogHeader } from "../right-rail/workflows/dialog-parts";
@@ -22,8 +22,6 @@ import { Modal } from "../ui/modal";
 import { Field, FOCUS_RING, INPUT_CLASS, NumberInput, Section, Segmented, SelectInput, SmallButton, TextArea, TextInput, ToggleRow } from "./ui/controls";
 import { ProjectSelect } from "./ui/ProjectSelect";
 import { usePhoneLayout } from "./phone/phone-context";
-
-export { browserTimeZone };
 
 /** Every IANA zone this runtime knows (a short list when it cannot say). */
 export function timeZones(): string[] {
@@ -40,7 +38,7 @@ export function timeZones(): string[] {
 /** The chosen zone, and under it, once asked for, every other one: a list of four hundred is not a setting to scroll past. */
 const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void }> = ({ value, onChange }) => {
   const [open, setOpen] = useState(false);
-  const local = browserTimeZone();
+  const local = localTimeZone();
   return (
     <div className="space-y-1.5">
       <button
@@ -70,7 +68,7 @@ const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void
 const TimeZoneList: React.FC<{ value: string; onChange: (zone: string) => void }> = ({ value, onChange }) => {
   const [query, setQuery] = useState("");
   const zones = useMemo(timeZones, []);
-  const local = browserTimeZone();
+  const local = localTimeZone();
   const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     // Open on the chosen zone, not on "Africa/Abidjan".

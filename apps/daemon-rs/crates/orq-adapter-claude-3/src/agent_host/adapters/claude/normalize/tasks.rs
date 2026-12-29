@@ -1,6 +1,7 @@
 //! `normalize.ts` 348–409, 2178–2209, 2829–3130, 3480–3712 and 4878–4917: tasks, subagents and background shells.
+use super::demux::holder;
 use super::events::EventExtra;
-use super::state::TaskAgentState;
+use super::state::{TaskAgentState, ToolInFlight};
 use super::{BackgroundShellChange, ClaudeNormalizer, background_shell_item_id, parse_background_shell_exit_code};
 use claude_sdk::SDKMessage;
 use indexmap::IndexSet;
@@ -10,10 +11,10 @@ use orq_adapter_claude_2::agent_host::adapters::claude::workflow::{WORKFLOW_TASK
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     CanonicalItemType, ContentDeltaPayload, ItemLifecyclePayload, RuntimeContentStreamKind, RuntimeEvent, RuntimeEventBase,
     RuntimeEventBody, RuntimeEventRaw, RuntimeItemStatus, RuntimeTaskCompletedStatus, RuntimeTaskStatus, TaskAgentLinkage,
-    TaskCompletedPayload, TaskProgressPayload, TaskStartedPayload, TaskUpdatedPayload,
+    TaskCompletedPayload, TaskProgressPayload, TaskStartedPayload, TaskUpdatedPayload, non_blank,
 };
 use rt::json::{self, Map, Value};
-use rt::str16;
+use rt::{Error, Result, str16};
 use serde_json::json;
 
 /// At most this much of the command rides the shell item's one-line detail (UTF-16 units).
@@ -58,7 +59,7 @@ fn claude_task_patch_status(status: &str) -> Option<RuntimeTaskStatus> {
     }
 }
 
-/// One line of the command, bounded: the row is fixed-height (§7.6).
+/// One line of the command, bounded: the row is fixed-height.
 fn background_shell_detail(command: Option<&str>) -> Option<String> {
     let first_line = str16::trim(command?.split('\n').next().unwrap_or(""));
     if first_line.is_empty() {
@@ -67,17 +68,12 @@ fn background_shell_detail(command: Option<&str>) -> Option<String> {
     if str16::len(first_line) <= BACKGROUND_SHELL_DETAIL_MAX {
         return Some(first_line.to_owned());
     }
-    Some(format!("{}…", str16::slice(first_line, 0, BACKGROUND_SHELL_DETAIL_MAX as i64 - 1)))
+    Some(format!("{}…", &first_line[..str16::byte_index(first_line, BACKGROUND_SHELL_DETAIL_MAX - 1)]))
 }
 
 /// Task types that are watch loops or shells rather than agents.
 pub(super) fn is_background_task_type(task_type: &str) -> bool {
     task_type == "local_bash" || task_type == "shell" || task_type.starts_with("monitor")
-}
-
-/// A prompt as the provider wrote it, whitespace and all, or `None` when it holds no text.
-fn verbatim_prompt(value: Option<&Value>) -> Option<String> {
-    value?.as_str().filter(|text| !str16::trim(text).is_empty()).map(str::to_owned)
 }
 
 fn is_agent_flavoured(task_type: Option<&str>, agent_id: Option<&str>) -> bool {
@@ -123,12 +119,23 @@ pub(super) struct ShellItemEnd<'a> {
 }
 
 impl ClaudeNormalizer {
-    /// Remember (and hand over) the output file a background shell just named. Silent for every other tool_result. The `run_in_background`
-    /// placeholder is the ONLY place that path is reported while the command runs.
-    pub(super) fn note_background_shell_launch(&self, text: &str) {
+    /// Remember (and hand over) the output file a background shell just named. Silent for every other tool_result: a file, a page or a
+    /// command's output can quote the CLI's sentence, and the path it names must not be read. The sentence is the CLI's own when the frame
+    /// names the same task as moved to the background, or when the call asked for the background.
+    pub(super) fn note_background_shell_launch(&self, tool: &ToolInFlight, text: &str, tool_use_result: Option<&Map<String, Value>>) {
+        if tool.item_type != CanonicalItemType::CommandExecution {
+            return;
+        }
         let Some(BackgroundShellLaunch { task_id, output_file }) = parse_background_shell_launch(text) else {
             return;
         };
+        let is_launch = match tool_use_result.and_then(|result| result.get("backgroundTaskId")).and_then(Value::as_str) {
+            Some(reported) => reported == task_id,
+            None => tool.input.get("run_in_background") == Some(&Value::Bool(true)),
+        };
+        if !is_launch {
+            return;
+        }
         {
             // The path is worth keeping even if the start edge has not arrived: the linkage on every later row carries it.
             let mut agents = self.task_agents.borrow_mut();
@@ -186,13 +193,13 @@ impl ClaudeNormalizer {
         // command. Housekeeping tasks are not activity at all and the SDK says so outright.
         let flagged = |key: &str| message.get(key) == Some(&Value::Bool(true));
         let suppressed = flagged("ambient") || flagged("skip_transcript") || (is_backgrounded == Some(false) && is_shell);
-        // The prompt THIS launch was given, verbatim, for the top of the agent's drill-in (§7.6): the frame's own (fixture 07, line 38), else
+        // The prompt THIS launch was given, verbatim, for the top of the agent's drill-in: the frame's own (fixture 07, line 38), else
         // its launching call's input. A resume's frame and call are the resume's own, so a relaunch never repeats the first launch's prompt.
         // Never a shell's: its command is its description.
         let prompt = if is_shell {
             None
         } else {
-            verbatim_prompt(message.get("prompt")).or_else(|| verbatim_prompt(launch_input("prompt")))
+            non_blank(message.str("prompt")).or_else(|| non_blank(launch_input("prompt")?.as_str())).map(str::to_owned)
         };
 
         let owned = |key: &str| message.str(key).map(str::to_owned);
@@ -214,18 +221,18 @@ impl ClaudeNormalizer {
         };
         {
             let mut agents = self.task_agents.borrow_mut();
-            // A `Workflow` call's result can beat its run's start edge: what it already said about the run is kept.
+            // A `Workflow` call's or a background Bash's result can beat the start edge: what it already said about the task is kept.
             if let Some(known) = agents.get(task_id) {
                 agent.run_handles = known.run_handles.clone();
                 agent.phases = known.phases.clone();
+                agent.output_file = known.output_file.clone();
             }
             agents.insert(task_id.to_owned(), agent);
         }
 
-        let mut events = self.flush_pending_nested();
-        if !suppressed {
-            events.extend(self.surface_task(task_id, raw, prompt));
-        }
+        let mut events = if suppressed { Vec::new() } else { self.surface_task(task_id, raw, prompt) };
+        // After the task is live: only a live task can own the frames that name it by its description.
+        events.extend(self.flush_pending_nested());
         events
     }
 
@@ -304,7 +311,7 @@ impl ClaudeNormalizer {
         vec![RuntimeEvent::new(self.shell_base(task_id, Some(input.raw)), RuntimeEventBody::ItemCompleted(payload))]
     }
 
-    /// One chunk of a background shell's output file, as an ordinary `command_output` delta on the shell's own item (§4.5). Nothing for an empty
+    /// One chunk of a background shell's output file, as an ordinary `command_output` delta on the shell's own item. Nothing for an empty
     /// one.
     pub fn background_shell_output(&self, task_id: &str, delta: &str) -> Vec<RuntimeEvent> {
         if delta.is_empty() {
@@ -326,7 +333,7 @@ impl ClaudeNormalizer {
             agent.description = trimmed_string(message.get("description"));
         }
         // A subagent's `usage.total_tokens` is ITS cumulative spend, and it is roster data only. Only the main agent's own frames move the
-        // meter (§7.6).
+        // meter.
         let usage = normalize_task_usage(message.get("usage"));
         let snapshot = parse_workflow_progress(message);
         let agents = snapshot.map(|snapshot| {
@@ -361,9 +368,11 @@ impl ClaudeNormalizer {
 
     /// `system/task_updated`. The provider does NOT repeat the linkage on this row, so the identity is carried forward from the adapter's own map
     /// (fixtures README observation 4).
-    pub(super) fn handle_task_updated(&self, message: &SDKMessage, raw: RuntimeEventRaw) -> Vec<RuntimeEvent> {
+    pub(super) fn handle_task_updated(&self, message: &SDKMessage, raw: RuntimeEventRaw) -> Result<Vec<RuntimeEvent>> {
         let task_id = message.str("task_id").unwrap_or_default();
-        let patch = |key: &str| json::get(message, &["patch", key]);
+        let known = self.task_agents.borrow().contains_key(task_id);
+        let patched = holder(message.get("patch"), if known { "is_backgrounded" } else { "status" })?;
+        let patch = |key: &str| patched.get(key);
         let is_backgrounded = patch("is_backgrounded").and_then(Value::as_bool);
         let mut events = Vec::new();
         let promoted = is_backgrounded.is_some_and(|is_backgrounded| {
@@ -379,7 +388,7 @@ impl ClaudeNormalizer {
         }
         if self.is_suppressed(task_id) {
             // Never surfaced, and not being promoted: it stays the blocking tool call's own row and owns nothing on the roster.
-            return events;
+            return Ok(events);
         }
         let status = patch("status").and_then(Value::as_str).and_then(claude_task_patch_status);
         if matches!(status, Some(RuntimeTaskStatus::Completed | RuntimeTaskStatus::Failed | RuntimeTaskStatus::Cancelled)) {
@@ -406,7 +415,7 @@ impl ClaudeNormalizer {
             is_backgrounded,
         };
         events.push(RuntimeEvent::new(base, RuntimeEventBody::TaskUpdated(payload)));
-        events
+        Ok(events)
     }
 
     fn is_suppressed(&self, task_id: &str) -> bool {
@@ -472,11 +481,13 @@ impl ClaudeNormalizer {
     /// `system/background_tasks_changed`, a **level** signal: the whole live background set, re-sent whenever membership changes. Deliberately
     /// NOT correlated with the `task_started`/`task_notification` edges (fixtures README observation 18): closing the task here wrote a "Task
     /// stopped" row a moment before the real "Task completed", and the roster fold keeps the FIRST terminal status. It names a task before its
-    /// start edge and clears liveness promptly; neither is a roster event, so it emits none.
-    pub(super) fn handle_background_tasks_changed(&self, message: &SDKMessage) {
+    /// start edge and clears liveness promptly; neither is a roster event. The only events it returns are the held nested frames of a subagent it
+    /// names first.
+    pub(super) fn handle_background_tasks_changed(&self, message: &SDKMessage) -> Result<Vec<RuntimeEvent>> {
+        let tasks = json::get_array(message, &["tasks"]).ok_or_else(|| Error::type_error("message.tasks is not iterable"))?;
         let mut present = IndexSet::new();
-        for task in json::get_array(message, &["tasks"]).into_iter().flatten() {
-            let task_id = json::get_str(task, &["task_id"]).unwrap_or_default();
+        for task in tasks {
+            let task_id = json::get_str(holder(Some(task), "task_id")?, &["task_id"]).unwrap_or_default();
             present.insert(task_id);
             let mut agents = self.task_agents.borrow_mut();
             let agent = agents
@@ -505,18 +516,20 @@ impl ClaudeNormalizer {
         if changed {
             self.live_tasks_changed();
         }
+        Ok(self.flush_pending_nested())
     }
 
     /// A task's terminal edge closes whatever of its own calls is still open, `failed`, each on its own turn, BEFORE the task's row: a running
     /// state never outlives its owner.
-    pub(super) fn close_in_flight_tools_of(&self, task_id: &str, raw: &RuntimeEventRaw) -> Vec<RuntimeEvent> {
+    pub(super) fn close_in_flight_tools_of<'a>(&self, task_id: &str, raw: impl Into<Option<&'a RuntimeEventRaw>>) -> Vec<RuntimeEvent> {
+        let raw = raw.into();
         let open: Vec<_> = {
             let mut tools = self.in_flight_tools.borrow_mut();
             let keys: Vec<i64> =
                 tools.iter().filter(|(_, tool)| tool.agent_id.as_deref() == Some(task_id)).map(|(index, _)| *index).collect();
             keys.iter().filter_map(|index| tools.shift_remove(index)).collect()
         };
-        open.iter().map(|tool| self.forced_tool_completion(tool, RuntimeItemStatus::Failed, raw.clone())).collect()
+        open.iter().map(|tool| self.forced_tool_completion(tool, RuntimeItemStatus::Failed, raw.cloned())).collect()
     }
 
     /// A subagent this adapter put on the roster, never a shell or a suppressed task.
@@ -525,7 +538,7 @@ impl ClaudeNormalizer {
         agents.get(task_id).is_some_and(|agent| agent.surfaced && agent.task_type.as_deref() == Some("local_agent"))
     }
 
-    /// The identity every row of a task repeats (§4.2); empty for a task nobody named.
+    /// The identity every row of a task repeats; empty for a task nobody named.
     pub(super) fn task_linkage_for(&self, task_id: &str) -> TaskAgentLinkage {
         let agents = self.task_agents.borrow();
         let Some(agent) = agents.get(task_id) else {

@@ -1,7 +1,7 @@
 /**
- * Knowledge Graph plugin — the graphs (spec
- * docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Storage"): several
- * independent knowledge bases side by side.
+ * Knowledge Graph plugin — the graphs:
+ * several independent knowledge bases side
+ * by side.
  *
  * - Every graph directory describes itself: its record is `graph.json` inside it. There is no
  *   central list to lose; the graphs are the directories that hold a record or data.
@@ -13,13 +13,15 @@
  *   knowledge base behaved.
  * - A graph whose record is missing or unreadable is still a graph, and comes back **private** (it
  *   fails closed): a directory under `graphs/` named like a graph id, named after its id; the
- *   plugin directory when it holds entries or collections. An unreadable record is moved aside,
- *   never written over. {@link KnowledgeGraphRegistry.notices} says what happened.
+ *   plugin directory when it holds entries or collections, had an unreadable record, or no other
+ *   graph is left. An unreadable record is copied aside before a new one replaces it. A directory with no
+ *   record at all and nothing saved is no graph. {@link KnowledgeGraphRegistry.notices} says what
+ *   happened.
  * - Deleting a graph is permanent. Its record is marked first (`deletedAt`), and a graph in
  *   `graphs/` is moved aside in one step (`graphs/.deleted-…`) before its files go, so a daemon
  *   that stops half-way finishes the deletion at its next start instead of bringing the graph
- *   back. Deleting the root graph removes only that graph's own files (never `runtime/` or
- *   `graphs/`), its record last.
+ *   back. What an update of it left aside goes first. Deleting the root graph removes only that
+ *   graph's own files (never `runtime/` or `graphs/`), its record last.
  * - At least one graph always exists; at most {@link KNOWLEDGE_GRAPHS_MAX}.
  * - A graph made from a graph file (`transfer/graph-file.ts`) is unpacked in `graphs/.transfer-…`,
  *   which is never read as a graph, and becomes one in a single rename ({@link
@@ -28,9 +30,9 @@
  * - A graph is linked with the prompts its record names (`prompts`), else by its place: the root
  *   graph with the original prompts, every other graph with the subject-neutral ones. An imported
  *   graph's record names them, so it keeps the set it was built with.
- * - Lineage (update-from-file spec, "Which graph a file updates"): a graph's `lineageId` is minted
- *   the first time it is exported ({@link KnowledgeGraphRegistry.ensureLineageId}) or imported; a
- *   copy also records its source's (`sourceLineageId`) and that it came from an import.
+ * - Lineage: a graph's `lineageId` is minted the first time it is exported
+ *   ({@link KnowledgeGraphRegistry.ensureLineageId}) or imported; a copy also records its source's
+ *   (`sourceLineageId`) and that it came from an import.
  * - An update of a copy replaces its directory in two renames ({@link
  *   KnowledgeGraphRegistry.replaceGraphDir}): the copy's directory goes aside to
  *   `graphs/.replaced-<graphId>-<ms>`, the new one takes its place, the aside one is removed. A
@@ -40,7 +42,7 @@
  * Order: the root graph first, then oldest first. The first is the default graph.
  */
 
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   KNOWLEDGE_GRAPHS_MAX,
@@ -52,6 +54,7 @@ import {
   type KnowledgeGraphPrompts,
   type UpdateKnowledgeGraphRequest
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   KNOWLEDGE_GRAPH_ID_PATTERN,
   KNOWLEDGE_GRAPH_NEUTRAL_PROMPTS,
@@ -67,6 +70,8 @@ import {
   type KnowledgeGraphRecordConfig
 } from "@orquester/config";
 
+import { isMissing } from "../agent-profile/infra/tree.ts";
+import { oneLine } from "./search/text.ts";
 import { KnowledgeError, type KnowledgeLogger } from "./store/errors.ts";
 import { readTextOrNull, writeFileAtomic } from "./store/fs.ts";
 import { newKnowledgeGraphId, newKnowledgeLineageId } from "./store/ids.ts";
@@ -132,17 +137,12 @@ export interface KnowledgeGraphReplacePatch {
   sourceLineageId?: string | null;
 }
 
-function isNotFound(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | null)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
 async function exists(path: string): Promise<boolean> {
   try {
     await stat(path);
     return true;
   } catch (error) {
-    if (isNotFound(error)) return false;
+    if (isMissing(error)) return false;
     throw error;
   }
 }
@@ -151,13 +151,9 @@ async function namesIn(dir: string): Promise<string[]> {
   try {
     return await readdir(dir);
   } catch (error) {
-    if (isNotFound(error)) return [];
+    if (isMissing(error)) return [];
     throw error;
   }
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 export class KnowledgeGraphRegistry {
@@ -202,7 +198,7 @@ export class KnowledgeGraphRegistry {
   }
 
   /**
-   * What loading had to repair (a record moved aside, a graph brought back private), for the
+   * What loading had to repair (a record copied aside, a graph brought back private), for the
    * status — until the user next creates, changes or deletes a graph: they have dealt with it then.
    */
   notices(): readonly string[] {
@@ -385,9 +381,7 @@ export class KnowledgeGraphRegistry {
       }
       this.records.set(id, next);
       this.noticeList.length = 0;
-      await rm(aside, { recursive: true, force: true }).catch((error: unknown) =>
-        this.logger.warn(`knowledge: the replaced directory of a graph could not be removed (${(error as Error).message}); it goes at the next start`)
-      );
+      await this.discard(aside);
       return this.entry(id)!;
     });
   }
@@ -425,7 +419,7 @@ export class KnowledgeGraphRegistry {
     const firstStart = !(await exists(graphsDir));
     // What a deletion that did not finish moved aside, and what an import or export that did not finish left.
     for (const name of await namesIn(graphsDir)) {
-      if (name.startsWith(DELETED_PREFIX) || name.startsWith(KNOWLEDGE_GRAPH_TRANSFER_PREFIX)) await rm(join(graphsDir, name), { recursive: true, force: true });
+      if (name.startsWith(DELETED_PREFIX) || name.startsWith(KNOWLEDGE_GRAPH_TRANSFER_PREFIX)) await this.discard(join(graphsDir, name));
     }
     await this.finishReplacements(graphsDir);
 
@@ -434,13 +428,11 @@ export class KnowledgeGraphRegistry {
       await this.erase(KNOWLEDGE_ROOT_GRAPH_ID);
     } else if (root.kind === "record") {
       this.records.set(KNOWLEDGE_ROOT_GRAPH_ID, root.record);
-    } else if (firstStart) {
+    } else if (root.kind === "none" && firstStart) {
       // The knowledge base as it always was: one graph, open to chats without a profile.
       await this.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, true);
-    } else if (await this.holdsData(pluginDir)) {
-      // Its record was lost after graphs existed: it may have been private. Fail closed.
-      await this.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, false);
-      this.notice(`The record of the graph "${KNOWLEDGE_ROOT_GRAPH_NAME}" was missing or unreadable: it is back as a private graph. Turn "Visible to chats without a profile" on again if it was.`);
+    } else if (root.kind === "unreadable" || (await this.holdsData(pluginDir))) {
+      await this.adoptLostRoot();
     }
     // Only now, with the root record written: a daemon that stops before this line starts over as a
     // first start, and never takes the knowledge base for one whose record was lost.
@@ -460,7 +452,7 @@ export class KnowledgeGraphRegistry {
         continue;
       }
       // No record and nothing saved in it: what a creation or a deletion that did not finish left.
-      if (!(await this.holdsData(dir))) {
+      if (read.kind === "none" && !(await this.holdsData(dir))) {
         await rm(dir, { recursive: true, force: true });
         continue;
       }
@@ -482,7 +474,8 @@ export class KnowledgeGraphRegistry {
       names.add(this.records.get(id)!.name.toLowerCase());
     }
 
-    if (this.records.size === 0) await this.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, true);
+    // One graph always has a record, and this is no first start: the records were lost.
+    if (this.records.size === 0) await this.adoptLostRoot();
     this.sort();
   }
 
@@ -508,8 +501,15 @@ export class KnowledgeGraphRegistry {
         this.logger.warn(`knowledge: an update of graphs/${id} did not finish; the graph is back as it was before it`);
         continue;
       }
-      await rm(path, { recursive: true, force: true });
+      await this.discard(path);
     }
+  }
+
+  /** Remove a directory or file set aside in `graphs/`. A failure is only logged: it is never read as a graph, and the next start tries again. */
+  private async discard(path: string): Promise<void> {
+    await rm(path, { recursive: true, force: true }).catch((error: unknown) =>
+      this.logger.warn(`knowledge: ${path} could not be removed (${(error as Error).message}); it goes at the next start`)
+    );
   }
 
   private notice(message: string): void {
@@ -517,22 +517,29 @@ export class KnowledgeGraphRegistry {
     this.logger.warn(`knowledge: ${message}`);
   }
 
-  /** A graph directory's record: read, marked deleted, or none this build can read (moved aside when unreadable). */
-  private async readRecord(dir: string, id: string): Promise<{ kind: "record"; record: KnowledgeGraphRecordConfig } | { kind: "deleted" } | { kind: "none" }> {
+  /** A graph directory's record: read, marked deleted, one this build cannot read (copied aside), or none. */
+  private async readRecord(dir: string, id: string): Promise<{ kind: "record"; record: KnowledgeGraphRecordConfig } | { kind: "deleted" | "unreadable" | "none" }> {
     const path = knowledgeGraphRecordPath(dir);
     const text = await readTextOrNull(path);
     if (text === null) return { kind: "none" };
     try {
       const record = parseKnowledgeGraphRecord(JSON.parse(text));
-      if (record.id !== id) throw new Error(`it names the graph ${record.id.slice(0, 20)}`);
+      if (record.id !== id) throw new Error(`it names the graph ${headChars(record.id, 20)}`);
       if (record.deletedAt !== undefined) return { kind: "deleted" };
       return { kind: "record", record };
     } catch (error) {
       const aside = `${path}.corrupt-${this.now().getTime()}`;
-      this.logger.warn(`knowledge: ${path} could not be read (${(error as Error).message}); moved aside to ${aside}`);
-      await rename(path, aside).catch((renameError: unknown) => this.logger.error(`knowledge: ${path} could not be moved aside (${(renameError as Error).message})`));
-      return { kind: "none" };
+      this.logger.warn(`knowledge: ${path} could not be read (${(error as Error).message}); copied aside to ${aside}`);
+      // It stays in place until the new record replaces it: a start cut short in between still finds a record here.
+      await copyFile(path, aside).catch((copyError: unknown) => this.logger.error(`knowledge: ${path} could not be copied aside (${(copyError as Error).message})`));
+      return { kind: "unreadable" };
     }
+  }
+
+  /** The root graph, its record lost after graphs existed: it may have been private. Fail closed. */
+  private async adoptLostRoot(): Promise<void> {
+    await this.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, false);
+    this.notice(`The record of the graph "${KNOWLEDGE_ROOT_GRAPH_NAME}" was missing or unreadable: it is back as a private graph. Turn "Visible to chats without a profile" on again if it was.`);
   }
 
   /** Write a first record for a graph directory that has none. */
@@ -563,7 +570,7 @@ export class KnowledgeGraphRegistry {
   private freeName(name: string, taken: ReadonlySet<string>): string {
     for (let n = 2; ; n += 1) {
       const suffix = ` (${n})`;
-      const candidate = `${name.slice(0, KNOWLEDGE_GRAPH_NAME_MAX - suffix.length)}${suffix}`;
+      const candidate = `${headChars(name, KNOWLEDGE_GRAPH_NAME_MAX - suffix.length)}${suffix}`;
       if (!taken.has(candidate.toLowerCase())) return candidate;
     }
   }
@@ -598,12 +605,20 @@ export class KnowledgeGraphRegistry {
   private async erase(id: string): Promise<void> {
     const dir = knowledgeGraphDir(this.appdir, id);
     if (id !== KNOWLEDGE_ROOT_GRAPH_ID) {
+      const graphsDir = knowledgeGraphsDir(this.appdir);
+      // What an update left aside goes before the graph's directory: without that one, the next start would put it back.
+      for (const name of await namesIn(graphsDir)) {
+        if (!name.startsWith(`${REPLACED_PREFIX}${id}-`)) continue;
+        const leftover = join(graphsDir, `${DELETED_PREFIX}${name.slice(REPLACED_PREFIX.length)}`);
+        await rename(join(graphsDir, name), leftover);
+        await this.discard(leftover);
+      }
       // Moved aside in one step first: a removal cut short leaves nothing that reads as a graph.
-      const aside = join(knowledgeGraphsDir(this.appdir), `${DELETED_PREFIX}${id}-${this.now().getTime()}`);
+      const aside = join(graphsDir, `${DELETED_PREFIX}${id}-${this.now().getTime()}`);
       const moved = await rename(dir, aside).then(
         () => true,
         (error: unknown) => {
-          if (isNotFound(error)) return false;
+          if (isMissing(error)) return false;
           throw error;
         }
       );

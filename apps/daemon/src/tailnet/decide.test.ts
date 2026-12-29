@@ -59,12 +59,14 @@ test("ownHttpsRoutes: only routes to the live daemon or our recorded one", () =>
   assert.deepEqual(ownHttpsRoutes({ live: null, record: { enabled: true, port: 10001, target: OLD }, routes }), []);
 });
 
-test("decidePreview: kept while listening, removed after two silent checks, forgotten when no longer ours", () => {
-  const share = { port: 5173, target: target("http://127.0.0.1:5173") };
+test("decidePreview: kept while listening, removed after two silent checks or once nobody shares it, forgotten when no longer ours", () => {
+  const share = { port: 5173, target: target("http://127.0.0.1:5173"), ending: false };
   const routes = [web(5173, "http://127.0.0.1:5173")];
   assert.deepEqual(decidePreview({ ...share, routes, listening: true, misses: 1 }), { kind: "keep" });
   assert.deepEqual(decidePreview({ ...share, routes, listening: false, misses: 0 }), { kind: "miss", misses: 1 });
   assert.deepEqual(decidePreview({ ...share, routes, listening: false, misses: 1 }), { kind: "remove" });
+  assert.deepEqual(decidePreview({ ...share, routes, listening: true, misses: 0, ending: true }), { kind: "remove" });
+  assert.deepEqual(decidePreview({ ...share, routes: [], listening: true, misses: 0, ending: true }), { kind: "forget" });
   assert.deepEqual(decidePreview({ ...share, routes: [], listening: true, misses: 0 }), { kind: "forget" });
   assert.deepEqual(decidePreview({ ...share, routes: [web(5173, "http://127.0.0.1:9999")], listening: true, misses: 0 }), { kind: "forget" });
 });

@@ -1,5 +1,5 @@
 /**
- * Tailscale on the daemon host, daemon-level (spec 2026-11-22 §4.7): independent of the boxes
+ * Tailscale on the daemon host, daemon-level: independent of the boxes
  * plugin, it owns
  *
  * - the daemon's tailnet HTTPS address (`https://<host>.ts.net:<port>`, Settings → Server): set up
@@ -9,7 +9,7 @@
  * - the one-time operator grant (`tailscale set --operator=<daemon user>`), after which serve
  *   changes need no sudo;
  * - shared dev-server previews (`https://<host>.ts.net:<port>` → `http://127.0.0.1:<port>`), removed
- *   when their chat closes or their port stops listening.
+ *   when the last chat sharing them closes or their port stops listening.
  *
  * Every decision is `decide.ts`'s (pure); this module gathers the facts (one `tailscale` read, TCP
  * probes), runs the answer, records what it created in `tailnet.json` (its proof of ownership) and
@@ -44,7 +44,7 @@ import {
 } from "../boxes/tailscale/local.ts";
 import { chooseHttpsPort, decideHttps, decidePreview, ownHttpsRoutes, type HttpsDecision, type HttpsRecord } from "./decide.ts";
 
-/** How often the serve route and the previews are checked (spec §4.7.3). */
+/** How often the serve route and the previews are checked. */
 export const TAILNET_CHECK_INTERVAL_MS = 30_000;
 const PROBE_TIMEOUT_MS = 1_000;
 /** Dev-server ports a preview may share (below are system services; the tailnet port is the same number). */
@@ -54,7 +54,7 @@ const ADMIN_DNS_URL = "https://login.tailscale.com/admin/dns";
 export class TailnetError extends Error {
   constructor(
     readonly status: number,
-    readonly code: TailnetErrorCode | "PERMISSION_DENIED",
+    readonly code: TailnetErrorCode,
     message: string,
     readonly problem?: MachineProblem,
     /** TAILNET_CONFIRM_REQUIRED: what reaches the daemon through the address. */
@@ -101,7 +101,6 @@ export interface TailnetServiceDeps {
    * off then needs an explicit confirm. Absent: nothing does.
    */
   addressUsers?(addresses: readonly string[]): readonly string[];
-  now?(): number;
   logger?: { warn(message: string): void };
 }
 
@@ -124,17 +123,21 @@ export interface TailnetService {
   /**
    * Remove Orquester's own route(s) to the daemon and stop repairing. Throws {@link TailnetError}:
    * TAILNET_CONFIRM_REQUIRED while something reaches the daemon through the address and `confirm`
-   * is not set.
+   * is not set, TAILNET_PROBLEM while the routes cannot be read.
    */
   disableHttps(options?: { confirm?: boolean }): Promise<TailnetHttpsStatus>;
   /** `tailscale set --operator=<daemon user>` through `sudo -n`. Throws {@link TailnetError}. */
   setOperator(): Promise<TailnetHttpsStatus>;
   /** Shared previews, all or one chat's. */
   previews(threadId?: string): TailnetPreviewShare[];
+  /** A port already shared is held by both callers, until each stopped it. */
   sharePreview(input: SharePreviewInput): Promise<TailnetPreviewShare>;
-  /** Stop sharing `port` (the host port, or for a chat its box port too); `threadId`: only that chat's. Returns what is left (that chat's). */
+  /**
+   * Stop sharing `port` (the host port, or for a chat its box port too). `threadId`: for that chat
+   * only, so a port others share too stays served. Returns what is left (that chat's).
+   */
   stopPreview(port: number, options?: { threadId?: string }): Promise<TailnetPreviewShare[]>;
-  /** A closed chat's previews stop being shared. */
+  /** A closed chat's previews stop being shared, except those others share too. */
   chatClosed(threadId: string): void;
   /** One check now (the timer's), resolving when it is done. */
   check(): Promise<void>;
@@ -207,12 +210,14 @@ function changeProblem(result: Exclude<ChangeResult, { ok: true }>, operatorComm
 const problemError = (problem: MachineProblem): TailnetError => new TailnetError(409, "TAILNET_PROBLEM", problem.message, problem);
 const invalid = (message: string): TailnetError => new TailnetError(400, "TAILNET_INVALID_REQUEST", message);
 
+/** Who shares a preview: chats, and null for the owner (always first). */
+const sharersOf = (preview: StoredTailnetPreview): (string | null)[] => [preview.threadId, ...(preview.otherThreadIds ?? [])];
+
 // ---- the service ---------------------------------------------------------------------------------
 
 export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
   const { local } = deps;
   const probe = deps.probe ?? tcpProbe;
-  const now = deps.now ?? Date.now;
   const warn = (message: string): void => deps.logger?.warn(`[tailnet] ${message}`);
 
   let file: TailnetFile = createDefaultTailnetFile();
@@ -285,7 +290,7 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
     file.https ? { enabled: file.https.enabled, port: file.https.port, target: file.https.target ? parseProxyTarget(file.https.target) : null } : null;
 
   const setHttpsRecord = async (enabled: boolean, port: number, target: string | null): Promise<void> => {
-    file.https = { ...(file.https ?? {}), enabled, port, target, updatedAt: new Date(now()).toISOString() };
+    file.https = { ...(file.https ?? {}), enabled, port, target, updatedAt: new Date().toISOString() };
     await save();
   };
 
@@ -311,14 +316,19 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
 
   // ---- state ----
 
-  const share = (preview: StoredTailnetPreview): TailnetPreviewShare => ({
+  /** `threadId`: as that chat, one of its sharers, sees it. */
+  const share = (preview: StoredTailnetPreview, threadId = preview.threadId): TailnetPreviewShare => ({
     port: preview.port,
     url: preview.url ?? (snap?.dnsName ? tailnetUrl(snap.dnsName, preview.port) : `https://localhost:${preview.port}`),
-    threadId: preview.threadId,
+    threadId,
     createdAt: preview.createdAt
   });
 
-  const allPreviews = (): TailnetPreviewShare[] => Object.values(file.previews).sort((a, b) => a.port - b.port).map(share);
+  const previews = (threadId?: string): TailnetPreviewShare[] =>
+    Object.values(file.previews)
+      .filter((preview) => threadId === undefined || sharersOf(preview).includes(threadId))
+      .sort((a, b) => a.port - b.port)
+      .map((preview) => share(preview, threadId));
 
   const nextFreePort = (current: TailscaleSnapshot, alive: boolean | null, record: HttpsRecord | null): number | null =>
     chooseHttpsPort({ record, routes: current.routes, usedPorts: current.usedPorts, candidates: SERVE_PORT_CANDIDATES, previewPorts: previewPorts(), recordTargetAlive: alive });
@@ -365,13 +375,13 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
       operatorOk: current.operatorOk === true,
       serveState,
       port,
-      checkedAt: new Date(now()).toISOString(),
+      checkedAt: new Date().toISOString(),
       ...(problem ? { problem } : {})
     };
   };
 
   const publish = (): void => {
-    const payload: TailnetChangedPayload = { https: status, previews: allPreviews() };
+    const payload: TailnetChangedPayload = { https: status, previews: previews() };
     const { checkedAt: _checkedAt, ...rest } = payload.https;
     const key = JSON.stringify({ ...payload, https: rest });
     if (key !== lastPublished) {
@@ -393,13 +403,13 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
 
   // ---- the check ----
 
-  const checkPreviews = async (current: TailscaleSnapshot): Promise<boolean> => {
-    if (!current.serveKnown) return false;
+  const checkPreviews = async (current: TailscaleSnapshot): Promise<void> => {
+    if (!current.serveKnown) return;
     let changed = false;
     for (const preview of Object.values(file.previews)) {
       const target = parseProxyTarget(preview.target);
       const decision = target
-        ? decidePreview({ port: preview.port, target, routes: current.routes, listening: await probe(target), misses: misses.get(preview.port) ?? 0 })
+        ? decidePreview({ port: preview.port, target, routes: current.routes, listening: await probe(target), misses: misses.get(preview.port) ?? 0, ending: preview.ending === true })
         : ({ kind: "forget" } as const);
       if (decision.kind === "keep") misses.delete(preview.port);
       else if (decision.kind === "miss") misses.set(preview.port, decision.misses);
@@ -417,7 +427,6 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
       }
     }
     if (changed) await save();
-    return changed;
   };
 
   const runCheck = async (): Promise<void> => {
@@ -491,7 +500,8 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
     serial(async () => {
       const { current, live } = await read();
       const record = httpsRecord();
-      if (current.running && !current.serveKnown) throw problemError(readinessProblem(current)!);
+      // Unread routes may still serve the daemon, and one left behind would be adopted again.
+      if (current.installed && !current.serveKnown) throw problemError(readinessProblem(current)!);
       const ports = ownHttpsRoutes({ live, record, routes: current.routes });
       const users = current.dnsName && ports.length > 0 ? (deps.addressUsers?.(ports.map((port) => tailnetUrl(current.dnsName!, port))) ?? []) : [];
       if (users.length > 0 && options.confirm !== true) {
@@ -537,6 +547,14 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
 
   // ---- previews ----
 
+  const setSharers = (preview: StoredTailnetPreview, sharers: (string | null)[]): Promise<void> => {
+    const { otherThreadIds: _others, ...rest } = preview;
+    const [threadId = null, ...others] = sharers;
+    file.previews[String(preview.port)] = { ...rest, threadId, ...(others.length > 0 ? { otherThreadIds: others.filter((id) => id !== null) } : {}) };
+    return save();
+  };
+
+  /** `strict`: throw when the route cannot be removed; else a later check removes it. */
   const removePreview = async (preview: StoredTailnetPreview, strict: boolean): Promise<void> => {
     const current = await local.snapshot({ fresh: true });
     snap = current;
@@ -548,14 +566,26 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
       if (!result.ok) {
         if (strict) throw problemError(changeProblem(result, local.operatorCommand()));
         warn(`could not stop sharing port ${preview.port}: ${result.message}`);
-        return;
+        return endLater(preview);
       }
-    } else if (!current.serveKnown && strict) {
-      throw problemError(readinessProblem(current) ?? certsProblem());
+    } else if (!current.serveKnown) {
+      if (strict) throw problemError(readinessProblem(current) ?? certsProblem());
+      return endLater(preview);
     }
     delete file.previews[String(preview.port)];
     misses.delete(preview.port);
     await save();
+  };
+
+  const endLater = (preview: StoredTailnetPreview): Promise<void> => {
+    file.previews[String(preview.port)] = { ...preview, ending: true };
+    return save();
+  };
+
+  /** One chat stops sharing it; the route goes with the last sharer. */
+  const leavePreview = (preview: StoredTailnetPreview, threadId: string, strict: boolean): Promise<void> => {
+    const left = sharersOf(preview).filter((id) => id !== threadId);
+    return left.length > 0 ? setSharers(preview, left) : removePreview(preview, strict);
   };
 
   const sharePreview = (input: SharePreviewInput): Promise<TailnetPreviewShare> => {
@@ -574,7 +604,19 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
       const daemon = deps.listening();
       if (daemon && hostPort === daemon.port) throw invalid(`Port ${hostPort} is Orquester itself: its tailnet address is in Settings → Server.`);
       const existing = file.previews[String(hostPort)];
-      if (existing) return share(existing);
+      if (existing?.ending) {
+        await removePreview(existing, true);
+        // The new share may still fail: the old one is gone either way.
+        publish();
+      } else if (existing) {
+        const sharers = sharersOf(existing);
+        if (!sharers.includes(input.threadId)) {
+          const joined = { ...existing, ...(hostPort !== input.port ? { projectPort: input.port } : {}) };
+          await setSharers(joined, input.threadId === null ? [null, ...sharers] : [...sharers, input.threadId]);
+          publish();
+        }
+        return share(existing, input.threadId);
+      }
       const current = await local.snapshot({ fresh: true });
       snap = current;
       const ready = readinessProblem(current);
@@ -608,7 +650,7 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
         threadId: input.threadId,
         ...(hostPort !== input.port ? { projectPort: input.port } : {}),
         url: tailnetUrl(current.dnsName!, hostPort),
-        createdAt: new Date(now()).toISOString()
+        createdAt: new Date().toISOString()
       };
       file.previews[String(hostPort)] = preview;
       await save();
@@ -618,7 +660,7 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
   };
 
   const findPreview = (port: number, threadId?: string): StoredTailnetPreview | undefined => {
-    const all = Object.values(file.previews).filter((preview) => threadId === undefined || preview.threadId === threadId);
+    const all = Object.values(file.previews).filter((preview) => threadId === undefined || sharersOf(preview).includes(threadId));
     return all.find((preview) => preview.port === port) ?? (threadId !== undefined ? all.find((preview) => preview.projectPort === port) : undefined);
   };
 
@@ -626,16 +668,16 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
     serial(async () => {
       const preview = findPreview(port, options.threadId);
       if (!preview) throw new TailnetError(404, "TAILNET_PREVIEW_NOT_FOUND", `Port ${port} isn't shared${options.threadId ? " by this chat" : ""}.`);
-      await removePreview(preview, true);
+      await (options.threadId === undefined ? removePreview(preview, true) : leavePreview(preview, options.threadId, true));
       publish();
-      return options.threadId !== undefined ? allPreviews().filter((entry) => entry.threadId === options.threadId) : allPreviews();
+      return previews(options.threadId);
     });
 
   const chatClosed = (threadId: string): void => {
     void serial(async () => {
-      const mine = Object.values(file.previews).filter((preview) => preview.threadId === threadId);
+      const mine = Object.values(file.previews).filter((preview) => sharersOf(preview).includes(threadId));
       if (mine.length === 0) return;
-      for (const preview of mine) await removePreview(preview, false);
+      for (const preview of mine) await leavePreview(preview, threadId, false);
       publish();
     }).catch((error) => warn(`closing a chat's previews failed: ${error instanceof Error ? error.message : String(error)}`));
   };
@@ -657,7 +699,7 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
     enableHttps,
     disableHttps,
     setOperator,
-    previews: (threadId) => (threadId === undefined ? allPreviews() : allPreviews().filter((preview) => preview.threadId === threadId)),
+    previews,
     sharePreview,
     stopPreview,
     chatClosed,

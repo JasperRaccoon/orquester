@@ -7,22 +7,28 @@ import {
   Puzzle,
   RefreshCw,
   RotateCcw,
-  Search,
   Server,
   ImagePlus,
   Smartphone,
   Trash2,
-  Waypoints,
-  X
+  Waypoints
 } from "lucide-react";
-import { SECRET_FILES_PLUGIN_ID, type PluginId, type PluginInfo, type TsCheckerEngine } from "@orquester/api";
+import {
+  EPHEMERAL_VMS_PLUGIN_ID,
+  GPT_IMAGE_PLUGIN_ID,
+  KNOWLEDGE_GRAPH_PLUGIN_ID,
+  SECRET_FILES_PLUGIN_ID,
+  type PluginId,
+  type PluginInfo,
+  type TsCheckerEngine
+} from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/relative-time";
-import { ActivityPulse, Button, ConfirmDialog, Input, Switch } from "../ui";
+import { ActivityPulse, Button, ConfirmDialog, Switch } from "../ui";
 import { useAppStore } from "../../store/app";
 import {
-  filterPlugins,
   firstEnableMessage,
+  pluginBoxIssues,
   pluginControls,
   pluginEngineChange,
   pluginEngineLabel,
@@ -32,6 +38,7 @@ import {
   pluginSourceHref,
   pluginToggleDecision,
   secretVaultRows,
+  type PluginBoxIssue,
   type SecretVaultRow
 } from "./plugins.logic";
 import { useRepoIdentities } from "../../lib/repo-identities/hooks";
@@ -43,6 +50,7 @@ import {
   EmptyState,
   InfoRow,
   LinkRow,
+  LoadErrorNotice,
   Notice,
   RadioGroup,
   RowsSkeleton,
@@ -51,18 +59,11 @@ import {
   SettingsPage,
   SettingsSection
 } from "./primitives";
-// boxes: the Ephemeral AI VMs plugin's section, and "Set up more…" asking for it.
-import { EPHEMERAL_VMS_PLUGIN_ID } from "@orquester/api";
 import { BoxesPluginSection } from "../boxes/settings/BoxesPluginSection";
+import { errorText } from "../../lib/error-text";
 import { takeBoxesSettingsFocus, useBoxesSettingsFocus } from "../../lib/boxes/hooks";
-// boxes: a plugin's per-box tooling installs that failed (Status).
 import { useBoxes } from "../../lib/boxes/store";
-import { pluginBoxIssues, type PluginBoxIssue } from "./plugins.logic";
-// knowledge: the Knowledge Graph plugin's Activity and indexing settings.
-import { KNOWLEDGE_GRAPH_PLUGIN_ID } from "@orquester/api";
 import { KnowledgePluginSection } from "../knowledge/KnowledgePluginSection";
-// gpt-image: the GPT Image plugin's account, save location and quota.
-import { GPT_IMAGE_PLUGIN_ID } from "@orquester/api";
 import { GptImagePluginSection } from "../gpt-image/GptImagePluginSection";
 
 /** What each built-in plugin's icon tile shows. */
@@ -74,13 +75,6 @@ const PLUGIN_GLYPH: Record<PluginId, React.ReactNode> = {
   "knowledge-graph": <Waypoints size={18} />,
   devices: <Smartphone size={18} />,
   "gpt-image": <ImagePlus size={18} />
-};
-
-/** The daemon's error text for a failed request, else the error's own. */
-const errorText = (err: unknown): string => {
-  const server = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  if (typeof server === "string" && server) return server;
-  return err instanceof Error && err.message ? err.message : "The request failed.";
 };
 
 type PluginAction = "toggle" | "engine" | "check" | "rollback" | "remove";
@@ -113,7 +107,7 @@ const PluginTile: React.FC<{ plugin: PluginInfo }> = ({ plugin }) => (
 );
 
 /**
- * Settings → Plugins (spec §6): the built-in plugins, each turned on once for
+ * Settings → Plugins: the built-in plugins, each turned on once for
  * the whole server, and one plugin's own view when it is opened. The daemon
  * owns the state, and every change comes back through `plugins.changed`.
  */
@@ -125,7 +119,6 @@ export const PluginsSettings: React.FC = () => {
   const upsertPlugin = useAppStore((s) => s.upsertPlugin);
 
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<PluginId | null>(null);
   const [pending, setPending] = useState<{ pluginId: PluginId; action: PluginAction } | null>(null);
   const [actionError, setActionError] = useState<ActionError | null>(null);
@@ -135,7 +128,6 @@ export const PluginsSettings: React.FC = () => {
   const boxesFocus = useBoxesSettingsFocus();
   useEffect(() => {
     if (!boxesFocus) return;
-    setQuery("");
     setOpenId(EPHEMERAL_VMS_PLUGIN_ID);
     takeBoxesSettingsFocus();
   }, [boxesFocus]);
@@ -152,7 +144,6 @@ export const PluginsSettings: React.FC = () => {
     if (api && connected) load();
   }, [api, connected, load]);
 
-  const listed = useMemo(() => filterPlugins(plugins ?? [], query), [plugins, query]);
   const opened = plugins?.find((plugin) => plugin.id === openId) ?? null;
 
   const run = async (plugin: PluginInfo, action: PluginAction, request: () => Promise<PluginInfo | null | void>) => {
@@ -228,51 +219,10 @@ export const PluginsSettings: React.FC = () => {
 
   return (
     <SettingsPage title="Plugins" description="Optional features, turned on for the whole server.">
-      {/* A handful fits on one screen: the search earns its place only past that. */}
-      {plugins !== null && (plugins.length > SEARCH_FROM || query !== "") && (
-        <div className="relative">
-          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
-          <Input
-            type="search"
-            aria-label="Search plugins"
-            placeholder="Search plugins"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              // Clear first; a second Escape falls through to the modal and closes it.
-              if (e.key === "Escape" && query) {
-                e.stopPropagation();
-                e.nativeEvent.stopImmediatePropagation();
-                setQuery("");
-              }
-            }}
-            className="pl-8 pr-8 [&::-webkit-search-cancel-button]:hidden"
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="Clear plugin search"
-              onClick={() => setQuery("")}
-              className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-9 coarse:w-9"
-            >
-              <X size={13} />
-            </button>
-          )}
-        </div>
-      )}
-
       {loadError && (
-        <Notice
-          tone="danger"
-          title="Could not load plugins"
-          action={
-            <Button size="sm" variant="outline" onClick={load}>
-              <RefreshCw size={13} /> Retry
-            </Button>
-          }
-        >
+        <LoadErrorNotice title="Could not load plugins" onRetry={load}>
           {loadError}
-        </Notice>
+        </LoadErrorNotice>
       )}
 
       {plugins === null ? (
@@ -281,16 +231,16 @@ export const PluginsSettings: React.FC = () => {
             <RowsSkeleton rows={6} icon label="Loading plugins" />
           </SettingsCard>
         )
-      ) : listed.length === 0 ? (
+      ) : plugins.length === 0 ? (
         <EmptyState
           icon={<Puzzle size={22} />}
-          title={plugins.length === 0 ? "No plugins" : `No plugins match “${query.trim()}”`}
-          description={plugins.length === 0 ? "This server offers no built-in plugins." : undefined}
+          title="No plugins"
+          description="This server offers no built-in plugins."
           className="py-14"
         />
       ) : (
         <ul aria-label="Plugins" className="-mx-3 space-y-0.5">
-          {listed.map((plugin) => (
+          {plugins.map((plugin) => (
             <PluginRow
               key={plugin.id}
               plugin={plugin}
@@ -307,9 +257,6 @@ export const PluginsSettings: React.FC = () => {
     </SettingsPage>
   );
 };
-
-/** From this many plugins on, the list has a search. */
-const SEARCH_FROM = 8;
 
 /** One plugin in the list: what it is and its switch; the rest of the row opens it. */
 const PluginRow: React.FC<{
@@ -556,7 +503,7 @@ const PluginDetail: React.FC<{
 };
 
 /**
- * The Secrets management plugin's part of its detail panel (spec §1): what it
+ * The Secrets management plugin's part of its detail panel: what it
  * does — the named secrets of the right sidebar's Secrets panel and the synced
  * secret files — and, while it is on, every repo with a vault and its sync
  * status, each opening that repo's "Secret files…" dialog.

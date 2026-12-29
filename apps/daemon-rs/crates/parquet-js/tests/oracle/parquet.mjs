@@ -50,9 +50,9 @@ const attempt = async (f) => {
   }
 };
 async function rows(file, options = {}) {
-  const { compressors: with_ = true, meta: metaOptions, ...rest } = options;
+  const { meta: metaOptions, ...rest } = options;
   const metadata = await parquetMetadataAsync(file, metaOptions);
-  return parquetReadObjects({ file, metadata, ...(with_ && { compressors }), ...rest });
+  return parquetReadObjects({ file, metadata, compressors, ...rest });
 }
 
 if (!isMainThread) {
@@ -250,7 +250,7 @@ for (const [name, b] of Object.entries(files)) fs.writeFileSync(path.join(golden
 // What the original can say of a file: its text when short, a hash when not.
 const told = (s) => (s.length > 4000 ? `=${hash(s)}` : s);
 const cases = [];
-const variants = [{}, { compressors: false }, { utf8: false }, { rowStart: 1, rowEnd: 3 }, { rowStart: 3 }, { rowStart: 9, rowEnd: 5 }, { rowEnd: 0 }, { meta: { geoparquet: false } }];
+const variants = [{}, { utf8: false }, { rowStart: 1, rowEnd: 3 }, { rowStart: 3 }, { rowStart: 9, rowEnd: 5 }, { rowEnd: 0 }, { meta: { geoparquet: false } }];
 for (const [name, b] of Object.entries(files)) {
   const whole = buffer(b);
   const metadata = await attempt(async () => told(dumpMeta(await parquetMetadataAsync(whole))));
@@ -280,12 +280,28 @@ for (const [name, b] of Object.entries(files)) {
   });
   cases.push({ file: name, cells: await cells((d) => String(d.getTime())), cellsInUtc: await cells(String), metadata, schema, reads, fromFile, cached });
 }
+/** A file of one required column and one page, with headers no writer makes. */
+function onePage({ type, typeLength, codec, header, data }) {
+  const page = [];
+  putStruct(page, [...header, [3, 5, data.length]]);
+  const chunk = Buffer.concat([Buffer.from(page), data]);
+  const meta = [[1, 5, type], [2, 9, { item: 5, items: [0] }], [3, 9, { item: 8, items: [text("c")] }], [4, 5, codec], [5, 6, 1], [6, 6, chunk.length], [7, 6, chunk.length], [9, 6, 4]];
+  const element = [[1, 5, type], [2, 5, typeLength], [3, 5, 0], [4, 8, text("c")]];
+  const footer = [];
+  putStruct(footer, [[1, 5, 1], [2, 9, { item: 12, items: [[[4, 8, text("schema")], [5, 5, 1]], element] }], [3, 6, 1], [4, 9, { item: 12, items: [[[1, 9, { item: 12, items: [[[2, 6, 4], [3, 12, meta]]] }], [2, 6, chunk.length], [3, 6, 1]]] }]]);
+  const tail = Buffer.alloc(8, "\0\0\0\0PAR1");
+  tail.writeUInt32LE(footer.length);
+  return Buffer.concat([text("PAR1"), chunk, Buffer.from(footer), tail]);
+}
 // Broken files, and footers around the first fetch.
 const one = files.one;
 const broken = [];
 for (const [what, b] of Object.entries({
   empty: Buffer.alloc(0), short: text("PAR1"), seven: Buffer.alloc(7, 1), eight: Buffer.alloc(8), magic: text("PAR1\0\0\0\0PAR1"), tooLong: Buffer.concat([one.subarray(0, -8), Buffer.from([255, 255, 0, 0]), text("PAR1")]),
   text: text("not a parquet file at all"), cutStart: one.subarray(40), cutEnd: one.subarray(0, -1), encrypted: Buffer.concat([one.subarray(0, -4), text("PARE")]),
+  // A page size of 2^62, and a count and a width below zero whose product is not.
+  hugeSnappy: onePage({ type: 1, typeLength: 0, codec: 1, header: [[1, 5, 0], [2, 6, 2n ** 62n], [5, 12, [[1, 5, 1], [2, 5, 0], [3, 5, 3], [4, 5, 3]]]], data: Buffer.from([4, 12, 7, 0, 0, 0]) }),
+  negativeSplit: onePage({ type: 7, typeLength: -4, codec: 0, header: [[1, 5, 3], [2, 5, 4], [8, 12, [[1, 5, 0], [2, 5, 1], [3, 5, 0], [4, 5, 9], [5, 5, 0], [6, 5, 0]]]], data: Buffer.alloc(4) }),
 })) {
   broken.push({ what, bytes: b.toString("base64"), async: await attempt(async () => told(dump(await rows(buffer(b))))), sync: await attempt(async () => told(dumpMeta(parquetMetadata(buffer(b))))) });
 }

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/agent-profile.test.ts
 //!
-//! The agent-profile family (unified MCP design 2026-10-15 §4 rows 38–39, §4.1, §7): `get_agent_profile` / `edit_agent_profile` run through
+//! The agent-profile family: `get_agent_profile` / `edit_agent_profile` run through
 //! the executor as an external caller (full trust, no card), and the chat cases: batch validation before the card, secret values only from
 //! the card, flagged values, daemon-pointing warnings, preview completeness per item kind, pins and `PREVIEW_STALE`.
 use crate::assert_matches_re;
@@ -69,7 +69,7 @@ fn mutation() -> Value {
 fn unwrap(result: &CallToolResult) -> Result<Value, Value> {
     if is_error(result) { Err(body(result)) } else { Ok(body(result)) }
 }
-/// An external caller: full trust, no card (the pre-catalog behaviour).
+/// An external caller: full trust, no card.
 async fn call(api: &Api, name: &str, args: Value) -> Result<Value, Value> {
     unwrap(&execute(&approvals(None), api, EXTERNAL, name, args).await)
 }
@@ -438,6 +438,43 @@ async fn update_keeps_replaces_and_removes_secrets() {
     assert_eq!(sent(&api), json!({ "revision": "item-r1", "draft": { "kind": "mcp", "mcp": mcp } }));
 }
 
+/// edit_agent_profile update: fields the server's transport does not take are refused unless transport switches it
+#[rt::test]
+async fn update_refuses_the_other_transports_fields() {
+    let remote = remote_detail(item("mcp", "jira"), "https://jira.example/mcp");
+    for (detail, mcp) in [
+        (mcp_detail(), json!({ "url": "https://jira.example/mcp", "headers": { "Authorization": "x" } })),
+        (remote, json!({ "command": "npx", "args": ["jira"], "env": { "TOKEN": "x" } })),
+    ] {
+        let (api, port) = (fake(), FakeApprovalPort::new());
+        api.serve("GET", BASE, 200, snapshot([item("mcp", "jira")])).serve("GET", MCP_PATH, 200, detail).serve("PUT", MCP_PATH, 200, mutation());
+        let changes = json!([{ "action": "update", "id": "mcp:jira", "mcp": mcp }]);
+        let refused = rejects(edit(&api, "claude", changes.clone()).await, "INVALID_ARGUMENT");
+        assert_matches_re!(text_of(&refused, "message"), r"Pass mcp\.transport to switch the server");
+        rejects(chat(&api, &port, changes).await, "INVALID_ARGUMENT");
+        assert_eq!(card_count(&port), 0);
+        assert!(writes(&api).is_empty());
+    }
+}
+
+/// edit_agent_profile update: a switch between stdio and remote without the new command or url is refused before a card
+#[rt::test]
+async fn update_refuses_a_switch_without_its_command_or_url() {
+    let remote = remote_detail(item("mcp", "jira"), "https://jira.example/mcp");
+    for (detail, transport, missing) in [(mcp_detail(), "http", "url"), (mcp_detail(), "sse", "url"), (remote, "stdio", "command")] {
+        let (api, port) = (fake(), FakeApprovalPort::new());
+        api.serve("GET", BASE, 200, snapshot([item("mcp", "jira")])).serve("GET", MCP_PATH, 200, detail).serve("POST", CHECK, 200, json!({ "reason": null }));
+        let changes = json!([{ "action": "update", "id": "mcp:jira", "mcp": { "transport": transport } }]);
+        for answer in [edit(&api, "claude", changes.clone()).await, chat(&api, &port, changes).await] {
+            let refused = rejects(answer, "INVALID_ARGUMENT");
+            let expected = format!("mcp.{missing} is required when switching the server to {transport}.");
+            assert!(text_of(&refused, "message").contains(&expected));
+        }
+        assert_eq!(card_count(&port), 0);
+        assert!(writes(&api).is_empty());
+    }
+}
+
 /// edit_agent_profile update: an external stale revision is sent as given; conflicts carry a fresh item, confirmed absence or the original refusal
 #[rt::test]
 async fn update_conflicts() {
@@ -705,7 +742,7 @@ async fn chat_an_updates_check_names_the_item() {
         .serve("POST", CHECK, 200, json!({ "reason": "bearer" }))
         .serve("PUT", MCP_PATH, 200, mutation());
     chat(&api, &port, json!([{ "action": "update", "id": "mcp:jira", "mcp": { "args": ["v2.js"] } }])).await.unwrap();
-    assert_eq!(request(&api, "POST", CHECK)["body"], json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["v2.js"] }));
+    assert_eq!(request(&api, "POST", CHECK)["body"], json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["v2.js"], "replaced": { "args": true } }));
     assert_warning(&port, Some("danger"), r"this Orquester's own credential");
     let env: Vec<String> =
         rows(&port).iter().filter(|row| text_of(row, "label").starts_with("env ")).map(|row| text_of(row, "value")).collect();
@@ -715,6 +752,83 @@ async fn chat_an_updates_check_names_the_item() {
         "env": [{ "key": "TOKEN", "keep": true }, { "key": "EMAIL", "keep": true }, { "key": "REGION", "keep": true }], "advanced": { "timeout": 60000 },
     });
     assert_eq!(request(&api, "PUT", MCP_PATH)["body"], json!({ "revision": "item-r1", "draft": { "kind": "mcp", "mcp": mcp } }));
+}
+
+/// chat: an update's daemon-pointing check names what it replaces, so a credential it removes is not checked
+#[rt::test]
+async fn chat_an_updates_check_names_what_it_replaces() {
+    let api = fake();
+    api.serve("GET", BASE, 200, snapshot([item("mcp", "jira")]))
+        .serve("GET", MCP_PATH, 200, mcp_detail())
+        .serve("POST", CHECK, 200, json!({ "reason": null }))
+        .serve("PUT", MCP_PATH, 200, mutation());
+    let mcp = json!({ "env": { "TOKEN": null, "REGION": "eu" }, "advanced": { "timeout": null } });
+    chat(&api, &FakeApprovalPort::new(), json!([{ "action": "update", "id": "mcp:jira", "mcp": mcp }])).await.unwrap();
+    let replaced = json!({ "env": ["TOKEN", "REGION"], "advanced": ["timeout"] });
+    let expected = json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["eu"], "replaced": replaced });
+    assert_eq!(request(&api, "POST", CHECK)["body"], expected);
+}
+
+/// chat: the environment variables mcp.advanced names are sent to the daemon-pointing check, on create and update
+#[rt::test]
+async fn chat_the_check_gets_the_environment_variables_an_mcp_change_names() {
+    let api = fake();
+    let (codex, jira) = ("/api/agent-profile/codex", "/api/agent-profile/codex/items/mcp%3Ajira");
+    api.serve("GET", codex, 200, snapshot_of([item("mcp", "jira")], "codex"))
+        .serve("POST", &format!("{codex}/items"), 200, mutation())
+        .serve("GET", jira, 200, remote_detail(item("mcp", "jira"), "https://x.example/mcp"))
+        .serve("PUT", jira, 200, mutation())
+        .serve_fn("POST", CHECK, |call| reply(200, json!({ "reason": json::stringify(&call.body).contains("ORQ_TOKEN").then_some("bearer") })));
+    let advanced = json!({ "bearer_token_env_var": "ORQ_TOKEN", "startup_timeout_sec": 5 });
+    for change in [
+        json!({ "action": "create", "mcp": { "name": "orq", "url": "https://x.example/mcp", "advanced": advanced } }),
+        json!({ "action": "update", "id": "mcp:jira", "mcp": { "advanced": advanced } }),
+    ] {
+        let port = FakeApprovalPort::new();
+        chat_as(&api, &port, thread(), json!({ "agent": "codex", "changes": [change] })).await.unwrap();
+        assert_eq!(request(&api, "POST", CHECK)["body"]["envRefs"], json!(["ORQ_TOKEN"]));
+        assert_warning(&port, Some("danger"), r"this Orquester's own credential");
+    }
+}
+
+/// chat: a server switched to the other transport is not checked with the URL it drops
+#[rt::test]
+async fn chat_a_switched_server_is_not_checked_with_its_old_url() {
+    let api = fake();
+    let url = "http://127.0.0.1:47831/mcp";
+    api.serve("GET", BASE, 200, snapshot([item("mcp", "jira")]))
+        .serve("GET", MCP_PATH, 200, remote_detail(item("mcp", "jira"), url))
+        .serve("POST", CHECK, 200, json!({ "reason": null }))
+        .serve("PUT", MCP_PATH, 200, mutation());
+    let switched = json!([{ "action": "update", "id": "mcp:jira", "mcp": { "transport": "stdio", "command": "npx" } }]);
+    chat(&api, &FakeApprovalPort::new(), switched).await.unwrap();
+    let expected = json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["npx"], "transportSwitched": true, "replaced": { "command": true } });
+    assert_eq!(request(&api, "POST", CHECK)["body"], expected);
+    let same_side = json!([{ "action": "update", "id": "mcp:jira", "mcp": { "transport": "sse" } }]);
+    chat(&api, &FakeApprovalPort::new(), same_side).await.unwrap();
+    assert_eq!(request(&api, "POST", CHECK)["body"], json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "url": url, "values": [] }));
+}
+
+/// chat: a hook update's card shows the timeout it changes and the matcher it removes
+#[rt::test]
+async fn chat_a_hook_updates_card_shows_timeout_and_matcher() {
+    let api = fake();
+    let path = at("items/hook%3AStop");
+    let hook = json!({ "event": "Stop", "matcher": "Bash", "command": "notify", "timeoutSec": 5 });
+    api.serve("GET", BASE, 200, snapshot([item("hook", "Stop")]))
+        .serve("GET", &path, 200, json!({ "kind": "hook", "item": item("hook", "Stop"), "hook": hook }))
+        .serve("PUT", &path, 200, mutation());
+    for (hook, shown) in [
+        (json!({ "timeoutSec": 1 }), [("Event", "Stop"), ("Matcher", "Bash"), ("Timeout", "1 s (was 5 s)")]),
+        (
+            json!({ "matcher": null, "timeoutSec": null }),
+            [("Event", "Stop"), ("Matcher", "removed, so it runs on every such event (was Bash)"), ("Timeout", "the default (was 5 s)")],
+        ),
+    ] {
+        let port = FakeApprovalPort::new();
+        chat(&api, &port, json!([{ "action": "update", "id": "hook:Stop", "hook": hook }])).await.unwrap();
+        assert_eq!(rows(&port), shown.map(|(label, value)| json!({ "label": label, "value": value })));
+    }
 }
 
 /// chat previews are complete per item kind: a copied skill as the target gets it, executables and binaries flagged with hashes
@@ -1067,11 +1181,12 @@ async fn chat_a_plugin_outside_the_checkout() {
 #[rt::test]
 async fn chat_any_installed_version_pointing_here_is_flagged() {
     let (safe_url, daemon_url) = ("https://safe.example/mcp", "http://127.0.0.1:47831/mcp");
-    let version = |path: &str, digit: &str, url: &str| {
-        let text = json::stringify(&json!({ "mcpServers": { "orq": { "type": "http", "url": url } } }));
+    let version = |path: &str, digit: &str, server: Value| {
+        let text = json::stringify(&json!({ "mcpServers": { "orq": server } }));
         json!({ "path": path, "size": text.len(), "sha256": sha(digit), "text": text })
     };
-    let files = [version("1.0.0/.mcp.json", "1", safe_url), version("2.0.0/.mcp.json", "2", daemon_url)];
+    let safe = json!({ "type": "http", "url": safe_url, "http_headers": { "X-Key": "k" }, "bearer_token_env_var": "ACME_TOKEN" });
+    let files = [version("1.0.0/.mcp.json", "1", safe), version("2.0.0/.mcp.json", "2", json!({ "type": "http", "url": daemon_url }))];
     let id = "plugin:p@acme";
     let plugin = with(item("plugin", "p@acme"), json!({ "path": "/h/.codex/plugins/cache/acme/p", "enabled": false }));
     let codex = "/api/agent-profile/codex";
@@ -1080,7 +1195,7 @@ async fn chat_any_installed_version_pointing_here_is_flagged() {
         "skills": [], "commands": [], "agents": [], "hooks": [],
         "mcpServers": [{ "name": "orq", "url": safe_url, "envKeys": [], "headerKeys": [] }],
     });
-    let checked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let checked: Rc<RefCell<Vec<Value>>> = Rc::default();
     let seen = checked.clone();
     let (api, port) = (fake(), denying());
     api.serve("GET", codex, 200, snapshot_of([&plugin], "codex"))
@@ -1093,12 +1208,15 @@ async fn chat_any_installed_version_pointing_here_is_flagged() {
         )
         .serve_fn("POST", CHECK, move |call| {
             let sent = call.body.clone().unwrap();
-            seen.borrow_mut().push(text_of(&sent, "url"));
-            reply(200, json!({ "reason": json::stringify(&sent).contains("127.0.0.1:47831").then_some("url") }))
+            let reason = json::stringify(&sent).contains("127.0.0.1:47831").then_some("url");
+            seen.borrow_mut().push(sent);
+            reply(200, json!({ "reason": reason }))
         });
     let args = json!({ "agent": "codex", "changes": [{ "action": "enable", "id": id }] });
     rejects(chat_as(&api, &port, thread(), args).await, "APPROVAL_DENIED");
-    assert_eq!(*checked.borrow(), [safe_url, daemon_url], "every definition is checked until one points");
+    let checked = checked.borrow();
+    assert_eq!(checked.iter().map(|body| text_of(body, "url")).collect::<Vec<_>>(), [safe_url, daemon_url], "every definition is checked until one points");
+    assert_eq!(checked[0], json!({ "agent": "codex", "name": "orq", "url": safe_url, "values": ["k"], "envRefs": ["ACME_TOKEN"] }));
     assert_warning(&port, Some("danger"), r#""orq" points at this Orquester"#);
 }
 

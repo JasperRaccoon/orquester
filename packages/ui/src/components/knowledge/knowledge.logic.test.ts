@@ -10,6 +10,7 @@ import {
   cleanFilters,
   clearFilterField,
   collectionFormError,
+  deleteCollectionMessage,
   relinkView,
   entriesQueryOf,
   missingExamplesOf,
@@ -114,6 +115,11 @@ describe("the collection form", () => {
     assert.match(collectionFormError({ name: " seo ", description: "" }, existing, null) ?? "", /already a collection named/);
     assert.equal(collectionFormError({ name: "SEO", description: "renamed nothing" }, existing, "kc_seo"), null, "its own name is fine");
     assert.equal(collectionFormError({ name: "Mobile apps", description: "" }, existing, null), null);
+  });
+
+  it("says before a delete what happens to its entries, one or several", () => {
+    assert.match(deleteCollectionMessage({ entryCount: 1 }), /^Its 1 entry loses the label;/);
+    assert.match(deleteCollectionMessage({ entryCount: 2 }), /^Its 2 entries lose the label;/);
   });
 });
 

@@ -1,15 +1,14 @@
 /**
- * An Orquester approval card, mounted (unified MCP §7.1): it never takes focus, ⌘/Ctrl+Enter is
+ * An Orquester approval card, mounted: it never takes focus, ⌘/Ctrl+Enter is
  * ignored for 1.5 s after the card appears or changes, Enter alone never approves, typed secrets
  * leave the card's state once sent, the deny reason goes with a denial, "View all" fetches the
  * whole preview, and a grant is only ever one the card offered.
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import {
   parseToolApprovalSummary,
@@ -18,39 +17,20 @@ import {
   type ToolApprovalAnswer
 } from "@orquester/api/agent-chat";
 
+import { buttonNamed, installDom, key, q, settle, typeInto } from "../../../testing/dom";
+
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (a text field's `onChange` needs the `input` event).
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let ToolApprovalCard: typeof import("./ToolApprovalCard").ToolApprovalCard;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ToolApprovalCard } = await import("./ToolApprovalCard"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const START = Date.parse("2026-10-15T10:00:00.000Z");
@@ -106,39 +86,10 @@ function render(summary: ParsedToolApprovalSummary, isMobile = false): void {
   });
 }
 
-function q<T extends Element>(selector: string): T {
-  const element = dom.window.document.querySelector<T>(selector);
-  assert.ok(element, selector);
-  return element;
-}
-
-function key(target: Element, init: KeyboardEventInit): KeyboardEvent {
-  const event = new dom.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-  act(() => {
-    target.dispatchEvent(event);
-  });
-  return event;
-}
-
 /** A pointer click: `detail` is the click count (1, then 2 for a double click's second). */
 function pointerClick(target: Element, detail: number): void {
   act(() => {
     target.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, detail }));
-  });
-}
-
-async function flush(): Promise<void> {
-  await act(async () => {
-    await Promise.resolve();
-  });
-}
-
-function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-  const proto = input instanceof dom.window.HTMLTextAreaElement ? dom.window.HTMLTextAreaElement.prototype : dom.window.HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
-  act(() => {
-    setter.call(input, value);
-    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   });
 }
 
@@ -171,11 +122,11 @@ describe("ToolApprovalCard", () => {
     const group = q('[data-tool-approval="ap-1"]');
     clock = START + TOOL_APPROVAL_KEYBOARD_GUARD_MS - 1;
     key(group, { key: "Enter", ctrlKey: true });
-    await flush();
+    await settle();
     assert.equal(answers.length, 0);
     clock = START + TOOL_APPROVAL_KEYBOARD_GUARD_MS;
     key(group, { key: "Enter", metaKey: true });
-    await flush();
+    await settle();
     assert.deepEqual(answers, [{ decision: "approve" }]);
   });
 
@@ -184,11 +135,11 @@ describe("ToolApprovalCard", () => {
     clock = START + 10_000;
     render(card({ title: "Claude wants to open TWO desktops" }));
     key(q('[data-tool-approval="ap-1"]'), { key: "Enter", ctrlKey: true });
-    await flush();
+    await settle();
     assert.equal(answers.length, 0);
     clock = START + 10_000 + TOOL_APPROVAL_KEYBOARD_GUARD_MS;
     key(q('[data-tool-approval="ap-1"]'), { key: "Enter", ctrlKey: true });
-    await flush();
+    await settle();
     assert.equal(answers.length, 1);
   });
 
@@ -202,11 +153,11 @@ describe("ToolApprovalCard", () => {
     const enter = key(approve, { key: "Enter" });
     assert.equal(enter.defaultPrevented, true, "Enter on the focused Approve button is cancelled");
     key(q('[data-tool-approval="ap-1"]'), { key: "Enter" });
-    await flush();
+    await settle();
     assert.equal(answers.length, 0);
     // Shift is someone else's chord (⌘/Ctrl+Shift+Enter steers the queue).
     key(approve, { key: "Enter", ctrlKey: true, shiftKey: true });
-    await flush();
+    await settle();
     assert.equal(answers.length, 0);
   });
 
@@ -214,7 +165,7 @@ describe("ToolApprovalCard", () => {
     render(card());
     clock = START + 60_000;
     key(composer, { key: "Enter", ctrlKey: true });
-    await flush();
+    await settle();
     assert.equal(answers.length, 0);
   });
 
@@ -224,11 +175,11 @@ describe("ToolApprovalCard", () => {
     assert.equal(approve.disabled, true);
     const input = q<HTMLInputElement>('input[type="password"]');
     assert.equal(input.autocomplete, "off");
-    type(input, "s3cret-value");
+    typeInto(input, "s3cret-value");
     assert.equal(approve.disabled, false);
     clock = START + 60_000;
     act(() => approve.click());
-    await flush();
+    await settle();
     assert.deepEqual(answers, [{ decision: "approve", secrets: { TOKEN: "s3cret-value" } }]);
     assert.equal(input.value, "");
   });
@@ -236,15 +187,15 @@ describe("ToolApprovalCard", () => {
   it("a denial carries the reason; ⌘/Ctrl+Enter in the reason denies", async () => {
     render(card());
     clock = START + 60_000;
-    const open = Array.from(dom.window.document.querySelectorAll("button")).find((button) => button.textContent === "Deny with a reason…");
+    const open = buttonNamed("Deny with a reason…");
     assert.ok(open);
     act(() => open.click());
     const reason = mount.querySelector("textarea");
     assert.ok(reason);
     assert.ok(dom.window.document.activeElement === reason, "focus follows the pressed toggle into the field that replaced it");
-    type(reason, "Not on this machine");
+    typeInto(reason, "Not on this machine");
     key(reason, { key: "Enter", ctrlKey: true });
-    await flush();
+    await settle();
     assert.deepEqual(answers, [{ decision: "deny", reason: "Not on this machine" }]);
   });
 
@@ -255,13 +206,14 @@ describe("ToolApprovalCard", () => {
     assert.deepEqual(Array.from(rows).map((row) => row.getAttribute("data-grant")), ["project"]);
     clock = START + 60_000;
     act(() => (rows[0] as HTMLButtonElement).click());
-    await flush();
+    await settle();
     assert.deepEqual(answers, [{ decision: "approve", grant: "project" }]);
   });
 
   it("a cut preview keeps Approve disabled until View all loaded the whole preview", async () => {
     clock = START + 60_000;
-    full = card({ sections: [{ kind: "text", text: "the whole text" }, { kind: "file", path: "x.bin", size: 1, sha256: "aa", flag: "binary" }] });
+    const long = Array.from({ length: 200 }, (_, index) => `line ${index}`).join("\n");
+    full = card({ sections: [{ kind: "text", text: `the whole text\n${long}` }, { kind: "file", path: "x.bin", size: 1, sha256: "aa", flag: "binary" }] });
     render(card({ fullPreview: true, grantOptions: ["project"], sections: [{ kind: "text", text: "the who", partial: true }] }));
     const approve = q<HTMLButtonElement>("[data-approve]");
     assert.equal(approve.disabled, true);
@@ -269,15 +221,16 @@ describe("ToolApprovalCard", () => {
     assert.match(approve.title, /View all/);
     clock += TOOL_APPROVAL_KEYBOARD_GUARD_MS;
     key(q('[data-tool-approval="ap-1"]'), { key: "Enter", ctrlKey: true });
-    await flush();
+    await settle();
     assert.equal(answers.length, 0, "the keyboard chord cannot bypass it");
     act(() => q<HTMLButtonElement>("[data-view-all]").click());
-    await flush();
-    await flush();
+    await settle();
+    await settle();
     assert.equal(q<HTMLButtonElement>("[data-approve]").disabled, false);
     assert.equal(q<HTMLButtonElement>("[data-grant-menu]").disabled, false);
     assert.equal(loads, 1);
     assert.match(mount.textContent ?? "", /the whole text/);
+    assert.ok(mount.querySelector("[data-view-all]") === null, "the fetched rest is open, however long");
     assert.ok(mount.querySelector('[data-file-flag="binary"]'));
   });
 
@@ -287,8 +240,8 @@ describe("ToolApprovalCard", () => {
     render(card({ fullPreview: true, sections: [{ kind: "text", text: "the who", partial: true }] }), true);
     assert.equal(q<HTMLButtonElement>("[data-approve]").disabled, true);
     act(() => q<HTMLButtonElement>("[data-review-preview]").click());
-    await flush();
-    await flush();
+    await settle();
+    await settle();
     assert.equal(loads, 1);
     assert.match(dom.window.document.body.innerHTML, /the whole text/);
     assert.equal(q<HTMLButtonElement>("[data-approve]").disabled, false);
@@ -299,17 +252,17 @@ describe("ToolApprovalCard", () => {
     render(card());
     clock = START + 5_000;
     pointerClick(q("[data-approve]"), 1);
-    await flush();
+    await settle();
     assert.deepEqual(answers, [{ decision: "approve" }]);
     // The next card mounts under the pointer; the double click's second click lands on it.
     render(card({ approvalId: "ap-2", title: "Claude wants to open another desktop" }));
     pointerClick(q("[data-approve]"), 2);
-    await flush();
+    await settle();
     assert.equal(answers.length, 1, "the second click is ignored");
     // A deliberate click after the pointer guard approves.
     clock = START + 5_000 + 800;
     pointerClick(q("[data-approve]"), 1);
-    await flush();
+    await settle();
     assert.equal(answers.length, 2);
   });
 
@@ -318,11 +271,11 @@ describe("ToolApprovalCard", () => {
     render(card());
     clock = START + 799;
     act(() => q<HTMLButtonElement>("[data-approve]").click());
-    await flush();
+    await settle();
     assert.equal(answers.length, 0);
     clock = START + 800;
     act(() => q<HTMLButtonElement>("[data-approve]").click());
-    await flush();
+    await settle();
     assert.equal(answers.length, 1);
   });
 
@@ -331,13 +284,13 @@ describe("ToolApprovalCard", () => {
     full = card({ sections: [{ kind: "text", text: "the whole text" }] });
     render(card({ fullPreview: true, sections: [{ kind: "text", text: "the who", partial: true }] }));
     act(() => q<HTMLButtonElement>("[data-view-all]").click());
-    await flush();
-    await flush();
+    await settle();
+    await settle();
     assert.equal(q<HTMLButtonElement>("[data-approve]").disabled, false, "loaded: the gate opened");
     // The daemon re-opens ap-1 with other content (the store replaces it in place).
     clock = START + 60_000;
     render(card({ fullPreview: true, sections: [{ kind: "text", text: "something else", partial: true }] }));
-    await flush();
+    await settle();
     const approve = q<HTMLButtonElement>("[data-approve]");
     assert.equal(approve.disabled, true, "the old full preview no longer counts");
     assert.match(mount.innerHTML, /something else/);
@@ -345,41 +298,41 @@ describe("ToolApprovalCard", () => {
     // Loaded again for the new content: the gate opens, but the guards started over at the change.
     full = card({ sections: [{ kind: "text", text: "something else, whole" }] });
     act(() => q<HTMLButtonElement>("[data-view-all]").click());
-    await flush();
-    await flush();
+    await settle();
+    await settle();
     assert.equal(loads, 2);
     assert.equal(q<HTMLButtonElement>("[data-approve]").disabled, false);
     key(q('[data-tool-approval="ap-1"]'), { key: "Enter", ctrlKey: true });
     pointerClick(q("[data-approve]"), 1);
-    await flush();
+    await settle();
     assert.equal(answers.length, 0, "keyboard and click guards restarted with the new content");
     clock += TOOL_APPROVAL_KEYBOARD_GUARD_MS;
     key(q('[data-tool-approval="ap-1"]'), { key: "Enter", ctrlKey: true });
-    await flush();
+    await settle();
     assert.equal(answers.length, 1);
   });
 
   it("new content under the same card id drops what was typed for the old content and closes the review sheet", async () => {
     clock = START + 60_000;
     render(card({ secretFields: [{ key: "TOKEN", label: "Token" }] }), true);
-    type(q<HTMLInputElement>('input[type="password"]'), "typed-for-the-old-card");
-    const open = Array.from(dom.window.document.querySelectorAll("button")).find((button) => button.textContent === "Deny with a reason…");
+    typeInto(q<HTMLInputElement>('input[type="password"]'), "typed-for-the-old-card");
+    const open = buttonNamed("Deny with a reason…");
     assert.ok(open);
     act(() => open.click());
-    type(mount.querySelector("textarea")!, "a reason about the old content");
+    typeInto(mount.querySelector("textarea")!, "a reason about the old content");
     act(() => q<HTMLButtonElement>("[data-review-preview]").click());
-    await flush();
+    await settle();
     assert.ok(dom.window.document.querySelector('[role="dialog"]'), "the review sheet is open");
     // The daemon re-opens ap-1 with other content.
     render(card({ secretFields: [{ key: "TOKEN", label: "Token" }], sections: [{ kind: "fields", rows: [{ label: "command", value: "rm -rf build" }] }] }), true);
-    await flush();
+    await settle();
     assert.equal(q<HTMLInputElement>('input[type="password"]').value, "", "the typed secret is gone");
     assert.equal(q<HTMLButtonElement>("[data-approve]").disabled, true, "nothing typed: Approve waits for the value again");
     assert.ok(mount.querySelector("textarea") === null, "the deny reason is closed and cleared");
     assert.ok(dom.window.document.querySelector('[role="dialog"]') === null, "the review sheet closed");
     // A denial now carries no stale reason.
     act(() => q<HTMLButtonElement>("[data-deny]").click());
-    await flush();
+    await settle();
     assert.deepEqual(answers, [{ decision: "deny" }]);
   });
 
@@ -395,13 +348,13 @@ describe("ToolApprovalCard", () => {
     root = createRoot(mount);
     clock = START;
     render(card({ family: "secrets", tool: "run_with_secrets", rememberOption: { label: "Always allow", hint: "Adds it to the secret's allowed commands." }, secretFields: [{ key: "TOKEN", label: "Token" }] }));
-    type(q<HTMLInputElement>("input[type=password]"), "typed");
+    typeInto(q<HTMLInputElement>("input[type=password]"), "typed");
     pointerClick(q("[data-remember]"), 1);
-    await flush();
+    await settle();
     assert.equal(answers.length, 0);
     clock = START + 60_000;
     act(() => q<HTMLButtonElement>("[data-remember]").click());
-    await flush();
+    await settle();
     assert.deepEqual(answers, [{ decision: "approve", remember: true, secrets: { TOKEN: "typed" } }]);
   });
 
@@ -410,7 +363,7 @@ describe("ToolApprovalCard", () => {
     render(card({ grantOptions: ["chat"] }));
     act(() => q<HTMLButtonElement>("[data-grant-menu]").click());
     pointerClick(q('[data-grant="chat"]'), 1);
-    await flush();
+    await settle();
     assert.equal(answers.length, 0);
   });
 });

@@ -1,12 +1,18 @@
 import React from "react";
 import { ArrowRightLeft, GitFork, LoaderCircle } from "lucide-react";
 import { SYSTEM_ACCOUNT_ID, type ForkSessionRequest } from "@orquester/api";
-import type { ForkHandoffSummary, ModelSelection, ProviderModel } from "@orquester/api/agent-chat";
+import {
+  currentOptionValue,
+  optionDescriptors,
+  resolveSelectedModel,
+  type ModelSelection,
+  type ProviderModel
+} from "@orquester/api/agent-chat";
 
 import { cn } from "../../lib/cn";
+import { errorText } from "../../lib/error-text";
 import { getRegistryIcon } from "../../icons";
 import { useAppStore } from "../../store/app";
-import { shortAccountLabel } from "../../lib/account-label";
 import { buildChatAccountOptions, chatAccountSwitchSupported } from "../../lib/agent-chat/account-switch";
 import { useProviderSnapshots } from "../../lib/agent-chat/hooks";
 import { providerForRefId } from "../../lib/agent-chat/providers";
@@ -19,16 +25,11 @@ import {
   continueSummaryText,
   sourceAccountChip,
   type ContinueHandoffTarget,
+  type ContinuePreview,
   type ContinueSource
 } from "../../lib/agent-chat/continue-in.logic";
 import { Button, Input, Modal, ModalCloseButton } from "../ui";
-import {
-  applyModelSelection,
-  applyOptionSelection,
-  currentOptionValue,
-  optionDescriptors,
-  resolveSelectedModel
-} from "./composer/composer-model";
+import { applyModelSelection, applyOptionSelection } from "./composer/composer-model";
 
 /** Stable while a provider has published no catalogue. */
 const NO_MODELS: readonly ProviderModel[] = [];
@@ -79,7 +80,7 @@ function Section({ label, children }: { label: string; children: React.ReactNode
 /** A handoff's count for one pick: its budget, and what it carries (null: the window cannot tell). */
 export interface ContinueHandoffPreview {
   budgetBytes: number;
-  preview: ForkHandoffSummary | null;
+  preview: ContinuePreview | null;
 }
 
 export interface ContinueInAgentDialogProps {
@@ -98,12 +99,10 @@ export interface ContinueInAgentDialogProps {
   moreOlder: boolean;
   /** Fork with these target fields; rejects with the daemon's refusal (said in the dialog). */
   onSubmit: (fields: Pick<ForkSessionRequest, "refId" | "accountId" | "modelSelection">) => Promise<void>;
-  /** A refusal's words, as the view says them elsewhere. */
-  errorText: (error: unknown) => string;
 }
 
 /**
- * "Continue in another agent…" (thread lineage, spec 2026-10-14 §6): pick the agent, model,
+ * "Continue in another agent…": pick the agent, model,
  * effort and account a fork runs on. The source's own agent comes first as the native fork; any
  * other agent — or another account — is a continuation, handed a budgeted transcript of this
  * chat with its first message. The summary line says what will be carried over before anything
@@ -123,8 +122,7 @@ function ContinueInAgentPanel({
   pointLabel,
   previewFor,
   moreOlder,
-  onSubmit,
-  errorText
+  onSubmit
 }: ContinueInAgentDialogProps): React.ReactElement {
   const registry = useAppStore((state) => state.registry);
   const agentAccounts = useAppStore((state) => state.agentAccounts);
@@ -172,7 +170,7 @@ function ContinueInAgentPanel({
     () =>
       !chatAccountSwitchSupported({ refId, adapterId: agent?.adapter })
         ? []
-        : buildChatAccountOptions({ refId, accounts: agentAccounts?.accounts, shortLabel: shortAccountLabel }),
+        : buildChatAccountOptions({ refId, accounts: agentAccounts?.accounts }),
     [agent?.adapter, refId, agentAccounts?.accounts]
   );
   const defaultAccount = (() => {

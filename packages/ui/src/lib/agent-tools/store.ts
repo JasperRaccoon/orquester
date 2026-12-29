@@ -1,7 +1,7 @@
 /**
- * Agent tools in the client (unified MCP design 2026-10-15 §7, §9): the pending Orquester
- * approval cards of each chat, Settings › Agent tools' grants, and each chat's grants (the Tools
- * chip). Every chat tool is on in every chat: there are no toolset switches to show or change.
+ * Agent tools in the client: the pending Orquester approval cards of each chat, Settings › Agent
+ * tools' grants, and each chat's grants (the Tools chip). Every chat tool is on in every chat:
+ * there are no toolset switches to show or change.
  *
  * The daemon owns all of it; these copies converge on it the way the secret cards do
  * (`lib/agent-chat/secret-requests.ts`): a **load** when a view mounts or the connection comes
@@ -40,15 +40,14 @@ import {
   type ToolApprovalListResponse
 } from "@orquester/api/agent-chat";
 
+import { agentProfileErrorCode } from "../agent-profile/errors";
+import { errorStatus } from "../error-text";
+import { createPendingCards } from "../pending-cards";
+import { asRecord } from "../json-record";
+
 // ---------------------------------------------------------------------------
 // Parsers (untrusted wire JSON → typed state)
 // ---------------------------------------------------------------------------
-
-type JsonRecord = Record<string, unknown>;
-
-function asRecord(value: unknown): JsonRecord | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : null;
-}
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
@@ -128,19 +127,6 @@ export interface AgentToolsApi {
   getThreadAgentTools(sessionId: string, signal?: AbortSignal): Promise<ThreadAgentToolsResponse>;
 }
 
-/** The HTTP status of a failed request (`ApiError.status`), or null when none came back. */
-export function failureStatus(error: unknown): number | null {
-  const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" ? status : null;
-}
-
-/** The daemon's error code (`{error: {code}}` or `{code}`), or null. */
-export function failureCode(error: unknown): string | null {
-  const body = (error as { body?: unknown } | null)?.body as { code?: unknown; error?: { code?: unknown } } | null | undefined;
-  const code = body?.error?.code ?? body?.code;
-  return typeof code === "string" ? code : null;
-}
-
 /** The daemon's message for a refusal, sanitised to one line, or null. */
 export function failureMessage(error: unknown): string | null {
   const message = (error as { serverMessage?: unknown } | null)?.serverMessage;
@@ -151,60 +137,19 @@ export function failureMessage(error: unknown): string | null {
 // Approval cards
 // ---------------------------------------------------------------------------
 
-export interface ToolApprovalsState {
-  /** Pending cards by session id, oldest first. */
-  bySession: Readonly<Record<string, readonly ParsedToolApprovalSummary[]>>;
-}
+/** Oldest first (cards stack oldest first); equal times keep their id order. */
+const approvals = createPendingCards<ParsedToolApprovalSummary>({
+  idOf: (card) => card.approvalId,
+  sessionOf: (card) => card.threadId,
+  compare: (a, b) => a.requestedAt.localeCompare(b.requestedAt) || a.approvalId.localeCompare(b.approvalId),
+  parse: parseToolApprovalSummary
+});
 
-export const toolApprovalsStore = createStore<ToolApprovalsState>(() => ({ bySession: {} }));
+export const toolApprovalsStore = approvals.store;
+export const toolApprovalsFor = approvals.cardsFor;
 
-/** Closed card ids: a load that started before the close never revives one. */
-const closedApprovals = new Set<string>();
-/** Enough to outlive any load in flight; the oldest id goes first past it. */
-const CLOSED_IDS_KEPT = 1024;
-/** Bumped by a reset: a load answered for the previous connection is dropped. */
-let approvalsGeneration = 0;
-
-const NO_APPROVALS: readonly ParsedToolApprovalSummary[] = [];
-
-export function toolApprovalsFor(state: ToolApprovalsState, sessionId: string): readonly ParsedToolApprovalSummary[] {
-  return state.bySession[sessionId] ?? NO_APPROVALS;
-}
-
-/** Oldest first (spec §7.1: cards stack oldest first); equal times keep their id order. */
-function byRequestedAt(a: ParsedToolApprovalSummary, b: ParsedToolApprovalSummary): number {
-  return a.requestedAt.localeCompare(b.requestedAt) || a.approvalId.localeCompare(b.approvalId);
-}
-
-function setApprovals(sessionId: string, approvals: ParsedToolApprovalSummary[]): void {
-  toolApprovalsStore.setState((state) => {
-    const bySession = { ...state.bySession };
-    if (approvals.length === 0) delete bySession[sessionId];
-    else bySession[sessionId] = approvals.sort(byRequestedAt);
-    return { bySession };
-  });
-}
-
-function upsertApproval(approval: ParsedToolApprovalSummary): void {
-  if (closedApprovals.has(approval.approvalId)) return;
-  const current = toolApprovalsFor(toolApprovalsStore.getState(), approval.threadId);
-  setApprovals(approval.threadId, [...current.filter((entry) => entry.approvalId !== approval.approvalId), approval]);
-}
-
-function removeApproval(sessionId: string, approvalId: string): void {
-  closedApprovals.add(approvalId);
-  if (closedApprovals.size > CLOSED_IDS_KEPT) {
-    const oldest = closedApprovals.values().next().value;
-    if (oldest !== undefined) closedApprovals.delete(oldest);
-  }
-  const current = toolApprovalsFor(toolApprovalsStore.getState(), sessionId);
-  if (current.some((entry) => entry.approvalId === approvalId)) {
-    setApprovals(
-      sessionId,
-      current.filter((entry) => entry.approvalId !== approvalId)
-    );
-  }
-}
+/** The answer was taken, or the card had already ended (404/409): drop it now rather than on the bus. */
+export const markToolApprovalClosed = approvals.remove;
 
 /**
  * Apply one `/events` message: `agentChat.toolApproval` `{threadId, opened? | closed?}`. Anything
@@ -218,48 +163,21 @@ export function applyToolApprovalEvent(event: { type: string; payload: unknown }
   const threadId = payload.threadId;
   const closed = asRecord(payload.closed);
   if (closed) {
-    if (nonEmpty(closed.approvalId)) removeApproval(threadId, closed.approvalId);
+    if (nonEmpty(closed.approvalId)) approvals.remove(threadId, closed.approvalId);
     return;
   }
   const opened = parseToolApprovalSummary(payload.opened);
-  if (opened && opened.threadId === threadId) upsertApproval(opened);
+  if (opened && opened.threadId === threadId) approvals.upsert(opened);
 }
 
-/** The answer was taken, or the card had already ended (404/409): drop it now rather than on the bus. */
-export function markToolApprovalClosed(sessionId: string, approvalId: string): void {
-  removeApproval(sessionId, approvalId);
-}
-
-/**
- * Replace one session's cards with the daemon's list. A card an event opened while the load was in
- * flight is kept; one closed meanwhile stays closed. A failure (an older daemon's 404 included)
- * leaves the copy as it was.
- */
-export async function loadToolApprovals(api: ToolApprovalsApi, sessionId: string, signal?: AbortSignal): Promise<void> {
-  const startedIn = approvalsGeneration;
-  const before = new Set(toolApprovalsFor(toolApprovalsStore.getState(), sessionId).map((entry) => entry.approvalId));
-  let response: ToolApprovalListResponse;
-  try {
-    response = await api.listToolApprovals(sessionId, signal);
-  } catch {
-    return;
-  }
-  if (startedIn !== approvalsGeneration || signal?.aborted) return;
-  const raw = asRecord(response)?.approvals;
-  const listed = (Array.isArray(raw) ? raw : [])
-    .map(parseToolApprovalSummary)
-    .filter((entry): entry is ParsedToolApprovalSummary => entry !== null && entry.threadId === sessionId)
-    .filter((entry) => !closedApprovals.has(entry.approvalId));
-  const listedIds = new Set(listed.map((entry) => entry.approvalId));
-  const openedMeanwhile = toolApprovalsFor(toolApprovalsStore.getState(), sessionId).filter(
-    (entry) => !before.has(entry.approvalId) && !listedIds.has(entry.approvalId)
-  );
-  setApprovals(sessionId, [...listed, ...openedMeanwhile]);
+/** Replace one session's cards with the daemon's list. A failure (an older daemon's 404 included) leaves the copy as it was. */
+export function loadToolApprovals(api: ToolApprovalsApi, sessionId: string, signal?: AbortSignal): Promise<void> {
+  return approvals.load(sessionId, async () => asRecord(await api.listToolApprovals(sessionId, signal))?.approvals, signal);
 }
 
 /**
- * One card with its WHOLE preview (`GET toolApproval`), parsed; null when the daemon no longer has
- * it or answered something else. A 404/409 also closes the card here.
+ * One card with its WHOLE preview (`GET toolApproval`), parsed; null when the answer is not this
+ * card. A failure rejects; a 404/409 also closes the card here.
  */
 export async function fetchToolApprovalDetail(
   api: ToolApprovalsApi,
@@ -272,18 +190,14 @@ export async function fetchToolApprovalDetail(
     const approval = parseToolApprovalSummary(asRecord(response)?.approval);
     return approval && approval.approvalId === approvalId && approval.threadId === sessionId ? approval : null;
   } catch (error) {
-    const status = failureStatus(error);
+    const status = errorStatus(error);
     if (status === 404 || status === 409) markToolApprovalClosed(sessionId, approvalId);
     throw error;
   }
 }
 
 /** A connection switch or sign-out: everything here belonged to the old daemon. */
-export function resetToolApprovals(): void {
-  approvalsGeneration += 1;
-  closedApprovals.clear();
-  toolApprovalsStore.setState({ bySession: {} });
-}
+export const resetToolApprovals = approvals.reset;
 
 // ---------------------------------------------------------------------------
 // Settings › Agent tools and each chat's grants
@@ -364,7 +278,7 @@ export async function loadAgentToolsSettings(api: AgentToolsApi, signal?: AbortS
     agentToolsStore.setState({ settings: parsed, settingsLoading: false, settingsError: null, settingsUnsupported: false });
   } catch (error) {
     if (!isLatest("settings", seq, generation) || signal?.aborted) return;
-    const unsupported = failureStatus(error) === 404 && failureCode(error) === null;
+    const unsupported = errorStatus(error) === 404 && agentProfileErrorCode(error) === null;
     agentToolsStore.setState({ settingsLoading: false, settingsError: unsupported ? null : loadFailureText(error), settingsUnsupported: unsupported });
   }
 }
@@ -386,7 +300,7 @@ export async function loadThreadAgentTools(api: AgentToolsApi, threadId: string,
   } catch (error) {
     if (!isLatest(key, seq, generation) || signal?.aborted) return;
     // An older daemon has no such route (a bare 404); a chat it does not know answers a code.
-    if (failureStatus(error) === 404 && failureCode(error) === null) setThread(threadId, { unsupported: true, error: null });
+    if (errorStatus(error) === 404 && agentProfileErrorCode(error) === null) setThread(threadId, { unsupported: true, error: null });
     else setThread(threadId, { error: loadFailureText(error) });
   }
 }
@@ -398,7 +312,7 @@ export async function revokeAgentToolGrant(api: AgentToolsApi, grantId: string):
     await api.revokeAgentToolGrant(grantId);
   } catch (error) {
     // Already gone: the lists are stale, not the user.
-    if (failureStatus(error) !== 404) throw error;
+    if (errorStatus(error) !== 404) throw error;
   }
   refreshAfterGrantChange(api);
 }

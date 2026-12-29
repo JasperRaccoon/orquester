@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/agent-ssh/ssh-files.ts
 //!
-//! Agent SSH (spec 2026-11-22 §4.3): the text of the files Orquester writes for an `orq-<name>` alias (its `~/.ssh/orquester/<name>.conf`, the pinned
+//! Agent SSH: the text of the files Orquester writes for an `orq-<name>` alias (its `~/.ssh/orquester/<name>.conf`, the pinned
 //! `known_hosts` lines) and the opt-in `Include` line in the owner's `~/.ssh/config`. Pure; the service does the I/O.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{AgentSshKeyTag, agent_ssh_key_comment, parse_agent_ssh_key_comment};

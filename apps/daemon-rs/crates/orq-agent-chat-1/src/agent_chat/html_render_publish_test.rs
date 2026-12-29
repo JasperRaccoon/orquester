@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/html-render-publish.test.ts
 //!
-//! Publishing an agent page (spec 2026-10-14 §2.1, §2.2). Image cases derived from T3 Code (MIT):
+//! Publishing an agent page. Image cases derived from T3 Code (MIT):
 //! `apps/server/src/htmlRender/HtmlRender.test.ts`.
 use super::*;
 use rt::abort::AbortController;
@@ -66,7 +66,9 @@ async fn sized_image(path: &str, size: i64) {
 async fn publish_stores_the_page_with_the_bootstrap_and_answers_the_reference() {
     let deps = fixture().await;
     let heights = vec![(320, 400), (728, 280)];
-    let input = PublishHtmlRenderInput { title: "  Quarterly chart  ".into(), heights: Some(heights.clone()), ..page("<h1>Hi</h1>", 5000.0) };
+    let measured = heights.clone();
+    let measure: HtmlRenderMeasure = Rc::new(move |_| Box::pin(std::future::ready(Ok(Some(measured.clone())))));
+    let input = PublishHtmlRenderInput { title: "  Quarterly chart  ".into(), measure: Some(measure), ..page("<h1>Hi</h1>", 5000.0) };
     let reference = publish_html_render(&deps, input).await.unwrap();
     assert_eq!(
         reference,
@@ -79,7 +81,7 @@ async fn publish_stores_the_page_with_the_bootstrap_and_answers_the_reference() 
     assert!(stored[0].html.ends_with("<h1>Hi</h1>"));
 }
 
-/// measure runs on the prepared page when no heights were given; a throw publishes without
+/// measure runs on the prepared page; a throw publishes without
 #[rt::test]
 async fn measure_runs_on_the_prepared_page_and_a_throw_publishes_without() {
     let deps = fixture().await;
@@ -126,6 +128,18 @@ async fn a_local_image_inside_the_project_is_inlined_as_a_data_uri() {
     let html = &stored[0].html;
     assert!(!html.contains(&image), "no local path is left in the page");
     assert_eq!(html.matches(&format!("data:image/png;base64,{}", rt::base64::encode(PNG))).count(), 2);
+}
+
+/// an entry of the project whose name starts with two dots is inside it
+#[rt::test]
+async fn an_entry_of_the_project_whose_name_starts_with_two_dots_is_inside_it() {
+    let deps = fixture().await;
+    let dir = path::join(&[&deps.project, "..assets"]);
+    fs::mkdir(&dir, fs::MkdirOptions::RECURSIVE).await.unwrap();
+    let image = path::join(&[&dir, "chart.png"]);
+    fs::write_file(&image, PNG).await.unwrap();
+    deps.publish(format!("<img src=\"{image}\">")).await.unwrap();
+    assert!(deps.stored.borrow()[0].html.contains("data:image/png;base64,"));
 }
 
 /// an image outside the project is refused, symlinked in or not
@@ -231,7 +245,7 @@ async fn an_image_path_swapped_for_a_symlink_after_its_realpath_was_checked_cann
     assert!(open_inside_root(&secret, &project).await.is_none());
 }
 
-/// a FIFO in an image's place never blocks the open: refused at once, not waited on (S-M2)
+/// a FIFO in an image's place never blocks the open: refused at once, not waited on
 #[rt::test]
 async fn a_fifo_in_an_images_place_never_blocks_the_open() {
     let project = temp_dir("orq-html-fifo-");

@@ -1,5 +1,5 @@
 /**
- * The triggers' forms (workflows spec §6): a schedule built from presets —
+ * The triggers' forms: a schedule built from presets —
  * shown back in words and as its next five fire times, computed here with
  * croner and confirmed by the daemon — a git event (which repository, which
  * event, which branches), and the manual trigger's typed inputs (`InputsEditor`)
@@ -34,7 +34,7 @@ import { GIT_PR_ACTIONS } from "@orquester/config";
 
 import { useApi } from "../../../context/orquester-context";
 import { cn } from "../../../lib/cn";
-import { formatAgo } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
 import { useWorkflowsState } from "../../../lib/workflows/hooks";
 import {
   cronInWords,
@@ -89,8 +89,6 @@ import {
   useFieldMessages,
   useInspector
 } from "./inspector-context";
-
-export { cronInWords };
 
 // ---------------------------------------------------------------------------
 // Shared
@@ -212,7 +210,8 @@ export const ScheduleSettings: React.FC = () => {
   const preset = config.preset;
   const [cronText, setCronText] = useState(config.cron);
 
-  useEffect(() => setCronText(config.cron), [config.cron]);
+  // The box saves its text trimmed: only an outside change (undo, a preset) rewrites what is typed.
+  useEffect(() => setCronText((text) => (text.trim() === config.cron ? text : config.cron)), [config.cron]);
 
   const apply = (next: SchedulePreset, typedCron?: string): void => {
     const cron = presetToCron(next) ?? typedCron ?? config.cron;
@@ -509,7 +508,6 @@ const ListInput: React.FC<{ value: readonly string[]; onChange: (value: string[]
   useEffect(() => {
     if (splitList(text).join(",") !== value.join(",")) setText(value.join(", "));
     // Only an outside change (undo, another tab) rewrites what is typed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
   return (
     <TextInput
@@ -790,7 +788,7 @@ export const GitSettings: React.FC = () => {
             {!workflow.enabled
               ? "Nothing is checked while the workflow is off."
               : lastPollAt
-                ? `Last checked ${formatAgo(lastPollAt, now)}.`
+                ? `Last checked ${relativeTime(lastPollAt, now)}.`
                 : "The first check only notes what is there; later changes start runs."}
           </Hint>
         )}

@@ -1,5 +1,5 @@
 /**
- * The device tools (devices spec §9) through the executor, over a real `DeviceService` with fake
+ * The device tools through the executor, over a real `DeviceService` with fake
  * hosts: chat-only schemas, the principal forced onto the calling chat, per-call tiers, the
  * conditional `devices` spend card (only when a rental needs approval, pinned into the open), the
  * quick start and `deviceRef` in results, screenshots as image blocks, and refusals passing through.
@@ -11,15 +11,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DEVICE_TOOL_REFERENCE_KEY, readDeviceToolReference } from "@orquester/api";
 
 import { runDeviceTool, type DeviceCallOptions, type DeviceToolsPort } from "../../devices/tools-port.ts";
 import { FakeDeviceHost, FakeHostFactory, startTestDeviceService, type TestDeviceService } from "../../devices/testing.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
-import type { ApprovalPort, ThreadCaller } from "../catalog/contract.ts";
-import { audienceSchema, executeToolCall } from "../executor.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
+import type { ApprovalPort, ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { audienceSchema } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 import { devicesFamily } from "./devices.ts";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mcp-devices-")));
@@ -46,23 +46,11 @@ function apiFor(port: DeviceToolsPort | null): FakeDaemonApi {
   return api;
 }
 
-function chat(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "App", projectPath: PROJECT, workspace: "acme", cwd: PROJECT, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ title: "App", projectPath: PROJECT, workspace: "acme", cwd: PROJECT, runtimeMode: "full-access", ...over });
 
-type Outcome = { ok: true; value: Record<string, unknown>; result: CallToolResult } | { ok: false; code: string; message: string };
-
-async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, opts: { caller?: ThreadCaller | { kind: "external" }; port?: ApprovalPort } = {}): Promise<Outcome> {
-  const result = await executeToolCall(
-    { approvals: opts.port ?? new FakeApprovalPort() },
-    { name, arguments: args },
-    { caller: opts.caller ?? chat(), api, signal: new AbortController().signal }
-  );
-  const content = result.structuredContent as Record<string, unknown>;
-  return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content, result };
+function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, opts: { caller?: ToolCaller; port?: ApprovalPort } = {}): Promise<ToolOutcome> {
+  return callTool(api, name, args, { caller: opts.caller ?? chat(), port: opts.port ?? new FakeApprovalPort() });
 }
 
 async function androidService(): Promise<TestDeviceService> {
@@ -253,6 +241,7 @@ test("list_devices names each host's machine, owner, capacity basis and problems
   jasper.boxInfo = { boxId: "jasper", provider: "byo", hourlyUsd: 0, startedAt: "2026-11-22T00:00:00.000Z", deadlineAt: null };
   jasper.problemList = [{ code: "linger-off", message: "jasper stops orq-agent when jasper logs out.", fix: "sudo loginctl enable-linger jasper" }];
   jasper.runImpl = async () => ({ exitCode: 0, stdout: "", stderr: "" });
+  jasper.capacityBasis = { cpus: 24, freeMemBytes: 61 * 1024 ** 3, freeDiskBytes: 410 * 1024 ** 3, accel: "kvm", probedAt: "2026-11-22T00:00:00.000Z" };
   const local = new FakeDeviceHost();
   const listens: number[] = [];
   const t = await startTestDeviceService({
@@ -279,6 +268,7 @@ test("list_devices names each host's machine, owner, capacity basis and problems
     assert.equal(own.machine, "jasper (your Linux machine)");
     assert.equal(own.machine_id, "box:jasper");
     assert.equal(own.owner, "own machine");
+    assert.deepEqual([own.capacity, own.capacity_from], ["0/2", "24 CPUs, 61 GB free memory, 410 GB free disk, KVM"]);
     assert.deepEqual(own.problems, [{ problem: "jasper stops orq-agent when jasper logs out.", fix: "sudo loginctl enable-linger jasper" }]);
     assert.equal(hosts.find((host) => host.id === "local")!.owner, "this host");
 

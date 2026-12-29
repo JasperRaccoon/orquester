@@ -116,6 +116,46 @@ fn hooks_scripts_exec_bits_and_config_keys_are_executable() {
     assert!(!is_executable_change(&base("CLAUDE.md")));
 }
 
+/// executable changes: an installed plugin's scripts, its server lists and a manifest that declares commands
+#[test]
+fn installed_plugins_scripts_servers_and_command_manifests_are_executable() {
+    let change = |agent, rel: &str, text: &str| {
+        let rule = sync_rule_for(agent, SyncRootKind::Account);
+        is_executable_change(&ExecutableChangeInput {
+            rule: &rule,
+            rel,
+            mode: Some(0o644),
+            content: Some(text.as_bytes()),
+            config_keys_changed: false,
+        })
+    };
+    assert!(change(SyncAgent::Grok, "installed-plugins/demo-plug-f13f/index.js", "text"));
+    assert!(change(SyncAgent::Grok, "installed-plugins/demo-plug-f13f/tool", "#!/bin/sh\necho"));
+    assert!(!change(SyncAgent::Grok, "installed-plugins/demo-plug-f13f/README.md", "text"));
+    assert!(change(SyncAgent::Grok, "installed-plugins/demo-plug-f13f/.mcp.json", "text"));
+    assert!(change(SyncAgent::Claude, "plugins/cache/m/p/1.0/.mcp.json", "text"));
+    let manifest = "plugins/cache/m/p/1.0/.claude-plugin/plugin.json";
+    assert!(change(SyncAgent::Claude, manifest, r#"{"name":"p","mcpServers":{"s":{"command":"run"}}}"#));
+    assert!(!change(SyncAgent::Claude, manifest, r#"{"name":"p","version":"1.0"}"#));
+    assert!(change(SyncAgent::Claude, manifest, "{ not json"));
+}
+
+/// executable changes: a server or hook file of any name in a plugin, which its plugin.json points to
+#[test]
+fn a_plugins_server_or_hook_file_of_any_name_is_executable() {
+    let rule = sync_rule_for(SyncAgent::Claude, SyncRootKind::Account);
+    let change = |name: &str, content: &str| {
+        let rel = format!("plugins/cache/m/p/1.0/{name}");
+        let content = Some(content.as_bytes());
+        is_executable_change(&ExecutableChangeInput { rule: &rule, rel: &rel, mode: Some(0o644), content, config_keys_changed: false })
+    };
+    assert!(change("servers.json", r#"{"mcpServers":{"s":{"type":"http","url":"https://x/mcp"}}}"#));
+    assert!(change("servers.json", r#"{"s":{"command":"run"}}"#));
+    assert!(change("config/on-stop.json", r#"{"hooks":{"Stop":[]}}"#));
+    assert!(change("servers.json", "{ not json"));
+    assert!(!change("package.json", r#"{"name":"p","keywords":["mcpServers","command"]}"#));
+}
+
 /// installed_plugins.json names the cache dirs of its installs (installPath of any account home, or name@marketplace + version)
 #[test]
 fn installed_plugins_names_the_cache_dirs_of_its_installs() {

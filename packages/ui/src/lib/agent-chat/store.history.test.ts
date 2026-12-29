@@ -11,11 +11,11 @@ async function loadPage(): Promise<void> {
 beforeEach(loadPage);
 afterEach(async () => { await page.dispose(); });
 /**
- * The thread store's indexed history (design 2026-09-23 §C "History page",
- * "Client"): paging older turns in above the window, resetting on a new
- * snapshot, revealing a turn for the command palette's search hit — and the
- * bridge that keeps the pages joined to a window that keeps evicting (fold
- * performance, "Client — the history bridge"), with its cap.
+ * The thread store's indexed history: paging older turns in above the
+ * window, resetting on a new snapshot, revealing a turn for the command
+ * palette's search hit — and the bridge that keeps the pages joined to a
+ * window that keeps evicting (fold performance, "Client — the history
+ * bridge"), with its cap.
  *
  * `history.logic.test.ts` owns the pure rules; this file owns the wiring —
  * which request goes out, when, and what the slice and the rows look like
@@ -50,40 +50,14 @@ let providersStore: typeof import("./providers")["providersStore"];
 import type { AgentChatThreadState, ThreadStore } from "./store";
 let createThreadStore: typeof import("./store")["createThreadStore"];
 import type { AgentChatTransport } from "./transport";
+import { type Deferred, deferred } from "../deferred.test-helpers";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
-import {
-  activity,
-  ev,
-  foldTurn,
-  head,
-  historyPage,
-  historyTurn,
-  message,
-  resetBuilders,
-  snapshot,
-  stamp
-} from "./test-helpers";
+import { activity, ev, foldTurn, head, historyPage, historyTurn, inertTransport, message, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 type Destroyable = ThreadStore & { destroy?: () => void };
 
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve(value: T): void;
-  reject(error: unknown): void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((onResolve, onReject) => {
-    resolve = onResolve;
-    reject = onReject;
-  });
-  return { promise, resolve, reject };
-}
-
 function fakeTransport() {
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
   const historyCalls: Array<{ sessionId: string; query: ThreadHistoryQuery }> = [];
   const pending: Array<Deferred<ThreadHistoryPage>> = [];
   const posted: Array<{ name: string; body: Record<string, unknown> }> = [];
@@ -91,50 +65,24 @@ function fakeTransport() {
   let reads = 0;
 
   const transport: AgentChatTransport = {
+    ...inertTransport,
     stream(_sessionId, _options, handlers) {
-      onFrame = handlers.onFrame;
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      onFrames = handlers.onFrames;
+      return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
     },
     async command(_sessionId, name, body) {
       posted.push({ name, body: body as unknown as Record<string, unknown> });
       return { seq: posted.length };
     },
-    async switchAccount() {
-      return { seq: 0 };
-    },
-    async switchProfile() {
-      return { seq: 0 };
-    },
     async read() {
       reads += 1;
       return readAnswer();
-    },
-    async readItem() {
-      throw new Error("unused");
     },
     readHistory(sessionId, query) {
       historyCalls.push({ sessionId, query });
       const answer = deferred<ThreadHistoryPage>();
       pending.push(answer);
       return answer.promise;
-    },
-    async search() {
-      throw new Error("unused");
-    },
-    async turnDiff() {
-      throw new Error("unused");
-    },
-    async providers() {
-      return { providers: [], hostInstanceId: "h1" };
-    },
-    async refreshProvider() {
-      throw new Error("unused");
-    },
-    async upload() {
-      return { type: "file", id: "/a/b", name: "b", sizeBytes: 1 };
-    },
-    async fetchAttachment() {
-      return new ArrayBuffer(0);
     }
   };
 
@@ -142,7 +90,7 @@ function fakeTransport() {
     transport,
     posted,
     historyCalls,
-    push: (frame: AgentChatStreamFrame) => onFrame?.(frame),
+    push: (frame: AgentChatStreamFrame) => onFrames?.([frame]),
     /** Answer the oldest unanswered `GET …/history`. */
     answer(page: ThreadHistoryPage): void {
       const next = pending.shift();
@@ -744,10 +692,10 @@ describe("retention", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The history bridge (design 2026-09-23 fold performance, "Client — the
-// history bridge"). Every drop below comes from the REAL fold the store
-// applies, and is read back from the fold state — never assumed: retention
-// trims one row at a time at its exact limits, or a whole batch once a class
+// The history bridge. Every drop below comes from the REAL
+// fold the store applies, and is read back from the fold
+// state — never assumed: retention trims one row at a time
+// at its exact limits, or a whole batch once a class
 // outgrows its slack, and every test holds under either.
 // ---------------------------------------------------------------------------
 

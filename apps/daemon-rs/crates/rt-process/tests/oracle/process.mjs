@@ -91,7 +91,6 @@ function runSync(s) {
   const o = { encoding: "utf8", ...options(s.options) };
   try {
     if (s.kind === "execFileSync") return { ok: cp.execFileSync(s.file, args(s), o) };
-    if (s.kind === "execSync") return { ok: cp.execSync(s.file, o) };
     const r = cp.spawnSync(s.file, args(s), o);
     return { pid: r.pid > 0, status: r.status, signal: r.signal, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: r.error ? shown(r.error) : null };
   } catch (e) {

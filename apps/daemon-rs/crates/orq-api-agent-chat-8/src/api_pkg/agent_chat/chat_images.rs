@@ -1,10 +1,10 @@
 //! Port of packages/api/src/agent-chat/chat-images.ts
 //!
-//! Images shown inline in a chat (spec 2026-11-10 §9). Three producers put an image in front of the user as an inline
+//! Images shown inline in a chat. Three producers put an image in front of the user as an inline
 //! image row:
-//! - the session tool `show_image` (any image file the agent points at, §9.3);
-//! - the session tool `generate_image` (GPT Image, §6);
-//! - Codex's own built-in image tool, an `image_generation` item (§9.4).
+//! - the session tool `show_image` (any image file the agent points at);
+//! - the session tool `generate_image`;
+//! - Codex's own built-in image tool, an `image_generation` item.
 //!
 //! Each image is a stored attachment of the thread; the row reads it back through the attachment read-back route. The
 //! reference travels as the session-tool reference key `imageRef` (kept by the slimming, `session_tools`), or, for a
@@ -16,9 +16,9 @@ use orq_api_1::api_pkg::agent_chat::session_tools::{SESSION_TOOL_REFERENCE_MAX_B
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
-/// The session tool that shows image files the agent points at (§9.3).
+/// The session tool that shows image files the agent points at.
 pub const SHOW_IMAGE_TOOL_NAME: &str = "show_image";
-/// The session tool that generates or edits an image with GPT Image (§6).
+/// The session tool that generates or edits an image with GPT Image.
 pub const GENERATE_IMAGE_TOOL_NAME: &str = "generate_image";
 /// The session tools whose result carries an [`ImageToolReference`].
 pub const IMAGE_TOOL_NAMES: &[&str] = &[SHOW_IMAGE_TOOL_NAME, GENERATE_IMAGE_TOOL_NAME];
@@ -47,6 +47,16 @@ rt::string_enum! {
 
 /// Every [`ChatImageMimeType`], in the TS order.
 pub const CHAT_IMAGE_MIME_TYPES: &[ChatImageMimeType] = ChatImageMimeType::ALL;
+
+/// The file extension of a type, without its dot; TS's `CHAT_IMAGE_EXTENSIONS`.
+pub const fn chat_image_extension(mime_type: ChatImageMimeType) -> &'static str {
+    match mime_type {
+        ChatImageMimeType::Png => "png",
+        ChatImageMimeType::Jpeg => "jpg",
+        ChatImageMimeType::Webp => "webp",
+        ChatImageMimeType::Gif => "gif",
+    }
+}
 
 const ATTACHMENT_ID_MAX_LENGTH: usize = 256;
 
@@ -156,7 +166,7 @@ fn one_line_of(value: &str, max: usize) -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    Some(if rt::str16::len(text) > max { format!("{}…", rt::str16::slice(text, 0, max as i64 - 1)) } else { text.to_owned() })
+    Some(if rt::str16::len(text) > max { format!("{}…", &text[..rt::str16::byte_index(text, max - 1)]) } else { text.to_owned() })
 }
 
 fn dimension(value: Option<&Value>) -> Option<i64> {
@@ -270,7 +280,7 @@ pub fn image_tool_reference_of_activity_payload(payload: &Value) -> Option<Image
     None
 }
 
-// --- Image sources an agent names (tool arguments and Markdown, §6.1 / §9.2) ---
+// --- Image sources an agent names (tool arguments and Markdown) ---
 
 /// The newest image of a chat is `recent:1`; this many back is the limit.
 pub const CHAT_IMAGE_RECENT_MAX: i64 = 50;

@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/hosts/vphone/factory.ts: adopts bring-your-own Macs as vphone research hosts (phase 3 §2.3), a box with
+//! Port of apps/daemon/src/devices/hosts/vphone/factory.ts: adopts bring-your-own Macs as vphone research hosts, a box with
 //! provider `byo`, macOS, used for device simulators (its machine's policy, else "Use for device simulators", `BoxSummary.device_host`:
 //! `machine_access.rs`) and "Virtual iPhones (research)" on in Settings → Devices (`settings.research.vphoneHosts[boxId].enabled`). Follows
 //! the box registry, the box links and the settings; a machine that stops qualifying loses its host (its leases end lost; its VMs keep

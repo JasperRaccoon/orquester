@@ -9,8 +9,7 @@ import type { FileTextState } from "../../hooks";
 import { FileTypeIcon } from "../../icons/files";
 import { Button, IconButton, Segmented, Skeleton } from "../ui";
 import { PANE_BAR, PANE_BAR_LINE } from "./pane-bar";
-
-const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+import { baseName } from "./viewers/text-viewer";
 
 /**
  * What the file browser tells the pane beside its tree: whether it shows one

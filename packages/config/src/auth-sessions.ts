@@ -2,7 +2,8 @@
 //
 //   <appdir>/daemon/auth-sessions.json   (`authSessionsPath`, index.ts)
 //
-// This module imports only zod: the path helper lives in index.ts, which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper lives in
+// index.ts, which re-exports this file.
 //
 // A record holds the SHA-256 digest of its bearer token, never the token. `device` records come
 // from a password login and expire after an idle window (`expiresAt` slides with use); `api`
@@ -18,6 +19,8 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 /** `device`: a password login (sliding idle expiry). `api`: a named token (no expiry). */
 export type AuthSessionKind = "device" | "api";
@@ -54,37 +57,25 @@ export function createDefaultAuthSessionsFile(): AuthSessionsFile {
 
 const KNOWN_KEYS = new Set(["version", "passwordFingerprint", "sessions"]);
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /**
  * Read `auth-sessions.json`. Tolerant of what another build of the same version wrote; THROWS on
  * anything that is not a version-1 file (not an object, another `version`, `sessions` not a list).
  * A record whose id or token digest repeats an earlier one is kept but never honoured.
  */
 export function parseAuthSessionsFile(raw: unknown): AuthSessionsFile {
-  if (!isPlainRecord(raw)) throw new Error("Not an auth-sessions file (not an object)");
+  if (!isRecord(raw)) throw new Error("Not an auth-sessions file (not an object)");
   if (raw.version !== undefined && raw.version !== 1) {
     throw new Error(`Not a version-1 auth-sessions file (version ${JSON.stringify(raw.version)})`);
   }
   if (raw.sessions !== undefined && !Array.isArray(raw.sessions)) {
     throw new Error("Not an auth-sessions file (sessions is not a list)");
   }
-  const sessions: AuthSessionRecord[] = [];
-  const unreadableSessions: unknown[] = [];
-  const ids = new Set<string>();
-  const digests = new Set<string>();
-  for (const entry of (raw.sessions as unknown[] | undefined) ?? []) {
-    const parsed = authSessionRecordSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id) && !digests.has(parsed.data.tokenDigest)) {
-      ids.add(parsed.data.id);
-      digests.add(parsed.data.tokenDigest);
-      sessions.push(parsed.data);
-    } else {
-      unreadableSessions.push(entry);
-    }
-  }
+  const { good: sessions, bad: unreadableSessions } = readRecords(
+    raw.sessions,
+    authSessionRecordSchema,
+    ({ id }) => id,
+    ({ tokenDigest }) => tokenDigest
+  );
   const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => !KNOWN_KEYS.has(key)));
   return {
     version: 1,

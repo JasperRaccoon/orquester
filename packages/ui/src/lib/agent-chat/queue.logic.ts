@@ -1,11 +1,11 @@
 /**
- * Agent chat — the client-side queued-message model (spec §7.4).
+ * Agent chat — the client-side queued-message model.
  *
  * Ported from T3 Code (MIT): `apps/web/src/queuedMessageStore.ts`.
  *
  * This is the client's own queue of messages it has **not dispatched yet**, and
  * it is a different thing from the host-side queue that holds already-posted
- * `/turn`s behind a running compaction (§3.4). A queued message is a full draft
+ * `/turn`s behind a running compaction. A queued message is a full draft
  * snapshot: a live intent, not a draft — never merged into the persisted draft
  * while it waits. The thread store keeps the queue in the tab's outbox as well
  * (`composer-outbox.ts`, `sessionStorage`), each message with the `commandId`
@@ -17,10 +17,10 @@
  * exactly one message leaves per boundary instead of the whole queue draining
  * at once.
  *
- * Three guards are load-bearing (§7.4):
- * 1. a send that grabbed a message before an interrupt and finished its upload
- *    after it must detect the drain and give up — otherwise Stop is followed by
- *    a queued message starting a new turn ({@link QueueState.drainGeneration});
+ * Three guards are load-bearing:
+ * 1. a message on its way when the user presses Stop is never posted again —
+ *    otherwise Stop is followed by a queued message starting a new turn
+ *    (`stopSends`, `composer-sends.ts`);
  * 2. a failed send is re-inserted at the front with `holdUntilUserAction`, so
  *    nothing overtakes it ({@link holdAtFront});
  * 3. nothing flushes while an approval or a question is pending
@@ -36,15 +36,9 @@ import type { QueuedComposerMessage } from "./contracts";
 
 export interface QueueState {
   readonly messages: readonly QueuedComposerMessage[];
-  /**
-   * Bumped by {@link drainQueue}. A send that took a message before a drain and
-   * finishes its upload after it compares this to the value it captured and
-   * gives up.
-   */
-  readonly drainGeneration: number;
 }
 
-export const EMPTY_QUEUE: QueueState = { messages: [], drainGeneration: 0 };
+export const EMPTY_QUEUE: QueueState = { messages: [] };
 
 export function enqueue(
   state: QueueState,
@@ -122,8 +116,8 @@ export function holdAtFront(
 
 /**
  * Put a message back at the head, NOT held — for a send the host refused only
- * for the moment: a busy account switch's fence answers `TURN_NOT_IDLE`
- * (spec 2026-11-14 §3), and the message goes out at the next boundary after
+ * for the moment: a busy account switch's fence answers `TURN_NOT_IDLE`,
+ * and the message goes out at the next boundary after
  * the switch, as if it had never left. Placed as {@link holdAtFront} places.
  */
 export function requeueAtFront(
@@ -156,9 +150,8 @@ function placeAtFront(
 }
 
 /**
- * Remove and return every queued message, oldest first, and bump the drain
- * generation. **Interrupting returns every queued message to the composer**
- * rather than discarding it (§7.4).
+ * Remove and return every queued message, oldest first. **Interrupting returns
+ * every queued message to the composer** rather than discarding it.
  *
  * *T3: `queuedMessageStore.ts:141-152`.*
  */
@@ -170,7 +163,7 @@ export function drainQueue(state: QueueState): {
     return { state, messages: [] };
   }
   return {
-    state: { messages: [], drainGeneration: state.drainGeneration + 1 },
+    state: EMPTY_QUEUE,
     messages: [...state.messages]
   };
 }
@@ -178,7 +171,7 @@ export function drainQueue(state: QueueState): {
 /**
  * The newest finished tool call. Its id changing is the boundary a queued
  * message goes out on. Live arrays are ordered, but a snapshot loaded from disk
- * may not be, so pick by sequence rather than by position.
+ * may not be, so pick by `createdAt` rather than by position.
  *
  * *T3: `queuedMessageStore.ts:154-181`.*
  */
@@ -230,7 +223,7 @@ function isQueuedMessageDue(input: {
   message: Pick<QueuedComposerMessage, "queuedAfterToolActivityId" | "holdUntilUserAction">;
   phase: QueuePhase;
   latestToolActivityId: string | null;
-  /** Any open approval or question blocks the whole queue (§7.4). */
+  /** Any open approval or question blocks the whole queue. */
   hasPendingRequests?: boolean;
 }): boolean {
   if (input.message.holdUntilUserAction) {
@@ -261,7 +254,7 @@ export function nextDueQueuedMessage(
 }
 
 // ---------------------------------------------------------------------------
-// Steer versus queue (§7.4)
+// Steer versus queue
 // ---------------------------------------------------------------------------
 
 /**
@@ -269,8 +262,7 @@ export function nextDueQueuedMessage(
  *
  * Declared here — the module that acts on it — so it stays free of any
  * component import; `components/agent-chat/composer/composer-submission.ts`
- * (W13) and `lib/chat-prefs.ts` (the persisted setting) both re-export this
- * one. There is exactly one declaration; keep it that way.
+ * and `lib/chat-prefs.ts` (the persisted setting) import it.
  */
 export type FollowUpBehavior = "steer" | "queue";
 

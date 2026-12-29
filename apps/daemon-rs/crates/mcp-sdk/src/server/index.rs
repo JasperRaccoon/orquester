@@ -1,5 +1,5 @@
 //! Port of `@modelcontextprotocol/sdk/server/index.js`: the low-level server, where each request has a handler.
-use crate::shared::protocol::{Capabilities, Protocol, ProtocolOptions, RequestHandler, RequestHandlerExtra, RequestOptions, merge_capabilities, method_of, request_handler};
+use crate::shared::protocol::{Capabilities, Protocol, RequestHandler, RequestHandlerExtra, RequestOptions, merge_capabilities, method_of, request_handler};
 use crate::shared::transport::Transport;
 use crate::types::*;
 use rt::json::{self, Value, truthy, truthy_opt};
@@ -19,7 +19,6 @@ pub struct ServerOptions {
     pub capabilities: Option<ServerCapabilities>,
     /// How to use the server, told on `initialize`.
     pub instructions: Option<String>,
-    pub protocol: ProtocolOptions,
 }
 
 struct State {
@@ -59,7 +58,7 @@ impl Server {
             oninitialized: RefCell::default(),
             logging_levels: RefCell::default(),
         });
-        let server = Rc::new(Self { protocol: Protocol::new(state.clone(), options.protocol), state });
+        let server = Rc::new(Self { protocol: Protocol::new(state.clone()), state });
         let s = server.state.clone();
         server.answer(InitializeRequestSchema, move |request: InitializeRequest, _| {
             let result = s.initialize(request.params);
@@ -143,17 +142,8 @@ impl Server {
         }
         self.notification(Notification::new("notifications/message", json::to_value(&params))).await
     }
-    pub async fn send_resource_updated(&self, uri: &str) -> Result<()> {
-        self.notification(Notification::new("notifications/resources/updated", json!({ "uri": uri }))).await
-    }
-    pub async fn send_resource_list_changed(&self) -> Result<()> {
-        self.notification(Notification::new("notifications/resources/list_changed", None)).await
-    }
     pub async fn send_tool_list_changed(&self) -> Result<()> {
         self.notification(Notification::new("notifications/tools/list_changed", None)).await
-    }
-    pub async fn send_prompt_list_changed(&self) -> Result<()> {
-        self.notification(Notification::new("notifications/prompts/list_changed", None)).await
     }
 }
 fn checked(handler: RequestHandler) -> RequestHandler {
@@ -196,14 +186,6 @@ fn need(ok: bool, what: &str, method: &str) -> Result<()> {
     if ok { Ok(()) } else { Err(Error::new(format!("{what} (required for {method})"))) }
 }
 impl Capabilities for State {
-    fn assert_capability_for_method(&self, method: &str) -> Result<()> {
-        match method {
-            "sampling/createMessage" => need(self.client_can(&["sampling"]), "Client does not support sampling", method),
-            "elicitation/create" => need(self.client_can(&["elicitation"]), "Client does not support elicitation", method),
-            "roots/list" => need(self.client_can(&["roots"]), "Client does not support listing roots", method),
-            _ => Ok(()),
-        }
-    }
     fn assert_notification_capability(&self, method: &str) -> Result<()> {
         match method {
             "notifications/message" => need(self.can("logging"), "Server does not support logging", method),
@@ -228,15 +210,6 @@ impl Capabilities for State {
             "tasks/get" | "tasks/list" | "tasks/result" | "tasks/cancel" => need(self.can("tasks"), "Server does not support tasks capability", method),
             _ => Ok(()),
         }
-    }
-    fn assert_task_capability(&self, method: &str) -> Result<()> {
-        let path = match method {
-            "sampling/createMessage" => ["sampling", "createMessage"],
-            "elicitation/create" => ["elicitation", "create"],
-            _ => return need(self.client_can(&["tasks", "requests"]), "Client does not support task creation", method),
-        };
-        need(self.client_can(&["tasks", "requests"]), "Client does not support task creation", method)?;
-        need(self.client_can(&["tasks", "requests", path[0], path[1]]), &format!("Client does not support task creation for {method}"), method)
     }
     fn assert_task_handler_capability(&self, method: &str) -> Result<()> {
         let own = self.capabilities.borrow();

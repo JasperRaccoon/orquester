@@ -1,14 +1,14 @@
 /**
- * Agent host — the HTTP-over-unix-socket API the daemon proxies (spec §3.1,
- * §6.1–§6.3, §8).
+ * Agent host — the HTTP-over-unix-socket
+ * API the daemon proxies.
  *
- * Plain `node:http`, not Fastify: the §6.3 stream charges its 8 MiB budget on
+ * Plain `node:http`, not Fastify: the stream charges its 8 MiB budget on
  * the socket's own `drain`, which means the route needs the raw
  * {@link ServerResponse}. Everything else here is a thin translation of an
  * HTTP request into one orchestrator call.
  *
  * Auth is the 0600 token file, compared in constant time. `GET /health` is
- * answered **only after the command gate opens** (§3.1), so "the socket
+ * answered **only after the command gate opens**, so "the socket
  * answers" and "the host can take work" are the same fact — the daemon's probe
  * is the readiness probe.
  */
@@ -55,6 +55,7 @@ import {
   type ThreadSearchResponse,
   type TurnDiffResponse
 } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import type { AdapterLogger } from "../adapter.ts";
 import {
@@ -89,6 +90,7 @@ import { isAgentAdapterId } from "../adapters/index.ts";
 import { redactStderr } from "../support/stderr.ts";
 import { DeadlineExceededError, withDeadline } from "../support/deadline.ts";
 import type { Orchestrator } from "../orchestration/orchestrator.ts";
+import { THREAD_ID_PATTERN } from "../orchestration/ownership.ts";
 import { isMcpAppOperation } from "../mcp-apps.ts";
 import {
   type AgentHostThreadSummary,
@@ -96,7 +98,7 @@ import {
 } from "./extra-routes.ts";
 import { createThreadStream, type ThreadStream } from "./stream.ts";
 
-/** Command bodies are small; §4.1 caps `input` at 120 000 characters. */
+/** Command bodies are small; the contract caps `input` at 120 000 characters. */
 const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024;
 
 /**
@@ -110,9 +112,9 @@ const HEALTH_GATE_TIMEOUT_MS = 30_000;
 export interface AgentHostServerOptions {
   orchestrator: Orchestrator;
   /**
-   * The store, plus the staging dir W2's implementation exposes beyond the
-   * `ThreadStore` seam — a `.part` file written there is swept by the §5.1
-   * 1 h sweep, one written into `<appdir>/tmp` is swept by nothing.
+   * The store, plus the staging dir the store's implementation exposes
+   * beyond the `ThreadStore` seam — a `.part` file written there is swept
+   * by the 1 h sweep, one written into `<appdir>/tmp` is swept by nothing.
    */
   store: ThreadStore & { pendingAttachmentsDir?(): string };
   logger: AdapterLogger;
@@ -121,12 +123,12 @@ export interface AgentHostServerOptions {
   socketPath: string;
   /** `<appdir>/tmp` — `/tmp` is unavailable under `ProtectSystem=strict`. */
   tmpDir: string;
-  /** Collapsed to `~` in any message that leaves the host (§3.1 redaction). */
+  /** Collapsed to `~` in any message that leaves the host (redaction). */
   homeDirs?: readonly string[];
   /** Exact secrets the host injected, masked wherever they surface. */
   secretLiterals?: readonly string[];
   /**
-   * Confines the optional `cwd` of `POST /providers/:id/refresh` (§4.6.4),
+   * Confines the optional `cwd` of `POST /providers/:id/refresh`,
    * which otherwise becomes an arbitrary spawn cwd and readdir root.
    */
   isAllowedCwd?(cwd: string): boolean;
@@ -134,21 +136,21 @@ export interface AgentHostServerOptions {
   pid?: number;
   /** See `AgentHostHealthResponse.codeStamp`. */
   codeStamp?: string | null;
-  /** Called by `POST /stop`: writes the §3.3 markers before the response. */
+  /** Called by `POST /stop`: writes the markers before the response. */
   onStop(): Promise<AgentHostStopResponse>;
   /** Starts teardown only after the 200 response has been flushed. */
   afterStopResponse?(): void;
-  /** A watcher handle the provider registry's demand gate counts (§3.2). */
+  /** A watcher handle the provider registry's demand gate counts. */
   addProviderWatcher?(): () => void;
   /**
-   * Unified MCP design 2026-10-15 §9.3: apply a thread's new session-tool manifest
-   * (`agentHostRoutes.sessionToolsRefresh`). Absent → the route is not served (route-miss 404).
+   * Apply a thread's new session-tool manifest (`agentHostRoutes.sessionToolsRefresh`). Absent
+   * → the route is not served (route-miss 404).
    */
   sessionToolsRefresh?(threadId: string, body: SessionToolsRefreshRequest): Promise<SessionToolsRefreshResponse>;
-  /** Host updates (spec 2026-11-01 P2.3 R20): this host's generation on `/health`. Default 0. */
+  /** Host updates: this host's generation on `/health`. Default 0. */
   generation?: number;
   /**
-   * Host updates (P2.3 R18, R21): `POST /retire` and `POST /unretire` — the orchestrator's, plus
+   * Host updates: `POST /retire` and `POST /unretire` — the orchestrator's, plus
    * the host's shared caches (the thread index, the provider-snapshot cache). Absent: the
    * orchestrator's alone.
    */
@@ -160,7 +162,7 @@ export interface AgentHostServer {
   listen(): Promise<void>;
   close(): Promise<void>;
   /**
-   * Host updates (P2.3 R19): end every open event stream of a thread this host released — its
+   * Host updates: end every open event stream of a thread this host released — its
    * clients re-read it from the host that adopts it.
    */
   endThreadStreams(threadId: string): void;
@@ -213,6 +215,15 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
   response.end(payload);
 }
 
+function sendRefusal(
+  response: ServerResponse,
+  status: number,
+  code: AgentChatErrorCode,
+  message: string
+): void {
+  sendJson(response, status, { error: { code, message } });
+}
+
 function sendError(
   response: ServerResponse,
   error: unknown,
@@ -224,16 +235,10 @@ function sendError(
     sendJson(response, statusForCode(error.code), error.toEnvelope());
     return;
   }
-  // E9: a deadline is a REFUSAL, not an internal fault. Falling through to the
-  // 500 below told the client `COMMAND_REJECTED` with a status that §6.2 gives
-  // no retry rule for, so a slow first provider probe looked like a host bug.
-  //
-  // Which refusal depends on why we were waiting. Before the command gate
-  // opens, the host is still booting: §6.2 says `HOST_UNAVAILABLE`, whose
-  // contract is "retry the same `commandId` once the host is back", and whose
-  // rejection is deliberately NOT recorded as a receipt. After the gate, the
-  // host is up and this one step ran out of time, which is a 409 the client
-  // may surface and retry as a new command.
+  // A deadline is a refusal, not a fault. Before the command gate opens the
+  // host is still booting: HOST_UNAVAILABLE, so the client retries the same
+  // `commandId` and no receipt is recorded. After it, this step ran out of
+  // time: a 409 the client may retry as a new command.
   if (error instanceof DeadlineExceededError) {
     const code = hostReady() ? "COMMAND_REJECTED" : "HOST_UNAVAILABLE";
     sendJson(response, statusForCode(code), {
@@ -247,19 +252,20 @@ function sendError(
     return;
   }
   logger.error("agent-host: unhandled request failure", error);
-  sendJson(response, 500, {
-    error: {
-      code: "COMMAND_REJECTED",
-      // An unexpected `ENOENT … '/var/lib/orquester/daemon/agent/threads/<id>/
-      // meta.json'` would otherwise reach the browser verbatim: the stderr path
-      // collapses home paths and masks token shapes, and this is the one place
-      // the redaction boundary was asymmetric.
-      message: redact(error instanceof Error ? error.message : "Internal host error.")
-    }
-  });
+  // A raw fs error names host paths (`ENOENT … '/var/lib/orquester/…'`), and
+  // this message reaches the browser.
+  sendRefusal(
+    response,
+    500,
+    "COMMAND_REJECTED",
+    redact(error instanceof Error ? error.message : "Internal host error.")
+  );
 }
 
 const COMMAND_NAMES: ReadonlySet<string> = new Set(AGENT_CHAT_COMMAND_NAMES);
+
+/** `POST /goals/resume-sessions`: more threads than any host serves at once. */
+const MAX_RESUME_GOAL_SESSIONS = 1_000;
 
 /**
  * A thread id becomes a directory name (`threads/<id>/`), the target of a
@@ -270,11 +276,6 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set(AGENT_CHAT_COMMAND_NAMES);
  * percent-encoded `..`. One guard at the boundary is cheaper than trusting
  * every future caller.
  */
-const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-/** `POST /goals/resume-sessions`: more threads than any host serves at once. */
-const MAX_RESUME_GOAL_SESSIONS = 1_000;
-
 function isSafeThreadId(value: string): boolean {
   return THREAD_ID_PATTERN.test(value) && !value.split(/[/\\]/).includes("..");
 }
@@ -299,15 +300,6 @@ function clampedIntParam(
 /** `GET /search` without a `limit`. */
 const DEFAULT_SEARCH_RESULTS = 20;
 
-/**
- * `GET /threads/:id/prompts/:messageId`'s 404: the thread has no such prompt
- * — no such message, or not one the user sent. A code of its own for the
- * reason `ITEM_NOT_FOUND` has one: a host that predates the route answers the
- * miss as its generic 404 `THREAD_NOT_FOUND`. It is a read's answer, never a
- * command's.
- */
-const PROMPT_NOT_FOUND = "PROMPT_NOT_FOUND" satisfies AgentChatErrorCode;
-
 /** `?agentRows=on-demand` ({@link AGENT_ROWS_QUERY_PARAM}); any other value asks for nothing. */
 function parseAgentRows(url: URL): AgentRowsMode | undefined {
   return agentRowsModeOf(url.searchParams.get(AGENT_ROWS_QUERY_PARAM));
@@ -318,8 +310,7 @@ const MAX_AGENT_ID_CHARS = 512;
 
 /** The body of `POST …/agent-rows`, validated; throws `INVALID_COMMAND`. */
 function parseAgentRowsRequest(body: unknown): { streamId: string; agentIds: string[] } {
-  const record = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-  const { streamId, agentIds } = record;
+  const { streamId, agentIds } = asRecord(body) ?? {};
   if (typeof streamId !== "string" || streamId.length === 0 || streamId.length > 128) {
     throw new AgentChatCommandError("INVALID_COMMAND", "`streamId` is required.");
   }
@@ -402,8 +393,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       ...(options.homeDirs !== undefined ? { homeDirs: options.homeDirs } : {}),
       ...(options.secretLiterals !== undefined ? { literals: options.secretLiterals } : {})
     });
-  const streams = new Set<ThreadStream>();
-  /** The thread each open stream follows (host updates P2.3 R19: a release ends them). */
+  /** The open streams, and the thread each follows (a release ends them). */
   const streamThreads = new Map<ThreadStream, string>();
   /** The open streams that opted into on-demand agent rows, by their `streamId`. */
   const agentRowStreams = new Map<string, { threadId: string; stream: ThreadStream }>();
@@ -426,7 +416,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       throw new AgentChatCommandError("INVALID_COMMAND", "Attachment exceeds the 50 MiB limit.");
     }
     // The staging file lives in a directory the store's own `.part` sweeper
-    // walks, so the 1 h TTL of §5.1 is a real backstop rather than dead
+    // walks, so the 1 h TTL is a real backstop rather than dead
     // configuration — `<appdir>/tmp` is swept by nothing.
     const stagingDir = store.pendingAttachmentsDir?.() ?? options.tmpDir;
     await mkdir(stagingDir, { recursive: true });
@@ -451,13 +441,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
               "Attachment exceeds the 50 MiB limit."
             );
           }
-          await handle.write(buffer);
+          await handle.writeFile(buffer);
         }
       } finally {
         await handle.close();
       }
       // The bounds that matter are checked by the store against the STAT'd
-      // file, not against what the client claimed (§6.3).
+      // file, not against what the client claimed.
       const ref = await store.putAttachment({
         threadId,
         name,
@@ -480,14 +470,14 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     const header = Array.isArray(provided) ? provided[0] : provided;
     if (typeof header !== "string" || !constantTimeEquals(header, expectedAuth)) {
       // One identical answer for every failure mode.
-      sendJson(response, 401, { error: { code: "COMMAND_REJECTED", message: "Unauthorized." } });
+      sendRefusal(response, 401, "COMMAND_REJECTED", "Unauthorized.");
       return;
     }
 
     // ---- readiness --------------------------------------------------------
     if (path === agentHostRoutes.health && method === "GET") {
       // Answered only after the command gate opens: a bound socket is not
-      // readiness (§8). Bounded, though — the server runs with no request
+      // readiness. Bounded, though — the server runs with no request
       // timeout so the long-lived stream is never cut, which would otherwise
       // let a host whose gate never opens hang the daemon's readiness probe
       // forever instead of failing it.
@@ -497,14 +487,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           label: "agent-host/health"
         });
       } catch (error) {
-        sendJson(response, 503, {
-          error: {
-            code: "HOST_UNAVAILABLE",
-            message: redactMessage(
-              error instanceof Error ? error.message : "The agent host is not ready."
-            )
-          }
-        });
+        sendRefusal(
+          response,
+          503,
+          "HOST_UNAVAILABLE",
+          redactMessage(error instanceof Error ? error.message : "The agent host is not ready.")
+        );
         return;
       }
       const body: AgentHostHealthResponse = {
@@ -521,7 +509,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         codeStamp: options.codeStamp ?? null,
         providersRevision: orchestrator.providersChangeCount(),
         capabilities: { ...AGENT_HOST_CAPABILITIES },
-        // Host updates (P2.3 R20).
+        // Host updates.
         generation: options.generation ?? 0,
         retiring: orchestrator.isRetiring()
       };
@@ -535,7 +523,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     if (path === agentHostRoutes.providers && method === "GET") {
       const release = options.addProviderWatcher?.();
       // The demand gate counts a read as one tick of interest; the background
-      // loop stops again once nothing is watching (§3.2).
+      // loop stops again once nothing is watching.
       setTimeout(() => release?.(), 60_000).unref?.();
       const body: AgentProvidersResponse = {
         providers: orchestrator.providers(),
@@ -545,7 +533,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // Full-text search over every indexed thread (design 2026-09-23, C). Never
+    // Full-text search over every indexed thread. Never
     // a 503: without a usable index it answers `indexed: false`, which is what
     // the client renders "search is unavailable" from.
     if (path === agentHostRoutes.search && method === "GET") {
@@ -568,7 +556,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // Host updates (spec 2026-11-01 P2.3 R18, R21): repeatable, no body.
+    // Host updates: repeatable, no body.
     if (path === agentHostRoutes.retire && method === "POST") {
       const body: RetireHostResponse = options.onRetire
         ? await options.onRetire()
@@ -591,7 +579,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // Agent goals §5.7: a deploy's drain is waiting. Renews the hold lease and,
+    // A deploy's drain is waiting. Renews the hold lease and,
     // once continuing goals are all that is left in the way, holds every one
     // between its turns. No body is read: the request IS the renewal.
     if (path === agentHostRoutes.holdGoals && method === "POST") {
@@ -602,7 +590,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // Agent Profiles (spec 2026-10-18 §6.5): the prepared dirs live sessions launched from, which
+    // Agent Profiles: the prepared dirs live sessions launched from, which
     // the daemon's preparation GC must keep. In memory only; no body.
     if (path === agentHostRoutes.profileLeases && method === "GET") {
       const body: AgentHostProfileLeasesResponse = { preparedDirs: orchestrator.profileLeases() };
@@ -610,7 +598,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // Agent profile §4.8: OpenCode config changed; restart its idle servers so
+    // OpenCode config changed; restart its idle servers so
     // the next turn reads it (busy ones once they go idle). An optional
     // `poolKey` narrows it to that key's servers; anything else recycles all.
     if (path === agentHostRoutes.recycleIdleOpenCode && method === "POST") {
@@ -624,7 +612,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // Agent goals §5.7: the sessions a legacy handover stopped — on a host from
+    // The sessions a legacy handover stopped — on a host from
     // before the goal hold, at a turn boundary — resumed without a turn, so
     // Codex continues each goal by itself. A malformed body is refused whole;
     // an id that is not a safe thread id, or not this host's, is skipped.
@@ -654,9 +642,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     if (refreshMatch && method === "POST") {
       const adapterId = decodeURIComponent(refreshMatch[1]!);
       if (!isAgentAdapterId(adapterId)) {
-        sendJson(response, 404, {
-          error: { code: "THREAD_NOT_FOUND", message: `Unknown adapter '${adapterId}'.` }
-        });
+        sendRefusal(response, 404, "THREAD_NOT_FOUND", `Unknown adapter '${adapterId}'.`);
         return;
       }
       const requestBody = (await readJsonBody(request)) as { cwd?: unknown };
@@ -687,27 +673,23 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
 
     const threadMatch = /^\/threads\/([^/]+)(\/.*)?$/.exec(path);
     if (!threadMatch) {
-      sendJson(response, 404, {
-        error: { code: "THREAD_NOT_FOUND", message: `No route for ${method} ${path}.` }
-      });
+      sendRefusal(response, 404, "THREAD_NOT_FOUND", `No route for ${method} ${path}.`);
       return;
     }
     const threadId = decodeURIComponent(threadMatch[1]!);
     if (!isSafeThreadId(threadId)) {
-      sendJson(response, 400, {
-        error: { code: "INVALID_COMMAND", message: "Malformed thread id." }
-      });
+      sendRefusal(response, 400, "INVALID_COMMAND", "Malformed thread id.");
       return;
     }
     const rest = threadMatch[2] ?? "";
 
-    // Host updates (P2.3 R17): a foreign thread taken in — answered once it is servable.
+    // Host updates: a foreign thread taken in — answered once it is servable.
     if (rest === "/adopt" && method === "POST") {
       const body: AdoptThreadResponse = { adopted: await orchestrator.adoptThread(threadId) };
       sendJson(response, 200, body);
       return;
     }
-    // Host updates (P2.3 R16, R19): every other thread route answers 409 `THREAD_NOT_OWNED` for a
+    // Host updates: every other thread route answers 409 `THREAD_NOT_OWNED` for a
     // thread another host owns (a release or an adoption in flight is waited out first), and a
     // request of an owned one counts in flight until it is answered — a retiring host never
     // releases a thread under it. A fork only READS its parent, which may be another host's.
@@ -736,7 +718,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       if (method === "PUT") {
         const body = (await readJsonBody(request)) as { title?: unknown; seed?: unknown };
         const title = typeof body?.title === "string" ? body.title : undefined;
-        // `seed` = the client's auto-generated first-message title (§7.7), not
+        // `seed` = the client's auto-generated first-message title, not
         // a rename the user typed. It must stay replaceable by a provider
         // retitle, so it is carried through rather than collapsed into one
         // "the title changed" call.
@@ -750,18 +732,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       }
     }
 
-    // §3.4's account switch. Not in `COMMAND_NAMES`: the daemon owns the
-    // client-facing route and calls this with an identity it has already
-    // resolved, so nothing here re-reads the accounts store.
-    // Thread lineage (spec 2026-10-14 §6): `threadId` is the PARENT; the body
+    // Thread lineage: `threadId` is the PARENT; the body
     // names the child and the fork point.
     if (rest === "/fork" && method === "POST") {
       const body = (await readJsonBody(request)) as ForkHostThreadRequest;
       // The child's id becomes a directory name, as the parent's does.
       if (typeof body?.threadId !== "string" || !isSafeThreadId(body.threadId)) {
-        sendJson(response, 400, {
-          error: { code: "INVALID_COMMAND", message: "Malformed thread id." }
-        });
+        sendRefusal(response, 400, "INVALID_COMMAND", "Malformed thread id.");
         return;
       }
       const result: ForkHostThreadResponse = await orchestrator.forkThread(threadId, body);
@@ -769,6 +746,9 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
+    // The account switch. Not in `COMMAND_NAMES`: the daemon owns the
+    // client-facing route and calls this with an identity it has already
+    // resolved, so nothing here re-reads the accounts store.
     if (rest === "/identity" && method === "POST") {
       const body = (await readJsonBody(request)) as SetThreadIdentityRequest;
       const receipt = await orchestrator.setIdentity(threadId, body);
@@ -801,7 +781,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       });
       const problem = threadHeadQueryProblem(query);
       if (problem !== null) {
-        sendJson(response, 400, { error: { code: "INVALID_COMMAND", message: problem } });
+        sendRefusal(response, 400, "INVALID_COMMAND", problem);
         return;
       }
       const body: ThreadHeadResponse = await orchestrator.readThreadHead(threadId, query);
@@ -809,7 +789,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // A page of turns older than the retained window (design 2026-09-23, C).
+    // A page of turns older than the retained window.
     // `before` is opaque and passed through; the orchestrator decodes it and
     // treats a malformed one as a first-page request. 503 `INDEX_UNAVAILABLE`
     // without a usable index.
@@ -830,20 +810,11 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // The thread's own prompts, newest first (the right rail's History), only
-    // once the index holds the thread's whole log. Otherwise 200
-    // `indexed: false` — with `catchingUp: true` while a catch-up will close
-    // the gap (ask again shortly), without it when there is no usable index or
-    // the thread will not be caught up before the host restarts — and the
-    // client lists the prompts it holds. A read that failed is a 503
-    // `INDEX_UNAVAILABLE`, retryable: never an answer the client would keep.
-    // `before` is opaque and passed through; the index reads a malformed one
-    // as a first-page request. A page may hold fewer than `limit` prompts —
-    // none, even — with a `before` when its scan budget ran out; `before`
-    // null alone says there is nothing older. The user messages a revert
-    // drops go by the fold's own rule, over the whole log (the live fold
-    // counts its restoring pass over its retained window, and a log with no
-    // started turn — numbered by checkpoints — keeps none of them here).
+    // The thread's own prompts, newest first. 200 `indexed: false` when the
+    // index cannot answer for the whole log (`catchingUp: true`: ask again
+    // shortly); a failed read is a retryable 503 `INDEX_UNAVAILABLE`. `before`
+    // is opaque; only `before: null` means nothing older, as a page may hold
+    // fewer than `limit`.
     if (rest === "/prompts" && method === "GET") {
       const before = url.searchParams.get("before");
       const limit = clampedIntParam(url, "limit", {
@@ -874,12 +845,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         messageId
       );
       if (!body) {
-        sendJson(response, 404, {
-          error: {
-            code: PROMPT_NOT_FOUND,
-            message: `No prompt '${messageId}' in this thread: no such message, or not one the user sent.`
-          }
-        });
+        sendRefusal(
+          response,
+          404,
+          "PROMPT_NOT_FOUND",
+          `No prompt '${messageId}' in this thread: no such message, or not one the user sent.`
+        );
         return;
       }
       sendJson(response, 200, body);
@@ -905,9 +876,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         throw new AgentChatCommandError("THREAD_NOT_FOUND", `Thread '${threadId}' was not found.`);
       }
       if (outcome === "closed") {
-        sendJson(response, 404, {
-          error: { code: "STREAM_NOT_FOUND", message: "That stream is no longer open; ask on the next one." }
-        });
+        sendRefusal(response, 404, "STREAM_NOT_FOUND", "That stream is no longer open; ask on the next one.");
         return;
       }
       const body: AgentRowsResponse = { ok: true };
@@ -938,9 +907,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       const ignoreWhitespace = flag === "1" || flag === "true";
       const result = await orchestrator.readTurnDiff(threadId, turnCount, { ignoreWhitespace });
       if (!result) {
-        sendJson(response, 404, {
-          error: { code: "THREAD_NOT_FOUND", message: `No checkpoint for turn ${turnCount}.` }
-        });
+        sendRefusal(response, 404, "THREAD_NOT_FOUND", `No checkpoint for turn ${turnCount}.`);
         return;
       }
       const body: TurnDiffResponse = result;
@@ -953,9 +920,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       const itemId = decodeURIComponent(itemMatch[1]!);
       const item = await orchestrator.readItem(threadId, itemId);
       if (!item) {
-        sendJson(response, 404, {
-          error: { code: "THREAD_NOT_FOUND", message: `No item '${itemId}'.` }
-        });
+        sendRefusal(response, 404, "THREAD_NOT_FOUND", `No item '${itemId}'.`);
         return;
       }
       const body: ThreadItemResponse = { item };
@@ -981,12 +946,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           ? await orchestrator.readToolOutput(threadId, itemId)
           : await orchestrator.readToolOutputWindow(threadId, itemId, window);
       if (!body) {
-        sendJson(response, 404, {
-          error: {
-            code: "ITEM_NOT_FOUND",
-            message: `No tool call behind item '${itemId}': no such item, or it is not a tool call.`
-          }
-        });
+        sendRefusal(
+          response,
+          404,
+          "ITEM_NOT_FOUND",
+          `No tool call behind item '${itemId}': no such item, or it is not a tool call.`
+        );
         return;
       }
       sendJson(response, 200, body);
@@ -998,7 +963,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // One request of an MCP App (spec 2026-10-14 §3): the app is the one the
+    // One request of an MCP App: the app is the one the
     // body's `itemId` row carries, its server that row's own, the request run
     // through the thread's live provider session (`mcp-apps.ts`). Additive: a
     // host that predates it answers its generic route-miss 404.
@@ -1014,8 +979,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // Unified MCP §9.3: the daemon's new manifest for this thread. Applied
-    // in-session where the provider re-lists, else at the session's next idle point; never a turn.
+    // The daemon's new manifest for this thread. Applied in-session where the provider re-lists,
+    // else at the session's next idle point; never a turn.
     if (rest === "/session-tools/refresh" && method === "POST" && options.sessionToolsRefresh) {
       const body = (await readJsonBody(request)) as Partial<SessionToolsRefreshRequest> | null;
       const manifest = body?.manifest;
@@ -1047,9 +1012,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         };
         sendJson(response, 200, body);
       } catch {
-        sendJson(response, 404, {
-          error: { code: "THREAD_NOT_FOUND", message: `No attachment '${attachmentId}'.` }
-        });
+        sendRefusal(response, 404, "THREAD_NOT_FOUND", `No attachment '${attachmentId}'.`);
       }
       return;
     }
@@ -1062,9 +1025,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    sendJson(response, 404, {
-      error: { code: "THREAD_NOT_FOUND", message: `No route for ${method} ${path}.` }
-    });
+    sendRefusal(response, 404, "THREAD_NOT_FOUND", `No route for ${method} ${path}.`);
   };
 
   /**
@@ -1083,11 +1044,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     const stream = createThreadStream({
       response,
       hostInstanceId,
-      subscribe: (listener, onHistoryImport) =>
-        orchestrator.subscribe(threadId, {
-          onEvents: listener,
-          ...(onHistoryImport ? { onHistoryImport } : {})
-        }),
+      subscribe: (onEvents, onHistoryImport) => orchestrator.subscribe(threadId, { onEvents, onHistoryImport }),
       ...(streamId !== undefined
         ? { agentRows: { streamId, frame: (agentIds) => orchestrator.agentRowsFrame(threadId, agentIds) } }
         : {}),
@@ -1105,13 +1062,11 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         }));
       },
       onClose: () => {
-        streams.delete(stream);
         streamThreads.delete(stream);
         if (streamId !== undefined) agentRowStreams.delete(streamId);
         releaseWatcher?.();
       }
     });
-    streams.add(stream);
     streamThreads.set(stream, threadId);
     if (streamId !== undefined) agentRowStreams.set(streamId, { threadId, stream });
     await stream.start();
@@ -1133,11 +1088,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
   const server = createServer((request, response) => {
     void route(request, response).catch((error: unknown) => {
       if (response.headersSent) {
-        try {
-          response.end();
-        } catch {
-          // Already gone.
-        }
+        response.end();
         logger.warn("agent-host: request failed after headers were sent", error);
         return;
       }
@@ -1169,8 +1120,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       // perms (`srwxr-xr-x` at the usual 022) and another local user can
       // `connect()`. They would still need the 0600 token, but the window is
       // avoidable: create it under a 0077 umask and restore afterwards.
-      const previousUmask =
-        typeof process.umask === "function" ? process.umask(0o077) : undefined;
+      const previousUmask = process.umask(0o077);
       try {
         await new Promise<void>((resolve, reject) => {
           server.once("error", reject);
@@ -1180,19 +1130,16 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           });
         });
       } finally {
-        if (previousUmask !== undefined) {
-          process.umask(previousUmask);
-        }
+        process.umask(previousUmask);
       }
       if (!socketPath.startsWith("\\\\.\\pipe\\")) {
         await chmod(socketPath, 0o600).catch(() => undefined);
       }
     },
     async close(): Promise<void> {
-      for (const stream of [...streams]) {
+      for (const stream of [...streamThreads.keys()]) {
         stream.close("host");
       }
-      streams.clear();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
         // Long-lived NDJSON responses would otherwise hold `close()` open, the

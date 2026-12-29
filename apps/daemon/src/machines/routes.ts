@@ -1,5 +1,5 @@
 /**
- * The machines routes (`machineRoutes`, tailnet machines spec §4.1, §4.2, §4.8), on both transports
+ * The machines routes (`machineRoutes`), on both transports
  * (the bearer hook gates remote HTTP like every other route).
  *
  * Who asks is the request's server-stamped principal: `user` is the owner and sees every machine;
@@ -33,17 +33,17 @@ import {
   type RestartMachineResponse,
   type WakeMachineResponse
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { MachineRegistry, MachineViewer } from "./registry.ts";
-import { MachineStoreReadOnlyError } from "./store.ts";
+import { MachineStoreError } from "./store.ts";
 
 /** What removal needs from the box service. */
 export interface MachineRemoval {
   /** Unpair a paired machine (`ByoMachines.remove`): uninstall, revoke, delete the record. */
-  removeBox(boxId: string): Promise<{ uninstalled: boolean }>;
-  /** Every bring-your-own box id now (to find the one "Pair over SSH" created). */
-  byoBoxIds(): string[];
+  removeBox(boxId: string): Promise<{ uninstalled: boolean; leftovers?: string[] }>;
   /** Whether the Ephemeral AI VMs plugin is on (pairing needs it). */
   pairingEnabled(): boolean;
 }
@@ -68,8 +68,6 @@ class MachineRouteError extends Error {
 
 const notFound = (): MachineRouteError => new MachineRouteError(404, "MACHINE_NOT_FOUND", "No such machine.");
 const invalid = (message: string): MachineRouteError => new MachineRouteError(400, "MACHINE_INVALID_REQUEST", message);
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 /** An `~/.ssh/config` host alias or SSH user: one token, no options, no shell. */
 const SSH_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 const FINGERPRINT = /^SHA256:[A-Za-z0-9+/=]{20,100}$/;
@@ -96,7 +94,7 @@ function parseUpdate(body: unknown): { visibility?: MachineVisibility; capabilit
     if (!isRecord(body.capabilities)) throw invalid("`capabilities` must be an object.");
     const capabilities: Partial<MachineCapabilities> = {};
     for (const [key, value] of Object.entries(body.capabilities)) {
-      if (!(MACHINE_CAPABILITIES as readonly string[]).includes(key)) throw invalid(`Unknown capability "${key.slice(0, 40)}".`);
+      if (!(MACHINE_CAPABILITIES as readonly string[]).includes(key)) throw invalid(`Unknown capability "${headChars(key, 40)}".`);
       if (typeof value !== "boolean") throw invalid(`\`capabilities.${key}\` must be true or false.`);
       capabilities[key as keyof MachineCapabilities] = value;
     }
@@ -211,7 +209,9 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
         return await run(request);
       } catch (error) {
         if (error instanceof MachineRouteError) return reply.code(error.status).send({ code: error.code, message: error.message });
-        if (error instanceof MachineStoreReadOnlyError) return reply.code(409).send({ code: "MACHINE_INVALID_REQUEST", message: error.message });
+        if (error instanceof MachineStoreError) {
+          return error.readOnly ? reply.code(409).send({ code: "MACHINE_INVALID_REQUEST", message: error.message }) : reply.code(500).send({ code: "MACHINES_ERROR", message: error.message });
+        }
         const box = error as { status?: unknown; code?: unknown; message?: unknown } | null;
         if (box && box.code === "BOX_IN_USE" && typeof box.message === "string") return reply.code(409).send({ code: "MACHINE_IN_USE", message: box.message });
         logger.error("[machines] a route failed", error instanceof Error ? error.message : String(error));
@@ -264,10 +264,28 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
     handle(async (request: IdRequest): Promise<RemoveMachineResponse> => {
       const machine = ownerMachine(request, "removes a machine");
       if (machine.self) throw new MachineRouteError(409, "MACHINE_UNSUPPORTED", "The machine Orquester runs on can't be removed.");
-      let uninstalled = false;
-      if (machine.boxId !== null) ({ uninstalled } = await boxes.removeBox(machine.boxId));
-      await registry.resetMachine(machine.id);
-      return { uninstalled, problems: [] };
+      if (machine.boxId === null) {
+        await registry.resetMachine(machine.id);
+        return { uninstalled: false, problems: [] };
+      }
+      const { uninstalled, leftovers } = await boxes.removeBox(machine.boxId);
+      // The machine is unpaired whatever else fails: what is left to do is reported, not thrown.
+      const problems: MachineProblem[] = [];
+      if (leftovers) {
+        problems.push({
+          code: "sudo-unavailable",
+          machineId: machine.id,
+          message: `${machine.name} could not delete files Orquester added, because its account has no passwordless sudo: ${leftovers.join(", ")}.`,
+          fix: `Delete them on ${machine.name} with sudo.`
+        });
+      }
+      try {
+        await registry.resetMachine(machine.id);
+      } catch (error) {
+        if (!(error instanceof MachineStoreError)) throw error;
+        problems.push({ code: "settings-not-saved", machineId: machine.id, message: `${machine.name} was removed, but the reset of its settings was not saved. ${error.message}` });
+      }
+      return { uninstalled, problems };
     })
   );
 
@@ -279,7 +297,7 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
       if (byoKindOfMachineOs(machine.os) === null) throw new MachineRouteError(409, "MACHINE_UNSUPPORTED", `${machine.name} runs an OS Orquester can't pair (Linux, macOS and Windows can be).`);
       if (machine.boxId !== null && machine.state !== "pairing") throw new MachineRouteError(409, "MACHINE_ALREADY_PAIRED", `${machine.name} is paired already.`);
       const pairRequest = parsePairRequest(request.body);
-      // The overrides given replace the saved ones (spec §4.2.1), whatever the outcome: a field left
+      // The overrides given replace the saved ones, whatever the outcome: a field left
       // blank means this server's SSH setup, so a value saved by an earlier attempt is cleared.
       const overrides = { user: null, port: null, identityFile: null, alias: null, ...parseSshOverrides(request.body ?? {}, false) };
       await registry.updatePolicy(machine.id, { ssh: overrides });
@@ -301,15 +319,11 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
         });
       }
       if (!registry.beginPairing(machine.id)) throw new MachineRouteError(409, "MACHINE_PAIRING_IN_PROGRESS", `${machine.name} is being paired already.`);
-      const before = new Set(boxes.byoBoxIds());
       try {
         const target = registry.target(machine.id);
         if (!target) throw notFound();
         const outcome = await port.pairOverSsh(target, pairRequest);
         if (outcome.status !== "pairing") return outcome;
-        // The record the bootstrap created is this machine's, before its orq-agent ever connects.
-        const created = boxes.byoBoxIds().filter((id) => !before.has(id));
-        if (created.length === 1) await registry.linkBox(machine.id, created[0]!);
         return { status: "pairing", machine: registry.get(machine.id) ?? outcome.machine };
       } finally {
         registry.endPairing(machine.id);

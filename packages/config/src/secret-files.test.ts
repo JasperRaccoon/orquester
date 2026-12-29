@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   isSecretBlobSha256,
+  parseRepoIdentitiesConfig,
+  parseSavedPromptsConfig,
+  parseSecretsFile,
   parseSecretVaultsConfig,
+  parseWorkflowStateFile,
   secretVaultRecordSchema,
   serializeSecretVaultsFile
 } from "./index.ts";
@@ -135,6 +139,23 @@ test("a repeated (workspace, repoKey) keeps the first and sets the rest aside", 
   assert.deepEqual(plain(parsed.vaults.map((v) => v.excluded)), [[".env.test"], [".env.test"]]);
   assert.deepEqual(parsed.vaults.map((v) => v.workspace), ["acme", "b"]);
   assert.deepEqual(parsed.rejected, [second]);
+});
+
+test("a repo key stored under altssh.gitlab.com reads as gitlab.com's, unless that would hide another record", () => {
+  const old = { repoKey: "altssh.gitlab.com/acme/site" };
+  const today = { repoKey: "gitlab.com/acme/site" };
+  const { vaults, rejected } = parseSecretVaultsConfig({ version: 1, vaults: [vault(old), vault({ ...old, workspace: "b" }), vault(today)] });
+  assert.deepEqual(vaults.map((v) => [v.workspace, v.repoKey]), [["acme", old.repoKey], ["b", today.repoKey], ["acme", today.repoKey]]);
+  assert.deepEqual(rejected, []);
+
+  const at = { createdAt: "2026-10-19T09:00:00.000Z", updatedAt: "2026-10-19T09:00:00.000Z" };
+  const secret = { id: "sec_aaaaaaaaaa", name: "TOKEN", projectPath: "/ws/acme/site", value: "v", ...old, ...at };
+  assert.equal(parseSecretsFile({ secrets: [secret] }).secrets[0]?.repoKey, today.repoKey);
+  assert.equal(parseRepoIdentitiesConfig({ identities: [{ ...old, label: "Site", ...at }] }).identities[0]?.repoKey, today.repoKey);
+  const prompt = { id: "p", title: "T", body: "b", projectPath: "/ws/acme/site", ...old, ...at };
+  assert.equal(parseSavedPromptsConfig({ prompts: [prompt] }).prompts[0]?.repoKey, today.repoKey);
+  const cursor = { repoKey: `${old.repoKey}|anonymous`, eventKey: "push" };
+  assert.equal(parseWorkflowStateFile({ git: { "w:n": cursor } }).git["w:n"]?.repoKey, `${today.repoKey}|anonymous`);
 });
 
 test("the outer shape throws", () => {

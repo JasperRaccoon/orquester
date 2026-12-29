@@ -7,12 +7,12 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import { parseForgeLink, type ForgeLink, type GitHubLinkPreview } from "@orquester/api";
 
+import { installDom, matchMediaStub } from "../../../testing/dom";
 import type { ApiClient } from "../../../lib/api-client";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -21,58 +21,16 @@ let ForgeLinkPill: typeof import("./ForgeLinkPill").ForgeLinkPill;
 let OrquesterProvider: typeof import("../../../context/orquester-context").OrquesterProvider;
 let AppChatHostProvider: typeof import("../chat-host-app").AppChatHostProvider;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "Element",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "PointerEvent",
-  "FocusEvent",
-  "Event",
-  "localStorage",
-  "getComputedStyle",
-  "requestAnimationFrame",
-  "cancelAnimationFrame"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub() });
+// jsdom lacks PointerEvent; a MouseEvent carries what React reads.
+Object.assign(globalThis, { PointerEvent: MouseEvent });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = () => ({
-    matches: false,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value =
-      (dom.window as unknown as Record<string, unknown>)[name] ??
-      // Older jsdom builds lack PointerEvent; a MouseEvent carries what React reads.
-      (name === "PointerEvent" ? (dom.window as unknown as Record<string, unknown>).MouseEvent : undefined);
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ForgeLinkPill } = await import("./ForgeLinkPill"));
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   ({ AppChatHostProvider } = await import("../chat-host-app"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const PR_URL = "https://github.com/acme/app/pull/12";
@@ -112,7 +70,7 @@ describe("forge link pill", () => {
   let answer: () => Promise<{ preview: GitHubLinkPreview }>;
 
   beforeEach(() => {
-    mock.timers.enable({ apis: ["setTimeout"] });
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-10-03T00:00:00Z") });
     const mount = document.createElement("div");
     document.body.replaceChildren(mount);
     root = createRoot(mount);
@@ -234,6 +192,53 @@ describe("forge link pill", () => {
     assert.equal(pill().dataset.forgeState, "neutral");
     assert.match(card()?.textContent ?? "", /rate limit/);
     assert.match(card()?.textContent ?? "", /Pull request acme\/app#12/);
+  });
+
+  it("asks again on hover once a failure is due its retry or the preview is stale", async () => {
+    let enterViewport = (): void => assert.fail("the pill is not observed");
+    class ObserverStub {
+      constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean; target: Element }>) => void) {}
+      observe(target: Element): void {
+        enterViewport = () => this.callback([{ isIntersecting: true, target }]);
+      }
+      unobserve(): void {}
+    }
+    Object.defineProperty(globalThis, "IntersectionObserver", { value: ObserverStub, configurable: true });
+    const dismiss = () => act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    try {
+      answer = async () => {
+        throw Object.assign(new Error("rate limited"), { status: 429, body: { code: "RATE_LIMITED", retryAfterMs: 60_000 } });
+      };
+      await render(createElement(ForgeLinkPill, { link: link(PR_URL) }));
+      await act(async () => enterViewport());
+      assert.equal(calls.length, 1);
+
+      answer = async () => ({ preview: { ...MERGED, state: "open" } as GitHubLinkPreview });
+      await hover("mouse");
+      assert.equal(calls.length, 1, "not before the retry time");
+      await dismiss();
+      mock.timers.tick(60_000);
+      await hover("mouse");
+      assert.equal(calls.length, 2);
+      assert.equal(pill().dataset.forgeState, "open");
+
+      answer = async () => ({ preview: MERGED });
+      await dismiss();
+      mock.timers.tick(2 * 60_000);
+      assert.equal(calls.length, 2, "closing the card asks nothing");
+      await hover("mouse");
+      assert.equal(calls.length, 3);
+      assert.equal(pill().dataset.forgeState, "merged");
+    } finally {
+      delete (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
+    }
+  });
+
+  it("the card names a GitLab merge request with !, as the pill does", async () => {
+    await render(createElement(ForgeLinkPill, { link: link("https://gitlab.com/g/p/-/merge_requests/42") }));
+    await hover("mouse");
+    assert.match(card()?.textContent ?? "", /g\/p!42.*GitLab merge request g\/p!42/);
+    assert.doesNotMatch(card()?.textContent ?? "", /#42/);
   });
 
   it("never reads links that have no preview, but still shows their card", async () => {

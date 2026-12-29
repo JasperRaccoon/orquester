@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/cooldowns.ts
 //!
-//! Account cooldowns (spec §5.4 step 1). An account that hit a usage limit (or failed to sign in) is cooled down in
+//! Account cooldowns. An account that hit a usage limit (or failed to sign in) is cooled down in
 //! `workflow-state.json`, keyed `<family>:<accountId>` (`cooldown_key`), and every workflow's selection skips it until then: the same
 //! account is not burnt again by the next block or the next run. `list()` serves only the active ones; expired ones are pruned on every
 //! write.
@@ -96,7 +96,7 @@ fn cooldown_until(input: &CooldownInput<'_>) -> Date {
 }
 
 /// The record `CooldownStore::set` takes. Until when an account cools down:
-///   - auth failure: now + 1 h (the account is also unusable for the rest of the run: the engine's `exclude` set, not this);
+///   - auth failure: now + 1 h (the account is also unusable for the rest of the run: the engine's `unusable` keys, not this);
 ///   - usage limit: the provider's `resets_at` when it is in the future and at most 8 days out; else `usage_reset_at` under the same
 ///     bounds; else now + 1 h, doubled for every earlier cooldown the same block gave the same key (`strikes`: 1 h, 2 h, then 4 h at
 ///     most), so a wait-for-reset on an account that never names its reset does not wake every hour to hit the same limit again.

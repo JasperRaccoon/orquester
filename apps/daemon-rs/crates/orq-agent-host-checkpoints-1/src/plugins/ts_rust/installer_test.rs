@@ -5,7 +5,7 @@
 use super::*;
 use crate::plugins::testing::{FakeRegistry, PublishOptions, fake_registry, publish};
 use rt::abort::AbortController;
-use rt::fetch::{Response, ResponseInit};
+use rt::fetch::{Response, ResponseInit, fetch_fn, override_fetch};
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
 use std::cell::RefCell;
@@ -22,14 +22,14 @@ struct Setup {
 }
 fn setup() -> Setup {
     let root = temp_dir("orq-ts-rust-installer-");
-    Setup { plugin_dir: root.join("plugins/ts-rust"), root, registry: fake_registry(None, None, None) }
+    Setup { plugin_dir: root.join("plugins/ts-rust"), root, registry: fake_registry(None, None) }
 }
 
 fn env(entries: &[(&str, &str)]) -> Env {
     entries.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
 }
 fn options(env: Env, signal: AbortSignal) -> InstallTsRustOptions {
-    InstallTsRustOptions { platform: Some("linux".to_owned()), env, signal, smoke_test_timeout_ms: None }
+    InstallTsRustOptions { platform: Some("linux".to_owned()), env, signal }
 }
 async fn resolve(fetch_json: &FetchJson) -> Result<TsRustRelease> {
     resolve_ts_rust_release(&TSC_RS_ENGINE, PKG, fetch_json, AbortSignal::never(), None).await
@@ -161,7 +161,7 @@ async fn an_install_puts_the_lib_dir_in_versions() {
 async fn tsrs_an_install_puts_the_whole_package_in_versions() {
     let root = temp_dir("orq-ts-rust-installer-");
     let engine_dir = root.join("plugins/ts-rust/tsrs");
-    let registry = fake_registry(None, Some(&TSRS_ENGINE), None);
+    let registry = fake_registry(Some(&TSRS_ENGINE), None);
     publish(&registry, &root, TSRS_VERSION, PublishOptions::default()).await.unwrap();
     registry.latest.replace(TSRS_VERSION.to_owned());
     let smoked: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -341,15 +341,16 @@ async fn run_version_command_output_exit_and_missing() {
     assert_eq!(missing.spawn_error.as_deref(), Some("ENOENT"));
 }
 
-/// Not in TS: the registry access itself, over an injected fetch.
+/// Not in TS: the registry access itself, over a replaced global fetch.
 #[rt::test]
-async fn the_deps_over_an_injected_fetch() {
+async fn the_default_deps_over_the_global_fetch() {
     let root = temp_dir("orq-ts-rust-fetch-");
-    let deps = ts_rust_installer_deps_with_fetch(Some(rt::fetch::fetch_fn(async |url: String, _| match url.as_str() {
+    let deps = default_ts_rust_installer_deps();
+    let _fetch = override_fetch(fetch_fn(async |url: String, _| match url.as_str() {
         "https://r/json" => Response::from_json(&json!({ "version": "1.0.0" }), ()),
         "https://r/tgz" => Response::new("bytes", ()),
         _ => Response::new("gone", ResponseInit { status: 404, ..Default::default() }),
-    })));
+    }));
     let json = (deps.fetch_json)("https://r/json".to_owned(), AbortSignal::never()).await.unwrap();
     assert_eq!(json, json!({ "version": "1.0.0" }));
     let dest = root.join("package.tgz");

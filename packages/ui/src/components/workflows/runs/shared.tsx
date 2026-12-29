@@ -4,7 +4,7 @@
  * clock for live durations, and the narrow API the run components call.
  */
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import {
   Ban,
   CircleCheck,
@@ -21,8 +21,9 @@ import {
 import type { WorkflowRunSummary } from "@orquester/api";
 
 import type { ApiClient } from "../../../lib/api-client";
+import { useNow as useClock } from "../../../lib/boxes/hooks";
 import { cn } from "../../../lib/cn";
-import { runTriggerText, type RunTone } from "../../../lib/workflows/format";
+import { runTriggerText } from "../../../lib/workflows/format";
 import type { WorkflowsApi } from "../../../lib/workflows/store";
 import type { StatusIcon, StatusView } from "../../../lib/workflows/run-view";
 import { ActivityPulse } from "../../ui/activity-pulse";
@@ -35,7 +36,6 @@ export type WorkflowRunsApi = WorkflowsApi &
   Pick<
     ApiClient,
     | "getWorkflowNodeOutput"
-    | "openWorkflowNodeLog"
     | "readWorkflowNodeLogWindow"
     | "cancelWorkflowRun"
     | "deleteWorkflowRunTempProject"
@@ -91,8 +91,6 @@ const ICONS: Record<Exclude<StatusIcon, "running">, LucideIcon> = {
  */
 export const StatusGlyph: React.FC<{
   icon: StatusIcon;
-  /** Kept for callers that hold a whole `StatusView`; the icon decides the colour. */
-  tone?: RunTone;
   size?: number;
   asks?: boolean;
   className?: string;
@@ -121,30 +119,12 @@ export const StatusGlyph: React.FC<{
  * (relative times).
  */
 export function useNow(live: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), live ? 1_000 : 30_000);
-    return () => clearInterval(timer);
-  }, [live]);
-  return now;
+  return useClock(live ? 1_000 : 30_000);
 }
 
 /** A section label inside a run panel ("Account", "Passes"). */
-export const RunSectionLabel: React.FC<{ children: React.ReactNode; className?: string; aside?: React.ReactNode }> = ({
-  children,
-  className,
-  aside
-}) => (
-  <div className={cn("flex items-center gap-2", className)}>
+export const RunSectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="flex items-center">
     <span className="text-xs font-medium text-neutral-400">{children}</span>
-    {aside ? <span className="ml-auto flex items-center gap-1">{aside}</span> : null}
   </div>
 );
-
-/** Text of an unknown error, for a failed action's inline message. */
-export function errorText(error: unknown, fallback = "Something went wrong."): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === "string" && error.trim()) return error;
-  return fallback;
-}

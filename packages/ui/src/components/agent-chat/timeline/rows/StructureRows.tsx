@@ -1,8 +1,10 @@
 import React from "react";
 import { ClipboardList, Download, Minimize2, Target } from "lucide-react";
 
+import { clipGoalText } from "@orquester/api/agent-chat";
+
 import { cn } from "../../../../lib/cn";
-import { clipGoalText } from "../../../../lib/agent-chat/goal.logic";
+import { downloadBlob } from "../../../../lib/files";
 import type { AgentChatTimelineRow } from "../../../../lib/agent-chat/contracts";
 import { wholePlanMarkdown } from "../../../../lib/agent-chat/plan.logic";
 import {
@@ -26,7 +28,6 @@ import { Badge } from "../../../ui/badge";
 import { Button } from "../../../ui/button";
 import { Unfold } from "../Unfold";
 import { TRAIL_LINE, TrailSlot } from "./Trail";
-import { compactRequestLabel } from "../row-chrome";
 import { useTimelineRowContext } from "../context";
 import { ChatMarkdown } from "../markdown/ChatMarkdown";
 import { QUOTE_SOURCE_ATTR } from "../quote-selection";
@@ -35,24 +36,10 @@ import { ChangedFilesCard } from "./ChangedFilesCard";
 type Row<K extends AgentChatTimelineRow["kind"]> = Extract<AgentChatTimelineRow, { kind: K }>;
 
 /**
- * A hairline that carries a centred label: "everything above this was
- * summarised".
- *
- * Three markers exist and only two reach this row: `compacted` is this
- * hairline, `compaction-failed` is the same hairline in the danger tone with
- * the provider's own reason under it — the conversation is *unchanged* after a
- * failure and the user has to be able to tell that from a successful one —
- * and `compacting` never projects a row at all (it is the live placeholder's
- * label; see `rows.logic.ts`).
- *
- * A successful marker also **carries the provider's summary**, and this row is
- * the only place it can be read: after a compaction it is the agent's entire
- * memory of the conversation above, and everything else is gone. Collapsed by
- * default, exactly as the CLI's own `ctrl+o` keeps it — the marker is a
- * divider, not a wall of text — and rendered as markdown, because that is what
- * the provider wrote. A summary long enough to have met §5.6's wire cap says
- * so and offers the full read (`GET …/items/:itemId`, the same path a
- * truncated tool output uses).
+ * A centred-label hairline. A failed compaction uses the danger tone and shows the provider's
+ * reason: the conversation is unchanged. `compacting` never projects a row (`rows.logic.ts`). The
+ * provider's summary, the agent's whole memory of what is above, starts collapsed; one cut at the
+ * wire cap offers the full read.
  */
 export const CompactionRow = React.memo(function CompactionRow({
   row
@@ -110,7 +97,7 @@ export const CompactionRow = React.memo(function CompactionRow({
 });
 
 /**
- * A goal's landmark in the conversation (goals §8.4): set, checked, paused,
+ * A goal's landmark in the conversation: set, checked, paused,
  * resumed, stopped, achieved, failed, cleared. The compaction marker's
  * hairline, carrying a target — it is the same kind of fact, something about
  * the thread as a whole that happened HERE — and never `progress`, which only
@@ -145,42 +132,6 @@ export const GoalMarkerRow = React.memo(function GoalMarkerRow({
       {stats !== null ? (
         <p className="ac-tabular pb-0.5 text-center text-xs text-neutral-500">{stats}</p>
       ) : null}
-    </div>
-  );
-});
-
-/**
- * The user's own `/compact` submission (§4.6.5(b)).
- *
- * The host persists the command verbatim as a user message so the thread's
- * record is exactly what was sent; the timeline re-recognises it by string
- * comparison and renders **a compaction marker rather than a bubble** — a
- * literal `/compact` speech bubble reads as the user talking to the agent,
- * which is the one thing it is not.
- *
- * The marker that follows it carries the before/after token counts, so this one
- * deliberately says only that the compaction was asked for: request, then
- * result. It is styled as the same hairline so the pair reads as one event.
- * *T3: `ChatView.tsx:735-738` (`isCompactCommandMessage`) excludes the message
- * and places the marker in its stead.*
- */
-export const CompactRequestRow = React.memo(function CompactRequestRow({
-  row
-}: {
-  row: Row<"message">;
-}): React.ReactElement {
-  // Idle compaction's own `/compact` reads as automatic.
-  const label = compactRequestLabel(row.message);
-  return (
-    <div
-      role="separator"
-      aria-label={label}
-      className="ac-hairline py-1 text-xs text-neutral-400"
-    >
-      <span className="flex min-w-0 items-center gap-1.5 text-center">
-        <Minimize2 size={12} strokeWidth={1.8} aria-hidden className="shrink-0" />
-        <span className="min-w-0">{label}</span>
-      </span>
     </div>
   );
 });
@@ -220,11 +171,8 @@ export const TurnFoldRow = React.memo(function TurnFoldRow({
  * stands still on purpose: what is happening now is the trail's last row, and
  * the pulse is there.
  *
- * A compaction also **drops the elapsed ticker** and grows an indeterminate
- * bar. The timer is the honest readout for a turn whose rows keep arriving; a
- * compaction produces no rows for minutes, so a climbing number beside a
- * frozen timeline is exactly what made the owner think the thread had hung.
- * The bar says "still moving" without pretending to know how far along it is.
+ * A compaction shows an indeterminate bar instead of the elapsed ticker: it produces no rows for
+ * minutes, and a climbing number beside a frozen timeline reads as a hang.
  */
 export const WorkingRow = React.memo(function WorkingRow({
   row
@@ -255,7 +203,7 @@ export const WorkingRow = React.memo(function WorkingRow({
         )}
         {TURN_RULE}
       </div>
-      {compacting ? <IndeterminateBar live className="mt-1" /> : null}
+      {compacting ? <IndeterminateBar className="mt-1" /> : null}
     </div>
   );
 });
@@ -309,24 +257,18 @@ const PLAN_COLLAPSE_LINES = 20;
 /** Hand `markdown` to the browser as a `.md` download named after its title. */
 function downloadPlanMarkdown(markdown: string): void {
   try {
-    const blob = new Blob([markdown], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = planFileName(markdown);
-    anchor.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(planFileName(markdown), new Blob([markdown], { type: "text/markdown" }));
   } catch {
     // A blocked download is not worth a toast the timeline cannot raise.
   }
 }
 
 /**
- * The plan card (§7.3).
+ * The plan card.
  *
  * **The approve affordance is deliberately not on the card.** A plan is
  * retired by the turn that implements it, and that turn is started from the
- * composer's split button behind the "Plan ready" banner (§7.4) — putting an
+ * composer's split button behind the "Plan ready" banner — putting an
  * Approve button here would give the user two different ways to start the same
  * turn, one of which cannot carry the draft.
  * *T3: `ProposedPlanCard.tsx:36-259` — copy / download / save only.*
@@ -338,7 +280,7 @@ function downloadPlanMarkdown(markdown: string): void {
  * rather than in the repo.
  *
  * **Copy and Download hand over the whole plan.** A proposal the wire cut at
- * 16 KiB (§5.6, the row's `truncated`) is read back first, through the same
+ * 16 KiB (the row's `truncated`) is read back first, through the same
  * store read Implement makes; a read that fails hands over nothing rather than
  * a plan that ends in "…". The preview still renders the cut text.
  */

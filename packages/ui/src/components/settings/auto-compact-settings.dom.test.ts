@@ -4,11 +4,11 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, it } from "node:test";
+import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { AgentPrefs } from "@orquester/config";
+import { installDom, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -18,22 +18,11 @@ let OrquesterProvider: typeof import("../../context/orquester-context").Orqueste
 let useAppStore: typeof import("../../store/app").useAppStore;
 let providersStore: typeof import("../../lib/agent-chat/providers").providersStore;
 
-let dom: JSDOM;
 let root: Root | null = null;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "Element", "Node", "navigator", "KeyboardEvent", "Event", "FocusEvent"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+
+installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ AutoCompactSettings } = await import("./AutoCompactSettings"));
@@ -46,15 +35,6 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = null;
   document.body.replaceChildren();
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const PROVIDERS = [
@@ -86,22 +66,16 @@ async function open(limits: AgentPrefs["autoCompactLimits"]): Promise<AgentPrefs
 
 const field = (model: string) => document.querySelector<HTMLInputElement>(`input[aria-label^="Autocompact limit for ${model},"]`)!;
 
-async function type(input: HTMLInputElement, text: string): Promise<void> {
-  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-  await act(async () => {
-    setter.call(input, text);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
-const enter = (input: HTMLInputElement) =>
-  act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+const enter = (input: HTMLInputElement, keyCode = 13) =>
+  act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode, bubbles: true })));
 
 it("saves a typed limit for its own model, held to what the model takes, beside the others", async () => {
   const sent = await open({ claude: { "opus-id": 800_000 } });
   assert.equal(field("Opus").value, "800");
   await type(field("GPT"), "1000");
   assert.deepEqual(sent, [], "nothing is saved while typing");
+  await enter(field("GPT"), 229);
+  assert.deepEqual(sent, [], "nor by the Enter that confirms an input-method candidate");
   await enter(field("GPT"));
   assert.deepEqual(sent, [{ claude: { "opus-id": 800_000 }, codex: { gpt: 828_400 } }]);
   assert.equal(field("GPT").value, "828.4");

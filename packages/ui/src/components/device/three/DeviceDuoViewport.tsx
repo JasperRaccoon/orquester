@@ -1,59 +1,66 @@
 // Adapted from T3 Code (MIT, Copyright 2026 T3 Tools Inc.): apps/web/src/components/device/DeviceDuoViewport.tsx
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { flushSync } from "react-dom";
+import type { DuoCommand, DuoControlState } from "../stream/duoControl.ts";
 import type { DuoViewer } from "./duoViewer.ts";
 import type { createPhoneInteraction } from "./phoneInteraction.ts";
-import { createCanvasFrameSink } from "./frame.ts";
-import { createDuoPinch, type DuoCommand } from "./duoControl.ts";
-import type { DeviceScreenSize, DuoPanelSinks } from "./types.ts";
+import { createDuoPinch, duoDeviceOrientation, duoView } from "./duoControl.ts";
+import type { DeviceScreenSize } from "./types.ts";
 import { mountDeviceViewer, type DeviceViewerFailure } from "./mountDeviceViewer.ts";
 import { DeviceCanvas, type DeviceViewerBindings } from "./DeviceCanvas.tsx";
 
 const loadDuoViewer = () =>
   Promise.all([import("./duoViewer.ts"), import("../models/registry.ts")]);
 
-/** What the stream offers an iPhone Duo view: hinge state, per-panel video and hinge commands. */
+/** An iPhone Duo's hinge: the simulator's, or the 3D model's own when the stream reports none. */
 export interface DeviceDuoBinding {
-  /** The device's screen report including `screenId`, `hingeAngle`, `hingePose` and support flags. */
-  readonly screen: DeviceScreenSize | null;
-  /** The angle a pending hinge command is moving to, shown before the device confirms it. */
-  readonly hingePreview: number | null;
-  /** Touch in the active panel's raw framebuffer coordinates (0..1). */
+  /** Where the 3D model is folded, 0..180; read only for a screen without `supportsHingeAngle`. */
+  readonly modelAngle: number | null;
+  /** The hinge command under way, or refused. */
+  readonly control: DuoControlState;
+  /** Touch in the lit display's raw framebuffer coordinates (0..1). */
   readonly onRawTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
   readonly onCommand: (command: DuoCommand) => void;
-  /** Attach (or with null, detach) per-panel frame sinks to the stream. */
-  readonly setPanels: (panels: DuoPanelSinks | null) => void;
-  /** Register (or clear) the listener the stream calls when the device rejects a control. */
-  readonly onControlRejectedListener?: (listener: (() => void) | null) => void;
 }
 
 export function DeviceDuoViewport(props: {
   readonly source: HTMLCanvasElement;
+  readonly screen: DeviceScreenSize | null;
   readonly duo: DeviceDuoBinding;
   readonly onUnavailable: (failure: DeviceViewerFailure) => void;
   readonly bindings: DeviceViewerBindings;
-  readonly subscribeTrackpadScrollEnd?: (listener: () => void) => () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const viewerRef = useRef<
-    (DuoViewer & { readonly sources: Record<1 | 3, HTMLCanvasElement> }) | null
-  >(null);
+  const viewerRef = useRef<DuoViewer | null>(null);
   const interactionRef = useRef<ReturnType<typeof createPhoneInteraction> | null>(null);
   const pinchRef = useRef<ReturnType<typeof createDuoPinch> | null>(null);
-  const screenRef = useRef(props.duo.screen);
-  const latest = useRef(props);
-  latest.current = props;
-  const { source } = props;
-  const { screen, hingePreview } = props.duo;
+  const rejectRef = useRef<(() => void) | null>(null);
+  const { source, screen, duo } = props;
+  const { modelAngle, control } = duo;
+  const view = useMemo(() => (screen ? duoView(screen, modelAngle) : null), [screen, modelAngle]);
+  const hingePreview = control.requested?.control === "angle" ? control.requested.value : null;
+  const latest = useRef({ ...props, view, hingePreview });
+  latest.current = { ...props, view, hingePreview };
+
+  const drawFrame = () => {
+    const { view, source } = latest.current;
+    if (view) viewerRef.current?.frameUpdated(view.panel, source);
+  };
 
   useEffect(() => {
-    screenRef.current = screen;
     interactionRef.current?.end();
-    viewerRef.current?.setScreen(screen);
-  }, [screen]);
+    viewerRef.current?.setScreen(view?.screen ?? null);
+    // A still picture sends no new frame, and a changed screen takes no touch before one is drawn.
+    drawFrame();
+  }, [view]);
 
   useEffect(() => {
     if (!pinchRef.current?.active) viewerRef.current?.setHingePreview(hingePreview);
   }, [hingePreview]);
+
+  useEffect(() => {
+    if (control.error) rejectRef.current?.();
+  }, [control]);
 
   // The 3D viewer lives as long as its canvas and source; later prop changes are pushed above.
   useEffect(() => {
@@ -61,72 +68,59 @@ export function DeviceDuoViewport(props: {
     const host = canvas?.parentElement;
     if (!canvas || !host) return;
     const { bindings } = latest.current;
-    const duo = () => latest.current.duo;
+    const command = (next: DuoCommand) => latest.current.duo.onCommand(next);
     return mountDeviceViewer(canvas, host, {
       load: () =>
-        loadDuoViewer().then(([{ createDuoViewer }, registry]) => () => {
-          const sources = {
-            1: document.createElement("canvas"),
-            3: document.createElement("canvas"),
-          };
-          const viewer = createDuoViewer({
-            canvas,
-            sources,
-            onUnavailable: () => latest.current.onUnavailable("render-failed"),
-            onPanelRequested: (panel) =>
-              duo().onCommand({
-                control: "physical",
-                value: panel === 1 ? "facedown" : "faceup",
+        loadDuoViewer().then(
+          ([{ createDuoViewer }, registry]) =>
+            () =>
+              createDuoViewer({
+                canvas,
+                onUnavailable: () => latest.current.onUnavailable("render-failed"),
+                onPanelRequested: (panel) =>
+                  command({ control: "physical", value: panel === 1 ? "facedown" : "faceup" }),
+                onOrientationRequested: (value) => {
+                  const { view } = latest.current;
+                  command({
+                    control: "orientation",
+                    value: view ? duoDeviceOrientation(view, value) : value,
+                  });
+                },
+                onModelError: (cause) => console.warn("Device 3D asset could not load", cause),
+                model: registry.deviceModelSource("iphone-duo"),
               }),
-            onOrientationRequested: (value) => duo().onCommand({ control: "orientation", value }),
-            onModelError: (cause) => console.warn("Device 3D asset could not load", cause),
-            model: registry.deviceModelSource("iphone-duo"),
-          });
-          return { ...viewer, sources };
-        }),
-      touch: (phase, point) => duo().onRawTouch(phase, point.x, point.y),
+        ),
+      touch: (phase, point) => latest.current.duo.onRawTouch(phase, point.x, point.y),
       viewerRef,
       interactionRef,
       onInputCancel: bindings.onInputCancel,
       onResetReady: bindings.onResetReady,
+      onProjectReady: bindings.onProjectReady,
       onFrameListener: bindings.onFrameListener,
       onUnavailable: (failure) => latest.current.onUnavailable(failure),
-      subscribeTrackpadScrollEnd: (listener) =>
-        latest.current.subscribeTrackpadScrollEnd?.(listener) ?? (() => {}),
       cancelInput: (viewer) => viewer.cancelInput(),
       ready: ({ viewer, cancelTrackpad }) => {
-        duo().onControlRejectedListener?.(() => {
+        rejectRef.current = () => {
           cancelTrackpad();
           viewer.rejectOrientation();
-        });
-        viewer.setScreen(screenRef.current);
-        viewer.setHingePreview(duo().hingePreview);
-        duo().setPanels({
-          onScreen(next) {
-            screenRef.current = next;
-            interactionRef.current?.end();
-            viewer.setScreen(next);
-          },
-          cover: createCanvasFrameSink(viewer.sources[1], () => viewer.frameUpdated(1)),
-          inner: createCanvasFrameSink(viewer.sources[3], () => viewer.frameUpdated(3)),
-        });
+        };
+        viewer.setScreen(latest.current.view?.screen ?? null);
+        viewer.setHingePreview(latest.current.hingePreview);
         const pinch = createDuoPinch({
-          angle: () =>
-            duo().hingePreview ??
-            screenRef.current?.hingeAngle ??
-            (screenRef.current?.screenId === 1 ? 0 : 180),
-          contains: (x, y) => !!screenRef.current && viewer.beginHinge(x, y),
+          angle: () => {
+            const { hingePreview, view } = latest.current;
+            return hingePreview ?? view?.screen.hingeAngle ?? (view?.screen.screenId === 1 ? 0 : 180);
+          },
+          contains: (x, y) => !!latest.current.view && viewer.beginHinge(x, y),
           change: (angle) => {
-            viewer.setHingePreview(angle ?? duo().hingePreview, true);
-            if (angle !== null) duo().onCommand({ control: "angle", value: angle });
+            viewer.setHingePreview(angle ?? latest.current.hingePreview, true);
+            // Rendered at once: the gesture's end reads the angle asked for, and Safari ends it right away.
+            if (angle !== null) flushSync(() => command({ control: "angle", value: angle }));
           },
         });
         pinchRef.current = pinch;
         return {
-          frame: () => {
-            const panel = screenRef.current?.screenId;
-            if (panel === 1 || panel === 3) viewer.frameUpdated(panel, source);
-          },
+          frame: drawFrame,
           pinch: {
             begin(x, y) {
               interactionRef.current?.end();
@@ -137,8 +131,7 @@ export function DeviceDuoViewport(props: {
           },
           dispose: () => {
             pinchRef.current = null;
-            duo().onControlRejectedListener?.(null);
-            duo().setPanels(null);
+            rejectRef.current = null;
           },
         };
       },

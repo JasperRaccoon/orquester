@@ -11,8 +11,11 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { isRecord } from "@orquester/config/json";
+import { exists } from "../../path-probes.ts";
+import { writeFileAtomic } from "../store/fs.ts";
 
 export const MYKG_SESSIONS_DIR = "mykg_sessions";
 
@@ -49,15 +52,6 @@ export const MYKG_MANIFEST_FILE = "file_manifest.json";
 export const COMMITTED_MANIFEST_FILE = "orquester-committed-manifest.json";
 /** The daemon's copy of `output/` as of the last run that succeeded (in the session root, beside myKG's dirs). */
 export const GOOD_GRAPH_DIR = "orquester-good-graph";
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function copyAtomic(from: string, to: string): Promise<void> {
   const tmp = `${to}.${randomUUID()}.tmp`;
@@ -130,8 +124,8 @@ export async function commitMykgManifest(paths: MykgSessionPaths): Promise<void>
 }
 
 /**
- * Drops entries from myKG's manifest AND the daemon's committed copy (phase 2 spec, "Automatic
- * re-linking"): myKG's next `--update` then sees them as new files, evicts their shards (per-file and
+ * Drops entries from myKG's manifest AND the daemon's committed copy:
+ * myKG's next `--update` then sees them as new files, evicts their shards (per-file and
  * `pass2_raw_batches`) and extracts them again. Both, because `guardMykgManifest` puts the committed
  * copy back before every update after a run that did not succeed. Run after `guardMykgManifest` and
  * before the child is spawned; idempotent. Answers how many keys went.
@@ -145,9 +139,7 @@ export async function dropManifestEntries(paths: MykgSessionPaths, entryIds: rea
     const kept = Object.fromEntries(Object.entries(value).filter(([key]) => !files.has(basename(key))));
     const removed = Object.keys(value).length - Object.keys(kept).length;
     if (removed === 0) continue;
-    const tmp = `${path}.${randomUUID()}.tmp`;
-    await writeFile(tmp, JSON.stringify(kept, null, 2), { mode: 0o600 });
-    await rename(tmp, path);
+    await writeFileAtomic(path, JSON.stringify(kept, null, 2));
     dropped += removed;
   }
   return dropped;
@@ -173,8 +165,6 @@ export interface MykgProgress {
   /** Pass 2's batches (one per entry with `batch_per_file`), while it runs. */
   pass2: { done: number; total: number } | null;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 async function readJson(path: string): Promise<unknown> {
   try {

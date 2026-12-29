@@ -1,18 +1,21 @@
-// Automated workflows — the on-disk schemas (docs/superpowers/specs/2026-09-28-automated-workflows-design.md).
+// Automated workflows — the on-disk schemas.
 //
-//   <appdir>/daemon/workflows.json          definitions (entry-wise tolerant, §3.1)
+//   <appdir>/daemon/workflows.json          definitions (entry-wise tolerant)
 //   <appdir>/daemon/workflow-state.json     runtime state: schedule cursors, git cursors, cooldowns
 //   <appdir>/daemon/workflow-secrets.json   0600 secret values (names only ever leave the daemon)
 //   <appdir>/daemon/workflow-runs/<runId>/  run.json, events.ndjson, nodes/<nodeId>/<attempt>/…
 //
-// This module imports only zod: the path helpers live in index.ts, which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helpers live in
+// index.ts, which re-exports this file.
 //
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`** — the
 // saved-prompts rule: an older build passes a new field through, but would serve and rewrite a
-// changed one wrongly. Configs check SHAPE; editor limits (§5.9) are enforced on write by
+// changed one wrongly. Configs check SHAPE; editor limits are enforced on write by
 // `validateWorkflow` (@orquester/api), never on read.
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
+import { canonicalRepoKey, readRecords, readRecordStore } from "./records.ts";
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -63,7 +66,7 @@ export const WORKFLOW_NODE_TYPES = [
 export type WorkflowNodeType = (typeof WORKFLOW_NODE_TYPES)[number];
 
 // ---------------------------------------------------------------------------
-// Trigger configs (§4, §6)
+// Trigger configs
 // ---------------------------------------------------------------------------
 
 export const schedulePresetSchema = z.discriminatedUnion("kind", [
@@ -86,7 +89,7 @@ export const schedulePresetSchema = z.discriminatedUnion("kind", [
 export type SchedulePreset = z.infer<typeof schedulePresetSchema>;
 
 // ---------------------------------------------------------------------------
-// Typed values: manual-trigger inputs (spec 2026-11-10 §4.1), agent outputs (§5.1)
+// Typed values: manual-trigger inputs, agent outputs
 // ---------------------------------------------------------------------------
 
 /**
@@ -109,7 +112,7 @@ export const WORKFLOW_INPUT_TYPES = ["string", "number", "boolean", "enum"] as c
 export type WorkflowInputType = (typeof WORKFLOW_INPUT_TYPES)[number];
 
 /**
- * One declared input of a manual trigger (§4.1). Shape only: uniqueness, counts (≤ 30 inputs, 1–50
+ * One declared input of a manual trigger. Shape only: uniqueness, counts (≤ 30 inputs, 1–50
  * enum values), lengths and "the default fits the type" are `validateWorkflow`'s.
  */
 export const workflowInputDeclSchema = looseObject({
@@ -130,7 +133,7 @@ export type WorkflowInputDecl = z.infer<typeof workflowInputDeclSchema>;
 export const triggerManualConfigSchema = looseObject({
   /** A JSON example shown in "Run now" (free text; not validated as JSON on read). Used only when `inputs` is absent. */
   inputExample: z.string().optional(),
-  /** Typed inputs, in form order (§4.1). Absent = any JSON input, as before. */
+  /** Typed inputs, in form order. Absent = any JSON input, as before. */
   inputs: z.array(workflowInputDeclSchema).optional()
 });
 
@@ -168,7 +171,7 @@ export type GitTriggerEvent = z.infer<typeof gitTriggerEventSchema>;
 export const triggerGitConfigSchema = looseObject({ repo: gitRepoRefSchema, event: gitTriggerEventSchema });
 
 // ---------------------------------------------------------------------------
-// Agent block (§5.1, §5.2)
+// Agent block
 // ---------------------------------------------------------------------------
 
 export const agentModelOptionSchema = looseObject({
@@ -208,20 +211,17 @@ export type AccountPolicy = z.infer<typeof accountPolicySchema>;
  * out, and keys this build does not know are kept. Undefined when `value` is not an object.
  */
 export function readAccountPolicy(value: unknown): AccountPolicy | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const shape = accountPolicySchema.shape;
   const scopedRule = shape.scoped.unwrap().element;
   const fields: Record<string, z.ZodTypeAny> = shape;
   const out: Record<string, unknown> = {};
-  for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+  for (const [key, field] of Object.entries(value)) {
     if (key === "__proto__") continue;
     if (key === "accounts" && Array.isArray(field)) {
       out.accounts = field.filter((item): item is string => typeof item === "string" && item.length > 0);
     } else if (key === "scoped" && Array.isArray(field)) {
-      out.scoped = field.flatMap((item) => {
-        const rule = scopedRule.safeParse(item);
-        return rule.success ? [rule.data] : [];
-      });
+      out.scoped = readRecords(field, scopedRule).good;
     } else if (Object.prototype.hasOwnProperty.call(fields, key)) {
       const parsed = fields[key]!.safeParse(field);
       if (parsed.success && parsed.data !== undefined) out[key] = parsed.data;
@@ -257,7 +257,7 @@ export const agentSessionModeSchema = z.discriminatedUnion("kind", [
   looseObject({ kind: z.literal("continue"), fromNode: z.string().min(1) })
 ]);
 
-/** One named outcome of an agent block (§5.1): its handle is `outcome:<id>`. */
+/** One named outcome of an agent block: its handle is `outcome:<id>`. */
 export const workflowOutcomeDeclSchema = looseObject({
   id: outcomeIdSchema,
   label: z.string().optional(),
@@ -268,7 +268,7 @@ export type WorkflowOutcomeDecl = z.infer<typeof workflowOutcomeDeclSchema>;
 export const WORKFLOW_OUTPUT_TYPES = ["string", "number", "boolean", "enum", "json"] as const;
 export type WorkflowOutputType = (typeof WORKFLOW_OUTPUT_TYPES)[number];
 
-/** One typed output an agent block reports (§5.1). Counts and uniqueness are `validateWorkflow`'s. */
+/** One typed output an agent block reports. Counts and uniqueness are `validateWorkflow`'s. */
 export const workflowOutputDeclSchema = looseObject({
   name: valueNameSchema,
   type: z.enum(WORKFLOW_OUTPUT_TYPES),
@@ -284,7 +284,7 @@ export const agentConfigSchema = looseObject({
   prompt: agentPromptSchema,
   session: agentSessionModeSchema.default({ kind: "new" }),
   /**
-   * The Agent Profile (spec 2026-10-18 §5.5) a NEW chat of this block launches with, by id;
+   * The Agent Profile a NEW chat of this block launches with, by id;
    * absent = Global. A run is unattended: a missing, deleted or failed profile fails the block,
    * never Global. Ignored by `session.kind: "continue"` (that chat keeps its own).
    */
@@ -300,17 +300,17 @@ export const agentConfigSchema = looseObject({
     .default({ kind: "fail" }),
   maxMinutes: z.number().int().positive().default(240),
   /**
-   * Named outcomes (§5.1, 2–12): when declared the block's handles are `outcome:<id>` (declared
+   * Named outcomes (2–12): when declared the block's handles are `outcome:<id>` (declared
    * order) plus `error` — no `success` — and the agent must report one with `report_step_result`.
    */
   outcomes: z.array(workflowOutcomeDeclSchema).optional(),
-  /** Typed outputs the agent reports (§5.1, ≤ 20); declared alone, a report is required with no outcome. */
+  /** Typed outputs the agent reports (≤ 20); declared alone, a report is required with no outcome. */
   outputs: z.array(workflowOutputDeclSchema).optional()
 });
 export type AgentBlockConfig = z.infer<typeof agentConfigSchema>;
 
 // ---------------------------------------------------------------------------
-// Code / shell / http (§4, §5.6)
+// Code / shell / http
 // ---------------------------------------------------------------------------
 
 export const codeConfigSchema = looseObject({
@@ -351,7 +351,7 @@ export const httpConfigSchema = looseObject({
 export type HttpBlockConfig = z.infer<typeof httpConfigSchema>;
 
 // ---------------------------------------------------------------------------
-// Flow (§4)
+// Flow
 // ---------------------------------------------------------------------------
 
 export const RULE_OPERATORS = [
@@ -416,7 +416,7 @@ export const waitConfigSchema = z.discriminatedUnion("kind", [
 ]);
 
 // ---------------------------------------------------------------------------
-// Gate (spec 2026-11-10 §6.1)
+// Gate
 // ---------------------------------------------------------------------------
 
 export const WORKFLOW_GATE_CHOICE_COLORS = ["default", "primary", "success", "warning", "danger"] as const;
@@ -485,7 +485,7 @@ export const NOTE_COLORS = ["yellow", "blue", "green", "pink", "purple", "neutra
 export const noteConfigSchema = looseObject({ text: z.string().default(""), color: z.enum(NOTE_COLORS).default("yellow") });
 
 // ---------------------------------------------------------------------------
-// Nodes, edges, workflow (§3.1)
+// Nodes, edges, workflow
 // ---------------------------------------------------------------------------
 
 const nodeBase = {
@@ -536,7 +536,7 @@ export type WorkflowLoopSessionMode = (typeof WORKFLOW_LOOP_SESSION_MODES)[numbe
 export const WORKFLOW_MAX_LOOPS = 20;
 
 /**
- * A loop edge's settings (§7.1): the edge points back to an ancestor and is followed at most
+ * A loop edge's settings: the edge points back to an ancestor and is followed at most
  * `maxLoops` times per run; `session` applies to every agent block the loop runs again.
  */
 export const workflowEdgeLoopSchema = looseObject({
@@ -551,7 +551,7 @@ export const workflowEdgeSchema = z
     source: graphIdSchema,
     sourceHandle: z.string().regex(WORKFLOW_HANDLE_PATTERN),
     target: graphIdSchema,
-    /** Present = a loop edge (§7.1); absent = an ordinary forward edge. */
+    /** Present = a loop edge; absent = an ordinary forward edge. */
     loop: workflowEdgeLoopSchema.optional()
   })
   .passthrough();
@@ -622,29 +622,7 @@ export interface WorkflowsFile {
  * rewrite": the file is moved aside, never overwritten.
  */
 export function parseWorkflowsFile(raw: unknown): WorkflowsFile {
-  const outer = z
-    .object({ version: z.literal(1).default(1), workflows: z.array(z.unknown()).default([]) })
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 workflows file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const workflows: WorkflowRecord[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  for (const entry of outer.data.workflows) {
-    const parsed = workflowRecordSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      workflows.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  const extra = Object.fromEntries(
-    Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "workflows")
-  );
+  const { records: workflows, rejected, extra } = readRecordStore(raw, "workflows", "workflows", workflowRecordSchema, ({ id }) => id);
   return { version: 1, workflows, rejected, extra };
 }
 
@@ -668,7 +646,7 @@ export type ScheduleCursor = z.infer<typeof scheduleCursorSchema>;
 export const gitTriggerCursorSchema = z
   .object({
     /** The repo key this cursor was built for; a changed repo re-baselines. */
-    repoKey: z.string(),
+    repoKey: z.string().transform(canonicalRepoKey),
     /** The event config fingerprint; a changed filter re-baselines. */
     eventKey: z.string(),
     baselined: z.boolean().default(false),
@@ -709,8 +687,8 @@ export function createDefaultWorkflowStateFile(): WorkflowStateFile {
 
 function tolerantRecord<T>(raw: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Record<string, T> {
   const out: Record<string, T> = {};
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return out;
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+  if (!isRecord(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
     const parsed = schema.safeParse(value);
     if (parsed.success) out[key] = parsed.data;
   }
@@ -719,7 +697,7 @@ function tolerantRecord<T>(raw: unknown, schema: z.ZodType<T, z.ZodTypeDef, unkn
 
 /** Tolerant throughout: state is a cache of progress — a bad entry is dropped, never fatal. */
 export function parseWorkflowStateFile(raw: unknown): WorkflowStateFile {
-  const record = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const record = isRecord(raw) ? raw : {};
   const etagSchema = z.object({ etag: z.string(), body: z.unknown() });
   return {
     version: 1,
@@ -731,7 +709,7 @@ export function parseWorkflowStateFile(raw: unknown): WorkflowStateFile {
 }
 
 // ---------------------------------------------------------------------------
-// workflow-secrets.json — 0600, values never leave the daemon (§5.7)
+// workflow-secrets.json — 0600, values never leave the daemon
 // ---------------------------------------------------------------------------
 
 export const WORKFLOW_SECRET_NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -760,8 +738,8 @@ export interface WorkflowSecretsFile {
    * newer build's secrets): unknown top-level keys, and per scope the entries whose name or shape
    * it does not accept (`workflows` keyed by workflow id; a scope that is not an object whole).
    */
-  extra?: Record<string, unknown>;
-  rejected?: { global: Record<string, unknown>; workflows: Record<string, unknown> };
+  extra: Record<string, unknown>;
+  rejected: { global: Record<string, unknown>; workflows: Record<string, unknown> };
 }
 
 export function createDefaultWorkflowSecretsFile(): WorkflowSecretsFile {
@@ -774,10 +752,6 @@ export function createDefaultWorkflowSecretsFile(): WorkflowSecretsFile {
   };
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Throws on a foreign version (the daemon moves the file aside); tolerant per entry otherwise. */
 export function parseWorkflowSecretsFile(raw: unknown): WorkflowSecretsFile {
   const outer = z
@@ -787,13 +761,13 @@ export function parseWorkflowSecretsFile(raw: unknown): WorkflowSecretsFile {
       workflows: z.unknown().optional()
     })
     .safeParse(raw);
-  if (!outer.success || !isPlainRecord(raw)) {
+  if (!outer.success || !isRecord(raw)) {
     throw new Error("Not a version-1 workflow secrets file");
   }
-  if (raw.global !== undefined && !isPlainRecord(raw.global)) throw new Error("Not a version-1 workflow secrets file");
-  if (raw.workflows !== undefined && !isPlainRecord(raw.workflows)) throw new Error("Not a version-1 workflow secrets file");
+  if (raw.global !== undefined && !isRecord(raw.global)) throw new Error("Not a version-1 workflow secrets file");
+  if (raw.workflows !== undefined && !isRecord(raw.workflows)) throw new Error("Not a version-1 workflow secrets file");
   const file = createDefaultWorkflowSecretsFile();
-  const rejected = file.rejected!;
+  const rejected = file.rejected;
   /** Accepted entries into `into`; the rest into `aside` (verbatim). */
   const named = (value: Record<string, unknown>, into: Record<string, WorkflowSecretEntry>, aside: Record<string, unknown>): void => {
     for (const [name, entry] of Object.entries(value)) {
@@ -804,7 +778,7 @@ export function parseWorkflowSecretsFile(raw: unknown): WorkflowSecretsFile {
   };
   named((raw.global as Record<string, unknown> | undefined) ?? {}, file.global, rejected.global);
   for (const [id, value] of Object.entries((raw.workflows as Record<string, unknown> | undefined) ?? {})) {
-    if (!isPlainRecord(value) || id.length === 0) {
+    if (!isRecord(value) || id.length === 0) {
       rejected.workflows[id] = value;
       continue;
     }
@@ -815,20 +789,20 @@ export function parseWorkflowSecretsFile(raw: unknown): WorkflowSecretsFile {
     if (Object.keys(aside).length > 0) rejected.workflows[id] = aside;
   }
   for (const [key, value] of Object.entries(raw)) {
-    if (key !== "version" && key !== "global" && key !== "workflows") file.extra![key] = value;
+    if (key !== "version" && key !== "global" && key !== "workflows") file.extra[key] = value;
   }
   return file;
 }
 
 /** The file as written: the accepted entries over what this build could not read, verbatim. */
 export function serializeWorkflowSecretsFile(file: WorkflowSecretsFile): Record<string, unknown> {
-  const rejected = file.rejected ?? { global: {}, workflows: {} };
+  const { rejected } = file;
   const global: Record<string, unknown> = Object.assign(nullProtoRecord<unknown>(), rejected.global, file.global);
   const workflows: Record<string, unknown> = nullProtoRecord<unknown>();
   for (const [id, value] of Object.entries(rejected.workflows)) workflows[id] = value;
   for (const [id, scope] of Object.entries(file.workflows)) {
     const aside = rejected.workflows[id];
-    workflows[id] = Object.assign(nullProtoRecord<unknown>(), isPlainRecord(aside) ? aside : {}, scope);
+    workflows[id] = Object.assign(nullProtoRecord<unknown>(), isRecord(aside) ? aside : {}, scope);
   }
-  return Object.assign(nullProtoRecord<unknown>(), file.extra ?? {}, { version: 1, global, workflows });
+  return Object.assign(nullProtoRecord<unknown>(), file.extra, { version: 1, global, workflows });
 }

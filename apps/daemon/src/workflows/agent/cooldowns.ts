@@ -1,4 +1,4 @@
-// Automated workflows — account cooldowns (spec §5.4 step 1).
+// Automated workflows — account cooldowns.
 //
 // An account that hit a usage limit (or failed to sign in) is cooled down in
 // `workflow-state.json`, keyed `<family>:<accountId>` (`cooldownKey`), and every workflow's
@@ -47,20 +47,14 @@ export function createCooldownStore(stateStore: WorkflowStateStore, clock: Pick<
 /**
  * Until when an account cools down:
  *   - auth failure: now + 1 h (the account is also unusable for the rest of the run — the engine's
- *     `exclude` set, not this);
+ *     `unusable` keys, not this);
  *   - usage limit: the provider's `resetsAt` when it is in the future and at most 8 days out; else
  *     the reset of the account's burnt window from the usage snapshot (`burntWindowResetAt`), under
  *     the same bounds; else now + 1 h — doubled for every earlier cooldown the same block gave the
  *     same key (`strikes`: 1 h, 2 h, then 4 h at most), so a wait-for-reset on an account that
  *     never names its reset does not wake every hour to hit the same limit again.
  */
-function cooldownUntil(input: {
-  resetsAt?: string;
-  usageResetAt?: string;
-  now: Date;
-  reason: AccountCooldown["reason"];
-  strikes?: number;
-}): Date {
+function cooldownUntil(input: Parameters<typeof buildCooldown>[0]): Date {
   const nowMs = input.now.getTime();
   if (input.reason === "auth") return new Date(nowMs + DEFAULT_COOLDOWN_MS);
   for (const stamp of [input.resetsAt, input.usageResetAt]) {

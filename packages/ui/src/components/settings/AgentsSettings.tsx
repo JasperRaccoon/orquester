@@ -3,14 +3,15 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Download, Loader2, RefreshCw } from "lucide-react";
 import type { RegistryEntry, SubagentCacheTtlStatus } from "@orquester/api";
 import type { AgentPrefs } from "@orquester/config";
-import { ActivityPulse, Button, Input } from "../ui";
+import { ActivityPulse, Button, Input, Segmented } from "../ui";
 import { getRegistryIcon } from "../../icons";
 import { useProviderSnapshot } from "../../lib/agent-chat/hooks";
 import { refreshProvider } from "../../lib/agent-chat/providers";
 import { useRegistry } from "../../hooks";
+import { isComposingKey } from "../../lib/ime";
 import { useAppStore } from "../../store/app";
 import { describeSubagentCacheTtl } from "../../lib/subagent-cache-ttl";
-import { Badge, EmptyState, SegmentedControl, SettingRow, SettingsPage, SettingsSection, useSave } from "./primitives";
+import { Badge, EmptyState, SettingRow, SettingsPage, SettingsSection, useSave } from "./primitives";
 import { useAgentPrefs } from "./use-agent-prefs";
 
 const CACHE_TTL_OPTIONS: { value: AgentPrefs["claudeSubagentCacheTtl"]; label: string; title: string }[] = [
@@ -140,7 +141,7 @@ export const AgentsSettings: React.FC = () => {
             onChange={(e) => setTimeoutDraft(e.target.value)}
             onBlur={commitTimeout}
             onKeyDown={(e) => {
-              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Enter" && !isComposingKey(e)) e.currentTarget.blur();
             }}
           />
           <span className="text-xs text-neutral-400">min</span>
@@ -163,8 +164,9 @@ export const AgentsSettings: React.FC = () => {
           }
           save={cacheSave.state}
         >
-          <SegmentedControl
-            ariaLabel="Subagent cache lifetime"
+          <Segmented
+            wrap
+            label="Subagent cache lifetime"
             value={agentPrefs.claudeSubagentCacheTtl}
             onChange={(mode) => mode !== agentPrefs.claudeSubagentCacheTtl && cacheSave.run(() => setCacheTtl(mode))}
             options={CACHE_TTL_OPTIONS}
@@ -235,6 +237,8 @@ const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
   const updateAgent = useAppStore((s) => s.updateAgent);
   const busy = agent.installState === "installing";
   const failed = agent.installState === "error";
+  // `installState` covers both commands: an installed agent's failure is its update's.
+  const retry = agent.updateCmd && (agent.enabled || !agent.installCmd) ? updateAgent : installAgent;
 
   const label = (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -284,7 +288,7 @@ const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
   return (
     <SettingRow icon={getRegistryIcon("agent", agent.id, 18)} label={label} description={description} className="items-start sm:items-center">
       {busy ? null : failed ? (
-        <Button size="sm" variant="outline" onClick={() => void installAgent(agent.id)}>
+        <Button size="sm" variant="outline" onClick={() => void retry(agent.id)}>
           <RefreshCw size={13} /> Retry
         </Button>
       ) : agent.enabled ? (

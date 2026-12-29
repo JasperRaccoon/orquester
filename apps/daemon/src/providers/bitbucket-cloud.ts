@@ -1,4 +1,5 @@
 import type { OwnerSummary, RepoSummary } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import { AccountError } from "../account-error";
 import { rateGateFor, type RequestMode } from "./rate-gate";
@@ -19,7 +20,7 @@ import type {
   SshProbe,
   UrlContext
 } from "./types";
-import { GitRemoteError, POLL_PAGE_SIZE, retryAfterMs } from "./types";
+import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs, sshFailureLine } from "./types";
 
 /**
  * Bitbucket Cloud (`bitbucket.org`) provider.
@@ -133,7 +134,7 @@ async function bbRequestOnce(
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : `${API}${pathOrUrl}`;
   // A page's `next` link (and any absolute URL) is followed only on the API's own origin, over
   // https, under its path: the credentials ride in Authorization and must never reach another host
-  // a response names (S-M4).
+  // a response names.
   if (!isApiUrl(url)) {
     throw new GitRemoteError(502, "Bitbucket answered with a link outside its API; it was not followed.", "upstream");
   }
@@ -163,7 +164,7 @@ async function bbRequestOnce(
   }
   if (!res.ok) {
     const fullText = await res.text().catch(() => "");
-    const text = fullText.slice(0, 200);
+    const text = headChars(fullText, 200);
     if (res.status === 429) {
       const wait = retryAfterMs(res.headers.get("retry-after"));
       throw new GitRemoteError(
@@ -297,11 +298,6 @@ const ownerListCache = new TtlCache<OwnerSummary[]>(LIST_TTL_MS);
 
 function listCacheKey(creds: ProviderCreds): string {
   return `${creds.email ?? ""}\0${creds.token}`;
-}
-
-/** The first two fields of an OpenSSH public key ("<type> <base64>"). */
-function keyBody(publicKey: string): string {
-  return publicKey.trim().split(/\s+/).slice(0, 2).join(" ");
 }
 
 /**
@@ -448,8 +444,8 @@ export const bitbucketCloudProvider: GitProvider = {
       parse: (text) => {
         const match = /logged in as ([^\s.]+)/i.exec(text);
         return match
-          ? { ok: true, login: match[1], message: text.slice(0, 200) }
-          : { ok: false, message: text.slice(0, 200) || "No greeting from Bitbucket." };
+          ? { ok: true, login: match[1], message: headChars(text, 200) }
+          : { ok: false, message: sshFailureLine(text) || "No greeting from Bitbucket." };
       }
     };
   },

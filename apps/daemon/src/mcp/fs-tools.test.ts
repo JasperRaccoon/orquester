@@ -1,19 +1,11 @@
-import { test,type TestContext } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp,mkdir,rm,symlink,writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir,symlink,writeFile } from "node:fs/promises";
 import { dirname,join } from "node:path";
 import { FsSandboxError } from "@orquester/config/fs";
+import { tempDir } from "../fs-testing.ts";
 import { ToolError } from "./errors.ts";
 import { FsDirectoryError, FsTools } from "./fs-tools.ts";
-
-async function makeRoot(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "orq-fs-tools-"));
-  t.after(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-  return root;
-}
 
 async function write(root: string, path: string, data: string | Buffer) {
   const full = join(root, path);
@@ -23,7 +15,7 @@ async function write(root: string, path: string, data: string | Buffer) {
 }
 
 test("listFiles accepts relative and absolute paths and returns sorted file, dir, and symlink entries", async (t) => {
-  const root = await makeRoot(t);
+  const root = await tempDir(t);
   const nested = join(root, "nested");
   await mkdir(join(nested, "subdir"), { recursive: true });
   await write(root, "nested/b.txt", "hello");
@@ -46,11 +38,8 @@ test("listFiles accepts relative and absolute paths and returns sorted file, dir
 });
 
 test("listFiles rejects sandbox escapes and missing directories with safe errors", async (t) => {
-  const root = await makeRoot(t);
-  const outside = await mkdtemp(join(tmpdir(), "orq-fs-tools-outside-list-"));
-  t.after(async () => {
-    await rm(outside, { recursive: true, force: true });
-  });
+  const root = await tempDir(t);
+  const outside = await tempDir(t);
   await symlink(outside, join(root, "outside-link"));
   const tools = new FsTools({ fsRoot: root });
 
@@ -82,7 +71,7 @@ test("listFiles rejects sandbox escapes and missing directories with safe errors
 });
 
 test("listFiles caps entries and marks truncated after 500", async (t) => {
-  const root = await makeRoot(t);
+  const root = await tempDir(t);
   const dir = join(root, "many");
   await mkdir(dir, { recursive: true });
   for (let i = 0; i < 501; i += 1) {
@@ -100,7 +89,7 @@ test("listFiles caps entries and marks truncated after 500", async (t) => {
 });
 
 test("readFileWindow reads the default window and supports byte-offset paging", async (t) => {
-  const root = await makeRoot(t);
+  const root = await tempDir(t);
   await write(root, "large.txt", `${"a".repeat(65_536)}tail`);
   const tools = new FsTools({ fsRoot: root });
 
@@ -117,7 +106,7 @@ test("readFileWindow reads the default window and supports byte-offset paging", 
 });
 
 test("readFileWindow refuses binary files, directories, and missing files with safe ToolErrors", async (t) => {
-  const root = await makeRoot(t);
+  const root = await tempDir(t);
   await write(root, "binary.bin", Buffer.from([65, 0, 66]));
   await mkdir(join(root, "dir"), { recursive: true });
   const tools = new FsTools({ fsRoot: root });
@@ -149,11 +138,8 @@ test("readFileWindow refuses binary files, directories, and missing files with s
 });
 
 test("readFileWindow blocks symlinks that resolve outside the sandbox", async (t) => {
-  const root = await makeRoot(t);
-  const outside = await mkdtemp(join(tmpdir(), "orq-fs-tools-outside-"));
-  t.after(async () => {
-    await rm(outside, { recursive: true, force: true });
-  });
+  const root = await tempDir(t);
+  const outside = await tempDir(t);
   await writeFile(join(outside, "secret.txt"), "secret");
   await symlink(join(outside, "secret.txt"), join(root, "secret-link"));
 
@@ -163,7 +149,7 @@ test("readFileWindow blocks symlinks that resolve outside the sandbox", async (t
 const REPLACEMENT = String.fromCharCode(0xfffd);
 
 test("readFileWindow ends a window on a UTF-8 character boundary and says how many bytes it consumed", async (t) => {
-  const root = await makeRoot(t);
+  const root = await tempDir(t);
   // 1-, 2-, 3- and 4-byte characters, so window ends land inside each kind.
   const content = "a語bé語d😀e".repeat(8);
   await write(root, "cjk.txt", content);
@@ -187,7 +173,7 @@ test("readFileWindow ends a window on a UTF-8 character boundary and says how ma
 });
 
 test("readFileWindow: a window narrower than its first character takes that character whole, so paging never stalls", async (t) => {
-  const root = await makeRoot(t);
+  const root = await tempDir(t);
   await write(root, "wide.txt", "語😀x");
   const tools = new FsTools({ fsRoot: root });
   assert.deepEqual(await tools.readFileWindow("wide.txt", { offset: 0, maxBytes: 1 }), { path: join(root, "wide.txt"), text: "語", size: 8, offset: 0, truncated: true, consumed: 3 });

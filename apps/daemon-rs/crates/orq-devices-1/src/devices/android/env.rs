@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/android/env.ts: the private environment of one appdir's Android tooling (devices spec §5,
-//! spikes §2). Every piece (sdkmanager, avdmanager, the emulators, adb, the hub, agent-device) runs with its homes, caches and
+//! Port of apps/daemon/src/devices/android/env.ts: the private environment of one appdir's Android tooling.
+//! Every piece (sdkmanager, avdmanager, the emulators, adb, the hub, agent-device) runs with its homes, caches and
 //! runtime files under `devicesDir(appDir)` and its own adb server port, so two appdirs on one machine (the live daemon and a dev
 //! checkout) never share an adb server, an AVD or a state file. Only an allowlist of the daemon's environment is passed through
 //! (no daemon secrets).

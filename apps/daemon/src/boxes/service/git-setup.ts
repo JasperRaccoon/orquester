@@ -1,5 +1,5 @@
 /**
- * The box's git configuration for a project box (spec §7 "Git"): git in a box is SSH only. Every
+ * The box's git configuration for a project box: git in a box is SSH only. Every
  * HTTPS URL of the workspace account's host is rewritten to its SSH form (`boxGitConfig` in
  * `remote/git-auth.ts`), SSH authenticates through the restricted ssh-agent `orq-agent` forwards
  * to the host (`SSH_AUTH_SOCK` in every process it starts) and trusts only the host keys the daemon
@@ -9,7 +9,7 @@
 
 import type { BoxOs } from "@orquester/api";
 
-import { shQuote } from "./box-exec.ts";
+import { shQuote } from "../../shell-quote.ts";
 
 export interface BoxGitConfigInput {
   os: BoxOs;

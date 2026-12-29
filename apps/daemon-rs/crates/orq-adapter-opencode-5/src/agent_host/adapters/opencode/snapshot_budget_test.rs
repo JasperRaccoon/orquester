@@ -1,17 +1,11 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/snapshot-budget.test.ts
 //!
-//! E9, the cold snapshot budget.
+//! the cold snapshot budget.
 //!
-//! The defect, measured on a real host: the first `POST /api/agent/providers/opencode/refresh` answered an error after **10 435 ms**, because the
-//! host wrapped the whole probe in the 10 s auth window while the probe had to *start* an `opencode serve` (seconds) before it could read a 4.3 MB
-//! catalogue (more seconds). The same call warm takes ~474 ms → ~34 ms. So the user's first visit to Settings showed no OpenCode at all and had to
-//! retry blind.
+//! A cold probe starts a server, then reads the catalogue, within [`OPENCODE_SNAPSHOT_TIMEOUT_MS`]. Drives the real adapter against
+//! `testing/peer.rs`, whose `slow` mode is bound but holds the readiness line until the test signals it.
 //!
-//! The fix is two-phase and budgeted as such: wait for readiness, then read the catalogue, with the host's ceiling for this one probe covering both
-//! ([`OPENCODE_SNAPSHOT_TIMEOUT_MS`]). These tests drive the real adapter against the scripted mock peer in `testing/peer.rs`, whose `slow` mode
-//! binds its port and *then* holds the readiness line, exactly the window the budget used to be spent in, until the test signals it.
-//!
-//! Peer startup ends when the test signals readiness. The registry's custom timeout contract is owned by the orchestration's snapshot tests.
+//! The registry's custom timeout contract is owned by the orchestration's snapshot tests.
 use super::project_key_test::{context, one_at_a_time};
 use super::*;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::semver::MINIMUM_OPENCODE_VERSION;
@@ -108,7 +102,7 @@ fn ready(pid: i64) {
     kill(pid, SIGUSR2).unwrap();
 }
 
-/// E9: a cold probe waits for readiness and reads the catalogue; the next probe reuses its project server
+/// a cold probe waits for readiness and reads the catalogue; the next probe reuses its project server
 #[rt::test]
 async fn a_cold_probe_waits_for_readiness_and_the_next_reuses_its_server() {
     let peers = Rc::new(SlowPeers::default());
@@ -131,7 +125,7 @@ async fn a_cold_probe_waits_for_readiness_and_the_next_reuses_its_server() {
     assert_eq!(snapshot.auth.status, ProviderAuthStatus::Authenticated);
     assert!(has_review_skill(&snapshot));
 
-    // A different spelling of the same project: it must ride the warm server, not start a second one (R4 #6: the probe keys the pool like a session),
+    // A different spelling of the same project: it must ride the warm server, not start a second one (the probe keys the pool like a session),
     // which would wait on a readiness line nobody signals.
     let warm = world.refresh_in(format!("{dir}/./"));
     let (first, second) = (warm.clone(), peers.bound(1));
@@ -149,10 +143,10 @@ async fn a_cold_probe_waits_for_readiness_and_the_next_reuses_its_server() {
     world.end().await;
 }
 
-/// R4 #7: the cwd-less refresh reads the CLI catalogue without creating a session
+/// the cwd-less refresh reads the CLI catalogue without creating a session
 #[rt::test]
 async fn the_cwd_less_refresh_reads_the_cli_catalogue() {
-    // §4.5 "Catalogue fallbacks". The host's background refresh never carries a cwd, so without this the OpenCode card sat with no models and unknown
+    // "Catalogue fallbacks". The host's background refresh never carries a cwd, so without this the OpenCode card sat with no models and unknown
     // auth until a thread opened. The CLI and `opencode serve` share one SQLite file, so this path must also not start a server: asserted, not assumed.
     let world = World::new(&[("MOCK_MODE", "ok")]).await;
     let snapshot = world.refresh().await;
@@ -165,14 +159,14 @@ async fn the_cwd_less_refresh_reads_the_cli_catalogue() {
     world.end().await;
 }
 
-/// E9: a catalogue failure degrades the snapshot while retaining available skills
+/// a catalogue failure degrades the snapshot while retaining available skills
 #[rt::test]
 async fn a_catalogue_failure_degrades_the_snapshot() {
     // Phase two failing is not phase one failing: the server is up, so the probe answers promptly with what it could read rather than burning the
     // ceiling.
     let world = World::new(&[("MOCK_MODE", "ok"), ("MOCK_PROVIDER_STATUS", "500")]).await;
     let snapshot = world.refresh_in(world.peer.dir.clone()).await.unwrap();
-    // §4.6.4: a failed `/provider` costs the models, never the whole snapshot.
+    // a failed `/provider` costs the models, never the whole snapshot.
     assert!(snapshot.installed);
     assert!(snapshot.models.is_empty());
     assert_eq!(snapshot.status, ProviderSnapshotStatus::Degraded);
@@ -211,4 +205,38 @@ async fn an_update_that_rewrites_the_binary_is_re_probed() {
     let after = world.refresh().await;
     assert_eq!(after.version.as_deref(), Some("1.19.3"));
     world.end().await;
+}
+
+/// a binary that was removed, and one installed elsewhere, is noticed by the next refresh
+#[rt::test]
+async fn a_removed_or_moved_binary_is_noticed() {
+    // Uninstalled from one PATH directory and installed again into another one.
+    let _turn = one_at_a_time();
+    let (peer, other) = (make_peer(), make_peer());
+    let bin = Rc::new(RefCell::new(Some(peer.bin.clone())));
+    let (dir, on_path) = (peer.dir.clone(), bin.clone());
+    let env = move || {
+        let path = rt::env::get("PATH").unwrap_or_default();
+        [("PATH", path.as_str()), ("HOME", dir.as_str()), ("TMPDIR", dir.as_str()), ("MOCK_MODE", "ok")].map(|(name, value)| (name.to_owned(), value.to_owned())).into_iter().collect::<Env>()
+    };
+    let context = AdapterContext {
+        resolve_bin: Rc::new(move |_| {
+            let bin = on_path.borrow().clone();
+            Box::pin(async move { Ok(bin) })
+        }),
+        ..context(&peer.dir, &peer.bin, env, Rc::new(|_, _| {}), AbortSignal::never())
+    };
+    let adapter = create_open_code_adapter(context).await.unwrap();
+    let refresh = |cwd: Option<String>| adapter.refresh_snapshot(RefreshSnapshotInput { cwd, ..Default::default() });
+    assert!(refresh(None).await.unwrap().installed);
+    fs::sync::unlink(&peer.bin).unwrap();
+    bin.replace(None);
+    assert!(!refresh(None).await.unwrap().installed);
+    bin.replace(Some(other.bin.clone()));
+    let moved = refresh(Some(other.dir.clone())).await.unwrap();
+    assert_eq!(moved.version.as_deref(), Some(MINIMUM_OPENCODE_VERSION));
+    assert_eq!(moved.status, ProviderSnapshotStatus::Ready, "the project's server runs the new binary");
+    adapter.stop_all().await.unwrap();
+    peer.cleanup();
+    other.cleanup();
 }

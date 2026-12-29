@@ -2,9 +2,9 @@
 
 Real traffic captured from the Claude Code CLI installed on the build host, at the
 `@anthropic-ai/claude-agent-sdk` **message level** — the level the Claude adapter
-(`apps/daemon/src/agent-host/adapters/claude/**`, work package W6) consumes. They exist so the
+(`apps/daemon/src/agent-host/adapters/claude/**`) consumes. They exist so the
 adapter's normaliser gets replay tests against reality rather than against the design's guesses
-(spec §9: *"a fixture is produced by driving the real CLI over its own transport once and
+(*"a fixture is produced by driving the real CLI over its own transport once and
 committing the result"*).
 
 ## Provenance
@@ -18,7 +18,7 @@ committing the result"*).
 | Account | a first-party Claude **Max** subscription (`apiProvider: "firstParty"`, `apiKeySource: "none"`) |
 | cwd | a throwaway git repo created for the capture, holding only `a.txt` (`alpha beta gamma`), `b.txt` (`hello world`) and `.claude/settings.json` |
 
-The capture harness lived **outside** this repo and is not committed (spec §9: there is no record
+The capture harness lived **outside** this repo and is not committed (there is no record
 mode). Each file was produced by one real run; a scenario was re-run only when the first run did
 not demonstrate the behaviour, and that is noted below.
 
@@ -87,7 +87,7 @@ nested-session variables (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_S
 plus `CLAUDE_CODE_AUTO_CONNECT_IDE=0`, `CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL=1`,
 `ENABLE_CLAUDEAI_MCP_SERVERS=false`. `CLAUDE_CONFIG_DIR` was inherited, never set by the harness.
 
-> **Deliberate deviation from the adapter's real config:** the spec's adapter sets
+> **Deliberate deviation from the adapter's real config:** the real adapter sets
 > `settingSources: ["user","project","local"]`. The captures drop `"user"` so the host's own
 > user-level `settings.json` — which carries a `SessionStart` hook that reaps processes — could not
 > run on a capture. Hook coverage was obtained instead from a project-level `.claude/settings.json`
@@ -137,13 +137,13 @@ Tool names seen: `Agent`, `AskUserQuestion`, `Bash`, `ExitPlanMode`, `Read`, `Ta
 
 # Protocol observations
 
-Every place reality differs from spec §4.5 (Claude) / §4.4 / §4.2 or from T3's
+Every place reality differs from the original spec or from T3's
 `apps/server/src/provider/Layers/ClaudeAdapter.ts`. **This is the part the adapter author must
 read.** Frames are quoted from the capture session; retained raw fixtures are listed above.
 
 ### 1. `canUseTool` is *not* the whole approval surface — the CLI gates first, silently
 
-Spec §4.5: *"`canUseTool` is the whole approval surface."* It is not. In CLI 2.1.210 the callback
+The design said: *"`canUseTool` is the whole approval surface."* It is not. In CLI 2.1.210 the callback
 only fires for tool calls the CLI's **own** classifier decides to prompt about. Everything it
 auto-allows, auto-denies or rewrites never reaches the adapter, and there is **no message on the
 stream** saying so.
@@ -157,7 +157,7 @@ stream** saying so.
   ```json
   {"type":"tool_result","content":"<tool_use_error>Blocked: sleep 120 followed by: echo woke. To wait for a condition, use Monitor with an until-loop …</tool_use_error>","is_error":true,"tool_use_id":"toolu_017W5vmVebxd2MGT713Qqsu7"}
   ```
-  This is the `tool.denied` case (§4.2: *"a policy/hook deny with no user approval behind it"*) —
+  This is the `tool.denied` case (*"a policy/hook deny with no user approval behind it"*) —
   but it arrives as an ordinary `user`/`tool_result` block, **not** as a
   `system/permission_denied` message. T3 only emits `tool.denied` from
   `system` subtype `permission_denied` (`ClaudeAdapter.ts:3977-3989`), which this capture never
@@ -169,7 +169,7 @@ the approval card count is not the tool count.
 
 ### 2. `acceptEdits` and `bypassPermissions` both silence `canUseTool` completely — including for Bash
 
-Spec §4.4 maps Accept-edits to `permissionMode: acceptEdits` and expects only *edits* to be
+The design maps Accept-edits to `permissionMode: acceptEdits` and expects only *edits* to be
 auto-accepted. In the original capture 14a (raw file pruned after its replay test was removed), the CLI ran **both** a `Write` **and**
 `Bash {"command":"rm -f scratch-tmp.txt"}` — the exact command that prompts in `default` mode —
 and records `{"note":"finished","canUseToolCalls":0,"mode":"acceptEdits"}`.
@@ -177,7 +177,7 @@ The full-access capture (14b) is the same: `canUseToolCalls: 0`.
 
 So of the four `RuntimeMode`s, only **`approval-required`** ever produces an approval card through
 `canUseTool`, and even then only for what the CLI chooses to ask about (observation 1). The
-"`full-access` short-circuits to allow with no event" rule of §4.3 is therefore already the
+"`full-access` short-circuits to allow with no event" rule is therefore already the
 *CLI's* behaviour in `acceptEdits` too — the adapter's own short-circuit is belt-and-braces.
 
 ### 3. There is no `TodoWrite` tool — it is `TaskCreate` + `TaskUpdate`
@@ -198,13 +198,13 @@ this CLI version. Note also that these are *not* the same ids as the `task_id` o
 
 ### 4. The subagent tool is named `Agent`, not `Task`
 
-Spec §4.5 and §4.2 say "a subagent via the Task tool". `07-subagent-task.ndjson`:
+The design says "a subagent via the Task tool". `07-subagent-task.ndjson`:
 
 ```json
 {"name":"Agent","input":{"description":"Read b.txt first word","subagent_type":"Explore","prompt":"…","run_in_background":false}}
 ```
 
-The `system/task_*` messages that describe it are correctly named, and carry the linkage §4.2
+The `system/task_*` messages that describe it are correctly named, and carry the linkage the design
 requires — but `task_started` / `task_progress` / `task_notification` carry `tool_use_id`,
 `description`, `subagent_type`, `task_type` while **`task_updated` carries almost nothing**:
 
@@ -215,7 +215,7 @@ requires — but `task_started` / `task_progress` / `task_notification` carry `t
 {"type":"system","subtype":"task_notification","task_id":"a50bfe4d113f2b3b2","tool_use_id":"toolu_018p31…","status":"completed","output_file":"~/tmp/claude-999/…/tasks/a50bfe4d113f2b3b2.output","summary":"The first word in …/b.txt is:\n\n**hello**","usage":{"total_tokens":11762,"tool_uses":2,"duration_ms":4100},"uuid":"…"}
 ```
 
-This directly contradicts §4.2's *"Task rows repeat their whole linkage block on **every** row, not
+This directly contradicts the design's *"Task rows repeat their whole linkage block on **every** row, not
 just `task.started`, so a client fold can rebuild an agent whose start row aged out."* **The
 provider does not repeat it** — `task_updated` has `task_id` and a `patch` and nothing else. The
 rule is still achievable, but it is the **adapter's** job: it must carry the identity forward from
@@ -238,7 +238,7 @@ Other notes on this group:
 - **The agent's prompt arrives twice, and `task_started.prompt` is the one read.** Line 38's
   `prompt` is the launching `Agent` call's `input.prompt` (line 37) verbatim, and the subagent's
   first nested frame (line 40, a plain-`text` `user` frame) repeats it once more. The adapter puts
-  it on the agent's `task.started` as `prompt` — the top of the agent's drill-in (spec §7.6) —
+  it on the agent's `task.started` as `prompt` — the top of the agent's drill-in —
   taking the frame's own, else the launching call's input (the SDK types `prompt` optional), and
   never on a `local_bash` start, whose command is its description. The nested `user` frame stays
   dropped: it is the same text, and it arrives after the start. A resume's `task_started` (the
@@ -246,17 +246,17 @@ Other notes on this group:
   resumed agent's start carries a prompt only when its frame or its new call names one, never the
   first launch's.
 - `task_type` is `local_agent` for a subagent and **`local_bash`** for a backgrounded Bash — that
-  is the discriminator behind §4.2's `agentKind: agent | background`.
+  is the discriminator behind the `agentKind: agent | background`.
 - A background Bash emits `system/background_tasks_changed` **before** its `task_started`:
   ```json
   {"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b2udciqxi","task_type":"local_bash","description":"Sleep 20 seconds then print slept"}],…}
   ```
-  Spec §4.2 lists no event for this; T3 consumes it at `ClaudeAdapter.ts` `case "background_tasks_changed"`.
+  The runtime events have none for this; T3 consumes it at `ClaudeAdapter.ts` `case "background_tasks_changed"`.
   It is the only frame that reports the **whole** live background set — but it is a **level**, and
   it must NOT be correlated with the `task_started`/`task_notification` edges. See observation 18.
 - The subagent's own narration arrives on the main stream stamped
   `parent_tool_use_id: "toolu_018p31…"` — on `assistant` messages **and** on a leading `user`
-  message that is plain `text`, not a `tool_result`. §4.5's "subagent narration is dropped from the
+  message that is plain `text`, not a `tool_result`. The design's "subagent narration is dropped from the
   parent transcript while its tool blocks are kept" is a T3 *policy*, not something the provider does.
 - **A subagent is never STREAMED, and its `thinking` is forwarded like its prose.** Every nested
   frame is a COMPLETE `assistant`/`user` message (a live 2.1.278 thread: 882 nested `tool_use`
@@ -308,7 +308,7 @@ value this CLI emitted is `"requesting"`:
 {"type":"system","subtype":"status","status":"requesting","uuid":"…","session_id":"…"}
 ```
 T3's mapping turns every one of these into a `session.state.changed {state:"running"}`. At ~3 per
-turn that is pure noise on the event bus; the ingestion layer (§5.1) must dedupe by state or the
+turn that is pure noise on the event bus; the ingestion layer must dedupe by state or the
 adapter must only emit on a change.
 
 `12-compact.ndjson` shows the **other** shape, the one a `/compact` turn produces, and a live
@@ -332,8 +332,8 @@ get. A success is silent here because the boundary follows with the real before/
 ```
 T3 has a `case "thinking_tokens":` that falls through to the shared "consumed deliberately" arm.
 It is the only live signal of thinking progress when `thinking.display` is not `summarized`, so it
-is a candidate for the shimmering "thinking…" label of §7.3 — but it is **high frequency** and must
-be batched (§5.6), never turned into one event per frame.
+is a candidate for the shimmering "thinking…" label — but it is **high frequency** and must
+be batched, never turned into one event per frame.
 
 **`command_lifecycle`** — 57 occurrences, two or three per turn:
 ```json
@@ -370,7 +370,7 @@ fixture records `{"note":"phase 2 replayed user-message uuids","replayUuids":[]}
 `user` or `user_replay` message crossed the stream before the new turn. The same holds for the
 fork in phase 3b (`forkUuids: []`).
 
-This confirms §4.5's design — rollback must read native history out-of-band through
+This confirms the design — rollback must read native history out-of-band through
 `getSessionMessages`, not by folding the stream — and it means `readThread`/`ThreadSnapshot`
 reconciliation after a restart cannot be built from what `query()` yields.
 
@@ -388,7 +388,7 @@ Two things the capture settles positively:
 
 ### 9. Filesystem-configured hooks run, but emit **no** `system/hook_*` messages
 
-Spec §4.5: *"There are no SDK hooks — the `hook.*` events are the user's own configured hooks
+The design said: *"There are no SDK hooks — the `hook.*` events are the user's own configured hooks
 reported back as `system` messages."* Not in 2.1.210.
 
 The sandbox's `.claude/settings.json` configured a `PreToolUse` hook on `Bash` that wrote a marker
@@ -399,16 +399,16 @@ messages. Same in `04a` with a fast hook.
 
 Two consequences:
 
-- The `hook.*` group of §4.2 has **no producer** on this CLI version for filesystem hooks. Either
+- The `hook.*` event group has **no producer** on this CLI version for filesystem hooks. Either
   drop it from the Claude adapter's emit set for now, or accept that it only fires for hooks
-  registered through the SDK's `hooks` option — which §4.5 forbids setting.
+  registered through the SDK's `hooks` option — which the adapter never sets.
 - **Hooks run before `canUseTool`.** A slow `PreToolUse` hook delays the approval card, not the
-  tool. The "waiting for you" state of §7.6 must not be derived from "a tool_use block arrived".
+  tool. The "waiting for you" state must not be derived from "a tool_use block arrived".
 
-> **Correction, found while implementing the adapter (W6).** The first bullet is wrong, and the
+> **Correction, found while implementing the adapter.** The first bullet is wrong, and the
 > cause is the capture's own deviation: these fixtures were taken with
 > `settingSources: ["project","local"]`, dropping `"user"`. The adapter sets
-> `["user","project","local"]` as §4.5 requires, and driving the real CLI that way
+> `["user","project","local"]` as the design requires, and driving the real CLI that way
 > (a manual live run, claude **2.1.278**) produced `system/hook_started` and `system/hook_response`
 > for the host's own user-level `SessionStart` hooks — four of each, with `hook_id`,
 > `hook_name` (`SessionStart:startup`), `hook_event`, `outcome`, `exit_code` and `stdout`.
@@ -453,7 +453,7 @@ inputs.
 
 The model also called **`ToolSearch`** (`{"query":"select:ExitPlanMode","max_results":1}`) to load
 `ExitPlanMode`'s schema first. Deferred tools are a live part of this CLI's tool space; the
-`itemType` classifier of §4.2 has no arm for a tool-loading call and will land it in `unknown`.
+`itemType` classifier has no arm for a tool-loading call and will land it in `unknown`.
 
 ### 11. `canUseTool`'s third argument carries five fields T3 ignores, one of which matters
 
@@ -475,7 +475,7 @@ T3 reads `signal`, `suggestions` and `toolUseID` only.
   approval card — `description` is the model's own one-line summary of the command, which is
   better than anything `summarizeToolRequest` can reconstruct, and `blockedPath` names the exact
   path that triggered the prompt.
-- `suggestions` confirms §4.3's rationale: the first suggestion really does target
+- `suggestions` confirms the rationale: the first suggestion really does target
   `destination: "localSettings"`, so echoing it verbatim for `acceptForSession` would write a
   permanent rule into `.claude/settings.local.json`. The rescope to `"session"` is load-bearing.
   The capture also verifies it **works**: the session-approval capture (05) records
@@ -504,8 +504,8 @@ and the CLI's echo, which is the proof the key is the text and not an index:
 {"type":"tool_result","content":"Your questions have been answered: \"Which file should I read?\"=\"a.txt\". You can now continue with these answers in mind.","tool_use_id":"toolu_01YaZd2nRni8zbMRSu5n7LPp"}
 ```
 
-Notes: `multiSelect` is present on the wire (so §4.2's "defaults to `false`" is a fallback, not the
-norm); options have `label` + `description` and **no `value`**, so §4.2's
+Notes: `multiSelect` is present on the wire (so the design's "defaults to `false`" is a fallback, not the
+norm); options have `label` + `description` and **no `value`**, so the
 `options: [{label, description, value?}]` will always see `value` absent for Claude; and the answer
 is the option **`label`**, not an id. Because the key is free text, two questions with identical
 text in one request are indistinguishable — the adapter should reject or disambiguate that case
@@ -539,9 +539,9 @@ Three things follow.
 - **`subtype: "success"` does not mean success.** The unknown-model result is `subtype:"success"`
   with `is_error:true` and `api_error_status:404`, and the user-facing text is the CLI's own
   sentence: `"There's an issue with the selected model (claude-does-not-exist-9). It may not exist
-  or you may not have access to it."` This generalises the §4.5 trap about 529s arriving as a
+  or you may not have access to it."` This generalises the trap about 529s arriving as a
   success result: **always branch on `is_error` and `api_error_status`, never on `subtype`.**
-- **The `[ede_diagnostic]` trap is real but the reason differs.** §4.5 says interrupting mid-tool
+- **The `[ede_diagnostic]` trap is real but the reason differs.** The design says interrupting mid-tool
   yields `terminal_reason:"aborted_tools"`. The capture yields **`"aborted_streaming"`**, with:
   ```json
   "errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"]
@@ -557,11 +557,11 @@ Three things follow.
 "modelUsage":{"claude-haiku-4-5-20251001":{"inputTokens":523,…,"contextWindow":200000,"maxOutputTokens":32000},"claude-opus-4-8[1m]":{"inputTokens":2,…,"contextWindow":1000000,"maxOutputTokens":64000}}
 ```
 
-Two things there: the `[1m]` suffix appears in a **model-usage key**, so §4.5's manifest-suffix
+Two things there: the `[1m]` suffix appears in a **model-usage key**, so the manifest-suffix
 model id round-trips; and a *cheap* model shows up in the map on nearly every turn (the CLI runs
 haiku for its own internal calls), so "the model of this turn" must come from `turn.started` /
 `system/init`, never from `Object.keys(modelUsage)`. `contextWindow` and `maxOutputTokens` are
-reported per model here — the context meter of §7.6 can read its denominator straight off the
+reported per model here — the context meter can read its denominator straight off the
 result instead of a manifest.
 
 ### 14. `interrupt()` resolves with a receipt; `q.return()` is instant
@@ -574,7 +574,7 @@ result instead of a manifest.
 ```
 
 `still_queued` is the `interrupt_receipt_v1` contract: the uuids of async user messages that
-**will still run unless cancelled first**. §4.5 says Stop should close the query rather than call
+**will still run unless cancelled first**. The design says Stop should close the query rather than call
 `interrupt()` "because `interrupt()` can acknowledge while resumed background tasks keep the CLI
 alive" — this receipt is how you *detect* that case, and it was empty here. The capture also shows
 `q.return()` completing in 157 ms with `{done:true}`, and that the interrupt itself produces a
@@ -594,9 +594,9 @@ aborted API stream is over, and so is the run it belonged to. The normaliser rel
 message's tail would stream after its turn's `result` can never run, so it is closed at once on
 that message's turn (observation 22 b).
 
-### 15. The probe works as designed, and returns more than §4.5 expects
+### 15. The probe works as designed, and returns more than expected
 
-`13-probe-never-yielding.ndjson`, with the exact options §4.5 prescribes. No API call is made; the
+`13-probe-never-yielding.ndjson`, with the exact options the adapter uses. No API call is made; the
 whole file costs nothing.
 
 ```
@@ -612,27 +612,27 @@ getContextUsage(summary)                                   650ms   ok
 - `initializationResult()` keys: `commands, agents, output_style, available_output_styles, models,
   account, pid, remote_control_auto_enable, remote_control_auto_on_by_default,
   ide_rc_auto_enable_gate`. `account` is
-  `{email, organization, subscriptionType, apiProvider}` — §4.5 expects
+  `{email, organization, subscriptionType, apiProvider}` — the design expected
   `{email, subscriptionType, tokenSource, apiProvider}`; **`tokenSource` was absent** and
   `organization` is new. `subscriptionType` is the display string `"Claude Max"`, not a slug.
-- **`supportedModels()` exists and is free** — §4.5's *"Models are a manifest, not a call"* is a
-  T3 choice, not a necessity. Its shape is **not** §4.1's `{slug, name, shortName?, …}`:
+- **`supportedModels()` exists and is free** — the design's *"Models are a manifest, not a call"* is a
+  T3 choice, not a necessity. Its shape is **not** the `{slug, name, shortName?, …}`:
   ```json
   {"value":"default","resolvedModel":"claude-opus-4-8[1m]","displayName":"Default (recommended)","description":"Opus 4.8 with 1M context · Best for everyday, complex tasks","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"],"supportsAdaptiveThinking":true,"supportsFastMode":true,"supportsAutoMode":true}
   ```
   `value` is the launch alias, `resolvedModel` the id that comes back in `modelUsage`.
-  `supportedEffortLevels` is a per-model enum that includes **`xhigh`** and **`max`** — §4.1's
+  `supportedEffortLevels` is a per-model enum that includes **`xhigh`** and **`max`** — the
   `effort` descriptor must not hard-code low/medium/high. `supportsFastMode` and `supportsAutoMode`
-  are per-model too, so §4.1's `fastMode` descriptor has to be gated on the selected model.
+  are per-model too, so the `fastMode` descriptor has to be gated on the selected model.
   The `haiku` entry omits every capability flag, i.e. absence means "not supported", not "unknown".
-- The 8.9 s `usage_EXPERIMENTAL…` call justifies §4.5's separate deadline. Its
-  `rate_limits.limits[]` is already exactly §4.1's `usageLimits.windows` shape:
+- The 8.9 s `usage_EXPERIMENTAL…` call justifies the separate deadline. Its
+  `rate_limits.limits[]` is already exactly the `usageLimits.windows` shape:
   ```json
   {"kind":"session","group":"session","percent":83,"severity":"warning","resets_at":"…","scope":null,"is_active":true}
   {"kind":"weekly_all","group":"weekly","percent":66,…}
   {"kind":"weekly_scoped","group":"weekly","percent":59,"scope":{"model":{"id":null,"display_name":"Fable"},"surface":null},"is_active":false}
   ```
-  Note `weekly_scoped` rows are distinguished **only** by `scope`, so §4.1's "stable `id` per
+  Note `weekly_scoped` rows are distinguished **only** by `scope`, so the design's "stable `id` per
   window" must be derived as `kind` + a scope discriminator, or two weekly rows collapse onto each
   other. The response also carries `rate_limits_available`, a legacy `five_hour`/`seven_day` map
   beside `limits[]`, a dozen `null` codename windows (`nimbus_quill`, `cedar_ember`, …) that must
@@ -649,13 +649,13 @@ Present in **every** fixture that ran a turn (21 occurrences), typically ~700 ms
 
 `resetsAt` is **epoch seconds**, not the ISO string the usage API returns for the same window —
 two different encodings of the same reset. The frame has **no percentage**: it carries `status`
-(`allowed`), the window kind, and overage state only. So §4.2's
+(`allowed`), the window kind, and overage state only. So the
 `account.rate-limits.updated {windows}` cannot be filled from this event alone; it is a
 *trigger* to re-read `usage_EXPERIMENTAL…`, or at best a source for the reset time and a
 "limited" flag. This is also the only rate-limit signal that arrives on the stream during a turn —
 `15-rate-limits-and-usage.ndjson` shows a second one landing mid-turn after a later request.
 
-> **Correction, found while implementing the adapter (W6).** "No percentage" holds for the
+> **Correction, found while implementing the adapter.** "No percentage" holds for the
 > unprompted `status: "allowed"` frames only. The **warning-level** frame in the same capture
 > does carry one:
 >
@@ -681,8 +681,7 @@ two different encodings of the same reset. The frame has **no percentage**: it c
 > draws; any other key is ignored) and falls back to the rules above. The host keeps each
 > thread's latest reading for its summary (`usageLimits`), and the daemon's usage service takes
 > it for the thread's account — the live usage the account row shows, at no cost to the
-> rate-limited `/api/oauth/usage` endpoint (AGENTS.md, "Claude usage is read off the model's own
-> responses"). No capture in this directory has the field yet.
+> rate-limited `/api/oauth/usage` endpoint. No capture in this directory has the field yet.
 
 ### 17. Miscellaneous, smaller
 
@@ -690,11 +689,11 @@ two different encodings of the same reset. The frame has **no percentage**: it c
   uuid, request_id`), which is the Anthropic API request id — useful in `providerRefs` for
   correlating a captured log with a support ticket.
 - **`stream_event` covers thinking too**: `content_block_start:thinking`,
-  `content_block_delta:thinking_delta` and `content_block_delta:signature_delta`. §4.2's
+  `content_block_delta:thinking_delta` and `content_block_delta:signature_delta`. The
   `streamKind` union has `reasoning_text` and `reasoning_summary_text`; the signature delta maps to
   neither and must be dropped explicitly rather than falling into `unknown`.
   `content_block_delta:input_json_delta` is by far the highest-volume frame (315 of 728 stream
-  events) — it is the tool-input being typed out, and batching it (§5.6) is what keeps the
+  events) — it is the tool-input being typed out, and batching it is what keeps the
   timeline cheap.
 - **Content indexes restart at 0 with every API message, and a turn has many of them.** One
   `message_start` per tool round-trip; each message's `content_block_*` indexes start again at 0
@@ -708,19 +707,19 @@ two different encodings of the same reset. The frame has **no percentage**: it c
   ```json
   {"trigger":"manual","pre_tokens":34995,"post_tokens":873,"cumulative_dropped_tokens":34122,"duration_ms":10330,"preserved_segment":{"head_uuid":"803f7bad-…","anchor_uuid":"63734266-…","tail_uuid":"803f7bad-…"},"preserved_messages":{"anchor_uuid":"63734266-…","uuids":["803f7bad-…"],"all_uuids":["803f7bad-…"]}}
   ```
-  `trigger` distinguishes a user `/compact` from an auto-compaction (§4.2's
-  `thread.state.changed {compacted}` has nowhere to put that today). `preserved_messages.all_uuids`
-  is exactly what §4.5's rollback needs to decide "a compaction happened in between" — it names the
+  `trigger` distinguishes a user `/compact` from an auto-compaction
+  (`thread.state.changed {compacted}` has nowhere to put that today). `preserved_messages.all_uuids`
+  is exactly what the rollback needs to decide "a compaction happened in between" — it names the
   uuids that survived, so a rollback anchor not in that set is unreachable and the adapter can say
   so precisely instead of failing the deep-equal scan.
 - **A compaction turn emits its own `system/init` afterwards**, before the boundary message — one
   more reason not to treat `init` as session-scoped (observation 5).
-- **`/compact` really does work as a plain turn**, with the text block last, exactly as §4.5
+- **`/compact` really does work as a plain turn**, with the text block last, exactly as the design
   describes. Its `result` reports `total_cost_usd: 0.075` against `modelUsage` for the *real*
   model, so a compaction is a billable turn and belongs in the cost line.
 - **The stream carries no turn-boundary event.** There is no `turn.started` analogue; the only
   markers are the `input` we push and the `result` that ends it. Turn identity is entirely
-  host-side, which is why §4.5's "stamp `uuid: turnId` on the `SDKUserMessage`" is not an
+  host-side, which is why the design's "stamp `uuid: turnId` on the `SDKUserMessage`" is not an
   optimisation but the only mechanism available.
 
 ### 18. Background shells: `is_backgrounded`, the level signal, and where the output actually goes
@@ -738,7 +737,7 @@ now depends on:
 
 **Every ordinary Bash call raises a `local_bash` task**, not just a `run_in_background` one — the
 foreground ones simply carry `is_backgrounded: false`. Surfacing those as tasks made every `ls`
-flash a roster row that read like a subagent (owner report, 2026-09-22). A foreground `local_bash`
+flash a roster row that read like a subagent. A foreground `local_bash`
 is the blocking tool call's own row and is not surfaced at all; a later
 `task_updated {patch: {is_backgrounded: true}}` (the user's Ctrl+B) promotes it, and *that* is
 where its roster life begins. `ambient` / `skip_transcript` tasks are likewise not activity — the
@@ -772,7 +771,8 @@ clearing liveness promptly. Neither is a roster event. T3 ignores the level enti
 
 That line is the **only** place the path appears while the command runs — `task_notification`
 reports `output_file` when it is already over (and `""` for a foreground task, which must not
-overwrite what the launch line said). The adapter parses the path out of that text and the session
+overwrite what the launch line said). The adapter parses the path out of that text (only when it answers a
+command that asked for the background, or that `tool_use_result.backgroundTaskId` names) and the session
 tails the file; without it the shell's drill-in read "This agent has not reported anything yet" for
 the whole run. `task_notification.summary` carries the exit code as `(exit code N)` — the only
 place the CLI reports it.
@@ -792,7 +792,7 @@ call altogether):
  "model":"claude-opus-4-8[1m]","apiUsage":null}
 ```
 
-Three things the context meter (§7.6) depends on:
+Three things the context meter depends on:
 
 - **The denominator is `rawMaxTokens`**, not `maxTokens` — the SDK defines it as "the window
   usage is measured against: the resolved autocompact window", i.e. what the CLI's own percentage
@@ -867,7 +867,7 @@ transcript uuid that turn starts at.
 boundaries are a different list, and a count-based cut lands on the wrong turn **without
 refusing**:
 
-- A **resumed** thread (the §6.1 picker, or any cursor older than its history) has history turns
+- A **resumed** thread (picker, or any cursor older than its history) has history turns
   in the host's fold that `turnStartMessageIds` never recorded — resume replays nothing onto the
   stream (observation 8). A rewind that reaches back into that history counts more turns than the
   cursor ever recorded, and the count path reads that as "roll back everything": a fresh session
@@ -876,8 +876,8 @@ refusing**:
   plain-string `user` row (observations 7 and 20) — while a live thread's fold turned that same
   summary into the compaction marker, not a turn.
 
-The id resolves to exactly one turn start in the transcript, or the rewind refuses with the §4.5
-"turn boundary is unavailable" text before any fork exists; a count that disagrees with it is
+The id resolves to exactly one turn start in the transcript, or the rewind refuses with the
+text before any fork exists; a count that disagrees with it is
 logged at debug and otherwise ignored.
 
 **"Compacted in between" is decided by position, not by the preserved list alone.** Observation
@@ -959,11 +959,11 @@ only when it names a subagent already on the roster.
 
 ### 23. `/goal`: four channels, and the verdict that matters most is on none of them
 
-Not a capture — Claude Code **2.1.280** read out of the installed binary for the goals spec
-(`docs/superpowers/specs/2026-09-24-agent-goals-design.md` §3.1), checked against a live
-transcript on this host. No frame here was produced by running the CLI. `/goal <condition>`
-registers a session-scoped **prompt** Stop hook that a small model evaluates at every turn end.
-What the adapter reads (`adapters/claude/goal.ts`, `goal-transcript.ts`), per channel:
+Not a capture — Claude Code **2.1.280** read out of the installed binary,
+checked against a live transcript on this host. No frame here was produced by running the CLI.
+`/goal <condition>` registers a session-scoped **prompt** Stop hook that a small model
+evaluates at every turn end. What the adapter reads (`adapters/claude/goal.ts`,
+`goal-transcript.ts`), per channel:
 
 **a. The command's own output is a `<synthetic>` assistant frame.** A local command's printed text
 is re-emitted as an assistant "twin":
@@ -1010,7 +1010,7 @@ it: the headless loop hard-flushes the transcript only when `CLAUDE_CODE_EAGER_F
 `CLAUDE_CODE_IS_COWORK` is set (`if(ar){if(await ur.record(!0),Zs)await hu()}`, `Zs` = those two
 flags). Otherwise `record()` just enqueues: attachment rows ride the `dedup-transcript` policy,
 and the store drains its write queue on a `FLUSH_INTERVAL_MS = 100` timer. The adapter never sets
-either flag, because the chat spec keeps the Claude env to `CLAUDE_CONFIG_DIR`. A read taken right
+either flag, because chats keep the Claude env to `CLAUDE_CONFIG_DIR`. A read taken right
 at `result` therefore often finds no verdict, so a turn-end walk that finds none re-reads twice
 more, ~0.3 s and ~1.5 s after the turn end (`GOAL_VERDICT_REREAD_DELAYS_MS`). It does so only when
 nothing ran in the background at turn end (see f: otherwise the CLI evaluated nothing). The
@@ -1095,6 +1095,6 @@ no final snapshot and no `usage`. The run snapshot is still written, `status:"ki
 Nothing here is generated; re-capturing means driving the real CLI again. Keep the format above,
 re-run the redaction rules — on every line and on every streamed block, joined (see Redaction) —
 run the post-check, and update the provenance block — a fixture whose CLI version is unknown
-cannot be judged when the protocol moves (spec §9). Scenario 13 costs nothing and should be
+cannot be judged when the protocol moves. Scenario 13 costs nothing and should be
 re-run first whenever the CLI is upgraded: it alone will show a changed model list, a changed
 account shape or a changed command set.

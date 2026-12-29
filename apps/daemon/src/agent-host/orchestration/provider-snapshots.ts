@@ -1,5 +1,5 @@
 /**
- * Agent host — the provider snapshot registry (spec §3.2, §4.1, §6.3, §4.6.4).
+ * Agent host — the provider snapshot registry.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/makeManagedServerProvider.ts:64,129-152,174-179,207-283`
@@ -32,10 +32,12 @@ import type {
   RuntimeEvent,
   WorkspaceSnapshot
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { AdapterLogger } from "../adapter.ts";
 import type { ProviderSnapshotRegistry } from "../services.ts";
 import { AGENT_HOST_DEADLINES, withDeadline } from "../support/deadline.ts";
+import { MAX_WORKSPACE_SNAPSHOTS, keepNonEmpty } from "../support/workspace-snapshots.ts";
 import { ADAPTER_IDS, ADAPTER_PENDING_SNAPSHOTS, isAgentAdapterId } from "../adapters/index.ts";
 import { isPendingSnapshot } from "../adapters/pending.ts";
 import { AGENT_HOST_PROTOCOL_VERSION } from "../host-protocol.ts";
@@ -57,9 +59,6 @@ const PROVIDER_SNAPSHOT_REFRESH_INTERVAL_MS = 5 * 60_000;
  */
 const PROVIDER_BIN_CHECK_INTERVAL_MS = 5_000;
 
-/** At most this many per-cwd overlays are retained per provider (§4.6.4). */
-const MAX_WORKSPACE_SNAPSHOTS = 16;
-
 interface ProbeInput {
   cwd?: string;
   background?: ProviderSnapshot;
@@ -70,14 +69,14 @@ interface ProviderProbe {
   refresh(input?: ProbeInput): Promise<ProviderSnapshot>;
   /**
    * This probe's own ceiling, when {@link AGENT_HOST_DEADLINES.authProbeMs} is
-   * not enough (E9). A probe that has to **start a provider server** before it
+   * not enough. A probe that has to **start a provider server** before it
    * can read a catalogue needs a window covering the start as well as the
    * read; every other probe keeps the tight auth window, so one slow provider
    * never buys the rest a longer leash. Omitted ⇒ `authProbeMs`.
    */
   timeoutMs?: number;
   /**
-   * The §3.2 PENDING snapshot for this adapter: what the registry seeds itself
+   * The PENDING snapshot for this adapter: what the registry seeds itself
    * with at construction, before `load()` and before any probe. Synchronous by
    * contract — it runs while the host is still wiring itself up.
    *
@@ -103,15 +102,13 @@ interface ProviderProbe {
 }
 
 /**
- * The correlation stamp written next to each cached snapshot — and, since the
- * 2.1.278→2.1.280 incident, the thing a live read compares against too.
+ * The correlation stamp written next to each cached snapshot, and what a live
+ * read compares against too.
  *
  * `binPath` is the CLI the snapshot describes: a `npm install -g` that moves
  * the binary, or a launcher whose bin disappeared, invalidates the cache the
  * same boot rather than showing a version and a model list belonging to a
- * binary that is no longer there. `version` is the CLI version the probe read,
- * kept for diagnosis and for the (rare) case where the path is stable across a
- * reinstall.
+ * binary that is no longer there.
  *
  * **`binPath` alone is not enough.** The native Claude installer resolves as a
  * SYMLINK (`~/.local/bin/claude` → `~/.local/share/claude/versions/<v>`), so an
@@ -125,8 +122,6 @@ interface ProviderProbe {
 interface ProviderCacheIdentity {
   /** The CLI this snapshot was probed against, absolute, or `null` for none. */
   binPath?: string | null;
-  /** The CLI version the probe read, when it read one. */
-  version?: string | null;
   /** `realpath(binPath)` — where the resolved bin actually pointed. */
   binRealPath?: string | null;
   /** `mtimeMs` of the real file, truncated to whole milliseconds. */
@@ -146,9 +141,8 @@ const BIN_IDENTITY_FIELDS = ["binPath", "binRealPath", "binMtimeMs", "binSizeByt
  * of a mismatch and must never throw away a good cache or kick a probe. A
  * `null` on both sides — "no such binary, then and now" — correlates.
  *
- * `version` is deliberately NOT compared: the cached row stamps the version the
- * probe read, which the current side cannot know without spawning the CLI —
- * exactly what this check exists to avoid.
+ * The CLI version is deliberately no part of it: the current side cannot know
+ * it without spawning the CLI, exactly what this check exists to avoid.
  *
  * *T3: `Layers/ProviderRegistry.ts:330-346` (`isCachedProviderCorrelated`).*
  */
@@ -195,6 +189,8 @@ function statBinIdentity(binPath: string | null | undefined): ProviderCacheIdent
 interface PersistedIdentity extends ProviderCacheIdentity {
   adapterId: AgentAdapterId;
   hostProtocolVersion: number;
+  /** The CLI version the probe read, for diagnosis; no read uses it. */
+  version: string | null;
 }
 
 /** The current on-disk cache format. v1 carried no identity and is discarded. */
@@ -210,7 +206,7 @@ interface ProviderSnapshotRegistryOptions {
 
 export interface ManagedProviderSnapshotRegistry extends ProviderSnapshotRegistry {
   /**
-   * Fold an `auth.status` runtime event onto the cached snapshot (§7.7).
+   * Fold an `auth.status` runtime event onto the cached snapshot.
    *
    * A turn that hits an expired credential emits `auth.status {error}`, and
    * that is the only fast signal there is — the periodic probe's
@@ -236,14 +232,14 @@ export interface ManagedProviderSnapshotRegistry extends ProviderSnapshotRegistr
   startBootRefresh(): void;
   /**
    * Like {@link ProviderSnapshotRegistry.refresh}, but also says whether
-   * anything actually changed — `agent.providers.changed` is gated on it
-   * (§6.3), and an identical configuration must not raise it.
+   * anything actually changed — `agent.providers.changed` is gated on it,
+   * and an identical configuration must not raise it.
    */
   refreshDetailed(
     adapterId: AgentAdapterId,
     input?: { cwd?: string }
   ): Promise<{ snapshot: ProviderSnapshot; changed: boolean }>;
-  /** Await the in-flight cache write. The drain seam a test waits on (§9). */
+  /** Await the in-flight cache write. The drain seam a test waits on. */
   flush(): Promise<void>;
   /**
    * Bumped on every snapshot change, so a host-triggered one — a CLI upgraded
@@ -261,7 +257,7 @@ export interface ManagedProviderSnapshotRegistry extends ProviderSnapshotRegistr
    */
   stop(): void;
   /**
-   * Host updates (spec 2026-11-01 P2.3 R18, R21): a retiring host stops writing the shared cache
+   * Host updates: a retiring host stops writing the shared cache
    * file — the primary owns it — while it keeps probing and serving in memory; `resumePersistence`
    * (an unretire) writes what it holds now and every change after.
    */
@@ -269,13 +265,9 @@ export interface ManagedProviderSnapshotRegistry extends ProviderSnapshotRegistr
   resumePersistence(): void;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** One cached row as it sits on disk: identity first, snapshot second. */
+/** One cached row whose stamp is this host's: what it was probed against, and the snapshot. */
 interface CachedEntry {
-  identity: PersistedIdentity;
+  identity: ProviderCacheIdentity;
   snapshot: ProviderSnapshot;
 }
 
@@ -289,20 +281,10 @@ function normaliseIdentityNumber(value: unknown): number | null | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-/** Only the fields that are actually known, so `undefined` keeps meaning "unknown". */
-function knownIdentityFields(identity: ProviderCacheIdentity): ProviderCacheIdentity {
-  return {
-    ...(identity.binPath !== undefined ? { binPath: identity.binPath } : {}),
-    ...(identity.binRealPath !== undefined ? { binRealPath: identity.binRealPath } : {}),
-    ...(identity.binMtimeMs !== undefined ? { binMtimeMs: identity.binMtimeMs } : {}),
-    ...(identity.binSizeBytes !== undefined ? { binSizeBytes: identity.binSizeBytes } : {})
-  };
-}
-
 /**
  * The cache file is read back field-wise with a fallback, never trusted raw —
- * an old bundle's payload outlives a deploy (AGENTS.md) and §8 makes the host's
- * own state outlive a rollback.
+ * an old bundle's payload outlives a deploy (AGENTS.md) and the host's own state
+ * must outlive a rollback.
  *
  * A row survives parsing only with an identity block, and only when the
  * adapter id appears in **three** places that agree: the map key, the
@@ -345,10 +327,7 @@ function parseCachedSnapshots(raw: unknown): Map<AgentAdapterId, CachedEntry> {
     }
     parsed.set(key, {
       identity: {
-        adapterId: key,
-        hostProtocolVersion: AGENT_HOST_PROTOCOL_VERSION,
         binPath: normaliseIdentityField(identity.binPath),
-        version: normaliseIdentityField(identity.version),
         // A row written before the stat fields existed simply leaves them
         // `undefined` — unknown, and therefore never a mismatch.
         binRealPath: normaliseIdentityField(identity.binRealPath),
@@ -366,12 +345,22 @@ function mergeUsageWindows(
   update: ProviderUsageWindow[]
 ): ProviderUsageWindow[] {
   // `id` is stable per provider, so a sparse turn-driven update lands on the
-  // same row the probe produced (§4.1).
+  // same row the probe produced.
   const byId = new Map(current.map((window) => [window.id, window]));
   for (const window of update) {
     byId.set(window.id, { ...byId.get(window.id), ...window });
   }
   return [...byId.values()];
+}
+
+/** What a turn's auth error overwrites in the row. */
+type AuthVerdict = Pick<ProviderSnapshot, "status" | "message" | "auth">;
+
+/** The row as it was before a turn's auth error replaced `verdict`. */
+function withVerdict(snapshot: ProviderSnapshot, verdict: AuthVerdict): ProviderSnapshot {
+  const restored = { ...snapshot, ...verdict };
+  if (verdict.message === undefined) delete restored.message;
+  return restored;
 }
 
 function snapshotsEqual(left: ProviderSnapshot | undefined, right: ProviderSnapshot): boolean {
@@ -395,6 +384,8 @@ export function createProviderSnapshotRegistry(
   const listeners = new Set<(adapterId: AgentAdapterId) => void>();
   /** The identity each stored snapshot was produced under (layer two). */
   const identities = new Map<AgentAdapterId, ProviderCacheIdentity>();
+  /** The verdict each row had before a turn's auth error; a clean `auth.status` puts it back, a full probe drops it. */
+  const replacedVerdicts = new Map<AgentAdapterId, AuthVerdict>();
 
   const identityOf = (adapterId: AgentAdapterId): ProviderCacheIdentity | undefined => {
     const probe = probes.get(adapterId);
@@ -415,7 +406,7 @@ export function createProviderSnapshotRegistry(
   };
 
   /**
-   * goals §5.4: each adapter's CURRENT capabilities — the block every row is
+   * Each adapter's CURRENT capabilities — the block every row is
    * served with, whatever block it was cached with. Seeded from the pending
    * seed, which is built from the same capability constant the adapter serves
    * (`adapters/index.ts`: "the two spellings share one implementation"), and
@@ -483,7 +474,11 @@ export function createProviderSnapshotRegistry(
       .then(async () => {
         const providers: Record<string, { identity: PersistedIdentity; snapshot: ProviderSnapshot }> =
           {};
-        for (const [id, snapshot] of snapshots) {
+        for (const [id, held] of snapshots) {
+          // A turn's auth error stays in memory: after a restart nothing would know that a
+          // clean `auth.status` may clear it.
+          const verdict = replacedVerdicts.get(id);
+          const snapshot = verdict === undefined ? held : withVerdict(held, verdict);
           // A pending seed is NOT cacheable: it is the absence of a probe, and
           // hydrating it next boot would masquerade as one.
           if (isPendingSnapshot(snapshot)) continue;
@@ -492,7 +487,7 @@ export function createProviderSnapshotRegistry(
             identity: {
               adapterId: id,
               hostProtocolVersion: AGENT_HOST_PROTOCOL_VERSION,
-              ...knownIdentityFields(identity),
+              ...identity,
               version: snapshot.version
             },
             snapshot
@@ -531,7 +526,6 @@ export function createProviderSnapshotRegistry(
       return false;
     }
     snapshots.set(snapshot.id, snapshot);
-    probed.add(snapshot.id);
     changeCount += 1;
     persist();
     notify(snapshot.id);
@@ -557,39 +551,31 @@ export function createProviderSnapshotRegistry(
       throw new Error(`No adapter registered for '${adapterId}'.`);
     }
     const fresh = await probeOnce(probe, explicit ? input : { ...input, background: snapshots.get(adapterId) });
-    // The identity this probe ran under, recorded before the store so the cache
-    // it writes can be correlated on the next boot (layer two).
-    const identity = identityOf(adapterId);
-    if (identity !== undefined) {
-      identities.set(adapterId, identity);
-    } else {
-      identities.delete(adapterId);
+    const previous = snapshots.get(adapterId);
+    // Only a probe that fills the machine-level fields counts as one: a cwd
+    // probe leaves the held row, so its identity and its place in the boot
+    // refresh stay what they were.
+    if (input?.cwd === undefined || previous === undefined) {
+      // The identity this probe ran under, recorded before the store so the
+      // cache it writes can be correlated on the next boot (layer two).
+      const identity = identityOf(adapterId);
+      if (identity !== undefined) {
+        identities.set(adapterId, identity);
+      } else {
+        identities.delete(adapterId);
+      }
+      probed.add(adapterId);
+      replacedVerdicts.delete(adapterId);
     }
-    // The running adapter's own word on what it can do (goals §5.4). A cwd
+    // The running adapter's own word on what it can do. A cwd
     // probe merges onto the stored row, so the block is re-stamped either way.
-    if (typeof fresh.capabilities === "object" && fresh.capabilities !== null) {
-      currentCapabilities.set(adapterId, fresh.capabilities);
-    }
-    const merged = withCurrentCapabilities(
-      mergeWorkspaceOverlay(snapshots.get(adapterId), fresh, input?.cwd)
-    );
+    currentCapabilities.set(adapterId, fresh.capabilities);
+    const merged = withCurrentCapabilities(mergeWorkspaceOverlay(previous, fresh, input?.cwd));
     const changed = store(merged);
     return { snapshot: merged, changed };
   };
 
   /** A per-cwd probe refreshes just that overlay, never the machine catalog. */
-  /**
-   * §4.6.4: "a probe that comes back empty never blanks a non-empty cached
-   * list". Per array and independently — a transient `EACCES` on a skills dir
-   * or a `skills/list` timeout recovers to `[]` while the command list is
-   * still good, so a combined `commands.length === 0 && skills.length === 0`
-   * guard lets exactly that case through.
-   */
-  const keepNonEmpty = <T>(next: readonly T[], previous: readonly T[] | undefined): T[] =>
-    next.length === 0 && previous !== undefined && previous.length > 0
-      ? [...previous]
-      : [...next];
-
   const mergeWorkspaceOverlay = (
     previous: ProviderSnapshot | undefined,
     fresh: ProviderSnapshot,
@@ -669,11 +655,8 @@ export function createProviderSnapshotRegistry(
    * probed? If so, kick **one** background refresh and serve the current
    * snapshot anyway.
    *
-   * The incident this closes: an update from Settings → Agents repointed
-   * `~/.local/bin/claude` at a new version and the host kept serving the
-   * catalogue it probed two hours earlier, so a new chat offered a model alias
-   * the installed CLI no longer resolved that way. Nothing told the host the
-   * binary had changed — now the read itself does.
+   * A CLI updated under a running host changes its model list; nothing else
+   * tells the host, so the read looks.
    *
    * Four rules hold it in place:
    * - **Never awaited.** A read returns what it holds; the refresh lands later
@@ -801,36 +784,30 @@ export function createProviderSnapshotRegistry(
       }
       const error = event.payload.error;
       if (typeof error === "string" && error.length > 0) {
+        if (!replacedVerdicts.has(adapterId)) {
+          const { status, message, auth } = snapshot;
+          replacedVerdicts.set(adapterId, { status, auth, ...(message !== undefined ? { message } : {}) });
+        }
         store({
           ...snapshot,
-          // R8-M4: `error`, not `degraded`. The client's `authErrorMessage`
-          // (§7.7's toast) fires for `auth.status === "unauthenticated"` or
-          // `status === "error"`, and deliberately not for `degraded` — which
-          // `codex/probe.ts` and `opencode/index.ts` set for reasons that have
-          // nothing to do with auth. Writing `degraded` here meant the whole
-          // chain ran and the toast could never appear.
+          // `error`, not `degraded`: the client's `authErrorNotice` raises its
+          // notice for `error` with auth not `authenticated`. A turn-time failure
+          // is no sign-in verdict, so auth moves to `unknown`.
           status: "error",
           message: error,
-          // The probe decides `authenticated` vs `unauthenticated`; a turn-time
-          // failure only says the credential did not work just now, so the
-          // enum moves to `unknown` rather than claiming a verdict the probe
-          // has not reached. The toast's second arm asks only for "not
-          // authenticated", so `unknown` still reaches it.
           auth: { ...snapshot.auth, status: "unknown" },
           checkedAt: clock.nowIso()
         });
         return;
       }
-      // A clean `auth.status` clears a previously reported error. Both spellings
-      // are accepted so a snapshot stored by a pre-R8-M4 host still clears.
-      if (
-        (snapshot.status === "error" || snapshot.status === "degraded") &&
-        snapshot.message !== undefined
-      ) {
-        const { message: _cleared, ...rest } = snapshot;
-        void _cleared;
-        store({ ...rest, status: "ready", checkedAt: clock.nowIso() });
+      // Only a finished sign-in clears a turn's error, back to the verdict it replaced: what a
+      // probe itself reported only a probe takes back.
+      const verdict = replacedVerdicts.get(adapterId);
+      if (event.payload.isAuthenticating === true || verdict === undefined) {
+        return;
       }
+      replacedVerdicts.delete(adapterId);
+      store({ ...withVerdict(snapshot, verdict), checkedAt: clock.nowIso() });
     },
 
     onChange(listener: (adapterId: AgentAdapterId) => void): () => void {
@@ -860,19 +837,7 @@ export function createProviderSnapshotRegistry(
       };
     },
 
-    /**
-     * Layer two: hydrate the on-disk cache over the pending seed.
-     *
-     * A cached entry is used **only when it correlates** with this host's
-     * current identity for that adapter; an uncorrelated one is dropped and
-     * the boot probe repopulates it. A correlated entry overrides the pending
-     * seed — that direction is the whole point: "on-disk state wins where
-     * present and pending fallbacks fill the gaps".
-     *
-     * *T3: `Layers/ProviderRegistry.ts:292-352` and `:743-751`.*
-     *
-     * Never throws, and never persists: hydration is a read.
-     */
+    /** Hydration is a read: it never persists. */
     async load(): Promise<void> {
       let entries: Map<AgentAdapterId, CachedEntry>;
       try {
@@ -907,43 +872,25 @@ export function createProviderSnapshotRegistry(
           // rather than serve a missing CLI until the next refresh.
           continue;
         }
-        // Everything the probe learned, with what the adapter can do TODAY
-        // (goals §5.4): the cached block is the probing host's.
+        // Everything the probe learned, with what the adapter can do TODAY:
+        // the cached block is the probing host's.
         snapshots.set(id, withCurrentCapabilities(entry.snapshot));
         // The identity the CACHED snapshot was produced under, not the one just
         // read: `identities` means "what this snapshot describes", and the
         // correlation above already proved the two agree on everything both
         // sides know.
-        identities.set(id, {
-          ...knownIdentityFields(entry.identity),
-          ...(entry.identity.version !== undefined ? { version: entry.identity.version } : {})
-        });
+        identities.set(id, entry.identity);
         probed.add(id);
       }
     },
 
     /**
-     * Layer three: probe every provider that has no correlated cache entry,
-     * now, off the critical path. A valid cache is already the layer-two
-     * snapshot this host should serve. Re-probing it here made every deploy
-     * launch a heavyweight Claude SDK process that could block the event loop
-     * long enough for the supervisor to kill an otherwise-ready host. Manual
-     * and scheduled refreshes still probe providers with a usable cache.
+     * A provider with a valid cache is not re-probed here: on every deploy that
+     * launched a heavyweight Claude SDK process that could block the event loop
+     * until the supervisor killed a ready host. Manual and scheduled refreshes
+     * still probe it.
      *
-     * Fire-and-forget by contract — the caller must never await it. The HTTP
-     * socket is already bound and the readiness gate is already open when this
-     * runs; a probe that hangs for its whole deadline must not be able to keep
-     * a client waiting for `GET /providers`, which answers from the pending
-     * seed meanwhile.
-     *
-     * Serialised through the same one-permit chain as every other refresh, so
-     * it cannot race a client's manual `POST …/refresh`, and idempotent: a
-     * second call while the first pass is running does nothing.
-     *
-     * *T3: `makeManagedServerProvider.ts:280-284` —
-     * `applySnapshot(initialSettings, {forceRefresh: true})` under
-     * `Effect.forkScoped`, i.e. forked by the provider itself at construction
-     * rather than waited on by whatever builds it.*
+     * *T3: `makeManagedServerProvider.ts:280-284`.*
      */
     startBootRefresh(): void {
       if (stopped || primed) {

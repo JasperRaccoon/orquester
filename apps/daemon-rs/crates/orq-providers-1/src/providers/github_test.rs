@@ -1,5 +1,7 @@
 //! Port of apps/daemon/src/providers/github.test.ts
 use super::GITHUB_PROVIDER;
+use crate::providers::bitbucket_cloud::BITBUCKET_CLOUD_PROVIDER;
+use crate::providers::bitbucket_server::BITBUCKET_SERVER_PROVIDER;
 use crate::providers::types::{AccountUrlContext, CloneUrls, CredentialSpec, GitProvider, ParsedRepo, ProviderCreds, SshProbeResult, UrlContext};
 
 fn repo(owner: &str, repo: &str) -> ParsedRepo {
@@ -25,6 +27,27 @@ fn credential_spec_and_ssh_probe() {
     assert_eq!(probe.target, "git@github.com");
     let greeting = "Hi octo! You've successfully authenticated";
     assert_eq!((probe.parse)(greeting), SshProbeResult { ok: true, login: Some("octo".into()), message: Some(greeting.into()) });
+}
+
+/// a failed ssh probe names the reason, not the warning banner before it
+#[test]
+fn a_failed_ssh_probe_names_the_reason() {
+    let output = [
+        "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@",
+        "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @",
+        "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@",
+        "IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!",
+        "Offending ED25519 key in /home/me/.ssh/known_hosts:3",
+        "Host key for the server has changed and you have requested strict checking.",
+        "Host key verification failed.",
+    ]
+    .join("\n");
+    let url = UrlContext { ssh_host: Some("bb.corp.com:7999".into()), ..Default::default() };
+    let ctx = AccountUrlContext { url, login: "octo".into(), ..Default::default() };
+    for provider in [&GITHUB_PROVIDER as &dyn GitProvider, &BITBUCKET_CLOUD_PROVIDER, &BITBUCKET_SERVER_PROVIDER] {
+        let probed = (provider.ssh_probe(&ctx).unwrap().parse)(&output);
+        assert_eq!(probed, SshProbeResult { ok: false, login: None, message: Some("Host key verification failed.".into()) });
+    }
 }
 
 /// cloneUrls derives both transports

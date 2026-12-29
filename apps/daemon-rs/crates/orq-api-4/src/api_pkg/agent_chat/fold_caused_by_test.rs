@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/fold.caused-by.test.ts
 //!
-//! `causedBy` on the turn-start event (unified MCP design 2026-10-15 §8.4): folded onto `Turn::caused_by`, kept by the turn-only
+//! `causedBy` on the turn-start event: folded onto `Turn::caused_by`, kept by the turn-only
 //! reducer and the snapshot cache, tolerant of older logs (no field) and of a value that does not parse.
 use super::fold_snapshot::{deserialize_fold_state, serialize_fold_state};
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{CausedBy, ThreadSessionStatus, TurnState};

@@ -10,7 +10,6 @@ use orq_api_5::api_pkg::{
     knowledge_worker_text_size,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions, DaemonResponse};
 use orq_knowledge_linking_1::knowledge::linking::context::{CONTEXT_CONCEPTS_MAX, CONTEXT_HEADING, KnowledgeLinkGraphView, link_context_provider};
 use orq_knowledge_linking_1::knowledge::linking::inbox::{InboxBroker, InboxBrokerOptions, SessionBudget};
@@ -19,6 +18,7 @@ use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryMirror, KnowledgeV
 use orq_knowledge_search_1::knowledge::search::fake_vector_index::{FakeVectorIndex, around, axis};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, FakeDaemonApiOverrides};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ThreadCaller, ToolCaller};
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
 use rt::abort::AbortController;
@@ -66,15 +66,9 @@ pub(crate) fn chat(thread_id: &str) -> ToolCaller {
         project_path: "/w".into(),
         workspace: "w".into(),
         cwd: "/w".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
         call_id: "c1".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     })
 }
 pub(crate) fn text_of(result: &CallToolResult) -> String {
@@ -123,9 +117,10 @@ impl KnowledgeEntryMirror for Mirrors {
         &self.dir
     }
 }
-struct View {
-    index: Rc<FakeVectorIndex>,
-    concepts: HashMap<String, Rc<[KnowledgeConceptRef]>>,
+/// A graph view over fixed concepts, in which nothing contradicts.
+pub(crate) struct View {
+    pub(crate) index: Rc<FakeVectorIndex>,
+    pub(crate) concepts: HashMap<String, Rc<[KnowledgeConceptRef]>>,
 }
 impl KnowledgeLinkGraphView for View {
     fn vectors(&self) -> Rc<dyn KnowledgeVectorIndex> {

@@ -1,4 +1,4 @@
-/** E1 regression: a settled turn must stop the status line's live timer. */
+/** a settled turn must stop the status line's live timer. */
 import assert from "node:assert/strict";
 import { after,before,describe,it } from "node:test";
 import { createElement } from "react";
@@ -10,32 +10,20 @@ import { OrquesterProvider,type OrquesterProviderProps } from "../../context/orq
 import type { AgentChatStatusView } from "./contracts";
 import { useAgentChatStatus } from "./hooks";
 import { releaseThreadStore,retainThreadStore } from "./store";
-import { activity,head,snapshot } from "./test-helpers";
+import { activity, head, inertTransport, snapshot } from "./test-helpers";
 import type { AgentChatTransport } from "./transport";
 
 const sessionId = "status-clock";
 let push: (frame: AgentChatStreamFrame) => void;
 let opened: () => void;
 const streamReady = new Promise<void>((resolve) => { opened = resolve; });
-const unused = async (): Promise<never> => { throw new Error("Unexpected transport request"); };
 const transport: AgentChatTransport = {
+  ...inertTransport,
   stream(_sessionId, _options, handlers) {
-    push = handlers.onFrame;
+    push = (frame) => handlers.onFrames([frame]);
     opened();
-    return { lastSeq: 0, hostInstanceId: null, resetCursor() {}, retry() {}, close() {} };
-  },
-  command: unused,
-  switchAccount: unused,
-  switchProfile: unused,
-  read: unused,
-  readItem: unused,
-  readHistory: unused,
-  search: unused,
-  turnDiff: unused,
-  providers: unused,
-  refreshProvider: unused,
-  upload: unused,
-  fetchAttachment: unused
+    return { lastSeq: 0, hostInstanceId: null, retry() {}, close() {} };
+  }
 };
 
 before(async () => {
@@ -83,7 +71,7 @@ function statusOf(
 const at = (state: TurnState, session: ThreadSessionStatus): string | null =>
   statusOf(state, session).turnStartedAt;
 
-describe("E1 — the status timer stops when the turn does", () => {
+describe("the status timer stops when the turn does", () => {
   it("ticks only while the turn is unsettled AND the session is live", () => {
     assert.equal(at("running", "running"), "2026-01-01T00:00:00.000Z");
     assert.equal(at("pending", "starting"), "2026-01-01T00:00:00.000Z");

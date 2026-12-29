@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/lifecycle.ts
 //!
-//! Agent Profiles, the preparation lifecycle (spec §6.5): turns a profile into ready-to-launch prepared directories, one per KEY
+//! Agent Profiles, the preparation lifecycle: turns a profile into ready-to-launch prepared directories, one per KEY
 //! `(profile_id, agent, account_key)`, tracks their readiness and keeps them fresh. The per-agent preparers (`preparer.rs`) do the
 //! agent-specific work; this owns everything around them.
 //!
@@ -11,23 +11,25 @@
 //! Layout: a key's dir `session_profile_prepared_key_dir(…)` holds immutable VERSION dirs `session_profile_prepared_dir(…, version)` and the
 //! pointer `current.json` (`{"schema": 1, "version"}`) naming the current one. A version name (`v-<fingerprint>-<time>-<random>`) is never
 //! reused, and nothing modifies a version dir once it is published: for Codex and Grok it IS a running chat's config home, and OpenCode servers
-//! read it. Running chats keep the version they launched with; new launches get the current one (spec §5.6).
+//! read it. Running chats keep the version they launched with; new launches get the current one.
 //!
 //! Invariants:
 //! - **Atomic publish.** read_source, `resolve_for_agent`, a fresh 0700 dir under `session_profile_staging_dir`, `prepare`, `validate`,
 //!   `write_prepared_manifest` LAST, the staging dir renamed to a NEW version dir, `current.json` replaced (temp + rename). The pointer always
 //!   names a complete dir; a reader sees the old or the new version, never none. A failure anywhere removes the staging dir (and an unpointed
 //!   new version) and leaves the current version untouched.
-//! - **Leased GC.** A non-current version (or a legacy unversioned key dir) is removed only when [`PreparedDirLeases::in_use`] does not list it
-//!   and it was not handed out by `ensure_ready` within [`SESSION_PROFILE_HANDOUT_GRACE_MS`] (a launch between `ensure_ready` and the host
-//!   registering its session). Without a leases source, while it is not `available()` (quietly: the daemon's boot, before the host is adopted) or
-//!   when `in_use()` fails, nothing non-current is removed. GC runs after each publish, on profile delete, after `start()`, when the leases
+//! - **Leased GC.** A non-current version is removed only when [`PreparedDirLeases::in_use`] does not list it and it was not handed out by
+//!   `ensure_ready` within [`SESSION_PROFILE_HANDOUT_GRACE_MS`] (a launch between `ensure_ready` and the host registering its session).
+//!   Without a leases source, while it is not `available()` (quietly: the daemon's boot, before the host is adopted) or when
+//!   `in_use()` fails, nothing non-current is removed. GC runs after each publish, on profile delete, after `start()`, when the leases
 //!   become available again ([`PreparedDirLeases::on_available`]), every [`SESSION_PROFILE_GC_INTERVAL_MS`] after `start()` and on `gc()`; per
 //!   key it runs in the key's job chain (never during that key's preparation).
 //! - **Per-key serialization, global cap.** Jobs of one key run one at a time (a promise chain); at most one more waits behind the running one
-//!   and every request in the meantime joins it. Different keys run concurrently, at most `concurrency` (default 2) preparations at once.
+//!   and every request in the meantime joins it. Different keys run concurrently, at most
+//!   [`SESSION_PROFILE_PREPARE_CONCURRENCY`] preparations at once.
 //! - **Staleness** is a fingerprint stored in the manifest: profile revision + preparer `version` + agent CLI version + the content hash of every
-//!   file the preparer's `inputs()` names. Every job recomputes it first; a match with the dir on disk is a no-op (`mark_stale` forces one).
+//!   file the preparer's `inputs()` names. Every job recomputes it first; a match with the dir on disk is a no-op unless the
+//!   preparer calls it unusable.
 //! - **Failures stick per fingerprint.** A background job does not retry a failure for the same fingerprint. A launch (`ensure_ready`) waits for
 //!   the key's jobs in flight; when one of them ran a preparation, that outcome is the launch's answer, otherwise the launch retries once.
 //! - **No secrets out.** A failure reason has every MCP env/header value of the resolved profile redacted before it reaches status, events,
@@ -45,7 +47,7 @@
 //! ready for the profile's current revision: `ready`; else `not-prepared` (nothing built, or only for an older revision). `updated_at` is the
 //! latest change among the keys.
 use super::launch::ProfileLaunchLifecycle;
-use super::manifest::{PREPARED_MANIFEST_FILE, PreparedManifest, parse_prepared_manifest, write_new_synced, write_prepared_manifest};
+use super::manifest::{PREPARED_MANIFEST_FILE, PreparedManifest, parse_prepared_manifest, write_prepared_manifest};
 use super::preparer::{
     SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePrepareLogger, SessionProfilePreparer, SessionProfilePreparers,
     session_profile_preparers,
@@ -53,6 +55,7 @@ use super::preparer::{
 use super::service::{SessionProfilePrepareStatusSource, SessionProfileRevisionRef, SessionProfileServiceEvents};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
+use orq_agent_host_support_1::agent_host::store::files::replace_file;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_AGENT_LABELS, SESSION_PROFILE_AGENTS, SESSION_PROFILES_CHANNEL, SessionProfileAgentId, SessionProfileErrorCode,
@@ -66,7 +69,6 @@ use orq_root_3::broadcaster::EventPublisher;
 use orq_root_3::session_profiles::errors::{SessionProfileError, session_profile_errors};
 use orq_root_3::session_profiles::resolve::{ResolvedAgentProfile, SessionProfileSource, resolve_for_agent};
 use orq_session_profiles_1::session_profiles::store::{SessionProfileReader, SessionProfileStore, StoredSessionProfile};
-use rt::abort::AbortController;
 use rt::crypto::{random_hex, random_uuid, sha256_hex};
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
@@ -96,6 +98,7 @@ fn is_version_name(name: &str) -> bool {
     rt::re!(r"^v-[0-9a-f]{12}-[0-9a-z]+-[0-9a-f]{8}$").test(name)
 }
 
+/// How [`replace_file`] starts the name of the pointer's temp file.
 fn current_tmp_prefix() -> String {
     format!(".{SESSION_PROFILE_PREPARED_CURRENT_FILE}.")
 }
@@ -163,16 +166,13 @@ pub struct SessionProfileLifecycleOptions {
     pub default_account_id: Option<AgentLookup>,
     /// The installed CLI's version (registry), part of the fingerprint.
     pub cli_version: Option<AgentLookup>,
-    /// Settles once the daemon's boot has asked the CLI for its version. A job waits for it: in TS the version is there by the time
-    /// `start()` runs, this daemon boots faster than a CLI answers `--version`, and a fingerprint without the version would prepare every
-    /// current profile again at each start.
+    /// Settles once the daemon's boot has asked the CLI for its version. A job waits for it: a fingerprint without the version would prepare
+    /// every current profile again at that start.
     pub cli_version_detected: Option<Rc<dyn Fn(SessionProfileAgentId) -> Promise<()>>>,
     /// The installed CLI's absolute binary (registry), handed to preparers that run it (`ctx.cli_bin`).
     pub cli_bin: Option<AgentLookup>,
     /// Default: `session_profile_preparers()`.
     pub preparers: Option<SessionProfilePreparers>,
-    /// Preparations running at once across keys (at least 1). Default: [`SESSION_PROFILE_PREPARE_CONCURRENCY`].
-    pub concurrency: Option<usize>,
     /// Default: the console.
     pub logger: Option<Rc<dyn SessionProfilePrepareLogger>>,
     /// Default: the wall clock.
@@ -181,8 +181,6 @@ pub struct SessionProfileLifecycleOptions {
     pub leases: Option<Rc<dyn PreparedDirLeases>>,
     /// Overrides [`SESSION_PROFILE_HANDOUT_GRACE_MS`].
     pub handout_grace_ms: Option<i64>,
-    /// Overrides [`SESSION_PROFILE_GC_INTERVAL_MS`].
-    pub gc_interval_ms: Option<i64>,
 }
 impl SessionProfileLifecycleOptions {
     /// The required fields; every optional one `None`.
@@ -202,12 +200,10 @@ impl SessionProfileLifecycleOptions {
             cli_version_detected: None,
             cli_bin: None,
             preparers: None,
-            concurrency: None,
             logger: None,
             now: None,
             leases: None,
             handout_grace_ms: None,
-            gc_interval_ms: None,
         }
     }
 }
@@ -246,8 +242,6 @@ struct KeyState {
     /// The revision on disk as last seen (ready dirs only).
     ready_revision: RefCell<Option<String>>,
     failure: RefCell<Option<KeyFailure>>,
-    /// `mark_stale`: the next job prepares even if the fingerprint matches.
-    force_stale: Cell<bool>,
     /// Tail of this key's chain of jobs and GC passes.
     tail: RefCell<Promise<()>>,
     /// Jobs queued or running.
@@ -301,7 +295,6 @@ pub struct SessionProfileLifecycle {
     /// Version dirs answered by `ensure_ready` → when their grace ends (ms).
     handed_out: RefCell<HashMap<String, i64>>,
     grace_ms: i64,
-    abort: AbortController,
     detach: RefCell<Option<Subscription>>,
     /// `start()`'s periodic GC timer and leases subscription, undone by `stop()`.
     gc_timer: RefCell<Option<Timer>>,
@@ -317,13 +310,12 @@ impl SessionProfileLifecycle {
             preparers: options.preparers.clone().unwrap_or_else(session_profile_preparers),
             logger: options.logger.clone().unwrap_or_else(|| Rc::new(ConsoleLogger)),
             now: options.now.clone().unwrap_or_else(|| Rc::new(Date::now)),
-            slots: Slots::new(options.concurrency.unwrap_or(SESSION_PROFILE_PREPARE_CONCURRENCY).max(1)),
+            slots: Slots::new(SESSION_PROFILE_PREPARE_CONCURRENCY),
             keys: RefCell::default(),
             profiles: RefCell::default(),
             deleted: RefCell::default(),
             handed_out: RefCell::default(),
             grace_ms: options.handout_grace_ms.unwrap_or(SESSION_PROFILE_HANDOUT_GRACE_MS),
-            abort: AbortController::new(),
             detach: RefCell::default(),
             gc_timer: RefCell::default(),
             unsubscribe_leases: RefCell::default(),
@@ -337,7 +329,7 @@ impl SessionProfileLifecycle {
 
     /// The prepared dir of the profile's CURRENT revision for this agent (and account, for a `per_account` agent; `account_id` `None`/""/"system" =
     /// System). Waits for a preparation in flight; prepares now when missing or stale. Fails with a `SessionProfileError`:
-    /// `PROFILE_UNSUPPORTED_AGENT` (no preparer), `PROFILE_NOT_FOUND` (deleted profile: the launch falls back to Global with a notice, spec §5.6),
+    /// `PROFILE_UNSUPPORTED_AGENT` (no preparer), `PROFILE_NOT_FOUND` (deleted profile: the launch falls back to Global with a notice),
     /// `PROFILE_NOT_READY` (preparation failed, the account is gone, or the daemon is stopping; the message is the reason). Never a Global
     /// fallback.
     pub async fn ensure_ready(&self, profile_id: &str, agent: SessionProfileAgentId, account_id: Option<&str>) -> rt::Result<SessionProfileReady> {
@@ -378,18 +370,6 @@ impl SessionProfileLifecycle {
         })
     }
 
-    /// Forces a fresh preparation of one key (e.g. Codex's launcher found the prepared home's state DB missing, spec §6.2) in the background; the
-    /// next `ensure_ready` waits for it.
-    pub fn mark_stale(&self, profile_id: &str, agent: SessionProfileAgentId, account_id: Option<&str>) {
-        let Some(preparer) = self.preparer_of(agent) else { return };
-        if self.stopped.get() || self.is_deleted(profile_id) {
-            return;
-        }
-        let Ok(state) = self.key_state(profile_id, agent, account_id, preparer.per_account()) else { return };
-        state.force_stale.set(true);
-        self.schedule(&state, true).detach();
-    }
-
     /// The agent's Global config files changed: re-check its keys (only those whose inputs moved re-prepare).
     pub fn global_config_changed(&self, agent: SessionProfileAgentId) {
         if self.stopped.get() {
@@ -416,7 +396,7 @@ impl SessionProfileLifecycle {
 
     /// Daemon boot: empties the staging root (leftovers of an interrupted preparation), registers the current versions on disk (dropping the
     /// pointers of deleted profiles), checks every profile's keys and seeds its default ones in the background (stale or missing: re-prepared),
-    /// then collects garbage in the background (a legacy unversioned key dir counts as stale).
+    /// then collects garbage in the background.
     pub async fn start(&self) -> rt::Result<()> {
         let staging = session_profile_staging_dir(&self.options.appdir);
         fs::rm(&staging, RmOptions::RECURSIVE_FORCE).await?;
@@ -443,15 +423,14 @@ impl SessionProfileLifecycle {
         }
         if self.gc_timer.borrow().is_none() {
             let this = self.this();
-            let interval = self.options.gc_interval_ms.unwrap_or(SESSION_PROFILE_GC_INTERVAL_MS);
-            *self.gc_timer.borrow_mut() = Some(set_interval(interval, move || this.gc().detach()).unref());
+            *self.gc_timer.borrow_mut() = Some(set_interval(SESSION_PROFILE_GC_INTERVAL_MS, move || this.gc().detach()).unref());
         }
         self.gc().detach();
         Ok(())
     }
 
-    /// One GC pass over every key on disk, started now whether or not the answer is awaited: removes each non-current version (and legacy key-dir
-    /// content) that no live session leases, then empty dirs. See the module header for the rule. Failures are only logged.
+    /// One GC pass over every key on disk, started now whether or not the answer is awaited: removes each non-current version
+    /// that no live session leases, then empty dirs. See the module header for the rule. Failures are only logged.
     pub fn gc(&self) -> Promise<()> {
         if self.stopped.get() {
             return Promise::resolved(());
@@ -459,7 +438,7 @@ impl SessionProfileLifecycle {
         rt::spawn(self.this().collect(None))
     }
 
-    /// Stops scheduling, aborts preparations in flight (`ctx.signal`) and detaches from the service.
+    /// Stops scheduling and detaches from the service. A preparation in flight ends unpublished.
     pub fn stop(&self) {
         if self.stopped.replace(true) {
             return;
@@ -473,7 +452,6 @@ impl SessionProfileLifecycle {
         if let Some(timer) = timer {
             timer.clear();
         }
-        self.abort.abort();
     }
 
     fn stop_following_leases(&self) {
@@ -653,32 +631,29 @@ impl SessionProfileLifecycle {
         };
         let fingerprint = self.fingerprint(&*preparer, &inputs_ctx, &revision).await;
         let current_dir = read_current_version(&state.key_dir).await.map(|current| join(&[&state.key_dir, &current]));
-        if !state.force_stale.get() {
-            if let Some(dir) = &current_dir
-                && let Some(manifest) = read_manifest_if_any(dir).await
-                && matches(&manifest, state, &revision, &fingerprint)
-            {
-                let Some(unusable) = unusable_reason(&*preparer, dir).await else {
-                    *state.failure.borrow_mut() = None;
-                    self.set_state(state, SessionProfilePrepareState::Ready, None, Some(&revision));
-                    return Ok(self.ready(state, &revision, dir));
-                };
-                // Current but not launchable (Codex: its state DB is gone): a new version, never this one.
-                self.logger.warn(&format!(
-                    "Agent Profiles: the prepared {} dir of profile {} ({}) cannot be used ({unusable}); preparing it again.",
-                    state.agent, state.profile_id, state.account_key
-                ));
-            }
-            if !retry_failed
-                && let Some(failure) = state.failure.borrow().as_ref().filter(|failure| failure.fingerprint == fingerprint)
-            {
-                return Err(failure.error.clone());
-            }
+        if let Some(dir) = &current_dir
+            && let Some(manifest) = read_manifest_if_any(dir).await
+            && matches(&manifest, state, &revision, &fingerprint)
+        {
+            let Some(unusable) = unusable_reason(&*preparer, dir).await else {
+                *state.failure.borrow_mut() = None;
+                self.set_state(state, SessionProfilePrepareState::Ready, None, Some(&revision));
+                return Ok(self.ready(state, &revision, dir));
+            };
+            // Current but not launchable (Codex: its state DB is gone): a new version, never this one.
+            self.logger.warn(&format!(
+                "Agent Profiles: the prepared {} dir of profile {} ({}) cannot be used ({unusable}); preparing it again.",
+                state.agent, state.profile_id, state.account_key
+            ));
+        }
+        if !retry_failed
+            && let Some(failure) = state.failure.borrow().as_ref().filter(|failure| failure.fingerprint == fingerprint)
+        {
+            return Err(failure.error.clone());
         }
 
         self.slots.acquire().await;
-        let outcome =
-            if self.stopped.get() { Err(stopping()) } else { self.prepare(state, &*preparer, inputs_ctx, fingerprint, current_dir).await };
+        let outcome = if self.stopped.get() { Err(stopping()) } else { self.prepare(state, &*preparer, inputs_ctx, fingerprint).await };
         self.slots.release();
         outcome
     }
@@ -689,10 +664,7 @@ impl SessionProfileLifecycle {
         preparer: &dyn SessionProfilePreparer,
         inputs_ctx: SessionProfilePrepareInputsContext,
         expected_fingerprint: String,
-        previous_prepared_dir: Option<String>,
     ) -> Outcome {
-        // A `mark_stale` from now on asks for another preparation after this one.
-        let forced = state.force_stale.replace(false);
         self.set_state(state, SessionProfilePrepareState::Preparing, None, None);
         let mut resolved = None;
         let mut fingerprint = expected_fingerprint;
@@ -720,11 +692,9 @@ impl SessionProfileLifecycle {
                 system_homes,
                 staging_dir: staging_dir.clone(),
                 prepared_dir: join(&[&state.key_dir, &version]),
-                previous_prepared_dir,
                 appdir,
                 cli_bin: self.options.cli_bin.as_ref().and_then(|cli_bin| cli_bin(state.agent)),
                 logger: self.logger.clone(),
-                signal: Some(self.abort.signal()),
             };
             let agent_section = preparer.prepare(&ctx).await?;
             preparer.validate(&ctx).await?;
@@ -753,13 +723,17 @@ impl SessionProfileLifecycle {
                     "Agent Profiles: prepared profile {} r{revision} for {} ({}) as {version}.",
                     state.profile_id, state.agent, state.account_key
                 ));
-                // The previous version (or legacy content) goes once no session leases it, after this job.
+                for skipped in resolved.iter().flat_map(|profile| &profile.skipped) {
+                    let item = skipped.name.as_deref().or(skipped.item_id.as_deref()).unwrap_or("an item");
+                    let (profile_id, label, reason) = (&state.profile_id, AGENT_PROFILE_AGENT_LABELS[state.agent], &skipped.reason);
+                    self.logger.info(&format!("Agent Profiles: profile {profile_id} leaves {item} out for {label}: {reason}"));
+                }
+                // The previous version goes once no session leases it, after this job.
                 rt::spawn(self.this().collect(Some(vec![state.key_dir.clone()]))).detach();
                 Ok(self.ready(state, &revision, &prepared_dir))
             }
             Err(error) => {
                 let _ = fs::rm(&staging_dir, RmOptions::RECURSIVE_FORCE).await;
-                state.force_stale.set(state.force_stale.get() || forced);
                 state.finished.set(state.finished.get() + 1);
                 Err(self.fail(state, Some(fingerprint), &error, resolved.as_ref()))
             }
@@ -864,33 +838,17 @@ impl SessionProfileLifecycle {
         self.collect_key(&key_dir, &leased).await;
     }
 
-    /// Removes the key's unleased non-current versions, stale pointer temp files and unleased legacy content.
+    /// Removes the key's unleased non-current versions and stale pointer temp files.
     async fn collect_key(&self, key_dir: &str, leased: &HashSet<String>) {
         let Ok(entries) = fs::readdir_types(key_dir).await else { return };
         let current = read_current_version(key_dir).await;
         let kept = |dir: &str| leased.contains(dir) || self.handed_out.borrow().get(dir).copied().unwrap_or(0) > self.now_ms();
-        let mut legacy = Vec::new();
         for entry in entries {
             let path = join(&[key_dir, &entry.name]);
-            if entry.name == SESSION_PROFILE_PREPARED_CURRENT_FILE {
-                continue;
-            }
             if entry.name.starts_with(&current_tmp_prefix()) {
                 let _ = fs::rm(&path, RmOptions::FORCE).await;
-            } else if is_version_name(&entry.name) && entry.is_directory() {
-                if current.as_ref() == Some(&entry.name) || kept(&path) {
-                    continue;
-                }
+            } else if is_version_name(&entry.name) && entry.is_directory() && current.as_ref() != Some(&entry.name) && !kept(&path) {
                 self.remove(&path).await;
-            } else {
-                legacy.push(entry.name);
-            }
-        }
-        // The pre-versioning layout: the key dir itself was the prepared dir (a chat may run in it). Its manifest goes last.
-        if !legacy.is_empty() && !kept(key_dir) {
-            legacy.sort_by_key(|name| name == PREPARED_MANIFEST_FILE);
-            for name in &legacy {
-                self.remove(&join(&[key_dir, name])).await;
             }
         }
         // Empty dirs up to (not including) the prepared root; `rmdir` refuses a non-empty one.
@@ -971,7 +929,7 @@ impl SessionProfileLifecycle {
     ) -> Result<Rc<KeyState>, SessionProfileError> {
         let account_key = if per_account {
             session_profile_account_key(account_id).map_err(|_| {
-                let id = str16::slice(account_id.unwrap_or("null"), 0, 80);
+                let id = str16::head(account_id.unwrap_or("null"), 80);
                 session_profile_errors::invalid(format!("\"{id}\" is not a valid account id."))
             })?
         } else {
@@ -995,7 +953,6 @@ impl SessionProfileLifecycle {
             updated_at: RefCell::new(self.now_iso()),
             ready_revision: RefCell::default(),
             failure: RefCell::default(),
-            force_stale: Cell::new(false),
             tail: RefCell::new(Promise::resolved(())),
             pending: Cell::new(0),
             finished: Cell::new(0),
@@ -1194,16 +1151,8 @@ async fn write_current_version(key_dir: &str, version: &str) -> rt::Result<()> {
         schema: i64,
         version: &'a str,
     }
-    let tmp = join(&[key_dir, &format!("{}{}.tmp", current_tmp_prefix(), random_uuid())]);
-    let written = async {
-        write_new_synced(&tmp, &format!("{}\n", json::stringify(&Pointer { schema: 1, version }))).await?;
-        fs::rename(&tmp, &join(&[key_dir, SESSION_PROFILE_PREPARED_CURRENT_FILE])).await
-    }
-    .await;
-    if written.is_err() {
-        let _ = fs::rm(&tmp, RmOptions::FORCE).await;
-    }
-    written
+    let text = format!("{}\n", json::stringify(&Pointer { schema: 1, version }));
+    replace_file(&join(&[key_dir, SESSION_PROFILE_PREPARED_CURRENT_FILE]), &text).await
 }
 
 /// Publishes a complete staging dir as the key's new version: renamed to a fresh version dir, then the pointer flips to it. A version nobody was
@@ -1264,7 +1213,7 @@ fn redact(message: &str, resolved: Option<&ResolvedAgentProfile>) -> String {
     }
     let text = json::non_empty(Some(str16::trim(&text))).unwrap_or("Preparation failed.");
     if str16::len(text) > MAX_REASON_LENGTH {
-        format!("{}…", str16::slice(text, 0, MAX_REASON_LENGTH as i64 - 1))
+        format!("{}…", str16::head(text, MAX_REASON_LENGTH - 1))
     } else {
         text.to_owned()
     }

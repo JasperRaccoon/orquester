@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/supervisor.test.ts
 //!
-//! The §3.1 boot-adoption state machine, against a fake host. No process is ever spawned: every side effect is injected, because this
+//! The boot-adoption state machine, against a fake host. No process is ever spawned: every side effect is injected, because this
 //! package may not launch a daemon or a host at all.
 use super::*;
 use async_trait::async_trait;
@@ -51,7 +51,7 @@ struct Harness {
     killed_session_was_alive: Cell<Option<bool>>,
     session_exists: Cell<bool>,
     killed_since_spawn: Cell<bool>,
-    /// Agent goals §5.7: `POST /goals/hold` requests that reached the fake host.
+    /// Agent goals: `POST /goals/hold` requests that reached the fake host.
     hold_requests: Cell<usize>,
     /// What the fake host answers a hold request; absent = holds nothing.
     hold_hook: RefCell<Option<Rc<dyn Fn() -> LocalBoxFuture<'static, Held>>>>,
@@ -138,6 +138,10 @@ impl SupervisorTmux for FakeTmux {
             }
         }
         Ok(h.session_exists.get())
+    }
+    async fn list_service_sessions(&self, _prefix: &str) -> rt::Result<Vec<String>> {
+        let exists = self.0.upgrade().unwrap().session_exists.get();
+        Ok(exists.then(|| AGENT_HOST_SERVICE_SESSION.to_owned()).into_iter().collect())
     }
     async fn kill_service_session(&self, _name: &str) -> rt::Result<()> {
         let h = self.0.upgrade().unwrap();
@@ -404,7 +408,6 @@ fn make_harness(probes: Vec<ProbeOutcome>, opts: Opts) -> Rc<Harness> {
         adapters,
         code_stamp: opts.code_stamp,
         pending_wake_cap_ms: opts.pending_wake_cap_ms,
-        background_end_grace_ms: None,
         platform: None,
         create_client: None,
     });
@@ -426,7 +429,7 @@ async fn case_2_healthy_and_the_same_protocol_version_adopts_without_spawning() 
     h.init().await;
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert_eq!(h.spawned(), 0, "an adopted host is never respawned");
-    assert_eq!(h.sup().current_token().as_deref(), Some("tok"), "a live host's token must keep working");
+    assert_eq!(h.sup().host_tokens().first().cloned().as_deref(), Some("tok"), "a live host's token must keep working");
     assert_eq!(h.instance().as_deref(), Some("host-1"));
 }
 
@@ -437,6 +440,7 @@ async fn case_3_a_version_mismatch_adopts_first_then_restarts_once_drained() {
     h.init().await;
     assert_eq!(h.stop_requests.get(), 1, "the old host writes its continuation markers first");
     assert_eq!(h.spawned(), 1, "a replacement is spawned");
+    assert_eq!(h.killed_session_was_alive.get(), Some(true), "a host that never exits is killed once the bounded grace lapses");
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert!(!h.pending());
     assert_eq!(h.instance().as_deref(), Some("host-2"));
@@ -465,8 +469,8 @@ async fn case_3_update_after_boot_init_returns_with_the_old_host_adopted_and_the
     assert_eq!(h.instance().as_deref(), Some("host-2"));
 }
 
-/// A deploy that changes only host code used to leave the surviving host on the old code for as long as it lived (the protocol version was
-/// the only signal). The old host reports the commit it started from; the daemon knows its own.
+/// A deploy that changes only host code bumps no protocol version: the old host reports the stamp of the code it started from, and the
+/// daemon compares it with its own.
 #[rt::test]
 async fn case_3_a_moved_code_stamp_is_a_drain_restart_too_not_only_a_protocol_bump() {
     let h = make_harness(vec![], Opts { code_stamp: Some("b".repeat(40)), ..deploy() });
@@ -549,7 +553,7 @@ async fn a_token_rejection_from_our_own_service_session_is_a_stale_token_not_a_s
     h.init().await;
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert_eq!(h.spawned(), 1);
-    assert_ne!(h.sup().current_token().as_deref(), Some("tok"), "a fresh token is minted for the new host");
+    assert_ne!(h.sup().host_tokens().first().cloned().as_deref(), Some("tok"), "a fresh token is minted for the new host");
 }
 
 /// "case 5: nothing answers → spawn and poll READINESS"
@@ -560,7 +564,7 @@ async fn case_5_nothing_answers_so_spawn_and_poll_readiness() {
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert_eq!(*h.spawns.borrow(), [false], "a fresh start never kills an unrelated session");
     let token = h.token_file().await;
-    assert_eq!(h.sup().current_token(), token);
+    assert_eq!(h.sup().host_tokens().first().cloned(), token);
     assert!(token.unwrap().len() >= 32);
 }
 
@@ -585,7 +589,7 @@ async fn a_replacement_that_becomes_ready_after_its_deadline_is_adopted_without_
     });
 
     h.init().await;
-    assert_eq!(h.state(), AgentHostState::Error, "the initial readiness deadline elapsed");
+    assert_eq!(h.state(), AgentHostState::Stopped, "the initial readiness deadline elapsed");
     assert_eq!(h.spawned(), 1);
 
     ready.set(true);
@@ -611,6 +615,55 @@ async fn health_supervision_respawns_a_dead_host_and_latches_error_after_the_cap
     let at_latch = h.spawned();
     h.check().await;
     assert_eq!(h.spawned(), at_latch);
+    // The last one can still finish booting late, and is adopted then.
+    h.queue(replacement());
+    h.check().await;
+    assert_eq!((h.state(), h.spawned()), (AgentHostState::Healthy, at_latch));
+}
+
+/// "a restart whose replacement could not be spawned is retried on the health tick"
+#[rt::test]
+async fn a_restart_whose_replacement_could_not_be_spawned_is_retried_on_the_health_tick() {
+    let h = make_harness(vec![], Opts { spawn_throws: true, ..deploy() });
+    h.host_exits_after_polls.set(Some(0));
+    h.hook(|h| match (h.stop_requests.get(), h.spawned()) {
+        (0, _) => healthy(json!({ "protocolVersion": STALE })),
+        (_, 0) => ProbeOutcome::Unreachable,
+        _ => replacement(),
+    });
+    h.init().await;
+    assert_eq!(h.stop_requests.get(), 1, "the old host is gone");
+    assert_eq!(h.state(), AgentHostState::Stopped);
+    assert!(h.sup().status().reason.unwrap().contains("spawn failed"));
+
+    h.spawn_throws.set(false);
+    h.check().await; // miss 1 of 2
+    h.check().await;
+    assert_eq!(h.state(), AgentHostState::Healthy);
+    assert_eq!(h.instance().as_deref(), Some("host-2"));
+}
+
+/// "a manual restart out of a latched error starts the respawn attempts over"
+#[rt::test]
+async fn a_manual_restart_out_of_a_latched_error_starts_the_respawn_attempts_over() {
+    let h = make_harness(vec![ProbeOutcome::Unreachable], Opts { tmux: Tmux::Running, spawn_throws: true, ..Opts::default() });
+    h.init().await;
+    let tick = async || {
+        h.advance(120_000);
+        h.check().await;
+    };
+    for _ in 0..6 {
+        tick().await;
+    }
+    assert_eq!(h.state(), AgentHostState::Error);
+
+    assert_eq!(h.sup().restart_now().await.unwrap(), None);
+    for _ in 0..5 {
+        tick().await;
+        assert_eq!(h.state(), AgentHostState::Stopped, "attempts are left");
+    }
+    tick().await;
+    assert_eq!(h.state(), AgentHostState::Error);
 }
 
 /// A respawn that came up clears the attempt count, so a host that dies again right after waits half the base backoff.
@@ -799,10 +852,8 @@ async fn a_saturated_box_does_not_shield_a_host_whose_process_is_gone() {
     assert_eq!(h.spawned(), 1);
 }
 
-/// `/stop` answers once the continuation markers are written; the teardown that follows closes the SOCKET FIRST and only then stops the
-/// provider children (§3.1). Killing the tmux session the moment the socket went quiet cut that teardown short (owner incident
-/// 2026-09-23: one "Task stopped" row landed out of five). The supervisor therefore waits for the PROCESS: the service session ends when
-/// its command exits.
+/// `/stop` answers once the continuation markers are written; the teardown then closes the SOCKET FIRST and stops the provider children
+/// after. So the supervisor waits for the PROCESS: the service session ends when its command exits.
 #[rt::test]
 async fn the_old_host_is_given_a_grace_window_to_exit_before_its_session_is_killed_a_closed_socket_is_not_enough() {
     let h = make_harness(vec![], deploy());
@@ -843,9 +894,8 @@ fn working_until_replaced(h: &Harness, work: &Rc<Work>) {
     });
 }
 
-/// A subagent fleet or a background shell keeps running inside the provider process after the turn that launched it settled (the host's
-/// liveness registry, §3.1). The deploy of 2026-09-23 restarted the host the moment the parent's turn settled and killed five subagents
-/// mid-work.
+/// A subagent fleet or a background shell keeps running inside the provider process after its turn settled (the host's liveness
+/// registry); a restart then would kill it mid-work.
 #[rt::test]
 async fn case_3_live_background_work_blocks_the_drain_exactly_like_an_active_turn() {
     let h = make_harness(vec![], deploy());
@@ -874,7 +924,7 @@ fn daemon_view(ids: Option<Vec<String>>) -> (Rc<RefCell<Option<Vec<String>>>>, O
     (view, Opts { daemon_background: Some(Rc::new(move || read.borrow().clone())), ..deploy() })
 }
 
-/// The host a deploy replaces predates `backgroundWorkThreadIds`. The daemon's §6.4 summary poll already reads each thread's liveness.
+/// The host a deploy replaces predates `backgroundWorkThreadIds`. The daemon's summary poll already reads each thread's liveness.
 #[rt::test]
 async fn an_older_host_that_omits_the_background_field_is_still_held_by_the_daemons_own_liveness_view() {
     let (view, opts) = daemon_view(Some(ids(&["thread-1"])));
@@ -925,11 +975,11 @@ async fn a_host_with_only_background_work_gets_the_same_extra_patience_as_a_busy
     assert_extra_patience(healthy(json!({ "backgroundWorkThreadIds": ["thread-A"] }))).await;
 }
 
-// Agent goals §5.7: a continuing Codex goal starts its next turn within milliseconds of the last, so a deploy's drain used to wait out the
+// Agent goals: a continuing Codex goal starts its next turn within milliseconds of the last, so a deploy's drain used to wait out the
 // whole goal, possibly hours. While the drain is blocked the supervisor asks the host to hold its continuing goals between two turns, and
 // keeps asking: the hold is a lease the host drops once the asking stops.
 
-/// "agent goals §5.7: every blocked drain evaluation asks the host to hold its continuing goals"
+/// "agent goals: every blocked drain evaluation asks the host to hold its continuing goals"
 #[rt::test]
 async fn goals_every_blocked_drain_evaluation_asks_the_host_to_hold_its_continuing_goals() {
     let h = make_harness(vec![], deploy());
@@ -958,7 +1008,7 @@ async fn goals_every_blocked_drain_evaluation_asks_the_host_to_hold_its_continui
     assert_eq!(h.hold_requests.get(), 4, "a drained host is restarted, never asked to hold");
 }
 
-/// "agent goals §5.7: no hold is asked for without a deploy waiting, or on a drained host"
+/// "agent goals: no hold is asked for without a deploy waiting, or on a drained host"
 #[rt::test]
 async fn goals_no_hold_is_asked_for_without_a_deploy_waiting_or_on_a_drained_host() {
     // Busy, but nothing is waiting on it.
@@ -977,9 +1027,9 @@ async fn goals_no_hold_is_asked_for_without_a_deploy_waiting_or_on_a_drained_hos
     assert_eq!(drained.hold_requests.get(), 0);
 }
 
-/// "agent goals §5.7: a manual restart never asks for a hold, even with a deploy's restart pending"
+/// "agent goals: a manual restart never asks for a hold, even with a deploy's restart pending"
 ///
-/// `POST /api/agent-host/stop` restarts at once; the host's `/stop` writes the §5.5 resume marks that carry a continuing goal across it.
+/// `POST /api/agent-host/stop` restarts at once; the host's `/stop` writes the resume marks that carry a continuing goal across it.
 #[rt::test]
 async fn goals_a_manual_restart_never_asks_for_a_hold_even_with_a_deploys_restart_pending() {
     let h = make_harness(vec![], deploy());
@@ -992,7 +1042,7 @@ async fn goals_a_manual_restart_never_asks_for_a_hold_even_with_a_deploys_restar
     assert_eq!(h.hold_requests.get(), 1, "the manual restart itself asked nothing");
 }
 
-/// "agent goals §5.7: a failing hold request never stops the drain, and never prevents a later restart"
+/// "agent goals: a failing hold request never stops the drain, and never prevents a later restart"
 #[rt::test]
 async fn goals_a_failing_hold_request_never_stops_the_drain_and_never_prevents_a_later_restart() {
     let h = make_harness(vec![], deploy());
@@ -1028,9 +1078,9 @@ async fn goals_a_failing_hold_request_never_stops_the_drain_and_never_prevents_a
     assert_eq!(h.instance().as_deref(), Some("host-2"));
 }
 
-/// "agent goals §5.7: a host that predates the route is not asked again, but another instance is"
+/// "agent goals: a host that predates the route is not asked again, but another instance is"
 ///
-/// The deploy that ships §5.7 finds a host without the route: its route-miss 404 reads `None`, and that deploy waits as it always did.
+/// The deploy that ships the goal hold finds a host without the route: its route-miss 404 reads `None`, and that deploy waits as it always did.
 #[rt::test]
 async fn goals_a_host_that_predates_the_route_is_not_asked_again_but_another_instance_is() {
     let h = make_harness(vec![], deploy());
@@ -1065,7 +1115,7 @@ fn hold_on_demand(h: &Harness) -> Rc<RefCell<Option<Deferred<Held>>>> {
     answer
 }
 
-/// "agent goals §5.7: boot adoption never waits for the hold — the daemon listens while the host answers"
+/// "agent goals: boot adoption never waits for the hold — the daemon listens while the host answers"
 #[rt::test]
 async fn goals_boot_adoption_never_waits_for_the_hold_the_daemon_listens_while_the_host_answers() {
     let h = make_harness(vec![], deploy());
@@ -1086,7 +1136,7 @@ async fn goals_boot_adoption_never_waits_for_the_hold_the_daemon_listens_while_t
     assert_eq!(h.hold_requests.get(), 2, "the next evaluation renews it");
 }
 
-/// "agent goals §5.7: a restart may overtake a hold in flight, and stays healthy after its late answer"
+/// "agent goals: a restart may overtake a hold in flight, and stays healthy after its late answer"
 ///
 /// The host keeps a hold's mark when a stop overtakes it, so the restart never waits for the answer.
 #[rt::test]
@@ -1111,10 +1161,10 @@ async fn goals_a_restart_may_overtake_a_hold_in_flight_and_stays_healthy_after_i
     }
 }
 
-// Agent goals §5.7: a host from before the goal hold.
+// Agent goals: a host from before the goal hold.
 
-/// The deploy that ships §5.7 finds a host without the hold route (its 404 reads `None`) whose drain `threads` block, each running a Codex
-/// goal's turn.
+/// The deploy that ships the goal hold finds a host without the hold route (its 404
+/// reads `None`) whose drain `threads` block, each running a Codex goal's turn.
 async fn legacy_goal_host(threads: &[&str]) -> (Rc<Harness>, Rc<RefCell<Vec<String>>>) {
     let h = make_harness(vec![], deploy());
     let active = Rc::new(RefCell::new(ids(threads)));
@@ -1140,7 +1190,7 @@ fn goal_turn(h: &Harness, age_ms: i64) -> LegacyGoalTurn {
     LegacyGoalTurn { goal_loop: true, turn_id: Some(format!("turn-{}", SEQ.get())), started_at: Some(h.now() - age_ms) }
 }
 
-/// "agent goals §5.7, an older host: a Codex goal loop is stopped at its turn boundary, and the next host resumes its session"
+/// "an older host: a Codex goal loop is stopped at its turn boundary, and the next host resumes its session"
 #[rt::test]
 async fn older_host_a_codex_goal_loop_is_stopped_at_its_turn_boundary_and_the_next_host_resumes_its_session() {
     let (h, active) = legacy_goal_host(&["thread-G"]).await;
@@ -1171,7 +1221,7 @@ async fn older_host_a_codex_goal_loop_is_stopped_at_its_turn_boundary_and_the_ne
     active.borrow_mut().clear();
 }
 
-/// "agent goals §5.7, an older host: two goal loops are each stopped at their OWN boundary"
+/// "an older host: two goal loops are each stopped at their OWN boundary"
 #[rt::test]
 async fn older_host_two_goal_loops_are_each_stopped_at_their_own_boundary() {
     let (h, active) = legacy_goal_host(&["thread-A", "thread-B"]).await;
@@ -1189,7 +1239,7 @@ async fn older_host_two_goal_loops_are_each_stopped_at_their_own_boundary() {
     assert_eq!(*h.resume_calls.borrow(), [ids(&["thread-A", "thread-B"])]);
 }
 
-/// "agent goals §5.7, an older host: anything else in the way stops nothing, and the deploy waits as before"
+/// "an older host: anything else in the way stops nothing, and the deploy waits as before"
 #[rt::test]
 async fn older_host_anything_else_in_the_way_stops_nothing_and_the_deploy_waits_as_before() {
     // A user's turn beside the goal: not a goal loop.
@@ -1236,7 +1286,7 @@ async fn older_host_anything_else_in_the_way_stops_nothing_and_the_deploy_waits_
     assert!(modern.stops().is_empty());
 }
 
-/// "agent goals §5.7, an older host: a stop that fails is tried again and handed over all the same; a hand-over the new host cannot take
+/// "an older host: a stop that fails is tried again and handed over all the same; a hand-over the new host cannot take
 /// is asked again"
 #[rt::test]
 async fn older_host_a_stop_that_fails_is_tried_again_and_a_hand_over_the_new_host_cannot_take_is_asked_again() {
@@ -1264,7 +1314,7 @@ async fn older_host_a_stop_that_fails_is_tried_again_and_a_hand_over_the_new_hos
     assert_eq!(h.resume_calls.borrow().len(), 2, "taken: never asked again");
 }
 
-/// "agent goals §5.7, an older host: a stop whose reply is lost may still have landed — its thread is handed over"
+/// "an older host: a stop whose reply is lost may still have landed — its thread is handed over"
 #[rt::test]
 async fn older_host_a_stop_whose_reply_is_lost_may_still_have_landed_so_its_thread_is_handed_over() {
     let (h, active) = legacy_goal_host(&["thread-G"]).await;
@@ -1376,7 +1426,7 @@ fn legacy_goal_turn_of_a_codex_turn_with_no_user_message_started_as_the_one_befo
     }
 }
 
-/// §3.1: "regenerated only when no host is alive". Rewriting it while the old host still answers leaves the daemon unable to authenticate
+/// "regenerated only when no host is alive". Rewriting it while the old host still answers leaves the daemon unable to authenticate
 /// to the host it is waiting on.
 #[rt::test]
 async fn the_token_is_regenerated_after_the_old_session_is_killed_never_before() {
@@ -1385,10 +1435,10 @@ async fn the_token_is_regenerated_after_the_old_session_is_killed_never_before()
     assert_eq!(h.token_at_kill.borrow().as_deref(), Some("tok"), "the old token works until the old process is killed");
     let at_spawn = h.token_at_spawn.borrow().clone();
     assert_ne!(at_spawn.as_deref(), Some("tok"), "the new host starts with a freshly minted token");
-    assert_eq!(at_spawn, h.sup().current_token());
+    assert_eq!(at_spawn, h.sup().host_tokens().first().cloned());
 }
 
-/// §4.6.4: the host's OWN session-start / background refresh must broadcast too, not just the explicit refresh route.
+/// the host's OWN session-start / background refresh must broadcast too, not just the explicit refresh route.
 #[rt::test]
 async fn a_moved_providers_revision_raises_agent_providers_changed() {
     let h = make_harness(vec![healthy(json!({ "providersRevision": 1 }))], deploy());
@@ -1435,6 +1485,7 @@ fn agent_host_supports_tolerates_every_shape_an_older_or_odd_host_answers() {
 /// The daemon's own environment holds push and daemon secrets, and the host must never inherit them: exactly these entries.
 #[test]
 fn the_launch_environment_is_built_explicitly_never_from_the_process_environment() {
+    rt::env::set("ORQUESTER_HTTP_PASSWORD", "daemon-secret-must-not-reach-host");
     let some = |value: &str| Some(value.to_owned());
     let env = build_agent_host_env(&AgentHostEnvInput {
         session_path: "/home/u/.local/bin:/usr/bin".into(),
@@ -1471,11 +1522,11 @@ fn the_launch_environment_is_built_explicitly_never_from_the_process_environment
     }
 }
 
-// Pending wakes (2026-10-23, thread bbd7145a): a background task that ends while no turn runs is handed to the agent by the provider, in a
+// Pending wakes: a background task that ends while no turn runs is handed to the agent by the provider, in a
 // turn it starts by itself a second or so later. A restart in that gap lost the result. The host reports the gap (`pendingWakes`); the
 // drain waits on it, for at most the cap, and an older host gets a grace after background work ends instead.
 
-/// "pending wake: the bbd7145a timeline — the end defers the drain, the wake turn runs, its settle hands over"
+/// "pending wake: the end defers the drain, the wake turn runs, its settle hands over"
 #[rt::test]
 async fn pending_wake_the_end_defers_the_drain_the_wake_turn_runs_its_settle_hands_over() {
     let h = make_harness(vec![], deploy());
@@ -1483,9 +1534,9 @@ async fn pending_wake_the_end_defers_the_drain_the_wake_turn_runs_its_settle_han
     let work = Rc::new(Work { background: RefCell::new(ids(&[thread])), ..Work::default() });
     working_until_replaced(&h, &work);
     h.init().await;
-    assert_eq!(h.spawned(), 0, "09:19:59: the subagent still works");
+    assert_eq!(h.spawned(), 0, "the subagent still works");
 
-    // 09:20:10.905: its end. The host holds it as a pending wake.
+    // Its end. The host holds it as a pending wake.
     work.background.borrow_mut().clear();
     *work.pending_wakes.borrow_mut() = vec![json!({ "threadId": thread, "since": iso(h.now()) })];
     h.sup().handle_background_work_ended(Some(thread));
@@ -1500,7 +1551,7 @@ async fn pending_wake_the_end_defers_the_drain_the_wake_turn_runs_its_settle_han
         "Settings → Host status says what the restart waits on"
     );
 
-    // 09:20:12: the wake turn starts. The host clears the wake, the turn holds.
+    // The wake turn starts. The host clears the wake, the turn holds.
     h.advance(1_500);
     work.pending_wakes.borrow_mut().clear();
     *work.active.borrow_mut() = ids(&[thread]);
@@ -1593,7 +1644,7 @@ async fn restart_status_lists_every_blocker_per_thread_a_turn_a_shell_with_its_c
     );
 }
 
-// Spec 2026-11-01 P1.4 R12/R13: a pending update waits for the drain for at most the grace, on a host whose `/stop` resumes what it cuts,
+// a pending update waits for the drain for at most the grace, on a host whose `/stop` resumes what it cuts,
 // and never forces one that cannot.
 
 /// A stale host (moved code stamp) with a running turn until the replacement is spawned.

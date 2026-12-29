@@ -56,8 +56,6 @@ describe("ServeEmuSession", () => {
     assert.equal(t.frames.length, recorded.length);
     assert.equal(t.session.state, "live");
     assert.deepEqual([t.canvas.width, t.canvas.height], [720, 1280]);
-    assert.equal(t.session.stats().decoder, "avc1.42c020");
-    assert.equal(t.session.stats().bytesReceived, recorded.reduce((n, f) => n + f.byteLength, 0));
   });
 
   it("decodes deltas with their SEMU pts once configured, and drops deltas before a keyframe", async () => {
@@ -114,7 +112,7 @@ describe("ServeEmuSession", () => {
     t.session.sendKey(67);
     t.session.sendKey(31, "down", 0x1000);
     t.session.sendButton("recents");
-    assert.equal(t.session.sendText("a".repeat(301)), true);
+    assert.deepEqual(t.session.sendText("a".repeat(301)), { sent: 301, problem: null });
     assert.deepEqual(socket.json(), [
       { type: "touch", action: "down", x: 0.25, y: 1, ack: false },
       { type: "touch", action: "move", x: 0.3, y: 0.6, ack: false },
@@ -125,6 +123,9 @@ describe("ServeEmuSession", () => {
       { type: "text", text: "a".repeat(300) },
       { type: "text", text: "a" }
     ]);
+    const long = t.session.sendText("b".repeat(300 * 65));
+    assert.equal(long.sent, 300 * 64);
+    assert.ok(long.problem, "a cut text says so");
   });
 
   it("fails fatally when the browser can't decode the stream's profile", async () => {

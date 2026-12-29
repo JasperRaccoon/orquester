@@ -140,3 +140,33 @@ async fn many_files_at_once_refuse_the_one_that_would_pass_the_ceiling() {
     too_large(zip.add_many(vec![data("a.bin", &noise), data("b.bin", &noise)]).await, 1200);
     zip.abort().await;
 }
+
+/// a zip the disk has no room for fails wherever it is cut short: a file, many files at once, or the end records (this test runs itself again
+/// in a process whose files may not grow past a few KiB: the write that crosses the limit is cut short without an error)
+#[rt::test]
+async fn a_zip_the_disk_has_no_room_for_fails_wherever_it_is_cut_short() {
+    const LIMITED: &str = "ORQ_ZIP_WRITER_TEST_LIMITED";
+    let mut env = rt::process::env();
+    if env.insert(LIMITED.into(), "1".into()).is_none() {
+        let this = format!("{}::a_zip_the_disk_has_no_room_for_fails_wherever_it_is_cut_short", module_path!().split_once("::").unwrap().1);
+        let args = ["-c", r#"trap "" XFSZ; ulimit -f 12; exec "$0" --exact "$1""#, &rt::process::exec_path(), &this];
+        let ran = rt::process::exec_file_sync("sh", &args, rt::process::SpawnSyncOptions { env: Some(env), ..Default::default() }).unwrap();
+        assert!(ran.contains("1 passed"), "{ran}");
+        return;
+    }
+    #[track_caller]
+    fn no_room<T>(result: Result<T>) {
+        let error = result.map(|_| ()).unwrap_err();
+        assert!(error.message().starts_with("EFBIG"), "{}", error.message());
+    }
+    let dir = temp_dir("kg-zip-");
+    let noise = crypto::random_bytes(10_000);
+    no_room(create(&dir.join("one.zip"), TEN_MB).await.add("a", &noise).await);
+    no_room(create(&dir.join("many.zip"), TEN_MB).await.add_many(vec![ZipItem::Data { name: "a".into(), data: noise }]).await);
+    // Long names, so the end records alone cross the limit.
+    let end = create(&dir.join("end.zip"), TEN_MB).await;
+    for i in 10..24 {
+        end.add(&i.to_string().repeat(100), b"").await.unwrap();
+    }
+    no_room(end.finish().await);
+}

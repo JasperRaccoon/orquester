@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-account-refresh.test.ts
 use crate::agent_account_refresh::{
     ClaudeRefreshedTokens, CodexRefreshedTokens, merge_claude_refreshed_creds, merge_codex_refreshed_tokens, refresh_claude_token,
-    select_accounts_to_refresh, select_held_accounts_to_refresh,
+    refresh_codex_token, select_accounts_to_refresh, select_held_accounts_to_refresh,
 };
 use indexmap::{IndexMap, IndexSet};
 use orq_config_3::config_pkg::AgentAccountAgent::{self, Claude, Codex, Grok};
@@ -20,6 +20,7 @@ fn rec(id: &str, agent: AgentAccountAgent) -> AgentAccountRecord {
         needs_reauth: false,
         created_at: "t".into(),
         imported_at: "t".into(),
+        extra: Default::default(),
     }
 }
 fn set(ids: &[&str]) -> IndexSet<String> {
@@ -133,4 +134,13 @@ fn a_codex_refresh_preserves_the_account_id() {
     let tokens = json!({ "access_token": "new", "refresh_token": "newr", "id_token": "newi", "account_id": "acc" });
     assert_eq!(merged["tokens"], tokens);
     assert_eq!(merged.get("OPENAI_API_KEY"), Some(&Value::Null));
+}
+
+/// a Codex answer whose id_token is null keeps the stored id token
+#[rt::test]
+async fn a_null_id_token_keeps_the_stored_one() {
+    let _fetch = answer(200, json!({ "access_token": "new", "refresh_token": "newr", "id_token": null }));
+    let tokens = refresh_codex_token("r").await.unwrap().unwrap();
+    let merged = merge_codex_refreshed_tokens(&json!({ "tokens": { "access_token": "old", "refresh_token": "oldr", "id_token": "oldi" } }), &tokens);
+    assert_eq!(merged["tokens"], json!({ "access_token": "new", "refresh_token": "newr", "id_token": "oldi" }));
 }

@@ -1,1 +1,0 @@
-[{"title":"OpenCode thread session and the SSE reader; sse_test, session_test, history_test, normalize_replay_test","modules":["src/agent_host/adapters/opencode/session.rs","src/agent_host/adapters/opencode/sse.rs","src/agent_host/adapters/opencode/testing/host.rs"]}]

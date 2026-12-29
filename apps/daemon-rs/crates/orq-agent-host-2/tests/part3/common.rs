@@ -2,8 +2,8 @@
 pub use indexmap::IndexMap;
 pub use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 pub use orq_agent_host_2::agent_host::orchestration::testing::{
-    ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter,
-    create_test_host, create_test_host_on,
+    ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, complete_turn,
+    create_scripted_adapter, create_test_host, create_test_host_on, open_approval, push_activity, session_set,
 };
 pub use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, GoalCommandOptions, GoalCommandResult, HostGoalCommand, StopSessionOptions};
 pub use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
@@ -63,65 +63,25 @@ pub fn to_acc2() -> Value {
 
 /// An event as ingestion hands it over.
 pub fn domain_event<S: ?Sized>(host: &TestHost<S>, thread_id: &str, r#type: &str, payload: Value) -> DomainEvent {
-    serde_json::from_value(json!({
-        "seq": 0, "eventId": event_id(), "threadId": thread_id, "type": r#type, "payload": payload,
-        "occurredAt": host.clock.now_iso(), "commandId": null, "causationEventId": null, "metadata": {},
-    }))
-    .unwrap()
+    orq_agent_host_2::agent_host::orchestration::testing::domain_event(&event_id(), thread_id, &host.clock.now_iso(), r#type, payload)
 }
 /// One event through the sink. Nothing is settled after it.
 pub async fn sink<S: ?Sized>(host: &TestHost<S>, thread_id: &str, r#type: &str, payload: Value) {
     host.orchestrator.ingestion_sink(thread_id, vec![domain_event(host, thread_id, r#type, payload)]).await.unwrap();
 }
-/// `thread.session-set`: a session leaving `running` settles its turn (§5.1).
-pub async fn session_set<S: ?Sized>(host: &TestHost<S>, thread_id: &str, session: Value) {
-    sink(host, thread_id, "thread.session-set", json!({ "session": session })).await;
-}
-/// The provider finished its turn; the child stays live. Then a drain.
-pub async fn complete_turn<S: ?Sized>(host: &TestHost<S>, thread_id: &str) {
-    session_set(host, thread_id, json!({ "status": "ready", "activeTurnId": null })).await;
-    host.settle().await.unwrap();
-}
-/// One activity through the sink: `fields` over an info row of no turn made now.
-pub async fn activity<S: ?Sized>(host: &TestHost<S>, thread_id: &str, fields: Value) {
-    sink(host, thread_id, "thread.activity-appended", json!({ "activity": activity_row(host, fields) })).await;
-}
+/// `fields` over an info row of no turn made now.
 pub fn activity_row<S: ?Sized>(host: &TestHost<S>, fields: Value) -> Value {
     let now = host.clock.now_iso();
-    let mut row = json!({ "kind": "activity", "tone": "info", "payload": null, "turnId": null, "createdAt": now, "updatedAt": now });
-    for (key, value) in fields.as_object().unwrap() {
-        row[key] = value.clone();
-    }
-    row
-}
-/// An approval card, parked the way ingestion parks one.
-pub async fn open_approval<S: ?Sized>(host: &TestHost<S>, thread_id: &str, request_id: &str) {
-    activity(
-        host,
-        thread_id,
-        json!({
-            "id": format!("approval:{request_id}"), "tone": "approval", "activityKind": "approval.requested", "summary": "Run a command?",
-            "payload": { "requestId": request_id, "requestKind": "command" },
-        }),
-    )
-    .await;
+    rt::json::with(json!({ "kind": "activity", "tone": "info", "payload": null, "turnId": null, "createdAt": now, "updatedAt": now }), fields)
 }
 
-/// The thread's log.
-pub fn log(host: &TestHost, thread_id: &str) -> Vec<Rc<DomainEvent>> {
-    host.store.logs.borrow().get(thread_id).cloned().unwrap_or_default()
-}
 /// Every activity the log holds.
 pub fn activities(host: &TestHost, thread_id: &str) -> Vec<Rc<ThreadActivityItem>> {
-    log(host, thread_id).iter().filter_map(|event| Some(event.as_activity_appended()?.payload.activity.clone())).collect()
+    host.store.log(thread_id).iter().filter_map(|event| Some(event.as_activity_appended()?.payload.activity.clone())).collect()
 }
 /// Every message event the log holds.
 pub fn messages(host: &TestHost, thread_id: &str) -> Vec<ThreadMessageSentPayload> {
-    log(host, thread_id).iter().filter_map(|event| Some(event.as_message_sent()?.payload.clone())).collect()
-}
-/// `heads.get(id)`.
-pub fn head(host: &TestHost, thread_id: &str) -> ThreadHead {
-    host.store.heads.borrow().get(thread_id).cloned().unwrap()
+    host.store.log(thread_id).iter().filter_map(|event| Some(event.as_message_sent()?.payload.clone())).collect()
 }
 /// The thread's snapshot.
 pub async fn snapshot<S: ?Sized>(host: &TestHost<S>, thread_id: &str) -> Rc<ThreadSnapshotPayload> {
@@ -171,7 +131,7 @@ pub async fn immediate() {
         rt::promise::tick().await;
     }
 }
-/// Yield until `done()` holds: never a timed sleep (§9).
+/// Yield until `done()` holds: never a timed sleep.
 #[track_caller]
 pub fn until(done: impl Fn() -> bool) -> impl Future<Output = ()> {
     let caller = std::panic::Location::caller();
@@ -269,7 +229,7 @@ pub fn gate_compact(host: &TestHost) -> Gate {
     gate
 }
 
-/// Codex's capability (goals §4.5).
+/// Codex's capability.
 pub fn host_goals() -> AdapterGoalSupport {
     support(json!({ "command": "host", "actions": ["pause", "resume", "clear"], "continuesAcrossTurns": true }))
 }
@@ -309,7 +269,7 @@ pub fn named(thread_id: &str, ref_id: &str) -> TestThreadInput {
 pub fn runtime_event(value: Value) -> RuntimeEvent {
     serde_json::from_value(value).unwrap_or_else(|error| panic!("{error}"))
 }
-/// An adapter's `thread.goal.updated`, through the real ingestion mapping (goals §4.3).
+/// An adapter's `thread.goal.updated`, through the real ingestion mapping.
 pub async fn push_goal(host: &TestHost, thread_id: &str, payload: Value) {
     let event = runtime_event(json!({
         "eventId": event_id(), "threadId": thread_id, "createdAt": host.clock.now_iso(), "type": "thread.goal.updated", "payload": payload,

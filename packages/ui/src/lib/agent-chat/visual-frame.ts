@@ -1,5 +1,5 @@
 /**
- * Agent visuals — the frame's pure rules (spec 2026-10-14 §2.2, §2.4): where
+ * Agent visuals — the frame's pure rules: where
  * a signed page URL is framed from on each runtime, when a cached URL is
  * reused, which app shortcuts a focused page may pass on, and how a link it
  * asks for is opened. No React import.
@@ -12,6 +12,8 @@ import {
   type HtmlRenderKeyDown,
   type HtmlRenderShortcut
 } from "@orquester/api/agent-chat";
+
+import { base64Url } from "../base64-url";
 
 /** What the frame needs to know about the connection a page is fetched over. */
 export interface VisualFrameHost {
@@ -26,13 +28,6 @@ export interface VisualFrameHost {
    * Caddy would refuse a `file://` parent.
    */
   desktopScheme?: string;
-}
-
-function base64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 /**
@@ -119,7 +114,7 @@ const chord = (key: string, modifiers: Partial<Omit<HtmlRenderShortcut, "key">> 
 });
 
 /**
- * The app shortcuts a focused page passes on (spec §2.4): only chords that
+ * The app shortcuts a focused page passes on: only chords that
  * change what the reader sees — never one that changes a thread, since a page
  * script can report any key it likes. The command palette (`mod+K`), the
  * attention cycle (`Ctrl+Shift+A`) and scroll-to-end (`mod+J`).
@@ -177,7 +172,7 @@ export function openVisualLink(url: string): void {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-/** The full-screen viewer's zoom range and step (spec §2.4: 50–200 % in 25 % steps). */
+/** The full-screen viewer's zoom range and step (50–200 % in 25 % steps). */
 export const VISUAL_VIEWER_MIN_ZOOM = 0.5;
 export const VISUAL_VIEWER_MAX_ZOOM = 2;
 const VISUAL_VIEWER_ZOOM_STEP = 0.25;

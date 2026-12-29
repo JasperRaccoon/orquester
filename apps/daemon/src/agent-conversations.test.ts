@@ -60,10 +60,18 @@ test("claude history is read from the dir the CLI names after the project path",
   }
 
   for (const [id, projectPath] of cases) {
-    const rows = await listAgentConversations(projectPath);
+    const rows = await listAgentConversations(projectPath, { daemonDir: join(root, "daemon"), accountIds: new Set() });
     assert.deepEqual(rows.map((row) => row.id), [id], projectPath);
   }
 
+  await rm(root, { recursive: true, force: true });
+});
+
+test("a transcript line that holds U+2028 or U+2029 is one line", async () => {
+  const root = await scratch();
+  await writeClaudeTranscript(process.env.CLAUDE_CONFIG_DIR as string, "/w/p", "mine", "first\u2028second\u2029third");
+  const rows = await listAgentConversations("/w/p", { daemonDir: join(root, "daemon"), accountIds: new Set() });
+  assert.deepEqual(rows.map((row) => row.title), ["first second third"]);
   await rm(root, { recursive: true, force: true });
 });
 
@@ -78,9 +86,12 @@ test("a claude dir name over 200 chars is matched by its prefix and the transcri
   const prefix = `-var-lib-orquester-workspaces-acme-${"x".repeat(165)}`;
   await writeClaudeTranscript(home, projectPath, "mine", "hola", `${prefix}-1dz4k7q`);
   await writeClaudeTranscript(home, otherPath, "theirs", "hola", `${prefix}-9w0e2rb`);
+  // Mirrored from a box, whose CLI recorded its own spelling of the path.
+  await writeClaudeTranscript(home, `C:\\orq${projectPath.replaceAll("/", "\\")}`, "windows", "hola", `${prefix}-4c8m1zt`);
+  await writeClaudeTranscript(home, `/private${projectPath}`, "macos", "hola", `${prefix}-6h3v9sa`);
 
-  const rows = await listAgentConversations(projectPath);
-  assert.deepEqual(rows.map((row) => row.id), ["mine"]);
+  const rows = await listAgentConversations(projectPath, { daemonDir: join(root, "daemon"), accountIds: new Set() });
+  assert.deepEqual(rows.map((row) => row.id).sort(), ["macos", "mine", "windows"]);
 
   await rm(root, { recursive: true, force: true });
 });
@@ -99,7 +110,7 @@ test("every conversation is attributed to the home it was read from", async () =
     "from a managed account"
   );
 
-  const rows = await listAgentConversations(projectPath, { daemonDir });
+  const rows = await listAgentConversations(projectPath, { daemonDir, accountIds: new Set(["acc1f2e3"]) });
   const byId = new Map(rows.map((row) => [row.id, row]));
   assert.deepEqual(new Set(byId.keys()), new Set(["sys-1", "acct-1"]));
 
@@ -131,7 +142,7 @@ test("a codex account home is attributed, and unrelated projects are ignored", a
   await writeFile(join(day, "rollout-2026-01-02T03-04-05-mine.jsonl"), meta(projectPath, "codex-mine"), "utf8");
   await writeFile(join(day, "rollout-2026-01-02T03-04-06-other.jsonl"), meta(otherPath, "codex-other"), "utf8");
 
-  const rows = await listAgentConversations(projectPath, { daemonDir });
+  const rows = await listAgentConversations(projectPath, { daemonDir, accountIds: new Set(["accbeef"]) });
   assert.deepEqual(
     rows.map((row) => [row.id, row.agentRefId, row.home, row.accountId]),
     [["codex-mine", "codex", "account", "accbeef"]]
@@ -193,7 +204,7 @@ test("grok rows a managed home reaches through its sessions symlink are listed o
   await mkdir(accountHome, { recursive: true });
   await symlink(systemSessions, join(accountHome, "sessions"));
 
-  const rows = await listAgentConversations(projectPath, { daemonDir });
+  const rows = await listAgentConversations(projectPath, { daemonDir, accountIds: new Set(["accg1"]) });
   assert.deepEqual(
     rows.map((row) => [row.id, row.agentRefId, row.title, row.home, row.accountId]),
     [["01a0f691-f54d-7292-9691-173b2865837d", "grok", "Review docs for bugs", "system", undefined]]
@@ -225,7 +236,7 @@ test("codex rows an Agent Profile home writes through its sessions link are list
     "utf8"
   );
 
-  const rows = await listAgentConversations(projectPath, { daemonDir });
+  const rows = await listAgentConversations(projectPath, { daemonDir, accountIds: new Set(["acc1"]) });
   assert.deepEqual(
     rows.map((row) => [row.id, row.agentRefId, row.home, row.accountId]),
     [["codex-profile", "codex", "system", undefined]]

@@ -1,5 +1,5 @@
-//! TS has no test file for this module (the engine's gate tests cover it): these pin the host on its own.
-use super::super::test_support::{Quiet, START, run};
+//! Port of apps/daemon/src/workflows/gates/host.test.ts, and what the engine's gate tests cover in TS: the host on its own.
+use super::super::test_support::{START, run};
 use super::*;
 use orq_config_3::config_pkg::WorkflowGateCommentMode;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::{FakeClock, flush_async};
@@ -33,10 +33,10 @@ impl GateRunAccess for Access {
     fn redactor(&self) -> Rc<dyn Redactor> {
         Rc::new(Blank)
     }
-    fn save(&self) -> Promise<()> {
+    fn save(&self) -> Promise<Option<String>> {
         self.engine.saves.set(self.engine.saves.get() + 1);
         let done = self.engine.save.borrow().clone();
-        done.map_or_else(|| Promise::resolved(()), |done| done.promise())
+        done.map_or_else(|| Promise::resolved(None), |done| done.promise())
     }
     fn touched(&self, _: Option<&str>, _: bool) {}
     fn parent(&self) -> Option<Rc<dyn GateRunAccess>> {
@@ -58,8 +58,8 @@ struct Engine {
     alive: Cell<bool>,
     stopped: Cell<bool>,
     saves: Cell<usize>,
-    /// What a save waits for.
-    save: RefCell<Option<Deferred<()>>>,
+    /// What a save waits for, and answers.
+    save: RefCell<Option<Deferred<Option<String>>>>,
     pushed: RefCell<Vec<String>>,
 }
 impl Engine {
@@ -90,9 +90,6 @@ impl GateHostDeps for Deps {
     }
     fn mint_id(&self) -> String {
         "minted".into()
-    }
-    fn logger(&self) -> Rc<dyn WorkflowLogger> {
-        Rc::new(Quiet)
     }
     fn access(&self, run_id: &str) -> Option<Rc<dyn GateRunAccess>> {
         self.0.access(run_id)
@@ -166,7 +163,7 @@ fn refused<T: std::fmt::Debug>(result: Result<T>) -> (i64, WorkflowErrorCode) {
     (refusal.status_code, refusal.code)
 }
 
-/// The first decision wins, and wakes the waiter only once it is on disk.
+/// The first decision wins, and wakes the waiter and answers the second only once it is on disk.
 #[rt::test]
 async fn first_decision_wins_and_is_saved_before_the_waiter_wakes() {
     let (engine, host) = setup();
@@ -186,12 +183,15 @@ async fn first_decision_wins_and_is_saved_before_the_waiter_wakes() {
         rt::spawn(async move { host.decide_request("r", "minted", choose(choice), &CallerPrincipal::User).await })
     };
     let first = decide("yes");
-    let second = decide("no").await.unwrap();
+    let second = decide("no");
     flush_async().await;
-    assert!(second.already_decided && !first.is_settled() && !ended.is_settled());
-    assert_eq!(second.decision.unwrap().choice, "yes");
-    on_disk.resolve(());
+    assert!(!first.is_settled() && !second.is_settled() && !ended.is_settled());
+    assert_eq!(host.get("r", "minted").unwrap().decision, None);
+    on_disk.resolve(None);
     assert!(!first.await.unwrap().already_decided);
+    let second = second.await.unwrap();
+    assert!(second.already_decided);
+    assert_eq!(second.decision.unwrap().choice, "yes");
     let PersonGateResult::Decided { decision, .. } = ended.await.unwrap() else { panic!("not decided") };
     assert_eq!((decision.choice.as_str(), decision.decided_by.label.as_str()), ("yes", "you"));
     assert_eq!(engine.runs.borrow()[0].run.borrow().pending_gates, None);
@@ -267,6 +267,25 @@ async fn escalation_moves_the_gate_to_the_person() {
     host.cancel_all("r");
     assert_eq!((counts(0), counts(1)), ((None, None), (None, None)));
     assert_eq!(host.get("r", "a").unwrap().cancelled, Some(true));
+}
+
+/// A gate cancelled while its decision is being written is cancelled when that write fails, never waiting again.
+#[rt::test]
+async fn a_cancel_during_a_decision_that_is_not_saved() {
+    let (engine, host) = setup();
+    engine.add(run("r", json!({})));
+    host.put("r", reviewed("r", "a"));
+    let write = Deferred::new();
+    *engine.save.borrow_mut() = Some(write.clone());
+    let decider = host.clone();
+    let decided = rt::spawn(async move { decider.decide_request("r", "a", choose("yes"), &CallerPrincipal::User).await });
+    flush_async().await;
+    host.cancel("r", "a");
+    write.resolve(Some("ENOSPC".into()));
+    assert_eq!(refused(decided.await), (503, WorkflowErrorCode::WorkflowsUnavailable));
+    let gate = host.get("r", "a").unwrap();
+    assert_eq!((gate.decision, gate.cancelled), (None, Some(true)));
+    assert_eq!(engine.runs.borrow()[0].run.borrow().pending_gates, None);
 }
 
 /// What a decide call is refused with, by the state of the run, the gate and the engine.

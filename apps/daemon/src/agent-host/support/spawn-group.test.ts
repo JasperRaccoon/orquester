@@ -1,5 +1,5 @@
 /**
- * E20 — a provider CLI starts MCP servers of its own. Signalling only the
+ * a provider CLI starts MCP servers of its own. Signalling only the
  * direct child leaves them running, reparented to init: one orphaned server
  * per chat session, for the life of the box.
  */
@@ -31,7 +31,7 @@ process.on("SIGTERM", () => {
 setInterval(() => {}, 1000);
 `;
 
-describe("spawnProviderChild kills the whole process group (E20)", () => {
+describe("spawnProviderChild kills the whole process group", () => {
   it("a grandchild dies with the provider child", async (t) => {
     if (process.platform === "win32") {
       t.skip("process groups are POSIX-only");

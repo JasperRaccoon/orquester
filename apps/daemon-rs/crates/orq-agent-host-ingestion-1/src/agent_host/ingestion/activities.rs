@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/activities.ts
 //!
-//! The pure half of ingestion: one [`RuntimeEvent`] in, zero or more [`ThreadActivityItem`] rows out (spec §5.1 "Ingestion rules").
+//! The pure half of ingestion: one [`RuntimeEvent`] in, zero or more [`ThreadActivityItem`] rows out.
 //! Nothing here touches state, time or the sink. The stateful half (message buffering, segmenting, session status, coalescing) is
 //! `ingestion/index.ts`.
 //!
@@ -14,14 +14,14 @@
 //! - `thread.token-usage.updated` becomes `context-window.updated`, dropped when `usedTokens` is negative;
 //! - `task.*` rows carry the whole linkage bundle on **every** row, with `agentKind` stamped once here;
 //! - an agent's launch prompt rides its `task.started` row verbatim, bounded at rest by `TASK_PROMPT_MAX_CHARS` alone, never by the
-//!   180-character detail cap (§7.6);
+//!   180-character detail cap;
 //! - `thread.goal.updated` becomes one `goal.updated` row carrying its payload verbatim: a hidden `progress` tick under one stable id
-//!   per thread, replaced in place; a goal event replayed from history becomes none (goals §4.3);
-//! - `auth.status` and `account.rate-limits.updated` are not thread facts and produce nothing (§6.3 updates the provider snapshot).
+//!   per thread, replaced in place; a goal event replayed from history becomes none;
+//! - `auth.status` and `account.rate-limits.updated` are not thread facts and produce nothing (updates the provider snapshot).
 use crate::agent_host::ingestion::message_ids::{
     goal_progress_activity_id, task_progress_activity_id, task_usage_activity_id, tool_progress_activity_id,
 };
-use crate::agent_host::ingestion::text_boundary::truncate_detail;
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::{head_of_text, truncate_detail};
 use indexmap::IndexSet;
 use orq_agent_host_orchestration_2::agent_host::orchestration::events::{
     CancelledRequestInput, CancelledRequestKind, cancelled_request_activity,
@@ -60,7 +60,7 @@ impl Fields {
     }
 }
 
-/// Rewrite a provider's native request type to the canonical approval kind (§5.1). Deliberately NOT `request_kind_from_request_type`: that
+/// Rewrite a provider's native request type to the canonical approval kind. Deliberately NOT `request_kind_from_request_type`: that
 /// is the *client-side* reader, which also folds `dynamic_tool_call` into `command` so older rows classify. At ingestion it stays unmapped.
 const fn request_kind_from_canonical_request_type(request_type: CanonicalRequestType) -> Option<ProviderRequestKind> {
     match request_type {
@@ -111,7 +111,7 @@ const TASK_LINKAGE_KEYS: [&str; 20] = [
 ];
 
 /// The `TaskAgentLinkage` bundle of a task payload, `agentKind` first, copied onto every task row so a client fold can rebuild an agent
-/// whose `task.started` row aged out of activity retention (§4.2). `agentKind` is stamped here and ONLY here: persisted rows are
+/// whose `task.started` row aged out of activity retention. `agentKind` is stamped here and ONLY here: persisted rows are
 /// self-describing and clients trust the stamp. A key the payload holds as null is copied; an absent one is not.
 pub fn task_linkage_activity_fields(payload: &Map<String, Value>) -> Map<String, Value> {
     let text = |key: &str| payload.get(key).and_then(Value::as_str);
@@ -134,9 +134,9 @@ fn linkage_of<T: Serialize>(payload: &T) -> Map<String, Value> {
     }
 }
 
-/// An agent's launch prompt as its `task.started` row keeps it (§7.6): the provider's text as it came, whole up to
-/// [`TASK_PROMPT_MAX_CHARS`], and past it the head (one unit shorter when the cut would keep the high half of a surrogate pair, which is no
-/// character) marked `promptTruncated`. A blank prompt is no prompt: the drill-in shows nothing rather than an empty block.
+/// An agent's launch prompt as its `task.started` row keeps it: the provider's text as it came, whole up to
+/// [`TASK_PROMPT_MAX_CHARS`], and past it the head ([`head_of_text`]) marked `promptTruncated`. A blank prompt is no prompt: the drill-in
+/// shows nothing rather than an empty block.
 fn task_prompt_fields(prompt: Option<&str>) -> Map<String, Value> {
     let Some(prompt) = prompt.filter(|prompt| !str16::trim(prompt).is_empty()) else {
         return Map::new();
@@ -144,8 +144,7 @@ fn task_prompt_fields(prompt: Option<&str>) -> Map<String, Value> {
     if str16::len(prompt) <= TASK_PROMPT_MAX_CHARS {
         return Fields::default().set("prompt", prompt).0;
     }
-    let splits_pair = str16::char_code_at(prompt, TASK_PROMPT_MAX_CHARS - 1).is_some_and(|last| (0xd800..=0xdbff).contains(&last));
-    let head = str16::slice(prompt, 0, if splits_pair { TASK_PROMPT_MAX_CHARS - 1 } else { TASK_PROMPT_MAX_CHARS } as i64);
+    let head = head_of_text(prompt, TASK_PROMPT_MAX_CHARS);
     Fields::default().set("prompt", head.as_ref()).set("promptTruncated", &true).0
 }
 
@@ -160,7 +159,7 @@ struct ActivityInit<'a> {
     status: Option<RuntimeItemStatus>,
 }
 
-/// The structured account failure a warning or error names (workflows §5.4), carried onto the activity verbatim so the workflow engine reads
+/// The structured account failure a warning or error names, carried onto the activity verbatim so the workflow engine reads
 /// it off the thread instead of matching message text.
 fn failure_fields(reason: Option<RuntimeFailureReason>, resets_at: Option<&String>) -> Map<String, Value> {
     Fields::default().opt("reason", reason.as_ref()).opt("resetsAt", resets_at).0
@@ -196,9 +195,9 @@ fn withdrawn_request_activity(event: &RuntimeEventBase, request_id: &str, kind: 
 }
 
 /// Item-lifecycle rows share one payload shape. `toolUseId` is the runtime item id and is **stable across a call's whole lifecycle**: it is
-/// what the §7.3 resolver groups on and what the §5.6 coalescer keys on.
+/// what the resolver groups on and what the coalescer keys on.
 fn tool_lifecycle_payload(event: &RuntimeEventBase, p: &ItemLifecyclePayload, session_tool_names: Option<&IndexSet<String>>) -> Fields {
-    // A call to one of the host's own session tools carries the provenance marker `data.sessionTool` (design 2026-10-14 §1.5): persisted, and
+    // A call to one of the host's own session tools carries the provenance marker `data.sessionTool`: persisted, and
     // the only thing slimming and the UI trust. Its result is persisted without image bytes or other blobs (an `html_preview` screenshot
     // would otherwise land whole in `events.ndjson`, as every provider records the result).
     let data = p.data.as_ref().map(|data| {
@@ -260,7 +259,7 @@ fn tool_lifecycle_rows(
 pub struct RuntimeEventToActivitiesOptions<'a> {
     /// The remembered description for a `task.completed` row: task names arrive on `task.started`/`task.progress`, not on the completion.
     pub task_title: Option<&'a str>,
-    /// The host's registered session-tool names (design 2026-10-14 §1.5); absent = none.
+    /// The host's registered session-tool names; absent = none.
     pub session_tool_names: Option<&'a IndexSet<String>>,
 }
 
@@ -542,7 +541,7 @@ pub fn runtime_event_to_activities(event: &RuntimeEvent, options: RuntimeEventTo
                         .opt("beforeTokens", p.before_tokens.as_ref())
                         .opt("afterTokens", p.after_tokens.as_ref())
                         // NOT truncated here, unlike a task's summary: this is the agent's whole memory of everything the compaction dropped,
-                        // and the only copy of it. §5.6's wire cap still applies on the way out.
+                        // and the only copy of it. The wire cap still applies on the way out.
                         .opt("summary", p.summary.as_ref()),
                 ),
                 RuntimeThreadState::Active
@@ -564,8 +563,8 @@ pub fn runtime_event_to_activities(event: &RuntimeEvent, options: RuntimeEventTo
         }
 
         RuntimeEventBody::ThreadGoalUpdated(p) => {
-            // Never projected from history (goals §4.3): a replayed goal is the past, and the fold would take it for the provider's current
-            // state. The adapters already hold replayed goals back (goals §6); this is the second guard.
+            // Never projected from history: a replayed goal is the past, and the fold would take it for the provider's current
+            // state. The adapters already hold replayed goals back; this is the second guard.
             if is_historical_runtime_event(event) {
                 return Vec::new();
             }
@@ -590,7 +589,7 @@ pub fn runtime_event_to_activities(event: &RuntimeEvent, options: RuntimeEventTo
             options.session_tool_names,
         ),
 
-        // The caller slims this row BEFORE persisting it (§5.6): a streaming update's `data` carries the whole tool output accumulated so far and
+        // The caller slims this row BEFORE persisting it: a streaming update's `data` carries the whole tool output accumulated so far and
         // a new row is written per chunk, so persisting it verbatim writes O(N²) bytes for one tool call. `item.completed` persists in full.
         RuntimeEventBody::ItemUpdated(p) => {
             tool_lifecycle_rows(event, p, "tool.updated", |title| title.unwrap_or("Tool updated").to_owned(), options.session_tool_names)
@@ -601,7 +600,7 @@ pub fn runtime_event_to_activities(event: &RuntimeEvent, options: RuntimeEventTo
         }
 
         // Messages, session/turn lifecycle, buffered streams and the two account events produce no activity row of their own. They are handled by
-        // the stateful half (`index.ts`) or, for `auth.status` / `account.rate-limits.updated`, by the provider snapshot (§6.3).
+        // the stateful half (`index.ts`) or, for `auth.status` / `account.rate-limits.updated`, by the provider snapshot.
         RuntimeEventBody::SessionStarted(_)
         | RuntimeEventBody::SessionStateChanged(_)
         | RuntimeEventBody::SessionExited(_)

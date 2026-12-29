@@ -1,5 +1,5 @@
 /**
- * `BoxTranscriptSync` (spec §8.5): provider transcripts are written in the box and mirrored to the
+ * `BoxTranscriptSync`: provider transcripts are written in the box and mirrored to the
  * host account home at the identical paths after every turn, so the host's history readers
  * (`agent-conversations.ts`, the adapters' history code) and a later resume keep working; before
  * a resume in a box, the session's files go into the box first.
@@ -23,7 +23,10 @@
  *
  * **Box paths.** A box spells the cwd as `hostToBoxPath(cwd)` (Windows: `C:\orq\…`) and may record
  * its realpath instead (macOS: `/var` → `/private/var`), so the encoded folder of each spelling is
- * read and mapped to the host's own encoding of `cwd`; a resume pushes into each spelling.
+ * read and mapped to the host's own encoding of `cwd`; a resume pushes into each spelling. A name
+ * over 200 characters keeps the hash of the side it comes from: it cannot be computed here, and
+ * the readers match only the prefix. A pull from a box name too short to have one goes to the host
+ * folder that holds the session already, and to a computed suffix only when none does.
  *
  * **The box is untrusted.** Every name a box lists must be one plain path segment (`walkBox` drops
  * the rest), a session id must be one too, and a host write lands only below the session dir's
@@ -32,9 +35,10 @@
  *
  * **Transfer.** `*.jsonl` files are append-only: when the host copy is a prefix of the box's
  * (checked with a hash of that prefix computed in the box), only the new tail travels; a file
- * that shrank or changed earlier bytes, and every other file, travels whole (streamed to a temp
- * file + rename on the host). Unchanged files (box and host copies as last mirrored) cost a stat
- * per side. Operations on one box run one at a time, so overlapping pulls never interleave.
+ * whose earlier bytes changed, and every other file, travels whole (streamed to a temp file +
+ * rename on the host); a `*.jsonl` shorter than the host's is skipped with a warning. Unchanged
+ * files (box and host copies as last mirrored) cost a stat per side. Operations on one box run
+ * one at a time, so overlapping pulls never interleave.
  *
  * **Resume.** A resume never overwrites a box copy that is ahead of the host (a turn that ran on
  * after its pull was lost: the leftover CLI is stopped first by the agent host): a box `*.jsonl`
@@ -74,20 +78,11 @@ import { pipeline } from "node:stream/promises";
 
 import { hostToBoxPath, type BoxFsStat } from "@orquester/api";
 
-import type { BoxAgentId, BoxConnection, BoxHub, BoxTranscriptSync } from "../contracts.ts";
+import { KeyedQueue } from "../../keyed-queue.ts";
+import type { BoxConnection, BoxHub, BoxTranscriptRequest as TranscriptRequest, BoxTranscriptSync } from "../contracts.ts";
 import { boxPathOf, boxStat, execBoxHasher, runBoxProcess, walkBox, writeBoxFile, type BoxHasher, type BoxHashItem } from "./box-fs.ts";
 import { hostTargetBelow, orAbsent, sha256File, writeHostStreamAtomic } from "./host-fs.ts";
-import { defaultSyncDenyRoots, isDeniedRealPath, isDeniedTranscriptPath, isSafeEntryName, isSafeRelPath, isTempName } from "./rules.ts";
-
-export interface TranscriptRequest {
-  agent: BoxAgentId | "opencode";
-  /** The config root the CLI ran with (host path): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`. */
-  configRoot: string;
-  /** The session's cwd (host path). */
-  cwd: string;
-  /** The provider session id; null = a session whose id is not known yet (pull every changed file). */
-  sessionRef: string | null;
-}
+import { defaultSyncDenyRoots, isDeniedRealPath, isSafeEntryName, isSafeRelPath, isTempName } from "./rules.ts";
 
 export interface HostRunResult {
   code: number | null;
@@ -98,7 +93,7 @@ export interface HostRunResult {
 export type HostRunner = (
   command: string,
   args: string[],
-  options: { cwd: string; env?: Record<string, string>; timeoutMs: number; signal?: AbortSignal }
+  options: { cwd: string; timeoutMs: number; signal?: AbortSignal }
 ) => Promise<HostRunResult>;
 
 export interface BoxTranscriptSyncOptions {
@@ -112,10 +107,8 @@ export interface BoxTranscriptSyncOptions {
   opencode?: {
     /** The host's `opencode` executable (the registry's resolved binary). Default `opencode`. */
     hostCommand?: string;
-    hostEnv?: Record<string, string>;
     /** The box's `opencode`. Default `opencode` (on the box PATH). */
     boxCommand?: string;
-    boxEnv?: Record<string, string>;
   };
   /** Runs host processes (tests replace it). */
   runHost?: HostRunner;
@@ -127,6 +120,17 @@ export function claudeProjectDirName(cwd: string): string {
 }
 
 const CLAUDE_DIR_NAME_MAX = 200;
+
+/**
+ * The folder standing for `folder` on the other side, where the cwd encodes to `encoded`. A name
+ * over the limit takes `folder`'s hash; when that has none, any suffix will do (see "Box paths").
+ */
+function claudeFolderFor(encoded: string, folder: string): string {
+  if (encoded.length <= CLAUDE_DIR_NAME_MAX) return encoded;
+  const suffix = folder.length > CLAUDE_DIR_NAME_MAX ? folder.slice(CLAUDE_DIR_NAME_MAX + 1) : createHash("sha256").update(encoded).digest("hex").slice(0, 8);
+  return `${encoded.slice(0, CLAUDE_DIR_NAME_MAX)}-${suffix}`;
+}
+
 const OPENCODE_TIMEOUT_MS = 120_000;
 /** The dir of a config root that every account home shares on the host. */
 const HISTORY_DIR: Partial<Record<TranscriptRequest["agent"], string>> = { claude: "projects", codex: "sessions", grok: "sessions" };
@@ -162,15 +166,15 @@ const defaultRunHost: HostRunner = (command, args, options) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
-      env: { ...process.env, ...(options.env ?? {}) },
       stdio: ["ignore", "pipe", "pipe"],
       signal: options.signal,
       timeout: options.timeoutMs
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.on("data", (chunk: Buffer) => out.push(chunk));
+    child.stderr?.on("data", (chunk: Buffer) => err.push(chunk));
     child.once("error", reject);
     child.once("close", (code) => resolve({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString("utf8") }));
   });
@@ -196,8 +200,8 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
   private readonly denyRoots: readonly string[];
   /** `<boxId>|<box file>` → both copies when the file was last mirrored or pushed. */
   private readonly mirrored = new Map<string, Mirrored>();
-  /** Per box: the tail of its operation queue. */
-  private readonly queues = new Map<string, Promise<void>>();
+  /** One operation at a time per box. */
+  private readonly queue = new KeyedQueue();
 
   constructor(private readonly options: BoxTranscriptSyncOptions) {
     this.hasher = options.hasher ?? execBoxHasher;
@@ -207,25 +211,28 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
 
   async pullAfterTurn(boxId: string, request: TranscriptRequest, signal: AbortSignal): Promise<void> {
     checkSessionRef(request);
-    await this.queued(boxId, async () => {
+    await this.queue.run(boxId, async () => {
       const connection = this.connection(boxId);
       if (request.agent === "opencode") {
         await this.opencodePull(connection, request, signal);
         return;
       }
       const files: FileToMirror[] = [];
+      const closed = new Set<string>();
       const pairs = await this.dirPairs(connection, request, signal);
       for (const pair of pairs) {
         const tree = await walkBox(connection, [pair.box], (path, isDir) => this.inSession(request, pair.box, path, isDir), signal);
+        for (const path of tree.closed) closed.add(path);
         for (const file of tree.files.values()) {
           const rel = file.path.slice(pair.box.length + 1);
           if (!isSafeRelPath(rel) || rel.split("/").some(isTempName)) continue;
-          if (isDeniedTranscriptPath(`${pair.host}/${rel}`, this.denyRoots)) continue;
+          if (isDeniedRealPath(`${pair.host}/${rel}`, this.denyRoots)) continue;
           if (await this.unchangedSinceMirrored(connection.boxId, file.path, file, `${pair.host}/${rel}`)) continue;
           files.push({ box: file.path, base: pair.host, rel, size: file.size, mtimeMs: file.mtimeMs });
         }
       }
       await this.mirrorToHost(connection, files, signal);
+      if (closed.size > 0) throw new Error(`the box's agent may not read ${[...closed].join(", ")}`);
       if (request.agent === "claude" && request.sessionRef !== null) {
         await this.dropMovedHostCopies(connection, pairs, request.sessionRef, signal);
       }
@@ -234,7 +241,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
 
   async pushForResume(boxId: string, request: TranscriptRequest, signal: AbortSignal): Promise<void> {
     checkSessionRef(request);
-    await this.queued(boxId, async () => {
+    await this.queue.run(boxId, async () => {
       const connection = this.connection(boxId);
       await this.shareBoxHistory(connection, request, signal);
       if (request.sessionRef === null) return; // a new session has nothing to resume
@@ -265,7 +272,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
     const link = `${posix.normalize(request.configRoot).replace(/\/+$/, "")}/${entry}`;
     const target = await readlink(link).catch(() => null);
     if (target === null || !posix.isAbsolute(target) || posix.basename(target) !== entry) return;
-    if (isDeniedTranscriptPath(target, this.denyRoots)) return;
+    if (isDeniedRealPath(target, this.denyRoots)) return;
     const info = await connection.request("fs.stat", { path: boxPathOf(connection, link), followSymlinks: false }, { signal });
     if (info?.kind === "symlink") return;
     if (info !== null && info.kind !== "dir") return;
@@ -326,20 +333,6 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
     return connection;
   }
 
-  /** Run `operation` after every earlier operation on the box (failed ones included). */
-  private queued<T>(boxId: string, operation: () => Promise<T>): Promise<T> {
-    const result = (this.queues.get(boxId) ?? Promise.resolve()).then(operation);
-    const tail = result.then(
-      () => undefined,
-      () => undefined
-    );
-    this.queues.set(boxId, tail);
-    void tail.then(() => {
-      if (this.queues.get(boxId) === tail) this.queues.delete(boxId);
-    });
-    return result;
-  }
-
   /** The cwd as the box may spell it: its mapped path, and its realpath in the box when different. */
   private async boxCwds(connection: BoxConnection, cwd: string, signal: AbortSignal): Promise<string[]> {
     const mapped = hostToBoxPath(connection.paths, cwd);
@@ -353,18 +346,21 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
     if (request.agent === "claude") {
       const projects = `${root}/projects`;
       const hostName = claudeProjectDirName(request.cwd);
-      const hostNames = hostName.length <= CLAUDE_DIR_NAME_MAX ? [hostName] : await this.prefixMatches(projects, hostName);
       const pairs: DirPair[] = [];
+      const add = (host: string, box: string): void => {
+        pairs.push({ host: `${projects}/${host}`, box: `${projects}/${box}` });
+      };
+      const hostNames = hostName.length <= CLAUDE_DIR_NAME_MAX ? [hostName] : options.forPush ? await this.prefixMatches(projects, hostName) : [];
       for (const spelling of spellings) {
         const boxName = claudeProjectDirName(spelling);
-        let boxNames: string[];
-        if (boxName.length <= CLAUDE_DIR_NAME_MAX) boxNames = [boxName];
-        else if (options.forPush) boxNames = boxName === hostName ? hostNames : [];
-        else boxNames = await this.boxPrefixMatches(connection, projects, boxName, signal);
-        for (const name of boxNames) {
-          // The box folder maps to the host's own folder for this cwd (same name when the spelling is the host's).
-          const host = name === hostName || hostNames.includes(name) ? `${projects}/${name}` : `${projects}/${hostNames[0] ?? hostName}`;
-          pairs.push({ host, box: `${projects}/${name}` });
+        if (options.forPush) {
+          // A short host name does not tell which folder the box uses for a long one.
+          if (boxName.length > CLAUDE_DIR_NAME_MAX && hostName.length <= CLAUDE_DIR_NAME_MAX) continue;
+          for (const name of hostNames) add(name, claudeFolderFor(boxName, name));
+        } else if (boxName.length <= CLAUDE_DIR_NAME_MAX) {
+          add((await this.hostFolderHolding(projects, hostName, request.sessionRef)) ?? claudeFolderFor(hostName, boxName), boxName);
+        } else {
+          for (const name of await this.boxPrefixMatches(connection, projects, boxName, signal)) add(claudeFolderFor(hostName, name), name);
         }
       }
       if (request.sessionRef !== null) {
@@ -462,7 +458,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
     for (const host of new Set(pairs.map((pair) => pair.host))) {
       if (holding.has(host)) continue;
       const path = `${host}/${sessionRef}.jsonl`;
-      if (isDeniedTranscriptPath(path, this.denyRoots)) continue;
+      if (isDeniedRealPath(path, this.denyRoots)) continue;
       const local = await orAbsent(lstat(path));
       if (!local?.isFile()) continue;
       if (live.info.size >= local.size) {
@@ -482,8 +478,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
    * cwd folder's first); a box without one gets the host's newest copy, which is where the CLI
    * last wrote it.
    */
-  private async claudeResumeHosts(connection: BoxConnection, pairs: readonly DirPair[], sessionRef: string | null, signal: AbortSignal): Promise<Set<string> | null> {
-    if (sessionRef === null) return null;
+  private async claudeResumeHosts(connection: BoxConnection, pairs: readonly DirPair[], sessionRef: string, signal: AbortSignal): Promise<Set<string> | null> {
     const copies = await this.boxSessionCopies(connection, pairs, sessionRef, signal);
     if (copies.length > 0) return new Set(copies.map((copy) => copy.pair.host));
     let newest: { host: string; mtimeMs: number } | null = null;
@@ -498,6 +493,17 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
     const prefix = `${name.slice(0, CLAUDE_DIR_NAME_MAX)}-`;
     const entries = await readdir(dir).catch(() => [] as string[]);
     return entries.filter((entry) => entry.startsWith(prefix));
+  }
+
+  /** For a cwd name over the limit: the host folder with that prefix holding the session, the newest transcript's when several do. */
+  private async hostFolderHolding(projects: string, hostName: string, sessionRef: string | null): Promise<string | null> {
+    if (hostName.length <= CLAUDE_DIR_NAME_MAX || sessionRef === null) return null;
+    let newest: { name: string; mtimeMs: number } | null = null;
+    for (const name of await this.prefixMatches(projects, hostName)) {
+      const local = await orAbsent(lstat(`${projects}/${name}/${sessionRef}.jsonl`));
+      if (local?.isFile() && (newest === null || local.mtimeMs > newest.mtimeMs)) newest = { name, mtimeMs: local.mtimeMs };
+    }
+    return newest?.name ?? null;
   }
 
   private async boxPrefixMatches(connection: BoxConnection, dir: string, name: string, signal: AbortSignal): Promise<string[]> {
@@ -538,7 +544,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
       for (const entry of entries) {
         const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
         const child = `${path}/${entry.name}`;
-        if (isDeniedTranscriptPath(child, this.denyRoots) || isTempName(entry.name)) continue;
+        if (isDeniedRealPath(child, this.denyRoots) || isTempName(entry.name)) continue;
         // Names first: a big sessions tree costs a stat only for what may belong to the session.
         if (!this.inSession(request, dir, child, true) && !this.inSession(request, dir, child, false)) continue;
         const info = await stat(child).catch(() => null);
@@ -590,7 +596,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
         this.warn(connection, `not mirroring ${file.base}/${file.rel}: ${error instanceof Error ? error.message : String(error)}`);
         continue;
       }
-      if (isDeniedTranscriptPath(target, this.denyRoots)) continue;
+      if (isDeniedRealPath(target, this.denyRoots)) continue;
       const local = await orAbsent(lstat(target));
       const hostSize = local?.isFile() ? local.size : null;
       if (hostSize !== null && file.rel.endsWith(".jsonl") && file.size < hostSize) {
@@ -639,7 +645,8 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
         for await (const chunk of stream) {
           const buffer = chunk as Buffer;
           if (position + buffer.length > file.size) throw new Error("the box sent more than it said");
-          await handle.write(buffer, 0, buffer.length, position);
+          const { bytesWritten } = await handle.write(buffer, 0, buffer.length, position);
+          if (bytesWritten !== buffer.length) throw new Error(`short write: ${bytesWritten} of ${buffer.length} bytes`);
           position += buffer.length;
         }
         if (position !== file.size) throw new Error(`short read: ${position - hostSize} of ${file.size - hostSize} bytes`);
@@ -756,19 +763,17 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
         command,
         args: ["export", request.sessionRef],
         cwd: hostToBoxPath(connection.paths, request.cwd),
-        env: this.options.opencode?.boxEnv,
         timeoutMs: OPENCODE_TIMEOUT_MS
       },
       signal
     );
     if (exported.code !== 0) throw new Error(`opencode export failed in the box (exit ${exported.code})`);
-    const data = this.checkedExport(exported.stdoutBytes, request.sessionRef);
+    const data = this.checkedExport(exported.stdout, request.sessionRef);
     const tmp = join(tmpdir(), `orq-opencode-${randomUUID()}.json`);
     try {
       await writeFile(tmp, data, { mode: 0o600 });
       const imported = await this.runHost(this.options.opencode?.hostCommand ?? "opencode", ["import", tmp], {
         cwd: request.cwd,
-        env: this.options.opencode?.hostEnv,
         timeoutMs: OPENCODE_TIMEOUT_MS,
         signal
       });
@@ -782,7 +787,6 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
     const sessionRef = request.sessionRef!;
     const exported = await this.runHost(this.options.opencode?.hostCommand ?? "opencode", ["export", sessionRef], {
       cwd: request.cwd,
-      env: this.options.opencode?.hostEnv,
       timeoutMs: OPENCODE_TIMEOUT_MS,
       signal
     });
@@ -798,7 +802,6 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
           command: this.options.opencode?.boxCommand ?? "opencode",
           args: ["import", boxTmp],
           cwd: hostToBoxPath(connection.paths, request.cwd),
-          env: this.options.opencode?.boxEnv,
           timeoutMs: OPENCODE_TIMEOUT_MS
         },
         signal

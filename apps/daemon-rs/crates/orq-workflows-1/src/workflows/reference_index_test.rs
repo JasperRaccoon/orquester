@@ -86,7 +86,6 @@ fn callers_calls_and_prompt_uses() {
     assert_eq!(ids(&index.callers("top")).unwrap(), [""; 0]);
     assert_eq!(ids(&index.callers("loop1")).unwrap(), ["loop2"], "a cycle stops, never names the workflow itself");
     assert_eq!(ids(&index.callers("ghost")).unwrap(), [""; 0], "an id nobody runs");
-    assert_eq!(index.callers_key("leaf").as_deref(), Some("mid,top"));
     assert_eq!(uses(&index.prompt_uses("p1")), ["loop2:x,y"], "agent blocks only; a disabled one counts");
     assert_eq!(index.prompt_uses("p1").unknown_reason, None);
     assert!(index.prompt_uses("p9").workflows.is_empty());
@@ -99,7 +98,6 @@ fn fails_closed() {
     assert_eq!(index.callers("x").callers, None, "not loaded: unknown, never none");
     assert!(says(&index.callers("x").unknown_reason, "not loaded"));
     assert!(says(&index.prompt_uses("p").unknown_reason, "not loaded"));
-    assert_eq!(index.callers_key("x"), None);
     let unavailable = Some("workflows.json could not be read (EACCES)");
     index.rebuild(ReferenceIndexSource { workflows: &[stored("a", vec![])], unreadable: &[], unavailable });
     assert_eq!(index.callers("a").callers, None);
@@ -131,13 +129,13 @@ fn profile_uses() {
     assert_eq!(uses(&index.profile_uses("prof-2")), ["b:z"]);
     assert!(index.profile_uses("prof-9").workflows.is_empty());
     assert_eq!(uses(&index.prompt_uses("p1")), ["a:x,y", "b:z,g"], "prompt uses are unchanged beside them");
-    let before = index.version();
+    let before = index.callers("a").version;
     index.set(&stored("a", vec![launch("x", "prof-2")]));
     assert!(index.profile_uses("prof-1").workflows.is_empty(), "re-targeted: the old use is gone");
     assert_eq!(uses(&index.profile_uses("prof-2")), ["a:x", "b:z"], "a saved again keeps its place");
     index.delete("b");
     assert_eq!(uses(&index.profile_uses("prof-2")), ["a:x"]);
-    assert_eq!(index.version(), before + 2);
+    assert_eq!(index.callers("a").version, before + 2);
     let future = json!({ "id": "future", "nodes": [{ "type": "agent", "launch": { "profile": "prof-7" } }] });
     rebuild(&index, &[stored("a", vec![])], &[future]);
     assert!(index.profile_uses("prof-7").unknown_reason.is_some(), "an unreadable record mentions it: unknown, never none");

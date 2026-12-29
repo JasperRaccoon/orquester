@@ -18,18 +18,15 @@ use orq_api_5::api_pkg::{
     SecretsListResponse, normalize_secret_command, secret_allowed_command_allows, secret_command_problem, secret_env_names_problem, secret_name_problem,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::principal::CallerPrincipal;
-use orq_config_3::config_pkg::fs::assert_inside_fs_root;
 use orq_config_3::config_pkg::{
     SECRET_ALLOWED_COMMANDS_MAX, SECRET_ALLOWED_ID_PATTERN, SECRET_ID_PATTERN, SECRET_MAX_VALUE_BYTES, SECRETS_MAX, SecretsFile, StoredSecret,
-    StoredSecretAllowedCommand, create_default_secrets_file, parse_secrets_file, secret_scope_key, serialize_secrets_file,
+    StoredSecretAllowedCommand, create_default_secrets_file, parse_secrets_file, serialize_secrets_file,
 };
 use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use orq_root_3::git::{GitOriginReader, GitService};
-use orq_root_3::recent_projects::describe_project_path;
-use orq_root_3::workflows::git_remote::remote_url::repo_key_of;
+use orq_root_3::saved_prompts::{ProjectDirectoryCheck, repository_key, resolve_project_directory};
 use rt::console::console;
 use rt::json::{self, Value};
-use rt::path::{is_absolute, join};
 use rt::promise::Deferred;
 use rt::{Error, ErrorClass, Promise, Result, date, fs, str16};
 use serde_json::Map;
@@ -93,8 +90,6 @@ pub struct SecretsServiceOptions {
     pub publish: Option<Rc<dyn Fn(SecretsChangedPayload)>>,
     /// Default `console`.
     pub logger: Option<Rc<dyn SecretsLogger>>,
-    /// Epoch ms (default: the clock).
-    pub now: Option<Rc<dyn Fn() -> i64>>,
 }
 
 /// The secrets one run receives, resolved for its project: name → value (host-only).
@@ -115,11 +110,6 @@ const OWNER_ONLY: &str = "Only you can change secrets and their allowed commands
 /// `sec_…` or `cmd_…`.
 fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", rt::base64::encode_url(rt::crypto::random_bytes(12)))
-}
-
-/// The first `max` characters (TS's default: 120).
-fn excerpt(value: &str, max: usize) -> String {
-    if str16::len(value) > max { format!("{}…", str16::slice(value, 0, max as i64)) } else { value.to_owned() }
 }
 
 fn fields_of(input: &Value) -> Result<&Map<String, Value>> {
@@ -147,7 +137,7 @@ fn check_value(value: Option<&Value>) -> Result<String> {
 fn check_name(value: Option<&Value>) -> Result<String> {
     let value = value.and_then(Value::as_str).ok_or_else(|| invalid("name must be a string."))?;
     match secret_name_problem(value) {
-        Some(problem) => Err(invalid(format!("{}: {problem}", excerpt(value, 70)))),
+        Some(problem) => Err(invalid(format!("{}: {problem}", str16::excerpt(value, 70)))),
         None => Ok(value.to_owned()),
     }
 }
@@ -251,7 +241,6 @@ pub struct SecretsService {
     options: SecretsServiceOptions,
     logger: Rc<dyn SecretsLogger>,
     git: Rc<dyn GitOriginReader>,
-    now: Rc<dyn Fn() -> i64>,
     /// Replaced whole by each saved change: clone the `Rc` out before calling anything.
     data: RefCell<Rc<SecretsFile>>,
     /// Every change runs alone, read to write: two at once never compute from the same old data.
@@ -264,13 +253,11 @@ impl SecretsService {
     pub fn new(options: SecretsServiceOptions) -> Rc<Self> {
         let logger = options.logger.clone().unwrap_or_else(console);
         let git = options.git.clone().unwrap_or_else(|| GitService::new());
-        let now = options.now.clone().unwrap_or_else(|| Rc::new(rt::time::now_ms));
         Rc::new_cyclic(|this| Self {
             this: this.clone(),
             options,
             logger,
             git,
-            now,
             data: RefCell::new(Rc::new(create_default_secrets_file())),
             queue: RefCell::new(Promise::resolved(())),
             blocked_reason: RefCell::new(None),
@@ -297,14 +284,13 @@ impl SecretsService {
         match raw.and_then(|raw| parse_secrets_file(&raw)) {
             Ok(data) => *self.data.borrow_mut() = Rc::new(data),
             Err(error) => {
-                // A JSON parse error names a position only: it never quotes a value.
+                // Without a JSON error's message: it can quote the text, a secret included.
                 let detail = if error.name() == "SyntaxError" { "not JSON" } else { error.message() };
-                let aside = format!("{file}.corrupt-{}", rt::re!(r"[:.]", "g").replace(&date::iso((self.now)()), "-"));
+                let aside = format!("{file}.corrupt-{}", rt::re!(r"[:.]", "g").replace(&date::now_iso(), "-"));
                 if let Err(move_error) = fs::rename(file, &aside).await {
                     let code = move_error.code().unwrap_or("unknown error");
                     return self.block(format!("secrets.json is unreadable ({detail}) and could not be moved aside ({code})"));
                 }
-                *self.data.borrow_mut() = Rc::new(create_default_secrets_file());
                 self.logger.warn(&format!("secrets.json is unreadable ({detail}); moved it to {aside} and started with no secrets."));
                 return;
             }
@@ -354,7 +340,7 @@ impl SecretsService {
             Value::String(path) if path.is_empty() => None,
             path => Some(self.resolve_project_path(path).await?),
         };
-        let project_repo_key = self.repository_key(project.as_deref()).await;
+        let project_repo_key = repository_key(&*self.git, project.as_deref()).await;
         let data = self.data();
         let listed = |secret: &&StoredSecret| {
             secret.project_path.is_none() || project.as_deref().is_some_and(|project| applies(secret, project, project_repo_key.as_deref()))
@@ -375,7 +361,7 @@ impl SecretsService {
             Some(path) => self.resolve_project_path(&path.into()).await.ok(),
             None => None,
         };
-        let project_repo_key = self.repository_key(project.as_deref()).await;
+        let project_repo_key = repository_key(&*self.git, project.as_deref()).await;
         let data = self.data();
         let mut resolved = ResolvedRunSecrets::default();
         let mut missing = vec![];
@@ -387,7 +373,7 @@ impl SecretsService {
                 first(&|secret| secret.project_path.is_some() && repo_key(secret) == Some(key))
             };
             match of_folder().or_else(of_repo).or_else(|| first(&|secret| secret.project_path.is_none())) {
-                None => missing.push(excerpt(name, 70)),
+                None => missing.push(str16::excerpt(name, 70)),
                 Some(found) if !resolved.secrets.iter().any(|secret| secret.id == found.id) => {
                     resolved.secrets.push(found.clone());
                     resolved.values.insert(name.clone(), found.value.clone());
@@ -430,13 +416,13 @@ impl SecretsService {
                 None | Some(Value::Null) => None,
                 Some(path) => Some(this.resolve_project_path(path).await?),
             };
-            let repo_key = this.repository_key(project_path.as_deref()).await;
+            let repo_key = repository_key(&*this.git, project_path.as_deref()).await;
             let data = this.data();
             if data.secrets.len() + data.rejected.len() >= SECRETS_MAX {
                 return Err(refused(409, SecretsErrorCode::SecretsFull, format!("There are {SECRETS_MAX} secrets already; delete one first.")));
             }
             this.require_free_name(&name, project_path.as_deref(), repo_key.as_deref(), None)?;
-            let at = date::iso((this.now)());
+            let at = date::now_iso();
             let secret = StoredSecret {
                 id: new_id("sec"),
                 name,
@@ -478,7 +464,7 @@ impl SecretsService {
             if value.is_some() {
                 secret.value = check_value(value)?;
             }
-            secret.updated_at = date::iso((this.now)());
+            secret.updated_at = date::now_iso();
             let secret = secret.clone();
             this.commit(next, vec![changed(&id)]).await?;
             Ok(this.summary(&secret))
@@ -531,7 +517,7 @@ impl SecretsService {
                 machine_id,
                 cwd: Some(cwd),
                 env_names: Some(env_names),
-                created_at: date::iso((this.now)()),
+                created_at: date::now_iso(),
                 source: Some("user".into()),
                 ..Default::default()
             });
@@ -642,7 +628,7 @@ impl SecretsService {
                     env_names: Some(env_names.clone()),
                     exact: Some(true),
                     project_path: pin,
-                    created_at: date::iso((this.now)()),
+                    created_at: date::now_iso(),
                     source: Some("card".into()),
                     ..Default::default()
                 });
@@ -664,7 +650,7 @@ impl SecretsService {
                 return;
             }
             let mut next = (*this.data()).clone();
-            let at = date::iso((this.now)());
+            let at = date::now_iso();
             let mut events = vec![];
             for id in &secret_ids {
                 let Some(secret) = next.secrets.iter_mut().find(|entry| entry.id == *id) else { continue };
@@ -687,25 +673,16 @@ impl SecretsService {
         .await
     }
 
-    /// The stored form of a secret's project, as saved prompts store theirs: exactly `<workspacesDir>/<workspace>/<project>`, realpath'd inside the
-    /// sandbox root, an existing directory; spelled as `ProjectSummary.path` (the raw join, symlinks not resolved). Anything but a string is refused.
+    /// The stored form of a secret's project, as saved prompts store theirs. Anything but a string is refused.
     pub async fn resolve_project_path(&self, value: &Value) -> Result<String> {
-        let Some(value) = value.as_str().filter(|value| is_absolute(value)) else {
-            return Err(invalid("projectPath must be an absolute project directory, or null for a global secret."));
+        let check = ProjectDirectoryCheck {
+            workspaces_dir: (self.options.workspaces_dir)(),
+            fs_root: (self.options.fs_root)(),
+            owner: "secret",
+            quote_max: 120,
+            refuse: |message| invalid(message),
         };
-        let workspaces_dir = (self.options.workspaces_dir)();
-        let Some(described) = describe_project_path(&workspaces_dir, value) else {
-            return Err(invalid(format!("projectPath must be a project directory, <workspaces>/<workspace>/<project>: {}", excerpt(value, 120))));
-        };
-        let path = join(&[&workspaces_dir, &described.workspace, &described.name]);
-        if assert_inside_fs_root(&(self.options.fs_root)(), &path).await.is_err() {
-            return Err(invalid(format!("projectPath is outside the sandbox: {}", excerpt(value, 120))));
-        }
-        // Missing or unreadable: not a project.
-        if !fs::stat(&path).await.is_ok_and(|stats| stats.is_directory()) {
-            return Err(invalid(format!("projectPath is not an existing directory: {}", excerpt(value, 120))));
-        }
-        Ok(path)
+        resolve_project_directory(value, check).await
     }
 
     // Internals
@@ -754,11 +731,7 @@ impl SecretsService {
             match (project_path, secret.project_path.as_deref()) {
                 (None, of) => of.is_none(),
                 (Some(_), None) => false,
-                (Some(project), Some(of)) => {
-                    of == project
-                        || (project_repo_key.is_some() && repo_key(secret) == project_repo_key)
-                        || secret_scope_key(Some(of), repo_key(secret)) == secret_scope_key(Some(project), project_repo_key)
-                }
+                (Some(project), Some(of)) => of == project || (project_repo_key.is_some() && repo_key(secret) == project_repo_key),
             }
         });
         if taken {
@@ -788,9 +761,6 @@ impl SecretsService {
 
     /// Persist `next` (inside [`Self::serial`]), then make it the live data and tell clients. A failed write changes nothing.
     async fn commit(&self, next: SecretsFile, changes: Vec<SecretsChangedPayload>) -> Result<()> {
-        if let Some(reason) = self.blocked() {
-            return Err(refused(503, SecretsErrorCode::SecretsUnavailable, format!("Secrets are read-only: {reason}.")));
-        }
         let file = &self.options.file;
         let text = format!("{}\n", json::stringify_pretty(&serialize_secrets_file(&next), 2));
         let written = async {
@@ -806,18 +776,6 @@ impl SecretsService {
             changes.into_iter().for_each(|change| publish(change));
         }
         Ok(())
-    }
-
-    /// The project's repo identity: only a project that IS its repository's top level has one (as saved prompts).
-    async fn repository_key(&self, project: Option<&str>) -> Option<String> {
-        let project = project?;
-        let top = self.git.top_level(project).await.ok()??;
-        let real = |path: String| async move { fs::realpath(&path).await };
-        let reals = rt::promise::all([real(top), real(project.to_owned())]).await.ok()?;
-        if reals.first() != reals.last() {
-            return None;
-        }
-        repo_key_of(&self.git.remote_url(project).await.ok()??)
     }
 }
 

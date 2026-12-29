@@ -4,7 +4,7 @@ import { parse as parseYaml } from "yaml";
 
 import { buildBootstrap } from "../bootstrap/bootstrap.ts";
 import type { ProviderCreateRequest } from "../contracts.ts";
-import { FakeGithub } from "../github/fake-github.ts";
+import { drive, FakeGithub } from "../github/fake-github.ts";
 import {
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH,
   BLACKSMITH_WORKFLOW_PATH,
@@ -15,20 +15,6 @@ import { BLACKSMITH_ADAPTER, deviceCacheWarmStatus, dispatchDeviceCacheWarm } fr
 const TOKEN = "ghp_TESTTOKEN0123456789";
 const signal = new AbortController().signal;
 const credentials = { githubToken: TOKEN, org: "Org", repo: "Org/orquester-macos-boxes" };
-
-/** Run a promise whose waits use mocked setTimeout: flush I/O, then advance the clock, until it settles. */
-async function drive<T>(t: test.TestContext, promise: Promise<T>): Promise<T> {
-  let settled = false;
-  promise.then(
-    () => (settled = true),
-    () => (settled = true)
-  );
-  while (!settled) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    if (!settled) t.mock.timers.tick(2000);
-  }
-  return promise;
-}
 
 function setUp(t: test.TestContext): FakeGithub {
   const github = new FakeGithub({ token: TOKEN, org: "Org" });
@@ -212,9 +198,8 @@ test("dispatchDeviceCacheWarm starts the device-cache workflow; deviceCacheWarmS
   assert.equal(run.displayTitle, `orq-cache-linux-${run.inputs.request_id}`);
   assert.equal(linux.runner, "blacksmith-8vcpu-ubuntu-2404");
 
-  const mac = await drive(t, dispatchDeviceCacheWarm(credentials, { os: "macos", size: "12vcpu" }, options));
-  assert.equal(github.runs.get(Number(mac.runId))!.inputs.runner, "blacksmith-12vcpu-macos-26");
-  await assert.rejects(dispatchDeviceCacheWarm(credentials, { os: "linux", size: "6vcpu" }, options), /unknown Linux size/);
+  const mac = await drive(t, dispatchDeviceCacheWarm(credentials, { os: "macos" }, options));
+  assert.equal(github.runs.get(Number(mac.runId))!.inputs.runner, "blacksmith-6vcpu-macos-26");
   await assert.rejects(dispatchDeviceCacheWarm(credentials, { os: "windows" as "linux" }, options), /unknown OS/);
 
   assert.deepEqual(await deviceCacheWarmStatus(credentials, linux.runId, options), {

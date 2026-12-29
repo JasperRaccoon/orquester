@@ -1,6 +1,6 @@
 /**
- * Agent host — the environment of a CLI launched in a box (spec 2026-10-19
- * §8.5, §10, §7).
+ * Agent host — the environment of
+ * a CLI launched in a box.
  *
  * Built FROM the host launch env (`buildProviderEnv` + the daemon's launch
  * env, so the account binding, the launch marker and the launcher's own
@@ -15,7 +15,7 @@
  *   EVERY vendor's, since the box receives only the brokered token the
  *   adapter adds itself;
  * - the box's own login PATH, with the tooling plugins' `pathPrepend` first,
- *   their `env`, and their `nodeRequire` files as `NODE_OPTIONS` (§10), all in
+ *   their `env`, and their `nodeRequire` files as `NODE_OPTIONS`, all in
  *   the box's path syntax;
  * - Claude Code's auto-updater off: its plugin updates would come back from
  *   every box as changes to approve (config sync), and it has no plugin-only
@@ -25,7 +25,6 @@
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
 import type { HostThreadBox } from "../host-protocol.ts";
-import { ACCOUNT_HOME_ENV_VAR } from "../support/env.ts";
 import { boxPathSyntax, mapHostValue } from "./launch-info.ts";
 
 /** Never forwarded into a box: the host's own, or meaningless there. */
@@ -75,13 +74,7 @@ export function buildBoxProviderEnv(input: {
     if (stripped.has(key) || value === undefined) continue;
     env[key] = mapHostValue(box.paths, value);
   }
-  // The account home is a path by contract; map it even when the generic rule would not.
-  const homeVar = ACCOUNT_HOME_ENV_VAR[input.adapter];
-  const accountHome = input.hostEnv[homeVar];
-  if (accountHome !== undefined && accountHome.startsWith("/")) {
-    env[homeVar] = mapHostValue(box.paths, accountHome);
-  }
-  // Tooling (§10): already in the box's own syntax.
+  // Tooling: already in the box's own syntax.
   for (const [key, value] of Object.entries(box.tooling.env)) {
     if (!stripped.has(key)) env[key] = value;
   }

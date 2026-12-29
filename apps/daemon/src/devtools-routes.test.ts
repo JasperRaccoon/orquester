@@ -1,36 +1,27 @@
 import { strict as assert } from "node:assert";
-import { createWriteStream } from "node:fs";
+import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { WebSocket, WebSocketServer } from "ws";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "./index.js";
+import { testServer } from "./server-testing.ts";
 import { testAuthSessions } from "./auth/testing.ts";
 
-// Route-level coverage for the two DevTools proxies (Tasks 2 & 3). The pure
+// Route-level coverage for the two DevTools proxies. The pure
 // helpers (devtools.test.ts) don't exercise the wiring these tests pin down:
 // the remote-only gate, the traversal 404 short-circuit, ?token= auth, the
 // pre-handshake client-message queue, and the loopback Host rewrite. A fake
 // `ws` upstream stands in for Chromium so no real browser launches.
 
-const USERNAME = "admin";
-// Only a session token authenticates (auth/sessions.ts); the hash just turns
-// remote auth on — any non-empty string works as a fixture.
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, token: CREDENTIAL } = await testAuthSessions();
 const BROWSER_ID = "tab-abc";
 const TARGET_ID = "TARGET-1";
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
 interface Harness {
-  port: number;
   upstream: WebSocketServer;
   upstreamPort: number;
   devtoolsPortCalls: number;
-  /** Set by tests that need a listening HTTP endpoint. */
   listen: () => Promise<number>;
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
   close: () => Promise<void>;
 }
 
@@ -42,18 +33,7 @@ async function makeHarness(mode: "local" | "remote"): Promise<Harness> {
   await new Promise<void>((resolvePromise) => upstream.once("listening", resolvePromise));
   const upstreamPort = (upstream.address() as AddressInfo).port;
 
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-
   const harness: Partial<Harness> = { devtoolsPortCalls: 0, upstream, upstreamPort };
-
-  const resolved = {
-    daemonDir: "/tmp",
-    workspacesDir: "/tmp",
-    workspacesMetaFile: "/tmp/workspaces.json",
-    fsRoot: "/tmp"
-  } as unknown as CreateServerArgs[1];
 
   const services = {
     authSessions: AUTH_SESSIONS,
@@ -64,57 +44,20 @@ async function makeHarness(mode: "local" | "remote"): Promise<Harness> {
       },
       devtoolsEndpoint: async () => ({ port: upstreamPort, targetId: TARGET_ID })
     }
-  } as unknown as CreateServerArgs[4];
+  };
 
-  const app = createServer(
-    config,
-    resolved,
-    createDefaultClientConfig("/tmp/daemon.sock"),
-    createWriteStream("/dev/null"),
-    services,
-    { authRequired: mode === "remote", mode }
-  );
+  const app = testServer("/tmp", services, mode);
 
   harness.inject = app.inject.bind(app);
   harness.listen = async () => {
     await app.listen({ host: "127.0.0.1", port: 0 });
-    const addr = app.server.address() as AddressInfo;
-    harness.port = addr.port;
-    return addr.port;
+    return (app.server.address() as AddressInfo).port;
   };
   harness.close = async () => {
     await app.close();
     await new Promise<void>((resolvePromise) => upstream.close(() => resolvePromise()));
   };
   return harness as Harness;
-}
-
-/** Connect a real ws client and resolve once it opens-and-closes or errors. */
-function probeWs(url: string, timeoutMs = 5000): Promise<{ opened: boolean; code?: number }> {
-  return new Promise((resolvePromise) => {
-    const client = new WebSocket(url);
-    let opened = false;
-    let done = false;
-    const finish = (r: { opened: boolean; code?: number }) => {
-      if (done) return;
-      done = true;
-      try {
-        client.close();
-      } catch {
-        /* closing */
-      }
-      resolvePromise(r);
-    };
-    const timer = setTimeout(() => finish({ opened }), timeoutMs);
-    timer.unref?.();
-    client.on("open", () => {
-      opened = true;
-    });
-    client.on("close", (code) => finish({ opened, code }));
-    client.on("error", () => {
-      if (!opened) finish({ opened: false });
-    });
-  });
 }
 
 test("asset route 404s on path traversal and never reaches upstream", async (t) => {
@@ -162,9 +105,8 @@ test("ws route rejects a missing/invalid token with 1008 on the remote transport
   h.upstream.on("connection", (socket) => socket.close(1000));
 
   const port = await h.listen();
-  const result = await probeWs(`ws://127.0.0.1:${port}/ws-devtools/${BROWSER_ID}`);
-  assert.equal(result.opened, true);
-  assert.equal(result.code, 1008);
+  const [code] = await once(new WebSocket(`ws://127.0.0.1:${port}/ws-devtools/${BROWSER_ID}`), "close");
+  assert.equal(code, 1008);
 });
 
 test("ws route preserves a client message sent before the upstream handshake", async (t) => {

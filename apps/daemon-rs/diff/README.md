@@ -52,7 +52,7 @@ The guard works on dynamically linked programs that use libc; both daemons and t
 point `--rs-cmd` at a static binary.
 
 Run at most one harness at a time, with at most 4 jobs; it lowers its own priority. Take the lock for every run,
-also alone: `flock /tmp/plan/harness.lock node run.mjs …` (`coverage.mjs` too).
+also alone: `flock /tmp/orquester-diff-harness.lock node run.mjs …` (`coverage.mjs` too).
 
 ## What is compared
 

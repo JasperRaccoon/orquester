@@ -1,7 +1,7 @@
 /**
  * Runtime-level tests: the real adapter, the real normaliser and the real
  * supervision, driven against a **scripted peer** that speaks the Agent SDK's
- * `Query` surface (§9). Nothing here waits on a timer: every deadline is
+ * `Query` surface. Nothing here waits on a timer: every deadline is
  * advanced with native mocked timers, and every I/O wait follows file completion.
  *
  * Covered: spawn failure, a missing binary, a CLI below the version gate, a
@@ -16,6 +16,7 @@ import { promises as fs } from "node:fs";
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
+import { PassThrough } from "node:stream";
 import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
 
 import type {
@@ -28,10 +29,12 @@ import type {
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 
-import { APPROVAL_REDIRECT_MESSAGE, type AdapterContext, type AgentAdapter, type SendTurnResult } from "../../adapter.ts";
+import { APPROVAL_REDIRECT_MESSAGE, type AdapterContext, type AgentAdapter, type SendTurnResult, type StartSessionInput } from "../../adapter.ts";
 import { resumeCursorFor } from "../../orchestration/resume.ts";
 import type { ChildExitReason, ProviderChild } from "../../support/spawn.ts";
-import { AsyncEventQueue, createDeferred } from "./async-queue.ts";
+import { AsyncEventQueue } from "../event-queue.ts";
+import { resolutionsOf } from "../../ingestion/test-harness.ts";
+import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import type { ClaudeAdapterDeps } from "./deps.ts";
 import { countingIds, readClaudeFixture } from "./fixtures.ts";
 import { createClaudeAdapterWith } from "./index.ts";
@@ -40,7 +43,22 @@ import { claudePreparer } from "../../../session-profiles/preparers/claude.ts";
 import { FIXTURE_SECRETS, makeClaudeProfileFixture } from "../../../session-profiles/preparers/claude.testing.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { BoxRequestOptions } from "../../../boxes/contracts.ts";
+import { localBoxConnection } from "../../../boxes/testing.ts";
+import { createAgentHostBoxes } from "../../boxes/index.ts";
+import { recordingSync, recordingTokens, redirectedBoxConnection, rootedReadsBoxConnection, writeLoginShell } from "../../boxes/testing.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
+
+/** `beforeEach` mocks the global ones, and a guard on a mocked timer never fires by itself. */
+const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = globalThis;
+/** What must come without anybody moving the clock. A missing one fails the test rather than hanging it. */
+async function soon<T>(what: string, seen: () => string, wait: Promise<T>): Promise<T> {
+  let guard: NodeJS.Timeout | undefined;
+  const missing = new Promise<never>((_resolve, reject) => {
+    guard = realSetTimeout(() => reject(new Error(`timed out waiting for ${what}; saw ${seen()}`)), 30_000);
+  });
+  try { return await Promise.race([wait, missing]); } finally { realClearTimeout(guard); }
+}
 
 // Delay native filesystem operations for real transcript races; every operation
 // still uses the real file and returns its actual result.
@@ -142,11 +160,14 @@ class ScriptedQuery {
   readonly contextUsage: ContextUsageBehaviour;
   contextUsageCalls = 0;
 
-  /** Resolves once the peer has been handed a turn. */
+  /** How many turns {@link nextTurn} has waited for. */
+  private awaited = 0;
   private turnWaiters: Array<() => void> = [];
   private initResolves: boolean;
   interruptReceipt: { still_queued: string[] } = { still_queued: [] };
   closed = false;
+  /** Runs inside `interrupt` and `close`, before they answer. */
+  onCall: ((op: "interrupt" | "close") => void) | undefined;
   /** What the handshake's `commands` carries. */
   readonly initCommands: unknown[];
 
@@ -178,10 +199,15 @@ class ScriptedQuery {
     }
   }
 
+  /** Resolves once the peer has been handed one turn more than the calls before waited for. */
   nextTurn(): Promise<void> {
-    return new Promise((resolve) => {
-      this.turnWaiters.push(resolve);
-    });
+    this.awaited += 1;
+    const handed = async (count: number): Promise<void> => {
+      while (this.received.length < count) {
+        await new Promise<void>((resolve) => this.turnWaiters.push(resolve));
+      }
+    };
+    return soon("a turn", () => `${this.received.length} message(s)`, handed(this.awaited));
   }
 
   emit(message: SDKMessage): void {
@@ -210,6 +236,7 @@ class ScriptedQuery {
       },
       async interrupt() {
         self.calls.push({ op: "interrupt" });
+        self.onCall?.("interrupt");
         return self.interruptReceipt;
       },
       async stopTask(taskId: string) {
@@ -247,6 +274,7 @@ class ScriptedQuery {
           }),
       close() {
         self.calls.push({ op: "close" });
+        self.onCall?.("close");
         self.closed = true;
         self.messages.close();
       }
@@ -310,7 +338,6 @@ function fakeChild(input: { stdout?: string; stderr?: string; code?: number }): 
     stdin: new EventEmitter() as unknown as ProviderChild["stdin"],
     stdout,
     stderr,
-    process: new EventEmitter() as unknown as ProviderChild["process"],
     exited,
     hasExited: () => false,
     exitReason: () => null,
@@ -339,8 +366,12 @@ interface Harness {
   queryOptions: ClaudeQueryOptions[];
   initialized(): Promise<void>;
   waitFor: <T extends RuntimeEvent["type"]>(type: T, after?: number) => Promise<EventOf<T>>;
+  /** Sends a turn in the default mode, with no attachments. */
+  send: (input: string) => Promise<SendTurnResult>;
+  /** {@link Harness.send}, once the newest peer has the message. */
+  turn: (input: string) => Promise<SendTurnResult>;
   drain: () => Promise<void>;
-  /** Moves the injected clock, so a window expires without a real wait (§9). */
+  /** Moves the injected clock, so a window expires without a real wait. */
   advance: (ms: number) => void;
   /** Every `logger.debug` message, in order. */
   debugLines: string[];
@@ -359,19 +390,23 @@ interface HarnessOptions {
    * `forkSession` cuts.
    */
   historyStdout?: (method: string, args: readonly string[]) => string;
-  /** How the scripted peer answers `getContextUsage` (§7.6). */
+  /** How the scripted peer answers `getContextUsage`. */
   contextUsage?: ContextUsageBehaviour;
   /** The session handshake's `commands`. */
   initCommands?: unknown[];
   signal?: AbortSignal;
   /** Where an attachment id lives, for a test that needs the bytes read for real. */
   resolveAttachmentPath?: AdapterContext["resolveAttachmentPath"];
-  /** The host's session-tool service (design 2026-10-14 §1); absent = none registered. */
+  /** The host's session-tool service; absent = none registered. */
   sessionTools?: AdapterContext["sessionTools"];
   /** `<appdir>/tmp` (a profile chat writes its launch files there); default `/tmp`. */
   tmpDir?: string;
   /** The NODE_OPTIONS `buildEnv` adds (`main.ts`: the plugins' preload); default none. */
   nodeOptions?: string;
+  /** What launches a box thread's CLI; absent = no box is served. */
+  boxes?: AdapterContext["boxes"];
+  /** Where a thread's attachments live (made at a box start); default `/appdir/threads/<id>/attachments`. */
+  attachmentsDir?: AdapterContext["attachmentsDir"];
 }
 
 async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
@@ -380,7 +415,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
   const firstPeer = createDeferred<ScriptedQuery>();
   const queryOptions: ClaudeQueryOptions[] = [];
   const debugLines: string[] = [];
-  const listeners: Array<() => void> = [];
+  const listeners = new Set<() => void>();
 
   let nowMs = Date.parse("2026-09-21T00:00:00.000Z");
   const advance = (ms: number): void => {
@@ -401,7 +436,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     ids: countingIds(),
     resolveAttachmentPath:
       options.resolveAttachmentPath ?? (async (_threadId, id) => `/attachments/${id}`),
-    attachmentsDir: (threadId) => `/appdir/threads/${threadId}/attachments`,
+    attachmentsDir: options.attachmentsDir ?? ((threadId) => `/appdir/threads/${threadId}/attachments`),
     logRawFrame: () => {},
     // As `main.ts` builds it: only a managed (non-system) home is bound
     // through CLAUDE_CONFIG_DIR; a system home's path is the user's own HOME.
@@ -414,9 +449,9 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     }),
     resolveBin: async () =>
       options.binaryPath === undefined ? "/usr/local/bin/claude" : options.binaryPath,
-    sessionPath: () => "/usr/bin",
     tmpDir: () => options.tmpDir ?? "/tmp",
     signal: options.signal ?? new AbortController().signal,
+    ...(options.boxes !== undefined ? { boxes: options.boxes } : {}),
     ...(options.sessionTools !== undefined ? { sessionTools: options.sessionTools } : {}),
     ...(options.idleCompactionMode !== undefined ? { idleCompactionMode: options.idleCompactionMode } : {})
   };
@@ -469,47 +504,30 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
   })();
 
   const waitFor = <T extends RuntimeEvent["type"]>(type: T, after = 0): Promise<EventOf<T>> =>
-    new Promise<EventOf<T>>((resolve, reject) => {
-      // A missing event must FAIL the test rather than hang it, so the guard
-      // is a real (ref'd) timer that is cleared the moment the event lands.
-      let guard: NodeJS.Timeout | undefined;
-      const finish = (found: EventOf<T>): void => {
-        if (guard !== undefined) {
-          clearTimeout(guard);
-        }
-        const index = listeners.indexOf(listener);
-        if (index >= 0) {
-          listeners.splice(index, 1);
-        }
-        resolve(found);
-      };
-      const listener = (): void => {
+    soon(type, () => events.map((event) => event.type).join(", "), new Promise<EventOf<T>>((resolve) => {
+      const look = (): void => {
         const found = findEvent(events, type, after);
         if (found) {
-          finish(found);
+          listeners.delete(look);
+          resolve(found);
         }
       };
-      const immediate = findEvent(events, type, after);
-      if (immediate) {
-        resolve(immediate);
-        return;
-      }
-      listeners.push(listener);
-      guard = setTimeout(() => {
-        const index = listeners.indexOf(listener);
-        if (index >= 0) {
-          listeners.splice(index, 1);
-        }
-        reject(
-          new Error(`timed out waiting for ${type}; saw ${events.map((e) => e.type).join(", ")}`)
-        );
-      }, 5_000);
-    });
+      listeners.add(look);
+      look();
+    }));
 
   const drain = async (): Promise<void> => {
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  const send = (input: string): Promise<SendTurnResult> =>
+    adapter.sendTurn({ threadId: START.threadId, input, attachments: [], interactionMode: "default" });
+  const turn = async (input: string): Promise<SendTurnResult> => {
+    const sent = await send(input);
+    await peers.at(-1)!.nextTurn();
+    return sent;
   };
 
   return {
@@ -519,6 +537,8 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     queryOptions,
     initialized: async () => { await (await firstPeer.promise).initialized.promise; },
     waitFor,
+    send,
+    turn,
     drain,
     advance,
     debugLines
@@ -592,9 +612,32 @@ function assistantRow(uuid: string): Record<string, unknown> {
   };
 }
 
+/** Sends a turn and settles it. */
+async function runTurn(harness: Harness, peer: ScriptedQuery, text: string, sessionId: string): Promise<SendTurnResult> {
+  const before = harness.events.length;
+  const turn = await harness.turn(text);
+  peer.emit(systemInit(sessionId));
+  peer.emit(successResult(sessionId));
+  await harness.waitFor("turn.completed", before);
+  return turn;
+}
+
+async function twoTurns(harness: Harness): Promise<ScriptedQuery> {
+  await harness.adapter.startSession(START);
+  const peer = harness.peers[0]!;
+  for (const text of ["one", "two"]) {
+    await runTurn(harness, peer, text, "b46b654b-57bb-40e4-8c82-d3536bd06a28");
+  }
+  return peer;
+}
+
+function startedTurnIds(harness: Harness): string[] {
+  return harness.events.filter((event) => event.type === "turn.started").map((event) => event.turnId!);
+}
+
 /**
  * Runs `body` against a project dir holding one real `review` skill, so a
- * `$review` turn takes the dispatch branch (§4.6.8). The harness's own cwd
+ * `$review` turn takes the dispatch branch. The harness's own cwd
  * does not exist, so without it every turn here takes the plain branch.
  */
 async function withReviewSkill(body: (cwd: string) => Promise<void>): Promise<void> {
@@ -654,7 +697,7 @@ describe("claude adapter — start failures", () => {
   });
 });
 
-describe("claude adapter — Agent Profile threads (spec 2026-10-18 §6.1)", () => {
+describe("claude adapter — Agent Profile threads", () => {
   async function prepared(): Promise<{ root: string; profile: { profileId: string; revision: string; preparedDir: string } }> {
     const root = await mkdtemp(nodePath.join(tmpdir(), "orq-claude-profile-start-"));
     profileRoots.push(root);
@@ -720,8 +763,7 @@ describe("claude adapter — Agent Profile threads (spec 2026-10-18 §6.1)", () 
     const harness = await makeHarness({ tmpDir: nodePath.join(root, "appdir-tmp") });
     await harness.adapter.startSession({ ...START, home: { ...START.home, path: accountHome }, profile });
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({ threadId: START.threadId, input: "please $review", attachments: [], interactionMode: "default" });
-    await peer.nextTurn();
+    await harness.turn("please $review");
     const content = peer.received[0]?.message.content as Array<{ type: string; text?: string }>;
     assert.equal(content.at(-1)?.text, "please $review");
   });
@@ -751,8 +793,7 @@ describe("claude adapter — Agent Profile threads (spec 2026-10-18 §6.1)", () 
     );
 
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({ threadId: START.threadId, input: "$toolbox:lint src", attachments: [], interactionMode: "default" });
-    await peer.nextTurn();
+    await harness.turn("$toolbox:lint src");
     const content = peer.received[0]?.message.content as Array<{ type: string; text?: string }>;
     assert.equal(content.at(-1)?.text, "/toolbox:lint src");
   });
@@ -765,16 +806,10 @@ describe("claude adapter — turns", () => {
     assert.equal(record.status, "ready");
     const peer = harness.peers[0]!;
 
-    const turn = await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "hello",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    const turn = await harness.turn("hello");
 
     // The turn id is stamped on the SDKUserMessage, so the native transcript
-    // id equals our turn id (§4.5) — the whole basis of rollback.
+    // id equals our turn id — the whole basis of rollback.
     assert.equal(peer.received[0]?.uuid, turn.turnId);
     // The final content block is text, so a typed `/command` still expands.
     const content = peer.received[0]?.message.content as Array<{ type: string }>;
@@ -833,13 +868,7 @@ describe("claude adapter — turns", () => {
       const harness = await makeHarness();
       await harness.adapter.startSession({ ...START, home: { kind: "system", path: home } });
       const peer = harness.peers[0]!;
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: "please $review",
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
+      await harness.turn("please $review");
       const content = peer.received[0]?.message.content as Array<{ type: string; text?: string }>;
       assert.equal(content.at(-1)?.text, "/review", "the user-scope skill was found and dispatched");
     } finally {
@@ -852,7 +881,7 @@ describe("claude adapter — turns", () => {
     }
   });
 
-  it("under a skill dispatch, a path typed after the `$skill` mention is not repeated (§4.6.8)", async () => {
+  it("under a skill dispatch, a path typed after the `$skill` mention is not repeated", async () => {
     await withReviewSkill(async (cwd) => {
       const harness = await makeHarness();
       await harness.adapter.startSession({ ...START, cwd });
@@ -876,7 +905,7 @@ describe("claude adapter — turns", () => {
     });
   });
 
-  it("under a skill dispatch, the block rides the LEADING text and the command block stays last and untouched (§4.5)", async () => {
+  it("under a skill dispatch, the block rides the LEADING text and the command block stays last and untouched", async () => {
     await withReviewSkill(async (cwd) => {
       const harness = await makeHarness();
       await harness.adapter.startSession({ ...START, cwd });
@@ -918,20 +947,8 @@ describe("claude adapter — turns", () => {
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
 
-    const first = await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "do the thing",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
-    const second = await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "actually, wait",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    const first = await harness.turn("do the thing");
+    const second = await harness.turn("actually, wait");
 
     assert.equal(second.turnId, first.turnId, "a steer is not a second turn");
     assert.equal(
@@ -941,6 +958,47 @@ describe("claude adapter — turns", () => {
     // The steer rides the same prompt queue, with no uuid of its own.
     assert.equal(peer.received.length, 2);
     assert.equal(peer.received[1]?.uuid, undefined);
+  });
+
+  it("a message whose running turn settles while it is prepared opens a turn of its own", async () => {
+    const asked = createDeferred();
+    const held = createDeferred<string>();
+    const harness = await makeHarness({
+      resolveAttachmentPath: () => {
+        asked.resolve();
+        return held.promise;
+      }
+    });
+    await harness.adapter.startSession(START);
+    const peer = harness.peers[0]!;
+
+    const first = await harness.turn("do the thing");
+    const handed = peer.nextTurn();
+    const sending = harness.adapter.sendTurn({
+      threadId: START.threadId,
+      input: "and then this",
+      attachments: [{ type: "file", id: "att-1", name: "q3.xlsx", sizeBytes: 10 }],
+      interactionMode: "default"
+    });
+    await asked.promise;
+    peer.emit(successResult());
+    await harness.waitFor("turn.completed");
+    held.resolve("/attachments/att-1");
+    const second = await sending;
+    await handed;
+
+    assert.notEqual(second.turnId, first.turnId);
+    assert.deepEqual(
+      harness.events
+        .filter((event) => event.type === "turn.started" || event.type === "turn.completed")
+        .map((event) => [event.type, event.turnId]),
+      [
+        ["turn.started", first.turnId],
+        ["turn.completed", first.turnId],
+        ["turn.started", second.turnId]
+      ]
+    );
+    assert.equal(peer.received[1]?.uuid, second.turnId);
   });
 
   it("plan mode is per turn and restores the session's base mode", async () => {
@@ -958,13 +1016,7 @@ describe("claude adapter — turns", () => {
     peer.emit(successResult());
     await harness.waitFor("turn.completed");
 
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "now do it",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("now do it");
 
     const modes = peer.calls.filter((call) => call.op === "setPermissionMode").map((c) => c.arg);
     assert.deepEqual(modes, ["plan", "default"]);
@@ -1012,7 +1064,7 @@ describe("claude adapter — turns", () => {
   });
 });
 
-describe("claude adapter — attachment delivery (§4.1)", () => {
+describe("claude adapter — attachment delivery", () => {
   const png = { type: "image" as const, id: "img-1", name: "shot.png", mimeType: "image/png", sizeBytes: 4 };
   const pdf = { type: "file" as const, id: "doc-1", name: "report.pdf", mimeType: "application/pdf", sizeBytes: 4 };
   const bmp = { type: "image" as const, id: "img-2", name: "diagram.bmp", mimeType: "image/bmp", sizeBytes: 4 };
@@ -1031,7 +1083,7 @@ describe("claude adapter — attachment delivery (§4.1)", () => {
         interactionMode: "default"
       });
       const peer = harness.peers[0]!;
-      if (!peer.received.length) await peer.nextTurn();
+      await peer.nextTurn();
       const content = peer.received[0]?.message.content as Array<{ type: string; text?: string }>;
       assert.deepEqual(content.map(block => block.type), ["image", "image", "image", "text"]);
       assert.ok(content.at(-1)?.text?.includes(`[Image #4] shot.png: ${nodePath.join(dir, "last")}`));
@@ -1052,7 +1104,7 @@ describe("claude adapter — attachment delivery (§4.1)", () => {
       interactionMode: "default"
     });
     const peer = harness.peers[0]!;
-    if (!peer.received.length) await peer.nextTurn();
+    await peer.nextTurn();
     const content = peer.received[0]?.message.content as Array<{ type: string; text?: string }>;
     assert.ok(content.at(-1)?.text?.includes(`[Image #1] shot.png: ${path}`));
   });
@@ -1153,13 +1205,7 @@ describe("claude adapter — approvals", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "remove the file",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("remove the file");
 
     const abort = new AbortController();
     const decision = peer.canUseTool!("Bash", { command: "rm -f x" }, {
@@ -1196,13 +1242,7 @@ describe("claude adapter — approvals", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "remove the file",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("remove the file");
     const decision = peer.canUseTool!("Bash", { command: "rm -rf build" }, {
       signal: new AbortController().signal,
       toolUseID: "toolu_reason",
@@ -1226,13 +1266,7 @@ describe("claude adapter — approvals", () => {
       const harness = await makeHarness();
       await harness.adapter.startSession(START);
       const peer = harness.peers[0]!;
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: "remove the file",
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
+      await harness.turn("remove the file");
       void peer.canUseTool!("Bash", { command: "rm -f x" }, {
         signal: new AbortController().signal,
         toolUseID: "toolu_1",
@@ -1251,13 +1285,7 @@ describe("claude adapter — approvals", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "review the repo",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("review the repo");
     const decision = peer.canUseTool!("Bash", { command: "rm -rf fixtures" }, {
       signal: new AbortController().signal,
       toolUseID: "toolu_sub",
@@ -1307,10 +1335,26 @@ describe("claude adapter — approvals", () => {
     assert.equal(((await second) as { behavior: string }).behavior, "deny");
   });
 
+  /** Answers the open request while `op` runs in the peer, and expects that it was settled before. */
+  function settledBefore(op: "interrupt" | "close", { harness, peer, requestId }: Awaited<ReturnType<typeof openApproval>>): Promise<void> {
+    return soon(op, () => peer.calls.map((call) => call.op).join(", "), new Promise((resolve, reject) => {
+      peer.onCall = (called) => {
+        if (called !== op) return;
+        assert.rejects(
+          async () => harness.adapter.respondToApproval(START.threadId, requestId, "accept"),
+          /Unknown pending approval request/
+        ).then(resolve, reject);
+      };
+    }));
+  }
+
   it("a stop settles the open request as cancel BEFORE it closes the query", async () => {
-    const { harness, peer, decision } = await openApproval();
+    const open = await openApproval();
+    const { harness, peer, decision } = open;
     const before = harness.events.length;
+    const settled = settledBefore("close", open);
     await harness.adapter.stopSession(START.threadId);
+    await settled;
 
     const tail = harness.events.slice(before).map((event) => event.type);
     const resolvedAt = tail.indexOf("request.resolved");
@@ -1329,16 +1373,17 @@ describe("claude adapter — approvals", () => {
   });
 
   it("an interrupt settles the pending request before the interrupt RPC", async () => {
-    const { harness, peer } = await openApproval();
-    const callsBefore = peer.calls.length;
+    const open = await openApproval();
+    const { harness, peer } = open;
     const before = harness.events.length;
+    // An open prompt would deadlock Stop on a transport that it blocks.
+    const settled = settledBefore("interrupt", open);
     const interrupt = harness.adapter.interruptTurn(START.threadId);
+    await settled;
     await harness.drain();
 
     const resolved = findEvent(harness.events, "request.resolved", before);
-    assert.ok(resolved, "the card is cancelled first — an open prompt would deadlock Stop");
-    const interruptCall = peer.calls.slice(callsBefore).find((call) => call.op === "interrupt");
-    assert.ok(interruptCall);
+    assert.equal(resolved?.payload.decision, "cancel");
 
     // The receipt was empty, so the session survives once the turn settles.
     peer.emit(successResult());
@@ -1360,13 +1405,7 @@ describe("claude adapter — approvals", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "go",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("go");
     const callsBefore = peer.calls.length;
     const interrupted = harness.adapter.interruptTurn(START.threadId, "some-other-turn");
     await harness.drain();
@@ -1381,13 +1420,7 @@ describe("claude adapter — stopping one task", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "go",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("go");
     const callsBefore = peer.calls.length;
     await harness.adapter.stopTask!(START.threadId, "wvg2ao9ra");
     assert.deepEqual(
@@ -1404,7 +1437,7 @@ describe("claude adapter — stopping one task", () => {
   });
 });
 
-describe("claude adapter — stopped subagents stay resumable (spec 2026-11-14 §2)", () => {
+describe("claude adapter — stopped subagents stay resumable", () => {
   const SESSION = "0a8aa749-8f08-45c1-bdc3-61483e589092";
   const META = {
     agentType: "general-purpose",
@@ -1494,10 +1527,6 @@ describe("claude adapter — stopped subagents stay resumable (spec 2026-11-14 �
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    const turn = async (input: string): Promise<void> => {
-      await harness.adapter.sendTurn({ threadId: START.threadId, input, attachments: [], interactionMode: "default" });
-      await peer.nextTurn();
-    };
     const taskStarted = (taskId: string, taskType: string): void =>
       peer.emit({
         type: "system",
@@ -1522,7 +1551,7 @@ describe("claude adapter — stopped subagents stay resumable (spec 2026-11-14 �
     const wants = (): boolean => harness.adapter.wantsSessionRestart?.(START.threadId) === true;
 
     // A shell's stop: its mark means nothing, so nothing asks for a restart.
-    await turn("run a shell");
+    await harness.turn("run a shell");
     taskStarted("bgrthugru", "local_bash");
     await harness.waitFor("task.started");
     await harness.adapter.stopTask!(START.threadId, "bgrthugru");
@@ -1535,7 +1564,7 @@ describe("claude adapter — stopped subagents stay resumable (spec 2026-11-14 �
 
     // A subagent's stop, while a turn and a shell still run: the ask waits for both.
     seen = harness.events.length;
-    await turn("run a subagent and a shell");
+    await harness.turn("run a subagent and a shell");
     taskStarted("a43ea987758c0b23e", "local_agent");
     taskStarted("bgrtother", "local_bash");
     await harness.waitFor("task.started", seen);
@@ -1580,13 +1609,7 @@ describe("claude adapter — questions", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "ask me with previews",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("ask me with previews");
 
     const abort = new AbortController();
     const preview = "```ts\nexport const a = 1;\n```";
@@ -1630,11 +1653,9 @@ describe("claude adapter — questions", () => {
   });
 });
 
-describe("claude adapter — a card nobody answered is withdrawn (final fix wave)", () => {
-  // The session's own teardown settled a parked card as `cancel` / `{}` —
-  // which ingestion writes as "Approval resolved" / "User input submitted",
-  // saying someone answered. Nobody did: its row is marked `withdrawn`, so it
-  // reads as the host's own "Request cancelled" / "Question cancelled". Once.
+describe("claude adapter — a card nobody answered is withdrawn", () => {
+  // Nobody answered a card that teardown settles, so its row is marked `withdrawn`, once:
+  // "Request cancelled" / "Question cancelled", not "Approval resolved" / "User input submitted".
   async function parked(tool: "Bash" | "AskUserQuestion"): Promise<{
     harness: Harness;
     reply: Promise<unknown>;
@@ -1643,13 +1664,7 @@ describe("claude adapter — a card nobody answered is withdrawn (final fix wave
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "go",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("go");
     const abort = new AbortController();
     const input =
       tool === "Bash"
@@ -1668,17 +1683,11 @@ describe("claude adapter — a card nobody answered is withdrawn (final fix wave
     return { harness, reply, abort };
   }
 
-  const resolutions = (harness: Harness): RuntimeEvent[] =>
-    harness.events.filter(
-      (event) =>
-        (event.type === "request.resolved" || event.type === "user-input.resolved") && event.requestId === "req-1"
-    );
-
   it("a stop settles an open question once, withdrawn", async () => {
     const { harness, reply } = await parked("AskUserQuestion");
     await harness.adapter.stopSession(START.threadId);
     await harness.drain();
-    const rows = resolutions(harness);
+    const rows = resolutionsOf(harness.events, "req-1");
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0]!.payload, { answers: {}, withdrawn: true });
     assert.equal(((await reply) as { behavior: string }).behavior, "deny");
@@ -1688,7 +1697,7 @@ describe("claude adapter — a card nobody answered is withdrawn (final fix wave
     const { harness, abort } = await parked("Bash");
     abort.abort();
     await harness.drain();
-    const rows = resolutions(harness);
+    const rows = resolutionsOf(harness.events, "req-1");
     assert.equal(rows.length, 1);
     assert.equal((rows[0]!.payload as { withdrawn?: boolean }).withdrawn, true);
   });
@@ -1697,7 +1706,7 @@ describe("claude adapter — a card nobody answered is withdrawn (final fix wave
     const { harness } = await parked("Bash");
     harness.adapter.respondToApproval(START.threadId, "req-1", "cancel");
     await harness.drain();
-    const rows = resolutions(harness);
+    const rows = resolutionsOf(harness.events, "req-1");
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0]!.payload, { requestType: "command_execution_approval", decision: "cancel" });
   });
@@ -1708,13 +1717,7 @@ describe("claude adapter — death and recovery", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "run a subagent",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("run a subagent");
     peer.emit({
       type: "system",
       subtype: "task_started",
@@ -1746,13 +1749,7 @@ describe("claude adapter — death and recovery", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "one",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("one");
     peer.emit(systemInit("7f1c9b02-5d4a-4a2e-9f77-2b1d0c8e4a10"));
     peer.emit(successResult("7f1c9b02-5d4a-4a2e-9f77-2b1d0c8e4a10"));
     await harness.waitFor("turn.completed");
@@ -1761,21 +1758,16 @@ describe("claude adapter — death and recovery", () => {
     await harness.waitFor("session.exited");
     assert.equal(harness.adapter.hasSession(START.threadId), false);
 
-    // A crashed session is indistinguishable from a fresh one (§4.1).
+    // A crashed session is indistinguishable from a fresh one.
     const optionsBefore = harness.queryOptions.length;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "two",
-      attachments: [],
-      interactionMode: "default"
-    });
+    await harness.send("two");
     assert.equal(harness.adapter.hasSession(START.threadId), true);
     const resumed = harness.queryOptions.slice(optionsBefore).at(-1)!;
     assert.equal(resumed.resume, "7f1c9b02-5d4a-4a2e-9f77-2b1d0c8e4a10", "the new query must resume the native session");
     assert.equal(resumed.sessionId, undefined);
   });
 
-  it("the §6.1 create-time cursor resumes, and its first turn refreshes it", async () => {
+  it("the create-time cursor resumes, and its first turn refreshes it", async () => {
     // The minimal `{threadId, resume}` the host builds from the resume picker.
     // Accepting only the adapter's own full cursor would silently degrade a
     // real resume into a fresh session.
@@ -1790,15 +1782,9 @@ describe("claude adapter — death and recovery", () => {
     assert.equal(options.sessionId, undefined);
 
     // The turn runs, and the cursor it returns is the full shape — the fields
-    // the minimal form omits are the adapter's to fill in (§4.1).
+    // the minimal form omits are the adapter's to fill in.
     const peer = harness.peers[0]!;
-    const turn = await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "carry on",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    const turn = await harness.turn("carry on");
     const cursor = turn.resumeCursor as {
       resume: string;
       turnCount: number;
@@ -1826,16 +1812,10 @@ describe("claude adapter — death and recovery", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "go",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("go");
 
     // A pending approval pauses the watchdog: a turn waiting on a human is not
-    // a stalled turn (§3.1).
+    // a stalled turn.
     const abort = new AbortController();
     void peer.canUseTool!("Bash", { command: "ls" }, {
       signal: abort.signal,
@@ -1868,90 +1848,28 @@ describe("claude adapter — death and recovery", () => {
 
 describe("claude adapter — rollback", () => {
   const history = [
-    {
-      type: "user",
-      uuid: "turn-a",
-      parent_tool_use_id: null,
-      message: { role: "user", content: [{ type: "text", text: "one" }] }
-    },
-    {
-      type: "assistant",
-      uuid: "asst-a",
-      parent_tool_use_id: null,
-      message: { role: "assistant", content: [{ type: "text", text: "ok" }] }
-    },
-    {
-      type: "user",
-      uuid: "turn-b",
-      parent_tool_use_id: null,
-      message: { role: "user", content: [{ type: "text", text: "two" }] }
-    },
-    {
-      type: "assistant",
-      uuid: "asst-b",
-      parent_tool_use_id: null,
-      message: { role: "assistant", content: [{ type: "text", text: "ok" }] }
-    }
+    userRow("turn-a", "one"),
+    assistantRow("asst-a"),
+    userRow("turn-b", "two"),
+    assistantRow("asst-b")
   ];
   const fork = [
     { ...history[0], uuid: "fork-a" },
     { ...history[1], uuid: "fork-asst-a" }
   ];
 
-  async function twoTurns(harness: Harness): Promise<ScriptedQuery> {
-    await harness.adapter.startSession(START);
-    const peer = harness.peers[0]!;
-    for (const text of ["one", "two"]) {
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: text,
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
-      peer.emit(systemInit("b46b654b-57bb-40e4-8c82-d3536bd06a28"));
-      peer.emit(successResult("b46b654b-57bb-40e4-8c82-d3536bd06a28"));
-      await harness.waitFor("turn.completed", harness.events.length - 1);
-    }
-    return peer;
-  }
-
-  it("forks the native session and restarts on the fork's id", async () => {
-    let forkCalls = 0;
-    const harness = await makeHarness({
-      historyStdout: (method) => {
-        if (method === "forkSession") {
-          forkCalls += 1;
-          return JSON.stringify({ sessionId: "d908c283-1c9a-45ee-9506-3ca4a69c8579" });
-        }
-        return JSON.stringify(forkCalls === 0 ? history : fork);
-      }
-    });
-    const peer = await twoTurns(harness);
-    // The turn ids the adapter minted ARE the native anchors; rewrite the
-    // fixture's uuids to match them so the alignment is exercised for real.
-    const boundaries = harness.events
-      .filter((event) => event.type === "turn.started")
-      .map((event) => event.turnId!);
-    history[0]!.uuid = boundaries[0]!;
-    history[2]!.uuid = boundaries[1]!;
-    fork[0]!.uuid = "fork-a";
-
-    const optionsBefore = harness.queryOptions.length;
-    await harness.adapter.rollbackThread(START.threadId, 1);
-    const snapshot = await harness.adapter.readThread(START.threadId);
-    assert.equal(snapshot.threadId, START.threadId);
-    assert.equal(snapshot.turns.length, 1, "one turn is kept");
-    const resumed = harness.queryOptions.slice(optionsBefore).at(-1)!;
-    assert.equal(resumed.resume, "d908c283-1c9a-45ee-9506-3ca4a69c8579");
-    assert.equal(peer.closed, true);
-  });
-
   it("rolling back every turn starts a fresh session rather than forking", async () => {
     const harness = await makeHarness({ historyStdout: () => JSON.stringify(history) });
     await twoTurns(harness);
+    const [first, second] = startedTurnIds(harness);
+    history[0]!.uuid = first!;
+    history[2]!.uuid = second!;
     const optionsBefore = harness.queryOptions.length;
-    await harness.adapter.rollbackThread(START.threadId, 2);
+    await harness.adapter.rollbackThread(START.threadId, 2, {
+      firstRemovedTurnId: first!,
+      droppedTurnIds: [first!, second!],
+      retainedTurnIds: []
+    });
     const snapshot = await harness.adapter.readThread(START.threadId);
     assert.deepEqual(snapshot.turns, []);
     const restarted = harness.queryOptions.slice(optionsBefore).at(-1)!;
@@ -1959,34 +1877,11 @@ describe("claude adapter — rollback", () => {
     assert.equal(typeof restarted.sessionId, "string");
   });
 
-  it("refuses a misaligned fork rather than guessing", async () => {
-    const harness = await makeHarness({
-      historyStdout: (method) => {
-        if (method === "forkSession") {
-          return JSON.stringify({ sessionId: "d908c283-1c9a-45ee-9506-3ca4a69c8579" });
-        }
-        // The fork's retained body differs: role matching alone must not pass.
-        return JSON.stringify(history);
-      }
-    });
-    await twoTurns(harness);
-    const boundaries = harness.events
-      .filter((event) => event.type === "turn.started")
-      .map((event) => event.turnId!);
-    history[0]!.uuid = boundaries[0]!;
-    history[2]!.uuid = boundaries[1]!;
-    await assert.rejects(
-      () => harness.adapter.rollbackThread(START.threadId, 1),
-      /did not preserve the retained turn boundaries/
-    );
-    // Phase 1 refused, so the live session is untouched.
-    assert.equal(harness.adapter.hasSession(START.threadId), true);
-  });
-
   it("rejects a non-integer rewind", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
-    await assert.rejects(() => harness.adapter.rollbackThread(START.threadId, 0), /integer >= 1/);
+    const target = { firstRemovedTurnId: "t1", droppedTurnIds: ["t1"], retainedTurnIds: [] };
+    await assert.rejects(() => harness.adapter.rollbackThread(START.threadId, 0, target), /integer >= 1/);
   });
 
   // -------------------------------------------------------------------------
@@ -1999,10 +1894,6 @@ describe("claude adapter — rollback", () => {
   /** Where a `forkSession` call cuts. */
   const forkCut = (args: readonly string[]): string =>
     (JSON.parse(args[args.length - 1]!) as { upToMessageId: string }).upToMessageId;
-  const startedTurnIds = (harness: Harness): string[] =>
-    harness.events
-      .filter((event) => event.type === "turn.started")
-      .map((event) => event.turnId!);
   interface CursorView {
     resume: string;
     turnStartMessageIds?: Array<string | null>;
@@ -2032,26 +1923,6 @@ describe("claude adapter — rollback", () => {
     assert.deepEqual(harness.queryOptions.filter((o) => o.persistSession !== false).map((o) => o.resume), [FORK_SESSION]);
     assert.deepEqual((result.resumeCursor as CursorView).turnBoundaries, [{ turnId: "t1", uuid: "fork-x1" }]);
   });
-
-  async function runTurn(
-    harness: Harness,
-    peer: ScriptedQuery,
-    text: string,
-    sessionId: string
-  ): Promise<SendTurnResult> {
-    const before = harness.events.length;
-    const turn = await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: text,
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
-    peer.emit(systemInit(sessionId));
-    peer.emit(successResult(sessionId));
-    await harness.waitFor("turn.completed", before);
-    return turn;
-  }
 
   it("by id: keeps the turns before the target, resumes on the fork and closes the old peer", async () => {
     let forkCalls = 0;
@@ -2112,8 +1983,8 @@ describe("claude adapter — rollback", () => {
     history[0]!.uuid = first!;
     history[2]!.uuid = second!;
 
-    // Two over this session's two boundaries is "every turn" — a fresh session
-    // on the count path. The id says only the second turn goes.
+    // Two of this session's two turns would be a fresh session. The id says
+    // only the second one goes.
     const optionsBefore = harness.queryOptions.length;
     await harness.adapter.rollbackThread(START.threadId, 2, {
       firstRemovedTurnId: second!,
@@ -2271,6 +2142,32 @@ describe("claude adapter — rollback", () => {
     assert.deepEqual(snapshot.turns.map((turn) => turn.id), [a]);
   });
 
+  it("by id: a misaligned fork still refuses, and the live session is untouched", async () => {
+    const harness = await makeHarness({
+      historyStdout: (method) => {
+        if (method === "forkSession") {
+          return JSON.stringify({ sessionId: FORK_SESSION });
+        }
+        // The fork's retained body differs: role matching alone must not pass.
+        return JSON.stringify(history);
+      }
+    });
+    await twoTurns(harness);
+    const [first, second] = startedTurnIds(harness);
+    history[0]!.uuid = first!;
+    history[2]!.uuid = second!;
+    await assert.rejects(
+      () =>
+        harness.adapter.rollbackThread(START.threadId, 1, {
+          firstRemovedTurnId: second!,
+          droppedTurnIds: [second!],
+          retainedTurnIds: [first!]
+        }),
+      /did not preserve the retained turn boundaries/
+    );
+    assert.equal(harness.adapter.hasSession(START.threadId), true);
+  });
+
   it("by id: an id the transcript cannot place refuses before any fork", async () => {
     let forkCalls = 0;
     const harness = await makeHarness({
@@ -2301,7 +2198,7 @@ describe("claude adapter — rollback", () => {
 });
 
 describe("claude adapter — snapshot", () => {
-  it("probes without authenticating and publishes the §4.1 shape", async () => {
+  it("probes without authenticating and publishes the shape", async () => {
     const harness = await makeHarness();
     const snapshot = await harness.adapter.refreshSnapshot({ cwd: "/work/project" });
     assert.equal(snapshot.id, "claude");
@@ -2313,7 +2210,7 @@ describe("claude adapter — snapshot", () => {
     assert.equal(snapshot.auth.email, "user@example.invalid");
     assert.equal(snapshot.auth.label, "Claude Max");
     assert.ok(snapshot.models.some((model) => model.slug === "sonnet"));
-    // `/compact` is synthesised for every provider that can serve it (§4.6.3).
+    // `/compact` is synthesised for every provider that can serve it.
     assert.ok(snapshot.slashCommands.some((command) => command.name === "compact"));
     assert.ok(snapshot.slashCommands.some((command) => command.name === "review"));
     const overlay = snapshot.workspaceSnapshots?.find((entry) => entry.cwd === "/work/project");
@@ -2340,7 +2237,7 @@ describe("claude adapter — snapshot", () => {
     const harness = await makeHarness({ version: "2.0.1" });
     const snapshot = await harness.adapter.refreshSnapshot();
     assert.equal(snapshot.status, "degraded");
-    assert.equal(snapshot.versionAdvisory?.status, "behind_latest");
+    assert.match(snapshot.message ?? "", /2\.0\.1 is below/);
     assert.equal(
       harness.queryOptions.some((options) => options.persistSession === false),
       false
@@ -2348,22 +2245,12 @@ describe("claude adapter — snapshot", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fix-wave regressions
-// ---------------------------------------------------------------------------
-
-describe("claude adapter — fix-wave regressions", () => {
-  it("R6 #1: a session-scoped Stop with no running turn stops the background work", async () => {
+describe("claude adapter — stops, compaction, rewinds and probes", () => {
+  it("a session-scoped Stop with no running turn stops the background work", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "spawn a watcher",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("spawn a watcher");
     peer.emit({
       type: "system",
       subtype: "task_started",
@@ -2379,7 +2266,7 @@ describe("claude adapter — fix-wave regressions", () => {
     await harness.waitFor("turn.completed");
     assert.equal(harness.adapter.hasSession(START.threadId), true);
 
-    // §6.2: `/interrupt` is addressed to the SESSION and is valid with no turn
+    // `/interrupt` is addressed to the SESSION and is valid with no turn
     // running — it is the only way to stop background work.
     const before = harness.events.length;
     await harness.adapter.interruptTurn(START.threadId);
@@ -2395,7 +2282,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(harness.adapter.hasSession(START.threadId), false);
   });
 
-  it("R6 #1: naming a turn that is not running is still a no-op", async () => {
+  it("naming a turn that is not running is still a no-op", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
@@ -2404,7 +2291,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(harness.adapter.hasSession(START.threadId), true);
   });
 
-  it("Q1 #12: an already-aborted host signal still stops everything", async () => {
+  it("an already-aborted host signal still stops everything", async () => {
     const aborted = new AbortController();
     aborted.abort();
     const harness = await makeHarness({ signal: aborted.signal });
@@ -2422,7 +2309,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(closed, true, "the event stream must end when the host is already stopping");
   });
 
-  it("Q1 #13: a compaction that never settles is bounded, not a permanent wedge", async () => {
+  it("a compaction that never settles is bounded, not a permanent wedge", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
@@ -2440,8 +2327,17 @@ describe("claude adapter — fix-wave regressions", () => {
     );
   });
 
-  it("Q1 #14: a rewind during a live turn keeps the right number of turns", async () => {
-    const sessionId = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
+  it("a stop while the compaction is still being sent ends it", async () => {
+    const harness = await makeHarness();
+    await harness.adapter.startSession(START);
+    const compaction = assert.rejects(harness.adapter.compact(START.threadId), /no longer running/);
+    // Into the send, which then reads the skill directories: no turn is open yet.
+    for (let step = 0; step < 10; step += 1) await Promise.resolve();
+    await harness.adapter.interruptTurn(START.threadId);
+    await compaction;
+  });
+
+  it("a rewind during a live turn keeps the right number of turns", async () => {
     // Three human turns, each followed by an assistant reply. The uuids of the
     // three user rows are patched to the turn ids the adapter actually mints.
     const boundaries: string[] = [];
@@ -2472,47 +2368,25 @@ describe("claude adapter — fix-wave regressions", () => {
         ]);
       }
     });
-    await harness.adapter.startSession(START);
-    const peer = harness.peers[0]!;
-
-    for (const text of ["one", "two"]) {
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: text,
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
-      peer.emit(systemInit(sessionId));
-      peer.emit(successResult(sessionId));
-      await harness.waitFor("turn.completed", harness.events.length - 1);
-    }
+    await twoTurns(harness);
     // A third turn that is still RUNNING: `turnStartMessageIds` now leads
-    // `turns` by one, which is exactly where the old slice went wrong.
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "three",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    // `turns` by one.
+    await harness.turn("three");
 
-    boundaries.push(
-      ...harness.events
-        .filter((event) => event.type === "turn.started")
-        .map((event) => event.turnId!)
-    );
+    boundaries.push(...startedTurnIds(harness));
     assert.equal(boundaries.length, 3);
 
-    await harness.adapter.rollbackThread(START.threadId, 1);
+    const [first, second, third] = boundaries;
+    await harness.adapter.rollbackThread(START.threadId, 1, {
+      firstRemovedTurnId: third!,
+      droppedTurnIds: [third!],
+      retainedTurnIds: [first!, second!]
+    });
     const snapshot = await harness.adapter.readThread(START.threadId);
-    // Three boundaries minus one rewound turn = two retained. The old code
-    // sliced `turns.length - numTurns` = 1 and seeded one turn fewer than the
-    // cursor claimed, so every later rewind targeted the wrong boundary.
     assert.equal(snapshot.turns.length, 2);
   });
 
-  it("Q1 #15 / R3 #5: a rewind across a compaction refuses BEFORE forking", async () => {
+  it("a rewind across a compaction refuses BEFORE forking", async () => {
     const sessionId = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
     const boundaries: string[] = [];
     let forkCalls = 0;
@@ -2529,25 +2403,8 @@ describe("claude adapter — fix-wave regressions", () => {
         ]);
       }
     });
-    await harness.adapter.startSession(START);
-    const peer = harness.peers[0]!;
-    for (const text of ["one", "two"]) {
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: text,
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
-      peer.emit(systemInit(sessionId));
-      peer.emit(successResult(sessionId));
-      await harness.waitFor("turn.completed", harness.events.length - 1);
-    }
-    boundaries.push(
-      ...harness.events
-        .filter((event) => event.type === "turn.started")
-        .map((event) => event.turnId!)
-    );
+    const peer = await twoTurns(harness);
+    boundaries.push(...startedTurnIds(harness));
 
     // A compaction whose preserved set does NOT contain the rewind anchor.
     peer.emit({
@@ -2574,25 +2431,25 @@ describe("claude adapter — fix-wave regressions", () => {
     } as unknown as SDKMessage);
     await harness.waitFor("thread.state.changed");
 
+    const [first, second] = boundaries;
     await assert.rejects(
-      () => harness.adapter.rollbackThread(START.threadId, 1),
+      () =>
+        harness.adapter.rollbackThread(START.threadId, 1, {
+          firstRemovedTurnId: second!,
+          droppedTurnIds: [second!],
+          retainedTurnIds: [first!]
+        }),
       /compacted after that turn/
     );
     assert.equal(forkCalls, 0, "no orphan fork session may be created by a doomed rewind");
     assert.equal(harness.adapter.hasSession(START.threadId), true);
   });
 
-  it("Q1 #37: a redelivered question does not open a second card", async () => {
+  it("a redelivered question does not open a second card", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "ask me",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("ask me");
 
     const input = {
       questions: [
@@ -2611,13 +2468,12 @@ describe("claude adapter — fix-wave regressions", () => {
 
     assert.equal(harness.events.filter((e) => e.type === "user-input.requested").length, 1);
     harness.adapter.respondToUserInput(START.threadId, "req-q", { "Which file?": "a.txt" });
-    // BOTH deliveries settle: the old code dropped the first deferred, parking
-    // that control request forever.
+    // BOTH deliveries settle.
     assert.equal(((await first) as { behavior: string }).behavior, "allow");
     assert.equal(((await second) as { behavior: string }).behavior, "allow");
   });
 
-  it("R3 #8: an undeclared dialog kind is not answered at all", async () => {
+  it("an undeclared dialog kind is not answered at all", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const onUserDialog = harness.queryOptions.at(-1)!.onUserDialog!;
@@ -2660,7 +2516,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.deepEqual(await pending, { behavior: "cancelled" });
   });
 
-  it("R3 #13: the probe runs under the account home when one is named", async () => {
+  it("the probe runs under the account home when one is named", async () => {
     const harness = await makeHarness();
     await harness.adapter.refreshSnapshot({
       cwd: "/work/project",
@@ -2670,7 +2526,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(probeOptions.env?.CLAUDE_CONFIG_DIR, "/homes/acc-1/home");
   });
 
-  it("Q1 #35: two probes with different keys do not share one in-flight result", async () => {
+  it("two probes with different keys do not share one in-flight result", async () => {
     const harness = await makeHarness();
     const [wide, scoped] = await Promise.all([
       harness.adapter.refreshSnapshot(),
@@ -2680,7 +2536,15 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.ok(scoped.workspaceSnapshots?.some((entry) => entry.cwd === "/work/project"));
   });
 
-  it("Q1 #38: a cursor naming another thread is rejected", async () => {
+  it("two projects scanned at once both keep their overlay", async () => {
+    const harness = await makeHarness();
+    const cwds = ["/work/project", "/work/other"];
+    await Promise.all(cwds.map((cwd) => harness.adapter.refreshSnapshot({ cwd })));
+    const wide = await harness.adapter.refreshSnapshot();
+    assert.deepEqual(wide.workspaceSnapshots?.map((entry) => entry.cwd).sort(), [...cwds].sort());
+  });
+
+  it("a cursor naming another thread is rejected", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession({
       ...START,
@@ -2695,10 +2559,9 @@ describe("claude adapter — fix-wave regressions", () => {
   });
 
   it("a supervised start launches supervised — no permission mode, no skip flag", async () => {
-    // The runtime mode is the only authority. The `claude` registry row's
-    // TERMINAL argv (`--dangerously-skip-permissions --effort max --verbose`)
-    // used to reach this start and was folded into `bypassPermissions`, so the
-    // permission chip did nothing.
+    // The runtime mode is the only authority: the `claude` registry row's terminal argv
+    // (`--dangerously-skip-permissions …`) must never reach this start, or the permission
+    // chip does nothing.
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const options = harness.queryOptions.at(-1)!;
@@ -2710,7 +2573,7 @@ describe("claude adapter — fix-wave regressions", () => {
   });
 });
 
-describe("claude adapter — a resumed thread has a timeline (E6)", () => {
+describe("claude adapter — a resumed thread has a timeline", () => {
   const conversationId = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
   const transcript = [
     userRow("turn-a", "what is the capital of France?"),
@@ -2861,6 +2724,155 @@ function launchPlaceholder(outputFile: string): SDKMessage {
   } as unknown as SDKMessage;
 }
 
+function shellCompleted(outputFile: string): SDKMessage {
+  return {
+    type: "system",
+    subtype: "task_notification",
+    task_id: SHELL_TASK,
+    tool_use_id: SHELL_TOOL_USE,
+    status: "completed",
+    output_file: outputFile,
+    summary: 'Background command "Run the suites" completed (exit code 0)',
+    session_id: "sess-1",
+    uuid: "u-note"
+  } as unknown as SDKMessage;
+}
+
+/** A turn whose shell runs in the background and writes to `outputFile`. */
+async function backgroundShell(
+  outputFile: string,
+  chat: { options?: HarnessOptions; start?: StartSessionInput } = {}
+): Promise<{ harness: Harness; peer: ScriptedQuery }> {
+  const harness = await makeHarness(chat.options);
+  await harness.adapter.startSession(chat.start ?? START);
+  const peer = harness.peers[0]!;
+  await harness.turn("run the suites in the background");
+  peer.emit(bashToolUse("pnpm -r test"));
+  peer.emit(backgroundTaskStarted());
+  const started = await harness.waitFor("task.started");
+  assert.equal(started.payload.isBackgrounded, true);
+  await harness.drain();
+  const item = harness.events.find(
+    (event) => event.type === "item.started" && event.itemId === `bgshell:${SHELL_TASK}`
+  );
+  assert.ok(item, "the shell gets its own row, or the drill-in has nothing to show");
+  peer.emit(launchPlaceholder(outputFile));
+  await harness.drain();
+  return { harness, peer };
+}
+
+const WINDOWS_HOME = "C:\\Users\\dev";
+
+/**
+ * A chat whose CLI runs in a box whose files are those below `root` (this
+ * machine's own at the same paths are not the box's), on the account home
+ * `configDir`. A `windows` box maps this machine's paths to below `C:\\orq`.
+ */
+async function boxChat(
+  root: string,
+  configDir: string,
+  { windows = false }: { windows?: boolean } = {}
+): Promise<{
+  options: HarnessOptions;
+  start: StartSessionInput;
+  /** `silent`: nothing answers. `stalled`: a file read brings its first bytes and then nothing. */
+  setLink: (link: "up" | "down" | "silent" | "stalled") => void;
+  /** A `stalled` file read has begun. */
+  stalled: Promise<void>;
+}> {
+  const home = nodePath.join(root, "box-user");
+  const bin = nodePath.join(home, ".local", "bin", "claude");
+  const shell = await writeLoginShell(home);
+  await writeFile(bin, '#!/bin/sh\necho "9.9.9 (stand-in)"\n', { mode: 0o755 });
+  const local = localBoxConnection(
+    windows
+      ? { sys: { os: "win32", home: WINDOWS_HOME, agentPath: "C:\\orq\\orq-agent.exe" }, paths: { kind: "windows-prefix", prefix: "C:\\orq" } }
+      : { sys: { home, shell, agentPath: "/opt/orq-agent" } }
+  );
+  if (windows) {
+    const exec = local.exec.bind(local);
+    // PowerShell's PATH, `where.exe claude` and `claude --version`.
+    const said: Record<string, string> = { "powershell.exe": "C:\\Windows", "where.exe": `${WINDOWS_HOME}\\claude.exe` };
+    local.exec = ({ command }) => exec({ command: "/bin/echo", args: [said[command] ?? "9.9.9 (stand-in)"] });
+  }
+  let silent = false;
+  let stalling = false;
+  const answer = local.request.bind(local) as (method: string, params: unknown, options?: BoxRequestOptions) => Promise<unknown>;
+  // A box that does not answer: the request ends with its own time limit, or later than a tail's read may take.
+  local.request = ((method: string, params: unknown, options?: BoxRequestOptions) => {
+    // The directories of a Windows path are not made on this machine.
+    if (windows && method === "agent.ensurePaths") return Promise.resolve();
+    if (!silent) return answer(method, params, options);
+    return (options?.timeoutMs ?? 30_000) < 5_000
+      ? Promise.reject(Object.assign(new Error(`${method} timed out`), { code: "TIMEOUT" }))
+      : new Promise(() => {});
+  }) as typeof local.request;
+  const { promise: stalled, resolve: stall } = createDeferred<void>();
+  const readFile = local.readFile.bind(local);
+  local.readFile = async (path, options = {}) => {
+    if (!stalling) return readFile(path, options);
+    const stream = new PassThrough();
+    options.signal?.addEventListener("abort", () => stream.destroy(new Error("Aborted")), { once: true });
+    for await (const chunk of await readFile(path, { ...options, length: 4 })) stream.write(chunk);
+    stall();
+    return stream;
+  };
+  const connection = redirectedBoxConnection(rootedReadsBoxConnection(local, root), nodePath.join(root, "writes"));
+  const logger = { debug() {}, info() {}, warn() {}, error() {} };
+  return {
+    options: {
+      boxes: createAgentHostBoxes({
+        appdir: nodePath.join(root, "appdir"),
+        connector: () => connection,
+        tokens: recordingTokens({ accessToken: "t", expiresAt: null }),
+        sync: recordingSync(),
+        logger
+      }),
+      attachmentsDir: () => nodePath.join(root, "attachments")
+    },
+    start: {
+      ...START,
+      home: { kind: "account", accountId: "acc-1", path: configDir },
+      box: {
+        boxId: connection.boxId,
+        socketPath: "/nonexistent/relay.sock",
+        sys: connection.sys,
+        paths: connection.paths,
+        tooling: { pathPrepend: [], env: {}, nodeRequire: [] }
+      }
+    },
+    setLink: (link) => {
+      silent = link === "silent";
+      stalling = link === "stalled";
+      local.setConnected(link !== "down");
+    },
+    stalled
+  };
+}
+
+describe("claude adapter — box chats", () => {
+  it("a box chat lists no project skill of this machine", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-box-skills-"));
+    try {
+      const skill = nodePath.join(dir, "workspace", ".claude", "skills", "release");
+      await mkdir(skill, { recursive: true });
+      await writeFile(nodePath.join(skill, "SKILL.md"), "---\ndescription: Release\n---\nx\n");
+      const cwd = nodePath.join(dir, "workspace", "project");
+      await mkdir(cwd);
+      const chat = await boxChat(nodePath.join(dir, "box"), nodePath.join(dir, "account"));
+      const harness = await makeHarness(chat.options);
+      await harness.adapter.startSession({ ...chat.start, cwd });
+      assert.deepEqual((await harness.adapter.sessionCatalog!(START.threadId))?.skills, []);
+      // A scan the start had begun ends before this later one of a project of this machine.
+      const onHost = nodePath.join(dir, "workspace", "on-host");
+      const { workspaceSnapshots } = await harness.adapter.refreshSnapshot({ cwd: onHost });
+      assert.deepEqual(workspaceSnapshots?.map((entry) => entry.cwd), [onHost]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("claude adapter — background shells", () => {
   it("tails the CLI's output file and drains it BEFORE the completion bookend", async () => {
     const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-bgshell-"));
@@ -2868,29 +2880,7 @@ describe("claude adapter — background shells", () => {
       const outputFile = nodePath.join(dir, `${SHELL_TASK}.output`);
       await writeFile(outputFile, "", "utf8");
 
-      const harness = await makeHarness();
-      await harness.adapter.startSession(START);
-      const peer = harness.peers[0]!;
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: "run the suites in the background",
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
-
-      peer.emit(bashToolUse("pnpm -r test"));
-      peer.emit(backgroundTaskStarted());
-      const started = await harness.waitFor("task.started");
-      assert.equal(started.payload.isBackgrounded, true);
-      await harness.drain();
-      const item = harness.events.find(
-        (event) => event.type === "item.started" && event.itemId === `bgshell:${SHELL_TASK}`
-      );
-      assert.ok(item, "the shell gets its own row, or the drill-in has nothing to show");
-
-      peer.emit(launchPlaceholder(outputFile));
-      await harness.drain();
+      const { harness, peer } = await backgroundShell(outputFile);
 
       // The file grows between polls; each poll ships only what was appended.
       await appendFile(outputFile, "ok 1 - first\n", "utf8");
@@ -2915,17 +2905,7 @@ describe("claude adapter — background shells", () => {
       // where ingestion closes the item's output buffer, and be lost.
       await appendFile(outputFile, "# pass 2\n", "utf8");
       seen = harness.events.length;
-      peer.emit({
-        type: "system",
-        subtype: "task_notification",
-        task_id: SHELL_TASK,
-        tool_use_id: SHELL_TOOL_USE,
-        status: "completed",
-        output_file: outputFile,
-        summary: 'Background command "Run the suites" completed (exit code 0)',
-        session_id: "sess-1",
-        uuid: "u-note"
-      } as unknown as SDKMessage);
+      peer.emit(shellCompleted(outputFile));
       const completed = await harness.waitFor("task.completed", seen);
       assert.equal(completed.payload.exitCode, 0);
 
@@ -2959,21 +2939,7 @@ describe("claude adapter — background shells", () => {
     try {
       const outputFile = nodePath.join(dir, `${SHELL_TASK}.output`);
       await writeFile(outputFile, "", "utf8");
-      const harness = await makeHarness();
-      await harness.adapter.startSession(START);
-      const peer = harness.peers[0]!;
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: "run the suites in the background",
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
-      peer.emit(bashToolUse("pnpm -r test"));
-      peer.emit(backgroundTaskStarted());
-      await harness.waitFor("task.started");
-      peer.emit(launchPlaceholder(outputFile));
-      await harness.drain();
+      const { harness, peer } = await backgroundShell(outputFile);
 
       // The poll has read the last lines and is closing the file when the
       // completion frame arrives: held there, its answer still owed.
@@ -2982,17 +2948,7 @@ describe("claude adapter — background shells", () => {
       harness.advance(750);
       await gate.parked;
       const seen = harness.events.length;
-      peer.emit({
-        type: "system",
-        subtype: "task_notification",
-        task_id: SHELL_TASK,
-        tool_use_id: SHELL_TOOL_USE,
-        status: "completed",
-        output_file: outputFile,
-        summary: 'Background command "Run the suites" completed (exit code 0)',
-        session_id: "sess-1",
-        uuid: "u-note"
-      } as unknown as SDKMessage);
+      peer.emit(shellCompleted(outputFile));
       // The message loop runs on meanwhile — the drain must not finish the shell under the poll.
       for (let turn = 0; turn < 10; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
       gate.release();
@@ -3018,25 +2974,92 @@ describe("claude adapter — background shells", () => {
     }
   });
 
+  it("a box chat's output file is the box's, never this machine's at the same path", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-bgshell-"));
+    try {
+      const outputFile = nodePath.join(dir, `${SHELL_TASK}.output`);
+      await writeFile(outputFile, "of this machine\n", "utf8");
+      const box = nodePath.join(dir, "box");
+      await mkdir(nodePath.join(box, dir), { recursive: true });
+      await writeFile(nodePath.join(box, outputFile), "of the box\n", "utf8");
+      const chat = await boxChat(box, nodePath.join(dir, "account"));
+      const { harness, peer } = await backgroundShell(outputFile, chat);
+
+      // A link that is down, or up without an answer, says nothing about the file: the tail goes on when it is back.
+      let seen = harness.events.length;
+      for (const link of ["down", "silent"] as const) {
+        chat.setLink(link);
+        harness.advance(750);
+        await harness.drain();
+        assert.deepEqual(harness.events.slice(seen), []);
+      }
+      chat.setLink("up");
+      harness.advance(750);
+      const polled = await harness.waitFor("content.delta", seen);
+      assert.equal(polled.payload.delta, "of the box\n");
+
+      await appendFile(nodePath.join(box, outputFile), "# pass 1\n", "utf8");
+      seen = harness.events.length;
+      peer.emit(shellCompleted(outputFile));
+      await harness.waitFor("task.completed", seen);
+      const drained = findEvent(harness.events, "content.delta", seen);
+      assert.equal(drained?.payload.delta, "# pass 1\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a box link that goes silent in the middle of a read of the output file does not end its tail", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-bgshell-"));
+    try {
+      const outputFile = nodePath.join(dir, `${SHELL_TASK}.output`);
+      const box = nodePath.join(dir, "box");
+      await mkdir(nodePath.join(box, dir), { recursive: true });
+      await writeFile(nodePath.join(box, outputFile), "ok 1\nok 2\n", "utf8");
+      const chat = await boxChat(box, nodePath.join(dir, "account"));
+      const { harness } = await backgroundShell(outputFile, chat);
+
+      let seen = harness.events.length;
+      chat.setLink("stalled");
+      harness.advance(750);
+      await chat.stalled;
+      await harness.drain();
+      harness.advance(3_000);
+      await harness.drain();
+      chat.setLink("up");
+      harness.advance(2_000);
+      const first = await harness.waitFor("content.delta", seen);
+      assert.equal(first.payload.delta, "ok 1", "what had arrived is kept");
+      seen = harness.events.indexOf(first) + 1;
+      const rest = await harness.waitFor("content.delta", seen);
+      assert.equal(rest.payload.delta, "\nok 2\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a Windows box's output file is tailed at the path the CLI abbreviated", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-bgshell-"));
+    try {
+      const box = nodePath.join(dir, "box");
+      const chat = await boxChat(box, nodePath.join(dir, "account"), { windows: true });
+      await mkdir(nodePath.join(box, "Users", "dev", "tasks"), { recursive: true });
+      await writeFile(nodePath.join(box, "Users", "dev", "tasks", `${SHELL_TASK}.output`), "of the box\n", "utf8");
+      const { harness } = await backgroundShell(`~\\tasks\\${SHELL_TASK}.output`, chat);
+      const seen = harness.events.length;
+      harness.advance(750);
+      const polled = await harness.waitFor("content.delta", seen);
+      assert.equal(polled.payload.delta, "of the box\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("an unreadable output file says so once and stops, rather than polling forever", async () => {
     const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-bgshell-"));
     try {
       const missing = nodePath.join(dir, "never-created.output");
-      const harness = await makeHarness();
-      await harness.adapter.startSession(START);
-      const peer = harness.peers[0]!;
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: "run it",
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
-      peer.emit(bashToolUse("pnpm -r test"));
-      peer.emit(backgroundTaskStarted());
-      await harness.waitFor("task.started");
-      peer.emit(launchPlaceholder(missing));
-      await harness.drain();
+      const { harness } = await backgroundShell(missing);
 
       const seen = harness.events.length;
       await waitForFileIO();
@@ -3064,6 +3087,19 @@ describe("claude adapter — the context meter asks the CLI for its own /context
         event.type === "thread.token-usage.updated"
       );
 
+  /** A turn that completes although the meter cannot be read. */
+  async function turnWithoutMeter(contextUsage: ContextUsageBehaviour): Promise<{ harness: Harness; peer: ScriptedQuery }> {
+    const harness = await makeHarness({ contextUsage });
+    await harness.adapter.startSession(START);
+    const peer = harness.peers[0]!;
+    await harness.turn("do the thing");
+    peer.emit(successResult());
+    const completed = await harness.waitFor("turn.completed");
+    await harness.drain();
+    assert.equal(completed.payload.state, "completed");
+    return { harness, peer };
+  }
+
   it("reads the window once the session is ready, before any turn has run", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
@@ -3074,8 +3110,7 @@ describe("claude adapter — the context meter asks the CLI for its own /context
       { detail: "summary" },
       "summary mode: it answers from the last response and makes no token-count call"
     );
-    // The denominator used to arrive only with the first `result`, so the
-    // opening turn showed a bare count and no ring.
+    // Without the denominator, the opening turn shows a bare count and no ring.
     assert.equal(row.payload.usage.usedTokens, 15_868);
     assert.equal(row.payload.usage.maxTokens, 1_000_000);
     assert.equal(row.payload.usage.autoCompactAtTokens, 967_000);
@@ -3088,13 +3123,7 @@ describe("claude adapter — the context meter asks the CLI for its own /context
     await harness.waitFor("thread.token-usage.updated");
     const peer = harness.peers[0]!;
 
-    const turn = await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "do the thing",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    const turn = await harness.turn("do the thing");
     const before = harness.events.length;
     peer.emit(systemInit());
     peer.emit(successResult());
@@ -3116,21 +3145,7 @@ describe("claude adapter — the context meter asks the CLI for its own /context
   });
 
   it("a CLI that rejects the control request never fails the turn and never warns", async () => {
-    const harness = await makeHarness({ contextUsage: "reject" });
-    await harness.adapter.startSession(START);
-    const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "do the thing",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
-    peer.emit(successResult());
-    const completed = await harness.waitFor("turn.completed");
-    await harness.drain();
-
-    assert.equal(completed.payload.state, "completed");
+    const { harness, peer } = await turnWithoutMeter("reject");
     assert.ok(peer.contextUsageCalls >= 1, "it was tried");
     assert.deepEqual(
       harness.events.filter(
@@ -3142,19 +3157,7 @@ describe("claude adapter — the context meter asks the CLI for its own /context
   });
 
   it("an unanswered request expires on its own deadline rather than hanging the thread", async () => {
-    const harness = await makeHarness({ contextUsage: "hang" });
-    await harness.adapter.startSession(START);
-    const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "do the thing",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
-    peer.emit(successResult());
-    const completed = await harness.waitFor("turn.completed");
-    assert.equal(completed.payload.state, "completed");
+    const { harness } = await turnWithoutMeter("hang");
     harness.advance(5_000);
     await harness.drain();
     assert.deepEqual(meterRows(harness), [], "no answer, no reading — and no invented one");
@@ -3165,20 +3168,7 @@ describe("claude adapter — the context meter asks the CLI for its own /context
   });
 
   it("an SDK with no getContextUsage at all degrades silently", async () => {
-    const harness = await makeHarness({ contextUsage: "absent" });
-    await harness.adapter.startSession(START);
-    const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "do the thing",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
-    peer.emit(successResult());
-    const completed = await harness.waitFor("turn.completed");
-    await harness.drain();
-    assert.equal(completed.payload.state, "completed");
+    const { harness, peer } = await turnWithoutMeter("absent");
     assert.equal(peer.contextUsageCalls, 0);
     assert.deepEqual(
       harness.events.filter((event) => event.type === "runtime.error"),
@@ -3187,7 +3177,7 @@ describe("claude adapter — the context meter asks the CLI for its own /context
   });
 });
 
-describe("claude adapter — goals (goals §6.1)", () => {
+describe("claude adapter — goals", () => {
   /** The CLI session every goal test's frames name, so its transcript is `<id>.jsonl`. */
   const SESSION = "5e0c7a1d-2b3f-4c5d-8e9f-0a1b2c3d4e5f";
   const SHIP = { objective: "ship the release", status: "active" as const, rounds: 0 };
@@ -3234,7 +3224,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     return transcriptRow({ type: "user", message: { role: "user", content: text } });
   }
 
-  /** The `/goal` command's own output frame (goals §3.1). */
+  /** The `/goal` command's own output frame. */
   function goalOutput(text: string): SDKMessage {
     return {
       type: "assistant",
@@ -3252,6 +3242,19 @@ describe("claude adapter — goals (goals §6.1)", () => {
       local_command_run: { command: "goal", args: text.replace(/^Goal set: /, "") },
       session_id: SESSION,
       uuid: `u-${Math.random().toString(16).slice(2)}`
+    } as unknown as SDKMessage;
+  }
+
+  /** The background agent a goal's turn leaves running. */
+  function goalTaskStarted(): SDKMessage {
+    return {
+      type: "system",
+      subtype: "task_started",
+      task_id: "task-1",
+      description: "Run the e2e suite",
+      task_type: "local_agent",
+      session_id: SESSION,
+      uuid: "u-task"
     } as unknown as SDKMessage;
   }
 
@@ -3277,13 +3280,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
   ): Promise<{ peer: ScriptedQuery; turn: SendTurnResult }> {
     await harness.adapter.startSession(start);
     const peer = harness.peers.at(-1)!;
-    const turn = await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "/goal ship the release",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    const turn = await harness.turn("/goal ship the release");
     peer.emit(systemInit(SESSION));
 
     const before = harness.events.length;
@@ -3349,15 +3346,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     const { start } = await goalHome();
     const harness = await makeHarness();
     const { peer } = await goalTurn(harness, start);
-    peer.emit({
-      type: "system",
-      subtype: "task_started",
-      task_id: "task-1",
-      description: "Run the e2e suite",
-      task_type: "local_agent",
-      session_id: SESSION,
-      uuid: "u-task"
-    } as unknown as SDKMessage);
+    peer.emit(goalTaskStarted());
     await harness.waitFor("task.started");
 
     let before = harness.events.length;
@@ -3367,13 +3356,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     assert.equal(waiting.payload.goal?.phase, "waiting-background");
     // The task finishes and its notification turn ends with nothing in the
     // background — inside the 30 s window, so the phase change is deferred.
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "go on",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("go on");
     peer.emit({
       type: "system",
       subtype: "task_notification",
@@ -3416,12 +3399,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     assert.equal(findEvent(harness.events, "session.exited", before), undefined, "still tearing down");
 
     const queries = harness.queryOptions.length;
-    const sending = harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "carry on",
-      attachments: [],
-      interactionMode: "default"
-    });
+    const sending = harness.send("carry on");
     await harness.drain();
     assert.equal(harness.queryOptions.length, queries, "no replacement starts while the old one is still exiting");
 
@@ -3515,10 +3493,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     peer.emit(successResult(SESSION));
     await harness.waitFor("turn.completed", before);
     await waitForFileIO();
-    const next = await harness.adapter.sendTurn({
-      threadId: START.threadId, input: "keep going", attachments: [], interactionMode: "default"
-    });
-    await peer.nextTurn();
+    const next = await harness.turn("keep going");
     await appendFile(transcript, goalStatus({ met: true, condition: "ship the release", iterations: 2 }));
     harness.advance(1_500);
     await waitForFileIO();
@@ -3534,10 +3509,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(start);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId, input: "/goal ship the release", attachments: [], interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("/goal ship the release");
     peer.emit(systemInit(SESSION));
     // Slow closing of the completed set-point read keeps the following walk
     // queued, after its cursor is committed but before that work resolves.
@@ -3557,10 +3529,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     hold.release();
     await waitForFileIO();
     assert.equal(goalRows(harness, before).some((row) => row.payload.change === "achieved"), false);
-    const next = await harness.adapter.sendTurn({
-      threadId: START.threadId, input: "keep going", attachments: [], interactionMode: "default"
-    });
-    await peer.nextTurn();
+    const next = await harness.turn("keep going");
     before = harness.events.length;
     peer.emit(successResult(SESSION));
     await harness.waitFor("turn.completed", before);
@@ -3594,10 +3563,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     peer.emit(successResult(SESSION));
     await harness.waitFor("turn.completed", before);
     await first.parked;
-    const next = await harness.adapter.sendTurn({
-      threadId: START.threadId, input: "keep going", attachments: [], interactionMode: "default"
-    });
-    await peer.nextTurn();
+    const next = await harness.turn("keep going");
     before = harness.events.length;
     peer.emit(successResult(SESSION));
     await harness.waitFor("turn.completed", before);
@@ -3668,13 +3634,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     await harness.waitFor("turn.completed", before);
     await parked;
     // Turn 2 ends while turn 1's walk has not read a byte.
-    const second = await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "and update the docs",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    const second = await harness.turn("and update the docs");
     before = harness.events.length;
     peer.emit(successResult(SESSION));
     await harness.waitFor("turn.completed", before);
@@ -3689,15 +3649,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     const { start } = await goalHome();
     const harness = await makeHarness();
     const { peer } = await goalTurn(harness, start);
-    peer.emit({
-      type: "system",
-      subtype: "task_started",
-      task_id: "task-1",
-      description: "Run the e2e suite",
-      task_type: "local_agent",
-      session_id: SESSION,
-      uuid: "u-task"
-    } as unknown as SDKMessage);
+    peer.emit(goalTaskStarted());
     await harness.waitFor("task.started");
     let before = harness.events.length;
     peer.emit(successResult(SESSION));
@@ -3718,7 +3670,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     assert.equal(ended.payload.goal?.status, "active", "the goal itself goes on, in the transcript");
   });
 
-  describe("on resume, the transcript's goal against the thread's (goals §6.1.5)", () => {
+  describe("on resume, the transcript's goal against the thread's", () => {
     const resumed = { threadId: START.threadId, resume: SESSION };
 
     it("a slow scan never resurrects a goal the user cleared meanwhile", async () => {
@@ -3776,13 +3728,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
       await harness.adapter.startSession({ ...start, knownGoal: SHIP, resumeCursor: resumed });
       await waitForFileIO();
       const peer = harness.peers[0]!;
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: "/goal fix every flaky test",
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
+      await harness.turn("/goal fix every flaky test");
       peer.emit(systemInit(SESSION));
       peer.emit(goalOutput("Goal set: fix every flaky test"));
       const replaced = await harness.waitFor("thread.goal.updated");
@@ -3794,12 +3740,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
       // The transcript still ends on the first goal's sentinel, so the CLI
       // re-arms THAT one — which the thread stopped showing when it was
       // replaced.
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: "carry on",
-        attachments: [],
-        interactionMode: "default"
-      });
+      await harness.send("carry on");
       const restored = await settledGoal(harness, before, "restored");
       assert.equal(restored.payload.goal?.objective, "ship the release");
     });
@@ -3844,6 +3785,58 @@ describe("claude adapter — workflow agents' transcripts", () => {
   const row = (record: Record<string, unknown>): string =>
     `${JSON.stringify({ isSidechain: true, agentId: "a1b2c3", sessionId: "sess-1", ...record })}\n`;
 
+  /** The run's start edge, and the tool result that names where its transcripts are. */
+  function launchWorkflow(peer: ScriptedQuery, transcriptDir: string): void {
+    peer.emit({
+      type: "system",
+      subtype: "task_started",
+      task_id: WF_TASK,
+      tool_use_id: WF_TOOL_USE,
+      description: "One agent",
+      task_type: "local_workflow",
+      workflow_name: "one-agent",
+      prompt: "export const meta = { name: 'one-agent', description: 'One agent' }",
+      session_id: "sess-1",
+      uuid: "u-wf-start"
+    } as unknown as SDKMessage);
+    peer.emit({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: WF_TOOL_USE, content: "Workflow launched in background." }]
+      },
+      tool_use_result: {
+        status: "async_launched",
+        taskId: WF_TASK,
+        taskType: "local_workflow",
+        workflowName: "one-agent",
+        runId: "wf_test",
+        transcriptDir
+      },
+      parent_tool_use_id: null,
+      session_id: "sess-1",
+      uuid: "u-wf-result"
+    } as unknown as SDKMessage);
+  }
+
+  /** A turn that launched the workflow, its agents' transcripts in the returned directory (not created) of `configDir`. */
+  async function workflowTurn(
+    configDir: string,
+    chat: { options?: HarnessOptions; start?: StartSessionInput } = {}
+  ): Promise<{ harness: Harness; peer: ScriptedQuery; transcriptDir: string }> {
+    const transcriptDir = nodePath.join(configDir, "projects", "-work-project", "sess-1", "subagents", "workflows", "wf_test");
+    const harness = await makeHarness(chat.options);
+    await harness.adapter.startSession(chat.start ?? { ...START, home: { kind: "account", accountId: "acc-1", path: configDir } });
+    const peer = harness.peers[0]!;
+    await harness.turn("run the workflow");
+    launchWorkflow(peer, transcriptDir);
+    await harness.waitFor("task.started");
+    return { harness, peer, transcriptDir };
+  }
+
+  const toolCall = (id: string): string =>
+    row({ type: "assistant", uuid: `r-${id}`, message: { id: `m-${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: "a.txt" } }] } });
+
   it("tails an agent's transcript into its member's drill-in, drained before the row that ends it", async () => {
     const configDir = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-"));
     try {
@@ -3854,44 +3847,9 @@ describe("claude adapter — workflow agents' transcripts", () => {
       const harness = await makeHarness();
       await harness.adapter.startSession({ ...START, home: { kind: "account", accountId: "acc-1", path: configDir } });
       const peer = harness.peers[0]!;
-      await harness.adapter.sendTurn({
-        threadId: START.threadId,
-        input: "run the workflow",
-        attachments: [],
-        interactionMode: "default"
-      });
-      await peer.nextTurn();
+      await harness.turn("run the workflow");
 
-      peer.emit({
-        type: "system",
-        subtype: "task_started",
-        task_id: WF_TASK,
-        tool_use_id: WF_TOOL_USE,
-        description: "One agent",
-        task_type: "local_workflow",
-        workflow_name: "one-agent",
-        prompt: "export const meta = { name: 'one-agent', description: 'One agent' }",
-        session_id: "sess-1",
-        uuid: "u-wf-start"
-      } as unknown as SDKMessage);
-      peer.emit({
-        type: "user",
-        message: {
-          role: "user",
-          content: [{ type: "tool_result", tool_use_id: WF_TOOL_USE, content: "Workflow launched in background." }]
-        },
-        tool_use_result: {
-          status: "async_launched",
-          taskId: WF_TASK,
-          taskType: "local_workflow",
-          workflowName: "one-agent",
-          runId: "wf_test",
-          transcriptDir
-        },
-        parent_tool_use_id: null,
-        session_id: "sess-1",
-        uuid: "u-wf-result"
-      } as unknown as SDKMessage);
+      launchWorkflow(peer, transcriptDir);
       const coordinator = await harness.waitFor("task.started");
       assert.equal(coordinator.payload.taskId, WF_TASK);
       peer.emit(workflowSnapshot("progress"));
@@ -3987,6 +3945,94 @@ describe("claude adapter — workflow agents' transcripts", () => {
     }
   });
 
+  it("a transcript whose directory comes after the snapshot that names the agent is tailed once it is there", async () => {
+    const configDir = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-"));
+    try {
+      const { harness, peer, transcriptDir } = await workflowTurn(configDir);
+      peer.emit(workflowSnapshot("progress"));
+      await harness.waitFor("task.progress");
+      await waitForFileIO();
+      harness.advance(750);
+      await waitForFileIO();
+
+      await mkdir(transcriptDir, { recursive: true });
+      await writeFile(nodePath.join(transcriptDir, "agent-a1b2c3.jsonl"), toolCall("toolu_read"), "utf8");
+      harness.advance(750);
+      const call = await harness.waitFor("item.started");
+      assert.equal(call.itemId, "toolu_read");
+    } finally {
+      await rm(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it("a box chat's transcripts are read in the box", async () => {
+    const root = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-box-"));
+    try {
+      const configDir = nodePath.join(root, "account");
+      const box = nodePath.join(root, "box");
+      const { harness, peer, transcriptDir } = await workflowTurn(configDir, await boxChat(box, configDir));
+      await mkdir(nodePath.join(box, transcriptDir), { recursive: true });
+      await writeFile(nodePath.join(box, transcriptDir, "agent-a1b2c3.jsonl"), toolCall("toolu_read"), "utf8");
+      peer.emit(workflowSnapshot("progress"));
+      await harness.waitFor("task.progress");
+      harness.advance(750);
+      const call = await harness.waitFor("item.started");
+      assert.equal(call.itemId, "toolu_read");
+      assert.equal(call.agentId, MEMBER);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("a Windows box's transcripts are read at the backslash paths its CLI names", async () => {
+    const root = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-box-"));
+    try {
+      const configDir = nodePath.join(root, "account");
+      const chat = await boxChat(nodePath.join(root, "box"), configDir, { windows: true });
+      const harness = await makeHarness(chat.options);
+      await harness.adapter.startSession(chat.start);
+      const peer = harness.peers[0]!;
+      await harness.turn("run the workflow");
+      const transcriptDir = nodePath.join(configDir, "projects", "-work-project", "sess-1", "subagents", "workflows", "wf_test");
+      launchWorkflow(peer, `C:\\orq${transcriptDir.replace(/\//g, "\\")}`);
+      await harness.waitFor("task.started");
+      const inBox = nodePath.join(root, "box", "orq", transcriptDir);
+      await mkdir(inBox, { recursive: true });
+      await writeFile(nodePath.join(inBox, "agent-a1b2c3.jsonl"), toolCall("toolu_read"), "utf8");
+      peer.emit(workflowSnapshot("progress"));
+      await harness.waitFor("task.progress");
+      harness.advance(750);
+      assert.equal((await harness.waitFor("item.started")).itemId, "toolu_read");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("an agent first named already finished has its transcript read once, and no call of it stays open", async () => {
+    const configDir = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-"));
+    try {
+      const { harness, peer, transcriptDir } = await workflowTurn(configDir);
+      await mkdir(transcriptDir, { recursive: true });
+      const transcript = nodePath.join(transcriptDir, "agent-a1b2c3.jsonl");
+      await writeFile(transcript, toolCall("toolu_read"), "utf8");
+      peer.emit(workflowSnapshot("done", { resultPreview: "alpha" }));
+      await harness.waitFor("item.started");
+      const closed = await harness.waitFor("item.completed");
+      assert.equal(closed.itemId, "toolu_read");
+      assert.equal(closed.payload.status, "failed");
+
+      await appendFile(transcript, toolCall("toolu_late"), "utf8");
+      const seen = harness.events.length;
+      await waitForFileIO();
+      harness.advance(750);
+      await waitForFileIO();
+      await harness.drain();
+      assert.deepEqual(harness.events.slice(seen), []);
+    } finally {
+      await rm(configDir, { recursive: true, force: true });
+    }
+  });
+
   it("never tails a path outside the account's projects directory", async () => {
     const outside = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-outside-"));
     try {
@@ -4000,8 +4046,7 @@ describe("claude adapter — workflow agents' transcripts", () => {
       const harness = await makeHarness();
       await harness.adapter.startSession({ ...START, home: { kind: "account", accountId: "acc-1", path: configDir } });
       const peer = harness.peers[0]!;
-      await harness.adapter.sendTurn({ threadId: START.threadId, input: "go", attachments: [], interactionMode: "default" });
-      await peer.nextTurn();
+      await harness.turn("go");
       peer.emit({
         type: "user",
         message: { role: "user", content: [{ type: "tool_result", tool_use_id: WF_TOOL_USE, content: "Workflow launched" }] },
@@ -4025,7 +4070,7 @@ describe("claude adapter — workflow agents' transcripts", () => {
   });
 });
 
-describe("Claude adapter — session tools (design 2026-10-14 §1)", () => {
+describe("Claude adapter — session tools", () => {
   it("a session tool is pre-approved in Supervised mode: no card, no event", async () => {
     const harness = await makeHarness({ sessionTools: recordingSessionTools() });
     await harness.adapter.startSession(START);
@@ -4041,7 +4086,7 @@ describe("Claude adapter — session tools (design 2026-10-14 §1)", () => {
     await harness.drain();
     assert.deepEqual(harness.events.slice(before), []);
     assert.deepEqual(await decision, { behavior: "allow", updatedInput: toolInput });
-    // The launch carried the server and its server-wide allow rule.
+    // The launch carried the server and the allow rule of each of its tools.
     const options = harness.queryOptions.find((entry) => entry.persistSession !== false)!;
     assert.deepEqual(Object.keys(options.mcpServers ?? {}), ["orquester"]);
     assert.ok(options.allowedTools?.includes("mcp__orquester__echo"));
@@ -4078,7 +4123,7 @@ describe("Claude adapter — session tools (design 2026-10-14 §1)", () => {
     assert.deepEqual(options.mcpServers, {});
   });
 
-  it("a fork's child runs its own in-process server, bound to the child — never the parent's (spec §6)", async () => {
+  it("a fork's child runs its own in-process server, bound to the child — never the parent's", async () => {
     const tools = recordingSessionTools();
     const SOURCE = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
     const FORKED = "d908c283-1c9a-45ee-9506-3ca4a69c8579";
@@ -4092,8 +4137,7 @@ describe("Claude adapter — session tools (design 2026-10-14 §1)", () => {
     });
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({ threadId: START.threadId, input: "one", attachments: [], interactionMode: "default" });
-    await peer.nextTurn();
+    await harness.turn("one");
     peer.emit(systemInit(SOURCE));
     peer.emit(successResult(SOURCE));
     await harness.waitFor("turn.completed", harness.events.length - 1);
@@ -4138,13 +4182,7 @@ describe("Claude adapter — session tools (design 2026-10-14 §1)", () => {
     const harness = await makeHarness({ sessionTools: tools });
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
-    await harness.adapter.sendTurn({
-      threadId: START.threadId,
-      input: "hello",
-      attachments: [],
-      interactionMode: "default"
-    });
-    await peer.nextTurn();
+    await harness.turn("hello");
     const options = harness.queryOptions.find((entry) => entry.persistSession !== false)!;
     assert.ok((options.systemPrompt as { append: string }).append.includes(tools.instructions));
     const sent = JSON.stringify(peer.received[0]?.message.content);

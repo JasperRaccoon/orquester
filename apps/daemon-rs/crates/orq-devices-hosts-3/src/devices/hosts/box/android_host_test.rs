@@ -1,17 +1,27 @@
 //! Port of apps/daemon/src/devices/hosts/box/android-host.test.ts.
 use super::*;
-use orq_api_5::api_pkg::{BoxSizeOffer, DEFAULT_DEVICES_SETTINGS, DeviceHostAccel};
+use orq_api_5::api_pkg::{
+    BoxSizeOffer, DEFAULT_DEVICES_SETTINGS, DeviceHostAccel, DeviceHostStreamInfo, DeviceReadinessState, DeviceStreamInfo, DeviceStreamKind,
+    DevicesSettings, device_profile,
+};
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions};
+use orq_boxes_client_1::boxes::client::mux::disconnected_error;
+use orq_config_3::config_pkg::{StoredBox, StoredDeviceLease};
 use orq_devices_1::devices::android::executor::local_executor;
 use orq_devices_1::devices::android::procs::{is_process_alive, wait_for_exit};
-use orq_devices_2::devices::toolchain::{AndroidSdkStatus, DeviceToolStatus};
+use orq_devices_1::devices::errors::DeviceError;
+use orq_devices_1::devices::host::{DeviceBootRequest, DeviceBootResult, DeviceHostTool, DeviceReleaseOptions, DeviceRunOptions};
+use orq_devices_2::devices::toolchain::{AndroidSdkStatus, DeviceToolStatus, DeviceToolchain};
 use orq_devices_hosts_1::devices::hosts::r#box::android_remote::android_rental_spec;
 use orq_devices_hosts_1::devices::hosts::r#box::android_testing::{
     FakeBoxFfmpeg, FakeBoxKvm, FakeCacheAvds, FakeLinuxBox, FakeLinuxBoxOptions, IsolatedDeviceBoxProvider, create_fake_linux_box,
 };
 use orq_devices_hosts_1::devices::hosts::r#box::rental::DeviceHostRentalSpec;
+use rt::abort::AbortController;
 use rt::console::silent;
 use rt::fetch::{RequestInit, fetch};
 use rt::fs::{self, sync};
+use rt::json;
 use rt::path::join;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
@@ -32,9 +42,6 @@ impl DeviceToolchain for LocalCli {
         Some(self.0.clone())
     }
     async fn android_status(&self, _: &[String]) -> rt::Result<AndroidSdkStatus> {
-        unreachable!()
-    }
-    async fn ensure_android(&self, _: &[String], _: &AbortSignal, _: Option<ProgressFn>) -> rt::Result<()> {
         unreachable!()
     }
 }
@@ -119,21 +126,24 @@ impl Harness {
     fn make(&self, kind: DeviceHostKind) -> Rc<BoxAndroidHost> {
         let (record, connection, settings, leases) = (self.record.clone(), self.link(), self.settings.clone(), self.leases.clone());
         BoxAndroidHost::new(BoxAndroidHostDeps {
-            box_id: "linux-box".to_owned(),
+            base: BoxAndroidHostBaseDeps {
+                box_id: "linux-box".to_owned(),
+                label: "Android host (Blacksmith, 16 vCPU x64)".to_owned(),
+                app_dir: self.app_dir.path().to_owned(),
+                toolchain: Some(Rc::new(LocalCli(self.cli.clone()))),
+                record: Rc::new(move || Some(record.clone())),
+                connection: Rc::new(move || Some(connection.clone())),
+                settings: Rc::new(move || settings.borrow().clone()),
+                active_leases: Rc::new(move || leases.borrow().clone()),
+                logger: silent(),
+                direct_gate: None,
+                predecessor: None,
+            },
             kind,
-            label: "Android host (Blacksmith, 16 vCPU x64)".to_owned(),
-            app_dir: self.app_dir.path().to_owned(),
-            toolchain: Some(Rc::new(LocalCli(self.cli.clone()))),
-            record: Rc::new(move || Some(record.clone())),
-            connection: Rc::new(move || Some(connection.clone())),
-            settings: Rc::new(move || settings.borrow().clone()),
-            active_leases: Rc::new(move || leases.borrow().clone()),
             destroy_box: None,
-            logger: silent(),
             os: None,
             host_id: None,
             sibling_load: None,
-            direct_gate: None,
         })
     }
     fn link(&self) -> Rc<dyn BoxConnection> {
@@ -279,6 +289,37 @@ async fn boots_read_only_instances_from_the_golden_snapshot() {
     assert_eq!(host.capacity().used, 0);
 }
 
+/// an emulator whose stop failed holds no slot, and a later sample stops it
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn an_emulator_whose_stop_failed_is_stopped_later() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    h.prepare(&host).await.unwrap();
+    let device_id = h.boot(&host, "lease-s").await.device_id;
+    let pid = h.pid_of(&device_id).await;
+    let connection = &h.r#box.connection;
+    let exec = connection.exec.borrow().clone();
+    let (answering, stat) = (exec.clone(), format!("/proc/{pid}/stat"));
+    connection.exec.replace(Rc::new(move |spec| {
+        if spec.args.first() == Some(&stat) {
+            let args = ["-c", "exit 137"].map(str::to_owned).into();
+            return answering(BoxExecOptions { command: "/bin/sh".to_owned(), args, ..Default::default() });
+        }
+        answering(spec)
+    }));
+    let held = h.leases.borrow()[0].clone();
+    let failed = host.release(&held, DeviceReleaseOptions { shutdown: false }).await.unwrap_err();
+    assert!(failed.message().contains("reading the box failed"), "{}", failed.message());
+    connection.exec.replace(exec);
+    assert_eq!(host.capacity().used, 0);
+    assert!(host.list_devices(None).await.unwrap().iter().all(|device| !device.booted));
+    assert!(is_process_alive(pid, None).await.unwrap());
+    host.sample().await;
+    assert!(wait_for_exit(pid, 10_000, None, None).await.unwrap());
+    host.teardown().await.unwrap();
+}
+
 /// boots cold when the snapshot does not load
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
@@ -350,10 +391,39 @@ async fn reattaches_after_a_restart() {
     assert!(wait_for_exit(keep_pid, 5_000, None, None).await.unwrap());
 }
 
-/// Not in the TS suite: a prepare of the host that booted it stops an emulator no lease holds; its record goes with the next prepare.
+/// a state file that cannot be read (a lost link, or the box refuses it) keeps the running emulators recorded
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
-async fn a_reaped_emulator_stays_listed_until_the_next_prepare() {
+async fn a_state_file_that_cannot_be_read_keeps_the_record() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let first = h.make(DeviceHostKind::Box);
+    h.prepare(&first).await.unwrap();
+    h.boot(&first, "keep").await;
+    first.dispose().await.unwrap();
+    let read_file = h.r#box.connection.read_file.borrow().clone();
+    let failures: RefCell<Vec<rt::Error>> = RefCell::new(vec![rt::Error::new("too many open files").with_code("EMFILE"), disconnected_error().into()]);
+    h.r#box.connection.read_file.replace(Rc::new(move |path, options| {
+        if path.ends_with("/android-host.json")
+            && let Some(failure) = failures.borrow_mut().pop()
+        {
+            return Box::pin(async { Err(failure) });
+        }
+        read_file(path, options)
+    }));
+    let second = h.make(DeviceHostKind::Box);
+    let error = h.prepare(&second).await.unwrap_err();
+    assert!(error.message().contains("not connected"), "{error:?}");
+    let error = h.prepare(&second).await.unwrap_err();
+    assert!(error.message().contains("cannot be read"), "{error:?}");
+    h.prepare(&second).await.unwrap();
+    assert_eq!(second.capacity().used, 1);
+    second.teardown().await.unwrap();
+}
+
+/// an emulator stopped on reattach because no lease holds it is no longer listed and frees its slot
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn an_emulator_stopped_on_reattach_frees_its_slot() {
     let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
     let host = h.make(DeviceHostKind::Box);
     h.prepare(&host).await.unwrap();
@@ -361,11 +431,147 @@ async fn a_reaped_emulator_stays_listed_until_the_next_prepare() {
     let pid = h.pid_of(&booted.device_id).await;
     h.leases.borrow_mut().clear();
     h.prepare(&host).await.unwrap();
-    assert!(wait_for_exit(pid, 5_000, None, None).await.unwrap(), "the unheld emulator was stopped");
-    assert_eq!(host.capacity().used, 1);
-    h.prepare(&host).await.unwrap();
+    assert!(wait_for_exit(pid, 5_000, None, None).await.unwrap());
     assert_eq!(host.capacity().used, 0);
+    assert!(!host.list_devices(None).await.unwrap().iter().any(|device| device.booted));
     host.teardown().await.unwrap();
+}
+
+/// an emulator that dies by itself is no longer listed and frees its slot; a link lost while it is checked keeps it
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn an_emulator_that_dies_by_itself_frees_its_slot() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    h.prepare(&host).await.unwrap();
+    let booted = h.boot(&host, "held").await;
+    let pid = h.pid_of(&booted.device_id).await;
+    let exec = h.r#box.connection.exec.borrow().clone();
+    let lost = Rc::new(Cell::new(true));
+    let (cut, stat) = (lost.clone(), format!("/proc/{pid}/stat"));
+    h.r#box.connection.exec.replace(Rc::new(move |mut spec| {
+        // A link lost while a program runs reads as its SIGHUP.
+        if cut.get() && spec.args.first() == Some(&stat) {
+            spec.command = "/bin/sh".to_owned();
+            spec.args = vec!["-c".to_owned(), "kill -HUP $$".to_owned()];
+        }
+        exec(spec)
+    }));
+    host.sample().await;
+    assert_eq!(host.capacity().used, 1);
+    lost.set(false);
+    rt::process::kill(pid, rt::process::SIGKILL).unwrap();
+    assert!(wait_for_exit(pid, 5_000, None, None).await.unwrap());
+    host.sample().await;
+    assert_eq!(host.capacity().used, 0);
+    assert!(!host.list_devices(None).await.unwrap().iter().any(|device| device.booted));
+    host.teardown().await.unwrap();
+}
+
+/// an idle machine's agent-device daemon is not started again by a check while it is stopped
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn an_idle_machines_agent_device_daemon_is_not_started_again_by_a_check() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    h.prepare(&host).await.unwrap();
+    let checking: Rc<RefCell<Option<rt::Promise<()>>>> = Rc::default();
+    let (exec, checked, checks) = (h.r#box.connection.exec.borrow().clone(), checking.clone(), Rc::downgrade(&host));
+    h.r#box.connection.exec.replace(Rc::new(move |spec| {
+        if spec.args.windows(2).any(|args| args == ["daemon", "stop"])
+            && let Some(host) = checks.upgrade()
+        {
+            checked.replace(Some(rt::spawn(async move { host.check_agent_device().await })));
+        }
+        exec(spec)
+    }));
+    host.stop_helpers().await.unwrap();
+    checking.take().expect("the daemon is stopped").await;
+    assert_eq!(host.agent_device_config_path(), None);
+    host.teardown().await.unwrap();
+}
+
+/// a link lost before an emulator no lease holds is stopped leaves it to the next prepare
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn a_link_lost_before_the_stop_leaves_it_to_the_next_prepare() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let first = h.make(DeviceHostKind::Box);
+    h.prepare(&first).await.unwrap();
+    let booted = h.boot(&first, "ended").await;
+    let pid = h.pid_of(&booted.device_id).await;
+    first.dispose().await.unwrap();
+    h.leases.borrow_mut().clear();
+    let connection = h.r#box.connection.clone();
+    let write_file = connection.write_file.borrow().clone();
+    let lost = Cell::new(false);
+    let link = Rc::downgrade(&connection);
+    connection.write_file.replace(Rc::new(move |path, data, options| {
+        let drops = path.ends_with("/android-host.json") && !lost.replace(true);
+        let (written, link) = (write_file(path, data, options), link.clone());
+        Box::pin(async move {
+            written.await?;
+            if let Some(link) = link.upgrade().filter(|_| drops) {
+                link.set_connected(false);
+            }
+            Ok(())
+        })
+    }));
+    let second = h.make(DeviceHostKind::Box);
+    h.prepare(&second).await.unwrap_err();
+    connection.set_connected(true);
+    h.prepare(&second).await.unwrap();
+    assert!(wait_for_exit(pid, 5_000, None, None).await.unwrap());
+    assert_eq!(second.capacity().used, 0);
+    second.teardown().await.unwrap();
+}
+
+/// the device tools' checks read working while they install
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn the_tools_checks_read_working_while_they_install() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    h.prepare(&host).await.unwrap();
+    let package = join(&[&h.r#box.root, "tools", "node_modules", "agent-device", "package.json"]);
+    fs::write_file(&package, r#"{"name":"agent-device","version":"0.0.0"}"#).await.unwrap();
+    let cancel = AbortController::new();
+    let working: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (seen, watched, abort) = (working.clone(), host.clone(), cancel.clone());
+    let on_progress: ProgressFn = Rc::new(move |progress| {
+        if progress.step == "tools" && progress.state == DeviceHostProgressState::Running {
+            let checks = watched.readiness().checks.into_iter().filter(|check| check.state == DeviceReadinessState::Working);
+            seen.replace(checks.map(|check| check.id).collect());
+            abort.abort();
+        }
+    });
+    assert!(host.prepare(h.link(), &cancel.signal(), Some(on_progress)).await.is_err());
+    working.borrow_mut().sort();
+    assert_eq!(*working.borrow(), ["tool:agent-device", "tool:expo-device-hub"]);
+    host.teardown().await.unwrap();
+}
+
+/// torn down while it prepares, ends the prepare and leaves no helper running
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn torn_down_while_it_prepares_ends_the_prepare_and_leaves_no_helper_running() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    let teardown: Rc<RefCell<Option<Promise<()>>>> = Rc::default();
+    let (stopping, watched) = (teardown.clone(), host.clone());
+    let on_progress: ProgressFn = Rc::new(move |progress| {
+        if progress.step == "hub" && progress.state == DeviceHostProgressState::Done && stopping.borrow().is_none() {
+            let host = watched.clone();
+            *stopping.borrow_mut() = Some(rt::spawn(async move { host.teardown().await.unwrap() }));
+        }
+    });
+    let error = host.prepare(h.link(), &signal(), Some(on_progress)).await.unwrap_err();
+    assert_eq!(error.downcast_ref::<DeviceError>().unwrap().code, Code::Cancelled);
+    let teardown = teardown.take().unwrap();
+    teardown.await;
+    assert_eq!((host.hub_origin(), host.agent_device_config_path()), (None, None));
+    let error = h.prepare(&host).await.unwrap_err();
+    assert!(error.message().contains("no longer a device host"), "{error}");
 }
 
 /// fails at once without KVM (the box record's report or the probe), naming the reason

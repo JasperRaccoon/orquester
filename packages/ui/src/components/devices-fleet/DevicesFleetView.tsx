@@ -1,5 +1,5 @@
 /**
- * The Devices fleet view (devices phase 2 §2.9): a server-level view, beside Knowledge, of every
+ * The Devices fleet view: a server-level view, beside Knowledge, of every
  * leased device — grouped under its host's row, each with a ~1 fps thumbnail polled only while
  * on screen — and the pool's header. It reads the devices store (hosts, leases, the pool summary
  * from `devices.pool`, settings, action logs) and loads it once more when it opens before the
@@ -14,7 +14,7 @@ import { AlertTriangle, Loader2, RotateCw, TabletSmartphone } from "lucide-react
 import type { DeviceLeaseSummary } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { useNow } from "../../lib/boxes/hooks";
 import { useDevicesLoaded, useDevicesState } from "../../lib/devices/hooks";
 import { devicesStore, loadDeviceActions, loadDevices } from "../../lib/devices/store";
@@ -132,7 +132,7 @@ export const DevicesFleetView: React.FC<DevicesFleetViewProps> = ({ thumbnailDep
     setRetrying(true);
     loadDevices(api)
       .then(() => setLoadError(null))
-      .catch((error: unknown) => setLoadError(boxesErrorText(error, "The daemon did not answer.")))
+      .catch((error: unknown) => setLoadError(errorText(error, "The daemon did not answer.")))
       .finally(() => setRetrying(false));
   }, [api]);
   // The store loads with the plugin; one more try when the view opens before it has.
@@ -140,13 +140,27 @@ export const DevicesFleetView: React.FC<DevicesFleetViewProps> = ({ thumbnailDep
     if (!devicesStore.getState().leases) load();
   }, [load]);
 
-  // Each card's action log loads once, when it first comes on screen; events extend it after.
+  // Each card's action log loads once, when it first comes on screen; events extend it after. A
+  // failed load is asked again from the card, or when the card comes back on screen.
   const askedActions = React.useRef(new Set<string>());
-  const onVisible = React.useCallback(
+  const [failedActions, setFailedActions] = React.useState<ReadonlySet<string>>(new Set());
+  const loadActions = React.useCallback(
     (leaseId: string) => {
       if (!api || askedActions.current.has(leaseId) || devicesStore.getState().actions[leaseId]) return;
+      const setFailed = (failed: boolean) =>
+        setFailedActions((current) => {
+          if (current.has(leaseId) === failed) return current;
+          const next = new Set(current);
+          if (failed) next.add(leaseId);
+          else next.delete(leaseId);
+          return next;
+        });
       askedActions.current.add(leaseId);
-      void loadDeviceActions(api, leaseId).catch(() => undefined);
+      setFailed(false);
+      loadDeviceActions(api, leaseId).catch(() => {
+        askedActions.current.delete(leaseId);
+        setFailed(true);
+      });
     },
     [api]
   );
@@ -184,11 +198,12 @@ export const DevicesFleetView: React.FC<DevicesFleetViewProps> = ({ thumbnailDep
                         host={group.host}
                         sharers={sharers}
                         chat={chatRef(lease.threadId, sessions, agents)}
-                        lastAction={lastAction(actions[lease.id])}
+                        lastAction={actions[lease.id] ? lastAction(actions[lease.id]) : undefined}
+                        actionsFailed={failedActions.has(lease.id)}
                         thumbnail={thumb.request}
                         thumbnailUnavailable={thumb.unavailable}
                         now={now}
-                        onVisible={onVisible}
+                        loadActions={loadActions}
                         thumbnailDeps={thumbnailDeps}
                       />
                     );

@@ -28,6 +28,7 @@ import { DeviceService } from "../service.ts";
 import { DeviceLeaseStore, DeviceSettingsStore } from "../store.ts";
 import { createDeviceToolchain } from "../toolchain/index.ts";
 import { execFile } from "./exec.ts";
+import { log, logger, timed } from "./it-support.ts";
 import { listProcStats, processMatches } from "./procs.ts";
 
 const appDir = process.argv[2];
@@ -39,23 +40,12 @@ if (!appDir || !appDir.startsWith("/var/lib/orquester/tmp/")) {
 const profile = deviceProfile(profileId);
 if (!profile || profile.platform !== "android") throw new Error(`${profileId} is not an Android profile`);
 
-const started = Date.now();
-const t = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
-const log = (...parts: unknown[]) => console.log(`[${t()}]`, ...parts);
-const logger = { info: (...a: unknown[]) => log("info", ...a), warn: (...a: unknown[]) => log("warn", ...a), error: (...a: unknown[]) => log("error", ...a) };
 const settings: DevicesSettings = { ...DEFAULT_DEVICES_SETTINGS, android: { ...DEFAULT_DEVICES_SETTINGS.android, enabled: true, profiles: [profileId] } };
 const leases: StoredDeviceLease[] = [];
 const ctx = { settings: () => settings, activeLeases: () => leases };
 const signal = AbortSignal.timeout(15 * 60_000);
 
-async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
-  const at = Date.now();
-  const result = await fn();
-  log(`${label}: ${((Date.now() - at) / 1000).toFixed(1)} s`);
-  return result;
-}
-
-const toolchain = createDeviceToolchain({ appDir, env: process.env, logger });
+const toolchain = createDeviceToolchain({ appDir, env: process.env });
 const reuse = process.env.ORQ_IT_SDK;
 if (reuse) {
   await mkdir(toolchain.layout.devices, { recursive: true, mode: 0o700 });

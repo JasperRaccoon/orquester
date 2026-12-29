@@ -1,6 +1,6 @@
 /**
- * Session tools — result helpers. A handler returns one of these; nothing
- * else builds a `CallToolResult` by hand.
+ * Session tools — result helpers for images, coded errors, a daemon that is
+ * down and a cancelled call.
  *
  * The JSON form is the external `/mcp` server's (`../mcp/result.ts` `ok`): the
  * object as text AND as `structuredContent`, capped at 60 000 bytes. The text
@@ -12,13 +12,6 @@
 import { ToolError } from "../mcp/errors.ts";
 import { ok, toSafeToolError } from "../mcp/result.ts";
 import type { SessionToolResult } from "./contract.ts";
-
-export { ToolError };
-
-/** A JSON result: `value` as text and as `structuredContent` (60 000-byte cap, `ok`). */
-export function jsonResult(value: Record<string, unknown>): SessionToolResult {
-  return ok(value);
-}
 
 /** One image, inline. */
 export interface SessionToolImage {
@@ -49,7 +42,7 @@ export function errorResult(code: string, message: string): SessionToolResult {
 }
 
 /**
- * The text a call answers with while the daemon cannot be reached (§1.1): an
+ * The text a call answers with while the daemon cannot be reached: an
  * error result the agent can act on, never a crash or a hang.
  */
 export const DAEMON_UNAVAILABLE_MESSAGE = "Orquester is restarting; retry in a few seconds.";

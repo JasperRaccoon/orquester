@@ -9,6 +9,7 @@
  */
 
 import React from "react";
+import { listenerSet } from "../../lib/listeners";
 
 export type SidebarView = "projects" | "workflows" | "profile";
 
@@ -35,29 +36,22 @@ function saveSidebarView(view: SidebarView): void {
 }
 
 let current: SidebarView | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 function sidebarView(): SidebarView {
   if (current === null) current = loadSidebarView();
   return current;
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
 export function setSidebarView(view: SidebarView): void {
   if (sidebarView() === view) return;
   current = view;
   saveSidebarView(view);
-  for (const listener of [...listeners]) listener();
+  listeners.emit();
 }
 
 export function useSidebarView(): SidebarView {
-  return React.useSyncExternalStore(subscribe, sidebarView, sidebarView);
+  return React.useSyncExternalStore(listeners.subscribe, sidebarView, sidebarView);
 }
 
 /* ── Panel visibility ───────────────────────────────────────────────────── */
@@ -109,7 +103,7 @@ export function activityClick(state: SidebarPanelState, clicked: SidebarView, ov
 
 let collapsed: boolean | null = null;
 let overlayOpen = false;
-const panelListeners = new Set<() => void>();
+const panelListeners = listenerSet();
 
 function loadCollapsed(): boolean {
   try {
@@ -128,17 +122,6 @@ function sidebarOverlayOpen(): boolean {
   return overlayOpen;
 }
 
-function subscribePanel(listener: () => void): () => void {
-  panelListeners.add(listener);
-  return () => {
-    panelListeners.delete(listener);
-  };
-}
-
-function notifyPanel(): void {
-  for (const listener of [...panelListeners]) listener();
-}
-
 export function setSidebarCollapsed(next: boolean): void {
   if (sidebarCollapsed() === next) return;
   collapsed = next;
@@ -147,21 +130,21 @@ export function setSidebarCollapsed(next: boolean): void {
   } catch {
     /* in memory only */
   }
-  notifyPanel();
+  panelListeners.emit();
 }
 
 export function setSidebarOverlayOpen(next: boolean): void {
   if (overlayOpen === next) return;
   overlayOpen = next;
-  notifyPanel();
+  panelListeners.emit();
 }
 
 export function useSidebarCollapsed(): boolean {
-  return React.useSyncExternalStore(subscribePanel, sidebarCollapsed, sidebarCollapsed);
+  return React.useSyncExternalStore(panelListeners.subscribe, sidebarCollapsed, sidebarCollapsed);
 }
 
 export function useSidebarOverlayOpen(): boolean {
-  return React.useSyncExternalStore(subscribePanel, sidebarOverlayOpen, sidebarOverlayOpen);
+  return React.useSyncExternalStore(panelListeners.subscribe, sidebarOverlayOpen, sidebarOverlayOpen);
 }
 
 /** The activity bar's view buttons: {@link activityClick} applied to the live state. */

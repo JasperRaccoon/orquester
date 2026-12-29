@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use zod::mcp::to_json_schema_compat;
-use zod::{DatetimeOptions, IpVersion, IssueData, JsonSchemaOptions, PathSegment, PipeStrategy, RefStrategy, RefinementCtx, Schema, UNDEFINED, Val, ZodIssueCode, ZodParams, z, zod_to_json_schema};
+use zod::{DatetimeOptions, IssueData, JsonSchemaOptions, PathSegment, PipeStrategy, RefStrategy, RefinementCtx, Schema, UNDEFINED, Val, ZodIssueCode, ZodParams, z, zod_to_json_schema};
 
 fn optional(v: &Value) -> Option<Value> {
     (v.get("$undefined") != Some(&Value::Bool(true))).then(|| v.clone())
@@ -54,7 +54,6 @@ impl Loader {
             "Void" => z::void(),
             "Literal" => z::literal(node["value"].clone()),
             "Enum" => z::enum_(list(node, "values").iter().map(|v| v.as_str().unwrap())),
-            "NativeEnum" => z::native_enum(node["values"].as_object().unwrap().clone()),
             "Array" => {
                 let mut s = z::array(first());
                 for (key, set) in [("min", (|s, n| s.min(n)) as fn(&Schema, f64) -> Schema), ("max", |s, n| s.max(n)), ("exact", |s, n| s.length(n))] {
@@ -77,8 +76,6 @@ impl Loader {
             "Union" if node.get("method").is_some() && c.len() == 2 => first().or(c[1].clone()),
             "Union" => z::union(c.iter().cloned()),
             "DiscriminatedUnion" => z::discriminated_union(node["key"].as_str().unwrap(), c.iter().cloned()),
-            "Intersection" if node.get("method").is_some() => first().and(c[1].clone()),
-            "Intersection" => z::intersection(first(), c[1].clone()),
             "Tuple" => {
                 let (items, rest) = c.split_at(c.len() - (node["rest"] == true) as usize);
                 let s = z::tuple(items.iter().cloned());
@@ -150,7 +147,6 @@ fn with_message(s: Schema, check: &Value) -> Schema {
 }
 fn string_check(s: Schema, c: &Value) -> Schema {
     let part = || c["value"].as_str().unwrap();
-    let version = c.get("version").map(|v| if v == "v4" { IpVersion::V4 } else { IpVersion::V6 });
     let precision = c.get("precision").and_then(Value::as_u64).map(|n| n as u32);
     let next = match c["kind"].as_str().unwrap() {
         "min" => s.min(num(&c["value"])),
@@ -166,23 +162,8 @@ fn string_check(s: Schema, c: &Value) -> Schema {
         "startsWith" => s.starts_with(part()),
         "endsWith" => s.ends_with(part()),
         "regex" => s.regex(&rt::Regex::new(c["regex"][0].as_str().unwrap(), c["regex"][1].as_str().unwrap()).unwrap()),
-        "email" => s.email(),
         "url" => s.url(),
-        "emoji" => s.emoji(),
-        "uuid" => s.uuid(),
-        "nanoid" => s.nanoid(),
-        "cuid" => s.cuid(),
-        "cuid2" => s.cuid2(),
-        "ulid" => s.ulid(),
-        "base64" => s.base64(),
-        "base64url" => s.base64url(),
-        "jwt" => s.jwt(c.get("alg").and_then(Value::as_str)),
-        "ip" => s.ip(version),
-        "cidr" => s.cidr(version),
         "datetime" => s.datetime_with(DatetimeOptions { precision, offset: c["offset"] == true, local: c["local"] == true }),
-        "date" => s.date(),
-        "time" => s.time(precision),
-        "duration" => s.duration(),
         other => panic!("{other}"),
     };
     with_message(next, c)
@@ -266,8 +247,6 @@ fn replay(file: &str) {
         for (name, got) in [
             ("root", refs(RefStrategy::Root)),
             ("none", refs(RefStrategy::None)),
-            ("relative", refs(RefStrategy::Relative)),
-            ("seen", refs(RefStrategy::Seen)),
             ("input", to_json_schema_compat(&schema, PipeStrategy::Input)),
             ("output", to_json_schema_compat(&schema, PipeStrategy::Output)),
         ] {

@@ -30,7 +30,19 @@ fn reads_a_nested_data_tool_use_id_too() {
     assert_eq!(ids(&rows), ["complete"]);
 }
 
-/// snapshot tool updates (§5.6): drops an update a LATER completion in the same turn supersedes
+/// stable nested tool-call identity: reads a toolCallId where there is no toolUseId
+#[test]
+fn reads_a_tool_call_id_where_there_is_no_tool_use_id() {
+    let rows = project_snapshot_activities(&[
+        activity("u1", "tool.updated", json!({ "toolCallId": "c1" })),
+        activity("u2", "tool.updated", json!({ "data": { "toolCallId": "c2" } })),
+        activity("d1", "tool.completed", json!({ "toolCallId": "c1" })),
+        activity("d2", "tool.completed", json!({ "data": { "toolCallId": "c2" } })),
+    ]);
+    assert_eq!(ids(&rows), ["d1", "d2"]);
+}
+
+/// snapshot tool updates: drops an update a LATER completion in the same turn supersedes
 #[test]
 fn drops_an_update_a_later_completion_supersedes() {
     let kept = project_snapshot_activities(&[
@@ -44,7 +56,7 @@ fn drops_an_update_a_later_completion_supersedes() {
     assert_eq!(ids(&kept), ["d1", "d2", "u3"]);
 }
 
-/// snapshot tool updates (§5.6): does not drop across turns
+/// snapshot tool updates: does not drop across turns
 #[test]
 fn does_not_drop_across_turns() {
     let kept = project_snapshot_activities(&[
@@ -54,7 +66,7 @@ fn does_not_drop_across_turns() {
     assert_eq!(kept.len(), 2);
 }
 
-/// snapshot tool updates (§5.6): falls back to the itemType/label/detail triple, normalising a trailing 'complete'
+/// snapshot tool updates: falls back to the itemType/label/detail triple, normalising a trailing 'complete'
 #[test]
 fn falls_back_to_the_item_type_label_detail_triple() {
     let update = activity("u1", "tool.updated", json!({ "itemType": "command_execution", "title": "Run tests", "detail": "pnpm test" }));
@@ -63,7 +75,7 @@ fn falls_back_to_the_item_type_label_detail_triple() {
     assert_eq!(ids(&project_snapshot_activities(&[update, completion])), ["d1"]);
 }
 
-/// snapshot context usage (§5.6): keeps only the newest resolvable row per turn
+/// snapshot context usage: keeps only the newest resolvable row per turn
 #[test]
 fn keeps_only_the_newest_resolvable_row_per_turn() {
     let kept = project_snapshot_activities(&[
@@ -75,7 +87,7 @@ fn keeps_only_the_newest_resolvable_row_per_turn() {
     assert_eq!(ids(&kept), ["c2", "c3", "t1"]);
 }
 
-/// snapshot context usage (§5.6): a malformed row passes through and never shadows a valid earlier one
+/// snapshot context usage: a malformed row passes through and never shadows a valid earlier one
 #[test]
 fn a_malformed_row_passes_through_and_never_shadows() {
     let kept = project_snapshot_activities(&[

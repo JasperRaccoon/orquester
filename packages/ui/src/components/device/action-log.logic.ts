@@ -4,7 +4,9 @@
  * back, oldest first, with times, actors and failures; plus the windowing the drawer virtualizes with.
  */
 
-import type { DeviceActionEntry, DeviceActor } from "@orquester/api";
+import { oneLine, type DeviceActionEntry, type DeviceActor } from "@orquester/api";
+
+import { clock } from "../../lib/desktops/handoff.logic";
 
 /** Something this panel did, logged locally (the daemon may not record panel input). */
 export interface LocalDeviceAction {
@@ -28,16 +30,6 @@ export interface ActionLogRow {
   failed: boolean;
   /** Why it failed, in one line. */
   error: string | null;
-}
-
-function clock(at: number): string {
-  const date = new Date(at);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 /** The log as the drawer lists it: merged, de-duplicated by id, ordered by time (stable). */

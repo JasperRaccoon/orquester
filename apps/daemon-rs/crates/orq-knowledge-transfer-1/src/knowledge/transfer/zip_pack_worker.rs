@@ -3,7 +3,8 @@
 //! The zip writer's worker (`ZipFileWriter::add_many` starts one per call): reads and deflates the files several at a time, then writes the
 //! batch's records into the zip at the next offsets in one write, in the order given. Answers the new offset and the central directory
 //! records; the main thread only writes the end of the zip.
-use super::zip_writer::{END_RECORDS_MAX, ZipEntryRecords, ZipItem, ZipPackReply, ZipPackRequest, ZipTooLargeError, zip_entry_records};
+use super::zip_writer::{END_RECORDS_MAX, ZipItem, ZipPackReply, ZipPackRequest, ZipTooLargeError, write_all_at};
+use orq_root_3::zip_records::{ZipEntryRecords, zip_entry_records};
 use orq_root_5::ts_worker::WorkerPort;
 use rt::fs::{FileHandle, open, read_file};
 use rt::zlib::{self, ZlibOptions};
@@ -51,7 +52,7 @@ async fn pack_into(file: &FileHandle, request: ZipPackRequest) -> Result<ZipPack
         let mut records: Vec<u8> = Vec::new();
         for entry in prepared.into_iter().flatten() {
             let at = offset + records.len() as i64;
-            let ZipEntryRecords { record, central } = zip_entry_records(&entry.name, &entry.data, &entry.deflated, at, stamp)?;
+            let ZipEntryRecords { record, central } = zip_entry_records(&entry.name, &entry.data, &entry.deflated, at, stamp, 0o644)?;
             // The end records are counted too: the finished file never passes the limit.
             if at + record.len() as i64 + central_bytes + (centrals.len() + central.len()) as i64 + END_RECORDS_MAX > max_bytes {
                 return Err(ZipTooLargeError { max_bytes }.into());
@@ -61,9 +62,8 @@ async fn pack_into(file: &FileHandle, request: ZipPackRequest) -> Result<ZipPack
             entries += 1;
         }
         if !records.is_empty() {
-            let written = records.len() as i64;
-            file.write(records, Some(offset)).await?;
-            offset += written;
+            write_all_at(file, &records, offset).await?;
+            offset += records.len() as i64;
         }
     }
     Ok(ZipPackReply::Packed { offset, centrals, entries })

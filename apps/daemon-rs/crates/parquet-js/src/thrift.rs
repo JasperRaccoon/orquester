@@ -1,5 +1,5 @@
 //! Thrift's compact protocol (`thrift.js`).
-use crate::reader::{MAX_DEPTH, Reader, array_length, bad_array, not_bytes, too_deep, undefined_read};
+use crate::reader::{MAX_DEPTH, Reader, array_length, bad_array, not_bytes, too_deep};
 use bytes::Bytes;
 use rt_core::{Error, Result};
 use std::collections::BTreeMap;
@@ -155,7 +155,7 @@ impl FieldsExt for Fields {
         }
     }
     fn required_list(&self, id: i32, what: &str) -> Result<&[Thrift]> {
-        self.list(id, what)?.ok_or_else(|| undefined_read("map"))
+        self.list(id, what)?.ok_or_else(|| Error::undefined_read("map"))
     }
     fn ints(&self, id: i32) -> Option<Vec<i64>> {
         if let Thrift::List(l) = self.get(&id)? { Some(l.iter().filter_map(Thrift::int).collect()) } else { None }

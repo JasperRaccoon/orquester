@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/gates/decider-agent.ts
 //!
-//! Gates (spec 2026-11-10 §6.3): the reviewer agent. It runs on the agent block's own machinery: the agent executor, handed a
+//! Gates: the reviewer agent. It runs on the agent block's own machinery: the agent executor, handed a
 //! synthetic agent node built from the gate's decider (its chain, accounts, Agent Profile, unattended, `maxMinutes` = what is left of
 //! the agent phase) under the gate's own node id, so its chat's owner names the gate's node. The executor's agent wait is kept inside
 //! the gate's (`GateWait::agent`), so a restart resumes the reviewer exactly like an agent block. The one reminder is a follow-up turn
@@ -8,6 +8,7 @@
 //! pass the reviewer gets the gate's `ctx.loop`, so the loop's session option applies.
 use super::prompts::{reviewer_prompt, reviewer_reminder};
 use async_trait::async_trait;
+use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AgentChainEntry, AgentPrompt, ExpressionContext, ExpressionNodeState, RenderResult, RenderValueResult, WORKFLOW_LIMITS, WorkflowGateState,
     WorkflowNode,
@@ -32,13 +33,12 @@ pub struct ReviewerDecider {
     pub prompt: AgentPrompt,
     pub chain: Vec<AgentChainEntry>,
     pub profile_id: Option<String>,
-    pub max_minutes: i64,
 }
 impl ReviewerDecider {
     /// The decider, when it is an agent (TS: `decider.kind === "agent"`).
     pub fn of(decider: &WorkflowGateDecider) -> Option<Self> {
-        let WorkflowGateDecider::Agent { prompt, chain, profile_id, max_minutes, .. } = decider else { return None };
-        Some(Self { prompt: prompt.clone(), chain: chain.clone(), profile_id: profile_id.clone(), max_minutes: *max_minutes })
+        let WorkflowGateDecider::Agent { prompt, chain, profile_id, .. } = decider else { return None };
+        Some(Self { prompt: prompt.clone(), chain: chain.clone(), profile_id: profile_id.clone() })
     }
 }
 
@@ -160,6 +160,9 @@ impl NodeExecutionHost for ReviewerHost {
         };
         (self.0.persist)(wait).await
     }
+    fn own_redact_secrets(&self, template: Option<&str>) -> IndexMap<String, String> {
+        self.0.ctx.own_redact_secrets(template)
+    }
     fn update(&self, patch: NodeRunPatch) {
         if (self.0.settled)() {
             return;
@@ -187,7 +190,7 @@ pub async fn run_reviewer(input: ReviewerRunInput) -> Result<NodeResult> {
         node: Rc::new(node),
         signal: input.signal.clone(),
         timeout_ms: max_minutes as f64 * 60_000.0,
-        // A gate a loop runs again (spec 2026-11-10 §7.3): its reviewer follows the loop's session option like an agent block of the reset
+        // A gate a loop runs again: its reviewer follows the loop's session option like an agent block of the reset
         // set, `continue` in its previous pass's chat (the gate block's recorded `session_id`), else a new chat with the previous pass's
         // decision. Not the reminder: that turn always goes into this pass's own chat.
         r#loop: ctx.r#loop.clone().filter(|_| input.mode == ReviewerMode::New),

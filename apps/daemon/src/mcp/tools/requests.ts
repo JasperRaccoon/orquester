@@ -1,7 +1,7 @@
-// Catalog family module `requests` (Provider requests: respond_to_request) — owned by plan Task 7 (unified MCP, Wave 3;
-// design 2026-10-15 §4 row 17, §4.1, D-21). It answers PROVIDER requests only — the questions and tool approvals in the
-// thread snapshot. Orquester cards (tool approvals, boundary and secret cards, an older build's toolset cards) have their own ids, are never in
-// that snapshot, and are answered only on their card route (§7.3, §12.1): an id of one is not found here.
+// Catalog family module `requests` (Provider requests: respond_to_request) (unified MCP).
+// It answers PROVIDER requests only — the questions and tool approvals in the thread snapshot. Orquester
+// cards (tool approvals, boundary and secret cards, an older build's toolset cards) have their own ids,
+// are never in that snapshot, and are answered only on their card route: an id of one is not found here.
 import { resolve } from "node:path";
 import { z } from "zod";
 import type { ApprovalDecision, AttachmentRef } from "@orquester/api/agent-chat";
@@ -50,7 +50,7 @@ interface Batch { q: Q; files: readonly AttachmentInput[] }
 
 const nameOf = (q: Q): string => q.header || q.question;
 
-/** Resolve each key to its question, by index: an exact id wins over a 1-based index (spec §7.5); unknown keys and a question named twice are reported, never guessed. */
+/** Resolve each key to its question, by index: an exact id wins over a 1-based index; unknown keys and a question named twice are reported, never guessed. */
 function byQuestion<T>(map: Record<string, T> | undefined, questions: readonly Q[], unknown: Set<string>, errors: string[]): Map<number, T> {
   const out = new Map<number, T>();
   for (const [key, value] of Object.entries(map ?? {})) {
@@ -72,7 +72,7 @@ function optionValue(q: Q, text: string): string | undefined {
 /** "", whitespace or [] is the GUI's unanswered state; files alone then answer the question, as "". */
 const isBlank = (raw: Answer): boolean => (Array.isArray(raw) ? raw : [raw]).every((s) => !s.trim());
 
-/** Encode one non-blank answer exactly as the GUI card does (spec §7.5): an option's value ?? label, several on multiSelect, else the custom text. */
+/** Encode one non-blank answer exactly as the GUI card does: an option's value ?? label, several on multiSelect, else the custom text. */
 function encodeAnswer(q: Q, raw: Answer): { value: Answer } | { error: string } {
   const notOptions = (texts: readonly string[], hint = "") => ({ error: `${quoteValues(texts)} ${texts.length === 1 ? "is not an option" : "are not options"} of "${nameOf(q)}". Options: ${q.options.map((o) => o.label).join(", ")}.${hint}` });
   if (q.multiSelect) {
@@ -96,7 +96,7 @@ function encodeAnswer(q: Q, raw: Answer): { value: Answer } | { error: string } 
 }
 
 /**
- * Every question's files in ONE upload call, which validates them all before sending any (§8), so a bad file anywhere
+ * Every question's files in ONE upload call, which validates them all before sending any, so a bad file anywhere
  * leaves nothing uploaded. The refs come back in input order and are sliced back per question.
  */
 async function uploadAll(api: DaemonApi, caller: ToolCaller, sessionId: string, batches: readonly Batch[]): Promise<Record<string, AttachmentRef[]>> {
@@ -131,13 +131,13 @@ function pointAtQuestion(error: ToolError, batches: readonly Batch[]): ToolError
 
 type AnswerArgs = { sessionId: string; requestId?: string; answers: Record<string, Answer>; attachments?: Record<string, AttachmentInput[]> };
 
-/** Answer a pending question, every question at once (the pre-catalog answer_question). */
+/** Answer a pending question, every question at once. */
 async function answer(api: DaemonApi, args: AnswerArgs, caller: ToolCaller): Promise<Record<string, unknown>> {
   const chat = caller.kind === "thread";
   await requireChatSession(api, args.sessionId);
   const snap = await readThread(api, args.sessionId);
   const req = pick(pendingQuestionViews(snap), args.requestId, "question");
-  // A secret question asks the USER for a secret: no secret value passes through a chat agent (§12.5, D-11).
+  // A secret question asks the USER for a secret: no secret value passes through a chat agent.
   if (chat && req.questions.some((q) => q.isSecret)) {
     throw new ToolError("PERMISSION_DENIED", `Question "${req.requestId}" asks for a secret: only the user answers it, in that chat's tab.`);
   }
@@ -170,13 +170,13 @@ async function answer(api: DaemonApi, args: AnswerArgs, caller: ToolCaller): Pro
   }
   if (missing.length) errors.push(`Every question must be answered. Missing: ${missing.join(", ")}.`);
   if (errors.length) throw new ToolError("INVALID_ARGUMENT", errors.join(" "));
-  // Pass 2 uploads every file in question order, in one call that validates them all first, before the command (§8.3).
+  // Pass 2 uploads every file in question order, in one call that validates them all first, before the command.
   const attachmentsByQuestionId = await uploadAll(api, caller, args.sessionId, batches);
   const { seq } = await sendCommand(api, args.sessionId, "answer", { requestId: req.requestId, answers, ...(Object.keys(attachmentsByQuestionId).length ? { attachmentsByQuestionId } : {}) });
   return { seq, session: await chatDetail(api, args.sessionId) };
 }
 
-/** Close a dismissible question without answering it (the pre-catalog dismiss_question). */
+/** Close a dismissible question without answering it. */
 async function dismiss(api: DaemonApi, args: { sessionId: string; requestId?: string }): Promise<Record<string, unknown>> {
   await requireChatSession(api, args.sessionId);
   const snap = await readThread(api, args.sessionId);
@@ -186,7 +186,7 @@ async function dismiss(api: DaemonApi, args: { sessionId: string; requestId?: st
   return { seq, session: await chatDetail(api, args.sessionId) };
 }
 
-/** Decide a provider tool approval with one of its offered decisions (the pre-catalog resolve_approval). External only. */
+/** Decide a provider tool approval with one of its offered decisions. External only. */
 async function decide(api: DaemonApi, args: { sessionId: string; requestId?: string; decision: ApprovalDecision }): Promise<Record<string, unknown>> {
   await requireChatSession(api, args.sessionId);
   const snap = await readThread(api, args.sessionId);
@@ -265,19 +265,18 @@ const respondToRequest = defineTool({
       ] }
     ),
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const problem = responseProblem(args);
     if (problem) throw new ToolError("INVALID_ARGUMENT", problem);
     const result =
       args.decision !== undefined
-        ? await decide(api, { sessionId: args.sessionId, ...(args.requestId !== undefined ? { requestId: args.requestId } : {}), decision: args.decision })
+        ? await decide(api, { ...args, decision: args.decision })
         : args.dismiss
-          ? await dismiss(api, { sessionId: args.sessionId, ...(args.requestId !== undefined ? { requestId: args.requestId } : {}) })
-          : await answer(api, { sessionId: args.sessionId, ...(args.requestId !== undefined ? { requestId: args.requestId } : {}), answers: args.answers!, ...(args.attachments !== undefined ? { attachments: args.attachments } : {}) }, caller);
+          ? await dismiss(api, args)
+          : await answer(api, { ...args, answers: args.answers! }, caller);
     if (caller.kind !== "thread") return result;
     const { summary, sessions } = await sessionAmongTabs(api, args.sessionId);
-    // The detail carries the target's words (its last reply, plan, requests): marked as another chat's data (§4.3).
+    // The detail carries the target's words (its last reply, plan, requests): marked as another chat's data.
     return { ...chatNotice(caller, args.sessionId), ...result, ...chatThreadRef(caller, sessions, summary) };
   }
 });

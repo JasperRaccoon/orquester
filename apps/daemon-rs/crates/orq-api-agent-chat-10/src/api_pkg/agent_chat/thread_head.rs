@@ -18,10 +18,9 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     PendingRequests, ThreadHead, ThreadItem, ThreadMessageItem, ThreadMessageKind, ThreadMessageRole, ThreadSnapshotPayload, Turn,
 };
 use orq_api_agent_chat_9::api_pkg::agent_chat::turns::started_turns;
-use rt::serde_ext::{lenient, lenient_vec};
+use rt::serde_ext::{lenient, lenient_int, lenient_int_opt, lenient_nullable, lenient_vec};
 use rt::{json, num, uri};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -76,28 +75,7 @@ pub struct ThreadHeadSettledTurn {
 // A head read over the wire is the answer of a host of another version, which TS casts: an odd field reads as its default and
 // never loses the whole head.
 
-/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
-fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
-    Ok(json::int(&Value::deserialize(d)?))
-}
-
-/// [`lenient_int_opt`] for a required count: any other shape is 0.
-fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
-    Ok(lenient_int_opt(d)?.unwrap_or_default())
-}
-
-/// `x?: T | null`: absent is `None`, null `Some(None)`; a value of the wrong shape is absent.
-fn lenient_nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Option<T>>, D::Error> {
-    Ok(json::from_value(Value::deserialize(d)?).ok())
-}
-
-const fn default_mode() -> InteractionMode {
-    InteractionMode::Default
-}
-
-fn mode_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<InteractionMode, D::Error> {
-    Ok(lenient::<D, Option<InteractionMode>>(d)?.unwrap_or(InteractionMode::Default))
-}
+rt::lenient_enum! { default_mode, mode_or_default: InteractionMode::Default }
 
 /// `GET …/head`. Field names a snapshot also has (`head`, `seq`, `pending`, `goal`) mean the same there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,12 +116,12 @@ pub struct ThreadHeadResponse {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub matched_turns: Option<Vec<Turn>>,
     /// Host-only (the host's live read; never derived from a snapshot): a context compaction is running, or turns are queued
-    /// behind one. A busy account switch is refused while it is (spec 2026-11-14 §3), before anything is stopped. Absent from
+    /// behind one. A busy account switch is refused while it is, before anything is stopped. Absent from
     /// an older host and when not compacting.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub compacting: bool,
     /// Host-only: the thread's adapter continues a goal across turns by itself (`AdapterGoalSupport`'s
-    /// `continues_across_turns`, Codex), so a Stop pauses an `active` goal (goals §5.6) and a busy account switch must resume
+    /// `continues_across_turns`, Codex), so a Stop pauses an `active` goal and a busy account switch must resume
     /// it. Absent from an older host and when not.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub goal_continues_across_turns: bool,
@@ -290,8 +268,9 @@ pub fn last_reply_of<'a>(source: impl Into<ThreadHeadSource<'a>>, max_chars: usi
     let turn = latest_settled_turn(source.turns)?;
     let turn_id = turn.turn_id.as_deref()?;
     let copies = repairs_re_emitted_assistant_copies(Some(source.head.adapter.as_str())).then(|| re_emitted_assistant_copies(source.items, None));
-    let (text, truncated) = cap_code_points(assistant_text_for_turn(source.items, turn_id, copies.as_ref()), max_chars);
-    Some(ThreadHeadReply { turn_id: turn_id.to_owned(), text, truncated, completed_at: turn.completed_at.clone() })
+    let answer = assistant_text_for_turn(source.items, turn_id, copies.as_ref());
+    let CappedText { text, truncated } = cap_code_points(&answer, max_chars as i64);
+    Some(ThreadHeadReply { turn_id: turn_id.to_owned(), text: text.to_owned(), truncated, completed_at: turn.completed_at.clone() })
 }
 
 /// The main agent's answer in a turn: its assistant messages, joined. A message the provider marked as commentary (Codex's
@@ -318,14 +297,20 @@ pub fn assistant_text_for_turn(items: &[ThreadItem], turn_id: &str, skip: Option
     own.iter().rev().find(|item| commentary(item)).map(|item| item.text.clone()).unwrap_or_default()
 }
 
-/// `text` in at most `max_chars` code points, and whether it was cut: the MCP's `cap_text` rule, so a reply cut here and cut
-/// again there by a smaller cap reads as one cut by the smaller cap alone.
-fn cap_code_points(mut text: String, max_chars: usize) -> (String, bool) {
-    let Some((end, _)) = text.char_indices().nth(max_chars) else {
-        return (text, false);
-    };
-    text.truncate(end);
-    (text, true)
+/// A prefix of a text, and whether anything was left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CappedText<'a> {
+    pub text: &'a str,
+    pub truncated: bool,
+}
+
+/// `text` in at most `max_chars` code points (a negative cap counts as 0). The MCP cuts its results with it too, so a reply cut
+/// here and again there by a smaller cap reads as cut by the smaller cap alone.
+pub fn cap_code_points(text: &str, max_chars: i64) -> CappedText<'_> {
+    match text.char_indices().nth(max_chars.max(0) as usize) {
+        Some((end, _)) => CappedText { text: &text[..end], truncated: true },
+        None => CappedText { text, truncated: false },
+    }
 }
 
 #[cfg(test)]

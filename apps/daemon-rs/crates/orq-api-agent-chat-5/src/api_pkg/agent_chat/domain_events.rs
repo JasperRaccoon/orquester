@@ -1,13 +1,13 @@
 //! Port of packages/api/src/agent-chat/domain-events.ts
 //!
-//! The persisted domain event union (spec §5.1), from T3 Code (MIT): `packages/contracts/src/orchestration.ts`
+//! The persisted domain event union, from T3 Code (MIT): `packages/contracts/src/orchestration.ts`
 //! (`OrchestrationEventType` + payloads), narrowed to the fourteen types this design persists.
 //!
 //! **Two event layers, not one.** `events.ndjson` holds these *domain* events, past-tense facts about the thread, not the
-//! adapter runtime union of §4.2 (`runtime_events`). Ingestion is a separate hop, so a provider capability can change
+//! adapter runtime union (`runtime_events`). Ingestion is a separate hop, so a provider capability can change
 //! without changing the persisted shape.
 //!
-//! **Rollback boundary (§8).** Rolling the deploy back rolls back code, never `<appdir>/daemon/agent/threads/`. Every shape
+//! **Rollback boundary.** Rolling the deploy back rolls back code, never `<appdir>/daemon/agent/threads/`. Every shape
 //! here therefore has to stay decodable by the build before it: add optional fields, never required ones, and never
 //! repurpose a name.
 //!
@@ -32,40 +32,16 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     CausedBy, CheckpointFile, CheckpointStatus, ThreadActivityItem, ThreadMessageKind, ThreadMessageRole, ThreadMessageSentBy, ThreadReasoningKind,
     ThreadSessionState, TurnState,
 };
-use rt::serde_ext::{lenient, lenient_vec};
-use serde::de::{DeserializeOwned, Deserializer};
+use rt::lenient_enum;
+use rt::serde_ext::{lenient, lenient_int, lenient_list, lenient_vec};
+use serde::de::Deserializer;
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// `x?: T[]`: entries of the wrong shape are dropped, anything that is no array is absent.
-fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
-    Ok(match Value::deserialize(d)? {
-        Value::Array(list) => Some(list.into_iter().filter_map(|entry| serde_json::from_value(entry).ok()).collect()),
-        _ => None,
-    })
-}
-
-/// [`lenient`] for a count: also reads `1.0`; any other shape is 0.
-fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
-    Ok(rt::json::int(&Value::deserialize(d)?).unwrap_or_default())
-}
-
-/// A required field of an enum without a default of its own: the value of a missing one, and the reader that takes it for a
-/// spelling this build does not know.
-macro_rules! lenient_enum {
-    ($fallback:ident, $read:ident: $name:ident::$variant:ident) => {
-        const fn $fallback() -> $name {
-            $name::$variant
-        }
-        fn $read<'de, D: Deserializer<'de>>(d: D) -> Result<$name, D::Error> {
-            Ok(lenient::<D, Option<$name>>(d)?.unwrap_or($name::$variant))
-        }
-    };
-}
 lenient_enum! { system_home, read_home: AccountHomeKind::System }
 lenient_enum! { default_mode, read_interaction_mode: InteractionMode::Default }
 lenient_enum! { cancel, read_decision: ApprovalDecision::Cancel }
@@ -78,7 +54,7 @@ fn read_caused_by<'de, D: Deserializer<'de>>(d: D) -> Result<Option<CausedBy>, D
     Ok(parse_caused_by(&Value::deserialize(d)?))
 }
 
-// --- Envelope (§5.1) ---
+// --- Envelope ---
 
 /// Provider-shaped identifiers that must not leak into payloads but are needed to correlate a domain event with the frame
 /// that caused it.
@@ -104,7 +80,7 @@ rt::as_read!(DomainEventMetadata);
 /// The envelope every domain event carries.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DomainEventBase {
-    /// Per-thread monotonic sequence. There is no global ordering (§5.1).
+    /// Per-thread monotonic sequence. There is no global ordering.
     pub seq: i64,
     pub event_id: String,
     pub thread_id: String,
@@ -144,7 +120,7 @@ pub struct ThreadCreatedPayload {
     #[serde(default, deserialize_with = "lenient")]
     pub model_selection: ModelSelection,
     pub runtime_mode: RuntimeMode,
-    /// The thread this one was forked from or delegated by (spec 2026-10-14 §6). Additive (§8 rollback boundary): an older
+    /// The thread this one was forked from or delegated by. Additive (rollback boundary): an older
     /// build ignores it, and a value that does not read ([`parse_thread_lineage`], which decoding applies) is no lineage.
     #[serde(default, deserialize_with = "read_lineage", skip_serializing_if = "Option::is_none")]
     pub lineage: Option<ThreadLineage>,
@@ -156,14 +132,19 @@ pub struct ThreadCreatedPayload {
     /// The profile revision the thread was created with. Informational: no fold reads it.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_revision: Option<String>,
+    /// The box the thread's provider child runs in; the fold puts it on `ThreadHead::box_id`. Absent = the daemon's own machine, and on
+    /// every log an older build wrote. How the box is reached is in `launch.json`; this is the durable record that a thread whose
+    /// `launch.json` is lost had one.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub box_id: Option<String>,
     /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
 rt::as_read!(ThreadCreatedPayload);
 
-/// `thread.meta-updated`. The ONLY writer of both the title and the model selection (§5.1), which is what lets the §7 fold
-/// rebuild the head without a second event type, and what the §6.1 `PUT` rename appends. There is deliberately **no**
+/// `thread.meta-updated`. The ONLY writer of both the title and the model selection, which is what lets the fold
+/// rebuild the head without a second event type, and what the  `PUT` rename appends. There is deliberately **no**
 /// model-set event.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
@@ -172,8 +153,8 @@ pub struct ThreadMetaUpdatedPayload {
     pub title: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
-    /// The managed account the thread now runs under, written by the daemon's `POST /api/sessions/:id/account` (§3.4). The
-    /// empty string is the system identity, exactly as on [`ThreadCreatedPayload`]. Additive on purpose (§8): an older build
+    /// The managed account the thread now runs under, written by the daemon's `POST /api/sessions/:id/account`. The
+    /// empty string is the system identity, exactly as on [`ThreadCreatedPayload`]. Additive on purpose: an older build
     /// ignores the field, keeping the identity `thread.created` recorded, which is the launch environment the older host
     /// would relaunch under anyway, since `launch.json` is what it actually reads.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -206,7 +187,7 @@ pub struct ThreadRuntimeModeSetPayload {
 }
 rt::as_read!(ThreadRuntimeModeSetPayload);
 
-/// `thread.message-sent`: one message, or one streaming delta of it (§5.1). A delta carries **only the new text** with
+/// `thread.message-sent`: one message, or one streaming delta of it. A delta carries **only the new text** with
 /// `streaming: true` and the fold concatenates onto the existing id. A completion carries the same type with `streaming:
 /// false`: empty text keeps the accumulated body, non-empty text replaces it. There is no separate delta event type.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -228,7 +209,7 @@ pub struct ThreadMessageSentPayload {
     pub context: Option<Vec<ComposerContextRecord>>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
-    /// `ThreadMessageItem::reasoning_kind` (§7.3). Not recoverable from the text, and only ingestion knows it (from the
+    /// `ThreadMessageItem::reasoning_kind`. Not recoverable from the text, and only ingestion knows it (from the
     /// content stream kind), so it rides the event that creates the message. Only meaningful on a `reasoning` message; absent
     /// means unknown, and the row then renders without a badge rather than guessing.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -279,7 +260,7 @@ pub struct ThreadTurnStartSettled {
     pub token_usage: Option<TurnTokenUsage>,
     #[serde(default, deserialize_with = "lenient")]
     pub completed_at: String,
-    /// The turn's answer, for the §5.5 "rewind to here" anchor.
+    /// The turn's answer, for the anchor.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub assistant_message_id: Option<String>,
     /// What the object it was read from has beside these fields.
@@ -292,7 +273,7 @@ rt::as_read!(ThreadTurnStartSettled);
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadTurnStartRequestedPayload {
-    /// `None` until the provider mints one; the turn exists as a pending row (§5.1).
+    /// `None` until the provider mints one; the turn exists as a pending row.
     #[serde(default, deserialize_with = "lenient")]
     pub turn_id: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -301,19 +282,19 @@ pub struct ThreadTurnStartRequestedPayload {
     pub interaction_mode: InteractionMode,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
-    /// §3.3 recovery. Validated against `promptlessTurnContinuation` (§4.1).
+    /// recovery. Validated against `promptlessTurnContinuation`.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub continuation: Option<bool>,
     /// A turn REPLAYED from the provider's own transcript (`AgentAdapter::project_history`), which is already over.
     ///
-    /// Every live turn is settled by the fold from session status (§5.1), and a historical turn must not touch session status
+    /// Every live turn is settled by the fold from session status, and a historical turn must not touch session status
     /// at all: letting it move the live session would settle whatever turn is actually running. So the settlement rides the
     /// event that creates the row: the fold builds it settled rather than `running`, and nothing else in the thread moves. An
-    /// older build renders the row as `running` (§8).
+    /// older build renders the row as `running`.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub settled: Option<ThreadTurnStartSettled>,
-    /// The agent exchange the turn belongs to, when another chat caused it (unified MCP design 2026-10-15 §8.4;
-    /// `TurnCommandBody.causedBy`). Folded onto `Turn::caused_by`. Absent on a user-authored turn and on every event written
+    /// The agent exchange the turn belongs to, when another chat caused it (`TurnCommandBody.causedBy`).
+    /// Folded onto `Turn::caused_by`. Absent on a user-authored turn and on every event written
     /// before the field; decoding reads it with [`parse_caused_by`].
     #[serde(default, deserialize_with = "read_caused_by", skip_serializing_if = "Option::is_none")]
     pub caused_by: Option<CausedBy>,
@@ -344,7 +325,7 @@ impl ThreadTurnStartRequestedPayload {
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadTurnInterruptRequestedPayload {
     /// `None` whenever the session is not `running`: an interrupt with no turn id stops every live subagent, background shell
-    /// and watch loop (§6.2).
+    /// and watch loop.
     #[serde(default, deserialize_with = "lenient")]
     pub turn_id: Option<String>,
     /// What the object it was read from has beside these fields.
@@ -375,7 +356,7 @@ pub struct ThreadUserInputResponseRequestedPayload {
     pub request_id: String,
     #[serde(default, deserialize_with = "lenient")]
     pub answers: Map<String, Value>,
-    /// Persisted so an answered card renders without the original request (§4.3).
+    /// Persisted so an answered card renders without the original request.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub question_text_by_id: Option<IndexMap<String, String>>,
     /// What the object it was read from has beside these fields.
@@ -407,7 +388,7 @@ pub struct ThreadSessionSetPayload {
     pub session: ThreadSessionState,
     /// The provider's final numbers for the turn this event settles.
     ///
-    /// A turn is settled by the fold FROM the session status (§5.1), so this event is the turn end, and it is the only place
+    /// A turn is settled by the fold FROM the session status, so this event is the turn end, and it is the only place
     /// the per-turn usage and cost off `turn.completed` can reach `Turn` without inventing a second settlement event that
     /// could disagree with this one. Present only on the event that settles a named turn; the fold matches it by `turn_id`
     /// and never lets it resurrect an already-settled turn.
@@ -490,7 +471,7 @@ pub struct ThreadDeletedPayload {
 }
 rt::as_read!(ThreadDeletedPayload);
 
-// --- The union (§5.1) ---
+// --- The union ---
 
 /// One arm of the union, borrowed: TS's `Extract<DomainEvent, { type: … }>`. Derefs to the envelope.
 #[derive(Debug)]
@@ -528,14 +509,14 @@ macro_rules! domain_events {
     ($($variant:ident = $text:literal, $payload:ident, $view:ident, $accessor:ident;)+) => {
         /// `type` and `payload` of a [`DomainEvent`].
         ///
-        /// Everything the timeline shows is one of these; there is **no persisted event per runtime event** (§5.1). Two
+        /// Everything the timeline shows is one of these; there is **no persisted event per runtime event**. Two
         /// deliberate absences: a dismissal has no event of its own (`/dismiss` appends the ordinary `user-input.resolved`
         /// activity that closes the question), and a model change rides `thread.meta-updated`.
         #[derive(Clone, Debug, PartialEq)]
         #[allow(clippy::large_enum_variant)]
         pub enum DomainEventBody {
             $(#[doc = concat!("`", $text, "`")] $variant($payload),)+
-            /// A type a newer host wrote, or a payload that does not read: a no-op that still advances `seq` (§8).
+            /// A type a newer host wrote, or a payload that does not read: a no-op that still advances `seq`.
             Unknown(UnknownDomainEvent),
         }
 
@@ -642,18 +623,7 @@ impl DomainEvent {
     }
 }
 
-impl Deref for DomainEvent {
-    type Target = DomainEventBase;
-    fn deref(&self) -> &DomainEventBase {
-        &self.base
-    }
-}
-
-impl DerefMut for DomainEvent {
-    fn deref_mut(&mut self) -> &mut DomainEventBase {
-        &mut self.base
-    }
-}
+rt::extends!(DomainEvent.base: DomainEventBase);
 
 impl DomainEvent {
     /// Without its origin, which [`rt::as_read!`] adds.
@@ -711,7 +681,7 @@ impl DomainEvent {
 }
 rt::as_read!(DomainEvent);
 
-// --- Receipts (§5.1, §6.2) ---
+// --- Receipts ---
 
 rt::string_enum! {
     /// [`CommandReceipt::status`].
@@ -735,7 +705,7 @@ pub struct CommandReceiptError {
 }
 rt::as_read!(CommandReceiptError);
 
-/// Written in the same step that appends the events, so a receipt never exists for events that did not land (§5.1). A repeat
+/// Written in the same step that appends the events, so a receipt never exists for events that did not land. A repeat
 /// of an accepted `command_id` replays its `seq`; a repeat of a rejected one replays the recorded rejection; a `command_id`
 /// recorded against a *different* thread is a hard conflict.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

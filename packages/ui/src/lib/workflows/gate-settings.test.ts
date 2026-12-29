@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import type { GateBlockConfig, WorkflowNodeOf } from "@orquester/api";
 
-import { choiceIdFrom, gateDeciderSummary, gateTimeoutSummary, newChoice, removeChoice, renameChoice } from "./gate-settings.ts";
+import { gateDeciderSummary, gateTimeoutSummary, newChoice, removeChoice, renameChoice } from "./gate-settings.ts";
 import { edge, node, workflow } from "./testing.ts";
 
 function gateFlow(timeout?: GateBlockConfig["timeout"]) {
@@ -19,12 +19,6 @@ describe("the gate inspector's recipes", () => {
   it("a new choice gets an id no other has", () => {
     assert.deepEqual(newChoice(["approve", "reject"]), { id: "choice_3", label: "Choice 3", comment: "none" });
     assert.equal(newChoice(["a", "choice_2"]).id, "choice_3");
-  });
-
-  it("an id from a label", () => {
-    assert.equal(choiceIdFrom("Ship it!"), "ship_it");
-    assert.equal(choiceIdFrom("2nd try"), "c_2nd_try");
-    assert.equal(choiceIdFrom("!!!"), "");
   });
 
   it("renaming a choice moves its edges and the timeout that takes it", () => {

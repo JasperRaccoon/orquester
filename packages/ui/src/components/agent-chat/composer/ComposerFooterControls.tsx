@@ -1,6 +1,6 @@
 // Adapted from T3 Code (MIT): apps/web/src/components/chat/ComposerFooterControls.tsx
 /**
- * The composer's row of choices (§7.4), one sentence with the send button at
+ * The composer's row of choices, one sentence with the send button at
  * its end: the "+" menu, the access level, then only what differs from the
  * default (plan mode, an Agent Profile, an account, the "When you return"
  * compaction), and on the right the model with how it runs.
@@ -16,11 +16,12 @@
  */
 
 import React from "react";
-import type {
-  InteractionMode,
-  ModelSelection,
-  ProviderSnapshot,
-  RuntimeMode
+import {
+  resolveSelectedModel,
+  type InteractionMode,
+  type ModelSelection,
+  type ProviderSnapshot,
+  type RuntimeMode
 } from "@orquester/api/agent-chat";
 
 import type { ChatAccountOption } from "../../../lib/agent-chat/account-switch";
@@ -37,23 +38,20 @@ import {
   type AccountChipProps,
   type RequestedControl
 } from "./ComposerChips";
-import { resolveSelectedModel } from "./composer-model";
 import type { ComposerSchedule } from "./ComposerSchedule";
 import { ProfileChip, type ProfileChipProps } from "./ProfileChip";
 import { ResumeCompactionChip } from "./ResumeCompactionChip";
-import { rewindPickerEnabled } from "./RewindControl";
 
 export interface ComposerFooterControlsProps {
-  /** A revert is rewriting the thread: every control waits (§7.5). */
+  /** A revert is rewriting the thread: every control waits. */
   reverting: boolean;
   /** The attach button is disabled when the tray is full. */
   attachmentsFull: boolean;
   /** Files the picker chose, staged like a drop. */
   onPickFiles: (files: readonly File[]) => void;
   rewindTargets: readonly RewindTarget[];
-  isTurnActive: boolean;
-  hasPendingRequest: boolean;
-  isSending: boolean;
+  /** The picker can act (`rewindPickerEnabled`). */
+  rewindEnabled: boolean;
   onRewind: (target: RewindTarget) => void;
   /** Where focus goes back to when a chip's popover closes: the composer's field. */
   returnFocusTo: () => HTMLElement | null;
@@ -119,9 +117,7 @@ export const ComposerFooterControls = React.memo(function ComposerFooterControls
   attachmentsFull,
   onPickFiles,
   rewindTargets,
-  isTurnActive,
-  hasPendingRequest,
-  isSending,
+  rewindEnabled,
   onRewind,
   returnFocusTo,
   provider,
@@ -220,13 +216,7 @@ export const ComposerFooterControls = React.memo(function ComposerFooterControls
           rewindTargets.length > 0
             ? {
                 targets: rewindTargets,
-                enabled: rewindPickerEnabled({
-                  targetCount: rewindTargets.length,
-                  isTurnActive,
-                  reverting,
-                  hasPendingRequest,
-                  isSending
-                }),
+                enabled: rewindEnabled,
                 onRewind
               }
             : null

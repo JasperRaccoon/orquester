@@ -1,5 +1,5 @@
 /**
- * One block of a run, in detail (spec §7.3 — the inspector in Runs mode, a
+ * One block of a run, in detail (the inspector in Runs mode, a
  * step's sheet on a phone): its state, timing and attempts; why it failed,
  * before anything else; for an agent the
  * account decision (the pick and every skip with its reason), the hops
@@ -10,17 +10,18 @@
  * when the run carries only a preview), the live log for code and shell
  * blocks.
  *
- * A block a loop ran again (spec 2026-11-10 §7.4) shows its passes as chips;
+ * A block a loop ran again shows its passes as chips;
  * everything below them is the picked pass (`BlockPasses`).
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Loader2, MessageSquare, PencilRuler, TriangleAlert } from "lucide-react";
 
 import type { AgentHop, WorkflowBlockRun, WorkflowNode } from "@orquester/api";
 
 import { getRegistryIcon } from "../../../icons";
 import { cn } from "../../../lib/cn";
+import { errorText } from "../../../lib/error-text";
 import { blockAgent } from "../../../lib/workflows/catalog-ui";
 import {
   accountText,
@@ -59,7 +60,6 @@ import { JsonTree } from "./JsonTree";
 import { LogViewer } from "./LogViewer";
 import { focusWorkflowSession, type OpenSessionResult } from "./open-run";
 import {
-  errorText,
   FOCUS_RING,
   RunSectionLabel,
   StatusGlyph,
@@ -72,7 +72,7 @@ export type BlockDetailsTab = "input" | "output" | "logs";
 
 const TAB_LABEL: Record<BlockDetailsTab, string> = { input: "Input", output: "Output", logs: "Logs" };
 
-export interface BlockRunDetailsProps {
+interface BlockRunDetailsProps {
   api: WorkflowRunsApi;
   /** The run as the store holds it (`useWorkflowRun`). */
   entry: WorkflowRunEntry;
@@ -89,6 +89,8 @@ export interface BlockRunDetailsProps {
   initialTab?: BlockDetailsTab;
   /** The pass to show first (a loop ran the block again); else the latest, following new passes. */
   initialPass?: number;
+  /** Changes each time the user opens the block, which shows `initialPass` (or the latest) again. */
+  opened?: number;
   className?: string;
 }
 
@@ -99,7 +101,7 @@ type FullOutput =
   | { status: "error"; error: string };
 
 /** The tab a block opens on: its log while it writes one (or when that says why it failed), else its output. */
-export function defaultBlockTab(
+function defaultBlockTab(
   block: WorkflowBlockRun | undefined,
   type: WorkflowNode["type"] | undefined
 ): BlockDetailsTab {
@@ -122,6 +124,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   onEdit,
   initialTab,
   initialPass,
+  opened,
   className
 }) => {
   const sheet = variant === "sheet";
@@ -131,7 +134,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   // The latest pass, as the run holds it; `block` below is the pass shown (null: follow the latest).
   const latest = entry.blocks[nodeId];
   const [pickedPass, setPickedPass] = useState<number | null>(initialPass ?? null);
-  useEffect(() => setPickedPass(initialPass ?? null), [runId, nodeId, initialPass]);
+  useEffect(() => setPickedPass(initialPass ?? null), [runId, nodeId, initialPass, opened]);
   const passShown = shownPass(latest, pickedPass);
   const block = blockAtPass(latest, pickedPass === null ? null : passShown);
   const earlierPass = block !== latest;
@@ -140,30 +143,29 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   const logs = type === "code" || type === "shell";
   const runOver = entry.summary.status !== "queued" && entry.summary.status !== "running";
 
-  const [tab, setTab] = useState<BlockDetailsTab>(() => initialTab ?? defaultBlockTab(block, type));
+  const [tab, setTab] = useState<BlockDetailsTab>(() => initialTab ?? defaultBlockTab(latest, type));
   const [full, setFull] = useState<FullOutput>({ status: "idle" });
   const [sessionNote, setSessionNote] = useState<string | null>(null);
 
-  // Another block (or run): start fresh on its own default tab.
-  useEffect(() => {
-    setTab(initialTab ?? defaultBlockTab(entry.blocks[nodeId], type));
-    setFull({ status: "idle" });
-    setSessionNote(null);
-    // The block's state is read once per selection, not on every live update.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId, nodeId]);
-
-  // A retried block's new attempt (or another pass) has another output: a loaded whole one is stale.
+  // A retried block's new attempt (or another pass) has another output: a whole one loaded or on its way is stale.
   const attempt = block?.attempt ?? 0;
-  useEffect(() => setFull({ status: "idle" }), [attempt, passShown]);
+  const fullRequest = useRef(0);
+  useEffect(() => {
+    fullRequest.current += 1;
+    setFull({ status: "idle" });
+  }, [api, runId, nodeId, attempt, passShown]);
 
   const loadFull = useCallback(() => {
-    setFull({ status: "loading" });
+    const request = ++fullRequest.current;
+    const settle = (next: FullOutput): void => {
+      if (request === fullRequest.current) setFull(next);
+    };
+    settle({ status: "loading" });
     api
       .getWorkflowNodeOutput(runId, nodeId)
-      .then((response) => setFull({ status: "loaded", value: (response as { output?: unknown })?.output }))
+      .then((response) => settle({ status: "loaded", value: (response as { output?: unknown })?.output }))
       .catch((error: unknown) =>
-        setFull({ status: "error", error: errorText(error, "The whole output could not be read.") })
+        settle({ status: "error", error: errorText(error, "The whole output could not be read.") })
       );
   }, [api, runId, nodeId]);
 
@@ -175,7 +177,6 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
               status: entry.summary.status,
               blocks: entry.blocks,
               takenEdges: entry.takenEdges,
-              deadEdges: entry.deadEdges,
               triggerPayload: entry.detail?.triggerPayload ?? null
             },
             definition,
@@ -187,7 +188,6 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
       entry.summary.status,
       entry.blocks,
       entry.takenEdges,
-      entry.deadEdges,
       entry.detail?.triggerPayload,
       nodeId
     ]
@@ -284,7 +284,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
         />
       ) : null}
 
-      {/* An agent block's report (outcomes / outputs, spec 2026-11-10 §5). */}
+      {/* An agent block's report (outcomes / outputs). */}
       {type === "agent" ? <ReportPanel node={node} block={block} name={name} variant={variant} /> : null}
 
       {/* Wait. */}
@@ -292,7 +292,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
         <p className="text-ui tabular-nums text-neutral-200">{waitLine(block, now)}</p>
       ) : null}
 
-      {/* A gate's decision (spec 2026-11-10 §6.4) — also a loop-limit gate on any block. */}
+      {/* A gate's decision — also a loop-limit gate on any block. */}
       <GateRunSection runId={runId} nodeId={nodeId} definition={definition} loopLimits={entry.loopLimits} now={now} variant={variant} />
 
       {/* Sub-workflow. */}
@@ -378,13 +378,14 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
           ) : null}
 
           {activeTab === "logs" && logs ? (
-            // Attempts restart with each pass and the daemon keeps the latest pass's log only:
+            // The daemon keeps the latest pass's log only:
             // an earlier pass's attempt number would read the latest pass's log.
             earlierPass ? (
               <Muted>Only the latest pass's log is kept.</Muted>
             ) : block && block.attempt > 0 ? (
               <LogViewer
-                key={block.attempt}
+                // Attempts restart with each pass, and every one writes a new log file.
+                key={`${passShown}:${block.attempt}`}
                 api={api}
                 runId={runId}
                 nodeId={nodeId}
@@ -613,7 +614,7 @@ const AgentSection: React.FC<{
             )}
           </RunSectionLabel>
           {hops.length > 1 ? (
-            <p className="text-xs leading-5 text-neutral-500">{hopsText(hops, { status: block.status, now })}</p>
+            <p className="text-xs leading-5 text-neutral-500">{hopsText(hops, { status: block.status, gateId: block.gateId, now })}</p>
           ) : null}
           <ol className="space-y-2">
             {hops.map((hop, index) => (

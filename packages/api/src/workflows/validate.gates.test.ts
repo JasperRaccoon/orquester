@@ -1,4 +1,4 @@
-// validateWorkflow's gate rules (spec 2026-11-10 §6.1, §7.5).
+// validateWorkflow's gate rules.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

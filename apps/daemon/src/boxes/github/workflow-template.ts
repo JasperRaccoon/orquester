@@ -1,5 +1,5 @@
 /**
- * The Blacksmith control repo's workflows (spec §11.2; Devices phase 2 §5). `orquester-box.yml`:
+ * The Blacksmith control repo's workflows. `orquester-box.yml`:
  * one workflow run = one box — macOS on a Blacksmith M4 runner, or Linux on a Blacksmith x64
  * runner (nested virtualization: KVM for Android emulators). It is dispatched with
  * `workflow_dispatch` inputs (box id, lifetime, daemon URL, runner label, OS, what to prepare —
@@ -91,16 +91,8 @@ export const BLACKSMITH_DEFAULT_IMAGE: BlacksmithImage = "macos-26";
 export const BLACKSMITH_LINUX_IMAGES: ReadonlyArray<{ id: BlacksmithLinuxImage; label: string }> = [{ id: "ubuntu-2404", label: "Ubuntu 24.04" }];
 export const BLACKSMITH_DEFAULT_LINUX_IMAGE: BlacksmithLinuxImage = "ubuntu-2404";
 
-export function isBlacksmithSize(value: unknown): value is BlacksmithSize {
-  return BLACKSMITH_SIZES.some((size) => size.id === value);
-}
-
 export function isBlacksmithImage(value: unknown): value is BlacksmithImage {
   return BLACKSMITH_IMAGES.some((image) => image.id === value);
-}
-
-export function isBlacksmithLinuxSize(value: unknown): value is BlacksmithLinuxSize {
-  return BLACKSMITH_LINUX_SIZES.some((size) => size.id === value);
 }
 
 export function isBlacksmithLinuxImage(value: unknown): value is BlacksmithLinuxImage {
@@ -200,10 +192,10 @@ const RUNNER_CHECK = `case "$OS:$RUNNER" in
 esac
 `;
 
-/** The input check step (bash). */
+/** The input check step (bash: `[[ =~ ]]` matches the whole value, so one with a second line is refused). */
 const CHECK_STEP_SCRIPT = `set -eu
-printf '%s' "$BOX_ID" | grep -Eq '^[A-Za-z0-9-]{8,64}$' || { echo "::error::invalid box_id"; exit 1; }
-printf '%s' "$DAEMON_URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$' || { echo "::error::invalid daemon_url"; exit 1; }
+[[ "$BOX_ID" =~ ^[A-Za-z0-9-]{8,64}$ ]] || { echo "::error::invalid box_id"; exit 1; }
+[[ "$DAEMON_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] || { echo "::error::invalid daemon_url"; exit 1; }
 case "$LIFETIME" in '' | *[!0-9]*) echo "::error::invalid lifetime_minutes"; exit 1 ;; esac
 if [ "$LIFETIME" -lt 1 ] || [ "$LIFETIME" -gt ${BLACKSMITH_MAX_LIFETIME_MINUTES} ]; then echo "::error::lifetime_minutes must be 1-${BLACKSMITH_MAX_LIFETIME_MINUTES}"; exit 1; fi
 ${RUNNER_CHECK}case "$PREPARE" in none | devices) ;; *) echo "::error::invalid prepare"; exit 1 ;; esac
@@ -211,11 +203,11 @@ ${RUNNER_CHECK}case "$PREPARE" in none | devices) ;; *) echo "::error::invalid p
 
 /** The cache-warming workflow's input check (bash). */
 const CACHE_CHECK_STEP_SCRIPT = `set -eu
-printf '%s' "$REQUEST_ID" | grep -Eq '^[A-Za-z0-9-]{8,64}$' || { echo "::error::invalid request_id"; exit 1; }
+[[ "$REQUEST_ID" =~ ^[A-Za-z0-9-]{8,64}$ ]] || { echo "::error::invalid request_id"; exit 1; }
 ${RUNNER_CHECK}`;
 
 /**
- * Box host paths (spec §8.6) live under the daemon's appdir; orq-agent creates the rest itself.
+ * Box host paths live under the daemon's appdir; orq-agent creates the rest itself.
  * The runner user owns /var/lib/orquester (user and group: on Linux the group is not `staff`),
  * so the device caches restore into it without sudo.
  */

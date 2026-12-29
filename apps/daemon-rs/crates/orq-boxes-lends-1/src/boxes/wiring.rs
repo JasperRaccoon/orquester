@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/boxes/wiring.ts
 //!
 //! Ephemeral AI VMs in the running daemon: every box module put together over the daemon's own
-//! services, in the order `start_daemon` needs them (spec 2026-10-19; module map `README.md`).
+//! services, in the order `start_daemon` needs them (module map `README.md`).
 //!
 //! 1. [`create_daemon_boxes`] — before the session manager exists: the hub, the box service (its
 //!    record store is the hub's, through a late reference that breaks the service ↔ hub cycle), the
@@ -21,11 +21,11 @@
 //! records and the hub stay loaded, so a box project's paths keep routing to its (unreachable) box
 //! instead of the empty stub, and a closed chat's temporary boxes are still destroyed.
 //!
-//! Config sync (spec §8.3): every live project box keeps its managed account homes, and every
+//! Config sync: every live project box keeps its managed account homes, and every
 //! scope a chat's launch synced, under `BoxConfigSync::watch` from its setup (or the daemon's start,
 //! or the plugin's switch-on) until its destroy (`BoxConfigWatches`).
 use super::agent_ssh::service::AgentSshLogger;
-use super::agent_ssh::{AgentSsh, AgentSshAliasInfo, AgentSshChats, AgentSshDeps, create_machine_ssh_access};
+use super::agent_ssh::{AgentSsh, AgentSshChats, AgentSshDeps, create_machine_ssh_access};
 use super::lends::routes::register_account_lend_routes;
 use super::lends::service::{AccountLends, AccountLendsDeps, LendSession, has_active_lend};
 use super::tooling::provisioner::{BoxToolingProvisionerDeps, BoxToolingProvisionerHandle, create_box_tooling_provisioner};
@@ -41,13 +41,13 @@ use orq_api_5::api_pkg::{
     BoxDestroyedReason, BoxErrorCode, BoxProviderId, BoxSummary, CreateSessionRequest, DesktopVoxlStatus, EPHEMERAL_VMS_PLUGIN_ID,
     MachineCapability, PluginId, PluginsResponse, RegistryKind, SessionSummary,
 };
-use orq_boxes_1::boxes::contracts::{AgentTokenBroker, BoxConfigSync, BoxConnection, BoxHub, BoxRegistry, BoxSyncScope, ProjectLocation, TailscaleKeys};
+use orq_boxes_1::boxes::contracts::{AgentTokenBroker, BoxConfigSync, BoxConnection, BoxHub, BoxRegistry, BoxSyncScope, ProjectLocation};
 use orq_boxes_github_1::boxes::broker::broker::{AgentTokenBrokerDeps, TokenBrokerSession, create_agent_token_broker};
 use orq_boxes_github_1::boxes::broker::credentials::node_credential_files;
 use orq_boxes_github_1::boxes::broker::register::{register_token_broker, register_token_broker_routes};
 use orq_boxes_providers_2::boxes::providers::box_providers;
 use orq_boxes_remote_1::boxes::remote::browser::box_browsers::{BoxBrowsers, BoxBrowsersDeps};
-use orq_boxes_remote_2::boxes::remote::exec::dev_forwards::{BoxDevForwardDeps, BoxDevForwards};
+use orq_boxes_remote_2::boxes::remote::exec::dev_forwards::{BoxDevForwardDeps, BoxDevForwardSaved, BoxDevForwards};
 use orq_boxes_remote_2::boxes::remote::exec::git::create_box_git_route_resolver;
 use orq_boxes_remote_2::boxes::remote::exec::sandbox::BoxSandboxDeps;
 use orq_boxes_remote_2::boxes::remote::exec::stats::{BoxStatsRouteDeps, register_box_stats_route};
@@ -85,7 +85,7 @@ use orq_boxes_temporary_1::boxes::bootstrap::bootstrap::build_bootstrap;
 use orq_boxes_temporary_1::boxes::temporary::contract::{CreateTemporaryBoxInput, TemporaryBoxes};
 use orq_boxes_temporary_1::boxes::temporary::project_forwards::{ProjectBoxForwards, ProjectBoxForwardsDeps};
 use orq_boxes_temporary_1::boxes::temporary::tools::{TemporaryBoxTools, TemporaryBoxesConnection};
-use orq_config_3::config_pkg::{StoredBox, agent_accounts_dir, box_mcp_settings_path, box_pending_terminal_kills_path};
+use orq_config_3::config_pkg::{StoredBox, agent_accounts_dir, box_dev_forwards_path, box_mcp_settings_path, box_pending_terminal_kills_path};
 use orq_html_preview_1::plugins::plugins_service::PluginsService;
 use orq_root_2::browsers::BrowserManager;
 use orq_root_3::broadcaster::EventPublisher;
@@ -136,10 +136,7 @@ pub struct DaemonBoxesDeps {
     pub session_path: Rc<dyn Fn() -> String>,
     /// `log`, `info`, `warn` and `error` are used.
     pub logger: Rc<dyn Logger>,
-    /// Installs Chromium and the desktop stack in a Linux box for its project's Browser and Desktop tabs (default: `create_box_gui_installer` from
-    /// `remote/gui`; tests pass a fake).
-    pub gui_installer: Option<Rc<dyn BoxGuiInstaller>>,
-    /// The host's voxl (spec 2026-11-10 §5), copied into VMs for their desktops (absent: VM desktops use RFB).
+    /// The host's voxl, copied into VMs for their desktops (absent: VM desktops use RFB).
     pub voxl_status: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, Result<DesktopVoxlStatus>>>>,
     /// Agent SSH: the `agentPrefs.sshConfigInclude` setting (Settings → Agent chat), read at start. Absent: off.
     pub ssh_config_include: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, Result<bool>>>>,
@@ -295,7 +292,7 @@ struct ServiceTemporaryBoxes(Rc<BoxService>);
 #[async_trait(?Send)]
 impl TemporaryBoxes for ServiceTemporaryBoxes {
     async fn create_temporary_box(&self, input: CreateTemporaryBoxInput) -> Result<BoxSummary> {
-        // Machines (tailnet machines spec §4.1): a chat borrows only an owner's machine it may run commands on; a Hidden one is refused exactly like an
+        // Machines: a chat borrows only an owner's machine it may run commands on; a Hidden one is refused exactly like an
         // id that is no free machine (placement.rs).
         if input.provider == Some(BoxProviderId::Byo)
             && let Some(size) = &input.size
@@ -454,7 +451,7 @@ impl DaemonBoxes {
         .detach();
     }
 
-    /// The Template tab's command (spec §8.2 step 5): typed into a new terminal in the project's box the first time the box is ready. The project record
+    /// The Template tab's command: typed into a new terminal in the project's box the first time the box is ready. The project record
     /// notes the start first, so a restart (or a second change event) never types it twice.
     fn start_template(&self, box_id: &str, sessions: &Rc<ChatAwareSessionManager>) {
         let Some(record) = self.registry.get(box_id).filter(|record| record.state == "ready" && record.purpose == "project") else { return };
@@ -510,10 +507,6 @@ impl DaemonBoxes {
         let host = create_host(compose_index_contributors(vec![chat_index, self.terminals.index_contributor()]));
         BoxAwareSessionManager::new(host, self.terminals.clone(), self.deps.catalog.clone())
     }
-    /// A machine-level alias of a paired machine's box as agents type it, for `list_machines`; `None` when it has none.
-    pub fn machine_ssh_alias(&self, box_id: &str) -> Option<AgentSshAliasInfo> {
-        self.agent_ssh.machine_alias(box_id)
-    }
     /// Load the records and follow the plugin switch. Before `ISessionManager::reattach`.
     pub async fn start(&self) {
         self.service.start().await;
@@ -537,7 +530,7 @@ impl DaemonBoxes {
         // A closed chat's temporary boxes are destroyed whatever the plugin switch says (they bill either way).
         temporary_box_tools.set_cleanup(self.temporary_boxes.clone());
 
-        // Sessions in box projects never refresh their account on this host (spec §7).
+        // Sessions in box projects never refresh their account on this host.
         let located = registry.clone();
         sessions.set_box_project_predicate(Rc::new(move |path| !matches!(located.locate(path), ProjectLocation::Host)));
         let credential_files = node_credential_files(&agent_accounts_dir(&deps.base_dir));
@@ -622,14 +615,13 @@ impl DaemonBoxes {
         register_box_git_auth(&*hub, auth);
         register_box_gh_api(&*hub, self.gh_api.clone());
         let (session_path, home, informed) = (deps.session_path.clone(), deps.home.clone(), self.log.clone());
+        let base_env = Rc::new(move || IndexMap::from([("PATH".to_owned(), session_path()), ("HOME".to_owned(), home.clone())]));
         let bridge = McpBridgeDeps {
-            appdir: deps.base_dir.clone(),
-            base_env: Some(Rc::new(move || IndexMap::from([("PATH".to_owned(), session_path()), ("HOME".to_owned(), home.clone())]))),
             logger: McpBridgeLogger {
                 info: Some(Rc::new(move |message, detail| AgentSshLogger::info(&informed, message, detail))),
                 warn: Some(self.log.warn_with_meta()),
             },
-            ..Default::default()
+            ..McpBridgeDeps::new(&deps.base_dir, base_env)
         };
         register_mcp_bridge(&*hub, bridge);
 
@@ -641,8 +633,8 @@ impl DaemonBoxes {
             ..BoxTranscriptSyncOptions::new(deps.base_dir.clone(), hub.clone())
         })));
 
-        // Agent chats in box projects run their CLI in the box (spec §8.5).
-        agent_chat.set_boxes(ChatBoxes::new(registry.clone(), Some(self.tooling.clone())));
+        // Agent chats in box projects run their CLI in the box.
+        agent_chat.set_boxes(ChatBoxes::new(registry.clone(), hub.clone(), Some(self.tooling.clone())));
 
         // Agent SSH: aliases are read back and reconciled, and the proxy socket opens.
         if let Err(error) = self.agent_ssh.start().await {
@@ -676,11 +668,20 @@ impl DaemonBoxes {
         let forwards = BoxDevForwards::new(BoxDevForwardDeps {
             browser_runs_in_box: Some(Rc::new(move |project_path| running.runs_in_box(project_path))),
             own_ports: Some(Rc::new(move |box_id| owning.own_ports(box_id))),
+            saved: Some(BoxDevForwardSaved { file: box_dev_forwards_path(&self.deps.base_dir), write_json: self.deps.write_json.clone() }),
             logger: Some(self.log.warn_with_meta()),
-            ..BoxDevForwardDeps::new(registry.clone(), hub.clone(), Rc::new(every_session), browsers)
+            ..BoxDevForwardDeps::new(registry.clone(), hub.clone(), Rc::new(every_session), browsers.clone())
         });
         self.forwards.replace(Some(forwards.clone()));
-        forwards.restore().await;
+        let preparing = Rc::downgrade(&forwards);
+        browsers.set_before_load(Some(Rc::new(move |project_path, url| match preparing.upgrade() {
+            Some(forwards) => {
+                let (project_path, url) = (project_path.to_owned(), url.to_owned());
+                rt::spawn(async move { forwards.address_for(&project_path, &url).await })
+            }
+            None => rt::Promise::resolved(Ok(url.to_owned())),
+        })));
+        forwards.restore(None).await;
 
         let (this, changed_sessions) = (self.this.clone(), sessions.clone());
         let changed = registry.on_change(Rc::new(move |box_id| {
@@ -717,7 +718,7 @@ impl DaemonBoxes {
             None => sniffed,
         }
     }
-    /// Tailnet previews (tailnet machines spec §4.7.4): the host loopback port forwarding to `port` of a box project's box (the dev-server forward,
+    /// Tailnet previews: the host loopback port forwarding to `port` of a box project's box (the dev-server forward,
     /// made on first use); `None` for a host project.
     pub async fn preview_host_port(&self, project_path: &str, port: u16) -> Result<Option<u16>> {
         if matches!(self.registry.locate(project_path), ProjectLocation::Host) {
@@ -819,8 +820,8 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
     let log = BoxesLog(deps.logger.clone());
     let hub_logger: Rc<dyn BoxHubLogger> = Rc::new(log.clone());
     let line_logger: Rc<dyn Logger> = Rc::new(log.clone());
-    let builds = create_box_agent_builds(BoxAgentBuildsOptions { appdir: deps.base_dir.clone(), logger: Some(hub_logger.clone()), ..Default::default() });
-    let gui = deps.gui_installer.clone().unwrap_or_else(|| create_box_gui_installer(BoxGuiInstallerDeps { logger: Some(hub_logger.clone()) }));
+    let builds = create_box_agent_builds(BoxAgentBuildsOptions { appdir: deps.base_dir.clone(), logger: Some(hub_logger.clone()) });
+    let gui = create_box_gui_installer(BoxGuiInstallerDeps { logger: Some(hub_logger.clone()) });
 
     let built = ServiceRef::default();
     let gh_api = BoxGhApiDeps {
@@ -851,7 +852,7 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
         logger: Some(line_logger.clone()),
         ..BoxConfigSyncOptions::new(deps.base_dir.clone(), hub.clone())
     });
-    // Agent config stays in sync for a box's whole life (spec §8.3): every scope a live project box was synced with, at setup or at a chat's launch, stays
+    // Agent config stays in sync for a box's whole life: every scope a live project box was synced with, at setup or at a chat's launch, stays
     // watched until its destroy or the plugin's switch-off.
     let live = built.clone();
     let watches = BoxConfigWatches::new(BoxConfigWatchesOptions {
@@ -864,7 +865,7 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
     });
     let watched_sync = watches.syncing(config_sync.clone());
 
-    // Plugin tooling in boxes (spec §10): Better TS Typecheck's engine for the box's target.
+    // Plugin tooling in boxes: Better TS Typecheck's engine for the box's target.
     let status_changed = Rc::downgrade(&deps.plugins);
     let tooling = create_box_tooling_provisioner(BoxToolingProvisionerDeps {
         registry: Some(Rc::new(ServiceRegistry(built.clone()))),
@@ -877,7 +878,7 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
         ..BoxToolingProvisionerDeps::new(
             deps.base_dir.clone(),
             hub.clone(),
-            vec![create_ts_rust_tooling_plugin(TsRustToolingPluginOptions { source: deps.plugins.clone(), registry: None, fetch: None })],
+            vec![create_ts_rust_tooling_plugin(TsRustToolingPluginOptions::new(deps.plugins.clone()))],
             deps.workspaces_dir.clone(),
         )
     });
@@ -906,8 +907,8 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
             providers: box_providers(),
             hub: hub.clone(),
             build_bootstrap: Rc::new(build_bootstrap),
-            tailscale: Rc::new(|credentials| -> Rc<dyn TailscaleKeys> {
-                create_tailscale_keys(TailscaleKeysDeps::new(Rc::new(move || tailscale_api_credentials(&credentials))))
+            tailscale: Rc::new(|credentials| {
+                create_tailscale_keys(TailscaleKeysDeps { credentials: Rc::new(move || tailscale_api_credentials(&credentials)) })
             }),
             config_sync: Some(watched_sync.clone()),
             tooling: Some(tooling.clone()),
@@ -940,7 +941,7 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
     // A box project's chat forwards temporary-box ports into its own box (the hub's `host-tcp` channels).
     let project_forwards = ProjectBoxForwards::new(ProjectBoxForwardsDeps { hub: hub.clone(), registry: registry.clone(), logger: Some(log.warn_with_meta()) });
 
-    // Agent SSH (spec 2026-11-22 §4.3): built after `project_forwards`, so a project box's re-listen on connect is queued before the aliases' checks of
+    // Agent SSH: built after `project_forwards`, so a project box's re-listen on connect is queued before the aliases' checks of
     // their forwards. Chats are known from `attach` on.
     let chats = Chats::default();
     let include_setting = deps.ssh_config_include.clone().unwrap_or_else(|| Rc::new(|| Box::pin(async { Ok(false) })));

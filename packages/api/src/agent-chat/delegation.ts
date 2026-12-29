@@ -8,7 +8,9 @@
  * delegated rows, the marker row), so no surface can drift.
  */
 
+import { isRecord } from "@orquester/config/json";
 import type { ComposerContextRecord } from "./adapter-types.ts";
+import { headChars, oneLine } from "./goal.ts";
 import { SETTLED_TURN_STATES, type ThreadItem, type Turn } from "./thread.ts";
 import { assistantTextForTurn } from "./thread-head.ts";
 import { THREAD_MESSAGE_CONTEXT_KIND } from "./thread-tools.ts";
@@ -34,7 +36,7 @@ export interface DelegatePreview {
 
 /** `text` on one line, cut to `max` characters (whole code points) with an ellipsis; "" for blank text. */
 export function compactPreviewText(text: string, max: number = DELEGATE_PREVIEW_CHARS): string {
-  const compact = text.replace(/\s+/g, " ").trim();
+  const compact = oneLine(text);
   if (compact.length <= max) return compact;
   let out = "";
   for (const char of compact) {
@@ -96,15 +98,15 @@ export interface DelegateView {
 
 /** A view read off the wire field-wise; `undefined` for anything that is not one. */
 export function parseDelegateView(value: unknown): DelegateView | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
-  const model = typeof record.model === "string" && record.model.trim().length > 0 ? record.model.trim().slice(0, 200) : null;
+  const model = typeof record.model === "string" && record.model.trim().length > 0 ? headChars(record.model.trim(), 200) : null;
   return { model, preview: parseDelegatePreview(record.preview) ?? null };
 }
 
 /** A preview read off the wire: field-wise, `undefined` for anything that is not one. */
 export function parseDelegatePreview(value: unknown): DelegatePreview | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   if (record.kind !== "result" && record.kind !== "progress") return undefined;
   if (typeof record.text !== "string" || typeof record.at !== "string") return undefined;
@@ -139,13 +141,13 @@ const MAX_CAUSE_TITLE_CHARS = 300;
 
 /** A cause read field-wise; `undefined` for anything that is not one (dropped, never refused). */
 export function parseInterruptCause(value: unknown): InterruptCause | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   if (record.kind !== "parent-stopped") return undefined;
   const parentSessionId = record.parentSessionId;
   if (typeof parentSessionId !== "string" || parentSessionId.length === 0 || parentSessionId.length > MAX_CAUSE_ID_CHARS) return undefined;
   if (typeof record.action !== "string" || !STOP_ACTIONS.has(record.action)) return undefined;
-  const title = typeof record.parentTitle === "string" ? record.parentTitle.replace(/\s+/g, " ").trim().slice(0, MAX_CAUSE_TITLE_CHARS) : "";
+  const title = typeof record.parentTitle === "string" ? headChars(oneLine(record.parentTitle), MAX_CAUSE_TITLE_CHARS) : "";
   return { kind: "parent-stopped", parentSessionId, parentTitle: title, action: record.action as DelegateStopAction };
 }
 
@@ -157,16 +159,9 @@ export const STOP_CASCADED_ACTIVITY_KIND = "session.stop-cascaded";
 
 /** The marker row's sentence, naming the parent by `title` (the live one, else the cause's). */
 export function stopCascadedSummary(action: DelegateStopAction, title: string): string {
-  const name = title.replace(/\s+/g, " ").trim() || "the chat that delegated this task";
+  const name = oneLine(title) || "the chat that delegated this task";
   const quoted = title.trim() ? `“${name}”` : name;
-  switch (action) {
-    case "interrupted":
-      return `Stopped because ${quoted} was interrupted`;
-    case "stopped":
-      return `Stopped because ${quoted} was stopped`;
-    case "closed":
-      return `Stopped because ${quoted} was closed`;
-  }
+  return `Stopped because ${quoted} was ${action}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -200,7 +195,7 @@ export function delegateAttentionNoticeText(input: {
   /** The question, the approval's subject, or the secret's name. */
   quote: string;
 }): string {
-  const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200) || "Untitled";
+  const title = headChars(oneLine(input.title), 200) || "Untitled";
   const quote = compactPreviewText(input.quote, DELEGATE_ATTENTION_QUOTE_CHARS);
   const after = "It stays blocked until then; its final reply still comes back to you automatically.";
   switch (input.kind) {

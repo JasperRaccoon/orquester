@@ -1,6 +1,6 @@
-// Catalog family module `watch` (Waiting: wait_for_session) — plan Task 8 (unified MCP, Wave 3).
+// Catalog family module `watch` (Waiting: wait_for_session).
 //
-// `wait_for_session` (spec §4 row 14, §8.1, §13 a, §13 d) for both audiences. Content rights, the
+// `wait_for_session` for both audiences. Content rights, the
 // scope claim, the chat result frame and the Attention Center order are `./session-access.ts`'s.
 import { resolve as resolvePath } from "node:path";
 import { z } from "zod";
@@ -13,16 +13,16 @@ import { clipText, MAX_ECHO_CHARS } from "../result.ts";
 import { buildViewContext, CONTENT_OMITTED_HINT, sessionView, type SessionView } from "../views.ts";
 import { readWorkReport, waitForAttention, waitWhileWorking, type WatchScope, type WorkReport } from "../wait.ts";
 import { registerWait } from "../../agent-chat/waits.ts";
-import { defineTool, READ_ONLY, type AnyOrquesterTool, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
-import { agentLabel, byAttention, chatThreadRef, hasContentRights, sessionCard, sessionClaim, threadCaller } from "./session-access.ts";
+import { agentLabel, defineTool, READ_ONLY, type AnyOrquesterTool, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
+import { byAttention, chatThreadRef, hasContentRights, sessionCard, sessionClaim, threadCaller } from "./session-access.ts";
 
-/** A work report without another chat's words (§13 a): state and turn numbers stay. */
+/** A work report without another chat's words: state and turn numbers stay. */
 function reportWithoutContent(report: WorkReport): Record<string, unknown> {
   const { reply: _reply, replyTruncated: _cut, emptyReply: _empty, hint: _hint, error: _error, ...rest } = report;
   return { ...rest, contentOmitted: true, hint: CONTENT_OMITTED_HINT };
 }
 
-/** An attention row without the words it may carry (a goal's objective, §13 a). */
+/** An attention row without the words it may carry (a goal's objective). */
 function viewWithoutContent(view: SessionView): Record<string, unknown> {
   if (!view.chat?.goal) return { ...view, contentOmitted: true };
   const { objective: _objective, ...goal } = view.chat.goal;
@@ -30,7 +30,7 @@ function viewWithoutContent(view: SessionView): Record<string, unknown> {
 }
 
 // ---------------------------------------------------------------------------
-// wait_for_session (spec §4 row 14, §8.1)
+// wait_for_session
 // ---------------------------------------------------------------------------
 
 const MAX_WAIT_SECONDS = 600;
@@ -56,8 +56,8 @@ function checkWaitArgs(args: WaitArgs): void {
 
 /**
  * A chat waiting on chats it names, with no `after`: until one of them is not working — at once
- * if one already is — registered in the wait registry (`WAIT_CYCLE` across projects, §8.6); each
- * row carries its state and final reply, the reply only with content rights (§13 a, §13 d).
+ * if one already is — registered in the wait registry (`WAIT_CYCLE` across projects); each
+ * row carries its state and final reply, the reply only with content rights.
  */
 async function settleWait(caller: ThreadCaller, ctx: ScopeContext, targets: string[], timeoutMs: number, single: boolean): Promise<Record<string, unknown>> {
   const releases: (() => void)[] = [];
@@ -133,12 +133,12 @@ async function attentionWait(args: WaitArgs, ctx: ScopeContext, after: string, t
   }
   const result: Record<string, unknown> = { sessions: rows, cursor: r.cursor, timedOut: r.timedOut };
   if (args.sessionId !== undefined) {
-    // The one session's state and latest reply (content, §13 a).
+    // The one session's state and latest reply (content).
     const report = await readWorkReport(api, args.sessionId);
     if (report !== null) {
       const summary = (await listSessions(api)).find((s) => s.id === args.sessionId);
       const ok = summary === undefined ? false : await readable(summary);
-      if (ok && caller !== null && report.reply !== undefined) words = true;
+      if (ok && caller !== null && (report.reply !== undefined || report.error !== undefined)) words = true;
       Object.assign(result, { state: report.state, ...(ok ? pickWords(report) : { contentOmitted: true, hint: CONTENT_OMITTED_HINT }) });
     }
   }
@@ -200,7 +200,6 @@ export const waitForSessionTool = defineTool({
     return { title: `${agentLabel(ctx.caller)} wants to wait on chats in another project`, scopeLabel: "Another project", sections };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     checkWaitArgs(args);
     const after = args.after ?? new Date(ctx.now()).toISOString();

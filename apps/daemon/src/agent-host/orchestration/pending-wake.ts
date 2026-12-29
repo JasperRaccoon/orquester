@@ -1,6 +1,6 @@
 /**
  * Pending wakes — what keeps a background task's result from being lost to an
- * agent-host restart (2026-10-23, thread bbd7145a).
+ * agent-host restart.
  *
  * A background task the parent launched (a subagent, a background shell)
  * that ends while no turn runs is handed to the agent by the PROVIDER, which
@@ -13,7 +13,7 @@
  * (`ThreadHead.pendingWake`, on `meta.json`): the drain waits on it, bounded
  * (`/health` `pendingWakes`), and a host that stops anyway — the bound
  * reached, a crash, a reboot — leaves it for the next host, which hands the
- * agent the results itself under the §3.3 continuation rules.
+ * agent the results itself under the continuation rules.
  *
  * Pure functions only; the orchestrator owns the state and its writes.
  */
@@ -21,6 +21,7 @@
 import {
   INERT_TASK_TYPES,
   isUsageLimitContinueMessage,
+  nonBlank,
   type PendingWake,
   type PendingWakeTask,
   type RuntimeEvent,
@@ -29,11 +30,12 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { CONTINUATION_PROMPT } from "../host-protocol.ts";
+import { headOfText } from "../ingestion/text-boundary.ts";
 import { continuationPrompt, endsLikeContinuationPrompt, isContinuationPrompt } from "./continuation-prompt.ts";
 
 /**
  * How long a pending wake is held at all. A provider wakes within seconds of
- * the end (Claude: 1-5 s across 88 ends of the owner's log); one that has not
+ * the end (Claude: 1-5 s); one that has not
  * after this long is not going to, and a mark left that long would make a
  * much later restart hand the agent a result it chose not to act on. Well past
  * the daemon's drain cap (`PENDING_WAKE_DRAIN_CAP_MS`, 2 min), so a restart
@@ -41,7 +43,7 @@ import { continuationPrompt, endsLikeContinuationPrompt, isContinuationPrompt } 
  */
 export const PENDING_WAKE_EXPIRY_MS = 15 * 60_000;
 
-/** At most this many tasks are listed on one mark; more are counted. */
+/** At most this many tasks are kept whole and named; of a later one only its id and end are, and it is counted. */
 export const PENDING_WAKE_MAX_TASKS = 8;
 
 /** A task's result text is cut to this many characters on the mark. */
@@ -104,11 +106,13 @@ export function wakingTaskEnd(event: RuntimeEvent, completedAt: string): Pending
  * `task` merged into `wake` (a new mark when there is none): one entry per
  * task — a later row of the same end fills what an earlier one lacked (Claude's
  * `task.completed` carries the summary its `task.updated` did not) — and at
- * most {@link PENDING_WAKE_MAX_TASKS} listed, the rest counted.
+ * most {@link PENDING_WAKE_MAX_TASKS} kept whole. A later one stays as a bare
+ * entry, so the second row of its end is not counted again.
  */
 export function withWakeTask(wake: PendingWake | undefined, task: PendingWakeTask): PendingWake {
   if (wake === undefined) return { since: task.completedAt, tasks: [task] };
   const at = wake.tasks.findIndex((entry) => entry.taskId === task.taskId);
+  if (at >= PENDING_WAKE_MAX_TASKS) return wake;
   if (at >= 0) {
     const existing = wake.tasks[at]!;
     // The later row's status stands; the first end's time stays.
@@ -126,9 +130,15 @@ export function withWakeTask(wake: PendingWake | undefined, task: PendingWakeTas
     return { ...wake, tasks };
   }
   if (wake.tasks.length >= PENDING_WAKE_MAX_TASKS) {
-    return { ...wake, moreTasks: (wake.moreTasks ?? 0) + 1 };
+    const { taskId, status, completedAt } = task;
+    return { ...wake, tasks: [...wake.tasks, { taskId, status, completedAt }] };
   }
   return { ...wake, tasks: [...wake.tasks, task] };
+}
+
+/** How many finished tasks the wake holds past the ones it names, with those an older host only counted. */
+function unlistedTasks(wake: PendingWake): number {
+  return (wake.moreTasks ?? 0) + Math.max(0, wake.tasks.length - PENDING_WAKE_MAX_TASKS);
 }
 
 /**
@@ -194,17 +204,18 @@ export function wakePrompt(wake: PendingWake, stopped: readonly RuntimeSubagent[
   const lines: string[] = [
     wake.tasks.length + (wake.moreTasks ?? 0) === 1 ? WAKE_PROMPT_OPENINGS[0] : WAKE_PROMPT_OPENINGS[1]
   ];
-  wake.tasks.forEach((task, index) => {
+  wake.tasks.slice(0, PENDING_WAKE_MAX_TASKS).forEach((task, index) => {
     lines.push("");
     lines.push(`${index + 1}. ${taskName(task)} (task id ${task.taskId}) ${task.status === "failed" ? "failed" : "completed"}${task.exitCode !== undefined ? ` (exit code ${task.exitCode})` : ""}.`);
     if (task.outputFile !== undefined) lines.push(`   Full output: ${task.outputFile}`);
     lines.push(task.result !== undefined ? `   Result:\n${indent(task.result)}` : "   (No result text was reported.)");
   });
-  if ((wake.moreTasks ?? 0) > 0) {
-    lines.push("", `${wake.moreTasks} more background task(s) finished as well; check their output.`);
+  const more = unlistedTasks(wake);
+  if (more > 0) {
+    lines.push("", `${more} more background task(s) finished as well; check their output.`);
   }
   // What the restart stopped, and what to do about it, in the words of every
-  // other continue prompt (spec 2026-11-01 R8).
+  // other continue prompt.
   lines.push(
     "",
     continuationPrompt({
@@ -226,12 +237,12 @@ const WAKE_PROMPT_OPENINGS = [
 
 /**
  * Whether a prompt is one Orquester sent on its own — the continuation after a
- * restart (§3.3, `continuation-prompt.ts`), a {@link wakePrompt}, or the
+ * restart (`continuation-prompt.ts`), a {@link wakePrompt}, or the
  * daemon's usage-limit continue — never one the user wrote. Live, the host's
  * are no message row; a history projection that finds one in the provider's
  * transcript must not replay it as the user's. This build's texts and the ones
  * older builds sent (all three once ended in, or were, the bare
- * {@link CONTINUATION_PROMPT}), which old transcripts hold (spec 2026-11-01 R10).
+ * {@link CONTINUATION_PROMPT}), which old transcripts hold.
  */
 export function isHostRestartPrompt(text: string): boolean {
   const trimmed = text.trim();
@@ -249,9 +260,9 @@ export function wakeNoteDetail(
   stopped: readonly RuntimeSubagent[],
   outcome: "delivered" | "opted-out" | "no-cursor" | "attempts"
 ): string {
-  const names = wake.tasks.map(taskName);
-  const more = (wake.moreTasks ?? 0) > 0 ? `, and ${wake.moreTasks} more` : "";
-  const finished = `${names.join(", ")}${more} finished while the agent host restarted.`;
+  const names = wake.tasks.slice(0, PENDING_WAKE_MAX_TASKS).map(taskName);
+  const more = unlistedTasks(wake);
+  const finished = `${names.join(", ")}${more > 0 ? `, and ${more} more` : ""} finished while the agent host restarted.`;
   const stoppedText =
     stopped.length > 0
       ? ` Stopped with the restart: ${stopped.map(stoppedName).join(", ")}.`
@@ -278,9 +289,5 @@ function capText(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const text = value.trim();
   if (text.length === 0) return undefined;
-  return text.length <= max ? text : `${text.slice(0, max)}… (cut; see the full output)`;
-}
-
-function nonBlank(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+  return text.length <= max ? text : `${headOfText(text, max)}… (cut; see the full output)`;
 }

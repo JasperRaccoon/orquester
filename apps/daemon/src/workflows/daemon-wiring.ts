@@ -1,4 +1,4 @@
-// Automated workflows — the whole runtime as `startDaemon` wires it (spec §2 "Wiring in startDaemon").
+// Automated workflows — the whole runtime as `startDaemon` wires it.
 //
 // ONE function builds what the daemon runs: the engine runtime (factory.ts) with the agent executor
 // and the account preview, the schedule trigger and the git poller on top of the engine (a
@@ -9,19 +9,19 @@
 // Order (the invariants the daemon relies on):
 //   1. `createWorkflowDaemon(...)` right after the stores load — nothing runs yet.
 //   2. `start(api)` after `agentChat.init()` and once the unix app exists: the engine gets the
-//      daemon's own client, resumes every unfinished run (§5.8), starts its queue and sweepers, then
-//      the scheduler (boot catch-up, §6.1) and the poller (first polls spread over 10 s, §6.2).
+//      daemon's own client, resumes every unfinished run, starts its queue and sweepers, then
+//      the scheduler (boot catch-up) and the poller (first polls spread over 10 s).
 //   3. `stop()` FIRST on shutdown: triggers, then the engine (which persists and kills nothing — the
-//      sandbox children are detached and survive, §5.8); the stores flush after it.
+//      sandbox children are detached and survive); the stores flush after it.
 //
 // The summary (`summarize`) is built here and never delegates to `engine.summarize` — the routes'
 // `summarizeWorkflow` delegates TO the engine, which calls this builder; a builder that called back
-// would recurse (the engine refuses the loop and throws).
+// would recurse without end.
 //
 // Trigger state changes without a definition change (a scheduler reconcile computing `nextRunAt`
 // after the edit's own `workflow.upserted` went out, a poll starting or stopping to fail): a small
 // watcher republishes `workflow.upserted` when a workflow's (nextRunAt, lastError) moved — after
-// every definition change once the scheduler settled, and every `triggerStateIntervalMs`. Never on
+// every definition change once the scheduler settled, and every `TRIGGER_STATE_CHECK_MS`. Never on
 // `lastPollAt` alone, which moves every minute per trigger.
 
 import {
@@ -37,7 +37,8 @@ import type { DaemonApi } from "../mcp/daemon-api.ts";
 import type { AccountsReader, UsageReader, WorkflowLogger } from "./contracts.ts";
 import { createCooldownStore } from "./agent/cooldowns.ts";
 import { createValidationCatalog, type ValidationCatalog } from "./agent/validation-catalog.ts";
-import { createWorkflowRuntime, realClock, type WorkflowRuntime, type WorkflowRuntimeDeps } from "./factory.ts";
+import { realClock } from "./clock.ts";
+import { createWorkflowRuntime, type WorkflowRuntime, type WorkflowRuntimeDeps } from "./factory.ts";
 import type { WorkflowPushSender } from "./notifier.ts";
 import type { FileRunStore } from "./run-store.ts";
 import type { WorkflowSecretsService } from "./secrets.ts";
@@ -90,7 +91,7 @@ export interface WorkflowDaemonDeps {
   fsRoot: () => string;
   /** `<appdir>/tmp` — the sandbox attempts' TMPDIR. */
   appdirTmp?: string;
-  // boxes: the box registry/hub for box projects' blocks (Ephemeral AI VMs spec §8.8). Absent = host only.
+  // boxes: the box registry/hub for box projects' blocks. Absent = host only.
   boxSandbox?: WorkflowRuntimeDeps["boxSandbox"];
   push: WorkflowPushSender | null;
   logger: WorkflowLogger;
@@ -107,8 +108,6 @@ export interface WorkflowDaemon {
   events: Pick<Broadcaster, "publish">;
   /** The rail row: the ONE builder (never `summarizeWorkflow`, which delegates back to the engine). */
   summarize(workflow: Workflow): WorkflowSummary;
-  /** Live trigger state of one trigger node (schedule: nextRunAt; git: lastPollAt / lastError). */
-  triggerState(workflowId: string, nodeId: string): TriggerState | undefined;
   /** After `agentChat.init()`, with the daemon's own client: resume, run, then arm the triggers. */
   start(api: DaemonApi): Promise<void>;
   /**
@@ -132,6 +131,7 @@ export function createWorkflowDaemon(deps: WorkflowDaemonDeps): WorkflowDaemon {
   let attachedApi: DaemonApi | null = null;
   const validationCatalog = createValidationCatalog({ api: () => attachedApi, logger });
 
+  /** Live trigger state of one trigger node (schedule: nextRunAt; git: lastPollAt / lastError). */
   const triggerState = (workflowId: string, nodeId: string): TriggerState | undefined => {
     const schedule = scheduler?.triggerState(workflowId, nodeId) ?? null;
     const git = poller?.triggerState(workflowId, nodeId) ?? null;
@@ -257,7 +257,6 @@ export function createWorkflowDaemon(deps: WorkflowDaemonDeps): WorkflowDaemon {
     scheduler: theScheduler,
     poller: thePoller,
     summarize,
-    triggerState,
     validationCatalog,
     async start(api: DaemonApi): Promise<void> {
       if (started || stopped) return;
@@ -280,14 +279,15 @@ export function createWorkflowDaemon(deps: WorkflowDaemonDeps): WorkflowDaemon {
       // The agent catalogue moves with the registry (an install, an update) and the provider
       // snapshots (a probe): read it again at once, then re-judge the rows — the rail's problem
       // chips follow without waiting out the refresh window.
-      const offCatalog = api.subscribe?.((event) => {
-        if (event.channel !== "registry" || (event.type !== "agent.providers.changed" && event.type !== "registry.changed")) return;
-        validationCatalog.expire();
-        void validationCatalog.ready().then(() => {
-          if (!stopped) checkTriggerState();
-        });
-      });
-      if (offCatalog) unsubscribeDefinitions.push(offCatalog);
+      unsubscribeDefinitions.push(
+        api.subscribe((event) => {
+          if (event.channel !== "registry" || (event.type !== "agent.providers.changed" && event.type !== "registry.changed")) return;
+          validationCatalog.expire();
+          void validationCatalog.ready().then(() => {
+            if (!stopped) checkTriggerState();
+          });
+        })
+      );
       checkTriggerState();
       watcherStopped = false;
       armWatcher();

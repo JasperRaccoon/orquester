@@ -53,7 +53,7 @@ impl Core {
         Some(self.with_head_only_state(runtime, head))
     }
 
-    /// The head-only state, merged onto a projected head (§3.3, goals §5.5, §5.7, a fork's strategy), so every head rewrite, whoever triggers it,
+    /// The head-only state, merged onto a projected head (a fork's strategy), so every head rewrite, whoever triggers it,
     /// carries it. The same `Rc` when there is none.
     pub(crate) fn with_head_only_state(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: Rc<ThreadHead>) -> Rc<ThreadHead> {
         let mut head = head;
@@ -84,17 +84,17 @@ impl Core {
         head
     }
 
-    /// [`Self::head_of`], or `THREAD_NOT_FOUND`; `COMMAND_REJECTED` with the parse message for a thread whose log could not be read (§5.1).
+    /// [`Self::head_of`], or `THREAD_NOT_FOUND`; `COMMAND_REJECTED` with the parse message for a thread whose log could not be read.
     pub(crate) fn require_head(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Result<Rc<ThreadHead>> {
         if let Some(head) = self.head_of(runtime)
             && !runtime.deleted.get()
         {
             return Ok(head);
         }
-        if let Some(parse_error) = &runtime.parse_error
+        if let Some(parse_error) = &*runtime.parse_error.borrow()
             && !runtime.deleted.get()
         {
-            // The thread exists but its log could not be read: that thread alone is in error, and the message says why (§5.1).
+            // The thread exists but its log could not be read: that thread alone is in error, and the message says why.
             return Err(command_rejected(format!("This thread could not be read: {parse_error}")).into());
         }
         Err(thread_not_found(&runtime.id).into())
@@ -124,7 +124,7 @@ impl Core {
 
     /// Rewrite `meta.json`. A failure is logged.
     pub(crate) async fn save_head_now(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) {
-        let Some(head) = self.head_of(runtime) else { return };
+        let Some(head) = self.head_of(runtime).filter(|_| !runtime.deleted.get()) else { return };
         runtime.events_since_head_save.set(0);
         if let Err(error) = self.store.save_head(&head).await {
             self.logger.warn(&format!("agent-host: failed to persist meta.json for {}", runtime.id), Some((&error).into()));
@@ -133,12 +133,21 @@ impl Core {
 
     /// The one write path. Events, their projection and (when given) the receipt land in one step, and nothing is published until they have. Runs on the
     /// thread's command queue: every caller is on it already, or is the only writer.
+    ///
+    /// `thread.deleted` is a log's last word: what was still queued behind it is dropped (a command is refused), or it would make the removed
+    /// directory again.
     pub(crate) async fn commit(
         self: &Rc<Self>,
         runtime: &Rc<ThreadRuntime>,
         events: Vec<AppendableDomainEvent>,
         receipt: Option<CommitReceipt>,
     ) -> Result<AppendResult> {
+        if runtime.deleted.get() && !events.is_empty() {
+            return match receipt {
+                Some(_) => Err(thread_not_found(&runtime.id).into()),
+                None => Ok(AppendResult { seq: runtime.state.borrow().seq, ..Default::default() }),
+            };
+        }
         let receipt = receipt.map(|receipt| AppendReceipt {
             command_id: receipt.command_id,
             thread_id: runtime.id.clone(),
@@ -162,12 +171,12 @@ impl Core {
         runtime.events_since_snapshot.set(runtime.events_since_snapshot.get() + appended);
         self.observe_index(runtime, &result);
         self.publish(runtime, &result.events);
-        // Host updates (P2.3 R19): a write may end a retiring host's last live work on the thread.
+        // Host updates: a write may end a retiring host's last live work on the thread.
         self.retirement.poke(&runtime.id);
-        // Rewritten every 50 events and on every head-shaped change (§5.1). A session transition always writes: the §3.3 reconcile reads
+        // Rewritten every 50 events and on every head-shaped change. A session transition always writes: the reconcile reads
         // `meta.json` alone, so a head that lagged behind the log would make a live turn look settled on the next boot.
         let head_changed = result.events.iter().any(|event| HEAD_WRITING_EVENTS.contains(&event.type_name()));
-        // A2: `state.json` on every session transition (the same head-shaped changes, a turn settling above all), so a restart right after a long
+        // `state.json` on every session transition (the same head-shaped changes, a turn settling above all), so a restart right after a long
         // turn folds almost nothing; inside a long turn only once both 200 events and 30 s have passed. Never awaited: the store writes it on the
         // thread's own queue.
         let snapshot_due = head_changed
@@ -237,7 +246,7 @@ impl Core {
         rt::spawn(async move { appended.await.map(|_| ()) })
     }
 
-    /// §5.1: between a `/turn` command and the provider's first `turn.started` the turn exists as a **pending row**, which is adopted when the id
+    /// Between a `/turn` command and the provider's first `turn.started` the turn exists as a **pending row**, which is adopted when the id
     /// arrives, never settled. A `ready` published in that window would settle it, so every writer's `ready` reads `starting` there.
     pub(crate) fn coerce_session_for_pending_turn(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, session: ThreadSessionState) -> ThreadSessionState {
         if session.status != ThreadSessionStatus::Ready || session.active_turn_id.is_some() {
@@ -287,7 +296,7 @@ impl Core {
             && head.session.status != ThreadSessionStatus::Error
     }
 
-    /// Goals §5.7: the thread's goal is held for a deploy and may go on.
+    /// The thread's goal is held for a deploy and may go on.
     pub(crate) fn goal_held(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, adapter: Option<&Rc<dyn AgentAdapter>>) -> bool {
         // Any other status than the two `held_goal_may_go_on` takes means the goal ended, blocked or hit a limit during its final turn: nothing will
         // set it going again, so it holds nothing up.
@@ -349,7 +358,7 @@ impl Core {
     pub(crate) fn upsert_binding(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, patch: ProviderSessionBindingPatch) -> Promise<()> {
         let adapter = runtime.state.borrow().head.as_ref().map(|head| head.adapter);
         let adapter = adapter.or_else(|| runtime.binding.borrow().as_ref().map(|binding| binding.adapter));
-        let Some(adapter) = adapter else { return Promise::resolved(()) };
+        let Some(adapter) = adapter.filter(|_| !runtime.deleted.get()) else { return Promise::resolved(()) };
         let written = self.store.upsert_session_binding(UpsertSessionBindingInput { thread_id: runtime.id.clone(), adapter, patch });
         let (core, runtime) = (self.clone(), runtime.clone());
         rt::spawn(async move {

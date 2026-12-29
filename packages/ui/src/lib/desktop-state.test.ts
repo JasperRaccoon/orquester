@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import type { DesktopAppSummary, DesktopSummary } from "@orquester/api";
+import type { DesktopAppSummary } from "@orquester/api";
 
 import {
   desktopCloseMessage,
@@ -12,24 +12,7 @@ import {
   runningDesktopApps,
   upsertDesktopApp
 } from "./desktop-state.ts";
-
-function desktop(overrides: Partial<DesktopSummary> & { id: string }): DesktopSummary {
-  return {
-    projectPath: "/w/acme/app",
-    title: `Desktop ${overrides.id}`,
-    order: 0,
-    createdAt: "2026-09-30T10:00:00.000Z",
-    display: 10,
-    size: { width: 1280, height: 800 },
-    renderThreads: 4,
-    status: "running",
-    audio: "available",
-    apps: [],
-    windows: [],
-    activeWindowId: null,
-    ...overrides
-  };
-}
+import { desktop } from "./desktops/fixtures.test-helpers.ts";
 
 function app(id: string, command: string, status: DesktopAppSummary["status"]): DesktopAppSummary {
   return {

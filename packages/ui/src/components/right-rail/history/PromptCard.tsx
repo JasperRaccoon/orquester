@@ -14,7 +14,6 @@ import type {
   RewindOutcome,
   RewindPrompt
 } from "../../../lib/prompt-history/rewind.logic";
-import { rewindDroppedTurnCount } from "../../agent-chat/composer/RewindControl";
 import { insertIntoChat, sendToChat } from "../chat-target";
 import { RailUnfold } from "../primitives";
 import { openSavedPromptEditor } from "../saved-prompts/editor-bridge";
@@ -39,7 +38,7 @@ import {
   TimelineItem,
   useCardFeedback,
   useCardFocus,
-  useRewindPhase,
+  useCardRewind,
   type RewindView
 } from "./HistoryParts";
 
@@ -277,17 +276,19 @@ export const PromptCard = React.memo(function PromptCard(props: PromptCardProps)
   const { prompt, expanded, sessionId, checkpoint } = props;
   const [feedback, showFeedback] = useCardFeedback();
   const [jumping, setJumping] = React.useState(false);
-  const rewindPhase = useRewindPhase();
-  // Set in the effect, not only at creation: StrictMode's rehearsal unmount
-  // would otherwise leave it false for the card's whole life.
-  const alive = React.useRef(false);
-  React.useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
   const { headerRef, noteToggle } = useCardFocus(expanded);
+  const { rewind, alive } = useCardRewind({
+    prompt,
+    targetTurnCount: props.rewindTarget,
+    startedTurnCount: props.startedTurnCount,
+    busyReason: props.rewindBusyReason,
+    expanded,
+    showFeedback,
+    noteToggle,
+    rewind: props.rewind,
+    onRewound: props.onRewound,
+    onLeave: props.onLeave
+  });
 
   // Only an open card of a prompt the index cut asks for the whole text.
   const fetched = usePromptText(
@@ -303,25 +304,17 @@ export const PromptCard = React.memo(function PromptCard(props: PromptCardProps)
         ? { status: "failed", error: fetched.error }
         : { status: "ready", text: fetched.text, hostCut: fetched.truncated };
 
-  // A card opens clean — no feedback left from a request that answered while
-  // it was closed — and closes forgetting any open confirm.
-  const { reset: resetRewind } = rewindPhase;
-  React.useEffect(() => {
-    showFeedback(null);
-    if (!expanded) resetRewind();
-  }, [expanded, showFeedback, resetRewind]);
-
   const diff = React.useMemo(
     () => (checkpoint !== null ? diffSummaryOf(checkpoint.files) : null),
     [checkpoint]
   );
 
+  // A message Orquester wrote on another thread's behalf (or a merge back) is recalled without
+  // its provenance header: the header is Orquester's, never the user's own words.
+  const recalled = whole.status === "ready" ? stripThreadProvenance(whole.text) : null;
   const deliver = (kind: "insert" | "send") => {
-    if (whole.status !== "ready") return;
-    // A message Orquester wrote on another thread's behalf (or a merge back) is recalled without
-    // its provenance header: the header is Orquester's, never the user's own words (T6-M3).
-    const text = stripThreadProvenance(whole.text);
-    const delivery = kind === "insert" ? insertIntoChat(sessionId, text) : sendToChat(sessionId, text);
+    if (recalled === null) return;
+    const delivery = kind === "insert" ? insertIntoChat(sessionId, recalled) : sendToChat(sessionId, recalled);
     showFeedback(deliveryFeedback(delivery), delivery.ok ? DELIVERY_FEEDBACK_MS : null);
     if (delivery.ok) props.onDelivered?.();
   };
@@ -355,50 +348,6 @@ export const PromptCard = React.memo(function PromptCard(props: PromptCardProps)
             trigger
           );
 
-  const rewindTarget = props.rewindTarget;
-  const rewind: RewindView | null =
-    rewindTarget === null
-      ? null
-      : {
-          droppedTurnCount: rewindDroppedTurnCount({
-            startedTurnCount: props.startedTurnCount,
-            targetTurnCount: rewindTarget
-          }),
-          buttonRef: rewindPhase.buttonRef,
-          // While its own rewind runs the thread reads busy (`reverting`); the
-          // action then shows its spinner, not the wait reason.
-          busyReason: rewindPhase.phase === "running" ? null : props.rewindBusyReason,
-          phase: rewindPhase.phase,
-          onStart: () => {
-            showFeedback(null);
-            rewindPhase.confirm();
-          },
-          onCancel: rewindPhase.cancel,
-          onConfirm: () => {
-            rewindPhase.run();
-            props
-              .rewind(prompt)
-              .then((outcome) => {
-                // A rewind that landed took this prompt out of the thread, and
-                // usually this card with it: the list and the sheet still hear.
-                if (outcome.ok) {
-                  // Should the card stay, the keyboard lands on its row.
-                  noteToggle();
-                  props.onRewound(prompt.messageId);
-                  props.onLeave?.();
-                }
-                if (!alive.current) return;
-                if (outcome.ok) {
-                  rewindPhase.land();
-                } else {
-                  rewindPhase.fail();
-                  showFeedback({ tone: "error", text: outcome.reason });
-                }
-              })
-              .catch(() => undefined);
-          }
-        };
-
   return (
     <PromptCardView
       prompt={prompt}
@@ -417,13 +366,13 @@ export const PromptCard = React.memo(function PromptCard(props: PromptCardProps)
       onInsert={() => deliver("insert")}
       onSend={() => deliver("send")}
       onSaveAsPrompt={() => {
-        if (whole.status !== "ready") return;
+        if (recalled === null) return;
         const opened = openSavedPromptEditor({
           mode: "create",
           projectPath: props.projectPath.length > 0 ? props.projectPath : null,
           // Saved prompts render `{variables}`; a `{date}` typed in a sent
           // prompt must come back as written, never as today's date.
-          initial: { body: escapePromptVariables(whole.text) }
+          initial: { body: escapePromptVariables(recalled) }
         });
         showFeedback(opened ? null : { tone: "error", text: EDITOR_UNAVAILABLE });
       }}

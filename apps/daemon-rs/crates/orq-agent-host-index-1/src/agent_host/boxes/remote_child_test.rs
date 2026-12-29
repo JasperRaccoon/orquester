@@ -92,7 +92,6 @@ async fn a_box_child_has_the_provider_child_shape_stdio_exit_code_no_local_pid()
     let connection = local_box_connection(LocalBoxConnectionOptions::default());
     let child = spawn_box_child(node(connection.clone(), ECHO));
     assert_eq!(child.child.pid, None);
-    assert!(child.child.process.is_none());
     assert_eq!(child.box_.box_id, connection.box_id());
     let out = collect(&child.child.stdout);
     out.until("ready\n").await;

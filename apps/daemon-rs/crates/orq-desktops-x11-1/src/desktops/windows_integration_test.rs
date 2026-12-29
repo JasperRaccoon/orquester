@@ -7,18 +7,14 @@ use super::*;
 use crate::desktops::x11::connection::X11SetupError;
 use crate::desktops::x11::protocol::XAuthData;
 use crate::desktops::x11::xauth::{MIT_MAGIC_COOKIE, XauthEntry, encode_xauth_entry};
+use orq_root_2::archive::on_path;
 use rt::events::Subscription;
-use rt::fs::{MkdirOptions, WriteFileOptions, constants, sync};
+use rt::fs::{MkdirOptions, WriteFileOptions, sync};
 use rt::process::{ChildProcess, SIGKILL, SIGTERM, SpawnOptions, Stdio, spawn};
 use rt::testing::{TempDir, temp_dir};
-use rt::{Deferred, Env, path};
+use rt::{Deferred, Env};
 
 const WAIT_MS: i64 = 15_000;
-
-fn on_path(name: &str) -> bool {
-    let dirs = rt::env::get("PATH").unwrap_or_default();
-    dirs.split(path::DELIMITER).any(|dir| sync::access(&path::join(&[dir, name]), constants::X_OK).is_ok())
-}
 
 /// The value `ready()` returns once there is one, re-checked whenever `subscribe` calls back.
 async fn wait_until<T: Clone + 'static>(subscribe: impl FnOnce(Rc<dyn Fn()>) -> Vec<Subscription>, ready: impl Fn() -> Option<T> + 'static, label: &str) -> T {
@@ -156,10 +152,10 @@ async fn world() -> Option<World> {
         ("XDG_DATA_HOME".to_owned(), dir.join("data")),
     ]);
     let auth = Some(XAuthData { name: MIT_MAGIC_COOKIE.into(), data: cookie.clone() });
-    let probe = X11Connection::connect(X11ConnectOptions { path: x11_socket_path(display), auth, timeout_ms: None }).await.unwrap();
+    let probe = X11Connection::connect(X11ConnectOptions { path: x11_socket_path(display), auth }).await.unwrap();
     let world = World { dir, cookie, display, env, xvnc, clients: RefCell::default(), probe: probe.clone(), apps: Rc::default() };
 
-    // Openbox is up once it answers: the tracker's own wait, started before it (TS's test waits for _NET_SUPPORTING_WM_CHECK).
+    // Openbox is up once it answers: the tracker's own wait, started before it.
     let (tracker, _) = world.tracker(1_000);
     tracker.start().await.unwrap();
     let managed = rt::spawn({
@@ -215,7 +211,7 @@ impl World {
     }
     /// Asks the window manager, as a pager does.
     async fn ask_wm(&self, window: &str, message: &str, data: &[u32]) {
-        let r#type = self.probe.intern_atom(message, false).await.unwrap();
+        let r#type = self.probe.intern_atom(message).await.unwrap();
         let message = encode_client_message(parse_window_id(window).unwrap(), r#type, data).unwrap();
         self.probe.send_event(false, self.probe.root(), CLIENT_MESSAGE_MASK, &message).await.unwrap();
     }
@@ -276,13 +272,15 @@ async fn the_server_refuses_a_missing_or_wrong_cookie() {
     let wrong = XAuthData { name: MIT_MAGIC_COOKIE.into(), data: rt::crypto::random_bytes(16) };
     assert_ne!(wrong.data, world.cookie);
     for auth in [None, Some(wrong)] {
-        let refused = X11Connection::connect(X11ConnectOptions { path: x11_socket_path(world.display), auth, timeout_ms: None }).await;
+        let refused = X11Connection::connect(X11ConnectOptions { path: x11_socket_path(world.display), auth }).await;
         assert!(refused.err().unwrap().is::<X11SetupError>());
     }
     world.end().await;
 }
 
-/// Not in TS: a window mapped as soon as the window manager answers is managed. Openbox, only said to be there, would leave it out.
+/// a window mapped as soon as the window manager answers is managed
+///
+/// (Openbox, only said to be there, would leave it out.)
 #[rt::test]
 async fn a_window_is_managed_as_soon_as_the_window_manager_answers() {
     let Some(world) = world().await else { return };
@@ -379,8 +377,8 @@ async fn reconnects_after_the_connection_drops() {
     let current = t.connections.borrow().last().unwrap().clone();
     current.close();
     // Change state behind the tracker's back; it sees it once it has reconnected and re-read.
-    let vert = t.world.probe.intern_atom("_NET_WM_STATE_MAXIMIZED_VERT", false).await.unwrap();
-    let horz = t.world.probe.intern_atom("_NET_WM_STATE_MAXIMIZED_HORZ", false).await.unwrap();
+    let vert = t.world.probe.intern_atom("_NET_WM_STATE_MAXIMIZED_VERT").await.unwrap();
+    let horz = t.world.probe.intern_atom("_NET_WM_STATE_MAXIMIZED_HORZ").await.unwrap();
     t.world.ask_wm(&t.second, "_NET_WM_STATE", &[2, vert, horz, 2, 0]).await;
     wait_for_snapshot(&t.tracker, is_maximized(&t.second, true), "maximized seen after reconnect").await;
     // Actions work on the new connection.

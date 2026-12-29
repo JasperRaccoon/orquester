@@ -109,7 +109,7 @@ pub struct RepoIdentitiesLifecycle {
     pub changed: Emitter<RepoIdentityChangedPayload>,
 }
 
-/// The daemon-owned repo identities behind `/api/repo-identities` (spec 2026-10-18 §2): a label and an icon per `repoKey`, shared by
+/// The daemon-owned repo identities behind `/api/repo-identities`: a label and an icon per `repoKey`, shared by
 /// every client. The `SavedPromptsService` durability model:
 ///
 /// - an in-memory map mirrored to `repo-identities.json` with serialized atomic 0600 writes, each serializing the map when it RUNS, so
@@ -129,7 +129,7 @@ pub struct RepoIdentitiesLifecycle {
 pub struct RepoIdentitiesService {
     records: RefCell<IndexMap<String, RepoIdentityRecord>>,
     pub lifecycle: RepoIdentitiesLifecycle,
-    /// The repo keys with a favicon fetch running (spec §3b "Rate"). Kept here, not in the routes, so the lock holds across every server
+    /// The repo keys with a favicon fetch running. Kept here, not in the routes, so the lock holds across every server
     /// the routes are registered on (the socket and HTTP).
     pub favicon_fetches: RefCell<IndexSet<String>>,
     /// The tail of the write chain: whether that write landed.
@@ -200,11 +200,6 @@ impl RepoIdentitiesService {
     /// Every identity, in stored order.
     pub fn list(&self) -> Vec<RepoIdentity> {
         self.records.borrow().values().map(to_wire).collect()
-    }
-
-    /// One repo's identity.
-    pub fn get(&self, repo_key: &str) -> Option<RepoIdentity> {
-        self.records.borrow().get(repo_key).map(to_wire)
     }
 
     /// `null` or blank clears the label. The identity after the change, `None` when nothing is left of it.

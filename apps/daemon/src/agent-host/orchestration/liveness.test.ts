@@ -16,7 +16,7 @@ const task = (
   payload: Record<string, unknown>
 ): RuntimeEvent => ({ ...base, type, payload }) as unknown as RuntimeEvent;
 
-describe("background liveness registry (§3.1)", () => {
+describe("background liveness registry", () => {
   it("a status-free progress row never resurrects a finished task", () => {
     const registry = createLivenessRegistry();
     registry.observe(task("task.started", { taskId: "a1", taskType: "subagent" }));
@@ -37,7 +37,6 @@ describe("background liveness registry (§3.1)", () => {
       task("task.started", { taskId: "s1", taskType: "shell", agentId: "agent-1" })
     );
     assert.equal(registry.liveness("t1"), "monitoring", "an agent's shell is still running work");
-    assert.equal(registry.liveAgentCount("t1"), 0, "a shell is not an agent");
     registry.observe(
       task("task.started", { taskId: "n1", taskType: "subagent", agentId: "agent-1" })
     );
@@ -47,7 +46,7 @@ describe("background liveness registry (§3.1)", () => {
   /**
    * Claude keeps a subagent's background shell running after the subagent
    * finishes: the CLI's live set still lists it, its `parent_task_id` the
-   * finished agent (2026-10-25). Dropping it as "covered by its owner" left the
+   * finished agent. Dropping it as "covered by its owner" left the
    * thread reading idle-and-finished while the shell ran on.
    */
   it("a subagent's shell outlives the subagent and keeps the thread monitoring", () => {
@@ -79,15 +78,11 @@ describe("background liveness registry (§3.1)", () => {
 });
 
 /**
- * A background shell or watch loop is live until its work ends — its terminal
- * row, its session's exit, or its adapter's word that it is gone — never until
- * it falls silent. A test suite whose output goes to a file says nothing for
- * twenty minutes; the expiry this registry used to apply (ten silent minutes,
- * or the end of any turn the user sent while it said nothing) read it as
- * finished, the tab showed "finished", and a deploy's drain killed it
- * (2026-10-23).
+ * A background shell is live until its terminal row, its session's exit or its
+ * adapter's word that it is gone, never until it falls silent: a test suite
+ * writing to a file says nothing for twenty minutes.
  */
-describe("a silent background shell stays live (2026-10-23)", () => {
+describe("a silent background shell stays live", () => {
   const HOUR = 60 * 60_000;
 
   it("a shell silent for 17 minutes — and through the user's own turns — still runs", () => {
@@ -167,12 +162,9 @@ describe("a silent background shell stays live (2026-10-23)", () => {
 });
 
 /**
- * An `agentId` names the agent a task belongs to. Grok stamps a background
- * shell with ITSELF (`adapters/grok/background-tasks.ts`, every `task.*` of a
- * shell carries `agentId: taskId`), so the "a subagent's internal work is
- * covered by its owner" rule read every Grok shell as some agent's and dropped
- * it: a dev server left running in the background neither kept the tab
- * "monitoring" nor held a deploy's drain.
+ * An `agentId` names the agent a task belongs to, but Grok stamps a background
+ * shell with ITSELF (`adapters/grok/background-tasks.ts`): such a row has no
+ * owner and is classified by its type.
  */
 describe("a task stamped with its own id is its own row (Grok)", () => {
   it("a self-stamped Grok shell is monitoring work, not an owned shell or agent", () => {
@@ -187,7 +179,6 @@ describe("a task stamped with its own id is its own row (Grok)", () => {
       })
     );
     assert.equal(registry.liveness("t1"), "monitoring");
-    assert.equal(registry.liveAgentCount("t1"), 0, "a shell is not an agent");
   });
 
   it("Codex's and OpenCode's shapes are unchanged: a self-stamped agent works, rests, stops", () => {
@@ -234,10 +225,8 @@ describe("an agent row with a liveness TTL (Grok) expires; every row naming it r
     assert.equal(registry.liveness("t1"), "working");
     clock.set(HOUR - 1);
     assert.equal(registry.liveness("t1"), "working", "still inside the hour");
-    assert.equal(registry.liveAgentCount("t1"), 1);
     clock.set(HOUR);
     assert.equal(registry.liveness("t1"), null, "an hour with no row naming it");
-    assert.equal(registry.liveAgentCount("t1"), 0);
   });
 
   it("a running poll re-arms the hour; a status-free row after expiry does not revive it", () => {
@@ -272,6 +261,7 @@ describe("an agent row with a liveness TTL (Grok) expires; every row naming it r
     registry.observe(task("task.started", { taskId: "claude-agent", taskType: "local_agent" }));
     clock.set(HOUR * 5);
     assert.equal(registry.liveness("t1"), "working");
-    assert.equal(registry.liveAgentCount("t1"), 1, "the Grok agent expired, the other did not");
+    const live = registry.liveTasks("t1").map((row) => row.taskId);
+    assert.deepEqual(live, ["claude-agent"], "the Grok agent expired, the other did not");
   });
 });

@@ -1,8 +1,8 @@
 /**
- * The workflow canvas (workflows spec §7.2, §7.3): React Flow over a
- * definition, fully controlled — the definition, the selection and the run
- * overlay come in as props, every edit goes out as a pure recipe through
- * `onChange` (the editor store turns each into one undo step).
+ * The workflow canvas: React Flow over a definition, fully controlled —
+ * the definition, the selection and the run overlay come in as props,
+ * every edit goes out as a pure recipe through `onChange` (the editor
+ * store turns each into one undo step).
  *
  * Only transient state lives here: node sizes React Flow measured, the
  * positions of a drag in progress (committed once, on drop), the hovered edge,
@@ -10,7 +10,7 @@
  * view: pass a frozen definition, an `overlay` and `readOnly`.
  *
  * A connection dragged onto a block that runs before its source makes a loop
- * edge (spec 2026-11-10 §7.4), selected at once so its settings open; one the
+ * edge, selected at once so its settings open; one the
  * rules refuse says why while it is dragged and once it is dropped.
  *
  * `WorkflowCanvas` needs a `ReactFlowProvider` above it (the editor tab has one
@@ -64,6 +64,7 @@ import { noteSize } from "./note-size";
 import { openingViewport, panIntoView, runOpeningViewport } from "./opening";
 import { GRID, moveNodes, removeElements, updateNode } from "./ops";
 import { useLongPress } from "../../../hooks/use-long-press";
+import { prefersReducedMotion } from "../../sidebar/unfold";
 import type { TapConnectEvent, TapConnectState } from "./tap-connect";
 import { WorkflowConnectionLine, WorkflowEdgeComponent, type WorkflowFlowEdge } from "./WorkflowEdge";
 
@@ -119,7 +120,6 @@ export interface WorkflowCanvasProps {
   triggerErrors?: ReadonlyMap<string, string>;
   /** A loop's label (or an edge's problem marker) was clicked: open its settings. Default: select the edge. */
   onOpenEdge?: (edgeId: string) => void;
-  className?: string;
 }
 
 interface CachedNode {
@@ -194,11 +194,6 @@ function alignmentGuides(
 const isCoarsePointer = (): boolean =>
   typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 
-const prefersReducedMotion = (): boolean =>
-  typeof window !== "undefined" &&
-  typeof window.matchMedia === "function" &&
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
 export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasProps>(function WorkflowCanvas(
   {
     workflow,
@@ -224,8 +219,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     tapConnect,
     onTapConnect,
     triggerErrors,
-    onOpenEdge,
-    className
+    onOpenEdge
   },
   ref
 ) {
@@ -243,6 +237,14 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
   const cache = useRef(new Map<string, CachedNode>());
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
+  /** One click changes blocks and connections in two calls with no render between them: the second starts from the first's result. */
+  const select = useCallback(
+    (next: EditorSelection) => {
+      selectionRef.current = next;
+      onSelectionChange?.(next);
+    },
+    [onSelectionChange]
+  );
   const workflowRef = useRef(workflow);
   workflowRef.current = workflow;
   const animation = useRef<number | null>(null);
@@ -292,7 +294,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
       else roles.set(node.id, connectionRefusal(workflow, { source: picking.nodeId, sourceHandle: picking.handle, target: node.id }) === null ? "valid" : "invalid");
     }
     return roles;
-  }, [picking?.nodeId, picking?.handle, workflow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [picking?.nodeId, picking?.handle, workflow]);
 
   const nodes = useMemo(() => {
     const next: (BlockFlowNode | NoteFlowNode)[] = [];
@@ -441,7 +443,8 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
       let live: Record<string, { width?: number; height?: number; x?: number; y?: number }> | null = null;
       for (const c of changes) {
         if (c.type === "dimensions" && c.dimensions && c.resizing !== undefined) {
-          // A note's resizer: shown live, committed by its onResizeEnd.
+          // A note's resizer: shown live, committed by its onResizeEnd, which comes before the closing change.
+          if (!c.resizing) continue;
           live ??= {};
           live[c.id] = { ...live[c.id], width: c.dimensions.width, height: c.dimensions.height };
         } else if (c.type === "dimensions" && c.dimensions) {
@@ -493,11 +496,9 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
         setDragPositions(null);
         change((draft) => moveNodes(draft, positions));
       }
-      if (selectionChanged && onSelectionChange) {
-        onSelectionChange({ nodeIds: [...nodeIds], edgeIds: selectionRef.current.edgeIds as string[] });
-      }
+      if (selectionChanged) select({ nodeIds: [...nodeIds], edgeIds: selectionRef.current.edgeIds });
     },
-    [change, editable, onSelectionChange]
+    [change, editable, select]
   );
 
   const onEdgesChange = useCallback(
@@ -510,11 +511,9 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
         if (c.selected) edgeIds.add(c.id);
         else edgeIds.delete(c.id);
       }
-      if (changed && onSelectionChange) {
-        onSelectionChange({ nodeIds: selectionRef.current.nodeIds as string[], edgeIds: [...edgeIds] });
-      }
+      if (changed) select({ nodeIds: selectionRef.current.nodeIds, edgeIds: [...edgeIds] });
     },
-    [onSelectionChange]
+    [select]
   );
 
   const isValidConnection = useCallback(
@@ -681,7 +680,6 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     const ids = [{ id: picking!.nodeId }, ...near];
     const frame = requestAnimationFrame(() => void flow.fitView({ nodes: ids, padding: 0.25, maxZoom: 0.9, minZoom: 0.45, duration: 260 }));
     return () => cancelAnimationFrame(frame);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phone, pickingKey]);
   const longPress = useLongPress((point, target) => {
     const element = target as Element | null;
@@ -728,7 +726,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     <CanvasActionsContext.Provider value={actions}>
       <div
         ref={wrapperRef}
-        className={cn("wf-canvas relative h-full w-full", picking && "wf-connecting", className)}
+        className={cn("wf-canvas relative h-full w-full", picking && "wf-connecting")}
         onMouseMove={(event) => onPointerMove?.({ x: event.clientX, y: event.clientY })}
         {...(onLongPressNode || onLongPressPane ? longPress : {})}
         onDoubleClick={(event) => {
@@ -874,12 +872,10 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
 });
 
 /** The canvas with a React Flow provider of its own (a run view that has no toolbar of its own). */
-export const StandaloneWorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasProps>(
-  function StandaloneWorkflowCanvas(props, ref) {
-    return (
-      <ReactFlowProvider>
-        <WorkflowCanvas ref={ref} {...props} />
-      </ReactFlowProvider>
-    );
-  }
-);
+export function StandaloneWorkflowCanvas(props: WorkflowCanvasProps): React.ReactElement {
+  return (
+    <ReactFlowProvider>
+      <WorkflowCanvas {...props} />
+    </ReactFlowProvider>
+  );
+}

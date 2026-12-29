@@ -12,17 +12,19 @@
  * rule covers handles, and names alone cannot tell two people apart); cosine ≥ the model's bar
  * ({@link E5_SMALL_CONCEPT_CHECK_BARS}: higher for concepts that share no entry); refused by a name
  * guard that an LLM can overrule — `lexical`, `list`, `numbers` only when one name has no number,
- * `negation` only when both names negate (one negated name is never the same as a plain one); at
- * least one name word in common; not merged together already, not in an undone merge, not checked
- * at these names. Names that nearly coincide ({@link CONCEPT_CHECK_ALIKE_WORDS}+ words in common, at
- * least half of their words) are asked about at a lower bar (`alikeNames`), with or without a shared
- * entry: two entries often name one thing in two wordings ("US App Store download and warm-up" /
- * "… plus warm-up"). Concepts of two different entries that share an anchor — a distinctive Tool,
- * Organization or Product both link to or name ({@link conceptAnchors}: "Only Gmail is safe" / "Use
- * Gmail only", "Buy a clean ISP proxy with an IPQS/Scamalytics check" / "Check IP quality on
- * IPQS/Scamalytics before creating the account") — are asked about at a lower bar still
- * (`anchored`), past the merge bar's own guard too (`similarity`), but never when one name has
- * numbers the other lacks, and never for the anchor types themselves. Sharing an entry first (myKG often extracts one thing twice from one entry),
+ * `negation` only when both names negate (one negated name is never the same as a plain one,
+ * whichever guard refused them); at least one name word in common; not merged together already, not
+ * in an undone merge, not checked at these names (by the ids, or a "different" answer for the same
+ * type and names under other ids: myKG gives a concept a new one). Names that nearly coincide ({@link
+ * CONCEPT_CHECK_ALIKE_WORDS}+ words in common, at least half of their words) are asked about at a
+ * lower bar (`alikeNames`), with or without a shared entry: two entries often name one thing in two
+ * wordings ("US App Store download and warm-up" / "… plus warm-up"). Concepts of two different
+ * entries that share an anchor — a distinctive Tool, Organization or Product both link to or name
+ * ({@link conceptAnchors}: "Only Gmail is safe" / "Use Gmail only", "Buy a clean ISP proxy with an
+ * IPQS/Scamalytics check" / "Check IP quality on IPQS/Scamalytics before creating the account") —
+ * are asked about at a lower bar still (`anchored`), past the merge bar's own guard too
+ * (`similarity`), but never when one name has numbers the other lacks, and never for the anchor
+ * types themselves. Sharing an entry first (myKG often extracts one thing twice from one entry),
  * then closest first; at most {@link CONCEPT_CHECK_MAX_PER_ROUND} a round. Linking's rounds follow
  * one another while a round answered something (`linking/service.ts`), so the candidates are asked
  * about round after round until none is left.
@@ -35,19 +37,26 @@
  * keeps them apart.
  */
 
+import { headChars } from "@orquester/api/agent-chat";
 import type { KnowledgeConceptMergeCheck, KnowledgeConceptMergeRejection } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { EMBEDDING_MODEL_ID } from "../install/pins.ts";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
+import { jsonOrUndefined } from "../store/fs.ts";
 import {
+  conceptLookup,
   conceptMergeRefusal,
   conceptNameNegations,
   conceptNameNumbers,
   conceptNameTokens,
+  undoneMergePairs,
   type ConceptMergeRefusal,
   type ConceptMergeThresholds,
   type KnowledgeConceptMerges
 } from "./concept-merges.ts";
+import { PAUSE_EVERY_ROWS, dot, nextTurn } from "./concept-vectors.ts";
 import type { GraphConcept } from "./graph.ts";
+import { foldAccents, isShortWord, isSpaceless, oneLine, scriptWords } from "./text.ts";
 
 export const CONCEPT_CHECK_STEP = "concept-check";
 /** Concept pairs asked about per round at most. */
@@ -101,39 +110,23 @@ function alikeNames(x: ReadonlySet<string>, y: ReadonlySet<string>): boolean {
 }
 
 /**
- * multilingual-e5-small, calibrated on the live graph of 2026-10-27 (4,161 concepts, 126 entries;
- * a read-only copy). e5 packs concept texts of one type together, so a bar like the spec's 0.93 is
- * far too low: 10,789 same-type pairs at ≥ 0.93 are refused by a name guard (lexical 6,612, numbers
- * 3,970, negation 186, list 21), mostly siblings ("Copilot" ~ "Stable Diffusion" 0.965, "Reddit
- * cited by ChatGPT" ~ "YouTube cited by ChatGPT" 0.965). Duplicates almost always share an entry
- * (myKG extracts one thing twice, under two wordings, from one document): "48-hour account
- * warm-up" ~ "Warm up the account for 48 hours before posting" 0.985, "Proxy risk check" ~ "Check
- * proxy fraud score on IPQualityScore and Scamalytics" 0.983, "Make any phone hit a US audience on
- * TikTok" ~ "… (used iPhone, ISP proxy, Shadowrocket)" 0.972. With the filters of the module
- * header, ≥ 0.96 sharing an entry or ≥ 0.975 alone leaves ~430 pairs (418 sharing an entry): about
+ * multilingual-e5-small, calibrated on a live graph (4,161 concepts, 126 entries). e5 packs concept
+ * texts of one type together, so a bar of 0.93 is far too low: 10,789 same-type pairs at ≥ 0.93 are
+ * refused by a name guard, mostly siblings ("Copilot" ~ "Stable Diffusion" 0.965). Duplicates almost
+ * always share an entry (myKG extracts one thing twice, under two wordings, from one document):
+ * "48-hour account warm-up" ~ "Warm up the account for 48 hours before posting" 0.985. With the
+ * filters of the module header, ≥ 0.96 sharing an entry or ≥ 0.975 alone leaves ~430 pairs: about
  * eleven rounds once, then only what new entries bring.
  *
- * Once those were asked (the live graph of the evening: 2,918 concepts, 122 candidates, all
- * checked, 5 the same), the duplicates still visible were mostly two entries naming one thing in two
- * wordings, at 0.94–0.975 with no shared entry: "US App Store download and warm-up" ~ "… plus
- * warm-up" 0.964, "ISP proxy with IPQS/Scamalytics risk check" ~ "ISP proxy that passes IPQS and
- * Scamalytics" 0.947, "Buying press releases that point at your site" ~ "… pointing to your site"
- * 0.974. Names sharing 3+ words and half of their words, at ≥ 0.94, add 101 pairs (82 sharing no
- * entry; siblings among them, "… health data …" ~ "… financial data …", which the check tells
- * apart): three rounds.
+ * `alikeNames`: two entries often name one thing in two wordings, at 0.94–0.975 with no shared entry
+ * ("US App Store download and warm-up" ~ "… plus warm-up" 0.964). Names sharing 3+ words and half of
+ * their words, at ≥ 0.94, add 101 pairs: three rounds.
  *
- * Once those were asked too (the live graph of 2026-10-28: 3,103 concepts, 126 entries, 256 checks),
- * no pair was left on the name paths, yet tactics of different entries saying one thing in other
- * words stayed apart: six "check the ISP proxy on IPQS/Scamalytics" tactics at 0.912–0.971
- * ("Buy a clean ISP proxy with an IPQS/Scamalytics check" ~ "ISP proxy that passes IPQS and
- * Scamalytics" 0.946: four words of nine in common), "Only Gmail is safe" ~ "Use Gmail only" 0.957,
- * "Make an outlook/proton email" ~ "Use Outlook or Proton" 0.955, "NordVPN for US TikTok" ~ "Use
- * NordVPN to target US audience on TikTok" 0.905 — names with too few words in common for the
- * `alikeNames` bar, but naming (or linked to) the same tools. The anchor path asks about those: two
- * concepts of different entries sharing an anchor ({@link conceptAnchors}) at ≥ 0.90, the numbers
- * guard never overruled there. 0.88 would add 138 pairs (335), mostly a case study's own claims
- * ("~28,000 visitors from ChatGPT" ~ "Runpod new customers per day from ChatGPT"); every link of the
- * four groups above is at 0.90 or more. 197 pairs: five rounds once.
+ * `anchored`: tactics of different entries say one thing in other words ("Only Gmail is safe" ~ "Use
+ * Gmail only" 0.957, "NordVPN for US TikTok" ~ "Use NordVPN to target US audience on TikTok" 0.905)
+ * with too few words in common for the `alikeNames` bar, but naming (or linked to) the same tools.
+ * At ≥ 0.90, the numbers guard never overruled there: 197 pairs, five rounds. 0.88 would add 138
+ * more, mostly a case study's own claims.
  */
 export const E5_SMALL_CONCEPT_CHECK_BARS: ConceptCheckBars = { sharedEntry: 0.96, alone: 0.975, alikeNames: 0.94, anchored: 0.9 };
 
@@ -205,7 +198,7 @@ export function conceptAnchors(
     const concept = byId.get(id)!;
     for (const name of [concept.name, ...concept.aliases]) {
       const tokens = conceptNameTokens(name);
-      const rare = [...tokens].filter((token) => !/^\d+$/.test(token) && token.length >= 3 && (names.get(token) ?? 0) <= CONCEPT_ANCHOR_WORD_MAX_NAMES);
+      const rare = [...tokens].filter((token) => !/^\d+$/.test(token) && !isShortWord(token) && (names.get(token) ?? 0) <= CONCEPT_ANCHOR_WORD_MAX_NAMES);
       if (rare.length === 0) continue;
       let list = byWord.get(rare[0]!);
       if (!list) byWord.set(rare[0]!, (list = []));
@@ -243,15 +236,6 @@ export interface ConceptCheckCandidatesInput {
   pause?: () => Promise<void>;
 }
 
-const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
-const PAUSE_EVERY_ROWS = 16;
-
-function dot(a: Float32Array, b: Float32Array): number {
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 1) sum += a[i]! * b[i]!;
-  return sum;
-}
-
 /** Pairs worth asking about, best first (see the module header). */
 export async function conceptCheckCandidates(input: ConceptCheckCandidatesInput): Promise<ConceptCheckCandidate[]> {
   const pause = input.pause ?? nextTurn;
@@ -260,13 +244,14 @@ export async function conceptCheckCandidates(input: ConceptCheckCandidatesInput)
   const anchorsOf = anchoredBar === undefined ? new Map<string, Set<string>>() : conceptAnchors(input.concepts, input.edges ?? [], input.canonical);
   // Below the merge bar the rule says "similarity" before its name guards: the anchor path asks them at its own bar.
   const anchorThresholds: ConceptMergeThresholds = { ...input.thresholds, merge: Math.min(input.thresholds.merge, anchoredBar ?? input.thresholds.merge) };
-  const forbidden = new Set<string>();
+  const forbidden = undoneMergePairs(conceptLookup(input.concepts), input.rejected, input.checks.filter((check) => check.same));
   const pairKey = (x: string, y: string): string => (x < y ? `${x}\u0000${y}` : `${y}\u0000${x}`);
-  for (const rejection of input.rejected) {
-    for (const x of rejection.concepts) for (const y of rejection.concepts) if (x !== y) forbidden.add(pairKey(x, y));
-  }
   const asked = new Map<string, KnowledgeConceptMergeCheck>();
-  for (const check of input.checks) asked.set(pairKey(check.a, check.b), check);
+  const different = new Set<string>();
+  for (const check of input.checks) {
+    asked.set(pairKey(check.a, check.b), check);
+    if (!check.same) different.add(`${check.type}\u0000${pairKey(check.nameA, check.nameB)}`);
+  }
   const byType = new Map<string, { concept: GraphConcept; vector: Float32Array; tokens: Set<string> }[]>();
   for (const concept of input.concepts) {
     if (SKIP_TYPES.has(concept.type)) continue;
@@ -304,18 +289,15 @@ export async function conceptCheckCandidates(input: ConceptCheckCandidatesInput)
         if (refusal === null || !(CHECKABLE.has(refusal) || (anchors && refusal === "similarity"))) continue;
         // Numbers in one name only: the same claim with and without its figures on the name paths; at the anchor bar, a figure is a difference of specificity ("~2,100 conversions from ChatGPT" ~ "Runpod conversions from ChatGPT").
         if (refusal === "numbers" && (anchors || (conceptNameNumbers(x.concept.name).size > 0 && conceptNameNumbers(y.concept.name).size > 0))) continue;
-        if (refusal === "negation" && (conceptNameNegations(x.concept.name).size === 0 || conceptNameNegations(y.concept.name).size === 0)) continue;
-        let common = anchors !== undefined;
-        for (const token of x.tokens) {
-          if (common) break;
-          if (y.tokens.has(token)) common = true;
-        }
-        if (!common) continue;
+        // A plain name and a negated one, whatever refused them: the numbers guard is read before the negations.
+        if ((conceptNameNegations(x.concept.name).size === 0) !== (conceptNameNegations(y.concept.name).size === 0)) continue;
+        if (!anchors && ![...x.tokens].some((token) => y.tokens.has(token))) continue;
         const key = pairKey(x.concept.id, y.concept.id);
-        if (forbidden.has(key) || input.canonical(x.concept.id) === input.canonical(y.concept.id)) continue;
+        if (forbidden.get(x.concept.id)?.has(y.concept.id) || input.canonical(x.concept.id) === input.canonical(y.concept.id)) continue;
         const [a, b] = x.concept.id < y.concept.id ? [x.concept, y.concept] : [y.concept, x.concept];
         const check = asked.get(key);
         if (check && check.nameA === a.name && check.nameB === b.name) continue;
+        if (different.has(`${a.type}\u0000${pairKey(a.name, b.name)}`)) continue;
         out.push({ a, b, similarity, sharesEntry, refusal, ...(anchors ? { anchors } : {}) });
       }
     }
@@ -349,8 +331,6 @@ export interface ConceptCheckSide {
   excerpt: { title: string; text: string } | null;
 }
 
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
-
 /** The task's user message. */
 export function conceptCheckInput(a: ConceptCheckSide, b: ConceptCheckSide): string {
   const block = (label: string, side: ConceptCheckSide): string =>
@@ -366,14 +346,9 @@ export function conceptCheckInput(a: ConceptCheckSide, b: ConceptCheckSide): str
   return `${block("CONCEPT A", a)}\n\n${block("CONCEPT B", b)}\n\nAre A and B the same thing? Answer with the JSON object only.`;
 }
 
-/** A name as a phrase to look for: folded, runs of anything but letters and digits as one space. */
+/** A name as a phrase to look for: folded, its words one space apart. */
 function phrase(text: string): string {
-  return ` ${text
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()} `;
+  return ` ${scriptWords(foldAccents(text)).join(" ")} `;
 }
 
 /** How well a piece of text names a concept: 2 when it has its name or an alias whole, else the largest share of one's words (0 to 1). */
@@ -382,7 +357,9 @@ function namingScore(piece: string, variants: readonly { phrase: string; tokens:
   const tokens = conceptNameTokens(piece);
   let best = 0;
   for (const variant of variants) {
-    if (variant.phrase.trim().length >= 3 && text.includes(variant.phrase)) return 2;
+    const name = variant.phrase.trim();
+    // Without spaces between words, a name stands inside a longer run of letters ("広告" in "広告を出す").
+    if (!isShortWord(name) && text.includes(isSpaceless(name) ? name : variant.phrase)) return 2;
     if (variant.tokens.size === 0) continue;
     let hit = 0;
     for (const token of variant.tokens) if (tokens.has(token)) hit += 1;
@@ -411,7 +388,7 @@ export function conceptExcerpt(body: string, concept: { name: string; aliases: r
   });
   let text = "";
   for (let i = best; i < pieces.length && text.length < CONCEPT_CHECK_EXCERPT_CHARS; i += 1) text = text ? `${text} ${pieces[i]}` : pieces[i]!;
-  return { text: text.length <= CONCEPT_CHECK_EXCERPT_CHARS ? text : `${text.slice(0, CONCEPT_CHECK_EXCERPT_CHARS).trimEnd()} […]`, score: bestScore };
+  return { text: text.length <= CONCEPT_CHECK_EXCERPT_CHARS ? text : `${headChars(text, CONCEPT_CHECK_EXCERPT_CHARS).trimEnd()} […]`, score: bestScore };
 }
 
 /**
@@ -436,7 +413,7 @@ export async function conceptExcerptFor(
 
 /** `null` when `value` is a valid answer, else why not (the worker is asked to answer again). */
 export function validateConceptCheckAnswer(value: unknown): string | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return 'The answer must be a JSON object {"same": …, "keep": …, "reason": …}.';
+  if (!isRecord(value)) return 'The answer must be a JSON object {"same": …, "keep": …, "reason": …}.';
   const record = value as Record<string, unknown>;
   const extra = Object.keys(record).filter((key) => key !== "same" && key !== "keep" && key !== "reason");
   if (extra.length > 0) return `The answer has keys it must not have (${extra.slice(0, 3).join(", ")}): only "same", "keep" and "reason".`;
@@ -449,12 +426,7 @@ export function validateConceptCheckAnswer(value: unknown): string | null {
 
 /** A validated answer, or null (bad JSON included). */
 export function parseConceptCheckAnswer(text: string): { same: boolean; keep: "a" | "b"; reason: string } | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
+  const value = jsonOrUndefined(text);
   if (validateConceptCheckAnswer(value) !== null) return null;
   const record = value as { same: boolean; keep: "a" | "b"; reason: string };
   return { same: record.same, keep: record.keep, reason: record.reason.trim() };

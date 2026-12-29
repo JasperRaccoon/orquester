@@ -1,10 +1,12 @@
-// The voxl wire protocol as the browser speaks it (spec 2026-11-10 R4.5), through the daemon's 1:1
+// The voxl wire protocol as the browser speaks it, through the daemon's 1:1
 // relay at `desktopRoutes.voxlSocket(id)`. One WebSocket carries everything: binary messages start
 // with a type byte, text messages are JSON from the server and short comma-separated commands from
 // the client.
 //
 // Portions derived from voxl (https://github.com/tembo/voxl), MIT License, Copyright (c) 2026 Tembo
 // (web/src/protocol.ts, web/src/client/cursor.ts).
+
+import { isRecord } from "../../../../lib/json-record";
 
 /** Type byte of binary messages. */
 export const VoxlBin = {
@@ -144,7 +146,6 @@ export function parseVoxlCursor(buf: ArrayBuffer): VoxlCursor | null {
   };
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isDim = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 65535;
 
 function parseStripes(value: unknown, height: number): VoxlStripe[] {

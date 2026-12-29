@@ -1,11 +1,10 @@
 /**
- * Agent chat — the composer picker's model logic (moved from `packages/ui`'s `composer-model.ts`;
- * unified MCP design 2026-10-15 §4.1, D-20).
+ * Agent chat — the composer picker's model logic.
  *
  * One source for what the composer's model chip shows and what `list_agents` reports to agents:
  * which model a launch naming none gets, a model's chip label and picker hint, and each option's
- * current value. The UI re-exports these; {@link providerPickerView} is the catalogue as the
- * picker presents it, which `list_agents` reports.
+ * current value. {@link providerPickerView} is the catalogue as the picker presents it, which
+ * `list_agents` reports.
  */
 
 import type {
@@ -28,7 +27,7 @@ export function optionDescriptors(model: ProviderModel | null): ProviderOptionDe
   return model?.capabilities?.optionDescriptors ?? [];
 }
 
-/** The reasoning select of a model, or `null` — what gates `/effort` (§4.6.7). */
+/** The reasoning select of a model, or `null` — what gates `/effort`. */
 export function findReasoningDescriptor(model: ProviderModel | null): SelectProviderOptionDescriptor | null {
   for (const descriptor of optionDescriptors(model)) {
     if (descriptor.type === "select" && REASONING_OPTION_IDS.includes(descriptor.id)) {
@@ -40,13 +39,8 @@ export function findReasoningDescriptor(model: ProviderModel | null): SelectProv
 
 /**
  * The model a selection names, else the default — the provider's `isDefault` model that is not
- * legacy, else its first non-legacy model, else its first model (D-23: a legacy model is never
+ * legacy, else its first non-legacy model, else its first model (a legacy model is never
  * chosen by default, but one named explicitly is honoured).
- *
- * **Behaviour change (D-23)** from the UI copy it replaced, which fell back to `isDefault ??
- * models[0]` legacy or not: a provider whose default-flagged or first model is legacy now gets its
- * first non-legacy model as the composer's default. Identical for every catalogue without legacy
- * models.
  */
 export function resolveSelectedModel(models: readonly ProviderModel[], selection: ModelSelection | null): ProviderModel | null {
   if (selection) {
@@ -62,11 +56,11 @@ export function resolveSelectedModel(models: readonly ProviderModel[], selection
 }
 
 /**
- * THE model a launch gets — the one function `create_session` / `update_session` (Task 8) and
- * `list_agents`' `defaultModel` (Task 9, via {@link providerPickerView}) must both use, so the
+ * THE model a launch gets — the one function `create_session` / `update_session` and
+ * `list_agents`' `defaultModel` (via {@link providerPickerView}) must both use, so the
  * reported default is exactly what a launch naming no model gets: `requested` when it names a
- * catalogue model (legacy included — D-23, marked by `isLegacy`), null for an unknown slug (the
- * caller refuses or passes it through as today), else the {@link resolveSelectedModel} default.
+ * catalogue model (legacy included, marked by `isLegacy`), null for an unknown slug (the
+ * caller refuses or passes it through), else the {@link resolveSelectedModel} default.
  */
 export function resolveLaunchModel(models: readonly ProviderModel[], requested?: string | null): ProviderModel | null {
   if (requested !== undefined && requested !== null && requested !== "") {
@@ -110,7 +104,7 @@ export function optionChoiceLabel(
 // Permission modes
 // ---------------------------------------------------------------------------
 
-/** Short chip labels for the four permission modes (§4.4's own column headings). */
+/** Short chip labels for the four permission modes (own column headings). */
 export const RUNTIME_MODE_LABELS: Readonly<Record<RuntimeMode, string>> = {
   "approval-required": "Supervised",
   "auto-accept-edits": "Accept edits",
@@ -135,7 +129,7 @@ export const RUNTIME_MODE_SHORT_HINTS: Readonly<Record<RuntimeMode, string>> = {
 };
 
 // ---------------------------------------------------------------------------
-// The picker view (what `list_agents` reports, spec §4.1)
+// The picker view (what `list_agents` reports)
 // ---------------------------------------------------------------------------
 
 export interface PickerOptionView {

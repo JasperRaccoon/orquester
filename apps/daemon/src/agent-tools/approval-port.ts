@@ -1,6 +1,6 @@
 /**
- * The {@link ApprovalPort} the catalog executor asks for cards and grants (unified MCP design
- * 2026-10-15 §3.2, §7). It joins the card registry (`agent-chat/tool-approvals.ts`) and the
+ * The {@link ApprovalPort} the catalog executor asks for cards and grants.
+ * It joins the card registry (`agent-chat/tool-approvals.ts`) and the
  * agent-tools store (`./service.ts`):
  *
  * - `request(card, signal)` opens the card and waits. An approval with a grant choice is accepted
@@ -14,8 +14,7 @@
  * **Defence in depth.** The executor's gate decides card / deny / allow; this port re-checks what it
  * can know itself, reading the caller's tab and thread: a workflow-owned caller never gets a card
  * (`ADMIN_NOT_AVAILABLE` for Admin, `PERMISSION_DENIED` otherwise) or a grant; grant options are
- * narrowed to what `grantOptionsFor` allows for the caller's CURRENT mode. Older builds' `toolset`
- * cards (`request_toolset`) are never opened: every chat tool is on in every chat.
+ * narrowed to what `grantOptionsFor` allows for the caller's CURRENT mode.
  */
 
 import { grantOptionsFor, type GrantScope, type SessionSummary } from "@orquester/api";
@@ -37,7 +36,7 @@ import { TOOL_APPROVAL_EVENT_TYPE } from "@orquester/api/agent-chat";
 import { agentToolApprovalsJournalFile, agentToolsFile } from "@orquester/config";
 
 import { isAgentAdapterId } from "../agent-host/adapters/index.ts";
-import { ToolApprovalAnswerRefusal, ToolApprovalRegistry, type ToolApprovalClock } from "../agent-chat/tool-approvals.ts";
+import { ToolApprovalAnswerRefusal, ToolApprovalRegistry } from "../agent-chat/tool-approvals.ts";
 import type { ApprovalOutcome, ApprovalPort, ApprovalRequest, Grant, GrantQuery } from "../mcp/catalog/contract.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import type { ExecutorPorts } from "../mcp/executor.ts";
@@ -56,7 +55,7 @@ export interface ApprovalPortDeps {
   tools: AgentToolsService;
   /** The caller's traits now, or null when it is no longer an open chat. */
   callerTraits(threadId: string): Promise<CallerTraits | null>;
-  /** Cheap, synchronous: whether the chat or a lineage ancestor is owned by a workflow (§5.4). */
+  /** Cheap, synchronous: whether the chat or a lineage ancestor is owned by a workflow. */
   workflowOwned(threadId: string): boolean;
 }
 
@@ -79,21 +78,19 @@ export class AgentToolsApprovalPort implements ApprovalPort {
     const traits = await this.deps.callerTraits(card.threadId);
     if (!traits) throw new ToolError("THREAD_NOT_FOUND", "This chat is no longer open.");
     // boxes: a `spend` card (renting a box) opens for a workflow-owned chat too — its owner gets the
-    // card's push and may answer it in the workflow's chat tab; unanswered, it expires (spec §13.1).
+    // card's push and may answer it in the workflow's chat tab; unanswered, it expires.
     if (card.kind !== "spend" && (traits.workflowOwned || this.deps.workflowOwned(card.threadId))) {
       throw card.kind === "admin"
         ? new ToolError("ADMIN_NOT_AVAILABLE", "This chat runs inside an automated workflow: changes that need the user's approval are not available.")
         : new ToolError("PERMISSION_DENIED", "This chat runs inside an automated workflow: nothing here can ask the user for approval.");
     }
-    // The legacy kind: every tool is on already, so such a card would approve nothing.
-    if (card.kind === "toolset") throw new ToolError("INVALID_ARGUMENT", "Toolset cards are no longer used: every Orquester tool is on in every chat.");
     return this.open(card, signal, traits);
   }
 
   /**
    * After an approved `create_workflow` ran: add its id to the chat's `workflows` grant named by
    * `grantId` — the one the approval created (`grant: "chat"`) or the one the card said the create
-   * would join. Without `grantId` nothing joins (ruling: approving once never widens a grant).
+   * would join. Without `grantId` nothing joins (approving once never widens a grant).
    */
   async recordWorkflowInGrant(input: { threadId: string; callerProjectPath: string; workflowId: string; grantId: string }): Promise<void> {
     if (!input.grantId || this.deps.workflowOwned(input.threadId)) return;
@@ -107,7 +104,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
 
   private open(card: ApprovalRequest, signal: AbortSignal, traits: CallerTraits): Promise<ApprovalOutcome> {
     const grantOptions = this.allowedGrantOptions(card, traits);
-    // A create in a chat that holds a `workflows` grant: the new workflow joins it (§7.6, ruling) —
+    // A create in a chat that holds a `workflows` grant: the new workflow joins it —
     // and the card says so. Re-decided with the caller's traits when the answer arrives.
     const joinable = this.joinableWorkflowGrant(card, grantOptions);
     const sections: ApprovalPreviewSection[] = joinable
@@ -149,7 +146,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
           if (!stillFull || !this.allowedGrantOptions(card, now!).includes(answer.grant)) {
             throw new ToolApprovalAnswerRefusal("INVALID_ARGUMENT", "This chat is no longer in Full access: approve without a grant.");
           }
-          if (this.deps.tools.isReadOnly()) throw new ToolApprovalAnswerRefusal("AGENT_TOOLS_UNAVAILABLE", READ_ONLY_GRANT, 503);
+          if (this.deps.tools.isReadOnly()) throw new ToolApprovalAnswerRefusal("AGENT_TOOLS_UNAVAILABLE", READ_ONLY_GRANT);
         },
         commitApproval: (answer) => {
           const committed = this.commit(card, answer, joinGrantId);
@@ -161,29 +158,23 @@ export class AgentToolsApprovalPort implements ApprovalPort {
     return outcome.then((settled) => {
       const plan = chosen;
       if (settled.outcome !== "approved" || plan === undefined) return settled;
-      let once: Promise<{ grantId: string; grantScope: "chat" | "project" } | null> | undefined;
-      return { ...settled, commitGrant: () => (once ??= this.commitGrant(card.threadId, plan)) };
+      return { ...settled, commitGrant: () => this.commitGrant(card.threadId, plan) };
     });
   }
 
   /**
    * Record the grant an approved card chose — called by the executor once the call passed the
    * post-card gate re-run. Only while the caller is still `full-access` and not workflow-owned; null
-   * (nothing recorded) otherwise, or when the store refuses.
+   * (nothing recorded) otherwise, or when the store is read-only.
    */
   private async commitGrant(threadId: string, plan: { input: NewAgentToolGrant; id: string }): Promise<{ grantId: string; grantScope: "chat" | "project" } | null> {
     if (this.deps.workflowOwned(threadId)) return null;
     const traits = await this.deps.callerTraits(threadId);
     if (!traits || traits.workflowOwned || traits.runtimeMode !== "full-access" || this.deps.tools.isReadOnly()) return null;
-    try {
-      return { grantId: this.deps.tools.addGrant(plan.input, plan.id), grantScope: plan.input.scope };
-    } catch (error) {
-      console.error("[agent-tools] could not record a grant", error instanceof Error ? error.name : "unknown error");
-      return null;
-    }
+    return { grantId: this.deps.tools.addGrant(plan.input, plan.id), grantScope: plan.input.scope };
   }
 
-  /** The card's grant options narrowed to what the caller's current traits allow (§7.6, MUST 8). */
+  /** The card's grant options narrowed to what the caller's current traits allow. */
   private allowedGrantOptions(card: ApprovalRequest, traits: CallerTraits): GrantScope[] {
     if (traits.runtimeMode === null) return [];
     // Workspace-level data lies outside the caller's project wherever it is: never a grant, whatever the card offers.
@@ -203,7 +194,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
   }
 
   /**
-   * The chat's `workflows` grant a `create_workflow` card would join, or null: only a create, only
+   * Whether a `create_workflow` card would join the chat's `workflows` grant: only a create, only
    * where the card may offer a chat grant at all (the caller's own project, full-access).
    */
   private joinableWorkflowGrant(card: ApprovalRequest, grantOptions: readonly GrantScope[]): boolean {
@@ -229,7 +220,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
       const id = this.deps.tools.plannedGrantId(input);
       return { result: { grantId: id, grantScope: answer.grant }, chosen: { input, id } };
     }
-    // Ruling: approving ONCE never widens a standing grant. Only a create the card said would join
+    // Approving ONCE never widens a standing grant. Only a create the card said would join
     // (decided at answer time) returns the grant; the executor adds the new id after the create ran
     // (`recordWorkflowInGrant`). A plain approval of a run/update/delete joins nothing.
     return { result: joinGrantId !== undefined ? { grantId: joinGrantId, grantScope: "chat" } : {} };
@@ -244,7 +235,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
 export type TabLike = Pick<SessionSummary, "owner" | "lineage">;
 
 /**
- * Whether `threadId`'s tab, or any ancestor's along its lineage, is owned by a workflow (§5.4).
+ * Whether `threadId`'s tab, or any ancestor's along its lineage, is owned by a workflow.
  * Walks the open tabs; a cycle or a missing ancestor ends the walk. The executor's gate
  * (`mcp/gate/scope.ts`) is authoritative — this is the port's own second look.
  */
@@ -285,20 +276,22 @@ export function callerTraitsFromDaemon(deps: {
       } catch {
         runtimeMode = null;
       }
+      // Closed while its mode was read: its grants are already removed, so none may follow.
+      if (!deps.tab(threadId)) return null;
     }
     return { runtimeMode, workflowOwned: workflowOwnedFromTabs(threadId, deps.tab) };
   };
 }
 
 // ---------------------------------------------------------------------------
-// The runtime the daemon wires (index.ts `umcp:t3`)
+// The runtime the daemon wires (`startDaemon`)
 // ---------------------------------------------------------------------------
 
 /** The cards, the store and the port, built together. */
 export interface AgentToolsRuntime {
   tools: AgentToolsService;
   approvals: ToolApprovalRegistry;
-  /** The executor's {@link ApprovalPort} (Task 2 wires it into both transports). */
+  /** The executor's {@link ApprovalPort} (wired into both transports). */
   port: AgentToolsApprovalPort;
   /** Whether `id` is an open chat tab. */
   isChatSession(id: string): boolean;
@@ -324,8 +317,7 @@ export interface AgentToolsRuntimeDeps {
   api(): DaemonApi | null;
   projectExists?(path: string): boolean;
   logger?: { warn?: (...args: unknown[]) => void; error?: (...args: unknown[]) => void; log?: (...args: unknown[]) => void };
-  /** Tests: the card clock, timeout and ids. */
-  clock?: ToolApprovalClock;
+  /** Tests: the card timeout. */
   timeoutMs?: number;
 }
 
@@ -342,7 +334,6 @@ export function createAgentToolsRuntime(deps: AgentToolsRuntimeDeps): AgentTools
     onChange: (threadId) => deps.onApprovalsChanged(threadId),
     log: (line) => (logger.log ?? console.log)(line),
     journalFile: agentToolApprovalsJournalFile(deps.baseDir),
-    ...(deps.clock ? { clock: deps.clock } : {}),
     ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
     logger
   });
@@ -371,11 +362,7 @@ export function createAgentToolsRuntime(deps: AgentToolsRuntimeDeps): AgentTools
     },
     threadClosed(threadId) {
       approvals.cancelThread(threadId);
-      try {
-        tools.removeThread(threadId);
-      } catch (error) {
-        logger.warn?.("agent-tools: a closed chat's settings could not be removed", error instanceof Error ? error.name : typeof error);
-      }
+      tools.removeThread(threadId);
     },
     async shutdown() {
       await approvals.shutdown();

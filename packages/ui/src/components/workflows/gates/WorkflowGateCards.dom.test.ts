@@ -5,14 +5,14 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { WorkflowGateState, WorkflowRun } from "@orquester/api";
 
-import { loopEdge, node, workflow } from "../../../lib/workflows/testing";
+import { gate, loopEdge, node, T0, workflow } from "../../../lib/workflows/testing";
+import { installDom, matchMediaStub } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -20,64 +20,15 @@ let WorkflowGateCards: typeof import("./WorkflowGateCards").WorkflowGateCards;
 let OrquesterProvider: typeof import("../../../context/orquester-context").OrquesterProvider;
 let store: typeof import("../../../lib/workflows/store");
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({}, { matchMedia: matchMediaStub() });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = () => ({
-    matches: false,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ WorkflowGateCards } = await import("./WorkflowGateCards"));
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   store = await import("../../../lib/workflows/store");
 });
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
-
-const T0 = "2026-11-10T10:00:00.000Z";
-
-function gate(overrides: Partial<WorkflowGateState> = {}): WorkflowGateState {
-  return {
-    gateId: "g1",
-    runId: "r1",
-    workflowId: "wf-1",
-    nodeId: "Gate",
-    nodeName: "Gate",
-    source: "gate",
-    question: "Deploy v2?",
-    choices: [
-      { id: "approve", label: "Approve", color: "primary", comment: "none" },
-      { id: "reject", label: "Reject", color: "danger", comment: "optional" }
-    ],
-    decider: { kind: "human", label: "you" },
-    phase: "person",
-    openedAt: T0,
-    escalated: false,
-    ...overrides
-  };
-}
 
 function summary(id: string, workflowId: string) {
   return { id, workflowId, workflowName: workflowId, status: "running" as const, trigger: { kind: "manual" as const }, test: false, queuedAt: T0, startedAt: T0 };
@@ -141,6 +92,22 @@ describe("a workflow's decisions in its rail card", () => {
     assert.equal(opened.length, 1);
     assert.equal(opened[0]?.runId, "child-run");
     assert.equal(opened[0]?.workflowId, "wf-child", "not the rail card's workflow");
+  });
+
+  it("a sub-workflow's gate shows once the run that started it is known", () => {
+    store.workflowsStore.setState({
+      gates: { "child-run": { g1: gate({ runId: "child-run", workflowId: "wf-child", rootRunId: "root-run" }) } }
+    });
+    render();
+    assert.doesNotMatch(mount.textContent ?? "", /Deploy v2/);
+    act(() => {
+      store.workflowsStore.setState({
+        runs: {
+          "root-run": { summary: summary("root-run", "wf-1"), detail: null, blocks: {}, takenEdges: [], deadEdges: [], error: null }
+        }
+      });
+    });
+    assert.match(mount.textContent ?? "", /Deploy v2/);
   });
 
   it("a loop-limit gate's title reads the limit the run raised since it loaded", () => {

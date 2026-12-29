@@ -63,6 +63,7 @@ async fn boots_a_lease_from_the_pool_rename_boot_no_create_no_slimming_verifies_
     assert_eq!((sim.name.as_str(), sim.state, sim.slim), ("orq-L1", FakeSimState::Booted, true));
     until(|| pool_sims(&setup).len() == 2, "refill after the boot").await;
     until(|| setup.logged(&format!("simslim verify {udid} --json")), "the slim check").await;
+    assert!(!setup.log_has(|line| line.starts_with(&format!("simslim on {udid}"))), "it was slimmed when the pool made it");
 
     // Capacity: one slim simulator booted (0.9 GB) on 24 GB: the settings cap of 8 holds.
     *setup.leases.borrow_mut() = vec![lease("L1", &udid)];

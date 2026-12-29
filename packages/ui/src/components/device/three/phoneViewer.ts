@@ -11,11 +11,7 @@ import {
   SRGBColorSpace,
   WebGLRenderer,
 } from "three";
-import {
-  createDeviceModelSlot,
-  type DeviceModelSource,
-  type DeviceAccessorySource,
-} from "./model.ts";
+import { createDeviceModelSlot, type DeviceModelSource } from "./model.ts";
 import { createImportedPhoneScene, loadDeviceModel } from "./modelScene.ts";
 import { createImportedFoldScene, foldRigHinge } from "./foldModelScene.ts";
 import { createPhoneScene, phoneDisplayLayout } from "./phoneScene.ts";
@@ -33,7 +29,6 @@ import { IOS_PHONE_SHAPE, type DeviceShapeProfile } from "./shapeProfile.ts";
 
 export interface PhoneViewer {
   readonly setModel: (source: DeviceModelSource | null) => void;
-  readonly setAccessory: (source: DeviceAccessorySource | null) => void;
   readonly frameUpdated: () => void;
   readonly setScreen: (screen: DeviceScreenSize | null, profile?: DeviceShapeProfile) => void;
   readonly setFoldAngle: (angle: number | null) => void;
@@ -65,7 +60,6 @@ export function createPhoneViewer(options: {
   readonly onModelError?: (cause: unknown) => void;
   readonly profile?: DeviceShapeProfile;
   readonly model?: DeviceModelSource | null;
-  readonly accessory?: DeviceAccessorySource | null;
   readonly foldAngle?: number | null;
   /** Test seams: the GPU renderer and the GLB loader. */
   readonly createRenderer?: (canvas: HTMLCanvasElement) => DeviceRenderer;
@@ -111,8 +105,6 @@ export function createPhoneViewer(options: {
     foldAngle !== null && profile.id.startsWith("android") ? 0 : layout.rotation;
   let orientationTurn: { from: number; to: number; startedAt: number } | null = null;
   let imported: Awaited<ReturnType<typeof loadDeviceModel>> | null = null;
-  let modelSource = options.model ?? null;
-  let accessory: Awaited<ReturnType<typeof loadDeviceModel>> | null = null;
   let foldTurn: { from: number; to: number; startedAt: number } | null = null;
   const rawAspect = () => options.source.width / options.source.height;
   let foldAspect = isFoldInnerAspect(rawAspect()) ? rawAspect() : DEFAULT_FOLD_INNER_ASPECT;
@@ -303,37 +295,11 @@ export function createPhoneViewer(options: {
       if (!next) return;
       phone = next;
       scene.add(phone.root);
-      if (accessory) {
-        if (imported) phone.orientation.add(accessory.asset);
-        else accessory.asset.removeFromParent();
-      }
       applyPose();
       fit(true);
       scheduler.invalidate();
     },
   });
-  const accessorySlot = createDeviceModelSlot({
-    load: options.loadModel ?? loadDeviceModel,
-    onError: options.onModelError,
-    install(model) {
-      const bounds = model ? new Box3().setFromObject(model.asset) : null;
-      if (
-        bounds &&
-        (bounds.isEmpty() ||
-          ![...bounds.min.toArray(), ...bounds.max.toArray()].every(Number.isFinite))
-      )
-        throw new Error("Device accessory has invalid bounds");
-      accessory?.asset.removeFromParent();
-      accessory = model;
-      if (disposed) return;
-      if (imported && accessory) phone.orientation.add(accessory.asset);
-      fit(true);
-      scheduler.invalidate();
-    },
-  });
-  const setAccessory = (source: DeviceAccessorySource | null) => {
-    accessorySlot.set(source?.modelId === modelSource?.id ? source : null);
-  };
   const contextLost = (event: Event) => {
     event.preventDefault();
     options.onUnavailable();
@@ -341,15 +307,8 @@ export function createPhoneViewer(options: {
   options.canvas.addEventListener("webglcontextlost", contextLost);
   applyPose();
   modelSlot.set(options.model ?? null);
-  setAccessory(options.accessory ?? null);
   return {
-    setModel(source) {
-      if (source?.id !== modelSource?.id || source?.url !== modelSource?.url)
-        accessorySlot.set(null);
-      modelSource = source;
-      modelSlot.set(source);
-    },
-    setAccessory,
+    setModel: modelSlot.set,
     setFoldAngle(next) {
       if (disposed || next === foldAngle) return;
       const previous = foldAngle;
@@ -428,7 +387,7 @@ export function createPhoneViewer(options: {
     },
     resetPose() {
       if (disposed) return;
-      motion.reset(rest, performance.now());
+      motion.setPose(rest, performance.now());
       scheduler.invalidate();
     },
     dispose() {
@@ -436,7 +395,6 @@ export function createPhoneViewer(options: {
       disposed = true;
       scheduler.dispose();
       const hadImported = imported !== null;
-      accessorySlot.dispose();
       modelSlot.dispose();
       options.canvas.removeEventListener("webglcontextlost", contextLost);
       scene.remove(phone.root);

@@ -1,6 +1,7 @@
 import { z } from "zod";
-import type { ApprovalDecision, ApprovalOption, RuntimeEvent, RuntimeEventBase } from "@orquester/api/agent-chat";
+import { headChars, type ApprovalDecision, type ApprovalOption, type RuntimeEvent, type RuntimeEventBase } from "@orquester/api/agent-chat";
 import type { AdapterContext } from "../../adapter.ts";
+import { shapedFrame, type FrameShape } from "../../support/frame-shape.ts";
 import { redactStderr } from "../../support/stderr.ts";
 import type { RequestPermissionResponse, SessionUpdate, ToolCallUpdate } from "../grok/acp/_generated/schema.ts";
 import { redactAcpFrame } from "../grok/acp/redact.ts";
@@ -18,6 +19,17 @@ const permission = z.object({
   }),
   options: z.array(z.object({ optionId: z.string().min(1), name: z.string(), kind: z.string() })).min(1)
 });
+const chunk: FrameShape = { content: { type: "string", text: "string" } };
+const toolCall: FrameShape = { toolCallId: "string", title: "string", kind: "string", status: "string" };
+/** What each update must hold to be read, by `sessionUpdate`. */
+const updateShapes: Readonly<Record<string, FrameShape>> = {
+  agent_message_chunk: chunk,
+  agent_thought_chunk: chunk,
+  tool_call: toolCall,
+  tool_call_update: toolCall,
+  plan: { entries: [{ content: "text", status: "string" }] },
+  session_info_update: { title: "string" }
+};
 const cancelled: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
 
 interface Pending {
@@ -87,11 +99,12 @@ export class AntigravityEvents {
     });
   }
 
-  update(update: SessionUpdate) {
+  update(received: SessionUpdate) {
+    const update = shapedFrame(received, updateShapes[String(received.sessionUpdate)] ?? {}) as unknown as SessionUpdate;
     switch (update.sessionUpdate) {
       case "agent_message_chunk":
       case "agent_thought_chunk": {
-        if (update.content.type !== "text") return this.warn("Unsupported Antigravity message content.");
+        if (update.content?.type !== "text") return this.warn("Unsupported Antigravity message content.");
         if (!update.content.text) return;
         if (update.sessionUpdate === "agent_thought_chunk") {
           this.closeText();
@@ -110,7 +123,7 @@ export class AntigravityEvents {
         return this.tool(update);
       case "plan":
         this.emit({ type: "turn.plan.updated", payload: {
-          plan: update.entries.map(entry => ({ step: entry.content, status: entry.status === "in_progress" ? "inProgress" : entry.status }))
+          plan: update.entries.map(entry => ({ step: entry.content, status: entry.status === "in_progress" ? "inProgress" : entry.status ?? "pending" }))
         } });
         return;
       case "session_info_update":
@@ -133,7 +146,7 @@ export class AntigravityEvents {
         // Echo of the user's own prompt, already committed by the host.
         return;
       default:
-        this.warn(`Unrecognized Antigravity update: ${String(update.sessionUpdate).slice(0, 100)}`);
+        this.warn(`Unrecognized Antigravity update: ${headChars(redactStderr(String(update.sessionUpdate)), 100)}`);
     }
   }
 

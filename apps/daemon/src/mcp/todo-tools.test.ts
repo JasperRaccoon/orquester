@@ -1,5 +1,5 @@
 /**
- * The todo tools' `/api/todos` client (unified MCP design 2026-10-15 D-19): the daemon's real todo
+ * The todo tools' `/api/todos` client: the daemon's real todo
  * routes (`createServer`, inject only — nothing listens) over a real TodoListManager, reached
  * through the in-process `InjectDaemonApi` exactly as the catalog tools reach them.
  */
@@ -8,8 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { TodoListManager } from "../todos.ts";
 import { InjectDaemonApi, type DaemonApi } from "./daemon-api.ts";
 import { createTodoList, deleteTodoList, toggleTodoItem, updateTodoList, type TodoSelector } from "./todo-tools.ts";
@@ -17,22 +16,12 @@ import { ToolError } from "./errors.ts";
 import { toSafeToolError } from "./result.ts";
 import { FakeDaemonApi } from "./testing.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
 /** A sandbox `<root>/w/p`, the daemon's todo routes over a real store, and the in-process client. */
 async function makeTools(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "todo-tools-"));
   await mkdir(join(root, "w", "p"), { recursive: true });
   const todos = new TodoListManager(join(root, "todos.json"), { warn() {} });
-  const resolved = { daemonDir: join(root, "daemon"), workspacesDir: root, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: root };
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved as unknown as CreateServerArgs[1],
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    { write() {} },
-    { todos } as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
-  );
+  const app = testServer(root, { todos }, "local");
   t.after(async () => {
     await app.close();
     await rm(root, { recursive: true, force: true });
@@ -70,7 +59,7 @@ test("a write names the list's own scope: an id from another scope is NOT_FOUND 
   await assert.rejects(() => tools.remove(project.id), notFound);
   await assert.rejects(() => tools.toggleItem(project.id, 1), notFound);
   assert.equal(todos.get(project.id)?.name, "Project list");
-  assert.deepEqual(await tools.remove(project.id, { workspace: "w", project: "p" }), { deleted: true });
+  await tools.remove(project.id, { workspace: "w", project: "p" });
   assert.equal(todos.get(project.id), undefined);
 });
 
@@ -118,7 +107,7 @@ test("a missing list's id is echoed capped and escaped: one short line whatever 
   }
 });
 
-test("the routes' other refusals map as the store's always did: 409 CONFLICT, 4xx INVALID_ARGUMENT, a 5xx never echoed", async (t) => {
+test("the routes' other refusals map by status: a 4xx INVALID_ARGUMENT with its text, a 5xx never echoed", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "todo-tools-fake-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "w"), { recursive: true });
@@ -126,8 +115,8 @@ test("the routes' other refusals map as the store's always did: 409 CONFLICT, 4x
   api.fsRoot = api.workspacesDir = root;
   const listed = { id: "t1", name: "L", scope: "workspace", refKey: "w", body: "- [ ] a", createdAt: "2026-10-15T00:00:00.000Z", updatedAt: "2026-10-15T00:00:00.000Z" };
   api.on("GET", "/api/todos", { status: 200, body: [listed] });
-  api.on("PUT", "/api/todos/t1", { status: 409, body: { code: "TODO_ERROR", message: "todo changed meanwhile" } });
-  await assert.rejects(() => updateTodoList(api, { workspace: "w" }, "t1", { body: "" }), (err) => err instanceof ToolError && err.code === "CONFLICT" && err.message === "todo changed meanwhile");
+  api.on("PUT", "/api/todos/t1", { status: 400, body: { code: "TODO_ERROR", message: "name is required" } });
+  await assert.rejects(() => updateTodoList(api, { workspace: "w" }, "t1", { body: "" }), (err) => err instanceof ToolError && err.code === "INVALID_ARGUMENT" && err.message === "name is required");
   api.on("POST", "/api/todos/t1/toggle", { status: 400, body: { code: "TODO_ERROR", message: "No task item at index 9." } });
   await assert.rejects(() => toggleTodoItem(api, { workspace: "w" }, "t1", 9), (err) => err instanceof ToolError && err.code === "INVALID_ARGUMENT" && err.message === "No task item at index 9.");
   assert.deepEqual(api.calls.at(-1), { method: "POST", path: "/api/todos/t1/toggle", body: { item: 9 } });

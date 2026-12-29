@@ -1,11 +1,12 @@
 /**
- * Secret files — where drift shows (spec §7), as pure rules: the project-row
+ * Secret files — where drift shows, as pure rules: the project-row
  * badge, the repo-header count, the project bar's message and dismissals,
- * and the compare modal's summaries. Names, states and counts only; nothing
- * here ever sees a secret value.
+ * the compare modal's summaries, and the words of a failure. Names, states and
+ * counts only; nothing here ever sees a secret value.
  */
 
 import {
+  SECRET_FILES_MAX_PER_VAULT,
   secretFileNeedsAttention,
   type SecretFileCloneState,
   type SecretFileCompare,
@@ -16,6 +17,9 @@ import {
   type SecretVaultDetail,
   type SecretVaultSummary
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
+
+import { errorStatus } from "../../lib/error-text";
 
 // ---------------------------------------------------------------------------
 // State labels
@@ -232,7 +236,7 @@ export function projectBarMessage(
   return { path: first.path, text: reason ? ` can't be synced here: ${reason}` : " can't be synced here" };
 }
 
-/** Another clone's states the daemon writes the pushed version into (spec §4); `missing` copies are created. */
+/** Another clone's states the daemon writes the pushed version into; `missing` copies are created. */
 export const RECEIVES_PUSH: readonly SecretFileState[] = ["synced", "outdated", "missing"];
 
 /**
@@ -310,9 +314,6 @@ export function expectedContent(
   return Object.keys(expect).length > 0 ? expect : undefined;
 }
 
-/** What a 409 CONTENT_CHANGED is shown as. */
-export const CONTENT_CHANGED_TEXT = "This file changed since you looked — review it again.";
-
 /** The Reset confirm. */
 export function resetConfirmText(paths: readonly string[]): string {
   const what = paths.length === 1 ? paths[0] : `${paths.length} secret files`;
@@ -378,7 +379,7 @@ export function findBarDismissal(
 const MAX_BAR_DISMISSALS = 200;
 
 const isBarDismissal = (value: unknown): value is BarDismissal => {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  if (!isRecord(value)) return false;
   const record = value as Record<string, unknown>;
   return (
     typeof record.key === "string" &&
@@ -405,4 +406,62 @@ export function parseBarDismissals(raw: unknown): BarDismissal[] {
 /** `dismissal` recorded, replacing an earlier one with the same key. */
 export function addBarDismissal(dismissals: readonly BarDismissal[], dismissal: BarDismissal): BarDismissal[] {
   return [...dismissals.filter((existing) => existing.key !== dismissal.key), dismissal].slice(-MAX_BAR_DISMISSALS);
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+function codeText(code: string): string | null {
+  switch (code) {
+    case "SECRET_FILES_DISABLED":
+      return "The Secret files plugin is off. Turn it on in Settings → Plugins.";
+    case "VAULT_NOT_FOUND":
+      return "This repo has no vault any more.";
+    case "INVALID_PATH":
+      return "That path can't be used.";
+    case "INVALID_CLONE":
+      return "That project isn't a clone of this repo here any more.";
+    case "FILE_NOT_MANAGED":
+      return "That file isn't in the vault.";
+    case "FILE_REFUSED":
+      return "That copy can't be used (tracked by git, a symlink or too large).";
+    case "SOURCE_MISSING":
+      return "The chosen clone no longer has that file.";
+    case "NOT_ENV_FORMAT":
+      return "Only KEY=VALUE files can be merged.";
+    case "TOO_MANY_FILES":
+      return `A vault holds at most ${SECRET_FILES_MAX_PER_VAULT} files.`;
+    case "NOTHING_TO_PUSH":
+      return "Nothing in that clone differs from the vault any more.";
+    case "SECRET_FILES_UNAVAILABLE":
+      return "The vault store can't be read right now, so changes are refused.";
+    default:
+      return null;
+  }
+}
+
+/**
+ * The words a failure is shown with: the daemon's own message when it sent
+ * one (except CONTENT_CHANGED, always "review it again"), else a friendly text
+ * for its refusal code, else its status or message.
+ * Duck-typed on `ApiError`.
+ */
+export function secretFilesErrorText(error: unknown): string {
+  if (typeof error === "object" && error !== null) {
+    const body = (error as { body?: unknown }).body;
+    const code = typeof body === "object" && body !== null ? (body as { code?: unknown }).code : undefined;
+    // What to do next matters more than the daemon's wording here.
+    if (code === "CONTENT_CHANGED") return "This file changed since you looked — review it again.";
+    const server = (error as { serverMessage?: unknown }).serverMessage;
+    if (typeof server === "string" && server.trim().length > 0) return server.trim();
+    const text = typeof code === "string" ? codeText(code) : null;
+    if (text !== null) return text;
+    const status = errorStatus(error);
+    if (status === 404) return "This daemon doesn't support secret files yet — update it.";
+    if (status !== null) return `The daemon refused the request (${status}).`;
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim().length > 0) return message.trim();
+  }
+  return "Something went wrong.";
 }

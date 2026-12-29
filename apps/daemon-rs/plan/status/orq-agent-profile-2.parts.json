@@ -1,1 +1,0 @@
-[{"title":"orq-agent-profile-2: the agent profile service, its REST routes, the agent homes and the daemon-pointing MCP detector","modules":["src/agent_profile/daemon_mcp.rs","src/agent_profile/homes.rs","src/agent_profile/routes.rs","src/agent_profile/service.rs"]}]

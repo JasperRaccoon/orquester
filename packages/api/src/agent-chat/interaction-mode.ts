@@ -40,7 +40,7 @@ export function currentInteractionMode(snap: {
 /**
  * The thread's running turn as every daemon-side reader picks it: the active turn, else the latest
  * unsettled one, else the latest — the turn {@link currentInteractionMode} reads and whose
- * `causedBy` a session tool's call continues (§8.4). Undefined for a thread with no turn.
+ * `causedBy` a session tool's call continues. Undefined for a thread with no turn.
  */
 export function runningTurnOf(snap: {
   head: { session: { activeTurnId: string | null } };

@@ -1,21 +1,22 @@
 /**
- * Agent Profiles — what one agent gets from a profile (spec §4.1, §4.2): the input every
+ * Agent Profiles — what one agent gets from a profile: the input every
  * per-agent preparer consumes ({@link ResolvedAgentProfile}).
  *
  * Pure: `store.readSource(profileId)` does the reading (and holds the secret values);
  * {@link resolveForAgent} only filters and shapes. An item is in the result when it is enabled,
  * readable, its scope includes the agent, and the agent can express it. An enabled, in-scope item
- * that cannot be used is listed in `skipped` with the reason — never silently dropped, and it
- * never blocks the other items or agents.
+ * that cannot be used is listed in `skipped` with the reason (the lifecycle logs it) — never
+ * silently dropped, and it never blocks the other items or agents.
  *
  * Commands are NOT converted here: Codex ships them as skills, and that is the Codex preparer's
- * job (spec §4.1).
+ * job.
  *
  * The result carries REAL secret values (MCP env/headers): never log it, never return it from a
  * route, never put it in argv.
  */
 
 import {
+  AGENT_PROFILE_AGENT_LABELS,
   MCP_TRANSPORTS,
   PROFILE_HOOK_EVENTS,
   SESSION_PROFILE_AGENTS,
@@ -133,7 +134,7 @@ export interface ResolvedAgentProfile {
 }
 
 /**
- * The profile's settings with every default filled in (spec §4.3). The record keeps values raw
+ * The profile's settings with every default filled in. The record keeps values raw
  * (a newer build's shape survives a rewrite); one that does not read is the default here.
  */
 export function resolveSessionProfileSettings(record: SessionProfileSettingsRecord | undefined): SessionProfileSettings {
@@ -199,31 +200,35 @@ export function itemUnsupportedReason(record: SessionProfileItemRecord, agent: S
   const scopeProblem = sessionProfileScopeProblem(record.kind, wireScope(record.agents));
   if (scopeProblem !== null) return scopeProblem;
   if (record.kind === "mcp" && !MCP_TRANSPORTS[agent].includes(record.mcp.transport)) {
-    return `${agentLabel(agent)} has no ${record.mcp.transport} MCP transport.`;
+    return `${AGENT_PROFILE_AGENT_LABELS[agent]} has no ${record.mcp.transport} MCP transport.`;
   }
   if (record.kind === "hook" && !(PROFILE_HOOK_EVENTS[agent] ?? []).includes(record.hook.event)) {
-    return `${agentLabel(agent)} has no "${record.hook.event}" hook event.`;
+    return `${AGENT_PROFILE_AGENT_LABELS[agent]} has no "${record.hook.event}" hook event.`;
   }
   return null;
-}
-
-function agentLabel(agent: SessionProfileAgentId): string {
-  return agent === "opencode" ? "OpenCode" : agent.charAt(0).toUpperCase() + agent.slice(1);
 }
 
 function inScope(record: SessionProfileItemRecord, agent: SessionProfileAgentId): boolean {
   return record.agents === "all" || record.agents.includes(agent);
 }
 
-/** Picks `keys` out of `values`; `null` (with the first missing key) when one has no value. */
-function pickSecrets(keys: string[] | undefined, values: Record<string, string> | undefined): Record<string, string> | { missing: string } {
+/** Picks `keys` out of `values`; the keys without a value go to `missing`. */
+function pickSecrets(keys: string[] | undefined, values: Record<string, string> | undefined, missing: string[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const key of keys ?? []) {
     const value = values?.[key];
-    if (typeof value !== "string") return { missing: key };
-    out[key] = value;
+    if (typeof value === "string") out[key] = value;
+    else missing.push(key);
   }
   return out;
+}
+
+/** The env and header keys of an MCP item that have no stored value. */
+export function missingSecretKeys(mcp: Extract<SessionProfileItemRecord, { kind: "mcp" }>["mcp"], secrets: SessionProfileItemSecrets | undefined): string[] {
+  const missing: string[] = [];
+  pickSecrets(mcp.envKeys, secrets?.env, missing);
+  pickSecrets(mcp.headerKeys, secrets?.headers, missing);
+  return missing;
 }
 
 /** {@link ResolvedAgentProfile} of `source` for `agent` (see the module header). */
@@ -283,11 +288,11 @@ export function resolveForAgent(source: SessionProfileSource, agent: SessionProf
         break;
       case "mcp": {
         const secrets = source.secrets[record.id];
-        const env = pickSecrets(record.mcp.envKeys, secrets?.env);
-        const headers = pickSecrets(record.mcp.headerKeys, secrets?.headers);
-        const missing = "missing" in env ? env.missing : "missing" in headers ? headers.missing : null;
-        if (missing !== null) {
-          skip(`The value of ${missing} is missing; enter it again.`);
+        const missing: string[] = [];
+        const env = pickSecrets(record.mcp.envKeys, secrets?.env, missing);
+        const headers = pickSecrets(record.mcp.headerKeys, secrets?.headers, missing);
+        if (missing.length > 0) {
+          skip(`The value of ${missing[0]} is missing; enter it again.`);
           break;
         }
         const { mcp } = record;
@@ -298,9 +303,9 @@ export function resolveForAgent(source: SessionProfileSource, agent: SessionProf
           ...(mcp.command !== undefined ? { command: mcp.command } : {}),
           ...(mcp.args !== undefined ? { args: [...mcp.args] } : {}),
           ...(mcp.cwd !== undefined ? { cwd: mcp.cwd } : {}),
-          env: env as Record<string, string>,
+          env,
           ...(mcp.url !== undefined ? { url: mcp.url } : {}),
-          headers: headers as Record<string, string>,
+          headers,
           advanced: { ...(mcp.advanced ?? {}) }
         });
         break;

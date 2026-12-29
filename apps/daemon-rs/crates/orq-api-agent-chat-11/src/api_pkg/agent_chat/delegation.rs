@@ -43,15 +43,10 @@ pub struct DelegatePreview {
     pub at: String,
 }
 
-/// `text.replace(/\s+/g, " ").trim()`.
-fn one_line(text: &str) -> String {
-    str16::trim(&rt::re!(r"\s+", "g").replace(text, " ")).to_owned()
-}
-
 /// `text` on one line, cut to `max` UTF-16 units (whole code points) with an ellipsis; "" for blank text. TS's default `max` is
 /// [`DELEGATE_PREVIEW_CHARS`].
 pub fn compact_preview_text(text: &str, max: usize) -> String {
-    let compact = one_line(text);
+    let compact = str16::one_line(text);
     if str16::len(&compact) <= max {
         return compact;
     }
@@ -129,7 +124,7 @@ pub fn parse_delegate_view(value: &Value) -> Option<DelegateView> {
     let record = value.as_object()?;
     let model = record.get("model").and_then(Value::as_str).map(str16::trim).filter(|model| !model.is_empty());
     Some(DelegateView {
-        model: model.map(|model| str16::slice(model, 0, 200).into_owned()),
+        model: model.map(|model| model[..str16::byte_index(model, 200)].to_owned()),
         preview: record.get("preview").and_then(parse_delegate_preview),
     })
 }
@@ -170,7 +165,7 @@ pub struct InterruptCause {
 }
 
 const MAX_CAUSE_ID_CHARS: usize = 200;
-const MAX_CAUSE_TITLE_CHARS: i64 = 300;
+const MAX_CAUSE_TITLE_CHARS: usize = 300;
 
 /// A cause read field-wise; `None` for anything that is not one (dropped, never refused).
 pub fn parse_interrupt_cause(value: &Value) -> Option<InterruptCause> {
@@ -181,10 +176,10 @@ pub fn parse_interrupt_cause(value: &Value) -> Option<InterruptCause> {
     }
     let parent_session_id = json::non_empty(text_of("parentSessionId")).filter(|id| str16::len(id) <= MAX_CAUSE_ID_CHARS)?;
     let action = DelegateStopAction::from_name(text_of("action")?)?;
-    let title = one_line(text_of("parentTitle").unwrap_or_default());
+    let title = str16::one_line(text_of("parentTitle").unwrap_or_default());
     Some(InterruptCause {
         parent_session_id: parent_session_id.to_owned(),
-        parent_title: str16::slice(&title, 0, MAX_CAUSE_TITLE_CHARS).into_owned(),
+        parent_title: title[..str16::byte_index(&title, MAX_CAUSE_TITLE_CHARS)].to_owned(),
         action,
     })
 }
@@ -195,13 +190,9 @@ pub const STOP_CASCADED_ACTIVITY_KIND: &str = "session.stop-cascaded";
 
 /// The marker row's sentence, naming the parent by `title` (the live one, else the cause's).
 pub fn stop_cascaded_summary(action: DelegateStopAction, title: &str) -> String {
-    let name = one_line(title);
+    let name = str16::one_line(title);
     let quoted = if name.is_empty() { "the chat that delegated this task".to_owned() } else { format!("“{name}”") };
-    match action {
-        DelegateStopAction::Interrupted => format!("Stopped because {quoted} was interrupted"),
-        DelegateStopAction::Stopped => format!("Stopped because {quoted} was stopped"),
-        DelegateStopAction::Closed => format!("Stopped because {quoted} was closed"),
-    }
+    format!("Stopped because {quoted} was {}", action.as_str())
 }
 
 // --- A child blocked on its user (the parent's attention notice) ---
@@ -245,9 +236,8 @@ pub struct DelegateAttentionNoticeInput<'a> {
 /// person decides an approval or gives a secret).
 pub fn delegate_attention_notice_text(input: DelegateAttentionNoticeInput<'_>) -> String {
     let DelegateAttentionNoticeInput { session_id, request_id, .. } = input;
-    let line = one_line(input.title);
-    let title = str16::slice(&line, 0, 200);
-    let title = if title.is_empty() { "Untitled" } else { &*title };
+    let line = str16::one_line(input.title);
+    let title = if line.is_empty() { "Untitled" } else { &line[..str16::byte_index(&line, 200)] };
     let quote = compact_preview_text(input.quote, DELEGATE_ATTENTION_QUOTE_CHARS);
     let quoted = |some: String, none: &str| if quote.is_empty() { none.to_owned() } else { some };
     let after = "It stays blocked until then; its final reply still comes back to you automatically.";

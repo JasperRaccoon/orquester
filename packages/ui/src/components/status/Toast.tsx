@@ -1,17 +1,13 @@
 import React, { useEffect, useReducer, useRef } from "react";
 import { X } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { reducedMotion } from "../../lib/reduced-motion";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import type { AutoDismissHold } from "./use-auto-dismiss";
 
 /** How long a dismissed toast stays drawn, folding away so the ones under it move up. */
 const EXIT_MS = 200;
-
-/** Whether the user asked for less motion (or there is no way to know: no motion). */
-function reducedMotion(): boolean {
-  return typeof window === "undefined" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches !== false;
-}
 
 /**
  * What a toast draws: `value` while there is one, and the last one for a

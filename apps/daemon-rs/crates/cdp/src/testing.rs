@@ -56,7 +56,6 @@ pub struct FakePage {
     browser: Rc<dyn Browser>,
     cdp: Rc<dyn CDPSession>,
     main_frame: Rc<Frame>,
-    title: RefCell<String>,
     closed: Cell<bool>,
     /// The URLs given to `goto`.
     pub visited: RefCell<Vec<String>>,
@@ -70,7 +69,6 @@ impl FakePage {
             browser,
             cdp,
             main_frame: fake_frame("about:blank"),
-            title: RefCell::default(),
             closed: Cell::new(false),
             visited: RefCell::default(),
         })
@@ -78,10 +76,6 @@ impl FakePage {
     /// What `page.url()` says from now on.
     pub fn set_url(&self, url: &str) {
         self.main_frame.set_url(url);
-    }
-    /// What `page.title()` resolves with from now on.
-    pub fn set_title(&self, title: &str) {
-        *self.title.borrow_mut() = title.to_owned();
     }
 }
 /// A frame of no page, at `url`: a `framenavigated` of another frame, say.
@@ -112,7 +106,7 @@ impl Page for FakePage {
         Promise::resolved(Ok(()))
     }
     fn title(&self) -> Async<String> {
-        Promise::resolved(Ok(self.title.borrow().clone()))
+        Promise::resolved(Ok(String::new()))
     }
     fn create_cdp_session(&self) -> Async<Rc<dyn CDPSession>> {
         Promise::resolved(Ok(self.cdp.clone()))

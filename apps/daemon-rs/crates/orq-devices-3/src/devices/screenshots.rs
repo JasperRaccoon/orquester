@@ -1,14 +1,16 @@
-//! Port of apps/daemon/src/devices/screenshots.ts: screenshots kept for chat rows (devices spec §9): the last
+//! Port of apps/daemon/src/devices/screenshots.ts: screenshots kept for chat rows: the last
 //! [`SCREENSHOTS_PER_LEASE`] of each lease under `device_screenshots_dir` as `<leaseId>/<screenshotId>.<png|jpg>`, with a `thread` file
 //! naming the chat, so a `deviceRef` thumbnail still loads after its lease ended and everything of a chat goes when the chat closes.
 //! Ids are generated here and checked on every read: a request can never name a path.
 use bytes::Bytes;
 use indexmap::IndexMap;
+use orq_desktops_automation_1::desktops::screenshots::list_ids;
 use orq_devices_1::devices::host::DeviceImageMimeType;
 use rt::Promise;
 use rt::console::Logger;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::path::join;
+use rt::promise::enqueue_on;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -59,18 +61,9 @@ impl DeviceScreenshots {
             return Ok(None);
         }
         let id: String = rt::crypto::random_uuid().replace('-', "").chars().take(20).collect();
-        let (this, before) = (self.clone(), self.writes.borrow().clone());
+        let this = self.clone();
         let (thread_id, lease_id) = (thread_id.to_owned(), lease_id.to_owned());
-        let result = rt::spawn(async move {
-            before.await;
-            this.keep(thread_id, lease_id, id, image).await
-        });
-        let written = result.clone();
-        self.writes.replace(rt::spawn(async move {
-            // A failed write does not stop the next one.
-            written.await.ok();
-        }));
-        result.await
+        enqueue_on(&self.writes, async move { this.keep(thread_id, lease_id, id, image).await }).await
     }
 
     /// A kept screenshot's bytes and type, or `None`.
@@ -87,15 +80,37 @@ impl DeviceScreenshots {
         None
     }
 
-    /// The chat closed: every screenshot of its leases goes. Never fails.
-    pub async fn forget_thread(&self, thread_id: &str) {
+    /// The chat closed: every screenshot of its leases goes (after any write still running). Never fails, and runs to its end even
+    /// when this future is dropped.
+    pub async fn forget_thread(self: &Rc<Self>, thread_id: &str) {
+        let thread_id = thread_id.to_owned();
+        self.forget(move |owner| owner == thread_id).await;
+    }
+
+    /// The screenshots of every chat `thread_exists` denies go: what an earlier daemon left of chats that closed.
+    pub async fn forget_missing_threads(self: &Rc<Self>, thread_exists: Rc<dyn Fn(&str) -> bool>) {
+        self.forget(move |owner| !thread_exists(owner)).await;
+    }
+
+    /// Queued: the directory of every lease whose chat is `gone` is removed.
+    async fn forget(self: &Rc<Self>, gone: impl Fn(&str) -> bool + 'static) {
+        let (this, before) = (self.clone(), self.writes.borrow().clone());
+        let removed = rt::spawn(async move {
+            before.await;
+            this.remove_threads(gone).await;
+        });
+        self.writes.replace(removed.clone());
+        removed.await;
+    }
+
+    async fn remove_threads(&self, gone: impl Fn(&str) -> bool) {
         let Ok(leases) = fs::readdir(&self.dir).await else { return };
         for lease_id in leases {
             if !is_lease_id(&lease_id) {
                 continue;
             }
             let owner = fs::read_file_to_string(&join(&[&self.dir, &lease_id, "thread"])).await.ok();
-            if owner.as_deref() != Some(thread_id) {
+            if !owner.is_some_and(|owner| gone(&owner)) {
                 continue;
             }
             self.kept.borrow_mut().shift_remove(&lease_id);
@@ -140,17 +155,4 @@ impl DeviceScreenshots {
         self.kept.borrow_mut().insert(lease_id, ids);
         Ok(Some(id))
     }
-}
-
-/// The ids on disk, oldest first.
-async fn list_ids(lease_dir: &str) -> Vec<String> {
-    let names = fs::readdir(lease_dir).await.unwrap_or_default();
-    let shot = rt::re!(r"\.(png|jpg)$");
-    let stats = names.into_iter().filter(|name| shot.test(name)).map(|name| {
-        let file = join(&[lease_dir, &name]);
-        async move { (shot.replace(&name, ""), fs::stat(&file).await.map_or(0.0, |stats| stats.mtime_ms())) }
-    });
-    let mut shots = rt::promise::all_settled(stats).await;
-    rt::sort::sort_by(&mut shots, |a, b| a.1.total_cmp(&b.1));
-    shots.into_iter().map(|(id, _)| id).collect()
 }

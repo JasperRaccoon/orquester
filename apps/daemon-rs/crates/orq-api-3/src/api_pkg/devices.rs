@@ -1,7 +1,7 @@
 //! Port of packages/api/src/devices.ts
 //!
 //! Devices: iOS simulators and Android emulators beside agent chats, the "Device simulators" built-in plugin
-//! (docs/superpowers/specs/2026-10-27-devices-phase-1-core.md; phase 2 pools: `…-phase-2-fleet.md`; phase 3 bring-your-own
+//! (phase 2 pools: `…-phase-2-fleet.md`; phase 3 bring-your-own
 //! hosts and vphone: `…-phase-3-byo-research.md`).
 //!
 //! - Device hosts run devices: `local` (this host, Android), `box:<boxId>` (a rented box; `kind` `box`, or `byo` for an
@@ -67,11 +67,6 @@ impl std::ops::Index<DevicePlatform> for DevicePlatformTable {
 /// How Settings and the picker group them.
 pub static DEVICE_PLATFORM_LABELS: DevicePlatformTable = DevicePlatformTable { ios: "iPhone & iPad", android: "Android" };
 
-/// Whether an unknown value is a [`DevicePlatform`] ([`DevicePlatform::from_name`] gives it).
-pub fn is_device_platform(value: &Value) -> bool {
-    value.as_str().and_then(DevicePlatform::from_name).is_some()
-}
-
 string_enum! {
     pub enum DeviceFormFactor {
         Phone = "phone",
@@ -90,8 +85,6 @@ string_enum! {
         Arm64V8a = "arm64-v8a",
     }
 }
-
-pub const ANDROID_ABIS: &[AndroidAbi] = AndroidAbi::ALL;
 
 /// The ABI an `sdkmanager` system image id ends with (`…;google_apis;arm64-v8a`); null for another id.
 pub fn android_image_abi(system_image: &str) -> Option<AndroidAbi> {
@@ -196,11 +189,6 @@ pub fn device_profile(id: &str) -> Option<&'static DeviceProfile> {
     DEVICE_PROFILES.iter().find(|profile| profile.id == id)
 }
 
-/// A platform's profiles, in [`DEVICE_PROFILES`] order.
-pub fn device_profiles_for(platform: DevicePlatform) -> Vec<&'static DeviceProfile> {
-    DEVICE_PROFILES.iter().filter(|profile| profile.platform == platform).collect()
-}
-
 // Hosts
 
 string_enum! {
@@ -211,8 +199,6 @@ string_enum! {
         Byo = "byo",
     }
 }
-
-pub const DEVICE_HOST_KINDS: &[DeviceHostKind] = DeviceHostKind::ALL;
 
 pub const LOCAL_DEVICE_HOST_ID: &str = "local";
 
@@ -293,7 +279,7 @@ pub struct DeviceCapacity {
     /// How many it may run at once (the host's formula, clamped by Settings).
     #[serde(with = "rt::serde_ext::int")]
     pub total: i64,
-    /// What the last probe measured `total` from (tailnet machines spec 2026-11-22 §4.4.4). Absent: a fixed formula.
+    /// What the last probe measured `total` from. Absent: a fixed formula.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basis: Option<DeviceCapacityBasis>,
 }
@@ -407,7 +393,7 @@ pub struct DeviceHostSummary {
 /// How a vphone research host's id starts: `vphone:<boxId>`.
 pub const VPHONE_HOST_PREFIX: &str = "vphone:";
 
-/// The per-machine switch's label in Settings (phase 3 §2.3).
+/// The per-machine switch's label in Settings.
 pub const VPHONE_RESEARCH_LABEL: &str = "Virtual iPhones (research)";
 
 /// Shown with every vphone research host, in Settings and in the device picker.
@@ -463,24 +449,12 @@ string_enum! {
     }
 }
 
-pub const DEVICE_LEASE_STATES: &[DeviceLeaseState] = DeviceLeaseState::ALL;
-
-/// Whether an unknown value is a [`DeviceLeaseState`] ([`DeviceLeaseState::from_name`] gives it).
-pub fn is_device_lease_state(value: &Value) -> bool {
-    value.as_str().and_then(DeviceLeaseState::from_name).is_some()
-}
-
 string_enum! {
-    /// Who may drive a leased device right now (spec §7).
+    /// Who may drive a leased device right now.
     pub enum DeviceController {
         Agent = "agent",
         User = "user",
     }
-}
-
-/// Whether an unknown value is a [`DeviceController`] ([`DeviceController::from_name`] gives it).
-pub fn is_device_controller(value: &Value) -> bool {
-    value.as_str().and_then(DeviceController::from_name).is_some()
 }
 
 string_enum! {
@@ -600,11 +574,6 @@ string_enum! {
 /// Actions that change nothing on the device: allowed while the user has control, `read` tier for the tool.
 pub const DEVICE_READ_ONLY_ACTIONS: &[DeviceActionKind] =
     &[DeviceActionKind::Snapshot, DeviceActionKind::Screenshot, DeviceActionKind::Logs, DeviceActionKind::Wait];
-
-/// Whether an unknown value is a [`DeviceActionKind`] ([`DeviceActionKind::from_name`] gives it).
-pub fn is_device_action_kind(value: &Value) -> bool {
-    value.as_str().and_then(DeviceActionKind::from_name).is_some()
-}
 
 /// Whether `kind` is one of [`DEVICE_READ_ONLY_ACTIONS`].
 pub fn is_read_only_device_action(kind: DeviceActionKind) -> bool {
@@ -789,7 +758,7 @@ string_enum! {
     }
 }
 
-/// One action-log row (spec §9): the panel lists it and draws taps and swipes from `point` / `from`–`to` (points, in the device's
+/// One action-log row: the panel lists it and draws taps and swipes from `point` / `from`–`to` (points, in the device's
 /// orientation at the time). The daemon keeps the last [`DEVICE_ACTION_LOG_LIMIT`] per lease in memory. (The fields are in
 /// the order the daemon writes them.)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1015,7 +984,7 @@ pub struct DevicePoolSummary {
     pub updated_at: Option<String>,
 }
 
-// Direct stream routes (tailnet machines spec 2026-11-22 §4.5)
+// Direct stream routes
 
 string_enum! {
     /// How the owner's viewer reaches a host's hub, best first: `tailnet` — the machine's own `https://<machine>.ts.net:<port>`
@@ -1089,7 +1058,7 @@ pub struct DeviceHostIdentity {
     pub machine_id: Option<String>,
 }
 
-// Port forwards to a device's machine (tailnet machines spec 2026-11-22 §4.6)
+// Port forwards to a device's machine
 
 /// Metro's port: forwarded automatically when a device opens for a chat whose project runs Metro.
 pub const DEVICE_METRO_PORT: i64 = 8081;
@@ -1464,36 +1433,22 @@ pub struct DeviceSetupResponse {
 /// The `/events` channel every devices event goes out on.
 pub const DEVICES_CHANNEL: &str = "devices";
 
-/// [`DevicesHostsPayload`]: the whole host list, on any host change.
-pub const DEVICES_HOSTS_EVENT: &str = "devices.hosts";
-
-/// [`DeviceLeaseEventPayload`]: one lease created or changed.
-pub const DEVICES_LEASE_EVENT: &str = "devices.lease";
-
-/// [`DeviceLeaseClosedPayload`]: a lease ended.
-pub const DEVICES_LEASE_CLOSED_EVENT: &str = "devices.lease.closed";
-
-/// [`DeviceActionEventPayload`]: one action-log row.
-pub const DEVICES_ACTION_EVENT: &str = "devices.action";
-
-/// [`DeviceSetupEventPayload`]: a setup job's progress.
-pub const DEVICES_SETUP_EVENT: &str = "devices.setup";
-
-/// [`DevicesSettingsResponse`]: the settings changed.
-pub const DEVICES_SETTINGS_EVENT: &str = "devices.settings";
-
-/// [`DevicePoolSummary`] (the payload IS the summary): the pool changed (phase 2).
-pub const DEVICES_POOL_EVENT: &str = "devices.pool";
-
 string_enum! {
     /// The type of an event on [`DEVICES_CHANNEL`].
     pub enum DevicesEventType {
+        /// [`DevicesHostsPayload`]: the whole host list, on any host change.
         Hosts = "devices.hosts",
+        /// [`DeviceLeaseEventPayload`]: one lease created or changed.
         Lease = "devices.lease",
+        /// [`DeviceLeaseClosedPayload`]: a lease ended.
         LeaseClosed = "devices.lease.closed",
+        /// [`DeviceActionEventPayload`]: one action-log row.
         Action = "devices.action",
+        /// [`DeviceSetupEventPayload`]: a setup job's progress.
         Setup = "devices.setup",
+        /// [`DevicesSettingsResponse`]: the settings changed.
         Settings = "devices.settings",
+        /// [`DevicePoolSummary`] (the payload IS the summary): the pool changed (phase 2).
         Pool = "devices.pool",
     }
 }
@@ -1886,9 +1841,9 @@ pub fn read_device_tool_reference(value: &Value) -> Option<DeviceToolReference> 
         device: device.to_owned(),
         lease_id: text("leaseId").filter(|id| ref_part.test(id)).map(Into::into),
         screenshot_id: text("screenshotId").filter(|id| rt::re!(r"^[A-Za-z0-9_-]{1,64}$").test(id)).map(Into::into),
-        name: one_line(text("name"), DEVICE_REF_NAME_MAX),
+        name: relayed_line(text("name"), DEVICE_REF_NAME_MAX),
         action: text("action").and_then(DeviceActionKind::from_name),
-        summary: one_line(text("summary"), DEVICE_REF_SUMMARY_MAX),
+        summary: relayed_line(text("summary"), DEVICE_REF_SUMMARY_MAX),
     })
 }
 
@@ -1896,7 +1851,7 @@ const DEVICE_REF_NAME_MAX: usize = 120;
 const DEVICE_REF_SUMMARY_MAX: usize = 200;
 
 /// A short one-line text a provider relayed, or `None` (control characters or line breaks: refused).
-fn one_line(value: Option<&str>, max: usize) -> Option<String> {
+fn relayed_line(value: Option<&str>, max: usize) -> Option<String> {
     let value = value?;
     if rt::re!(r"[\u0000-\u001f\u007f\u2028\u2029]").test(value) {
         return None;

@@ -64,6 +64,14 @@ pub(super) async fn queue_daemon_config_write<T: Clone + 'static>(task: impl Fut
     run.await
 }
 
+/// Run `task` after every queued save of app.json: each merges its fields onto the file, so of two at once the later would drop the
+/// other's. The task runs to its end even if the caller goes away.
+pub(super) async fn queue_app_config_write<T: Clone + 'static>(task: impl Future<Output = Result<T>> + 'static) -> Result<T> {
+    thread_local!(static QUEUE: RefCell<Promise<()>> = RefCell::new(Promise::resolved(())));
+    let run = run_after(&QUEUE, task);
+    run.await
+}
+
 /// Fails when HTTP is enabled without a password.
 pub(super) fn validate_transport_config(config: &DaemonConfig) -> Result<()> {
     if config.transports.http.enabled && json::non_empty(config.transports.http.password_hash.as_deref()).is_none() {

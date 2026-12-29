@@ -7,10 +7,9 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type {
   StorageDeleteRequest,
   StorageNode,
@@ -19,6 +18,7 @@ import type {
   StorageTreeResponse,
   StorageVolume
 } from "@orquester/api";
+import { buttonNamed, click, installDom, settle, type } from "../../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -28,48 +28,15 @@ let HostStatusView: typeof import("../SystemSettings").HostStatusView;
 let useAppStore: typeof import("../../../store/app").useAppStore;
 let ApiError: typeof import("../../../lib/api-client").ApiError;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "HTMLInputElement",
-  "Element",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "FocusEvent",
-  "Event"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   ({ HostStatusView } = await import("../SystemSettings"));
   ({ useAppStore } = await import("../../../store/app"));
   ({ ApiError } = await import("../../../lib/api-client"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const scanSummary = (finishedAt: string): StorageScanSummary => ({
@@ -195,14 +162,6 @@ describe("Host status → Storage", () => {
     updatedAt: null
   };
 
-  const flush = async () => {
-    for (let i = 0; i < 4; i += 1) {
-      await act(async () => {
-        await Promise.resolve();
-      });
-    }
-  };
-
   const show = async () => {
     await act(async () => {
       root.render(
@@ -214,23 +173,16 @@ describe("Host status → Storage", () => {
         })
       );
     });
-    await flush();
+    await settle();
   };
 
   const doc = () => dom.window.document;
   const text = () => doc().body.textContent ?? "";
   const buttons = () => [...doc().querySelectorAll("button")] as HTMLButtonElement[];
-  const button = (label: string) => buttons().find((b) => b.textContent?.trim() === label);
   const menuItem = (label: string) =>
     ([...doc().querySelectorAll('[role="menuitem"]')] as HTMLButtonElement[]).find((b) =>
       b.textContent?.startsWith(label)
     );
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await flush();
-  };
   /** Right-click the map entry showing `name` (whatever element the list renders it in). */
   const rightClick = async (name: string) => {
     const target = [...doc().querySelectorAll("*")].reverse().find((el) => el.textContent?.trim() === name);
@@ -238,13 +190,7 @@ describe("Host status → Storage", () => {
     await act(async () => {
       target.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
     });
-    await flush();
-  };
-  const type = async (input: HTMLInputElement, value: string) => {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
+    await settle();
   };
   const openStorage = async () => {
     await click(doc().getElementById("host-tab-storage")!);
@@ -253,7 +199,7 @@ describe("Host status → Storage", () => {
     await act(async () => {
       useAppStore.getState().applyEvent({ id: "e1", channel: "storage", type: "storage.changed", createdAt: "", payload });
     });
-    await flush();
+    await settle();
   };
 
   const rootTree = () =>
@@ -272,7 +218,7 @@ describe("Host status → Storage", () => {
     fake.trees.set("/|", rootTree());
     await show();
     await openStorage();
-    await click(button("Scan now")!);
+    await click(buttonNamed("Scan now"));
     assert.ok(fake.calls.includes("scan /"));
 
     await emit(
@@ -291,14 +237,14 @@ describe("Host status → Storage", () => {
     assert.ok(bar, "a progress bar while scanning");
     const value = Number(bar.getAttribute("aria-valuenow"));
     assert.ok(value >= 20 && value < 40, `about a quarter of the expected time: ${value}`);
-    assert.ok(button("Cancel"), "a Cancel while scanning");
-    assert.equal(button("Scan now")!.disabled, true, "one scan at a time");
+    assert.ok(buttonNamed("Cancel"), "a Cancel while scanning");
+    assert.equal(buttonNamed("Scan now")!.disabled, true, "one scan at a time");
 
     await emit({ supported: true, volumes: "garbage" });
     assert.ok(doc().querySelector('[role="progressbar"]'), "a malformed event changes nothing");
 
     // The cancel's answer is the idle status.
-    await click(button("Cancel")!);
+    await click(buttonNamed("Cancel"));
     assert.ok(fake.calls.includes("cancel"));
     assert.equal(doc().querySelector('[role="progressbar"]'), null);
   });

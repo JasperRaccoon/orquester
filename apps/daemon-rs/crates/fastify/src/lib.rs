@@ -34,16 +34,15 @@ pub use content_type::{ContentType, ParseAs, Pattern, RawBody, parse_content_typ
 pub use errors::*;
 pub use find_my_way::{Found, HTTP_METHODS, Router, RouterOptions};
 pub use hooks::{
-    AbortHook, AppHook, ErrorHandlerFn, ErrorHook, Handler, Hook, LifecycleHooks, PayloadHook, PreParsingHook, RouteHook, WsHandler, error_handler,
-    handler, ws_handler,
+    AppHook, ErrorHandlerFn, Handler, Hook, LifecycleHooks, PayloadHook, RouteHook, WsHandler, error_handler, handler, ws_handler,
 };
 pub use inject::{Inject, InjectPayload, InjectResponse, Injection, inject};
-pub use instance::{Changed, Fastify, FastifyOptions, ParserOptions, RegisterHook, ReplySerializer};
+pub use instance::{Changed, Fastify, FastifyOptions, ParserOptions};
 pub use logger::{Fields, Level, LogStream, LogValue, Logger, LoggerOptions, ReqSerializer, ResSerializer, error_value};
 pub use payload::Payload;
-pub use proxy_addr::{TrustFn, TrustProxy};
+pub use proxy_addr::TrustProxy;
 pub use query::{Params, Query};
-pub use reply::{Reply, Serializer};
+pub use reply::Reply;
 pub use request::{Body, Request, RouteInfo};
-pub use route::{PrefixTrailingSlash, Route, RouteOptions};
-pub use static_files::{AllowedPath, Dotfiles, SendOptions, SetHeaders, StaticOptions};
+pub use route::{Route, RouteOptions};
+pub use static_files::{AllowedPath, SetHeaders, StaticOptions};

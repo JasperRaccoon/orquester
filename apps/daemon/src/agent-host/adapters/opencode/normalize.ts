@@ -1,5 +1,5 @@
 /**
- * Agent host — the OpenCode frame normaliser (spec §4.2, §4.5 OpenCode).
+ * Agent host — the OpenCode frame normaliser.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/OpenCodeAdapter.ts:2215-2660` (the child
@@ -13,7 +13,7 @@
  * completion machines (which *do* need HTTP) in `session.ts` where their
  * deadlines live.
  *
- * There are **two** demuxes, both ending in `satisfies never` (§10): `demux`
+ * There are **two** demuxes, both ending in `satisfies never`: `demux`
  * for the thread's own session and `demuxChild` for its subagents. An unmapped
  * provider message is a typecheck error, and at runtime an unknown frame is
  * surfaced as `runtime.warning` — never swallowed by a catch-all, never ending
@@ -24,8 +24,8 @@
  * *differs from T3:* it keeps only a child's permission and question frames and
  * drops the other 38 (fixture 12), which is why its OpenCode roster is thin.
  * Here a child session becomes a `task.*` row set and its own work is stamped
- * with `agentId`, so §7.6's roster shows what the provider actually reports
- * while §7.2's re-homing keeps it out of the parent timeline.
+ * with `agentId`, so the roster shows what the provider actually reports
+ * while the re-homing keeps it out of the parent timeline.
  */
 
 import type {
@@ -41,14 +41,18 @@ import type {
   ToolLifecycleItemType,
   UserInputQuestion
 } from "@orquester/api/agent-chat";
-import { parseSessionToolName } from "@orquester/api/agent-chat";
+import { nonBlank, parseSessionToolName } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
+
+import { excerpt } from "../../../error-text.ts";
+import { scrubFrame } from "../../store/raw-log.ts";
+import { asReceived } from "../../support/frame-shape.ts";
 
 import {
   KNOWN_IGNORED_EVENT_TYPES,
   asHandledEvent,
   eventSessionId,
   isHandledEventType,
-  isRecord,
   isRequestEventType,
   type OpenCodeHandledEvent,
   type OpenCodePart,
@@ -72,7 +76,6 @@ import {
   finalOutputRemainder,
   isCutFinalOutput,
   mergeOpenCodeAssistantText,
-  messageRoleForPart,
   OPEN_CALLS_PER_CHILD_MAX,
   openTurn,
   stepTotalTokens,
@@ -101,14 +104,12 @@ export type NormalizerSignal =
   | { kind: "session-idle"; raw: unknown }
   /** The client-minted user message came back — prompt admission is confirmed. */
   | { kind: "user-message-observed"; messageId: string }
-  /** Full access: answer this ask `once`, never `always` (§4.3). */
+  /** Full access: answer this ask `once`, never `always`. */
   | { kind: "auto-reply-permission"; request: OpenCodePermissionRequest; raw: unknown }
   /** The turn failed on a `session.error`; requests need a recovery sweep. */
   | { kind: "turn-failed"; message: string }
   /** A request event from a session whose ancestry is not yet known. */
   | { kind: "ancestry-probe"; sessionId: string; raw: OpenCodeRawEvent }
-  /** `session.compacted` landed; the thread state event has already been emitted. */
-  | { kind: "compacted" }
   /**
    * A reply the host never started began while no turn ran — the parent
    * woken by a background `task` call's answer — and opened turn `turnId`
@@ -138,7 +139,7 @@ export type OpenCodeHeldRequest =
   | { type: "permission"; request: OpenCodePermissionRequest; cardOnly?: boolean }
   | { type: "question"; request: OpenCodeQuestionRequest };
 
-interface NormalizeResult {
+export interface NormalizeResult {
   events: RuntimeEvent[];
   signals: NormalizerSignal[];
 }
@@ -154,7 +155,7 @@ export interface NormalizeContext {
 
 /** *T3: `OpenCodeAdapter.ts:506-539`.* */
 export function toToolLifecycleItemType(toolName: string): ToolLifecycleItemType {
-  // A session tool (`orquester-<key>_<tool>`, design 2026-10-14 §1.5) is an
+  // A session tool (`orquester-<key>_<tool>`) is an
   // MCP call whatever words its name holds: `task_status` is no subagent.
   if (parseSessionToolName(toolName) !== null) {
     return "mcp_tool_call";
@@ -239,11 +240,11 @@ function sessionErrorMessage(error: unknown): string {
   // A stack trace begins on its own line with `at …`; keep the sentence.
   const firstFrame = text.search(/\n\s+at\s/);
   const head = firstFrame === -1 ? text : text.slice(0, firstFrame);
-  return head.length > 600 ? `${head.slice(0, 600)}…` : head;
+  return excerpt(head, 600);
 }
 
 /**
- * The account failure a `session.error` names (workflows §5.4), read off the
+ * The account failure a `session.error` names, read off the
  * SDK's typed error — never its message: `ProviderAuthError`, or an
  * `APIError` whose `statusCode` is 401/403, is a refused login; an `APIError`
  * with 429 is a usage limit, and its reset is the provider's `Retry-After`
@@ -294,17 +295,16 @@ function retryAfterIso(headers: unknown, nowIso: string): string | undefined {
   }
   const ms = header("retry-after-ms");
   if (ms !== undefined && /^\d+(\.\d+)?$/.test(ms)) {
-    return new Date(now + Number(ms)).toISOString();
+    return isoFromEpochMs(now + Number(ms));
   }
   const after = header("retry-after");
   if (after === undefined) {
     return undefined;
   }
   if (/^\d+(\.\d+)?$/.test(after)) {
-    return new Date(now + Number(after) * 1000).toISOString();
+    return isoFromEpochMs(now + Number(after) * 1000);
   }
-  const date = Date.parse(after);
-  return Number.isFinite(date) ? new Date(date).toISOString() : undefined;
+  return isoFromEpochMs(Date.parse(after));
 }
 
 /**
@@ -320,7 +320,7 @@ function isAbortError(error: unknown): boolean {
   return isRecord(error) && error.name === "MessageAbortedError";
 }
 
-function isoFromEpochMs(value: number | undefined): string | undefined {
+export function isoFromEpochMs(value: unknown): string | undefined {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return undefined;
   }
@@ -387,7 +387,7 @@ class Emitter {
     requestId?: string | undefined;
     /**
      * The owning subagent. Set on EVERY event decoded from a child session, so
-     * §7.2's re-homing rule keeps the child's own work out of the parent
+     * the re-homing rule keeps the child's own work out of the parent
      * timeline and in the roster's drill-in instead.
      */
     agentId?: string | undefined;
@@ -452,11 +452,6 @@ export function normalizeOpenCodeEvent(
     ) {
       addRelatedSession(state, info.id);
     }
-  } else if (raw.type === "session.deleted") {
-    const info = isRecord(raw.properties) ? raw.properties.info : undefined;
-    if (isRecord(info) && typeof info.id === "string") {
-      state.relatedSessionIds.delete(info.id);
-    }
   }
 
   const isParentEvent = payloadSessionId === state.openCodeSessionId;
@@ -466,18 +461,13 @@ export function normalizeOpenCodeEvent(
     !state.relatedSessionIds.has(payloadSessionId) &&
     isRequestEventType(raw.type)
   ) {
-    const requestId = isRecord(raw.properties)
-      ? typeof raw.properties.requestID === "string"
-        ? raw.properties.requestID
-        : typeof raw.properties.id === "string"
-          ? raw.properties.id
-          : undefined
-      : undefined;
-    if (raw.type === "permission.asked" || raw.type === "question.asked") {
-      out.signal({ kind: "ancestry-probe", sessionId: payloadSessionId, raw });
-      return { events: out.events, signals: out.signals };
-    }
+    const properties = isRecord(raw.properties) ? raw.properties : {};
+    const requestId = [properties.requestID, properties.id].find(
+      (id): id is string => typeof id === "string"
+    );
     knownPendingTerminal =
+      raw.type !== "permission.asked" &&
+      raw.type !== "question.asked" &&
       requestId !== undefined &&
       (state.pendingPermissions.has(requestId) || state.pendingQuestions.has(requestId));
     if (!knownPendingTerminal) {
@@ -492,16 +482,9 @@ export function normalizeOpenCodeEvent(
     (state.relatedSessionIds.has(payloadSessionId) || knownPendingTerminal);
 
   /**
-   * A non-request frame from a child session of this thread.
-   *
-   * *differs from T3* (`OpenCodeAdapter.ts:2215-2265`), which drops every
-   * child frame that is not a permission or a question — the reason its
-   * OpenCode roster is thinner than Claude's. Fixture 12 shows the child is
-   * fully observable (38 frames across eight types), so those frames are
-   * routed into `demuxChild` and become the roster's `task.*` rows plus the
-   * child's own `agentId`-stamped items. Request frames keep the old path,
-   * because an approval belongs on the parent thread whichever session raised
-   * it.
+   * A non-request frame from a child session of this thread: its own work, for
+   * `demuxChild` (module header). Request frames keep the parent path: an
+   * approval belongs on the parent thread whichever session raised it.
    */
   const isChildOwnEvent =
     payloadSessionId !== undefined &&
@@ -520,6 +503,10 @@ export function normalizeOpenCodeEvent(
     const childEvent = triage(state, raw, out);
     if (childEvent !== null) {
       demuxChild(state, childEvent, raw, payloadSessionId, out);
+    }
+    // Only after its own frame ended its task: a forgotten child's is dropped.
+    if (raw.type === "session.deleted") {
+      state.relatedSessionIds.delete(payloadSessionId);
     }
     return { events: out.events, signals: out.signals };
   }
@@ -649,7 +636,7 @@ export function endInterruptionIfNewRun(state: OpenCodeSessionState): void {
 }
 
 /**
- * §10: known-ignored vs unknown. An unknown frame is **surfaced** as a
+ * known-ignored vs unknown. An unknown frame is **surfaced** as a
  * `runtime.warning` — which never ends an active turn — and never dropped by a
  * catch-all. Shared by the parent and the child paths so a child cannot
  * silently swallow a frame the parent would have warned about.
@@ -666,7 +653,7 @@ function triage(
         type: "runtime.warning",
         payload: {
           message: `OpenCode sent an unknown event '${raw.type}'.`,
-          detail: raw.properties
+          detail: scrubFrame(raw.properties)
         }
       });
     }
@@ -680,7 +667,7 @@ function triage(
       type: "runtime.warning",
       payload: {
         message: `OpenCode sent a '${raw.type}' frame in an unrecognised shape.`,
-        detail: raw.properties
+        detail: scrubFrame(raw.properties)
       }
     });
   }
@@ -728,7 +715,6 @@ function demux(
         type: "thread.state.changed",
         payload: { state: "compacted" }
       });
-      out.signal({ kind: "compacted" });
       return;
     }
 
@@ -783,45 +769,16 @@ function demux(
     }
 
     case "message.part.delta": {
-      const existing = state.textPartsByMessageId
-        .get(event.properties.messageID)
-        ?.get(event.properties.partID);
-      // `existing.text === undefined` is the guard, NOT truthiness: the opening
-      // snapshot has `text: ""`, and a truthiness check would drop the first
-      // delta of every part (fixtures README observation 4).
-      if (existing === undefined || existing.text === undefined) {
-        return;
+      const part = partTakingDelta(state, event.properties);
+      if (part !== undefined) {
+        appendDelta(part, event.properties.delta, turnId, raw, out);
       }
-      if (event.properties.field !== "text") {
-        return;
-      }
-      if (messageRoleForPart(state, existing) !== "assistant") {
-        return;
-      }
-      const delta = event.properties.delta;
-      if (delta.length === 0) {
-        return;
-      }
-      const previous = existing.emittedText ?? existing.text;
-      const nextText = previous + delta;
-      existing.emittedText = nextText;
-      existing.text = nextText;
-      out.push({
-        ...out.base({ turnId, itemId: existing.id, raw }),
-        type: "content.delta",
-        payload: {
-          // The stream kind comes from the PART's type. `field:"text"` deltas
-          // also carry `reasoning` parts (fixtures README observation 4).
-          streamKind: existing.type === "reasoning" ? "reasoning_text" : "assistant_text",
-          delta
-        }
-      });
       return;
     }
 
     case "message.part.updated": {
       const part = event.properties.part;
-      const role = messageRoleForPart(state, part) ?? (part.type === "tool" ? "assistant" : undefined);
+      const role = state.messageRoleById.get(part.messageID) ?? (part.type === "tool" ? "assistant" : undefined);
 
       if (part.type === "step-finish" && turnId !== undefined && state.turnTokenUsage) {
         emitContextWindow(
@@ -857,7 +814,7 @@ function demux(
         emitToolItem(tool, turnId, raw, out);
         if (tool.tool === "task") {
           // The parent's own row stays on the timeline; the child it names
-          // additionally becomes a roster task (§7.6).
+          // additionally becomes a roster task.
           linkChildFromTaskPart(state, tool, raw, out);
         }
       }
@@ -957,7 +914,7 @@ function demux(
             type: "runtime.warning",
             payload: {
               message: `OpenCode retry ${status.attempt ?? 1}: ${status.message ?? "retrying"}`,
-              detail: status
+              detail: scrubFrame(asReceived(status))
             }
           });
         }
@@ -1032,7 +989,7 @@ function demux(
         payload: {
           message,
           class: "provider_error",
-          detail: error,
+          detail: scrubFrame(error),
           ...(failure !== undefined ? failure : {})
         }
       });
@@ -1048,18 +1005,9 @@ function demux(
 }
 
 // ---------------------------------------------------------------------------
-// Subagents (§4.2 tasks, §7.6 roster)
+// Subagents (tasks, roster)
 // ---------------------------------------------------------------------------
 
-/**
- * The linkage block. §4.2 requires it on **every** task row, not just
- * `task.started`, so a client fold can rebuild an agent whose start row aged
- * out of activity retention.
- *
- * `agentKind` is deliberately absent: the host stamps it at ingestion and does
- * not trust it from the provider. `taskType: "subagent"` is what makes
- * `classifyTaskAgentKind` resolve it to `"agent"`.
- */
 /**
  * A child session's title as the roster's name: OpenCode titles it
  * `"<description> (@<agent> subagent)"`, and the agent rides as the role.
@@ -1069,6 +1017,15 @@ function childAgentTitle(title: string): string {
   return bare.length > 0 ? bare : title;
 }
 
+/**
+ * The linkage block. It is required on **every** task row, not just
+ * `task.started`, so a client fold can rebuild an agent whose start row aged
+ * out of activity retention.
+ *
+ * `agentKind` is deliberately absent: the host stamps it at ingestion and does
+ * not trust it from the provider. `taskType: "subagent"` is what makes
+ * `classifyTaskAgentKind` resolve it to `"agent"`.
+ */
 function childLinkage(agent: OpenCodeChildAgent): TaskAgentLinkage {
   // The run's launch: the provider's call, or the adapter's own relaunch id.
   const toolUseId = agent.launchId ?? agent.toolUseId;
@@ -1154,7 +1111,6 @@ function emitTaskStarted(
   // that names it.
   const linkage = childLinkage(agent);
   const toolUseId = linkage.toolUseId ?? `opencode-child:${agent.sessionId}`;
-  agent.startLaunchId = toolUseId;
   // The run's prompt rides its start alone; no later row repeats it.
   const prompt = agent.prompt;
   agent.prompt = undefined;
@@ -1300,9 +1256,9 @@ function emitTaskResult(
 }
 
 /**
- * §3.1: "a dead child never leaves a running turn" — closing every live task
+ * "a dead child never leaves a running turn" — closing every live task
  * with `task.completed {status: "stopped"}`, which the roster folds to
- * `interrupted` (§7.6). Called by `session.ts` before `session.exited`, and
+ * `interrupted`. Called by `session.ts` before `session.exited`, and
  * when a turn is interrupted or fails.
  *
  * `scope: "foreground"` is a turn that FAILED on its own (a `session.error`,
@@ -1443,8 +1399,7 @@ function noteChildIdle(agent: OpenCodeChildAgent): void {
  * The server's word on a child whose run the adapter ended ({@link
  * reportChildRun}). Running — confirmed, unlike a Grok report (the Grok
  * adapter keeps its own end on a revival) — the child is RELAUNCHED under the
- * relaunch contract (AGENTS.md, "Agent rows must survive resumes and
- * retention", rule 1): a new `task.started` naming a NEW launch id,
+ * relaunch contract: a new `task.started` naming a NEW launch id,
  * `opencode-revive:<callID>:<n>` (`launchId`), before any row of the reopened
  * run. The roster reopens its row, clearing the adapter's end and its summary;
  * the liveness registry counts it again. The child is back in the adapter's
@@ -1482,30 +1437,8 @@ export function settleChildSurvival(
   agent.survivalCheck = undefined;
   agent.endedByAdapter = false;
   const out = new Emitter(state, ctx);
-  if (agent.startLaunchId === undefined) {
-    // Defensive, and unreachable today: every start this adapter writes names
-    // a launch (`emitTaskStarted` sets `startLaunchId`) and its records never
-    // outlive the host, so it never meets a run of an older log — those are
-    // the host's first load's (`legacyLaunchStarts`). Were a run's start to
-    // name none, the roster would reopen its row only on a CHANGED launch: a
-    // seed naming the first run's own comes first — its call when a part has
-    // named it since, else the child's own launch id — which the roster reads
-    // as a late delivery (the shape `legacyLaunchStarts` writes).
-    const linkage = childLinkage(agent);
-    out.push({
-      ...out.base({ turnId: state.activeTurnId, agentId: agent.sessionId }),
-      type: "task.started",
-      payload: {
-        ...linkage,
-        toolUseId: linkage.toolUseId ?? `opencode-child:${agent.sessionId}`,
-        taskId: agent.sessionId,
-        description: agent.description
-      }
-    });
-  }
   agent.revivals = (agent.revivals ?? 0) + 1;
   agent.launchId = `opencode-revive:${agent.toolUseId ?? agent.sessionId}:${agent.revivals}`;
-  agent.startLaunchId = agent.launchId;
   agent.completed = false;
   agent.lastStatus = undefined;
   agent.resultPending = false;
@@ -1525,10 +1458,9 @@ export function settleChildSurvival(
 const MAX_LAUNCHER_DEPTH = 8;
 
 /**
- * Whether `agent` runs in the background: its run's launching part answered
- * in the background (`answersInBackground`), or it runs inside an agent that
- * does — a grandchild's launch sits in its parent's session, where this
- * adapter reads no `task` part, so it is known only by its `parentAgentId`.
+ * Whether `agent` runs in the background: its own launching part answered in
+ * the background (`answersInBackground`), or it runs inside an agent that does
+ * (`parentAgentId`), whose job outlives the turn with it.
  */
 function outlivesFailedTurn(state: OpenCodeSessionState, agent: OpenCodeChildAgent): boolean {
   let current: OpenCodeChildAgent | undefined = agent;
@@ -1542,7 +1474,7 @@ function outlivesFailedTurn(state: OpenCodeSessionState, agent: OpenCodeChildAge
   return false;
 }
 
-/** Are any subagents still live? Feeds §6.4's `backgroundLiveness`. */
+/** Are any subagents still live? Feeds the `backgroundLiveness`. */
 export function hasLiveChildAgents(state: OpenCodeSessionState): boolean {
   for (const agent of state.childAgents.values()) {
     if (!agent.completed) {
@@ -1860,8 +1792,7 @@ function demuxChild(
       }
       // `session.updated` re-states an unchanged title on every recompute
       // (observation 25), so only a real change of a title already known is
-      // worth a progress row. The comparison used to read the title
-      // `ensureChildAgent` had just written, and no change ever showed.
+      // worth a progress row.
       if (
         title !== undefined &&
         title.length > 0 &&
@@ -1961,38 +1892,19 @@ function demuxChild(
     }
 
     case "message.part.delta": {
-      const existing = state.textPartsByMessageId
-        .get(event.properties.messageID)
-        ?.get(event.properties.partID);
-      if (
-        existing === undefined ||
-        existing.text === undefined ||
-        event.properties.field !== "text" ||
-        messageRoleForPart(state, existing) !== "assistant" ||
-        event.properties.delta.length === 0
-      ) {
-        return;
+      const part = partTakingDelta(state, event.properties);
+      if (part !== undefined) {
+        // Text being written: a frame of a live run.
+        reportChildRun(ensureChildAgent(state, childSessionId), "activity", out);
+        appendDelta(part, event.properties.delta, turnId, raw, out, childSessionId);
       }
-      // Text being written: a frame of a live run.
-      reportChildRun(ensureChildAgent(state, childSessionId), "activity", out);
-      const nextText = (existing.emittedText ?? existing.text) + event.properties.delta;
-      existing.emittedText = nextText;
-      existing.text = nextText;
-      out.push({
-        ...out.base({ turnId, itemId: existing.id, agentId: childSessionId, raw }),
-        type: "content.delta",
-        payload: {
-          streamKind: existing.type === "reasoning" ? "reasoning_text" : "assistant_text",
-          delta: event.properties.delta
-        }
-      });
       return;
     }
 
     case "message.part.updated": {
       const part = event.properties.part;
       const role =
-        messageRoleForPart(state, part) ?? (part.type === "tool" ? "assistant" : undefined);
+        state.messageRoleById.get(part.messageID) ?? (part.type === "tool" ? "assistant" : undefined);
 
       // A grandchild's background answer is prompted into this child.
       takeBackgroundResult(state, part, raw, out);
@@ -2125,6 +2037,49 @@ function retainTextPart(
   parts.set(part.id, next);
   state.textPartsByMessageId.set(part.messageID, parts);
   return next;
+}
+
+/**
+ * The assistant's text part a `message.part.delta` adds to, if it takes it. A
+ * snapshot of `undefined` is the guard, NOT an empty one: the opening snapshot
+ * has `text: ""`, and a truthiness check would drop the first delta of every
+ * part (fixtures README observation 4).
+ */
+function partTakingDelta(
+  state: OpenCodeSessionState,
+  props: Extract<OpenCodeHandledEvent, { type: "message.part.delta" }>["properties"]
+): OpenCodeTextPartState | undefined {
+  const part = state.textPartsByMessageId.get(props.messageID)?.get(props.partID);
+  return part?.text !== undefined &&
+    props.field === "text" &&
+    state.messageRoleById.get(part.messageID) === "assistant" &&
+    props.delta.length > 0
+    ? part
+    : undefined;
+}
+
+/** Add a delta {@link partTakingDelta} let through to its part, and emit it. */
+function appendDelta(
+  part: OpenCodeTextPartState,
+  delta: string,
+  turnId: string | undefined,
+  raw: unknown,
+  out: Emitter,
+  agentId?: string
+): void {
+  const nextText = (part.emittedText ?? part.text ?? "") + delta;
+  part.emittedText = nextText;
+  part.text = nextText;
+  out.push({
+    ...out.base({ turnId, itemId: part.id, agentId, raw }),
+    type: "content.delta",
+    payload: {
+      // The stream kind comes from the PART's type: `field:"text"` deltas also
+      // carry `reasoning` parts (fixtures README observation 4).
+      streamKind: part.type === "reasoning" ? "reasoning_text" : "assistant_text",
+      delta
+    }
+  });
 }
 
 function emitTextDelta(
@@ -2284,8 +2239,7 @@ function resolveAssistantOwnership(
   if (usage === undefined) {
     return [];
   }
-  const parentMessageId =
-    typeof parentID === "string" && parentID.trim().length > 0 ? parentID : undefined;
+  const parentMessageId = nonBlank(parentID);
   const observed =
     parentMessageId === undefined
       ? "unknown"
@@ -2339,7 +2293,7 @@ function accumulateStepPart(
 }
 
 /**
- * The context meter (§7.6). Each owned `step-finish` states the size of the
+ * The context meter. Each owned `step-finish` states the size of the
  * context that model call carried, so the LAST one is the window's occupancy;
  * the running sum across the thread is "total processed".
  *
@@ -2413,6 +2367,7 @@ function emitToolItem(
         ? "completed"
         : "inProgress";
   const command = part.state.input?.command;
+  const sent = asReceived(part.state) as typeof part.state;
   const cut =
     part.state.status === "completed" &&
     itemType === "command_execution" &&
@@ -2436,12 +2391,12 @@ function emitToolItem(
       data: {
         tool: part.tool,
         toolUseId: part.callID,
-        state: part.state,
+        state: sent,
         ...(typeof command === "string" ? { command } : {}),
-        ...(itemType === "file_change" ? { input: part.state.input } : {}),
+        ...(itemType === "file_change" ? { input: sent.input } : {}),
         ...(part.state.status === "completed" &&
         (itemType === "command_execution" || itemType === "mcp_tool_call")
-          ? { result: part.state.output }
+          ? { result: sent.output }
           : {})
       },
       ...(cut ? { truncated: true } : {})
@@ -2501,12 +2456,11 @@ const OUTPUT_MARKS_CAP = 64;
 /**
  * A command's output, as it grows (fixtures README observation 28). Each
  * `running` frame of a command-like part restates everything printed so far
- * in `state.metadata.output`, which reached nobody: the item row carries it
- * only inside `data.state`, and the wire slimmer drops it there, so only the
- * completion ever showed output. Each frame now becomes a `command_output`
- * delta of just what it adds ({@link advanceOutputMark}), on the call's own
- * item and under the call's owner — the chunks ingestion joins onto the
- * call's row, whose output they then are, settled too.
+ * in `state.metadata.output`, which the wire slimmer drops with `data.state`,
+ * so it becomes a `command_output` delta of just what it adds
+ * ({@link advanceOutputMark}), on the call's own item and under the call's
+ * owner. Ingestion joins the chunks onto the call's row, whose output they
+ * then are, settled too.
  *
  * So the part's completion appends what its final `output` holds past them
  * ({@link finalOutputRemainder}: a timeout's or an abort's note, output the
@@ -2679,7 +2633,7 @@ function openPermission(
     return;
   }
   if (state.runtimeMode === "full-access" && options.cardOnly !== true) {
-    // §4.3: auto-answer `once`, NEVER `always`. An `always` grant is stored per
+    // auto-answer `once`, NEVER `always`. An `always` grant is stored per
     // directory and would silently widen every supervised thread sharing this
     // server (fixtures README observation 10 proves it across sessions).
     state.resolvedRequestIds.add(request.id);
@@ -2700,7 +2654,7 @@ function openPermission(
       requestType: mapPermissionToRequestType(request.permission),
       ...(requestingAgentId !== undefined ? { requestingAgentId } : {}),
       // The provider is blocked waiting on a reply: it must be answered or
-      // cancelled, never dismissed (§4.2).
+      // cancelled, never dismissed.
       dismissible: false,
       detail: permissionDetail(request),
       options: approvalOptionsFor(request),
@@ -2763,7 +2717,6 @@ function questionTurnId(
 
 function resolveRequest(state: OpenCodeSessionState, requestId: string): void {
   state.resolvedRequestIds.add(requestId);
-  state.requestRelationRetries.delete(requestId);
 }
 
 /**

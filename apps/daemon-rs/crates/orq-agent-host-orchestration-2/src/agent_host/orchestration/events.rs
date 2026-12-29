@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/events.ts
 //!
-//! Agent host: building the persisted envelope (spec §5.1).
+//! Agent host: building the persisted envelope.
 //!
 //! Only the store may assign `seq`, so everything built here is an [`AppendableDomainEvent`] (its `seq` is 0 and means nothing).
 use super::runtime_seams::{Clock, IdGen};
@@ -19,7 +19,6 @@ static BUILT_EVENT: LazyLock<rt::Origin> =
 #[derive(Clone, Debug, Default)]
 pub struct EventBuilderOptions {
     pub command_id: Option<String>,
-    pub causation_event_id: Option<String>,
     pub metadata: DomainEventMetadata,
     /// `None`: the clock's now.
     pub occurred_at: Option<String>,
@@ -46,7 +45,7 @@ impl BuildEvent {
             thread_id: thread_id.to_owned(),
             occurred_at: options.occurred_at.unwrap_or_else(|| self.clock.now_iso()),
             command_id: options.command_id,
-            causation_event_id: options.causation_event_id,
+            causation_event_id: None,
             metadata: options.metadata,
             origin: BUILT_EVENT.clone(),
         };

@@ -107,8 +107,6 @@ string_enum! {
         TscRs = "tsc-rs",
     }
 }
-/// The engines "Better TS Typecheck" can run.
-pub const TS_CHECKER_ENGINE_IDS: &[StoredTsCheckerEngine] = StoredTsCheckerEngine::ALL;
 
 /// The plugin's own record. For ts-rust the top-level version fields are tsc-rs's (as every older build wrote them) and
 /// `tsrs` holds tsrs's.

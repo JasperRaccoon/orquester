@@ -1,5 +1,5 @@
 /**
- * Per-profile AVD hardware and the `config.ini` patch (spikes §2). `avdmanager create avd` writes
+ * Per-profile AVD hardware and the `config.ini` patch. `avdmanager create avd` writes
  * the device definition's config with placeholders (`avd.id=<build>`, `avd.name=<build>`,
  * `disk.dataPartition.path=<temp>`) and desktop defaults; {@link patchAvdConfig} replaces them
  * with Orquester's tuned values: a smaller framebuffer of the real screen's aspect (streaming cost

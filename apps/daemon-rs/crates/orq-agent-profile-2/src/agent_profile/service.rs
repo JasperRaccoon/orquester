@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/service.ts
 //!
-//! The agent profile service (spec §4): the one door every route goes through to each agent's [`ProfileAdapter`]. Adapters own the formats;
+//! The agent profile service: the one door every route goes through to each agent's [`ProfileAdapter`]. Adapters own the formats;
 //! this owns everything around them.
 //!
 //! Invariants:
@@ -17,7 +17,7 @@
 //! - **`changed` is deduped per agent**: it is emitted only when the snapshot revision differs from the last one noted, whether a mutation, a
 //!   read or the file watcher computed it. Revisions computed out of order (a slow read that started before a faster, later one) are dropped,
 //!   never noted.
-//! - **Change detection is best-effort** (spec §4.7): `fs::watch` on the realpath of every `watch_paths()` entry (a missing path: its nearest
+//! - **Change detection is best-effort**: `fs::watch` on the realpath of every `watch_paths()` entry (a missing path: its nearest
 //!   existing ancestor), debounced per agent; every debounced check re-arms the watchers first (an atomic replace leaves a file watch on a
 //!   dead inode, a missing path may exist now). A watcher error closes that agent's watchers; the next `snapshot()` re-arms them. Nothing runs
 //!   after `stop()`.
@@ -29,8 +29,11 @@ use super::daemon_mcp::McpCandidate;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_1::agent_profile::convert::ProfileConverter;
-use orq_agent_profile_1::agent_profile::import::ProfileImports;
-use orq_agent_profile_1::agent_profile::preview_reads::{plugin_provides_of, read_git_commit, read_installed_plugin, read_preview_tree};
+use orq_agent_profile_1::agent_profile::import::{ProfileImportTake, ProfileImports};
+use orq_agent_profile_1::agent_profile::preview_reads::{
+    InstalledPluginRead, plugin_provides_of, read_installed_plugin, read_preview_tree,
+};
+use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::plugin_name;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterMutationResult, AdapterSnapshot, AgentHomes, KeepBothRequest, KeepBothTaken, PluginSource, PluginSourceLocation, PortableItem, ProfileAdapter,
 };
@@ -41,19 +44,22 @@ use orq_agent_profile_infra_2::agent_profile::infra::{
 };
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_AGENT_LABELS, AGENT_PROFILE_AGENTS, AGENT_PROFILE_CHANNEL, AGENT_PROFILE_CREATABLE_KINDS, AGENT_PROFILE_KINDS, AgentProfileAgentId,
-    AgentProfileAgentSummary, AgentProfileChangedPayload, AgentProfileErrorCode, AgentProfileOverviewResponse, AgentProfileSnapshot, MCP_TRANSPORTS,
-    MarketplacePluginEntry, McpTransport, PROFILE_COPYABLE_KINDS, PROFILE_ITEM_KIND_LABELS, ProfileConflictPolicy, ProfileCopyPreviewResponse,
-    ProfileCopyableKind, ProfileDocumentKind, ProfileImportDetailResponse, ProfileImportScanResponse, ProfileInstructionsInfo,
-    ProfileInstructionsResponse, ProfileItemDetail, ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileMutationResponse,
+    AgentProfileAgentSummary, AgentProfileChangedPayload, AgentProfileErrorCode, AgentProfileOverviewResponse, AgentProfileSnapshot,
+    DaemonMcpReplaced, MCP_TRANSPORTS, MarketplacePluginEntry, McpTransport, PROFILE_COPYABLE_KINDS, PROFILE_ITEM_KIND_LABELS, ProfileConflictPolicy,
+    ProfileCopyPreviewResponse, ProfileCopyableKind, ProfileDocumentKind, ProfileImportDetailResponse, ProfileImportScanResponse, ProfileInstructionsInfo,
+    ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileMutationResponse,
     ProfilePluginPreviewResponse, ProfilePluginPreviewSource, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewTree, ProfileTakenNames,
+    mcp_env_refs,
 };
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_3::broadcaster::EventPublisher;
+use orq_root_5::build_info::read_git_commit;
 use orq_session_profiles_2::session_profiles::imports::SessionProfileGlobalConfig;
 use rt::console::Logger;
 use rt::date::Date;
 use rt::events::Emitter;
 use rt::fs::{RmOptions, WatchOptions};
-use rt::json::Value;
+use rt::json::{Map, Value};
 use rt::time::{Timer, set_timeout};
 use rt::{Deferred, LocalBoxFuture, Promise, path, str16};
 use serde_json::json;
@@ -95,8 +101,8 @@ pub struct AgentProfileServiceOptions {
     pub converter: ProfileConverter,
     /// The import scanner; absent → every import answers 503.
     pub imports: Option<Rc<dyn ProfileImports>>,
-    /// Called after every successful write to `agent`, fire-and-forget: its error is logged and swallowed. The OpenCode server recycling hook
-    /// (spec §4.8).
+    /// Called after every write to `agent` that succeeded, or failed after changing something, fire-and-forget: its
+    /// error is logged and swallowed. The OpenCode server recycling hook.
     pub after_write: Option<Rc<dyn Fn(AgentProfileAgentId) -> LocalBoxFuture<'static, rt::Result<()>>>>,
     /// Default: `rt::console::console()`.
     pub logger: Option<Rc<dyn Logger>>,
@@ -105,7 +111,7 @@ pub struct AgentProfileServiceOptions {
     pub watch: Option<ProfileWatchFn>,
     /// Injected by tests; defaults to `fs::realpath`.
     pub realpath: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<String>>>>,
-    /// The change-detection debounce per agent (spec §4.7: 500 ms).
+    /// The change-detection debounce per agent (500 ms).
     pub debounce_ms: Option<i64>,
 }
 impl AgentProfileServiceOptions {
@@ -144,7 +150,7 @@ pub struct AgentProfileLifecycle {
     /// The agent's snapshot revision moved.
     pub changed: Emitter<AgentProfileChangedPayload>,
     /// `{agent}` after every debounced watcher check, whether or not the snapshot moved (a runtime setting such as the model is not in the
-    /// snapshot; Agent Profiles re-prepare on it, spec §6.0).
+    /// snapshot; Agent Profiles re-prepare on it).
     pub files_changed: Emitter<AgentProfileAgentId>,
 }
 
@@ -196,8 +202,8 @@ pub struct AgentProfileService {
     watch: ProfileWatchFn,
     realpath: Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<String>>>,
     debounce_ms: i64,
-    /// Each agent's mutation chain tail; never fails.
-    queues: RefCell<IndexMap<AgentProfileAgentId, Promise<()>>>,
+    /// One mutation at a time per agent; a failure does not block the next.
+    queue: KeyedQueue,
     revisions: RefCell<IndexMap<AgentProfileAgentId, NotedRevision>>,
     watches: RefCell<IndexMap<AgentProfileAgentId, WatchState>>,
     /// Increments at the START of every snapshot read, so reads can be ordered by when they began.
@@ -223,7 +229,7 @@ impl AgentProfileService {
             watch: options.watch.unwrap_or_else(|| Rc::new(default_watch)),
             realpath: options.realpath.unwrap_or_else(|| Rc::new(|path| Box::pin(async move { rt::fs::realpath(&path).await }))),
             debounce_ms: options.debounce_ms.unwrap_or(DEFAULT_DEBOUNCE_MS),
-            queues: RefCell::default(),
+            queue: KeyedQueue::default(),
             revisions: RefCell::default(),
             watches: RefCell::default(),
             read_seq: Cell::new(0),
@@ -330,26 +336,40 @@ impl AgentProfileService {
         }
     }
 
-    // --- Approval-card reads (unified MCP design 2026-10-15 §7.1, §7.2) ---
+    // --- Approval-card reads ---
 
     /// A skill's, command's or installed plugin's files in full, with hashes, and the item's revision now; a plugin's `provides` too.
     pub async fn item_files(&self, agent: AgentProfileAgentId, id: &str) -> rt::Result<ProfileItemFilesResponse> {
         self.installed_adapter(agent)?;
         let item = self.snapshot(agent).await?.items.into_iter().find(|entry| entry.id == id).ok_or_else(|| profile_errors::not_found(id))?;
         let readable = matches!(item.kind, ProfileItemKind::Skill | ProfileItemKind::Command | ProfileItemKind::Plugin);
-        let Some(path) = item.path.filter(|_| readable) else {
+        let Some(path) = item.path.clone().filter(|_| readable) else {
             return Err(profile_errors::invalid("Only a skill's, a command's or an installed plugin's files can be read.").into());
         };
-        let head = ProfileItemFilesResponse { item_id: id.to_owned(), revision: item.revision, ..Default::default() };
+        let head = ProfileItemFilesResponse { item_id: id.to_owned(), revision: item.revision.clone(), ..Default::default() };
         if item.kind == ProfileItemKind::Plugin {
+            let entry = self.catalogue_entry(agent, &item).await;
             // Codex reports the unversioned cache directory; the files are in its version directory.
             let version = item.meta.as_ref().and_then(|meta| meta.get("version"));
-            let installed = read_installed_plugin(&path, version.map(String::as_str)).await;
-            let unreadable = installed.unreadable.filter(|reason| !reason.is_empty());
-            return Ok(ProfileItemFilesResponse { tree: installed.tree, provides: Some(installed.provides), unreadable, ..head });
+            let InstalledPluginRead { mut tree, provides, unreadable } = read_installed_plugin(&path, version.map(String::as_str), entry.as_ref()).await;
+            if provides.is_none() {
+                // A plugin that is one file goes by its own name: the stash keeps it as `payload`.
+                tree.files.iter_mut().for_each(|file| file.path.clone_from(&item.name));
+            }
+            return Ok(ProfileItemFilesResponse { tree, provides, unreadable, ..head });
         }
         let tree = read_preview_tree(&path).await.map_err(|error| profile_errors::unreadable(&path, error.message()))?;
         Ok(ProfileItemFilesResponse { tree, ..head })
+    }
+
+    /// What the catalogue entry of an installed Claude plugin declares of it ([`PluginSourceLocation::entry`]): Claude reads it from the
+    /// marketplace's checkout, not from the installed files. `None` when its marketplace cannot be read or lists it no more.
+    async fn catalogue_entry(&self, agent: AgentProfileAgentId, item: &ProfileItem) -> Option<Map<String, Value>> {
+        let marketplace = item.meta.as_ref()?.get("marketplace").filter(|marketplace| !marketplace.is_empty())?;
+        if agent != AgentProfileAgentId::Claude {
+            return None;
+        }
+        self.plugin_source(agent, marketplace, plugin_name(item)).await.ok()?.entry
     }
 
     /// An open import scan in full (its source, commit and every candidate's files). TS defaults: `Fail`, an empty order.
@@ -456,7 +476,7 @@ impl AgentProfileService {
         rt::spawn(async move {
             let item = me.snapshot(from_agent).await?.items.into_iter().find(|entry| entry.id == id).ok_or_else(|| profile_errors::not_found(&id))?;
             let exported = id.clone();
-            let portable = me.enqueue(from_agent, move || async move { source.export_item(&exported).await }).await?;
+            let portable = me.queue.run(from_agent.as_str(), async move { source.export_item(&exported).await }).await?;
             let mut owned = vec![portable.clone()];
             let head = ProfileCopyPreviewResponse { item_id: id, revision: item.revision, ..Default::default() };
             let preview = me.preview_portable(&portable, from_agent, to_agent, on_conflict, taken.as_ref(), head, &mut owned).await;
@@ -479,13 +499,14 @@ impl AgentProfileService {
         };
         let location = location.await?;
         if let Some(dir) = &location.marketplace_dir {
-            head.commit = read_git_commit(dir).await;
+            head.commit = read_git_commit(dir);
         }
         head.version = location.version;
         let dir = match location.source {
             PluginSource::Remote { description, fetch } => {
                 let fetch = fetch.as_ref().map(rt::json::to_value);
-                return Ok(ProfilePluginPreviewResponse { source: ProfilePluginPreviewSource::Remote { description, fetch }, ..head });
+                let provides = plugin_provides_of(&ProfilePreviewTree { files: Vec::new(), complete: true }, location.entry.as_ref());
+                return Ok(ProfilePluginPreviewResponse { source: ProfilePluginPreviewSource::Remote { description, fetch }, provides, ..head });
             }
             PluginSource::Local { dir } => dir,
         };
@@ -498,7 +519,7 @@ impl AgentProfileService {
             head.outside_checkout = Some(true);
         }
         let tree = read_preview_tree(&dir).await.map_err(|error| profile_errors::unreadable(&dir, error.message()))?;
-        let provides: ProfilePluginProvides = plugin_provides_of(&tree);
+        let provides: ProfilePluginProvides = plugin_provides_of(&tree, location.entry.as_ref());
         Ok(ProfilePluginPreviewResponse { source: ProfilePluginPreviewSource::Local(tree), provides, ..head })
     }
 
@@ -508,7 +529,7 @@ impl AgentProfileService {
         assert_id_copyable(id)?;
         let adapter = self.installed_adapter(agent)?;
         let id = id.to_owned();
-        self.enqueue(agent, move || async move { adapter.export_item(&id).await }).await
+        self.queue.run(agent.as_str(), async move { adapter.export_item(&id).await }).await
     }
 
     /// Where a marketplace plugin's files are before it is installed (read-only; [`ProfileAdapter::plugin_source`]).
@@ -522,28 +543,20 @@ impl AgentProfileService {
     }
 
     /// An MCP item's current definition as a daemon-pointing candidate: REAL header/env values, for the daemon's own check only, never
-    /// serialised or logged. `None` when `id` is not an MCP server's.
-    pub async fn mcp_candidate(&self, agent: AgentProfileAgentId, id: &str) -> rt::Result<Option<McpCandidate>> {
+    /// serialised or logged. `None` when `id` is not an MCP server's. The `replaced` parts are left out.
+    pub async fn mcp_candidate(&self, agent: AgentProfileAgentId, id: &str, replaced: &DaemonMcpReplaced) -> rt::Result<Option<McpCandidate>> {
         if !id.starts_with("mcp:") {
             return Ok(None);
         }
         let PortableItem::Mcp { server } = self.installed_adapter(agent)?.export_item(id).await? else { return Ok(None) };
-        // Codex names its bearer by environment variable: `bearer_token_env_var`, the header → variable map `env_http_headers`, and the
-        // passed-through `env_vars`.
-        let names = |field: &str| -> Vec<String> {
-            let text = |entry: &Value| entry.as_str().map(str::to_owned);
-            match server.advanced.as_ref().and_then(|advanced| advanced.get(field)) {
-                Some(Value::String(name)) => vec![name.clone()],
-                Some(Value::Array(entries)) => entries.iter().filter_map(text).collect(),
-                Some(Value::Object(entries)) => entries.values().filter_map(text).collect(),
-                _ => Vec::new(),
-            }
-        };
-        let env_refs = [names("bearer_token_env_var"), names("env_http_headers"), names("env_vars")].concat();
-        let mut values: Vec<String> = server.headers.unwrap_or_default().into_values().collect();
-        values.extend(server.env.unwrap_or_default().into_values());
-        values.extend(server.args.unwrap_or_default());
-        values.extend(server.command.filter(|command| !command.is_empty()));
+        let mut advanced = server.advanced.unwrap_or_default();
+        advanced.retain(|key, _| !replaced.advanced.contains(key));
+        let env_refs = mcp_env_refs(&advanced);
+        let headers = server.headers.unwrap_or_default().into_iter().filter(|(key, _)| !replaced.headers.contains(key));
+        let env = server.env.unwrap_or_default().into_iter().filter(|(key, _)| !replaced.env.contains(key));
+        let mut values: Vec<String> = headers.chain(env).map(|(_, value)| value).collect();
+        values.extend(server.args.filter(|_| !replaced.args).unwrap_or_default());
+        values.extend(server.command.filter(|command| !command.is_empty() && !replaced.command));
         Ok(Some(McpCandidate { name: server.name, url: server.url, values, env_refs }))
     }
 
@@ -562,8 +575,8 @@ impl AgentProfileService {
         self.mutate(agent, move |adapter| async move { adapter.create(draft, on_conflict).await }).await
     }
 
-    /// Imports the picked candidates of a scan (spec §6). The import seam already produced items for this agent, so no conversion runs;
-    /// `release()` is called whatever happens. TS default: `Fail`.
+    /// Imports the picked candidates of a scan. The import seam already produced items for this agent, so no conversion runs; what its own
+    /// conversion changed comes first in the notes. `release()` is called whatever happens. TS default: `Fail`.
     pub async fn create_from_import(
         &self,
         agent: AgentProfileAgentId,
@@ -578,7 +591,7 @@ impl AgentProfileService {
         rt::spawn(async move {
             // `release()` never fails: the import seam logs a failed removal itself.
             let taken = imports.take(agent, &import_id, &picks).await?;
-            let imported = me.import_items(agent, &taken.items, on_conflict).await;
+            let imported = me.import_items(agent, &taken, on_conflict).await;
             taken.release().await;
             imported
         })
@@ -622,7 +635,7 @@ impl AgentProfileService {
         self.mutate(agent, move |adapter| async move { adapter.remove(&id, &revision).await }).await
     }
 
-    /// Codex hooks only (spec §4.6).
+    /// Codex hooks only.
     pub async fn trust(&self, agent: AgentProfileAgentId, id: &str, revision: &str) -> rt::Result<ProfileMutationResponse> {
         let none = move || AgentProfileError::new(400, AgentProfileErrorCode::KindNotSupported, format!("{} has no hook trust to grant.", label(agent)));
         // Only asked whether it exists: the future is dropped unpolled.
@@ -664,7 +677,7 @@ impl AgentProfileService {
         .await
     }
 
-    /// Copies a copyable item from one agent to another (spec §6). The export runs in the SOURCE's queue and the import in the TARGET's, one
+    /// Copies a copyable item from one agent to another. The export runs in the SOURCE's queue and the import in the TARGET's, one
     /// after the other, never nested, so two opposite copies cannot deadlock. The response is the target's; converter notes come first. Any
     /// skill directory the export or the conversion produced is removed afterwards. TS default: `Fail`.
     pub async fn copy(
@@ -681,7 +694,7 @@ impl AgentProfileService {
         // Spawned: the exported copies are removed even if the caller's future is dropped.
         let (me, id) = (self.rc(), id.to_owned());
         rt::spawn(async move {
-            let portable = me.enqueue(from_agent, move || async move { source.export_item(&id).await }).await?;
+            let portable = me.queue.run(from_agent.as_str(), async move { source.export_item(&id).await }).await?;
             let mut owned = vec![portable.clone()];
             let copied = me.import_converted(&portable, from_agent, to_agent, on_conflict, &mut owned).await;
             me.dispose_portable(&owned).await;
@@ -732,25 +745,6 @@ impl AgentProfileService {
         }
     }
 
-    /// Runs `op` after every earlier op of this agent has settled; a failure does not break the chain.
-    fn enqueue<T, F>(&self, agent: AgentProfileAgentId, op: impl FnOnce() -> F + 'static) -> Promise<rt::Result<T>>
-    where
-        T: Clone + 'static,
-        F: Future<Output = rt::Result<T>> + 'static,
-    {
-        // The slot is taken before `op` can run, so whatever `op` queues comes after it.
-        let done = Deferred::new();
-        let tail = self.queues.borrow_mut().insert(agent, done.promise());
-        rt::spawn(async move {
-            if let Some(tail) = tail {
-                tail.await;
-            }
-            let result = op().await;
-            done.resolve(());
-            result
-        })
-    }
-
     /// One queued write: the adapter call, `after_write`, then the fresh snapshot read in the same queue slot (so it shows exactly this
     /// write), which notes the revision and emits `changed` when it moved.
     async fn mutate<F>(&self, agent: AgentProfileAgentId, run: impl FnOnce(Rc<dyn ProfileAdapter>) -> F + 'static) -> rt::Result<ProfileMutationResponse>
@@ -759,7 +753,7 @@ impl AgentProfileService {
     {
         let adapter = self.installed_adapter(agent)?;
         let me = self.rc();
-        self.enqueue(agent, move || async move {
+        self.queue.run(agent.as_str(), async move {
             let before = me.revisions.borrow().get(&agent).map(|noted| noted.revision.clone());
             let result = match run(adapter).await {
                 Ok(result) => result,
@@ -867,7 +861,6 @@ impl AgentProfileService {
         on_conflict: ProfileConflictPolicy,
         owned: &mut Vec<PortableItem>,
     ) -> rt::Result<ProfileMutationResponse> {
-        assert_kind_copyable(portable.kind().into())?;
         let conversion = (self.converter)(portable, from_agent, to_agent)?;
         owned.push(conversion.item.clone());
         assert_portable_receivable(to_agent, &conversion.item)?;
@@ -887,7 +880,6 @@ impl AgentProfileService {
         head: ProfileCopyPreviewResponse,
         owned: &mut Vec<PortableItem>,
     ) -> rt::Result<ProfileCopyPreviewResponse> {
-        assert_kind_copyable(portable.kind().into())?;
         let conversion = (self.converter)(portable, from_agent, to_agent)?;
         owned.push(conversion.item.clone());
         assert_portable_receivable(to_agent, &conversion.item)?;
@@ -914,17 +906,17 @@ impl AgentProfileService {
     }
 
     /// `create_from_import`'s `try` block.
-    async fn import_items(&self, agent: AgentProfileAgentId, items: &[PortableItem], on_conflict: ProfileConflictPolicy) -> rt::Result<ProfileMutationResponse> {
-        if items.is_empty() {
+    async fn import_items(&self, agent: AgentProfileAgentId, taken: &ProfileImportTake, on_conflict: ProfileConflictPolicy) -> rt::Result<ProfileMutationResponse> {
+        if taken.items.is_empty() {
             return Err(profile_errors::import_failed("None of the picked items could be imported.").into());
         }
         // Refuse the whole import before anything is written if any item cannot land.
-        for item in items {
+        for item in &taken.items {
             assert_portable_receivable(agent, item)?;
         }
-        let items = items.to_vec();
+        let (items, notes) = (taken.items.clone(), taken.notes.clone());
         self.mutate(agent, move |adapter| async move {
-            let mut all = AdapterMutationResult::default();
+            let mut all = AdapterMutationResult { notes, ..Default::default() };
             for item in items {
                 let result = adapter.import_item(item, on_conflict).await?;
                 all.item_ids.extend(result.item_ids);
@@ -1129,7 +1121,7 @@ fn label(agent: AgentProfileAgentId) -> &'static str {
     AGENT_PROFILE_AGENT_LABELS[agent]
 }
 
-/// The global instruction file each agent loads (spec §3).
+/// The global instruction file each agent loads.
 fn instructions_path_for(agent: AgentProfileAgentId, homes: &AgentHomes) -> String {
     match agent {
         AgentProfileAgentId::Claude => path::join(&[&homes.claude_dir, "CLAUDE.md"]),
@@ -1192,7 +1184,7 @@ fn assert_id_copyable(id: &str) -> rt::Result<()> {
     kind_of_id(id).map_or(Ok(()), assert_kind_copyable)
 }
 
-/// The shared per-kind name rules and the agent's MCP transports (spec §4.5).
+/// The shared per-kind name rules and the agent's MCP transports.
 fn assert_draft_valid(agent: AgentProfileAgentId, draft: &ProfileItemDraft) -> rt::Result<()> {
     match draft {
         ProfileItemDraft::Mcp { mcp } => {

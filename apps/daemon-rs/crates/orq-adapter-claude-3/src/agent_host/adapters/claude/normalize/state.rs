@@ -3,7 +3,7 @@ use claude_sdk::SDKMessage;
 use indexmap::{IndexMap, IndexSet};
 use orq_adapter_claude_2::agent_host::adapters::claude::workflow::WorkflowAgentEntry;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    CanonicalItemType, RuntimeEvent, RuntimePlanStepStatus, RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase,
+    CanonicalItemType, RuntimeEvent, RuntimePlanStepStatus, TaskRunHandles, TaskWorkflowPhase,
 };
 use rt::json::{Map, Value};
 use std::cell::{Cell, RefCell};
@@ -70,7 +70,7 @@ pub(super) struct TaskAgentState {
     pub surfaced: bool,
     /// True when this adapter DECIDED not to surface the task: a foreground `local_bash` (already the blocking tool call's own row), or an
     /// `ambient`/`skip_transcript` housekeeping task. Distinct from "not surfaced yet": a task first seen on `background_tasks_changed` is
-    /// neither, so an orphan notification for it still reaches the roster (§4.5).
+    /// neither, so an orphan notification for it still reaches the roster.
     pub suppressed: bool,
     /// Set while this shell's `command_execution` item is open.
     pub shell_item_open: bool,
@@ -86,7 +86,6 @@ pub(super) struct WorkflowMemberState {
     pub task_id: String,
     pub entry: WorkflowAgentEntry,
     pub fingerprint: String,
-    pub status: RuntimeTaskStatus,
     /// The attempt whose `task.started` went out.
     pub started_attempt: Option<i64>,
     /// Terminal row written for the current attempt.
@@ -128,7 +127,7 @@ pub(super) struct StepListEntry {
 pub(super) struct RateLimitState {
     pub rejected_types: IndexSet<String>,
     /// The reset time each rejected window named (ISO), keyed like `rejected_types`: a failed result's usage-limit error carries the latest
-    /// of the windows still rejected (workflows §5.4).
+    /// of the windows still rejected.
     pub rejected_resets: IndexMap<String, String>,
     pub announced_keys: IndexSet<String>,
 }
@@ -137,7 +136,6 @@ pub(super) struct RateLimitState {
 #[derive(Debug, Default)]
 pub struct ClaudeTurnState {
     pub turn_id: String,
-    pub started_at: String,
     /// True for turns auto-started by assistant output arriving without an active turn (background agent output between user prompts).
     /// Synthetic turns are auto-closed by the next `send_turn`; real turns are steered instead.
     pub synthetic: bool,

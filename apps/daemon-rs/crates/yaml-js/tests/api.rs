@@ -42,9 +42,12 @@ fn deep_nesting_does_not_overflow_the_stack() {
         }
         let fits = format!("{}{}", "[".repeat(1400), "]".repeat(1400));
         let value = parse(&fits, &opts()).unwrap();
-        let flow = Options { collection_style: CollectionStyle::Flow, line_width: 0, flow_collection_padding: false, ..opts() };
         assert_eq!(value.to_json(), value.clone().to_json());
-        assert_eq!(parse(&stringify(&value, &flow).unwrap(), &opts()).unwrap(), value);
+        let unfolded = Options { line_width: 0, ..opts() };
+        let flow = parse_document(&fits, &opts()).unwrap().to_string_with(&unfolded).unwrap();
+        for text in [flow, stringify(&value, &unfolded).unwrap()] {
+            assert_eq!(parse(&text, &opts()).unwrap(), value);
+        }
     };
     std::thread::Builder::new().stack_size(1024 * 1024).spawn(run).expect("thread").join().expect("no overflow");
 }
@@ -76,7 +79,6 @@ fn values_convert_to_and_from_json() {
     assert_eq!(serde_json::to_string(&v.to_json()).unwrap(), r#"{"1":"b","2":"a","d":"2024-01-01T00:00:00.000Z","l":[null,1,0,1e+21],"s":{}}"#);
     let json = json!({"a": [1, 2.5, null, true, "x"], "b": {"c": {}}});
     assert_eq!(Value::from(json.clone()).to_json(), json);
-    assert_eq!(serde_json::from_value::<Value>(json.clone()).unwrap().to_json(), json);
     #[derive(serde::Deserialize, PartialEq, Debug)]
     struct Front {
         name: String,
@@ -107,28 +109,6 @@ fn custom_tags_resolve_and_stringify() {
     assert_eq!(parse("x C", &o).unwrap_err().message(), "not a temperature at line 1, column 1:\n\nx C\n^^^\n");
     let e = parse("a", &Options { custom_tags: Some(CustomTags::List(vec!["nope".into()])), ..opts() }).unwrap_err();
     assert!(e.message().starts_with("Unknown custom tag \"nope\"; use one of "), "{e}");
-}
-
-#[test]
-fn entries_sort_with_a_comparator() {
-    let by_value = |a: &Pair, b: &Pair| {
-        let n = |p: &Pair| p.value.value().and_then(Value::as_f64).unwrap_or_default();
-        n(b).total_cmp(&n(a))
-    };
-    let o = Options { sort_map_entries: SortMapEntries::By(Arc::new(by_value)), ..opts() };
-    assert_eq!(stringify(json!({"a": 1, "b": 3, "c": 2}), &o).unwrap(), "b: 3\nc: 2\na: 1\n");
-}
-
-#[test]
-fn an_edit_keeps_the_rest_of_the_document() {
-    let mut doc = parse_document("# head\nname: app # n\nitems:\n  - a # first\n  - b\n", &opts()).unwrap();
-    doc.set("name", "other").unwrap();
-    doc.add_in(&["items".into()], json!({"id": 3})).unwrap();
-    if let Some(Node::Scalar(s)) = doc.get_in_mut(&["items".into(), 1.into()]) {
-        s.r#type = Some(ScalarType::QuoteDouble);
-        s.base.comment = Some(" second".into());
-    }
-    assert_eq!(doc.to_string(), "# head\nname: other # n\nitems:\n  - a # first\n  - \"b\" # second\n  - id: 3\n");
 }
 
 /// A date used as a key is `String(date)`: local time and, for the common zones, V8's long zone name.

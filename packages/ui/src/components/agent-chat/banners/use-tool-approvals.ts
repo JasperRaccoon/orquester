@@ -1,5 +1,5 @@
 /**
- * The pending Orquester approval cards of one chat session (unified MCP §7), kept current
+ * The pending Orquester approval cards of one chat session, kept current
  * (`lib/agent-tools/store.ts`): loaded when the dock mounts and each time the connection comes
  * back (a reconnect may have missed events), then moved by the bus events the app store routes
  * there. Oldest first.

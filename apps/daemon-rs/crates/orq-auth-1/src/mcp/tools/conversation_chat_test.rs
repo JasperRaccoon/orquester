@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/mcp/tools/conversation.chat.test.ts: the conversation family (unified MCP design 2026-10-15 §4 rows 10, 13–16, §8,
-//! §13 a–d) through THE executor with the approval-port double, for chat and external callers. Reply modes (wait / notify / none) over the
+//! Port of apps/daemon/src/mcp/tools/conversation.chat.test.ts: the conversation family
+//! through THE executor with the approval-port double, for chat and external callers. Reply modes (wait / notify / none) over the
 //! reply-subscription routes, provenance header v2, the exchange (`causedBy`, hop cap), queue-not-steer for external waits, the release of a
 //! cancelled wait, `create_session`'s defaults, caps, lineage (`opened` / `delegate`, `agentCreated`) and account source, forks marked
 //! `agentCreated`, merge-back for forks only, and `wait_for_session`'s settle wait (content rights, empty replies, `WAIT_CYCLE`).
@@ -20,14 +20,14 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonChatBox, DaemonMethod, Dae
 use orq_mcp_3::mcp::fixtures::{chat_summary, head, message, snapshot, stamp, turn};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
-use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::{FakeApprovalPort, test_caller};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     ApprovalOutcome, Audience, CallContext, CallTurn, CallerExchange, ScopeContext, ThreadCaller, ToolCaller,
 };
 use orq_mcp_catalog_2::mcp::catalog::tool_by_name;
 use rt::abort::{AbortController, AbortSignal};
 use rt::fs::{self, MkdirOptions};
-use rt::promise::Deferred;
+use rt::promise::{Deferred, after_microtasks};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Promise, base64, date, json, re, time};
 use serde_json::{Value, json};
@@ -115,20 +115,12 @@ impl World {
 
     fn caller(&self) -> ThreadCaller {
         ThreadCaller {
-            thread_id: "me".into(),
             title: "Implement auth".into(),
             project_path: self.own.clone(),
             workspace: "jaspersito".into(),
             cwd: self.own.clone(),
-            box_paths: None,
-            project_box_id: None,
-            agent_id: AgentAdapterId::Claude,
             call_id: format!("call-{}", rt::crypto::random_uuid()),
-            runtime_mode: RuntimeMode::FullAccess,
-            planning: false,
-            workflow_owned: false,
-            exchange: None,
-            delivered: None,
+            ..test_caller()
         }
     }
 }
@@ -431,7 +423,7 @@ async fn send_message_wait() {
     assert_eq!(out["turnId"], "t9");
 }
 
-/// send_message wait: a question or the timeout goes on as notify; an empty reply says so (§13 d); a closed target too
+/// send_message wait: a question or the timeout goes on as notify; an empty reply says so; a closed target too
 #[rt::test]
 async fn send_message_wait_outcomes() {
     let world = World::new().await;
@@ -525,7 +517,7 @@ async fn send_message_none() {
     assert!(text(&out, "message").contains("reply \"wait\" or \"notify\""));
 }
 
-/// send_message refusals: self, the exchange cap (before any route), a broader target, implementPlan while planning
+/// send_message refusals: self, the exchange cap (before any route), a broader target, implementPlan while planning or with a text
 #[rt::test]
 async fn send_message_refusals() {
     let world = World::new().await;
@@ -546,6 +538,9 @@ async fn send_message_refusals() {
     let planning = r.call_as("send_message", json!({ "sessionId": "peer", "implementPlan": true }), |caller| caller.planning = true).await;
     refused(&planning, "PERMISSION_DENIED");
     assert!(text(&body(&planning), "message").contains("planning"));
+    let both = json!({ "sessionId": "peer", "implementPlan": true, "text": "and this" });
+    // The plan is the whole message.
+    refused(&r.call("send_message", both).await, "INVALID_ARGUMENT");
 }
 
 /// send_message carries plan mode on, and refuses an agent with no plan mode while planning
@@ -628,7 +623,7 @@ async fn send_message_across_projects() {
     refused(&r.call_as("send_message", args, |caller| caller.workflow_owned = true).await, "PERMISSION_DENIED");
 }
 
-/// an old host's thread_send {wait} (Task 6's real alias onto send_message): no subscription — the old steer-and-wait, a registered wait (WAIT_CYCLE)
+/// an old host's thread_send {wait} (the real alias onto send_message): no subscription — the old steer-and-wait, a registered wait (WAIT_CYCLE)
 #[rt::test]
 async fn an_old_hosts_waiting_thread_send_registers_its_wait() {
     let r = World::new().await.rig();
@@ -749,26 +744,6 @@ async fn create_session_from_a_chat() {
     assert!(!json::stringify(&out).contains("me@example.com"), "no account email in a chat result");
 }
 
-/// create_session from a chat with an Agent Profile (§5.5): named by name, sent by id as an unattended launch; the result and the card name it; an
-/// unknown one is refused before any create
-#[rt::test]
-async fn create_session_with_an_agent_profile() {
-    let r = World::new().await.rig();
-    let profile = json!({ "id": "prof-1", "name": "Reviewer", "description": "", "revision": "1", "preparation": [] });
-    r.get("/api/session-profiles", answer(200, json!({ "profiles": [profile], "errors": [] })));
-    let creates = r.create_routes();
-    let out = ok(&r.call("create_session", json!({ "prompt": "Review it", "profile": "REVIEWER" })).await);
-    assert_eq!(creates.borrow()[0]["profileId"], "prof-1");
-    assert_eq!(creates.borrow()[0]["chat"]["unattended"], true);
-    assert_eq!(out["profile"], json!({ "id": "prof-1", "name": "Reviewer" }));
-    let global = body(&r.call("create_session", json!({ "prompt": "Again" })).await);
-    assert_eq!(creates.borrow()[1].get("profileId"), None, "omitted: Global");
-    assert_eq!(creates.borrow()[1]["chat"]["unattended"], true);
-    assert_eq!(global.get("profile"), Some(&Value::Null));
-    refused(&r.call("create_session", json!({ "prompt": "x", "profile": "Nope" })).await, "PROFILE_NOT_FOUND");
-    assert_eq!(creates.borrow().len(), 2, "nothing created for an unknown profile");
-}
-
 /// create_session delegate: notify by default, a "Task:" title, origin delegated; another agent gets its own defaults (never a legacy model)
 #[rt::test]
 async fn create_session_delegates() {
@@ -796,6 +771,16 @@ async fn create_session_delegates() {
     // A legacy model named explicitly is accepted and marked.
     let legacy = body(&r.call("create_session", json!({ "agent": "codex", "model": "gpt-old", "prompt": "hi" })).await);
     assert_eq!(legacy["isLegacy"], true);
+}
+
+/// create_session delegate: a long title is cut between characters, never inside one
+#[rt::test]
+async fn create_session_cuts_a_long_title_between_characters() {
+    let r = World::new().await.rig();
+    let creates = r.create_routes();
+    r.reply_routes("new");
+    r.call("create_session", json!({ "prompt": "😀".repeat(40), "delegate": true })).await;
+    assert_eq!(creates.borrow()[0]["title"], format!("Task: {}…", "😀".repeat(29)));
 }
 
 /// create_session caps and refusals: a broader mode, no prompt, 6 unfinished children (GUI forks don't count), depth 2, cwd outside the project
@@ -860,7 +845,7 @@ async fn create_session_counts_children_and_depth() {
     ok(&later.call("create_session", json!({ "prompt": "x", "delegate": true, "reply": "none" })).await);
     // Lineage records from before `delegationDepth`: counted up the open tabs (me → d1 → d1f (a fork, not counted) → d2).
     let mut chain = world.tabs();
-    chain.push(child(tab("d1", &world.own), "me", "delegate"));
+    chain.push(child(tab("d1", &world.own), "me", "opened"));
     chain.push(child(tab("d1f", &world.own), "d1", "fork"));
     chain.push(child(tab("d2", &world.own), "d1f", "delegate"));
     let deep = world.rig_of(chain, vec![thread_as("d1", RuntimeMode::FullAccess), thread_as("d2", RuntimeMode::FullAccess)]);
@@ -877,6 +862,92 @@ async fn create_session_counts_children_and_depth() {
         caller.workspace.clear();
     };
     refused(&homeless.call_as("create_session", json!({ "prompt": "x" }), nowhere).await, "INVALID_ARGUMENT");
+}
+
+/// create_session and fork_session called at once: each counts the chats the others open, so neither cap is passed
+#[rt::test]
+async fn creates_at_once_keep_the_caps() {
+    let world = World::new().await;
+    let working = |id: &str| {
+        let mut kid = child(tab(id, &world.own), "me", "opened");
+        kid.chat.chat_session_status = Some(ThreadSessionStatus::Running);
+        kid
+    };
+    let opening = |more: Vec<SessionSummary>| {
+        let r = world.rig_of(world.tabs().into_iter().chain(more).collect(), vec![]);
+        r.create_routes();
+        let (sessions, created) = (r.sessions.clone(), working("new"));
+        let open = move || {
+            sessions.borrow_mut().push(created.clone());
+            json::to_value(&created)
+        };
+        let fork = open.clone();
+        // The daemon takes its time to open a chat: the other calls go on meanwhile, as far as they may.
+        let weak = Rc::downgrade(&r.api);
+        r.api.overrides.borrow_mut().request = Some(Rc::new(move |method, path, opts| {
+            let api = weak.upgrade().unwrap();
+            Box::pin(async move {
+                if method == DaemonMethod::Post {
+                    after_microtasks(200).await;
+                }
+                api.default_request(method, &path, opts).await
+            })
+        }));
+        r.api.on_fn(DaemonMethod::Post, "/api/sessions", move |_| Ok(answer(200, open())));
+        r.api.on_fn(DaemonMethod::Post, &agent_chat_routes::fork("me"), move |_| {
+            let session = fork();
+            Ok(answer(200, json!({ "lineage": session["lineage"], "session": session, "strategy": "native" })))
+        });
+        r
+    };
+    let refusals = |results: Vec<CallToolResult>| results.iter().filter_map(code).collect::<Vec<_>>();
+    let kids = opening((0..5).map(|i| working(&format!("kid{i}"))).collect());
+    let sixth = [1, 2].map(|_| kids.call("create_session", json!({ "prompt": "x" })));
+    assert_eq!(refusals(futures::future::join_all(sixth).await), ["DELEGATION_LIMIT"]);
+    // 23 chats open in the project: one more fits, whoever asks.
+    let crowded = opening((0..19).map(|i| tab(&format!("tab{i}"), &world.own)).collect());
+    let last = [
+        crowded.external("create_session", json!({ "project": "jaspersito/orquester", "agent": "claude" })),
+        crowded.call("create_session", json!({ "prompt": "x" })),
+        crowded.call("fork_session", json!({})),
+    ];
+    assert_eq!(refusals(futures::future::join_all(last).await), ["SESSION_BUSY", "SESSION_BUSY"]);
+}
+
+/// create_session and fork_session cancelled while they wait their turn open nothing
+#[rt::test]
+async fn cancelled_creates_open_nothing() {
+    let r = World::new().await.rig();
+    r.create_routes();
+    let (sent, answer) = (Deferred::new(), Deferred::new());
+    let (weak, told, answered) = (Rc::downgrade(&r.api), sent.clone(), answer.promise());
+    r.api.overrides.borrow_mut().request = Some(Rc::new(move |method, path, opts| {
+        let (api, told, answered) = (weak.upgrade().unwrap(), told.clone(), answered.clone());
+        Box::pin(async move {
+            if method == DaemonMethod::Post && path == "/api/sessions" {
+                told.resolve(());
+                answered.await;
+            }
+            api.default_request(method, &path, opts).await
+        })
+    }));
+    let opening = r.call("create_session", json!({ "prompt": "x", "reply": "none" }));
+    sent.promise().await;
+    let controller = AbortController::new();
+    let waiting = [
+        r.call_until("create_session", json!({ "prompt": "y" }), controller.signal()),
+        r.call_until("fork_session", json!({}), controller.signal()),
+    ];
+    // As far as they get before their turn.
+    after_microtasks(200).await;
+    controller.abort();
+    answer.resolve(());
+    ok(&opening.await);
+    for result in futures::future::join_all(waiting).await {
+        refused(&result, "CANCELLED");
+    }
+    let posted = |path: &str| r.api.calls.borrow().iter().filter(|call| call.method == DaemonMethod::Post && call.path == path).count();
+    assert_eq!((posted("/api/sessions"), posted(&agent_chat_routes::fork("me"))), (1, 0));
 }
 
 /// create_session in another workspace: a boundary card showing the prompt; workflow-owned callers are denied; an inherited account gone falls back
@@ -932,6 +1003,28 @@ async fn create_session_shows_the_mode_the_chat_gets() {
     newer.body["head"]["runtimeMode"] = json!("bypass-everything");
     r.get(&path, newer);
     assert_eq!(build_thread_caller(&*r.api, "me", &tab, "c", None).await.unwrap().runtime_mode, RuntimeMode::from("bypass-everything"));
+}
+
+/// create_session card: names the Agent Profile the chat loads, Global when none is asked for, and the calling agent
+#[rt::test]
+async fn create_session_card_names_the_agent_profile() {
+    let r = World::new().await.rig();
+    let profile = json!({ "id": "prof-1", "name": "Reviewer", "description": "", "revision": "1", "preparation": [] });
+    r.get("/api/session-profiles", answer(200, json!({ "profiles": [profile], "errors": [] })));
+    let creates = r.create_routes();
+    let shown = || {
+        let card = r.cards().pop().unwrap();
+        let rows = card["sections"][0]["rows"].as_array().unwrap();
+        rows.iter().find(|row| row["label"] == "Agent Profile").map(|row| row["value"].clone())
+    };
+    ok(&r.call("create_session", json!({ "project": "beta/app", "prompt": "Review it", "profile": "Reviewer" })).await);
+    assert_eq!(shown(), Some(json!("Reviewer")));
+    assert_eq!(creates.borrow()[0]["profileId"], "prof-1");
+    let args = json!({ "project": "beta/app", "prompt": "Again" });
+    ok(&r.call_as("create_session", args, |caller| caller.agent_id = AgentAdapterId::Antigravity).await);
+    assert_eq!(shown(), Some(json!("Global")));
+    assert_eq!(creates.borrow()[1].get("profileId"), None);
+    assert!(text(&r.cards().pop().unwrap(), "title").starts_with("Antigravity wants to open a chat"));
 }
 
 /// create_session from an external client: project required, full-access by default, no lineage, reply none by default
@@ -1012,7 +1105,7 @@ async fn merge_back_session_is_for_forks() {
     refused(&r.call("merge_back_session", json!({ "mergeId": "m1" })).await, "INVALID_ARGUMENT");
 }
 
-/// plan carries on (§5.3) for create_session: a planning caller's first turn plans; an agent with no plan mode is refused before any tab opens
+/// plan carries on for create_session: a planning caller's first turn plans; an agent with no plan mode is refused before any tab opens
 #[rt::test]
 async fn create_session_carries_plan_mode_on() {
     let world = World::new().await;
@@ -1033,7 +1126,7 @@ async fn create_session_carries_plan_mode_on() {
     assert_eq!(fresh.posts(), 0, "nothing posted");
 }
 
-/// plan carries on (§5.3) for merge_back_session: a planning fork's merge plans; a parent with no plan mode is refused; the parent's turn is under the
+/// plan carries on for merge_back_session: a planning fork's merge plans; a parent with no plan mode is refused; the parent's turn is under the
 /// turn policy
 #[rt::test]
 async fn merge_back_session_carries_plan_mode_on() {
@@ -1073,7 +1166,7 @@ async fn merge_back_session_carries_plan_mode_on() {
 // wait_for_session
 // ---------------------------------------------------------------------------
 
-/// wait_for_session from a chat: an idle session returns at once with its reply; another project's below its rights has none (§13 a)
+/// wait_for_session from a chat: an idle session returns at once with its reply; another project's below its rights has none
 #[rt::test]
 async fn wait_for_session_on_an_idle_session() {
     let r = World::new().await.rig();
@@ -1202,32 +1295,10 @@ async fn wait_for_session_from_an_external_client() {
     refused(&r.external("wait_for_session", json!({ "sessionId": "peer", "project": "x/y" })).await, "INVALID_ARGUMENT");
 }
 
-/// external send_message parity: none steers and refuses an open request (respond_to_request named); attachments are uploaded and referenced
+/// external fork_session and merge_back_session: a fork through a turn is nobody's child, a merge-back answers its delivery, and mergeId + action
+/// passes the host's refusal
 #[rt::test]
-async fn external_send_message_parity() {
-    let world = World::new().await;
-    let r = world.rig_with(vec![asking()]);
-    let blocked = r.external("send_message", json!({ "sessionId": "peer", "text": "hi", "reply": "none" })).await;
-    refused(&blocked, "PENDING_REQUEST");
-    assert!(text(&body(&blocked), "message").contains("respond_to_request"));
-    let fine = world.rig();
-    fine.post("/api/sessions/peer/turn", answer(200, json!({ "seq": 3 })));
-    let attachments = json!([{ "name": "a.png", "base64": encoded("png") }]);
-    let args = json!({ "sessionId": "peer", "text": "see", "reply": "none", "attachments": attachments });
-    let sent = ok(&fine.external("send_message", args).await);
-    assert_eq!(sent["outcome"], "sent");
-    let turn_body = &fine.posted("/api/sessions/peer/turn")[0];
-    assert_eq!(turn_body["input"], "see");
-    assert_eq!(turn_body["attachments"].as_array().unwrap().iter().map(|entry| text(entry, "id")).collect::<Vec<_>>(), ["peer-att-1"]);
-    assert_eq!(turn_body.get("causedBy"), None, "external turns start no exchange");
-    refused(&fine.external("send_message", json!({ "sessionId": "peer", "text": "  " })).await, "INVALID_ARGUMENT");
-    let both = json!({ "sessionId": "peer", "implementPlan": true, "text": "and this" });
-    refused(&fine.external("send_message", both).await, "INVALID_ARGUMENT");
-}
-
-/// external fork_session and merge_back_session parity (§11): throughTurn, the host's refusal, the old result; resolve_merge_back as mergeId + action
-#[rt::test]
-async fn external_fork_and_merge_back_parity() {
+async fn external_fork_and_merge_back() {
     let world = World::new().await;
     let mut sessions = world.tabs();
     sessions.push(tab("f9", &world.own));
@@ -1243,9 +1314,6 @@ async fn external_fork_and_merge_back_parity() {
     assert_eq!(req["turnId"], "t1");
     assert_eq!(req["role"], "assistant");
     assert_eq!(req.get("agentCreated"), None, "an external client's fork is nobody's child");
-    refused(&r.external("fork_session", json!({ "sessionId": "peer", "throughTurn": 3 })).await, "INVALID_ARGUMENT");
-    r.post(&fork, refusal(409, "COMMAND_REJECTED", "That reply is still being written."));
-    refused(&r.external("fork_session", json!({ "sessionId": "peer" })).await, "COMMAND_REJECTED");
     let merge_back = agent_chat_routes::merge_back("fork");
     let merged = json!({ "parentSessionId": "me", "delivery": "sent", "mergeId": "m2", "seq": 4 });
     r.post(&merge_back, answer(200, merged.clone()));
@@ -1257,7 +1325,7 @@ async fn external_fork_and_merge_back_parity() {
 }
 
 // ---------------------------------------------------------------------------
-// Fix round 1
+// Working directories by real path, and waits that fail or are cancelled
 // ---------------------------------------------------------------------------
 
 /// cwd containment is by real paths: a link out of the sandbox or into another project is refused, for both audiences
@@ -1278,19 +1346,6 @@ async fn cwd_containment_is_by_real_paths() {
     sessions.push(tab("odd", &format!("{}/jaspersito/linked", world.ws)));
     let linked = world.rig_of(sessions, vec![]);
     refused(&linked.call("wait_for_session", json!({ "sessionId": "odd" })).await, "PERMISSION_DENIED");
-}
-
-/// a wait that fails after the message went out is no failed send: willNotify, and the agent is told not to send again
-#[rt::test]
-async fn a_failed_wait_is_no_failed_send() {
-    let r = World::new().await.rig();
-    let queued = json!({ "subscriptionId": "sub-1", "commandId": "cmd-1", "delivery": "queued", "queueEntryId": "cmd-1" });
-    r.post(&agent_chat_routes::reply_subscriptions("peer"), answer(200, queued));
-    r.post(&agent_chat_routes::reply_subscription_wait("peer", "sub-1"), refusal(409, "WAIT_CYCLE", "It is waiting on you."));
-    let out = ok(&r.call("send_message", json!({ "sessionId": "peer", "text": "hi" })).await);
-    assert_eq!(out["willNotify"], true);
-    assert_eq!(out["delivery"], "queued");
-    assert!(text(&out, "hint").contains("do not send it again"));
 }
 
 /// a reply the waiter took whose result never reached the provider is released, so it comes again as a message
@@ -1318,7 +1373,7 @@ async fn an_undelivered_reply_is_released() {
 }
 
 /// an external wait uploads nothing for a message that is never sent, and posts nothing once cancelled
-#[rt::test]
+#[rt::test(paused)]
 async fn an_external_wait_never_sent_uploads_nothing() {
     let world = World::new().await;
     let r = world.rig_with(vec![busy("peer")]);
@@ -1362,10 +1417,12 @@ async fn a_failed_wait_is_worded_by_why() {
     ];
     for (status, failure, notify, hint) in cases {
         let r = world.rig();
-        r.reply_routes("peer");
+        let queued = json!({ "subscriptionId": "sub-1", "commandId": "cmd-1", "delivery": "queued", "queueEntryId": "cmd-1" });
+        r.post(&agent_chat_routes::reply_subscriptions("peer"), answer(200, queued));
         r.post(&agent_chat_routes::reply_subscription_wait("peer", "sub-1"), refusal(status, failure, "nope"));
         let out = body(&r.call("send_message", json!({ "sessionId": "peer", "text": "hi" })).await);
         assert_eq!(out["willNotify"], notify, "{failure}");
+        assert_eq!(out["delivery"], "queued", "{failure}");
         let said = text(&out, "hint");
         assert!(said.contains(hint), "{failure}: {said}");
         assert!(said.contains("not send it again") || said.contains("before sending again"), "{failure}: {said}");
@@ -1374,7 +1431,7 @@ async fn a_failed_wait_is_worded_by_why() {
 }
 
 // ---------------------------------------------------------------------------
-// A chat that would give a box an account it does not use yet (lend spec §3 G3, §8)
+// A chat that would give a box an account it does not use yet
 // ---------------------------------------------------------------------------
 
 /// The own project is a project box; a chat on it has token.get for what a session there uses, as `boxUsesAccount` says.

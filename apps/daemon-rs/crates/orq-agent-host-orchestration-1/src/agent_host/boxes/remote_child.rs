@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/remote-child.ts
 //!
-//! A provider child that runs in a box (spec 2026-10-19 §8.5): the remote variant of `spawn_provider_child` (`support/spawn.rs`),
+//! A provider child that runs in a box: the remote variant of `spawn_provider_child` (`support/spawn.rs`),
 //! with the same [`ProviderChild`], so a session drives it exactly as it drives a local child.
 //!
 //! - The process is `orq-agent`'s ([`BoxConnection::exec`]). Its stdio are the channel's streams, re-exposed through pass-throughs
@@ -41,7 +41,7 @@ use std::rc::Rc;
 /// so it costs nothing while the daemon keeps up.
 const DETACHED_BUFFER_BYTES: i64 = 128 * 1024 * 1024;
 
-/// How long a detached child waits for its box link to come back (spec §9.2 decides the box's fate).
+/// How long a detached child waits for its box link to come back (the workflow decides the box's fate).
 pub const BOX_REATTACH_DEADLINE_MS: i64 = 15 * 60_000;
 
 /// After the box reports the exit, how long the output streams may still take to end. The protocol sends `exit` after all output, so
@@ -617,7 +617,6 @@ pub fn spawn_box_child(options: SpawnBoxChildOptions) -> BoxProviderChild {
             stdin: child.stdin.as_writable().clone(),
             stdout: child.stdout.as_readable().clone(),
             stderr: child.stderr.as_readable().clone(),
-            process: None,
             box_: Some(box_.clone()),
             exited: child.settle.promise(),
             has_exited: Rc::new(move || ended.has_ended()),

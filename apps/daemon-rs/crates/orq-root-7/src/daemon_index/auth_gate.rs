@@ -25,7 +25,7 @@ type CloseStream = Rc<dyn Fn()>;
 /// What one app authenticates with. Open streams (event stream, WebSockets) are kept by the session that opened them: a request re-checks
 /// its bearer every time, but a stream outlives that check, so revoking a session closes its streams too.
 pub(super) struct AuthGate {
-    /// `CreateServerOptions::auth_required`.
+    /// The unix socket is trusted local control; the remote transport authenticates.
     pub required: bool,
     pub sessions: Rc<AuthSessionStore>,
     pub second_factor: Rc<SecondFactorStore>,
@@ -38,9 +38,9 @@ pub(super) struct AuthGate {
 
 impl AuthGate {
     /// The gate over the shared stores, or over empty in-memory ones.
-    pub(super) fn new(required: bool, services: &Services) -> Self {
+    pub(super) fn new(mode: ServerMode, services: &Services) -> Self {
         Self {
-            required,
+            required: mode == ServerMode::Remote,
             sessions: services.auth_sessions.clone().unwrap_or_else(|| AuthSessionStore::new(AuthSessionStoreOptions::default())),
             second_factor: services.second_factor.clone().unwrap_or_else(|| SecondFactorStore::new(SecondFactorStoreOptions::default())),
             throttle: LoginThrottle::new(LoginThrottleOptions::default()),

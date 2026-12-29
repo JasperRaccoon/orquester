@@ -1,7 +1,7 @@
 /**
- * Agent chat — the fold snapshot, `threads/<id>/state.json` (design
- * `docs/superpowers/specs/2026-09-23-thread-index-and-lazy-boot-design.md`,
- * A2).
+ * Agent chat — the fold
+ * snapshot,
+ * `threads/<id>/state.json`.
  *
  * A thread's folded state as of one `seq`, so a cold load folds only the log's
  * tail on top of it instead of the whole `events.ndjson`. **A cache, never an
@@ -23,11 +23,11 @@
  * - `closedRequestIds` / `closedRequestAt` become a string list and a list of
  *   `[requestId, resolvedAt]` pairs.
  * - The fold's caches — the id → position index, the retention counters, the
- *   roster engine — are not part of the state at all (design
- *   `2026-09-23-fold-performance-design.md`, A1): the fold keeps them beside
- *   each state and builds them from the arrays the first time a restored state
- *   is folded onto, so a restored state folds exactly as the one it was
- *   written from.
+ *   roster engine — are not part of the state at all:
+ *   the fold keeps them beside each state and builds
+ *   them from the arrays the first time a restored
+ *   state is folded onto, so a restored state folds
+ *   exactly as the one it was written from.
  *
  * **Validation.** A snapshot is read back with {@link deserializeFoldState},
  * field by field, never trusting the file. Every field of every object the
@@ -41,7 +41,7 @@
  * selection's options): the log would reproduce whatever they hold, so a
  * stricter check could only reject a state the log itself folds to. Closed
  * string unions are checked as strings for the same reason. The goal is the
- * opposite case (goals §4.4): the fold does not copy it but BUILDS it, with
+ * opposite case: the fold does not copy it but BUILDS it, with
  * the goal parser, so it is checked against that parser — `null`, or a goal
  * parsing gives back unchanged — and anything else, a missing key included,
  * rejects the file like any other malformed field.
@@ -49,6 +49,7 @@
  * No Node APIs: `@orquester/api` is shared with the browser client.
  */
 
+import { isRecord } from "@orquester/config/json";
 import type { ModelSelection } from "./adapter-types.ts";
 import type { FoldEvictions, ThreadFoldState } from "./fold.ts";
 import { parseThreadGoal } from "./goal.ts";
@@ -88,13 +89,7 @@ import type {
  * `seq`; a bumped version makes the next load discard it and fold from byte 0,
  * once.
  */
-// 7: `thread.created`'s `lineage` reaches the head (spec 2026-10-14 §6).
-// 8: `thread.created`'s and `thread.meta-updated`'s `profileId` reach the head (Agent Profiles).
-// 9: a question option's `preview` and `previewFormat` reach the pending question.
-// 10: an approval's `reason` reaches the pending approval.
-// 11: `answeredApprovals` / `answeredQuestions` — a pending request someone already answered.
-// 12: an approval's `requestingAgentId` reaches the pending approval.
-export const FOLD_SNAPSHOT_VERSION = 12;
+export const FOLD_SNAPSHOT_VERSION = 13;
 
 /**
  * {@link ThreadFoldState} as JSON: without `activities` (rebuilt from
@@ -252,7 +247,7 @@ export function deserializeFoldState(value: unknown): ThreadFoldState | null {
 }
 
 /**
- * The stored goal (goals §4.4): `null`, or exactly a goal the fold could hold.
+ * The stored goal: `null`, or exactly a goal the fold could hold.
  * The fold builds its goal with the goal parser (`fold.ts`, `goalAfterActivity`),
  * so the parser is the check: a stored goal is valid when parsing gives back
  * every field it has and no other — nothing dropped, nothing added. Anything
@@ -336,10 +331,6 @@ type Check = (value: unknown) => boolean;
  * rejects a field `T` does not have.
  */
 type Shape<T> = { readonly [K in keyof T]-?: Check };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function isString(value: unknown): value is string {
   return typeof value === "string";
@@ -427,7 +418,7 @@ const isContinueAfterRestart = shaped<ContinueAfterRestart>({
   prepared: optional(isBoolean),
   markedAt: optional(isString),
   crashAttempt: optional(isNumber),
-  // Host updates (spec 2026-11-01 R2, R5): only the shape is checked.
+  // Host updates: only the shape is checked.
   revival: optional(isTrue),
   stoppedWork: optional(listOf(isRecord)),
   moreStoppedWork: optional(isNumber),
@@ -453,18 +444,19 @@ const isThreadHead = shaped<ThreadHead>({
   crashResumedTurn: optional(isRecord),
   // Head-only too (a pending wake); a fold's own head never holds it.
   pendingWake: optional(isRecord),
-  // Head-only too (host updates R3, R4); a fold's own head never holds either.
+  // Head-only too (host updates); a fold's own head never holds either.
   backgroundWorkLive: optional(isTrue),
   autoContinues: optional(listOf(isRecord)),
-  // Goals §5.5 and §5.7. Head-only state, so a fold's own head never holds
+  // Head-only state, so a fold's own head never holds
   // either; only the shape is checked, as for the other marker.
   resumeGoalAfterRestart: optional(isTrue),
   goalHeldForHandover: optional(isTrue),
-  // Spec 2026-10-14 §6: the fold writes it only as `parseThreadLineage` read it.
+  // The fold writes it only as `parseThreadLineage` read it.
   lineage: optional(isRecord),
   // Head-only too (a fork's strategy): a fold's own head never holds it.
   forkStrategy: optional(isString),
   profileId: optional(isString),
+  boxId: optional(isString),
   createdAt: isString,
   updatedAt: isString
 });

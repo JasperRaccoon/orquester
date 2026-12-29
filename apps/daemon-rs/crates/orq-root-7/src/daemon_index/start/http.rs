@@ -36,7 +36,6 @@ impl HttpTransport {
             self.log_stream.clone(),
             self.services.clone(),
             CreateServerOptions {
-                auth_required: true,
                 mode: ServerMode::Remote,
                 serve_web: self.serve_web.clone(),
                 web_fallback: self.web_fallback.clone(),

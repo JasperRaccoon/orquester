@@ -9,36 +9,54 @@
 //! Grok settings belong in the adapter's per-launch overlay; managed homes may symlink the system config. Leave configured MCP servers intact so
 //! chat and terminal launches have the same tools.
 
-use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, read_text_or_null, write_file_atomic};
 use rt::json::Value;
-use rt::{fs, json};
+use rt::{Error, json, str16};
 use serde_json::Map;
 
 /// Only `warn` is used.
 pub use rt::console::Logger as HomePrepLogger;
 
 /// Mark `project_dir` trusted in the `.claude.json` that the thread's home owns, and force onboarding complete. True when a write happened;
-/// a failure is logged and answers false.
+/// a failure is logged and answers false. A config that cannot be read or parsed is left untouched: a fresh one in its place would lose the
+/// user's login, MCP servers and other projects.
 ///
 /// `claude_config_file` is `<CLAUDE_CONFIG_DIR>/.claude.json` for the thread: a managed account home or the system config file, the same rule
 /// `agent_accounts` already follows.
 ///
 /// `project_dir` MUST be a path the caller has confined to `fsRoot`; this function is the writer, not the gatekeeper.
 pub async fn mark_claude_project_trusted(claude_config_file: &str, project_dir: &str, logger: Option<&dyn HomePrepLogger>) -> bool {
-    // Absent, unreadable or no object: a fresh home. The minimal shape is written; `seed_claude_config` merges onto it next time.
-    let read = fs::read_file_to_string(claude_config_file).await.and_then(|raw| json::parse(&raw));
-    let config = read.ok().and_then(plain_object).unwrap_or_default();
+    let warn = |line: String| {
+        if let Some(logger) = logger {
+            logger.warn(&line);
+        }
+    };
+    let failed = |error: Error| warn(format!("could not mark {project_dir} trusted in {claude_config_file} {error:?}"));
+    let raw = match read_text_or_null(claude_config_file).await {
+        Ok(raw) => raw.unwrap_or_default(),
+        // What cannot be read must not be replaced.
+        Err(error) => {
+            failed(error);
+            return false;
+        }
+    };
+    let Some(config) = parse_claude_config(&raw) else {
+        // The parser's own error quotes the file, which may hold credentials.
+        warn(format!("could not mark {project_dir} trusted: {claude_config_file} is not a JSON object, so it was left as it is"));
+        return false;
+    };
     let Some(next) = apply_claude_project_trust(config, project_dir) else { return false };
     // Atomic, symlink-following, mode forced to 0600 (see the module comment).
-    match write_file_atomic(claude_config_file, &json::stringify(&next), 0o600, false, WriteFileAtomicOptions::default()).await {
-        Ok(()) => true,
-        Err(error) => {
-            if let Some(logger) = logger {
-                logger.warn(&format!("could not mark {project_dir} trusted in {claude_config_file} {error:?}"));
-            }
-            false
-        }
+    let written = write_file_atomic(claude_config_file, &json::stringify(&next), 0o600, false, WriteFileAtomicOptions::default()).await;
+    written.map_err(failed).is_ok()
+}
+
+/// The config a file holds: an empty one for a blank file (a fresh home), `None` for anything that is no JSON object.
+fn parse_claude_config(raw: &str) -> Option<Map<String, Value>> {
+    if str16::trim(raw).is_empty() {
+        return Some(Map::new());
     }
+    json::parse(raw).ok().and_then(plain_object)
 }
 
 /// Pure half of [`mark_claude_project_trusted`]: the config to write, or `None` when nothing would change (no write churn on every turn).

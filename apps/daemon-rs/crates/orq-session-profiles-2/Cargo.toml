@@ -5,8 +5,6 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 async-trait.workspace = true
 indexmap.workspace = true
 orq-agent-profile-1.workspace = true
@@ -16,9 +14,11 @@ orq-agent-profile-infra-1.workspace = true
 orq-api-5.workspace = true
 orq-config-3.workspace = true
 orq-root-3.workspace = true
+orq-root-5.workspace = true
 orq-session-profiles-1.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -1,5 +1,5 @@
 /**
- * Claude's `orquester` session-tool server (design 2026-10-14 §1.2–§1.4):
+ * Claude's `orquester` session-tool server:
  * the in-process SDK server advertises the registered tools and calls them
  * as the thread it was bound to; the launch options carry it, its
  * pre-approval and its instruction block, and nothing secret.
@@ -15,7 +15,6 @@ import { ToolListChangedNotificationSchema, type CallToolResult } from "@modelco
 
 import { z } from "zod";
 
-import { jsonResult } from "../../../session-tools/results.ts";
 import { TEST_INSTRUCTIONS, testChatTool } from "../../../session-tools/testing.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
 import { buildClaudeQueryOptions } from "./launch.ts";
@@ -73,7 +72,7 @@ describe("Claude in-process session-tool server", () => {
         title: "Paged",
         description: "Has a default.",
         input: { limit: z.number().int().default(20), text: z.string().optional() },
-        run: async () => jsonResult({})
+        run: async () => ({})
       })
     ];
     const tools = recordingSessionTools(paged);
@@ -189,13 +188,13 @@ describe("Claude launch options with session tools", () => {
     // `sdk` server as its type and name only, and there is no token at all.
     const { instance: _instance, ...serialisable } = launch.server;
     assert.deepEqual(serialisable, { type: "sdk", name: "orquester" });
-    // A user-config server named `orquester` never connects (it would race ours, Task 6 probe);
+    // A user-config server named `orquester` never connects (it would race ours, probed);
     // nothing else is denied without a manifest denial.
     assert.deepEqual((options.settings as { deniedMcpServers?: unknown }).deniedMcpServers, [{ serverName: "orquester" }]);
     assert.equal(options.disallowedTools, undefined);
   });
 
-  it("deny every daemon-pointing server twice: the server-level rule and deniedMcpServers (§12.1)", async () => {
+  it("deny every daemon-pointing server twice: the server-level rule and deniedMcpServers", async () => {
     const tools = recordingSessionTools(undefined, { deny: ["orquester_remote", "my.remote", "orquester"] });
     const launch = await createClaudeSessionToolsLaunch({ sessionTools: tools, threadId: "t", launch: LAUNCH, signal: new AbortController().signal });
     const { options } = buildClaudeQueryOptions({ ...base, sessionTools: launch });

@@ -2,7 +2,7 @@
 // validator (syntax, references, secrets) and by renames (rewriting `nodes.<Name>`), so the two can
 // never disagree about where a reference may hide.
 //
-// A shell script is deliberately NOT a template field: values reach it only through `env` (§4).
+// A shell script is deliberately NOT a template field: values reach it only through `env`.
 // A code block's source is JavaScript, not a template: it reads `nodes` as an argument.
 
 import type { WorkflowNode } from "./types.ts";
@@ -119,15 +119,12 @@ export function nodeTemplateFields(node: WorkflowNode): TemplateField[] {
 }
 
 /** A copy of the block with every template field passed through `rewrite` (unchanged fields keep identity). */
-export function mapNodeTemplateFields(
-  node: WorkflowNode,
-  rewrite: (value: string, field: TemplateField) => string
-): WorkflowNode {
+export function mapNodeTemplateFields(node: WorkflowNode, rewrite: (value: string) => string): WorkflowNode {
   let copy: WorkflowNode | null = null;
-  for (const { path, role } of candidatePaths(node)) {
+  for (const { path } of candidatePaths(node)) {
     const value = read(node, path);
     if (typeof value !== "string") continue;
-    const next = rewrite(value, { field: path.join("."), value, role });
+    const next = rewrite(value);
     if (next === value) continue;
     copy ??= structuredClone(node);
     const parent = read(copy, path.slice(0, -1)) as Record<string | number, unknown>;

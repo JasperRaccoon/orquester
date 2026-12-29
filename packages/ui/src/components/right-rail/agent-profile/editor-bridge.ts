@@ -5,6 +5,7 @@
  */
 
 import type { AgentProfileAgentId, ProfileItemKind } from "@orquester/api";
+import { listenerSet } from "../../../lib/listeners";
 
 export type AgentProfileEditorRequest =
   /** "+ Add" → a kind. For skills and commands the editor offers Write · Git URL · Upload · Copy from agent. */
@@ -21,34 +22,14 @@ export interface AgentProfileEditorSaved {
   notes: string[];
 }
 
-type Listener = (request: AgentProfileEditorRequest) => void;
-type SavedListener = (saved: AgentProfileEditorSaved) => void;
-
-const listeners = new Set<Listener>();
-const savedListeners = new Set<SavedListener>();
+const listeners = listenerSet<[request: AgentProfileEditorRequest]>();
+const savedListeners = listenerSet<[saved: AgentProfileEditorSaved]>();
 
 /** Ask the mounted editor to open; `false` when no editor host is mounted. */
-export function openAgentProfileEditor(request: AgentProfileEditorRequest): boolean {
-  if (listeners.size === 0) return false;
-  for (const listener of listeners) listener(request);
-  return true;
-}
+export const openAgentProfileEditor = listeners.emit;
 
 /** Editor hosts subscribe; returns the unsubscribe. */
-export function subscribeAgentProfileEditor(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeAgentProfileEditor = listeners.subscribe;
 
-export function notifyAgentProfileEditorSaved(saved: AgentProfileEditorSaved): void {
-  for (const listener of savedListeners) listener(saved);
-}
-
-export function subscribeAgentProfileEditorSaved(listener: SavedListener): () => void {
-  savedListeners.add(listener);
-  return () => {
-    savedListeners.delete(listener);
-  };
-}
+export const notifyAgentProfileEditorSaved = savedListeners.emit;
+export const subscribeAgentProfileEditorSaved = savedListeners.subscribe;

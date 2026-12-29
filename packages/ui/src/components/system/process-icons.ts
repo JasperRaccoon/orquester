@@ -181,7 +181,8 @@ const COMMAND_BRANDS: ReadonlyArray<readonly [RegExp, BrandSlug]> = [
 
 /** Runtimes whose own logo is the fallback when no tool on them is recognised. */
 const RUNTIME_BRANDS: ReadonlyArray<readonly [RegExp, BrandSlug]> = [
-  [/^node(js)?$/, "nodedotjs"],
+  // Recent Node versions name their main thread, which is the comm name Linux reports.
+  [/^(node(js)?|mainthread)$/, "nodedotjs"],
   [/^bun$/, "bun"],
   [/^deno$/, "deno"],
   [/^python[\d.]*$/, "python"]

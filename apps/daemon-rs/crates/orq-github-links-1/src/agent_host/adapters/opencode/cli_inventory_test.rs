@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/cli-inventory.test.ts
 //!
-//! The CLI fallback inventory (spec §4.5 "Catalogue fallbacks").
+//! The CLI fallback inventory.
 //!
 //! The parser fixtures below are verbatim shapes from the real `opencode 1.18.5`: `models --verbose`, `agent list` and `debug skill` were
 //! each run and their output shortened, not invented.
@@ -50,15 +50,15 @@ async fn models_verbose_yields_providers_models_and_the_connected_list() {
     assert_eq!(model_name(&list, "opencode", "big-pickle"), Some("Big Pickle"));
     let variants = model(&list, "opencode", "big-pickle").unwrap().variants.as_ref().unwrap();
     assert_eq!(variants.keys().collect::<Vec<_>>(), ["low", "high"]);
-    // §4.5: the slug splits on the FIRST slash, so a nested model id survives.
+    // the slug splits on the FIRST slash, so a nested model id survives.
     assert_eq!(model_name(&list, "openrouter", "google/gemini-3.1-flash-lite"), Some("Gemini 3.1 Flash Lite"));
 }
 
 /// a body line that looks like a slug does not flush the model
 #[rt::test(paused)]
 async fn a_body_line_that_looks_like_a_slug_does_not_flush_the_model() {
-    // T3 learned this the hard way: an OpenRouter model whose `id` is `vendor/model` produces a body line with no interior whitespace
-    // that also matches the slug pattern. Without the `{`-guard plus the "only outside a body" rule, the model is silently dropped.
+    // An OpenRouter `id` of `vendor/model` gives a body line with no interior whitespace that matches the slug pattern; without
+    // is_slug_line's JSON-punctuation check the model is silently dropped.
     let output = "openrouter/vendor/model-x\n{\n\"id\":\n\"vendor/model-x\",\n\"name\": \"Model X\"\n}\n";
     let list = harness(Mode::Ok).models(output).load().await.unwrap().providers;
     assert_eq!(list.connected, ["openrouter"]);
@@ -167,7 +167,7 @@ async fn debug_skill_yields_name_description_location_and_drops_the_huge_body() 
 #[rt::test(paused)]
 async fn a_truncated_skill_array_still_yields_every_skill_that_arrived_whole() {
     // Measured: `opencode debug skill` answers 265 625 bytes to a file and 218 171 through a pipe, for the identical command: the
-    // Bun-compiled binary truncates non-TTY stdout (§4.5's reason for preferring the SDK `GET /skill` on the live path). A plain
+    // Bun-compiled binary truncates non-TTY stdout (reason for preferring the SDK `GET /skill` on the live path). A plain
     // `JSON.parse` of that loses ALL 24 skills; this recovers the complete ones.
     let whole = json::stringify(&json!([
         { "name": "first", "description": "one", "location": "/a", "content": "x".repeat(200) },
@@ -294,7 +294,6 @@ fn fake_child(counts: Rc<Counts>, output: String, code: i64) -> Rc<ProviderChild
         stdin: Writable::null(),
         stdout,
         stderr,
-        process: None,
         box_: None,
         exited,
         has_exited: Rc::new(move || ended.is_settled()),
@@ -365,7 +364,6 @@ async fn models_alone_kill_a_child_that_never_exits_and_try_again() {
             stdin: Writable::null(),
             stdout: Readable::manual(),
             stderr: Readable::manual(),
-            process: None,
             box_: None,
             exited: exited.clone(),
             has_exited: Rc::new(move || ended.is_settled()),

@@ -1,7 +1,8 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 import { ArrowRightLeft, Dot, FolderTree, GitBranch, Globe, ListTodo, Monitor, Pencil, PenTool, Trash2, Workflow } from "lucide-react";
 import { getRegistryIcon } from "../../icons";
 import { desktopTabTitle } from "../../lib/desktop-state";
+import { isComposingKey } from "../../lib/ime";
 import type { ContextMenuItem } from "../ui/context-menu";
 import { isSessionTab, tabSession, useAppStore, useThreadUnread, type ProjectTab } from "../../store/app";
 
@@ -43,7 +44,7 @@ export const canRenameTab = (tab: ProjectTab): boolean => isSessionTab(tab) || t
 
 /**
  * The unread mark: this client has not looked at the tab since its latest turn
- * finished (§7.7). Deliberately separate from the status dot — needs-attention
+ * finished. Deliberately separate from the status dot — needs-attention
  * is the daemon's ladder and is spent on three colours; unread is a private
  * reading mark and gets none of them.
  *
@@ -54,6 +55,39 @@ export const TabUnreadMark: React.FC<{ sessionId: string }> = ({ sessionId }) =>
   return unread ? (
     <span aria-label="Unread" title="Finished since you last looked" className="h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-200" />
   ) : null;
+};
+
+/** Inline editor shown in place of a tab's label while renaming. */
+export const TabRenameInput: React.FC<{
+  initial: string;
+  className: string;
+  onSubmit: (value: string) => void;
+  onCancel: () => void;
+}> = ({ initial, className, onSubmit, onCancel }) => {
+  const [value, setValue] = useState(initial);
+  return (
+    <input
+      autoFocus
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onBlur={() => onSubmit(value)}
+      onKeyDown={(event) => {
+        if (isComposingKey(event)) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          onSubmit(value);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          onCancel();
+        }
+      }}
+      enterKeyHint="done"
+      aria-label="Tab name"
+      className={className}
+    />
+  );
 };
 
 /**
@@ -77,12 +111,12 @@ export function useTabActions({
         items.push({ label: "Rename", icon: <Pencil size={14} />, onClick: () => onRename(tab) });
       }
       if (tab.type === "agent-chat") {
-        // Unread is a per-device reading mark, not the daemon's attention state
-        // (§7.7), so it is offered only where there is a turn to have missed.
+        // Unread is a per-device reading mark, not the daemon's attention state,
+        // so it is offered only where there is a turn to have missed.
         if (tab.session.latestTurn?.completedAt) {
           items.push({ label: "Mark unread", icon: <Dot size={14} />, onClick: () => markTabUnread(tab.id) });
         }
-        // Thread lineage §6: the whole conversation forked onto another agent, model or account;
+        // The whole conversation forked onto another agent, model or account;
         // the chat's own view opens the picker. Offered once there is a conversation to carry.
         if (tab.session.latestTurn) {
           items.push({

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/wake.ts
 //!
-//! Wake-on-LAN (tailnet machines spec §4.8): wakes a paired machine that sleeps by having another machine on its LAN broadcast the magic packet. The
+//! Wake-on-LAN: wakes a paired machine that sleeps by having another machine on its LAN broadcast the magic packet. The
 //! daemon is often not on that LAN (a server elsewhere), so the packet is sent by a connected paired machine whose `orq-agent` lists `wake-sender`
 //! (`net.wake`), or by the daemon's own host when it is on that LAN.
 //!
@@ -281,7 +281,7 @@ pub struct MachineWakeDeps {
 }
 
 fn error_text(error: &Error) -> String {
-    str16::slice(error.message(), 0, 300).into_owned()
+    str16::head(error.message(), 300).to_owned()
 }
 /// Wake-on-LAN over the paired machines' links: [`MachineWakePort`].
 pub struct MachineWake {
@@ -385,22 +385,14 @@ fn magic_packet(mac: &str) -> Result<Vec<u8>> {
     }
     Ok([vec![0xff; 6], bytes.repeat(16)].concat())
 }
-/// Options of [`create_local_wake_sender`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LocalWakeSenderOptions {
-    /// Where the packet goes (default 9 and 7).
-    pub ports: Option<Vec<u16>>,
-}
 
 /// The daemon's host as a sender: its non-internal, non-virtual IPv4 networks with a broadcast address, and an IPv4 UDP broadcast with SO_BROADCAST
 /// from the address on that network.
-pub fn create_local_wake_sender(options: LocalWakeSenderOptions) -> Rc<dyn LocalWakeSender> {
-    Rc::new(HostWakeSender { ports: options.ports.unwrap_or_else(|| WAKE_PORTS.to_vec()) })
+pub fn create_local_wake_sender() -> Rc<dyn LocalWakeSender> {
+    Rc::new(HostWakeSender)
 }
 
-struct HostWakeSender {
-    ports: Vec<u16>,
-}
+struct HostWakeSender;
 #[async_trait(?Send)]
 impl LocalWakeSender for HostWakeSender {
     fn lans(&self) -> Vec<WakeLan> {
@@ -429,7 +421,7 @@ impl LocalWakeSender for HostWakeSender {
         let sent = async {
             socket.bind(0, Some(&lan.ipv4)).await?;
             socket.set_broadcast(true)?;
-            for port in &self.ports {
+            for port in WAKE_PORTS {
                 socket.send(packet.clone(), *port, Some(broadcast)).await?;
             }
             Ok(())

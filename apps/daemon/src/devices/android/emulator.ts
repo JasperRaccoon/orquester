@@ -1,5 +1,5 @@
 /**
- * Launching, finding and stopping Android emulators (spikes §2). Orquester launches every
+ * Launching, finding and stopping Android emulators. Orquester launches every
  * emulator itself (the hub only streams them by serial): read-only instances of a profile's AVD
  * booted from its golden snapshot, a console/adb port pair in 5554–5682, a gRPC port with a token,
  * output to a per-device log file, detached in its own process group so a daemon restart keeps it.
@@ -8,11 +8,12 @@
 
 import { join } from "node:path";
 
+import { shellWord } from "../../shell-quote.ts";
 import type { ExecFn } from "./exec.ts";
 import { type DeviceExecutor, isLocalPortFree, LOCAL_EXECUTOR } from "./executor.ts";
 import { delay, descendantsOf, type ProcStat } from "./procs.ts";
 
-/** The GPU mode every AVD is configured, snapshotted and booted with (spikes §2: fastest without a GPU). */
+/** The GPU mode every AVD is configured, snapshotted and booted with (fastest without a GPU). */
 export const EMULATOR_GPU_MODE = "swangle_indirect";
 
 /** Console ports: even, 5554–5682 (adb uses the odd port above each). */
@@ -37,7 +38,7 @@ export interface EmulatorLaunch {
   coldBoot?: boolean;
 }
 
-/** The emulator's arguments (spikes §2 flags). */
+/** The emulator's arguments (flags). */
 export function emulatorArgs(launch: EmulatorLaunch): string[] {
   const common = [
     "-avd",
@@ -72,11 +73,6 @@ export function serialOf(consolePort: number): string {
   return `emulator-${consolePort}`;
 }
 
-export function consolePortOf(serial: string): number | null {
-  const match = /^emulator-(\d+)$/.exec(serial);
-  return match ? Number(match[1]) : null;
-}
-
 /** Console ports in the order they are tried: above adb's scan range first. */
 export function consolePortCandidates(): number[] {
   const ports: number[] = [];
@@ -105,14 +101,9 @@ export async function allocateEmulatorPorts(taken: ReadonlySet<number>, isFree: 
 /** How the emulator reaches /dev/kvm: directly, or through `sg kvm` (the daemon lacks the group but /etc/group lists its user). */
 export type KvmMode = "direct" | "sg";
 
-/** POSIX shell quoting for `sg kvm -c` (its only form; the arguments carry no secrets). */
-export function shellQuote(args: readonly string[]): string {
-  return args.map((arg) => (/^[A-Za-z0-9_./:=@%+-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)).join(" ");
-}
-
-/** The program and arguments that start `binary args…` with KVM access. */
+/** The program and arguments that start `binary args…` with KVM access (`sg` takes only a command line; the arguments carry no secrets). */
 export function kvmCommand(mode: KvmMode, binary: string, args: readonly string[]): { command: string; args: string[] } {
-  return mode === "sg" ? { command: "sg", args: ["kvm", "-c", `exec ${shellQuote([binary, ...args])}`] } : { command: binary, args: [...args] };
+  return mode === "sg" ? { command: "sg", args: ["kvm", "-c", `exec ${[binary, ...args].map(shellWord).join(" ")}`] } : { command: binary, args: [...args] };
 }
 
 export interface SpawnedEmulator {
@@ -154,7 +145,6 @@ export interface BootWaitDeps {
   failed?: () => Promise<string | null>;
   signal: AbortSignal;
   timeoutMs: number;
-  pollMs?: number;
 }
 
 /**
@@ -189,7 +179,7 @@ export async function waitForBootCompleted(deps: BootWaitDeps): Promise<void> {
     const result = await deps.exec(deps.adb, ["-s", deps.serial, "shell", "getprop", "sys.boot_completed"], { env: deps.env, timeoutMs: 5_000, signal: deps.signal });
     if (result.exitCode === 0 && result.stdout.trim() === "1") return;
     if (Date.now() > deadline) throw new Error(`did not finish booting within ${Math.round(deps.timeoutMs / 1000)} s`);
-    await delay(deps.pollMs ?? 1_000, deps.signal);
+    await delay(1_000, deps.signal);
   }
 }
 

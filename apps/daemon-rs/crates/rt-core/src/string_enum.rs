@@ -77,6 +77,25 @@ macro_rules! string_enum {
         }
     };
 }
+
+/// TS `interface A extends B`: `A` derefs to the field holding its flattened `B`.
+///
+/// `rt::extends!(Detail.summary: Summary, Child.session: SessionRef);`
+#[macro_export]
+macro_rules! extends {
+    ($($name:ident.$field:ident: $base:ident),+ $(,)?) => {
+        $(
+            impl ::std::ops::Deref for $name {
+                type Target = $base;
+                fn deref(&self) -> &$base { &self.$field }
+            }
+            impl ::std::ops::DerefMut for $name {
+                fn deref_mut(&mut self) -> &mut $base { &mut self.$field }
+            }
+        )+
+    };
+}
+
 #[doc(hidden)]
 pub use serde;
 

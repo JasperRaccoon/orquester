@@ -1,8 +1,7 @@
 //! `zodToJsonSchema`. Port of zod-to-json-schema 3.25 with the options the daemon and the MCP SDK pass; its target is
 //! JSON Schema draft 7 (`jsonSchema7`) and every other option has the package's default.
-use crate::formats::{CIDR_V4, CIDR_V6, JWT};
 use crate::parse::parsed_type;
-use crate::schema::{ArrayDef, Check, Format, IpVersion, Kind, NumberCheck, ObjectDef, Schema, StringCheck, UnknownKeys};
+use crate::schema::{ArrayDef, Check, Format, Kind, NumberCheck, ObjectDef, Schema, StringCheck, UnknownKeys};
 use rt::json::{self, Map, Value};
 use serde_json::json;
 use std::cell::RefCell;
@@ -15,12 +14,8 @@ pub enum RefStrategy {
     /// `{ "$ref": "#/properties/a" }`.
     #[default]
     Root,
-    /// `{ "$ref": "1/a" }`, counted from the place itself.
-    Relative,
     /// The schema again; a recursive one becomes `{}`.
     None,
-    /// `{}`.
-    Seen,
 }
 /// `pipeStrategy`: which side of a `.pipe()` is described.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,21 +77,13 @@ fn parse_def(schema: &Schema, refs: &Refs) -> Option<Json> {
     Some(out)
 }
 fn reference(path: Vec<String>, refs: &Refs) -> Option<Json> {
-    let to = |target: String| Some(Json::from_iter([("$ref".to_string(), target.into())]));
     match refs.options.ref_strategy {
-        RefStrategy::Root => to(path.join("/")),
-        RefStrategy::Relative => {
-            let same = refs.path.iter().zip(&path).take_while(|(a, b)| a == b).count();
-            let up = std::iter::once((refs.path.len() - same).to_string());
-            to(up.chain(path[same..].iter().cloned()).collect::<Vec<_>>().join("/"))
+        RefStrategy::Root => Some(Json::from_iter([("$ref".to_string(), path.join("/").into())])),
+        RefStrategy::None if path.len() < refs.path.len() && refs.path.starts_with(&path) => {
+            eprintln!("Recursive reference detected at {}! Defaulting to any", refs.path.join("/"));
+            Some(Json::new())
         }
-        RefStrategy::None | RefStrategy::Seen => {
-            if path.len() < refs.path.len() && refs.path.starts_with(&path) {
-                eprintln!("Recursive reference detected at {}! Defaulting to any", refs.path.join("/"));
-                return Some(Json::new());
-            }
-            (refs.options.ref_strategy == RefStrategy::Seen).then(Json::new)
-        }
+        RefStrategy::None => None,
     }
 }
 fn object(value: Value) -> Option<Json> {
@@ -121,7 +108,6 @@ fn select(schema: &Schema, refs: &Refs) -> Option<Json> {
         Kind::EmptyV4 => object(json!({ "type": "object", "properties": {} })),
         Kind::Union(options) => union(options, refs),
         Kind::DiscriminatedUnion(def) => union(&def.options, refs),
-        Kind::Intersection(left, right) => intersection(left, right, refs),
         Kind::Tuple { items, rest } => {
             let list = items.iter().enumerate().filter_map(|(i, s)| parse_def(s, &refs.at(&["items", &i.to_string()])));
             let list: Vec<Value> = list.map(Into::into).collect();
@@ -165,15 +151,6 @@ fn select(schema: &Schema, refs: &Refs) -> Option<Json> {
             _ => object(json!({ "type": "object" })),
         },
         Kind::Enum(values) => object(json!({ "type": "string", "enum": &**values })),
-        Kind::NativeEnum(all) => {
-            let values: Vec<&Value> = all.values().filter(|v| !all.get(&json::string(v)).is_some_and(Value::is_number)).collect();
-            let kind = match (values.iter().any(|v| v.is_string()), values.iter().any(|v| v.is_number())) {
-                (true, false) => json!("string"),
-                (false, true) => json!("number"),
-                _ => json!(["string", "number"]),
-            };
-            object(json!({ "type": kind, "enum": values }))
-        }
         Kind::Optional(inner) => {
             if refs.property.as_ref() == Some(&refs.path) {
                 return parse_def(inner, refs);
@@ -259,22 +236,6 @@ fn union(options: &[Schema], refs: &Refs) -> Option<Json> {
     let any_of: Vec<Json> = any_of.filter(|o| !refs.options.strict_unions || !o.is_empty()).collect();
     if any_of.is_empty() { None } else { object(json!({ "anyOf": any_of })) }
 }
-fn intersection(left: &Schema, right: &Schema, refs: &Refs) -> Option<Json> {
-    let mut all_of: Vec<Value> = vec![];
-    for (schema, step) in [(left, "0"), (right, "1")] {
-        let Some(mut side) = parse_def(schema, &refs.at(&["allOf", step])) else { continue };
-        match side.get("allOf") {
-            Some(Value::Array(inner)) if side.get("type").and_then(Value::as_str) != Some("string") => all_of.extend(inner.iter().cloned()),
-            _ => {
-                if side.get("additionalProperties") == Some(&Value::Bool(false)) {
-                    json::delete(&mut side, "additionalProperties");
-                }
-                all_of.push(side.into());
-            }
-        }
-    }
-    if all_of.is_empty() { None } else { object(json!({ "allOf": all_of })) }
-}
 fn array(def: &ArrayDef, refs: &Refs) -> Json {
     let mut out = Json::from_iter([("type".to_string(), "array".into())]);
     if !matches!(def.item.0.kind, Kind::Any) {
@@ -349,7 +310,8 @@ fn string(checks: &[Check<StringCheck>]) -> Json {
             StringCheck::EndsWith(part) => add(&mut out, "pattern", "allOf", format!("{}$", escape(part)).into()),
             StringCheck::Includes(part, _) => add(&mut out, "pattern", "allOf", escape(part).into()),
             StringCheck::Trim | StringCheck::ToLowerCase | StringCheck::ToUpperCase => {}
-            StringCheck::Format(format) => string_format(&mut out, format),
+            StringCheck::Format(Format::Url) => add(&mut out, "format", "anyOf", "uri".into()),
+            StringCheck::Format(Format::Datetime { .. }) => add(&mut out, "format", "anyOf", "date-time".into()),
         }
     }
     out
@@ -361,51 +323,6 @@ fn min_length(out: &mut Json, n: f64) {
 fn max_length(out: &mut Json, n: f64) {
     let known = out.get("maxLength").and_then(Value::as_f64);
     out.insert("maxLength".into(), json::number(known.map_or(n, |k| k.min(n))));
-}
-fn string_format(out: &mut Json, format: &Format) {
-    let mut named = |name: &str| add(out, "format", "anyOf", name.into());
-    match format {
-        Format::Email => named("email"),
-        Format::Url => named("uri"),
-        Format::Uuid => named("uuid"),
-        Format::Datetime { .. } => named("date-time"),
-        Format::Date => named("date"),
-        Format::Time { .. } => named("time"),
-        Format::Duration => named("duration"),
-        Format::Ip(version) => {
-            if *version != Some(IpVersion::V6) {
-                named("ipv4");
-            }
-            if *version != Some(IpVersion::V4) {
-                named("ipv6");
-            }
-        }
-        Format::Base64 => {
-            out.insert("contentEncoding".into(), "base64".into());
-        }
-        // The same text as zod's own pattern, but for the `i` flag these are written without.
-        _ => {
-            let mut pattern = |source: &str| add(out, "pattern", "allOf", source.into());
-            match format {
-                Format::Cuid => pattern(r"^[cC][^\s-]{8,}$"),
-                Format::Cuid2 => pattern("^[0-9a-z]+$"),
-                Format::Ulid => pattern("^[0-9A-HJKMNP-TV-Z]{26}$"),
-                Format::Nanoid => pattern("^[a-zA-Z0-9_-]{21}$"),
-                Format::Base64url => pattern("^([0-9a-zA-Z-_]{4})*(([0-9a-zA-Z-_]{2}(==)?)|([0-9a-zA-Z-_]{3}(=)?))?$"),
-                Format::Jwt(_) => pattern(JWT),
-                Format::Emoji => pattern(r"^(\p{Extended_Pictographic}|\p{Emoji_Component})+$"),
-                Format::Cidr(version) => {
-                    if *version != Some(IpVersion::V6) {
-                        pattern(CIDR_V4);
-                    }
-                    if *version != Some(IpVersion::V4) {
-                        pattern(CIDR_V6);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
 }
 /// `addFormat` / `addPattern`: a second one moves both into `list`.
 fn add(out: &mut Json, key: &str, list: &str, value: Value) {

@@ -11,6 +11,7 @@ import { parseMarkdownDocument } from "../../agent-profile/infra/index.ts";
 import { agentHookScriptPath } from "../../agent-hooks.ts";
 import { CODEX_STATE_DB_FILE } from "../../agent-isolation/index.ts";
 import type { AgentHomes } from "../../agent-profile/adapters/types.ts";
+import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import { codexProfileLaunchContribution } from "../contributions/codex.ts";
 import { codexPreparedSectionSchema } from "../manifest/codex.ts";
 import type { SessionProfilePrepareContext } from "../preparer.ts";
@@ -64,15 +65,7 @@ before(async () => {
   const root = await mkdtemp(join(tmpdir(), "codex-preparer-"));
   roots.push(root);
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config", "opencode"),
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   await mkdir(join(homes.codexHome, "sessions"), { recursive: true });
   await writeFile(join(homes.codexHome, "sessions", "rollout-old.jsonl"), "{}\n");
   await writeFile(join(homes.codexHome, "config.toml"), GLOBAL_CONFIG);
@@ -141,7 +134,6 @@ async function context(
     systemHomes: fx.homes,
     stagingDir,
     preparedDir: join(fx.appdir, "daemon", "session-profiles", "prepared", "editor", "codex", "acc1", `v-${seq}`),
-    previousPreparedDir: null,
     appdir: fx.appdir,
     cliBin: overrides.cliBin === undefined ? fx.fakeBin : overrides.cliBin,
     logger: { info: () => undefined, warn: () => undefined }

@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -92,9 +92,10 @@ async function harness(t: TestContext, options: { enabled?: boolean; over?: Part
 /** A linking module that records what the service does with it. */
 function recordingLinking(options: { failStart?: boolean } = {}) {
   const log: string[] = [];
-  // What linking hands insights (phase 2 seams): one recorded check, one queued entry.
+  // What linking hands insights: one recorded check, one queued entry.
   const check: KnowledgePairCheck = { a: "ke_aaaaaaaaaaaa", b: "ke_bbbbbbbbbbbb", verdict: "contradicts", note: "48 h vs 72 h", checkedAt: "2026-10-27T10:00:00.000Z" };
   const pairChecks: KnowledgePairChecksPort = { all: () => [check], get: (a, b) => (a === check.a && b === check.b ? check : null), onChange: () => () => {} };
+  const queued = new Set(["ke_aaaaaaaaaaaa"]);
   const ports: Parameters<KnowledgeLinkingFactory>[0][] = [];
   const changes: KnowledgeEntryChange[] = [];
   const factory: KnowledgeLinkingFactory = (given) => {
@@ -110,9 +111,9 @@ function recordingLinking(options: { failStart?: boolean } = {}) {
       status: (): KnowledgeLinkingState => ({ state: "idle" }),
       entriesChanged: (change) => void changes.push(change),
       pairChecks,
-      gapQueued: () => new Set(["ke_aaaaaaaaaaaa"]),
+      gapQueued: () => queued,
       snapshot: () => ({ linking: { state: "idle" }, lastRun: null, recentRuns: [], workers: [], tokens: { week: { in: 1, out: 2 }, total: { in: 3, out: 4 } }, lastError: null }),
-      rebuild: async () => ({ queued: true, running: false }),
+      rebuild: async () => undefined,
       rebuildEstimate: async () => ({ entries: 7, tasks: 12 }),
       isActiveWorker: (owner: SessionOwner | undefined) => owner?.kind === "knowledge-indexer" && owner.runId === "kr_1",
       workerNext: async (sessionId) => {
@@ -123,7 +124,7 @@ function recordingLinking(options: { failStart?: boolean } = {}) {
     };
     return linking;
   };
-  return { log, ports, changes, factory, pairChecks, check };
+  return { log, ports, changes, factory, pairChecks, check, queued };
 }
 
 test("with the plugin off nothing opens: no store directory, no embedder, no linking; data routes 409, settings and status answer", async (t) => {
@@ -343,6 +344,25 @@ test("a graph file is refused when its documents are in a graph that could not b
   assert.deepEqual({ name: done.graph.name, error: done.graph.error, imported: done.imported }, { name: "Legal", error: null, imported: { entries: 1, collections: 0, concepts: 0 } });
 });
 
+test("a graph file is refused when a graph that could not be opened cannot be read either", async (t) => {
+  const h = await harness(t, { enabled: true });
+  const legal = await (await KnowledgeGraphRegistry.open({ appdir: h.appdir, logger: silentLogger() })).create({ name: "Legal" });
+  // A link to itself: opening the graph and listing its documents both fail.
+  const entries = knowledgeEntriesDir(h.appdir, legal.dir);
+  await rm(entries, { recursive: true, force: true });
+  await symlink(entries, entries);
+  const source = join(h.appdir, "exported-from");
+  await mkdir(knowledgeEntriesDir(h.appdir, source), { recursive: true });
+  const file = join(h.appdir, "notes.orquester-graph.zip");
+  await writeGraphFile({ path: file, appdir: h.appdir, graphDir: source, graph: { name: "Notes", description: "", subject: "", prompts: "neutral" }, concepts: 0, mykgVersion: null, exclusive: (task) => task(), maxBytes: 1024 * 1024, now: new Date("2026-12-03T10:00:00.000Z") });
+  await h.knowledge.start();
+  await h.knowledge.settled();
+
+  await assert.rejects(h.knowledge.importGraph(file), (error) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_ERROR" && /The graph "Legal" could not be read/.test(error.message));
+  const { graphs } = (await h.inject("GET", knowledgeRoutes.graphs)).body as unknown as KnowledgeGraphsResponse;
+  assert.deepEqual(graphs.map((graph) => graph.name), ["Main", "Legal"], "nothing was imported beside it");
+});
+
 test("search reads linking's pair checks and queued gaps: a checked contradiction reaches insights and the entry's similar list", async (t) => {
   const linking = recordingLinking();
   const h = await harness(t, { over: { linking: linking.factory } });
@@ -372,6 +392,18 @@ test("search reads linking's pair checks and queued gaps: a checked contradictio
   const item = await h.inject("GET", knowledgeRoutes.item(a!));
   const similar = ((item.body!.entry as { similar?: { entry: { id: string }; reasons: { kind: string }[] }[] }).similar ?? []);
   assert.ok(similar.some((s) => s.entry.id === b && s.reasons.some((r) => r.kind === "contradicts")), JSON.stringify(similar));
+
+  // The two entries are close and share no concept: a link gap, queued once linking queued both of them.
+  await loadGraph(linking.ports[0]!.graph, [node("tactic-3d", "3-day free trial", [`${a}.md`]), node("tactic-14d", "14-day free trial", [`${b}.md`])]);
+  await h.knowledge.settled();
+  const gaps = async () => {
+    const body = (await h.inject("GET", knowledgeRoutes.insights)).body as { gaps: { a: { id: string }; b: { id: string }; queued: boolean }[] };
+    return body.gaps.map((gap) => [...[gap.a.id, gap.b.id].sort(), gap.queued]);
+  };
+  linking.queued.add(a!);
+  assert.deepEqual(await gaps(), [[a, b, false]], "one of the two is not enough");
+  linking.queued.add(b!);
+  assert.deepEqual(await gaps(), [[a, b, true]]);
 });
 
 test("a linking module that cannot be built, or cannot start, leaves linking paused with the error; the data routes still serve", async (t) => {
@@ -398,6 +430,7 @@ test("a linking module that cannot be built, or cannot start, leaves linking pau
   const started = h.knowledge.linkingStatus();
   assert.equal(started.state === "paused" && started.reason, "error");
   assert.match(started.state === "paused" ? started.message : "", /state\.json is unreadable/);
+  assert.deepEqual(failing.log, ["build 1", "start 1", "stop 1"], "the module that did not start is stopped");
 });
 
 test("worker routes: the worker is the stamped principal only, and must be a worker chat of the run in flight", async (t) => {
@@ -573,7 +606,7 @@ test("pair checks that change which entries contradict announce the graph once; 
     pairChecks,
     gapQueued: () => new Set(),
     snapshot: () => ({ linking: { state: "idle" }, lastRun: null, recentRuns: [], workers: [], tokens: { week: { in: 0, out: 0 }, total: { in: 0, out: 0 } }, lastError: null }),
-    rebuild: async () => ({ queued: false, running: false }),
+    rebuild: async () => undefined,
     rebuildEstimate: async () => ({ entries: 0, tasks: 0 }),
     isActiveWorker: () => false,
     workerNext: async () => ({ kind: "done", reason: "run-finished" }),
@@ -596,8 +629,10 @@ test("pair checks that change which entries contradict announce the graph once; 
   record([check(e48, e72, "contradicts"), check(e72, daily, "unrelated"), check(e48, daily, "contradicts")]);
   assert.equal(graphEvents() - before, 1, "a new contradiction");
   before = graphEvents();
+  await h.knowledge.settled();
+  const statusesBefore = h.statuses().length;
   record([check(e48, e72, "consistent"), check(e72, daily, "unrelated"), check(e48, daily, "contradicts")]);
   assert.equal(graphEvents() - before, 1, "the checker overrides the graph's guess");
   await h.knowledge.settled();
-  assert.ok(h.statuses().length > 0);
+  assert.equal(h.statuses().length, statusesBefore + 1, "the status follows");
 });

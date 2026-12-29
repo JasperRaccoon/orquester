@@ -1,5 +1,5 @@
 //! `node/ChromeLauncher.ts`, `node/BrowserLauncher.ts` and `common/BrowserConnector.ts`: `launch`, `connect`, `defaultArgs`.
-use crate::browser::{Browser, BrowserSettings, CdpBrowser, DownloadBehavior};
+use crate::browser::{Browser, BrowserSettings, CdpBrowser};
 use crate::connection::Connection;
 use crate::errors::ensure;
 use crate::page::Viewport;
@@ -26,16 +26,6 @@ pub enum Headless {
     /// `false`: with windows.
     Off,
 }
-/// `ignoreDefaultArgs`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum IgnoreDefaultArgs {
-    #[default]
-    None,
-    /// `true`: only `args`, and what puppeteer cannot work without.
-    All,
-    /// All but these.
-    These(Vec<String>),
-}
 
 /// `LaunchOptions`; write `LaunchOptions { args, ..Default::default() }`, whose values are puppeteer's defaults.
 #[derive(Clone)]
@@ -48,7 +38,6 @@ pub struct LaunchOptions {
     pub user_data_dir: Option<String>,
     /// More arguments. Their `--disable-features` and `--enable-features` are joined with puppeteer's own.
     pub args: Vec<String>,
-    pub ignore_default_args: IgnoreDefaultArgs,
     /// Talk over descriptors 3 and 4 rather than a WebSocket; `ws_endpoint()` is then `""`.
     pub pipe: bool,
     /// 0 is any free one.
@@ -58,26 +47,13 @@ pub struct LaunchOptions {
     pub timeout: i64,
     /// The browser's whole environment; `None` is this process's.
     pub env: Option<Env>,
-    /// Kill the browser, then exit with 130, on SIGINT. True.
-    pub handle_sigint: bool,
-    /// Kill the browser on SIGTERM. True.
-    pub handle_sigterm: bool,
-    /// Kill the browser on SIGHUP. True.
-    pub handle_sighup: bool,
-    /// Wait until it opened a page. True.
-    pub wait_for_initial_page: bool,
     /// Every page's viewport, 800×600; `None` (TS: `null`) leaves the window's.
     pub default_viewport: Option<Viewport>,
     /// Milliseconds before a command rejects; `None` is 180 000, 0 is never.
     pub protocol_timeout: Option<i64>,
     /// Milliseconds every incoming message is held back.
     pub slow_mo: i64,
-    pub accept_insecure_certs: bool,
-    pub download_behavior: Option<DownloadBehavior>,
-    /// False: pages tell nothing of their requests, and navigations have no response. True.
-    pub network_enabled: bool,
-    /// Listen to DevTools issues. True.
-    pub issues_enabled: bool,
+    pub deny_downloads: bool,
     /// Which targets to attach to at all.
     pub target_filter: Option<TargetFilterCallback>,
 }
@@ -88,23 +64,15 @@ impl Default for LaunchOptions {
             headless: None,
             user_data_dir: None,
             args: Vec::new(),
-            ignore_default_args: IgnoreDefaultArgs::None,
             pipe: false,
             debugging_port: 0,
             devtools: false,
             timeout: 30_000,
             env: None,
-            handle_sigint: true,
-            handle_sigterm: true,
-            handle_sighup: true,
-            wait_for_initial_page: true,
             default_viewport: default_viewport(),
             protocol_timeout: None,
             slow_mo: 0,
-            accept_insecure_certs: false,
-            download_behavior: None,
-            network_enabled: true,
-            issues_enabled: true,
+            deny_downloads: false,
             target_filter: None,
         }
     }
@@ -121,10 +89,7 @@ pub struct ConnectOptions {
     pub default_viewport: Option<Viewport>,
     pub protocol_timeout: Option<i64>,
     pub slow_mo: i64,
-    pub accept_insecure_certs: bool,
-    pub download_behavior: Option<DownloadBehavior>,
-    pub network_enabled: bool,
-    pub issues_enabled: bool,
+    pub deny_downloads: bool,
     pub target_filter: Option<TargetFilterCallback>,
 }
 impl Default for ConnectOptions {
@@ -136,10 +101,7 @@ impl Default for ConnectOptions {
             default_viewport: default_viewport(),
             protocol_timeout: None,
             slow_mo: 0,
-            accept_insecure_certs: false,
-            download_behavior: None,
-            network_enabled: true,
-            issues_enabled: true,
+            deny_downloads: false,
             target_filter: None,
         }
     }
@@ -170,10 +132,7 @@ pub async fn connect(options: ConnectOptions) -> Result<Rc<dyn Browser>> {
     let ids = ids.filter_map(Value::as_str).map(str::to_owned).collect();
     let settings = BrowserSettings {
         default_viewport: options.default_viewport,
-        accept_insecure_certs: options.accept_insecure_certs,
-        download_behavior: options.download_behavior,
-        network_enabled: options.network_enabled,
-        issues_enabled: options.issues_enabled,
+        deny_downloads: options.deny_downloads,
         target_filter: options.target_filter,
         process: None,
     };
@@ -216,9 +175,9 @@ pub async fn launch(options: LaunchOptions) -> Result<Rc<dyn Browser>> {
         args: &args,
         env: options.env.clone().unwrap_or_else(rt::env::all),
         pipe,
-        handle_sigint: options.handle_sigint,
-        handle_sigterm: options.handle_sigterm,
-        handle_sighup: options.handle_sighup,
+        handle_sigint: true,
+        handle_sigterm: true,
+        handle_sighup: true,
         on_exit: Box::new(on_exit),
     })?;
     let connection: Rc<RefCell<Option<Rc<Connection>>>> = Rc::default();
@@ -250,11 +209,10 @@ pub async fn launch(options: LaunchOptions) -> Result<Rc<dyn Browser>> {
             return Err(e);
         }
     };
-    if options.wait_for_initial_page
-        && let Err(e) = browser.wait_for_target(|t| t.target_type() == TargetType::Page, options.timeout).await {
-            browser.close().await?;
-            return Err(e);
-        }
+    if let Err(e) = browser.wait_for_target(|t| t.target_type() == TargetType::Page, options.timeout).await {
+        browser.close().await?;
+        return Err(e);
+    }
     Ok(browser)
 }
 async fn start(
@@ -279,10 +237,7 @@ async fn start(
     *slot.borrow_mut() = Some(connection.clone());
     let settings = BrowserSettings {
         default_viewport: options.default_viewport.clone(),
-        accept_insecure_certs: options.accept_insecure_certs,
-        download_behavior: options.download_behavior.clone(),
-        network_enabled: options.network_enabled,
-        issues_enabled: options.issues_enabled,
+        deny_downloads: options.deny_downloads,
         target_filter: options.target_filter.clone(),
         process: Some(process.child().clone()),
     };
@@ -304,11 +259,7 @@ async fn close_browser(process: Rc<Process>, connection: Option<Rc<Connection>>)
 }
 
 async fn compute_launch_arguments(options: &LaunchOptions) -> Result<LaunchArguments> {
-    let mut args = match &options.ignore_default_args {
-        IgnoreDefaultArgs::None => default_args(options),
-        IgnoreDefaultArgs::These(ignored) => default_args(options).into_iter().filter(|a| !ignored.contains(a)).collect(),
-        IgnoreDefaultArgs::All => options.args.clone(),
-    };
+    let mut args = default_args(options);
     if !args.iter().any(|a| a.starts_with("--remote-debugging-")) {
         if options.pipe {
             ensure(options.debugging_port == 0, || "Browser should be launched with either pipe or debugging port - not both.".into())?;

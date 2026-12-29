@@ -123,7 +123,6 @@ pub fn box_search_spawn(fs: &BoxProjectFs) -> SearchSpawn {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoxCommandResult {
     pub code: Option<i64>,
-    pub signal: Option<String>,
     pub stdout: Bytes,
     /// At most 8 KiB.
     pub stderr: String,
@@ -144,11 +143,10 @@ pub struct BoxCommandOptions {
     pub timeout_ms: Option<i64>,
     /// Default 32 MiB.
     pub max_stdout_bytes: Option<usize>,
-    pub stdin: Option<String>,
 }
 
 /// Run one command in the box to completion, collecting stdout (bounded) and the start of stderr. A spawn failure is an `Err`; a
-/// non-zero exit is not. `signal` and `timeout_ms` kill the process (and it ends with `signal` set).
+/// non-zero exit is not, nor is a process killed by `signal`, `timeout_ms` or a lost link (`code` is `None`).
 pub async fn run_box_command(fs: &BoxProjectFs, options: BoxCommandOptions) -> Result<BoxCommandResult> {
     if let Some(signal) = &options.signal
         && signal.aborted()
@@ -228,20 +226,16 @@ pub async fn run_box_command(fs: &BoxProjectFs, options: BoxCommandOptions) -> R
             return;
         }
         cleanup();
-        let proc = running.borrow_mut().take();
+        running.take();
         closed.resolve(Ok(BoxCommandResult {
             code,
-            signal: proc.and_then(|proc| proc.signal_code()),
             stdout: output.chunks.borrow().concat().into(),
-            stderr: str16::slice(&output.stderr.borrow(), 0, 8192).into_owned(),
+            stderr: str16::head(&output.stderr.borrow(), 8192).to_owned(),
             overflow: output.overflow.get(),
             timed_out: output.timed_out.get(),
         }));
     }));
-    match options.stdin {
-        Some(text) => stdin.end_with(text),
-        None => stdin.end(),
-    }
+    stdin.end();
     settled.promise().await
 }
 
@@ -264,12 +258,14 @@ pub struct BoxTools {
     pub git: bool,
     /// libarchive's bsdtar (macOS and Windows ship it as `tar`), or `None`.
     pub bsdtar: Option<String>,
+    /// GNU tar, as `tar` (Linux).
+    pub gnu_tar: bool,
     pub zip: bool,
     /// `7z`, `7zz` or `7za`, or `None`.
     pub seven_zip: Option<String>,
 }
 
-/// The tools the box has, probed once per link (misses re-probed after 30 s).
+/// The tools the box has, probed once per link (misses re-probed after 30 s). A probe that was cut off is an `Err` and is not kept.
 pub async fn box_tools(fs: &BoxProjectFs) -> Result<BoxTools> {
     match PROBES.with_borrow(|probes| probes.iter().find(|(link, _)| is_link(link, &fs.connection)).map(|(_, slot)| slot.clone())) {
         Some(ProbeSlot::Probing(probe)) => return probe.await,
@@ -343,6 +339,14 @@ async fn probe_tools(fs: &BoxProjectFs) -> Result<BoxTools> {
         },
     )
     .await?;
+    // Its output says nothing about the tools it did not get to.
+    if result.code.is_none() || result.timed_out {
+        return Err(if fs.connection.connected() {
+            Error::new("The tools of the project's box could not be listed. Try again.")
+        } else {
+            fs.not_connected().into()
+        });
+    }
     let stdout = rt::stream::text(&result.stdout);
     let found: HashSet<&str> = stdout.split('\n').map(str16::trim).filter(|line| !line.is_empty()).collect();
     let bsdtar = if found.contains("bsdtar") {
@@ -358,6 +362,7 @@ async fn probe_tools(fs: &BoxProjectFs) -> Result<BoxTools> {
         rg: found.contains("rg"),
         git: found.contains("git"),
         bsdtar: bsdtar.map(str::to_owned),
+        gnu_tar: os == BoxOs::Linux && found.contains("tar"),
         zip: found.contains("zip"),
         seven_zip: seven_zip.map(str::to_owned),
     })

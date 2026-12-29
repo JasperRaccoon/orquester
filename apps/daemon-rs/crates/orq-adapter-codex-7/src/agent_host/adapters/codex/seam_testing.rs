@@ -20,7 +20,7 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{
-    HostProviderSnapshotRegistry, Orchestrator, OrchestratorOptions, ResolveHomeInput, create_orchestrator,
+    DetailedRefresh, HostProviderSnapshotRegistry, Orchestrator, OrchestratorOptions, ResolveHomeInput, create_orchestrator,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AdapterCapabilities, AgentAdapterId, ApprovalDecision, DomainEvent, DomainEventBody, ProviderSession,
@@ -31,7 +31,7 @@ use rt::events::{Emitter, Subscription};
 use rt::fs::{RmOptions, sync};
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result};
 use serde_json::{Map, Value};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 /// One teardown step of the calling test.
@@ -64,7 +64,11 @@ impl ProviderSnapshotRegistry for NoSnapshots {
         Subscription::new(|| {})
     }
 }
-impl HostProviderSnapshotRegistry for NoSnapshots {}
+impl HostProviderSnapshotRegistry for NoSnapshots {
+    fn refresh_detailed(&self, _adapter_id: AgentAdapterId, _input: ProviderRefreshInput) -> Promise<Result<DetailedRefresh>> {
+        Promise::resolved(Err(Error::new("no snapshot in this test")))
+    }
+}
 
 /// The adapter's stream, each event in [`Handled`] once the consumer pulls again.
 struct TrackedEvents {
@@ -144,7 +148,7 @@ impl AgentAdapter for TrackedAdapter {
     fn project_history(&self, snapshot: &ThreadSnapshot) -> Result<Vec<RuntimeEvent>> {
         self.adapter.project_history(snapshot)
     }
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         self.adapter.rollback_thread(thread_id, num_turns, target)
     }
     fn fork_conversation(&self, input: ForkConversationInput) -> Promise<Result<ForkConversationResult>> {
@@ -180,9 +184,6 @@ impl AgentAdapter for TrackedAdapter {
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> {
         self.adapter.refresh_snapshot(input)
     }
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        self.adapter.pending_snapshot(checked_at)
-    }
     fn mcp_apps(&self) -> Option<Rc<dyn AdapterMcpApps>> {
         self.adapter.mcp_apps()
     }
@@ -209,7 +210,6 @@ pub struct OrchestratedCodex {
     abort: AbortController,
     /// `orchestrator.consume(adapter)`.
     consumed: Promise<()>,
-    stopped: Cell<bool>,
 }
 impl OrchestratedCodex {
     /// The one thread's (`thread-1`) log, as the store holds it.
@@ -242,11 +242,8 @@ impl OrchestratedCodex {
         self.adapter.read_thread("thread-1").await?;
         Ok(())
     }
-    /// Stops the adapter, then the host. A second call does nothing.
+    /// Stops the adapter, then the host.
     pub async fn stop(&self) -> Result<()> {
-        if self.stopped.replace(true) {
-            return Ok(());
-        }
         self.adapter.stop_all().await?;
         self.consumed.clone().await;
         self.orchestrator.stop().await?;
@@ -308,7 +305,6 @@ pub async fn orchestrated_codex(script: MockTurnScript, cleanups: &mut Vec<Clean
         snapshots: Rc::new(NoSnapshots),
         adapters: Rc::new(RefCell::new(IndexMap::from([(AgentAdapterId::Codex, adapter.clone())]))),
         logger: create_recording_logger(),
-        host_instance_id: "host-test".to_owned(),
         adapter_for_ref_id: Rc::new(|ref_id| (ref_id == "codex").then_some(AgentAdapterId::Codex)),
         resolve_home: Rc::new(|ResolveHomeInput { home, account_id, .. }| {
             let path = format!("/tmp/home/{account_id}");
@@ -331,6 +327,7 @@ pub async fn orchestrated_codex(script: MockTurnScript, cleanups: &mut Vec<Clean
         launch_profile: None,
         secrets: None,
         ownership: None,
+        on_event_taken: None,
         on_thread_released: None,
         stop_foreign_provider_processes: None,
     });
@@ -338,7 +335,7 @@ pub async fn orchestrated_codex(script: MockTurnScript, cleanups: &mut Vec<Clean
     orchestrator.open_gate();
     let consumed = orchestrator.consume(adapter.clone());
 
-    let host = Rc::new(OrchestratedCodex { orchestrator, store, server, adapter, handled, abort: fake.abort, consumed, stopped: Cell::new(false) });
+    let host = Rc::new(OrchestratedCodex { orchestrator, store, server, adapter, handled, abort: fake.abort, consumed });
     let stopping = host.clone();
     cleanups.push(Box::new(move || Box::pin(async move { stopping.stop().await })));
     Ok(host)

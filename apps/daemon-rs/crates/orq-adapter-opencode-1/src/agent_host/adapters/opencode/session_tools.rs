@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/session-tools.ts
 //!
-//! OpenCode adapter: the session-tool server on a SHARED `opencode serve` (design 2026-10-14 §1.2-§1.4).
+//! OpenCode adapter: the session-tool server on a SHARED `opencode serve`.
 //!
-//! A project's threads share one server (§3.2), and an MCP registration is the server's (per directory), not a session's. So each thread
+//! A project's threads share one server, and an MCP registration is the server's (per directory), not a session's. So each thread
 //! registers a server of its OWN, named `orquester-<16 hex of sha256(threadId)>`, through `POST /mcp` with its credential in the
 //! registration's `headers`, and each thread's session permission ruleset ends with
 //!
@@ -20,17 +20,17 @@
 //! session.permission)` is a `"*"`-pattern deny (`Permission.disabled`), so thread A's model is never offered thread B's tools at all;
 //! and a subagent's child session inherits only its parent's DENY rules, so it is offered none (subagents get no session tools on
 //! OpenCode). The 16-hex key is fixed-width, so one thread's allow pattern can never match another's server. The allow rule is also the
-//! pre-approval of §1.3: OpenCode never asks for these tools.
+//! pre-approval: OpenCode never asks for these tools.
 //!
 //! The registration lives in the server's memory only (`MCP.add` writes no config). It is made on every session start (a recycled or
 //! restarted server starts empty) and re-registering the same name replaces the old credential. A session that ends revokes its
 //! credential and disconnects its server, best-effort but awaited, so the thread's next start registers after it.
 //!
-//! The list is the thread's manifest (unified MCP §9.4), served per request by the endpoint. OpenCode 1.18.34 re-lists on
+//! The list is the thread's manifest, served per request by the endpoint. OpenCode 1.18.34 re-lists on
 //! `notifications/tools/list_changed`, but the loopback endpoint is stateless and pushes nothing: a changed list reaches it through a
 //! session restart.
 //!
-//! Denials (§12.1): each MCP server the manifest denies is DISCONNECTED on the session's instance (`POST /mcp/{name}/disconnect`: every
+//! Denials: each MCP server the manifest denies is DISCONNECTED on the session's instance (`POST /mcp/{name}/disconnect`: every
 //! session there is an Orquester chat with the same config, so the same denials) and gets a LAST rule `{permission: "<name>_*", action:
 //! "deny"}` (the name sanitised as OpenCode builds tool ids), so OpenCode drops every tool of it before each step. A tool id is
 //! `<server>_<tool>` and OpenCode's globs have only `*` and `?`, so `remote_*` would also hide another configured server `remote_api`:
@@ -66,13 +66,11 @@ pub struct OpenCodeSessionToolsLaunch {
     pub authorization: String,
     /// The "Orquester" instruction block; `""` for none.
     pub instructions: String,
-    /// MCP servers to deny in this thread's session (§12.1), by their config names.
-    pub deny: Option<Vec<String>>,
     /// The tools advertised at launch (OpenCode takes a new list only on restart).
     pub names: Option<IndexSet<String>>,
     /// What [`Self::revoke`] runs.
     pub revoke: Rc<dyn Fn()>,
-    /// boxes (spec 2026-10-19 §8.4): the server runs in a box, so ours registers as a LOCAL server there, `orq-agent mcp-bridge
+    /// boxes: the server runs in a box, so ours registers as a LOCAL server there, `orq-agent mcp-bridge
     /// <serverId>`, whose host side holds `url` and `authorization`, and no credential reaches the box.
     pub bridge: Option<OpenCodeSessionToolsBridge>,
 }
@@ -125,7 +123,7 @@ pub fn with_session_tool_rules(ruleset: OpenCodePermissionRuleset, isolation: Se
         rules.push(OpenCodePermissionRule::new(OPENCODE_SESSION_TOOLS_DENY, "*", Deny));
     }
     rules.extend(own.map(|own| OpenCodePermissionRule::new(format!("{own}_*"), "*", Allow)));
-    // §12.1, last so nothing above re-allows them: every tool of a denied server.
+    // Last so nothing above re-allows them: every tool of a denied server.
     rules.extend(denied.iter().map(|name| OpenCodePermissionRule::new(format!("{name}_*"), "*", Deny)));
     rules
 }
@@ -139,7 +137,7 @@ fn overlapping_denials<'a>(deny: &IndexSet<&'a str>, configured: &[String]) -> I
     deny.iter().copied().filter(|name| overlaps(name)).collect()
 }
 
-/// Deny `deny` on the session's instance (§12.1): disconnect each (best effort, bounded) and answer which names take the `<name>_*`
+/// Deny `deny` on the session's instance: disconnect each (best effort, bounded) and answer which names take the `<name>_*`
 /// rule: every one, except an overlapping name whose disconnect worked (the rule would hide another server's tools; the disconnect
 /// alone is exact). Never fails. `warn` is the host's logger: `(message, detail)`.
 pub async fn resolve_open_code_denials(client: &OpenCodeClient, deny: &[String], warn: Option<&dyn Fn(&str, Option<&Value>)>) -> Vec<String> {

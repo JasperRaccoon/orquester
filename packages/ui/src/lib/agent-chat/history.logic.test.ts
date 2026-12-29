@@ -1,8 +1,8 @@
 /**
- * The indexed-history half of the client (design 2026-09-23 §C "History page",
- * "Client"; fold performance, "Client — the history bridge"): the page cache,
- * the bridge and its window cut, the memory cap, the "load older" cursor, the
- * reveal planner and the history rows that sit above the live window.
+ * The indexed-history half of the client (fold performance, "Client — the
+ * history bridge"): the page cache, the bridge and its window cut, the memory
+ * cap, the "load older" cursor, the reveal planner and the history rows that
+ * sit above the live window.
  *
  * Wherever a drop matters it comes from the REAL fold and is read back through
  * `itemsDroppedByRetention` or the fold's own items — never assumed: the fold
@@ -518,7 +518,7 @@ describe("rowIdForTurn", () => {
       supportsConversationRollback: false
     }).rows;
 
-  it("a goal marker is a row its turn owns (goals §8.4)", () => {
+  it("a goal marker is a row its turn owns", () => {
     const rows = rowsOf([
       message("user", "other", { id: "u0" }),
       activity(
@@ -587,9 +587,8 @@ describe("page rows above the live window", () => {
     );
 
   it("drops an old Claude log's re-emitted copy from the history rows when the store asks", () => {
-    // The pages are where the copies older hosts wrote live (AGENTS.md "A turn
-    // the CLI starts by itself…"); the store asks for the repair on a Claude
-    // thread, exactly as it does for the window.
+    // The pages are where the copies older hosts wrote live; the store asks for
+    // the repair on a Claude thread, exactly as it does for the window.
     const { input } = conversation();
     const opening = "All checks are now clean.";
     const page = historyPage({
@@ -774,7 +773,7 @@ describe("bridge rows above the live window", () => {
   });
 });
 
-describe("windowHasDropped: the thread's retained window has evicted rows (§7.6)", () => {
+describe("windowHasDropped: the thread's retained window has evicted rows", () => {
   it("this client's fold evicted rows since that snapshot — any row, an agent's included", () => {
     assert.equal(windowHasDropped({ evicted: { activities: true, messages: false } }, EMPTY_HISTORY), true);
     assert.equal(windowHasDropped({ evicted: { activities: false, messages: true } }, EMPTY_HISTORY), true);

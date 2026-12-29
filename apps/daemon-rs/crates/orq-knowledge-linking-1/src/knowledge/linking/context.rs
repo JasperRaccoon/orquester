@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/context.ts
 //!
-//! Knowledge Graph linking: neighbour context for Pass 2 (phase 2 spec, "Neighbour context").
+//! Knowledge Graph linking: neighbour context for Pass 2.
 //!
 //! myKG extracts each entry on its own (one Pass 2 task per entry, `batch_per_file`), so it never sees what similar entries already said and names
 //! the same thing in slightly different ways. A worker is therefore shown, after myKG's prompt, a block naming up to [`CONTEXT_CONCEPTS_MAX`]
@@ -25,7 +25,7 @@ use super::mykg_config::MYKG_CHUNK_TOKENS;
 use crate::knowledge::ports::{KnowledgeEntryMirror, KnowledgeVectorIndex};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{KnowledgeConceptRef, knowledge_worker_text_size};
-use rt::{LocalBoxFuture, Promise, Result, fs, path, re, sort, str16};
+use rt::{LocalBoxFuture, Promise, Result, fs, path, sort, str16};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -161,7 +161,7 @@ pub fn neighbour_context_block(entry_id: &str, view: &dyn KnowledgeLinkGraphView
         by_score.then_with(|| a.order.cmp(&b.order)).then_with(|| name_order(&a.concept.name, &b.concept.name))
     });
     concepts.truncate(CONTEXT_CONCEPTS_MAX);
-    let lines: Vec<String> = concepts.iter().map(|ranked| format!("- {}: {}", one_line(&ranked.concept.r#type), one_line(&ranked.concept.name))).collect();
+    let lines: Vec<String> = concepts.iter().map(|ranked| format!("- {}: {}", str16::one_line(&ranked.concept.r#type), str16::one_line(&ranked.concept.name))).collect();
     let head = [
         CONTEXT_HEADING,
         &"=".repeat(CONTEXT_HEADING.len()),
@@ -192,23 +192,9 @@ pub fn neighbour_context_block(entry_id: &str, view: &dyn KnowledgeLinkGraphView
     Some(block)
 }
 
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
-}
-
 /// The document a Pass 2 prompt extracts from (after its last `DOCUMENT` header), or `None`.
 pub fn document_of(user: &str) -> Option<&str> {
     user.rfind(DOCUMENT_MARKER).map(|at| &user[at + DOCUMENT_MARKER.len()..])
-}
-
-/// Whether `document` is the mirror file `mirror`, or windows of it as myKG cuts a long entry (see the header).
-pub fn document_matches(document: &str, mirror: &str) -> bool {
-    let doc = str16::trim(document);
-    if doc.is_empty() {
-        return false;
-    }
-    let text = str16::trim(mirror);
-    doc == text || is_windows_of(&str16::units(str16::trim_end(document)), &str16::units(text))
 }
 
 /// `text.indexOf(probe, from)` over units; `probe` is not empty.
@@ -272,15 +258,12 @@ fn is_windows_of(doc: &[u16], text: &[u16]) -> bool {
         // Where this window ends: the document's end, or the blank line before the next window (the run may have gone past it where the mirror has a
         // blank line too).
         let mut end = pos + run;
-        let next;
-        if end == doc.len() {
-            next = end;
-        } else {
-            let mut cut = end;
-            while doc.get(cut) == Some(&REPLACEMENT) {
-                cut += 1;
-            }
-            let separator = if doc[cut..].starts_with(&SEPARATOR) { Some(cut) } else { last_separator(doc, end) };
+        let mut next = end;
+        while doc.get(next) == Some(&REPLACEMENT) {
+            next += 1;
+        }
+        if next < doc.len() {
+            let separator = if doc[next..].starts_with(&SEPARATOR) { Some(next) } else { last_separator(doc, end) };
             let Some(separator) = separator.filter(|separator| *separator > pos) else { return false };
             end = end.min(separator);
             next = separator + SEPARATOR.len();

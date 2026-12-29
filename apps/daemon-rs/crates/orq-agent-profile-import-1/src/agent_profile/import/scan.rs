@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/import/scan.ts
 //!
-//! Agent profile imports: finding the skills and commands in a cloned or extracted tree (spec §6). The walk never follows a symlink
+//! Agent profile imports: finding the skills and commands in a cloned or extracted tree. The walk never follows a symlink
 //! (`lstat` and `Dirent` types only):
 //!
 //! - every directory up to [`SCAN_MAX_DEPTH`] levels below the root (skipping `.git`, `node_modules`, `__MACOSX`) that holds a
@@ -10,7 +10,7 @@
 //! - a candidate holding a symlink anywhere (its `SKILL.md`, a file or a folder inside the skill, a command file) is skipped with a
 //!   note, as is one whose frontmatter does not parse or whose name cannot be made valid.
 use orq_agent_profile_infra_2::agent_profile::infra::{
-    Frontmatter, FrontmatterYamlOptions, SKILL_FILE, is_valid_command_name, is_valid_skill_name, parse_markdown_document,
+    Frontmatter, FrontmatterYamlOptions, SKILL_FILE, frontmatter_description, is_valid_command_name, is_valid_skill_name, parse_markdown_document,
 };
 use orq_api_5::api_pkg::ProfileDocumentKind;
 use rt::fs::{Dirent, lstat, read_file_to_string, readdir_types};
@@ -65,11 +65,6 @@ async fn sorted_entries(dir: &str) -> rt::Result<Vec<Dirent>> {
 
 fn child_rel(rel: &str, name: &str) -> String {
     if rel.is_empty() { name.to_owned() } else { format!("{rel}/{name}") }
-}
-
-fn description(frontmatter: &Frontmatter) -> Option<String> {
-    let value = str16::trim(frontmatter.get("description")?.as_str()?);
-    (!value.is_empty()).then(|| value.to_owned())
 }
 
 /// The first symlink under `dir` (relative), or `None`; never follows one. A loop, not the recursion of TS: a poll of nested futures
@@ -175,7 +170,7 @@ impl Scanner<'_> {
             r#ref: r#ref.to_owned(),
             kind: ProfileDocumentKind::Skill,
             name,
-            description: description(&frontmatter),
+            description: frontmatter_description(&frontmatter),
             path: dir.to_owned(),
         });
         Ok(())
@@ -230,7 +225,7 @@ impl Scanner<'_> {
             r#ref: r#ref.to_owned(),
             kind: ProfileDocumentKind::Command,
             name,
-            description: description(&frontmatter),
+            description: frontmatter_description(&frontmatter),
             path: path.to_owned(),
         });
         Ok(())

@@ -173,7 +173,7 @@ export function knowledgeCountsText(status: Pick<KnowledgeStatus, "entries" | "c
 }
 
 /**
- * The automatic re-linking (phase 2 spec): "Re-linking 37/126" and its tooltip while entries are
+ * The automatic re-linking: "Re-linking 37/126" and its tooltip while entries are
  * left to re-link, else null (nothing left, or an older daemon).
  */
 export function relinkView(relink: KnowledgeStatus["relink"]): { label: string; detail: string } | null {
@@ -325,7 +325,7 @@ export function collectionFormError(
   return null;
 }
 
-/** "SEO · SaaS expert, Mobile expert" — the profiles that see a collection, or null when none does. */
+/** "SaaS expert, Mobile expert" — the profiles that see a collection, or null when none does. */
 export function collectionProfilesText(collection: Pick<KnowledgeCollectionView, "profiles">): string | null {
   return collection.profiles.length > 0 ? collection.profiles.map((p) => p.name).join(", ") : null;
 }
@@ -335,12 +335,12 @@ export function deleteCollectionMessage(collection: Pick<KnowledgeCollectionView
   const entries =
     collection.entryCount === 0
       ? "It has no entries."
-      : `Its ${plural(collection.entryCount, "entry", "entries")} lose the label; an entry with no other collection becomes Unfiled, which only Global chats see.`;
+      : `Its ${plural(collection.entryCount, "entry loses", "entries lose")} the label; an entry with no other collection becomes Unfiled, which only Global chats see.`;
   return `${entries} No entry is deleted.`;
 }
 
 // ---------------------------------------------------------------------------
-// Graphs (multiple graphs spec, "Knowledge tab")
+// Graphs
 // ---------------------------------------------------------------------------
 
 export interface GraphForm {
@@ -395,12 +395,11 @@ export function graphFileError(file: { name: string; size: number }): string | n
 
 /** "144 entries, 6 collections, 3,314 concepts": what an imported graph file brought. */
 export function importedGraphText(imported: ImportKnowledgeGraphResponse["imported"]): string {
-  const count = (n: number, one: string, many: string): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-  return [count(imported.entries, "entry", "entries"), count(imported.collections, "collection", "collections"), count(imported.concepts, "concept", "concepts")].join(", ");
+  return [plural(imported.entries, "entry", "entries"), plural(imported.collections, "collection", "collections"), plural(imported.concepts, "concept", "concepts")].join(", ");
 }
 
 // ---------------------------------------------------------------------------
-// Updating a copy from a graph file (update-from-file spec, "What the user sees")
+// Updating a copy from a graph file
 // ---------------------------------------------------------------------------
 
 /** "Updated “Main (2)”: 18 added, 6 updated, 2 removed; 12 documents of yours are being linked". */
@@ -630,7 +629,7 @@ export function patchNeedsLinking(patch: UpdateKnowledgeEntryRequest): boolean {
 export const KNOWLEDGE_KIND_SUGGESTIONS = ["post", "thread", "article", "case study", "note"] as const;
 
 // ---------------------------------------------------------------------------
-// The List view: requests, filters, results (retrieval spec, "List view (U1)")
+// The List view: requests, filters, results
 // ---------------------------------------------------------------------------
 
 /** Entries per page of the plain list. */
@@ -806,14 +805,6 @@ export function filterChipLabel(field: KnowledgeFacetField, filters: KnowledgeSe
   const values = filters[field] ?? [];
   if (values.length === 0) return FIELD_LABEL[field];
   return values.length === 1 ? `${FIELD_LABEL[field]}: ${values[0]}` : `${FIELD_LABEL[field]}: ${values.length}`;
-}
-
-/** Drop an example ("Like: …" or "Not like: …" ×); with no "more like" example left, the "less like" ones go too. */
-export function withoutExample(query: KnowledgeQuery, entryId: string): KnowledgeQuery {
-  const similarTo = query.similarTo.filter((id) => id !== entryId);
-  const unlike = similarTo.length === 0 ? [] : query.unlike.filter((id) => id !== entryId);
-  if (similarTo.length === query.similarTo.length && unlike.length === query.unlike.length) return query;
-  return { ...query, similarTo, unlike };
 }
 
 /** True when "Clear" has nothing to clear. */

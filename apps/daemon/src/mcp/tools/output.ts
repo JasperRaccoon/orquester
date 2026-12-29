@@ -1,5 +1,5 @@
-// Catalog family module `output` (Tool output: read_tool_output) — owned by plan Task 7 (unified MCP, Wave 3; design
-// 2026-10-15 §4 row 7): a content read, `chat-extras` for chat callers.
+// Catalog family module `output` (Tool output: read_tool_output) (unified MCP):
+// a content read, `chat-extras` for chat callers.
 import { z } from "zod";
 import {
   THREAD_ITEM_OUTPUT_MAX_BYTES,
@@ -12,8 +12,9 @@ import {
   type ThreadItemOutputWindowResponse,
   type ThreadItemResponse
 } from "@orquester/api/agent-chat";
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import type { DaemonApi } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { expectOk, ToolError } from "../errors.ts";
 import { requireChatSession } from "../reads.ts";
 import { clipText, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
 import { defineTool, READ_ONLY, type AnyOrquesterTool } from "../catalog/contract.ts";
@@ -32,10 +33,8 @@ type ToolOutputKind = "command-output" | "message" | "payload";
  * What an item answers, and — for a call's streamed output — the two things the host's join says about it: the call has
  * not completed (`running`: the text is its output so far), and the join passed the host's cap (`truncated`: the text
  * is its head, `THREAD_ITEM_OUTPUT_MAX_BYTES`). `truncated` also marks the part a completion's item kept of a long
- * output (`storedCommandOutput`: Codex's first 64 KiB, the end OpenCode's `bash` tool kept behind its note, the head its
- * generic cut kept before its own). Either
- * the whole `text`, which this tool windows itself, or — from a host that windows — the one `window` of a streamed
- * output the call asked for.
+ * output (`storedCommandOutput`). Either the whole `text`, which this tool windows itself, or — from a host that
+ * windows — the one `window` of a streamed output the call asked for.
  */
 type StreamFlags = { running?: true; truncated?: true };
 type ItemOutput =
@@ -48,9 +47,6 @@ type StreamedOutput = { window: ThreadItemOutputWindowResponse } | { whole: Thre
 /** The window this call reads: UTF-8 bytes of the item's text. */
 interface ByteWindow { offset: number; maxBytes: number }
 
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-
 /** A thread item as far as this tool reads one: a message with its text, or an activity with its summary. */
 function isThreadItem(value: unknown): value is ThreadItem {
   const item = asRecord(value);
@@ -58,26 +54,18 @@ function isThreadItem(value: unknown): value is ThreadItem {
 }
 
 /**
- * The streamed output of the call `itemId` belongs to, as the host joins it from the log
- * (`GET /api/sessions/:id/items/:itemId/output`), or null when there is none to read. Asked for as ONE window — this
- * call's `offset` and `maxBytes` (`?offset=&maxBytes=`) — which the host cuts from a join it keeps and extends by the
- * log's tail, so a page costs it milliseconds and ships one window, not the whole join. The offset sent stops one byte
- * past `THREAD_ITEM_OUTPUT_MAX_BYTES`: no join is longer, so the answer is the same, and a huge offset never goes out as
- * "1e+21". Until its drain-restart after a deploy, a host from before windows ignores the query (its route matches on
- * the path alone) and answers the whole join, which this tool windows itself, as it always did.
- *
- * A 404 is never an error: it is the host's own `ITEM_NOT_FOUND`, or a host that predates the route answering its
- * generic route miss (`THREAD_NOT_FOUND` "No route for GET …"), and the item's own text answers instead. Any other
- * failure keeps its code (`daemonError`); a body that is neither a window nor the whole join is INTERNAL.
+ * The host's join of the output the call of `itemId` streamed, cut to this call's window; null for a 404: no call behind
+ * the item, or a host without the route. The offset stops one past the longest join, so it never goes out as "1e+21". A
+ * host from before windows ignores the query and answers the whole join.
  */
 async function streamedOutput(api: DaemonApi, sessionId: string, itemId: string, window: ByteWindow): Promise<StreamedOutput | null> {
   const res = await api.request("GET", agentChatRoutes.itemOutput(sessionId, itemId), {
     query: { offset: String(Math.min(window.offset, THREAD_ITEM_OUTPUT_MAX_BYTES + 1)), maxBytes: String(window.maxBytes) }
   });
   if (res.status === 404) return null;
-  if (res.status >= 400) throw daemonError(res);
-  if (isThreadItemOutputWindow(res.body)) return { window: res.body };
-  const body = asRecord(res.body);
+  const answer = expectOk(res);
+  if (isThreadItemOutputWindow(answer)) return { window: answer };
+  const body = asRecord(answer);
   if (typeof body?.output !== "string" || typeof body.complete !== "boolean" || typeof body.truncated !== "boolean") {
     throw new ToolError("INTERNAL", "Expected a tool call's streamed output.");
   }
@@ -85,25 +73,15 @@ async function streamedOutput(api: DaemonApi, sessionId: string, itemId: string,
 }
 
 /**
- * An item's whole text, as the GUI's "Load full output" viewer reads an item (`readFullOutput` and `fullOutputText`,
- * packages/ui/src/lib/agent-chat/full-output.ts: steps 1, 3 and 4, by one rule, `storedCommandOutput`) and a command's
- * streamed output (step 2, which the viewer reads first for a row whose command streamed). In this order:
+ * An item's whole text, as the GUI's "Load full output" viewer reads one (packages/ui/src/lib/agent-chat/full-output.ts).
+ * In this order:
  *
- * 1. a `command_execution` activity whose own data carries output answers it whole (`storedCommandOutput`, from
- *    `commandOutputText`: the first place, in the preview's reading order, that holds output in the unslimmed item) —
- *    unless the item is stored cut (`payload.truncated`): an update, persisted already slimmed (§5.6), whose data holds
- *    only the preview, or a completion that kept only part of its output (Codex's head past 64 KiB, the end OpenCode's
- *    `bash` tool kept behind its "output truncated" note, the head OpenCode's generic cut kept of another command's);
- * 2. else a command's row naming its call (`payload.toolUseId`) — a `command_execution` activity, or a `tool.output`
- *    chunk of `command_output` — answers the call's streamed output, which is in no item's data at all (a Claude
- *    background shell's, a running command's so far), joined by the host, when the call streamed any — one window of
- *    it from a host that windows (`window`, the one this call asked for), else the whole join. Never a file change:
- *    Claude streams an Edit's or a Write's result text too (`file_change_output`, "File created successfully at: …"),
- *    which is no command's output, and its payload — the edit — is what the GUI's viewer shows;
- * 3. else a completion stored cut answers the part it kept as the command's output, `truncated` — as the GUI's viewer
- *    shows it, never as the payload's JSON and never as the whole output (an update's preview never answers here);
- * 4. else a message's text, a string payload as it is, else the payload as indented JSON, else — no payload to write —
- *    the row's summary.
+ * 1. the item's own output, when the item holds all of it (`storedCommandOutput`, which says what a cut item keeps);
+ * 2. a command's streamed output, joined by the host: a background shell's or a running command's is in no item's data.
+ *    Never a file change's: the result text an edit streams (`file_change_output`) is no command's output, and its payload
+ *    is what the viewer shows;
+ * 3. the part a completion stored cut kept, `truncated` (an update's preview never answers here);
+ * 4. a message's text, a string payload as it is, else the payload as indented JSON, else the row's summary.
  */
 async function itemOutput(api: DaemonApi, sessionId: string, item: ThreadItem, window: ByteWindow): Promise<ItemOutput> {
   if (item.kind === "message") return { kind: "message", text: item.text };
@@ -124,16 +102,10 @@ async function itemOutput(api: DaemonApi, sessionId: string, item: ThreadItem, w
       }
     }
   }
-  // What a completion stored cut kept of a long output — Codex's head, an OpenCode cut's end or head — as printed: only part of it.
   if (stored !== undefined) return { kind: "command-output", text: stored.text, truncated: true };
   if (typeof item.payload === "string") return { kind: "payload", text: item.payload };
-  let json: string | undefined;
-  try {
-    json = JSON.stringify(item.payload, null, 2);
-  } catch {
-    json = undefined;
-  }
-  return { kind: "payload", text: json ?? item.summary };
+  // A missing payload stringifies to undefined.
+  return { kind: "payload", text: JSON.stringify(item.payload, null, 2) ?? item.summary };
 }
 
 /** One ASCII byte's size once JSON.stringify has escaped it: `\"`, `\\` and `\b \t \n \f \r` take 2, any other control byte 6 (`\u00XX`). */
@@ -199,16 +171,15 @@ function windowPage(args: { itemId: string } & ByteWindow, output: { kind: "comm
   return { itemId: args.itemId, kind, text: bytes.toString("utf8", 0, kept), offset: window.offset, totalBytes, ...(end < totalBytes ? { nextOffset: end } : {}), ...flags };
 }
 
-/** A tool row's output window within `budget` bytes of result (the pre-catalog read_tool_output's answer at the full cap). */
+/** A tool row's output window within `budget` bytes of result. */
 async function toolOutput(api: DaemonApi, args: { sessionId: string; itemId: string } & ByteWindow, budget: number): Promise<Record<string, unknown>> {
   await requireChatSession(api, args.sessionId);
-  // The unslimmed item (§5.6), the GUI's "Load full output" read: `GET /api/sessions/:id/items/:itemId`.
+  // The unslimmed item, the GUI's "Load full output" read: `GET /api/sessions/:id/items/:itemId`.
   const res = await api.request("GET", agentChatRoutes.item(args.sessionId, args.itemId));
   if (res.status === 404) {
     throw new ToolError("NOT_FOUND", `No item "${clipText(args.itemId, MAX_ECHO_CHARS)}" in this session: it is gone, or it never existed. Item ids come from read_transcript — a tool row's outputItemId.`);
   }
-  if (res.status >= 400) throw daemonError(res);
-  const item = (res.body as Partial<ThreadItemResponse> | null)?.item;
+  const item = expectOk<Partial<ThreadItemResponse> | null>(res)?.item;
   if (!isThreadItem(item)) throw new ToolError("INTERNAL", "Expected a thread item.");
   const output = await itemOutput(api, args.sessionId, item, args);
   if ("window" in output) return windowPage(args, output, budget);
@@ -223,7 +194,6 @@ async function toolOutput(api: DaemonApi, args: { sessionId: string; itemId: str
   const end = windowEnd(bytes, start, args.maxBytes, budget - frame);
   return { itemId: args.itemId, kind, text: bytes.toString("utf8", start, end), offset: start, totalBytes, ...(end < totalBytes ? { nextOffset: end } : {}), ...flags };
 }
-
 
 const readToolOutput = defineTool({
   name: "read_tool_output",
@@ -241,7 +211,6 @@ const readToolOutput = defineTool({
   scope: (args, ctx) => sessionClaim(ctx, args.sessionId, { reads: "content", writes: false, self: "allow" }),
   approval: (args, ctx) => sessionCard(ctx, args.sessionId, "read a tool's output in", [{ label: "Item", value: args.itemId }]),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     if (caller.kind !== "thread") return toolOutput(api, args, MAX_RESULT_BYTES);
     const { summary, sessions } = await sessionAmongTabs(api, args.sessionId);

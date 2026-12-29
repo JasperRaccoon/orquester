@@ -74,7 +74,6 @@ export const OrquesterApp: React.FC<OrquesterAppProps> = ({
       appConfigAdapter,
       defaultUseTitlebar: defaultTitlebar
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Instant reconnect on tab/app return. Mobile browsers freeze hidden tabs and

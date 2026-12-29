@@ -35,11 +35,13 @@ pub struct PruneOptions {
     /// Entries (files, or directories in total) smaller than this are folded into their directory's `smaller` aggregate instead of being
     /// kept.
     pub min_keep_bytes: i64,
-    /// Small unreadable directories are kept anyway (so the map can flag them), up to this many per scan. Default 2000.
-    pub max_unreadable_kept: Option<i64>,
     /// Stop with this signal's reason between chunks.
     pub signal: Option<AbortSignal>,
 }
+
+/// Small unreadable directories, and the small directories that lead to them, are kept anyway (so the map can flag them), up to this many
+/// unreadable ones per scan.
+const MAX_UNREADABLE_KEPT: i64 = 2000;
 
 // ---------------------------------------------------------------------------
 // Tokenizer
@@ -498,7 +500,6 @@ struct Entry {
 
 struct GduExportBuilder {
     min_keep_bytes: i64,
-    max_unreadable_kept: i64,
     frames: Vec<Frame>,
     dirs: Vec<DirFrame>,
     /// Depth inside a value nobody needs (nested containers in an entry or the header).
@@ -517,7 +518,6 @@ impl GduExportBuilder {
     fn new(options: &PruneOptions) -> Self {
         Self {
             min_keep_bytes: options.min_keep_bytes,
-            max_unreadable_kept: options.max_unreadable_kept.unwrap_or(2000),
             frames: Vec::new(),
             dirs: Vec::new(),
             skip_depth: 0,
@@ -728,9 +728,11 @@ impl JsonHandler for GduExportBuilder {
             return Ok(());
         };
         parent.sum.add(size, apparent, dir.sum.items);
-        let keep_unreadable = dir.unreadable && self.unreadable_kept < self.max_unreadable_kept;
-        if size >= self.min_keep_bytes || keep_unreadable {
-            if size < self.min_keep_bytes {
+        let small = size < self.min_keep_bytes;
+        let keep_unreadable = small && dir.unreadable && self.unreadable_kept < MAX_UNREADABLE_KEPT;
+        // A small directory only holds kept entries when they lead to an unreadable one.
+        if !small || keep_unreadable || !dir.kept.is_empty() {
+            if keep_unreadable {
                 self.unreadable_kept += 1;
             }
             parent.kept.push(dir.into_node(size, apparent));

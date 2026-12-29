@@ -18,9 +18,10 @@ import { fileURLToPath } from "node:url";
 
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
-import type { AdapterContext } from "../../adapter.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
+import { systemClock } from "../../orchestration/runtime-seams.ts";
 import { createTestClock } from "../../orchestration/testing/fakes.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { GROK_FIXTURES_DIR } from "./fixtures.ts";
 import { createGrokAdapter } from "./index.ts";
 
@@ -29,8 +30,10 @@ const MOCK = join(dirname(fileURLToPath(import.meta.url)), "testing/mock-grok.mj
 interface ReplayRig {
   adapter: Awaited<ReturnType<typeof createGrokAdapter>>;
   events: RuntimeEvent[];
+  waitFor<T extends RuntimeEvent>(predicate: (event: RuntimeEvent) => event is T, label: string): Promise<T>;
   waitFor(predicate: (event: RuntimeEvent) => boolean, label: string): Promise<RuntimeEvent>;
   /** Wait for the `n`th event matching the predicate (1-based); `label` says what a call waits for. */
+  waitForNth<T extends RuntimeEvent>(n: number, predicate: (event: RuntimeEvent) => event is T, label: string): Promise<T>;
   waitForNth(n: number, predicate: (event: RuntimeEvent) => boolean, label: string): Promise<RuntimeEvent>;
   dispose(): Promise<void>;
 }
@@ -39,20 +42,9 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
   const cwd = await mkdtemp(join(tmpdir(), "grok-replay-"));
   const events: RuntimeEvent[] = [];
   const waiters: Array<() => void> = [];
-  const controller = new AbortController();
-  let ids = 0;
-  const context: AdapterContext = {
-    logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+  const { context, abort } = createFakeContext({
     // The registry observes the same ordered event timestamps as the host.
-    clock: { now: () => new Date(), nowIso: () => new Date().toISOString() },
-    ids: {
-      eventId: () => `e${(ids += 1)}`,
-      messageId: (prefix) => `${prefix}-${(ids += 1)}`,
-      uuid: () => `u${(ids += 1)}`
-    },
-    resolveAttachmentPath: async () => await Promise.resolve(cwd),
-    attachmentsDir: () => cwd,
-    logRawFrame: () => {},
+    clock: systemClock,
     buildEnv: () => ({
       PATH: process.env["PATH"] ?? "",
       HOME: cwd,
@@ -61,10 +53,8 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
       GROK_MOCK_REPLAY: join(GROK_FIXTURES_DIR, fixture)
     }),
     resolveBin: async () => await Promise.resolve(MOCK),
-    sessionPath: () => process.env["PATH"] ?? "",
-    tmpDir: () => cwd,
-    signal: controller.signal
-  };
+    tmpDir: () => cwd
+  });
   const adapter = await createGrokAdapter(context);
   void (async () => {
     for await (const event of adapter.events) {
@@ -74,8 +64,8 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
       }
     }
   })();
-  const waitForNth = (n: number, predicate: (event: RuntimeEvent) => boolean) =>
-    new Promise<RuntimeEvent>((resolve) => {
+  const waitForNth = <T extends RuntimeEvent>(n: number, predicate: (event: RuntimeEvent) => event is T) =>
+    new Promise<T>((resolve) => {
       const check = (): void => {
         const found = events.filter(predicate);
         if (found.length >= n) {
@@ -89,10 +79,10 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
   return {
     adapter,
     events,
-    waitFor: (predicate) => waitForNth(1, predicate),
+    waitFor: <T extends RuntimeEvent>(predicate: (event: RuntimeEvent) => event is T) => waitForNth(1, predicate),
     waitForNth,
     dispose: async () => {
-      controller.abort();
+      abort.abort();
       await adapter.stopAll();
       await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
     }
@@ -132,13 +122,10 @@ test("16 replayed: the CLI's wake after a background agent's end is a turn the a
   try {
     await start(r);
     const first = await send(r, "spawn it in the background");
-    const firstDone = (await r.waitFor(isTurnCompleted, "turn 1")) as Extract<RuntimeEvent, { type: "turn.completed" }>;
+    const firstDone = await r.waitFor(isTurnCompleted, "turn 1");
     assert.equal(firstDone.turnId, first);
 
-    const wake = (await r.waitForNth(2, isTurnCompleted, "the woken turn")) as Extract<
-      RuntimeEvent,
-      { type: "turn.completed" }
-    >;
+    const wake = await r.waitForNth(2, isTurnCompleted, "the woken turn");
     assert.notEqual(wake.turnId, first, "a turn of its own");
     assert.equal(wake.payload.state, "completed");
     assert.equal(wake.payload.tokenUsage?.inputTokens, 27_388, "the woken prompt's own usage, off its turn_completed");
@@ -163,10 +150,7 @@ test("16 replayed: the CLI's wake after a background agent's end is a turn the a
     );
 
     const second = await send(r, "poll it again");
-    const secondDone = (await r.waitForNth(3, isTurnCompleted, "turn 2")) as Extract<
-      RuntimeEvent,
-      { type: "turn.completed" }
-    >;
+    const secondDone = await r.waitForNth(3, isTurnCompleted, "turn 2");
     assert.equal(secondDone.turnId, second);
     assert.equal(secondDone.payload.state, "completed");
     const warnings = r.events
@@ -188,10 +172,7 @@ test("20 replayed: a monitor's first event wakes the agent before the prompt set
   try {
     await start(r);
     const first = await send(r, "start a monitor");
-    const done = (await r.waitForNth(4, isTurnCompleted, "the prompt and three wakes")) as Extract<
-      RuntimeEvent,
-      { type: "turn.completed" }
-    >;
+    const done = await r.waitForNth(4, isTurnCompleted, "the prompt and three wakes");
     const turns = r.events.filter(isTurnCompleted).map((event) => event.turnId);
     assert.equal(turns[0], first, "the user's turn settles first, from its own RPC result");
     assert.equal(new Set(turns).size, 4, "every wake is a turn of its own");
@@ -253,16 +234,10 @@ test("25 replayed, supervised: a subagent's own write asks on the PARENT's sessi
     const turnId = await send(r, "spawn a writer");
     const isCard = (event: RuntimeEvent): event is Extract<RuntimeEvent, { type: "request.opened" }> =>
       event.type === "request.opened";
-    const spawnCard = (await r.waitForNth(1, isCard, "the spawn's own card")) as Extract<
-      RuntimeEvent,
-      { type: "request.opened" }
-    >;
+    const spawnCard = await r.waitForNth(1, isCard, "the spawn's own card");
     // The CLI waits for the answer, and so does the replay.
     await r.adapter.respondToApproval("t1", spawnCard.requestId!, "accept");
-    const writeCard = (await r.waitForNth(2, isCard, "the child's write card")) as Extract<
-      RuntimeEvent,
-      { type: "request.opened" }
-    >;
+    const writeCard = await r.waitForNth(2, isCard, "the child's write card");
     // Supervised, the spawn itself asks first (`x.ai/tool` kind `task`): a card
     // of its own, before the subagent exists.
     assert.equal((spawnCard.payload.args as { toolCallId?: string }).toolCallId, SPAWN);
@@ -278,7 +253,7 @@ test("25 replayed, supervised: a subagent's own write asks on the PARENT's sessi
     );
     assert.equal(childCall?.agentId, SPAWN, "while the call itself is the agent's own row");
     await r.adapter.respondToApproval("t1", writeCard.requestId!, "accept");
-    const done = (await r.waitFor(isTurnCompleted, "the turn")) as Extract<RuntimeEvent, { type: "turn.completed" }>;
+    const done = await r.waitFor(isTurnCompleted, "the turn");
     assert.equal(done.turnId, turnId);
     const resolved = r.events.filter(
       (event) => event.type === "request.resolved" && event.requestId === writeCard.requestId
@@ -298,16 +273,10 @@ test("25 replayed, supervised: a subagent's own write asks on the PARENT's sessi
     // the execution for tool `spawn_subagent`") and no subagent is spawned.
     const SPAWN_2 = "call-d288c474-db56-4180-813b-74576843d412-1";
     const second = await send(r, "spawn another writer");
-    const declinedCard = (await r.waitForNth(3, isCard, "turn 2's spawn card")) as Extract<
-      RuntimeEvent,
-      { type: "request.opened" }
-    >;
+    const declinedCard = await r.waitForNth(3, isCard, "turn 2's spawn card");
     assert.equal((declinedCard.payload.args as { toolCallId?: string }).toolCallId, SPAWN_2);
     await r.adapter.respondToApproval("t1", declinedCard.requestId!, "decline");
-    const secondDone = (await r.waitForNth(2, isTurnCompleted, "turn 2")) as Extract<
-      RuntimeEvent,
-      { type: "turn.completed" }
-    >;
+    const secondDone = await r.waitForNth(2, isTurnCompleted, "turn 2");
     assert.equal(secondDone.turnId, second);
     const declined = r.events.filter(
       (event) => event.type.startsWith("task.") && (event.payload as { taskId?: string }).taskId === SPAWN_2
@@ -399,7 +368,7 @@ test("31 replayed: the host's cancel of a question is the CLI's own; a Stop's or
     const first = await send(r, "ask me");
     const asked = await r.waitForNth(1, isQuestion, "the first question");
     await r.adapter.respondToUserInput("t1", asked.requestId!, {}, { cancel: true });
-    const firstDone = (await r.waitFor(isTurnCompleted, "turn 1")) as Extract<RuntimeEvent, { type: "turn.completed" }>;
+    const firstDone = await r.waitFor(isTurnCompleted, "turn 1");
     assert.equal(firstDone.turnId, first);
     const declined = r.events.findIndex(
       (event) => event.type === "user-input.resolved" && event.requestId === asked.requestId
@@ -412,10 +381,7 @@ test("31 replayed: the host's cancel of a question is the CLI's own; a Stop's or
     const again = await r.waitForNth(2, isQuestion, "the second question");
     await r.adapter.respondToUserInput("t1", again.requestId!, {}, { cancel: true });
     await r.adapter.interruptTurn("t1");
-    const secondDone = (await r.waitForNth(2, isTurnCompleted, "turn 2")) as Extract<
-      RuntimeEvent,
-      { type: "turn.completed" }
-    >;
+    const secondDone = await r.waitForNth(2, isTurnCompleted, "turn 2");
     assert.equal(secondDone.turnId, second);
     assert.equal(secondDone.payload.state, "interrupted");
 

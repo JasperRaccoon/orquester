@@ -1,7 +1,7 @@
 /**
- * When the view leaves a drill-in on its own (§7.6): the auto-return when the
- * agent the reader is following settles (S2), and a palette search hit, which
- * only the thread's timeline can take (S5).
+ * When the view leaves a drill-in on its own: the auto-return when the
+ * agent the reader is following settles, and a palette search hit, which
+ * only the thread's timeline can take.
  */
 
 import assert from "node:assert/strict";

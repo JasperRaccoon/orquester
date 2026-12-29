@@ -7,51 +7,18 @@
  * status dot or a second disclosure, extend the one here instead.
  *
  * The motion they depend on lives in `packages/ui/src/styles/agent-chat.css`
- * (the `ac-*` utilities); the design reference that explains every value is
- * `docs/superpowers/research/2026-09-20-agent-gui/t3-6-design-language.md`.
+ * (the `ac-*`
+ * utilities).
  */
 
-export { ShimmerText, type ShimmerTextProps } from "./ShimmerText";
-export { StatusDot, type StatusDotProps, type StatusDotSize } from "./StatusDot";
-export { IndeterminateBar, type IndeterminateBarProps } from "./IndeterminateBar";
-export {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureChevron,
-  type DisclosureProps,
-  type DisclosurePanelProps,
-  type DisclosureChevronProps
-} from "./Disclosure";
-export { Kbd, type KbdProps } from "./Kbd";
-export { MeterRing, type MeterRingProps } from "./MeterRing";
-export { ElapsedTicker, type ElapsedTickerProps } from "./ElapsedTicker";
-export {
-  BannerCard,
-  type BannerCardProps,
-  type BannerVariant,
-  type BannerDensity
-} from "./BannerCard";
-export {
-  ChatIconButton,
-  type ChatIconButtonProps,
-  type ChatIconButtonSize,
-  type ChatIconButtonVariant
-} from "./ChatIconButton";
-export { CopyButton, COPY_FEEDBACK_MS, type CopyButtonProps } from "./CopyButton";
-
-export { elapsedBetween, type ElapsedStamp } from "./elapsed";
-export {
-  clampMeterPercent,
-  isMeterOverloaded,
-  meterDashOffset,
-  formatMeterPercent
-} from "./meter";
-export { shortcutKeys, isAppleLike } from "./shortcut";
-export { useVisibleAnimation, observeVisibleAnimation } from "./visible-animation";
-export {
-  TONE_TEXT,
-  TONE_FILL,
-  TONE_BAND,
-  TONE_BAND_TEXT,
-  type ChatTone
-} from "./tone";
+export { ShimmerText } from "./ShimmerText";
+export { StatusDot } from "./StatusDot";
+export { IndeterminateBar } from "./IndeterminateBar";
+export { DisclosurePanel, DisclosureChevron } from "./Disclosure";
+export { MeterRing } from "./MeterRing";
+export { ElapsedTicker } from "./ElapsedTicker";
+export { BannerCard } from "./BannerCard";
+export { ChatIconButton } from "./ChatIconButton";
+export { CopyButton, COPY_FEEDBACK_MS } from "./CopyButton";
+export { isAppleLike } from "./shortcut";
+export type { ChatTone } from "./tone";

@@ -1,7 +1,8 @@
 //! `RegExp`. `re!("pattern", "gi")` is a literal, compiled once per call site; `Regex::new` is `new RegExp(..)`.
 //!
 //! A `Regex` has no `lastIndex`: every method is a pure function of its arguments. TS loops of
-//! `while ((m = re.exec(s)))` are `for m in re.match_all(s)`; code that sets `lastIndex` passes it to `exec_at`.
+//! `while ((m = re.exec(s)))` are `for m in re.match_all(s)`; code that sets `lastIndex` passes it, as a byte
+//! offset, to `exec_from`.
 //! Positions come in both units: `start()`/`end()`/`range()` are byte offsets for slicing a Rust `&str`,
 //! `index()`/`last_index()` count UTF-16 units as JS's `m.index` and `re.lastIndex` do.
 use crate::regex_syntax;
@@ -10,7 +11,6 @@ use regex_automata::{Anchored, Input, meta};
 use regress::Match as Raw;
 use rt_core::{Error, Result};
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 use std::sync::atomic::{self, AtomicUsize};
@@ -141,24 +141,8 @@ impl Regex {
     pub fn exec<'t>(&self, s: &'t str) -> Option<Match<'t>> {
         self.scan(s, 0).next()
     }
-    /// `re.lastIndex = last_index; re.exec(s)`, `last_index` in UTF-16 units. A sticky regex matches only there.
-    pub fn exec_at<'t>(&self, s: &'t str, last_index: usize) -> Option<Match<'t>> {
-        if s.is_ascii() {
-            return if last_index > s.len() { None } else { self.scan(s, last_index).next() };
-        }
-        let byte = str16::byte_index(s, last_index);
-        let at = str16::unit_index(s, byte);
-        if at == last_index {
-            return self.scan(s, byte).next();
-        }
-        if at < last_index && byte == s.len() {
-            return None;
-        }
-        // Inside a surrogate pair.
-        if self.unicode { self.scan(s, byte).next() } else { Scan::units(self, s, last_index).next() }
-    }
-    /// `exec_at` with a byte offset (on a character boundary; one past the end finds nothing): what a tokenizer
-    /// loop should use, passing `m.end()` on.
+    /// `re.lastIndex = byte; re.exec(s)`, `byte` a byte offset (on a character boundary; one past the end finds
+    /// nothing): what a tokenizer loop should use, passing `m.end()` on. A sticky regex matches only there.
     pub fn exec_from<'t>(&self, s: &'t str, byte: usize) -> Option<Match<'t>> {
         if s.is_char_boundary(byte) { self.scan(s, byte).next() } else { None }
     }
@@ -186,19 +170,6 @@ impl Regex {
     /// `s.replace(re, (match, …) => …)`: the callback's text goes in as is, no `$` expansion.
     pub fn replace_with<R: AsRef<str>>(&self, s: &str, mut f: impl FnMut(&Match<'_>) -> R) -> String {
         self.rewrite(s, |m, out| out.push_str(f(m).as_ref()))
-    }
-    /// `replace_with` whose callback can throw.
-    pub fn try_replace_with<R: AsRef<str>>(&self, s: &str, mut f: impl FnMut(&Match<'_>) -> Result<R>) -> Result<String> {
-        let mut failed = None;
-        let out = self.rewrite(s, |m, out| {
-            if failed.is_none() {
-                match f(m) {
-                    Ok(r) => out.push_str(r.as_ref()),
-                    Err(e) => failed = Some(e),
-                }
-            }
-        });
-        failed.map_or(Ok(out), Err)
     }
     fn rewrite(&self, s: &str, mut f: impl FnMut(&Match<'_>, &mut String)) -> String {
         let mut out = String::new();
@@ -454,10 +425,6 @@ impl<'t> Match<'t> {
     /// `m.groups?.name`.
     pub fn name(&self, name: &str) -> Option<&'t str> {
         self.names.as_ref()?.iter().filter(|(n, _)| n == name).find_map(|(_, i)| self.get(*i))
-    }
-    /// `m.groups` as a map, unset groups left out.
-    pub fn groups(&self) -> HashMap<String, &'t str> {
-        self.names.iter().flat_map(|n| n.iter()).filter_map(|(n, i)| Some((n.clone(), self.get(*i)?))).collect()
     }
     /// `m.length`: the groups plus one.
     pub fn len(&self) -> usize {

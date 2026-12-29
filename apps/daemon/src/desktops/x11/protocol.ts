@@ -1,5 +1,5 @@
-// Pure encoders and decoders for the small X11 core-protocol subset the window tracker (spec
-// 2026-09-30 §6.1) and the automation engine (spec 2026-11-10 §2.2) need. Every function here is
+// Pure encoders and decoders for the small X11 core-protocol subset the window tracker
+// and the automation engine need. Every function here is
 // byte-in / byte-out so it can be tested against fixtures; the socket, sequence numbers and reply
 // matching live in ./connection.ts.
 //

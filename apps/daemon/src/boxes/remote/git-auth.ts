@@ -1,5 +1,5 @@
 /**
- * Git authentication for boxes (spec §7 "Git"; owner decision: a box never
+ * Git authentication for boxes (owner decision: a box never
  * receives a git hosting token, in any form). Two box → host entry points,
  * registered on the hub:
  *
@@ -43,6 +43,7 @@ import { parseAccountsConfig, parseWorkspacesConfig } from "@orquester/config";
 
 import { providerFor } from "../../providers/index.ts";
 import type { BoxHub, BoxRequestContext } from "../contracts.ts";
+import { errnoOf } from "./fs/errors.ts";
 
 // ---------------------------------------------------------------------------
 // Which account a box may use
@@ -152,18 +153,11 @@ export function boxGitSshTarget(account: BoxGitEndpoint): BoxGitSshTarget | null
   }
 }
 
-/** A git config value or subsection name, quoted as git's config parser reads it. */
-function gitConfigQuote(value: string): string {
-  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-
 /** The box's git configuration for an account: SSH only, with the host keys it may trust. */
 export interface BoxGitConfig {
   target: BoxGitSshTarget;
   /** In order, for `git config --global --add <key> <value>`: the `url.<ssh>.insteadOf <https>` rewrites. */
   entries: { key: string; value: string }[];
-  /** The same entries as gitconfig text (a file for `[include] path = …`, or appended to `~/.gitconfig`). */
-  gitconfig: string;
   /**
    * known_hosts content for the box: the git host's keys from `knownHosts` (and Orquester's pins
    * for github.com), nothing for any other host. Empty when the host knows none — the box then
@@ -181,8 +175,7 @@ export function boxGitConfig(account: BoxGitEndpoint, knownHosts: string): BoxGi
   const target = boxGitSshTarget(account);
   if (!target) return null;
   const entries = target.httpsPrefixes.map((prefix) => ({ key: `url.${target.sshBase}.insteadOf`, value: prefix }));
-  const gitconfig = `[url ${gitConfigQuote(target.sshBase)}]\n${target.httpsPrefixes.map((prefix) => `\tinsteadOf = ${gitConfigQuote(prefix)}\n`).join("")}`;
-  return { target, entries, gitconfig, knownHosts: knownHostsText(target, knownHosts) };
+  return { target, entries, knownHosts: knownHostsText(target, knownHosts) };
 }
 
 /**
@@ -466,18 +459,13 @@ export function parseSshPrivateKey(text: string): { type: SshKeyType; key: KeyOb
 
 /**
  * The identity of an account: its public key (from the account record) and
- * private key (from `keyPath`). Null when the account has no usable key or the
- * key file does not match the public key it advertises.
+ * private key (from `keyPath`). Null when the account advertises no usable key
+ * or the key file does not match it; rejects when the file cannot be read or parsed.
  */
 export async function loadAccountIdentity(account: Pick<BoxGitAccount, "publicKey" | "keyPath">): Promise<SshIdentity | null> {
   const advertised = publicKeyBlob(account.publicKey);
   if (!advertised || (advertised.type !== "ssh-ed25519" && advertised.type !== "ssh-rsa")) return null;
-  let parsed: ReturnType<typeof parseSshPrivateKey>;
-  try {
-    parsed = parseSshPrivateKey(await readFile(account.keyPath, "utf8"));
-  } catch {
-    return null;
-  }
+  const parsed = parseSshPrivateKey(await readFile(account.keyPath, "utf8"));
   if (parsed.type !== advertised.type) return null;
   if (parsed.publicBlob !== null && !parsed.publicBlob.equals(advertised.blob)) return null;
   return { type: parsed.type, blob: advertised.blob, comment: advertised.comment, key: parsed.key };
@@ -629,12 +617,12 @@ export function parseUserauthRequest(data: Buffer): UserauthRequest | null {
   }
 }
 
-/** Whether a request's signature algorithm is the one this key and the request's flags produce. */
-function algorithmMatches(identity: SshIdentity, algorithm: string, flags: number): boolean {
-  if (identity.type === "ssh-ed25519") return algorithm === "ssh-ed25519";
-  if (flags & SSH_AGENT_RSA_SHA2_512) return algorithm === "rsa-sha2-512";
-  if (flags & SSH_AGENT_RSA_SHA2_256) return algorithm === "rsa-sha2-256";
-  return algorithm === "ssh-rsa";
+/** The signature algorithm this key and a request's flags produce, and its hash (null: the key's own). */
+function signatureAlgorithm(identity: SshIdentity, flags: number): { algorithm: string; hash: string | null } {
+  if (identity.type === "ssh-ed25519") return { algorithm: "ssh-ed25519", hash: null };
+  if (flags & SSH_AGENT_RSA_SHA2_512) return { algorithm: "rsa-sha2-512", hash: "sha512" };
+  if (flags & SSH_AGENT_RSA_SHA2_256) return { algorithm: "rsa-sha2-256", hash: "sha256" };
+  return { algorithm: "ssh-rsa", hash: "sha1" };
 }
 
 function frame(type: number, body: Buffer = Buffer.alloc(0)): Buffer {
@@ -643,11 +631,7 @@ function frame(type: number, body: Buffer = Buffer.alloc(0)): Buffer {
 
 /** One signature by `identity` (RSA: the hash the `rsa-sha2-*` flags ask for). */
 export function signForAgent(identity: SshIdentity, data: Buffer, flags: number): Buffer {
-  if (identity.type === "ssh-ed25519") {
-    return Buffer.concat([sshString("ssh-ed25519"), sshString(cryptoSign(null, data, identity.key))]);
-  }
-  const [algorithm, hash] =
-    flags & SSH_AGENT_RSA_SHA2_512 ? ["rsa-sha2-512", "sha512"] : flags & SSH_AGENT_RSA_SHA2_256 ? ["rsa-sha2-256", "sha256"] : ["ssh-rsa", "sha1"];
+  const { algorithm, hash } = signatureAlgorithm(identity, flags);
   return Buffer.concat([sshString(algorithm), sshString(cryptoSign(hash, data, identity.key))]);
 }
 
@@ -692,7 +676,7 @@ export class SshAgentSession {
     const request = parseUserauthRequest(data);
     if (!request) return frame(SSH_AGENT_FAILURE);
     if (!request.user.equals(Buffer.from(policy.user, "utf8"))) return frame(SSH_AGENT_FAILURE);
-    if (!request.keyBlob.equals(policy.identity.blob) || !algorithmMatches(policy.identity, request.algorithm, flags)) return frame(SSH_AGENT_FAILURE);
+    if (!request.keyBlob.equals(policy.identity.blob) || request.algorithm !== signatureAlgorithm(policy.identity, flags).algorithm) return frame(SSH_AGENT_FAILURE);
     if (this.binding) {
       if (!request.sessionId.equals(this.binding.sessionId)) return frame(SSH_AGENT_FAILURE);
       if (request.hostKey && !request.hostKey.equals(this.binding.hostKey)) return frame(SSH_AGENT_FAILURE);
@@ -738,7 +722,8 @@ export class SshAgentSession {
 
 /**
  * Serve the agent protocol on one stream (one box-side agent connection).
- * The policy is resolved once, on the first request; requests are answered in
+ * The policy is resolved once, on the first request (its failure goes to
+ * `onError` and leaves an agent without an identity); requests are answered in
  * order. An oversized frame ends the stream.
  */
 export function serveSshAgent(stream: Duplex, resolvePolicy: () => Promise<SshAgentPolicy | null>, onError?: (error: unknown) => void): void {
@@ -803,7 +788,7 @@ export function registerBoxGitAuth(hub: Pick<BoxHub, "handle" | "handleChannel">
     serveSshAgent(
       stream,
       () => boxAgentPolicy(context, deps),
-      (error) => deps.logger?.warn("box ssh-agent key load failed", { boxId: context.boxId, error: error instanceof Error ? error.name : "error" })
+      (error) => deps.logger?.warn("box ssh-agent key load failed", { boxId: context.boxId, error: errnoOf(error) ?? (error instanceof Error ? error.name : "error") })
     );
   });
 }

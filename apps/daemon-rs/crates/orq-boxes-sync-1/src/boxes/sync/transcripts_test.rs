@@ -4,14 +4,10 @@ use super::*;
 use rt::fs::{MkdirOptions, sync as fs};
 use rt::path::join;
 use rt::stream::Readable;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write as put};
 use rt::uri::encode_uri_component;
 use serde_json::json;
 
-fn put(path: &str, content: &str) {
-    mkdir(&path::dirname(path));
-    fs::write_file(path, content).unwrap();
-}
 fn read(path: &str) -> String {
     fs::read_file_to_string(path).unwrap()
 }
@@ -427,6 +423,108 @@ async fn windows_folder_name() {
     }
 }
 
+/// a cwd name over 200 characters keeps the box's hashed folder name, away from another project with the same prefix
+#[rt::test]
+async fn long_cwd_name() {
+    let f = fixture_with(None, |cwd| IndexMap::from([(cwd.to_owned(), format!("/private{cwd}"))]));
+    let cwd = join(&[&f.cwd, &"x".repeat(200)]);
+    let prefix = claude_project_dir_name(&cwd)[..200].to_owned();
+    let real_prefix = claude_project_dir_name(&format!("/private{cwd}"))[..200].to_owned();
+    let (mapped_name, real_name, other) = (format!("{prefix}-1dz4k7q"), format!("{prefix}-9w0e2rb"), format!("{prefix}-other"));
+    put(&join(&[&f.shared, &other, "o1.jsonl"]), &line(9));
+    let mapped = f.local(&[&f.home, "projects", &mapped_name, "s1.jsonl"]);
+    let real = f.local(&[&f.home, "projects", &format!("{real_prefix}-9w0e2rb"), "s2.jsonl"]);
+    put(&mapped, &line(1));
+    put(&real, &line(2));
+    let requests = ["s1", "s2"].map(|id| TranscriptRequest { cwd: cwd.clone(), ..f.claude(Some(id)) });
+    for request in &requests {
+        f.pull(request).await;
+    }
+    let mut folders = fs::readdir(&f.shared).unwrap();
+    folders.sort();
+    assert_eq!(folders, [mapped_name.clone(), real_name.clone(), other]);
+    assert_eq!(read(&join(&[&f.shared, &mapped_name, "s1.jsonl"])), line(1));
+    assert_eq!(read(&join(&[&f.shared, &real_name, "s2.jsonl"])), line(2));
+
+    // A fresh box gets each session back where its CLI had it.
+    fs::rm(&f.local(&[&f.home, "projects"]), RmOptions::RECURSIVE_FORCE).unwrap();
+    for request in &requests {
+        f.push(request).await;
+    }
+    assert_eq!(read(&mapped), line(1));
+    assert_eq!(read(&real), line(2));
+}
+
+/// a short box name for a cwd over 200 characters mirrors into the host folder that already holds the session
+#[rt::test]
+async fn long_cwd_name_with_a_short_box_name() {
+    let f = fixture_with(None, |cwd| IndexMap::from([(cwd.to_owned(), "/p".to_owned())]));
+    let long = "x".repeat(190);
+    let cwd = join(&[&f.cwd, &long]);
+    let prefix = claude_project_dir_name(&cwd)[..200].to_owned();
+    let (own, other) = (format!("{prefix}-1dz4k7q"), format!("{prefix}-other"));
+    let box_dir = f.local(&[&f.home, "projects", &claude_project_dir_name(&format!("/p/{long}"))]);
+    put(&join(&[&f.shared, &own, "s1.jsonl"]), &line(1));
+    put(&join(&[&f.shared, &other, "o1.jsonl"]), &line(9));
+    put(&join(&[&box_dir, "s1.jsonl"]), &lines(&[1, 2]));
+    let request = |id: &str| TranscriptRequest { cwd: cwd.clone(), ..f.claude(Some(id)) };
+    f.pull(&request("s1")).await;
+    let mut folders = fs::readdir(&f.shared).unwrap();
+    folders.sort();
+    assert_eq!(folders, [own.clone(), other]);
+    assert_eq!(read(&join(&[&f.shared, &own, "s1.jsonl"])), lines(&[1, 2]));
+
+    // No host folder holds this one.
+    put(&join(&[&box_dir, "s2.jsonl"]), &line(3));
+    f.pull(&request("s2")).await;
+    assert_eq!(fs::readdir(&f.shared).unwrap().len(), 3);
+}
+
+/// a pull fails when a dir of the session is closed to the box's agent; the rest is mirrored
+#[rt::test]
+async fn closed_session_dir_fails_the_pull() {
+    let f = fixture();
+    let folder = claude_project_dir_name(&f.cwd);
+    let subagents = join(&[&f.home, "projects", &folder, "s1", "subagents"]);
+    put(&f.local(&[&f.home, "projects", &folder, "s1.jsonl"]), &line(1));
+    put(&f.local(&[&subagents, "agent-a.jsonl"]), &line(9));
+    let (request, denied) = (f.connection.request.borrow().clone(), subagents.clone());
+    f.connection.request.replace(Rc::new(move |method, params, options| {
+        if method == "fs.readdir" && params["path"] == *denied {
+            return Box::pin(async { Err(Error::new("permission denied").with_code("EACCES")) });
+        }
+        request(method, params, options)
+    }));
+    let error = f.sync.pull_after_turn("b1", &f.claude(Some("s1")), signal()).await.unwrap_err();
+    assert_eq!(error.message(), format!("the box's agent may not read {subagents}"));
+    assert_eq!(read(&join(&[&f.shared, &folder, "s1.jsonl"])), line(1));
+}
+
+/// a file the box's agent may not stat keeps the host's copy and fails the pull
+#[rt::test]
+async fn a_file_that_cannot_be_statted_keeps_the_hosts_copy() {
+    let f = fixture();
+    let dir = join(&[&f.home, "projects", &claude_project_dir_name(&f.cwd), "s1", "tool-results"]);
+    let file = join(&[&dir, "r1.txt"]);
+    put(&f.connection.local(&file), "result");
+    f.sync.pull_after_turn("b1", &f.claude(Some("s1")), signal()).await.unwrap();
+    let ask = f.connection.request.borrow().clone();
+    f.connection.request.replace(Rc::new(move |method, params, options| {
+        let refused = method == "fs.readdir" && params["path"] == *dir;
+        let answer = ask(method, params, options);
+        Box::pin(async move {
+            let mut answer = answer.await?;
+            for entry in answer.as_array_mut().filter(|_| refused).into_iter().flatten() {
+                (entry["size"], entry["mtimeMs"], entry["closed"]) = (0.into(), 0.into(), true.into());
+            }
+            Ok(answer)
+        })
+    }));
+    let error = f.sync.pull_after_turn("b1", &f.claude(Some("s1")), signal()).await.unwrap_err();
+    assert_eq!(error.message(), format!("the box's agent may not read {file}"));
+    assert_eq!(read(&file), "result");
+}
+
 /// Codex: rollouts of the thread mirror by tail; nothing else under the home moves
 #[rt::test]
 async fn codex_rollouts() {
@@ -498,7 +596,7 @@ async fn opencode_export_import() {
     rt::process::exec_file_sync("/bin/sh", &["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh", &script], input).unwrap();
     let hub = fake_box_hub([f.connection.clone() as Rc<dyn BoxConnection>]);
     let mut options = BoxTranscriptSyncOptions::new(join(&[&f.base, "app"]), hub);
-    options.opencode = Some(OpencodeSyncOptions { box_command: Some(script), ..Default::default() });
+    options.opencode = Some(OpencodeSyncOptions { box_command: Some(script), host_command: None });
     options.run_host = Some(host_opencode(&f.imports, json!([])));
     let sync = BoxTranscriptSyncService::new(options);
     let config = join(&[&f.base, "cfg"]);
@@ -610,18 +708,18 @@ async fn traversal_names(session_ref: Option<&str>) {
     rt::sort::sort(&mut expected);
     assert_eq!(mirrored, expected);
 }
-/// S1: a box listing with traversal names never writes outside the session dir (sessionRef s1)
+/// a box listing with traversal names never writes outside the session dir (sessionRef s1)
 #[rt::test]
 async fn traversal_names_of_a_session() {
     traversal_names(Some("s1")).await;
 }
-/// S1: a box listing with traversal names never writes outside the session dir (sessionRef null)
+/// a box listing with traversal names never writes outside the session dir (sessionRef null)
 #[rt::test]
 async fn traversal_names_of_any_session() {
     traversal_names(None).await;
 }
 
-/// S1: host symlinks below the session dir are never followed (dirs, and appends to a linked file)
+/// host symlinks below the session dir are never followed (dirs, and appends to a linked file)
 #[rt::test]
 async fn host_symlinks_not_followed() {
     let f = fixture();
@@ -640,7 +738,7 @@ async fn host_symlinks_not_followed() {
     assert!(!f.warnings.0.borrow().is_empty(), "the refusals are logged");
 }
 
-/// S1: a session id that is not a plain name is refused
+/// a session id that is not a plain name is refused
 #[rt::test]
 async fn session_id_must_be_plain() {
     let f = fixture();
@@ -653,7 +751,7 @@ async fn session_id_must_be_plain() {
     }
 }
 
-/// S1: transcripts never land inside the daemon's deny roots
+/// transcripts never land inside the daemon's deny roots
 #[rt::test]
 async fn deny_roots_hold() {
     let f = fixture();
@@ -677,7 +775,7 @@ async fn box_temp_files_skipped() {
     assert_eq!(fs::readdir(&join(&[&f.host_dir(), "s1", "tool-results"])).unwrap(), ["r1.txt"]);
 }
 
-/// C9: a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead
+/// a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead
 #[rt::test]
 async fn resume_keeps_box_ahead() {
     let f = fixture();
@@ -709,7 +807,7 @@ async fn resume_keeps_box_ahead() {
     assert!(f.warned("diverged"), "{:?}", f.warnings.0);
 }
 
-/// C9: a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced
+/// a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced
 #[rt::test]
 async fn resume_keeps_changed_whole_file() {
     let f = fixture();

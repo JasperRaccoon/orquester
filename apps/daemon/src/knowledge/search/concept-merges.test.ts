@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import type { KnowledgeConceptMergeRecord } from "@orquester/config";
+import type { KnowledgeConceptMergeRecord, KnowledgeConceptMergeRejection } from "@orquester/config";
 import { EMBEDDING_MODEL_ID } from "../install/pins.ts";
 import {
   type ConceptMergeThresholds,
@@ -62,6 +62,18 @@ test("the rule: same type, the merge bar, and the name guards", () => {
   assert.equal(ok("Om Patel", "om  patel", "Person"), null);
   assert.equal(ok("Om Patel", "Om Patel Jr", "Person"), "person");
   assert.equal(ok("KCodes7777", "person-personkcodes7777", "Person"), "person");
+});
+
+test("the rule reads names in any script, and the marks that tell two of them apart", () => {
+  const ok = (a: string, b: string, type = "Tactic") => conceptMergeRefusal(T(a, type), T(b, type), 0.95, BARS);
+  assert.equal(ok("Реклама у блогеров", "реклама  у блогеров"), null);
+  assert.equal(ok("Реклама у блогеров", "Отзывы в магазине"), "lexical");
+  assert.equal(ok("広告", "広告"), null);
+  assert.equal(ok("バス", "パス"), "lexical", "only the voicing mark differs");
+  assert.equal(ok("Иван Петров", "ИВАН ПЕТРОВ", "Person"), null);
+  assert.equal(ok("Иван Петров", "Мария Орлова", "Person"), "person");
+  assert.equal(ok("राम", "रमा", "Person"), "person", "only the place of a vowel sign differs");
+  assert.equal(conceptBacks(T("Прогрев нового аккаунта"), T("Прогрев нового аккаунта перед публикацией"), 0.95, BARS), true);
 });
 
 test("numbers and item marks are read from names", () => {
@@ -177,6 +189,23 @@ test("a pair a check confirmed is merged again after myKG renamed its concepts, 
   assert.deepEqual(merges[0]!.merged, ["obligation-confidencialidad"]);
 });
 
+test("an undone merge stays undone after myKG renamed its concepts' ids, checked pair or not", async () => {
+  const concepts = [c("tactic-go-to-market", "Go to market"), c("tactic-launch-plan", "Launch plan"), c("tactic-trial-new", "Card-required trial"), c("tactic-trials-new", "Card-required trials"), c("tactic-cold-e-mail", "Cold e-mail"), c("tactic-cold-email-2", "Cold E-mail")];
+  const vectors = new Map(concepts.map((concept, i) => [concept.id, i < 4 ? around(i < 2 ? 0.1 + i : 1, 2) : around(0, 4)]));
+  const checked = [{ a: "tactic-gotomarket", b: "tactic-launchplan", similarity: 0.9, keep: null, type: "Tactic", nameA: "Go-to-market", nameB: "Launch plan" }];
+  const rejected: KnowledgeConceptMergeRejection[] = [
+    // Undone by a build that stored no names: they come from the pair's check.
+    { id: "cm_checked", type: "Tactic", concepts: ["tactic-gotomarket", "tactic-launchplan"], rejectedAt: "t" },
+    { id: "cm_rule", type: "Tactic", concepts: ["tactic-trial", "tactic-trials"], names: ["Card-required trial", "Card-required trials"], rejectedAt: "t" },
+    // Two spellings of one name: each new concept answers to both.
+    { id: "cm_spelling", type: "Tactic", concepts: ["tactic-e", "tactic-e-2"], names: ["Cold e-mail", "Cold E-mail"], rejectedAt: "t" }
+  ];
+  const plan = async (undone: KnowledgeConceptMergeRejection[]) =>
+    (await planConceptMerges({ concepts, vectors, thresholds: BARS, existing: [], rejected: undone, checked, now: "now", pause: noPause })).merges;
+  assert.equal((await plan([])).length, 3);
+  assert.deepEqual(await plan(rejected), []);
+});
+
 test("a merge that grows becomes a new merge replacing the old one", async () => {
   const concepts = [c("tactic-a", "Warm up TikTok account", 3), c("tactic-b", "Warm up the TikTok account"), c("tactic-c", "Warm up TikTok accounts")];
   const vectors = new Map(concepts.map((concept) => [concept.id, around(1, 1)]));
@@ -242,7 +271,7 @@ async function coordinator(t: TestContext, options: { file?: unknown; thresholds
     changes,
     all: knowledgeScope({ kind: "all" }, [A, B]),
     profile: knowledgeScope({ kind: "collections", ids: [A] }, [A, B]),
-    readFile: async () => JSON.parse(await readFile(path, "utf8")) as { merges: KnowledgeConceptMergeRecord[]; rejected: { id: string; concepts: string[] }[] }
+    readFile: async () => JSON.parse(await readFile(path, "utf8")) as { merges: KnowledgeConceptMergeRecord[]; rejected: KnowledgeConceptMergeRejection[] }
   };
 }
 
@@ -297,8 +326,8 @@ test("list is scoped; undo takes the merge apart, records it as rejected, and it
   assert.equal(h.merges.count(), 1);
   const file = await h.readFile();
   assert.deepEqual(
-    file.rejected.map((r) => [r.id, r.concepts]),
-    [[warmUp.id, ["tactic-warm-up", "tactic-warm-up-the"]]]
+    file.rejected.map((r) => [r.id, r.concepts, r.names]),
+    [[warmUp.id, ["tactic-warm-up", "tactic-warm-up-the"], ["Warm up TikTok account", "Warm up the TikTok account"]]]
   );
   // Another load and plan: still apart.
   await loadGraph(h.graph, [...NODES, node("tactic-annual-2", "The annual billing discount", [`${eB}.md`])]);
@@ -310,7 +339,8 @@ test("list is scoped; undo takes the merge apart, records it as rejected, and it
 test("merges from the file apply before the first load; stale ones stay on disk; no calibrated model, no new merges", async (t) => {
   const record = { id: "cm_file", type: "tactic", into: "tactic-annual", merged: ["tactic-alternatives"], similarity: 0.95, createdAt: "t", extra: 1 };
   const stale = { id: "cm_stale", type: "tactic", into: "tactic-gone", merged: ["tactic-alternative"], similarity: 0.95, createdAt: "t" };
-  const h = await coordinator(t, { file: { version: 1, merges: [record, stale], rejected: [], future: true }, thresholds: null });
+  const file = { version: 1, merges: [record, stale], rejected: [], future: true };
+  const h = await coordinator(t, { file, thresholds: null });
   await h.merges.start();
   await loadGraph(h.graph, NODES);
   await h.merges.idle();
@@ -320,6 +350,7 @@ test("merges from the file apply before the first load; stale ones stay on disk;
   );
   assert.equal(h.graph.hasConcept("tactic-warm-up-the"), true, "no thresholds for the model: nothing new is merged");
   assert.deepEqual(h.graph.concept("tactic-annual", h.all)!.similarConcepts, []);
+  assert.deepEqual(await h.readFile(), file);
 });
 
 test("a newer build's file is left alone: nothing applies, nothing is written, undo refuses", async (t) => {
@@ -329,8 +360,21 @@ test("a newer build's file is left alone: nothing applies, nothing is written, u
   await loadGraph(h.graph, NODES);
   await h.merges.idle();
   assert.equal(h.merges.count(), 0);
+  assert.equal(await h.merges.undo("cm_x", h.all), false);
   assert.equal(await readFile(h.path, "utf8"), raw);
   assert.ok(h.logger.lines.some((line) => line.includes("newer version")));
+});
+
+test("a file that cannot be read is not written over: nothing is merged", async (t) => {
+  const h = await coordinator(t);
+  // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+  await symlink(h.path, h.path);
+  await h.merges.start();
+  await loadGraph(h.graph, NODES);
+  await h.merges.idle();
+  assert.equal(h.merges.count(), 0);
+  assert.equal(await readlink(h.path), h.path);
+  assert.ok(h.logger.lines.some((line) => /concept-merges\.json could not be read.*ELOOP/.test(line)));
 });
 
 test("an unreadable file is moved aside and merging starts afresh", async (t) => {
@@ -407,5 +451,7 @@ test("backing: a compound claim whose main steps other entries' claims say", () 
   assert.deepEqual(compoundBacking(compound, [reset, { ...buy, entryIds: ["ke_jason"] }], 0.85), [], "a claim on the same entry backs nothing");
   assert.deepEqual(compoundBacking(compound, [reset, { ...buy, similarity: 0.8 }], 0.85), [], "far by concept vector");
   assert.deepEqual(compoundBacking({ name: "Post twice a day, then once a day", entryIds: ["ke_p"] }, [other("t-3x", "Post 3x a day on 5 accounts")], 0.85), [], "twice is a number");
+  const inject = { name: "Use constructor injection and factory reset the iPhone", entryIds: ["ke_p"] };
+  assert.deepEqual(compoundBacking(inject, [reset, other("t-property", "Use property injection")], 0.85), [], "constructor is a word, not a number");
   assert.deepEqual(compoundBacking({ name: "Factory reset the iPhone", entryIds: ["ke_p"] }, [reset], 0.85), [], "not compound");
 });

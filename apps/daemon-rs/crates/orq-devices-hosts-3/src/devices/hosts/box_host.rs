@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/hosts/box-host.ts: box device hosts (devices spec §6.3), Macs running iOS simulators, reached through
+//! Port of apps/daemon/src/devices/hosts/box-host.ts: box device hosts, Macs running iOS simulators, reached through
 //! the box service (`BoxConnection`; no SSH). Two kinds:
 //!
 //! - **Rented** (`kind: "box"`): a box with purpose `device-host` (`thread_id: None`) the factory rents in `provision` from Settings →
@@ -28,7 +28,8 @@
 //! (`box/win32_android_host.rs`, `box:<boxId>`); its probe names a WHPX that is off. Its video goes through the daemon's hub proxy: it gets
 //! no direct stream gate (the gate's scripts and Tailscale lookup are POSIX-only).
 use super::r#box::android_host::{BoxAndroidHost, BoxAndroidHostDeps, BoxAndroidOs};
-use super::r#box::win32_android_host::{BoxWindowsAndroidHost, BoxWindowsAndroidHostDeps};
+use super::r#box::android_host_base::BoxAndroidHostBaseDeps;
+use super::r#box::win32_android_host::BoxWindowsAndroidHost;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -47,11 +48,14 @@ use orq_devices_1::devices::host::{
 };
 use orq_devices_2::devices::toolchain::DeviceToolchain;
 use orq_devices_3::devices::machine_access::{DeviceMachineAccess, byo_runs_devices, machine_id_of_box};
-use orq_devices_hosts_1::devices::hosts::r#box::android_remote::android_rental_spec;
+use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{android_rental_spec, box_android_root};
+use orq_devices_hosts_1::devices::hosts::r#box::remote::remote_layout;
 use orq_devices_hosts_1::devices::hosts::r#box::rental::{DeviceHostRentalSpec, DeviceHostSpend, device_host_spend, ios_rental_spec, rental_needs_approval};
-use orq_devices_hosts_2::devices::direct::machine_gate::{DirectStreamActivity, DirectStreamGate, DirectStreamGateDeps, DirectStreamGateTiming};
+use orq_devices_hosts_2::devices::direct::machine_gate::{DirectStreamActivity, DirectStreamGate, DirectStreamGateDeps};
+use orq_devices_hosts_2::devices::hosts::r#box::android_darwin::mac_android_root;
 use orq_devices_hosts_2::devices::hosts::r#box::host::{BoxDeviceHost, BoxDeviceHostDeps};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::{MachineDeviceLoad, NO_LOAD};
+use orq_root_1::abortable::abortable;
 use rt::abort::{AbortController, AbortSignal};
 use rt::console::Logger;
 use rt::events::Subscription;
@@ -337,6 +341,7 @@ pub fn create_box_host_factory(deps: BoxHostDeps) -> Rc<dyn DeviceHostFactory> {
         hosts: RefCell::default(),
         idle_since: RefCell::default(),
         loads: RefCell::default(),
+        stopping: RefCell::default(),
         unsubscribers: RefCell::default(),
         ctx: RefCell::default(),
         sweep_timer: RefCell::default(),
@@ -359,6 +364,8 @@ struct BoxHostFactory {
     idle_since: RefCell<IndexMap<String, i64>>,
     /// What each host held when last looked at (host id → devices): a change tells its machine's other host.
     loads: RefCell<IndexMap<String, i64>>,
+    /// What hosts that went still stop on their machines, by host id: a new host with that id prepares after it.
+    stopping: RefCell<IndexMap<String, Promise<rt::Result<()>>>>,
     unsubscribers: RefCell<Vec<Subscription>>,
     ctx: RefCell<Option<Rc<dyn DeviceHostFactoryContext>>>,
     sweep_timer: RefCell<Option<Timer>>,
@@ -501,9 +508,16 @@ impl BoxHostFactory {
             let (this, host_id) = (self.rc(), host_id.clone());
             Rc::new(move || this.ctx().map(|ctx| ctx.active_leases(&host_id)).unwrap_or_default())
         };
-        let host = if own && role.platform == DevicePlatform::Android && is_windows_record(record) {
-            // No direct stream gate on Windows: its video goes through the daemon's hub proxy.
-            BoxHost::Windows(BoxWindowsAndroidHost::new(BoxWindowsAndroidHostDeps {
+        let android = role.platform == DevicePlatform::Android;
+        let windows = own && android && is_windows_record(record);
+        // The owner's machines stream to the owner's viewer directly when it can reach them. No direct stream gate on Windows: its video goes
+        // through the daemon's hub proxy.
+        let direct_gate = (own && !windows).then(|| self.direct_gate(record, &host_id, role.platform, connection.clone()));
+        let destroy_box = (kind == DeviceHostKind::Box).then(|| self.destroy_box_of(&box_id));
+        let predecessor = self.stopping.borrow().get(&host_id).cloned();
+        let sibling_load = mac.then(|| self.sibling_load(&box_id, &host_id));
+        let host = if android {
+            let base = BoxAndroidHostBaseDeps {
                 box_id,
                 label,
                 app_dir,
@@ -513,48 +527,34 @@ impl BoxHostFactory {
                 settings,
                 active_leases,
                 logger,
-            }))
-        } else {
-            // The owner's machines stream to the owner's viewer directly when it can reach them (tailnet machines spec §4.5).
-            let direct_gate = own.then(|| self.direct_gate(&box_id, &host_id, role.platform, connection.clone()));
-            let destroy_box = (kind == DeviceHostKind::Box).then(|| self.destroy_box_of(&box_id));
-            let sibling_load = mac.then(|| self.sibling_load(&box_id, &host_id));
-            if role.platform == DevicePlatform::Android {
-                BoxHost::Android(BoxAndroidHost::new(BoxAndroidHostDeps {
-                    box_id,
-                    kind,
-                    label,
-                    app_dir,
-                    toolchain,
-                    record: record_now,
-                    connection,
-                    settings,
-                    active_leases,
-                    destroy_box,
-                    logger,
-                    os: mac.then_some(BoxAndroidOs::Darwin),
-                    host_id: mac.then(|| host_id.clone()),
-                    sibling_load,
-                    direct_gate,
-                }))
+                direct_gate,
+                predecessor,
+            };
+            if windows {
+                BoxHost::Windows(BoxWindowsAndroidHost::new(base))
             } else {
-                BoxHost::Ios(BoxDeviceHost::new(BoxDeviceHostDeps {
-                    box_id,
-                    kind,
-                    label,
-                    app_dir,
-                    toolchain,
-                    record: record_now,
-                    connection,
-                    settings,
-                    active_leases,
-                    destroy_box,
-                    logger,
-                    fetch: self.deps.fetch.clone(),
-                    sibling_load,
-                    direct_gate,
-                }))
+                let os = mac.then_some(BoxAndroidOs::Darwin);
+                let host_id = mac.then(|| host_id.clone());
+                BoxHost::Android(BoxAndroidHost::new(BoxAndroidHostDeps { base, kind, destroy_box, os, host_id, sibling_load }))
             }
+        } else {
+            BoxHost::Ios(BoxDeviceHost::new(BoxDeviceHostDeps {
+                box_id,
+                kind,
+                label,
+                app_dir,
+                toolchain,
+                record: record_now,
+                connection,
+                settings,
+                active_leases,
+                destroy_box,
+                logger,
+                fetch: self.deps.fetch.clone(),
+                sibling_load,
+                direct_gate,
+                predecessor,
+            }))
         };
         self.hosts.borrow_mut().insert(host_id, host.clone());
         self.watch_load(&host);
@@ -564,8 +564,9 @@ impl BoxHostFactory {
         host
     }
 
-    fn direct_gate(&self, box_id: &str, host_id: &str, platform: DevicePlatform, connection: Rc<dyn Fn() -> Option<Rc<dyn BoxConnection>>>) -> Rc<DirectStreamGate> {
-        let (named, known, of_name, of_id) = (self.rc(), self.rc(), box_id.to_owned(), box_id.to_owned());
+    fn direct_gate(&self, record: &StoredBox, host_id: &str, platform: DevicePlatform, connection: Rc<dyn Fn() -> Option<Rc<dyn BoxConnection>>>) -> Rc<DirectStreamGate> {
+        let (named, known, of_name, of_id) = (self.rc(), self.rc(), record.id.clone(), record.id.clone());
+        let (provider, mac) = (record.provider.clone(), is_mac_record(record));
         DirectStreamGate::new(DirectStreamGateDeps {
             host_id: host_id.to_owned(),
             machine_name: Rc::new(move || {
@@ -574,9 +575,14 @@ impl BoxHostFactory {
             }),
             machine_id: Rc::new(move || machine_id_of_box(&of_id, known.access()).ok()),
             connection,
+            root: Rc::new(move |home| match platform {
+                DevicePlatform::Ios => remote_layout(&provider, home).root,
+                _ if mac => mac_android_root(home),
+                _ => box_android_root(&provider, home),
+            }),
             activity: self.deps.direct_activity.clone(),
             logger: self.deps.logger.clone(),
-            timing: DirectStreamGateTiming::default(),
+            poll_ms: None,
         })
     }
 
@@ -593,13 +599,23 @@ impl BoxHostFactory {
             other.sibling_changed();
         }
         let this = self.rc();
-        rt::spawn(async move {
+        let stop = rt::spawn(async move {
             let stopped = if stop_devices { host.stop_devices().await } else { host.device().dispose().await };
             if let Err(error) = stopped {
                 this.warn(format!("[devices] stopping {} failed", host.id()), &error);
             }
-        })
-        .detach();
+        });
+        let mut stopping = self.stopping.borrow_mut();
+        let earlier = stopping.shift_remove(host_id);
+        let stopped = rt::spawn(async move {
+            if let Some(earlier) = earlier {
+                earlier.await?;
+            }
+            stop.await;
+            Ok(())
+        });
+        stopping.retain(|_, stopping| !stopping.is_settled());
+        stopping.insert(host_id.to_owned(), stopped);
     }
 
     /// Add a host for every device-host box and flagged own machine (two for an Apple Silicon Mac); remove the ones that went.
@@ -668,20 +684,28 @@ impl BoxHostFactory {
             let role = device_host_of_record(&record, self.access()).unwrap_or(DeviceHostRole { kind: DeviceHostKind::Box, platform });
             self.add_host(&record, role)
         });
-        let log = input.log;
+        let (log, progress_log) = (input.log.clone(), input.log);
         let on_progress: ProgressFn = Rc::new(move |progress| {
             let label = &progress.label;
             if progress.state == DeviceHostProgressState::Running && progress.log_line.is_none() {
-                log(&format!("{label}…"));
+                progress_log(&format!("{label}…"));
             } else if progress.state == DeviceHostProgressState::Done
                 && let Some(detail) = progress.detail.as_ref().filter(|detail| !detail.is_empty())
             {
-                log(&format!("{label}: {detail}"));
+                progress_log(&format!("{label}: {detail}"));
             } else if progress.state == DeviceHostProgressState::Failed {
-                log(&format!("{label} failed: {}", progress.detail.as_deref().unwrap_or_default()));
+                progress_log(&format!("{label} failed: {}", progress.detail.as_deref().unwrap_or_default()));
             }
         });
-        host.prepare(input.connection, &input.signal, Some(on_progress)).await
+        let prepared = host.prepare(input.connection, &input.signal, Some(on_progress)).await;
+        let Err(error) = prepared else { return Ok(()) };
+        let stopped = error.downcast_ref::<DeviceError>().is_some_and(|error| error.code == DeviceErrorCodeOrGeneric::Cancelled);
+        if input.signal.aborted() || !stopped {
+            return Err(error);
+        }
+        // The device service stopped, the box did not fail: it is kept, and prepared when the service starts again.
+        log(error.message());
+        Ok(())
     }
 
     /// This month's device-host spend plus what running device hosts are committed to until their deadline.
@@ -697,7 +721,7 @@ impl BoxHostFactory {
         if !boxes.service.provider_configured(adapter.id.as_str()) {
             return None;
         }
-        let needs_approval = rental_needs_approval(&current, &spec, self.spend());
+        let needs_approval = rental_needs_approval(&current, &spec, &self.spend());
         Some(DeviceRentalQuote {
             platform,
             provider: spec.provider,
@@ -908,18 +932,8 @@ impl ReadyWait {
 
 /// `promise`, or `CANCELLED` once this caller's `signal` aborts (the shared work goes on).
 async fn until_aborted<T: Clone + 'static>(promise: Promise<rt::Result<T>>, signal: &AbortSignal) -> rt::Result<T> {
-    let cancelled = || Err(DeviceError::new(DeviceErrorCodeOrGeneric::Cancelled, "The request was cancelled (the host keeps starting).").into());
-    if signal.aborted() {
-        return cancelled();
-    }
-    let aborted = Deferred::new();
-    let on_abort = aborted.clone();
-    let id = signal.on_abort(move |_| {
-        on_abort.resolve(cancelled());
-    });
-    let first = rt::promise::race([promise, aborted.promise()]).await;
-    signal.off(id);
-    first
+    let cancelled = |_| DeviceError::new(DeviceErrorCodeOrGeneric::Cancelled, "The request was cancelled (the host keeps starting).").into();
+    abortable(promise, signal, cancelled).await
 }
 
 #[async_trait(?Send)]
@@ -1020,15 +1034,10 @@ impl DeviceHostFactory for BoxHostFactory {
         if let Some(boxes) = self.boxes() {
             boxes.service.set_device_host_preparer(None);
         }
-        // Plugin off: Android hosts stop their emulators and helpers in the box (a shutdown leaves them for the next start).
+        // Plugin off: hosts stop their emulators and helpers in the box (a shutdown leaves them for the next start).
         if options.teardown {
             for host in self.all_hosts() {
-                let stopped = match &host {
-                    BoxHost::Ios(_) => Ok(()),
-                    BoxHost::Android(host) => host.teardown().await,
-                    BoxHost::Windows(host) => host.teardown().await,
-                };
-                if let Err(error) = stopped {
+                if let Err(error) = host.stop_devices().await {
                     self.warn(format!("[devices] tearing down {} failed", host.id()), &error);
                 }
             }

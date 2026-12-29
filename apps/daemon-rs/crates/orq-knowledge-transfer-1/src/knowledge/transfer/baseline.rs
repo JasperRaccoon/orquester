@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/knowledge/transfer/baseline.ts
 //!
-//! Knowledge Graph plugin: a copy's baseline (spec docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md, "The
-//! baseline"): what an imported graph received from its source the last time, so an update can tell "changed in the file" from "changed
-//! here".
+//! Knowledge Graph plugin: a copy's baseline: what an imported
+//! graph received from its source the last time, so an update
+//! can tell "changed in the file" from "changed here".
 //!
 //! - **A fingerprint** of an entry ([`fingerprint_knowledge_entry`]) covers what a person edits: the body (its content hash), title, kind,
 //!   author, handle, url, posted date, and its memberships in **the source's** collections, by their source ids. Memberships in collections
@@ -17,14 +17,14 @@ use orq_config_3::config_pkg::{
     parse_knowledge_graph_baseline, serialize_knowledge_graph_baseline,
 };
 use rt::date::Date;
-use rt::fs::{read_file_to_string, readdir};
+use rt::fs::readdir;
 use rt::path::join;
 use rt::{Result, crypto, json, promise, str16};
 use serde_json::json;
 use std::collections::HashMap;
 
 use crate::knowledge::store::entry_file::parse_entry_file;
-use crate::knowledge::store::fs::{read_text_or_null, write_file_atomic};
+use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
 
 /// Entry files read at once.
 const READ_BATCH: usize = 64;
@@ -64,49 +64,47 @@ pub async fn write_graph_baseline(graph_dir: &str, record: &KnowledgeGraphBaseli
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphEntryRead {
     pub meta: KnowledgeEntryMeta,
-    /// "" when the bodies were not asked for.
-    pub body: String,
-    /// The body's length in UTF-16 units, also when `body` was not kept.
+    /// The body's length in UTF-16 units.
     pub size: usize,
 }
 
-/// Options of [`read_graph_entry_metas`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ReadGraphEntryMetasOptions {
-    /// Whether to keep the bodies; `None`: yes.
-    pub bodies: Option<bool>,
-}
-
-/// Every entry file of a graph directory that reads, by id (an unreadable one is left out), sorted by file name. With `bodies: Some(false)`
-/// the bodies are not kept: a large graph's texts are never all in memory at once.
-pub async fn read_graph_entry_metas(appdir: &str, graph_dir: &str, options: ReadGraphEntryMetasOptions) -> IndexMap<String, GraphEntryRead> {
-    let keep_bodies = options.bodies != Some(false);
-    let dir = knowledge_entries_dir(appdir, Some(graph_dir));
-    let mut names = readdir(&dir).await.unwrap_or_default();
+/// The names of the entry files (`<entryId>.md`) in a graph's `entries` directory, sorted; none when it is not there.
+pub async fn entry_file_names(entries_dir: &str) -> Result<Vec<String>> {
+    let mut names = match readdir(entries_dir).await {
+        Err(error) if error.code() == Some("ENOENT") => Vec::new(),
+        listed => listed?,
+    };
     names.retain(|name| name.strip_suffix(".md").is_some_and(is_knowledge_entry_id));
     rt::sort::sort(&mut names);
+    Ok(names)
+}
+
+/// Every entry of a graph directory, by id (a file that is not an entry this build reads is left out), sorted by file name.
+/// The bodies are not kept: a large graph's texts are never all in memory at once.
+pub async fn read_graph_entry_metas(appdir: &str, graph_dir: &str) -> Result<IndexMap<String, GraphEntryRead>> {
+    let dir = knowledge_entries_dir(appdir, Some(graph_dir));
+    let names = entry_file_names(&dir).await?;
     let mut out = IndexMap::new();
     for batch in names.chunks(READ_BATCH) {
-        let texts = promise::all_settled(batch.iter().map(|name| {
+        let texts = promise::all(batch.iter().map(|name| {
             let path = join(&[&dir, name]);
-            async move { read_file_to_string(&path).await.ok() }
+            async move { read_text_or_null(&path).await }
         }));
-        for (name, text) in batch.iter().zip(texts.await) {
+        for (name, text) in batch.iter().zip(texts.await?) {
             let (Some(id), Some(text)) = (name.strip_suffix(".md"), text) else { continue };
             // Not an entry this build reads: neither the store's.
             let Ok(parsed) = parse_entry_file(&text, id) else { continue };
             let size = str16::len(&parsed.body);
-            out.insert(id.to_owned(), GraphEntryRead { meta: parsed.meta, body: if keep_bodies { parsed.body } else { String::new() }, size });
+            out.insert(id.to_owned(), GraphEntryRead { meta: parsed.meta, size });
         }
     }
-    out
+    Ok(out)
 }
 
-/// One entry's body as its file has it; "" when the file no longer reads.
-pub async fn read_graph_entry_body(appdir: &str, graph_dir: &str, id: &str) -> String {
-    let path = join(&[&knowledge_entries_dir(appdir, Some(graph_dir)), &format!("{id}.md")]);
-    let read = read_file_to_string(&path).await.and_then(|text| parse_entry_file(&text, id));
-    read.map(|parsed| parsed.body).unwrap_or_default()
+/// One entry's body as its file has it; "" when the file is gone. One that does not read fails: "" would show its whole text as added or removed.
+pub async fn read_graph_entry_body(appdir: &str, graph_dir: &str, id: &str) -> Result<String> {
+    let text = read_text_or_null(&join(&[&knowledge_entries_dir(appdir, Some(graph_dir)), &format!("{id}.md")])).await?;
+    text.map_or_else(|| Ok(String::new()), |text| Ok(parse_entry_file(&text, id)?.body))
 }
 
 /// Options of [`baseline_of`].
@@ -129,7 +127,7 @@ pub struct BaselineOfOptions {
 /// fingerprint anyway).
 pub async fn baseline_of(options: BaselineOfOptions) -> Result<KnowledgeGraphBaselineRecord> {
     let source_id_of: HashMap<&str, &String> = options.collections.iter().map(|(source, local)| (local.as_str(), source)).collect();
-    let read = read_graph_entry_metas(&options.appdir, &options.graph_dir, ReadGraphEntryMetasOptions { bodies: Some(false) }).await;
+    let read = read_graph_entry_metas(&options.appdir, &options.graph_dir).await?;
     let entries = read.into_iter().filter(|(id, _)| options.file_entry_ids.contains(id)).map(|(id, entry)| {
         let fingerprint = fingerprint_knowledge_entry(&entry.meta, |local| source_id_of.get(local).map(ToString::to_string));
         (id, fingerprint)

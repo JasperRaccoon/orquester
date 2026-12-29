@@ -1,14 +1,7 @@
-//! Port of apps/daemon/src/agent-chat/provider-auth-overlay.test.ts: managed-account auth overlay (§7.7)
+//! Port of apps/daemon/src/agent-chat/provider-auth-overlay.test.ts: managed-account auth overlay
 use super::*;
-use rt::json::from_value;
+use rt::json::{from_value, with};
 use serde_json::json;
-
-fn over(mut base: Value, over: Value) -> Value {
-    for (key, value) in over.as_object().unwrap() {
-        base[key] = value.clone();
-    }
-    base
-}
 
 fn account(fields: Value) -> AgentAccount {
     let base = json!({
@@ -21,11 +14,11 @@ fn account(fields: Value) -> AgentAccount {
         "createdAt": "2026-01-01T00:00:00.000Z",
         "importedAt": "2026-01-01T00:00:00.000Z"
     });
-    from_value(over(base, fields)).unwrap()
+    from_value(with(base, fields)).unwrap()
 }
 
 fn snapshot(fields: Value) -> Value {
-    over(json!({"id": "claude", "status": "ready", "auth": {"status": "unauthenticated", "type": "firstParty"}}), fields)
+    with(json!({"id": "claude", "status": "ready", "auth": {"status": "unauthenticated", "type": "firstParty"}}), fields)
 }
 
 /// a stale system login is covered by one valid managed account

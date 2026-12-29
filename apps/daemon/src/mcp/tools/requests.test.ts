@@ -1,56 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp,mkdir,rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { z } from "zod";
 import { MAX_ATTACHMENTS } from "../attachments.ts";
 import { ToolError } from "../errors.ts";
 import { toSafeToolError } from "../result.ts";
-import { FakeDaemonApi } from "../testing.ts";
-import { activity,chatSummary,head,shellSummary,snapshot,stamp } from "../fixtures.ts";
-import type { CallContext } from "../catalog/contract.ts";
-
-/** What these tests hand a tool: the daemon API, the call's signal and clock. */
-type ToolContext = Pick<CallContext, "api" | "signal" | "now">;
+import { sessionHarness as harness } from "../testing.ts";
+import { activity,chatSummary,head,snapshot,stamp } from "../fixtures.ts";
+import { externalContext as external,type ToolContext } from "../catalog/approval-double.ts";
 import { requestsFamily } from "./requests.ts";
 
-// harness() and its constants are copied from sessions.test.ts: the tool test files never import each other.
-const registry = { shells: [], ides: [], fileExplorers: [], browsers: [], agents: [
-  { id: "claude", kind: "agent", name: "Claude Code", bin: ["claude"], enabled: true, installState: "idle", chat: { adapter: "claude" } },
-  { id: "grok", kind: "agent", name: "Grok Build", bin: ["grok"], enabled: false, installState: "idle", chat: { adapter: "grok" } }
-] };
-const providers = { hostInstanceId: "h", providers: [{ id: "claude", refIds: ["claude"], installed: true, version: "2", status: "ready", auth: { status: "authenticated" }, checkedAt: stamp(0), slashCommands: [], skills: [],
-  capabilities: { sessionModelSwitch: "in-session", supportsConversationRollback: true, showPlanModeToggle: true, reportsContextWindow: true, compaction: { type: "slash-command", command: "/compact" } },
-  models: [{ slug: "default", name: "Default", isDefault: true, capabilities: { optionDescriptors: [{ id: "effort", label: "Effort", type: "select", options: [{ id: "medium", label: "Medium", isDefault: true }, { id: "high", label: "High" }] }] } }, { slug: "haiku", name: "Haiku", capabilities: null }] }] };
-const accounts = { accounts: [{ id: "acc-1", agent: "claude", label: "jasperclaude", email: null, plan: null, needsReauth: false, createdAt: stamp(0), importedAt: stamp(0) }, { id: "acc-2", agent: "codex", label: "e@x.io", email: "e@x.io", plan: null, needsReauth: false, createdAt: stamp(0), importedAt: stamp(0) }], defaults: { claude: "acc-1", codex: "acc-2", grok: null } };
-
-async function harness(sessions = [chatSummary(), shellSummary()], snap = snapshot()) {
-  const root = await mkdtemp(join(tmpdir(), "mcp-req-"));
-  await mkdir(join(root, "acme", "api"), { recursive: true });
-  const api = new FakeDaemonApi(); api.fsRoot = root; api.workspacesDir = root;
-  const projectPath = join(root, "acme", "api");
-  const fix = (s: ReturnType<typeof chatSummary>) => ({ ...s, projectPath, cwd: projectPath });
-  api.on("GET", "/api/sessions", { status: 200, body: sessions.map(fix) })
-    .on("GET", "/api/sessions/c1/thread", { status: 200, body: { kind: "snapshot", thread: { ...snap, head: { ...snap.head, projectPath, cwd: projectPath } } } })
-    .on("GET", "/api/registry", { status: 200, body: registry }).on("GET", "/api/agent/providers", { status: 200, body: providers })
-    .on("GET", "/api/agent-accounts", { status: 200, body: accounts });
-  const ctx: ToolContext = { api, signal: new AbortController().signal, now: () => Date.parse("2026-09-22T12:00:00.000Z") };
-  return { api, ctx, projectPath, root, close: () => rm(root, { recursive: true, force: true }) };
-}
-
 const respond = requestsFamily.find((t) => t.name === "respond_to_request")!;
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const external = (ctx: ToolContext): CallContext => ({ api: ctx.api, signal: ctx.signal, now: ctx.now, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
-/**
- * Spec §11: answer_question / dismiss_question / resolve_approval are respond_to_request {answers} / {dismiss: true} /
- * {decision} — the ported tests call the old names through that mapping, so every one of them is a parity test.
- */
-const tool = (name: "answer_question" | "dismiss_question" | "resolve_approval" | string) => ({
-  input: respond.input,
-  run: (args: Record<string, unknown>, ctx: ToolContext) =>
-    respond.run({ ...args, ...(name === "dismiss_question" ? { dismiss: true } : {}) } as never, external(ctx)) as Promise<Record<string, unknown>>
-});
+const respondWith = (args: Record<string, unknown>, ctx: ToolContext) => respond.run(args as never, external(ctx)) as Promise<Record<string, unknown>>;
 /** The session detail every request tool returns beside its seq. */
 const detailOf = (r: Record<string, unknown>) => r.session as { id: string; chat: { model: string } };
 const questions = [
@@ -70,7 +30,7 @@ const asked = () => snapshot({
 test("answer_question encodes single, multi (values over labels), custom text and index keys, and posts one /answer", async (t) => {
   const h = await harness([chatSummary({ hasPendingUserInput: true })], asked()); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/answer", { status: 200, body: { seq: 30 } });
-  const r = await tool("answer_question").run({ sessionId: "c1", answers: { "1": "Postgres", "Modules": ["Auth", "Billing"], "3": "sk-secret" } }, h.ctx);
+  const r = await respondWith({ sessionId: "c1", answers: { "1": "Postgres", "Modules": ["Auth", "Billing"], "3": "sk-secret" } }, h.ctx);
   assert.equal(r.seq, 30);
   assert.equal(detailOf(r).id, "c1"); assert.equal(detailOf(r).chat.model, "claude-fable-5-1[1m]");
   const body = h.api.calls.find((c) => c.path === "/api/sessions/c1/answer")!.body as Record<string, unknown>;
@@ -82,14 +42,14 @@ test("answer_question encodes single, multi (values over labels), custom text an
 test("answer_question: custom text where allowed, wrapped single→multi, unwrapped one-element arrays, case-insensitive labels", async (t) => {
   const h = await harness([chatSummary({ hasPendingUserInput: true })], asked()); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/answer", { status: 200, body: { seq: 31 } });
-  await tool("answer_question").run({ sessionId: "c1", requestId: "q1", answers: { "Which database?": ["mysql"], Modules: "auth", Token: "none" } }, h.ctx);
+  await respondWith({ sessionId: "c1", requestId: "q1", answers: { "Which database?": ["mysql"], Modules: "auth", Token: "none" } }, h.ctx);
   const body = h.api.calls.find((c) => c.path === "/api/sessions/c1/answer")!.body as { answers: Record<string, unknown> };
   assert.deepEqual(body.answers, { "Which database?": "mysql", Modules: ["Auth"], Token: "none" });
 });
 
 test("answer_question refusals: unanswered question, invalid selection without custom, secret with attachments, unknown key, wrong requestId, none pending", async (t) => {
   const h = await harness([chatSummary({ hasPendingUserInput: true })], asked()); t.after(h.close);
-  const run = (a: Record<string, unknown>, ctx = h.ctx) => tool("answer_question").run({ sessionId: "c1", ...a }, ctx);
+  const run = (a: Record<string, unknown>, ctx = h.ctx) => respondWith({ sessionId: "c1", ...a }, ctx);
   await assert.rejects(run({ answers: { "1": "Postgres" } }), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && /Modules/.test(e.message));
   await assert.rejects(run({ answers: { "1": "Postgres", Modules: ["Nope"], Token: "x" } }), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && ["Auth", "Billing"].every((label) => e.message.includes(label)));
   await assert.rejects(run({ answers: { "1": "Postgres", Modules: ["Auth"], Token: "x" }, attachments: { Token: [{ name: "a.txt", base64: "YQ==" }] } }), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && e.message.includes("Token"));
@@ -105,23 +65,23 @@ test("dismiss_question only for message-mode questions; resolve_approval validat
     userInputs: [{ requestId: "q3", createdAt: stamp(1), dismissible: true, responseMode: "message", questions: [{ id: "x", header: "H", question: "X?", options: [], multiSelect: false, allowCustomAnswer: true }] }] } });
   const h = await harness([chatSummary({ hasPendingUserInput: true, hasPendingApprovals: true })], async_); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/dismiss", { status: 200, body: { seq: 40 } }).on("POST", "/api/sessions/c1/approval", { status: 200, body: { seq: 41 } });
-  const d = await tool("dismiss_question").run({ sessionId: "c1" }, h.ctx);
+  const d = await respondWith({ sessionId: "c1", dismiss: true }, h.ctx);
   assert.equal(d.seq, 40);
   assert.equal(detailOf(d).id, "c1"); assert.equal(detailOf(d).chat.model, "claude-fable-5-1[1m]");
   assert.deepEqual((h.api.calls.find((c) => c.path === "/api/sessions/c1/dismiss")!.body as { requestId: string }).requestId, "q3");
-  const r = await tool("resolve_approval").run({ sessionId: "c1", decision: "decline" }, h.ctx);
+  const r = await respondWith({ sessionId: "c1", decision: "decline" }, h.ctx);
   assert.equal(r.seq, 41);
   assert.equal(detailOf(r).id, "c1"); assert.equal(detailOf(r).chat.model, "claude-fable-5-1[1m]");
   const approval = h.api.calls.find((c) => c.path === "/api/sessions/c1/approval")!.body as { requestId: string; decision: string };
   assert.deepEqual([approval.requestId, approval.decision], ["r1", "decline"]);
-  await assert.rejects(tool("resolve_approval").run({ sessionId: "c1", decision: "acceptAlways" }, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && ["accept", "decline"].every((decision) => e.message.includes(decision)));
+  await assert.rejects(respondWith({ sessionId: "c1", decision: "acceptAlways" }, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && ["accept", "decline"].every((decision) => e.message.includes(decision)));
   const blocking = await harness([chatSummary({ hasPendingUserInput: true })], asked()); t.after(blocking.close);
-  await assert.rejects(tool("dismiss_question").run({ sessionId: "c1" }, blocking.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && /control_session \{action: "interrupt"\}/.test(e.message));
+  await assert.rejects(respondWith({ sessionId: "c1", dismiss: true }, blocking.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && /control_session \{action: "interrupt"\}/.test(e.message));
 });
 
 test("answer_question validates every question before uploading any attachment", async (t) => {
   const h = await harness([chatSummary({ hasPendingUserInput: true })], twoOpen()); t.after(h.close);
-  await assert.rejects(tool("answer_question").run({ sessionId: "c1", answers: {}, attachments: { Log: [{ name: "app.log", base64: "YQ==" }] } }, h.ctx),
+  await assert.rejects(respondWith({ sessionId: "c1", answers: {}, attachments: { Log: [{ name: "app.log", base64: "YQ==" }] } }, h.ctx),
     (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && e.message.includes("Why"));
   assert.equal(h.api.uploads.length, 0);
   assert.ok(!h.api.calls.some((c) => c.method === "POST"));
@@ -134,7 +94,7 @@ test("answer_question keys: an exact id beats a 1-based index, and a question na
   ] }] } });
   const h = await harness([chatSummary({ hasPendingUserInput: true })], numbered); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/answer", { status: 200, body: { seq: 33 } });
-  const run = (answers: Record<string, unknown>) => tool("answer_question").run({ sessionId: "c1", answers }, h.ctx);
+  const run = (answers: Record<string, unknown>) => respondWith({ sessionId: "c1", answers }, h.ctx);
   // "2" is the first question's id, so it never reaches the second question by index.
   await assert.rejects(run({ "2": "Yes" }), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && e.message.includes("Env"));
   // "1" (its index) and "2" (its id) both name the first question.
@@ -148,7 +108,7 @@ test("answer_question keys: an exact id beats a 1-based index, and a question na
 test("answer_question reports every problem at once, treats blank answers as unanswered, dedupes selections and takes files only where the GUI offers them", async (t) => {
   const h = await harness([chatSummary({ hasPendingUserInput: true })], asked()); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/answer", { status: 200, body: { seq: 34 } });
-  const run = (a: Record<string, unknown>) => tool("answer_question").run({ sessionId: "c1", ...a }, h.ctx);
+  const run = (a: Record<string, unknown>) => respondWith({ sessionId: "c1", ...a }, h.ctx);
   await assert.rejects(run({ answers: { "1": "Postgres", Modules: ["Nope", "Auth", "Zilch"] } }), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && ["Nope", "Zilch", "Modules", "Token"].every((name) => e.message.includes(name)));
   await assert.rejects(run({ answers: { "1": "  ", Modules: [], Token: "x" } }), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && ["DB", "Modules"].every((name) => e.message.includes(name)));
   // The GUI offers no attachments on an options-only question (`allowsAnswerAttachments`).
@@ -164,7 +124,7 @@ test("answer_question: a blank answer beside files is normalized to an attachmen
   const withFile = snapshot({ pending: { approvals: [], userInputs: [{ requestId: "q2", createdAt: stamp(1), dismissible: false, questions: [{ id: "Upload", header: "U", question: "Upload the log", options: [], multiSelect: false, allowCustomAnswer: true }] }] } });
   const h = await harness([chatSummary({ hasPendingUserInput: true })], withFile); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/answer", { status: 200, body: { seq: 35 } });
-  const run = (a: Record<string, unknown>) => tool("answer_question").run({ sessionId: "c1", ...a }, h.ctx);
+  const run = (a: Record<string, unknown>) => respondWith({ sessionId: "c1", ...a }, h.ctx);
   await run({ answers: { Upload: " " }, attachments: { Upload: [{ name: "app.log", base64: "YQ==" }] } });
   const body = h.api.calls.find((c) => c.path === "/api/sessions/c1/answer")!.body as { answers: Record<string, unknown>; attachmentsByQuestionId: Record<string, { name: string }[]> };
   assert.deepEqual(body.answers, { Upload: "" }); assert.deepEqual(body.attachmentsByQuestionId.Upload.map((a) => a.name), ["app.log"]);
@@ -174,9 +134,9 @@ test("resolve_approval lists every pending id when several are open, and resolve
   const two = snapshot({ pending: { userInputs: [], approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(1) }, { requestId: "r2", requestKind: "file-change", createdAt: stamp(2) }] } });
   const h = await harness([chatSummary({ hasPendingApprovals: true })], two); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/approval", { status: 200, body: { seq: 42 } });
-  await assert.rejects(tool("resolve_approval").run({ sessionId: "c1", decision: "accept" }, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && /r1, r2/.test(e.message));
+  await assert.rejects(respondWith({ sessionId: "c1", decision: "accept" }, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && /r1, r2/.test(e.message));
   // No advertised options: the default four apply, so acceptForSession is offered.
-  assert.equal((await tool("resolve_approval").run({ sessionId: "c1", requestId: "r2", decision: "acceptForSession" }, h.ctx)).seq, 42);
+  assert.equal((await respondWith({ sessionId: "c1", requestId: "r2", decision: "acceptForSession" }, h.ctx)).seq, 42);
   const body = h.api.calls.find((c) => c.path === "/api/sessions/c1/approval")!.body as { requestId: string; decision: string };
   assert.equal(body.requestId, "r2"); assert.equal(body.decision, "acceptForSession");
 });
@@ -190,7 +150,7 @@ test("answer_question answers a Codex async question (responseMode \"message\") 
   const codex = chatSummary({ refId: "codex", hasPendingUserInput: true, chatSessionStatus: "ready" });
   const h = await harness([codex], snapshot({ head: head({ refId: "codex", adapter: "codex" }), pending: { approvals: [], userInputs: [asyncQuestion] } })); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/answer", { status: 200, body: { seq: 60 } });
-  const r = await tool("answer_question").run({ sessionId: "c1", answers: { "1": "Production", notes: "after 18:00" } }, h.ctx);
+  const r = await respondWith({ sessionId: "c1", answers: { "1": "Production", notes: "after 18:00" } }, h.ctx);
   assert.equal(r.seq, 60);
   assert.equal(detailOf(r).id, "c1");
   const posted = h.api.calls.filter((c) => c.method === "POST");
@@ -205,7 +165,7 @@ test("a refusal quotes the caller's text cut short, so the tail that helps — O
   const huge = "z".repeat(2 * 1024 * 1024);
   /** The refusal as the caller reads it: through toSafeToolError, whose 4 000-character backstop cuts the tail. */
   const refusal = async (args: Record<string, unknown>): Promise<string> => {
-    const error = await tool("answer_question").run({ sessionId: "c1", ...args }, h.ctx).then(() => assert.fail("answered"), (e: unknown) => e);
+    const error = await respondWith({ sessionId: "c1", ...args }, h.ctx).then(() => assert.fail("answered"), (e: unknown) => e);
     assert.ok(error instanceof ToolError && error.code === "INVALID_ARGUMENT", String(error).slice(0, 200));
     const { message } = toSafeToolError(error).structuredContent;
     assert.ok(message.length < 1_000, `${message.length} characters`);
@@ -230,13 +190,14 @@ test("an empty requestId is refused, never read as omitted: with one request pen
   h.api.on("POST", "/api/sessions/c1/approval", { status: 200, body: { seq: 50 } }).on("POST", "/api/sessions/c1/dismiss", { status: 200, body: { seq: 51 } })
     .on("POST", "/api/sessions/c1/answer", { status: 200, body: { seq: 52 } });
   const calls: [string, Record<string, unknown>][] = [
-    ["resolve_approval", { sessionId: "c1", requestId: "", decision: "accept" }],
-    ["dismiss_question", { sessionId: "c1", requestId: "" }],
-    ["answer_question", { sessionId: "c1", requestId: "", answers: { "1": "yes" } }]
+    ["r1", { sessionId: "c1", requestId: "", decision: "accept" }],
+    ["q3", { sessionId: "c1", requestId: "", dismiss: true }],
+    ["q3", { sessionId: "c1", requestId: "", answers: { "1": "yes" } }]
   ];
-  for (const [name, args] of calls) {
-    assert.equal(z.object(tool(name).input).safeParse(args).success, false, `${name}: the schema refuses an empty requestId`);
-    await assert.rejects(tool(name).run(args, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && (e.message.includes(name === "resolve_approval" ? "r1" : "q3")), name);
+  for (const [pending, args] of calls) {
+    const name = JSON.stringify(args);
+    assert.equal(z.object(respond.input).safeParse(args).success, false, `${name}: the schema refuses an empty requestId`);
+    await assert.rejects(respondWith(args, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && e.message.includes(pending), name);
   }
   assert.ok(!h.api.calls.some((c) => c.method === "POST"), "nothing was resolved, dismissed or answered");
 });
@@ -245,7 +206,7 @@ test("answer_question validates every file of every question before uploading an
   const h = await harness([chatSummary({ hasPendingUserInput: true })], twoOpen()); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/answer", { status: 200, body: { seq: 36 } });
   const file = (name: string) => ({ name, base64: Buffer.from(name).toString("base64") });
-  const run = (a: Record<string, unknown>) => tool("answer_question").run({ sessionId: "c1", ...a }, h.ctx);
+  const run = (a: Record<string, unknown>) => respondWith({ sessionId: "c1", ...a }, h.ctx);
   // The bad file is the second question's second file: flat index 2, reported as that question's attachments[1].
   await assert.rejects(run({ answers: { Why: "disk full" }, attachments: { Log: [file("app.log")], Why: [file("df.txt"), { name: "bad.txt", base64: "not base64!!" }] } }),
     (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && e.message.includes("Why") && e.message.includes("attachments[1]"));
@@ -268,7 +229,7 @@ test("answer_question: a host refusal while uploading names the question and tha
     : { status: 200, value: { type: "file", id: `${sessionId}-${meta.name}`, name: meta.name, sizeBytes: bytes.length } }));
   const file = (name: string) => ({ name, base64: Buffer.from(name).toString("base64") });
   // df.txt is the SECOND question's FIRST file: flat index 1, reported as that question's attachments[0].
-  await assert.rejects(tool("answer_question").run({ sessionId: "c1", answers: { Why: "disk full" }, attachments: { Log: [file("app.log")], Why: [file("df.txt"), file("du.txt")] } }, h.ctx),
+  await assert.rejects(respondWith({ sessionId: "c1", answers: { Why: "disk full" }, attachments: { Log: [file("app.log")], Why: [file("df.txt"), file("du.txt")] } }, h.ctx),
     (e: { code: string; message: string }) => e.code === "INVALID_COMMAND" && e.message.includes("Why") && e.message.includes("attachments[0]") && e.message.includes("Attachment exceeds the 50 MiB limit."));
   assert.deepEqual(h.api.uploads.map((u) => u.meta.name), ["app.log", "df.txt"]);
   assert.ok(!h.api.calls.some((c) => c.method === "POST"), "nothing is sent after a refused upload");

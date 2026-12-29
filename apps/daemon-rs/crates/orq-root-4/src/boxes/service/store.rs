@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/store.ts
 //!
-//! The plugin's two files (spec §12): `boxes.json` (box records and the non-secret settings) and `box-secrets.json` (provider
+//! The plugin's two files: `boxes.json` (box records and the non-secret settings) and `box-secrets.json` (provider
 //! credentials, Tailscale credentials, Windows passwords; mode 0600).
 //!
 //! - **Tolerant.** Each file is kept as the JSON object it was read as, and every change edits that object, so unknown top-level
@@ -28,13 +28,14 @@ use super::errors::{BoxError, BoxServiceErrorCode::BoxesUnavailable};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::BoxErrorCode;
 use orq_config_3::config_pkg::{
-    BLACKSMITH_SETTINGS_SCHEMA, BOX_CONNECTION_SETTINGS_SCHEMA, BOX_INSTALLATION_ID_PATTERN, BOX_PROVIDER_SETTINGS_SCHEMA, BOX_SECRETS_VERSION,
-    BOXES_STORE_VERSION, BlacksmithSettings, BoxConnectionSettings, BoxProviderSettings, STORED_BOX_SCHEMA, StoredBox, box_secrets_path, boxes_store_path,
+    BLACKSMITH_SETTINGS_SCHEMA, BOX_CONNECTION_SETTINGS_SCHEMA, BOX_INSTALLATION_ID_PATTERN, BOX_SECRETS_VERSION,
+    BOXES_STORE_VERSION, BlacksmithSettings, BoxConnectionSettings, STORED_BOX_SCHEMA, StoredBox, box_secrets_path, boxes_store_path,
 };
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use rt::console::Logger;
 use rt::events::Emitter;
-use rt::fs::{self, MkdirOptions, RmOptions};
-use rt::path::dirname;
+use rt::fs;
+use rt::promise::enqueue_on;
 use rt::{Error, Promise, Result, crypto, date, json, re};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -61,7 +62,6 @@ pub trait BoxRecordStore {
 
 pub type BoxConnectionSettingsRecord = BoxConnectionSettings;
 pub type BlacksmithSettingsRecord = BlacksmithSettings;
-pub type BoxProviderSettingsRecord = BoxProviderSettings;
 
 /// What a settings mutation answers: TS returns nothing, or `null` to remove the section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,37 +102,6 @@ fn code_of(error: &Error) -> &str {
     error.code().unwrap_or("unknown error")
 }
 
-/// Write `content` to `path` via a temp file and rename, fsyncing the file before and its directory after the rename. Writes through
-/// a symlinked path to its target; the mode is always `mode`.
-async fn write_file_durable(path: &str, content: &str, mode: u32) -> Result<()> {
-    // ENOENT (a new file, or a broken link): write at the given path.
-    let target = fs::realpath(path).await.unwrap_or_else(|_| path.to_owned());
-    let dir = dirname(&target);
-    fs::mkdir(&dir, MkdirOptions::RECURSIVE).await?;
-    let tmp = format!("{target}.{}.tmp", crypto::random_uuid());
-    let written = async {
-        let handle = fs::open_with_mode(&tmp, "w", i64::from(mode)).await?;
-        let filled: Result<()> = async {
-            handle.write_file(content).await?;
-            handle.chmod(i64::from(mode)).await?;
-            handle.sync().await
-        }
-        .await;
-        // As in a `finally`: a failing close hides the write's own error.
-        handle.close().await?;
-        filled?;
-        fs::rename(&tmp, &target).await
-    };
-    if let Err(error) = written.await {
-        let _ = fs::rm(&tmp, RmOptions::FORCE).await;
-        return Err(error);
-    }
-    // The rename is durable once the directory entry is; platforms that cannot open or sync a directory (Windows) have nothing more
-    // to do.
-    let Ok(handle) = fs::open(&dir, "r").await else { return Ok(()) };
-    let _ = handle.sync().await;
-    handle.close().await
-}
 /// What [`BoxStore::new`] takes.
 #[derive(Clone, Default)]
 pub struct BoxStoreOptions {
@@ -236,12 +205,6 @@ impl BoxStore {
         at.filter(|at| *at > (self.now)())
     }
 
-    /// Why changes are refused this run, if they are.
-    pub fn blocked_reason(&self) -> Option<String> {
-        let boxes = self.boxes.blocked.borrow().clone();
-        boxes.or_else(|| self.secrets.blocked.borrow().clone())
-    }
-
     // Records
 
     /// Every record this build can parse, in file order.
@@ -335,29 +298,14 @@ impl BoxStore {
         section(self.boxes.data.borrow().get("blacksmith"), &BLACKSMITH_SETTINGS_SCHEMA).unwrap_or_default()
     }
 
-    /// A provider's settings; empty when absent or unreadable.
-    pub fn provider_settings(&self, provider_id: &str) -> BoxProviderSettingsRecord {
-        let data = self.boxes.data.borrow();
-        section(data.get("providers").and_then(|providers| providers.get(provider_id)), &BOX_PROVIDER_SETTINGS_SCHEMA).unwrap_or_default()
-    }
-
     /// Change the connection settings.
     pub async fn update_connection(&self, mutate: impl FnOnce(&mut BoxConnectionSettingsRecord) -> Result<SectionChange> + 'static) -> Result<()> {
-        self.change_section(None, "connection", &BOX_CONNECTION_SETTINGS_SCHEMA, mutate).await
+        self.change_section("connection", &BOX_CONNECTION_SETTINGS_SCHEMA, mutate).await
     }
 
-    /// Change the Blacksmith settings.
+    /// Change the Blacksmith settings; [`SectionChange::Remove`] removes the setup.
     pub async fn update_blacksmith(&self, mutate: impl FnOnce(&mut BlacksmithSettingsRecord) -> Result<SectionChange> + 'static) -> Result<()> {
-        self.change_section(None, "blacksmith", &BLACKSMITH_SETTINGS_SCHEMA, mutate).await
-    }
-
-    /// Change a provider's settings; [`SectionChange::Remove`] removes its record.
-    pub async fn update_provider_settings(
-        &self,
-        provider_id: &str,
-        mutate: impl FnOnce(&mut BoxProviderSettingsRecord) -> Result<SectionChange> + 'static,
-    ) -> Result<()> {
-        self.change_section(Some("providers"), provider_id, &BOX_PROVIDER_SETTINGS_SCHEMA, mutate).await
+        self.change_section("blacksmith", &BLACKSMITH_SETTINGS_SCHEMA, mutate).await
     }
 
     // Secrets (box-secrets.json)
@@ -445,33 +393,26 @@ impl BoxStore {
 
     // Internals
 
-    /// `parent`: the map of the file's data the section is in, the data itself when `None`.
     async fn change_section<T: Serialize + DeserializeOwned>(
         &self,
-        parent: Option<&'static str>,
-        key: &str,
+        key: &'static str,
         schema: &'static Schema,
         mutate: impl FnOnce(&mut T) -> Result<SectionChange> + 'static,
     ) -> Result<()> {
-        let key = key.to_owned();
         self.change(StoreFile::Boxes, move |data| {
-            let parent = match parent {
-                Some(name) => object_field(data, name),
-                None => data,
-            };
             let empty = json!({});
             // A section this build cannot read is never written over.
-            let Ok(mut value) = schema.safe_parse_as::<T>(parent.get(&key).unwrap_or(&empty)) else {
+            let Ok(mut value) = schema.safe_parse_as::<T>(data.get(key).unwrap_or(&empty)) else {
                 let message = format!("boxes.json has a malformed \"{key}\" section; refusing to overwrite it.");
                 return Err(BoxError::new(500, BoxesUnavailable, message).into());
             };
             match mutate(&mut value)? {
                 SectionChange::Remove => {
-                    json::delete(parent, &key);
+                    json::delete(data, key);
                 }
                 SectionChange::Keep => {
                     let value = schema.parse(&json::to_value(&value))?;
-                    parent.insert(key, value);
+                    data.insert(key.into(), value);
                 }
             }
             Ok(true)
@@ -492,9 +433,7 @@ impl BoxStore {
     /// state. An `Err` from `mutate` or the write changes nothing.
     fn change(&self, which: StoreFile, mutate: impl FnOnce(&mut JsonObject) -> Result<bool> + 'static) -> Promise<Result<()>> {
         let Some(me) = self.me.upgrade() else { return Promise::resolved(Err(Error::new("the box store is gone"))) };
-        let previous = self.queue.borrow().clone();
-        let run = rt::spawn(async move {
-            previous.await;
+        enqueue_on(&self.queue, async move {
             let file = me.file(which);
             if let Some(reason) = &*file.blocked.borrow() {
                 let message = format!("{} is read-only: {reason}. Nothing is saved until it is fixed and the daemon restarts.", file.label);
@@ -510,16 +449,13 @@ impl BoxStore {
                 me.reindex();
             }
             Ok(())
-        });
-        let landed = run.clone();
-        *self.queue.borrow_mut() = rt::spawn(async move {
-            let _ = landed.await;
-        });
-        run
+        })
     }
 
     async fn write(&self, file: &FileState, data: &JsonObject) -> Result<()> {
-        let Err(error) = write_file_durable(&file.path, &format!("{}\n", json::stringify_pretty(data, 2)), file.mode).await else { return Ok(()) };
+        let text = format!("{}\n", json::stringify_pretty(data, 2));
+        let written = write_file_atomic(&file.path, &text, file.mode, false, WriteFileAtomicOptions { durable: true }).await;
+        let Err(error) = written else { return Ok(()) };
         let code = code_of(&error);
         self.logger.error(&format!("Failed to write {} ({code})", file.label));
         Err(BoxError::new(500, BoxesUnavailable, format!("Could not save {} ({code}).", file.label)).into())
@@ -537,15 +473,10 @@ impl BoxStore {
             }
         };
         let detail = match json::parse(&text) {
+            Ok(data) if !valid(&data) => "not a valid store",
             Ok(Value::Object(data)) => {
-                let data = Value::Object(data);
-                if valid(&data)
-                    && let Value::Object(data) = data
-                {
-                    *file.data.borrow_mut() = data;
-                    return None;
-                }
-                "not a valid store"
+                *file.data.borrow_mut() = data;
+                return None;
             }
             Ok(_) => "not a valid store",
             Err(_) => "not JSON",

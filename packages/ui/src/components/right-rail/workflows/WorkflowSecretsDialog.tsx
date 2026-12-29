@@ -1,21 +1,21 @@
 /**
  * Workflow secrets: the NAMES this daemon holds — global, or one workflow's
  * own (which shadow a global one of the same name) — with set / replace and
- * delete. Values are write-only: typed here, sent once, never read back
- * (spec §5.7). A value under 4 characters is not redacted from logs, so the
+ * delete. Values are write-only: typed here, sent once, never read back.
+ * A value under 4 characters is not redacted from logs, so the
  * form and the list both warn about it.
  */
 
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { AlertTriangle, Eye, EyeOff, Loader2, Pencil, Trash2 } from "lucide-react";
 
 import type { WorkflowSecretName, WorkflowSummary } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
-import { useIsDesktop, useMediaQuery } from "../../../hooks/use-media-query";
+import { useTouchLayout } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
-import { formatAgo } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
 import { useWorkflowSecrets } from "../../../lib/workflows/hooks";
 import { isValidSecretName, normalizeSecretName } from "../../../lib/workflows/new-workflow";
 import { deleteWorkflowSecret, setWorkflowSecret } from "../../../lib/workflows/store";
@@ -24,15 +24,16 @@ import { IconButton } from "../../ui/icon-button";
 import { Input } from "../../ui/input";
 import { Modal } from "../../ui/modal";
 import { SkeletonRows } from "../../ui/skeleton";
+import { Field } from "../form";
 import { RailChip, RailNotice, RailSectionLabel, RailSegmented } from "../primitives";
-import { DialogHeader, Field, SelectField } from "./dialog-parts";
+import { DialogHeader, SelectField } from "./dialog-parts";
 
-/** Values under this many characters are not redacted (spec §5.7). */
+/** Values under this many characters are not redacted. */
 export const SHORT_SECRET_CHARS = 4;
 const MAX_VALUE_BYTES = 64 * 1024;
 
 export interface WorkflowSecretsDialogProps {
-  /** Workflows a secret can belong to; the first one in `initialWorkflowId` is preselected. */
+  /** Workflows a secret can belong to; `initialWorkflowId`, else the first, is preselected. */
   workflows: readonly WorkflowSummary[];
   initialWorkflowId?: string | null;
   onClose: () => void;
@@ -47,13 +48,12 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
 }) => {
   const api = useApi();
   const ids = useId();
-  // Finger-sized on a phone, and on any touch screen (a tablet, a landscape
-  // phone) that gets the desktop layout.
-  const coarsePointer = useMediaQuery("(pointer: coarse)");
-  const touch = !useIsDesktop() || coarsePointer;
+  const touch = useTouchLayout();
   const [scope, setScope] = useState<Scope>(initialWorkflowId ? "workflow" : "global");
-  const [workflowId, setWorkflowId] = useState<string>(initialWorkflowId ?? workflows[0]?.id ?? "");
-  const scopedId = scope === "workflow" && workflowId ? workflowId : null;
+  const [pickedId, setPickedId] = useState<string | null>(initialWorkflowId ?? null);
+  // What the select shows: a pick that is not in the list (which can load or shrink while this is open) reads as the first.
+  const workflowId = workflows.length === 0 || workflows.some((w) => w.id === pickedId) ? pickedId : workflows[0].id;
+  const scopedId = scope === "workflow" ? workflowId : null;
   const view = useWorkflowSecrets(scopedId);
 
   const [name, setName] = useState("");
@@ -63,6 +63,11 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
+  // A delete being confirmed, or its error, belongs to the list it was started in.
+  useEffect(() => {
+    setConfirming(null);
+    setRowError(null);
+  }, [scopedId]);
 
   // A workflow's list holds the globals too; this dialog shows the scope it is on.
   const listed = useMemo(
@@ -78,7 +83,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
   const short = value.length > 0 && value.length < SHORT_SECRET_CHARS;
   const tooLong = new TextEncoder().encode(value).length > MAX_VALUE_BYTES;
   const replacing = listed.some((secret) => secret.name === name);
-  const canSave = nameValid && value.length > 0 && !tooLong && !saving && (scope === "global" || !!workflowId);
+  const canSave = nameValid && value.length > 0 && !tooLong && !saving && (scope === "global" || workflowId !== null);
 
   const save = async () => {
     if (!canSave) return;
@@ -128,15 +133,15 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
               value={scope}
               onChange={(next) => {
                 setScope(next);
-                setConfirming(null);
+                setPickedId(workflowId);
               }}
             />
             {scope === "workflow" ? (
               <SelectField
                 aria-label="Workflow"
                 touch={touch}
-                value={workflowId}
-                onChange={(event) => setWorkflowId(event.target.value)}
+                value={workflowId ?? ""}
+                onChange={(event) => setPickedId(event.target.value)}
               >
                 {workflows.map((workflow) => (
                   <option key={workflow.id} value={workflow.id}>
@@ -177,7 +182,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                       </div>
                       {secret.updatedAt ? (
                         <div className="text-xs text-neutral-500">
-                          Updated {formatAgo(secret.updatedAt, Date.now()) || "—"}
+                          Updated {relativeTime(secret.updatedAt) || "—"}
                         </div>
                       ) : null}
                     </div>
@@ -250,7 +255,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
               id={`${ids}-name`}
               label="Name"
               hint="Capitals, digits and underscores, starting with a letter."
-              error={name.length > 0 && !nameValid ? "Use A–Z, 0–9 and _, starting with a letter." : null}
+              error={name.length > 0 && !nameValid ? "Use A–Z, 0–9 and _, starting with a letter." : undefined}
             >
               <Input
                 id={`${ids}-name`}
@@ -269,7 +274,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
             <Field
               id={`${ids}-value`}
               label="Value"
-              error={tooLong ? "Values are limited to 64 KiB." : null}
+              error={tooLong ? "Values are limited to 64 KiB." : undefined}
               hint={
                 short ? (
                   <span className="flex items-start gap-1 text-warn">

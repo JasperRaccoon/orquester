@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/types.ts
 //!
-//! The seam between the agent profile service and each agent's adapter (spec §4.1). An adapter holds ALL of one agent's format
+//! The seam between the agent profile service and each agent's adapter. An adapter holds ALL of one agent's format
 //! knowledge: nothing else reads or writes that agent's files. The service owns the per-agent mutation queue, revisions,
 //! installed/version detection, change detection and events; it calls an adapter only from inside that agent's queue, so an adapter
 //! never sees two of its own mutations at once.
@@ -8,12 +8,15 @@
 //! Every mutation re-reads what it needs from disk first, checks the item's `revision` (a stale one fails with
 //! `profile_errors::conflict()`), writes through the realpath of the daemon user's own home (never through a managed account home's
 //! symlink), and returns what it created/changed plus notes for the owner.
+//!
+//! An adapter's errors never carry a secret value: the service logs their messages.
 use crate::agent_profile::infra::frontmatter::Frontmatter;
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AgentProfileAgentId, MarketplacePluginEntry, McpTransport, ProfileConflictPolicy, ProfileCopyableKind, ProfileFileError,
-    ProfileInstructionsInfo, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft,
+    ProfileInstructionsInfo, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemSource,
+    ProfileItemSourceType, ProfileItemWarning, ProfileItemWarningAction,
 };
 use rt::LocalBoxFuture;
 use rt::date::Date;
@@ -21,7 +24,7 @@ use rt::json::{Map, Value};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
-/// The daemon user's own agent homes, resolved once at boot (spec §3: global only).
+/// The daemon user's own agent homes, resolved once at boot (global only).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct AgentHomes {
     /// `$HOME` of the daemon user.
@@ -56,7 +59,7 @@ pub struct ProfileAdapterContext {
     /// The agent's CLI binary as the registry resolved it; `None` when not installed.
     pub bin: Option<String>,
     /// The managed account homes of this agent's family (`<appdir>/daemon/agent-accounts/<family>/<id>/home`): Codex needs them to
-    /// write `hooks.state` for every path a hook is seen from (spec §4.6).
+    /// write `hooks.state` for every path a hook is seen from.
     pub account_homes: Rc<dyn Fn() -> LocalBoxFuture<'static, rt::Result<Vec<String>>>>,
     pub logger: Rc<dyn ProfileLogger>,
     pub now: Rc<dyn Fn() -> Date>,
@@ -77,7 +80,7 @@ pub struct AdapterMutationResult {
     pub notes: Vec<String>,
 }
 
-/// An item lifted out of one agent for another (spec §6): the daemon-internal form a copy or an import travels in. It carries real
+/// An item lifted out of one agent for another: the daemon-internal form a copy or an import travels in. It carries real
 /// secret values: it is NEVER serialized to a client, a log or an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PortableItem {
@@ -178,6 +181,9 @@ pub struct PluginSourceLocation {
     /// The marketplace's checkout (its commit is pinned on the card); `None` for a remote-only catalog.
     pub marketplace_dir: Option<String>,
     pub version: Option<String>,
+    /// What the marketplace's catalogue entry declares of the plugin itself: `plugin.json` fields, and its `strict` (Claude:
+    /// `merge_entry_manifest`); `onlyListedSkills`: see `remove_unlisted_skills`. May hold secrets (an inline server's `env`).
+    pub entry: Option<Map<String, Value>>,
     pub source: PluginSource,
 }
 
@@ -208,7 +214,7 @@ pub trait ProfileAdapter {
 
     async fn remove(&self, id: &str, revision: &str) -> rt::Result<AdapterMutationResult>;
 
-    /// Codex hooks only (spec §4.6); other adapters leave it undefined.
+    /// Codex hooks only; other adapters leave it undefined.
     fn trust<'a>(&'a self, id: &'a str, revision: &'a str) -> Option<AdapterFuture<'a, AdapterMutationResult>> {
         None
     }
@@ -228,7 +234,7 @@ pub trait ProfileAdapter {
         None
     }
 
-    /// Where a marketplace plugin's files are BEFORE it is installed (approval-card previews, unified MCP design §7.1): a directory
+    /// Where a marketplace plugin's files are BEFORE it is installed (approval-card previews): a directory
     /// inside the marketplace's checkout, or a source the CLI fetches at install. Read-only; an adapter without it cannot show a
     /// plugin before installing.
     fn plugin_source<'a>(&'a self, marketplace: &'a str, plugin: &'a str) -> Option<AdapterFuture<'a, PluginSourceLocation>> {
@@ -253,11 +259,29 @@ pub trait ProfileAdapter {
     /// Write a portable item already converted for this agent (names valid, frontmatter mapped).
     async fn import_item(&self, item: PortableItem, on_conflict: ProfileConflictPolicy) -> rt::Result<AdapterMutationResult>;
 
-    /// Files and directories whose change means the snapshot may have moved (spec §4.7). The service resolves and watches their realpaths.
+    /// Files and directories whose change means the snapshot may have moved. The service resolves and watches their realpaths.
     fn watch_paths(&self) -> Vec<String>;
 
     /// Release anything long-lived (a codex app-server). Nothing to do for an adapter that leaves it undefined.
     async fn close(&self) -> rt::Result<()> {
         Ok(())
     }
+}
+
+pub fn item_source(r#type: ProfileItemSourceType, label: impl Into<String>) -> ProfileItemSource {
+    ProfileItemSource { r#type, label: label.into(), ..Default::default() }
+}
+pub fn user_source() -> ProfileItemSource {
+    item_source(ProfileItemSourceType::User, "User")
+}
+pub fn warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
+    ProfileItemWarning { code: code.to_owned(), message: message.into(), action: None }
+}
+/// A warning whose fix is opening the file.
+pub fn open_file_warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
+    ProfileItemWarning { action: Some(ProfileItemWarningAction::OpenFile), ..warning(code, message) }
+}
+/// An item's `meta` without the undefined entries.
+pub fn meta<const N: usize>(entries: [(&str, Option<String>); N]) -> Option<IndexMap<String, String>> {
+    Some(entries.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect())
 }

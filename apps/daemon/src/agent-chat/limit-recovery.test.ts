@@ -1,46 +1,21 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import type { AgentAccount, EventMessage, UsageResponse } from "@orquester/api";
+import type { AgentAccount, UsageResponse } from "@orquester/api";
 import { USAGE_LIMIT_CONTINUE_MESSAGE, USAGE_LIMIT_RESUME_MARGIN_MS, type ThreadUsageLimitNotice } from "@orquester/api/agent-chat";
-import type { AccountCooldown } from "@orquester/config";
+import { parseSessionsConfig, type AccountCooldown } from "@orquester/config";
 
-import type { DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
-import type { Clock, CooldownStore } from "../workflows/contracts.ts";
+import { busEvent } from "../mcp/testing.ts";
+import type { CooldownStore } from "../workflows/contracts.ts";
 import { continueMessage } from "../workflows/agent/prompt.ts";
 import { ChatSessionManager } from "./chat-sessions.ts";
 import { ChatLimitRecovery, STALE_LIMIT_MS, limitCommandId, type LimitRecoveryPrefs } from "./limit-recovery.ts";
 import { sanitizeUsageLimitNotice } from "./summary.ts";
+import { FakeApi, FakeClock } from "./testing.ts";
 
 const T0 = Date.parse("2026-10-20T12:00:00.000Z");
 const HOUR = 60 * 60_000;
 const iso = (ms: number): string => new Date(ms).toISOString();
-
-/** Manual timers: `advance` runs what came due, in order. Never a real sleep. */
-class FakeClock implements Clock {
-  t = T0;
-  private timers: { at: number; fn: () => void; cancelled: boolean }[] = [];
-  now(): Date {
-    return new Date(this.t);
-  }
-  setTimeout(fn: () => void, ms: number): { cancel(): void } {
-    const timer = { at: this.t + Math.max(0, ms), fn, cancelled: false };
-    this.timers.push(timer);
-    return { cancel: () => void (timer.cancelled = true) };
-  }
-  pending(): number {
-    return this.timers.filter((timer) => !timer.cancelled).length;
-  }
-  advance(ms: number): void {
-    this.t += ms;
-    for (;;) {
-      const due = this.timers.filter((timer) => !timer.cancelled && timer.at <= this.t).sort((a, b) => a.at - b.at)[0];
-      if (!due) return;
-      due.cancelled = true;
-      due.fn();
-    }
-  }
-}
 
 function memoryCooldowns(clock: FakeClock): CooldownStore & { data: Record<string, AccountCooldown> } {
   const data: Record<string, AccountCooldown> = {};
@@ -52,85 +27,6 @@ function memoryCooldowns(clock: FakeClock): CooldownStore & { data: Record<strin
     },
     list: () => Object.fromEntries(Object.entries(data).filter(([, c]) => Date.parse(c.until) > clock.t))
   };
-}
-
-interface Posted {
-  path: string;
-  body: Record<string, unknown>;
-}
-
-/** The daemon's own routes, faked: the head read, the turn / interrupt / account commands, the bus. */
-class FakeApi implements DaemonApi {
-  readonly fsRoot = "/w";
-  readonly workspacesDir = "/w";
-  posts: Posted[] = [];
-  listeners = new Set<(event: EventMessage) => void>();
-  turnAnswer: DaemonResponse = { status: 200, body: { seq: 7 } };
-  accountAnswer: DaemonResponse = { status: 200, body: { seq: 8 } };
-  /** Commands the host already received, by id (its receipts). */
-  receipts = new Map<string, number>();
-  interactionMode = "default";
-  goal: unknown = null;
-  onAccount?: (accountId: string) => void;
-  onInterrupt?: () => void;
-  boxesOfChat?: DaemonApi["boxesOfChat"];
-
-  async request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
-    if (method === "GET" && path.endsWith("/head")) {
-      return {
-        status: 200,
-        body: {
-          head: { session: { status: "ready", activeTurnId: null }, modelSelection: { model: "claude-opus" } },
-          seq: 1,
-          pending: { approvals: [], userInputs: [] },
-          goal: this.goal,
-          interactionMode: this.interactionMode,
-          startedTurnCount: 1,
-          recentTurns: [],
-          olderTurnCount: 0,
-          runningTurn: null,
-          lastSettledTurn: null
-        }
-      };
-    }
-    const body = (opts?.body ?? {}) as Record<string, unknown>;
-    this.posts.push({ path, body });
-    const commandId = String(body.commandId ?? "");
-    if (this.receipts.has(commandId)) return { status: 200, body: { seq: this.receipts.get(commandId) } };
-    if (path.endsWith("/account")) {
-      if (this.accountAnswer.status < 400) {
-        this.receipts.set(commandId, 8);
-        this.onAccount?.(String(body.accountId));
-      }
-      return this.accountAnswer;
-    }
-    if (path.endsWith("/interrupt")) {
-      this.receipts.set(commandId, 6);
-      this.onInterrupt?.();
-      return { status: 200, body: { seq: 6 } };
-    }
-    if (this.turnAnswer.status < 400) this.receipts.set(commandId, 7);
-    return this.turnAnswer;
-  }
-  async uploadAttachment(): Promise<{ status: number; value: unknown }> {
-    return { status: 500, value: null };
-  }
-  subscribe(listener: (event: EventMessage) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-  emit(id: string): void {
-    for (const listener of [...this.listeners]) listener({ id: "e", channel: "sessions", type: "session.updated", createdAt: iso(T0), payload: { id } });
-  }
-  async publishHtmlRender(): Promise<never> {
-    throw new Error("unused");
-  }
-  async previewHtmlRender(): Promise<never> {
-    throw new Error("unused");
-  }
-  turns(): Posted[] {
-    return this.posts.filter((post) => post.path.endsWith("/turn"));
-  }
 }
 
 function account(id: string, agent: AgentAccount["agent"] = "claude"): AgentAccount {
@@ -149,7 +45,7 @@ interface Harness {
 }
 
 function harness(opts: { refId?: string; accountId?: string; prefs?: Partial<LimitRecoveryPrefs>; attach?: boolean; chat?: ChatSessionManager; clock?: FakeClock; cooldowns?: ReturnType<typeof memoryCooldowns> } = {}): Harness {
-  const clock = opts.clock ?? new FakeClock();
+  const clock = opts.clock ?? new FakeClock(T0);
   const chat = opts.chat ?? new ChatSessionManager();
   if (!opts.chat) {
     chat.create({
@@ -216,18 +112,18 @@ test("a limit with a provider reset is recorded, armed and cools the account dow
 
 test("at the reset plus the margin the continue message goes out, under the idempotent command id", async () => {
   const h = harness();
-  h.api.interactionMode = "plan";
+  h.api.head = { interactionMode: "plan" };
   await report(h, notice());
   await advance(h, HOUR);
   assert.equal(h.api.turns().length, 0, "not before the margin");
   await advance(h, USAGE_LIMIT_RESUME_MARGIN_MS);
   const [turn] = h.api.turns();
   assert.ok(turn);
-  assert.equal(turn.body.input, USAGE_LIMIT_CONTINUE_MESSAGE);
-  assert.match(turn.body.input, /subagents .* relaunch/, "the agent is told to revive the subagents the limit stopped");
-  assert.equal(turn.body.commandId, `limit-resume:s1:turn-1:${T0 + HOUR}`);
-  assert.equal(turn.body.ifIdle, true);
-  assert.equal(turn.body.interactionMode, "plan", "the chat keeps its mode");
+  assert.equal(turn.input, USAGE_LIMIT_CONTINUE_MESSAGE);
+  assert.match(turn.input, /subagents .* relaunch/, "the agent is told to revive the subagents the limit stopped");
+  assert.equal(turn.commandId, `limit-resume:s1:turn-1:${T0 + HOUR}`);
+  assert.equal(turn.ifIdle, true);
+  assert.equal(turn.interactionMode, "plan", "the chat keeps its mode");
   assert.equal(h.chat.get("s1")?.usageLimit?.autoResume, "resuming");
   // The resume's own message clears the limit.
   await report(h, null);
@@ -258,7 +154,7 @@ test("a resume that hits the limit again re-arms with the new reset", async () =
   assert.equal(state?.resumeAt, iso(T0 + 3 * HOUR + USAGE_LIMIT_RESUME_MARGIN_MS));
   await advance(h, 2 * HOUR);
   assert.equal(h.api.turns().length, 2);
-  assert.equal(h.api.turns()[1]?.body.commandId, `limit-resume:s1:turn-2:${T0 + 3 * HOUR}`);
+  assert.equal(h.api.turns()[1]?.commandId, `limit-resume:s1:turn-2:${T0 + 3 * HOUR}`);
 });
 
 test("the same limit seen again (a later row of the same turn) keeps the user's choice", async () => {
@@ -361,7 +257,7 @@ test("the host restarting at the resume retries it later, under the same command
   await advance(h, 30_000);
   const turns = h.api.turns();
   assert.equal(turns.length, 2);
-  assert.equal(turns[0]?.body.commandId, turns[1]?.body.commandId);
+  assert.equal(turns[0]?.commandId, turns[1]?.commandId);
 });
 
 test("re-arm after cancelling, and the setting turning off disarms every armed chat", async () => {
@@ -396,14 +292,14 @@ test("boot: a persisted schedule is rebuilt, and a reset that passed while the d
   const records = first.chat.records();
   const chat = new ChatSessionManager();
   chat.adopt(records);
-  const clock = new FakeClock();
+  const clock = new FakeClock(T0);
   clock.t = T0 + 3 * HOUR;
   const next = harness({ chat, clock, attach: false });
   assert.equal(next.api.turns().length, 0, "nothing goes out before the daemon's API is bound");
   next.recovery.attachApi(next.api);
   await advance(next, 0);
   assert.equal(next.api.turns().length, 1);
-  assert.equal(next.api.turns()[0]?.body.commandId, `limit-resume:s1:turn-1:${T0 + HOUR}`);
+  assert.equal(next.api.turns()[0]?.commandId, `limit-resume:s1:turn-1:${T0 + HOUR}`);
 });
 
 test("boot: an action cut short by a restart runs again under its own command id (receipts dedupe it)", async () => {
@@ -419,7 +315,50 @@ test("boot: an action cut short by a restart runs again under its own command id
   next.recovery.attachApi(next.api);
   await next.recovery.idle();
   assert.equal(next.api.turns().length, 1);
-  assert.equal(next.api.turns()[0]?.body.commandId, first.api.turns()[0]?.body.commandId);
+  assert.equal(next.api.turns()[0]?.commandId, first.api.turns()[0]?.commandId);
+});
+
+test("boot: an automatic switch that no longer goes out leaves the resume as the setting has it", async () => {
+  for (const [autoResume, olderRecord, stands] of [
+    [false, false, "off"],
+    [false, true, "off"],
+    [true, true, "armed"]
+  ] as const) {
+    const prefs = { switchAccount: true, autoResume };
+    const first = harness({ prefs });
+    first.api.onAccount = (accountId) => first.chat.setAccount("s1", { accountId, home: "account" });
+    await report(first, notice());
+    const records = first.chat.records();
+    const action = records[0]?.chat?.usageLimit?.action;
+    assert.equal(action?.kind, "switch");
+    if (olderRecord) delete action.replaced;
+    const chat = new ChatSessionManager();
+    chat.adopt(records);
+    const next = harness({ chat, prefs, attach: false });
+    next.api.turnAnswer = { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "no" } } };
+    next.recovery.attachApi(next.api);
+    await next.recovery.idle();
+    assert.equal(next.api.turns().length, 1);
+    assert.equal(next.chat.get("s1")?.usageLimit?.autoResume, stands);
+    assert.equal(next.clock.pending(), stands === "armed" ? 1 : 0);
+  }
+});
+
+test("boot: a user's action that no longer goes out leaves the resume scheduled as it was", async () => {
+  const first = harness();
+  await report(first, notice());
+  const scheduled = first.chat.get("s1")?.usageLimit?.resumeAt;
+  await first.recovery.resumeNow("s1", "c1");
+  const chat = new ChatSessionManager();
+  chat.adopt(parseSessionsConfig({ sessions: first.chat.records() }).sessions);
+  const next = harness({ chat, attach: false });
+  next.api.turnAnswer = { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "no" } } };
+  next.recovery.attachApi(next.api);
+  await next.recovery.idle();
+  assert.equal(next.api.turns().length, 1);
+  const state = next.chat.get("s1")?.usageLimit;
+  assert.deepEqual([state?.autoResume, state?.resumeAt], ["armed", scheduled]);
+  assert.equal(next.clock.pending(), 1);
 });
 
 test("failover (opt-in): moves to the least-used other account and continues with the workflows' message", async () => {
@@ -429,8 +368,8 @@ test("failover (opt-in): moves to the least-used other account and continues wit
   const account = h.api.posts.find((post) => post.path.endsWith("/account"));
   assert.equal(account?.body.accountId, "acc2");
   const [turn] = h.api.turns();
-  assert.equal(turn?.body.input, continueMessage(false, "usage_limit"));
-  assert.match(turn?.body.input ?? "", /subagents .* relaunch/, "the move revives stopped subagents too");
+  assert.equal(turn?.input, continueMessage(false, "usage_limit"));
+  assert.match(turn?.input ?? "", /subagents .* relaunch/, "the move revives stopped subagents too");
   assert.deepEqual(h.chat.get("s1")?.limitFailover, { fromAccountId: "acc1", toAccountId: "acc2", at: iso(T0), automatic: true });
   await h.recovery.dismissFailover("s1");
   assert.equal(h.chat.get("s1")?.limitFailover, null);
@@ -448,6 +387,26 @@ test("failover with every other account cooling down falls back to the resume at
   await advance(h, 30 * 60_000 + USAGE_LIMIT_RESUME_MARGIN_MS);
   assert.equal(h.api.posts.find((post) => post.path.endsWith("/account"))?.body.accountId, "acc2");
   assert.equal(h.api.turns().length, 1);
+});
+
+test("a chat that moved but could not be told to continue is told once the host is back, under the same command id", async () => {
+  const h = harness({ prefs: { switchAccount: true, autoResume: false } });
+  h.accounts.push(account("acc3"));
+  h.api.onAccount = (accountId) => h.chat.setAccount("s1", { accountId, home: "account" });
+  h.api.turnAnswer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
+  await report(h, notice());
+  assert.equal(h.chat.get("s1")?.accountId, "acc2");
+  h.api.turnAnswer = { status: 200, body: { seq: 9 } };
+  await advance(h, 30_000);
+  assert.equal(h.api.posts.filter((post) => post.path.endsWith("/account")).length, 1, "the account is switched once");
+  const turns = h.api.turns();
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0]?.commandId, turns[1]?.commandId);
+  assert.equal(turns[1]?.input, continueMessage(false, "usage_limit"));
+  const moved = h.chat.get("s1")?.limitFailover;
+  assert.deepEqual([moved?.fromAccountId, moved?.toAccountId], ["acc1", "acc2"]);
+  await advance(h, HOUR);
+  assert.equal(h.api.turns().length, 2, "sent once the host took it, and not again");
 });
 
 test("never fails over for OpenCode: it only resumes", async () => {
@@ -486,6 +445,19 @@ test("a chat with a VM fails over by itself to an account that VM already has", 
   assert.equal(h.chat.get("s1")?.accountId, "acc3");
 });
 
+test("a moved chat whose VM cannot use its new account keeps the resume at the reset", async () => {
+  const h = harness({ prefs: { switchAccount: true } });
+  h.api.onAccount = (accountId) => h.chat.setAccount("s1", { accountId, home: "account" });
+  h.api.turnAnswer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
+  await report(h, notice());
+  h.api.turnAnswer = { status: 200, body: { seq: 9 } };
+  h.api.boxesOfChat = () => [{ boxId: "box-1", label: "p", usesAccount: () => false }];
+  await advance(h, 30_000);
+  assert.equal(h.api.turns().length, 1);
+  await advance(h, HOUR + USAGE_LIMIT_RESUME_MARGIN_MS);
+  assert.equal(h.api.turns()[1]?.commandId, `limit-resume:s1:turn-1:${T0 + HOUR}`);
+});
+
 test("manual switch and resume now: idempotent by the client's command id, refused when nothing is limited", async () => {
   const h = harness();
   await assert.rejects(h.recovery.resumeNow("s1", "c0"), /not stopped on a usage limit/);
@@ -494,23 +466,25 @@ test("manual switch and resume now: idempotent by the client's command id, refus
   const answer = await h.recovery.switchAndContinue("s1", { commandId: "c1" });
   assert.equal(answer.limitFailover?.toAccountId, "acc2");
   assert.equal(answer.limitFailover?.automatic, false);
-  assert.equal(h.api.turns()[0]?.body.commandId, "c1:turn");
+  assert.equal(h.api.turns()[0]?.commandId, "c1:turn");
 
   const now = harness();
   await report(now, notice());
   await now.recovery.resumeNow("s1", "c2");
-  assert.equal(now.api.turns()[0]?.body.commandId, "c2");
-  assert.equal(now.api.turns()[0]?.body.input, USAGE_LIMIT_CONTINUE_MESSAGE);
+  assert.equal(now.api.turns()[0]?.commandId, "c2");
+  assert.equal(now.api.turns()[0]?.input, USAGE_LIMIT_CONTINUE_MESSAGE);
   assert.equal(now.clock.pending(), 0, "the schedule is gone once resumed");
 });
 
 test("a parked turn is interrupted, and the resume waits for it to settle on the bus", async () => {
   const h = harness();
   h.chat.applyFields("s1", { latestTurn: { turnId: "turn-1", state: "running", startedAt: iso(T0), completedAt: null }, chatSessionStatus: "running" });
+  let turnsBeforeSettling: number | undefined;
   h.api.onInterrupt = () => {
-    queueMicrotask(() => {
+    setImmediate(() => {
+      turnsBeforeSettling = h.api.turns().length;
       h.chat.applyFields("s1", { latestTurn: { turnId: "turn-1", state: "interrupted", startedAt: iso(T0), completedAt: iso(T0) }, chatSessionStatus: "ready" });
-      h.api.emit("s1");
+      h.api.emit(busEvent("session.updated", { id: "s1" }));
     });
   };
   await report(h, notice({ parked: true }));
@@ -518,7 +492,8 @@ test("a parked turn is interrupted, and the resume waits for it to settle on the
   const interrupt = h.api.posts.find((post) => post.path.endsWith("/interrupt"));
   assert.equal(interrupt?.body.commandId, "c3:interrupt");
   assert.equal(interrupt?.body.turnId, "turn-1");
-  assert.equal(h.api.turns()[0]?.body.commandId, "c3");
+  assert.equal(turnsBeforeSettling, 0, "nothing was sent before the turn settled");
+  assert.equal(h.api.turns()[0]?.commandId, "c3");
 });
 
 test("workflow-owned chats are left to the workflow engine", async () => {
@@ -581,8 +556,8 @@ test("an overload is retried shortly: no cooldown, no account switch, the contin
   await advance(h, 1_500);
   assert.equal(h.api.posts.filter((post) => post.path.endsWith("/account")).length, 0, "never switches accounts");
   const [turn] = h.api.turns();
-  assert.equal(turn?.body.input, USAGE_LIMIT_CONTINUE_MESSAGE);
-  assert.equal(turn?.body.commandId, `limit-resume:s1:turn-1:${T0 + 30_000}`);
+  assert.equal(turn?.input, USAGE_LIMIT_CONTINUE_MESSAGE);
+  assert.equal(turn?.commandId, `limit-resume:s1:turn-1:${T0 + 30_000}`);
 });
 
 test("an overload met again after a retry waits twice as long, up to the cap; a quiet spell starts over", async () => {
@@ -604,10 +579,10 @@ test("an overload met again after a retry waits twice as long, up to the cap; a 
 
 test("an overload that blocked a Codex goal is retried with /goal resume", async () => {
   const h = harness({ refId: "codex" });
-  h.api.goal = { objective: "ship it", status: "blocked", updatedAt: iso(T0) };
+  h.api.head = { goal: { objective: "ship it", status: "blocked", updatedAt: iso(T0) } };
   await report(h, overload());
   await advance(h, 30_000);
-  assert.equal(h.api.turns()[0]?.body.input, "/goal resume");
+  assert.equal(h.api.turns()[0]?.input, "/goal resume");
 });
 
 test("an overload seen late (a daemon restart) is retried at once; with the setting off it is only recorded", async () => {

@@ -141,8 +141,8 @@ impl PluginUpdateTarget for MykgTarget {
     }
     async fn install(&self, release: Rc<dyn PluginRelease>, signal: AbortSignal) -> Result<PluginInstalledVersion> {
         let release = release.downcast_ref::<MykgRelease>().ok_or_else(|| Error::type_error("not a myKG release"))?;
-        // The same version from the same wheel lacking only the model: download just the model (~113 MiB) into it rather than rebuilding the venv
-        // (retrieval spec P0.2).
+        // The same version from the same wheel lacking only the model: download
+        // just the model (~113 MiB) into it rather than rebuilding the venv.
         if knowledge_model_repairable(&self.runtime_dir, release, &self.ready_options().await?).await {
             let options = InstallKnowledgeModelOptions { signal, model: Some(self.model.clone()) };
             return install_knowledge_model(&self.runtime_dir, release, &self.deps, options).await;
@@ -156,7 +156,6 @@ impl PluginUpdateTarget for MykgTarget {
             signal,
             model: Some(self.model.clone()),
             encodings: Some(self.encodings.clone()),
-            ..Default::default()
         };
         install_knowledge_runtime(&self.runtime_dir, release, &self.deps, options).await
     }

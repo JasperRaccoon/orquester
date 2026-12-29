@@ -8,22 +8,12 @@ import { useApi, useOrquester } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
 import { serverVersionLabel } from "../../lib/server-version";
 import { ApiError } from "../../lib/api-client";
+import { clientRuntimeLabel } from "../../lib/connection/client-info";
+import { errorText } from "../../lib/error-text";
 import { relativeTime } from "../../lib/relative-time";
 import { lastRunFailure, nextUpdatePhase, type FollowedRequest } from "../../lib/self-update.logic";
-import type { Runtime } from "../../types";
 import { Badge, InfoRow, Notice, SettingRow, SettingsPage, SettingsSection, ToggleRow, type Tone } from "./primitives";
-
-/**
- * True when the web client runs as an installed PWA rather than in a browser
- * tab — `display-mode: standalone` everywhere, `navigator.standalone` on iOS.
- */
-const isInstalledPwa = (): boolean => {
-  if (typeof window === "undefined") return false;
-  if (typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches) {
-    return true;
-  }
-  return (navigator as Navigator & { standalone?: boolean }).standalone === true;
-};
+import { listenerSet } from "../../lib/listeners";
 
 // Force the web client to pull the freshly deployed bundle. Pull-to-refresh is
 // disabled app-wide (it was reloading the SPA on terminal scroll), so an
@@ -39,9 +29,6 @@ const reloadApp = async (): Promise<void> => {
   }
   window.location.reload();
 };
-
-const runtimeLabel = (runtime: Runtime): string =>
-  runtime === "desktop" ? "Desktop app" : isInstalledPwa() ? "Web app (installed)" : "Web browser";
 
 export const GeneralSettings: React.FC = () => {
   const { runtime, desktopHost } = useOrquester();
@@ -91,7 +78,7 @@ export const GeneralSettings: React.FC = () => {
       {runtime === "web" ? <NotificationsSection /> : <DesktopNotificationsSection />}
 
       <SettingsSection title="About">
-        <InfoRow label="Runtime" value={runtimeLabel(runtime)} />
+        <InfoRow label="Runtime" value={clientRuntimeLabel(runtime)} />
         <InfoRow
           label="Connected server"
           value={
@@ -227,18 +214,11 @@ const UPDATE_POLL_TIMEOUT_MS = 10_000;
 const UPDATE_GIVE_UP_MS = 60 * 60 * 1000;
 
 let followedUpdate: FollowedUpdate | null = null;
-const followedUpdateListeners = new Set<() => void>();
+const followedUpdateListeners = listenerSet();
 
 const setFollowedUpdate = (next: FollowedUpdate | null): void => {
   followedUpdate = next;
-  for (const listener of [...followedUpdateListeners]) listener();
-};
-
-const subscribeFollowedUpdate = (listener: () => void): (() => void) => {
-  followedUpdateListeners.add(listener);
-  return () => {
-    followedUpdateListeners.delete(listener);
-  };
+  followedUpdateListeners.emit();
 };
 
 const getFollowedUpdate = (): FollowedUpdate | null => followedUpdate;
@@ -265,17 +245,20 @@ const followUpdate = (connectionId: string, request: FollowedRequest): void => {
   const settle = (phase: FollowedUpdate["phase"]): void => {
     if (followedUpdate?.token === token && followedUpdate.phase !== phase) setFollowedUpdate({ ...followedUpdate, phase });
   };
+  /** Whether this follow still stands; one whose connection is no longer the active one is dropped. */
+  const stands = (): boolean => {
+    if (followedUpdate?.token !== token) return false;
+    if (useAppStore.getState().activeConnectionId === connectionId) return true;
+    setFollowedUpdate(null);
+    return false;
+  };
   const poll = async (): Promise<void> => {
-    if (followedUpdate?.token !== token) return;
-    const { api, activeConnectionId } = useAppStore.getState();
-    if (activeConnectionId !== connectionId) {
-      setFollowedUpdate(null);
-      return;
-    }
+    if (!stands()) return;
+    const { api } = useAppStore.getState();
     // The store rebuilds its client on every reconnect, so each poll takes the current one.
     const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(UPDATE_POLL_TIMEOUT_MS) : undefined;
     const status = api ? await api.selfUpdateStatus(signal).catch(() => null) : null;
-    if (followedUpdate?.token !== token || useAppStore.getState().activeConnectionId !== connectionId) return;
+    if (!stands()) return;
     const phase = nextUpdatePhase(request, status);
     if (phase === "done") {
       void reloadApp();
@@ -291,9 +274,6 @@ const followUpdate = (connectionId: string, request: FollowedRequest): void => {
   setTimeout(() => void poll(), UPDATE_POLL_MS);
 };
 
-const errorText = (err: unknown): string =>
-  err instanceof ApiError ? (err.serverMessage ?? err.message) : err instanceof Error ? err.message : String(err);
-
 const commitsBehind = (status: SelfUpdateStatusResponse): string =>
   `${status.behindBy} commit${status.behindBy === 1 ? "" : "s"} behind ${status.branch}`;
 
@@ -304,7 +284,7 @@ const commitsBehind = (status: SelfUpdateStatusResponse): string =>
 const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
   const api = useAppStore((s) => s.api);
   const connected = useAppStore((s) => s.connectionStatus === "connected");
-  const followed = useSyncExternalStore(subscribeFollowedUpdate, getFollowedUpdate, getFollowedUpdate);
+  const followed = useSyncExternalStore(followedUpdateListeners.subscribe, getFollowedUpdate, getFollowedUpdate);
   const mine = followed?.connectionId === connectionId ? followed : null;
   const [status, setStatus] = useState<SelfUpdateStatusResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);

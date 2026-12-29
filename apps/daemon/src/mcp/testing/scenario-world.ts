@@ -1,10 +1,10 @@
 /**
- * The scenario world (unified MCP design 2026-10-15 §14.2.11, plan Task 15): the daemon's REAL
- * routes and services wired the way `index.ts` wires them — on two in-process Fastify apps, the
- * unix-socket one (`local`: the chat transport, the manifest and reply-subscription routes) and the
- * remote HTTP one (`remote`: the external `/mcp`, the GUI's routes, socket-trusted fields stripped)
- * — over a FAKE agent host: chat tabs, threads, turns and provider snapshots held in memory and
- * served on the same paths the daemon's chat proxy serves them.
+ * The scenario world: the daemon's REAL routes and services wired the way `index.ts`
+ * wires them — on two in-process Fastify apps, the unix-socket one (`local`: the chat
+ * transport, the manifest and reply-subscription routes) and the remote HTTP one
+ * (`remote`: the external `/mcp`, the GUI's routes, socket-trusted fields stripped) —
+ * over a FAKE agent host: chat tabs, threads, turns and provider snapshots held in
+ * memory and served on the same paths the daemon's chat proxy serves them.
  *
  * Real: the principal hook and nonces; the session-tool call route (`buildThreadCaller`, THE
  * executor, the catalog); the external `/mcp` server; the approval cards, grants and agent-tools
@@ -23,9 +23,9 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type InjectOptions } from "fastify";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -68,10 +68,12 @@ import {
   workflowsPath
 } from "@orquester/config";
 
+import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import { daemonRoutesForHost } from "../../agent-host/host-protocol.ts";
-import { gateSessionCreateBody, principalOf, registerLineageRoutes, registerReplySubscriptionRoutes } from "../../agent-chat/lineage-routes.ts";
+import { registerLineageRoutes, registerReplySubscriptionRoutes } from "../../agent-chat/lineage-routes.ts";
 import { LineageService } from "../../agent-chat/lineage.ts";
 import { ReplyRouter } from "../../agent-chat/replies.ts";
+import { pattern } from "../../agent-chat/route-support.ts";
 import { createdChildLineage } from "../../agent-chat/service.ts";
 import { DaemonMcpDetector, listProjectDirs, registerDaemonMcpServersRoutes } from "../../agent-profile/daemon-mcp.ts";
 import { ClaudeProfileAdapter } from "../../agent-profile/adapters/claude/index.ts";
@@ -95,6 +97,7 @@ import { ChatThreadUsageScanner } from "../../usage-chat-threads.ts";
 import { UsageTokensScanner } from "../../usage-tokens.ts";
 import { createWorkflowDaemon, type WorkflowDaemon } from "../../workflows/daemon-wiring.ts";
 import { registerWorkflowRoutes } from "../../workflows/routes.ts";
+import { describeProjectPath } from "../../recent-projects.ts";
 import { FileRunStore } from "../../workflows/run-store.ts";
 import { WorkflowSecretsService } from "../../workflows/secrets.ts";
 import { publishWorkflowEvents, WorkflowService } from "../../workflows/service.ts";
@@ -169,8 +172,6 @@ export interface ChatSeed {
 export interface SettleOptions {
   tokenUsage?: Turn["tokenUsage"];
   totalCostUsd?: number;
-  model?: string;
-  state?: Turn["state"];
 }
 
 /**
@@ -183,8 +184,6 @@ export class FakeHost {
   readonly threads = new Map<string, FakeThread>();
   /** Every accepted turn post, in order. */
   readonly posts: { sessionId: string; body: Record<string, any> }[] = [];
-  /** Manifests pushed to the host (applied in-session). */
-  readonly pushes: { threadId: string; tools: string[]; deny: string[] }[] = [];
   private readonly receipts = new Map<string, { status: number; body: unknown }>();
   private readonly postWaiters = new Map<string, (() => void)[]>();
   private ids = 0;
@@ -284,11 +283,10 @@ export class FakeHost {
   settle(id: string, reply: string, opts: SettleOptions = {}): void {
     const t = this.threads.get(id)!;
     const turn = this.active(t)!;
-    turn.state = opts.state ?? "completed";
+    turn.state = "completed";
     turn.completedAt = "t";
     if (opts.tokenUsage) turn.tokenUsage = opts.tokenUsage;
     if (opts.totalCostUsd !== undefined) turn.totalCostUsd = opts.totalCostUsd;
-    if (opts.model) turn.model = opts.model;
     t.items.push({ kind: "message", id: `a-${turn.turnId}`, role: "assistant", text: reply, turnId: turn.turnId, streaming: false, createdAt: "t", updatedAt: "t" } as ThreadItem);
     t.seq += 1;
     this.touch(id);
@@ -305,14 +303,14 @@ export class FakeHost {
     return this.posts.filter((post) => post.sessionId === id).map((post) => post.body);
   }
 
-  /** The daemon's session and chat-proxy routes, answered from the host's memory. */
   /**
-   * `AgentChatService.createSession`'s Agent Profile check (spec 2026-10-18 §5.5): a create naming a
+   * `AgentChatService.createSession`'s Agent Profile check: a create naming a
    * profile the store does not hold is refused `PROFILE_NOT_FOUND`; `notReady` names profiles whose
    * preparation fails (`PROFILE_NOT_READY`). Set by the world.
    */
   profiles: { exists: (profileId: string) => Promise<boolean>; notReady: Map<string, string> } | null = null;
 
+  /** The daemon's session and chat-proxy routes, answered from the host's memory. */
   register(app: FastifyInstance, deps: { providers: () => unknown; closed: (id: string) => void }): void {
     const notFound = (reply: FastifyReply) => reply.code(404).send({ error: { code: "THREAD_NOT_FOUND", message: "No chat session with that id." } });
     app.get<{ Querystring: { projectPath?: string } }>("/api/sessions", async (request) =>
@@ -322,8 +320,6 @@ export class FakeHost {
     // first; this stands in for `AgentChatService.createSession`'s lineage stamping.
     app.post("/api/sessions", async (request, reply) => {
       const body = request.body as Record<string, any>;
-      // Defence in depth: the real route's gate already ran in the preHandler.
-      gateSessionCreateBody(body, principalOf(request));
       if (body.kind !== "agent-chat") return reply.code(400).send({ code: "SESSION_UNAVAILABLE", message: "Only chat tabs in scenarios." });
       if (!body.projectPath || !existsSync(body.projectPath)) return reply.code(400).send({ code: "SESSION_UNAVAILABLE", message: "No such project." });
       const fields = body.chat ?? {};
@@ -365,18 +361,18 @@ export class FakeHost {
       return reply.code(204).send();
     });
     app.get(agentChatRoutes.providers, async () => deps.providers());
-    app.get<{ Params: { id: string }; Querystring: { after?: string } }>(decodeURIComponent(agentChatRoutes.thread(":id")), async (request, reply) => {
+    app.get<{ Params: { id: string }; Querystring: { after?: string } }>(pattern(agentChatRoutes.thread(":id")), async (request, reply) => {
       const t = this.threads.get(request.params.id);
       if (!t) return notFound(reply);
       if (request.query.after !== undefined) return { kind: "events", seq: t.seq, events: t.events.filter((event) => event.seq > Number(request.query.after)) };
       return { kind: "snapshot", thread: this.snapshot(request.params.id) };
     });
     // The head, as the daemon derives it from a snapshot (`threadHeadOf`, its fallback for a host without `/head`).
-    app.get<{ Params: { id: string }; Querystring: Record<string, string> }>(decodeURIComponent(agentChatRoutes.threadHead(":id")), async (request, reply) => {
+    app.get<{ Params: { id: string }; Querystring: Record<string, string> }>(pattern(agentChatRoutes.threadHead(":id")), async (request, reply) => {
       if (!this.threads.get(request.params.id)) return notFound(reply);
       return threadHeadOf(this.snapshot(request.params.id), threadHeadQueryOf(request.query));
     });
-    app.post<{ Params: { id: string } }>(decodeURIComponent(agentChatRoutes.turn(":id")), async (request, reply) => {
+    app.post<{ Params: { id: string } }>(pattern(agentChatRoutes.turn(":id")), async (request, reply) => {
       const id = request.params.id;
       const t = this.threads.get(id);
       if (!t) return notFound(reply);
@@ -392,7 +388,7 @@ export class FakeHost {
       this.touch(id);
       return answer.body;
     });
-    app.post<{ Params: { id: string } }>(decodeURIComponent(agentChatRoutes.interrupt(":id")), async (request, reply) => {
+    app.post<{ Params: { id: string } }>(pattern(agentChatRoutes.interrupt(":id")), async (request, reply) => {
       const t = this.threads.get(request.params.id);
       if (!t) return notFound(reply);
       const running = this.active(t);
@@ -442,8 +438,6 @@ export interface CardWatch {
 }
 
 export interface ScenarioWorld {
-  root: string;
-  workspacesDir: string;
   appdir: string;
   homes: AgentHomes;
   /** Canonical project paths by `workspace/project`. */
@@ -457,10 +451,7 @@ export interface ScenarioWorld {
   savedPrompts: SavedPromptsService;
   workflows: { service: WorkflowService; runStore: FileRunStore; secrets: WorkflowSecretsService; daemon: WorkflowDaemon };
   agentProfile: AgentProfileService;
-  sessionProfiles: SessionProfileService;
   lineage: LineageService;
-  router: ReplyRouter;
-  refresher: SessionToolsRefresher;
   usageTokens: UsageTokensScanner;
   /** The quota snapshot `GET /api/usage` answers. */
   quota: UsageResponse;
@@ -506,10 +497,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   for (const [workspace, projects] of Object.entries(seed.projects)) {
     for (const project of projects) await mkdir(join(workspacesDir, workspace, project), { recursive: true });
   }
-  const homes: AgentHomes = {
-    home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   await mkdir(homes.claudeDir, { recursive: true });
   const project = (name: string): string => {
     const [workspace, name2] = name.split("/");
@@ -569,7 +557,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   const remote = Fastify({ logger: false });
   let internalApi!: InjectDaemonApi;
 
-  // Agent tools: cards and grants (index.ts umcp:t3).
+  // Agent tools: cards and grants, as `startDaemon` wires them.
   const runtime = createAgentToolsRuntime({
     baseDir: appdir,
     publish: (channel, type, payload) => broadcaster.publish(channel, type, payload),
@@ -585,7 +573,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   await runtime.load();
   const disconnectExecutor = connectExecutor(runtime, executorPorts);
 
-  // Lineage queue and reply router (umcp:t5).
+  // Lineage queue and reply router.
   let n = 0;
   const lineage = new LineageService({
     sessions: host.listing, outboxFile: agentChatMergeOutboxFile(appdir), recheckMs: 0, newId: () => `m-${(n += 1)}`,
@@ -600,13 +588,13 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   await router.load();
   lineage.setDeliveryListener(router);
 
-  // Saved prompts (umcp:t12) and workflows (the engine as startDaemon wires it).
+  // Saved prompts and workflows (the engine as startDaemon wires it).
   const savedPrompts = new SavedPromptsService({ file: savedPromptsPath(appdir), workspacesDir: () => workspacesDir, fsRoot: () => workspacesDir, logger: quiet });
   await savedPrompts.load();
   const secrets = new WorkflowSecretsService({ file: workflowSecretsPath(appdir), logger: quiet });
   await secrets.load();
   let catalogRef: WorkflowDaemon["validationCatalog"] | null = null;
-  // Agent Profiles (spec 2026-10-18): the real store, service and routes; the live ids as index.ts feeds workflow validation.
+  // Agent Profiles: the real store, service and routes; the live ids as index.ts feeds workflow validation.
   const sessionProfiles = new SessionProfileService({ store: new SessionProfileStore({ appdir }) });
   await sessionProfiles.init();
   const sessionProfileNames = new SessionProfileNames();
@@ -644,13 +632,13 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
     converter: createProfileConverter({ tempRoot: agentProfileImportsDir(appdir) })
   });
 
-  // Daemon-pointing MCP servers (umcp:t11): the daemon's bearer and port as the transport checks them.
+  // Daemon-pointing MCP servers: the daemon's bearer and port as the transport checks them.
   const detector = new DaemonMcpDetector(
     { verifyBearer: (token) => token === DAEMON_BEARER, httpPort: () => DAEMON_PORT, publicOrigins: () => [], env: () => undefined },
     { homes, accountHomes: async () => [], projects: () => listProjectDirs(workspacesDir), workspacesRoot: () => workspacesDir, logger: quiet }
   );
 
-  // The chat manifest and its pushes (umcp:t6); the fake host applies every push live.
+  // The chat manifest and its pushes; the fake host applies every push live.
   const refresher = new SessionToolsRefresher({
     thread: (id) => {
       const tab = host.tabs.get(id);
@@ -660,10 +648,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
     openThreads: () => [...host.tabs.keys()],
     catalog: () => catalogFor("chat"),
     api: () => internalApi,
-    pushToHost: async (threadId, manifest) => {
-      host.pushes.push({ threadId, tools: [...manifest.tools], deny: [...manifest.deny] });
-      return { applied: "live" } as never;
-    },
+    pushToHost: async () => ({ applied: "live" }) as never,
     logger: quiet
   });
 
@@ -680,14 +665,9 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   // Workspace and git-account listings (the daemon reads them from workspaces.json and accounts.json).
   const accounts: AccountSummary[] = [gitAccount("acct-jasper", "JasperDev (GitHub)", "jasperdev"), gitAccount("acct-acme", "Acme Bot (GitHub)", "acme-bot")];
   const workspaces = (): WorkspaceSummary[] =>
-    Object.keys(seed.projects).map((name) => {
-      const id = seed.gitAccounts?.[name] ?? null;
-      const account = accounts.find((row) => row.id === id);
-      return {
-        name, path: join(workspacesDir, name), projectCount: seed.projects[name]!.length, gitAccountId: id,
-        gitAccount: account ? { label: account.label, login: account.login, provider: account.provider } : null, isArchived: false
-      };
-    });
+    Object.keys(seed.projects).map((name) => ({
+      name, path: join(workspacesDir, name), projectCount: seed.projects[name]!.length, gitAccountId: seed.gitAccounts?.[name] ?? null, isArchived: false
+    }));
   const registry = {
     shells: [], ides: [], fileExplorers: [], browsers: [],
     agents: (["claude", "codex", "grok", "opencode"] as const).map((id) => ({ id, kind: "agent", name: AGENT_NAMES[id], bin: [id], enabled: true, installState: "idle", chat: { adapter: id } }))
@@ -728,11 +708,15 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
     registerSavedPromptRoutes(app, { service: savedPrompts, workflowReferences: () => service.references, workspacesDir: () => workspacesDir });
     registerWorkflowRoutes(app, {
       service, secrets, runStore, engine: () => daemon.runtime.engine, savedPromptIds: () => savedPrompts.allIds(),
+      projectPathFilter: (projectPath) => {
+        const described = describeProjectPath(workspacesDir, projectPath);
+        return described ? { path: join(workspacesDir, described.workspace, described.name), workspace: described.workspace } : null;
+      },
       agentCatalogReady: async () => catalogRef?.ready()
     });
     registerAgentProfileRoutes(app, { service: agentProfile, importsDir: agentProfileImportsDir(appdir) });
     registerSessionProfileRoutes(app, { service: sessionProfiles, importsDir: agentProfileImportsDir(appdir), workflowReferences: () => service.references });
-    registerDaemonMcpServersRoutes(app, { detector, mode, current: (agent, id) => agentProfile.mcpCandidate(agent, id) });
+    registerDaemonMcpServersRoutes(app, { detector, mode, current: (...item) => agentProfile.mcpCandidate(...item) });
   };
 
   registerShared(local, "local");
@@ -827,8 +811,8 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
 
   let closed = false;
   return {
-    root, workspacesDir, appdir, homes, project, host, local, remote, internalApi, runtime, savedPrompts,
-    workflows: { service, runStore, secrets, daemon }, agentProfile, sessionProfiles, lineage, router, refresher, usageTokens,
+    appdir, homes, project, host, local, remote, internalApi, runtime, savedPrompts,
+    workflows: { service, runStore, secrets, daemon }, agentProfile, lineage, usageTokens,
     get quota() { return world.quota; },
     set quota(value: UsageResponse) { world.quota = value; },
     get agentAccounts() { return world.agentAccounts; },
@@ -849,12 +833,6 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
       await rm(root, { recursive: true, force: true });
     }
   };
-}
-
-/** A file under the world's home, its directories made. */
-export async function writeHomeFile(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
 }
 
 /** A tool result's structured content. */

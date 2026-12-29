@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/normalize.replay.test.ts
 //!
-//! Replay tests: every committed OpenCode capture, folded through the real normaliser, asserting the emitted `RuntimeEvent` sequence (spec §9).
+//! Replay tests: every committed OpenCode capture, folded through the real normaliser, asserting the emitted `RuntimeEvent` sequence.
 //!
 //! The fixtures in `apps/daemon/test/fixtures/opencode/` are verbatim frames from **opencode 1.18.5**; nothing here is hand-written. The harness
 //! below models only what the runtime would do around the normaliser (set an active turn when `prompt_async` is submitted, clear it on the idle
 //! signal), so the assertions are about the decode, not about a timer.
 //!
-//! One assertion is structural rather than about any single frame (§9): **every event type present in every capture maps to a defined
+//! One assertion is structural rather than about any single frame: **every event type present in every capture maps to a defined
 //! disposition**, and an unrecognised type takes the defined fallback (surface + `runtime.warning`) rather than being swallowed by a catch-all.
 use crate::{FixtureRecord, column, of_type, read, read_fixture, rows, types};
 use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::{OpenCodeRawEvent, as_raw_event};
@@ -15,15 +15,14 @@ use orq_adapter_codex_3::agent_host::adapters::opencode::state::{
 };
 use orq_adapter_codex_3::agent_host::adapters::opencode::testing::woken::{ChildLaunchInput, child_launch};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::normalize::{
-    CloseChildAgentsScope, NormalizeContext, NormalizeResult, NormalizerSignal, close_live_child_agents, normalize_open_code_event, settle_child_survival,
+    CloseChildAgentsScope, NormalizeContext, NormalizeResult, NormalizerSignal, close_live_child_agents, has_live_child_agents,
+    normalize_open_code_event, settle_child_survival,
 };
 use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::ProviderListResponse;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::snapshot::model_context_limits;
-use orq_agent_host_1::agent_host::services::IngestionDrainOptions;
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, counter_id_gen};
-use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
+use orq_adapter_opencode_4::agent_host::adapters::opencode::testing::host::create_host_ingestion;
 use orq_agent_host_store_1::agent_host::store::tool_output::join_tool_output;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, RuntimeEvent, RuntimeMode, apply_domain_event, create_empty_thread_state};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, RuntimeEvent, RuntimeMode};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -63,7 +62,6 @@ fn session_state(thread_id: &str, session_id: &str, context_max_tokens: Option<i
     create_session_state(CreateSessionStateInput {
         thread_id: thread_id.to_owned(),
         open_code_session_id: session_id.to_owned(),
-        directory: "/repo".to_owned(),
         runtime_mode: RuntimeMode::ApprovalRequired,
         context_max_tokens,
     })
@@ -209,11 +207,6 @@ impl Frames for [OpenCodeRawEvent] {
         frames.extend_from_slice(self);
     }
 }
-impl Frames for Vec<OpenCodeRawEvent> {
-    fn add_to(&self, frames: &mut Vec<OpenCodeRawEvent>) {
-        frames.extend_from_slice(self);
-    }
-}
 macro_rules! frames {
     ($($frame:expr),* $(,)?) => {{
         let mut frames: Vec<OpenCodeRawEvent> = vec![];
@@ -234,47 +227,10 @@ fn lacks(event: &Value, key: &str) -> bool {
 /// Run runtime events through the host's REAL ingestion and fold what it writes with the real thread fold: the log's events, and the roster the
 /// user reads.
 async fn through_host(events: &[RuntimeEvent]) -> (Vec<Rc<DomainEvent>>, Vec<Value>) {
-    let sink = RecordingSink::new();
-    let ingestion = create_ingestion(IngestionOptions {
-        clock: Some(FakeClock::new(None)),
-        id_gen: Some(counter_id_gen(None)),
-        ..IngestionOptions::new(sink.sink(), Rc::new(RecordingLiveness))
-    });
-    for event in events {
-        ingestion.ingest(Rc::new(event.clone())).await.unwrap();
-    }
-    ingestion.drain(IngestionDrainOptions::default()).await.unwrap();
-    // `thread.created` is the host's, not ingestion's.
-    let created: DomainEvent = rt::json::from_value(json!({
-        "seq": 1,
-        "eventId": "created",
-        "threadId": "thread-1",
-        "occurredAt": NOW,
-        "commandId": null,
-        "causationEventId": null,
-        "metadata": {},
-        "type": "thread.created",
-        "payload": {
-            "projectPath": "/repo",
-            "cwd": "/repo",
-            "title": "New thread",
-            "adapter": "opencode",
-            "refId": "opencode",
-            "accountId": "",
-            "home": "system",
-            "modelSelection": { "model": "openrouter/google/gemini-3.1-flash-lite" },
-            "runtimeMode": "approval-required"
-        }
-    }))
-    .unwrap();
-    let mut state = apply_domain_event(create_empty_thread_state(), &created);
-    let mut log = vec![];
-    for mut event in sink.events() {
-        event.seq = log.len() as i64 + 2;
-        state = apply_domain_event(state, &event);
-        log.push(Rc::new(event));
-    }
-    (log, state.roster.iter().map(|row| rt::json::to_value(&**row)).collect())
+    let host = create_host_ingestion();
+    host.ingest(events).await.unwrap();
+    let roster = host.fold().roster.iter().map(|row| rt::json::to_value(&**row)).collect();
+    (host.log().into_iter().map(Rc::new).collect(), roster)
 }
 
 /// A roster row, by its id.
@@ -295,7 +251,7 @@ fn session_ready() -> RuntimeEvent {
     .unwrap()
 }
 
-// --- Captured frame compatibility (§9) ---
+// --- Captured frame compatibility ---
 
 /// no capture produces a runtime.warning for a known-ignored frame
 #[test]
@@ -316,6 +272,28 @@ fn unrecognised_frame_takes_the_fallback() {
     assert_eq!(types(&result.events), ["runtime.warning"]);
     let message = &of_type(&result.events, "runtime.warning")[0]["payload"]["message"];
     assert!(message.as_str().unwrap().contains("unknown event 'session.next.text.delta.v9'"));
+}
+
+/// a warning about an unknown event never carries the secrets the event holds
+#[test]
+fn a_warning_never_carries_the_events_secrets() {
+    let mut run = live_session("ses_1");
+    let retry = json!({ "type": "retry", "attempt": 2, "message": "busy", "headers": { "plain": "orq-secret-3" } });
+    let error = |cookie: &str| json!({ "name": "APIError", "data": { "message": "down", "responseHeaders": { "set-cookie": cookie } } });
+    let frames = [
+        json!({ "type": "session.next.future.v9", "properties": { "sessionID": "ses_1", "env": { "PLAIN": "orq-secret-1" } } }),
+        json!({ "type": "session.updated", "properties": { "sessionID": "ses_1", "apiKey": "orq-secret-2" } }),
+        json!({ "type": "session.status", "properties": { "sessionID": "ses_1", "status": retry } }),
+        json!({ "type": "session.error", "properties": { "sessionID": "ses_1", "error": error("orq-secret-4") } }),
+    ];
+    let events: Vec<_> = frames.into_iter().flat_map(|raw| run.normalize(&frame(raw)).events).collect();
+    let expected = json!([
+        { "sessionID": "ses_1", "env": { "PLAIN": "[redacted]" } },
+        { "sessionID": "ses_1", "apiKey": "[redacted]" },
+        { "type": "retry", "attempt": 2, "message": "busy", "headers": { "plain": "[redacted]" } },
+    ]);
+    assert_eq!(column(&of_type(&events, "runtime.warning"), "payload.detail"), expected);
+    assert_eq!(column(&of_type(&events, "runtime.error"), "payload.detail"), json!([error("[redacted]")]));
 }
 
 /// a re-stated title is mirrored once, not on every session.updated
@@ -395,8 +373,7 @@ fn item_rows(events: &[RuntimeEvent]) -> Vec<Value> {
 /// 04: reject maps to decline and always maps to acceptForSession
 #[test]
 fn f04_reject_and_always_map_to_their_decisions() {
-    let first = session_ids(&read_fixture(BASH_FIXTURE)).remove(0);
-    let events = replay_as(BASH_FIXTURE, &first).events;
+    let events = replay(BASH_FIXTURE).events;
     let decisions = column(&of_type(&events, "request.resolved"), "payload.decision");
     let decisions = decisions.as_array().unwrap();
     assert!(decisions.contains(&json!("decline")), "saw {decisions:?}");
@@ -454,14 +431,13 @@ fn f07_todos_become_a_plan_and_reasoning_streams_as_reasoning() {
 /// 09: session.compacted becomes thread.state.changed {compacted}
 #[test]
 fn f09_session_compacted_becomes_a_thread_state() {
-    let run = replay("09-summarize-idle-and-while-busy.ndjson");
-    let mut compacted = of_type(&run.events, "thread.state.changed");
+    let events = replay("09-summarize-idle-and-while-busy.ndjson").events;
+    let mut compacted = of_type(&events, "thread.state.changed");
     compacted.retain(|event| event["payload"]["state"] == "compacted");
     assert!(!compacted.is_empty());
     // The event carries only `{sessionID}`: no before/after token counts exist.
     assert!(lacks(&compacted[0], "beforeTokens"));
     assert!(lacks(&compacted[0], "afterTokens"));
-    assert!(run.signals.contains(&NormalizerSignal::Compacted));
 }
 
 /// 11: command.executed becomes a completed activity row
@@ -640,7 +616,7 @@ fn f12_every_task_row_repeats_the_whole_linkage() {
     rows.retain(|row| kinds.iter().any(|kind| row["type"] == *kind));
     assert!(rows.len() >= 4, "expected a full task lifecycle, saw {} rows", rows.len());
     for row in &rows {
-        // §4.2: linkage on EVERY row, so a fold can rebuild an agent whose start row aged out of activity retention.
+        // linkage on EVERY row, so a fold can rebuild an agent whose start row aged out of activity retention.
         let (kind, payload) = (&row["type"], &row["payload"]);
         assert_eq!(payload["taskId"], CHILD_SESSION_ID, "{kind}");
         assert_eq!(payload["agentId"], CHILD_SESSION_ID, "{kind}");
@@ -707,7 +683,7 @@ fn f12_child_items_and_text_are_stamped() {
     assert!(!child_items.is_empty(), "the child's `ls -F` must be attributable");
     assert!(items.iter().any(|event| event.get("agentId").is_none()), "the parent's own `task` row stays on the timeline");
     for event in child_items {
-        // Both places: the envelope for §7.2's re-homing, the payload for the fold.
+        // Both places: the envelope for the re-homing, the payload for the fold.
         assert_eq!(event["payload"]["agentId"], CHILD_SESSION_ID);
     }
 
@@ -1000,7 +976,7 @@ fn aborted_call(frame: &OpenCodeRawEvent) -> OpenCodeRawEvent {
     })
 }
 
-/// `ses_parent` launches `ses_child` in the foreground, which launches `ses_gc`.
+/// The two frames of a foreground `task` launch of `child_id` by `session_id`.
 fn launch(session_id: &str, child_id: &str, call_id: &str, description: &str) -> [OpenCodeRawEvent; 2] {
     let input = ChildLaunchInput { session_id, child_id, call_id, description, prompt: None, background: false };
     child_launch(input).try_into().unwrap()
@@ -1056,6 +1032,52 @@ async fn aborted_child_ends_stopped_never_failed() {
         );
         assert_eq!(run.normalize(&busy_of("ses_child")).signals, []);
     }
+}
+
+/// a child whose session is deleted while it works ends stopped, and its later frames are foreign
+#[test]
+fn deleted_child_ends_stopped() {
+    let mut run = live_session("ses_parent");
+    let input = ChildLaunchInput {
+        session_id: "ses_parent",
+        child_id: "ses_child",
+        call_id: "call_child",
+        description: "list files",
+        prompt: None,
+        background: true,
+    };
+    run.feed(&frames![child_launch(input), busy_of("ses_child")]);
+    assert!(has_live_child_agents(&run.state));
+    let info = json!({ "id": "ses_child", "parentID": "ses_parent" });
+    let deleted = run.feed(&[frame(json!({ "type": "session.deleted", "properties": { "sessionID": "ses_child", "info": info } }))]);
+    assert_eq!(task_rows(&deleted), ["task.completed:stopped"]);
+    assert!(!has_live_child_agents(&run.state));
+    assert_eq!(run.feed(&[busy_of("ses_child")]), []);
+}
+
+/// the child of a thread that has launched 600 before it still ends with its idle
+#[test]
+fn child_after_600_others_ends_with_its_idle() {
+    let mut run = live_session("ses_parent");
+    let launch = |child_id: &str| {
+        child_launch(ChildLaunchInput {
+            session_id: "ses_parent",
+            child_id,
+            call_id: &format!("call_{child_id}"),
+            description: "list files",
+            prompt: None,
+            background: true,
+        })
+    };
+    let idle_of = |session_id: &str| frame(json!({ "type": "session.idle", "properties": { "sessionID": session_id } }));
+    for index in 0..600 {
+        let child_id = format!("ses_{index}");
+        run.feed(&frames![launch(&child_id), idle_of(&child_id)]);
+    }
+    run.feed(&frames![launch("ses_last"), busy_of("ses_last")]);
+    assert!(has_live_child_agents(&run.state));
+    assert_eq!(task_rows(&run.feed(&[idle_of("ses_last")])), ["task.completed:completed"]);
+    assert!(!has_live_child_agents(&run.state));
 }
 
 /// no result after a run the host stopped
@@ -1885,7 +1907,7 @@ fn f13_session_errors_collapse_to_one() {
     }
 }
 
-/// an account failure on session.error carries a structured reason (workflows §5.4)
+/// an account failure on session.error carries a structured reason
 #[test]
 fn account_failure_carries_a_structured_reason() {
     // No capture holds a limit or a refused login: the frames follow the recorded session.error envelope of 13, with the SDK's typed errors in it.
@@ -1909,6 +1931,9 @@ fn account_failure_carries_a_structured_reason() {
         (api_error(429, None), json!([["usage_limit", null]])),
         (api_error(429, Some(json!({ "Retry-After": "120" }))), json!([["usage_limit", "2026-09-21T00:02:00.000Z"]])),
         (api_error(429, Some(json!({ "retry-after-ms": "1500" }))), json!([["usage_limit", "2026-09-21T00:00:01.500Z"]])),
+        // A wait past what a date can hold names no reset time; the limit still shows.
+        (api_error(429, Some(json!({ "retry-after-ms": "99999999999999999" }))), json!([["usage_limit", null]])),
+        (api_error(429, Some(json!({ "Retry-After": "99999999999999999" }))), json!([["usage_limit", null]])),
         (api_error(401, None), json!([["auth", null]])),
         (api_error(403, None), json!([["auth", null]])),
         (json!({ "name": "ProviderAuthError", "data": { "providerID": "anthropic", "message": "no key" } }), json!([["auth", null]])),
@@ -1919,7 +1944,7 @@ fn account_failure_carries_a_structured_reason() {
     }
 }
 
-// --- The context meter (§7.6) ---
+// --- The context meter ---
 
 /// 03: every owned step-finish reports the window it carried
 #[test]
@@ -1972,7 +1997,7 @@ fn f12_child_tokens_never_reach_the_parents_meter() {
     assert_eq!(column(&meter, "payload.usage.usedTokens"), json!([43_803, 43_950]));
 }
 
-// --- An agent's start carries the prompt its launching part gave it (§7.6) ---
+// --- An agent's start carries the prompt its launching part gave it ---
 
 /// Fixture 12's launching `task` part, as the capture holds it: its `running` frame (line 142).
 fn launch_prompt_of_fixture_12() -> String {

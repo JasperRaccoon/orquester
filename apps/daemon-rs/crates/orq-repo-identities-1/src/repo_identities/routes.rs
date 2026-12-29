@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/repo-identities/routes.ts
 use super::favicon::{FaviconError, FetchFaviconOptions, fetch_favicon};
-use super::safe_fetch::LookupAll;
 use super::service::{RepoIdentitiesService, RepoIdentityError, RepoIdentityServiceErrorCode, icon_too_large};
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_api_5::api_pkg::{
     REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, RepoFaviconSource, RepoIdentitiesResponse, RepoIdentity, RepoIdentityResponse,
     is_repo_icon_upload_type, repo_identity_routes, repo_key_problem,
 };
+use orq_root_5::repo_identities::safe_fetch::LookupAll;
 use orq_root_5::upload_stream::{accept_raw_body, refuse_upload};
 use rt::abort::AbortController;
 use rt::http::IncomingMessage;
@@ -38,7 +38,7 @@ const ICON_CACHE_IMMUTABLE: &str = "private, max-age=31536000, immutable";
 /// Any other `?v=` (or none) gets the current bytes, which a later version may replace.
 const ICON_CACHE_NONE: &str = "no-store";
 
-/// `/api/repo-identities` (spec 2026-10-18 §2, contracts in `api_pkg::repo_identities`). Both transports, like saved prompts: the bearer
+/// `/api/repo-identities` (contracts in `api_pkg::repo_identities`). Both transports, like saved prompts: the bearer
 /// hook gates every `/api` route on HTTP, with no `?token=` exemption (the client fetches icons with auth and shows them from a blob
 /// URL). Refusals are `{ code, message }` with the contract's statuses; every mutation answers `{ identity }` (null once the repo has
 /// neither label nor icon).
@@ -160,14 +160,14 @@ fn favicon_target(service: &RepoIdentitiesService, request: &Request) -> Result<
     let (repo_key, domain) = (body_field(request, "repoKey"), body_field(request, "domain"));
     let repo_key = repo_key.as_str().unwrap_or("");
     if let Some(problem) = repo_key_problem(repo_key) {
-        return refuse(RepoIdentityServiceErrorCode::InvalidRepoKey, problem);
+        return refuse(RepoIdentityServiceErrorCode::InvalidRepoKey, problem.to_owned());
     }
     let domain = domain.as_str().unwrap_or("");
     let trimmed = str16::trim(domain);
     if trimmed.is_empty() || str16::len(domain) > REPO_FAVICON_DOMAIN_MAX {
         return refuse(RepoIdentityServiceErrorCode::FaviconBadDomain, "Enter a website domain, like example.com.".to_owned());
     }
-    // One fetch per repo (spec §3b "Rate"), held on the service so the socket and HTTP share it.
+    // One fetch per repo, held on the service so the socket and HTTP share it.
     if service.favicon_fetches.borrow().contains(repo_key) {
         return refuse(RepoIdentityServiceErrorCode::FaviconBusy, "This repo's website icon is already being fetched.".to_owned());
     }

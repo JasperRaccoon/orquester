@@ -7,7 +7,8 @@ import { test, type TestContext } from "node:test";
 import type { AgentChatToolApprovalEventPayload, RuntimeMode } from "@orquester/api/agent-chat";
 import { agentChatRoutes } from "@orquester/api/agent-chat";
 
-import { ToolApprovalRegistry, type ToolApprovalClock } from "../agent-chat/tool-approvals.ts";
+import { FakeApprovalClock } from "../agent-chat/tool-approvals.testing.ts";
+import { ToolApprovalRegistry } from "../agent-chat/tool-approvals.ts";
 import type { ApprovalRequest } from "../mcp/catalog/contract.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import {
@@ -19,59 +20,28 @@ import {
   type CallerTraits
 } from "./approval-port.ts";
 import { AgentToolsService } from "./service.ts";
-
-class FakeClock implements ToolApprovalClock {
-  t = Date.parse("2026-10-15T10:00:00.000Z");
-  private timers = new Map<number, { at: number; fn: () => void }>();
-  private next = 1;
-  now(): number {
-    return this.t;
-  }
-  setTimer(fn: () => void, ms: number): unknown {
-    const id = this.next++;
-    this.timers.set(id, { at: this.t + ms, fn });
-    return id;
-  }
-  clearTimer(handle: unknown): void {
-    this.timers.delete(handle as number);
-  }
-  advance(ms: number): void {
-    this.t += ms;
-    for (const [id, timer] of [...this.timers]) {
-      if (timer.at <= this.t) {
-        this.timers.delete(id);
-        timer.fn();
-      }
-    }
-  }
-}
+import { OpenedCards } from "./testing.ts";
 
 const PROJECT = "/w/ws/p";
 
 async function harness(t: TestContext, readOnly = false) {
   const dir = await mkdtemp(join(tmpdir(), "orq-approval-port-"));
-  const clock = new FakeClock();
+  const clock = new FakeApprovalClock();
   const events: AgentChatToolApprovalEventPayload[] = [];
   const logs: string[] = [];
-  // Cards opened and not yet taken by `opened()`; waiters for the next one (event-driven, no polling).
-  const openedIds: string[] = [];
-  const openWaiters: ((id: string) => void)[] = [];
+  const cards = new OpenedCards();
   let n = 0;
   const registry = new ToolApprovalRegistry({
     publish: (e) => {
       events.push(e);
-      if (!e.opened) return;
-      const waiter = openWaiters.shift();
-      if (waiter) waiter(e.opened.approvalId);
-      else openedIds.push(e.opened.approvalId);
+      if (e.opened) cards.push(e.opened.approvalId);
     },
     log: (l) => logs.push(l),
     clock,
     newId: () => `a${++n}`
   });
   /** The next card the registry opens (the port reads the caller's traits first). */
-  const opened = (): Promise<string> =>
-    openedIds.length > 0 ? Promise.resolve(openedIds.shift()!) : new Promise<string>((resolve) => openWaiters.push(resolve));
+  const opened = () => cards.next();
   let g = 0;
   const file = join(dir, "agent-tools.json");
   if (readOnly) await mkdir(file);
@@ -253,7 +223,7 @@ test("a spend card (create_box) opens for a workflow-owned chat, offers no grant
   assert.equal((await waiting).outcome, "timed_out");
 });
 
-test("workflows grants (ruling): a create joins the chat's grant and the card says so; approving a run once never widens it", async (t) => {
+test("workflows grants: a create joins the chat's grant and the card says so; approving a run once never widens it", async (t) => {
   const h = await harness(t);
   const query = { family: "workflows", callerRuntimeMode: "full-access", workflowOwned: false, threadId: "t1", projectPath: PROJECT, projects: [PROJECT] };
   const wfCard = (workflowId?: string) =>
@@ -401,4 +371,45 @@ test("threadInfo reports the CANONICAL project path, so a symlinked project's gr
   const info = rt.threadInfo("t1")!;
   assert.equal(info.projectPath, canonical);
   assert.deepEqual(rt.tools.threadView("t1", info).grants.map((g) => g.id), [grantId]);
+});
+
+test("a chat closed while commitGrant reads its mode leaves no grant behind", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-closed-commit-"));
+  let open = true;
+  let closeOnRead = false;
+  let cardOpened!: (id: string) => void;
+  const opened = new Promise<string>((resolve) => (cardOpened = resolve));
+  const runtime = createAgentToolsRuntime({
+    baseDir: dir,
+    publish: (_channel, _type, payload) => {
+      const id = (payload as AgentChatToolApprovalEventPayload).opened?.approvalId;
+      if (id) cardOpened(id);
+    },
+    onApprovalsChanged: () => undefined,
+    tab: (id) => (open && id === "t1" ? { projectPath: PROJECT } : undefined),
+    agentOf: () => "claude",
+    api: () =>
+      ({
+        request: async () => {
+          if (closeOnRead) {
+            open = false;
+            runtime.threadClosed("t1");
+          }
+          return { status: 200, body: { head: { runtimeMode: "full-access" } } };
+        }
+      }) as unknown as DaemonApi,
+    logger: { log: () => undefined, warn: () => undefined, error: () => undefined }
+  });
+  await runtime.load();
+  t.after(async () => {
+    await runtime.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const waiting = runtime.port.request(card(), new AbortController().signal);
+  assert.ok((await runtime.approvals.answer("t1", await opened, { decision: "approve", grant: "chat" })).ok);
+  const outcome = await waiting;
+  assert.ok(outcome.outcome === "approved" && outcome.commitGrant);
+  closeOnRead = true;
+  assert.equal(await outcome.commitGrant(), null);
+  assert.deepEqual(runtime.tools.settingsView().grants, []);
 });

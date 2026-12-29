@@ -13,10 +13,10 @@
 //! everything the current one saw and counts as changed (it cannot tell what happened meanwhile); a `since` past the current number
 //! (none can be) means "from now".
 use super::action_log::{
-    DesktopActionDraft, DesktopActionFacts, DesktopActionLog, DesktopActionLogOptions, DesktopActionWaitFacts, action_summary, failed_action_summary,
+    DesktopActionDraft, DesktopActionFacts, DesktopActionLog, DesktopActionWaitFacts, action_summary, failed_action_summary,
     logged_text,
 };
-use super::action_request::{DESKTOP_INVALID_ARGUMENT_CODE, parse_desktop_action_request};
+use super::action_request::{invalid, parse_desktop_action_request};
 use super::automation::keys::{keysyms_for_text, parse_combo};
 pub use super::automation::screenshot::EncodedDesktopScreenshot;
 use super::automation::types::{
@@ -84,8 +84,6 @@ pub struct DesktopAutomationServiceOptions {
     pub control_changed: Rc<dyn Fn(&str)>,
     /// An action was logged (`desktop.action`).
     pub action_logged: Rc<dyn Fn(DesktopActionEventPayload)>,
-    /// How long an unused automation stays open (default 5 min).
-    pub idle_close_ms: Option<i64>,
     /// Default: the current time.
     pub now: Option<Rc<dyn Fn() -> Date>>,
     /// Its `warn`; default the console.
@@ -224,7 +222,6 @@ pub struct DesktopAutomationService {
     /// The first base of this daemon run: its start in microseconds.
     seq_origin: i64,
     log: DesktopActionLog,
-    idle_close_ms: i64,
     now: Rc<dyn Fn() -> Date>,
     logger: Rc<dyn Logger>,
 }
@@ -235,8 +232,7 @@ impl DesktopAutomationService {
         Rc::new(Self {
             states: RefCell::default(),
             seq_origin: now().ms().unwrap_or(0) * 1_000,
-            log: DesktopActionLog::new(DesktopActionLogOptions { now: Some(now.clone()) }),
-            idle_close_ms: options.idle_close_ms.unwrap_or(IDLE_CLOSE_MS),
+            log: DesktopActionLog::new(now.clone()),
             now,
             logger: options.logger.clone().unwrap_or_else(rt::console::console),
             options,
@@ -524,7 +520,7 @@ impl DesktopAutomationService {
         let (px, py) = (round_i64(x), round_i64(y));
         let Some(screenshot_id) = &run.request.screenshot_id else {
             if x >= width as f64 || y >= height as f64 {
-                return Err(invalid(format!("{px}, {py} is outside the display ({width}×{height}).")).into());
+                return Err(invalid(format!("{px}, {py} is outside the display ({width}×{height}).")));
             }
             return Ok(DesktopPoint { x: px.min(width - 1), y: py.min(height - 1) });
         };
@@ -535,7 +531,7 @@ impl DesktopAutomationService {
             return Err(DesktopError::new(409, DESKTOP_RESIZED_CODE, message).into());
         }
         if x >= meta.width as f64 || y >= meta.height as f64 {
-            return Err(invalid(format!("{px}, {py} is outside that screenshot ({}×{}).", meta.width, meta.height)).into());
+            return Err(invalid(format!("{px}, {py} is outside that screenshot ({}×{}).", meta.width, meta.height)));
         }
         // (A screenshot lies on the display it was taken of: the clamp only absorbs rounding.)
         let mapped = |origin: i64, value: f64, extent: i64| round_i64(origin as f64 + value * meta.scale).max(0).min(extent - 1);
@@ -634,7 +630,7 @@ impl DesktopAutomationService {
         *state.lapse_timer.borrow_mut() = Some(timer.unref());
     }
 
-    /// No action running: the automation closes after `idle_close_ms` unless another comes. One that owns the clipboard is looked at
+    /// No action running: the automation closes after [`IDLE_CLOSE_MS`] unless another comes. One that owns the clipboard is looked at
     /// again after another idle period instead (it closes once another client took the clipboard, or when the desktop stops).
     fn arm_idle_close(self: &Rc<Self>, desktop_id: &str, state: &Rc<DesktopAutomationState>) {
         DesktopAutomationState::clear(&state.idle_timer);
@@ -642,7 +638,7 @@ impl DesktopAutomationService {
             return;
         }
         let (this, id, idle) = (self.clone(), desktop_id.to_owned(), state.clone());
-        let timer = set_timeout(self.idle_close_ms, move || {
+        let timer = set_timeout(IDLE_CLOSE_MS, move || {
             *idle.idle_timer.borrow_mut() = None;
             if idle.in_flight.get() > 0 {
                 return;
@@ -726,7 +722,7 @@ fn window_region(windows: &[DesktopWindow], window_id: &str, size: DesktopSize) 
     let right = size.width.min(bounds.x + bounds.width);
     let bottom = size.height.min(bounds.y + bounds.height);
     if right <= x || bottom <= y {
-        return Err(invalid("That window is off the screen.").into());
+        return Err(invalid("That window is off the screen."));
     }
     Ok(DesktopRect { x, y, width: right - x, height: bottom - y })
 }
@@ -734,13 +730,9 @@ fn window_region(windows: &[DesktopWindow], window_id: &str, size: DesktopSize) 
 /// A region given in display pixels, which must lie on the display.
 fn display_region(region: &DesktopRect, size: DesktopSize) -> Result<DesktopRect> {
     if region.x + region.width > size.width || region.y + region.height > size.height {
-        return Err(invalid(format!("region is outside the display ({}×{}).", size.width, size.height)).into());
+        return Err(invalid(format!("region is outside the display ({}×{}).", size.width, size.height)));
     }
     Ok(*region)
-}
-
-fn invalid(message: impl Into<String>) -> DesktopError {
-    DesktopError::new(400, DESKTOP_INVALID_ARGUMENT_CODE, message)
 }
 
 fn not_running() -> DesktopError {

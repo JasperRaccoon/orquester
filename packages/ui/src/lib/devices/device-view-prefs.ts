@@ -1,10 +1,13 @@
 /**
- * Devices — the Device panel's viewing preferences, per browser (spec §10.4): 3D or Flat per
+ * Devices — the Device panel's viewing preferences, per browser: 3D or Flat per
  * device model, and whether the action log drawer is open. Stored in localStorage under
  * `orq.device.view.<platform>:<profile>` and `orq.device.panel`, validated field by field on read
  * like `desktop-prefs.ts`: a blob another bundle wrote keeps its valid fields and every invalid one
  * falls back to its default. Never throws.
  */
+
+import { browserStorage } from "../browser-storage";
+import { isRecord } from "../json-record";
 
 export type DeviceViewMode = "3d" | "flat";
 
@@ -23,10 +26,6 @@ const PANEL_KEY = "orq.device.panel";
 
 const DEFAULT_DEVICE_VIEW_PREFS: Readonly<DeviceViewPrefs> = Object.freeze({ mode: null });
 const DEFAULT_DEVICE_PANEL_PREFS: Readonly<DevicePanelPrefs> = Object.freeze({ logOpen: false });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** The key a device model's preference lives under: the profile ("pixel-9"), else the device name. */
 export function deviceViewKey(device: { platform: string; profile: string; name?: string }): string {
@@ -53,17 +52,9 @@ function sanitizeDevicePanelPrefs(raw: unknown): DevicePanelPrefs {
   return { logOpen: typeof raw.logOpen === "boolean" ? raw.logOpen : DEFAULT_DEVICE_PANEL_PREFS.logOpen };
 }
 
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
 function read(key: string): unknown {
   try {
-    const text = storage()?.getItem(key);
+    const text = browserStorage()?.getItem(key);
     return text ? JSON.parse(text) : undefined;
   } catch {
     return undefined;
@@ -72,7 +63,7 @@ function read(key: string): unknown {
 
 function write(key: string, value: unknown): void {
   try {
-    storage()?.setItem(key, JSON.stringify(value));
+    browserStorage()?.setItem(key, JSON.stringify(value));
   } catch {
     /* storage full or unavailable — the preference just doesn't persist */
   }

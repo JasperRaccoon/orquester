@@ -1,20 +1,20 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/session-tools.ts
 //!
-//! Codex adapter: the `orquester` session-tool server (design 2026-10-14 §1.2–§1.4).
+//! Codex adapter: the `orquester` session-tool server.
 //!
 //! - **Transport.** Thread config over app-server JSON-RPC, on `thread/start` AND `thread/resume` (both carry `config`):
 //!   `mcp_servers.orquester` = the host's loopback endpoint with `bearer_token_env_var`. The credential itself is only in the
 //!   `codex app-server` child's env (one child per thread), never in argv or in a frame, so `raw.ndjson` never sees it either. The key is the
 //!   dotted path, so the override sets that one server and leaves the user's own `mcp_servers` table alone.
-//! - **Approvals.** `default_tools_approval_mode = "approve"`: Codex never raises an elicitation for these tools.
+//! - **Approvals.** `default_tools_approval_mode = "approve"`: Codex never raises an elicitation for these tools
+//!   (one of `auto|prompt|writes|approve`).
 //! - **Instructions.** `turn/start`'s `additionalContext` with kind `application`: an additive context fragment that replaces nothing.
 //!   `developer_instructions` stays null (`modes.rs`), and the user's input items are untouched.
-//! - **The list** is the thread's manifest (unified MCP §9.4), served per request by the endpoint. Codex 0.159.0 ignores
+//! - **The list** is the thread's manifest, served per request by the endpoint. Codex 0.159.0 ignores
 //!   `notifications/tools/list_changed` and a reload does not reconnect the thread's server: a changed list reaches it through a session
 //!   restart.
-//! - **Denials (§12.1).** Each MCP server the manifest denies is switched off for this thread: `mcp_servers.<name>.enabled = false` in the
-//!   same thread config (probed on 0.159.0: the user's server is never contacted). Our own `orquester` entry replaces a user's same-named
-//!   one outright, so that name is never denied here.
+//! - **Denials.** Each MCP server the manifest denies is switched off for this thread: `mcp_servers.<name>.enabled = false` in the
+//!   same thread config (probed on 0.159.0: the user's server is never contacted).
 //! - **Any server name** (probed on 0.159.0): Codex splits an override key on every `.` with no quoting (`mcp_servers."a.b".enabled`
 //!   addresses a server `"a` and fails the thread, "invalid transport"), but any other character is fine in a dotted key. An override VALUE
 //!   that is a table is merged into the config (a server keeps its transport and only `enabled` changes), while a key `mcp_servers` beside
@@ -53,7 +53,7 @@ pub struct CodexSessionToolsLaunch {
     pub url: String,
     /// The "Orquester" instruction block; "" for none.
     pub instructions: String,
-    /// MCP servers to switch off in this thread (§12.1), by their config names.
+    /// MCP servers to switch off in this thread, by their config names.
     pub deny: Option<Vec<String>>,
     /// The tools advertised at launch (a Codex thread takes a new list only on restart).
     pub names: Option<IndexSet<String>>,
@@ -61,7 +61,7 @@ pub struct CodexSessionToolsLaunch {
     pub server_name: Option<String>,
     /// The servers the thread's effective config defines (`config/read`), when read.
     pub configured: Option<IndexSet<String>>,
-    /// boxes (spec 2026-10-19 §8.4): the CLI runs in a box, so ours is a stdio server there (`orq-agent mcp-bridge <serverId>`, whose host
+    /// boxes: the CLI runs in a box, so ours is a stdio server there (`orq-agent mcp-bridge <serverId>`, whose host
     /// side holds the endpoint and its credential) instead of `url` + `bearer_token_env_var` (no token reaches the box).
     pub bridge: Option<McpBridgeArgv>,
 }
@@ -113,8 +113,8 @@ fn codex_server_overrides(
         entries.insert(ours.to_owned(), entry);
     }
     for name in deny {
-        // Ours is never denied. Under `orquester` it replaces a user's same-named one (there is none: the session renamed ours when the config
-        // has one); a user's `orquester` beside ours, under its alternate name, is denied like any server when it points at this daemon.
+        // Ours is never denied. A user's `orquester` beside ours, which then has its alternate name, is denied like any server when it points at this
+        // daemon.
         if name == ours || name.is_empty() {
             continue;
         }
@@ -129,7 +129,7 @@ fn codex_server_overrides(
     entries
 }
 
-/// The thread `config` for `launch` (none: no server of ours) and the denials (§12.1): dotted keys `mcp_servers.<name>` while every name can be
+/// The thread `config` for `launch` (none: no server of ours) and the denials: dotted keys `mcp_servers.<name>` while every name can be
 /// one, else ONE `mcp_servers` table holding them all (see the module header), never a denial dropped.
 fn codex_thread_config(
     launch: Option<&CodexSessionToolsLaunch>,
@@ -150,8 +150,7 @@ fn codex_thread_config(
         // Only a bare `{enabled: false}` becomes the one dotted key; any other entry (boxes: a "Run in box" server's `{env}` alone) is a table
         // merged whole.
         let disable_only = entry.as_object().is_some_and(|entry| entry.len() == 1 && entry.get("enabled") == Some(&Value::Bool(false)));
-        let whole = (name == ours && launch.is_some()) || !disable_only;
-        if whole { (format!("mcp_servers.{name}"), entry) } else { (format!("mcp_servers.{name}.enabled"), Value::Bool(false)) }
+        if disable_only { (format!("mcp_servers.{name}.enabled"), Value::Bool(false)) } else { (format!("mcp_servers.{name}"), entry) }
     });
     keyed.collect()
 }
@@ -187,7 +186,7 @@ pub struct CodexBridgedMcpServer {
     pub env_keys: Vec<String>,
 }
 
-/// boxes (spec 2026-10-19 §8.4): the overrides that move a box thread's own MCP servers to the host. A bridged stdio server keeps its name
+/// boxes: the overrides that move a box thread's own MCP servers to the host. A bridged stdio server keeps its name
 /// and becomes `orq-agent mcp-bridge <serverId>`; its env keys are blanked (an override table is MERGED into the server's, so the box's copy
 /// of a value would otherwise ride into the bridge process). A bridged HTTP server (host loopback, or secret headers) cannot turn into a
 /// stdio one under its own name (Codex refuses a `url` merged with a `command`): it is switched off and its bridge registered as

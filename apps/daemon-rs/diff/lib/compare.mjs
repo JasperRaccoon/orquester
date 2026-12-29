@@ -343,7 +343,7 @@ export function compareRecordings(left, right) {
 }
 
 const brief = (value, limit = 260) => {
-  const text = value === undefined ? "(absent)" : typeof value === "string" ? JSON.stringify(value) : JSON.stringify(value);
+  const text = value === undefined ? "(absent)" : JSON.stringify(value);
   return text.length > limit ? `${text.slice(0, limit)}… (${text.length} chars)` : text;
 };
 

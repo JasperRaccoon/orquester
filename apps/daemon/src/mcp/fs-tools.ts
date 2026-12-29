@@ -5,7 +5,7 @@ import { utf8SequenceLength } from "@orquester/api/agent-chat";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
 import { ToolError } from "./errors.ts";
 import { wholeUtf8Length } from "./result.ts";
-// boxes: a path in a box project is read in its box (spec §8.7).
+// boxes: a path in a box project is read in its box.
 import type { BoxRegistry } from "../boxes/contracts.ts";
 import { BoxFsUnavailableError, errnoOf } from "../boxes/remote/fs/errors.ts";
 import { locateProjectFs, type BoxProjectFs } from "../boxes/remote/fs/project-fs.ts";
@@ -39,12 +39,6 @@ export type ReadFileWindowResult = {
   /** The bytes `text` covers, from `offset`: the next window starts at `offset + consumed`. */
   consumed: number;
 };
-
-function codeOf(error: unknown): unknown {
-  return typeof error === "object" && error !== null && "code" in error
-    ? (error as { code?: unknown }).code
-    : undefined;
-}
 
 function normalizeOffset(offset: number | undefined): number {
   if (typeof offset !== "number" || !Number.isFinite(offset)) {
@@ -85,7 +79,7 @@ export class FsTools {
         await dir.close().catch(() => undefined);
       }
     } catch (error) {
-      const code = codeOf(error);
+      const code = errnoOf(error);
       if (code === "ENOENT") {
         throw new ToolError("INVALID_ARGUMENT", "Directory not found.");
       }
@@ -118,7 +112,7 @@ export class FsTools {
     try {
       fileStat = await stat(safe);
     } catch (error) {
-      const code = codeOf(error);
+      const code = errnoOf(error);
       if (code === "ENOENT" || code === "ENOTDIR") {
         throw new ToolError("INVALID_ARGUMENT", "File not found.");
       }

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/remote/fs/images.ts
 //!
-//! Local image inlining for `html_render` / `html_preview` when the thread's project lives in a box (spec §8.9): the agent's page
+//! Local image inlining for `html_render` / `html_preview` when the thread's project lives in a box: the agent's page
 //! names images by the paths it sees in the box, so they are realpath'd, checked and read there, with the guarantees of the host
 //! reader (`html_render_publish.rs`): only a regular file whose realpath is inside the project, at most limit + 1 bytes, and proven
 //! afterwards to still be that file inside the project (the box reads by path, so a swap is caught after the read instead of by
@@ -16,11 +16,6 @@ use rt::Result;
 use rt::path::posix;
 use rt::stream::Bytes;
 use std::rc::Rc;
-
-fn is_inside(root: &str, child: &str) -> bool {
-    let relative = posix::relative(root, child);
-    relative.is_empty() || (!relative.starts_with("..") && !posix::is_absolute(&relative))
-}
 
 fn same_file(a: Option<&ProjectFsStat>, b: &ProjectFsStat) -> bool {
     let Some(a) = a.filter(|a| a.kind == ProjectFsEntryKind::File) else { return false };
@@ -64,7 +59,7 @@ impl BoxImageReader {
         let bytes = fs.read(real, ProjectFsBoundedReadOptions::new(limit + 1)).await?;
         let again = fs.realpath(real).await?;
         let after = fs.stat(real, ProjectFsStatOptions::LSTAT).await?;
-        Ok((again == real && is_inside(root, &again) && same_file(after.as_ref(), &before)).then_some(bytes))
+        Ok((again == real && posix::is_inside(root, &again) && same_file(after.as_ref(), &before)).then_some(bytes))
     }
 }
 #[async_trait(?Send)]

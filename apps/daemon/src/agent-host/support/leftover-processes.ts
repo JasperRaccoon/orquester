@@ -1,77 +1,54 @@
 /**
- * Agent host — what a provider CLI leaves behind when it ends (spec §3.1 "A
- * running state never outlives its process").
+ * What a provider CLI leaves behind when it ends.
  *
  * `spawn.ts` puts every provider child at the head of its own process group
  * and a stop signals the whole group. That is not enough for Grok: its CLI
- * starts every child of its own in a SESSION of its own — its background
- * shells and the MCP servers it boots alike (`pgid = sid = pid`, read off
- * `/proc` on 2026-09-26 against 1.0.34) — so the group signal reaches the CLI
- * alone, and whatever it started is reparented to init the moment it exits:
- * the `sleep 45` of that run, its `bash` and two MCP servers survived a clean
- * SIGTERM (Grok fixtures README observation 48).
+ * starts every child in a SESSION of its own, its background shells and MCP
+ * servers alike (Grok fixtures README observation 48), so whatever it started
+ * is reparented to init the moment it exits.
  *
  * **Which processes are the launch's.** Once a process is orphaned its parent
- * chain is gone; two things are not. Its environment: the host sets a marker
- * on the launch environment — {@link AGENT_LAUNCH_ENV_VAR}, one value per
- * launch — which every descendant inherits. And its session: each child of
- * the CLI leads a session of its own, which everything that child starts
- * stays in unless it daemonizes (`setsid`, `ssh -f`, a browser daemon). The
- * CLI's children's sessions are recorded while the CLI lives
- * ({@link recordChildSessions}), and a sweep takes only the processes that
- * carry the marker AND sit in a recorded session: a host-wide helper a chat
- * happened to start first — agent-browser's daemon, an SSH ControlMaster —
- * daemonized into a session of its own, carries the marker, and is spared.
- * A descendant that scrubbed its environment (`env -i`, `sudo`'s
- * `env_reset`) carries no marker and escapes, as it escapes anything but a
- * process-tree walk its reparenting already defeated.
+ * chain is gone; two things are not. Its environment: the host sets
+ * {@link AGENT_LAUNCH_ENV_VAR}, one value per launch, which every descendant
+ * inherits. And its session: each child of the CLI leads one, which everything
+ * that child starts stays in unless it daemonizes. The sessions are recorded
+ * while the CLI lives ({@link recordChildSessions}), and a sweep takes only
+ * processes that carry the marker AND sit in a recorded scope: a host-wide
+ * helper a chat happened to start first (agent-browser's daemon, an SSH
+ * ControlMaster) carries the marker and is spared. A descendant that scrubbed
+ * its environment (`env -i`, `sudo`) escapes.
  *
- * **Never a recycled pid**, by the kill guard's rule (`system-status.ts`): a
- * process is identified by its `/proc` starttime, read on both sides of the
- * environment read that matched it and again immediately before each signal;
- * a pid whose starttime moved is somebody else's and is left alone. A session
- * id is a pid too: a session whose leader still lives must have the leader
- * that was recorded. A zombie is gone already.
+ * **Never a recycled pid**: a process is identified by its `/proc` starttime,
+ * read on both sides of the environment read that matched it and again
+ * immediately before each signal. A session id is a pid too: a session whose
+ * leader still lives must have the leader that was recorded. A zombie is gone
+ * already.
  *
- * **What a sweep may take — its scope.** A process is taken only when it
- * carries the ending launch's marker exactly, is not a shared daemon (below),
- * and belongs to one of the scopes the caller recorded while the CLI lived:
- * - a recorded SESSION ({@link recordChildSessions}; Grok, whose children each
- *   lead one);
- * - the CLI's own PROCESS GROUP ({@link recordOwnGroup}): only a CLI that
- *   leads its group (`spawn.ts` starts every provider `detached`), so a
- *   provider spawned into the host's own group — the Claude SDK's — never
- *   records one, and nothing here can reach the host's group;
- * - recorded HELPER PROCESSES ({@link recordHelperProcesses}): the CLI's
- *   children while its session opened — its MCP servers, before any of the
- *   user's work ran — and their descendants that stayed in their session,
- *   each by pid and starttime.
+ * **A sweep's scope** ({@link LeftoverScope}): recorded SESSIONS (Grok); the
+ * CLI's own PROCESS GROUP ({@link recordOwnGroup}), only of a CLI that leads
+ * one, so nothing here can reach the host's group (`spawn.ts` starts providers
+ * detached, the Claude SDK does not); recorded HELPER PROCESSES
+ * ({@link recordHelperProcesses}): the CLI's children while its session
+ * opened, before any of the user's work ran, and their descendants that stayed
+ * in their session.
  *
- * **The CLI's lifeline watcher is never taken** (`lifeline.ts`, {@link isLifelineWatcher}): a
- * child of the CLI carrying its marker, it would read as a helper, and a sweep that stopped it
- * while the CLI still ran would leave that CLI working after a host death. It ends by itself.
+ * **The CLI's lifeline watcher is never taken** (`lifeline.ts`): a sweep that
+ * stopped it while the CLI still ran would leave that CLI working after a host
+ * death. It ends by itself.
  *
  * **Shared daemons are never taken** ({@link isSharedDaemon}), whichever scope
- * would hold them. agent-browser's daemon is one long-lived process every
- * chat on a host shares, with the Chromium it drives: the first chat to use
- * it starts it, so it carries THAT chat's marker. It `setsid`s away, which the
- * session and group scopes already spare, and it marks itself (and so the
- * browser it launches) with `AGENT_BROWSER_DAEMON` in its environment, which
- * this module spares explicitly in case a build stops detaching. A tmux
- * server — the user's, or one an agent started — is spared by name. T3 Code
- * (`apps/server/src/process/agentScope.ts`, `stop`) reaps an agent's whole
- * systemd scope, agent-browser and Chrome included; here the shared browser
- * outlives the chat by design, so the rule is narrower.
+ * would hold them: agent-browser's daemon and the Chromium it drives, which
+ * mark themselves with `AGENT_BROWSER_DAEMON` (checked in case a build stops
+ * detaching), and a tmux server, by name. T3 Code
+ * (`apps/server/src/process/agentScope.ts`) reaps an agent's whole systemd
+ * scope, those included; here the shared browser outlives the chat by design.
  *
- * WHICH scopes a sweep takes, and when, is the caller's policy
- * (`GrokSession`, `ProviderLeftovers`): a deploy must never kill running
- * work. **Linux-only**, by construction: everything here reads `/proc`.
- * Elsewhere nothing is read or signalled — the direct-child kill in
- * `spawn.ts` is all a stop does there.
+ * WHICH scopes a sweep takes, and when, is the caller's policy (`GrokSession`,
+ * `ProviderLeftovers`): a deploy must never kill running work. **Linux-only**:
+ * everything here reads `/proc`; elsewhere nothing is read or signalled.
  *
- * The daemon's Settings → System reads the same marker (`system-status.ts`):
- * an orphan carrying it is managed, and killable, whether or not a sweep ever
- * came for it.
+ * Settings → System reads the same marker (`system-status.ts`): an orphan
+ * carrying it is managed, and killable, whether or not a sweep came for it.
  */
 
 import { readFileSync } from "node:fs";
@@ -309,30 +286,19 @@ export async function recordChildSessions(
   if (process.platform !== "linux") {
     return [];
   }
-  const proc = PROC;
-  const parent = await proc.stat(parentPid);
+  const parent = await PROC.stat(parentPid);
   if (!running(parent)) {
     return [];
   }
-  let children = await proc.children(parentPid);
-  if (children === null) {
-    // No per-thread child lists: find them by their parent instead.
-    const found: number[] = [];
-    await eachLimited(await proc.pids(), async (pid) => {
-      const stat = await proc.stat(pid);
-      if (running(stat) && stat.ppid === parentPid) found.push(pid);
-    });
-    children = found;
-  }
   const sessions = new Map<number, RecordedSession>();
-  for (const child of children) {
-    const stat = await proc.stat(child);
+  for (const child of await childrenOf(parentPid)) {
+    const stat = await PROC.stat(child);
     if (!running(stat) || stat.ppid !== parentPid) {
       continue;
     }
     // The CLI's lifeline watcher stays in the CLI's own session: it must not put that session —
     // the CLI itself, and whatever runs beside it — in a helper's or a task's scope.
-    if (await proc.lifeline(child)) {
+    if (await PROC.lifeline(child)) {
       continue;
     }
     if (stat.sid === child) {
@@ -340,7 +306,7 @@ export async function recordChildSessions(
       continue;
     }
     if (stat.sid === parent.sid) {
-      const leader = parent.sid === parentPid ? parent : await proc.stat(parent.sid);
+      const leader = parent.sid === parentPid ? parent : await PROC.stat(parent.sid);
       if (running(leader)) sessions.set(parent.sid, { sid: parent.sid, leaderStarttime: leader.starttime });
     }
   }
@@ -483,14 +449,13 @@ export async function findLeftoverProcesses(launchId: string, scope: LeftoverSco
   if (launchId.length === 0 || scopeIsEmpty(scope)) {
     return [];
   }
-  const proc = PROC;
   const bySid = new Map((scope.sessions ?? []).map((session) => [session.sid, session]));
   const byPid = new Map((scope.processes ?? []).map((entry) => [entry.pid, entry]));
   const group = scope.group;
   const marker = `${AGENT_LAUNCH_ENV_VAR}=${launchId}`;
   /** A live leader must be the one recorded; a gone one leaves its members to their marker. */
   const leaderMatches = async (stat: ProcStat, pid: number, leaderPid: number, leaderStarttime: number): Promise<boolean> => {
-    const leader = leaderPid === pid ? stat : await proc.stat(leaderPid);
+    const leader = leaderPid === pid ? stat : await PROC.stat(leaderPid);
     return !running(leader) || leader.starttime === leaderStarttime;
   };
   const inScope = async (pid: number, stat: ProcStat): Promise<boolean> => {
@@ -501,21 +466,21 @@ export async function findLeftoverProcesses(launchId: string, scope: LeftoverSco
     return group !== undefined && stat.pgid === group.pgid && (await leaderMatches(stat, pid, group.pgid, group.leaderStarttime));
   };
   // Recorded processes alone are looked up by pid; a session or a group needs every pid.
-  const candidates = bySid.size === 0 && group === undefined ? [...byPid.keys()] : await proc.pids();
+  const candidates = bySid.size === 0 && group === undefined ? [...byPid.keys()] : await PROC.pids();
   const found: LeftoverProcess[] = [];
   await eachLimited(candidates.filter((pid) => pid !== process.pid), async (pid) => {
-    const before = await proc.stat(pid);
+    const before = await PROC.stat(pid);
     if (!running(before) || !(await inScope(pid, before))) {
       return;
     }
-    const environ = await proc.environ(pid);
+    const environ = await PROC.environ(pid);
     if (environ === null || !environ.split("\0").includes(marker) || isSharedDaemon(environ, before.comm)) {
       return;
     }
-    if (await proc.lifeline(pid)) {
+    if (await PROC.lifeline(pid)) {
       return;
     }
-    const after = await proc.stat(pid);
+    const after = await PROC.stat(pid);
     if (!running(after) || after.starttime !== before.starttime) {
       return;
     }
@@ -559,7 +524,6 @@ export async function stopLeftoverProcesses(options: StopLeftoversOptions): Prom
   if (process.platform !== "linux" || scopeIsEmpty(options)) {
     return { found: 0, terminated: 0, killed: 0 };
   }
-  const proc = PROC;
   const graceMs = options.graceMs ?? DEFAULT_KILL_GRACE_MS;
   const find = async (): Promise<LeftoverProcess[]> =>
     await findLeftoverProcesses(options.launchId, options);
@@ -568,7 +532,7 @@ export async function stopLeftoverProcesses(options: StopLeftoversOptions): Prom
   const signalAll = async (targets: readonly LeftoverProcess[], signal: NodeJS.Signals): Promise<number> => {
     let sent = 0;
     for (const target of targets) {
-      const current = await proc.stat(target.pid);
+      const current = await PROC.stat(target.pid);
       if (!running(current) || current.starttime !== target.starttime) {
         continue;
       }
@@ -589,7 +553,7 @@ export async function stopLeftoverProcesses(options: StopLeftoversOptions): Prom
     for (;;) {
       const still: LeftoverProcess[] = [];
       for (const target of alive) {
-        const current = await proc.stat(target.pid);
+        const current = await PROC.stat(target.pid);
         if (running(current) && current.starttime === target.starttime) {
           still.push(target);
         }
@@ -620,7 +584,7 @@ export async function stopLeftoverProcesses(options: StopLeftoversOptions): Prom
 const SESSION_ID_ENV_VAR = "ORQUESTER_SESSION_ID";
 
 /**
- * Host updates (spec 2026-11-01 P2.3 R17, P2.5 I4): before a host adopts a thread another host
+ * Host updates: before a host adopts a thread another host
  * served, the provider CLIs that host may have left running for it are stopped — exactly what
  * each CLI's lifeline does when its host dies (`lifeline.ts`: its whole process group, TERM then
  * KILL), so a resumed session never runs beside an old one, whether the old host released the
@@ -636,21 +600,20 @@ export async function stopThreadProviderGroups(
 ): Promise<LeftoverSweepResult> {
   const none: LeftoverSweepResult = { found: 0, terminated: 0, killed: 0 };
   if (process.platform !== "linux" || threadId.length === 0) return none;
-  const proc = PROC;
-  const own = await proc.stat(process.pid);
+  const own = await PROC.stat(process.pid);
   const sessionMark = `${SESSION_ID_ENV_VAR}=${threadId}`;
   const launchPrefix = `${AGENT_LAUNCH_ENV_VAR}=`;
   const groups = new Map<number, { group: RecordedGroup; launchId: string }>();
-  await eachLimited(await proc.pids(), async (pid) => {
-    if (pid === process.pid || !(await proc.lifeline(pid))) return;
-    const environ = await proc.environ(pid);
+  await eachLimited(await PROC.pids(), async (pid) => {
+    if (pid === process.pid || !(await PROC.lifeline(pid))) return;
+    const environ = await PROC.environ(pid);
     const entries = environ?.split("\0") ?? [];
     if (!entries.includes(sessionMark)) return;
     const launchId = entries.find((entry) => entry.startsWith(launchPrefix))?.slice(launchPrefix.length);
-    const stat = await proc.stat(pid);
+    const stat = await PROC.stat(pid);
     if (launchId === undefined || launchId.length === 0 || !running(stat)) return;
     if (own !== null && stat.pgid === own.pgid) return;
-    const leader = await proc.stat(stat.pgid);
+    const leader = await PROC.stat(stat.pgid);
     groups.set(stat.pgid, { group: { pgid: stat.pgid, leaderStarttime: running(leader) ? leader.starttime : -1 }, launchId });
   });
   const results = await Promise.all(

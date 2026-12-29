@@ -1,6 +1,6 @@
 /**
  * Box MCP bridge — what happens to each MCP server a box chat's CLI is
- * configured with (spec 2026-10-19 §8.4).
+ * configured with.
  *
  * - **Bridged** (the default for anything that must run, or reach, HERE): a
  *   stdio server — its command runs on the host, its secrets with it; an HTTP
@@ -18,6 +18,7 @@
  */
 
 import type { BoxSysInfo } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { newMcpBridgeServerId, type McpBridgeTarget } from "./mcp-bridge-registry.ts";
 
@@ -31,6 +32,8 @@ export interface McpServerSpec {
   cwd?: string;
   url?: string;
   headers?: Record<string, string>;
+  /** Host path of the file whose token every request carries (Grok's `bearer_token_file`). */
+  bearerTokenFile?: string;
 }
 
 export interface McpBridgedServer {
@@ -46,10 +49,6 @@ export interface McpBridgePlan {
   bridged: McpBridgedServer[];
   inBox: McpServerSpec[];
   direct: McpServerSpec[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringRecord(value: unknown): Record<string, string> {
@@ -109,8 +108,9 @@ export function planMcpBridges(
       }
     } else if (server.url !== undefined && /^https?:\/\//i.test(server.url)) {
       const headers = server.headers ?? {};
-      if (isLoopbackUrl(server.url) || Object.keys(headers).length > 0) {
-        target = { transport: server.transport, url: server.url, headers };
+      const { bearerTokenFile } = server;
+      if (isLoopbackUrl(server.url) || Object.keys(headers).length > 0 || bearerTokenFile !== undefined) {
+        target = { transport: server.transport, url: server.url, headers, ...(bearerTokenFile !== undefined ? { bearerTokenFile } : {}) };
       }
     }
     if (target === null) {
@@ -182,9 +182,37 @@ export function tomlMcpSpec(name: string, entry: unknown, processEnv: Readonly<R
   };
 }
 
-/** An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`). */
+/**
+ * `${VAR}` and `${VAR:-default}`, as the Claude and Grok CLIs expand them in an MCP definition: a
+ * bridged server's definition never reaches the CLI. A variable that is not set and has no
+ * default stays as written.
+ */
+export function expandEnvReferences(text: string, env: Readonly<Record<string, string>>): string {
+  return text.replace(/\$\{([^}]+)\}/g, (whole, reference: string) => {
+    const at = reference.indexOf(":-");
+    const name = at === -1 ? reference : reference.slice(0, at);
+    return env[name] ?? (at === -1 ? whole : reference.slice(at + 2));
+  });
+}
+
+/** `spec` with the variable references of its command, args, env, URL and headers expanded from `env`. */
+export function expandMcpSpec(spec: McpServerSpec, env: Readonly<Record<string, string>>): McpServerSpec {
+  const expand = (text: string): string => expandEnvReferences(text, env);
+  const values = (record: Record<string, string>): Record<string, string> =>
+    Object.fromEntries(Object.entries(record).map(([key, value]) => [key, expand(value)]));
+  return {
+    ...spec,
+    ...(spec.command !== undefined ? { command: expand(spec.command) } : {}),
+    ...(spec.args !== undefined ? { args: spec.args.map(expand) } : {}),
+    ...(spec.env !== undefined ? { env: values(spec.env) } : {}),
+    ...(spec.url !== undefined ? { url: expand(spec.url) } : {}),
+    ...(spec.headers !== undefined ? { headers: values(spec.headers) } : {})
+  };
+}
+
+/** An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`), switched off by `enabled: false` or, without `enabled`, `disabled: true`. */
 export function openCodeMcpSpec(name: string, entry: unknown): McpServerSpec | null {
-  if (!isRecord(entry) || entry.enabled === false) return null;
+  if (!isRecord(entry) || entry.enabled === false || (entry.disabled === true && entry.enabled !== true)) return null;
   if (entry.type === "remote") {
     if (typeof entry.url !== "string") return null;
     return { name, transport: "http", url: entry.url, headers: stringRecord(entry.headers) };

@@ -1,5 +1,5 @@
 /**
- * Wake-on-LAN (tailnet machines spec §4.8): wakes a paired machine that sleeps by having another
+ * Wake-on-LAN: wakes a paired machine that sleeps by having another
  * machine on its LAN broadcast the magic packet. The daemon is often not on that LAN (a server
  * elsewhere), so the packet is sent by a connected paired machine whose `orq-agent` lists
  * `wake-sender` (`net.wake`), or by the daemon's own host when it is on that LAN.
@@ -19,6 +19,7 @@ import { createSocket } from "node:dgram";
 import { networkInterfaces } from "node:os";
 
 import type { BoxNetWakeParams, BoxNic, MachineOs, MachineProblem, MachineVisibility, WakeMachineResponse } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { StoredMachineWol, StoredWolNic } from "@orquester/config";
 
 import type { BoxConnection } from "../boxes/contracts.ts";
@@ -243,7 +244,7 @@ export interface MachineWakeDeps {
   local?: LocalWakeSender;
 }
 
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 300);
+const errorText = (error: unknown): string => headChars(error instanceof Error ? error.message : String(error), 300);
 
 export class MachineWake implements MachineWakePort {
   constructor(private readonly deps: MachineWakeDeps) {}
@@ -331,11 +332,9 @@ function magicPacket(mac: string): Buffer {
 
 /**
  * The daemon's host as a sender: its non-internal, non-virtual IPv4 networks with a broadcast address, and
- * an IPv4 UDP broadcast with SO_BROADCAST from the address on that network. `ports`: where the
- * packet goes (default 9 and 7).
+ * an IPv4 UDP broadcast with SO_BROADCAST from the address on that network.
  */
-export function createLocalWakeSender(options: { ports?: readonly number[] } = {}): LocalWakeSender {
-  const ports = options.ports ?? WAKE_PORTS;
+export function createLocalWakeSender(): LocalWakeSender {
   const lans = (): WakeLan[] =>
     Object.entries(networkInterfaces()).flatMap(([name, entries]) =>
       (entries ?? []).flatMap((entry): WakeLan[] => {
@@ -362,7 +361,7 @@ export function createLocalWakeSender(options: { ports?: readonly number[] } = {
           });
         });
         socket.setBroadcast(true);
-        for (const port of ports) {
+        for (const port of WAKE_PORTS) {
           await new Promise<void>((resolve, reject) => socket.send(packet, port, broadcast, (error) => (error ? reject(error) : resolve())));
         }
       } finally {

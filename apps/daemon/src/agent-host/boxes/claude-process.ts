@@ -1,6 +1,6 @@
 /**
  * Agent host — the Agent SDK's `spawnClaudeCodeProcess` hook for a box
- * (spec 2026-10-19 §8.5; `@anthropic-ai/claude-agent-sdk` 0.3.278,
+ * (`@anthropic-ai/claude-agent-sdk` 0.3.278,
  * `sdk.d.ts:2343`, `SpawnedProcess` / `SpawnOptions`).
  *
  * The SDK still builds the command, flags, cwd and env; this runs them in the
@@ -22,7 +22,7 @@
  *   `exit`, as Node's own child does.
  * - The SDK never reads stderr from a custom spawner, so the box's stderr is
  *   handed to the session's own `stderr` callback here — the capture and
- *   redaction of §3.1 still see every line.
+ *   redaction still see every line.
  * - The forwarded `signal` aborts only after the SDK's graceful window, so an
  *   abort is a SIGTERM to the box process, like Node's `spawn({signal})`.
  */
@@ -43,8 +43,6 @@ export interface BoxClaudeSpawnOptions {
   /** Removed from `orq-agent`'s own environment (`box-env.ts`'s `unset`). */
   envUnset?: readonly string[];
   onNotice?: (message: string) => void;
-  /** Overrides the reattach deadline (tests). */
-  reattachTimeoutMs?: number;
 }
 
 /** A `SpawnedProcess` over a box process. */
@@ -122,8 +120,7 @@ export function boxClaudeSpawner(options: BoxClaudeSpawnOptions): (spawn: SpawnO
       ...(options.envUnset !== undefined ? { envUnset: options.envUnset.filter((name) => env[name] === undefined) } : {}),
       cwd: spawn.cwd ?? options.connection.sys.home,
       detach: { procId: options.procId() },
-      ...(options.onNotice !== undefined ? { onNotice: options.onNotice } : {}),
-      ...(options.reattachTimeoutMs !== undefined ? { reattachTimeoutMs: options.reattachTimeoutMs } : {})
+      ...(options.onNotice !== undefined ? { onNotice: options.onNotice } : {})
     });
     const process = new BoxClaudeProcess(child, options.stderr);
     const onAbort = (): void => {

@@ -1,6 +1,6 @@
 /**
  * Codex adapter — history projection, replayed from the REAL resume capture
- * (E2E finding E6; §4.5 `readThread`, §7.3).
+ * (`readThread`).
  *
  * `07-thread-resume-new-process.ndjson` is the capture where a second process
  * resumes a thread and hydrates it with `thread/turns/list`. Its payload is
@@ -18,6 +18,7 @@ import { HISTORICAL_RAW_SOURCE, type ThreadSnapshot } from "@orquester/api/agent
 
 import { projectCodexHistory } from "./history.ts";
 import type { RuntimeEventDraft } from "./normalise.ts";
+import { agentMessageItem } from "./testing.ts";
 
 const FIXTURE_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -252,15 +253,7 @@ describe("codex history projection — item selection", () => {
     assert.deepEqual(
       itemTypes([
         { type: "userMessage", id: "u1", clientId: null, content: [] },
-        {
-          type: "agentMessage",
-          id: "a1",
-          text: "   ",
-          phase: null,
-          memoryCitation: null,
-          delivery: null,
-          questions: null
-        }
+        agentMessageItem("a1", "   ")
       ]),
       []
     );
@@ -316,6 +309,16 @@ describe("codex history projection — item selection", () => {
 
   it("tolerates a malformed item instead of throwing on a corrupt rollout", () => {
     assert.deepEqual(itemTypes([null, "nonsense", 42, {}, { type: "userMessage" }]), []);
+  });
+
+  it("an item that lacks a field costs its own row at most, never the history", () => {
+    const items = [
+      { type: "userMessage", id: "u1" },
+      { type: "agentMessage", id: "a1", text: null },
+      { type: "commandExecution", id: "c1", command: "ls", status: "completed" },
+      { type: "userMessage", id: "u2", content: [null, { type: "text" }, { type: "text", text: "hello" }] }
+    ];
+    assert.deepEqual(itemTypes(items), ["command_execution", "user_message"]);
   });
 
   it("keeps turns in order across several of them", () => {

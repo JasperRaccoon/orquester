@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/adapters/attachment-lines.ts
 //!
-//! The path line a non-native attachment rides into the prompt (§4.1, §4.5).
+//! The path line a non-native attachment rides into the prompt.
 //!
 //! The one spelling of that step, called by each adapter for exactly the refs it does not ingest natively: Claude ingests images, Codex
 //! images by path, OpenCode image/`text/*`/pdf as `file` parts, Grok nothing.
 //!
 //! Two rules, both load-bearing:
-//! - **A suffix, never a prefix or a wrap** (§4.6.9): a `/command` the user typed stays first.
-//! - **A path the text already names is skipped.** The composer inserts the path at the caret when the upload completes (§7.4), so the common
+//! - **A suffix, never a prefix or a wrap**: a `/command` the user typed stays first.
+//! - **A path the text already names is skipped.** The composer inserts the path at the caret when the upload completes, so the common
 //!   case appends nothing; this block is the guarantee for the text the user edited it out of, an older bundle, or a ref delivered from
 //!   outside the composer.
 use orq_api_agent_chat_13::api_pkg::agent_chat::AttachmentRef;
@@ -88,7 +88,7 @@ pub fn append_attachment_path_lines(text: &str, attachments: &[AttachmentPathLin
     if text.is_empty() { block } else { format!("{text}\n\n{block}") }
 }
 
-/// The line a question ANSWER names a file with (§6.2): `Attached file: <name> (<path>)`, or `(not available)` for a file the host can no
+/// The line a question ANSWER names a file with: `Attached file: <name> (<path>)`, or `(not available)` for a file the host can no
 /// longer resolve. The orchestrator folds it into a native answer's text, and echoes it under its question in a message-mode answer, where
 /// naming the path is what lets [`append_attachment_path_lines`] find the file already named and add no block of its own.
 pub fn attached_file_line(name: &str, path: Option<&str>) -> String {
@@ -103,8 +103,7 @@ const LINE_NAME_MAX_CHARS: usize = 255;
 /// user's turn), the ends are trimmed, the length is capped, and a name with nothing left is `attachment`: a line always names something.
 fn single_line_name(name: &str) -> String {
     let flat = re!(r"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+", "g").replace(name, " ");
-    let flat = re!(r"\s+", "g").replace(&flat, " ");
-    let capped: String = str16::trim(&flat).chars().take(LINE_NAME_MAX_CHARS).collect();
+    let capped: String = str16::one_line(&flat).chars().take(LINE_NAME_MAX_CHARS).collect();
     let capped = str16::trim_end(&capped);
     if capped.is_empty() { "attachment".to_owned() } else { capped.to_owned() }
 }

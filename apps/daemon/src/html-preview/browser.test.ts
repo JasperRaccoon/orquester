@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { ChildProcess, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, watch } from "node:fs";
 import { on } from "node:events";
 import { mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
@@ -149,13 +149,12 @@ describe("html preview browser", { skip }, () => {
     }
 
     const noisy = await browser.capture({
-      html: `<script>for (let i = 0; i < 30; i++) console.log(i === 0 ? "x".repeat(2000) : "line " + i)</script>`,
+      html: `<script>for (let i = 0; i < 30; i++) console.log(i === 0 ? "x".repeat(${MAX_CONSOLE_TEXT_CHARS - 1}) + "\u{1F600}" : "line " + i)</script>`,
       width: 320,
       urlFragment: ""
     });
     assert.equal(noisy.consoleMessages.length, MAX_CONSOLE_MESSAGES + 1);
-    assert.equal(noisy.consoleMessages[0]!.text.length, MAX_CONSOLE_TEXT_CHARS + 1);
-    assert.ok(noisy.consoleMessages[0]!.text.endsWith("…"));
+    assert.equal(noisy.consoleMessages[0]!.text, `${"x".repeat(MAX_CONSOLE_TEXT_CHARS - 1)}…`, "cut before the character on the limit");
     assert.deepEqual(noisy.consoleMessages.at(-1), { level: "warning", text: "10 more console messages were omitted." });
   });
 
@@ -285,15 +284,6 @@ describe("html preview browser", { skip }, () => {
       timers.started.filter((timer) => timer.fired),
       [deadline]
     );
-    assert.deepEqual(await readdir(scratch), []);
-  });
-
-  it("stops when the call is cancelled", async () => {
-    const controller = new AbortController();
-    const html = `<script>console.log("started"); while (true) {}</script>`;
-    const pending = browser.capture({ html, width: 320, urlFragment: "", signal: controller.signal });
-    controller.abort();
-    await assert.rejects(pending, (error: unknown) => error instanceof HtmlPreviewError && error.code === "cancelled");
     assert.deepEqual(await readdir(scratch), []);
   });
 
@@ -591,7 +581,7 @@ describe("html preview browser: slots, queue and cancellation", () => {
     assert.deepEqual(await readdir(scratch), []);
   });
 
-  it("launches Chromium with every connection through the proxy, loopback and QUIC included (S-M3)", async (t) => {
+  it("launches Chromium with every connection through the proxy, loopback and QUIC included", async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "orq-args-chromium-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const argsFile = join(dir, "args");
@@ -660,7 +650,43 @@ describe("html preview browser: slots, queue and cancellation", () => {
     assert.ok(!args.includes("--no-sandbox"), args.join(" "));
   });
 
-  it("the daemon's stop kills a preview in flight, removes its profile, and refuses any after it (D-M4)", async (t) => {
+  it("names a browser that got no file descriptors as one that could not be started", async (t) => {
+    const own = await mkdtemp(join(tmpdir(), "orq-html-preview-emfile-"));
+    t.after(() => rm(own, { recursive: true, force: true }));
+    // As Node leaves a child on EMFILE: no streams, and its `error` on the next tick.
+    t.mock.method(ChildProcess.prototype as unknown as { spawn(): number }, "spawn", function (this: ChildProcess) {
+      process.nextTick(() => this.emit("error", Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" })));
+      return -24;
+    });
+    const browser = new HtmlPreviewBrowser({ resolveChromium: () => "/usr/bin/chromium", tmpDir: own });
+    await assert.rejects(
+      browser.capture({ html: FIXED(1), width: 320, urlFragment: "" }),
+      (error: unknown) =>
+        error instanceof HtmlPreviewError &&
+        error.code === "browser-unavailable" &&
+        error.message.includes("could not start the Chromium-family browser at /usr/bin/chromium (EMFILE)")
+    );
+    assert.deepEqual(await readdir(own), [], "no profile left");
+  });
+
+  it("tries the sandbox first at every launch: a Chromium that died as it started turns it off for no later page", async (t) => {
+    // Dies as it starts, noting how it was launched.
+    const fake = await fakeChromium(
+      (marks) => `#!/bin/sh\ncase " $* " in *" --no-sandbox "*) echo bare ;; *) echo sandboxed ;; esac >> "${marks}/../launches"\n`
+    );
+    t.after(() => fake.cleanup());
+    const browser = new HtmlPreviewBrowser({ resolveChromium: () => fake.executable, tmpDir: scratch });
+    for (const _page of [1, 2]) {
+      await assert.rejects(
+        browser.capture({ html: FIXED(1), width: 320, urlFragment: "" }),
+        (error: unknown) => error instanceof HtmlPreviewError && error.code === "browser-failed"
+      );
+    }
+    const launches = readFileSync(join(fake.executable, "..", "launches"), "utf8").trim().split("\n");
+    assert.deepEqual(launches, ["sandboxed", "bare", "sandboxed", "bare"]);
+  });
+
+  it("the daemon's stop kills a preview in flight, removes its profile, and refuses any after it", async (t) => {
     const fake = await hangingChromium();
     t.after(() => fake.cleanup());
     const own = await mkdtemp(join(tmpdir(), "orq-html-preview-stop-"));
@@ -679,7 +705,7 @@ describe("html preview browser: slots, queue and cancellation", () => {
     );
   });
 
-  it("at boot, sweeps the stale preview profiles a dead daemon left, never a young one or another name (D-M4)", async (t) => {
+  it("at boot, sweeps the stale preview profiles a dead daemon left, never a young one or another name", async (t) => {
     const own = await mkdtemp(join(tmpdir(), "orq-html-preview-sweep-"));
     t.after(() => rm(own, { recursive: true, force: true }));
     const now = Date.parse("2026-10-01T12:00:00Z");

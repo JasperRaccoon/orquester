@@ -115,9 +115,16 @@ async fn cutout_is_replaced_by_a_dp_one_as_root() {
     assert_eq!(*guest.calls.borrow(), ["shell dumpsys display"]);
 }
 
-/// golden: a renderer failure written only to the stderr log (a Windows box's `<log>.err`) fails the boot at once
-#[rt::test]
-async fn a_renderer_failure_in_the_stderr_log_fails_the_boot() {
+struct FailedBoot {
+    machine: Rc<Machine>,
+    error: String,
+    untracked: Vec<(String, bool)>,
+    released: bool,
+}
+
+/// A golden boot on a Windows box whose renderer fails, which only the stderr log (`<log>.err`) tells. `stops`: whether the emulator can be
+/// stopped, or cannot even be looked at after `emu kill`.
+async fn failed_golden_boot(stops: bool) -> FailedBoot {
     let marker = ProcessMarker { key: "ANDROID_AVD_HOME".into(), value: "C:/root/avd".into() };
     let machine = Rc::new(Machine {
         on_spawn: Some(Box::new(|machine, options| {
@@ -136,12 +143,17 @@ async fn a_renderer_failure_in_the_stderr_log_fails_the_boot() {
         let machine = machine.clone();
         move |_, args, _| {
             if args.iter().any(|arg| arg == "kill") {
-                machine.procs.borrow_mut().clear();
+                if stops {
+                    machine.procs.borrow_mut().clear();
+                } else {
+                    machine.unreachable.set(true);
+                }
             }
             Box::pin(async { Ok(ExecResult::default()) })
         }
     });
     let released = Rc::new(Cell::new(false));
+    let untracked: Rc<RefCell<Vec<(String, bool)>>> = Rc::default();
     let deps = GoldenDeps {
         exec,
         sdk: "C:/root/android-sdk".into(),
@@ -157,7 +169,13 @@ async fn a_renderer_failure_in_the_stderr_log_fails_the_boot() {
             }
         }),
         track: Rc::new(|_| Box::pin(async { Ok(()) })),
-        untrack: Rc::new(|_| Box::pin(async { Ok(()) })),
+        untrack: Rc::new({
+            let untracked = untracked.clone();
+            move |serial, stopped| {
+                untracked.borrow_mut().push((serial.to_string(), stopped));
+                Box::pin(async { Ok(()) })
+            }
+        }),
         helper_apks: vec![],
         logger: rt::console::silent(),
         marker,
@@ -170,7 +188,23 @@ async fn a_renderer_failure_in_the_stderr_log_fails_the_boot() {
         check_render: None,
     };
     let made = create_golden_snapshot(device_profile("pixel-9").unwrap(), &deps, &AbortController::new().signal(), Rc::new(|_| {})).await;
-    assert_eq!(made.unwrap_err().message(), "the emulator could not start its renderer");
-    assert!(machine.procs.borrow().is_empty(), "the stuck emulator was stopped");
-    assert!(released.get());
+    FailedBoot { error: made.unwrap_err().message().to_owned(), untracked: untracked.take(), released: released.get(), machine }
+}
+
+/// golden: a renderer failure written only to the stderr log (a Windows box's `<log>.err`) fails the boot at once
+#[rt::test]
+async fn a_renderer_failure_in_the_stderr_log_fails_the_boot() {
+    let boot = failed_golden_boot(true).await;
+    assert_eq!(boot.error, "the emulator could not start its renderer");
+    assert!(boot.machine.procs.borrow().is_empty(), "the stuck emulator was stopped");
+    assert_eq!(boot.untracked, [("emulator-5586".to_owned(), true)]);
+    assert!(boot.released);
+}
+
+/// golden: an emulator that could not be stopped after a failed boot is untracked as not stopped
+#[rt::test]
+async fn an_emulator_that_could_not_be_stopped_is_untracked_as_not_stopped() {
+    let boot = failed_golden_boot(false).await;
+    assert_eq!(boot.error, "the emulator could not start its renderer");
+    assert_eq!(boot.untracked, [("emulator-5586".to_owned(), false)]);
 }

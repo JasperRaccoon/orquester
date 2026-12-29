@@ -29,7 +29,7 @@ interface GlobSegment {
 }
 
 export interface CompiledPattern {
-  /** The normalized pattern string this compiled from (diagnostics only). */
+  /** The normalized pattern string this compiled from (diagnostics, and ripgrep's `-g`). */
   readonly source: string;
   /**
    * True when the term was root-anchored (leading `/`). `source` drops the leading slash,
@@ -43,8 +43,7 @@ export interface CompiledPattern {
    * The RAW field this pattern was parsed from ("include"/"exclude"), independent of
    * which bucket it landed in — a `!term` in an include field lands in the `exclude`
    * bucket but keeps `field: "include"`. Lets a downstream engine (ripgrep) attribute a
-   * glob-parse failure back to the user-visible field. Undefined for lists built by
-   * callers that don't parse a field (e.g. bare `compilePattern` use in tests).
+   * glob-parse failure back to the user-visible field.
    */
   readonly field?: "include" | "exclude";
 }

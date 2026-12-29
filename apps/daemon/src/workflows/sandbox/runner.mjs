@@ -1,4 +1,4 @@
-// Automated workflows — the sandbox SUPERVISOR (spec §5.6). Plain ESM JavaScript, run by `node`
+// Automated workflows — the sandbox SUPERVISOR. Plain ESM JavaScript, run by `node`
 // directly (never tsx): `node runner.mjs <attemptDir>`.
 //
 // The daemon spawns this detached (`setsid`: a session and process group of its own) with its stdio
@@ -108,9 +108,8 @@ const deadlineAt = Number(spec.deadlineAt);
 /** A capped log sink over a synchronously written file. */
 function createSink(name, label) {
   const fd = openSync(join(attemptDir, name), "a", 0o600);
-  const sink = { written: 0, produced: 0, capped: false, closed: false };
+  const sink = { written: 0, capped: false, closed: false };
   sink.write = (chunk) => {
-    sink.produced += chunk.length;
     if (sink.capped || sink.closed) {
       return;
     }
@@ -194,10 +193,15 @@ try {
   note(`could not start ${command}: ${error instanceof Error ? error.message : String(error)}`);
 }
 
+/** How often a group that was sent SIGTERM is looked at. */
+const GROUP_POLL_MS = 20;
+
 let timedOut = false;
 let cancelled = false;
 let terminating = false;
 let killTimer = null;
+/** When the grace of a deadline or cancel ends (`performance.now()`). */
+let killAt = 0;
 let childExit = null;
 let spawnError = null;
 
@@ -224,6 +228,7 @@ function terminate(reason) {
   }
   terminating = true;
   signalGroup("SIGTERM");
+  killAt = performance.now() + killGraceMs;
   killTimer = setTimeout(() => signalGroup("SIGKILL"), killGraceMs);
 }
 
@@ -292,8 +297,6 @@ function finish() {
     endedAt: new Date().toISOString(),
     stdoutBytes: out.written,
     stderrBytes: err.written,
-    stdoutProduced: out.produced,
-    stderrProduced: err.produced,
     stdoutCapped: out.capped,
     stderrCapped: err.capped
   };
@@ -320,13 +323,32 @@ if (!child || !child.pid) {
   }
 } else {
   let streamsOpen = 2;
-  let exited = false;
-  let drainTimer = null;
+  let groupEnded = false;
   const maybeFinish = () => {
-    if (exited && streamsOpen === 0) {
-      if (drainTimer) clearTimeout(drainTimer);
+    if (groupEnded && streamsOpen === 0) {
       finish();
     }
+  };
+  /** Waits until the work's group is empty: SIGKILL at `until`, given up on a second later. */
+  const awaitGroup = (until, killed) => {
+    const alive = signalGroup(0);
+    const now = performance.now();
+    if (alive && now < until) {
+      setTimeout(awaitGroup, GROUP_POLL_MS, until, killed);
+      return;
+    }
+    if (alive && !killed) {
+      signalGroup("SIGKILL");
+      setTimeout(awaitGroup, GROUP_POLL_MS, now + 1000, true);
+      return;
+    }
+    groupEnded = true;
+    // Something that left the group may still hold the pipes; give up on them shortly after.
+    setTimeout(() => {
+      streamsOpen = 0;
+      maybeFinish();
+    }, 1000);
+    maybeFinish();
   };
   const streamDone = () => {
     streamsOpen -= 1;
@@ -337,21 +359,12 @@ if (!child || !child.pid) {
   if (child.stderr) child.stderr.once("close", streamDone);
   else streamsOpen -= 1;
   child.once("exit", (code, signal) => {
-    exited = true;
     childExit = { code, signal };
-    // Whatever the child left in its group (a background `cmd &`) holds the pipes open and would
-    // outlive the attempt: end it, SIGKILL after the grace.
-    const survivors = signalGroup("SIGTERM");
-    if (streamsOpen > 0) {
-      drainTimer = setTimeout(() => {
-        signalGroup("SIGKILL");
-        // The pipes close once the last holder is gone; give up on them shortly after.
-        drainTimer = setTimeout(() => {
-          streamsOpen = 0;
-          maybeFinish();
-        }, 1000);
-      }, survivors ? killGraceMs : 0);
-    }
-    maybeFinish();
+    // The work ended in time: ending what it left behind is bounded by the grace, not the deadline.
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+    // Whatever the child left in its group (a background `cmd &`) would outlive the attempt,
+    // whether or not it holds the pipes: end it, SIGKILL after the grace.
+    signalGroup("SIGTERM");
+    awaitGroup(terminating ? killAt : performance.now() + killGraceMs, false);
   });
 }

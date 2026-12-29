@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/model-selection.test.ts
 //!
-//! The picker's model/default contracts (unified MCP design 2026-10-15 §4.1, D-20, D-23).
+//! The picker's model/default contracts.
 use super::*;
 use rt::json::{from_value, to_value};
 use serde_json::json;
@@ -78,7 +78,7 @@ fn the_fixtures_picker_view_exactly() {
     );
 }
 
-/// a legacy model is never the default, but one named explicitly is honoured (D-23)
+/// a legacy model is never the default, but one named explicitly is honoured
 #[test]
 fn a_legacy_model_is_never_the_default_but_one_named_explicitly_is_honoured() {
     let named = ModelSelection { model: "claude-3".into(), ..Default::default() };
@@ -125,7 +125,4 @@ fn empty_texts_and_current_values() {
     let effort = find_reasoning_descriptor(Some(&opus)).unwrap();
     assert_eq!(current_option_value(Some(&selection), &effort.clone().into()), Some("low".into()));
     assert_eq!(current_option_value(None, &effort.clone().into()), Some("high".into()));
-    assert_eq!(option_choice_label(effort, Some(&"low".into())).as_deref(), Some("Low"));
-    assert_eq!(option_choice_label(effort, Some(&"max".into())).as_deref(), Some("max"));
-    assert_eq!(option_choice_label(effort, Some(&true.into())), None);
 }

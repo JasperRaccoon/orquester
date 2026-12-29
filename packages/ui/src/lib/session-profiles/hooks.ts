@@ -11,6 +11,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
+import { reconnectWatcher } from "../connection/on-reconnect";
 import {
   EMPTY_DETAIL_ENTRY,
   loadSessionProfile,
@@ -21,24 +22,7 @@ import {
   type SessionProfileListEntry
 } from "./store";
 
-let watchingConnection = false;
-
-/**
- * Mark what is loaded stale whenever the connection comes back: `/events` has
- * no replay, so a change made while it was down is only seen by asking again.
- */
-function watchConnection(): void {
-  if (watchingConnection) return;
-  watchingConnection = true;
-  let previous = useAppStore.getState().connectionStatus;
-  useAppStore.subscribe((state) => {
-    const status = state.connectionStatus;
-    if (status === previous) return;
-    const was = previous;
-    previous = status;
-    if (status === "connected" && was !== "connected") markSessionProfilesStale();
-  });
-}
+const watchConnection = reconnectWatcher(markSessionProfilesStale);
 
 const getSnapshot = () => sessionProfilesStore.getState();
 

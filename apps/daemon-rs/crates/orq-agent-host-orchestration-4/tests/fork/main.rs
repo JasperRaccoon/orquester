@@ -9,7 +9,7 @@ mod agent_host {
         pub mod testing;
     }
 }
-use agent_host::orchestration::testing::{ScriptedAdapterOptions, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter, create_test_host};
+use agent_host::orchestration::testing::{ScriptedAdapterOptions, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter, create_test_host, domain_event};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, AgentChatCommandName, DomainEvent, ThreadForkStrategy};
 use rt::Error;
 use serde_json::{Value, json};
@@ -17,11 +17,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 fn event(host: &TestHost, thread_id: &str, id: &str, r#type: &str, payload: Value) -> DomainEvent {
-    serde_json::from_value(json!({
-        "seq": 0, "eventId": id, "threadId": thread_id, "type": r#type, "payload": payload,
-        "occurredAt": host.clock.now_iso(), "commandId": null, "causationEventId": null, "metadata": {},
-    }))
-    .unwrap()
+    domain_event(id, thread_id, &host.clock.now_iso(), r#type, payload)
 }
 fn reply(host: &TestHost, thread_id: &str, turn_id: &str, id: &str, text: &str) -> DomainEvent {
     let said = json!({ "messageId": id, "role": "assistant", "text": text, "streaming": false, "turnId": turn_id });

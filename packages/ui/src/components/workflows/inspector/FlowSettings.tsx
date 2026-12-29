@@ -1,12 +1,12 @@
 /**
- * The flow blocks' forms (workflows spec §4): If and Switch as a no-code rule
+ * The flow blocks' forms: If and Switch as a no-code rule
  * builder, and the small forms of Merge, Stop, Wait, Run workflow and the
  * sticky note. Each says in words what the block does with its choices, and
  * every field validation can point at is anchored, so picking a problem opens
  * and focuses it.
  */
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo } from "react";
 import { ExternalLink, Plus, X } from "lucide-react";
 
 import {
@@ -34,6 +34,7 @@ import {
 } from "../../../lib/workflows/flow-settings";
 import { useWorkflowsState } from "../../../lib/workflows/hooks";
 import { useAppStore } from "../../../store/app";
+import { CodeText } from "../../ui/code-text";
 import { updateNode } from "../canvas/ops";
 import {
   CopyChip,
@@ -49,9 +50,9 @@ import {
   TimeInput,
   ViewButton
 } from "../ui/controls";
-import { GuideItems, GuideText } from "../ui/GuideText";
+import { GuideItems } from "../ui/GuideText";
 import { timeZones } from "../WorkflowSettingsModal";
-import { ASIDE_BUTTON, FormSection, GroupLabel, Hint, Item, ITEM_NAME_INPUT, ItemIndex, ItemList, Messages, useMoveFocus } from "./form";
+import { ASIDE_BUTTON, FormSection, GroupLabel, Hint, Item, ITEM_NAME_INPUT, ItemIndex, ItemList, Messages, useMoveFocus, useRowKeys } from "./form";
 import {
   ConfigField,
   fieldMessages,
@@ -360,17 +361,8 @@ export const SwitchSettings: React.FC = () => {
   const setConfig = useConfigSetter<SwitchConfig>();
   const config = node.config as SwitchConfig;
 
-  // A stable key per case, so a card's open state follows its case when cases move.
-  const nextKey = useRef(config.cases.length);
-  const [keys, setKeys] = useState<number[]>(() => config.cases.map((_, index) => index));
-  const [added, setAdded] = useState<ReadonlySet<number>>(() => new Set());
+  const rows = useRowKeys(config.cases.length);
   const focus = useMoveFocus(config.cases);
-  if (keys.length !== config.cases.length) {
-    // Cases added or removed elsewhere (undo, another client): keep the first keys, mint the rest.
-    const fitted = keys.slice(0, config.cases.length);
-    while (fitted.length < config.cases.length) fitted.push((nextKey.current += 1));
-    setKeys(fitted);
-  }
 
   /** Remove or reorder cases and keep every edge on the case it was drawn from. */
   const reorder = (cases: SwitchCase[], mapping: (index: number) => number | null): void => {
@@ -397,10 +389,8 @@ export const SwitchSettings: React.FC = () => {
     const cases = [...config.cases];
     [cases[index], cases[target]] = [cases[target]!, cases[index]!];
     reorder(cases, (from) => (from === index ? target : from === target ? index : from));
-    if (keys[index] !== undefined) focus.moved(keys[index], delta);
-    const moved = [...keys];
-    [moved[index], moved[target]] = [moved[target]!, moved[index]!];
-    setKeys(moved);
+    focus.moved(rows.keys[index]!, delta);
+    rows.move(index, target);
   };
 
   const remove = (index: number): void => {
@@ -409,14 +399,12 @@ export const SwitchSettings: React.FC = () => {
       config.cases.filter((_, i) => i !== index),
       (from) => (from === index ? null : from > index ? from - 1 : from)
     );
-    setKeys(keys.filter((_, i) => i !== index));
+    rows.remove(index);
   };
 
   const addCase = (): void => {
     if (readOnly) return;
-    const key = (nextKey.current += 1);
-    setKeys([...keys, key]);
-    setAdded(new Set([...added, key]));
+    rows.add();
     setConfig(
       { cases: [...config.cases, { label: `Case ${config.cases.length + 1}`, combine: "all", rules: [{ left: "{{ input }}", op: "equals", right: "" }] }] },
       "add-case"
@@ -449,23 +437,26 @@ export const SwitchSettings: React.FC = () => {
       >
         <div ref={focus.ref} className="space-y-2">
           <ItemList label="Cases, in the order checked">
-            {config.cases.map((entry, index) => (
-              <div key={keys[index] ?? `extra-${index}`} data-item={keys[index]}>
-                <CaseItem
-                  entry={entry}
-                  index={index}
-                  labels={labels}
-                  isNew={keys[index] !== undefined && added.has(keys[index]!)}
-                  onLabel={(label) => updateCase(index, { label }, "case-label")}
-                  onRules={(rules) => updateCase(index, { rules }, "case-rules")}
-                  onCombine={(combine) => {
-                    if (combine !== entry.combine) updateCase(index, { combine }, "case-combine");
-                  }}
-                  onMove={(delta) => move(index, delta)}
-                  onRemove={config.cases.length > 1 ? () => remove(index) : null}
-                />
-              </div>
-            ))}
+            {config.cases.map((entry, index) => {
+              const key = rows.keys[index] ?? -1 - index;
+              return (
+                <div key={key} data-item={key}>
+                  <CaseItem
+                    entry={entry}
+                    index={index}
+                    labels={labels}
+                    isNew={rows.isNew(key)}
+                    onLabel={(label) => updateCase(index, { label }, "case-label")}
+                    onRules={(rules) => updateCase(index, { rules }, "case-rules")}
+                    onCombine={(combine) => {
+                      if (combine !== entry.combine) updateCase(index, { combine }, "case-combine");
+                    }}
+                    onMove={(delta) => move(index, delta)}
+                    onRemove={config.cases.length > 1 ? () => remove(index) : null}
+                  />
+                </div>
+              );
+            })}
           </ItemList>
           <SmallButton variant="ghost" icon={<Plus size={13} />} onClick={addCase} className="-ml-1">
             Add a case
@@ -516,8 +507,8 @@ export const MergeSettings: React.FC = () => {
             value={config.mode}
             onChange={(mode) => setConfig({ mode }, "mode")}
             options={[
-              { id: "all", label: "After every branch", description: <GuideText text={MERGE_GUIDE.all} /> },
-              { id: "first", label: "After the first", description: <GuideText text={MERGE_GUIDE.first} /> }
+              { id: "all", label: "After every branch", description: <CodeText text={MERGE_GUIDE.all} /> },
+              { id: "first", label: "After the first", description: <CodeText text={MERGE_GUIDE.first} /> }
             ]}
           />
         </Field>
@@ -573,7 +564,7 @@ export const StopSettings: React.FC = () => {
           />
         </Field>
       </FieldAnchor>
-      <ConfigField path="config.message" label="Message" optional hint={<GuideText text={STOP_GUIDE.message} />}>
+      <ConfigField path="config.message" label="Message" optional hint={<CodeText text={STOP_GUIDE.message} />}>
         <TemplateEditor
           value={config.message ?? ""}
           onChange={(next) => setConfig({ message: next || undefined }, "message")}
@@ -590,7 +581,7 @@ export const StopSettings: React.FC = () => {
         help={
           <>
             <p>
-              <GuideText text={STOP_GUIDE.value} />
+              <CodeText text={STOP_GUIDE.value} />
             </p>
             <p>It is what a Run workflow block that started this run gets as its output.</p>
           </>
@@ -767,7 +758,7 @@ export const SubWorkflowSettings: React.FC = () => {
         optional
         help={
           <p>
-            <GuideText text={guideItemText(CHILD_RUN, "input") ?? ""} />
+            <CodeText text={guideItemText(CHILD_RUN, "input") ?? ""} />
           </p>
         }
         hint={

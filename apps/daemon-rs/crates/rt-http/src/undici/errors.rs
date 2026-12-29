@@ -18,7 +18,6 @@ errors! {
     client_destroyed "ClientDestroyedError" "UND_ERR_DESTROYED" "The client is destroyed";
     client_closed "ClientClosedError" "UND_ERR_CLOSED" "The client is closed";
     response_too_large "ResponseExceededMaxSizeError" "UND_ERR_RES_EXCEEDED_MAX_SIZE" "Response content exceeded max size";
-    max_origins "MaxOriginsReachedError" "UND_ERR_MAX_ORIGINS_REACHED" "Maximum allowed origins reached";
 }
 /// `new InvalidArgumentError(message)`.
 pub fn invalid_argument(message: impl Into<String>) -> Error {

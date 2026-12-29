@@ -1,5 +1,5 @@
-//! `fork_session` and `merge_back_session` for an external caller (full trust), ported from the pre-catalog definitions' tests (spec
-//! §11): the fork cut by transcript turn number, the host's refusal passed through, one fork per call however often the host restarts
+//! `fork_session` and `merge_back_session` for an external caller (full trust), ported from the pre-catalog definitions' tests:
+//! the fork cut by transcript turn number, the host's refusal passed through, one fork per call however often the host restarts
 //! (the same commandId), a fork's merge back, and `resolve_merge_back` as `merge_back_session {mergeId, action}`. `get_session_lineage`
 //! is `get_session`'s `lineage` (the sessions tests).
 
@@ -7,12 +7,12 @@ use super::lineage_family;
 use orq_api_agent_chat_13::api_pkg::agent_chat::agent_chat_routes;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_3::mcp::fixtures::json::{chat, with};
 use orq_mcp_3::mcp::fixtures::{chat_summary, head, snapshot, stamp, turn};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::contract::{CallContext, CallTurn, ScopeContext, ToolCaller};
 use rt::abort::AbortController;
 use rt::json::{self, Map, Value};
-use serde::Serialize;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -52,17 +52,6 @@ fn reply(status: i64, body: Value) -> DaemonResponse {
     DaemonResponse { status, body }
 }
 
-/// `value` with `over`'s keys.
-fn with(value: impl Serialize, over: Value) -> Value {
-    let mut value = json::to_value(&value);
-    json::spread(value.as_object_mut().unwrap(), &over);
-    value
-}
-
-fn chat(over: Value) -> Value {
-    with(chat_summary(), over)
-}
-
 fn posts(api: &Rc<FakeDaemonApi>) -> Vec<Map<String, Value>> {
     api.calls.borrow().iter().filter(|call| call.method == POST).map(|call| call.body.as_ref().unwrap().as_object().unwrap().clone()).collect()
 }
@@ -100,7 +89,7 @@ async fn forks_through_a_transcript_turn_number() {
     let result = fork(json!({ "sessionId": "c1", "throughTurn": 1, "title": "B" }), &api).await;
     assert_eq!(result["strategy"], "native");
     assert_eq!(result["session"]["id"], "f1");
-    // A tool's fork is unattended (Agent Profiles §5.5); no profileId: the original's.
+    // A tool's fork is unattended; no profileId: the original's.
     assert_eq!(last_body(&api), json!({ "unattended": true, "title": "B", "turnId": "t1", "role": "assistant" }));
 
     fork(json!({ "sessionId": "c1", "throughTurn": 0 }), &api).await;
@@ -128,7 +117,7 @@ fn profiles() -> DaemonResponse {
     ], "errors": [] }))
 }
 
-/// fork_session profile (Agent Profiles §5.5): by name or id, null or "global" for Global, omitted inherits; the result reports it
+/// fork_session profile: by name or id, null or "global" for Global, omitted inherits; the result reports it
 #[rt::test]
 async fn profile_by_name_id_null_or_inherited() {
     let api = harness();

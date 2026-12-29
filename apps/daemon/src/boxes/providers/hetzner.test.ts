@@ -136,6 +136,24 @@ test("create: a failed create is never retried and surfaces Hetzner's message", 
   assert.equal(replay.requests.filter((entry) => entry.method === "POST").length, 1);
 });
 
+test("a connection lost while the answer is read is retried, and ends a create as Hetzner's error", async (t) => {
+  const lost = (): Response => new Response(new ReadableStream({ start: (controller) => controller.error(new TypeError("terminated")) }));
+  const answers = [lost(), Response.json(fixture("hetzner", "pricing")), lost()];
+  const methods: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    methods.push(init.method!);
+    return answers.shift()!;
+  });
+  const options = { signal: AbortSignal.timeout(10_000) };
+  await assert.rejects(hetznerAdapter.create(credentials, testCreateRequest({ size: "cx23", region: "fsn1" }), options), (error) => {
+    assert.ok(error instanceof ProviderHttpError);
+    assert.equal(error.status, 0);
+    assert.equal(error.message, "Hetzner: terminated");
+    return true;
+  });
+  assert.deepEqual(methods, ["GET", "GET", "POST"]);
+});
+
 test("status: maps server states, 404 is gone, 429 is retried", async (t) => {
   const running = fixture<{ server: Record<string, unknown> }>("hetzner", "server-running");
   const starting = { server: { ...running.server, status: "starting" } };

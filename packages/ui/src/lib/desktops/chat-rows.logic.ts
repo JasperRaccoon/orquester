@@ -1,5 +1,5 @@
 /**
- * Desktops — how a chat row of a desktop tool reads and what it links (spec 2026-11-10 R2.6), pure:
+ * Desktops — how a chat row of a desktop tool reads and what it links, pure:
  * "Used Firefox · Clicked at 412, 300", "Took a screenshot of Firefox", with **Show desktop** and a
  * kept screenshot's thumbnail.
  *
@@ -8,8 +8,9 @@
  * Everything a provider relayed is validated here before a row uses it.
  */
 
-import { isDesktopActionKind, type DesktopActionKind } from "@orquester/api";
+import { isDesktopActionKind, relayedLine, type DesktopActionKind } from "@orquester/api";
 import { sessionToolNameOfData, sessionToolReferences } from "@orquester/api/agent-chat";
+import { isRecord } from "../json-record";
 
 /** The result key the daemon keeps through slimming (`SESSION_TOOL_REFERENCE_KEYS`). */
 export const DESKTOP_TOOL_REFERENCE_KEY = "desktopRef";
@@ -27,20 +28,9 @@ export interface DesktopRowLink {
 /** The desktop's title as the store knows it. */
 export type DesktopTitleResolver = (desktopId: string) => string | undefined;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SCREENSHOT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SUMMARY_MAX = 200;
-
-function oneLine(value: unknown, max: number): string | undefined {
-  if (typeof value !== "string") return undefined;
-  if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(value)) return undefined;
-  const text = value.trim();
-  return text.length > 0 && text.length <= max ? text : undefined;
-}
 
 /** `value` as a desktop link, or undefined when it is not one. */
 export function readDesktopRowLink(value: unknown): DesktopRowLink | undefined {
@@ -48,11 +38,11 @@ export function readDesktopRowLink(value: unknown): DesktopRowLink | undefined {
   const { desktopId, projectPath, screenshotId } = value;
   if (typeof desktopId !== "string" || !ID.test(desktopId)) return undefined;
   const link: DesktopRowLink = { desktopId };
-  const path = oneLine(projectPath, 4096);
+  const path = relayedLine(projectPath, 4096);
   if (path !== undefined && path.startsWith("/")) link.projectPath = path;
   if (typeof screenshotId === "string" && SCREENSHOT_ID.test(screenshotId)) link.screenshotId = screenshotId;
   if (isDesktopActionKind(value.action)) link.action = value.action;
-  const summary = oneLine(value.summary, SUMMARY_MAX);
+  const summary = relayedLine(value.summary, SUMMARY_MAX);
   if (summary !== undefined) link.summary = summary;
   return link;
 }

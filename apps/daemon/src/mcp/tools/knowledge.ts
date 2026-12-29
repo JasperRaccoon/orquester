@@ -1,11 +1,11 @@
 /**
- * Catalog family `knowledge` (Knowledge Graph plugin spec
- * docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md, "Agent tools", "Citations";
- * retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md, "Agent tools (A1)"):
- * the shared knowledge base for in-chat agents — `knowledge_search`, `knowledge_get`,
- * `knowledge_save`, `knowledge_update`, `knowledge_delete`, `knowledge_merge`, `knowledge_collections`,
- * `knowledge_insights` (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md,
- * "Agent tools") — and the two tools of the plugin's own indexing sessions, `knowledge_worker_next_task` and
+ * Catalog family `knowledge`: the shared knowledge base
+ * for in-chat agents — `knowledge_search`,
+ * `knowledge_get`, `knowledge_save`, `knowledge_update`,
+ * `knowledge_delete`, `knowledge_merge`,
+ * `knowledge_collections`, `knowledge_insights` — and the
+ * two tools of the plugin's own indexing sessions,
+ * `knowledge_worker_next_task` and
  * `knowledge_worker_submit`. Chat-only.
  *
  * - **Gating** is the manifest's (`session-tools/manifest.ts`): the family only while the plugin is
@@ -14,13 +14,13 @@
  *   `KNOWLEDGE_NOT_A_WORKER`), and every refusal they answer comes back here as a clean tool error.
  * - **Visibility** is resolved by the daemon from the calling session: every request names it
  *   (`sessionId` in the body or the query) besides carrying the call's agent principal.
- * - **Graphs** (multiple graphs spec docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md,
- *   "Agent tools"): the tools not addressed by an entry id take `graph` (a name or id), sent as
- *   `?graph=`. Left out, the daemon answers from the one graph the chat can search (else the one
- *   it knows), and refuses in one line naming them when it could mean several. A tool addressed
- *   by entry id needs none: the daemon finds the entry's graph. A graph the chat does not know
- *   answers exactly like one that does not exist.
- * - **Results are compact text** (spec "Light on tokens"): a few short lines per hit — collections by
+ * - **Graphs**: the tools not addressed by an entry id take `graph` (a
+ *   name or id), sent as `?graph=`. Left out, the daemon answers from the
+ *   one graph the chat can search (else the one it knows), and refuses in
+ *   one line naming them when it could mean several. A tool addressed by
+ *   entry id needs none: the daemon finds the entry's graph. A graph the
+ *   chat does not know answers exactly like one that does not exist.
+ * - **Results are compact text**: a few short lines per hit — collections by
  *   name, how strongly and by which signals it matched, a one-line snippet, the entry's ready-made
  *   citation — and a paging footer; full text only through `knowledge_get`, in windows of a body.
  * - **Older daemons** answer without the retrieval fields (match, total, cursor, similar entries) or
@@ -33,7 +33,7 @@
  *   in parts; `knowledge_worker_next_task` with `taskId` and `part` reads a part of the task the
  *   chat holds, which the daemon answers without waiting, leasing or counting anything.
  *
- * Everything goes through `DaemonApi` (D-1): this module imports types and pure contracts only.
+ * Everything goes through `DaemonApi`: this module imports types and pure contracts only.
  */
 
 import { z } from "zod";
@@ -54,6 +54,7 @@ import {
   knowledgeRoutes,
   knowledgeWorkerCharSize,
   knowledgeWorkerTextSize,
+  oneLine,
   type KnowledgeCollectionsResponse,
   type KnowledgeConceptDetail,
   type KnowledgeConceptSummary,
@@ -87,9 +88,9 @@ import {
 } from "@orquester/api";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
-import { closedWorld, defineTool, DESTRUCTIVE, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim, type ToolCaller } from "../catalog/contract.ts";
+import { chatCaller, closedWorld, defineTool, DESTRUCTIVE, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonMethod } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { expectOk, ToolError } from "../errors.ts";
 import { capText, clipText } from "../result.ts";
 
 // ---------------------------------------------------------------------------
@@ -173,27 +174,19 @@ const CONCEPT_ENTRY_IDS_MAX = 200;
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** The calling chat: every knowledge route resolves visibility (and workers) from it. */
-function sessionIdOf(caller: ToolCaller, tool: string): string {
-  if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${tool} is a chat tool.`);
-  return caller.threadId;
-}
-
 /** The knowledge base is the daemon's own state and belongs to no project: nothing for the gate to classify. */
 const knowledgeScope = (reads: ScopeClaim["reads"], writes: boolean): ScopeClaim => ({ projects: [], sessions: [], reads, writes, causesTurnIn: [] });
 
 const text = (body: string): CallToolResult => ({ content: [{ type: "text", text: body }] });
 
 async function call<T>(api: DaemonApi, method: DaemonMethod, path: string, opts: { body?: unknown; query?: Record<string, string> } = {}): Promise<T> {
-  const res = await api.request(method, path, opts);
-  if (res.status >= 400) throw daemonError(res);
-  return res.body as T;
+  return expectOk<T>(await api.request(method, path, opts));
 }
 
 /** `?graph=` of a knowledge route: the graph a tool call names; none: the daemon resolves the chat's own. */
 const graphQuery = (graph: string | undefined): Record<string, string> => (graph !== undefined ? { graph } : {});
 
-/** The graphs the calling chat knows (multiple graphs spec, "Who sees what"); none on a failed read. */
+/** The graphs the calling chat knows; none on a failed read. */
 async function knownGraphs(api: DaemonApi): Promise<KnowledgeGraphView[]> {
   try {
     const res = await api.request("GET", knowledgeRoutes.graphs);
@@ -228,7 +221,10 @@ async function collectionNames(api: DaemonApi): Promise<Map<string, string>> {
   return new Map(lists.flat().map((collection) => [collection.id, collection.name] as const));
 }
 
-const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
+/** `<lead>+N more` when `total` is over what is `shown`, else "". */
+const moreThan = (total: number, shown: number, lead: string): string => (total > shown ? `${lead}+${total - shown} more` : "");
+/** The first `max` items, comma-joined, and how many more there are. */
+const listing = (items: readonly string[], max: number): string => `${items.slice(0, max).join(", ")}${moreThan(items.length, max, ", ")}`;
 /** A graph name on one line, clipped: concept, type, edge and attribute names come from myKG unbounded. */
 const label = (value: string): string => clipText(oneLine(value), NAME_CHARS);
 
@@ -273,11 +269,11 @@ function entryHead(meta: KnowledgeEntryMeta, names: ReadonlyMap<string, string>)
 }
 
 /** An entry summary in three short lines: head, snippet, citation. */
-function entryBlock(entry: KnowledgeEntrySummary, names: ReadonlyMap<string, string>, indent = "   "): string[] {
+function entryBlock(entry: KnowledgeEntrySummary, names: ReadonlyMap<string, string>): string[] {
   const lines = [entryHead(entry, names)];
   const snippet = clipText(oneLine(entry.snippet ?? ""), KNOWLEDGE_SNIPPET_CHARS);
-  if (snippet) lines.push(`${indent}${snippet}`);
-  lines.push(`${indent}cite: ${entry.citation}`);
+  if (snippet) lines.push(`  ${snippet}`);
+  lines.push(`  cite: ${entry.citation}`);
   return lines;
 }
 
@@ -305,7 +301,7 @@ function hitLines(hit: KnowledgeSearchHit, index: number, names: ReadonlyMap<str
   const concept = hit.concept;
   const description = concept.description ? `: ${clipText(oneLine(concept.description), DESCRIPTION_CHARS)}` : "";
   // An older daemon sends the ids only.
-  const listed = hit.entries && hit.entries.length > 0 ? hit.entries.map((entry) => `${entry.id} ${quotedTitle(entry.title)}`) : hit.entryIds;
+  const listed = hit.entries && hit.entries.length > 0 ? hit.entries.map(entryRef) : hit.entryIds;
   const entries = listed.length > 0 ? ` · entries ${listed.join(", ")}` : "";
   return [`${n}concept ${concept.id} "${label(concept.name)}" (${label(concept.type)})${description}${entries}`];
 }
@@ -345,7 +341,7 @@ interface KnowledgeSearchAsked {
 }
 
 /** The search answer as the agent reads it. */
-function renderSearch(response: KnowledgeSearchResponse, names: ReadonlyMap<string, string>, asked: KnowledgeSearchAsked = { filtered: false }): string {
+function renderSearch(response: KnowledgeSearchResponse, names: ReadonlyMap<string, string>, asked: KnowledgeSearchAsked): string {
   const searched = response.searched.map((id) => names.get(id) ?? id);
   const over = searched.length > 0 ? `over ${searched.join(", ")}` : "over no collection";
   if (response.hits.length === 0) {
@@ -354,7 +350,7 @@ function renderSearch(response: KnowledgeSearchResponse, names: ReadonlyMap<stri
   const entries = response.hits.filter((hit) => hit.kind === "entry").length;
   const concepts = response.hits.length - entries;
   const counted = [
-    ...(entries > 0 || concepts === 0 ? [`${entries} entr${entries === 1 ? "y" : "ies"}`] : []),
+    ...(entries > 0 || concepts === 0 ? [entriesCount(entries)] : []),
     ...(concepts > 0 ? [`${concepts} concept${concepts === 1 ? "" : "s"}`] : [])
   ].join(" and ");
   const lines = [`${counted} (${over}). Read one whole with knowledge_get; cite each entry you use with its cite link, verbatim.`];
@@ -434,17 +430,18 @@ function reasonText(reason: KnowledgeRelatedReason): string {
   const names = conceptLabels(shown);
   const named = shown.map((concept, index) => `${names[index]}${distinctive.has(concept.id) ? " (distinctive)" : ""}`);
   if (named.length === 0) return `shares ${reason.shared} concept${reason.shared === 1 ? "" : "s"}`;
-  const more = reason.shared - named.length;
-  return `shares concept${reason.shared === 1 ? "" : "s"} ${named.join(", ")}${more > 0 ? ` +${more} more` : ""}`;
+  return `shares concept${reason.shared === 1 ? "" : "s"} ${named.join(", ")}${moreThan(reason.shared, named.length, " ")}`;
 }
 
 /** One similar entry: id, title and every reason on one line, its citation on the next. */
 function similarLines(item: KnowledgeSimilarEntry): string[] {
-  return [[`- ${item.entry.id} ${quotedTitle(item.entry.title)}`, ...item.reasons.map(reasonText)].join(" · "), `  cite: ${item.entry.citation}`];
+  return [[`- ${entryRef(item.entry)}`, ...item.reasons.map(reasonText)].join(" · "), `  cite: ${item.entry.citation}`];
 }
 
 /** "Alternatives pages (Tactic)". */
 const conceptName = (concept: KnowledgeConceptRef): string => `${label(concept.name)} (${label(concept.type)})`;
+/** "Alternatives pages (Tactic) [c1]". */
+const conceptWithId = (concept: KnowledgeConceptRef): string => `${conceptName(concept)} [${concept.id}]`;
 /** "ke_… "Title"". */
 const entryRef = (entry: Pick<KnowledgeEntrySummary, "id" | "title">): string => `${entry.id} ${quotedTitle(entry.title)}`;
 const entriesCount = (size: number): string => `${size} entr${size === 1 ? "y" : "ies"}`;
@@ -458,8 +455,7 @@ const contradictionSource = (source: "graph" | "checked"): string => (source ===
 function contradictionPairs(pairs: readonly { from: KnowledgeConceptRef; to: KnowledgeConceptRef }[]): string | null {
   if (pairs.length === 0) return null;
   const shown = pairs.slice(0, CONTRADICTION_PAIRS_MAX).map((pair) => `${conceptName(pair.from)} vs ${conceptName(pair.to)}`);
-  const more = pairs.length - shown.length;
-  return `${shown.join("; ")}${more > 0 ? ` +${more} more` : ""}`;
+  return `${shown.join("; ")}${moreThan(pairs.length, shown.length, " ")}`;
 }
 
 /** A disagreement's note, its concept pairs, indented under its head line. */
@@ -505,8 +501,7 @@ function compactDisagreementLines(item: KnowledgeDisagreement): string[] {
 /** "New here: A (Tactic), B (Rule) · in cluster "Paid ads" (12 entries)". */
 function noveltyLine(novelty: KnowledgeNovelty): string {
   const shown = novelty.newConcepts.slice(0, NOVELTY_CONCEPTS_MAX).map(conceptName);
-  const more = novelty.newConcepts.length - shown.length;
-  const parts = [shown.length > 0 ? `${shown.join(", ")}${more > 0 ? ` +${more} more` : ""}` : "no concept of its own"];
+  const parts = [shown.length > 0 ? `${shown.join(", ")}${moreThan(novelty.newConcepts.length, shown.length, " ")}` : "no concept of its own"];
   if (novelty.cluster) parts.push(`in ${clusterText(novelty.cluster)}`);
   return `New here: ${parts.join(" · ")}`;
 }
@@ -521,11 +516,7 @@ function entryLines(detail: KnowledgeEntryDetail, names: ReadonlyMap<string, str
   if (entry.url) lines.push(`URL: ${entry.url}`);
   if (from === 0) {
     const listMax = several ? GET_LIST_MAX_SEVERAL : GET_LIST_MAX;
-    if (detail.concepts.length > 0) {
-      const shown = detail.concepts.slice(0, listMax).map((concept) => `${label(concept.name)} (${label(concept.type)}) [${concept.id}]`);
-      const more = detail.concepts.length - shown.length;
-      lines.push(`Concepts: ${shown.join(", ")}${more > 0 ? `, +${more} more` : ""}`);
-    }
+    if (detail.concepts.length > 0) lines.push(`Concepts: ${listing(detail.concepts.map(conceptWithId), listMax)}`);
     // Absent from an older daemon.
     if (detail.novelty) lines.push(noveltyLine(detail.novelty));
     const duplicates = detail.possibleDuplicates ?? [];
@@ -559,7 +550,7 @@ function entryLines(detail: KnowledgeEntryDetail, names: ReadonlyMap<string, str
       lines.push("Possible duplicates (if one is the same content, knowledge_merge them):");
       for (const duplicate of duplicates.slice(0, 3)) {
         const similarity = duplicate.similarity === null ? "" : ` (${duplicate.similarity.toFixed(2)})`;
-        lines.push(`- ${duplicate.entry.id} ${quotedTitle(duplicate.entry.title)}${similarity}`, `  cite: ${duplicate.entry.citation}`);
+        lines.push(`- ${entryRef(duplicate.entry)}${similarity}`, `  cite: ${duplicate.entry.citation}`);
       }
     }
   }
@@ -567,22 +558,16 @@ function entryLines(detail: KnowledgeEntryDetail, names: ReadonlyMap<string, str
   return lines;
 }
 
-function renderConceptDetail(detail: KnowledgeConceptDetail, names: ReadonlyMap<string, string>, listMax = GET_LIST_MAX): string {
+function renderConceptDetail(detail: KnowledgeConceptDetail, names: ReadonlyMap<string, string>, listMax: number): string {
   const concept = detail.concept;
   const lines = [`concept ${concept.id} "${label(concept.name)}" (${label(concept.type)}) · confidence ${concept.confidence.toFixed(2)} · ${inCollections(detail.collections, names)}`];
-  if (concept.aliases.length > 0) {
-    const more = concept.aliases.length - listMax;
-    lines.push(`Aliases: ${concept.aliases.slice(0, listMax).map(label).join(", ")}${more > 0 ? `, +${more} more` : ""}`);
-  }
+  if (concept.aliases.length > 0) lines.push(`Aliases: ${listing(concept.aliases.map(label), listMax)}`);
   // Both absent from an older daemon.
   const merged = detail.mergedFrom ?? [];
-  if (merged.length > 0) {
-    const more = merged.length - listMax;
-    lines.push(`Merged from: ${merged.slice(0, listMax).map((other) => `${conceptName(other)} [${other.id}]`).join(", ")}${more > 0 ? `, +${more} more` : ""}`);
-  }
+  if (merged.length > 0) lines.push(`Merged from: ${listing(merged.map(conceptWithId), listMax)}`);
   const similarConcepts = detail.similarConcepts ?? [];
   if (similarConcepts.length > 0) {
-    lines.push(`Similar concepts: ${similarConcepts.slice(0, 5).map(({ concept: other, similarity }) => `${conceptName(other)} [${other.id}] ${similarity.toFixed(2)}`).join(", ")}`);
+    lines.push(`Similar concepts: ${similarConcepts.slice(0, 5).map(({ concept: other, similarity }) => `${conceptWithId(other)} ${similarity.toFixed(2)}`).join(", ")}`);
   }
   // The neutral summary and each entry's own position (absent from an older daemon, or before it is
   // written). With one, myKG's description is left out: it is often one entry's claim stated as the
@@ -611,10 +596,7 @@ function renderConceptDetail(detail: KnowledgeConceptDetail, names: ReadonlyMap<
   if (family) {
     lines.push(`Family: ${label(family.name)}${family.summary ? ` — ${clipText(oneLine(family.summary.text), CONCEPT_DESCRIPTION_CHARS)}` : ""}`);
     const others = family.concepts.filter((member) => member.id !== concept.id);
-    if (others.length > 0) {
-      const more = others.length - listMax;
-      lines.push(`Family members: ${others.slice(0, listMax).map((member) => `${conceptName(member)} [${member.id}]`).join(", ")}${more > 0 ? `, +${more} more` : ""}`);
-    }
+    if (others.length > 0) lines.push(`Family members: ${listing(others.map(conceptWithId), listMax)}`);
     if (family.summary && family.summary.positions.length > 0) lines.push("Family positions:", ...positionLines(family.summary.positions));
   }
   const attributes = Object.entries(concept.attributes).slice(0, listMax);
@@ -627,22 +609,18 @@ function renderConceptDetail(detail: KnowledgeConceptDetail, names: ReadonlyMap<
     const first = concept.type.toLowerCase() === "person" ? "their own first, the first" : "the newest";
     lines.push(all.length > shown.length ? `Entries (${all.length}; ${first} ${shown.length} in full):` : "Entries:");
     for (const entry of shown) {
-      const [head, ...rest] = entryBlock(entry, names, "  ");
+      const [head, ...rest] = entryBlock(entry, names);
       lines.push(`- ${head}`, ...rest);
     }
     const shownIds = new Set(shown.map((entry) => entry.id));
     const others = all.filter((id) => !shownIds.has(id));
-    if (others.length > 0) {
-      const listed = others.slice(0, CONCEPT_ENTRY_IDS_MAX);
-      const more = others.length - listed.length;
-      lines.push(`- also: ${listed.join(", ")}${more > 0 ? `, +${more} more` : ""}`);
-    }
+    if (others.length > 0) lines.push(`- also: ${listing(others, CONCEPT_ENTRY_IDS_MAX)}`);
   }
   if (detail.neighbors.length > 0) {
     lines.push("Links:");
     for (const { edge, concept: other } of detail.neighbors.slice(0, listMax * 2)) {
       const arrow = edge.from === concept.id ? `${label(edge.type)} →` : `← ${label(edge.type)}`;
-      lines.push(`- ${arrow} ${label(other.name)} (${label(other.type)}) [${other.id}]`);
+      lines.push(`- ${arrow} ${conceptWithId(other)}`);
     }
   }
   return lines.join("\n");
@@ -659,7 +637,7 @@ const WINDOW_FOOTER_BYTES = 100;
  * entry's body in a window from `from`. The windows share KNOWLEDGE_GET_BODY_MAX_BYTES — less when
  * the text around them needs the room to stay under KNOWLEDGE_GET_OUTPUT_MAX_BYTES.
  */
-function renderItems(outcomes: readonly KnowledgeGetOutcome[], names: ReadonlyMap<string, string>, from = 0): string {
+function renderItems(outcomes: readonly KnowledgeGetOutcome[], names: ReadonlyMap<string, string>, from: number): string {
   const several = outcomes.length > 1;
   const pieces = outcomes.map((outcome, index) => {
     const separator = several ? [`=== ${index + 1}/${outcomes.length} ${outcome.id} ===`] : [];
@@ -700,7 +678,7 @@ function renderSave(response: KnowledgeSaveResponse, names: ReadonlyMap<string, 
   const saved = response.results.filter((result) => result.status === "saved").length;
   const duplicates = response.results.length - saved;
   const linking = response.linking === "not-needed" ? "nothing to link" : `linking ${response.linking}`;
-  const lines = [`Saved ${saved} entr${saved === 1 ? "y" : "ies"}${duplicates > 0 ? `, ${duplicates} already saved` : ""}; ${linking}.`];
+  const lines = [`Saved ${entriesCount(saved)}${duplicates > 0 ? `, ${duplicates} already saved` : ""}; ${linking}.`];
   if (response.createdCollections.length > 0) {
     lines.push(`Created collection${response.createdCollections.length === 1 ? "" : "s"} ${response.createdCollections.map((collection) => `"${collection.name}"`).join(", ")}: tell the user.`);
   }
@@ -732,7 +710,7 @@ type KnowledgeDeleteOutcome = { id: string; deleted: true; title: string } | { i
 function renderDelete(outcomes: readonly KnowledgeDeleteOutcome[]): string {
   const deleted = outcomes.filter((outcome) => outcome.deleted).length;
   const failed = outcomes.length - deleted;
-  const lines = [`Deleted ${deleted} entr${deleted === 1 ? "y" : "ies"}${failed > 0 ? `; ${failed} not deleted` : ""}. Their cite links no longer resolve.`];
+  const lines = [`Deleted ${entriesCount(deleted)}${failed > 0 ? `; ${failed} not deleted` : ""}. Their cite links no longer resolve.`];
   for (const outcome of outcomes) {
     lines.push(outcome.deleted ? `- deleted ${outcome.id} "${clipText(oneLine(outcome.title), NAME_CHARS)}"` : `- not deleted ${outcome.id}: ${clipText(oneLine(outcome.message), DESCRIPTION_CHARS)}`);
   }
@@ -788,7 +766,7 @@ function insightsSection<T>(name: string, gloss: string, items: readonly T[], to
 
 /** How a contradiction's side is named: its author, else its handle, else its title (as a note names it). */
 function sideName(entry: Pick<KnowledgeEntrySummary, "author" | "handle" | "title">): string {
-  const author = entry.author?.replace(/\s+/g, " ").trim();
+  const author = entry.author ? oneLine(entry.author) : "";
   if (author) return label(author);
   const handle = entry.handle?.trim().replace(/^@+/, "");
   return handle ? `@${label(handle)}` : quotedTitle(entry.title, 60);
@@ -829,7 +807,7 @@ function renderInsights(response: KnowledgeInsightsResponse, over: readonly stri
     ]),
     ...insightsSection("Bridges", "entries tying clusters together", response.bridges, totals?.bridges, (item) => [
       `${entryRef(item.entry)} · links ${item.clusters.map((cluster) => `${cluster.label ? `"${label(cluster.label)}"` : "unlabelled"} (${cluster.size})`).join(", ")}`,
-      ...(item.concepts.length > 0 ? [`   via: ${item.concepts.slice(0, INSIGHT_CONCEPTS_MAX).map(conceptName).join(", ")}${item.concepts.length > INSIGHT_CONCEPTS_MAX ? ` +${item.concepts.length - INSIGHT_CONCEPTS_MAX} more` : ""}`] : []),
+      ...(item.concepts.length > 0 ? [`   via: ${item.concepts.slice(0, INSIGHT_CONCEPTS_MAX).map(conceptName).join(", ")}${moreThan(item.concepts.length, INSIGHT_CONCEPTS_MAX, " ")}`] : []),
       `   cite: ${item.entry.citation}`
     ]),
     ...insightsSection("Single source", "claims its cluster discusses that only one entry backs", response.singleSource, totals?.singleSource, (item) => [
@@ -914,7 +892,8 @@ export function splitWorkerText(text: string, max: number): WorkerTaskPart[] {
     lines.push(line.slice(start));
     size = chunk;
   }
-  if (lines.length > 0 || parts.length === 0) flush(false);
+  // Every line ends in `lines`: what is left is the last part.
+  flush(false);
   return parts;
 }
 
@@ -971,7 +950,7 @@ const dateBound = () =>
   z
   .string()
   .trim()
-  .refine((value) => ISO_DATE.test(value) && !Number.isNaN(Date.parse(value.slice(0, 10))), "a date bound is an ISO date (YYYY-MM-DD) or date-time");
+  .refine((value) => ISO_DATE.test(value) && !Number.isNaN(Date.parse(value)), "a date bound is an ISO date (YYYY-MM-DD) or date-time");
 
 /** The typed filters of a search call (top level, so an agent fills them from the question). */
 interface SearchFilterArgs {
@@ -1108,9 +1087,8 @@ const knowledgeSearch = defineTool({
   tier: "read",
   scope: async () => knowledgeScope("content", false),
   annotations: READ_ONLY,
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_search");
+    const sessionId = chatCaller(caller, "knowledge_search").threadId;
     const similarTo = [...new Set(args.similarTo ?? [])];
     const unlike = [...new Set(args.unlike ?? [])];
     if (args.query === undefined && similarTo.length === 0) {
@@ -1153,9 +1131,8 @@ const knowledgeGet = defineTool({
   tier: "read",
   scope: async () => knowledgeScope("content", false),
   annotations: READ_ONLY,
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_get");
+    const sessionId = chatCaller(caller, "knowledge_get").threadId;
     if ((args.id === undefined) === (args.ids === undefined)) throw new ToolError("INVALID_ARGUMENT", `Pass id, or ids (up to ${KNOWLEDGE_GET_MAX_IDS}): exactly one of them.`);
     const ids = args.ids !== undefined ? [...new Set(args.ids)] : [args.id!];
     if (args.from !== undefined && args.from > 0 && ids.length > 1) throw new ToolError("INVALID_ARGUMENT", "from reads on in one entry: pass it with id.");
@@ -1193,9 +1170,8 @@ const knowledgeSave = defineTool({
   planSafe: true,
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_save");
+    const sessionId = chatCaller(caller, "knowledge_save").threadId;
     const body: KnowledgeSaveRequest = {
       entries: args.entries.map(toSaveItem),
       sessionId,
@@ -1217,9 +1193,8 @@ const knowledgeUpdate = defineTool({
   tier: "act",
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_update");
+    const sessionId = chatCaller(caller, "knowledge_update").threadId;
     const { id, ...fields } = args;
     const body = toUpdateRequest(fields);
     const changed = Object.keys(body);
@@ -1240,9 +1215,8 @@ const knowledgeDelete = defineTool({
   tier: "act",
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(DESTRUCTIVE),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_delete");
+    const sessionId = chatCaller(caller, "knowledge_delete").threadId;
     const outcomes: KnowledgeDeleteOutcome[] = [];
     let firstError: ToolError | null = null;
     for (const id of new Set(args.ids)) {
@@ -1279,9 +1253,8 @@ const knowledgeMerge = defineTool({
   tier: "act",
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(DESTRUCTIVE),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_merge");
+    const sessionId = chatCaller(caller, "knowledge_merge").threadId;
     const ids = [...new Set(args.ids)];
     if (ids.length < 2) throw new ToolError("INVALID_ARGUMENT", "Pass at least two different entry ids to merge.");
     if (args.keep !== undefined && !ids.includes(args.keep)) throw new ToolError("INVALID_ARGUMENT", "keep must be one of ids.");
@@ -1308,9 +1281,8 @@ const knowledgeCollections = defineTool({
   tier: "read",
   scope: async () => knowledgeScope("metadata", false),
   annotations: READ_ONLY,
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    sessionIdOf(caller, "knowledge_collections");
+    chatCaller(caller, "knowledge_collections");
     // No graph named: every graph the chat knows (this is how it learns it may save into one it does not search).
     const graphs = args.graph === undefined ? await knownGraphs(api) : [];
     if (graphs.length > 1) {
@@ -1325,15 +1297,19 @@ const knowledgeCollections = defineTool({
 
 /**
  * The insights query's comma-joined collections. The route splits on commas, so a name holding one
- * goes by its collection's id (a name matches case-insensitively, as the daemon's do).
+ * goes by its collection's id, looked up in the graph the route answers from: two graphs can hold
+ * the same name (a name matches case-insensitively, as the daemon's do).
  */
-async function insightsCollections(api: DaemonApi, refs: readonly string[]): Promise<string> {
-  const names = refs.some((ref) => ref.includes(",")) ? await collectionNames(api) : new Map<string, string>();
+async function insightsCollections(api: DaemonApi, refs: readonly string[], graph: string | undefined): Promise<string> {
+  const { collections } = refs.some((ref) => ref.includes(","))
+    ? await call<KnowledgeCollectionsResponse>(api, "GET", knowledgeRoutes.collections, { query: graphQuery(graph) })
+    : { collections: [] };
   return refs
     .map((ref) => {
       if (!ref.includes(",")) return ref;
       const wanted = ref.toLowerCase();
-      for (const [id, name] of names) if (name.toLowerCase() === wanted) return id;
+      const named = collections.find((collection) => collection.name.toLowerCase() === wanted);
+      if (named) return named.id;
       throw new ToolError("INVALID_ARGUMENT", `No collection named "${clipText(ref, COLLECTION_REF_MAX)}": knowledge_collections lists them.`);
     })
     .join(",");
@@ -1360,18 +1336,16 @@ const knowledgeInsights = defineTool({
   tier: "read",
   scope: async () => knowledgeScope("content", false),
   annotations: READ_ONLY,
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_insights");
+    const sessionId = chatCaller(caller, "knowledge_insights").threadId;
     const refs = [...new Set(args.collections ?? [])];
     const query: Record<string, string> = { sessionId, limit: String(args.limit ?? KNOWLEDGE_INSIGHTS_DEFAULT_LIMIT), ...graphQuery(args.graph) };
-    if (refs.length > 0) query.collections = await insightsCollections(api, refs);
+    if (refs.length > 0) query.collections = await insightsCollections(api, refs, args.graph);
     const res = await api.request("GET", knowledgeRoutes.insights, { query });
     if (missingRoute(res.status, res.body)) {
       throw new ToolError("NOT_FOUND", "This Orquester server has no insights yet (it predates them): use knowledge_search and knowledge_get.");
     }
-    if (res.status >= 400) throw daemonError(res);
-    return text(renderInsights(res.body as KnowledgeInsightsResponse, refs));
+    return text(renderInsights(expectOk<KnowledgeInsightsResponse>(res), refs));
   }
 });
 
@@ -1390,9 +1364,8 @@ const workerNextTask = defineTool({
   planSafe: true,
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_worker_next_task");
+    const sessionId = chatCaller(caller, "knowledge_worker_next_task").threadId;
     if (args.taskId === undefined) {
       if (args.part !== undefined) throw new ToolError("INVALID_ARGUMENT", "A part needs the taskId of the task it belongs to.");
       return text(renderWorkerNext(await call<KnowledgeWorkerNextResponse>(api, "POST", knowledgeRoutes.workerNext, { body: { sessionId } })));
@@ -1426,9 +1399,8 @@ const workerSubmit = defineTool({
   planSafe: true,
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_worker_submit");
+    const sessionId = chatCaller(caller, "knowledge_worker_submit").threadId;
     const body: KnowledgeWorkerSubmitRequest = { sessionId, taskId: args.taskId, answer: args.answer };
     const response = await call<KnowledgeWorkerSubmitResponse>(api, "POST", knowledgeRoutes.workerSubmit, { body });
     if (!response.accepted) {

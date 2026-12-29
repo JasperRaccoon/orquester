@@ -1,7 +1,7 @@
 /**
- * The profile editor's icon segmented bar (agent profiles spec §5.2, "Option
- * A"): five equal cells — MCP, Skills, Plugins, Hooks, Commands — each its
- * icon, its item count and a small label. The selected neutral glides between
+ * The profile editor's icon segmented bar: five equal cells —
+ * MCP, Skills, Plugins, Hooks, Commands — each its icon, its item
+ * count and a small label. The selected neutral glides between
  * them; a kind whose items want attention carries a warning mark.
  * Settings is not a cell (it is the header's gear).
  *

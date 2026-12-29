@@ -1,6 +1,6 @@
 /**
  * Settings → Plugins → Knowledge Graph → Activity: one worker chat's transcript, read-only, in a
- * dialog over Settings (spec "Worker sessions": the Activity panel links to each transcript for
+ * dialog over Settings (the Activity panel links to each transcript for
  * debugging).
  *
  * A worker chat is no project's tab: its "project" is the plugin's workers folder, so it is shown

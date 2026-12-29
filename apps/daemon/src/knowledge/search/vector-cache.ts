@@ -26,16 +26,22 @@ type Manifest = z.infer<typeof manifestSchema>;
 
 /**
  * Chunk vectors per cache key (a sha256 hex: `vectorCacheKey` in `vector-index.ts`) under
- * `knowledgeIndexDir` (spec: "a disposable cache"): one append-only `vectors-<generation>.bin` of
+ * `knowledgeIndexDir` ("a disposable cache"): one append-only `vectors-<generation>.bin` of
  * little-endian float32 rows and a `vectors.json` manifest written atomically after appends.
  * Anything unexpected — an unreadable manifest, another model, dimensions, chunker or embedding
  * input version, a row past the end of the file — discards the cache, which is then rebuilt from
  * the entries. Compaction writes a new generation and drops the old file.
+ *
+ * A directory that cannot be written costs the persistence only: the rows stay readable in memory.
  */
 export class VectorCache {
   private manifest: Manifest;
   private readonly rows = new Map<string, Float32Array>();
   private dirty = false;
+  /** Whether `file` is known to end at the manifest's last row (a failed append may leave bytes past it). */
+  private aligned = false;
+  /** A write failed since the last one that worked: the next failures are not logged again. */
+  private failing = false;
   private chain: Promise<unknown> = Promise.resolve();
 
   private constructor(
@@ -46,6 +52,7 @@ export class VectorCache {
     this.manifest = manifest;
   }
 
+  /** Reads the cache in `dir`, or starts an empty one there; never rejects for the disk. */
   static async open(options: {
     dir: string;
     modelId: string;
@@ -57,7 +64,6 @@ export class VectorCache {
     logger?: KnowledgeLogger;
   }): Promise<VectorCache> {
     const logger = options.logger ?? console;
-    await mkdir(options.dir, { recursive: true });
     const fresh = (): Manifest => ({
       version: 1,
       modelId: options.modelId,
@@ -97,7 +103,10 @@ export class VectorCache {
       }
     }
     await cache.removeStrayFiles();
-    if (!manifest) await cache.writeManifest();
+    if (!manifest) {
+      cache.dirty = true;
+      await cache.flush().catch(() => undefined);
+    }
     return cache;
   }
 
@@ -114,20 +123,43 @@ export class VectorCache {
     return this.rows.get(key) ?? null;
   }
 
-  /** Appends the rows now; the manifest lands on the next {@link flush}. */
+  /**
+   * Appends the rows now; the manifest lands on the next {@link flush}. Rows that cannot be written
+   * are kept in memory only.
+   */
   put(key: string, vectors: Float32Array): Promise<void> {
     return this.serialize(async () => {
       const dims = this.manifest.dimensions;
       if (vectors.length === 0 || vectors.length % dims !== 0) throw new Error("vector rows do not match the dimensions");
       if (this.rows.has(key)) return;
       const copy = new Float32Array(vectors);
-      await appendFile(join(this.dir, this.manifest.file), Buffer.from(copy.buffer, copy.byteOffset, copy.byteLength));
+      this.rows.set(key, copy);
+      try {
+        await this.append(copy);
+      } catch (error) {
+        this.writeFailed(error as Error);
+        return;
+      }
       const count = copy.length / dims;
       this.manifest.entries[key] = [this.manifest.vectors, count];
       this.manifest.vectors += count;
-      this.rows.set(key, copy);
       this.dirty = true;
     });
+  }
+
+  /** Writes the rows right after the manifest's last one. */
+  private async append(rows: Float32Array): Promise<void> {
+    const path = join(this.dir, this.manifest.file);
+    if (!this.aligned) {
+      await mkdir(this.dir, { recursive: true });
+      await truncate(path, this.manifest.vectors * this.manifest.dimensions * 4).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+    }
+    this.aligned = false;
+    await appendFile(path, Buffer.from(rows.buffer, rows.byteOffset, rows.byteLength));
+    this.aligned = true;
+    this.failing = false;
   }
 
   flush(): Promise<void> {
@@ -183,17 +215,23 @@ export class VectorCache {
   private async writeManifest(): Promise<void> {
     await writeFileAtomic(join(this.dir, MANIFEST), JSON.stringify(this.manifest));
     this.dirty = false;
+    this.failing = false;
   }
 
   private async removeStrayFiles(): Promise<void> {
-    for (const name of await readdir(this.dir)) {
+    for (const name of await readdir(this.dir).catch(() => [])) {
       if (FILE.test(name) && name !== this.manifest.file) await rm(join(this.dir, name), { force: true }).catch(() => undefined);
     }
   }
 
   private serialize<T>(task: () => Promise<T>): Promise<T> {
     const run = this.chain.then(task, task);
-    this.chain = run.catch((error: Error) => this.logger.warn(`knowledge: embedding cache write failed (${error.message})`));
+    this.chain = run.catch((error: Error) => this.writeFailed(error));
     return run;
+  }
+
+  private writeFailed(error: Error): void {
+    if (!this.failing) this.logger.warn(`knowledge: embedding cache write failed (${error.message})`);
+    this.failing = true;
   }
 }

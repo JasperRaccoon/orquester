@@ -9,9 +9,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Palette } from "lucide-react";
 import type { KnowledgeConceptRef } from "@orquester/api";
 
-import { IconButton } from "../ui";
+import { IconButton, Segmented } from "../ui";
 import { cn } from "../../lib/cn";
-import { SegmentedControl } from "../settings/primitives";
 import { CollectionDot } from "./parts";
 import type { Legend, SimilarityColorBy } from "./graph.logic";
 
@@ -73,13 +72,14 @@ export const SimilarityLegend: React.FC<{
       {/* With a finger the options grow, so they take a line of their own under the label and the hide button. */}
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 pb-2 pl-1.5">
         <span className="min-w-0 flex-1 whitespace-nowrap text-xs text-neutral-400">Colour by</span>
-        <SegmentedControl
+        <Segmented
           value={colorBy}
           options={COLOR_BY_OPTIONS}
           onChange={onColorBy}
-          size="xs"
-          ariaLabel="Colour by"
-          className="shrink-0 flex-nowrap coarse:order-last coarse:basis-full"
+          size="sm"
+          wrap
+          label="Colour by"
+          className="shrink-0 coarse:order-last coarse:basis-full"
         />
         <IconButton label="Hide the legend" aria-expanded onClick={toggle} className="h-6 w-6">
           <ChevronUp size={14} />

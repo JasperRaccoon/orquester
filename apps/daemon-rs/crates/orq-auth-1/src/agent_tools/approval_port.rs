@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-tools/approval-port.ts
 //!
-//! The [`ApprovalPort`] the catalog executor asks for cards and grants (unified MCP design 2026-10-15 §3.2, §7). It joins the card registry
+//! The [`ApprovalPort`] the catalog executor asks for cards and grants. It joins the card registry
 //! (`agent_chat/tool_approvals.rs`) and the agent-tools store (`service.rs`):
 //!
 //! - `request(card, signal)` opens the card and waits. An approval with a grant choice is accepted only for a caller that is `full-access` and not
@@ -11,17 +11,15 @@
 //!
 //! **Defence in depth.** The executor's gate decides card / deny / allow; this port re-checks what it can know itself, reading the caller's tab and
 //! thread: a workflow-owned caller never gets a card (`ADMIN_NOT_AVAILABLE` for Admin, `PERMISSION_DENIED` otherwise) or a grant; grant options are
-//! narrowed to what `grant_options_for` allows for the caller's CURRENT mode. Older builds' `toolset` cards are never opened: every chat tool is on
-//! in every chat.
+//! narrowed to what `grant_options_for` allows for the caller's CURRENT mode.
 use super::service::{AgentToolsService, AgentToolsServiceOptions, AgentToolsThreadInfo, NewAgentToolGrant};
 use async_trait::async_trait;
 use orq_agent_chat_2::agent_chat::tool_approvals::{
-    ToolApprovalAnswerRefusal, ToolApprovalClock, ToolApprovalCommit, ToolApprovalHooks, ToolApprovalOpenInput, ToolApprovalRegistry,
-    ToolApprovalRegistryOptions,
+    ToolApprovalAnswerRefusal, ToolApprovalCommit, ToolApprovalHooks, ToolApprovalOpenInput, ToolApprovalRegistry, ToolApprovalRegistryOptions,
 };
 use orq_api_5::api_pkg::{
-    AGENT_TOOLS_CHANGED_EVENT, AGENT_TOOLS_CHANNEL, AgentAdapterId, ApprovalFamily, ApprovalKind, ApprovalPreviewSection, ApprovalPreviewWarningLevel,
-    GrantOptionsInput, GrantScope, SessionOwner, SessionSummary, grant_options_for,
+    AGENT_TOOLS_CHANGED_EVENT, AGENT_TOOLS_CHANNEL, AgentAdapterId, ApprovalFamily, ApprovalKind, GrantOptionsInput, GrantScope, SessionOwner,
+    SessionSummary, grant_options_for,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeMode, TOOL_APPROVAL_EVENT_TYPE, ThreadLineage, ToolApprovalAnswer, ToolApprovalErrorCode, agent_chat_routes,
@@ -30,15 +28,16 @@ use orq_config_3::config_pkg::{agent_tool_approvals_journal_file, agent_tools_fi
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_7::mcp::executor::ExecutorPorts;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::caution;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     ApprovalOutcome, ApprovalPort, ApprovalRequest, CommitGrant, CommittedGrant, Grant, GrantQuery, WorkflowInGrant,
 };
 use rt::abort::AbortSignal;
 use rt::console::{self, Logger};
 use rt::path::resolve;
-use rt::{LocalBoxFuture, Promise, Result, fs, json};
+use rt::{LocalBoxFuture, Result, fs, json};
 use serde_json::Value;
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -59,7 +58,7 @@ pub struct ApprovalPortDeps {
     pub registry: Rc<ToolApprovalRegistry>,
     pub tools: Rc<AgentToolsService>,
     pub caller_traits: CallerTraitsFn,
-    /// Cheap, synchronous: whether the chat or a lineage ancestor is owned by a workflow (§5.4).
+    /// Cheap, synchronous: whether the chat or a lineage ancestor is owned by a workflow.
     pub workflow_owned: Rc<dyn Fn(&str) -> bool>,
 }
 
@@ -89,10 +88,10 @@ impl AgentToolsApprovalPort {
 impl ApprovalPortDeps {
     fn open(&self, card: ApprovalRequest, signal: AbortSignal, traits: CallerTraits) -> LocalBoxFuture<'static, Result<ApprovalOutcome>> {
         let grant_options = self.allowed_grant_options(&card, &traits);
-        // A create in a chat that holds a `workflows` grant: the new workflow joins it (§7.6, ruling), and the card says so. Re-decided with the
+        // A create in a chat that holds a `workflows` grant: the new workflow joins it, and the card says so. Re-decided with the
         // caller's traits when the answer arrives.
         let joinable = self.joinable_workflow_grant(&card, &grant_options);
-        let notice = joinable.then(|| ApprovalPreviewSection::Warning { level: ApprovalPreviewWarningLevel::Caution, text: WORKFLOW_GRANT_NOTICE.into() });
+        let notice = joinable.then(|| caution(WORKFLOW_GRANT_NOTICE));
         let sections = notice.into_iter().chain(card.sections.iter().cloned()).collect();
         let card = Rc::new(card);
         // The grant an approved create joins, decided at answer time (`None`: none).
@@ -130,7 +129,6 @@ impl ApprovalPortDeps {
             delivered: card.delivered.clone(),
             prepare_approval: Some(prepare_approval),
             commit_approval: Some(commit_approval),
-            on_denied: None,
         };
         let outcome = self.registry.open(input, signal, hooks);
         let deps = self.clone();
@@ -138,13 +136,10 @@ impl ApprovalPortDeps {
             let settled = outcome.await?;
             let plan = chosen.take();
             let (ApprovalOutcome::Approved(mut approved), Some(plan)) = (settled.clone(), plan) else { return Ok(settled) };
-            let once: OnceCell<Promise<Option<CommittedGrant>>> = OnceCell::new();
             approved.commit_grant = Some(CommitGrant::new(move || {
-                let committed = once.get_or_init(|| {
-                    let (deps, thread_id, plan) = (deps.clone(), card.thread_id.clone(), plan.clone());
-                    rt::spawn(async move { deps.commit_grant(&thread_id, plan).await })
-                });
-                let committed = committed.clone();
+                let (deps, thread_id, plan) = (deps.clone(), card.thread_id.clone(), plan.clone());
+                // Spawned: a commit once started is finished even if the caller's future is dropped.
+                let committed = rt::spawn(async move { deps.commit_grant(&thread_id, plan).await });
                 async move { Ok(committed.await) }
             }));
             Ok(ApprovalOutcome::Approved(approved))
@@ -177,13 +172,13 @@ impl ApprovalPortDeps {
             return Err(ToolApprovalAnswerRefusal::new(ToolApprovalErrorCode::InvalidArgument, message).into());
         }
         if self.tools.is_read_only() {
-            return Err(ToolApprovalAnswerRefusal::with_status(ToolApprovalErrorCode::AgentToolsUnavailable, READ_ONLY_GRANT, 503).into());
+            return Err(ToolApprovalAnswerRefusal::new(ToolApprovalErrorCode::AgentToolsUnavailable, READ_ONLY_GRANT).into());
         }
         Ok(())
     }
 
     /// Record the grant an approved card chose: called by the executor once the call passed the post-card gate re-run. Only while the caller is
-    /// still `full-access` and not workflow-owned; `None` (nothing recorded) otherwise, or when the store refuses.
+    /// still `full-access` and not workflow-owned; `None` (nothing recorded) otherwise, or when the store is read-only.
     async fn commit_grant(&self, thread_id: &str, plan: PlannedGrant) -> Option<CommittedGrant> {
         if (self.workflow_owned)(thread_id) {
             return None;
@@ -192,16 +187,11 @@ impl ApprovalPortDeps {
         if traits.workflow_owned || traits.runtime_mode != Some(RuntimeMode::FullAccess) || self.tools.is_read_only() {
             return None;
         }
-        match self.tools.add_grant(&plan.input, Some(&plan.id)) {
-            Ok(grant_id) => Some(CommittedGrant { grant_id, grant_scope: plan.input.scope }),
-            Err(error) => {
-                console::error(&format!("[agent-tools] could not record a grant {}", error.name()));
-                None
-            }
-        }
+        let grant_id = self.tools.add_grant(&plan.input, Some(&plan.id)).ok()?;
+        Some(CommittedGrant { grant_id, grant_scope: plan.input.scope })
     }
 
-    /// The card's grant options narrowed to what the caller's current traits allow (§7.6, MUST 8).
+    /// The card's grant options narrowed to what the caller's current traits allow.
     fn allowed_grant_options(&self, card: &ApprovalRequest, traits: &CallerTraits) -> Vec<GrantScope> {
         let Some(caller_runtime_mode) = traits.runtime_mode else { return vec![] };
         // Workspace-level data lies outside the caller's project wherever it is: never a grant, whatever the card offers.
@@ -238,7 +228,7 @@ impl ApprovalPortDeps {
     /// What the answer names, and the grant it chose.
     fn commit(&self, card: &ApprovalRequest, answer: &ToolApprovalAnswer, join_grant_id: Option<String>) -> (ToolApprovalCommit, Option<PlannedGrant>) {
         let Some(scope) = answer.grant else {
-            // Ruling: approving ONCE never widens a standing grant. Only a create the card said would join (decided at answer time) returns the
+            // Approving ONCE never widens a standing grant. Only a create the card said would join (decided at answer time) returns the
             // grant; the executor adds the new id after the create ran (`record_workflow_in_grant`). A plain approval of a run/update/delete joins
             // nothing.
             let grant_scope = join_grant_id.is_some().then_some(GrantScope::Chat);
@@ -274,7 +264,7 @@ impl ApprovalPort for AgentToolsApprovalPort {
             return Err(ToolError::new("THREAD_NOT_FOUND", "This chat is no longer open.").into());
         };
         // boxes: a `spend` card (renting a box) opens for a workflow-owned chat too: its owner gets the card's push and may answer it in the
-        // workflow's chat tab; unanswered, it expires (spec §13.1).
+        // workflow's chat tab; unanswered, it expires.
         if card.kind != ApprovalKind::Spend && (traits.workflow_owned || (self.deps.workflow_owned)(&card.thread_id)) {
             return Err(if card.kind == ApprovalKind::Admin {
                 ToolError::new("ADMIN_NOT_AVAILABLE", "This chat runs inside an automated workflow: changes that need the user's approval are not available.")
@@ -283,15 +273,11 @@ impl ApprovalPort for AgentToolsApprovalPort {
             }
             .into());
         }
-        // The legacy kind: every tool is on already, so such a card would approve nothing.
-        if card.kind == ApprovalKind::Toolset {
-            return Err(ToolError::new("INVALID_ARGUMENT", "Toolset cards are no longer used: every Orquester tool is on in every chat.").into());
-        }
         self.deps.open(card, signal, traits).await
     }
 
     /// Adds the created workflow's id to the chat's `workflows` grant named by `grant_id`: the one the approval created (`grant: "chat"`) or the
-    /// one the card said the create would join. Without `grant_id` nothing joins (ruling: approving once never widens a grant).
+    /// one the card said the create would join. Without `grant_id` nothing joins (approving once never widens a grant).
     async fn record_workflow_in_grant(&self, input: WorkflowInGrant) -> Result<()> {
         if input.grant_id.is_empty() || (self.deps.workflow_owned)(&input.thread_id) {
             return Ok(());
@@ -319,7 +305,7 @@ impl From<&SessionSummary> for TabLike {
     }
 }
 
-/// Whether `thread_id`'s tab, or any ancestor's along its lineage, is owned by a workflow (§5.4). Walks the open tabs; a cycle or a missing
+/// Whether `thread_id`'s tab, or any ancestor's along its lineage, is owned by a workflow. Walks the open tabs; a cycle or a missing
 /// ancestor ends the walk. The executor's gate (`mcp/gate/scope.rs`) is authoritative: this is the port's own second look.
 pub fn workflow_owned_from_tabs(thread_id: &str, tab: impl Fn(&str) -> Option<TabLike>) -> bool {
     let mut seen = HashSet::new();
@@ -363,6 +349,8 @@ pub fn caller_traits_from_daemon(deps: CallerTraitsDeps) -> CallerTraitsFn {
                 {
                     runtime_mode = response.body.pointer("/head/runtimeMode").and_then(Value::as_str).map(RuntimeMode::from);
                 }
+                // Closed while its mode was read: its grants are already removed, so none may follow.
+                (deps.tab)(&thread_id)?;
             }
             Some(CallerTraits { runtime_mode, workflow_owned: workflow_owned_from_tabs(&thread_id, |id| (deps.tab)(id)) })
         })
@@ -400,8 +388,6 @@ pub struct AgentToolsRuntimeDeps {
     pub project_exists: Option<Rc<dyn Fn(&str) -> bool>>,
     /// Default: the console.
     pub logger: Option<Rc<dyn Logger>>,
-    /// Tests: the card clock.
-    pub clock: Option<Rc<dyn ToolApprovalClock>>,
     /// Tests: the card timeout.
     pub timeout_ms: Option<i64>,
 }
@@ -468,7 +454,6 @@ pub fn create_agent_tools_runtime(deps: AgentToolsRuntimeDeps) -> Rc<AgentToolsR
         on_change: Some(deps.on_approvals_changed.clone()),
         log: Some(Rc::new(move |line| line_logger.log(line))),
         journal_file: Some(agent_tool_approvals_journal_file(&deps.base_dir)),
-        clock: deps.clock.clone(),
         timeout_ms: deps.timeout_ms,
         logger: Some(logger),
         ..ToolApprovalRegistryOptions::new(move |payload| publish("sessions", TOOL_APPROVAL_EVENT_TYPE, json::to_value(&payload)))

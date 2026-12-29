@@ -1,5 +1,5 @@
 /**
- * Pinned npm tools under `devicesToolsDir` (devices spec §5): `<root>/<name>@<version>` is an npm
+ * Pinned npm tools under `devicesToolsDir`: `<root>/<name>@<version>` is an npm
  * prefix holding exactly that version. An install goes to a staging dir with the daemon's own
  * Node and npm: the tool's shipped lockfile (`locks/<name>/`, every transitive dependency pinned
  * with its integrity hash) is installed with `npm ci --ignore-scripts` (no package lifecycle
@@ -9,8 +9,10 @@
  * other than the current and the previous one are pruned. Box hosts install both tools from
  * `locks/box-tools/` the same way ({@link BOX_TOOLS_LOCK}).
  *
- * Regenerate a lock after a version bump (`tool-versions.json`): in an empty dir with the
- * package.json below, `npm install --package-lock-only --ignore-scripts`.
+ * Regenerate a lock after a version bump (`tool-versions.json`): copy `locks/<name>/package.json`
+ * to an empty dir, set the new version, run `npm install --package-lock-only --ignore-scripts` and
+ * copy both files back. The same for `locks/box-tools/`; `apps/daemon-rs/assets/devices/` holds a
+ * copy of all of these files.
  */
 
 import { randomUUID } from "node:crypto";
@@ -21,7 +23,6 @@ import { fileURLToPath } from "node:url";
 
 import { type ExecFn, lastLine } from "../android/exec.ts";
 import type { DownloadFn, PinnedDownload } from "./download.ts";
-import { sha256File } from "./download.ts";
 import { withLock } from "./lock.ts";
 
 export const INSTALL_SENTINEL = ".install-complete";
@@ -138,10 +139,8 @@ export interface NpmInstallDeps {
 
 /** Copy the verified scrcpy-server jar into a hub install (downloaded once into `downloads`). */
 export async function seedScrcpyServer(hubDir: string, deps: Pick<NpmInstallDeps, "download" | "downloads">, signal: AbortSignal): Promise<void> {
-  const pinned = SCRCPY_SERVER;
   const cached = join(deps.downloads, SCRCPY_SERVER.fileName);
-  await deps.download(pinned, cached, { signal });
-  if ((await sha256File(cached)) !== pinned.sha256) throw new Error("The scrcpy-server download does not match its pinned checksum.");
+  await deps.download(SCRCPY_SERVER, cached, { signal });
   const target = scrcpyJarPath(hubDir);
   await mkdir(dirname(target), { recursive: true });
   await copyFile(cached, target);

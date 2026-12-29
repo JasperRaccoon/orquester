@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-chat/summary.test.ts
 //!
-//! §6.4: the derived fields, the coarse bus events, and the pushes the protocol now produces instead of bells and hooks.
+//! the derived fields, the coarse bus events, and the pushes the protocol now produces instead of bells and hooks.
 use super::*;
 use orq_agent_chat_2::agent_chat::host_client::{
     AgentHostClient, AgentHostClientOptions, HostJsonResponse, HostOpenInit, HostStream, HostUnavailableError, RoutingHostClient,
 };
 use orq_agent_chat_2::agent_chat::host_directory::HostEndpoint;
 use orq_agent_chat_3::agent_chat::chat_sessions::{ChatSessionCreateInput, ChatSessionManagerOptions};
-use orq_api_5::api_pkg::{KnowledgeSessionOwner, SessionActivityState, SessionAttention};
+use orq_api_5::api_pkg::{KnowledgeSessionOwner, SessionAttention};
 use orq_config_3::config_pkg::AgentChatHome;
 use rt::date::iso;
 use rt::http::{Server, create_server};
@@ -34,22 +34,15 @@ impl SummaryBroadcaster for Bus {
 #[derive(Default)]
 struct Pushes {
     structural: RefCell<Vec<(String, &'static str)>>,
-    /// `None`: a push service without `notify_approval_needed`.
-    approvals: Option<RefCell<Vec<(String, String)>>>,
+    approvals: RefCell<Vec<(String, String)>>,
 }
 #[async_trait(?Send)]
 impl SummaryPush for Pushes {
     async fn notify_structural(&self, session: &SessionSummary, r#type: ChatPushType) {
         self.structural.borrow_mut().push((session.id.clone(), r#type.as_str()));
     }
-    fn has_notify_approval_needed(&self) -> bool {
-        self.approvals.is_some()
-    }
-    async fn notify_approval_needed(&self, session: &SessionSummary, card_title: &str) -> rt::Result<()> {
-        if let Some(approvals) = &self.approvals {
-            approvals.borrow_mut().push((session.id.clone(), card_title.into()));
-        }
-        Ok(())
+    async fn notify_approval_needed(&self, session: &SessionSummary, card_title: &str) {
+        self.approvals.borrow_mut().push((session.id.clone(), card_title.into()));
     }
 }
 
@@ -86,35 +79,41 @@ struct Harness {
     push: Rc<Pushes>,
     /// `Date.now()` of the next read.
     clock: Cell<i64>,
+    /// Moves the clock while the host answers, as a slow read does.
+    answer_at: Rc<Cell<Option<i64>>>,
     responses: Rc<RefCell<IndexMap<String, (i64, Value)>>>,
     server: Server,
     _dir: TempDir,
 }
 
 async fn harness() -> Harness {
-    harness_with(false, |_| {}).await
+    harness_with(|_| {}).await
 }
 
-/// `listeners` sets the optional listeners; `approval_pushes`: the push service has `notify_approval_needed`.
-async fn harness_with(approval_pushes: bool, listeners: impl FnOnce(&mut AgentChatSummaryOptions)) -> Harness {
+/// `listeners` sets the optional listeners.
+async fn harness_with(listeners: impl FnOnce(&mut AgentChatSummaryOptions)) -> Harness {
     rt::time::mock_now(1_000_000);
     let dir = temp_dir("orq-summary-");
     let socket_path = dir.join("host.sock");
     let responses: Rc<RefCell<IndexMap<String, (i64, Value)>>> = Rc::default();
-    let answers = responses.clone();
+    let answer_at: Rc<Cell<Option<i64>>> = Rc::default();
+    let (answers, answered) = (responses.clone(), answer_at.clone());
     let server = create_server(move |req, res| {
+        if let Some(at) = answered.get() {
+            rt::time::mock_now(at);
+        }
         let (status, body) = answers.borrow().get(&req.url().to_string()).cloned().unwrap_or((200, json!({})));
         res.write_head(status, [("content-type", "application/json")]).unwrap().end_with(json::stringify(&body));
     });
     server.listen(socket_path.as_str()).await.unwrap();
     let chat = ChatSessionManager::new(ChatSessionManagerOptions::default());
     let bus = Rc::new(Bus::default());
-    let push = Rc::new(Pushes { approvals: approval_pushes.then(RefCell::default), ..Pushes::default() });
+    let push = Rc::new(Pushes::default());
     let client = AgentHostClient::new(AgentHostClientOptions { socket_path, token: Rc::new(|| Some("tok".into())) });
     let mut opts = AgentChatSummaryOptions::new(Rc::new(client), chat.clone(), bus.clone(), push.clone());
     listeners(&mut opts);
     let service = AgentChatSummaryService::new(opts);
-    Harness { service, chat, bus, push, clock: Cell::new(1_000_000), responses, server, _dir: dir }
+    Harness { service, chat, bus, push, clock: Cell::new(1_000_000), answer_at, responses, server, _dir: dir }
 }
 
 impl Harness {
@@ -151,7 +150,7 @@ impl Harness {
         self.push.structural.borrow().clone()
     }
     fn approval_pushes(&self) -> Vec<(String, String)> {
-        self.push.approvals.as_ref().expect("an approval push").borrow().clone()
+        self.push.approvals.borrow().clone()
     }
     async fn close(self) {
         self.server.close_all_connections();
@@ -261,7 +260,7 @@ async fn a_re_adopted_thread_also_seeds_silently() {
     h.close().await;
 }
 
-/// a continuing goal never feeds the drain's background-work view (goals §4.7)
+/// a continuing goal never feeds the drain's background-work view
 #[rt::test(paused)]
 async fn a_continuing_goal_never_feeds_the_drains_background_work_view() {
     // A Codex goal survives a drain-restart (the resume continues it), so it must never hold a deploy's handover open the way a subagent fleet
@@ -276,7 +275,7 @@ async fn a_continuing_goal_never_feeds_the_drains_background_work_view() {
 /// an errored thread keeps status 'running' — the TAB is live — and shows the error via activity
 #[rt::test(paused)]
 async fn an_errored_thread_keeps_status_running_and_shows_the_error_via_activity() {
-    // E2E E18: `SessionSummary.status` is the tab's liveness, not the thread's. `exited` would make every client drop a tab the user can still
+    // `SessionSummary.status` is the tab's liveness, not the thread's. `exited` would make every client drop a tab the user can still
     // recover with `/session/stop` or a new turn; the error reaches the tab strip and the Attention Center through `activity` +
     // `chat_session_status`.
     let h = harness().await;
@@ -305,7 +304,7 @@ async fn needs_attention_at_is_stamped_when_attention_rises_and_cleared_when_it_
     h.close().await;
 }
 
-// --- the stamp is the MCP wait's cursor (MCP v2 spec §9.2) ---
+// --- the stamp is the MCP wait's cursor ---
 //
 // `wait_for_session` reports a session only once its `needsAttentionAt` passes the caller's cursor, so the stamp must move whenever something
 // NEW calls for the user, also when the attention VALUE stays the same.
@@ -389,6 +388,31 @@ async fn the_same_turn_settling_under_a_still_open_question_restamps_too() {
     h.close().await;
 }
 
+/// a turn that settles while its summary is still being read restamps on the next poll, once
+#[rt::test(paused)]
+async fn a_turn_that_settles_while_its_summary_is_still_being_read_restamps_on_the_next_poll_once() {
+    let h = harness().await;
+    seed_tab(&h.chat, "c1");
+    let read = async |at: i64, state: &str, completed_at: Option<i64>| {
+        h.answer_at.set(Some(at + 3));
+        let fields = json!({
+            "chatSessionStatus": "ready",
+            "hasPendingUserInput": true,
+            "latestTurn": { "turnId": "t1", "state": state, "startedAt": iso(500), "completedAt": completed_at.map(iso) },
+            "pendingRequests": [{ "requestId": "q1", "kind": "question", "title": "Which branch?" }]
+        });
+        h.read_at(at, "c1", fields).await;
+        h.stamp("c1")
+    };
+    // The host answers with the turn running, the turn settles at 1_001, the daemon folds the answer at 1_003.
+    read(1_000, "running", None).await;
+    assert_eq!(read(2_500, "completed", Some(1_001)).await, Some(iso(2_503)));
+    // A settle inside a read whose answer already shows it is not news again.
+    assert_eq!(read(4_000, "completed", Some(4_001)).await, Some(iso(4_003)));
+    assert_eq!(read(5_500, "completed", Some(4_001)).await, Some(iso(4_003)));
+    h.close().await;
+}
+
 /// a request that stays open keeps its stamp; only a request id the last poll lacked restamps
 #[rt::test(paused)]
 async fn a_request_that_stays_open_keeps_its_stamp_only_a_new_request_id_restamps() {
@@ -430,6 +454,22 @@ async fn a_restamp_alone_never_pushes() {
 
     let expected = [pushed("c1", "needs-input"), pushed("c1", "finished")];
     assert_eq!(h.pushes(), expected, "one push per attention VALUE change; neither restamp pushed");
+    h.close().await;
+}
+
+/// a chat that fails while background work is live pushes finished once that work ends
+#[rt::test(paused)]
+async fn a_chat_that_fails_while_background_work_is_live_pushes_finished_once_that_work_ends() {
+    let h = harness().await;
+    seed_tab(&h.chat, "t1");
+    for status in ["running", "error", "error"] {
+        h.read("t1", json!({ "chatSessionStatus": status, "backgroundLiveness": "monitoring" })).await;
+    }
+    assert_eq!(h.pushes(), [], "work is still live in the thread");
+    for _ in 0..2 {
+        h.read("t1", json!({ "chatSessionStatus": "error", "backgroundLiveness": null })).await;
+    }
+    assert_eq!(h.pushes(), [pushed("t1", "finished")]);
     h.close().await;
 }
 
@@ -542,12 +582,29 @@ async fn a_turn_transition_becomes_the_coarse_agent_chat_turn_bus_event() {
     h.close().await;
 }
 
+/// agentChat.turn carries the settled turn's token usage, which the tab does not
+#[rt::test(paused)]
+async fn agent_chat_turn_carries_the_settled_turns_token_usage_which_the_tab_does_not() {
+    let h = harness().await;
+    seed_tab(&h.chat, "t1");
+    let usage = json!({ "usageScope": "main_agent", "usageStatus": "complete", "inputTokens": 3, "outputTokens": 5, "hasSubagents": false });
+    for (state, usage) in [("running", json!("x")), ("completed", usage.clone())] {
+        let turn = json!({ "turnId": "a", "state": state, "startedAt": null, "completedAt": null, "tokenUsage": usage });
+        h.read("t1", json!({ "latestTurn": turn })).await;
+    }
+    let turns = [json!({ "id": "t1", "turnId": "a", "state": "running" }), json!({ "id": "t1", "turnId": "a", "state": "completed", "tokenUsage": usage })];
+    assert_eq!(h.events("agentChat.turn"), turns);
+    let tab = json::to_value(&h.chat.get("t1").unwrap().latest_turn);
+    assert_eq!(tab, json!({ "turnId": "a", "state": "completed", "startedAt": null, "completedAt": null }));
+    h.close().await;
+}
+
 /// a settled turn reopens the version drain window
 #[rt::test(paused)]
 async fn a_settled_turn_reopens_the_version_drain_window() {
     let settled = Rc::new(Cell::new(0));
     let count = settled.clone();
-    let h = harness_with(false, |opts| opts.on_turn_settled = Some(Rc::new(move |_| count.set(count.get() + 1)))).await;
+    let h = harness_with(|opts| opts.on_turn_settled = Some(Rc::new(move |_| count.set(count.get() + 1)))).await;
     seed_tab(&h.chat, "t1");
     let turn = |status: &str, state: &str, completed_at: Value| {
         json!({
@@ -637,6 +694,24 @@ async fn a_thread_the_host_no_longer_has_closes_out_its_open_requests() {
     h.close().await;
 }
 
+/// a thread the host no longer has leaves nothing to answer on its tab
+#[rt::test(paused)]
+async fn a_thread_the_host_no_longer_has_leaves_nothing_to_answer_on_its_tab() {
+    let h = harness().await;
+    seed_tab(&h.chat, "t1");
+    h.read("t1", awaiting(&["r1"])).await;
+    h.bus.0.borrow_mut().clear();
+    h.read_status("t1", json!({}), 404).await;
+    h.read_status("t1", json!({}), 404).await;
+    let tab = h.tab("t1");
+    assert_eq!(tab.chat.has_pending_approvals, Some(false), "said, not left out: a client merges summaries field-wise");
+    assert_eq!(tab.chat.chat_session_status, Some(ThreadSessionStatus::Stopped));
+    let activity = json!({ "state": "idle", "attention": null, "lastOutputAt": null, "needsAttentionAt": null });
+    assert_eq!(json::to_value(&tab.activity), activity);
+    assert_eq!(h.events("session.activity"), [json!({ "id": "t1", "activity": activity })]);
+    h.close().await;
+}
+
 /// a failed read leaves the last known state alone rather than blanking the tab
 #[rt::test(paused)]
 async fn a_failed_read_leaves_the_last_known_state_alone_rather_than_blanking_the_tab() {
@@ -684,11 +759,11 @@ async fn a_summary_body_is_validated_field_wise_before_it_reaches_typed_code() {
 /// the daemon's own background-liveness view feeds the drain, and its ending reopens the window
 #[rt::test(paused)]
 async fn the_daemons_own_background_liveness_view_feeds_the_drain_and_its_ending_reopens_the_window() {
-    // The §3.1 drain-restart also waits on subagent fleets and watch loops. A host from before `/health` reported them cannot say so itself, so
+    // The drain-restart also waits on subagent fleets and watch loops. A host from before `/health` reported them cannot say so itself, so
     // the supervisor reads the summary poll's `backgroundLiveness` too.
     let reopened = Rc::new(Cell::new(0));
     let count = reopened.clone();
-    let h = harness_with(false, |opts| opts.on_background_work_ended = Some(Rc::new(move |_| count.set(count.get() + 1)))).await;
+    let h = harness_with(|opts| opts.on_background_work_ended = Some(Rc::new(move |_| count.set(count.get() + 1)))).await;
     let live = |h: &Harness| {
         let mut ids = h.service.threads_with_background_liveness();
         ids.sort();
@@ -800,7 +875,7 @@ async fn a_threads_live_usage_reading_is_handed_on_once_per_new_reading_with_the
         taken.borrow_mut().push(reading);
         Ok(())
     });
-    let h = harness_with(false, |opts| opts.on_usage_limits = Some(listener)).await;
+    let h = harness_with(|opts| opts.on_usage_limits = Some(listener)).await;
     seed_tab(&h.chat, "t1");
     let usage_limits = |observed_at: &str, home: &str| {
         json!({
@@ -851,7 +926,7 @@ fn open_flags(h: &Harness) -> Vec<bool> {
     h.events("agentChat.pending").iter().map(|payload| payload["open"].as_bool().unwrap()).collect()
 }
 
-/// a pending request_secret card is a pending question: tab, attention, agentChat.pending, push (design 2026-10-14 §5)
+/// a pending request_secret card is a pending question: tab, attention, agentChat.pending, push
 #[rt::test(paused)]
 async fn a_pending_request_secret_card_is_a_pending_question_tab_attention_agent_chat_pending_push() {
     let h = harness().await;
@@ -886,9 +961,9 @@ async fn a_pending_request_secret_card_is_a_pending_question_tab_attention_agent
     h.close().await;
 }
 
-/// The harness with the approval push, and the cards its service reads.
+/// The harness, and the cards its service reads.
 async fn approval_harness() -> (Harness, Rc<Cards>) {
-    let h = harness_with(true, |_| {}).await;
+    let h = harness().await;
     let cards = Rc::new(Cards::default());
     h.service.set_secret_requests(cards.clone());
     (h, cards)
@@ -897,7 +972,7 @@ async fn approval_harness() -> (Harness, Rc<Cards>) {
 const DEPLOY_CARD: &str = "Claude wants to run the workflow Deploy";
 const DESKTOP_CARD: &str = "Claude wants to open a desktop";
 
-/// a pending Orquester approval card is pending user input: tab, attention, agentChat.pending, one titled push (unified MCP §7.5)
+/// a pending Orquester approval card is pending user input: tab, attention, agentChat.pending, one titled push
 #[rt::test(paused)]
 async fn a_pending_approval_card_is_pending_user_input_tab_attention_agent_chat_pending_one_titled_push() {
     let (h, cards) = approval_harness().await;
@@ -927,20 +1002,6 @@ async fn a_pending_approval_card_is_pending_user_input_tab_attention_agent_chat_
     h.service.secret_requests_changed("t1");
     assert_ne!(h.tab("t1").chat.has_pending_user_input, Some(true));
     assert_eq!(open_flags(&h), [true, true, false, false]);
-    h.close().await;
-}
-
-/// without an approval push the card's needs-input transition pushes the structural one
-#[rt::test(paused)]
-async fn without_an_approval_push_the_cards_needs_input_transition_pushes_the_structural_one() {
-    let h = harness().await;
-    let cards = Rc::new(Cards::default());
-    h.service.set_secret_requests(cards.clone());
-    seed_tab(&h.chat, "t1");
-    h.read("t1", working()).await;
-    cards.add_approval("t1", "a1", DESKTOP_CARD);
-    h.service.secret_requests_changed("t1");
-    assert_eq!(h.pushes(), [pushed("t1", "needs-input")]);
     h.close().await;
 }
 
@@ -998,7 +1059,7 @@ fn on_notice(notices: &Notices) -> Option<Rc<dyn Fn(&str, Option<ThreadUsageLimi
 #[rt::test(paused)]
 async fn a_threads_usage_limit_notice_is_handed_on_when_it_moves_never_for_a_host_without_the_field() {
     let notices: Notices = Rc::default();
-    let h = harness_with(false, |opts| opts.on_usage_limit_notice = on_notice(&notices)).await;
+    let h = harness_with(|opts| opts.on_usage_limit_notice = on_notice(&notices)).await;
     seed_tab(&h.chat, "t1");
     h.read("t1", json!({})).await;
     assert_eq!(notices.borrow().len(), 0, "an older host sends no field: nothing is said");
@@ -1069,7 +1130,7 @@ impl HostDirectory for TwoHosts {
 /// during an update every thread is read from its own host: liveness is the union, and a retiring host's thread fires every listener
 #[rt::test]
 async fn during_an_update_every_thread_is_read_from_its_own_host() {
-    // Host updates (spec 2026-11-01 P2.4 R25). Each fake host answers only the threads it owns.
+    // Host updates. Each fake host answers only the threads it owns.
     let summaries: Rc<RefCell<IndexMap<&'static str, Value>>> = Rc::default();
     let primary_down = Rc::new(Cell::new(false));
     let host = |generation, role, owned, down: Rc<Cell<bool>>| {

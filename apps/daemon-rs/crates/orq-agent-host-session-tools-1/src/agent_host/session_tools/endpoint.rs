@@ -1,18 +1,18 @@
 //! Port of apps/daemon/src/agent-host/session-tools/endpoint.ts
 //!
-//! The loopback MCP endpoint Codex, Grok and OpenCode reach their `orquester` tools through (design §1.2): Streamable HTTP,
+//! The loopback MCP endpoint Codex, Grok and OpenCode reach their `orquester` tools through: Streamable HTTP,
 //! stateless, JSON responses, on `127.0.0.1:<ephemeral port>/mcp`, one listener per host process, started on the first
 //! credential issued.
 //!
 //! Every request must carry a live credential (`Authorization: Bearer …`, `credentials.rs`), anything else is a 401, and the
 //! thread a call acts as is the one that credential was issued for, never anything in the request.
 //!
-//! The list a request is served is its thread's CURRENT list (`list_for`, the manifest's names; unified MCP design 2026-10-15
-//! §9.4). Stateless, so nothing is pushed: a changed list reaches a provider that re-lists on its own or through its session's
+//! The list a request is served is its thread's CURRENT list (`list_for`, the manifest's names).
+//! Stateless, so nothing is pushed: a changed list reaches a provider that re-lists on its own or through its session's
 //! restart.
 //!
 //! `/mcp/denied` (no credential, nothing of any thread) is the inert server a denied MCP server name is shadowed with (Grok: an
-//! ACP entry replaces the user's config entry of that name, §12.1): it lists no tools and refuses every call.
+//! ACP entry replaces the user's config entry of that name): it lists no tools and refuses every call.
 //!
 //! Cancellation: a provider that cancels a call sends `notifications/cancelled` naming its JSON-RPC id, in a separate POST a
 //! stateless server cannot tie to the first. So in-flight calls are filed by (grant, request id) and such a notification aborts
@@ -177,7 +177,8 @@ impl Handler {
         let url = req.url();
         let path = url.split('?').next().unwrap_or_default();
         if path == SESSION_TOOLS_DENIED_PATH {
-            return self.serve_stateless(req, res, build_denied_mcp_server).await;
+            let Some(body) = read_message(req, res).await? else { return Ok(()) };
+            return self.connect_and_handle(build_denied_mcp_server(), req, res, body).await;
         }
         if path != SESSION_TOOLS_ENDPOINT_PATH {
             json_rpc_error(res, 404, -32601, "Not found", &[]);
@@ -197,20 +198,10 @@ impl Handler {
             }
         }
 
-        // Everything this request started ends with its connection.
-        let connection = AbortController::new();
-        let (closing, answer) = (connection.clone(), res.clone());
-        res.on_close(move || {
-            if !answer.writable_finished() {
-                closing.abort();
-            }
-        });
-
         let source = (self.options.list_for)(&scope);
         let (invoke, in_flight) = (self.options.invoke.clone(), self.in_flight.clone());
-        let invoke: InvokeSessionTool = Rc::new(move |invocation| {
-            Box::pin(invoke_as(invoke.clone(), in_flight.clone(), scope.clone(), connection.clone(), invocation))
-        });
+        let invoke: InvokeSessionTool =
+            Rc::new(move |invocation| Box::pin(invoke_as(invoke.clone(), in_flight.clone(), scope.clone(), invocation)));
         let mcp = build_session_tools_mcp_server(source, invoke);
         self.connect_and_handle(mcp.instance(), req, res, body).await
     }
@@ -226,6 +217,7 @@ impl Handler {
             allowed_hosts: vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")],
             ..Default::default()
         });
+        // Everything this request started ends with its connection: the close aborts its calls' signals.
         let (closing, server) = (transport.clone(), mcp.clone());
         res.on_close(move || {
             let (closing, server) = (closing.clone(), server.clone());
@@ -235,12 +227,6 @@ impl Handler {
         mcp.connect(transport.clone()).await?;
         transport.handle_request(req, res, Some(body)).await;
         Ok(())
-    }
-
-    /// The inert server: POST only, a parsed body, nothing else read.
-    async fn serve_stateless(&self, req: &IncomingMessage, res: &ServerResponse, build: impl FnOnce() -> Rc<McpServer>) -> Result<()> {
-        let Some(body) = read_message(req, res).await? else { return Ok(()) };
-        self.connect_and_handle(build(), req, res, body).await
     }
 }
 
@@ -265,20 +251,16 @@ async fn read_message(req: &IncomingMessage, res: &ServerResponse) -> Result<Opt
     }
 }
 
-/// One call as `scope`'s thread, filed under its grant and request id while it runs; its connection's end aborts it.
+/// One call as `scope`'s thread, filed under its grant and request id while it runs.
 async fn invoke_as(
     invoke: InvokeAsThread,
     in_flight: InFlight,
     scope: SessionToolGrantScope,
-    connection: AbortController,
     invocation: SessionToolInvocation,
 ) -> Result<CallToolResult> {
     let call = Rc::new(AbortController::new());
-    let (connection, provider) = (connection.signal(), invocation.signal.clone());
-    let on_connection = connection.on_abort({
-        let call = call.clone();
-        move |_| call.abort()
-    });
+    // Aborted by the provider's cancel and by the end of the connection.
+    let provider = invocation.signal.clone();
     let on_provider = provider.on_abort({
         let call = call.clone();
         move |_| call.abort()
@@ -294,7 +276,6 @@ async fn invoke_as(
             in_flight.shift_remove(id);
         }
     }
-    connection.off(on_connection);
     provider.off(on_provider);
     result
 }

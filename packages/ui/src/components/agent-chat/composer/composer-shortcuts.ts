@@ -1,35 +1,16 @@
 /**
- * The composer's half of the `data-composer-shortcut` convention (spec §7.4).
- *
- * **The keybinding table itself is not here.** It lives in
- * `lib/agent-chat/keybindings.logic.ts` (W11) and that is the single source of
- * truth for every chord, including the one conflict this host has: T3 binds
- * the runtime-mode picker to `Ctrl/Cmd+Shift+A`, which the Attention Center
- * already owns, so the table moves it to `Ctrl/Cmd+Shift+M`. This module used
- * to carry a second table that had resolved the same conflict differently
- * (`mod+shift+y`); two tables meant the label a chip printed and the chord that
- * actually fired could disagree, which is exactly the bug a single table
- * exists to prevent.
- *
- * What remains here is the DOM half — finding the control a command names —
- * plus the thin adapters the composer components call.
+ * The chords live in `lib/agent-chat/keybindings.logic.ts`, the single source.
+ * This is the DOM half: finding the control a command names, and its printed
+ * label.
  */
 
 import {
   chatShortcutLabel,
   composerControlSelector,
   isOperableControl,
-  resolveChatShortcut,
-  type ChatShortcutCommand,
-  type ChatShortcutEventLike,
   type ComposerControlCommand
 } from "../../../lib/agent-chat/keybindings.logic";
 import { isAppleLike } from "../primitives";
-
-/** Re-exported under the name the composer components already use. */
-export type ComposerShortcutCommand = ComposerControlCommand;
-export type { ChatShortcutCommand, ChatShortcutEventLike };
-export { resolveChatShortcut };
 
 /**
  * The chord to print beside a control, already resolved for this platform, or
@@ -37,10 +18,10 @@ export { resolveChatShortcut };
  * label is platform-resolved text, not a neutral `mod+…` combo.
  */
 export function shortcutLabelFor(
-  command: ComposerShortcutCommand,
+  command: ComposerControlCommand,
   apple = isAppleLike()
 ): string | null {
-  return chatShortcutLabel({ kind: "control", command }, apple);
+  return chatShortcutLabel(command, apple);
 }
 
 /**
@@ -53,7 +34,7 @@ export function shortcutLabelFor(
  */
 export function findComposerShortcutTarget(
   shell: ParentNode | null | undefined,
-  command: ComposerShortcutCommand
+  command: ComposerControlCommand
 ): HTMLElement | null {
   if (!shell) return null;
   const candidates = Array.from(

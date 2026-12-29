@@ -1,5 +1,5 @@
 /**
- * `BoxConfigSync` (spec §8.3): keeps every box's copy of the agent config it runs with equal to
+ * `BoxConfigSync`: keeps every box's copy of the agent config it runs with equal to
  * the host's, and turns changes made inside a box into change sets the owner approves or denies.
  *
  * **State per (box, host path).** The baseline (`store.ts`) holds the view hash both sides last
@@ -29,7 +29,8 @@
  * targets; MCP secrets restored by the codec) and then pushes it to every other box; deny puts the
  * host's version back in the box (or deletes a file the box added). A set whose host copy moved
  * since it was made is marked `stale` instead and the host copy wins; a file whose box copy moved
- * since (a newer change, in a newer set) is left out of the decision.
+ * since (a newer change, in a newer set) is left out of the decision. An approved file that could
+ * not be written to the host fails the decision and the set stays pending.
  *
  * **Sending.** A pass with at least `bulkMinFiles` raw files to send (a new box's first sync, a
  * plugin update) sends them as ONE gzipped tar stream extracted in the box (`tar-write`), then
@@ -77,6 +78,7 @@ import {
   type BoxConfigChangesResponse,
   type BoxFsChangeEvent
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   daemonConfigDir,
   sessionProfilePreparedRootDir,
@@ -92,6 +94,7 @@ import {
   boxPathOf,
   boxStat,
   execBoxHasher,
+  isClosedError,
   forEachLimited,
   readBoxFile,
   removeBoxPath,
@@ -138,7 +141,6 @@ import {
 import { BoxConfigChangeStore, BoxSyncBaselines } from "./store.ts";
 
 export interface BoxSyncLogger {
-  info?(message: string): void;
   warn?(message: string): void;
 }
 
@@ -148,10 +150,6 @@ export interface BoxConfigSyncOptions {
   /** Broadcast hook for `BOX_CONFIG_CHANGES_EVENT` (wired to the daemon broadcaster). */
   publish?: (payload: BoxConfigChangesResponse) => void;
   logger?: BoxSyncLogger;
-  /** Agent Profiles prepared root; roots inside it are host → box only. Default from `appdir`. */
-  preparedRoot?: string | null;
-  /** Realpath roots never read nor written. Default: the daemon's keys, secret stores, box dir, profile sources. */
-  denyRoots?: readonly string[];
   /** Host change → box push delay (coalesces bursts). */
   hostDebounceMs?: number;
   /** Quiet time before box changes made outside a turn become a change set. */
@@ -317,9 +315,11 @@ export class BoxConfigSyncService implements BoxConfigSync {
   private readonly baselines: BoxSyncBaselines;
   private readonly hashes = new HostViewHashes();
   private readonly hasher: BoxHasher;
-  private readonly preparedRoot: string | null;
+  /** Agent Profiles prepared root; roots inside it are host → box only. */
+  private readonly preparedRoot: string;
   /** Connections whose box got the managed hook script ({@link BoxConfigSyncService.ensureHookScript}). */
   private readonly hookScripts = new WeakSet<BoxConnection>();
+  /** Realpath roots never read nor written: the daemon's keys, secret stores, box dir, profile sources. */
   private readonly denyRoots: readonly string[];
   private readonly hostDebounceMs: number;
   private readonly idleFlushMs: number;
@@ -335,8 +335,8 @@ export class BoxConfigSyncService implements BoxConfigSync {
     this.store = new BoxConfigChangeStore(options.appdir, this.now);
     this.baselines = new BoxSyncBaselines(options.appdir);
     this.hasher = options.hasher ?? execBoxHasher;
-    this.preparedRoot = options.preparedRoot === undefined ? sessionProfilePreparedRootDir(options.appdir) : options.preparedRoot;
-    this.denyRoots = options.denyRoots ?? defaultSyncDenyRoots(options.appdir);
+    this.preparedRoot = sessionProfilePreparedRootDir(options.appdir);
+    this.denyRoots = defaultSyncDenyRoots(options.appdir);
     this.hostDebounceMs = options.hostDebounceMs ?? 250;
     this.idleFlushMs = options.idleFlushMs ?? 3000;
     this.turnMarkMaxMs = options.turnMarkMaxMs ?? 6 * 60 * 60_000;
@@ -458,7 +458,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
       });
   }
 
-  /** Approve or deny a pending set. Throws {@link BoxSyncError} (404 / 409) when it cannot be decided. */
+  /** Approve or deny a pending set. Throws {@link BoxSyncError} (404 / 409, or 500 when a copy could not be read or the host write failed) when it cannot be decided. */
   async decide(id: string, decision: "approve" | "deny"): Promise<BoxConfigChangeSet> {
     await this.store.load();
     const found = this.store.get(id);
@@ -659,7 +659,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
     runtime.unbind.push(
       connection.onEvent("fs.change", (data) => this.onBoxEvent(runtime, connection, data as BoxFsChangeEvent)),
       connection.onStatus((connected) => {
-        runtime.boxWatches.clear();
+        this.endBoxWatches(runtime, connection);
         // What this connection learned about the box (its links, its orq-agent) is checked again.
         runtime.boxTops.clear();
         runtime.noTar = false;
@@ -695,10 +695,13 @@ export class BoxConfigSyncService implements BoxConfigSync {
     runtime.hostWatchers.clear();
     runtime.hostTargets.clear();
     runtime.hostDirs.clear();
-    if (connection?.connected) {
-      for (const watchId of runtime.boxWatches.keys()) {
-        void connection.request("fs.unwatch", { watchId }).catch(() => undefined);
-      }
+    if (connection) this.endBoxWatches(runtime, connection);
+  }
+
+  /** Asked also while the link is down: a connection that replays watches on the next link forgets these at once. */
+  private endBoxWatches(runtime: Runtime, connection: BoxConnection): void {
+    for (const watchId of runtime.boxWatches.keys()) {
+      void connection.request("fs.unwatch", { watchId }).catch(() => undefined);
     }
     runtime.boxWatches.clear();
   }
@@ -999,8 +1002,10 @@ export class BoxConfigSyncService implements BoxConfigSync {
     // Host side (`paths` mode: looked up per candidate below).
     const host = new Map<string, HostFile>();
     let hostDirs = new Set<string>();
-    /** Host paths whose state could not be read: nothing at or below them is pushed, deleted or recorded. */
-    const unreadable: string[] = [];
+    /** Host paths whose state is not known ({@link HostTree.unreadable}): nothing at or below them is pushed, deleted or recorded. */
+    let unreadable = new Set<string>();
+    /** Box paths its agent may not read or change: nothing at or below them is sent, deleted, collected or recorded. */
+    let closed: ReadonlySet<string> = new Set<string>();
     if (mode !== "paths") {
       const mirror = this.mirrorsLinks(runtime, connection, root);
       const tree = await walkHost(root.root, rule, this.denyRoots, {
@@ -1010,13 +1015,15 @@ export class BoxConfigSyncService implements BoxConfigSync {
       });
       for (const [path, file] of tree.files) host.set(path, file);
       hostDirs = tree.dirs;
-      unreadable.push(...tree.unreadable);
+      unreadable = new Set(tree.unreadable);
       this.updateLinks(runtime, root, tree.links);
-      if (!(await this.alignBoxTops(runtime, connection, root, tree.links, hostDirs, baseline, mode === "full", signal))) {
+      const closedTops = await this.alignBoxTops(runtime, connection, root, tree.links, hostDirs, baseline, mode === "full", signal);
+      if (closedTops === null) {
         // This box cannot make links: everything is materialized here from now on.
         runtime.noLinks = true;
         return this.pass(runtime, connection, root, options);
       }
+      closed = closedTops;
       if (root.link !== undefined) {
         // A linked root watches its one dir (the target), not the whole parent.
         const dir = `${root.root}/${root.link}`;
@@ -1045,14 +1052,22 @@ export class BoxConfigSyncService implements BoxConfigSync {
       const tree = await walkBox(connection, starts, accept, signal);
       box = tree.files;
       boxDirs = tree.dirs;
+      closed = new Set([...closed, ...tree.closed]);
     } else if (mode === "paths") {
       box = new Map();
+      const closedPaths = new Set<string>();
       for (const path of checkPaths ?? []) {
         if (!accept(path)) continue;
         const tree = await walkBox(connection, [path], accept, signal);
         for (const [child, file] of tree.files) box.set(child, file);
+        for (const child of tree.closed) closedPaths.add(child);
       }
+      closed = closedPaths;
     }
+    if (closed.size > 0) {
+      this.options.logger?.warn?.(`box sync (${runtime.boxId}): ${closed.size} box path(s) are closed to orq-agent; nothing is synced there`);
+    }
+    const isBoxClosed = (path: string): boolean => [...closed].some((dir) => isInsidePath(path, dir));
 
     // Candidates.
     const candidates = new Set<string>(host.keys());
@@ -1069,7 +1084,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
           const file = await hostFileAt(root.root, rule, path, this.denyRoots);
           if (file) host.set(path, file);
         } catch {
-          unreadable.push(path);
+          unreadable.add(path);
         }
       }
     }
@@ -1079,13 +1094,19 @@ export class BoxConfigSyncService implements BoxConfigSync {
         hostHash.set(path, await this.hashes.hash(file, root.rule, ctx));
       } catch (error) {
         if (isAbsentError(error)) host.delete(path); // removed since the walk
-        else unreadable.push(path);
+        else unreadable.add(path);
       }
     }
-    if (unreadable.length > 0) {
-      this.options.logger?.warn?.(`box sync (${runtime.boxId}): ${unreadable.length} host path(s) could not be read; the box keeps its copies there`);
+    if (unreadable.size > 0) {
+      this.options.logger?.warn?.(`box sync (${runtime.boxId}): ${unreadable.size} host path(s) could not be read or are over a sync limit; the box keeps its copies there`);
     }
-    const isUnreadable = (path: string): boolean => unreadable.some((dir) => isInsidePath(path, dir));
+    const isUnreadable = (path: string): boolean => {
+      for (let at = path; isInsidePath(at, root.root); at = posix.dirname(at)) {
+        if (unreadable.has(at)) return true;
+        if (at === root.root) break;
+      }
+      return false;
+    };
 
     // Box view hashes.
     const boxHash = new Map<string, string | null>();
@@ -1109,7 +1130,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
           try {
             hostBytes = await readFile(hostFile.real);
           } catch (error) {
-            if (!isAbsentError(error)) unreadable.push(path);
+            if (!isAbsentError(error)) unreadable.add(path);
           }
         }
         boxHash.set(path, bytes === null ? null : sha256(syncCodec(root.rule.codec(relOf(root.root, path)!)).boxView(bytes, hostBytes, ctx)));
@@ -1128,7 +1149,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
     const removals: string[] = [];
     const staleSets = new Set<StoredBoxConfigChangeSet>();
     for (const path of [...candidates].sort()) {
-      if (!accept(path) || isUnreadable(path)) continue;
+      if (!accept(path) || isUnreadable(path) || isBoxClosed(path)) continue;
       const hostFile = host.get(path);
       const hh = hostFile ? (hostHash.get(path) ?? null) : null;
       if (hostFile && hh === null) continue; // unparseable config: never touched
@@ -1198,14 +1219,26 @@ export class BoxConfigSyncService implements BoxConfigSync {
       sentOne();
     });
     await forEachLimited(removals, PUSH_CONCURRENCY, async (path) => {
-      await removeBoxPath(connection, path);
+      try {
+        await removeBoxPath(connection, path);
+      } catch (error) {
+        if (!connection.connected) throw error;
+        // Its baseline entry stays: the next pass tries again.
+        this.options.logger?.warn?.(`box sync (${runtime.boxId}): removing ${path} failed: ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
       baseline.delete(path);
     });
     if (mode === "full") {
       // Not in CLI-managed trees: the box CLI's own layout there stands (files sent make their dirs).
-      const missing = [...hostDirs].filter((dir) => !boxDirs.has(dir) && !rule.hostOnly(relOf(root.root, dir) ?? ""));
+      const missing = [...hostDirs].filter((dir) => !boxDirs.has(dir) && !isBoxClosed(dir) && !rule.hostOnly(relOf(root.root, dir) ?? ""));
       await forEachLimited(missing, PUSH_CONCURRENCY, async (dir) => {
-        await connection.request("fs.mkdir", { path: boxPathOf(connection, dir), recursive: true });
+        try {
+          await connection.request("fs.mkdir", { path: boxPathOf(connection, dir), recursive: true });
+        } catch (error) {
+          if (!connection.connected) throw error;
+          this.options.logger?.warn?.(`box sync (${runtime.boxId}): making ${dir} failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
       });
     }
     if (removals.length > 0) await this.pruneEmptyBoxDirs(connection, root, removals, hostDirs);
@@ -1293,7 +1326,8 @@ export class BoxConfigSyncService implements BoxConfigSync {
    * Make the box's top-level entries of `root` take the host's shape (module doc): a mirrored link
    * is the same link in the box, pointing at the box copy of its target; a host dir is never a
    * link in the box. `verify` (full passes) checks the box even where this connection already
-   * did. False when the box could not make a link.
+   * did. Answers the top-level paths closed to the box's agent, which are left alone; null when the
+   * box could not make a link.
    */
   private async alignBoxTops(
     runtime: Runtime,
@@ -1304,12 +1338,12 @@ export class BoxConfigSyncService implements BoxConfigSync {
     baseline: Map<string, BoxSyncBaselineEntry>,
     verify: boolean,
     signal: AbortSignal | undefined
-  ): Promise<boolean> {
-    if (root.link !== undefined) return true;
+  ): Promise<ReadonlySet<string> | null> {
+    const closed = new Set<string>();
+    if (root.link !== undefined) return closed;
     const tops = [...root.rule.include].filter((top) => links.has(top) || hostDirs.has(`${root.root}/${top}`));
     let linked = true;
-    await forEachLimited(tops, PUSH_CONCURRENCY, async (top) => {
-      const path = `${root.root}/${top}`;
+    const align = async (top: string, path: string): Promise<void> => {
       const target = links.get(top) ?? null;
       const want = target === null ? "dir" : `link:${target}`;
       if (target !== null) this.dropBaselineBelow(baseline, path, null); // leftovers of a materialized copy
@@ -1357,7 +1391,8 @@ export class BoxConfigSyncService implements BoxConfigSync {
         await connection.request("fs.symlink", { target: boxPathOf(connection, target), path: boxPath }, { signal });
         await connection.request("agent.ensurePaths", { paths: [boxPathOf(connection, target)] }, { signal });
       } catch (error) {
-        if (!connection.connected || signal?.aborted) throw error;
+        // EPERM is also what a file system without links answers.
+        if (!connection.connected || signal?.aborted || (error as NodeJS.ErrnoException | null)?.code === "EACCES") throw error;
         this.options.logger?.warn?.(
           `box sync (${runtime.boxId}): cannot make a link in the box (${error instanceof Error ? error.message : String(error)}); shared dirs are copied per account there`
         );
@@ -1365,8 +1400,18 @@ export class BoxConfigSyncService implements BoxConfigSync {
         return;
       }
       runtime.boxTops.set(path, want);
+    };
+    await forEachLimited(tops, PUSH_CONCURRENCY, async (top) => {
+      const path = `${root.root}/${top}`;
+      try {
+        await align(top, path);
+      } catch (error) {
+        if (!isClosedError(error) || !connection.connected || signal?.aborted) throw error;
+        runtime.boxTops.delete(path);
+        closed.add(path);
+      }
     });
-    return linked;
+    return linked ? closed : null;
   }
 
   /** Whether the box's `path` (a link) leads to the box's `target` dir. */
@@ -1512,7 +1557,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
       } else if (!binary) {
         diff = unifiedDiff(before.toString("utf8"), after.toString("utf8"), `a${path}`, `b${path}`);
         if (diff.length > BOX_CONFIG_DIFF_MAX_CHARS) {
-          diff = diff.slice(0, BOX_CONFIG_DIFF_MAX_CHARS);
+          diff = headChars(diff, BOX_CONFIG_DIFF_MAX_CHARS);
           truncated = true;
         }
       }
@@ -1566,10 +1611,17 @@ export class BoxConfigSyncService implements BoxConfigSync {
     for (const file of set.files) {
       const root = this.rootOf(runtime, file);
       if (!root) continue;
-      const seen = await this.observe(connection, root, file.path);
+      const seen = await this.observe(connection, root, file.path).catch((error: unknown) => {
+        if (!connection.connected) throw error;
+        // Neither side of the decision is safe without both copies (an unreadable host file, or one over the size limit).
+        throw new BoxSyncError("BOX_SYNC_FAILED", `Not decided: ${file.path}: ${error instanceof Error ? error.message : String(error)}`, 500);
+      });
       if (seen === null) continue; // no longer a synced path (rules or deny list): never applied
       const item = { file, root, seen };
-      if (seen.hh !== (file.hostHash ?? null)) stale.push(item);
+      // A host copy that is what the box has is approved as it is (an earlier try wrote it). A config
+      // that does not parse has no hash either, but it is there: not the box's deletion.
+      const applied = decision === "approve" && seen.hh === seen.bh && !seen.unsyncable;
+      if (seen.hh !== (file.hostHash ?? null) && !applied) stale.push(item);
       else if (seen.bh === (file.boxHash ?? null)) items.push(item);
       // else: the box copy moved on since; a newer change covers it.
     }
@@ -1585,7 +1637,22 @@ export class BoxConfigSyncService implements BoxConfigSync {
     }
 
     if (decision === "approve") {
-      for (const { file, root, seen } of items) await this.applyToHost(connection, root, file.path, seen, baseline, ctx);
+      const failures: string[] = [];
+      for (const { file, root, seen } of items) {
+        try {
+          await this.applyToHost(connection, root, file.path, seen, baseline, ctx);
+        } catch (error) {
+          if (!connection.connected) throw error;
+          failures.push(`${file.path}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      if (failures.length > 0) {
+        // The set stays pending: it can be approved again, or denied.
+        this.baselines.markDirty(runtime.boxId);
+        const reasons = failures.join("; ");
+        this.options.logger?.warn?.(`box sync (${runtime.boxId}): an approved change was not applied: ${reasons}`);
+        throw new BoxSyncError("BOX_SYNC_FAILED", `Not written to this host: ${reasons}`, 500);
+      }
     } else {
       for (const { file, root, seen } of items) await this.revertBox(connection, root, file.path, seen, baseline, ctx);
     }
@@ -1617,34 +1684,25 @@ export class BoxConfigSyncService implements BoxConfigSync {
   ): Promise<void> {
     if (seen.bh === null) {
       if (seen.hostFile) {
-        if (isDeniedRealPath(seen.hostFile.real, this.denyRoots)) return;
+        if (isDeniedRealPath(seen.hostFile.real, this.denyRoots)) throw new Error("its host path is denied");
         await rm(seen.hostFile.real, { force: true });
       }
       baseline.delete(path);
       return;
     }
     const target = seen.hostFile ? seen.hostFile.real : await hostWriteTarget(path);
-    if (isDeniedRealPath(target, this.denyRoots)) {
-      this.options.logger?.warn?.("box sync: an approved change targets a denied host path; skipped");
-      return;
-    }
+    if (isDeniedRealPath(target, this.denyRoots)) throw new Error("its host path is denied");
     const mode = seen.hostFile ? seen.hostFile.mode : seen.boxMode !== null && (seen.boxMode & 0o111) !== 0 ? 0o700 : 0o600;
     if (seen.tooLarge) {
       // Too large to read for the card (raw codec: the bytes are the view): the card stands on
       // the hash the box gave. The bytes travel once, into a host temp file hashed on the host,
       // and replace the host file only when they are exactly what was approved.
       await mkdir(posix.dirname(target), { recursive: true, mode: 0o700 });
-      try {
-        const stream = await connection.readFile(boxPathOf(connection, path), { length: MAX_SYNC_FILE_BYTES + 1 });
-        await writeHostStreamAtomic(target, stream, mode, {
-          maxBytes: MAX_SYNC_FILE_BYTES,
-          check: ({ sha256: hash }) => (hash === seen.bh ? null : "the box sent other bytes than the approved ones")
-        });
-      } catch (error) {
-        if (!connection.connected) throw error;
-        this.options.logger?.warn?.(`box sync (${connection.boxId}): an approved change was not applied: ${error instanceof Error ? error.message : String(error)}`);
-        return;
-      }
+      const stream = await connection.readFile(boxPathOf(connection, path), { length: MAX_SYNC_FILE_BYTES + 1 });
+      await writeHostStreamAtomic(target, stream, mode, {
+        maxBytes: MAX_SYNC_FILE_BYTES,
+        check: ({ sha256: hash }) => (hash === seen.bh ? null : "the box sent other bytes than the approved ones")
+      });
       baseline.set(path, { h: seen.bh, s: seen.boxSize, m: seen.boxMtimeMs });
       return;
     }

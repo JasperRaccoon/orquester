@@ -1,24 +1,27 @@
 //! Port of apps/daemon/src/knowledge/transfer/update-build.ts
 //!
-//! Knowledge Graph plugin: building an updated copy (update-from-file spec, "Keep their own", "Mirror"): the unpacked file, made into the
+//! Knowledge Graph plugin: building an updated copy: the unpacked file, made into the
 //! copy's new graph directory, in place. The service then swaps it with the copy's directory (`graphs.rs`) and writes the record.
-use super::baseline::{BaselineOfOptions, baseline_of, write_graph_baseline};
+use super::baseline::{BaselineOfOptions, baseline_of, entry_file_names, write_graph_baseline};
 use super::update_plan::KnowledgeGraphUpdatePlan;
 use crate::knowledge::store::entry_file::{ParsedEntryFile, parse_entry_file, serialize_entry_file};
-use crate::knowledge::store::fs::{read_text_or_null, write_file_atomic};
-use indexmap::IndexSet;
+use crate::knowledge::search::text::{attribute_text, concept_name_key};
+use orq_knowledge_linking_1::knowledge::linking::mykg_files::mykg_session_paths;
+use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
+use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{KNOWLEDGE_COLLECTION_NAME_MAX, KnowledgeGraphUpdateMode, KnowledgeLinkState};
 use orq_config_3::config_pkg::{
-    KnowledgeCollectionRecordConfig, KnowledgeCollectionsFile, KnowledgeConceptMergesFile, KnowledgeLinkingStateRead, empty_knowledge_concept_merges_file,
+    KnowledgeCollectionRecordConfig, KnowledgeCollectionsFile, KnowledgeConceptMergeRejection, KnowledgeConceptMergesFile, KnowledgeLinkingStateRead,
+    empty_knowledge_concept_merges_file,
     empty_knowledge_linking_state, is_knowledge_entry_id, knowledge_collections_path, knowledge_concept_merges_path, knowledge_entries_dir,
-    knowledge_state_path, parse_knowledge_collections_config, parse_knowledge_concept_merges_file, read_knowledge_linking_state,
+    knowledge_mykg_dir, knowledge_state_path, parse_knowledge_collections_config, parse_knowledge_concept_merges_file, read_knowledge_linking_state,
     serialize_knowledge_collections_file, serialize_knowledge_concept_merges_file, serialize_knowledge_linking_state,
 };
 use rt::date::Date;
-use rt::fs::{MkdirOptions, WriteFileOptions, mkdir, read_file_to_string, readdir, write_file_with};
+use rt::fs::{MkdirOptions, WriteFileOptions, mkdir, write_file_with};
 use rt::path::join;
 use rt::{Result, json, promise, str16};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// Entry files read or written at once.
@@ -109,7 +112,7 @@ pub async fn build_updated_graph(options: BuildUpdatedGraphOptions) -> Result<Bu
     }
 
     // e. What was undone here stays undone.
-    keep_undone_merges(&knowledge_concept_merges_path(&appdir, in_copy), &knowledge_concept_merges_path(&appdir, in_dir)).await?;
+    keep_undone_merges(&appdir, &copy_dir, &dir).await?;
 
     Ok(BuiltUpdatedGraph { linking: copied.len() as i64 })
 }
@@ -124,10 +127,10 @@ async fn in_batches<T: Clone + 'static, F: Future<Output = Result<T>> + 'static>
     Ok(out)
 }
 
-/// The entry file in `entries_dir`; `None` when it is not there or does not read.
-async fn read_entry(entries_dir: &str, id: &str) -> Option<ParsedEntryFile> {
-    let text = read_file_to_string(&join(&[entries_dir, &format!("{id}.md")])).await.ok()?;
-    parse_entry_file(&text, id).ok()
+/// The entry file in `entries_dir`; `None` when it is not there. One that does not read fails: skipped, the swap would lose it.
+async fn read_entry(entries_dir: &str, id: &str) -> Result<Option<ParsedEntryFile>> {
+    let text = read_text_or_null(&join(&[entries_dir, &format!("{id}.md")])).await?;
+    text.map(|text| parse_entry_file(&text, id)).transpose()
 }
 
 /// The entries' directories of the copy (read only) and of the new graph directory.
@@ -142,9 +145,9 @@ impl EntryDirs {
         write_file_with(&join(&[&self.dir, &format!("{id}.md")]), text, WriteFileOptions::new().mode(0o600)).await
     }
 
-    /// Copies an entry of the copy, to be linked again; answers its collections, `None` when it does not read.
+    /// Copies an entry of the copy, to be linked again; answers its collections, `None` when it is not there.
     async fn copy_own(&self, id: &str) -> Result<Option<Vec<String>>> {
-        let Some(mut entry) = read_entry(&self.copy, id).await else { return Ok(None) };
+        let Some(mut entry) = read_entry(&self.copy, id).await? else { return Ok(None) };
         entry.meta.link_state = KnowledgeLinkState::Pending;
         self.write(id, &entry).await?;
         Ok(Some(entry.meta.collections))
@@ -152,13 +155,13 @@ impl EntryDirs {
 
     /// Adds a file entry's memberships in `kept_ids`, as the copy has them, to it.
     async fn carry(&self, id: &str, kept_ids: &HashSet<String>) -> Result<()> {
-        let Some(in_copy) = read_entry(&self.copy, id).await else { return Ok(()) };
+        let Some(in_copy) = read_entry(&self.copy, id).await? else { return Ok(()) };
         let mut missing = in_copy.meta.collections;
         missing.retain(|collection| kept_ids.contains(collection));
         if missing.is_empty() {
             return Ok(());
         }
-        let Some(mut entry) = read_entry(&self.dir, id).await else { return Ok(()) };
+        let Some(mut entry) = read_entry(&self.dir, id).await? else { return Ok(()) };
         missing.retain(|collection| !entry.meta.collections.contains(collection));
         if missing.is_empty() {
             return Ok(());
@@ -187,9 +190,9 @@ async fn list_pending(path: &str, ids: &[String], now: Date) -> Result<()> {
     write_file_atomic(path, serialize_knowledge_linking_state(&state, version)).await
 }
 
-async fn read_collections(path: &str) -> Option<KnowledgeCollectionsFile> {
-    let text = read_text_or_null(path).await.ok()??;
-    parse_knowledge_collections_config(&json::parse(&text).ok()?).ok()
+async fn read_collections(path: &str) -> Result<Option<KnowledgeCollectionsFile>> {
+    let text = read_text_or_null(path).await?;
+    Ok(text.and_then(|text| parse_knowledge_collections_config(&json::parse(&text).ok()?).ok()))
 }
 
 pub(super) fn name_key(name: &str) -> String {
@@ -202,7 +205,7 @@ fn free_name(name: &str, taken: &HashSet<String>) -> String {
     let mut n = 2;
     while taken.contains(&name_key(&candidate)) {
         let suffix = format!(" ({n})");
-        candidate = format!("{}{suffix}", str16::slice(str16::trim(name), 0, (KNOWLEDGE_COLLECTION_NAME_MAX - suffix.len()) as i64));
+        candidate = format!("{}{suffix}", str16::head(str16::trim(name), KNOWLEDGE_COLLECTION_NAME_MAX - suffix.len()));
         n += 1;
     }
     candidate
@@ -212,7 +215,7 @@ fn free_name(name: &str, taken: &HashSet<String>) -> String {
 /// the file's collections already use is numbered ("Notes (2)"). Answers the ids added.
 async fn keep_collections(copy_path: &str, dir_path: &str, keep: &HashSet<String>) -> Result<HashSet<String>> {
     let mut kept = HashSet::new();
-    let mut wanted = read_collections(copy_path).await.map(|copy| copy.collections).unwrap_or_default();
+    let mut wanted = read_collections(copy_path).await?.map(|copy| copy.collections).unwrap_or_default();
     wanted.retain(|collection| keep.contains(&collection.id));
     if wanted.is_empty() {
         return Ok(kept);
@@ -220,7 +223,7 @@ async fn keep_collections(copy_path: &str, dir_path: &str, keep: &HashSet<String
     // A file without collections: a new collections file. One that does not read is the unpack's to refuse; left alone here.
     let file = match read_text_or_null(dir_path).await? {
         None => Some(KnowledgeCollectionsFile { version: 1, ..KnowledgeCollectionsFile::default() }),
-        Some(_) => read_collections(dir_path).await,
+        Some(_) => read_collections(dir_path).await?,
     };
     let Some(mut file) = file else { return Ok(kept) };
     let mut ids: HashSet<String> = file.collections.iter().map(|collection| collection.id.clone()).collect();
@@ -242,8 +245,8 @@ async fn keep_collections(copy_path: &str, dir_path: &str, keep: &HashSet<String
 
 /// For every file entry the copy also has: its memberships in `kept_ids`, added to the entry in the new directory.
 async fn carry_memberships(entries: EntryDirs, file_entry_ids: &IndexSet<String>, kept_ids: HashSet<String>) -> Result<()> {
-    let names = readdir(&entries.copy).await.unwrap_or_default();
-    let shared = names.iter().filter_map(|name| name.strip_suffix(".md")).filter(|id| file_entry_ids.contains(*id) && is_knowledge_entry_id(id));
+    let names = entry_file_names(&entries.copy).await?;
+    let shared = names.iter().filter_map(|name| name.strip_suffix(".md")).filter(|id| file_entry_ids.contains(*id));
     let kept_ids = Rc::new(kept_ids);
     in_batches(shared.map(str::to_owned), |id| {
         let (entries, kept_ids) = (entries.clone(), kept_ids.clone());
@@ -254,30 +257,103 @@ async fn carry_memberships(entries: EntryDirs, file_entry_ids: &IndexSet<String>
 }
 
 /// The file as this build reads it; `None` when it is not there or is not this build's to rewrite.
-async fn read_merges(path: &str) -> Option<KnowledgeConceptMergesFile> {
-    let text = read_text_or_null(path).await.ok()??;
-    parse_knowledge_concept_merges_file(&json::parse(&text).ok()?).ok()
+async fn read_merges(path: &str) -> Result<Option<KnowledgeConceptMergesFile>> {
+    let text = read_text_or_null(path).await?;
+    Ok(text.and_then(|text| parse_knowledge_concept_merges_file(&json::parse(&text).ok()?).ok()))
 }
 
-/// The copy's undone merges kept undone: its rejections the file lacks are added, and the file's merges one of them forbids (two of the merge's
-/// concepts in one rejection, as `search/concept_merges.rs` reads them) are dropped, so they are not applied again.
-async fn keep_undone_merges(copy_path: &str, dir_path: &str) -> Result<()> {
-    let mut rejected = read_merges(copy_path).await.map(|copy| copy.rejected).unwrap_or_default();
+/// The type and name of every concept of the graph in `dir`, by id; none before its first link.
+async fn read_concepts(appdir: &str, dir: &str) -> Result<IndexMap<String, (String, String)>> {
+    let mut concepts = IndexMap::new();
+    let Some(state) = read_text_or_null(&knowledge_state_path(appdir, Some(dir))).await? else { return Ok(concepts) };
+    let (KnowledgeLinkingStateRead::Current { state } | KnowledgeLinkingStateRead::Newer { state, .. }) = read_knowledge_linking_state(&json::parse(&state)?)?;
+    let Some(session) = state.session else { return Ok(concepts) };
+    let nodes = read_text_or_null(&mykg_session_paths(&knowledge_mykg_dir(appdir, Some(dir)), &session).nodes).await?;
+    for line in nodes.iter().flat_map(|nodes| nodes.split('\n')) {
+        let Ok(node) = json::parse(line) else { continue };
+        let (Some(id), Some(r#type)) = (node["id"].as_str(), node["type"].as_str()) else { continue };
+        if !concepts.contains_key(id) {
+            let name = attribute_text(&node["attributes"]["name"]).unwrap_or_else(|| id.to_owned());
+            concepts.insert(id.to_owned(), (r#type.to_owned(), name));
+        }
+    }
+    Ok(concepts)
+}
+
+/// The copy's undone merges. One stored without its concepts' names (an older build's) gets them from the copy's graph or checks, which the
+/// update replaces: only the names find the concepts again under other ids.
+async fn read_undone_merges(appdir: &str, copy_dir: &str) -> Result<Vec<KnowledgeConceptMergeRejection>> {
+    let Some(copy) = read_merges(&knowledge_concept_merges_path(appdir, Some(copy_dir))).await? else { return Ok(Vec::new()) };
+    let mut rejected = copy.rejected;
+    let name_at = |rejection: &KnowledgeConceptMergeRejection, i: usize| rejection.names.as_ref()?.get(i).filter(|name| !name.is_empty()).cloned();
+    if rejected.iter().all(|rejection| (0..rejection.concepts.len()).all(|i| name_at(rejection, i).is_some())) {
+        return Ok(rejected);
+    }
+    let mut name_of: HashMap<String, String> = copy.checks.into_iter().flat_map(|check| [(check.a, check.name_a), (check.b, check.name_b)]).collect();
+    name_of.extend(read_concepts(appdir, copy_dir).await?.into_iter().map(|(id, (_, name))| (id, name)));
+    for rejection in &mut rejected {
+        let names = rejection.concepts.iter().enumerate().map(|(i, id)| name_at(rejection, i).or_else(|| name_of.get(id).cloned()).unwrap_or_default());
+        let names: Vec<String> = names.collect();
+        if names.iter().any(|name| !name.is_empty()) {
+            rejection.names = Some(names);
+        }
+    }
+    Ok(rejected)
+}
+
+/// The copy's undone merges kept undone: its rejections the file lacks are added, those the file has without their concepts' names get the
+/// copy's, and the file's merges one of them forbids (two of the merge's concepts in one rejection, one whose id the file's graph lacks found
+/// by its name, as `search/concept_merges.rs` reads them) are dropped, so they are not applied again.
+async fn keep_undone_merges(appdir: &str, copy_dir: &str, dir: &str) -> Result<()> {
+    let dir_path = &knowledge_concept_merges_path(appdir, Some(dir));
+    let mut rejected = read_undone_merges(appdir, copy_dir).await?;
     if rejected.is_empty() {
         return Ok(());
     }
     let exists = read_text_or_null(dir_path).await?.is_some();
-    let file = if exists { read_merges(dir_path).await } else { Some(empty_knowledge_concept_merges_file()) };
+    let file = if exists { read_merges(dir_path).await? } else { Some(empty_knowledge_concept_merges_file()) };
     // A file a newer build wrote is not this build's to rewrite (the daemon then applies no merges).
     let Some(mut file) = file else { return Ok(()) };
     let merges_before = file.merges.len();
+    let named = merges_before > 0 && rejected.iter().any(|rejection| rejection.names.iter().flatten().any(|name| !name.is_empty()));
+    let in_file = if named { read_concepts(appdir, dir).await? } else { IndexMap::new() };
+    let mut ids_of_key: HashMap<String, Vec<&str>> = HashMap::new();
+    for (id, (r#type, name)) in &in_file {
+        ids_of_key.entry(concept_name_key(r#type, name)).or_default().push(id);
+    }
+    // Per undone concept, the ids it has in the file's graph (concepts that share its name all stand for it).
+    let mut undone: Vec<Vec<Vec<&str>>> = Vec::new();
+    for rejection in &rejected {
+        let names = rejection.names.iter().flatten().map(String::as_str).chain(std::iter::repeat(""));
+        let ids_of = |(id, name): (&'_ String, &str)| {
+            let known = name.is_empty() || in_file.contains_key(id);
+            let found = if known { None } else { ids_of_key.get(&concept_name_key(&rejection.r#type, name)) };
+            found.cloned()
+        };
+        undone.push(rejection.concepts.iter().zip(names).map(|(id, name)| ids_of((id, name)).unwrap_or_else(|| vec![id.as_str()])).collect());
+    }
     file.merges.retain(|merge| {
-        let concepts: HashSet<&String> = std::iter::once(&merge.into).chain(&merge.merged).collect();
-        !rejected.iter().any(|rejection| concepts.iter().filter(|concept| rejection.concepts.contains(**concept)).count() >= 2)
+        let concepts: HashSet<&str> = std::iter::once(&merge.into).chain(&merge.merged).map(String::as_str).collect();
+        !undone.iter().any(|rejection| {
+            let held: Vec<Vec<&str>> = rejection.iter().map(|ids| ids.iter().copied().filter(|id| concepts.contains(id)).collect()).collect();
+            held.iter().enumerate().any(|(i, ids)| held[i + 1..].iter().flatten().any(|other| ids.iter().any(|id| id != other)))
+        })
     });
+    let mut filled = false;
+    for rejection in &mut file.rejected {
+        let Some(own) = rejected.iter().find(|own| own.id == rejection.id) else { continue };
+        let copied = |id: &String| own.names.as_ref()?.get(own.concepts.iter().position(|concept| concept == id)?).cloned();
+        let name_at = |i: usize| rejection.names.as_ref()?.get(i).filter(|name| !name.is_empty()).cloned();
+        let names = rejection.concepts.iter().enumerate().map(|(i, id)| name_at(i).or_else(|| copied(id)).unwrap_or_default());
+        let names: Vec<String> = names.collect();
+        if (0..names.len()).any(|i| name_at(i).unwrap_or_default() != names[i]) {
+            filled = true;
+            rejection.names = Some(names);
+        }
+    }
     let known: HashSet<&String> = file.rejected.iter().map(|rejection| &rejection.id).collect();
     rejected.retain(|rejection| !known.contains(&rejection.id));
-    if rejected.is_empty() && file.merges.len() == merges_before {
+    if rejected.is_empty() && !filled && file.merges.len() == merges_before {
         return Ok(());
     }
     file.rejected.extend(rejected);

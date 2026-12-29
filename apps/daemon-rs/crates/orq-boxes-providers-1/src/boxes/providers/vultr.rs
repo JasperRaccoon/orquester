@@ -12,12 +12,12 @@
 //!   "boot" startup script once at first boot (`C:\image\firstboot.cmd`, as
 //!   Administrator); the script created for the box is a cmd/PowerShell
 //!   polyglot that runs `powershell_script`, and is deleted with the box.
-use super::gpu_common::object;
-use super::http::{ProviderMethod, ProviderRequest, provider_request};
+use super::gpu_common::{gone, iso_time, object, present, shown};
+use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_delete, provider_request};
 use super::price_tables::{VULTR_WINDOWS_LICENCE_USD_PER_VCPU_MONTH, monthly_to_hourly, round_usd};
 use super::vm_common::{
-    BOX_TAG_KEY, assert_kind, base64, instance_ref, is_managed_name, is_not_found, is_windows_kind, iso_or_null, items, managed_box_id, mb_to_gb,
-    number, present, read, ref_string, require_credential, shown, sort_sizes, spread, text, validate_with,
+    BOX_TAG_KEY, assert_kind, base64, box_id_from_tags, box_tags, is_managed_name, is_windows_kind, items, managed_box_id, mb_to_gb, number, read,
+    ref_string, require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -57,10 +57,9 @@ async fn list_all(credentials: &ProviderCredentials, path: &str, key: &str, opti
     let mut items = Vec::new();
     let mut cursor = String::new();
     loop {
-        let separator = if path.contains('?') { "&" } else { "?" };
         let after = if cursor.is_empty() { String::new() } else { format!("&cursor={}", encode_uri_component(&cursor)) };
         let request = ProviderRequest {
-            url: format!("{API}{path}{separator}per_page={PAGE_SIZE}{after}"),
+            url: format!("{API}{path}?per_page={PAGE_SIZE}{after}"),
             headers: headers(credentials)?,
             ..Default::default()
         };
@@ -172,15 +171,7 @@ pub fn vultr_windows_boot_script(bootstrap: &BoxBootstrap) -> String {
 }
 
 async fn delete_startup_script(credentials: &ProviderCredentials, script_id: &str, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/startup-scripts/{}", encode_uri_component(script_id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/startup-scripts/{}", encode_uri_component(script_id)), headers(credentials)?, options).await
 }
 
 async fn resolve_os_id(credentials: &ProviderCredentials, request: &ProviderCreateRequest, options: &ProviderCallOptions) -> Result<Option<Value>> {
@@ -194,15 +185,6 @@ async fn resolve_os_id(credentials: &ProviderCredentials, request: &ProviderCrea
         Some(found) => Ok(found.get("id").cloned()),
         None => Err(Error::new(format!("{PROVIDER}: no OS image named {wanted}"))),
     }
-}
-
-fn tags_for(request: &ProviderCreateRequest) -> Vec<String> {
-    std::iter::once(BOX_TAG_KEY.to_owned()).chain(request.tags.iter().map(|(key, value)| format!("{key}={value}"))).collect()
-}
-
-fn box_id_from_tags(tags: Option<&Value>) -> Option<&str> {
-    let tags = tags?.as_array()?;
-    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix('='))
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -346,7 +328,7 @@ impl BoxProviderAdapter for VultrAdapter {
             ("os_id", os_id),
             ("label", Some(json!(request.name))),
             ("hostname", Some(json!(if windows { rt::str16::slice(&request.name, 0, 15) } else { request.name.as_str().into() }))),
-            ("tags", Some(json!(tags_for(request)))),
+            ("tags", Some(json!(box_tags(&request.tags, '=')))),
             ("enable_ipv6", Some(json!(true))),
             ("backups", Some(json!("disabled"))),
             ("activation_email", Some(json!(false))),
@@ -383,7 +365,7 @@ impl BoxProviderAdapter for VultrAdapter {
 
         let password = instance.as_ref().and_then(|instance| instance.get("default_password")).and_then(Value::as_str);
         Ok(ProviderCreateResult {
-            ref_: instance_ref([("instanceId", read(instance.as_ref(), &["id"])?.cloned()), ("startupScriptId", script_id)]),
+            ref_: object([("instanceId", read(instance.as_ref(), &["id"])?.cloned()), ("startupScriptId", script_id)]),
             hourly_usd: plan.map(|plan| plan_hourly(&plan, windows)),
             // Linux root passwords are dropped (no one logs in); the Windows Administrator password is kept on the host.
             windows_password: password.filter(|password| windows && !password.is_empty()).map(str::to_owned),
@@ -418,26 +400,14 @@ impl BoxProviderAdapter for VultrAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The instance no longer exists in Vultr".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_not_found(&error) => Ok(gone("The instance no longer exists in Vultr")),
             status => status,
         }
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
         let instance_id = ref_string(PROVIDER, ref_, "instanceId")?;
-        let request = ProviderRequest {
-            method: Some(ProviderMethod::Delete),
-            url: format!("{API}/instances/{}", encode_uri_component(&instance_id)),
-            headers: headers(credentials)?,
-            ok_statuses: vec![404],
-            ..Default::default()
-        };
-        provider_request(PROVIDER, request, options).await?;
+        provider_delete(PROVIDER, format!("{API}/instances/{}", encode_uri_component(&instance_id)), headers(credentials)?, options).await?;
         if let Some(script_id) = ref_.get("startupScriptId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
             delete_startup_script(credentials, script_id, options).await?;
         }
@@ -464,10 +434,10 @@ impl BoxProviderAdapter for VultrAdapter {
             }
             let script_id = script_by_name.get(&label).cloned().flatten();
             managed.push(ProviderManagedInstance {
-                ref_: instance_ref([("instanceId", instance.get("id").cloned()), ("startupScriptId", script_id)]),
-                box_id: managed_box_id(box_id_from_tags(instance.get("tags")), &label),
+                ref_: object([("instanceId", instance.get("id").cloned()), ("startupScriptId", script_id)]),
+                box_id: managed_box_id(box_id_from_tags(instance.get("tags"), '='), &label),
                 name: label,
-                created_at: iso_or_null(instance.get("date_created"))?,
+                created_at: iso_time(instance.get("date_created"))?,
                 state: map_state(instance),
             });
         }

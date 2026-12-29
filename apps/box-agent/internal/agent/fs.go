@@ -84,10 +84,17 @@ func handleFsReaddir(_ context.Context, _ *Agent, _ *Link, raw json.RawMessage) 
 	out := make([]wire.FsDirEntry, 0, len(entries))
 	for _, entry := range entries {
 		item := wire.FsDirEntry{Name: entry.Name(), Kind: kindOf(entry.Type())}
-		if info, err := entry.Info(); err == nil {
+		info, err := entry.Info()
+		switch {
+		case err == nil:
 			item.Size = info.Size()
 			item.MtimeMs = mtimeMs(info)
 			item.Kind = kindOf(info.Mode())
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		default:
+			// One entry (a dead mount, a dir that may not be entered) never hides the others.
+			item.Closed = true
 		}
 		out = append(out, item)
 	}
@@ -122,11 +129,9 @@ func handleFsMkdir(_ context.Context, a *Agent, _ *Link, raw json.RawMessage) (a
 		mode = os.FileMode(*p.Mode) & os.ModePerm
 	}
 	if p.Recursive != nil && *p.Recursive {
-		err = os.MkdirAll(p.Path, mode)
-	} else {
-		err = os.Mkdir(p.Path, mode)
+		return nil, a.ensurePath(p.Path, mode)
 	}
-	if err != nil {
+	if err := os.Mkdir(p.Path, mode); err != nil {
 		return nil, err
 	}
 	return nil, a.giveToWorkUser(p.Path)
@@ -143,7 +148,40 @@ func handleFsRename(_ context.Context, _ *Agent, _ *Link, raw json.RawMessage) (
 	if err := requireAbs(p.To); err != nil {
 		return nil, err
 	}
+	if p.NoReplace != nil && *p.NoReplace {
+		return nil, renameNoReplace(p.From, p.To)
+	}
 	return nil, os.Rename(p.From, p.To)
+}
+
+// renameNoReplace moves the file `from` to `to` and fails with ErrExist when
+// anything is there, a dangling symlink included. A hard link takes the name
+// atomically; where links are refused, an exclusive create claims it first.
+func renameNoReplace(from, to string) error {
+	err := os.Link(from, to)
+	if err == nil {
+		_ = os.Remove(from)
+		return nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return claimAndRename(from, to)
+}
+
+// claimAndRename is renameNoReplace without hard links. A failed rename takes
+// the claimed name back.
+func claimAndRename(from, to string) error {
+	claim, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_ = claim.Close()
+	if err := os.Rename(from, to); err != nil {
+		_ = os.Remove(to)
+		return err
+	}
+	return nil
 }
 
 func handleFsRm(_ context.Context, _ *Agent, _ *Link, raw json.RawMessage) (any, error) {
@@ -183,7 +221,18 @@ func handleFsChmod(_ context.Context, _ *Agent, _ *Link, raw json.RawMessage) (a
 	if err := requireAbs(p.Path); err != nil {
 		return nil, err
 	}
-	return nil, os.Chmod(p.Path, os.FileMode(p.Mode)&(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky))
+	mode := os.FileMode(p.Mode) & os.ModePerm
+	// Go keeps the special bits elsewhere than the Unix mode the wire carries.
+	if p.Mode&0o4000 != 0 {
+		mode |= os.ModeSetuid
+	}
+	if p.Mode&0o2000 != 0 {
+		mode |= os.ModeSetgid
+	}
+	if p.Mode&0o1000 != 0 {
+		mode |= os.ModeSticky
+	}
+	return nil, os.Chmod(p.Path, mode)
 }
 
 func handleFsSymlink(_ context.Context, a *Agent, _ *Link, raw json.RawMessage) (any, error) {

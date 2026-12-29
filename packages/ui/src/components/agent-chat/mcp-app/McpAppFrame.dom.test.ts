@@ -10,72 +10,39 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { McpAppReference } from "@orquester/api/agent-chat";
 
+import { installDom } from "../../../testing/dom";
 import { OrquesterProvider, type OrquesterProviderProps } from "../../../context/orquester-context";
 import { releaseThreadStore, retainThreadStore } from "../../../lib/agent-chat/store";
+import { inertTransport } from "../../../lib/agent-chat/test-helpers";
 import type { AgentChatTransport } from "../../../lib/agent-chat/transport";
 import { McpAppFrame } from "./McpAppFrame";
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator", "KeyboardEvent", "getComputedStyle"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-const unused = async (): Promise<never> => {
-  throw new Error("Unexpected transport request");
-};
-const transport: AgentChatTransport = {
-  stream: () => ({ lastSeq: 0, hostInstanceId: null, resetCursor() {}, retry() {}, close() {} }),
-  command: unused,
-  switchAccount: unused,
-  switchProfile: unused,
-  read: unused,
-  readItem: unused,
-  readHistory: unused,
-  search: unused,
-  turnDiff: unused,
-  providers: unused,
-  refreshProvider: unused,
-  upload: unused,
-  fetchAttachment: unused
-};
-
 const SESSION = "mcp-frame-session";
 
-before(() => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "https://orq.example.com/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value:
-        name === "getComputedStyle"
-          ? dom.window.getComputedStyle.bind(dom.window)
-          : (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  retainThreadStore(SESSION, { transport });
-});
+after(() => releaseThreadStore(SESSION));
+const dom = installDom({ url: "https://orq.example.com/" });
 
-after(() => {
-  releaseThreadStore(SESSION);
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
+const transport: AgentChatTransport = {
+  ...inertTransport,
+  stream: () => ({ lastSeq: 0, hostInstanceId: null, retry() {}, close() {} })
+};
+
+before(() => retainThreadStore(SESSION, { transport }));
 
 /** A fake client: every call is logged under its label. */
 function fakeApi(label: string, calls: string[]) {
   return {
     connection: { endpoint: "https://orq.example.com" },
-    agentChat: transport,
+    agentChat: {
+      ...transport,
+      readItem: async () => {
+        calls.push(`${label}:item`);
+        return { item: { kind: "activity", payload: {} } };
+      }
+    },
     agentVisualUrl: async () => {
       calls.push(`${label}:mint`);
       return { src: "https://orq.example.com/api/agent-visuals/s/x-html?sig=1", expiresAt: Date.now() + 3_600_000 };
@@ -85,10 +52,6 @@ function fakeApi(label: string, calls: string[]) {
       if (operation === "tool-info") return { tool: { name: "show" }, modelContext: false, callable: true, readOnly: true };
       if (operation === "read-resource") return { contents: [] };
       return {};
-    },
-    agentChatItem: async () => {
-      calls.push(`${label}:item`);
-      return { item: { kind: "activity", payload: {} } };
     }
   };
 }

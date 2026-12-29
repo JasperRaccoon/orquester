@@ -1,17 +1,17 @@
 /**
- * The decision in a block on the run canvas (spec 2026-11-10 §6.4): a click in
+ * The decision in a block on the run canvas: a click in
  * it is the decision's, never the block's (it neither selects nor opens it);
  * on a phone the block shows a 40 px "Decide" row that opens the whole card
  * in a bottom sheet.
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
-import type { WorkflowGateState } from "@orquester/api";
+import { gate } from "../../../lib/workflows/testing";
+import { installDom, matchMediaStub } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -20,26 +20,9 @@ let PhoneLayoutContext: typeof import("../phone/phone-context").PhoneLayoutConte
 let OrquesterProvider: typeof import("../../../context/orquester-context").OrquesterProvider;
 let store: typeof import("../../../lib/workflows/store");
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({}, { matchMedia: matchMediaStub() });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = () => ({
-    matches: false,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   slot = await import("./GateNodeSlot");
@@ -47,33 +30,6 @@ before(async () => {
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   store = await import("../../../lib/workflows/store");
 });
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
-
-const gate: WorkflowGateState = {
-  gateId: "g1",
-  runId: "r1",
-  workflowId: "wf-1",
-  nodeId: "Gate",
-  nodeName: "Gate",
-  source: "gate",
-  question: "Deploy v2?",
-  choices: [
-    { id: "approve", label: "Approve", color: "primary", comment: "none" },
-    { id: "reject", label: "Reject", color: "danger", comment: "optional" }
-  ],
-  decider: { kind: "human", label: "you" },
-  phase: "person",
-  openedAt: "2026-11-10T09:55:00.000Z",
-  escalated: false
-};
 
 let mount: HTMLDivElement;
 let root: Root;
@@ -123,7 +79,7 @@ function click(target: Element, type = "click"): void {
 
 beforeEach(() => {
   store.resetWorkflows();
-  store.workflowsStore.setState({ gates: { r1: { g1: gate } } });
+  store.workflowsStore.setState({ gates: { r1: { g1: gate({ openedAt: "2026-11-10T09:55:00.000Z" }) } } });
   mount = dom.window.document.createElement("div");
   dom.window.document.body.replaceChildren(mount);
   root = createRoot(mount);

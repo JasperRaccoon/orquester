@@ -1,5 +1,5 @@
 /**
- * The Devices fleet view's pure logic (devices phase 2 §2.9): which hosts and leases show and in
+ * The Devices fleet view's pure logic: which hosts and leases show and in
  * what order, how a host's kind and status read, what a host and a lease cost so far, the pool
  * header's numbers, and the hub path a lease's thumbnail is polled from. No React, no store.
  *
@@ -187,13 +187,13 @@ export function msSince(iso: string | null | undefined, now: number): number {
   return Number.isNaN(at) ? 0 : Math.max(0, now - at);
 }
 
-/** An uptime: "<1m", "42m", "3h 5m", "2d 4h". */
+/** An uptime: "<1m", "42m", "3h 05m", "2d 4h". */
 export function formatUptime(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return "<1m";
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${minutes % 60}m`;
+  if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
   return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
@@ -249,7 +249,7 @@ export function costSharers(leases: readonly Pick<DeviceLeaseSummary, "state">[]
 // The pool header
 // ---------------------------------------------------------------------------
 
-const PLACEMENT_LABELS: Readonly<Record<DevicePlacementMode, string>> = {
+export const PLACEMENT_LABELS: Readonly<Record<DevicePlacementMode, string>> = {
   "local-only": "This host only",
   "prefer-local": "This host first",
   "pool-only": "Pool only"

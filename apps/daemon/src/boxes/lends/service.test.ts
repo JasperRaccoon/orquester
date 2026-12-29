@@ -11,11 +11,13 @@ import { test } from "node:test";
 
 import { parseAgentAccounts, parseStoredAccountLends } from "@orquester/config";
 
+import { write as plant } from "../../fs-testing.ts";
 import { storedBox } from "../broker/testing.ts";
 import { hasActiveLend } from "./service.ts";
 import { chat, claudeLogin, codexLogin, BOX, HOUR, ID_TOKEN_MARKER, lendWorld, MIN, NOW, REFRESH_MARKER, sessionRow, type LendWorld } from "./testing.ts";
 
 const CLAUDE = "11111111-1111-4111-8111-111111111111";
+const OTHER_CLAUDE = "44444444-4444-4444-8444-444444444444";
 const CODEX = "22222222-2222-4222-8222-222222222222";
 
 async function world(t: Parameters<typeof lendWorld>[0], box: Parameters<typeof lendWorld>[1] = {}): Promise<LendWorld> {
@@ -33,6 +35,22 @@ const vmToken = async (w: LendWorld): Promise<unknown> => JSON.parse((await w.re
 const lentRow = (w: LendWorld, id = CLAUDE) => w.registry.summary(BOX)?.lentAccounts?.find((lent) => lent.accountId === id);
 const storedLends = (w: LendWorld) => parseStoredAccountLends(w.registry.get(BOX)?.accountLends);
 const indexOnVm = async (w: LendWorld) => parseAgentAccounts(JSON.parse((await w.readVm(w.vmIndexPath))!));
+
+/** A refresh that waits for `finish` before it writes the login `label`; `refreshing` resolves when it was started. */
+function heldRefresh(w: LendWorld, label: string): { refreshing: Promise<void>; finish: () => void } {
+  let finishRefresh: () => void = () => undefined;
+  const refreshing = new Promise<void>((asked) => {
+    w.refreshImpl = (agent, id) =>
+      new Promise((resolve) => {
+        finishRefresh = () => {
+          w.files.write(w.hostPath(agent as "claude", id), claudeLogin(label, Date.now() + 8 * HOUR));
+          resolve("refreshed");
+        };
+        asked();
+      });
+  });
+  return { refreshing, finish: () => finishRefresh() };
+}
 
 async function allFiles(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true, recursive: true });
@@ -358,17 +376,7 @@ test("a renewal racing an end writes nothing after the cleanup", async (t) => {
   w.files.texts.set(w.hostPath("claude", CLAUDE), claudeLogin("short", NOW + 2 * HOUR));
   const { lent } = await w.lends.lend(chat("chat-1"), BOX, LEND_CLAUDE);
 
-  let finishRefresh: () => void = () => undefined;
-  const refreshing = new Promise<void>((asked) => {
-    w.refreshImpl = (agent, id) =>
-      new Promise((resolve) => {
-        finishRefresh = () => {
-          w.files.write(w.hostPath(agent as "claude", id), claudeLogin("too-late", Date.now() + 8 * HOUR));
-          resolve("refreshed");
-        };
-        asked();
-      });
-  });
+  const { refreshing, finish } = heldRefresh(w, "too-late");
   t.mock.timers.tick(90 * MIN + 1);
   await refreshing;
 
@@ -380,7 +388,7 @@ test("a renewal racing an end writes nothing after the cleanup", async (t) => {
   };
   const ending = w.lends.endOne(chat("chat-1"), BOX, lent[0]!.id);
   await once(w.store.events, "changed");
-  finishRefresh();
+  finish();
   await ending;
   await w.lends.settled();
   assert.ok(!written.includes(w.vmPath("claude", CLAUDE)), "the new token was never written");
@@ -530,6 +538,21 @@ test("a machine released to its owner stays up, so its lent logins are removed",
   assert.deepEqual(storedLends(w), []);
 });
 
+test("a login kept for a live chat goes when its machine is released, with no session changing", async (t) => {
+  const w = await world(t, { provider: "byo" });
+  w.sessions.push(sessionRow(CLAUDE));
+  const { lent } = await w.lends.lend(chat("chat-1"), BOX, LEND_CLAUDE);
+  await w.lends.endOne(chat("chat-1"), BOX, lent[0]!.id);
+  assert.notEqual(await w.readVm(w.vmPath("claude", CLAUDE)), null);
+  await w.store.update(BOX, (record) => {
+    record.purpose = "machine";
+    record.project = null;
+  });
+  await w.lends.settled();
+  assert.equal(await w.readVm(w.vmPath("claude", CLAUDE)), null);
+  assert.deepEqual(storedLends(w), []);
+});
+
 test("unknown fields survive every rewrite, and a lend of an unknown agent is ignored, not crashed on", async (t) => {
   const w = await world(t);
   const future = { id: "future", accountId: "gem-1", agent: "gemini", label: "g", createdAt: new Date(NOW).toISOString(), expiresAt: new Date(NOW - HOUR).toISOString(), futureField: "kept" };
@@ -649,11 +672,6 @@ const REAL_INDEX = `${JSON.stringify({ accounts: [{ id: CLAUDE, agent: "claude",
 const realClaude = JSON.stringify({ claudeAiOauth: { accessToken: "real", refreshToken: REFRESH_MARKER } });
 const realCodex = JSON.stringify({ tokens: { access_token: "real", refresh_token: REFRESH_MARKER } });
 
-async function plant(path: string, content: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, content);
-}
-
 test("a real index or login refuses the preview and the lend, and is left byte for byte", async (t) => {
   const refused = (error: Error & { code: string }, path: string): boolean => error.code === "LEND_APPDIR_IN_USE" && error.message.includes(path);
   for (const [describe, file, content] of [
@@ -739,6 +757,20 @@ test("a symlink at a login's path is not ours: refused, its target untouched", a
   await symlink(target, w.vmPath("claude", CLAUDE));
   await assert.rejects(w.lends.lend(chat("chat-1"), BOX, LEND_CLAUDE), { code: "LEND_APPDIR_IN_USE" });
   assert.equal(await readFile(target, "utf8"), realClaude);
+});
+
+test("a file that outgrows the size limit after it was checked is not ours: read no further, and refused", async (t) => {
+  const w = await world(t);
+  const path = w.vmPath("claude", CLAUDE);
+  const grown = STALE_LOGIN + " ".repeat(1024 * 1024);
+  await plant(path, grown);
+  const request = w.connection.request.bind(w.connection);
+  w.connection.request = async (method, params, options) => {
+    const result = await request(method, params, options);
+    return method === "fs.stat" && (params as { path: string }).path === path ? { ...(result as object), size: STALE_LOGIN.length } as typeof result : result;
+  };
+  await assert.rejects(w.lends.lend(chat("chat-1"), BOX, LEND_CLAUDE), { code: "LEND_APPDIR_IN_USE" });
+  assert.equal(await w.readVm(path), grown);
 });
 
 test("a real login that appears during a lend is never overwritten or removed: the lend says why and stops asking", async (t) => {
@@ -922,6 +954,25 @@ test("a token of unknown expiry: the file is rewritten before the hour it claims
   assert.equal(w.refreshCalls.length, 0);
 });
 
+test("a token of unknown expiry whose planned rewrite fails is written again by the retry", async (t) => {
+  const w = await world(t);
+  w.hostLocal.add(CLAUDE);
+  w.files.texts.set(w.hostPath("claude", CLAUDE), JSON.stringify({ claudeAiOauth: { accessToken: "no-expiry", refreshToken: REFRESH_MARKER } }));
+  await w.lends.lend(chat("chat-1"), BOX, { ...LEND_CLAUDE, minutes: 1440 });
+  const write = w.connection.writeFile;
+  w.connection.writeFile = async () => {
+    throw new Error("disk full");
+  };
+  t.mock.timers.tick(30 * MIN);
+  await w.lends.settled();
+  assert.equal(lentRow(w)?.status, "renewal-failing");
+  w.connection.writeFile = write;
+  t.mock.timers.tick(MIN);
+  await w.lends.settled();
+  assert.equal(lentRow(w)?.status, "active");
+  assert.equal(JSON.parse((await w.readVm(w.vmPath("claude", CLAUDE)))!).claudeAiOauth.expiresAt, NOW + 31 * MIN + HOUR);
+});
+
 test("the old deadline firing does not end a lend whose end time moved", async (t) => {
   const w = await world(t);
   const { lent } = await w.lends.lend(chat("chat-1"), BOX, { ...LEND_CLAUDE, minutes: 60 });
@@ -938,20 +989,48 @@ test("the old deadline firing does not end a lend whose end time moved", async (
   assert.deepEqual(storedLends(w), []);
 });
 
+test("a time limit reached while a call that extends the lend still installs: the new end time holds, or the old one when the call fails", async (t) => {
+  for (const succeeds of [true, false]) {
+    await t.test(succeeds ? "succeeds" : "fails", async (t) => {
+      const w = await world(t);
+      w.addAccount("claude", OTHER_CLAUDE, "cy@example.com", NOW + 8 * HOUR);
+      const first = await w.lends.lend(chat("chat-1"), BOX, { ...LEND_CLAUDE, minutes: 60 });
+      // The new account's token needs a refresh, which is still running when the old limit comes.
+      w.files.texts.set(w.hostPath("claude", OTHER_CLAUDE), claudeLogin("short", NOW + 10 * MIN));
+      const { refreshing, finish } = heldRefresh(w, "fresh");
+      t.mock.timers.tick(59 * MIN + 30_000);
+      await w.lends.settled();
+      const lending = w.lends.lend(chat("chat-1"), BOX, { ...LEND_CLAUDE, accounts: [...LEND_CLAUDE.accounts, { agent: "claude", accountId: OTHER_CLAUDE }], minutes: 120 });
+      await refreshing;
+      t.mock.timers.tick(MIN);
+      if (!succeeds) {
+        const write = w.connection.writeFile.bind(w.connection);
+        w.connection.writeFile = async (path, data, options) => {
+          if (path === w.vmPath("claude", OTHER_CLAUDE)) throw new Error("disk full");
+          return write(path, data, options);
+        };
+      }
+      finish();
+      if (succeeds) {
+        const { lent } = await lending;
+        assert.equal(lent.length, 2);
+        assert.equal(lent.find((lend) => lend.id === first.lent[0]!.id)?.expiresAt, new Date(NOW + 59 * MIN + 30_000 + 120 * MIN).toISOString());
+        assert.equal(await vmToken(w), `${CLAUDE}-access`);
+        return;
+      }
+      await assert.rejects(lending, { code: "LEND_INSTALL_FAILED" });
+      t.mock.timers.tick(0);
+      await w.lends.settled();
+      assert.equal(await w.readVm(w.vmPath("claude", CLAUDE)), null);
+      assert.deepEqual(storedLends(w), []);
+    });
+  }
+});
+
 test("two lends of one account at once: the second waits for the first's install and answers with the login there", async (t) => {
   const w = await world(t);
   w.files.texts.set(w.hostPath("claude", CLAUDE), claudeLogin("short", NOW + 10 * MIN));
-  let finishRefresh: () => void = () => undefined;
-  const refreshing = new Promise<void>((asked) => {
-    w.refreshImpl = (agent, id) =>
-      new Promise((resolve) => {
-        finishRefresh = () => {
-          w.files.write(w.hostPath(agent as "claude", id), claudeLogin("fresh", Date.now() + 8 * HOUR));
-          resolve("refreshed");
-        };
-        asked();
-      });
-  });
+  const { refreshing, finish } = heldRefresh(w, "fresh");
   let reads = 0;
   w.enabled = {
     get value() {
@@ -965,7 +1044,7 @@ test("two lends of one account at once: the second waits for the first's install
   const second = w.lends.lend(chat("chat-1"), BOX, { ...LEND_CLAUDE, minutes: 300 });
   await Promise.resolve();
   assert.equal(reads, 0, "the second call starts nothing while the first installs");
-  finishRefresh();
+  finish();
   const [installed, repeated] = await Promise.all([first, second]);
   assert.equal(repeated.lent[0]?.id, installed.lent[0]?.id);
   assert.equal(repeated.lent[0]?.status, "active");
@@ -977,22 +1056,12 @@ test("two lends of one account at once: the second waits for the first's install
 test("a lend in flight across stop writes nothing after it and leaves no watcher; the next start cleans up", async (t) => {
   const w = await world(t);
   w.files.texts.set(w.hostPath("claude", CLAUDE), claudeLogin("short", NOW + 10 * MIN));
-  let finishRefresh: () => void = () => undefined;
-  const refreshing = new Promise<void>((asked) => {
-    w.refreshImpl = (agent, id) =>
-      new Promise((resolve) => {
-        finishRefresh = () => {
-          w.files.write(w.hostPath(agent as "claude", id), claudeLogin("late", Date.now() + 8 * HOUR));
-          resolve("refreshed");
-        };
-        asked();
-      });
-  });
+  const { refreshing, finish } = heldRefresh(w, "late");
   const lending = w.lends.lend(chat("chat-1"), BOX, LEND_CLAUDE);
   const failed = assert.rejects(lending);
   await refreshing;
   const stopping = w.lends.stop();
-  finishRefresh();
+  finish();
   await stopping;
   await failed;
   assert.equal(await w.readVm(w.vmPath("claude", CLAUDE)), null);

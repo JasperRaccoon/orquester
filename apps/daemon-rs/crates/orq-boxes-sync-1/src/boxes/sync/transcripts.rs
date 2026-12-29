@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/sync/transcripts.ts
 //!
-//! `BoxTranscriptSync` (spec §8.5): provider transcripts are written in the box and mirrored to the
+//! `BoxTranscriptSync`: provider transcripts are written in the box and mirrored to the
 //! host account home at the identical paths after every turn, so the host's history readers
 //! (`agent_conversations.rs`, the adapters' history code) and a later resume keep working; before
 //! a resume in a box, the session's files go into the box first.
@@ -24,7 +24,10 @@
 //!
 //! **Box paths.** A box spells the cwd as `host_to_box_path(cwd)` (Windows: `C:\orq\…`) and may record
 //! its realpath instead (macOS: `/var` → `/private/var`), so the encoded folder of each spelling is
-//! read and mapped to the host's own encoding of `cwd`; a resume pushes into each spelling.
+//! read and mapped to the host's own encoding of `cwd`; a resume pushes into each spelling. A name
+//! over 200 characters keeps the hash of the side it comes from: it cannot be computed here, and
+//! the readers match only the prefix. A pull from a box name too short to have one goes to the host
+//! folder that holds the session already, and to a computed suffix only when none does.
 //!
 //! **The box is untrusted.** Every name a box lists must be one plain path segment (`walk_box` drops
 //! the rest), a session id must be one too, and a host write lands only below the session dir's
@@ -33,9 +36,10 @@
 //!
 //! **Transfer.** `*.jsonl` files are append-only: when the host copy is a prefix of the box's
 //! (checked with a hash of that prefix computed in the box), only the new tail travels; a file
-//! that shrank or changed earlier bytes, and every other file, travels whole (streamed to a temp
-//! file + rename on the host). Unchanged files (box and host copies as last mirrored) cost a stat
-//! per side. Operations on one box run one at a time, so overlapping pulls never interleave.
+//! whose earlier bytes changed, and every other file, travels whole (streamed to a temp file +
+//! rename on the host); a `*.jsonl` shorter than the host's is skipped with a warning. Unchanged
+//! files (box and host copies as last mirrored) cost a stat per side. Operations on one box run
+//! one at a time, so overlapping pulls never interleave.
 //!
 //! **Resume.** A resume never overwrites a box copy that is ahead of the host (a turn that ran on
 //! after its pull was lost: the leftover CLI is stopped first by the agent host): a box `*.jsonl`
@@ -67,7 +71,7 @@ use super::box_fs::{
     BoxHashItem, BoxHasher, BoxProcessResult, RunBoxProcessOptions, box_path_of, box_stat, exec_box_hasher, run_box_process, walk_box, write_box_file,
 };
 use super::host_fs::{HostWriteOptions, HostWriteSource, HostWritten, host_target_below, or_absent, sha256_file, write_host_stream_atomic};
-use super::rules::{default_sync_deny_roots, is_denied_real_path, is_denied_transcript_path, is_safe_entry_name, is_safe_rel_path, is_temp_name};
+use super::rules::{default_sync_deny_roots, is_denied_real_path, is_safe_entry_name, is_safe_rel_path, is_temp_name};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -75,24 +79,19 @@ use orq_api_5::api_pkg::{
     BoxPathParams, box_methods, host_to_box_path,
 };
 use orq_boxes_1::boxes::contracts::{
-    BoxConnection, BoxConnectionExt, BoxHub, BoxReadFileOptions, BoxRequestOptions, BoxSyncAgent, BoxTranscriptSync, BoxWriteFileOptions,
+    BoxConnection, BoxConnectionExt, BoxHub, BoxReadFileOptions, BoxRequestOptions, BoxSyncAgent, BoxTranscriptRequest as TranscriptRequest,
+    BoxTranscriptSync, BoxWriteFileOptions,
 };
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::fs::{ReadStreamOptions, RmOptions, WriteFileOptions, constants, create_read_stream};
 use rt::process::{SpawnOptions, Stdio, spawn};
-use rt::promise::{Deferred, Promise};
 use rt::stream::Bytes;
-use rt::{Error, LocalBoxFuture, Result, path};
+use rt::{Deferred, Error, LocalBoxFuture, Result, path};
 use serde_json::Value;
 use std::cell::RefCell;
-use std::future::Future;
 use std::rc::{Rc, Weak};
-
-/// Whose session files are copied: `config_root` is the config root the CLI ran with (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`) and
-/// `cwd` the session's, both host paths; `session_ref` is the provider session id, `None` for a session whose id is not known yet (pull every
-/// changed file).
-pub use orq_boxes_1::boxes::contracts::BoxTranscriptRequest as TranscriptRequest;
 
 /// A host process that ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -106,8 +105,6 @@ pub struct HostRunResult {
 #[derive(Clone, Default)]
 pub struct HostRunOptions {
     pub cwd: String,
-    /// On top of the daemon's own environment.
-    pub env: Option<IndexMap<String, String>>,
     pub timeout_ms: i64,
     pub signal: Option<AbortSignal>,
 }
@@ -120,10 +117,8 @@ pub type HostRunner = Rc<dyn Fn(String, Vec<String>, HostRunOptions) -> LocalBox
 pub struct OpencodeSyncOptions {
     /// The host's `opencode` executable (the registry's resolved binary). Default `opencode`.
     pub host_command: Option<String>,
-    pub host_env: Option<IndexMap<String, String>>,
     /// The box's `opencode`. Default `opencode` (on the box PATH).
     pub box_command: Option<String>,
-    pub box_env: Option<IndexMap<String, String>>,
 }
 
 /// What a [`BoxTranscriptSyncService`] is made with.
@@ -160,6 +155,20 @@ pub fn claude_project_dir_name(cwd: &str) -> String {
 }
 
 const CLAUDE_DIR_NAME_MAX: usize = 200;
+
+/// The folder standing for `folder` on the other side, where the cwd encodes to `encoded`. A name over the limit takes `folder`'s hash; when
+/// that has none, any suffix will do (see "Box paths").
+fn claude_folder_for(encoded: &str, folder: &str) -> String {
+    if encoded.len() <= CLAUDE_DIR_NAME_MAX {
+        return encoded.to_owned();
+    }
+    let suffix = match folder.get(CLAUDE_DIR_NAME_MAX + 1..) {
+        Some(hash) => hash.to_owned(),
+        None => rt::crypto::sha256_hex(encoded)[..8].to_owned(),
+    };
+    format!("{}-{suffix}", &encoded[..CLAUDE_DIR_NAME_MAX])
+}
+
 const OPENCODE_TIMEOUT_MS: i64 = 120_000;
 
 /// The dir of a config root that every account home shares on the host.
@@ -212,14 +221,12 @@ const OPEN_EXISTING_NOFOLLOW: i64 = constants::O_RDWR | constants::O_NOFOLLOW;
 /// The default [`HostRunner`]: a child process with the daemon's environment and no stdin.
 fn default_run_host(command: String, args: Vec<String>, options: HostRunOptions) -> LocalBoxFuture<'static, Result<HostRunResult>> {
     Box::pin(async move {
-        let mut env = rt::env::all();
-        env.extend(options.env.unwrap_or_default());
         let child = spawn(
             &command,
             &args,
             SpawnOptions {
                 cwd: Some(options.cwd),
-                env: Some(env),
+                env: Some(rt::env::all()),
                 stdio: [Stdio::Ignore, Stdio::Pipe, Stdio::Pipe].into(),
                 signal: options.signal,
                 timeout: options.timeout_ms,
@@ -298,8 +305,8 @@ pub struct BoxTranscriptSyncService {
     deny_roots: Vec<String>,
     /// `<boxId>|<box file>` → both copies when the file was last mirrored or pushed.
     mirrored: RefCell<IndexMap<String, Mirrored>>,
-    /// Per box: the tail of its operation queue.
-    queues: RefCell<IndexMap<String, Promise<()>>>,
+    /// One operation at a time per box.
+    queue: KeyedQueue,
 }
 impl BoxTranscriptSyncService {
     /// Starts nothing.
@@ -310,7 +317,7 @@ impl BoxTranscriptSyncService {
             run_host: options.run_host.clone().unwrap_or_else(|| Rc::new(default_run_host)),
             deny_roots: options.deny_roots.clone().unwrap_or_else(|| default_sync_deny_roots(&options.appdir)),
             mirrored: RefCell::default(),
-            queues: RefCell::default(),
+            queue: KeyedQueue::default(),
             options,
         })
     }
@@ -330,7 +337,7 @@ impl BoxTranscriptSyncService {
         let on_box = |host_path: &str| box_path_of(&**connection, host_path);
         let link = format!("{}/{entry}", config_root_of(request));
         let Ok(target) = rt::fs::readlink(&link).await else { return Ok(()) };
-        if !path::is_absolute(&target) || path::basename(&target) != entry || is_denied_transcript_path(&target, &self.deny_roots) {
+        if !path::is_absolute(&target) || path::basename(&target) != entry || is_denied_real_path(&target, &self.deny_roots) {
             return Ok(());
         }
         let params = BoxFsStatParams { path: on_box(&link)?, follow_symlinks: Some(false) };
@@ -372,7 +379,7 @@ impl BoxTranscriptSyncService {
 
     /// `fs.rename` between two host-shaped paths.
     async fn box_rename(&self, connection: &Connection, from: &str, to: &str, signal: &AbortSignal) -> Result<()> {
-        let params = BoxFsRenameParams { from: box_path_of(&**connection, from)?, to: box_path_of(&**connection, to)? };
+        let params = BoxFsRenameParams { from: box_path_of(&**connection, from)?, to: box_path_of(&**connection, to)?, ..Default::default() };
         connection.request(box_methods::FsRename, params, aborting(signal)).await
     }
 
@@ -414,33 +421,6 @@ impl BoxTranscriptSyncService {
         connection.ok_or_else(|| Error::new("The box is not connected.").with_code("BOX_NOT_READY"))
     }
 
-    /// Run `operation` after every earlier operation on the box (failed ones included).
-    fn queued<T: Clone + 'static>(&self, box_id: &str, operation: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-        let before = self.queues.borrow().get(box_id).cloned();
-        let result = rt::spawn(async move {
-            if let Some(before) = before {
-                before.await;
-            }
-            rt::promise::after_microtasks(1).await;
-            operation.await
-        });
-        let settled = result.clone();
-        let tail = rt::spawn(async move {
-            let _ = settled.await;
-        });
-        self.queues.borrow_mut().insert(box_id.to_owned(), tail.clone());
-        let (me, box_id) = (self.me(), box_id.to_owned());
-        rt::spawn(async move {
-            tail.clone().await;
-            let mut queues = me.queues.borrow_mut();
-            if queues.get(&box_id).is_some_and(|last| last.ptr_eq(&tail)) {
-                queues.shift_remove(&box_id);
-            }
-        })
-        .detach();
-        result
-    }
-
     /// The cwd as the box may spell it: its mapped path, and its realpath in the box when different.
     async fn box_cwds(&self, connection: &Connection, cwd: &str, signal: &AbortSignal) -> Result<Vec<String>> {
         let mapped = host_to_box_path(&connection.paths(), cwd)?;
@@ -457,21 +437,29 @@ impl BoxTranscriptSyncService {
         if request.agent == BoxSyncAgent::Claude {
             let projects = format!("{root}/projects");
             let host_name = claude_project_dir_name(&request.cwd);
-            let host_names = if host_name.len() <= CLAUDE_DIR_NAME_MAX { vec![host_name.clone()] } else { self.prefix_matches(&projects, &host_name).await };
             let mut pairs = Vec::new();
+            let mut add = |host: &str, in_box: &str| pairs.push(DirPair { host: format!("{projects}/{host}"), r#box: format!("{projects}/{in_box}") });
+            let host_names = if host_name.len() <= CLAUDE_DIR_NAME_MAX {
+                vec![host_name.clone()]
+            } else if for_push {
+                self.prefix_matches(&projects, &host_name).await
+            } else {
+                Vec::new()
+            };
             for spelling in &spellings {
                 let box_name = claude_project_dir_name(spelling);
-                let box_names = if box_name.len() <= CLAUDE_DIR_NAME_MAX {
-                    vec![box_name]
-                } else if for_push {
-                    if box_name == host_name { host_names.clone() } else { Vec::new() }
+                if for_push {
+                    // A short host name does not tell which folder the box uses for a long one.
+                    if box_name.len() <= CLAUDE_DIR_NAME_MAX || host_name.len() > CLAUDE_DIR_NAME_MAX {
+                        host_names.iter().for_each(|name| add(name, &claude_folder_for(&box_name, name)));
+                    }
+                } else if box_name.len() <= CLAUDE_DIR_NAME_MAX {
+                    let holding = self.host_folder_holding(&projects, &host_name, request.session_ref.as_deref()).await?;
+                    add(&holding.unwrap_or_else(|| claude_folder_for(&host_name, &box_name)), &box_name);
                 } else {
-                    self.box_prefix_matches(connection, &projects, &box_name, signal).await?
-                };
-                for name in box_names {
-                    // The box folder maps to the host's own folder for this cwd (same name when the spelling is the host's).
-                    let host = if name == host_name || host_names.contains(&name) { &name } else { host_names.first().unwrap_or(&host_name) };
-                    pairs.push(DirPair { host: format!("{projects}/{host}"), r#box: format!("{projects}/{name}") });
+                    for name in self.box_prefix_matches(connection, &projects, &box_name, signal).await? {
+                        add(&claude_folder_for(&host_name, &name), &name);
+                    }
                 }
             }
             if let Some(session_ref) = &request.session_ref {
@@ -590,7 +578,7 @@ impl BoxTranscriptSyncService {
                 continue;
             }
             let path = format!("{host}/{session_ref}.jsonl");
-            if is_denied_transcript_path(&path, &self.deny_roots) {
+            if is_denied_real_path(&path, &self.deny_roots) {
                 continue;
             }
             let Some(local) = or_absent(rt::fs::lstat(&path).await)?.filter(|local| local.is_file()) else { continue };
@@ -633,6 +621,20 @@ impl BoxTranscriptSyncService {
         let prefix = format!("{}-", &name[..CLAUDE_DIR_NAME_MAX]);
         let entries = rt::fs::readdir(dir).await.unwrap_or_default();
         entries.into_iter().filter(|entry| entry.starts_with(&prefix)).collect()
+    }
+
+    /// For a cwd name over the limit: the host folder with that prefix holding the session, the newest transcript's when several do.
+    async fn host_folder_holding(&self, projects: &str, host_name: &str, session_ref: Option<&str>) -> Result<Option<String>> {
+        let Some(session_ref) = session_ref.filter(|_| host_name.len() > CLAUDE_DIR_NAME_MAX) else { return Ok(None) };
+        let mut newest: Option<(String, f64)> = None;
+        for name in self.prefix_matches(projects, host_name).await {
+            let local = or_absent(rt::fs::lstat(&format!("{projects}/{name}/{session_ref}.jsonl")).await)?;
+            let Some(local) = local.filter(|local| local.is_file()) else { continue };
+            if newest.as_ref().is_none_or(|(_, mtime_ms)| local.mtime_ms() > *mtime_ms) {
+                newest = Some((name, local.mtime_ms()));
+            }
+        }
+        Ok(newest.map(|(name, _)| name))
     }
 
     async fn box_prefix_matches(&self, connection: &Connection, dir: &str, name: &str, signal: &AbortSignal) -> Result<Vec<String>> {
@@ -690,7 +692,7 @@ impl BoxTranscriptSyncService {
             for entry in rt::fs::readdir_types(path).await.unwrap_or_default() {
                 let child_rel = if rel.is_empty() { entry.name.clone() } else { format!("{rel}/{}", entry.name) };
                 let child = format!("{path}/{}", entry.name);
-                if is_denied_transcript_path(&child, &self.deny_roots) || is_temp_name(&entry.name) {
+                if is_denied_real_path(&child, &self.deny_roots) || is_temp_name(&entry.name) {
                     continue;
                 }
                 // Names first: a big sessions tree costs a stat only for what may belong to the session.
@@ -762,7 +764,7 @@ impl BoxTranscriptSyncService {
                     continue;
                 }
             };
-            if is_denied_transcript_path(&target, &self.deny_roots) {
+            if is_denied_real_path(&target, &self.deny_roots) {
                 continue;
             }
             let host_size = or_absent(rt::fs::lstat(&target).await)?.filter(|local| local.is_file()).map(|local| local.size);
@@ -824,7 +826,10 @@ impl BoxTranscriptSyncService {
                     if position + length > size {
                         return Err(Error::new("the box sent more than it said"));
                     }
-                    handle.write(&chunk, Some(position)).await?;
+                    let written = handle.write(&chunk, Some(position)).await?;
+                    if written != chunk.len() {
+                        return Err(Error::new(format!("short write: {written} of {length} bytes")));
+                    }
                     position += length;
                 }
                 if position != size {
@@ -979,19 +984,18 @@ impl BoxTranscriptSyncService {
 
     /// `opencode <args>` on the host, in the session's cwd.
     async fn host_opencode(&self, request: &TranscriptRequest, args: [&str; 2], signal: &AbortSignal) -> Result<HostRunResult> {
-        let OpencodeSyncOptions { host_command, host_env, .. } = self.opencode();
-        let options = HostRunOptions { cwd: request.cwd.clone(), env: host_env, timeout_ms: OPENCODE_TIMEOUT_MS, signal: Some(signal.clone()) };
+        let host_command = self.opencode().host_command;
+        let options = HostRunOptions { cwd: request.cwd.clone(), timeout_ms: OPENCODE_TIMEOUT_MS, signal: Some(signal.clone()) };
         (self.run_host)(host_command.unwrap_or_else(|| "opencode".to_owned()), args.map(str::to_owned).to_vec(), options).await
     }
 
     /// `opencode <args>` in the box, in its spelling of the session's cwd.
     async fn box_opencode(&self, connection: &Connection, request: &TranscriptRequest, args: [&str; 2], signal: &AbortSignal) -> Result<BoxProcessResult> {
-        let OpencodeSyncOptions { box_command, box_env, .. } = self.opencode();
+        let box_command = self.opencode().box_command;
         let options = RunBoxProcessOptions {
             command: box_command.unwrap_or_else(|| "opencode".to_owned()),
             args: args.map(str::to_owned).to_vec(),
             cwd: Some(host_to_box_path(&connection.paths(), &request.cwd)?),
-            env: box_env,
             timeout_ms: OPENCODE_TIMEOUT_MS,
             ..Default::default()
         };
@@ -1004,10 +1008,10 @@ impl BoxTranscriptSyncService {
         if exported.code != Some(0) {
             return Err(Error::new(format!("opencode export failed in the box (exit {})", exit_text(exported.code))));
         }
-        Self::checked_export(&exported.stdout_bytes, session_ref)?;
+        Self::checked_export(&exported.stdout, session_ref)?;
         let tmp = path::join(&[&rt::os::tmpdir(), &format!("orq-opencode-{}.json", rt::crypto::random_uuid())]);
         let import = async || -> Result<()> {
-            rt::fs::write_file_with(&tmp, &exported.stdout_bytes, WriteFileOptions::new().mode(0o600)).await?;
+            rt::fs::write_file_with(&tmp, &exported.stdout, WriteFileOptions::new().mode(0o600)).await?;
             let imported = self.host_opencode(request, ["import", &tmp], signal).await?;
             if imported.code != Some(0) {
                 return Err(Error::new(format!("opencode import failed on the host (exit {})", exit_text(imported.code))));
@@ -1054,17 +1058,19 @@ impl BoxTranscriptSyncService {
             return self.opencode_pull(&connection, request, signal).await;
         }
         let mut files: Vec<FileToMirror> = Vec::new();
+        let mut closed: IndexSet<String> = IndexSet::new();
         let pairs = self.dir_pairs(&connection, request, signal, false).await?;
         for pair in &pairs {
             let accept = |path: &str, is_dir: bool| Self::in_session(request, &pair.r#box, path, is_dir);
             let tree = walk_box(&*connection, std::slice::from_ref(&pair.r#box), &accept, Some(signal)).await?;
+            closed.extend(tree.closed);
             for file in tree.files.into_values() {
                 let rel = file.path.get(pair.r#box.len() + 1..).unwrap_or_default().to_owned();
                 if !is_safe_rel_path(&rel) || rel.split('/').any(is_temp_name) {
                     continue;
                 }
                 let host = format!("{}/{rel}", pair.host);
-                if is_denied_transcript_path(&host, &self.deny_roots)
+                if is_denied_real_path(&host, &self.deny_roots)
                     || self.unchanged_since_mirrored(connection.box_id(), &file.path, file.size, file.mtime_ms, &host).await
                 {
                     continue;
@@ -1073,6 +1079,10 @@ impl BoxTranscriptSyncService {
             }
         }
         self.mirror_to_host(&connection, &files, signal).await?;
+        if !closed.is_empty() {
+            let paths: Vec<String> = closed.into_iter().collect();
+            return Err(Error::new(format!("the box's agent may not read {}", paths.join(", "))));
+        }
         if request.agent == BoxSyncAgent::Claude
             && let Some(session_ref) = &request.session_ref
         {
@@ -1113,12 +1123,12 @@ impl BoxTranscriptSync for BoxTranscriptSyncService {
     async fn push_for_resume(&self, box_id: &str, request: &TranscriptRequest, signal: AbortSignal) -> Result<()> {
         check_session_ref(request)?;
         let (me, id, request) = (self.me(), box_id.to_owned(), request.clone());
-        self.queued(box_id, async move { me.push_now(&id, &request, &signal).await }).await
+        self.queue.run(box_id, async move { me.push_now(&id, &request, &signal).await }).await
     }
     async fn pull_after_turn(&self, box_id: &str, request: &TranscriptRequest, signal: AbortSignal) -> Result<()> {
         check_session_ref(request)?;
         let (me, id, request) = (self.me(), box_id.to_owned(), request.clone());
-        self.queued(box_id, async move { me.pull_now(&id, &request, &signal).await }).await
+        self.queue.run(box_id, async move { me.pull_now(&id, &request, &signal).await }).await
     }
 }
 

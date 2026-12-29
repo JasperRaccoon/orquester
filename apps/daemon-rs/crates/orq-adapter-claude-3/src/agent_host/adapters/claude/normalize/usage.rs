@@ -14,7 +14,7 @@ use rt::json::{self, Value};
 
 impl ClaudeNormalizer {
     /// `rate_limit_event`. With no parent turn open the limit is still THIS account's: the rejected windows are kept between turns (handed to the
-    /// next turn that opens) and the warning goes out with no turn id, so a workflow's failover sees it (workflows §5.4).
+    /// next turn that opens) and the warning goes out with no turn id, so a workflow's failover sees it.
     pub(super) fn handle_rate_limit_event(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
         let Some(info) = message.get("rate_limit_info").filter(|info| !info.is_null()) else {
             return Vec::new();
@@ -66,7 +66,7 @@ impl ClaudeNormalizer {
         events
     }
 
-    /// Fold an authoritative `Query.getContextUsage({detail:"summary"})` response into the meter (§7.6).
+    /// Fold an authoritative `Query.getContextUsage({detail:"summary"})` response into the meter.
     ///
     /// `turn_id` is the turn the request was made FOR, captured at call time: the control request is async, and attributing its answer to the
     /// active turn would stamp a reading taken at the end of one turn onto the next one if the user had already sent it.

@@ -277,7 +277,6 @@ test("a latest turn whose newest row is a tool call with a 16 KB command: that r
 });
 
 test("a running turn whose newest row is a 60-file patch: that row stays, its file list capped to a head and a count of the rest", () => {
-  // It came back as an 80-byte result with no entries: only strings could be cut.
   const paths = Array.from({ length: 60 }, (_, i) => `packages/ui/src/components/agent-chat/timeline/row-${i}.tsx`);
   const items = [message("user", "Rename the timeline rows.", { turnId: "t1" }),
     activity("tool.started", { itemType: "file_change", toolUseId: "patch", title: "Edit 60 files", status: "inProgress", changedFiles: paths }, { turnId: "t1", tone: "tool" })];
@@ -293,7 +292,6 @@ test("a running turn whose newest row is a 60-file patch: that row stays, its fi
 });
 
 test("a turn whose newest row is a 1 500-file checkpoint: that row stays, its files capped, the rest counted with their line totals", () => {
-  // It came back with no entries and 16 181 of 19 680 bytes unused.
   const files = Array.from({ length: 1_500 }, (_, i) => ({ path: `src/generated/schema/table_${i}.ts`, additions: (i % 7) + 1, deletions: i % 3 }));
   const items = [message("user", "Regenerate the schema.", { turnId: "t1" }),
     activity("tool.completed", { itemType: "command_execution", toolUseId: "gen", title: "Generate", command: "pnpm codegen", status: "completed", detail: "done" }, { turnId: "t1", tone: "tool" })];
@@ -312,7 +310,6 @@ test("a turn whose newest row is a 1 500-file checkpoint: that row stays, its fi
 });
 
 test("dropping an oversized prompt leaves room for all live agents and the newest settled agents", () => {
-  // The reviewer's case: the 30 KB prompt went, the reply stayed, and 29 614 of 39 680 bytes sat unused.
   const live = (i: number): boolean => i % 4 === 0;
   const roster = Array.from({ length: 400 }, (_, i) => agent(i, `Agent ${i}: ${"reviewing the migration plan ".repeat(3)}`, live(i) ? "running" : "completed"));
   const snap = snapshot({ items: [message("user", "u".repeat(30_000), { turnId: "t1" }), message("assistant", "Done.", { turnId: "t1" })], roster });
@@ -349,7 +346,7 @@ test("the spared row is the latest turn's reply, not a newer row after it: a bud
   assert.deepEqual(r.entries.map((e) => [e.kind, e.text]), [["assistant", "Tidied thirty files."]], "the reply, not the newer checkpoint");
 });
 
-// ---- Older history (design item 3): beforeTurn, olderTurns, the turnless rows' range, merged pages, unavailable turns. ----
+// ---- Older history: beforeTurn, olderTurns, the turnless rows' range, merged pages, unavailable turns. ----
 
 /** `n` started turns, each an opening message and a reply, built in order: the fixture's stamps rise with the log. */
 function turnsOf(n: number): { turns: Turn[]; items: ThreadItem[] } {
@@ -448,9 +445,9 @@ test("unavailable turns reserve room for their hint at the whole-result byte bou
   assert.equal(plain.truncated, false, "without unavailable turns the same budget holds the result whole");
 });
 
-// ---- Transcript details (design item 4): command output, failed hooks, commentary, the compaction rule. ----
+// ---- Transcript details: command output, failed hooks, commentary, the compaction rule. ----
 
-/** A call's rows as every read serves them (§5.6 slimming, `truncated` stamped where it cut), folded into its one entry. */
+/** A call's rows as every read serves them (slimming, `truncated` stamped where it cut), folded into its one entry. */
 const toolEntry = (items: ThreadItem[]): TranscriptEntry => {
   const read = items.map((item) => (item.kind === "activity" ? { ...item, payload: slimActivityPayload(item.payload) } : item));
   return transcriptEntries(snapshot({ items: read }), { turns: 5, include: ALL, maxChars: 100_000 }).entries.find((e) => e.kind === "tool")!;
@@ -496,7 +493,7 @@ test("without streamed output, outputItemId is never an update: ingestion stores
     itemType: "command_execution", toolUseId: "call-1", title: "pnpm test", status, ...(data === undefined ? {} : { data })
   }, { turnId: "t1", tone: "tool" });
   const output = `${Array.from({ length: 50 }, (_, i) => `test ${i} passed`).join("\n")}\n`;
-  // A running call's update, as ingestion persists it (§5.6: a `tool.updated` row is written already slimmed): what
+  // A running call's update, as ingestion persists it (a `tool.updated` row is written already slimmed): what
   // `GET …/items/:itemId` would serve for it is the preview again, `truncated` and all.
   const live = row("tool.updated", "inProgress", { item: { command: "pnpm test", aggregatedOutput: output } });
   const stored = { ...live, payload: slimActivityPayload(live.payload) };
@@ -837,7 +834,7 @@ test("a goal that can't be met and a failed /goal command are error rows with th
   assert.deepEqual(lean.entries.map((e) => e.kind), ["user"], "error-toned goal rows are activity rows too");
 });
 
-// ---- An old Claude log's re-emitted opening paragraph (spec §7.3): no row of the parent view, as the GUI leaves it out. ----
+// ---- An old Claude log's re-emitted opening paragraph: no row of the parent view, as the GUI leaves it out. ----
 
 const OPENING = "The subagent finished; merging its findings.";
 const ANSWER = "Merged: the parser now skips empty lines.";

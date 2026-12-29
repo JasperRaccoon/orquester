@@ -4,7 +4,7 @@ use super::structural::regenerate_value;
 use super::{Explicit, derive, key_has_prefix, single, value_at, walk};
 use crate::comment_ownership::remove_member;
 use crate::cst::{Node, NodeSet};
-use crate::diff::{Change, Move};
+use crate::diff::Change;
 use crate::find_by_path::{Path, PathPart, find_parent, key_to_path, try_find_by_path};
 use crate::formatter::{array_had_trailing_commas, normalize_inline_container_rows, table_had_trailing_commas};
 use crate::generate::{generate_inline_item, generate_key_value};
@@ -16,13 +16,10 @@ use crate::inline_layout::position_generated_nested_inline_tables;
 use crate::js::len16;
 use crate::location::span;
 use crate::parse_js::{parse_js, parse_js_at};
-use crate::to_js::{ParseOptions, items_to_js};
+use crate::to_js::items_to_js;
 use crate::toml_format::{MultilineContainerMode, TomlFormat};
-use crate::update_order::apply_key_order_moves;
 use crate::value::{TomlTable, TomlValue};
-use crate::writer::{
-    apply_bracket_spacing, apply_writes, insert_at, mark_dirty, per_line, remove, replace, shift_node,
-};
+use crate::writer::{apply_bracket_spacing, apply_writes, insert_at, per_line, remove, replace, shift_node};
 use indexmap::IndexMap;
 use rt_core::Result;
 use std::collections::HashMap;
@@ -32,8 +29,6 @@ pub(super) struct Patcher<'a> {
     pub doc: Node,
     pub updated: Node,
     pub format: &'a TomlFormat,
-    /// Nodes that may own the comments above them.
-    pub eligible: NodeSet,
     /// The value as the caller gave it.
     pub raw: &'a TomlTable,
     pub explicit: Explicit,
@@ -45,7 +40,6 @@ pub(super) struct Patcher<'a> {
     /// Multi-line inline containers inserted into: only a second insertion meets stale positions.
     pub inserted_containers: NodeSet,
     pub removed_trailing_commas: HashMap<u64, bool>,
-    pub object_moves: Vec<Move>,
     pub replaced_arrays: Vec<Node>,
     /// Inline containers put in as a replacement, with the node whose row they sit on.
     pub replaced_containers: Vec<(Node, Node)>,
@@ -226,19 +220,11 @@ fn delete_subtree_ranges(node: &Node) {
 }
 
 impl<'a> Patcher<'a> {
-    pub fn new(
-        doc: Node,
-        updated: Node,
-        format: &'a TomlFormat,
-        eligible: NodeSet,
-        raw: &'a TomlTable,
-        explicit: Explicit,
-    ) -> Self {
+    pub fn new(doc: Node, updated: Node, format: &'a TomlFormat, raw: &'a TomlTable, explicit: Explicit) -> Self {
         Self {
             doc,
             updated,
             format,
-            eligible,
             raw,
             explicit,
             emptied: IndexMap::new(),
@@ -246,7 +232,6 @@ impl<'a> Patcher<'a> {
             restored_containers: NodeSet::new(),
             inserted_containers: NodeSet::new(),
             removed_trailing_commas: HashMap::new(),
-            object_moves: Vec::new(),
             replaced_arrays: Vec::new(),
             replaced_containers: Vec::new(),
             path_cache: HashMap::new(),
@@ -278,7 +263,7 @@ impl<'a> Patcher<'a> {
 
     /// The updated value at `path`, as the updated document spells it.
     pub fn updated_value(&self, path: &[PathPart]) -> Result<Option<TomlValue>> {
-        let updated = items_to_js(&self.updated.items(), &[], ParseOptions::default())?;
+        let updated = items_to_js(&self.updated.items())?;
         Ok(value_at(&updated, path).cloned())
     }
 
@@ -641,12 +626,6 @@ impl<'a> Patcher<'a> {
         }
         cleanup_orphaned_comments(doc)?;
         self.replace_emptied_table_arrays()?;
-
-        // Last of the changes, as it only rearranges what is there.
-        apply_key_order_moves(doc, &self.object_moves, &self.eligible)?;
-        if !self.object_moves.is_empty() {
-            mark_dirty(doc);
-        }
         if !self.replaced_arrays.is_empty() {
             self.flush();
             for array in &self.replaced_arrays {

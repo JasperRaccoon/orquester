@@ -1,21 +1,23 @@
 //! Port of apps/daemon/src/workflows/triggers/git-events.ts
 //!
-//! Automated workflows, git trigger event detection (spec §6.2), pure: one trigger's cursor + one poll's answer in, the cursor's next `seen`
+//! Automated workflows, git trigger event detection, pure: one trigger's cursor + one poll's answer in, the cursor's next `seen`
 //! map and the events to fire out. The poller (`git_poller.rs`) owns timers, persistence and the host; nothing here does I/O.
 //!
 //! `seen` shapes (all in the one string→string map the cursor schema allows):
 //!   push     `refs/heads/<b>` → sha; `@default` → the default branch it was recorded for (branches: [])
 //!   tag      `refs/tags/<t>`  → the tag's own object sha (a moved tag is ignored, not re-fired)
-//!   release  `release:<id>`   → tag
-//!   PR       `pr:<n>`         → `<state>:<headSha>[:<cycle>]` (cycle = times reopened, absent = 0);
+//!   release  `release:<id>`   → tag; `hidden:<id>` → tag, a draft or an unwanted pre-release;
+//!                              `@published` → the newest publication date ever seen
+//!   PR       `pr:<n>`         → `<state>:<headSha>` (older builds append `:<times reopened>`);
 //!                              `@high` → the highest PR number ever seen
+//!   push, PR `@moves`         → how many moves were detected (absent = 0); outlives a re-baseline
 //!
-//! Dedup keys name the TRANSITION, not just the destination, so a legitimate return to an earlier state (a force-push rollback `B..A` after
-//! `A..B`, a PR closed again after a reopen) is a new key:
-//!   push `push:<ref>:<previousSha>..<sha>` (`..<sha>` for a new branch)
-//!   PR   `pr:<n>:opened:<headSha>`, else `pr:<n>:<action>:<prevHeadSha>..<headSha>[#<cycle>]`
-//! Keys written by older builds (`push:<ref>:<sha>`, `pr:<n>:<action>:<headSha>`) stay in the ring and simply never match again; the committed
-//! `seen` map is what prevents a re-fire after a crash.
+//! Dedup keys name the TRANSITION and its number among the trigger's moves, so a legitimate return to an earlier state (a rollback `B..A`, then
+//! `A..B` once more, a PR closed again after a reopen) is a new key, while the same answer judged again from the same cursor is the same key:
+//!   push `push:<ref>:<previousSha>..<sha>@<move>` (`..<sha>` for a new branch)
+//!   PR   `pr:<n>:opened:<headSha>`, else `pr:<n>:<action>:<prevHeadSha>..<headSha>@<move>`
+//! Keys of another shape (older builds) stay in the ring and simply never match; the committed `seen` map is what prevents a re-fire after a
+//! crash.
 //!
 //! TS gives each `detect_…` its `Extract<GitTriggerEvent, …>`; here each takes that variant's fields, as a `match` on the event binds them.
 use super::glob::{matches_any_glob, matches_glob};
@@ -39,11 +41,13 @@ const MAX_SEEN_PULL_REQUESTS: usize = 2000;
 
 const DEFAULT_KEY: &str = "@default";
 const HIGH_KEY: &str = "@high";
+const MOVES_KEY: &str = "@moves";
+const PUBLISHED_KEY: &str = "@published";
 
 /// One event to fire.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DetectedEvent {
-    /// The dedup key (`push:<ref>:<prev>..<sha>`, `tag:<name>:<sha>`, `release:<id>`, `pr:<n>:<action>:<prev>..<headSha>`).
+    /// The dedup key (`push:<ref>:<prev>..<sha>@<move>`, `tag:<name>:<sha>`, `release:<id>`, `pr:<n>:<action>:<prev>..<headSha>@<move>`).
     pub key: String,
     pub payload: GitTriggerPayload,
     pub text: String,
@@ -70,6 +74,16 @@ impl<'a> From<&'a GitTriggerCursor> for SeenCursor<'a> {
     fn from(cursor: &'a GitTriggerCursor) -> Self {
         Self { baselined: cursor.baselined, seen: &cursor.seen }
     }
+}
+
+/// The number kept under `key`, 0 when there is none.
+fn number_in(seen: &IndexMap<String, String>, key: &str) -> f64 {
+    seen.get(key).map(|value| num::number(value)).filter(|value| value.is_finite()).unwrap_or(0.0)
+}
+
+/// What a re-baseline keeps of `seen`: the move count, or new moves would repeat keys of the ring.
+pub fn rebaselined_seen(seen: &IndexMap<String, String>) -> IndexMap<String, String> {
+    seen.get_key_value(MOVES_KEY).map(|(key, moves)| (key.clone(), moves.clone())).into_iter().collect()
 }
 
 fn short(sha: &str) -> Cow<'_, str> {
@@ -127,7 +141,8 @@ fn payload(event: GitTriggerEventKind, repo: &RepoInfo, r#ref: String, sha: &str
 /// the new branch is recorded silently. `None` when nothing can be decided (the default branch unknown).
 pub fn detect_push(branches: &[String], cursor: SeenCursor<'_>, refs: &LsRemoteResult, default_branch: Option<&str>, repo: &RepoInfo) -> Option<Detection> {
     let patterns: Vec<&str> = trimmed(branches).collect();
-    let mut seen = IndexMap::new();
+    let mut seen = rebaselined_seen(cursor.seen);
+    let mut moves = number_in(&seen, MOVES_KEY);
     let mut baselined = cursor.baselined;
     let mut names: Vec<&str>;
     if patterns.is_empty() {
@@ -150,8 +165,9 @@ pub fn detect_push(branches: &[String], cursor: SeenCursor<'_>, refs: &LsRemoteR
         if !baselined || previous == Some(sha) {
             continue;
         }
+        moves += 1.0;
         events.push(DetectedEvent {
-            key: format!("push:{ref}:{}..{sha}", previous.map_or("", String::as_str)),
+            key: format!("push:{ref}:{}..{sha}@{}", previous.map_or("", String::as_str), num::to_string(moves)),
             payload: GitTriggerPayload {
                 previous_sha: previous.cloned(),
                 branch: Some(branch.to_owned()),
@@ -159,6 +175,9 @@ pub fn detect_push(branches: &[String], cursor: SeenCursor<'_>, refs: &LsRemoteR
             },
             text: format!("Push to {branch} ({})", short(sha)),
         });
+    }
+    if moves > 0.0 {
+        seen.insert(MOVES_KEY.to_owned(), num::to_string(moves));
     }
     Some(Detection { seen, events })
 }
@@ -188,16 +207,32 @@ pub fn detect_tags(pattern: Option<&str>, cursor: SeenCursor<'_>, refs: &LsRemot
 }
 
 /// Release (GitHub): one event per release not seen before: drafts never, pre-releases only when asked for. A release is judged when it first
-/// becomes visible (a draft published, a pre-release promoted). `sha` is empty: the listing names the tag, not its commit.
+/// becomes visible (a draft published, a pre-release promoted). An unseen one published before the newest ever seen is an old one that a
+/// deletion brought back into the page: recorded silently. `sha` is empty: the listing names the tag, not its commit.
 pub fn detect_releases(include_prereleases: bool, cursor: SeenCursor<'_>, items: &[ReleaseInfo], repo: &RepoInfo) -> Detection {
-    let visible = items.iter().filter(|release| !release.draft && (include_prereleases || !release.prerelease));
     let mut seen = IndexMap::new();
     let mut events = Vec::new();
+    // A cursor of an older build has no date: the seen releases still in the page give it.
+    let newest = cursor.seen.get(PUBLISHED_KEY).map(String::as_str).unwrap_or_else(|| {
+        let known = items.iter().filter(|release| cursor.seen.contains_key(&format!("release:{}", release.id)));
+        known.filter_map(|release| release.published_at.as_deref()).max().unwrap_or_default()
+    });
+    let mut published = newest;
     // The page is newest first; fire oldest first.
-    for release in visible.rev() {
+    for release in items.iter().rev() {
         let key = format!("release:{}", release.id);
+        let hidden_key = format!("hidden:{}", release.id);
+        let published_at = release.published_at.as_deref();
+        published = published.max(published_at.unwrap_or_default());
+        if release.draft || (release.prerelease && !include_prereleases) {
+            seen.insert(hidden_key, release.tag.clone());
+            continue;
+        }
         seen.insert(key.clone(), release.tag.clone());
         if !cursor.baselined || cursor.seen.contains_key(&key) {
+            continue;
+        }
+        if !cursor.seen.contains_key(&hidden_key) && published_at.is_some_and(|at| at < newest) {
             continue;
         }
         let ReleaseInfo { id, name, tag, body, url, prerelease, .. } = release.clone();
@@ -211,13 +246,15 @@ pub fn detect_releases(include_prereleases: bool, cursor: SeenCursor<'_>, items:
             },
         });
     }
+    if !published.is_empty() {
+        seen.insert(PUBLISHED_KEY.to_owned(), published.to_owned());
+    }
     Detection { seen, events }
 }
 
 fn one_line(text: &str, max: usize) -> String {
-    let flat = rt::re!(r"\s+", "g").replace(text, " ");
-    let flat = str16::trim(&flat);
-    if str16::len(flat) > max { format!("{}…", str16::slice(flat, 0, max as i64 - 1)) } else { flat.to_owned() }
+    let flat = str16::one_line(text);
+    if str16::len(&flat) > max { format!("{}…", &flat[..str16::byte_index(&flat, max - 1)]) } else { flat }
 }
 
 /// Pull requests: `opened` = a PR number above the highest ever seen; `updated` = an open PR's head sha changed; `merged` / `closed` = an open
@@ -232,8 +269,8 @@ pub fn detect_pull_requests(
 ) -> Detection {
     use GitPullRequestAction as Action;
     let mut seen = cursor.seen.clone();
-    let base_high = seen.get(HIGH_KEY).map_or(0.0, |high| num::number(high));
-    let base_high = if base_high.is_finite() { base_high } else { 0.0 };
+    let base_high = number_in(&seen, HIGH_KEY);
+    let mut moves = number_in(&seen, MOVES_KEY);
     // "Opened" is judged against the mark as it stood BEFORE this page: raising it while walking would hide a lower-numbered new PR
     // walked after a higher-numbered one.
     let mut high = base_high;
@@ -245,20 +282,12 @@ pub fn detect_pull_requests(
         let key = format!("pr:{number}");
         let mut found: Vec<Action> = Vec::new();
         let mut prev_sha = "";
-        let mut cycle = 0.0;
         // Taken out and inserted again below, so that the map's order is least-recently-changed first (eviction below).
         let previous = seen.shift_remove(&key);
         if let Some(previous) = &previous {
             let mut parts = previous.split(':');
             let was_open = parts.next() == Some("open");
             prev_sha = parts.next().unwrap_or("");
-            cycle = num::parse_int(parts.next().unwrap_or("0"), 10);
-            if cycle.is_nan() {
-                cycle = 0.0;
-            }
-            if !was_open && state == PullRequestState::Open {
-                cycle += 1.0;
-            }
             if cursor.baselined && was_open {
                 match state {
                     PullRequestState::Open if !same_sha(prev_sha, head_sha) => found.push(Action::Updated),
@@ -275,20 +304,20 @@ pub fn detect_pull_requests(
                 PullRequestState::Closed => found.push(Action::Closed),
             }
         }
-        let reopened = cycle > 0.0;
-        let cycle = num::to_string(cycle);
-        seen.insert(key, if reopened { format!("{state}:{head_sha}:{cycle}") } else { format!("{state}:{head_sha}") });
+        seen.insert(key, format!("{state}:{head_sha}"));
         high = high.max(number as f64);
         if !bases.is_empty() && !matches_any_glob(&bases, &pr.base) {
             continue;
         }
         for action in found.into_iter().filter(|action| actions.contains(action)) {
-            let cycle = if reopened { format!("#{cycle}") } else { String::new() };
+            let key = if action == Action::Opened {
+                format!("pr:{number}:opened:{head_sha}")
+            } else {
+                moves += 1.0;
+                format!("pr:{number}:{action}:{prev_sha}..{head_sha}@{}", num::to_string(moves))
+            };
             events.push(DetectedEvent {
-                key: match action {
-                    Action::Opened => format!("pr:{number}:opened:{head_sha}"),
-                    action => format!("pr:{number}:{action}:{prev_sha}..{head_sha}{cycle}"),
-                },
+                key,
                 payload: GitTriggerPayload {
                     branch: Some(pr.head.clone()),
                     pr: Some(GitTriggerPullRequest {
@@ -310,6 +339,9 @@ pub fn detect_pull_requests(
         }
     }
     seen.insert(HIGH_KEY.to_owned(), num::to_string(high));
+    if moves > 0.0 {
+        seen.insert(MOVES_KEY.to_owned(), num::to_string(moves));
+    }
     let known = seen.keys().filter(|key| key.starts_with("pr:")).count();
     let mut evicted = known.saturating_sub(MAX_SEEN_PULL_REQUESTS);
     seen.retain(|key, _| {

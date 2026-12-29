@@ -5,9 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { defaultRuntimeModeFor, findReasoningDescriptor, type RuntimeEvent } from "@orquester/api/agent-chat";
+import { defaultRuntimeModeFor, findReasoningDescriptor, type ProviderSnapshot, type RuntimeEvent } from "@orquester/api/agent-chat";
+import { createFakeContext } from "../codex/testing.ts";
 import { adapterFactory } from "../index.ts";
+import { AntigravityEvents } from "./events.ts";
+import { pendingAntigravitySnapshot } from "./index.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
+import { systemClock } from "../../orchestration/runtime-seams.ts";
 import { buildProviderEnv } from "../../support/env.ts";
 
 // A synthetic ACP v1 subprocess. It has no network access requirements or Google credentials.
@@ -84,26 +88,23 @@ lines.on("line", line => {
 });`;
 
 async function setup(t: TestContext, loggedIn = true) {
+  const login = { valid: loggedIn, installed: true };
   const cwd = await mkdtemp(join(tmpdir(), "orq-agy-test-"));
   const bin = join(cwd, "agy.cjs");
   await writeFile(bin, mockCli, { mode: 0o700 });
-  const noop = () => {};
   const tools = recordingSessionTools();
-  const adapter = await adapterFactory("antigravity")({
+  const adapter = await adapterFactory("antigravity")(createFakeContext({
     sessionTools: tools,
-    logger: { debug: noop, info: noop, warn: noop, error: noop },
-    clock: { now: () => new Date(), nowIso: () => new Date().toISOString() },
-    ids: { eventId: randomUUID, uuid: randomUUID, messageId: () => randomUUID() },
-    resolveBin: async refId => refId === "agy" ? bin : null,
+    clock: systemClock,
+    resolveBin: async refId => refId === "agy" && login.installed ? bin : null,
     buildEnv: () => buildProviderEnv({
       adapter: "antigravity", sessionPath: process.env.PATH!, tmpDir: cwd, homeDir: cwd,
-      extraEnv: { GEMINI_API_KEY: "ambient", NO_LOGIN: loggedIn ? undefined : "1" },
+      extraEnv: { GEMINI_API_KEY: "ambient", NO_LOGIN: login.valid ? undefined : "1" },
       sessionId: "t", launchId: randomUUID()
     }),
-    signal: new AbortController().signal,
-    sessionPath: () => process.env.PATH!, tmpDir: () => cwd, attachmentsDir: () => cwd,
-    resolveAttachmentPath: async () => join(cwd, "image"), logRawFrame: noop
-  });
+    tmpDir: () => cwd,
+    resolveAttachmentPath: async () => join(cwd, "image")
+  }).context);
   t.after(async () => { await adapter.stopAll(); await rm(cwd, { recursive: true, force: true }); });
   const events = adapter.events[Symbol.asyncIterator]();
   const next = async <K extends RuntimeEvent["type"]>(type: K): Promise<Extract<RuntimeEvent, { type: K }>> => {
@@ -116,7 +117,7 @@ async function setup(t: TestContext, loggedIn = true) {
   };
   const start = { threadId: "t", cwd, home: { kind: "system" as const, path: "" },
     runtimeMode: defaultRuntimeModeFor("agy"), modelSelection: { model: "first" } };
-  return { adapter, start, next, tools };
+  return { adapter, start, next, tools, login };
 }
 
 test("a missing Google login stays in the CLI and does not expose RPC error details", async t => {
@@ -130,7 +131,7 @@ test("a missing Google login stays in the CLI and does not expose RPC error deta
 
 test("ACP catalog, live model and plan, attachments, one-time approval, resume and stop with a pending card", async t => {
   const { adapter, start, next, tools } = await setup(t);
-  const background = await adapter.refreshSnapshot({ background: adapter.pendingSnapshot("2026-01-01T00:00:00Z") });
+  const background = await adapter.refreshSnapshot({ background: pendingAntigravitySnapshot("2026-01-01T00:00:00Z") });
   assert.equal(background.auth.status, "authenticated");
   assert.equal(background.models[0]?.slug, "default", "automatic checks do not create a discovery session");
   const status = await adapter.refreshSnapshot();
@@ -162,6 +163,30 @@ test("ACP catalog, live model and plan, attachments, one-time approval, resume a
   await next("request.opened");
   await adapter.interruptTurn("t");
   assert.equal((await next("turn.completed")).payload.state, "interrupted");
+});
+
+test("a check that fails, finds no binary or finds another version keeps the models and commands", async t => {
+  const { adapter, login } = await setup(t);
+  const known = await adapter.refreshSnapshot();
+  assert.equal(known.models.length, 2);
+  assert.equal(known.slashCommands.length, 1);
+  const keeps = (snapshot: ProviderSnapshot, status: ProviderSnapshot["status"]) => {
+    assert.equal(snapshot.status, status);
+    assert.deepEqual([snapshot.models, snapshot.slashCommands], [known.models, known.slashCommands]);
+  };
+  for (const change of [{ valid: false }, { installed: false }]) {
+    for (const explicit of [false, true]) {
+      Object.assign(login, change);
+      const failed = await adapter.refreshSnapshot(explicit ? undefined : { background: known });
+      keeps(failed, "error");
+      Object.assign(login, { valid: true, installed: true });
+      // What the registry stores after a turn-time auth error.
+      keeps(await adapter.refreshSnapshot({ background: { ...failed, auth: { status: "unknown" } } }), "ready");
+    }
+  }
+  const updated = await adapter.refreshSnapshot({ background: { ...known, version: "1.5.29" } });
+  assert.equal(updated.version, "1.5.30");
+  keeps(updated, "ready");
 });
 
 test("the selected model's autocompact limit is the CLI process's, in tokens", async t => {
@@ -196,4 +221,35 @@ test("full access grants only one use and leaves interactions to the user", asyn
   const failure = await next("turn.completed");
   assert.equal(failure.payload.state, "failed");
   assert.doesNotMatch(JSON.stringify(failure), /private token data/);
+});
+
+test("a warning about an unknown event never carries the secrets the event holds", () => {
+  const rows: RuntimeEvent[] = [];
+  const events = new AntigravityEvents(createFakeContext().context, "t", event => rows.push(event));
+  const update = { sessionUpdate: "Bearer orq-secret-1", token: "orq-secret-2" };
+  events.update(update as unknown as Parameters<AntigravityEvents["update"]>[0]);
+  assert.deepEqual(rows.map(event => event.payload), [{ message: "Unrecognized Antigravity update: Bearer [redacted]" }]);
+});
+
+test("an odd update costs a warning or its own row, never the turn or the updates after it", () => {
+  const rows: RuntimeEvent[] = [];
+  const events = new AntigravityEvents(createFakeContext().context, "t", event => rows.push(event));
+  events.turnId = "turn-1";
+  const update = (value: unknown) => events.update(value as Parameters<AntigravityEvents["update"]>[0]);
+  update({ sessionUpdate: "agent_message_chunk" });
+  update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: 5 } });
+  update({ sessionUpdate: "tool_call", toolCallId: 7, title: "T" });
+  update({ sessionUpdate: "tool_call", toolCallId: "1", title: "T", kind: "edit" });
+  update({ sessionUpdate: "tool_call_update", toolCallId: "1", title: null, kind: ["x"] });
+  update({ sessionUpdate: "session_info_update", title: 3 });
+  update({ sessionUpdate: "plan", entries: [null, { content: 5 }] });
+  assert.throws(() => update({ sessionUpdate: "plan" }), /Cannot read properties of undefined \(reading 'map'\)/);
+  const row = { itemType: "file_change", title: "T", data: {}, status: "inProgress" };
+  assert.deepEqual(rows.map(event => [event.type, JSON.parse(JSON.stringify(event.payload))]), [
+    ["runtime.warning", { message: "Unsupported Antigravity message content." }],
+    ["runtime.warning", { message: "Antigravity sent a tool call without an id." }],
+    ["item.started", row],
+    ["item.updated", row],
+    ["turn.plan.updated", { plan: [{ step: "", status: "pending" }] }]
+  ]);
 });

@@ -6,6 +6,7 @@
  */
 
 import type { MachineProblem, MachineSummary, RestartMachineResponse } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import type { BoxConnection } from "../boxes/contracts.ts";
 import { runBoxCommand, type BoxCommandSpec } from "../boxes/service/box-exec.ts";
@@ -44,7 +45,7 @@ export async function restartMachine(machine: Pick<MachineSummary, "id" | "name"
     // A link that dropped mid-command (`SIGHUP`, no exit code) is the machine going down.
     if (result.code === 0 || result.code === null) return { restarting: true };
     const last = result.tail.trim().split(/\r?\n/).at(-1)?.trim();
-    return problem("restart-failed", last ? `${machine.name} refused the restart: ${last.slice(0, 300)}` : `The restart command on ${machine.name} failed (exit ${result.code}).`, `Restart ${machine.name} by hand.`);
+    return problem("restart-failed", last ? `${machine.name} refused the restart: ${headChars(last, 300)}` : `The restart command on ${machine.name} failed (exit ${result.code}).`, `Restart ${machine.name} by hand.`);
   } catch {
     // Timed out or could not start: if the link is gone, the restart is under way.
     if (!link.connected) return { restarting: true };

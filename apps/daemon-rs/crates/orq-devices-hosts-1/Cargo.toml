@@ -17,6 +17,7 @@ orq-boxes-github-1.workspace = true
 orq-config-3.workspace = true
 orq-devices-1.workspace = true
 orq-devices-2.workspace = true
+orq-root-1.workspace = true
 orq-root-4.workspace = true
 
 [dev-dependencies]

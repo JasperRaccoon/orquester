@@ -8,6 +8,7 @@ import type { BoxSysInfo } from "@orquester/api";
 import type { BoxConnection, BoxExecOptions, BoxProcess } from "../../contracts.ts";
 import { localSysInfo } from "../../testing.ts";
 import { BoxGuiUnavailableError, createBoxGuiInstaller } from "./index.ts";
+import { sudoRunnerScript } from "./scripts.ts";
 
 type Kind = "probe" | "desktop-install" | "browser-install" | "chrome-start" | "fonts-install";
 
@@ -60,6 +61,8 @@ interface Call {
 class FakeBox {
   connected = true;
   desktop = false;
+  /** Where the desktop is installed, voxl's x264 library is missing. */
+  noX264 = false;
   chrome = false;
   /** CJK and emoji fonts are installed (most tests: yes, so their call lists stay short). */
   fonts = true;
@@ -99,14 +102,14 @@ class FakeBox {
   private exec(options: BoxExecOptions): BoxProcess {
     const proc = new FakeProcess();
     const args = options.args ?? [];
-    const script = args[args.indexOf("-c") + 1] ?? "";
-    const kind: Kind = script.includes("os-id")
+    const script = args.join("\n");
+    const kind: Kind = script.includes("kv machine")
       ? "probe"
       : script.includes("google-chrome-stable")
         ? "browser-install"
         : script.includes("fonts-noto-cjk")
           ? "fonts-install"
-          : script.includes("tigervnc-standalone-server")
+          : script.includes("Desktop packages are installed")
             ? "desktop-install"
             : "chrome-start";
     const call = { kind, command: options.command, args, proc };
@@ -147,7 +150,7 @@ class FakeBox {
   }
 
   private probe(script: string): string {
-    const lines = ["os-id=ubuntu", "os-like=debian", "os-version=24.04", `machine=${this.machine}`, `uid=${this.uid}`, `sudo=${this.sudo ? 1 : 0}`, `pm=${this.pm}`, "passwd=1"];
+    const lines = [`machine=${this.machine}`, `uid=${this.uid}`, `sudo=${this.sudo ? 1 : 0}`, `pm=${this.pm}`, "passwd=1"];
     if (script.includes("tool:")) {
       const have = (path: string) => (this.desktop ? path : "");
       lines.push(
@@ -163,7 +166,8 @@ class FakeBox {
         `tmux-version=${this.tmux}`,
         `mesa=${this.desktop ? 1 : 0}`,
         "machine-id=1",
-        `fonts=${this.desktop ? 1 : 0}`
+        `fonts=${this.desktop ? 1 : 0}`,
+        `lib:libx264.so.164=${this.noX264 ? 0 : 1}`
       );
       if (this.desktop) {
         lines.push(">>> ffmpeg-devices", " DE pulse           Pulse audio output", "<<< ffmpeg-devices", ">>> ffmpeg-encoders", " A....D libopus              libopus Opus", "<<< ffmpeg-encoders");
@@ -222,7 +226,7 @@ test("ensureDesktop as root installs once, re-probes, streams progress, and is m
   assert.equal(status.installsOnOpen, undefined, "nothing left to install");
   assert.equal(fake.count("desktop-install"), 1);
   const install = fake.calls.find((call) => call.kind === "desktop-install")!;
-  assert.equal(install.command, "/bin/sh", "root runs the script directly");
+  assert.notEqual(install.args[1], sudoRunnerScript(), "root runs the script directly");
   assert.ok(lines.includes("Desktop packages are installed."), lines.join("\n"));
   const callsBeforeMemo = fake.calls.length;
   fake.desktop = false;
@@ -276,11 +280,10 @@ test("a sudoer installs through sudo -n; the probe and Chrome check run as the u
   const installer = createBoxGuiInstaller();
   await installer.ensureDesktop(fake.connection());
   const install = fake.calls.find((call) => call.kind === "desktop-install")!;
-  assert.equal(install.command, "sudo");
-  assert.deepEqual(install.args.slice(0, 3), ["-n", "/bin/sh", "-c"]);
+  assert.equal(install.args[1], sudoRunnerScript());
   const runtime = await installer.ensureBrowser(fake.connection());
-  assert.deepEqual(runtime, { chromiumPath: "/opt/google/chrome/chrome", version: "Google Chrome 156.0.8078.47", noSandbox: false });
-  for (const call of fake.calls.filter((c) => c.kind === "probe" || c.kind === "chrome-start")) assert.equal(call.command, "/bin/sh");
+  assert.deepEqual(runtime, { chromiumPath: "/opt/google/chrome/chrome", noSandbox: false });
+  for (const call of fake.calls.filter((c) => c.kind === "probe" || c.kind === "chrome-start")) assert.notEqual(call.args[1], sudoRunnerScript());
   assert.equal(fake.calls.find((call) => call.kind === "chrome-start")!.args.at(-1), "1", "a normal user tries the sandbox");
 });
 
@@ -337,7 +340,7 @@ test("concurrent callers share one run; a late joiner gets the earlier progress 
   release();
   const [ra, rb] = await Promise.all([a, b]);
   for (const runtime of [ra, rb]) {
-    assert.deepEqual(runtime, { chromiumPath: "/opt/google/chrome/chrome", version: "Google Chrome 156.0.8078.47", noSandbox: true });
+    assert.deepEqual(runtime, { chromiumPath: "/opt/google/chrome/chrome", noSandbox: true });
   }
   assert.equal(fake.count("browser-install"), 1);
   assert.deepEqual(late.filter((line) => line === "install-pending"), ["install-pending"], "the joiner receives earlier box output once");
@@ -408,6 +411,22 @@ test("a command past its deadline becomes a refusal saying so", async (t) => {
   deadline.abort(new DOMException("The operation timed out", "TimeoutError"));
   await refused;
   assert.equal(install.proc.killed, true, "the deadline stops the running install");
+});
+
+test("a desktop that already works is not refused when adding optional packages fails or takes too long", async (t) => {
+  const fake = box();
+  fake.desktop = true;
+  fake.noX264 = true;
+  fake.answers["desktop-install"] = [{ code: 100, stdout: "E: Unable to fetch some archives\n" }, { hang: true }];
+  const installer = createBoxGuiInstaller();
+  assert.equal((await installer.ensureDesktop(fake.connection())).available, true);
+
+  installer.forget("box1");
+  let deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => (deadline = new AbortController()).signal);
+  fake.onInstall = () => deadline.abort(new DOMException("The operation timed out", "TimeoutError"));
+  assert.equal((await installer.ensureDesktop(fake.connection())).available, true);
+  assert.equal(fake.count("desktop-install"), 2);
 });
 
 test("a disconnected box is refused before anything runs", async () => {

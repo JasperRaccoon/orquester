@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/rules.ts
 //!
-//! Automated workflows: IF / Switch rule evaluation (spec §4). A rule's `left` is a template rendered to its raw VALUE; its
+//! Automated workflows: IF / Switch rule evaluation. A rule's `left` is a template rendered to its raw VALUE; its
 //! `right` is a template rendered to text. Comparisons are deliberately forgiving about representation (`1` equals "1.0",
 //! `true` equals "true") and never fail: one that cannot be made is `false` plus a warning on the block.
 //!
@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use indexmap::{IndexMap, IndexSet};
-use orq_config_3::config_pkg::{RuleOperator, SwitchCase, SwitchConfig, WorkflowCombine, WorkflowRule};
+use orq_config_3::config_pkg::{RuleOperator, SwitchConfig, WorkflowCombine, WorkflowRule};
 use rt::{Regex, num, sort, str16};
 use serde_json::Value;
 
@@ -216,7 +216,9 @@ fn redact_for_clip(text: &str, secrets: &IndexMap<String, String>) -> String {
 }
 
 fn clipped(text: &str, ctx: &ExpressionContext) -> String {
-    str16::slice(&redact_for_clip(text, &ctx.secrets), 0, 60).into_owned()
+    let mut text = redact_for_clip(text, &ctx.secrets);
+    text.truncate(str16::byte_index(&text, 60));
+    text
 }
 
 struct RuleOperands {
@@ -267,7 +269,7 @@ fn prepare_match(operands: &mut RuleOperands) -> Option<RuleMatchJob> {
     let mut text = rule_text(operands.left.as_ref());
     if str16::len(&text) > RULE_MATCH_MAX_INPUT {
         operands.warnings.push(format!("Rule \"matches\": only the first {} KB of the value were searched", RULE_MATCH_MAX_INPUT / 1024));
-        text = str16::slice(&text, 0, RULE_MATCH_MAX_INPUT as i64).into_owned();
+        text = str16::head(&text, RULE_MATCH_MAX_INPUT).to_owned();
     }
     Some(RuleMatchJob { source: regex.source().to_owned(), flags: regex.flags().to_owned(), text })
 }
@@ -353,33 +355,6 @@ pub async fn evaluate_rule_async(rule: &WorkflowRule, ctx: &ExpressionContext, m
     }
 }
 
-/// One case of a `SwitchConfigLike`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SwitchCaseLike {
-    pub label: Option<String>,
-    pub combine: WorkflowCombine,
-    pub rules: Vec<WorkflowRule>,
-}
-
-/// What `evaluate_switch_async` reads of a switch block's config (`&SwitchConfig` converts with `into()`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct SwitchConfigLike {
-    pub cases: Vec<SwitchCaseLike>,
-    pub fallback: bool,
-}
-
-impl From<&SwitchCase> for SwitchCaseLike {
-    fn from(case: &SwitchCase) -> Self {
-        SwitchCaseLike { label: Some(case.label.clone()), combine: case.combine, rules: case.rules.clone() }
-    }
-}
-
-impl From<&SwitchConfig> for SwitchConfigLike {
-    fn from(config: &SwitchConfig) -> Self {
-        SwitchConfigLike { cases: config.cases.iter().map(SwitchCaseLike::from).collect(), fallback: config.fallback }
-    }
-}
-
 /// `all`: every rule holds (an empty list holds); `any`: at least one does. Every rule is evaluated.
 pub async fn evaluate_rules_async(
     combine: WorkflowCombine,
@@ -408,7 +383,7 @@ pub struct SwitchEvaluation {
 }
 
 /// The first matching case wins; otherwise use `default` when enabled, or no output.
-pub async fn evaluate_switch_async(config: &SwitchConfigLike, ctx: &ExpressionContext, matcher: &RuleMatcher) -> SwitchEvaluation {
+pub async fn evaluate_switch_async(config: &SwitchConfig, ctx: &ExpressionContext, matcher: &RuleMatcher) -> SwitchEvaluation {
     let mut warnings: Vec<String> = Vec::new();
     for (index, current) in config.cases.iter().enumerate() {
         let evaluated = evaluate_rules_async(current.combine, &current.rules, ctx, matcher).await;

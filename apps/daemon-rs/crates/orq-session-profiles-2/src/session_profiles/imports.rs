@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/imports.ts
 //!
-//! Agent Profiles, filling a profile (spec §4.5). Everything here gathers what an import brings (outside the profile's queue: exports from
+//! Agent Profiles, filling a profile. Everything here gathers what an import brings (outside the profile's queue: exports from
 //! Global, git clones, uploads), then hands it to ONE store mutation (`store.import_items`, under the profile's queue and revision). Nothing
 //! here writes a Global config or an agent's plugin directory.
 //!
@@ -25,8 +25,8 @@ use orq_agent_profile_1::agent_profile::convert::{
     ProfileConverter, ProfileConverterOptions, create_profile_converter, dropped_keys_note, map_frontmatter,
 };
 use orq_agent_profile_1::agent_profile::import::{ImportTarget, ProfileImportStore, ProfileImportTake};
-use orq_agent_profile_1::agent_profile::preview_reads::{installed_plugin_root, read_git_commit};
-use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::catalog_plugin_source;
+use orq_agent_profile_1::agent_profile::preview_reads::installed_plugin_root;
+use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::{catalog_plugin_source, merge_entry_manifest, plugin_name, remove_replaced_hooks, remove_unlisted_skills};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::{GitCloneFn, GitCloneOptions, default_git_clone};
 use orq_agent_profile_import_1::agent_profile::import::git_url::parse_git_import_url;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
@@ -34,25 +34,26 @@ use orq_agent_profile_infra_1::agent_profile::adapters::types::{
 };
 use orq_agent_profile_infra_1::agent_profile::errors::{AgentProfileError, profile_errors};
 use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{Frontmatter, FrontmatterYamlOptions, parse_markdown_document};
-use orq_agent_profile_infra_1::agent_profile::infra::tree::{CopyTreeOptions, copy_tree};
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_AGENT_LABELS, AddSessionProfilePluginRequest, AgentProfileSnapshot, CopySessionProfileItemsRequest, HookDraft,
-    ImportSessionProfileFromGlobalRequest, McpTransport, ProfileDocumentKind, ProfileImportScanResponse, ProfileInstructionsResponse,
+    ImportSessionProfileFromGlobalRequest, ProfileDocumentKind, ProfileImportScanResponse, ProfileInstructionsResponse,
     ProfileItem, ProfileItemDetail, ProfileItemKind, ProfileItemSourceType, SessionProfileAgentId, SessionProfileAgentScope,
     SessionProfileGlobalInstructions, SessionProfileGlobalItem, SessionProfileGlobalSourceResponse, SessionProfileImportConflictPolicy,
     SessionProfileItemKind, SessionProfilePluginDraft, SessionProfilePluginSourceRequest, TakeSessionProfileImportRequest,
 };
 use orq_config_3::config_pkg::{
-    SessionProfileItemEntry, SessionProfileItemRecordBody, SessionProfileMcpTransport, SessionProfilePluginSourceRecord,
+    SessionProfileItemEntry, SessionProfileItemRecordBody, SessionProfilePluginSourceRecord,
     SessionProfilePluginSourceType, SessionProfileScopeRecord, read_session_profile_plugin_source,
 };
 use orq_root_3::session_profiles::errors::session_profile_errors as errors;
 use orq_root_3::session_profiles::files::{PLUGIN_TREE_CAPS, measure_tree};
 use orq_root_3::session_profiles::layout::{PROFILE_SKILL_FILE, profile_layout};
+use orq_root_3::session_profiles::resolve::mcp_transport;
+use orq_root_5::build_info::read_git_commit;
 use orq_session_profiles_1::session_profiles::export::{build_profile_export, export_file_name, read_profile_export};
 use orq_session_profiles_1::session_profiles::store::{
     ImportedStoredItems, SessionProfileImportEntry, SessionProfileImportInstructions, SessionProfileImportOptions, SessionProfileSnapshot,
-    SessionProfileStore, StoredSessionProfile, scope_record,
+    SessionProfileStore, StoredSessionProfile, copy_item_tree, scope_record,
 };
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
@@ -113,8 +114,6 @@ pub struct SessionProfileImportsOptions {
     pub work_dir: String,
     /// Defaults to the importer's `git_clone` (`https`/`ssh` only, no prompts, a deadline).
     pub clone: Option<GitCloneFn>,
-    /// Default: 60 seconds.
-    pub clone_timeout_ms: Option<i64>,
     /// Default: the wall clock.
     pub now: Option<Rc<dyn Fn() -> Date>>,
 }
@@ -126,39 +125,12 @@ impl SessionProfileImportsOptions {
         scanner: Rc<dyn SessionProfileScanner>,
         work_dir: impl Into<String>,
     ) -> Self {
-        Self { store, global, scanner, work_dir: work_dir.into(), clone: None, clone_timeout_ms: None, now: None }
+        Self { store, global, scanner, work_dir: work_dir.into(), clone: None, now: None }
     }
 }
 
 /// A store result: the fresh profile, the items created, the notes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StoredImportResult {
-    pub profile: StoredSessionProfile,
-    pub item_ids: Vec<String>,
-    pub notes: Vec<String>,
-}
-impl From<ImportedStoredItems> for StoredImportResult {
-    fn from(imported: ImportedStoredItems) -> Self {
-        let ImportedStoredItems { profile, item_ids, notes } = imported;
-        Self { profile, item_ids, notes }
-    }
-}
-
-/// [`SessionProfileImports::add_plugin`]'s request.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AddProfilePluginInput {
-    pub revision: String,
-    pub agent: SessionProfileAgentId,
-    pub source: SessionProfilePluginSourceRequest,
-    /// Default: `fail`.
-    pub on_conflict: Option<SessionProfileImportConflictPolicy>,
-}
-impl From<AddSessionProfilePluginRequest> for AddProfilePluginInput {
-    fn from(request: AddSessionProfilePluginRequest) -> Self {
-        let AddSessionProfilePluginRequest { revision, agent, source, on_conflict } = request;
-        Self { revision, agent, source, on_conflict: on_conflict.map(Into::into) }
-    }
-}
+pub type StoredImportResult = ImportedStoredItems;
 
 /// [`SessionProfileImports::export_profile`]'s answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,7 +148,7 @@ pub struct ImportedProfile {
 }
 
 const CLONE_TIMEOUT_MS: i64 = 60_000;
-/// Scans remembered per profile; the oldest is forgotten past this (its scan expires on its own).
+/// Scans remembered, over all profiles; the oldest is forgotten past this (its scan expires on its own).
 const MAX_TRACKED_SCANS: usize = 64;
 
 fn label(agent: SessionProfileAgentId) -> &'static str {
@@ -196,19 +168,13 @@ fn meta_text(item: &ProfileItem, key: &str) -> Option<String> {
     meta(item, key).filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
-/// `superpowers@claude-plugins-official` → `superpowers` (Claude lists plugins by id).
-fn plugin_name(item: &ProfileItem) -> String {
-    let bare = meta_text(item, "marketplace").and_then(|marketplace| item.name.strip_suffix(&format!("@{marketplace}")));
-    bare.unwrap_or(&item.name).to_owned()
-}
-
 /// Why a Global item cannot be imported, or `None` (see [`SessionProfileGlobalItem::unavailable`]).
 fn unavailable_reason(agent: SessionProfileAgentId, item: &ProfileItem) -> Option<String> {
     match item.source.r#type {
         ProfileItemSourceType::User => {}
         ProfileItemSourceType::Plugin => {
             let plugin_id = item.source.plugin_id.as_deref().unwrap_or("");
-            return Some(format!("It comes with the plugin {plugin_id}: add the plugin instead.").replacen("  ", " ", 1));
+            return Some(format!("It comes with the plugin {plugin_id}: add the plugin instead."));
         }
         ProfileItemSourceType::Inherited => {
             return Some(match item.source.owner_agent {
@@ -251,12 +217,6 @@ struct Conversion {
     to: SessionProfileAgentId,
 }
 
-/// A Global plugin's files, and the temp directory to remove once they are copied.
-struct GlobalPluginDir {
-    dir: String,
-    temp: Option<String>,
-}
-
 struct MarketplacePlugin {
     dir: String,
     version: Option<String>,
@@ -281,7 +241,6 @@ pub struct SessionProfileImports {
     scanner: Rc<dyn SessionProfileScanner>,
     work_dir: String,
     clone: GitCloneFn,
-    clone_timeout_ms: i64,
     now: Rc<dyn Fn() -> Date>,
     converter: ProfileConverter,
     /// Open scans → the profile that opened them, oldest first.
@@ -290,7 +249,7 @@ pub struct SessionProfileImports {
 impl SessionProfileImports {
     /// `new SessionProfileImports(options)`. Does no I/O.
     pub fn new(options: SessionProfileImportsOptions) -> Rc<Self> {
-        let SessionProfileImportsOptions { store, global, scanner, work_dir, clone, clone_timeout_ms, now } = options;
+        let SessionProfileImportsOptions { store, global, scanner, work_dir, clone, now } = options;
         let converter = create_profile_converter(ProfileConverterOptions { temp_root: work_dir.clone() });
         Rc::new(Self {
             store,
@@ -298,7 +257,6 @@ impl SessionProfileImports {
             scanner,
             work_dir,
             clone: clone.unwrap_or_else(default_git_clone),
-            clone_timeout_ms: clone_timeout_ms.unwrap_or(CLONE_TIMEOUT_MS),
             now: now.unwrap_or_else(|| Rc::new(Date::now)),
             converter,
             scans: RefCell::default(),
@@ -322,7 +280,7 @@ impl SessionProfileImports {
                 continue;
             }
             let Some(kind) = profile_kind(item.kind) else { continue };
-            let name = if kind == SessionProfileItemKind::Plugin { plugin_name(item) } else { item.name.clone() };
+            let name = if kind == SessionProfileItemKind::Plugin { plugin_name(item).to_owned() } else { item.name.clone() };
             let unavailable = unavailable_reason(agent, item);
             items.push(SessionProfileGlobalItem {
                 id: item.id.clone(),
@@ -373,7 +331,7 @@ impl SessionProfileImports {
         for id in request.item_ids.iter().collect::<IndexSet<_>>() {
             let found = snapshot.items.iter().find(|candidate| candidate.id == *id).filter(|item| !item.locked);
             let Some((item, kind)) = found.and_then(|item| Some((item, profile_kind(item.kind)?))) else {
-                let shown = str16::slice(id, 0, 120);
+                let shown = str16::head(id, 120);
                 return Err(errors::invalid_item(format!("{} has no item \"{shown}\" to import.", label(agent))).into());
             };
             if let Some(reason) = unavailable_reason(agent, item) {
@@ -396,13 +354,12 @@ impl SessionProfileImports {
                     entries.push(SessionProfileImportEntry::Hook {
                         agent: agent.as_str().to_owned(),
                         enabled: None,
-                        name: Some(str16::slice(&item.name, 0, 200).into_owned()),
+                        name: Some(str16::head(&item.name, 200).to_owned()),
                         hook,
                     });
                 }
                 SessionProfileItemKind::Plugin => {
-                    let GlobalPluginDir { dir, temp } = self.global_plugin_dir(agent, item).await?;
-                    temps.extend(temp);
+                    let dir = self.global_plugin_dir(agent, item, temps).await?;
                     entries.push(self.global_plugin_entry(agent, item, dir)?);
                 }
             }
@@ -446,11 +403,6 @@ impl SessionProfileImports {
             this.opened(&profile_id, scan).await
         })
         .await
-    }
-
-    /// Refusals decided before an upload is read (a missing profile).
-    pub async fn assert_can_scan(&self, profile_id: &str) -> rt::Result<()> {
-        self.store.read(profile_id).await.map(drop)
     }
 
     /// Adds a scan's picks to the profile that opened it. Single-use; a stale revision is refused before the scan is spent.
@@ -562,11 +514,7 @@ impl SessionProfileImports {
                     }
                     let server = PortableMcpServer {
                         name,
-                        transport: match mcp.transport {
-                            SessionProfileMcpTransport::Stdio => McpTransport::Stdio,
-                            SessionProfileMcpTransport::Http => McpTransport::Http,
-                            SessionProfileMcpTransport::Sse => McpTransport::Sse,
-                        },
+                        transport: mcp_transport(mcp.transport),
                         command: mcp.command.clone(),
                         args: mcp.args.clone(),
                         cwd: mcp.cwd.clone(),
@@ -575,7 +523,7 @@ impl SessionProfileImports {
                         headers: (!headers.is_empty()).then_some(headers),
                         advanced: mcp.advanced.clone(),
                     };
-                    SessionProfileImportEntry::Mcp { agents, enabled, server }
+                    SessionProfileImportEntry::Mcp { agents, enabled, server, run_in_box: mcp.run_in_box }
                 }
                 SessionProfileItemRecordBody::Hook { hook } => {
                     let Some(agent) = single else { return Err(errors::invalid_item(format!("The hook \"{name}\" names no agent.")).into()) };
@@ -620,7 +568,7 @@ impl SessionProfileImports {
     // Plugins
 
     /// Adds a marketplace plugin, or an installed Global one, to the profile's own plugin cache.
-    pub async fn add_plugin(self: &Rc<Self>, profile_id: &str, request: AddProfilePluginInput) -> rt::Result<StoredImportResult> {
+    pub async fn add_plugin(self: &Rc<Self>, profile_id: &str, request: AddSessionProfilePluginRequest) -> rt::Result<StoredImportResult> {
         let (this, profile_id) = (self.clone(), profile_id.to_owned());
         rt::spawn(async move {
             this.store.read(&profile_id).await?;
@@ -632,7 +580,7 @@ impl SessionProfileImports {
         .await
     }
 
-    async fn import_plugin(&self, profile_id: &str, request: AddProfilePluginInput, temps: &mut Vec<String>) -> rt::Result<StoredImportResult> {
+    async fn import_plugin(&self, profile_id: &str, request: AddSessionProfilePluginRequest, temps: &mut Vec<String>) -> rt::Result<StoredImportResult> {
         let agent = request.agent;
         let entry = match request.source {
             SessionProfilePluginSourceRequest::Global { item_id } => {
@@ -642,14 +590,13 @@ impl SessionProfileImports {
                 }
                 let found = snapshot.items.iter().find(|candidate| candidate.id == item_id && candidate.kind == ProfileItemKind::Plugin);
                 let Some(item) = found else {
-                    let shown = str16::slice(&item_id, 0, 120);
+                    let shown = str16::head(&item_id, 120);
                     return Err(errors::invalid_item(format!("{} has no plugin \"{shown}\".", label(agent))).into());
                 };
                 if let Some(reason) = unavailable_reason(agent, item) {
                     return Err(errors::invalid_item(format!("\"{}\" cannot be added: {reason}", item.name)).into());
                 }
-                let GlobalPluginDir { dir, temp } = self.global_plugin_dir(agent, item).await?;
-                temps.extend(temp);
+                let dir = self.global_plugin_dir(agent, item, temps).await?;
                 self.global_plugin_entry(agent, item, dir)?
             }
             SessionProfilePluginSourceRequest::Marketplace { marketplace, plugin } => {
@@ -680,9 +627,9 @@ impl SessionProfileImports {
                 }
             }
         };
-        let on_conflict = request.on_conflict.unwrap_or(SessionProfileImportConflictPolicy::Fail);
+        let on_conflict = request.on_conflict.map_or(SessionProfileImportConflictPolicy::Fail, Into::into);
         let options = SessionProfileImportOptions { on_conflict, instructions: None };
-        Ok(self.store.import_items(profile_id, &request.revision, vec![entry], options).await?.into())
+        self.store.import_items(profile_id, &request.revision, vec![entry], options).await
     }
 
     // Export / import a whole profile
@@ -757,7 +704,7 @@ impl SessionProfileImports {
             }
             PortableItem::Mcp { server } => {
                 let Some(Conversion { from, to }) = convert else {
-                    return Ok(SessionProfileImportEntry::Mcp { agents, enabled: None, server });
+                    return Ok(SessionProfileImportEntry::Mcp { agents, enabled: None, server, run_in_box: None });
                 };
                 let name = server.name.clone();
                 let converted = (self.converter)(&PortableItem::Mcp { server }, from, to)?;
@@ -765,7 +712,7 @@ impl SessionProfileImports {
                 let PortableItem::Mcp { server } = converted.item else {
                     return Err(errors::invalid_item(format!("\"{name}\" could not be converted.")).into());
                 };
-                Ok(SessionProfileImportEntry::Mcp { agents, enabled: None, server })
+                Ok(SessionProfileImportEntry::Mcp { agents, enabled: None, server, run_in_box: None })
             }
         }
     }
@@ -786,28 +733,71 @@ impl SessionProfileImports {
             agent: agent.as_str().to_owned(),
             enabled: None,
             plugin: SessionProfilePluginDraft {
-                name: plugin_name(item),
+                name: plugin_name(item).to_owned(),
                 marketplace,
-                version: meta_text(item, "version"),
-                description: item.description.as_deref().map(|text| str16::slice(text, 0, 2000).into_owned()),
+                version: meta_text(item, "version").and_then(non_blank),
+                description: item.description.as_deref().and_then(|text| non_blank(str16::head(text, 2000).to_owned())),
             },
             source: Some(source),
             dir,
         })
     }
 
-    /// An installed Global plugin's files: its root directory (Codex: the version directory of its cache), or, for an OpenCode plugin file, a
-    /// temp directory holding a copy of that one file.
-    async fn global_plugin_dir(&self, agent: SessionProfileAgentId, item: &ProfileItem) -> rt::Result<GlobalPluginDir> {
-        self.read_global_plugin_dir(agent, item).await.map_err(|error| {
+    /// An installed Global plugin's files: its root directory (Codex: the version directory of its cache; Claude: see
+    /// [`Self::stage_claude_plugin`]), or, for an OpenCode plugin file, a temp directory holding a copy of that one file.
+    async fn global_plugin_dir(&self, agent: SessionProfileAgentId, item: &ProfileItem, temps: &mut Vec<String>) -> rt::Result<String> {
+        let dir = self.read_global_plugin_dir(agent, item, temps).await.map_err(|error| {
             if error.is::<AgentProfileError>() {
                 return error;
             }
-            errors::invalid_item(format!("The plugin \"{}\"'s files cannot be read ({}).", item.name, error.message())).into()
-        })
+            Error::from(errors::invalid_item(format!("The plugin \"{}\"'s files cannot be read ({}).", item.name, error.message())))
+        })?;
+        if agent != SessionProfileAgentId::Claude {
+            return Ok(dir);
+        }
+        let plugin = plugin_name(item);
+        // A marketplace that cannot be read, or lists the plugin no more, declares nothing.
+        let entry = match meta_text(item, "marketplace") {
+            Some(marketplace) => self.global.plugin_source(agent, &marketplace, plugin).await.ok().and_then(|location| location.entry),
+            None => None,
+        };
+        let version = meta_text(item, "version").and_then(non_blank);
+        let manifest = read_plugin_manifest(&dir).await.claude;
+        self.stage_claude_plugin(dir, plugin, version.as_deref(), manifest.as_ref(), entry.as_ref(), temps).await
     }
 
-    async fn read_global_plugin_dir(&self, agent: SessionProfileAgentId, item: &ProfileItem) -> rt::Result<GlobalPluginDir> {
+    /// `dir`, or a temp copy of it whose manifest holds what the marketplace's catalogue declares of the plugin: a profile's copy has no
+    /// marketplace, and Claude loads a plugin directory by its manifest.
+    async fn stage_claude_plugin(
+        &self,
+        dir: String,
+        plugin: &str,
+        version: Option<&str>,
+        manifest: Option<&Map<String, Value>>,
+        entry: Option<&Map<String, Value>>,
+        temps: &mut Vec<String>,
+    ) -> rt::Result<String> {
+        let Some(merged) = merge_entry_manifest(&dir, manifest, entry).await else { return Ok(dir) };
+        let temp = self.temp_dir("plugin-").await?;
+        temps.push(temp.clone());
+        let staged = join(&[&temp, "plugin"]);
+        measure_tree(&dir, PLUGIN_TREE_CAPS, &format!("The plugin \"{plugin}\"")).await?;
+        copy_item_tree(&dir, &staged).await?;
+        remove_unlisted_skills(&staged, entry).await?;
+        remove_replaced_hooks(&staged, manifest, entry).await?;
+        fs::mkdir(&join(&[&staged, ".claude-plugin"]), MkdirOptions::RECURSIVE.mode(0o700)).await?;
+        let mut document = Map::new();
+        document.insert("name".to_owned(), plugin.into());
+        if let Some(version) = version {
+            document.insert("version".to_owned(), version.into());
+        }
+        document.extend(merged);
+        let text = format!("{}\n", json::stringify_pretty(&document, 2));
+        fs::write_file_with(&join(&[&staged, ".claude-plugin", "plugin.json"]), text, WriteFileOptions::new().mode(0o600)).await?;
+        Ok(staged)
+    }
+
+    async fn read_global_plugin_dir(&self, agent: SessionProfileAgentId, item: &ProfileItem, temps: &mut Vec<String>) -> rt::Result<String> {
         // `unavailable_reason` refused a plugin without one.
         let path = item.path.as_deref().unwrap_or_default();
         if agent == SessionProfileAgentId::Opencode {
@@ -816,10 +806,11 @@ impl SessionProfileImports {
                 return Err(Error::new("it is not a file"));
             }
             let temp = self.temp_dir("plugin-file-").await?;
+            temps.push(temp.clone());
             let dir = join(&[&temp, "plugin"]);
             fs::mkdir(&dir, MkdirOptions::new().mode(0o700)).await?;
             fs::copy_file(&real, &join(&[&dir, &basename(path)]), 0).await?;
-            return Ok(GlobalPluginDir { dir, temp: Some(temp) });
+            return Ok(dir);
         }
         let dir = if agent == SessionProfileAgentId::Codex {
             installed_plugin_root(path, meta(item, "version")).await?
@@ -829,7 +820,7 @@ impl SessionProfileImports {
         if !fs::lstat(&dir).await?.is_directory() {
             return Err(Error::new("it is not a folder"));
         }
-        Ok(GlobalPluginDir { dir, temp: None })
+        Ok(dir)
     }
 
     /// A marketplace plugin's files: in the marketplace's checkout, or cloned (see the module header).
@@ -843,10 +834,7 @@ impl SessionProfileImports {
         let location = self.global.plugin_source(agent, marketplace, plugin).await?;
         let (mut dir, commit, url, r#ref) = match location.source {
             PluginSource::Local { dir } => {
-                let commit = match &location.marketplace_dir {
-                    Some(marketplace_dir) => read_git_commit(marketplace_dir).await,
-                    None => None,
-                };
+                let commit = location.marketplace_dir.as_deref().and_then(read_git_commit);
                 if !fs::lstat(&dir).await.is_ok_and(|st| st.is_directory()) {
                     return Err(profile_errors::import_failed(format!("The marketplace \"{marketplace}\" has no folder for \"{plugin}\".")).into());
                 }
@@ -863,23 +851,9 @@ impl SessionProfileImports {
         };
         let manifest = read_plugin_manifest(&dir).await;
         let version =
-            location.version.or(manifest.version).or_else(|| commit.as_deref().map(|commit| str16::slice(commit, 0, 12).into_owned()));
-        // Claude loads a plugin directory by its manifest: a catalogue-only (`strict: false`) plugin gets one.
-        if agent == SessionProfileAgentId::Claude && !manifest.claude {
-            let temp = self.temp_dir("plugin-").await?;
-            temps.push(temp.clone());
-            let staged = join(&[&temp, "plugin"]);
-            measure_tree(&dir, PLUGIN_TREE_CAPS, &format!("The plugin \"{plugin}\"")).await?;
-            copy_tree(&dir, &staged, CopyTreeOptions { refuse_symlinks: true }).await?;
-            fs::mkdir(&join(&[&staged, ".claude-plugin"]), MkdirOptions::RECURSIVE.mode(0o700)).await?;
-            let mut document = Map::new();
-            document.insert("name".to_owned(), plugin.into());
-            if let Some(version) = &version {
-                document.insert("version".to_owned(), version.as_str().into());
-            }
-            let text = format!("{}\n", json::stringify_pretty(&document, 2));
-            fs::write_file_with(&join(&[&staged, ".claude-plugin", "plugin.json"]), text, WriteFileOptions::new().mode(0o600)).await?;
-            dir = staged;
+            location.version.and_then(non_blank).or(manifest.version).or_else(|| commit.as_deref().map(|commit| str16::slice(commit, 0, 12).into_owned()));
+        if agent == SessionProfileAgentId::Claude {
+            dir = self.stage_claude_plugin(dir, plugin, version.as_deref(), manifest.claude.as_ref(), location.entry.as_ref(), temps).await?;
         }
         Ok(MarketplacePlugin { dir, version, description: manifest.description, commit, url, r#ref })
     }
@@ -891,22 +865,22 @@ impl SessionProfileImports {
         if let Some(name) = &r#ref
             && (!rt::re!(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,249}$").test(name) || name.contains(".."))
         {
-            let shown = str16::slice(name, 0, 80);
+            let shown = str16::head(name, 80);
             return Err(profile_errors::import_failed(format!("\"{shown}\" is not a branch or tag name that can be cloned.")).into());
         }
         let clone_url = parsed.clone_url;
         let temp = self.temp_dir("plugin-clone-").await?;
         temps.push(temp.clone());
         let tree = join(&[&temp, "tree"]);
-        let options = GitCloneOptions { timeout_ms: self.clone_timeout_ms, ..GitCloneOptions::default() };
+        let options = GitCloneOptions { timeout_ms: CLONE_TIMEOUT_MS, ..GitCloneOptions::default() };
         if let Err(error) = (self.clone)(clone_url.clone(), r#ref.clone(), tree.clone(), options).await {
             if error.is::<AgentProfileError>() {
                 return Err(error);
             }
-            let detail = str16::slice(error.message(), 0, 500);
+            let detail = str16::head(error.message(), 500);
             return Err(profile_errors::import_failed(format!("Could not clone {clone_url}: {detail}")).into());
         }
-        let commit = read_git_commit(&tree).await;
+        let commit = read_git_commit(&tree);
         fs::rm(&join(&[&tree, ".git"]), RmOptions::RECURSIVE_FORCE).await?;
         let parts: Vec<String> = [parsed.sub_path, fetch.path].into_iter().flatten().collect();
         let mut dir = sub_folder(&tree, &parts.join("/")).await?;
@@ -939,10 +913,9 @@ impl SessionProfileImports {
 }
 
 /// `{ ...result, notes: [...notes, ...result.notes] }`.
-fn with_notes(mut notes: Vec<String>, result: ImportedStoredItems) -> StoredImportResult {
-    let ImportedStoredItems { profile, item_ids, notes: stored } = result;
-    notes.extend(stored);
-    StoredImportResult { profile, item_ids, notes }
+fn with_notes(mut notes: Vec<String>, mut result: ImportedStoredItems) -> StoredImportResult {
+    notes.append(&mut result.notes);
+    StoredImportResult { notes, ..result }
 }
 
 /// The stored values of `keys`, in the order a JS object has them; a key without one goes to `missing`.
@@ -958,6 +931,11 @@ fn pick(keys: Option<&[String]>, values: Option<&IndexMap<String, String>>, miss
     }
     json::order_keys(&mut out);
     out.into_iter().filter_map(|(key, value)| Some((key, value.as_str()?.to_owned()))).collect()
+}
+
+/// An optional text of a plugin's own files or catalogue, which may be blank; the profile stores none then.
+fn non_blank(text: String) -> Option<String> {
+    (!str16::trim(&text).is_empty()).then_some(text)
 }
 
 /// `"<kind>:<name>"` of the profile's readable items.
@@ -986,8 +964,8 @@ async fn sub_folder(root: &str, rel: &str) -> rt::Result<String> {
 
 #[derive(Default)]
 struct PluginManifest {
-    /// It is Claude's own (`.claude-plugin/plugin.json`).
-    claude: bool,
+    /// The whole of Claude's own (`.claude-plugin/plugin.json`).
+    claude: Option<Map<String, Value>>,
     version: Option<String>,
     description: Option<String>,
 }
@@ -1008,9 +986,9 @@ async fn read_plugin_manifest(dir: &str) -> PluginManifest {
         };
         let field = |key: &str| doc.get(key).and_then(Value::as_str);
         return PluginManifest {
-            claude: rel.starts_with(".claude-plugin"),
-            version: field("version").filter(|version| str16::len(version) <= 100).map(str::to_owned),
-            description: field("description").map(|text| str16::slice(text, 0, 2000).into_owned()),
+            claude: rel.starts_with(".claude-plugin").then(|| doc.as_object().cloned().unwrap_or_default()),
+            version: field("version").filter(|version| str16::len(version) <= 100).map(str::to_owned).and_then(non_blank),
+            description: field("description").and_then(|text| non_blank(str16::head(text, 2000).to_owned())),
         };
     }
     PluginManifest::default()

@@ -1,4 +1,4 @@
-// Automated workflows — an agent block's later pass in a loop (spec 2026-11-10 §7.3).
+// Automated workflows — an agent block's later pass in a loop.
 //
 // A loop edge's `session` applies to every agent block of its reset set:
 //   continue  a follow-up turn in the chat of the block's previous pass: a header ("Workflow loop:
@@ -18,6 +18,7 @@
 // same two texts (`loopTemplate`) and session choice (`chooseLoopSession`) for its own later pass.
 
 import { escapePromptVariables, frameUntrustedValue, promptDataNote, type SessionSummary } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { listSessions, ToolError, type DaemonApi } from "../../chat-client/index.ts";
 import type { Clock, NodeLoopContext, WorkflowLogger } from "../contracts.ts";
@@ -33,10 +34,6 @@ const PREVIOUS_TEXT_BYTES = 8 * 1024;
 const PREVIOUS_OUTPUTS_BYTES = 8 * 1024;
 /** How long a `continue` waits for the previous chat to settle (a reset stopped it mid-turn). */
 const IDLE_WAIT_MS = 120_000;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** "Workflow loop: pass 2 of up to 3." */
 export function loopHeader(loop: NodeLoopContext): string {
@@ -112,7 +109,7 @@ export function loopTemplate(loop: NodeLoopContext | undefined, mode: LoopTurnMo
 export type LoopSessionChoice = { mode: "continue"; sessionId: string; summary: SessionSummary } | { mode: "new"; reason?: string };
 
 /**
- * §7.3: where this pass talks to its agent. `new` when the loop says so; else the previous pass's
+ * Where this pass talks to its agent. `new` when the loop says so; else the previous pass's
  * chat when it is still there and settles (a reset may have stopped it mid-turn); else a new chat
  * and the reason. `agentUsable` is the executor's catalogue check of the chat's agent.
  */
@@ -154,7 +151,7 @@ export async function chooseLoopSession(input: {
   return { mode: "continue", sessionId, summary };
 }
 
-/** The note a pass records when its `continue` started a new chat (§7.3). */
+/** The note a pass records when its `continue` started a new chat. */
 export function newChatNote(reason: string): string {
   return `new chat: previous session unavailable (${reason})`;
 }

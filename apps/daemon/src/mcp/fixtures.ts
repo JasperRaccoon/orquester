@@ -58,6 +58,12 @@ export function rosterAgent(id: string, over: Partial<RuntimeSubagent> = {}): Ru
     isBackgrounded: false, parentAgentId: null, agentIndex: null, phaseIndex: null, phaseTitle: null, attempt: null, workflowName: null, phases: [], runHandles: null, recentActivity: [], firstSeenAt: stamp(0), startedAt: stamp(0), completedAt: null, updatedAt: stamp(0), ...over };
 }
 
+/** Roster row `task-<i>` with its free texts filled; `text` supplies its title, progress and error. */
+export function rosterRow(i: number, status: RuntimeSubagent["status"], text: (label: string) => string): RuntimeSubagent {
+  return rosterAgent(`task-${i}`, { title: text("Title"), progress: text("Progress"), error: text("Error"), status, effort: "high", lastToolName: "Read", attempt: 1,
+    firstSeenAt: stamp(i), startedAt: stamp(i), completedAt: status === "running" ? null : stamp(i + 1), updatedAt: stamp(i + 1) });
+}
+
 /** The workflow run's coordinator task id in `workflowRoster`. */
 export const WF = "wf-7";
 
@@ -81,3 +87,17 @@ export function workflowRoster(): RuntimeSubagent[] {
     member(3, 2, { title: "synthesize:report", status: "running", lastToolName: "Read", progress: "Merging findings", usage: { totalTokens: 8_000, toolUses: 3, durationMs: 9_000 } })
   ];
 }
+
+/** `GET /api/registry`: Claude, and Grok turned off. */
+export const registry = { shells: [], ides: [], fileExplorers: [], browsers: [], agents: [
+  { id: "claude", kind: "agent", name: "Claude Code", bin: ["claude"], enabled: true, installState: "idle", chat: { adapter: "claude" } },
+  { id: "grok", kind: "agent", name: "Grok Build", bin: ["grok"], enabled: false, installState: "idle", chat: { adapter: "grok" } }
+] };
+/** `GET /api/agent/providers`: Claude, with three models. */
+export const providers = { hostInstanceId: "h", providers: [{ id: "claude", refIds: ["claude"], installed: true, version: "2", status: "ready", auth: { status: "authenticated" }, checkedAt: stamp(0), slashCommands: [], skills: [],
+  capabilities: { sessionModelSwitch: "in-session", supportsConversationRollback: true, showPlanModeToggle: true, reportsContextWindow: true, compaction: { type: "slash-command", command: "/compact" } },
+  models: [{ slug: "default", name: "Default", isDefault: true, capabilities: { optionDescriptors: [{ id: "effort", label: "Effort", type: "select", options: [{ id: "medium", label: "Medium", isDefault: true }, { id: "high", label: "High" }] }] } }, { slug: "haiku", name: "Haiku", capabilities: null },
+    // Not the default, and it takes options: an options-only change on it must keep it. (haiku takes none.)
+    { slug: "opus", name: "Opus", capabilities: { optionDescriptors: [{ id: "effort", label: "Effort", type: "select", options: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium", isDefault: true }, { id: "high", label: "High" }] }, { id: "thinking", label: "Thinking", type: "boolean" }] } }] }] };
+/** `GET /api/agent-accounts`: one of Claude and one of Codex, each its default. */
+export const accounts = { accounts: [{ id: "acc-1", agent: "claude", label: "jasperclaude", email: null, plan: null, needsReauth: false, createdAt: stamp(0), importedAt: stamp(0) }, { id: "acc-2", agent: "codex", label: "e@x.io", email: "e@x.io", plan: null, needsReauth: false, createdAt: stamp(0), importedAt: stamp(0) }], defaults: { claude: "acc-1", codex: "acc-2", grok: null } };

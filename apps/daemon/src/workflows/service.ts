@@ -1,4 +1,4 @@
-// Automated workflows — the definitions store, `<appdir>/daemon/workflows.json` (spec §3.1, §8.1).
+// Automated workflows — the definitions store, `<appdir>/daemon/workflows.json`.
 //
 // Durability is the saved-prompts model, record for record (`apps/daemon/src/saved-prompts.ts`):
 //
@@ -42,6 +42,7 @@ import {
   WORKFLOW_LIMITS,
   WORKFLOWS_CHANNEL,
   WorkflowPatchError,
+  headChars,
   type CreateWorkflowRequest,
   type PatchWorkflowRequest,
   type ReplaceWorkflowRequest,
@@ -56,10 +57,12 @@ import {
   type WorkflowWriteResponse
 } from "@orquester/api";
 import { parseWorkflowsFile } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { writeFileAtomic } from "../agent-hooks.ts";
 import type { Broadcaster } from "../broadcaster.ts";
+import { excerpt } from "../error-text.ts";
 import type { WorkflowStore } from "./contracts.ts";
-import { excerpt, invalidRequest, WorkflowError, workflowNotFound } from "./errors.ts";
+import { invalidRequest, WorkflowError, workflowNotFound } from "./errors.ts";
 import { callersKey, WorkflowReferenceIndex } from "./reference-index.ts";
 import { jsonBytes } from "./run-context.ts";
 
@@ -75,10 +78,6 @@ export interface WorkflowServiceOptions {
   sessionProfileIds?: () => readonly string[] | undefined;
   /** The host's agent catalogue (agent/validation-catalog.ts), when read — validation context. */
   agentCatalog?: () => WorkflowAgentCatalog | undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function patchError(error: unknown, what: "op" | "item"): WorkflowError {
@@ -161,11 +160,6 @@ export class WorkflowService implements WorkflowStore {
     }
   }
 
-  /** Why mutations are refused this run, or null. */
-  get blocked(): string | null {
-    return this.blockedReason;
-  }
-
   // ---- WorkflowStore ------------------------------------------------------------------------
 
   list(): Workflow[] {
@@ -213,21 +207,13 @@ export class WorkflowService implements WorkflowStore {
 
   /** The Agent Profile ids validation checks agent blocks against, or undefined while not known. */
   profileIds(): string[] | undefined {
-    try {
-      const ids = this.sessionProfileIds();
-      return ids ? [...ids] : undefined;
-    } catch {
-      return undefined;
-    }
+    const ids = this.sessionProfileIds();
+    return ids ? [...ids] : undefined;
   }
 
   /** The host's agent catalogue as validation last read it, or undefined. */
   catalog(): WorkflowAgentCatalog | undefined {
-    try {
-      return this.agentCatalog();
-    } catch {
-      return undefined;
-    }
+    return this.agentCatalog();
   }
 
   problems(workflow: Workflow): WorkflowProblem[] {
@@ -309,7 +295,7 @@ export class WorkflowService implements WorkflowStore {
     const candidate: Workflow = {
       ...copy,
       id: randomUUID(),
-      name: `${source.name.slice(0, WORKFLOW_LIMITS.maxNameLength - suffix.length).trimEnd()}${suffix}`,
+      name: `${headChars(source.name, WORKFLOW_LIMITS.maxNameLength - suffix.length).trimEnd()}${suffix}`,
       enabled: false,
       revision: 0,
       createdAt: stamp,

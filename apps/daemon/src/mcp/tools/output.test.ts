@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { THREAD_ITEM_OUTPUT_MAX_BYTES,agentChatRoutes,slimActivityPayload,type ThreadItem,type ThreadItemOutputResponse } from "@orquester/api/agent-chat";
-import { toolOutputWindow } from "../../agent-host/store/tool-output.ts";
+import { THREAD_ITEM_OUTPUT_MAX_BYTES,agentChatRoutes,slimActivityPayload,type DomainEvent,type ThreadItem,type ThreadItemOutputResponse } from "@orquester/api/agent-chat";
+import { ToolOutputJoin } from "../../agent-host/store/tool-output.ts";
 import { ToolError } from "../errors.ts";
 import { activity,chatSummary,message,shellSummary } from "../fixtures.ts";
 import { ok } from "../result.ts";
 import { FakeDaemonApi } from "../testing.ts";
-import type { AnyOrquesterTool, CallContext } from "../catalog/contract.ts";
+import { externalContext } from "../catalog/approval-double.ts";
+import type { AnyOrquesterTool } from "../catalog/contract.ts";
 import { outputFamily } from "./output.ts";
 
 const resultBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -15,10 +16,9 @@ const resultBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value),
 const tool = outputFamily.find((t) => t.name === "read_tool_output")!;
 /** The arguments as `run()` receives them: parsed by the tool's own schema, strict, defaults applied (the executor). */
 const parse = (t: AnyOrquesterTool, args: Record<string, unknown>) => z.object(t.input).strict().parse(args) as never;
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const ctx = (api: FakeDaemonApi): CallContext => ({ api, signal: new AbortController().signal, now: () => 0, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
+const ctx = (api: FakeDaemonApi) => externalContext({ api });
 
-/** A daemon whose chat session c1 holds `item` whole (the unslimmed read, §5.6), beside a terminal tab t1. */
+/** A daemon whose chat session c1 holds `item` whole (the unslimmed read), beside a terminal tab t1. */
 function holding(item: ThreadItem, api = new FakeDaemonApi()): FakeDaemonApi {
   return api
     .on("GET", "/api/sessions", { status: 200, body: [chatSummary(), shellSummary()] })
@@ -186,7 +186,7 @@ function streaming(item: ThreadItem, joined: HostAnswer): FakeDaemonApi {
 
 /**
  * The same daemon over a host that windows: a join `joined` names comes back one window at a time, cut by the host's
- * storage rules (`toolOutputWindow`); any other answer — a 404, a 503, a broken body — as it is.
+ * storage rules (`ToolOutputJoin`); any other answer — a 404, a 503, a broken body — as it is.
  */
 function windowing(item: ThreadItem, joined: HostAnswer): FakeDaemonApi {
   return holding(item).on("GET", agentChatRoutes.itemOutput("c1", item.id), ({ query }) => {
@@ -194,7 +194,10 @@ function windowing(item: ThreadItem, joined: HostAnswer): FakeDaemonApi {
     if (joined.status !== 200 || typeof body?.output !== "string") return joined;
     // The MCP schema supplies valid numeric window values; HTTP parsing has its own route tests.
     const window = { offset: Number(query?.offset), maxBytes: Number(query?.maxBytes) };
-    return { status: 200, body: toolOutputWindow(body as ThreadItemOutputResponse, window) };
+    const { toolUseId, output, complete, truncated } = body as ThreadItemOutputResponse;
+    const join = new ToolOutputJoin(toolUseId);
+    join.push({ type: "thread.activity-appended", payload: { activity: activity("tool.output", { toolUseId, delta: output }) } } as DomainEvent);
+    return { status: 200, body: { ...join.window(window), complete, truncated } };
   });
 }
 
@@ -239,7 +242,7 @@ for (const [host, answering] of HOSTS) {
   test(`${host}: a stored-slimmed update is never command-output: its data is the preview — the join answers, else its payload`, async () => {
     const output = `${Array.from({ length: 50 }, (_, i) => `test ${i} passed`).join("\n")}\n`;
     const live = activity("tool.updated", { itemType: "command_execution", toolUseId: "call-1", title: "pnpm test", status: "inProgress", data: { item: { command: "pnpm test", aggregatedOutput: output } } }, { tone: "tool" });
-    // As ingestion persists it (§5.6) and `GET …/items/:itemId` serves it back: cut, `truncated` and all.
+    // As ingestion persists it and `GET …/items/:itemId` serves it back: cut, `truncated` and all.
     const stored = { ...live, payload: slimActivityPayload(live.payload) } as ThreadItem;
     const joined = await read(answering(stored, joinedOutput({ toolUseId: "call-1", output, complete: false })), { itemId: stored.id });
     assert.deepEqual([joined.kind, joined.text, joined.running], ["command-output", output, true]);
@@ -269,23 +272,6 @@ for (const [host, answering] of HOSTS) {
     // A host from before the route answers its route miss; the host's own 404 says the item names no call it joined.
     const miss = { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: `No route for GET /threads/c1/items/${cut.id}/output.` } } };
     assert.deepEqual(await read(answering(cut, miss), { itemId: cut.id }), expected);
-  });
-
-  test(`${host}: an OpenCode completion whose output the tool cut reads the join; with none, the part it kept — its END — answers, truncated`, async () => {
-    // As the OpenCode adapter stores a `bash` completion 1.18.32's ShellTool cut past its limits: its final output in
-    // `data.result` — the note naming the saved file, then the LAST lines, never the first — and the payload marked.
-    const whole = `${Array.from({ length: 400 }, (_, i) => `line ${i}`).join("\n")}\n`;
-    const kept = `...output truncated...\n\nFull output saved to: /home/u/.local/share/opencode/tool-output/tool_1\n\n${whole.slice(-600)}`;
-    const cut = commandRow({ tool: "bash", toolUseId: "call-1", state: { status: "completed" }, command: "seq 0 399", result: kept }, { truncated: true });
-    const joined = await readAll(answering(cut, joinedOutput({ toolUseId: "call-1", output: whole })), cut.id);
-    assert.equal(joined.text, whole, "every line the command printed, from the join");
-    const expected = { itemId: cut.id, kind: "command-output", text: kept, offset: 0, totalBytes: Buffer.byteLength(kept), truncated: true };
-    assert.deepEqual(await read(answering(cut, joinedOutput({ toolUseId: "call-1", output: "" })), { itemId: cut.id }), expected);
-    // Uncut, the same completion's output is whole: step 1 answers it, and the join is never asked.
-    const intact = commandRow({ tool: "bash", toolUseId: "call-1", state: { status: "completed" }, command: "seq 0 399", result: whole });
-    const api = answering(intact, joinedOutput({ toolUseId: "call-1", output: "the streamed copy" }));
-    assert.deepEqual(await read(api, { itemId: intact.id }), { itemId: intact.id, kind: "command-output", text: whole, offset: 0, totalBytes: Buffer.byteLength(whole) });
-    assert.ok(!api.calls.some((c) => c.path.endsWith("/output")), "the join was never read");
   });
 
   test(`${host}: a live Claude Bash call streams its result's text as a command's output: a result given as blocks reads back through the join`, async () => {

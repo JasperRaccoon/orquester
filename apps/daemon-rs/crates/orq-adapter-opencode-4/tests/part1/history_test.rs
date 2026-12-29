@@ -1,13 +1,11 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/history.test.ts
 //!
-//! Replay tests for the E6 history projection: a committed `GET /session/:id/message` body, read through the thread session and
-//! `project_open_code_history`, asserting the `RuntimeEvent` sequence a resumed thread would render (spec §4.1, §9).
+//! Replay tests for the history projection: a committed `GET /session/:id/message` body, read through the thread session and
+//! `project_open_code_history`, asserting the `RuntimeEvent` sequence a resumed thread would render.
 //!
 //! Fixture 10 is the primary source because it captures the whole shape the projection cares about in one file: a prompt, its answer, a trailing
 //! unanswered prompt, the fork of that history under **new** ids, and an empty fork. Fixtures 3 and 6 add the two part kinds fixture 10 has no
 //! example of: a completed tool call (and a prompt answered by two assistant messages) and an aborted one with reasoning.
-//!
-//! Nothing here is hand-written: every message body is read out of the capture.
 use crate::{of_type, read, read_fixture, rows, types};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::history::{ProjectHistoryContext, project_open_code_history};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::{OpenCodeClient, OpenCodeClientOptions};
@@ -15,11 +13,10 @@ use orq_adapter_opencode_3::agent_host::adapters::opencode::server::OpenCodeServ
 use orq_adapter_opencode_4::agent_host::adapters::opencode::session::{
     OpenCodeStopInput, OpenCodeThreadSession, OpenCodeThreadSessionDeps, StartOpenCodeSessionInput,
 };
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, IdGen, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_support_1::agent_host::host_protocol::CONTINUATION_PROMPT;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{HISTORICAL_RAW_SOURCE, ModelSelection, RuntimeEvent, RuntimeMode};
 use rt::abort::AbortController;
-use rt::date::Date;
 use rt::fetch::{BodyInit, ReadableStream, RequestInit, Response, ResponseInit, UnderlyingSource, fetch_fn};
 use rt::{Deferred, Result};
 use serde_json::{Value, json};
@@ -37,35 +34,6 @@ fn history_for(fixture: &str, session_id: &str) -> Vec<Value> {
     });
     let found = found.unwrap_or_else(|| panic!("{fixture} has no GET {path}"));
     found.data["responseBody"].as_array().unwrap().clone()
-}
-
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
-struct Still;
-impl Clock for Still {
-    fn now(&self) -> Date {
-        Date::from_ms(0)
-    }
-    fn now_iso(&self) -> String {
-        NOW.to_owned()
-    }
-}
-struct Fixed;
-impl IdGen for Fixed {
-    fn event_id(&self) -> String {
-        "event".to_owned()
-    }
-    fn message_id(&self, _: &str) -> String {
-        "message".to_owned()
-    }
-    fn uuid(&self) -> String {
-        "id".to_owned()
-    }
 }
 
 fn answer(body: &Value) -> Response {
@@ -97,26 +65,7 @@ fn serve(url: &str, init: &RequestInit, messages: &Value) -> Result<Response> {
 /// Captured HTTP bytes enter through the same read interface as a resumed thread.
 async fn project(thread_id: &str, messages: Vec<Value>) -> Vec<RuntimeEvent> {
     let abort = AbortController::new();
-    let unused = || "/unused".to_owned();
-    let ctx = AdapterContext {
-        logger: Rc::new(Quiet),
-        clock: Rc::new(Still),
-        ids: Rc::new(Fixed),
-        resolve_attachment_path: Rc::new(move |_, _| Box::pin(async move { Ok(unused()) })),
-        attachments_dir: Rc::new(move |_| unused()),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
-        build_env: Rc::new(|_| Ok(Default::default())),
-        resolve_bin: Rc::new(move |_| Box::pin(async move { Ok(Some(unused())) })),
-        session_path: Rc::new(unused),
-        tmp_dir: Rc::new(unused),
-        leftover_work_path: None,
-        signal: abort.signal(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
-    };
+    let ctx = adapter_context("/unused", Some("/unused".to_owned()), Default::default(), abort.signal());
     let messages = Rc::new(Value::from(messages));
     let exited = Deferred::new();
     let server = Rc::new(OpenCodeServerHandle {
@@ -142,7 +91,7 @@ async fn project(thread_id: &str, messages: Vec<Value>) -> Vec<RuntimeEvent> {
         has_exited: Rc::new(|| false),
         release: Rc::new(|| {}),
     });
-    let deps = OpenCodeThreadSessionDeps { ctx, emit: Rc::new(|_| {}), on_closed: Rc::new(|_| {}) };
+    let deps = OpenCodeThreadSessionDeps { ctx, emit: Rc::new(|_| {}), on_closed: Rc::new(|_| {}), on_settled: Rc::new(|_| {}) };
     let model = ModelSelection { model: "provider/model".to_owned(), ..Default::default() };
     let input = StartOpenCodeSessionInput::new(thread_id, "/repo", model, RuntimeMode::ApprovalRequired, server);
     let session = OpenCodeThreadSession::start(deps, input).await.unwrap();
@@ -293,7 +242,7 @@ async fn fixture_3_completed_tool_call_replays_under_its_lifecycle_type() {
     assert_eq!(tool["payload"]["status"], "completed");
     assert_eq!(tool["payload"]["title"], "echo hi");
     assert_eq!(tool["payload"]["detail"], "hi\n");
-    // §5.1: the stable handle across a call's lifecycle.
+    // the stable handle across a call's lifecycle.
     assert_eq!(tool["payload"]["data"]["toolUseId"], "tool_bash_hUFbWmc0v5dvHJZ6lgfR");
     assert_eq!(tool["itemId"], "tool_bash_hUFbWmc0v5dvHJZ6lgfR");
     assert_eq!(tool["payload"]["data"]["command"], "echo hi");
@@ -325,7 +274,7 @@ async fn fixture_6_reasoning_replays_and_an_aborted_tool_call_is_failed() {
 /// fixture 10: the per-turn system addendum — session-tool instructions included — never replays
 #[rt::test]
 async fn fixture_10_system_addendum_never_replays() {
-    // OpenCode stores a prompt's `system` on its user message info, beside the parts (design 2026-10-14 §1.4): the "Orquester" block must stay
+    // OpenCode stores a prompt's `system` on its user message info, beside the parts: the "Orquester" block must stay
     // there.
     let mut messages = history_for(FIXTURE_10, ROOT_SESSION);
     let user = messages.iter_mut().find(|message| message["info"]["role"] == "user").unwrap();
@@ -374,4 +323,20 @@ async fn fixture_10_prompt_no_reply_names_still_replays() {
             [messages[3]["info"]["id"], "Say the single word: bravo."]
         ])
     );
+}
+
+/// a stored call without its tool's name is still a row, never a lost history
+#[test]
+fn a_stored_call_without_its_tools_name_is_still_a_row() {
+    let info = json!({ "id": "msg_1", "role": "assistant" });
+    let state = json!({ "status": "completed", "title": 5, "output": "out" });
+    let part = json!({ "id": "prt_1", "messageID": "msg_1", "type": "tool", "tool": 0, "callID": "call_1", "state": state });
+    let snapshot = json!({ "threadId": "thread-1", "turns": [{ "id": "turn-1", "items": [info, part] }] });
+    let ctx = ProjectHistoryContext { event_id: Rc::new(|| "e".to_owned()), now_iso: Rc::new(|| NOW.to_owned()) };
+    let events = project_open_code_history(&rt::json::from_value(snapshot).unwrap(), &ctx);
+    let items: Vec<Value> = events.iter().map(rt::json::to_value).filter(|event| event["type"] == "item.completed").collect();
+    assert_eq!(items.len(), 1);
+    let payload = &items[0]["payload"];
+    assert_eq!((&payload["title"], &payload["detail"]), (&json!(""), &json!("out")));
+    assert_eq!(payload["data"], json!({ "tool": "", "toolUseId": "call_1", "state": state }));
 }

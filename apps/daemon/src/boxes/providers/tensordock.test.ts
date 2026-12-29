@@ -35,15 +35,16 @@ test("tensordock: Linux + GPU only, and validate checks the token on /instances"
   assert.match((result as { message: string }).message, /Unauthorized/);
 });
 
-test("tensordock: offers price the fixed size per location and keep the cheapest per GPU", async (t) => {
+test("tensordock: offers price the fixed size per location, one offer per price, `any` on the cheapest", async (t) => {
   const { fetch } = routedFetch([{ path: "/api/v2/locations", replies: [{ body: f("locations.json") }] }]);
   const offers = await tensordockAdapter.offers(creds, "linux-gpu", callOptions(t, fetch));
   assert.equal(offers.priceSource, "live");
   assert.deepEqual(
     offers.sizes.map((size) => [size.id, size.hourlyUsd, size.regions]),
     [
-      // Frankfurt: 0.32 + 8×0.0025 + 32×0.0015 + 100×0.00005; Austin would be 0.443.
-      ["geforcertx4090-pcie-24gb", 0.393, ["any", AUSTIN, FRANKFURT]],
+      // Frankfurt: 0.32 + 8×0.0025 + 32×0.0015 + 100×0.00005.
+      ["geforcertx4090-pcie-24gb", 0.393, ["any", FRANKFURT]],
+      [`geforcertx4090-pcie-24gb@${AUSTIN}`, 0.443, [AUSTIN]],
       ["h100-sxm5-80gb", 2.293, ["any", AUSTIN]]
     ]
   );
@@ -100,12 +101,14 @@ test("tensordock: create honours a chosen location, refuses unavailable sizes an
     { method: "POST", path: "/api/v2/instances", replies: [{ status: 503, body: '{"error":"no capacity on this location"}' }] }
   ]);
   await assert.rejects(
-    tensordockAdapter.create(creds, sampleCreateRequest({ size: "geforcertx4090-pcie-24gb", region: AUSTIN }), callOptions(t, pinned.fetch)),
+    tensordockAdapter.create(creds, sampleCreateRequest({ size: `geforcertx4090-pcie-24gb@${AUSTIN}`, region: AUSTIN }), callOptions(t, pinned.fetch)),
     /no capacity/
   );
   const posts = pinned.seen.filter((call) => call.method === "POST");
   assert.equal(posts.length, 1, "a create is never retried");
-  assert.equal((posts[0]!.body as { data: { attributes: { location_id: string } } }).data.attributes.location_id, AUSTIN);
+  const attributes = (posts[0]!.body as { data: { attributes: { location_id: string; resources: { gpus: unknown } } } }).data.attributes;
+  assert.equal(attributes.location_id, AUSTIN);
+  assert.deepEqual(attributes.resources.gpus, { "geforcertx4090-pcie-24gb": { count: 1 } });
 
   const none = routedFetch([{ path: "/api/v2/locations", replies: [{ body: f("locations.json") }] }]);
   await assert.rejects(

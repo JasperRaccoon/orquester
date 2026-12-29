@@ -53,35 +53,26 @@ const SUMMARY_MAX_CHARS: usize = 200;
 /// What a `type` row keeps of the text (in its summary too).
 pub const DESKTOP_LOGGED_TEXT_MAX_CHARS: usize = 60;
 
-/// [`DesktopActionLog::new`]'s options.
-#[derive(Clone, Default)]
-pub struct DesktopActionLogOptions {
-    /// Default: the current time.
-    pub now: Option<Rc<dyn Fn() -> Date>>,
-}
-
 /// The logs of every desktop, by desktop id.
 pub struct DesktopActionLog {
-    options: DesktopActionLogOptions,
+    now: Rc<dyn Fn() -> Date>,
     logs: RefCell<IndexMap<String, Vec<DesktopActionEntry>>>,
 }
 impl DesktopActionLog {
-    /// An empty log.
-    pub fn new(options: DesktopActionLogOptions) -> Self {
-        Self { options, logs: RefCell::default() }
+    /// An empty log; `now` stamps its rows.
+    pub fn new(now: Rc<dyn Fn() -> Date>) -> Self {
+        Self { now, logs: RefCell::default() }
     }
 
     /// Append a row (stamped with an id and time; the summary one short line); returns it.
     pub fn append(&self, desktop_id: &str, draft: DesktopActionDraft) -> DesktopActionEntry {
-        let summary = re!(r"\s+", "g").replace(&draft.summary, " ");
-        let summary = str16::trim(&summary);
-        let now = self.options.now.as_ref().map_or_else(Date::now, |now| now());
+        let summary = str16::one_line(&draft.summary);
         let entry = DesktopActionEntry {
             id: rt::crypto::random_uuid(),
-            at: now.to_iso_string().unwrap_or_default(),
+            at: (self.now)().to_iso_string().unwrap_or_default(),
             actor: draft.actor,
             kind: draft.kind,
-            summary: if str16::len(summary) > SUMMARY_MAX_CHARS { format!("{}…", str16::slice(summary, 0, SUMMARY_MAX_CHARS as i64 - 1)) } else { summary.into() },
+            summary: if str16::len(&summary) > SUMMARY_MAX_CHARS { format!("{}…", &summary[..str16::byte_index(&summary, SUMMARY_MAX_CHARS - 1)]) } else { summary },
             point: draft.point,
             to: draft.to,
             button: draft.button,

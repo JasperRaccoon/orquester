@@ -5,11 +5,9 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 claude-sdk.workspace = true
 futures.workspace = true
-async-trait.workspace = true
 indexmap.workspace = true
 orq-adapter-claude-1.workspace = true
 orq-adapter-claude-2.workspace = true
@@ -30,6 +28,7 @@ orq-boxes-remote-1.workspace = true
 orq-config-3.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 bytes.workspace = true
 mcp-sdk.workspace = true
 

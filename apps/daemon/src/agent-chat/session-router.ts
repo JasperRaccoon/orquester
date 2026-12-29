@@ -1,12 +1,12 @@
 /**
  * One `ISessionManager` over two backends: the PTY sessions (tmux or direct
- * node-pty) and the chat tabs of §5.2.
+ * node-pty) and the chat tabs.
  *
  * Why a router rather than a second service the routes have to learn about:
  * every existing surface — the tab strip, `GET /api/sessions`, the Attention
  * Center, the command palette, the push gate, the upload sweep, the
  * delete-project cascade, the system-status kill guard — reads exactly one
- * session list today. §7.1's rule is that `agent-chat` is treated as the agent
+ * session list today. The rule is that `agent-chat` is treated as the agent
  * kind at each of those sites, and the cheapest way to make that true (and to
  * keep it true when someone adds the fourteenth site) is for there to be one
  * list.
@@ -34,14 +34,14 @@ import type { ChatSessionManager } from "./chat-sessions.ts";
  */
 export interface ChatSessionLifecycle {
   create(req: CreateSessionRequest): Promise<SessionSummary>;
-  /** Cascade the host-side thread delete (§6.1). Best-effort; never throws. */
+  /** Cascade the host-side thread delete. Best-effort; never throws. */
   onClose(id: string): void;
   /**
-   * Append the host's `thread.meta-updated` for a rename (§6.1).
+   * Append the host's `thread.meta-updated` for a rename.
    *
    * `opts.seed` says this is the client's auto-seed from the first message,
    * not a rename the user typed — the host must leave such a title
-   * replaceable by a provider retitle (§5.1, §7.7).
+   * replaceable by a provider retitle.
    */
   onRename(id: string, title: string, opts?: { seed?: boolean }): void;
 }
@@ -128,7 +128,7 @@ export class ChatAwareSessionManager implements ISessionManager {
   }
 
   /**
-   * §6.1: reorder is unchanged, and it now spans both kinds — `ids` is the
+   * Reorder is unchanged, and it now spans both kinds — `ids` is the
    * whole strip. Each backend is told the new index of the tabs it owns, so a
    * chat tab dragged between two terminals lands where the user dropped it.
    */
@@ -151,11 +151,11 @@ export class ChatAwareSessionManager implements ISessionManager {
   }
 
   /**
-   * A chat session is **accepted and ignored**, never 404'd (SEAMS §2, W10).
+   * A chat session is **accepted and ignored**, never 404'd.
    *
    * The account home's user-level `settings.json` carries Orquester's managed
-   * terminal hooks, and a chat launch sets `ORQUESTER_SESSION_ID` too (spec
-   * §3.1 requires it), so those hooks fire with a chat session id. The protocol
+   * terminal hooks, and a chat launch sets `ORQUESTER_SESSION_ID` too (on
+   * purpose), so those hooks fire with a chat session id. The protocol
    * is the only activity source for a chat thread, so the event is dropped —
    * but answering 404 would make a hook look broken to the user's agent, and
    * the route's contract is "never break an agent".
@@ -169,10 +169,6 @@ export class ChatAwareSessionManager implements ISessionManager {
 
   async scrollback(id: string): Promise<string> {
     return this.chat.has(id) ? "" : this.pty.scrollback(id);
-  }
-
-  buffer(id: string): string {
-    return this.chat.has(id) ? "" : this.pty.buffer(id);
   }
 
   input(id: string, data: string): void {
@@ -207,11 +203,6 @@ export class ChatAwareSessionManager implements ISessionManager {
     this.pty.shutdown();
   }
 
-  closeAll(): void {
-    for (const id of this.chat.list().map((s) => s.id)) this.close(id);
-    this.pty.closeAll();
-  }
-
   async reattach(): Promise<void> {
     await this.pty.reattach();
   }
@@ -222,7 +213,19 @@ export class ChatAwareSessionManager implements ISessionManager {
     return ids;
   }
 
-  // boxes: refresh scheduling (spec 2026-10-19 boxes §7). A session whose project lives in a box
+  unclaimedPanes(): string[] {
+    return this.pty.unclaimedPanes();
+  }
+
+  unclaimedAccountIds(): Set<string> {
+    return this.pty.unclaimedAccountIds();
+  }
+
+  releaseEndedPanes(): Promise<void> {
+    return this.pty.releaseEndedPanes();
+  }
+
+  // boxes: refresh scheduling. A session whose project lives in a box
   // runs its CLI there with an access token only, so it never refreshes the account: it must not
   // stop the daemon from refreshing. `liveAccountIds()` keeps meaning "in use" (account removal,
   // the orphan-home sweep); the refresher and the token broker read `hostLocalAccountIds()`.
@@ -235,11 +238,11 @@ export class ChatAwareSessionManager implements ISessionManager {
 
   /**
    * The accounts a HOST-LOCAL session pins right now: the ones whose CLI on this machine refreshes
-   * them. Same rules as {@link liveAccountIds} (a running PTY session, any chat tab), minus the
-   * sessions in box projects.
+   * them. Same rules as {@link liveAccountIds} (a running PTY session, an unclaimed pane, any chat
+   * tab), minus the sessions in box projects.
    */
   hostLocalAccountIds(): Set<string> {
-    const ids = new Set<string>();
+    const ids = this.pty.unclaimedAccountIds();
     for (const summary of this.pty.list()) {
       if (summary.status === "running" && summary.accountId && !this.isBoxProject(summary.projectPath)) ids.add(summary.accountId);
     }

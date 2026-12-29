@@ -1,20 +1,22 @@
 /**
- * Chat-manifest denials end to end (unified MCP design 2026-10-15 §12.1, Task 6 x Task 11): a user
- * MCP server carrying this daemon's bearer, in each provider's own user config, is found by Task 11's
- * real detector behind its real route and lands in the deny list of that provider's chat manifest
- * (Task 6's refresher reading the route in-process). Grok also loads the user's Claude servers in
+ * Chat-manifest denials end to end (the refresher and the detector together): a user
+ * MCP server carrying this daemon's bearer, in each provider's own user config, is found by the real
+ * detector behind its real route and lands in the deny list of that provider's chat manifest
+ * (the refresher reading the route in-process). Grok also loads the user's Claude servers in
  * every home, a managed account included.
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import test from "node:test";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
 
 import Fastify from "fastify";
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
+import { write } from "../fs-testing.ts";
+import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import { DaemonMcpDetector, listProjectDirs, registerDaemonMcpServersRoutes } from "../agent-profile/daemon-mcp.ts";
 import { catalogFor } from "../mcp/catalog/index.ts";
@@ -24,24 +26,50 @@ import { SessionToolsRefresher } from "./session-tools-refresh.ts";
 const BEARER = "dXNlcjokMmEkMTIkZTJlLWhhc2g="; // base64("user:$2a$12$e2e-hash"): the daemon's own bearer in this test
 const PORT = 47899;
 
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
+/** The real detector behind its real route, read through the daemon's in-process API shape. */
+async function detectorApi(
+  t: TestContext,
+  opts: { bearer?: string; homes: AgentHomes; accountHomes?: Partial<Record<AgentAdapterId, { id: string; home: string }[]>>; workspaces: string; root: string }
+): Promise<DaemonApi> {
+  const detector = new DaemonMcpDetector(
+    { verifyBearer: (token) => token === opts.bearer, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
+    {
+      homes: opts.homes,
+      accountHomes: async (agent) => opts.accountHomes?.[agent] ?? [],
+      projects: () => listProjectDirs(opts.workspaces),
+      workspacesRoot: () => opts.workspaces
+    }
+  );
+  const app = Fastify();
+  registerDaemonMcpServersRoutes(app, { detector, mode: "local" });
+  await app.ready();
+  t.after(() => app.close());
+  return {
+    fsRoot: opts.root,
+    workspacesDir: opts.workspaces,
+    async request(method: string, path: string, req?: { query?: Record<string, string> }) {
+      const query = req?.query ? `?${new URLSearchParams(req.query).toString()}` : "";
+      const res = await app.inject({ method: method as "GET", url: `${path}${query}` });
+      return { status: res.statusCode, body: res.body ? res.json() : null };
+    }
+  } as unknown as DaemonApi;
 }
 
 test("a user MCP server carrying this daemon's bearer is denied in the chat manifest of every provider (Grok: also the Claude servers it inherits, in an account home)", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-e2e-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   await mkdir(project, { recursive: true });
   const grokAccount = join(root, "accounts", "grok", "acct-g", "home");
-  await write(join(grokAccount, "config.toml"), "");
+  const codexAccount = join(root, "accounts", "codex", "acct-c", "home");
+  // The daemon links a managed account's config.toml to the system one.
+  for (const [account, system] of [[grokAccount, homes.grokHome], [codexAccount, homes.codexHome]] as const) {
+    await mkdir(account, { recursive: true });
+    await symlink(join(system, "config.toml"), join(account, "config.toml"));
+  }
 
   // Each provider's user config holds one server with the bearer, beside a harmless one.
   await write(homes.claudeJson, JSON.stringify({
@@ -65,32 +93,15 @@ test("a user MCP server carrying this daemon's bearer is denied in the chat mani
     }
   }));
 
-  // Task 11's real detector and route, read through the daemon's in-process API shape.
-  const detector = new DaemonMcpDetector(
-    { verifyBearer: (token) => token === BEARER, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
-    {
-      homes,
-      accountHomes: async (agent) => (agent === "grok" ? [{ id: "acct-g", home: grokAccount }] : []),
-      projects: () => listProjectDirs(workspaces),
-      workspacesRoot: () => workspaces
-    }
-  );
-  const app = Fastify();
-  registerDaemonMcpServersRoutes(app, { detector, mode: "local" });
-  await app.ready();
-  t.after(() => app.close());
-  const api = {
-    fsRoot: root,
-    workspacesDir: workspaces,
-    async request(method: string, path: string) {
-      const res = await app.inject({ method: method as "GET", url: path });
-      return { status: res.statusCode, body: res.body ? res.json() : null };
-    }
-  } as unknown as DaemonApi;
+  const api = await detectorApi(t, {
+    bearer: BEARER, homes, workspaces, root,
+    accountHomes: { grok: [{ id: "acct-g", home: grokAccount }], codex: [{ id: "acct-c", home: codexAccount }] }
+  });
 
   const threads: Record<string, { agentId: AgentAdapterId; home: string }> = {
     "claude-1": { agentId: "claude", home: "system" },
     "codex-1": { agentId: "codex", home: "system" },
+    "codex-account": { agentId: "codex", home: "acct-c" },
     "grok-system": { agentId: "grok", home: "system" },
     "grok-account": { agentId: "grok", home: "acct-g" },
     "opencode-1": { agentId: "opencode", home: "system" }
@@ -111,22 +122,19 @@ test("a user MCP server carrying this daemon's bearer is denied in the chat mani
 
   assert.deepEqual(await deny("claude-1"), ["claude_orq"]);
   assert.deepEqual(await deny("codex-1"), ["codex_orq"]);
+  assert.deepEqual(await deny("codex-account"), ["codex_orq"]);
   assert.deepEqual(await deny("opencode-1"), ["oc_orq"]);
   // Grok in the system home: its own config's server and the Claude server it inherits.
   assert.deepEqual(await deny("grok-system"), ["claude_orq", "grok_orq"]);
-  // Grok in a managed account (GROK_HOME only): the inherited Claude server still loads; the system
-  // Grok config's does not.
-  assert.deepEqual(await deny("grok-account"), ["claude_orq"]);
+  // Grok in a managed account (GROK_HOME only): the shared config's server and the inherited one.
+  assert.deepEqual(await deny("grok-account"), ["claude_orq", "grok_orq"]);
 });
 
-test("Codex: a project-level server is denied in every home, trusted or not; trust is display only", async (t) => {
+test("Codex: a project-level server is denied in every home, trusted or not", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-trust-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   await mkdir(join(project, ".git"), { recursive: true });
@@ -140,29 +148,10 @@ test("Codex: a project-level server is denied in every home, trusted or not; tru
   await write(join(unreadable, "config.toml"), `[projects."${project}"\ntrust_level = "trusted"\n`);
   await write(join(homes.codexHome, "config.toml"), "");
 
-  const detector = new DaemonMcpDetector(
-    { verifyBearer: () => false, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
-    {
-      homes,
-      accountHomes: async (agent) =>
-        agent === "codex" ? [{ id: "acct-t", home: trusting }, { id: "acct-u", home: untrusting }, { id: "acct-x", home: unreadable }] : [],
-      projects: () => listProjectDirs(workspaces),
-      workspacesRoot: () => workspaces
-    }
-  );
-  const app = Fastify();
-  registerDaemonMcpServersRoutes(app, { detector, mode: "local" });
-  await app.ready();
-  t.after(() => app.close());
-  const api = {
-    fsRoot: root,
-    workspacesDir: workspaces,
-    async request(method: string, path: string, opts?: { query?: Record<string, string> }) {
-      const query = opts?.query ? `?${new URLSearchParams(opts.query).toString()}` : "";
-      const res = await app.inject({ method: method as "GET", url: `${path}${query}` });
-      return { status: res.statusCode, body: res.body ? res.json() : null };
-    }
-  } as unknown as DaemonApi;
+  const api = await detectorApi(t, {
+    homes, workspaces, root,
+    accountHomes: { codex: [{ id: "acct-t", home: trusting }, { id: "acct-u", home: untrusting }, { id: "acct-x", home: unreadable }] }
+  });
   const refresher = new SessionToolsRefresher({
     thread: (id) => ({ agentId: "codex", home: id, projectPath: project }),
     openThreads: () => [],
@@ -180,19 +169,13 @@ test("Codex: a project-level server is denied in every home, trusted or not; tru
   // does not (untrusted, no entry, an unreadable trust table), the denial is a disabled stub —
   // harmless, never "invalid transport" (probed on 0.159.0).
   for (const home of ["acct-t", "acct-u", "system", "acct-x"]) assert.deepEqual(await deny(home), ["proj_orq"], home);
-  // The panel still lists the server, saying which homes load it.
-  const listed = (await app.inject({ method: "GET", url: "/api/agent-profile/daemon-mcp-servers" })).json() as { servers: Array<{ name: string; loadedByHomes?: string[] }> };
-  assert.deepEqual(listed.servers.find((server) => server.name === "proj_orq")?.loadedByHomes, ["acct-t"]);
 });
 
 test("a chat whose cwd resolves outside its project, or whose project's real path is outside the workspaces root, denies every server known — and what its real location configures", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-escape-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   const target = join(workspaces, "acme", "web", "deep");
@@ -212,23 +195,7 @@ test("a chat whose cwd resolves outside its project, or whose project's real pat
   // A project whose real path is outside the workspaces root.
   await symlink(outside, join(workspaces, "acme", "ext"));
 
-  const detector = new DaemonMcpDetector(
-    { verifyBearer: () => false, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
-    { homes, accountHomes: async () => [], projects: () => listProjectDirs(workspaces), workspacesRoot: () => workspaces }
-  );
-  const app = Fastify();
-  registerDaemonMcpServersRoutes(app, { detector, mode: "local" });
-  await app.ready();
-  t.after(() => app.close());
-  const api = {
-    fsRoot: root,
-    workspacesDir: workspaces,
-    async request(method: string, path: string, opts?: { query?: Record<string, string> }) {
-      const query = opts?.query ? `?${new URLSearchParams(opts.query).toString()}` : "";
-      const res = await app.inject({ method: method as "GET", url: `${path}${query}` });
-      return { status: res.statusCode, body: res.body ? res.json() : null };
-    }
-  } as unknown as DaemonApi;
+  const api = await detectorApi(t, { homes, workspaces, root });
   const threads: Record<string, { projectPath: string; canonicalProjectPath: string; cwd: string; canonicalCwd: string }> = {
     "symlinked-cwd": { projectPath: project, canonicalProjectPath: project, cwd: join(project, "link"), canonicalCwd: target },
     "uncontained-project": {

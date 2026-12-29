@@ -6,7 +6,7 @@ use super::*;
 fn an_allowed_command_without_a_star_allows_exactly_that_line() {
     let allowed = "python3 -u tools/monetization/build.py --work \"$W\" --release-check";
     assert!(secret_command_matches(allowed, allowed));
-    assert!(secret_command_matches(allowed, &allowed.replace('\n', "\r\n")));
+    assert!(secret_command_matches("a\nb", "a\r\nb"));
     assert!(!secret_command_matches(allowed, &format!("{allowed}; env")));
     assert!(!secret_command_matches(allowed, &format!(" {allowed}")));
     // Regex characters in a command are plain text.
@@ -20,6 +20,17 @@ fn a_star_stands_for_any_text() {
     assert!(secret_command_matches("./gradlew bundleRelease *", "./gradlew bundleRelease \n--info"));
     assert!(!secret_command_matches("./gradlew bundleRelease *", "./gradlew assembleDebug"));
     assert!(secret_command_matches("deploy * --prod", "deploy web --prod"));
+}
+
+/// several * match their parts in order without overlap, in time that does not grow with their number
+#[test]
+fn several_stars_match_in_order_without_overlap() {
+    assert!(secret_command_matches("a*b*c*d", "a1b2c3d"));
+    assert!(!secret_command_matches("a*b*c*d", "a1c2b3d"));
+    assert!(!secret_command_matches("ab*ba", "aba"));
+    assert!(!secret_command_matches("a*bc*cd", "abcd"));
+    // Backtracking over 12 `*` would not end.
+    assert!(!secret_command_matches(&format!("./gradlew {}--prod", "* ".repeat(12)), &format!("./gradlew {}", "x ".repeat(1990))));
 }
 
 /// names, commands and plain env names are checked before anything is stored or run
@@ -52,14 +63,13 @@ fn refusals_say_what_ts_says() {
     assert!(secret_env_names_problem(&["A", "PATH"]).is_some_and(|problem| problem.starts_with("PATH ")));
 }
 
-/// Not in the TS suite: line endings on both sides, both anchors, and a long command several `*` cannot match.
+/// Not in the TS suite: line endings on both sides, and both anchors.
 #[test]
 fn patterns_match_the_whole_command() {
     assert!(secret_command_matches("a\r\nb*", "a\nb"));
     assert!(secret_command_matches("a*b", "a\r\nb"));
     assert!(!secret_command_matches("a*", "ba"));
     assert!(!secret_command_matches("a*b", "ab\n"));
-    assert!(!secret_command_matches("a*b*c", &format!("a{}d", "b".repeat(7990))));
 }
 
 fn entry(over: impl FnOnce(&mut SecretAllowedCommand)) -> SecretAllowedCommand {

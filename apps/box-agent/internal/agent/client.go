@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"sync"
 	"time"
 
 	"orquester/box-agent/internal/wire"
@@ -23,11 +22,7 @@ func ClientControlPath() string {
 	if path := os.Getenv("ORQ_AGENT_CONTROL"); path != "" {
 		return path
 	}
-	dataDir := os.Getenv("ORQ_DATA_DIR")
-	if dataDir == "" {
-		dataDir = DefaultDataDir()
-	}
-	return ControlPath(dataDir)
+	return ControlPath(resolveDataDir(""))
 }
 
 func dialControl() (net.Conn, error) {
@@ -115,14 +110,13 @@ func ClientMCPBridge(serverID string, stdin io.Reader, stdout io.Writer) error {
 		}
 		return errors.New("orq-agent refused the bridge")
 	}
-	var once sync.Once
 	done := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(conn, stdin)
 		if hc, ok := conn.(halfCloser); ok && err == nil {
 			_ = hc.CloseWrite()
 		} else {
-			once.Do(func() { conn.Close() })
+			conn.Close()
 		}
 	}()
 	go func() {

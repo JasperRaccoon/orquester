@@ -1,13 +1,13 @@
 //! Port of packages/api/src/agent-chat/secret-requests.test.ts
 //!
-//! `request_secret` results without their value (design 2026-10-14 §5 "Secrets"): the structural strip, wherever a provider
+//! `request_secret` results without their value: the structural strip, wherever a provider
 //! keeps the result.
 use orq_api_1::api_pkg::agent_chat::session_tools::{SESSION_TOOL_REFERENCE_KEYS, project_session_tool_data};
 use orq_api_agent_chat_8::api_pkg::agent_chat::slim::slim_activity_payload;
 use orq_api_agent_chat_10::api_pkg::agent_chat::secret_requests::{
     SECRET_REDACTED_TEXT, parse_secret_request_summary, secret_request_record_of, strip_secret_request_values,
 };
-use rt::json::{spread, stringify, stringify_pretty, to_value};
+use rt::json::{stringify, stringify_pretty, to_value, with};
 use serde_json::{Value, json};
 
 const VALUE: &str = "s3cr3t-value-0042";
@@ -36,12 +36,6 @@ fn strip_text(text: &str) -> Value {
     strip(&json!(text))
 }
 
-/// `{ ...a, ...b }`
-fn merged(mut a: Value, b: &Value) -> Value {
-    spread(a.as_object_mut().unwrap(), b);
-    a
-}
-
 /// the value is dropped from every provider's record of the result
 #[test]
 fn the_value_is_dropped_from_every_providers_record() {
@@ -64,7 +58,7 @@ fn the_value_is_dropped_from_every_providers_record() {
             json!({
                 "vendorTool": "orquester__request_secret",
                 "content": [{ "type": "content", "content": { "type": "text", "text": text } }],
-                "rawOutput": merged(json!({ "type": "Mcp" }), &result())
+                "rawOutput": with(json!({ "type": "Mcp" }), &result())
             }),
         ),
         // OpenCode: the output text.
@@ -170,7 +164,7 @@ fn the_row_keeps_the_requests_record() {
         "vendorTool": "orquester__request_secret",
         "sessionTool": { "name": "request_secret" },
         "content": [{ "type": "content", "content": { "type": "text", "text": text() } }],
-        "rawOutput": merged(json!({ "type": "Mcp" }), &result())
+        "rawOutput": with(json!({ "type": "Mcp" }), &result())
     }));
     assert_eq!(project(&grok), kept);
     assert_eq!(to_value(&secret_request_record_of(&record())), record());
@@ -181,7 +175,7 @@ fn the_row_keeps_the_requests_record() {
 #[test]
 fn a_summary_from_untrusted_json() {
     let summary = json!({ "requestId": "r1", "sessionId": "s1", "name": "K", "prompt": "P", "createdAt": "2026-10-14T00:00:00.000Z" });
-    let with = |extra: Value| merged(summary.clone(), &extra);
+    let with = |extra: Value| with(summary.clone(), &extra);
     let parsed = |value: &Value| to_value(&parse_secret_request_summary(value));
     assert_eq!(parsed(&with(json!({ "purpose": "" }))), summary);
     let why = with(json!({ "purpose": "why" }));

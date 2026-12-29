@@ -289,3 +289,15 @@ async fn list_managed_by_data_center_name() {
     );
     assert_eq!(replay.pending().len(), 0);
 }
+
+/// listManaged: a data center deleted during the listing is left out
+#[rt::test]
+async fn list_managed_leaves_out_a_deleted_data_center() {
+    let replay = replay_fetch(vec![
+        get(format!("{API}/datacenters?depth=1&offset=0&limit=100"), recorded("datacenters")),
+        servers_of(DC, "servers-in-datacenter"),
+        servers_of(DC2, "error-not-found").status(404),
+    ]);
+    let managed = ionos_adapter().list_managed(&token(), &replay_options(&replay)).await.unwrap();
+    assert_same(managed.iter().map(|instance| &instance.ref_["datacenterId"]).collect::<Vec<_>>(), json!([DC]));
+}

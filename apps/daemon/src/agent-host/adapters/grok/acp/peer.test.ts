@@ -3,7 +3,7 @@
  * registry, the unknown-method fallback and transport death.
  *
  * Every test drives the peer through an injected transport — no child process
- * — and waits on events rather than sleeps (§9).
+ * — and waits on events rather than sleeps.
  */
 
 import test, { afterEach } from "node:test";
@@ -84,9 +84,11 @@ test("a notification carries NO id and no extra keys", () => {
 
 test("a malformed line is surfaced and the stream keeps going", () => {
   const h = harness();
-  h.peer.handleLine("{not json");
-  assert.equal(h.warnings.length, 1);
-  assert.match(h.warnings[0].message, /unparsable/);
+  h.peer.handleLine('{"env":[{"name":"API_KEY","value":"cut');
+  // Its length only: a cut frame can hold a secret no pattern finds.
+  assert.deepEqual(h.warnings, [
+    { message: "acp: unparsable frame", detail: { error: "frame is not valid JSON", line: "<string len=38>" } }
+  ]);
   // The next line still parses: a bad frame must not tear down the session.
   let seen = false;
   h.peer.onNotification("session/update", () => {
@@ -282,18 +284,6 @@ test("transport death fails every in-flight request exactly once, then fails fas
   h.peer.close("second");
 });
 
-test("an aborted request rejects with the signal's reason", async () => {
-  const h = harness();
-  const controller = new AbortController();
-  const promise = h.peer.request("session/prompt", {}, { signal: controller.signal });
-  controller.abort(new Error("stopping"));
-  const error = await promise.then(
-    () => null,
-    (reason: unknown) => reason
-  );
-  assert.equal((error as Error).message, "stopping");
-});
-
 function tick(): Promise<void> {
   return new Promise((resolve) => {
     setImmediate(resolve);
@@ -301,7 +291,7 @@ function tick(): Promise<void> {
 }
 
 test("a frame that is not JSON-RPC 2.0 is warned about but still dispatched", () => {
-  // Tolerant reader, strict writer (R4 #14): a vendor extension that omits the
+  // Tolerant reader, strict writer: a vendor extension that omits the
   // field must not take the session down, but it must not pass unseen either.
   const h = harness();
   let seen = false;
@@ -314,7 +304,7 @@ test("a frame that is not JSON-RPC 2.0 is warned about but still dispatched", ()
 });
 
 test("an inbound request id that is not a string or a number is refused", async () => {
-  // Q1 #32: the one place an untrusted field would otherwise reach the
+  // the one place an untrusted field would otherwise reach the
   // handlers typed-but-wrong and be echoed back verbatim.
   const h = harness();
   let called = false;
@@ -330,7 +320,7 @@ test("an inbound request id that is not a string or a number is refused", async 
 });
 
 test("a re-emitted error keeps the peer's own message, undecorated", async () => {
-  // R4 #15: `Error.message` carries the method and the data for a human;
+  // `Error.message` carries the method and the data for a human;
   // sending THAT back produced "boom: Invalid params (bad)" plus a duplicate.
   const h = harness();
   h.peer.onRequest("boom", async () => {

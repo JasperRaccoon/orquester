@@ -1,6 +1,5 @@
 export * from "./speech.ts";
-import type { ClientConfig, DaemonConfig } from "@orquester/config";
-import { workflowRoutes, type ProfileReferencesResponse, type WorkflowSessionOwner } from "./workflows/types.ts";
+import type { WorkflowSessionOwner } from "./workflows/types.ts";
 import type { KnowledgeSessionOwner } from "./knowledge.ts";
 import type {
   AgentAdapterId,
@@ -19,76 +18,8 @@ import type {
   ThreadLineage,
   ThreadSessionStatus as AgentChatThreadSessionStatus
 } from "./agent-chat/index.ts";
-
-export type RuntimeMode = "desktop-local" | "desktop-remote" | "web-remote";
-
-/**
- * Agent chat contracts (`docs/superpowers/specs/2026-09-21-agent-chat-gui-design.md`).
- *
- * One name collides: the chat design uses T3 Code's `RuntimeMode`, which means
- * the *permission* mode, while this module's `RuntimeMode` above means the
- * *client platform*. The local declaration wins here, so from `@orquester/api`
- * the permission mode is **`AgentRuntimeMode`**; importing from
- * `@orquester/api/agent-chat` gives you T3's spelling of both it and
- * everything else.
- */
-import type {
-  CreateDesktopRequest,
-  DesktopAppSummary,
-  DesktopHostStatus,
-  DesktopSuggestionsResponse,
-  DesktopSummary,
-  DesktopWindowAction,
-  LaunchAppRequest,
-  UpdateDesktopRequest
-} from "./desktops.ts";
-import { desktopRoutes } from "./desktops.ts";
-import {
-  storageRoutes,
-  type StorageDeleteRequest,
-  type StorageDeleteResponse,
-  type StorageRenameRequest,
-  type StorageRenameResponse,
-  type StorageScanRequest,
-  type StorageStatusResponse,
-  type StorageTreeResponse
-} from "./storage.ts";
-import {
-  sessionProfileRoutes,
-  type AddSessionProfilePluginRequest,
-  type CopySessionProfileItemsRequest,
-  type CreateSessionProfileItemRequest,
-  type CreateSessionProfileRequest,
-  type ImportSessionProfileFromGlobalRequest,
-  type ImportSessionProfileResponse,
-  type SessionProfileGlobalSourceResponse,
-  type SessionProfileImportGitRequest,
-  type SessionProfileImportResponse,
-  type TakeSessionProfileImportRequest,
-  type DeleteSessionProfileResponse,
-  type DuplicateSessionProfileRequest,
-  type SessionProfileDetail,
-  type SessionProfileInstructionsResponse,
-  type SessionProfileItemDetail,
-  type SessionProfileListResponse,
-  type SessionProfileMutationResponse,
-  type SessionProfilePrepareStatusResponse,
-  type UpdateSessionProfileItemRequest,
-  type UpdateSessionProfileRequest
-} from "./session-profiles.ts";
-import type { AgentProfileAgentId, ProfileImportScanResponse } from "./agent-profile.ts";
+import type { AgentProfileAgentId } from "./agent-profile.ts";
 import type { ProjectBoxInfo, ProjectLocationRequest } from "./boxes.ts";
-import {
-  machineRoutes,
-  type MachineResponse,
-  type MachinesResponse,
-  type PairMachineOverSshRequest,
-  type PairMachineOverSshResponse,
-  type RemoveMachineResponse,
-  type UpdateMachineRequest,
-  type RestartMachineResponse,
-  type WakeMachineResponse
-} from "./machines.ts";
 export * from "./agent-chat/index.ts";
 export * from "./auth.ts";
 export * from "./saved-prompts.ts";
@@ -110,7 +41,7 @@ export * from "./gpt-image.ts";
 export * from "./devices.ts";
 export * from "./boxes.ts";
 export * from "./box-protocol.ts";
-// Tailnet machines, agent SSH and the daemon's own Tailscale (spec 2026-11-22-tailnet-machines-and-agent-ssh-design.md).
+// Tailnet machines, agent SSH and the daemon's own Tailscale.
 export * from "./machines.ts";
 export * from "./agent-ssh.ts";
 export * from "./tailnet.ts";
@@ -182,20 +113,13 @@ export interface WorkspaceSummary {
    * to a label from its accounts store; this contract carries only the id.
    */
   gitAccountId?: string | null;
-  /**
-   * The bound git account's public identity (unified MCP design 2026-10-15 §5.5): label, login,
-   * provider — never a key, key path or token. `null` with no binding (or an account that no
-   * longer exists); absent from daemons that predate the field. Filled by joining `gitAccountId`
-   * with the accounts store (`/api/accounts`); `list_projects` (Task 9) does the join.
-   */
-  gitAccount?: WorkspaceGitAccount | null;
   /** ISO creation timestamp from workspaces.json, when present. */
   createdAt?: string;
   /** Hidden from the sidebar lists (workspaces.json flag). Absent = false. */
   isArchived?: boolean;
 }
 
-/** A workspace's git identity as tools and lists may show it. */
+/** A workspace's git identity as tools and lists may show it: never a key, key path or token. */
 export interface WorkspaceGitAccount {
   label: string;
   login: string;
@@ -243,9 +167,9 @@ export interface ProjectSummary {
    */
   clone?: { transport: "ssh" | "https"; notice?: string };
   /**
-   * Set when the project runs in a box (Ephemeral AI VMs plugin, spec
-   * 2026-10-19 §8). Absent = this host. For a box project the repo fields above
-   * come from the project's record, since the host directory is only a stub.
+   * Set when the project runs in a box. Absent = this host. For a box project
+   * the repo fields above come from the project's record, since the host
+   * directory is only a stub.
    */
   box?: ProjectBoxInfo;
 }
@@ -295,7 +219,7 @@ export interface UpdateProjectRequest {
 /**
  * Body for PUT /api/config/daemon/protect-archived — the one daemon-config
  * field writable over remote HTTP (it guards a UI curtain, not daemon
- * security posture; see the spec).
+ * security posture).
  */
 export interface SetProtectArchivedRequest {
   enabled: boolean;
@@ -400,14 +324,14 @@ export interface OwnerSummary {
  * git account from the workspace's `gitAccountId`.
  */
 export type CreateProjectRequest = CreateProjectSource & {
-  /** Where the project runs. Absent or `{ kind: "host" }` = this host (Ephemeral AI VMs spec §8.1). */
+  /** Where the project runs. Absent or `{ kind: "host" }` = this host. */
   location?: ProjectLocationRequest;
   // boxes: the Template tab's command for a project created in a box.
   /**
    * Box locations only: the Template tab's assembled scaffold command. On the
    * host the client types it into a setup terminal itself; for a box the daemon
-   * types it into the box project's first terminal once setup is done (spec §8.2
-   * step 5). Ignored for `{ kind: "host" }`.
+   * types it into the box project's first terminal once setup is done.
+   * Ignored for `{ kind: "host" }`.
    */
   templateCommand?: string;
 };
@@ -435,6 +359,8 @@ export interface FsEntry {
   path: string;
   kind: "dir" | "file";
   size: number;
+  /** A symbolic link: `kind` and `size` are its target's, and deleting it removes only the link. Absent otherwise. */
+  link?: true;
 }
 
 export interface FsListResponse {
@@ -598,9 +524,6 @@ export interface FsWriteRequest {
  */
 export const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 
-/** What a client may hand an upload method as the file bytes. */
-export type UploadData = Blob | ArrayBuffer | Uint8Array<ArrayBuffer>;
-
 /**
  * Query parameters of `POST /api/fs/upload`. The request body is the raw file
  * bytes (`Content-Type: application/octet-stream`).
@@ -644,7 +567,7 @@ export interface FsCapabilitiesResponse {
   folderZip: boolean;
   /** Resolved zip tool basename for diagnostics ("bsdtar"|"zip"|"7z"|…), or null. */
   zipTool: string | null;
-  // boxes: answered only for `?path=` inside a box project (the box's own tools, spec §8.7).
+  // boxes: answered only for `?path=` inside a box project (the box's own tools).
   /** The archive-listing tool the box has ("7z"|"bsdtar"|…), or null. */
   archiveTool?: string | null;
   /** Whether regex search works (ripgrep is in the box). */
@@ -841,6 +764,7 @@ export interface GitStatusChangedPayload {
 
 export type TodoScope = "workspace" | "project";
 
+/** Also the payload of every `/events` channel "todos" event, always whole ("todo.deleted": the record as it was; clients remove by id). */
 export interface TodoListRecord {
   id: string;
   name: string;            // free-form, renamable (NOT a filename)
@@ -886,10 +810,6 @@ export interface ToggleTodoItemResponse {
   checked: boolean;
   body: string;
 }
-
-/** `/events` channel "todos"; type one of these. Payload is always a full TodoListRecord
- *  (for "todo.deleted" it is the record as it was at deletion — clients remove by id). */
-export type TodoEventType = "todo.created" | "todo.updated" | "todo.deleted";
 
 /** One quota window (0–100 % used) with its reset time (ISO 8601). */
 export interface UsageWindow {
@@ -964,8 +884,6 @@ export interface UsageResponse {
    *  agent's `asOf`; there is deliberately no top-level poll timestamp. */
   agents: AgentUsage[];
 }
-
-export type UsageEventType = "usage.changed";
 
 export interface UsageTokenRow {
   agent: string;
@@ -1214,7 +1132,7 @@ export interface PushTestResponse {
   sent: number;
 }
 
-/** `notify_user` caps (unified MCP design 2026-10-15 §4.1). */
+/** `notify_user` caps. */
 export const PUSH_NOTIFY_TITLE_MAX_CHARS = 120;
 export const PUSH_NOTIFY_BODY_MAX_CHARS = 300;
 
@@ -1265,11 +1183,11 @@ export interface PushNotificationEvent {
   /** The workflow run to open on click (`kind: "workflow"`). */
   workflowId?: string;
   runId?: string;
-  /** A gate waiting for the person (`kind: "workflow"`, spec 2026-11-10 §6.4): the run opens with this gate selected. */
+  /** A gate waiting for the person (`kind: "workflow"`): the run opens with this gate selected. */
   gateId?: string;
 }
 
-// Daemon-pointing MCP servers (unified MCP design 2026-10-15 §12.1): MCP servers in an agent
+// Daemon-pointing MCP servers: MCP servers in an agent
 // CLI's config that reach THIS daemon's full-trust `/mcp` — denied inside every Orquester chat.
 
 /**
@@ -1307,13 +1225,6 @@ export interface DaemonPointingServer {
    * loads it. Additive: an older reader ignores it.
    */
   allHomes?: true;
-  /**
-   * A Codex project-level server: the Codex homes (`"system"` or account ids) that load it — Codex
-   * reads a project's `.codex/config.toml` only where that home trusts the directory. Absent: every
-   * home of `agent` loads it. Display only: chats deny it in every home (a denial of a server Codex
-   * did not load is harmless). Additive: an older reader ignores it.
-   */
-  loadedByHomes?: string[];
 }
 
 export interface DaemonMcpServersResponse {
@@ -1336,7 +1247,7 @@ export interface AuthInfoResponse {
  * `"agent-chat"` is a SESSION kind, never a catalog kind: no `REGISTRY` entry
  * carries it. An agent-chat tab still names an agent entry through `refId`,
  * and that entry's `chat.adapter` (see `@orquester/registry`) picks the
- * adapter. Agent chat design spec §5.2/§5.3, §7.1.
+ * adapter.
  */
 export type RegistryKind =
   | "shell"
@@ -1348,12 +1259,6 @@ export type RegistryKind =
 
 /** Kinds that own a persistent session (a PTY, or an agent-host thread). */
 export type SessionKind = Extract<RegistryKind, "shell" | "agent" | "agent-chat">;
-
-/** Kinds whose session is a real PTY the terminal surfaces can attach to. */
-export type PtySessionKind = Extract<SessionKind, "shell" | "agent">;
-
-/** Kinds the "Open in…" menu can launch (fire-and-forget, with a path). */
-export type OpenKind = Extract<RegistryKind, "ide" | "file-explorer" | "browser">;
 
 /** Lifecycle of a daemon-managed install/update for an agent. */
 export type RegistryInstallState = "idle" | "installing" | "error";
@@ -1387,8 +1292,8 @@ export interface RegistryEntry {
   /** Captured output when `installState === "error"`. */
   installError?: string;
   /**
-   * Agent-chat adapter this entry opens a chat tab with (chat design spec
-   * §5.3), mirrored from the static catalog. **An agent row without `chat` cannot
+   * Agent-chat adapter this entry opens a chat tab with,
+   * mirrored from the static catalog. **An agent row without `chat` cannot
    * open a chat tab** — that is the whole gate the launch flow reads.
    */
   chat?: { adapter: AgentAdapterId };
@@ -1579,12 +1484,6 @@ export interface SetAgentAccountDefaultsRequest {
   grok?: string | null;
 }
 
-export type AgentAccountsEventType =
-  | "agent-accounts.changed"
-  | "grok-link.changed"
-  | "codex-link.changed"
-  | "claude-link.changed";
-
 /**
  * The in-flight device-code prompt of a Grok or Codex account link.
  * `url`/`userCode` are user-facing by design (the user must visit and type
@@ -1670,18 +1569,18 @@ export interface SessionSummary {
   /** Live activity snapshot; absent in persisted indexes and for exited sessions. */
   activity?: SessionActivity;
   /**
-   * Chat design spec §5.2 migration: a `kind: "agent"` tab reattached from a
+   * Migration: a `kind: "agent"` tab reattached from a
    * record written before agent tabs became chat tabs. It keeps working as a
    * terminal until the user closes it and the UI tags it "legacy terminal".
    * Set only by `reattach()`; a fresh agent launch can no longer produce one.
    */
   legacyAgentTerminal?: boolean;
-  /** boxes: the box this terminal's shell runs in (Ephemeral AI VMs spec §8.8); absent = this host. */
+  /** boxes: the box this terminal's shell runs in; absent = this host. */
   boxId?: string;
 
   // --- agent chat (kind "agent-chat") -------------------------------------
-  // The seven derived fields of the chat design spec §6.4 / §7.1 (and the
-  // goals spec §4.7 for `goal`), so the tab strip, Attention Center, command
+  // The derived chat fields (and `goal`),
+  // so the tab strip, Attention Center, command
   // palette and push gate render a chat tab's status without opening a thread
   // stream. This list is the contract those surfaces read; no surface may
   // invent a name for one of them. Absent for every other kind and for
@@ -1701,11 +1600,11 @@ export interface SessionSummary {
   backgroundLiveness?: AgentChatBackgroundLiveness | null;
   /** The thread's latest turn, for the activity ladder and the unread stamp. */
   latestTurn?: AgentChatLatestTurnSummary | null;
-  /** The session status from the thread head (§5.1). */
+  /** The session status from the thread head. */
   chatSessionStatus?: AgentChatThreadSessionStatus;
   /**
    * The thread's unfinished goal — objective, status and whether the provider
-   * keeps starting turns for it — or null when it has none (goals §4.7).
+   * keeps starting turns for it — or null when it has none.
    */
   goal?: AgentChatGoalSummary | null;
   /**
@@ -1715,20 +1614,20 @@ export interface SessionSummary {
    */
   delegateView?: AgentChatDelegateView | null;
   /**
-   * Set when Orquester itself started this session: an automated workflow run (workflows spec
-   * §5.10: the tab shows a Workflow chip linking to the run, and the workflow tab sweeper may close
-   * it) or the Knowledge Graph plugin's indexer (a worker chat, never shown in the sidebar). Narrow
-   * on `owner.kind`; a client must ignore a kind it does not know.
+   * Set when Orquester itself started this session: an automated workflow run (the tab shows a
+   * Workflow chip linking to the run, and the workflow tab sweeper may close it) or the Knowledge
+   * Graph plugin's indexer (a worker chat, never shown in the sidebar). Narrow on `owner.kind`; a
+   * client must ignore a kind it does not know.
    */
   owner?: SessionOwner;
   /**
-   * Agent-chat tabs only: the thread this one was forked from or delegated by (spec 2026-10-14
-   * §6). Persisted on the tab record; a parent's children are the tabs naming it here.
+   * Agent-chat tabs only: the thread this one was forked from or delegated by.
+   * Persisted on the tab record; a parent's children are the tabs naming it here.
    */
   lineage?: ThreadLineage;
   /**
    * Agent-chat tabs only, never persisted: the merges this tab sent that its parent has not
-   * taken yet, and those addressed to it (spec 2026-10-14 §6). Absent when there are none.
+   * taken yet, and those addressed to it. Absent when there are none.
    */
   pendingMerges?: PendingMergeBack[];
   /**
@@ -1740,7 +1639,7 @@ export interface SessionSummary {
    */
   chatPending?: boolean;
   /**
-   * Agent-chat tabs only: the Agent Profile the chat launches with (spec 2026-10-18), or `null`
+   * Agent-chat tabs only: the Agent Profile the chat launches with, or `null`
    * for Global. Always present on a chat tab's summary — `null` rather than absent, because a
    * client merges summaries field-wise and a switch back to Global must clear what it held.
    * Read it through a sanitizer: an older daemon omits it (= unknown, treat as Global).
@@ -1774,7 +1673,7 @@ export interface SessionSummary {
   scheduledPrompts?: ScheduledPromptView[];
 }
 
-// --- Thread lineage (spec 2026-10-14 §6) ------------------------------------
+// --- Thread lineage ------------------------------------
 
 /** `POST /api/sessions/:id/fork`. */
 export interface ForkSessionResponse {
@@ -1804,7 +1703,7 @@ export interface LineageChild extends LineageSessionRef {
   relation: ThreadLineage["relation"];
   createdAt: string;
   forkedFrom?: ThreadLineage["forkedFrom"];
-  /** The child's own §6.4 status, for the children list. */
+  /** The child's own status, for the children list. */
   chatSessionStatus?: AgentChatThreadSessionStatus;
   latestTurnState?: AgentChatLatestTurnSummary["state"];
 }
@@ -1846,12 +1745,12 @@ export interface CreateSessionRequest {
    */
   initialCommand?: string;
   /**
-   * The agent-chat launch block (agent chat design spec §6.1), required in
-   * practice for `kind: "agent-chat"` and ignored for every other kind: the
-   * model selection, the permission mode the session is started in, and an
-   * optional conversation to resume — one the adapter cannot use is refused at
-   * creation with 400 `RESUME_UNAVAILABLE` rather than opening a fresh thread
-   * the user believes is their old one.
+   * The agent-chat launch block, required in practice for
+   * `kind: "agent-chat"` and ignored for every other kind: the
+   * model selection, the permission mode the session is started in,
+   * and an optional conversation to resume — one the adapter cannot
+   * use is refused at creation with 400 `RESUME_UNAVAILABLE` rather
+   * than opening a fresh thread the user believes is their old one.
    *
    * `accountId` is carried at the top level (shared with the terminal path);
    * `chat.accountId` exists on the field type for host-side callers and clients
@@ -1867,15 +1766,15 @@ export interface CreateSessionRequest {
    */
   profileId?: string;
   /**
-   * Who starts this session (persisted on the tab record): a workflow run (workflows spec §5.10)
+   * Who starts this session (persisted on the tab record): a workflow run
    * or the Knowledge Graph plugin's indexer. Agent-chat sessions only.
    */
   owner?: SessionOwner;
   /**
-   * boxes: run this terminal in that box (Ephemeral AI VMs spec §8.8, §13.3 "Watch"), whatever
-   * `projectPath` is — a temporary box's terminal sits in its chat's project. `cwd` defaults to
-   * the box user's home. Only plain shells; refused for a destroyed box. Without it, a terminal
-   * in a box project runs in that project's box anyway.
+   * boxes: run this terminal in that box, whatever `projectPath` is — a
+   * temporary box's terminal sits in its chat's project. `cwd` defaults to the
+   * box user's home. Only plain shells; refused for a destroyed box. Without
+   * it, a terminal in a box project runs in that project's box anyway.
    */
   boxId?: string;
 }
@@ -1887,12 +1786,12 @@ export interface RenameSessionRequest {
   /** New label; empty/whitespace reverts to the registry entry's default name. */
   title: string;
   /**
-   * This title is the client's **auto-seed** from the thread's first message
-   * (agent chat spec §7.7), not a rename the user typed.
+   * This title is the client's **auto-seed** from the thread's first message,
+   * not a rename the user typed.
    *
    * The two must be told apart: a provider that later reports a better name
    * through `thread.metadata.updated` may replace a seed but must never
-   * overwrite a manual rename (§5.1). Without this flag the seed travels the
+   * overwrite a manual rename. Without this flag the seed travels the
    * same route as a rename, marks the thread manually renamed, and no
    * provider retitle can ever fire — which is every real thread, because the
    * client seeds on the first message.
@@ -2076,7 +1975,8 @@ export type BrowserClientMessage =
   | {
       t: "touch";
       id: string;
-      kind: "start" | "move" | "end";
+      /** `cancel` drops an open touch without a tap; a daemon that does not know it ends the touch. */
+      kind: "start" | "move" | "end" | "cancel";
       points: Array<{ x: number; y: number }>;
     }
   | {
@@ -2281,504 +2181,4 @@ export interface SystemPortsResponse {
   supported: boolean;
   /** Ascending by port, then pid, then address. */
   ports: SystemPortInfo[];
-}
-
-export interface OrquesterApi {
-  /** boxes: with `projectPath`, the prerequisites where that project's desktops run (its VM for a box project). */
-  desktopHostStatus(projectPath?: string): Promise<DesktopHostStatus>;
-  listDesktops(projectPath: string): Promise<DesktopSummary[]>;
-  desktopSuggestions(projectPath: string): Promise<DesktopSuggestionsResponse>;
-  createDesktop(request: CreateDesktopRequest): Promise<DesktopSummary>;
-  stopDesktop(id: string): Promise<DesktopSummary>;
-  restartDesktop(id: string): Promise<DesktopSummary>;
-  /** Switch the video backend (restarts only the stream). */
-  updateDesktop(id: string, request: UpdateDesktopRequest): Promise<DesktopSummary>;
-  closeDesktop(id: string): Promise<void>;
-  launchDesktopApp(id: string, request: LaunchAppRequest): Promise<DesktopAppSummary>;
-  stopDesktopApp(id: string, appId: string, force?: boolean): Promise<void>;
-  desktopWindowAction(id: string, windowId: string, action: DesktopWindowAction): Promise<void>;
-  health(): Promise<HealthResponse>;
-  info(): Promise<ServerInfoResponse>;
-  daemonConfig(): Promise<DaemonConfig>;
-  clientConfig(): Promise<ClientConfig>;
-  listWorkspaces(): Promise<WorkspaceSummary[]>;
-  listProjects(workspace: string): Promise<ProjectSummary[]>;
-  usage(force?: boolean): Promise<UsageResponse>;
-  usageHistory(range: string, timeZone: string, force?: boolean): Promise<UsageHistoryResponse>;
-  /** Machines (`machineRoutes`): tailnet peers and paired machines with the owner's policy. */
-  listMachines(): Promise<MachinesResponse>;
-  getMachine(id: string): Promise<MachineResponse>;
-  /** Owner only. */
-  updateMachine(id: string, request: UpdateMachineRequest): Promise<MachineResponse>;
-  /** Owner only: unpairs a paired machine; resets an unpaired peer's policy. */
-  removeMachine(id: string): Promise<RemoveMachineResponse>;
-  /** Owner only; call again with `acceptHostKeyFingerprint` after a `confirm-host-key` answer. */
-  pairMachineOverSsh(id: string, request: PairMachineOverSshRequest): Promise<PairMachineOverSshResponse>;
-  wakeMachine(id: string): Promise<WakeMachineResponse>;
-  restartMachine(id: string): Promise<RestartMachineResponse>;
-}
-
-export interface HttpApiClientOptions {
-  baseUrl: string;
-  /** The bearer: a session or API token (`authRoutes`), never the password. */
-  password?: string;
-  fetch?: typeof fetch;
-}
-
-export class HttpOrquesterApiClient implements OrquesterApi {
-  private readonly baseUrl: string;
-  private readonly password?: string;
-  private readonly fetchImpl: typeof fetch;
-
-  constructor(options: HttpApiClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/$/, "");
-    this.password = options.password;
-    this.fetchImpl = options.fetch ?? fetch;
-  }
-
-  health(): Promise<HealthResponse> {
-    return this.get("/health");
-  }
-
-  desktopHostStatus(projectPath?: string): Promise<DesktopHostStatus> {
-    return this.get(projectPath ? `${desktopRoutes.host}?projectPath=${encodeURIComponent(projectPath)}` : desktopRoutes.host);
-  }
-
-  listDesktops(projectPath: string): Promise<DesktopSummary[]> {
-    return this.get(`${desktopRoutes.list}?projectPath=${encodeURIComponent(projectPath)}`);
-  }
-
-  desktopSuggestions(projectPath: string): Promise<DesktopSuggestionsResponse> {
-    return this.get(`${desktopRoutes.suggestions}?projectPath=${encodeURIComponent(projectPath)}`);
-  }
-
-  createDesktop(request: CreateDesktopRequest): Promise<DesktopSummary> {
-    return this.post(desktopRoutes.create, request);
-  }
-
-  stopDesktop(id: string): Promise<DesktopSummary> {
-    return this.post(desktopRoutes.stop(id));
-  }
-
-  restartDesktop(id: string): Promise<DesktopSummary> {
-    return this.post(desktopRoutes.restart(id));
-  }
-
-  updateDesktop(id: string, request: UpdateDesktopRequest): Promise<DesktopSummary> {
-    return this.send("PATCH", desktopRoutes.desktop(id), request);
-  }
-
-  closeDesktop(id: string): Promise<void> {
-    return this.delete(desktopRoutes.desktop(id));
-  }
-
-  launchDesktopApp(id: string, request: LaunchAppRequest): Promise<DesktopAppSummary> {
-    return this.post(desktopRoutes.apps(id), request);
-  }
-
-  stopDesktopApp(id: string, appId: string, force = false): Promise<void> {
-    return this.delete(`${desktopRoutes.app(id, appId)}${force ? "?force=1" : ""}`);
-  }
-
-  desktopWindowAction(id: string, windowId: string, action: DesktopWindowAction): Promise<void> {
-    return this.post(desktopRoutes.windowAction(id, windowId, action));
-  }
-
-  info(): Promise<ServerInfoResponse> {
-    return this.get("/api/info");
-  }
-
-  listMachines(): Promise<MachinesResponse> {
-    return this.get(machineRoutes.list);
-  }
-
-  getMachine(id: string): Promise<MachineResponse> {
-    return this.get(machineRoutes.machine(id));
-  }
-
-  updateMachine(id: string, request: UpdateMachineRequest): Promise<MachineResponse> {
-    return this.send("PATCH", machineRoutes.machine(id), request);
-  }
-
-  removeMachine(id: string): Promise<RemoveMachineResponse> {
-    return this.delete(machineRoutes.machine(id));
-  }
-
-  pairMachineOverSsh(id: string, request: PairMachineOverSshRequest): Promise<PairMachineOverSshResponse> {
-    return this.post(machineRoutes.pairSsh(id), request);
-  }
-
-  wakeMachine(id: string): Promise<WakeMachineResponse> {
-    return this.post(machineRoutes.wake(id));
-  }
-
-  restartMachine(id: string): Promise<RestartMachineResponse> {
-    return this.post(machineRoutes.restart(id));
-  }
-
-  daemonConfig(): Promise<DaemonConfig> {
-    return this.get("/api/config/daemon");
-  }
-
-  clientConfig(): Promise<ClientConfig> {
-    return this.get("/api/config/client");
-  }
-
-  listWorkspaces(): Promise<WorkspaceSummary[]> {
-    return this.get("/api/workspaces");
-  }
-
-  listProjects(workspace: string): Promise<ProjectSummary[]> {
-    return this.get(`/api/workspaces/${encodeURIComponent(workspace)}/projects`);
-  }
-
-  createProject(workspace: string, req: CreateProjectRequest): Promise<ProjectSummary> {
-    return this.post(`/api/workspaces/${encodeURIComponent(workspace)}/projects`, req);
-  }
-
-  listProjectTemplates(): Promise<ProjectTemplatesResponse> {
-    return this.get("/api/templates");
-  }
-
-  listRepos(accountId: string): Promise<RepoSummary[]> {
-    return this.get(`/api/accounts/${encodeURIComponent(accountId)}/repos`);
-  }
-
-  listOwners(accountId: string): Promise<OwnerSummary[]> {
-    return this.get(`/api/accounts/${encodeURIComponent(accountId)}/orgs`);
-  }
-
-  setAccountToken(accountId: string, token: string, tokenExpiresAt?: string): Promise<void> {
-    return this.post(`/api/accounts/${encodeURIComponent(accountId)}/token`, {
-      token,
-      ...(tokenExpiresAt ? { tokenExpiresAt } : {})
-    });
-  }
-
-  uploadSessionFile(id: string, meta: SessionUploadRequest, data: UploadData): Promise<SessionUploadResponse> {
-    return this.postBytes(`/api/sessions/${encodeURIComponent(id)}/upload`, { name: meta.name, type: meta.type }, data);
-  }
-
-  uploadFsEntry(meta: FsUploadRequest, data: UploadData): Promise<FsUploadResponse> {
-    return this.postBytes(
-      "/api/fs/upload",
-      { destDir: meta.destDir, relativePath: meta.relativePath, onConflict: meta.onConflict },
-      data
-    );
-  }
-
-  getFsCapabilities(): Promise<FsCapabilitiesResponse> {
-    return this.get("/api/fs/capabilities");
-  }
-
-  // Host storage (Settings → Host status → Storage); see ./storage.ts.
-
-  storageStatus(): Promise<StorageStatusResponse> {
-    return this.get(storageRoutes.status);
-  }
-
-  startStorageScan(request: StorageScanRequest): Promise<StorageStatusResponse> {
-    return this.post(storageRoutes.scan, request);
-  }
-
-  cancelStorageScan(): Promise<StorageStatusResponse> {
-    return this.delete(storageRoutes.scan);
-  }
-
-  storageTree(volume: string, path?: string, depth?: number): Promise<StorageTreeResponse> {
-    const query = new URLSearchParams({ volume });
-    if (path !== undefined) query.set("path", path);
-    if (depth !== undefined) query.set("depth", String(depth));
-    return this.get(`${storageRoutes.tree}?${query.toString()}`);
-  }
-
-  deleteStorageEntry(request: StorageDeleteRequest): Promise<StorageDeleteResponse> {
-    return this.post(storageRoutes.delete, request);
-  }
-
-  renameStorageEntry(request: StorageRenameRequest): Promise<StorageRenameResponse> {
-    return this.post(storageRoutes.rename, request);
-  }
-
-  usage(force?: boolean): Promise<UsageResponse> {
-    return this.get(`/api/usage${force ? "?refresh=1" : ""}`);
-  }
-
-  /** `range` is "24h" or "<N>d" (1–90); days are cut in `timeZone`. `force` waits for a fresh scan. */
-  usageHistory(range: string, timeZone: string, force?: boolean): Promise<UsageHistoryResponse> {
-    const query = new URLSearchParams({ range, tz: timeZone });
-    if (force) query.set("refresh", "1");
-    return this.get(`/api/usage/history?${query.toString()}`);
-  }
-
-  // Device-code account links (Settings → Accounts) for Grok and Codex. Start
-  // returns the prompt to show the user; the daemon polls the provider itself
-  // and broadcasts `<agent>-link.changed` on the agent-accounts channel as the
-  // state moves.
-
-  getDeviceLink(agent: DeviceLinkAgent): Promise<DeviceLinkStatus> {
-    return this.get(`/api/agent-accounts/${agent}/link`);
-  }
-
-  startDeviceLink(agent: DeviceLinkAgent): Promise<DeviceLink> {
-    return this.post(`/api/agent-accounts/${agent}/link`);
-  }
-
-  cancelDeviceLink(agent: DeviceLinkAgent): Promise<DeviceLinkStatus> {
-    return this.delete(`/api/agent-accounts/${agent}/link`);
-  }
-
-  // The Claude account's sign-in link: start returns the authorize URL, the
-  // pasted code completes it as a managed account; `claude-link.changed`
-  // carries the state.
-
-  getClaudeOAuthLink(): Promise<ClaudeOAuthLinkStatus> {
-    return this.get("/api/agent-accounts/claude/link");
-  }
-
-  startClaudeOAuthLink(): Promise<ClaudeOAuthLink> {
-    return this.post("/api/agent-accounts/claude/link");
-  }
-
-  submitClaudeOAuthCode(req: SubmitClaudeOAuthCodeRequest): Promise<AgentAccount> {
-    return this.post("/api/agent-accounts/claude/link/code", req);
-  }
-
-  cancelClaudeOAuthLink(): Promise<ClaudeOAuthLinkStatus> {
-    return this.delete("/api/agent-accounts/claude/link");
-  }
-
-  deleteFsEntry(path: string): Promise<{ ok: true }> {
-    return this.delete(`/api/fs?path=${encodeURIComponent(path)}`);
-  }
-
-  renameFsEntry(path: string, newName: string): Promise<{ ok: true }> {
-    return this.post("/api/fs/rename", { path, newName });
-  }
-
-  // Agent Profiles (`session-profiles.ts`). Every mutation carries the profile's revision; a
-  // stale one is a 409 `PROFILE_CONFLICT`, thrown like any other failed request.
-
-  listSessionProfiles(): Promise<SessionProfileListResponse> {
-    return this.get(sessionProfileRoutes.list);
-  }
-
-  getSessionProfile(profileId: string): Promise<SessionProfileDetail> {
-    return this.get(sessionProfileRoutes.profile(profileId));
-  }
-
-  createSessionProfile(request: CreateSessionProfileRequest): Promise<SessionProfileDetail> {
-    return this.post(sessionProfileRoutes.list, request);
-  }
-
-  updateSessionProfile(profileId: string, request: UpdateSessionProfileRequest): Promise<SessionProfileDetail> {
-    return this.put(sessionProfileRoutes.profile(profileId), request);
-  }
-
-  /**
-   * `expectWorkflowUses`: the delete guard's precondition — the ids of the workflows the caller
-   * showed as using the profile (`[]`: none); a mismatch is a 409 `WORKFLOW_USES_CHANGED`.
-   */
-  deleteSessionProfile(profileId: string, revision: string, options: { expectWorkflowUses?: readonly string[] } = {}): Promise<DeleteSessionProfileResponse> {
-    const expect = options.expectWorkflowUses === undefined ? "" : `&expectWorkflowUses=${encodeURIComponent(options.expectWorkflowUses.join(","))}`;
-    return this.delete(`${sessionProfileRoutes.profile(profileId)}?revision=${encodeURIComponent(revision)}${expect}`);
-  }
-
-  /** The workflows whose agent blocks launch with the profile (the delete guard's list). */
-  getProfileWorkflowReferences(profileId: string): Promise<ProfileReferencesResponse> {
-    return this.get(workflowRoutes.profileReferences(profileId));
-  }
-
-  duplicateSessionProfile(profileId: string, request: DuplicateSessionProfileRequest = {}): Promise<SessionProfileDetail> {
-    return this.post(sessionProfileRoutes.duplicate(profileId), request);
-  }
-
-  getSessionProfileItem(profileId: string, itemId: string): Promise<SessionProfileItemDetail> {
-    return this.get(sessionProfileRoutes.item(profileId, itemId));
-  }
-
-  createSessionProfileItem(profileId: string, request: CreateSessionProfileItemRequest): Promise<SessionProfileMutationResponse> {
-    return this.post(sessionProfileRoutes.items(profileId), request);
-  }
-
-  updateSessionProfileItem(
-    profileId: string,
-    itemId: string,
-    request: UpdateSessionProfileItemRequest
-  ): Promise<SessionProfileMutationResponse> {
-    return this.put(sessionProfileRoutes.item(profileId, itemId), request);
-  }
-
-  deleteSessionProfileItem(profileId: string, itemId: string, revision: string): Promise<SessionProfileMutationResponse> {
-    return this.delete(`${sessionProfileRoutes.item(profileId, itemId)}?revision=${encodeURIComponent(revision)}`);
-  }
-
-  setSessionProfileItemEnabled(
-    profileId: string,
-    itemId: string,
-    revision: string,
-    enabled: boolean
-  ): Promise<SessionProfileMutationResponse> {
-    return this.post(sessionProfileRoutes.itemEnabled(profileId, itemId), { revision, enabled });
-  }
-
-  readSessionProfileInstructions(profileId: string): Promise<SessionProfileInstructionsResponse> {
-    return this.get(sessionProfileRoutes.instructions(profileId));
-  }
-
-  writeSessionProfileInstructions(profileId: string, revision: string, text: string): Promise<SessionProfileDetail> {
-    return this.put(sessionProfileRoutes.instructions(profileId), { revision, text });
-  }
-
-  getSessionProfilePrepareStatus(profileId: string): Promise<SessionProfilePrepareStatusResponse> {
-    return this.get(sessionProfileRoutes.prepareStatus(profileId));
-  }
-
-  getSessionProfileGlobalSource(profileId: string, agent: AgentProfileAgentId): Promise<SessionProfileGlobalSourceResponse> {
-    return this.get(`${sessionProfileRoutes.importGlobal(profileId)}?agent=${encodeURIComponent(agent)}`);
-  }
-
-  importSessionProfileFromGlobal(profileId: string, request: ImportSessionProfileFromGlobalRequest): Promise<SessionProfileImportResponse> {
-    return this.post(sessionProfileRoutes.importGlobal(profileId), request);
-  }
-
-  scanSessionProfileGitImport(profileId: string, request: SessionProfileImportGitRequest): Promise<ProfileImportScanResponse> {
-    return this.post(sessionProfileRoutes.importGit(profileId), request);
-  }
-
-  /** Streams a `.zip` or `.md` file as the raw body (never base64); the daemon extracts and scans it. */
-  scanSessionProfileUpload(profileId: string, name: string, data: UploadData): Promise<ProfileImportScanResponse> {
-    return this.postBytes(sessionProfileRoutes.importUpload(profileId), { name }, data);
-  }
-
-  takeSessionProfileImport(profileId: string, importId: string, request: TakeSessionProfileImportRequest): Promise<SessionProfileImportResponse> {
-    return this.post(sessionProfileRoutes.importScan(profileId, importId), request);
-  }
-
-  copySessionProfileItems(profileId: string, request: CopySessionProfileItemsRequest): Promise<SessionProfileImportResponse> {
-    return this.post(sessionProfileRoutes.copyFrom(profileId), request);
-  }
-
-  addSessionProfilePlugin(profileId: string, request: AddSessionProfilePluginRequest): Promise<SessionProfileImportResponse> {
-    return this.post(sessionProfileRoutes.plugins(profileId), request);
-  }
-
-  /** The profile as a portable `.zip` (no secret values). */
-  async exportSessionProfile(profileId: string): Promise<ArrayBuffer> {
-    const response = await this.fetchImpl(`${this.baseUrl}${sessionProfileRoutes.exportProfile(profileId)}`, {
-      headers: this.authHeaders()
-    });
-    if (!response.ok) {
-      throw new Error(`Orquester API request failed: ${response.status} ${response.statusText}`);
-    }
-    return response.arrayBuffer();
-  }
-
-  /** A new profile from an export `.zip`, streamed as the raw body. */
-  importSessionProfile(name: string, data: UploadData): Promise<ImportSessionProfileResponse> {
-    return this.postBytes(sessionProfileRoutes.importProfile, { name }, data);
-  }
-
-  eventsUrl(): string {
-    const url = new URL(this.baseUrl);
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    url.pathname = "/events";
-    return url.toString();
-  }
-
-  private async get<T>(path: string): Promise<T> {
-    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      headers: this.authHeaders()
-    });
-
-    if (!response.ok) {
-      throw new Error(`Orquester API request failed: ${response.status} ${response.statusText}`);
-    }
-
-    return response.json() as Promise<T>;
-  }
-
-  private async delete<T>(path: string): Promise<T> {
-    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method: "DELETE",
-      headers: this.authHeaders()
-    });
-
-    if (!response.ok) {
-      throw new Error(`Orquester API request failed: ${response.status} ${response.statusText}`);
-    }
-
-    if (response.status === 204) {
-      return undefined as T;
-    }
-
-    return response.json() as Promise<T>;
-  }
-
-  private post<T>(path: string, body?: unknown): Promise<T> {
-    return this.send("POST", path, body);
-  }
-
-  private put<T>(path: string, body: unknown): Promise<T> {
-    return this.send("PUT", path, body);
-  }
-
-  private async send<T>(method: "POST" | "PUT" | "PATCH", path: string, body?: unknown): Promise<T> {
-    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers: {
-        ...this.authHeaders(),
-        ...(body === undefined ? {} : { "Content-Type": "application/json" })
-      },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    });
-
-    if (!response.ok) {
-      throw new Error(`Orquester API request failed: ${response.status} ${response.statusText}`);
-    }
-
-    // 204 No Content (e.g. POST /api/accounts/:id/token) has an empty body —
-    // response.json() would throw. Void-returning callers get undefined.
-    if (response.status === 204) {
-      return undefined as T;
-    }
-
-    return response.json() as Promise<T>;
-  }
-
-  /**
-   * Raw-body POST for the upload routes: `data` goes on the wire as-is (a Blob
-   * streams from disk in a browser; nothing is base64'd) with the metadata as
-   * query parameters.
-   */
-  private async postBytes<T>(path: string, query: Record<string, string | undefined>, data: UploadData): Promise<T> {
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined) {
-        params.set(key, value);
-      }
-    }
-    const qs = params.toString();
-    const response = await this.fetchImpl(`${this.baseUrl}${path}${qs ? `?${qs}` : ""}`, {
-      method: "POST",
-      headers: { ...this.authHeaders(), "Content-Type": "application/octet-stream" },
-      body: data
-    });
-
-    if (!response.ok) {
-      throw new Error(`Orquester API request failed: ${response.status} ${response.statusText}`);
-    }
-
-    return response.json() as Promise<T>;
-  }
-
-  private authHeaders(): Record<string, string> {
-    if (!this.password) {
-      return {};
-    }
-
-    return {
-      Authorization: `Bearer ${this.password}`
-    };
-  }
 }

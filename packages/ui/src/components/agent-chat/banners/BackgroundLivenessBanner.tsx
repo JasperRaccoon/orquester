@@ -28,9 +28,9 @@ export interface BackgroundLivenessBannerProps {
  *
  * Two rules that look like details and are not:
  *
- *  - **Stop posts `/interrupt` with no `turnId`** (§6.2), which stops every
- *    live subagent, shell and watch loop of the thread at once. There is no
- *    per-row stop: a fleet is stopped as a fleet.
+ *  - **Stop posts `/interrupt` with no `turnId`**, which stops every
+ *    live subagent, shell and watch loop of the thread at once. One
+ *    task's own Stop is the roster's (`supportsTaskStop`).
  *  - **"Stopping…" holds until `backgroundLiveness` clears**, not until the
  *    command returns — an accepted interrupt is not yet a dead process. The
  *    caller owns that flag and resets it per thread, so switching tabs while
@@ -50,7 +50,7 @@ export function BackgroundLivenessBanner({
     <BannerCard
       variant="default"
       density="compact"
-      icon={working ? <ActivityPulse size={10} /> : <StatusDot tone="muted" size="xs" />}
+      icon={working ? <ActivityPulse size={10} /> : <StatusDot tone="muted" />}
       title={backgroundLivenessTitle(liveness, liveAgentCount, liveShellCount)}
       actions={
         <Button

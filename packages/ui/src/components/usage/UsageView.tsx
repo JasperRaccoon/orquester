@@ -1,5 +1,5 @@
 /**
- * The server-level Usage view (spec §6.2–6.5): a toolbar — the tab (Cost · Tokens · Limits), the
+ * The server-level Usage view: a toolbar — the tab (Cost · Tokens · Limits), the
  * range, the agent filter, refresh and a menu with "Model prices…" — over the
  * Cost / Tokens overview or the Limits panel. It owns the history fetch (`useUsageHistory`: the
  * last answer stays while a newer one loads), the per-device prefs, the keyboard shortcuts and
@@ -20,9 +20,8 @@ import {
 } from "../../lib/usage-history-data";
 import { readUsageViewPrefs, writeUsageViewPrefs, type UsageViewPrefs } from "../../lib/usage-view-prefs";
 import { useAppStore } from "../../store/app";
-import { SegmentedControl } from "../settings/primitives";
 import { labelForAgent } from "../topbar/usage-format";
-import { AdaptiveMenu, Button, DropdownItem, DropdownSeparator, IconButton } from "../ui";
+import { AdaptiveMenu, Button, DropdownItem, DropdownSeparator, IconButton, Segmented } from "../ui";
 import { UsageLimitsPanel } from "./UsageLimitsPanel";
 import { UsageOverviewPanel, UsageOverviewSkeleton } from "./UsageOverviewPanel";
 import { UsagePricesDialog } from "./UsagePricesDialog";
@@ -215,7 +214,7 @@ export const UsageView: React.FC = () => {
   }, [prices.open]);
 
   const content = !metricTab ? (
-    <UsageLimitsPanel active />
+    <UsageLimitsPanel />
   ) : error === "too-old" ? (
     <Notice kind="too-old">This daemon is too old to report usage history. Update it to see this view.</Notice>
   ) : (
@@ -255,8 +254,9 @@ export const UsageView: React.FC = () => {
         {/* What is shown on the left, over which period on the right. A phone puts the period and
             filter on their own line under the tabs. */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-          <SegmentedControl
-            ariaLabel="Usage tab"
+          <Segmented
+            wrap
+            label="Usage tab"
             value={tab}
             onChange={(next) => update({ tab: next })}
             options={TAB_OPTIONS.map((o) => ({ value: o.value, label: o.label, title: shortcutTitle(o.label, USAGE_TAB_SHORTCUTS[o.value]) }))}
@@ -265,9 +265,10 @@ export const UsageView: React.FC = () => {
             className={cn("order-last flex w-full items-center gap-2 sm:order-none sm:ml-auto sm:w-auto", !metricTab && "hidden")}
             aria-hidden={!metricTab || undefined}
           >
-            <SegmentedControl
-              size="xs"
-              ariaLabel="Period"
+            <Segmented
+              size="sm"
+              wrap
+              label="Period"
               value={range}
               onChange={(next) => update({ range: next })}
               options={RANGE_OPTIONS.map((o) => ({ value: o.value, label: o.label, title: shortcutTitle(o.long, USAGE_RANGE_SHORTCUTS[o.value]) }))}

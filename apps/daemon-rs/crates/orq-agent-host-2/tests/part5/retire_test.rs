@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/agent-host/orchestration/retire.test.ts
 //!
-//! Host updates (spec 2026-11-01 P2.3, P2.7 host tests): a retiring host keeps only the threads with live work and releases each one at its first idle
+//! Host updates, the host side: a retiring host keeps only the threads with live work and releases each one at its first idle
 //! moment; a host that boots beside it never touches those threads until it adopts them, and adopts each one exactly as a boot takes in a thread from a
 //! stopped host. Fake adapters and the in-memory store; every wait is a drain.
-use crate::kit::{always, assert_code, calls, command, continuation_sends, host_event, immediate, log_of, only, runtime, sink, turn};
+use crate::kit::{always, assert_code, calls, command, continuation_sends, immediate, only, runtime, sink, turn};
 use indexmap::IndexSet;
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput,
-    create_recording_logger, create_scripted_adapter, create_test_host,
+    complete_turn, create_recording_logger, create_scripted_adapter, create_test_host, domain_event, session_set, translate_turns,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, ForkConversationResult, GoalCommandResult, HostGoalCommand, StopSessionOptions};
 use orq_agent_host_index_1::agent_host::index::{ThreadIndexOptions, create_thread_index};
@@ -52,31 +52,14 @@ fn claude() -> (Rc<ScriptedAdapter>, Live) {
     (adapter, live)
 }
 
-fn session_payload(status: &str, active_turn_id: Option<&str>) -> Value {
-    json!({ "session": { "status": status, "activeTurnId": active_turn_id } })
-}
-
 /// The rows a runtime event makes, as ingestion appends them.
 fn rows_of(event: &RuntimeEvent, event_id: &str, occurred_at: &str) -> Vec<DomainEvent> {
     let rows = runtime_event_to_activities(event, RuntimeEventToActivitiesOptions::default());
-    let append = |row| host_event(event_id, &event.thread_id, "thread.activity-appended", json!({ "activity": json::to_value(&row) }), occurred_at);
+    let append = |row| domain_event(event_id, &event.thread_id, occurred_at, "thread.activity-appended", json!({ "activity": json::to_value(&row) }));
     rows.into_iter().map(append).collect()
 }
 
-/// The ingestion the real host runs, for the shapes these tests emit.
-fn translate(host: &TestHost) {
-    host.ingestion.translate.set(Rc::new(|event: &RuntimeEvent| {
-        let event_id = format!("ingest-{}", event.event_id);
-        let session = |payload| vec![host_event(&event_id, &event.thread_id, "thread.session-set", payload, &event.created_at)];
-        match event.event_type().as_str() {
-            "turn.started" => session(session_payload("running", event.turn_id.as_deref())),
-            "turn.completed" => session(session_payload("ready", None)),
-            _ => rows_of(event, &event_id, &event.created_at),
-        }
-    }));
-}
-
-/// One `stopSession`: whether the thread was still owned then (I4).
+/// One `stopSession`: whether the thread was still owned then.
 #[derive(Clone, Debug, PartialEq)]
 struct Stop {
     thread_id: String,
@@ -144,7 +127,7 @@ async fn scene() -> Scene {
         })),
         ..Default::default()
     });
-    translate(&host);
+    translate_turns(&host.ingestion);
     let consumed = host.orchestrator.consume(adapter.clone());
     let stops: Rc<RefCell<Vec<Stop>>> = Rc::default();
     let (seen, original, orchestrator) = (stops.clone(), adapter.original(), Rc::downgrade(&host.orchestrator));
@@ -216,7 +199,7 @@ async fn send(host: &TestHost, thread_id: &str, input: &str) -> rt::Result<()> {
     command(host, thread_id, AgentChatCommandName::Turn, json!({ "input": input })).await
 }
 
-// POST /retire: the owned set (P2.3 R18)
+// POST /retire: the owned set
 
 /// "keeps the threads with a turn, background work or a pending wake, and releases the idle one"
 #[rt::test]
@@ -228,19 +211,19 @@ async fn keeps_the_threads_with_work_and_releases_the_idle_one() {
     assert_eq!(s.owned().unwrap(), ["busy", "fleet", "waking"]);
     assert_eq!(host.orchestrator.retire().await.unwrap(), ["busy", "fleet", "waking"], "a second retire answers the same set");
 
-    // The idle thread's session was closed as a restart closes it (cursor kept) while it was still owned, and its session reads stopped before it left
-    // (I4).
+    // The idle thread's session was closed as a restart closes it (cursor kept)
+    // while it was still owned, and its session reads stopped before it left.
     assert_eq!(*s.stops.borrow(), [Stop { thread_id: "idle".to_owned(), owned_then: true, ended_by_user: false }]);
     assert_eq!(session_status(host, "idle"), Some(ThreadSessionStatus::Stopped));
     assert_eq!(host.store.bindings.borrow()["idle"].resume_cursor, json!({ "cursor": "turn-4" }), "the cursor stays for the adopter");
     assert_eq!(s.released(), ["idle"]);
 
     // From now on this host never writes it, and every request for it is refused.
-    let log_length = log_of(&host.store, "idle").len();
+    let log_length = host.store.log("idle").len();
     assert_code(send(host, "idle", "more").await, "THREAD_NOT_OWNED");
     assert_code(read(host, "idle").await, "THREAD_NOT_OWNED");
     assert_code(enter(host, "idle").await, "THREAD_NOT_OWNED");
-    assert_eq!(log_of(&host.store, "idle").len(), log_length, "nothing was appended to the released thread");
+    assert_eq!(host.store.log("idle").len(), log_length, "nothing was appended to the released thread");
     // …nor takes a new thread; a thread it still owns answers as ever.
     let fresh = TestThreadInput { thread_id: Some("fresh".to_owned()), ref_id: Some("claude".to_owned()), ..Default::default() };
     assert_code(host.create_thread(fresh).await, "HOST_RETIRING");
@@ -262,7 +245,7 @@ async fn keeps_a_thread_a_request_is_in_flight_for() {
     s.finish().await;
 }
 
-// a retiring host releases each thread at its first idle moment (P2.3 R19)
+// a retiring host releases each thread at its first idle moment
 
 /// "the turn's end, the subagent's end and the wake's turn each release their thread, session closed first"
 #[rt::test]
@@ -334,14 +317,16 @@ async fn an_unretire_takes_every_released_thread_back() {
     assert_eq!(s.host.orchestrator.unretire().await.unwrap(), ["busy", "fleet", "idle", "waking"]);
     assert!(!s.host.orchestrator.is_retiring());
     assert_eq!(s.owned(), None);
+    let idle_sends = || calls(&s.adapter, ScriptedCallKind::SendTurn).iter().filter(|call| call.thread_id.as_deref() == Some("idle")).count();
+    let sent_before = idle_sends();
     let turn_id = s.turn_on("idle").await;
     s.end("idle", &turn_id).await;
-    assert!(calls(&s.adapter, ScriptedCallKind::SendTurn).iter().any(|call| call.thread_id.as_deref() == Some("idle")));
+    assert_eq!(idle_sends(), sent_before + 1);
     assert_eq!(create(&s.host, "fresh", "claude").await, "fresh", "creation is back");
     s.finish().await;
 }
 
-// A continuing goal (goals §5.7's hold, reused)
+// A continuing goal (hold, reused)
 
 type HostSlot = Rc<RefCell<Option<Weak<dyn Orchestrator>>>>;
 
@@ -355,16 +340,6 @@ async fn push_goal(orchestrator: &Rc<dyn Orchestrator>, thread_id: &str, payload
         "eventId": format!("retire-goal-{n}"), "threadId": thread_id, "createdAt": at, "type": "thread.goal.updated", "payload": payload
     }));
     orchestrator.ingestion_sink(thread_id, rows_of(&event, &format!("ingest-retire-goal-{n}"), at)).await.unwrap();
-}
-
-async fn session_set(host: &TestHost, thread_id: &str, status: &str, active_turn_id: Option<&str>, turn_id: Option<&str>) {
-    let mut payload = session_payload(status, active_turn_id);
-    if let Some(turn_id) = turn_id {
-        payload["turn"] = json!({ "turnId": turn_id });
-    }
-    let event = host_event(&format!("retire-session-{}", next_event()), thread_id, "thread.session-set", payload, &host.clock.now_iso());
-    sink(host, thread_id, vec![event]).await;
-    host.settle().await.unwrap();
 }
 
 /// A Codex stand-in whose pause and resume land in the fold, as Codex's own goal update does. A pause waits for `land_pause` first, when there is one.
@@ -423,7 +398,41 @@ async fn goal_thread(host: &TestHost, thread_id: &str) -> String {
     thread_id
 }
 
-// a retiring host hands a continuing goal over held (P2.3 R19, goals §5.7)
+// a retiring host hands a continuing goal over held
+
+/// "an unretire during the release waits for it, and resumes the held goal here"
+#[rt::test]
+async fn an_unretire_during_the_release_resumes_the_held_goal() {
+    let host = codex_host(TestHostOptions::default(), None);
+    let thread_id = goal_thread(&host, "goal").await;
+    host.orchestrator.retire().await.unwrap();
+    host.settle().await.unwrap();
+
+    let (close_session, reached) = (Deferred::<()>::new(), Deferred::<()>::new());
+    let (in_close, closing) = (reached.promise(), close_session.promise());
+    let original = host.adapter.original();
+    host.adapter.overrides.stop_session.set(Rc::new(move |thread_id, options| {
+        reached.resolve(());
+        let (thread_id, closing, original) = (thread_id.to_owned(), closing.clone(), original.clone());
+        rt::spawn(async move {
+            closing.await;
+            original.stop_session(&thread_id, options).await
+        })
+    }));
+    let ended = {
+        let (host, thread_id) = (host.clone(), thread_id.clone());
+        rt::spawn(async move { complete_turn(&host, &thread_id).await })
+    };
+    in_close.await;
+    let unretired = host.orchestrator.unretire();
+    close_session.resolve(());
+    assert_eq!(unretired.await.unwrap(), ["goal"]);
+    ended.await;
+    host.settle().await.unwrap();
+    assert_eq!(goal_calls(&host), ["pause", "resume"]);
+    assert!(!held_for_handover(&host, &thread_id), "the mark is consumed");
+    host.stop().await.unwrap();
+}
 
 /// "holds the goal at once, releases the thread at the turn's end, and the adopter resumes it"
 #[rt::test]
@@ -437,15 +446,14 @@ async fn holds_the_goal_and_the_adopter_resumes_it() {
     assert!(held_for_handover(&host, &thread_id), "marked for the next host");
     assert_eq!(host.orchestrator.owned_thread_ids().unwrap(), ["goal"], "its turn still runs here");
 
-    session_set(&host, &thread_id, "ready", None, None).await;
+    complete_turn(&host, &thread_id).await;
     assert!(host.orchestrator.owned_thread_ids().unwrap().is_empty(), "released at the turn boundary");
     assert!(held_for_handover(&host, &thread_id), "the mark went with it");
     host.stop().await.unwrap();
 
     // The new host booted beside it with the thread foreign: nothing of it is touched…
     let next = codex_host(TestHostOptions { store: Some(host.store.clone()), ownership: foreign(&thread_id), ..Default::default() }, None);
-    next.orchestrator.reconcile().await;
-    next.settle().await.unwrap();
+    next.boot().await;
     assert_eq!(next.adapter.calls.borrow().len(), 0, "the boot reconcile skipped it");
     // …until it adopts it: the held goal's session comes back and the goal is resumed.
     assert!(next.orchestrator.adopt_thread(&thread_id).await.unwrap());
@@ -456,7 +464,7 @@ async fn holds_the_goal_and_the_adopter_resumes_it() {
     next.stop().await.unwrap();
 }
 
-// The host that boots beside a retiring one (P2.3 R16, R17)
+// The host that boots beside a retiring one
 
 /// A thread mid-turn when its host died (no marker): the crash path's input.
 async fn crashed_mid_turn(thread_id: &str) -> Rc<FakeThreadStore> {
@@ -483,7 +491,7 @@ fn fork_request(thread_id: &str) -> ForkHostThreadRequest {
     }
 }
 
-// nothing that is still on its way is released (P2.3 R19, I4)
+// nothing that is still on its way is released
 
 /// "a continuation waiting to retry its start keeps its thread, and its retry runs here"
 #[rt::test(paused)]
@@ -491,11 +499,11 @@ async fn a_continuation_waiting_to_retry_keeps_its_thread() {
     let store = crashed_mid_turn("retrying").await;
     let host = create_test_host(TestHostOptions { store: Some(store), continuation_enabled: always(true), ..Default::default() });
     host.adapter.fail_next(ScriptedFailure::StartSession, DeadlineExceededError::new("session-open:claude", 30_000).into());
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
+    host.boot().await;
     assert_eq!(continuation_sends(&host), 0, "the first start timed out; a retry is armed");
     // The failed start's own end reads as a stopped session: nothing else says work is coming.
-    session_set(&host, "retrying", "stopped", None, None).await;
+    session_set(&host, "retrying", json!({ "status": "stopped", "activeTurnId": null })).await;
+    host.settle().await.unwrap();
 
     assert_eq!(host.orchestrator.retire().await.unwrap(), ["retrying"], "the retry is a turn on its way");
     rt::time::advance(30_000).await;
@@ -511,7 +519,7 @@ async fn a_late_goal_pause_keeps_its_thread_until_it_lands() {
     let land_pause = Deferred::<()>::new();
     let host = codex_host(TestHostOptions::default(), Some(land_pause.promise()));
     let thread_id = goal_thread(&host, "late").await;
-    session_set(&host, &thread_id, "ready", None, None).await;
+    complete_turn(&host, &thread_id).await;
 
     let retired = host.orchestrator.retire();
     // The hold's pause is asked for, and runs out of time…
@@ -545,7 +553,7 @@ async fn an_unsettled_thread_is_settled_on_its_first_load_after_an_unretire() {
         let mut logs = first.store.logs.borrow_mut();
         let log = logs.get_mut(&thread_id).unwrap();
         let seq = log.len() as i64 + 1;
-        let mut line = host_event(&format!("stranded-{seq}"), &thread_id, r#type, payload, &at);
+        let mut line = domain_event(&format!("stranded-{seq}"), &thread_id, &at, r#type, payload);
         line.seq = seq;
         log.push(Rc::new(line));
     };
@@ -554,8 +562,7 @@ async fn an_unsettled_thread_is_settled_on_its_first_load_after_an_unretire() {
 
     let next = create_test_host(TestHostOptions { store: Some(first.store.clone()), ..Default::default() });
     next.clock.advance(10 * 60_000);
-    next.orchestrator.reconcile().await;
-    next.settle().await.unwrap();
+    next.boot().await;
     assert!(next.orchestrator.retire().await.unwrap().is_empty(), "never loaded: foreign at once");
     next.orchestrator.unretire().await.unwrap();
     let ThreadReadResponse::Snapshot { thread } = read(&next, &thread_id).await.unwrap() else { panic!("a snapshot") };
@@ -582,7 +589,7 @@ async fn a_thread_being_forked_while_the_host_retires_stays() {
     let host = create_test_host(TestHostOptions { adapters: only(&adapter), ..Default::default() });
     create(&host, "parent", "claude").await;
     turn(&host, "parent", "the question").await;
-    session_set(&host, "parent", "ready", None, None).await;
+    complete_turn(&host, "parent").await;
 
     let forking = host.orchestrator.fork_thread("parent", fork_request("child"));
     // The provider is forking: the child's runtime is loaded, still headless.
@@ -596,12 +603,12 @@ async fn a_thread_being_forked_while_the_host_retires_stays() {
     host.stop().await.unwrap();
 }
 
-// foreign threads are untouchable until adopted (P2.3 R16, R17)
+// foreign threads are untouchable until adopted
 
 /// Everything the store holds of a thread, as the bytes it would be.
 fn stored(store: &FakeThreadStore, thread_id: &str) -> String {
     json::stringify(&json!({
-        "log": json::to_value(&log_of(store, thread_id)),
+        "log": json::to_value(&store.log(thread_id)),
         "head": json::to_value(&store.heads.borrow().get(thread_id)),
         "binding": json::to_value(&store.bindings.borrow().get(thread_id)),
         "snapshot": store.snapshots.borrow().get(thread_id)
@@ -619,8 +626,7 @@ async fn the_boot_touches_nothing_of_a_foreign_thread() {
         ownership: foreign("theirs"),
         ..Default::default()
     });
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
+    host.boot().await;
     assert!(host.orchestrator.mark_threads_for_continuation().await.unwrap().is_empty(), "a stop marks only its own threads");
     assert_code(read(&host, "theirs").await, "THREAD_NOT_OWNED");
     assert_code(command(&host, "theirs", AgentChatCommandName::Interrupt, json!({})).await, "THREAD_NOT_OWNED");
@@ -647,8 +653,7 @@ async fn an_adopted_crash_orphan_is_resumed_once() {
         })),
         ..Default::default()
     });
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
+    host.boot().await;
     assert_eq!(continuation_sends(&host), 0);
     assert!(order.borrow().is_empty(), "nothing of a foreign thread is swept at boot");
     assert!(host.orchestrator.adopt_thread("crashed").await.unwrap());
@@ -674,14 +679,13 @@ async fn the_index_catches_an_adopted_thread_up() {
         ownership: foreign("indexed"),
         ..Default::default()
     });
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
+    host.boot().await;
     index.drain().await;
     assert!(index.available() && index.cursor("indexed").is_none(), "nothing of a foreign thread is indexed");
     assert!(host.orchestrator.adopt_thread("indexed").await.unwrap());
     host.settle().await.unwrap();
     index.drain().await;
-    let last_seq = log_of(&store, "indexed").last().map(|event| event.seq);
+    let last_seq = store.log("indexed").last().map(|event| event.seq);
     assert_eq!(index.cursor("indexed").map(|cursor| cursor.last_seq), last_seq, "caught up to the log");
     host.stop().await.unwrap();
     index.close();
@@ -704,7 +708,8 @@ async fn an_adopted_marked_turn_is_continued_from_the_marker() {
     turn(&first, "handed", "long job").await;
     assert_eq!(first.orchestrator.mark_threads_for_continuation().await.unwrap(), ["handed"]);
     // The teardown's rows: the turn interrupted, the session stopped.
-    session_set(&first, "handed", "stopped", None, Some("turn-1")).await;
+    session_set(&first, "handed", json!({ "status": "stopped", "activeTurnId": null })).await;
+    first.settle().await.unwrap();
     first.stop().await.unwrap();
     let host = create_test_host(TestHostOptions {
         store: Some(first.store.clone()),
@@ -733,8 +738,7 @@ async fn an_adopted_thread_gets_its_undelivered_wake() {
         adapters: only(&adapter),
         ..Default::default()
     });
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
+    host.boot().await;
     let wake_sends = || calls(&adapter, ScriptedCallKind::SendTurn).iter().filter(|call| call.thread_id.as_deref() == Some("waking")).count();
     assert_eq!(wake_sends(), 0);
     assert!(host.orchestrator.adopt_thread("waking").await.unwrap());
@@ -749,7 +753,7 @@ async fn forks_a_foreign_parent_by_reading_it_in_place() {
     let first = create_test_host(TestHostOptions::default());
     create(&first, "parent", "claude").await;
     turn(&first, "parent", "the parent's question").await;
-    session_set(&first, "parent", "ready", None, None).await;
+    complete_turn(&first, "parent").await;
     first.stop().await.unwrap();
     let store = first.store.clone();
     let before = stored(&store, "parent");

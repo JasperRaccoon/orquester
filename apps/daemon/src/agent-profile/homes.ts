@@ -1,5 +1,5 @@
 /**
- * The daemon user's own agent homes (agent profile spec §3: global only),
+ * The daemon user's own agent homes (global only),
  * resolved exactly as each CLI resolves them when the daemon user runs it
  * without a managed account: the same rules `AgentHooks.configTarget`
  * (`agent-hooks.ts`) and `AgentAccountsService.systemClaudeDir` & co.
@@ -7,7 +7,7 @@
  * there (`env.X || default`).
  *
  * Paths are returned as resolved, not realpath'd: adapters resolve the
- * realpath of the file they are about to write, at write time (spec §4.5).
+ * realpath of the file they are about to write, at write time.
  */
 
 import { homedir } from "node:os";

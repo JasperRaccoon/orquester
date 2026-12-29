@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { DesktopVoxlStatus } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   DESKTOP_MAX_HEIGHT,
   DESKTOP_MAX_WIDTH,
@@ -13,10 +14,11 @@ import {
   DESKTOP_MIN_WIDTH,
   voxlBinaryPath
 } from "@orquester/config";
+import { shQuote } from "../shell-quote.ts";
 import { sessionPath } from "../tmux.ts";
 import { resolveTool } from "./host-status.ts";
 
-// voxl as a desktop's optional H.264 video backend (spec 2026-11-10 §5): the pure builders for its
+// voxl as a desktop's optional H.264 video backend: the pure builders for its
 // command line, its environment file and its log, the relay's filter for what a viewer sends it,
 // and how the daemon finds the binary and talks to it (port, /healthz). The process lifecycle is
 // `voxl-streams.ts`.
@@ -67,11 +69,6 @@ export interface VoxlEnvOptions {
   port: number;
 }
 
-/** POSIX single-quoting: `'` becomes `'\''`. */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 /**
  * `voxl.env`, which voxl-run.sh sources with `set -a`. `ORQ_VOXL_PORT` is the daemon's own note of
  * the port (read back after a daemon restart, with the password). `RUST_LOG=info`: the listen line
@@ -87,7 +84,7 @@ export function voxlEnvFileContent(options: VoxlEnvOptions): string {
     ORQ_VOXL_PORT: String(options.port)
   };
   return `${Object.entries(env)
-    .map(([key, value]) => `${key}=${shellQuote(value)}`)
+    .map(([key, value]) => `${key}=${shQuote(value)}`)
     .join("\n")}\n`;
 }
 
@@ -131,7 +128,7 @@ export function voxlFailureLine(log: string): string {
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !HARMLESS_LOG.test(line));
   const pick = [...lines].reverse().find((line) => /error|panicked|failed|refused|cannot|can't/i.test(line)) ?? lines.at(-1) ?? "";
-  return pick.slice(0, MAX_REASON);
+  return headChars(pick, MAX_REASON);
 }
 
 /**
@@ -206,7 +203,7 @@ export function voxlHealthz(stream: Duplex, port: number, timeoutMs: number): Pr
 /** Where `/usr/local/bin` is not on the sessions' PATH, deploy's symlink is still found. */
 const DEPLOY_LINK = "/usr/local/bin/voxl";
 
-function executable(path: string): boolean {
+export function executable(path: string): boolean {
   try {
     accessSync(path, constants.X_OK);
     return statSync(path).isFile();
@@ -244,35 +241,29 @@ export function parseVoxlVersion(stdout: string): string | null {
 const VERSION_TIMEOUT_MS = 10_000;
 
 /** `<bin> --version` (bounded): its version, or why it did not run (a missing library, another arch). */
-export function voxlVersionOf(bin: string, timeoutMs = VERSION_TIMEOUT_MS): Promise<{ version: string } | { reason: string }> {
+export function voxlVersionOf(bin: string): Promise<{ version: string } | { reason: string }> {
   return new Promise((resolve) => {
-    execFile(bin, ["--version"], { timeout: timeoutMs, maxBuffer: 64 * 1024, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } }, (error, stdout, stderr) => {
+    execFile(bin, ["--version"], { timeout: VERSION_TIMEOUT_MS, maxBuffer: 64 * 1024, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } }, (error, stdout, stderr) => {
       const version = parseVoxlVersion(String(stdout ?? ""));
       if (!error && version) {
         resolve({ version });
         return;
       }
       const detail = String(stderr ?? "").trim().split("\n").at(-1) || (error?.message ?? "no version printed");
-      resolve({ reason: `${bin} --version failed: ${detail.slice(0, MAX_REASON)}` });
+      resolve({ reason: `${bin} --version failed: ${headChars(detail, MAX_REASON)}` });
     });
   });
 }
 
 /**
- * This host's voxl (R4.7): resolved on every call (installing it lights it up without a restart),
- * `--version` run once per path and modification time. Optional: it never makes desktops unavailable.
+ * This host's voxl: resolved on every call (installing it, or a library it misses, lights it up
+ * without a restart). A version is kept per path and modification time; a failed run is not kept.
+ * Optional: it never makes desktops unavailable.
  */
 export class VoxlProbe {
   private cached: { key: string; result: Promise<{ version: string } | { reason: string }> } | null = null;
 
-  constructor(
-    private readonly options: {
-      baseDir: string;
-      env?: () => NodeJS.ProcessEnv;
-      path?: () => string;
-      version?: (bin: string) => Promise<{ version: string } | { reason: string }>;
-    }
-  ) {}
+  constructor(private readonly options: { baseDir: string; env?: () => NodeJS.ProcessEnv; path?: () => string }) {}
 
   async status(): Promise<DesktopVoxlStatus> {
     const found = resolveVoxlBinary({ baseDir: this.options.baseDir, env: this.options.env?.(), path: this.options.path?.() });
@@ -284,12 +275,11 @@ export class VoxlProbe {
       /* raced with a removal: the version run says so */
     }
     const key = `${found.path}\0${mtime}`;
-    if (this.cached?.key !== key) {
-      this.cached = { key, result: (this.options.version ?? voxlVersionOf)(found.path) };
-    }
-    const result = await this.cached.result;
-    return "version" in result
-      ? { available: true, version: result.version, path: found.path }
-      : { available: false, version: null, path: found.path, reason: result.reason };
+    if (this.cached?.key !== key) this.cached = { key, result: voxlVersionOf(found.path) };
+    const run = this.cached;
+    const result = await run.result;
+    if ("version" in result) return { available: true, version: result.version, path: found.path };
+    if (this.cached === run) this.cached = null;
+    return { available: false, version: null, path: found.path, reason: result.reason };
   }
 }

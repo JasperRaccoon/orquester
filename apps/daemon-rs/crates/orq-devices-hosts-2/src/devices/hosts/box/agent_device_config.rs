@@ -4,9 +4,9 @@
 //! `forward_to_host` port. The file holds the daemon's token: 0600 in a 0700 dir, written atomically, never returned.
 use orq_config_3::config_pkg::devices_dir;
 pub use orq_devices_1::devices::android::agent_device_daemon::AgentDeviceEndpoint;
+use orq_devices_1::devices::android::agent_device_daemon::agent_device_config;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::path::{dirname, join};
-use serde_json::json;
 
 /// `<appdir>/daemon/devices/hosts/<host>/agent-device.json` (`box:abc` → `box-abc`).
 pub fn box_agent_device_config_path(app_dir: &str, host_id: &str) -> String {
@@ -14,15 +14,9 @@ pub fn box_agent_device_config_path(app_dir: &str, host_id: &str) -> String {
     join(&[&devices_dir(app_dir), "hosts", &host, "agent-device.json"])
 }
 
-/// The file's text.
-pub fn agent_device_config_text(endpoint: &AgentDeviceEndpoint) -> String {
-    let config = json!({ "daemonBaseUrl": endpoint.base_url, "daemonAuthToken": endpoint.token });
-    format!("{}\n", rt::json::stringify_pretty(&config, 2))
-}
-
 /// Write (or keep, when unchanged) the config file; answers its path.
 pub async fn write_agent_device_config(file: &str, endpoint: &AgentDeviceEndpoint) -> rt::Result<String> {
-    let text = agent_device_config_text(endpoint);
+    let text = agent_device_config(endpoint);
     let dir = dirname(file);
     fs::mkdir(&dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
     fs::chmod(&dir, 0o700).await?;

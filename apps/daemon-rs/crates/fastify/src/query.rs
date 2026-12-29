@@ -1,8 +1,7 @@
 //! `request.query` (`fast-querystring`) and `request.params`.
 use indexmap::IndexMap;
 use rt::http::HeaderValue;
-use rt::{Result, uri};
-use serde::de::DeserializeOwned;
+use rt::uri;
 use serde_json::{Map, Value};
 use std::ops::Deref;
 
@@ -59,10 +58,6 @@ impl Query {
         rt::json::order_keys(&mut all);
         Value::Object(all)
     }
-    /// `request.query as T`.
-    pub fn parse_as<T: DeserializeOwned>(&self) -> Result<T> {
-        rt::json::from_value(self.to_value())
-    }
 }
 
 /// `request.params`: decoded path parameters; the wildcard is `*`.
@@ -78,9 +73,5 @@ impl Params {
     /// The object as JSON, for a schema.
     pub fn to_value(&self) -> Value {
         Value::Object(self.0.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect())
-    }
-    /// `request.params as T`.
-    pub fn parse_as<T: DeserializeOwned>(&self) -> Result<T> {
-        rt::json::from_value(self.to_value())
     }
 }

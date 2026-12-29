@@ -1,15 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/auth-status.test.ts
 //!
-//! One rule, four adapters: **`unknown` is not `unauthenticated`** (spec §7.7).
-//!
-//! T3's Claude driver emits `auth: {status:"unknown"}` on every failure and ambiguity path (disabled, version probe failed, timed out,
-//! capabilities missing, no credentials found, pending) and `"authenticated"` only when the initialization result positively yields
-//! credentials (`apps/server/src/provider/Layers/ClaudeProvider.ts:452,478,496,520,552,582-587,617,632`). `unauthenticated` is reserved for a
-//! driver that can PROVE it: `CodexProvider.ts:553` (the credential answer says an OpenAI login is required) and `GrokProvider.ts:491` (the
-//! CLI printed that it is not logged in).
-//!
-//! The rule is load-bearing rather than cosmetic: the client turns `unauthenticated` into "needs signing in again", and a Claude probe reading
-//! its own silence as a verdict toasted exactly that at a host whose managed accounts were all valid.
+//! **`unknown` is not `unauthenticated`**: only a probe that can PROVE a missing login may say `unauthenticated`; every failure or silence is
+//! `unknown`. The client turns `unauthenticated` into "needs signing in again", so a wrong verdict tells users with valid accounts to sign in.
 use async_trait::async_trait;
 use orq_adapter_claude_4::agent_host::adapters::claude::probe::{BuildClaudeSnapshotInput, ClaudeProbeResult, build_claude_snapshot};
 use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{CodexPeer, CodexPeerHandlers, CodexPeerOptions, CodexServerRequest};
@@ -30,7 +22,6 @@ fn claude_auth(probe: Option<ClaudeProbeResult>) -> ProviderAuth {
         binary_path: Some("/bin/claude".to_owned()),
         version: Some("2.1.210".to_owned()),
         probe,
-        ..Default::default()
     };
     build_claude_snapshot(input).unwrap().snapshot.auth
 }
@@ -53,7 +44,7 @@ impl CodexPeerHandlers for NoHandlers {
     fn on_unknown_frame(&self, frame: &Value, reason: &str) {
         panic!("{reason}: {frame}");
     }
-    fn on_malformed_line(&self, line: &str, _error: &Error) {
+    fn on_malformed_line(&self, line: &str) {
         panic!("malformed: {line}");
     }
 }

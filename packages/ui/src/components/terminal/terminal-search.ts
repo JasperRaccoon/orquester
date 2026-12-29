@@ -15,6 +15,9 @@ export interface TerminalMatch {
 /** Past this many hits the count reads "1000+": nobody steps through more. */
 export const MAX_MATCHES = 1000;
 
+/** For comparing without case, one unit per unit of `text`: "İ" is the one letter `toLowerCase` lengthens. */
+const foldCase = (text: string): string => text.replace(/İ/g, "i").toLowerCase();
+
 /**
  * Every place `query` shows in the buffer, top to bottom, ignoring case. A
  * line that wraps is searched as one, so a long path split over two rows is
@@ -28,16 +31,16 @@ export function findInTerminal(
   query: string,
   limit = MAX_MATCHES
 ): TerminalMatch[] {
-  const needle = query.toLowerCase();
+  const needle = foldCase(query);
   const matches: TerminalMatch[] = [];
   if (!needle) return matches;
   for (let row = 0; row < rows && matches.length < limit; ) {
     let text = getLine(row)?.translateToString() ?? "";
     let next = row + 1;
     while (next < rows && getLine(next)?.isWrapped) text += getLine(next++)!.translateToString();
-    if (text.toLowerCase().includes(needle)) {
+    if (foldCase(text).includes(needle)) {
       const line = collectWrappedTerminalLine(row + 1, getLine);
-      const haystack = line?.text.toLowerCase() ?? "";
+      const haystack = foldCase(line?.text ?? "");
       const cell = (index: number) => {
         const segment = line!.segments.find((part) => index >= part.startIndex && index < part.endIndex)!;
         const at = index - segment.startIndex;

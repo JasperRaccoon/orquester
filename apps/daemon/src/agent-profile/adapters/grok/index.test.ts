@@ -3,8 +3,10 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ProfileItem } from "@orquester/api";
+import type { ProfileItem, ProfileItemDraft, SecretEntryDraft } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
+import { write } from "../../../fs-testing.ts";
+import { resolveAgentHomes } from "../../homes.ts";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, runAgentCliOrThrow } from "../../infra/index.ts";
 import type { AgentHomes } from "../types.ts";
@@ -72,6 +74,8 @@ interface Fixture {
   orquesterHooks: string;
   demoPluginPath: string;
   linkedPluginTarget: string;
+  /** What another writer makes of config.toml while the next inspect runs. */
+  editDuringInspect?: (config: string) => string;
 }
 
 interface FakeState {
@@ -111,11 +115,6 @@ if (cmd === "inspect --json") {
 }
 `;
 
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
-}
-
 function inspectReport(fx: { homes: AgentHomes; demoPluginPath: string }): unknown {
   const { grokHome, claudeJson, claudeDir } = fx.homes;
   return {
@@ -143,15 +142,7 @@ function inspectReport(fx: { homes: AgentHomes; demoPluginPath: string }): unkno
 async function setup(t: test.TestContext, state: FakeState = {}, options: { realInspect?: boolean } = {}): Promise<Fixture> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-grok-profile-")));
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config/opencode"),
-    agentsSkillsDir: join(home, ".agents/skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const g = homes.grokHome;
   await write(join(g, "config.toml"), CONFIG);
   const orquesterHooks = `${JSON.stringify(
@@ -218,6 +209,11 @@ async function setup(t: test.TestContext, state: FakeState = {}, options: { real
       // Process-boundary cases retain real CLI argv/env and failure handling.
       runCli: options.realInspect ? undefined : async (run) => {
         if (run.args[0] !== "inspect") return runAgentCliOrThrow(run);
+        const edit = fx.editDuringInspect;
+        if (edit !== undefined) {
+          delete fx.editDuringInspect;
+          await writeFile(join(g, "config.toml"), edit(await config(fx)));
+        }
         const current: FakeState = JSON.parse(await readFile(statePath, "utf8"));
         return { code: 0, signal: null, stdout: JSON.stringify(current.inspect), stderr: "", timedOut: false };
       }
@@ -226,7 +222,7 @@ async function setup(t: test.TestContext, state: FakeState = {}, options: { real
   const fx: Fixture = { root, homes, adapter, stash, argvLog: join(binDir, "argv.log"), statePath, clock, orquesterHooks, demoPluginPath, linkedPluginTarget };
   await writeFile(statePath, JSON.stringify({ inspect: inspectReport(fx), ...state }));
   t.after(async () => {
-    // Never a secret in any process argument; the compat pin and Orquester's hooks never touched.
+    // Never a secret in any process argument; Orquester's hooks never touched.
     const log = await readFile(fx.argvLog, "utf8").catch(() => "");
     for (const secret of SECRETS) assert.ok(!log.includes(secret), "a secret reached a grok argv");
     assert.equal(await readFile(join(g, "hooks/orquester.json"), "utf8"), orquesterHooks);
@@ -369,6 +365,14 @@ test("MCP servers: create, read masked, edit with kept secrets, rename, delete â
     headers: { Authorization: `Bearer ${JIRA_SECRET}`, "X-Team": "core" },
     tool_timeout_sec: 60
   });
+  // `null` clears an advanced field; the one left out stays.
+  const http = async (advanced: Record<string, unknown>): Promise<unknown> => {
+    const { revision } = await item(fx, "mcp:jira");
+    await fx.adapter.update("mcp:jira", revision, { kind: "mcp", mcp: { name: "jira", transport: "http", url: "https://jira.example/mcp/v2", advanced } });
+    return (parseToml(await config(fx)).mcp_servers as Record<string, unknown>).jira;
+  };
+  await http({ startup_timeout_sec: 30 });
+  assert.deepEqual(await http({ startup_timeout_sec: null }), { url: "https://jira.example/mcp/v2", tool_timeout_sec: 60 });
   await rejects(
     fx.adapter.update("mcp:jira", jira.revision, { kind: "mcp", mcp: { name: "jira", transport: "http", url: "https://x" } }),
     "PROFILE_CONFLICT"
@@ -434,6 +438,32 @@ test("MCP on/off mirrors grok mcp disable/enable, for own and inherited servers 
   assert.deepEqual(imported.itemIds, ["mcp:claude-srv-2"]);
   doc = parseToml(await config(fx));
   assert.deepEqual((doc.mcp_servers as Record<string, unknown>)["claude-srv-2"], { command: "node", args: ["srv.js"], env: { TOKEN: CLAUDE_SECRET } });
+});
+
+test("deleting or renaming an off MCP server keeps an inherited server of its name off", async (t) => {
+  const fx = await setup(t);
+  await write(join(fx.homes.home, ".cursor/mcp.json"), JSON.stringify({ mcpServers: { "cursor-srv": { command: "c" } } }));
+  const own = ["claude-srv", "cursor-srv", "plug-srv"].map((name) => `\n[mcp_servers.${name}]\ncommand = "own"\nenabled = false\n`);
+  await write(join(fx.homes.grokHome, "config.toml"), `${CONFIG}${own.join("")}`);
+  await fx.adapter.remove("mcp:claude-srv", (await item(fx, "mcp:claude-srv")).revision);
+  await fx.adapter.remove("mcp:cursor-srv", (await item(fx, "mcp:cursor-srv")).revision);
+  await fx.adapter.update("mcp:plug-srv", (await item(fx, "mcp:plug-srv")).revision, {
+    kind: "mcp",
+    mcp: { name: "mine", transport: "stdio", command: "own" }
+  });
+  assert.deepEqual(parseToml(await config(fx)).disabled_mcp_servers, ["claude-srv", "cursor-srv", "plug-srv", "mine"]);
+  assert.equal((await item(fx, "mcp:claude-srv")).source.type, "inherited");
+});
+
+test("an MCP server that gets the name of a gone one from the off list is on", async (t) => {
+  const fx = await setup(t);
+  await write(join(fx.homes.grokHome, "config.toml"), `disabled_mcp_servers = ["gone", "gone-2"]\n${CONFIG}`);
+  await fx.adapter.create({ kind: "mcp", mcp: { name: "gone", transport: "stdio", command: "own" } }, { onConflict: "fail" });
+  await fx.adapter.update("mcp:serena", (await item(fx, "mcp:serena")).revision, {
+    kind: "mcp",
+    mcp: { name: "gone-2", transport: "stdio", command: "own" }
+  });
+  assert.deepEqual([(await item(fx, "mcp:gone")).enabled, (await item(fx, "mcp:gone-2")).enabled], [true, true]);
 });
 
 test("skills and commands: create, edit, toggle via [skills] disabled (inherited too), delete", async (t) => {
@@ -522,6 +552,72 @@ test("skills and commands: create, edit, toggle via [skills] disabled (inherited
   assert.match(await readFile(join(fx.homes.grokHome, "skills/new-skill-3/SKILL.md"), "utf8"), /^---\nname: new-skill-3\n/);
 });
 
+test("deleting or renaming an off skill or command keeps what was turned off while grok inspect ran", async (t) => {
+  const fx = await setup(t);
+  for (const id of ["skill:own-skill", "command:my-cmd"]) {
+    await fx.adapter.setEnabled(id, (await item(fx, id)).revision, false);
+  }
+  const skill = await item(fx, "skill:own-skill");
+  const command = await item(fx, "command:my-cmd");
+  await fx.adapter.create({ kind: "command", document: { name: "on-cmd", frontmatter: {}, body: "Do it\n" } }, { onConflict: "fail" });
+  const onCommand = await item(fx, "command:on-cmd");
+  // A write drops the cached inspect, so the delete runs one.
+  await fx.adapter.setEnabled("skill:agents/shared-skill", (await item(fx, "skill:agents/shared-skill")).revision, false);
+  const turnOff = (name: string) => (text: string) => text.replace('"shared-skill"', `"shared-skill", "${name}"`);
+  const off = async (): Promise<unknown> => (parseToml(await config(fx)).skills as Record<string, unknown>).disabled;
+
+  fx.editDuringInspect = turnOff("by-hand");
+  await fx.adapter.remove("skill:own-skill", skill.revision);
+  assert.deepEqual(await off(), ["my-cmd", "shared-skill", "by-hand"]);
+
+  fx.editDuringInspect = turnOff("by-hand-2");
+  await fx.adapter.update("command:my-cmd", command.revision, { kind: "command", document: { name: "my-command", frontmatter: {}, body: "Do it\n" } });
+  assert.deepEqual(await off(), ["shared-skill", "by-hand-2", "by-hand", "my-command"]);
+
+  // The renamed command itself is turned off meanwhile: it stays off under its new name.
+  fx.editDuringInspect = turnOff("on-cmd");
+  await fx.adapter.update("command:on-cmd", onCommand.revision, { kind: "command", document: { name: "off-cmd", frontmatter: {}, body: "Do it\n" } });
+  assert.deepEqual(await off(), ["shared-skill", "by-hand-2", "by-hand", "my-command", "off-cmd"]);
+});
+
+test("renaming an off command whose config write fails leaves the old one off under its own name", async (t) => {
+  const fx = await setup(t);
+  await fx.adapter.setEnabled("command:my-cmd", (await item(fx, "command:my-cmd")).revision, false);
+  // No room for a temp file's name beside it: every write of the config is refused.
+  const real = join(fx.root, `${"c".repeat(240)}.toml`);
+  const text = await config(fx);
+  await writeFile(real, text);
+  await rm(join(fx.homes.grokHome, "config.toml"));
+  await symlink(real, join(fx.homes.grokHome, "config.toml"));
+  await assert.rejects(
+    fx.adapter.update("command:my-cmd", (await item(fx, "command:my-cmd")).revision, {
+      kind: "command",
+      document: { name: "my-command", frontmatter: {}, body: "Do it\n" }
+    }),
+    { code: "ENAMETOOLONG" }
+  );
+  assert.equal((await item(fx, "command:my-cmd")).enabled, false);
+  assert.deepEqual(await readdir(join(fx.homes.grokHome, "commands")), ["my-cmd.md"]);
+  assert.equal(await config(fx), text);
+});
+
+test("deleting or renaming an off skill or command keeps the others of its name off", async (t) => {
+  const fx = await setup(t);
+  await write(join(fx.homes.agentsSkillsDir, "own-skill", "SKILL.md"), "---\nname: own-skill\ndescription: Shared\n---\ns\n");
+  await write(join(fx.homes.claudeDir, "commands", "my-cmd.md"), "---\ndescription: Claude's\n---\nc\n");
+  for (const id of ["skill:own-skill", "command:my-cmd"]) {
+    await fx.adapter.setEnabled(id, (await item(fx, id)).revision, false);
+  }
+  await fx.adapter.remove("skill:own-skill", (await item(fx, "skill:own-skill")).revision);
+  await fx.adapter.update("command:my-cmd", (await item(fx, "command:my-cmd")).revision, {
+    kind: "command",
+    document: { name: "my-command", frontmatter: {}, body: "Do it\n" }
+  });
+  for (const id of ["skill:agents/own-skill", "command:claude/my-cmd", "command:my-command"]) {
+    assert.equal((await item(fx, id)).enabled, false, id);
+  }
+});
+
 test("hooks: create into profile.json, off by stash and back, edit, delete; Orquester's and config.toml's are refused", async (t) => {
   const fx = await setup(t);
   const created = await fx.adapter.create(
@@ -599,6 +695,7 @@ test("plugins: toggle through [plugins] lists, install and uninstall through gro
   await rejects(fx.adapter.create({ kind: "plugin", plugin: { spec: "--evil" } }, { onConflict: "fail" }), "INVALID_ITEM");
   await rejects(fx.adapter.create({ kind: "plugin", plugin: { plugin: "demo-plug", marketplace: "mkt" } }, { onConflict: "fail" }), "ITEM_EXISTS");
 
+  await fx.adapter.create({ kind: "plugin", plugin: { spec: "ssh://git@github.com/acme/tools.git" } }, { onConflict: "fail" });
   await fx.adapter.remove("plugin:demo-plug", (await item(fx, "plugin:demo-plug")).revision);
   await fx.adapter.remove("plugin:linked-plug", (await item(fx, "plugin:linked-plug")).revision);
   await assert.rejects(lstat(join(fx.homes.grokHome, "plugins/linked-plug")), { code: "ENOENT" });
@@ -609,6 +706,7 @@ test("plugins: toggle through [plugins] lists, install and uninstall through gro
   const cli = (await calls(fx)).filter((call) => call.args[0] === "plugin").map((call) => call.args);
   assert.deepEqual(cli, [
     ["plugin", "install", "gdrive@mkt", "--trust"],
+    ["plugin", "install", "ssh://git@github.com/acme/tools.git", "--trust"],
     ["plugin", "uninstall", "demo-plug"]
   ]);
 });
@@ -638,6 +736,9 @@ test("marketplaces: add through grok with a branch, list its plugins, remove", a
     fx.adapter.create({ kind: "marketplace", marketplace: { source: { type: "git", url: "https://user:tok@git.example/x.git" } } }, { onConflict: "fail" }),
     "INVALID_ITEM"
   );
+  for (const url of ["ssh://git:tok@git.example/x.git", "ssh://git@git:tok@git.example/x.git"]) {
+    await rejects(fx.adapter.create({ kind: "marketplace", marketplace: { source: { type: "git", url } } }, { onConflict: "fail" }), "INVALID_ITEM");
+  }
 
   assert.deepEqual(await fx.adapter.listMarketplacePlugins("team-plugins"), [
     { name: "demo-plug", version: "1.2.3", installed: true },
@@ -706,6 +807,20 @@ test("an unreadable hook file is a file error and refuses writes to it", async (
   assert.equal(snap.fileErrors[0]?.path, join(fx.homes.grokHome, "hooks/profile.json"));
   assert.ok(!JSON.stringify(snap).includes(NEW_SECRET));
   await rejects(fx.adapter.create({ kind: "hook", hook: { event: "Stop", command: "x" } }, { onConflict: "fail" }), "CONFIG_UNREADABLE");
+});
+
+test("a skills directory that cannot be listed is a file error, and the rest is still shown", async (t) => {
+  const fx = await setup(t);
+  const root = fx.homes.agentsSkillsDir;
+  await rm(root, { recursive: true });
+  // A name no file system takes: the listing fails, for root too.
+  await symlink("x".repeat(300), root);
+  const snap = await fx.adapter.snapshot();
+  assert.deepEqual(snap.fileErrors.map((error) => error.path), [root]);
+  assert.deepEqual(
+    ["skill:own-skill", "command:my-cmd", "skill:claude/claude-skill"].filter((id) => !snap.items.some((entry) => entry.id === id)),
+    []
+  );
 });
 
 test("when grok inspect fails, inherited servers come from ~/.claude.json with a warning", async (t) => {
@@ -855,4 +970,27 @@ test("an inspect still running when a write lands is not cached: the next snapsh
   autoAnswer = JSON.stringify(after);
   const fresh = await adapter.snapshot();
   assert.ok(fresh.items.some((entry) => entry.id === "plugin:gdrive"));
+});
+
+test("a server name every JavaScript object has a member for is free until a server takes it", async (t) => {
+  const fx = await setup(t);
+  const server = (env: SecretEntryDraft[]): ProfileItemDraft => ({
+    kind: "mcp",
+    mcp: { name: "constructor", transport: "stdio", command: "x", env }
+  });
+  assert.deepEqual(await fx.adapter.keepBothNames([{ kind: "mcp", name: "valueOf" }]), ["valueOf"]);
+  await rejects(fx.adapter.create(server([{ key: "toString", keep: true }]), { onConflict: "fail" }), "INVALID_ITEM");
+  const created = await fx.adapter.create(server([{ key: "__proto__", value: "x" }, { key: "A", value: "1" }]), { onConflict: "fail" });
+  assert.deepEqual(created.itemIds, ["mcp:constructor"]);
+  assert.deepEqual((parseToml(await config(fx)).mcp_servers as Record<string, unknown>).constructor, { command: "x", env: { A: "1" } });
+  await rejects(fx.adapter.create(server([]), { onConflict: "fail" }), "ITEM_EXISTS");
+});
+
+test("an inherited server whose definition cannot be read keeps the transport grok reported", async (t) => {
+  const fx = await setup(t);
+  const state = JSON.parse(await readFile(fx.statePath, "utf8"));
+  state.inspect.mcpServers.push({ name: "cursor-srv", transport: "http", source: { type: "cursor", path: "/x/.cursor/mcp.json" } });
+  await writeFile(fx.statePath, JSON.stringify(state));
+  const detail = await fx.adapter.readItem("mcp:cursor-srv");
+  assert.deepEqual(detail.kind === "mcp" ? detail.mcp : null, { name: "cursor-srv", transport: "http" });
 });

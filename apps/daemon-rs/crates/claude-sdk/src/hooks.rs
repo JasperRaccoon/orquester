@@ -1,4 +1,4 @@
-//! Hooks, user dialogs and MCP elicitation: the other questions a query answers.
+//! Hooks and user dialogs: the other questions a query answers.
 use crate::string_union::string_union;
 use rt::abort::AbortSignal;
 use rt::json::Value;
@@ -74,7 +74,7 @@ pub struct HookCallbackMatcher {
     pub timeout: Option<i64>,
 }
 
-/// The second argument of [`OnUserDialog`] and [`OnElicitation`].
+/// The second argument of [`OnUserDialog`].
 #[derive(Clone)]
 pub struct DialogOptions {
     /// Aborted when the CLI takes the question back and when the query ends.
@@ -108,41 +108,6 @@ pub type OnUserDialog = Rc<dyn Fn(UserDialogRequest, DialogOptions) -> LocalBoxF
 pub fn on_user_dialog<F>(f: impl Fn(UserDialogRequest, DialogOptions) -> F + 'static) -> OnUserDialog
 where
     F: Future<Output = Result<Option<UserDialogResult>>> + 'static,
-{
-    Rc::new(move |request, options| Box::pin(f(request, options)))
-}
-
-/// `ElicitationRequest`: an MCP server asks the user something.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "camelCase"), default)]
-pub struct ElicitationRequest {
-    #[serde(rename(deserialize = "mcp_server_name"))]
-    pub server_name: String,
-    pub message: String,
-    /// `form` or `url`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub elicitation_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub requested_schema: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-}
-
-/// `OnElicitation`, giving an MCP `ElicitResult` (`{ action, content? }`). Without one, every elicitation is declined.
-pub type OnElicitation = Rc<dyn Fn(ElicitationRequest, DialogOptions) -> LocalBoxFuture<'static, Result<Value>>>;
-
-/// An [`OnElicitation`] out of an async closure.
-pub fn on_elicitation<F>(f: impl Fn(ElicitationRequest, DialogOptions) -> F + 'static) -> OnElicitation
-where
-    F: Future<Output = Result<Value>> + 'static,
 {
     Rc::new(move |request, options| Box::pin(f(request, options)))
 }

@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/peer.ts
 //!
-//! ACP client: a generic JSON-RPC 2.0 NDJSON duplex peer (spec §4.5 Grok, §10). Ported from T3 Code (MIT):
+//! ACP client: a generic JSON-RPC 2.0 NDJSON duplex peer. Ported from T3 Code (MIT):
 //! `packages/effect-acp/src/protocol.ts` and `client.ts`.
 //!
 //! One stdio pipe carries traffic in BOTH directions: we call the agent (`initialize`, `session/prompt`, …) and the agent calls us
 //! (`session/request_permission`, `_x.ai/exit_plan_mode`, …). The peer is transport-agnostic on purpose: it is handed a
-//! `send(line)` and is fed `handle_line(line)`, so a lifecycle test can drive it with no child process at all (§9).
+//! `send(line)` and is fed `handle_line(line)`, so a lifecycle test can drive it with no child process at all.
 //!
 //! The rules the captures make load-bearing (`apps/daemon/test/fixtures/grok/`):
 //! 1. **Request handlers must not block the read loop.** A handler's future runs *off* the dispatch path, so an open approval card
@@ -14,13 +14,12 @@
 //!    only ever used the underscore form. [`AcpPeer::register_extension`] registers both.
 //! 3. **Tolerant reader, strict writer.** Outbound framing is exactly `{jsonrpc, id?, method|result|error, params?}`; inbound, a
 //!    missing or wrong `jsonrpc` is warned about rather than rejected.
-//! 4. **An unknown method is answered, never swallowed** (§10): a request gets `-32601`, a notification gets nothing, and both
+//! 4. **An unknown method is answered, never swallowed**: a request gets `-32601`, a notification gets nothing, and both
 //!    raise a warning the adapter turns into `runtime.warning`.
 //! 5. **Transport death fails every in-flight request exactly once**, and every later send fails fast.
-use super::errors::{ACP_ERROR_CODES, AcpErrorPayload, AcpProtocolError, AcpRpcError, AcpTransportClosedError};
+use super::errors::{ACP_ERROR_CODES, AcpErrorPayload, AcpRpcError, AcpTransportClosedError};
 use super::generated::xai::xai_method_spellings;
 use indexmap::{IndexMap, IndexSet};
-use rt::abort::AbortSignal;
 use rt::time::Timer;
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, json, num, str16};
@@ -30,24 +29,15 @@ use std::future::Future;
 use std::rc::Rc;
 
 rt::string_enum! {
-    /// Which way a frame travelled. Stamped onto the raw log (§3.1).
+    /// Which way a frame travelled. Stamped onto the raw log.
     pub enum AcpFrameDirection { Send = "send", Recv = "recv" }
 }
 
-/// Serves one method the agent calls on us: the frame's `params` (`Null` when it has none) and its context. `Ok(None)` answers
-/// `{}`; an [`AcpRpcError`](super::errors::AcpRpcError) is answered with its own payload, any other error as `-32603`.
-pub type AcpRequestHandler = Rc<dyn Fn(Value, AcpRequestContext) -> LocalBoxFuture<'static, Result<Option<Value>>>>;
+/// Serves one method the agent calls on us: the frame's `params` (`Null` when it has none). `Ok(None)` answers `{}`; an
+/// [`AcpRpcError`](super::errors::AcpRpcError) is answered with its own payload, any other error as `-32603`.
+pub type AcpRequestHandler = Rc<dyn Fn(Value) -> LocalBoxFuture<'static, Result<Option<Value>>>>;
 /// Observes one notification: the frame's `params` (`Null` when it has none). A failure is a warning.
 pub type AcpNotificationHandler = Rc<dyn Fn(Value) -> Result<()>>;
-
-/// What a request handler knows besides the params.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AcpRequestContext {
-    /// The method name as it arrived: which spelling, for the raw log.
-    pub method: String,
-    /// The JSON-RPC id, a string or a number, echoed verbatim on the reply.
-    pub id: Value,
-}
 
 /// What the peer talks through. Every callback may call back into the peer.
 #[derive(Clone)]
@@ -57,7 +47,7 @@ pub struct AcpPeerOptions {
     /// Every frame, both directions, before any interpretation. The adapter routes this at `raw.ndjson` through its redactor:
     /// `_x.ai/mcp/servers_updated` carries the host's real MCP credentials.
     pub on_frame: Option<Rc<dyn Fn(AcpFrameDirection, &Value)>>,
-    /// An unknown method, a malformed line, a reply to nothing (§10): the message and its detail.
+    /// An unknown method, a malformed line, a reply to nothing: the message and its detail.
     pub on_warning: Option<Rc<dyn Fn(&str, Option<&Value>)>>,
     /// Ids the AGENT gives requests it sends itself and then answers on our stdout: Grok's `skills-reload` / `workflows-reload`, a
     /// subagent's child session reloading its skills (fixture 15). A reply carrying one answers nothing of ours (this peer mints
@@ -72,19 +62,17 @@ impl AcpPeerOptions {
     }
 }
 
-/// How long a request waits, and what gives it up early.
+/// How long a request waits.
 #[derive(Clone, Default)]
 pub struct AcpRequestOptions {
     /// `None`: `AGENT_HOST_DEADLINES.session_open_ms`. `Some(0)`: no deadline.
     pub timeout_ms: Option<i64>,
-    /// Aborts the wait; the failure is this signal's reason.
-    pub signal: Option<AbortSignal>,
 }
 
 impl AcpRequestOptions {
     /// `{ timeoutMs }`.
     pub fn timeout(timeout_ms: i64) -> Self {
-        Self { timeout_ms: Some(timeout_ms), signal: None }
+        Self { timeout_ms: Some(timeout_ms) }
     }
 }
 
@@ -93,8 +81,6 @@ struct PendingRequest {
     method: String,
     outcome: Deferred<Result<Value>>,
     timer: Option<Timer>,
-    /// The signal and the listener to take off it.
-    abort: Option<(AbortSignal, u64)>,
 }
 
 /// The duplex peer. Shared as `Rc<AcpPeer>`.
@@ -123,11 +109,11 @@ impl AcpPeer {
 
     /// Call a method on the agent: the frame is written before this returns, and the promise can be left alone. It resolves with
     /// the reply's `result` (`Null` when it has none; TS's `request<T>` only casts, so a caller reads what it needs off it), or
-    /// fails with the reply's [`AcpRpcError`](super::errors::AcpRpcError), the deadline (`-32603`, `timed out after <n>ms`), the
-    /// signal's reason or the [`AcpTransportClosedError`].
+    /// fails with the reply's [`AcpRpcError`](super::errors::AcpRpcError), the deadline (`-32603`, `timed out after <n>ms`) or the
+    /// [`AcpTransportClosedError`].
     ///
     /// On expiry the pending entry is dropped and nothing is sent: ACP's own cancellation is the `session/cancel` NOTIFICATION, and
-    /// the catalog's `$/cancel_request` was never observed from this CLI in either direction. A late reply is then a warning.
+    /// the protocol's `$/cancel_request` was never observed from this CLI in either direction. A late reply is then a warning.
     pub fn request(self: &Rc<Self>, method: &str, params: Option<Value>, options: AcpRequestOptions) -> Promise<Result<Value>> {
         if let Some(reason) = self.closed() {
             return Promise::resolved(Err(reason));
@@ -135,13 +121,10 @@ impl AcpPeer {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let timeout_ms = options.timeout_ms.unwrap_or(AGENT_HOST_DEADLINES.session_open_ms);
-        if let Some(reason) = options.signal.as_ref().and_then(AbortSignal::reason) {
-            return Promise::resolved(Err(reason));
-        }
 
         let outcome = Deferred::new();
         let promise = outcome.promise();
-        // Not unref'd: an expired deadline is what lets the adapter retire a wedged child (§3.1).
+        // Not unref'd: an expired deadline is what lets the adapter retire a wedged child.
         let timer = (timeout_ms > 0).then(|| {
             let (peer, method) = (self.clone(), method.to_owned());
             rt::time::set_timeout(timeout_ms, move || {
@@ -149,12 +132,7 @@ impl AcpPeer {
                 peer.finish(id, Err(AcpRpcError::new(method, payload).into()));
             })
         });
-        let abort = options.signal.map(|signal| {
-            let peer = self.clone();
-            let listener = signal.on_abort(move |reason| peer.finish(id, Err(reason.clone())));
-            (signal, listener)
-        });
-        self.pending.borrow_mut().insert(id, PendingRequest { method: method.to_owned(), outcome, timer, abort });
+        self.pending.borrow_mut().insert(id, PendingRequest { method: method.to_owned(), outcome, timer });
         self.write(&call_frame(Some(id), method, params));
         promise
     }
@@ -169,11 +147,11 @@ impl AcpPeer {
 
     /// Serve an exactly-named method the agent may call on us. The last handler of a name wins. The handler is called, and runs to
     /// its first pending await, inside [`handle_line`](Self::handle_line).
-    pub fn on_request<F>(&self, method: &str, handler: impl Fn(Value, AcpRequestContext) -> F + 'static)
+    pub fn on_request<F>(&self, method: &str, handler: impl Fn(Value) -> F + 'static)
     where
         F: Future<Output = Result<Option<Value>>> + 'static,
     {
-        let handler: AcpRequestHandler = Rc::new(move |params, context| Box::pin(handler(params, context)));
+        let handler: AcpRequestHandler = Rc::new(move |params| Box::pin(handler(params)));
         self.request_handlers.borrow_mut().insert(method.to_owned(), handler);
     }
 
@@ -184,12 +162,12 @@ impl AcpPeer {
 
     /// Register an `x.ai/*` extension, by its bare name, under BOTH legal spellings, unwrapping the `{method, params}` envelope T3
     /// unwraps defensively. 1.0.34 never sent the wrapped form, so nothing may *depend* on it.
-    pub fn register_extension<F>(&self, bare_method: &str, handler: impl Fn(Value, AcpRequestContext) -> F + 'static)
+    pub fn register_extension<F>(&self, bare_method: &str, handler: impl Fn(Value) -> F + 'static)
     where
         F: Future<Output = Result<Option<Value>>> + 'static,
     {
         let bare = bare_method.to_owned();
-        let handler: AcpRequestHandler = Rc::new(move |params, context| Box::pin(handler(unwrap_extension_params(params, &bare), context)));
+        let handler: AcpRequestHandler = Rc::new(move |params| Box::pin(handler(unwrap_extension_params(params, &bare))));
         for spelling in xai_method_spellings(bare_method) {
             self.request_handlers.borrow_mut().insert(spelling, handler.clone());
         }
@@ -210,14 +188,16 @@ impl AcpPeer {
         if trimmed.is_empty() {
             return;
         }
-        let parsed = json::parse(trimmed).and_then(|parsed| {
-            if parsed.is_object() { Ok(parsed) } else { Err(AcpProtocolError::new("frame is not a JSON-RPC object", trimmed).into()) }
-        });
+        let parsed = match json::parse(trimmed) {
+            Ok(value) if value.is_object() => Ok(value),
+            Ok(_) => Err("frame is not a JSON-RPC object"),
+            Err(_) => Err("frame is not valid JSON"),
+        };
         let value = match parsed {
             Ok(value) => value,
-            Err(error) => {
-                let line = if str16::len(trimmed) > 512 { format!("{}…", str16::slice(trimmed, 0, 512)) } else { trimmed.to_owned() };
-                self.warn("acp: unparsable frame", Some(&json!({ "error": error.message(), "line": line })));
+            Err(problem) => {
+                // Never its text: a cut frame can hold a secret under any name, such as a value of an MCP server's env.
+                self.warn("acp: unparsable frame", Some(&json!({ "error": problem, "line": string_length(trimmed) })));
                 return;
             }
         };
@@ -228,7 +208,7 @@ impl AcpPeer {
         let Value::Object(mut frame) = value else { return };
 
         // Tolerant reader, strict writer: a frame without `jsonrpc: "2.0"` is still dispatched, because a vendor extension that
-        // omits it must not take the session down, but it is surfaced, never silently accepted (R4 #14).
+        // omits it must not take the session down, but it is surfaced, never silently accepted.
         let jsonrpc = frame.get("jsonrpc");
         if jsonrpc.and_then(Value::as_str) != Some("2.0") {
             self.warn("acp: frame is not JSON-RPC 2.0", Some(&Value::Object(jsonrpc.map(|found| ("jsonrpc".to_owned(), found.clone())).into_iter().collect())));
@@ -243,7 +223,7 @@ impl AcpPeer {
                 return;
             };
             // The one place an untrusted field would otherwise escape the shape guards: an `id` that is an object, array or boolean
-            // would be echoed back verbatim (Q1 #32).
+            // would be echoed back verbatim.
             if !id.is_string() && !id.is_number() {
                 self.warn("acp: request id is neither a string nor a number", Some(&json!({ "id": id })));
                 return;
@@ -259,7 +239,7 @@ impl AcpPeer {
         self.dispatch_response(id, frame);
     }
 
-    /// The transport is gone. Every in-flight request is failed exactly once and every later send fails fast (§3.1: "a dead child
+    /// The transport is gone. Every in-flight request is failed exactly once and every later send fails fast ("a dead child
     /// never leaves a running turn"). Idempotent.
     pub fn close(&self, reason: &str, detail: Option<&str>) {
         if self.closed().is_some() {
@@ -284,16 +264,13 @@ impl AcpPeer {
         if let Some(timer) = &entry.timer {
             timer.clear();
         }
-        if let Some((signal, listener)) = &entry.abort {
-            signal.off(*listener);
-        }
         entry.outcome.resolve(outcome);
     }
 
     fn dispatch_notification(&self, method: &str, params: Option<Value>) {
         let handler = self.notification_handlers.borrow().get(method).cloned();
         let Some(handler) = handler else {
-            // §10: surfaced, never dropped by a catch-all. A notification has no reply, so the warning is the whole surface.
+            // Surfaced, never dropped by a catch-all. A notification has no reply, so the warning is the whole surface.
             self.warn(&format!("acp: unhandled notification {method}"), summarise_payload(params.as_ref()).as_ref());
             return;
         };
@@ -313,7 +290,7 @@ impl AcpPeer {
         let reading = Rc::new(Cell::new(true));
         let on_read_loop = reading.clone();
         rt::spawn(async move {
-            let answer = handler(params.unwrap_or(Value::Null), AcpRequestContext { method, id: id.clone() }).await;
+            let answer = handler(params.unwrap_or(Value::Null)).await;
             if on_read_loop.get() {
                 // An answer that was ready at once is still written after the lines already read were dispatched, as `await` does. One that
                 // was waited for goes out when it is there: a cancel that follows its settling must not overtake it.
@@ -424,15 +401,19 @@ fn to_error_payload(value: &Value) -> AcpErrorPayload {
     }
 }
 
-/// Protocol logging **summarises payloads, never logs them raw** (§4.5): a warning about an unknown method must not copy a file's
+/// Protocol logging **summarises payloads, never logs them raw**: a warning about an unknown method must not copy a file's
 /// contents into the host log.
 fn summarise_payload(params: Option<&Value>) -> Option<Value> {
     Some(match params? {
-        Value::String(text) => format!("<string len={}>", str16::len(text)).into(),
+        Value::String(text) => string_length(text).into(),
         Value::Array(list) => format!("<array len={}>", list.len()).into(),
         Value::Object(record) => record.iter().map(|(key, value)| (key.clone(), describe_value(value))).collect(),
         scalar => scalar.clone(),
     })
+}
+
+fn string_length(text: &str) -> String {
+    format!("<string len={}>", str16::len(text))
 }
 
 fn describe_value(value: &Value) -> String {

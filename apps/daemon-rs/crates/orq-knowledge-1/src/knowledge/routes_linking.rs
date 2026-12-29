@@ -3,8 +3,8 @@
 //! Knowledge Graph plugin: the linking routes (paths from `knowledge_routes`) and the status event. Both transports, behind the same bearer hook as every
 //! `/api` route. Every refusal is `{ code, message }` with a `KnowledgeErrorCode`.
 //!
-//! - `GET status`: `KnowledgeStatus`: the linking parts (`KnowledgeLinkingService::snapshot`) plus the counts the caller injects (entries, concepts, edges,
-//!   collections, enabled, installed). It, the rebuild and the estimate take `?graph=` (a graph id or name; absent: the default graph).
+//! - `GET status`: `KnowledgeStatus`: the linking parts (`KnowledgeLinkingService::snapshot`) plus the counts (entries, concepts, edges, collections,
+//!   enabled, installed). It, the rebuild and the estimate take `?graph=` (a graph id or name; absent: the default graph).
 //! - `POST rebuild`: asks for a full re-extraction (now, or after the run in flight); answers the status. 409 `KNOWLEDGE_DISABLED` / `KNOWLEDGE_NOT_INSTALLED`.
 //! - `GET rebuildEstimate`: `KnowledgeRebuildEstimate` (information only).
 //! - `POST workerNext` / `POST workerSubmit` `KnowledgeWorkerSubmitRequest`: the worker protocol, on the unix-socket app only (`worker_routes`): in-chat tools
@@ -19,8 +19,8 @@ use orq_api_5::api_pkg::{
     KnowledgeErrorCode, KnowledgeRebuildEstimate, KnowledgeStatus, KnowledgeWorkerNextResponse, KnowledgeWorkerSubmitResponse, SessionOwner, knowledge_routes,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
-use orq_knowledge_linking_2::knowledge::linking::service::{KnowledgeLinkingService, KnowledgeLinkingSnapshot, KnowledgeRebuildRequested};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid};
+use orq_knowledge_linking_2::knowledge::linking::service::{KnowledgeLinkingService, KnowledgeLinkingSnapshot};
 use rt::abort::{AbortController, AbortSignal};
 use rt::json::Value;
 use rt::{Error, LocalBoxFuture, Result, str16};
@@ -51,7 +51,7 @@ pub struct KnowledgeStatusCounts {
 #[async_trait(?Send)]
 pub trait KnowledgeLinkingRouteService {
     fn snapshot(&self) -> KnowledgeLinkingSnapshot;
-    async fn rebuild(&self) -> Result<KnowledgeRebuildRequested>;
+    async fn rebuild(&self) -> Result<()>;
     async fn rebuild_estimate(&self) -> Result<KnowledgeRebuildEstimate>;
     fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool;
     async fn worker_next(&self, session_id: &str, signal: Option<AbortSignal>, task_id: Option<&str>) -> Result<KnowledgeWorkerNextResponse>;
@@ -62,7 +62,7 @@ impl KnowledgeLinkingRouteService for KnowledgeLinkingService {
     fn snapshot(&self) -> KnowledgeLinkingSnapshot {
         KnowledgeLinkingService::snapshot(self)
     }
-    async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
+    async fn rebuild(&self) -> Result<()> {
         KnowledgeLinkingService::rebuild(self).await
     }
     async fn rebuild_estimate(&self) -> Result<KnowledgeRebuildEstimate> {
@@ -80,36 +80,14 @@ impl KnowledgeLinkingRouteService for KnowledgeLinkingService {
 }
 
 /// Linking as the routes reach it: the status and rebuild routes name a graph (`?graph=`, an id or a name; `None`: the default graph; one there is not is an
-/// error), and the worker routes find the graph a worker chat's run belongs to. Every [`KnowledgeLinkingRouteService`] is one (it ignores the graph).
+/// error), and the worker routes find the graph a worker chat's run belongs to.
 #[async_trait(?Send)]
 pub trait KnowledgeLinkingRoutePort {
-    fn snapshot(&self, graph: Option<&str>) -> Result<KnowledgeLinkingSnapshot>;
     async fn rebuild(&self, graph: Option<&str>) -> Result<()>;
     async fn rebuild_estimate(&self, graph: Option<&str>) -> Result<KnowledgeRebuildEstimate>;
     fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool;
     async fn worker_next(&self, session_id: &str, signal: Option<AbortSignal>, task_id: Option<&str>) -> Result<KnowledgeWorkerNextResponse>;
     async fn worker_submit(&self, session_id: &str, task_id: &str, answer: &str, signal: Option<AbortSignal>) -> Result<KnowledgeWorkerSubmitResponse>;
-}
-#[async_trait(?Send)]
-impl<T: KnowledgeLinkingRouteService> KnowledgeLinkingRoutePort for T {
-    fn snapshot(&self, _graph: Option<&str>) -> Result<KnowledgeLinkingSnapshot> {
-        Ok(KnowledgeLinkingRouteService::snapshot(self))
-    }
-    async fn rebuild(&self, _graph: Option<&str>) -> Result<()> {
-        KnowledgeLinkingRouteService::rebuild(self).await.map(|_| ())
-    }
-    async fn rebuild_estimate(&self, _graph: Option<&str>) -> Result<KnowledgeRebuildEstimate> {
-        KnowledgeLinkingRouteService::rebuild_estimate(self).await
-    }
-    fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool {
-        KnowledgeLinkingRouteService::is_active_worker(self, owner)
-    }
-    async fn worker_next(&self, session_id: &str, signal: Option<AbortSignal>, task_id: Option<&str>) -> Result<KnowledgeWorkerNextResponse> {
-        KnowledgeLinkingRouteService::worker_next(self, session_id, signal, task_id).await
-    }
-    async fn worker_submit(&self, session_id: &str, task_id: &str, answer: &str, signal: Option<AbortSignal>) -> Result<KnowledgeWorkerSubmitResponse> {
-        KnowledgeLinkingRouteService::worker_submit(self, session_id, task_id, answer, signal).await
-    }
 }
 
 /// What the linking routes need.
@@ -118,8 +96,8 @@ pub struct KnowledgeLinkingRoutesDeps {
     pub linking: Rc<dyn KnowledgeLinkingRoutePort>,
     /// An error is the refusal answered (no such graph).
     pub counts: Rc<dyn Fn(Option<&str>) -> Result<KnowledgeStatusCounts>>,
-    /// The whole status of a graph; `None`: built from `linking.snapshot` and `counts`.
-    pub status: Option<Rc<dyn Fn(Option<&str>) -> Result<KnowledgeStatus>>>,
+    /// The whole status of a graph.
+    pub status: Rc<dyn Fn(Option<&str>) -> Result<KnowledgeStatus>>,
     /// The session's `owner` (`SessionSummary::owner`), or `None` for no such session.
     pub session_owner: Rc<dyn Fn(&str) -> Option<SessionOwner>>,
     /// Register the worker routes (the unix-socket app; TS's default). The remote app passes false.
@@ -153,10 +131,6 @@ pub fn build_knowledge_status(snapshot: KnowledgeLinkingSnapshot, counts: Knowle
 
 fn not_a_worker() -> Error {
     KnowledgeError::new(KnowledgeErrorCode::NotAWorker, "Only the Knowledge Graph indexer's worker chats of the run in flight may call this.").into()
-}
-
-fn invalid(message: &str) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
 }
 
 /// The calling chat: the agent principal's thread (server-stamped), never a body field.
@@ -209,12 +183,6 @@ impl KnowledgeLinkingRoutesDeps {
         }
         reply.code(500).send(json!({ "code": KnowledgeErrorCode::Error, "message": "The request failed." }))
     }
-    fn status_of(&self, graph: Option<&str>) -> Result<KnowledgeStatus> {
-        match &self.status {
-            Some(status) => status(graph),
-            None => Ok(build_knowledge_status(self.linking.snapshot(graph)?, (self.counts)(graph)?)),
-        }
-    }
     fn require_worker(&self, session_id: &str) -> Result<()> {
         if self.linking.is_active_worker((self.session_owner)(session_id).as_ref()) { Ok(()) } else { Err(not_a_worker()) }
     }
@@ -235,7 +203,7 @@ impl KnowledgeLinkingRoutesDeps {
 pub fn register_knowledge_linking_routes(app: &Fastify, deps: KnowledgeLinkingRoutesDeps) {
     app.get(
         knowledge_routes::STATUS,
-        deps.handle(|deps, request, _reply| async move { Ok(Payload::json(&deps.status_of(graph_of(&request)?.as_deref())?)) }),
+        deps.handle(|deps, request, _reply| async move { Ok(Payload::json(&(deps.status)(graph_of(&request)?.as_deref())?)) }),
     );
 
     app.post(
@@ -251,7 +219,7 @@ pub fn register_knowledge_linking_routes(app: &Fastify, deps: KnowledgeLinkingRo
                 return Err(KnowledgeError::new(KnowledgeErrorCode::NotInstalled, "myKG is not installed yet.").into());
             }
             deps.linking.rebuild(graph).await?;
-            Ok(Payload::json(&deps.status_of(graph)?))
+            Ok(Payload::json(&(deps.status)(graph)?))
         }),
     );
 

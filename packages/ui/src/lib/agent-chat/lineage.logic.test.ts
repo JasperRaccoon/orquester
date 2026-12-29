@@ -111,7 +111,7 @@ describe("lineage in the client", () => {
   });
 });
 
-describe("opened chats (unified MCP §4.1)", () => {
+describe("opened chats", () => {
   it("a parent counts its children by relation", () => {
     const child = (relation: "fork" | "delegate" | "opened") => ({ lineage: { parentThreadId: "p", relation, createdAt: "t" } }) as Pick<SessionSummary, "lineage">;
     assert.equal(lineageChildrenLabel([child("fork"), child("opened"), child("opened")]), "1 fork · 2 opened chats");

@@ -7,7 +7,7 @@ use crate::support::{FakeSessions, LOCAL, call, q, resolved, send, server};
 use async_trait::async_trait;
 use fastify::{Fastify, Inject, InjectResponse};
 use orq_api_5::api_pkg::{BoxOs, BoxPathMap, host_to_box_path};
-use orq_boxes_1::boxes::contracts::BoxConnection;
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxProcessExt};
 use orq_boxes_client_1::boxes::testing::LocalRequest;
 use orq_boxes_remote_2::boxes::remote::fs::test_box::{
     BoxDiskConnection, BoxDiskOptions, FakeBoxRegistry, FakeBoxRegistryOptions, box_disk_connection, fake_box_registry,
@@ -19,9 +19,11 @@ use rt::fs::MkdirOptions;
 use rt::json::Value;
 use rt::path::{dirname, join};
 use rt::process::{SpawnSyncOptions, exec_file_sync};
+use rt::promise::Deferred;
 use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Result, fs};
 use serde_json::json;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -198,6 +200,45 @@ async fn get_fs_lists_a_box_directory_with_host_paths() {
     assert_eq!(entries, [json!(["src", "dir", h.host("src"), 0]), json!(["README.md", "file", h.host("README.md"), 5])]);
     assert!(h.connection.calls.borrow().iter().any(|call| call.method == "fs.readdir"), "listed through the box");
     h.host_stub_is_empty().await;
+    h.app.close().await.unwrap();
+}
+
+/// GET /api/fs lists a link to a folder inside the sandbox as a folder, under the path that was asked for
+#[rt::test]
+async fn get_fs_lists_a_link_to_a_folder_inside_the_sandbox_as_a_folder() {
+    let h = harness(Options::default()).await;
+    let host = join(&[&h.workspaces_dir, "acme", "host"]);
+    let etc = h.connection.local("/etc");
+    let outside = h.root.join("outside");
+    for dir in [&etc, &outside] {
+        fs::mkdir(dir, MkdirOptions::RECURSIVE).await.unwrap();
+    }
+    for (name, project, local, out) in [("box", &h.project_path, &h.box_project, &etc), ("host", &host, &host, &outside)] {
+        let target = join(&[local, "releases", "42"]);
+        fs::mkdir(&target, MkdirOptions::RECURSIVE).await.unwrap();
+        fs::write_file(&join(&[&target, "a.txt"]), "12345").await.unwrap();
+        for (to, link) in [("releases/42", "current"), ("..", "releases/42/up"), ("releases/42/a.txt", "latest.txt"), ("nowhere", "dangling"), (out, "out")] {
+            fs::symlink(to, &join(&[local, link])).await.unwrap();
+        }
+        let list = async |path: &str| {
+            let res = h.get("/api/fs", path, "").await;
+            assert_eq!(res.status_code, 200, "{}", res.body());
+            json_of(&res)
+        };
+        let root = list(project).await;
+        assert_eq!(strings(&root["entries"], "name"), ["current", "releases", "dangling", "latest.txt", "out"], "{name}");
+        assert_eq!(strings(&root["entries"], "kind"), ["dir", "dir", "file", "file", "file"], "{name}");
+        let links: Vec<_> = root["entries"].as_array().unwrap().iter().map(|entry| entry.get("link") == Some(&json!(true))).collect();
+        assert_eq!(links, [true, false, true, true, true], "{name}");
+        let sizes: Vec<_> = root["entries"].as_array().unwrap()[..4].iter().map(|entry| entry["size"].as_i64().unwrap()).collect();
+        assert_eq!(sizes, [0, 0, 0, 5], "{name}");
+        let current = join(&[project, "current"]);
+        let linked = list(&current).await;
+        assert_eq!((&linked["path"], &linked["parent"]), (&json!(current), &json!(project)), "{name}");
+        // `up` leads back above itself: a new path at each level, so a tree of open folders ends.
+        assert_eq!(strings(&linked["entries"], "path"), [join(&[&current, "up"]), join(&[&current, "a.txt"])], "{name}");
+        assert_eq!(strings(&linked["entries"], "kind"), ["dir", "file"], "{name}");
+    }
     h.app.close().await.unwrap();
 }
 
@@ -401,6 +442,97 @@ async fn write_create_rename_and_delete_act_in_the_box() {
     h.app.close().await.unwrap();
 }
 
+/// a path that is no string names no file, with boxes on or off
+#[rt::test]
+async fn a_path_that_is_no_string_names_no_file_with_boxes_on_or_off() {
+    let h = harness(Options::default()).await;
+    let plain_root = temp_dir("orq-boxfs-");
+    let plain = server(resolved(&plain_root.join("daemon"), &plain_root.join("workspaces")), Services::default(), LOCAL);
+    let mut cases = vec![
+        ("GET", "/api/fs?path=a&path=b", None, "path required."),
+        ("GET", "/api/fs/search?path=a&path=b&q=x", None, "path and q required."),
+        ("DELETE", "/api/fs?path=a&path=b", None, "path required."),
+        ("POST", "/api/fs/upload?destDir=a&relativePath=b&relativePath=c", None, "destDir and relativePath required."),
+        ("POST", "/api/fs/upload?destDir=a&destDir=b&relativePath=c", None, "destDir and relativePath required."),
+    ];
+    for path in [json!(5), json!(["a"]), json!({ "a": 1 })] {
+        cases.push(("PUT", "/api/fs/write", Some(json!({ "path": path, "content": "" })), "path required."));
+        cases.push(("POST", "/api/fs/create", Some(json!({ "path": path, "kind": "dir" })), "path required."));
+        cases.push(("POST", "/api/fs/rename", Some(json!({ "path": path, "newName": "b" })), "path required."));
+    }
+    for (method, url, payload, message) in &cases {
+        for app in [&h.app, &plain] {
+            let refused = match payload {
+                Some(payload) => send(app, method, url, payload).await,
+                None => call(app, method, url).await,
+            };
+            let expected = json!({ "code": "INVALID_REQUEST", "message": message });
+            assert_eq!((refused.status_code, json_of(&refused)), (400, expected), "{method} {url}");
+        }
+    }
+    plain.close().await.unwrap();
+    h.app.close().await.unwrap();
+}
+
+/// a rename onto another hard link of the same file is refused, in the box and on the host
+#[rt::test]
+async fn a_rename_onto_another_hard_link_of_the_same_file_is_refused() {
+    let h = harness(Options::default()).await;
+    let host = join(&[&h.workspaces_dir, "acme", "host"]);
+    fs::mkdir(&host, MkdirOptions::RECURSIVE).await.unwrap();
+    for (dir, path) in [(&h.box_project, &h.project_path), (&host, &host)] {
+        fs::write_file(&join(&[dir, "a.bin"]), "same").await.unwrap();
+        fs::link(&join(&[dir, "a.bin"]), &join(&[dir, "b.bin"])).await.unwrap();
+        let res = send(&h.app, "POST", "/api/fs/rename", &json!({ "path": join(&[path, "a.bin"]), "newName": "b.bin" })).await;
+        assert_eq!(res.status_code, 409, "{}", res.body());
+        assert_eq!(code_of(&res), "FS_EXISTS");
+    }
+    h.app.close().await.unwrap();
+}
+
+/// a rename that only changes the case goes through, in the box and on the host
+#[rt::test]
+async fn a_rename_that_only_changes_the_case_goes_through() {
+    let h = harness(Options::default()).await;
+    let host = join(&[&h.workspaces_dir, "acme", "host"]);
+    fs::mkdir(&host, MkdirOptions::RECURSIVE).await.unwrap();
+    for (dir, path) in [(&h.box_project, &h.project_path), (&host, &host)] {
+        fs::write_file(&join(&[dir, "a.bin"]), "same").await.unwrap();
+        // A disk that folds case finds the file itself under the new name.
+        let res = send(&h.app, "POST", "/api/fs/rename", &json!({ "path": join(&[path, "a.bin"]), "newName": "A.bin" })).await;
+        assert_eq!(res.status_code, 200, "{}", res.body());
+        assert_eq!(fs::readdir(dir).await.unwrap(), ["A.bin"]);
+    }
+    h.app.close().await.unwrap();
+}
+
+/// deleting a symlink removes the link, never what it points to
+#[rt::test]
+async fn deleting_a_symlink_removes_the_link_never_what_it_points_to() {
+    let h = harness(Options::default()).await;
+    h.put("releases/v2/a.txt", "kept").await;
+    fs::symlink("releases/v2", &h.local("latest")).await.unwrap();
+    let in_box = h.delete(&h.host("latest")).await;
+    assert_eq!(in_box.status_code, 200, "{}", in_box.body());
+    assert_eq!(h.read_box("releases/v2/a.txt").await, b"kept");
+    assert_eq!(fs::readdir(&h.box_project).await.unwrap(), ["releases"]);
+    let closed: BTreeSet<_> = h.sessions.closed.borrow().iter().cloned().collect();
+    assert_eq!(closed, BTreeSet::from([h.host("latest")]), "sessions in the target stay open");
+
+    let host = join(&[&h.workspaces_dir, "acme", "host"]);
+    let kept = join(&[&host, "releases", "v2", "a.txt"]);
+    fs::mkdir(&dirname(&kept), MkdirOptions::RECURSIVE).await.unwrap();
+    fs::write_file(&kept, "kept").await.unwrap();
+    fs::symlink("releases/v2", &join(&[&host, "latest"])).await.unwrap();
+    let on_host = h.delete(&join(&[&host, "latest"])).await;
+    assert_eq!(on_host.status_code, 200, "{}", on_host.body());
+    assert_eq!(fs::read_file(&kept).await.unwrap(), b"kept");
+    assert_eq!(fs::readdir(&host).await.unwrap(), ["releases"]);
+    assert_eq!(h.delete(&h.workspaces_dir).await.status_code, 400);
+    assert!(fs::exists(&host).await, "the workspaces root is never deleted");
+    h.app.close().await.unwrap();
+}
+
 // --- upload, download ---
 
 /// POST /api/fs/upload streams a multi-MB body into the box, with conflicts
@@ -431,6 +563,49 @@ async fn post_fs_upload_streams_a_multi_mb_body_into_the_box_with_conflicts() {
     assert_eq!(names, ["data (1).bin", "data.bin"]);
     assert!(!fs::readdir(&h.box_project).await.unwrap().iter().any(|name| name.starts_with(".orq-upload-")));
     h.host_stub_is_empty().await;
+    h.app.close().await.unwrap();
+}
+
+/// an upload or a create never replaces an entry that appeared meanwhile
+#[rt::test]
+async fn an_upload_or_a_create_never_replaces_an_entry_that_appeared_meanwhile() {
+    let h = harness(Options::default()).await;
+    let rival: Rc<RefCell<Option<String>>> = Rc::default();
+    let next = rival.clone();
+    h.wrap_requests(|below| {
+        Rc::new(move |method, params, options| {
+            // The rival's file lands after every check, right before the rename.
+            if method == "fs.rename"
+                && let Some(path) = next.take()
+            {
+                fs::sync::write_file(&path, "rival").unwrap();
+            }
+            below(method, params, options)
+        })
+    });
+    let race = |name: &str| rival.replace(Some(h.local(name)));
+    let upload = async |on_conflict: &str| {
+        let res = h.upload(&h.project_path, "data.csv", Some(on_conflict), "mine").await;
+        assert_eq!(res.status_code, 200, "{}", res.body());
+        json_of(&res)
+    };
+
+    race("data.csv");
+    assert_eq!(upload("error").await, json!({ "path": "", "name": "data.csv", "size": 0, "conflict": true, "conflictKind": "file" }));
+    race("data (1).csv");
+    assert_eq!(upload("rename").await["path"], h.host("data (2).csv"));
+    race("new.txt");
+    let created = send(&h.app, "POST", "/api/fs/create", &json!({ "path": h.host("new.txt"), "kind": "file" })).await;
+    assert_eq!(created.status_code, 400);
+    assert!(json_of(&created)["message"].as_str().unwrap().contains("EEXIST"));
+
+    for name in ["data.csv", "data (1).csv", "new.txt"] {
+        assert_eq!(h.read_box(name).await, b"rival", "{name}");
+    }
+    assert_eq!(h.read_box("data (2).csv").await, b"mine");
+    let mut names = fs::readdir(&h.box_project).await.unwrap();
+    names.sort();
+    assert_eq!(names, ["data (1).csv", "data (2).csv", "data.csv", "new.txt"], "no temp files left behind");
     h.app.close().await.unwrap();
 }
 
@@ -476,6 +651,54 @@ async fn get_fs_download_streams_a_file_and_zips_a_folder_in_the_box() {
     h.app.close().await.unwrap();
 }
 
+/// GET /api/fs/download: a box zip tool that fails after its last byte fails the transfer
+#[rt::test]
+async fn a_box_zip_tool_that_fails_after_its_last_byte_fails_the_transfer() {
+    let (h, path) = harness_with_tools(&["sleep"]).await;
+    let tool = path.join("bsdtar");
+    fs::write_file(&tool, "#!/bin/sh\nprintf PK\nexec 1>&-\nsleep 0.2\nexit 1\n").await.unwrap();
+    fs::chmod(&tool, 0o755).await.unwrap();
+    h.put("pkg/a.txt", "a").await;
+    let folder = h.app.inject(Inject::get(format!("/api/fs/download?path={}", q(&h.host("pkg"))))).await;
+    assert!(folder.is_err());
+    h.app.close().await.unwrap();
+}
+
+/// GET /api/fs/download: the box's zip tool is killed for a client that left before it started
+#[rt::test]
+async fn the_boxs_zip_tool_is_killed_for_a_client_that_left_before_it_started() {
+    if !on_path("sleep") {
+        return;
+    }
+    let (h, path) = harness_with_tools(&["sleep"]).await;
+    let tool = path.join("bsdtar");
+    fs::write_file(&tool, "#!/bin/sh\nexec sleep 1\n").await.unwrap();
+    fs::chmod(&tool, 0o755).await.unwrap();
+    h.put("pkg/a.txt", "a").await;
+    h.app.on_request(|request, _| async move {
+        request.raw().destroy();
+        Ok(())
+    });
+    let killed = Deferred::<bool>::new();
+    let zip = Rc::new(RefCell::new(None));
+    let (below, ended, started) = (h.connection.exec.borrow().clone(), killed.clone(), zip.clone());
+    h.connection.exec.replace(Rc::new(move |options| {
+        let zips = options.args.iter().any(|arg| arg == "./pkg");
+        let child = below(options)?;
+        if zips {
+            let ended = ended.clone();
+            child.on_exit(move |_, signal| _ = ended.resolve(signal == Some("SIGTERM")));
+            started.replace(Some(child.clone()));
+        }
+        Ok(child)
+    }));
+    h.app.inject(Inject::get(format!("/api/fs/download?path={}", q(&h.host("pkg"))))).detach();
+    assert!(killed.promise().await);
+    // A process whose channel did not open before the link was lost reports it so: that error is heard.
+    assert!(zip.take().unwrap().events().error.emit(&Error::new("The box's link is gone.")));
+    h.app.close().await.unwrap();
+}
+
 // --- archive, parquet, capabilities ---
 
 /// GET /api/fs/archive lists an archive with the box's tool
@@ -506,6 +729,40 @@ async fn get_fs_archive_lists_an_archive_with_the_boxs_tool() {
     assert!(unsupported["reason"].as_str().unwrap().contains("box"));
     h.app.close().await.unwrap();
     none.app.close().await.unwrap();
+}
+
+/// GET /api/fs/archive lists the files in a compressed tar, not the tar 7-Zip sees
+#[rt::test]
+async fn get_fs_archive_lists_the_files_in_a_compressed_tar() {
+    if !on_path("tar") || !on_path("gzip") {
+        return;
+    }
+    // A box with 7-Zip and GNU tar, as a provisioned one has: no bsdtar.
+    let (h, path) = harness_with_tools(&["tar", "gzip"]).await;
+    let tool = path.join("7z");
+    fs::write_file(&tool, "#!/bin/sh\nprintf 'Path = pack.tar\\nSize = 10240\\n'\n").await.unwrap();
+    fs::chmod(&tool, 0o755).await.unwrap();
+    h.put("pack/a file.txt", "abc").await;
+    run("tar", &["-czf", "pack.tar.gz", "pack"], &h.box_project);
+    let body = json_of(&h.get("/api/fs/archive", &h.host("pack.tar.gz"), "").await);
+    let expected = json!([{ "name": "pack/", "size": 0, "dir": true }, { "name": "pack/a file.txt", "size": 3, "dir": false }]);
+    assert_eq!(body["entries"], expected, "{}", body["reason"]);
+    h.app.close().await.unwrap();
+}
+
+/// GET /api/fs/archive lists non-ASCII names in a box without a UTF-8 locale
+#[rt::test]
+async fn get_fs_archive_lists_non_ascii_names_without_a_utf8_locale() {
+    if !on_path("bsdtar") || !on_path("tar") || !on_path("gzip") {
+        return;
+    }
+    rt::env::set("LC_ALL", "C");
+    let (h, _path) = harness_with_tools(&["bsdtar", "gzip"]).await;
+    h.put("é.txt", "abc").await;
+    run("tar", &["--format=pax", "-czf", "pack.tgz", "é.txt"], &h.box_project);
+    let body = json_of(&h.get("/api/fs/archive", &h.host("pack.tgz"), "").await);
+    assert_eq!(body["entries"], json!([{ "name": "é.txt", "size": 3, "dir": false }]), "{}", body["reason"]);
+    h.app.close().await.unwrap();
 }
 
 /// GET /api/fs/parquet reads a window through ranged box reads
@@ -620,6 +877,9 @@ async fn uploads_route_on_where_the_file_lands_and_a_host_link_into_a_box_projec
     // A host symlink to the box project's folder: every route refuses it.
     let alias = join(&[&workspace, "alias"]);
     fs::symlink(&h.project_path, &alias).await.unwrap();
+    // A link to a file the stub does not have.
+    let dangling = join(&[&workspace, "dangling"]);
+    fs::symlink(&join(&[&h.project_path, "w.txt"]), &dangling).await.unwrap();
     h.put("kept.txt", "box").await;
     let under = |name: &str| join(&[&alias, name]);
     let via_alias = [
@@ -629,6 +889,7 @@ async fn uploads_route_on_where_the_file_lands_and_a_host_link_into_a_box_projec
         send(&h.app, "POST", "/api/fs/create", &json!({ "path": under("d"), "kind": "dir" })).await,
         upload(&alias, "y.txt").await,
         upload(&workspace, "alias/z.txt").await,
+        send(&h.app, "PUT", "/api/fs/write", &json!({ "path": dangling, "content": "x" })).await,
     ];
     for (index, res) in via_alias.iter().enumerate() {
         assert_eq!(res.status_code, 403, "{index}: {}", res.body());
@@ -671,6 +932,26 @@ async fn a_box_that_is_not_connected_answers_409_and_a_destroyed_one_410() {
 }
 
 // --- Windows mapping, end to end ---
+
+/// a Windows box that reports no inode: a rename onto another file whose name differs only in case is refused
+#[rt::test]
+async fn a_windows_box_refuses_a_rename_onto_another_file_differing_only_in_case() {
+    let h = harness(Options { windows: true, ..Options::default() }).await;
+    let main = h.put("Src/Main.cs", "one").await;
+    h.put("Src/main.cs", "two").await;
+    if fs::readdir(&h.local("Src")).await.unwrap().len() < 2 {
+        return println!("the disk folds case");
+    }
+    let set_os = |os: BoxOs| Rc::make_mut(&mut h.connection.sys.borrow_mut()).os = os;
+    let os = h.connection.sys.borrow().os;
+    set_os(BoxOs::Win32);
+    let res = send(&h.app, "POST", "/api/fs/rename", &json!({ "path": main, "newName": "main.cs" })).await;
+    set_os(os);
+    assert_eq!(res.status_code, 409, "{}", res.body());
+    assert_eq!(code_of(&res), "FS_EXISTS");
+    assert_eq!(h.read_box("Src/main.cs").await, b"two");
+    h.app.close().await.unwrap();
+}
 
 /// a Windows box: every path in and out is a host path
 #[rt::test]
@@ -718,37 +999,17 @@ async fn a_windows_box_has_a_host_path_in_and_out() {
             // Real agent errors name Windows box paths, rather than this fixture's Linux disk path.
             match params["path"].as_str() {
                 Some(path) if method == "fs.stat" && path.ends_with("nope.txt") => {
-                    let error = Error::new(format!("Cannot read '{path}'.")).with_code("EACCES");
+                    let error = Error::new(format!("rename {path} {path}.bak: Access is denied.")).with_code("EACCES");
                     Box::pin(async move { Err(error) })
                 }
                 _ => below(method, params, options),
             }
         })
     });
-    let missing = h.get("/api/fs/read", &h.host("nope.txt"), "").await;
+    let denied = h.host("Bob's Docs, old/nope.txt");
+    let missing = h.get("/api/fs/read", &denied, "").await;
     assert_eq!(missing.status_code, 400);
-    let message = json_of(&missing)["message"].as_str().unwrap().to_lowercase();
-    assert!(!message.contains("c:\\orq"), "error messages name host paths: {message}");
+    assert_eq!(json_of(&missing)["message"], format!("rename {denied} {denied}.bak: Access is denied."), "error messages name host paths");
     h.host_stub_is_empty().await;
-    h.app.close().await.unwrap();
-}
-
-/// A parameter given several times is a list. The path that says which machine holds the file is read as text, so this fails before any
-/// handler runs; only a missing or an empty one is the handler's "path required".
-#[rt::test]
-async fn a_path_given_several_times_is_no_missing_path() {
-    let h = harness(Options::default()).await;
-    let text = "The \"paths[0]\" argument must be of type string. Received an instance of Array";
-    for (method, url, message) in [
-        ("GET", "/api/fs?path=a&path=b", text),
-        ("GET", "/api/fs/search?path=a&path=b&q=x", text),
-        ("DELETE", "/api/fs?path=a&path=b", text),
-        ("POST", "/api/fs/upload?destDir=a&relativePath=b&relativePath=c", "relativePath.split is not a function"),
-        ("POST", "/api/fs/upload?destDir=a&destDir=b&relativePath=c", "The \"path\" argument must be of type string. Received an instance of Array"),
-    ] {
-        let refused = call(&h.app, method, url).await;
-        assert_eq!((refused.status_code, json_of(&refused)["message"].as_str()), (500, Some(message)), "{method} {url}");
-    }
-    assert_eq!(call(&h.app, "GET", "/api/fs?path=").await.status_code, 400);
     h.app.close().await.unwrap();
 }

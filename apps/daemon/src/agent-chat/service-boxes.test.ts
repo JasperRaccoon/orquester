@@ -1,5 +1,5 @@
 /**
- * Agent chats of box projects on the daemon side (spec 2026-10-19 §7, §8.5): the create sends the
+ * Agent chats of box projects on the daemon side: the create sends the
  * host the box launch field (relay socket, the box's facts, its tooling); the System account, a
  * host without box support, a box that never connected and a destroyed box are refused before
  * anything is created; a host project's chat is unchanged. Also the socket-only sync route the
@@ -7,14 +7,10 @@
  */
 
 import { strict as assert } from "node:assert";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import Fastify from "fastify";
 import { boxPathMapFor, type RegistryEntry } from "@orquester/api";
-import { agentHostSocketPath, agentHostTokenPath, boxSocketPath } from "@orquester/config";
+import { boxSocketPath } from "@orquester/config";
 
 import { agentHostAuthValue, daemonRoutesForHost, type CreateHostThreadRequest } from "../agent-host/host-protocol.ts";
 import type { BoxConfigSync, BoxTranscriptSync, ProjectLocation } from "../boxes/contracts.ts";
@@ -24,6 +20,7 @@ import { registerBoxHostRoutes } from "./box-host-routes.ts";
 import { registerAgentChatRoutes } from "./proxy-routes.ts";
 import { ChatSessionError } from "./chat-sessions.ts";
 import { AgentChatService, type ChatLaunchEnv } from "./service.ts";
+import { baseServiceOptions, startFakeHost } from "./service.testing.ts";
 
 const CLAUDE: RegistryEntry = {
   id: "claude",
@@ -41,85 +38,51 @@ interface Fixture {
   appdir: string;
   service: AgentChatService;
   created: CreateHostThreadRequest[];
+  /** `box-1` connects. */
+  boxConnected(): void;
   cleanup(): Promise<void>;
 }
 
-async function makeFixture(options: { boxesCapability?: boolean; location?: (path: string) => ProjectLocation } = {}): Promise<Fixture> {
-  const appdir = await mkdtemp(join(tmpdir(), "orq-chat-boxes-"));
-  const socketPath = agentHostSocketPath(appdir, "linux");
-  await mkdir(join(appdir, "daemon"), { recursive: true });
-  await writeFile(agentHostTokenPath(appdir), "test-token\n", { mode: 0o600 });
+async function makeFixture(
+  options: { boxesCapability?: boolean; location?: (path: string) => ProjectLocation; deleteAnswer?: (id: string) => { status: number; body: unknown } } = {}
+): Promise<Fixture> {
   const created: CreateHostThreadRequest[] = [];
-  const send = (res: ServerResponse, status: number, body: unknown): void => {
-    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-  };
-  const host = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      const url = req.url ?? "/";
-      if (url === "/health") {
-        return send(res, 200, {
-          ok: true,
-          protocolVersion: 1,
-          hostInstanceId: "host-1",
-          liveThreadIds: [],
-          activeTurnThreadIds: [],
-          pid: 111,
-          startedAt: "2026-10-20T00:00:00.000Z",
-          capabilities: { sessionProfiles: 1, ...(options.boxesCapability === false ? {} : { boxes: 1 }) }
-        });
-      }
-      if (url === "/threads" && req.method === "POST") {
-        created.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as CreateHostThreadRequest);
-        return send(res, 200, {});
-      }
-      return send(res, 200, {});
-    });
-  });
-  host.keepAliveTimeout = 0;
-  await new Promise<void>((resolve) => host.listen(socketPath, resolve));
+  const host = await startFakeHost(
+    () => ({ capabilities: { sessionProfiles: 1, ...(options.boxesCapability === false ? {} : { boxes: 1 }) } }),
+    ({ method, url, body }) => {
+      if (url === "/threads" && method === "POST") created.push(JSON.parse(body) as CreateHostThreadRequest);
+      if (method === "DELETE") return options.deleteAnswer?.(url.slice("/threads/".length));
+      return undefined;
+    }
+  );
   const service = new AgentChatService({
-    baseDir: appdir,
-    daemonDir: join(appdir, "daemon"),
-    platform: "linux",
-    cwd: appdir,
-    sessionPath: "/usr/bin",
-    env: {},
-    tmux: {
-      hasServiceSession: async () => false,
-      killServiceSession: async () => {
-        throw new Error("the fixture must never kill a host");
-      },
-      newServiceSession: async () => {
-        throw new Error("the fixture must adopt the fake host");
-      }
-    },
-    broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined },
+    ...baseServiceOptions(host.appdir),
     registryEntry: (refId) => (refId === CLAUDE.id ? CLAUDE : undefined),
     resolveLaunchEnv: async (_entry, ctx): Promise<ChatLaunchEnv | null> => {
       const accountId = ctx.accountId === "system" ? undefined : (ctx.accountId ?? "acc-1");
       return accountId ? { env: { CLAUDE_CONFIG_DIR: `/accounts/${accountId}` }, accountId } : { env: {} };
-    },
-    systemClaudeConfigFile: () => join(appdir, ".claude.json"),
-    resolveTrustedProjectDir: async () => null,
-    sendAttachment: async (reply) => reply
+    }
   });
+  let onLink: (boxId: string, connected: boolean) => void = () => undefined;
   service.setBoxes({
+    hub: {
+      onConnectionChange: (listener) => {
+        onLink = listener;
+        return () => undefined;
+      }
+    },
     registry: { locate: options.location ?? ((): ProjectLocation => ({ kind: "host" })) },
     tooling: { contribution: () => ({ pathPrepend: ["/var/lib/orq-agent/tools/bin"], env: {}, nodeRequire: [] }) }
   });
   await service.init();
   return {
-    appdir,
+    appdir: host.appdir,
     service,
     created,
+    boxConnected: () => onLink("box-1", true),
     cleanup: async () => {
       await service.stop();
-      host.closeAllConnections();
-      await new Promise<void>((resolve) => host.close(() => resolve()));
-      await rm(appdir, { recursive: true, force: true });
+      await host.close();
     }
   };
 }
@@ -142,6 +105,42 @@ test("a chat may install system packages in a rented box, not on the owner's own
     } finally {
       await f.cleanup();
     }
+  }
+});
+
+test("a chat closed while its box is away is deleted on the host once the box connects", async () => {
+  let status = 500;
+  let asked = 0;
+  let answered = (): void => undefined;
+  const next = () => new Promise<void>((resolve) => (answered = resolve));
+  const f = await makeFixture({
+    location: inBox(),
+    deleteAnswer: () => {
+      asked += 1;
+      answered();
+      return { status, body: {} };
+    }
+  });
+  try {
+    const tab = await create(f);
+    let deleted = next();
+    f.service.chat.close(tab.id);
+    f.service.deleteThread(tab.id);
+    await deleted;
+    // Settles the refusal, and asks again: still refused.
+    await f.service.replayPendingThreadDeletes();
+    assert.deepEqual(f.service.chat.pendingThreadDeletes(), [tab.id]);
+    assert.equal(asked, 2);
+
+    status = 200;
+    deleted = next();
+    f.boxConnected();
+    await deleted;
+    await f.service.replayPendingThreadDeletes();
+    assert.equal(asked, 3);
+    assert.deepEqual(f.service.chat.pendingThreadDeletes(), []);
+  } finally {
+    await f.cleanup();
   }
 });
 

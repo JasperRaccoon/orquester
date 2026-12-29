@@ -140,7 +140,7 @@ describe("knowledge activity text", () => {
       title: "Update · finished",
       when: "2h ago",
       took: "4m",
-      detail: "3 entries · 48 tasks · 1.2M in · 34k out",
+      detail: "3 entries · 48 tasks · 1.23M in · 34K out",
       failed: false
     });
     const live = knowledgeRunLine(run({ outcome: "running", finishedAt: null, durationMs: null, tasks: 1, entries: 1, tokensIn: 0, tokensOut: 0 }), () => "just now");

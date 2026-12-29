@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/secret-files.ts
 //!
-//! Catalog family module `secret-files` (spec docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md §8):
-//! `secret_files_status` (read; chat and external) and `push_secret_files` (Admin, chat only, never grantable).
+//! Catalog family module `secret-files`: `secret_files_status` (read; chat and external) and `push_secret_files`
+//! (Admin, chat only, never grantable).
 //!
 //! Both are in-process clients of the daemon's secret-files routes (`secret_files_routes`) through `DaemonApi` only. A vault is
 //! `(workspace, repo_key)`: the project's workspace and its `ProjectSummary::repo_key` (the workspace's project listing). Nothing here
@@ -14,8 +14,6 @@
 //! `PREVIEW_STALE` on a change, then pushes exactly the previewed files with the chat's principal (the daemon records the agent's
 //! thread) and `expect` = the pinned tokens, so the daemon itself refuses (409 CONTENT_CHANGED, nothing pushed) a copy edited between
 //! that re-read and the push.
-use super::workflow_preview::agent_label;
-use super::{caution, fields, row, set, titled_text};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     AdminFamily, ApprovalPreviewChange, ApprovalPreviewChangeKind, ApprovalPreviewSection, SECRET_FILE_PATH_MAX, SECRET_FILES_MAX_PER_VAULT,
@@ -23,16 +21,16 @@ use orq_api_5::api_pkg::{
     secret_files_routes,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error, expect_ok};
+use orq_mcp_1::mcp::errors::{daemon_error, expect_ok, tool_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, result_bytes};
-use orq_mcp_2::mcp::addressing::{ProjectRef, resolve_project};
+use orq_mcp_2::mcp::addressing::{ProjectRef, named_or_own_project, own_project_name, resolve_project};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller,
-    ToolResultKind, ToolSpec, define_tool,
+    ToolSpec, agent_label, define_tool,
 };
 use rt::Result;
-use rt::json::{self, Map, Value};
-use rt::path::basename;
+use rt::json::{self, Map, Value, set};
 use rt::promise::{finish_all, finish2};
 use rt::uri::encode_uri_component;
 use serde::{Deserialize, Serialize};
@@ -67,10 +65,6 @@ pub enum CompareView {
     },
 }
 
-fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
-    ToolError::new(code, message).into()
-}
-
 // Reads (`DaemonApi` only)
 
 struct Target {
@@ -83,29 +77,13 @@ struct Target {
 
 /// The project a status call reads: the named one, else the chat caller's own; an external caller must name one.
 async fn status_target(project: Option<&str>, ctx: &ScopeContext) -> Result<Target> {
-    if let Some(project) = project {
-        return Ok(named(resolve_project(&*ctx.api, project, ctx.caller.thread()).await?));
-    }
-    if let Some(own) = own_project_name(&ctx.caller) {
-        return Ok(named(resolve_project(&*ctx.api, &own, None).await?));
-    }
-    Err(if ctx.caller.is_external() {
-        tool_error("INVALID_ARGUMENT", "project is required: an absolute path or \"<workspace>/<project>\".")
-    } else {
-        tool_error("PROJECT_NOT_FOUND", "This chat has no project: pass project (list_projects).")
-    })
+    Ok(named(named_or_own_project(project, ctx).await?))
 }
 
 fn named(r#ref: ProjectRef) -> Target {
     // `resolve_project` only answers a project with both names.
     let (workspace, name) = (r#ref.workspace.unwrap_or_default(), r#ref.name.unwrap_or_default());
     Target { label: format!("{workspace}/{name}"), workspace, name, path: r#ref.path }
-}
-
-/// The chat caller's own project as `<workspace>/<project>`, or `None` (external, or a chat with no project).
-fn own_project_name(caller: &ToolCaller) -> Option<String> {
-    let caller = caller.thread().filter(|caller| !caller.project_path.is_empty())?;
-    Some(format!("{}/{}", caller.workspace, basename(&caller.project_path)))
 }
 
 /// A project's repository, of its row in its workspace's listing.
@@ -129,14 +107,12 @@ async fn project_repo(api: &dyn DaemonApi, target: &Target) -> Result<Repo> {
 /// The repo's vault in the workspace, or `None` when there is none.
 async fn read_vault(api: &dyn DaemonApi, workspace: &str, repo_key: &str) -> Result<Option<SecretVaultDetail>> {
     let query = [("workspace".to_owned(), workspace.to_owned()), ("repoKey".to_owned(), repo_key.to_owned())].into();
-    let mut res = api.request(DaemonMethod::Get, secret_files_routes::VAULT, DaemonRequestOptions { query: Some(query), ..Default::default() }).await?;
+    let res = api.request(DaemonMethod::Get, secret_files_routes::VAULT, DaemonRequestOptions { query: Some(query), ..Default::default() }).await?;
     if res.status == 404 && json::get_str(&res.body, &["code"]) == Some("VAULT_NOT_FOUND") {
         return Ok(None);
     }
-    if res.status >= 400 {
-        return Err(daemon_error(&res, None).into());
-    }
-    json::from_value(res.body.get_mut("vault").map(Value::take).unwrap_or_default())
+    let mut body: Value = expect_ok(res)?;
+    json::from_value(body.get_mut("vault").map(Value::take).unwrap_or_default())
 }
 
 /// Whether the Secret files plugin is on; `None` when the plugin list could not be read.
@@ -329,7 +305,6 @@ fn secret_files_status() -> AnyOrquesterTool {
         toolset: ToolsetId::SecretFiles,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: StatusArgs, ctx: ScopeContext| {
         let target = status_target(args.project.as_deref(), &ctx).await?;
@@ -372,7 +347,7 @@ async fn run_status(args: StatusArgs, ctx: CallContext) -> Result<Map<String, Va
         return Ok(result);
     };
     // The compare is for the caller's own project (a chat's), or the project an external caller named.
-    let focus_name = own_project_name(&ctx.caller);
+    let focus_name = own_project_name(ctx.caller.thread());
     let (workspace, name) = focus_name.as_deref().and_then(|focus| focus.split_once('/')).unwrap_or((&target.workspace, &target.name));
     let focus = clone_of(&vault, workspace, name);
     set(&mut result, "vault", vault_view(&vault));
@@ -438,7 +413,7 @@ struct PushPlan {
 /// What a push would do now, or a refusal before any card.
 async fn push_plan(files: Option<&[String]>, ctx: &ScopeContext) -> Result<PushPlan> {
     let api = &*ctx.api;
-    let Some(own_name) = own_project_name(&ctx.caller) else {
+    let Some(own_name) = own_project_name(ctx.caller.thread()) else {
         return Err(tool_error("PROJECT_NOT_FOUND", "This chat has no project: secret files are pushed from the chat's own project only."));
     };
     let own = named(resolve_project(api, &own_name, None).await?);
@@ -638,7 +613,6 @@ fn push_secret_files() -> AnyOrquesterTool {
         toolset: ToolsetId::SecretFiles,
         tier: Tier::Admin.into(),
         annotations: DESTRUCTIVE,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: PushArgs, ctx: ScopeContext| {
         let plan = push_plan(args.files.as_deref(), &ctx).await?;

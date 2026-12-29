@@ -27,9 +27,6 @@ import {
   type RelayHello
 } from "./relay-codec.ts";
 
-export { BoxError, BOX_DISCONNECTED } from "./mux.ts";
-export { LinkedBoxConnection, RemoteBoxProcess } from "./connection.ts";
-
 export interface BoxRelayConnection extends BoxConnection {
   /** Stop reconnecting and drop the socket. */
   close(): void;
@@ -58,11 +55,12 @@ class RelayClient {
   private readonly socketPath: string;
   private readonly boxId: string;
   private socket: Socket | null = null;
-  private mux: BoxMux | null = null;
   private closed = false;
   private retryMs = RETRY_MIN_MS;
   private retryTimer: NodeJS.Timeout | null = null;
   private everConnected = false;
+  /** The current relay socket is not the first and the box was not connected on it yet. */
+  private replayOwed = false;
   private firstResult: { resolve: (c: LinkedBoxConnection) => void; reject: (e: Error) => void } | null = null;
 
   constructor(socketPath: string, boxId: string) {
@@ -152,7 +150,6 @@ class RelayClient {
               }
             }
           );
-          this.mux = mux;
           this.retryMs = RETRY_MIN_MS;
           this.onState(mux, raw, true);
           continue;
@@ -172,7 +169,6 @@ class RelayClient {
         this.connection?.detachLink(mux);
         mux.shutdown();
       }
-      if (this.mux === mux) this.mux = null;
       this.scheduleRetry();
     });
   }
@@ -183,10 +179,13 @@ class RelayClient {
       this.connection = new LinkedBoxConnection(this.boxId, info);
     }
     const connection = this.connection;
+    if (fromWelcome) this.replayOwed = this.everConnected;
     if (state.connected) {
       // A new relay socket means a new daemon (or hub) that knows nothing of
-      // our watches/forwards: replay them. Box reconnects are replayed by the hub.
-      connection.attachLink(mux, info, { replay: fromWelcome && this.everConnected });
+      // our watches: replay them. Box reconnects are replayed by the hub.
+      const replay = this.replayOwed;
+      this.replayOwed = false;
+      connection.attachLink(mux, info, { replay });
     } else {
       connection.updateInfo(info);
       connection.detachLink(mux);

@@ -16,6 +16,8 @@ struct Seen {
     cancelled: RefCell<Vec<i64>>,
     files: RefCell<HashMap<String, Vec<u8>>>,
     sockets: RefCell<Vec<Socket>>,
+    /// The welcome says the box is away; a status right after it says it is back.
+    away_at_welcome: Cell<bool>,
 }
 
 fn state(connected: bool) -> RelayBoxState {
@@ -54,7 +56,13 @@ fn relay(seen: &Rc<Seen>) -> Server {
                     }
                 };
                 match rt::json::parse_as::<RelayLocalMessage>(&text) {
-                    Ok(RelayLocalMessage::Hello(hello)) if hello.box_id == "b1" => send(&socket, &RelayLocalMessage::Welcome(state(true))),
+                    Ok(RelayLocalMessage::Hello(hello)) if hello.box_id == "b1" => {
+                        let away = seen.away_at_welcome.get();
+                        send(&socket, &RelayLocalMessage::Welcome(state(!away)));
+                        if away {
+                            send(&socket, &RelayLocalMessage::Status(state(true)));
+                        }
+                    }
                     Ok(RelayLocalMessage::Hello(_)) => send(&socket, &json!({ "t": "relay-reject", "message": "Unknown box" })),
                     Ok(RelayLocalMessage::Cancel(cancel)) => seen.cancelled.borrow_mut().push(cancel.id),
                     _ => match parse_control_message(&text).unwrap() {
@@ -146,6 +154,7 @@ fn an_odd_box_state_is_still_one() {
     assert!(read(json!({ "boxId": "b1", "connected": true, "sys": {} })).is_none());
 }
 
+/// Also box hub relay across a dropped link › a relay that reconnects while the box is away asks for its watches once the box is back
 #[rt::test]
 async fn it_reconnects_replays_watches_and_stops_on_close() {
     let dir = rt::testing::temp_dir("relay-");
@@ -180,6 +189,17 @@ async fn it_reconnects_replays_watches_and_stops_on_close() {
     let methods: Vec<_> = seen.requests.borrow().iter().map(|(method, _)| method.clone()).collect();
     assert_eq!(methods, ["fs.watch", "fs.watch", "x.echo"]);
     assert_eq!(*up.borrow(), [false, true]);
+
+    // The same, with the box connected only after the relay.
+    seen.requests.borrow_mut().clear();
+    seen.away_at_welcome.set(true);
+    let socket = seen.sockets.borrow().last().cloned().unwrap();
+    let down = next_status();
+    socket.destroy();
+    down.await;
+    connection.request_raw("x.echo", json!(1), BoxRequestOptions::default()).await.unwrap();
+    let methods: Vec<_> = seen.requests.borrow().iter().map(|(method, _)| method.clone()).collect();
+    assert_eq!(methods, ["fs.watch", "x.echo"]);
 
     // The box itself drops: the relay says so.
     let socket = seen.sockets.borrow().last().cloned().unwrap();

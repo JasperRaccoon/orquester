@@ -1,5 +1,5 @@
 //! The routes other modules own over the shared services (to-dos, saved prompts, identities, plugins, workflows, profiles, …) and Web Push.
-use super::{answer, body, end, filled, no_method, on, refuse, text, words};
+use super::{answer, body, end, filled, on, refuse, text};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::present;
 use fastify::{Payload, Reply};
@@ -7,8 +7,8 @@ use orq_agent_profile_2::agent_profile::daemon_mcp::{
     DaemonMcpAccountHome, DaemonMcpDetector, DaemonMcpIdentity, DaemonMcpRoutesMode, DaemonMcpServersRoutesDeps, DaemonMcpSources,
     list_project_dirs, register_daemon_mcp_servers_routes,
 };
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::routes::{AgentProfileRouteDeps, register_agent_profile_routes};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{AgentProfileAgentId, PushSubscribeRequest, PushSubscriptionKeys, PushTestResponse};
 use orq_auth_1::auth::sessions::AuthSessionStore;
 use orq_boxes_service_2::self_update::routes::{SelfUpdateRoutesDeps, register_self_update_routes};
@@ -30,7 +30,7 @@ use orq_workflows_1::workflows::reference_index::WorkflowReferenceIndex;
 use orq_workflows_2::workflows::routes::{ProjectPathTarget, WorkflowRouteDeps, register_workflow_routes};
 use rt::json::Value;
 use rt::path::join;
-use rt::{Error, Result, console, env, json};
+use rt::{Error, Result, console, env, json, str16};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -50,12 +50,12 @@ fn todo_error(reply: &Reply, error: &Error) -> Result<Payload> {
     refuse(reply, status, "TODO_ERROR", error.message())
 }
 
-/// `body[name]` of a to-do, which must be a string when it is there (`undefined`: not given). TS's `.trim()` throws for anything else.
+/// `body[name]` of a to-do, which must be a string when it is there (`undefined`: not given).
 fn todo_text(body: &Value, name: &str) -> Result<Option<String>> {
     match body.get(name) {
         None => Ok(None),
         Some(Value::String(value)) => Ok(Some(value.clone())),
-        value => Err(no_method(&format!("patch.{name}.trim"), value)),
+        Some(_) => Err(TodoError::new(400, format!("{name} must be a string")).into()),
     }
 }
 
@@ -79,13 +79,18 @@ fn register_todos(ctx: &Rc<ServerContext>) {
         on(ctx, |ctx, request, reply| async move {
             let body = body(&request);
             let create = async {
+                let todos = present(&ctx.services.todos, "create")?;
+                if let Some(manager) = todos.clone().manager() {
+                    manager.require_writable()?;
+                }
                 let (scope, ref_key) = (text(&body, "scope").unwrap_or(""), text(&body, "refKey").unwrap_or(""));
                 // A missing scope or project is the service's own refusal, before the name is read.
-                let name = match words(&body, "name", "name?.trim") {
+                let name = if body["name"].is_null() { Ok(None) } else { todo_text(&body, "name") };
+                let name = match name {
                     Err(error) if matches!(scope, "workspace" | "project") && !ref_key.is_empty() => return Err(error),
                     name => name.ok().flatten(),
                 };
-                present(&ctx.services.todos, "create")?.create(scope, ref_key, name).await
+                todos.create(scope, ref_key, name.as_deref()).await
             };
             match create.await {
                 Ok(record) => reply.code(201).send(Payload::json(&record)),
@@ -228,11 +233,11 @@ fn register_workflows(ctx: &Rc<ServerContext>) {
             engine: Rc::new(move || engine.workflow_engine.borrow().clone()),
             saved_prompt_ids: Rc::new(move || prompts.saved_prompts.as_ref().map(|prompts| prompts.all_ids()).unwrap_or_default()),
             // `?projectPath=` names `<workspaces_dir>/<ws>/<project>`.
-            project_path_filter: Some(Rc::new(move |project_path| {
+            project_path_filter: Rc::new(move |project_path| {
                 let root = workspaces_dir();
                 let described = describe_project_path(&root, project_path)?;
                 Some(ProjectPathTarget { path: join(&[&root, &described.workspace, &described.name]), workspace: described.workspace })
-            })),
+            }),
             projects: services.workflow_projects.clone(),
             agent_catalog_ready: services.workflow_catalog_ready.clone(),
         },
@@ -254,8 +259,7 @@ impl DaemonMcpIdentity for ThisDaemon {
         Some(self.config.borrow().transports.http.port)
     }
     fn public_origins(&self) -> Vec<String> {
-        // No public origin is configured anywhere: a proxied URL is caught by its bearer.
-        Vec::new()
+        env::get("ORQUESTER_PUBLIC_URL").map(|url| str16::trim(&url).to_owned()).filter(|url| !url.is_empty()).into_iter().collect()
     }
     fn env(&self, name: &str) -> Option<String> {
         env::get(name)
@@ -268,8 +272,8 @@ fn register_profiles(ctx: &Rc<ServerContext>) {
     let (app, services) = (&ctx.app, &ctx.services);
     let imports_dir = agent_profile_imports_dir(&ctx.resolved.base_dir);
     if let Some(profiles) = services.agent_profile.clone() {
-        let previews = profiles.clone().previews();
-        register_agent_profile_routes(app, AgentProfileRouteDeps { service: profiles, previews, imports_dir: imports_dir.clone() });
+        let deps = AgentProfileRouteDeps { service: profiles.clone(), previews: profiles, imports_dir: imports_dir.clone() };
+        register_agent_profile_routes(app, deps);
     }
     // A delete's `expectWorkflowUses` (the delete guard) is checked against the workflow store's reference index in the delete's own step.
     if let Some(service) = services.session_profiles.clone() {
@@ -313,9 +317,9 @@ fn register_profiles(ctx: &Rc<ServerContext>) {
         DaemonMcpServersRoutesDeps {
             detector: Rc::new(detector),
             mode: if ctx.options.mode == ServerMode::Remote { DaemonMcpRoutesMode::Remote } else { DaemonMcpRoutesMode::Local },
-            current: Some(Rc::new(move |agent, id| {
+            current: Some(Rc::new(move |agent, id, replaced| {
                 let services = profiles.clone();
-                Box::pin(async move { present(&services.agent_profile, "mcpCandidate")?.mcp_candidate(agent, &id).await })
+                Box::pin(async move { present(&services.agent_profile, "mcpCandidate")?.mcp_candidate(agent, &id, &replaced).await })
             })),
         },
     );

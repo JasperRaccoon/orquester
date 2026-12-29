@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/tooling/install.ts
 //!
-//! Installing one verified tooling archive inside a box, over its `BoxConnection` only (spec §10): the same stage → verify → extract →
+//! Installing one verified tooling archive inside a box, over its `BoxConnection` only: the same stage → verify → extract →
 //! smoke-test → rename steps as the host installer (`plugins/ts_rust/installer.rs`).
 //!
 //! ```text
@@ -269,14 +269,13 @@ async fn install_staged(
 
     let smoke_test = &artifact.smoke_test;
     step(ToolingStep::SmokeTest, signal, async {
-        let timeout_ms = smoke_test.timeout_ms.unwrap_or(TOOLING_SMOKE_TEST_TIMEOUT_MS);
         let name = format!("{} {}", artifact.tool, smoke_test.args.join(" "));
         let name = rt::str16::trim(&name);
         let run = RunInBoxOptions {
             command: binary.clone(),
             args: smoke_test.args.clone(),
             cwd: Some(install_dir.clone()),
-            timeout_ms,
+            timeout_ms: TOOLING_SMOKE_TEST_TIMEOUT_MS,
             signal: signal.clone(),
         };
         let result = run_in_box(connection, run).await?;
@@ -284,7 +283,7 @@ async fn install_staged(
             return Err(Error::new(format!("{name} failed to start ({spawn_error})")));
         }
         if result.timed_out {
-            return Err(Error::new(format!("{name} did not finish within {}s", rt::num::round_i64(timeout_ms as f64 / 1000.0))));
+            return Err(Error::new(format!("{name} did not finish within {}s", TOOLING_SMOKE_TEST_TIMEOUT_MS / 1000)));
         }
         if result.exit_code != Some(0) {
             let ended = result.exit_code.map_or_else(|| "a signal".to_owned(), |code| format!("code {code}"));
@@ -311,7 +310,7 @@ async fn install_staged(
         connection.request(box_methods::FsMkdir, versions, BoxRequestOptions::default()).await?;
         // A dir of this version without a matching marker is an older or broken install.
         remove(connection, &version_dir).await?;
-        let rename = BoxFsRenameParams { from: install_dir.clone(), to: version_dir.clone() };
+        let rename = BoxFsRenameParams { from: install_dir.clone(), to: version_dir.clone(), ..Default::default() };
         connection.request(box_methods::FsRename, rename, BoxRequestOptions::default()).await
     })
     .await

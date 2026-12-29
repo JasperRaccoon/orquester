@@ -1,23 +1,15 @@
 /**
  * The identity of the code the agent host RUNS, read from the files on disk.
  *
- * Why it exists: the agent host survives a deploy on purpose (§3.1 — it lives
- * in a tmux service session so in-flight turns outlive the daemon restart),
- * and the supervisor only replaced it when {@link AGENT_HOST_PROTOCOL_VERSION}
- * changed. A code-only deploy therefore left the old host running old code
- * for as long as it lived — every fix that touches `agent-host/**` was invisible
- * until someone stopped the host by hand. The host reports the stamp it
- * started from in `/health`; the daemon computes its own at boot from the same
- * checkout; a difference is the §3.1 case-3 drain-restart.
- *
- * The stamp used to be the checkout's git HEAD, so EVERY deploy drain-restarted
- * the host — a UI-only change too, which still waits out every running turn
- * and interrupts nothing only because the drain is patient. It now names only
- * what the host loads: the STATIC import graph from `agent-host/main.ts`
+ * The host survives a deploy on purpose (in-flight turns outlive the daemon
+ * restart), so it reports the stamp it started from in `/health`; the daemon
+ * computes its own at boot from the same checkout; a difference drains and
+ * replaces the host. The stamp names only what the host loads, so a UI-only
+ * deploy restarts nothing: the STATIC import graph from `agent-host/main.ts`
  * (relative imports, and the workspace packages' `exports` such as
  * `@orquester/api/agent-chat` → `packages/api/src/agent-chat/index.ts`). The
  * graph is complete because nothing under `agent-host/` may use a dynamic
- * `import()` (§8); a literal `import("…")` met outside it is followed all the
+ * `import()`; a literal `import("…")` met outside it is followed all the
  * same. The stamp hashes every reached file's path and bytes, `pnpm-lock.yaml`
  * (the third-party code the host loads, by version) and the Node major (the
  * daemon spawns the host with its own binary).
@@ -27,10 +19,6 @@
  * nothing is skipped — it is not code the host can load. Anything unreadable
  * — the entry missing, a read that throws — yields `null`, and a `null` on
  * either side never triggers a restart (the protocol version still does).
- *
- * It runs once per boot on each side; within one process every file's digest
- * and specifiers are cached by `mtime`/size, so a second computation reads
- * only the files that changed.
  */
 
 import { createHash } from "node:crypto";
@@ -43,16 +31,6 @@ const AGENT_HOST_ENTRY = fileURLToPath(new URL("../main.ts", import.meta.url));
 
 /** How far up from the entry the workspace root (`pnpm-workspace.yaml`) is looked for. */
 const MAX_ROOT_HOPS = 12;
-
-interface CachedFile {
-  mtimeMs: number;
-  size: number;
-  digest: string;
-  specifiers: readonly string[];
-}
-
-/** Per-process cache: a file is read again only when its mtime or size moved. */
-const fileCache = new Map<string, CachedFile>();
 
 /**
  * `import … from "x"`, `export … from "x"` (types included: a type-only
@@ -74,22 +52,18 @@ function specifiersOf(source: string): string[] {
   return [...found];
 }
 
-/** The digest (and, for source, the specifiers) of a file, through the cache. */
-function readFileEntry(path: string, parse: boolean): CachedFile {
-  const info = statSync(path);
-  const cached = fileCache.get(path);
-  if (cached !== undefined && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
-    return cached;
-  }
+interface FileEntry {
+  digest: string;
+  specifiers: readonly string[];
+}
+
+/** The digest (and, for source, the specifiers) of a file. */
+function readFileEntry(path: string, parse: boolean): FileEntry {
   const bytes = readFileSync(path);
-  const entry: CachedFile = {
-    mtimeMs: info.mtimeMs,
-    size: info.size,
+  return {
     digest: createHash("sha256").update(bytes).digest("hex"),
     specifiers: parse ? specifiersOf(bytes.toString("utf8")) : []
   };
-  fileCache.set(path, entry);
-  return entry;
 }
 
 function isFile(path: string): boolean {
@@ -196,7 +170,7 @@ function resolveWorkspaceImport(
   return resolveFile(resolve(pkg.dir, target));
 }
 
-export interface CodeStampInput {
+interface CodeStampInput {
   /** The host entry; this checkout's `agent-host/main.ts` by default. */
   entry?: string;
   /** The Node major the host runs under; this process's by default. */
@@ -212,23 +186,9 @@ export function computeCodeStamp(input: CodeStampInput = {}): string | null {
   try {
     return walkAndHash(input);
   } catch {
-    // A file the cache resolved to was removed since: once more from the disk.
-    resolvedTargets.clear();
-    try {
-      return walkAndHash(input);
-    } catch {
-      return null;
-    }
+    return null;
   }
 }
-
-/**
- * What each file's specifiers resolved to, keyed by the file and its digest:
- * resolving costs a few `stat`s per edge, and the graph has thousands of
- * edges. A target that vanished makes its read throw, and
- * {@link computeCodeStamp} then walks again with this cleared.
- */
-const resolvedTargets = new Map<string, { digest: string; targets: readonly string[] }>();
 
 function walkAndHash(input: CodeStampInput): string | null {
   const entry = resolve(input.entry ?? AGENT_HOST_ENTRY);
@@ -241,25 +201,16 @@ function walkAndHash(input: CodeStampInput): string | null {
   while (pending.length > 0) {
     const file = pending.pop()!;
     if (reached.has(file)) continue;
-    const cached = readFileEntry(file, /\.(m|c)?[jt]sx?$/.test(file));
-    reached.set(file, cached.digest);
-    let resolved = resolvedTargets.get(file);
-    if (resolved === undefined || resolved.digest !== cached.digest) {
-      const targets: string[] = [];
-      for (const specifier of cached.specifiers) {
-        let target: string | null = null;
-        if (specifier.startsWith("./") || specifier.startsWith("../")) {
-          target = resolveFile(resolve(dirname(file), specifier));
-        } else if (!specifier.startsWith("node:")) {
-          target = resolveWorkspaceImport(specifier, packages);
-        }
-        if (target !== null) targets.push(target);
+    const { digest, specifiers } = readFileEntry(file, /\.(m|c)?[jt]sx?$/.test(file));
+    reached.set(file, digest);
+    for (const specifier of specifiers) {
+      let target: string | null = null;
+      if (specifier.startsWith("./") || specifier.startsWith("../")) {
+        target = resolveFile(resolve(dirname(file), specifier));
+      } else if (!specifier.startsWith("node:")) {
+        target = resolveWorkspaceImport(specifier, packages);
       }
-      resolved = { digest: cached.digest, targets };
-      resolvedTargets.set(file, resolved);
-    }
-    for (const target of resolved.targets) {
-      if (!reached.has(target)) pending.push(target);
+      if (target !== null && !reached.has(target)) pending.push(target);
     }
   }
   const hash = createHash("sha256");
@@ -274,9 +225,11 @@ function walkAndHash(input: CodeStampInput): string | null {
   return hash.digest("hex");
 }
 
-/** The stamp of the agent-host code in this process's checkout (see {@link computeCodeStamp}). */
+let ownStamp: string | null = null;
+
+/** The stamp of the agent-host code in this process's checkout, computed once (see {@link computeCodeStamp}). */
 export function readCodeStamp(): string | null {
-  return computeCodeStamp();
+  return (ownStamp ??= computeCodeStamp());
 }
 
 /**

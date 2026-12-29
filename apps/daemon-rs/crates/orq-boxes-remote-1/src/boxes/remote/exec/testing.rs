@@ -12,6 +12,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxProcessEvents, BoxRawRequestHandler, BoxReadFileOptions, BoxReadTarOptions, BoxRegistry, BoxRequestOptions, BoxSetForwardsOptions,
     BoxWaitConnectedOptions, BoxWriteFileOptions, BoxWriteTarOptions, ProjectLocation,
 };
+use orq_boxes_client_1::box_connection_over_base;
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxCall, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_config_3::config_pkg::StoredBox;
 use rt::events::{Emitter, Subscription};
@@ -20,12 +21,11 @@ use rt::process::Signal;
 use rt::stream::{Bytes, Duplex, PassThrough, Readable, Writable, text};
 use rt::{Deferred, Error, Promise, Result};
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
 /// `setImmediate(f)`: after the streams' pending work.
-fn set_immediate(f: impl FnOnce() + 'static) {
+pub(crate) fn set_immediate(f: impl FnOnce() + 'static) {
     rt::spawn(async move {
         rt::promise::after_microtasks(12).await;
         f();
@@ -195,13 +195,11 @@ pub struct FakeProcResize {
 struct FakeProc {
     proc_id: String,
     pid: i64,
-    /// Bytes of output kept for a reattach.
-    cap: usize,
     running: Cell<bool>,
     exit_code: Cell<Option<i64>>,
     signal: RefCell<Option<String>>,
     /// Output kept for reattach, from `buffer_start`, in emission order.
-    buffer: RefCell<VecDeque<(FakeProcStream, Bytes)>>,
+    buffer: RefCell<Vec<(FakeProcStream, Bytes)>>,
     buffer_start: Cell<i64>,
     output_bytes: Cell<i64>,
     handles: RefCell<Vec<Rc<FakeHandle>>>,
@@ -212,11 +210,10 @@ struct FakeProc {
     lost: RefCell<Option<String>>,
 }
 impl FakeProc {
-    fn new(proc_id: &str, pid: i64, cap: usize) -> Rc<Self> {
+    fn new(proc_id: &str, pid: i64) -> Rc<Self> {
         Rc::new(Self {
             proc_id: proc_id.to_owned(),
             pid,
-            cap,
             running: Cell::new(true),
             exit_code: Cell::new(None),
             signal: RefCell::default(),
@@ -237,22 +234,7 @@ impl FakeProc {
     }
     fn emit_output(&self, data: Bytes, stream: FakeProcStream) {
         self.output_bytes.set(self.output_bytes.get() + data.len() as i64);
-        {
-            let mut buffer = self.buffer.borrow_mut();
-            buffer.push_back((stream, data.clone()));
-            let mut kept: usize = buffer.iter().map(|(_, segment)| segment.len()).sum();
-            while kept > self.cap {
-                let Some((_, first)) = buffer.front_mut() else { break };
-                let drop = first.len().min(kept - self.cap);
-                if drop == first.len() {
-                    buffer.pop_front();
-                } else {
-                    *first = first.slice(drop..);
-                }
-                self.buffer_start.set(self.buffer_start.get() + drop as i64);
-                kept -= drop;
-            }
-        }
+        self.buffer.borrow_mut().push((stream, data.clone()));
         for handle in self.handles() {
             handle.output(stream).write(data.clone());
         }
@@ -298,6 +280,8 @@ struct FakeHandle {
     signal_code: RefCell<Option<String>>,
     killed: Cell<bool>,
     ended: Cell<bool>,
+    /// False: the box has not answered its open, so it has no pid and emitted no `spawn`.
+    confirmed: Cell<bool>,
     events: BoxProcessEvents,
 }
 impl FakeHandle {
@@ -312,6 +296,7 @@ impl FakeHandle {
             signal_code: RefCell::default(),
             killed: Cell::new(false),
             ended: Cell::new(false),
+            confirmed: Cell::new(true),
             events: BoxProcessEvents::new(),
         };
         let proc = proc.clone();
@@ -363,7 +348,7 @@ impl BoxProcess for FakeHandle {
         self.stderr.clone().into()
     }
     fn pid(&self) -> Option<i64> {
-        Some(self.proc.pid)
+        self.confirmed.get().then_some(self.proc.pid)
     }
     fn proc_id(&self) -> Option<&str> {
         Some(&self.proc.proc_id)
@@ -462,8 +447,6 @@ pub struct FakeAgentConnectionOptions {
     pub behavior: Option<FakeProcBehavior>,
     /// Default: every other command runs on this machine.
     pub run: Option<FakeRunHandler>,
-    /// Output kept per process for a reattach. Default 1 MiB.
-    pub buffer_bytes: Option<usize>,
 }
 
 /// A detached process and its script.
@@ -481,6 +464,9 @@ struct FakeAgentState {
     /// `(method, params)` of each `proc.*` request.
     call_waiters: Emitter<(String, Value)>,
     exec_waiters: Emitter<BoxExecOptions>,
+    /// How many opens the box still leaves unconfirmed.
+    withheld: Cell<u32>,
+    unconfirmed: RefCell<Vec<Rc<FakeHandle>>>,
 }
 
 impl FakeAgentState {
@@ -489,6 +475,14 @@ impl FakeAgentState {
     }
     fn all(&self) -> Vec<Rc<FakeProc>> {
         self.procs.borrow().values().map(|entry| entry.proc.clone()).collect()
+    }
+    /// A handle was opened: leaves it unconfirmed while any is owed.
+    fn opened(&self, handle: &Rc<FakeHandle>) {
+        if let Some(left) = self.withheld.get().checked_sub(1) {
+            self.withheld.set(left);
+            handle.confirmed.set(false);
+            self.unconfirmed.borrow_mut().push(handle.clone());
+        }
     }
     fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
         let info = |proc: Rc<FakeProc>| BoxDetachedProcInfo {
@@ -521,13 +515,12 @@ pub struct FakeAgentConnection {
 /// `proc.release` work on the table. Detached processes are scripted by `behavior`; other commands go to `run` or run on this
 /// machine.
 pub fn fake_agent_connection(options: FakeAgentConnectionOptions) -> Rc<FakeAgentConnection> {
-    let FakeAgentConnectionOptions { box_id, sys, behavior, run, buffer_bytes } = options;
+    let FakeAgentConnectionOptions { box_id, sys, behavior, run } = options;
     let base = local_box_connection(LocalBoxConnectionOptions { box_id: Some(box_id.unwrap_or_else(|| "box-1".into())), sys, ..Default::default() });
     let state = Rc::new(FakeAgentState::default());
     let execs: Rc<RefCell<Vec<BoxExecOptions>>> = Rc::default();
-    let cap = buffer_bytes.unwrap_or(1024 * 1024);
     let next_pid = Cell::new(4000);
-    let empty_proc = move |proc_id: &str| FakeProc::new(proc_id, next_pid.replace(next_pid.get() + 1), cap);
+    let empty_proc = move |proc_id: &str| FakeProc::new(proc_id, next_pid.replace(next_pid.get() + 1));
     let link = Rc::downgrade(&base);
     let require_connected = Rc::new(move || {
         if link.upgrade().is_some_and(|link| link.connected()) { Ok(()) } else { Err(Error::new("Box is not connected").with_code("BOX_NOT_CONNECTED")) }
@@ -573,6 +566,7 @@ pub fn fake_agent_connection(options: FakeAgentConnectionOptions) -> Rc<FakeAgen
         proc.control.replace(Rc::downgrade(&control));
         this.procs.borrow_mut().insert(proc_id, FakeProcEntry { proc: proc.clone(), control: control.clone() });
         let handle = proc.open();
+        this.opened(&handle);
         if let Some(behavior) = &behavior {
             let handlers = behavior(&control);
             proc.behavior.replace(handlers);
@@ -587,6 +581,7 @@ pub fn fake_agent_connection(options: FakeAgentConnectionOptions) -> Rc<FakeAgen
             return Err(Error::new(format!("UNKNOWN_PROC {proc_id}")).with_code("UNKNOWN_PROC"));
         };
         let handle = FakeHandle::new(&proc, false);
+        this.opened(&handle);
         let lost = proc.lost.borrow().clone();
         if let Some(lost) = lost {
             // As orq-agent: the open fails; there is no output to replay.
@@ -689,6 +684,17 @@ impl FakeAgentConnection {
     pub fn restore_link(&self) {
         self.base.set_connected(true);
     }
+    /// The box does not confirm the next `count` opens of a detached process (exec or attach); it runs all the same.
+    pub fn withhold_opens(&self, count: u32) {
+        self.state.withheld.set(count);
+    }
+    /// The box confirms, late, the opens it withheld.
+    pub fn confirm_opens(&self) {
+        for handle in self.state.unconfirmed.take() {
+            handle.confirmed.set(true);
+            handle.events.emit_spawn();
+        }
+    }
     /// An orq-agent restart.
     pub fn restart_agent(&self, mode: FakeAgentRestart) {
         if mode == FakeAgentRestart::Forget {
@@ -726,73 +732,5 @@ impl Deref for FakeAgentConnection {
     }
 }
 
-/// The base's, whose replaceable methods hold the fake agent.
-#[async_trait(?Send)]
-impl BoxConnection for FakeAgentConnection {
-    fn box_id(&self) -> &str {
-        self.base.box_id()
-    }
-    fn sys(&self) -> Rc<BoxSysInfo> {
-        BoxConnection::sys(&*self.base)
-    }
-    fn paths(&self) -> BoxPathMap {
-        self.base.paths()
-    }
-    fn connected(&self) -> bool {
-        self.base.connected()
-    }
-    fn agent_version(&self) -> String {
-        self.base.agent_version()
-    }
-    fn capabilities(&self) -> Vec<BoxAgentCapability> {
-        self.base.capabilities()
-    }
-    fn ssh_host_key(&self) -> Option<String> {
-        self.base.ssh_host_key()
-    }
-    fn nics(&self) -> Option<Vec<BoxNic>> {
-        self.base.nics()
-    }
-    fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
-        BoxConnection::detached_procs(&*self.base)
-    }
-    async fn request_value(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
-        self.base.request_value(method, params, options).await
-    }
-    async fn request_raw(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
-        BoxConnection::request_raw(&*self.base, method, params, options).await
-    }
-    fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>> {
-        BoxConnection::exec(&*self.base, options)
-    }
-    fn attach(&self, proc_id: &str, from_offset: i64) -> Result<Rc<dyn BoxProcess>> {
-        BoxConnection::attach(&*self.base, proc_id, from_offset)
-    }
-    async fn open_tcp(&self, port: u16, host: Option<&str>) -> Result<Duplex> {
-        BoxConnection::open_tcp(&*self.base, port, host).await
-    }
-    async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
-        BoxConnection::forward_to_host(&*self.base, box_port, options).await
-    }
-    async fn open_channel(&self, spec: BoxChannelSpec) -> Result<Duplex> {
-        BoxConnection::open_channel(&*self.base, spec).await
-    }
-    async fn read_file(&self, path: &str, options: BoxReadFileOptions) -> Result<Readable> {
-        BoxConnection::read_file(&*self.base, path, options).await
-    }
-    async fn write_file(&self, path: &str, data: BoxFileData, options: BoxWriteFileOptions) -> Result<()> {
-        BoxConnection::write_file(&*self.base, path, data, options).await
-    }
-    async fn read_tar(&self, path: &str, options: BoxReadTarOptions) -> Result<Readable> {
-        BoxConnection::read_tar(&*self.base, path, options).await
-    }
-    async fn write_tar(&self, path: &str, tar: Readable, options: BoxWriteTarOptions) -> Result<()> {
-        BoxConnection::write_tar(&*self.base, path, tar, options).await
-    }
-    fn on_event(&self, name: &str, listener: Rc<dyn Fn(&Value)>) -> Subscription {
-        self.base.on_event(name, listener)
-    }
-    fn on_status(&self, listener: Rc<dyn Fn(bool)>) -> Subscription {
-        self.base.on_status(listener)
-    }
-}
+// The base's, whose replaceable methods hold the fake agent.
+box_connection_over_base!(FakeAgentConnection);

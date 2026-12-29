@@ -1,6 +1,6 @@
 /**
- * Which agent the Agent profile panel shows before the user picks one (spec
- * §7.3): the visible chat tab's agent, else the one last picked on this
+ * Which agent the Agent profile panel shows before the user picks one:
+ * the visible chat tab's agent, else the one last picked on this
  * device, else the first installed one. Pure — the container reads the chat,
  * the providers and the remembered pick and passes them in.
  */

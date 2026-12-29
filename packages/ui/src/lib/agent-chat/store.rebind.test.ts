@@ -37,7 +37,6 @@ function fakeTransport(name: string, cursor: { lastSeq: number; hostInstanceId: 
         get hostInstanceId() {
           return cursor.hostInstanceId;
         },
-        resetCursor: () => {},
         retry: () => {},
         close: () => {
           entry.closed = true;

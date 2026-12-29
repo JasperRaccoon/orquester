@@ -2,22 +2,22 @@ import React, { useId, useState } from "react";
 import { ChevronDown, KeyRound, Loader2, Network, Power, RotateCw, ShieldAlert, Terminal, Trash2 } from "lucide-react";
 import { EPHEMERAL_VMS_PLUGIN_ID, MACHINE_OS_LABELS, type MachineProblem, type MachineSshHostKey, type MachineSummary, type MachineVisibility } from "@orquester/api";
 
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { useNow } from "../../lib/boxes/hooks";
 import { cn } from "../../lib/cn";
 import { useSettingsMachines } from "../../lib/machines/hooks";
 import { pairMachineOverSsh, removeMachine, restartMachine, updateMachine, useMachinesState, wakeMachine } from "../../lib/machines/store";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { useAppStore } from "../../store/app";
-import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton } from "../ui";
+import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton, Segmented } from "../ui";
 import {
   Badge,
   EmptyState,
   FormField,
   InfoRow,
   Notice,
+  ProblemNotice,
   RowsSkeleton,
-  SegmentedControl,
   SettingRow,
   SettingsCard,
   SettingsPage,
@@ -43,10 +43,10 @@ import {
 } from "./machines-settings.logic";
 
 /**
- * Settings → Machines (tailnet machines spec 2026-11-22 §4.1, §6): every machine on this server's
- * tailnet and every paired machine, with the owner's visibility and capability choices, Pair over
- * SSH, Wake and Remove. Discovery needs no plugin; pairing needs Ephemeral AI VMs. Live through
- * `machines.changed`; the daemon enforces every choice made here.
+ * Settings → Machines: every machine on this server's tailnet and every paired
+ * machine, with the owner's visibility and capability choices, Pair over SSH,
+ * Wake and Remove. Discovery needs no plugin; pairing needs Ephemeral AI VMs.
+ * Live through `machines.changed`; the daemon enforces every choice made here.
  */
 export const MachinesSettings: React.FC = () => {
   const openSettings = useAppStore((s) => s.openSettings);
@@ -55,6 +55,10 @@ export const MachinesSettings: React.FC = () => {
 
   const self = machines?.find((machine) => machine.self) ?? null;
   const others = machines?.filter((machine) => !machine.self) ?? [];
+  /** A removed machine that kept its service. Held here: off the tailnet, its row leaves the list. */
+  const [leftService, setLeftService] = useState<string | null>(null);
+  /** What removing a machine could not clean up. Held here for the same reason. */
+  const [removalProblems, setRemovalProblems] = useState<readonly MachineProblem[]>([]);
 
   return (
     <SettingsPage
@@ -78,6 +82,14 @@ export const MachinesSettings: React.FC = () => {
           You can still choose who may use each machine.
         </Notice>
       )}
+      {leftService && (
+        <Notice tone="warn" title={`Removed ${leftService}, but its service is still installed`}>
+          Run `orq-agent uninstall-service` on the machine to remove its service.
+        </Notice>
+      )}
+      {removalProblems.map((problem) => (
+        <ProblemNotice key={`${problem.code}:${problem.message}`} problem={problem} tone="warn" />
+      ))}
       <SettingsSection
         title="Your tailnet"
         description="Hidden is not a security boundary: a chat you ask can still reach a machine over ssh. To isolate one, use Tailscale's access rules."
@@ -95,7 +107,13 @@ export const MachinesSettings: React.FC = () => {
         ) : (
           <ul aria-label="Machines" className="divide-y divide-neutral-800/80">
             {others.map((machine) => (
-              <MachineRow key={machine.id} machine={machine} pairingOn={pairingOn} />
+              <MachineRow
+                key={machine.id}
+                machine={machine}
+                pairingOn={pairingOn}
+                onServiceLeft={() => setLeftService(machine.name)}
+                onRemovalProblems={setRemovalProblems}
+              />
             ))}
           </ul>
         )}
@@ -109,14 +127,13 @@ export const MachinesSettings: React.FC = () => {
   );
 };
 
-const ProblemNotice: React.FC<{ problem: MachineProblem; tone?: "warn" | "danger" }> = ({ problem, tone = "warn" }) => (
-  <Notice tone={tone} title={problem.message}>
-    {problem.fix && <span className="whitespace-pre-wrap break-words">Fix: {problem.fix}</span>}
-  </Notice>
-);
-
 /** One machine: who may use it on the row; what for, how to reach it and unpairing under it. */
-const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = ({ machine, pairingOn }) => {
+const MachineRow: React.FC<{
+  machine: MachineSummary;
+  pairingOn: boolean;
+  onServiceLeft: () => void;
+  onRemovalProblems: (problems: readonly MachineProblem[]) => void;
+}> = ({ machine, pairingOn, onServiceLeft, onRemovalProblems }) => {
   const api = useAppStore((s) => s.api);
   const { machines } = useMachinesState();
   const wakeVia = wakeSenderName(machine.wake.via, machines);
@@ -144,7 +161,7 @@ const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = ({
     try {
       await action();
     } catch (err) {
-      setError(boxesErrorText(err, fallback));
+      setError(errorText(err, fallback));
     } finally {
       setBusy(null);
     }
@@ -213,8 +230,9 @@ const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = ({
               <Terminal size={12} /> Pair
             </Button>
           )}
-          <SegmentedControl<MachineVisibility>
-            ariaLabel={`Who may use ${machine.name}`}
+          <Segmented<MachineVisibility>
+            wrap
+            label={`Who may use ${machine.name}`}
             value={machine.visibility}
             options={VISIBILITY_OPTIONS.map((option) => ({ value: option.value, label: option.label, title: option.explanation }))}
             onChange={(next) => {
@@ -282,7 +300,7 @@ const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = ({
               />
             ))}
             {tailnetName && <InfoRow label="Tailnet name" mono value={tailnetName} />}
-            {machine.sshAlias && <InfoRow label="Agents reach it with" mono value={`ssh ${machine.sshAlias}`} />}
+            {machine.sshAlias && <InfoRow label="Agents reach it with" mono value={machine.sshCommand ?? `ssh ${machine.sshAlias}`} />}
             {canRestart(machine) && (
               <SettingRow label="Restart" description="Closes the programs open on it.">
                 <Button size="sm" variant="outline" disabled={busy !== null} aria-label={`Restart ${machine.name}`} onClick={() => setConfirmRestart(true)}>
@@ -344,8 +362,8 @@ const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = ({
             "remove",
             async () => {
               const result = await removeMachine(api!, machine.id);
-              if (!result.uninstalled) setNotice("Removed. Run `orq-agent uninstall-service` on the machine to remove its service.");
-              for (const problem of result.problems) setError(`${problem.message}${problem.fix ? ` ${problem.fix}` : ""}`);
+              if (!result.uninstalled) onServiceLeft();
+              onRemovalProblems(result.problems);
             },
             "Could not remove the machine."
           );
@@ -386,7 +404,7 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
       else if (answer.status === "pairing") setStep({ kind: "pairing" });
       else setStep({ kind: "form", problem: answer.problem });
     } catch (err) {
-      setStep({ kind: "form", problem: { code: "pair-bootstrap-failed", machineId: machine.id, message: boxesErrorText(err, "Pairing could not start.") } });
+      setStep({ kind: "form", problem: { code: "pair-bootstrap-failed", machineId: machine.id, message: errorText(err, "Pairing could not start.") } });
     } finally {
       setBusy(false);
     }

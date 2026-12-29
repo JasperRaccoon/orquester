@@ -27,6 +27,8 @@ if (mode === "env") {
 } else if (mode === "exit") {
   if (rest[1]) process.stderr.write(rest[1]);
   process.exit(Number(rest[0]));
+} else if (mode === "signal") {
+  process.kill(process.pid, "SIGHUP");
 } else if (mode === "spew") {
   process.stdout.write("x".repeat(Number(rest[0])));
 } else if (mode === "hang") {
@@ -116,6 +118,14 @@ test("a non-zero exit throws unless the caller allows it", async (t) => {
   });
   assert.equal(allowed.exitCode, 3);
   assert.match(allowed.stderr, /boom/);
+});
+
+test("a git ended by a signal is a failure even when a non-zero exit is allowed", async (t) => {
+  const { script } = await fakeGit(t);
+  await assert.rejects(
+    runnerFor(script).run({ operation: "test", cwd: process.cwd(), args: ["signal"], allowNonZeroExit: true }),
+    GitExitError
+  );
 });
 
 test("a hung child is killed at the deadline", async (t) => {
@@ -212,7 +222,7 @@ test("stdin reaches the child byte for byte", async (t) => {
   assert.equal(result.stdout, Buffer.from(payload, "utf8").toString("hex"));
 });
 
-test("R5 #13: a streaming scanner is never replayed by the retry", async (t) => {
+test("a streaming scanner is never replayed by the retry", async (t) => {
   const { dir, script } = await fakeGit(t);
   const runner = runnerFor(script);
   const counter = join(dir, "attempts-scanner");
@@ -234,7 +244,7 @@ test("R5 #13: a streaming scanner is never replayed by the retry", async (t) => 
   assert.equal(chunks.join(""), "record\0", "the scanner receives one real record, never a replay");
 });
 
-test("Q1 #44: an already-aborted signal never spawns a process", async (t) => {
+test("an already-aborted signal never spawns a process", async (t) => {
   const { dir, script } = await fakeGit(t);
   const trace = join(dir, "aborted-trace.log");
   const runner = runnerFor(script);
@@ -253,7 +263,7 @@ test("Q1 #44: an already-aborted signal never spawns a process", async (t) => {
   await assert.rejects(readFile(trace, "utf8"), /ENOENT/, "nothing ever ran");
 });
 
-test("Q1 #44: an abort mid-run kills the child and reports the abort", async (t) => {
+test("an abort mid-run kills the child and reports the abort", async (t) => {
   const { script } = await fakeGit(t);
   const runner = runnerFor(script);
   const controller = new AbortController();

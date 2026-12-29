@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 import { type WeightedEdge, communities } from "./communities.ts";
+import { prng } from "./test-fakes.ts";
 
 /** Every pair of `nodes`, at `weight`. */
 function clique(nodes: readonly number[], weight: number): WeightedEdge[] {
@@ -53,11 +54,7 @@ test("nodes without a positive edge are alone; no nodes, no communities", async 
 });
 
 test("deterministic: the same graph, its edges in any order, gives the same communities", async () => {
-  let seed = 11;
-  const random = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 2 ** 32;
-  };
+  const random = prng(11);
   // 60 nodes in 6 noisy groups (node i in group i % 6), plus weak links across.
   const edges: WeightedEdge[] = [];
   for (let a = 0; a < 60; a += 1) {

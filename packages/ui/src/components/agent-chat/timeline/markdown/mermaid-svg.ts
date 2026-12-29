@@ -4,7 +4,7 @@
 import DOMPurify from "dompurify";
 
 /**
- * What happens to a diagram's SVG between pele and the page (spec §4).
+ * What happens to a diagram's SVG between pele and the page.
  *
  * Diagram source is untrusted model output. Pele escapes label text, and the
  * chat mounts it with links and images off; this is the second line: strip
@@ -38,8 +38,6 @@ export const KATEX_MATHML_ATTRIBUTES: ReadonlySet<string> = new Set([
 
 const FORBID_ATTR = ["href", "xlink:href", "src", "srcset"];
 
-type Purifier = ReturnType<typeof DOMPurify>;
-
 export interface DiagramSanitizers {
   /** A diagram without math: SVG only; no `<foreignObject>`, no `<style>`. */
   plain(svg: string): Node;
@@ -61,27 +59,20 @@ export interface DiagramSanitizers {
  * text is untouched. Each returns a fragment for pele to mount.
  */
 export function createDiagramSanitizers(win: Window & typeof globalThis): DiagramSanitizers {
-  let purifier: Purifier | null = null;
-  const get = (): Purifier => {
-    if (!purifier) {
-      const created = DOMPurify(win);
-      created.addHook("uponSanitizeAttribute", (_node, data) => {
-        if (data.attrName === "style") data.attrValue = data.attrValue.replace(REMOTE_CSS_URL, "none");
-      });
-      purifier = created;
-    }
-    return purifier;
-  };
+  const purifier = DOMPurify(win);
+  purifier.addHook("uponSanitizeAttribute", (_node, data) => {
+    if (data.attrName === "style") data.attrValue = data.attrValue.replace(REMOTE_CSS_URL, "none");
+  });
   return {
     plain: (svg) =>
-      get().sanitize(svg, {
+      purifier.sanitize(svg, {
         FORBID_ATTR,
         FORBID_TAGS: ["a", "image", "foreignObject", "style", "script"],
         USE_PROFILES: { svg: true, svgFilters: true },
         RETURN_DOM_FRAGMENT: true
       }),
     math: (svg) =>
-      get().sanitize(svg, {
+      purifier.sanitize(svg, {
         ADD_TAGS: ["foreignObject", ...KATEX_MATHML_TAGS],
         ADD_ATTR: (attribute: string, tagName: string) =>
           KATEX_MATHML_TAGS.has(tagName) && KATEX_MATHML_ATTRIBUTES.has(attribute),

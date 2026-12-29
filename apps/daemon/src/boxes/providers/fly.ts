@@ -38,7 +38,8 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { ProviderHttpError, providerRequest } from "./http.ts";
+import { isoTime } from "./gpu-common.ts";
+import { ProviderHttpError, isNotFound, providerDelete, providerRequest } from "./http.ts";
 import {
   FLY_INCLUDED_RAM_GB_PER_VCPU,
   FLY_REGION_PRICE_MULTIPLIERS,
@@ -52,8 +53,6 @@ import {
   BOX_TAG_KEY,
   baseSizeId,
   isManagedName,
-  isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   optionalCredential,
@@ -239,11 +238,7 @@ async function appMachines(credentials: ProviderCredentials, app: string, option
 }
 
 async function deleteApp(credentials: ProviderCredentials, app: string, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${appPath(app)}?force=true`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${appPath(app)}?force=true`, headers(credentials), options);
 }
 
 function gone(detail: string): ProviderInstanceStatus {
@@ -450,7 +445,7 @@ export const flyAdapter: BoxProviderAdapter = {
         ref: machine ? { app: app.name, machineId: machine.id, region: machine.region } : { app: app.name },
         name: app.name,
         boxId: managedBoxId(machine?.config?.metadata?.[BOX_TAG_KEY], app.name),
-        createdAt: isoOrNull(machine?.created_at),
+        createdAt: isoTime(machine?.created_at),
         // An app without a Machine is a create in progress (or one that failed half-way).
         state: machine ? mapState(machine.state) : "pending"
       });

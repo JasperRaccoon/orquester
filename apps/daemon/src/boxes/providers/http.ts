@@ -4,6 +4,7 @@
  * carry the provider's own message — never the request's credentials.
  */
 
+import { headChars } from "@orquester/api";
 import type { ProviderCallOptions } from "../contracts.ts";
 
 export class ProviderHttpError extends Error {
@@ -47,7 +48,7 @@ const MAX_BACKOFF_MS = 20_000;
 
 /** Pull a human message out of the common provider error shapes. */
 export function providerErrorMessage(body: unknown, fallback: string): string {
-  if (typeof body === "string" && body.trim().length > 0) return body.trim().slice(0, 300);
+  if (typeof body === "string" && body.trim().length > 0) return headChars(body.trim(), 300);
   if (typeof body !== "object" || body === null) return fallback;
   const record = body as Record<string, unknown>;
   const candidates: unknown[] = [
@@ -61,7 +62,7 @@ export function providerErrorMessage(body: unknown, fallback: string): string {
     ((record.errors as Record<string, unknown>[] | undefined)?.[0] as Record<string, unknown> | undefined)?.detail
   ];
   for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim().slice(0, 300);
+    if (typeof candidate === "string" && candidate.trim().length > 0) return headChars(candidate.trim(), 300);
   }
   return fallback;
 }
@@ -76,7 +77,8 @@ function retryDelayMs(attempt: number, retryAfter: string | null): number {
   return Math.min(500 * 2 ** attempt, MAX_BACKOFF_MS);
 }
 
-function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+/** Resolves after `ms`; rejects with the signal's reason as soon as it aborts. */
+export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason);
@@ -104,7 +106,6 @@ export async function providerRequest<T = unknown>(
   request: ProviderRequest,
   options: ProviderCallOptions
 ): Promise<ProviderResponse<T>> {
-  const doFetch = fetch;
   const attempts = Math.max(1, request.attempts ?? DEFAULT_ATTEMPTS);
   const headers: Record<string, string> = { Accept: "application/json", ...request.headers };
   let body: string | undefined;
@@ -122,8 +123,11 @@ export async function providerRequest<T = unknown>(
     const timeout = AbortSignal.timeout(request.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     const signal = AbortSignal.any([options.signal, timeout]);
     let response: Response;
+    let text: string;
     try {
-      response = await doFetch(request.url, { method: request.method ?? "GET", headers, body, signal });
+      response = await fetch(request.url, { method: request.method ?? "GET", headers, body, signal });
+      // Inside the try: a connection can also fail after the headers came.
+      text = await response.text();
     } catch (error) {
       if (options.signal.aborted) throw options.signal.reason;
       lastError = new ProviderHttpError(provider, 0, `${provider}: ${(error as Error).message || "network error"}`, null);
@@ -134,7 +138,6 @@ export async function providerRequest<T = unknown>(
       throw lastError;
     }
 
-    const text = await response.text();
     let data: unknown = text;
     if (text.length > 0) {
       try {
@@ -166,9 +169,19 @@ export async function providerRequest<T = unknown>(
   throw lastError;
 }
 
+/** `DELETE` one resource; a 404 is fine: it is gone already. */
+export async function providerDelete(provider: string, url: string, headers: Record<string, string>, options: ProviderCallOptions): Promise<void> {
+  await providerRequest(provider, { method: "DELETE", url, headers, okStatuses: [404] }, options);
+}
+
 /** `ProviderHttpError` with a 401/403: the credentials are wrong or lack permission. */
 export function isAuthError(error: unknown): boolean {
   return error instanceof ProviderHttpError && (error.status === 401 || error.status === 403);
+}
+
+/** `ProviderHttpError` with a 404: the instance (or resource) no longer exists. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ProviderHttpError && error.status === 404;
 }
 
 /** `orq-<boxId>` → boxId; null for names Orquester did not create. */

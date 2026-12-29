@@ -10,6 +10,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 import { z } from "zod";
 
+import { testCaller } from "../mcp/catalog/approval-double.ts";
 import {
   defineTool,
   MUTATING,
@@ -18,13 +19,13 @@ import {
   type CallContext,
   type ScopeClaim,
   type ThreadCaller,
-  type ToolAnnotations,
-  type ToolResultKind
+  type ToolAnnotations
 } from "../mcp/catalog/contract.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
+import { ToolError } from "../mcp/errors.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import type { SessionSecretRequests } from "./contract.ts";
-import { imageResult, jsonResult, ToolError } from "./results.ts";
+import { imageResult } from "./results.ts";
 
 /** A 1×1 transparent PNG. */
 export const TEST_PNG_BASE64 =
@@ -49,7 +50,6 @@ export function testChatTool<Shape extends z.ZodRawShape>(def: {
   description?: string;
   input: Shape;
   annotations?: ToolAnnotations;
-  resultKind?: ToolResultKind;
   secretResultKeys?: readonly string[];
   run(args: z.infer<z.ZodObject<Shape>>, ctx: CallContext): Promise<Record<string, unknown> | CallToolResult>;
 }): AnyOrquesterTool {
@@ -64,7 +64,6 @@ export function testChatTool<Shape extends z.ZodRawShape>(def: {
     tier: annotations.readOnlyHint === true ? "read" : "act",
     scope: async () => NO_CLAIM,
     annotations,
-    resultKind: def.resultKind ?? "json",
     ...(def.secretResultKeys ? { secretResultKeys: def.secretResultKeys } : {}),
     run: def.run
   });
@@ -78,14 +77,14 @@ export const TEST_CHAT_TOOLS: readonly AnyOrquesterTool[] = [
     input: { text: z.string().max(1000) },
     run: async (args, ctx) => {
       const caller = threadOf(ctx);
-      return jsonResult({
+      return {
         text: args.text,
         threadId: caller.threadId,
         projectPath: caller.projectPath,
         cwd: caller.cwd,
         agentId: caller.agentId,
         callId: caller.callId
-      });
+      };
     }
   }),
   testChatTool({
@@ -95,7 +94,7 @@ export const TEST_CHAT_TOOLS: readonly AnyOrquesterTool[] = [
     input: {},
     run: (_args, ctx) =>
       new Promise((resolve) => {
-        const done = () => resolve(jsonResult({ cancelled: true }));
+        const done = () => resolve({ cancelled: true });
         if (ctx.signal.aborted) done();
         else ctx.signal.addEventListener("abort", done, { once: true });
       })
@@ -105,7 +104,6 @@ export const TEST_CHAT_TOOLS: readonly AnyOrquesterTool[] = [
     title: "Pixel",
     description: "Returns a 1×1 PNG and its size.",
     input: {},
-    resultKind: "image",
     run: async () => imageResult({ data: TEST_PNG_BASE64, mimeType: "image/png" }, { width: 1, height: 1 })
   }),
   testChatTool({
@@ -114,7 +112,6 @@ export const TEST_CHAT_TOOLS: readonly AnyOrquesterTool[] = [
     description: "Always fails with a coded error.",
     input: {},
     annotations: MUTATING,
-    resultKind: "text",
     run: async () => {
       throw new ToolError("CONFLICT", "This tool always fails.");
     }
@@ -146,21 +143,16 @@ export function executeTestChatCall(
   ctx: TestCallContext
 ): Promise<CallToolResult> {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
-  const caller: ThreadCaller = {
-    kind: "thread",
+  const caller = testCaller({
     threadId: ctx.threadId,
     title: "",
     projectPath: ctx.projectPath,
-    workspace: "",
     cwd: ctx.cwd,
     agentId: ctx.agentId,
     callId: ctx.callId,
     runtimeMode: "approval-required",
-    planning: false,
-    workflowOwned: false,
-    exchange: null,
     ...(ctx.delivered ? { delivered: ctx.delivered } : {})
-  };
+  });
   return executeToolCall(
     {
       lookup: (name, audience) => (audience === "chat" ? byName.get(name) : undefined),

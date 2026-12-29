@@ -9,6 +9,7 @@ use rt_core::promise::all_settled;
 use rt_core::runtime::run_test;
 use rt_core::time::{set_timeout, sleep};
 use rt_core::{Deferred, Error, Result, spawn};
+use rt_process::dns::{LookupAddress, LookupFunction};
 use rt_process::net;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -150,6 +151,23 @@ fn keep_alive_reuses_connections() {
         global_agent().destroy();
         server.close().await.unwrap();
         log.say("closed");
+    });
+}
+
+/// The agent's `lookup` alone says where a host is: a pinned address is never resolved again.
+#[test]
+fn an_agent_with_a_lookup_connects_where_it_says() {
+    run_test(false, async {
+        let server = create_server(|_, res| res.end_with("here"));
+        listen(&server).await;
+        let lookup: LookupFunction = Rc::new(|host, _| {
+            assert_eq!(host, "pinned.invalid");
+            Box::pin(async { Ok(vec![LookupAddress { address: "127.0.0.1".into(), family: 4 }]) })
+        });
+        let agent = Agent::new(AgentOptions { lookup: Some(lookup), ..Default::default() });
+        let options = RequestOptions { host: Some("pinned.invalid".into()), agent: (&agent).into(), ..at(&server) };
+        assert!(ask(options, None).await.contains("\"text\":\"here\""));
+        server.close().await.unwrap();
     });
 }
 
@@ -369,11 +387,11 @@ fn server_timeouts() {
 #[test]
 fn closing_a_server() {
     scenario("closing a server", |log, _| async move {
-        let late: Rc<RefCell<Option<ServerResponse>>> = Rc::default();
+        let late: Deferred<ServerResponse> = Deferred::new();
         let l = late.clone();
         let server = create_server(move |req, res| {
             if req.url() == "/late" {
-                *l.borrow_mut() = Some(res.clone());
+                l.resolve(res.clone());
             } else {
                 res.end_with("x");
             }
@@ -383,21 +401,30 @@ fn closing_a_server() {
         let own = RequestOptions { agent: (&agent).into(), ..at(&server) };
         log.say(ask(own.clone(), None).await);
         let busy = spawn(ask(path(&own, "/late"), None));
-        while late.borrow().is_none() {
-            sleep(5).await;
-        }
-        let port = server.port();
+        let res = late.promise().await;
+        let (port, accepted) = (server.port(), Deferred::new());
+        let a = accepted.clone();
+        server.on_connection(move |_| {
+            a.resolve(());
+        });
         let fresh = spawn(async move { raw(port, "").await });
-        sleep(20).await;
+        accepted.promise().await;
         let (closing, l) = (server.close(), log.clone());
         let closed = spawn(async move { l.say(format!("closed {}", outcome(closing.await))) });
         log.say(format!("listening {}", server.listening()));
-        let res = late.take().unwrap();
+        let (answered, gone) = (Deferred::new(), Deferred::new());
+        let (a, g) = (answered.clone(), gone.clone());
+        res.socket().unwrap().on_close(move || {
+            g.resolve(());
+        });
+        res.on_finish(move || {
+            a.resolve(());
+        });
         res.end_with("done");
         log.say(busy.await);
-        sleep(20).await;
+        answered.promise().await;
         server.close_idle_connections();
-        sleep(5).await;
+        gone.promise().await;
         log.say(format!("left {}", server.connections()));
         server.close_all_connections();
         fresh.await;

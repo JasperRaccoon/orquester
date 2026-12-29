@@ -61,7 +61,7 @@ export function RosterStateMark({
 }): React.ReactElement {
   if (pulse) return <ActivityPulse size={10} {...(label ? { label } : {})} />;
   if (tone === "ok") return <Check size={13} aria-hidden className="text-neutral-400" />;
-  return <StatusDot tone={tone} size="xs" ping={ping} {...(label ? { label } : {})} />;
+  return <StatusDot tone={tone} ping={ping} {...(label ? { label } : {})} />;
 }
 
 /** What it runs on. Under a name there is room for the words or for these, and the words say more. */
@@ -79,7 +79,6 @@ function MetricParts({ parts }: { parts: readonly string[] }): React.ReactElemen
 export function RosterRowCells({
   mark,
   name,
-  nameClassName,
   tag,
   activity,
   activityClassName,
@@ -91,7 +90,6 @@ export function RosterRowCells({
 }: {
   mark: React.ReactNode;
   name: React.ReactNode;
-  nameClassName?: string;
   /** A short word after the name: a role, a kind. */
   tag?: React.ReactNode;
   activity: React.ReactNode;
@@ -108,7 +106,7 @@ export function RosterRowCells({
     <>
       <span className="col-start-1 row-start-1 flex items-center justify-center">{mark}</span>
       <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5">
-        <span className={cn("min-w-0 truncate text-ui font-medium text-neutral-100", nameClassName)}>{name}</span>
+        <span className="min-w-0 truncate text-ui font-medium text-neutral-100">{name}</span>
         {tag}
       </span>
       <span

@@ -1,67 +1,33 @@
 import { test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ThreadActivityItem, ThreadItem, ThreadSnapshotPayload } from "@orquester/api/agent-chat";
 import type { DaemonResponse } from "../daemon-api.ts";
 import type { ToolError } from "../errors.ts";
-import { busEvent, FakeDaemonApi } from "../testing.ts";
-import { activity, chatSummary, head, message, shellSummary, snapshot, stamp, turn } from "../fixtures.ts";
-import type { CallContext } from "../catalog/contract.ts";
+import { busEvent, sessionHarness as harness, type FakeDaemonApi } from "../testing.ts";
+import { activity, chatSummary, head, message, providers, registry, shellSummary, snapshot, stamp, turn } from "../fixtures.ts";
+import { externalContext as external, type ToolContext } from "../catalog/approval-double.ts";
 import { createSessionTool } from "./messages.ts";
 import { sessionsFamily } from "./sessions.ts";
 import { catalogFamily } from "./catalog.ts";
 
-/** What these tests hand a tool: the daemon API, the call's signal and clock. */
-type ToolContext = Pick<CallContext, "api" | "signal" | "now">;
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const external = (ctx: ToolContext): CallContext => ({ api: ctx.api, signal: ctx.signal, now: ctx.now, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
-/** Spec §11: the six session controls are control_session actions now — the ported tests call the old names through it. */
-const CONTROL_ACTIONS: Readonly<Record<string, string>> = {
-  interrupt_session: "interrupt", stop_task: "stop_task", stop_session: "stop_process", close_session: "close", revert_session: "rewind", compact_session: "compact"
-};
 const tool = (name: string) => {
-  const action = CONTROL_ACTIONS[name];
-  // create_session is the conversation family's (messages.ts); its external path is the pre-catalog tool's, ported.
-  const unified = name === "create_session" ? createSessionTool : sessionsFamily.find((t) => t.name === (action ? "control_session" : name))!;
+  // create_session is the conversation family's (messages.ts).
+  const unified = name === "create_session" ? createSessionTool : sessionsFamily.find((t) => t.name === name)!;
   return {
     input: unified.input,
-    run: (args: Record<string, unknown>, ctx: ToolContext) => unified.run({ ...args, ...(action ? { action } : {}) } as never, external(ctx)) as Promise<Record<string, unknown>>
+    run: (args: Record<string, unknown>, ctx: ToolContext) => unified.run(args as never, external(ctx)) as Promise<Record<string, unknown>>
   };
 };
+const control = (action: string, args: Record<string, unknown>, ctx: ToolContext) => tool("control_session").run({ action, ...args }, ctx);
 /** A catalog-family tool (list_agents) for an external caller. */
 const sessionsFamilyTool = (name: string) => {
   const found = catalogFamily.find((t) => t.name === name)!;
   return { run: (args: Record<string, unknown>, ctx: ToolContext) => found.run(args as never, external(ctx)) as Promise<Record<string, unknown>> };
 };
-const registry = { shells: [], ides: [], fileExplorers: [], browsers: [], agents: [
-  { id: "claude", kind: "agent", name: "Claude Code", bin: ["claude"], enabled: true, installState: "idle", chat: { adapter: "claude" } },
-  { id: "grok", kind: "agent", name: "Grok Build", bin: ["grok"], enabled: false, installState: "idle", chat: { adapter: "grok" } }
-] };
-const providers = { hostInstanceId: "h", providers: [{ id: "claude", refIds: ["claude"], installed: true, version: "2", status: "ready", auth: { status: "authenticated" }, checkedAt: stamp(0), slashCommands: [], skills: [],
-  capabilities: { sessionModelSwitch: "in-session", supportsConversationRollback: true, showPlanModeToggle: true, reportsContextWindow: true, compaction: { type: "slash-command", command: "/compact" } },
-  models: [{ slug: "default", name: "Default", isDefault: true, capabilities: { optionDescriptors: [{ id: "effort", label: "Effort", type: "select", options: [{ id: "medium", label: "Medium", isDefault: true }, { id: "high", label: "High" }] }] } }, { slug: "haiku", name: "Haiku", capabilities: null },
-    // Not the default, and it takes options: an options-only change on it must keep it. (haiku takes none.)
-    { slug: "opus", name: "Opus", capabilities: { optionDescriptors: [{ id: "effort", label: "Effort", type: "select", options: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium", isDefault: true }, { id: "high", label: "High" }] }, { id: "thinking", label: "Thinking", type: "boolean" }] } }] }] };
-const accounts = { accounts: [{ id: "acc-1", agent: "claude", label: "jasperclaude", email: null, plan: null, needsReauth: false, createdAt: stamp(0), importedAt: stamp(0) }, { id: "acc-2", agent: "codex", label: "e@x.io", email: "e@x.io", plan: null, needsReauth: false, createdAt: stamp(0), importedAt: stamp(0) }], defaults: { claude: "acc-1", codex: "acc-2", grok: null } };
-
-async function harness(sessions = [chatSummary(), shellSummary()], snap = snapshot()) {
-  const root = await mkdtemp(join(tmpdir(), "mcp-sess-"));
-  await mkdir(join(root, "acme", "api"), { recursive: true });
-  const api = new FakeDaemonApi(); api.fsRoot = root; api.workspacesDir = root;
-  const projectPath = join(root, "acme", "api");
-  const fix = (s: ReturnType<typeof chatSummary>) => ({ ...s, projectPath, cwd: projectPath });
-  api.on("GET", "/api/sessions", { status: 200, body: sessions.map(fix) })
-    .on("GET", "/api/sessions/c1/thread", { status: 200, body: { kind: "snapshot", thread: { ...snap, head: { ...snap.head, projectPath, cwd: projectPath } } } })
-    .on("GET", "/api/registry", { status: 200, body: registry }).on("GET", "/api/agent/providers", { status: 200, body: providers })
-    .on("GET", "/api/agent-accounts", { status: 200, body: accounts })
-    .on("GET", "/api/sessions/c1/lineage", { status: 200, body: { sessionId: "c1", lineage: null, parent: null, children: [], pendingMerges: [] } });
-  const ctx: ToolContext = { api, signal: new AbortController().signal, now: () => Date.parse("2026-09-22T12:00:00.000Z") };
-  return { api, ctx, projectPath, root, close: () => rm(root, { recursive: true, force: true }) };
-}
 
 /** The body of the latest `POST /api/sessions`. */
 function lastCreate(api: FakeDaemonApi): Record<string, unknown> & { chat: Record<string, unknown> } {
@@ -136,7 +102,7 @@ const PROFILES = { profiles: [
   { id: "prof-2", name: "Ops", description: "", revision: "1", preparation: [{ agent: "claude", state: "failed", reason: "The MCP server \"pager\" has no command.", updatedAt: stamp(0) }] }
 ], errors: [] };
 
-test("create_session profile (Agent Profiles §5.5): by id or case-insensitive name, sent as profileId on an unattended launch; omitted = Global", async (t) => {
+test("create_session profile: by id or case-insensitive name, sent as profileId on an unattended launch; omitted = Global", async (t) => {
   const h = await harness(); t.after(h.close);
   h.api.on("GET", "/api/session-profiles", { status: 200, body: PROFILES });
   h.api.on("POST", "/api/sessions", ({ body }) => ({ status: 200, body: chatSummary({ id: "c1", profileId: (body as { profileId?: string }).profileId ?? null }) }));
@@ -376,7 +342,7 @@ test("update_session: a summary still saying continuing after the goal was pause
 });
 
 test("update_session: a goal an Orquester update holds refuses the switch before anything is written", async (t) => {
-  // Goals §5.7: the host reports a held goal `paused` and continuing, and refuses the switch itself.
+  // Goals: the host reports a held goal `paused` and continuing, and refuses the switch itself.
   const held = await harness([chatSummary(summaryGoal("paused", true))], snapshot(threadGoal("paused"))); t.after(held.close);
   held.api.on("PUT", "/api/sessions/c1", { status: 200, body: chatSummary({ title: "Renamed" }) }).on("POST", "/api/sessions/c1/account", { status: 200, body: { seq: 12 } });
   for (const args of [{ accountId: "acc-1" }, { title: "Renamed", accountId: "acc-1" }]) {
@@ -402,56 +368,56 @@ test("interrupt_session names the running turn, and with none stops the backgrou
   const three = [turn(), turn({ turnId: "t2", turnCount: 2, requestedAt: stamp(2), startedAt: stamp(2), completedAt: stamp(3) }), turn({ turnId: "t3", turnCount: 3, requestedAt: stamp(4), startedAt: stamp(4), completedAt: null, state: "running" })];
   const h = await harness([running, shellSummary()], snapshot({ head: head({ session: { status: "running", activeTurnId: "t3" }, turnCount: 3 }), turns: three })); t.after(h.close);
   for (const name of ["interrupt", "session/stop"]) h.api.on("POST", `/api/sessions/c1/${name}`, { status: 200, body: { seq: 7 } });
-  const i = await tool("interrupt_session").run({ sessionId: "c1" }, h.ctx);
+  const i = await control("interrupt", { sessionId: "c1" }, h.ctx);
   assert.equal(i.seq, 7);
   assert.deepEqual(commandBodies(h.api, "interrupt"), [{ turnId: "t3" }]);
-  const stopped = await tool("stop_session").run({ sessionId: "c1" }, h.ctx);
+  const stopped = await control("stop_process", { sessionId: "c1" }, h.ctx);
   assert.equal(stopped.seq, 7);
   assert.deepEqual(commandBodies(h.api, "session/stop"), [{}]);
   const idle = await harness([chatSummary()], snapshot({ head: head({ turnCount: 3 }), turns: three.map((x) => ({ ...x, state: "completed" as const, completedAt: stamp(5) })) })); t.after(idle.close);
   idle.api.on("POST", "/api/sessions/c1/interrupt", { status: 200, body: { seq: 9 } });
-  await tool("interrupt_session").run({ sessionId: "c1" }, idle.ctx);
+  await control("interrupt", { sessionId: "c1" }, idle.ctx);
   assert.deepEqual(commandBodies(idle.api, "interrupt"), [{}], "no running turn → stop background work");
 });
 
 test("stop_task posts task/stop with the task id, and passes the host's refusal through", async (t) => {
   const h = await harness(); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/task/stop", { status: 200, body: { seq: 11 } });
-  const stopped = await tool("stop_task").run({ sessionId: "c1", taskId: "wvg2ao9ra" }, h.ctx);
+  const stopped = await control("stop_task", { sessionId: "c1", taskId: "wvg2ao9ra" }, h.ctx);
   assert.equal(stopped.seq, 11);
   assert.deepEqual(commandBodies(h.api, "task/stop"), [{ taskId: "wvg2ao9ra" }]);
   h.api.on("POST", "/api/sessions/c1/task/stop", { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "A workflow's agents cannot be stopped one by one. Stop the whole workflow instead." } } });
-  await assert.rejects(tool("stop_task").run({ sessionId: "c1", taskId: "wvg2ao9ra:wf:1" }, h.ctx),
+  await assert.rejects(control("stop_task", { sessionId: "c1", taskId: "wvg2ao9ra:wf:1" }, h.ctx),
     (e: { code: string }) => e.code === "COMMAND_REJECTED");
   const posts = h.api.calls.filter((c) => c.method === "POST").length;
-  await assert.rejects(tool("stop_task").run({ sessionId: "t1", taskId: "x" }, h.ctx), (e: { code: string }) => e.code === "NOT_A_CHAT_SESSION");
+  await assert.rejects(control("stop_task", { sessionId: "t1", taskId: "x" }, h.ctx), (e: { code: string }) => e.code === "NOT_A_CHAT_SESSION");
   assert.equal(h.api.calls.filter((c) => c.method === "POST").length, posts, "a terminal tab is refused before anything is sent");
 });
 
 test("close_session sends the DELETE for the tab it names, chat or terminal, and refuses an unknown id without sending one", async (t) => {
   const h = await harness(); t.after(h.close);
   h.api.on("DELETE", "/api/sessions/c1", { status: 204, body: null }).on("DELETE", "/api/sessions/t1", { status: 204, body: null });
-  assert.deepEqual(await tool("close_session").run({ sessionId: "t1" }, h.ctx), { closed: true, sessionId: "t1" });
-  assert.deepEqual(await tool("close_session").run({ sessionId: "c1" }, h.ctx), { closed: true, sessionId: "c1" });
+  assert.deepEqual(await control("close", { sessionId: "t1" }, h.ctx), { closed: true, sessionId: "t1" });
+  assert.deepEqual(await control("close", { sessionId: "c1" }, h.ctx), { closed: true, sessionId: "c1" });
   assert.deepEqual(h.api.calls.filter((c) => c.method === "DELETE").map((c) => c.path), ["/api/sessions/t1", "/api/sessions/c1"]);
-  await assert.rejects(tool("close_session").run({ sessionId: "zz" }, h.ctx), (e: { code: string }) => e.code === "SESSION_NOT_FOUND");
+  await assert.rejects(control("close", { sessionId: "zz" }, h.ctx), (e: { code: string }) => e.code === "SESSION_NOT_FOUND");
   assert.equal(h.api.calls.filter((c) => c.method === "DELETE").length, 2, "no DELETE for an unknown id");
   // A DELETE the daemon refuses is its answer, never a { closed: true }.
   h.api.on("DELETE", "/api/sessions/c1", { status: 409, body: { code: "SESSION_BUSY", message: "The tab is being moved." } });
-  await assert.rejects(tool("close_session").run({ sessionId: "c1" }, h.ctx), (e: { code: string; message: string }) => e.code === "SESSION_BUSY" && e.message === "The tab is being moved.");
+  await assert.rejects(control("close", { sessionId: "c1" }, h.ctx), (e: { code: string; message: string }) => e.code === "SESSION_BUSY" && e.message === "The tab is being moved.");
 });
 
 test("compact_session posts exactly the compact command, returns its seq with the session, and passes a host refusal through", async (t) => {
   const h = await harness(); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/compact", { status: 200, body: { seq: 12 } });
-  const r = await tool("compact_session").run({ sessionId: "c1" }, h.ctx);
+  const r = await control("compact", { sessionId: "c1" }, h.ctx);
   assert.equal(r.seq, 12);
   assert.equal((r.session as { id: string }).id, "c1");
   assert.deepEqual(h.api.calls.filter((c) => c.method === "POST").map((c) => c.path), ["/api/sessions/c1/compact"]);
   assert.deepEqual(commandBodies(h.api, "compact"), [{}]);
-  await assert.rejects(tool("compact_session").run({ sessionId: "t1" }, h.ctx), (e: { code: string }) => e.code === "NOT_A_CHAT_SESSION");
+  await assert.rejects(control("compact", { sessionId: "t1" }, h.ctx), (e: { code: string }) => e.code === "NOT_A_CHAT_SESSION");
   h.api.on("POST", "/api/sessions/c1/compact", { status: 409, body: { error: { code: "COMPACTION_UNAVAILABLE", message: "A turn is running." } } });
-  await assert.rejects(tool("compact_session").run({ sessionId: "c1" }, h.ctx), (e: { code: string; message: string }) => e.code === "COMPACTION_UNAVAILABLE" && e.message === "A turn is running.");
+  await assert.rejects(control("compact", { sessionId: "c1" }, h.ctx), (e: { code: string; message: string }) => e.code === "COMPACTION_UNAVAILABLE" && e.message === "A turn is running.");
 });
 
 /** Three settled turns, each opened by its own user message: the thread a rewind starts from. */
@@ -504,7 +470,7 @@ test("revert_session returns the settled turn count and accepted command receipt
   const before = threeTurns();
   const h = await harness([chatSummary()], before); t.after(h.close);
   revertHost(h, before, () => rewound(before, 1));
-  const result = await tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx);
+  const result = await control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx);
   assert.equal(result.seq, 8);
   assert.equal((result.session as { chat: { turnCount: number } }).chat.turnCount, 1);
   assert.deepEqual(commandBodies(h.api, "revert"), [{ targetTurnCount: 1 }]);
@@ -519,7 +485,7 @@ test("revert_session does not lose a session event delivered during its read", a
     h.api.emit(busEvent("session.updated", { id: "c1" }));
     return before;
   });
-  const result = await tool("revert_session").run({ sessionId: "c1", keepTurns: 0 }, h.ctx);
+  const result = await control("rewind", { sessionId: "c1", keepTurns: 0 }, h.ctx);
   assert.equal((result.session as { chat: { turnCount: number } }).chat.turnCount, 0);
 });
 
@@ -530,7 +496,7 @@ test("revert_session ignores stale failure rows and reports a new adapter refusa
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const refusal = activity("checkpoint.revert.failed", { detail: "Cannot rewind: turn t2 is not in the transcript.", turnCount: 1 }, { tone: "error", turnId: "t3" });
   const host = revertHost(h, before, (read) => read > 1 ? { ...before, items: [...before.items, refusal] } : before);
-  const result = tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx);
+  const result = control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx);
   const rejected = assert.rejects(result, (error: ToolError) => {
     assert.equal(error.code, "COMMAND_REJECTED");
     assert.deepEqual(error.detail, { seq: 8, activityId: refusal.id, reason: "Cannot rewind: turn t2 is not in the transcript." });
@@ -547,7 +513,7 @@ test("revert_session reaches its ten-second deadline without reposting the comma
   const h = await harness([chatSummary()], before); t.after(h.close);
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const host = revertHost(h, before, () => before);
-  const result = tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, { ...h.ctx, now: () => Date.now() });
+  const result = control("rewind", { sessionId: "c1", keepTurns: 1 }, { ...h.ctx, now: () => Date.now() });
   const rejected = assert.rejects(result, (error: ToolError) => {
     assert.equal(error.code, "SESSION_BUSY");
     assert.deepEqual(error.detail, { seq: 8 });
@@ -566,7 +532,7 @@ test("revert_session wakes on a session update while the clock is held", async (
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let landed = false;
   const host = revertHost(h, before, () => landed ? rewound(before, 1) : before);
-  const result = tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx);
+  const result = control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx);
   await host.firstRead;
   await nextTurn();
   landed = true;
@@ -582,7 +548,7 @@ test("revert_session aborts a paused wait without another daemon read", async (t
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const host = revertHost(h, before, () => before);
   const ctrl = new AbortController();
-  const result = tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, { ...h.ctx, signal: ctrl.signal });
+  const result = control("rewind", { sessionId: "c1", keepTurns: 1 }, { ...h.ctx, signal: ctrl.signal });
   const rejected = assert.rejects(result, (error: ToolError) => {
     assert.equal(error.code, "SESSION_BUSY");
     assert.deepEqual(error.detail, { seq: 8 });
@@ -601,7 +567,7 @@ test("revert_session reports a session closed during its wait with the receipt",
   const h = await harness([chatSummary()], before); t.after(h.close);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const host = revertHost(h, before, () => before);
-  const result = tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx);
+  const result = control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx);
   const rejected = assert.rejects(result, (error: ToolError) => {
     assert.equal(error.code, "SESSION_NOT_FOUND");
     assert.deepEqual(error.detail, { seq: 8 });
@@ -619,7 +585,7 @@ test("revert_session: a failure after the POST keeps its code and message and ga
   const unavailable = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "The agent host is restarting.", detail: { retryAfterMs: 500, seq: 99 } } } };
   // The wait's own thread read fails.
   revertHost(h, before, () => unavailable);
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx), (e: ToolError) => {
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx), (e: ToolError) => {
     assert.equal(e.code, "HOST_UNAVAILABLE");
     assert.equal(e.message, "The agent host is restarting.");
     assert.deepEqual(e.detail, { retryAfterMs: 500, seq: 8 }, "merged into the host's detail; the command's seq wins");
@@ -627,11 +593,11 @@ test("revert_session: a failure after the POST keeps its code and message and ga
   });
   // The rewind landed; reading the detail after it fails.
   revertHost(h, before, (read) => (read === 1 ? rewound(before, 1) : unavailable));
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx), (e: ToolError) => e.code === "HOST_UNAVAILABLE" && (e.detail as { seq: number }).seq === 8);
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx), (e: ToolError) => e.code === "HOST_UNAVAILABLE" && (e.detail as { seq: number }).seq === 8);
   // A thrown failure keeps its safe INTERNAL message (logged, never echoed), and the seq still rides it.
   t.mock.method(console, "error", () => {});
   revertHost(h, before, () => { throw new Error("socket hang up /var/lib/orquester/daemon/agent-host.sock"); });
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx), (e: ToolError) => {
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx), (e: ToolError) => {
     assert.equal(e.code, "INTERNAL");
     assert.ok(!e.message.includes("agent-host.sock"));
     assert.deepEqual(e.detail, { seq: 8 });
@@ -645,12 +611,12 @@ test("revert_session refuses up front a target before the last settled compactio
   const h = await harness([chatSummary()], threeTurns()); t.after(h.close);
   const refused = async (items: ThreadItem[], keepTurns: number) => {
     revertHost(h, threeTurns({ items }), () => assert.fail("nothing is posted"));
-    await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns }, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT");
+    await assert.rejects(control("rewind", { sessionId: "c1", keepTurns }, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT");
   };
   const allowed = async (items: ThreadItem[], keepTurns: number) => {
     const before = threeTurns({ items });
     revertHost(h, before, () => rewound(before, keepTurns));
-    await tool("revert_session").run({ sessionId: "c1", keepTurns }, h.ctx);
+    await control("rewind", { sessionId: "c1", keepTurns }, h.ctx);
   };
   // A settled marker between turns 1 and 2: the agent remembers nothing before turn 2, so turn 1 must be kept.
   const settled = [...rows.slice(0, 2), marker({ state: "compacted", beforeTokens: 9_000, afterTokens: 900 }), ...rows.slice(2)];
@@ -670,41 +636,41 @@ test("revert_session places a turn with no user message by its first row, and on
   const noPrompt = (snap: ThreadSnapshotPayload): ThreadSnapshotPayload => ({ ...snap, turns: snap.turns.map((x) => (x.turnId === "t2" ? { ...x, userMessageId: undefined } : x)) });
   const placed = noPrompt(threeTurns({ items: [...rows.slice(0, 2), marker, ...rows.slice(3)] }));
   revertHost(h, placed, () => rewound(placed, 1));
-  await tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx);
+  await control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx);
   // Turn 2 has no row left at all — retention evicted its rows, never the marker nor the turn record (started at
   // stamp 20) — so its start places it: after a marker stamped before it, a cut there is allowed…
   const early = { ...marker, createdAt: stamp(15), updatedAt: stamp(15) };
   const aged = threeTurns({ items: [...rows.slice(0, 2), early, ...rows.slice(4)] });
   revertHost(h, aged, () => rewound(aged, 1));
-  await tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx);
+  await control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx);
   // …and before one stamped after it, a cut there is refused.
   const late = { ...marker, createdAt: stamp(25), updatedAt: stamp(25) };
   const unplaced = threeTurns({ items: [...rows.slice(0, 2), late, ...rows.slice(4)] });
   revertHost(h, unplaced, () => assert.fail("nothing is posted"));
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT");
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 1 }, h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT");
   assert.deepEqual(commandBodies(h.api, "revert"), [{ targetTurnCount: 1 }, { targetTurnCount: 1 }]);
 });
 
 test("revert_session refuses while a request is open (PENDING_REQUEST, like send_message), a turn is active (SESSION_BUSY), rollback is missing or the count is out of range", async (t) => {
   const question = { requestId: "q3", createdAt: stamp(41), dismissible: true, responseMode: "message" as const, questions: [{ id: "x", header: "H", question: "X?", options: [], multiSelect: false, allowCustomAnswer: true }] };
   const pending = await harness([chatSummary({ hasPendingApprovals: true, hasPendingUserInput: true })], threeTurns({ pending: { approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(40) }], userInputs: [question] } })); t.after(pending.close);
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, pending.ctx), (e: { code: string; message: string; detail: unknown }) => {
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 1 }, pending.ctx), (e: { code: string; message: string; detail: unknown }) => {
     assert.equal(e.code, "PENDING_REQUEST");
     assert.deepEqual(e.detail, { approvals: ["r1"], questions: ["q3"] });
     return true;
   });
   // A message-mode question outlives its turn: open on an idle session, it still refuses.
   const async_ = await harness([chatSummary({ hasPendingUserInput: true })], threeTurns({ pending: { approvals: [], userInputs: [question] } })); t.after(async_.close);
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 0 }, async_.ctx), (e: { code: string }) => e.code === "PENDING_REQUEST");
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 0 }, async_.ctx), (e: { code: string }) => e.code === "PENDING_REQUEST");
   const running = chatSummary({ chatSessionStatus: "running", latestTurn: { turnId: "t3", state: "running", startedAt: stamp(30), completedAt: null } });
   const busy = await harness([running], threeTurns()); t.after(busy.close);
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 1 }, busy.ctx), (e: { code: string; message: string }) => e.code === "SESSION_BUSY");
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 1 }, busy.ctx), (e: { code: string; message: string }) => e.code === "SESSION_BUSY");
   const idle = await harness([chatSummary()], threeTurns()); t.after(idle.close);
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 3 }, idle.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT");
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 3 }, idle.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT");
   const grok = await harness([chatSummary({ refId: "grok" })]); t.after(grok.close);
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 0 }, grok.ctx), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 0 }, grok.ctx), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
   const fresh = await harness([chatSummary({ latestTurn: null })], snapshot({ head: head({ turnCount: 0 }), turns: [] })); t.after(fresh.close);
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 0 }, fresh.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT");
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 0 }, fresh.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT");
   for (const h of [pending, async_, busy, idle, grok, fresh]) assert.ok(!h.api.calls.some((c) => c.method === "POST"), "nothing was posted");
 });
 
@@ -712,10 +678,10 @@ test("interrupt_session and the busy gates read the thread head, not only the (l
   // The summary still says "ready"; the head just read says a turn is running.
   const h = await harness([chatSummary()], snapshot({ head: head({ session: { status: "running", activeTurnId: "t2" } }) })); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/interrupt", { status: 200, body: { seq: 3 } });
-  await tool("interrupt_session").run({ sessionId: "c1" }, h.ctx);
+  await control("interrupt", { sessionId: "c1" }, h.ctx);
   assert.equal((h.api.calls.find((c) => c.path === "/api/sessions/c1/interrupt")!.body as { turnId?: string }).turnId, "t2");
   await assert.rejects(tool("update_session").run({ sessionId: "c1", runtimeMode: "auto", force: false }, h.ctx), (e: { code: string }) => e.code === "SESSION_BUSY");
-  await assert.rejects(tool("revert_session").run({ sessionId: "c1", keepTurns: 0 }, h.ctx), (e: { code: string }) => e.code === "SESSION_BUSY");
+  await assert.rejects(control("rewind", { sessionId: "c1", keepTurns: 0 }, h.ctx), (e: { code: string }) => e.code === "SESSION_BUSY");
 });
 
 test("get_turn_diff defaults to the latest checkpointed turn, includes the checkpoint files and bounds the diff to the result budget", async (t) => {
@@ -796,7 +762,7 @@ test("get_turn_diff bounds a huge file list too: the head that fits, filesTrunca
 
 });
 
-test("spec §11: get_session_lineage is get_session's lineage and pending deliveries", async (t) => {
+test("get_session_lineage is get_session's lineage and pending deliveries", async (t) => {
   const h = await harness([chatSummary({ lineage: { parentThreadId: "p1", relation: "fork", createdAt: stamp(0) } }), shellSummary()]); t.after(h.close);
   const merge = { mergeId: "m1", parentSessionId: "p1", childSessionId: "c1", queuedAt: stamp(1), state: "queued", preview: "found it", attempts: 0 };
   h.api.on("GET", "/api/sessions/c1/lineage", { status: 200, body: { sessionId: "c1", lineage: { parentThreadId: "p1", relation: "fork", createdAt: stamp(0) }, parent: { sessionId: "p1", title: "Parent", exists: true }, children: [], pendingMerges: [merge] } });

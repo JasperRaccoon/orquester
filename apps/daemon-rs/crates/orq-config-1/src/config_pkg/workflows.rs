@@ -9,6 +9,7 @@
 //! Any change to an existing field's TYPE or MEANING must bump the file `version`: an older build passes a new field
 //! through, but would serve and rewrite a changed one wrongly. Configs check SHAPE; editor limits are enforced on write by
 //! `validate_workflow` (`@orquester/api`), never on read.
+use super::records::{iso_datetime, read_record_store, repo_key_string};
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
 use rt::serde_ext::lenient;
@@ -20,7 +21,7 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::ops::Deref;
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, Schema, z};
+use zod::{Schema, z};
 
 type Map = JsonMap<String, Value>;
 
@@ -34,10 +35,6 @@ fn hhmm() -> Schema {
 /// stripped a newer build's fields would erase them for good on a rollback.
 fn loose_object<const N: usize>(shape: [(&str, Schema); N]) -> Schema {
     z::object(shape).passthrough()
-}
-
-fn iso_datetime() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
 }
 
 /// Block and connection ids: keys of the run's per-block state and of pinned outputs, so never an `Object.prototype` name.
@@ -715,7 +712,7 @@ zod::schema! {
 
     /// Keyed `<workflowId>:<nodeId>`; the poller owns the shape of `seen`.
     pub static GIT_TRIGGER_CURSOR_SCHEMA = loose_object([
-        ("repoKey", z::string()),
+        ("repoKey", repo_key_string()),
         ("eventKey", z::string()),
         ("baselined", z::boolean().default(false)),
         ("seen", z::record(z::string(), z::string()).default(json!({}))),
@@ -734,9 +731,6 @@ zod::schema! {
     ]);
 
     pub static WORKFLOW_SECRET_ENTRY_SCHEMA = loose_object([("value", z::string()), ("updatedAt", iso_datetime())]);
-
-    static WORKFLOWS_OUTER_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("workflows", z::array(z::unknown()).default(json!([])))]);
 
     static ETAG_SCHEMA = z::object([("etag", z::string()), ("body", z::unknown())]);
 
@@ -1609,8 +1603,6 @@ pub trait WorkflowConfigOf: Sized {
     const TYPE: WorkflowNodeType;
     /// The config, when the block is of this type.
     fn of(config: &WorkflowNodeConfig) -> Option<&Self>;
-    /// The config, when the block is of this type.
-    fn of_mut(config: &mut WorkflowNodeConfig) -> Option<&mut Self>;
 }
 macro_rules! node_configs {
     ($($variant:ident($config:ty)),* $(,)?) => {
@@ -1618,9 +1610,6 @@ macro_rules! node_configs {
             impl WorkflowConfigOf for $config {
                 const TYPE: WorkflowNodeType = WorkflowNodeType::$variant;
                 fn of(config: &WorkflowNodeConfig) -> Option<&Self> {
-                    if let WorkflowNodeConfig::$variant(config) = config { Some(config) } else { None }
-                }
-                fn of_mut(config: &mut WorkflowNodeConfig) -> Option<&mut Self> {
                     if let WorkflowNodeConfig::$variant(config) = config { Some(config) } else { None }
                 }
             }
@@ -2012,24 +2001,9 @@ pub struct WorkflowsFile {
 /// A record that fails its schema is set aside in `rejected` and the rest load. A bad OUTER shape (a version other than 1
 /// included) is an error, which the daemon reads as "not mine to rewrite": the file is moved aside, never overwritten.
 pub fn parse_workflows_file(raw: &Value) -> rt::Result<WorkflowsFile> {
-    let mut outer = WORKFLOWS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| {
-        let issue = error.first();
-        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(|| "the file".into(), |issue| issue.path_join("."));
-        let message = issue.map_or("invalid", |issue| &issue.message);
-        Error::new(format!("Not a version-1 workflows file ({place}: {message})"))
-    })?;
-    let mut workflows = vec![];
-    let mut rejected = vec![];
     let mut ids = HashSet::new();
-    for entry in outer["workflows"].as_array_mut().map(std::mem::take).unwrap_or_default() {
-        match WORKFLOW_RECORD_SCHEMA.safe_parse_as::<WorkflowRecord>(&entry) {
-            Ok(workflow) if ids.insert(workflow.id.clone()) => workflows.push(workflow),
-            _ => rejected.push(entry),
-        }
-    }
-    let known = |key: &str| matches!(key, "version" | "workflows");
-    let entries = raw.as_object().into_iter().flatten();
-    let extra = entries.filter(|(key, _)| !known(key)).map(|(key, value)| (key.clone(), value.clone())).collect();
+    let (workflows, rejected, extra) =
+        read_record_store(raw, "workflows", "workflows", &WORKFLOW_RECORD_SCHEMA, |workflow: &WorkflowRecord| ids.insert(workflow.id.clone()))?;
     Ok(WorkflowsFile { version: 1, workflows, rejected, extra })
 }
 
@@ -2172,20 +2146,20 @@ pub struct WorkflowSecretsFile {
     /// workflowId -> name -> entry; a workflow's own secret shadows a global one.
     pub workflows: IndexMap<String, IndexMap<String, WorkflowSecretEntry>>,
     /// Unknown top-level keys, written back VERBATIM on every save (a rollback never loses a newer build's secrets).
-    pub extra: Option<Map>,
+    pub extra: Map,
     /// Per scope, the entries whose name or shape this build does not accept, written back VERBATIM; a scope that is not
     /// an object whole.
-    pub rejected: Option<WorkflowSecretsRejected>,
+    pub rejected: WorkflowSecretsRejected,
 }
 
-/// An empty version-1 file, `extra` and `rejected` set.
+/// An empty version-1 file.
 pub fn create_default_workflow_secrets_file() -> WorkflowSecretsFile {
     WorkflowSecretsFile {
         version: 1,
         global: null_proto_record(),
         workflows: null_proto_record(),
-        extra: Some(Map::new()),
-        rejected: Some(WorkflowSecretsRejected::default()),
+        extra: Map::new(),
+        rejected: WorkflowSecretsRejected::default(),
     }
 }
 
@@ -2237,7 +2211,7 @@ pub fn parse_workflow_secrets_file(raw: &Value) -> rt::Result<WorkflowSecretsFil
     }
     let known = |key: &str| matches!(key, "version" | "global" | "workflows");
     let extra = top.iter().filter(|(key, _)| !known(key)).map(|(key, value)| (key.clone(), value.clone())).collect();
-    Ok(WorkflowSecretsFile { version: 1, global, workflows, extra: Some(extra), rejected: Some(rejected) })
+    Ok(WorkflowSecretsFile { version: 1, global, workflows, extra, rejected })
 }
 
 /// The file as written: the accepted entries over what this build could not read, verbatim.
@@ -2247,7 +2221,7 @@ pub fn serialize_workflow_secrets_file(file: &WorkflowSecretsFile) -> Map {
         json::order_keys(&mut aside);
         Value::Object(aside)
     };
-    let rejected = file.rejected.clone().unwrap_or_default();
+    let rejected = file.rejected.clone();
     let global = over(rejected.global, &file.global);
     let mut workflows = rejected.workflows;
     for (id, scope) in &file.workflows {
@@ -2255,7 +2229,7 @@ pub fn serialize_workflow_secrets_file(file: &WorkflowSecretsFile) -> Map {
         workflows.insert(id.clone(), over(aside, scope));
     }
     json::order_keys(&mut workflows);
-    let mut out = file.extra.clone().unwrap_or_default();
+    let mut out = file.extra.clone();
     out.extend([("version".to_string(), 1.into()), ("global".to_string(), global), ("workflows".to_string(), workflows.into())]);
     json::order_keys(&mut out);
     out

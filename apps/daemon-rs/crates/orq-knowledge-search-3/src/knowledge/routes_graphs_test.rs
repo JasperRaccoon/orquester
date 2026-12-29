@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/routes-graphs.test.ts
 //!
-//! The graph file routes (export/import spec): they are the user's, the upload is a raw body the route streams to the scratch path it was given and
+//! The graph file routes: they are the user's, the upload is a raw body the route streams to the scratch path it was given and
 //! removes, and an export's scratch file is gone once it is sent. The files themselves are `transfer/graph_file_test.rs`'s; the whole trip between two
 //! servers is the end-to-end tools test's.
 use super::search::test_fakes::silent_logger;

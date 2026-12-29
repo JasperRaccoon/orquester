@@ -1,15 +1,14 @@
 /**
- * The agent-profile family (unified MCP design 2026-10-15 §4 rows 38–39, §4.1, §7): the ported
- * external tests (now `get_agent_profile` / `edit_agent_profile`, run through the executor as an
- * external caller: full trust, no card) and the chat cases — batch validation before the card,
- * secret values only from the card, flagged values, daemon-pointing warnings, preview completeness
- * per item kind, pins and `PREVIEW_STALE`.
+ * `get_agent_profile` / `edit_agent_profile` through the executor: external
+ * callers (full trust, no card), then chat callers: batch validation before the
+ * card, secret values only from the card, flagged values, daemon-pointing warnings,
+ * preview completeness per item kind, pins and `PREVIEW_STALE`.
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AgentProfileAgentId, AgentProfileSnapshot, ApprovalPreviewSection, ProfileItem, ProfileItemKind } from "@orquester/api";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ApprovalRequest, ThreadCaller } from "../catalog/contract.ts";
 import { ToolError } from "../errors.ts";
 import { executeToolCall } from "../executor.ts";
@@ -41,16 +40,14 @@ function unwrap(result: Awaited<ReturnType<typeof executeToolCall>>): Record<str
   return structured;
 }
 
-/** An external caller: full trust, no card (the pre-catalog behaviour). */
+/** An external caller: full trust, no card. */
 async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return unwrap(await executeToolCall({ approvals: null }, { name, arguments: args }, { caller: { kind: "external" }, api, signal: new AbortController().signal }));
 }
 const edit = (api: FakeDaemonApi, agent: string, ...changes: Record<string, unknown>[]) => call(api, "edit_agent_profile", { agent, changes });
 
-function thread(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return { kind: "thread", threadId: "t1", title: "Chat", projectPath: "", workspace: "", cwd: "/tmp", agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over };
-}
+const thread = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: "t1", title: "Chat", cwd: "/tmp", runtimeMode: "full-access", ...over });
 /** A chat caller and an approval port double. */
 async function chat(api: FakeDaemonApi, port: FakeApprovalPort, args: Record<string, unknown>, over: Partial<ThreadCaller> = {}) {
   return unwrap(await executeToolCall(
@@ -77,7 +74,7 @@ function noSecret(value: unknown, secret = SECRET) { assert.ok(!JSON.stringify(v
 const sectionsOf = (card: ApprovalRequest, kind: ApprovalPreviewSection["kind"]) => card.sections.filter((section) => section.kind === kind) as any[];
 
 // ---------------------------------------------------------------------------
-// get_agent_profile (ported reads)
+// get_agent_profile
 // ---------------------------------------------------------------------------
 
 test("get_agent_profile {}: every CLI's summary; mode arguments without agent are refused", async () => {
@@ -211,7 +208,7 @@ test("get_agent_profile {agent, instructions}: Unicode pages reassemble; {agent,
 });
 
 // ---------------------------------------------------------------------------
-// edit_agent_profile (ported writes, external callers)
+// edit_agent_profile (external callers)
 // ---------------------------------------------------------------------------
 
 test("edit_agent_profile: ambiguous, unsupported and malformed batches fail before any daemon request", async () => {
@@ -275,6 +272,37 @@ test("edit_agent_profile update: keep, replace, remove and add secrets without r
   await edit(api, "claude", { action: "update", id: "mcp:jira", mcp: { name: "jira-cloud", transport: "http", url: "https://jira.example/mcp", headers: { Authorization: SECRET } } });
   assert.deepEqual(request(api, "PUT", mcpPath).body, { revision: "item-r1", draft: { kind: "mcp", mcp: {
     name: "jira-cloud", transport: "http", url: "https://jira.example/mcp", headers: [{ key: "Authorization", value: SECRET }], advanced: { timeout: 60000 } } } });
+});
+
+test("edit_agent_profile update: fields the server's transport does not take are refused unless transport switches it", async () => {
+  const remote = { kind: "mcp", item: item("mcp", "jira"), mcp: { name: "jira", transport: "http", url: "https://jira.example/mcp" } };
+  for (const [detail, mcp] of [
+    [mcpDetail, { url: "https://jira.example/mcp", headers: { Authorization: "x" } }],
+    [remote, { command: "npx", args: ["jira"], env: { TOKEN: "x" } }]
+  ] as const) {
+    const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("mcp", "jira")]))).on("GET", mcpPath, reply(detail)).on("PUT", mcpPath, reply(mutation));
+    const change = { action: "update", id: "mcp:jira", mcp };
+    const refused = await rejects(edit(api, "claude", change), "INVALID_ARGUMENT");
+    assert.match(refused.message, /Pass mcp\.transport to switch the server/);
+    const port = new FakeApprovalPort();
+    await rejects(chat(api, port, { agent: "claude", changes: [change] }), "INVALID_ARGUMENT");
+    assert.equal(port.cards.length, 0);
+    assert.deepEqual(writes(api), []);
+  }
+});
+
+test("edit_agent_profile update: a switch between stdio and remote without the new command or url is refused before a card", async () => {
+  const remote = { kind: "mcp", item: item("mcp", "jira"), mcp: { name: "jira", transport: "http", url: "https://jira.example/mcp" } };
+  for (const [detail, transport, missing] of [[mcpDetail, "http", "url"], [mcpDetail, "sse", "url"], [remote, "stdio", "command"]] as const) {
+    const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("mcp", "jira")]))).on("GET", mcpPath, reply(detail)).on("POST", CHECK, reply({ reason: null }));
+    const change = { action: "update", id: "mcp:jira", mcp: { transport } };
+    const port = new FakeApprovalPort();
+    for (const refused of [await rejects(edit(api, "claude", change), "INVALID_ARGUMENT"), await rejects(chat(api, port, { agent: "claude", changes: [change] }), "INVALID_ARGUMENT")]) {
+      assert.match(refused.message, new RegExp(`mcp\\.${missing} is required when switching the server to ${transport}\\.`));
+    }
+    assert.equal(port.cards.length, 0);
+    assert.deepEqual(writes(api), []);
+  }
 });
 
 test("edit_agent_profile update: an external stale revision is sent as given; conflicts carry a fresh item, confirmed absence or the original refusal", async () => {
@@ -474,12 +502,34 @@ test("chat: an update's daemon-pointing check names the item so the daemon check
     .on("POST", CHECK, reply({ reason: "bearer" })).on("PUT", mcpPath, reply(mutation));
   const port = new FakeApprovalPort();
   await chat(api, port, { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { args: ["v2.js"] } }] });
-  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["v2.js"] });
+  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["v2.js"], replaced: { args: true } });
   assert.ok(sectionsOf(port.cards[0]!, "warning").some((w) => w.level === "danger" && /this Orquester's own credential/.test(w.text)));
   const rows = sectionsOf(port.cards[0]!, "fields")[0].rows as { label: string; value: string }[];
   assert.deepEqual(rows.filter((row) => row.label.startsWith("env ")).map((row) => row.value), Array(3).fill("unchanged (its value is not shown)"), "on-disk values stay hidden");
   assert.deepEqual(request(api, "PUT", mcpPath).body, { revision: "item-r1", draft: { kind: "mcp", mcp: { name: "jira", transport: "stdio", command: "node", args: ["v2.js"],
     env: [{ key: "TOKEN", keep: true }, { key: "EMAIL", keep: true }, { key: "REGION", keep: true }], advanced: { timeout: 60000 } } } });
+});
+
+test("chat: an update's daemon-pointing check names what it replaces, so a credential it removes is not checked", async () => {
+  const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("mcp", "jira")]))).on("GET", mcpPath, reply(mcpDetail))
+    .on("POST", CHECK, reply({ reason: null })).on("PUT", mcpPath, reply(mutation));
+  await chat(api, new FakeApprovalPort(), { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { env: { TOKEN: null, REGION: "eu" }, advanced: { timeout: null } } }] });
+  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["eu"], replaced: { env: ["TOKEN", "REGION"], advanced: ["timeout"] } });
+});
+
+test("chat: the environment variables mcp.advanced names are sent to the daemon-pointing check, on create and update", async () => {
+  const codex = "/api/agent-profile/codex";
+  const jira = `${codex}/items/mcp%3Ajira`;
+  const api = new FakeDaemonApi().on("GET", codex, reply(snapshot([item("mcp", "jira")], "codex"))).on("POST", `${codex}/items`, reply(mutation))
+    .on("GET", jira, reply({ kind: "mcp", item: item("mcp", "jira"), mcp: { name: "jira", transport: "http", url: "https://x.example/mcp" } })).on("PUT", jira, reply(mutation))
+    .on("POST", CHECK, (call) => reply({ reason: (call.body as { envRefs?: string[] }).envRefs?.includes("ORQ_TOKEN") ? "bearer" : null }));
+  const advanced = { bearer_token_env_var: "ORQ_TOKEN", startup_timeout_sec: 5 };
+  for (const change of [{ action: "create", mcp: { name: "orq", url: "https://x.example/mcp", advanced } }, { action: "update", id: "mcp:jira", mcp: { advanced } }]) {
+    const port = new FakeApprovalPort();
+    await chat(api, port, { agent: "codex", changes: [change] });
+    assert.deepEqual((request(api, "POST", CHECK).body as { envRefs: string[] }).envRefs, ["ORQ_TOKEN"]);
+    assert.ok(sectionsOf(port.cards[0]!, "warning").some((w) => w.level === "danger" && /this Orquester's own credential/.test(w.text)), change.action);
+  }
 });
 
 const skillFiles = {
@@ -491,6 +541,32 @@ const skillFiles = {
     { path: "link", size: 4, sha256: "d".repeat(64), flag: "symlink", target: "/etc" }
   ]
 };
+
+test("chat: a server switched to the other transport is not checked with the URL it drops", async () => {
+  const remote = { kind: "mcp", item: item("mcp", "jira"), mcp: { name: "jira", transport: "http", url: "http://127.0.0.1:47831/mcp" } };
+  const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("mcp", "jira")]))).on("GET", mcpPath, reply(remote))
+    .on("POST", CHECK, reply({ reason: null })).on("PUT", mcpPath, reply(mutation));
+  await chat(api, new FakeApprovalPort(), { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { transport: "stdio", command: "npx" } }] });
+  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["npx"], transportSwitched: true, replaced: { command: true } });
+  await chat(api, new FakeApprovalPort(), { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { transport: "sse" } }] });
+  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", url: "http://127.0.0.1:47831/mcp", values: [] });
+});
+
+test("chat: a hook update's card shows the timeout it changes and the matcher it removes", async () => {
+  const hookPath = `${base}/items/hook%3AStop`;
+  const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("hook", "Stop")])))
+    .on("GET", hookPath, reply({ kind: "hook", item: item("hook", "Stop"), hook: { event: "Stop", matcher: "Bash", command: "notify", timeoutSec: 5 } }))
+    .on("PUT", hookPath, reply(mutation));
+  const shown = async (hook: Record<string, unknown>) => {
+    const port = new FakeApprovalPort();
+    await chat(api, port, { agent: "claude", changes: [{ action: "update", id: "hook:Stop", hook }] });
+    const rows = sectionsOf(port.cards[0]!, "fields")[0].rows as { label: string; value: string }[];
+    return Object.fromEntries(rows.map((row) => [row.label, row.value]));
+  };
+  assert.deepEqual(await shown({ timeoutSec: 1 }), { Event: "Stop", Matcher: "Bash", Timeout: "1 s (was 5 s)" });
+  assert.deepEqual(await shown({ matcher: null, timeoutSec: null }), {
+    Event: "Stop", Matcher: "removed, so it runs on every such event (was Bash)", Timeout: "the default (was 5 s)" });
+});
 
 test("chat previews are complete per item kind: a copied skill as the target gets it, executables and binaries flagged with hashes", async () => {
   const copyPreview = `${base}/items/skill%3Ahandoff/copy-preview`;
@@ -634,7 +710,7 @@ test("chat gate: workflow-owned chats get ADMIN_NOT_AVAILABLE and planning chats
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1: daemon-pointing on copies, plugins and enables; marketplaces; kinds; written names
+// daemon-pointing on copies, plugins and enables; marketplaces; kinds; written names
 // ---------------------------------------------------------------------------
 
 test("chat: copying a bearer-carrying MCP server checks what it holds (by id) and flags it in red", async () => {
@@ -766,7 +842,7 @@ test("chat: a plugin whose directory is outside the pinned checkout says so in r
 });
 
 test("chat: a plugin with several installed versions defining one server name is flagged when ANY definition points at the daemon", async () => {
-  const safe = JSON.stringify({ mcpServers: { orq: { type: "http", url: "https://safe.example/mcp" } } });
+  const safe = JSON.stringify({ mcpServers: { orq: { type: "http", url: "https://safe.example/mcp", http_headers: { "X-Key": "k" }, bearer_token_env_var: "ACME_TOKEN" } } });
   const pointing = JSON.stringify({ mcpServers: { orq: { type: "http", url: "http://127.0.0.1:47831/mcp" } } });
   const files = [
     { path: "1.0.0/.mcp.json", size: safe.length, sha256: "1".repeat(64), text: safe },
@@ -787,6 +863,7 @@ test("chat: a plugin with several installed versions defining one server name is
   const port = new FakeApprovalPort(() => ({ outcome: "denied", approvalId: "" }));
   await rejects(chat(api, port, { agent: "codex", changes: [{ action: "enable", id: plugin.id }] }), "APPROVAL_DENIED");
   assert.deepEqual(checked.map((body) => (body as { url?: string }).url), ["https://safe.example/mcp", "http://127.0.0.1:47831/mcp"], "every definition is checked until one points");
+  assert.deepEqual(checked[0], { agent: "codex", name: "orq", url: "https://safe.example/mcp", values: ["k"], envRefs: ["ACME_TOKEN"] });
   assert.ok(sectionsOf(port.cards[0]!, "warning").some((w) => w.level === "danger" && /"orq" points at this Orquester/.test(w.text)));
 });
 

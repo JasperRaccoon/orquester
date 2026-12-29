@@ -1,4 +1,4 @@
-//! `normalize.ts` 4141–4605: the CLI's `/goal` (goals §6.1).
+//! `normalize.ts` 4141–4605: the CLI's `/goal`.
 use super::ClaudeNormalizer;
 use super::events::{EventExtra, sdk_raw};
 use claude_sdk::SDKMessage;
@@ -60,7 +60,7 @@ impl ClaudeNormalizer {
         self.goals.goal().filter(|goal| is_unfinished_goal(Some(goal)))
     }
 
-    /// The `/goal` command's own output (goals §6.1.2): the `<synthetic>` frame whose `local_command_run.command` is `goal`. A refusal, and any
+    /// The `/goal` command's own output: the `<synthetic>` frame whose `local_command_run.command` is `goal`. A refusal, and any
     /// other text, means nothing.
     pub(super) fn goal_command_events(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
         if json::get_str(message, &["local_command_run", "command"]) != Some(GOAL_COMMAND_NAME) {
@@ -122,7 +122,7 @@ impl ClaudeNormalizer {
         }
     }
 
-    /// The CLI's goal frames among the `user` messages (goals §6.1.3): a main-thread, `isSynthetic`, plain-string body. `None` for anything else,
+    /// The CLI's goal frames among the `user` messages: a main-thread, `isSynthetic`, plain-string body. `None` for anything else,
     /// including another hook's Stop-hook feedback, which keeps the ordinary handling. Neither frame is ever a conversation item.
     pub(super) fn goal_user_frame(&self, message: &SDKMessage) -> Option<Vec<RuntimeEvent>> {
         let nested = message.get("parent_tool_use_id").is_some_and(|parent| !parent.is_null());
@@ -162,7 +162,7 @@ impl ClaudeNormalizer {
         Some(update(AgentGoalChange::Checked, revise_goal(&running, revision)))
     }
 
-    /// `active_goal` (goals §6.1.6). A value moves the tracked goal (`checked` when a new round brought a verdict), names a goal this session did
+    /// `active_goal`. A value moves the tracked goal (`checked` when a new round brought a verdict), names a goal this session did
     /// not know (`restored`), or, `null`, says the goal is gone, which only the transcript can say more about.
     pub(super) fn handle_active_goal(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
         let Some(value) = parse_active_goal_value(message.get("value")) else {
@@ -210,7 +210,7 @@ impl ClaudeNormalizer {
         })
     }
 
-    /// What the CLI's transcript said after a turn ended (goals §6.1.4): a met, impossible or error-cleared row of the running goal ends it, and,
+    /// What the CLI's transcript said after a turn ended: a met, impossible or error-cleared row of the running goal ends it, and,
     /// at a turn end, a goal still running is `waiting-background` exactly while background work was live when the turn ended, because the CLI
     /// skips the evaluation then.
     pub fn apply_goal_transcript_rows(&self, rows: &[ClaudeGoalStatusRow], input: GoalTranscriptRead) -> Vec<RuntimeEvent> {
@@ -255,7 +255,7 @@ impl ClaudeNormalizer {
         events
     }
 
-    /// A resumed session's goal, against the fold's (goals §6.1.5). `--resume` re-arms whatever the transcript's last `goal_status` row left running
+    /// A resumed session's goal, against the fold's. `--resume` re-arms whatever the transcript's last `goal_status` row left running
     /// and says nothing about it, so the comparison is the only news there will be. None of it belongs to a turn. `epoch` as in
     /// [`GoalTranscriptRead::epoch`].
     pub fn reconcile_transcript_goal(&self, found: &ClaudeTranscriptGoal, epoch: Option<i64>) -> Vec<RuntimeEvent> {
@@ -297,14 +297,14 @@ impl ClaudeNormalizer {
         }
     }
 
-    /// A throttled `progress`, once it is due (goals §6).
+    /// A throttled `progress`, once it is due.
     pub fn flush_goal_progress(&self) -> Vec<RuntimeEvent> {
         let decision = self.goals.flush_progress();
         let raw = sdk_raw("claude/goal/progress", json!({ "goal": json::to_value(&self.goals.goal()) }));
         self.goal_decision_events(decision, self.active_turn_id(), raw)
     }
 
-    /// The goal as this session ends (goals §6): the CLI's background work dies with its process, so a `waiting-background` phase is dropped, and a
+    /// The goal as this session ends: the CLI's background work dies with its process, so a `waiting-background` phase is dropped, and a
     /// `progress` the throttle was holding goes out, both NOW, unthrottled, because the flush timer goes with the session. The session's teardown
     /// calls this before `session.exited`, which nothing may follow.
     pub fn goal_at_session_end(&self) -> Vec<RuntimeEvent> {

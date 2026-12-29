@@ -2,7 +2,7 @@
 use super::*;
 use crate::workflows::contracts::ClockTimer;
 use rt::date::Date;
-use rt::json;
+use rt::json::{self, with};
 use serde_json::{Value, json};
 use std::cell::Cell;
 
@@ -55,11 +55,6 @@ fn wf(name: &str, on_failure: bool, on_success: bool) -> Workflow {
         "nodes": [], "edges": [], "createdAt": "2026-09-28T09:00:00.000Z", "updatedAt": "2026-09-28T09:00:00.000Z"
     }))
     .unwrap()
-}
-
-fn with(mut base: Value, over: Value) -> Value {
-    base.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
-    base
 }
 
 fn run(status: &str, over: Value) -> WorkflowRunSummary {
@@ -136,6 +131,14 @@ async fn a_waiting_gate_pushes_its_deep_link() {
             }
         ])
     );
+}
+
+/// a long push body is never cut inside an emoji
+#[rt::test]
+async fn a_long_push_body_is_never_cut_inside_an_emoji() {
+    let (push, _, _, notifier) = setup(Push::default());
+    notifier.gate_waiting(&gate(json!({ "question": "x".repeat(238) + "😀x" })), &wf("Deploy", true, false));
+    assert_eq!(push.gates.borrow()[0].body, format!("{}…", "x".repeat(238)));
 }
 
 #[rt::test]

@@ -7,17 +7,20 @@ use crate::knowledge::store::entry_file::parse_entry_file;
 use crate::knowledge::transfer::zip_writer::{ZipFileWriter, ZipFileWriterOptions};
 use futures::StreamExt;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{KnowledgeEntrySource, KnowledgeErrorCode, KnowledgeGraphPrompts, KnowledgeLinkState, KnowledgeSavedBy};
+use orq_api_5::api_pkg::{
+    KNOWLEDGE_GRAPH_DESCRIPTION_MAX, KNOWLEDGE_GRAPH_NAME_MAX, KNOWLEDGE_GRAPH_SUBJECT_MAX, KnowledgeEntrySource, KnowledgeErrorCode,
+    KnowledgeGraphPrompts, KnowledgeLinkState, KnowledgeSavedBy,
+};
 use orq_config_3::config_pkg::{
     KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE, KnowledgeLinkingStateRecord, empty_knowledge_linking_state, knowledge_graph_dir, knowledge_state_path,
     parse_knowledge_collections_config, parse_knowledge_linking_state, serialize_knowledge_linking_state,
 };
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;
 use rt::date::Date;
-use rt::fs::{MkdirOptions, mkdir, read_file_to_string, readdir, stat, write_file};
+use rt::fs::{self, RmOptions, read_file_to_string, readdir, rm, stat, write_file};
 use rt::json::{self, Value};
-use rt::path::{dirname, join};
-use rt::testing::{TempDir, temp_dir};
+use rt::path::join;
+use rt::testing::{TempDir, read_json, temp_dir, write as put};
 use rt::{Regex, Result, re};
 use serde_json::json;
 use std::cell::RefCell;
@@ -42,18 +45,8 @@ fn entry_text(id: &str, saved_from: &str, link_state: &str) -> String {
     )
 }
 
-async fn put(path: &str, content: impl AsRef<[u8]>) {
-    mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    write_file(path, content).await.unwrap();
-}
 async fn read(path: impl AsRef<str>) -> String {
     read_file_to_string(path.as_ref()).await.unwrap()
-}
-async fn read_json(path: impl AsRef<str>) -> Value {
-    json::parse(&read(path).await).unwrap()
-}
-async fn exists(path: &str) -> bool {
-    stat(path).await.is_ok()
 }
 
 struct Source {
@@ -95,36 +88,36 @@ async fn source_graph(change: impl FnOnce(&mut KnowledgeLinkingStateRecord)) -> 
     let appdir = root.join("source-appdir");
     let graph_dir = knowledge_graph_dir(&appdir, "kg_aaaaaaaaaa");
     let at = |parts: &str| join(&[&graph_dir, parts]);
-    put(&at("graph.json"), r#"{"version":1,"id":"kg_aaaaaaaaaa","name":"Legal","globalChats":true}"#).await;
+    put(&at("graph.json"), r#"{"version":1,"id":"kg_aaaaaaaaaa","name":"Legal","globalChats":true}"#);
     let agent = format!("savedFrom:\n  by: agent\n  sessionId: {CHAT}\n  account: acct-9");
-    put(&at(&format!("entries/{ENTRY_A}.md")), entry_text(ENTRY_A, &agent, "linked")).await;
-    put(&at(&format!("entries/{ENTRY_B}.md")), entry_text(ENTRY_B, BY_USER, "linked")).await;
+    put(&at(&format!("entries/{ENTRY_A}.md")), entry_text(ENTRY_A, &agent, "linked"));
+    put(&at(&format!("entries/{ENTRY_B}.md")), entry_text(ENTRY_B, BY_USER, "linked"));
     let collection = json!({ "id": COLLECTION, "name": "Contracts", "description": "", "color": "chart-1", "createdAt": NOW, "updatedAt": NOW });
-    put(&at("collections.json"), json::stringify(&json!({ "version": 1, "collections": [collection] }))).await;
+    put(&at("collections.json"), json::stringify(&json!({ "version": 1, "collections": [collection] })));
     for name in ["concept-merges.json", "pair-checks.json", "cluster-labels.json", "concept-summaries.json", "concept-families.json"] {
-        put(&at(name), json::stringify(&json!({ "version": 1, "name": name }))).await;
+        put(&at(name), json::stringify(&json!({ "version": 1, "name": name })));
     }
     let session = |file: &str| at(&format!("mykg/mykg_sessions/{SESSION}/{file}"));
     let manifest = json::stringify(&json!({ format!("{ENTRY_A}.md"): { "sha256": "x" } }));
     let input = at("mykg/input");
-    put(&session("output/nodes.jsonl"), "{\"id\":\"party-acme\"}\n").await;
-    put(&session("output/edges.jsonl"), "").await;
-    put(&session("intermediate/file_manifest.json"), &manifest).await;
-    put(&session("intermediate/agent_outbox/t1.answer.json"), r#"{"task_id":"t1","answer":"{}"}"#).await;
+    put(&session("output/nodes.jsonl"), "{\"id\":\"party-acme\"}\n");
+    put(&session("output/edges.jsonl"), "");
+    put(&session("intermediate/file_manifest.json"), &manifest);
+    put(&session("intermediate/agent_outbox/t1.answer.json"), r#"{"task_id":"t1","answer":"{}"}"#);
     let folders = json!({ "original_input_dir": input, "folders": [{ "path": input, "mirror_prefix": "" }] });
-    put(&session("intermediate/raw_input_folder.json"), json::stringify(&folders)).await;
-    put(&session("intermediate/working_directory.json"), json::stringify(&json!({ "working_directory": at("mykg") }))).await;
-    put(&session("run.log"), format!("Command: mykg extract-graph {input}\n")).await;
-    put(&session("orquester-committed-manifest.json"), &manifest).await;
+    put(&session("intermediate/raw_input_folder.json"), json::stringify(&folders));
+    put(&session("intermediate/working_directory.json"), json::stringify(&json!({ "working_directory": at("mykg") })));
+    put(&session("run.log"), format!("Command: mykg extract-graph {input}\n"));
+    put(&session("orquester-committed-manifest.json"), &manifest);
     // A session an interrupted rebuild left, and what never belongs to a copy.
-    put(&at("mykg/mykg_sessions/2026-11-30T00-00-00/intermediate/pipeline_state.json"), "{}").await;
-    put(&at(&format!("mykg/input/{ENTRY_A}.md")), "# Supplier agreement\n").await;
-    put(&at("mykg/mykg_config.yaml"), "profile: x\n").await;
-    put(&at("index/vectors.json"), "{}").await;
-    put(&at("pair-checks/agent_inbox/p1.task.json"), "{}").await;
+    put(&at("mykg/mykg_sessions/2026-11-30T00-00-00/intermediate/pipeline_state.json"), "{}");
+    put(&at(&format!("mykg/input/{ENTRY_A}.md")), "# Supplier agreement\n");
+    put(&at("mykg/mykg_config.yaml"), "profile: x\n");
+    put(&at("index/vectors.json"), "{}");
+    put(&at("pair-checks/agent_inbox/p1.task.json"), "{}");
     let mut state = full_state(&graph_dir);
     change(&mut state);
-    put(&knowledge_state_path(&appdir, Some(&graph_dir)), serialize_knowledge_linking_state(&state, None)).await;
+    put(&knowledge_state_path(&appdir, Some(&graph_dir)), serialize_knowledge_linking_state(&state, None));
     Source { root, appdir, graph_dir }
 }
 
@@ -212,7 +205,7 @@ async fn unpack(file: &str, dir: &str) -> UnpackedGraphFile {
     unpack_graph_file(unpacking(file, dir)).await.unwrap()
 }
 async fn unpacked_state(dir: &str) -> KnowledgeLinkingStateRecord {
-    parse_knowledge_linking_state(&read_json(join(&[dir, "state.json"])).await).unwrap()
+    parse_knowledge_linking_state(&read_json(&join(&[dir, "state.json"]))).unwrap()
 }
 
 #[track_caller]
@@ -299,9 +292,15 @@ async fn a_graph_with_a_linking_run_recorded_is_not_exported_one_never_finished_
     let error = error.downcast_ref::<KnowledgeError>().unwrap();
     assert_eq!(error.code, KnowledgeErrorCode::Busy);
     assert!(error.message.contains("once linking has finished"));
-    assert!(!exists(&busy.root.join("legal.zip")).await, "no half-written file is left");
+    assert!(!fs::exists(&busy.root.join("legal.zip")).await, "no half-written file is left");
 
-    let unlinked = source_graph(|state| state.session = None).await;
+    let unlinked = source_graph(|state| {
+        state.session = None;
+        state.pending_entry_ids = vec![ENTRY_B.into()];
+    })
+    .await;
+    // As a rebuild that failed before any concept graph was finished left it.
+    put(&join(&[&unlinked.graph_dir, &format!("entries/{ENTRY_A}.md")]), entry_text(ENTRY_A, BY_USER, "failed"));
     let file = exported(&unlinked).await;
     let files = unzip(&file).await;
     assert!(!files.keys().any(|name| name.starts_with("mykg/")), "an unfinished session is not a concept graph");
@@ -316,6 +315,20 @@ async fn a_graph_with_a_linking_run_recorded_is_not_exported_one_never_finished_
     assert_eq!(state.session, None);
     assert_eq!(state.pending_entry_ids, [ENTRY_A, ENTRY_B]);
     assert_eq!(state.pending_since.as_deref(), Some("2026-12-01T00:00:00.000Z"));
+    for id in [ENTRY_A, ENTRY_B] {
+        let entry = parse_entry_file(&read(join(&[&dir, &format!("entries/{id}.md")])).await, id).unwrap();
+        assert_eq!(entry.meta.link_state, KnowledgeLinkState::Pending, "{id}");
+    }
+}
+
+#[rt::test]
+async fn a_graph_whose_entries_cannot_be_listed_is_not_exported() {
+    let source = source_graph(|_| ()).await;
+    let entries = join(&[&source.graph_dir, "entries"]);
+    rm(&entries, RmOptions::RECURSIVE_FORCE).await.unwrap();
+    write_file(&entries, "not a directory").await.unwrap();
+    assert_eq!(export(&source, "legal.zip", None).await.unwrap_err().code(), Some("ENOTDIR"));
+    assert!(!fs::exists(&source.root.join("legal.zip")).await, "no file without its documents is left");
 }
 
 #[rt::test]
@@ -345,7 +358,7 @@ async fn a_graph_that_passes_what_an_import_accepts_is_not_exported() {
     let error = error.downcast_ref::<KnowledgeError>().unwrap();
     assert_eq!(error.code, KnowledgeErrorCode::TooLarge);
     assert_eq!(error.message, "This graph's file would be larger than 0 MB, the most an import accepts.");
-    assert!(!exists(&path).await);
+    assert!(!fs::exists(&path).await);
 }
 
 /// "a graph file unpacks into a graph directory ready for its record: the same documents and concept graph, private files, nothing that
@@ -388,7 +401,7 @@ async fn a_graph_file_unpacks_into_a_graph_directory_ready_for_its_record() {
     assert_eq!(state.current_run, None);
     // The collection is the same collection under a new id, and its entries name it by that id: no Agent Profile of this server that ticked
     // the old id selects anything of the new graph.
-    let kept = parse_knowledge_collections_config(&read_json(at("collections.json")).await).unwrap().collections;
+    let kept = parse_knowledge_collections_config(&read_json(&at("collections.json"))).unwrap().collections;
     let [collection] = &kept[..] else { panic!("{kept:?}") };
     assert_eq!((collection.name.as_str(), collection.color.as_str()), ("Contracts", "chart-1"));
     assert_eq!(collection.id, renamed.id);
@@ -409,7 +422,7 @@ async fn a_graph_file_unpacks_into_a_graph_directory_ready_for_its_record() {
         takes
     };
     unpack_graph_file(UnpackGraphFileOptions { id_taken: Some(Rc::new(id_taken)), ..unpacking(&file, &second) }).await.unwrap();
-    let minted = parse_knowledge_collections_config(&read_json(join(&[&second, "collections.json"])).await).unwrap().collections[0].id.clone();
+    let minted = parse_knowledge_collections_config(&read_json(&join(&[&second, "collections.json"]))).unwrap().collections[0].id.clone();
     assert_eq!(taken.borrow().len(), 3);
     assert!(!taken.borrow().contains(&minted));
 }
@@ -497,6 +510,24 @@ async fn a_file_made_by_hand_cannot_carry_what_an_export_leaves_out() {
     assert!(state.workers.is_empty());
 }
 
+/// a graph's name, description and subject cut to this build's limits do not end in half an emoji
+#[rt::test]
+async fn a_graphs_fields_cut_to_the_limits_do_not_end_in_half_an_emoji() {
+    let source = source_graph(|_| ()).await;
+    let files = unzip(&exported(&source).await).await;
+    let cut = |max: usize| "x".repeat(max - 1);
+    let long = |max: usize| format!("{}\u{1F600} and more", cut(max));
+    let (name, description, subject) = (KNOWLEDGE_GRAPH_NAME_MAX, KNOWLEDGE_GRAPH_DESCRIPTION_MAX, KNOWLEDGE_GRAPH_SUBJECT_MAX);
+    let mut marker = json::parse(&files[MARKER]).unwrap();
+    marker["graph"] = json!({ "name": long(name), "description": long(description), "subject": long(subject), "prompts": "neutral" });
+    let file = zip_of(source.root.join("long.zip"), &with(&files, &[(MARKER, &json::stringify(&marker))])).await;
+    let graph = unpack(&file, &source.root.join("unpacked")).await.graph;
+    assert_eq!(
+        graph,
+        UnpackedGraphRecord { name: cut(name), description: cut(description), subject: cut(subject), prompts: KnowledgeGraphPrompts::Neutral }
+    );
+}
+
 #[rt::test]
 async fn anything_that_is_not_a_graph_file_this_build_reads_refuses_the_whole_file_and_leaves_nothing_unpacked() {
     let source = source_graph(|_| ()).await;
@@ -540,7 +571,7 @@ async fn anything_that_is_not_a_graph_file_this_build_reads_refuses_the_whole_fi
         let dir = source.root.join(&format!("refused-{index}"));
         let file = zip_of(source.root.join(&format!("refused-{index}.zip")), &files).await;
         refusal(unpack_graph_file(unpacking(&file, &dir)).await, says, name);
-        assert!(!exists(&dir).await, "{name}: nothing is left unpacked");
+        assert!(!fs::exists(&dir).await, "{name}: nothing is left unpacked");
     }
     let not_zip = source.root.write("notes.zip", "these are my notes");
     let unpacked = unpack_graph_file(unpacking(&not_zip, &source.root.join("refused-notzip"))).await;

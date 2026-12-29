@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import type { EventMessage } from "@orquester/api";
 import { parseSessionsConfig } from "@orquester/config";
 
-import type { DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
-import type { Clock } from "../workflows/contracts.ts";
+import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
+import { FakeDaemonApi } from "../mcp/testing.ts";
+import { ManualClock } from "../workflows/testing/fakes.ts";
 import { ChatSessionManager } from "./chat-sessions.ts";
 import { ChatScheduledPrompts, ScheduledPromptError } from "./scheduled-prompts.ts";
 
@@ -13,33 +13,20 @@ const T0 = Date.parse("2026-10-31T00:00:00.000Z");
 const HOUR = 60 * 60_000;
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** Manual timers: `advance` runs what came due, in order. Never a real sleep. */
-class FakeClock implements Clock {
-  t = T0;
-  private timers: { at: number; fn: () => void; cancelled: boolean }[] = [];
-  now(): Date {
-    return new Date(this.t);
+/** A manual clock that ends every timer after 2^31-1 ms at the latest, as the platform's timers do. */
+class PlatformClock extends ManualClock {
+  /** How far the wall clock was set; timers do not follow it. */
+  step = 0;
+  override now(): Date {
+    return new Date(super.now().getTime() + this.step);
   }
-  setTimeout(fn: () => void, ms: number): { cancel(): void } {
-    const timer = { at: this.t + Math.max(0, ms), fn, cancelled: false };
-    this.timers.push(timer);
-    return { cancel: () => void (timer.cancelled = true) };
-  }
-  advance(ms: number): void {
-    this.t += ms;
-    for (;;) {
-      const due = this.timers.filter((timer) => !timer.cancelled && timer.at <= this.t).sort((a, b) => a.at - b.at)[0];
-      if (!due) return;
-      due.cancelled = true;
-      due.fn();
-    }
+  override setTimeout(fn: () => void, ms: number): { cancel(): void } {
+    return super.setTimeout(fn, Math.min(ms, 2 ** 31 - 1));
   }
 }
 
 /** The daemon's own routes, faked: the head read and the `/turn` command with the host's receipts and `ifIdle`. */
-class FakeApi implements DaemonApi {
-  readonly fsRoot = "/w";
-  readonly workspacesDir = "/w";
+class FakeApi extends FakeDaemonApi {
   turns: Record<string, unknown>[] = [];
   /** Commands the host already took, by id. */
   receipts = new Set<string>();
@@ -47,7 +34,7 @@ class FakeApi implements DaemonApi {
   activeTurn = false;
   turnAnswer: DaemonResponse | null = null;
 
-  async request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
+  override async request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
     if (method === "GET" && path.endsWith("/head")) {
       return {
         status: 200,
@@ -67,18 +54,6 @@ class FakeApi implements DaemonApi {
     this.turns.push(body);
     return { status: 200, body: { seq: 1 } };
   }
-  async uploadAttachment(): Promise<{ status: number; value: unknown }> {
-    return { status: 500, value: null };
-  }
-  subscribe(_listener: (event: EventMessage) => void): () => void {
-    return () => undefined;
-  }
-  async publishHtmlRender(): Promise<never> {
-    throw new Error("unused");
-  }
-  async previewHtmlRender(): Promise<never> {
-    throw new Error("unused");
-  }
 }
 
 function newChat(): ChatSessionManager {
@@ -87,15 +62,15 @@ function newChat(): ChatSessionManager {
   return chat;
 }
 
-function harness(opts: { chat?: ChatSessionManager; clock?: FakeClock; api?: FakeApi; attach?: boolean } = {}) {
-  const clock = opts.clock ?? new FakeClock();
+function harness(opts: { chat?: ChatSessionManager; clock?: ManualClock; api?: FakeApi; attach?: boolean } = {}) {
+  const clock = opts.clock ?? new PlatformClock(T0);
   const chat = opts.chat ?? newChat();
   const api = opts.api ?? new FakeApi();
   const scheduler = new ChatScheduledPrompts({ chat, clock, retryMs: 30_000 });
   scheduler.start();
   if (opts.attach !== false) scheduler.attachApi(api);
   const advance = async (ms: number): Promise<void> => {
-    clock.advance(ms);
+    clock.advanceSync(ms);
     await scheduler.idle();
   };
   return { clock, chat, api, scheduler, advance };
@@ -190,14 +165,60 @@ test("a refused prompt is kept as failed with the reason, and a retry posts unde
   assert.deepEqual(h.chat.get("s1")?.scheduledPrompts, []);
 });
 
+test("a prompt further ahead than the platform's longest timer goes out at its time", async () => {
+  const h = harness();
+  await h.scheduler.create("s1", { id: "p1", sendAt: iso(T0 + 28 * 24 * HOUR), input: "later" });
+  await h.advance(28 * 24 * HOUR - 1);
+  assert.equal(h.api.turns.length, 0, "not before its time");
+  await h.advance(1);
+  assert.equal(h.api.turns.length, 1);
+});
+
+test("a prompt sent ahead of its time while the host is unavailable goes out at the retry", async () => {
+  const h = harness();
+  await h.scheduler.create("s1", { id: "p1", sendAt: iso(T0 + 24 * HOUR), input: "now" });
+  h.api.turnAnswer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
+  await h.scheduler.sendNow("s1", "p1");
+  assert.equal(h.chat.get("s1")?.scheduledPrompts?.[0]?.state, "waiting");
+
+  h.api.turnAnswer = null;
+  await h.advance(30_000);
+  assert.equal(h.api.turns.length, 1);
+  assert.deepEqual(h.chat.get("s1")?.scheduledPrompts, []);
+});
+
+test("a wall clock set back during the retry step does not delay the retry", async () => {
+  const clock = new PlatformClock(T0);
+  const h = harness({ clock });
+  await h.scheduler.create("s1", { id: "p1", sendAt: iso(T0 + HOUR), input: "later" });
+  h.api.turnAnswer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
+  await h.advance(HOUR);
+  h.api.turnAnswer = null;
+  clock.step = -HOUR;
+  await h.advance(30_000);
+  assert.equal(h.api.turns.length, 1);
+});
+
+test("a due prompt held behind another goes out once that one is cancelled or sent by the user", async () => {
+  for (const action of ["cancel", "sendNow"] as const) {
+    const h = harness();
+    for (const id of ["p1", "p2"]) await h.scheduler.create("s1", { id, sendAt: iso(T0 + HOUR), input: id });
+    h.api.turnAnswer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
+    await h.advance(HOUR);
+    h.api.turnAnswer = null;
+    await h.scheduler[action]("s1", "p1");
+    await h.advance(0);
+    assert.equal(h.api.turns.at(-1)?.input, "p2", action);
+  }
+});
+
 test("restart: a prompt survives in the tab records, and one that came due while the daemon was down goes out on boot", async () => {
   const first = harness();
   await first.scheduler.create("s1", { id: "p1", sendAt: iso(T0 + HOUR), input: "while you sleep" });
   first.scheduler.stop();
 
   // Down past its time; the next boot reads `sessions.json` back.
-  const clock = new FakeClock();
-  clock.t = T0 + 3 * HOUR;
+  const clock = new PlatformClock(T0 + 3 * HOUR);
   const second = harness({ chat: restartRecords(first.chat), clock, attach: false });
   assert.equal(second.chat.get("s1")?.scheduledPrompts?.[0]?.state, "scheduled");
   await second.advance(0);

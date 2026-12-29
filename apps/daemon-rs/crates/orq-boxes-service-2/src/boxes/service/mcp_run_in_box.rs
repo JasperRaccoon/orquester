@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/mcp-run-in-box.ts
 //!
-//! "Run in box" for the agents' own MCP servers (Agent config, Global; spec 2026-10-19 §8.4): `box_routes::MCP_RUN_IN_BOX`. The servers are the ones
+//! "Run in box" for the agents' own MCP servers (Agent config, Global): `box_routes::MCP_RUN_IN_BOX`. The servers are the ones
 //! Agent config lists for Claude, Codex and Grok (their config files stay the only source of truth); the switch lives in `box-mcp.json`
 //! (`config_pkg::box_mcp`), which the agent host reads at every box chat launch. A server without the switch runs on the host behind
 //! `orq-agent mcp-bridge`.
@@ -9,9 +9,9 @@
 use super::routes::send_box_error;
 use fastify::{Fastify, Payload};
 use indexmap::IndexSet;
-use orq_api_5::api_pkg::{AgentProfileAgentId, BoxErrorCode, BoxMcpRunInBoxEntry, BoxMcpRunInBoxResponse, SetBoxMcpRunInBoxRequest, box_routes};
+use orq_api_5::api_pkg::{AgentProfileAgentId, BoxMcpRunInBoxEntry, BoxMcpRunInBoxResponse, SetBoxMcpRunInBoxRequest, box_routes};
 use orq_config_3::config_pkg::{run_in_box_server_names, with_run_in_box};
-use orq_root_4::boxes::service::errors::BoxError;
+use orq_root_4::boxes::service::errors::{boxes_disabled, invalid};
 use rt::console::Logger;
 use rt::{LocalBoxFuture, Promise, Result, json, str16};
 use serde_json::{Map, Value};
@@ -113,12 +113,11 @@ pub fn register_box_mcp_run_in_box_routes(app: &Fastify, deps: BoxMcpRunInBoxDep
         let (deps, writes) = (deps.clone(), writes.clone());
         async move {
             if !(deps.enabled)() {
-                let error = BoxError::new(409, BoxErrorCode::BoxesDisabled, "Ephemeral AI VMs is turned off in Settings → Plugins.");
-                return send_box_error(&reply, &error.into());
+                return send_box_error(&reply, &boxes_disabled());
             }
             let Some(body) = request.body_value().as_ref().and_then(parse_set_run_in_box) else {
                 let message = "Send `{ agent, name, runInBox }` for a Claude, Codex or Grok MCP server.";
-                return send_box_error(&reply, &BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into());
+                return send_box_error(&reply, &invalid(message));
             };
             let previous: Promise<Result<()>> = writes.borrow().clone();
             let writer = deps.clone();

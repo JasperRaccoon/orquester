@@ -3,7 +3,7 @@
 //! `chrono-tz` lags the tzdata releases (Vancouver, Edmonton and Casablanca changed in 2026), so it is not used.
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 
 const DATA: &str = include_str!("../data/zones.txt");
 const DAY_MS: i64 = 86_400_000;
@@ -179,26 +179,43 @@ impl Zone {
             return None;
         }
         let negative = name.starts_with('-') && hours + minutes > 0;
-        let sign = if negative { '-' } else { '+' };
         let seconds = (hours * 60 + minutes) * 60;
-        Some(Zone { kind: Kind::Fixed(if negative { -seconds } else { seconds }), canonical: format!("{sign}{hours:02}:{minutes:02}").into() })
+        Some(Self::at_offset(if negative { -seconds } else { seconds }))
+    }
+    /// Always `seconds` east of UTC, named `±HH:MM`.
+    fn at_offset(seconds: i32) -> Zone {
+        let (sign, minutes) = (if seconds < 0 { '-' } else { '+' }, seconds.abs() / 60);
+        Zone { kind: Kind::Fixed(seconds), canonical: format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60).into() }
     }
     pub fn utc() -> Zone {
         Zone { kind: Kind::Fixed(0), canonical: "UTC".into() }
     }
-    /// The process's own zone, as Node picks it: `TZ`, else `/etc/localtime`, else UTC.
+    /// The process's own zone, as Node picks it: `TZ`, else `/etc/localtime`, else UTC. A `TZ` that is a zone file's path stands for
+    /// the zone's name, where Node reads only the standard time.
     pub fn system() -> Zone {
         if let Ok(tz) = std::env::var("TZ") {
-            let id = tz.strip_prefix(':').unwrap_or(&tz);
-            let id = id.strip_prefix("posix/").or_else(|| id.strip_prefix("right/")).unwrap_or(id);
-            // ICU ignores POSIX rule strings (`CST6CDT5,J129`), and with them every name with a digit but these.
-            let olson = !id.contains(|c: char| c.is_ascii_digit() || c == ',') || ["PST8PDT", "MST7MDT", "CST6CDT", "EST5EDT"].contains(&id);
-            if olson {
-                return Zone::find_exact(id).unwrap_or_else(Zone::utc);
+            let tz = zone_of_file(&tz).unwrap_or(tz);
+            if is_zone_id(&tz) {
+                let id = tz.strip_prefix(':').unwrap_or(&tz);
+                let id = id.strip_prefix("posix/").or_else(|| id.strip_prefix("right/")).unwrap_or(id);
+                let offset = c_library_offset();
+                return match Zone::find_exact(id) {
+                    // A short name the C library reads as another offset (`JST`, which has no zone file): the zone's name, that offset.
+                    Some(zone) if (3..=4).contains(&id.len()) && zone.standard_offset() != offset => Zone { kind: Kind::Fixed(offset), ..zone },
+                    Some(zone) => zone,
+                    None if offset == 0 => Zone::utc(),
+                    // `JST-9`, or the path of a file that is no named zone: the C library's standard time, all year.
+                    None => Zone::at_offset(offset),
+                };
             }
         }
         static HOST: LazyLock<Zone> = LazyLock::new(|| host_zone().unwrap_or_else(Zone::utc));
         HOST.clone()
+    }
+    /// The offset without daylight saving time, this year.
+    fn standard_offset(&self) -> i32 {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        self.offset_seconds(now).min(self.offset_seconds(now + 182 * DAY_MS))
     }
     /// The canonical name: `resolvedOptions().timeZone`.
     pub fn name(&self) -> &str {
@@ -250,11 +267,6 @@ pub fn fields_of(ms: i64) -> Fields {
     }
 }
 
-/// The tzdata release of the table (`process.versions.tz`).
-pub fn tzdata_version() -> &'static str {
-    DATA.lines().next().and_then(|l| l.strip_prefix("T ")).unwrap_or("")
-}
-
 /// Every accepted name with its canonical one, sorted by name.
 pub fn names() -> impl Iterator<Item = (&'static str, &'static str)> {
     TABLE.entries.iter().map(|e| (e.name, e.canonical))
@@ -286,20 +298,72 @@ fn weekday(days: i64) -> i64 {
     (days + 4).rem_euclid(7)
 }
 
+/// ICU's `isValidOlsonID`: a `TZ` with more than two digits at its end is a rule string (`CST6CDT5,J129`), which it
+/// ignores for the host's zone.
+fn is_zone_id(tz: &str) -> bool {
+    let digits = tz.trim_start_matches(|c: char| !c.is_ascii_digit() && c != ',');
+    digits.len() <= 2 && !digits.contains(|c: char| !c.is_ascii_digit()) || ["PST8PDT", "MST7MDT", "CST6CDT", "EST5EDT"].contains(&tz)
+}
+
+/// The zone whose file `tz` is the path of (`:/etc/localtime`, links followed), or a copy of. The last answer is kept: every local time asks.
+pub fn zone_of_file(tz: &str) -> Option<String> {
+    static LAST: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
+    let path = tz.strip_prefix(':').unwrap_or(tz);
+    if !path.starts_with('/') {
+        return None;
+    }
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, name)) = last.as_ref().filter(|(asked, _)| asked == tz) {
+        return name.clone();
+    }
+    let name = std::fs::canonicalize(path).ok().and_then(|file| match zone_name(file.to_str()?) {
+        Some(name) => Some(name.to_owned()),
+        None => zone_of_copy(&file),
+    });
+    *last = Some((tz.to_owned(), name.clone()));
+    name
+}
+
+/// The zone a file under a `zoneinfo` directory describes.
+fn zone_name(file: &str) -> Option<&str> {
+    let (_, name) = file.split_once("/zoneinfo/")?;
+    Some(name.strip_prefix("posix/").or_else(|| name.strip_prefix("right/")).unwrap_or(name))
+}
+
+/// Seconds east of UTC of the standard time the C library reads in `TZ`.
+fn c_library_offset() -> i32 {
+    unsafe extern "C" {
+        fn tzset();
+        #[link_name = "timezone"]
+        static SECONDS_WEST: std::ffi::c_long;
+    }
+    // SAFETY: POSIX's own function and global; `tzset` takes the C library's lock, and no thread sets `TZ` meanwhile.
+    unsafe {
+        tzset();
+        -(std::ptr::read_volatile(&raw const SECONDS_WEST) as i32)
+    }
+}
+
 fn host_zone() -> Option<Zone> {
     let localtime = std::fs::canonicalize("/etc/localtime").ok()?;
     let text = localtime.to_str()?;
-    if let Some((_, tail)) = text.split_once("/zoneinfo/") {
-        let tail = tail.strip_prefix("posix/").or_else(|| tail.strip_prefix("right/")).unwrap_or(tail);
-        return Some(Zone::find_exact(tail).unwrap_or_else(Zone::utc));
+    if let Some(name) = zone_name(text) {
+        return Some(Zone::find_exact(name).unwrap_or_else(Zone::utc));
     }
-    // A copy instead of a link: the zone file with the same bytes.
-    let bytes = std::fs::read(&localtime).ok()?;
+    // A copy instead of a link.
+    Zone::find_exact(&zone_of_copy(&localtime)?)
+}
+
+/// The first zone, by name, whose file in the system's zoneinfo directory has the bytes of `file`.
+fn zone_of_copy(file: &Path) -> Option<String> {
+    let bytes = file.is_file().then(|| std::fs::read(file).ok())??;
     same_file(Path::new("/usr/share/zoneinfo"), "", &bytes)
 }
 
-fn same_file(dir: &Path, prefix: &str, bytes: &[u8]) -> Option<Zone> {
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+fn same_file(dir: &Path, prefix: &str, bytes: &[u8]) -> Option<String> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
         if ["posixrules", "localtime", "posix", "right"].contains(&name.as_str()) {
             continue;
@@ -308,7 +372,7 @@ fn same_file(dir: &Path, prefix: &str, bytes: &[u8]) -> Option<Zone> {
         let found = if path.is_dir() {
             same_file(&path, &format!("{prefix}{name}/"), bytes)
         } else if path.metadata().is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(&path).is_ok_and(|b| b == bytes) {
-            Zone::find_exact(&format!("{prefix}{name}"))
+            Some(format!("{prefix}{name}")).filter(|name| Zone::find_exact(name).is_some())
         } else {
             None
         };

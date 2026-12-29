@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -51,11 +52,25 @@ func TestEnsurePathNeverChownsThroughASymlink(t *testing.T) {
 	}
 	before := groupOf(t, target)
 	a := &Agent{work: work}
-	if err := a.ensurePath(link); err != nil {
+	if err := a.ensurePath(link, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := groupOf(t, target); got != before {
 		t.Fatalf("the symlink's target went to group %d; want it left at %d", got, before)
+	}
+}
+
+func TestMkdirGivesEveryDirectoryItCreatesToTheWorkUser(t *testing.T) {
+	a := &Agent{work: otherOwner(t)}
+	dir := t.TempDir()
+	raw, _ := json.Marshal(map[string]any{"path": filepath.Join(dir, "a", "b"), "recursive": true})
+	if _, err := handleFsMkdir(t.Context(), a, nil, raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "a/b"} {
+		if got := groupOf(t, filepath.Join(dir, name)); got != a.work.gid {
+			t.Errorf("%s is in group %d; want the work user's %d", name, got, a.work.gid)
+		}
 	}
 }
 

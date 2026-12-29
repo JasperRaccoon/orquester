@@ -5,6 +5,8 @@
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions, BoxProcess, BoxProcessExt};
 use orq_config_3::config_pkg::box_setup_log_path;
+use orq_root_1::agent_hooks::read_text_or_null;
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_3::workflows::git_remote::redact_url_userinfo;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
@@ -94,10 +96,6 @@ pub async fn run_box_command(connection: &(impl BoxExecLink + ?Sized), spec: Box
     proc.once_error(move |error| {
         failed.reject(error.clone());
     });
-    let aborted = proc.clone();
-    options.signal.on_abort(move |_| {
-        aborted.kill(Some(rt::process::SIGTERM));
-    });
     let (code, signal) = exit.promise().await?;
     for output in outputs {
         output.await;
@@ -147,16 +145,6 @@ fn lines(stream: &Readable, tail: &Rc<RefCell<String>>, on_line: Option<Rc<dyn F
     ended.promise()
 }
 
-/// One shell-safe single-quoted POSIX word.
-pub fn sh_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-/// One PowerShell single-quoted string.
-pub fn ps_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
 /// Strip what looks like a credential from text bound for the setup log: URL userinfo, bearer tokens, and the token shapes of the
 /// services boxes touch (GitHub, Tailscale).
 pub fn redact_setup_text(text: &str) -> String {
@@ -165,17 +153,16 @@ pub fn redact_setup_text(text: &str) -> String {
     re!(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|tskey-[A-Za-z0-9-]{10,})\b", "g").replace(&text, "***")
 }
 
-/// Appends timestamped lines to each box's setup log, one write chain per box.
+/// Appends timestamped lines to each box's setup log, one at a time per box.
 pub struct BoxSetupLog {
     base_dir: String,
     logger: Rc<dyn Logger>,
-    /// Box id → the tail of its writes, dropped once it is the last. Shared with the writes.
-    chains: Rc<RefCell<IndexMap<String, Promise<()>>>>,
+    queue: KeyedQueue,
 }
 impl BoxSetupLog {
     /// `logger`: the console when `None`.
     pub fn new(base_dir: impl Into<String>, logger: Option<Rc<dyn Logger>>) -> Self {
-        Self { base_dir: base_dir.into(), logger: logger.unwrap_or_else(rt::console::console), chains: Rc::default() }
+        Self { base_dir: base_dir.into(), logger: logger.unwrap_or_else(rt::console::console), queue: KeyedQueue::default() }
     }
 
     /// The log file of a box.
@@ -186,12 +173,8 @@ impl BoxSetupLog {
     /// Appends one line. Queued now, whether or not the promise is awaited; a failed write is logged.
     pub fn append(&self, box_id: &str, line: &str) -> Promise<()> {
         let text = format!("{} {}\n", date::now_iso(), re!(r"[\r\n]+", "g").replace(&redact_setup_text(line), " "));
-        let previous = self.chains.borrow().get(box_id).cloned();
         let (file, logger, id) = (self.path(box_id), self.logger.clone(), box_id.to_owned());
-        let next = rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
+        self.queue.run(box_id, async move {
             let written = async {
                 fs::mkdir(&path::dirname(&file), MkdirOptions::new().recursive(true).mode(0o700)).await?;
                 fs::append_file_with(&file, &text, WriteFileOptions::new().mode(0o600)).await
@@ -199,36 +182,19 @@ impl BoxSetupLog {
             if let Err(error) = written.await {
                 logger.warn(&format!("Could not write the setup log of box {id} ({})", error.code().unwrap_or("error")));
             }
-        });
-        self.chains.borrow_mut().insert(box_id.to_owned(), next.clone());
-        let (chains, last, id) = (self.chains.clone(), next.clone(), box_id.to_owned());
-        rt::spawn(async move {
-            last.clone().await;
-            let mut chains = chains.borrow_mut();
-            if chains.get(&id).is_some_and(|chain| chain.ptr_eq(&last)) {
-                chains.shift_remove(&id);
-            }
         })
-        .detach();
-        next
     }
 
     /// The box's log with every line queued so far; empty when there is none.
     pub async fn read(&self, box_id: &str) -> Result<String> {
-        let writing = self.chains.borrow().get(box_id).cloned();
-        if let Some(writing) = writing {
-            writing.await;
-        }
-        match fs::read_file_to_string(&self.path(box_id)).await {
-            Err(error) if error.code() == Some("ENOENT") => Ok(String::new()),
-            read => read,
-        }
+        let file = self.path(box_id);
+        let read = self.queue.run(box_id, async move { read_text_or_null(&file).await });
+        Ok(read.await?.unwrap_or_default())
     }
 
     /// Every line queued so far is written (or failed).
     pub async fn flush(&self) {
-        let writing: Vec<_> = self.chains.borrow().values().cloned().collect();
-        for write in writing {
+        for write in self.queue.pending() {
             write.await;
         }
     }

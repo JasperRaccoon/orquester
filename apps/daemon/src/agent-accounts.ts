@@ -25,8 +25,10 @@ import {
   type AgentAccountRecord,
   type AgentAccountsIndex
 } from "@orquester/config";
-import { assertOwnedAccountHome, AgentAccountError, ACCOUNT_ID_PATTERN, ACCOUNT_MARKER } from "./agent-account-paths.ts";
+import { isRecord } from "@orquester/config/json";
+import { assertOwnedAccountHome, AgentAccountError, ACCOUNT_ID_PATTERN, ACCOUNT_MARKER, CREDENTIAL_FILENAME } from "./agent-account-paths.ts";
 import { writeFileAtomic } from "./agent-hooks.ts";
+import { KeyedQueue } from "./keyed-queue.ts";
 import {
   detectAgentFromBlob,
   claudePlanFromBlob,
@@ -88,8 +90,6 @@ async function firstDifferingFile(src: string, dst: string, rel = ""): Promise<s
 /** The agent families with managed (per-account HOME) credentials. */
 type ManagedAgent = "claude" | "codex" | "grok";
 
-const CRED_FILENAME = { claude: ".credentials.json", codex: "auth.json", grok: "auth.json" } as const;
-
 /**
  * What one refresh attempt did. `held`: a live session took the account since the caller's
  * snapshot, so its CLI refreshes and nothing was spent. `unavailable`: no such account, no
@@ -110,12 +110,20 @@ interface AgentAccountsOptions {
 export class AgentAccountsService {
   readonly events = new EventEmitter();
   private index: AgentAccountsIndex = createDefaultAgentAccounts();
+  /** Records of the index file this version cannot use (an agent a newer one added), written back unchanged. */
+  private unusableRecords: unknown[] = [];
+  /** Why the index file must not be overwritten in this run, or null. */
+  private readOnlyReason: string | null = null;
   private loginStatuses = new Map<string, ReturnType<typeof claudeLoginStatus>>();
   private refreshTimer?: ReturnType<typeof setInterval>;
   /** Account id → its in-flight refresh, so the hourly loop, the usage path and the box token
    *  broker never double-spend one account's single-use refresh token: a second caller awaits
    *  the first one's outcome instead of starting its own. */
   private refreshing = new Map<string, Promise<AccountRefreshOutcome>>();
+  /** Account id → its refreshed login being saved: a deletion waits for it, then removes it with the home. */
+  private savingLogins = new Map<string, Promise<void>>();
+  /** Accounts being deleted: a refresh still waiting for its answer saves nothing for them. */
+  private removing = new Set<string>();
   /**
    * The accounts a live session pins right now (`startRefresher`'s source), re-read just before a
    * refresh spends an account's single-use refresh token: a chat — Global or Agent Profile, whose
@@ -123,26 +131,89 @@ export class AgentAccountsService {
    * caller's snapshot.
    */
   private liveAccountIds?: () => Set<string>;
-  /** Per agent: the tail of its account-home syncs. Two launches (of one account or of two)
-   *  merge into the same shared dirs, so their syncs never interleave. Never rejects. */
-  private syncChains = new Map<ManagedAgent, Promise<void>>();
+  /** One account-home sync at a time per agent: two launches (of one account or of two)
+   *  merge into the same shared dirs, so their syncs never interleave. */
+  private readonly syncs = new KeyedQueue();
 
   constructor(private readonly opts: AgentAccountsOptions) {}
 
   async init(): Promise<void> {
     await mkdir(this.opts.accountsDir, { recursive: true });
-    try {
-      this.index = parseAgentAccounts(JSON.parse(await readFile(this.opts.indexFile, "utf8")));
-    } catch {
-      this.index = createDefaultAgentAccounts();
-    }
+    await this.loadIndex();
     await this.refreshLoginStatuses();
   }
 
+  /**
+   * A missing file is an empty index. One that is no index at all is moved aside, so the next save does not
+   * replace the owner's only list; one that cannot be read or moved makes the accounts read-only.
+   */
+  private async loadIndex(): Promise<void> {
+    this.index = createDefaultAgentAccounts();
+    this.unusableRecords = [];
+    this.readOnlyReason = null;
+    const file = this.opts.indexFile;
+    let text: string;
+    try {
+      text = await readFile(file, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return;
+      this.readOnlyReason = `${basename(file)} could not be read (${code ?? "unknown error"})`;
+      this.opts.logger?.warn?.(`${this.readOnlyReason}; the agent accounts are read-only until the next start.`);
+      return;
+    }
+    try {
+      this.acceptIndex(JSON.parse(text));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const aside = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      try {
+        await rename(file, aside);
+        this.opts.logger?.warn?.(`${basename(file)} was corrupt (${detail}) and was moved to ${aside}; its account homes are kept.`);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code ?? "unknown error";
+        this.readOnlyReason = `${basename(file)} is corrupt (${detail}) and could not be moved aside (${code})`;
+        this.opts.logger?.warn?.(`${this.readOnlyReason}; the agent accounts are read-only until the next start.`);
+      }
+    }
+  }
+
+  /** Takes every record this version can use; throws when the value is no accounts index. */
+  private acceptIndex(value: unknown): void {
+    if (!isRecord(value)) throw new Error("not a JSON object");
+    const { accounts = [], defaults, ...rest } = value as { accounts?: unknown; defaults?: unknown; [key: string]: unknown };
+    if (!Array.isArray(accounts)) throw new Error("accounts is not a list");
+    const usable: AgentAccountRecord[] = [];
+    for (const record of accounts as unknown[]) {
+      try {
+        usable.push(...parseAgentAccounts({ accounts: [record] }).accounts);
+      } catch {
+        this.unusableRecords.push(record);
+      }
+    }
+    try {
+      this.index = parseAgentAccounts({ ...rest, accounts: usable, defaults });
+    } catch {
+      this.index = { ...rest, ...createDefaultAgentAccounts(), accounts: usable };
+    }
+    if (this.unusableRecords.length > 0) {
+      this.opts.logger?.warn?.(
+        `${basename(this.opts.indexFile)}: ${this.unusableRecords.length} account record(s) this version cannot use are kept as they are.`
+      );
+    }
+  }
+
+  private assertWritable(): void {
+    if (this.readOnlyReason !== null) {
+      throw new AgentAccountError(`${this.readOnlyReason}; the agent accounts are read-only until the next start.`);
+    }
+  }
+
   list(): AgentAccountsResponse {
+    const { claude, codex, grok } = this.index.defaults;
     return {
       accounts: this.index.accounts.map((record) => this.accountToApi(record)),
-      defaults: { ...this.index.defaults }
+      defaults: { claude, codex, grok }
     };
   }
 
@@ -188,6 +259,7 @@ export class AgentAccountsService {
     input: { content?: string; from?: string; label?: string },
     identity: { email?: string | null } = {}
   ): Promise<AgentAccount> {
+    this.assertWritable();
     const raw = await this.readBlob(input);
     let parsed: unknown;
     try {
@@ -233,7 +305,7 @@ export class AgentAccountsService {
     await chmod(home, 0o700);
     await writeFile(join(home, ACCOUNT_MARKER), id, { mode: 0o600 });
     await assertOwnedAccountHome(this.opts.accountsDir, agent, id, home);
-    await writeFile(join(home, CRED_FILENAME[agent]), raw, { mode: 0o600 });
+    await writeFile(join(home, CREDENTIAL_FILENAME[agent]), raw, { mode: 0o600 });
 
     const nowIso = new Date(this.opts.now()).toISOString();
     const record: AgentAccountRecord = {
@@ -255,6 +327,7 @@ export class AgentAccountsService {
   }
 
   async removeAccount(id: string): Promise<void> {
+    this.assertWritable();
     const record = this.getRecord(id);
     if (!record) return;
     const home = this.homePath(record.agent, id);
@@ -262,8 +335,14 @@ export class AgentAccountsService {
     await assertOwnedAccountHome(this.opts.accountsDir, record.agent, id, home).catch(() => {
       throw new AgentAccountError(`Refusing to remove unverified account home: ${id}`);
     });
-    await rm(join(this.opts.accountsDir, record.agent, id), { recursive: true, force: true });
-    this.index.accounts = this.index.accounts.filter((a) => a.id !== id);
+    this.removing.add(id);
+    try {
+      await this.savingLogins.get(id);
+      await rm(join(this.opts.accountsDir, record.agent, id), { recursive: true, force: true });
+      this.index.accounts = this.index.accounts.filter((a) => a.id !== id);
+    } finally {
+      this.removing.delete(id);
+    }
     this.loginStatuses.delete(id);
     if (this.index.defaults[record.agent] === id) this.index.defaults[record.agent] = null;
     await this.persist();
@@ -281,8 +360,11 @@ export class AgentAccountsService {
    *
    * Its shared history is first moved into the shared store (only what the
    * store lacks); a home holding a transcript the store has with DIFFERENT
-   * content is left alone and reported, never deleted. Homes of accounts a live
-   * session still names (`inUse`) are skipped. Answers the paths removed.
+   * content is left alone and reported, never deleted. So is a home that has
+   * its account marker: deleting the account would have removed the marker, so
+   * the index lost the record and the home may hold the only copy of a login.
+   * Homes of accounts a live session still names (`inUse`) are skipped. Answers
+   * the paths removed.
    */
   async pruneOrphanHomes(inUse: ReadonlySet<string>): Promise<string[]> {
     const removed: string[] = [];
@@ -296,7 +378,11 @@ export class AgentAccountsService {
           continue;
         }
         const dir = join(familyDir, id);
-        const run = (this.syncChains.get(agent) ?? Promise.resolve()).then(async () => {
+        const run = this.syncs.run(agent, async () => {
+          if (await lstat(join(dir, "home", ACCOUNT_MARKER)).catch(() => null)) {
+            this.opts.logger?.warn?.(`account home ${agent}/${id} kept: no usable record in the index, but it was never deleted`);
+            return;
+          }
           const shared = this.sharedHistoryDir(agent);
           const own = join(dir, "home", basename(shared));
           const ownStat = await lstat(own).catch(() => null);
@@ -308,12 +394,14 @@ export class AgentAccountsService {
               );
               return;
             }
-            await this.mergeInto(own, shared);
+            if (!(await this.mergeInto(own, shared, id))) {
+              this.opts.logger?.warn?.(`orphan account home ${agent}/${id} kept: not all of its history could be moved`);
+              return;
+            }
           }
           await rm(dir, { recursive: true, force: true });
           removed.push(dir);
         });
-        this.syncChains.set(agent, run.catch(() => undefined));
         await run.catch((e) =>
           this.opts.logger?.warn?.(`orphan account home ${agent}/${id} not removed: ${String(e)}`)
         );
@@ -332,14 +420,17 @@ export class AgentAccountsService {
   async setDefaults(
     patch: { claude?: string | null; codex?: string | null; grok?: string | null }
   ): Promise<AgentAccountsResponse> {
+    this.assertWritable();
+    const defaults = { ...this.index.defaults };
     for (const agent of ["claude", "codex", "grok"] as const) {
       if (!(agent in patch)) continue;
       const value = patch[agent] ?? null;
       if (value !== null && !this.index.accounts.some((a) => a.id === value && a.agent === agent)) {
         throw new AgentAccountError(`No ${agent} account with id ${value}`);
       }
-      this.index.defaults[agent] = value;
+      defaults[agent] = value;
     }
+    this.index.defaults = defaults;
     await this.persist();
     this.emitChanged();
     return this.list();
@@ -404,17 +495,16 @@ export class AgentAccountsService {
    * the shared dir at once would overwrite each other.
    */
   private serializedSync(agent: ManagedAgent, accountId: string, home: string): Promise<void> {
-    const run = (this.syncChains.get(agent) ?? Promise.resolve()).then(() =>
+    return this.syncs.run(agent, () =>
       this.syncAccountHome(agent, accountId, home).catch((e) =>
         this.opts.logger?.warn?.(`account home sync failed for ${agent}/${accountId}: ${String(e)}`)
       )
     );
-    this.syncChains.set(agent, run);
-    return run;
   }
 
   private async syncAccountHome(agent: ManagedAgent, accountId: string, home: string): Promise<void> {
     if (agent === "grok") {
+      if (await samePath(home, this.systemGrokHome())) return; // the "shared" home IS this account's
       // config.toml carries the critical `[compat.claude] hooks = false` (grok
       // reads Claude-compat surfaces via $HOME, and double-reporting hooks would
       // corrupt session status) plus the enabled-plugins list; trusted_folders
@@ -431,8 +521,8 @@ export class AgentAccountsService {
       await this.ensureSymlink(join(this.systemGrokHome(), "plugins"), join(home, "plugins"));
       await this.ensureSymlink(join(this.systemGrokHome(), "skills"), join(home, "skills"));
       // Conversation history — every account sees the same resume list.
-      await this.ensureSharedDirSymlink(join(this.systemGrokHome(), "sessions"), join(home, "sessions"));
-      // Agent profile §5: the global instruction file, slash commands and rules
+      await this.ensureSharedDirSymlink(join(this.systemGrokHome(), "sessions"), join(home, "sessions"), accountId);
+      // The global instruction file, slash commands and rules
       // are the owner's and account-agnostic — one copy, edited once, loaded by
       // every account. (`agents/` is deliberately not shared: out of scope.)
       await this.ensureSharedUserFileSymlink(join(this.systemGrokHome(), "AGENTS.md"), join(home, "AGENTS.md"), accountId);
@@ -442,6 +532,7 @@ export class AgentAccountsService {
     }
     if (agent === "claude") {
       await this.seedClaudeConfig(home);
+      if (await samePath(home, this.systemClaudeDir())) return; // the "shared" home IS this account's
       await this.ensureSymlink(join(this.systemClaudeDir(), "skills"), join(home, "skills"));
       await this.ensureSymlink(join(this.systemClaudeDir(), "plugins"), join(home, "plugins"));
       // settings.json (user hooks + permissions + the daemon's managed hook) is
@@ -451,21 +542,22 @@ export class AgentAccountsService {
       await this.ensureSharedFileSymlink(join(this.systemClaudeDir(), "settings.json"), join(home, "settings.json"));
       // Conversation history lives in projects/ — share it so every account sees
       // (and appends to) the same "resume session" list.
-      await this.ensureSharedDirSymlink(join(this.systemClaudeDir(), "projects"), join(home, "projects"));
-      // Agent profile §5: the global instructions and slash commands.
+      await this.ensureSharedDirSymlink(join(this.systemClaudeDir(), "projects"), join(home, "projects"), accountId);
+      // The global instructions and slash commands.
       await this.ensureSharedUserFileSymlink(join(this.systemClaudeDir(), "CLAUDE.md"), join(home, "CLAUDE.md"), accountId);
       await this.ensureSharedConfigDirSymlink(join(this.systemClaudeDir(), "commands"), join(home, "commands"), accountId);
     } else {
+      if (await samePath(home, this.systemCodexHome())) return; // the "shared" home IS this account's
       // config.toml (MCPs, model defaults, project trust) and hooks.json hold no
       // identity — auth.json carries that — so share them live. Both are written
       // by the daemon's hook installer, which follows the symlink.
       await this.ensureSharedFileSymlink(join(this.systemCodexHome(), "config.toml"), join(home, "config.toml"));
       await this.ensureSharedFileSymlink(join(this.systemCodexHome(), "hooks.json"), join(home, "hooks.json"));
-      await this.ensureSharedDirSymlink(join(this.systemCodexHome(), "sessions"), join(home, "sessions"));
+      await this.ensureSharedDirSymlink(join(this.systemCodexHome(), "sessions"), join(home, "sessions"), accountId);
       for (const marker of [".personality_migration", ".sandbox_migration"]) {
         await this.copyIfMissing(join(this.systemCodexHome(), marker), join(home, marker));
       }
-      // Agent profile §5: user skills. Codex writes its bundled skills into
+      // User skills. Codex writes its bundled skills into
       // `<CODEX_HOME>/skills/.system` at every start, so an account that has
       // run holds a real `skills/` with at least that in it; the merge drops
       // the account's `.system` when the shared dir has one (Codex re-creates
@@ -480,7 +572,7 @@ export class AgentAccountsService {
 
   /**
    * Share a user-authored config DIR (Claude/Grok `commands/`, Grok `rules/`,
-   * Codex `skills/`) — agent profile §5.
+   * Codex `skills/`).
    *
    * - The shared dir is created (0700) when absent, so the link never dangles
    *   and an item the owner adds later is seen by every account at once. It is
@@ -583,8 +675,8 @@ export class AgentAccountsService {
   }
 
   /**
-   * Share a user-authored config FILE (Claude `CLAUDE.md`, Grok `AGENTS.md`) —
-   * agent profile §5. Unlike `ensureSharedFileSymlink` (daemon-written files,
+   * Share a user-authored config FILE (Claude `CLAUDE.md`, Grok `AGENTS.md`).
+   * Unlike `ensureSharedFileSymlink` (daemon-written files,
    * where a stale home copy is simply replaced) this file is the owner's text,
    * so an account's own copy is never deleted unread:
    *
@@ -640,25 +732,17 @@ export class AgentAccountsService {
 
   /** Share a conversation-history DIR (Claude projects/, Codex sessions/). If the
    *  home already has its own, best-effort merge its contents into the shared store
-   *  (moving only entries the store lacks), then replace it with the symlink. */
-  private async ensureSharedDirSymlink(target: string, linkPath: string): Promise<void> {
-    try {
-      await lstat(target);
-    } catch {
-      return; // no shared store yet
-    }
-    let st: Awaited<ReturnType<typeof lstat>> | null = null;
-    try {
-      st = await lstat(linkPath);
-    } catch {
-      /* absent */
-    }
+   *  ({@link mergeInto}), then replace it with the symlink. */
+  private async ensureSharedDirSymlink(target: string, linkPath: string, accountId: string): Promise<void> {
+    if (!(await lstat(target).catch(() => null))) return; // no shared store yet
+    const st = await lstat(linkPath).catch(() => null);
     if (st) {
       if (st.isSymbolicLink()) {
         if ((await readlink(linkPath).catch(() => null)) === target) return; // already shared
         await rm(linkPath, { force: true }).catch(() => undefined);
       } else if (st.isDirectory()) {
-        await this.mergeInto(linkPath, target);
+        if (await samePath(linkPath, target)) return; // the "shared" store IS this account's
+        await this.mergeInto(linkPath, target, accountId);
         if ((await readdir(linkPath).catch(() => ["x"])).length > 0) return; // un-mergeable leftovers — leave as-is
         await rm(linkPath, { recursive: true, force: true }).catch(() => undefined);
       } else {
@@ -681,9 +765,18 @@ export class AgentAccountsService {
     const homeFile = join(home, ".claude.json");
     let existing: any = null;
     try {
-      existing = JSON.parse(await readFile(homeFile, "utf8"));
-    } catch {
-      /* first seed */
+      const text = await readFile(homeFile, "utf8");
+      if (text.trim() !== "") {
+        existing = JSON.parse(text);
+        if (!isRecord(existing)) throw new TypeError("not a JSON object");
+      }
+    } catch (error) {
+      // A missing file is the first seed. Anything else holds the account's identity: never seeded over, and
+      // the error is not logged, since a parser's quotes the file.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.opts.logger?.warn?.(`${homeFile} could not be read as a JSON object, so it was left as it is.`);
+        return;
+      }
     }
     let next: any;
     if (!existing || Object.keys(existing).length === 0) {
@@ -700,67 +793,68 @@ export class AgentAccountsService {
   }
 
   private async ensureSymlink(target: string, linkPath: string): Promise<void> {
-    try {
-      await lstat(linkPath);
-      return; // already present (symlink or real dir) — leave it
-    } catch {
-      /* not present */
-    }
-    try {
-      await lstat(target); // only link to something that exists
-    } catch {
-      return;
-    }
+    if (await lstat(linkPath).catch(() => null)) return; // already present (symlink or real dir) — leave it
+    if (!(await lstat(target).catch(() => null))) return; // only link to something that exists
     await symlink(target, linkPath).catch((e) => this.opts.logger?.warn?.(`symlink ${linkPath} failed: ${String(e)}`));
   }
 
   /** Recursively move everything from `src` into `dst`: move whole entries the
    *  store lacks, and for a directory that exists on both sides recurse so
    *  differently-named session files inside a shared project dir all land in the
-   *  store. A same-named file (same session id ⇒ a duplicate) is left in the store
-   *  and its src copy dropped, so `src` ends up empty and can become the symlink. */
-  private async mergeInto(src: string, dst: string): Promise<void> {
+   *  store. Any other same-named entry stays as the store has it: an identical one is
+   *  dropped from `src`, and one that differs is kept beside the store's as
+   *  `<name>.account-<id8>.bak`. An entry the store links to stays. A directory with an
+   *  entry that was not moved is kept. Answers whether everything was moved. */
+  private async mergeInto(src: string, dst: string, accountId: string): Promise<boolean> {
     let entries;
     try {
       entries = await readdir(src, { withFileTypes: true });
     } catch {
-      return;
+      return false;
     }
     await mkdir(dst, { recursive: true }).catch(() => undefined);
+    let moved = true;
     for (const e of entries) {
       const s = join(src, e.name);
       const d = join(dst, e.name);
-      let dStat: Awaited<ReturnType<typeof lstat>> | null = null;
-      try {
-        dStat = await lstat(d);
-      } catch {
-        /* absent in the store */
-      }
+      const dStat = await lstat(d).catch(() => null); // null: absent in the store
       if (!dStat) {
-        await rename(s, d).catch(() => undefined); // move the whole entry
+        try {
+          await moveEntry(s, d); // move the whole entry
+        } catch (error) {
+          this.opts.logger?.warn?.(`moving ${s} to ${d} failed: ${String(error)}`);
+          moved = false;
+        }
       } else if (e.isDirectory() && dStat.isDirectory()) {
-        await this.mergeInto(s, d); // recurse into a colliding dir
-        await rm(s, { recursive: true, force: true }).catch(() => undefined); // drop the now-duplicate-only subtree
+        if (await this.mergeInto(s, d, accountId)) {
+          await rm(s, { recursive: true, force: true }).catch(() => undefined); // drop the emptied subtree
+        } else {
+          moved = false;
+        }
+      } else if (await sameTree(s, d)) {
+        await rm(s, { force: true }).catch(() => undefined);
+      } else if (dStat.isSymbolicLink() && (await samePath(s, d))) {
+        moved = false; // the store's entry is a link to this one: moving it would break the link
+      } else {
+        const backup = join(dst, await freeName(dst, `${e.name}.account-${accountPrefix(accountId)}.bak`, true));
+        try {
+          await moveEntry(s, backup);
+          this.opts.logger?.warn?.(`${s} differed from the shared ${d}; the account's copy was kept as ${backup}`);
+        } catch (error) {
+          this.opts.logger?.warn?.(`moving ${s} to ${backup} failed: ${String(error)}`);
+          moved = false;
+        }
       }
-      // else: file/type collision (duplicate) → keep the store's, drop nothing here
     }
+    return moved;
   }
 
   /** Like ensureSymlink, but for daemon-written shared config FILES (settings.json,
    *  config.toml, hooks.json): replace a stale regular file or wrong symlink so the
    *  home always points at the single shared source. Never touches a directory. */
   private async ensureSharedFileSymlink(target: string, linkPath: string): Promise<void> {
-    try {
-      await lstat(target);
-    } catch {
-      return; // no system file to share yet
-    }
-    let st: Awaited<ReturnType<typeof lstat>> | null = null;
-    try {
-      st = await lstat(linkPath);
-    } catch {
-      /* absent */
-    }
+    if (!(await lstat(target).catch(() => null))) return; // no system file to share yet
+    const st = await lstat(linkPath).catch(() => null);
     if (st) {
       if (st.isSymbolicLink() && (await readlink(linkPath).catch(() => null)) === target) return; // already correct
       if (st.isDirectory()) return; // never replace a directory
@@ -770,12 +864,7 @@ export class AgentAccountsService {
   }
 
   private async copyIfMissing(src: string, dst: string): Promise<void> {
-    try {
-      await lstat(dst);
-      return;
-    } catch {
-      /* missing */
-    }
+    if (await lstat(dst).catch(() => null)) return;
     await copyFile(src, dst).catch(() => undefined); // src may not exist — fine
   }
 
@@ -826,19 +915,23 @@ export class AgentAccountsService {
   }
 
   /**
-   * Refresh one managed account now, for the box token broker (spec 2026-10-19 boxes §7), through
+   * Refresh one managed account now, for the box token broker, through
    * the same single refresher, dedupe and `invalid_grant` → `needsReauth` handling as the hourly
    * loop. `allowHeld` lets the refresh go ahead while a host-local session holds the account; the
    * broker passes it only for a CLI shown to adopt a daemon-refreshed credential file before it
-   * spends its own copy of the refresh token (docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-spikes.md).
+   * spends its own copy of the refresh token. De-duped per account: a refresh token is single-use.
    */
   refreshNow(agent: ManagedAgent, id: string, options: { allowHeld?: boolean } = {}): Promise<AccountRefreshOutcome> {
-    return this.refreshAccount(agent, id, options);
+    const inFlight = this.refreshing.get(id);
+    if (inFlight) return inFlight;
+    const run = this.runRefresh(agent, id, options).finally(() => this.refreshing.delete(id));
+    this.refreshing.set(id, run);
+    return run;
   }
 
   /**
-   * A managed Codex account's current login, read-only, for a daemon-side call to the ChatGPT backend
-   * (GPT Image, design 2026-11-10 §5): the access token, the ChatGPT account id, the token's expiry
+   * A managed Codex account's current login, read-only, for a daemon-side call to the ChatGPT backend:
+   * the access token, the ChatGPT account id, the token's expiry
    * and the plan its claims name. Built field by field — never the refresh or id token. Null when the
    * account is not a Codex one, its home is not its own, or its `auth.json` has no usable access
    * token. Renewing it is {@link refreshNow}'s alone; the caller never writes the file.
@@ -849,7 +942,7 @@ export class AgentAccountsService {
     const home = this.homePath("codex", id);
     try {
       await assertOwnedAccountHome(this.opts.accountsDir, "codex", id, home);
-      const parsed = JSON.parse(await readFile(join(home, CRED_FILENAME.codex), "utf8"));
+      const parsed = JSON.parse(await readFile(join(home, CREDENTIAL_FILENAME.codex), "utf8"));
       const accessToken = parsed?.tokens?.access_token;
       if (typeof accessToken !== "string" || accessToken === "") return null;
       const exp = decodeJwtPayload(accessToken)?.exp;
@@ -864,23 +957,13 @@ export class AgentAccountsService {
     }
   }
 
-  /** Refresh one managed account's OAuth token and persist it in place. De-duped
-   *  per account so two callers can't spend the same single-use refresh token. */
-  private refreshAccount(agent: ManagedAgent, id: string, options: { allowHeld?: boolean } = {}): Promise<AccountRefreshOutcome> {
-    const inFlight = this.refreshing.get(id);
-    if (inFlight) return inFlight;
-    const run = this.runRefresh(agent, id, options).finally(() => this.refreshing.delete(id));
-    this.refreshing.set(id, run);
-    return run;
-  }
-
   private async runRefresh(agent: ManagedAgent, id: string, options: { allowHeld?: boolean }): Promise<AccountRefreshOutcome> {
     try {
       const record = this.getRecord(id);
       if (!record || record.agent !== agent) return "unavailable";
       const home = this.homePath(agent, id);
       await assertOwnedAccountHome(this.opts.accountsDir, agent, id, home);
-      const credsPath = join(home, CRED_FILENAME[agent]);
+      const credsPath = join(home, CREDENTIAL_FILENAME[agent]);
       let creds: any;
       try {
         creds = JSON.parse(await readFile(credsPath, "utf8"));
@@ -889,43 +972,20 @@ export class AgentAccountsService {
       }
       // A session took the account since the snapshot.
       if (!options.allowHeld && this.liveAccountIds?.().has(id)) return "held";
-      if (agent === "claude") {
-        // An empty one (a logged-out keychain export, an access-token-only file) is none: never posted.
-        const refreshToken = creds?.claudeAiOauth?.refreshToken;
-        if (typeof refreshToken !== "string" || !refreshToken) return "unavailable";
-        const out = await refreshClaudeToken(refreshToken);
-        if (out.ok) {
-          // Replaced by rename: the old refresh token is already spent, so a crash mid-save must not lose the file.
-          await writeFileAtomic(credsPath, JSON.stringify(mergeClaudeRefreshedCreds(creds, out, this.opts.now())), 0o600, true, { durable: true });
-          if (record.needsReauth) await this.markNeedsReauth(id, false);
-          return "refreshed";
-        }
-        if (out.invalidGrant && (await this.rotatedMeanwhile(agent, credsPath, refreshToken))) return "refreshed";
-        if (out.invalidGrant) await this.markNeedsReauth(id, true);
-        return out.invalidGrant ? "invalid-grant" : "failed";
-      }
-      if (agent === "grok") {
-        const refreshToken = grokAuthEntry(creds)?.refresh_token;
-        if (typeof refreshToken !== "string" || !refreshToken) return "unavailable";
-        const out = await refreshGrokToken(refreshToken);
-        if (out.ok) {
-          // Replaced by rename, as the Grok CLI writes it: a CLI reading it through
-          // `GROK_AUTH_PATH` (an Agent Profile chat) or its home never sees a torn file.
-          await writeFileAtomic(credsPath, JSON.stringify(mergeGrokRefreshedAuth(creds, out, this.opts.now())), 0o600, true, { durable: true });
-          if (record.needsReauth) await this.markNeedsReauth(id, false);
-          return "refreshed";
-        }
-        if (out.invalidGrant && (await this.rotatedMeanwhile(agent, credsPath, refreshToken))) return "refreshed";
-        if (out.invalidGrant) await this.markNeedsReauth(id, true);
-        return out.invalidGrant ? "invalid-grant" : "failed";
-      }
-      // Codex needs the field to parse its auth.json, so a file without a refresh token has `""`.
-      const refreshToken = creds?.tokens?.refresh_token;
-      if (typeof refreshToken !== "string" || !refreshToken) return "unavailable";
-      const out = await refreshCodexToken(refreshToken);
+      // An empty one (a logged-out keychain export, an access-token-only file; Codex needs the field to
+      // parse its auth.json, so a file without a refresh token has `""`) is none: never posted.
+      const refreshToken = storedRefreshToken(agent, creds);
+      if (refreshToken === null) return "unavailable";
+      const out = await renewCredentials(agent, creds, refreshToken, this.opts.now);
       if (out.ok) {
-        // Replaced by rename: a running Codex reloads it before refreshing and must never read a torn file.
-        await writeFileAtomic(credsPath, JSON.stringify(mergeCodexRefreshedTokens(creds, out)), 0o600, true, { durable: true });
+        // The account was deleted while the token endpoint answered: saving would re-create its home.
+        if (this.removing.has(id) || !this.getRecord(id)) return "unavailable";
+        // Replaced by rename: the old refresh token is already spent, so a crash mid-save must not lose the
+        // file, and a running CLI (Codex reloads it before refreshing, Grok reads it through `GROK_AUTH_PATH`
+        // or its home) never sees a torn one.
+        const saving = writeFileAtomic(credsPath, JSON.stringify(out.creds), 0o600, true, { durable: true });
+        this.savingLogins.set(id, saving.catch(() => undefined));
+        await saving.finally(() => this.savingLogins.delete(id));
         if (record.needsReauth) await this.markNeedsReauth(id, false);
         return "refreshed";
       }
@@ -966,7 +1026,7 @@ export class AgentAccountsService {
     if (!record || record.agent !== agent) return;
     const exp = await this.readExpiry(agent, id);
     if (exp != null && exp > this.opts.now() + REFRESH_MARGIN_MS) return;
-    await this.refreshAccount(agent, id);
+    await this.refreshNow(agent, id);
   }
 
   private async refreshDueAccounts(live: Set<string>): Promise<void> {
@@ -977,14 +1037,17 @@ export class AgentAccountsService {
       expiries.set(a.id, await this.readExpiry(a.agent, a.id));
     }
     const due = selectAccountsToRefresh(this.index.accounts, live, expiries, now, REFRESH_MARGIN_MS);
-    for (const acct of due) {
-      await this.refreshAccount(acct.agent, acct.id);
-    }
+    // One account that cannot be refreshed (its home is gone) must not stop the others.
+    const refresh = (acct: AgentAccountRecord, options?: { allowHeld?: boolean }) =>
+      this.refreshNow(acct.agent, acct.id, options).catch((e) =>
+        this.opts.logger?.warn?.(`account refresh failed for ${acct.agent}/${acct.id}: ${String(e)}`)
+      );
+    for (const acct of due) await refresh(acct);
     // Held accounts too, ahead of their CLIs, while above the floor: a box launch (or a CLI after a
     // long idle) never finds one run down to where only the holder may renew it.
     for (const acct of selectHeldAccountsToRefresh(this.index.accounts, live, expiries, now)) {
       if (acct.agent === "claude" && (await this.claudeRefreshLockHeld(acct.id))) continue; // its CLI is refreshing
-      await this.refreshAccount(acct.agent, acct.id, { allowHeld: true });
+      await refresh(acct, { allowHeld: true });
     }
   }
 
@@ -998,7 +1061,8 @@ export class AgentAccountsService {
   }
 
   private async persist(): Promise<void> {
-    await writeFileAtomic(this.opts.indexFile, JSON.stringify(this.index, null, 2), 0o600, false, { durable: true });
+    const file = { ...this.index, accounts: [...this.index.accounts, ...this.unusableRecords] };
+    await writeFileAtomic(this.opts.indexFile, JSON.stringify(file, null, 2), 0o600, false, { durable: true });
   }
 
   private emitChanged(): void {
@@ -1016,6 +1080,25 @@ export class AgentAccountsService {
     }
     return readFile(input.from.trim(), "utf8");
   }
+}
+
+/** Spends `refreshToken` and answers `creds` with the new tokens in it. */
+async function renewCredentials(
+  agent: ManagedAgent,
+  creds: any,
+  refreshToken: string,
+  now: () => number
+): Promise<{ ok: true; creds: unknown } | { ok: false; invalidGrant: boolean }> {
+  if (agent === "claude") {
+    const out = await refreshClaudeToken(refreshToken);
+    return out.ok ? { ok: true, creds: mergeClaudeRefreshedCreds(creds, out, now()) } : out;
+  }
+  if (agent === "grok") {
+    const out = await refreshGrokToken(refreshToken);
+    return out.ok ? { ok: true, creds: mergeGrokRefreshedAuth(creds, out, now()) } : out;
+  }
+  const out = await refreshCodexToken(refreshToken);
+  return out.ok ? { ok: true, creds: mergeCodexRefreshedTokens(creds, out) } : out;
 }
 
 /** The refresh token a credential file holds (each CLI's own field), or null. */
@@ -1061,7 +1144,18 @@ async function moveEntry(src: string, dst: string): Promise<void> {
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code !== "EXDEV" && !(code === "EPERM" && !st.isDirectory())) throw e;
-    await cp(src, dst, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
+    // Copied beside `dst` first: a copy cut short under the final name would pass for the whole entry.
+    const staged = `${dst}.${randomUUID()}.tmp`;
+    try {
+      await cp(src, staged, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+      if (await lstat(dst).catch(() => null)) {
+        throw new Error(`${dst} was created meanwhile`);
+      }
+      await rename(staged, dst);
+    } catch (error) {
+      await rm(staged, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
     await rm(src, { recursive: true, force: true });
   }
 }

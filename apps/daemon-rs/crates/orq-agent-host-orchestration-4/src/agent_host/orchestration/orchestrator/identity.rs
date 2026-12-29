@@ -3,6 +3,7 @@ use super::create::requested_profile;
 use super::state::*;
 use super::*;
 use orq_agent_host_1::agent_host::services::DeleteThreadRefsInput;
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::head_of_text;
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::{command_rejected, invalid_command};
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::launch_config_from_request;
 use orq_agent_host_orchestration_1::agent_host::orchestration::validate::require_command_id;
@@ -40,8 +41,8 @@ impl Core {
                 if str16::len(title) > 300 {
                     return Err(invalid_command("title is too long.").into());
                 }
-                // A client-minted `rename:` id marks the user's OWN rename, which a provider retitle may never overwrite (§5.1). The client's auto-seed from
-                // the first message travels this same route but is not a rename (§7.7): it carries no such id and leaves `title_manual` alone, so the
+                // A client-minted `rename:` id marks the user's OWN rename, which a provider retitle may never overwrite. The client's auto-seed from
+                // the first message travels this same route but is not a rename: it carries no such id and leaves `title_manual` alone, so the
                 // provider's generated name can still land. Without this split every real thread (they all get seeded) froze at the seed forever.
                 let seeded = input.seed;
                 let command_id = (!seeded).then(|| format!("rename:{}", core.ids.uuid()));
@@ -58,7 +59,7 @@ impl Core {
         })
     }
 
-    /// §3.4's "account changed", for a thread that already exists; on the command queue. Answers the receipt's `seq`.
+    /// "account changed", for a thread that already exists; on the command queue. Answers the receipt's `seq`.
     ///
     /// **`launch.json` is rewritten before the head is.** The host's `build_env` and `resolve_home` both prefer the launch config over the head's account
     /// (they have to, it is the daemon's resolved answer), so a head that moved first would name the new account while every relaunch kept the old home's
@@ -68,7 +69,7 @@ impl Core {
     /// Nothing is started here: the next `/turn` runs `ensure_session`, which sees the changed `account_key`, restarts with reason `"account"` and carries
     /// the resume cursor. A thread with no live session simply starts under the new identity, the same rule `/mode` follows.
     ///
-    /// The same request switches the Agent Profile (spec 2026-10-18 §5.3): `profile` absent keeps the thread's, null is Global, a profile is that one. A
+    /// The same request switches the Agent Profile: `profile` absent keeps the thread's, null is Global, a profile is that one. A
     /// profile-only switch is NOT an account switch: the head's account and the binding's `provider_instance_id` stay, so the restart (reason `"profile"`,
     /// from the changed `profile_key`) carries the cursor and no goal. OpenCode takes a profile switch (`server_pool` moves it to the new profile's
     /// server) but still never an account switch.
@@ -90,7 +91,7 @@ impl Core {
         }
         let requested = requested_profile(request.profile.as_ref(), request.profile_id.as_ref(), true)?;
         let account_changed = account_id != head.account_id || home != head.home;
-        // One live session per thread, and OpenCode's is shared by every thread of the project and runs under the server's own identity (§3.2): there is no
+        // One live session per thread, and OpenCode's is shared by every thread of the project and runs under the server's own identity: there is no
         // per-thread account to move. Its profile can move: that is a server key.
         if head.adapter == AgentAdapterId::Antigravity && account_changed {
             return Err(invalid_command("Antigravity uses the CLI login on this host.").into());
@@ -127,16 +128,16 @@ impl Core {
             has_unsettled_turn: self.turn_is_active(runtime),
             pending_request_count,
             queued_turn_count: runtime.queued_turns.borrow().len(),
-            compacting: runtime.compacting.get(),
+            compacting: runtime.compacting.borrow().is_some(),
             background_live: self.liveness.liveness(&runtime.id).is_some(),
-            // Goals §5.5, in the summary's sense: only a goal continuing NOW blocks the switch. A stopped or errored session may switch (pausing a stopped
+            // In the summary's sense: only a goal continuing NOW blocks the switch. A stopped or errored session may switch (pausing a stopped
             // Codex session would itself resume it and start a goal turn) and `carry_goal` re-creates the goal on the new account; except one whose resume
             // mark is still pending (after a handover it may read `stopped` or `error`), which reads as continuing and is refused.
             goal_continuing: self.goal_continuing_now(runtime, &head, adapter.as_ref()),
-            // Goals §5.7: a held goal continues too, but it is paused already: the refusal names the hold, and the user's own `/goal pause` that takes it
+            // A held goal continues too, but it is paused already: the refusal names the hold, and the user's own `/goal pause` that takes it
             // back. One the host has just set going again (`goal_just_resumed`) is not held: it gets the pause advice.
             goal_held_for_update: self.goal_held(runtime, adapter.as_ref()),
-            // Spec 2026-11-14 §3–§4: the daemon's busy switch stopped the work (pausing a continuing goal) or found a held goal, whose marks this switch
+            // The daemon's busy switch stopped the work (pausing a continuing goal) or found a held goal, whose marks this switch
             // leaves on the head.
             busy_switch: request.busy_switch,
             goal_running: goal_active || self.goal_just_resumed(runtime, &head, adapter.as_ref()),
@@ -200,9 +201,12 @@ impl Core {
             }
             Err(error) => {
                 *runtime.launch.borrow_mut() = previous_launch.clone();
-                if let Some(previous) = previous_launch
-                    && let Err(write_error) = self.launch_configs.save(&runtime.id, &previous).await
-                {
+                // A thread that had no readable launch.json is left without one.
+                let rolled_back = match &previous_launch {
+                    Some(previous) => self.launch_configs.save(&runtime.id, previous).await,
+                    None => self.launch_configs.remove(&runtime.id).await,
+                };
+                if let Err(write_error) = rolled_back {
                     let message = format!("agent-host: failed to roll the launch config back for {}", runtime.id);
                     self.logger.warn(&message, Some((&write_error).into()));
                 }
@@ -254,15 +258,15 @@ impl Core {
                 }
                 let detail = request.detail.as_deref().map(str16::trim).filter(|detail| !detail.is_empty());
                 let occurred_at = core.clock.now_iso();
-                let mut payload = json!({ "message": str16::slice(summary, 0, 2_000) });
+                let mut payload = json!({ "message": head_of_text(summary, 2_000) });
                 if let Some(detail) = detail {
-                    payload["detail"] = json!(str16::slice(detail, 0, 4_000));
+                    payload["detail"] = json!(head_of_text(detail, 4_000));
                 }
                 let activity = make_activity(MakeActivityInput {
                     id: core.ids.event_id(),
                     tone: ThreadActivityTone::Info,
                     activity_kind: "runtime.warning".to_owned(),
-                    summary: str16::slice(summary, 0, 200).into_owned(),
+                    summary: head_of_text(summary, 200).into_owned(),
                     payload,
                     turn_id: None,
                     created_at: occurred_at.clone(),
@@ -284,16 +288,20 @@ impl Core {
     }
 
     async fn delete_thread_now(self: &Rc<Self>, thread_id: &str) -> Result<()> {
+        // A fork still being cut has no log to delete yet, and writes one when the provider answers: the child is deleted once it is there.
+        self.running_fork_settled(thread_id).await;
         let runtime = self.load_runtime(thread_id).await?;
         let head = self.head_of(&runtime);
         // The host settles pending requests, stops the provider child, prunes every checkpoint ref under the thread's prefix and removes the directory. A
-        // closed tab whose record is gone is gone (§6.1).
+        // closed tab whose record is gone is gone.
         let (core, on) = (self.clone(), runtime.clone());
-        runtime.effects.run(move || async move { core.stop_session_internal(&on).await }).await?;
+        self.enqueue_stop(&runtime, effect(move || async move { core.stop_session_internal(&on).await })).await?;
         if let Some(head) = head {
             // One last frame for anything still watching this thread, before the log it would replay from stops existing.
             let deleted = ThreadDeletedPayload { deleted_at: self.clock.now_iso(), origin: rt::Origin::new() };
             let _ = self.append(&runtime, vec![self.build_event.build(thread_id, deleted, EventBuilderOptions::default())]).await;
+            // A capture still running would publish its ref after the refs were deleted.
+            runtime.captures.drain().await;
             // The store also calls `delete_thread_refs` through its own hook before it removes the directory (a failure there aborts the delete). Doing it
             // here too keeps the cascade honest for any store that has no hook wired; deleting refs under a prefix is idempotent.
             let refs = DeleteThreadRefsInput { thread_id: thread_id.to_owned(), cwd: head.cwd.clone() };

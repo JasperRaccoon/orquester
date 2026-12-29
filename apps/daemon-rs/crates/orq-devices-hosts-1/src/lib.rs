@@ -1,4 +1,4 @@
-//! orq-devices-hosts-1: port of 6 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-devices-hosts-1: port of 7 TypeScript modules (see plan/PORTMAP.tsv).
 pub mod devices {
     /// `src/devices/hosts/`: this machine as a device host, and what the box hosts share.
     pub mod hosts {
@@ -10,6 +10,7 @@ pub mod devices {
             pub mod remote;
             pub mod rental;
         }
+        pub mod android_common;
         pub mod local_android;
     }
 }

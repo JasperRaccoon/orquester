@@ -130,11 +130,11 @@ async function runTurn(turnId, script) {
       break;
     }
     case "file-change-approval": {
-      send({ method: "item/started", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: "add" }, diff: script.diff }], status: "inProgress" }, threadId, turnId, startedAtMs: 0 } });
+      send({ method: "item/started", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: script.change ?? "add" }, diff: script.diff }], status: "inProgress" }, threadId, turnId, startedAtMs: 0 } });
       const reply = await askServerRequest("item/fileChange/requestApproval", { threadId, turnId, itemId, startedAtMs: 0, reason: null, grantRoot: null });
       if (script.holdAfterApproval) return;
       const accepted = reply && reply.result && reply.result.decision !== "decline" && reply.result.decision !== "cancel";
-      send({ method: "item/completed", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: "add" }, diff: script.diff }], status: accepted ? "completed" : "declined" }, threadId, turnId, completedAtMs: 1 } });
+      send({ method: "item/completed", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: script.change ?? "add" }, diff: script.diff }], status: accepted ? "completed" : "declined" }, threadId, turnId, completedAtMs: 1 } });
       break;
     }
     case "user-input": {
@@ -160,7 +160,7 @@ async function runTurn(turnId, script) {
     case "elicitation": {
       await askServerRequest("mcpServer/elicitation/request", {
         threadId, turnId: script.turnless ? null : turnId, serverName: script.serverName, mode: "form",
-        _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"] },
+        _meta: { codex_approval_kind: "mcp_tool_call", ...(script.persist === null ? {} : { persist: script.persist ?? ["session", "always"] }) },
         message: script.message, requestedSchema: { type: "object", properties: {} }
       });
       break;
@@ -174,6 +174,10 @@ async function runTurn(turnId, script) {
         message: script.message,
         requestedSchema: { type: "object", properties: { branch: { type: "string" } } }
       });
+      break;
+    }
+    case "server-request": {
+      await askServerRequest(script.method, script.params);
       break;
     }
     case "async-questions": {
@@ -290,7 +294,7 @@ function handle(frame) {
   switch (method) {
     case "initialize":
       if (config.hangOnInitialize) return;
-      send({ id, result: { userAgent: "orquester/0.154.0 (test)", codexHome: process.env.CODEX_HOME ?? "/nonexistent", platformFamily: "unix", platformOs: "linux" } });
+      send({ id, result: { userAgent: "orquester/" + (config.version ?? "0.154.0") + " (test)", codexHome: process.env.CODEX_HOME ?? "/nonexistent", platformFamily: "unix", platformOs: "linux" } });
       return;
     case "initialized":
       return;
@@ -299,7 +303,7 @@ function handle(frame) {
       send({ method: "thread/started", params: { thread: threadObject() } });
       return;
     case "thread/fork":
-      // Thread lineage (spec 2026-10-14 §6): a new thread forked from params.threadId.
+      // Thread lineage: a new thread forked from params.threadId.
       if (config.failFork) { send({ id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } }); return; }
       send({ id, result: { ...threadResponse(), thread: { ...threadObject(), id: config.forkThreadId ?? "thread-mock-fork", forkedFromId: params.threadId } } });
       return;
@@ -307,6 +311,7 @@ function handle(frame) {
       send({ id, result: { status: "unsubscribed" } });
       return;
     case "thread/resume":
+      if (config.exitOnResume) process.exit(1);
       if (config.failResume) { send({ id, error: { code: -32600, message: "thread not found" } }); return; }
       send({ id, result: { ...threadResponse(), initialTurnsPage: null, turnsBackwardsCursor: null, itemsBackwardsCursor: null } });
       // The goal snapshot, after the reply: `updated` when there is a goal,

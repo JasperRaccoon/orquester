@@ -1,6 +1,6 @@
 //! The schema tree (`schema.js`).
 use crate::metadata::SchemaElement;
-use crate::reader::{MAX_DEPTH, too_deep, undefined_read};
+use crate::reader::{MAX_DEPTH, too_deep};
 use rt_core::{Error, Result};
 
 /// A schema element with its children.
@@ -19,12 +19,12 @@ pub(crate) fn schema_tree(schema: &[SchemaElement], root: usize, path: Vec<Strin
     if path.len() > MAX_DEPTH {
         return Err(too_deep());
     }
-    let element = schema.get(root).ok_or_else(|| undefined_read("num_children"))?;
+    let element = schema.get(root).ok_or_else(|| Error::undefined_read("num_children"))?;
     let mut tree = SchemaTree { count: 1, element: element.clone(), children: Vec::new(), path };
     let wanted = element.num_children.unwrap_or(0);
     while (tree.children.len() as i64) < wanted {
         let at = root + tree.count;
-        let name = schema.get(at).ok_or_else(|| undefined_read("name"))?.name.clone();
+        let name = schema.get(at).ok_or_else(|| Error::undefined_read("name"))?.name.clone();
         let mut path = tree.path.clone();
         path.push(name);
         let child = schema_tree(schema, at, path)?;
@@ -56,14 +56,14 @@ pub(crate) fn is_list_like(schema: &SchemaTree) -> Result<bool> {
     if schema.element.converted_type != Some("LIST") || schema.children.len() > 1 {
         return Ok(false);
     }
-    let child = schema.children.first().ok_or_else(|| undefined_read("children"))?;
+    let child = schema.children.first().ok_or_else(|| Error::undefined_read("children"))?;
     Ok(child.children.len() <= 1 && child.element.repetition_type == Some("REPEATED"))
 }
 pub(crate) fn is_map_like(schema: &SchemaTree) -> Result<bool> {
     if schema.element.converted_type != Some("MAP") || schema.children.len() > 1 {
         return Ok(false);
     }
-    let child = schema.children.first().ok_or_else(|| undefined_read("children"))?;
+    let child = schema.children.first().ok_or_else(|| Error::undefined_read("children"))?;
     let repeated = |name: &str| child.children.iter().find(|c| c.element.name == name).is_some_and(|c| c.element.repetition_type == Some("REPEATED"));
     Ok(child.children.len() == 2 && child.element.repetition_type == Some("REPEATED") && !repeated("key") && !repeated("value"))
 }

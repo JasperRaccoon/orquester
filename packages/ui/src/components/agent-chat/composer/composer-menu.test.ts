@@ -144,6 +144,19 @@ test("a name match outranks a description match", () => {
   );
 });
 
+test("a literal name match outranks a description match wherever it sits in the name; a fuzzy one does not", () => {
+  const items = buildSlashMenuItems({ ...BASE, query: "find",
+    slashCommands: [
+      command("fix-lint-deps", "Tidy the imports"),
+      command("triage", "Find bugs"),
+      command("security-findings", "Review the reported issues")
+    ] });
+  assert.deepEqual(
+    items.map((item) => item.type === "provider-command" ? item.command.name : null),
+    ["security-findings", "triage", "fix-lint-deps"]
+  );
+});
+
 test("insertion: provider commands and skills insert text, host commands insert nothing", () => {
   assert.equal(
     menuItemReplacement({
@@ -176,14 +189,9 @@ test("insertion: provider commands and skills insert text, host commands insert 
   );
 });
 
-// ---------------------------------------------------------------------------
-// Fix wave
-// ---------------------------------------------------------------------------
-
-test("R2-2: a synthesised provider /effort never duplicates the host row", () => {
-  // Codex and OpenCode both synthesise an `effort` entry; `/effort` is
-  // client-only, so the provider row would insert literal text and reach a CLI
-  // that does not implement it.
+test("a provider /effort never duplicates the host row", () => {
+  // A command of the user's own named `effort` arrives in the provider's
+  // catalogue; its row would insert text where the host row acts.
   const items = buildSlashMenuItems({
     ...BASE,
     hasEffortOption: true,
@@ -198,12 +206,12 @@ test("R2-2: a synthesised provider /effort never duplicates the host row", () =>
   assert.equal(effortRows[0]?.type, "host-command");
 });
 
-test("R2-5: Grok's /always-approve is refused with a pointer at the mode chip", () => {
+test("Grok's /always-approve is refused with a pointer at the mode chip", () => {
   assert.ok(blockedProviderCommandMessage("grok", "/always-approve"));
   assert.ok(blockedProviderCommandMessage("grok", "  /ALWAYS-APPROVE now "));
 });
 
-test("R2-5: the refusal is Grok-only and never fires on a lookalike", () => {
+test("the refusal is Grok-only and never fires on a lookalike", () => {
   assert.equal(blockedProviderCommandMessage("claude", "/always-approve"), null);
   assert.equal(blockedProviderCommandMessage(undefined, "/always-approve"), null);
   assert.equal(blockedProviderCommandMessage("grok", "/always-approve-not"), null);
@@ -211,14 +219,14 @@ test("R2-5: the refusal is Grok-only and never fires on a lookalike", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Goals §8.5 — `/goal` where the host parses it
+// `/goal` where the host parses it
 // ---------------------------------------------------------------------------
 
 const isGoalRow = (item: SlashMenuItem): boolean =>
   (item.type === "host-command" && item.command === "goal") ||
   (item.type === "provider-command" && item.command.name === "goal");
 
-test("goals §8.5: a host-parsed /goal (Codex) joins the host commands, with its description and hint", () => {
+test("goals: a host-parsed /goal (Codex) joins the host commands, with its description and hint", () => {
   const goal = buildSlashMenuItems({ ...BASE, hostGoalCommand: true }).find(isGoalRow);
   assert.ok(goal && goal.type === "host-command");
   assert.equal(goal.label, "/goal");
@@ -229,7 +237,7 @@ test("goals §8.5: a host-parsed /goal (Codex) joins the host commands, with its
   );
 });
 
-test("goals §8.5: a provider adapter's own /goal entry is used unchanged", () => {
+test("goals: a provider adapter's own /goal entry is used unchanged", () => {
   // Claude and Grok forward `/goal` verbatim; the CLI's catalog row is the one.
   const grokGoal: SlashCommand = {
     name: "goal",
@@ -242,7 +250,7 @@ test("goals §8.5: a provider adapter's own /goal entry is used unchanged", () =
   assert.deepEqual(rows[0].command, grokGoal, "the provider's own entry, untouched");
 });
 
-test("goals §8.5: the host row replaces a provider row of the same name — one /goal, never two", () => {
+test("goals: the host row replaces a provider row of the same name — one /goal, never two", () => {
   const rows = buildSlashMenuItems({
     ...BASE,
     hostGoalCommand: true,
@@ -252,7 +260,7 @@ test("goals §8.5: the host row replaces a provider row of the same name — one
   assert.equal(rows[0]?.type, "host-command");
 });
 
-test("goals §8.5: picking /goal TYPES it — the host parses the sent text, so it must reach the draft", () => {
+test("goals: picking /goal TYPES it — the host parses the sent text, so it must reach the draft", () => {
   assert.equal(
     menuItemReplacement({
       id: "host:goal",
@@ -265,7 +273,7 @@ test("goals §8.5: picking /goal TYPES it — the host parses the sent text, so 
   );
 });
 
-test("goals §8.5: /goal is offered only at the start of the prompt — the host recognises nothing else", () => {
+test("goals: /goal is offered only at the start of the prompt — the host recognises nothing else", () => {
   const midway = buildSlashMenuItems({ ...BASE, hostGoalCommand: true, isAtPromptStart: false });
   assert.equal(midway.some(isGoalRow), false, "`fix it /goal x` would reach the model as text");
   assert.equal(
@@ -275,7 +283,7 @@ test("goals §8.5: /goal is offered only at the start of the prompt — the host
   );
 });
 
-test("goals §8.5: picking /goal ACTS on nothing — the insertion is the whole pick, nothing is sent", () => {
+test("goals: picking /goal ACTS on nothing — the insertion is the whole pick, nothing is sent", () => {
   const goalItem = {
     id: "host:goal",
     type: "host-command" as const,

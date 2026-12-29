@@ -1,9 +1,9 @@
 /**
- * Agent host — the §6.1 create-time resume (spec §4.1 "resumeCursor", §6.1).
+ * Agent host — the create-time resume.
  *
  * `resumeCursor` is `unknown` by contract and each adapter owns its shape, but
- * a thread created from the resume picker has only a conversation id. §4.1
- * pins the four shapes, so the host builds the minimal cursor for the adapter
+ * a thread created from the resume picker has only a conversation id. The
+ * four shapes are fixed, so the host builds the minimal cursor for the adapter
  * and refuses — 400 `RESUME_UNAVAILABLE` — rather than opening a fresh thread
  * the user believes is their old one.
  *
@@ -28,10 +28,10 @@ export function isUsableConversationId(value: unknown): value is string {
 }
 
 /**
- * The minimal cursor for each adapter, exactly as §4.1 documents it. Adapters
- * must accept this partial form: Claude's full cursor additionally carries
- * `resumeSessionAt`, `turnCount` and `turnStartMessageIds`, all of which are
- * refreshed by the adapter itself on the first turn.
+ * The minimal cursor for each adapter, as the wire contract documents it.
+ * Adapters must accept this partial form: Claude's full cursor additionally
+ * carries `resumeSessionAt`, `turnCount` and `turnStartMessageIds`, all of
+ * which are refreshed by the adapter itself on the first turn.
  */
 export function resumeCursorFor(
   adapter: AgentAdapterId,

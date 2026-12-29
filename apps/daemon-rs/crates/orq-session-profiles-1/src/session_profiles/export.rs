@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/export.ts
 //!
-//! Agent Profiles, a profile's portable `.zip` (spec §5.2 "⋯ → Export") and a new profile made from one (the library's "Import profile from
+//! Agent Profiles, a profile's portable `.zip` and a new profile made from one (the library's "Import profile from
 //! file").
 //!
 //! # The format (`SESSION_PROFILE_EXPORT_FORMAT`, version 1)
@@ -25,9 +25,16 @@
 //! - a URL's userinfo (`https://user:pw@host` → `https://REDACTED@host`) and the value of every query parameter with a credential name
 //!   (`?api_key=…&team=eng` keeps `team`);
 //! - a credential-named flag's value: `--token=…`, `--token …` (the next argument / word);
-//! - a credential-named variable assignment: `GITHUB_TOKEN=…`;
+//! - a credential-named variable assignment, also in quotes, in a flag's value or after one of `( ; , & | ?`: `GITHUB_TOKEN=…`,
+//!   `-e "GITHUB_TOKEN=…"`, `--env=GITHUB_TOKEN=…`, `A=1,GITHUB_TOKEN=…`;
+//! - a credential-named key of JSON text: `'{"token":"…"}'`;
+//! - the password of `-u user:…`, `--user user:…` and `--proxy-user user:…`;
 //! - `Bearer …` / `Basic …` / `Token …`, and a credential-named header `X-Api-Key: …`;
-//! - in `advanced`, the string value of every credential-named key.
+//! - in `advanced`, the string value of every credential-named key (each string of its list), and the entry after a credential-named flag in
+//!   a list.
+//!
+//! In one argument, or one quoted word of a command line, such a value runs to the end, spaces included; in a script (after `-c`) it is one
+//! shell word, its quoted and bare parts together.
 //!
 //! A credential name contains token, secret, password/passwd/pwd, api-key/apikey, access-key, private-key, auth (not "author"), credential or
 //! signature, or is `key`/`sig` or ends in `-key`/`_key`/`.key`. The marker lists what was redacted (`redacted`), and an import says so in its
@@ -36,11 +43,11 @@
 //! # Reading one back, strictly
 //!
 //! The upload is extracted with the importer's zip rules (`agent_profile/import/zip.rs`: no absolute paths, `..`, symlinks or encrypted
-//! entries; ≤ 5 000 entries, ≤ 100 MB). Then anything unexpected refuses the WHOLE file (400 `IMPORT_FAILED`): another top-level entry (a
-//! `secrets.json` included), a missing or foreign marker, a manifest that is not version 1 or has an item that does not read, an invalid
-//! scope or name, two items clashing, a skill without a readable `SKILL.md`, a command file that does not parse, an empty plugin, or a file
-//! under `skills/`, `commands/` or `plugins/` that belongs to no item.
-use super::store::{SessionProfileExportContent, scopes_overlap};
+//! entries), with room for the largest profile an export holds. Then anything unexpected refuses the WHOLE file (400 `IMPORT_FAILED`):
+//! another top-level entry (a `secrets.json` included), a missing or foreign marker, a manifest that is not version 1 or has an item that
+//! does not read, an invalid scope or name, two items clashing, a skill without a readable `SKILL.md`, a command file that does not parse, an
+//! empty plugin, or a file under `skills/`, `commands/` or `plugins/` that belongs to no item.
+use super::store::{EXPORT_MAX_BYTES, SessionProfileExportContent, scopes_overlap};
 use orq_agent_profile_import_1::agent_profile::import::zip::{ZipLimits, extract_zip};
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{FrontmatterYamlOptions, parse_markdown_document};
@@ -55,7 +62,7 @@ use orq_config_3::config_pkg::{
 };
 use orq_root_3::session_profiles::files::{ZipEntry, build_zip};
 use orq_root_3::session_profiles::layout::{PROFILE_INSTRUCTIONS_FILE, PROFILE_MANIFEST_FILE, PROFILE_SKILL_FILE, profile_layout};
-use orq_root_3::session_profiles::resolve::wire_scope;
+use orq_root_3::session_profiles::resolve::{item_kind, wire_scope};
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Map, Value};
@@ -66,8 +73,10 @@ use serde::Serialize;
 
 pub const EXPORT_MARKER_FILE: &str = "orquester-export.json";
 
-const ZIP_LIMITS: ZipLimits = ZipLimits { max_entries: 5000, max_bytes: 100 * 1024 * 1024 };
 const MAX_TEXT_BYTES: i64 = 4 * 1024 * 1024;
+/// What an export may hold, so it can always be imported: the entries a zip's directory counts, and the profile's files with the marker and
+/// the manifest.
+const ZIP_LIMITS: ZipLimits = ZipLimits { max_entries: 65_535, max_bytes: EXPORT_MAX_BYTES + 2 * MAX_TEXT_BYTES };
 const TOP_LEVEL: [&str; 6] = [EXPORT_MARKER_FILE, PROFILE_MANIFEST_FILE, PROFILE_INSTRUCTIONS_FILE, "skills", "commands", "plugins"];
 
 fn refuse(message: impl std::fmt::Display) -> Error {
@@ -96,11 +105,12 @@ fn credential_name(name: &str) -> bool {
     .test(&re!(r"^-+").replace(name, ""))
 }
 
-/// `pattern` followed by a quoted or bare shell word.
-macro_rules! and_word {
-    ($pattern:literal) => {
-        concat!($pattern, r#"(?:"[^"]*"|'[^']*'|[^\s"']+)"#)
-    };
+/// Quoted text inside quoted text deeper than this is redacted whole.
+const MAX_QUOTE_DEPTH: usize = 8;
+
+/// `sh -c`, `bash -lc`: the next word is a script.
+fn is_script_flag(word: &str) -> bool {
+    re!(r"^-\w*c$").test(word)
 }
 
 fn redact_url(url: &str) -> String {
@@ -112,41 +122,123 @@ fn redact_url(url: &str) -> String {
     })
 }
 
-/// The text rules of the module header, over one argument or one shell command line.
-fn redact_text(text: &str) -> String {
-    let text = re!(r#"\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+"#, "gi").replace_with(text, |m| redact_url(m.text()));
-    let text = re!(r#"\b(Bearer|Basic|Token)[ \t]+(?!REDACTED\b)[^\s"']+"#, "g")
-        .replace_with(&text, |m| format!("{} {EXPORT_REDACTED}", m.str(1)));
-    let text = re!(r#"(^|[\s"'])([\w-]+):[ \t]*(?!(?:Bearer|Basic|Token|REDACTED)\b)(?!\/)([^\s"']+)"#, "g").replace_with(&text, |m| {
-        if credential_name(m.str(2)) { format!("{}{}: {EXPORT_REDACTED}", m.str(1), m.str(2)) } else { m.text().to_owned() }
-    });
-    let text = re!(and_word!(r"(^|\s)(--?[\w.-]+)="), "g").replace_with(&text, |m| {
-        if credential_name(m.str(2)) { format!("{}{}={EXPORT_REDACTED}", m.str(1), m.str(2)) } else { m.text().to_owned() }
-    });
-    let text = re!(and_word!(r"(^|\s)(--?[\w.-]+)([ \t]+)(?!-)"), "g").replace_with(&text, |m| {
-        if credential_name(m.str(2)) { format!("{}{}{}{EXPORT_REDACTED}", m.str(1), m.str(2), m.str(3)) } else { m.text().to_owned() }
-    });
-    re!(and_word!(r"(^|\s)([A-Za-z_][A-Za-z0-9_]*)="), "g").replace_with(&text, |m| {
-        if credential_name(m.str(2)) { format!("{}{}={EXPORT_REDACTED}", m.str(1), m.str(2)) } else { m.text().to_owned() }
+/// A whole word (one argument, one quoted shell word): the value of a credential name runs to its end.
+fn redact_word(word: &str) -> String {
+    // The name the word gives a value to, up to that value: `--flag=`, `NAME=`, `Header: ` (with its `Bearer `).
+    let named = re!(r"^(-{0,2}[\w.-]+)(?:=(?=[\s\S])|:(?![ \t]*\/)[ \t]*(?:(?:Bearer|Basic|Token)[ \t]+)?(?=\S))");
+    let Some(m) = named.exec(word) else { return word.to_owned() };
+    if credential_name(m.str(1)) {
+        return format!("{}{EXPORT_REDACTED}", m.text());
+    }
+    if m.str(1).starts_with('-') { format!("{}{}", m.text(), redact_word(m.after())) } else { word.to_owned() }
+}
+
+/// `user:password` (or the same quoted), its password replaced; anything else as it is.
+fn redact_user_password(word: &str) -> String {
+    re!(r#"^((["']?)[^:]*:)(?!\/\/)[\s\S]*[^"'][\s\S]*$"#).replace_with(word, |m| format!("{}{EXPORT_REDACTED}{}", m.str(1), m.str(2)))
+}
+
+/// `word` as the value of the flag before it; `None` when that flag says nothing about it.
+fn redact_flag_value(flag: &str, word: &str) -> Option<String> {
+    // `curl`'s flags, also behind other short ones (`-su`).
+    if re!(r"^(?:-\w*[uU]|--user|--proxy-user)$").test(flag) {
+        return Some(redact_user_password(word)).filter(|redacted| redacted != word);
+    }
+    let named = re!(r"^--?[\w.-]+$").test(flag) && credential_name(flag) && !word.starts_with('-');
+    named.then(|| EXPORT_REDACTED.to_owned())
+}
+
+/// One shell word: a credential name's value runs to its end; else its quoted parts by the text rules.
+fn redact_shell_word(word: &str, script: bool, depth: usize) -> String {
+    if let Some(user) = re!(r#"^(-[uU]|--(?:proxy-)?user=)(?=["']?[^\s:"']*:)"#).exec(word) {
+        return format!("{}{}", user.text(), redact_user_password(user.after()));
+    }
+    let quoted_part = re!(r#"(\\[\s\S])|"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'"#, "g");
+    let bare = quoted_part.replace_with(word, |part| " ".repeat(part.text().len()));
+    // A name with a value, at the start of a bare word or after one of its separators.
+    for name in re!(r"(?<=^|[=(;,&|?])(-{0,2}[\w.-]+)=(?!REDACTED(?:[&;#]|$))(?=[\s\S])", "g").match_all(&bare) {
+        if credential_name(name.str(1)) {
+            return format!("{}{EXPORT_REDACTED}", &word[..name.end()]);
+        }
+    }
+    quoted_part.replace_with(word, |part| {
+        if part.get(1).is_some() {
+            return part.text().to_owned();
+        }
+        if depth >= MAX_QUOTE_DEPTH {
+            return EXPORT_REDACTED.to_owned();
+        }
+        let double = part.get(2).map(|body| re!(r#"\\""#, "g").replace(body, "\""));
+        let body = double.as_deref().unwrap_or_else(|| part.str(3));
+        let named = if script { body.to_owned() } else { redact_word(body) };
+        let redacted = if named == body { redact_nested(body, depth + 1) } else { named };
+        if double.is_some() { format!("\"{}\"", redacted.replace('"', "\\\"")) } else { format!("'{redacted}'") }
     })
 }
 
-/// An argument list: each argument's text rules, and the argument after a credential-named flag.
-fn redact_args(args: &[String]) -> Vec<String> {
-    let redacted = args.iter().enumerate().map(|(index, arg)| {
-        let previous = index.checked_sub(1).and_then(|index| args.get(index));
-        let flagged = previous.is_some_and(|previous| re!(r"^--?[\w.-]+$").test(previous) && credential_name(previous));
-        if flagged && !arg.starts_with('-') { EXPORT_REDACTED.to_owned() } else { redact_text(arg) }
-    });
-    redacted.collect()
+/// The text rules of the module header, over one argument or one shell command line.
+fn redact_text(text: &str) -> String {
+    redact_nested(text, 0)
 }
 
-/// `advanced` settings: credential-named keys' strings, and the text rules on every string.
+/// [`redact_text`] of a text inside `depth` pairs of quotes.
+fn redact_nested(text: &str, depth: usize) -> String {
+    // `"name": "value"` or `"name": 123`, in either quotes.
+    let entry = re!(r#"(["'])([^"'\\]+)\1(\s*:\s*)(?:(["'])(?:\\[\s\S]|(?!\4)[^\\])*\4|-?\d[\d.eE+-]*)"#, "g");
+    let text = entry.replace_with(text, |m| {
+        let (quote, name, colon) = (m.str(1), m.str(2), m.str(3));
+        if credential_name(name) { format!("{quote}{name}{quote}{colon}{quote}{EXPORT_REDACTED}{quote}") } else { m.text().to_owned() }
+    });
+    let text = re!(r#"\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+"#, "gi").replace_with(&text, |m| redact_url(m.text()));
+    let text = re!(r#"\b(Bearer|Basic|Token)[ \t]+(?!REDACTED\b)[^\s"']+"#, "g")
+        .replace_with(&text, |m| format!("{} {EXPORT_REDACTED}", m.str(1)));
+    let line = re!(r#"(^|[\s"'])([\w-]+):[ \t]*(?!(?:Bearer|Basic|Token|REDACTED)\b)(?!\/)([^\s"']+)"#, "g").replace_with(&text, |m| {
+        if credential_name(m.str(2)) { format!("{}{}: {EXPORT_REDACTED}", m.str(1), m.str(2)) } else { m.text().to_owned() }
+    });
+    let (mut out, mut at, mut previous) = (String::new(), 0, "");
+    // A shell word: a run of quoted and bare parts (a quote that is never closed is a bare character).
+    for found in re!(r#"(?:(?!\\\r?\n)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|\S))+"#, "g").match_all(&line) {
+        let gap = &line[at..found.start()];
+        let word = &line[found.start()..found.end()];
+        // Two words of one command: only blanks and continued lines between them.
+        let flag = if re!(r"^(?:[ \t]|\\\r?\n)+$").test(gap) { previous } else { "" };
+        // The shell operators a bare word ends with (`TOKEN="…"; run`) are never part of a value.
+        let (value, end) = word.split_at(re!(r"(?<=[^;)&|])[;)&|]+$").exec(word).map_or(word.len(), |end| end.start()));
+        out.push_str(gap);
+        out.push_str(&redact_flag_value(flag, value).unwrap_or_else(|| redact_shell_word(value, is_script_flag(flag), depth)));
+        out.push_str(end);
+        (at, previous) = (found.end(), word);
+    }
+    out.push_str(&line[at..]);
+    out
+}
+
+/// An argument: its text rules, and the rules of the credential-named flag before it.
+fn redact_arg(flag: Option<&str>, arg: &str) -> String {
+    let flag = flag.unwrap_or_default();
+    redact_flag_value(flag, arg).unwrap_or_else(|| if is_script_flag(flag) { redact_text(arg) } else { redact_text(&redact_word(arg)) })
+}
+
+/// An argument list: each by [`redact_arg`].
+fn redact_args(args: &[String]) -> Vec<String> {
+    let before = |index: usize| index.checked_sub(1).map(|index| args[index].as_str());
+    args.iter().enumerate().map(|(index, arg)| redact_arg(before(index), arg)).collect()
+}
+
+/// `advanced` settings: credential-named keys' strings, the text rules on every string, and a list's strings by [`redact_arg`].
 fn redact_value(value: &Value, key: Option<&str>) -> Value {
     match value {
         Value::String(_) if key.is_some_and(credential_name) => EXPORT_REDACTED.into(),
-        Value::String(text) => redact_text(text).into(),
-        Value::Array(entries) => entries.iter().map(|entry| redact_value(entry, None)).collect(),
+        Value::String(text) => redact_text(&redact_word(text)).into(),
+        Value::Array(entries) if key.is_some_and(credential_name) => entries.iter().map(|entry| redact_value(entry, key)).collect(),
+        Value::Array(entries) => {
+            let before = |index: usize| index.checked_sub(1).and_then(|index| entries[index].as_str());
+            let redacted = entries.iter().enumerate().map(|(index, entry)| match entry {
+                Value::String(arg) => redact_arg(before(index), arg).into(),
+                entry => redact_value(entry, None),
+            });
+            redacted.collect()
+        }
         Value::Object(entries) => Value::Object(redact_object(entries)),
         Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
     }
@@ -246,7 +338,7 @@ pub fn build_profile_export(content: &SessionProfileExportContent, now: Date) ->
         ZipEntry { path: PROFILE_MANIFEST_FILE.to_owned(), data: serialize_session_profile_manifest(&manifest).into_bytes(), mode: 0o644 },
     ];
     entries.extend_from_slice(&content.files);
-    if entries.len() > 65_535 {
+    if entries.len() as i64 > ZIP_LIMITS.max_entries {
         return Err(profile_errors::import_failed("The profile holds too many files to export.").into());
     }
     build_zip(&entries, Some(now))
@@ -346,7 +438,7 @@ async fn read_json(path: &str, shown: &str) -> rt::Result<Value> {
 async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
     for name in fs::readdir(dir).await? {
         if !TOP_LEVEL.contains(&name.as_str()) {
-            return Err(refuse(format!("\"{}\" is not part of an Agent Profile export.", str16::slice(&name, 0, 80))));
+            return Err(refuse(format!("\"{}\" is not part of an Agent Profile export.", str16::head(&name, 80))));
         }
     }
     let marker = match read_json(&join(&[dir, EXPORT_MARKER_FILE]), EXPORT_MARKER_FILE).await {
@@ -361,11 +453,11 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
         let version = version.map_or_else(|| "undefined".to_owned(), json::string);
         return Err(refuse(format!(
             "it is a version {} export; this build reads version {SESSION_PROFILE_EXPORT_VERSION}.",
-            str16::slice(&version, 0, 20)
+            str16::head(&version, 20)
         )));
     }
     let lines = marker.get("redacted").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let redacted = lines.iter().filter_map(Value::as_str).take(200).map(|line| str16::slice(line, 0, 200).into_owned()).collect();
+    let redacted = lines.iter().filter_map(Value::as_str).take(200).map(|line| str16::head(line, 200).to_owned()).collect();
 
     let manifest = match read_json(&join(&[dir, PROFILE_MANIFEST_FILE]), PROFILE_MANIFEST_FILE).await {
         Ok(value) => parse_session_profile_manifest(&value),
@@ -374,7 +466,7 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
     let manifest = match manifest {
         Ok(manifest) => manifest,
         Err(error) if error.name() != "SyntaxError" && error.code().is_some() => return Err(error),
-        Err(error) => return Err(refuse(format!("{PROFILE_MANIFEST_FILE} does not read ({}).", str16::slice(error.message(), 0, 200)))),
+        Err(error) => return Err(refuse(format!("{PROFILE_MANIFEST_FILE} does not read ({}).", str16::head(error.message(), 200)))),
     };
     let fields = &manifest.manifest;
     if str16::trim(&fields.name).is_empty() || str16::len(&fields.name) > SESSION_PROFILE_NAME_MAX {
@@ -392,7 +484,7 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
         match entry {
             SessionProfileItemEntry::Ok { record } => records.push(record),
             SessionProfileItemEntry::Unreadable { error, .. } => {
-                return Err(refuse(format!("item {} does not read ({}).", index + 1, str16::slice(error, 0, 200))));
+                return Err(refuse(format!("item {} does not read ({}).", index + 1, str16::head(error, 200))));
             }
         }
     }
@@ -465,7 +557,7 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
             let owned = |record: &&SessionProfileItemRecord| {
                 record.kind() == kind && if command { format!("{}.md", record.id) == name } else { record.id == name }
             };
-            let shown = str16::slice(&name, 0, 80);
+            let shown = str16::head(&name, 80);
             if !records.iter().any(owned) {
                 return Err(refuse(format!("{folder}/{shown} belongs to no {kind} of the profile.")));
             }
@@ -482,19 +574,9 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
     Ok(RedactedExportManifest { manifest, redacted })
 }
 
-fn item_kind(kind: SessionProfileItemRecordKind) -> SessionProfileItemKind {
-    match kind {
-        SessionProfileItemRecordKind::Skill => SessionProfileItemKind::Skill,
-        SessionProfileItemRecordKind::Command => SessionProfileItemKind::Command,
-        SessionProfileItemRecordKind::Mcp => SessionProfileItemKind::Mcp,
-        SessionProfileItemRecordKind::Hook => SessionProfileItemKind::Hook,
-        SessionProfileItemRecordKind::Plugin => SessionProfileItemKind::Plugin,
-    }
-}
-
 fn check_document(text: &str, shown: &str) -> rt::Result<()> {
     match parse_markdown_document(text, FrontmatterYamlOptions::default()) {
         Ok(_) => Ok(()),
-        Err(error) => Err(refuse(format!("{shown} does not parse ({}).", str16::slice(error.message(), 0, 200)))),
+        Err(error) => Err(refuse(format!("{shown} does not parse ({}).", str16::head(error.message(), 200)))),
     }
 }

@@ -1,10 +1,10 @@
-// Catalog family module `todos` (Notes: list_todos, update_todos) — unified MCP design 2026-10-15
-// §4 rows 22–23, plan Task 12. Both audiences; Read / Act in the `notes` toolset. Every read and
-// write goes through `/api/todos` (`../todo-tools.ts`, D-19).
+// Catalog family module `todos` (Notes: list_todos, update_todos).
+// Both audiences; Read / Act in the `notes` toolset. Every read and
+// write goes through `/api/todos` (`../todo-tools.ts`).
 //
-// Scope: a project's lists claim that project (the gate's matrix, §5.2). A workspace's own lists
+// Scope: a project's lists claim that project (the gate's matrix). A workspace's own lists
 // belong to no project: they claim that workspace (`ScopeClaim.workspaces`). In the caller's own
-// workspace they are the caller's; in another workspace the S13 rule applies as for a project
+// workspace they are the caller's; in another workspace the same rule applies as for a project
 // there — a read below Full access is a card, a write always a card — and never a grant.
 
 import { basename, join } from "node:path";
@@ -35,7 +35,7 @@ const CHAT_DEFAULT_NOTE = "Without workspace or project: this chat's project.";
 
 /**
  * Exactly one of `workspace` / `project`, the project resolved like every other tool's. A chat
- * caller naming neither means its own project (§5.1).
+ * caller naming neither means its own project.
  */
 async function selectorOf(args: { workspace?: string; project?: string }, ctx: ScopeContext): Promise<TodoSelector> {
   const given = (args.workspace !== undefined ? 1 : 0) + (args.project !== undefined ? 1 : 0);
@@ -55,7 +55,7 @@ async function claimFor(sel: TodoSelector, ctx: ScopeContext, access: "read" | "
   await todoListRef(ctx.api, sel); // PROJECT_NOT_FOUND before anything is judged
   const claim: ScopeClaim = { projects: [], sessions: [], reads: access === "read" ? "metadata" : "none", writes: access === "act", causesTurnIn: [] };
   if (sel.project !== undefined) return { ...claim, projects: [join(ctx.api.workspacesDir, sel.workspace, sel.project)] };
-  // A workspace's own lists: the gate classifies the workspace against the caller's (S13).
+  // A workspace's own lists: the gate classifies the workspace against the caller's.
   return { ...claim, workspaces: [sel.workspace] };
 }
 
@@ -124,7 +124,6 @@ const listTodos = defineTool({
   tier: "read",
   scope: async (args, ctx) => claimFor(await selectorOf(args, ctx), ctx, "read"),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     return fitTodos(await listTodoLists(ctx.api, await selectorOf(args, ctx)));
   }
@@ -186,7 +185,6 @@ const updateTodos = defineTool({
   },
   // The most dangerous action is delete; a toggle without `checked` flips, so a retry is not a no-op.
   annotations: closedWorld({ readOnlyHint: false, destructiveHint: true, idempotentHint: false }),
-  resultKind: "json",
   async run(args, ctx) {
     checkAction(args);
     const sel = await selectorOf(args, ctx);

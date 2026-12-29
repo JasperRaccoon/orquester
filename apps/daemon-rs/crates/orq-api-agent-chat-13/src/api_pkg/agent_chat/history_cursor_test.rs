@@ -92,7 +92,7 @@ fn standard_base64_is_not_base64url() {
     assert_eq!(decode_history_cursor(&standard, THREAD), None);
 }
 
-/// fields beyond {t, a, i} are ignored, so a later field cannot break an old host
+/// fields beyond {t, a, i, s} are ignored, so a later field cannot break an old host
 #[test]
 fn fields_beyond_the_known_ones_are_ignored() {
     let cursor = cursor();

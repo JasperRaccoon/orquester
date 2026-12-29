@@ -1,5 +1,5 @@
 /**
- * What a command row shows under its label (spec §7.2) — one rule for the
+ * What a command row shows under its label — one rule for the
  * GUI's timeline and the MCP's `read_transcript`.
  *
  * A `command_execution` row's `detail` is the line its provider chose, and
@@ -15,7 +15,7 @@
  * output).
  *
  * The output read here is the one the wire carries: on every read path
- * `slimActivityPayload` (§5.6) has cut it to a one-line preview, and
+ * `slimActivityPayload` has cut it to a one-line preview, and
  * `GET …/items/:itemId` holds the whole of it.
  *
  * Both readers call {@link commandDisplayDetail} — the timeline's work-log
@@ -26,22 +26,12 @@
  * output.ts`), from the one list of places the preview reads, in its order.
  *
  * *T3: `packages/client-runtime/src/work-log/presentation.ts` reads the same
- * output locations (audit:
- * `docs/superpowers/research/2026-09-23-agent-timeline-rendering-audit.md`).*
+ * output
+ * locations. *
  */
 
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-
-const asTrimmedString = (value: unknown): string | undefined => {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-};
+import { asRecord } from "@orquester/config/json";
+import { asTrimmedString } from "./slim.ts";
 
 /**
  * The places a command's provider data carries its output, in the order they
@@ -90,7 +80,7 @@ function outputPlaces(data: Record<string, unknown> | null): readonly (readonly 
  */
 function outputPieces(data: unknown): string[] | undefined {
   for (const place of outputPlaces(asRecord(data))) {
-    const pieces = place.filter((piece): piece is string => asTrimmedString(piece) !== undefined);
+    const pieces = place.filter((piece): piece is string => asTrimmedString(piece) !== null);
     if (pieces.length > 0) return pieces;
   }
   return undefined;
@@ -112,7 +102,7 @@ function commandOutputPreview(data: Record<string, unknown> | null): string | un
  * line of its own: a newline goes between two pieces only where the first does
  * not already end with one. `undefined` when the data carries no output.
  *
- * Read it from the UNSLIMMED item (`GET …/items/:itemId`, §5.6): on the wire
+ * Read it from the UNSLIMMED item (`GET …/items/:itemId`): on the wire
  * the output is already cut to its preview. Output the provider only streamed
  * is in no item's data at all (a Claude background shell's; a running
  * command's so far): `GET …/items/:itemId/output` joins its chunks instead.
@@ -123,31 +113,17 @@ export function commandOutputText(data: unknown): string | undefined {
 
 /**
  * A command's output as its ITEM stores it (`GET …/items/:itemId`, the
- * unslimmed read), and whether that is all of it — the one rule both readers
- * of a row's whole output follow: the GUI's "Load full output"
- * (`readFullOutput`, `packages/ui/src/lib/agent-chat/full-output.ts`) and the
- * MCP's `read_tool_output` (`apps/daemon/src/mcp/tools/output.ts`).
+ * unslimmed read), and whether that is all of it.
  *
- * - An item stored whole holds its output whole ({@link commandOutputText} of
- *   its data): `whole: true`, answered first.
+ * - An item stored whole holds its output whole: `whole: true`.
  * - A COMPLETION stored cut (`payload.truncated`) holds only part of its
- *   output, and its adapter said so: Codex keeps the start of a long
- *   `aggregatedOutput`, its first 64 KiB (`COMMAND_OUTPUT_MAX_BYTES`,
- *   `apps/daemon/src/agent-host/adapters/codex/items.ts`); OpenCode's `bash`
- *   tool keeps the END of one past its limits, behind a note naming the file
- *   that holds all of it, and its generic cut — any other command-named tool's
- *   — the start, its note after it (`isCutFinalOutput`,
- *   `apps/daemon/src/agent-host/adapters/opencode/state.ts`). `whole: false`: a
- *   reader asks the call's streamed output first, which the host joins whole,
- *   and answers the kept part only when that comes back empty, saying it is
- *   only part of the output — never as JSON, and never as the whole output.
- *   (A host's first load closes a call a dead process left open with a
- *   completion that may carry an update's cut copy, marked the same way: its
- *   preview reads the same way, a part of the output.)
+ *   output: `whole: false`. A reader asks the call's streamed output first,
+ *   which the host joins whole, and answers the kept part only when that comes
+ *   back empty, saying it is only part of the output.
  * - An UPDATE stored cut holds no part of it: ingestion persists every
- *   `tool.updated` already slimmed (§5.6), its data a one-line preview that is
- *   never labelled as the output — `undefined`, as for an item that is no
- *   command's, or whose data carries no output.
+ *   `tool.updated` already slimmed, its data a one-line preview that is never
+ *   labelled as the output. `undefined`, as for an item that is no command's,
+ *   or whose data carries no output.
  */
 export function storedCommandOutput(
   activityKind: string,
@@ -200,8 +176,8 @@ export function commandDisplayDetail(
 ): string | undefined {
   const record = asRecord(payload);
   const data = asRecord(record?.data);
-  const detail = options !== undefined ? options.detail : asTrimmedString(record?.detail);
-  const command = asTrimmedString(record?.command) ?? asTrimmedString(data?.command);
+  const detail = options !== undefined ? options.detail : (asTrimmedString(record?.detail) ?? undefined);
+  const command = asTrimmedString(record?.command) ?? asTrimmedString(data?.command) ?? undefined;
   const isCommand = record?.itemType === "command_execution";
   const output = isCommand ? commandOutputPreview(data) : undefined;
   const commandEcho =

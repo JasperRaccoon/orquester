@@ -33,7 +33,7 @@ pub struct DownloadOptions {
 pub type DownloadFn = Rc<dyn Fn(PinnedDownload, String, DownloadOptions) -> LocalBoxFuture<'static, rt::Result<()>>>;
 
 /// The file's SHA-256 (hex), or `None` when it cannot be read.
-pub async fn sha256_file(path: &str) -> Option<String> {
+async fn sha256_file(path: &str) -> Option<String> {
     let mut hash = rt::crypto::sha256();
     let mut chunks = fs::create_read_stream(path, ReadStreamOptions::default()).iter();
     while let Some(chunk) = chunks.next().await {
@@ -73,7 +73,7 @@ pub async fn download_pinned(file: &PinnedDownload, dest: &str, options: Downloa
     }));
     let stored = async {
         let out = fs::create_write_stream(&part, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
-        pipeline_with(&[&body.to_readable(), &meter, &out], PipelineOptions { signal: Some(options.signal.clone()), ..Default::default() }).await?;
+        pipeline_with(&[&body.to_readable(), &meter, &out], PipelineOptions { signal: Some(options.signal.clone()) }).await?;
         let digest = hash.replace(rt::crypto::sha256()).digest_hex();
         if digest != file.sha256 {
             return Err(Error::new(format!("The download of {} did not match its pinned checksum (got {digest}).", file.url)));

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/child-items.test.ts
 //!
-//! A collab child's own calls are its rows: items, output and all (plan `2026-09-24-follow-ups-adapters-output-composer-history`, Task 3).
+//! A collab child's own calls are its rows: items, output and all.
 //!
 //! A child's items become item events owned by the child (its thread id on the envelope AND the payload) under ids namespaced by the child's
 //! thread, because a child's `call_1` must never be the parent's `call_1`. Every row of one call rides the PARENT turn that was live when the
@@ -9,7 +9,7 @@
 //! No capture spawns a child (fixtures README observation 20), so these drive the normaliser with frames of the protocol's shapes, and the
 //! last tests run them through ingestion and the real fold.
 use super::super::fold_testing::{fold_codex_log, ingest_codex_drafts};
-use super::super::test_support::{CHILD, CHILD_PATH, PARENT, command_item, item_id_of, notify, parent_normaliser, payload, turn, type_of};
+use super::super::test_support::{CHILD, CHILD_PATH, PARENT, agent_message_item, command_item, item_id_of, notify, parent_normaliser, payload, turn, type_of};
 use super::*;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeSubagent;
 
@@ -72,7 +72,7 @@ fn refs(turn_id: &str, item_id: &str) -> Option<ProviderRefs> {
     Some(item_refs(Some(turn_id), Some(item_id)))
 }
 
-// A collab child's calls are its own rows (Task 3)
+// A collab child's calls are its own rows
 
 /// "a child's command is item.started, its output chunks and item.completed — owned by the child, under a namespaced id"
 #[test]
@@ -144,7 +144,7 @@ fn a_call_rides_the_turn_it_started_in() {
     let n = launched();
     let first_id = item_id_of(&item_started(&n, CHILD, CHILD_TURN, running("call_a")), "item.started");
 
-    // The parent's turn settles while the child works on (§3.1: background work outlives the turn): it closes the parent's calls, not the
+    // The parent's turn settles while the child works on (background work outlives the turn): it closes the parent's calls, not the
     // child's.
     let settled = turn_completed(&n, PARENT, PARENT_TURN, "completed");
     assert!(!settled.iter().any(|draft| draft.item_id.as_ref() == Some(&first_id)), "a child's call is the child's to end");
@@ -247,12 +247,6 @@ fn a_childs_file_change_is_its_own() {
     assert_eq!(payload(&chunk[0])["streamKind"], "file_change_output");
 }
 
-fn agent_message(id: &str, text: &str) -> Value {
-    json!({
-        "type": "agentMessage", "id": id, "text": text, "phase": "final_answer", "memoryCitation": null, "delivery": null, "questions": null,
-    })
-}
-
 /// "a child's message and reasoning items are neither item rows nor roster ticks"
 #[test]
 fn a_childs_messages_are_no_rows() {
@@ -261,10 +255,10 @@ fn a_childs_messages_are_no_rows() {
     let n = launched();
     let reasoning = json!({ "type": "reasoning", "id": "rs_1", "summary": [], "content": [] });
     assert_eq!(item_started(&n, CHILD, CHILD_TURN, reasoning), []);
-    assert_eq!(item_completed(&n, CHILD, CHILD_TURN, agent_message("msg_1", "done")), []);
+    assert_eq!(item_completed(&n, CHILD, CHILD_TURN, agent_message_item("msg_1", "done", Some("final_answer"))), []);
 }
 
-// A child's call through ingestion and the fold (Task 3)
+// A child's call through ingestion and the fold
 
 /// The roster the steps fold to.
 async fn roster(steps: &[Vec<RuntimeEventDraft>]) -> Rc<Vec<Rc<RuntimeSubagent>>> {
@@ -280,8 +274,7 @@ fn agent(roster: &[Rc<RuntimeSubagent>], id: &str) -> Value {
 #[rt::test(paused)]
 async fn a_childs_roster_row_keeps_its_name() {
     // Every tick used to put what the child was doing in `description`, which ingestion makes the row's title: the roster read "agent <thread
-    // id>", "unknown" or the command line instead of the agent's name, and the child's own token usage was dropped (the Codex fleet of
-    // 2026-09-28).
+    // id>", "unknown" or the command line instead of the agent's name, and the child's own token usage was dropped.
     let n = parent_normaliser();
     let usage = json!({
         "threadId": CHILD, "turnId": CHILD_TURN,
@@ -350,7 +343,7 @@ async fn paired_end_records_make_one_end() {
         let steps = [
             turn_started(&n, PARENT, PARENT_TURN),
             launch_child(&n),
-            item_completed(&n, CHILD, CHILD_TURN, agent_message("msg_answer", "3 files, all clean.")),
+            item_completed(&n, CHILD, CHILD_TURN, agent_message_item("msg_answer", "3 files, all clean.", Some("final_answer"))),
             item_started(&n, PARENT, PARENT_TURN, end_record()),
             turn_completed(&n, CHILD, CHILD_TURN, kind),
             item_completed(&n, PARENT, PARENT_TURN, end_record()),

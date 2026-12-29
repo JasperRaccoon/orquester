@@ -7,10 +7,10 @@ import { cn } from "../../lib/cn";
 import { lineageVerb } from "../../lib/agent-chat/lineage.logic";
 
 /**
- * A child chat's relation at a glance (thread lineage, spec 2026-10-14 §6): a
- * fork's branch icon, a delegate's arrow, an opened chat's new-chat mark
- * (unified MCP §4.1 — never a fork's), titled with whose it is — on the tab
- * strip and the sidebar's agent cards. Renders nothing for a tab with no parent.
+ * A child chat's relation at a glance: a fork's branch icon, a
+ * delegate's arrow, an opened chat's new-chat mark (never a
+ * fork's), titled with whose it is — on the tab strip and the
+ * sidebar's agent cards. Renders nothing for a tab with no parent.
  */
 export function LineageMark({
   lineage,

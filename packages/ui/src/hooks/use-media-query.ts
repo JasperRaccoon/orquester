@@ -23,3 +23,9 @@ export function useMediaQuery(query: string): boolean {
 export function useIsDesktop(): boolean {
   return useMediaQuery("(min-width: 768px)");
 }
+
+/** The phone layout, or any touch screen that gets the desktop one (a tablet, a phone in landscape): finger-sized controls, a soft keyboard. */
+export function useTouchLayout(): boolean {
+  const coarse = useMediaQuery("(pointer: coarse)");
+  return !useIsDesktop() || coarse;
+}

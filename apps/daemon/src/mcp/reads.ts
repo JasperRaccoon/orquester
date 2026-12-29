@@ -61,7 +61,7 @@ export async function sendCommand(api: DaemonApi, sessionId: string, name: Agent
 }
 
 /**
- * POST a body carrying a fresh `commandId` to any route that is idempotent by it (a §6.2 command, a fork, a merge back),
+ * POST a body carrying a fresh `commandId` to any route that is idempotent by it (a command, a fork, a merge back),
  * retrying 503 HOST_UNAVAILABLE and a thrown transport error with the SAME id up to 3 times — sendCommand's rule.
  */
 export async function postIdempotent<T>(api: DaemonApi, path: string, body: Record<string, unknown>, opts?: { retryDelayMs?: (attempt: number) => number; commandId?: string }): Promise<T> {

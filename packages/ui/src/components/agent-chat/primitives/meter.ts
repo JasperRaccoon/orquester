@@ -24,7 +24,7 @@ export function meterDashOffset(value: number | null | undefined, circumference:
 
 /**
  * `null` in, `null` out — and that is the point. Without the model's context
- * window size there is no percentage to show, only a token count (spec §7.6);
+ * window size there is no percentage to show, only a token count;
  * inventing "0%" for an adapter with `reportsContextWindow: false` would be a
  * lie the user cannot detect.
  *

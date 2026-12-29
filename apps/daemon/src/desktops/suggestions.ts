@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DesktopEntrySuggestion } from "@orquester/api";
 
-// Launch-dialog suggestions (desktop spec §7.1): installed `.desktop` apps and
+// Launch-dialog suggestions: installed `.desktop` apps and
 // the project's own executables. Recent launches come from the manager.
 // boxes: for a VM desktop the same reads go to the VM (`SuggestionsFs`).
 

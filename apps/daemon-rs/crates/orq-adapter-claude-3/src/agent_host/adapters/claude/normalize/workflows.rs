@@ -1,4 +1,4 @@
-//! `normalize.ts` 3132–3478: the `Workflow` tool's runs (§4.2 task linkage, §7.6).
+//! `normalize.ts` 3132–3478: the `Workflow` tool's runs (task linkage).
 use super::events::EventExtra;
 use super::state::{FoundWorkflowMember, SharedWorkflowMember, TaskAgentState, WorkflowMemberState, WorkflowRunState};
 use super::{ClaudeNormalizer, WorkflowAgentChange};
@@ -53,7 +53,7 @@ impl ClaudeNormalizer {
         self.workflow_runs.borrow_mut().entry(coordinator_task_id.to_owned()).or_default().clone()
     }
 
-    /// The linkage every row of one member repeats (§4.2). No `workflowName`: the client reads that as "this row IS a workflow".
+    /// The linkage every row of one member repeats. No `workflowName`: the client reads that as "this row IS a workflow".
     fn workflow_member_linkage(&self, coordinator_task_id: &str, entry: &WorkflowAgentEntry) -> TaskAgentLinkage {
         TaskAgentLinkage {
             task_type: Some(WORKFLOW_MEMBER_TASK_TYPE.to_owned()),
@@ -72,7 +72,7 @@ impl ClaudeNormalizer {
 
     /// One snapshot's member rows. Each slot gets a `task.started` for every attempt (its prompt heads that attempt in the drill-in), then a
     /// `task.progress` carrying its state whenever something about it changed, and one `task.completed` once the attempt is over. Unchanged slots
-    /// write nothing. As in TS, one slot's rows of one snapshot share ONE envelope, event id included.
+    /// write nothing.
     pub(super) fn workflow_member_events(
         &self,
         coordinator_task_id: &str,
@@ -93,7 +93,6 @@ impl ClaudeNormalizer {
                     task_id: task_id.clone(),
                     entry: entry.clone(),
                     fingerprint: String::new(),
-                    status,
                     started_attempt: None,
                     settled: false,
                     projected: IndexSet::new(),
@@ -105,13 +104,13 @@ impl ClaudeNormalizer {
             }
 
             let linkage = self.workflow_member_linkage(coordinator_task_id, entry);
-            let base = self.active_base(Some(raw.clone()));
+            // Built per row: a row's event id is its key in the thread, so two rows that shared one would replace each other.
+            let base = || self.active_base(Some(raw.clone()));
             let attempt = entry.attempt.unwrap_or(1);
             let launched = {
                 let mut member = member.borrow_mut();
                 member.entry = entry.clone();
                 member.fingerprint = fingerprint;
-                member.status = status;
                 // A new attempt, or a slot running again after it settled, from a CLI that did not count the attempt, is a new launch.
                 let launched = member.started_attempt.is_none_or(|started| attempt > started)
                     || (member.settled && !is_terminal_task_status(status));
@@ -133,7 +132,7 @@ impl ClaudeNormalizer {
                     is_backgrounded: None,
                     prompt: entry.prompt_preview.clone(),
                 };
-                events.push(RuntimeEvent::new(base.clone(), RuntimeEventBody::TaskStarted(payload)));
+                events.push(RuntimeEvent::new(base(), RuntimeEventBody::TaskStarted(payload)));
             }
             self.tail_workflow_agent(coordinator_task_id, &member);
 
@@ -160,7 +159,7 @@ impl ClaudeNormalizer {
                 };
                 let payload =
                     TaskCompletedPayload { linkage, summary: summary.clone(), usage, ..TaskCompletedPayload::new(task_id, outcome) };
-                events.push(RuntimeEvent::new(base, RuntimeEventBody::TaskCompleted(payload)));
+                events.push(RuntimeEvent::new(base(), RuntimeEventBody::TaskCompleted(payload)));
                 continue;
             }
             let payload = TaskProgressPayload {
@@ -173,7 +172,7 @@ impl ClaudeNormalizer {
                 status: Some(status),
                 error: entry.error.clone(),
             };
-            events.push(RuntimeEvent::new(base, RuntimeEventBody::TaskProgress(payload)));
+            events.push(RuntimeEvent::new(base(), RuntimeEventBody::TaskProgress(payload)));
         }
         events
     }
@@ -312,5 +311,14 @@ impl ClaudeNormalizer {
             }
         }
         events
+    }
+
+    /// Close what an ended member's transcript left unanswered, once the session has read it up: records that come after the member's end open
+    /// calls that its `task.completed` no longer closes.
+    pub fn close_workflow_agent_calls(&self, member_task_id: &str) -> Vec<RuntimeEvent> {
+        match self.workflow_member_of(member_task_id) {
+            Some(found) if found.member.borrow().settled => self.close_in_flight_tools_of(member_task_id, None),
+            _ => Vec::new(),
+        }
     }
 }

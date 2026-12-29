@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/classify.ts
 //!
-//! Claude adapter: tool classification and one-line summaries (spec §4.2, §4.3).
+//! Claude adapter: tool classification and one-line summaries.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts` (`classifyToolItemType`, `isReadOnlyToolName`,
 //! `classifyRequestType`, `summarizeToolRequest`, `titleForTool`), corrected against the real CLI (see the notes below).
@@ -45,17 +45,13 @@ fn read_tool_image_path<'v>(tool_name: &str, input: &'v Map<String, Value>) -> O
     IMAGE_PREVIEW_EXTENSIONS.contains(&value[dot..].to_lowercase().as_str()).then_some(value)
 }
 
-/// Tool name (plus its input, where the input decides; `None` is `{}`) → the closed `CanonicalItemType` of §4.2.
-///
-/// *differs from T3:* the step-list tools, `ToolSearch` and an MCP tool's `mcp__` prefix get explicit arms ahead of the substring
-/// ladder. T3's ladder classifies `TaskCreate` as `file_change` (it contains "create") and `ToolSearch` as a plain dynamic call by
-/// accident rather than by decision; both are live tools on CLI 2.1.210. It read `mcp__github__create_issue` as a file change too, so a
-/// running MCP call's row said "File change".
+/// Tool name (plus its input, where the input decides; `None` is `{}`) → the closed `CanonicalItemType`.
 pub fn classify_tool_item_type(tool_name: &str, input: Option<&Map<String, Value>>) -> CanonicalItemType {
     if input.and_then(|input| read_tool_image_path(tool_name, input)).is_some() {
         return CanonicalItemType::ImageView;
     }
     // `TodoWrite` too: the substring ladder reads "write" and badged a to-do row as an edit.
+    // `ToolSearch` is listed by decision: the ladder reaches the same type only through its fallback.
     if is_step_list_tool(tool_name) || ["TodoWrite", "ToolSearch"].contains(&str16::trim(tool_name)) {
         return CanonicalItemType::DynamicToolCall;
     }
@@ -67,7 +63,7 @@ pub fn classify_tool_item_type(tool_name: &str, input: Option<&Map<String, Value
         return CanonicalItemType::McpToolCall;
     }
     // `Workflow` launches a fleet of agents: its run is the roster's workflow group.
-    if has(&["agent", "subagent", "sub-agent"]) || normalized == "task" || normalized == "workflow" {
+    if has(&["agent"]) || normalized == "task" || normalized == "workflow" {
         return CanonicalItemType::CollabAgentToolCall;
     }
     if has(&["bash", "command", "shell", "terminal"]) {
@@ -93,7 +89,7 @@ fn is_read_only_tool_name(tool_name: &str) -> bool {
     normalized == "read" || ["read file", "view", "grep", "glob", "search"].iter().any(|word| normalized.contains(word))
 }
 
-/// The canonical request type an approval card is filed under (§4.3). There is no plan-exit kind: `ExitPlanMode` never reaches here
+/// The canonical request type an approval card is filed under. There is no plan-exit kind: `ExitPlanMode` never reaches here
 /// because it is answered before any approval logic, and an MCP tool lands on `permission_approval`.
 pub fn classify_request_type(tool_name: &str) -> CanonicalRequestType {
     if is_read_only_tool_name(tool_name) {
@@ -130,7 +126,7 @@ pub fn tool_result_stream_kind(item_type: CanonicalItemType) -> Option<RuntimeCo
     }
 }
 
-pub const SUMMARY_MAX_CHARS: i64 = 400;
+pub const SUMMARY_MAX_CHARS: usize = 400;
 
 /// `JSON.stringify(value)`, or `None` where it throws. Takes a `Value`, a `Map` or any serialisable type.
 pub fn safe_json<T: Serialize + ?Sized>(value: &T) -> Option<String> {
@@ -145,7 +141,7 @@ pub fn summarize_tool_request(tool_name: &str, input: &Map<String, Value>) -> St
     }
 
     if let Some(command) = trimmed_string(coalesce(input.get("command"), input.get("cmd"))) {
-        return format!("{tool_name}: {}", str16::slice(&command, 0, SUMMARY_MAX_CHARS));
+        return format!("{tool_name}: {}", &command[..str16::byte_index(&command, SUMMARY_MAX_CHARS)]);
     }
 
     if tool_name == "Workflow"
@@ -155,17 +151,17 @@ pub fn summarize_tool_request(tool_name: &str, input: &Map<String, Value>) -> St
     }
 
     if classify_tool_item_type(tool_name, None) == CanonicalItemType::CollabAgentToolCall {
-        let prompt = || trimmed_string(input.get("prompt")).map(|prompt| str16::slice(&prompt, 0, 200).into_owned());
+        let prompt = || trimmed_string(input.get("prompt")).map(|prompt| prompt[..str16::byte_index(&prompt, 200)].to_owned());
         if let Some(label) = trimmed_string(input.get("description")).or_else(prompt) {
             return label;
         }
     }
 
     let serialized = safe_json(input).unwrap_or_else(|| "[unserializable input]".to_owned());
-    if str16::len(&serialized) as i64 <= SUMMARY_MAX_CHARS {
+    if str16::len(&serialized) <= SUMMARY_MAX_CHARS {
         return format!("{tool_name}: {serialized}");
     }
-    format!("{tool_name}: {}...", str16::slice(&serialized, 0, SUMMARY_MAX_CHARS - 3))
+    format!("{tool_name}: {}...", &serialized[..str16::byte_index(&serialized, SUMMARY_MAX_CHARS - 3)])
 }
 
 /// A `Workflow` call in one line: `meta.name: meta.description` out of an inline script, else the saved workflow's name or the script
@@ -185,7 +181,7 @@ fn workflow_call_label(input: &Map<String, Value>) -> Option<String> {
         (Some(name), Some(description)) => Some(format!("{name}: {description}")),
         (name, description) => name.or(description).or_else(|| trimmed_string(input.get("scriptPath"))),
     };
-    label.map(|label| str16::slice(&label, 0, SUMMARY_MAX_CHARS).into_owned())
+    label.map(|label| label[..str16::byte_index(&label, SUMMARY_MAX_CHARS)].to_owned())
 }
 
 const TOOL_USE_ERROR_PREFIX: &str = "<tool_use_error>";

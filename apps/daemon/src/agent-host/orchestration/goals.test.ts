@@ -1,14 +1,14 @@
 /**
- * The host's side of provider-native goals (goals spec §4.7, §5):
+ * The host's side of provider-native goals:
  *
  * - Codex's `/goal …` is parsed by the host and run as a goal command — the
- *   user's message is committed and NO turn is started (§5.1);
+ *   user's message is committed and NO turn is started;
  * - every `startSession` carries the fold's goal, and an account switch carries
- *   the goal itself across homes (§5.3);
+ *   the goal itself across homes;
  * - the host summary names the unfinished goal and whether the provider keeps
- *   starting turns for it (§4.7);
- * - the turn watchdog waits an hour, not ten minutes, while a goal is active
- *   (§5.2).
+ *   starting turns for it;
+ * - the turn watchdog waits an hour, not
+ *   ten minutes, while a goal is active.
  *
  * Fake adapters only: the Codex adapter's own `goalCommand` is exercised
  * against its mock app-server in `adapters/codex/`.
@@ -18,20 +18,30 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import type {
-  AdapterGoalSupport,
   AttachmentRef,
   DomainEvent,
-  GoalUpdatedPayload,
-  RuntimeEvent,
-  ThreadActivityItem
+  RuntimeEvent
 } from "@orquester/api/agent-chat";
 
 import type { GoalCommandResult, HostGoalCommand } from "../adapter.ts";
 import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import {
+  activities,
+  callsOf,
+  clockFrom,
+  completeTurn,
   createScriptedAdapter,
   createTestHost,
+  gateStart,
+  HOST_GOALS,
+  logOf,
+  openApproval,
+  PROVIDER_GOALS,
+  pushActivity,
+  pushGoal,
+  sessionSet,
+  until,
   type TestHost,
   type TestHostOptions
 } from "./testing/index.ts";
@@ -41,20 +51,6 @@ afterEach(() => mock.timers.reset());
 
 let commandSeq = 0;
 const cmd = (): string => `goal-cmd-${(commandSeq += 1)}`;
-
-/** Codex's capability (goals §4.5). */
-const HOST_GOALS: AdapterGoalSupport = {
-  command: "host",
-  actions: ["pause", "resume", "clear"],
-  continuesAcrossTurns: true
-};
-
-/** Claude's capability (goals §4.5): `/goal` is the CLI's to parse. */
-const PROVIDER_GOALS: AdapterGoalSupport = {
-  command: "provider",
-  actions: ["continue", "clear"],
-  continuesAcrossTurns: false
-};
 
 function codexHost(
   goalCommand: (threadId: string, command: HostGoalCommand) => Promise<GoalCommandResult> = async () => ({
@@ -70,133 +66,64 @@ function codexHost(
   return createTestHost({ ...hostOptions, adapters: { codex } });
 }
 
-function log(host: TestHost, threadId = "thread-1"): DomainEvent[] {
-  return host.store.logs.get(threadId) ?? [];
-}
-
-function activities(host: TestHost, threadId = "thread-1"): ThreadActivityItem[] {
-  return log(host, threadId)
-    .filter((event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-      event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
-
 function userMessages(
   host: TestHost,
   threadId = "thread-1"
 ): Array<Extract<DomainEvent, { type: "thread.message-sent" }>["payload"]> {
-  return log(host, threadId)
+  return logOf(host, threadId)
     .filter((event): event is Extract<DomainEvent, { type: "thread.message-sent" }> =>
       event.type === "thread.message-sent"
     )
     .map((event) => event.payload);
 }
 
-const callsOf = (host: TestHost, kind: string): unknown[] =>
-  host.adapter.calls.filter((call) => call.kind === kind).map((call) => call.detail);
-
 let goalSeq = 0;
 
-/**
- * An adapter's `thread.goal.updated`, through the real ingestion mapping
- * (goals §4.3) and into the thread the way the sink delivers it — so the
- * fold's `goal` is what a live provider would have produced.
- */
-async function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId = "thread-1"): Promise<void> {
-  goalSeq += 1;
-  const event = {
-    eventId: `goal-${goalSeq}`,
-    threadId,
-    createdAt: host.clock.nowIso(),
-    type: "thread.goal.updated",
-    payload
-  } as RuntimeEvent;
-  const rows = runtimeEventToActivities(event);
-  await host.orchestrator.ingestionSink(
-    threadId,
-    rows.map((activity) => ({
-      eventId: `ingest-goal-${goalSeq}`,
-      threadId,
-      type: "thread.activity-appended" as const,
-      payload: { activity },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }))
-  );
-}
+const toAcc2 = { accountId: "acc2", home: "account" as const, homePath: "/homes/acc2" };
 
-/** The provider finished its turn; the child stays live (§5.1 settle by status). */
-async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `turn-end-${threadId}-${(goalSeq += 1)}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status: "ready", activeTurnId: null } },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
+/** A Codex thread between two of its goal turns: live session, cursor, active goal. */
+async function continuingGoalThread(
+  hostOptions: Omit<TestHostOptions, "adapters"> = {},
+  goalCommand?: (threadId: string, command: HostGoalCommand) => Promise<GoalCommandResult>
+): Promise<{ host: TestHost; threadId: string }> {
+  const host = codexHost(goalCommand, hostOptions);
+  const threadId = await host.createThread({
+    refId: "codex",
+    accountId: "acc1",
+    home: "account",
+    homePath: "/homes/acc1"
+  });
+  await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
   await host.settle();
-}
-
-/**
- * Yield until `done()` holds: `consume` runs on the adapter's stream, so there
- * is no receipt to wait on. Bounded, and never a timed sleep (§9).
- */
-async function until(done: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100 && !done(); attempt += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  assert.ok(done(), "the runtime event was never consumed");
+  await completeTurn(host, threadId);
+  await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" });
+  return { host, threadId };
 }
 
 const file: AttachmentRef = { type: "file", id: "att-1", name: "notes.txt", sizeBytes: 3 };
 
 // ---------------------------------------------------------------------------
-// §5.1 — Codex's `/goal` is a host command
+// Codex's `/goal` is a host command
 // ---------------------------------------------------------------------------
 
-describe("goals §5.1 — Codex's /goal is a host command", () => {
+describe("Codex's /goal is a host command", () => {
   it("never answers a pending message-mode question: the /goal passes the card, which stays pending", async () => {
-    // Merge ruling (2026-09-27): only text the provider receives can answer an
+    // Only text the provider receives can answer an
     // async question; a host-run `/goal` reaches no provider turn, so the card
     // it was let past stays open for a later message.
     const host = codexHost();
     const threadId = await host.createThread({ refId: "codex" });
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ask-async-1",
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "question:async-1",
-            tone: "approval",
-            activityKind: "user-input.requested",
-            summary: "Which branch?",
-            payload: {
-              requestId: "async-1",
-              questions: [{ id: "branch", header: "Branch", question: "Which branch?", options: [] }],
-              responseMode: "message"
-            },
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
+    await pushActivity(host, threadId, {
+      id: "question:async-1",
+      tone: "approval",
+      activityKind: "user-input.requested",
+      summary: "Which branch?",
+      payload: {
+        requestId: "async-1",
+        questions: [{ id: "branch", header: "Branch", question: "Which branch?", options: [] }],
+        responseMode: "message"
       }
-    ]);
+    });
     const pendingIds = async (): Promise<string[]> => {
       const read = await host.orchestrator.readThread(threadId);
       return read.kind === "snapshot" ? read.thread.pending.userInputs.map((entry) => entry.requestId) : [];
@@ -242,7 +169,7 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
       "the text as typed (trimmed like every turn), on no turn"
     );
     assert.ok(
-      !log(host).some((event) => event.type === "thread.turn-start-requested"),
+      !logOf(host).some((event) => event.type === "thread.turn-start-requested"),
       "the host starts no turn: any turn Codex starts is its own"
     );
     assert.deepEqual(callsOf(host, "goalCommand"), [
@@ -271,7 +198,7 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
     );
 
     // The child dies: the next goal command recovers it from the cursor, like
-    // lazy recovery on a turn (§4.1).
+    // lazy recovery on a turn.
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
     await host.adapter.stopSession(threadId);
@@ -295,7 +222,7 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
 
     assert.equal(userMessages(host).at(-1)?.turnId, "turn-1", "the running turn names it");
     assert.equal(
-      log(host).filter((event) => event.type === "thread.turn-start-requested").length,
+      logOf(host).filter((event) => event.type === "thread.turn-start-requested").length,
       1,
       "only the real turn's row"
     );
@@ -375,10 +302,10 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
     await host.stop();
   });
 
-  it("a malformed goal command is refused BEFORE anything is committed (R2-7)", async () => {
+  it("a malformed goal command is refused BEFORE anything is committed", async () => {
     const host = codexHost();
     const threadId = await host.createThread({ refId: "codex" });
-    const before = log(host).length;
+    const before = logOf(host).length;
 
     const refused = async (input: string, attachments?: AttachmentRef[]) => {
       const commandId = cmd();
@@ -406,7 +333,7 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
     await refused("/goal ship it", [file]);
     await host.settle();
 
-    assert.equal(log(host).length, before, "no bubble for a command that never ran");
+    assert.equal(logOf(host).length, before, "no bubble for a command that never ran");
     assert.deepEqual(callsOf(host, "goalCommand"), []);
     assert.deepEqual(callsOf(host, "startSession"), []);
     await host.stop();
@@ -414,7 +341,7 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
 
   it("a provider-command adapter, or one with no goals, gets /goal as an ordinary turn", async () => {
     // Claude and Grok parse `/goal` in their own CLI; OpenCode has no goal
-    // surface at all (goals §2). None of them is the host's to parse — not
+    // surface at all. None of them is the host's to parse — not
     // even text the host parser would refuse.
     const claude = createScriptedAdapter({ id: "claude", capabilities: { goals: PROVIDER_GOALS } });
     const opencode = createScriptedAdapter({ id: "opencode" });
@@ -429,7 +356,7 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
       await host.settle();
       assert.equal(adapter.lastTurn?.input, "/goal edit", adapter.id);
       assert.ok(
-        log(host, threadId).some((event) => event.type === "thread.turn-start-requested"),
+        logOf(host, threadId).some((event) => event.type === "thread.turn-start-requested"),
         adapter.id
       );
     }
@@ -452,10 +379,10 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.3 — session start
+// session start
 // ---------------------------------------------------------------------------
 
-describe("goals §5.3 — every session start carries the fold's goal", () => {
+describe("every session start carries the fold's goal", () => {
   it("knownGoal is the fold's goal without its row stamp, on every start", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -469,7 +396,7 @@ describe("goals §5.3 — every session start carries the fold's goal", () => {
     });
     // A permission-mode change is refused while the turn runs (`restartBlocker`): end it first.
     await completeTurn(host, threadId);
-    // A restart for another reason (§3.4): the goal is known, not carried.
+    // A restart for another reason: the goal is known, not carried.
     await host.orchestrator.command(threadId, "mode", {
       commandId: cmd(),
       runtimeMode: "full-access"
@@ -506,7 +433,7 @@ describe("goals §5.3 — every session start carries the fold's goal", () => {
 
   /**
    * A Codex thread with an unfinished goal and an idle session. Paused: an
-   * ACTIVE goal continues by itself and blocks the switch (§5.5) — a paused,
+   * ACTIVE goal continues by itself and blocks the switch — a paused,
    * blocked or limited one is exactly what a switch carries across.
    */
   async function idleCodexThreadWithAGoal(): Promise<{ host: TestHost; threadId: string }> {
@@ -524,15 +451,9 @@ describe("goals §5.3 — every session start carries the fold's goal", () => {
     return { host, threadId };
   }
 
-  const toAcc2 = {
-    accountId: "acc2",
-    home: "account" as const,
-    homePath: "/homes/acc2"
-  };
-
   it("an account-switch restart carries the goal into the new home", async () => {
     // Codex keeps goals in the thread's CODEX_HOME, which a managed account
-    // home does not share: without the carry the goal is lost (goals §3.2).
+    // home does not share: without the carry the goal is lost.
     const { host, threadId } = await idleCodexThreadWithAGoal();
     await host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 });
     await host.settle();
@@ -577,10 +498,10 @@ describe("goals §5.3 — every session start carries the fold's goal", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §4.7 — the host summary
+// the host summary
 // ---------------------------------------------------------------------------
 
-describe("goals §4.7 — the summary names the unfinished goal", () => {
+describe("the summary names the unfinished goal", () => {
 
   it("a paused or limited goal is reported but not continuing; a finished one is not reported", async () => {
     const host = codexHost();
@@ -653,7 +574,7 @@ describe("goals §4.7 — the summary names the unfinished goal", () => {
     await host.stop();
   });
 
-  it("a continuing goal is never background work and never an active turn (§4.7)", async () => {
+  it("a continuing goal is never background work and never an active turn", async () => {
     // A Codex goal survives a drain-restart — the resume continues it — so it
     // must not hold a deploy's handover open.
     const host = codexHost();
@@ -672,36 +593,8 @@ describe("goals §4.7 — the summary names the unfinished goal", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1 — review findings on the host paths
+// Watching a goal's turns, compaction, errors and Stop
 // ---------------------------------------------------------------------------
-
-/** An approval card, parked the way ingestion parks one. */
-async function openApproval(host: TestHost, requestId: string, threadId = "thread-1"): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `approval-${requestId}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id: `approval:${requestId}`,
-          tone: "approval",
-          activityKind: "approval.requested",
-          summary: "Run a command?",
-          payload: { requestId, requestKind: "command" },
-          turnId: null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso()
-        }
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-}
 
 /** Runtime events as the adapter's stream delivers them. */
 function runtimeEvent(
@@ -742,20 +635,8 @@ function foldGoalEvents(host: TestHost): void {
         }));
 }
 
-/** Advance native timers and the event clock to `ms` after `start`. */
-function clockFrom(host: TestHost): (ms: number) => Promise<void> {
-  const start = host.clock.now().getTime();
-  let elapsed = 0;
-  return async (ms: number) => {
-    host.clock.set(start + ms);
-    mock.timers.tick(ms - elapsed);
-    elapsed = ms;
-    await host.settle();
-  };
-}
-
-describe("fix round 1 — review findings", () => {
-  it("finding 2: a turn Codex starts by itself for a host /goal is watched, and cancelled on silence", async () => {
+describe("a goal's turns, its compaction, its errors and Stop", () => {
+  it("a turn Codex starts by itself for a host /goal is watched, and cancelled on silence", async () => {
     // No `/turn` ever ran here, so nothing armed the watchdog explicitly: the
     // provider-initiated turn itself must.
     const host = codexHost();
@@ -784,7 +665,7 @@ describe("fix round 1 — review findings", () => {
     await host.stop();
   });
 
-  it("finding 2: a replayed turn.started never arms one", async () => {
+  it("a replayed turn.started never arms one", async () => {
     const host = codexHost();
     const threadId = await host.createThread({ refId: "codex" });
     const consumed = host.orchestrator.consume(host.adapter);
@@ -809,7 +690,7 @@ describe("fix round 1 — review findings", () => {
     await host.stop();
   });
 
-  it("finding 3: a goal that ends mid-turn gives the silence the normal window, not the hour", async () => {
+  it("a goal that ends mid-turn gives the silence the normal window, not the hour", async () => {
     // The goal row is folded AFTER the watchdog observed its event, so the
     // timer that event armed read the goal as still active.
     const host = codexHost();
@@ -844,7 +725,7 @@ describe("fix round 1 — review findings", () => {
     await host.stop();
   });
 
-  it("finding 5: a goal command waits for a compaction — refused before anything is committed", async () => {
+  it("a goal command waits for a compaction — refused before anything is committed", async () => {
     const host = codexHost();
     const threadId = await host.createThread({ refId: "codex" });
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
@@ -864,14 +745,14 @@ describe("fix round 1 — review findings", () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     const refused = async (input: string): Promise<void> => {
-      const before = log(host).length;
+      const before = logOf(host).length;
       await assert.rejects(
         () => host.orchestrator.command(threadId, "turn", { commandId: cmd(), input }),
         (error: unknown) =>
           isAgentChatCommandError(error) &&
           error.code === "INVALID_COMMAND"
       );
-      assert.equal(log(host).length, before, "no bubble for a command that did not run");
+      assert.equal(logOf(host).length, before, "no bubble for a command that did not run");
     };
     await refused("/goal pause");
 
@@ -904,7 +785,7 @@ describe("fix round 1 — review findings", () => {
     await host.stop();
   });
 
-  it("finding 8: a live session whose head says error is not continuing", async () => {
+  it("a live session whose head says error is not continuing", async () => {
     const host = codexHost();
     const threadId = await host.createThread({ refId: "codex" });
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
@@ -912,18 +793,7 @@ describe("fix round 1 — review findings", () => {
     await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" });
     assert.equal(host.orchestrator.summary(threadId)?.goal?.continuing, true);
 
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "session-error",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "error", activeTurnId: null, lastError: "boom" } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "error", activeTurnId: null, lastError: "boom" }, threadId);
     assert.equal(host.adapter.hasSession(threadId), true, "the provider child is still there");
     assert.deepEqual(host.orchestrator.summary(threadId)?.goal, {
       objective: "ship it",
@@ -933,7 +803,7 @@ describe("fix round 1 — review findings", () => {
     await host.stop();
   });
 
-  describe("finding 9: Stop on a continuing goal pauses it before any card is cancelled", () => {
+  describe("Stop on a continuing goal pauses it before any card is cancelled", () => {
     async function runningGoalWithACard(
       goalCommand: (threadId: string, command: HostGoalCommand) => Promise<GoalCommandResult>
     ): Promise<{ host: TestHost; threadId: string }> {
@@ -1025,30 +895,10 @@ describe("fix round 1 — review findings", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.5 — a continuing goal survives host restarts and account switches
+// a continuing goal survives host restarts and account switches
 // ---------------------------------------------------------------------------
 
-describe("goals §5.5 — a continuing goal survives restarts and account switches", () => {
-  /** A Codex thread between two of its goal turns: live session, cursor, active goal. */
-  async function continuingGoalThread(
-    hostOptions: Omit<TestHostOptions, "adapters"> = {}
-  ): Promise<{ host: TestHost; threadId: string }> {
-    const host = codexHost(undefined, hostOptions);
-    const threadId = await host.createThread({
-      refId: "codex",
-      accountId: "acc1",
-      home: "account",
-      homePath: "/homes/acc1"
-    });
-    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
-    await host.settle();
-    await completeTurn(host, threadId);
-    await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" });
-    return { host, threadId };
-  }
-
-  const toAcc2 = { accountId: "acc2", home: "account" as const, homePath: "/homes/acc2" };
-
+describe("a continuing goal survives restarts and account switches", () => {
   describe("the account switch", () => {
 
     it("goes ahead for an active goal whose session is stopped — nothing continues it, and the goal is carried", async () => {
@@ -1070,21 +920,10 @@ describe("goals §5.5 — a continuing goal survives restarts and account switch
 
     it("goes ahead for an active goal on an errored session", async () => {
       // A stale login is exactly when the user wants another account, and the
-      // switch starts nothing, so §6.2's "409 for any command in error" carve-out
+      // switch starts nothing, so the "409 for any command in error" carve-out
       // covers it the way `/session/stop` and `/revert` are covered.
       const { host, threadId } = await continuingGoalThread();
-      await host.orchestrator.ingestionSink(threadId, [
-        {
-          eventId: "session-error",
-          threadId,
-          type: "thread.session-set",
-          payload: { session: { status: "error", activeTurnId: null, lastError: "boom" } },
-          occurredAt: host.clock.nowIso(),
-          commandId: null,
-          causationEventId: null,
-          metadata: {}
-        }
-      ]);
+      await sessionSet(host, { status: "error", activeTurnId: null, lastError: "boom" }, threadId);
       await host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 });
       assert.equal(host.store.heads.get(threadId)?.accountId, "acc2");
       await host.stop();
@@ -1253,29 +1092,8 @@ describe("goals §5.5 — a continuing goal survives restarts and account switch
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 2
+// A late Stop, and the boot resume
 // ---------------------------------------------------------------------------
-
-/** A session state the provider reported, through the sink as ingestion delivers it. */
-async function sessionSet(
-  host: TestHost,
-  session: { status: "running" | "ready" | "error"; activeTurnId: string | null; lastError?: string },
-  threadId = "thread-1"
-): Promise<void> {
-  goalSeq += 1;
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `session-${goalSeq}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-}
 
 /** What the provider was asked, in order, around a Stop. */
 function stopOrder(host: TestHost): string[] {
@@ -1290,11 +1108,11 @@ function stopOrder(host: TestHost): string[] {
     );
 }
 
-describe("fix round 2 — a Stop that arrives after its turn ended, on a continuing goal", () => {
+describe("a Stop that arrives after its turn ended, on a continuing goal", () => {
   /**
-   * The user's own turn ended, the goal continues: the Stop the client aimed
-   * at that turn arrives after it, so the staleness guard used to drop it —
-   * and Codex's next goal turn kept running.
+   * The user's own turn ended and the goal continues: a Stop the client aimed
+   * at that turn arrives late, but must still stop the goal and the turn Codex
+   * started for it.
    */
   async function continuingAfterUserTurn(goalStatus: "active" | "paused" = "active"): Promise<{
     host: TestHost;
@@ -1374,23 +1192,13 @@ describe("fix round 2 — a Stop that arrives after its turn ended, on a continu
   });
 });
 
-describe("fix round 2 — the boot resume", () => {
+describe("the boot resume", () => {
   /** A Codex thread whose goal was continuing when the previous host handed over. */
   async function markedHandover(options: { midTurn?: boolean } = {}): Promise<{
     first: TestHost;
     threadId: string;
   }> {
-    const first = codexHost();
-    const threadId = await first.createThread({
-      refId: "codex",
-      accountId: "acc1",
-      home: "account",
-      homePath: "/homes/acc1"
-    });
-    await first.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
-    await first.settle();
-    await completeTurn(first, threadId);
-    await pushGoal(first, { goal: { objective: "ship it", status: "active" }, change: "set" });
+    const { host: first, threadId } = await continuingGoalThread();
     if (options.midTurn) {
       // A goal turn Codex started is running when the host is stopped.
       await sessionSet(first, { status: "running", activeTurnId: "codex-goal-2" });
@@ -1404,23 +1212,7 @@ describe("fix round 2 — the boot resume", () => {
     return codexHost(undefined, { store: first.store, launchConfigs: first.launchConfigs });
   }
 
-  /** Hold `startSession` open until released; `reached()` once a start is waiting. */
-  function gateStart(host: TestHost): { release: () => void; reached: () => boolean } {
-    let release: () => void = () => undefined;
-    let waiting = false;
-    const gate = new Promise<void>((resolve) => {
-      release = () => resolve();
-    });
-    const start = host.adapter.startSession.bind(host.adapter);
-    host.adapter.startSession = async (input) => {
-      waiting = true;
-      await gate;
-      return start(input);
-    };
-    return { release, reached: () => waiting };
-  }
-
-  it("item 2: a stop that lands while the resume is starting keeps the mark and stops the new child", async () => {
+  it("a stop that lands while the resume is starting keeps the mark and stops the new child", async () => {
     const { first, threadId } = await markedHandover();
     const next = nextHost(first);
     const start = gateStart(next);
@@ -1440,7 +1232,7 @@ describe("fix round 2 — the boot resume", () => {
     );
   });
 
-  it("item 2: a handover that begins before the resume reaches the provider starts nothing, and keeps the mark", async () => {
+  it("a handover that begins before the resume reaches the provider starts nothing, and keeps the mark", async () => {
     const { first, threadId } = await markedHandover();
     const next = nextHost(first);
     await next.orchestrator.reconcile();
@@ -1453,7 +1245,7 @@ describe("fix round 2 — the boot resume", () => {
     assert.equal(next.store.heads.get(threadId)?.resumeGoalAfterRestart, true, "and still after the stop");
   });
 
-  it("item 2: a handover that begins while the resume is still loading the thread starts nothing", async () => {
+  it("a handover that begins while the resume is still loading the thread starts nothing", async () => {
     const { first, threadId } = await markedHandover();
     const next = nextHost(first);
     // Hold the thread's load: the resume is past its first check, not yet on
@@ -1479,7 +1271,7 @@ describe("fix round 2 — the boot resume", () => {
     await next.stop();
   });
 
-  it("item 2: a start the stop tears down is not a failed resume — the mark is kept", async () => {
+  it("a start the stop tears down is not a failed resume — the mark is kept", async () => {
     const { first, threadId } = await markedHandover();
     const next = nextHost(first);
     let tearDown: () => void = () => undefined;
@@ -1500,7 +1292,7 @@ describe("fix round 2 — the boot resume", () => {
     assert.equal(next.store.heads.get(threadId)?.resumeGoalAfterRestart, true);
   });
 
-  it("item 3: a thread that cannot be loaded has its disk mark cleared without starting a session", async () => {
+  it("a thread that cannot be loaded has its disk mark cleared without starting a session", async () => {
     const { first, threadId } = await markedHandover();
     const next = nextHost(first);
     next.store.readEventsFrom = async () => {
@@ -1514,7 +1306,7 @@ describe("fix round 2 — the boot resume", () => {
     await next.stop();
   });
 
-  it("item 4: a goal turn killed mid-flight keeps `continuing` through the error settle until the resume", async () => {
+  it("a goal turn killed mid-flight keeps `continuing` through the error settle until the resume", async () => {
     // A manual stop mid-turn, no continuation opt-in: the reconcile settles
     // the orphaned turn as an error, but the goal's resume is still owed.
     const { first, threadId } = await markedHandover({ midTurn: true });
@@ -1536,7 +1328,7 @@ describe("fix round 2 — the boot resume", () => {
     await next.stop();
   });
 
-  it("item 4: once the resume has failed, an error is an error again", async () => {
+  it("once the resume has failed, an error is an error again", async () => {
     const { first, threadId } = await markedHandover({ midTurn: true });
     const next = nextHost(first);
     next.adapter.failNext("failStartSession", new Error("codex is gone"));
@@ -1550,40 +1342,22 @@ describe("fix round 2 — the boot resume", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Final fix wave
+// The grace, the switch, Stop at a boundary, the model and /compact
 // ---------------------------------------------------------------------------
 
-describe("final fix wave — `continuing`, the switch, Stop at a boundary, the model, /compact", () => {
-  /** A Codex thread between two goal turns: live session, cursor, active goal. */
-  async function liveGoal(
-    goalCommand?: (threadId: string, command: HostGoalCommand) => Promise<GoalCommandResult>
-  ): Promise<{ host: TestHost; threadId: string }> {
-    const host = codexHost(goalCommand);
-    const threadId = await host.createThread({
-      refId: "codex",
-      accountId: "acc1",
-      home: "account",
-      homePath: "/homes/acc1"
-    });
-    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
-    await host.settle();
-    await completeTurn(host, threadId);
-    await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" });
-    return { host, threadId };
-  }
-
+describe("`continuing`, the switch, Stop at a boundary, the model, /compact", () => {
   const continuing = (host: TestHost, threadId = "thread-1"): boolean | undefined =>
     host.orchestrator.summary(threadId)?.goal?.continuing;
 
-  it("item 2: `continuing` lasts the grace past the last turn settling, and flips on read with no event", async () => {
-    const { host, threadId } = await liveGoal();
+  it("`continuing` lasts the grace past the last turn settling, and flips on read with no event", async () => {
+    const { host, threadId } = await continuingGoalThread();
     assert.equal(continuing(host, threadId), true, "the turn just settled");
     host.clock.advance(60_000 - 1);
     assert.equal(continuing(host, threadId), true);
-    const events = log(host).length;
+    const events = logOf(host).length;
     host.clock.advance(2);
     assert.equal(continuing(host, threadId), false, "a continuation that never started is not work");
-    assert.equal(log(host).length, events, "the summary is recomputed on read — no event");
+    assert.equal(logOf(host).length, events, "the summary is recomputed on read — no event");
 
     // A turn running is continuing whatever the clock says…
     await sessionSet(host, { status: "running", activeTurnId: "codex-goal-2" });
@@ -1597,10 +1371,10 @@ describe("final fix wave — `continuing`, the switch, Stop at a boundary, the m
     await host.stop();
   });
 
-  it("item 2: a freshly started session is the goal's idle point too", async () => {
+  it("a freshly started session is the goal's idle point too", async () => {
     // Codex continues an active goal right after a resume, so a session the
     // host just (re)started opens the grace — the last turn's end may be long past.
-    const { host, threadId } = await liveGoal();
+    const { host, threadId } = await continuingGoalThread();
     await host.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
     await host.settle();
     host.clock.advance(5 * 60_000);
@@ -1614,8 +1388,8 @@ describe("final fix wave — `continuing`, the switch, Stop at a boundary, the m
     await host.stop();
   });
 
-  it("item 2: a pending resume mark keeps the goal continuing whatever the clock says", async () => {
-    const { host: first, threadId } = await liveGoal();
+  it("a pending resume mark keeps the goal continuing whatever the clock says", async () => {
+    const { host: first, threadId } = await continuingGoalThread();
     await first.orchestrator.markThreadsForContinuation();
     await first.stop();
     const next = codexHost(undefined, { store: first.store, launchConfigs: first.launchConfigs });
@@ -1625,16 +1399,11 @@ describe("final fix wave — `continuing`, the switch, Stop at a boundary, the m
     await next.stop();
   });
 
-  it("item 1: the switch is refused only while the goal is continuing — a stale grace lets it through", async () => {
-    const { host, threadId } = await liveGoal();
+  it("the switch is refused only while the goal is continuing — a stale grace lets it through", async () => {
+    const { host, threadId } = await continuingGoalThread();
     await assert.rejects(
       () =>
-        host.orchestrator.setIdentity(threadId, {
-          commandId: cmd(),
-          accountId: "acc2",
-          home: "account",
-          homePath: "/homes/acc2"
-        }),
+        host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 }),
       (error: unknown) =>
         isAgentChatCommandError(error) && error.code === "COMMAND_REJECTED"
     );
@@ -1642,21 +1411,16 @@ describe("final fix wave — `continuing`, the switch, Stop at a boundary, the m
     // sense and the gate's alike.
     host.clock.advance(60_000 + 1);
     assert.equal(continuing(host, threadId), false);
-    await host.orchestrator.setIdentity(threadId, {
-      commandId: cmd(),
-      accountId: "acc2",
-      home: "account",
-      homePath: "/homes/acc2"
-    });
+    await host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 });
     assert.equal(host.store.heads.get(threadId)?.accountId, "acc2");
     await host.stop();
   });
 
-  it("item 3: a Stop whose turn ends during the pause interrupts the provider's next turn instead", async () => {
+  it("a Stop whose turn ends during the pause interrupts the provider's next turn instead", async () => {
     // The fold still names the user's turn when the Stop is decided; while the
     // pause is asked, the provider ends it and starts its next goal turn.
     let host: TestHost | undefined;
-    ({ host } = await liveGoal(async (_threadId, command) => {
+    ({ host } = await continuingGoalThread({}, async (_threadId, command) => {
       if (command.kind === "pause" && host !== undefined) {
         await sessionSet(host, { status: "ready", activeTurnId: null });
         await sessionSet(host, { status: "running", activeTurnId: "codex-goal-3" });
@@ -1673,9 +1437,9 @@ describe("final fix wave — `continuing`, the switch, Stop at a boundary, the m
     await host.stop();
   });
 
-  it("item 3: a Stop whose turn ends during the pause, with nothing after it, interrupts nothing", async () => {
+  it("a Stop whose turn ends during the pause, with nothing after it, interrupts nothing", async () => {
     let host: TestHost | undefined;
-    ({ host } = await liveGoal(async (_threadId, command) => {
+    ({ host } = await continuingGoalThread({}, async (_threadId, command) => {
       if (command.kind === "pause" && host !== undefined) {
         await sessionSet(host, { status: "ready", activeTurnId: null });
       }
@@ -1690,8 +1454,8 @@ describe("final fix wave — `continuing`, the switch, Stop at a boundary, the m
     await host.stop();
   });
 
-  it("item 4: the model picked with a goal command reaches the provider, only when it changed", async () => {
-    const { host, threadId } = await liveGoal();
+  it("the model picked with a goal command reaches the provider, only when it changed", async () => {
+    const { host, threadId } = await continuingGoalThread();
     await host.orchestrator.command(threadId, "turn", {
       commandId: cmd(),
       input: "/goal ship it",
@@ -1720,7 +1484,7 @@ describe("final fix wave — `continuing`, the switch, Stop at a boundary, the m
     // A `pause` applies a model when handed one (the Codex adapter), so the
     // pause a Stop sends — on the normal path, a late Stop, or a boundary
     // re-read — must never pass one.
-    const { host, threadId } = await liveGoal();
+    const { host, threadId } = await continuingGoalThread();
     await host.orchestrator.command(threadId, "turn", {
       commandId: cmd(),
       input: "/goal ship it",
@@ -1751,8 +1515,8 @@ describe("final fix wave — `continuing`, the switch, Stop at a boundary, the m
     await host.stop();
   });
 
-  it("item 5: /compact under a continuing goal says to pause the goal", async () => {
-    const { host, threadId } = await liveGoal();
+  it("/compact under a continuing goal says to pause the goal", async () => {
+    const { host, threadId } = await continuingGoalThread();
     await sessionSet(host, { status: "running", activeTurnId: "codex-goal-2" });
     for (const attempt of [
       () => host.orchestrator.command(threadId, "compact", { commandId: cmd() }),

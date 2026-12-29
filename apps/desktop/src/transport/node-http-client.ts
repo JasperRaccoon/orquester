@@ -6,7 +6,8 @@ import type {
   HttpClientStreamHandle,
   HttpClientStreamHandlers
 } from "@orquester/ui";
-import { endBridgeStream } from "./stream-status";
+import { withRequestAbort } from "./request-abort";
+import { openBridgeStream } from "./stream-status";
 import { binaryBodyToArrayBuffer, type DesktopBridge } from "./unix-socket-transporter";
 
 /**
@@ -21,17 +22,8 @@ import { binaryBodyToArrayBuffer, type DesktopBridge } from "./unix-socket-trans
 export class NodeHttpClient implements HttpClient {
   constructor(private readonly bridge: DesktopBridge) {}
 
-  async send(req: HttpClientRequest): Promise<HttpClientResponse> {
-    // Reject an already-aborted request the way the web `fetch` path does
-    // (throws signal.reason, a DOMException "AbortError" by default) before
-    // minting a requestId or hitting IPC.
-    req.signal?.throwIfAborted();
-
-    const requestId = req.signal ? crypto.randomUUID() : undefined;
-    const onAbort = requestId ? () => this.bridge.httpRequestAbort(requestId) : undefined;
-    if (req.signal && onAbort) req.signal.addEventListener("abort", onAbort, { once: true });
-
-    try {
+  send(req: HttpClientRequest): Promise<HttpClientResponse> {
+    return withRequestAbort(req.signal, this.bridge.httpRequestAbort, async (requestId) => {
       // An upload's Blob can't cross IPC — hand main one ArrayBuffer instead.
       const body = req.body === undefined || typeof req.body === "string" ? req.body : await binaryBodyToArrayBuffer(req.body);
       const response = await this.bridge.httpRequest({
@@ -48,19 +40,11 @@ export class NodeHttpClient implements HttpClient {
         headers: response.headers,
         text: () => Promise.resolve(response.body)
       };
-    } finally {
-      if (req.signal && onAbort) req.signal.removeEventListener("abort", onAbort);
-    }
+    });
   }
 
-  async sendBytes(req: HttpClientRequest): Promise<HttpClientBytesResponse> {
-    req.signal?.throwIfAborted();
-
-    const requestId = req.signal ? crypto.randomUUID() : undefined;
-    const onAbort = requestId ? () => this.bridge.httpRequestAbort(requestId) : undefined;
-    if (req.signal && onAbort) req.signal.addEventListener("abort", onAbort, { once: true });
-
-    try {
+  sendBytes(req: HttpClientRequest): Promise<HttpClientBytesResponse> {
+    return withRequestAbort(req.signal, this.bridge.httpRequestAbort, async (requestId) => {
       const response = await this.bridge.httpRequestBytes({
         url: req.url,
         method: req.method,
@@ -73,43 +57,20 @@ export class NodeHttpClient implements HttpClient {
         headers: response.headers,
         bytes: () => Promise.resolve(response.body)
       };
-    } finally {
-      if (req.signal && onAbort) req.signal.removeEventListener("abort", onAbort);
-    }
+    });
   }
 
   stream(req: HttpClientRequest, handlers: HttpClientStreamHandlers): HttpClientStreamHandle {
-    const streamId = crypto.randomUUID();
-    let closed = false;
-
-    const offData = this.bridge.onHttpStreamData(({ streamId: id, chunk }) => {
-      if (id === streamId) {
-        handlers.onData(chunk);
-      }
-    });
-    const offEnd = this.bridge.onHttpStreamEnd(({ streamId: id, status }) => {
-      if (id === streamId && !closed) {
-        closed = true;
-        offData();
-        offEnd();
-        // A refusal (a 401 for a revoked token, say) is no stream: report it so the caller can
-        // stop retrying rather than reconnect forever.
-        endBridgeStream(status, handlers);
-      }
-    });
-
-    this.bridge.httpStreamOpen(streamId, req.url, req.headers);
-
-    return {
-      close: () => {
-        if (closed) {
-          return;
-        }
-        closed = true;
-        offData();
-        offEnd();
-        this.bridge.httpStreamClose(streamId);
-      }
-    };
+    // A refusal (a 401 for a revoked token, say) is no stream: it is reported as an error so the
+    // caller can stop retrying rather than reconnect forever.
+    return openBridgeStream(
+      {
+        onData: this.bridge.onHttpStreamData,
+        onEnd: this.bridge.onHttpStreamEnd,
+        open: (streamId) => this.bridge.httpStreamOpen(streamId, req.url, req.headers),
+        close: this.bridge.httpStreamClose
+      },
+      handlers
+    );
   }
 }

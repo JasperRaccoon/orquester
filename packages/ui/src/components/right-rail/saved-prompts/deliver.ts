@@ -9,7 +9,7 @@
 
 import type { SavedPrompt } from "@orquester/api";
 
-import { savedPromptErrorText } from "../../../lib/saved-prompts/errors";
+import { errorText } from "../../../lib/error-text";
 import type { ResolveSavedPromptResult } from "../../../lib/saved-prompts/variables";
 import { NO_CHAT_TARGET_REASON, type ChatDelivery } from "../chat-target";
 
@@ -60,7 +60,7 @@ export function createSavedPromptDeliverer(deps: SavedPromptDelivererDeps): Save
       try {
         resolved = await deps.resolve(prompt.body, target, controller.signal);
       } catch (error) {
-        resolved = { ok: false, reason: savedPromptErrorText(error, "Couldn't prepare the prompt.") };
+        resolved = { ok: false, reason: errorText(error, "Couldn't prepare the prompt.") };
       }
       if (controller.signal.aborted) return { status: "superseded" };
       if (current === controller) current = null;
@@ -72,7 +72,7 @@ export function createSavedPromptDeliverer(deps: SavedPromptDelivererDeps): Save
       try {
         delivery = action === "insert" ? deps.insert(target, resolved.text) : deps.send(target, resolved.text);
       } catch (error) {
-        delivery = { ok: false, reason: savedPromptErrorText(error, "The chat did not take the prompt.") };
+        delivery = { ok: false, reason: errorText(error, "The chat did not take the prompt.") };
       }
       if (!delivery.ok) return { status: "refused", reason: delivery.reason };
       deps.markUsed(prompt.id);

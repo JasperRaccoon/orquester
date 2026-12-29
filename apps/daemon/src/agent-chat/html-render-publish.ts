@@ -1,6 +1,6 @@
 /**
- * Publishing an agent's HTML page into its thread (spec 2026-10-14 §2.1,
- * §2.2) — what the `orquester` server's `html_render` handler calls.
+ * Publishing an agent's HTML page into its thread
+ * — what the `orquester` server's `html_render` handler calls.
  *
  * Ported from T3 Code (MIT): `apps/server/src/htmlRender/HtmlRender.ts`
  * (`prepare`, `publish`, local image inlining), adapted to Orquester's
@@ -20,20 +20,21 @@ import { open, readlink, realpath, stat, type FileHandle } from "node:fs/promise
 import * as path from "node:path";
 
 import {
+  headChars,
   HTML_RENDER_MAX_HTML_CHARS,
   HTML_RENDER_MAX_TITLE_LENGTH,
   clampHtmlRenderHeight,
   htmlRenderFileName,
   injectHtmlRenderBootstrap,
-  isHtmlRenderAttachmentId,
   readHtmlRenderReference,
   type HtmlRenderReference
 } from "@orquester/api/agent-chat";
+import { isInside } from "../path-probes.ts";
 
 const MIB = 1024 * 1024;
-/** One inlined image (spec §2.1). */
+/** One inlined image. */
 const HTML_RENDER_MAX_IMAGE_BYTES = 10 * MIB;
-/** The whole stored page, images inlined (spec §2.1). */
+/** The whole stored page, images inlined. */
 const HTML_RENDER_MAX_PAGE_BYTES = 25 * MIB;
 
 const formatMib = (bytes: number): string => `${(bytes / MIB).toFixed(1)} MiB`;
@@ -82,7 +83,7 @@ export interface HtmlRenderPublishDeps {
 
 /**
  * boxes: local images read from somewhere other than this host's disk (a box
- * project's files, spec §8.9). Paths in and out are host paths; every answer
+ * project's files). Paths in and out are host paths; every answer
  * carries the same guarantees as the host code below.
  */
 export interface LocalImageReader {
@@ -103,12 +104,10 @@ export interface PublishHtmlRenderInput {
   title: string;
   /** The agent's frame height; clamped to 80..2000. */
   height: number;
-  /** `[width, contentHeight]` pairs already measured (Task 5's preview service). */
-  heights?: HtmlRenderHeights;
   /**
    * Measures the PREPARED page (bootstrap in, images inlined) at the client
-   * widths, or answers undefined (no browser). Used only when `heights` is
-   * absent; a throw publishes without heights.
+   * widths, or answers undefined (no browser); a throw publishes without
+   * heights.
    */
   measure?: (preparedHtml: string) => Promise<HtmlRenderHeights | undefined>;
   /** The call's own: once aborted, nothing is stored (no page nobody will reference). */
@@ -227,12 +226,6 @@ function isImageBytes(bytes: Uint8Array): boolean {
   return hasSvgRoot(new TextDecoder().decode(bytes.subarray(0, 4096)));
 }
 
-/** Whether `child` is `root` or inside it (both already realpaths). */
-function isInside(root: string, child: string): boolean {
-  const relative = path.relative(root, child);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
 /**
  * Open `real` — a realpath already checked to sit inside `root` — for reading,
  * and prove the descriptor is still that file inside `root`. Between the
@@ -245,7 +238,7 @@ function isInside(root: string, child: string): boolean {
  */
 export async function openInsideRoot(real: string, root: string): Promise<FileHandle | null> {
   // O_NONBLOCK: a FIFO swapped in for the image must not block a threadpool thread on open
-  // waiting for a writer (S-M2); a regular file reads the same either way, and anything that is
+  // waiting for a writer; a regular file reads the same either way, and anything that is
   // not one is refused by the stat below.
   const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(() => null);
   if (handle === null) return null;
@@ -446,19 +439,13 @@ export async function publishHtmlRender(
   deps: HtmlRenderPublishDeps,
   input: PublishHtmlRenderInput
 ): Promise<HtmlRenderReference> {
-  if (typeof input.title !== "string" || !Number.isFinite(input.height)) {
-    throw new HtmlRenderPublishError("invalid-input", "A page needs a title and a height.");
-  }
-  const title = input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML";
+  const title = headChars(input.title.trim(), HTML_RENDER_MAX_TITLE_LENGTH) || "HTML";
   const root = await deps.sandboxRoot(input.threadId);
   const images = root === null ? undefined : deps.images?.(root);
   // Compared against each image's realpath, so it must be one too (taken where the images are).
   const sandboxRoot = root === null ? null : images ? await images.realpath(root) : await realpath(root).catch(() => null);
   const html = await prepareHtmlRender(input.html, sandboxRoot, images);
-  let heights = input.heights;
-  if (heights === undefined && input.measure !== undefined) {
-    heights = await input.measure(html).catch(() => undefined);
-  }
+  const heights = await input.measure?.(html).catch(() => undefined);
   if (input.signal?.aborted) {
     throw new HtmlRenderPublishError("cancelled", "The call was cancelled.");
   }
@@ -470,9 +457,6 @@ export async function publishHtmlRender(
       "store-failed",
       `The page could not be saved${error instanceof Error && error.message ? `: ${error.message}` : "."}`
     );
-  }
-  if (!isHtmlRenderAttachmentId(attachmentId)) {
-    throw new HtmlRenderPublishError("store-failed", "The page could not be saved.");
   }
   // Through the shared reader, so the reference is exactly what every client
   // will read back: clamped, sorted, and heights dropped whole if any is bad.

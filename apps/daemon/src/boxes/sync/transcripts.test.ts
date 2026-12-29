@@ -7,17 +7,10 @@ import { test } from "node:test";
 
 import type { BoxFsDirEntry, BoxFsStat, BoxPathMap } from "@orquester/api";
 
+import { write as put } from "../../fs-testing.ts";
+import { lexists } from "../../path-probes.ts";
 import { fakeBoxHub, mappedBoxConnection, type MappedBoxConnection } from "./testing.ts";
 import { BoxTranscriptSyncService, claudeProjectDirName, type HostRunner } from "./transcripts.ts";
-
-async function put(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, content);
-}
-
-async function exists(path: string): Promise<boolean> {
-  return (await lstat(path).catch(() => null)) !== null;
-}
 
 /** Records every box read (path, offset, length). */
 function recordReads(box: MappedBoxConnection): { path: string; offset?: number; length?: number }[] {
@@ -80,8 +73,8 @@ test("Claude: new transcripts and sidecars land at the identical host path, thro
   assert.equal(await readFile(join(hostDir, "s1.jsonl"), "utf8"), LINE(1) + LINE(2));
   assert.equal(await readFile(join(hostDir, "s1", "subagents", "agent-a.jsonl"), "utf8"), LINE(9));
   assert.equal(await readFile(join(hostDir, "s1", "tool-results", "r1.txt"), "utf8"), "output");
-  assert.equal(await exists(join(hostDir, "s1", "tool-results", "token.json")), false, "the deny list holds for transcripts too");
-  assert.equal(await exists(join(hostDir, "other.jsonl")), false, "only the session's files");
+  assert.equal(await lexists(join(hostDir, "s1", "tool-results", "token.json")), false, "the deny list holds for transcripts too");
+  assert.equal(await lexists(join(hostDir, "other.jsonl")), false, "only the session's files");
   assert.equal((await lstat(join(f.home, "projects"))).isSymbolicLink(), true);
 });
 
@@ -210,7 +203,7 @@ test("pushForResume copies the session's files into the box once", async (t) => 
   const boxDir = f.box.local(join(f.home, "projects", claudeProjectDirName(f.cwd)));
   assert.equal(await readFile(join(boxDir, "s1.jsonl"), "utf8"), LINE(1));
   assert.equal(await readFile(join(boxDir, "s1", "subagents", "agent-a.jsonl"), "utf8"), LINE(2));
-  assert.equal(await exists(join(boxDir, "s2.jsonl")), false);
+  assert.equal(await lexists(join(boxDir, "s2.jsonl")), false);
   const writes = f.box.writes.length;
   await f.sync.pushForResume("b1", request, signal());
   assert.equal(f.box.writes.length, writes, "identical files are not sent again");
@@ -238,7 +231,7 @@ test("a session the CLI relocated into a worktree's folder mirrors from there, a
   await f.sync.pullAfterTurn("b1", { agent: "claude", configRoot: f.home, cwd: f.cwd, sessionRef: "s1" }, signal());
   assert.equal(await readFile(join(f.shared, wtName, "s1.jsonl"), "utf8"), LINE(1) + LINE(2) + LINE(3));
   assert.equal(await readFile(join(f.shared, wtName, "s1", "subagents", "agent-a.jsonl"), "utf8"), LINE(9));
-  assert.equal(await exists(join(f.shared, cwdName, "s1.jsonl")), false, "the host mirrors the move");
+  assert.equal(await lexists(join(f.shared, cwdName, "s1.jsonl")), false, "the host mirrors the move");
 
   // A host copy that is not where the box's copy began is never deleted.
   await f.sync.pullAfterTurn("b1", { agent: "claude", configRoot: f.home, cwd: f.cwd, sessionRef: "s2" }, signal());
@@ -261,13 +254,13 @@ test("a resume never puts a stale cwd copy beside a relocated session; a fresh b
   await put(join(boxWt, "s1.jsonl"), LINE(1) + LINE(2));
 
   await f.sync.pushForResume("b1", request, signal());
-  assert.equal(await exists(join(boxCwd, "s1.jsonl")), false, "the CLI would resume the stale copy");
+  assert.equal(await lexists(join(boxCwd, "s1.jsonl")), false, "the CLI would resume the stale copy");
 
   // A fresh box: the session goes where the CLI last wrote it, and only there.
   await rm(boxWt, { recursive: true, force: true });
   await f.sync.pushForResume("b1", request, signal());
   assert.equal(await readFile(join(boxWt, "s1.jsonl"), "utf8"), LINE(1) + LINE(2));
-  assert.equal(await exists(join(boxCwd, "s1.jsonl")), false);
+  assert.equal(await lexists(join(boxCwd, "s1.jsonl")), false);
 });
 
 test("macOS: a transcript folder named after the box's realpath maps to the host's folder", async (t) => {
@@ -277,7 +270,7 @@ test("macOS: a transcript folder named after the box's realpath maps to the host
   await put(f.box.local(join(realDir, "s1.jsonl")), LINE(1));
   await f.sync.pullAfterTurn("b1", request, signal());
   assert.equal(await readFile(join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl"), "utf8"), LINE(1));
-  assert.equal(await exists(join(f.shared, claudeProjectDirName(`/private${f.cwd}`))), false);
+  assert.equal(await lexists(join(f.shared, claudeProjectDirName(`/private${f.cwd}`))), false);
   // A resume pushes into both spellings, so the CLI finds the session whichever it uses.
   await put(join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl"), LINE(1) + LINE(2));
   await f.sync.pushForResume("b1", request, signal());
@@ -295,6 +288,82 @@ test("Windows: the box's C:\\orq folder name maps back to the host's", async (t)
   for (const read of f.reads) assert.ok(read.path.startsWith("C:\\orq\\"), read.path);
 });
 
+test("a cwd name over 200 characters keeps the box's hashed folder name, away from another project with the same prefix", async (t) => {
+  const f = await fixture(t, { realpaths: (cwd) => ({ [cwd]: `/private${cwd}` }) });
+  const cwd = join(f.cwd, "x".repeat(200));
+  const prefix = claudeProjectDirName(cwd).slice(0, 200);
+  const realPrefix = claudeProjectDirName(`/private${cwd}`).slice(0, 200);
+  await put(join(f.shared, `${prefix}-other`, "o1.jsonl"), LINE(9));
+  const mapped = f.box.local(join(f.home, "projects", `${prefix}-1dz4k7q`, "s1.jsonl"));
+  const real = f.box.local(join(f.home, "projects", `${realPrefix}-9w0e2rb`, "s2.jsonl"));
+  await put(mapped, LINE(1));
+  await put(real, LINE(2));
+  const request = { agent: "claude" as const, configRoot: f.home, cwd };
+  for (const sessionRef of ["s1", "s2"]) await f.sync.pullAfterTurn("b1", { ...request, sessionRef }, signal());
+  assert.deepEqual((await readdir(f.shared)).sort(), [`${prefix}-1dz4k7q`, `${prefix}-9w0e2rb`, `${prefix}-other`]);
+  assert.equal(await readFile(join(f.shared, `${prefix}-1dz4k7q`, "s1.jsonl"), "utf8"), LINE(1));
+  assert.equal(await readFile(join(f.shared, `${prefix}-9w0e2rb`, "s2.jsonl"), "utf8"), LINE(2));
+
+  // A fresh box gets each session back where its CLI had it.
+  await rm(f.box.local(join(f.home, "projects")), { recursive: true });
+  for (const sessionRef of ["s1", "s2"]) await f.sync.pushForResume("b1", { ...request, sessionRef }, signal());
+  assert.equal(await readFile(mapped, "utf8"), LINE(1));
+  assert.equal(await readFile(real, "utf8"), LINE(2));
+});
+
+test("a short box name for a cwd over 200 characters mirrors into the host folder that already holds the session", async (t) => {
+  const f = await fixture(t, { realpaths: (cwd) => ({ [cwd]: "/p" }) });
+  const cwd = join(f.cwd, "x".repeat(190));
+  const prefix = claudeProjectDirName(cwd).slice(0, 200);
+  const boxDir = f.box.local(join(f.home, "projects", claudeProjectDirName(`/p/${"x".repeat(190)}`)));
+  await put(join(f.shared, `${prefix}-1dz4k7q`, "s1.jsonl"), LINE(1));
+  await put(join(f.shared, `${prefix}-other`, "o1.jsonl"), LINE(9));
+  await put(join(boxDir, "s1.jsonl"), LINE(1) + LINE(2));
+  const request = { agent: "claude" as const, configRoot: f.home, cwd };
+  await f.sync.pullAfterTurn("b1", { ...request, sessionRef: "s1" }, signal());
+  assert.deepEqual((await readdir(f.shared)).sort(), [`${prefix}-1dz4k7q`, `${prefix}-other`]);
+  assert.equal(await readFile(join(f.shared, `${prefix}-1dz4k7q`, "s1.jsonl"), "utf8"), LINE(1) + LINE(2));
+
+  // No host folder holds this one.
+  await put(join(boxDir, "s2.jsonl"), LINE(3));
+  await f.sync.pullAfterTurn("b1", { ...request, sessionRef: "s2" }, signal());
+  assert.equal((await readdir(f.shared)).length, 3);
+});
+
+test("a pull fails when a dir of the session is closed to the box's agent; the rest is mirrored", async (t) => {
+  const f = await fixture(t);
+  const dir = join(f.home, "projects", claudeProjectDirName(f.cwd));
+  await put(f.box.local(join(dir, "s1.jsonl")), LINE(1));
+  await put(f.box.local(join(dir, "s1", "subagents", "agent-a.jsonl")), LINE(9));
+  const request = f.box.request.bind(f.box);
+  f.box.request = (async (method: "fs.readdir", params: { path: string }) => {
+    if (method === "fs.readdir" && params.path === join(dir, "s1", "subagents")) {
+      throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    }
+    return request(method, params);
+  }) as typeof f.box.request;
+  await assert.rejects(f.sync.pullAfterTurn("b1", { agent: "claude", configRoot: f.home, cwd: f.cwd, sessionRef: "s1" }, signal()), {
+    message: `the box's agent may not read ${join(dir, "s1", "subagents")}`
+  });
+  assert.equal(await readFile(join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl"), "utf8"), LINE(1));
+});
+
+test("a file the box's agent may not stat keeps the host's copy and fails the pull", async (t) => {
+  const f = await fixture(t);
+  const file = join(f.home, "projects", claudeProjectDirName(f.cwd), "s1", "tool-results", "r1.txt");
+  const request = { agent: "claude" as const, configRoot: f.home, cwd: f.cwd, sessionRef: "s1" };
+  await put(f.box.local(file), "result");
+  await f.sync.pullAfterTurn("b1", request, signal());
+  const ask = f.box.request.bind(f.box);
+  f.box.request = (async (method: "fs.readdir", params: { path: string }) => {
+    const answer = await ask(method, params);
+    if (method !== "fs.readdir" || params.path !== dirname(file)) return answer;
+    return answer.map((entry) => ({ ...entry, size: 0, mtimeMs: 0, closed: true }));
+  }) as typeof f.box.request;
+  await assert.rejects(f.sync.pullAfterTurn("b1", request, signal()), { message: `the box's agent may not read ${file}` });
+  assert.equal(await readFile(file, "utf8"), "result");
+});
+
 test("Codex: rollouts of the thread mirror by tail; nothing else under the home moves", async (t) => {
   const f = await fixture(t);
   const codexHome = join(f.base, "app", "agent-accounts", "codex", "c1", "home");
@@ -307,8 +376,8 @@ test("Codex: rollouts of the thread mirror by tail; nothing else under the home 
   const request = { agent: "codex" as const, configRoot: codexHome, cwd: f.cwd, sessionRef: "th1" };
   await f.sync.pullAfterTurn("b1", request, signal());
   assert.equal(await readFile(rollout, "utf8"), LINE(1));
-  assert.equal(await exists(other), false);
-  assert.equal(await exists(join(codexHome, "state_5.sqlite")), false, "the state DB is never copied");
+  assert.equal(await lexists(other), false);
+  assert.equal(await lexists(join(codexHome, "state_5.sqlite")), false, "the state DB is never copied");
   await put(f.box.local(rollout), LINE(1) + LINE(3));
   await f.sync.pullAfterTurn("b1", request, signal());
   assert.equal(await readFile(rollout, "utf8"), LINE(1) + LINE(3));
@@ -409,7 +478,7 @@ function hostileBox(box: MappedBoxConnection, inject: (boxDir: string) => BoxFsD
 const evil = (name: string, kind: BoxFsDirEntry["kind"] = "file"): BoxFsDirEntry => ({ name, kind, size: 6, mtimeMs: 1 });
 
 for (const sessionRef of ["s1", null]) {
-  test(`S1: a box listing with traversal names never writes outside the session dir (sessionRef ${sessionRef})`, async (t) => {
+  test(`a box listing with traversal names never writes outside the session dir (sessionRef ${sessionRef})`, async (t) => {
     const f = await fixture(t);
     const hostDir = join(f.shared, claudeProjectDirName(f.cwd));
     const boxDir = join(f.home, "projects", claudeProjectDirName(f.cwd));
@@ -447,7 +516,7 @@ for (const sessionRef of ["s1", null]) {
   });
 }
 
-test("S1: host symlinks below the session dir are never followed (dirs, and appends to a linked file)", async (t) => {
+test("host symlinks below the session dir are never followed (dirs, and appends to a linked file)", async (t) => {
   const f = await fixture(t);
   const hostDir = join(f.shared, claudeProjectDirName(f.cwd));
   const boxDir = join(f.home, "projects", claudeProjectDirName(f.cwd));
@@ -464,7 +533,7 @@ test("S1: host symlinks below the session dir are never followed (dirs, and appe
   assert.ok(f.warnings.length > 0, "the refusals are logged");
 });
 
-test("S1: a session id that is not a plain name is refused", async (t) => {
+test("a session id that is not a plain name is refused", async (t) => {
   const f = await fixture(t);
   for (const sessionRef of ["..", "../x", "a/b", "", "a\\b", "."]) {
     const request = { configRoot: f.home, cwd: f.cwd, sessionRef };
@@ -473,13 +542,13 @@ test("S1: a session id that is not a plain name is refused", async (t) => {
   }
 });
 
-test("S1: transcripts never land inside the daemon's deny roots", async (t) => {
+test("transcripts never land inside the daemon's deny roots", async (t) => {
   const f = await fixture(t);
   const sync = new BoxTranscriptSyncService({ appdir: join(f.base, "app"), denyRoots: [f.shared], hub: fakeBoxHub({ b1: f.box }) });
   const boxDir = join(f.home, "projects", claudeProjectDirName(f.cwd));
   await put(f.box.local(join(boxDir, "s1.jsonl")), LINE(1));
   await sync.pullAfterTurn("b1", { agent: "claude", configRoot: f.home, cwd: f.cwd, sessionRef: "s1" }, signal());
-  assert.equal(await exists(join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl")), false);
+  assert.equal(await lexists(join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl")), false);
 });
 
 test("box agent temp files (.orq-tmp) never mirror", async (t) => {
@@ -491,7 +560,7 @@ test("box agent temp files (.orq-tmp) never mirror", async (t) => {
   assert.deepEqual(await readdir(join(f.shared, claudeProjectDirName(f.cwd), "s1", "tool-results")), ["r1.txt"]);
 });
 
-test("C9: a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead", async (t) => {
+test("a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead", async (t) => {
   const f = await fixture(t);
   const hostFile = join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl");
   const boxFile = f.box.local(join(f.home, "projects", claudeProjectDirName(f.cwd), "s1.jsonl"));
@@ -524,7 +593,7 @@ test("C9: a resume never overwrites a box transcript that is ahead of the host; 
   );
 });
 
-test("C9: a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced", async (t) => {
+test("a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced", async (t) => {
   const f = await fixture(t);
   const grokHome = join(f.base, "app", "agent-accounts", "grok", "g1", "home");
   const dir = join(grokHome, "sessions", encodeURIComponent(f.cwd), "g-1");

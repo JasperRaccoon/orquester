@@ -1,9 +1,9 @@
 # Agent Profiles (`session-profiles/`)
 
 Orquester-owned, per-session kits of instructions, skills, MCP servers, plugins, hooks and
-commands (spec: `docs/superpowers/specs/2026-10-18-agent-profiles-design.md`). User-facing name
-"Agent Profiles"; code prefix `SessionProfile…` so nothing collides with `agent-profile/` (the
-per-agent GLOBAL config editor, user-facing "Agent config"). A chat without `profileId` is Global.
+commands. User-facing name "Agent Profiles"; code prefix `SessionProfile…` so nothing collides
+with `agent-profile/` (the per-agent GLOBAL config editor, user-facing "Agent config"). A chat
+without `profileId` is Global.
 
 ## Module map
 
@@ -47,8 +47,9 @@ Contracts: `@orquester/api` `session-profiles.ts` (wire types, `sessionProfileRo
   manifest (and a skill's `SKILL.md` `name`). Preparers copy to `<target>/<name>/`.
 - `revision` is a counter in the manifest, a decimal string on the wire. Every mutation names it
   and bumps it; a stale one is 409 `PROFILE_CONFLICT`. Profile names are unique (case-insensitive).
-- MCP env/header values are only in `secrets.json` (0600); views carry `{key, set: true}`, drafts
-  `{key, value}` / `{key, keep: true}` / absent = removed. Only `store.readSource` (and so
+- MCP env/header values are only in `secrets.json` (0600); views carry `{key, set: true}`
+  (plus `missing: true` when no value is stored), drafts `{key, value}` / `{key, keep: true}` / absent
+  = removed; `keep` needs a stored value. Only `store.readSource` (and so
   `resolveForAgent`) returns real values — never log them, never return them from a route.
 - Unreadable items are kept verbatim and reported (`itemErrors`); unknown fields survive rewrites.
 - Plugins: the store keeps the record and `plugins/<itemId>/` (`store.pluginCacheDir`). The HTTP
@@ -77,7 +78,7 @@ an account's or Global's plugin dirs. The record (`ResolvedPlugin`: `name`, `mar
 
 | Agent | `cacheDir` holds | Record | Preparer does |
 |---|---|---|---|
-| Claude | the plugin ROOT, always with `.claude-plugin/plugin.json` (a catalogue-only `strict: false` plugin gets a minimal `{name, version?}` one) | `name` = plugin name (not `name@marketplace`), `marketplace`, `version` (catalogue → manifest → commit[0..12]) | pass `cacheDir` as a local SDK plugin (`plugins: [{type: "local", path: cacheDir}]`); `${CLAUDE_PLUGIN_ROOT}` resolves to it |
+| Claude | the plugin ROOT, always with `.claude-plugin/plugin.json` (with what the marketplace's catalogue entry declares of the plugin, combined as Claude does it: `mergeEntryManifest`; of a plugin at the marketplace's root, only the skills the entry lists: `removeUnlistedSkills`; `{name, version?}` when neither has one) | `name` = plugin name (not `name@marketplace`), `marketplace`, `version` (catalogue → manifest → commit[0..12]) | pass `cacheDir` as a local SDK plugin (`plugins: [{type: "local", path: cacheDir}]`); `${CLAUDE_PLUGIN_ROOT}` resolves to it |
 | Codex | the plugin ROOT of ONE version (`.codex-plugin/plugin.json` or `.claude-plugin/plugin.json`; from Global: the reported version's directory of `plugins/cache/<mp>/<name>/`) | `name`, `marketplace` (needed for the id), `version` (may be absent: use `"local"`) | copy to `<CODEX_HOME>/plugins/cache/<marketplace>/<name>/<version>` and write `[plugins."<name>@<marketplace>"] enabled = true` |
 | Grok | the plugin directory (`.grok-plugin/`, `.claude-plugin/` or `plugin.json` manifest, as found) | `name`, `marketplace?`, `version?` | copy to `profile/plugins/<itemId>/<name>/` of the prepared home and pass `--plugin-dir` (always trusted, enabled for the process); its name stays out of the `[plugins] disabled` deny list |
 | OpenCode | the plugin file(s) at the TOP level (`notify.js`, …), copied from a Global plugin file; npm plugins are not copyable | `name` = the file name | copy every top-level `*.js`/`*.ts`/`*.mjs` into `<OPENCODE_CONFIG_DIR>/plugin/` |
@@ -85,7 +86,7 @@ an account's or Global's plugin dirs. The record (`ResolvedPlugin`: `name`, `mar
 Remote marketplace sources (Claude catalogue `github` / `url` / `git` / `git-subdir`, Codex
 `source.url`, Grok git/GitHub marketplaces resolved through the clone's catalogue) are fetched
 with Agent config's safe `git clone` (`agent-profile/import/git-clone.ts`: https/ssh only, no
-credentials, deadline); `.git` is removed before the copy. Sources that are not repositories
+credentials, deadline). A checkout's `.git` never enters a profile. Sources that are not repositories
 (npm, pip, Codex's remote-only catalogues) are refused with a pointer to Agent config.
 
 ## Imports, copies, export (`imports.ts`, `export.ts`)
@@ -102,7 +103,7 @@ credentials, deadline); `.git` is removed before the copy. Sources that are not 
   a file has those servers skipped at launch until the values are entered again (and says so).
   Credential-looking values in fields kept verbatim (an MCP server's `url`, `command`, `args`,
   `advanced`; a hook's `command`) are replaced with `REDACTED` by `redactExportManifest` (URL
-  userinfo and credential-named query values, `--token=…`/`--token …`, `NAME_TOKEN=…`,
+  userinfo and credential-named query values, `--token=…`/`--token …`, `NAME_TOKEN=…` (quoted too),
   `Bearer …`, credential-named headers; heuristics in `export.ts`'s header); the marker's
   `redacted` lists them and the import's notes say so. Import from Global needs none of this: the
   values stay on this machine, in the profile.
@@ -117,17 +118,16 @@ credentials, deadline); `.git` is removed before the copy. Sources that are not 
   The agent host's adapter reads `readPreparedManifest(preparedDir, {profileId, revision, agent})`
   and fails the launch on `PreparedManifestError`.
 - **Preparers** also declare `version` (bump when the output changes for the same inputs) and
-  `inputs(ctx)` (absolute paths of the Global files they read, §6.0); both feed staleness. Follow
+  `inputs(ctx)` (absolute paths of the Global files they read); both feed staleness. Follow
   the PATH CONTRACT in `preparer.ts`: write in `ctx.stagingDir`, name the dir's own location as
-  `ctx.preparedDir` (the new VERSION dir it is renamed to; e.g. Codex hook trust), and only read
-  `ctx.previousPreparedDir` (the current version, maybe in use by a running chat).
+  `ctx.preparedDir` (the new VERSION dir it is renamed to; e.g. Codex hook trust).
 
 - **Preparers that run the CLI** get it as `ctx.cliBin` (the lifecycle's `cliBin(agent)` option,
   the registry's resolved binary; `null` = not installed). A preparer whose published dir can stop
   being launchable declares `unusableReason(preparedDir)`: every job that would answer the current
   version (so every `ensureReady`) asks it first, and a reason prepares a new version instead.
 
-## Codex (`preparers/codex.ts`, `contributions/codex.ts`, spec §6.2)
+## Codex (`preparers/codex.ts`, `contributions/codex.ts`)
 
 One prepared `CODEX_HOME` per (profile, account) — `perAccount`, System = the system home.
 `auth.json` and `sessions/` are symlinks to the account home's (never copies); `config.toml` is
@@ -151,7 +151,7 @@ profile thread runs may be offered to it until the thread's next start, which sw
 Grok has the same limit: its `[skills] ignore` list is computed at every spawn and fixed for the
 process, so a user skill or command linked in mid-session is only listed at the next spawn.
 
-## OpenCode (`preparers/opencode.ts`, spec §6.4)
+## OpenCode (`preparers/opencode.ts`)
 
 Shared by every account (`perAccount: false`); `inputs` = the Global `config.json`,
 `opencode.json`, `opencode.jsonc`. A version dir holds `opencode/` (the server's
@@ -208,7 +208,7 @@ server's `XDG_CONFIG_HOME`: `buildXdgConfigShadow` of the real `~/.config` minus
 
 ## Preparation lifecycle (`lifecycle.ts`)
 
-Wired in `index.ts` as `services.sessionProfileLifecycle`. Prepared dirs are per key
+Wired in `index.ts` (`startDaemon`). Prepared dirs are per key
 `(profileId, agent, accountKey)`: `sessionProfileAccountKey(accountId)` for a `perAccount`
 preparer (System = `system`, its account home is the agent's system home), else `shared`.
 
@@ -218,7 +218,7 @@ moved or replaced. Each preparation builds in `staging/`, writes `manifest.json`
 to a NEW version dir `v-<fingerprint head>-<time>-<random>` (a name is never reused) and then the
 key's `current.json` is replaced via temp + rename — a reader sees the old or the new version,
 never none. New launches get the current version; running chats keep theirs until their agent
-restarts (spec §5.6). Status, staleness and fingerprints read the current version only.
+restarts. Status, staleness and fingerprints read the current version only.
 
 **Leases and GC.** A non-current version is removed only when no live session uses it:
 - `SessionProfileLifecycleOptions.leases?: PreparedDirLeases` —
@@ -238,22 +238,18 @@ restarts (spec §5.6). Status, staleness and fingerprints read the current versi
   job chain, so never during its preparation; the leases are read before any key is locked, and
   again for a key reached once that read is older than the handout grace (it waited behind a slow
   preparation; a failed re-read keeps that key's versions).
-- Legacy layout (the key dir itself held the files, `manifest.json` at its top): not a current
-  version, so the key re-prepares; its content is collected like a version, leased by the key
-  dir's own path.
 
 - `ensureReady(profileId, agent, accountId | null) → Promise<{profileId, agent, accountKey,
   revision, preparedDir}>` — what a launch calls (→ `HostThreadProfile {profileId, revision,
   preparedDir}`). Waits for a preparation in flight; prepares now when missing or stale. Throws
   `SessionProfileError`: `PROFILE_UNSUPPORTED_AGENT` (no preparer), `PROFILE_NOT_FOUND` (deleted
-  profile → the launch falls back to Global with a notice, spec §5.6), `PROFILE_NOT_READY`
+  profile → the launch falls back to Global with a notice), `PROFILE_NOT_READY`
   (preparation failed — the message is the reason —, account gone, daemon stopping). Never fall
   back to Global on the other codes.
 - `status(profileId)` / `prepareStatusSource` (the service's `prepareStatus` option) and the
   `sessionProfile.prepareStatus` event (`publishSessionProfilePrepareEvents`): per agent, no
   preparer → `not-prepared` + reason; else across its keys failed > preparing > ready (a key
   ready for the current revision) > not-prepared.
-- `markStale(profileId, agent, accountId)` — forces a re-preparation (Codex: state DB missing).
 - `globalConfigChanged(agent)` — fed by Agent config's watcher (`agentProfile.lifecycle`
   `filesChanged`); keys whose `inputs` content moved re-prepare.
 - `attach(service.events)` (`changed` → re-prepare known keys and seed the default ones;
@@ -261,7 +257,8 @@ restarts (spec §5.6). Status, staleness and fingerprints read the current versi
   empty `staging/`, drop pointers of deleted profiles, re-check the rest in the background, then
   GC), `gc()`, `stop()`.
 - Staleness fingerprint (in `manifest.json` `fingerprint`): revision + preparer `version` + CLI
-  version (registry) + content hashes of `inputs`. Per-key serialization, at most 2 preparations
+  version (registry) + content hashes of `inputs`. A job at boot waits (at most 10 s) for the
+  registry's `--version` answer, so a current version is not prepared again. Per-key serialization, at most 2 preparations
   at once. Failure reasons have the profile's MCP secret values redacted.
 - **Launch plumbing**: `profileId` exists on `CreateSessionRequest`, `CreateAgentChatSessionFields`,
   `SessionChatRecord` (`sessionChatRecordSchema`), `ThreadHead`/`agentThreadHeadSchema`, and the
@@ -283,9 +280,9 @@ OpenCode's are in `contributions/codex.ts`, `contributions/grok.ts` and `prepare
 Claude contributes nothing. A change to one agent's launch touches ITS entry only:
 
 ```ts
-ctx: { agent, profile: {profileId, revision, preparedDir}, manifestSection /* manifest/<agent>.ts */,
-       accountId /* null = System */, accountHome /* the launch env's home var, else the System home */,
-       projectPath, launchEnv /* the account's, read-only */ }
+ctx: { profile: {profileId, revision, preparedDir}, manifestSection /* manifest/<agent>.ts */,
+       accountHome /* the launch env's home var, else the System home */,
+       launchEnv /* the account's, read-only */ }
 → { env?, unsetEnv?, homePath?, serverPool? }        // may be async; a throw = PROFILE_NOT_READY
 ```
 
@@ -335,7 +332,7 @@ next start); else the start fails — never Global. (It is a
 separate route, not the session-tools manifest fetch: that one runs inside the adapter's start,
 after the env and home are already built.)
 
-**Deleted profile (§5.6).** At a refresh, `PROFILE_NOT_FOUND` for an INTERACTIVE chat answers the
+**Deleted profile.** At a refresh, `PROFILE_NOT_FOUND` for an INTERACTIVE chat answers the
 account's own launch with `profile: null` and `fallback {previousProfileId, notice}`; the host
 writes `thread.meta-updated {profileId: ""}` and a `runtime.warning` row whose summary is the
 notice (`Agent Profile "X" was deleted; this chat now uses Global.` — the name from
@@ -365,5 +362,5 @@ lifecycle's `leases` in `index.ts`. The refresh at every session start always la
 CURRENT version, so an old one is leased only while a session that started on it lives (the
 host leases the dir a live session started on, not only `launch.json`'s: a profile switch rewrites
 that at once while the old process runs on until its next start).
-- **UI**: everything through `sessionProfileRoutes` / `HttpOrquesterApiClient` methods
+- **UI**: everything through `sessionProfileRoutes` / `ApiClient` (`packages/ui/src/lib/api-client.ts`) methods
   (`listSessionProfiles`, `createSessionProfileItem`, …) and `/events` on `SESSION_PROFILES_CHANNEL`.

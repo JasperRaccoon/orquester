@@ -1,9 +1,10 @@
 //! Port of apps/daemon/src/model-proxy-retirement.test.ts
+use crate::agent_account_identity::agent_account_identity_test::jwt;
 use crate::model_proxy_retirement::{RetireModelProxyOptions, SeededProvider, retire_model_proxy};
+use rt::date;
 use rt::fs::sync;
 use rt::json::{self, Value};
 use rt::testing::{TempDir, temp_dir};
-use rt::{base64, date};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -57,8 +58,8 @@ async fn fresher_tokens_are_handed_back_once() {
     write(&grok_file, json!({ GROK_KEY: { "key": "home-at", "refresh_token": "home-rt", "expires_at": earlier, "email": "g@example.com" } }));
     // codex: the managed home refreshed last, so it is left alone.
     write("daemon/cliproxy/auth/codex-acc65eebd90.json", json!({ "access_token": "proxy-codex", "refresh_token": "proxy-codex-rt", "expired": earlier }));
-    let claims = json!({ "exp": date::parse_ms(later).unwrap() / 1000 }).to_string();
-    let codex_home = json!({ "tokens": { "access_token": format!("h.{}.s", base64::encode_url(claims)), "refresh_token": "home-codex-rt" } });
+    let claims = json!({ "exp": date::parse_ms(later).unwrap() / 1000 });
+    let codex_home = json!({ "tokens": { "access_token": jwt(claims), "refresh_token": "home-codex-rt" } });
     write(&codex_file, codex_home.clone());
     // claude: the proxy refreshed last.
     write("daemon/cliproxy/auth/claude-acc11112222.json", json!({ "access_token": "proxy-claude", "refresh_token": "proxy-claude-rt", "expired": later }));

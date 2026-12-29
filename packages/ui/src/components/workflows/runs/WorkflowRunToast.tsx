@@ -1,5 +1,5 @@
 /**
- * The toast a finished workflow run raises in the open clients (spec §5.11):
+ * The toast a finished workflow run raises in the open clients:
  * "Workflow failed: <name>" (danger) — or, when the workflow asks for it,
  * "Workflow finished: <name>" — with **Open run**, which opens the workflow's
  * editor tab on the run. The newest shows; older ones behind it are counted.

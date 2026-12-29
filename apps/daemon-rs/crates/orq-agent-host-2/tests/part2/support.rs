@@ -1,16 +1,13 @@
 //! What several TS tests of this group each declare for themselves: events written and read as the JSON they are, a thread's rows and heads in the
 //! fake store, and the parts of an adapter's context a test only counts or silences.
-use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
-use orq_agent_host_2::agent_host::orchestration::testing::{FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, AgentAdapter, Clock, IdGen, LogDetail, SendTurnInput};
+use orq_agent_host_2::agent_host::orchestration::testing::{FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost, domain_event};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, AgentAdapter, LogDetail, SendTurnInput};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountHome, AccountHomeKind, AgentChatCommandName, DomainEvent, InteractionMode, ModelSelection, RuntimeEvent, ThreadHead,
+    AccountHome, AccountHomeKind, AgentChatCommandName, InteractionMode, ModelSelection, RuntimeEvent,
 };
-use rt::date::Date;
-use rt::abort::AbortSignal;
 use rt::{Deferred, Env, json};
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// `assert.match(text, pattern)`.
@@ -33,17 +30,6 @@ pub fn runtime_event(event: Value) -> RuntimeEvent {
     serde_json::from_value(event.clone()).unwrap_or_else(|error| panic!("{error}: {event}"))
 }
 
-/// A host-originated domain event, not yet stamped with its `seq`. A payload its type cannot hold is a mistake of the test.
-pub fn domain_event(event_id: &str, thread_id: &str, at: &str, r#type: &str, payload: Value) -> AppendableDomainEvent {
-    let event = json!({
-        "seq": 0, "eventId": event_id, "threadId": thread_id, "type": r#type, "payload": payload, "occurredAt": at,
-        "commandId": null, "causationEventId": null, "metadata": {}
-    });
-    let read: DomainEvent = serde_json::from_value(event).unwrap();
-    assert!(read.event_type().is_some(), "{type}: {}", json::stringify(&read));
-    read
-}
-
 /// One event through the orchestrator's ingestion sink, as ingestion delivers it.
 pub async fn ingest<S: ?Sized>(host: &TestHost<S>, thread_id: &str, event_id: &str, r#type: &str, payload: Value) {
     let event = domain_event(event_id, thread_id, &host.clock.now_iso(), r#type, payload);
@@ -64,11 +50,6 @@ pub fn activities(store: &FakeThreadStore, thread_id: &str) -> Vec<Value> {
     log.filter_map(|event| event.as_activity_appended().map(|event| json::to_value(&event.payload.activity))).collect()
 }
 
-/// The thread's saved head.
-pub fn head_of(store: &FakeThreadStore, thread_id: &str) -> ThreadHead {
-    store.heads.borrow().get(thread_id).cloned().expect("the thread has a head")
-}
-
 // The scripted adapter
 
 /// A scripted adapter whose next turn id is `turn-<first_turn>`: a provider never reuses an id, so the ones an earlier host handed out are burned, on
@@ -79,10 +60,6 @@ pub fn adapter_from(first_turn: usize, options: ScriptedAdapterOptions) -> Rc<Sc
         adapter.send_turn(turn_input("burn", "")).detach();
     }
     adapter
-}
-
-pub fn count_calls(adapter: &ScriptedAdapter, kind: ScriptedCallKind) -> usize {
-    adapter.calls.borrow().iter().filter(|call| call.kind == kind).count()
 }
 
 /// The details of the thread's `sendTurn` calls.
@@ -108,49 +85,6 @@ pub fn turn_input(thread_id: &str, input: &str) -> SendTurnInput {
 
 pub fn path_env() -> String {
     rt::env::get("PATH").unwrap_or_default()
-}
-
-/// A clock that stands still, its ISO stamp told apart from its epoch time.
-pub struct FixedClock(pub &'static str);
-impl Clock for FixedClock {
-    fn now(&self) -> Date {
-        Date::new(0.0)
-    }
-    fn now_iso(&self) -> String {
-        self.0.to_owned()
-    }
-}
-
-/// `new Date()`.
-pub struct SystemClock;
-impl Clock for SystemClock {
-    fn now(&self) -> Date {
-        Date::new(rt::time::now_ms() as f64)
-    }
-    fn now_iso(&self) -> String {
-        self.now().to_iso_string().unwrap()
-    }
-}
-
-/// `e1`, `<prefix>-2`, `u3`.
-#[derive(Default)]
-pub struct CountedIds(Cell<i64>);
-impl CountedIds {
-    fn next(&self) -> i64 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountedIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}-{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("u{}", self.next())
-    }
 }
 
 /// Every message logged, at any level.
@@ -296,40 +230,6 @@ pub fn warnings(events: &[Value]) -> Vec<String> {
 pub fn task_rows(events: &[Value], task_id: &str) -> Vec<Value> {
     let of_task = |event: &&Value| text(&event["type"]).starts_with("task.") && event["payload"]["taskId"] == task_id;
     events.iter().filter(of_task).cloned().collect()
-}
-
-/// The parts of an [`AdapterContext`] these tests give the same answer to: a fixed clock, counted ids, nothing registered beside the adapter, and `dir`
-/// as every directory it asks for.
-pub fn adapter_context(dir: &str, bin: Option<String>, env: Env, signal: AbortSignal) -> AdapterContext {
-    let (attachments, tmp) = (dir.to_owned(), dir.to_owned());
-    AdapterContext {
-        logger: Rc::new(LoggedMessages::default()),
-        clock: Rc::new(FixedClock("2026-09-21T00:00:00.000Z")),
-        ids: Rc::new(CountedIds::default()),
-        resolve_attachment_path: {
-            let dir = dir.to_owned();
-            Rc::new(move |_, _| {
-                let path = dir.clone();
-                Box::pin(async move { Ok(path) })
-            })
-        },
-        attachments_dir: Rc::new(move |_| attachments.clone()),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
-        build_env: Rc::new(move |_| Ok(env.clone())),
-        resolve_bin: Rc::new(move |_| {
-            let bin = bin.clone();
-            Box::pin(async move { Ok(bin) })
-        }),
-        session_path: Rc::new(path_env),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal,
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
-    }
 }
 
 /// `{ kind: "system", path }`.

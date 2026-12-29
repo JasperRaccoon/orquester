@@ -78,8 +78,6 @@ pub struct GraphLabel {
     pub ranksep: Option<f64>,
     pub marginx: Option<f64>,
     pub marginy: Option<f64>,
-    /// "greedy", or absent for a depth-first search.
-    pub acyclicer: Option<String>,
     pub ranker: Option<Ranker>,
     /// "top", "center" (default) or "bottom".
     pub rankalign: Option<String>,
@@ -103,8 +101,6 @@ pub struct NodeLabel {
     pub y: Option<f64>,
     pub rank: Option<f64>,
     pub order: Option<f64>,
-    /// Its own direction, for a cluster (a node with children).
-    pub rankdir: Option<String>,
     #[doc(hidden)]
     pub dummy: Option<Dummy>,
     #[doc(hidden)]
@@ -170,32 +166,11 @@ pub struct EdgeLabel {
     pub nesting_edge: bool,
 }
 
-/// Keeps `left` before `right` within their rank.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OrderConstraint {
-    pub left: String,
-    pub right: String,
-}
-
 /// What a graph keeps of its layout, for the next one.
 pub(crate) struct PreviousLayout {
     pub graph: Graph,
     pub nodes: OldNodes,
 }
-
-/// The second argument of `layout`.
-#[derive(Clone, Default)]
-pub struct LayoutOptions {
-    /// `false`: do not follow the order of this graph's previous layout.
-    pub use_dynamic: Option<bool>,
-    /// Nodes to keep on one line.
-    pub core_path: Option<Vec<String>>,
-    pub disable_optimal_order_heuristic: bool,
-    pub constraints: Vec<OrderConstraint>,
-    /// Orders the nodes within their ranks instead of dagre; it gets dagre's own `order`.
-    pub custom_order: Option<CustomOrder>,
-}
-pub type CustomOrder = Rc<dyn Fn(&mut Graph, &dyn Fn(&mut Graph, &LayoutOptions) -> Result<()>) -> Result<()>>;
 
 /// A node of the previous layout, by its id.
 #[derive(Clone, Debug)]

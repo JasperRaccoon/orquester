@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { ProjectSummary, SessionSummary } from "../../types";
+import type { ProjectSummary, SessionSummary } from "@orquester/api";
 import {
   createRecencySnapshot,
   matchRanges,

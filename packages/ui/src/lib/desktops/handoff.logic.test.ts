@@ -12,9 +12,9 @@ import {
   implicitTakeover,
   inputTakesOver,
   liveDesktopActions,
-  mergeDesktopActionLog,
   parseDesktopActionEvent,
   parseDesktopControl,
+  replaceDesktopActionLog,
   sizeLockNotice,
   takeoverSink,
   unseenBadge,
@@ -127,7 +127,7 @@ describe("implicit takeover", () => {
 
 describe("the recent-actions ring and its Activity badge", () => {
   it("counts live actions until the log is looked at; history and repeats never count", () => {
-    let ring = mergeDesktopActionLog(EMPTY_DESKTOP_RING, [entry("old1", 1), entry("old2", 2)]);
+    let ring = replaceDesktopActionLog(EMPTY_DESKTOP_RING, [entry("old1", 1), entry("old2", 2)], new Set());
     assert.equal(ring.unseen, 0);
     assert.equal(unseenBadge(ring.unseen), null);
     ring = appendDesktopAction(ring, entry("a", 3), false);
@@ -137,8 +137,8 @@ describe("the recent-actions ring and its Activity badge", () => {
     // While the popover is open, what arrives is seen.
     assert.equal(appendDesktopAction(ring, entry("c", 5), true).unseen, 0);
     // A reload of the log after live events neither duplicates nor counts them.
-    const reloaded = mergeDesktopActionLog(ring, [entry("old2", 2), entry("a", 3), entry("b", 4)]);
-    assert.deepEqual(reloaded.entries.map((e) => e.id), ["old1", "old2", "a", "b"]);
+    const reloaded = replaceDesktopActionLog(ring, [entry("old2", 2), entry("a", 3), entry("b", 4)], new Set(["old1", "old2", "a", "b"]));
+    assert.deepEqual(reloaded.entries.map((e) => e.id), ["old2", "a", "b"]);
     assert.equal(reloaded.unseen, 2);
     // Only what arrived live may draw on the overlay; the loaded history never does.
     assert.deepEqual(liveDesktopActions(reloaded).map((e) => e.id), ["a", "b"]);
@@ -153,7 +153,7 @@ describe("the recent-actions ring and its Activity badge", () => {
   });
 
   it("lists the log newest first", () => {
-    const ring = mergeDesktopActionLog(EMPTY_DESKTOP_RING, [entry("b", 2), entry("a", 1, { kind: "screenshot", screenshotId: "s1", summary: "Took a screenshot" })]);
+    const ring = replaceDesktopActionLog(EMPTY_DESKTOP_RING, [entry("b", 2), entry("a", 1, { kind: "screenshot", screenshotId: "s1", summary: "Took a screenshot" })], new Set());
     const rows = desktopActionLogRows(ring.entries);
     assert.deepEqual(rows.map((row) => row.id), ["b", "a"]);
     assert.equal(rows[1]!.screenshotId, "s1");

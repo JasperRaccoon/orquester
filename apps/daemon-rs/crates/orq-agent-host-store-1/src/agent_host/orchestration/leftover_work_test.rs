@@ -2,7 +2,7 @@
 //!
 //! What a host start closes of the work a dead process left open: which requests, calls and tasks the folded window still shows pending or
 //! running, and the rows that end each one, shaped as the adapters' own teardown writes them, in the class of the row that opened it; and what
-//! it leaves: a message-mode question, a message still streaming. And the launch ids an older host never wrote on an OpenCode or Codex agent's
+//! it leaves: a message-mode question. And the launch ids an older host never wrote on an OpenCode, Codex or Grok agent's
 //! start ([`legacy_launch_starts`]): which agents get one, and that the new row preserves the roster's order.
 use super::{LeftoverClosing, LeftoverWorkInput, legacy_launch_starts, leftover_work_closings};
 use indexmap::IndexSet;
@@ -10,7 +10,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     DomainEvent, OpenWork, RosterOptions, RuntimeSubagent, ThreadActivityItem, ThreadFoldState, apply_domain_event, fold_subagent_activities,
     fold_thread, open_work_of, slim_activity_payload,
 };
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use rt::date;
 use serde_json::json;
 use std::cell::Cell;
@@ -40,18 +40,13 @@ fn created_as(adapter: &str) -> DomainEvent {
     });
     event("thread.created", payload)
 }
-/// `{ ...value, ...over }`.
-fn spread(mut value: Value, over: &Value) -> Value {
-    json::spread(value.as_object_mut().unwrap(), over);
-    value
-}
 /// An activity row as ingestion writes it; `over` sets the envelope (owner, turn, tone).
 fn row_with(id: &str, activity_kind: &str, payload: Value, over: Value) -> DomainEvent {
     let activity = json!({
         "kind": "activity", "id": id, "tone": if activity_kind.starts_with("tool.") { "tool" } else { "info" }, "activityKind": activity_kind,
         "summary": activity_kind, "payload": payload, "turnId": null, "createdAt": AT, "updatedAt": AT,
     });
-    event("thread.activity-appended", json!({ "activity": spread(activity, &over) }))
+    event("thread.activity-appended", json!({ "activity": with(activity, &over) }))
 }
 fn row(id: &str, activity_kind: &str, payload: Value) -> DomainEvent {
     row_with(id, activity_kind, payload, json!({}))
@@ -108,12 +103,12 @@ fn applied_rows<'a>(state: &ThreadFoldState, activities: impl IntoIterator<Item 
 fn applied(state: &ThreadFoldState, closings: &[LeftoverClosing]) -> ThreadFoldState {
     applied_rows(state, closings.iter().map(|closing| &closing.activity))
 }
-/// A `tool.updated` row as ingestion stores one: already slimmed (§5.6).
+/// A `tool.updated` row as ingestion stores one: already slimmed.
 fn stored_update(id: &str, payload: Value) -> DomainEvent {
     let payload = slim_activity_payload(&payload).into_owned();
     row_with(id, "tool.updated", payload, json!({ "turnId": "turn-1", "status": "inProgress" }))
 }
-/// `state` rewound to its first `turn_count` started turns (§5.5).
+/// `state` rewound to its first `turn_count` started turns.
 fn rewound(state: &ThreadFoldState, turn_count: i64) -> ThreadFoldState {
     let mut reverted = event("thread.reverted", json!({ "turnCount": turn_count }));
     reverted.seq = state.seq + 1;
@@ -147,7 +142,7 @@ fn closes_every_open_call_failed() {
     let running = |payload: Value| {
         let parent =
             json!({ "itemType": "command_execution", "toolUseId": "toolu_parent", "status": "inProgress", "title": "Bash" });
-        spread(parent, &payload)
+        with(parent, &payload)
     };
     let in_progress = json!({ "turnId": "turn-1", "status": "inProgress" });
     let edit = json!({ "toolName": "Edit", "input": { "file_path": "/work/project/a.ts" } });
@@ -283,7 +278,7 @@ fn never_passes_a_cut_output_for_whole() {
     });
     let state = fold_of(in_turn_1(vec![
         turn_1_row("g-start", "tool.started", grok(first_frame.clone())),
-        stored_update("g-update", grok(spread(first_frame.clone(), &output))),
+        stored_update("g-update", grok(with(first_frame.clone(), &output))),
         turn_1_row("r-start", "tool.started", claude("Bash: {}", json!({ "toolName": "Bash", "input": {} }))),
         stored_update("r-update", claude("Bash: cat out.txt", result)),
     ]));
@@ -324,7 +319,7 @@ fn keeps_a_cut_output_marked() {
 fn carries_whole_data_as_it_is() {
     let call = |id: &str, kind: &str, tool_use_id: &str, data: Value| {
         let payload = json!({ "itemType": "command_execution", "toolUseId": tool_use_id, "title": "Bash" });
-        turn_1_row(id, kind, if data.is_null() { payload } else { spread(payload, &json!({ "data": data })) })
+        turn_1_row(id, kind, if data.is_null() { payload } else { with(payload, &json!({ "data": data })) })
     };
     let state = fold_of(in_turn_1(vec![
         call("w-start", "tool.started", "call-whole", json!({ "command": "ls" })),
@@ -613,7 +608,7 @@ fn approval(id: &str, request_id: &str, over: Value) -> DomainEvent {
         "requestId": request_id, "requestKind": "command", "requestType": "command_execution_approval", "dismissible": false,
         "detail": "rm -rf build",
     });
-    row_with(id, "approval.requested", payload, spread(json!({ "tone": "approval" }), &over))
+    row_with(id, "approval.requested", payload, with(json!({ "tone": "approval" }), &over))
 }
 
 /// cancels every parked request but a message-mode question, first, as the host's own settle does
@@ -736,7 +731,7 @@ fn legacy_open_code_child(child_id: &str) -> Vec<DomainEvent> {
         "toolUseId": call,
     });
     let start = json!({ "taskId": child_id, "detail": "Subagent", "taskType": "subagent", "agentKind": "agent", "agentId": child_id });
-    let done = spread(linked.clone(), &json!({ "status": "completed", "summary": "Found it" }));
+    let done = with(linked.clone(), &json!({ "status": "completed", "summary": "Found it" }));
     vec![
         row_with(&format!("start:{child_id}"), "task.started", start, stamped("turn-1", child_id, 1_000)),
         row_with(&format!("task-progress:{child_id}"), "task.progress", linked, stamped("turn-1", child_id, 2_000)),
@@ -841,7 +836,7 @@ fn names_a_legacy_grok_launch() {
     // The 2026-09-24 goals build keyed such an agent by its subagent id and wrote no launch id: every goal-engine planner, worker, skeptic and
     // summarizer. After the merge replaces that host, a relaunch must reopen it.
     let start = json!({ "taskId": "g1", "taskType": "subagent", "agentKind": "agent", "agentId": "g1", "title": "goal plan writer" });
-    let done = spread(start.clone(), &json!({ "status": "completed" }));
+    let done = with(start.clone(), &json!({ "status": "completed" }));
     let state = fold_as("grok", in_turn_1(vec![
         row_with("start:g1", "task.started", start, stamped("turn-1", "g1", 1_000)),
         row_with("done:g1", "task.completed", done, stamped("turn-1", "g1", 4_000)),
@@ -860,7 +855,7 @@ fn keeps_the_rows_a_capped_roster_lists() {
     for i in 0..COUNT {
         let id = format!("ses_{i:03}");
         let start = json!({ "taskId": id, "taskType": "subagent", "agentKind": "agent", "agentId": id });
-        let done = spread(start.clone(), &json!({ "status": "completed", "title": format!("Agent {i}") }));
+        let done = with(start.clone(), &json!({ "status": "completed", "title": format!("Agent {i}") }));
         events.push(row_with(&format!("start:{id}"), "task.started", start, stamped("turn-1", &id, i * 10_000)));
         events.push(row_with(&format!("done:{id}"), "task.completed", done, stamped("turn-1", &id, i * 10_000 + 5_000)));
     }

@@ -5,7 +5,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 import type { DesktopHostStatus, DesktopHostTool, DesktopVoxlStatus } from "@orquester/api";
 import { sessionPath, tmuxAvailable, tmuxVersionOk } from "../tmux.ts";
 
-// Host prerequisites for desktops (desktop spec §4): which tools resolve,
+// Host prerequisites for desktops: which tools resolve,
 // whether ffmpeg can capture PulseAudio and encode Opus, GL and system checks,
 // and one apt install hint for whatever is missing.
 
@@ -31,7 +31,7 @@ export const DESKTOP_TOOLS: readonly DesktopToolSpec[] = [
 /** Ubuntu package of Mesa's software OpenGL driver (recommended, not required). */
 const MESA_DRI_PACKAGE = "libgl1-mesa-dri";
 
-/** Package order in the hint (the spec's list). */
+/** Package order in the hint. */
 const PACKAGE_ORDER = [
   "tigervnc-standalone-server",
   "openbox",
@@ -88,7 +88,7 @@ function orderPackages(missingPackages: Iterable<string>): string[] {
   return [...PACKAGE_ORDER.filter((pkg) => missing.has(pkg)), ...[...missing].filter((pkg) => !PACKAGE_ORDER.includes(pkg))];
 }
 
-/** The apt command for the missing packages in the spec's order, or null when nothing is missing. */
+/** The apt command for the missing packages in list order, or null when nothing is missing. */
 export function buildInstallHint(missingPackages: Iterable<string>): string | null {
   const ordered = orderPackages(missingPackages);
   return ordered.length === 0 ? null : `sudo apt-get install -y ${ordered.join(" ")}`;
@@ -141,11 +141,12 @@ export function systemAptGet(): HostAptGet {
           timeout: APT_RUN_TIMEOUT_MS
         });
         let output = "";
-        const keep = (chunk: Buffer) => {
-          output = (output + chunk.toString("utf8")).slice(-16_384);
+        const keep = (chunk: string) => {
+          output = (output + chunk).slice(-16_384);
         };
-        child.stdout.on("data", keep);
-        child.stderr.on("data", keep);
+        // A child that could not start for want of file descriptors has no streams, only its "error".
+        child.stdout?.setEncoding("utf8").on("data", keep);
+        child.stderr?.setEncoding("utf8").on("data", keep);
         child.on("error", (error) => resolve({ code: -1, output: `${output}${error.message}\n` }));
         child.on("close", (code) => resolve({ code: code ?? -1, output }));
       });
@@ -298,12 +299,12 @@ function voxlProbeFailed(error: unknown): DesktopVoxlStatus {
 
 /**
  * Detects the host once per call for the tools (installing a package lights
- * desktops up without a restart), and once per daemon run for the ffmpeg
- * capability probe and the tmux version (both spawn a process).
+ * desktops up without a restart), once per ffmpeg for its capabilities, and
+ * for the tmux version until it is new enough (both spawn a process).
  */
 export class DesktopHostProbe {
   private ffmpegCaps: { path: string; caps: Promise<{ pulse: boolean; opus: boolean }> } | null = null;
-  private tmuxOk: boolean | null = null;
+  private tmuxOk = false;
   private installing: Promise<DesktopHostStatus> | null = null;
   private readonly apt: HostAptGet;
 
@@ -315,7 +316,7 @@ export class DesktopHostProbe {
     const { status, missingPackages } = await this.probe();
     const installHint = buildInstallHint(missingPackages);
     const canInstall = installHint !== null && (await this.apt.available());
-    // voxl is optional (spec 2026-11-10 R4.7): it never makes desktops unavailable.
+    // voxl is optional: it never makes desktops unavailable.
     const voxl = this.options.voxl ? await this.options.voxl().catch(voxlProbeFailed) : undefined;
     return { ...status, installHint, ...(canInstall ? { canInstall: true } : {}), ...(voxl ? { voxl } : {}) };
   }
@@ -348,8 +349,6 @@ export class DesktopHostProbe {
       const update = await this.apt.run([...APT_OPTIONS, "update"]);
       if (update.code === 0) result = await this.apt.run(install);
     }
-    // A newly installed tmux has not had its version checked yet.
-    this.tmuxOk = null;
     if (result.code !== 0) {
       throw new DesktopHostInstallError(
         "failed",
@@ -366,9 +365,8 @@ export class DesktopHostProbe {
     for (const tool of DESKTOP_TOOLS) toolPaths[tool.name] = resolveTool(tool.name, path);
     const ffmpeg = toolPaths.ffmpeg ?? null;
     const caps = ffmpeg ? await this.ffmpegCapabilities(ffmpeg) : { pulse: false, opus: false };
-    if (this.tmuxOk === null) {
-      this.tmuxOk = tmuxAvailable() && tmuxVersionOk();
-    }
+    // Kept only once it is fine: a missing or old tmux can be replaced while the daemon runs.
+    this.tmuxOk ||= tmuxAvailable() && tmuxVersionOk();
     return evaluateDesktopHost({
       toolPaths,
       ffmpegPulse: caps.pulse,

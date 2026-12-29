@@ -5,8 +5,9 @@
 use super::codex_config_client::{CodexAppServerClient, CodexConfigMethod};
 use super::test_support::{MockTimers, fake_app_server};
 use super::*;
-use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, PortableMcpServer};
+use orq_agent_profile_infra_1::agent_profile::adapters::types::PortableMcpServer;
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_2::agent_profile::infra::ProfileBackupsOptions;
 use orq_api_5::api_pkg::AgentProfileErrorCode as Code;
 use orq_config_3::config_pkg::agent_profile_backups_dir;
@@ -91,7 +92,7 @@ fn fixture() -> Fixture {
     let mkt = root.join("mkt");
     let log = root.join("requests.ndjson");
 
-    // Marketplace with one plugin that ships a skill.
+    // Marketplace with two plugins that each ship a skill; only `hello` is installed.
     let manifest = json!({
         "name": "test-mkt",
         "interface": { "displayName": "Test marketplace" },
@@ -194,15 +195,7 @@ hide_rate_limit_model_nudge = true
 
     let (listed, on_listing) = (accounts.clone(), on_account_homes.clone());
     let ctx = ProfileAdapterContext {
-        homes: AgentHomes {
-            claude_dir: join(&[&home, ".claude"]),
-            claude_json: join(&[&home, ".claude.json"]),
-            codex_home: codex_home.clone(),
-            grok_home: join(&[&home, ".grok"]),
-            opencode_dir: join(&[&home, ".config", "opencode"]),
-            agents_skills_dir: join(&[&home, ".agents", "skills"]),
-            home: home.clone(),
-        },
+        homes: resolve_agent_homes(&rt::Env::new(), Some(&home)),
         appdir: appdir.clone(),
         bin: None,
         account_homes: Rc::new(move || {
@@ -671,6 +664,25 @@ async fn toggles_a_symlinked_skill_and_removes_only_the_link() {
     f.close().await;
 }
 
+/// deleting or renaming a link to a shared skill that is off leaves the shared skill off
+#[rt::test(paused)]
+async fn deleting_or_renaming_a_link_to_a_shared_skill_leaves_it_off() {
+    let f = fixture();
+    let shared = join(&[&f.home, ".agents", "skills", "shared-one"]);
+    for link in ["link-a", "link-b"] {
+        sync::symlink(&shared, &join(&[&f.codex_home, "skills", link])).unwrap();
+    }
+    f.set_enabled("skill:link-a", false).await;
+    f.remove("skill:link-a").await;
+    f.update("skill:link-b", skill_draft(json!({ "name": "own", "frontmatter": {}, "body": "Mine.\n" }))).await;
+    assert_eq!(
+        f.config()["skills"]["config"],
+        json!([{ "path": join(&[&shared, SKILL_FILE]), "enabled": false }, { "path": f.skill_file("own"), "enabled": false }])
+    );
+    assert!(!f.item("skill:agents/shared-one").await.enabled);
+    f.close().await;
+}
+
 /// toggles bundled and plugin skills by name and shared skills by path, and never edits them
 #[rt::test(paused)]
 async fn toggles_bundled_and_plugin_skills_by_name_and_never_edits_them() {
@@ -709,6 +721,38 @@ async fn renames_a_skill_keeping_its_off_switch() {
     f.close().await;
 }
 
+/// renaming an off skill whose switch cannot be written leaves only the old one
+#[rt::test(paused)]
+async fn renaming_an_off_skill_whose_switch_cannot_be_written_leaves_only_the_old_one() {
+    let f = fixture();
+    f.set_enabled("skill:handoff", false).await;
+    let off = f.item("skill:handoff").await;
+    let (file, text) = (f.config_file(), read(&f.config_file()));
+    f.on_call.replace(Some(Rc::new(move |method| {
+        if method == CodexConfigMethod::SkillsConfigWrite {
+            sync::write_file(&file, "[broken").unwrap();
+        }
+    })));
+    let renamed = skill_draft(json!({ "name": "hand-off", "frontmatter": {}, "body": "Renamed.\n" }));
+    assert_fails(f.adapter.update(&off.id, &off.revision, renamed).await, Code::AgentCliFailed, 502);
+    assert!(is_missing(&path::dirname(&f.skill_file("hand-off"))));
+    sync::write_file(&f.config_file(), text).unwrap();
+    assert!(!f.item("skill:handoff").await.enabled);
+    f.close().await;
+}
+
+/// says which symlinks a renamed skill lost
+#[rt::test(paused)]
+async fn says_which_symlinks_a_renamed_skill_lost() {
+    let f = fixture();
+    let scripts = join(&[&f.codex_home, "skills", "handoff", "scripts"]);
+    sync::mkdir(&scripts, fs::MkdirOptions::RECURSIVE).unwrap();
+    sync::symlink("/bin/true", &join(&[&scripts, "tool"])).unwrap();
+    let renamed = f.update("skill:handoff", skill_draft(json!({ "name": "hand-off", "frontmatter": {}, "body": "Renamed.\n" }))).await;
+    assert_eq!(renamed.notes, ["Left out while renaming (symlinks): scripts/tool."]);
+    f.close().await;
+}
+
 /// exports a skill as a copy and imports one
 #[rt::test(paused)]
 async fn exports_a_skill_as_a_copy_and_imports_one() {
@@ -730,8 +774,7 @@ async fn inserts_a_new_hook_before_the_managed_group_and_re_keys() {
     let f = fixture();
     let paths = f.hooks_paths();
     let managed_stop = f.hooks()["Stop"][1]["hooks"][0]["command"].clone();
-    let before = |path: &str, position: &str| f.state(path, position);
-    let (stop_before, managed_before) = (paths.iter().map(|path| before(path, "stop:0:0")).collect::<Vec<_>>(), before(&paths[0], "stop:1:0"));
+    let (stop_before, managed_before) = (paths.iter().map(|path| f.state(path, "stop:0:0")).collect::<Vec<_>>(), f.state(&paths[0], "stop:1:0"));
 
     let result = f.create(hook_draft(json!({ "event": "Stop", "command": "say finished", "timeoutSec": 20, "matcher": "ignored" }))).await.unwrap();
     assert_eq!(result.item_ids.len(), 1);
@@ -775,6 +818,20 @@ async fn toggles_edits_and_deletes_a_hook_on_every_path() {
         assert_eq!(f.state(path, "stop:0:0"), managed, "managed moved back to 0");
         assert_eq!(f.state(path, "stop:1:0"), None);
     }
+    f.close().await;
+}
+
+/// an edited hook in a group with an empty matcher stays trusted
+#[rt::test(paused)]
+async fn an_edited_hook_in_a_group_with_an_empty_matcher_stays_trusted() {
+    let f = fixture();
+    let mut hooks = f.hooks();
+    hooks["PreToolUse"].as_array_mut().unwrap().insert(0, json!({ "matcher": "", "hooks": [{ "type": "command", "command": "a" }] }));
+    sync::write_file(&f.hooks_file(), json::stringify(&json!({ "hooks": hooks }))).unwrap();
+    let id = f.item_named("a").await.id;
+    let edited = f.update(&id, hook_draft(json!({ "event": "PreToolUse", "command": "b" }))).await;
+    assert_eq!(f.hooks()["PreToolUse"][0], json!({ "matcher": "", "hooks": [{ "type": "command", "command": "b" }] }));
+    assert_eq!(f.item(&edited.item_ids[0]).await.warnings, []);
     f.close().await;
 }
 

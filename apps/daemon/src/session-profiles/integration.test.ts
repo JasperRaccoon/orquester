@@ -1,5 +1,5 @@
 /**
- * Agent Profiles end to end across the daemon / agent-host seam (spec 2026-10-18 §8), with no
+ * Agent Profiles end to end across the daemon / agent-host seam, with no
  * real CLI: the real profile store and service, the real preparation lifecycle with every real
  * preparer (Codex seeds through the fake `codex app-server`), the real launch resolver and
  * contributions, the real `AgentChatService` talking over its unix socket to a real agent-host
@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -26,6 +26,8 @@ import type { RegistryEntry, SessionProfileAgentId, SessionSummary } from "@orqu
 import type { DomainEvent } from "@orquester/api/agent-chat";
 import { agentHostSocketPath, agentHostTokenPath, parseSessionsConfig } from "@orquester/config";
 
+import { write } from "../fs-testing.ts";
+import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import type { StartSessionInput } from "../agent-host/adapter.ts";
 import { buildClaudeQueryOptions } from "../agent-host/adapters/claude/launch.ts";
 import { claudeProfileLaunchFiles, loadClaudeProfileLaunch } from "../agent-host/adapters/claude/profile-launch.ts";
@@ -35,10 +37,11 @@ import { loadProfileManifest } from "../agent-host/adapters/profile-manifest.ts"
 import { agentHostAuthValue } from "../agent-host/host-protocol.ts";
 import { createDaemonLaunchProfileClient } from "../agent-host/orchestration/launch-profile.ts";
 import type { ThreadLaunchConfig } from "../agent-host/orchestration/launch-config.ts";
-import { createScriptedAdapter, createTestHost, type TestHost } from "../agent-host/orchestration/testing/index.ts";
+import { completeTurn, createScriptedAdapter, createTestHost, type TestHost } from "../agent-host/orchestration/testing/index.ts";
 import { createAgentHostServer, type AgentHostServer } from "../agent-host/server/http-server.ts";
 import { registerThreadLaunchProfileRoute } from "../agent-chat/profile-launch-route.ts";
 import { AgentChatService, type ChatLaunchEnv } from "../agent-chat/service.ts";
+import { baseServiceOptions } from "../agent-chat/service.testing.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import { createProfileLaunchResolver } from "./launch.ts";
 import { SessionProfileLifecycle } from "./lifecycle.ts";
@@ -72,11 +75,6 @@ after(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
-
 const skillMd = (name: string): string => `---\nname: ${name}\ndescription: ${name} skill\n---\nUse ${name}.\n`;
 
 // ---------------------------------------------------------------------------
@@ -97,15 +95,7 @@ async function makeWorld(): Promise<World> {
   const root = await mkdtemp(join(tmpdir(), "orq-ap-e2e-"));
   roots.push(root);
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config", "opencode"),
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   // Dotfile-managed skills, linked into the agents' skill dirs (real setups do this; Grok follows links).
   await write(join(home, "dotfiles", "global-linked-skill", "SKILL.md"), skillMd("global-linked-skill"));
   await write(join(home, "dotfiles", "global-agents-skill", "SKILL.md"), skillMd("global-agents-skill"));
@@ -258,23 +248,7 @@ async function startDaemon(world: World, records = "{}"): Promise<Daemon> {
   };
   const homeVar: Record<SessionProfileAgentId, string> = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME", grok: "GROK_HOME", opencode: "" };
   const chat = new AgentChatService({
-    baseDir: world.appdir,
-    daemonDir: join(world.appdir, "daemon"),
-    platform: "linux",
-    cwd: world.appdir,
-    sessionPath: "/usr/bin",
-    env: {},
-    tmux: {
-      hasServiceSession: async () => false,
-      killServiceSession: async () => {
-        throw new Error("the test never kills its host");
-      },
-      newServiceSession: async () => {
-        throw new Error("the test adopts its in-process host");
-      }
-    },
-    broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined },
+    ...baseServiceOptions(world.appdir),
     registryEntry: (refId) => (AGENTS.includes(refId as SessionProfileAgentId) ? entryFor(refId as SessionProfileAgentId) : undefined),
     resolveLaunchEnv: async (entry, ctx): Promise<ChatLaunchEnv | null> => {
       const agent = entry.id as SessionProfileAgentId;
@@ -286,8 +260,6 @@ async function startDaemon(world: World, records = "{}"): Promise<Daemon> {
       accounts: (["claude", "codex", "grok"] as const).map((agent) => ({ id: ACCOUNT[agent], agent, label: agent }) as never)
     }),
     systemClaudeConfigFile: () => world.homes.claudeJson,
-    resolveTrustedProjectDir: async () => null,
-    sendAttachment: async (reply) => reply,
     sessionProfiles: {
       resolve: createProfileLaunchResolver({ lifecycle, accountHome: (agent, accountId) => (accountId === null ? systemHome[agent] : world.accountHome[agent]) }),
       profileName: (profileId) => profiles.deletedName(profileId)
@@ -464,23 +436,6 @@ async function turn(m: Machine, threadId: string): Promise<void> {
   await host.settle();
 }
 
-async function completeTurn(m: Machine, threadId: string): Promise<void> {
-  const host = m.host.test;
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `turn-end-${(commandSeq += 1)}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status: "ready", activeTurnId: null } },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    } as DomainEvent
-  ]);
-  await host.settle();
-}
-
 function starts(m: Machine, threadId: string): StartSessionInput[] {
   return [...m.host.test.adapters.values()].flatMap((adapter) =>
     adapter.calls.filter((call) => call.kind === "startSession" && call.threadId === threadId).map((call) => call.detail as StartSessionInput)
@@ -644,7 +599,7 @@ function assertNoGlobal(found: Effective, label: string): void {
   for (const name of GLOBAL_NAMES) assert.ok(!all.includes(name), `${label}: the Global "${name}" leaked`);
 }
 
-/** The project's own skill and server stay where the agent loads them in Global too (spec §6). */
+/** The project's own skill and server stay where the agent loads them in Global too. */
 const projectExtras = (agent: SessionProfileAgentId): { skills: string[]; mcp: string[] } =>
   agent === "claude" ? { skills: ["repo-skill"], mcp: ["repo-mcp"] } : agent === "codex" ? { skills: ["repo-skill"], mcp: [] } : { skills: [], mcp: [] };
 
@@ -730,7 +685,7 @@ describe("Agent Profiles end to end (daemon → host → adapter launch inputs)"
         const editor = await makeProfile(m.daemon, `Editor ${agent}`, "video-cut", "ffmpeg");
         const chat = await createChat(m, agent, { profileId: editor });
         await turn(m, chat.id);
-        await completeTurn(m, chat.id);
+        await completeTurn(m.host.test, chat.id);
         const before = lastStart(m, chat.id).profile!;
         const cursor = m.host.test.store.bindings.get(chat.id)?.resumeCursor;
         assert.ok(cursor, "the first turn learned a resume cursor");
@@ -751,7 +706,7 @@ describe("Agent Profiles end to end (daemon → host → adapter launch inputs)"
         const kit = { ...EDITOR, skills: ["video-cut", `subtitles-${agent}`], instructions: `EDITOR ${agent.toUpperCase()}-INSTRUCTIONS` };
         assertKit(await effective(m, agent, chat.id), agent, kit, `${agent} after restart`);
         assert.equal(m.host.test.store.heads.get(chat.id)?.profileId, editor);
-        await completeTurn(m, chat.id);
+        await completeTurn(m.host.test, chat.id);
       }
     } finally {
       await m.stop();
@@ -766,7 +721,7 @@ describe("Agent Profiles end to end (daemon → host → adapter launch inputs)"
       for (const agent of ["claude", "opencode"] as const) {
         const chat = await createChat(m, agent, { profileId: editor });
         await turn(m, chat.id);
-        await completeTurn(m, chat.id);
+        await completeTurn(m.host.test, chat.id);
         assertKit(await effective(m, agent, chat.id), agent, EDITOR, `${agent} before the switch`);
         const cursor = m.host.test.store.bindings.get(chat.id)?.resumeCursor;
         assert.ok(cursor, "the first turn learned a resume cursor");
@@ -776,13 +731,13 @@ describe("Agent Profiles end to end (daemon → host → adapter launch inputs)"
         await turn(m, chat.id);
         assertKit(await effective(m, agent, chat.id), agent, DEVELOPER, `${agent} after the switch`);
         assert.deepEqual(lastStart(m, chat.id).resumeCursor, cursor, "the same conversation, resumed");
-        await completeTurn(m, chat.id);
+        await completeTurn(m.host.test, chat.id);
 
         await m.daemon.chat.switchProfile(chat.id, { commandId: `global-${agent}`, profileId: null });
         await turn(m, chat.id);
         assert.equal(lastStart(m, chat.id).profile, undefined, "Global again");
         assert.equal(launchConfig(m, chat.id).profile, undefined);
-        await completeTurn(m, chat.id);
+        await completeTurn(m.host.test, chat.id);
       }
     } finally {
       await m.stop();
@@ -796,7 +751,7 @@ describe("Agent Profiles end to end (daemon → host → adapter launch inputs)"
       const interactive = await createChat(m, "grok", { profileId: editor });
       const unattended = await createChat(m, "grok", { profileId: editor, unattended: true });
       await Promise.all([turn(m, interactive.id), turn(m, unattended.id)]);
-      await Promise.all([completeTurn(m, interactive.id), completeTurn(m, unattended.id)]);
+      await Promise.all([completeTurn(m.host.test, interactive.id), completeTurn(m.host.test, unattended.id)]);
 
       const { revision } = await m.daemon.profiles.get(editor);
       await m.daemon.profiles.remove(editor, revision);
@@ -832,7 +787,7 @@ describe("Agent Profiles end to end (daemon → host → adapter launch inputs)"
       const editor = await makeProfile(m.daemon, "Editor", "video-cut", "ffmpeg");
       const chat = await createChat(m, "codex", { profileId: editor });
       await turn(m, chat.id);
-      await completeTurn(m, chat.id);
+      await completeTurn(m.host.test, chat.id);
       // Codex disappears; the profile is edited, so its Codex home must be prepared again.
       m.world.codexBin = null;
       await addSkill(m.daemon, editor, "subtitles");

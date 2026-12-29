@@ -291,10 +291,13 @@ export function createSessionStream(
 
   return {
     async onMessage(raw: string): Promise<void> {
-      let msg: { t?: string; id?: string; data?: string; cols?: number; rows?: number };
+      let msg: { t?: string; id?: string; data?: string; cols?: number; rows?: number } | null;
       try {
         msg = JSON.parse(raw);
       } catch {
+        return;
+      }
+      if (msg === null) {
         return;
       }
       // Liveness probe: mobile browsers kill a backgrounded tab's socket
@@ -315,7 +318,7 @@ export function createSessionStream(
       } else if (msg.t === "input" && typeof msg.data === "string") {
         sessions.input(id, msg.data);
       } else if (msg.t === "resize" && typeof msg.cols === "number" && typeof msg.rows === "number") {
-        await resize(id, msg.cols, msg.rows);
+        await resize(id, Math.trunc(msg.cols), Math.trunc(msg.rows));
       }
     },
     onClose(): void {

@@ -1,11 +1,11 @@
 /**
- * An Orquester approval card's preview (unified MCP §7.1, §7.3): every section the daemon composed,
+ * An Orquester approval card's preview: every section the daemon composed,
  * rendered as PLAIN TEXT — never markdown, never HTML. The sections reached here through
  * `parseToolApprovalSummary`, so titles and labels are single-line with bidi/control/zero-width
  * characters stripped, prose has them stripped, and code/diff text shows them as visible
  * `<U+202E>` escapes.
  *
- * **Complete, never silently cut (MUST 5).** A long section is clamped to a few lines with a
+ * **Complete, never silently cut.** A long section is clamped to a few lines with a
  * per-section "View all"; a section the summary had to cut (`partial`), or a card whose summary
  * left sections out (`fullPreview`), fetches the whole preview first — the caller does that and
  * hands the full sections back.
@@ -99,7 +99,7 @@ export function ToolApprovalPreview({
   expandAll = false
 }: ToolApprovalPreviewProps): React.ReactElement {
   const [expanded, setExpanded] = React.useState<ReadonlySet<number>>(() => new Set());
-  // New sections (a fetched full preview, another card): nothing stays expanded by index.
+  // Other sections: nothing stays expanded by index.
   React.useEffect(() => setExpanded(new Set()), [sections]);
 
   return (

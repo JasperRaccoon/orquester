@@ -7,7 +7,7 @@ use crate::parser::{Kind, Skip};
 use crate::socket::{Socket, WeakSocket};
 use bytes::Bytes;
 use rt_core::events::{Emitter, Subscription};
-use rt_core::time::{Timer, set_interval};
+use rt_core::time::{Timer, monotonic_ms, set_interval};
 use rt_core::{Error, Promise, Result, next_tick};
 use rt_fs::stream::{AnyStream, Stream, Writable};
 use rt_process::net::{self, Address, AddressInfo, ListenOptions};
@@ -52,7 +52,6 @@ impl ServerResponse {
         if req.method() == "HEAD" {
             o.has_body.set(false);
         }
-        *o.req.borrow_mut() = Some(req.clone());
         o.send_date.set(true);
         let (major, minor) = req.http_version_numbers();
         if major < 1 || minor < 1 {
@@ -74,6 +73,7 @@ impl ServerResponse {
             next_tick(move || {
                 if let Some(m) = o.upgrade().as_ref().and_then(OutgoingMessage::of) {
                     m.emit_close(true);
+                    m.release();
                 }
             })
         }));
@@ -82,14 +82,6 @@ impl ServerResponse {
         // A new socket has no response yet.
         let _ = this.assign_socket(Socket::mock("127.0.0.1"));
         this
-    }
-    /// `a === b`.
-    pub fn is_same(&self, other: &ServerResponse) -> bool {
-        self.0.is_same(&other.0)
-    }
-    /// `response.req`.
-    pub fn req(&self) -> Option<IncomingMessage> {
-        self.0.o.req.borrow().clone()
     }
     /// `response.statusCode`: 200 unless set.
     pub fn status_code(&self) -> i64 {
@@ -120,6 +112,7 @@ impl ServerResponse {
         let sub = socket.on_close(move || {
             if let Some(m) = s.upgrade().and_then(|s| s.message()).filter(|m| m.o.response) {
                 m.emit_close(true);
+                m.release();
             }
         });
         *self.0.o.on_socket_close.borrow_mut() = Some(sub);
@@ -270,7 +263,7 @@ pub(crate) struct ConnectionEntry {
 impl ConnectionEntry {
     pub fn message_began(&self) {
         if self.began.get().is_none() {
-            self.began.set(Some(clock()));
+            self.began.set(Some(monotonic_ms()));
         }
         self.headers_done.set(false);
     }
@@ -286,14 +279,6 @@ impl ConnectionEntry {
         }
     }
 }
-/// Milliseconds on the clock timers follow.
-fn clock() -> f64 {
-    thread_local!(static START: tokio::time::Instant = tokio::time::Instant::now());
-    START.with(|s| tokio::time::Instant::now().saturating_duration_since(*s).as_secs_f64() * 1000.0)
-}
-
-/// `shouldUpgradeCallback`.
-type ShouldUpgrade = Rc<dyn Fn(&IncomingMessage) -> bool>;
 type Exchange = (IncomingMessage, ServerResponse);
 type Upgrade = (IncomingMessage, Socket, Bytes);
 struct Inner {
@@ -304,7 +289,6 @@ struct Inner {
     keep_alive_timeout: Cell<i64>,
     timeout: Cell<i64>,
     max_requests_per_socket: Cell<i64>,
-    max_headers_count: Cell<Option<usize>>,
     /// `httpAllowHalfOpen`.
     allow_half_open: Cell<bool>,
     connections: Rc<RefCell<Vec<Rc<ConnectionEntry>>>>,
@@ -320,7 +304,6 @@ struct Inner {
     client_error: Emitter<(Error, Socket)>,
     timed_out: Emitter<Socket>,
     drop_request: Emitter<(IncomingMessage, Socket)>,
-    should_upgrade: RefCell<Option<ShouldUpgrade>>,
 }
 
 /// `http.Server`. Dropping every handle does not close it.
@@ -375,7 +358,6 @@ impl Server {
             options,
             timeout: Cell::new(0),
             max_requests_per_socket: Cell::new(0),
-            max_headers_count: Cell::new(None),
             allow_half_open: Cell::new(false),
             connections: Rc::default(),
             tracking: Cell::new(false),
@@ -389,16 +371,11 @@ impl Server {
             client_error: Emitter::new(),
             timed_out: Emitter::new(),
             drop_request: Emitter::new(),
-            should_upgrade: RefCell::default(),
         }))
     }
     /// A handle that does not keep the server alive, for closures the server itself owns.
     pub fn downgrade(&self) -> WeakServer {
         WeakServer(Rc::downgrade(&self.0))
-    }
-    /// `a === b`.
-    pub fn is_same(&self, other: &Server) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
     }
     /// The `net.Server` under it, made when first asked for.
     pub fn net(&self) -> net::Server {
@@ -477,8 +454,6 @@ impl Server {
     pub fn connections(&self) -> usize {
         self.net().connections()
     }
-    /// `ref()`: nothing to do here (the process exits explicitly).
-    pub fn ref_(&self) {}
     /// `unref()`: nothing to do here (the process exits explicitly).
     pub fn unref(&self) {}
     /// `server.requestTimeout = ms`.
@@ -493,10 +468,6 @@ impl Server {
     pub fn set_keep_alive_timeout(&self, ms: i64) {
         self.0.keep_alive_timeout.set(ms);
     }
-    /// `server.keepAliveTimeout`.
-    pub fn keep_alive_timeout(&self) -> i64 {
-        self.0.keep_alive_timeout.get()
-    }
     /// `server.setTimeout(ms)`: closes a connection idle for that long; 0, the default, never does.
     pub fn set_timeout(&self, ms: i64) {
         self.0.timeout.set(ms);
@@ -505,17 +476,9 @@ impl Server {
     pub fn set_max_requests_per_socket(&self, n: i64) {
         self.0.max_requests_per_socket.set(n);
     }
-    /// `server.maxHeadersCount = n`; 0 for any number. 1000 by default.
-    pub fn set_max_headers_count(&self, n: usize) {
-        self.0.max_headers_count.set(Some(n));
-    }
     /// `server.httpAllowHalfOpen = on`: a client that ended may still get its answers.
     pub fn set_http_allow_half_open(&self, on: bool) {
         self.0.allow_half_open.set(on);
-    }
-    /// `shouldUpgradeCallback`: whether an `Upgrade` request goes to `on_upgrade` (by default, when anyone listens there).
-    pub fn set_should_upgrade(&self, f: impl Fn(&IncomingMessage) -> bool + 'static) {
-        *self.0.should_upgrade.borrow_mut() = Some(Rc::new(f));
     }
 
     /// `on("request", f)`.
@@ -567,10 +530,6 @@ impl Server {
     pub fn on_error(&self, f: impl Fn(&Error) + 'static) -> Subscription {
         self.net().on_error(f)
     }
-    /// `server.emit("request", req, res)`: answers a request made in memory.
-    pub fn emit_request(&self, req: &IncomingMessage, res: &ServerResponse) -> bool {
-        self.0.request.emit(&(req.clone(), res.clone()))
-    }
     /// `server.emit("upgrade", req, socket, head)`.
     pub fn emit_upgrade(&self, req: &IncomingMessage, socket: &Socket, head: &Bytes) -> bool {
         self.0.upgrade.emit(&(req.clone(), socket.clone(), head.clone()))
@@ -602,7 +561,7 @@ impl Server {
         if headers == 0.0 && request == 0.0 {
             return;
         }
-        let now = clock();
+        let now = monotonic_ms();
         let late = |c: &&Rc<ConnectionEntry>| {
             c.began.get().is_some_and(|b| (headers > 0.0 && !c.headers_done.get() && b < now - headers) || (request > 0.0 && b < now - request))
         };
@@ -622,12 +581,11 @@ impl Server {
         if i.timeout.get() != 0 {
             socket.set_timeout(i.timeout.get());
         }
-        let pairs = i.max_headers_count.get().map_or(2000, |n| n * 2);
-        let parser = HttpParser::new(Kind::Request, socket, i.options.max_header_size.unwrap_or(0), pairs, i.options.join_duplicate_headers);
+        let parser = HttpParser::new(Kind::Request, socket, i.options.max_header_size.unwrap_or(0), 2000, i.options.join_duplicate_headers);
         let entry = Rc::new(ConnectionEntry {
             list: Rc::downgrade(&i.connections),
             socket: socket.downgrade(),
-            began: Cell::new(Some(clock())),
+            began: Cell::new(Some(monotonic_ms())),
             headers_done: Cell::new(false),
         });
         if i.tracking.get() {
@@ -661,10 +619,11 @@ impl Server {
         *state.listeners.borrow_mut() = listeners;
         let s = Rc::downgrade(&state);
         *parser.on_incoming.borrow_mut() = Some(Box::new(move |req, keep_alive| s.upgrade().map_or(Skip::None, |s| s.incoming(req, keep_alive))));
-        let paused = socket.clone();
+        // Weak: a stream keeps its 'resume' listeners after 'close'.
+        let paused = socket.downgrade();
         socket.on_resume(move || {
-            if paused.0.paused.get() {
-                paused.pause();
+            if let Some(s) = paused.upgrade().filter(|s| s.0.paused.get()) {
+                s.pause();
             }
         });
         socket.0.paused.set(false);
@@ -733,6 +692,7 @@ impl State {
             let next = self.outgoing.borrow_mut().pop_front();
             let Some(res) = next else { break };
             res.destroy_with(conn_reset("aborted"));
+            res.0.release();
         }
     }
     fn update_outgoing(&self, delta: i64) {
@@ -795,10 +755,7 @@ impl State {
             socket.set_timeout(server.timeout.get());
         }
         if req.upgrade() {
-            let wanted = req.method() == "CONNECT" || {
-                let ask = server.should_upgrade.borrow().clone();
-                ask.map_or_else(|| server.upgrade.listener_count() > 0, |f| f(req))
-            };
+            let wanted = req.method() == "CONNECT" || server.upgrade.listener_count() > 0;
             req.i.upgrade.set(wanted);
             if wanted {
                 return Skip::Upgrade;

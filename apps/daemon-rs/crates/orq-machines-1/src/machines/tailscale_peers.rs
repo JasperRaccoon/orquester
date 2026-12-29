@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/tailscale-peers.ts
 //!
-//! The daemon host's view of its tailnet (tailnet machines spec §4.1.1–4.1.2): `Self` and every `Peer` from Tailscale's LocalAPI
+//! The daemon host's view of its tailnet: `Self` and every `Peer` from Tailscale's LocalAPI
 //! (`GET /localapi/v0/status` over `tailscaled.sock`), falling back to `tailscale status --json` (no shell, short timeout) when the socket is not there
 //! or refuses. When neither works the read is a `tailscale-unavailable` problem that names the fix.
 //!

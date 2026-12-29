@@ -13,7 +13,7 @@ import { DeviceDuoViewport, type DeviceDuoBinding } from "./DeviceDuoViewport.ts
 export type DeviceViewMode = "3d" | "flat";
 
 export interface DeviceViewUnavailable {
-  readonly code: DeviceViewerFailure | "duo-unsupported";
+  readonly code: DeviceViewerFailure;
   readonly message: string;
 }
 
@@ -21,7 +21,6 @@ const MESSAGES: Record<DeviceViewUnavailable["code"], string> = {
   "webgl-unavailable": "3D is unavailable on this browser",
   "load-failed": "The 3D viewer could not load",
   "render-failed": "3D stopped working in this browser",
-  "duo-unsupported": "iPhone Duo 3D needs a stream that reports the hinge",
 };
 
 export interface DeviceViewportProps {
@@ -32,8 +31,11 @@ export interface DeviceViewportProps {
   readonly deviceName: string;
   /** The device profile name; a second chance to match a model when the device name does not. */
   readonly profileName?: string;
-  /** The raw frame size in device pixels as the stream reports it; null until known. */
-  readonly screen: Size | null;
+  /**
+   * The raw frame size in device pixels as the stream reports it, with the rest of its report (an
+   * iPhone Duo's display and hinge); null until known.
+   */
+  readonly screen: (Size & Partial<DeviceScreenSize>) | null;
   readonly orientation: DeviceOrientation;
   /** What the user asked for; 3D falls back to flat (see `onModeUnavailable`). */
   readonly mode: DeviceViewMode;
@@ -41,14 +43,10 @@ export interface DeviceViewportProps {
   readonly onTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
   /** 3D was requested but is showing flat; called once per new reason. */
   readonly onModeUnavailable?: (reason: DeviceViewUnavailable) => void;
-  /** Shows the Magic Keyboard on models that have one (iPad Pro 13-inch). */
-  readonly keyboardAttached?: boolean;
   /** Android foldables: hinge angle in degrees (0 closed, 180 open); null for a slab phone. */
   readonly foldAngle?: number | null;
-  /** iPhone Duo: hinge state, per-panel video and hinge commands. Without it a Duo shows flat. */
+  /** An iPhone Duo's hinge and its commands: 3D shows the folding phone. */
   readonly duo?: DeviceDuoBinding;
-  /** Desktop shells that see a trackpad scroll's end (momentum included) report it here. */
-  readonly subscribeTrackpadScrollEnd?: (listener: () => void) => () => void;
   readonly className?: string;
 }
 
@@ -61,7 +59,7 @@ export interface DeviceViewportHandle {
   readonly cancelInput: () => void;
   /**
    * Where a point on the screen as seen (0..1, the `onTouch` space) shows now, in CSS pixels from
-   * the viewport's top-left; null before a frame, or when the 3D scene cannot project (foldables).
+   * the viewport's top-left; null before a frame, or when the 3D scene cannot project (Android foldables).
    * For drawing over the device (the Device panel's agent overlay).
    */
   readonly projectPoint: (x: number, y: number) => { x: number; y: number } | null;
@@ -81,8 +79,9 @@ function webgl2Available() {
   return webgl2;
 }
 
+/** The size of the frame on a canvas; null before the first one (a fresh canvas is 300×150). */
 const canvasSize = (canvas: HTMLCanvasElement | null): Size | null =>
-  canvas && canvas.width > 0 && canvas.height > 0
+  canvas && canvas.width > 0 && canvas.height > 0 && !(canvas.width === 300 && canvas.height === 150)
     ? { width: canvas.width, height: canvas.height }
     : null;
 
@@ -93,10 +92,7 @@ const canvasSize = (canvas: HTMLCanvasElement | null): Size | null =>
 export const DeviceViewport = forwardRef<DeviceViewportHandle, DeviceViewportProps>(
   function DeviceViewport(props, ref) {
     const { source, platform, deviceName, profileName, orientation, mode } = props;
-    const modelId =
-      resolveDeviceModelId(platform, deviceName) ??
-      (profileName ? resolveDeviceModelId(platform, profileName) : null);
-    const isDuo = modelId === "iphone-duo";
+    const modelId = resolveDeviceModelId(platform, deviceName, profileName);
 
     // Before the stream reports its size, the canvas's own size is the best guess.
     const [canvasFrame, setCanvasFrame] = useState<Size | null>(() => canvasSize(source));
@@ -105,9 +101,13 @@ export const DeviceViewport = forwardRef<DeviceViewportHandle, DeviceViewportPro
       : canvasFrame;
     const frameWidth = frame?.width ?? 0;
     const frameHeight = frame?.height ?? 0;
+    const report = props.screen;
     const screen = useMemo<DeviceScreenSize | null>(
-      () => (frameWidth && frameHeight ? { width: frameWidth, height: frameHeight, orientation } : null),
-      [frameWidth, frameHeight, orientation],
+      () =>
+        frameWidth && frameHeight
+          ? { ...report, width: frameWidth, height: frameHeight, orientation }
+          : null,
+      [report, frameWidth, frameHeight, orientation],
     );
     const aspect = deviceScreenAspect(platform, frame, orientation);
     const portraitAspect = Math.min(aspect, 1 / aspect);
@@ -119,13 +119,8 @@ export const DeviceViewport = forwardRef<DeviceViewportHandle, DeviceViewportPro
     // A failure holds until 3D is asked for again or the stream canvas changes.
     const [failure, setFailure] = useState<DeviceViewerFailure | null>(null);
     useEffect(() => setFailure(null), [mode, source]);
-    const unavailableCode: DeviceViewUnavailable["code"] | null =
-      mode !== "3d"
-        ? null
-        : !webgl2Available()
-          ? "webgl-unavailable"
-          : (failure ??
-            (isDuo && !props.duo?.screen?.supportsHingeAngle ? "duo-unsupported" : null));
+    const unavailableCode: DeviceViewerFailure | null =
+      mode !== "3d" ? null : !webgl2Available() ? "webgl-unavailable" : failure;
     const show3d = mode === "3d" && !unavailableCode && !!source;
 
     const onModeUnavailable = useRef(props.onModeUnavailable);
@@ -190,26 +185,24 @@ export const DeviceViewport = forwardRef<DeviceViewportHandle, DeviceViewportPro
     const onUnavailable = (next: DeviceViewerFailure) => setFailure(next);
     return (
       <div ref={rootRef} className={cn("relative h-full w-full min-h-0 min-w-0", props.className)}>
-        {show3d && isDuo && props.duo ? (
+        {show3d && props.duo ? (
           <DeviceDuoViewport
             source={source}
+            screen={screen}
             duo={props.duo}
             onUnavailable={onUnavailable}
             bindings={bindings}
-            subscribeTrackpadScrollEnd={props.subscribeTrackpadScrollEnd}
           />
         ) : show3d ? (
           <DevicePhoneViewport
             profile={profile}
             modelId={modelId}
-            keyboardAttached={props.keyboardAttached ?? false}
             source={source}
             screen={screen}
             foldAngle={props.foldAngle ?? null}
             onTouch={props.onTouch}
             onUnavailable={onUnavailable}
             bindings={bindings}
-            subscribeTrackpadScrollEnd={props.subscribeTrackpadScrollEnd}
           />
         ) : (
           <DeviceFlatViewport

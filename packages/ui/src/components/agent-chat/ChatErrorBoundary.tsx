@@ -5,15 +5,15 @@ import { EmptyState } from "../main/EmptyState";
 import { Button } from "../ui";
 
 /**
- * One error boundary **per thread** (spec §7.1).
+ * One error boundary **per thread**.
  *
  * A chat row renders provider-authored content — markdown, diffs, tool payloads
  * from four different CLIs — so a malformed payload can throw inside render.
  * Without a boundary that takes the whole app down: `MainView` keeps every tab
  * mounted, so one bad row in one background tab would blank the window.
  *
- * Keyed by session id at the call site, so remounting one thread's boundary
- * never disturbs another's, and "Try again" re-renders only this thread — after
+ * One per chat tab; a different `sessionId` in the same slot clears the error
+ * (`componentDidUpdate`). "Try again" re-renders only this thread, after
  * the view's own `onReset`, which leaves an open drill-in: the fallback
  * replaces the Back button and the roster with it, and a child row that threw
  * would only throw again. (A child's own crash is its drill-in's boundary's,

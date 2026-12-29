@@ -1,4 +1,5 @@
 //! Port of apps/daemon/src/mcp/testing.ts
+use super::fixtures::json::{accounts, place, providers, registry, thread};
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{EventMessage, HtmlRenderReference, Workflow, WorkflowProject, WorkflowReference};
@@ -9,8 +10,10 @@ use orq_contracts_1::mcp::daemon_api_contract::{
 };
 use orq_workflows_1::workflows::reference_index::{ReferenceIndexSource, WorkflowReferenceIndex};
 use rt::events::Subscription;
+use rt::fs::{MkdirOptions, sync};
 use rt::path::{basename, dirname};
 use rt::stream::{Bytes, Readable};
+use rt::testing::{TempDir, temp_dir};
 use rt::{LocalBoxFuture, Result, date, json, num, uri};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -348,14 +351,54 @@ pub fn head_from_thread_read(read: DaemonResponse, query: Option<&IndexMap<Strin
     DaemonResponse { status: read.status, body: json::to_value(&thread_head_of(&snapshot, &query)) }
 }
 
-/// [`serve_workflow_references`]' optional arguments.
+/// `realpath(mkdtemp(prefix))` with `dirs` in it, gone with the test.
+pub struct Root {
+    _dir: TempDir,
+    pub path: String,
+}
+impl Root {
+    pub fn new(prefix: &str, dirs: &[&str]) -> Self {
+        let dir = temp_dir(prefix);
+        let path = sync::realpath(dir.path()).unwrap();
+        let root = Self { _dir: dir, path };
+        for sub in dirs {
+            root.mkdir(sub);
+        }
+        root
+    }
+    pub fn join(&self, relative: &str) -> String {
+        format!("{}/{relative}", self.path)
+    }
+    pub fn mkdir(&self, relative: &str) {
+        sync::mkdir(&self.join(relative), MkdirOptions::RECURSIVE).unwrap();
+    }
+    /// `writeFile(join(root, relative), data)`; its directory exists.
+    pub fn write(&self, relative: &str, data: impl AsRef<[u8]>) {
+        sync::write_file(&self.join(relative), data).unwrap();
+    }
+}
+
+/// The entries of a list.
+#[track_caller]
+pub fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// One string field of each entry of a list.
+pub fn pluck(entries: &Value, key: &str) -> Vec<String> {
+    list(entries).iter().map(|entry| text_of(entry, key)).collect()
+}
+
+/// A string field, "" when it is no string.
+pub fn text_of(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_owned()
+}
+
+/// [`serve_workflow_references`]' optional argument.
 #[derive(Clone, Default)]
 pub struct ServeWorkflowReferencesOptions {
     /// The records the store cannot read. Default: none.
     pub unreadable: Option<Rc<dyn Fn() -> Vec<Value>>>,
-    /// An existing project's workspace, as the daemon's wired `project_path_filter` names it (`None`: unknown). Default: the name of
-    /// the project's parent directory.
-    pub workspace_of_path: Option<Rc<dyn Fn(&str) -> Option<String>>>,
 }
 
 /// The workflow reference index's routes (`workflow_references` / `prompt_references`), answered as the daemon answers them: by a REAL
@@ -367,7 +410,7 @@ pub fn serve_workflow_references(
 ) -> Rc<FakeDaemonApi> {
     const WORKFLOWS: &str = "/api/workflow-references/workflows/";
     const PROMPTS: &str = "/api/workflow-references/prompts/";
-    let ServeWorkflowReferencesOptions { unreadable, workspace_of_path } = options;
+    let ServeWorkflowReferencesOptions { unreadable } = options;
     let index = Rc::new(move || {
         let built = WorkflowReferenceIndex::new();
         let unreadable = unreadable.as_ref().map(|unreadable| unreadable()).unwrap_or_default();
@@ -380,10 +423,7 @@ pub fn serve_workflow_references(
         let workspace = match &entry.project {
             WorkflowProject::Temp { workspace, .. } => Some(workspace.clone()),
             WorkflowProject::Other(_) => None,
-            WorkflowProject::Existing { project_path, .. } => match &workspace_of_path {
-                Some(workspace_of_path) => workspace_of_path(project_path),
-                None => Some(basename(&dirname(project_path))),
-            },
+            WorkflowProject::Existing { project_path, .. } => Some(basename(&dirname(project_path))),
         };
         let mut value = value;
         if let Some(workspace) = workspace.filter(|workspace| !workspace.is_empty()) {
@@ -413,4 +453,34 @@ pub fn serve_workflow_references(
         }
         Ok(DaemonResponse { status: 200, body })
     })
+}
+
+/// What [`session_harness`] made.
+pub struct SessionHarness {
+    pub api: Rc<FakeDaemonApi>,
+    /// The project `acme/api`.
+    pub project_path: String,
+    /// Gone with the test.
+    pub root: Root,
+}
+
+/// The daemon of the session tools' tests: `sessions` and thread `c1` (`snap`) in the project `acme/api`, a real directory, and the
+/// catalogue the tools read.
+pub fn session_harness(sessions: Vec<Value>, snap: Value) -> SessionHarness {
+    let root = Root::new("mcp-sessions-", &["acme/api"]);
+    let project_path = root.join("acme/api");
+    let ok = |body| DaemonResponse { status: 200, body };
+    let api = FakeDaemonApi::new();
+    api.set_roots(&root.path);
+    api.on(DaemonMethod::Get, "/api/sessions", ok(sessions.into_iter().map(|session| place(&project_path, session)).collect()))
+        .on(DaemonMethod::Get, "/api/sessions/c1/thread", thread(&project_path, snap))
+        .on(
+            DaemonMethod::Get,
+            "/api/sessions/c1/lineage",
+            ok(json!({ "sessionId": "c1", "lineage": null, "parent": null, "children": [], "pendingMerges": [] })),
+        )
+        .on(DaemonMethod::Get, "/api/registry", ok(registry()))
+        .on(DaemonMethod::Get, "/api/agent/providers", ok(providers()))
+        .on(DaemonMethod::Get, "/api/agent-accounts", ok(accounts()));
+    SessionHarness { api, project_path, root }
 }

@@ -73,14 +73,20 @@ export function parseCsv(text: string, partial = false): CsvTable {
   };
 }
 
-/** Rows ordered by one column, empty values last in both directions; the input is left as it is. */
+/**
+ * Rows ordered by one column, empty values last in both directions; the input is left as it is.
+ * In a numeric column, a value that is no number ("n/a") goes after the numbers, also in both.
+ */
 export function sortCsvRows(rows: string[][], index: number, numeric: boolean, desc: boolean): string[][] {
-  const number = (value: string) => Number(value.replace(/,/g, ""));
+  const number = (value: string) => (NUMBER.test(value) ? Number(value.replace(/,/g, "")) : null);
   return [...rows].sort((a, b) => {
     const x = a[index] ?? "";
     const y = b[index] ?? "";
     if (x === "" || y === "") return x === y ? 0 : x === "" ? 1 : -1;
-    const order = numeric ? number(x) - number(y) : x.localeCompare(y, undefined, { numeric: true });
+    const m = numeric ? number(x) : null;
+    const n = numeric ? number(y) : null;
+    if ((m === null) !== (n === null)) return m === null ? 1 : -1;
+    const order = m !== null && n !== null ? m - n : x.localeCompare(y, undefined, { numeric: true });
     return desc ? -order : order;
   });
 }

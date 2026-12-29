@@ -1,6 +1,6 @@
 /**
  * Knowledge Graph linking — the inbox broker between myKG's agent provider and the worker chats
- * (spec "Indexing on the subscription"; myKG 0.4.10 `llm/agent_adapter.py`, `docs/agent-mode.md`).
+ * (myKG 0.4.10 `llm/agent_adapter.py`, `docs/agent-mode.md`).
  *
  * myKG writes every LLM call as `intermediate/agent_inbox/<task_id>.task.json` (temp + rename) and
  * polls `intermediate/agent_outbox/<task_id>.done`; it then reads `<task_id>.answer.json`
@@ -47,7 +47,7 @@
  * wait is an event or the injected clock — no sleeps.
  *
  * What a worker sees of a task (`view`) may say more than myKG's prompt: `contextFor` adds a block
- * after it (phase 2 spec, "Neighbour context": the concepts of similar entries for a Pass 2 task).
+ * after it (the concepts of similar entries for a Pass 2 task).
  * The block only gets the room the task leaves in one worker tool result (`contextRoom`): it is
  * shortened to fit; a task already too large for one result gets it in at most one more part (the
  * worker tool shows such a task in parts; `held` reads the held task again for them, with no side
@@ -59,9 +59,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { watch as fsWatch } from "node:fs";
-import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { KNOWLEDGE_WORKER_PART_MAX, knowledgeWorkerTextSize, type KnowledgeWorkerNextResponse, type KnowledgeWorkerSubmitResponse, type KnowledgeWorkerTask } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
+import { asRecord, isRecord } from "@orquester/config/json";
+import { exists } from "../../path-probes.ts";
 import type { Clock } from "../../workflows/contracts.ts";
 
 export const INBOX_DIR = "agent_inbox";
@@ -72,7 +75,7 @@ export const REUSABLE_STEPS: ReadonlySet<string> = new Set(["normalize_names", "
 export const REUSE_INDEX_FILE = "orquester-answer-reuse.ndjson";
 
 /**
- * Defaults for one worker chat's life (spec: "Each session is retired before its context grows
+ * Defaults for one worker chat's life ("Each session is retired before its context grows
  * large"). Every tool round trip re-reads the whole conversation (prompt-cached), so a task's cost
  * grows with the tasks before it, while a fresh chat pays its fixed prompt (Claude Code's system
  * prompt, the tool list, the step instructions) once. With a ~10–20k token fixed part and ~4k
@@ -120,14 +123,7 @@ export const nodeInboxFiles: InboxFiles = {
   writeFile: (path, text) => writeFile(path, text, { mode: 0o600 }),
   appendFile: (path, text) => appendFile(path, text, { mode: 0o600 }),
   rename: (from, to) => rename(from, to),
-  exists: async (path) => {
-    try {
-      await stat(path);
-      return true;
-    } catch {
-      return false;
-    }
-  },
+  exists,
   mkdir: async (dir) => {
     await mkdir(dir, { recursive: true });
   }
@@ -152,17 +148,17 @@ export interface InboxBrokerOptions {
   /**
    * Extra input shown to the worker after myKG's prompt (`null`: none), computed once per task
    * before it is first handed out. Never changes the task file, its id, or myKG's cache. `room`:
-   * the most the block may take (`knowledgeWorkerTextSize`, see {@link contextRoom}) — a larger one
-   * would put the task in parts; it is not asked at all when the task leaves no room. The block it
-   * answers is the one shown.
+   * the most the block may take (`knowledgeWorkerTextSize`, see {@link contextRoom}): what the task
+   * leaves in one result, or one more part when it is already in parts. The block it answers is the
+   * one shown.
    */
   contextFor?: (envelope: InboxTaskEnvelope, room: number) => Promise<string | null>;
   /**
-   * The system prompt worker chats are shown for a task, given the one myKG wrote (multiple graphs
-   * spec, "Indexing prompts": a graph other than the root graph is indexed with subject-neutral
-   * prompts and its own subject). Applied as a task is read, so the instructions sent, their
-   * sizes and the answers reused within the run are all of the prompt shown. The task file, its id
-   * and myKG's answer cache are untouched. Absent: myKG's own prompt.
+   * The system prompt worker chats are shown for a task, given the one myKG wrote (a
+   * graph other than the root graph is indexed with subject-neutral prompts and its
+   * own subject). Applied as a task is read, so the instructions sent, their sizes
+   * and the answers reused within the run are all of the prompt shown. The task
+   * file, its id and myKG's answer cache are untouched. Absent: myKG's own prompt.
    */
   systemPromptFor?: (system: string) => string;
   /** A stricter check of a parsed answer for some steps (or tasks): an error message refuses it like a parse error. */
@@ -186,17 +182,17 @@ const FENCE = /^```[ \t]*(?:json|JSON)?[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*```$/;
  * Refused, the chat redoes the answer. Null items are fine: myKG drops them first.
  */
 export function pass2AnswerProblem(value: unknown): string | null {
-  const answer = value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  const answer = asRecord(value);
   if (!answer || !Array.isArray(answer.nodes) || !Array.isArray(answer.edges)) return 'The answer must be an object with a "nodes" array and an "edges" array.';
   const missing = (item: unknown, keys: readonly string[]): string | null => {
     if (item === null) return null;
-    if (typeof item !== "object" || Array.isArray(item)) return "is not an object";
-    const key = keys.find((name) => typeof (item as Record<string, unknown>)[name] !== "string");
+    if (!isRecord(item)) return "is not an object";
+    const key = keys.find((name) => typeof item[name] !== "string");
     return key === undefined ? null : `has no string "${key}"`;
   };
   const named = (item: unknown, index: number): string => {
     const id = item !== null && typeof item === "object" ? (item as Record<string, unknown>).id : undefined;
-    return typeof id === "string" ? `${index + 1} ("${id.slice(0, 80)}")` : String(index + 1);
+    return typeof id === "string" ? `${index + 1} ("${headChars(id, 80)}")` : String(index + 1);
   };
   for (const [index, node] of answer.nodes.entries()) {
     const problem = missing(node, ["type"]);
@@ -339,10 +335,6 @@ export class InboxBroker {
     await this.rescan();
   }
 
-  get attached(): boolean {
-    return this.inbox !== null;
-  }
-
   /** The run ended (`finish`): no task is handed out any more. */
   get isFinished(): boolean {
     return this.finished !== null;
@@ -423,13 +415,6 @@ export class InboxBroker {
     return { known: this.tasks.size, pending, leased, answered: this.answered, reused: this.reused, waiting: this.waiting.size };
   }
 
-  /** Pending tasks no waiting chat will pick up: what new chats are needed for. */
-  demand(): number {
-    if (this.finished) return 0;
-    const { pending, waiting } = this.counts();
-    return Math.max(0, pending - waiting);
-  }
-
   /** Rescans the inbox (serialized; a request during a scan scans once more after it). */
   rescan(): Promise<void> {
     if (!this.inbox) return Promise.resolve();
@@ -504,7 +489,7 @@ export class InboxBroker {
     if (session && task && !task.done && task.envelope && task.instructionsHash !== null && task.leasedTo === session.id) {
       return { kind: "task", task: this.view(session, task, false) };
     }
-    const quoted = `"${taskId.slice(0, 80)}"`;
+    const quoted = `"${headChars(taskId, 80)}"`;
     const yours = session && session.lease !== null && session.lease !== taskId ? ` Your task is ${session.lease}.` : "";
     return { error: `You do not hold task ${quoted}, so it has no parts to read.${yours} Call knowledge_worker_next_task without a taskId for your task.` };
   }
@@ -519,7 +504,7 @@ export class InboxBroker {
       task = this.tasks.get(taskId);
     }
     if (!task || (!task.envelope && !task.done)) {
-      return { accepted: false, error: `There is no task "${taskId.slice(0, 80)}". Call knowledge_worker_next_task for your next task.` };
+      return { accepted: false, error: `There is no task "${headChars(taskId, 80)}". Call knowledge_worker_next_task for your next task.` };
     }
     if (task.done || task.writing) {
       // Answered already (by this chat's earlier call, or another chat's): nothing to redo.
@@ -580,10 +565,9 @@ export class InboxBroker {
   private async prepare(task: TaskEntry): Promise<void> {
     const envelope = task.envelope!;
     let extra: string | null = null;
-    const room = contextRoom(envelope);
-    if (this.contextFor && room > 0) {
+    if (this.contextFor) {
       try {
-        extra = await this.contextFor(envelope, room);
+        extra = await this.contextFor(envelope, contextRoom(envelope));
       } catch (error) {
         this.logger?.warn("knowledge inbox: a task's context could not be built", { taskId: task.id, error: String(error) });
       }
@@ -881,7 +865,7 @@ export async function clearUnansweredTasks(intermediateDir: string): Promise<str
 
 /**
  * Removes the answered tasks whose envelope `match`es — their `.done`, answer and task file — so
- * myKG asks again instead of reusing the cached answer (phase 2 spec, "Automatic re-linking": an
+ * myKG asks again instead of reusing the cached answer (an
  * unchanged entry re-linked with neighbour context). Only while no myKG process runs on the session:
  * the caller runs it before spawning one. Answers the ids removed.
  */

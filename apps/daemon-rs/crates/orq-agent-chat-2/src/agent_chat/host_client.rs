@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-chat/host-client.ts
 //!
-//! The daemon's HTTP client for the agent host's unix socket (spec §3.1, §6).
+//! The daemon's HTTP client for the agent host's unix socket.
 //!
 //! Every chat route is a proxy hop: the daemon authenticates the browser and then re-issues the request over
 //! `<appdir>/daemon/agent-host.sock` with the 0600 shared token. Nothing here is ever reachable from a browser.
 //!
 //! Two shapes, because the surface has two: `json()` for a bounded request/response (commands, reads, health) and `open()` for the
-//! long-lived NDJSON streams of §6.3, which must be piped with backpressure and cancelled the moment the client disconnects.
+//! long-lived NDJSON streams, which must be piped with backpressure and cancelled the moment the client disconnects.
 use super::host_directory::{HostDirectory, HostEndpoint};
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -16,7 +16,6 @@ use rt::http::{self, ClientRequest, HttpHeaders, RequestOptions};
 use rt::promise::Deferred;
 use rt::stream::{Bytes, Readable};
 use rt::{Error, ErrorClass, json, str16};
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -33,7 +32,7 @@ const HOST_RESPONSE_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 const MISROUTE_BODY_LIMIT_BYTES: usize = 64 * 1024;
 
 /// The host is not answering: no socket, connection refused, or the request timed out. Every route maps this to 503
-/// `HOST_UNAVAILABLE` (§6.2), the one error the client is told to retry with the same `commandId`.
+/// `HOST_UNAVAILABLE`, the one error the client is told to retry with the same `commandId`.
 ///
 /// `cause` is the failure it wraps, kept whole. That includes a request body that failed, and one such failure is the CALLER's
 /// rather than the host's: a chat upload passing the daemon's cap must still answer 413, which is why `is_upload_too_large`
@@ -85,44 +84,21 @@ impl HostStream {
     }
 }
 
-/// A bounded call's answer. `T` is what the caller casts the body to, as TS's `json<T>` does.
+/// A bounded call's answer.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct HostJsonResponse<T = Value> {
+pub struct HostJsonResponse {
     pub status: i64,
     /// Parsed body, or `None` when the body was empty or not JSON.
-    pub value: Option<T>,
+    pub value: Option<Value>,
     pub raw: String,
-}
-impl HostJsonResponse<Value> {
-    /// `json<T>()`: the body read as a `T`; a body that does not read as one is `None` (`raw` and `value` still tell it apart on
-    /// the original).
-    pub fn cast<T: DeserializeOwned>(self) -> HostJsonResponse<T> {
-        HostJsonResponse { status: self.status, value: self.value.and_then(|value| serde_json::from_value(value).ok()), raw: self.raw }
-    }
 }
 
 /// [`HostOpenInit::body`].
 #[derive(Clone)]
 pub enum HostBody {
     Text(String),
-    Bytes(Bytes),
     /// Never retried on another host: it cannot be replayed.
     Stream(Readable),
-}
-impl From<String> for HostBody {
-    fn from(text: String) -> Self {
-        Self::Text(text)
-    }
-}
-impl From<&str> for HostBody {
-    fn from(text: &str) -> Self {
-        Self::Text(text.into())
-    }
-}
-impl From<Bytes> for HostBody {
-    fn from(bytes: Bytes) -> Self {
-        Self::Bytes(bytes)
-    }
 }
 impl From<Readable> for HostBody {
     fn from(stream: Readable) -> Self {
@@ -156,7 +132,7 @@ impl HostJsonInit {
 }
 
 /// What every caller of "the agent host" depends on, as `Rc<dyn HostClient>`: one socket's [`AgentHostClient`], or the
-/// [`RoutingHostClient`] that picks the host per request during an update (spec 2026-11-01 P2.4 R24). A caller cannot tell them
+/// [`RoutingHostClient`] that picks the host per request during an update. A caller cannot tell them
 /// apart, and must not need to. Both fail with [`HostUnavailableError`] only. A request already sent finishes on the host even
 /// when the returned future is dropped; `rt::spawn` a call nothing awaits.
 #[async_trait(?Send)]
@@ -186,7 +162,7 @@ impl AgentHostClient {
 }
 #[async_trait(?Send)]
 impl HostClient for AgentHostClient {
-    /// `timeout_ms` bounds the *headers*, never the body: a §6.3 stream is deliberately long-lived, and a socket timeout on it
+    /// `timeout_ms` bounds the *headers*, never the body: a stream is deliberately long-lived, and a socket timeout on it
     /// would cut a healthy subscription every N seconds.
     async fn open(&self, method: &str, path: &str, init: HostOpenInit) -> rt::Result<HostStream> {
         let Some(token) = (self.opts.token)().filter(|token| !token.is_empty()) else {
@@ -198,13 +174,8 @@ impl HostClient for AgentHostClient {
             (AGENT_HOST_AUTH_HEADER.to_owned(), agent_host_auth_value(&token)),
         ]);
         headers.extend(init.headers);
-        let body_length = match &init.body {
-            Some(HostBody::Text(text)) => Some(text.len()),
-            Some(HostBody::Bytes(bytes)) => Some(bytes.len()),
-            _ => None,
-        };
-        if let Some(length) = body_length {
-            headers.insert("content-length".to_owned(), length.to_string());
+        if let Some(HostBody::Text(text)) = &init.body {
+            headers.insert("content-length".to_owned(), text.len().to_string());
         }
         let answer = Deferred::<rt::Result<HostStream>>::new();
         let req = http::request(RequestOptions {
@@ -289,7 +260,7 @@ impl HostClient for AgentHostClient {
             Some(HostBody::Stream(body)) => {
                 // A body error can fire AFTER the headers came back (the host answers as soon as it starts reading), and `fail`
                 // no-ops once settled, so destroy the request explicitly or the half-written upload stays open until the host's
-                // own timeout. Covers both an aborting client and the §6.3 byte cap tripping mid-stream.
+                // own timeout. Covers both an aborting client and the byte cap tripping mid-stream.
                 body.on_error(move |error| {
                     destroy(&slot, Some(error));
                     fail(error);
@@ -297,7 +268,6 @@ impl HostClient for AgentHostClient {
                 body.pipe(&req);
             }
             Some(HostBody::Text(text)) => req.end_with(text),
-            Some(HostBody::Bytes(bytes)) => req.end_with(bytes),
             None => req.end(),
         }
         drop(req);
@@ -351,7 +321,7 @@ async fn read_body(stream: &HostStream, limit: usize, too_long: impl Fn() -> Err
     Ok(body)
 }
 
-// Routing over several hosts (spec 2026-11-01 P2.4 R24)
+// Routing over several hosts
 
 /// The host-only 409 answers that mean "ask another host". Neither code is ever answered to a client.
 #[derive(Clone, Debug, PartialEq)]
@@ -425,7 +395,7 @@ fn misrouted(endpoint: &HostEndpoint, misroute: &Misroute, path: &str) -> Error 
     HostUnavailableError::new(format!("agent host generation {} answered {what} on {path}", endpoint.generation)).into()
 }
 
-/// "The agent host" while an update may have several (spec 2026-11-01 P2.4 R24), behind the same [`HostClient`] surface as one
+/// "The agent host" while an update may have several, behind the same [`HostClient`] surface as one
 /// socket's client, so no caller changes:
 ///
 /// - A thread-scoped path (`/threads/:id…`, the id decoded) goes to [`HostDirectory::host_for_thread`]: the retiring host that

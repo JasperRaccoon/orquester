@@ -1,6 +1,6 @@
 /**
- * The stateful half: message identity and the streaming merge (§5.1), the
- * 250 ms / 8 KB batcher and every mandatory flush point (§5.6), the 50 ms
+ * The stateful half: message identity and the streaming merge, the
+ * 250 ms / 8 KB batcher and every mandatory flush point, the 50 ms
  * coalescing window, and the rules that need memory across events.
  *
  * Every timing assertion uses Node's native timer mocks; nothing here sleeps.
@@ -8,20 +8,16 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
-import {
-  applyDomainEvent,
-  createEmptyThreadState,
-  type DomainEvent
-} from "@orquester/api/agent-chat";
-
 import type { AppendableDomainEvent } from "../services.ts";
 import { createLivenessRegistry } from "../orchestration/liveness.ts";
 import { createIngestion, type IngestionOptions } from "./index.ts";
 import {
+  codexPhase,
   FakeClock,
   RecordingLiveness,
   RecordingSink,
   counterIdGen,
+  foldAppended,
   resetRuntimeEventCounter,
   runtimeEvent,
   settle
@@ -30,23 +26,27 @@ import {
 interface Harness {
   ingestion: ReturnType<typeof createIngestion>;
   sink: RecordingSink;
-  liveness: RecordingLiveness;
-  clock: FakeClock;
   advanceTime(ms: number): void;
 }
 
 function harness(overrides: Partial<IngestionOptions> = {}): Harness {
   const clock = new FakeClock();
   const sink = new RecordingSink();
-  const liveness = new RecordingLiveness();
   const ingestion = createIngestion({
     sink: sink.sink,
-    liveness,
+    liveness: new RecordingLiveness(),
     clock,
     idGen: counterIdGen(),
     ...overrides
   });
-  return { ingestion, sink, liveness, clock, advanceTime: (ms: number) => { clock.advance(ms); mock.timers.tick(ms); } };
+  return {
+    ingestion,
+    sink,
+    advanceTime: (ms) => {
+      clock.advance(ms);
+      mock.timers.tick(ms);
+    }
+  };
 }
 
 function messageTexts(sink: RecordingSink): { id: string; text: string; streaming: boolean }[] {
@@ -61,34 +61,7 @@ function messageTexts(sink: RecordingSink): { id: string; text: string; streamin
 
 /** One message's text as the REAL fold renders it — the bubble the user reads. */
 function foldedMessageText(sink: RecordingSink, messageId: string): string | undefined {
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: "t1",
-    occurredAt: "2026-09-21T09:59:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "opencode",
-      refId: "opencode",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "openrouter/model" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let state = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of sink.events()) {
-    seq += 1;
-    state = applyDomainEvent(state, { ...event, seq } as DomainEvent);
-  }
-  const item = state.items.find((candidate) => candidate.id === messageId);
+  const item = foldAppended(sink.events()).items.find((candidate) => candidate.id === messageId);
   return item?.kind === "message" ? item.text : undefined;
 }
 
@@ -99,14 +72,6 @@ function activityOfKind(
   return sink.activities().filter((event) => event.payload.activity.activityKind === kind);
 }
 
-/**
- * An `agentMessage` phase exactly as Codex's live normaliser reports it: in
- * `detail` AND in `data.phase` (`adapters/codex/items.ts`).
- */
-function codexPhase(phase: string): { detail: string; data: unknown } {
-  return { detail: phase, data: { phase, delivery: null, questions: null } };
-}
-
 afterEach(() => mock.timers.reset());
 
 beforeEach(() => {
@@ -115,10 +80,10 @@ beforeEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.1 message identity and the streaming merge
+// message identity and the streaming merge
 // ---------------------------------------------------------------------------
 
-describe("message identity (§5.1)", () => {
+describe("message identity", () => {
 
   it("falls back to the turn id, then the event id", async () => {
     const a = harness();
@@ -151,7 +116,7 @@ describe("message identity (§5.1)", () => {
     await ingestion.ingest(
       runtimeEvent("content.delta", { streamKind: "reasoning_text", delta: "raw" }, turn)
     );
-    await ingestion.flushTurn("t1", "turn-1");
+    await ingestion.flushThread("t1");
     const ids = [...new Set(messageTexts(sink).map((m) => m.id))];
     // Reasoning never resets the segment index on a new base key: summary ->
     // raw -> summary must not reuse the id of the first, finished block.
@@ -180,10 +145,10 @@ describe("message identity (§5.1)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.6 batching
+// batching
 // ---------------------------------------------------------------------------
 
-describe("batching (§5.6, 250 ms / 8 KB)", () => {
+describe("batching (250 ms / 8 KB)", () => {
   it("holds a partial line until the 250 ms window expires", async () => {
     const { ingestion, sink, advanceTime } = harness();
     const turn = { turnId: "turn-1", itemId: "item-1" };
@@ -274,6 +239,70 @@ describe("batching (§5.6, 250 ms / 8 KB)", () => {
     ]);
   });
 
+  it("text delivered before any timer flush keeps the stamp of its first delta", async () => {
+    const { ingestion, sink } = harness();
+    const at = (second: string, itemId: string) => ({
+      turnId: "turn-1",
+      itemId,
+      createdAt: `2026-09-21T10:00:${second}.000Z`
+    });
+    // An open fence is held until its item completes; the paragraph is delivered by its second delta.
+    for (const [streamKind, delta, overrides] of [
+      ["reasoning_text", "```\ncode\n", at("00", "fence")],
+      ["command_output", "one line\n", at("01", "call")]
+    ] as const) {
+      await ingestion.ingest(runtimeEvent("content.delta", { streamKind, delta }, overrides));
+    }
+    await ingestion.ingest(
+      runtimeEvent("item.completed", { itemType: "command_execution", status: "completed" }, at("08", "call"))
+    );
+    await ingestion.ingest(
+      runtimeEvent("item.completed", { itemType: "reasoning", status: "completed" }, at("09", "fence"))
+    );
+    for (const [delta, second] of [["part", "10"], [" one\n\n", "12"]] as const) {
+      await ingestion.ingest(
+        runtimeEvent("content.delta", { streamKind: "reasoning_text", delta }, at(second, "paragraph"))
+      );
+    }
+    await settle();
+    assert.deepEqual(
+      activityOfKind(sink, "tool.output").map((event) => event.payload.activity.createdAt),
+      ["2026-09-21T10:00:01.000Z"]
+    );
+    assert.deepEqual(
+      sink.messages().filter((event) => event.payload.text !== "").map((event) => event.occurredAt),
+      ["2026-09-21T10:00:00.000Z", "2026-09-21T10:00:10.000Z"]
+    );
+  });
+
+  it("a flush that finds only blank text buffered keeps it for the text that follows", async () => {
+    const { ingestion, sink, advanceTime } = harness();
+    const turn = { turnId: "turn-1", itemId: "item-1" };
+    const say = async (delta: string) => {
+      await ingestion.ingest(runtimeEvent("content.delta", { streamKind: "assistant_text", delta }, turn));
+      advanceTime(250);
+      await settle();
+    };
+    await say("First paragraph.");
+    await say("\n\n");
+    await ingestion.drain();
+    await say("Second");
+    await say(" ");
+    // A subagent's approval delivers what the turn has buffered; the parent's message stays open.
+    await ingestion.ingest(
+      runtimeEvent(
+        "request.opened",
+        { requestType: "command_execution_approval", dismissible: false },
+        { turnId: "turn-1", requestId: "req-1", agentId: "agent-1" }
+      )
+    );
+    await say("paragraph.");
+    assert.equal(
+      sink.messages().map((event) => event.payload.text).join(""),
+      "First paragraph.\n\nSecond paragraph."
+    );
+  });
+
   it("a new reasoning part index inserts the blank line that separates traces", async () => {
     const { ingestion, sink } = harness();
     const turn = { turnId: "turn-1", itemId: "item-1" };
@@ -291,7 +320,7 @@ describe("batching (§5.6, 250 ms / 8 KB)", () => {
         turn
       )
     );
-    await ingestion.flushTurn("t1", "turn-1");
+    await ingestion.flushThread("t1");
     assert.equal(
       messageTexts(sink)
         .map((m) => m.text)
@@ -300,7 +329,7 @@ describe("batching (§5.6, 250 ms / 8 KB)", () => {
     );
   });
 
-  it("command output deltas are buffered per item id (§5.6)", async () => {
+  it("command output deltas are buffered per item id", async () => {
     const { ingestion, sink, advanceTime } = harness();
     const turn = { turnId: "turn-1" };
     await ingestion.ingest(
@@ -329,10 +358,10 @@ describe("batching (§5.6, 250 ms / 8 KB)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.6 mandatory flush points
+// mandatory flush points
 // ---------------------------------------------------------------------------
 
-describe("mandatory flush points (§5.6)", () => {
+describe("mandatory flush points", () => {
   it("request.opened flushes AND finalises before the approval row is appended", async () => {
     const { ingestion, sink } = harness();
     const turn = { turnId: "turn-1", itemId: "item-1" };
@@ -476,6 +505,59 @@ describe("mandatory flush points (§5.6)", () => {
     ]);
   });
 
+  for (const [itemType, streamKind, role] of [
+    ["assistant_message", "assistant_text", "assistant"],
+    ["reasoning", "reasoning_text", "reasoning"]
+  ] as const) {
+    it(`a ${itemType} that streamed only blank text takes its completion's text`, async () => {
+      for (const ids of [{ turnId: "turn-1", itemId: "item-1" }, { itemId: "item-1" }]) {
+        const { ingestion, sink } = harness();
+        await ingestion.ingest(runtimeEvent("content.delta", { streamKind, delta: "\n" }, ids));
+        await ingestion.drain();
+        await ingestion.ingest(runtimeEvent("item.completed", { itemType, detail: "The whole text." }, ids));
+        await ingestion.drain();
+        assert.deepEqual(
+          sink.messages().map(({ payload }) => [payload.role, payload.text, payload.streaming]),
+          [
+            [role, "The whole text.", true],
+            [role, "", false]
+          ]
+        );
+      }
+    });
+
+    it(`a ${itemType} split by a prompt does not repeat its text for a blank remainder`, async () => {
+      const { ingestion, sink } = harness();
+      const turn = { turnId: "turn-1", itemId: "item-1" };
+      await ingestion.ingest(runtimeEvent("content.delta", { streamKind, delta: "The whole text." }, turn));
+      await ingestion.ingest(
+        runtimeEvent(
+          "request.opened",
+          { requestType: "command_execution_approval", dismissible: false },
+          { turnId: "turn-1", requestId: "req-1" }
+        )
+      );
+      await ingestion.ingest(runtimeEvent("content.delta", { streamKind, delta: "\n" }, turn));
+      await ingestion.ingest(runtimeEvent("item.completed", { itemType, detail: "The whole text.\n" }, turn));
+      await ingestion.drain();
+      assert.equal(sink.messages().map((event) => event.payload.text).join(""), "The whole text.");
+    });
+  }
+
+  it("a turnless reasoning summary that stayed blank does not repeat the raw trace", async () => {
+    const { ingestion, sink } = harness();
+    const item = { itemId: "item-1" };
+    const say = (streamKind: "reasoning_text" | "reasoning_summary_text", delta: string) =>
+      ingestion.ingest(runtimeEvent("content.delta", { streamKind, delta }, item));
+    await say("reasoning_summary_text", "\n");
+    await say("reasoning_text", "The whole text.");
+    await ingestion.ingest(
+      runtimeEvent("item.completed", { itemType: "reasoning", detail: "The whole text." }, item)
+    );
+    await ingestion.drain();
+    assert.equal(sink.messages().map((event) => event.payload.text).join(""), "The whole text.");
+  });
+
   it("a tool item.started closes the active reasoning segment", async () => {
     const { ingestion, sink } = harness();
     const turn = { turnId: "turn-1", itemId: "item-1" };
@@ -501,7 +583,7 @@ describe("mandatory flush points (§5.6)", () => {
         { turnId: "turn-1", itemId: "item-2" }
       )
     );
-    await ingestion.flushTurn("t1", "turn-1");
+    await ingestion.flushThread("t1");
     assert.equal(messageTexts(sink).at(-1)?.id, "reasoning:raw:item-2:segment:1");
   });
 
@@ -512,7 +594,7 @@ describe("mandatory flush points (§5.6)", () => {
       runtimeEvent("content.delta", { streamKind: "reasoning_text", delta: "pondering" }, turn)
     );
     await ingestion.ingest(
-      // `review_entered` is classified and then dropped (§2/§4.2); it produces
+      // `review_entered` is classified and then dropped; it produces
       // no row, so it must not break a thinking block either.
       runtimeEvent("item.started", { itemType: "review_entered" }, {
         turnId: "turn-1",
@@ -523,7 +605,7 @@ describe("mandatory flush points (§5.6)", () => {
     await ingestion.ingest(
       runtimeEvent("content.delta", { streamKind: "reasoning_text", delta: " more" }, turn)
     );
-    await ingestion.flushTurn("t1", "turn-1");
+    await ingestion.flushThread("t1");
     assert.equal(
       messageTexts(sink)
         .map((m) => m.text)
@@ -573,10 +655,10 @@ describe("mandatory flush points (§5.6)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.6 coalescing
+// coalescing
 // ---------------------------------------------------------------------------
 
-describe("item.updated coalescing (§5.6, 50 ms window)", () => {
+describe("item.updated coalescing (50 ms window)", () => {
   function update(itemId: string, turnId: string, detail: string) {
     return runtimeEvent(
       "item.updated",
@@ -659,17 +741,17 @@ describe("item.updated coalescing (§5.6, 50 ms window)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.6 slimming, §5.1 title, §3.1 liveness, §10 robustness
+// slimming, title, liveness, robustness
 // ---------------------------------------------------------------------------
 
-describe("the §7.3 badge fields (reasoningKind / messageKind)", () => {
+describe("the badge fields (reasoningKind / messageKind)", () => {
   it("reasoning_text -> reasoningKind text", async () => {
     const { ingestion, sink } = harness();
     const turn = { turnId: "turn-1", itemId: "item-1" };
     await ingestion.ingest(
       runtimeEvent("content.delta", { streamKind: "reasoning_text", delta: "thinking" }, turn)
     );
-    await ingestion.flushTurn("t1", "turn-1");
+    await ingestion.flushThread("t1");
     const rows = sink.messages();
     assert.ok(rows.length >= 2, "a delta and a completion");
     for (const row of rows) {
@@ -723,6 +805,27 @@ describe("the §7.3 badge fields (reasoningKind / messageKind)", () => {
     }
   });
 
+  it("a settled turn, or a completed item of no turn, forgets the remembered phases", async () => {
+    const { ingestion, sink } = harness();
+    const item = { itemType: "assistant_message", ...codexPhase("commentary") } as const;
+    const inTurn = { turnId: "turn-1", itemId: "item-1" };
+    const turnless = { itemId: "item-2" };
+    await ingestion.ingest(runtimeEvent("item.started", item, inTurn));
+    await ingestion.ingest(runtimeEvent("turn.completed", { state: "completed" }, { turnId: "turn-1" }));
+    await ingestion.ingest(runtimeEvent("item.started", item, turnless));
+    await ingestion.ingest(runtimeEvent("item.completed", item, turnless));
+    for (const origin of [{ ...inTurn, turnId: "turn-2" }, turnless]) {
+      await ingestion.ingest(
+        runtimeEvent("content.delta", { streamKind: "assistant_text", delta: "fresh" }, origin)
+      );
+    }
+    await ingestion.drain();
+    assert.deepEqual(
+      sink.messages().map((row) => [row.payload.messageId, row.payload.messageKind]),
+      [["assistant:item-1", "answer"], ["assistant:item-2", "answer"]]
+    );
+  });
+
   it("a dead session forgets the remembered phases", async () => {
     const { ingestion, sink } = harness();
     await ingestion.ingest(
@@ -742,7 +845,7 @@ describe("the §7.3 badge fields (reasoningKind / messageKind)", () => {
         itemId: "item-1"
       })
     );
-    await ingestion.flushTurn("t1", "turn-2");
+    await ingestion.flushThread("t1");
     assert.equal(
       sink.messages().find((row) => row.payload.text === "fresh")?.payload.messageKind,
       "answer"
@@ -750,7 +853,7 @@ describe("the §7.3 badge fields (reasoningKind / messageKind)", () => {
   });
 });
 
-describe("account events are provider-snapshot facts (§5.1)", () => {
+describe("account events are provider-snapshot facts", () => {
   it("writes nothing to the thread and hands them to the host instead", async () => {
     const routed: string[] = [];
     const { ingestion, sink } = harness({
@@ -785,17 +888,9 @@ describe("account events are provider-snapshot facts (§5.1)", () => {
   });
 });
 
-describe("integration with W2's real slimmer (§5.6)", () => {
+describe("integration with the store's real slimmer", () => {
   it("a tool.updated row reaches the log slimmed, the completion in full", async () => {
-    const clock = new FakeClock();
-      const sink = new RecordingSink();
-    // No `slim` override: this is the shipped default, `slimActivityPayload`.
-    const ingestion = createIngestion({
-      sink: sink.sink,
-      liveness: new RecordingLiveness(),
-      clock,
-      idGen: counterIdGen(),
-    });
+    const { ingestion, sink } = harness();
     const item = { turnId: "turn-1", itemId: "call-1" };
     const data = {
       item: {
@@ -837,7 +932,7 @@ describe("integration with W2's real slimmer (§5.6)", () => {
   });
 });
 
-describe("the provider title rule (§5.1)", () => {
+describe("the provider title rule", () => {
   it("retitles an auto-generated thread", async () => {
     const { ingestion, sink } = harness();
     await ingestion.ingest(runtimeEvent("thread.metadata.updated", { name: "Fix the parser" }));
@@ -862,32 +957,32 @@ describe("the provider title rule (§5.1)", () => {
   });
 });
 
-describe("background liveness is fed on every task transition (§3.1)", () => {
+describe("background liveness is fed on every task transition", () => {
   it("tracks live work until completion or session exit", async () => {
     const liveness = createLivenessRegistry();
     const { ingestion } = harness({ liveness });
     await ingestion.ingest(
       runtimeEvent("task.started", { taskId: "task-1", taskType: "subagent" })
     );
-    assert.equal(liveness.liveAgentCount("t1"), 1);
+    assert.equal(liveness.liveness("t1"), "working");
     await ingestion.ingest(runtimeEvent("task.updated", { taskId: "task-1", status: "idle" }));
-    assert.equal(liveness.liveAgentCount("t1"), 0);
+    assert.equal(liveness.liveness("t1"), null);
     await ingestion.ingest(
       runtimeEvent("task.progress", { taskId: "task-1", taskType: "subagent", description: "working", status: "running" })
     );
-    assert.equal(liveness.liveAgentCount("t1"), 1);
+    assert.equal(liveness.liveness("t1"), "working");
     await ingestion.ingest(
       runtimeEvent("task.completed", { taskId: "task-1", status: "completed" })
     );
-    assert.equal(liveness.liveAgentCount("t1"), 0);
+    assert.equal(liveness.liveness("t1"), null);
     await ingestion.ingest(
       runtimeEvent("task.started", { taskId: "task-2", taskType: "subagent" })
     );
-    assert.equal(liveness.liveAgentCount("t1"), 1);
+    assert.equal(liveness.liveness("t1"), "working");
     await ingestion.ingest(
       runtimeEvent("session.exited", { recoverable: false, exitKind: "graceful" })
     );
-    assert.equal(liveness.liveAgentCount("t1"), 0);
+    assert.equal(liveness.liveness("t1"), null);
   });
 
   it("remembers a task description so the completion row is titled", async () => {
@@ -907,7 +1002,7 @@ describe("background liveness is fed on every task transition (§3.1)", () => {
   });
 });
 
-describe("session status (§5.1)", () => {
+describe("session status", () => {
   it("dedupes an unchanged status, so Claude's 3-per-turn status frames write one row", async () => {
     const { ingestion, sink } = harness();
     for (let i = 0; i < 3; i += 1) {
@@ -965,7 +1060,7 @@ describe("session status (§5.1)", () => {
     assert.equal(session.activeTurnId, "turn-restored");
   });
 
-  it("after seeding, ingestion's own memory wins over a head W1 has not applied yet", async () => {
+  it("after seeding, ingestion's own memory wins over a head the orchestrator has not applied yet", async () => {
     // The head is written FROM these events. Re-reading a stale one per event
     // would map the next session frame to `ready` and drop the active turn.
     const { ingestion, sink } = harness({
@@ -979,7 +1074,7 @@ describe("session status (§5.1)", () => {
   });
 });
 
-describe("proposals (§5.1 plan buffer)", () => {
+describe("proposals (plan buffer)", () => {
   it("buffers turn.proposed deltas onto one stable row and completes it", async () => {
     const { ingestion, sink } = harness();
     const turn = { turnId: "turn-1" };
@@ -1052,7 +1147,7 @@ describe("proposals (§5.1 plan buffer)", () => {
   });
 });
 
-describe("the placeholder checkpoint (§5.4)", () => {
+describe("the placeholder checkpoint", () => {
   it("emits thread.turn-diff-completed when the host resolves a turn count", async () => {
     const { ingestion, sink } = harness({
       placeholderCheckpoint: () => ({ turnCount: 4 })
@@ -1083,13 +1178,11 @@ describe("the placeholder checkpoint (§5.4)", () => {
   });
 });
 
-describe("fix-wave regressions", () => {
-  it("R5 #3: the placeholder checkpoint never synthesises an assistantMessageId", async () => {
+describe("regressions", () => {
+  it("the placeholder checkpoint never synthesises an assistantMessageId", async () => {
     const { ingestion, sink } = harness({ placeholderCheckpoint: () => ({ turnCount: 4 }) });
     // The `itemId` on a turn.diff.updated frame names the DIFF item, so
-    // `assistant:<itemId>` used to name a message that never exists — and the
-    // fold's `?? turn.assistantMessageId` then made the phantom permanent,
-    // because `stampAssistantMessage` only ever fills a null.
+    // `assistant:<itemId>` would name a message that never exists.
     await ingestion.ingest(
       runtimeEvent("turn.diff.updated", { unifiedDiff: "d" }, {
         turnId: "turn-1",
@@ -1103,7 +1196,7 @@ describe("fix-wave regressions", () => {
     );
   });
 
-  it("R5 #3: it DOES carry the turn's real anchor when one is open", async () => {
+  it("it DOES carry the turn's real anchor when one is open", async () => {
     const { ingestion, sink } = harness({ placeholderCheckpoint: () => ({ turnCount: 4 }) });
     await ingestion.ingest(
       runtimeEvent("content.delta", { streamKind: "assistant_text", delta: "hi" }, {
@@ -1124,9 +1217,9 @@ describe("fix-wave regressions", () => {
     );
   });
 
-  it("R5 #7: reasoning with NO turn id is buffered, not silently discarded", async () => {
+  it("reasoning with NO turn id is buffered, not silently discarded", async () => {
     const { ingestion, sink } = harness();
-    // grok streams reasoning before `turn.started`; T3 drops it, §5.1 does not.
+    // grok streams reasoning before `turn.started`; T3 drops it, this host does not.
     await ingestion.ingest(
       runtimeEvent(
         "content.delta",
@@ -1143,7 +1236,7 @@ describe("fix-wave regressions", () => {
     assert.equal(sink.messages()[0]?.payload.reasoningKind, "summary");
   });
 
-  it("R5 #8: a proposal streamed by a subagent keeps its agentId", async () => {
+  it("a proposal streamed by a subagent keeps its agentId", async () => {
     const { ingestion, sink } = harness();
     await ingestion.ingest(
       runtimeEvent("turn.proposed.delta", { delta: "# Plan\n" }, {
@@ -1165,7 +1258,7 @@ describe("fix-wave regressions", () => {
     }
   });
 
-  it("R5 #9: both output streams of ONE item share one buffer and one row", async () => {
+  it("both output streams of ONE item share one buffer and one row", async () => {
     const { ingestion, sink, advanceTime } = harness();
     const item = { turnId: "turn-1", itemId: "call-1" };
     await ingestion.ingest(
@@ -1181,7 +1274,7 @@ describe("fix-wave regressions", () => {
     assert.equal((rows[0]!.payload.activity.payload as { delta: string }).delta, "ab");
   });
 
-  it("R5 #17: every event is stamped with the thread's adapterKey", async () => {
+  it("every event is stamped with the thread's adapterKey", async () => {
     const { ingestion, sink } = harness({ threadContext: () => ({ adapter: "codex" }) });
     await ingestion.ingest(runtimeEvent("runtime.warning", { message: "hi" }));
     await ingestion.drain();
@@ -1194,7 +1287,7 @@ describe("fix-wave regressions", () => {
     await ingestion.ingest(
       runtimeEvent("task.started", { taskId: "task-1", taskType: "subagent" })
     );
-    assert.equal(liveness.liveAgentCount("t1"), 1);
+    assert.equal(liveness.liveness("t1"), "working");
     await ingestion.ingest(
       runtimeEvent("content.delta", { streamKind: "assistant_text", delta: "x" }, {
         turnId: "turn-1",
@@ -1202,7 +1295,7 @@ describe("fix-wave regressions", () => {
       })
     );
     await ingestion.forget("t1");
-    assert.equal(liveness.liveAgentCount("t1"), 0);
+    assert.equal(liveness.liveness("t1"), null);
     sink.reset();
     // The buffered text is DROPPED, not flushed: the thread's log is gone.
     await ingestion.drain();
@@ -1211,7 +1304,7 @@ describe("fix-wave regressions", () => {
     await ingestion.forget("never-seen");
   });
 
-  it("Q1 #9: a settled turn releases `projected`, so a later bare completion is inert", async () => {
+  it("a settled turn releases `projected`, so a later bare completion is inert", async () => {
     const { ingestion, sink } = harness();
     const item = { itemId: "item-1" };
     await ingestion.ingest(
@@ -1225,10 +1318,9 @@ describe("fix-wave regressions", () => {
     );
     await ingestion.drain();
     sink.reset();
-    // A provider that re-uses the item id in a LATER turn and completes it
-    // with no text: `projected` used to still hold `assistant:item-1` from
-    // turn one, so `streamed` read true and a ghost empty assistant bubble was
-    // written. It must now be recognised as "nothing to complete".
+    // A provider may re-use the item id in a LATER turn and complete it with
+    // no text: were `projected` still holding it, a ghost empty bubble would
+    // be written.
     await ingestion.ingest(
       runtimeEvent("item.completed", { itemType: "assistant_message" }, {
         ...item,
@@ -1240,7 +1332,7 @@ describe("fix-wave regressions", () => {
   });
 });
 
-describe("robustness (§10: never throws on a provider event)", () => {
+describe("robustness (never throws on a provider event)", () => {
   it("a malformed payload becomes a runtime.warning activity, not a throw", async () => {
     const { ingestion, sink } = harness();
     const broken = {
@@ -1266,14 +1358,10 @@ describe("robustness (§10: never throws on a provider event)", () => {
 
   it("a failing sink never escapes ingest", async () => {
     const warnings: string[] = [];
-    const clock = new FakeClock();
-      const ingestion = createIngestion({
+    const { ingestion } = harness({
       sink: async () => {
         throw new Error("disk full");
       },
-      liveness: new RecordingLiveness(),
-      clock,
-      idGen: counterIdGen(),
       logger: { warn: (m) => warnings.push(m) }
     });
     await ingestion.ingest(
@@ -1291,7 +1379,6 @@ describe("robustness (§10: never throws on a provider event)", () => {
           throw new Error("registry exploded");
         },
         liveness: () => null,
-        liveAgentCount: () => 0,
         liveTasks: () => [],
         setProbe: () => undefined,
         clear: () => undefined
@@ -1352,22 +1439,20 @@ describe("tool output at item completion", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.1 — a subagent's message segments are its own
+// a subagent's message segments are its own
 // ---------------------------------------------------------------------------
 
-describe("agent-owned message segments (§5.1, §7.6)", () => {
+describe("agent-owned message segments", () => {
   /** The runtime sequence one nested Claude `assistant` frame produces. */
   async function nestedBlock(
     ingestion: ReturnType<typeof createIngestion>,
     input: {
       itemType: "assistant_message" | "reasoning";
       streamKind: "assistant_text" | "reasoning_summary_text";
-      itemId: string;
       text: string;
-      agentId: string;
-    }
+    },
+    envelope: { turnId?: string; itemId: string; agentId: string }
   ): Promise<void> {
-    const envelope = { turnId: "turn-1", itemId: input.itemId, agentId: input.agentId };
     await ingestion.ingest(
       runtimeEvent("item.started", { itemType: input.itemType, status: "inProgress" }, envelope)
     );
@@ -1392,20 +1477,16 @@ describe("agent-owned message segments (§5.1, §7.6)", () => {
     );
     // Its subagent reports — thinking first, then prose. Both are complete
     // blocks forwarded on the parent's stream.
-    await nestedBlock(ingestion, {
-      itemType: "reasoning",
-      streamKind: "reasoning_summary_text",
-      itemId: "a-reason",
-      text: "Agent thinking",
-      agentId: "task-1"
-    });
-    await nestedBlock(ingestion, {
-      itemType: "assistant_message",
-      streamKind: "assistant_text",
-      itemId: "a-msg",
-      text: "Agent says",
-      agentId: "task-1"
-    });
+    await nestedBlock(
+      ingestion,
+      { itemType: "reasoning", streamKind: "reasoning_summary_text", text: "Agent thinking" },
+      { turnId: "turn-1", itemId: "a-reason", agentId: "task-1" }
+    );
+    await nestedBlock(
+      ingestion,
+      { itemType: "assistant_message", streamKind: "assistant_text", text: "Agent says" },
+      { turnId: "turn-1", itemId: "a-msg", agentId: "task-1" }
+    );
     // The parent picks its own thinking back up: the agent must not have
     // ended the block ("visible text ends the thinking block" is the
     // PARENT's rule about the parent's own text).
@@ -1528,45 +1609,21 @@ describe("agent-owned message segments (§5.1, §7.6)", () => {
     assert.equal(closes.length, 1, "no agent row is left streaming after its turn ended");
   });
 
-  /**
-   * A background subagent reports between parent turns (Claude CLI 2.1.280
-   * runs agents in the background by default): its nested blocks arrive with
-   * NO turn. No turn end will ever close them, so each must settle on its own
-   * completion — one live thread held 5 479 of them still "Thinking".
-   */
-  async function turnlessNestedBlock(
-    ingestion: ReturnType<typeof createIngestion>,
-    input: {
-      itemType: "assistant_message" | "reasoning";
-      streamKind: "assistant_text" | "reasoning_summary_text";
-      itemId: string;
-      text: string;
-    }
-  ): Promise<void> {
-    const envelope = { itemId: input.itemId, agentId: "task-1" };
-    await ingestion.ingest(
-      runtimeEvent("item.started", { itemType: input.itemType, status: "inProgress" }, envelope)
-    );
-    await ingestion.ingest(
-      runtimeEvent("content.delta", { streamKind: input.streamKind, delta: input.text }, envelope)
-    );
-    await ingestion.ingest(
-      runtimeEvent("item.completed", { itemType: input.itemType, status: "completed" }, envelope)
-    );
-  }
-
+  // A background subagent reports between parent turns (Claude CLI 2.1.280
+  // runs agents in the background by default): its nested blocks arrive with
+  // NO turn. No turn end will ever close them, so each must settle on its own
+  // completion, or it stays "Thinking" for good.
   for (const [itemType, streamKind, messageId] of [
     ["assistant_message", "assistant_text", "assistant:agent:task-1:a-msg"],
     ["reasoning", "reasoning_summary_text", "reasoning:summary:agent:task-1:a-msg"]
   ] as const) {
     it(`a turnless agent ${itemType} settles on its own item.completed`, async () => {
       const { ingestion, sink } = harness();
-      await turnlessNestedBlock(ingestion, {
-        itemType,
-        streamKind,
-        itemId: "a-msg",
-        text: "Surveyed the packages"
-      });
+      await nestedBlock(
+        ingestion,
+        { itemType, streamKind, text: "Surveyed the packages" },
+        { itemId: "a-msg", agentId: "task-1" }
+      );
       await settle();
       assert.deepEqual(
         sink.messages().map((event) => [

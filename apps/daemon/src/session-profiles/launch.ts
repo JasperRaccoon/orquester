@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — the launch side (spec 2026-10-18 §6, §7 "One seam"): what a chat launch adds
+ * Agent Profiles — the launch side: what a chat launch adds
  * to its account's launch environment once its profile is prepared.
  *
  * - {@link profileLaunchContributors}: ONE contributor per agent, keyed by agent, each turning
@@ -13,9 +13,6 @@
  * - {@link createProfileLaunchResolver}: `ensureReady` → manifest section → contributor, for
  *   `AgentChatService`. Throws `SessionProfileError` (`PROFILE_NOT_FOUND`, `PROFILE_NOT_READY`,
  *   `PROFILE_UNSUPPORTED_AGENT`); never answers Global for a profile it could not apply.
- * - `PreparedDirLeases` (the lifecycle's, re-exported): what its GC asks before it deletes a
- *   prepared version — implemented by `AgentChatService.profileLeases()` over the agent host's
- *   `GET /profiles/leases`.
  *
  * Never log a contribution: an env value may be a secret (a profile MCP server's token is not,
  * but a contributor is free to pass one through).
@@ -33,21 +30,16 @@ import { codexProfileLaunchContribution } from "./contributions/codex.ts";
 
 /** What one agent's contributor is given. */
 export interface ProfileLaunchContext<A extends SessionProfileAgentId = SessionProfileAgentId> {
-  agent: A;
   /** The prepared version the launch uses (`ensureReady`'s answer). */
   profile: HostThreadProfile;
   /** Its `manifest.json`'s `agentSection` (`manifest/<agent>.ts`), already validated. */
   manifestSection: PreparedSectionFor<A>;
-  /** The managed account the chat runs under; `null` for the System identity. */
-  accountId: string | null;
   /**
    * The account's home as the agent reads it: the launch env's home variable
    * (`ACCOUNT_HOME_ENV_VAR`), else the resolver's `accountHome` (the System home). `null` when
    * neither names one.
    */
   accountHome: string | null;
-  /** The chat's project root ("" when it has none). */
-  projectPath: string;
   /** The account's launch env (registry entry env + `resolveExtraEnv`), BEFORE the contribution. */
   launchEnv: Readonly<Record<string, string>>;
 }
@@ -59,7 +51,7 @@ export interface ProfileLaunchContribution {
   /** Removed from the child's env after everything else is layered (and from `env` here). */
   unsetEnv?: string[];
   /**
-   * The thread's `homePath` (the resume identity's home, spec §7). Absent: whatever the agent's
+   * The thread's `homePath` (the resume identity's home). Absent: whatever the agent's
    * home variable names after `env` is applied — so a contributor that points `CODEX_HOME` at the
    * prepared home moves `homePath` with it.
    */
@@ -125,7 +117,6 @@ export interface ProfileLaunchRequest {
   agent: string;
   /** The managed account id, or "" for the System identity. */
   accountId: string;
-  projectPath: string;
   /** The account's launch fields, before the contribution. */
   base: ChatLaunchFields;
 }
@@ -172,12 +163,9 @@ export function createProfileLaunchResolver(options: ProfileLaunchResolverOption
     try {
       const contribute = profileLaunchContributors[agent] as ProfileLaunchContributor<typeof agent>;
       contribution = await contribute({
-        agent,
         profile,
         manifestSection,
-        accountId,
         accountHome,
-        projectPath: request.projectPath,
         launchEnv: { ...request.base.launchEnv }
       });
     } catch (error) {
@@ -190,10 +178,7 @@ export function createProfileLaunchResolver(options: ProfileLaunchResolverOption
   };
 }
 
-/** The lifecycle's lease source (`lifecycle.ts`); `AgentChatService.profileLeases()` implements it. */
-export type { PreparedDirLeases } from "./lifecycle.ts";
-
-/** The user-facing notice of a deleted profile's fallback (spec §5.6). */
+/** The user-facing notice of a deleted profile's fallback. */
 export function deletedProfileNotice(name: string | undefined): string {
   return name
     ? `Agent Profile "${name}" was deleted; this chat now uses Global.`
@@ -202,7 +187,7 @@ export function deletedProfileNotice(name: string | undefined): string {
 
 /**
  * Follows which profiles exist now ({@link liveIds}): what workflow validation checks an agent
- * block's `profileId` against (§5.5), synchronously.
+ * block's `profileId` against, synchronously.
  */
 export class SessionProfileNames {
   /** Created or changed since tracking began (live unless deleted after). */

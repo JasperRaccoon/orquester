@@ -9,7 +9,7 @@
 
 import type { DeviceActionEntry, DeviceScreen } from "@orquester/api";
 
-export type ScreenOrientation = "portrait" | "portrait_upside_down" | "landscape_left" | "landscape_right";
+import type { DeviceOrientation } from "./stream/types.ts";
 
 export interface NormalizedPoint {
   x: number;
@@ -22,17 +22,17 @@ export type OverlayMark =
   | { kind: "text"; id: string; at: NormalizedPoint | null; text: string; failed: boolean }
   | { kind: "key"; id: string; label: string; failed: boolean };
 
-/** How long a mark stays (spec §10.1). */
+/** How long a mark stays. */
 export const OVERLAY_MARK_MS = 1200;
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
-function isLandscape(orientation: ScreenOrientation): boolean {
+function isLandscape(orientation: DeviceOrientation): boolean {
   return orientation === "landscape_left" || orientation === "landscape_right";
 }
 
 /** The screen's size in points in `orientation`, or null when unknown. */
-function orientedScreen(screen: Pick<DeviceScreen, "width" | "height"> | undefined, orientation: ScreenOrientation): { width: number; height: number } | null {
+function orientedScreen(screen: Pick<DeviceScreen, "width" | "height"> | undefined, orientation: DeviceOrientation): { width: number; height: number } | null {
   if (!screen || !(screen.width > 0) || !(screen.height > 0)) return null;
   const short = Math.min(screen.width, screen.height);
   const long = Math.max(screen.width, screen.height);
@@ -40,7 +40,7 @@ function orientedScreen(screen: Pick<DeviceScreen, "width" | "height"> | undefin
 }
 
 /** A point in points → 0..1 over the screen as seen; null without a screen size. */
-function normalizePoint(point: { x: number; y: number } | undefined, screen: Pick<DeviceScreen, "width" | "height"> | undefined, orientation: ScreenOrientation): NormalizedPoint | null {
+function normalizePoint(point: { x: number; y: number } | undefined, screen: Pick<DeviceScreen, "width" | "height"> | undefined, orientation: DeviceOrientation): NormalizedPoint | null {
   const size = orientedScreen(screen, orientation);
   if (!point || !size || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
   return { x: clamp(point.x / size.width), y: clamp(point.y / size.height) };
@@ -90,14 +90,13 @@ function keyLabel(summary: string): string {
   return summary.replace(/^pressed\s+/i, "") || "Key";
 }
 
-/** The text a typing row typed: its quoted part, else its summary. */
-function typedText(summary: string): string {
-  const quoted = /[“"](.+)[”"]/.exec(summary);
-  return (quoted ? quoted[1]! : summary).slice(0, 120);
+/** What a typing row says ("Filled “Search” with 5 characters"): the log keeps the text itself out. */
+function typingText(summary: string): string {
+  return summary.replace(/@e\d+ /, "").slice(0, 120);
 }
 
 /** The mark an agent's action draws, or null (reads, app launches, and the user's own input). */
-export function overlayMarkOf(entry: DeviceActionEntry, screen: Pick<DeviceScreen, "width" | "height"> | undefined, orientation: ScreenOrientation): OverlayMark | null {
+export function overlayMarkOf(entry: DeviceActionEntry, screen: Pick<DeviceScreen, "width" | "height"> | undefined, orientation: DeviceOrientation): OverlayMark | null {
   if (entry.actor !== "agent") return null;
   const failed = !entry.ok;
   switch (entry.kind) {
@@ -121,18 +120,10 @@ export function overlayMarkOf(entry: DeviceActionEntry, screen: Pick<DeviceScree
     }
     case "fill":
     case "type":
-      return { kind: "text", id: entry.id, at: normalizePoint(entry.point, screen, orientation), text: typedText(entry.summary), failed };
+      return { kind: "text", id: entry.id, at: normalizePoint(entry.point, screen, orientation), text: typingText(entry.summary), failed };
     case "press":
       return { kind: "key", id: entry.id, label: keyLabel(entry.summary), failed };
     default:
       return null;
   }
-}
-
-/**
- * The rows that arrived since the overlay last looked (`seen` ids), oldest first: only actions that
- * happen while the device is on screen animate, never the history a load brings.
- */
-export function newOverlayEntries(entries: readonly DeviceActionEntry[], seen: ReadonlySet<string>): DeviceActionEntry[] {
-  return entries.filter((entry) => !seen.has(entry.id));
 }

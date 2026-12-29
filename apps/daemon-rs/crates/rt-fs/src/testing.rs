@@ -2,6 +2,7 @@
 use crate::fs::{MkdirOptions, RmOptions, sync};
 use crate::{os, path};
 use rt_core::{Error, LocalBoxFuture, Result};
+use rt_js::json::{self, Value};
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::os::fd::RawFd;
@@ -28,6 +29,19 @@ pub fn fixture_bytes(relative: &str) -> Vec<u8> {
     sync::read_file(&fixture_path(relative)).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// `JSON.parse(readFileSync(file, "utf8"))`.
+#[track_caller]
+pub fn read_json(file: &str) -> Value {
+    sync::read_file_to_string(file).and_then(|text| json::parse(&text)).unwrap_or_else(|e| panic!("{file}: {e}"))
+}
+
+/// Writes a test's file, its directories made.
+#[track_caller]
+pub fn write(path: &str, data: impl AsRef<[u8]>) {
+    let made = sync::mkdir(&path::dirname(path), MkdirOptions::RECURSIVE).and_then(|_| sync::write_file(path, data));
+    made.unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// A directory of the test's own, removed with everything in it when dropped. It derefs to its path.
 #[derive(Debug)]
 pub struct TempDir(String);
@@ -49,8 +63,7 @@ impl TempDir {
     #[track_caller]
     pub fn write(&self, relative: &str, data: impl AsRef<[u8]>) -> String {
         let file = self.join(relative);
-        let made = sync::mkdir(&path::dirname(&file), MkdirOptions::RECURSIVE).and_then(|_| sync::write_file(&file, data));
-        made.unwrap_or_else(|e| panic!("{e}"));
+        write(&file, data);
         file
     }
 }
@@ -204,12 +217,25 @@ pub(crate) fn file_read(path: &str, bytes: usize) {
         f(path, bytes);
     }
 }
+#[cfg(not(target_os = "macos"))]
+fn path_of(fd: RawFd) -> Option<String> {
+    let path = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+#[cfg(target_os = "macos")]
+fn path_of(fd: RawFd) -> Option<String> {
+    let mut path = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes at most PATH_MAX bytes, a NUL at their end.
+    let done = unsafe { libc::fcntl(fd, libc::F_GETPATH, path.as_mut_ptr()) };
+    let path = std::ffi::CStr::from_bytes_until_nul(&path).ok().filter(|_| done != -1)?;
+    Some(path.to_string_lossy().into_owned())
+}
 /// [`file_read`] of an open file.
 pub(crate) fn handle_read(fd: RawFd, bytes: usize) {
     if ON_FILE_READ.with_borrow(Option::is_some)
-        && let Ok(path) = std::fs::read_link(format!("/proc/self/fd/{fd}"))
+        && let Some(path) = path_of(fd)
     {
-        file_read(&path.to_string_lossy(), bytes);
+        file_read(&path, bytes);
     }
 }
 
@@ -321,7 +347,8 @@ mod tests {
     fn reads_are_observed_with_their_path_while_the_guard_lives() {
         rt_core::runtime::run_test(false, async {
             let dir = temp_dir("rt-fs-read-");
-            let path = dir.write("a", "ñandú");
+            // A handle's reads carry the real path, and macOS's own temp directory is behind a link.
+            let path = sync::realpath(&dir.write("a", "ñandú")).unwrap();
             let seen = Rc::new(RefCell::new(vec![]));
             let log = seen.clone();
             let guard = on_file_read(move |path, bytes| log.borrow_mut().push((path.to_owned(), bytes)));

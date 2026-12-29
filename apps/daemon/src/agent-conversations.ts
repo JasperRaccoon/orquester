@@ -12,8 +12,8 @@ import { createReadStream } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { createInterface } from "node:readline";
-import type { AgentConversationHome, AgentConversationSummary } from "@orquester/api";
+import { oneLine, type AgentConversationHome, type AgentConversationSummary } from "@orquester/api";
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 
 /** Max chars of any title/preview we hand back. */
 const MAX_TITLE = 80;
@@ -48,17 +48,17 @@ const READ_CONCURRENCY = 16;
 
 interface AgentConversationOptions {
   /**
-   * `<appdir>/daemon`. Supplying it lets the scan see MANAGED agent homes as
-   * well as the daemon's own HOME — see `agentHomeRoots`.
+   * `<appdir>/daemon`: where the MANAGED agent homes are, scanned as well as
+   * the daemon's own HOME — see `agentHomeRoots`.
    */
-  daemonDir?: string;
+  daemonDir: string;
   /**
-   * The managed account ids the daemon has registered. When given, only their
-   * homes are scanned: a home left behind by a deleted account (a CLI still
+   * The managed account ids the daemon has registered. Only their homes are
+   * scanned: a home left behind by a deleted account (a CLI still
    * running under it re-creates the path) is not an account, and a resume
    * offered under it would name an id the daemon cannot launch.
    */
-  accountIds?: ReadonlySet<string>;
+  accountIds: ReadonlySet<string>;
 }
 
 /**
@@ -67,7 +67,7 @@ interface AgentConversationOptions {
  */
 export async function listAgentConversations(
   projectPath: string,
-  opts: AgentConversationOptions = {}
+  opts: AgentConversationOptions
 ): Promise<AgentConversationSummary[]> {
   const roots = await agentHomeRoots(opts.daemonDir, opts.accountIds);
   const listers: Array<() => Promise<AgentConversationSummary[]>> = [
@@ -148,39 +148,22 @@ function attribution(root: AgentHomeRoot): Pick<AgentConversationSummary, "home"
  * the same set `agent-hooks.ts` installs hooks into. Best-effort throughout:
  * an unreadable dir simply contributes no roots.
  */
-async function agentHomeRoots(
-  daemonDir?: string,
-  accountIds?: ReadonlySet<string>
-): Promise<AgentHomeRoots> {
+async function agentHomeRoots(daemonDir: string, accountIds: ReadonlySet<string>): Promise<AgentHomeRoots> {
   const home = homedir();
   const roots: AgentHomeRoots = {
     claude: [{ dir: process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), home: "system" }],
     codex: [{ dir: process.env.CODEX_HOME || join(home, ".codex"), home: "system" }],
     grok: [{ dir: process.env.GROK_HOME || join(home, ".grok"), home: "system" }]
   };
-  if (!daemonDir) {
-    return roots;
-  }
   const accountsDir = join(daemonDir, "agent-accounts");
-  const families = ["claude", "codex", "grok"] as const;
   await Promise.all(
-    families.map(async (family) => {
+    (["claude", "codex", "grok"] as const).map(async (family) => {
       for (const id of await subdirNames(join(accountsDir, family))) {
-        if (accountIds !== undefined && !accountIds.has(id)) continue;
+        if (!accountIds.has(id)) continue;
         roots[family].push({ dir: join(accountsDir, family, id, "home"), home: "account", accountId: id });
       }
     })
   );
-  for (const family of families) {
-    const seen = new Set<string>();
-    roots[family] = roots[family].filter((root) => {
-      if (seen.has(root.dir)) {
-        return false;
-      }
-      seen.add(root.dir);
-      return true;
-    });
-  }
   return roots;
 }
 
@@ -261,7 +244,10 @@ async function claudeProjectDirs(projectsDir: string, projectPath: string): Prom
   return dirs.filter((_, index) => owned[index]);
 }
 
-/** Whether any transcript in `dir` started in a path the CLI also names `name`. */
+/**
+ * Whether any transcript in `dir` started in a path the CLI also names `name`. A box may record
+ * the path below its own prefix (`C:\orq`, macOS `/private`), so the end of the name decides.
+ */
 async function claudeDirStartedIn(dir: string, name: string): Promise<boolean> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
@@ -269,7 +255,7 @@ async function claudeDirStartedIn(dir: string, name: string): Promise<boolean> {
       continue;
     }
     const cwd = await claudeTranscriptCwd(join(dir, entry.name)).catch(() => undefined);
-    if (cwd !== undefined && claudeDirName(cwd) === name) {
+    if (cwd !== undefined && claudeDirName(cwd).endsWith(name)) {
       return true;
     }
   }
@@ -557,24 +543,25 @@ async function listGrok(projectPath: string, roots: readonly AgentHomeRoot[]): P
 // ---------------------------------------------------------------------------
 
 /**
- * A file's lines, read lazily — abandoning the loop stops the read, which is
- * the point: most transcripts are only inspected for their first line.
+ * A JSONL file's lines, read lazily — abandoning the loop stops the read, which is
+ * the point: most transcripts are only inspected for their first line. Only `\n`
+ * ends one: JSON text may hold U+2028 and U+2029, where `node:readline` breaks too.
  */
 async function* fileLines(path: string): AsyncGenerator<string> {
-  const stream = createReadStream(path, { encoding: "utf8" });
-  const lines = createInterface({ input: stream, crlfDelay: Infinity });
-  try {
-    for await (const line of lines) {
-      yield line;
+  let rest = "";
+  for await (const chunk of createReadStream(path, { encoding: "utf8" }) as AsyncIterable<string>) {
+    const [first = "", ...lines] = chunk.split("\n");
+    rest += first;
+    for (const line of lines) {
+      yield rest;
+      rest = line;
     }
-  } finally {
-    lines.close();
-    stream.destroy();
   }
+  if (rest) yield rest;
 }
 
 /** Runs `run` over `items` with at most `limit` in flight, preserving order. */
-async function mapBounded<T, R>(
+export async function mapBounded<T, R>(
   items: readonly T[],
   limit: number,
   run: (item: T) => Promise<R>
@@ -620,12 +607,6 @@ function parseJson(line: string): Record<string, unknown> | undefined {
   }
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
@@ -640,7 +621,7 @@ function compareDesc(a: string, b: string): number {
 
 /** Collapse whitespace to single spaces and clip to MAX_TITLE chars. */
 function summarize(text: string): string {
-  const collapsed = text.split(/\s+/).filter(Boolean).join(" ");
+  const collapsed = oneLine(text);
   if ([...collapsed].length <= MAX_TITLE) {
     return collapsed;
   }

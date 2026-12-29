@@ -1,23 +1,24 @@
 //! Port of apps/daemon/src/mcp/tools/requests.ts
 //!
-//! Catalog family module `requests` (Provider requests: respond_to_request) (unified MCP design
-//! 2026-10-15 §4 row 17, §4.1, D-21). It answers PROVIDER requests only — the questions and tool approvals in the thread snapshot.
+//! Catalog family module `requests` (Provider requests: respond_to_request).
+//! It answers PROVIDER requests only — the questions and tool approvals in the thread snapshot.
 //! Orquester cards (tool approvals, boundary and secret cards, an older build's toolset cards) have their own ids, are never in
-//! that snapshot, and are answered only on their card route (§7.3, §12.1): an id of one is not found here.
-use super::{fields, object, row, spread, tool_error};
+//! that snapshot, and are answered only on their card route: an id of one is not found here.
+use super::object;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{ApprovalPreviewFieldRow, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatCommandName, ApprovalDecision, AttachmentRef};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, invalid, tool_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_2::mcp::attachments::{ATTACHMENT_INPUT_SCHEMA, AttachmentInput, MAX_ATTACHMENTS, UploadInlineAttachmentsOptions, upload_inline_attachments};
 use orq_mcp_4::mcp::reads::{SendCommandOptions, read_thread, require_chat_session, send_command};
 use orq_mcp_4::mcp::views::{PendingApprovalView, PendingQuestionView, QuestionView, chat_detail, pending_approval_views, pending_question_views};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, Tier,
-    ToolCaller, ToolResultKind, ToolSpec, define_tool,
+    ToolCaller, ToolSpec, define_tool,
 };
 use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, chat_notice, chat_thread_ref, session_among_tabs, session_card, session_claim};
 use orq_mcp_tools_3::mcp::tools::sessions::SESSION_ID_FIELD;
@@ -41,10 +42,6 @@ const DECISIONS: &[ApprovalDecision] = &[
 const MAX_QUOTED_VALUES: usize = 5;
 
 const OWN_CHILDREN_RESPOND: &str = "respond_to_request answers only the questions of chats this chat created (create_session, fork_session); the user answers the rest.";
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    tool_error("INVALID_ARGUMENT", message)
-}
 
 /// The caller's values as a refusal quotes them: each cut to MAX_ECHO_CHARS, at most MAX_QUOTED_VALUES of them, then how many more.
 /// A caller's text is of any length: quoted whole it would push a refusal past the 4 000-character backstop, which cuts the part
@@ -116,7 +113,7 @@ fn name_of(q: &QuestionView) -> &str {
     if q.header.is_empty() { &q.question } else { &q.header }
 }
 
-/// Resolve each key to its question, by index: an exact id wins over a 1-based index (spec §7.5); unknown keys and a question named
+/// Resolve each key to its question, by index: an exact id wins over a 1-based index; unknown keys and a question named
 /// twice are reported, never guessed.
 fn by_question<'a, T>(
     map: Option<&'a IndexMap<String, T>>,
@@ -147,7 +144,7 @@ fn option_value<'q>(q: &'q QuestionView, text: &str) -> Option<&'q str> {
     loose.map(|o| o.value.as_deref().unwrap_or(&o.label))
 }
 
-/// Encode one non-blank answer exactly as the GUI card does (spec §7.5): an option's value ?? label, several on multiSelect, else the
+/// Encode one non-blank answer exactly as the GUI card does: an option's value ?? label, several on multiSelect, else the
 /// custom text. `Err` is the problem's text.
 fn encode_answer(q: &QuestionView, raw: &Answer) -> std::result::Result<Answer, String> {
     let not_options = |texts: &[&str], hint: &str| {
@@ -183,7 +180,7 @@ fn encode_answer(q: &QuestionView, raw: &Answer) -> std::result::Result<Answer, 
     }
 }
 
-/// Every question's files in ONE upload call, which validates them all before sending any (§8), so a bad file anywhere leaves
+/// Every question's files in ONE upload call, which validates them all before sending any, so a bad file anywhere leaves
 /// nothing uploaded. The refs come back in input order and are sliced back per question.
 async fn upload_all(api: &dyn DaemonApi, caller: Option<&ThreadCaller>, session_id: &str, batches: &[Batch<'_>]) -> Result<IndexMap<String, Vec<AttachmentRef>>> {
     let flat: Vec<AttachmentInput> = batches.iter().flat_map(|b| b.files.iter().cloned()).collect();
@@ -252,7 +249,7 @@ async fn answer(api: &dyn DaemonApi, args: &RespondArgs, caller: &ToolCaller) ->
     require_chat_session(api, &args.session_id).await?;
     let snap = read_thread(api, &args.session_id).await?;
     let req = pick(pending_question_views(&snap), args.request_id.as_deref(), "question")?;
-    // A secret question asks the USER for a secret: no secret value passes through a chat agent (§12.5, D-11).
+    // A secret question asks the USER for a secret: no secret value passes through a chat agent.
     if chat.is_some() && req.questions.iter().any(|q| q.is_secret) {
         let message = format!("Question \"{}\" asks for a secret: only the user answers it, in that chat's tab.", req.request_id);
         return Err(tool_error("PERMISSION_DENIED", message));
@@ -308,7 +305,7 @@ async fn answer(api: &dyn DaemonApi, args: &RespondArgs, caller: &ToolCaller) ->
     if !errors.is_empty() {
         return Err(invalid(errors.join(" ")));
     }
-    // Pass 2 uploads every file in question order, in one call that validates them all first, before the command (§8.3).
+    // Pass 2 uploads every file in question order, in one call that validates them all first, before the command.
     let attachments_by_question_id = upload_all(api, chat, &args.session_id, &batches).await?;
     let mut body = json!({ "requestId": req.request_id, "answers": answers });
     if !attachments_by_question_id.is_empty() {
@@ -421,10 +418,10 @@ async fn run_respond(args: RespondArgs, ctx: CallContext) -> Result<Map<String, 
         return Ok(result);
     }
     let tabs = session_among_tabs(api, &args.session_id).await?;
-    // The detail carries the target's words (its last reply, plan, requests): marked as another chat's data (§4.3).
+    // The detail carries the target's words (its last reply, plan, requests): marked as another chat's data.
     let mut out = chat_notice(caller, &args.session_id);
-    spread(&mut out, result);
-    spread(&mut out, chat_thread_ref(caller, &tabs.sessions, &tabs.summary, None));
+    out.extend(result);
+    out.extend(chat_thread_ref(caller, &tabs.sessions, &tabs.summary, None));
     Ok(out)
 }
 
@@ -449,7 +446,6 @@ fn respond_to_request() -> AnyOrquesterTool {
         toolset: ToolsetId::ChatExtras,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, respond_scope, run_respond)

@@ -1,5 +1,5 @@
 /**
- * Codex adapter — test support (spec §9).
+ * Codex adapter — test support.
  *
  * Two things live here: a deterministic {@link AdapterContext} so an event
  * stream is byte-stable, and a **scripted mock peer** — a real child process
@@ -15,9 +15,10 @@ import { appendFileSync, chmodSync, mkdtempSync, readFileSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { RuntimeEvent } from "@orquester/api/agent-chat";
+import type { AgentGoal, RuntimeEvent } from "@orquester/api/agent-chat";
 
 import type { AdapterContext, AdapterLogger } from "../../adapter.ts";
+import type { CodexProtocol } from "./_generated/index.ts";
 
 // ---------------------------------------------------------------------------
 // A deterministic context
@@ -66,7 +67,6 @@ export function createFakeContext(
     },
     buildEnv: () => ({ PATH: process.env.PATH ?? "", HOME: tmpdir() }),
     resolveBin: () => Promise.resolve(null),
-    sessionPath: () => process.env.PATH ?? "",
     tmpDir: () => tmpdir(),
     signal: abort.signal,
     ...overrides
@@ -74,6 +74,42 @@ export function createFakeContext(
 
   return { context, abort, rawFrames, logs };
 }
+
+// ---------------------------------------------------------------------------
+// The protocol's shapes
+// ---------------------------------------------------------------------------
+
+/** A `Turn` as `turn/started` and `turn/completed` carry it. */
+export const codexTurn = (id: string, status: CodexProtocol.v2.TurnStatus): CodexProtocol.v2.Turn => ({
+  id,
+  items: [],
+  itemsView: "notLoaded",
+  status,
+  error: null,
+  startedAt: 0,
+  completedAt: null,
+  durationMs: null
+});
+
+/** An `agentMessage` item, as `item/*` and `thread/turns/list` carry it. */
+export const agentMessageItem = (
+  id: string,
+  text: string,
+  phase: CodexProtocol.MessagePhase | null = null
+): CodexProtocol.v2.ThreadItem => ({
+  type: "agentMessage", id, text, phase, memoryCitation: null, delivery: null, questions: null
+});
+
+/** The mock's default stored goal, normalised — what the fold holds. */
+export const buildGreenGoal = (overrides: Partial<AgentGoal> = {}): AgentGoal => ({
+  objective: "Make the build green",
+  status: "active",
+  tokensUsed: 0,
+  tokenBudget: null,
+  elapsedMs: 0,
+  setAt: "2026-09-21T00:20:00.000Z",
+  ...overrides
+});
 
 // ---------------------------------------------------------------------------
 // The scripted mock peer
@@ -93,7 +129,7 @@ export type MockParentAskEnd = ("turn-interrupted" | "resolved" | "exit")[];
 export type MockTurnScript =
   | { kind: "text"; text: string }
   | { kind: "command-approval"; command: string; /** Codex's own "why", as `05-…` carries one. */ reason?: string; afterAsking?: MockParentAskEnd }
-  | { kind: "file-change-approval"; path: string; diff: string; /** Stay silent after the answer, until a wire notification or interrupt. */ holdAfterApproval?: boolean }
+  | { kind: "file-change-approval"; path: string; diff: string; /** `"add"` when unset. */ change?: "delete" | "update"; /** Stay silent after the answer, until a wire notification or interrupt. */ holdAfterApproval?: boolean }
   | { kind: "user-input"; questionId: string; header: string; question: string; options: { label: string; description: string }[] | null; isOther?: boolean; isSecret?: boolean; isBlocking?: boolean; /** Append a question the filter must drop, to exercise the partial-refusal rule. */ withUnrenderable?: boolean; afterAsking?: MockParentAskEnd }
   | {
       kind: "elicitation";
@@ -101,20 +137,24 @@ export type MockTurnScript =
       message: string;
       /** Sent with `turnId: null`, as an MCP server may ask outside any turn. */
       turnless?: boolean;
+      /** `_meta.persist`: one scope or a list, `null` for no key; `["session", "always"]` when unset. */
+      persist?: string | readonly string[] | null;
     }
   | { kind: "mcp-form"; serverName: string; message: string }
   | { kind: "async-questions"; title: string; options: string[] }
+  /** Send this request as it is, and end the turn on the answer. */
+  | { kind: "server-request"; method: string; params: unknown }
   /**
    * Spawn a collab child that keeps running after the parent turn settles —
-   * §3.1's "background work outlives the turn". The child is a separate thread
-   * on the SAME connection, which is what R3 finding 2 and R6 are about.
+   * "background work outlives the turn". The child is a separate thread
+   * on the SAME connection, which is what the routing tests need.
    */
   | {
       kind: "spawn-child";
       childThreadId: string;
       /**
        * Leave the PARENT turn running too, so a turn-scoped Stop has both a
-       * live child and a live parent — the R3 finding 4 shape.
+       * live child and a live parent — both must be stopped.
        */
       keepParentRunning?: boolean;
     }
@@ -183,6 +223,8 @@ export interface MockConfig {
   stderr?: string;
   /** Never answer `initialize`, to exercise the handshake deadline. */
   hangOnInitialize?: boolean;
+  /** The version `initialize` answers; the minimum supported one when absent. */
+  version?: string;
   /** Exit this many ms after start without answering anything. */
   exitAfterMs?: number;
   exitCode?: number;
@@ -196,6 +238,8 @@ export interface MockConfig {
   firstTurnSeq?: number;
   /** `thread/resume` answers an error, exercising the fresh-thread fallback. */
   failResume?: boolean;
+  /** The app-server exits (code 1) while it reads a `thread/resume`. */
+  exitOnResume?: boolean;
   /** The id `thread/fork` answers (thread lineage). */
   forkThreadId?: string;
   /** `thread/fork` answers an error. */
@@ -260,7 +304,7 @@ export interface MockConfig {
    */
   goalMovesDuringGet?: string;
   /**
-   * MCP Apps (spec 2026-10-14 §3): what `mcpServer/resource/read` answers as
+   * MCP Apps: what `mcpServer/resource/read` answers as
    * its `contents` — `"hang"` never answers — and the tools
    * `mcpServerStatus/list` lists for the server `apps`. `mcpServer/tool/call`
    * echoes the tool and its arguments.
@@ -328,7 +372,7 @@ function readReceived(logPath: string): MockReceived[] {
 }
 
 // ---------------------------------------------------------------------------
-// Waiting on events, never on sleeps (§9)
+// Waiting on events, never on sleeps
 // ---------------------------------------------------------------------------
 
 /** Collect runtime events into an array and let a test await a predicate. */
@@ -522,11 +566,11 @@ async function runTurn(turnId, script) {
       break;
     }
     case "file-change-approval": {
-      send({ method: "item/started", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: "add" }, diff: script.diff }], status: "inProgress" }, threadId, turnId, startedAtMs: 0 } });
+      send({ method: "item/started", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: script.change ?? "add" }, diff: script.diff }], status: "inProgress" }, threadId, turnId, startedAtMs: 0 } });
       const reply = await askServerRequest("item/fileChange/requestApproval", { threadId, turnId, itemId, startedAtMs: 0, reason: null, grantRoot: null });
       if (script.holdAfterApproval) return;
       const accepted = reply && reply.result && reply.result.decision !== "decline" && reply.result.decision !== "cancel";
-      send({ method: "item/completed", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: "add" }, diff: script.diff }], status: accepted ? "completed" : "declined" }, threadId, turnId, completedAtMs: 1 } });
+      send({ method: "item/completed", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: script.change ?? "add" }, diff: script.diff }], status: accepted ? "completed" : "declined" }, threadId, turnId, completedAtMs: 1 } });
       break;
     }
     case "user-input": {
@@ -552,7 +596,7 @@ async function runTurn(turnId, script) {
     case "elicitation": {
       await askServerRequest("mcpServer/elicitation/request", {
         threadId, turnId: script.turnless ? null : turnId, serverName: script.serverName, mode: "form",
-        _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"] },
+        _meta: { codex_approval_kind: "mcp_tool_call", ...(script.persist === null ? {} : { persist: script.persist ?? ["session", "always"] }) },
         message: script.message, requestedSchema: { type: "object", properties: {} }
       });
       break;
@@ -566,6 +610,10 @@ async function runTurn(turnId, script) {
         message: script.message,
         requestedSchema: { type: "object", properties: { branch: { type: "string" } } }
       });
+      break;
+    }
+    case "server-request": {
+      await askServerRequest(script.method, script.params);
       break;
     }
     case "async-questions": {
@@ -682,7 +730,7 @@ function handle(frame) {
   switch (method) {
     case "initialize":
       if (config.hangOnInitialize) return;
-      send({ id, result: { userAgent: "orquester/0.154.0 (test)", codexHome: process.env.CODEX_HOME ?? "/nonexistent", platformFamily: "unix", platformOs: "linux" } });
+      send({ id, result: { userAgent: "orquester/" + (config.version ?? "0.154.0") + " (test)", codexHome: process.env.CODEX_HOME ?? "/nonexistent", platformFamily: "unix", platformOs: "linux" } });
       return;
     case "initialized":
       return;
@@ -691,7 +739,7 @@ function handle(frame) {
       send({ method: "thread/started", params: { thread: threadObject() } });
       return;
     case "thread/fork":
-      // Thread lineage (spec 2026-10-14 §6): a new thread forked from params.threadId.
+      // Thread lineage: a new thread forked from params.threadId.
       if (config.failFork) { send({ id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } }); return; }
       send({ id, result: { ...threadResponse(), thread: { ...threadObject(), id: config.forkThreadId ?? "thread-mock-fork", forkedFromId: params.threadId } } });
       return;
@@ -699,6 +747,7 @@ function handle(frame) {
       send({ id, result: { status: "unsubscribed" } });
       return;
     case "thread/resume":
+      if (config.exitOnResume) process.exit(1);
       if (config.failResume) { send({ id, error: { code: -32600, message: "thread not found" } }); return; }
       send({ id, result: { ...threadResponse(), initialTurnsPage: null, turnsBackwardsCursor: null, itemsBackwardsCursor: null } });
       // The goal snapshot, after the reply: \`updated\` when there is a goal,

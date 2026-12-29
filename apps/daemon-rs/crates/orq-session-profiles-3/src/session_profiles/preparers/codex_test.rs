@@ -121,11 +121,9 @@ impl Fixture {
             system_homes: self.homes.clone(),
             staging_dir,
             prepared_dir: self.root.join("appdir/daemon/session-profiles/prepared/editor/codex/acc1/v-1"),
-            previous_prepared_dir: None,
             appdir: self.root.join("appdir"),
             cli_bin: Some(self.root.join("codex")),
             logger: Rc::new(Logs::default()),
-            signal: None,
         }
     }
 }
@@ -284,7 +282,7 @@ async fn without_codex_plugins_the_plugins_feature_is_off() {
     for absent in ["skills", "mcp_servers", "plugins"] {
         assert_eq!(config.get(absent), None, "{absent}");
     }
-    assert!(!exists(&join(&[&ctx.staging_dir, "AGENTS.md"])).await);
+    assert!(!fs::lexists(&join(&[&ctx.staging_dir, "AGENTS.md"])).await);
 }
 
 /// the System account links the system home's login and history
@@ -320,7 +318,7 @@ async fn fails_without_a_codex_binary_and_when_the_seed_cannot_create_the_state_
     let ctx = SessionProfilePrepareContext { cli_bin: Some(fx.fake_codex("codex-nodb", "FAKE_SEED_DB=")), ..ctx };
     let error = CodexPreparer.prepare(&ctx).await.unwrap_err();
     assert!(error.message().contains("state DB name may have changed"), "{error}");
-    assert!(!exists(&join(&[&ctx.staging_dir, "auth.json"])).await, "no login linked into a failed home");
+    assert!(!fs::lexists(&join(&[&ctx.staging_dir, "auth.json"])).await, "no login linked into a failed home");
 }
 
 /// never leaves a secret value in a failure reason or a log line

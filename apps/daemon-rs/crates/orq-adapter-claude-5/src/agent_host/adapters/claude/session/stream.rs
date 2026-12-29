@@ -59,7 +59,7 @@ impl ClaudeSession {
         // the frame settles the turn, so the refresh's answer, which lands after an await, is attributed to the turn it was asked for and never
         // to a turn the user started in the meantime.
         let refreshes_context_window = moves_context_window(message);
-        // A goal's met / impossible verdict is written to the transcript at the turn end and nowhere else (goals §6.1.4). Read after the frame, so
+        // A goal's met / impossible verdict is written to the transcript at the turn end and nowhere else. Read after the frame, so
         // the turn's own events are out first, and against the turn that ended, read before the frame settles it.
         let ends_turn = message.type_() == "result";
         // The CLI's helpers: its children at its first `init` (its MCP servers, before any tool of the turn ran), then, at each turn's end, what
@@ -93,10 +93,8 @@ impl ClaudeSession {
                 reason: message.clone(),
                 status: ProviderSessionStatus::Error,
                 exit_kind: RuntimeSessionExitKind::Error,
-                recoverable: true,
                 turn_state: Some(RuntimeTurnState::Failed),
                 turn_error: Some(message),
-                emit_exit: None,
             })
             .await;
             return;
@@ -106,10 +104,8 @@ impl ClaudeSession {
             reason: "Claude runtime stream ended.".to_owned(),
             status: if stopped { ProviderSessionStatus::Stopped } else { ProviderSessionStatus::Error },
             exit_kind: if stopped { RuntimeSessionExitKind::Graceful } else { RuntimeSessionExitKind::Error },
-            recoverable: true,
             turn_state: Some(RuntimeTurnState::Interrupted),
             turn_error: Some("Claude runtime stream ended.".to_owned()),
-            emit_exit: None,
         })
         .await;
     }

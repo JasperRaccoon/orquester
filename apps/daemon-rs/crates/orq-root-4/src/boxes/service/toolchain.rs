@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/boxes/service/toolchain.ts
 //!
-//! The `toolchain` setup step's plan (spec §8.2.6): a devcontainer when the repo has one and Docker works in the box; otherwise mise
+//! The `toolchain` setup step's plan: a devcontainer when the repo has one and Docker works in the box; otherwise mise
 //! for the version files it finds, corepack for `packageManager`, then each lockfile's install command. Pure: the step reads the
 //! files and runs the commands. Every command is a POSIX shell script run in the project directory; Windows boxes get no plan.
 use indexmap::{IndexMap, IndexSet};
-use super::box_exec::sh_quote;
+use orq_root_1::shell_quote::sh_quote;
 use orq_api_5::api_pkg::BoxOs;
 use rt::{json, num, re, str16};
 
@@ -85,14 +85,30 @@ pub struct ToolchainInput {
     pub contents: IndexMap<String, String>,
 }
 
-/// Where mise puts itself and its shims; prepended to PATH in every command.
-const PATH_PREAMBLE: &str = r#"export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" MISE_YES=1"#;
+/// Where mise puts itself and its shims, and npm's and corepack's global commands; prepended to PATH in every command.
+const PATH_PREAMBLE: &str = r#"export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$HOME/.npm-global/bin:$PATH" MISE_YES=1"#;
 const ENSURE_MISE: &str = "command -v mise >/dev/null 2>&1 || curl -fsSL https://mise.run | sh";
 const SHIMS_MARKER: &str = "# orquester: mise shims";
 const SHIMS_LINE: &str = r#"export PATH="$HOME/.local/share/mise/shims:$PATH" # orquester: mise shims"#;
 const NPM_GLOBAL_MARKER: &str = "# orquester: npm global bin";
 /// Where the box's agent CLI installs put npm's global packages (`ensureBoxAgentCli`).
 const NPM_GLOBAL_LINE: &str = r#"export PATH="$HOME/.npm-global/bin:$PATH" # orquester: npm global bin"#;
+
+/// Node.js's LTS lines by codename, as version files name them (nvm's `lts/iron`, fnm's `lts-iron`).
+const NODE_LTS_MAJORS: &[(&str, &str)] = &[
+    ("argon", "4"),
+    ("boron", "6"),
+    ("carbon", "8"),
+    ("dubnium", "10"),
+    ("erbium", "12"),
+    ("fermium", "14"),
+    ("gallium", "16"),
+    ("hydrogen", "18"),
+    ("iron", "20"),
+    ("jod", "22"),
+    ("krypton", "24"),
+    ("lithium", "26"),
+];
 
 fn script<S: Into<String>>(lines: impl IntoIterator<Item = S>) -> String {
     let lines: Vec<String> = std::iter::once(PATH_PREAMBLE.to_owned()).chain(lines.into_iter().map(Into::into)).collect();
@@ -125,13 +141,29 @@ fn first_token(text: Option<&str>) -> Option<String> {
 
 fn node_version(text: Option<&str>) -> Option<String> {
     let token = first_token(text)?;
-    if re!(r"^lts", "i").test(&token) {
+    if re!(r"^lts([/-](\*|latest))?$", "i").test(&token) {
         return Some("lts".into());
+    }
+    if let Some(line) = re!(r"^lts[/-]([a-z]+)$", "i").exec(&token).map(|found| found.str(1).to_lowercase()) {
+        // `plan_toolchain` ignores a line this build does not know, with a note.
+        let major = NODE_LTS_MAJORS.iter().find(|(codename, _)| *codename == line).map(|(_, major)| (*major).to_owned());
+        return Some(major.unwrap_or_else(|| format!("lts/{line}")));
     }
     if token == "node" || token == "stable" || token == "latest" {
         return Some("latest".into());
     }
     Some(re!(r"^v", "i").replace(&token, ""))
+}
+
+/// corepack's pnpm and yarn in npm's global dir under the home, which needs no root and is on the PATH of every command here. corepack
+/// itself comes from npm where Node.js does not bundle it (25 and later); `--force` replaces a pnpm or yarn installed there, as
+/// `corepack enable` does.
+fn corepack_script() -> String {
+    let mut lines = vec![ensure_tool("node", "node@lts"), r#"mkdir -p "$HOME/.npm-global/bin""#.into()];
+    lines.extend(persist_line(NPM_GLOBAL_MARKER, NPM_GLOBAL_LINE));
+    lines.push(r#"corepack --version >/dev/null 2>&1 || npm install -g --force --prefix "$HOME/.npm-global" corepack"#.into());
+    lines.push(r#"corepack enable --install-directory "$HOME/.npm-global/bin""#.into());
+    script(lines)
 }
 
 fn go_version(text: Option<&str>) -> Option<String> {
@@ -151,24 +183,65 @@ fn rust_version(toml: Option<&str>, plain: Option<&str>) -> Option<String> {
 fn has_package_manager(text: Option<&str>) -> bool {
     text.and_then(|text| json::parse(text).ok()).is_some_and(|parsed| json::get_str(&parsed, &["packageManager"]).is_some_and(|v| !v.is_empty()))
 }
+
+/// Stops what runs through `sudo -n` with the script: a signal sent as the box's user does not reach what root's shell started (sudo
+/// passes it to the shell alone), so on SIGTERM/SIGHUP root signals the whole process group, whose leader the script is. The shell runs
+/// a trap only while it waits: what runs as root goes to the background, then `wait`.
+pub const SUDO_STOP_TRAP: &str = r#"trap 'trap "" TERM HUP; sudo -n /bin/sh -c "kill -TERM -$$"; wait; exit 143' TERM HUP"#;
+
+/// Sets `$SUDO` for the commands after it: empty as root; `as_root` (`sudo -n`, ended with the script) where that works; else the script
+/// says `message` and exits. `as_root` hands its stdin over by itself: the shell gives a background command none.
+fn sudo_or(message: &str, exit_code: i32) -> String {
+    [
+        r#"SUDO="""#,
+        r#"if [ "$(id -u)" != 0 ]; then"#,
+        &format!(
+            "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO=as_root; else echo '{message}'; exit {exit_code}; fi"
+        ),
+        r#"  as_root() { { sudo -n "$@" <&3 3<&- & } 3<&0; wait "$!"; }"#,
+        &format!("  {SUDO_STOP_TRAP}"),
+        "fi",
+    ]
+    .join("\n")
+}
+
+/// The names of what [`install_packages`] installs, per package manager.
+struct PackageNames {
+    apt: &'static str,
+    rpm: &'static str,
+    apk: &'static str,
+    zypper: &'static str,
+    pacman: &'static str,
+}
+
+/// Installs `packages` with the first package manager the box has; `otherwise` runs when it has none.
+fn install_packages(packages: PackageNames, otherwise: &str) -> String {
+    let PackageNames { apt, rpm, apk, zypper, pacman } = packages;
+    let apt = format!("$SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q {apt}");
+    [
+        "if command -v apt-get >/dev/null 2>&1; then",
+        &format!("  {apt} || {{ $SUDO apt-get update -q && {apt}; }}"),
+        &format!("elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q {rpm}"),
+        &format!("elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q {rpm}"),
+        &format!("elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache {apk}"),
+        &format!("elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install {zypper}"),
+        &format!("elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed {pacman}"),
+        &format!("else {otherwise}; fi"),
+    ]
+    .join("\n")
+}
+
 /// Install bubblewrap (Codex's Linux sandbox) where it is missing: as root or through passwordless sudo, with whichever package
 /// manager the box has. Exits 0 when it cannot (no root, no package manager: a container): the caller treats a failure as a note,
 /// never a failed step.
 pub fn bubblewrap_script() -> String {
     [
         "command -v bwrap >/dev/null 2>&1 && { echo 'bubblewrap is installed.'; exit 0; }",
-        r#"SUDO="""#,
-        r#"if [ "$(id -u)" != 0 ]; then"#,
-        "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped bubblewrap.'; exit 0; fi",
-        "fi",
-        "if command -v apt-get >/dev/null 2>&1; then",
-        "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bubblewrap || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bubblewrap; }",
-        "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q bubblewrap",
-        "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q bubblewrap",
-        "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache bubblewrap",
-        "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install bubblewrap",
-        "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed bubblewrap",
-        "else echo 'No package manager: skipped bubblewrap.'; fi",
+        &sudo_or("No root access: skipped bubblewrap.", 0),
+        &install_packages(
+            PackageNames { apt: "bubblewrap", rpm: "bubblewrap", apk: "bubblewrap", zypper: "bubblewrap", pacman: "bubblewrap" },
+            "echo 'No package manager: skipped bubblewrap.'",
+        ),
     ]
     .join("\n")
 }
@@ -190,10 +263,7 @@ pub fn swap_script(size_gib: i64, path: &str, fstab: &str) -> String {
     let size = size_gib.max(1);
     [
         r#"[ -n "$(swapon --noheadings 2>/dev/null)" ] && { echo 'Swap is already on.'; exit 0; }"#.to_owned(),
-        r#"SUDO="""#.into(),
-        r#"if [ "$(id -u)" != 0 ]; then"#.into(),
-        "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped adding swap.'; exit 0; fi".into(),
-        "fi".into(),
+        sudo_or("No root access: skipped adding swap.", 0),
         format!(r#"avail=$(df -Pk "$(dirname '{path}')" | awk 'NR==2{{print $4}}')"#),
         format!(
             r#"[ "${{avail:-0}}" -ge {} ] || {{ echo 'Less than {} GiB free on disk: skipped adding swap.'; exit 0; }}"#,
@@ -211,22 +281,21 @@ pub fn swap_script(size_gib: i64, path: &str, fstab: &str) -> String {
 
 /// Node.js 26's builds do not start without libatomic.so.1, which minimal images (Hetzner's Ubuntu) lack. Best effort, in a subshell
 /// so its exits end only this part: an image may have it already, and a failed Node.js install says what it missed.
-const LIBATOMIC_INSTALL: &[&str] = &[
-    "(",
-    r#"SUDO="""#,
-    r#"if [ "$(id -u)" != 0 ]; then"#,
-    "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped libatomic.'; exit 0; fi",
-    "fi",
-    "if command -v apt-get >/dev/null 2>&1; then",
-    "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1 || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1; }",
-    "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q libatomic",
-    "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q libatomic",
-    "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache libatomic",
-    "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install libatomic1",
-    "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed gcc-libs",
-    "else echo 'No package manager: skipped libatomic.'; fi",
-    ")",
-];
+fn libatomic_install() -> String {
+    [
+        // The script outlives the subshell, whose own trap stops what runs as root.
+        "trap 'exit 143' TERM HUP",
+        "(",
+        &sudo_or("No root access: skipped libatomic.", 0),
+        &install_packages(
+            PackageNames { apt: "--no-install-recommends libatomic1", rpm: "libatomic", apk: "libatomic", zypper: "libatomic1", pacman: "gcc-libs" },
+            "echo 'No package manager: skipped libatomic.'",
+        ),
+        ")",
+    ]
+    .join("\n")
+}
+
 /// Options of [`node_script`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeScriptOptions {
@@ -241,7 +310,7 @@ pub fn node_script(options: NodeScriptOptions) -> String {
     let mut lines =
         vec!["command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && { echo 'Node.js is installed.'; exit 0; }".to_owned()];
     if options.system_packages {
-        lines.push(LIBATOMIC_INSTALL.join("\n"));
+        lines.push(libatomic_install());
     }
     lines.extend(["echo 'Installing Node.js LTS with mise.'".to_owned(), ENSURE_MISE.into(), "mise use -g node@lts".into()]);
     lines.extend(persist_line(SHIMS_MARKER, SHIMS_LINE));
@@ -250,25 +319,24 @@ pub fn node_script(options: NodeScriptOptions) -> String {
     script(lines)
 }
 
-/// Install git and an SSH client (box clones go over SSH, spec §7) where either is missing: as root or through passwordless sudo,
+/// Install git and an SSH client (box clones go over SSH) where either is missing: as root or through passwordless sudo,
 /// with whichever package manager the box has (minimal images such as Debian 12 ship neither). Exits 0 once both are on PATH, 1 when
 /// they are missing and cannot be installed (the message says why).
 pub fn git_client_script() -> String {
     [
         "command -v git >/dev/null 2>&1 && command -v ssh >/dev/null 2>&1 && exit 0",
-        r#"SUDO="""#,
-        r#"if [ "$(id -u)" != 0 ]; then"#,
-        "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'git or ssh is missing and there is no root access to install them.'; exit 1; fi",
-        "fi",
+        &sudo_or("git or ssh is missing and there is no root access to install them.", 1),
         "echo 'Installing git and the SSH client.'",
-        "if command -v apt-get >/dev/null 2>&1; then",
-        "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git openssh-client || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git openssh-client; }",
-        "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q git openssh-clients",
-        "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q git openssh-clients",
-        "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache git openssh-client",
-        "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install git openssh-clients",
-        "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed git openssh",
-        "else echo 'git or ssh is missing and the box has no known package manager.'; exit 1; fi",
+        &install_packages(
+            PackageNames {
+                apt: "--no-install-recommends git openssh-client",
+                rpm: "git openssh-clients",
+                apk: "git openssh-client",
+                zypper: "git openssh-clients",
+                pacman: "git openssh",
+            },
+            "echo 'git or ssh is missing and the box has no known package manager.'; exit 1",
+        ),
         "command -v git >/dev/null 2>&1 && command -v ssh >/dev/null 2>&1 && exit 0",
         "echo 'Installing git and the SSH client failed.'",
         "exit 1",
@@ -336,7 +404,7 @@ pub fn plan_toolchain(input: &ToolchainInput) -> ToolchainPlan {
     }
 
     if has_package_manager(contents("package.json")) || has("pnpm-lock.yaml") || has("yarn.lock") {
-        commands.push(command("corepack enable", script([ensure_tool("node", "node@lts"), "corepack enable".into()])));
+        commands.push(command("corepack enable", corepack_script()));
     }
     if has("pnpm-lock.yaml") {
         commands.push(command("pnpm install --frozen-lockfile", script(["pnpm install --frozen-lockfile"])));

@@ -1,5 +1,5 @@
 /**
- * The New project dialog's "Runs on" row (Ephemeral AI VMs spec §8.1): where
+ * The New project dialog's "Runs on" row: where
  * the new project runs — this host (the default) or a new box of one kind —
  * and, for a box, its provider, size, region / OS image and (macOS) lifetime.
  *
@@ -310,13 +310,8 @@ export function runsInBox(state: RunsOnState): boolean {
   return state.choice !== "host";
 }
 
-export interface RunsOnSummary {
-  tone: "info" | "warn";
-  text: string;
-}
-
-/** The note under the selects: the price, and what the box does and when it goes. */
-export function runsOnSummary(state: RunsOnState): RunsOnSummary | null {
+/** The note above the selects: the price, and what the box does and when it goes. */
+export function runsOnSummary(state: RunsOnState): { price: string; rest: string } | null {
   if (state.choice === "host") return null;
   const size = selectedSize(state);
   if (!size) return null;
@@ -330,16 +325,13 @@ export function runsOnSummary(state: RunsOnState): RunsOnSummary | null {
             hourly === null ? "" : ` (≈ ${formatUsd(costForMinutes(hourly, lifetime))} if left running)`
           }`;
     const price = hourly === null ? "The price for this size is unknown." : `${formatHourlyRate(hourly)}, about ${formatUsd(dailyUsd(hourly))} a day.`;
-    return { tone: "warn", text: `${price} ${limit}. The project row shows a countdown.` };
+    return { price, rest: `${limit}. The project row shows a countdown.` };
   }
   const price =
     hourly === null
       ? "The price for this size is unknown."
       : `≈ ${formatHourlyRate(hourly)}, ~${formatUsd(monthlyUsd(hourly))} a month.`;
-  return {
-    tone: "info",
-    text: `${price} The box runs until you delete this project. Setup clones the repo and installs its toolchain.`
-  };
+  return { price, rest: "The box runs until you delete this project. Setup clones the repo and installs its toolchain." };
 }
 
 // ---------------------------------------------------------------------------

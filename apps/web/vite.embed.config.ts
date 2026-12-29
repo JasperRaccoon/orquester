@@ -1,8 +1,8 @@
 /**
- * The embeddable agent chat (docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md
- * §5.1–§5.3, §5.6–§5.9): `src/embed/index.ts` as a self-contained ES module
- * under `dist/embed/`, served at `/embed/*` and loaded cross-origin by other
- * apps. Runs after the SPA build (`build` script), which empties `dist/`.
+ * The embeddable agent chat: `src/embed/index.ts` as a
+ * self-contained ES module under `dist/embed/`, served at
+ * `/embed/*` and loaded cross-origin by other apps. Runs after
+ * the SPA build (`build` script), which empties `dist/`.
  *
  * - React 18 is bundled: the host page may run another React.
  * - `base: "./"`: lazy chunks and fonts resolve against the entry's own URL

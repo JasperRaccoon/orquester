@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-host/orchestration/session-binding.test.ts
 //!
-//! The resume cursor is structurally unloseable (spec §3.3, §4.1).
+//! The resume cursor is structurally unloseable.
 //!
 //! The regression these guard: a `thread.session-set` carrying `{status:"ready", activeTurnId:null}` replaced the head's session block whole and took the
-//! cursor with it. After the next drain-restart the orchestrator started a FRESH provider session and the conversation's context was gone. The fold now
+//! cursor with it. After the next drain-restart the orchestrator started a FRESH provider session and the conversation's context was gone. The fold
 //! carries the cursor forward, but these tests deliberately defeat that carry-forward (they strip the cursor from the head AND from every event in the
 //! log), so that what is asserted is the binding alone.
-use crate::kit::{always, calls, command, head_of, resume, turn};
+use crate::kit::{always, calls, command, resume, turn};
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedCallKind, TestHost, TestHostOptions, TestThreadInput, create_test_host,
 };
@@ -61,9 +61,9 @@ async fn a_session_set_that_dropped_the_cursor_still_resumes() {
     let (store, thread_id, first) = thread_with_a_cursor(None).await;
     first.stop().await.unwrap();
     strip_cursor_from_event_sourced_state(&store, &thread_id);
-    assert_eq!(head_of(&store, &thread_id).session.resume_cursor, None);
+    assert_eq!(store.head(&thread_id).session.resume_cursor, None);
 
-    // A new host on the same store: lazy recovery (§4.1) starts the session.
+    // A new host on the same store: lazy recovery starts the session.
     let next = host_on(&store, None);
     turn(&next, &thread_id, "again").await;
 
@@ -71,7 +71,7 @@ async fn a_session_set_that_dropped_the_cursor_still_resumes() {
     next.stop().await.unwrap();
 }
 
-/// "falls back to the head's cursor for a thread written before bindings existed (§8)"
+/// "falls back to the head's cursor for a thread written before bindings existed "
 #[rt::test]
 async fn falls_back_to_the_heads_cursor() {
     let (store, thread_id, first) = thread_with_a_cursor(None).await;
@@ -90,7 +90,7 @@ async fn falls_back_to_the_heads_cursor() {
 #[rt::test]
 async fn a_settle_that_names_no_cursor_never_rewrites_the_bindings() {
     let (store, thread_id, first) = thread_with_a_cursor(None).await;
-    // Exactly the event that caused the incident: ready, no active turn, no cursor.
+    // The event that can drop the cursor: ready, no active turn, no cursor.
     command(&first, &thread_id, AgentChatCommandName::SessionStop, json!({})).await.unwrap();
     first.settle().await.unwrap();
     assert_eq!(cursor_of(&store, &thread_id), turn_1());
@@ -105,12 +105,11 @@ async fn the_reconcile_resumes_from_the_binding() {
     strip_cursor_from_event_sourced_state(&store, &thread_id);
 
     let next = host_on(&store, Some(true));
-    next.orchestrator.reconcile().await;
-    next.settle().await.unwrap();
+    next.boot().await;
 
     assert_eq!(calls(&next.adapter, ScriptedCallKind::SendTurn).len(), 1);
     assert_eq!(last_cursor(&next), turn_1());
-    assert_eq!(head_of(&store, &thread_id).continue_after_restart, None);
+    assert_eq!(store.head(&thread_id).continue_after_restart, None);
     next.stop().await.unwrap();
 }
 
@@ -127,7 +126,7 @@ async fn an_intentional_stop_marks_a_thread_whose_binding_kept_the_cursor() {
     let marked = next.orchestrator.mark_threads_for_continuation().await.unwrap();
     assert_eq!(marked, [thread_id.clone()]);
     assert_eq!(
-        head_of(&store, &thread_id).continue_after_restart,
+        store.head(&thread_id).continue_after_restart,
         Some(ContinueAfterRestart { turn_id: "turn-1".to_owned(), marked_at: Some(next.clock.now_iso()), ..Default::default() })
     );
     next.stop().await.unwrap();
@@ -143,7 +142,7 @@ async fn a_thread_with_no_cursor_anywhere_is_not_marked() {
 
     let next = host_on(&store, Some(true));
     assert!(next.orchestrator.mark_threads_for_continuation().await.unwrap().is_empty());
-    assert_eq!(head_of(&store, &thread_id).continue_after_restart, None);
+    assert_eq!(store.head(&thread_id).continue_after_restart, None);
     next.stop().await.unwrap();
 }
 

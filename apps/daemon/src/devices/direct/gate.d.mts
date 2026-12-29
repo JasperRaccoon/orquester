@@ -4,7 +4,6 @@ import type { Server } from "node:http";
 
 export const IDENTITY_PATH: string;
 export const TICKET_PARAM: string;
-export const CONTROL_PREFIX: string;
 
 export interface StreamTicketClaims {
   hostId: string;
@@ -23,14 +22,6 @@ export type StreamTicketVerdict =
 export function signStreamTicket(secret: Buffer, claims: StreamTicketClaims): string;
 export function verifyStreamTicket(secret: Buffer, ticket: string | null | undefined, expect: { hostId: string; device?: string; now: number }): StreamTicketVerdict;
 export function controlToken(secret: Buffer): string;
-
-export function lanAddresses(interfaces: Readonly<Record<string, readonly { address: string; family: string | number; internal?: boolean }[] | undefined>>): string[];
-export function readHubState(dir: string): { port: number; token: string | null } | null;
-
-export class FrameScanner {
-  constructor(onMessage: (opcode: number, fin: boolean, text: string | null) => void, inspectMax?: number);
-  push(chunk: Buffer): void;
-}
 
 /** What `GET /.orq/gate/events` answers. */
 export interface GateEvents {

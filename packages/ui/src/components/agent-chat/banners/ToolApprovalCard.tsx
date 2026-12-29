@@ -1,5 +1,5 @@
 /**
- * An Orquester approval card in the banner dock (unified MCP §7.1): an agent's Admin call or a
+ * An Orquester approval card in the banner dock: an agent's Admin call or a
  * call across a project boundary (or, from an older daemon, its `request_toolset`). Provider-agnostic: the daemon composed
  * everything on it from the call's structured arguments, and `parseToolApprovalSummary` sanitised
  * it before it reached state — every agent-derived string renders as plain text.
@@ -284,7 +284,7 @@ export function ToolApprovalCard({
         fullLoaded={previewComplete}
         loadingFull={loadingFull}
         onLoadFull={loadFull}
-        expandAll={expandAll}
+        expandAll={expandAll || full !== null}
       />
       {previewCut && full === null ? (
         <button type="button" className={cn(LINK, "mt-2 font-medium text-accent")} disabled={loadingFull} onClick={loadFull} data-load-full="">

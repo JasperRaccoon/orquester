@@ -2,9 +2,7 @@
 use crate::date;
 use crate::js;
 use indexmap::IndexMap;
-use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, Serializer};
-use std::fmt;
 use std::sync::Arc;
 
 /// A plain JS object: own enumerable string keys in insertion order (integer-like keys are listed first, as in JS).
@@ -25,7 +23,7 @@ pub enum Value {
     Bytes(Arc<Vec<u8>>),
     Array(Arc<Vec<Value>>),
     Object(Arc<Object>),
-    /// A `Map` (`!!omap`, or `map_as_map`).
+    /// A `Map` (`!!omap`).
     Map(Arc<Vec<(Value, Value)>>),
     /// A `Set` (`!!set`).
     Set(Arc<Vec<Value>>),
@@ -103,14 +101,6 @@ impl Value {
     /// An own property of a plain object, `None` when it is absent or `self` is not one.
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.as_object()?.get(key)
-    }
-    /// The object for editing, copied first when shared (`{ ...obj }`); `None` when `self` is not a plain object.
-    pub fn make_mut_object(&mut self) -> Option<&mut Object> {
-        if let Value::Object(o) = self { Some(Arc::make_mut(o)) } else { None }
-    }
-    /// The array for editing, copied first when shared (`[...arr]`); `None` when `self` is not an array.
-    pub fn make_mut_array(&mut self) -> Option<&mut Vec<Value>> {
-        if let Value::Array(a) = self { Some(Arc::make_mut(a)) } else { None }
     }
     /// `a === b`: containers compare by reference.
     pub fn strict_equals(&self, other: &Value) -> bool {
@@ -307,59 +297,5 @@ impl From<&serde_json::Map<String, serde_json::Value>> for Value {
 impl Serialize for Value {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         self.to_json().serialize(s)
-    }
-}
-
-impl<'de> Deserialize<'de> for Value {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = Value;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("any JSON value")
-            }
-            fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
-                Ok(Value::Bool(v))
-            }
-            fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
-                Ok(Value::Number(v as f64))
-            }
-            fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
-                Ok(Value::Number(v as f64))
-            }
-            fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
-                Ok(Value::Number(v))
-            }
-            fn visit_str<E>(self, v: &str) -> Result<Value, E> {
-                Ok(Value::from(v))
-            }
-            fn visit_string<E>(self, v: String) -> Result<Value, E> {
-                Ok(Value::String(v))
-            }
-            fn visit_unit<E>(self) -> Result<Value, E> {
-                Ok(Value::Null)
-            }
-            fn visit_none<E>(self) -> Result<Value, E> {
-                Ok(Value::Null)
-            }
-            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
-                Value::deserialize(d)
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
-                let mut items = Vec::new();
-                while let Some(v) = a.next_element()? {
-                    items.push(v);
-                }
-                Ok(Value::array(items))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
-                let mut o = Object::new();
-                while let Some((k, v)) = a.next_entry()? {
-                    o.insert(k, v);
-                }
-                Ok(Value::object(o))
-            }
-        }
-        d.deserialize_any(V)
     }
 }

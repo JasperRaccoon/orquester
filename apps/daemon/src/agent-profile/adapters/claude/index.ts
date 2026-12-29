@@ -1,6 +1,6 @@
 /**
  * Agent profile — Claude Code (2.1.280) adapter: ALL of Claude's global
- * configuration format knowledge (spec §3, §4.6).
+ * configuration format knowledge.
  *
  * | Kind | Where | Off |
  * |---|---|---|
@@ -49,6 +49,8 @@ import {
   type ProfileItemSource
 } from "@orquester/api";
 import { agentProfileImportsDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
+import { errorText } from "../../../error-text.ts";
 import { profileErrors } from "../../errors.ts";
 import { SecretDigester } from "../../infra/secret-digest.ts";
 import {
@@ -63,8 +65,10 @@ import {
   assertSkillName,
   contentHash,
   copyTree,
+  frontmatterDescription,
   itemId,
   keepBothTakenSets,
+  lineCount,
   parseMarkdownDocument,
   pathKind,
   readSkillFiles,
@@ -91,7 +95,7 @@ import type {
   ProfileAdapter,
   ProfileAdapterContext
 } from "../types.ts";
-import { type ClaudeJsonDoc, mcpServersOf, parseClaudeJson, updateClaudeJsonMcpServers } from "./claude-json.ts";
+import { type ClaudeJsonDoc, mcpServersOf, updateClaudeJsonMcpServers } from "./claude-json.ts";
 import {
   definitionFromDraft,
   definitionFromPortable,
@@ -124,10 +128,9 @@ import {
   insertSettingsHook,
   isMcpDenied,
   isPluginEnabled,
-  isRecord,
   listSettingsHooks,
   normalizeMatcher,
-  parseSettings,
+  parseJsonObject,
   patchSettings as patchSettingsFile,
   removeSettingsHook,
   replaceSettingsHook,
@@ -154,10 +157,6 @@ const ORQUESTER_SOURCE: ProfileItemSource = { type: "orquester", label: "Orquest
 
 function pluginSource(plugin: InstalledPlugin): ProfileItemSource {
   return { type: "plugin", label: `Plugin · ${plugin.name}`, pluginId: plugin.id };
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 type Entry =
@@ -273,7 +272,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     try {
       return await run();
     } catch (error) {
-      state.fileErrors.push({ path, message: message(error) });
+      state.fileErrors.push({ path, message: errorText(error) });
       return fallback;
     }
   }
@@ -288,18 +287,18 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       const text = await readTextIfExists(path);
       return { value: text === null ? null : parse(text) };
     } catch (error) {
-      fileErrors.push({ path, message: message(error) });
-      return { value: null, error: message(error) };
+      fileErrors.push({ path, message: errorText(error) });
+      return { value: null, error: errorText(error) };
     }
   }
 
   private async load(): Promise<LoadedState> {
     const fileErrors: ProfileFileError[] = [];
-    const settings = await this.readParsed(this.settingsPath, parseSettings, fileErrors);
+    const settings = await this.readParsed(this.settingsPath, parseJsonObject, fileErrors);
     const claudeJson = await this.readParsed(
       this.ctx.homes.claudeJson,
       (text) => {
-        const doc = parseClaudeJson(text);
+        const doc = parseJsonObject(text);
         mcpServersOf(doc);
         return doc;
       },
@@ -698,8 +697,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       const text = await readTextIfExists(entry.payloadPath).catch(() => null);
       let description: string | undefined;
       try {
-        const value = text === null ? undefined : parseMarkdownDocument(text).frontmatter.description;
-        description = typeof value === "string" && value.trim() ? value.trim() : undefined;
+        description = text === null ? undefined : frontmatterDescription(parseMarkdownDocument(text).frontmatter);
       } catch {
         description = undefined;
       }
@@ -806,7 +804,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       const { frontmatter, body } = parseMarkdownDocument(text);
       return { frontmatter, body };
     } catch (error) {
-      throw profileErrors.unreadable(file, message(error));
+      throw profileErrors.unreadable(file, errorText(error));
     }
   }
 
@@ -895,7 +893,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       (servers) => {
         let target = name;
         let existing: Record<string, unknown> | undefined;
-        if (target in servers) {
+        if (Object.hasOwn(servers, target)) {
           if (onConflict === "fail") throw profileErrors.exists(name);
           if (onConflict === "keep-both") {
             target = keepBothMcpName(servers, name);
@@ -1063,7 +1061,11 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     const nextName = draft.name;
     // Claude itself accepts names this rule refuses (`1password`): an edit that
     // keeps the name must not be blocked by it; a rename is validated.
-    if (nextName !== name) assertMcpServerName(typeof nextName === "string" ? nextName : "");
+    if (nextName !== name) {
+      assertMcpServerName(typeof nextName === "string" ? nextName : "");
+      // An off switch is keyed by name: without a readable settings.json a rename could lose one.
+      this.requireSettings(state);
+    }
     const enabled = !isMcpDenied(state.settings, name);
     await updateClaudeJsonMcpServers(
       this.ctx.homes.claudeJson,
@@ -1073,7 +1075,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
         if (!isRecord(current) || contentHash({ content: this.secrets.masked(current), enabled }) !== revision) {
           throw profileErrors.conflict();
         }
-        if (nextName !== name && nextName in servers) throw profileErrors.exists(nextName);
+        if (nextName !== name && Object.hasOwn(servers, nextName)) throw profileErrors.exists(nextName);
         const def = definitionFromDraft(draft, current);
         if (nextName === name) {
           servers[name] = def;
@@ -1088,7 +1090,6 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     );
     const notes: string[] = [];
     if (nextName !== name && !enabled) {
-      this.requireSettings(state);
       await this.patchSettings((doc) => {
         allowMcp(doc, name);
         denyMcp(doc, nextName);
@@ -1106,8 +1107,9 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       if (document.name === SYNCED_DIR || (await pathKind(join(this.skillsRoot, document.name))) !== null) {
         throw profileErrors.exists(document.name);
       }
+      // As for an MCP server: the override is keyed by name.
+      this.requireSettings(state);
       const override = skillOverride(state.settings, skill.name);
-      if (override !== undefined) this.requireSettings(state);
       // A rename loses nothing (a symlinked skill renames its link), so no backup is taken.
       await rename(skill.dir, join(this.skillsRoot, document.name));
       name = document.name;
@@ -1363,7 +1365,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       path,
       exists: true,
       bytes: Buffer.byteLength(text, "utf8"),
-      lines: countLines(text),
+      lines: lineCount(text),
       revision: contentHash(text),
       warnings: []
     };
@@ -1397,7 +1399,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     try {
       catalog = await readMarketplaceCatalog(known.installLocation);
     } catch (error) {
-      throw profileErrors.unreadable(join(known.installLocation, ".claude-plugin", "marketplace.json"), message(error));
+      throw profileErrors.unreadable(join(known.installLocation, ".claude-plugin", "marketplace.json"), errorText(error));
     }
     const installed = new Set(state.plugins.map((p) => p.id));
     return catalog.map((entry) => ({ ...entry, installed: installed.has(`${entry.name}@${marketplace}`) }));
@@ -1438,7 +1440,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     try {
       return { marketplaceDir: known.installLocation, ...(await claudePluginSource(known.installLocation, plugin)) };
     } catch (error) {
-      throw profileErrors.unreadable(join(known.installLocation, ".claude-plugin", "marketplace.json"), message(error));
+      throw profileErrors.unreadable(join(known.installLocation, ".claude-plugin", "marketplace.json"), errorText(error));
     }
   }
 
@@ -1504,7 +1506,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     try {
       document = parseMarkdownDocument(text);
     } catch (error) {
-      throw profileErrors.invalidItem(`SKILL.md does not parse: ${message(error)}`);
+      throw profileErrors.invalidItem(`SKILL.md does not parse: ${errorText(error)}`);
     }
     if (document.frontmatter.name === name) return;
     const frontmatter = "name" in document.frontmatter ? { ...document.frontmatter, name } : { name, ...document.frontmatter };
@@ -1521,18 +1523,12 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
 
 /** `name`, or the first free `name-<n>` among `servers` (`createMcp`'s keep-both). */
 function keepBothMcpName(servers: Record<string, unknown>, name: string, alsoTaken: ReadonlySet<string> = NO_NAMES): string {
-  const taken = (candidate: string) => candidate in servers || alsoTaken.has(candidate);
+  const taken = (candidate: string) => Object.hasOwn(servers, candidate) || alsoTaken.has(candidate);
   return taken(name) ? uniqueName(name, taken) : name;
 }
 
 /** No names taken beyond the agent's own (the also-taken default of the naming helpers). */
 const NO_NAMES: ReadonlySet<string> = new Set();
-
-function countLines(text: string): number {
-  if (text.length === 0) return 0;
-  const newlines = text.split("\n").length - 1;
-  return text.endsWith("\n") ? newlines : newlines + 1;
-}
 
 function requireDocument(document: unknown): MarkdownDocumentDraft {
   if (

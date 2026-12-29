@@ -5,6 +5,7 @@ use orq_contracts_1::mcp::daemon_api_contract::DaemonMethod::Get;
 use orq_mcp_3::mcp::fixtures::{chat_summary, head, snapshot, turn};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_3::mcp::usage_view::{CostBucket, CostViewOptions, cost_view};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ScopeClaim, ScopeReads, ThreadCaller, ToolCaller};
 use rt::{Result, date, json, re};
 use serde_json::{Value, json};
@@ -15,20 +16,9 @@ const NOW: &str = "2026-09-22T12:00:00.000Z";
 
 fn chat() -> ToolCaller {
     ToolCaller::Thread(ThreadCaller {
-        thread_id: "me".into(),
-        title: "Me".into(),
-        project_path: "".into(),
-        workspace: "".into(),
-        cwd: "/".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: json::from_value("claude".into()).unwrap(),
         call_id: "c".into(),
         runtime_mode: json::from_value("auto".into()).unwrap(),
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     })
 }
 

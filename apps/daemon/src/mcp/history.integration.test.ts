@@ -12,7 +12,7 @@ import type { DaemonApi, DaemonMethod, DaemonResponse } from "./daemon-api.ts";
 import { chatSummary } from "./fixtures.ts";
 import { readOlderHistory, unavailableHint } from "./history.ts";
 import { readThread } from "./reads.ts";
-import type { CallContext } from "./catalog/contract.ts";
+import { externalContext } from "./catalog/approval-double.ts";
 import { sessionsFamily } from "./tools/sessions.ts";
 
 /*
@@ -70,7 +70,7 @@ function sinkEvent<T extends AppendableDomainEvent["type"]>(host: TestHost, even
 }
 
 /**
- * Turn `n`, seeded as a real thread gets it (§5.1): its prompt, written with the idle session's null turnId and linked
+ * Turn `n`, seeded as a real thread gets it: its prompt, written with the idle session's null turnId and linked
  * back by `userMessageId`; the provider's id adopted by a running session; `rows` activity rows, one stamp apart; the
  * reply; the turn settled.
  */
@@ -148,11 +148,11 @@ async function walk(api: ReturnType<typeof hostApi>, start: number, end: number)
   return { snap, ...read, pages: api.historyReads.length - before };
 }
 
-describe("read_transcript's older history against the real orchestrator (design 2026-09-23, C)", () => {
+describe("read_transcript's older history against the real orchestrator", () => {
   it("paging back by olderTurns through the tool never skips a turn, however much each read sheds", async (t) => {
     const { host, api } = await threadOf(t, Array.from({ length: 20 }, () => 60));
     const read = sessionsFamily.find((t) => t.name === "read_transcript")!;
-    const ctx: CallContext = { api, signal: new AbortController().signal, now: () => Date.now(), caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } };
+    const ctx = externalContext({ api, now: () => Date.now() });
     const shown = new Set<number>();
     let beforeTurn: number | undefined;
     let shed = 0;

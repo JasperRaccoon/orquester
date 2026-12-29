@@ -24,7 +24,6 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
 use rt::{date, json, str16};
 use rt::serde_ext::lenient;
 use serde::{Deserialize, Serialize};
-use std::ops::{Deref, DerefMut};
 
 /// Context below which a chat is never compacted while idle: Claude Code's own `idleCompaction` default. Below it a cold
 /// re-read is cheap, so compacting mostly loses context for little saving. *T3: `COMPACTION_SUGGESTION_MIN_TOKENS`.*
@@ -55,13 +54,13 @@ pub struct IdleCompactionCandidate {
     #[serde(default, deserialize_with = "lenient")]
     pub turn_id: String,
     /// The context the cache holds.
-    #[serde(default, deserialize_with = "super::wire::lenient_int")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_int")]
     pub used_tokens: i64,
     /// ISO: the request that wrote the cache, plus its lifetime.
     #[serde(default, deserialize_with = "lenient")]
     pub prompt_cache_expires_at: String,
     /// The lifetime that request wrote (1h or 5m), when known.
-    #[serde(default, deserialize_with = "super::wire::lenient_int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub prompt_cache_ttl_ms: Option<i64>,
 }
 
@@ -141,7 +140,7 @@ pub fn idle_compaction_candidate_of(items: &[ThreadItem], turns: &[Turn]) -> Opt
 pub struct PromptCacheExpiry {
     #[serde(default, deserialize_with = "lenient")]
     pub expires_at: String,
-    #[serde(default, deserialize_with = "super::wire::lenient_int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub ttl_ms: Option<i64>,
 }
 
@@ -217,25 +216,14 @@ pub struct IdleCompactionTab {
     /// `None` for TS's `null` and for absent: the rule reads both the same.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub lineage: Option<IdleCompactionTabLineage>,
-    #[serde(default, deserialize_with = "super::wire::lenient_list", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub pending_merges: Option<Vec<IdleCompactionTabMerge>>,
     /// Set when a workflow run drives the chat: its engine sends the next message, not the user.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub workflow_owned: Option<bool>,
 }
 
-impl Deref for IdleCompactionTab {
-    type Target = AgentChatSessionSummaryFields;
-    fn deref(&self) -> &AgentChatSessionSummaryFields {
-        &self.fields
-    }
-}
-
-impl DerefMut for IdleCompactionTab {
-    fn deref_mut(&mut self) -> &mut AgentChatSessionSummaryFields {
-        &mut self.fields
-    }
-}
+rt::extends!(IdleCompactionTab.fields: AgentChatSessionSummaryFields);
 
 /// The window an idle compaction goes out in, for the turn it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

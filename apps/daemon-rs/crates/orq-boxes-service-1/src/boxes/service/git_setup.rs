@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/git-setup.ts
 //!
-//! The box's git configuration for a project box (spec §7 "Git"): git in a box is SSH only. Every HTTPS URL of the workspace account's
+//! The box's git configuration for a project box: git in a box is SSH only. Every HTTPS URL of the workspace account's
 //! host is rewritten to its SSH form (`box_git_config` in `remote/git_auth.rs`), SSH authenticates through the restricted ssh-agent
 //! `orq-agent` forwards to the host (`SSH_AUTH_SOCK` in every process it starts) and trusts only the host keys the daemon wrote, and the
 //! workspace's git identity is the box user's global identity. No git hosting token and no private key ever reaches the box; credential
@@ -8,7 +8,7 @@
 use orq_api_5::api_pkg::BoxOs;
 use indexmap::IndexSet;
 use orq_boxes_remote_2::boxes::remote::git_auth::BoxGitConfigEntry;
-use orq_root_4::boxes::service::box_exec::sh_quote;
+use orq_root_1::shell_quote::sh_quote;
 
 /// A git `user.name` and `user.email`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

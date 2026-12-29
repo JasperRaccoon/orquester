@@ -1,7 +1,8 @@
-// Automated workflows — validation (spec §7.2). One function for the daemon (on every write), the
-// editor (continuously) and the MCP (`validate_workflow`). Errors block ENABLING, not saving — except
-// schema errors, which the daemon cannot store. Warnings (a secret in a prompt, untrusted trigger text
-// in a prompt) never block. Codes are stable: clients key help text and UI on them.
+// Automated workflows — validation. One function for the daemon (on every write), the
+// editor (continuously) and the MCP (`create_workflow` and `update_workflow` with `dryRun`). Errors block
+// ENABLING, not saving — except schema errors, which the daemon cannot store. Warnings (a secret in a
+// prompt, untrusted trigger text in a prompt) never block. Codes are stable: clients key help text and UI
+// on them.
 //
 // The definition is parsed piecewise — the record, then each node, then each edge — so one broken
 // block reports its own problem while every other block is still checked.
@@ -13,7 +14,10 @@ import {
   type WorkflowEdge,
   type WorkflowNode
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
+import { headChars, oneLine } from "../agent-chat/goal.ts";
+import { utf8ByteLength } from "../agent-chat/handoff.ts";
 import { UNSET_SUBWORKFLOW_ID } from "./block-types.ts";
 import { parseTemplate, templateReferences, hasTemplate, type TemplateReference } from "./expressions.ts";
 import { nodeTemplateFields } from "./fields.ts";
@@ -72,7 +76,7 @@ export interface ValidateWorkflowOptions {
   /** Saved prompt ids; an unknown one warns only when given. */
   savedPromptIds?: readonly string[];
   /**
-   * Agent Profile ids (spec 2026-10-18 §5.5); an agent block naming one not among them warns
+   * Agent Profile ids; an agent block naming one not among them warns
    * (`unknown_profile`: its runs would fail) — only when given.
    */
   sessionProfileIds?: readonly string[];
@@ -97,38 +101,17 @@ export function hasWorkflowErrors(problems: readonly WorkflowProblem[]): boolean
   return problems.some((problem) => problem.severity === "error");
 }
 
-/** UTF-8 byte length without allocating. */
-function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const next = text.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        i += 1;
-      } else bytes += 3;
-    } else bytes += 3;
-  }
-  return bytes;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 interface ZodIssueLike {
   path: (string | number)[];
   message: string;
 }
 
-function issueText(issue: ZodIssueLike): string {
+/** "path: message" of a schema issue, as clients read it. */
+export function issueText(issue: ZodIssueLike): string {
   return issue.path.length > 0 ? `${issue.path.join(".")}: ${issue.message}` : issue.message;
 }
 
-/** Untrusted parts of a git event (attacker-controlled text, §6.2). */
+/** Untrusted parts of a git event (attacker-controlled text). */
 const UNTRUSTED_TRIGGER_PATHS: readonly (readonly string[])[] = [
   ["pr", "title"],
   ["pr", "body"],
@@ -253,16 +236,14 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
   }
   const nodes: WorkflowNode[] = [];
   const allIds = new Set<string>();
-  const seenIds = new Set<string>();
-  const seenNames = new Map<string, string>();
+  const seenNames = new Set<string>();
   rawNodes.forEach((raw, index) => {
     const rawId = isRecord(raw) && typeof raw.id === "string" && raw.id.length > 0 ? raw.id : undefined;
     const rawName = isRecord(raw) && typeof raw.name === "string" ? raw.name : undefined;
     if (rawId !== undefined) {
-      if (seenIds.has(rawId)) {
+      if (allIds.has(rawId)) {
         push({ severity: "error", code: "duplicate_node_id", message: `Two blocks share the id "${rawId}"`, nodeId: rawId });
       }
-      seenIds.add(rawId);
       allIds.add(rawId);
     }
     if (rawName !== undefined && rawName.length > 0) {
@@ -274,12 +255,12 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
           nodeId: rawId,
           field: "name"
         });
-      } else seenNames.set(rawName, rawId ?? "");
+      } else seenNames.add(rawName);
       if (!WORKFLOW_NODE_NAME_PATTERN.test(rawName)) {
         push({
           severity: "error",
           code: "invalid_node_name",
-          message: `"${rawName.slice(0, 60)}" is not a valid block name: a letter, then letters, digits or _ (at most 40)`,
+          message: `"${headChars(rawName, 60)}" is not a valid block name: a letter, then letters, digits or _ (at most 40)`,
           nodeId: rawId,
           field: "name"
         });
@@ -398,7 +379,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
       valid = false;
     }
     if (edge.source === edge.target) {
-      push({ severity: "error", code: "edge_self_loop", message: `${label(edge.source)} is connected to itself`, edgeId: edge.id, nodeId: edge.source });
+      push({ severity: "error", code: "edge_self_loop", message: `${label(edge.source)} is connected to itself`, nodeId: edge.source, edgeId: edge.id });
       valid = false;
     }
     const key = `${edge.source}\u0000${edge.sourceHandle}\u0000${edge.target}`;
@@ -416,31 +397,23 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
   });
 
   const graph = { nodes, edges };
-  // The forward graph: what every order, readiness and reachability helper reads (§7.1).
+  // The forward graph: what every order, readiness and reachability helper reads.
   const forward = withoutLoopEdges(graph);
 
   // -- Cycles (of the forward graph) and loop edges ------------------------------------------------
   const backEdges = forwardBackEdges(forward);
   for (const cycle of findCycles(forward)) {
     const members = new Set(cycle);
-    const back = backEdges.find((edge) => members.has(edge.source) && members.has(edge.target));
+    // A whole cycle was walked depth first, so one of its edges led back to a block still on the path.
+    const back = backEdges.find((edge) => members.has(edge.source) && members.has(edge.target))!;
     const path = [...cycle, cycle[0]!].map(label).join(" → ");
-    push(
-      back
-        ? {
-            severity: "error",
-            code: "cycle",
-            message: `${label(back.source)} → ${label(back.target)} goes back to an earlier block (${path}): make it a loop edge with a limit (\`loop: { maxLoops: 1–${WORKFLOW_LIMITS.loops.max} }\`), or remove it`,
-            nodeId: back.target,
-            edgeId: back.id
-          }
-        : {
-            severity: "error",
-            code: "cycle",
-            message: `These blocks form a loop: ${path} — connections run one way; to repeat steps, make the connection back to the earlier block a loop edge with a limit`,
-            nodeId: cycle[0]
-          }
-    );
+    push({
+      severity: "error",
+      code: "cycle",
+      message: `${label(back.source)} → ${label(back.target)} goes back to an earlier block (${path}): make it a loop edge with a limit (\`loop: { maxLoops: 1–${WORKFLOW_LIMITS.loops.max} }\`), or remove it`,
+      nodeId: back.target,
+      edgeId: back.id
+    });
   }
   const handleEdgeCount = new Map<string, number>();
   for (const edge of edges) {
@@ -467,7 +440,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         nodeId: loop.source
       });
     }
-    // A disabled block passes through on its first outcome / choice (§7.5): were that a loop's
+    // A disabled block passes through on its first outcome / choice: were that a loop's
     // handle, the loop would only repeat itself — the engine never takes it.
     const source = byId.get(loop.source);
     if (source?.disabled === true && passThroughHandle(source) === loop.sourceHandle) {
@@ -534,7 +507,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         push({
           severity: "error",
           code: "unknown_agent",
-          message: `${node.name}: "${entry.agent.slice(0, 60)}" is not a chat agent on this host${valid.length ? ` (known: ${valid.slice(0, 20).join(", ")})` : ""}`,
+          message: `${node.name}: "${headChars(entry.agent, 60)}" is not a chat agent on this host${valid.length ? ` (known: ${valid.slice(0, 20).join(", ")})` : ""}`,
           nodeId: node.id,
           field: `${where}.agent`
         });
@@ -555,7 +528,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         push({
           severity: "warning",
           code: "unknown_model",
-          message: `${node.name}: ${entry.agent}'s models are not known yet — "${entry.model.slice(0, 80)}" could not be checked`,
+          message: `${node.name}: ${entry.agent}'s models are not known yet — "${headChars(entry.model, 80)}" could not be checked`,
           nodeId: node.id,
           field: `${where}.model`
         });
@@ -564,7 +537,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
       push({
         severity: "error",
         code: "unknown_model",
-        message: `${node.name}: ${entry.agent} has no model "${entry.model.slice(0, 80)}" (it has ${models.slice(0, 20).join(", ")}${models.length > 20 ? ", …" : ""})`,
+        message: `${node.name}: ${entry.agent} has no model "${headChars(entry.model, 80)}" (it has ${models.slice(0, 20).join(", ")}${models.length > 20 ? ", …" : ""})`,
         nodeId: node.id,
         field: `${where}.model`
       });
@@ -630,7 +603,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
           push({
             severity: "warning",
             code: "undeclared_input",
-            message: `${node.name}: {{ ${ref.source} }} reads the input "${undeclared.name.slice(0, 60)}", which the manual trigger does not declare (it declares ${undeclared.declared.join(", ")}) — declare it, or the value is always empty`,
+            message: `${node.name}: {{ ${ref.source} }} reads the input "${headChars(undeclared.name, 60)}", which the manual trigger does not declare (it declares ${undeclared.declared.join(", ")}) — declare it, or the value is always empty`,
             nodeId: node.id,
             field: field.field
           });
@@ -780,7 +753,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
           });
         }
         const derived = presetToCron(node.config.preset);
-        if (derived !== null && derived !== node.config.cron.trim().split(/\s+/).join(" ")) {
+        if (derived !== null && derived !== oneLine(node.config.cron)) {
           push({
             severity: "warning",
             code: "schedule_preset_mismatch",
@@ -924,7 +897,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         break;
       }
       case "gate": {
-        // Spec 2026-11-10 §6.1: 2–8 unique choices, a question, a bounded person phase, a valid
+        // 2–8 unique choices, a question, a bounded person phase, a valid
         // reviewer agent. Edges leave `choice:<id>` / `error` only (`outputHandles`, checked above).
         const config = node.config;
         const { min, max } = WORKFLOW_LIMITS.gateChoices;
@@ -978,7 +951,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
             push({
               severity: "error",
               code: "gate_timeout_choice",
-              message: `${node.name}: the timeout takes "${then.choice.slice(0, 60)}", which is not one of its choices (${[...choiceIds].join(", ") || "none"})`,
+              message: `${node.name}: the timeout takes "${headChars(then.choice, 60)}", which is not one of its choices (${[...choiceIds].join(", ") || "none"})`,
               nodeId: node.id,
               field: "config.timeout.then.choice"
             });
@@ -997,7 +970,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
           push({
             severity: "warning",
             code: "gate_disabled",
-            message: `${node.name} is disabled: it asks nobody and takes its first choice (${config.choices[0]!.label.slice(0, 60)})`,
+            message: `${node.name} is disabled: it asks nobody and takes its first choice (${headChars(config.choices[0]!.label, 60)})`,
             nodeId: node.id
           });
         }
@@ -1047,7 +1020,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         push({ severity: "error", code: "pinned_outcome_missing", message: `${label(nodeId)}: ${outcomeProblem}`, nodeId, field: `pinned.${nodeId}` });
       }
       if (pinnedNode?.type === "gate") {
-        // A pinned gate takes the choice its pin names (§7.5): one of its own.
+        // A pinned gate takes the choice its pin names: one of its own.
         const choice = isRecord(value) ? value.choice : undefined;
         const ids = gateChoiceIds(pinnedNode);
         if (typeof choice !== "string" || !ids.includes(choice)) {
@@ -1084,9 +1057,9 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
 type Push = (problem: WorkflowProblem) => void;
 
 /**
- * An agent block's declared outcomes and outputs (spec 2026-11-10 §5.1): 2–12 outcomes with unique
+ * An agent block's declared outcomes and outputs: 2–12 outcomes with unique
  * ids, at most `maxOutputs` outputs with unique names, enum outputs with 1–50 unique values; a
- * disabled block with outcomes passes through on its first one (§7.5), which is worth a warning.
+ * disabled block with outcomes passes through on its first one, which is worth a warning.
  */
 function checkAgentReport(node: Extract<WorkflowNode, { type: "agent" }>, config: Extract<WorkflowNode, { type: "agent" }>["config"], push: Push): void {
   const where = (field: string) => ({ nodeId: node.id, field });
@@ -1154,7 +1127,7 @@ function checkAgentReport(node: Extract<WorkflowNode, { type: "agent" }>, config
   }
 }
 
-/** A block's own `timeoutMinutes` cap (§5.9). */
+/** A block's own `timeoutMinutes` cap. */
 function maxTimeoutMinutesFor(node: WorkflowNode): number {
   switch (node.type) {
     case "agent":

@@ -1,6 +1,23 @@
 //! Port of the `fs.ts` test of packages/config/src/index.test.ts
-use super::{FsSandboxError, assert_inside_fs_root};
+use super::{FsSandboxError, assert_inside_fs_root, rename_target_taken};
 use rt::fs;
+
+/// renameTargetTaken: another hard link of the same file is taken in any spelling, the entry's own name in another spelling is free
+#[rt::test]
+async fn another_hard_link_of_the_file_is_taken_in_any_spelling() {
+    let dir = rt::testing::temp_dir("orq-rename-");
+    let source = dir.write("a.bin", "x");
+    fs::link(&source, &dir.join("b.bin")).await.unwrap();
+    let taken = async |name: &str| rename_target_taken(&source, &dir.join(name)).await.unwrap();
+    assert!(taken("b.bin").await);
+    assert!(!taken("A.BIN").await);
+    let folds_case = fs::stat(&dir.join("B.BIN")).await.is_ok();
+    assert_eq!(taken("B.BIN").await, folds_case);
+    if !folds_case {
+        fs::link(&source, &dir.join("A.BIN")).await.unwrap();
+        assert!(taken("A.BIN").await, "listed as an entry of its own");
+    }
+}
 
 /// assertInsideFsRoot allows in-root paths and rejects escapes
 #[rt::test]

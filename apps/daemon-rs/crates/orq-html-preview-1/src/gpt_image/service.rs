@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/gpt-image/service.ts
 //!
-//! The GPT Image plugin's daemon service (design `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §5–§8, §10–§11): its settings, whether
-//! `generate_image` is advertised, and one generation from account choice to project file.
+//! The GPT Image plugin's daemon service: its settings, whether `generate_image`
+//! is advertised, and one generation from account choice to project file.
 //!
 //! - **Settings** live in the plugin's `settings` in plugins.json (`stored_gpt_image_settings` reads them field by field; `update_plugin_settings` merges
 //!   a change, keeping unknown keys).
@@ -21,24 +21,24 @@ use super::storage::{PlannedSave, PlannedSaveInput, SaveIntoProjectInput, planne
 use super::tool_port::{GptImageToolInput, GptImageToolPort, GptImageToolResult};
 use super::upstream::{AbortableSleep, ImageRequestInput, UpstreamDeps, UpstreamError, UpstreamFailure, UpstreamImage, post_image_request};
 use crate::plugins::plugins_service::PluginSettingsHost;
+use crate::slot_gate::SlotGate;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    AgentAccount, AgentAccountAgent, ChatImageMimeType, GPT_IMAGE_DEFAULT_PROJECT_FOLDER, GPT_IMAGE_DEFAULT_SETTINGS, GptImageSaveTo, GptImageSettings,
+    AgentAccount, AgentAccountAgent, GPT_IMAGE_DEFAULT_PROJECT_FOLDER, GPT_IMAGE_DEFAULT_SETTINGS, GptImageSaveTo, GptImageSettings,
     GptImageSettingsResponse, PluginId,
 };
+use orq_api_agent_chat_13::api_pkg::agent_chat::{chat_image_extension, sniff_chat_image};
+use orq_boxes_providers_1::boxes::providers::http::abortable_delay;
 use orq_config_3::config_pkg::{PluginState, StoredGptImageSaveTo, is_safe_gpt_image_folder, stored_gpt_image_settings};
-use orq_mcp_5::mcp::chat_images::sniff_image;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::events::{Emitter, Subscription};
 use rt::fetch::FetchFn;
-use rt::promise::Deferred;
 use rt::{Error, ErrorClass, Result, json, str16};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 #[cfg(test)]
@@ -53,15 +53,6 @@ pub const PER_ACCOUNT_CONCURRENCY: usize = 2;
 pub const MAX_REFERENCE_IMAGES: usize = 5;
 /// A prompt longer than this (UTF-16 units) is refused before anything is sent.
 pub const MAX_PROMPT_CHARS: usize = 32_000;
-
-fn extension(mime_type: ChatImageMimeType) -> &'static str {
-    match mime_type {
-        ChatImageMimeType::Png => ".png",
-        ChatImageMimeType::Jpeg => ".jpg",
-        ChatImageMimeType::Webp => ".webp",
-        ChatImageMimeType::Gif => ".gif",
-    }
-}
 
 rt::string_enum! {
     /// A [`GptImageSettingsError`]'s `code`.
@@ -125,63 +116,6 @@ impl GptImageServiceDeps {
     }
 }
 
-async fn abortable_sleep(ms: i64, signal: AbortSignal) -> Result<()> {
-    signal.throw_if_aborted()?;
-    let done = Deferred::new();
-    let promise = done.promise();
-    let (wake, reject) = (done.clone(), done);
-    let timer = rt::time::set_timeout(ms, move || _ = wake.resolve(Ok(())));
-    let id = signal.on_abort(move |reason| {
-        timer.clear();
-        reject.reject(reason.clone());
-    });
-    let slept = promise.await;
-    signal.off(id);
-    slept
-}
-
-/// A FIFO gate of `limit` slots; a waiter leaves the queue when its signal aborts.
-struct Gate {
-    limit: usize,
-    active: Cell<usize>,
-    next: Cell<u64>,
-    waiting: RefCell<VecDeque<(u64, Deferred<Result<()>>)>>,
-}
-impl Gate {
-    fn new(limit: usize) -> Rc<Self> {
-        Rc::new(Self { limit, active: Cell::new(0), next: Cell::new(0), waiting: RefCell::default() })
-    }
-
-    async fn run<T>(self: &Rc<Self>, signal: &AbortSignal, work: impl Future<Output = Result<T>>) -> Result<T> {
-        if self.active.get() >= self.limit {
-            signal.throw_if_aborted()?;
-            let id = self.next.replace(self.next.get() + 1);
-            let turn = Deferred::new();
-            self.waiting.borrow_mut().push_back((id, turn.clone()));
-            let (me, left) = (Rc::downgrade(self), turn.clone());
-            let on_abort = signal.on_abort(move |reason| {
-                if let Some(me) = me.upgrade() {
-                    me.waiting.borrow_mut().retain(|(waiter, _)| *waiter != id);
-                }
-                left.reject(reason.clone());
-            });
-            let started = turn.promise().await;
-            signal.off(on_abort);
-            started?;
-        } else {
-            self.active.set(self.active.get() + 1);
-        }
-        let done = work.await;
-        // The slot passes straight to the next waiter (so `active` never dips under a busy gate). One whose signal aborted has left the queue.
-        let next = self.waiting.borrow_mut().pop_front();
-        match next {
-            Some((_, turn)) => _ = turn.resolve(Ok(())),
-            None => self.active.set(self.active.get() - 1),
-        }
-        done
-    }
-}
-
 /// The GPT Image plugin's service.
 pub struct GptImageService {
     /// For the plan reads an account change starts, and the calls, which outlive their callers.
@@ -192,7 +126,7 @@ pub struct GptImageService {
     plans: RefCell<IndexMap<String, Option<String>>>,
     /// Accounts the endpoint answered with a plan refusal: blocked as Free until the next account change.
     refused_plans: RefCell<IndexSet<String>>,
-    gates: RefCell<IndexMap<String, Rc<Gate>>>,
+    gates: RefCell<IndexMap<String, Rc<SlotGate>>>,
     listeners: Emitter<()>,
     available: Cell<bool>,
     unsubscribe: RefCell<Vec<Subscription>>,
@@ -202,7 +136,7 @@ impl GptImageService {
     pub fn new(deps: GptImageServiceDeps) -> Rc<Self> {
         let upstream = UpstreamDeps {
             fetch: deps.fetch.clone().unwrap_or_else(rt::fetch::global_fetch),
-            sleep: deps.sleep.clone().unwrap_or_else(|| Rc::new(|ms, signal| Box::pin(abortable_sleep(ms, signal)))),
+            sleep: deps.sleep.clone().unwrap_or_else(|| Rc::new(|ms, signal| Box::pin(async move { abortable_delay(ms, &signal).await }))),
             now: deps.now.clone().unwrap_or_else(|| Rc::new(rt::time::now_ms)),
             logger: deps.logger.clone(),
         };
@@ -370,8 +304,8 @@ impl GptImageService {
 
     // generate_image
 
-    fn gate(&self, account_id: &str) -> Rc<Gate> {
-        self.gates.borrow_mut().entry(account_id.to_owned()).or_insert_with(|| Gate::new(PER_ACCOUNT_CONCURRENCY)).clone()
+    fn gate(&self, account_id: &str) -> Rc<SlotGate> {
+        self.gates.borrow_mut().entry(account_id.to_owned()).or_insert_with(|| SlotGate::new(PER_ACCOUNT_CONCURRENCY, None)).clone()
     }
 
     async fn generate_now(&self, input: GptImageToolInput, signal: AbortSignal) -> Result<GptImageToolResult> {
@@ -422,11 +356,11 @@ impl GptImageService {
             }
         };
 
-        let Some(sniffed) = sniff_image(&image.bytes) else {
+        let Some(sniffed) = sniff_chat_image(&image.bytes) else {
             self.warn(&format!("gpt-image: the image endpoint sent {} bytes that are no PNG, JPEG, WebP or GIF", image.bytes.len()));
             return refuse(GptImageErrorCode::GptImageUnexpected, "Unexpected response from ChatGPT.");
         };
-        let ext = extension(sniffed.mime_type);
+        let ext = format!(".{}", chat_image_extension(sniffed.mime_type));
         let (width, height) = sniffed.width.zip(sniffed.height).unzip();
         let mut result = GptImageToolResult {
             bytes: image.bytes.clone(),
@@ -449,7 +383,7 @@ impl GptImageService {
             PlannedSave::Project { project_path, target } => (project_path, target),
         };
         let fs_root = (self.deps.fs_root)();
-        match save_into_project(SaveIntoProjectInput { fs_root, project_path, target, prompt, bytes: image.bytes, ext: ext.to_owned() }).await {
+        match save_into_project(SaveIntoProjectInput { fs_root, project_path, target, prompt, bytes: image.bytes, ext }).await {
             Ok(written) => {
                 result.path = Some(written.path);
                 result.relative_path = Some(written.relative_path);
@@ -476,7 +410,13 @@ impl GptImageService {
         signal: &AbortSignal,
     ) -> Result<Option<(UpstreamImage, CodexAccountView)>> {
         for (index, account) in tries.iter().enumerate() {
-            let error = match self.gate(&account.id).run(signal, self.call_with(account, request, signal)).await {
+            let answer = async {
+                let release = self.gate(&account.id).enter(signal).await?;
+                let answer = self.call_with(account, request, signal).await;
+                release();
+                answer
+            };
+            let error = match answer.await {
                 Ok(image) => return Ok(Some((image, account.clone()))),
                 Err(error) => error,
             };
@@ -526,7 +466,7 @@ impl GptImageService {
         self.recompute();
     }
 
-    /// The §11 refusal for a failed call. Fails as [`quota_message`] does.
+    /// The refusal for a failed call. Fails as [`quota_message`] does.
     fn refusal(&self, error: Error, account: &CodexAccountView) -> Result<GptImageError> {
         if let Some(refused) = error.downcast_ref::<GptImageError>() {
             return Ok(refused.clone());

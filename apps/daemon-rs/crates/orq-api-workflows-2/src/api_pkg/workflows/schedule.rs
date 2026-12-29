@@ -1,12 +1,11 @@
 //! Port of packages/api/src/workflows/schedule.ts
 //!
-//! Automated workflows: schedules (spec §4, §6.1).
+//! Automated workflows: schedules.
 //!
 //! The cron is the authority; the preset only lets the editor reopen as the user built it. `croner` computes fire times in an
 //! IANA time zone; nothing here arms a timer: a `Cron` without a callback schedules nothing.
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use croner_js::{Cron, CronMode, CronOptions};
 use indexmap::IndexSet;
@@ -84,16 +83,12 @@ fn joined(days: &[i64]) -> String {
     days.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
 }
 
-fn normalise_cron(cron: &str) -> String {
-    re!(r"\s+").split(str16::trim(cron)).join(" ")
-}
-
 /// Short text for a schedule: "Every 15 min", "Every 2 h at :30", "Daily at 16:00", "Mon, Fri at 16:00", "Monthly on day 1 at
 /// 09:00", or "Cron 0 16 * * 1,5" when the preset is `cron` or no longer matches the cron (the cron is the authority).
 pub fn describe_schedule(preset: &SchedulePreset, cron: &str) -> String {
     let derived = preset_to_cron(preset);
-    if derived.is_none_or(|derived| normalise_cron(&derived) != normalise_cron(cron)) {
-        return format!("Cron {}", normalise_cron(cron));
+    if derived.is_none_or(|derived| str16::one_line(&derived) != str16::one_line(cron)) {
+        return format!("Cron {}", str16::one_line(cron));
     }
     match preset {
         SchedulePreset::Minutes { every: 1, .. } => "Every minute".into(),
@@ -119,7 +114,7 @@ pub fn describe_schedule(preset: &SchedulePreset, cron: &str) -> String {
             format!("{} at {time}", names.join(", "))
         }
         SchedulePreset::Monthly { day, time, .. } => format!("Monthly on day {day} at {time}"),
-        SchedulePreset::Cron { .. } | SchedulePreset::Other(_) => format!("Cron {}", normalise_cron(cron)),
+        SchedulePreset::Cron { .. } | SchedulePreset::Other(_) => format!("Cron {}", str16::one_line(cron)),
     }
 }
 
@@ -128,10 +123,10 @@ pub fn is_valid_time_zone(time_zone: &str) -> bool {
     !str16::trim(time_zone).is_empty() && intl::is_valid_time_zone(time_zone)
 }
 
-fn make_cron(cron: &str, timezone: &str) -> rt::Result<Rc<Cron>> {
+fn make_cron(cron: &str, timezone: &str) -> rt::Result<Cron> {
     Cron::new(
-        normalise_cron(cron),
-        CronOptions { timezone: Some(timezone.into()), mode: CronMode::FiveOrSixParts, paused: true, ..Default::default() },
+        &str16::one_line(cron),
+        CronOptions { timezone: Some(timezone.into()), mode: CronMode::FiveOrSixParts, ..Default::default() },
     )
 }
 
@@ -146,7 +141,7 @@ pub fn validate_cron(cron: &str, timezone: &str) -> Option<String> {
         return Some(format!("Unknown time zone \"{timezone}\""));
     }
     if !trimmed.starts_with('@') {
-        let normalised = normalise_cron(cron);
+        let normalised = str16::one_line(cron);
         let fields: Vec<_> = normalised.split(' ').collect();
         if fields.len() != 5 && fields.len() != 6 {
             return Some(format!(
@@ -180,7 +175,7 @@ const MAX_CRON_STEPS: usize = 1_000;
 /// means "every so often" in REAL time, so the hour a DST fall-back repeats must fire again. A daily-style cron (`30 1 * * *`)
 /// keeps firing once, croner's choice.
 fn is_sub_daily_cron(cron: &str) -> bool {
-    let normalised = normalise_cron(cron);
+    let normalised = str16::one_line(cron);
     if normalised.starts_with('@') {
         return re!(r"^@hourly$", "i").test(&normalised);
     }

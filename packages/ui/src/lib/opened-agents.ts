@@ -42,11 +42,9 @@ export interface RepoGroup {
  * checkouts of one remote merge into one group even across workspaces (rows
  * then carry their workspace prefix via `multiWorkspace`).
  *
- * Ordering is deliberately STABLE — alphabetical groups, and within a group
- * alphabetical by workspace then project folder (naturally, so `-2` < `-10`),
- * then tab order. Activity never reorders anything (an earlier
- * bubbling-by-attention version scrambled the list every time an agent
- * called); status lives on the row dot.
+ * Order is STABLE: groups alphabetical; within one, by workspace, project
+ * folder (naturally, `-2` < `-10`), then tab order. Activity never reorders the
+ * list, so rows do not jump; status lives on the row dot.
  */
 export function groupAgentSessionsByRepo(
   entries: AgentSessionEntry[],

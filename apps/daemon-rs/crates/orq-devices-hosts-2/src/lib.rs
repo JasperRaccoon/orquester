@@ -12,6 +12,7 @@ pub mod devices {
             pub mod agent_device_config;
             pub mod android_darwin;
             pub mod host;
+            pub mod host_status;
             pub mod local_agent_device;
             pub mod problems;
             pub mod shared_load;
@@ -21,7 +22,6 @@ pub mod devices {
             pub mod simslim_capacity;
             pub mod testing;
         }
-        pub mod placeholder;
     }
 }
 /// `src/tailnet/`: Tailscale on the daemon host, daemon-level.

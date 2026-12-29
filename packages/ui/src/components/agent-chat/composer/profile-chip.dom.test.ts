@@ -1,57 +1,29 @@
 /**
- * The composer's Agent Profile chip in a DOM (agent profiles spec §5.3): it
+ * The composer's Agent Profile chip in a DOM: it
  * names the thread's profile (or Global), lists Global then the profiles,
  * disables one not ready for the chat's agent with the reason, switches
  * through `onChange`, and is closed while the thread is busy.
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { SessionProfileSummary } from "@orquester/api";
 
+import { click, installDom, matchMediaStub } from "../../../testing/dom";
 import type { ProfileChipProps } from "./ProfileChip";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let ProfileChip: typeof import("./ProfileChip").ProfileChip;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub((query) => query.includes("min-width")) });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
-    matches: query.includes("min-width"),
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ProfileChip } = await import("./ProfileChip"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const zero = { total: 0, enabled: 0 };
@@ -107,12 +79,6 @@ describe("composer profile chip", () => {
   };
 
   const trigger = () => document.querySelector<HTMLButtonElement>("[data-composer-profile-chip]")!;
-  const click = async (element: Element | null | undefined) => {
-    assert.ok(element);
-    await act(async () => {
-      (element as HTMLElement).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
 
   it("names Global, lists the profiles, and disables one not ready for the chat's agent", async () => {
     const picked: (string | null)[] = [];

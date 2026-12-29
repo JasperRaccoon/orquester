@@ -51,12 +51,16 @@ export function spawnDirZip(absDir: string): ChildProcessWithoutNullStreams | nu
  */
 export function zipArgv(kind: ZipTool["kind"], base: string): string[] {
   return kind === "bsdtar"
-    ? ["-c", "--format", "zip", "-f", "-", base] // -f - : write to stdout
+    ? // -f - : write to stdout. bsdtar reads a bare `-name` as options (`-T` opens a list of files) and `@name` as an
+      // archive to append, even after `--`: the entry goes in as `./name`, less its first component in the zip.
+      // Not -s: a bsdtar built without regex support, as on Windows, refuses it.
+      ["-c", "--format", "zip", "-f", "-", "--strip-components", "1", `./${base}`]
     : kind === "zip"
       ? ["-r", "-y", "-q", "-", "--", base] // -y store symlinks; "-" archive == stdout; -- ends switches
       : // 7z: -so writes to stdout, but its parser still consumes the first
         // non-switch token as the (ignored) archive name. Pass a dummy archive
         // name so `base` stays a FILE arg; without it 7z archives the whole cwd
-        // (the folder's parent) and leaks sibling files. -snl stores symlinks.
-        ["a", "-tzip", "-snl", "-so", "dummy.zip", "--", base];
+        // (the folder's parent) and leaks sibling files. -snl stores symlinks; -spd takes `*`
+        // and `?` in the name literally, which would pack matching siblings.
+        ["a", "-tzip", "-snl", "-spd", "-so", "dummy.zip", "--", base];
 }

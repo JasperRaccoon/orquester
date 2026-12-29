@@ -300,6 +300,22 @@ fn a_reset_reaches_the_other_end() {
     });
 }
 
+/// What was written before the connection was there goes out with it: a failure then ends the socket, not the process.
+#[test]
+fn a_peer_gone_at_the_connect_fails_what_waited() {
+    let d = Dir::new("gone");
+    run_test(false, async {
+        let path = d.at("s.sock");
+        let listener = RefCell::new(Some(std::os::unix::net::UnixListener::bind(&path).unwrap()));
+        let client = connect(path.as_str());
+        client.write("one");
+        client.write("two");
+        client.once_connect(move || drop(listener.take()));
+        let ended: Result<()> = client.once(rt_fs::stream::Event::Close).await;
+        assert!(matches!(ended.unwrap_err().code(), Some("EPIPE" | "ECONNRESET")));
+    });
+}
+
 /// The peer sees the end as soon as the socket is destroyed, though a read was waiting on it.
 #[test]
 fn destroy_closes_the_descriptor_at_once() {
@@ -362,8 +378,7 @@ fn ip_vectors() {
             let t = |i: usize| r[i].as_str().unwrap();
             match t(0) {
                 "address" => list.add_address(t(1), family(&r[2])).unwrap(),
-                "subnet" => list.add_subnet(t(1), r[2].as_u64().unwrap() as u8, family(&r[3])).unwrap(),
-                _ => assert_eq!(list.add_range(t(1), t(2), family(&r[3])).is_ok(), r[4] == true, "{r}"),
+                _ => list.add_subnet(t(1), r[2].as_u64().unwrap() as u8, family(&r[3])).unwrap(),
             }
         }
         for c in l["checks"].as_array().unwrap() {

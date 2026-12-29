@@ -143,6 +143,22 @@ test("sshProbe uses the account sshHost and reports HTTPS-only when absent", () 
   assert.equal(bitbucketServerProvider.sshProbe({ baseUrl: ctx.baseUrl, login: "jdoe" }), null);
 });
 
+test("sshProbe reports an ssh that could not connect as failed", () => {
+  const probe = bitbucketServerProvider.sshProbe({ ...ctx, login: "jdoe" })!;
+  for (const text of [
+    "ssh: connect to host bb.corp.com port 7999: Connection timed out",
+    "ssh: Could not resolve hostname bb.corp.com: Name or service not known",
+    "Host key verification failed.",
+    "kex_exchange_identification: Connection closed by remote host",
+    "Connection closed by 10.0.0.7 port 7999",
+    "ssh_dispatch_run_fatal: Connection to 10.0.0.7 port 7999: message authentication code incorrect"
+  ]) {
+    assert.deepEqual(probe.parse(text), { ok: false, message: text });
+  }
+  const loggedIn = "shell request failed on channel 0";
+  assert.deepEqual(probe.parse(loggedIn), { ok: true, login: "jdoe", message: loggedIn });
+});
+
 test("SSH key uploads preserve manual fallback, duplicate and algorithm errors", async (t) => {
   let status = 401;
   let message = "rejected";

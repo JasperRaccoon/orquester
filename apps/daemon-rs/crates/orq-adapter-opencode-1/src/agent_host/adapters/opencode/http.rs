@@ -1,17 +1,17 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/http.ts
 //!
-//! Agent host: the OpenCode HTTP client (spec §4.5 OpenCode).
+//! Agent host: the OpenCode HTTP client.
 //!
 //! Plain `fetch`, not `@opencode-ai/sdk`: every call the adapter makes is one of ~20 routes captured verbatim in
 //! `apps/daemon/test/fixtures/opencode/`, so a hand-rolled client is both smaller and pinned to what the server actually answers.
 //!
 //! Three rules hold for every call:
-//! - **Every call has a deadline** (§3.1). `with_deadline` aborts the underlying fetch through its signal, so an expired window frees
+//! - **Every call has a deadline**. `with_deadline` aborts the underlying fetch through its signal, so an expired window frees
 //!   the socket too.
 //! - **Auth is `Basic base64("opencode:<password>")`, exactly**: the literal username is checked and the empty-username form is rejected
 //!   (fixtures README observation 20). `/global/health` is behind the same gate, so the post-start version check already carries the
 //!   credential.
-//! - **The directory travels per request** (§4.5 "there is no cwd on the process"), as `?directory=` on every method. The header form
+//! - **The directory travels per request**, as `?directory=` on every method. The header form
 //!   works too, but the query is what the captures used on GET and HEAD.
 use indexmap::IndexMap;
 use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
@@ -23,7 +23,6 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::collections::VecDeque;
 
 /// A non-2xx answer, carrying the status and the parsed body.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,49 +83,13 @@ impl ErrorClass for OpenCodeTransportError {
     }
 }
 
-/// Whether an error **structurally confirms** a missing session (§4.5 Resume). Only this may fall through to a fresh session; anything
+/// Whether an error **structurally confirms** a missing session (Resume). Only this may fall through to a fresh session; anything
 /// else must propagate, or a transient blip silently resets a live thread to an empty one.
 ///
-/// 1.18.5 makes the good case easy (`{"name":"NotFoundError","data":{…}}` with a 404) and shows exactly what this guards against: a
-/// **malformed** session id answers **500** (fixtures README observation 12), which must never read as "session gone, start a new one".
-/// An explicit non-404 status therefore **seals its subtree**: a wrapped `NotFoundError` name underneath a 500 does not reclassify it.
+/// A missing session answers 404; a **malformed** session id answers **500** (fixtures README observation 12), which must never read as
+/// "session gone, start a new one".
 pub fn is_open_code_not_found(cause: &Error) -> bool {
-    enum Node {
-        Error(Error),
-        Value(Value),
-    }
-    let mut seen: Vec<Error> = vec![];
-    let mut queue = VecDeque::from([Node::Error(cause.clone())]);
-    for _step in 0..32 {
-        let Some(node) = queue.pop_front() else { break };
-        // A value is a tree: only an error can come round again.
-        let (props, name) = match &node {
-            Node::Error(error) if !seen.iter().any(|known| known.same(error)) => {
-                seen.push(error.clone());
-                (error.props(), Some(error.name()))
-            }
-            Node::Value(Value::Object(record)) => (record, record.get("name").and_then(Value::as_str)),
-            _ => continue,
-        };
-
-        let response = json::record(props.get("response")).and_then(|response| response.get("status"));
-        let statuses = [props.get("status"), props.get("statusCode"), response].map(|status| status.and_then(Value::as_f64));
-        if statuses.contains(&Some(404.0)) {
-            return true;
-        }
-        if statuses.iter().any(Option::is_some) {
-            continue;
-        }
-
-        if name.is_some_and(|name| name.to_lowercase() == "notfounderror") {
-            return true;
-        }
-        if let Node::Error(error) = &node {
-            queue.extend(error.cause().cloned().map(Node::Error));
-        }
-        queue.extend(["cause", "body", "error", "data"].iter().filter_map(|key| props.get(*key).cloned()).map(Node::Value));
-    }
-    false
+    cause.downcast_ref::<OpenCodeHttpError>().is_some_and(|error| error.status == 404)
 }
 
 /// What an [`OpenCodeClient`] talks to.
@@ -150,9 +113,6 @@ pub struct OpenCodeRequestOptions {
     pub label: Option<String>,
     /// Sent as JSON.
     pub body: Option<Value>,
-    /// A `None` value is left out.
-    pub query: Option<IndexMap<String, Option<String>>>,
-    pub signal: Option<AbortSignal>,
 }
 
 impl OpenCodeRequestOptions {
@@ -160,24 +120,12 @@ impl OpenCodeRequestOptions {
     pub fn new(timeout_ms: i64) -> Self {
         Self { timeout_ms, ..Self::default() }
     }
-    /// `body`.
     pub fn body(mut self, body: &(impl Serialize + ?Sized)) -> Self {
         self.body = Some(json::to_value(body));
         self
     }
-    /// `label`.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
-        self
-    }
-    /// `query`.
-    pub fn query(mut self, query: IndexMap<String, Option<String>>) -> Self {
-        self.query = Some(query);
-        self
-    }
-    /// `signal`; `None` leaves it out.
-    pub fn signal(mut self, signal: impl Into<Option<AbortSignal>>) -> Self {
-        self.signal = signal.into();
         self
     }
 }
@@ -213,15 +161,10 @@ impl OpenCodeClient {
         }
     }
 
-    /// The URL of `path`, with the directory and `query` on it. Fails when the base URL is none.
-    pub fn url(&self, path: &str, query: Option<&IndexMap<String, Option<String>>>) -> Result<String> {
+    /// The URL of `path`, with the directory on it. Fails when the base URL is none.
+    pub fn url(&self, path: &str) -> Result<String> {
         let mut url = Url::parse(&format!("{}{path}", self.base_url))?;
         url.set_param("directory", &self.directory);
-        for (key, value) in query.into_iter().flatten() {
-            if let Some(value) = value {
-                url.set_param(key, value);
-            }
-        }
         Ok(url.href().to_owned())
     }
 
@@ -239,19 +182,15 @@ impl OpenCodeClient {
     }
 
     async fn send<T: DeserializeOwned + Clone + 'static>(self, method: String, path: String, options: OpenCodeRequestOptions) -> Result<T> {
-        let OpenCodeRequestOptions { timeout_ms, label, body, query, signal } = options;
-        let url = self.url(&path, query.as_ref())?;
+        let OpenCodeRequestOptions { timeout_ms, label, body } = options;
+        let url = self.url(&path)?;
         let controller = AbortController::new();
-        let signals: Vec<AbortSignal> = self.host_signal.iter().cloned().chain(signal).collect();
-        let listening: Vec<(AbortSignal, u64)> = signals
-            .into_iter()
-            .map(|signal| {
-                let abort = controller.clone();
-                let id = signal.on_abort(move |_| abort.abort());
-                (signal, id)
-            })
-            .collect();
-        if listening.iter().any(|(signal, _)| signal.aborted()) {
+        let listening = self.host_signal.clone().map(|signal| {
+            let abort = controller.clone();
+            let id = signal.on_abort(move |_| abort.abort());
+            (signal, id)
+        });
+        if listening.as_ref().is_some_and(|(signal, _)| signal.aborted()) {
             controller.abort();
         }
 
@@ -274,34 +213,30 @@ impl OpenCodeClient {
             let text = if response.status() == 204 { String::new() } else { response.text().await? };
             let parsed = parse_body(&text);
             if !response.ok() {
-                let detail = error_detail(parsed.as_ref()).unwrap_or_else(|| str16::slice(&text, 0, 512).into_owned());
+                let detail = error_detail(parsed.as_ref()).unwrap_or_else(|| text[..str16::byte_index(&text, 512)].to_owned());
                 return Err(OpenCodeHttpError { method, path, status: response.status().into(), body: parsed, detail }.into());
             }
             json::from_value(parsed.unwrap_or_default())
         };
         let answer = with_deadline(work, DeadlineOptions::new(label, timeout_ms).on_timeout(move || abort.abort())).await;
-        for (signal, id) in listening {
+        if let Some((signal, id)) = listening {
             signal.off(id);
         }
         answer
     }
 
-    /// `GET`.
     pub fn get<T: DeserializeOwned + Clone + 'static>(&self, path: &str, options: OpenCodeRequestOptions) -> Promise<Result<T>> {
         self.request("GET", path, options)
     }
 
-    /// `POST`.
     pub fn post<T: DeserializeOwned + Clone + 'static>(&self, path: &str, options: OpenCodeRequestOptions) -> Promise<Result<T>> {
         self.request("POST", path, options)
     }
 
-    /// `PATCH`.
     pub fn patch<T: DeserializeOwned + Clone + 'static>(&self, path: &str, options: OpenCodeRequestOptions) -> Promise<Result<T>> {
         self.request("PATCH", path, options)
     }
 
-    /// `DELETE`.
     pub fn delete<T: DeserializeOwned + Clone + 'static>(&self, path: &str, options: OpenCodeRequestOptions) -> Promise<Result<T>> {
         self.request("DELETE", path, options)
     }
@@ -309,7 +244,7 @@ impl OpenCodeClient {
     /// Open the SSE stream. Returns the response so the caller owns the body; the stream has no deadline by design: it is long-lived.
     pub async fn open_event_stream(&self, signal: &AbortSignal) -> Result<Response> {
         let (method, path) = ("GET".to_owned(), "/event".to_owned());
-        let url = self.url(&path, None)?;
+        let url = self.url(&path)?;
         let init = RequestInit {
             method: Some(method.clone()),
             headers: self.headers(&[("accept", "text/event-stream")]).into_iter().collect::<Vec<_>>().into(),
@@ -322,7 +257,7 @@ impl OpenCodeClient {
         };
         if !response.ok() {
             let text = response.text().await.unwrap_or_default();
-            let detail = str16::slice(&text, 0, 512).into_owned();
+            let detail = text[..str16::byte_index(&text, 512)].to_owned();
             return Err(OpenCodeHttpError { method, path, status: response.status().into(), body: parse_body(&text), detail }.into());
         }
         Ok(response)

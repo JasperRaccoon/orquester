@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/concept-family-summaries.ts
 //!
-//! Family names and summaries (quality round 5, `KnowledgeConceptDetail::family`): a concept family (`concept_families.rs`) is asked about once per
+//! Family names and summaries (`KnowledgeConceptDetail::family`): a concept family (`concept_families.rs`) is asked about once per
 //! member set — the question its concepts answer ("Warm-up length before the first post", 3–8 words), one or two neutral sentences, and each entry's
 //! own answer across ALL its members' entries, in the shape of a concept summary ([`KnowledgeConceptSummary`]). A [`KnowledgeRoundTaskSource`], step
 //! [`FAMILY_SUMMARY_STEP`], at most [`FAMILY_SUMMARY_MAX_PER_ROUND`] a round in linking's idle rounds (rounds give up on an item after a few
@@ -24,7 +24,7 @@
 //! the caller can see (or attributed), unchanged since; those behind the concept asked for first.
 use super::concept_summaries::{
     ATTRIBUTED_NOTE, AttributedMembers, CONCEPT_SUMMARY_TEXT_MAX, EntryOrder, attributed_members, by_line, concept_members_hash, foreign_keys,
-    foreign_numbers, is_secondary_kind, naming_query, numbers_of, one_line, or, read_members, read_positions, readable_positions, said, short_hash, strings,
+    foreign_numbers, is_secondary_kind, naming_query, numbers_of, or, read_members, read_positions, readable_positions, said, short_hash, strings,
     validate_positions,
 };
 use super::excerpts::relevant_excerpt;
@@ -42,11 +42,12 @@ use orq_knowledge_search_1::knowledge::search::concept_families::{ConceptFamily,
 use orq_knowledge_search_1::knowledge::search::concept_merge_checks::concept_excerpt;
 use orq_knowledge_search_1::knowledge::search::contradictions::is_survey_entry;
 use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
-use orq_knowledge_transfer_1::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_transfer_1::knowledge::search::text::one_line;
+use orq_knowledge_linking_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::json::{self, Value};
-use rt::{LocalBoxFuture, Promise, Result, fs, num, re, sort, str16};
+use rt::{LocalBoxFuture, Promise, Result, re, sort, str16};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -333,26 +334,17 @@ impl KnowledgeConceptFamilySummaries {
             this: this.clone(),
         })
     }
-    /// Reads the file; one that does not parse is moved aside and the records start empty. Never fails.
+    /// Reads the file; one that does not parse is moved aside and the records start empty, one that cannot be read is left as it is. Never fails.
     pub async fn load(&self) {
-        let mut file = empty_knowledge_concept_families_file();
-        if let Ok(text) = fs::read_file_to_string(&self.options.path).await {
-            match json::parse(&text) {
-                Ok(value) => file = read_knowledge_concept_families_file(&value),
-                Err(_) => {
-                    let aside = format!("{}.unreadable-{}", self.options.path, num::to_string(self.now().get_time()));
-                    let _ = fs::rename(&self.options.path, &aside).await;
-                    self.logger.warn(&format!("knowledge: concept-families.json did not read; moved to {aside}"));
-                }
-            }
-        }
+        let now = self.now();
+        let file = load_store_file(&self.options.path, read_knowledge_concept_families_file, |file| file.read_only = true, now, &*self.logger).await;
         self.set_file(file);
     }
     /// Called after a family was named.
     pub fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.change.on(move |()| listener())
     }
-    /// Families due for a name now, most first (tests, the live evaluation).
+    /// Families due for a name now, most first (tests).
     pub fn due(&self) -> Vec<FamilySummaryDue> {
         let shown = |due: Due| FamilySummaryDue { family_id: due.family.id.clone(), concepts: due.family.concepts.clone(), entries: due.sources };
         self.due_families().into_iter().map(shown).collect()

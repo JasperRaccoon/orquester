@@ -201,6 +201,17 @@ async fn unknown_collections_are_refused_with_the_valid_names_and_nothing_is_wri
     assert!(changes.borrow().is_empty());
 }
 
+/// a title derived from a long first line never ends in half an emoji
+#[rt::test]
+async fn a_title_derived_from_a_long_first_line_never_ends_in_half_an_emoji() {
+    let env = setup();
+    let (store, _) = env.open().await;
+    // The emoji's first half is the last unit that fits before the "…".
+    let line = format!("{}😀 and more", "a".repeat(78));
+    store.save(with_new(vec![item(&line, &["SEO"])], "SEO", "Search")).await.unwrap();
+    assert_eq!(store.list_meta()[0].title, format!("{}…", "a".repeat(78)));
+}
+
 #[rt::test]
 async fn limits_use_the_contracts_codes() {
     use KnowledgeErrorCode::{CollectionExists, Invalid, NotFound, TooLarge};
@@ -365,6 +376,62 @@ async fn text_edits_are_edited_and_rewrite_the_mirror_collection_only_edits_are_
 
     refused(store.update_entry(&id, in_collections(&["kc_zzzzzzzzzz"])).await, KnowledgeErrorCode::UnknownCollection);
     refused(store.update_entry("ke_aaaaaaaaaaaa", titled("x")).await, KnowledgeErrorCode::NotFound);
+}
+
+/// an edit whose mirror file cannot be written changes nothing, and the same edit sent again is taken
+#[rt::test]
+async fn an_edit_whose_mirror_file_cannot_be_written_changes_nothing() {
+    let env = setup();
+    let (store, changes) = env.open().await;
+    store.create_collection(named("SEO")).await.unwrap();
+    let results = store.save(save(vec![item(POST, &["SEO"]), item("Something else entirely.", &["SEO"])])).await.unwrap().results;
+    let (id, other) = (&results[0].entry_id, &results[1].entry_id);
+    let mirror = env.mirror_of(id);
+    let (file, entry) = (read(env.entry(id)).await, store.get_entry(id).await.unwrap());
+    changes.borrow_mut().clear();
+
+    // A directory stands in for any I/O error.
+    rm(&mirror, RmOptions::default()).await.unwrap();
+    mkdir(&mirror, MkdirOptions::default()).await.unwrap();
+    store.update_entry(id, with_body("New text.")).await.unwrap_err();
+    let request = KnowledgeMergeRequest { keep: Some(id.clone()), body: Some("New text.".to_owned()), ..merge(&[id, other]) };
+    store.merge_entries(request).await.unwrap_err();
+    assert_eq!(read(env.entry(id)).await, file);
+    assert_eq!(store.get_entry(id).await.unwrap(), entry);
+    assert!(store.get_meta(other).is_some(), "a merge deleted nothing");
+    assert!(changes.borrow().is_empty());
+
+    rm(&mirror, RmOptions::RECURSIVE_FORCE).await.unwrap();
+    store.update_entry(id, with_body("New text.")).await.unwrap();
+    assert_eq!(*changes.borrow(), [change(Edited, &[id])]);
+    assert!(read(&mirror).await.contains("New text."));
+}
+
+/// a delete whose mirror file cannot be removed keeps the entry, and the same delete sent again is taken
+#[rt::test]
+async fn a_delete_whose_mirror_file_cannot_be_removed_keeps_the_entry() {
+    let env = setup();
+    let (store, changes) = env.open().await;
+    store.create_collection(named("SEO")).await.unwrap();
+    let results = store.save(save(vec![item(POST, &["SEO"]), item("Something else entirely.", &["SEO"])])).await.unwrap().results;
+    let (id, other) = (&results[0].entry_id, &results[1].entry_id);
+    let mirror = env.mirror_of(id);
+    let before = store.get_entry(id).await.unwrap();
+    changes.borrow_mut().clear();
+
+    // A directory stands in for any I/O error.
+    rm(&mirror, RmOptions::default()).await.unwrap();
+    mkdir(&mirror, MkdirOptions::default()).await.unwrap();
+    store.delete_entry(id).await.unwrap_err();
+    let merged = store.merge_entries(KnowledgeMergeRequest { keep: Some(other.clone()), ..merge(&[id, other]) }).await.unwrap();
+    assert_eq!(merged.not_deleted.iter().map(|kept| (&kept.id, kept.message.as_str())).collect::<Vec<_>>(), [(id, "It could not be deleted.")]);
+    assert_eq!(store.get_entry(id).await.unwrap(), before);
+    assert!(changes.borrow().is_empty());
+
+    rm(&mirror, RmOptions::RECURSIVE_FORCE).await.unwrap();
+    store.delete_entry(id).await.unwrap();
+    assert!(store.get_entry(id).await.unwrap().is_none());
+    assert_eq!(*changes.borrow(), [change(Deleted, &[id])]);
 }
 
 #[rt::test]

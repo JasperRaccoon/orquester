@@ -1,15 +1,15 @@
 /**
- * Thread lineage, the daemon side (spec 2026-10-14 §6): a thread's parent and
+ * Thread lineage, the daemon side: a thread's parent and
  * children as the tab records name them, and the merge back — a child's result
  * sent to its parent as an ordinary `/turn`, queued while the parent is busy.
  *
- * The same queue is the DELIVERY QUEUE of the agent conversation protocol (unified MCP design
- * 2026-10-15 §8.3): an entry is a fork's `merge` (no `kind`, as every entry before the field), a
+ * The same queue is the DELIVERY QUEUE of the agent conversation protocol:
+ * an entry is a fork's `merge` (no `kind`, as every entry before the field), a
  * `reply` the reply router (`replies.ts`) delivers to the chat that asked for it, or a `message`
  * sent with `reply: "wait" | "notify"`. Direct messages and their notifications may steer a running
  * turn. In every case `parentSessionId` receives the turn and `childSessionId` is the
  * other chat; either may Deliver now or Discard it. Each entry's turn carries its exchange
- * (`causedBy`, §8.4). The router hears every post and discard of its entries BEFORE the entry
+ * (`causedBy`). The router hears every post and discard of its entries BEFORE the entry
  * leaves the queue ({@link DeliveryListener}), so a crash in between never loses which turn a
  * message became.
  *
@@ -34,8 +34,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile, rename } from "node:fs/promises";
 
 import type {
   MergeBackActionRequest,
@@ -51,6 +50,7 @@ import {
   agentChatCommandPath,
   buildMergeBackMessage,
   exceedsExchangeLimit,
+  headChars,
   MAX_EXCHANGE_HOPS,
   parseCausedBy,
   parseThreadMessage,
@@ -69,10 +69,12 @@ import {
 import { agentChatRoutes, mergeBackContext } from "@orquester/api/agent-chat";
 import { parseMergeOutbox, serializeMergeOutbox, type MergeOutbox, type MergeOutboxEntry } from "@orquester/config";
 
+import { atomicWriteFile } from "../agent-host/store/files.ts";
+import { KeyedQueue } from "../keyed-queue.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { assistantTextForTurn } from "@orquester/api/agent-chat";
 
-/** A refusal the route maps onto the §6.2 envelope. */
+/** A refusal the route maps onto the envelope. */
 export class LineageError extends Error {
   constructor(
     message: string,
@@ -182,7 +184,7 @@ export class LineageService {
    * queued one drained, a "deliver now" — runs in it, one after another, so
    * the oldest eligible entry goes first. A merge waiting for idle cannot block a steer.
    */
-  private readonly lanes = new Map<string, Promise<unknown>>();
+  private readonly lanes = new KeyedQueue();
   /** Parents with a drain already waiting in their lane: one is enough. */
   private readonly drainWaiting = new Set<string>();
   private writes: Promise<void> = Promise.resolve();
@@ -225,6 +227,7 @@ export class LineageService {
     }
     try {
       this.outbox = parseMergeOutbox(JSON.parse(text) as unknown);
+      for (const { mergeId, seq } of this.outbox.delivered ?? []) this.delivered.set(mergeId, seq);
     } catch (error) {
       const aside = `${this.opts.outboxFile}.corrupt-${(this.opts.now?.() ?? new Date()).toISOString().replace(/[:.]/g, "-")}`;
       try {
@@ -264,7 +267,7 @@ export class LineageService {
 
   /**
    * Merges whose parent AND fork tabs are both closed: nobody can deliver or discard them any more,
-   * so they leave the outbox instead of staying in it forever (D-T2). Only once the tab records
+   * so they leave the outbox instead of staying in it forever. Only once the tab records
    * are known to have loaded.
    */
   pruneOrphans(): Promise<void> {
@@ -357,6 +360,13 @@ export class LineageService {
     if (known) {
       return { parentSessionId: known.parentSessionId, delivery: "queued", mergeId };
     }
+    // Queued, then delivered: under an attempt's id, so the host has no receipt for the merge's own.
+    const delivered = (): MergeBackResponse | null => {
+      const seq = this.delivered.get(mergeId);
+      return seq === undefined ? null : { parentSessionId: parent.id, delivery: "sent", mergeId, seq };
+    };
+    const landed = delivered();
+    if (landed) return landed;
     let text: string;
     if (body.text !== undefined && body.text !== null) {
       if (typeof body.text !== "string") throw new LineageError("text must be a string.", "INVALID_COMMAND");
@@ -372,7 +382,7 @@ export class LineageService {
       throw new LineageError('interactionMode must be "default" or "plan".', "INVALID_COMMAND");
     }
     // SOCKET-TRUSTED (`MergeBackRequest.causedBy`; the remote transport strips it): the merge's
-    // turn is agent-caused, one hop on in the fork's exchange (§8.4). Past the cap, refused.
+    // turn is agent-caused, one hop on in the fork's exchange. Past the cap, refused.
     const causedBy = body.causedBy === undefined || body.causedBy === null ? undefined : parseCausedBy(body.causedBy);
     if (body.causedBy !== undefined && body.causedBy !== null && causedBy === undefined) {
       throw new LineageError("causedBy must be {threadId, exchangeId, hop}.", "INVALID_COMMAND");
@@ -403,11 +413,13 @@ export class LineageService {
       ...(mode === "plan" ? { interactionMode: "plan" as const } : {}),
       ...(causedBy !== undefined ? { causedBy } : {})
     };
-    const response = await this.lane(parent.id, async (): Promise<MergeBackResponse> => {
+    const response = await this.lanes.run(parent.id, async (): Promise<MergeBackResponse> => {
       // A repeat that raced the first into the lane is the same merge.
       if (this.outbox.entries.some((other) => other.mergeId === mergeId)) {
         return { parentSessionId: parent.id, delivery: "queued", mergeId };
       }
+      const landed = delivered();
+      if (landed) return landed;
       // Only with nothing older waiting for this parent: a newer merge never overtakes one.
       const head = this.queuedFor(parent.id).length === 0 ? await this.readyParent(api, parent.id) : null;
       if (head) {
@@ -462,7 +474,7 @@ export class LineageService {
     const entry = find();
     if (!entry) throw new LineageError("No pending merge with that id for this session.", "THREAD_NOT_FOUND");
     if (action === "discard") {
-      return this.lane(entry.parentSessionId, async (): Promise<MergeBackActionResponse> => {
+      return this.lanes.run(entry.parentSessionId, async (): Promise<MergeBackActionResponse> => {
         // Looked up again in the lane: a drain may have delivered it meanwhile, and the
         // answer is what happened to it, never "discarded" for a message the parent has.
         const current = find();
@@ -479,7 +491,7 @@ export class LineageService {
     if (!this.opts.sessions.get(entry.parentSessionId)) {
       throw new LineageError("The session this merge is for was closed. Discard it instead.", "COMMAND_REJECTED");
     }
-    return this.lane(entry.parentSessionId, async (): Promise<MergeBackActionResponse> => {
+    return this.lanes.run(entry.parentSessionId, async (): Promise<MergeBackActionResponse> => {
       const current = find();
       if (!current) return this.settledOutcome(mergeId);
       const head = await this.readThreadHead(api, current.parentSessionId);
@@ -542,23 +554,12 @@ export class LineageService {
    * (`ReplyRouter.whenIdle`; wait for both while either has work).
    */
   async whenIdle(): Promise<void> {
-    while (this.hasWorkInFlight()) await Promise.all([...this.lanes.values(), this.writes]);
+    while (this.hasWorkInFlight()) await Promise.all([this.lanes.idle(), this.writes]);
   }
 
   /** True while a step is in flight (see {@link whenIdle}). */
   hasWorkInFlight(): boolean {
-    return this.lanes.size > 0 || this.pendingWrites > 0;
-  }
-
-  private lane<T>(parentId: string, task: () => Promise<T>): Promise<T> {
-    const before = this.lanes.get(parentId) ?? Promise.resolve();
-    const run = before.then(task, task);
-    const tail = run.catch(() => undefined);
-    this.lanes.set(parentId, tail);
-    void tail.then(() => {
-      if (this.lanes.get(parentId) === tail) this.lanes.delete(parentId);
-    });
-    return run;
+    return this.lanes.pending().length > 0 || this.pendingWrites > 0;
   }
 
   private async readThread(api: DaemonApi, sessionId: string): Promise<ThreadSnapshotPayload> {
@@ -611,11 +612,11 @@ export class LineageService {
           commandId,
           input: entry.input,
           interactionMode,
-          // The marker that Orquester delivered it (T6-M3): a merge's own chip, else the one the
+          // The marker that Orquester delivered it: a merge's own chip, else the one the
           // entry carries (the thread-message or reply chip).
           context: entry.context ?? [mergeBackContext(entry.mergeId)],
           ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
-          // The exchange the turn belongs to (§8.4); socket-trusted, this is the daemon itself.
+          // The exchange the turn belongs to; socket-trusted, this is the daemon itself.
           ...(entry.causedBy ? { causedBy: entry.causedBy } : {}),
           ...((entry.kind === "message" || entry.kind === "reply") && entry.subscriptionId !== undefined
             ? manual || canSteer(entry) ? { ifReady: true } : { ifIdle: true }
@@ -652,7 +653,7 @@ export class LineageService {
   }
 
   /**
-   * The reply router's way in (§8.3): queue `entry` — a `message` for a target or a `reply` for a
+   * The reply router's way in: queue `entry` — a `message` for a target or a `reply` for a
    * requester — persisted before posting. Send the oldest eligible entry now and keep the rest
    * queued until the receiver can take them. A first
    * refusal of a `message` that waiting will not cure takes it back out and throws (the sender
@@ -665,7 +666,7 @@ export class LineageService {
       throw new LineageError("Orquester could not save the message to deliver later; try again in a moment.", "HOST_UNAVAILABLE");
     }
     const receiver = entry.parentSessionId;
-    const result = await this.lane(receiver, async (): Promise<{ delivery: "sent"; seq: number } | { delivery: "queued" }> => {
+    const result = await this.lanes.run(receiver, async (): Promise<{ delivery: "sent"; seq: number } | { delivery: "queued" }> => {
       if (this.outbox.entries.some((other) => other.mergeId === entry.mergeId)) return { delivery: "queued" };
       // Delivered already (a repeat after it landed): never posted again under its base id.
       const landed = this.delivered.get(entry.mergeId);
@@ -709,13 +710,13 @@ export class LineageService {
 
   /**
    * Take a queued entry back if no post of it has started (the router hands a waiter a reply it
-   * had queued for the requester, §8.3): true when it was still queued and is now gone. Runs in the
+   * had queued for the requester): true when it was still queued and is now gone. Runs in the
    * receiver's lane, so it never races a drain posting it.
    */
   async retract(mergeId: string): Promise<boolean> {
     const entry = this.outbox.entries.find((other) => other.mergeId === mergeId);
     if (!entry) return false;
-    return this.lane(entry.parentSessionId, async () => {
+    return this.lanes.run(entry.parentSessionId, async () => {
       const index = this.outbox.entries.findIndex((other) => other.mergeId === mergeId);
       if (index === -1) return false;
       const [taken] = this.outbox.entries.splice(index, 1);
@@ -740,7 +741,7 @@ export class LineageService {
     if (veto.action === "hold") {
       entry.state = "failed";
       entry.held = true;
-      entry.error = veto.reason.slice(0, 2_000);
+      entry.error = headChars(veto.reason, 2_000);
       this.retryAt.delete(entry.mergeId);
       await this.persist([entry.parentSessionId, entry.childSessionId]);
     } else if (veto.action === "drop") {
@@ -764,12 +765,12 @@ export class LineageService {
   async hold(mergeId: string, reason: string): Promise<void> {
     const entry = this.outbox.entries.find((other) => other.mergeId === mergeId);
     if (!entry) return;
-    await this.lane(entry.parentSessionId, async () => {
+    await this.lanes.run(entry.parentSessionId, async () => {
       const current = this.outbox.entries.find((other) => other.mergeId === mergeId);
       if (!current || current.state === "failed") return;
       current.state = "failed";
       current.held = true;
-      current.error = reason.slice(0, 2_000);
+      current.error = headChars(reason, 2_000);
       this.retryAt.delete(mergeId);
       await this.persist([current.parentSessionId, current.childSessionId]);
     });
@@ -779,7 +780,7 @@ export class LineageService {
   async drop(mergeId: string): Promise<void> {
     const entry = this.outbox.entries.find((other) => other.mergeId === mergeId);
     if (!entry) return;
-    await this.lane(entry.parentSessionId, async () => {
+    await this.lanes.run(entry.parentSessionId, async () => {
       if (!this.outbox.entries.some((other) => other.mergeId === mergeId)) return;
       this.outbox.entries = this.outbox.entries.filter((other) => other.mergeId !== mergeId);
       this.retryAt.delete(mergeId);
@@ -790,7 +791,7 @@ export class LineageService {
   private markFailed(entry: MergeOutboxEntry, message: string): void {
     entry.state = "failed";
     entry.attempts = (entry.attempts ?? 0) + 1;
-    entry.error = message.slice(0, 2_000);
+    entry.error = headChars(message, 2_000);
   }
 
   /** When a merge refused by a deadline may be tried again (epoch ms): never back to back. */
@@ -803,10 +804,13 @@ export class LineageService {
   /** A deadline refusal: counted, said, and tried again once the retry delay has passed. */
   private noteRetry(entry: MergeOutboxEntry, message: string): void {
     entry.attempts = (entry.attempts ?? 0) + 1;
-    entry.error = message.slice(0, 2_000);
+    entry.error = headChars(message, 2_000);
     this.retryAt.set(entry.mergeId, this.nowMs() + (this.opts.retryDelayMs ?? this.opts.recheckMs ?? DEFAULT_RECHECK_MS));
   }
-  /** Merges delivered lately and the parent's seq then, for an action that arrives after. */
+  /**
+   * Merges delivered lately and the parent's seq then, for an action or a repeated merge that
+   * arrives after; kept in the outbox, so a restart does not forget them.
+   */
   private readonly delivered = new Map<string, number>();
 
   private drainAll(): void {
@@ -819,7 +823,7 @@ export class LineageService {
   private drain(parentId: string): Promise<void> {
     if (this.drainWaiting.has(parentId)) return Promise.resolve();
     this.drainWaiting.add(parentId);
-    return this.lane(parentId, async () => {
+    return this.lanes.run(parentId, async () => {
       this.drainWaiting.delete(parentId);
       await this.drainOnce(parentId);
     });
@@ -931,9 +935,10 @@ export class LineageService {
   private persist(touched: readonly string[]): Promise<boolean> {
     this.publish(touched);
     if (this.readOnly !== null) return Promise.resolve(false);
-    const snapshot = serializeMergeOutbox(this.outbox);
+    const delivered = [...this.delivered].map(([mergeId, seq]) => ({ mergeId, seq }));
+    const snapshot = serializeMergeOutbox({ ...this.outbox, delivered });
     const attempt = this.writes.then(() =>
-      writeAtomic(this.opts.outboxFile, snapshot).then(
+      atomicWriteFile(this.opts.outboxFile, snapshot).then(
         () => true,
         (error: unknown) => {
           this.opts.logger?.warn?.("[lineage] could not write the merge outbox", error);
@@ -963,7 +968,7 @@ type Delivery =
  */
 export const MAX_DRAIN_ATTEMPTS = 3;
 
-/** How many delivered merges are remembered for a late deliver/discard on them. */
+/** How many delivered merges are remembered for a late deliver/discard on them, or the same merge sent again. */
 const DELIVERED_MEMORY = 256;
 
 /** The longest merge id a caller may choose: room is left for an attempt suffix. */
@@ -980,19 +985,6 @@ export const MAX_MERGE_ID_CHARS = 180;
 export function attemptCommandId(entry: Pick<MergeOutboxEntry, "mergeId" | "attempts">): string {
   const attempts = entry.attempts ?? 0;
   return attempts === 0 ? entry.mergeId : `${entry.mergeId}:${attempts}`;
-}
-
-/** 0600, tmp + rename: a crash leaves the old queue or the new one, never half of one. */
-async function writeAtomic(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(tmp, content, { encoding: "utf8", mode: 0o600 });
-    await rename(tmp, path);
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw error;
-  }
 }
 
 /** Also steer direct messages queued by an earlier daemon, before the flag existed. */
@@ -1012,7 +1004,7 @@ function pendingOf(entry: MergeOutboxEntry): PendingMergeBack {
     childSessionId: entry.childSessionId,
     queuedAt: entry.queuedAt,
     state: entry.state === "failed" ? "failed" : "queued",
-    preview: body.length > MERGE_PREVIEW_CHARS ? `${body.slice(0, MERGE_PREVIEW_CHARS - 1)}…` : body,
+    preview: body.length > MERGE_PREVIEW_CHARS ? `${headChars(body, MERGE_PREVIEW_CHARS - 1)}…` : body,
     attempts: entry.attempts ?? 0,
     ...(entry.error ? { error: entry.error } : {}),
     ...(entry.held === true ? { held: true as const } : {})

@@ -1,7 +1,7 @@
 /**
- * Agent host — command-body validation (spec §4.1 "Input bounds", §6.2).
+ * Agent host — command-body validation.
  *
- * The §4.1 rules are enforced **here**, in orchestration, so no adapter can
+ * The rules are enforced **here**, in orchestration, so no adapter can
  * forget them: the bounds are stated once in `@orquester/api/agent-chat` and
  * checked once on the way in. Everything in this module is pure.
  */
@@ -20,6 +20,7 @@ import {
   type ModelSelection,
   type RuntimeMode
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { invalidCommand } from "./errors.ts";
 
@@ -35,10 +36,6 @@ const IMAGE_MIME_TYPES: ReadonlySet<string> = new Set<string>(
   SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES
 );
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export function requireBody(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) {
     return {} as Record<string, unknown>;
@@ -46,7 +43,7 @@ export function requireBody(value: unknown): Record<string, unknown> {
   return value;
 }
 
-/** Every §6.2 command carries the client-minted idempotency key. */
+/** Every command carries the client-minted idempotency key. */
 export function requireCommandId(body: Record<string, unknown>): string {
   const commandId = body.commandId;
   if (typeof commandId !== "string" || commandId.trim().length === 0) {
@@ -58,9 +55,9 @@ export function requireCommandId(body: Record<string, unknown>): string {
   return commandId;
 }
 
-export function parseRuntimeMode(value: unknown, field = "runtimeMode"): RuntimeMode {
+export function parseRuntimeMode(value: unknown): RuntimeMode {
   if (typeof value !== "string" || !(RUNTIME_MODES as readonly string[]).includes(value)) {
-    throw invalidCommand(`${field} must be one of ${RUNTIME_MODES.join(", ")}.`);
+    throw invalidCommand(`runtimeMode must be one of ${RUNTIME_MODES.join(", ")}.`);
   }
   return value as RuntimeMode;
 }
@@ -84,13 +81,13 @@ export function parseApprovalDecision(value: unknown): ApprovalDecision {
   return value as ApprovalDecision;
 }
 
-export function parseModelSelection(value: unknown, field = "modelSelection"): ModelSelection {
+export function parseModelSelection(value: unknown): ModelSelection {
   if (!isRecord(value)) {
-    throw invalidCommand(`${field} must be an object.`);
+    throw invalidCommand("modelSelection must be an object.");
   }
   const model = value.model;
   if (typeof model !== "string" || model.trim().length === 0) {
-    throw invalidCommand(`${field}.model is required.`);
+    throw invalidCommand("modelSelection.model is required.");
   }
   const selection: ModelSelection = { model };
   if (typeof value.instanceId === "string") {
@@ -98,15 +95,15 @@ export function parseModelSelection(value: unknown, field = "modelSelection"): M
   }
   if (value.options !== undefined) {
     if (!Array.isArray(value.options)) {
-      throw invalidCommand(`${field}.options must be an array.`);
+      throw invalidCommand("modelSelection.options must be an array.");
     }
     selection.options = value.options.map((option) => {
       if (!isRecord(option) || typeof option.id !== "string") {
-        throw invalidCommand(`${field}.options[].id is required.`);
+        throw invalidCommand("modelSelection.options[].id is required.");
       }
       const optionValue = option.value;
       if (typeof optionValue !== "string" && typeof optionValue !== "boolean") {
-        throw invalidCommand(`${field}.options[].value must be a string or a boolean.`);
+        throw invalidCommand("modelSelection.options[].value must be a string or a boolean.");
       }
       return { id: option.id, value: optionValue };
     });
@@ -115,16 +112,13 @@ export function parseModelSelection(value: unknown, field = "modelSelection"): M
 }
 
 /**
- * One flat string, trimmed, ≤ {@link MAX_TURN_INPUT_CHARS} (§4.1).
+ * One flat string, trimmed, ≤ {@link MAX_TURN_INPUT_CHARS}.
  *
- * The text is **never rewritten** beyond trimming: §4.6.9 — Claude's only
+ * The text is **never rewritten** beyond trimming — Claude's only
  * user-side command invocation is a text block whose first character is `/`,
  * so no prefix, indent or wrapper may ever be added to a turn.
  */
-export function parseTurnInput(value: unknown, { allowEmpty = false } = {}): string {
-  if (value === undefined && allowEmpty) {
-    return "";
-  }
+export function parseTurnInput(value: unknown): string {
   if (typeof value !== "string") {
     throw invalidCommand("input must be a string.");
   }
@@ -147,7 +141,7 @@ function parseAttachment(value: unknown, field: string): AttachmentRef {
     throw invalidCommand(`${field}.name is required.`);
   }
   // The mime is lowercased before it is judged, and the whole set is refused if
-  // any member fails (§6.3).
+  // any member fails.
   const mimeType = typeof value.mimeType === "string" ? value.mimeType.toLowerCase() : undefined;
   const sizeBytes = typeof value.sizeBytes === "number" ? value.sizeBytes : undefined;
   if (sizeBytes !== undefined && (!Number.isFinite(sizeBytes) || sizeBytes < 0)) {
@@ -190,7 +184,7 @@ function parseAttachment(value: unknown, field: string): AttachmentRef {
   }
 
   // The third arm is a deliberate forward-compat catch-all so a newer producer
-  // cannot break an older decoder (§4.1). It is still bounded by the file cap.
+  // cannot break an older decoder. It is still bounded by the file cap.
   if (sizeBytes !== undefined && sizeBytes > MAX_TURN_FILE_BYTES) {
     throw invalidCommand(`${field} exceeds the ${MAX_TURN_FILE_BYTES}-byte file limit.`);
   }
@@ -269,7 +263,7 @@ export function parseAttachmentsByQuestionId(
   return parsed;
 }
 
-/** `targetTurnCount` is a non-negative integer; anything else is 400 (§6.2). */
+/** `targetTurnCount` is a non-negative integer; anything else is 400. */
 export function parseTargetTurnCount(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
     throw invalidCommand("targetTurnCount must be a non-negative integer.");

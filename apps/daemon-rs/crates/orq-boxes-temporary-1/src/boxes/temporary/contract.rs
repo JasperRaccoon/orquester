@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/temporary/contract.ts
 //!
-//! Temporary boxes for agent chats (Ephemeral AI VMs spec §13): the seam to the box service and the shapes of the streaming
+//! Temporary boxes for agent chats: the seam to the box service and the shapes of the streaming
 //! `DaemonApi` box operations.
 //!
 //! [`TemporaryBoxes`] is implemented by the box service (`boxes/service`) and handed to
@@ -61,7 +61,7 @@ pub struct TemporaryBoxSshAlias {
     pub command: String,
 }
 
-/// Agent SSH (spec 2026-11-22 §4.3, `boxes/agent-ssh/`): a chat's alias of a box. `None` while it has none (not ready yet, no
+/// Agent SSH (`boxes/agent-ssh/`): a chat's alias of a box. `None` while it has none (not ready yet, no
 /// SSH server on the box, revoked).
 #[async_trait(?Send)]
 pub trait TemporaryBoxSsh {

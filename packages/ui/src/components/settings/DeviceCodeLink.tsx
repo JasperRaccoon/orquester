@@ -4,8 +4,9 @@ import type { DeviceLinkAgent } from "@orquester/api";
 import { ActivityPulse, Button, IconButton } from "../ui";
 import { useAppStore } from "../../store/app";
 import { copyText } from "../../lib/clipboard";
+import { errorText } from "../../lib/error-text";
 import { Notice, SettingRow } from "./primitives";
-import { formatStamp, linkErrorMessage, LinkOpenUrl, LinkStep } from "./account-link-parts";
+import { formatStamp, LinkOpenUrl, LinkStep } from "./account-link-parts";
 
 const COPY: Record<DeviceLinkAgent, { label: string; description: React.ReactNode; linkTitle: string }> = {
   grok: {
@@ -66,7 +67,7 @@ export const DeviceCodeLink: React.FC<{ agent: DeviceLinkAgent }> = ({ agent }) 
       try {
         await fn();
       } catch (e) {
-        setError(linkErrorMessage(e));
+        setError(errorText(e));
       } finally {
         setPending(null);
         await loadDeviceLink(agent);

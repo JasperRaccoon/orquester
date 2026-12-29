@@ -1,6 +1,6 @@
 /**
- * Box MCP bridge — the per-box registry of bridged servers (spec 2026-10-19
- * §8.4), shared by its two halves:
+ * Box MCP bridge — the per-box registry of bridged servers,
+ * shared by its two halves:
  *
  * - the AGENT HOST writes one entry per bridged server at a box launch: the
  *   server's real definition — command, args, cwd, env, or a URL and headers —
@@ -17,10 +17,14 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rm } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 
 import { boxesDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
+
+import { replaceFile } from "../store/files.ts";
+import { stringRecord } from "./launch-info.ts";
 
 export const MCP_BRIDGE_ENTRY_VERSION = 1;
 
@@ -40,6 +44,8 @@ export interface McpBridgeHttpTarget {
   transport: "http" | "sse";
   url: string;
   headers: Record<string, string>;
+  /** Host path. Its token is sent as every request's `Authorization`, read anew each time ({@link readBearerTokenFile}). */
+  bearerTokenFile?: string;
 }
 
 export type McpBridgeTarget = McpBridgeStdioTarget | McpBridgeHttpTarget;
@@ -67,30 +73,21 @@ export function newMcpBridgeServerId(): string {
   return randomBytes(24).toString("base64url");
 }
 
+function mcpBridgeDir(appdir: string): string {
+  return join(boxesDir(appdir), "mcp-bridge");
+}
+
 export function mcpBridgeBoxDir(appdir: string, boxId: string): string {
   // One path segment, never `.`/`..`: a box id names a directory.
   if (!/^[A-Za-z0-9._-]{1,128}$/.test(boxId) || /^\.+$/.test(boxId)) {
     throw new Error("Not a box id.");
   }
-  return join(boxesDir(appdir), "mcp-bridge", boxId);
+  return join(mcpBridgeDir(appdir), boxId);
 }
 
 function entryPath(appdir: string, boxId: string, serverId: string): string {
   if (!isMcpBridgeId(serverId)) throw new Error("Not an MCP bridge server id.");
   return join(mcpBridgeBoxDir(appdir, boxId), `${serverId}.json`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function stringRecord(value: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!isRecord(value)) return out;
-  for (const [key, entry] of Object.entries(value)) {
-    if (key.length > 0 && typeof entry === "string") out[key] = entry;
-  }
-  return out;
 }
 
 /** An entry read back from disk, field-wise; null for anything else. */
@@ -112,7 +109,12 @@ export function parseMcpBridgeEntry(value: unknown): McpBridgeEntry | null {
     };
   } else if (target.transport === "http" || target.transport === "sse") {
     if (typeof target.url !== "string" || !/^https?:\/\//i.test(target.url)) return null;
-    parsed = { transport: target.transport, url: target.url, headers: stringRecord(target.headers) };
+    parsed = {
+      transport: target.transport,
+      url: target.url,
+      headers: stringRecord(target.headers),
+      ...(typeof target.bearerTokenFile === "string" && isAbsolute(target.bearerTokenFile) ? { bearerTokenFile: target.bearerTokenFile } : {})
+    };
   } else {
     return null;
   }
@@ -127,14 +129,26 @@ export function parseMcpBridgeEntry(value: unknown): McpBridgeEntry | null {
   };
 }
 
+/** Grok refuses a larger token file. */
+const BEARER_TOKEN_FILE_MAX_BYTES = 16 * 1024;
+
+/** The token `path` holds, or why it holds no usable one. */
+export async function readBearerTokenFile(path: string): Promise<{ token: string } | { problem: string }> {
+  try {
+    const content = await readFile(path);
+    const token = content.toString("utf8").trim();
+    if (content.length <= BEARER_TOKEN_FILE_MAX_BYTES && /^[\x20-\x7e]+$/.test(token)) return { token };
+    return { problem: "the file holds no usable token" };
+  } catch (error) {
+    return { problem: (error as NodeJS.ErrnoException).code ?? "the file cannot be read" };
+  }
+}
+
 /** Write one entry (0600, atomic, in a 0700 directory). */
 export async function writeMcpBridgeEntry(appdir: string, entry: McpBridgeEntry): Promise<void> {
   const dir = mcpBridgeBoxDir(appdir, entry.boxId);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const path = entryPath(appdir, entry.boxId, entry.serverId);
-  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-  await writeFile(tmp, JSON.stringify(entry), { encoding: "utf8", mode: 0o600 });
-  await rename(tmp, path);
+  await replaceFile(entryPath(appdir, entry.boxId, entry.serverId), JSON.stringify(entry));
 }
 
 /** The entry a box names, or null (unknown id, another box's, unreadable). */
@@ -153,4 +167,9 @@ export async function removeMcpBridgeEntries(appdir: string, boxId: string, serv
   await Promise.all(
     serverIds.filter(isMcpBridgeId).map((serverId) => rm(entryPath(appdir, boxId, serverId), { force: true }).catch(() => undefined))
   );
+}
+
+/** Remove every box's entries. */
+export async function clearMcpBridgeEntries(appdir: string): Promise<void> {
+  await rm(mcpBridgeDir(appdir), { recursive: true, force: true });
 }

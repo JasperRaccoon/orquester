@@ -1,8 +1,9 @@
 /**
  * The wire protocol between the daemon and `orq-agent`, the program Orquester
- * runs in every box (spec 2026-10-19-ephemeral-ai-vms-design.md §5). Pure
- * types and small pure helpers: shared by the daemon (`apps/daemon/src/boxes`)
- * and `orq-agent` (`apps/box-agent`), so both sides compile against one source.
+ * runs in every box. Pure types and small pure helpers. The daemon
+ * (`apps/daemon/src/boxes`) compiles against them; `orq-agent` (Go) mirrors
+ * them in `apps/box-agent/internal/wire`, checked by the golden fixtures in
+ * `apps/box-agent/fixtures`.
  *
  * ## Transport
  *
@@ -22,9 +23,9 @@
  * Either side may send `req`; the other answers `res` with the same `id`.
  * Ids are per sender (each side counts its own from 1). Unknown methods answer
  * `{ ok: false, error: { code: "UNKNOWN_METHOD" } }`. Methods are namespaced
- * (see {@link BOX_RPC_NAMESPACES}); typed core methods are in
- * {@link BoxHostToBoxMethods} and {@link BoxBoxToHostMethods}; features may add
- * more under their own namespace and type them where they live.
+ * (`fs.stat`); typed core methods are in {@link BoxHostToBoxMethods} and
+ * {@link BoxBoxToHostMethods}; a feature adds methods only under its own
+ * namespace and types them where they live.
  *
  * ## Channels
  *
@@ -72,6 +73,7 @@
  * results; logs carry method names, channel kinds and sizes only.
  */
 
+import { headChars } from "./agent-chat/goal.ts";
 import type { BoxArch, BoxLibc, BoxOs } from "./boxes.ts";
 
 /** Bumped on any incompatible change. Both sides refuse a different major. */
@@ -137,7 +139,7 @@ export interface BoxSysInfo {
 }
 
 /**
- * How host paths map to box paths (spec §8.6). POSIX boxes use the host's
+ * How host paths map to box paths. POSIX boxes use the host's
  * absolute paths unchanged. Windows boxes put them under a drive prefix:
  * host `/var/lib/orquester/x` → `C:\orq\var\lib\orquester\x`.
  */
@@ -224,19 +226,18 @@ export interface BoxDetachedProcInfo {
 }
 
 /**
- * Optional `orq-agent` features (tailnet machines spec 2026-11-22):
- * - `ssh-server` — the built-in SSH server (§4.3 Phase 2): it serves `ssh` channels, takes
+ * Optional `orq-agent` features:
+ * - `ssh-server` — the built-in SSH server: it serves `ssh` channels, takes
  *   `ssh.keys`, and `hello.sshHostKey` is its host key;
  * - `desktop-session` — Windows: the desktop-session helper is installed, so an `exec` with
- *   `session: "desktop"` runs in the interactive desktop session (§4.2.6);
- * - `wake-sender` — `net.wake` sends a Wake-on-LAN magic packet onto one of the box's own LANs (§4.8).
+ *   `session: "desktop"` runs in the interactive desktop session;
+ * - `wake-sender` — `net.wake` sends a Wake-on-LAN magic packet onto one of the box's own LANs.
  * Receivers ignore values they do not know.
  */
 export type BoxAgentCapability = "ssh-server" | "desktop-session" | "wake-sender";
-export const BOX_AGENT_CAPABILITIES: readonly BoxAgentCapability[] = ["ssh-server", "desktop-session", "wake-sender"];
 
 /**
- * One network interface for Wake-on-LAN (tailnet machines spec 2026-11-22 §4.8). `orq-agent` lists
+ * One network interface for Wake-on-LAN. `orq-agent` lists
  * interfaces with a hardware address that are up or wired (no loopback, no tunnels).
  */
 export interface BoxNic {
@@ -286,7 +287,7 @@ export function parseBoxNics(value: unknown): BoxNic[] | null {
     const addressed = ipv4 !== null && prefix !== null;
     const broadcast = addressed && typeof raw.broadcast === "string" && BOX_NIC_IPV4_PATTERN.test(raw.broadcast) ? raw.broadcast : null;
     nics.push({
-      name: typeof raw.name === "string" ? raw.name.slice(0, 64) : "",
+      name: typeof raw.name === "string" ? headChars(raw.name, 64) : "",
       mac,
       ipv4: addressed ? ipv4 : null,
       prefixLength: addressed ? prefix : null,
@@ -406,22 +407,6 @@ export interface BoxEventMessage {
   data: unknown;
 }
 
-/** Reserved method namespaces; a feature adds methods only under its own. */
-export const BOX_RPC_NAMESPACES = [
-  "fs", // file system (host → box)
-  "sys", // machine info, ports, stats (host → box)
-  "proc", // detached processes (host → box)
-  "forward", // port forwards (host → box)
-  "agent", // orq-agent self-management (host → box)
-  "token", // agent access tokens (box → host)
-  "git", // git credentials (box → host)
-  "sync", // config and transcript sync (both)
-  "tooling", // plugin tooling installs (host → box)
-  "mcp", // MCP bridge bookkeeping (both)
-  "ssh", // the built-in SSH server's authorized keys (host → box)
-  "net" // sending onto the box's LAN: Wake-on-LAN (host → box)
-] as const;
-
 export interface BoxFsStat {
   path: string;
   kind: "file" | "dir" | "symlink" | "other";
@@ -437,6 +422,8 @@ export interface BoxFsDirEntry {
   kind: "file" | "dir" | "symlink" | "other";
   size: number;
   mtimeMs: number;
+  /** The box's agent could not stat it: `size` and `mtimeMs` are 0 and say nothing. An older agent leaves this out. */
+  closed?: boolean;
 }
 
 export interface BoxListeningPort {
@@ -474,7 +461,11 @@ export interface BoxHostToBoxMethods {
   "fs.readdir": [{ path: string }, BoxFsDirEntry[]];
   "fs.realpath": [{ path: string }, string];
   "fs.mkdir": [{ path: string; recursive?: boolean; mode?: number }, void];
-  "fs.rename": [{ from: string; to: string }, void];
+  /**
+   * Replaces a file at `to`. `noReplace` (files only) fails with `EEXIST` on anything there; an
+   * older agent ignores it, so the caller also checks `to` first.
+   */
+  "fs.rename": [{ from: string; to: string; noReplace?: boolean }, void];
   "fs.rm": [{ path: string; recursive?: boolean; force?: boolean }, void];
   "fs.chmod": [{ path: string; mode: number }, void];
   "fs.symlink": [{ target: string; path: string }, void];
@@ -513,7 +504,7 @@ export interface BoxHostToBoxMethods {
 /** Core box → host methods. */
 export interface BoxBoxToHostMethods {
   /**
-   * An agent CLI in the box needs its access token (spec §7). Never returns a refresh token.
+   * An agent CLI in the box needs its access token. Never returns a refresh token.
    * `agent` is the CLI; `accountId` the managed account the session was launched with;
    * `rejectedAccessToken` the token the CLI was just refused with (renewed when still current).
    */
@@ -575,7 +566,7 @@ export type BoxChannelSpec =
     }
   /** Host → box: reattach to a detached process, replaying output from `fromOffset`. Input works as for `exec`. */
   | { kind: "attach"; procId: string; fromOffset: number }
-  /** Host → box: TCP connection to `host:port` as seen from the box (default host 127.0.0.1). */
+  /** Host → box: TCP connection to `host:port` as seen from the box (default: loopback, 127.0.0.1 then ::1). */
   | { kind: "tcp"; host?: string; port: number }
   /** Host → box: a stream connection to the Unix socket at `path` (absolute) in the box: a desktop's VNC, X11 and PulseAudio sockets. */
   | { kind: "unix"; path: string }

@@ -1,20 +1,18 @@
 /**
  * The `$skill` mentions in a piece of text, in order, deduped.
  *
- * §4.6.7: "`$skill` mentions are re-chipped from the stored text by the same
+ * "`$skill` mentions are re-chipped from the stored text by the same
  * tokeniser the composer uses. No `isCommand` flag is persisted." This is that
  * tokeniser — the timeline re-runs it over a sent user message against the
  * current per-cwd skill list so a mention renders as a chip rather than as raw
  * `$name`, and the round trip stays one-way-derivable from the text.
  *
  * Only *known* names match: an unknown `$foo` stays literal, exactly as the
- * send path leaves it (§4.6.8). `\p{Sc}` rather than a literal `$` for the
+ * send path leaves it. `\p{Sc}` rather than a literal `$` for the
  * same reason the composer's trigger uses it — a keyboard laid out for € or £
  * reaches skills too.
  *
- * Restored after W11's `slash-commands.logic.ts` was deleted in the
- * fix-wave arbitration (R2-5). Pure and on its own, so the timeline's rows
- * re-chip mentions without importing the composer.
+ * On its own so the timeline's rows can use it without importing the composer.
  */
 export function skillMentionsInText(
   text: string,

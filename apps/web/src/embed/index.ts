@@ -1,6 +1,6 @@
 /**
- * The embeddable agent chat's entry module (design
- * `docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md` §5.3).
+ * The embeddable agent chat's entry
+ * module.
  *
  * No side effects: importing it registers nothing and touches no DOM. A host
  * calls {@link define} once the module loaded.

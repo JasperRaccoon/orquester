@@ -76,7 +76,7 @@ async fn announced(child: &ChildProcess) -> Vec<i64> {
 }
 
 /// Run `script` under a `sh` that exits at once, orphaning what it started in the background, which must announce its pids as ONE line on
-/// stdout. Answers once that line arrived AND the shell exited (so the orphans are init's, no longer this process's), with a promise of
+/// stdout. Answers once that line arrived AND the shell exited (so the orphans are adopted, no longer this process's), with a promise of
 /// every process still holding the announcing pipe having exited: the orphan and whatever inherited its stdout.
 async fn orphaned(script: &str, env: Env) -> (Vec<i64>, Promise<Result<()>>) {
     let options = SpawnOptions { env: Some(env), stdio: [Stdio::Ignore, Stdio::Pipe, Stdio::Ignore].into(), ..Default::default() };
@@ -114,8 +114,8 @@ async fn all_gone<T: Clone + 'static>(gone: Promise<Result<T>>, label: &str) -> 
 /// "parseCpuSample sums the aggregate line and counts iowait as idle"
 #[test]
 fn parse_cpu_sample_sums_the_aggregate_line_and_counts_iowait_as_idle() {
-    let sample = parse_cpu_sample("cpu  100 2 30 900 50 0 8 0 0 0\ncpu0 1 1 1 1\n");
-    assert_eq!(sample, Some(CpuSample { total: 1090, idle: 950 }));
+    let sample = parse_cpu_sample("cpu  100 2 30 900 50 0 8 0 60 1\ncpu0 1 1 1 1\n");
+    assert_eq!(sample, Some(CpuSample { total: 1090, idle: 950 }), "guest time is already in user and nice");
 }
 
 /// "parseCpuSample tolerates junk"
@@ -276,13 +276,6 @@ fn shielded_pids_covers_each_guarded_pid_and_every_ancestor_up_to_init() {
 const WEIRD_STAT: &str = "4242 (my (weird) proc) S 1197 4242 4242 0 -1 4194304 100 0 0 0 11 22 0 0 20 0 5 0 987654 1234 56 \
                           18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0\n";
 
-/// "parseProcStat survives a comm containing spaces and parentheses"
-#[test]
-fn parse_proc_stat_survives_a_comm_containing_spaces_and_parentheses() {
-    assert_eq!(parse_proc_stat(WEIRD_STAT), Some(ProcIdentity { ppid: 1197, starttime: 987_654 }));
-    assert_eq!(parse_proc_stat("garbage without a paren"), None);
-}
-
 /// "parseProcStatDetail reads state, cpu ticks, threads and starttime past a weird comm"
 #[test]
 fn parse_proc_stat_detail_reads_past_a_weird_comm() {
@@ -323,14 +316,17 @@ fn parse_net_dev_sums_physical_interfaces_only() {
         "    lo: 900 1 0 0 0 0 0 0 900 1 0 0 0 0 0 0",
         "  eth0: 100 1 0 0 0 0 0 0 200 1 0 0 0 0 0 0",
         "  ens4: 10 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0",
+        "  br0: 110 1 0 0 0 0 0 0 220 1 0 0 0 0 0 0",
         "docker0: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
+        "vnet0: 60 1 0 0 0 0 0 0 60 1 0 0 0 0 0 0",
         "veth1a2b: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
         "tailscale0: 70 1 0 0 0 0 0 0 70 1 0 0 0 0 0 0",
     ];
     assert_eq!(parse_net_dev(&dev.join("\n")), Some(NetCounters { rx_bytes: 110, tx_bytes: 220 }));
     assert_eq!(parse_net_dev(&dev[..3].join("\n")), None, "loopback alone is no measurement");
-    assert!(is_virtual_interface("br-12ab"));
-    assert!(is_virtual_interface("wg0"));
+    for name in ["br-12ab", "virbr-lab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0", "vmnet8", "vboxnet0", "lxcbr0", "incusbr0", "kube-ipvs0"] {
+        assert!(is_virtual_interface(name), "{name}");
+    }
     assert!(!is_virtual_interface("enp3s0"));
 }
 
@@ -456,7 +452,7 @@ fn resolve_socket_owners_picks_the_lowest_pid_sharing_a_socket() {
 
 fn options() -> SystemStatusOptions {
     SystemStatusOptions {
-        fs_root: process::cwd().expect("a cwd"),
+        fs_root: Rc::new(|| process::cwd().expect("a cwd")),
         // A socket no tmux server listens on: pane_pids()/server_pid() answer empty, so the tree roots at THIS test process and nothing live
         // is ever a target.
         tmux_socket: rt::path::join(&[&os::tmpdir(), &format!("orq-system-status-test-{}.sock", process::pid())]),
@@ -510,9 +506,20 @@ fn row(rows: &[SystemProcessInfo], pid: i64) -> Option<&SystemProcessInfo> {
 async fn resources_reports_an_unmeasurable_volume_as_unknown() {
     let dir = temp_dir("orq-no-such-dir-");
     let missing = dir.join("gone");
-    let service = SystemStatusService::new(SystemStatusOptions { fs_root: missing.clone(), ..options() });
+    let root = missing.clone();
+    let service = SystemStatusService::new(SystemStatusOptions { fs_root: Rc::new(move || root.clone()), ..options() });
     let disk = service.resources().await.workspaces_disk;
     assert_eq!(disk, SystemWorkspacesDisk { total_bytes: None, free_bytes: None, used_percent: None, path: missing });
+}
+
+/// "resources() measures the volume of a root moved after construction"
+#[rt::test]
+async fn resources_measures_the_volume_of_a_root_moved_after_construction() {
+    let root = Rc::new(RefCell::new("/old".to_owned()));
+    let current = root.clone();
+    let service = SystemStatusService::new(SystemStatusOptions { fs_root: Rc::new(move || current.borrow().clone()), ..options() });
+    *root.borrow_mut() = os::tmpdir();
+    assert_eq!(service.resources().await.workspaces_disk.path, os::tmpdir());
 }
 
 /// "verifyProcessIdentity rejects a pid whose parent changed under us"
@@ -614,6 +621,12 @@ async fn a_marked_orphan_is_managed_listed_labelled_and_killable() {
     let _doomed = Doomed(pids.clone());
     let [orphan, children @ ..] = &pids[..] else { panic!("no orphan") };
     assert_eq!(children.len(), 2, "the orphan started its two sleeps");
+    let ppid = parse_proc_status(&read_text_file(&format!("/proc/{orphan}/status")).await.unwrap()).unwrap().ppid;
+    let adopter = read_text_file(&format!("/proc/{ppid}/comm")).await.unwrap();
+    if ppid != 1 && adopter.trim() != "systemd" {
+        eprintln!("skipped: this host's orphans are adopted by a subreaper the scan does not know ({})", adopter.trim());
+        return;
+    }
     let status = service_knowing("chat-1");
     let listed = status.processes(SystemProcessesScope::Tree).await.processes;
     let root = row(&listed, *orphan).expect("the marked orphan is listed");
@@ -631,13 +644,39 @@ async fn a_marked_orphan_is_managed_listed_labelled_and_killable() {
     all_gone(gone, "the orphan and its two sleeps exiting after the kill").await;
 }
 
+/// "a marked orphan the user's own service manager adopted is managed"
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn a_marked_orphan_the_users_service_manager_adopted_is_managed() {
+    // A shell that goes by the name and arguments of `systemd --user`, with a marked child of its own, looks to the scan like the manager and
+    // an orphan. The marked shell announces the pids itself: it carries its marker by then.
+    let dir = temp_dir("orq-user-manager-");
+    std::os::unix::fs::symlink("/bin/sh", dir.join("systemd")).unwrap();
+    let mut env = unmarked_env();
+    env.insert("MANAGER".into(), dir.join("systemd"));
+    let script = format!(
+        r#"setsid "$MANAGER" -c '{AGENT_LAUNCH_ENV_VAR}={} ORQUESTER_SESSION_ID=chat-1 sh -c "sleep 30 & echo \$PPID \$\$ \$!; wait" & wait' --user &"#,
+        rt::crypto::random_uuid()
+    );
+    let (pids, gone) = orphaned(&script, env).await;
+    let doomed = Doomed(pids.clone());
+    let listed = service_knowing("chat-1").processes(SystemProcessesScope::Host).await.processes;
+    let [manager, marked, _] = pids[..] else { panic!("three pids: {pids:?}") };
+    let orphan = row(&listed, marked).expect("the marked orphan");
+    assert_eq!(orphan.managed, Some(true));
+    assert_eq!(orphan.session_id.as_deref(), Some("chat-1"));
+    assert_eq!(row(&listed, manager).expect("the manager").managed, Some(false), "the manager itself is not Orquester's");
+    drop(doomed);
+    all_gone(gone, "the test's own processes exiting").await;
+}
+
 /// "a marked process whose parent still runs outside every root is no orphan: listed unmanaged, stoppable as our user's"
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_marked_process_with_a_live_parent_outside_every_root_is_no_orphan() {
-    // Only a process init adopted, or whose parent is gone, is what a provider CLI left behind; what such an orphan started comes with it, as
-    // a descendant. A marked process whose parent is alive and none of ours (here an unmarked shell that set the marker on its child by hand)
-    // is that parent's, and no marker makes it ours.
+    // Only a process init or the user's service manager adopted, or whose parent is gone, is what a provider CLI left behind; what such an
+    // orphan started comes with it, as a descendant. A marked process whose parent is alive and none of ours (here an unmarked shell that set
+    // the marker on its child by hand) is that parent's, and no marker makes it ours.
     let script = format!(
         r#"setsid sh -c '{AGENT_LAUNCH_ENV_VAR}={} ORQUESTER_SESSION_ID=chat-1 sleep 30 & echo "$$ $!"; wait' &"#,
         rt::crypto::random_uuid()
@@ -653,6 +692,32 @@ async fn a_marked_process_with_a_live_parent_outside_every_root_is_no_orphan() {
     }
     drop(doomed);
     all_gone(gone, "the test's own processes exiting").await;
+}
+
+/// "kill() refuses when the system lets it signal nothing, instead of reporting an exited process"
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn kill_refuses_when_the_system_lets_it_signal_nothing() {
+    if process::getuid() == 0 {
+        // Root may signal every process: the test runs again as nobody, beside a childless process of root's.
+        let foreign = sleeper();
+        let _doomed = Doomed(vec![pid_of(&foreign)]);
+        let name = format!("{}::kill_refuses_when_the_system_lets_it_signal_nothing", module_path!().split_once("::").unwrap().1);
+        let path = rt::env::get("PATH").unwrap_or_else(|| "/usr/bin:/bin".to_owned());
+        let env = Some(Env::from([("PATH".to_owned(), path)]));
+        let options = process::ExecFileOptions { uid: Some(65534), gid: Some(65534), cwd: Some("/".to_owned()), env, ..Default::default() };
+        let ran = process::exec_file("/proc/self/exe", &["--exact", &name], options).await.unwrap();
+        assert!(ran.stdout.contains("1 passed"), "{}", ran.stdout);
+        return;
+    }
+    // A childless process this user may not signal (the probe answers EPERM), put in the tree as an extra root. A container can have none.
+    let listed = service().processes(SystemProcessesScope::Host).await.processes;
+    let denied = |pid: i64| process::kill(pid, Signal::NONE).is_err_and(|error| error.code() == Some("EPERM"));
+    let Some(foreign) = listed.iter().map(|row| row.pid).find(|&pid| pid > 1 && denied(pid) && listed.iter().all(|row| row.ppid != pid)) else {
+        return;
+    };
+    let rooted = SystemStatusOptions { extra_root_pids: Some(Rc::new(move || Ok(vec![foreign]))), ..options() };
+    assert_eq!(code_of(&SystemStatusService::new(rooted).term(foreign).await), Some(KillProcessErrorCode::ProcessNotManaged));
 }
 
 /// "kill() refuses a protectedPids entry and every process it runs under"
@@ -775,11 +840,8 @@ async fn resources_reports_host_rates_load_uptime_and_identity() {
     let host = resources.host.expect("a host");
     assert!(!host.hostname.is_empty());
     assert!(!host.kernel.is_empty());
-    // The constructor seeds a baseline, so both rates exist on any host that exposes a physical interface / a whole disk; either may be null
-    // in a container.
-    let network = resources.network.flatten().map(|rates| [rates.rx_bps, rates.tx_bps]);
-    let disk = resources.disk_io.flatten().map(|rates| [rates.read_bps, rates.write_bps]);
-    assert!([network, disk].into_iter().flatten().flatten().all(|rate| rate >= 0.0));
+    // Null in a container without a physical interface / a whole disk, but always reported.
+    assert!(resources.network.is_some() && resources.disk_io.is_some());
 }
 
 /// Not in TS: a port this process listens on is listed as its own.

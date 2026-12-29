@@ -2,7 +2,8 @@
 //!
 //! A manual [`Clock`] for the agent block's tests (and the engine's / e2e builders'): time moves only when a test says so, so no test
 //! sleeps. `drive(work)` runs a scenario to its end by flushing pending promise work and, whenever everything is waiting on a timer,
-//! jumping to the next one.
+//! jumping to the next one. It is also `ManualClock` of apps/daemon/src/workflows/testing/fakes.ts, which the TypeScript `FakeClock`
+//! extends: orq-workflows-testing-1, which exports it by that name, depends on this crate.
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
 use rt::date::Date;
 use rt::{Deferred, Promise};
@@ -15,12 +16,17 @@ struct FakeTimer {
     f: Box<dyn FnOnce()>,
 }
 
-/// `flushAsync()`: let every queued promise continuation run (8 macrotask turns; no time passes).
+/// `flush()`: lets every pending promise chain run (30 macrotask turns; no wall-clock wait).
+pub async fn flush() {
+    flush_async_rounds(30).await
+}
+
+/// `flush(8)`.
 pub async fn flush_async() {
     flush_async_rounds(8).await
 }
 
-/// `flushAsync(rounds)`.
+/// `flush(rounds)`.
 pub async fn flush_async_rounds(rounds: usize) {
     for _ in 0..rounds {
         // A `setImmediate` runs once every continuation of a continuation has; here each takes a step of its own.
@@ -32,19 +38,14 @@ pub async fn flush_async_rounds(rounds: usize) {
 /// How long a chain of continuations one round runs to its end.
 const STEPS_PER_ROUND: usize = 32;
 
-/// [`FakeClock::drive_with`]'s limits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DriveOptions {
-    /// Timer jumps.
-    pub max_steps: usize,
-    /// Fake time.
-    pub max_ms: i64,
-}
-impl Default for DriveOptions {
-    /// 100,000 jumps, 30 days.
-    fn default() -> Self {
-        Self { max_steps: 100_000, max_ms: 30 * 24 * 60 * 60_000 }
-    }
+/// [`FakeClock::drive`]'s limits: timer jumps, and 30 days of fake time.
+const MAX_STEPS: usize = 100_000;
+const MAX_MS: i64 = 30 * 24 * 60 * 60_000;
+
+/// An ISO instant in ms. Panics when it is none.
+#[track_caller]
+fn instant(text: &str) -> i64 {
+    rt::date::parse_ms(text).unwrap_or_else(|| panic!("FakeClock: {text} is no date"))
 }
 
 /// The manual clock. Shared as `Rc<FakeClock>`, which is an `Rc<dyn Clock>` too.
@@ -62,9 +63,9 @@ impl FakeClock {
     }
 
     /// A clock at `start`, an ISO instant.
+    #[track_caller]
     pub fn starting_at(start: &str) -> Rc<Self> {
-        let ms = rt::date::parse_ms(start).unwrap_or_else(|| panic!("FakeClock: {start} is no date"));
-        Rc::new(Self { ms: Cell::new(ms), seq: Cell::new(0), timers: Rc::default() })
+        Rc::new(Self { ms: Cell::new(instant(start)), seq: Cell::new(0), timers: Rc::default() })
     }
 
     /// Resolves after `ms` of fake time, counted from this call.
@@ -80,29 +81,55 @@ impl FakeClock {
         promise
     }
 
-    /// Moves time forward by `ms`, firing every timer that falls due, in order.
+    /// The machine sleeps for `ms`: the wall clock goes on, no timer does.
+    pub fn suspend(&self, ms: i64) {
+        self.ms.set(self.ms.get() + ms);
+        for timer in self.timers.borrow_mut().iter_mut() {
+            timer.at += ms;
+        }
+    }
+
+    /// Moves time forward by `ms`, firing every timer due on the way (and those they arm within the window), promise chains settling
+    /// between them.
     pub async fn advance(&self, ms: i64) {
         let target = self.ms.get() + ms;
-        loop {
-            flush_async().await;
-            if self.next_timer_at().is_none_or(|at| at > target) {
-                break;
-            }
-            self.fire_next();
+        flush().await;
+        while self.fire_due(target) {
+            flush().await;
         }
-        self.ms.set(self.ms.get().max(target));
-        flush_async().await;
+        self.ms.set(target);
+        flush().await;
+    }
+
+    /// [`FakeClock::advance`] without letting any promise chain settle.
+    pub fn advance_sync(&self, ms: i64) {
+        let target = self.ms.get() + ms;
+        while self.fire_due(target) {}
+        self.ms.set(target);
+    }
+
+    /// Delays (ms from now) of every armed timer, soonest first.
+    pub fn pending(&self) -> Vec<i64> {
+        let mut delays: Vec<_> = self.timers.borrow().iter().map(|timer| timer.at - self.ms.get()).collect();
+        delays.sort();
+        delays
+    }
+
+    /// Jumps the wall clock without firing anything (a daemon that was down).
+    pub fn jump(&self, ms: i64) {
+        self.ms.set(self.ms.get() + ms);
+    }
+
+    /// [`FakeClock::jump`], to an ISO instant.
+    #[track_caller]
+    pub fn jump_to(&self, to: &str) {
+        self.ms.set(instant(to));
     }
 
     /// Starts `work` and runs until it settles: flush, and when nothing is left but timers, jump to the next one. Panics (TS throws)
-    /// when `work` can never settle (no timer left) or takes more than [`DriveOptions::default`] allows. `work` may be an
+    /// when `work` can never settle (no timer left) or takes more than `MAX_STEPS` jumps or `MAX_MS`. `work` may be an
     /// `rt::Promise` started before.
     pub async fn drive<T: Clone + 'static>(&self, work: impl Future<Output = T> + 'static) -> T {
-        self.drive_with(work, DriveOptions::default()).await
-    }
-
-    /// [`FakeClock::drive`] with other limits.
-    pub async fn drive_with<T: Clone + 'static>(&self, work: impl Future<Output = T> + 'static, opts: DriveOptions) -> T {
         let work = rt::spawn(work);
         let start = self.ms.get();
         for step in 0.. {
@@ -113,10 +140,10 @@ impl FakeClock {
             let Some(next) = self.next_timer_at() else {
                 panic!("FakeClock.drive: the scenario is stuck — nothing pending and no timer left");
             };
-            if step >= opts.max_steps || next - start > opts.max_ms {
+            if step >= MAX_STEPS || next - start > MAX_MS {
                 break;
             }
-            self.fire_next();
+            self.fire_due(next);
         }
         panic!("FakeClock.drive: gave up (too many steps or too much fake time)");
     }
@@ -126,17 +153,17 @@ impl FakeClock {
         self.timers.borrow().iter().map(|timer| timer.at).min()
     }
 
-    /// Jumps to the next timer (the oldest of those due at once) and runs it.
-    fn fire_next(&self) {
-        let next = {
+    /// Moves to the first timer due by `target` (the oldest of those due at once) and fires it; false when there is none.
+    fn fire_due(&self, target: i64) -> bool {
+        let due = {
             let mut timers = self.timers.borrow_mut();
-            let next = (0..timers.len()).min_by_key(|&i| (timers[i].at, timers[i].id));
-            next.map(|i| timers.remove(i))
+            let due = (0..timers.len()).filter(|&i| timers[i].at <= target).min_by_key(|&i| (timers[i].at, timers[i].id));
+            due.map(|i| timers.remove(i))
         };
-        if let Some(next) = next {
-            self.ms.set(self.ms.get().max(next.at));
-            (next.f)();
-        }
+        let Some(due) = due else { return false };
+        self.ms.set(self.ms.get().max(due.at));
+        (due.f)();
+        true
     }
 }
 

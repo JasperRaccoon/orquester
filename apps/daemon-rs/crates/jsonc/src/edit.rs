@@ -1,39 +1,21 @@
 //! Port of `jsonc-parser/lib/umd/impl/edit.js`.
 use crate::format::{FormattingOptions, UnitEdit, format_units, is_eol};
-use crate::json::{stringify, stringify_str};
+use crate::json::stringify;
 use crate::parser::{NodeType, ParseOptions, Segment, find_node_at_location, parse_tree_units};
 use crate::text::{decode, encode, substring};
-use crate::{Edit, EditResult, Range};
+use crate::{Edit, EditResult};
 use rt_core::{Error, Result};
+use rt_js::json::quote;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::fmt;
-use std::rc::Rc;
 
 /// How [`modify`] writes; the default writes compact JSON and overwrites array items. Usable in a `const`.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ModificationOptions {
     /// Formats the changed lines; without it the new text goes in unformatted.
     pub formatting_options: Option<FormattingOptions>,
     /// Inserts at an existing array index instead of overwriting the item.
     pub is_array_insertion: bool,
-    /// Where a new property goes, given the object's property names; absent is last.
-    pub get_insertion_index: Option<Rc<dyn Fn(&[String]) -> i64>>,
-}
-
-impl fmt::Debug for ModificationOptions {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ModificationOptions")
-            .field("formatting_options", &self.formatting_options)
-            .field("is_array_insertion", &self.is_array_insertion)
-            .field("get_insertion_index", &self.get_insertion_index.is_some())
-            .finish()
-    }
-}
-
-/// What V8 says of `undefined.<property>`.
-fn undefined_read(property: &str) -> Error {
-    Error::type_error(format!("Cannot read properties of undefined (reading '{property}')"))
 }
 
 /// The edits that set the value at `path`, creating what is missing on the way; `None` removes it. Apply them with [`crate::apply_edits`].
@@ -77,7 +59,7 @@ pub fn modify(text: &str, path: &[Segment], value: Option<&Value>, options: &Mod
     let children = parent.children();
     let count = children.len() as i64;
     let child = |index: i64| usize::try_from(index).ok().and_then(|index| children.get(index));
-    let end_of = |index: i64| child(index).map(|node| node.offset() + node.length()).ok_or_else(|| undefined_read("offset"));
+    let end_of = |index: i64| child(index).map(|node| node.offset() + node.length()).ok_or_else(|| Error::undefined_read("offset"));
 
     match (parent.node_type(), last_segment) {
         (NodeType::Object, Some(Segment::Key(key))) => {
@@ -85,21 +67,8 @@ pub fn modify(text: &str, path: &[Segment], value: Option<&Value>, options: &Mod
                 if value.is_none() {
                     return Ok(Vec::new()); // property does not exist, nothing to do
                 }
-                let new_property = format!("{}: {}", stringify_str(key), new_value());
-                let index = match &options.get_insertion_index {
-                    Some(get_insertion_index) => {
-                        let name = |p: &crate::Node| p.child(0).and_then(|key| Some(key.value()?.as_str()?.to_owned())).unwrap_or_default();
-                        get_insertion_index(&children.iter().map(name).collect::<Vec<_>>())
-                    }
-                    None => count,
-                };
-                return if index > 0 {
-                    edit(end_of(index - 1)?, 0, format!(",{new_property}"))
-                } else if count == 0 {
-                    edit(parent.offset() + 1, 0, new_property)
-                } else {
-                    edit(parent.offset() + 1, 0, format!("{new_property},"))
-                };
+                let new_property = format!("{}: {}", quote(key), new_value());
+                return if count == 0 { edit(parent.offset() + 1, 0, new_property) } else { edit(end_of(count - 1)?, 0, format!(",{new_property}")) };
             };
             if value.is_some() {
                 // set value of existing property
@@ -135,14 +104,14 @@ pub fn modify(text: &str, path: &[Segment], value: Option<&Value>, options: &Mod
                 let parent_end_offset = parent.offset() + parent.length();
                 edit(offset, parent_end_offset - 2 - offset, String::new())
             } else {
-                let offset = child(*index).ok_or_else(|| undefined_read("offset"))?.offset();
-                let next = child(index + 1).ok_or_else(|| undefined_read("offset"))?.offset();
+                let offset = child(*index).ok_or_else(|| Error::undefined_read("offset"))?.offset();
+                let next = child(index + 1).ok_or_else(|| Error::undefined_read("offset"))?.offset();
                 edit(offset, next - offset, String::new())
             }
         }
         (NodeType::Array, Some(Segment::Index(index))) => {
             if !options.is_array_insertion && count > *index {
-                let to_modify = child(*index).ok_or_else(|| undefined_read("offset"))?;
+                let to_modify = child(*index).ok_or_else(|| Error::undefined_read("offset"))?;
                 edit(to_modify.offset(), to_modify.length(), new_value())
             } else if count == 0 || *index == 0 {
                 edit(parent.offset() + 1, 0, if count == 0 { new_value() } else { format!("{},", new_value()) })
@@ -178,13 +147,12 @@ fn with_formatting(text: &[u16], edit: Edit, options: &ModificationOptions) -> R
             end += 1;
         }
     }
-    let edits =
-        format_units(&new_text, Some(Range { offset: begin, length: end - begin }), &FormattingOptions { keep_lines: false, ..formatting_options.clone() });
+    let edits = format_units(&new_text, (begin, end), formatting_options);
     // apply the formatting edits and track the begin and end offsets of the changes
     for edit in edits.iter().rev() {
         begin = begin.min(edit.offset);
         end = end.max(edit.offset + edit.length);
-        end += edit.content.as_ref().ok_or_else(|| undefined_read("length"))?.len() as i64 - edit.length;
+        end += edit.content.as_ref().ok_or_else(|| Error::undefined_read("length"))?.len() as i64 - edit.length;
     }
     new_text = apply_ascending(new_text, &edits);
     // create a single edit with all changes

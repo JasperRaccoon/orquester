@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/secret-files.test.ts
 //!
-//! `secret_files_status` and `push_secret_files` (secret files spec §8) through the executor, against a fake DaemonApi: the status of the
+//! `secret_files_status` and `push_secret_files` through the executor, against a fake DaemonApi: the status of the
 //! chat's own project, a named one, no vault, the plugin off; the push refused before any card (no project, no repo, no vault, nothing
 //! modified, an unmanaged path, the plugin off); its card (repo, source clone, each file's variable names, the clones it overwrites, a
 //! warning; never grantable), approve / deny, a stale preview, and the request it sends (body and the chat's principal). A planted value the

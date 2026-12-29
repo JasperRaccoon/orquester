@@ -35,18 +35,15 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { selfDeletingScript } from "./gpu-common.ts";
-import { providerRequest } from "./http.ts";
+import { isoTime, selfDeletingScript } from "./gpu-common.ts";
+import { abortableDelay, isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { MORPH_MCU_DISK_GB, MORPH_MCU_RAM_GB, MORPH_USD_PER_MCU, roundUsd } from "./price-tables.ts";
 import {
-  abortableDelay,
   assertKind,
   base64,
   baseSizeId,
   BOX_TAG_KEY,
   isManagedName,
-  isNotFound,
-  isoOrNull,
   managedBoxId,
   ProviderInputError,
   refString,
@@ -111,8 +108,7 @@ function sizeFor(sizeId: string): MorphSize {
 }
 
 function hourlyUsd(size: MorphSize): number {
-  const mcus = Math.max(size.vcpus, Math.ceil(size.memoryGb / MORPH_MCU_RAM_GB), Math.ceil(size.diskGb / MORPH_MCU_DISK_GB));
-  return roundUsd(mcus * MORPH_USD_PER_MCU);
+  return roundUsd(size.vcpus * MORPH_USD_PER_MCU);
 }
 
 function mapState(status: string): ProviderInstanceState {
@@ -214,11 +210,7 @@ export function bootstrapCommand(posixScript: string): string[] {
 }
 
 async function deleteInstance(credentials: ProviderCredentials, instanceId: string, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/instance/${encodeURIComponent(instanceId)}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/instance/${encodeURIComponent(instanceId)}`, headers(credentials), options);
 }
 
 export const morphAdapter: BoxProviderAdapter = {
@@ -344,7 +336,7 @@ export const morphAdapter: BoxProviderAdapter = {
         ref: { instanceId: instance.id, snapshotId: instance.refs?.snapshot_id ?? null },
         name,
         boxId: managedBoxId(tag, name),
-        createdAt: isoOrNull(instance.created),
+        createdAt: isoTime(instance.created),
         state: mapState(instance.status)
       });
     }

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/service.ts
 //!
-//! The Knowledge Graph plugin's daemon service (spec docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md): it composes the modules behind
-//! `ports.rs` and owns their lifetimes.
+//! The Knowledge Graph plugin's daemon service: it composes the
+//! modules behind `ports.rs` and owns their lifetimes.
 //!
 //! - **Always** (cheap): the settings over the plugin record, the runtime tracker, chat visibility, the session-tools manifest read, the status, and the Agent
 //!   Profile cache the collection views read.
@@ -15,14 +15,14 @@
 //! Routes ([`KnowledgeService::register_routes`]): settings, the data routes, and linking's status, rebuild and worker routes (`routes_linking.rs`; the worker is
 //! only ever the stamped agent principal).
 //!
-//! Updating a copy from a graph file (spec docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md): an import whose file's graph is a copy
-//! here is unpacked and compared with it, and the preview is held (one per copy, for `KNOWLEDGE_GRAPH_UPDATE_PREVIEW_TTL_MS`, dropped at stop) until it is applied
-//! or cancelled. Applying refuses a preview whose copy changed since: the preview records the copy's store and a fingerprint of its entries' metadata without their
-//! link state and of its collections; any save, edit, delete or collection change moves the fingerprint, and another update (or any reopening) replaces the store.
-//! Linking marking entries linked or failed moves neither.
+//! Updating a copy from a graph file: an import whose file's graph is a copy here is unpacked and compared with it, and the
+//! preview is held (one per copy, for `KNOWLEDGE_GRAPH_UPDATE_PREVIEW_TTL_MS`, dropped at stop) until it is applied or cancelled.
+//! Applying refuses a preview whose copy changed since: the preview records the copy's store and a fingerprint of its entries'
+//! metadata without their link state and of its collections; any save, edit, delete or collection change moves the fingerprint,
+//! and another update (or any reopening) replaces the store. Linking marking entries linked or failed moves neither.
 use super::graphs::{KNOWLEDGE_ROOT_GRAPH_NAME, KnowledgeGraphEntry, KnowledgeGraphRegistry, KnowledgeGraphRegistryOptions, KnowledgeGraphReplacePatch};
 use super::routes_data::{
-    KnowledgeDataGraphs, KnowledgeDataRoutesDeps, KnowledgeGraphRequest, KnowledgeProfilesByCollection, KnowledgeRequestContext, register_knowledge_data_routes,
+    KnowledgeDataRoutesDeps, KnowledgeGraphRequest, KnowledgeProfilesByCollection, KnowledgeRequestContext, register_knowledge_data_routes,
 };
 use super::routes_linking::{
     KnowledgeLinkingRoutePort, KnowledgeLinkingRouteService, KnowledgeLinkingRoutesDeps, KnowledgeStatusCounts, build_knowledge_status,
@@ -64,7 +64,7 @@ use orq_knowledge_linking_1::knowledge::routes_graphs::{
 use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
 use orq_knowledge_linking_2::knowledge::linking::prompts::graph_system_prompt;
 use orq_knowledge_linking_2::knowledge::linking::service::{
-    KnowledgeLinkingEvents, KnowledgeLinkingService, KnowledgeLinkingSharedTurn, KnowledgeLinkingSnapshot, KnowledgeRebuildRequested,
+    KnowledgeLinkingEvents, KnowledgeLinkingService, KnowledgeLinkingSharedTurn, KnowledgeLinkingSnapshot,
 };
 use orq_knowledge_linking_2::knowledge::linking::turn::KnowledgeLinkingTurn;
 use orq_knowledge_search_1::knowledge::search::concept_attribution::{ConceptAttribution, ConceptAttributionInput, concept_attributions};
@@ -82,10 +82,10 @@ use orq_knowledge_search_2::knowledge::search::similarity::{KnowledgeSimilarityG
 use orq_knowledge_search_3::knowledge::search::concept_family_summaries::{KnowledgeConceptFamilySummaries, KnowledgeConceptFamilySummariesOptions};
 use orq_knowledge_search_3::knowledge::search::concept_summaries::{KnowledgeConceptSummaries, KnowledgeConceptSummariesOptions};
 use orq_knowledge_search_3::knowledge::search::search::{KnowledgeLinkingConnection, KnowledgeSearch, KnowledgeSearchOptions, KnowledgeSearchStore};
-use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedderSource, RuntimeEmbedderOptions, runtime_embedder_source};
-use orq_knowledge_transfer_1::knowledge::store::fs::read_text_or_null;
+use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedderSource, runtime_embedder_source};
+use orq_knowledge_linking_1::knowledge::store::fs::read_text_or_null;
 use orq_knowledge_transfer_1::knowledge::store::store::{KnowledgeStore, KnowledgeStoreOptions};
-use orq_knowledge_transfer_1::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of, read_graph_baseline, write_graph_baseline};
+use orq_knowledge_transfer_1::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of, entry_file_names, read_graph_baseline, write_graph_baseline};
 use orq_knowledge_transfer_1::knowledge::transfer::graph_file::{
     GraphFileCollectionName, UnpackGraphFileOptions, UnpackedGraphFile, WriteGraphFileGraph, WriteGraphFileOptions, peek_graph_file, unpack_graph_file,
     write_graph_file,
@@ -101,7 +101,7 @@ use rt::abort::AbortSignal;
 use rt::console::console;
 use rt::date::{self, Date};
 use rt::events::Subscription;
-use rt::fs::{MkdirOptions, RmOptions, mkdir, readdir, rm, stat};
+use rt::fs::{MkdirOptions, RmOptions, exists, mkdir, readdir, rm};
 use rt::path::{dirname, join};
 use rt::time::{Timer, now_ms, set_timeout};
 use rt::{Error, LocalBoxFuture, Promise, Result, crypto, intl, json, re, sort, str16};
@@ -119,8 +119,8 @@ pub const KNOWLEDGE_PROFILES_CACHE_MS: i64 = 60_000;
 /// What [`KnowledgeLinking::without_runs`] runs; it keeps its own result (TS's `T`).
 pub type KnowledgeWithoutRunsTask = Box<dyn FnOnce() -> LocalBoxFuture<'static, Result<()>>>;
 
-/// What the service runs of the linking module ([`KnowledgeLinkingService`] is it). `pair_checks` and `gap_queued` are phase 2's seams for insights (the spec's
-/// "Shared seams"). `status` and `entries_changed` are its [`KnowledgeLinkingPort`].
+/// What the service runs of the linking module ([`KnowledgeLinkingService`] is it). `pair_checks` and `gap_queued` are phase 2's seams for insights.
+/// `status` and `entries_changed` are its [`KnowledgeLinkingPort`].
 #[async_trait(?Send)]
 pub trait KnowledgeLinking: KnowledgeLinkingRouteService + KnowledgeLinkingPort {
     async fn start(&self) -> Result<()>;
@@ -476,9 +476,14 @@ async fn assert_unpacked_whole(appdir: &str, held: &HeldKnowledgeGraphUpdate) ->
 }
 
 /// Whether a graph's state on disk records a linking run (one a linking module that is not running would resume).
-async fn run_recorded(state_path: &str) -> bool {
-    let Ok(Some(text)) = read_text_or_null(state_path).await else { return false };
-    json::parse(&text).and_then(|raw| read_knowledge_linking_state(&raw)).is_ok_and(|read| read.state().current_run.is_some())
+/// Refused when the file cannot be read: it may record one.
+async fn run_recorded(state_path: &str) -> Result<bool> {
+    let text = read_text_or_null(state_path).await.map_err(|error| {
+        let code = error.code().unwrap_or("unknown error");
+        refused(KnowledgeErrorCode::Busy, format!("Whether this graph is being linked could not be read ({code}), so it was not updated. Try again."))
+    })?;
+    let Some(text) = text else { return Ok(false) };
+    Ok(json::parse(&text).and_then(|raw| read_knowledge_linking_state(&raw)).is_ok_and(|read| read.state().current_run.is_some()))
 }
 
 /// Makes the directory a scratch file or directory goes in.
@@ -542,7 +547,7 @@ impl KnowledgeLinkingRouteService for NoLinking {
     fn snapshot(&self) -> KnowledgeLinkingSnapshot {
         KnowledgeLinkingSnapshot { linking: self.status(), ..KnowledgeLinkingSnapshot::default() }
     }
-    async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
+    async fn rebuild(&self) -> Result<()> {
         // The runtime is there (the route checked): linking itself failed, an unexpected error.
         Err(refused(KnowledgeErrorCode::Error, &self.message))
     }
@@ -643,7 +648,7 @@ struct Opening {
     /// The contradicting entry pairs (graph and pair checks, every entry) as last announced: a pair check that changes them announces `knowledge.changed {graph: true}`
     /// (insights, edges, panels). `None` until linking started.
     contradictions_key: RefCell<Option<String>>,
-    /// Automatic concept merges over the graph (phase 2 spec, "Concept merges").
+    /// Automatic concept merges over the graph.
     concept_merges: Rc<KnowledgeConceptMerges>,
     unsubscribe: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
@@ -657,7 +662,7 @@ impl Opening {
     fn off_on_close(&self, subscription: Subscription) {
         self.on_close(move || subscription.off());
     }
-    /// Insights and similar entries read linking's pair checks and queued link gaps (phase 2 spec, "Shared seams"); the gap set is read on each use, so a linking
+    /// Insights and similar entries read linking's pair checks and queued link gaps; the gap set is read on each use, so a linking
     /// swapped for [`NoLinking`] counts.
     fn connect_search(self: &Rc<Self>) {
         let opening = Rc::downgrade(self);
@@ -727,7 +732,7 @@ pub struct KnowledgeService {
     logger: Rc<dyn KnowledgeLogger>,
     tracker: Option<Rc<KnowledgeRuntimeTracker>>,
     embedder_runtime: Rc<EmbedderRuntime>,
-    /// The graphs (multiple graphs spec, "Storage"); `None` until the plugin was first on.
+    /// The graphs; `None` until the plugin was first on.
     registry: RefCell<Option<Rc<KnowledgeGraphRegistry>>>,
     /// Each open graph's modules, by graph id.
     openings: RefCell<IndexMap<String, Rc<Opening>>>,
@@ -773,7 +778,6 @@ impl KnowledgeService {
         let settings = KnowledgeSettingsService::new(KnowledgeSettingsServiceOptions {
             plugins: options.plugins.clone(),
             accounts: options.accounts.clone(),
-            logger: Some(logger.clone()),
         });
         let tracker = match &options.runtime {
             Some(_) => None,
@@ -983,7 +987,7 @@ impl KnowledgeService {
     pub fn linking(&self, graph_id: Option<&str>) -> Option<Rc<dyn KnowledgeLinking>> {
         self.opening(graph_id).map(|opening| opening.linking())
     }
-    /// The LLM pair checks a graph's linking recorded (phase 2 spec, "Pair checks"), for insights: none until the graph opened or without linking. Read it per use: an
+    /// The LLM pair checks a graph's linking recorded, for insights: none until the graph opened or without linking. Read it per use: an
     /// opening's linking can be replaced.
     pub fn pair_checks(&self, graph_id: Option<&str>) -> Rc<dyn KnowledgePairChecksPort> {
         self.linking(graph_id).map_or_else(|| Rc::new(NoPairChecks) as Rc<dyn KnowledgePairChecksPort>, |linking| linking.pair_checks())
@@ -1095,7 +1099,7 @@ impl KnowledgeService {
         let runtime = self.embedder_runtime.clone();
         let embedders = match &self.options.embedders {
             Some(embedders) => embedders(runtime),
-            None => runtime_embedder_source(runtime, RuntimeEmbedderOptions::default()),
+            None => runtime_embedder_source(runtime, None),
         };
         self.embedders.replace(Some(embedders));
         for entry in registry.list() {
@@ -1180,9 +1184,7 @@ impl KnowledgeService {
             canonical: Rc::new(move |id| canonical.canonical_concept_id(id)),
             revision: Some(Rc::new(move || revision.revision())),
             vectors: Rc::new(move || vectors.current()),
-            params: None,
             pause: None,
-            logger: logger.clone(),
         });
         graph.set_concept_families(Some(concept_families.clone()));
         // LLM quality work answered in linking's idle rounds: concept pairs the name guards refused, and topic names for the similarity clusters (read by the similarity
@@ -1235,7 +1237,6 @@ impl KnowledgeService {
                 canonical: &|id| of_graph.canonical_concept_id(id),
                 entries: &KnowledgeEntryMirror::list_meta(&*of_store),
                 concepts_of_entry: &|id| of_graph.concept_ids_of_entry(id),
-                vocabulary: None,
             })
         });
         // Neutral, attributed summaries of concepts with several entries (read by concept details).
@@ -1367,6 +1368,10 @@ impl KnowledgeService {
             self.logger.error(&format!("knowledge: starting linking failed {error:?}"));
             opening.linking.replace(NoLinking::new(&self.settings, format!("Linking could not start: {}", error.message())));
             opening.connect_search();
+            // Stopped, not just replaced: it may already follow the settings and the runtime, and would start a run nobody owns.
+            if let Err(error) = linking.stop().await {
+                self.logger.warn(&format!("knowledge: stopping linking failed {error:?}"));
+            }
         }
         self.linking_moved(&opening);
         // Pair checks a round records (or an edit drops) may change which entries contradict: views refetch insights, edges and panels then. Read after start: the checks
@@ -1405,7 +1410,7 @@ impl KnowledgeService {
         // A graph with the original prompts (the root graph, and an imported graph built with them) keeps them; every other graph is indexed with subject-neutral
         // prompts and its own subject, read per task (an edit applies to the next one).
         let system_prompt_for: Option<InboxSystemPromptFor> = (entry.info.prompts != Some(KnowledgeGraphPrompts::Original)).then(|| {
-            Rc::new(move |system: &str| graph_system_prompt(system, &info().map(|info| info.subject).unwrap_or_default(), None)) as InboxSystemPromptFor
+            Rc::new(move |system: &str| graph_system_prompt(system, &info().map(|info| info.subject).unwrap_or_default())) as InboxSystemPromptFor
         });
         let built = factory(KnowledgeLinkingFactoryPorts {
             graph_id: entry.info.id.clone(),
@@ -1460,7 +1465,7 @@ impl KnowledgeService {
         Ok(())
     }
 
-    // Graphs (multiple graphs spec)
+    // Graphs
 
     /// What a caller has of one graph (`visibility.rs`): its collections are the open graph's (none while it is not open).
     fn access_of(&self, access: &KnowledgeChatAccess, entry: &KnowledgeGraphEntry) -> KnowledgeGraphAccess {
@@ -1526,7 +1531,7 @@ impl KnowledgeService {
             concept_merges: Some(opening.concept_merges.clone()),
             linking_status,
             visibility: mine.visibility,
-            graph_id: Some(opening.graph_id.clone()),
+            graph_id: opening.graph_id.clone(),
             changed: {
                 let service = self.clone();
                 Rc::new(move |event| {
@@ -1799,14 +1804,14 @@ impl KnowledgeService {
         })
         .await
     }
-    /// The copy a graph file updates (update-from-file spec, "Which graph a file updates"), `None` when it makes a new graph; the refusal otherwise:
+    /// The copy a graph file updates, `None` when it makes a new graph; the refusal otherwise:
     /// 1. the graph whose `source_lineage_id` is the file's lineage id;
     /// 2. else (the file or the copy from before lineage ids) a graph that came from an import, holds some of the file's entries, and names no source (and is not the
     ///    file's own graph);
     /// 3. any other graph holding the file's entries refuses it (`KNOWLEDGE_GRAPH_EXISTS`): the root graph, one made here, a copy of another lineage; and so does
     /// 4. a file two graphs could be the copy of.
     async fn copy_for(&self, lineage: Option<&str>, source_lineage: Option<&str>, entry_ids: &[String]) -> Result<Option<KnowledgeGraphEntry>> {
-        let holders = self.graphs_holding(entry_ids).await;
+        let holders = self.graphs_holding(entry_ids).await?;
         let mut copies = self.graphs();
         copies.retain(|entry| lineage.is_some() && entry.source_lineage_id.as_deref() == lineage);
         // By documents alone (a copy from before lineage ids): only an original's file, never a copy's (a partner's copy sent back to its source, or a sibling copy).
@@ -1833,15 +1838,19 @@ impl KnowledgeService {
         }
     }
     /// Every graph that already holds one of these entry ids: an open graph by its store; a graph that could not be opened by its entry files, so its documents are not
-    /// imported a second time beside it.
-    async fn graphs_holding(&self, ids: &[String]) -> Vec<KnowledgeGraphEntry> {
+    /// imported a second time beside it. Refused when those files cannot be listed either.
+    async fn graphs_holding(&self, ids: &[String]) -> Result<Vec<KnowledgeGraphEntry>> {
         let wanted: IndexSet<&str> = ids.iter().map(String::as_str).collect();
         let mut out = Vec::new();
         for entry in self.graphs() {
             let holds = match self.opening_of(&entry.info.id) {
                 Some(opening) => ids.iter().any(|id| opening.store.uses_id(id)),
                 None => {
-                    let names = readdir(&knowledge_entries_dir(&self.options.appdir, Some(&entry.dir))).await.unwrap_or_default();
+                    let names = entry_file_names(&knowledge_entries_dir(&self.options.appdir, Some(&entry.dir))).await.map_err(|error| {
+                        let name = &entry.info.name;
+                        self.logger.warn(&format!("knowledge: the documents of the graph \"{name}\" could not be listed ({})", error.message()));
+                        refused(KnowledgeErrorCode::Error, format!("The graph \"{name}\" could not be read, so whether it already holds these documents is unknown and nothing was imported. Repair or delete that graph, then import the file again."))
+                    })?;
                     names.iter().any(|name| name.strip_suffix(".md").is_some_and(|id| wanted.contains(id)))
                 }
             };
@@ -1849,7 +1858,7 @@ impl KnowledgeService {
                 out.push(entry);
             }
         }
-        out
+        Ok(out)
     }
     /// The preview of updating `copy` from the graph file: the file unpacked (its collections under the copy's ids), compared with the copy, and held until it is
     /// applied or cancelled, it expires, a newer preview of the copy replaces it, or the daemon stops. The copy is not changed.
@@ -1893,7 +1902,7 @@ impl KnowledgeService {
                 copy_dir: opening.dir.clone(),
                 unpacked_dir: dir.clone(),
                 unpacked,
-                baseline: baseline.clone(),
+                baseline,
                 profiles_for: Rc::new(move |collection_id| seen_by.get(collection_id).cloned().unwrap_or_default()),
                 concepts_before: opening.graph.counts().nodes,
             })
@@ -1907,7 +1916,7 @@ impl KnowledgeService {
             // One preview per copy: the newer one replaces it.
             self.drop_previews_of(&graph_id).await;
             let held = HeldPreview {
-                held: HeldKnowledgeGraphUpdate { preview_id: preview_id.clone(), graph_id, dir: dir.clone(), plan, baseline, expires_at },
+                held: HeldKnowledgeGraphUpdate { preview_id: preview_id.clone(), graph_id, dir: dir.clone(), plan, expires_at },
                 record,
                 store: opening.store.clone(),
                 fingerprint,
@@ -1923,8 +1932,8 @@ impl KnowledgeService {
         }
         offer
     }
-    /// Apply a held preview to its copy (update-from-file spec, "Applying"). Refused when the preview is gone, expired or of another graph (404), when the copy changed
-    /// since it was made (409 `KNOWLEDGE_INVALID`), or while the copy has a linking run recorded (409 `KNOWLEDGE_BUSY`); no run starts on the copy from the check to the
+    /// Apply a held preview to its copy. Refused when the preview is gone, expired or of another graph (404), when the copy changed
+    /// since it was made (409 `KNOWLEDGE_INVALID`), or while the copy has a linking run recorded or its state cannot be read (409 `KNOWLEDGE_BUSY`); no run starts on the copy from the check to the
     /// swap. The new directory is built beside the copy, then swapped in on the opening queue: the copy's modules close, the registry swaps the directories, the modules
     /// reopen. A failure before the swap leaves the copy as it was, and open. The preview is dropped either way.
     pub async fn apply_graph_update(
@@ -1938,7 +1947,7 @@ impl KnowledgeService {
             let registry = service.ready_graphs().await?;
             // Asked first, before the preview is taken: a copy being linked keeps its preview, and the update can be asked again once linking has finished.
             if let Some(copy) = registry.get(&graph_id)
-                && run_recorded(&knowledge_state_path(&service.options.appdir, Some(&copy.dir))).await
+                && run_recorded(&knowledge_state_path(&service.options.appdir, Some(&copy.dir))).await?
             {
                 return Err(being_linked());
             }
@@ -1960,7 +1969,7 @@ impl KnowledgeService {
             let linking = service.update_copy(&registry, &graph_id, &preview, &request).await;
             // Refused only because linking was going on (nothing was built yet): the preview is held again.
             let keep = linking.as_ref().is_err_and(is_busy)
-                && stat(&knowledge_graph_baseline_path(&preview.held.dir)).await.is_err()
+                && !exists(&knowledge_graph_baseline_path(&preview.held.dir)).await
                 && service.hold_again(&preview);
             service.transfers_of.borrow_mut().shift_remove(&graph_id);
             // Consumed by the swap, or left over by a refusal.
@@ -2007,7 +2016,7 @@ impl KnowledgeService {
         let task = async move {
             let appdir = service.options.appdir.clone();
             let held = &preview.held;
-            if run_recorded(&knowledge_state_path(&appdir, Some(&copy.dir))).await {
+            if run_recorded(&knowledge_state_path(&appdir, Some(&copy.dir))).await? {
                 return Err(being_linked());
             }
             // The unpacked file is still whole: never build a copy from what is not there.
@@ -2369,10 +2378,10 @@ impl KnowledgeService {
             app,
             KnowledgeDataRoutesDeps {
                 enabled: Rc::new(move || settings.enabled()),
-                graphs: KnowledgeDataGraphs::Resolve(Rc::new(move |request| {
+                resolve: Rc::new(move |request| {
                     let service = resolving.clone();
                     Box::pin(async move { service.resolve(request).await })
-                })),
+                }),
                 profiles_for_collection: Rc::new(move || {
                     let service = reading.clone();
                     Box::pin(async move { service.profiles_for_collection().await })
@@ -2386,7 +2395,7 @@ impl KnowledgeService {
             app,
             KnowledgeLinkingRoutesDeps {
                 linking: Rc::new(LinkingRoutes(self.clone())),
-                status: Some(Rc::new(move |graph| Ok(status.status(status.graph_id_of(graph)?.as_deref())))),
+                status: Rc::new(move |graph| Ok(status.status(status.graph_id_of(graph)?.as_deref()))),
                 counts: Rc::new(move |graph| Ok(counts.counts(counts.graph_id_of(graph)?.as_deref()))),
                 session_owner: Rc::new(move |session_id| session(session_id)?.owner),
                 worker_routes: mode == KnowledgeRoutesMode::Local,
@@ -2496,12 +2505,9 @@ impl KnowledgeGraphRoutesDeps for GraphRoutes {
 struct LinkingRoutes(Rc<KnowledgeService>);
 #[async_trait(?Send)]
 impl KnowledgeLinkingRoutePort for LinkingRoutes {
-    fn snapshot(&self, graph: Option<&str>) -> Result<KnowledgeLinkingSnapshot> {
-        Ok(self.0.snapshot(self.0.graph_id_of(graph)?.as_deref()))
-    }
     async fn rebuild(&self, graph: Option<&str>) -> Result<()> {
         let opening = self.0.ready(self.0.graph_id_of(graph)?.as_deref()).await?;
-        KnowledgeLinkingRouteService::rebuild(&*opening.linking()).await.map(drop)
+        KnowledgeLinkingRouteService::rebuild(&*opening.linking()).await
     }
     async fn rebuild_estimate(&self, graph: Option<&str>) -> Result<KnowledgeRebuildEstimate> {
         let linking = self.0.linking(self.0.graph_id_of(graph)?.as_deref()).unwrap_or_else(|| self.0.not_open());

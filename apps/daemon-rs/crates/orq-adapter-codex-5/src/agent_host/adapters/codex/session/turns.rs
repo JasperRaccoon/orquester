@@ -38,7 +38,6 @@ pub struct CodexSendTurnInput {
     pub attachments: Vec<AttachmentRef>,
     pub model_selection: Option<ModelSelection>,
     pub interaction_mode: InteractionMode,
-    pub continuation: Option<bool>,
 }
 impl CodexSendTurnInput {
     /// A turn of `input` alone, in the default mode.
@@ -48,7 +47,6 @@ impl CodexSendTurnInput {
             attachments: Vec::new(),
             model_selection: None,
             interaction_mode: InteractionMode::Default,
-            continuation: None,
         }
     }
 }
@@ -63,26 +61,26 @@ pub struct CodexInterruptOptions {
 impl CodexSession {
     /// Start a turn, or STEER the one already running. The answer's `resume_cursor` is always there: `{threadId}`.
     ///
-    /// `turn/start` on a thread with an active turn injects into it and is neither an error nor a second turn (§4.1): the reply's turn id is the
+    /// `turn/start` on a thread with an active turn injects into it and is neither an error nor a second turn: the reply's turn id is the
     /// active one, which is why the returned id is taken from the response rather than minted here.
     pub fn send_turn(self: &Rc<Self>, input: CodexSendTurnInput) -> Promise<Result<SendTurnResult>> {
         let session = self.clone();
         rt::spawn(async move { session.start_or_steer(input).await })
     }
 
-    /// Stop. Order matters and is the spec's, not the server's (§4.5): settle approvals, settle user inputs, interrupt every live child, then the
+    /// Stop. Order matters and is ours, not the server's: settle approvals, settle user inputs, interrupt every live child, then the
     /// parent's `turn/interrupt`.
     ///
-    /// **Two shapes of Stop**, and the difference is the whole of R6's blocker:
+    /// **Two shapes of Stop**, and the difference matters:
     ///
-    /// - *Turn-scoped*: `turn_id` names a turn. A no-op when that turn is no longer the active one (§4.1), so a Stop racing a settling turn cannot
+    /// - *Turn-scoped*: `turn_id` names a turn. A no-op when that turn is no longer the active one, so a Stop racing a settling turn cannot
     ///   kill the next one.
-    /// - *Session-scoped*: no `turn_id`, which §6.2 uses for "stop the background work". Background work **outlives the turn that launched it**
-    ///   (§3.1), so an early return when no turn is active left subagent fleets and watch loops running with nothing to close them, and the UI's
+    /// - *Session-scoped*: no `turn_id`, used for "stop the background work". Background work **outlives the turn that launched it**,
+    ///   so an early return when no turn is active left subagent fleets and watch loops running with nothing to close them, and the UI's
     ///   Stop sat on "Stopping…" for ever because the liveness registry never cleared.
     ///
     /// `pause_goal` is set by the adapter's `interrupt_turn`, which both the user's Stop and the host's turn watchdog go through: an active goal is
-    /// paused before anything else (goals §6.2.4), so a goal whose turn stalls is interrupted AND paused. Before the settle too: a `cancel` ends the
+    /// paused before anything else, so a goal whose turn stalls is interrupted AND paused. Before the settle too: a `cancel` ends the
     /// turn by itself (fixtures README obs. 3), and an active goal's next continuation starts the moment it does. [`Self::stop`] passes nothing: a
     /// deploy's drain-restart must let Codex continue the goal on resume. This session's own liveness watchdog passes nothing either, and never
     /// fires while the goal is active.
@@ -98,8 +96,8 @@ impl CodexSession {
             self.model_selection.replace(selection);
         }
 
-        // Images by PATH, never base64 (§4.5). Everything else is a path line the agent reads itself, appended here, because the host forwards the
-        // text verbatim (§4.6.9) and adds nothing of its own (`attachment_lines.rs`).
+        // Images by PATH, never base64. Everything else is a path line the agent reads itself, appended here, because the host forwards the
+        // text verbatim and adds nothing of its own (`attachment_lines.rs`).
         let mut image_items = Vec::new();
         let mut path_lines = Vec::new();
         for planned in plan_attachments(&input.attachments, |attachment| matches!(attachment, AttachmentRef::Image(_)), None) {
@@ -110,8 +108,8 @@ impl CodexSession {
                 path_lines.push(AttachmentPathLine { name: planned.path_label, path });
             }
         }
-        // Forwarded verbatim except for the §4.6.8 skill-mention normalisation and the path-line suffix. The host does not validate a `/command`
-        // against any catalog, does not rewrite it and does not block it: the CLI decides (§4.6.5 c).
+        // Forwarded verbatim except for the skill-mention normalisation and the path-line suffix. The host does not validate a `/command`
+        // against any catalog, does not rewrite it and does not block it: the CLI decides.
         let text = append_attachment_path_lines(&normalise_skill_mentions(&input.input), &path_lines, None);
         let mut items = Vec::new();
         if !text.is_empty() {
@@ -125,7 +123,7 @@ impl CodexSession {
         let service_tier = selected_option_of(&selection, "serviceTier");
         let launch = self.session_tools_launch();
 
-        // The thread's MCP Apps' context (spec 2026-10-14 §3) rides beside the "Orquester" instruction block (design 2026-10-14 §1.4: additive
+        // The thread's MCP Apps' context rides beside the "Orquester" instruction block (additive
         // application context beside the user's input, never in it), never in place of it: the apps' keys are `mcp-app:<itemId>`, and the block's own
         // key is written last regardless.
         let mut additional_context = Map::new();
@@ -142,7 +140,7 @@ impl CodexSession {
             ("threadId", Some(provider_thread_id.clone().into())),
             ("input", Some(items.into())),
             ("approvalPolicy", Some(json::to_value(&config.approval_policy))),
-            // ALWAYS explicit, including on resume: omitting it keeps the thread's previous reviewer and leaves `auto_review` sticky (§4.4).
+            // ALWAYS explicit, including on resume: omitting it keeps the thread's previous reviewer and leaves `auto_review` sticky.
             ("approvalsReviewer", Some(json::to_value(&config.approvals_reviewer))),
             ("sandboxPolicy", Some(json::to_value(&runtime_mode_to_turn_sandbox_policy(self.options.runtime_mode)))),
             ("model", Some(selection.model.clone().into())),
@@ -157,17 +155,19 @@ impl CodexSession {
             ("additionalContext", contexts.iter().any(Option::is_some).then(|| additional_context.into())),
         ]);
 
-        // Best-effort, before the turn (§4.5 "Turn"): an MCP server added to `~/.codex/config.toml` mid-session is otherwise not picked up until the
-        // thread restarts (R3 finding 10). Awaited so the reload really precedes the turn, but never allowed to fail it: a server that cannot reload
+        // Best-effort, before the turn: an MCP server added to `~/.codex/config.toml` mid-session is otherwise not picked up until the
+        // thread restarts. Awaited so the reload really precedes the turn, but never allowed to fail it: a server that cannot reload
         // its MCP config still runs the turn.
         if self.saw_mcp_server.get() {
             let options = DeadlineOptions::new("codex config/mcpServer/reload", AGENT_HOST_DEADLINES.probe_ms);
             let _ = with_deadline(peer.request_raw("config/mcpServer/reload", None), options).await;
         }
 
+        // A Stop kept for a compaction is not this message's: its turn may be the next to start.
+        self.pending_compaction.take();
         let response = self.request_on(&peer, "turn/start", params, AGENT_HOST_DEADLINES.submit_ms).await?;
 
-        // Steering reuses the ACTIVE turn id (§4.1): `turn/start` on a live turn injects into it and is neither an error nor a second turn, so the id
+        // Steering reuses the ACTIVE turn id: `turn/start` on a live turn injects into it and is neither an error nor a second turn, so the id
         // is read off the response rather than minted here, and the usage baseline is left alone, or a steered turn would report only the delta since
         // the steer.
         let turn_id = required_str(&response, &["turn", "id"])?.to_owned();
@@ -176,7 +176,7 @@ impl CodexSession {
 
         // The response can land AFTER the turn has already finished: a fast turn completes on the notification stream while `turn/start`'s reply is
         // still in flight. Re-activating it would leave the active turn pointing at a settled one and the session stuck `running` for ever, with
-        // `interrupt` unable to recover it (Q1 finding 3). A settled id is reported back to the caller unchanged; it is a real turn that really ran.
+        // `interrupt` unable to recover it. A settled id is reported back to the caller unchanged; it is a real turn that really ran.
         if self.normaliser.has_settled(&turn_id) {
             return Ok(answer);
         }
@@ -198,6 +198,10 @@ impl CodexSession {
             // (fixtures README observation 5).
             return Ok(());
         }
+        if let (None, Some(compaction)) = (&active, &*self.pending_compaction.borrow()) {
+            // Kept for its `turn/started`, before the first await: that can arrive during it.
+            compaction.set(true);
+        }
 
         if options.pause_goal {
             self.pause_goal_before_interrupt().await;
@@ -213,24 +217,24 @@ impl CodexSession {
         };
 
         let Some(active) = active else {
-            // Session-scoped Stop with no running turn: the background work IS the thing being stopped (§6.2, R6 blocker).
+            // Session-scoped Stop with no running turn: the background work IS the thing being stopped.
             self.interrupt_children(&peer).await;
             self.stop_background_work();
             return Ok(());
         };
         // The settle above only RESOLVES the handlers; their replies are written on the following microtask. Without this the interrupt would reach the
-        // wire first and the server would abandon the requests unanswered, which is exactly the leak §4.1's ordering exists to prevent.
+        // wire first and the server would abandon the requests unanswered, which is exactly the leak the ordering exists to prevent.
         peer.when_server_requests_settled().await;
 
         // Step (3): every live CHILD turn first. Collab children are full threads, so interrupting only the parent leaves the fleet running and
-        // spending tokens (§4.5 "Interrupt, in order"; R3 finding 4).
+        // spending tokens.
         self.interrupt_children(&peer).await;
 
         let params = json!({ "threadId": self.require_provider_thread_id()?, "turnId": active });
         let interrupted = self.request_on(&peer, "turn/interrupt", params, AGENT_HOST_DEADLINES.cancel_ms).await;
         let Err(error) = interrupted else { return Ok(()) };
         // ONLY "no active turn to interrupt" is benign: the turn settled underneath us, so the user's Stop achieved what they asked for. Clear the stale
-        // id so the session does not stay `running` for ever (Q1 finding 3).
+        // id so the session does not stay `running` for ever.
         //
         // Every other rejection goes to the host, to append as `provider.turn.interrupt.failed`. Swallowing the whole `CodexRpcError` class reports a
         // real failure as a successful Stop and marks the turn settled while the model keeps running and spending, and `-32600` is this server's
@@ -248,9 +252,9 @@ impl CodexSession {
         Ok(())
     }
 
-    /// Close every live task with `task.completed {status:"stopped"}` (R6).
+    /// Close every live task with `task.completed {status:"stopped"}`.
     ///
-    /// This is what §3.1's background-liveness registry folds to drop the thread out of `backgroundLiveness`, and what the roster folds to
+    /// This is what the background-liveness registry folds to drop the thread out of `backgroundLiveness`, and what the roster folds to
     /// `interrupted`. Without it a session-scoped Stop interrupts the fleet on the wire but leaves the host still believing work is live, so the tab
     /// keeps reading "working" and the UI's Stop never resolves.
     ///
@@ -268,7 +272,7 @@ impl CodexSession {
         self.child_requests.take();
     }
 
-    /// Interrupt every live collab child, bounded exactly as §4.5 states: 3 s per child, 10 s overall, concurrency 8. A child that answers `-32600 "no
+    /// Interrupt every live collab child, bounded: 3 s per child, 10 s overall, concurrency 8. A child that answers `-32600 "no
     /// active turn to interrupt"` has already finished: swallowed.
     async fn interrupt_children(&self, peer: &Rc<CodexPeer>) {
         let children = self.normaliser.live_child_turns();

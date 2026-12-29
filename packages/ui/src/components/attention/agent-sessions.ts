@@ -1,13 +1,10 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { SessionActivity } from "@orquester/api";
+import type { ProjectSummary, SessionActivity, SessionSummary, WorkspaceSummary } from "@orquester/api";
 import type { ProjectIndex } from "../../lib/project-index";
 import { isProjectRefVisible, jumpToProject, resolveProjectRef } from "../../lib/session-nav";
 import { isAgentLikeSession } from "../../lib/session-kind";
 import { useAppStore } from "../../store/app";
 import { mcpAppConsents, withConsentAttention } from "../../lib/agent-chat/mcp-app-consent";
-import type { ProjectSummary, SessionSummary, WorkspaceSummary } from "../../types";
-
-export { resolveProjectRef } from "../../lib/session-nav";
 
 /** Which Opened Agents group a session lands in. */
 export type AttentionBucket = "attention" | "finished" | "active" | "idle";
@@ -83,7 +80,7 @@ export function deriveAgentSessions(
   const entries: AgentSessionEntry[] = [];
   for (const session of sessions) {
     // Both agent kinds: a chat tab is the agent surface now, and a pre-chat
-    // agent terminal keeps reattaching until it is closed (§5.2). Filtering on
+    // agent terminal keeps reattaching until it is closed. Filtering on
     // `kind === "agent"` alone would make every chat session disappear from the
     // sidebar, the badge and the Ctrl+Shift+A cycle.
     if (!isAgentLikeSession(session) || session.projectPath === "" || session.owner?.kind === "knowledge-indexer") {

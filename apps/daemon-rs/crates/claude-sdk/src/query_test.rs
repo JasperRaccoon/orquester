@@ -10,6 +10,7 @@ use rt::abort::{AbortController, AbortSignal};
 use rt::json::{self, Map, Value};
 use rt::process::Signal;
 use rt::promise::{Deferred, Promise};
+use rt::time::monotonic_ms;
 use rt::{Error, LocalBoxFuture, Result};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -57,10 +58,6 @@ pub(crate) fn real(given: &Value, callbacks: Rc<dyn Callbacks>) -> Options {
             async move { answer.await.map(|r| json::from_value(r).unwrap()) }
         })
     });
-    let c = callbacks.clone();
-    options.on_elicitation = given.get("onElicitation").map(|_| {
-        on_elicitation(move |request, DialogOptions { signal, request_id }| c.call("onElicitation", vec![json::to_value(&request), json!({ "requestId": request_id })], signal))
-    });
     options.stderr = given.get("stderr").map(|_| Rc::new(|_: &str| {}) as Rc<_>);
     let mut number = 0;
     let mut hook = || {
@@ -97,7 +94,7 @@ struct Scene {
 }
 impl Scene {
     fn note(&self, channel: &str, what: &[Value]) {
-        let late = ((now() - self.since.get()) / 100.0).round() / 10.0;
+        let late = ((monotonic_ms() - self.since.get()) / 100.0).round() / 10.0;
         let step = self.step.borrow();
         let at = if late > 0.0 { format!("{step}+{late}s") } else { step.clone() };
         let entry: Vec<Value> = std::iter::once(at.into()).chain(what.iter().cloned()).collect();
@@ -193,11 +190,6 @@ impl Callbacks for Played {
     }
 }
 
-/// Milliseconds on the paused clock.
-fn now() -> f64 {
-    thread_local!(static START: tokio::time::Instant = tokio::time::Instant::now());
-    START.with(|s| tokio::time::Instant::now().saturating_duration_since(*s).as_secs_f64() * 1000.0)
-}
 fn described(e: &Error) -> Value {
     let mut problem = problem(e);
     if let Some(code) = e.code() {
@@ -231,7 +223,7 @@ async fn play(scene: &Value) -> IndexMap<String, Vec<String>> {
     auto.extend(object("auto"));
     let me = Rc::new(Scene {
         step: RefCell::new("0".into()),
-        since: Cell::new(now()),
+        since: Cell::new(monotonic_ms()),
         connect: object("connect"),
         answers: RefCell::new(object("answers").into_iter().map(|(k, v)| (k, list(&v).iter().cloned().collect())).collect()),
         auto,
@@ -311,7 +303,7 @@ async fn play(scene: &Value) -> IndexMap<String, Vec<String>> {
     let cli = cli.borrow().clone().unwrap();
     for (number, step) in list(&scene["steps"]).iter().enumerate() {
         *me.step.borrow_mut() = (number + 1).to_string();
-        me.since.set(now());
+        me.since.set(monotonic_ms());
         let step = list(step);
         if step[0] == "wait" {
             rt::time::sleep(step[1].as_i64().unwrap()).await;
@@ -348,11 +340,6 @@ async fn play(scene: &Value) -> IndexMap<String, Vec<String>> {
                 }
                 "stdin-breaks" => cli.break_stdin(),
                 "call" => call(&me, &q, &label, word(1).unwrap(), &args[2..]),
-                "set-servers" => me.settled("calls", &label, q.set_mcp_servers(servers(&args[1], &callbacks)), Some),
-                "stream-input" => {
-                    let items: Vec<_> = args[1..].iter().map(|v| Ok(v.clone().into())).collect();
-                    me.settled("calls", &label, q.stream_input(stream::iter(items).boxed_local()), |()| None);
-                }
                 "read" => {
                     let (me, q) = (me.clone(), q.clone());
                     rt::spawn(async move {
@@ -397,7 +384,7 @@ async fn play(scene: &Value) -> IndexMap<String, Vec<String>> {
         rt::time::sleep(15).await;
     }
     *me.step.borrow_mut() = "end".into();
-    me.since.set(now());
+    me.since.set(monotonic_ms());
     q.close();
     cli.exit(Some(0), None);
     rt::time::sleep(15).await;
@@ -415,31 +402,14 @@ fn call(me: &Rc<Scene>, q: &Rc<dyn Query>, label: &Value, method: &str, args: &[
     match method {
         "interrupt" => me.settled("calls", label, q.interrupt(), |r| r.map(|r| json::to_value(&r))),
         "setPermissionMode" => void(q.set_permission_mode(PermissionMode::parse(text(0).unwrap()).unwrap())),
-        "setMcpPermissionModeOverride" => json(q.set_mcp_permission_mode_override(text(0).unwrap(), text(1))),
         "setModel" => void(q.set_model(text(0))),
-        "setMaxThinkingTokens" => void(q.set_max_thinking_tokens(args[0].as_i64(), text(1))),
         "applyFlagSettings" => void(q.apply_flag_settings(args[0].clone())),
-        "updateSettings" => void(q.update_settings(text(0).unwrap(), args[1].clone())),
         "initializationResult" => json(q.initialization_result()),
-        "reinitialize" => json(q.reinitialize()),
-        "supportedCommands" => json(q.supported_commands()),
         "supportedModels" => json(q.supported_models()),
-        "supportedAgents" => json(q.supported_agents()),
-        "accountInfo" => json(q.account_info()),
         "mcpServerStatus" => json(q.mcp_server_status()),
         "getContextUsage" => json(q.get_context_usage(of("detail").and_then(Value::as_str))),
         "usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET" => json(q.usage_experimental(flag("skipBehaviors"))),
-        "readFile" => {
-            let options = ReadFileOptions { max_bytes: of("maxBytes").and_then(Value::as_i64), encoding: of("encoding").map(json::string) };
-            me.settled("calls", label, q.read_file(text(0).unwrap(), options), |r| r);
-        }
         "reloadPlugins" => json(q.reload_plugins(flag("holdOnCacheImpact"))),
-        "reloadSkills" => json(q.reload_skills()),
-        "reloadOutputStyles" => json(q.reload_output_styles()),
-        "rewindFiles" => json(q.rewind_files(text(0).unwrap(), of("dryRun").and_then(Value::as_bool))),
-        "seedReadState" => void(q.seed_read_state(text(0).unwrap(), args[1].as_f64().unwrap())),
-        "reconnectMcpServer" => void(q.reconnect_mcp_server(text(0).unwrap())),
-        "toggleMcpServer" => void(q.toggle_mcp_server(text(0).unwrap(), args[1].as_bool().unwrap())),
         "stopTask" => void(q.stop_task(text(0).unwrap())),
         "backgroundTasks" => me.settled("calls", label, q.background_tasks(text(0)), |b| Some(b.into())),
         other => panic!("{other}"),

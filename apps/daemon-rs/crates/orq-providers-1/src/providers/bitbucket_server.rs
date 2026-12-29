@@ -16,7 +16,7 @@ use super::rate_gate::{HostRateGateOptions, RequestMode, rate_gate_for};
 use super::types::{
     AccountUrlContext, CloneUrls, ConditionalListOptions, ConditionalPage, CreateRepoOpts, CredentialSpec, FoundSshKey, GitProvider, GitRemoteError,
     GitRemoteErrorKind, KeyUpload, POLL_PAGE_SIZE, ParsedRepo, ProviderCreds, ProviderIdentity, PullRequestInfo, PullRequestState, ReleaseInfo, SshProbe,
-    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms,
+    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms, ssh_failure_line,
 };
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
@@ -40,6 +40,15 @@ const DC_OPEN_PULLS_CAP: usize = 200;
 const DC_KNOWN_OPEN_LOOKUPS: usize = 25;
 
 const SCOPES: &str = "an HTTP access token with Repository write (and Project read) permission";
+
+/// What `ssh` prints when it could not connect, verify the host or log in. DC's "shell request failed" is not one of them: it
+/// follows a successful login.
+fn ssh_failure() -> &'static Regex {
+    rt::re!(
+        r"denied|refused|unable|error|connect to host|could not resolve|timed out|timeout, server|verification failed|connection (?:closed|reset) by|kex_exchange_identification|ssh_dispatch_run_fatal|invalid format|too many authentication failures",
+        "i"
+    )
+}
 
 fn without_trailing_slashes(url: &str) -> &str {
     url.trim_end_matches('/')
@@ -133,7 +142,7 @@ async fn dc_fetch(url: &str, init: RequestInit) -> rt::Result<Response> {
 }
 
 /// Authenticated DC REST call returning the decoded body (`Null` without one) and response headers; every non-2xx fails with a
-/// [`GitRemoteError`]. (TS can also send an `etag` and answer its 304; no caller does.)
+/// [`GitRemoteError`].
 ///
 /// Every call goes through the instance-and-account rate gate: DC rate limiting is an admin-configured token bucket, and a poll
 /// pages through up to ~30 requests, so after a 429 the rest wait out one shared pause instead of each retrying into it.
@@ -165,7 +174,7 @@ async fn dc_request_once(creds: &ProviderCreds, method: &str, path: &str, body: 
     let status = response.status();
     if !response.ok() {
         let text = response.text().await.unwrap_or_default();
-        let text = str16::slice(&text, 0, 300);
+        let text = str16::head(&text, 300);
         if status == 403 && rt::re!(r"Basic Authentication has been disabled", "i").test(&text) {
             let message = "The instance rejected Basic auth — this is unexpected since Orquester uses Bearer; check for a proxy rewriting the Authorization header.";
             return Err(GitRemoteError::new(502, message, GitRemoteErrorKind::Auth).with_http_status(403).into());
@@ -216,16 +225,9 @@ async fn dc_all(creds: &ProviderCreds, path: &str) -> rt::Result<Vec<Value>> {
     }
 }
 
-/// What an instance's `application-properties` say ([`probe_server`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ServerProperties {
-    pub version: String,
-    pub display_name: String,
-}
-
-/// Unauthenticated instance probe; also used at connect time for context-path validation (a wrong context path 404s here before
-/// the token is ever sent).
-pub async fn probe_server(base_url: &str, ca_cert_path: Option<&str>) -> rt::Result<ServerProperties> {
+/// Unauthenticated instance probe answering the server version; also used at connect time for context-path validation (a wrong
+/// context path 404s here before the token is ever sent).
+pub async fn probe_server(base_url: &str, ca_cert_path: Option<&str>) -> rt::Result<String> {
     let init = RequestInit {
         headers: [("Accept", "application/json"), ("User-Agent", "orquester")].into(),
         dispatcher: dispatcher_for(ca_cert_path).await?.map(Into::into),
@@ -250,10 +252,7 @@ pub async fn probe_server(base_url: &str, ca_cert_path: Option<&str>) -> rt::Res
     if props.is_null() {
         return Err(read_of_null("version"));
     }
-    Ok(ServerProperties {
-        version: defined_text(props.get("version")).unwrap_or_default(),
-        display_name: defined_text(props.get("displayName")).unwrap_or_default(),
-    })
+    Ok(defined_text(props.get("version")).unwrap_or_default())
 }
 
 /// ed25519 host/user keys need Server ≥ 6.6; older instances get RSA-4096.
@@ -553,12 +552,13 @@ impl GitProvider for BitbucketServerProvider {
         let mut parts = json::non_empty(ctx.url.ssh_host.as_deref())?.split(':');
         let (host, port) = (parts.next().unwrap_or_default(), json::non_empty(parts.next()));
         let login = ctx.login.clone();
-        // DC's SSH endpoint has no fixed greeting, so treat any non-error output as success rather than matching a login out of it.
+        // DC's SSH endpoint has no fixed greeting, so treat any output that is no ssh failure as success rather than matching a
+        // login out of it.
         let parse = move |text: &str| {
-            let message = str16::slice(text, 0, 200).into_owned();
-            if !text.is_empty() && !rt::re!(r"denied|refused|unable|error", "i").test(text) {
-                return SshProbeResult { ok: true, login: Some(login.clone()), message: Some(message) };
+            if !text.is_empty() && !ssh_failure().test(text) {
+                return SshProbeResult { ok: true, login: Some(login.clone()), message: Some(str16::head(text, 200).to_owned()) };
             }
+            let message = ssh_failure_line(text);
             let message = if message.is_empty() { "No response from the SSH endpoint.".to_owned() } else { message };
             SshProbeResult { ok: false, login: None, message: Some(message) }
         };

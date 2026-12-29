@@ -7,8 +7,8 @@ use fastify::{Fastify, Payload, Reply};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     AGENT_PROMPT_PIN_REFUSED, CallerPrincipal, SAVED_PROMPT_BODY_MAX, SAVED_PROMPT_DESCRIPTION_MAX, SAVED_PROMPT_TAG_MAX, SAVED_PROMPT_TAGS_MAX,
-    SAVED_PROMPT_TITLE_MAX, SAVED_PROMPT_WORKFLOW_USES_CHANGED, SAVED_PROMPTS_CHANNEL, SAVED_PROMPTS_MAX, SavedPrompt, SavedPromptCreatedBy, SavedPromptCreatorKind,
-    SavedPromptDeletedPayload, SavedPromptEventType, SavedPromptListResponse, SavedPromptWorkflowUse, WorkflowProject,
+    SAVED_PROMPT_TITLE_MAX, SAVED_PROMPTS_CHANNEL, SAVED_PROMPTS_MAX, SavedPrompt, SavedPromptCreatedBy, SavedPromptCreatorKind,
+    SavedPromptDeletedPayload, SavedPromptEventType, SavedPromptListResponse, SavedPromptWorkflowUse, WorkflowProject, WorkflowReferenceUse,
 };
 use orq_config_3::config_pkg::fs::assert_inside_fs_root;
 use orq_config_3::config_pkg::parse_saved_prompts_config;
@@ -17,7 +17,7 @@ use orq_workflows_1::workflows::reference_index::{WorkflowReferenceIndex, caller
 use rt::console::{Logger, console};
 use rt::events::Emitter;
 use rt::json::{self, Map, Value};
-use rt::path::{is_absolute, join, relative, resolve};
+use rt::path::{is_absolute, is_inside, join, resolve};
 use rt::{Error, ErrorClass, Promise, Result, date, fs, str16};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -146,7 +146,7 @@ pub struct SavedPromptsServiceOptions {
     pub logger: Option<Rc<dyn Logger>>,
 }
 
-/// The events of [`SavedPromptsService::lifecycle`]: one per changed prompt, for cascades too, and only after the change is written.
+/// The events of [`SavedPromptsService::lifecycle`]: one per changed prompt, for cascades too, and only after its write has ended.
 #[derive(Clone, Default)]
 pub struct SavedPromptsLifecycle {
     /// "upserted": the whole prompt.
@@ -164,8 +164,7 @@ pub struct SavedPromptsLifecycle {
 ///   be in that file;
 /// - a file that cannot even be READ (permissions, I/O) may be a perfectly good library, so it is neither moved nor written over: the
 ///   library starts empty and read-only, every mutation a 503 `SAVED_PROMPTS_UNAVAILABLE` refused before it touches memory, as it is
-///   when a corrupt file cannot be moved aside. Memory and disk never disagree, and no client is told a change was saved when nothing
-///   reached disk;
+///   when a corrupt file cannot be moved aside (a later failed write is only logged: see `persist`);
 /// - whatever the file holds that this build cannot use (a record in a newer shape, an unknown top-level key) is written back verbatim
 ///   by every write: never listed, never counted toward the cap, never touched by a cascade;
 /// - writes are serialized, so overlapping mutations can never land on disk out of order.
@@ -258,7 +257,7 @@ impl SavedPromptsService {
             Some(path) => Some(self.resolve_project_path(&path.into()).await?),
             None => None,
         };
-        let project_repo_key = self.repository_key(project.as_deref()).await;
+        let project_repo_key = repository_key(&*self.git, project.as_deref()).await;
         // Also picks up a remote added since startup, or an old record whose
         // directory was temporarily unavailable when the library loaded.
         if project_repo_key.is_some() && !options.read_only {
@@ -285,7 +284,7 @@ impl SavedPromptsService {
     /// Adds a prompt. `request` is a `CreateSavedPromptRequest` as it came off the wire: every field is checked here (400), and
     /// `Value::Null` is a request without a body.
     ///
-    /// `principal` is the request's server-stamped caller (unified MCP design 2026-10-15 D-16; TS's default: `USER_PRINCIPAL`): an
+    /// `principal` is the request's server-stamped caller (TS's default: `USER_PRINCIPAL`): an
     /// agent's create is stamped `createdBy: {kind: "agent", …}` from it, never from the body, whose `createdBy` is ignored, and may not
     /// pin the prompt (403 [`AGENT_PROMPT_PIN_REFUSED`]). Everyone else's prompt is the user's (no `createdBy`).
     pub async fn create(self: &Rc<Self>, request: &Value, principal: &CallerPrincipal) -> Result<SavedPrompt> {
@@ -305,7 +304,7 @@ impl SavedPromptsService {
             None | Some(Value::Null) => None,
             Some(path) => Some(self.resolve_project_path(path).await?),
         };
-        let repo_key = self.repository_key(project_path.as_deref()).await;
+        let repo_key = repository_key(&*self.git, project_path.as_deref()).await;
 
         // Counted after the last await, so two racing creates cannot both take the last slot.
         if self.prompts.borrow().len() >= SAVED_PROMPTS_MAX {
@@ -352,7 +351,7 @@ impl SavedPromptsService {
             None => None,
             Some(path) => {
                 let project = if path.is_null() { None } else { Some(self.resolve_project_path(path).await?) };
-                let key = self.repository_key(project.as_deref()).await;
+                let key = repository_key(&*self.git, project.as_deref()).await;
                 Some((project, key))
             }
         };
@@ -428,19 +427,6 @@ impl SavedPromptsService {
         self.remove_where(|prompt| bound_to(prompt).is_none() && prompt.project_path.as_ref().is_some_and(|path| is_inside(&root, &resolve(&[path])))).await;
     }
 
-    /// Local Git config only: no network access, and no remote credentials leave this method. Only a project that IS its repository's
-    /// top level (realpath'd, so a symlinked spelling still counts) has a key: git searches upward, and a plain folder inside some
-    /// other repository must not take that repository's origin and share its prompts; it keeps folder scope.
-    async fn repository_key(&self, project: Option<&str>) -> Option<String> {
-        let project = project?;
-        let top = self.git.top_level(project).await.ok()??;
-        let (top_real, project_real) = futures::try_join!(fs::realpath(&top), fs::realpath(project)).ok()?;
-        if top_real != project_real {
-            return None;
-        }
-        repo_key_of(&self.git.remote_url(project).await.ok()??)
-    }
-
     /// Upgrade existing project prompts in place, retaining ids, usage and unknown fields.
     async fn bind_repositories(self: &Rc<Self>) {
         let unbound = |prompt: &SavedPrompt| if bound_to(prompt).is_none() { prompt.project_path.clone() } else { None };
@@ -451,7 +437,7 @@ impl SavedPromptsService {
                 // Persisted paths can be stale or outside the current sandbox. Validate
                 // before reading Git config, just as create and list do.
                 let project = this.resolve_project_path(&Value::from(path.as_str())).await.ok();
-                (path, this.repository_key(project.as_deref()).await)
+                (path, repository_key(&*this.git, project.as_deref()).await)
             }
         }));
         let keys: IndexMap<String, Option<String>> = keys.await.into_iter().collect();
@@ -589,31 +575,67 @@ impl SavedPromptsService {
         write
     }
 
-    /// The stored form of a prompt's project (a request's raw value), validated the way `POST /api/projects/recent` validates its path:
-    /// exactly `<workspacesDir>/<workspace>/<project>` (both names through `is_valid_name`), realpath'd inside the sandbox root, an
-    /// existing directory. Answered spelled the way `ProjectSummary.path` is (the raw join, symlinks NOT resolved, no trailing slash),
-    /// never the realpath. This is also the fallback scope for directories without a Git origin.
+    /// The stored form of a prompt's project (a request's raw value): [`resolve_project_directory`]. This is also the fallback scope for
+    /// directories without a Git origin.
     pub async fn resolve_project_path(&self, value: &Value) -> Result<String> {
-        let Some(value) = value.as_str().filter(|value| is_absolute(value)) else {
-            return Err(invalid_project("projectPath must be an absolute project directory, or null for a global prompt."));
+        let check = ProjectDirectoryCheck {
+            workspaces_dir: (self.workspaces_dir)(),
+            fs_root: (self.fs_root)(),
+            owner: "prompt",
+            quote_max: 200,
+            refuse: |message| invalid_project(message),
         };
-        let shown = excerpt(value, 200);
-        // Read once, so one validation never mixes two configurations.
-        let workspaces_dir = (self.workspaces_dir)();
-        let fs_root = (self.fs_root)();
-        let Some(described) = describe_project_path(&workspaces_dir, value) else {
-            return Err(invalid_project(format!("projectPath must be a project directory, <workspaces>/<workspace>/<project>: {shown}")));
-        };
-        let path = join(&[&workspaces_dir, &described.workspace, &described.name]);
-        if assert_inside_fs_root(&fs_root, &path).await.is_err() {
-            return Err(invalid_project(format!("projectPath is outside the sandbox: {shown}")));
-        }
-        // Missing or unreadable: not a project.
-        if !fs::stat(&path).await.is_ok_and(|stat| stat.is_directory()) {
-            return Err(invalid_project(format!("projectPath is not an existing directory: {shown}")));
-        }
-        Ok(path)
+        resolve_project_directory(value, check).await
     }
+}
+
+/// How [`resolve_project_directory`] checks and refuses.
+pub struct ProjectDirectoryCheck {
+    pub workspaces_dir: String,
+    pub fs_root: String,
+    /// What the project scopes ("prompt", "secret"), as the refusals name it.
+    pub owner: &'static str,
+    /// The most characters of the value a refusal quotes.
+    pub quote_max: usize,
+    pub refuse: fn(String) -> Error,
+}
+
+/// The stored form of a project path that scopes a saved prompt or a secret, validated the way `POST /api/projects/recent` validates its
+/// path: exactly `<workspacesDir>/<workspace>/<project>` (both names through `is_valid_name`), realpath'd inside the sandbox root, an
+/// existing directory. Answered spelled the way `ProjectSummary.path` is (the raw join, symlinks NOT resolved, no trailing slash), never
+/// the realpath.
+pub async fn resolve_project_directory(value: &Value, check: ProjectDirectoryCheck) -> Result<String> {
+    let ProjectDirectoryCheck { workspaces_dir, fs_root, owner, quote_max, refuse } = check;
+    let Some(value) = value.as_str().filter(|value| is_absolute(value)) else {
+        return Err(refuse(format!("projectPath must be an absolute project directory, or null for a global {owner}.")));
+    };
+    let shown = str16::excerpt(value, quote_max);
+    let Some(described) = describe_project_path(&workspaces_dir, value) else {
+        return Err(refuse(format!("projectPath must be a project directory, <workspaces>/<workspace>/<project>: {shown}")));
+    };
+    let path = join(&[&workspaces_dir, &described.workspace, &described.name]);
+    if assert_inside_fs_root(&fs_root, &path).await.is_err() {
+        return Err(refuse(format!("projectPath is outside the sandbox: {shown}")));
+    }
+    // Missing or unreadable: not a project.
+    if !fs::stat(&path).await.is_ok_and(|stat| stat.is_directory()) {
+        return Err(refuse(format!("projectPath is not an existing directory: {shown}")));
+    }
+    Ok(path)
+}
+
+/// The repo identity that shares a project's saved prompts and secrets with its other checkouts. Local Git config only: no network
+/// access, and no remote credentials leave this function. Only a project that IS its repository's top level (realpath'd, so a symlinked
+/// spelling still counts) has a key: git searches upward, and a plain folder inside some other repository must not take that repository's
+/// origin and share what is its own; it keeps folder scope.
+pub async fn repository_key(git: &dyn GitOriginReader, project: Option<&str>) -> Option<String> {
+    let project = project?;
+    let top = git.top_level(project).await.ok()??;
+    let (top_real, project_real) = futures::try_join!(fs::realpath(&top), fs::realpath(project)).ok()?;
+    if top_real != project_real {
+        return None;
+    }
+    repo_key_of(&git.remote_url(project).await.ok()??)
 }
 
 /// Every library change → the `/events` bus, on `SAVED_PROMPTS_CHANNEL`. `/events` streams every channel to every client, so this is
@@ -642,13 +664,10 @@ fn pin_refused() -> Error {
     SavedPromptError::new(403, SavedPromptErrorCode::AgentPromptPinRefused, message).into()
 }
 
-/// The workflows that reference `prompt_id`, as list rows carry them: every agent block whose prompt is `{kind: "saved", promptId}` (a
-/// disabled block too: it is still part of the definition), each workflow once, in the store's order, from the workflow store's
-/// reference index (Task 10's rule, `saved_prompt_id_of_node`). A referenced prompt is live workflow code (unified MCP design 2026-10-15
-/// §4.1): the list rows carry it as `usedByWorkflows`, and an agent's edit of it is a `workflows` approval card naming them (the agent
-/// tools read the index themselves, and fail closed when it cannot tell; a list row only names what it knows).
-fn saved_prompt_workflow_uses(index: &WorkflowReferenceIndex, prompt_id: &str, workspaces_dir: Option<&str>) -> Vec<SavedPromptWorkflowUse> {
-    let uses = index.prompt_uses(prompt_id).workflows;
+/// The workflows whose agent blocks use a prompt (disabled blocks too), each once, in the store's order, as list rows name them
+/// (`usedByWorkflows`). An agent's edit of a used prompt needs a `workflows` approval card; the agent tools read the index themselves and
+/// fail closed when it cannot tell.
+fn saved_prompt_workflow_uses(uses: Vec<WorkflowReferenceUse>, workspaces_dir: Option<&str>) -> Vec<SavedPromptWorkflowUse> {
     let named = uses.into_iter().map(|used| SavedPromptWorkflowUse {
         workspace: workflow_workspace(&used.reference.project, workspaces_dir).filter(|workspace| !workspace.is_empty()),
         workflow_id: used.reference.workflow_id,
@@ -684,9 +703,10 @@ fn list_row(mut prompt: SavedPrompt, uses: &UsesLookup) -> SavedPrompt {
     prompt.used_by_workflows = None;
     prompt.uses_unknown = None;
     if let Some(index) = &uses.index {
-        let workflows = saved_prompt_workflow_uses(index, &prompt.id, uses.workspaces_dir.as_deref());
+        let answer = index.prompt_uses(&prompt.id);
+        let workflows = saved_prompt_workflow_uses(answer.workflows, uses.workspaces_dir.as_deref());
         prompt.used_by_workflows = (!workflows.is_empty()).then_some(workflows);
-        prompt.uses_unknown = index.prompt_uses(&prompt.id).unknown_reason.is_some().then_some(true);
+        prompt.uses_unknown = answer.unknown_reason.is_some().then_some(true);
     }
     prompt
 }
@@ -763,12 +783,7 @@ fn invalid_project(message: impl Into<String>) -> Error {
 }
 
 fn not_found(id: &str) -> Error {
-    SavedPromptError::new(404, SavedPromptErrorCode::SavedPromptNotFound, format!("No saved prompt with id {}.", excerpt(id, 200))).into()
-}
-
-/// A user-supplied string quoted in an error message, bounded.
-fn excerpt(value: &str, max: usize) -> String {
-    if str16::len(value) > max { format!("{}…", str16::slice(value, 0, max as i64)) } else { value.to_owned() }
+    SavedPromptError::new(404, SavedPromptErrorCode::SavedPromptNotFound, format!("No saved prompt with id {}.", str16::excerpt(id, 200))).into()
 }
 
 /// The request body as a field bag. Every field is checked at runtime: it is JSON off the wire.
@@ -824,7 +839,7 @@ fn normalize_tags(value: &Value) -> Result<Vec<String>> {
             continue;
         }
         if str16::len(tag) > SAVED_PROMPT_TAG_MAX {
-            return Err(invalid(format!("Each tag must be at most {SAVED_PROMPT_TAG_MAX} characters: \"{}\".", excerpt(tag, 40))));
+            return Err(invalid(format!("Each tag must be at most {SAVED_PROMPT_TAG_MAX} characters: \"{}\".", str16::excerpt(tag, 40))));
         }
         if seen.insert(tag.to_lowercase()) {
             tags.push(tag.to_owned());
@@ -854,12 +869,6 @@ fn same_content(a: &SavedPrompt, b: &SavedPrompt) -> bool {
 /// The prompt's repository, unless it has none: `null`, absent or "".
 fn bound_to(prompt: &SavedPrompt) -> Option<&str> {
     prompt.repo_key.as_ref().and_then(Option::as_deref).filter(|key| !key.is_empty())
-}
-
-/// `path` is `root` or below it.
-fn is_inside(root: &str, path: &str) -> bool {
-    let rel = relative(root, path);
-    rel.is_empty() || !(rel == ".." || rel.starts_with("../") || is_absolute(&rel))
 }
 
 /// The right rail's library routes, `/api/saved-prompts` (channel "saved-prompts"). Both transports, like /api/todos (no secret is

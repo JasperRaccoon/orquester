@@ -132,6 +132,8 @@ pub struct SpeechEngine {
     key: RefCell<Option<String>>,
     loading: RefCell<Option<Promise<rt::Result<()>>>>,
     loader: RefCell<Option<AbortController>>,
+    /// How many wait for the load: it goes on until the last of them leaves.
+    waiting: Cell<usize>,
     idle: RefCell<Option<Timer>>,
     active: Cell<Option<u64>>,
     next_recording: Cell<u64>,
@@ -147,6 +149,7 @@ impl SpeechEngine {
             key: RefCell::default(),
             loading: RefCell::default(),
             loader: RefCell::default(),
+            waiting: Cell::new(0),
             idle: RefCell::default(),
             active: Cell::new(None),
             next_recording: Cell::new(0),
@@ -165,6 +168,12 @@ impl SpeechEngine {
         if let Some(worker) = worker {
             worker.stop();
         }
+    }
+
+    /// The load in progress, when it was aborted and has not settled yet.
+    fn dying(&self) -> Option<Promise<rt::Result<()>>> {
+        let aborted = self.loader.borrow().as_ref().is_some_and(|loader| loader.signal().aborted());
+        self.loading.borrow().clone().filter(|_| aborted)
     }
 
     fn unload_later(self: &Rc<Self>) {
@@ -210,6 +219,23 @@ impl SpeechEngine {
         Ok(())
     }
 
+    async fn wait(self: &Rc<Self>, loading: Promise<rt::Result<()>>, signal: &AbortSignal) -> rt::Result<()> {
+        self.waiting.set(self.waiting.get() + 1);
+        let engine = self.clone();
+        let leave = signal.on_abort(move |_| {
+            engine.waiting.set(engine.waiting.get() - 1);
+            if engine.waiting.get() == 0 {
+                engine.shutdown();
+            }
+        });
+        let loaded = loading.await;
+        if !signal.aborted() {
+            signal.off(leave);
+            self.waiting.set(self.waiting.get() - 1);
+        }
+        loaded
+    }
+
     /// Loads the model into a warm worker, downloading its files when `download`. [`SpeechBusy`] while a recording, or a load of
     /// another model, holds the engine. An idle worker is unloaded after five minutes.
     pub async fn prepare(
@@ -232,6 +258,10 @@ impl SpeechEngine {
         signal: &AbortSignal,
         progress: SpeechProgress,
     ) -> rt::Result<()> {
+        // A load that its last waiter left is still ending: the next one starts after it.
+        while let Some(dying) = self.dying() {
+            let _ = dying.await;
+        }
         signal.throw_if_aborted()?;
         let key = format!("{model}:{cpu_only}");
         if self.active.get().is_some() && self.active.get() != owner {
@@ -242,7 +272,7 @@ impl SpeechEngine {
             if self.key.borrow().as_ref() != Some(&key) || download {
                 return Err(SpeechBusy.into());
             }
-            return loading.await;
+            return self.wait(loading, signal).await;
         }
         let warm = self.worker.borrow().as_ref().is_some_and(|worker| !worker.stopped.get());
         if warm && self.key.borrow().as_ref() == Some(&key) {
@@ -256,16 +286,17 @@ impl SpeechEngine {
         let loader = AbortController::new();
         *self.loader.borrow_mut() = Some(loader.clone());
         let engine = self.clone();
-        let cancel = signal.on_abort(move |_| engine.shutdown());
-        let loading = rt::spawn(self.clone().load(model, cpu_only, download, loader.signal(), progress));
-        *self.loading.borrow_mut() = Some(loading.clone());
-        let loaded = loading.await;
+        let loading = rt::spawn(async move {
+            let loaded = engine.clone().load(model, cpu_only, download, loader.signal(), progress).await;
+            *engine.loader.borrow_mut() = None;
+            *engine.loading.borrow_mut() = None;
+            loaded
+        });
+        *self.loading.borrow_mut() = Some(loading.clone()).filter(|loading| !loading.is_settled());
+        let loaded = self.wait(loading, signal).await;
         if loaded.is_ok() && self.active.get().is_none() {
             self.unload_later();
         }
-        signal.off(cancel);
-        *self.loader.borrow_mut() = None;
-        *self.loading.borrow_mut() = None;
         loaded
     }
 
@@ -273,7 +304,7 @@ impl SpeechEngine {
     /// a CPU one, with the whole utterance replayed.
     pub async fn start(self: &Rc<Self>, options: SpeechOptions, signal: &AbortSignal) -> rt::Result<Rc<dyn SpeechRecording>> {
         let key = format!("{}:{}", options.model, options.cpu_only);
-        if self.active.get().is_some() || (self.loading.borrow().is_some() && self.key.borrow().as_ref() != Some(&key)) {
+        if self.active.get().is_some() || (self.loading.borrow().is_some() && self.dying().is_none() && self.key.borrow().as_ref() != Some(&key)) {
             return Err(SpeechBusy.into());
         }
         signal.throw_if_aborted()?;
@@ -283,7 +314,10 @@ impl SpeechEngine {
         self.clear_idle();
         let engine = self.clone();
         let cancel = signal.on_abort(move |_| {
-            engine.shutdown();
+            // A load others may wait for too is stopped by the last of them.
+            if engine.loading.borrow().is_none() {
+                engine.shutdown();
+            }
             engine.active.set(None);
         });
         let recording = Recording { engine: self.clone(), options: options.clone(), signal: signal.clone(), owner, cancel, replay: RefCell::default() };
@@ -371,3 +405,7 @@ impl SpeechSessions for SpeechEngine {
         SpeechEngine::start(&self, options, &signal).await
     }
 }
+
+#[cfg(test)]
+#[path = "engine_test.rs"]
+mod engine_test;

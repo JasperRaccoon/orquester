@@ -36,7 +36,6 @@ function userRow(id: string, text: string, revertTurnCount?: number, attachments
     id,
     createdAt: message.createdAt,
     message,
-    durationStart: message.createdAt,
     showAssistantMeta: false,
     ...(revertTurnCount === undefined ? {} : { revertTurnCount })
   };

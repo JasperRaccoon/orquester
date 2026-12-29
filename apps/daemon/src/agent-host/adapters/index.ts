@@ -1,8 +1,8 @@
 /**
- * Agent host — the adapter registry (spec §3.2, §4.1).
+ * Agent host — the adapter registry.
  *
  * Static `id → AdapterFactory`. Every import is **static, at module load**:
- * §8 forbids a lazy dynamic `import()` anywhere under the host, because a
+ * never a lazy dynamic `import()` anywhere under the host, because a
  * surviving host must never load changed source after a deploy.
  */
 
@@ -29,12 +29,10 @@ const ADAPTER_FACTORIES: Readonly<Record<AgentAdapterId, AdapterFactory>> = {
 };
 
 /**
- * The §3.2 PENDING snapshot per adapter, as a **module-level function** rather
+ * The PENDING snapshot per adapter, as a **module-level function** rather
  * than a method: the snapshot registry seeds itself at construction, which is
  * before any adapter has been acquired (adapters are built inside the host's
- * `ready` promise, the registry is built before it). Same shape the adapter's
- * own `pendingSnapshot()` returns — the two spellings share one implementation
- * so they cannot drift.
+ * `ready` promise, the registry is built before it).
  *
  * *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73` —
  * `initialSnapshot(settings)` is likewise an input to the provider's
@@ -61,7 +59,7 @@ export const ADAPTER_IDS: readonly AgentAdapterId[] = [
 
 /**
  * Per-adapter snapshot ceilings, for the probes the default auth window is too
- * short for (E9). Data, not a branch at the call site: an adapter that needs a
+ * short for. Data, not a branch at the call site: an adapter that needs a
  * longer leash says so here and the registry reads it.
  *
  * OpenCode starts a per-project server. Antigravity's explicit catalog

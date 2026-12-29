@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/plugins/ts-rust/preload.test.ts
 //!
-//! The engine preload (spec §3.2, §9), run for real: child Node processes with NODE_OPTIONS=--require <preload> against a fake appdir and
+//! The engine preload, run for real: child Node processes with NODE_OPTIONS=--require <preload> against a fake appdir and
 //! workspaces root, shell-script stand-ins for tsc-rs and tsrs, and fake `typescript` packages whose `tsc` prints "real tsc". Most tests run
 //! tsc-rs (the preload's default engine when the daemon names none); the "engine choice" ones cover tsrs. Each test has its own appdir.
 use super::*;

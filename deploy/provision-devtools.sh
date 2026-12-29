@@ -4,8 +4,8 @@
 #     [sudo] bash deploy/provision-devtools.sh
 #
 # remote-provision.sh runs this during first-time provisioning.
-# Re-run it to catch up an EXISTING VPS. It does NOT restart the daemon — it prints the
-# daemon-reload/restart reminder so you activate the loosened unit deliberately.
+# Re-run it to catch up an EXISTING VPS. It does NOT restart the daemon, which sees newly installed
+# tools (bsdtar) only after one — it prints a restart reminder.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -16,7 +16,11 @@
  * When only `vphone-launchpad-cli` is installed, every command runs as `vphone-launchpad-cli exec …`.
  */
 
+import { StringDecoder } from "node:string_decoder";
+
+import { headChars } from "@orquester/api";
 import { isVphoneSource } from "@orquester/config";
+import { asRecord } from "@orquester/config/json";
 
 import { DeviceError } from "../../errors.ts";
 import type { DeviceCommandResult } from "../../host.ts";
@@ -60,13 +64,18 @@ export function runInBox(link: VphoneBoxLink, command: string, args: readonly st
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let size = 0;
-    const lines = options.onLine ? lineSplitter(options.onLine) : null;
-    const collect = (into: Buffer[]) => (chunk: Buffer) => {
-      if (size < OUTPUT_LIMIT) {
-        into.push(chunk);
-        size += chunk.length;
-      }
-      lines?.push(chunk);
+    const { onLine } = options;
+    const splitters: ReturnType<typeof lineSplitter>[] = [];
+    const collect = (into: Buffer[]) => {
+      const lines = onLine ? lineSplitter(onLine) : null;
+      if (lines) splitters.push(lines);
+      return (chunk: Buffer) => {
+        if (size < OUTPUT_LIMIT) {
+          into.push(chunk);
+          size += chunk.length;
+        }
+        lines?.push(chunk);
+      };
     };
     child.stdout.on("data", collect(out));
     child.stderr.on("data", collect(err));
@@ -76,7 +85,7 @@ export function runInBox(link: VphoneBoxLink, command: string, args: readonly st
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
-      lines?.flush();
+      for (const lines of splitters) lines.flush();
       if (error) reject(error);
       else resolve({ exitCode, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
     };
@@ -94,12 +103,13 @@ export function runInBox(link: VphoneBoxLink, command: string, args: readonly st
   });
 }
 
-/** Feed byte chunks, get whole lines (without `\r`). */
+/** Feed one stream's byte chunks, get whole lines (without `\r`). */
 export function lineSplitter(onLine: (line: string) => void): { push(chunk: Buffer): void; flush(): void } {
+  const decoder = new StringDecoder("utf8");
   let pending = "";
   return {
     push(chunk) {
-      pending += chunk.toString("utf8");
+      pending += decoder.write(chunk);
       let at: number;
       while ((at = pending.search(/\r?\n|\r/)) !== -1) {
         const line = pending.slice(0, at);
@@ -112,6 +122,7 @@ export function lineSplitter(onLine: (line: string) => void): { push(chunk: Buff
       }
     },
     flush() {
+      pending += decoder.end();
       if (pending.trim()) onLine(pending);
       pending = "";
     }
@@ -133,7 +144,6 @@ export interface VphoneTemplate {
   stale: boolean;
 }
 
-const rec = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 const text = (value: unknown): string | null => (typeof value === "string" && value.length > 0 ? value : null);
 
 /** The JSON document in a command's stdout (the last line that parses, if progress preceded it). */
@@ -156,28 +166,28 @@ export function parseJsonOutput(stdout: string): unknown {
 }
 
 export function parseMachine(value: unknown): VphoneMachine | null {
-  const record = rec(value);
+  const record = asRecord(value);
   const name = text(record?.name);
   if (!record || !name) return null;
-  const ios = rec(rec(record.restoreInfo)?.ios);
+  const ios = asRecord(asRecord(record.restoreInfo)?.ios);
   return { name, iosVersion: text(ios?.version), template: text(record.template), udid: text(record.udid) };
 }
 
 export function parseMachineList(stdout: string): VphoneMachine[] {
   const parsed = parseJsonOutput(stdout);
-  const list = Array.isArray(parsed) ? parsed : Array.isArray(rec(parsed)?.machines) ? (rec(parsed)!.machines as unknown[]) : [];
+  const list = Array.isArray(parsed) ? parsed : Array.isArray(asRecord(parsed)?.machines) ? (asRecord(parsed)!.machines as unknown[]) : [];
   return list.map(parseMachine).filter((machine): machine is VphoneMachine => machine !== null);
 }
 
 export function parseTemplateList(stdout: string): VphoneTemplate[] {
   const parsed = parseJsonOutput(stdout);
-  const list = Array.isArray(parsed) ? parsed : Array.isArray(rec(parsed)?.templates) ? (rec(parsed)!.templates as unknown[]) : [];
+  const list = Array.isArray(parsed) ? parsed : Array.isArray(asRecord(parsed)?.templates) ? (asRecord(parsed)!.templates as unknown[]) : [];
   const out: VphoneTemplate[] = [];
   for (const entry of list) {
-    const record = rec(entry);
+    const record = asRecord(entry);
     const id = text(record?.id);
     if (!record || !id) continue;
-    out.push({ id, summary: text(rec(record.key)?.summary) ?? id, stale: record.stale === true });
+    out.push({ id, summary: text(asRecord(record.key)?.summary) ?? id, stale: record.stale === true });
   }
   return out;
 }
@@ -295,7 +305,8 @@ export function lastLine(result: DeviceCommandResult): string {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-  return lines[lines.length - 1]?.slice(0, 300) ?? `exit ${result.exitCode}`;
+  const last = lines[lines.length - 1];
+  return last === undefined ? `exit ${result.exitCode}` : headChars(last, 300);
 }
 
 /** A lease's machine: `orq-<leaseId>` (letters, digits and dashes). */

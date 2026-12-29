@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapter.ts
 //!
-//! Agent host: the adapter interface (spec §4.1).
+//! Agent host: the adapter interface.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Services/ProviderAdapter.ts` (`ProviderAdapterShape`).
 //!
@@ -18,7 +18,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use orq_config_3::config_pkg::IdleCompactionMode;
 use rt::abort::AbortSignal;
-use rt::console::{Logged, inspect, inspect_fields};
+use rt::console::{Logged, Logger, inspect, inspect_fields};
 use rt::date::Date;
 use rt::{Env, Error, ErrorClass, LocalBoxFuture, Promise, Result, str16};
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,7 @@ pub struct StartSessionInput {
     pub thread_id: String,
     pub cwd: String,
     /// The PROJECT ROOT the daemon validated (the `<workspacesDir>/<ws>/<project>` dir the tab belongs to), never a subdirectory.
-    /// Any per-project pooling keys on **this**, not on `cwd`: OpenCode runs one `opencode serve` per project (§3.2), and a thread
+    /// Any per-project pooling keys on **this**, not on `cwd`: OpenCode runs one `opencode serve` per project, and a thread
     /// opened on a subdirectory would otherwise spawn a second server for the same checkout. `None`: fall back to `cwd`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_path: Option<String>,
@@ -46,13 +46,13 @@ pub struct StartSessionInput {
     /// `None`: the project's global server.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_pool: Option<HostThreadServerPool>,
-    /// The Agent Profile this thread launches with (spec 2026-10-18), from its `launch.json`. Present on EVERY start of a profile
+    /// The Agent Profile this thread launches with, from its `launch.json`. Present on EVERY start of a profile
     /// thread: create, resume, a crash restart, a host restart's rehydrate, an identity switch's restart and a fork's child. `None`:
     /// Global. An adapter that supports profiles reads its section with `load_profile_manifest` (`adapters/profile_manifest.rs`),
     /// which fails when the prepared directory cannot be launched from: the start must then FAIL, never fall back to Global.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<HostThreadProfile>,
-    /// boxes: the project lives in a box (spec 2026-10-19 §8.5), on EVERY start: the CLI runs there, prepared by
+    /// boxes: the project lives in a box, on EVERY start: the CLI runs there, prepared by
     /// `AdapterContext.boxes`' `launch`. `None`: this machine. An adapter must never start a box thread's CLI here instead.
     #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
     pub box_: Option<HostThreadBox>,
@@ -72,17 +72,17 @@ pub struct StartSessionInput {
     /// Opening for rewind: starting a fresh conversation cannot satisfy this operation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub require_resume: Option<bool>,
-    /// The goal the host's fold holds for this thread, without its `updated_at` (goals §4.6, §5.3). An adapter seeds the goal it tracks
+    /// The goal the host's fold holds for this thread, without its `updated_at`. An adapter seeds the goal it tracks
     /// from it, so it emits `thread.goal.updated` only for a real change: a resumed provider repeating the goal the thread already shows
     /// is not one. `Some(None)`: the fold has no goal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub known_goal: Option<Option<AgentGoal>>,
-    /// `Some(true)` only when this start restarts the session for an account switch (goals §4.6, §5.3). A goal can live in the old
+    /// `Some(true)` only when this start restarts the session for an account switch. A goal can live in the old
     /// account's home (Codex's `goals_1.sqlite`), so the new session may not know it: the adapter then re-creates `known_goal` rather
     /// than reporting it cleared.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub carry_goal: Option<bool>,
-    /// The host will ask for [`AgentAdapter::read_thread`] right after this start to replay a resumed thread's history (E6). An adapter
+    /// The host will ask for [`AgentAdapter::read_thread`] right after this start to replay a resumed thread's history. An adapter
     /// whose history read is slow may begin it now and answer that call from it. Purely a hint: ignoring it is correct.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prefetch_history: Option<bool>,
@@ -116,18 +116,19 @@ impl StartSessionInput {
 #[serde(rename_all = "camelCase")]
 pub struct SendTurnInput {
     pub thread_id: String,
-    /// One flat string, already trimmed and bounds-checked by the host (§4.1), except a message-mode answer's echo (§6.2), which the
+    /// One flat string, already trimmed and bounds-checked by the host, except a message-mode answer's echo, which the
     /// host builds itself from the questions and answers and does not bound.
     pub input: String,
     /// References only, resolved by the host against the thread's attachments dir, each carrying the `size_bytes` the host STAT'd (never
     /// the size the client declared). The adapter hands its provider what it ingests natively and names every other file in an
-    /// `Attached files:` block after the text (`adapters/attachment_lines.rs`, §4.1).
+    /// `Attached files:` block after the text (`adapters/attachment_lines.rs`).
     pub attachments: Vec<AttachmentRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
     pub interaction_mode: InteractionMode,
-    /// §3.3 recovery. A `continuation` turn with no `input` and no attachments against an adapter that does not declare
-    /// `promptless_turn_continuation` is a validation error, not a silently empty turn: the host checks that before calling.
+    /// The host resumes a turn an earlier run left unfinished, without new user input. A `continuation` turn with no `input` and
+    /// no attachments against an adapter that does not declare `promptless_turn_continuation` is a validation error, not a silently
+    /// empty turn: the host checks that before calling.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continuation: Option<bool>,
 }
@@ -138,12 +139,12 @@ pub struct SendTurnInput {
 pub struct SendTurnResult {
     /// The provider's own turn id, stringified. Never host-minted.
     pub turn_id: String,
-    /// Persisted to `meta.json` every time (§4.1 "Cursor per turn").
+    /// Persisted to `meta.json` every time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_cursor: Option<Value>,
 }
 
-/// A `/goal …` the HOST parsed (goals §4.6, §5.1), only ever handed to an adapter whose `capabilities.goals.command` is `host` (Codex).
+/// A `/goal …` the HOST parsed, only ever handed to an adapter whose `capabilities.goals.command` is `host` (Codex).
 /// Any other adapter receives `/goal …` as an ordinary turn, which its CLI parses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -167,13 +168,6 @@ impl HostGoalCommand {
             Self::Clear => "clear",
         }
     }
-    /// `command.objective`, for `set` and `edit`.
-    pub fn objective(&self) -> Option<&str> {
-        match self {
-            Self::Set { objective } | Self::Edit { objective } => Some(objective),
-            _ => None,
-        }
-    }
 }
 
 /// [`AgentAdapter::goal_command`]'s answer.
@@ -188,7 +182,7 @@ pub struct GoalCommandResult {
     pub not_paused: bool,
 }
 
-/// What the host hands a `/goal …` besides the command itself (goals §4.6).
+/// What the host hands a `/goal …` besides the command itself.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalCommandOptions {
@@ -198,16 +192,16 @@ pub struct GoalCommandOptions {
     /// failing to apply it is logged and never fails the command. `None`: nothing changes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
-    /// Goals §5.7, `resume` only, the host's own resume of a goal it held for a deploy: set the goal going again only if the PROVIDER
+    /// `resume` only, the host's own resume of a goal it held for a deploy: set the goal going again only if the PROVIDER
     /// holds it `paused` as it answers. The host's fold can trail the provider, so the host cannot decide this itself; any other goal is
     /// left as it is and answered [`GoalCommandResult::not_paused`].
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub only_if_paused: bool,
 }
 
-/// The cut a rewind makes, by turn id (§5.5). `first_removed_turn_id` is the first turn that goes; `dropped_turn_ids` are every turn from
-/// it onwards and `retained_turn_ids` every started turn before it, both in start order. Ids are the fold's, the provider's own turn ids
-/// (§5.1), so an adapter can look them up in its own turn list.
+/// The cut a rewind makes, by turn id. `first_removed_turn_id` is the first turn that goes; `dropped_turn_ids` are every turn from
+/// it onwards and `retained_turn_ids` every started turn before it, both in start order. Ids are the fold's, the provider's own turn ids,
+/// so an adapter can look them up in its own turn list.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RollbackTarget {
@@ -216,7 +210,7 @@ pub struct RollbackTarget {
     pub retained_turn_ids: Vec<String>,
 }
 
-/// Thread lineage (spec 2026-10-14 §6): which turns of the SOURCE thread a fork keeps, in the source fold's turn ids, as for a
+/// Thread lineage: which turns of the SOURCE thread a fork keeps, in the source fold's turn ids, as for a
 /// [`RollbackTarget`]. `retained_turn_ids` is never empty (a fork that keeps nothing is a fresh thread, and the host never asks for one);
 /// `first_removed_turn_id` is the first started turn after them, or `None` when the fork keeps the whole conversation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -315,7 +309,7 @@ pub struct RecycleIdleServersResult {
 /// [`AgentAdapter::refresh_snapshot`]'s input.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RefreshSnapshotInput {
-    /// Scopes the per-directory overlay of §4.6.4.
+    /// Scopes the per-directory overlay.
     pub cwd: Option<String>,
     /// The account the snapshot should describe. Without it the probe runs under the HOST's identity, so `auth`, the subscription label
     /// and the usage windows report the daemon user's own login rather than the identity a thread runs under.
@@ -331,7 +325,7 @@ pub fn approval_feedback_text(feedback: Option<&str>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    Some(if str16::len(trimmed) > APPROVAL_FEEDBACK_MAX_CHARS { str16::slice(trimmed, 0, APPROVAL_FEEDBACK_MAX_CHARS as i64).to_string() } else { trimmed.to_owned() })
+    Some(trimmed[..str16::byte_index(trimmed, APPROVAL_FEEDBACK_MAX_CHARS)].to_owned())
 }
 
 /// The denial a redirect hands a provider that takes one: the agent must not retry the declined action, and the user's message, steered
@@ -378,7 +372,7 @@ pub trait RuntimeEventStream {
 /// end whether or not the promise is awaited or a deadline gave up on it. An implementer keeps a `Weak` of itself and answers with
 /// `rt::spawn`.
 ///
-/// **Interface rules** (§4.1), enforced by orchestration:
+/// **Interface rules**, enforced by orchestration:
 ///
 /// - **Cursor per turn.** `send_turn`'s returned cursor is persisted every time. Claude also refreshes it on every assistant message.
 /// - **Steering.** `send_turn` while a turn is active reuses the active turn id and injects into the running loop. It is neither an error
@@ -386,21 +380,21 @@ pub trait RuntimeEventStream {
 /// - **Settle before interrupt.** Every pending approval and user-input request is resolved with `cancel` and emitted as
 ///   `request.resolved` / `user-input.resolved` **before** `interrupt_turn` or `stop_session` reaches the provider: a transport that
 ///   answers server requests inline on its read loop is blocked by an open prompt, so cancelling after the interrupt RPC deadlocks Stop
-///   exactly when a card is open (§3.1).
+///   exactly when a card is open.
 /// - **Interrupt has two scopes.** With a `turn_id` it carries the turn the user pressed Stop on and is a no-op when that turn is no longer
 ///   the active one, so a Stop that races a settling turn cannot kill the next one. **Without** one it is session-scoped and is valid with
-///   no turn running (§6.2): it is the only way to stop background work, and it stops ALL of it (every live subagent, background shell and
+///   no turn running: it is the only way to stop background work, and it stops ALL of it (every live subagent, background shell and
 ///   watch loop), closing each with `task.completed {status:"stopped"}` so the roster and the liveness registry clear. Returning early
 ///   there leaves the client's "Stopping…" latch set forever.
 /// - **Lazy recovery.** `send_turn` on a thread with no live session starts one from the persisted cursor first.
 /// - **Two-phase rollback.** The checkpoint service's `assert_rollback_supported` runs after the revert's turn-count validation and **before anything on disk, in the
-///   ref store or in the provider is touched** (§5.5 step 2).
+///   ref store or in the provider is touched**.
 /// - **A running state never outlives its process.** Before `session.exited` is emitted the adapter settles the in-flight turn
 ///   (`interrupted` when the stream simply ended, `failed` with the first captured failure when it ended in error), closes every live task
-///   with `task.completed {status: "stopped"}`, and fails every request still parked on that transport (§3.1).
-/// - **Every step that waits on a child has a deadline** (§3.1, `support/deadline.rs`); an expired one kills the child rather than leaving
+///   with `task.completed {status: "stopped"}`, and fails every request still parked on that transport.
+/// - **Every step that waits on a child has a deadline** (`support/deadline.rs`); an expired one kills the child rather than leaving
 ///   the thread `starting` forever.
-/// - **An unknown frame is surfaced, never dropped by a catch-all** (§10): the fallback emits `runtime.warning`, which never ends an active
+/// - **An unknown frame is surfaced, never dropped by a catch-all**: the fallback emits `runtime.warning`, which never ends an active
 ///   turn.
 pub trait AgentAdapter {
     fn id(&self) -> AgentAdapterId;
@@ -450,7 +444,7 @@ pub trait AgentAdapter {
     fn session_catalog(&self, _thread_id: &str) -> Promise<Result<Option<SessionCatalog>>> {
         absent("sessionCatalog")
     }
-    /// Optional, present exactly when `capabilities.goals.command` is `host`: run a host-parsed `/goal …` (goals §4.6, §5.1). The goal itself
+    /// Optional, present exactly when `capabilities.goals.command` is `host`: run a host-parsed `/goal …`. The goal itself
     /// moves only through this adapter's `thread.goal.updated` events, never through the result; a provider error fails with the provider's
     /// message.
     fn goal_command(&self, _thread_id: &str, _command: HostGoalCommand, _options: GoalCommandOptions) -> Promise<Result<GoalCommandResult>> {
@@ -458,7 +452,7 @@ pub trait AgentAdapter {
     }
     fn read_thread(&self, thread_id: &str) -> Promise<Result<ThreadSnapshot>>;
 
-    /// Optional. Project a [`ThreadSnapshot`], the provider's OWN transcript, into the §4.2 event union, so a resumed thread has a timeline:
+    /// Optional. Project a [`ThreadSnapshot`], the provider's OWN transcript, into the event union, so a resumed thread has a timeline:
     /// a resume replays nothing onto the message stream. The turns' items are opaque by contract, so only the adapter can project them. The
     /// host calls this once, at session start, for a thread that resumes from a cursor and has no items of its own.
     ///
@@ -473,17 +467,17 @@ pub trait AgentAdapter {
     fn project_history(&self, _snapshot: &ThreadSnapshot) -> Result<Vec<RuntimeEvent>> {
         Err(absent_error("projectHistory"))
     }
-    /// §5.5 step 3: drop the last `num_turns` turns of the provider's conversation.
+    /// Drop the last `num_turns` turns of the provider's conversation.
     ///
     /// `target` names the same cut by turn ID. An adapter that can resolve ids MUST prefer them: `num_turns` is counted over the host's fold,
     /// and a provider whose own turn list is longer or shorter would land a count-based cut on the wrong turn without refusing. An id it
-    /// cannot resolve is a refusal, never a guess. `target` is absent only from a caller that predates it.
+    /// cannot resolve is a refusal, never a guess.
     ///
     /// Answers the replacement session when the provider forked, so its cursor survives an immediate restart. An in-place rewind needs no
     /// further read: the host already holds the retained history.
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>>;
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>>;
 
-    /// Optional. Thread lineage (spec 2026-10-14 §6): copy a thread's provider conversation, through `input.cut`, into a NEW provider
+    /// Optional. Thread lineage: copy a thread's provider conversation, through `input.cut`, into a NEW provider
     /// conversation and answer the resume cursor the child thread starts from.
     ///
     /// Never moves the source: its session, cursor and binding stay as they are, and a source mid-turn is fine as long as the cut keeps only
@@ -504,8 +498,8 @@ pub trait AgentAdapter {
     }
     /// Whether the thread's live session asks for a fresh provider process, resuming the same conversation: the host then restarts it on the
     /// send path exactly as for a launch change, cursor carried, and only at an idle point; a busy send goes into the live session and the
-    /// next idle one asks again. Claude: a per-task Stop reached a subagent, whose resume the live CLI refuses until it restarts (spec
-    /// 2026-11-14 §2).
+    /// next idle one asks again. Claude: a per-task Stop reached a
+    /// subagent, whose resume the live CLI refuses until it restarts.
     fn wants_session_restart(&self, _thread_id: &str) -> bool {
         false
     }
@@ -522,7 +516,7 @@ pub trait AgentAdapter {
     fn sweep_ended_session(&self, _thread_id: &str) -> Promise<Result<()>> {
         absent("sweepEndedSession")
     }
-    /// Optional, OpenCode only (agent profile §4.8, `POST /opencode/recycle-idle`): restart the long-lived provider servers so the next turn
+    /// Optional, OpenCode only (`POST /opencode/recycle-idle`): restart the long-lived provider servers so the next turn
     /// reads config the agent profile just wrote. A server with nothing running is stopped now, one with work running when it next goes idle;
     /// running turns are never disturbed and no thread's session binding or cursor moves. `pool_key` narrows it to the servers started for
     /// that key ([`StartSessionInput::server_pool`]); `None`: every server.
@@ -536,17 +530,10 @@ pub trait AgentAdapter {
     fn stop_all(&self) -> Promise<Result<()>>;
 
     /// Driver-level probe. Probes never initiate authentication. The background refresh that keeps `installed`/`version`/`auth` current must
-    /// never open a provider session (§6.3).
+    /// never open a provider session.
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>>;
-    /// The PENDING snapshot (§3.2): what this provider looks like before anything has been probed in this host process. **Free of I/O**. It is
-    /// never `status: "error"` (that would raise the client's "sign in again" toast for a provider nobody has looked at), and it carries the
-    /// best model catalog the adapter can name without probing: a snapshot with no model is still unlaunchable (`adapters/pending.rs`).
-    ///
-    /// The registry never calls this on an adapter instance (it has none at construction time); it reads the same module-level function
-    /// through `ADAPTER_PENDING_SNAPSHOTS`.
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot;
 
-    /// MCP Apps (spec 2026-10-14 §3): what an app a tool call produced may ask of its own MCP server, run through the thread's LIVE provider
+    /// MCP Apps: what an app a tool call produced may ask of its own MCP server, run through the thread's LIVE provider
     /// session, whose MCP client owns the connection and its credentials, so no server process is ever duplicated. Present only on an adapter
     /// whose provider exposes an MCP Apps UI resource and a way to reach the server (Codex, Grok); the host checks which app and which server
     /// before calling.
@@ -575,25 +562,13 @@ pub struct AdapterMcpTool {
 /// What [`AdapterMcpApps`] fails with when the thread has no live session: an app view never starts one (a provider session is the user's to
 /// start).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct McpAppSessionUnavailableError {
-    pub message: String,
-}
-impl McpAppSessionUnavailableError {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into() }
-    }
-}
-impl Default for McpAppSessionUnavailableError {
-    fn default() -> Self {
-        Self::new("The agent's session is not running. Send a message to start it, then try again.")
-    }
-}
+pub struct McpAppSessionUnavailableError;
 impl ErrorClass for McpAppSessionUnavailableError {
     fn name(&self) -> Cow<'static, str> {
         "McpAppSessionUnavailableError".into()
     }
     fn message(&self) -> String {
-        self.message.clone()
+        "The agent's session is not running. Send a message to start it, then try again.".to_owned()
     }
 }
 
@@ -679,17 +654,28 @@ pub trait AdapterLogger {
     fn error(&self, message: &str, detail: Option<LogDetail<'_>>);
 }
 
-/// A seam, so log rotation and retention are testable against a set clock (§9).
+/// An [`AdapterLogger`] as the [`Logger`] of a leftover sweep (`support/provider_leftovers.rs`).
+pub struct LeftoversLogger(pub Rc<dyn AdapterLogger>);
+impl Logger for LeftoversLogger {
+    fn debug(&self, line: &str) {
+        self.0.debug(line, None);
+    }
+    fn warn(&self, line: &str) {
+        self.0.warn(line, None);
+    }
+}
+
+/// A seam, so log rotation and retention are testable against a set clock.
 pub trait Clock {
     fn now(&self) -> Date;
     /// ISO-8601, the only stamp format that reaches an event.
     fn now_iso(&self) -> String;
 }
 
-/// A seam, so an event log is byte-stable in a test (§9).
+/// A seam, so an event log is byte-stable in a test.
 pub trait IdGen {
     fn event_id(&self) -> String;
-    /// Message ids are minted by the host, never by the provider (§5.1).
+    /// Message ids are minted by the host, never by the provider.
     fn message_id(&self, prefix: &str) -> String;
     fn uuid(&self) -> String;
 }
@@ -738,23 +724,21 @@ pub struct AdapterContext {
     pub clock: Rc<dyn Clock>,
     pub ids: Rc<dyn IdGen>,
     /// Resolve an [`AttachmentRef`] id to an absolute host path inside the thread's `attachments/` dir. Rejects an id that does not belong to
-    /// this thread: an id names its owning thread by construction (§5.1).
+    /// this thread: an id names its owning thread by construction.
     pub resolve_attachment_path: ResolveAttachmentPath,
     /// The thread's attachments dir, handed to Claude as an additional directory.
     pub attachments_dir: Rc<dyn Fn(&str) -> String>,
-    /// Store bytes the ADAPTER produced as one of the thread's attachments (an MCP App's snapshot, spec 2026-10-14 §3; Codex's own generated
-    /// image, design 2026-11-10 §9.4) and answer its id. `None`: nothing is captured.
+    /// Store bytes the ADAPTER produced as one of the thread's attachments (an MCP App's snapshot; Codex's own generated
+    /// image) and answer its id. `None`: nothing is captured.
     pub store_attachment: Option<StoreAttachment>,
     /// Append one untranslated provider frame to `raw.ndjson`. Best-effort and never blocking; transient delta frames are dropped by the
-    /// writer (§3.1).
+    /// writer.
     pub log_raw_frame: Rc<dyn Fn(&str, &Value)>,
     /// Build the complete child environment (`support/env.rs`). Never a copy of the process's own.
     pub build_env: BuildEnv,
     /// Absolute path of the registry-resolved binary for a chat `ref_id`. Must be a real executable, not a shim or a bare name: the Claude SDK
-    /// spawns the path directly, without a shell and without PATH resolution (§10).
+    /// spawns the path directly, without a shell and without PATH resolution.
     pub resolve_bin: ResolveBin,
-    /// The session PATH, wider than the daemon's own.
-    pub session_path: Rc<dyn Fn() -> String>,
     /// `<appdir>/tmp`: `/tmp` is unavailable under `ProtectSystem=strict`.
     pub tmp_dir: Rc<dyn Fn() -> String>,
     /// The thread's `leftover-work.json`: where an adapter whose provider leaves the user's work running past its own exit remembers each
@@ -763,11 +747,11 @@ pub struct AdapterContext {
     pub leftover_work_path: Option<Rc<dyn Fn(&str) -> String>>,
     /// Aborted when the host is shutting down; every adapter must honour it.
     pub signal: AbortSignal,
-    /// Session tools (design `2026-10-14-agent-visuals-and-session-tools-design.md` §1): the thread-scoped `orquester` MCP server, its
-    /// instruction block and its credentials. Present only when at least one toolkit is registered: without it an adapter attaches no server,
-    /// adds no instructions and changes nothing it sends.
+    /// Session tools: the thread-scoped `orquester` MCP server, its instruction block and
+    /// its credentials. Present only when at least one toolkit is registered: without it
+    /// an adapter attaches no server, adds no instructions and changes nothing it sends.
     pub session_tools: Option<Rc<dyn SessionToolsHost>>,
-    /// boxes: agent CLIs in boxes (spec 2026-10-19 §8.5). A start whose input names `box_` launches through it; absent, such a start fails
+    /// boxes: agent CLIs in boxes. A start whose input names `box_` launches through it; absent, such a start fails
     /// (never runs here instead).
     pub boxes: Option<Rc<dyn AgentHostBoxes>>,
     /// The idle-compaction mode (`resolve_idle_compaction`) a chat on `home` runs under, read from `app.json` at each call so a change applies
@@ -794,9 +778,6 @@ impl AdapterContext {
     pub fn resolve_bin(&self, ref_id: &str) -> LocalBoxFuture<'static, Result<Option<String>>> {
         (self.resolve_bin)(ref_id)
     }
-    pub fn session_path(&self) -> String {
-        (self.session_path)()
-    }
     pub fn tmp_dir(&self) -> String {
         (self.tmp_dir)()
     }
@@ -810,6 +791,6 @@ impl SessionToolsGrantContext for AdapterContext {
     }
 }
 
-/// How the host acquires an adapter. Acquiring happens **before** the command gate opens (§3.1), so a factory may do real work (resolving a
+/// How the host acquires an adapter. Acquiring happens **before** the command gate opens, so a factory may do real work (resolving a
 /// binary, reading a manifest) but must not start a provider session.
 pub type AdapterFactory = Rc<dyn Fn(AdapterContext) -> LocalBoxFuture<'static, Result<Rc<dyn AgentAdapter>>>>;

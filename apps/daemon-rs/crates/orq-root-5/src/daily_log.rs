@@ -17,6 +17,8 @@ use std::rc::{Rc, Weak};
 
 /// A day's file is cut at this size and continued in `<day>.<n>.log`.
 const DAILY_LOG_MAX_BYTES: i64 = 64 * 1024 * 1024;
+/// A failed file is opened again this long after its last open; lines in between are dropped.
+const DAILY_LOG_REOPEN_MS: i64 = 30_000;
 
 /// A pending timer of a [`DailyLogClock`]; only the clock that made it knows what it holds.
 pub type DailyLogTimer = Rc<dyn Any>;
@@ -90,6 +92,7 @@ pub struct DailyLogStream {
     day: RefCell<String>,
     part: Cell<i64>,
     bytes: Cell<i64>,
+    opened_at: Cell<i64>,
     day_ends_at: Cell<i64>,
     timer: RefCell<Option<DailyLogTimer>>,
     closed: Cell<bool>,
@@ -111,6 +114,7 @@ impl DailyLogStream {
             day: RefCell::default(),
             part: Cell::new(0),
             bytes: Cell::new(0),
+            opened_at: Cell::new(0),
             day_ends_at: Cell::new(0),
             timer: RefCell::default(),
             closed: Cell::new(false),
@@ -136,6 +140,12 @@ impl DailyLogStream {
         let size = chunk.len() as i64;
         if now >= self.day_ends_at.get() {
             self.rollover(now, false);
+        } else if self.stream.borrow().as_ref().is_some_and(|stream| stream.destroyed()) {
+            // An error destroys the stream. Either way of a clock that jumps counts as time passed.
+            if (now - self.opened_at.get()).abs() < DAILY_LOG_REOPEN_MS {
+                return false;
+            }
+            self.open(now, false);
         } else if self.bytes.get() > 0 && self.bytes.get() + size > self.max_bytes {
             self.rollover(now, true);
         }
@@ -226,6 +236,7 @@ impl DailyLogStream {
         self.day.replace(day);
         self.part.set(part);
         self.bytes.set(bytes);
+        self.opened_at.set(now);
         self.day_ends_at.set(next_local_midnight(now));
     }
 

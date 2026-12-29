@@ -1,5 +1,5 @@
 /**
- * Which stream backend a desktop viewer uses for one connection attempt (spec 2026-11-10 R4.6):
+ * Which stream backend a desktop viewer uses for one connection attempt:
  * voxl only when the desktop streams with it and its stream is usable, this page is a secure
  * context, WebCodecs decodes H.264, and voxl has not failed to connect three times in a row; RFB
  * otherwise. A fallback from a voxl desktop carries a one-line reason for the Info dialog.

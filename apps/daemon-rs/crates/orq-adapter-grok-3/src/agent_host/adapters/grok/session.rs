@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/session.ts
 //!
-//! Grok adapter: one `grok agent stdio` child per thread (spec §3.1, §4.1, §4.5 Grok). Ported from T3 Code (MIT):
+//! Grok adapter: one `grok agent stdio` child per thread. Ported from T3 Code (MIT):
 //! `apps/server/src/provider/Layers/GrokAdapter.ts` and `apps/server/src/provider/acp/AcpSessionRuntime.ts`.
 //!
 //! The session owns the child, the ACP peer, the normaliser and the turn machinery. Everything that must not outlive the process is settled
-//! here before `session.exited` is emitted (§3.1).
+//! here before `session.exited` is emitted.
 //!
 //! **Shared state.** The session is an `Rc<GrokSession>`; each piece of its state is its own `Cell` or `RefCell`, copied out before any
 //! callback, event or `.await`: `emit`, the wake host and a settled card all re-enter it. A call that answers a [`Promise`] has done
@@ -25,12 +25,12 @@ use super::profile_launch::{GrokProfileSpawn, with_agent_options};
 use super::prompt_queue::{CliPrompt, GrokWakes, WakeHost, WakeOptions, is_parent_session_id};
 use super::questions::answers_to_xai_response;
 use indexmap::{IndexMap, IndexSet};
-use orq_adapter_grok_1::agent_host::adapters::grok::acp::errors::{ACP_ERROR_CODES, AcpRpcError, acp_failure_reason, classify_acp_error};
+use orq_adapter_grok_1::agent_host::adapters::grok::acp::errors::{ACP_ERROR_CODES, AcpErrorPayload, AcpRpcError, acp_failure_reason, classify_acp_error};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{InitializeResponse, McpServer, RequestPermissionRequest};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::{
     XAI_EXTENSION_NOTIFICATIONS, XAI_EXTENSION_REQUESTS, XaiAskUserQuestionParams,
 };
-use orq_adapter_grok_1::agent_host::adapters::grok::acp::peer::{AcpFrameDirection, AcpPeer, AcpRequestContext, AcpRequestOptions};
+use orq_adapter_grok_1::agent_host::adapters::grok::acp::peer::{AcpFrameDirection, AcpPeer, AcpRequestOptions};
 use orq_adapter_grok_1::agent_host::adapters::grok::goal::GrokSessionOpened;
 use orq_adapter_grok_1::agent_host::adapters::grok::plan::{PlanPathHost, XAI_EMPTY_PLAN_MARKDOWN, XAI_EXIT_PLAN_FEEDBACK};
 use orq_adapter_grok_1::agent_host::adapters::grok::usage::{parse_prompt_result_usage, parse_xai_usage};
@@ -40,7 +40,7 @@ use orq_adapter_grok_2::agent_host::adapters::grok::normalize::{
     ACP_RAW_SOURCE, GrokNormalizer, GrokRequestOpened, GrokRequestResolved, GrokStopNotes, GrokTurnOutcome, GrokUserInputRequested, RidingTurn,
     XAI_RAW_SOURCE,
 };
-use orq_adapter_grok_2::agent_host::adapters::grok::normalizer_state::{GrokEventStamp, GrokNormalizerDeps};
+use orq_adapter_grok_2::agent_host::adapters::grok::normalizer_state::{GrokEventStamp, GrokNormalizerDeps, text_argument};
 use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::{
     GrokSessionToolsLaunch, grok_session_mcp_servers, grok_session_meta, grok_session_tool_name,
 };
@@ -62,7 +62,7 @@ use orq_agent_host_support_2::agent_host::support::leftover_processes::{
     stop_leftover_processes,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountHome, AgentGoal, ApprovalDecision, InteractionMode, MCP_APP_CAPTURE_TIMEOUT_MS, McpAppCallToolResult, McpAppReference, ModelSelection,
+    AgentGoal, ApprovalDecision, InteractionMode, MCP_APP_CAPTURE_TIMEOUT_MS, McpAppCallToolResult, McpAppReference, ModelSelection,
     ProviderSession, ProviderSessionStatus, ProviderThreadTurnSnapshot, RuntimeErrorClass, RuntimeErrorPayload, RuntimeEvent, RuntimeEventBody,
     RuntimeEventRaw, RuntimeEventRawSource, RuntimeFailureReason, RuntimeMode, RuntimeSessionState, RuntimeWarningPayload, SessionExitedPayload,
     SessionStartedPayload, SessionStateChangedPayload, SlashCommand, TaskAgentKind, ThreadStartedPayload, ThreadTokenUsageUpdatedPayload,
@@ -72,10 +72,8 @@ use rt::{Deferred, Env, Error, LocalBoxFuture, Promise, Result, json, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
-
-/// How many settled turns `turns` remembers.
-const MAX_RECORDED_TURNS: usize = 200;
 
 /// Ids the CLI gives requests it sends ITSELF and answers on our stdout: a subagent's child session reloading its skills and workflows
 /// answered `{"id": "skills-reload", …}` four times and `"workflows-reload"` once (fixture 15's spawn; the later captures' spawns sent none).
@@ -98,7 +96,7 @@ const GROK_BOX_AUTH_TIMEOUT_MS: i64 = 90_000;
 /// inside the backstop. A CLI that ignores SIGTERM itself spends its own 2 s grace first, and the backstop can then cut the helpers' SIGKILL.
 const HOST_TEARDOWN_SWEEP_GRACE_MS: i64 = 1_000;
 
-/// `{schemaVersion: 1, sessionId}`: the only thing persisted for resume (§4.1).
+/// `{schemaVersion: 1, sessionId}`: the only thing persisted for resume.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GrokResumeCursor {
@@ -119,7 +117,6 @@ pub type PersistTaskSessions = Rc<dyn Fn(&str, Vec<RecordedSession>) -> LocalBox
 pub struct GrokSessionOptions {
     pub thread_id: String,
     pub cwd: String,
-    pub home: AccountHome,
     pub runtime_mode: RuntimeMode,
     /// An Agent Profile thread's spawn additions (`profile_launch.rs`): env over the Global one and the `agent` subcommand's options. Absent
     /// for a Global thread.
@@ -129,9 +126,9 @@ pub struct GrokSessionOptions {
     pub auto_compact_percent: Option<i64>,
     /// A cursor that fails its shape check means "no resume", **never** an error.
     pub resume_cursor: Option<Value>,
-    /// The goal the thread shows (goals §5.3). The load's replayed goal is compared with it once, and live goal frames against what it becomes.
+    /// The goal the thread shows. The load's replayed goal is compared with it once, and live goal frames against what it becomes.
     pub known_goal: Option<AgentGoal>,
-    /// The clock the goal `progress` throttle reads (goals §6). Default `Date.now`.
+    /// The clock the goal `progress` throttle reads. Default `Date.now`.
     pub now: Option<Rc<dyn Fn() -> i64>>,
     pub command: String,
     pub env: Env,
@@ -146,21 +143,21 @@ pub struct GrokSessionOptions {
     pub overlay_dir: String,
     /// The child is gone and this session is finished: TS hands the thread id, here the session itself (`thread_id` is on it), so the adapter
     /// can tell it from a later one of the thread. Without it a crashed child leaves a dead session in the adapter's map, so `has_session`
-    /// stays true and `list_sessions()` keeps reporting it to the §3.3 reconcile (Q1 #30).
+    /// stays true and `list_sessions()` keeps reporting it to the reconcile.
     pub on_closed: Option<Rc<dyn Fn(&Rc<GrokSession>)>>,
     /// Remember this launch's task sessions for a later user end (the thread's `leftover-work.json`, `support/leftover_work.rs`): called
     /// whenever the CLI reports new work and at an end that leaves it running. Best-effort.
     pub persist_task_sessions: Option<PersistTaskSessions>,
-    /// The thread's `orquester` session-tool server (design 2026-10-14 §1.2), present only when a toolkit is registered. `session_tools.rs`.
+    /// The thread's `orquester` session-tool server, present only when a toolkit is registered. `session_tools.rs`.
     pub session_tools: Option<GrokSessionToolsLaunch>,
-    /// Stores an MCP App's snapshot as a thread attachment (spec 2026-10-14 §3, `AdapterContext::store_attachment`). Without it no app is
+    /// Stores an MCP App's snapshot as a thread attachment (`AdapterContext::store_attachment`). Without it no app is
     /// captured.
     pub store_attachment: Option<StoreAttachment>,
     /// Whether a remembered snapshot is still the thread's (`AdapterContext::resolve_attachment_path`).
     pub resolve_attachment_path: Option<ResolveAttachmentPath>,
     /// The adapter's stored MCP App snapshots, so an unchanged document is stored once per thread.
     pub mcp_app_snapshots: Option<Rc<McpAppSnapshotStore>>,
-    /// boxes (spec 2026-10-19 §8.5, `box_launch.rs`): the CLI runs in this box. `command`, `cwd` and `env` above are then the BOX's; the
+    /// boxes (`box_launch.rs`): the CLI runs in this box. `command`, `cwd` and `env` above are then the BOX's; the
     /// overlay is written into the box; the session tools and the host-run MCP servers ride the bridge. Its child has no local pid, so the
     /// leftover sweeps find nothing of it on this machine and skip it.
     pub box_: Option<GrokBoxLaunch>,
@@ -259,7 +256,7 @@ enum SessionKind {
     Tasks,
 }
 
-/// The account failure a prompt's stop reason names (workflows §5.4). `rate_limit` is T3's; the binary also names `authentication_failed`
+/// The account failure a prompt's stop reason names. `rate_limit` is T3's; the binary also names `authentication_failed`
 /// among its `StopFailure` reasons (fixtures README observation 50), never captured, since a refused login cannot be recorded without logging
 /// the account out.
 fn grok_stop_failure(stop_reason: Option<&str>) -> Option<(RuntimeFailureReason, &'static str)> {
@@ -295,7 +292,7 @@ type EventPatch = Rc<dyn Fn(RuntimeEvent) -> RuntimeEvent>;
 struct ActiveTurn {
     turn_id: String,
     /// The generation of the prompt that is allowed to settle this turn. **Mutable on purpose**: a steer supersedes the in-flight prompt, so the
-    /// turn must move to the new generation or the CANCELLED prompt settles it and the steered answer is discarded (R4 #1 / Q1 #4).
+    /// turn must move to the new generation or the CANCELLED prompt settles it and the steered answer is discarded.
     epoch: Cell<i64>,
     /// Set once the provider's own prompt id is known.
     provider_prompt_id: RefCell<Option<String>>,
@@ -324,7 +321,6 @@ pub struct GrokSession {
     connection: RefCell<Option<Rc<AcpConnection>>>,
 
     acp_session_id: RefCell<String>,
-    agent_version: RefCell<Option<String>>,
     context_window: Cell<Option<i64>>,
     status: Cell<ProviderSessionStatus>,
     created_at: String,
@@ -380,16 +376,19 @@ pub struct GrokSession {
     session_grants: RefCell<IndexSet<String>>,
 
     active_turn: RefCell<Option<Rc<ActiveTurn>>>,
-    recorded_turns: RefCell<Vec<ProviderThreadTurnSnapshot>>,
+    /// The prompts a steer or a Stop cut, by the provider's id: what they still say is not the open turn's.
+    cut_prompts: RefCell<IndexSet<String>>,
+    /// The prompts the CLI has not answered, by epoch, oldest first; `true` for one cut before any frame named it.
+    unanswered_prompts: RefCell<BTreeMap<i64, bool>>,
     epoch: Cell<i64>,
 
     /// The CLI's prompt queue, the turns its own prompts get and the frames that wait for them.
     wakes: GrokWakes,
 
-    /// The tail of a serial queue: one mutating command at a time per thread (§3.1).
+    /// The tail of a serial queue: one mutating command at a time per thread.
     lock: RefCell<Promise<()>>,
 
-    /// MCP Apps (spec 2026-10-14 §3): while an app's resource is read for a completed call, every later frame, and the prompt's own answer,
+    /// MCP Apps: while an app's resource is read for a completed call, every later frame, and the prompt's own answer,
     /// waits here, so the call's row, with its app, keeps its place ahead of the reply and the turn's end. Outside `wakes`: a frame it replays
     /// goes through the wake gate as it would have.
     frames: Rc<McpAppFrameHold>,
@@ -472,7 +471,6 @@ impl GrokSession {
                 normalizer,
                 connection: RefCell::default(),
                 acp_session_id: RefCell::default(),
-                agent_version: RefCell::default(),
                 context_window: Cell::default(),
                 status: Cell::new(ProviderSessionStatus::Starting),
                 updated_at: RefCell::new(created_at.clone()),
@@ -501,7 +499,8 @@ impl GrokSession {
                 pending_user_inputs: RefCell::default(),
                 session_grants: RefCell::default(),
                 active_turn: RefCell::default(),
-                recorded_turns: RefCell::default(),
+                cut_prompts: RefCell::default(),
+                unanswered_prompts: RefCell::default(),
                 epoch: Cell::default(),
                 wakes,
                 lock: RefCell::new(Promise::resolved(())),
@@ -542,9 +541,9 @@ impl GrokSession {
         self.options.box_.as_ref().map(|launch| launch.launch.clone())
     }
 
-    /// The CLI's version, as its handshake said.
-    pub fn version(&self) -> Option<String> {
-        self.agent_version.borrow().clone()
+    /// Whether the CLI loaded what every Global chat on this machine loads: no Agent Profile, no box.
+    pub fn is_global(&self) -> bool {
+        self.options.profile_spawn.is_none() && self.options.box_.is_none()
     }
 
     /// The commands of the last `available_commands_update`.
@@ -572,16 +571,12 @@ impl GrokSession {
         self.active_turn().is_some_and(|turn| !turn.settled.get())
     }
 
-    /// The provider-side turn snapshot (§4.1). Grok exposes no transcript RPC and `session/load` replays only a fraction of the history, so
-    /// this is the replayed history first, then what the session itself observed: one opaque item per settled turn, carrying the provider's own
-    /// prompt id and stop reason. Bounded, because a long-lived session must not grow this without limit.
+    /// The turns `session/load` replayed, for `read_thread`: what this process ran is already in the host's log.
     pub fn turns(&self) -> Vec<ProviderThreadTurnSnapshot> {
-        let mut turns = self.normalizer.history_turns();
-        turns.extend(self.recorded_turns.borrow().iter().cloned());
-        turns
+        self.normalizer.history_turns()
     }
 
-    // MCP Apps (spec 2026-10-14 §3), through the CLI's own MCP client (`mcp_apps.rs` has the evidence for each method). Refused with
+    // MCP Apps, through the CLI's own MCP client (`mcp_apps.rs` has the evidence for each method). Refused with
     // `McpAppSessionUnavailableError` once the session stopped or before it opened: an app never starts one.
 
     /// One server's tools. One listing answers every server, for a while.
@@ -791,9 +786,9 @@ impl GrokSession {
     /// Send one turn.
     ///
     /// **Steering is cancel-then-send, not injection.** Two overlapping `session/prompt` calls are both accepted and the second is **queued**,
-    /// not interleaved: in `08-steering-second-prompt.ndjson` the model finished counting to 20 before it answered "stop counting". §4.1 promises
-    /// that a `send_turn` during a live turn reuses the turn id and reaches the running loop, and the only way to honour that on this protocol is
-    /// to settle the open requests, send `session/cancel`, and then prompt again under the same turn id.
+    /// not interleaved: in `08-steering-second-prompt.ndjson` the model finished counting to 20 before it answered "stop counting". The contract
+    /// promises that a `send_turn` during a live turn reuses the turn id and reaches the running loop, and the only way to honour that on this
+    /// protocol is to settle the open requests, send `session/cancel`, and then prompt again under the same turn id.
     pub fn send_turn(self: &Rc<Self>, input: GrokSendTurnInput) -> Promise<Result<GrokSendTurnResult>> {
         let session = self.clone();
         self.serialize(move || async move {
@@ -813,6 +808,7 @@ impl GrokSession {
                 // because `active_turn` is already gone. A turn the CLI started on its own (a wake) is steered the same way (the CLI's own advice is
                 // that "sending a message interrupts the wait and runs your message right away") and becomes this prompt's: the woken prompt's
                 // cancelled `turn_completed` must not settle it.
+                session.note_cut_prompt(turn);
                 turn.epoch.set(epoch);
                 turn.provider_prompt_id.take();
                 turn.wake_prompt_id.take();
@@ -834,7 +830,7 @@ impl GrokSession {
 
             // Attachments reach the agent as PATHS, not bytes: `agentCapabilities.promptCapabilities.image` is **false** on this CLI. A path line is
             // something the agent's own `read_file` tool can act on. The shared helper skips a path the text already names: the composer inserts it
-            // at upload time (§7.4).
+            // at upload time.
             let text = append_attachment_path_lines(&input.text, &input.attachments, None);
             if steering.is_some() {
                 // Re-open the assistant stream at the steered prompt's DISPATCH: `end_turn` may have closed it, which silently drops every chunk the
@@ -847,7 +843,7 @@ impl GrokSession {
                 "session/prompt",
                 Some(json!({ "sessionId": session.session_id(), "prompt": [{ "type": "text", "text": text }] })),
                 // No deadline of its own: `session/prompt` legitimately runs for as long as the model works, and the liveness watchdog is what
-                // bounds it (§3.1). A fixed timeout here would cancel real work.
+                // bounds it. A fixed timeout here would cancel real work.
                 AcpRequestOptions::timeout(0),
             );
             session.track_prompt(turn_id.clone(), epoch, promise);
@@ -857,19 +853,19 @@ impl GrokSession {
     }
 
     /// Stop. **Turn-scoped**: a Stop naming a turn that is no longer the active one is a no-op, so it cannot kill the next turn. Without a
-    /// `turn_id` and with no turn running it is session-scoped (§6.2): it stops the background work the CLI can still be told to stop and closes
+    /// `turn_id` and with no turn running it is session-scoped: it stops the background work the CLI can still be told to stop and closes
     /// its rows.
     ///
-    /// Ordering is the contract (§4.1): every pending approval and user input is settled as `cancel` FIRST, then `session/cancel` goes out, then
+    /// Ordering is the contract: every pending approval and user input is settled as `cancel` FIRST, then `session/cancel` goes out, then
     /// the calls it cut are closed on the turn (the CLI answers none of them), then the turn is settled.
     pub fn interrupt(self: &Rc<Self>, turn_id: Option<&str>) -> Promise<Result<()>> {
         let (session, turn_id) = (self.clone(), turn_id.map(str::to_owned));
         rt::spawn(async move {
             let Some(turn) = session.active_turn().filter(|turn| !turn.settled.get()) else {
-                // §6.2: Stop is SESSION-scoped when the client names no turn. A thread whose turn already settled can still be showing a live
-                // background shell or subagent (that is precisely when §7.6 keeps the Stop button up), so an early return here leaves the work
-                // running and the client's `stopping` flag stuck, because `backgroundLiveness` never drops to null (R6 #1). Only a turn-scoped
-                // Stop naming a turn that is not the active one is a genuine no-op.
+                // Stop is SESSION-scoped when the client names no turn. A thread whose turn already settled can still be showing a live
+                // background shell or subagent (that is precisely when the client keeps the Stop button up), so an early return here leaves
+                // the work running and the client's `stopping` flag stuck, because `backgroundLiveness` never drops to null. Only a
+                // turn-scoped Stop naming a turn that is not the active one is a genuine no-op.
                 if turn_id.is_none() {
                     session.stop_session_scoped_work().await;
                 }
@@ -885,6 +881,7 @@ impl GrokSession {
             let stopped = session.serialize(move || async move {
                 this.settle_pending_as_cancelled().await;
                 this.wakes.cancel_ends();
+                this.note_cut_prompt(&turn);
                 this.notify_cancel();
                 // The turn's own calls the cancel cut, closed on that turn before it settles: the CLI never answers them (fixtures 05, 23, 31).
                 // Work that outlives the turn (a background shell, a subagent's run) is not a call of it ([`GrokNormalizer::cut_turn_calls`]).
@@ -928,11 +925,36 @@ impl GrokSession {
     }
 
     /// Resolve the provider's own prompt id for the active turn, keyed on `_meta.promptId`, which **every** `session/update` carries (README
-    /// 19), not on the prompt TEXT. The FIRST id seen for a turn wins, so a steer keeps reporting the prompt that actually produced the answer.
+    /// 19), not on the prompt TEXT. The FIRST id seen for a turn wins; after a steer, the first of a prompt it did not cut.
     fn note_prompt_id(&self, prompt_id: Option<&str>) {
         let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty() && !self.wakes.is_cli_prompt(id)) else { return };
+        if self.is_cut_prompt(prompt_id) {
+            return;
+        }
         let Some(turn) = self.active_turn().filter(|turn| !turn.settled.get()) else { return };
         turn.provider_prompt_id.borrow_mut().get_or_insert_with(|| prompt_id.to_owned());
+    }
+
+    /// The turn's running prompt is being cancelled.
+    fn note_cut_prompt(&self, turn: &ActiveTurn) {
+        if let Some(prompt_id) = &*turn.provider_prompt_id.borrow() {
+            self.cut_prompts.borrow_mut().insert(prompt_id.clone());
+        } else if let Some(unnamed_cut) = self.unanswered_prompts.borrow_mut().get_mut(&turn.epoch.get()) {
+            *unnamed_cut = true;
+        }
+    }
+
+    /// Whether `prompt_id` is a prompt a steer or a Stop cut. The CLI runs our prompts one at a time, in order: while one cut before any
+    /// frame named it is unanswered, an id not seen before is that prompt's.
+    fn is_cut_prompt(&self, prompt_id: &str) -> bool {
+        if self.cut_prompts.borrow().contains(prompt_id) {
+            return true;
+        }
+        let mut unanswered = self.unanswered_prompts.borrow_mut();
+        let Some(unnamed_cut) = unanswered.values_mut().find(|unnamed_cut| **unnamed_cut) else { return false };
+        *unnamed_cut = false;
+        self.cut_prompts.borrow_mut().insert(prompt_id.to_owned());
+        true
     }
 
     /// Emit in order, noting each row of new user work.
@@ -997,9 +1019,9 @@ impl GrokSession {
 
     fn app_request(&self, method: &str, params: Value, timeout_ms: i64) -> Promise<Result<Value>> {
         if self.stopped.get() || !self.announced.get() {
-            return Promise::resolved(Err(McpAppSessionUnavailableError::default().into()));
+            return Promise::resolved(Err(McpAppSessionUnavailableError.into()));
         }
-        let Ok(peer) = self.peer() else { return Promise::resolved(Err(McpAppSessionUnavailableError::default().into())) };
+        let Ok(peer) = self.peer() else { return Promise::resolved(Err(McpAppSessionUnavailableError.into())) };
         let mut request = Map::from_iter([("sessionId".to_owned(), Value::from(self.session_id()))]);
         json::spread(&mut request, &params);
         peer.request(method, Some(Value::Object(request)), AcpRequestOptions::timeout(timeout_ms))
@@ -1009,9 +1031,9 @@ impl GrokSession {
 
     /// [`Self::start`]'s work.
     async fn open(self: &Rc<Self>) -> Result<()> {
-        // The approvals surface of §4.3 silently never fires without `[features] support_permission = true`, and the user then gets an agent that
+        // The approvals surface silently never fires without `[features] support_permission = true`, and the user then gets an agent that
         // approves itself while the UI says "supervised". It reaches the CLI as a `GROK_CONFIG_PATH` **overlay** the host owns outright, never as a
-        // key patched into the account home, whose `config.toml` is a symlink to the user's global config on this host (R4 #4).
+        // key patched into the account home, whose `config.toml` is a symlink to the user's global config on this host.
         let options = &self.options;
         let box_ = options.box_.as_ref();
         // boxes: the overlay goes into the box (with the `[auth]` login command), at the host path mapped.
@@ -1123,10 +1145,12 @@ impl GrokSession {
         self.emit_body(RuntimeEventBody::SessionStarted(SessionStartedPayload { resume, ..Default::default() }));
         self.emit_body(RuntimeEventBody::SessionStateChanged(SessionStateChangedPayload::new(RuntimeSessionState::Ready)));
         self.emit_body(RuntimeEventBody::ThreadStarted(ThreadStartedPayload { provider_thread_id: self.session_id() }));
-        if self.context_window.get().is_some() {
-            self.emit_usage(self.normalizer.context_size().unwrap_or(0));
+        // A load reports no context size, and a 0 would replace the thread's last reading.
+        let context_size = self.normalizer.context_size().or((opened == GrokSessionOpened::New).then_some(0));
+        if let Some(context_size) = context_size.filter(|_| self.context_window.get().is_some()) {
+            self.emit_usage(context_size);
         }
-        // Goals §6.3 item 4: `session/load` has replayed every goal row the CLI persisted, silently, and answered, so the goal it left is compared
+        // `session/load` has replayed every goal row the CLI persisted, silently, and answered, so the goal it left is compared
         // with the one the thread shows now, once. A load that replayed no goal row is no evidence and changes nothing; a FRESH session has no
         // goal by definition, so an unfinished goal the thread still shows is cleared.
         self.emit_all(self.normalizer.reconcile_goal(opened));
@@ -1148,7 +1172,6 @@ impl GrokSession {
         let initialize = connection.handshake(input).await?;
         // Read on EVERY handshake, never cached per host: the CLI auto-updates and can change version between two spawns of one thread.
         let version = agent_version_of(initialize.meta.as_ref());
-        self.agent_version.replace(version.clone());
         if !meets_minimum_grok_version(version.as_deref()) {
             return Err(Error::new(version_gate_message(version.as_deref())));
         }
@@ -1186,12 +1209,8 @@ impl GrokSession {
         Ok(response)
     }
 
-    /// `session/load`, never `session/resume`.
-    ///
-    /// The spec says `resume` is "gated on an agent capability Grok does not declare"; 1.0.34 **does** declare `sessionCapabilities.resume`, so the
-    /// capability check no longer distinguishes the two and the choice has to be explicit. `load` is the documented path and it works: it answered
-    /// in 266 ms after five replayed notifications, so the spec's 2 s replay-idle race and its synthetic response are no longer the design centre.
-    /// The overall 90 s cap stays.
+    /// `session/load`, never `session/resume`: the CLI declares both (1.0.34), and `load` is the documented path that replays the history. Capped
+    /// at the 90 s open deadline.
     async fn load_session(&self, session_id: &str) -> Result<Value> {
         self.acp_session_id.replace(session_id.to_owned());
         self.normalizer.bind_session(session_id);
@@ -1260,12 +1279,12 @@ impl GrokSession {
     fn held_request<F>(
         self: &Rc<Self>,
         handler: impl Fn(Rc<Self>, Value) -> F + 'static,
-    ) -> impl Fn(Value, AcpRequestContext) -> LocalBoxFuture<'static, Result<Option<Value>>> + 'static
+    ) -> impl Fn(Value) -> LocalBoxFuture<'static, Result<Option<Value>>> + 'static
     where
         F: Future<Output = Result<Value>> + 'static,
     {
         let (me, handler) = (Rc::downgrade(self), Rc::new(handler));
-        move |params, _| {
+        move |params| {
             let (me, handler) = (me.clone(), handler.clone());
             Box::pin(async move {
                 let Some(session) = me.upgrade() else { return Err(Error::new("grok: the session is gone")) };
@@ -1392,13 +1411,13 @@ impl GrokSession {
     // Approvals
 
     async fn on_permission_request(self: &Rc<Self>, params: Value) -> Result<Value> {
-        // Asked at all, the CLI is not resolving approvals itself, even where the answer below needs no card (A-I1: fixture 33's session-tool call
+        // Asked at all, the CLI is not resolving approvals itself, even where the answer below needs no card (fixture 33's session-tool call
         // still opens and resolves its own interaction around our answer).
         self.normalizer.note_request_asked();
-        let request: RequestPermissionRequest = json::from_ref(&params)?;
+        let request: RequestPermissionRequest = readable(&params)?;
         let tool_call = &request.tool_call;
         let selected = |option_id: String| json!({ "outcome": { "outcome": "selected", "optionId": option_id } });
-        // Session tools never raise a card (design 2026-10-14 §1.3): one-shot `allow_once`, never a grant Grok would remember for anything else.
+        // Session tools never raise a card: one-shot `allow_once`, never a grant Grok would remember for anything else.
         let session_tool = grok_session_tool_name(Some(tool_call.into()), false);
         if session_tool.is_some_and(|name| self.options.session_tools.as_ref().is_some_and(|tools| tools.tool_names.contains(&name)))
             && let Some(option_id) = select_permission_option_id(&request.options, ApprovalDecision::Accept)
@@ -1408,7 +1427,7 @@ impl GrokSession {
         let request_type = permission_request_type(tool_call);
         let grant_key = approval_grant_key(tool_call);
 
-        // The three silent paths, in the order §4.3 and §4.4 define them.
+        // The three silent paths, in the order they are tried.
         let mode = self.options.runtime_mode;
         let auto = auto_approves_everything(mode)
             || grant_key.as_ref().is_some_and(|key| self.session_grants.borrow().contains(key))
@@ -1457,7 +1476,7 @@ impl GrokSession {
             request_id,
             request_type,
             detail: permission_detail(tool_call),
-            args: params.get("toolCall").cloned().unwrap_or(Value::Null),
+            args: params.get("toolCall").filter(|call| call.is_object()).cloned().unwrap_or_else(|| json!({})),
             raw: raw_frame(ACP_RAW_SOURCE, "session/request_permission", params),
         }));
 
@@ -1476,7 +1495,12 @@ impl GrokSession {
     // Questions
 
     async fn on_ask_user_question(self: &Rc<Self>, params: Value) -> Result<Value> {
-        let request: XaiAskUserQuestionParams = json::from_ref(&params)?;
+        let request: XaiAskUserQuestionParams = readable(&params)?;
+        if request.questions.is_empty() {
+            // A card with nothing on it could never be answered.
+            let payload = AcpErrorPayload::new(ACP_ERROR_CODES.invalid_params, "no answerable questions in the request");
+            return Err(AcpRpcError::new(XAI_EXTENSION_REQUESTS.ask_user_question, payload).into());
+        }
         let turn_id = self.question_turn_id(&params);
         if turn_id.is_some() {
             self.wakes.merge("a question the user must answer arrived");
@@ -1512,7 +1536,7 @@ impl GrokSession {
     }
 
     /// The turn a question's rows ride. A turn's end dismisses every question on it, in the log only, never answering the adapter (the
-    /// orchestrator's `settle_stranded_questions`, §6.2: there the provider's request died with its turn). So a question whose asker outlives the
+    /// orchestrator's `settle_stranded_questions`: there the provider's request died with its turn). So a question whose asker outlives the
     /// open turn rides NONE, and is answered or cancelled like any other card (a Stop, the exit, a host's first load settle it):
     /// - one the CLI's own prompt asks while it waits for its turn (fixture 20's window, before our RPC result): on our turn it was swept at our
     ///   turn's end while the CLI stayed blocked, and the wake's turn read running with no card and no progress, holding a deploy's drain;
@@ -1580,6 +1604,7 @@ impl GrokSession {
     }
 
     fn track_prompt(self: &Rc<Self>, turn_id: String, epoch: i64, promise: Promise<Result<Value>>) {
+        self.unanswered_prompts.borrow_mut().insert(epoch, false);
         let session = self.clone();
         rt::spawn(async move {
             let outcome = promise.await;
@@ -1601,6 +1626,7 @@ impl GrokSession {
 
     /// `session/prompt` answered, or failed: its turn settles, behind the command that runs now.
     fn on_prompt_outcome(self: &Rc<Self>, turn_id: String, epoch: i64, outcome: Result<Value>) {
+        self.unanswered_prompts.borrow_mut().remove(&epoch);
         let session = self.clone();
         self.serialize(move || async move {
             match outcome {
@@ -1617,9 +1643,11 @@ impl GrokSession {
         let from_result = parse_prompt_result_usage(response.get("_meta"));
         let stop_reason = response.get("stopReason").and_then(Value::as_str);
         // `prompt_complete` normally says it first; a prompt without one still reports it.
-        self.report_stop_failure(stop_reason);
+        if self.turn_of(turn_id, epoch).is_some() {
+            self.report_stop_failure(stop_reason);
+        }
         // No `prompt_complete` arrived (a locally handled slash command produces none, README 18), so the hook the CLI fires on a decline is the
-        // only discriminant left (R4 #9).
+        // only discriminant left.
         let categorised =
             self.active_turn().is_some_and(|turn| turn.outcome.borrow().as_ref().is_some_and(|outcome| outcome.cancellation_category.is_some()));
         let rejected = !categorised && self.normalizer.saw_permission_denied();
@@ -1628,7 +1656,6 @@ impl GrokSession {
             cancellation_category: rejected.then(|| "PermissionRejected".to_owned()),
             usage: from_result.usage.or_else(|| self.normalizer.turn_usage()),
             context_tokens: from_result.context_tokens,
-            cancellation_reason: None,
         };
         self.settle_turn(turn_id, epoch, outcome, None);
     }
@@ -1639,15 +1666,10 @@ impl GrokSession {
             return;
         }
         if self.stopped.get() {
-            // A host-initiated stop kills the child, which rejects the parked prompt. `stop` has already settled the turn, so without this guard a
-            // clean user Stop emits a spurious `runtime.error` AFTER `session.exited`, breaking §4.1's "everything is settled before
-            // session.exited" (Q1 #22).
+            // A host-initiated stop kills the child, which rejects the parked prompt; `stop` settles its turn itself, as cancelled.
             return;
         }
-        self.settle_turn(turn_id, epoch, GrokTurnOutcome::default(), Some(error.message()));
-        let mut payload = RuntimeErrorPayload::new(error.message(), classify_acp_error(error));
-        payload.reason = acp_failure_reason(error).map(Into::into);
-        self.emit_body(RuntimeEventBody::RuntimeError(payload));
+        self.settle_turn(turn_id, epoch, GrokTurnOutcome::default(), Some(error));
     }
 
     /// A frame of the thread's own ACP session, not a subagent's child session.
@@ -1839,16 +1861,17 @@ impl GrokSession {
     /// duplicate, not a substitute, and the poorer of the two, because only the RPC result carries the usage block. So it is recorded and the RPC
     /// wins.
     ///
-    /// Its `cancellationCategory` is the one thing the RPC does not carry, and it is what tells a declined tool apart from a user Stop.
+    /// Its `cancellationCategory` is the one thing the RPC does not carry, and it is what tells a declined tool apart from a user Stop. A cut
+    /// prompt's comes after its turn moved on, and is nobody's.
     fn on_prompt_complete(self: &Rc<Self>, params: &Value) {
         let Some(turn) = self.active_turn().filter(|turn| !turn.settled.get()) else { return };
         let text = |key: &str| params.get(key).and_then(Value::as_str);
-        let context = params.get("cancellationContext").filter(|context| context.is_object() || context.is_array());
+        if text("promptId").is_some_and(|prompt_id| self.is_cut_prompt(prompt_id)) {
+            return;
+        }
         turn.outcome.replace(Some(GrokTurnOutcome {
             stop_reason: text("stopReason").map(str::to_owned),
             cancellation_category: text("cancellationCategory").map(str::to_owned),
-            cancellation_reason: context
-                .map(|context| context.get("reason").filter(|reason| !reason.is_null()).map(json::string).unwrap_or_default()),
             ..Default::default()
         }));
         self.report_stop_failure(text("stopReason"));
@@ -1862,19 +1885,21 @@ impl GrokSession {
             return;
         }
         let mut payload = RuntimeErrorPayload::new(message, RuntimeErrorClass::ProviderError);
-        // The frame names no reset time (workflows §5.4: the engine then cools the account by its usage snapshot, else an hour).
+        // The frame names no reset time (the engine then cools the account by its usage snapshot, else an hour).
         payload.reason = Some(reason);
         self.emit_body(RuntimeEventBody::RuntimeError(payload));
     }
 
-    fn settle_turn(self: &Rc<Self>, turn_id: &str, epoch: i64, outcome: GrokTurnOutcome, error_message: Option<&str>) {
-        let Some(turn) = self.active_turn().filter(|turn| turn.turn_id == turn_id && !turn.settled.get()) else { return };
-        if turn.epoch.get() != epoch {
-            // A superseded steer's prompt settling late must not end the live turn.
-            return;
-        }
+    /// The open turn, when this prompt may settle it. `None` for a prompt whose turn is over, or that a steer superseded: its answer is nobody's.
+    fn turn_of(&self, turn_id: &str, epoch: i64) -> Option<Rc<ActiveTurn>> {
+        self.active_turn().filter(|turn| !turn.settled.get() && turn.turn_id == turn_id && turn.epoch.get() == epoch)
+    }
+
+    /// Settle a prompt's turn, if it is still that prompt's. `error`: what the prompt failed with.
+    fn settle_turn(self: &Rc<Self>, turn_id: &str, epoch: i64, outcome: GrokTurnOutcome, error: Option<&Error>) {
+        let Some(turn) = self.turn_of(turn_id, epoch) else { return };
+        let error_message = error.map(Error::message);
         turn.settled.set(true);
-        self.record_turn(&turn, &outcome, error_message);
 
         let seen = turn.outcome.borrow().clone().unwrap_or_default();
         let merged = GrokTurnOutcome {
@@ -1882,7 +1907,6 @@ impl GrokSession {
             usage: outcome.usage.or(seen.usage).or_else(|| self.normalizer.turn_usage()),
             context_tokens: outcome.context_tokens.or(seen.context_tokens),
             cancellation_category: outcome.cancellation_category.or(seen.cancellation_category),
-            cancellation_reason: outcome.cancellation_reason.or(seen.cancellation_reason),
         };
 
         self.emit_all(self.normalizer.end_turn());
@@ -1906,32 +1930,18 @@ impl GrokSession {
             self.status.set(ProviderSessionStatus::Ready);
             self.touch();
             self.emit_body(RuntimeEventBody::SessionStateChanged(SessionStateChangedPayload::new(RuntimeSessionState::Ready)));
+            if let Some(error) = error {
+                // Before a waiting wake's turn opens below: a runtime error fails the open turn.
+                let mut payload = RuntimeErrorPayload::new(error.message(), classify_acp_error(error));
+                payload.reason = acp_failure_reason(error).map(Into::into);
+                self.emit_body(RuntimeEventBody::RuntimeError(payload));
+            }
             // The CLI moved on to a prompt of its own while this turn was settling.
             self.wakes.turn_settled();
         }
     }
 
-    /// Keep a bounded, opaque record of the turn for [`Self::turns`].
-    fn record_turn(&self, turn: &ActiveTurn, outcome: &GrokTurnOutcome, error_message: Option<&str>) {
-        // `observed_turn`: this process streamed the turn's events already, so `projectHistory` must NOT project it again (`history.rs`).
-        let mut item = json!({
-            "kind": "observed_turn",
-            "providerPromptId": turn.provider_prompt_id.borrow().clone(),
-            "stopReason": outcome.stop_reason,
-        });
-        if let Some(category) = &outcome.cancellation_category {
-            item["cancellationCategory"] = category.clone().into();
-        }
-        if let Some(error_message) = error_message {
-            item["errorMessage"] = error_message.into();
-        }
-        let mut recorded = self.recorded_turns.borrow_mut();
-        recorded.push(ProviderThreadTurnSnapshot { id: turn.turn_id.clone(), items: vec![item] });
-        let over = recorded.len().saturating_sub(MAX_RECORDED_TURNS);
-        recorded.drain(..over);
-    }
-
-    /// The §6.2 session-scoped stop, with no turn to settle: release anything the user could still be waiting on, tell the agent to stop whatever
+    /// The session-scoped stop, with no turn to settle: release anything the user could still be waiting on, tell the agent to stop whatever
     /// it is running, and close every open call and live background task so the roster empties and `backgroundLiveness` clears: the calls FIRST,
     /// then the tasks, as every adapter's teardown orders them (a background shell's call closes before its task).
     ///
@@ -1973,7 +1983,7 @@ impl GrokSession {
 
     // Model
 
-    /// Plan mode is per turn (§4.4), and Grok's column there is "none": the mode is entered by the MODEL through `enter_plan_mode`, which is why
+    /// Plan mode is per turn, and Grok's column there is "none": the mode is entered by the MODEL through `enter_plan_mode`, which is why
     /// `showPlanModeToggle` is false and the UI never sends `"plan"`. If it ever does, `session/set_mode` is honoured: `13-errors-and-rpcs.ndjson`
     /// shows it accepted (and answered with a `current_mode_update`) even though the agent advertises no `modeState`. Best-effort: a refusal must
     /// not fail the turn.
@@ -2035,11 +2045,8 @@ impl GrokSession {
 
     // Liveness
     //
-    // **The turn liveness watchdog is the HOST's, not the adapter's.** `orchestration/turn_watchdog.rs` runs it for every adapter off the same
-    // runtime event stream, and calls `interrupt_turn` on a stall. Two watchdogs on identical windows race: both fire, the turn is settled twice and
-    // the user sees two terminal rows. So there is none here: the adapter's duty is only to emit the events the host's watchdog reads
-    // (`turn.started`, `content.delta`, the `item.*` tool lifecycle, `request.opened` / `request.resolved` for the pause) and to honour the
-    // `interrupt_turn` that follows, which [`Self::interrupt`] does.
+    // No turn watchdog here: `orchestration/turn_watchdog.rs` runs one for every adapter off the runtime events and calls `interrupt_turn` on a
+    // stall. A second would settle the turn twice.
 
     fn on_stderr(self: &Rc<Self>, line: &ClassifiedStderrLine) {
         if line.class == StderrLineClass::Error {
@@ -2060,12 +2067,12 @@ impl GrokSession {
             self.stop_leftovers().detach();
         } else if self.stopped.get() && self.host_initiated_stop.get() {
             // Already settled by `stop`, which awaits this same sweep.
-            self.emit_exited(reason, true);
+            self.emit_exited(reason);
             self.stop_leftovers().detach();
         } else {
             self.stopped.set(true);
             self.settle_everything_for_exit(reason, stderr_tail);
-            self.emit_exited(reason, false);
+            self.emit_exited(reason);
             // The rows above closed every task `stopped`; this makes it so: the helpers, and the user's work when the user is ending the session (an
             // exit on the cancel of its card, [`Self::prepare_user_end`]). Started before `on_closed`, so the adapter's teardown can wait for it.
             self.sweep_leftovers().detach();
@@ -2075,7 +2082,7 @@ impl GrokSession {
         }
     }
 
-    /// §3.1: a dead child never leaves a running turn. The in-flight turn is settled, every open call and then every live task is closed and every
+    /// A dead child never leaves a running turn. The in-flight turn is settled, every open call and then every live task is closed and every
     /// parked request is failed, all BEFORE `session.exited`.
     fn settle_everything_for_exit(self: &Rc<Self>, reason: &ChildExitReason, stderr_tail: &str) {
         // A capture in flight lets go (its call completes without its app) and every frame that waited for it is handled now, in order.
@@ -2105,8 +2112,8 @@ impl GrokSession {
         }
     }
 
-    fn emit_exited(self: &Rc<Self>, reason: &ChildExitReason, host_initiated: bool) {
-        let outcome = exit_outcome(reason, host_initiated || self.host_initiated_stop.get());
+    fn emit_exited(self: &Rc<Self>, reason: &ChildExitReason) {
+        let outcome = exit_outcome(reason, self.host_initiated_stop.get());
         let failed = outcome.status == RuntimeSessionState::Error;
         self.status.set(if failed { ProviderSessionStatus::Error } else { ProviderSessionStatus::Stopped });
         self.last_error.replace(if failed { outcome.reason.clone() } else { None });
@@ -2114,8 +2121,7 @@ impl GrokSession {
         let mut changed = SessionStateChangedPayload::new(outcome.status);
         changed.reason = outcome.reason.clone();
         self.emit_body(RuntimeEventBody::SessionStateChanged(changed));
-        // A fresh session can always be started from the persisted cursor; the host never respawns by itself (§3.1 "No restart backoff"). TS also
-        // puts the stderr excerpt in the payload, as a `detail` its type does not have and nothing reads.
+        // A fresh session can always be started from the persisted cursor; the host never respawns by itself.
         let mut exited = SessionExitedPayload::new(true, outcome.exit_kind);
         exited.reason = outcome.reason;
         self.emit_body(RuntimeEventBody::SessionExited(exited));
@@ -2283,27 +2289,27 @@ fn raw_frame(source: &str, method: &str, payload: Value) -> RuntimeEventRaw {
     RuntimeEventRaw { source: RuntimeEventRawSource::from(source), method: Some(method.to_owned()), message_type: None, payload }
 }
 
+/// A request's params; those that are no object hold nothing.
+fn readable<T: Default + serde::de::DeserializeOwned>(params: &Value) -> Result<T> {
+    if params.is_object() { json::from_ref(params) } else { Ok(T::default()) }
+}
+
 /// A cursor that fails its shape check means "no resume", **never** an error.
 fn parse_grok_resume_cursor(value: Option<&Value>) -> Option<GrokResumeCursor> {
     let record = json::record(value)?;
     if record.get("schemaVersion").and_then(Value::as_f64) != Some(GROK_RESUME_SCHEMA_VERSION as f64) {
         return None;
     }
-    trimmed(record.get("sessionId")).map(GrokResumeCursor::of)
-}
-
-/// A string with something in it, trimmed.
-fn trimmed(value: Option<&Value>) -> Option<&str> {
-    value.and_then(Value::as_str).map(str16::trim).filter(|text| !text.is_empty())
+    text_argument(Some(record), "sessionId").map(GrokResumeCursor::of)
 }
 
 fn current_model_id_of(model_state: Option<&Value>) -> Option<String> {
-    trimmed(model_state?.get("currentModelId")).map(str::to_owned)
+    text_argument(json::record(model_state), "currentModelId").map(str::to_owned)
 }
 
 fn current_effort_of(model_state: Option<&Value>, model_id: Option<&str>) -> Option<String> {
     let model_id = model_id?;
     let models = model_state?.get("availableModels")?.as_array()?;
     let model = models.iter().find(|model| model.get("modelId").and_then(Value::as_str) == Some(model_id))?;
-    trimmed(model.get("_meta")?.get("reasoningEffort")).map(str::to_owned)
+    text_argument(json::record(model.get("_meta")), "reasoningEffort").map(str::to_owned)
 }

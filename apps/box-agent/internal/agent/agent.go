@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -60,12 +61,7 @@ var secretEnv = []string{
 
 // LoadConfig reads the configuration. `dataDir` overrides ORQ_DATA_DIR.
 func LoadConfig(version, dataDir string) (Config, error) {
-	if dataDir == "" {
-		dataDir = os.Getenv("ORQ_DATA_DIR")
-	}
-	if dataDir == "" {
-		dataDir = DefaultDataDir()
-	}
+	dataDir = resolveDataDir(dataDir)
 	fileEnv := readEnvFile(filepath.Join(dataDir, "agent.env"))
 	get := func(key string) string {
 		if value, ok := os.LookupEnv(key); ok {
@@ -117,6 +113,17 @@ func daemonClient(cfg Config) *http.Client {
 
 func refuseRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
+}
+
+// resolveDataDir is the data dir every subcommand acts on: the flag, ORQ_DATA_DIR, then the default.
+func resolveDataDir(flag string) string {
+	if flag != "" {
+		return flag
+	}
+	if dir := os.Getenv("ORQ_DATA_DIR"); dir != "" {
+		return dir
+	}
+	return DefaultDataDir()
 }
 
 // DefaultDataDir: `/var/lib/orq-agent` as root, `~/.orq-agent` otherwise, `C:\orq\agent` on Windows.
@@ -227,6 +234,13 @@ type Agent struct {
 
 	updateMu      sync.Mutex
 	pendingUpdate *wire.UpdateParams
+	// startMu: held shared while a detached process starts, and alone while an update is
+	// installed, so none starts after the update saw that nothing runs.
+	startMu   sync.RWMutex
+	installed bool          // an update is installed, orq-agent is about to restart (guarded by startMu)
+	updating  chan struct{} // open while an update runs (beginUpdate); nil otherwise
+	// rejectUpdating: an update the daemon asked for by a reject runs or waits for its turn.
+	rejectUpdating atomic.Bool
 
 	sshSocket   string
 	controlPath string
@@ -317,8 +331,7 @@ func (a *Agent) Run(ctx context.Context) (int, bool) {
 		}
 		// Unblock the serving link so the loop below sees the stop.
 		if link := a.currentLink(); link != nil {
-			_ = link.conn.Close(websocket.StatusNormalClosure, "shutting down")
-			link.cancel()
+			link.stop()
 		}
 	}()
 	control, err := a.startControl()
@@ -518,7 +531,8 @@ var oidcEnv = struct{ url, token string }{
 }
 
 // connectOnce dials, authenticates and serves one link. `welcomed` reports
-// whether the handshake succeeded (resets the backoff).
+// whether the daemon took the connection (resets the backoff): one it rejects
+// after its welcome, over a failed update, is as good as refused.
 func (a *Agent) connectOnce(ctx context.Context) (bool, error) {
 	target, err := connectURL(a.cfg.DaemonURL)
 	if err != nil {
@@ -585,9 +599,13 @@ func (a *Agent) connectOnce(ctx context.Context) (bool, error) {
 			return false, err
 		}
 		a.applyGh(m.Config.Gh)
-		link := newLink(a, conn, m.BoxID, m.Config)
+		link := newLink(a, conn, m.Config)
 		link.sentNics = hello.Nics
 		a.setLink(link)
+		if a.stopped() {
+			// Run's stop found no link to close while the welcome was handled.
+			link.stop()
+		}
 		// The NICs may have changed since hello was built.
 		a.publishNics()
 		a.log.Printf("connected to the daemon as box %s", m.BoxID)
@@ -599,6 +617,9 @@ func (a *Agent) connectOnce(ctx context.Context) (bool, error) {
 		link.serve()
 		a.clearLink(link)
 		a.log.Printf("link to the daemon dropped")
+		if link.rejected != "" {
+			return false, fmt.Errorf("rejected: %s", link.rejected)
+		}
 		return true, nil
 	default:
 		_ = conn.Close(websocket.StatusProtocolError, "expected welcome")
@@ -679,8 +700,10 @@ func (a *Agent) handleReject(m *wire.Reject) {
 		// orq-agent again to be refused once more. Uninstall it, so nothing starts it again.
 		a.shutdown("the daemon reports this box destroyed", true)
 	case "AGENT_OUTDATED":
-		if m.UpgradeURL != "" {
+		// Every reconnect is refused until the update is in: one at a time, or they pile up.
+		if m.UpgradeURL != "" && a.rejectUpdating.CompareAndSwap(false, true) {
 			go func() {
+				defer a.rejectUpdating.Store(false)
 				if err := a.selfUpdate(context.Background(), m.UpgradeURL, ""); err != nil {
 					a.log.Printf("self-update failed: %v", err)
 				}

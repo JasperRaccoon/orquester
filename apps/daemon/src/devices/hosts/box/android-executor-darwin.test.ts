@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { statSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -58,6 +58,17 @@ describe("the Mac's process and memory reads", () => {
 
     assert.equal(parseVmStat(VM_STAT), (187518 + 1206682 + 26405) * 16384);
     assert.equal(parseVmStat("vm_stat: not found"), null);
+  });
+
+  it("reads a text file in chunks that split a character", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "orq-darwin-read-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const link = localBoxConnection({ boxId: "mac1" });
+    const path = join(dir, "log.txt");
+    // Two-byte characters after a one-byte one: every chunk of an even size ends inside one.
+    const text = `a${"é".repeat(100_000)}`;
+    await writeFile(path, text);
+    assert.ok((await boxDarwinExecutor(() => link).readText(path)) === text);
   });
 
   it("starts a detached program in its own session without setsid", async (t) => {

@@ -1,5 +1,5 @@
 /**
- * Thread lineage in the GUI (spec 2026-10-14 §6): the lineage bar over a
+ * Thread lineage in the GUI: the lineage bar over a
  * child's and a parent's timeline, the tab/sidebar mark, the merged-back
  * bubble and the "Fork from here" buttons — rendered, not mounted.
  */
@@ -151,7 +151,7 @@ test("pending merges show on both tabs, with deliver and discard; a failed one s
 });
 
 // ---------------------------------------------------------------------------
-// Unified MCP §4.1, §8.2: chats another chat's agent opened, and replies
+// Unified MCP: chats another chat's agent opened, and replies
 // ---------------------------------------------------------------------------
 
 const marked = (text: string, context: unknown) => {

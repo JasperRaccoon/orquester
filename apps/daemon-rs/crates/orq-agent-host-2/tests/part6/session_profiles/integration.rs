@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/integration.test.ts
 //!
-//! Agent Profiles end to end across the daemon / agent-host seam (spec 2026-10-18 §8), with no real CLI: the real profile store and service, the real
+//! Agent Profiles end to end across the daemon / agent-host seam, with no real CLI: the real profile store and service, the real
 //! preparation lifecycle with every real preparer (Codex seeds through the fake `codex app-server`), the real launch resolver and contributions, the
 //! real `AgentChatService` talking over its unix socket to a real agent-host server on the real orchestrator, and the host's refresh before every
 //! session start going through the daemon's real socket route. Only the provider adapters are scripted: each start's `StartSessionInput` plus the
@@ -31,6 +31,7 @@ use orq_agent_chat_4::agent_chat::summary::{SummaryBroadcaster, SummaryPush};
 use orq_agent_chat_5::agent_chat::service::{
     AgentChatService, AgentChatServiceOptions, ChatLaunchEnv, ChatSessionProfiles, CreateAgentChatRequest,
 };
+use orq_agent_host_index_1::agent_host::boxes::testing::write_executable;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::ThreadLaunchConfig;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{
     DaemonLaunchProfileClientOptions, create_daemon_launch_profile_client,
@@ -38,12 +39,13 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{
 use orq_agent_host_server_1::agent_host::server::http_server::{AgentHostServer, AgentHostServerOptions, create_agent_host_server};
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, agent_host_auth_value};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileLogger};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{CreateSessionProfileRequest, SESSION_PROFILE_AGENTS, SessionProfileAgentId, SessionSummary};
 use orq_config_3::config_pkg::{agent_host_socket_path, agent_host_token_path, parse_sessions_config};
 use orq_session_profiles_1::session_profiles::manifest::codex::CodexPreparedSection;
 use orq_session_profiles_1::session_profiles::store::{SessionProfileStore, SessionProfileStoreOptions};
-use orq_session_profiles_3::session_profiles::launch::{PreparedDirLeases, ProfileLaunchResolverOptions, create_profile_launch_resolver};
-use orq_session_profiles_3::session_profiles::lifecycle::{SessionProfileLifecycle, SessionProfileLifecycleOptions};
+use orq_session_profiles_3::session_profiles::launch::{ProfileLaunchResolverOptions, create_profile_launch_resolver};
+use orq_session_profiles_3::session_profiles::lifecycle::{PreparedDirLeases, SessionProfileLifecycle, SessionProfileLifecycleOptions};
 use orq_session_profiles_3::session_profiles::service::{SessionProfileService, SessionProfileServiceOptions};
 use rt::json::{from_value, stringify};
 use rt::net::ListenOptions;
@@ -114,15 +116,7 @@ impl World {
         let root = temp_dir("orq-ap-e2e-");
         let home = root.join("home");
         let at = |parts: &[&str]| join_path(&[&[home.as_str()], parts].concat());
-        let homes = AgentHomes {
-            claude_dir: at(&[".claude"]),
-            claude_json: at(&[".claude.json"]),
-            codex_home: at(&[".codex"]),
-            grok_home: at(&[".grok"]),
-            opencode_dir: at(&[".config", "opencode"]),
-            agents_skills_dir: at(&[".agents", "skills"]),
-            home: home.clone(),
-        };
+        let homes = resolve_agent_homes(&Env::new(), Some(&home));
         let link = |target: &str, path: &str| fs::sync::symlink(target, path).unwrap();
         // Dotfile-managed skills, linked into the agents' skill dirs (real setups do this; Grok follows links).
         root.write("home/dotfiles/global-linked-skill/SKILL.md", skill_md("global-linked-skill"));
@@ -193,8 +187,8 @@ impl World {
         root.write("home/work/project/.mcp.json", stringify(&json!({ "mcpServers": { "repo-mcp": { "command": "repo-mcp" } } })));
 
         let (node, fake) = (rt::process::node_path(), fixture_path("agent-isolation/testing/fake-codex-seed.mjs"));
-        let codex_bin = root.write("bin/codex", format!("#!/bin/sh\nexec '{node}' '{fake}' \"$@\"\n"));
-        fs::sync::chmod(&codex_bin, 0o755).unwrap();
+        let codex_bin = root.join("codex");
+        write_executable(&codex_bin, &format!("#!/bin/sh\nexec '{node}' '{fake}' \"$@\"\n"));
 
         Rc::new(Self { appdir: root.join("appdir"), project: at(&["work", "project"]), homes, codex_bin: RefCell::new(Some(codex_bin)), root })
     }
@@ -231,6 +225,9 @@ struct AdoptOnlyTmux;
 impl SupervisorTmux for AdoptOnlyTmux {
     async fn has_service_session(&self, _: &str) -> Result<bool> {
         Ok(false)
+    }
+    async fn list_service_sessions(&self, _: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
     }
     async fn kill_service_session(&self, _: &str) -> Result<()> {
         Err(Error::new("the test never kills its host"))
@@ -309,7 +306,6 @@ impl Daemon {
             base_dir: world.appdir.clone(),
             now: None,
             daemon_socket_path: None,
-            daemon_dir: join_path(&[&world.appdir, "daemon"]),
             platform: "linux".into(),
             cwd: world.appdir.clone(),
             session_path: "/usr/bin".into(),
@@ -349,7 +345,6 @@ impl Daemon {
                 })),
                 catalog: None,
             }),
-            boxes: None,
             git_status_short: None,
             logger: None,
         });
@@ -470,7 +465,7 @@ impl Machine {
     }
 
     fn head(&self, thread_id: &str) -> ThreadHead {
-        self.host.test.store.heads.borrow()[thread_id].clone()
+        self.host.test.store.head(thread_id)
     }
     fn tab(&self, thread_id: &str) -> SessionSummary {
         self.daemon.chat.chat.get(thread_id).unwrap()
@@ -771,7 +766,7 @@ fn developer_kit() -> Kit {
 }
 
 fn assert_kit(found: &Effective, agent: SessionProfileAgentId, kit: &Kit, label: &str) {
-    // The project's own skill and server stay where the agent loads them in Global too (spec §6).
+    // The project's own skill and server stay where the agent loads them in Global too.
     let (extra_skill, extra_mcp) = match agent {
         Claude => (Some("repo-skill"), Some("repo-mcp")),
         Codex => (Some("repo-skill"), None),
@@ -953,7 +948,7 @@ async fn a_deleted_profile_an_interactive_chat_falls_back_to_global_with_a_notic
     let env = Env::from([("GROK_HOME".to_owned(), m.world.account_home(Grok).unwrap())]);
     assert_eq!(m.launch_config(&interactive.id).launch_env, Some(env));
     assert_eq!(m.tab(&interactive.id).profile_id, Some(None), "the tab mirrors Global");
-    let rows = activities(&log(&m.host.test, &interactive.id));
+    let rows = activities(&m.host.test.store.log(&interactive.id));
     let announced = |row: &&Rc<ThreadActivityItem>| row.activity_kind == "runtime.warning" && to_value(&row.payload)["reason"] == "profile-deleted";
     let notice = rows.iter().find(announced).expect("a deleted-profile fallback is announced");
     assert_eq!(to_value(&notice.payload), json!({ "profileId": null, "previousProfileId": editor, "reason": "profile-deleted" }));

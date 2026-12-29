@@ -1,5 +1,5 @@
 /**
- * The editor tab's chrome on a phone (workflows spec §7.4): a compact top bar
+ * The editor tab's chrome on a phone: a compact top bar
  * (close, the name — renamed in place — the save state, the enabled switch,
  * an overflow menu), the Steps · Canvas · Runs switch, and a floating
  * thumb-reach toolbar: Add · Undo · Redo · Fit · Tidy · Run.
@@ -13,9 +13,8 @@
  * captions (each keeps its accessible name).
  */
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
-  ArrowLeft,
   Check,
   CloudOff,
   KeyRound,
@@ -31,13 +30,11 @@ import {
   X
 } from "lucide-react";
 
-import { WORKFLOW_LIMITS } from "@orquester/api";
-
 import { cn } from "../../../lib/cn";
 import type { EditorSaveState } from "../../../lib/workflows/editor-store";
 import { ActivityPulse } from "../../ui/activity-pulse";
-import { Glide } from "../../ui/glide";
-import { SwitchTrack } from "../EditorToolbar";
+import { Segmented } from "../../ui/segmented";
+import { SwitchTrack, useWorkflowNameField } from "../EditorToolbar";
 import { ActionSheet } from "./WorkflowSheet";
 
 export type PhoneEditorView = "steps" | "canvas" | "runs";
@@ -51,8 +48,7 @@ export interface PhoneTopBarProps {
   saveState: EditorSaveState;
   onRetrySave: () => void;
   readOnly: boolean;
-  /** Back (in a run, to the editor) or close the tab. */
-  onBack: (() => void) | null;
+  /** Close the tab. */
   onClose: (() => void) | null;
   onSettings: () => void;
   onSecrets: () => void;
@@ -91,57 +87,32 @@ const SaveLine: React.FC<{ state: EditorSaveState; onRetry: () => void }> = ({ s
 };
 
 export const PhoneTopBar: React.FC<PhoneTopBarProps> = (props) => {
-  const [text, setText] = useState(props.name);
-  const focused = useRef(false);
+  const { inputProps } = useWorkflowNameField(props.name, props.onRename);
   const [menu, setMenu] = useState(false);
-  useEffect(() => {
-    if (!focused.current) setText(props.name);
-  }, [props.name]);
-  const commit = (): void => {
-    const next = text.trim();
-    if (next.length === 0) setText(props.name);
-    else if (next !== props.name) props.onRename(next.slice(0, WORKFLOW_LIMITS.maxNameLength));
-  };
   const blocked = !props.enabled && props.enableRefusal !== null;
-  const back = props.onBack ?? props.onClose;
   return (
     <div className="flex h-14 min-w-0 shrink-0 items-center gap-1 border-b border-neutral-800 bg-neutral-950 px-1 short:h-12">
-      {back ? (
+      {props.onClose ? (
         <button
           type="button"
-          aria-label={props.onBack ? "Back to the editor" : "Close the workflow"}
-          onClick={back}
+          aria-label="Close the workflow"
+          onClick={props.onClose}
           className={cn(
             "flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-neutral-300 transition-colors hover:bg-neutral-900 active:bg-neutral-800 short:h-10 short:w-10",
             FOCUS
           )}
         >
-          {props.onBack ? <ArrowLeft size={20} aria-hidden /> : <X size={20} aria-hidden />}
+          <X size={20} aria-hidden />
         </button>
       ) : (
         <span className="w-2" />
       )}
       <div className="min-w-0 flex-1" title={props.name}>
         <input
-          value={text}
+          {...inputProps}
           readOnly={props.readOnly}
           aria-label="Workflow name"
-          maxLength={WORKFLOW_LIMITS.maxNameLength}
           enterKeyHint="done"
-          onFocus={() => {
-            focused.current = true;
-          }}
-          onChange={(event) => setText(event.target.value)}
-          onBlur={() => {
-            focused.current = false;
-            commit();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              (event.target as HTMLInputElement).blur();
-            }
-          }}
           className="peer block h-7 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-1 text-base font-semibold text-neutral-50 transition-colors focus:border-accent focus:bg-neutral-900 focus:text-clip focus:outline-none"
         />
         {/* The name keeps its touch height, so this line tucks under it, and gives way to its frame while it is edited. */}
@@ -156,13 +127,7 @@ export const PhoneTopBar: React.FC<PhoneTopBarProps> = (props) => {
         aria-label={props.enabled ? "Enabled — its triggers fire" : "Disabled — no triggers; runs on Run now, or when another workflow calls it"}
         title={blocked ? props.enableRefusal! : undefined}
         disabled={props.readOnly}
-        onClick={() => {
-          if (blocked) {
-            props.onToggleEnabled(true); // the editor says why it refuses
-            return;
-          }
-          props.onToggleEnabled(!props.enabled);
-        }}
+        onClick={() => props.onToggleEnabled(!props.enabled)} // when blocked, the editor says why it refuses
         className={cn("flex h-11 shrink-0 items-center gap-2 rounded-full px-2 transition-colors active:bg-neutral-900 short:h-10", FOCUS)}
       >
         <SwitchTrack on={props.enabled} className={cn(blocked && "opacity-40")} />
@@ -206,36 +171,22 @@ export const PhoneViewSwitch: React.FC<{
   liveRuns: number;
 }> = ({ view, onView, liveRuns }) => (
   <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-3 py-2 short:py-1">
-    <div role="radiogroup" aria-label="View" className="relative mx-auto flex max-w-2xl gap-0.5 rounded-lg bg-neutral-800/50 p-0.5">
-      <Glide active={view} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
-      {(
-        [
-          ["steps", "Steps"],
-          ["canvas", "Canvas"],
-          ["runs", "Runs"]
-        ] as const
-      ).map(([id, label]) => {
-        const active = view === id;
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            data-glide={active ? "" : undefined}
-            onClick={() => onView(id)}
-            className={cn(
-              "relative flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md text-sm font-medium transition-colors duration-150 short:h-8",
-              FOCUS,
-              active ? "text-neutral-50" : "text-neutral-400 active:text-neutral-200 can-hover:hover:text-neutral-200"
-            )}
-          >
-            {id === "runs" && liveRuns > 0 ? <ActivityPulse size={10} label={`${liveRuns} running`} /> : null}
-            {label}
-          </button>
-        );
-      })}
-    </div>
+    <Segmented
+      label="View"
+      value={view}
+      onChange={onView}
+      fill
+      className="mx-auto max-w-2xl [&>button]:h-10 [&>button]:text-sm short:[&>button]:h-8"
+      options={[
+        { value: "steps", label: "Steps" },
+        { value: "canvas", label: "Canvas" },
+        {
+          value: "runs",
+          label: "Runs",
+          icon: liveRuns > 0 ? <ActivityPulse size={10} label={`${liveRuns} running`} /> : undefined
+        }
+      ]}
+    />
   </div>
 );
 

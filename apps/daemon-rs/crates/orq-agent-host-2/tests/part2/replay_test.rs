@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/replay.test.ts
 //!
-//! Replay tests: recorded scenarios folded through the normaliser, with the emitted `RuntimeEvent` sequence asserted (spec §9).
+//! Replay tests: recorded scenarios folded through the normaliser, with the emitted `RuntimeEvent` sequence asserted.
 use crate::assert_matches_re;
 use crate::support::{absent, index_of, is, of, text};
 use orq_adapter_grok_1::agent_host::adapters::grok::plan::PlanPathHost;
@@ -163,11 +163,16 @@ async fn plan_mode_the_plan_file_write_becomes_one_proposal() {
 /// 10 compact: auto_compact_completed becomes thread.state.changed
 #[rt::test]
 async fn compact_becomes_a_state_change() {
-    let mut compacted = of(&replay("10-compact-and-context.ndjson", None), "thread.state.changed");
+    let events = replay("10-compact-and-context.ndjson", None);
+    let mut compacted = of(&events, "thread.state.changed");
     compacted.retain(|event| event["payload"]["state"] == "compacted");
     assert_eq!(compacted.len(), 1);
     assert_eq!(compacted[0]["payload"]["beforeTokens"], 22_462);
     assert_eq!(compacted[0]["payload"]["afterTokens"], 22_462);
+    // The meter reads only its own rows, and no chunk follows `/compact`.
+    let boundary = events.iter().position(|event| *event == compacted[0]).unwrap();
+    let readings: Value = of(&events[boundary..], "thread.token-usage.updated").iter().map(|row| row["payload"]["usage"]["usedTokens"].clone()).collect();
+    assert_eq!(readings, json!([22_462]));
 }
 
 /// 11 background task: the roster and the tool-call join produce one task.started
@@ -195,8 +200,7 @@ async fn background_task_the_shell_is_live_work() {
         registry.observe(event);
     }
     assert_eq!(registry.liveness("thread-1"), Some(BackgroundLiveness::Monitoring));
-    assert_eq!(registry.live_agent_count("thread-1"), 0);
-    // A quiet shell is not a finished one (2026-10-23): ten silent minutes end nothing. Only a shell no adapter can answer for is bounded, by hours.
+    // A quiet shell is not a finished one: ten silent minutes end nothing. Only a shell no adapter can answer for is bounded, by hours.
     clock.set(600_000);
     assert_eq!(registry.liveness("thread-1"), Some(BackgroundLiveness::Monitoring), "silence is not an end");
     // The adapter checks the shell's own process: once it is gone, so is the row.

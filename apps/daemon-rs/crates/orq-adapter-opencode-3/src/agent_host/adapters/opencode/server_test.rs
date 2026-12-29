@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/server.test.ts
 //!
-//! Server-pool tests against the **scripted mock peer** of `testing/peer.rs` (spec §9), launched through the *same* `spawn_provider_child`
+//! Server-pool tests against the **scripted mock peer** of `testing/peer.rs`, launched through the *same* `spawn_provider_child`
 //! path the real `opencode serve` uses. That means the spawn, the stdout scrape, the handshake deadline, the auth header, the version gate
 //! and the refcounted lifecycle are all exercised without an account, a network call or the real CLI. What the peer does and does not model is
 //! documented there.
@@ -8,27 +8,16 @@
 //! Nothing here waits on a timer: every assertion waits on a readiness line, a health response or a child exit.
 use super::*;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::{Peer, make_peer};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Warnings;
 use rt::abort::AbortController;
-use rt::process::{SIGKILL, kill};
+use rt::process::{SIGKILL, SIGUSR2, kill};
 use rt::time::advance;
-
-/// Keeps what is warned.
-#[derive(Default)]
-struct TestLogger(RefCell<Vec<String>>);
-impl AdapterLogger for TestLogger {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, message: &str, _: Option<LogDetail<'_>>) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
 
 /// A peer, and a pool of its servers.
 struct World {
     peer: Peer,
     controller: AbortController,
-    logger: Rc<TestLogger>,
+    logger: Rc<Warnings>,
     /// What `build_env` was asked for.
     seen: Rc<RefCell<Vec<OpenCodeServerRef>>>,
     pool: Rc<OpenCodeServerPool>,
@@ -41,7 +30,7 @@ impl World {
     }
 
     fn with(extra_env: &[(&str, &str)], change: impl FnOnce(&mut OpenCodeServerPoolOptions)) -> Self {
-        let (peer, controller, logger) = (make_peer(), AbortController::new(), Rc::new(TestLogger::default()));
+        let (peer, controller, logger) = (make_peer(), AbortController::new(), Rc::new(Warnings::default()));
         let (bin, env) = (peer.bin.clone(), launcher_env(&peer.dir, extra_env));
         let seen = Rc::new(RefCell::new(vec![]));
         let asked = seen.clone();
@@ -118,12 +107,24 @@ fn profile_spec() -> OpenCodeServerPoolSpec {
     spec("profile-a", &env, &["DROP_ME"])
 }
 
-/// recycle (agent profile §4.8) stops only an unheld server, and the next start waits for the old child to be gone
+/// Notes in `beside_old`, at every server start, whether the server in `old` still ran.
+fn note_start_beside(options: &mut OpenCodeServerPoolOptions, old: &Rc<RefCell<Option<Rc<OpenCodeServerHandle>>>>, beside_old: &Rc<Cell<bool>>) {
+    let (resolve_bin, old, beside_old) = (options.resolve_bin.clone(), old.clone(), beside_old.clone());
+    options.resolve_bin = Rc::new(move || {
+        beside_old.set(old.borrow().as_ref().is_some_and(|old| !old.has_exited()));
+        resolve_bin()
+    });
+}
+
+/// recycle stops only an unheld server, and the next start waits for the old child to be gone
 #[rt::test]
 async fn recycle_stops_only_an_unheld_server() {
-    let w = World::new(&[("MOCK_MODE", "ok")]);
+    let old: Rc<RefCell<Option<Rc<OpenCodeServerHandle>>>> = Rc::default();
+    let beside_old = Rc::new(Cell::new(false));
+    let w = World::with(&[("MOCK_MODE", "ok")], |options| note_start_beside(options, &old, &beside_old));
     let (pool, dir) = (&w.pool, &w.peer.dir);
     let first = w.acquire().await;
+    old.replace(Some(first.clone()));
     assert!(pool.recycle(dir, None).is_none(), "a held server is never recycled");
     assert!(!first.has_exited());
     first.release();
@@ -131,7 +132,7 @@ async fn recycle_stops_only_an_unheld_server() {
     let stopped = pool.recycle(dir, None).expect("an unheld server is stopped now, idle timer or not");
     assert!(!pool.is_warm(dir, None), "and is never handed out again");
     let second = w.acquire().await;
-    assert!(first.has_exited(), "the fresh server started only once the old one was gone");
+    assert!(!beside_old.get(), "the fresh server's start began only once the old one was gone");
     assert_ne!(second.pid, first.pid);
     stopped.await;
     assert!(pool.recycle("/no/such/project", None).is_none(), "nothing runs there");
@@ -189,6 +190,38 @@ async fn a_peer_that_dies_fails_with_its_stderr_excerpt() {
     let message = w.refusal(None).await;
     assert!(message.contains("exited with code 3"), "{message}");
     assert!(message.contains("mock peer: fatal error"), "{message}");
+    w.end().await;
+}
+
+/// a server whose port was taken before it bound it is started on another one
+#[rt::test]
+async fn a_server_whose_port_was_taken_is_started_on_another_one() {
+    // What OpenCode 1.19.5 prints on a port in use.
+    let env = [("MOCK_MODE", "late"), ("MOCK_BIND_ERROR", "Error: Unexpected error\n\nServeError")];
+    // The first server's port, bound here before that server binds it.
+    let taken: Rc<RefCell<Option<net::Server>>> = Rc::default();
+    let first = taken.clone();
+    let w = World::with(&env, |options| {
+        options.on_stderr = Some(Rc::new(move |_, line, _| {
+            let Some(found) = rt::re!(r"will bind port (\d+) \(pid (\d+)\)").exec(&line.text) else { return };
+            let (port, pid) = (found.str(1).parse::<u16>().unwrap(), found.str(2).parse().unwrap());
+            if first.borrow().is_some() {
+                return kill(pid, SIGUSR2).unwrap();
+            }
+            let server = net::create_server(net::ServerOptions::default(), |_| {});
+            first.replace(Some(server.clone()));
+            rt::spawn(async move {
+                server.listen((port, "127.0.0.1")).await.unwrap();
+                kill(pid, SIGUSR2).unwrap();
+            })
+            .detach();
+        }));
+    });
+    let handle = w.acquire().await;
+    let taken = taken.take().expect("the first server's port was taken");
+    assert_ne!(Url::parse(&handle.url).unwrap().port(), taken.port().to_string());
+    handle.release();
+    taken.close().await.unwrap();
     w.end().await;
 }
 
@@ -267,6 +300,30 @@ async fn a_reacquire_inside_the_idle_window_cancels_the_close() {
     second.release();
     advance(30_000).await;
     second.exited.clone().await;
+    w.end().await;
+}
+
+/// an idle close in flight is waited for, by the key's next start and by stopAll
+#[rt::test]
+async fn an_idle_close_in_flight_is_waited_for() {
+    let old: Rc<RefCell<Option<Rc<OpenCodeServerHandle>>>> = Rc::default();
+    let beside_old = Rc::new(Cell::new(false));
+    let w = World::with(&[("MOCK_MODE", "ok")], |options| note_start_beside(options, &old, &beside_old));
+    let close_idle = async |handle: &OpenCodeServerHandle| {
+        tokio::time::pause();
+        handle.release();
+        advance(30_000).await;
+        tokio::time::resume();
+        assert!(w.pool.list().is_empty(), "its stop has begun");
+    };
+    let first = w.acquire().await;
+    old.replace(Some(first.clone()));
+    close_idle(&first).await;
+    let second = w.acquire().await;
+    assert!(!beside_old.get(), "the fresh server's start began only once the old one was gone");
+    close_idle(&second).await;
+    w.pool.stop_all().await.unwrap();
+    assert!(second.has_exited(), "the host may exit only once the server is gone");
     w.end().await;
 }
 

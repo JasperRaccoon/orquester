@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/session-tools.test.ts
 //!
-//! Codex's `orquester` session-tool server (design 2026-10-14 §1.2–§1.4), against the scripted mock app-server: the thread config carries the
+//! Codex's `orquester` session-tool server, against the scripted mock app-server: the thread config carries the
 //! server and names an env var, the credential is in the child's env only (never argv, never a frame), the instruction block is additive
 //! application context, and the credential is revoked when the child is gone.
 use crate::support::{Cleanups, cwd, frame, params, process_env, resolve_bin, start_input, system_home, write_script};
@@ -75,7 +75,7 @@ fn servers_config(servers: Value, turns: Vec<MockTurnScript>) -> MockConfig {
 
 // codex session tools: the builders
 
-/// the thread config switches off every server the manifest denies, never our own name (§12.1)
+/// the thread config switches off every server the manifest denies, never our own name
 #[test]
 fn the_thread_config_switches_off_every_denied_server_never_our_own_name() {
     let deny = Some(names(["orquester_remote", "orquester", "my remote", "my-remote"]));
@@ -84,7 +84,7 @@ fn the_thread_config_switches_off_every_denied_server_never_our_own_name() {
     assert_eq!(config["mcp_servers.my-remote.enabled"], false);
     // Any character but `.` is fine in a dotted key (probed on 0.159.0).
     assert_eq!(config["mcp_servers.my remote.enabled"], false);
-    // `orquester` is ours: the thread entry already replaces a user's same-named one.
+    // `orquester` is ours here, and ours is never denied.
     assert_eq!(config.get("mcp_servers.orquester.enabled"), None);
     assert_ne!(config["mcp_servers.orquester"].get("enabled"), Some(&json!(false)), "the host server stays enabled");
 }
@@ -231,7 +231,7 @@ async fn without_a_registered_toolkit_nothing_changes() {
     cleanups.run().await;
 }
 
-// codex session tools: a fork (thread lineage, spec 2026-10-14 §6)
+// codex session tools: a fork
 
 /// the fork's own process gets no credential, and the child thread gets its OWN grant — never the parent's
 #[rt::test]

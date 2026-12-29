@@ -1,5 +1,5 @@
 // Rollup/Vite plugins of the embed build (vite.embed.config.ts): CSS imports
-// turned into shadow-root sheets, the build guard (design §5.6), and the files
+// turned into shadow-root sheets, the build guard, and the files
 // written beside the bundle — manifest.json, LICENSES.txt, variables.json.
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -74,7 +74,7 @@ export interface EmbedGuardOptions {
 
 /**
  * Fails the build when the emitted bundle holds a forbidden `packages/ui`
- * module (design §5.6) or a CSS file (which Vite would inject into the host
+ * module or a CSS file (which Vite would inject into the host
  * page's `<head>`). Warns about rendered `packages/ui` components Tailwind does
  * not scan, whose classes would be missing from the shadow root's CSS.
  */
@@ -116,7 +116,7 @@ export function embedGuard(options: EmbedGuardOptions): Plugin {
       }
       this.error(
         `embed guard: ${forbidden.length} packages/ui module(s) that pull in the whole app are in the bundle ` +
-          `(design §5.6; ORQUESTER_EMBED_GUARD=report lists them without failing):${list}`
+          `(ORQUESTER_EMBED_GUARD=report lists them without failing):${list}`
       );
     }
   };

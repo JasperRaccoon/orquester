@@ -4,7 +4,7 @@
 //!
 //! Browsers paint a `multipart/x-mixed-replace` part only once the next part begins, and the hub writes a part only when the screen
 //! changes: left alone, an `<img>` viewer never shows a still screen and always hides the last frame of a change.
-//! [`repeat_still_frame`] re-sends the last complete part once after a short quiet period so it paints (devices spec §8).
+//! [`repeat_still_frame`] re-sends the last complete part once after a short quiet period so it paints.
 use bytes::Bytes;
 use rt::stream::{Transform, TransformOptions};
 use rt::time::{Timer, set_timeout};

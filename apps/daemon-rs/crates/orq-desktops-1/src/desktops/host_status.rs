@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/host-status.ts
 //!
-//! Host prerequisites for desktops (desktop spec §4): which tools resolve, whether ffmpeg can capture PulseAudio and encode Opus, GL and
+//! Host prerequisites for desktops: which tools resolve, whether ffmpeg can capture PulseAudio and encode Opus, GL and
 //! system checks, and one apt install hint for whatever is missing.
 use super::voxl::ReadVoxlStatus;
 use async_trait::async_trait;
@@ -41,7 +41,7 @@ pub const DESKTOP_TOOLS: &[DesktopToolSpec] = &[
 /// Ubuntu package of Mesa's software OpenGL driver (recommended, not required).
 const MESA_DRI_PACKAGE: &str = "libgl1-mesa-dri";
 
-/// Package order in the hint (the spec's list).
+/// Package order in the hint.
 const PACKAGE_ORDER: &[&str] =
     &["tigervnc-standalone-server", "openbox", "pulseaudio", "pulseaudio-utils", "dbus-x11", "libgl1-mesa-dri", "tmux", "ffmpeg", "xcompmgr"];
 
@@ -68,14 +68,14 @@ pub fn parse_ffmpeg_opus_encoder(encoders_output: &str) -> bool {
     encoders_output.split('\n').any(|line| rt::re!(r"^ [A-Z.]{6} libopus(\s|$)").test(line))
 }
 
-/// Each package once: the spec's first, in its order, then any other.
+/// Each package once: the listed ones first, in their order, then any other.
 fn order_packages(missing_packages: &[impl AsRef<str>]) -> Vec<String> {
     let missing: IndexSet<&str> = missing_packages.iter().map(AsRef::as_ref).collect();
     let known = PACKAGE_ORDER.iter().copied().filter(|pkg| missing.contains(pkg));
     known.chain(missing.iter().copied().filter(|pkg| !PACKAGE_ORDER.contains(pkg))).map(str::to_owned).collect()
 }
 
-/// The apt command for the missing packages in the spec's order, or `None` when nothing is missing.
+/// The apt command for the missing packages in list order, or `None` when nothing is missing.
 pub fn build_install_hint(missing_packages: &[impl AsRef<str>]) -> Option<String> {
     let ordered = order_packages(missing_packages);
     (!ordered.is_empty()).then(|| format!("sudo apt-get install -y {}", ordered.join(" ")))
@@ -144,8 +144,8 @@ impl HostAptGet for SystemAptGet {
         let output = Rc::<RefCell<String>>::default();
         for stream in [child.stdout(), child.stderr()] {
             let output = output.clone();
-            stream.on_data(move |chunk| {
-                let joined = format!("{}{}", output.borrow(), String::from_utf8_lossy(chunk));
+            stream.on_text(move |text| {
+                let joined = format!("{}{text}", output.borrow());
                 *output.borrow_mut() = rt::str16::slice_from(&joined, -16_384).into_owned();
             });
         }
@@ -336,21 +336,21 @@ struct FfmpegCaps {
     opus: bool,
 }
 
-/// Detects the host once per call for the tools (installing a package lights desktops up without a restart), and once per daemon run for the
-/// ffmpeg capability probe and the tmux version (both spawn a process).
+/// Detects the host once per call for the tools (installing a package lights desktops up without a restart), once per ffmpeg for its
+/// capabilities, and for the tmux version until it is new enough (both spawn a process).
 pub struct DesktopHostProbe {
     options: DesktopHostProbeOptions,
     apt: Rc<dyn HostAptGet>,
     /// By the ffmpeg's path.
     ffmpeg_caps: RefCell<Option<(String, Promise<FfmpegCaps>)>>,
-    tmux_ok: Cell<Option<bool>>,
+    tmux_ok: Cell<bool>,
     installing: RefCell<Option<Promise<Result<DesktopHostStatus>>>>,
 }
 impl DesktopHostProbe {
     /// A probe that has checked nothing yet.
     pub fn new(options: DesktopHostProbeOptions) -> Rc<Self> {
         let apt = options.apt.clone().unwrap_or_else(system_apt_get);
-        Rc::new(Self { options, apt, ffmpeg_caps: RefCell::default(), tmux_ok: Cell::new(None), installing: RefCell::default() })
+        Rc::new(Self { options, apt, ffmpeg_caps: RefCell::default(), tmux_ok: Cell::new(false), installing: RefCell::default() })
     }
 
     /// The host as it is now. A `voxl` that cannot be checked is reported as unavailable, never an error.
@@ -358,7 +358,7 @@ impl DesktopHostProbe {
         let DesktopHostEvaluation { status, missing_packages } = self.probe().await;
         let install_hint = build_install_hint(&missing_packages);
         let can_install = install_hint.is_some() && self.apt.available().await?;
-        // voxl is optional (spec 2026-11-10 R4.7): it never makes desktops unavailable.
+        // voxl is optional: it never makes desktops unavailable.
         let voxl = match &self.options.voxl {
             Some(voxl) => Some(voxl().await.unwrap_or_else(|error| voxl_probe_failed(&error))),
             None => None,
@@ -408,8 +408,6 @@ impl DesktopHostProbe {
                 result = self.apt.run(&install).await?;
             }
         }
-        // A newly installed tmux has not had its version checked yet.
-        self.tmux_ok.set(None);
         if result.code != 0 {
             return Err(DesktopHostInstallError::new(
                 DesktopHostInstallErrorReason::Failed,
@@ -429,8 +427,9 @@ impl DesktopHostProbe {
             Some(ffmpeg) => self.ffmpeg_capabilities(ffmpeg).await,
             None => FfmpegCaps::default(),
         };
-        let tmux_version_ok = self.tmux_ok.get().unwrap_or_else(|| tmux_available() && tmux_version_ok());
-        self.tmux_ok.set(Some(tmux_version_ok));
+        // Kept only once it is fine: a missing or old tmux can be replaced while the daemon runs.
+        let tmux_version_ok = self.tmux_ok.get() || (tmux_available() && tmux_version_ok());
+        self.tmux_ok.set(tmux_version_ok);
         let facts = DesktopHostFacts {
             tool_paths,
             ffmpeg_pulse: caps.pulse,

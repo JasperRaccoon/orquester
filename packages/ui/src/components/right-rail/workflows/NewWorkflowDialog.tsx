@@ -12,7 +12,7 @@ import { FolderOpen, Loader2 } from "lucide-react";
 import type { Workflow } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
-import { useIsDesktop, useMediaQuery } from "../../../hooks/use-media-query";
+import { useTouchLayout } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
 import { ensureProjectIndex, useProjectIndex } from "../../../lib/project-index";
@@ -29,8 +29,9 @@ import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Modal } from "../../ui/modal";
 import { WorkspaceRepoPicker } from "../../workflows/RepoPicker";
+import { Field } from "../form";
 import { RailSegmented, type RailSegmentOption } from "../primitives";
-import { DialogHeader, Field, SelectField } from "./dialog-parts";
+import { DialogHeader, SelectField } from "./dialog-parts";
 
 export interface NewWorkflowDialogProps {
   /** The open project ("" for none). */
@@ -44,10 +45,7 @@ const baseName = (path: string): string => path.replace(/\/+$/, "").split("/").p
 export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPath, onClose, onCreated }) => {
   const api = useApi();
   const ids = useId();
-  // Finger-sized on a phone, and on any touch screen (a tablet, a landscape
-  // phone) that gets the desktop layout.
-  const coarsePointer = useMediaQuery("(pointer: coarse)");
-  const touch = !useIsDesktop() || coarsePointer;
+  const touch = useTouchLayout();
   const workspaces = useAppStore((state) => state.workspaces);
   const index = useProjectIndex();
   const [draft, setDraft] = useState<NewWorkflowDraft>(() => initialNewWorkflowDraft(projectPath));
@@ -75,8 +73,8 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
     setError(null);
   };
   const resolution = resolveNewWorkflow(draft, projectPath);
-  const fieldError = (field: string): string | null =>
-    touched && !resolution.ok && resolution.field === field ? resolution.message : null;
+  const fieldError = (field: string): string | undefined =>
+    touched && !resolution.ok && resolution.field === field ? resolution.message : undefined;
 
   const submit = async () => {
     setTouched(true);

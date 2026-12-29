@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/loop-turn.ts
 //!
-//! An agent block's later pass in a loop (spec 2026-11-10 §7.3).
+//! An agent block's later pass in a loop.
 //!
 //! A loop edge's `session` applies to every agent block of its reset set:
 //! - `continue`: a follow-up turn in the chat of the block's previous pass: a header ("Workflow loop: pass 2 of up to 3"), the feedback (the
@@ -165,7 +165,7 @@ pub trait LoopSessionHost {
     async fn retry<T>(&self, f: impl AsyncFn() -> Result<T>) -> Result<T>;
 }
 
-/// §7.3: where this pass talks to its agent. `New` when the loop says so; else the previous pass's chat when it is still there and settles (a
+/// Where this pass talks to its agent. `New` when the loop says so; else the previous pass's chat when it is still there and settles (a
 /// reset may have stopped it mid-turn); else a new chat and the reason. Fails only as `host` does (its `ToolError` from the listing is a reason).
 pub async fn choose_loop_session(input: LoopSessionInput<'_>, host: &impl LoopSessionHost) -> Result<LoopSessionChoice> {
     let new_chat = |reason: &str| Ok(LoopSessionChoice::New { reason: Some(reason.to_owned()) });
@@ -199,7 +199,7 @@ pub async fn choose_loop_session(input: LoopSessionInput<'_>, host: &impl LoopSe
     }
 }
 
-/// The note a pass records when its `continue` started a new chat (§7.3).
+/// The note a pass records when its `continue` started a new chat.
 pub fn new_chat_note(reason: &str) -> String {
     format!("new chat: previous session unavailable ({reason})")
 }

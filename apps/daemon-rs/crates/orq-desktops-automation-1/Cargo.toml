@@ -17,6 +17,7 @@ orq-devices-2.workspace = true
 zod.workspace = true
 
 [dev-dependencies]
+orq-root-2.workspace = true
 
 [lints]
 workspace = true

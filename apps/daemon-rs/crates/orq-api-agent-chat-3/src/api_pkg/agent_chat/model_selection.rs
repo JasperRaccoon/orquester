@@ -1,12 +1,12 @@
 //! Port of packages/api/src/agent-chat/model-selection.ts
 //!
-//! The composer picker's model logic (unified MCP design 2026-10-15 §4.1, D-20). One source for what the composer's model
+//! The composer picker's model logic. One source for what the composer's model
 //! chip shows and what `list_agents` reports to agents: which model a launch naming none gets, a model's chip label and
 //! picker hint, and each option's current value. [`provider_picker_view`] is the catalogue as the picker presents it.
 
 use super::adapter_types::{
     ModelSelection, ProviderModel, ProviderOptionChoice, ProviderOptionDescriptor, ProviderOptionSelectionValue, ProviderOptionType,
-    ProviderSnapshot, ProviderSnapshotStatus, RuntimeMode, SelectProviderOptionDescriptor,
+    ProviderSnapshotStatus, RuntimeMode, SelectProviderOptionDescriptor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,7 @@ pub fn option_descriptors(model: Option<&ProviderModel>) -> &[ProviderOptionDesc
     model.and_then(|model| model.capabilities.as_ref()?.option_descriptors.as_deref()).unwrap_or_default()
 }
 
-/// The reasoning select of a model, or `None`: what gates `/effort` (§4.6.7).
+/// The reasoning select of a model, or `None`: what gates `/effort`.
 pub fn find_reasoning_descriptor(model: Option<&ProviderModel>) -> Option<&SelectProviderOptionDescriptor> {
     option_descriptors(model)
         .iter()
@@ -27,7 +27,7 @@ pub fn find_reasoning_descriptor(model: Option<&ProviderModel>) -> Option<&Selec
 }
 
 /// The model a selection names, else the default: the provider's `isDefault` model that is not legacy, else its first
-/// non-legacy model, else its first model (D-23: a legacy model is never chosen by default, but one named explicitly is
+/// non-legacy model, else its first model (a legacy model is never chosen by default, but one named explicitly is
 /// honoured).
 pub fn resolve_selected_model<'a>(models: &'a [ProviderModel], selection: Option<&ModelSelection>) -> Option<&'a ProviderModel> {
     if let Some(selection) = selection
@@ -87,13 +87,6 @@ pub fn current_option_value(
     }
 }
 
-/// The label of a select's value, the raw value when no choice has it, `None` when it is absent or no string.
-pub fn option_choice_label(descriptor: &SelectProviderOptionDescriptor, value: Option<&ProviderOptionSelectionValue>) -> Option<String> {
-    let value = value?.as_str()?;
-    let choice = descriptor.options.iter().find(|choice| choice.id == value);
-    Some(choice.map_or(value, |choice| &choice.label).to_owned())
-}
-
 // --- Permission modes ---
 
 /// `Readonly<Record<RuntimeMode, string>>`: one text per mode, `RUNTIME_MODE_LABELS[mode]`.
@@ -105,19 +98,6 @@ pub struct RuntimeModeTexts {
     pub full_access: &'static str,
 }
 
-impl RuntimeModeTexts {
-    /// The mode's text; a mode this build does not know has none.
-    pub const fn get(&self, mode: RuntimeMode) -> &'static str {
-        match mode {
-            RuntimeMode::ApprovalRequired => self.approval_required,
-            RuntimeMode::AutoAcceptEdits => self.auto_accept_edits,
-            RuntimeMode::Auto => self.auto,
-            RuntimeMode::FullAccess => self.full_access,
-            RuntimeMode::Other(_) => "",
-        }
-    }
-}
-
 impl std::ops::Index<RuntimeMode> for RuntimeModeTexts {
     type Output = &'static str;
     fn index(&self, mode: RuntimeMode) -> &&'static str {
@@ -126,12 +106,13 @@ impl std::ops::Index<RuntimeMode> for RuntimeModeTexts {
             RuntimeMode::AutoAcceptEdits => &self.auto_accept_edits,
             RuntimeMode::Auto => &self.auto,
             RuntimeMode::FullAccess => &self.full_access,
+            // A mode this build does not know.
             RuntimeMode::Other(_) => &"",
         }
     }
 }
 
-/// Short chip labels for the four permission modes (§4.4's own column headings).
+/// Short chip labels for the four permission modes (own column headings).
 pub const RUNTIME_MODE_LABELS: RuntimeModeTexts = RuntimeModeTexts {
     approval_required: "Supervised",
     auto_accept_edits: "Accept edits",
@@ -147,15 +128,7 @@ pub const RUNTIME_MODE_HINTS: RuntimeModeTexts = RuntimeModeTexts {
     full_access: "Nothing asks. The agent may run any command in this project.",
 };
 
-/// The composer's permission menu hints: shorter, no full stop.
-pub const RUNTIME_MODE_SHORT_HINTS: RuntimeModeTexts = RuntimeModeTexts {
-    approval_required: "Every tool call asks first",
-    auto_accept_edits: "File edits apply without asking",
-    auto: "The provider reviews its own work where it can",
-    full_access: "Nothing asks. Commands run unsupervised",
-};
-
-// --- The picker view (what `list_agents` reports, spec §4.1) ---
+// --- The picker view (what `list_agents` reports) ---
 
 /// One option of a model as the picker presents it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -216,12 +189,6 @@ pub struct PickerView {
 pub struct PickerSnapshot<'a> {
     pub status: ProviderSnapshotStatus,
     pub models: &'a [ProviderModel],
-}
-
-impl<'a> From<&'a ProviderSnapshot> for PickerSnapshot<'a> {
-    fn from(snapshot: &'a ProviderSnapshot) -> Self {
-        PickerSnapshot { status: snapshot.status, models: &snapshot.models }
-    }
 }
 
 /// [`provider_picker_view`]'s options.

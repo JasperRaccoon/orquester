@@ -1,4 +1,5 @@
 import type { OwnerSummary, RepoSummary } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import { AccountError } from "../account-error";
 import { rateGateFor } from "./rate-gate";
@@ -18,7 +19,7 @@ import type {
   SshProbe,
   UrlContext
 } from "./types";
-import { GitRemoteError, POLL_PAGE_SIZE, retryAfterMs } from "./types";
+import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs, sshFailureLine } from "./types";
 
 const GITHUB_API = "https://api.github.com";
 
@@ -27,10 +28,9 @@ const SCOPES = "write:public_key, user:email, read:user, repo, read:org";
 /**
  * Token-only GitHub REST helpers + the `GitProvider` implementation. No
  * `AccountsService` dependency — `AccountsService` reads the token and delegates
- * here. Every call is Bearer auth, `Accept: application/vnd.github+json`, and an
- * `AccountError` (400 for 401/403 so the route maps a bad/expired token to a
- * client error, else 502) on any non-2xx. The token appears only in the
- * `Authorization` header — never in a URL, argv, or log line.
+ * here. Every call is Bearer auth, `Accept: application/vnd.github+json`, and a
+ * non-2xx throws the `GitRemoteError` `githubError` builds. The token appears only
+ * in the `Authorization` header — never in a URL, argv, or log line.
  */
 
 /**
@@ -85,7 +85,7 @@ async function githubError(response: Response, method: string, path: string): Pr
       429,
       `GitHub ${method} ${path} → ${response.status}: rate limit exceeded${
         wait !== undefined ? ` (retry in ${Math.ceil(wait / 1000)} s)` : ""
-      }. ${detail.slice(0, 200)}`,
+      }. ${headChars(detail, 200)}`,
       "rate_limited",
       response.status,
       wait
@@ -95,7 +95,7 @@ async function githubError(response: Response, method: string, path: string): Pr
   const hint = unauthorized ? ` (check the token's scopes: ${SCOPES})` : "";
   return new GitRemoteError(
     unauthorized ? 400 : 502,
-    `GitHub ${method} ${path} → ${response.status}${hint}. ${detail.slice(0, 200)}`,
+    `GitHub ${method} ${path} → ${response.status}${hint}. ${headChars(detail, 200)}`,
     unauthorized ? "auth" : response.status === 404 ? "not_found" : "upstream",
     response.status
   );
@@ -217,18 +217,14 @@ async function githubJson(
 
 /** Map one GitHub repo JSON object to the wire `RepoSummary`. */
 function toRepoSummary(repo: Record<string, unknown>): RepoSummary {
-  const owner =
-    typeof repo.owner === "object" && repo.owner !== null
-      ? (repo.owner as { login?: unknown }).login
-      : undefined;
   return {
-    fullName: typeof repo.full_name === "string" ? repo.full_name : "",
-    owner: typeof owner === "string" ? owner : "",
-    name: typeof repo.name === "string" ? repo.name : "",
+    fullName: text(repo.full_name),
+    owner: loginOf(repo.owner),
+    name: text(repo.name),
     private: repo.private === true,
-    sshUrl: typeof repo.ssh_url === "string" ? repo.ssh_url : "",
+    sshUrl: text(repo.ssh_url),
     httpsUrl: typeof repo.clone_url === "string" ? repo.clone_url : undefined,
-    defaultBranch: typeof repo.default_branch === "string" ? repo.default_branch : "",
+    defaultBranch: text(repo.default_branch),
     description: typeof repo.description === "string" ? repo.description : null
   };
 }
@@ -262,11 +258,6 @@ async function listOrgs(token: string): Promise<string[]> {
       org && typeof org === "object" ? (org as { login?: unknown }).login : undefined
     )
     .filter((login): login is string => typeof login === "string");
-}
-
-/** The first two fields of an OpenSSH public key ("<type> <base64>") — the form GitHub stores. */
-function keyBody(publicKey: string): string {
-  return publicKey.trim().split(/\s+/).slice(0, 2).join(" ");
 }
 
 export const githubProvider: GitProvider = {
@@ -338,8 +329,7 @@ export const githubProvider: GitProvider = {
 
   /**
    * List every repo the account can reach (owner/collaborator/org member),
-   * following `Link` pagination to completion. The first request goes through the
-   * shared `github()` helper; subsequent pages reuse the absolute `next` URLs.
+   * following `Link` pagination to completion.
    */
   async listRepos(creds): Promise<RepoSummary[]> {
     const repos: RepoSummary[] = [];
@@ -420,8 +410,8 @@ export const githubProvider: GitProvider = {
       parse: (text) => {
         const match = /Hi ([^!]+)!/.exec(text);
         return match
-          ? { ok: true, login: match[1], message: text.slice(0, 200) }
-          : { ok: false, message: text.slice(0, 200) || "No greeting from GitHub." };
+          ? { ok: true, login: match[1], message: headChars(text, 200) }
+          : { ok: false, message: sshFailureLine(text) || "No greeting from GitHub." };
       }
     };
   },

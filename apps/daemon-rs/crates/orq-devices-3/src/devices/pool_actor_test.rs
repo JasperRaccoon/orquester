@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/devices/pool-actor.test.ts (`pool_actor.rs` is in orq-devices-1; the service and fakes are here).
-use super::service::{OpenLeaseRequest, ReleaseLeaseOptions};
+use super::service::{OpenLeaseRequest, OpenWait, ReleaseLeaseOptions};
 use super::test_support::{act, close, code_of, factory, immediate, matches, next_lease, of, open, open_android, open_with, refused, status};
 use super::testing::{FakeDeviceHost, FakeHostFactory, FakeProvisioned, TestDeviceService, TestDeviceServiceOptions, start_test_device_service};
 use async_trait::async_trait;
@@ -21,8 +21,8 @@ use rt::abort::{AbortController, AbortSignal};
 use rt::console::silent;
 use rt::date::iso;
 use rt::json::Value;
-use rt::testing::temp_dir;
-use rt::{Deferred, Promise, fs};
+use rt::testing::{read_json, temp_dir};
+use rt::{Deferred, Promise};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -170,9 +170,6 @@ fn pool_of(t: &TestDeviceService, host_id: &str) -> DeviceHostPoolInfo {
 fn draining(t: &TestDeviceService) -> Vec<String> {
     t.service.pool_summary().draining_host_ids.unwrap()
 }
-async fn read_json(path: &str) -> Value {
-    rt::json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
 fn plucked(list: &Value, keys: &[&str]) -> Value {
     list.as_array().unwrap().iter().map(|entry| keys.iter().map(|key| entry[*key].clone()).collect::<Value>()).collect()
 }
@@ -286,7 +283,7 @@ async fn a_waiting_panel_open_shows_the_rentals_progress() {
     matches(&labels[0], "^Renting a host for Android"); // the queue's own words first
     assert_eq!(labels.last().unwrap(), "Renting a Blacksmith Linux host", "then the rental's");
     assert_eq!(t.service.lease(&lease.id).unwrap().progress.unwrap().label, "Renting a Blacksmith Linux host");
-    t.service.release_thread("t2", DeviceLeaseCloseReason::ChatClosed).await;
+    t.service.release_thread("t2").await;
     assert_eq!(t.service.lease(&lease.id), None);
     finish.resolve(());
     immediate().await;
@@ -330,7 +327,7 @@ async fn standing_approval_rents_records_and_learns() {
     assert_eq!(*rented.factory.provisioned.borrow(), [FakeProvisioned { platform: ANDROID, approved: true }]);
     t.service.pool.tick();
     t.service.flush().await;
-    let file = read_json(&rt::path::join(&[&t.dir, "device-pool.json"])).await;
+    let file = read_json(&rt::path::join(&[&t.dir, "device-pool.json"]));
     assert_eq!(plucked(&file["rentals"], &["hostId", "provider", "size", "measured"]), json!([["box:b1", "blacksmith", "16vcpu", true]]));
     let learned = plucked(&file["learnedCapacity"], &["platform", "provider", "size", "capacity"]);
     assert_eq!(learned, json!([["android", "blacksmith", "16vcpu", 8]]));
@@ -471,6 +468,32 @@ async fn a_host_near_its_deadline_cannot_be_resumed() {
     t.cleanup().await.unwrap();
 }
 
+/// a drained host whose teardown fails is destroyed again only after a pause, not at once
+#[rt::test]
+async fn a_failed_teardown_is_tried_again_after_a_pause() {
+    let clock = clock();
+    let rented = BoxFactory::new();
+    let attempts = Rc::new(Cell::new(0));
+    let count = attempts.clone();
+    rented.existing("box:x").destroy.replace(Some(Rc::new(move || {
+        count.set(count.get() + 1);
+        // Without a pause the attempts follow each other without end: the third never answers.
+        if count.get() < 3 { Box::pin(async { Err(rt::Error::new("the provider answered 401")) }) } else { Box::pin(std::future::pending()) }
+    })));
+    let (t, _) = start(Start { r#box: Some(rented.clone()), clock: Some(clock.clone()), ..Default::default() }).await;
+    t.service.set_host_draining("box:x", true).unwrap();
+    t.service.pool.tick();
+    immediate().await;
+    t.service.pool.tick();
+    immediate().await;
+    assert_eq!(attempts.get(), 1);
+    pass(&clock, 5 * MIN);
+    t.service.pool.tick();
+    immediate().await;
+    assert_eq!(attempts.get(), 2);
+    t.cleanup().await.unwrap();
+}
+
 /// idle teardown after idleTeardownMinutes, sparing minWarmHosts
 #[rt::test]
 async fn idle_teardown_spares_the_warm_hosts() {
@@ -552,7 +575,10 @@ impl Warmer {
     }
     /// Every run is done from now on.
     fn complete(&self) {
-        self.status.replace(run(DeviceCacheRunState::Completed, Some("success"), None));
+        self.conclude("success");
+    }
+    fn conclude(&self, conclusion: &str) {
+        self.status.replace(run(DeviceCacheRunState::Completed, Some(conclusion), None));
     }
 }
 fn run(state: DeviceCacheRunState, conclusion: Option<&str>, html_url: Option<&str>) -> DeviceCacheRunStatus {
@@ -619,8 +645,42 @@ async fn caches_warm_on_request_on_a_miss_and_weekly() {
     t.service.pool.tick();
     assert_eq!(dispatched(), 3);
     t.service.flush().await;
-    let file = read_json(&rt::path::join(&[&t.dir, "device-pool.json"])).await;
+    let file = read_json(&rt::path::join(&[&t.dir, "device-pool.json"]));
     assert_eq!(file["cache"]["linux"]["lastRunId"], "3");
+    assert_eq!(file["cache"]["linux"]["lastConclusion"], Value::Null, "a new run has no conclusion yet");
+    t.cleanup().await.unwrap();
+}
+
+/// a weekly refresh whose run fails is no warm: cacheWarmedAt keeps the last good one, and it runs again after an hour, then after ever longer pauses
+#[rt::test]
+async fn a_failed_refresh_is_no_warm_and_runs_again_after_an_hour() {
+    let clock = clock();
+    let warmer = Warmer::new(false, None);
+    warmer.complete();
+    let pool = json!({ "rentWithoutAsking": true });
+    let options = Start { local: Some(1), r#box: Some(BoxFactory::new()), clock: Some(clock.clone()), warmer: Some(warmer.clone()), pool, ..Default::default() };
+    let (t, _) = start(options).await;
+    let after = async |minutes: i64| {
+        pass(&clock, minutes * MIN);
+        t.service.pool.tick();
+        immediate().await;
+        t.service.pool.poll_cache_run(warmer.clone(), ANDROID).await;
+        warmer.dispatched.borrow().len()
+    };
+    let warmed_at = || rt::json::to_value(&t.service.pool_summary())["cacheWarmedAt"]["android"].clone();
+    assert_eq!(after(0).await, 1);
+    assert_eq!(warmed_at(), iso(T0));
+    warmer.conclude("failure");
+    assert_eq!(after(6 * 24 * 60).await, 2);
+    assert_eq!(warmed_at(), iso(T0));
+    assert_eq!(after(59).await, 2);
+    assert_eq!(after(1).await, 3);
+    assert_eq!(after(60).await, 4);
+    assert_eq!(after(60).await, 4);
+    warmer.complete();
+    assert_eq!(after(60).await, 5);
+    assert_eq!(warmed_at(), iso(clock.get()));
+    assert_eq!(after(24 * 60).await, 5);
     t.cleanup().await.unwrap();
 }
 
@@ -640,7 +700,6 @@ fn bare_pool(file: &str, warmer: &Rc<Warmer>) -> Rc<DevicePool> {
         id: None,
         logger: silent(),
         timers: Some(false),
-        cache_poll_ms: None,
         placeable: None,
     })
 }
@@ -671,7 +730,7 @@ async fn a_cache_run_in_flight_at_a_restart_is_resumed() {
     pool.poll_cache_run(warmer.clone(), ANDROID).await;
     assert_eq!(pool.cache_jobs()[0].state, DeviceSetupJobState::Done);
     pool.stop().await;
-    let saved = read_json(&file).await;
+    let saved = read_json(&file);
     assert_eq!(saved["cache"]["linux"]["lastConclusion"], "success");
     assert_eq!(saved["cache"]["linux"]["lastRunId"], "run-7");
 }
@@ -689,7 +748,7 @@ async fn a_resumed_cache_run_past_its_limit_fails() {
     assert_eq!((job.platform, job.state), (DevicePlatform::Ios, DeviceSetupJobState::Failed));
     assert!(job.error.is_some_and(|error| !error.is_empty()));
     pool.stop().await;
-    assert_eq!(read_json(&file).await["cache"]["macos"]["lastConclusion"], "timed-out");
+    assert_eq!(read_json(&file)["cache"]["macos"]["lastConclusion"], "timed-out");
 }
 
 /// no host and none rentable (the factory cannot quote): PLATFORM_NOT_READY, not a full fleet
@@ -714,13 +773,13 @@ async fn concurrent_opens_never_overfill_a_host() {
     assert_eq!(t.service.lease_summaries(None).iter().filter(|lease| lease.host_id == "local").count(), 2);
     // A named host too (the panel's picker): the second of two concurrent opens is refused.
     for thread in ["t1", "t2", "t3"] {
-        t.service.release_thread(thread, DeviceLeaseCloseReason::ChatClosed).await;
+        t.service.release_thread(thread).await;
     }
     local.total.set(1);
     let named = ["u1", "u2"].map(|thread| {
         let request = OpenLeaseRequest { host_id: Some("local".into()), ..OpenLeaseRequest::new(thread, ANDROID, DeviceActor::User, true) };
         let service = t.service.clone();
-        rt::spawn(async move { service.open_lease(request, &AbortSignal::never()).await })
+        rt::spawn(async move { service.begin_open(request, &AbortSignal::never(), OpenWait::default()).await?.done.await })
     });
     let named = rt::promise::all_settled(named.map(settled)).await;
     assert_eq!(sorted(named), [None, Some("DEVICE_CAPACITY")]);

@@ -67,7 +67,7 @@ import {
   XResClientIdMask
 } from "./xres.ts";
 
-const DEFAULT_CONNECT_TIMEOUT_MS = 5_000;
+const CONNECT_TIMEOUT_MS = 5_000;
 /** GetProperty chunk size in 32-bit units (64 KiB). */
 const PROPERTY_CHUNK_LONGS = 16_384;
 const DEFAULT_PROPERTY_MAX_BYTES = 1 << 20;
@@ -127,8 +127,6 @@ export const MAX_SERVER_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 export interface X11ConnectionEvents {
   event: [XEvent];
-  /** An error for a request nobody is waiting on. */
-  protocolError: [X11Error];
   /** The socket closed; `error` is null when `close()` was called. */
   close: [Error | null];
 }
@@ -141,7 +139,6 @@ export interface X11ConnectOptions {
   /** Unix socket path, usually `x11SocketPath(display)`. */
   path: string;
   auth: XAuthData | null;
-  timeoutMs?: number;
 }
 
 export class X11Connection extends EventEmitter<X11ConnectionEvents> {
@@ -170,11 +167,11 @@ export class X11Connection extends EventEmitter<X11ConnectionEvents> {
   /** Connect to a Unix socket and complete the handshake. */
   static connect(options: X11ConnectOptions): Promise<X11Connection> {
     const socket = createConnection(options.path);
-    return X11Connection.handshake(socket, options.auth, options.timeoutMs);
+    return X11Connection.handshake(socket, options.auth);
   }
 
   /** Complete the handshake over an already-open stream (tests use an in-memory duplex). */
-  static handshake(stream: Duplex, auth: XAuthData | null, timeoutMs = DEFAULT_CONNECT_TIMEOUT_MS): Promise<X11Connection> {
+  static handshake(stream: Duplex, auth: XAuthData | null): Promise<X11Connection> {
     return new Promise((resolve, reject) => {
       let buffered: Buffer = Buffer.alloc(0);
       const cleanup = (): void => {
@@ -218,7 +215,7 @@ export class X11Connection extends EventEmitter<X11ConnectionEvents> {
         stream.resume();
         resolve(connection);
       };
-      const timer = setTimeout(() => fail(new Error(`X11 connection timed out after ${timeoutMs} ms`)), timeoutMs);
+      const timer = setTimeout(() => fail(new Error(`X11 connection timed out after ${CONNECT_TIMEOUT_MS} ms`)), CONNECT_TIMEOUT_MS);
       stream.on("data", onData);
       stream.on("error", onError);
       stream.on("close", onClose);
@@ -289,8 +286,8 @@ export class X11Connection extends EventEmitter<X11ConnectionEvents> {
     return (this.setup.resourceIdBase | id) >>> 0;
   }
 
-  async internAtom(name: string, onlyIfExists = false): Promise<number> {
-    return decodeInternAtomReply(await this.request(encodeInternAtom(name, onlyIfExists)));
+  async internAtom(name: string): Promise<number> {
+    return decodeInternAtomReply(await this.request(encodeInternAtom(name)));
   }
 
   /**
@@ -440,19 +437,10 @@ export class X11Connection extends EventEmitter<X11ConnectionEvents> {
       else pending.reject(new Error(`X11 request ${seq} got no reply`));
     }
     const pending = this.pending.get(sequence);
-    if (message.kind === "error") {
-      const error = new X11Error(message.error);
-      if (!pending) {
-        this.emit("protocolError", error);
-        return;
-      }
-      this.pending.delete(sequence);
-      pending.reject(error);
-      return;
-    }
     if (!pending) return;
     this.pending.delete(sequence);
-    if (pending.kind === "reply") pending.resolve(message.data);
+    if (message.kind === "error") pending.reject(new X11Error(message.error));
+    else if (pending.kind === "reply") pending.resolve(message.data);
     else pending.resolve();
   }
 

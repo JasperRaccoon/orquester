@@ -1,24 +1,19 @@
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
-import { utf8SequenceLength } from "@orquester/api/agent-chat";
+import { capCodePoints as capText, utf8SequenceLength } from "@orquester/api/agent-chat";
 import { FsSandboxError } from "@orquester/config/fs";
 import { ToolError } from "./errors.ts";
 
-/** Claude Code discards MCP results above ~25k tokens; stay well under (spec §4.5). */
+/** Claude Code discards MCP results above ~25k tokens; stay well under. */
 export const MAX_RESULT_BYTES = 60_000;
 
 type TextContent = { type: "text"; text: string };
 
-/** Cut `text` to at most `maxChars` characters, counted and cut in code points so a surrogate pair never splits. */
-export function capText(text: string, maxChars: number): { text: string; truncated: boolean } {
-  if (text.length <= maxChars) return { text, truncated: false }; // never more code points than UTF-16 units
-  let chars = 0;
-  let end = 0;
-  for (const char of text) {
-    if (chars >= maxChars) return { text: text.slice(0, end), truncated: true };
-    chars += 1;
-    end += char.length;
-  }
-  return { text, truncated: false };
+export { capText };
+
+/** A result is a record with a `content` array (a tool built it itself: an image, a text). */
+export function isCallToolResult(value: unknown): value is CallToolResult {
+  return value !== null && typeof value === "object" && Array.isArray((value as { content?: unknown }).content);
 }
 
 /** `text` in at most `max` code points, ending in "…" when cut. */
@@ -28,6 +23,13 @@ export function clipText(text: string, max: number): string {
 
 /** The most of a caller's value — an id, a tool name, an item — a message quotes back, in code points. */
 export const MAX_ECHO_CHARS = 100;
+
+/**
+ * A caller's value — a list id, an item's text — as a refusal quotes it: capped, quoted and escaped onto one line. The
+ * cap is in code points and comes BEFORE the escaping, so a control character or a lone surrogate costs six characters:
+ * a quote is at most 602.
+ */
+export const quoted = (text: string): string => JSON.stringify(clipText(text, MAX_ECHO_CHARS));
 
 /**
  * The most an error's message takes, in code points. A message quotes what the caller sent — an id, a path, a name —
@@ -44,6 +46,40 @@ export const resultBytes = (value: unknown): number => Buffer.byteLength(JSON.st
 
 /** A string's size inside a JSON result: escaped, UTF-8, without its quotes. */
 export const jsonBytes = (text: string): number => Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+
+/** How many of the first `rows` fit `budget` bytes of a JSON list, its brackets not counted. */
+export function fittingRows(rows: readonly unknown[], budget: number): number {
+  let used = 0;
+  let kept = 0;
+  for (const row of rows) {
+    used += resultBytes(row) + (kept > 0 ? 1 : 0); // the separating comma
+    if (used > budget) break;
+    kept += 1;
+  }
+  return kept;
+}
+
+/** `result[key]` = the longest prefix of `rows` that keeps `result` under the budget; says how many it left out. */
+export function fitRows(result: Record<string, unknown>, key: string, rows: unknown[], note?: string, budget = MAX_RESULT_BYTES - 4_000): Record<string, unknown> {
+  result[key] = rows;
+  if (resultBytes(result) <= budget) return result;
+  const place = (n: number) => {
+    result[key] = rows.slice(0, n);
+    result.truncated = true;
+    result.omitted = rows.length - n;
+    if (note !== undefined) result.note = note;
+  };
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    place(mid);
+    if (resultBytes(result) <= budget) lo = mid;
+    else hi = mid - 1;
+  }
+  place(lo);
+  return result;
+}
 
 /** The longest prefix of `text` (never splitting a character) whose JSON size fits `budget` bytes. */
 export function fitJsonBytes(text: string, budget: number): { text: string; truncated: boolean } {
@@ -120,7 +156,7 @@ export function toSafeToolError(err: unknown): { content: [TextContent]; structu
     message = "Path is not allowed (outside the sandbox).";
   } else if (isTodoError(err)) {
     // The todo store's own messages ("todo not found", "invalid scope") carry no path or stack.
-    code = err.status === 404 ? "NOT_FOUND" : err.status === 409 ? "CONFLICT" : "INVALID_ARGUMENT";
+    code = err.status === 404 ? "NOT_FOUND" : err.status === 409 ? "CONFLICT" : err.status === 503 ? "UNAVAILABLE" : "INVALID_ARGUMENT";
     message = err.message;
   } else {
     console.error("[mcp] unexpected tool error", err);

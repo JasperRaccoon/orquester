@@ -2,12 +2,8 @@ import { open, readFile, readdir, stat, writeFile, mkdir, realpath } from "node:
 import { join, dirname } from "node:path";
 import type { UsageTokenRow, UsageTokensResponse } from "@orquester/api";
 import type { SubagentRequest } from "./subagent-cache-ttl.ts";
-import { canonicalModel, estimateCostParts, priceSlice, usagePricingRevision } from "./usage-pricing.ts";
+import { canonicalModel, priceSlice, usagePricingRevision } from "./usage-pricing.ts";
 import { HOUR_MS, type UsageRecord, type UsageRecordSource, type UsageSpeed } from "./usage-records.ts";
-
-// Prices live in `usage-pricing.ts` (built-in table plus the user's overrides and aliases);
-// re-exported here for the callers that predate it.
-export { estimateCostParts };
 
 interface RawRow {
   agent: string;
@@ -215,14 +211,14 @@ const tokens = (value: unknown): number => (typeof value === "number" && Number.
 /** Claude Code's local placeholder model: it never reached the API. */
 const SYNTHETIC_MODEL = "<synthetic>";
 
+/** {@link UsageTokensScanner}'s default `readChunkBytes`. */
+const READ_CHUNK_BYTES = 32 * 1024 * 1024;
+
 /** Parse a Claude `projects/**.jsonl` transcript into per-turn rows. Each row
  *  carries a dedupId (message.id + requestId, the fields ccusage hashes) so
  *  turns copied into resumed/branched transcripts are counted only once. An
  *  advisor call (`usage.iterations[i]` of type `advisor_message`) runs on its
  *  own model and is its own row; the top-level usage is the executor's only. */
-/** {@link UsageTokensScanner}'s default `readChunkBytes`. */
-const READ_CHUNK_BYTES = 32 * 1024 * 1024;
-
 function parseClaudeFile(text: string, mtimeMs: number, path: string, strings: Strings): RawRow[] {
   const rows: RawRow[] = [];
   const inSubagentsDir = path.split(/[\\/]/).includes("subagents");
@@ -522,16 +518,23 @@ export class UsageTokensScanner implements UsageRecordSource {
     const due = this.lastRunMs + interval - this.opts.now();
     if (due <= 0) {
       this.lastRunMs = this.opts.now();
-      void this.recompute();
+      this.recomputeInBackground();
       return;
     }
     if (this.cooldownTimer) return; // trailing run already scheduled
     this.cooldownTimer = setTimeout(() => {
       this.cooldownTimer = undefined;
       this.lastRunMs = this.opts.now();
-      void this.recompute();
+      this.recomputeInBackground();
     }, due);
     this.cooldownTimer.unref?.();
+  }
+
+  /** Nobody awaits this scan: what fails in it is logged, and the next one tries again. */
+  private recomputeInBackground(): void {
+    this.recompute().catch((error: unknown) => {
+      (this.opts.logger ?? console).warn(`Usage: transcript scan failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
   }
 
   /** Single-flight: a recompute requested while one runs coalesces into one
@@ -610,8 +613,9 @@ export class UsageTokensScanner implements UsageRecordSource {
     }
     if (this.pricedRevision !== usagePricingRevision()) this.reprice();
     this.cache = { rows: structuredClone(this.aggregateCache), asOf: new Date(this.opts.now()).toISOString() };
-    await this.persist();
+    // Before the write: a cache file that cannot be written does not keep the scan from the ledger.
     this.opts.onScanned?.();
+    await this.persist();
   }
 
   /** Price the scanned sums at the prices in force now. */

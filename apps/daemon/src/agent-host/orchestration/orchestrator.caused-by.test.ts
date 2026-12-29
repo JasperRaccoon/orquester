@@ -1,5 +1,5 @@
 /**
- * The host's pass-through of `TurnCommandBody.causedBy` (unified MCP design 2026-10-15 §8.4): a
+ * The host's pass-through of `TurnCommandBody.causedBy`: a
  * new turn records it on its `thread.turn-start-requested` (folded onto `Turn.causedBy`); a steer
  * leaves the running turn's own; a user turn has none; a value that does not parse is dropped.
  */
@@ -10,7 +10,7 @@ import { describe, it } from "node:test";
 import type { DomainEvent } from "@orquester/api/agent-chat";
 
 import { isAgentChatCommandError } from "./errors.ts";
-import { createTestHost, type TestHost } from "./testing/index.ts";
+import { createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
 
 let seq = 0;
 const cmd = (): string => `caused-${(seq += 1)}`;
@@ -108,18 +108,7 @@ describe("causedBy on turn commands", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "settle",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ] as never);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
     let releaseCompact: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       releaseCompact = () => resolve();

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/fork.test.ts
 //!
-//! Thread lineage, OpenCode's native fork (spec 2026-10-14 §6): where the cut lands in the message list, and the fork call against a fake client.
+//! Thread lineage, OpenCode's native fork: where the cut lands in the message list, and the fork call against a fake client.
 use super::*;
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::OpenCodeClientOptions;
 use rt::fetch::{Response, ResponseInit, fetch_fn};
@@ -71,7 +71,6 @@ impl Fake {
             client: self.client.clone(),
             source_session_id: "ses-1".to_owned(),
             first_removed_message_id: first_removed.map(str::to_owned),
-            directory: "/work/project".to_owned(),
         })
         .await
     }
@@ -94,14 +93,14 @@ async fn refuses_a_boundary_the_source_no_longer_holds() {
     assert!(fake.sent("POST").is_empty(), "an unknown cut creates no session");
 }
 
-/// forks with the cut's messageID and the thread's directory, then checks the count
+/// forks with the cut's messageID, then checks the count
 #[rt::test]
-async fn forks_with_the_cuts_message_id_and_directory() {
+async fn forks_with_the_cuts_message_id() {
     let fake = Fake::new(2);
     assert_eq!(fake.fork(Some("a2")).await.unwrap(), "forked-1");
     let post = fake.sent("POST").remove(0);
     assert!(post.path.ends_with("/session/ses-1/fork"), "{}", post.path);
-    assert_eq!(post.body, Some(json!({ "messageID": "u2", "directory": "/work/project" })));
+    assert_eq!(post.body, Some(json!({ "messageID": "u2" })));
     assert!(fake.sent("DELETE").is_empty(), "the source survives a successful fork");
 }
 
@@ -133,5 +132,5 @@ async fn deletes_the_fork_it_cannot_read_back() {
 async fn forks_the_whole_session_without_a_message_id() {
     let fake = Fake::new(5);
     fake.fork(None).await.unwrap();
-    assert_eq!(fake.sent("POST")[0].body, Some(json!({ "directory": "/work/project" })));
+    assert_eq!(fake.sent("POST")[0].body, Some(json!({})));
 }

@@ -7,13 +7,13 @@ use orq_knowledge_search_1::knowledge::search::graph::{
     SimilarConceptHit, is_machine_slug,
 };
 use orq_knowledge_search_1::knowledge::search::visibility::{KnowledgeScope, knowledge_scope};
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use rt::re;
 use serde_json::json;
 use std::cell::Cell;
 use std::rc::Rc;
 
-// The concept-merge overlay (phase 2 spec, "Concept merges"): applied at every load and re-applied by `set_concept_merges`. Entries: E_A in A (visible
+// The concept-merge overlay: applied at every load and re-applied by `set_concept_merges`. Entries: E_A in A (visible
 // to the profile), E_B in B (hidden from it), E_C in A.
 const E_A: &str = "ke_aaaaaaaaaaaa";
 const E_B: &str = "ke_bbbbbbbbbbbb";
@@ -27,13 +27,6 @@ fn plain(id: &str, name: &str, entries: &[&str]) -> Value {
 }
 fn link(id: &str, from: &str, to: &str, entries: &[&str], r#type: &str) -> Value {
     edge(id, from, to, Some(&files(entries)), r#type)
-}
-/// The edge with these fields replaced.
-fn with(mut edge: Value, fields: Value) -> Value {
-    for (key, value) in fields.as_object().unwrap() {
-        edge[key] = value.clone();
-    }
-    edge
 }
 fn nodes() -> Vec<Value> {
     let the = json!({
@@ -255,6 +248,14 @@ async fn similar_concepts_come_from_the_provider() {
     assert_eq!(similar, [("tactic-warm-up-proper", 0.95), ("tactic-skip", 0.94)]);
     graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("tool-tiktok", 0.97)]))));
     assert_eq!(graph.concept("tactic-warm-up", &profile).unwrap().similar_concepts.len(), 1);
+    let more: Vec<String> = (0..6).map(|i| format!("tactic-more-{i}")).collect();
+    let mut nodes = nodes();
+    nodes.extend(more.iter().enumerate().map(|(i, id)| plain(id, &format!("Warm up TikTok, part {i}"), &[E_A])));
+    load_graph(&graph, &nodes, &edges()).await.unwrap();
+    let offered = more.clone();
+    graph.set_similar_concepts(Some(Rc::new(move |_| offered.iter().map(|id| SimilarConceptHit { id: id.clone(), similarity: 0.98 }).collect())));
+    let view = graph.concept("tactic-warm-up", &all).unwrap();
+    assert_eq!(view.similar_concepts.iter().map(|similar| &similar.concept.id).collect::<Vec<_>>(), more.iter().take(5).collect::<Vec<_>>());
     graph.set_similar_concepts(None);
     assert_eq!(graph.concept("tactic-warm-up", &all).unwrap().similar_concepts, []);
 }
@@ -271,30 +272,43 @@ async fn a_short_names_similar_concepts() {
         node("channel-douyin", "Douyin", &files(&[E_A]), json!({ "type": "Channel", "aliases": ["Chinese TikTok"] })),
         channel("channel-tiktokshop", "TikTokShop"),
         channel("channel-twin", "Musical.ly"),
+        channel("channel-x", "X"),
+        channel("channel-x-ads", "X Ads"),
+        channel("channel-netflix", "Netflix"),
+        channel("channel-ai", "AI"),
+        channel("channel-ai-overviews", "AI Overviews"),
+        channel("channel-ai-ads-jp", "AI広告"),
+        channel("channel-gmail", "Gmail"),
+        channel("channel-ads-jp", "広告"),
+        channel("channel-ad-costs-jp", "広告費"),
         plain("tactic-long", "Post three times a day on TikTok", &[E_A]),
         plain("tactic-longer", "Post three times a day on Reels", &[E_A]),
         plain("tactic-other", "Answer every comment within the hour", &[E_A]),
     ])
     .await;
-    graph.set_similar_concepts(Some(Rc::new(|id| {
-        if id == "channel-tiktok" {
-            hits(&[
-                ("channel-tiktok-ads", 0.97),
-                ("channel-chatgpt", 0.96),
-                ("channel-snapchat", 0.95),
-                ("channel-twin", 0.99),
-                ("channel-douyin", 0.94),
-                ("channel-tiktokshop", 0.93),
-            ])
-        } else {
-            hits(&[("tactic-longer", 0.96), ("tactic-other", 0.95)])
-        }
+    graph.set_similar_concepts(Some(Rc::new(|_| {
+        hits(&[
+            ("channel-tiktok-ads", 0.97),
+            ("channel-chatgpt", 0.96),
+            ("channel-snapchat", 0.95),
+            ("channel-twin", 0.99),
+            ("channel-douyin", 0.94),
+            ("channel-tiktokshop", 0.93),
+        ])
     })));
     // Kept: a shared word, an alias's word, one name inside the other, a similarity of 0.985 or more.
     let tiktok = graph.concept("channel-tiktok", &all).unwrap();
     assert_eq!(similar_names(&tiktok), ["TikTok Ads", "Musical.ly", "Douyin", "TikTokShop"]);
+    // A name of one or two letters is in another only as a word of it, except in a script without spaces.
+    graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-netflix", 0.95), ("channel-x-ads", 0.94)]))));
+    assert_eq!(similar_names(&graph.concept("channel-x", &all).unwrap()), ["X Ads"]);
+    graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-gmail", 0.95), ("channel-ai-overviews", 0.94), ("channel-ai-ads-jp", 0.94)]))));
+    assert_eq!(similar_names(&graph.concept("channel-ai", &all).unwrap()), ["AI Overviews", "AI広告"]);
+    graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-ad-costs-jp", 0.94)]))));
+    assert_eq!(similar_names(&graph.concept("channel-ads-jp", &all).unwrap()), ["広告費"]);
     // Two long names: a shared topic word, or 0.97 and more ("Answer every comment within the hour" shares none with "Post three times a day on
     // TikTok").
+    graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("tactic-longer", 0.96), ("tactic-other", 0.95)]))));
     assert_eq!(similar_names(&graph.concept("tactic-long", &all).unwrap()), ["Post three times a day on Reels"]);
     graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("tactic-other", 0.97)]))));
     assert_eq!(similar_names(&graph.concept("tactic-long", &all).unwrap()), ["Answer every comment within the hour"]);
@@ -412,6 +426,37 @@ async fn a_merge_into_a_visible_concept() {
     assert!(found(&graph, &["secret"], &profile).is_empty());
     assert!(found(&graph, &["budget", "two", "million"], &profile).is_empty());
     assert_eq!(graph.concept("tactic-secret", &profile), None);
+}
+
+/// a merge never shows an edge without source files of a hidden concept, folded into the visible one or kept
+#[rt::test]
+async fn a_merge_never_shows_an_edge_without_source_files_of_a_hidden_concept() {
+    let nodes = [
+        plain("tactic-secret", "Secret launch plan", &[E_B]),
+        plain("tactic-public", "Public launch plan", &[E_A]),
+        plain("rule-x", "Launch only on Tuesdays", &[E_C]),
+        plain("rule-y", "Launch at noon", &[E_C]),
+    ];
+    let bare = |id: &str, from: &str, to: &str| edge(id, from, to, None, "contradicts");
+    let note = json!({ "attributes": { "context": { "value": "the secret note", "confidence": 1 } } });
+    let edges = [
+        with(bare("n1", "tactic-secret", "rule-x"), note),
+        link("n2", "tactic-public", "rule-x", &[E_C], "contradicts"),
+        bare("n3", "tactic-secret", "rule-y"),
+        bare("n4", "rule-y", "tactic-public"),
+    ];
+    let Fixture { graph, profile, all } = Fixture::new(&[(E_A, "a", A), (E_B, "b", B), (E_C, "c", A)], &nodes, &edges).await;
+    let shown = |scope: &KnowledgeScope| -> Vec<(String, Option<String>)> {
+        graph.visible_edges_of_type("contradicts", scope, None).iter().map(|edge| (edge.id.clone(), edge.context.clone())).collect()
+    };
+    let plain_edge = |id: &str| (id.to_owned(), None);
+    for (into, merged) in [("tactic-public", "tactic-secret"), ("tactic-secret", "tactic-public")] {
+        graph.set_concept_merges(vec![overlay("cm", into, &[merged])]);
+        assert_eq!(shown(&profile), [plain_edge("n2"), plain_edge("n4")], "into {into}");
+        let view = graph.concept("tactic-public", &profile).unwrap();
+        assert_eq!(view.neighbors.iter().map(|neighbour| neighbour.edge.id.as_str()).collect::<Vec<_>>(), ["n2", "n4"], "into {into}");
+        assert_eq!(shown(&all), [("n1".to_owned(), Some("the secret note".to_owned())), plain_edge("n3"), plain_edge("n4")]);
+    }
 }
 
 /// person-merge leftovers: a machine slug (a nameless Person's id) is never an alias, whether myKG wrote it or a merge folded it in

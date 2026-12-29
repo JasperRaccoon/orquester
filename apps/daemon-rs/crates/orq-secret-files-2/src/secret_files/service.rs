@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/secret-files/service.ts
 //!
-//! The secret-files sync engine (spec docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md §3–§6): one vault per
-//! (workspace, repoKey), the per-clone file states of §4, the automatic copy / update actions, Push / Reset, the setup scan, the
-//! watchers and the reconcile pass.
+//! The secret-files sync engine: one vault per (workspace, repoKey),
+//! the per-clone file states, the automatic copy / update actions,
+//! Push / Reset, the setup scan, the watchers and the reconcile pass.
 //!
 //! Invariants:
 //!
@@ -246,12 +246,8 @@ pub struct SecretFilesServiceOptions {
     pub realpath: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<String>>>>,
     /// `console` when `None`.
     pub logger: Option<Rc<dyn SecretFilesLogger>>,
-    /// Per-clone watcher debounce (spec §5: 500 ms).
+    /// Per-clone watcher debounce (500 ms).
     pub debounce_ms: Option<i64>,
-    /// Debounce of the reconcile a projects listing asks for (default 1000).
-    pub list_debounce_ms: Option<i64>,
-    /// The safety-net reconcile interval (spec §5: 5 minutes).
-    pub interval_ms: Option<i64>,
 }
 impl SecretFilesServiceOptions {
     /// The required ones; every other field is `None`.
@@ -278,8 +274,6 @@ impl SecretFilesServiceOptions {
             realpath: None,
             logger: None,
             debounce_ms: None,
-            list_debounce_ms: None,
-            interval_ms: None,
         }
     }
 }
@@ -373,7 +367,7 @@ fn updated_by_of(actor: &SecretFilesActor, project_name: &str) -> SecretFileUpda
     }
 }
 
-// States (spec §4)
+// States
 
 /// One managed file in one clone, as last evaluated. `sha256`/`mode` are host-only.
 #[derive(Clone, Debug)]
@@ -424,7 +418,7 @@ pub struct CloneFileState {
     pub refusal: Option<SecretFileRefusal>,
 }
 
-/// The §4 state of one clone file: `read` is the clone's copy (already known not to be tracked), `baseline_id` the vault version that
+/// The state of one clone file: `read` is the clone's copy (already known not to be tracked), `baseline_id` the vault version that
 /// clone last had, `hash` the copy's sha256 when it is known already. A missing file whose directory is gone is `missing-dir`
 /// whether or not it had a baseline (nothing can be restored there).
 pub fn clone_file_state(file: &VaultFileRecord, read: &CloneFileRead, baseline_id: Option<&str>, hash: Option<&str>) -> CloneFileState {
@@ -661,11 +655,9 @@ struct RefreshOptions {
     projects: Option<Rc<Vec<SecretFilesProject>>>,
     /// Only this clone (a watcher check).
     only: Option<String>,
-    /// Re-run the candidate scan for every clone (else only for clones without one).
-    scan: bool,
-    /// Likewise the tracked check.
-    git: bool,
-    /// Apply §4's automatic actions (only while enabled and writable).
+    /// Re-run the candidate scan and the tracked check for every clone (else only for clones without one).
+    full: bool,
+    /// Apply the automatic actions (only while enabled and writable).
     auto: bool,
 }
 
@@ -686,6 +678,11 @@ const UNLISTED_CLONE_GRACE_MS: i64 = 7 * 24 * 60 * 60_000;
 /// A clone where git hasn't answered for every managed path (it failed): a light check (a watcher's, a listing's) asks git again
 /// once this long has passed since its last failure, instead of leaving those paths refused until the next full pass.
 pub const TRACKED_RETRY_MS: i64 = 30_000;
+
+/// Debounce of the reconcile a projects listing asks for.
+const LIST_DEBOUNCE_MS: i64 = 1000;
+/// The safety-net reconcile interval.
+const RECONCILE_INTERVAL_MS: i64 = 5 * 60_000;
 
 fn vault_key_of(workspace: &str, repo_key: &str) -> String {
     format!("{workspace}\0{repo_key}")
@@ -721,8 +718,6 @@ pub struct SecretFilesService {
     realpath: Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<String>>>,
     logger: Rc<dyn SecretFilesLogger>,
     debounce_ms: i64,
-    list_debounce_ms: i64,
-    interval_ms: i64,
     unlisted_grace_ms: i64,
 
     /// This process's revision `boot`; `seq` counts every detail published, across vaults.
@@ -761,8 +756,6 @@ impl SecretFilesService {
             realpath: options.realpath.clone().unwrap_or_else(|| Rc::new(|path| Box::pin(async move { rt::fs::realpath(&path).await }))),
             logger: options.logger.clone().unwrap_or_else(console),
             debounce_ms: options.debounce_ms.unwrap_or(500),
-            list_debounce_ms: options.list_debounce_ms.unwrap_or(1000),
-            interval_ms: options.interval_ms.unwrap_or(5 * 60_000),
             unlisted_grace_ms: options.unlisted_grace_ms.unwrap_or(UNLISTED_CLONE_GRACE_MS),
             boot: base64::encode_url(crypto::random_bytes(12)),
             seq: Cell::new(0),
@@ -839,11 +832,6 @@ impl SecretFilesService {
         }
     }
 
-    /// Whether the plugin is on, as last heard.
-    pub fn is_enabled(&self) -> bool {
-        self.enabled.get()
-    }
-
     /// On and not stopped: it may arm, run and write.
     fn live(&self) -> bool {
         self.enabled.get() && !self.stopped.get()
@@ -855,13 +843,17 @@ impl SecretFilesService {
         }
         self.enabled.set(enabled);
         if enabled {
+            // Reads made while off left states that nothing kept fresh.
+            for runtime in self.all_runtimes() {
+                *runtime.evals.borrow_mut() = None;
+            }
             let service = Rc::downgrade(self);
             let every = Rc::new(move || {
                 if let Some(service) = service.upgrade() {
                     service.reconcile(true).detach();
                 }
             });
-            let interval = self.timers.set_interval(every, self.interval_ms);
+            let interval = self.timers.set_interval(every, RECONCILE_INTERVAL_MS);
             *self.interval.borrow_mut() = Some(interval);
             self.reconcile(true).detach();
         } else {
@@ -905,7 +897,7 @@ impl SecretFilesService {
                 service.reconcile(false).detach();
             }
         });
-        let timer = self.timers.set_timeout(fire, self.list_debounce_ms);
+        let timer = self.timers.set_timeout(fire, LIST_DEBOUNCE_MS);
         *self.list_timer.borrow_mut() = Some(timer);
     }
 
@@ -985,7 +977,7 @@ impl SecretFilesService {
         }
         all_settled(vaults.into_values().map(|(workspace, repo_key)| {
             let runtime = self.runtime(&workspace, &repo_key);
-            let options = RefreshOptions { projects: Some(projects.clone()), only: None, scan: full, git: full, auto: true };
+            let options = RefreshOptions { projects: Some(projects.clone()), only: None, full, auto: true };
             let (service, refresh) = (self.clone(), self.enqueue_refresh(&runtime, options));
             async move {
                 if let Err(error) = refresh.await {
@@ -1002,8 +994,8 @@ impl SecretFilesService {
     pub async fn list(self: &Rc<Self>) -> rt::Result<SecretVaultsResponse> {
         let mut vaults = Vec::new();
         for record in self.options.store.list() {
-            // A vault already gone when its turn comes fails the list; one that goes while queued is left out.
-            match self.read(&record.workspace, &record.repo_key)?.await {
+            // One deleted meanwhile is left out.
+            match self.read(&record.workspace, &record.repo_key).await {
                 Ok(detail) => vaults.push(detail.summary()),
                 Err(error) if error.downcast_ref::<SecretFilesError>().is_some_and(|own| own.code == SecretFilesErrorCode::VaultNotFound) => {}
                 Err(error) => return Err(error),
@@ -1018,16 +1010,15 @@ impl SecretFilesService {
     /// One vault's detail (404 VAULT_NOT_FOUND). `get_vault("acme", "github.com/acme/engine")`, or the raw JSON values.
     pub async fn get_vault(self: &Rc<Self>, workspace: impl Into<Value>, repo_key: impl Into<Value>) -> rt::Result<SecretVaultDetail> {
         let (workspace, repo_key) = vault_id_of(Some(&workspace.into()), Some(&repo_key.into()))?;
-        self.read(&workspace, &repo_key)?.await
+        self.read(&workspace, &repo_key).await
     }
 
-    /// Queues a read of one vault; fails at once when there is none.
-    fn read(self: &Rc<Self>, workspace: &str, repo_key: &str) -> rt::Result<Promise<rt::Result<SecretVaultDetail>>> {
+    async fn read(self: &Rc<Self>, workspace: &str, repo_key: &str) -> rt::Result<SecretVaultDetail> {
         // No runtime for a vault that doesn't exist (an arbitrary query must not grow the map).
         self.require_vault(workspace, repo_key)?;
         let runtime = self.runtime(workspace, repo_key);
         let service = self.clone();
-        Ok(self.enqueue(&runtime.clone(), async move {
+        self.enqueue(&runtime.clone(), async move {
             let record = service.require_vault(&runtime.workspace, &runtime.repo_key)?;
             // While on, watchers and reconciles keep the evaluation fresh.
             if service.enabled.get() && runtime.evals.borrow().is_some() {
@@ -1035,9 +1026,10 @@ impl SecretFilesService {
                 return Ok(service.publish_if_changed(&runtime, detail));
             }
             let projects = Rc::new((service.options.list_projects)().await?);
-            let options = RefreshOptions { projects: Some(projects), only: None, scan: true, git: true, auto: false };
+            let options = RefreshOptions { projects: Some(projects), only: None, full: true, auto: false };
             service.refresh_vault(&runtime, options).await?.ok_or_else(vault_not_found)
-        }))
+        })
+        .await
     }
 
     /// The names-only compare of a clone's copy (left) against the vault's (right). `query`: an object with `workspace`, `repoKey`,
@@ -1241,7 +1233,7 @@ impl SecretFilesService {
                         workspace: owner,
                         repo_key: key,
                         created_at: stamp.clone(),
-                        updated_at: stamp.clone(),
+                        updated_at: stamp,
                         ..Default::default()
                     });
                     for source in sources {
@@ -1253,12 +1245,11 @@ impl SecretFilesService {
                     }
                     let all: IndexSet<String> = next.excluded.drain(..).chain(excluded).collect();
                     next.excluded = all.into_iter().filter(|path| !next.files.iter().any(|file| &file.path == path)).collect();
-                    next.updated_at = stamp;
                     Ok(Some(next))
                 })
             });
             service.options.store.clone().update(&workspace, &repo_key, mutate).await?;
-            let options = RefreshOptions { projects: Some(projects), only: None, scan: true, git: true, auto: true };
+            let options = RefreshOptions { projects: Some(projects), only: None, full: true, auto: true };
             service.refresh_vault(&runtime, options).await?.ok_or_else(vault_not_found)
         })
         .await
@@ -1301,7 +1292,6 @@ impl SecretFilesService {
             }
             let projects = Rc::new((service.options.list_projects)().await?);
             let sources = service.source_contents(&workspace, &repo_key, &added, &projects).await?;
-            let stamp = (service.now)().to_iso_string()?;
             let mutate: VaultMutate = Box::new(move |current, tx| {
                 Box::pin(async move {
                     let mut current = current.ok_or_else(vault_not_found)?;
@@ -1325,12 +1315,11 @@ impl SecretFilesService {
                     let all: IndexSet<String> = current.excluded.drain(..).chain(exclude).collect();
                     let stays = |path: &String| !include.contains(path) && !current.files.iter().any(|file| &file.path == path);
                     current.excluded = all.into_iter().filter(stays).collect();
-                    current.updated_at = stamp;
                     Ok(Some(current))
                 })
             });
             service.options.store.clone().update(&workspace, &repo_key, mutate).await?;
-            let options = RefreshOptions { projects: Some(projects), only: None, scan: true, git: true, auto: true };
+            let options = RefreshOptions { projects: Some(projects), only: None, full: true, auto: true };
             service.refresh_vault(&runtime, options).await?.ok_or_else(vault_not_found)
         })
         .await
@@ -1402,7 +1391,6 @@ impl SecretFilesService {
                 ));
             }
 
-            let stamp = (service.now)().to_iso_string()?;
             let mutate: VaultMutate = Box::new(move |current, tx| {
                 Box::pin(async move {
                     let mut current = current.ok_or_else(vault_not_found)?;
@@ -1424,7 +1412,6 @@ impl SecretFilesService {
                         file.versions.insert(0, version);
                         current.clones.entry(source.path.clone()).or_default().baselines.insert(path, id);
                     }
-                    current.updated_at = stamp;
                     Ok(Some(current))
                 })
             });
@@ -1438,7 +1425,7 @@ impl SecretFilesService {
 
     /// Reset (vault → clone): overwrite the clone's `modified`/`deleted`/`outdated`/`missing` files. `request`: a
     /// `SecretFilesCloneRequest`.
-    pub async fn reset(self: &Rc<Self>, request: &Value, _actor: SecretFilesActor) -> rt::Result<SecretVaultDetail> {
+    pub async fn reset(self: &Rc<Self>, request: &Value) -> rt::Result<SecretVaultDetail> {
         let (workspace, repo_key) = vault_id_of(request.get("workspace"), request.get("repoKey"))?;
         let selection = path_list_of(request.get("files"), "files")?;
         let expect = expect_of(request.get("expect"))?;
@@ -1833,18 +1820,18 @@ impl SecretFilesService {
         let only = options.only.filter(|only| !only.is_empty() && runtime.evals.borrow().is_some());
         let targets: Vec<_> = runtime.clones.borrow().iter().filter(|clone| only.as_ref().is_none_or(|only| &clone.path == only)).cloned().collect();
         let snapshot = Rc::new(record);
-        let (scan, git) = (options.scan, options.git);
+        let full = options.full;
         let mut evaluated = all_settled(targets.into_iter().map(|clone| {
             let (service, runtime, snapshot) = (self.clone(), runtime.clone(), snapshot.clone());
             async move {
                 // A light check asks git only for a clone it never fully answered for (backed off after a failure).
-                let tracked = if git || service.tracked_retry_due(&runtime, &clone.path, &snapshot) {
+                let tracked = if full || service.tracked_retry_due(&runtime, &clone.path, &snapshot) {
                     service.refresh_tracked(&runtime, &clone.path, &snapshot).await
                 } else {
                     runtime.tracked.borrow().get(&clone.path).cloned().unwrap_or_default()
                 };
                 let scanned = runtime.candidates.borrow().contains_key(&clone.path);
-                if scan || !scanned {
+                if full || !scanned {
                     let found = service.files.scan_candidates(&clone.path, Some(service.abort.signal())).await.unwrap_or_default();
                     runtime.candidates.borrow_mut().insert(clone.path.clone(), found);
                 }
@@ -1854,7 +1841,7 @@ impl SecretFilesService {
         }))
         .await;
 
-        // §4's automatic actions, only while on; re-checked before every write, so turning the plugin off (or stopping) during a
+        // The automatic actions, only while on; re-checked before every write, so turning the plugin off (or stopping) during a
         // pass stops it there.
         let mut changes = Vec::new();
         if options.auto && self.live() && store.writable() {
@@ -2142,7 +2129,7 @@ impl SecretFilesService {
         })
     }
 
-    // -- internals: watchers (spec §5)
+    // -- internals: watchers
 
     /// Bring a vault's watches in line with its clones and files (`only`: that clone's alone). A watch whose directory is gone or was
     /// replaced (deleted and recreated: another inode, which the old watch never sees) is closed and, when the directory exists

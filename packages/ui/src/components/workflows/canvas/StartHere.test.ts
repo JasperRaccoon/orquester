@@ -20,7 +20,7 @@ describe("starters", () => {
 
   it("keep the notes already written, clear of the blocks they add", () => {
     const note = node("n", "note", { text: "Ask Ana" }, { position: { x: 0, y: 300 } });
-    const next = applyStarter(workflow([manual(), note]), "nightly-agent-task", sequentialIds());
+    const next = applyStarter(workflow([manual(), note]), "nightly-agent", sequentialIds());
     assert.deepEqual(next.nodes.find((entry) => entry.id === "n"), note);
     const added = next.nodes.filter((entry) => entry.id !== "n");
     assert.ok(added.length > 1);
@@ -29,6 +29,6 @@ describe("starters", () => {
 
   it("leave a configured trigger alone", () => {
     const draft = workflow([node("t", "trigger.schedule", {}, { name: "Schedule" })]);
-    assert.equal(applyStarter(draft, "nightly-agent-task", sequentialIds()), draft);
+    assert.equal(applyStarter(draft, "nightly-agent", sequentialIds()), draft);
   });
 });

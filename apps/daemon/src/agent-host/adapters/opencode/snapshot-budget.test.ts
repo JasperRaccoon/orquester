@@ -1,31 +1,21 @@
 /**
- * E9 — the cold snapshot budget.
+ * the cold snapshot budget.
  *
- * The defect, measured on a real host: the first
- * `POST /api/agent/providers/opencode/refresh` answered an error after
- * **10 435 ms**, because the host wrapped the whole probe in the 10 s auth
- * window while the probe had to *start* an `opencode serve` (seconds) before it
- * could read a 4.3 MB catalogue (more seconds). The same call warm takes
- * ~474 ms → ~34 ms. So the user's first visit to Settings showed no OpenCode at
- * all and had to retry blind.
+ * A cold probe starts a server, then reads the catalogue, within
+ * {@link OPENCODE_SNAPSHOT_TIMEOUT_MS}. Drives the real adapter against
+ * `testing/peer.ts`, whose `slow` mode is bound but holds the readiness line
+ * until the test signals it.
  *
- * The fix is two-phase and budgeted as such: wait for readiness, then read the
- * catalogue, with the host's ceiling for this one probe covering both
- * ({@link OPENCODE_SNAPSHOT_TIMEOUT_MS}). These tests drive the real adapter
- * against the scripted mock peer in `testing/peer.ts`, whose `slow` mode binds
- * its port and *then* holds the readiness line — exactly the window the budget
- * used to be spent in — until the test signals it.
- *
- * Peer startup ends when the test signals readiness. The registry's custom
- * timeout contract is owned by orchestration/provider-snapshots.test.ts.
+ * The registry's custom timeout contract is owned by
+ * orchestration/provider-snapshots.test.ts.
  */
 
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
 
 import type { AdapterContext } from "../../adapter.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { createOpenCodeAdapter } from "./index.ts";
 import { MINIMUM_OPENCODE_VERSION } from "./semver.ts";
 import { makePeer, type Peer } from "./testing/peer.ts";
@@ -35,18 +25,8 @@ function peerCtx(
   env: Record<string, string>,
   onWarn: (message: string, fields?: unknown) => void = () => undefined
 ): AdapterContext {
-  return {
-    logger: {
-      debug: () => undefined,
-      info: () => undefined,
-      warn: onWarn,
-      error: () => undefined
-    },
-    clock: { now: () => new Date(0), nowIso: () => "2026-09-21T00:00:00.000Z" },
-    ids: { eventId: () => "e", messageId: (p) => p, uuid: () => "u" },
-    resolveAttachmentPath: async () => join(peer.dir, "a"),
-    attachmentsDir: () => peer.dir,
-    logRawFrame: () => undefined,
+  return createFakeContext({
+    logger: { debug() {}, info() {}, warn: onWarn, error() {} },
     buildEnv: () => ({
       PATH: process.env.PATH ?? "",
       HOME: peer.dir,
@@ -54,10 +34,8 @@ function peerCtx(
       ...env
     }),
     resolveBin: async () => peer.bin,
-    sessionPath: () => "/usr/bin",
-    tmpDir: () => peer.dir,
-    signal: new AbortController().signal
-  } as AdapterContext;
+    tmpDir: () => peer.dir
+  }).context;
 }
 
 // ---------------------------------------------------------------------------
@@ -104,7 +82,7 @@ function nextTurn(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-test("E9: a cold probe waits for readiness and reads the catalogue; the next probe reuses its project server", async () => {
+test("a cold probe waits for readiness and reads the catalogue; the next probe reuses its project server", async () => {
   const peer = makePeer();
   const peers = slowPeers();
   const adapter = await createOpenCodeAdapter(peerCtx(peer, { MOCK_MODE: "slow" }, peers.onWarn));
@@ -131,7 +109,7 @@ test("E9: a cold probe waits for readiness and reads the catalogue; the next pro
     assert.ok(snapshot.skills.some((skill) => skill.name === "review"));
 
     // A different spelling of the same project: it must ride the warm server,
-    // not start a second one (R4 #6 — the probe keys the pool like a session),
+    // not start a second one (the probe keys the pool like a session),
     // which would wait on a readiness line nobody signals.
     const warm = adapter.refreshSnapshot({ cwd: `${peer.dir}/./` });
     const anotherStart = peers.bound(1).then((pid) => {
@@ -148,8 +126,8 @@ test("E9: a cold probe waits for readiness and reads the catalogue; the next pro
   }
 });
 
-test("R4 #7: the cwd-less refresh reads the CLI catalogue without creating a session", async () => {
-  // §4.5 "Catalogue fallbacks". The host's background refresh never carries a
+test("the cwd-less refresh reads the CLI catalogue without creating a session", async () => {
+  // "Catalogue fallbacks". The host's background refresh never carries a
   // cwd, so without this the OpenCode card sat with no models and unknown auth
   // until a thread opened. The CLI and `opencode serve` share one SQLite file,
   // so this path must also not start a server — asserted, not assumed.
@@ -173,7 +151,7 @@ test("R4 #7: the cwd-less refresh reads the CLI catalogue without creating a ses
   }
 });
 
-test("E9: a catalogue failure degrades the snapshot while retaining available skills", async () => {
+test("a catalogue failure degrades the snapshot while retaining available skills", async () => {
   // Phase two failing is not phase one failing: the server is up, so the probe
   // answers promptly with what it could read rather than burning the ceiling.
   const peer = makePeer();
@@ -182,7 +160,7 @@ test("E9: a catalogue failure degrades the snapshot while retaining available sk
   );
   try {
     const snapshot = await adapter.refreshSnapshot({ cwd: peer.dir });
-    // §4.6.4: a failed `/provider` costs the models, never the whole snapshot.
+    // a failed `/provider` costs the models, never the whole snapshot.
     assert.equal(snapshot.installed, true);
     assert.deepEqual(snapshot.models, []);
     assert.equal(snapshot.status, "degraded");
@@ -232,5 +210,28 @@ test("an update that rewrites the binary is re-probed, not answered from the TTL
   } finally {
     await adapter.stopAll();
     peer.cleanup();
+  }
+});
+
+test("a binary that was removed, and one installed elsewhere, is noticed by the next refresh", async () => {
+  // Uninstalled from one PATH directory and installed again into another one.
+  const peer = makePeer();
+  const other = makePeer();
+  let bin: string | null = peer.bin;
+  const ctx = peerCtx(peer, { MOCK_MODE: "ok" });
+  const adapter = await createOpenCodeAdapter({ ...ctx, resolveBin: async () => bin });
+  try {
+    assert.equal((await adapter.refreshSnapshot()).installed, true);
+    rmSync(peer.bin);
+    bin = null;
+    assert.equal((await adapter.refreshSnapshot()).installed, false);
+    bin = other.bin;
+    const moved = await adapter.refreshSnapshot({ cwd: other.dir });
+    assert.equal(moved.version, MINIMUM_OPENCODE_VERSION);
+    assert.equal(moved.status, "ready", "the project's server runs the new binary");
+  } finally {
+    await adapter.stopAll();
+    peer.cleanup();
+    other.cleanup();
   }
 });

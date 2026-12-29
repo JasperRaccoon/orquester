@@ -19,8 +19,8 @@ use orq_boxes_1::boxes::contracts::{
     BoxWriteFileOptions, BoxWriteTarOptions,
 };
 use orq_boxes_client_1::boxes::testing::{
-    BoxSysInfoOverrides, LocalBoxCall, LocalBoxConnection, LocalBoxConnectionOptions, LocalExec, LocalReadFile, LocalReadTar, LocalRequest,
-    LocalWriteFile, LocalWriteTar, local_box_connection,
+    BoxSysInfoOverrides, LocalBoxCall, LocalBoxConnection, LocalBoxConnectionOptions, LocalReadFile, LocalRequest, LocalWriteFile,
+    LocalWriteTar, local_box_connection,
 };
 use rt::events::{Emitter, Subscription};
 use rt::stream::{Duplex, Readable};
@@ -49,13 +49,15 @@ pub struct MappedBoxConnection {
     pub writes: Rc<RefCell<Vec<String>>>,
     /// Every bulk push, in order.
     pub tars: Rc<RefCell<Vec<MappedBoxTar>>>,
+    /// Box paths of every file read, in order.
+    pub reads: Rc<RefCell<Vec<String>>>,
+    /// The arguments (box paths) of every program run, in order.
+    pub exec_args: Rc<RefCell<Vec<Vec<String>>>>,
     pub inner: Rc<LocalBoxConnection>,
     /// TS `request`: both the typed one and `request_value`.
     pub request: RefCell<LocalRequest>,
-    pub exec: RefCell<LocalExec>,
     pub read_file: RefCell<LocalReadFile>,
     pub write_file: RefCell<LocalWriteFile>,
-    pub read_tar: RefCell<LocalReadTar>,
     pub write_tar: RefCell<LocalWriteTar>,
 }
 
@@ -137,6 +139,8 @@ pub fn mapped_box_connection(options: MappedBoxConnectionOptions) -> Rc<MappedBo
     let calls: Rc<RefCell<Vec<LocalBoxCall>>> = Rc::default();
     let writes: Rc<RefCell<Vec<String>>> = Rc::default();
     let tars: Rc<RefCell<Vec<MappedBoxTar>>> = Rc::default();
+    let reads: Rc<RefCell<Vec<String>>> = Rc::default();
+    let exec_args: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
 
     let (map, to, made) = (mapping.clone(), inner.clone(), calls.clone());
     let request: LocalRequest = Rc::new(move |method, params, options| {
@@ -160,15 +164,9 @@ pub fn mapped_box_connection(options: MappedBoxConnectionOptions) -> Rc<MappedBo
             }
         })
     });
-    let (map, to) = (mapping.clone(), inner.clone());
-    let exec: LocalExec = Rc::new(move |options| {
-        let cwd = options.cwd.as_deref().map(|cwd| map.to_local(cwd)).transpose()?;
-        let args = options.args.iter().map(|arg| if map.is_box_path(arg) { map.to_local(arg) } else { Ok(arg.clone()) });
-        let args = args.collect::<Result<Vec<_>>>()?;
-        to.exec(BoxExecOptions { cwd, args, ..options })
-    });
-    let (map, to) = (mapping.clone(), inner.clone());
+    let (map, to, made) = (mapping.clone(), inner.clone(), reads.clone());
     let read_file: LocalReadFile = Rc::new(move |path, options| {
+        made.borrow_mut().push(path.clone());
         let (map, to) = (map.clone(), to.clone());
         Box::pin(async move { to.read_file(&map.to_local(&path)?, options).await })
     });
@@ -177,11 +175,6 @@ pub fn mapped_box_connection(options: MappedBoxConnectionOptions) -> Rc<MappedBo
         made.borrow_mut().push(path.clone());
         let (map, to) = (map.clone(), to.clone());
         Box::pin(async move { to.write_file(&map.to_local(&path)?, data, options).await })
-    });
-    let (map, to) = (mapping.clone(), inner.clone());
-    let read_tar: LocalReadTar = Rc::new(move |path, options| {
-        let (map, to) = (map.clone(), to.clone());
-        Box::pin(async move { to.read_tar(&map.to_local(&path)?, options).await })
     });
     let (map, to, made) = (mapping.clone(), inner.clone(), tars.clone());
     let write_tar: LocalWriteTar = Rc::new(move |path, tar, options| {
@@ -195,12 +188,12 @@ pub fn mapped_box_connection(options: MappedBoxConnectionOptions) -> Rc<MappedBo
         calls,
         writes,
         tars,
+        reads,
+        exec_args,
         inner,
         request: RefCell::new(request),
-        exec: RefCell::new(exec),
         read_file: RefCell::new(read_file),
         write_file: RefCell::new(write_file),
-        read_tar: RefCell::new(read_tar),
         write_tar: RefCell::new(write_tar),
     })
 }
@@ -248,8 +241,12 @@ impl BoxConnection for MappedBoxConnection {
         self.inner.request_raw(method, params, options).await
     }
     fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>> {
-        let method = self.exec.borrow().clone();
-        method(options)
+        self.exec_args.borrow_mut().push(options.args.clone());
+        let map = &self.mapping;
+        let cwd = options.cwd.as_deref().map(|cwd| map.to_local(cwd)).transpose()?;
+        let args = options.args.iter().map(|arg| if map.is_box_path(arg) { map.to_local(arg) } else { Ok(arg.clone()) });
+        let args = args.collect::<Result<Vec<_>>>()?;
+        self.inner.exec(BoxExecOptions { cwd, args, ..options })
     }
     fn attach(&self, proc_id: &str, from_offset: i64) -> Result<Rc<dyn BoxProcess>> {
         self.inner.attach(proc_id, from_offset)
@@ -272,8 +269,7 @@ impl BoxConnection for MappedBoxConnection {
         method(path.to_owned(), data, options).await
     }
     async fn read_tar(&self, path: &str, options: BoxReadTarOptions) -> Result<Readable> {
-        let method = self.read_tar.borrow().clone();
-        method(path.to_owned(), options).await
+        self.inner.read_tar(&self.mapping.to_local(path)?, options).await
     }
     async fn write_tar(&self, path: &str, tar: Readable, options: BoxWriteTarOptions) -> Result<()> {
         let method = self.write_tar.borrow().clone();
@@ -287,34 +283,31 @@ impl BoxConnection for MappedBoxConnection {
     }
 }
 
-/// A [`BoxHub`] over a set of connections: only `get` and `on_connection_change` answer.
+/// A [`BoxHub`] over a fixed set of connections, whose links never change: only `get` and `on_connection_change` answer.
 pub struct FakeBoxHub {
-    connections: RefCell<IndexMap<String, Rc<dyn BoxConnection>>>,
+    connections: IndexMap<String, Rc<dyn BoxConnection>>,
     changes: Emitter<(String, bool)>,
 }
 
 /// The hub of these connections, each under its own `box_id`.
 pub fn fake_box_hub(connections: impl IntoIterator<Item = Rc<dyn BoxConnection>>) -> Rc<FakeBoxHub> {
-    let connections = connections.into_iter().map(|connection| (connection.box_id().to_owned(), connection)).collect();
-    Rc::new(FakeBoxHub { connections: RefCell::new(connections), changes: Emitter::new() })
+    fake_box_hub_of(connections.into_iter().map(|connection| (connection.box_id().to_owned(), connection)))
+}
+
+/// The hub of these connections, each under the box id given with it.
+pub fn fake_box_hub_of(connections: impl IntoIterator<Item = (String, Rc<dyn BoxConnection>)>) -> Rc<FakeBoxHub> {
+    let connections = connections.into_iter().collect();
+    Rc::new(FakeBoxHub { connections, changes: Emitter::new() })
 }
 
 fn not_faked<T>(method: &str) -> Result<T> {
     Err(Error::type_error(format!("hub.{method} is not a function")))
 }
 
-impl FakeBoxHub {
-    /// Adds (or replaces) a connection and announces it as connected.
-    pub fn add(&self, connection: Rc<dyn BoxConnection>) {
-        let box_id = connection.box_id().to_owned();
-        self.connections.borrow_mut().insert(box_id.clone(), connection);
-        self.changes.emit(&(box_id, true));
-    }
-}
 #[async_trait(?Send)]
 impl BoxHub for FakeBoxHub {
     fn get(&self, box_id: &str) -> Option<Rc<dyn BoxConnection>> {
-        self.connections.borrow().get(box_id).cloned()
+        self.connections.get(box_id).cloned()
     }
     async fn wait_connected(&self, _box_id: &str, _options: BoxWaitConnectedOptions) -> Result<Rc<dyn BoxConnection>> {
         not_faked("waitConnected")

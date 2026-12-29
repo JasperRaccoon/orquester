@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/probe.ts
 //!
-//! Claude adapter: the capability probe and the provider snapshot (spec §4.1, §4.5 "Probe", §4.6.2, §3.2 "snapshots refresh on a slow
-//! interval").
+//! Claude adapter: the capability probe and the provider
+//! snapshot.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeProvider.ts:172-401` (the never-yielding prompt generator, the probe
 //! options and the command dedupe).
@@ -10,9 +10,10 @@
 //! and never starts an API request; the adapter then reads `initialization_result()` and aborts the child. Usage has its own deadline so a
 //! slow optional call cannot discard the initialisation that already succeeded.
 use super::deps::{ClaudeQueryFactory, ClaudeSpawnFn};
-use claude_sdk::{OnStderr, Prompt, Query, QueryParams};
+use claude_sdk::{Prompt, Query, QueryParams};
 use indexmap::IndexMap;
 use indexmap::map::Entry;
+use orq_adapter_claude_1::agent_host::adapters::claude::classify::trimmed_string;
 use orq_adapter_claude_1::agent_host::adapters::claude::skills::{DiscoverClaudeSkillsInput, discover_claude_skills};
 use orq_adapter_claude_1::agent_host::adapters::claude::usage::{ClaudeScopedLimitNames, UsageResponseToLimitsInput, usage_response_to_limits};
 use orq_adapter_claude_2::agent_host::adapters::claude::launch::{BuildClaudeProbeOptionsInput, build_claude_probe_options};
@@ -22,10 +23,10 @@ use orq_adapter_claude_2::agent_host::adapters::claude::models::{
 use orq_adapters_1::agent_host::adapters::pending::pending_status_message;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, SpawnProviderChildOptions};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::{MAX_WORKSPACE_SNAPSHOTS, keep_non_empty};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AdapterCapabilities, AdapterGoalCommand, AdapterGoalSupport, AgentAdapterId, GoalAction, ProviderAuth, ProviderAuthStatus, ProviderCompaction,
-    ProviderSnapshot, ProviderSnapshotStatus, ProviderVersionAdvisory, ProviderVersionAdvisoryStatus, SessionModelSwitch, SlashCommand,
-    SlashCommandInput, WorkspaceSnapshot,
+    ProviderSnapshot, ProviderSnapshotStatus, SessionModelSwitch, SlashCommand, SlashCommandInput, WorkspaceSnapshot,
 };
 use rt::abort::AbortController;
 use rt::json::{self, Value};
@@ -38,13 +39,13 @@ use std::rc::Rc;
 const CLAUDE_PROBE_TIMEOUT_MS: i64 = 25_000;
 /// The usage call took 8.9 s in the capture, even with the behaviour scan on.
 const CLAUDE_USAGE_PROBE_TIMEOUT_MS: i64 = 20_000;
-/// `binaryPath\0configDir\0cwd` for this long (§4.5).
+/// `binaryPath\0configDir\0cwd` for this long.
 pub const CLAUDE_PROBE_CACHE_MS: i64 = 5 * 60_000;
 
-/// The registry ids this one adapter serves (§4.1 `refIds`).
+/// The registry ids this one adapter serves (`refIds`).
 pub const CLAUDE_REF_IDS: [&str; 1] = ["claude"];
 
-/// §4.1. Claude switches model in session and compacts with a slash command.
+/// Claude switches model in session and compacts with a slash command.
 ///
 /// - `supports_background_tasks`: `query.background_tasks(tool_use_id?)`, "the control-request equivalent of pressing Ctrl+B in the terminal"
 ///   (SDK 0.3.278 `sdk.d.ts`).
@@ -55,7 +56,7 @@ pub const CLAUDE_REF_IDS: [&str; 1] = ["claude"];
 /// - `wakes_on_background_completion`: a background agent or shell that ends while no turn runs wakes the parent: the CLI streams its reply and
 ///   the adapter opens a synthetic turn for it.
 /// - `goals`: the CLI parses `/goal` itself, so it is forwarded verbatim. Its goal is a Stop hook that re-runs only at a turn end: "continue"
-///   nudges an idle goal on, and "clear" is `/goal clear`. There is no pause, and the CLI never starts a turn on its own (goals §4.5, §6.1.7).
+///   nudges an idle goal on, and "clear" is `/goal clear`. There is no pause, and the CLI never starts a turn on its own.
 pub const CLAUDE_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
     session_model_switch: SessionModelSwitch::InSession,
     promptless_turn_continuation: None,
@@ -81,7 +82,6 @@ pub const CLAUDE_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClaudeProbeResult {
     pub email: Option<String>,
-    pub organization: Option<String>,
     pub subscription_type: Option<String>,
     pub api_provider: Option<String>,
     pub slash_commands: Vec<SlashCommand>,
@@ -89,11 +89,6 @@ pub struct ClaudeProbeResult {
     pub models: Value,
     /// The usage response, for `usage_response_to_limits`; `None` when the call failed or gave nothing.
     pub usage: Option<Value>,
-}
-
-/// A string, trimmed, that is not empty.
-fn non_empty(value: Option<&Value>) -> Option<String> {
-    json::non_empty(value?.as_str().map(str16::trim)).map(str::to_owned)
 }
 
 /// Case-insensitive dedupe, first wins, with a missing description or hint filled in from the loser.
@@ -123,18 +118,18 @@ fn dedupe_slash_commands(commands: &[SlashCommand]) -> Vec<SlashCommand> {
 pub fn parse_initialization_commands(commands: Option<&Value>) -> Vec<SlashCommand> {
     let mut parsed = Vec::new();
     for entry in commands.and_then(Value::as_array).into_iter().flatten() {
-        let Some(name) = non_empty(entry.get("name")) else { continue };
+        let Some(name) = trimmed_string(entry.get("name")) else { continue };
         parsed.push(SlashCommand {
             name,
-            description: non_empty(entry.get("description")),
-            input: non_empty(entry.get("argumentHint")).map(|hint| SlashCommandInput { hint, origin: rt::Origin::new() }),
+            description: trimmed_string(entry.get("description")),
+            input: trimmed_string(entry.get("argumentHint")).map(|hint| SlashCommandInput { hint, origin: rt::Origin::new() }),
             origin: rt::Origin::new(),
         });
     }
     dedupe_slash_commands(&parsed)
 }
 
-/// §4.6.3: `/compact` is a host route with no CLI equivalent on this surface, so it is synthesised for every provider that can serve it. It is
+/// `/compact` is a host route with no CLI equivalent on this surface, so it is synthesised for every provider that can serve it. It is
 /// deduped behind the CLI's own rows, so a CLI that ever advertises its own `/compact` wins.
 pub fn with_synthesised_commands(commands: &[SlashCommand]) -> Vec<SlashCommand> {
     let mut all = commands.to_vec();
@@ -155,7 +150,6 @@ pub struct ProbeClaudeCapabilitiesInput {
     pub executable_path: String,
     pub env: Env,
     pub cwd: Option<String>,
-    pub on_stderr: Option<OnStderr>,
 }
 
 /// Open a never-yielding query and read everything the CLI can answer locally. `None` when the probe itself failed. The child is aborted and
@@ -167,7 +161,6 @@ pub async fn probe_claude_capabilities(input: ProbeClaudeCapabilitiesInput) -> O
         env: input.env,
         cwd: input.cwd,
         abort_controller: abort.clone(),
-        stderr: input.on_stderr,
     });
     // A prompt that never yields: this is what stops any prompt reaching the API.
     let session = (input.query)(QueryParams { prompt: Prompt::never(), options });
@@ -193,7 +186,7 @@ async fn read_capabilities(q: &dyn Query, abort: &AbortController) -> Result<Cla
     if init.is_null() {
         return Err(Error::type_error("Cannot read properties of undefined (reading 'account')"));
     }
-    let account = |key: &str| non_empty(json::get(&init, &["account", key]));
+    let account = |key: &str| trimmed_string(json::get(&init, &["account", key]));
 
     // `initialization_result()` already carries the model list; `supported_models()` is the fallback for a CLI that does not put it there.
     let models = match init.get("models") {
@@ -209,7 +202,6 @@ async fn read_capabilities(q: &dyn Query, abort: &AbortController) -> Result<Cla
 
     Ok(ClaudeProbeResult {
         email: account("email"),
-        organization: account("organization"),
         subscription_type: account("subscriptionType"),
         api_provider: account("apiProvider"),
         slash_commands: parse_initialization_commands(init.get("commands")),
@@ -256,10 +248,6 @@ pub struct BuildClaudeSnapshotInput {
     pub binary_path: Option<String>,
     pub version: Option<String>,
     pub probe: Option<ClaudeProbeResult>,
-    pub cwd: Option<String>,
-    pub config_dir: Option<String>,
-    /// Workspace overlays already collected for other cwds (§4.6.4).
-    pub workspace_snapshots: Option<Vec<WorkspaceSnapshot>>,
 }
 
 /// What [`build_claude_snapshot`] builds.
@@ -273,18 +261,9 @@ fn ref_ids() -> Vec<String> {
     CLAUDE_REF_IDS.map(str::to_owned).to_vec()
 }
 
-/// §7.7: **`unknown` is not `unauthenticated`.**
-///
-/// T3's Claude driver emits `auth: {status: "unknown"}` on *every* failure and ambiguity path (disabled, version probe failed, timed out,
-/// capabilities missing, no credentials found, still pending) and `"authenticated"` only when the initialization result positively yields
-/// credentials (`ClaudeProvider.ts:452,478,496,520,552,582-587,617,632`). `unauthenticated` is reserved for drivers that can *prove* it from a
-/// credential file or an explicit not-logged-in answer: Codex's `account/read` with `requiresOpenaiAuth` (`CodexProvider.ts:553`) and Grok's
-/// `models` output saying it is logged out (`GrokProvider.ts:491`).
-///
-/// The Claude SDK's init result is NOT such a proof. `claude` initialises fine under an API-key/Bedrock environment, and under a first-party
-/// login whose account block the CLI simply does not return; reading that silence as a verdict is what made the client toast "claude needs
-/// signing in again" at a host whose managed accounts were all valid. `agent-chat/provider-auth-overlay.ts` repairs the same claim arriving
-/// from an older host; the probe does not manufacture it.
+/// **`unknown` is not `unauthenticated`.** The init result cannot prove a sign-out: the CLI also initialises under an API key or Bedrock, and
+/// under logins whose account block it omits. A false `unauthenticated` raises the client's sign-in toast;
+/// `agent-chat/provider-auth-overlay.ts` repairs that claim when it comes from an older host.
 fn build_claude_auth(probe: Option<&ClaudeProbeResult>) -> ProviderAuth {
     let Some(probe) = probe else {
         return ProviderAuth::new(ProviderAuthStatus::Unknown);
@@ -302,9 +281,9 @@ fn build_claude_auth(probe: Option<&ClaudeProbeResult>) -> ProviderAuth {
     }
 }
 
-/// Assemble the §4.1 snapshot from one probe. `Err`: a usage response on which `usage_response_to_limits` throws.
+/// Assemble the snapshot from one probe. `Err`: a usage response on which `usage_response_to_limits` throws.
 pub fn build_claude_snapshot(input: BuildClaudeSnapshotInput) -> Result<BuiltClaudeSnapshot> {
-    let BuildClaudeSnapshotInput { checked_at, binary_path, version, probe, workspace_snapshots, .. } = input;
+    let BuildClaudeSnapshotInput { checked_at, binary_path, version, probe } = input;
     let installed = binary_path.is_some();
     let version_ok = meets_minimum_claude_version(version.as_deref());
     let usage = match probe.as_ref().and_then(|probe| probe.usage.as_ref()) {
@@ -337,38 +316,23 @@ pub fn build_claude_snapshot(input: BuildClaudeSnapshotInput) -> Result<BuiltCla
         id: AgentAdapterId::Claude,
         ref_ids: ref_ids(),
         installed,
-        version: version.clone(),
+        version,
         status,
-        message: message.clone(),
+        message,
         auth: build_claude_auth(probe.as_ref()),
-        checked_at: checked_at.clone(),
+        checked_at,
         models,
         slash_commands: with_synthesised_commands(probe.as_ref().map_or(&[], |probe| &probe.slash_commands)),
-        command_catalog_note: None,
         skills: vec![],
-        workspace_snapshots: workspace_snapshots.filter(|snapshots| !snapshots.is_empty()),
+        workspace_snapshots: None,
         usage_limits,
-        version_advisory: Some(ProviderVersionAdvisory {
-            status: match &version {
-                None => ProviderVersionAdvisoryStatus::Unknown,
-                Some(_) if version_ok => ProviderVersionAdvisoryStatus::Current,
-                Some(_) => ProviderVersionAdvisoryStatus::BehindLatest,
-            },
-            current_version: version,
-            latest_version: None,
-            update_command: Some("npm install -g @anthropic-ai/claude-code".into()),
-            can_update: true,
-            checked_at: Some(checked_at),
-            message: message.filter(|_| !version_ok),
-            origin: rt::Origin::new(),
-        }),
         capabilities: CLAUDE_CAPABILITIES,
         origin: rt::Origin::new(),
     };
     Ok(BuiltClaudeSnapshot { snapshot, scoped_limit_names })
 }
 
-/// The §3.2 PENDING snapshot: what `GET /providers` answers for Claude before any probe has run in this host process. Synchronous, no I/O.
+/// The PENDING snapshot: what `GET /providers` answers for Claude before any probe has run in this host process. Synchronous, no I/O.
 ///
 /// *T3: `apps/server/src/provider/Layers/ClaudeProvider.ts:595-640` (`makePendingClaudeProvider`): `installed: false`, no version,
 /// `auth: {status: "unknown"}`, the "has not been checked in this session yet" message, and the full bundled model catalog so the provider is
@@ -388,13 +352,11 @@ pub fn pending_claude_snapshot(checked_at: &str) -> ProviderSnapshot {
         checked_at: checked_at.to_owned(),
         // The bundled catalog, exactly as T3 seeds `BUNDLED_CLAUDE_MODEL_CATALOG`: a pending snapshot with no model is still unlaunchable.
         models: FALLBACK_CLAUDE_MODELS.clone(),
-        // `/compact` is a host route with no CLI equivalent (§4.6.3), so it exists whether or not the CLI has been asked anything.
+        // `/compact` is a host route with no CLI equivalent, so it exists whether or not the CLI has been asked anything.
         slash_commands: with_synthesised_commands(&[]),
-        command_catalog_note: None,
         skills: vec![],
         workspace_snapshots: None,
         usage_limits: None,
-        version_advisory: None,
         capabilities: CLAUDE_CAPABILITIES,
         origin: rt::Origin::new(),
     }
@@ -412,7 +374,7 @@ pub struct BuildClaudeWorkspaceSnapshotInput {
     pub slash_commands: Option<Vec<SlashCommand>>,
 }
 
-/// The per-cwd overlay of §4.6.4. Only **skills** are re-scoped for Claude: its command list is machine-level, already merged by the CLI.
+/// The per-cwd overlay. Only **skills** are re-scoped for Claude: its command list is machine-level, already merged by the CLI.
 ///
 /// The machine list is nevertheless **copied into the overlay**, exactly as T3's `ClaudeDriver.snapshotForCwd` returns
 /// `{...machineSnapshot, skills}` and as the Codex and Grok adapters do here. The client resolves the catalog as
@@ -429,23 +391,15 @@ pub async fn build_claude_workspace_snapshot(input: BuildClaudeWorkspaceSnapshot
     WorkspaceSnapshot { cwd: input.cwd, checked_at: input.checked_at, slash_commands: input.slash_commands.unwrap_or_default(), skills, origin: rt::Origin::new() }
 }
 
-/// At most 16 cwds are retained per provider, oldest evicted (§4.6.4).
-pub const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
-
-fn keep_non_empty<T: Clone>(next: Vec<T>, previous: &[T]) -> Vec<T> {
-    if next.is_empty() { previous.to_vec() } else { next }
-}
-
 /// `existing` with `next` last in place of its cwd's row, the oldest past [`MAX_WORKSPACE_SNAPSHOTS`] evicted. A probe that comes back empty
-/// never blanks a non-empty cached list, `slash_commands` and `skills` each on their own.
+/// never blanks a non-empty cached list, `slash_commands` and `skills` each on their own, so a transient failure on one
+/// cannot discard the other.
 pub fn merge_workspace_snapshot(existing: &[WorkspaceSnapshot], next: WorkspaceSnapshot) -> Vec<WorkspaceSnapshot> {
     let merged = match existing.iter().find(|entry| entry.cwd == next.cwd) {
         None => next,
-        // A probe that comes back empty never blanks a non-empty cached list, and the rule is applied **per array**, independently for
-        // `slash_commands` and `skills`, so a transient failure on one cannot discard the other.
         Some(previous) => WorkspaceSnapshot {
-            slash_commands: keep_non_empty(next.slash_commands, &previous.slash_commands),
-            skills: keep_non_empty(next.skills, &previous.skills),
+            slash_commands: keep_non_empty(next.slash_commands, Some(&previous.slash_commands)),
+            skills: keep_non_empty(next.skills, Some(&previous.skills)),
             cwd: next.cwd,
             checked_at: next.checked_at,
             origin: next.origin,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -165,6 +165,32 @@ test("a failing model: no query vector, one warning, nothing answered until the 
   embedders.set(new FakeEmbedder());
   assert.equal(index.modelId(), "fake/semantic");
   assert.ok(index.entryVector("ke_adsadsadsads"), "the same model's vectors are usable again");
+});
+
+test("an embedding cache that cannot be written does not turn embeddings off", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "kg-vindex-file-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const indexDir = join(parent, "index");
+  await writeFile(indexDir, "a file where the directory belongs");
+  const { index, logger } = await harness(t, { indexDir });
+  await embedAll(index, { ke_adsadsadsads: ADS });
+  assert.equal(index.modelId(), "fake/semantic");
+  assert.ok(index.entryVector("ke_adsadsadsads"));
+  assert.ok(logger.lines.some((l) => l.includes("embedding cache write failed")));
+  assert.ok(!logger.lines.some((l) => l.includes("embeddings are unavailable")));
+});
+
+test("a query whose embedder was replaced meanwhile says nothing about the new one", async (t) => {
+  const { index, embedder, embedders, logger } = await harness(t);
+  let dispose!: (error: Error) => void;
+  embedder!.embed = () => new Promise((_, reject) => (dispose = reject));
+  const query = index.embedQuery("budget");
+  embedders.set(new FakeEmbedder({ modelId: "fake/other" }));
+  const generation = index.generation();
+  dispose(new Error("the embedder was disposed"));
+  assert.equal(await query, null);
+  assert.deepEqual(logger.lines, []);
+  assert.equal(index.generation(), generation);
 });
 
 test("without an embedder everything is empty and nothing is queued", async (t) => {

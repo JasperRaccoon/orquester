@@ -1,25 +1,25 @@
 //! Port of apps/daemon/src/agent-host/ingestion/index.ts
 // Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/ProviderRuntimeIngestion.ts
 //!
-//! Ingestion: the runtime → domain hop (spec §5.1 ingestion rules, §5.6 batching).
+//! Ingestion: the runtime → domain hop (ingestion rules, batching).
 //!
-//! This is where the §5.1 rules live, so no adapter decides which runtime event becomes a message, an activity, a session transition or
-//! nothing at all. It is also the write-side batcher of §5.6: assistant, reasoning and plan deltas buffer per message and flush every 250 ms
+//! This is where the rules live, so no adapter decides which runtime event becomes a message, an activity, a session transition or
+//! nothing at all. It is also the write-side batcher: assistant, reasoning and plan deltas buffer per message and flush every 250 ms
 //! or 8 KB, whichever first.
 //!
 //! Batching uses the host timer clock; timestamps and event ids are provided by the orchestration boundary.
 //!
 //! Invariants:
-//! - **it never fails on a provider event.** A malformed frame produces a `runtime.warning` activity and ingestion continues (§10);
+//! - **it never fails on a provider event.** A malformed frame produces a `runtime.warning` activity and ingestion continues;
 //! - **per-thread ordering is total.** Domain events reach `sink` in the order they were produced, one `sink` call at a time per thread;
-//! - **a `tool.updated` row is persisted already slimmed** (§5.6), because a streaming update's `data` carries the whole output accumulated
+//! - **a `tool.updated` row is persisted already slimmed**, because a streaming update's `data` carries the whole output accumulated
 //!   so far.
 use self::buffer::{BufferFlush, DeltaBufferSet, DeltaBufferSetOptions};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, Ingestion, IngestionDrainOptions, LivenessRegistry};
 use orq_agent_host_boxes_1::agent_host::adapter::{Clock, IdGen, LogDetail};
 use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
-use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::{COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, coalesce_tool_updates};
+use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::coalesce_tool_updates;
 use orq_agent_host_ingestion_1::agent_host::ingestion::message_ids::{
     MessageStreamRole, historical_user_message_id, message_stream_role_of, owned_base_key, proposed_plan_activity_id, proposed_plan_id_from_event,
     reasoning_kind_of_message_id, reasoning_segment_base_key_from_event, segment_base_key_from_event, segment_message_id, tool_output_buffer_key,
@@ -27,8 +27,8 @@ use orq_agent_host_ingestion_1::agent_host::ingestion::message_ids::{
 use orq_agent_host_ingestion_1::agent_host::ingestion::session_status::{
     NextSessionStateInput, is_session_lifecycle_event, next_session_state, same_session_state,
 };
-use orq_agent_host_ingestion_1::agent_host::ingestion::text_boundary::has_renderable_text;
-use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::has_renderable_text;
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{system_clock, system_id_gen};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentAdapterId, CanonicalItemType, CheckpointStatus, ContentDeltaPayload, DEFAULT_INTERACTION_MODE, DomainEvent, DomainEventBase,
     DomainEventBody, DomainEventMetadata, ItemLifecyclePayload, RuntimeContentStreamKind, RuntimeEvent, RuntimeEventBody, RuntimeTurnState,
@@ -37,30 +37,31 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ThreadSessionStatus, ThreadTurnDiffCompletedPayload, ThreadTurnStartRequestedPayload, ThreadTurnStartSettled, TurnState, TurnTokenUsage,
     is_historical_runtime_event, slim_activity_payload,
 };
-use rt::num::{random, to_string_radix};
 use rt::promise::after_microtasks;
 use rt::time::{Timer, set_timeout};
 use rt::{LocalBoxFuture, Promise, Result, str16};
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell, RefMut};
+use std::cell::{RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 pub mod buffer;
 pub mod test_harness;
 
-pub use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::{project_snapshot_activities, slim_activity_event};
+pub use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::{
+    COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, project_snapshot_activities, slim_activity_event, stable_tool_call_id,
+};
 
 /// What the host knows about a thread that ingestion cannot derive from the event stream alone.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IngestionThreadContext {
     /// The head's session state, used as the base after a host restart.
     pub session: Option<ThreadSessionState>,
-    /// The adapter that produced this thread's frames, stamped into `DomainEventMetadata::adapter_key` (§5.1). Without it a forensic read of
-    /// `events.ndjson` can only join against the head's *current* adapter, which a model change may have moved (R5 #17).
+    /// The adapter that produced this thread's frames, stamped into `DomainEventMetadata::adapter_key`. Without it a forensic read of
+    /// `events.ndjson` can only join against the head's *current* adapter, which a model change may have moved.
     pub adapter: Option<AgentAdapterId>,
-    /// True when the user renamed the thread. §5.1: a manual rename is **never** overwritten by `thread.metadata.updated`.
+    /// True when the user renamed the thread. A manual rename is **never** overwritten by `thread.metadata.updated`.
     pub title_manual: bool,
 }
 
@@ -83,8 +84,6 @@ pub type AccountEventHook = Rc<dyn Fn(&RuntimeEvent) -> Result<()>>;
 pub struct PlaceholderCheckpointInput {
     pub thread_id: String,
     pub turn_id: String,
-    pub event_id: String,
-    pub created_at: String,
 }
 
 /// What [`PlaceholderCheckpointHook`] answers.
@@ -93,7 +92,7 @@ pub struct PlaceholderCheckpoint {
     pub turn_count: i64,
 }
 
-/// Session-tool secrets (design 2026-10-14 §5 "Secrets", `session-tools/secret-redaction.ts`). Nothing here fails: an implementer that cannot
+/// Session-tool secrets (`session-tools/secret-redaction.ts`). Nothing here fails: an implementer that cannot
 /// check something fails closed.
 pub trait IngestionSecrets {
     /// Every runtime event passes here before anything else reads it, so no value a tool handed the thread reaches a row, a log line or the
@@ -113,23 +112,23 @@ pub trait IngestionSecrets {
 pub struct IngestionOptions {
     /// The store's append, in order, per thread.
     pub sink: IngestionSink,
-    /// Fed on every task transition (§3.1 background liveness).
+    /// Fed on every task transition (background liveness).
     pub liveness: Rc<dyn LivenessRegistry>,
     /// `None`: the system clock.
     pub clock: Option<Rc<dyn Clock>>,
-    /// `None`: `evt_…` ids of the time, a counter and a random suffix.
+    /// `None`: random UUIDs.
     pub id_gen: Option<Rc<dyn IdGen>>,
-    /// The head's view of a thread (§5.1 title rule, §3.3 restart, §5.1 metadata).
+    /// The head's view of a thread (title rule, restart, metadata).
     pub thread_context: Option<ThreadContextLookup>,
-    /// §5.4: `turn.diff.updated` produces a **placeholder** checkpoint. The turn count is the checkpoint service's to know, so it is resolved
+    /// `turn.diff.updated` produces a **placeholder** checkpoint. The turn count is the checkpoint service's to know, so it is resolved
     /// through this hook; `None` (no git repo, a real checkpoint already exists, the turn is not running) skips the placeholder. A failure is
     /// logged and skips it too.
     pub placeholder_checkpoint: Option<PlaceholderCheckpointHook>,
-    /// §5.1: `auth.status` and `account.rate-limits.updated`, the only two events it is called with, are **not thread facts**: they update the
-    /// provider snapshot (§6.3). Ingestion writes nothing for them and hands them here. A failure is logged.
+    /// `auth.status` and `account.rate-limits.updated`, the only two events it is called with, are **not thread facts**: they update the
+    /// provider snapshot. Ingestion writes nothing for them and hands them here. A failure is logged.
     pub on_account_event: Option<AccountEventHook>,
     pub logger: Option<Rc<dyn IngestionLogger>>,
-    /// The host's registered session-tool names (design 2026-10-14 §1.5): an MCP call naming one is stamped `data.sessionTool`, the provenance
+    /// The host's registered session-tool names: an MCP call naming one is stamped `data.sessionTool`, the provenance
     /// marker slimming and the UI read. `None`: no session tools, nothing stamped.
     pub session_tool_names: Option<Rc<IndexSet<String>>>,
     pub secrets: Option<Rc<dyn IngestionSecrets>>,
@@ -152,44 +151,17 @@ impl IngestionOptions {
     }
 }
 
-/// [`default_id_gen`].
-#[derive(Default)]
-struct MintedIds {
-    counter: Cell<i64>,
-}
-impl MintedIds {
-    fn mint(&self, prefix: &str) -> String {
-        self.counter.set(self.counter.get() + 1);
-        let base36 = |n: i64| to_string_radix(n as f64, 36);
-        let suffix = to_string_radix(random(), 36);
-        format!("{prefix}{}-{}-{}", base36(rt::time::now_ms()), base36(self.counter.get()), str16::slice(&suffix, 2, 10))
-    }
-}
-impl IdGen for MintedIds {
-    fn event_id(&self) -> String {
-        self.mint("evt_")
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        self.mint(prefix)
-    }
-    fn uuid(&self) -> String {
-        self.mint("")
-    }
-}
-
-/// Ids when the caller injects none.
-fn default_id_gen() -> Rc<dyn IdGen> {
-    Rc::new(MintedIds::default())
-}
-
 #[derive(Clone)]
 struct SegmentState {
     base_key: String,
     next_segment_index: i64,
     active_message_id: Option<String>,
+    /// Whether text of these segments reached the log: an assistant item's, or for reasoning, whose segments run on across items, the
+    /// author's in the turn.
+    delivered: bool,
 }
 
-/// A turn being REPLAYED from the provider's transcript (E6): the stamp its `turn.started` carried, the first user message it appended and
+/// A turn being REPLAYED from the provider's transcript: the stamp its `turn.started` carried, the first user message it appended and
 /// the turn's answer. Its row is written once, already settled, at its `turn.completed`, so what the row needs is accumulated here.
 #[derive(Default)]
 struct HistoricalTurn {
@@ -200,7 +172,7 @@ struct HistoricalTurn {
     user_texts: HashSet<String>,
 }
 
-/// The accumulated proposal markdown, the turn it belongs to and the subagent that streamed it (§5.1 attribution; the completion may arrive
+/// The accumulated proposal markdown, the turn it belongs to and the subagent that streamed it (attribution; the completion may arrive
 /// without an `agentId`).
 #[derive(Clone)]
 struct PlanEntry {
@@ -219,6 +191,13 @@ struct OutputMeta {
     agent_id: Option<String>,
 }
 
+struct AssistantItemPhase {
+    phase: ThreadMessageKind,
+    turn_id: Option<String>,
+    /// The id of the item's first message, whose kind is set before it opens.
+    message_id: String,
+}
+
 struct ThreadData {
     session: ThreadSessionState,
     /// By turn id.
@@ -230,22 +209,23 @@ struct ThreadData {
     /// turnId → the assistant message ids that reached the log WITH TEXT during that live turn. Unlike `projected` it survives
     /// `finalize_message`: a prompt can close a message before its `item.completed` arrives (OpenCode flushes a text part's closing snapshot
     /// after the tool call that follows it), and the completion's `detail` must not then stand in as if nothing had streamed. Dropped with
-    /// its turn in `finalize_turn` (Q1 #9).
+    /// its turn in `finalize_turn`.
     turn_delivered_message_ids: HashMap<String, HashSet<String>>,
-    /// messageId → the subagent that owns it (§7.6). Every `thread.message-sent` for that message carries it, or the fold files the row
+    /// messageId → the subagent that owns it. Every `thread.message-sent` for that message carries it, or the fold files the row
     /// under the parent and the drill-in shows nothing.
     message_agent: HashMap<String, String>,
     /// Message ids whose text already reached the log, so a completion is owed. Scoped to the live turn: `finalize_message` drops each id
-    /// as it closes it, and `finalize_turn` sweeps whatever a provider left open (Q1 #9).
+    /// as it closes it, and `finalize_turn` sweeps whatever a provider left open.
     projected: HashSet<String>,
     /// messageId → the turn it belongs to.
     message_turn: IndexMap<String, Option<String>>,
     /// messageId → the last reasoning part index seen (Codex splits traces).
     reasoning_part_index: HashMap<String, i64>,
-    /// §7.3 `messageKind`. Codex's `agentMessage` carries a `phase` (`final_answer` vs `commentary`), which the adapter surfaces as the
+    /// `messageKind`. Codex's `agentMessage` carries a `phase` (`final_answer` vs `commentary`), which the adapter surfaces as the
     /// assistant item's `data.phase` (see [`assistant_phase`]), but the message itself is built from `content.delta`, which has none. So the
-    /// phase is remembered per provider item id and stamped onto whichever message that item opened.
-    assistant_phase_by_item_id: HashMap<String, ThreadMessageKind>,
+    /// phase is remembered per provider item id and stamped onto whichever message that item opened. Dropped with its turn, or with the
+    /// item of no turn.
+    assistant_phase_by_item_id: HashMap<String, AssistantItemPhase>,
     /// messageId → its resolved `ThreadMessageItem::message_kind`.
     message_kind: HashMap<String, ThreadMessageKind>,
     /// By plan id.
@@ -261,11 +241,11 @@ struct ThreadData {
 
 /// One thread's state. `data` is borrowed for one statement at a time, never while a hook, the clock, the id source or a buffer runs.
 struct ThreadState {
-    /// Stamped into every event's `metadata.adapterKey` (§5.1).
+    /// Stamped into every event's `metadata.adapterKey`.
     adapter: Option<AgentAdapterId>,
     messages: DeltaBufferSet,
     tool_output: DeltaBufferSet,
-    /// §5.6: plan deltas buffer like assistant and reasoning text. The proposal row is a single stable id carrying the WHOLE markdown so
+    /// Plan deltas buffer like assistant and reasoning text. The proposal row is a single stable id carrying the WHOLE markdown so
     /// far, so this buffer is used only for its 250 ms / 8 KB pacing and its timer: the accumulated text comes from `plans`.
     plan_pacer: DeltaBufferSet,
     data: RefCell<ThreadData>,
@@ -365,7 +345,7 @@ const fn message_role(role: MessageStreamRole) -> ThreadMessageRole {
     }
 }
 
-/// The §7.3 badge fields, resolved once so every `thread.message-sent` (the first delta, a later spill and the completion alike) carries
+/// The badge fields, resolved once so every `thread.message-sent` (the first delta, a later spill and the completion alike) carries
 /// them. `reasoning_kind` is read straight off the message id (the stream key is baked into the base key); `message_kind` comes from the
 /// provider's message phase, remembered per item id.
 fn message_kind_fields(state: &ThreadState, message_id: &str, role: MessageStreamRole) -> (Option<ThreadReasoningKind>, Option<ThreadMessageKind>) {
@@ -379,9 +359,11 @@ fn message_kind_fields(state: &ThreadState, message_id: &str, role: MessageStrea
 /// (`item.started`) or after the last one (`item.completed`), so both the remembered-by-item map and the already-open message are updated.
 fn note_assistant_phase(state: &ThreadState, item_id: &str, phase: ThreadMessageKind, turn_id: Option<&str>, agent_id: Option<&str>) {
     let base_key = owned_base_key(item_id, agent_id);
+    let message_id = segment_message_id(&base_key, 0, MessageStreamRole::Assistant);
     let mut data = state.data();
-    data.assistant_phase_by_item_id.insert(item_id.to_owned(), phase);
-    data.message_kind.insert(segment_message_id(&base_key, 0, MessageStreamRole::Assistant), phase);
+    let noted = AssistantItemPhase { phase, turn_id: turn_id.map(str::to_owned), message_id: message_id.clone() };
+    data.assistant_phase_by_item_id.insert(item_id.to_owned(), noted);
+    data.message_kind.insert(message_id, phase);
     let Some(turn_id) = turn_id else {
         return;
     };
@@ -392,6 +374,14 @@ fn note_assistant_phase(state: &ThreadState, item_id: &str, phase: ThreadMessage
         .and_then(|segment| segment.active_message_id.clone());
     if let Some(active) = active {
         data.message_kind.insert(active, phase);
+    }
+}
+
+/// Forget the phase of an assistant item no more text can arrive for.
+fn forget_assistant_phase(state: &ThreadState, item_id: &str) {
+    let mut data = state.data();
+    if let Some(noted) = data.assistant_phase_by_item_id.remove(item_id) {
+        data.message_kind.remove(&noted.message_id);
     }
 }
 
@@ -433,12 +423,20 @@ fn remember_message(state: &ThreadState, turn_id: Option<&str>, message_id: &str
     }
 }
 
-/// An assistant message of a live turn reached the log with text. Kept past `finalize_message` on purpose: see
+/// A message of a live turn reached the log with text. Kept past `finalize_message` on purpose: see [`SegmentState::delivered`] and
 /// [`ThreadData::turn_delivered_message_ids`].
 fn note_delivered(data: &mut ThreadData, turn_id: Option<&str>, message_id: &str) {
-    let Some(turn_id) = turn_id.filter(|_| message_stream_role_of(message_id) == MessageStreamRole::Assistant) else {
+    let Some(turn_id) = turn_id else {
         return;
     };
+    let role = message_stream_role_of(message_id);
+    let key = segment_key(turn_id, role, data.message_agent.get(message_id).map(String::as_str));
+    if let Some(segment) = data.segments.get_mut(&key) {
+        segment.delivered = true;
+    }
+    if role != MessageStreamRole::Assistant {
+        return;
+    }
     data.turn_delivered_message_ids.entry(turn_id.to_owned()).or_default().insert(message_id.to_owned());
 }
 
@@ -463,16 +461,17 @@ fn forget_message(state: &ThreadState, turn_id: Option<&str>, message_id: &str) 
 fn start_segment(state: &ThreadState, turn_id: &str, base_key: &str, role: MessageStreamRole, agent_id: Option<&str>) -> String {
     let key = segment_key(turn_id, role, agent_id);
     let mut data = state.data();
-    let (segment_index, next_segment_index) = match data.segments.get(&key) {
+    let (segment_index, next_segment_index, delivered) = match data.segments.get(&key) {
         // Reasoning never resets the index on a new base key: one item can stream a summary and a raw trace, and summary → raw → summary
         // would otherwise reuse the id of the first, finished block.
         Some(existing) if existing.base_key == base_key || role == MessageStreamRole::Reasoning => {
-            (existing.next_segment_index, existing.next_segment_index + 1)
+            (existing.next_segment_index, existing.next_segment_index + 1, existing.delivered)
         }
-        _ => (0, 1),
+        _ => (0, 1, false),
     };
     let message_id = segment_message_id(base_key, segment_index, role);
-    data.segments.insert(key, SegmentState { base_key: base_key.to_owned(), next_segment_index, active_message_id: Some(message_id.clone()) });
+    let segment = SegmentState { base_key: base_key.to_owned(), next_segment_index, active_message_id: Some(message_id.clone()), delivered };
+    data.segments.insert(key, segment);
     message_id
 }
 
@@ -486,7 +485,7 @@ fn open_segment(state: &ThreadState, turn_id: &str, role: MessageStreamRole, age
     Some((segment.base_key, segment.active_message_id?))
 }
 
-/// Accumulate a proposal delta and report whether §5.6's pacing says it is time to publish. The row is replace-by-id, so what gets published
+/// Accumulate a proposal delta and report whether the pacing says it is time to publish. The row is replace-by-id, so what gets published
 /// is the whole accumulation: the pacer only decides *when*.
 fn append_plan(state: &ThreadState, plan_id: &str, delta: &str, created_at: &str, turn_id: Option<&str>, agent_id: Option<&str>) -> bool {
     {
@@ -501,7 +500,7 @@ fn append_plan(state: &ThreadState, plan_id: &str, delta: &str, created_at: &str
         entry.turn_id = entry.turn_id.take().or_else(|| turn_id.map(str::to_owned));
         entry.agent_id = entry.agent_id.take().or_else(|| agent_id.map(str::to_owned));
     }
-    !state.plan_pacer.append(plan_id, delta, created_at).is_empty()
+    state.plan_pacer.append(plan_id, delta, created_at).is_some()
 }
 
 fn clear_thread_state(state: &ThreadState) {
@@ -681,14 +680,14 @@ impl HostIngestion {
         self.emit_activity(state, thread_id, None, activity);
     }
 
-    /// Ship the outbox, running the §5.6 coalescer over it: `tool.updated` rows queue for 50 ms (512 max) so a burst of `item.updated`
+    /// Ship the outbox, running the coalescer over it: `tool.updated` rows queue for 50 ms (512 max) so a burst of `item.updated`
     /// frames for one call becomes one row; any other event closes the window immediately, which is what preserves ordering.
     fn commit(&self, thread_id: &str, state: &Rc<ThreadState>, final_: bool) -> Promise<()> {
         let mut outbox = std::mem::take(&mut state.data().outbox);
         if outbox.is_empty() && !final_ {
             return state.chain();
         }
-        // Streamed text is masked here, joined, not chunk by chunk at `ingest` (design 2026-10-14 §5 "Secrets"): a value split across deltas
+        // Streamed text is masked here, joined, not chunk by chunk at `ingest`: a value split across deltas
         // or flushes.
         if let Some(secrets) = &self.options.secrets {
             outbox = secrets.mask_outgoing(thread_id, outbox, &|| self.ids.event_id(), final_);
@@ -744,7 +743,7 @@ impl HostIngestion {
             previous.await;
             if let Err(error) = sink(&thread_id, events).await {
                 // The sink is the store. A failed append must not take the host down; the thread's own error surfacing is the
-                // orchestration's (§5.1 "a thread directory that fails to parse marks that thread error").
+                // orchestration's.
                 if let Some(logger) = logger {
                     logger.warn("agent-chat/ingestion: sink failed", Some((&error).into()));
                 }
@@ -755,9 +754,8 @@ impl HostIngestion {
     }
 
     /// Close an open coalescing window and ship its survivors immediately, ahead of anything the flush itself is about to emit. Every
-    /// explicit flush seam (`flush_turn`, `finalize_reasoning`, `flush_thread`, `drain`) goes through this, otherwise a `tool.updated` that
-    /// arrived less than 50 ms before a drain would sit in memory. It cannot go back through `commit`, which would simply re-open the window
-    /// on the same rows.
+    /// explicit flush seam (`flush_thread`, `drain`) goes through this, otherwise a `tool.updated` that arrived less than 50 ms before a
+    /// drain would sit in memory. It cannot go back through `commit`, which would simply re-open the window on the same rows.
     fn close_coalesce_window(&self, thread_id: &str, state: &ThreadState) {
         cancel_coalesce_window(state);
         let pending = take_pending_updates(state);
@@ -767,7 +765,7 @@ impl HostIngestion {
     }
 
     /// Close the open segment: deliver whatever is buffered, then write the completion. A completion with empty text keeps the accumulated
-    /// body (§5.1), which is exactly what a finalise after a flush needs.
+    /// body, which is exactly what a finalise after a flush needs.
     fn finalize_segment(&self, thread_id: &str, state: &ThreadState, turn_id: &str, role: MessageStreamRole, input: Close<'_>, agent_id: Option<&str>) {
         self.finalize_segment_key(thread_id, state, &segment_key(turn_id, role, agent_id), turn_id, input);
     }
@@ -785,13 +783,12 @@ impl HostIngestion {
 
     fn finalize_message(&self, thread_id: &str, state: &ThreadState, message_id: &str, turn_id: Option<&str>, input: Close<'_>) {
         let buffered = state.messages.take(message_id);
-        let opened_at = state.messages.opened_at(message_id, input.occurred_at);
         let role = message_stream_role_of(message_id);
         let agent_id = state.data().message_agent.get(message_id).cloned();
-        let text = if buffered.is_empty() {
-            input.fallback_text.filter(|text| has_renderable_text(Some(text))).unwrap_or("").to_owned()
-        } else {
-            buffered
+        let opened_at = buffered.as_ref().map_or(input.occurred_at, |flush| flush.opened_at.as_str());
+        let text = match &buffered {
+            Some(flush) if has_renderable_text(Some(&flush.text)) => flush.text.as_str(),
+            _ => input.fallback_text.filter(|text| has_renderable_text(Some(text))).unwrap_or(""),
         };
         let (reasoning_kind, message_kind) = message_kind_fields(state, message_id, role);
         let payload = |text: &str, streaming: bool| ThreadMessageSentPayload {
@@ -802,14 +799,14 @@ impl HostIngestion {
             message_kind,
             ..ThreadMessageSentPayload::new(message_id, message_role(role), text)
         };
-        if has_renderable_text(Some(&text)) {
+        if has_renderable_text(Some(text)) {
             {
                 let mut data = state.data();
                 data.projected.insert(message_id.to_owned());
                 note_delivered(&mut data, turn_id, message_id);
             }
-            let occurred_at = if role == MessageStreamRole::Reasoning { opened_at.as_str() } else { input.occurred_at };
-            self.emit(state, thread_id, input.cause, occurred_at, payload(&text, true));
+            let occurred_at = if role == MessageStreamRole::Reasoning { opened_at } else { input.occurred_at };
+            self.emit(state, thread_id, input.cause, occurred_at, payload(text, true));
         }
         let projected = state.data().projected.contains(message_id);
         if projected {
@@ -822,26 +819,22 @@ impl HostIngestion {
     fn flush_turn_buffers(&self, thread_id: &str, state: &ThreadState, turn_id: &str) {
         let message_ids = state.data().turn_message_ids.get(turn_id).cloned().unwrap_or_default();
         for message_id in message_ids {
-            self.flush_message(thread_id, state, message_id);
+            self.flush_message(thread_id, state, &message_id);
         }
     }
 
-    /// Deliver what one message has buffered, leaving it open.
-    fn flush_message(&self, thread_id: &str, state: &ThreadState, message_id: String) {
-        let text = state.messages.take(&message_id);
-        if !has_renderable_text(Some(&text)) {
-            return;
+    /// Deliver what one message has buffered, leaving it open. Blank text stays buffered: it separates what was delivered from what is
+    /// still to come.
+    fn flush_message(&self, thread_id: &str, state: &ThreadState, message_id: &str) {
+        if let Some(flush) = state.messages.take_text(message_id) {
+            self.emit_message_delta(thread_id, state, &flush);
         }
-        let opened_at = state.messages.opened_at(&message_id, &self.clock.now_iso());
-        self.emit_message_delta(thread_id, state, &BufferFlush { key: message_id, text, opened_at });
     }
 
     /// Deliver what one item's output has buffered.
-    fn flush_tool_output(&self, thread_id: &str, state: &ThreadState, key: String, fallback: &str) {
-        let text = state.tool_output.take(&key);
-        if !text.is_empty() {
-            let opened_at = state.tool_output.opened_at(&key, fallback);
-            self.emit_tool_output(thread_id, state, &BufferFlush { key, text, opened_at });
+    fn flush_tool_output(&self, thread_id: &str, state: &ThreadState, key: &str) {
+        if let Some(flush) = state.tool_output.take(key) {
+            self.emit_tool_output(thread_id, state, &flush);
         }
     }
 
@@ -863,19 +856,11 @@ impl HostIngestion {
                 data.segments.shift_remove(key);
             }
         }
-        self.finalize_plans_for_turn(thread_id, state, turn_id, input.cause);
-        // Nothing keyed on this turn can still be written to, so the dedupe and phase bookkeeping for it goes with it (Q1 #9).
-        let left: Vec<String> = {
-            let data = state.data();
-            data.message_turn.iter().filter(|(_, turn)| turn.as_deref() == Some(turn_id)).map(|(message_id, _)| message_id.clone()).collect()
-        };
-        for message_id in left {
-            forget_message(state, Some(turn_id), &message_id);
-        }
+        self.finalize_plan(thread_id, state, &format!("plan:{thread_id}:turn:{turn_id}"), Some(turn_id), input.cause, None);
         state.data().turn_delivered_message_ids.remove(turn_id);
     }
 
-    // The proposal buffer (§5.1 `plan_text` / `turn.proposed.*`)
+    // The proposal buffer (`plan_text` / `turn.proposed.*`)
 
     /// Accumulate a proposal delta, and publish the row when the pacing says so.
     fn handle_plan_delta(&self, thread_id: &str, state: &ThreadState, event: &RuntimeEvent, delta: &str) {
@@ -895,8 +880,8 @@ impl HostIngestion {
 
     fn emit_plan_row(&self, thread_id: &str, state: &ThreadState, plan_id: &str, entry: PlanEntry, activity_kind: &str, cause: Option<&RuntimeEvent>) {
         let PlanEntry { text, created_at, turn_id, agent_id } = entry;
-        // §5.1: a catch-all row carries that event's payload and its `turnId`/`agentId`. A proposal streamed inside a subagent keeps its
-        // attribution, so it can be tied to a §7.6 roster row (R5 #8). The buffer remembers the agent, because the completion may arrive
+        // A catch-all row carries that event's payload and its `turnId`/`agentId`. A proposal streamed inside a subagent keeps its
+        // attribution, so it can be tied to a roster row. The buffer remembers the agent, because the completion may arrive
         // without one.
         let agent_id = cause.and_then(|cause| cause.agent_id.clone()).or(agent_id);
         // One stable id per proposal, so a streaming card is replaced rather than appended to: the same "latest state" treatment
@@ -932,21 +917,13 @@ impl HostIngestion {
         let Some(text) = streamed.or(fallback_markdown).filter(|text| has_renderable_text(Some(text))).map(str::to_owned) else {
             return;
         };
-        // The completion often arrives without an agentId; the buffer is what remembers which subagent streamed the proposal (R5 #8).
+        // The completion often arrives without an agentId; the buffer is what remembers which subagent streamed the proposal.
         let (created_at, entry_turn_id, agent_id) = match entry {
             Some(entry) => (entry.created_at, entry.turn_id, entry.agent_id),
             None => (self.clock.now_iso(), None, None),
         };
         let row = PlanEntry { text, created_at, turn_id: turn_id.map(str::to_owned).or(entry_turn_id), agent_id };
         self.emit_plan_row(thread_id, state, plan_id, row, "turn.proposed.completed", cause);
-    }
-
-    fn finalize_plans_for_turn(&self, thread_id: &str, state: &ThreadState, turn_id: &str, cause: Option<&RuntimeEvent>) {
-        let plan_id = format!("plan:{thread_id}:turn:{turn_id}");
-        let open = state.data().plans.contains_key(&plan_id);
-        if open {
-            self.finalize_plan(thread_id, state, &plan_id, Some(turn_id), cause, None);
-        }
     }
 
     // Translation
@@ -956,7 +933,7 @@ impl HostIngestion {
         let event_turn_id = event.turn_id.as_deref();
         let close = Close::new(Some(event), now);
 
-        // History is replayed through the same translator, but it is NOT live: it rebuilds the timeline and touches nothing else (E6).
+        // History is replayed through the same translator, but it is NOT live: it rebuilds the timeline and touches nothing else.
         if is_historical_runtime_event(event) {
             self.translate_historical(thread_id, state, event, now, event_turn_id);
             return;
@@ -967,9 +944,9 @@ impl HostIngestion {
             self.handle_content_delta(thread_id, state, event, payload, now, event_turn_id);
         }
 
-        // --- mandatory flush points (§5.6) ---
-        // A `request.opened` and a BLOCKING `user-input.requested` flush and finalise the buffered assistant and reasoning text for that turn
-        // BEFORE the request activity is appended, or the approval banner appears above text the agent had already produced.
+        // --- mandatory flush points --- A `request.opened` and a BLOCKING `user-input.requested` flush
+        // and finalise the buffered assistant and reasoning text for that turn BEFORE the request
+        // activity is appended, or the approval banner appears above text the agent had already produced.
         let pauses = match &event.body {
             RuntimeEventBody::RequestOpened(_) => true,
             RuntimeEventBody::UserInputRequested(payload) => payload.response_mode != Some(RuntimeUserInputResponseMode::Message),
@@ -1005,7 +982,7 @@ impl HostIngestion {
             }
         }
 
-        // --- the provider's assistant-message phase (§7.3 `messageKind`) ---
+        // --- the provider's assistant-message phase (`messageKind`) ---
         if let (Some(item), Some(item_id)) = (event.as_item_lifecycle(), event.item_id.as_deref())
             && item.payload.item_type == CanonicalItemType::AssistantMessage
             && let Some(phase) = assistant_phase(item.payload).phase
@@ -1016,15 +993,15 @@ impl HostIngestion {
         if let RuntimeEventBody::ItemCompleted(payload) = &event.body {
             // --- an item's completion ends its tool-output buffer ---
             if let Some(item_id) = event.item_id.as_deref() {
-                // Q1-9: `output_meta` is keyed by item, so a completed item's entry is dead. Drained first: `emit_tool_output` reads the meta,
+                // `output_meta` is keyed by item, so a completed item's entry is dead. Drained first: `emit_tool_output` reads the meta,
                 // so dropping it before the final spill would silently discard the last chunk of a command's output.
                 let key = tool_output_buffer_key(thread_id, item_id);
-                self.flush_tool_output(thread_id, state, key.clone(), now);
+                self.flush_tool_output(thread_id, state, &key);
                 state.data().output_meta.remove(&key);
             }
 
             // A LIVE `user_message` item is the provider echoing back the prompt the `/turn` command already appended (Codex does this), so it
-            // is never a row: only the replayed one is (E6).
+            // is never a row: only the replayed one is.
 
             // --- item completions that close a message ---
             match (payload.item_type, event_turn_id) {
@@ -1052,6 +1029,12 @@ impl HostIngestion {
         // Text lands BEFORE the status change that settles the turn, so a completion never arrives after the turn has been folded shut.
         if let (RuntimeEventBody::TurnCompleted(_) | RuntimeEventBody::TurnAborted(_), Some(turn_id)) = (&event.body, event_turn_id) {
             self.finalize_turn(thread_id, state, turn_id, close);
+            let of_turn = |noted: &AssistantItemPhase| noted.turn_id.as_deref() == Some(turn_id);
+            let item_ids: Vec<String> =
+                state.data().assistant_phase_by_item_id.iter().filter(|(_, noted)| of_turn(noted)).map(|(item_id, _)| item_id.clone()).collect();
+            for item_id in item_ids {
+                forget_assistant_phase(state, &item_id);
+            }
         }
         let session_exited = matches!(event.body, RuntimeEventBody::SessionExited(_));
         if session_exited {
@@ -1072,12 +1055,12 @@ impl HostIngestion {
             }
         }
 
-        // --- placeholder checkpoint (§5.4) ---
+        // --- placeholder checkpoint ---
         if let (RuntimeEventBody::TurnDiffUpdated(_), Some(turn_id)) = (&event.body, event_turn_id) {
             self.handle_provider_diff(thread_id, state, event, now, turn_id);
         }
 
-        // --- background liveness (§3.1) ---
+        // --- background liveness ---
         let described = match &event.body {
             RuntimeEventBody::TaskStarted(payload) => Some((&payload.task_id, payload.description.as_deref())),
             RuntimeEventBody::TaskProgress(payload) => Some((&payload.task_id, Some(payload.description.as_str()))),
@@ -1104,14 +1087,14 @@ impl HostIngestion {
         }
 
         // --- activities ---
-        // Q1-9: the remembered description exists to title exactly this event, so its life ends here.
+        // the remembered description exists to title exactly this event, so its life ends here.
         let task_title = match &event.body {
             RuntimeEventBody::TaskCompleted(payload) => state.data().task_titles.remove(&payload.task_id),
             _ => None,
         };
         self.emit_event_activities(thread_id, state, event, task_title.as_deref());
 
-        // Segment state and buffered text die with the session (§5.1).
+        // Segment state and buffered text die with the session.
         if session_exited {
             clear_thread_state(state);
         }
@@ -1120,10 +1103,10 @@ impl HostIngestion {
     fn handle_session_lifecycle(&self, thread_id: &str, state: &ThreadState, event: &RuntimeEvent, now: &str, event_turn_id: Option<&str>) {
         // Ingestion's own memory is authoritative once it has seen the thread: the head is written *from* these events, so re-reading it per
         // event would race a not-yet-applied `turn.started` and map the next `session.started` to `ready` instead of `running`. The head is
-        // the SEED only: `state_for` takes it when the thread is first touched, which is exactly the §3.3 post-restart case.
+        // the SEED only: `state_for` takes it when the thread is first touched, which is exactly the post-restart case.
         let previous = state.data().session.clone();
         let next = next_session_state(NextSessionStateInput { event, previous: &previous });
-        // The provider's per-turn numbers ride the event that settles the turn (E10): `turn.completed` is the only frame that carries them,
+        // The provider's per-turn numbers ride the event that settles the turn: `turn.completed` is the only frame that carries them,
         // and the fold settles from session status, so anywhere else they would arrive after the turn had already closed.
         let (token_usage, total_cost_usd) = match &event.body {
             RuntimeEventBody::TurnCompleted(payload) => (payload.token_usage.clone(), payload.total_cost_usd),
@@ -1144,7 +1127,7 @@ impl HostIngestion {
         self.emit(state, thread_id, Some(event), now, ThreadSessionSetPayload { session, turn, origin: rt::Origin::new() });
     }
 
-    /// Rebuild the timeline of a thread whose provider replays nothing onto its message stream (§4.5): every event here describes something
+    /// Rebuild the timeline of a thread whose provider replays nothing onto its message stream: every event here describes something
     /// that already happened.
     ///
     /// What it deliberately does NOT do, because a replayed row must never look live: no `thread.session-set` (the live session is
@@ -1267,7 +1250,7 @@ impl HostIngestion {
 
     /// The activity rows of one event, live or replayed.
     ///
-    /// §5.6: a `tool.updated` row is persisted **already slimmed**. Every other row keeps its full payload on disk and is slimmed on the way
+    /// A `tool.updated` row is persisted **already slimmed**. Every other row keeps its full payload on disk and is slimmed on the way
     /// to the wire.
     fn emit_event_activities(&self, thread_id: &str, state: &ThreadState, event: &RuntimeEvent, task_title: Option<&str>) {
         let options = RuntimeEventToActivitiesOptions { task_title, session_tool_names: self.options.session_tool_names.as_deref() };
@@ -1302,7 +1285,7 @@ impl HostIngestion {
                 let base_key = reasoning_segment_base_key_from_event(event, stream_kind);
                 // Every SEGMENTED close path for a thinking block is keyed by turn, but grok really does emit reasoning before `turn.started`,
                 // so a turnless delta is buffered under its own event-derived id, exactly as turnless assistant text is. It closes from
-                // `flush_thread_state`, which walks `message_turn` rather than the segment map (R5 #7).
+                // `flush_thread_state`, which walks `message_turn` rather than the segment map.
                 let message_id = match event_turn_id {
                     None => segment_message_id(&base_key, 0, MessageStreamRole::Reasoning),
                     Some(turn_id) => match open_segment(state, turn_id, MessageStreamRole::Reasoning, owner) {
@@ -1326,7 +1309,7 @@ impl HostIngestion {
                         text = Cow::Owned(format!("\n\n{delta}"));
                     }
                 }
-                self.append_message(thread_id, state, message_id, &text, now);
+                self.append_message(thread_id, state, &message_id, &text, now);
             }
             RuntimeContentStreamKind::AssistantText => {
                 // Visible text ends the thinking block that preceded it, so the next block does not swallow this answer: the SAME author's
@@ -1345,20 +1328,20 @@ impl HostIngestion {
                 if let Some(item_id) = &event.item_id {
                     let mut data = state.data();
                     if !data.message_kind.contains_key(&message_id)
-                        && let Some(phase) = data.assistant_phase_by_item_id.get(item_id).copied()
+                        && let Some(phase) = data.assistant_phase_by_item_id.get(item_id).map(|noted| noted.phase)
                     {
                         data.message_kind.insert(message_id.clone(), phase);
                     }
                 }
-                self.append_message(thread_id, state, message_id, delta, now);
+                self.append_message(thread_id, state, &message_id, delta, now);
             }
             RuntimeContentStreamKind::PlanText => self.handle_plan_delta(thread_id, state, event, delta),
             RuntimeContentStreamKind::CommandOutput | RuntimeContentStreamKind::FileChangeOutput => {
                 let Some(item_id) = &event.item_id else {
                     return;
                 };
-                // §5.6: keyed by ITEM ID, so one item that emits both a command-output and a file-change-output stream shares one 250 ms / 8 KB
-                // buffer and one row rather than two interleaved ones (R5 #9).
+                // Keyed by ITEM ID, so one item that emits both a command-output and a file-change-output stream shares one 250 ms / 8 KB
+                // buffer and one row rather than two interleaved ones.
                 let key = tool_output_buffer_key(thread_id, item_id);
                 let meta = OutputMeta {
                     tool_use_id: item_id.clone(),
@@ -1367,10 +1350,8 @@ impl HostIngestion {
                     agent_id: event.agent_id.clone(),
                 };
                 state.data().output_meta.insert(key.clone(), meta);
-                let text = state.tool_output.append(&key, delta, now);
-                if !text.is_empty() {
-                    let opened_at = state.tool_output.opened_at(&key, now);
-                    self.emit_tool_output(thread_id, state, &BufferFlush { key, text, opened_at });
+                if let Some(flush) = state.tool_output.append(&key, delta, now) {
+                    self.emit_tool_output(thread_id, state, &flush);
                 }
             }
             // `unknown` carries no renderable stream. Dropped, as in T3.
@@ -1379,11 +1360,9 @@ impl HostIngestion {
     }
 
     /// Buffer a message's delta, and deliver what the buffer lets go.
-    fn append_message(&self, thread_id: &str, state: &ThreadState, message_id: String, delta: &str, now: &str) {
-        let text = state.messages.append(&message_id, delta, now);
-        if !text.is_empty() {
-            let opened_at = state.messages.opened_at(&message_id, now);
-            self.emit_message_delta(thread_id, state, &BufferFlush { key: message_id, text, opened_at });
+    fn append_message(&self, thread_id: &str, state: &ThreadState, message_id: &str, delta: &str, now: &str) {
+        if let Some(flush) = state.messages.append(message_id, delta, now) {
+            self.emit_message_delta(thread_id, state, &flush);
         }
     }
 
@@ -1398,18 +1377,17 @@ impl HostIngestion {
     ) {
         let owner = owner_of(event);
         let detail = payload.detail.as_deref().filter(|detail| has_renderable_text(Some(detail)));
-        if let Some(active) = active_segment_id(state, turn_id, MessageStreamRole::Reasoning, owner) {
-            // The item detail is a whole-block snapshot, so it may only stand in for deltas that never arrived. Appending it to a streamed
-            // block would print the reasoning twice.
-            let streamed = state.data().projected.contains(&active) || state.messages.has(&active);
+        let segment = state.data().segments.get(&segment_key(turn_id, MessageStreamRole::Reasoning, owner)).cloned();
+        let active = segment.as_ref().and_then(|segment| segment.active_message_id.as_deref());
+        // The item detail is a whole-block snapshot, so it may only stand in for text that never arrived. Appending it to a trace this author
+        // already streamed in the turn would print the reasoning twice.
+        let streamed = segment.as_ref().is_some_and(|segment| segment.delivered) || active.is_some_and(|active| state.messages.has_text(active));
+        if active.is_some() {
             let close = Close { fallback_text: detail.filter(|_| !streamed), ..Close::new(Some(event), now) };
             self.finalize_segment(thread_id, state, turn_id, MessageStreamRole::Reasoning, close, owner);
             return;
         }
-        // Segment state outlives a closed block, so its presence means this turn already streamed a trace (this author's) and the snapshot
-        // would duplicate it.
-        let already_streamed = state.data().segments.contains_key(&segment_key(turn_id, MessageStreamRole::Reasoning, owner));
-        let Some(detail) = detail.filter(|_| !already_streamed) else {
+        let Some(detail) = detail.filter(|_| !streamed) else {
             return;
         };
         // A provider can report a whole block at once without streaming it. The id is derived from the item so a repeated completion rewrites
@@ -1440,14 +1418,17 @@ impl HostIngestion {
     ) {
         let owner = owner_of(event);
         self.finalize_segment(thread_id, state, turn_id, MessageStreamRole::Reasoning, Close::new(Some(event), now), owner);
-        let active = active_segment_id(state, turn_id, MessageStreamRole::Assistant, owner);
+        let segment = state.data().segments.get(&segment_key(turn_id, MessageStreamRole::Assistant, owner)).cloned();
+        let active = segment.as_ref().and_then(|segment| segment.active_message_id.clone());
         let is_active = active.is_some();
-        let message_id = active.unwrap_or_else(|| segment_message_id(&segment_base_key_from_event(event), 0, MessageStreamRole::Assistant));
+        let base_key = segment_base_key_from_event(event);
+        let message_id = active.unwrap_or_else(|| segment_message_id(&base_key, 0, MessageStreamRole::Assistant));
         let text = assistant_completion_text(payload);
         // `projected` forgets a message the moment a prompt finalises it, so the turn's own delivered record is asked too: a completion
         // arriving after a prompt closed its message must write nothing (the prompt already sent the close) rather than append its text a
-        // second time.
-        let streamed = state.messages.has(&message_id) || {
+        // second time. A prompt splits an item into several messages, so what its earlier ones delivered counts too.
+        let item_delivered = segment.is_some_and(|segment| segment.delivered && (is_active || segment.base_key == base_key));
+        let streamed = item_delivered || state.messages.has_text(&message_id) || {
             let data = state.data();
             data.projected.contains(&message_id)
                 || data.turn_delivered_message_ids.get(turn_id).is_some_and(|delivered| delivered.contains(&message_id))
@@ -1457,7 +1438,7 @@ impl HostIngestion {
             return;
         }
         remember_message(state, Some(turn_id), &message_id, owner);
-        // The completion's text is a whole-message snapshot: it may only stand in for deltas that never arrived, or the text prints twice.
+        // The completion's text is a whole-message snapshot: it may only stand in for text that never arrived, or it prints twice.
         let close = Close { fallback_text: text.filter(|_| !streamed), ..Close::new(Some(event), now) };
         if is_active {
             self.finalize_segment(thread_id, state, turn_id, MessageStreamRole::Assistant, close, owner);
@@ -1481,15 +1462,20 @@ impl HostIngestion {
             let id = segment_message_id(&segment_base_key_from_event(event), 0, MessageStreamRole::Assistant);
             (vec![id], assistant_completion_text(payload))
         };
+        // Reasoning has two possible messages and one text, so what either streamed counts for both, and the text stands in once.
+        let streamed = message_ids.iter().any(|id| state.data().projected.contains(id) || state.messages.has_text(id));
+        let mut fallback_text = text.filter(|_| !streamed);
         for message_id in message_ids {
             // Turnless only: the same id inside a turn is that turn's segment, and the turn's own close paths own it.
             let turnless = matches!(state.data().message_turn.get(&message_id), Some(None));
             if !turnless {
                 continue;
             }
-            let streamed = state.data().projected.contains(&message_id) || state.messages.has(&message_id);
-            let close = Close { fallback_text: text.filter(|_| !streamed), ..Close::new(Some(event), now) };
+            let close = Close { fallback_text: fallback_text.take(), ..Close::new(Some(event), now) };
             self.finalize_message(thread_id, state, &message_id, None, close);
+        }
+        if let Some(item_id) = event.item_id.as_deref().filter(|_| payload.item_type == CanonicalItemType::AssistantMessage) {
+            forget_assistant_phase(state, item_id);
         }
     }
 
@@ -1500,8 +1486,6 @@ impl HostIngestion {
         let resolved = placeholder_checkpoint(PlaceholderCheckpointInput {
             thread_id: thread_id.to_owned(),
             turn_id: turn_id.to_owned(),
-            event_id: event.event_id.clone(),
-            created_at: now.to_owned(),
         });
         let turn_count = match resolved {
             Ok(Some(PlaceholderCheckpoint { turn_count })) => turn_count,
@@ -1519,7 +1503,7 @@ impl HostIngestion {
             files: Vec::new(),
             // The turn's REAL anchor, or null, never a synthesised one. The `itemId` on a `turn.diff.updated` frame names the diff item, not an
             // assistant message, and the fold's `payload.assistantMessageId ?? turn.assistantMessageId` would make that phantom permanent.
-            // Null lets the fold keep what it stamped from the real assistant message (R5 #3).
+            // Null lets the fold keep what it stamped from the real assistant message.
             assistant_message_id: active_segment_id(state, turn_id, MessageStreamRole::Assistant, None),
             completed_at: now.to_owned(),
             origin: rt::Origin::new(),
@@ -1538,7 +1522,7 @@ impl HostIngestion {
             self.finalize_message(thread_id, state, &message_id, turn_id.as_deref(), input);
         }
         for key in state.tool_output.keys() {
-            self.flush_tool_output(thread_id, state, key, input.occurred_at);
+            self.flush_tool_output(thread_id, state, &key);
         }
         let plan_ids: Vec<String> = state.data().plans.keys().cloned().collect();
         for plan_id in plan_ids {
@@ -1550,10 +1534,10 @@ impl HostIngestion {
     fn drain_thread(&self, thread_id: &str, state: &Rc<ThreadState>, final_: bool) -> Promise<()> {
         let message_ids: Vec<String> = state.data().message_turn.keys().cloned().collect();
         for message_id in message_ids {
-            self.flush_message(thread_id, state, message_id);
+            self.flush_message(thread_id, state, &message_id);
         }
         for key in state.tool_output.keys() {
-            self.flush_tool_output(thread_id, state, key, &self.clock.now_iso());
+            self.flush_tool_output(thread_id, state, &key);
         }
         for plan_id in state.plan_pacer.keys() {
             state.plan_pacer.take(&plan_id);
@@ -1573,7 +1557,7 @@ fn finished(chain: Promise<()>) -> Promise<Result<()>> {
 }
 
 impl Ingestion for HostIngestion {
-    /// TS also turns a throw of the translation into a `runtime.warning` row (§10). Nothing here can fail: a frame of the wrong shape has no
+    /// TS also turns a throw of the translation into a `runtime.warning` row. Nothing here can fail: a frame of the wrong shape has no
     /// [`RuntimeEvent`], and every hook's failure is caught where it is called.
     fn ingest(&self, event: Rc<RuntimeEvent>) -> Promise<Result<()>> {
         // First, before a warning could quote it: a secret never goes further.
@@ -1588,34 +1572,6 @@ impl Ingestion for HostIngestion {
         let state = self.state_for(&event.thread_id);
         self.translate(&event.thread_id, &state, &event);
         finished(self.commit(&event.thread_id, &state, false))
-    }
-    fn flush_turn(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
-        let Some(state) = self.thread(thread_id) else {
-            return Promise::resolved(Ok(()));
-        };
-        let occurred_at = self.clock.now_iso();
-        let close = Close::new(None, &occurred_at);
-        match turn_id {
-            None => self.flush_thread_state(thread_id, &state, close),
-            Some(turn_id) => self.finalize_turn(thread_id, &state, turn_id, close),
-        }
-        self.close_coalesce_window(thread_id, &state);
-        finished(self.commit(thread_id, &state, false))
-    }
-    fn finalize_reasoning(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
-        let Some(state) = self.thread(thread_id) else {
-            return Promise::resolved(Ok(()));
-        };
-        let occurred_at = self.clock.now_iso();
-        let turn_ids = match turn_id {
-            None => state.data().turn_message_ids.keys().cloned().collect(),
-            Some(turn_id) => vec![turn_id.to_owned()],
-        };
-        for turn_id in turn_ids {
-            self.finalize_segment(thread_id, &state, &turn_id, MessageStreamRole::Reasoning, Close::new(None, &occurred_at), None);
-        }
-        self.close_coalesce_window(thread_id, &state);
-        finished(self.commit(thread_id, &state, false))
     }
     fn flush_thread(&self, thread_id: &str) -> Promise<Result<()>> {
         let Some(state) = self.thread(thread_id) else {
@@ -1666,7 +1622,7 @@ impl Ingestion for HostIngestion {
 /// The host's ingestion. Keep the `Rc`: a pending buffer or coalescing timer of a dropped one delivers nothing.
 pub fn create_ingestion(options: IngestionOptions) -> Rc<dyn Ingestion> {
     let clock = options.clock.clone().unwrap_or_else(system_clock);
-    let ids = options.id_gen.clone().unwrap_or_else(default_id_gen);
+    let ids = options.id_gen.clone().unwrap_or_else(system_id_gen);
     Rc::new_cyclic(|me| HostIngestion { me: me.clone(), options, clock, ids, threads: RefCell::default() })
 }
 

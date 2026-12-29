@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { KNOWLEDGE_GRAPH_UPDATE_LIST_MAX, type KnowledgeEntryMeta } from "@orquester/api";
 import type { KnowledgeGraphBaselineRecord } from "@orquester/config";
 
+import { tempDir } from "../../fs-testing.ts";
 import { serializeEntryFile } from "../store/entry-file.ts";
-import { baselineOf } from "./baseline.ts";
+import { baselineOf, readGraphEntryBody } from "./baseline.ts";
 import type { UnpackedGraphFile } from "./graph-file.ts";
 import { collectionIdForCopy, computeUpdatePreview, type ComputeUpdatePreviewOptions } from "./update-preview.ts";
 
@@ -60,12 +60,6 @@ async function writeGraph(dir: string, docs: Doc[], collections: Collection[]): 
   await writeFile(join(dir, "collections.json"), JSON.stringify({ version: 1, collections: records }));
 }
 
-async function tempRoot(t: TestContext): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "kg-update-preview-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return root;
-}
-
 /** The baseline a copy got when it received `received` (entries and collections under the copy's ids). */
 async function baselineFor(root: string, received: Doc[], receivedCollections: Collection[], collections: Record<string, string>, exportedAt: string): Promise<KnowledgeGraphBaselineRecord> {
   const dir = join(root, "received");
@@ -92,6 +86,8 @@ interface Scenario {
   lineageId?: string | null;
   exportedAt?: string | null;
   profiles?: Record<string, { id: string; name: string }[]>;
+  /** An entry of the copy that is there and cannot be read. */
+  unreadable?: string;
 }
 
 /** Unpacks the scenario's file as an update would (collection ids from `collectionIdForCopy`, else minted), then previews it. */
@@ -101,6 +97,7 @@ async function preview(root: string, scenario: Scenario): Promise<Awaited<Return
   const copyDir = join(root, "copy");
   const unpackedDir = join(root, "unpacked");
   await writeGraph(copyDir, scenario.copy, scenario.copyCollections);
+  if (scenario.unreadable) await mkdir(join(copyDir, "entries", `${scenario.unreadable}.md`));
   await writeGraph(unpackedDir, scenario.file, collections.map(({ id, name }) => ({ id, name })));
   const unpacked: UnpackedGraphFile = {
     graph: { name: "Legal", description: "", subject: "", prompts: "neutral" },
@@ -140,7 +137,7 @@ const SALES = { id: "sp_sales", name: "Sales" };
 const PERSONAL = { id: "sp_personal", name: "Personal" };
 
 test("an exact copy: every row of the comparison table, with collections, profiles and both choices' outcomes", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const received: Doc[] = [
     { id: eid("same"), title: "Same", collections: [CONTRACTS] },
     { id: eid("filechg"), title: "Changed in file", body: "Intro.\n\nOld clause.\n\nOutro.\n" },
@@ -278,7 +275,6 @@ test("an exact copy: every row of the comparison table, with collections, profil
   assert.deepEqual(plan, {
     fileEntryIds: [eid("added"), eid("alike"), eid("bothchg"), eid("deleted"), eid("filechg"), eid("filed"), eid("herechg"), eid("moved"), eid("same")],
     ownEntryIds: [eid("own"), eid("ownsmall")],
-    removedEntryIds: [eid("removed")],
     hereCollectionIds: [MINE],
     removedCollectionIds: [DRAFTS, EVIDENCE],
     collections: { [SRC_CONTRACTS]: CONTRACTS, [SRC_CUSTOMERS]: CUSTOMERS, [SRC_SUPPLIERS]: suppliersId },
@@ -289,7 +285,7 @@ test("an exact copy: every row of the comparison table, with collections, profil
 });
 
 test("a copy without a baseline: collections matched by name, differences of unknown origin, the copy's extras its own", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const { preview: result, plan } = await preview(root, {
     baseline: null,
     copyCollections: [
@@ -330,7 +326,6 @@ test("a copy without a baseline: collections matched by name, differences of unk
   });
   assert.deepEqual(result.localChanges.collections, [{ id: MINE, name: "Mine", profiles: [PERSONAL] }]);
   assert.equal(plan.collections[SRC_CONTRACTS], CONTRACTS);
-  assert.deepEqual(plan.removedEntryIds, []);
   assert.deepEqual(plan.removedCollectionIds, []);
   assert.deepEqual(plan.ownEntryIds, [eid("onlyhere")]);
   assert.deepEqual(plan.hereCollectionIds, [MINE]);
@@ -340,7 +335,7 @@ test("a copy without a baseline: collections matched by name, differences of unk
 });
 
 test("collectionIdForCopy keeps the baseline's id while the copy has it, and matches by name only without a baseline", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const baseline = await baselineFor(root, [], [], { [SRC_CONTRACTS]: CONTRACTS, [SRC_DRAFTS]: DRAFTS }, "");
   const copy = [
     { id: CONTRACTS, name: "Contracts" },
@@ -358,7 +353,7 @@ test("collectionIdForCopy keeps the baseline's id while the copy has it, and mat
 });
 
 test("a file as received, with only the copy's own additions: nothing to update; an older file says so", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const received: Doc[] = [
     { id: eid("one"), title: "One", collections: [CONTRACTS] },
     { id: eid("two"), title: "Two" }
@@ -386,8 +381,23 @@ test("a file as received, with only the copy's own additions: nothing to update;
   assert.equal(newer.preview.older, false);
 });
 
+test("a document of the copy that cannot be read refuses the preview: the update would lose it unsaid", async (t) => {
+  const scenario: Scenario = { baseline: null, copy: [], copyCollections: [], file: [], fileCollections: [], unreadable: eid("own") };
+  await assert.rejects(preview(await tempDir(t), scenario), { code: "EISDIR" });
+});
+
+test("a document's text that cannot be read is an error, not an empty text; one that is gone is empty", async (t) => {
+  const root = await tempDir(t);
+  const [malformed, unreadable] = [eid("malformed"), eid("unreadable")];
+  await mkdir(join(root, "entries", `${unreadable}.md`), { recursive: true });
+  await writeFile(join(root, "entries", `${malformed}.md`), "no frontmatter");
+  await assert.rejects(readGraphEntryBody(root, root, unreadable), { code: "EISDIR" });
+  await assert.rejects(readGraphEntryBody(root, root, malformed));
+  assert.equal(await readGraphEntryBody(root, root, eid("gone")), "");
+});
+
 test("lists carry at most the list max, by title, with the whole count", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const n = KNOWLEDGE_GRAPH_UPDATE_LIST_MAX + 5;
   const name = (i: number): string => `doc${String(i).padStart(4, "0")}`;
   const changed = Array.from({ length: n }, (_, i): Doc => ({ id: eid(`c${name(i)}`), title: `Changed ${name(n - 1 - i)}`, body: "Before.\n" }));

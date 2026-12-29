@@ -1,7 +1,8 @@
 //! Port of apps/daemon/src/agent-host/boxes/errors.ts
 //!
-//! The one error a box launch fails with (spec 2026-10-19 §8.5). Its message is what the chat shows: written for the user, naming
+//! The one error a box launch fails with. Its message is what the chat shows: written for the user, naming
 //! the box step that failed and what to do. Never a token, never a secret.
+use orq_boxes_client_1::boxes::client::mux::BOX_DISCONNECTED;
 use rt::{Error, ErrorClass, str16};
 use std::borrow::Cow;
 
@@ -53,8 +54,13 @@ impl ErrorClass for BoxLaunchError {
     }
 }
 
+/// A failure that only says the box's link went away: the daemon's (`BOX_NOT_READY`, `BOX_DISCONNECTED`) or this host's own.
+pub fn is_link_drop(error: Option<&Error>) -> bool {
+    matches!(error.and_then(Error::code), Some(BOX_DISCONNECTED | "BOX_NOT_READY"))
+}
+
 /// One line of a failure detail, for a user-facing message (no stack, bounded).
 pub fn describe_box_failure(error: &Error) -> String {
     let line = str16::trim(error.message()).split('\n').next().unwrap_or_default();
-    if str16::len(line) > 300 { format!("{}…", str16::slice(line, 0, 300)) } else { line.to_owned() }
+    str16::excerpt(line, 300)
 }

@@ -20,12 +20,12 @@
 //! - Disk image ids differ per region, so offers name images by their name
 //!   (`ubuntu-noble`…) and create resolves the id in the chosen region.
 //! - Errors come as `{ code, reason, details? }`; the reason is the message.
-use super::gpu_common::object;
+use super::gpu_common::{gone, iso_time, object, present, shown};
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
 use super::price_tables::{CIVO_INSTANCE_HOURLY_USD, CivoInstanceFamily, round_usd};
 use super::vm_common::{
-    BOX_TAG_KEY, ProviderInputError, assert_kind, finite, instance_ref, is_managed_name, iso_or_null, items, managed_box_id, mb_to_gb, number,
-    present, read, ref_string, require_credential, shown, sort_sizes, spread, text, validate_with,
+    BOX_TAG_KEY, ProviderInputError, assert_kind, box_id_from_tags, box_tags, finite, is_managed_name, items, managed_box_id, mb_to_gb, number, read,
+    ref_string, require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -64,7 +64,7 @@ fn error_reason(body: &Value) -> Option<String> {
     let part = |key: &str| body.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
     if let Some(reason) = part("reason") {
         let details = part("details").map_or_else(String::new, |details| format!(", {details}"));
-        return Some(rt::str16::slice(&format!("{reason}{details}"), 0, 300).into_owned());
+        return Some(rt::str16::head(&format!("{reason}{details}"), 300).to_owned());
     }
     part("result").map(|result| result.replace('_', " "))
 }
@@ -194,16 +194,6 @@ async fn default_network_id(credentials: &ProviderCredentials, region: &str, opt
         Some(network) => Ok(network.get("id").cloned()),
         None => Err(ProviderInputError::new(PROVIDER, format!("no default network in {region}")).into()),
     }
-}
-
-fn tags_for(request: &ProviderCreateRequest) -> String {
-    let tags = request.tags.iter().map(|(key, value)| format!("{key}={value}"));
-    std::iter::once(BOX_TAG_KEY.to_owned()).chain(tags).collect::<Vec<_>>().join(" ")
-}
-
-fn box_id_from_tags(tags: Option<&Value>) -> Option<&str> {
-    let tags = tags?.as_array()?;
-    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix('='))
 }
 
 async fn list_instances(credentials: &ProviderCredentials, region: &str, options: &ProviderCallOptions) -> Result<Vec<Value>> {
@@ -372,14 +362,14 @@ impl BoxProviderAdapter for CivoAdapter {
                 ("public_ip", Some(json!("create"))),
                 ("initial_user", Some(json!(INITIAL_USER))),
                 ("script", Some(json!(request.bootstrap.posix_script))),
-                ("tags", Some(json!(tags_for(request)))),
+                ("tags", Some(json!(box_tags(&request.tags, '=').join(" ")))),
             ]))),
             ..Default::default()
         };
         let data = civo_request(create, options).await?.data;
         // The response's initial_password is dropped: no one logs in.
         Ok(ProviderCreateResult {
-            ref_: instance_ref([("instanceId", read(&data, &["id"])?.cloned()), ("region", Some(request.region.as_str().into()))]),
+            ref_: object([("instanceId", read(&data, &["id"])?.cloned()), ("region", Some(request.region.as_str().into()))]),
             hourly_usd: size.as_ref().and_then(size_hourly),
             ..Default::default()
         })
@@ -406,12 +396,7 @@ impl BoxProviderAdapter for CivoAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_instance_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The instance no longer exists in Civo".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_instance_not_found(&error) => Ok(gone("The instance no longer exists in Civo")),
             status => status,
         }
     }
@@ -444,10 +429,10 @@ impl BoxProviderAdapter for CivoAdapter {
                     continue;
                 }
                 managed.push(ProviderManagedInstance {
-                    ref_: instance_ref([("instanceId", instance.get("id").cloned()), ("region", region.get("code").cloned())]),
-                    box_id: managed_box_id(box_id_from_tags(instance.get("tags")), &hostname),
+                    ref_: object([("instanceId", instance.get("id").cloned()), ("region", region.get("code").cloned())]),
+                    box_id: managed_box_id(box_id_from_tags(instance.get("tags"), '='), &hostname),
                     name: hostname,
-                    created_at: iso_or_null(instance.get("created_at"))?,
+                    created_at: iso_time(instance.get("created_at"))?,
                     state: map_state(instance.get("status"))?,
                 });
             }

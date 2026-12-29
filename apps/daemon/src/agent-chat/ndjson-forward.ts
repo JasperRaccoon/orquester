@@ -1,5 +1,5 @@
 /**
- * The daemon's leg of a chat stream (§6.3): the host's NDJSON, forwarded to a
+ * The daemon's leg of a chat stream: the host's NDJSON, forwarded to a
  * client that may sit behind a slow, lossy mobile link.
  *
  * Two things happen here that the host cannot do for every client:
@@ -9,7 +9,7 @@
  *   honours the stream's `no-transform`). So the daemon gzips it for a client
  *   that asks (`Accept-Encoding`), flushing every write so a heartbeat or a
  *   live event is never held back for a fuller deflate block;
- * - **a faster heartbeat**: a `:hb` line every {@link DAEMON_STREAM_HEARTBEAT_MS}
+ * - **a faster heartbeat**: a `:hb` line every {@link AGENT_CHAT_DAEMON_HEARTBEAT_MS}
  *   of silence, written only between two lines, so a client can tell a dead
  *   link from a quiet thread sooner than the host's own 15 s cadence allows —
  *   and so bytes flow while the host is still folding a cold thread.
@@ -19,9 +19,6 @@ import { Transform, type TransformCallback } from "node:stream";
 import { constants as zlibConstants, createGzip, type Gzip } from "node:zlib";
 
 import { AGENT_CHAT_DAEMON_HEARTBEAT_MS, AGENT_CHAT_HEARTBEAT_LINE } from "@orquester/api/agent-chat";
-
-/** How long a forwarded stream may stay silent before the daemon writes a `:hb` line. */
-export const DAEMON_STREAM_HEARTBEAT_MS = AGENT_CHAT_DAEMON_HEARTBEAT_MS;
 
 const HEARTBEAT = Buffer.from(`${AGENT_CHAT_HEARTBEAT_LINE}\n`);
 const NEWLINE = 0x0a;

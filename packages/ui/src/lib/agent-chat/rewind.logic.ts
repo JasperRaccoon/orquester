@@ -1,5 +1,5 @@
 /**
- * "Rewind to here" — the client's pure half (spec §5.5, §7.3, §7.4).
+ * "Rewind to here" — the client's pure half.
  *
  * Two surfaces offer a rewind: the per-row button under a user message and
  * the composer's picker, which the CLI's double-Escape opens ("jump to a
@@ -18,7 +18,7 @@ export interface RewindTarget {
   /** The message as sent; the composer gets it back verbatim. */
   text: string;
   createdAt: string;
-  /** Turns kept — §5.5's `targetTurnCount`. */
+  /** Turns kept — the `targetTurnCount`. */
   targetTurnCount: number;
   /** Turns the rewind removes, this message's own turn included. */
   droppedTurnCount: number;
@@ -30,7 +30,7 @@ export interface RewindTarget {
  * the same list without deriving again, and a list equal to the last one
  * answers the last one, by identity. A streamed delta replaces the rows but
  * rarely the targets, and the composer's footer re-renders only when they
- * change (spec §7.2, the re-render isolation tests).
+ * change (the re-render isolation tests).
  */
 export function createRewindTargetsMemo(): (
   rows: readonly AgentChatTimelineRow[],

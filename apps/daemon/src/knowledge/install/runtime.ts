@@ -13,6 +13,7 @@ import { KNOWLEDGE_GRAPH_PLUGIN_ID, type PluginInfo, type PluginsResponse } from
 import { knowledgeRuntimeDir } from "@orquester/config";
 import type { EventEmitter } from "node:events";
 import type { KnowledgeRuntime, KnowledgeRuntimePort } from "../ports.ts";
+import { notifyListeners } from "../store/errors.ts";
 import { knowledgeModelReady, knowledgeMykgReady, knowledgeRuntimeOf } from "./installer.ts";
 import { EMBEDDING_MODEL, type EmbeddingModelSpec } from "./pins.ts";
 
@@ -82,13 +83,7 @@ export class KnowledgeRuntimeTracker implements KnowledgeRuntimePort {
         : null;
       if (JSON.stringify(next) === JSON.stringify(this.active)) return;
       this.active = next;
-      for (const listener of [...this.listeners]) {
-        try {
-          listener(this.current());
-        } catch (error) {
-          this.logger.warn("knowledge: a runtime listener failed", error);
-        }
-      }
+      notifyListeners(this.listeners, [this.current()], (error) => this.logger.warn("knowledge: a runtime listener failed", error));
     });
     this.queue = run.catch((error) => this.logger.warn("knowledge: runtime refresh failed", error));
     return this.queue;

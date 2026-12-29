@@ -4,9 +4,11 @@ import {
   DESKTOP_MIN_HEIGHT,
   DESKTOP_MIN_WIDTH
 } from "@orquester/config";
+import { browserStorage } from "./browser-storage";
+import { isRecord } from "./json-record";
 
 /**
- * Per-desktop viewer preferences (spec §10.5), per device: stored in
+ * Per-desktop viewer preferences, per device: stored in
  * localStorage under `orq.desktop.prefs.<desktopId>` and removed when the
  * desktop is closed.
  *
@@ -23,9 +25,9 @@ export interface DesktopPrefs {
   view: "fit" | "fixed";
   fixedSize?: { width: number; height: number };
   fixedMode?: "scale" | "pan";
-  /** Touch devices: how a finger drives the pointer (spec 2026-11-10 R3.1). Absent: `trackpad`. */
+  /** Touch devices: how a finger drives the pointer. Absent: `trackpad`. */
   inputMode?: DesktopInputMode;
-  /** Touch devices: a display size derived from the tab instead of `view` (R3.5). Absent: `fit`. */
+  /** Touch devices: a display size derived from the tab instead of `view`. Absent: `fit`. */
   textSize?: DesktopTextSize;
 }
 
@@ -55,10 +57,6 @@ function defaultDesktopPrefs(coarsePointer: boolean): DesktopPrefs {
   return coarsePointer
     ? { muted: false, volume: 1, view: "fixed", fixedSize: { ...DESKTOP_FIXED_SIZES[0] }, fixedMode: "scale" }
     : { muted: false, volume: 1, view: "fit" };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function validSize(value: unknown): { width: number; height: number } | undefined {
@@ -100,25 +98,13 @@ function sanitizeDesktopPrefs(raw: unknown, coarsePointer: boolean): DesktopPref
 }
 
 function coarsePointer(): boolean {
-  try {
-    return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-  } catch {
-    return false;
-  }
-}
-
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
+  return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 }
 
 export function readDesktopPrefs(desktopId: string): DesktopPrefs {
   let raw: unknown = undefined;
   try {
-    const text = storage()?.getItem(prefsKey(desktopId));
+    const text = browserStorage()?.getItem(prefsKey(desktopId));
     if (text) raw = JSON.parse(text);
   } catch {
     raw = undefined; // unreadable or corrupt JSON → defaults
@@ -128,7 +114,7 @@ export function readDesktopPrefs(desktopId: string): DesktopPrefs {
 
 export function writeDesktopPrefs(desktopId: string, prefs: DesktopPrefs): void {
   try {
-    storage()?.setItem(prefsKey(desktopId), JSON.stringify(prefs));
+    browserStorage()?.setItem(prefsKey(desktopId), JSON.stringify(prefs));
   } catch {
     /* storage full or unavailable — prefs just don't persist */
   }
@@ -137,7 +123,7 @@ export function writeDesktopPrefs(desktopId: string, prefs: DesktopPrefs): void 
 /** Remove a closed desktop's prefs. */
 export function clearDesktopPrefs(desktopId: string): void {
   try {
-    storage()?.removeItem(prefsKey(desktopId));
+    browserStorage()?.removeItem(prefsKey(desktopId));
   } catch {
     /* storage unavailable */
   }

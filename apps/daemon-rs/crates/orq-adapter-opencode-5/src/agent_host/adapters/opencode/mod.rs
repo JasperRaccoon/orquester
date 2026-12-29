@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/index.ts
 //!
-//! Agent host: the OpenCode adapter (spec §4.5 OpenCode).
+//! Agent host: the OpenCode adapter.
 //!
-//! One `opencode serve` **per (project, pool key)**, shared by the threads that name that pair and ref-counted inside this adapter (§3.2, a
+//! One `opencode serve` **per (project, pool key)**, shared by the threads that name that pair and ref-counted inside this adapter (a
 //! deliberate divergence from T3's per-thread server). HTTP + SSE, every call with a deadline, no cwd on the process: the directory travels per
 //! request.
 //!
@@ -14,13 +14,13 @@
 //! project's server". Sessions live in the shared data dir, so a cursor made on one key's server resumes on another's. The catalogue probe
 //! (`refresh_snapshot`) always reads the global server.
 //!
-//! **`StartSessionInput.home` is deliberately not honoured.** The server is shared by a project's threads (§3.2), and `OPENCODE_DATA` is a property
+//! **`StartSessionInput.home` is deliberately not honoured.** The server is shared by a project's threads, and `OPENCODE_DATA` is a property
 //! of that one process, so a per-thread account home is not expressible without giving up the sharing. Every OpenCode server therefore runs under
 //! the system identity, and a non-`system` home is **refused** rather than silently ignored, so an account selection can never look applied when it
 //! is not. There is no OpenCode account family today, so nothing reaches that refusal.
 pub mod fork;
 
-/// §3.2 layer one: the pending seed the snapshot registry reads at construction.
+/// Layer one: the pending seed the snapshot registry reads at construction.
 pub use orq_adapter_opencode_2::agent_host::adapters::opencode::snapshot::pending_snapshot as pending_open_code_snapshot;
 
 use self::fork::{ForkOpenCodeSessionInput, OPENCODE_FORK_NO_SESSION, fork_open_code_session};
@@ -34,7 +34,7 @@ use orq_adapter_opencode_1::agent_host::adapters::opencode::session_tools::{
 };
 use orq_adapter_opencode_2::agent_host::adapters::opencode::semver::{meets_minimum_open_code_version, parse_semver};
 use orq_adapter_opencode_2::agent_host::adapters::opencode::snapshot::{
-    BuildSnapshotInput, OPENCODE_CAPABILITIES, OpenCodeInventory, UnusableSnapshotInput, build_snapshot, keep_non_empty, load_open_code_catalog,
+    BuildSnapshotInput, OPENCODE_CAPABILITIES, OpenCodeInventory, UnusableSnapshotInput, build_snapshot, load_open_code_catalog,
     load_open_code_inventory, model_context_limits, retain_workspace_snapshots, unusable_snapshot,
 };
 use orq_adapter_opencode_3::agent_host::adapters::opencode::box_launch::{
@@ -60,9 +60,10 @@ use orq_agent_host_session_tools_2::agent_host::session_tools::{SessionToolsLaun
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
 use orq_agent_host_support_1::agent_host::support::stderr::{ClassifyOptions, StderrCapture, StderrLineClass};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::keep_non_empty;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AdapterCapabilities, AgentAdapterId, ApprovalDecision, ProviderSession, ProviderSnapshot,
-    ProviderSnapshotStatus, RuntimeEvent, Skill, SlashCommand, ThreadSnapshot, WorkspaceSnapshot,
+    ProviderSnapshotStatus, RuntimeEvent, ThreadSnapshot, WorkspaceSnapshot,
 };
 use orq_github_links_1::agent_host::adapters::opencode::cli_inventory::{LoadInventoryFromCliInput, load_inventory_from_cli};
 use orq_github_links_1::agent_host::adapters::opencode::util::Mutex;
@@ -78,7 +79,7 @@ use std::rc::{Rc, Weak};
 const ADAPTER_ID: AgentAdapterId = AgentAdapterId::Opencode;
 const OPENCODE_REF_ID: &str = "opencode";
 
-/// How long a computed snapshot is served without re-probing. §3.2: snapshots refresh on a slow interval, not per request, and refreshes are
+/// How long a computed snapshot is served without re-probing. Snapshots refresh on a slow interval, not per request, and refreshes are
 /// serialised so two clients opening Settings cannot run two probes, moving ~5 MB each.
 const SNAPSHOT_TTL_MS: i64 = 5 * 60_000;
 
@@ -86,7 +87,7 @@ const SNAPSHOT_TTL_MS: i64 = 5 * 60_000;
 /// host. The generic 4 s probe window cut it off and the user saw "Could not read an OpenCode version" for a perfectly good install.
 const VERSION_PROBE_TIMEOUT_MS: i64 = 15_000;
 
-/// The ceiling the host must give this adapter's snapshot probe (E9).
+/// The ceiling the host must give this adapter's snapshot probe.
 ///
 /// Unlike every other provider, OpenCode's catalogue is not on disk: it lives behind a per-project `opencode serve` that a **cold** probe has to
 /// start first. That is two phases, spawn to readiness and then the catalogue reads, and each keeps its own deadline inside (`handshake_ms` +
@@ -120,7 +121,7 @@ struct VersionProbe {
 }
 
 /// The adapter's canonical event stream. One consumer: the host's ingestion. Backed by an unbounded FIFO so a slow consumer can never make the SSE
-/// pump drop a frame: the ingestion layer (§5.6) is what batches.
+/// pump drop a frame: the ingestion layer is what batches.
 struct OpenCodeEvents {
     queue: RefCell<VecDeque<RuntimeEvent>>,
     /// The parked reads. An emitted event, and the adapter's stop, wake them all.
@@ -190,18 +191,17 @@ struct OpenCodeAdapter {
     snapshot_lock: Mutex,
     cached_snapshot: RefCell<Option<CachedAt<ProviderSnapshot>>>,
     /// `opencode --version` is a Bun cold start (~1–2 s) and the binary does not change between refreshes, so it is cached for the same window as
-    /// the snapshot. Re-spawning it on every probe was a large part of E9's budget.
+    /// the snapshot. Re-spawning it on every probe was a large part of the cold snapshot budget.
     cached_version: RefCell<Option<CachedAt<VersionProbe>>>,
-    /// The machine-level CLI catalogue: three Bun spawns and several MB (E9).
+    /// The machine-level CLI catalogue: three Bun spawns and several MB.
     cached_cli_inventory: RefCell<Option<CachedAt<Rc<OpenCodeInventory>>>>,
     /// The binary the caches above were filled from (`realpath:mtime:size`; `Some(None)`: there was none). An `npm update -g opencode-ai` rewrites
     /// the file in place, and the daemon's post-update refresh must re-probe rather than be answered from the TTL.
     cached_bin_signature: RefCell<Option<Option<String>>>,
-    /// `provider/model → limit.context`, per SERVER (§7.6's denominator). Keyed on the server URL, so the project's threads share one
+    /// `provider/model → limit.context`, per SERVER (denominator). Keyed on the server URL, so the project's threads share one
     /// `GET /provider` rather than each paying for the catalogue, and a restarted server (new port) is a new key rather than a stale map.
     context_limits: RefCell<IndexMap<String, Promise<Rc<IndexMap<String, i64>>>>>,
-    bin_path: RefCell<Option<String>>,
-    /// Agent profile §4.8, server recycling. Each live session's start input, so a thread whose idle session a recycle let go of can be told apart
+    /// Server recycling. Each live session's start input, so a thread whose idle session a recycle let go of can be told apart
     /// and, as a backstop, brought back by `send_turn` (`recycled`).
     start_inputs: RefCell<IndexMap<String, StartSessionInput>>,
     recycled: RefCell<IndexMap<String, StartSessionInput>>,
@@ -249,7 +249,6 @@ impl OpenCodeAdapter {
             cached_cli_inventory: RefCell::default(),
             cached_bin_signature: RefCell::default(),
             context_limits: RefCell::default(),
-            bin_path: RefCell::default(),
             start_inputs: RefCell::default(),
             recycled: RefCell::default(),
             recycle_pending: RefCell::default(),
@@ -301,7 +300,7 @@ impl OpenCodeAdapter {
                     })
                 }),
                 // The server is shared by a project's threads, so it is stamped with the project rather than any one thread's session id. The host
-                // resolves the project's launcher env from `project_path`; the `project:<dir>` thread id is the older convention it still honours.
+                // resolves the project's launcher env from `project_path`.
                 Rc::new(move |OpenCodeServerRef { project_dir, .. }| {
                     build_env(system_env_input(format!("project:{project_dir}"), Some(project_dir)))
                 }),
@@ -329,7 +328,7 @@ impl OpenCodeAdapter {
         self.note_settled(&thread_id);
     }
 
-    // --- Server recycling (agent profile §4.8) ---
+    // --- Server recycling ---
 
     /// Recycle `target` if nothing runs on it, synchronously, so no turn can be admitted between the check and the let-go. The project's servers of
     /// other keys are not looked at.
@@ -363,10 +362,7 @@ impl OpenCodeAdapter {
         let url = self.pool.list().into_iter().find(|server| server.project_dir == *project_dir && server.pool_key == *pool_key).map(|server| server.url);
         for (thread_id, session) in on_server {
             let input = self.start_inputs.borrow().get(&thread_id).cloned();
-            if !session.detach_for_recycle() {
-                // Cannot happen after the check above; never stop a server under a live session.
-                return Recycle::Busy;
-            }
+            session.detach_for_recycle();
             if let Some(input) = input {
                 let resumed = StartSessionInput { resume_cursor: Some(session.resume_cursor().to_value()), ..input };
                 self.recycled.borrow_mut().insert(thread_id, resumed);
@@ -405,8 +401,8 @@ impl OpenCodeAdapter {
         .detach();
     }
 
-    /// Something of the thread ended (an operation that held the session's prompt lock, whose release emits no event) or was said: a recycle deferred
-    /// behind it may go now.
+    /// Something that held the session ended without an event (its prompt lock, an ancestry probe) or was said: a recycle deferred behind it may go
+    /// now.
     fn note_settled(self: &Rc<Self>, thread_id: &str) {
         if self.recycle_pending.borrow().is_empty() {
             return;
@@ -419,16 +415,10 @@ impl OpenCodeAdapter {
 
     // --- Binary ---
 
-    /// The `opencode` binary of the session PATH, resolved once.
+    /// The `opencode` binary of the session PATH. Looked up on every call: it can be moved or removed while the host runs.
     async fn resolve_bin(&self) -> Result<String> {
-        let known = self.bin_path.borrow().clone();
-        if let Some(known) = known {
-            return Ok(known);
-        }
         let resolved = self.ctx.resolve_bin(OPENCODE_REF_ID).await?.filter(|bin| !bin.is_empty());
-        let resolved = resolved.ok_or_else(|| Error::new("OpenCode is not installed: no `opencode` binary on the session PATH."))?;
-        self.bin_path.replace(Some(resolved.clone()));
-        Ok(resolved)
+        resolved.ok_or_else(|| Error::new("OpenCode is not installed: no `opencode` binary on the session PATH."))
     }
 
     /// `opencode --version`, bounded, never a shell, and cached for the TTL. A read that found no version is never cached, and never replaces the one
@@ -456,7 +446,7 @@ impl OpenCodeAdapter {
     async fn probe_version_uncached(&self) -> Result<VersionProbe> {
         let Ok(bin) = self.resolve_bin().await else { return Ok(VersionProbe { installed: false, version: None }) };
         let env = self.ctx.build_env(system_env_input("probe".to_owned(), None))?;
-        // Home-redacted like every other capture (S1 #4): this tail reaches a log line on a failed probe, and a host path in a log is a path off the
+        // Home-redacted like every other capture: this tail reaches a log line on a failed probe, and a host path in a log is a path off the
         // host.
         let stderr = Rc::new(StderrCapture::new(ClassifyOptions { home_dirs: vec![env.get("HOME").cloned().unwrap_or_default()], ..Default::default() }));
         let args = vec!["--version".to_owned()];
@@ -501,7 +491,7 @@ impl OpenCodeAdapter {
             self.cached_cli_inventory.take();
         }
         let cached = self.cached_snapshot.borrow().clone();
-        // A cwd already present is never re-probed (§4.6.4).
+        // A cwd already present is never re-probed.
         if let Some(cached) = cached.as_ref().filter(|cached| cached.is_fresh())
             && cwd.as_ref().is_none_or(|cwd| self.workspace_snapshots.borrow().contains_key(cwd))
         {
@@ -527,7 +517,7 @@ impl OpenCodeAdapter {
         }
 
         let Some(cwd) = cwd else {
-            // §4.5 "Catalogue fallbacks": with no project directory there is no server to start, so the machine-level catalogue comes from the CLI.
+            // With no project directory there is no server to start, so the machine-level catalogue comes from the CLI.
             // Without this the host's background refresh, which never carries a cwd, would leave the OpenCode card with no models and unknown auth
             // until a thread opened.
             let snapshot = self.machine_snapshot_from_cli(version, &checked_at, previous).await;
@@ -535,20 +525,14 @@ impl OpenCodeAdapter {
             return Ok(snapshot);
         };
 
-        // E9: the cold probe measured 10 435 ms against the host's 10 s budget, so the user's FIRST visit to Settings showed no OpenCode at all. Two
-        // things fixed that, and both are load-bearing:
-        //
-        //  1. the four catalogue reads are CONCURRENT (`load_open_code_inventory`), which alone brought a cold probe to ~7.4 s and a warm one to
-        //     ~20 ms;
-        //  2. the two phases are budgeted SEPARATELY (waiting for the server to report ready, `handshake_ms` + `health_ms` inside the pool, and then
-        //     reading the catalogue, `auth_probe_ms`/`probe_ms` per call), and the host gives this probe `OPENCODE_SNAPSHOT_TIMEOUT_MS` to cover both
-        //     rather than the auth window that covered neither.
+        // The catalogue reads must stay CONCURRENT (`load_open_code_inventory`), and readiness (`handshake_ms` + `health_ms`) and catalogue reads
+        // (`auth_probe_ms`/`probe_ms` per call) are budgeted separately; `OPENCODE_SNAPSHOT_TIMEOUT_MS` covers both.
         //
         // The CLI inventory is deliberately NOT used here as a fast path: it and `opencode serve` open the same SQLite database, and running them
         // together makes the server fail to start with `database is locked` (measured, not theorised). It stays where it is needed and safe: the
         // cwd-less probe, which starts no server at all.
         //
-        // The pool is keyed on the PROJECT dir, resolved the same way a session keys it (R4 #6): a probe and a thread in one project must never end up
+        // The pool is keyed on the PROJECT dir, resolved the same way a session keys it: a probe and a thread in one project must never end up
         // starting two servers because one spelled the path differently. The probe reads the GLOBAL server: the catalogue is the project's, not a
         // keyed thread's.
         let project_dir = project_dir_for(&cwd, None);
@@ -588,27 +572,25 @@ impl OpenCodeAdapter {
     /// The catalogue of `server`, which stays the project's overlay for `cwd`.
     async fn server_snapshot(&self, server: &OpenCodeServerHandle, cwd: String, checked_at: String, previous: Option<ProviderSnapshot>) -> ProviderSnapshot {
         let inventory = load_open_code_inventory(&server.client(&cwd, None)).await;
-        let (slash_commands, skills) = self.merge_inventory(&inventory, previous.as_ref());
-        let workspace =
-            WorkspaceSnapshot { cwd: cwd.clone(), checked_at: checked_at.clone(), slash_commands: slash_commands.clone(), skills: skills.clone(), origin: rt::Origin::new() };
-        let workspace_snapshots = {
-            let mut overlays = self.workspace_snapshots.borrow_mut();
-            overlays.shift_remove(&cwd);
-            overlays.insert(cwd, workspace);
-            retain_workspace_snapshots(&mut overlays)
-        };
         let snapshot = build_snapshot(BuildSnapshotInput {
             context_maximums: Some(&server.context_maximums),
-            workspace_snapshots: Some(workspace_snapshots),
             ..BuildSnapshotInput::new(&server.version, &checked_at, &inventory)
         });
-        ProviderSnapshot { slash_commands, skills, ..snapshot }
+        // A list this probe has none of keeps the previous snapshot's.
+        let slash_commands = keep_non_empty(snapshot.slash_commands, previous.as_ref().map(|previous| &*previous.slash_commands));
+        let skills = keep_non_empty(snapshot.skills, previous.as_ref().map(|previous| &*previous.skills));
+        let workspace =
+            WorkspaceSnapshot { cwd: cwd.clone(), checked_at, slash_commands: slash_commands.clone(), skills: skills.clone(), origin: rt::Origin::new() };
+        let mut overlays = self.workspace_snapshots.borrow_mut();
+        overlays.shift_remove(&cwd);
+        overlays.insert(cwd, workspace);
+        ProviderSnapshot { slash_commands, skills, workspace_snapshots: Some(retain_workspace_snapshots(&mut overlays)), ..snapshot }
     }
 
-    /// The machine-level snapshot, from the CLI rather than from a server (§4.5 "Catalogue fallbacks"). The probe runs in the appdir tmp dir on
+    /// The machine-level snapshot, from the CLI rather than from a server. The probe runs in the appdir tmp dir on
     /// purpose: `opencode` walks **up** from its cwd for project config, and a directory with none is what makes this catalogue machine-level.
     ///
-    /// A failure never blanks a good snapshot (§4.6.4): it degrades the status and keeps the last models, commands and skills.
+    /// A failure never blanks a good snapshot: it degrades the status and keeps the last models, commands and skills.
     async fn machine_snapshot_from_cli(&self, version: Option<&str>, checked_at: &str, previous: Option<ProviderSnapshot>) -> ProviderSnapshot {
         let error = match self.cli_inventory().await {
             Ok(inventory) => {
@@ -620,8 +602,8 @@ impl OpenCodeAdapter {
                 let snapshot = build_snapshot(BuildSnapshotInput { workspace_snapshots: overlays, ..input });
                 // The CLI has no `command.list` equivalent, so a machine-level probe keeps whatever commands the last server-backed probe found.
                 return ProviderSnapshot {
-                    slash_commands: keep_non_empty(&snapshot.slash_commands, previous.as_ref().map(|previous| &*previous.slash_commands)),
-                    skills: keep_non_empty(&snapshot.skills, previous.as_ref().map(|previous| &*previous.skills)),
+                    slash_commands: keep_non_empty(snapshot.slash_commands, previous.as_ref().map(|previous| &*previous.slash_commands)),
+                    skills: keep_non_empty(snapshot.skills, previous.as_ref().map(|previous| &*previous.skills)),
                     ..snapshot
                 };
             }
@@ -660,16 +642,6 @@ impl OpenCodeAdapter {
         Ok(inventory)
     }
 
-    /// The inventory's commands and skills; a list it has none of keeps the previous snapshot's.
-    fn merge_inventory(&self, inventory: &OpenCodeInventory, previous: Option<&ProviderSnapshot>) -> (Vec<SlashCommand>, Vec<Skill>) {
-        let version = previous.and_then(|previous| previous.version.as_deref()).unwrap_or("0.0.0");
-        let built = build_snapshot(BuildSnapshotInput::new(version, &self.ctx.clock.now_iso(), inventory));
-        (
-            keep_non_empty(&built.slash_commands, previous.map(|previous| &*previous.slash_commands)),
-            keep_non_empty(&built.skills, previous.map(|previous| &*previous.skills)),
-        )
-    }
-
     // --- Sessions ---
 
     fn session(&self, thread_id: &str) -> Option<Rc<OpenCodeThreadSession>> {
@@ -687,7 +659,7 @@ impl OpenCodeAdapter {
             return Ok(existing.await?.session());
         }
         if let Some(live) = self.session(&thread_id) {
-            // One live session per thread (§3.1): a restart stops the old one first, so a resume cursor is never advanced by two processes.
+            // One live session per thread: a restart stops the old one first, so a resume cursor is never advanced by two processes.
             live.stop(OpenCodeStopInput::new("restarted", true)).await;
         }
         // A thread a server recycle let go of comes back through here like any other start: the host hands in the binding's cursor.
@@ -719,10 +691,10 @@ impl OpenCodeAdapter {
         // boxes: a box project's directory is named as the box knows it (identity on a POSIX box).
         let cwd = thread_directory(&input.cwd, input.box_.as_ref());
         // The SERVER is keyed by the project and the thread's pool key (global unless its launch config names one); the thread's own `cwd` still travels
-        // per request as the client-level `directory` (§4.5 "there is no cwd on the process"), so a subdirectory thread shares the project's server
+        // per request as the client-level `directory`, so a subdirectory thread shares the project's server
         // while still scoping every call to itself.
         let project_dir = project_dir_for(&input.cwd, input.project_path.as_deref());
-        // boxes (spec 2026-10-19 §8.5): the project's server runs in its box (API-key logins only).
+        // boxes: the project's server runs in its box (API-key logins only).
         let box_server = match &input.box_ {
             Some(box_) => {
                 let start = OpenCodeBoxStart {
@@ -751,7 +723,7 @@ impl OpenCodeAdapter {
             Ok(session) => {
                 self.sessions.borrow_mut().insert(thread_id.clone(), session.clone());
                 self.start_inputs.borrow_mut().insert(thread_id, input);
-                // §4.6.4: the per-cwd catalogue refresh is forked so it never delays the turn that follows. boxes: never for a box project (its server is
+                // The per-cwd catalogue refresh is forked so it never delays the turn that follows. boxes: never for a box project (its server is
                 // the box's).
                 if launch.is_none() {
                     self.refresh_snapshot(RefreshSnapshotInput { cwd: Some(cwd), ..Default::default() }).detach();
@@ -783,9 +755,9 @@ impl OpenCodeAdapter {
     ) -> Result<Rc<OpenCodeThreadSession>> {
         let thread_id = &input.thread_id;
         // Resolved BEFORE the session starts so the meter has its denominator from the first `step-finish`: a window that arrives late is exactly the
-        // on/off flicker §7.6 forbids, because the client keeps only the latest reading.
+        // on/off flicker to avoid, because the client keeps only the latest reading.
         let context_limits = self.model_context_limits(server, cwd).await;
-        // Design 2026-10-14 §1.2: the thread's own credential, registered on the shared server under the thread's own name (`session_tools.rs`). This
+        // The thread's own credential, registered on the shared server under the thread's own name (`session_tools.rs`). This
         // issue revokes the thread's previous one; the session revokes this.
         let tools = issue_session_tools_grant(
             &self.ctx,
@@ -815,13 +787,12 @@ impl OpenCodeAdapter {
                 url: grant.url.clone(),
                 authorization: grant.authorization.clone(),
                 instructions: grant.prepared.instructions.clone(),
-                deny: Some(grant.prepared.deny.clone()),
                 names: Some(grant.prepared.names.clone()),
                 revoke: grant.revoke.clone(),
                 bridge,
             });
         }
-        let (emitter, closer, closing) = (self.me.clone(), self.me.clone(), launch.cloned());
+        let (emitter, closer, settler, closing) = (self.me.clone(), self.me.clone(), self.me.clone(), launch.cloned());
         let deps = OpenCodeThreadSessionDeps {
             // boxes: attachments are copied into the box and named by their box path.
             ctx: launch.map_or_else(|| self.ctx.clone(), |launch| launch.adapter_context(&self.ctx)),
@@ -840,6 +811,11 @@ impl OpenCodeAdapter {
                     launch.close().detach();
                 }
             }),
+            on_settled: Rc::new(move |thread_id| {
+                if let Some(adapter) = settler.upgrade() {
+                    adapter.note_settled(thread_id);
+                }
+            }),
         };
         let start = StartOpenCodeSessionInput {
             title: input.title.clone(),
@@ -848,8 +824,8 @@ impl OpenCodeAdapter {
             context_limits: Some(context_limits),
             // The isolation rules whenever the host has session tools: this thread's own grant may have failed, its co-tenants' did not.
             isolate_session_tools: self.ctx.session_tools.is_some(),
-            // §12.1: denied with or without the thread's own grant.
-            denied_mcp_servers: Some(tools.prepared.map(|prepared| prepared.deny.clone()).unwrap_or_default()),
+            // Denied with or without the thread's own grant.
+            denied_mcp_servers: tools.prepared.map(|prepared| prepared.deny.clone()).unwrap_or_default(),
             session_tools,
             ..StartOpenCodeSessionInput::new(thread_id, cwd, input.model_selection.clone(), input.runtime_mode, server.clone())
         };
@@ -898,7 +874,7 @@ impl OpenCodeAdapter {
         pending.await
     }
 
-    /// Brings back a thread whose idle session a server recycle let go of (agent profile §4.8), from where the recycle left it.
+    /// Brings back a thread whose idle session a server recycle let go of, from where the recycle left it.
     async fn revive(self: &Rc<Self>, thread_id: &str) -> Result<()> {
         let recycled = self.recycled.borrow().get(thread_id).cloned();
         if let Some(recycled) = recycled.filter(|_| !self.has_session(thread_id)) {
@@ -907,7 +883,7 @@ impl OpenCodeAdapter {
         Ok(())
     }
 
-    /// Runs `op` on the thread's live session. A thread whose idle session a server recycle let go of (agent profile §4.8) is brought back first, as
+    /// Runs `op` on the thread's live session. A thread whose idle session a server recycle let go of is brought back first, as
     /// `send_turn`'s backstop does. The whole call counts as work in flight, so a recycle defers rather than stopping the server under it, and
     /// re-checks once it ends.
     fn with_session<T, F>(&self, thread_id: &str, op: impl FnOnce(Rc<OpenCodeThreadSession>) -> F + 'static) -> Promise<Result<T>>
@@ -979,7 +955,6 @@ impl OpenCodeAdapter {
             client: server.client(&directory, None),
             source_session_id: source.session_id,
             first_removed_message_id: source.message_id,
-            directory,
         })
         .await;
         server.release();
@@ -998,7 +973,7 @@ impl AgentAdapter for OpenCodeAdapter {
         AdapterMethods { session_catalog: true, project_history: true, fork_conversation: true, recycle_idle_servers: true, ..Default::default() }
     }
 
-    /// One live session per thread (§3.1): a restart stops the old one first, so a resume cursor is never advanced by two processes. Concurrent
+    /// One live session per thread: a restart stops the old one first, so a resume cursor is never advanced by two processes. Concurrent
     /// starts of one thread share one session.
     fn start_session(&self, input: StartSessionInput) -> Promise<Result<ProviderSession>> {
         self.run(|adapter| async move { adapter.start(input).await })
@@ -1007,7 +982,7 @@ impl AgentAdapter for OpenCodeAdapter {
     fn send_turn(&self, input: SendTurnInput) -> Promise<Result<SendTurnResult>> {
         self.run(|adapter| async move {
             let thread_id = input.thread_id.clone();
-            // Backstop for agent profile §4.8: the host's `ensure_session` restarts a thread a recycle let go of, and nothing it awaits sits
+            // Backstop for server recycling: the host's `ensure_session` restarts a thread a recycle let go of, and nothing it awaits sits
             // between that and this call; but should a turn ever arrive first, it brings the session back from where the recycle left it rather
             // than failing.
             adapter.revive(&thread_id).await?;
@@ -1015,7 +990,7 @@ impl AgentAdapter for OpenCodeAdapter {
                 return Err(Error::new(format!("OpenCode has no live session for thread {thread_id}; start one first.")));
             };
             if input.continuation == Some(true) && str16::trim(&input.input).is_empty() {
-                // §4.1: promptless continuation is validated, not assumed: OpenCode does not declare `promptless_turn_continuation`.
+                // Promptless continuation is validated, not assumed: OpenCode does not declare `promptless_turn_continuation`.
                 return Err(Error::new("OpenCode does not support a continuation turn with no prompt."));
             }
             let sent = session.send_turn(input).await;
@@ -1055,7 +1030,7 @@ impl AgentAdapter for OpenCodeAdapter {
     fn read_thread(&self, thread_id: &str) -> Promise<Result<ThreadSnapshot>> {
         self.with_session(thread_id, |session| async move { session.read_thread().await })
     }
-    /// E6: replay a conversation this host never saw. A thread adopted from an upstream `ses_…` has no `events.ndjson` behind it: the transcript
+    /// Replay a conversation this host never saw. A thread adopted from an upstream `ses_…` has no `events.ndjson` behind it: the transcript
     /// lives only in OpenCode's own store, which `read_thread` already reads.
     fn project_history(&self, snapshot: &ThreadSnapshot) -> Result<Vec<RuntimeEvent>> {
         let (ids, clock) = (self.ctx.ids.clone(), self.ctx.clock.clone());
@@ -1063,17 +1038,17 @@ impl AgentAdapter for OpenCodeAdapter {
         Ok(project_open_code_history(snapshot, &ctx))
     }
     /// OpenCode **can** roll back (by forking, never by `session.revert`), so the only refusals here are a missing session and a count that is not
-    /// positive; with `target` the session itself cuts at the named turn, and refuses an id it cannot find (§5.5, `RollbackTarget`).
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    /// positive; the session itself cuts at the turn `target` names, and refuses an id it cannot find (`RollbackTarget`).
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         self.with_session(thread_id, move |session| async move {
             if num_turns <= 0 {
                 return Err(Error::new("OpenCode rollback needs a positive number of turns."));
             }
-            session.rollback_thread(num_turns, target).await?;
+            session.rollback_thread(target).await?;
             Ok(Some(session.session()))
         })
     }
-    /// Thread lineage (spec 2026-10-14 §6): `POST /session/:id/fork` on the child's server (`fork.rs`), the source's too unless their pool keys
+    /// Thread lineage: `POST /session/:id/fork` on the child's server (`fork.rs`), the source's too unless their pool keys
     /// differ, and either way the session store behind it is the same. A live source session is only read (its current upstream session and its
     /// rewinds' id map), never re-pointed.
     fn fork_conversation(&self, input: ForkConversationInput) -> Promise<Result<ForkConversationResult>> {
@@ -1148,20 +1123,16 @@ impl AgentAdapter for OpenCodeAdapter {
             Ok(())
         })
     }
-    /// One call, not two (§4.1). Probes **never authenticate** and never open a real session: the whole inventory comes off `GET /provider` and
+    /// One call, not two. Probes **never authenticate** and never open a real session: the whole inventory comes off `GET /provider` and
     /// friends on a server this adapter may already be running for the project. Without a `cwd` it comes from the CLI, and no server is started.
     ///
     /// The gate runs on **both** `opencode --version` and the server's own health response, because an already-running server can be older than the
-    /// binary on PATH (§3.2).
+    /// binary on PATH.
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> {
         self.run(|adapter| adapter.snapshot_lock.run({
             let adapter = adapter.clone();
             move || async move { adapter.probe_snapshot(input.cwd.map(|cwd| resolve(&[&cwd]))).await }
         }))
-    }
-    /// §3.2 layer one. No I/O (`adapters/pending.rs`).
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        pending_open_code_snapshot(checked_at)
     }
     fn events(&self) -> Rc<dyn RuntimeEventStream> {
         self.events.clone()
@@ -1202,7 +1173,7 @@ async fn assert_profile_server_pool(profile: Option<&HostThreadProfile>, server_
     Ok(())
 }
 
-/// The project directory a thread belongs to: half the pool's key, and the whole basis of §3.2's "one `opencode serve` **per project**, shared by its
+/// The project directory a thread belongs to: half the pool's key, and the whole basis of "one `opencode serve` **per project**, shared by its
 /// threads". `cwd` is the fallback for a start that names no project.
 ///
 /// The path is resolved, never trusted verbatim: a directory that does not exist is **not** rejected by the server; it silently serves a different

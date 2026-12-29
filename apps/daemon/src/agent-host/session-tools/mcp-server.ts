@@ -1,6 +1,6 @@
 /**
- * Agent host — the `orquester` MCP server a thread's provider talks to (design 2026-10-14 §1.1;
- * unified MCP design 2026-10-15 §9.4). Its `tools/list` is the THREAD's current list (the manifest's
+ * Agent host — the `orquester` MCP server a thread's provider talks to.
+ * Its `tools/list` is the THREAD's current list (the manifest's
  * names over the static catalog, `definitions.ts`), read on every request, so a list that changes
  * reaches the provider as soon as it re-lists — {@link SessionToolsMcpServer.toolsChanged} sends
  * `notifications/tools/list_changed` (Claude's in-process server; the loopback endpoint builds one
@@ -20,7 +20,7 @@ import {
   type CallToolResult,
   type Tool
 } from "@modelcontextprotocol/sdk/types.js";
-import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
+import { headChars, SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
 
 export const SESSION_TOOLS_SERVER_VERSION = "2.0.0";
 
@@ -77,7 +77,7 @@ export function buildSessionToolsMcpServer(
   // unknown keys and answer a refusal in its own words).
   server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     if (!source.accepts(request.params.name)) {
-      throw new McpError(ErrorCode.InvalidParams, `Tool ${request.params.name.slice(0, 100)} not found`);
+      throw new McpError(ErrorCode.InvalidParams, `Tool ${headChars(request.params.name, 100)} not found`);
     }
     const callId = callIdFromMeta(request.params._meta);
     return invoke({

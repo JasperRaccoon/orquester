@@ -1,23 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import type { CreateWorkflowRequest, Workflow, WorkflowSummary } from "@orquester/api";
-import { WorkflowError } from "./errors.ts";
 import { publishWorkflowEvents, WorkflowService } from "./service.ts";
 import { buildWorkflowSummary } from "./summary.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
-async function scratch(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-wf-service-"));
-  roots.push(dir);
-  return dir;
-}
+import { createWorkflowRequest } from "./testing/fakes.ts";
+import { rejects } from "./testing/rejects.ts";
+import { scratch } from "./testing/scratch.ts";
 
 function quietLogger() {
   const lines: string[] = [];
@@ -32,23 +22,9 @@ function makeService(file: string) {
   return { service, lines };
 }
 
-function request(overrides: Partial<CreateWorkflowRequest> = {}): CreateWorkflowRequest {
-  return {
-    name: "Nightly",
-    project: { kind: "existing", projectPath: "/w/ws/app" },
-    settings: { timezone: "UTC" },
-    nodes: [
-      { id: "t", type: "trigger.manual", name: "Start" },
-      { id: "c", type: "code", name: "Run" }
-    ],
-    edges: [{ source: "t", target: "c" }],
-    ...overrides
-  };
-}
-
 /** A request whose sub-workflow block has no target: a validation ERROR, but schema-valid. */
 function requestWithErrors(overrides: Partial<CreateWorkflowRequest> = {}): CreateWorkflowRequest {
-  return request({
+  return createWorkflowRequest({
     nodes: [
       { id: "t", type: "trigger.manual", name: "Start" },
       { id: "s", type: "workflow", name: "Child" }
@@ -58,24 +34,12 @@ function requestWithErrors(overrides: Partial<CreateWorkflowRequest> = {}): Crea
   });
 }
 
-async function rejects(promise: Promise<unknown>, status: number, code: string): Promise<WorkflowError> {
-  try {
-    await promise;
-  } catch (error) {
-    assert.ok(error instanceof WorkflowError, `expected a WorkflowError, got ${String(error)}`);
-    assert.equal(error.status, status, error.message);
-    assert.equal(error.code, code, error.message);
-    return error;
-  }
-  assert.fail(`expected ${code}`);
-}
-
 test("create → read back; persisted atomically at 0600; a reload lists it", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-service-");
   const file = join(dir, "daemon", "workflows.json");
   const { service } = makeService(file);
   await service.load();
-  const created = await service.create(request());
+  const created = await service.create(createWorkflowRequest());
   assert.equal(created.workflow.name, "Nightly");
   assert.equal(created.workflow.revision, 0);
   assert.equal(created.workflow.enabled, false);
@@ -90,11 +54,11 @@ test("create → read back; persisted atomically at 0600; a reload lists it", as
 });
 
 test("tolerant load: rejected entries and unknown keys are written back verbatim and never listed", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-service-");
   const file = join(dir, "workflows.json");
   const { service: seed } = makeService(file);
   await seed.load();
-  const good = (await seed.create(request())).workflow;
+  const good = (await seed.create(createWorkflowRequest())).workflow;
   const newerShape = { id: "future", name: "From a newer build", project: { kind: "cloud" }, createdAt: "x" };
   const onDisk = JSON.parse(await readFile(file, "utf8")) as { workflows: unknown[] };
   await writeFile(
@@ -116,7 +80,7 @@ test("tolerant load: rejected entries and unknown keys are written back verbatim
 
 test("a corrupt or foreign-version file is moved aside, never overwritten", async () => {
   for (const content of ["{not json", JSON.stringify({ version: 2, workflows: [] })]) {
-    const dir = await scratch();
+    const dir = await scratch("orq-wf-service-");
     const file = join(dir, "workflows.json");
     await writeFile(file, content);
     const { service, lines } = makeService(file);
@@ -128,27 +92,27 @@ test("a corrupt or foreign-version file is moved aside, never overwritten", asyn
     assert.equal(await readFile(join(dir, aside), "utf8"), content);
     assert.ok(lines.some((line) => line.startsWith("warn:")));
     // Writable afterwards: a fresh file.
-    await service.create(request());
+    await service.create(createWorkflowRequest());
     assert.equal(service.list().length, 1);
   }
 });
 
 test("an unreadable path blocks mutation with 503 WORKFLOWS_UNAVAILABLE and preserves content", async () => {
-  const file = join(await scratch(), "workflows.json");
+  const file = join(await scratch("orq-wf-service-"), "workflows.json");
   await mkdir(file);
   const sentinel = join(file, "keep");
   await writeFile(sentinel, "original");
   const { service } = makeService(file);
   await service.load();
-  await rejects(service.create(request()), 503, "WORKFLOWS_UNAVAILABLE");
+  await rejects(service.create(createWorkflowRequest()), 503, "WORKFLOWS_UNAVAILABLE");
   assert.equal(await readFile(sentinel, "utf8"), "original");
 });
 
 test("revisions: +1 on every write, a stale revision is a 409 naming the current one", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-service-");
   const { service } = makeService(join(dir, "workflows.json"));
   await service.load();
-  const created = (await service.create(request())).workflow;
+  const created = (await service.create(createWorkflowRequest())).workflow;
 
   const patched = (await service.patch(created.id, { revision: 0, ops: [{ op: "set_name", name: "Second" }] })).workflow;
   assert.equal(patched.revision, 1);
@@ -166,10 +130,10 @@ test("revisions: +1 on every write, a stale revision is a 409 naming the current
 });
 
 test("a bad patch op is 400 INVALID_WORKFLOW naming the op, and changes nothing", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-service-");
   const { service } = makeService(join(dir, "workflows.json"));
   await service.load();
-  const created = (await service.create(request())).workflow;
+  const created = (await service.create(createWorkflowRequest())).workflow;
   const error = await rejects(
     service.patch(created.id, {
       revision: 0,
@@ -187,7 +151,7 @@ test("a bad patch op is 400 INVALID_WORKFLOW naming the op, and changes nothing"
 });
 
 test("a definition with errors saves disabled, but can never be (or stay) enabled", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-service-");
   const { service } = makeService(join(dir, "workflows.json"));
   await service.load();
   const saved = await service.create(requestWithErrors());
@@ -204,7 +168,7 @@ test("a definition with errors saves disabled, but can never be (or stay) enable
   await rejects(service.create(requestWithErrors({ enabled: true })), 400, "INVALID_WORKFLOW");
 
   // An enabled, valid workflow refuses an edit that introduces an error.
-  const valid = (await service.create(request({ enabled: true }))).workflow;
+  const valid = (await service.create(createWorkflowRequest({ enabled: true }))).workflow;
   assert.equal(valid.enabled, true);
   await rejects(
     service.patch(valid.id, { revision: 0, ops: [{ op: "add_node", node: { type: "workflow", name: "Broken" } }] }),
@@ -215,10 +179,10 @@ test("a definition with errors saves disabled, but can never be (or stay) enable
 });
 
 test("a schema-invalid replace is refused whole", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-service-");
   const { service } = makeService(join(dir, "workflows.json"));
   await service.load();
-  const created = (await service.create(request())).workflow;
+  const created = (await service.create(createWorkflowRequest())).workflow;
   await rejects(
     service.replace(created.id, { revision: 0, workflow: { ...created, project: { kind: "moon" } } as never }),
     400,
@@ -229,7 +193,7 @@ test("a schema-invalid replace is refused whole", async () => {
 });
 
 test("limits: the workflow count and the definition size are LIMIT_EXCEEDED", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-service-");
   const file = join(dir, "workflows.json");
   const stamp = T0.toISOString();
   const many = Array.from({ length: 500 }, (_, i) => ({
@@ -244,13 +208,13 @@ test("limits: the workflow count and the definition size are LIMIT_EXCEEDED", as
   const { service } = makeService(file);
   await service.load();
   assert.equal(service.list().length, 500);
-  await rejects(service.create(request()), 400, "LIMIT_EXCEEDED");
+  await rejects(service.create(createWorkflowRequest()), 400, "LIMIT_EXCEEDED");
   await rejects(service.duplicate("wf-0"), 400, "LIMIT_EXCEEDED");
 
-  const dir2 = await scratch();
+  const dir2 = await scratch("orq-wf-service-");
   const { service: small } = makeService(join(dir2, "workflows.json"));
   await small.load();
-  const created = (await small.create(request())).workflow;
+  const created = (await small.create(createWorkflowRequest())).workflow;
   const huge = "x".repeat(2 * 1024 * 1024);
   await rejects(
     small.patch(created.id, { revision: 0, ops: [{ op: "set_name", name: "Big", description: huge }] }),
@@ -260,10 +224,10 @@ test("limits: the workflow count and the definition size are LIMIT_EXCEEDED", as
 });
 
 test("duplicate: new ids for the workflow, blocks and connections; disabled; pins follow", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-service-");
   const { service } = makeService(join(dir, "workflows.json"));
   await service.load();
-  const source = (await service.create(request({ enabled: true }))).workflow;
+  const source = (await service.create(createWorkflowRequest({ enabled: true }))).workflow;
   const pinned = (
     await service.patch(source.id, { revision: 0, ops: [{ op: "set_pinned", node: "Run", output: { ok: 1 } }] })
   ).workflow;
@@ -282,7 +246,7 @@ test("duplicate: new ids for the workflow, blocks and connections; disabled; pin
 });
 
 test("events: upserted after every write, deleted after a delete; the bridge publishes summaries", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-service-");
   const { service } = makeService(join(dir, "workflows.json"));
   await service.load();
   const published: { channel: string; type: string; payload: unknown }[] = [];
@@ -296,7 +260,7 @@ test("events: upserted after every write, deleted after a delete; the bridge pub
   const offChanged = service.onChanged((w) => changed.push(`${w.id}@${w.revision}`));
   service.onDeleted((id) => deleted.push(id));
 
-  const created = (await service.create(request())).workflow;
+  const created = (await service.create(createWorkflowRequest())).workflow;
   await service.patch(created.id, { revision: 0, ops: [{ op: "set_name", name: "B" }] });
   offChanged();
   await service.duplicate(created.id);

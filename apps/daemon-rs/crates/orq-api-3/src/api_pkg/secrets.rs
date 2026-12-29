@@ -10,9 +10,8 @@
 //! owner's approval card, whose "Always allow" adds it to each secret's allowed commands.
 //!
 //! Nothing here ever carries a VALUE: names, scopes, allowed commands, runs and masked output only.
-use indexmap::IndexMap;
 use rt::uri::encode_uri_component;
-use rt::{Regex, str16, string_enum};
+use rt::{str16, string_enum};
 use serde::{Deserialize, Serialize};
 
 pub use orq_config_3::config_pkg::secrets::{
@@ -60,7 +59,7 @@ pub const SECRET_RUN_BLOCKED_ENV: &[&str] = &[
 /// Why `name` cannot be a run's plain environment variable, or `None` when it can.
 pub fn secret_run_env_name_problem(name: &str) -> Option<String> {
     if !rt::re!(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$").test(name) {
-        return Some(format!("{} is not an environment variable name.", str16::slice(name, 0, 60)));
+        return Some(format!("{} is not an environment variable name.", &name[..str16::byte_index(name, 60)]));
     }
     let upper = name.to_uppercase();
     if SECRET_RUN_BLOCKED_ENV.contains(&upper.as_str())
@@ -97,11 +96,16 @@ pub fn normalize_secret_command(command: &str) -> String {
 pub fn secret_command_matches(pattern: &str, command: &str) -> bool {
     let want = normalize_secret_command(pattern);
     let got = normalize_secret_command(command);
-    if !want.contains('*') {
-        return want == got;
+    // The leftmost place of each middle part is enough: a `Regex` would try every other one, too slow with several `*`.
+    let mut parts = want.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(last) = parts.next_back() else { return want == got };
+    let Some(mut rest) = got.strip_prefix(first).and_then(|rest| rest.strip_suffix(last)) else { return false };
+    for part in parts {
+        let Some((_, after)) = rest.split_once(part) else { return false };
+        rest = after;
     }
-    let parts: Vec<String> = want.split('*').map(rt::regex::escape).collect();
-    Regex::new(&format!("^{}$", parts.join(r"[\s\S]*")), "").is_ok_and(|allowed| allowed.test(&got))
+    true
 }
 
 /// Why `command` cannot be an allowed command, or `None`.
@@ -119,9 +123,6 @@ pub fn secret_command_problem(command: &str) -> Option<String> {
 }
 
 // Records
-
-/// Where a run goes: `None` (JSON `null`) is the Orquester host; else a machine id from Settings → Machines.
-pub type SecretRunTarget = Option<String>;
 
 string_enum! {
     /// `Card`: added by "Always allow" on an approval card; `User`: added in the Secrets panel.
@@ -359,8 +360,6 @@ string_enum! {
     }
 }
 
-pub const SECRET_RUN_STATUSES: &[SecretRunStatus] = SecretRunStatus::ALL;
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretRunSummary {
@@ -394,25 +393,6 @@ pub struct SecretRunSummary {
     /// Set when the owner chose "Always allow": whether the command was kept for every secret.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remembered: Option<bool>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StartSecretRunRequest {
-    /// The secret names (each the caller's project's, or global).
-    pub secrets: Vec<String>,
-    pub command: String,
-    /// null (or absent): the Orquester host.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
-    pub machine_id: Option<Option<String>>,
-    /// On the host: inside the caller's project (default: its root). On a machine: an absolute path (default: the home directory).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-    /// Plain environment variables (not secrets); see [`secret_run_env_name_problem`].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub env: Option<IndexMap<String, String>>,
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
-    pub timeout_minutes: Option<i64>,
 }
 
 string_enum! {

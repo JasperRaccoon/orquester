@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import bcrypt from "bcryptjs";
 import { WebSocket } from "ws";
 
@@ -95,7 +96,6 @@ async function harness(
   } as unknown as CreateServerArgs[1];
   const build = (mode: "local" | "remote") =>
     createServer(config, resolved, createDefaultClientConfig(join(root, "daemon.sock")), logStream as CreateServerArgs[3], services, {
-      authRequired: mode === "remote",
       mode
     });
   const remote = build("remote");
@@ -309,7 +309,7 @@ test("revoking a session ends its open event stream", async (t) => {
 });
 
 /** A long-lived GET as a client holds it: `terminated` settles when the daemon cuts it. */
-function openStream(port: number, path: string, token: string): { firstData: Promise<string>; terminated: Promise<void> } {
+function openStream(port: number, path: string, token: string): { firstData: Promise<string>; terminated: Promise<void>; leave: () => void } {
   let gotData!: (chunk: string) => void;
   let done!: () => void;
   const firstData = new Promise<string>((resolve) => (gotData = resolve));
@@ -322,7 +322,7 @@ function openStream(port: number, path: string, token: string): { firstData: Pro
   });
   req.on("error", () => done());
   req.end();
-  return { firstData, terminated };
+  return { firstData, terminated, leave: () => req.destroy() };
 }
 
 /** Terminal sessions whose output stream the test drives; `scrollback` waits on `gate`. */
@@ -383,6 +383,26 @@ test("a stream that opens after its session was revoked is cut as it opens", asy
   await h.store.revoke(session.id);
   terminal.state.release();
   await stream.terminated;
+  assert.equal(terminal.state.unsubscribed, terminal.state.subscribed, "nothing stays subscribed");
+});
+
+test("a client that leaves while the scrollback is read keeps no terminal subscription", async (t) => {
+  const terminal = fakeSessions();
+  const h = await harness(undefined, { sessions: terminal.sessions });
+  t.after(h.close);
+  const { token } = (await login(h)).json() as AuthIssuedTokenResponse;
+  let left!: Promise<unknown>;
+  h.remote.server.on("connection", (socket) => (left = once(socket, "close")));
+  await h.remote.listen({ host: "127.0.0.1", port: 0 });
+  const port = (h.remote.server.address() as AddressInfo).port;
+
+  const stream = openStream(port, "/api/sessions/s1/output", token);
+  await terminal.state.scrollbackAsked;
+  stream.leave();
+  await left;
+  terminal.state.release();
+  // The handler goes on in microtasks once the scrollback is there.
+  await setImmediate();
   assert.equal(terminal.state.unsubscribed, terminal.state.subscribed, "nothing stays subscribed");
 });
 
@@ -462,6 +482,42 @@ test("logout, list, revoke one and revoke-others", async (t) => {
   assert.equal((await h.remote.inject({ method: "POST", url: authRoutes.logout, headers: auth(a.token) })).statusCode, 204);
   assert.equal((await info(h, a.token)).statusCode, 401);
   assert.equal((await h.remote.inject({ method: "POST", url: authRoutes.logout })).statusCode, 401, "logout needs a session");
+});
+
+test("a revocation the disk refuses is reported, and repeating it or a later one saves it", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orquester-auth-full-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // The sessions file's directory is a plain file: every write fails until it is gone.
+  const blocker = join(dir, "full");
+  await writeFile(blocker, "");
+  const file = join(blocker, "auth-sessions.json");
+  const h = await harness(undefined, { authSessions: new AuthSessionStore({ file, logger: quiet }) });
+  t.after(h.close);
+  const mine = (await login(h, PASSWORD, "203.0.113.5")).json() as AuthIssuedTokenResponse;
+  const stolen = (await login(h, PASSWORD, "203.0.113.6")).json() as AuthIssuedTokenResponse;
+  const headers = { authorization: `Bearer ${mine.token}` };
+
+  const revoke = () => h.remote.inject({ method: "DELETE", url: authSessionPath(stolen.session.id), headers });
+  const saved = async () =>
+    (JSON.parse(await readFile(file, "utf8")) as AuthSessionsResponse).sessions.map((session) => session.id);
+
+  const refused = await revoke();
+  assert.deepEqual([refused.statusCode, refused.json().code], [500, "REVOCATION_NOT_SAVED"]);
+  assert.equal((await info(h, stolen.token)).statusCode, 401, "refused all the same until a restart");
+
+  await rm(blocker);
+  assert.equal((await revoke()).statusCode, 204, "the same request saves it");
+  assert.deepEqual(await saved(), [mine.session.id], "the file no longer holds the revoked session");
+  assert.equal((await revoke()).statusCode, 404, "nothing is left to save");
+
+  const other = (await login(h, PASSWORD, "203.0.113.7")).json() as AuthIssuedTokenResponse;
+  await rm(blocker, { recursive: true });
+  await writeFile(blocker, "");
+  assert.equal((await h.remote.inject({ method: "DELETE", url: authSessionPath(other.session.id), headers })).statusCode, 500);
+  await rm(blocker);
+  const again = await h.remote.inject({ method: "POST", url: authRoutes.revokeOthers, headers });
+  assert.deepEqual([again.statusCode, again.json()], [200, { revoked: 0 }]);
+  assert.deepEqual(await saved(), [mine.session.id], "a later revocation saves the owed one");
 });
 
 test("the password retype check answers ok/false without failing the session", async (t) => {
@@ -744,6 +800,16 @@ test("a flood of challenges from other addresses does not evict the owner's pend
   assert.equal((await codeStep(h, pending, freshCode(), ownerIp)).statusCode, 200);
 });
 
+test("a flood of single challenges from many addresses evicts neither the owner's pending one nor one entered during it", async (t) => {
+  const { h, freshCode } = await factorHarness(t);
+  const before = await passwordStep(h, "192.0.2.50");
+  for (let i = 0; i < 256; i += 1) await passwordStep(h, `10.0.1.${i}`);
+  const during = await passwordStep(h, "192.0.2.51");
+  for (let i = 0; i < 100; i += 1) await passwordStep(h, `10.0.2.${i}`);
+  assert.equal((await codeStep(h, before, freshCode(), "192.0.2.50")).statusCode, 200);
+  assert.equal((await codeStep(h, during, freshCode(), "192.0.2.51")).statusCode, 200);
+});
+
 test("an expired challenge, another IP's challenge and one from before a password change are refused", async (t) => {
   const { h, time, freshCode } = await factorHarness(t);
   const ip = "198.51.100.6";
@@ -892,6 +958,5 @@ test("a second-factor file that does not parse: the right password gets 503, nev
   assert.equal((await h.local.inject({ method: "POST", url: authRoutes.secondFactorDisable, payload: {} })).statusCode, 503);
   const status = (await h.local.inject({ method: "GET", url: authRoutes.secondFactor })).json() as AuthSecondFactorStatusResponse;
   assert.deepEqual([status.enabled, status.unavailable], [true, true]);
-  await factor.flush();
   assert.equal(await readFile(file, "utf8"), garbage);
 });

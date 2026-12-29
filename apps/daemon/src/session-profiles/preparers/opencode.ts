@@ -1,11 +1,11 @@
 /**
- * Agent Profiles — OpenCode's preparer and launch contribution (spec §6.0, §6.4). OpenCode has no
+ * Agent Profiles — OpenCode's preparer and launch contribution. OpenCode has no
  * managed accounts and `opencode serve` reads its config once, at start, so a profile chat runs on
  * its own keyed server of the project (`agent-host/adapters/opencode/server.ts`) whose env points
  * at this prepared (version) directory:
  *
  *   opencode/                 OPENCODE_CONFIG_DIR (`../manifest/opencode.ts` has the section)
- *     opencode.json           §6.0: the Global `config.json` + `opencode.json` + `opencode.jsonc`
+ *     opencode.json: the Global `config.json` + `opencode.json` + `opencode.jsonc`
  *                             merged as OpenCode merges them, minus the item keys
  *                             (`opencodeRuntimeConfig`), plus the profile's `mcp`, `skills.paths`
  *                             = the REPO's `.claude/skills` and `.agents/skills` (the two disable
@@ -32,40 +32,18 @@
  * (`probeOpencodeTestHome`, once per binary) and records `testHome.verified`. Unproven, a user
  * `~/.opencode` holding config refuses preparation AND every launch (it may appear later).
  *
- * WRITABLE CONFIG DIR. OpenCode writes `.gitignore`, `package.json`, `bun.lock` and `node_modules/`
- * (its `@opencode-ai/plugin` dependency) into every config dir it loads — here `opencode/` and the
- * shadow's own `xdg/opencode/` (OpenCode creates `$XDG_CONFIG_HOME/opencode`). Both are real,
- * Orquester-owned directories inside the version dir: the PATH CONTRACT lets the CLI running in a
- * version write there, the lifecycle never hashes a version's content, and they go with the
- * version when the GC collects it. Nothing of the profile is ever written into them by OpenCode.
- *
- * SHADOW TIMING. The shadow is built at preparation (so a version is complete on its own: the host
- * may launch the persisted `launch.json` when the daemon cannot be asked) AND refreshed by
- * {@link opencodeLaunchContribution} at every launch, because the real `~/.config` gains and loses
- * entries without any profile change. The refresh only adds, retargets or removes the shadow's own
- * symlinks (atomic per link) — the one launch-time write into a published version; it never
- * touches `opencode/`, a real entry a tool created in the shadow, or the real `~/.config`.
- *
- * LAUNCH. `serverPool { key: "profile:<profileId>:<version dir>", env: {XDG_CONFIG_HOME,
- * OPENCODE_CONFIG_DIR, OPENCODE_DISABLE_EXTERNAL_SKILLS=1, OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1,
- * OPENCODE_TEST_HOME},
- * unsetEnv: [OPENCODE_CONFIG] }` — a new version is a new key, so an edited profile starts a new
- * server at the thread's next start and the old one closes once idle (the pool's idle close).
- * `XDG_DATA_HOME` (auth and the session DB, shared with Global) and Orquester's
- * `OPENCODE_CONFIG_CONTENT` (loaded LAST by OpenCode, so it still wins) are left as they are;
- * nothing goes into the thread's own `launchEnv`, which OpenCode's shared servers do not read.
- *
- * Project instructions load as in Global (verified on 1.18.34 with the real system prompt): the
- * repo's `AGENTS.md`, else its `CLAUDE.md`. Known limits (OpenCode 1.18.34): `$HOME/.opencode` is
- * kept out only through the undocumented `OPENCODE_TEST_HOME` (above).
- * OpenCode 1.18.34 reads no project `.mcp.json` in Global or here.
+ * Writable config dirs, shadow timing and the launch env: `../README.md` "OpenCode". The shadow
+ * refresh of {@link opencodeLaunchContribution} is the one launch-time write into a published
+ * version. OpenCode 1.18.34 loads the repo's `AGENTS.md`, else its `CLAUDE.md`, and reads no
+ * project `.mcp.json`.
  */
 
 import { createHash } from "node:crypto";
-import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, stat } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { OPENCODE_SESSION_TOOLS_SERVER_PATTERN, SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import { OPENCODE_STATUS_PLUGIN_FILE, openCodeStatusPluginSource } from "../../agent-hooks.ts";
 import { opencodeRuntimeConfig } from "../../agent-isolation/runtime-settings.ts";
 import {
@@ -76,7 +54,7 @@ import {
 } from "../../agent-isolation/opencode-home.ts";
 import { buildXdgConfigShadow } from "../../agent-isolation/xdg-shadow.ts";
 import { CONFIG_FILE_NAMES, mergeConfigValues, readConfigState } from "../../agent-profile/adapters/opencode/config.ts";
-import { isJsonObject, type JsonObject } from "../../agent-profile/adapters/opencode/jsonc.ts";
+import type { JsonObject } from "../../agent-profile/adapters/opencode/jsonc.ts";
 import { mcpEntryFromPortable } from "../../agent-profile/adapters/opencode/mcp.ts";
 import { checkCommandFrontmatter } from "../../agent-profile/adapters/opencode/validate.ts";
 import type { PortableMcpServer } from "../../agent-profile/adapters/types.ts";
@@ -86,6 +64,7 @@ import type { ProfileLaunchContext, ProfileLaunchContribution } from "../launch.
 import { opencodeProfilePoolKey, type OpenCodePreparedSection } from "../manifest/opencode.ts";
 import type { SessionProfilePrepareContext, SessionProfilePreparer } from "../preparer.ts";
 import type { ResolvedMcpServer } from "../resolve.ts";
+import { writeNew } from "./shared.ts";
 
 /**
  * Bump the leading number when the prepared output changes for the same inputs. The suffix follows
@@ -119,9 +98,6 @@ const INSTRUCTIONS_FILE = "AGENTS.md";
 const PLUGIN_EXTENSIONS = new Set([".js", ".ts", ".mjs"]);
 const SCHEMA_URL = "https://opencode.ai/config.json";
 
-/** The pool key of a prepared version (lives with the manifest section: the agent host reads it too). */
-export { opencodeProfilePoolKey };
-
 /** `{file:./x}` resolves against the config file's dir: make it absolute before the config moves. */
 function absolutizeFileRefs(value: unknown, baseDir: string): unknown {
   if (typeof value === "string") {
@@ -130,7 +106,7 @@ function absolutizeFileRefs(value: unknown, baseDir: string): unknown {
     );
   }
   if (Array.isArray(value)) return value.map((entry) => absolutizeFileRefs(entry, baseDir));
-  if (isJsonObject(value)) {
+  if (isRecord(value)) {
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, absolutizeFileRefs(entry, baseDir)]));
   }
   return value;
@@ -148,10 +124,10 @@ async function globalConfig(dir: string): Promise<JsonObject> {
 
 /** `permission` with `skill` rules denying `hidden` added LAST (OpenCode's last matching rule wins). */
 export function withSkillsDenied(permission: unknown, hidden: readonly string[]): JsonObject {
-  const base: JsonObject = typeof permission === "string" ? { "*": permission } : isJsonObject(permission) ? { ...permission } : {};
+  const base: JsonObject = typeof permission === "string" ? { "*": permission } : isRecord(permission) ? { ...permission } : {};
   const current = base.skill;
   delete base.skill;
-  const skill: JsonObject = typeof current === "string" ? { "*": current } : isJsonObject(current) ? { ...current } : {};
+  const skill: JsonObject = typeof current === "string" ? { "*": current } : isRecord(current) ? { ...current } : {};
   for (const name of hidden) {
     delete skill[name];
     skill[name] = "deny";
@@ -179,18 +155,6 @@ function opencodeMcpEntry(server: ResolvedMcpServer): JsonObject {
     // The message names the field, never a value.
     throw new Error(`The MCP server "${server.name}" cannot run in OpenCode: ${error instanceof Error ? error.message : String(error)}`);
   }
-}
-
-/** Writes `text` to a new file with `mode`. */
-async function writeNew(path: string, text: string, mode: number): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const handle = await open(path, "wx", mode);
-  try {
-    await handle.writeFile(text);
-  } finally {
-    await handle.close();
-  }
-  await chmod(path, mode);
 }
 
 /** The top-level plugin files of a profile plugin's cache dir (real files only). */

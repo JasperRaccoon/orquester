@@ -139,7 +139,7 @@ pub struct PluginInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engines: Option<Vec<PluginEngineInfo>>,
     /// boxes: plugins with per-session tooling only: how its install stands in each box it was provisioned to since the daemon
-    /// started (Ephemeral AI VMs spec §10; the Status section shows a line for a box whose install failed). Absent when no box has
+    /// started (the Status section shows a line for a box whose install failed). Absent when no box has
     /// one, and from daemons without boxes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boxes: Option<Vec<PluginBoxToolingStatus>>,

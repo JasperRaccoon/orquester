@@ -1,10 +1,9 @@
-// The failover matrix (spec §5.4, §9): a usage limit or an auth failure never fails the block while
+// The failover matrix: a usage limit or an auth failure never fails the block while
 // an eligible candidate remains in its chain.
 
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentChainEntry, AgentHop, UsageResponse } from "@orquester/api";
-import type { NodeResult } from "../contracts.ts";
 import type { AgentBlockOutput } from "./executor.ts";
 import { candidateKey, coolDown, emptyMemory, type FailoverDeps } from "./failover.ts";
 import { FakeClock } from "./testing/fake-clock.ts";
@@ -12,7 +11,7 @@ import { MemoryCooldowns, staticAccounts, staticUsage } from "./testing/fake-con
 import { DEFAULT_FAKE_AGENTS, FakeChatHost, type FakeAgent } from "./testing/fake-chat-host.ts";
 import { byAccount, type ProviderStep } from "./testing/fake-chat-host.ts";
 import { account, agentNode, testWorkflow } from "./testing/fake-context.ts";
-import { Scenario } from "./testing/scenario.ts";
+import { errorOf, outputOf, Scenario } from "./testing/scenario.ts";
 
 const CLAUDE = [account("claude", "a1", "alpha"), account("claude", "a2", "beta"), account("claude", "a3", "gamma")];
 const CODEX = [account("codex", "c1", "cx-one"), account("codex", "c2", "cx-two")];
@@ -23,20 +22,10 @@ function chain(...entries: [string, string, string[]?][]): AgentChainEntry[] {
   return entries.map(([agent, model, accounts]) => ({ agent, model, accounts: { ...FIXED, ...(accounts ? { accounts } : {}) } }));
 }
 
-function outputOf(result: NodeResult): AgentBlockOutput {
-  assert.equal(result.status, "succeeded", JSON.stringify(result));
-  return (result as { output: AgentBlockOutput }).output;
-}
-
-function errorOf(result: NodeResult): { kind: string; message: string; detail?: unknown } {
-  assert.equal(result.status, "failed", JSON.stringify(result));
-  return (result as { error: { kind: string; message: string; detail?: unknown } }).error;
-}
-
 const ok = (text = "finished"): ProviderStep[] => [{ kind: "say", text }];
 const limitAt = (sc: Scenario, inMs = HOUR) => new Date(sc.clock.now().getTime() + inMs).toISOString();
 
-/** The same-family switch of §5.4 step 3: interrupt, idle, `/account`, the continue message — the session kept. */
+/** The same-family switch of step 3: interrupt, idle, `/account`, the continue message — the session kept. */
 function assertSwitched(sc: Scenario, out: AgentBlockOutput, accounts: string[]): void {
   assert.equal(sc.host.sessions.size, 1, "the session is kept");
   assert.deepEqual(out.hops.map((h) => h.accountId), accounts);
@@ -229,6 +218,23 @@ test("wait-for-reset: waits until the earliest reset, then resumes in the same s
   assert.ok(waiting, "the wait is persisted");
 });
 
+test("a user who moves the chat during a wait for a reset is not moved away again", async () => {
+  const sc = new Scenario({ accounts: CLAUDE.slice(0, 2), behaviour: () => [] });
+  const limits: ProviderStep[] = [3, 2].map((hours) => ({ kind: "limit", resetsAt: limitAt(sc, hours * HOUR) }));
+  sc.host.behaviour = () => {
+    const limit = limits.shift();
+    return limit ? [limit] : ok("on the user's account");
+  };
+  sc.clock.setTimeout(() => {
+    const { id } = sc.host.sessionsOwnedBy("n1")[0]!;
+    void sc.host.request("POST", `/api/sessions/${id}/account`, { body: { commandId: "user-account", accountId: "a1" } });
+  }, HOUR);
+  const wf = testWorkflow([agentNode("n1", { whenAllBurnt: { kind: "wait-for-reset", maxWaitHours: 5 } })]);
+  const out = outputOf((await sc.run(wf, "n1")).result);
+  assert.equal(out.text, "on the user's account");
+  assert.deepEqual(out.hops.map((h) => [h.accountId, h.via]), [["a1", "initial"], ["a2", "switched"], ["a1", "switched"]]);
+});
+
 test("wait-for-reset refuses a reset beyond maxWaitHours measured from the first wait", async () => {
   const sc = new Scenario({ accounts: [account("claude", "a1")], behaviour: () => [] });
   const startedAt = sc.clock.now().getTime();
@@ -254,6 +260,40 @@ test("an auth failure skips the account (1 h cooldown, unusable for the run) and
   const cooldown = sc.cooldowns.entries["claude:a1"]!;
   assert.equal(cooldown.reason, "auth");
   assert.equal(Date.parse(cooldown.until), start + HOUR + (Date.parse(cooldown.setAt) - start));
+});
+
+test("wait-for-reset never waits for an account whose login was refused: the block fails at once", async () => {
+  const sc = new Scenario({ accounts: [account("claude", "a1", "alpha")], behaviour: () => [{ kind: "auth" }] });
+  const start = sc.clock.now().getTime();
+  const wf = testWorkflow([agentNode("n1", { whenAllBurnt: { kind: "wait-for-reset", maxWaitHours: 5 } })]);
+  assert.equal(errorOf((await sc.run(wf, "n1")).result).kind, "all_burnt");
+  assert.ok(sc.clock.now().getTime() - start < HOUR);
+});
+
+test("an account whose limit was reset early is tried again in the same block, once", async () => {
+  const sc = new Scenario({ accounts: CLAUDE.slice(0, 2), behaviour: () => [] });
+  const resetsAt = limitAt(sc, 5 * HOUR);
+  const row = (id: string, asOf: string) => ({ id, label: id, available: true, stale: false, session: { percent: 3, resetsAt }, weekly: null, asOf });
+  // Every limit names a reset 5 h away, while each usage reading (a minute old) says 3 %.
+  sc.host.behaviour = () => [{ kind: "wait", ms: 3 * 60_000 }, { kind: "limit", resetsAt }];
+  sc.usage.snapshot = () => {
+    const asOf = new Date(sc.clock.now().getTime() - 60_000).toISOString();
+    return { agents: [{ id: "claude", available: true, stale: false, session: null, weekly: null, asOf, accounts: [row("a1", asOf), row("a2", asOf)] }] };
+  };
+  const error = errorOf((await sc.run(testWorkflow([agentNode("n1", { chain: chain(["claude", "opus"]) })]), "n1")).result);
+  assert.equal(error.kind, "all_burnt");
+  assert.deepEqual((error.detail as { hops: AgentHop[] }).hops.map((h) => h.accountId), ["a1", "a2", "a1", "a2"]);
+});
+
+test("a wait for a reset ends on the wall clock when the machine slept through part of it", async () => {
+  const sc = new Scenario({ accounts: [account("claude", "a1", "alpha")], behaviour: () => [] });
+  const resetsAt = limitAt(sc, 3 * HOUR);
+  let calls = 0;
+  sc.host.behaviour = () => (++calls === 1 ? [{ kind: "limit", resetsAt }] : ok());
+  sc.clock.setTimeout(() => sc.clock.suspend(2 * HOUR), HOUR / 2);
+  const wf = testWorkflow([agentNode("n1", { whenAllBurnt: { kind: "wait-for-reset", maxWaitHours: 5 } })]);
+  outputOf((await sc.run(wf, "n1")).result);
+  assert.ok(sc.clock.now().getTime() - Date.parse(resetsAt) < 2 * 60_000);
 });
 
 test("at most 12 hops: a chain of 14 burnt accounts gives up with limit_exceeded", async () => {

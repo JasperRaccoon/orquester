@@ -1,18 +1,19 @@
 /**
- * The "Secret files…" dialog in a DOM (spec §6): with no vault it scans,
+ * The "Secret files…" dialog in a DOM: with no vault it scans,
  * pre-ticks conventional candidates, offers a source per differing file with
  * a value-class table (never values), validates hand-added paths, and sets up;
  * once the vault exists it shows every clone's states with confirmed Push.
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
-import type { SecretFileCandidatesResponse, SecretVaultDetail } from "@orquester/api";
+import { SECRET_FILES_CHANGED, type SecretFileCandidatesResponse, type SecretVaultDetail } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
+import { type Deferred, deferred } from "../../lib/deferred.test-helpers";
+import { buttonNamed, click, installDom, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -20,47 +21,18 @@ let SecretFilesDialog: typeof import("./SecretFilesDialog").SecretFilesDialog;
 let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
 let store: typeof import("../../lib/secret-files/store");
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "HTMLInputElement",
-  "HTMLSelectElement",
-  "Element",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "Event"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+/** Apply a vault the way the daemon's event carries it. */
+const applyVault = (vault: SecretVaultDetail) =>
+  store.applySecretFilesEvent({ type: SECRET_FILES_CHANGED, payload: { vault } });
+
+installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ SecretFilesDialog } = await import("./SecretFilesDialog"));
   ({ OrquesterProvider } = await import("../../context/orquester-context"));
   store = await import("../../lib/secret-files/store");
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const WS = "jaspersito";
@@ -125,25 +97,17 @@ const VAULT: SecretVaultDetail = {
   ]
 };
 
-interface Pending {
+interface Pending extends Deferred<unknown> {
   name: string;
   args: unknown[];
-  resolve: (value: unknown) => void;
-  reject: (error: unknown) => void;
-  promise: Promise<unknown>;
 }
 
 function fakeApi() {
   const calls: Pending[] = [];
   const call = (name: string) => (...args: unknown[]) => {
-    let resolve!: Pending["resolve"];
-    let reject!: Pending["reject"];
-    const promise = new Promise<unknown>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    calls.push({ name, args, resolve, reject, promise });
-    return promise;
+    const answer = deferred<unknown>();
+    calls.push({ name, args, ...answer });
+    return answer.promise;
   };
   const api = {
     connection: { id: "c1" },
@@ -210,27 +174,11 @@ describe("secret files dialog", () => {
     });
   };
 
-  const button = (text: string) =>
-    Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === text);
   const checkbox = (label: string) => document.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${label}"]`);
   const radios = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
   const text = () => document.body.textContent ?? "";
 
-  const click = async (element: Element | null | undefined) => {
-    assert.ok(element);
-    await act(async () => {
-      (element as HTMLElement).click();
-    });
-  };
-
-  const type = async (label: string, value: string) => {
-    const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-    assert.ok(input);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
+  const typeIn = (label: string, value: string) => type(document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`), value);
 
   const openSetup = async () => {
     await render();
@@ -260,14 +208,14 @@ describe("secret files dialog", () => {
     const primary = document.querySelector<HTMLSelectElement>('select[aria-label="Merge primary for MatsSmileBack/.env"]');
     assert.equal(primary?.value, A);
     await click(checkbox("MatsSmileBack/.env.local"));
-    await click(button("Set up"));
+    await click(buttonNamed("Set up"));
     assert.deepEqual(api.last("setup").args[0], {
       workspace: WS,
       repoKey: KEY,
       files: [{ path: "MatsSmileBack/.env", source: { merge: true, primary: A } }],
       excluded: ["MatsSmileBack/.env.local"]
     });
-    assert.equal(button("Set up")?.disabled, true);
+    assert.equal(buttonNamed("Set up")?.disabled, true);
 
     await settle("setup", { vault: VAULT });
     assert.ok(store.getSecretVault(WS, KEY));
@@ -278,13 +226,13 @@ describe("secret files dialog", () => {
 
   it("validates a hand-added path before scanning it, then adds it ticked", async () => {
     await openSetup();
-    await type("Add file", "../secrets.conf");
-    await click(button("Add"));
+    await typeIn("Add file", "../secrets.conf");
+    await click(buttonNamed("Add"));
     assert.equal(api.calls.filter((entry) => entry.name === "scan").length, 1);
     assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /'\.\.'/);
 
-    await type("Add file", "deploy/targets.conf");
-    await click(button("Add"));
+    await typeIn("Add file", "deploy/targets.conf");
+    await click(buttonNamed("Add"));
     assert.equal(api.last("scan").args[2], "deploy/targets.conf");
     await settle("scan", {
       workspace: WS,
@@ -308,19 +256,19 @@ describe("secret files dialog", () => {
 
   it("shows a daemon refusal inline and keeps the dialog usable", async () => {
     await openSetup();
-    await click(button("Set up"));
+    await click(buttonNamed("Set up"));
     await settle(
       "setup",
       Object.assign(new Error("x"), { status: 409, serverMessage: "MatsSmile2's copy is tracked by git." }),
       true
     );
     assert.equal(document.querySelector('[role="alert"]')?.textContent, "MatsSmile2's copy is tracked by git.");
-    assert.equal(button("Set up")?.disabled, false);
+    assert.equal(buttonNamed("Set up")?.disabled, false);
   });
 
   it("closed mid-setup, still applies the late answer to the store", async () => {
     await openSetup();
-    await click(button("Set up"));
+    await click(buttonNamed("Set up"));
     await render(false);
     assert.equal(document.querySelector('[role="dialog"]'), null);
     await settle("setup", { vault: VAULT });
@@ -328,16 +276,16 @@ describe("secret files dialog", () => {
   });
 
   it("manages: push asks first, naming the clones that will be overwritten", async () => {
-    store.applySecretVault(WS, KEY, VAULT);
+    applyVault(VAULT);
     await render();
     assert.match(text(), /Files in the vault/);
-    assert.equal(button("Reset to vault") !== undefined, true);
-    await click(button("Push to vault"));
+    assert.equal(buttonNamed("Reset to vault") !== undefined, true);
+    await click(buttonNamed("Push to vault"));
     assert.match(text(), /Push MatsSmile2 to the vault\?/);
     assert.match(text(), /MatsSmile will be overwritten with it\./);
     assert.equal(api.calls.some((entry) => entry.name === "push"), false);
     const confirm = Array.from(document.querySelectorAll('[role="dialog"]')).pop()!;
-    await click(Array.from(confirm.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Push to vault"));
+    await click(buttonNamed("Push to vault", confirm));
     assert.deepEqual(api.last("push").args[0], {
       workspace: WS,
       repoKey: KEY,
@@ -355,13 +303,13 @@ describe("secret files dialog", () => {
           : clone
       )
     };
-    store.applySecretVault(WS, KEY, withToken);
+    applyVault(withToken);
     await render();
     const gets = () => api.calls.filter((entry) => entry.name === "get").length;
     const before = gets();
-    await click(button("Push to vault"));
+    await click(buttonNamed("Push to vault"));
     const confirm = Array.from(document.querySelectorAll('[role="dialog"]')).pop()!;
-    await click(Array.from(confirm.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Push to vault"));
+    await click(buttonNamed("Push to vault", confirm));
     assert.deepEqual(api.last("push").args[0], {
       workspace: WS,
       repoKey: KEY,

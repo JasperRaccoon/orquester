@@ -339,9 +339,17 @@ async fn the_proxy_refuses_a_name_whose_lookup_times_out() {
     let dns = dns_server(None).await;
     let options = PublicProxyOptions { dns_servers: Some(vec![dns.server.clone()]), lookup_timeout_ms: Some(500), ..Default::default() };
     let proxy = start_public_proxy(options).await.unwrap();
-    let (code, socket) = socks_connect(proxy.port(), "slow.example", 443).await;
-    assert!(dns.queries.get() > 0);
+    let port = proxy.port();
+    let connecting = rt::spawn(async move { socks_connect(port, "slow.example", 443).await });
+    dns.queried.clone().await;
+    tokio::time::pause();
+    let paused = tokio::time::Instant::now();
+    rt::time::advance(500).await;
+    let (code, socket) = connecting.await;
     assert_eq!(code, SOCKS_REFUSED_BY_RULE);
+    // The clock is virtual; the resolver's own two tries would run out at 750 ms.
+    let waited = paused.elapsed().as_millis();
+    assert!(waited < 600, "the fake deadline sent the SOCKS refusal before any DNS timeout, not after {waited} ms");
     socket.destroy();
     proxy.close().await;
     dns.socket.close();

@@ -1,4 +1,4 @@
-// The desktop automation engine (spec 2026-11-10 §2.3): one X11 client per running desktop, with
+// The desktop automation engine: one X11 client per running desktop, with
 // its own connection and the desktop's authority, that
 //
 // - captures the screen (GetImage in bands, the raw pixels with the root visual's layout: the image
@@ -75,7 +75,7 @@ const CLICK_INTERVAL_MS = 60;
 const DRAG_STEPS = 10;
 const DRAG_STEP_MS = 20;
 /**
- * The spare keycodes voxl (spec 2026-11-10 §5) binds keysyms it lacks onto (voxl `src/input.rs`
+ * The spare keycodes voxl binds keysyms it lacks onto (voxl `src/input.rs`
  * `SAFE_SCRATCH`, 0.3.4). The engine binds its own outside them while it can, so the two never
  * rebind each other's keycode while a viewer types through voxl and an agent types here.
  */

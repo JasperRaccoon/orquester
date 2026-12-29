@@ -20,7 +20,7 @@ fn is_the_block_alone_when_the_text_is_empty() {
     assert_eq!(append_attachment_path_lines("", &[line("q3.xlsx", "/a/x.xlsx")], None), "Attached files:\n- q3.xlsx: /a/x.xlsx");
 }
 
-/// skips a path the text already names (the composer put it there, §7.4) and returns the text by identity when nothing is left
+/// skips a path the text already names (the composer put it there) and returns the text by identity when nothing is left
 #[test]
 fn skips_a_path_the_text_already_names() {
     let text = "see /a/x.xlsx please";
@@ -54,14 +54,14 @@ fn flattens_trims_and_caps_a_name() {
     assert_eq!(append_attachment_path_lines("", &[line("\0\n\t", "/a/e")], None), "Attached files:\n- attachment: /a/e");
 }
 
-/// names an answer's file on one line, with its path or as not available (§6.2)
+/// names an answer's file on one line, with its path or as not available
 #[test]
 fn names_an_answers_file_on_one_line() {
     assert_eq!(attached_file_line("notes.md", Some("/a/notes.md")), "Attached file: notes.md (/a/notes.md)");
     assert_eq!(attached_file_line("a\u{85}b\u{2028}c", None), "Attached file: a b c (not available)");
 }
 
-/// reads `namedIn` for a path already named, and still appends to `text` (§4.6.8)
+/// reads `namedIn` for a path already named, and still appends to `text`
 #[test]
 fn reads_named_in_for_a_path_already_named() {
     // A skill dispatch: the block rides the leading prose, the path the user typed sits in the command block.

@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import type { AnyOrquesterTool, CallContext, ThreadCaller } from "../catalog/contract.ts";
+import type { AnyOrquesterTool, CallContext } from "../catalog/contract.ts";
+import { externalContext, testCaller } from "../catalog/approval-double.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { gitFamily } from "./git.ts";
 import { executeToolCall } from "../executor.ts";
@@ -18,8 +19,8 @@ async function rig(t: TestContext) {
   await mkdir(join(root, "acme", "api"), { recursive: true });
   const api = new FakeDaemonApi(); api.fsRoot = root; api.workspacesDir = root;
   const project = join(root, "acme", "api");
-  const chat: ThreadCaller = { kind: "thread", threadId: "me", title: "Me", projectPath: project, workspace: "acme", cwd: project, agentId: "claude", callId: "c", runtimeMode: "auto", planning: false, workflowOwned: false, exchange: null };
-  const ctx = (caller: CallContext["caller"] = { kind: "external" }): CallContext => ({ api, signal: new AbortController().signal, now: () => 0, caller, turn: { interactionMode: "default", provenance: (_o, text) => text } });
+  const chat = testCaller({ projectPath: project, workspace: "acme", cwd: project, runtimeMode: "auto" });
+  const ctx = (caller: CallContext["caller"] = { kind: "external" }): CallContext => ({ ...externalContext({ api }), caller });
   const parse = (args: Record<string, unknown>) => z.object(getGitState.input).strict().parse(args);
   const run = async (args: Record<string, unknown>, caller?: CallContext["caller"]) => (await getGitState.run(parse(args), ctx(caller))) as Record<string, any>;
   const execute = (args: Record<string, unknown>, caller: CallContext["caller"] = { kind: "external" }) => executeToolCall({ approvals: null }, { name: "get_git_state", arguments: args }, { api, caller, signal: new AbortController().signal });
@@ -29,7 +30,7 @@ async function rig(t: TestContext) {
 test("get_git_state status: the project's status with its file list capped (filesTruncated, omittedFiles)", async (t) => {
   const { api, project, run } = await rig(t);
   const files = Array.from({ length: 325 }, (_, i) => ({ path: `src/f${i}.ts`, status: "modified", staged: false, unstaged: true }));
-  api.on("GET", "/api/git/status", ({ query }) => ({ status: 200, body: { isRepo: true, branch: "main", detached: false, upstream: "origin/main", ahead: 1, behind: 0, lastFetched: null, files: query?.path === project ? files : [] } }));
+  api.on("GET", "/api/git/status", ({ query }) => ({ status: 200, body: { isRepo: true, branch: "main", detached: false, upstream: "origin/main", ahead: 1, behind: 0, lastFetched: null, files: query?.path === project && query.relativeTo === "project" ? files : [] } }));
   const r = await run({ project: "acme/api", view: "status" });
   assert.equal(r.project, "acme/api"); assert.equal(r.branch, "main"); assert.equal(r.ahead, 1);
   assert.ok(r.files.length > 0 && r.files.length < files.length); assert.equal(r.filesTruncated, true); assert.equal(r.omittedFiles, files.length - r.files.length);
@@ -59,7 +60,7 @@ test("get_git_state branches and log: lists capped; the log asks for `limit` com
   assert.equal(short.commits.length, 20); assert.equal(short.truncated, undefined);
 });
 
-test("get_git_state diff: the working diff cut to one result with untracked files capped; one file's diff by repo-relative path, staged or not", async (t) => {
+test("get_git_state diff: the working diff cut to one result with untracked files capped; one file's diff by project-relative path, staged or not", async (t) => {
   const { api, project, run } = await rig(t);
   const huge = "+".repeat(200_000);
   api.on("GET", "/api/git/working-diff", { status: 200, body: { isRepo: true, diff: huge, truncated: false, untracked: Array.from({ length: 203 }, (_, i) => `new${i}.txt`) } });
@@ -72,11 +73,36 @@ test("get_git_state diff: the working diff cut to one result with untracked file
 
   api.on("GET", "/api/git/diff", ({ query }) => ({ status: 200, body: { diff: `diff of ${query?.file} staged=${query?.staged}`, binary: false } }));
   assert.deepEqual(await run({ project: "acme/api", view: "diff", path: "src/a.ts", staged: true }), { project: "acme/api", file: "src/a.ts", staged: true, binary: false, diff: "diff of src/a.ts staged=true", truncated: false });
+  assert.equal(api.calls.at(-1)!.query!.relativeTo, "project", "the route reads the path from the project, not from the repo's top directory");
   assert.equal((await run({ project: "acme/api", view: "diff", path: join(project, "src", "b.ts") })).file, "src/b.ts", "an absolute path inside the project");
   for (const path of ["../web/x.ts", "/etc/passwd", "."]) {
     await assert.rejects(run({ project: "acme/api", view: "diff", path }), (e: { code: string }) => e.code === "INVALID_ARGUMENT", path);
   }
   await assert.rejects(run({ project: "acme/api", view: "status", path: "src/a.ts" }), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
+});
+
+test("get_git_state: long paths and names are cut to one result, with how many were left out", async (t) => {
+  const { api, run } = await rig(t);
+  const long = (i: number) => `packages/feature/${String(i).padStart(3, "0")}-${"d".repeat(180)}`;
+  const names = Array.from({ length: 200 }, (_, i) => long(i));
+  const files = Array.from({ length: 300 }, (_, i) => ({ path: `new/${long(i)}`, oldPath: `old/${long(i)}`, status: "renamed", staged: true, unstaged: false }));
+  api.on("GET", "/api/git/status", { status: 200, body: { isRepo: true, branch: "main", files } });
+  const status = await run({ project: "acme/api", view: "status" });
+  assert.ok(bytes(status) <= 60_000 && bytes(status) > 59_000, `${bytes(status)} bytes`);
+  assert.deepEqual([status.branch, status.filesTruncated, status.omittedFiles], ["main", true, 300 - status.files.length]);
+  assert.deepEqual(status.files, files.slice(0, status.files.length));
+
+  const local = names.map((name) => ({ name, upstream: `origin/${name}`, current: false, ahead: 0, behind: 0 }));
+  api.on("GET", "/api/git/branches", { status: 200, body: { current: "main", local, remote: names } });
+  const branches = await run({ project: "acme/api", view: "branches" });
+  assert.ok(bytes(branches) <= 60_000, `${bytes(branches)} bytes`);
+  assert.ok(branches.local.length > 0); assert.equal(branches.omittedLocal, 200 - branches.local.length); assert.equal(branches.omittedRemote, 200 - branches.remote.length);
+
+  api.on("GET", "/api/git/working-diff", { status: 200, body: { isRepo: true, diff: "+".repeat(200_000), truncated: false, untracked: names.map((name) => name.repeat(2)) } });
+  const working = await run({ project: "acme/api", view: "diff" });
+  assert.ok(bytes(working) <= 60_000, `${bytes(working)} bytes`);
+  assert.ok(working.untracked.length > 0); assert.equal(working.omittedUntracked, 200 - working.untracked.length);
+  assert.ok(working.diff.length > 29_000, "the diff keeps half of the result");
 });
 
 test("get_git_state defaults to the chat project, requires an external project, and rejects ignored arguments before approval", async (t) => {

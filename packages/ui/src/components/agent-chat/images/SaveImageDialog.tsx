@@ -7,7 +7,7 @@ import { Modal } from "../../ui/modal";
 import type { ChatHost } from "../chat-host";
 
 /**
- * "Save to project…" (design 2026-11-10 §9.1): asks where in the project,
+ * "Save to project…": asks where in the project,
  * proposing the generated-images folder, and saves without ever replacing a
  * file — the name gets `-v2`, `-v3`, … — then says where it landed.
  */

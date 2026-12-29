@@ -1,14 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify,{ type FastifyInstance,type FastifyRequest } from "fastify";
-import { createDefaultClientConfig,createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { chatSummary } from "./fixtures.ts";
 import { FakeDaemonApi } from "./testing.ts";
 import { registerMcp,type McpDeps } from "./server.ts";
 import { testAuthSessions } from "../auth/testing.ts";
 
-// Spec §4.5's annotation rules, spelled out literally so a drifting constant fails here too. A read, a todo tool and a
+// the annotation rules, spelled out literally so a drifting constant fails here too. A read, a todo tool and a
 // file tool touch only the daemon's own state (openWorldHint: false); a tool that drives an agent keeps the default.
 const READ = { readOnlyHint: true, idempotentHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
@@ -16,7 +15,7 @@ const WRITE_IDEMPOTENT = { readOnlyHint: false, destructiveHint: false, idempote
 const DESTROY = { readOnlyHint: false, destructiveHint: true, idempotentHint: true };
 const closed = (a: object) => ({ ...a, openWorldHint: false });
 
-/** Spec §12's tools/list snapshot: required params and annotations per tool — a guard against drift. */
+/** the tools/list snapshot: required params and annotations per tool — a guard against drift. */
 const CONTRACT: Record<string, { required: string[]; annotations: object }> = {
   list_projects: { required: [], annotations: READ },
   list_agents: { required: [], annotations: READ },
@@ -27,33 +26,29 @@ const CONTRACT: Record<string, { required: string[]; annotations: object }> = {
   // `project` is required of external callers in the tool (a chat's defaults to its own; one shared schema).
   create_session: { required: [], annotations: WRITE },
   update_session: { required: ["sessionId"], annotations: WRITE_IDEMPOTENT },
-  // Unified MCP (Task 7): interrupt/stop_task/stop_process/compact/rewind/close. The most dangerous action names the
+  // Unified MCP: interrupt/stop_task/stop_process/compact/rewind/close. The most dangerous action names the
   // hints: close and rewind discard; a retried interrupt goes on to stop background work, so not idempotent.
   control_session: { required: ["sessionId", "action"], annotations: { ...DESTROY, idempotentHint: false } },
-  // Thread lineage (spec 2026-10-14 §6): a retry forks again, and merges again. `sessionId` is required of external
-  // callers in the tool (a chat's defaults to itself); resolve_merge_back is merge_back_session {mergeId, action} and
-  // get_session_lineage is get_session's lineage (unified MCP §11, Task 8).
+  // Thread lineage: a retry forks again, and merges again. `sessionId` is required of external
+  // callers in the tool (a chat's defaults to itself).
   fork_session: { required: [], annotations: WRITE },
   merge_back_session: { required: [], annotations: WRITE },
   search_sessions: { required: ["query"], annotations: READ },
-  // implement_plan is send_message {implementPlan: true} (unified MCP §11).
   send_message: { required: ["sessionId"], annotations: WRITE },
   read_transcript: { required: ["sessionId"], annotations: READ },
   read_tool_output: { required: ["sessionId", "itemId"], annotations: READ },
-  // Unified MCP (Task 7): answer_question / dismiss_question / resolve_approval in one tool.
   respond_to_request: { required: ["sessionId"], annotations: WRITE },
   wait_for_session: { required: [], annotations: READ },
   get_usage: { required: [], annotations: READ },
-  // Unified MCP Task 9: get_cost → get_usage {include: ["cost"]}, list_files → read_file on a directory.
   notify_user: { required: ["title"], annotations: WRITE },
   read_file: { required: ["path"], annotations: READ },
   get_git_state: { required: ["view"], annotations: READ },
   list_todos: { required: [], annotations: READ },
-  // Task 12: one tool for every todo write; the most dangerous is delete, and a toggle that flips is not idempotent.
+  // one tool for every todo write; the most dangerous is delete, and a toggle that flips is not idempotent.
   update_todos: { required: ["action"], annotations: closed({ ...WRITE, destructiveHint: true }) },
   list_saved_prompts: { required: [], annotations: READ },
   update_saved_prompts: { required: ["action"], annotations: closed({ ...WRITE, destructiveHint: true }) },
-  // Automated workflows (workflows spec §8.3). run_workflow drives agents, so no tool that writes claims a closed world.
+  // Automated workflows. run_workflow drives agents, so no tool that writes claims a closed world.
   list_workflow_block_types: { required: [], annotations: READ },
   list_workflows: { required: [], annotations: READ },
   get_workflow: { required: ["workflowId"], annotations: READ },
@@ -64,7 +59,7 @@ const CONTRACT: Record<string, { required: string[]; annotations: object }> = {
   run_workflow: { required: ["workflowId", "revision"], annotations: WRITE },
   get_workflow_runs: { required: [], annotations: READ },
   cancel_workflow_run: { required: ["runId"], annotations: WRITE_IDEMPOTENT },
-  // Gates (spec 2026-11-10 §8): a repeated decision answers alreadyDecided.
+  // Gates: a repeated decision answers alreadyDecided.
   decide_workflow_gate: { required: ["runId"], annotations: WRITE_IDEMPOTENT },
   list_workflow_gates: { required: [], annotations: READ },
   list_workflow_secrets: { required: [], annotations: READ },
@@ -72,9 +67,9 @@ const CONTRACT: Record<string, { required: string[]; annotations: object }> = {
   set_workflow_secret: { required: ["name"], annotations: DESTROY },
   // Agent profiles (docs/orquester-mcp.md §13): the writes change the agent CLIs' own files, so none claims a closed world.
   get_agent_profile: { required: [], annotations: READ },
-  // A batch of changes (Task 11): its most dangerous action deletes, and a create is not idempotent.
+  // A batch of changes: its most dangerous action deletes, and a create is not idempotent.
   edit_agent_profile: { required: ["agent", "changes"], annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } },
-  // Desktops (desktop tab spec §7.4): launching an app runs anything, so no write claims a closed world.
+  // Desktops: launching an app runs anything, so no write claims a closed world.
   get_desktops: { required: [], annotations: READ },
   control_desktop: { required: ["action"], annotations: { ...WRITE, destructiveHint: true } },
   // Input can do anything an app lets a person do.
@@ -113,7 +108,7 @@ const MCP_HEADERS = { accept: "application/json, text/event-stream", "content-ty
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const ticks = async (n: number) => { for (let i = 0; i < n; i += 1) await tick(); };
 
-test("tools/list pins every tool's required params and annotations (spec §12 snapshot)", async () => {
+test("tools/list pins every tool's required params and annotations (snapshot)", async () => {
   const app = mcpApp({ createApi: () => new FakeDaemonApi() });
   try {
     const list = await postMcp(app, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
@@ -170,7 +165,7 @@ test("each tool's zod defaults apply before run(): list_sessions {} answers with
   } finally { await app.close(); }
 });
 
-test("arguments a tool's schema refuses answer the §4.5 envelope: isError, INVALID_ARGUMENT, one line naming the fields", async () => {
+test("arguments a tool's schema refuses answer the envelope: isError, INVALID_ARGUMENT, one line naming the fields", async () => {
   const app = mcpApp({ createApi: () => new FakeDaemonApi() });
   try {
     const bad = await postMcp(app, call(11, "read_transcript", { sessionId: "c1", maxChars: 1, turns: "three" }));
@@ -249,7 +244,7 @@ test("an unknown tool's name is quoted capped: a 2 MiB name gets a short −3260
 
 test("the route takes a 2 MiB tools/call — its own 16 MiB body limit, past Fastify's 1 MiB default", async () => {
   let seen = 0;
-  // read_file reads through DaemonApi.readFileRange (unified MCP Task 9).
+  // read_file reads through DaemonApi.readFileRange.
   const api = Object.assign(new FakeDaemonApi(), {
     listDirectory: async () => ({ path: "/w", entries: [], truncated: false }),
     readFileRange: async (path: string) => { seen = path.length; return { path: "/w/a.txt", text: "", size: 0, offset: 0, truncated: false, consumed: 0 }; }
@@ -317,19 +312,10 @@ test("POST /mcp answers 406 unless Accept lists both application/json and text/e
 
 // --- The daemon's own mount (index.ts), driven through `inject` only: nothing listens. ---
 
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-// authorizeCredential sha256-compares the stored hash string with the credential's hash half, so any string works.
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 
 function daemonApp(mode: "local" | "remote", services: Record<string, unknown>): FastifyInstance {
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const root = "/nonexistent-orquester-mcp-test";
-  const resolved = { daemonDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root } as unknown as CreateServerArgs[1];
-  const app = createServer(config, resolved, createDefaultClientConfig(`${root}/daemon.sock`), { write() {} }, { authSessions: AUTH_SESSIONS, ...services } as unknown as CreateServerArgs[4], { authRequired: mode === "remote", mode });
+  const app = testServer("/nonexistent-orquester-mcp-test", { authSessions: AUTH_SESSIONS, ...services }, mode);
   app.addHook("preHandler", markConsumed);
   return app;
 }

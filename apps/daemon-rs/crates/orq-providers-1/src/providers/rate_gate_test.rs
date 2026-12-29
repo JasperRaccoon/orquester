@@ -12,7 +12,7 @@ use std::rc::Rc;
 fn gate(label: &str, slots: Option<usize>) -> (Rc<Cell<i64>>, Rc<HostRateGate>) {
     let time = Rc::new(Cell::new(1_000_000));
     let now = time.clone();
-    let options = HostRateGateOptions { slots, now: Some(Rc::new(move || now.get())), ..Default::default() };
+    let options = HostRateGateOptions { slots, now: Some(Rc::new(move || now.get())) };
     (time, Rc::new(HostRateGate::new(label, options)))
 }
 

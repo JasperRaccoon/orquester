@@ -2,13 +2,10 @@
  * Raw-body upload plumbing shared by `POST /api/fs/upload` and
  * `POST /api/sessions/:id/upload`.
  *
- * Uploads used to travel as base64 inside a JSON body. That caps the file at
- * ~380 MB for a reason no bodyLimit can fix: Fastify buffers a JSON body into
- * ONE V8 string before parsing, and V8 strings top out at ~512 MiB (the same
- * ceiling bites the browser building the data URL). So the file now arrives as
- * `application/octet-stream`, metadata rides the query string, and the body is
- * streamed straight to disk: memory stays flat whatever the size, and the only
- * limit left is the shared MAX_UPLOAD_BYTES — a disk/UX guard, not a runtime one.
+ * The file arrives as `application/octet-stream`, never inside JSON (Fastify
+ * buffers a JSON body into one V8 string, ~512 MiB at most). Metadata rides the
+ * query string and the body is streamed straight to disk: memory stays flat
+ * whatever the size, and the only limit is MAX_UPLOAD_BYTES, a disk/UX guard.
  *
  * Fastify's `bodyLimit` does not apply to a stream parser, so the cap is
  * enforced here twice: a declared Content-Length above it is refused before a
@@ -19,7 +16,7 @@ import { once } from "node:events";
 import { createWriteStream } from "node:fs";
 import { unlink } from "node:fs/promises";
 import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -87,6 +84,26 @@ export async function discardUpload(path: string): Promise<void> {
   await unlink(path).catch(() => undefined);
 }
 
+/** How often "rename" (keep both) looks for a free name when uploads race for each one it finds. */
+export const MAX_UPLOAD_RENAME_ATTEMPTS = 100;
+
+/**
+ * The next `name (n).ext` beside `desired` (n = 1, 2, …) that `isFree` accepts. Backs
+ * the upload routes' "rename" (keep-both) conflict resolution. A leading-dot name
+ * (".env") is kept whole — its dot is not an extension.
+ */
+export async function nextAvailableName(desired: string, isFree: (path: string) => Promise<boolean>): Promise<string> {
+  const dir = dirname(desired);
+  const base = basename(desired);
+  const dot = base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot) : "";
+  for (let n = 1; ; n++) {
+    const candidate = join(dir, `${stem} (${n})${ext}`);
+    if (await isFree(candidate)) return candidate;
+  }
+}
+
 /**
  * Stream the raw request body into `path` (created exclusively, `mode` if given),
  * counting bytes and aborting the moment MAX_UPLOAD_BYTES is exceeded. Resolves
@@ -94,13 +111,9 @@ export async function discardUpload(path: string): Promise<void> {
  * partial file is unlinked before the error propagates, so the caller only has
  * to map the error.
  *
- * The body is read with `destroyOnReturn:false` on purpose: `receiveUpload`
- * never destroys its source; the route owns the request. Bailing on the cap
- * leaves it unread, and the route ends it — {@link refuseUpload} answers with
- * `Connection: close`, and Node ends the socket once that reply is flushed.
- * (Not because a destroyed request would lose the 413: on Node 20 a plain
- * `for await` and `stream.pipeline` both detach a server request's socket
- * before destroying it, and the reply still goes out.)
+ * The body is read with `destroyOnReturn:false` because the route owns the
+ * request. Bailing on the cap leaves it unread, and the route ends it with
+ * {@link refuseUpload} (`Connection: close`).
  */
 export async function receiveUpload(source: IncomingMessage, path: string, mode?: number): Promise<number> {
   const file = createWriteStream(path, { flags: "wx", mode });

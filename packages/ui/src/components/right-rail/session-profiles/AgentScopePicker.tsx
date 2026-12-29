@@ -1,5 +1,5 @@
 /**
- * Which agents an item applies to (agent profiles spec §4.2): "All agents" or
+ * Which agents an item applies to: "All agents" or
  * a subset for skills, MCP servers and commands; exactly one agent for
  * plugins and hooks (a hook only on an agent with hooks of its own). Agent
  * chips with the agent's own icon; the problem, if any, under them.
@@ -21,9 +21,7 @@ import {
 import { cn } from "../../../lib/cn";
 import { agentLabel } from "../../../lib/session-profiles/logic";
 import { agentIcon } from "../agent-profile/AgentPicker";
-import { FieldError, Hint } from "../agent-profile/editor/fields";
-
-const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+import { FieldError, FOCUS_RING, Hint } from "../agent-profile/editor/fields";
 
 /** The agents `kind` may name. */
 export function scopeAgentsFor(kind: SessionProfileItemKind): readonly SessionProfileAgentId[] {
@@ -53,9 +51,7 @@ export const AgentScopePicker: React.FC<{
   value: SessionProfileAgentScope;
   onChange: (scope: SessionProfileAgentScope) => void;
   touch?: boolean;
-  /** Show the problem even before the owner touched it (after a Save). */
-  showError?: boolean;
-}> = ({ id, kind, value, onChange, touch = false, showError = true }) => {
+}> = ({ id, kind, value, onChange, touch = false }) => {
   const single = SESSION_PROFILE_SINGLE_AGENT_KINDS.includes(kind);
   const agents = scopeAgentsFor(kind);
   const problem = sessionProfileScopeProblem(kind, value);
@@ -78,7 +74,7 @@ export const AgentScopePicker: React.FC<{
       <div
         role={single ? "radiogroup" : "group"}
         aria-labelledby={`${id}-label`}
-        aria-describedby={problem && showError ? `${id}-error` : undefined}
+        aria-describedby={problem ? `${id}-error` : undefined}
         className="flex flex-wrap gap-1.5"
       >
         {single ? null : (
@@ -114,9 +110,7 @@ export const AgentScopePicker: React.FC<{
       {single && kind === "hook" ? (
         <Hint>A hook is written in one agent's own events. OpenCode has none: add an OpenCode plugin instead.</Hint>
       ) : null}
-      {problem && showError ? (
-        <FieldError id={`${id}-error`}>{problem}</FieldError>
-      ) : null}
+      {problem ? <FieldError id={`${id}-error`}>{problem}</FieldError> : null}
     </div>
   );
 };

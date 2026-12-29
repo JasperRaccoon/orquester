@@ -1,6 +1,6 @@
 /**
  * Knowledge Graph linking — the coalesced, single-flight run queue (implements
- * `KnowledgeLinkingPort`; spec "Linking runs", "Schema growth").
+ * `KnowledgeLinkingPort`).
  *
  * Queue:
  * - `entriesChanged`: `relabelled` never links (collections are not in the graph). Anything else
@@ -31,7 +31,7 @@
  *   run's `file_manifest.json` (`mykg-files.ts` `guardMykgManifest`), else myKG would never see
  *   that run's edits and deletes again.
  *
- * Schema growth policy (spec: thresholds are the builder's call). myKG's `detect-schema-drift`
+ * Schema growth policy. myKG's `detect-schema-drift`
  * only reports schema entries the graph no longer uses (a prune signal), not new topics, so growth
  * is driven by volume: a run uses `--append-with-grow-schema` once the entries changed since the
  * schema was last induced or grown reach `max(GROW_MIN_ENTRIES, GROW_RATIO × entries at that
@@ -43,8 +43,7 @@
  * also, with no retry, a `state.json` a newer Orquester wrote: nothing is linked or written over —
  * `state.ts` — while the graph it built is still loaded).
  *
- * Phase 2 (docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, section L),
- * all through `graphView` (search and the concept graph, injected; absent: none of it):
+ * Phase 2, all through `graphView` (search and the concept graph, injected; absent: none of it):
  * - Neighbour context: a run's broker shows Pass 2 tasks with the concepts of the entry's nearest
  *   neighbours (`context.ts`); the entries whose task was shown a block (`contextEntryIds`, persisted
  *   with the run) record `LINK_CONTEXT_VERSION` when the run links them
@@ -106,6 +105,8 @@ import {
   type KnowledgeRunRecord,
   type KnowledgeWorkerRecord
 } from "@orquester/config";
+import { errorText } from "../../error-text.ts";
+import { exists } from "../../path-probes.ts";
 import type { Clock } from "../../workflows/contracts.ts";
 import type {
   KnowledgeEntryChange,
@@ -234,7 +235,7 @@ interface ActiveRun {
   record: KnowledgeCurrentRunRecord;
   run: MykgRun;
   broker: InboxBroker;
-  pool: WorkerPool<WorkerCandidate>;
+  pool: WorkerPool;
   progressTimer: { cancel(): void } | null;
   step: string;
   progress: { done: number; total: number } | null;
@@ -260,7 +261,7 @@ type RoundItem = { key: string; label: string } & ({ kind: "pair"; pair: PairKey
 interface PairRound {
   id: string;
   broker: InboxBroker;
-  pool: WorkerPool<WorkerCandidate>;
+  pool: WorkerPool;
   /** Task id → what it asks. */
   tasks: Map<string, RoundItem>;
   /** Answers being recorded (then their files removed): awaited before the round's inbox is harvested. */
@@ -313,8 +314,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private newerNotice: { message: string; at: string } | null = null;
   private readonly offs: (() => void)[] = [];
   /**
-   * LLM pair checks of two entries (`KnowledgePairChecksPort`, phase 2 spec "Pair checks"): hand it
-   * to search/insights (W3). Loaded by `start`.
+   * LLM pair checks of two entries (`KnowledgePairChecksPort`): hand it
+   * to search/insights. Loaded by `start`.
    */
   readonly pairChecks: KnowledgePairChecks;
   private readonly pairInboxDir: string;
@@ -339,6 +340,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private roundYielded = false;
   /** {@link withoutRuns} tasks in flight: no run starts while there is one. */
   private runsHeld = 0;
+  /** `start` still reads the state's graph: nothing launches meanwhile (it may be putting `output/` back), and `start` launches or schedules at its end. */
+  private loading = false;
 
   constructor(options: KnowledgeLinkingOptions) {
     this.opts = options;
@@ -369,6 +372,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   /** Loads `state.json`, loads the recorded graph, resumes an interrupted run or schedules one. */
   async start(): Promise<void> {
     this.stopped = false;
+    this.loading = true;
     this.state = await this.stateFile.load();
     const newer = this.stateFile.newer;
     this.newerNotice = newer
@@ -381,6 +385,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
         }
       : null;
     for (const change of this.early.splice(0)) this.entriesChanged(change);
+    if (!this.newerNotice) this.queueUnrecorded();
     // A pair-check round is never resumed: chats a crashed daemon left are closed, their tokens counted.
     if (!this.newerNotice) {
       this.orphansClosing = this.closeOrphanPairWorkers().catch((error: unknown) =>
@@ -415,18 +420,30 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
         if (loaded && !this.newerNotice) await this.afterGraphLoad();
       }
     }
+    this.loading = false;
     const current = this.state.currentRun;
     if (this.newerNotice) {
       // A newer build's run is not this build's to resume or stop.
     } else if (current) {
       // A resumed run stops the previous daemon's child itself (`launchNow`); else it is stopped here.
-      if (this.canRun()) await this.launch(current, { resume: true });
+      if (this.canRun() && this.runsHeld === 0) await this.launch(current, { resume: true });
       else await this.stopStale(current);
     } else {
       this.schedule();
     }
     if (!this.newerNotice) this.lookAgainOnceVectorsSettle();
     this.emitStatus();
+  }
+
+  /** Entries that wait for linking but are in no record of it (saved while linking could not start) are queued. */
+  private queueUnrecorded(): void {
+    const state = this.requireState();
+    const recorded = new Set([...state.pendingEntryIds, ...(state.currentRun?.entryIds ?? [])]);
+    const missed = this.opts.store.listMeta().filter((meta) => meta.linkState === "pending" && !recorded.has(meta.id));
+    if (missed.length === 0) return;
+    state.pendingEntryIds = [...state.pendingEntryIds, ...missed.map((meta) => meta.id)];
+    state.pendingSince ??= this.opts.clock.now().toISOString();
+    this.persist();
   }
 
   /**
@@ -578,26 +595,33 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
   // --- rebuild -----------------------------------------------------------------------------------
 
-  /** Asks for a full re-extraction (spec "Rebuild graph"): now, or after the run in flight. */
-  async rebuild(): Promise<{ queued: boolean; running: boolean }> {
+  /** Asks for a full re-extraction: now, or after the run in flight. */
+  async rebuild(): Promise<void> {
     const state = this.requireState();
-    if (this.active?.record.mode === "rebuild") return { queued: false, running: true };
+    if (this.active?.record.mode === "rebuild") return;
+    const { rebuildRequested, pause } = state;
     state.rebuildRequested = true;
-    if (state.pause?.reason === "error") state.pause = null;
-    await this.stateFile.save(state);
+    if (pause?.reason === "error") state.pause = null;
+    try {
+      await this.stateFile.save(state);
+    } catch (error) {
+      // The caller is told it failed: nothing stays queued for it.
+      state.rebuildRequested = rebuildRequested;
+      state.pause ??= pause;
+      throw error;
+    }
     if (this.active || !this.canRun()) {
       this.emitStatus();
-      return { queued: true, running: false };
+      return;
     }
     this.timer?.cancel();
     this.timer = null;
     await this.maybeStart();
-    return { queued: false, running: this.active !== null };
   }
 
   /**
-   * Expected myKG tasks for a rebuild — an APPROXIMATION shown as information only (spec "Schema
-   * growth"); the rebuild induces its schema afresh, so its types, and myKG's batching, may differ:
+   * Expected myKG tasks for a rebuild — an APPROXIMATION shown as information only;
+   * the rebuild induces its schema afresh, so its types, and myKG's batching, may differ:
    * - Pass 1: one call per ~16k-token batch of the corpus (at most 25), plus harmonize and review;
    * - Pass 2: one call per ~16k tokens of each entry (one entry per call, `batch_per_file`);
    * - name normalization: one call per concept type (`batch_token_target: 1`, `mykg-config.ts`)
@@ -682,7 +706,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   }
 
   /**
-   * Entries queued for re-linking by link gaps (phase 2 spec, "Link gaps"), until a run re-links
+   * Entries queued for re-linking by link gaps, until a run re-links
    * them: the insights' `queued` flag of a gap is "both of its entries are in here".
    */
   gapQueued(): ReadonlySet<string> {
@@ -722,8 +746,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       return await task();
     } finally {
       this.runsHeld -= 1;
-      // A run that came due meanwhile starts now.
-      if (this.runsHeld === 0 && !this.stopped && !this.active) this.schedule();
+      // A run that came due meanwhile starts now, a recorded one (loaded by `start` meanwhile) first.
+      if (this.runsHeld === 0 && !this.stopped && !this.active && !this.resumeRecorded()) this.schedule();
     }
   }
 
@@ -763,15 +787,19 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       }
       return;
     }
-    const current = this.state?.currentRun;
-    if (current && this.canRun()) {
-      void this.launch(current, { resume: true }).catch((error: unknown) => this.opts.logger?.warn("knowledge linking: resume failed", { error: String(error) }));
-      return;
-    }
+    if (this.resumeRecorded()) return;
     this.schedule();
     // A new embedder backfills its vectors in the background: look again once they are in.
     this.lookAgainOnceVectorsSettle();
     this.emitStatus();
+  }
+
+  /** Resumes the recorded run in the background; false when there is none, or it cannot run. */
+  private resumeRecorded(): boolean {
+    const current = this.state?.currentRun;
+    if (!current || !this.canRun()) return false;
+    void this.launch(current, { resume: true }).catch((error: unknown) => this.opts.logger?.warn("knowledge linking: resume failed", { error: String(error) }));
+    return true;
   }
 
   private schedule(): void {
@@ -810,7 +838,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
   private async maybeStart(): Promise<void> {
     const state = this.state;
-    if (!state || this.active || this.starting || this.launching || this.runsHeld > 0 || !this.canRun()) return;
+    if (!state || this.active || this.starting || this.launching || this.loading || this.runsHeld > 0 || !this.canRun()) return;
     if (state.currentRun) {
       // A recorded run that did not get going (a failed resume): it goes first, under its id.
       await this.launch(state.currentRun, { resume: true });
@@ -859,24 +887,18 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       state.pendingSince = null;
       if (mode === "rebuild") state.rebuildRequested = false;
       this.lastChangeAt = null;
-      // Persisted BEFORE the child starts: a restart from here on re-runs this run.
-      await this.stateFile.save(state);
       try {
+        // Persisted BEFORE the child starts: a restart from here on re-runs this run.
+        await this.stateFile.save(state);
         await this.launch(record, { resume: false });
       } catch (error) {
         // Nothing ran: the entries wait for the retry.
         if ((this.active as ActiveRun | null)?.record === record) throw error;
-        const at = this.opts.clock.now();
-        const message = `The linking run could not start: ${error instanceof Error ? error.message : String(error)}`;
         state.currentRun = null;
         if (mode === "rebuild") state.rebuildRequested = true;
         else state.pendingEntryIds = [...new Set([...record.entryIds.filter((id) => !relinkIds.includes(id)), ...state.pendingEntryIds])];
         state.pendingSince ??= now;
-        state.lastError = { message, at: at.toISOString() };
-        state.pause = { reason: "error", message, resumesAt: new Date(at.getTime() + DEFAULT_TIMINGS.errorRetryMs).toISOString() };
-        await this.stateFile.save(state);
-        this.schedule();
-        this.emitStatus();
+        this.pauseForError(`The linking run could not start: ${errorText(error)}`);
       }
     } finally {
       this.starting = false;
@@ -888,7 +910,12 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private nextMode(): KnowledgeRunMode | null {
     const state = this.state!;
     const entries = this.opts.store.listMeta().length;
-    if (state.rebuildRequested) return entries > 0 ? "rebuild" : null;
+    if (state.rebuildRequested) {
+      if (entries > 0) return "rebuild";
+      // Nothing to rebuild from; deletes that wait still go below.
+      state.rebuildRequested = false;
+      this.persist();
+    }
     if (!state.session) {
       if (entries === 0) {
         // Nothing to extract yet: what was pending (deletes of never-linked entries) is moot.
@@ -913,7 +940,15 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   // --- a run ---------------------------------------------------------------------------------------
 
   private async launch(record: KnowledgeCurrentRunRecord, options: { resume: boolean }): Promise<void> {
-    if (this.launching) return;
+    if (this.launching || this.loading) return;
+    // The graph's files are being copied: the recorded run starts when the copy lets go (`withoutRuns`).
+    if (this.runsHeld > 0) {
+      this.emitStatus();
+      return;
+    }
+    const state = this.requireState();
+    // Tried again now, whoever asked for it: the wait for the error retry is over.
+    if (state.pause?.reason === "error") state.pause = null;
     // Another graph links now: the recorded run starts when the turn is free (`turnFree`).
     if (!this.takeTurn("run")) {
       this.emitStatus();
@@ -922,6 +957,10 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     this.launching = true;
     try {
       await this.launchNow(record, options);
+    } catch (error) {
+      if (!options.resume || this.stopped || this.active) throw error;
+      // The run stays recorded: the error retry resumes it.
+      this.pauseForError(`The linking run could not be resumed: ${errorText(error)}`);
     } finally {
       this.launching = false;
       this.syncTurn();
@@ -990,7 +1029,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       validate: (step, value) => (step === "pass2" ? pass2AnswerProblem(value) : null)
     });
     let active!: ActiveRun;
-    const pool = new WorkerPool<WorkerCandidate>({
+    const pool = new WorkerPool({
       port: this.opts.workers,
       broker,
       runId: record.id,
@@ -1047,7 +1086,11 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
     void run.done
       .then((result) => this.finish(active, result))
-      .catch((error: unknown) => this.opts.logger?.warn("knowledge linking: recording a run failed", { error: String(error) }))
+      .catch((error: unknown) => {
+        this.opts.logger?.warn("knowledge linking: recording a run failed", { error: String(error) });
+        // Still recorded as in flight: the error retry resumes it, which records its end again.
+        if (!this.stopped && this.state?.currentRun === record) this.pauseForError(`The linking run's end could not be recorded: ${errorText(error)}`);
+      })
       .finally(() => {
         if (this.active === active) this.active = null;
         resolveFinished();
@@ -1192,7 +1235,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
         await this.opts.graph.load(paths.output);
       } catch (loadError) {
         outcome = "failed";
-        error = `The graph myKG wrote could not be loaded: ${loadError instanceof Error ? loadError.message : String(loadError)}`;
+        error = `The graph myKG wrote could not be loaded: ${errorText(loadError)}`;
       }
       if (outcome === "ok") {
         const failed = new Set(await readFailedEntryIds(paths.intermediate));
@@ -1431,7 +1474,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       orphans.map(async (worker) => {
         await port.interrupt(worker.sessionId).catch(() => undefined);
         const tokens = await port.usage(worker.sessionId).catch(() => ({ in: 0, out: 0 }));
-        await port.stop(worker.sessionId, { interrupt: false }).catch(() => undefined);
+        await port.stop(worker.sessionId).catch(() => undefined);
         if (tokens.in > 0 || tokens.out > 0) addTokens(state, this.opts.clock.now(), tokens.in, tokens.out);
       })
     );
@@ -1560,7 +1603,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     });
     const id = `kp_${randomBytes(6).toString("hex")}`;
     let round!: PairRound;
-    const pool = new WorkerPool<WorkerCandidate>({
+    const pool = new WorkerPool({
       port: this.opts.workers,
       broker,
       runId: id,
@@ -1816,13 +1859,4 @@ function weekTokens(state: KnowledgeLinkingStateRecord | null, now: Date): { in:
     week.out += day.out;
   }
   return week;
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }

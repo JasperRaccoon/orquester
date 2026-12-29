@@ -1,8 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/workflows.ts
 //!
-//! Catalog family module `workflows` (Workflows) (unified MCP design 2026-10-15 §4 rows 26–37, §4.1
-//! "Workflows", §7, D-22, D-25). Automated workflows through the MCP
-//! (docs/superpowers/specs/2026-09-28-automated-workflows-design.md §8.3).
+//! Catalog family module `workflows`: automated workflows through the MCP.
 //!
 //! Every tool is an in-process client of the daemon's workflow routes (`workflow_routes`), through DaemonApi only. The waits ride
 //! the bus (`workflowRun.*` on the "workflows" channel) with a periodic re-read as the safety net, never a sleep. Every result is
@@ -11,41 +9,42 @@
 //! For chat callers (the executor's gate, `../gate/policy.rs`): reads (`list_workflows`, `get_workflow`, `get_workflow_runs`, …)
 //! claim the workflow's HOME project; every change — create, update (enable/disable included), delete, run, a secret — is Admin and
 //! claims the workflow's whole project UNION (`./workflow_preview.rs`), so any member other than the caller's own project makes the
-//! card ungrantable. The card's preview is complete (§7.1) and pins the workflow revision and the shown prompt bodies (§7.2): `run`
+//! card ungrantable. The card's preview is complete and pins the workflow revision and the shown prompt bodies: `run`
 //! re-verifies them (`PREVIEW_STALE`). `set_workflow_secret` takes no value from a chat caller: the user types it into the card.
-//! External callers are full trust (no card); their behaviour is the pre-catalog tools' except where §4/§11 changed it.
+//! External callers are full trust (no card).
 use super::workflows_guide::WORKFLOW_AUTHORING_GUIDE;
-use super::{caution, fields, object, object_of, row, set, spread, titled_text, tool_error, with_body, with_query};
+use super::{object, with_body, with_query};
 use futures::future::select;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    AdminFamily, ApprovalPreviewFieldRow, ApprovalPreviewFieldState, ApprovalPreviewSection, ApprovalPreviewWarningLevel, EXPRESSION_PREVIEW_LIMITS,
+    AdminFamily, ApprovalPreviewFieldRow, ApprovalPreviewFieldState, ApprovalPreviewSection, EXPRESSION_PREVIEW_LIMITS,
     GATE_NOT_DECIDER_MESSAGE, PatchEnvironment, TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES, ToolApprovalSecretField, ToolsetId, ValidateWorkflowInputOptions,
-    WORKFLOW_LIMITS, WORKFLOW_NODE_NAME_PATTERN, WORKFLOWS_CHANNEL, Workflow, WorkflowInputDecl, WorkflowMembers, WorkflowNode, WorkflowNodeType,
+    WORKFLOW_LIMITS, WORKFLOW_NODE_NAME_PATTERN, WORKFLOWS_CHANNEL, Workflow, WorkflowInputDecl, WorkflowNode, WorkflowNodeType,
     WorkflowPatchError, WorkflowProblem, WorkflowProblemSeverity, WorkflowProject, WorkflowRunStatus, apply_workflow_patch, approval_preview_bytes,
     create_workflow_from_request, is_run_active, saved_prompt_ids_of, validate_workflow_input, workflow_routes, workflow_run_inputs,
 };
 use orq_config_3::config_pkg::{WORKFLOW_SECRET_MAX_VALUE_BYTES, WORKFLOW_SECRET_NAME_PATTERN};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
-use orq_mcp_1::mcp::errors::ToolError;
-use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, json_bytes, result_bytes, whole_utf8_length};
-use orq_mcp_2::mcp::addressing::resolve_project;
+use orq_mcp_1::mcp::errors::{ToolError, invalid, tool_error};
+use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, fit_rows, json_bytes, result_bytes, whole_utf8_length};
+use orq_mcp_2::mcp::addressing::{own_project_name, resolve_project};
+use orq_mcp_4::mcp::profiles::profile_names;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, danger, fields, flagged_row, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, MUTATING_IDEMPOTENT, OrquesterTool, PerCall, READ_ONLY, ScopeClaim,
-    ScopeContext, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolResultKind, ToolSpec, define_tool,
+    ScopeContext, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolSpec, agent_label, define_tool,
 };
 use orq_mcp_tools_2::mcp::tools::workflow_preview::{
-    CallerVerb, PassedBy, ReferencedPrompt, ReferencedPrompts, SECRET_USE_NOTE, UnionDefinition, UnionSectionsOptions, VerifyPinsOptions, WorkflowUnion, agent_label,
+    CallerVerb, PassedBy, ReferencedPrompt, ReferencedPrompts, SECRET_USE_NOTE, UnionDefinition, UnionSectionsOptions, VerifyPinsOptions, WorkflowUnion,
     caller_parts, callers_pin, changes_secret_use, connection_text, connections_of, definition_sections, expect_workflow_ok, expected_callers,
     frozen_child_mismatch, graph_diff, home_scope, inputs_view, invalid_input_error, passed_phrase, preview_pins, problem_sections, problems_view,
-    read_workflow, resolve_saved_prompts, sanitize_problems, union_grant_fields, union_grantable, union_scope, union_sections, validate_definition,
+    read_workflow, resolve_saved_prompts, sanitize_problems, stored_members, union_grant_fields, union_grantable, union_scope, union_sections, validate_definition,
     verify_pins, workflow_callers, workflow_error, workflow_fields, workflow_project_label, workflow_union,
 };
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::events::Subscription;
-use rt::json::{self, Map, Value};
-use rt::path::{basename, join};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::time::{monotonic_ms, timeout};
 use rt::{Deferred, Regex, Result, buffer, str16};
 use serde::Deserialize;
@@ -64,27 +63,23 @@ const MIN_FIELD_CHARS: i64 = 200;
 const RUN_REREAD_MS: i64 = 10_000;
 /// A block output or log window read with get_workflow_runs {runId, nodeId}.
 const OUTPUT_WINDOW_BYTES: i64 = 48_000;
-/// The longest wait a call may ask for (spec §5.6).
+/// The longest wait a call may ask for.
 const MAX_WAIT_SECONDS: i64 = 600;
 
-/// Every Admin tool's chat note (spec §7.2). Short: the chat's instruction block already says to batch related changes and not to retry
+/// Every Admin tool's chat note. Short: the chat's instruction block already says to batch related changes and not to retry
 /// a denial.
 const ADMIN_NOTE: &str = "Needs the user's approval.";
 /// create/update: a dry run is a read (no card).
 const ADMIN_DRY_RUN_NOTE: &str = "Needs the user's approval, except with dryRun.";
 
 const TRUNCATION_NOTE: &str = "Texts listed in truncatedFields were cut to fit the result (they end in \"… [truncated]\"). get_workflow {workflowId, node} shows one block with more room. Never send a cut text back: update_node's set.config replaces only the top-level config keys you send.";
-/// Earlier passes kept on a run (spec 2026-11-10 §7.2), newest last; their outputs are not repeated.
+/// Earlier passes kept on a run, newest last; their outputs are not repeated.
 const MAX_PASSES_SHOWN: usize = 10;
 const OUTPUT_NOTE: &str = "Outputs marked outputTruncated are cut (outputText is the head of their JSON): read one whole with get_workflow_runs {runId, nodeId}.";
 const INPUTS_NOTE: &str = "run_workflow's input must be an object of these inputs: required ones present, the rest optional (a default fills an absent one), no other keys.";
 const PREVIEW_TRUNCATION_NOTE: &str = "Results listed in truncatedFields were cut to fit (they end in \"… [truncated]\"); preview fewer templates, or a narrower path, to see more.";
-/// The card's masked field: the one place a chat caller's secret value comes from (D-11).
+/// The card's masked field: the one place a chat caller's secret value comes from.
 const SECRET_FIELD: &str = "value";
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    tool_error("INVALID_ARGUMENT", message)
-}
 
 // The daemon's JSON: TS only casts it, so the views read it as it is
 
@@ -158,7 +153,7 @@ fn query_of(query: Map<String, Value>) -> DaemonRequestOptions {
 
 // Scope helpers
 
-/// A read of `metadata` (§5.2: workflow definitions and runs) in the workflow's home.
+/// A read of `metadata` (workflow definitions and runs) in the workflow's home.
 async fn home_read(ctx: &ScopeContext, project: Option<&WorkflowProject>) -> ScopeClaim {
     ScopeClaim { reads: ScopeReads::Metadata, ..home_scope(&*ctx.api, project).await }
 }
@@ -167,12 +162,6 @@ async fn home_read(ctx: &ScopeContext, project: Option<&WorkflowProject>) -> Sco
 async fn workflow_home(ctx: &ScopeContext, workflow_id: &str) -> Result<ScopeClaim> {
     let workflow = read_workflow(&*ctx.api, workflow_id).await?.workflow;
     Ok(home_read(ctx, Some(&workflow.project)).await)
-}
-
-/// The caller's own project as a `project` argument, for chat callers that named none.
-fn own_project_arg(ctx: &ScopeContext) -> Option<String> {
-    let caller = ctx.caller.thread().filter(|caller| !caller.project_path.is_empty() && !caller.workspace.is_empty())?;
-    Some(join(&[&ctx.api.workspaces_dir(), &caller.workspace, &basename(&caller.project_path)]))
 }
 
 fn run_summary_view(run: &Value) -> Map<String, Value> {
@@ -219,7 +208,7 @@ fn workflow_summary_view(workflow: &Value, workspaces_dir: &str) -> Map<String, 
         clip_text(&format!("{}{error}", text(trigger, "text")), 300)
     };
     set(&mut view, "triggers", triggers.iter().map(line).collect::<Vec<_>>());
-    // What run_workflow's input must hold (the manual trigger's declared inputs, §4).
+    // What run_workflow's input must hold (the manual trigger's declared inputs).
     let typed = triggers.iter().find(|trigger| text(trigger, "type") == WorkflowNodeType::TriggerManual.as_str() && !list(trigger, "inputs").is_empty());
     if let Some(typed) = typed {
         let inputs: Vec<WorkflowInputDecl> = list(typed, "inputs").iter().filter_map(|input| json::from_ref(input).ok()).collect();
@@ -310,7 +299,7 @@ fn definition_view(workflow: &Workflow, extra: Map<String, Value>) -> Map<String
     let framed = |head: &Map<String, Value>, workflow: &Value| {
         let mut view = head.clone();
         view.insert("workflow".into(), workflow.clone());
-        spread(&mut view, flags.clone());
+        view.extend(flags.clone());
         view
     };
     let (shown, cut) = fit_long_strings(shown.into(), "workflow", budget, |v| {
@@ -363,23 +352,6 @@ fn definition_view(workflow: &Workflow, extra: Map<String, Value>) -> Map<String
         set(&mut view, "connectionsOmitted", true);
     }
     view
-}
-
-/// `result[key] = rows`, without the last ones while the result is over the budget; says how many went, with `note` inside the
-/// budget. Whether any did.
-fn fit_rows(result: &mut Map<String, Value>, key: &str, mut rows: Vec<Map<String, Value>>, note: Option<&str>) -> bool {
-    set(result, key, &rows);
-    let total = rows.len();
-    while !rows.is_empty() && result_bytes(result) > WORKFLOW_RESULT_BUDGET {
-        rows.pop();
-        set(result, key, &rows);
-        set(result, "truncated", true);
-        set(result, "omitted", total - rows.len());
-        if let Some(note) = note {
-            set(result, "note", note);
-        }
-    }
-    rows.len() < total
 }
 
 // Run views and output fitting
@@ -504,7 +476,7 @@ fn block_view(block: &Value) -> Map<String, Value> {
         copy(&mut shown, selection, &["earliestResetAt?"]);
         set(&mut view, "selection", shown);
     }
-    // An agent block with outcomes/outputs (spec 2026-11-10 §5): its latest valid report. Its outputs are not repeated here: they are
+    // An agent block with outcomes/outputs: its latest valid report. Its outputs are not repeated here: they are
     // the block output's `outputs`, which the result budget fits.
     if let Some(report) = truthy(block, "report") {
         let mut shown = pick(report, &["outcome"]);
@@ -513,7 +485,7 @@ fn block_view(block: &Value) -> Map<String, Value> {
         set(&mut view, "report", shown);
     }
     copy(&mut view, block, &["logs?", "waitingUntil?", "childRunId?", "pinned?"]);
-    spread(&mut view, loop_passes_view(block));
+    view.extend(loop_passes_view(block));
     view
 }
 
@@ -608,7 +580,7 @@ fn decide_call(gate: &Value, rest: &str) -> String {
     format!(r#"decide_workflow_gate {{"runId": {}, "gateId": {}, {rest}}}"#, json::quote(text(gate, "runId")), json::quote(text(gate, "gateId")))
 }
 
-/// A gate, compact (spec 2026-11-10 §8): what it asks, who decides, and how it ended.
+/// A gate, compact: what it asks, who decides, and how it ended.
 fn gate_view(gate: &Value, now: Option<i64>) -> Map<String, Value> {
     let mut view = pick(gate, &["gateId", "runId", "rootRunId?"]);
     if let Some(name) = truthy(gate, "workflowName") {
@@ -686,7 +658,7 @@ fn run_view(run: &Value, include_outputs: bool, extra: Map<String, Value>) -> Ma
     let mut result = extra;
     set(&mut result, "run", summary);
     set(&mut result, "blocks", blocks.iter().map(|block| block_view(block)).collect::<Vec<_>>());
-    // Gates (spec 2026-11-10 §8): waiting ones and the decisions, opened order.
+    // Gates: waiting ones and the decisions, opened order.
     let mut gates: Vec<&Value> = values(run, "gates").collect();
     if !gates.is_empty() {
         by_opening(&mut gates);
@@ -776,7 +748,7 @@ fn output_window(json: &str, offset: i64, max_bytes: i64) -> OutputWindow {
 #[derive(Default)]
 struct RunEnds {
     ended: RefCell<IndexSet<String>>,
-    /// Gates (spec 2026-11-10 §6.3) heard opening for a launcher, by their top-level run.
+    /// Gates heard opening for a launcher, by their top-level run.
     launcher_gates: RefCell<HashMap<String, Vec<Value>>>,
     wake: RefCell<Option<Deferred<()>>>,
 }
@@ -912,7 +884,7 @@ async fn wait_for_run_end(
     let started = monotonic_ms();
     let mut next_reread_at = started + RUN_REREAD_MS as f64;
     let mut last: Option<Value> = None;
-    // A gate waiting for the caller (the run's launcher): the wait returns at once (spec 2026-11-10 §6.3).
+    // A gate waiting for the caller (the run's launcher): the wait returns at once.
     let launcher_gate = || launcher.and_then(|launcher| tap.launcher_gate(run_id, launcher));
     // A heard end is acted on once: when the read still says active (it raced the write), the schedule decides.
     let mut heard_handled = false;
@@ -1025,7 +997,7 @@ fn settings_schema() -> Schema {
     .strict()
 }
 
-/// A loop edge's settings (spec 2026-11-10 §7.1).
+/// A loop edge's settings.
 fn loop_arg() -> Schema {
     z::object([
         ("maxLoops", z::number().int().min(WORKFLOW_LIMITS.loops.min).max(WORKFLOW_LIMITS.loops.max)),
@@ -1140,27 +1112,10 @@ fn patch_refusal(error: rt::Error) -> Result<WorkflowPatchError> {
     }
 }
 
-/// What a definition's blocks name, read from blocks no schema has read.
-fn raw_members<'v>(nodes: impl Iterator<Item = &'v Value>) -> WorkflowMembers {
-    let mut members = WorkflowMembers::default();
-    for node in nodes {
-        members.projects.extend(truthy_text(node, "projectOverride").map(str::to_owned));
-        if text(node, "type") == WorkflowNodeType::Workflow.as_str() {
-            let child = json::get_str(node, &["config", "workflowId"]);
-            members.child_ids.extend(json::non_empty(child).map(str::to_owned));
-        }
-    }
-    members
-}
-
 /// `{ project, nodes }` of an argument, as the union reads it.
 fn raw_definition<'v>(project: Option<&Value>, nodes: impl Iterator<Item = &'v Value>) -> UnionDefinition {
     let project = project.and_then(|project| json::from_ref::<WorkflowProject>(project).ok());
-    let mut definition = UnionDefinition::new(project.as_ref(), &[]);
-    let members = raw_members(nodes);
-    definition.members.projects.extend(members.projects);
-    definition.members.child_ids.extend(members.child_ids);
-    definition
+    UnionDefinition { id: None, members: stored_members(project.as_ref(), nodes) }
 }
 
 #[derive(Deserialize)]
@@ -1312,30 +1267,9 @@ fn indexed_create_error(error: ToolError, node_count: usize) -> ToolError {
     ToolError::with_detail(error.code, format!("{entry}: {}", without_entry_prefix(&error.message)), detail)
 }
 
-/// The op a refused patch fails on, found by replaying the ops locally on the revision the caller named (the same
-/// `apply_workflow_patch` the daemon runs). A replay that applies cleanly names nothing, nor does one that cannot be made.
-async fn replayed_op_index(api: &dyn DaemonApi, workflow_id: &str, revision: i64, ops: &[Value]) -> Option<usize> {
-    let res = get(api, &workflow_routes::workflow(workflow_id)).await.ok()?;
-    if res.status >= 400 {
-        return None;
-    }
-    let current: Workflow = json::from_ref(res.body.get("workflow")?).ok()?;
-    if current.revision != revision {
-        return None;
-    }
-    let error = apply_workflow_patch(&current, &json::to_value(ops), &replay_env("replay", Date::now())).err()?;
-    Some(error.downcast_ref::<WorkflowPatchError>()?.op_index)
-}
-
-/// Name the op a refused patch failed on. The daemon's body may carry it (`opIndex`); else, when the refusal is about one op (no
-/// whole-workflow problems), a local replay finds it.
-async fn indexed_patch_error(api: &dyn DaemonApi, workflow_id: &str, revision: i64, ops: &[Value], error: ToolError) -> Result<ToolError> {
-    const NOT_ONE_OP: [&str; 5] = ["REVISION_CONFLICT", "WORKFLOW_NOT_FOUND", "WORKFLOWS_UNAVAILABLE", "INTERNAL", "HOST_UNAVAILABLE"];
-    let (mut detail, mut index) = op_index(&error);
-    let one_op = detail.get("problems").and_then(Value::as_array).is_none_or(Vec::is_empty);
-    if index.is_none() && one_op && !NOT_ONE_OP.contains(&error.code.as_str()) {
-        index = replayed_op_index(api, workflow_id, revision, ops).await;
-    }
+/// Name the op a refused patch failed on, when the daemon's body carries it (`opIndex`).
+fn indexed_patch_error(ops: &[Value], error: ToolError) -> Result<ToolError> {
+    let (mut detail, index) = op_index(&error);
     let Some((index, op)) = index.and_then(|index| Some((index, text(ops.get(index)?, "op")))) else { return Ok(error) };
     let base = without_entry_prefix(&error.message);
     let already = Regex::new(&format!(r"\bops?\s*\[?#?{index}\b"), "i")?.test(&base);
@@ -1371,8 +1305,8 @@ async fn run_list_block_types(args: BlockTypesArgs, ctx: CallContext) -> Result<
             let wanted = clip_text(wanted, MAX_ECHO_CHARS);
             return Err(tool_error("NOT_FOUND", format!("The daemon lists no block type \"{wanted}\" (types: {}).", names.join(", "))));
         };
-        // Its contract (arguments, result, limits…) too: the full listing carries every contract in the authoring guide already. An
-        // older daemon sends none.
+        // Its contract (arguments, result, limits…) too: the full listing carries every contract in the authoring guide already. A
+        // note's guide is empty.
         let mut view = block_type_view(one);
         if !list(one, "guide").is_empty() {
             copy(&mut view, one, &["guide"]);
@@ -1419,7 +1353,6 @@ fn list_block_types() -> AnyOrquesterTool {
         toolset: ToolsetId::WorkflowAuthoring,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(OrquesterTool::new(spec, async |_: BlockTypesArgs, _: ScopeContext| Ok(ScopeClaim::default()), run_list_block_types))
 }
@@ -1431,13 +1364,9 @@ struct ListWorkflowsArgs {
 
 /// The path of the named project, else (chat) of the caller's own; `None`: neither.
 async fn project_path(ctx: &ScopeContext, project: Option<&str>) -> Result<Option<String>> {
-    if let Some(project) = project {
-        return Ok(Some(resolve_project(&*ctx.api, project, ctx.caller.thread()).await?.path));
-    }
-    match own_project_arg(ctx) {
-        Some(own) => Ok(Some(resolve_project(&*ctx.api, &own, None).await?.path)),
-        None => Ok(None),
-    }
+    let caller = ctx.caller.thread();
+    let Some(r#ref) = project.map(str::to_owned).or_else(|| own_project_name(caller)) else { return Ok(None) };
+    Ok(Some(resolve_project(&*ctx.api, &r#ref, caller).await?.path))
 }
 
 /// list_workflows' project: the argument, else (chat) the caller's own; `None` = every workflow (external only).
@@ -1466,9 +1395,9 @@ async fn run_list_workflows(args: ListWorkflowsArgs, ctx: CallContext) -> Result
     let options = path.map(|path| with_query([("projectPath", &path)])).unwrap_or_default();
     let body = read(api, workflow_routes::LIST, options).await?;
     let dir = api.workspaces_dir();
-    let rows = list(&body, "workflows").iter().map(|workflow| workflow_summary_view(workflow, &dir)).collect();
-    let mut result = Map::new();
-    if fit_rows(&mut result, "workflows", rows, None) {
+    let rows: Vec<_> = list(&body, "workflows").iter().map(|workflow| workflow_summary_view(workflow, &dir)).collect();
+    let mut result = fit_rows(Map::new(), "workflows", &rows, None, WORKFLOW_RESULT_BUDGET);
+    if result.contains_key("truncated") {
         set(&mut result, "note", "Workflows past the result size cap were left out: pass project to list fewer.");
     }
     Ok(result)
@@ -1484,7 +1413,6 @@ fn list_workflows() -> AnyOrquesterTool {
         toolset: ToolsetId::Reads,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, list_workflows_scope, run_list_workflows)
@@ -1516,7 +1444,7 @@ async fn run_get_workflow(args: GetWorkflowArgs, ctx: CallContext) -> Result<Map
         set(&mut head, "inputsNote", INPUTS_NOTE);
     }
     let Some(node) = &args.node else {
-        spread(&mut head, object_of(&problems_view(problems)));
+        head.extend(object_of(&problems_view(problems)));
         return Ok(definition_view(workflow, head));
     };
     let node = find_node(workflow, node)?;
@@ -1528,7 +1456,7 @@ async fn run_get_workflow(args: GetWorkflowArgs, ctx: CallContext) -> Result<Map
         let mut view = head.clone();
         set(&mut view, "node", node);
         set(&mut view, "connections", &edges);
-        spread(&mut view, object_of(&problems_view(&own)));
+        view.extend(object_of(&problems_view(&own)));
         view
     };
     let (value, cut) = fit_long_strings(json::to_value(node), "node", WORKFLOW_RESULT_BUDGET, |v| {
@@ -1555,7 +1483,6 @@ fn get_workflow() -> AnyOrquesterTool {
         toolset: ToolsetId::Reads,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: GetWorkflowArgs, ctx: ScopeContext| {
         if ctx.caller.is_external() { Ok(ScopeClaim::default()) } else { workflow_home(&ctx, &args.workflow_id).await }
@@ -1581,7 +1508,7 @@ fn write_result(api: &dyn DaemonApi, body: &Value, verb: &str) -> Result<Map<Str
     set(&mut extra, "revision", workflow.revision);
     set(&mut extra, "enabled", workflow.enabled);
     set(&mut extra, "project", workflow_project_label(&workflow.project, &api.workspaces_dir()));
-    spread(&mut extra, object_of(&problems));
+    extra.extend(object_of(&problems));
     if !next.is_empty() {
         set(&mut extra, "next", next.join(" "));
     }
@@ -1592,8 +1519,8 @@ fn write_result(api: &dyn DaemonApi, body: &Value, verb: &str) -> Result<Map<Str
 fn dry_run_result(problems: &[WorkflowProblem], union: &WorkflowUnion, extra: Map<String, Value>) -> Map<String, Value> {
     let view = problems_view(problems);
     let mut result = object(json!({ "dryRun": true, "saved": false, "valid": view.error_count == 0 }));
-    spread(&mut result, extra);
-    spread(&mut result, object_of(&view));
+    result.extend(extra);
+    result.extend(object_of(&view));
     set(&mut result, "projects", union_label(union));
     result
 }
@@ -1632,7 +1559,7 @@ async fn create_card(args: CreateArgs, ctx: ScopeContext) -> Result<ApprovalPrev
     sections.push(workflow_fields(&draft, &dir, None));
     let children_join_grant = union_grantable(api, &union, &ctx.caller).await;
     sections.extend(union_sections(api, &union, &ctx.caller, UnionSectionsOptions { children_join_grant }).await);
-    sections.extend(definition_sections(&draft, &prompts, &dir, None));
+    sections.extend(definition_sections(&draft, &prompts, &profile_names(api).await, &dir, None));
     sections.extend(problem_sections(&problems));
     let enabling = if draft.enabled { " and enable it" } else { "" };
     let mut preview = ApprovalPreview {
@@ -1654,7 +1581,7 @@ async fn run_create(args: CreateArgs, ctx: CallContext) -> Result<Map<String, Va
         let union = workflow_union(api, [&draft]).await?;
         return Ok(dry_run_result(&validate_definition(api, &draft).await?, &union, Map::new()));
     }
-    // What the user approved is what is saved: the prompts the card showed are unchanged (§7.2).
+    // What the user approved is what is saved: the prompts the card showed are unchanged.
     if let Some(approval) = &ctx.approval {
         let options = VerifyPinsOptions { creating: true, via: Some(approval.outcome), ..Default::default() };
         verify_pins(api, approval.pins.as_ref(), options).await?;
@@ -1698,7 +1625,6 @@ fn create_workflow() -> AnyOrquesterTool {
         toolset: ToolsetId::WorkflowAuthoring,
         tier: PerCall::by(|args: &CreateArgs, _| tier_of_write(args.dry_run)),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, create_scope, run_create)
@@ -1759,11 +1685,11 @@ async fn update_card(args: UpdateArgs, ctx: ScopeContext) -> Result<ApprovalPrev
     }
     sections.extend(diff.sections);
     sections.extend(callers.sections);
-    sections.push(json_code("Ops", json::stringify_pretty(&args.ops, 2)));
+    sections.push(code("Ops", "json", json::stringify_pretty(&args.ops, 2)));
     sections.push(workflow_fields(&after, &dir, Some("The workflow after the change")));
     let children_join_grant = !secret_use && union_grantable(api, &union, &ctx.caller).await;
     sections.extend(union_sections(api, &union, &ctx.caller, UnionSectionsOptions { children_join_grant }).await);
-    sections.extend(definition_sections(&after, &prompts, &dir, only));
+    sections.extend(definition_sections(&after, &prompts, &profile_names(api).await, &dir, only));
     sections.extend(problem_sections(&problems));
     let verb = if enables {
         "enable"
@@ -1783,18 +1709,13 @@ async fn update_card(args: UpdateArgs, ctx: ScopeContext) -> Result<ApprovalPrev
         workflow_id: Some(current.id),
         ..Default::default()
     };
-    // A grant covers the edit only if it covers every sub-workflow it wires in (§7.6), and every workflow that runs this one.
+    // A grant covers the edit only if it covers every sub-workflow it wires in, and every workflow that runs this one.
     union_grant_fields(&union).apply_to(&mut preview);
     callers.grant.apply_to(&mut preview);
     if secret_use {
         preview.ungrantable = Some(true);
     }
     Ok(preview)
-}
-
-/// A JSON text of a card.
-fn json_code(title: &str, text: String) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Code { title: title.to_owned(), language: Some("json".to_owned()), text, partial: None, sha256: None }
 }
 
 async fn run_update(args: UpdateArgs, ctx: CallContext) -> Result<Map<String, Value>> {
@@ -1824,14 +1745,14 @@ async fn run_update(args: UpdateArgs, ctx: CallContext) -> Result<Map<String, Va
     let res = api.request(DaemonMethod::Post, &workflow_routes::patch(&args.workflow_id), with_body(body)).await?;
     if res.status >= 400 {
         let error = workflow_error(&res);
-        // Edited between the card and this write: the user approved another revision (§7.2).
+        // Edited between the card and this write: the user approved another revision.
         if via.is_some() && error.code == "REVISION_CONFLICT" {
             return Err(stale_preview(&format!("The workflow changed {}; nothing was saved.", passed_phrase(via))));
         }
         if via.is_some() && error.code == "CALLERS_CHANGED" {
             return Err(callers_stale(via));
         }
-        return Err(indexed_patch_error(api, &args.workflow_id, args.revision, &ops, error).await?.into());
+        return Err(indexed_patch_error(&ops, error)?.into());
     }
     write_result(api, &res.body, "updated")
 }
@@ -1852,7 +1773,6 @@ fn update_workflow() -> AnyOrquesterTool {
         toolset: ToolsetId::WorkflowAuthoring,
         tier: PerCall::by(|args: &UpdateArgs, _| tier_of_write(args.dry_run)),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, update_scope, run_update)
@@ -1934,14 +1854,11 @@ async fn delete_card(args: WorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     let callers = caller_parts(caller_list.as_deref(), CallerVerb::Delete);
     let cancels = if runs.active > 0 { format!(", cancels its {} active run(s)", runs.active) } else { String::new() };
     let mut sections = vec![
-        ApprovalPreviewSection::Warning {
-            level: ApprovalPreviewWarningLevel::Danger,
-            text: format!(
-                "Deletes the workflow for good{cancels} and removes its {} recorded run(s) and {} own secret(s). This cannot be undone.",
-                runs.total,
-                own.len()
-            ),
-        },
+        danger(format!(
+            "Deletes the workflow for good{cancels} and removes its {} recorded run(s) and {} own secret(s). This cannot be undone.",
+            runs.total,
+            own.len()
+        )),
         workflow_fields(&workflow, &api.workspaces_dir(), None),
         fields(
             "Removed with it",
@@ -1999,7 +1916,6 @@ fn delete_workflow() -> AnyOrquesterTool {
         toolset: ToolsetId::WorkflowAuthoring,
         tier: Tier::Admin.into(),
         annotations: DESTRUCTIVE,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, async |args: WorkflowArgs, ctx: ScopeContext| stored_scope(&ctx, &args.workflow_id).await, run_delete)
@@ -2044,7 +1960,7 @@ async fn run_preview_expression(args: PreviewExpressionArgs, ctx: CallContext) -
     let preview: Value = expect_workflow_ok(res)?;
     let result_view = |(i, result): (usize, &Value)| {
         let mut view = object(json!({ "template": clip_text(templates.get(i).map_or("", String::as_str), 300) }));
-        spread(&mut view, object(result.clone()));
+        view.extend(object(result.clone()));
         Value::Object(view)
     };
     let results: Value = list(&preview, "results").iter().enumerate().map(result_view).collect();
@@ -2146,7 +2062,6 @@ fn preview_expression() -> AnyOrquesterTool {
         toolset: ToolsetId::WorkflowAuthoring,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: PreviewExpressionArgs, ctx: ScopeContext| {
         if ctx.caller.is_external() { Ok(ScopeClaim::default()) } else { workflow_home(&ctx, &args.workflow_id).await }
@@ -2226,10 +2141,6 @@ struct RunWorkflowArgs {
     force: bool,
 }
 
-fn flagged_row(label: &str, value: &str) -> ApprovalPreviewFieldRow {
-    ApprovalPreviewFieldRow { state: Some(ApprovalPreviewFieldState::Flagged), ..row(label, value) }
-}
-
 async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPreview> {
     let api = &*ctx.api;
     let read = read_workflow(api, &args.workflow_id).await?;
@@ -2260,7 +2171,7 @@ async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     // With declared inputs, the input as the run stores it (defaults applied).
     let title = if checked.is_some() { "Input ({{ trigger.input }}, defaults applied)" } else { "Input ({{ trigger.input }})" };
     let run_input = checked.map_or(args.input, |checked| checked.value);
-    let input_section = json_code(title, run_input.map_or_else(|| "null".to_owned(), |input| json::stringify_pretty(&input, 2)));
+    let input_section = code(title, "json", run_input.map_or_else(|| "null".to_owned(), |input| json::stringify_pretty(&input, 2)));
     let problem_parts = problem_sections(&read.problems);
     // (Callers are not checked here: running a workflow another workflow calls does not change what that one runs; only an update or a
     // delete does.)
@@ -2283,9 +2194,9 @@ async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     let children_join_grant = union_grantable(api, &union, &ctx.caller).await;
     let mut full = vec![run_fields.clone(), input_section.clone()];
     full.extend(union_sections(api, &union, &ctx.caller, UnionSectionsOptions { children_join_grant }).await);
-    full.extend(definition_sections(&workflow, &prompts, &dir, None));
+    full.extend(definition_sections(&workflow, &prompts, &profile_names(api).await, &dir, None));
     full.extend(problem_parts.clone());
-    // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls (§7.6).
+    // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls.
     if fits(&full) {
         preview.sections = full;
         union_grant_fields(&union).apply_to(&mut preview);
@@ -2303,10 +2214,7 @@ async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     let outline: Vec<String> =
         blocks.map(|node| format!("{} · {}{}", node.node_type(), node.name, if node.disabled == Some(true) { " (disabled)" } else { "" })).collect();
     let mut compact = vec![
-        ApprovalPreviewSection::Warning {
-            level: ApprovalPreviewWarningLevel::Danger,
-            text: "This workflow is too large to show here — open it in Workflows to review every block before approving.".to_owned(),
-        },
+        danger("This workflow is too large to show here — open it in Workflows to review every block before approving."),
         run_fields,
         input_section,
     ];
@@ -2446,7 +2354,6 @@ fn run_workflow() -> AnyOrquesterTool {
         toolset: ToolsetId::WorkflowAuthoring,
         tier: Tier::Admin.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, async |args: RunWorkflowArgs, ctx: ScopeContext| stored_scope(&ctx, &args.workflow_id).await, run_run_workflow)
@@ -2457,35 +2364,43 @@ fn run_workflow() -> AnyOrquesterTool {
     )
 }
 
-/// A block's stdout/stderr window: the route answers plain text, `offset`/`max_bytes` in bytes of the log file.
+/// A block's stdout/stderr window; `offset`/`max_bytes` are in bytes of the log file.
 async fn log_window(api: &dyn DaemonApi, run: &Value, block: &Value, stream: &str, offset: Option<i64>, room: i64) -> Result<Map<String, Value>> {
     let size = json::get_int(block, &["logs", if stream == "stdout" { "stdoutBytes" } else { "stderrBytes" }]).unwrap_or(0);
-    // Default: the tail, where a failure is.
-    let start = offset.unwrap_or_else(|| (size - room).max(0));
-    let query = with_query([("stream", stream), ("offset", &start.to_string()), ("maxBytes", &room.to_string())]);
-    let res = api.request(DaemonMethod::Get, &workflow_routes::node_log(text(run, "id"), text(block, "nodeId")), query).await?;
-    if res.status >= 400 {
-        return Err(workflow_error(&res).into());
+    let mut span = room;
+    loop {
+        // Default: the tail, where a failure is.
+        let start = offset.unwrap_or_else(|| (size - span).max(0));
+        let query = with_query([("stream", stream), ("offset", &start.to_string()), ("maxBytes", &span.to_string()), ("format", "json")]);
+        let res = api.request(DaemonMethod::Get, &workflow_routes::node_log(text(run, "id"), text(block, "nodeId")), query).await?;
+        let LogWindow { text: served, next_offset } = expect_workflow_ok(res)?;
+        let fitted = fit_json_bytes(&served, room);
+        let mut next = next_offset;
+        if fitted.truncated {
+            let (bytes, kept) = (served.len() as i64, fitted.text.len() as i64);
+            // Where a text with «secret:NAME» for a value, or that is not the log's bytes as they are, was cut is no offset of the log.
+            if (served.contains("«secret:") || start + bytes != next_offset) && span > 1 {
+                // Read a window that fits whole.
+                span = (span * kept * 9 / (bytes * 10)).max(1);
+                continue;
+            }
+            next = start + kept;
+        }
+        let mut window = object(json!({ "log": stream, "text": fitted.text, "offset": start, "logBytes": size }));
+        if next < size {
+            set(&mut window, "nextOffset", next);
+            set(&mut window, "note", "The log continues: call again with outputOffset = nextOffset.");
+        }
+        return Ok(window);
     }
-    // The in-process client parses a body that happens to be JSON (a log of one number): put it back as text.
-    let (exact_text, raw) = match res.body {
-        Value::String(text) => (true, text),
-        Value::Null => (true, String::new()),
-        body => (false, json::stringify(&body)),
-    };
-    let fitted = fit_json_bytes(&raw, room).text;
-    // Secret values are replaced by «secret:NAME» (by the daemon, as stored): offsets then drift from the text's length.
-    let exact = exact_text && !fitted.contains("«secret:");
-    let next = start + if exact { fitted.len() as i64 } else { room };
-    let mut window = object(json!({ "log": stream, "text": fitted, "offset": start, "logBytes": size }));
-    if next < size {
-        set(&mut window, "nextOffset", next);
-        set(&mut window, "note", "The log continues: call again with outputOffset = nextOffset.");
-    }
-    if !exact {
-        set(&mut window, "offsetsApproximate", true);
-    }
-    Ok(window)
+}
+
+/// What the log route answers with `format=json`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LogWindow {
+    text: String,
+    next_offset: i64,
 }
 
 #[derive(Deserialize)]
@@ -2534,10 +2449,10 @@ async fn list_runs(api: &dyn DaemonApi, args: RunsArgs) -> Result<Map<String, Va
         None => with_query([("limit", &limit)]),
     };
     let body = read(api, &workflow_routes::runs(&workflow_id), query).await?;
-    let rows = list(&body, "runs").iter().map(run_summary_view).collect();
-    let mut result = object(json!({ "runs": [], "before": body.get("before") }));
-    fit_rows(&mut result, "runs", rows, Some("Runs past the size cap were left out: ask again with a smaller limit."));
-    Ok(result)
+    let rows: Vec<_> = list(&body, "runs").iter().map(run_summary_view).collect();
+    let result = object(json!({ "runs": [], "before": body.get("before") }));
+    let note = "Runs past the size cap were left out: ask again with a smaller limit.";
+    Ok(fit_rows(result, "runs", &rows, Some(note), WORKFLOW_RESULT_BUDGET))
 }
 
 async fn run_get_runs(args: RunsArgs, ctx: CallContext) -> Result<Map<String, Value>> {
@@ -2578,7 +2493,7 @@ async fn run_get_runs(args: RunsArgs, ctx: CallContext) -> Result<Map<String, Va
     set(&mut result, "block", block_view(block));
     let room = OUTPUT_WINDOW_BYTES.min(WORKFLOW_RESULT_BUDGET - result_bytes(&result) - 200).max(1_000);
     if let Some(log) = &args.log {
-        spread(&mut result, log_window(api, &run, block, log, args.output_offset, room).await?);
+        result.extend(log_window(api, &run, block, log, args.output_offset, room).await?);
         return Ok(result);
     }
     let path = workflow_routes::node_output(text(&run, "id"), text(block, "nodeId"));
@@ -2626,12 +2541,11 @@ fn get_workflow_runs() -> AnyOrquesterTool {
         toolset: ToolsetId::Reads,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(OrquesterTool::new(spec, runs_scope, run_get_runs))
 }
 
-// Gates (spec 2026-11-10 §6.3, §8)
+// Gates
 
 /// The route's refusal for a gate the calling chat is not assigned to, word for word.
 fn not_this_chats_gate() -> rt::Error {
@@ -2750,10 +2664,9 @@ fn decide_gate() -> AnyOrquesterTool {
         // Act, and the claim names no project: the assigned decider is the daemon's record of the gate's own run (the reviewer's chat, or
         // `startedBy`), never an argument, so the gate opens no Admin or boundary card for it, a workflow-owned reviewer and a launcher in
         // another project included; every other chat is refused by the route (403 GATE_NOT_DECIDER), without a card. `writes` keeps the
-        // existing refusal while the caller plans (spec 2026-11-10 §6.3).
+        // existing refusal while the caller plans.
         tier: Tier::Act.into(),
         annotations: MUTATING_IDEMPOTENT,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_: DecideArgs, ctx: ScopeContext| {
         if ctx.caller.is_external() {
@@ -2817,8 +2730,9 @@ async fn run_list_gates(args: ListGatesArgs, ctx: CallContext) -> Result<Map<Str
         }
         row
     };
-    let mut result = Map::new();
-    if fit_rows(&mut result, "gates", gates.iter().map(gate_row).collect(), None) {
+    let rows: Vec<_> = gates.iter().map(gate_row).collect();
+    let mut result = fit_rows(Map::new(), "gates", &rows, None, WORKFLOW_RESULT_BUDGET);
+    if result.contains_key("truncated") {
         set(&mut result, "note", "Gates past the result size cap were left out: pass project to list fewer.");
     }
     let next = if gates.is_empty() { "No gate is waiting." } else { "decide_workflow_gate {runId, gateId, choice, comment} decides one." };
@@ -2836,7 +2750,6 @@ fn list_gates() -> AnyOrquesterTool {
         toolset: ToolsetId::Reads,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ListGatesArgs, ctx: ScopeContext| {
         if ctx.caller.is_external() {
@@ -2879,7 +2792,6 @@ fn cancel_run() -> AnyOrquesterTool {
         toolset: ToolsetId::WorkflowAuthoring,
         tier: Tier::Act.into(),
         annotations: MUTATING_IDEMPOTENT,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: RunArgs, ctx: ScopeContext| {
         if ctx.caller.is_external() { Ok(ScopeClaim::default()) } else { run_home(&ctx, &args.run_id, true).await }
@@ -2914,7 +2826,6 @@ fn list_secrets() -> AnyOrquesterTool {
         toolset: ToolsetId::WorkflowAuthoring,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ListSecretsArgs, ctx: ScopeContext| {
         if ctx.caller.is_external() {
@@ -3013,7 +2924,7 @@ async fn run_set_secret(args: SetSecretArgs, ctx: CallContext) -> Result<Map<Str
         expect_workflow_ok::<Value>(api.request(DaemonMethod::Delete, &path, scoped).await?)?;
         return Ok(answer("deleted"));
     }
-    // A chat caller's value comes only from the card (D-11); an external caller's from its arguments.
+    // A chat caller's value comes only from the card; an external caller's from its arguments.
     let external = ctx.caller.is_external();
     let typed = ctx.approval.as_ref().and_then(|approval| approval.secrets.as_ref()?.get(SECRET_FIELD));
     let Some(value) = (if external { args.value.as_ref() } else { typed }).filter(|value| !value.is_empty()) else {
@@ -3054,7 +2965,6 @@ fn set_secret() -> AnyOrquesterTool {
         toolset: ToolsetId::WorkflowAuthoring,
         tier: Tier::Admin.into(),
         annotations: DESTRUCTIVE,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, set_secret_scope, run_set_secret)
@@ -3086,7 +2996,7 @@ thread_local! {
     ]);
 }
 
-/// This family in the catalog (`catalog/mod.rs`), in spec §4 order: every call returns the same tools.
+/// This family in the catalog (`catalog/mod.rs`), in catalog order: every call returns the same tools.
 pub fn workflows_family() -> Rc<[AnyOrquesterTool]> {
     FAMILY.with(Rc::clone)
 }

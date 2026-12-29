@@ -1,4 +1,5 @@
 import type { ConnectionFailure } from "./failure";
+import { listenerSet } from "../listeners";
 
 /**
  * What the client has learned about its connection to the active daemon: the
@@ -21,9 +22,7 @@ export interface LoggedFailure extends ConnectionFailure {
 export interface WsHealth {
   /** Closes since the socket last opened, counted only while HTTP is connected. */
   failures: number;
-  lastOpenAt: number | null;
   lastCloseCode: number | null;
-  lastFailureAt: number | null;
 }
 
 export interface ConnectionLogState {
@@ -57,17 +56,14 @@ const EMPTY: ConnectionLogState = {
 };
 
 let state: ConnectionLogState = EMPTY;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 function update(next: ConnectionLogState): void {
   state = next;
-  for (const listener of [...listeners]) listener();
+  listeners.emit();
 }
 
-export function subscribeConnectionLog(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+export const subscribeConnectionLog = listeners.subscribe;
 
 export function getConnectionLog(): ConnectionLogState {
   return state;
@@ -119,17 +115,17 @@ export function noteDaemonStopping(at = Date.now()): void {
 }
 
 const wsHealth = (url: string): WsHealth =>
-  state.ws[url] ?? { failures: 0, lastOpenAt: null, lastCloseCode: null, lastFailureAt: null };
+  state.ws[url] ?? { failures: 0, lastCloseCode: null };
 
-export function noteWsOpened(url: string, at = Date.now()): void {
-  update({ ...state, ws: { ...state.ws, [url]: { ...wsHealth(url), failures: 0, lastOpenAt: at } } });
+export function noteWsOpened(url: string): void {
+  update({ ...state, ws: { ...state.ws, [url]: { ...wsHealth(url), failures: 0 } } });
 }
 
-export function noteWsClosed(url: string, code: number | null, at = Date.now()): void {
+export function noteWsClosed(url: string, code: number | null): void {
   const health = wsHealth(url);
   update({
     ...state,
-    ws: { ...state.ws, [url]: { ...health, failures: health.failures + 1, lastCloseCode: code, lastFailureAt: at } }
+    ws: { ...state.ws, [url]: { ...health, failures: health.failures + 1, lastCloseCode: code } }
   });
 }
 

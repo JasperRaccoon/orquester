@@ -1,67 +1,23 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, Loader2, Square } from "lucide-react";
 import { useStore } from "zustand";
-import { encode } from "uqr";
 import type { MachineProblem, TailnetHttpsStatus, TailnetPreviewShare } from "@orquester/api";
+import { errorText } from "../../lib/error-text";
 import { copyText } from "../../lib/clipboard";
+import { isComposingKey } from "../../lib/ime";
 import { loadTailnet, setTailnetHttps, setTailnetPreviews, tailnetStore } from "../../lib/tailnet/store";
 import { confirmUsersOfError, problemOfError } from "../../lib/tailnet/validate";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, Input } from "../ui";
-import { Badge, Notice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
+import { Badge, Notice, ProblemNotice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
+import { QrCode } from "./QrCode";
 
 /**
- * Settings → Server's tailnet part (tailnet machines spec 2026-11-22 §4.7): the daemon's
- * `https://<host>.ts.net:<port>` address with a copy button and a QR code, turning it on and off,
- * the one-time operator grant, problems with their fixes, and the dev-server previews shared on
- * the tailnet. Both transports: these are the owner's settings, not local-socket-only ones.
+ * Settings → Server's tailnet part: the daemon's `https://<host>.ts.net:<port>` address with a
+ * copy button and a QR code, turning it on and off, the one-time operator grant, problems with
+ * their fixes, and the dev-server previews shared on the tailnet. Both transports: these are the
+ * owner's settings, not local-socket-only ones.
  */
-
-/** `text` with its `backticked` parts as code (fixes name commands that way). */
-const withCode = (text: string): React.ReactNode =>
-  text.split(/(`[^`]+`)/).map((part, index) =>
-    part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-      <code key={index} className="rounded bg-neutral-800 px-1 py-px font-mono text-micro text-neutral-200">
-        {part.slice(1, -1)}
-      </code>
-    ) : (
-      <React.Fragment key={index}>{part}</React.Fragment>
-    )
-  );
-
-const ProblemNotice: React.FC<{ problem: MachineProblem; tone?: "warn" | "danger"; action?: React.ReactNode }> = ({ problem, tone = "warn", action }) => (
-  <Notice tone={tone} title={withCode(problem.message)} action={action}>
-    {problem.fix && <p>{withCode(problem.fix)}</p>}
-  </Notice>
-);
-
-/** A QR code of `value` as SVG modules (dark on a white quiet zone, so phones read it on any theme). */
-const QrCode: React.FC<{ value: string; size?: number }> = ({ value, size = 136 }) => {
-  const { path, modules } = useMemo(() => {
-    const qr = encode(value, { ecc: "M", border: 2 });
-    let d = "";
-    qr.data.forEach((row, y) =>
-      row.forEach((dark, x) => {
-        if (dark) d += `M${x} ${y}h1v1h-1z`;
-      })
-    );
-    return { path: d, modules: qr.size };
-  }, [value]);
-  return (
-    <svg
-      role="img"
-      aria-label={`QR code for ${value}`}
-      width={size}
-      height={size}
-      viewBox={`0 0 ${modules} ${modules}`}
-      shapeRendering="crispEdges"
-      className="shrink-0 rounded-md"
-    >
-      <rect width={modules} height={modules} fill="#fff" />
-      <path d={path} fill="#000" />
-    </svg>
-  );
-};
 
 const CopyButton: React.FC<{ text: string; label: string }> = ({ text, label }) => {
   const [copied, setCopied] = useState(false);
@@ -115,7 +71,7 @@ export const TailnetSettings: React.FC = () => {
     const controller = new AbortController();
     setLoadError(null);
     loadTailnet(api, controller.signal).catch((error: unknown) => {
-      if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "Could not read Tailscale on the server.");
+      if (!controller.signal.aborted) setLoadError(errorText(error, "Could not read Tailscale on the server."));
     });
     return () => controller.abort();
   }, [api]);
@@ -131,7 +87,7 @@ export const TailnetSettings: React.FC = () => {
     } catch (error) {
       const problem = problemOfError(error);
       if (problem) setActionProblem(problem);
-      else setActionError((error as { serverMessage?: string | null }).serverMessage ?? (error instanceof Error ? error.message : "The request failed."));
+      else setActionError(errorText(error));
     } finally {
       setBusy(null);
     }
@@ -208,7 +164,7 @@ export const TailnetSettings: React.FC = () => {
 
             {serving && https.url && (
               <div className="flex flex-wrap items-center gap-4 px-4 py-3.5">
-                <QrCode value={https.url} />
+                <QrCode value={https.url} label={`QR code for ${https.url}`} />
                 <div className="min-w-0 flex-1 space-y-2">
                   <p className="select-text break-all font-mono text-ui text-neutral-100">{https.url}</p>
                   <p className="text-pretty text-xs leading-relaxed text-neutral-400">
@@ -269,7 +225,7 @@ export const TailnetSettings: React.FC = () => {
 
       <SettingsSection
         title="Shared previews"
-        description="Dev servers open to your tailnet. A share stops with the chat that made it, or when its port closes."
+        description="Dev servers open to your tailnet. A share stops with the last chat sharing it, or when its port closes."
       >
         {previews.map((entry) => (
           <SettingRow
@@ -297,7 +253,7 @@ export const TailnetSettings: React.FC = () => {
             value={sharePort}
             onChange={(event) => setSharePort(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && portValid && busy === null) void share();
+              if (event.key === "Enter" && !isComposingKey(event) && portValid && busy === null) void share();
             }}
           />
           <Button size="sm" variant="outline" disabled={!portValid || busy !== null || !https?.available} onClick={() => void share()}>

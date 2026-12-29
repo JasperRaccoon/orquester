@@ -1,5 +1,5 @@
 /**
- * Desktops — the agent ↔ user handoff, pure (spec 2026-11-10 §3): reading the daemon's control
+ * Desktops — the agent ↔ user handoff, pure: reading the daemon's control
  * state and action entries (never trusted as sent), the toolbar pill, the implicit takeover, the
  * size-lock notice, the per-desktop ring of recent actions with its unseen count, and the action
  * log's rows.
@@ -19,10 +19,7 @@ import {
 } from "@orquester/api";
 
 import type { DesktopInputSink } from "../../components/desktop/stream/types";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isRecord } from "../json-record";
 
 /** A short one-line text, or undefined (empty, or not a string). Longer ones are cut. */
 function oneLine(value: unknown, max: number): string | undefined {
@@ -123,7 +120,7 @@ export interface DesktopControlPill {
   action: { label: string; controller: DesktopController; ariaLabel: string };
 }
 
-/** The toolbar pill (R2.4): who controls the desktop and the handoff button, or null when nobody does. */
+/** The toolbar pill: who controls the desktop and the handoff button, or null when nobody does. */
 export function desktopControlPill(control: DesktopControl | null | undefined): DesktopControlPill | null {
   if (!control) return null;
   const name = actorName(control.actor);
@@ -145,18 +142,18 @@ export function desktopControlPill(control: DesktopControl | null | undefined): 
   };
 }
 
-/** The toast after an implicit takeover (R2.4). */
+/** The toast after an implicit takeover. */
 export function takeoverToastText(actor: DesktopActor | undefined): string {
   return `You took control from ${actorName(actor)}`;
 }
 
-/** R2.3: the View area's notice while an agent controls the desktop, or null. */
+/** The View area's notice while an agent controls the desktop, or null. */
 export function sizeLockNotice(control: DesktopControl | null | undefined): string | null {
   return control?.controller === "agent" ? `Size locked while ${actorName(control.actor)} works` : null;
 }
 
 /**
- * Whether the user's input now takes control (R2.2): only while an agent controls the desktop, and
+ * Whether the user's input now takes control: only while an agent controls the desktop, and
  * once per agent stint — `tookFrom` is the `since` of the control this viewer already took over
  * (the PUT is in flight, or its `desktop.updated` has not arrived yet).
  */
@@ -165,7 +162,7 @@ export function inputTakesOver(control: DesktopControl | null | undefined, tookF
 }
 
 /**
- * One view's implicit takeover (R2.2): call the returned function on every input that reaches the
+ * One view's implicit takeover: call the returned function on every input that reaches the
  * desktop. It asks `take` once per agent stint; `take` settles `true` once the daemon gave the user
  * control, `false` when the call failed or did not run (another one was in flight), and then the
  * next input asks again.
@@ -199,7 +196,7 @@ export interface DesktopViewInput {
 }
 
 /**
- * Whether a DOM input reaches the desktop, and so takes control from an agent (R2.2). A hardware
+ * Whether a DOM input reaches the desktop, and so takes control from an agent. A hardware
  * key does, unless it repeats or goes to a local control. A mouse or pen press, and a wheel, do over
  * the display only. A touch never does here: the gesture layer may keep it local (a pinch, a pan while zoomed),
  * so a touch takes over through {@link takeoverSink} once a gesture sends something.
@@ -263,14 +260,6 @@ export function appendDesktopAction(ring: DesktopActionRing, entry: DesktopActio
   return { ...ring, entries, liveIds, unseen: viewing ? 0 : Math.min(DESKTOP_ACTION_LOG_LIMIT, ring.unseen + 1) };
 }
 
-/** The daemon's log merged in (history: it never counts as unseen). */
-export function mergeDesktopActionLog(ring: DesktopActionRing, loaded: readonly DesktopActionEntry[]): DesktopActionRing {
-  const ids = new Set(ring.entries.map((entry) => entry.id));
-  const fresh = loaded.filter((entry) => !ids.has(entry.id));
-  const entries = fresh.length === 0 ? ring.entries : [...ring.entries, ...fresh].sort(byTime).slice(-DESKTOP_ACTION_LOG_LIMIT);
-  return { ...ring, entries, loaded: true };
-}
-
 /**
  * The daemon's log in place of the ring's history: entries the ring held when the request went out
  * (`asked`) are the daemon's to keep or drop (a restarted daemon has none), and only what arrived
@@ -320,7 +309,8 @@ export interface DesktopActionLogRow {
   screenshotId: string | null;
 }
 
-function clock(at: number): string {
+/** "14:02:31", local time: an action log row's. */
+export function clock(at: number): string {
   const date = new Date(at);
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;

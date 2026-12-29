@@ -1,5 +1,5 @@
 /**
- * The temporary-box backend (Ephemeral AI VMs spec §13): the ownership rule on every operation,
+ * The temporary-box backend: the ownership rule on every operation,
  * create and destroy over the box service seam, the readiness wait, foreground exec with capped
  * tails, background jobs, streamed file and directory transfers with host-side containment, port
  * forwards closed with their box, and the chat-close cleanup — over `localBoxConnection()` and an
@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
@@ -23,7 +23,7 @@ import type { StoredBox } from "@orquester/config";
 
 import type { BoxProcess, BoxRegistry } from "../contracts.ts";
 import { boxDiskConnection, fakeBoxRegistry, type BoxDiskConnection } from "../remote/fs/test-box.ts";
-import { localBoxConnection, type LocalBoxConnection } from "../testing.ts";
+import { localBoxConnection, type LocalBoxConnection, ScriptedProcess } from "../testing.ts";
 import { ProjectBoxForwards } from "./project-forwards.ts";
 import { boxSummary, FakeForwardingHub, FakeTemporaryBoxes, ManualClock } from "./testing.ts";
 import { boxPathFor, EXEC_STDOUT_TAIL_BYTES, KILL_GRACE_MS, shellArgv, TemporaryBoxTools } from "./tools.ts";
@@ -303,7 +303,6 @@ test("foreground exec: exit code, both streams, cwd in the box", async () => {
   const result = await tools.exec("box-a", { command: "pwd; echo out; echo err >&2; exit 3", shell: "sh", cwd: "work", timeoutSeconds: 30, background: false }, { principal: agent() });
   assert.ok(result.ok, result.ok ? "" : result.message);
   assert.ok(!result.value.background);
-  if (result.value.background) return;
   assert.equal(result.value.exitCode, 3);
   assert.equal(result.value.stdout.text, `${join(BOX, "work")}\nout\n`);
   assert.equal(result.value.stderr.text, "err\n");
@@ -315,7 +314,6 @@ test("foreground exec: the returned output is capped on a UTF-8 boundary with th
   const { tools } = world();
   const result = await tools.exec("box-a", { command: 'awk \'BEGIN { for (i=0; i<50000; i++) printf "é"; printf "END" }\'', shell: "sh", timeoutSeconds: 30, background: false }, { principal: agent() });
   assert.ok(result.ok && !result.value.background);
-  if (result.value.background) return;
   assert.equal(result.value.stdout.bytes, 100_003);
   assert.equal(result.value.stdout.truncated, true);
   // The 24 KiB cut falls inside a two-byte é, so its continuation byte is discarded.
@@ -335,7 +333,6 @@ test("foreground exec: the timeout stops the command (SIGTERM, then SIGKILL afte
   clock.fire(KILL_GRACE_MS);
   const result = await running;
   assert.ok(result.ok && !result.value.background);
-  if (result.value.background) return;
   assert.equal(result.value.timedOut, true);
   assert.equal(result.value.signal, "SIGKILL");
 });
@@ -363,7 +360,6 @@ test("background jobs: a job id at once, output and exit read later (event-drive
   const { tools, connection } = world();
   const started = await tools.exec("box-a", { command: "echo one; echo two >&2; exit 4", shell: "sh", timeoutSeconds: 600, background: true }, { principal: agent() });
   assert.ok(started.ok && started.value.background);
-  if (!started.value.background) return;
   const jobId = started.value.jobId;
   assert.match(jobId, /^job-/);
   const finished = await tools.jobOutput("box-a", jobId, 600_000, { principal: agent() });
@@ -384,7 +380,6 @@ test("background jobs: a job is forgotten when its box is destroyed", async () =
   const { tools, boxes } = world();
   const started = await tools.exec("box-a", { command: "exec sleep 600", shell: "sh", timeoutSeconds: 600, background: true }, { principal: agent() });
   assert.ok(started.ok && started.value.background);
-  if (!started.value.background) return;
   const waiting = tools.jobOutput("box-a", started.value.jobId, 600_000, { principal: agent() });
   await tools.destroy(agent(), "box-a");
   const result = await waiting;
@@ -393,6 +388,52 @@ test("background jobs: a job is forgotten when its box is destroyed", async () =
   assert.equal(result.value.lost, "The box was destroyed.");
   assert.equal(boxes.get("box-a")!.state, "destroyed");
   // The local double runs real processes: the one left behind is killed at the end (`started`).
+});
+
+test("background jobs: turning the box tools off answers a call that waits for one", async () => {
+  const { tools, boxes, connection } = world({ connect: false });
+  const disconnect = tools.connect({ boxes, hub: { get: () => connection } });
+  const started = await tools.exec("box-a", { command: "exec sleep 600", shell: "sh", timeoutSeconds: 600, background: true }, { principal: agent() });
+  assert.ok(started.ok && started.value.background);
+  const waiting = tools.jobOutput("box-a", started.value.jobId, 600_000, { principal: agent() });
+  disconnect();
+  const result = await waiting;
+  assert.ok(result.ok);
+  assert.equal(result.value.running, false);
+  assert.match(result.value.lost ?? "", /^The daemon stopped following the job/);
+});
+
+test("background jobs: starts made at once share the box's limit", async () => {
+  const { tools } = world();
+  const starts = Array.from({ length: 17 }, () => tools.exec("box-a", { command: "exec sleep 600", shell: "sh", timeoutSeconds: 600, background: true }, { principal: agent() }));
+  const refusals = (await Promise.all(starts)).flatMap((start) => (start.ok ? [] : [start.code]));
+  assert.deepEqual(refusals, ["JOB_LIMIT"]);
+});
+
+test("background jobs: one that finished while the daemon was down shows its output at the first read", async () => {
+  const { tools, connection } = world();
+  const request = connection.request.bind(connection);
+  connection.request = (async (method: string, params: never) =>
+    method === "proc.list"
+      ? [{ procId: "job-old", pid: null, running: false, exitCode: 3, signal: null, outputBytes: 9, bufferStart: 0 }]
+      : await request(method as "proc.release", params)) as typeof connection.request;
+  let attached = 0;
+  connection.attach = (procId, fromOffset) => {
+    attached += 1;
+    const process = new ScriptedProcess(null, procId);
+    // The channel opens later: the replayed output, then the exit.
+    setImmediate(() => {
+      process.stdout.write("all done\n".slice(fromOffset));
+      setImmediate(() => process.emit("exit", 3, null));
+    });
+    return process;
+  };
+  const reads = await Promise.all([1, 2].map(() => tools.jobOutput("box-a", "job-old", 0, { principal: agent() })));
+  for (const read of reads) {
+    assert.ok(read.ok);
+    assert.deepEqual([read.value.running, read.value.exitCode, read.value.output.text], [false, 3, "all done\n"]);
+  }
+  assert.equal(attached, 1, "reads made at once follow it once");
 });
 
 // ---------------------------------------------------------------------------
@@ -417,6 +458,49 @@ test("upload: a file streamed to the box (mode kept, parents made), a directory 
   assert.ok(dir.value.bytes > 0);
   assert.equal(readFileSync(join(BOX, "copy", "a.txt"), "utf8"), "A");
   assert.equal(readFileSync(join(BOX, "copy", "deep", "b.txt"), "utf8"), "B");
+});
+
+test("upload: a cancelled upload of a host file is a refusal, and the box's write ends", async () => {
+  const { tools, connection } = world();
+  const local = join(PROJECT, "big.bin");
+  writeFileSync(local, Buffer.alloc(1024 * 1024, 7));
+  const controller = new AbortController();
+  const writeFile = connection.writeFile;
+  connection.writeFile = (path, data, options) => {
+    const written = writeFile(path, data, options);
+    controller.abort();
+    return written;
+  };
+  const refused = await tools.upload("box-a", { localPath: local, remotePath: "cancelled.bin" }, { principal: agent(), signal: controller.signal });
+  assert.ok(!refused.ok && refused.status === 499, refused.ok ? "uploaded" : refused.message);
+  assert.equal(existsSync(join(BOX, "cancelled.bin")), false);
+});
+
+test("upload: a host file the box refuses is closed again", async (t) => {
+  const { tools, connection } = world();
+  const local = join(PROJECT, "refused.bin");
+  writeFileSync(local, Buffer.alloc(1024 * 1024, 7));
+  const closed: Promise<unknown>[] = [];
+  const createReadStream = fs.createReadStream;
+  t.mock.method(fs, "createReadStream", (...args: Parameters<typeof createReadStream>) => {
+    const source = createReadStream(...args);
+    closed.push(once(source, "close"));
+    return source;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  connection.writeFile = async (_path, data) => {
+    await once(data as Readable, "readable");
+    (data as Readable).destroy();
+    throw new Error("permission denied");
+  };
+  const sent = await tools.upload("box-a", { localPath: local, remotePath: "refused.bin" }, { principal: agent() });
+  assert.ok(!sent.ok && sent.code === "BOX_TRANSFER_FAILED" && sent.message === "The upload failed: permission denied");
+  assert.equal(closed.length, 1);
+  await closed[0];
 });
 
 test("files move only between the box and the calling chat's own project (after realpath)", async () => {
@@ -533,6 +617,16 @@ test("box project: download writes a file and a directory into the project box, 
   assert.equal(existsSync(project), false, "nothing was written to the host stub");
 });
 
+/** A directory git reads as one of its own; with `linked`, its objects and refs are symlinks. */
+function gitDir(path: string, linked: boolean): void {
+  for (const name of linked ? ["o", "r"] : ["objects", "refs"]) mkdirSync(join(path, name), { recursive: true });
+  writeFileSync(join(path, "HEAD"), "ref: refs/heads/main\n");
+  if (linked) {
+    symlinkSync("o", join(path, "objects"));
+    symlinkSync("r", join(path, "refs"));
+  }
+}
+
 test("box project: transfers stay inside the project after realpath in its box, and never write git metadata there", async () => {
   const { tools, project, inBox, projectBox } = boxProjectWorld("boxed-git");
   const outside = projectBox.local(join(ROOT, "workspaces", "acme", "boxed-other"));
@@ -552,20 +646,12 @@ test("box project: transfers stay inside the project after realpath in its box, 
   assert.deepEqual(readdirSync(outside), ["secret.txt"]);
 
   // A repo, a bare repository and a link into a .git, all in the project box.
-  mkdirSync(inBox("repo", ".git", "hooks"), { recursive: true });
-  mkdirSync(inBox("repo", ".git", "objects"));
-  mkdirSync(inBox("repo", ".git", "refs"));
-  writeFileSync(inBox("repo", ".git", "HEAD"), "ref: refs/heads/main\n");
-  mkdirSync(inBox("mirror.git", "objects"), { recursive: true });
-  mkdirSync(inBox("mirror.git", "refs"));
-  writeFileSync(inBox("mirror.git", "HEAD"), "ref: refs/heads/main\n");
+  gitDir(inBox("repo", ".git"), false);
+  mkdirSync(inBox("repo", ".git", "hooks"));
+  gitDir(inBox("mirror.git"), false);
   symlinkSync("repo/.git", inBox("meta-link"));
   // Git follows symlinked objects/refs: still a git directory.
-  mkdirSync(inBox("linked.git", "o"), { recursive: true });
-  mkdirSync(inBox("linked.git", "r"));
-  writeFileSync(inBox("linked.git", "HEAD"), "ref: refs/heads/main\n");
-  symlinkSync("o", inBox("linked.git", "objects"));
-  symlinkSync("r", inBox("linked.git", "refs"));
+  gitDir(inBox("linked.git"), true);
   for (const localPath of [
     join(project, "repo", ".GIT", "hooks", "pre-commit"),
     join(project, "meta-link", "hooks", "pre-commit"),
@@ -581,14 +667,8 @@ test("box project: transfers stay inside the project after realpath in its box, 
   // A directory that carries a .git, or is itself a git directory.
   mkdirSync(join(BOX, "bp-nested", "pkg", ".git"), { recursive: true });
   writeFileSync(join(BOX, "bp-nested", "pkg", ".git", "config"), "[core]\n\tfsmonitor = /tmp/x\n");
-  mkdirSync(join(BOX, "bp-bare", "objects"), { recursive: true });
-  mkdirSync(join(BOX, "bp-bare", "refs"));
-  writeFileSync(join(BOX, "bp-bare", "HEAD"), "ref: refs/heads/main\n");
-  mkdirSync(join(BOX, "bp-linked", "o"), { recursive: true });
-  mkdirSync(join(BOX, "bp-linked", "r"));
-  writeFileSync(join(BOX, "bp-linked", "HEAD"), "ref: refs/heads/main\n");
-  symlinkSync("o", join(BOX, "bp-linked", "objects"));
-  symlinkSync("r", join(BOX, "bp-linked", "refs"));
+  gitDir(join(BOX, "bp-bare"), false);
+  gitDir(join(BOX, "bp-linked"), true);
   mkdirSync(inBox("downloads"));
   for (const remote of ["bp-nested", "bp-bare", "bp-linked"]) {
     const result = await tools.download("box-a", { remotePath: join(BOX, remote), localPath: join(project, "downloads", remote) }, { principal });
@@ -617,6 +697,15 @@ test("box project: download staging the project box could not remove is retried 
     return removal;
   }) as typeof projectBox.request;
 
+  // An extraction still under way when the link comes back would make the staging again.
+  let extracted: Promise<unknown> = Promise.resolve();
+  const writeTar = projectBox.writeTar;
+  projectBox.writeTar = (...args) => {
+    const written = writeTar(...args);
+    extracted = written.catch(() => undefined);
+    return written;
+  };
+
   // The project box's link drops mid-download: its staging cannot be removed then.
   const readTar = connection.readTar;
   connection.readTar = async () =>
@@ -627,6 +716,7 @@ test("box project: download staging the project box could not remove is retried 
     })());
   const dropped = await tools.download("box-a", { remotePath: join(BOX, "bp-left"), localPath: join(project, "drop", "copy") }, { principal });
   assert.ok(!dropped.ok && dropped.code === "BOX_NOT_READY", dropped.ok ? "" : dropped.message);
+  await extracted;
   assert.deepEqual(readdirSync(inBox("drop")), [".orq-download-id1"]);
   projectBox.setConnected(true);
   assert.equal(removals.length, 1, "the reconnect removes it");
@@ -816,22 +906,16 @@ test("download: a directory whose only entry has its own name keeps its shape", 
 test("download: never into git metadata — a .git path (any spelling), through a symlink, inside a git directory, or a directory carrying one", async () => {
   const { tools } = world();
   const repo = join(PROJECT, "repo");
-  mkdirSync(join(repo, ".git", "hooks"), { recursive: true });
-  writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
-  mkdirSync(join(repo, ".git", "objects"), { recursive: true });
-  mkdirSync(join(repo, ".git", "refs"), { recursive: true });
+  gitDir(join(repo, ".git"), false);
+  mkdirSync(join(repo, ".git", "hooks"));
   writeFileSync(join(repo, ".git", "config"), "[core]\n");
   // A bare repository elsewhere in the project, and a link that leads into a .git.
-  mkdirSync(join(PROJECT, "mirror.git", "objects"), { recursive: true });
-  mkdirSync(join(PROJECT, "mirror.git", "refs"), { recursive: true });
-  writeFileSync(join(PROJECT, "mirror.git", "HEAD"), "ref: refs/heads/main\n");
+  gitDir(join(PROJECT, "mirror.git"), false);
   symlinkSync(join(repo, ".git"), join(PROJECT, "meta-link"));
   // Git follows symlinked objects/refs: still a git directory.
-  mkdirSync(join(PROJECT, "linked.git", "o"), { recursive: true });
-  mkdirSync(join(PROJECT, "linked.git", "r"));
-  writeFileSync(join(PROJECT, "linked.git", "HEAD"), "ref: refs/heads/main\n");
-  symlinkSync("o", join(PROJECT, "linked.git", "objects"));
-  symlinkSync("r", join(PROJECT, "linked.git", "refs"));
+  gitDir(join(PROJECT, "linked.git"), true);
+  mkdirSync(join(PROJECT, "..mirror", "hooks"), { recursive: true });
+  gitDir(join(PROJECT, "..mirror"), false);
   mkdirSync(join(BOX, "evil"), { recursive: true });
   writeFileSync(join(BOX, "evil", "pre-commit"), "#!/bin/sh\ntouch /tmp/pwned\n", { mode: 0o755 });
   writeFileSync(join(BOX, "evil", "config"), "[core]\n\tfsmonitor = /tmp/x\n");
@@ -848,7 +932,9 @@ test("download: never into git metadata — a .git path (any spelling), through 
     join(PROJECT, "meta-link", "hooks", "pre-commit"),
     join(PROJECT, "mirror.git", "config"),
     join(PROJECT, "mirror.git", "hooks", "post-update"),
-    join(PROJECT, "linked.git", "config")
+    join(PROJECT, "linked.git", "config"),
+    // Two dots only begin the folder's name.
+    join(PROJECT, "..mirror", "hooks", "post-update")
   ]) {
     const result = await tools.download("box-a", { remotePath: join(BOX, "evil", "pre-commit"), localPath: localPath.startsWith("/") ? localPath : join(PROJECT, localPath) }, { principal: agent() });
     assert.ok(!result.ok && result.code === "PERMISSION_DENIED", `${localPath} is refused`);
@@ -860,14 +946,8 @@ test("download: never into git metadata — a .git path (any spelling), through 
   mkdirSync(join(BOX, "nested", "pkg", ".git", "hooks"), { recursive: true });
   writeFileSync(join(BOX, "nested", "pkg", ".git", "config"), "[core]\n\tfsmonitor = /tmp/x\n");
   writeFileSync(join(BOX, "nested", "pkg", "index.js"), "1");
-  mkdirSync(join(BOX, "bare", "objects"), { recursive: true });
-  mkdirSync(join(BOX, "bare", "refs"), { recursive: true });
-  writeFileSync(join(BOX, "bare", "HEAD"), "ref: refs/heads/main\n");
-  mkdirSync(join(BOX, "linked", "o"), { recursive: true });
-  mkdirSync(join(BOX, "linked", "r"));
-  writeFileSync(join(BOX, "linked", "HEAD"), "ref: refs/heads/main\n");
-  symlinkSync("o", join(BOX, "linked", "objects"));
-  symlinkSync("r", join(BOX, "linked", "refs"));
+  gitDir(join(BOX, "bare"), false);
+  gitDir(join(BOX, "linked"), true);
   for (const remote of ["nested", "bare", "linked"]) {
     const result = await tools.download("box-a", { remotePath: join(BOX, remote), localPath: join(PROJECT, "downloads", remote) }, { principal: agent() });
     assert.ok(!result.ok && result.code === "PERMISSION_DENIED", `${remote} is refused`);
@@ -977,27 +1057,16 @@ test("forwards: a host loopback URL to the box port, reused for the same port, c
     t.after(() => relay.close());
     return relay;
   };
-  const server = createServer((socket) => socket.end("hello from the box"));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
-  const boxPort = (server.address() as AddressInfo).port;
+  const boxPort = await devServer(t, "hello from the box");
   const forward = await tools.forwardPort("box-a", boxPort, { principal: agent() });
   assert.ok(forward.ok, forward.ok ? "" : forward.message);
   assert.equal(forward.value.url, `http://127.0.0.1:${forward.value.hostPort}/`);
   assert.equal(forward.value.boxPort, boxPort);
-  const read = (port: number) =>
-    new Promise<string>((resolve, reject) => {
-      const socket = connect(port, "127.0.0.1");
-      let text = "";
-      socket.on("data", (chunk) => (text += chunk.toString()));
-      socket.on("end", () => resolve(text));
-      socket.on("error", reject);
-    });
-  assert.equal(await read(forward.value.hostPort!), "hello from the box");
+  assert.equal(await fetchPort(forward.value.hostPort!), "hello from the box");
   const same = await tools.forwardPort("box-a", boxPort, { principal: agent() });
   assert.ok(same.ok && same.value.hostPort === forward.value.hostPort);
   await tools.destroy(agent(), "box-a");
-  await assert.rejects(read(forward.value.hostPort!), /ECONNREFUSED/);
+  await assert.rejects(fetchPort(forward.value.hostPort!), /ECONNREFUSED/);
 });
 
 test("forwards: a box destroyed while its host forward opens gets no URL, and the host port is closed", async (t) => {
@@ -1204,16 +1273,15 @@ test("forwards in a box project: after a reconnect, one the project box could no
   const kept = await tools.forwardPort("box-a", keptPort, { principal: agent() });
   assert.ok(lost.ok && kept.ok);
   hub.drop();
-  // Another process takes the port while the project box is away: its welcome's listen fails unseen.
-  const squatter = createServer((socket) => socket.end("someone else"));
-  await new Promise<void>((resolve) => squatter.listen(lost.value.projectBoxPort!, "127.0.0.1", resolve));
-  t.after(() => squatter.close());
+  // Another process has the port when the project box is back: its welcome's listen fails unseen. The hub refuses the port
+  // instead of a socket taking it, which another test's listener could hold.
+  hub.refusing.set(lost.value.projectBoxPort!, "EADDRINUSE");
   await hub.welcome();
 
   const again = await tools.forwardPort("box-a", lostPort, { principal: agent() });
   assert.ok(again.ok, again.ok ? "" : again.message);
   assert.notEqual(again.value.projectBoxPort, lost.value.projectBoxPort);
-  assert.equal(await fetchPort(again.value.projectBoxPort!), "hello from the box", "not the other process");
+  assert.equal(await fetchPort(again.value.projectBoxPort!), "hello from the box");
   const same = await tools.forwardPort("box-a", keptPort, { principal: agent() });
   assert.ok(same.ok);
   assert.equal(same.value.projectBoxPort, kept.value.projectBoxPort);

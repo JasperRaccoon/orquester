@@ -11,7 +11,6 @@
 mod browser;
 mod connection;
 mod console_message;
-mod dialog;
 mod emulation;
 mod errors;
 mod events;
@@ -34,16 +33,15 @@ mod util;
 mod value;
 mod worker;
 
-pub use browser::{Browser, BrowserContext, BrowserEvents, DownloadBehavior, DownloadPolicy};
+pub use browser::{Browser, BrowserContext, BrowserEvents};
 pub use connection::{CDPSession, CommandOptions, Connection};
 pub use console_message::{ConsoleMessage, ConsoleMessageLocation};
-pub use dialog::Dialog;
 pub use errors::{ConnectionClosedError, ProtocolError, TargetCloseError, ThrownValue, TimeoutError};
 pub use events::CDPSessionEvents;
 pub use frame::{Frame, GoToOptions, WaitForOptions};
 pub use http_request::{ContinueRequestOverrides, HTTPRequest, ResponseForRequest};
 pub use http_response::HTTPResponse;
-pub use launcher::{ConnectOptions, Headless, IgnoreDefaultArgs, LaunchOptions, connect, default_args, launch};
+pub use launcher::{ConnectOptions, Headless, LaunchOptions, connect, default_args, launch};
 pub use lifecycle_watcher::PuppeteerLifeCycleEvent;
 pub use page::{NewDocumentScriptEvaluation, Page, PageError, PageEvents, RequestEvent, Viewport};
 pub use screenshot::{ImageFormat, ScreenshotClip, ScreenshotOptions};

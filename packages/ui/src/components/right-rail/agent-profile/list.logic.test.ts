@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import type { AgentProfileSnapshot, ProfileItem } from "@orquester/api";
 
+import { profileItem as item } from "../../../lib/agent-profile/fixtures.test-helpers.ts";
 import {
   agentProfileAgentOptions,
   agentProfileEmptyState,
@@ -16,22 +17,6 @@ import {
   manageInAgent,
   switchTitle
 } from "./list.logic.ts";
-
-function item(overrides: Partial<ProfileItem> & { id: string }): ProfileItem {
-  return {
-    kind: "mcp",
-    name: overrides.id.replace(/^\w+:/, ""),
-    enabled: true,
-    toggleable: true,
-    editable: true,
-    deletable: true,
-    locked: false,
-    source: { type: "user", label: "User" },
-    revision: "r",
-    warnings: [],
-    ...overrides
-  };
-}
 
 const ITEMS: ProfileItem[] = [
   item({ id: "mcp:jira", description: "Jira Cloud tools" }),
@@ -160,11 +145,6 @@ describe("what the list shows", () => {
   it("no matches while searching, else the empty tab's own state", () => {
     assert.deepEqual(agentProfileEmptyState({ ...base, shown: 0, query: " jira " }), { kind: "no-matches", query: "jira" });
     assert.deepEqual(agentProfileEmptyState({ ...base, shown: 0, kind: "mcp" }), { kind: "empty-kind", itemKind: "mcp" });
-    assert.deepEqual(
-      agentProfileEmptyState({ ...base, shown: 0, snapshot: snapshot({ items: [] }) }),
-      { kind: "empty-kind", itemKind: "skill" },
-      "an agent with nothing at all shows the tab's empty state"
-    );
   });
 
   it("knows an agent is not installed from its snapshot, its refusal, or the overview", () => {

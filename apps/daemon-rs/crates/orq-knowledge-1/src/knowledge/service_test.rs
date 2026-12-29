@@ -19,14 +19,14 @@ use orq_knowledge_linking_1::knowledge::linking::testing::{FAKE_RUNTIME, FakeWor
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChangeKind, KnowledgePairCheckVerdict};
 use orq_knowledge_search_1::knowledge::search::fake_vector_index::FakeVectorIndex;
 use orq_knowledge_search_1::knowledge::search::graph::ConceptMergeOverlay;
-use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeStore, edge, load_graph, node, silent_logger};
+use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeStore, edge, graph_over, load_graph, node, silent_logger};
 use orq_knowledge_linking_2::knowledge::linking::service::KnowledgeLinkingOptions;
 use orq_session_profiles_1::session_profiles::store::{StoredSessionProfile, StoredSessionProfileList};
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
 use rt::events::Emitter;
-use rt::fs::write_file;
+use rt::fs::{stat, symlink, write_file};
 use rt::json::Value;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write as put};
 
 const CHECKED_AT: &str = "2026-10-27T10:00:00.000Z";
 
@@ -63,9 +63,9 @@ impl KnowledgePairChecksPort for Checks {
 pub(super) struct Module {
     start: Option<Start>,
     checks: Rc<Checks>,
-    queued: IndexSet<String>,
+    queued: RefCell<IndexSet<String>>,
     snapshot: KnowledgeLinkingSnapshot,
-    rebuild: (bool, KnowledgeRebuildEstimate),
+    rebuild_estimate: KnowledgeRebuildEstimate,
     /// The run whose worker chats are active.
     worker_run: Option<&'static str>,
     log: RefCell<Vec<String>>,
@@ -112,11 +112,11 @@ impl KnowledgeLinkingRouteService for FakeLinking {
     fn snapshot(&self) -> KnowledgeLinkingSnapshot {
         self.module.snapshot.clone()
     }
-    async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
-        Ok(KnowledgeRebuildRequested { queued: self.module.rebuild.0, running: false })
+    async fn rebuild(&self) -> Result<()> {
+        Ok(())
     }
     async fn rebuild_estimate(&self) -> Result<KnowledgeRebuildEstimate> {
-        Ok(self.module.rebuild.1.clone())
+        Ok(self.module.rebuild_estimate.clone())
     }
     fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool {
         matches!(owner, Some(SessionOwner::KnowledgeIndexer(owner)) if Some(owner.run_id.as_str()) == self.module.worker_run)
@@ -146,7 +146,7 @@ impl KnowledgeLinking for FakeLinking {
         &self.events
     }
     fn gap_queued(&self) -> IndexSet<String> {
-        self.module.queued.clone()
+        self.module.queued.borrow().clone()
     }
     fn pair_checks(&self) -> Rc<dyn KnowledgePairChecksPort> {
         self.module.checks.clone()
@@ -165,9 +165,9 @@ fn recording_linking(start: Option<Start>) -> Rc<Module> {
     Rc::new(Module {
         start,
         checks: Rc::new(Checks { checks: RefCell::new(vec![check]), ..Checks::default() }),
-        queued: IndexSet::from(["ke_aaaaaaaaaaaa".to_owned()]),
+        queued: RefCell::new(IndexSet::from(["ke_aaaaaaaaaaaa".to_owned()])),
         snapshot: KnowledgeLinkingSnapshot { tokens: TOKENS, ..KnowledgeLinkingSnapshot::default() },
-        rebuild: (true, KnowledgeRebuildEstimate { entries: 7, tasks: 12 }),
+        rebuild_estimate: KnowledgeRebuildEstimate { entries: 7, tasks: 12 },
         worker_run: Some("kr_1"),
         ..Module::default()
     })
@@ -343,9 +343,30 @@ async fn graph_on_disk(appdir: &str, name: &str) -> KnowledgeGraphEntry {
     registry.create(CreateKnowledgeGraphRequest { name: name.to_owned(), ..Default::default() }).await.unwrap()
 }
 
-async fn put(path: &str, text: &str) {
-    mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    write_file(path, text).await.unwrap();
+/// The graph file an export of `graph_dir`, a graph called `name`, writes.
+async fn export_from(appdir: &str, graph_dir: String, name: &str) -> String {
+    let path = join(&[appdir, "exported.orquester-graph.zip"]);
+    write_graph_file(WriteGraphFileOptions {
+        path: path.clone(),
+        appdir: appdir.to_owned(),
+        graph_dir,
+        graph: WriteGraphFileGraph {
+            name: name.to_owned(),
+            description: String::new(),
+            subject: String::new(),
+            prompts: KnowledgeGraphPrompts::Neutral,
+            lineage_id: None,
+            source_lineage_id: None,
+        },
+        concepts: 0,
+        mykg_version: None,
+        exclusive: Rc::new(|task| task),
+        max_bytes: 1024 * 1024,
+        now: Date::parse("2026-12-03T10:00:00.000Z"),
+    })
+    .await
+    .unwrap();
+    path
 }
 
 /// with the plugin off nothing opens: no store directory, no embedder, no linking; data routes 409, settings and status answer
@@ -544,7 +565,7 @@ async fn a_knowledge_base_that_cannot_open_is_named_and_retried() {
     let linking = recording_linking(None);
     let h = Harness::new(true, |over| over.linking = Some(linking.factory()));
     // `entries` is a file: the store cannot make its directory.
-    put(&knowledge_entries_dir(&h.appdir, None), "not a directory").await;
+    put(&knowledge_entries_dir(&h.appdir, None), "not a directory");
     h.start().await;
     let message = refusal(&h.post(knowledge_routes::SEARCH, json!({ "query": "x" })).await, 500, "KNOWLEDGE_ERROR");
     assert!(message.contains("could not be opened"), "{message}");
@@ -569,7 +590,7 @@ async fn a_graph_that_cannot_open_does_not_keep_the_user_from_the_others() {
     let h = Harness::new(true, |_| {});
     // Two graphs on disk; the default one's `entries` is a file, so its store cannot open.
     let legal = graph_on_disk(&h.appdir, "Legal").await;
-    put(&knowledge_entries_dir(&h.appdir, None), "not a directory").await;
+    put(&knowledge_entries_dir(&h.appdir, None), "not a directory");
     h.start().await;
 
     let named = |name: &str, broken: bool| (name.to_owned(), broken);
@@ -598,33 +619,13 @@ async fn a_graph_file_is_refused_when_its_documents_are_in_a_graph_that_could_no
     // "Legal" holds the document, and cannot open: its myKG input folder is a file.
     let legal = graph_on_disk(&h.appdir, "Legal").await;
     let entry_in = |dir: &str| join(&[&knowledge_entries_dir(&h.appdir, Some(dir)), &file(id)]);
-    put(&entry_in(&legal.dir), &entry_file).await;
+    put(&entry_in(&legal.dir), &entry_file);
     mkdir(&knowledge_mykg_dir(&h.appdir, Some(&legal.dir)), MkdirOptions::RECURSIVE).await.unwrap();
     write_file(&knowledge_mykg_input_dir(&h.appdir, Some(&legal.dir)), "not a directory").await.unwrap();
     // The same graph as a file, exported while it still opened.
     let source = join(&[&h.appdir, "exported-from"]);
-    put(&entry_in(&source), &entry_file).await;
-    let path = join(&[&h.appdir, "legal.orquester-graph.zip"]);
-    write_graph_file(WriteGraphFileOptions {
-        path: path.clone(),
-        appdir: h.appdir.clone(),
-        graph_dir: source,
-        graph: WriteGraphFileGraph {
-            name: "Legal".to_owned(),
-            description: String::new(),
-            subject: String::new(),
-            prompts: KnowledgeGraphPrompts::Neutral,
-            lineage_id: None,
-            source_lineage_id: None,
-        },
-        concepts: 0,
-        mykg_version: None,
-        exclusive: Rc::new(|task| task),
-        max_bytes: 1024 * 1024,
-        now: Date::parse("2026-12-03T10:00:00.000Z"),
-    })
-    .await
-    .unwrap();
+    put(&entry_in(&source), &entry_file);
+    let path = export_from(&h.appdir, source, "Legal").await;
     h.start().await;
     let here = [("Main".to_owned(), false), ("Legal".to_owned(), true)];
     assert_eq!(h.graphs().await, here);
@@ -639,6 +640,28 @@ async fn a_graph_file_is_refused_when_its_documents_are_in_a_graph_that_could_no
     let KnowledgeGraphImportResult::Imported(done) = h.knowledge.import_graph(&path, false).await.unwrap() else { panic!("an update was offered") };
     assert_eq!((done.graph.info.name.as_str(), &done.graph.error), ("Legal", &None));
     assert_eq!(done.imported, KnowledgeGraphImported { entries: 1, collections: 0, concepts: 0 });
+    h.close().await;
+}
+
+/// a graph file is refused when a graph that could not be opened cannot be read either
+#[rt::test]
+async fn a_graph_file_is_refused_when_a_graph_that_could_not_be_opened_cannot_be_read_either() {
+    let h = Harness::new(true, |_| {});
+    let legal = graph_on_disk(&h.appdir, "Legal").await;
+    // A link to itself: opening the graph and listing its documents both fail.
+    let entries = knowledge_entries_dir(&h.appdir, Some(&legal.dir));
+    rm(&entries, RmOptions::RECURSIVE_FORCE).await.unwrap();
+    symlink(&entries, &entries).await.unwrap();
+    let source = join(&[&h.appdir, "exported-from"]);
+    mkdir(&knowledge_entries_dir(&h.appdir, Some(&source)), MkdirOptions::RECURSIVE).await.unwrap();
+    let path = export_from(&h.appdir, source, "Notes").await;
+    h.start().await;
+
+    let error = h.knowledge.import_graph(&path, false).await.unwrap_err();
+    let error = error.downcast_ref::<KnowledgeError>().unwrap();
+    assert_eq!(error.code, KnowledgeErrorCode::Error);
+    assert!(error.message.contains(r#"The graph "Legal" could not be read"#), "{}", error.message);
+    assert_eq!(h.graphs().await, [("Main".to_owned(), false), ("Legal".to_owned(), true)], "nothing was imported beside it");
     h.close().await;
 }
 
@@ -681,6 +704,25 @@ async fn search_reads_linkings_pair_checks_and_queued_gaps() {
     let similar = item["entry"]["similar"].as_array().cloned().unwrap_or_default();
     let contradicts = |entry: &Value| entry["reasons"].as_array().unwrap().iter().any(|reason| reason["kind"] == "contradicts");
     assert!(similar.iter().any(|entry| entry["entry"]["id"] == b && contradicts(entry)), "{similar:?}");
+
+    // The two entries are close and share no concept: a link gap, queued once linking queued both of them.
+    let graph = linking.ports.borrow()[0].graph.clone();
+    load_graph(&graph, &[concept("tactic-3d", "3-day free trial", &a), concept("tactic-14d", "14-day free trial", &b)], &[]).await.unwrap();
+    h.knowledge.settled().await;
+    let gaps = async || {
+        let insights: Value = ok(&h.get(knowledge_routes::INSIGHTS).await);
+        let gaps = insights["gaps"].as_array().unwrap().iter().map(|gap| {
+            let mut pair = [&gap["a"]["id"], &gap["b"]["id"]].map(|id| id.as_str().unwrap().to_owned());
+            pair.sort();
+            (pair, gap["queued"] == true)
+        });
+        gaps.collect::<Vec<_>>()
+    };
+    let pair = [a.clone(), b.clone()];
+    linking.queued.borrow_mut().insert(a);
+    assert_eq!(gaps().await, [(pair.clone(), false)], "one of the two is not enough");
+    linking.queued.borrow_mut().insert(b);
+    assert_eq!(gaps().await, [(pair, true)]);
     h.close().await;
 }
 
@@ -708,6 +750,7 @@ async fn a_linking_module_that_cannot_be_built_or_start_leaves_linking_paused() 
     let (reason, message) = paused(&h.knowledge.linking_status(None));
     assert_eq!(reason, KnowledgePauseReason::Error);
     assert!(message.contains("state.json is unreadable"), "{message}");
+    assert_eq!(failing.logged(), ["build 1", "start 1", "stop 1"], "the module that did not start is stopped");
     h.close().await;
 }
 
@@ -774,7 +817,7 @@ async fn a_profile_ticking_a_collection_refreshes_the_collection_views() {
     let listeners: Rc<RefCell<Vec<Listener>>> = Rc::default();
     let settings = SessionProfileSettingsRecord { knowledge_collections: Some(json!([])), ..Default::default() };
     let manifest = SessionProfileManifestRecord { id: "p1".to_owned(), name: "SEO expert".to_owned(), settings, ..Default::default() };
-    let profile = StoredSessionProfile { dir: String::new(), manifest, items: Vec::new(), has_instructions: false, cached_plugins: IndexSet::new() };
+    let profile = StoredSessionProfile { dir: String::new(), manifest, items: Vec::new(), has_instructions: false, cached_plugins: IndexSet::new(), missing_secrets: IndexMap::new() };
     let profiles = Rc::new(Profiles(RefCell::new(vec![profile])));
     let h = Harness::new(true, |over| {
         let listeners = listeners.clone();
@@ -820,10 +863,6 @@ impl KnowledgeLinkSearch for LinkSearch {
         self.0.borrow().clone()
     }
     async fn vectors_idle(&self) {}
-}
-
-fn graph_over(store: &Rc<FakeStore>) -> Rc<KnowledgeGraph> {
-    KnowledgeGraph::new(KnowledgeGraphOptions { entries: store.lookup(), logger: Some(silent_logger()) })
 }
 
 fn concept(id: &str, name: &str, entry_id: &str) -> Value {
@@ -960,9 +999,11 @@ async fn pair_checks_that_change_which_entries_contradict_announce_the_graph_onc
     assert_eq!(h.graph_changes() - before, 0, "nothing contradicted there");
     linking.checks.record(vec![check(&e48, &e72, Contradicts), check(&e72, &daily, Unrelated), check(&e48, &daily, Contradicts)]);
     assert_eq!(h.graph_changes() - before, 1, "a new contradiction");
+    h.knowledge.settled().await;
+    let statuses_before = h.statuses().len();
     linking.checks.record(vec![check(&e48, &e72, Consistent), check(&e72, &daily, Unrelated), check(&e48, &daily, Contradicts)]);
     assert_eq!(h.graph_changes() - before, 2, "the checker overrides the graph's guess");
     h.knowledge.settled().await;
-    assert!(!h.statuses().is_empty());
+    assert_eq!(h.statuses().len(), statuses_before + 1, "the status follows");
     h.close().await;
 }

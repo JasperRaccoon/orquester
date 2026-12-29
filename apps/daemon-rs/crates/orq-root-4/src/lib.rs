@@ -1,4 +1,4 @@
-//! orq-root-4: port of 19 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-root-4: port of 20 TypeScript modules (see plan/PORTMAP.tsv).
 pub mod agent_account_identity;
 pub mod agent_account_paths;
 pub mod agent_account_refresh;
@@ -20,6 +20,7 @@ pub mod codex_device_auth;
 pub mod device_link;
 pub mod grok_device_auth;
 pub mod model_proxy_retirement;
+pub mod usage_claude_testing;
 pub mod usage_parse;
 pub mod usage_sources;
 pub mod usage_state;

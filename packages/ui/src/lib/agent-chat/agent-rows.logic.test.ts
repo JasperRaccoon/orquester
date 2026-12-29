@@ -132,6 +132,9 @@ describe("on-demand agent rows — the loader reads each refusal for what it is"
       await h.flush();
       assert.equal(h.events.unsupported, 0, String(status));
       assert.equal(h.loader.enabled, true, String(status));
+      h.loader.sync(view());
+      await h.flush();
+      assert.equal(h.posts.length, 1, `${status}: a frame during the backoff asks nothing`);
       mock.timers.tick(1_000);
       await h.flush();
       assert.equal(h.posts.length, 2, `${status}: the request was retried`);

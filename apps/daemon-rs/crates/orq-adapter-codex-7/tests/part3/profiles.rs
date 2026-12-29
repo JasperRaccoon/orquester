@@ -26,18 +26,6 @@ impl ProfileLogger for Quiet {
     fn warn(&self, _message: &str) {}
 }
 
-/// The agents' homes under that home directory.
-pub fn homes(home: &str) -> AgentHomes {
-    AgentHomes {
-        home: home.to_owned(),
-        claude_dir: join(&[home, ".claude"]),
-        claude_json: join(&[home, ".claude.json"]),
-        codex_home: join(&[home, ".codex"]),
-        grok_home: join(&[home, ".grok"]),
-        opencode_dir: join(&[home, ".config", "opencode"]),
-        agents_skills_dir: join(&[home, ".agents", "skills"]),
-    }
-}
 /// An adapter's context with no account homes.
 pub fn context(homes: &AgentHomes, appdir: &str, bin: &str) -> ProfileAdapterContext {
     ProfileAdapterContext {
@@ -115,12 +103,17 @@ impl DaemonMcpIdentity for Identity {
         None
     }
 }
-/// What the detector reads: those homes, the managed homes of one agent, and the projects under `workspaces`.
-pub fn sources(homes: &AgentHomes, managed: Option<(AgentProfileAgentId, Vec<(&str, &str)>)>, workspaces: &str) -> DaemonMcpSources {
-    let managed = managed.map(|(agent, homes)| {
+/// What the detector reads: those homes, the managed homes of each agent, and the projects under `workspaces`.
+pub fn sources<'a>(
+    homes: &AgentHomes,
+    managed: impl IntoIterator<Item = (AgentProfileAgentId, Vec<(&'a str, &'a str)>)>,
+    workspaces: &str,
+) -> DaemonMcpSources {
+    let managed = managed.into_iter().map(|(agent, homes)| {
         let homes = homes.into_iter().map(|(id, home)| DaemonMcpAccountHome { id: id.to_owned(), home: home.to_owned() });
-        (agent, homes.collect::<Vec<_>>())
+        (agent, homes.collect())
     });
+    let managed: Vec<(AgentProfileAgentId, Vec<DaemonMcpAccountHome>)> = managed.collect();
     let (dir, root) = (workspaces.to_owned(), workspaces.to_owned());
     DaemonMcpSources {
         homes: homes.clone(),

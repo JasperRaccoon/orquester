@@ -1,8 +1,5 @@
 /**
- * Catalog family `secrets` (unified MCP design 2026-10-15 §4 row 44, §12.5): `request_secret`,
- * chat-only, in the `core` group. Ported from the session toolkit `session-tools/secrets/`
- * (design 2026-10-14 §5 "Secrets"; adapted from T3 Code, MIT) with behaviour unchanged and the
- * description trimmed to the §9.5 target.
+ * Catalog family `secrets`: `request_secret`, chat-only, in the `core` group. Adapted from T3 Code, MIT.
  *
  * Where the value goes:
  * - the daemon keeps the typed value in memory only, in the waiting call
@@ -30,14 +27,14 @@ import {
   type SecretRequestRecord
 } from "@orquester/api/agent-chat";
 
-import { defineTool, type AnyOrquesterTool } from "../catalog/contract.ts";
+import { chatCaller, defineTool, ownChatClaim, type AnyOrquesterTool } from "../catalog/contract.ts";
 import { ToolError } from "../errors.ts";
 
 /** "10 minutes": the wait, in the words the agent reads. */
 const WAIT = `${SECRET_REQUEST_TIMEOUT_MS / 60_000} minutes`;
 
 /** What the agent is told once the user answered (or did not). */
-const SECRET_REQUEST_NOTES = {
+export const SECRET_REQUEST_NOTES = {
   provided:
     "The user provided the value. Use it only where it is needed (an env var for one command, the config file the user asked for); never print, echo, log or commit it, and never repeat it in chat.",
   declined: "The user declined; nothing was received. Do not ask again unless the user asks you to; continue without it or explain what is blocked.",
@@ -74,23 +71,14 @@ export const secretsFamily: readonly AnyOrquesterTool[] = [
     audiences: ["chat"],
     toolset: "core",
     tier: "act",
-    // Asking for a credential is part of planning work that needs one (§4 row 44).
+    // Asking for a credential is part of planning work that needs one.
     planSafe: true,
     // It changes nothing Orquester keeps: the card and the value live only as long as this call.
-    scope: async (_args, ctx) => ({
-      projects: [],
-      sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [],
-      self: "allow",
-      reads: "none",
-      writes: false,
-      causesTurnIn: []
-    }),
+    scope: async (_args, ctx) => ownChatClaim(ctx, "none", false),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    resultKind: "json",
     secretResultKeys: [SECRET_REQUEST_VALUE_KEY],
     run: async (args, ctx) => {
-      const caller = ctx.caller;
-      if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${SECRET_REQUEST_TOOL_NAME} is a chat tool.`);
+      const caller = chatCaller(ctx.caller, SECRET_REQUEST_TOOL_NAME);
       if (ctx.secretRequests === undefined) throw new ToolError("UNAVAILABLE", "Secret requests are not available here.");
       const purpose = args.purpose !== undefined && args.purpose.length > 0 ? args.purpose : undefined;
       const answer = await ctx.secretRequests.request(

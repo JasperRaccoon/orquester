@@ -84,7 +84,7 @@ const call = (name, args = {}) => `tool ${name} ${JSON.stringify(args).replaceAl
 const updated = (line) => (line?.payload?.activity?.activityKind === "tool.updated" ? line.payload.activity.payload?.toolUseId : undefined);
 
 export class Chat {
-  constructor(d, session, refId) { Object.assign(this, { d, id: session?.id, refId, count: 0, seen: 0 }); this.at = `/api/sessions/${this.id}`; }
+  constructor(d, session, refId) { Object.assign(this, { d, id: session?.id, refId }); this.at = `/api/sessions/${this.id}`; }
 
   static async open(d, refId, dir, { step = `create a ${refId} chat`, runtimeMode = "approval-required", ...body } = {}) {
     const { chat, ...rest } = body;
@@ -97,7 +97,7 @@ export class Chat {
   }
 
   /** Ids a client picks: the same on both sides. */
-  commandId() { Chat.commands = (this.d.commands = (this.d.commands ?? 0) + 1); return `c0000000-0000-4000-8000-${String(this.d.commands).padStart(12, "0")}`; }
+  commandId() { this.d.commands = (this.d.commands ?? 0) + 1; return `c0000000-0000-4000-8000-${String(this.d.commands).padStart(12, "0")}`; }
 
   command(name, body, options) { return this.d.post(`${this.at}/${name}`, { commandId: this.commandId(), ...body }, { step: `${this.refId}: ${name} ${JSON.stringify(body).slice(0, 100)}`.replaceAll(this.d.root, "<ROOT>").replace(/[0-9a-f]{8}-[0-9a-f-]{27}|(per|que)_[0-9a-zA-Z]+/g, "<id>"), ...options }); }
 
@@ -148,7 +148,7 @@ export class Chat {
     });
   }
 
-  /** The chat as a client reads it, and its log on disk. */
+  /** The chat as a client reads it; `recordLog` compares its log on disk. */
   async record(step) {
     await this.idle();
     await this.d.settle();
@@ -283,12 +283,12 @@ function abreast(asked) {
   return out;
 }
 
-/** Tool answers carry JSON as text: compared as JSON, so ids and times in it are seen as such. */
-export const parsed = (value) => {
-  if (Array.isArray(value)) return value.map(parsed);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => { if (key === "text") { try { return [key, parsed(JSON.parse(item))]; } catch { /* prose */ } } return [key, key === "duration_ms" ? "<ms>" : parsed(item)]; }));
+/** Tool answers carry JSON as text: compared as JSON, so ids and times in it are seen as such. Keys matching `without` are left out. */
+export const parsed = (value, without) => {
+  if (Array.isArray(value)) return value.map((item) => parsed(item, without));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) => !without?.test(key)).map(([key, item]) => { if (key === "text") { try { return [key, parsed(JSON.parse(item), without)]; } catch { /* prose */ } } return [key, key === "duration_ms" ? "<ms>" : parsed(item, without)]; }));
   return value;
 };
 
 /** What the daemon's tools answered the chats' agents, in turn. */
-export const fakeTools = (d) => fakeLog(d, "grok").$distinct.flatMap(({ asked = [] }) => asked.filter((entry) => entry.tool)).map(({ tool, answer }) => ({ tool, answer: parsed(answer) }));
+export const fakeTools = (d, without) => fakeLog(d, "grok").$distinct.flatMap(({ asked = [] }) => asked.filter((entry) => entry.tool)).map(({ tool, answer }) => ({ tool, answer: parsed(answer, without) }));

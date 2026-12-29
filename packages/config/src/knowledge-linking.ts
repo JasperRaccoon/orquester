@@ -1,11 +1,12 @@
-// state.json — the Knowledge Graph plugin's linking state (spec
-// docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md, "Linking runs"): the myKG
-// session the graph lives in, what is waiting to be linked, the run in flight (persisted BEFORE its
-// child is spawned, so a restart re-runs it), recent run results, token totals and the last error.
+// state.json — the Knowledge Graph plugin's linking state:
+// the myKG session the graph lives in, what is waiting to be linked, the
+// run in flight (persisted BEFORE its child is spawned, so a restart
+// re-runs it), recent run results, token totals and the last error.
 //
-// This module imports only zod: the path helper (`knowledgeStatePath`) lives in index.ts, which
-// re-exports this file. `@orquester/config` does not depend on `@orquester/api`, so the run and
-// worker records MIRROR `KnowledgeRunSummary` / `KnowledgeWorkerView` there; keep them in step.
+// This module imports only zod (and this package's own helpers): the path helper
+// (`knowledgeStatePath`) lives in index.ts, which re-exports this file. `@orquester/config` does
+// not depend on `@orquester/api`, so the run and worker records MIRROR `KnowledgeRunSummary` /
+// `KnowledgeWorkerView` there; keep them in step.
 //
 // Tolerance (AGENTS.md): every object is `passthrough`, so a field a newer build added survives this
 // build's rewrite; every field reads with a default (`.catch`), so a bad value costs that field, never
@@ -20,6 +21,8 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const KNOWLEDGE_LINKING_STATE_VERSION = 1;
 /** Run summaries kept (newest first). */
@@ -40,10 +43,7 @@ function tolerantList<T extends z.ZodTypeAny>(item: T): z.ZodType<z.infer<T>[], 
   return z
     .array(z.unknown())
     .catch([])
-    .transform((values) => values.flatMap((value) => {
-      const parsed = item.safeParse(value);
-      return parsed.success ? [parsed.data as z.infer<T>] : [];
-    }));
+    .transform((values): z.infer<T>[] => readRecords(values, item).good);
 }
 
 export const knowledgeRunRecordSchema = z
@@ -105,14 +105,14 @@ export const knowledgeCurrentRunSchema = z
      */
     pidStartTime: z.number().int().nonnegative().nullable().catch(null),
     /**
-     * Entries the run re-links with neighbour context (phase 2 spec, "Automatic re-linking"), also
+     * Entries the run re-links with neighbour context, also
      * in `entryIds`: not new content, so they never count toward schema growth, and a run that does
      * not succeed leaves them to the re-linker rather than the pending set. Absent: none.
      */
     relinkEntryIds: z.array(z.string()).optional().catch(undefined),
     /**
-     * Entries whose Pass 2 task this run showed with neighbour context (phase 2 spec, "Neighbour
-     * context"), recorded as the tasks are handed out: only these record the linking-context version
+     * Entries whose Pass 2 task this run showed with neighbour context,
+     * recorded as the tasks are handed out: only these record the linking-context version
      * when the run links them. Absent: none yet.
      */
     contextEntryIds: z.array(z.string()).optional().catch(undefined)
@@ -132,7 +132,7 @@ export const knowledgePauseRecordSchema = z
 export type KnowledgePauseRecord = z.infer<typeof knowledgePauseRecordSchema>;
 
 /**
- * One entry's last re-link (phase 2 spec, "Automatic re-linking"): at which linking-context version
+ * One entry's last re-link: at which linking-context version
  * and content hash, and how many re-links in a row at those failed to extract it.
  */
 export const knowledgeRelinkAttemptSchema = z
@@ -149,7 +149,7 @@ const relinkAttemptsSchema = z
   .unknown()
   .transform((value) => {
     const out: Record<string, KnowledgeRelinkAttemptRecord> = {};
-    for (const [id, item] of isPlainObject(value) ? Object.entries(value) : []) {
+    for (const [id, item] of isRecord(value) ? Object.entries(value) : []) {
       const parsed = knowledgeRelinkAttemptSchema.safeParse(item);
       // `defineProperty`, not assignment: an id such as `__proto__` stays an own key.
       if (parsed.success) Object.defineProperty(out, id, { value: parsed.data, enumerable: true, writable: true, configurable: true });
@@ -158,7 +158,7 @@ const relinkAttemptsSchema = z
   });
 
 /**
- * Automatic re-linking (phase 2 spec): what outlives a restart. Which entries still need it is read
+ * Automatic re-linking: what outlives a restart. Which entries still need it is read
  * from the entries themselves (their linking-context version), so only the extra bookkeeping is here.
  */
 export const knowledgeRelinkStateSchema = z
@@ -223,7 +223,7 @@ export const knowledgeLinkingStateSchema = z
       .passthrough()
       .catch({ total: { in: 0, out: 0 }, byDay: {} }),
     lastError: z.object({ message: z.string(), at: z.string() }).passthrough().nullable().catch(null),
-    /** Automatic re-linking (phase 2 spec); absent from older files: nothing done yet. */
+    /** Automatic re-linking; absent from older files: nothing done yet. */
     relink: knowledgeRelinkStateSchema.catch(emptyKnowledgeRelinkState).default(emptyKnowledgeRelinkState)
   })
   .passthrough();
@@ -280,7 +280,7 @@ export type KnowledgeLinkingStateRead =
  * a version-1 object nor an object of a higher integer version.
  */
 export function readKnowledgeLinkingState(value: unknown): KnowledgeLinkingStateRead {
-  if (isPlainObject(value) && Number.isInteger(value.version) && (value.version as number) > KNOWLEDGE_LINKING_STATE_VERSION) {
+  if (isRecord(value) && Number.isInteger(value.version) && (value.version as number) > KNOWLEDGE_LINKING_STATE_VERSION) {
     const parsed = knowledgeLinkingStateSchema.safeParse({ ...value, version: KNOWLEDGE_LINKING_STATE_VERSION });
     if (!parsed.success) throw new Error("Not a readable knowledge linking state.");
     const state = parsed.data as Record<string, unknown>;
@@ -297,24 +297,20 @@ export function serializeKnowledgeLinkingState(state: KnowledgeLinkingStateRecor
   return `${JSON.stringify({ ...state, version }, null, 2)}\n`;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Deep equality of JSON values (object key order aside). */
 function jsonEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => jsonEqual(item, b[index]));
   }
-  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  if (!isRecord(a) || !isRecord(b)) return false;
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && jsonEqual(a[key], b[key]));
 }
 
 // ---------------------------------------------------------------------------
-// pair-checks.json — LLM pair checks of two entries (phase 2 spec, "Pair checks")
+// pair-checks.json — LLM pair checks of two entries
 // ---------------------------------------------------------------------------
 //
 // `knowledgePairChecksPath(appdir)`. One record per checked pair (`a` < `b`) with both entries'
@@ -384,22 +380,10 @@ export function emptyKnowledgePairChecksFile(): KnowledgePairChecksFile {
 
 /** Reads a `pair-checks.json` value; anything that is not an object reads as an empty file. */
 export function readKnowledgePairChecksFile(value: unknown): KnowledgePairChecksFile {
-  if (!isPlainObject(value)) return emptyKnowledgePairChecksFile();
+  if (!isRecord(value)) return emptyKnowledgePairChecksFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_PAIR_CHECKS_VERSION;
-  const checks: KnowledgePairCheckRecord[] = [];
-  const rejected: unknown[] = [];
-  for (const item of Array.isArray(value.checks) ? value.checks : []) {
-    const parsed = knowledgePairCheckRecordSchema.safeParse(item);
-    if (parsed.success) checks.push(parsed.data);
-    else rejected.push(item);
-  }
-  const attempts: KnowledgeRoundAttemptRecord[] = [];
-  const rejectedAttempts: unknown[] = [];
-  for (const item of Array.isArray(value.attempts) ? value.attempts : []) {
-    const parsed = knowledgeRoundAttemptRecordSchema.safeParse(item);
-    if (parsed.success) attempts.push(parsed.data);
-    else rejectedAttempts.push(item);
-  }
+  const { good: checks, bad: rejected } = readRecords(value.checks, knowledgePairCheckRecordSchema);
+  const { good: attempts, bad: rejectedAttempts } = readRecords(value.attempts, knowledgeRoundAttemptRecordSchema);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key. A non-array
   // `attempts` stays as it was too.
   const extra = Object.fromEntries(

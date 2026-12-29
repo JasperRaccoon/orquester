@@ -1,8 +1,8 @@
-//! Agent host, the thread index (design 2026-09-23 "thread index and lazy boot", §C).
+//! Agent host, the thread index.
 //!
 //! One host-wide SQLite file of rows DERIVED from the per-thread logs: turn boundaries with the byte range each turn owns, activity
-//! positions, markers and full text. It serves paged history and cross-thread search. It is a cache (invariant 1): deleted and rebuilt on
-//! any doubt, written strictly after the log (invariant 4), and never on the readiness path (invariant 2).
+//! positions, markers and full text. It serves paged history and cross-thread search. It is a cache: deleted and rebuilt on
+//! any doubt, written strictly after the log, and never on the readiness path.
 //! - `sqlite.rs`, driver resolution (once, at load) and the file lifecycle;
 //! - `schema.rs`, the tables;
 //! - `indexer.rs`, domain events → rows, one transaction per batch;
@@ -27,13 +27,13 @@ pub use self::indexer::IndexCursor;
 use self::indexer::{ThreadIndexer, ThreadIndexerInput, create_thread_indexer};
 use self::queries::{ThreadIndexQueries, create_thread_index_queries};
 use self::sqlite::{
-    DEFAULT_SQLITE_DRIVER, DEFAULT_SQLITE_DRIVER_ERROR, OpenIndexFileInput, SqliteDatabase, describe_error, open_index_file, remove_index_files,
+    DEFAULT_SQLITE_DRIVER, DEFAULT_SQLITE_DRIVER_ERROR, OpenIndexFileInput, SqliteDatabase, open_index_file, remove_index_files,
 };
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{EventCursor, EventPosition, EventsFromResult};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock};
 use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, HistoryCursor, ThreadPromptEntry, ThreadSearchHit};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, ThreadPromptEntry, ThreadSearchHit};
 use rt::{Error, LocalBoxFuture, Promise, Result};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -203,14 +203,6 @@ pub struct CatchUpInput {
     pub read: ReadEventsFrom,
 }
 
-/// What [`ThreadIndex::turns_before`] is asked.
-#[derive(Clone, Debug, Default)]
-pub struct TurnsBeforeInput {
-    pub before: Option<HistoryCursor>,
-    pub before_turn: Option<IndexedTurn>,
-    pub limit: i64,
-}
-
 /// What [`ThreadIndex::activity_seq_before`] is asked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ActivitySeqBeforeInput {
@@ -248,6 +240,9 @@ pub struct PromptsInput {
 pub trait ThreadIndex {
     /// False when the driver could not be loaded or the file could not be opened/rebuilt.
     fn available(&self) -> bool;
+    /// How many reads have failed so far. A failed read answers the same empty fallback as "none", so a caller for whom the two differ
+    /// compares this before and after its reads.
+    fn read_failures(&self) -> u64;
     /// Feed appended events (with the positions the store returned). Never fails, never blocks the caller: applied in order per thread on
     /// an internal queue. Events with seq <= the thread's cursor are ignored (idempotent). A batch that does not continue the cursor (the
     /// index is behind the log, e.g. before its boot catch-up) is dropped: only `catch_up` can fill a hole.
@@ -268,9 +263,6 @@ pub trait ThreadIndex {
     fn turn_by_id(&self, thread_id: &str, turn_id: &str) -> Option<IndexedTurn>;
     /// How many started turns the thread has.
     fn total_turns(&self, thread_id: &str) -> i64;
-    /// The `limit` turns strictly older than the cursor (or than `before_turn` when the cursor is `None`; the newest `limit` turns when both
-    /// are `None`), oldest first.
-    fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Vec<IndexedTurn>;
     /// True when no SETTLED compaction of the conversation itself (`is_settled_conversation_compaction`) lies after the turn's opening prompt
     /// (`first_seq`): a rewind to it would not cross a compaction.
     fn rewindable(&self, thread_id: &str, turn: &IndexedTurn) -> bool;
@@ -372,12 +364,12 @@ pub fn create_thread_index(options: ThreadIndexOptions) -> Rc<dyn ThreadIndex> {
                 if attempt == 0 {
                     logger.warn(
                         "agent-host: thread index does not fit this build; deleting and rebuilding it",
-                        Some(json!({ "filePath": file_path, "error": describe_error(&error) }).into()),
+                        Some(json!({ "filePath": file_path, "error": error.message() }).into()),
                     );
                     if let Err(remove_error) = remove_index_files(&file_path) {
                         logger.warn(
                             "agent-host: thread index could not be deleted; running without it",
-                            Some(json!({ "error": describe_error(&remove_error) }).into()),
+                            Some(json!({ "error": remove_error.message() }).into()),
                         );
                         return create_unavailable_thread_index();
                     }
@@ -385,7 +377,7 @@ pub fn create_thread_index(options: ThreadIndexOptions) -> Rc<dyn ThreadIndex> {
                 }
                 logger.warn(
                     "agent-host: thread index could not prepare its statements; running without it",
-                    Some(json!({ "error": describe_error(&error) }).into()),
+                    Some(json!({ "error": error.message() }).into()),
                 );
                 return create_unavailable_thread_index();
             }
@@ -409,6 +401,7 @@ pub fn create_thread_index(options: ThreadIndexOptions) -> Rc<dyn ThreadIndex> {
             catch_ups_in_flight: RefCell::default(),
             caught_up: RefCell::default(),
             sweeps: Rc::default(),
+            read_failures: Cell::new(0),
         })));
     }
     create_unavailable_thread_index()
@@ -445,6 +438,8 @@ struct OpenIndex {
     caught_up: RefCell<IndexSet<String>>,
     /// Boot catch-up sweeps under way (`begin_catch_up_sweep`).
     sweeps: Rc<Cell<i64>>,
+    /// [`ThreadIndex::read_failures`].
+    read_failures: Cell<u64>,
 }
 
 impl OpenIndex {
@@ -473,7 +468,7 @@ impl OpenIndex {
             rt::promise::tick().await;
             tail.await;
             if let Err(error) = task.await {
-                logger.warn("agent-host: thread index task failed", Some(json!({ "error": describe_error(&error) }).into()));
+                logger.warn("agent-host: thread index task failed", Some(json!({ "error": error.message() }).into()));
             }
         });
         lane.tail.replace(run.clone());
@@ -492,7 +487,7 @@ impl OpenIndex {
                 if self.failing.borrow_mut().insert(meta.thread_id.clone()) {
                     self.logger.warn(
                         "agent-host: thread index write failed",
-                        Some(json!({ "threadId": meta.thread_id, "error": describe_error(&error) }).into()),
+                        Some(json!({ "threadId": meta.thread_id, "error": error.message() }).into()),
                     );
                 }
             }
@@ -614,6 +609,7 @@ impl OpenIndex {
         match query() {
             Ok(answer) => Some(answer),
             Err(error) => {
+                self.read_failures.set(self.read_failures.get() + 1);
                 self.read_failed(&error);
                 None
             }
@@ -621,7 +617,7 @@ impl OpenIndex {
     }
 
     fn read_failed(&self, error: &Error) {
-        self.logger.warn("agent-host: thread index read failed", Some(json!({ "error": describe_error(error) }).into()));
+        self.logger.warn("agent-host: thread index read failed", Some(json!({ "error": error.message() }).into()));
     }
 
     fn catching_up(&self, thread_id: &str) -> bool {
@@ -668,6 +664,9 @@ struct OpenThreadIndex(Rc<OpenIndex>);
 impl ThreadIndex for OpenThreadIndex {
     fn available(&self) -> bool {
         self.0.serving()
+    }
+    fn read_failures(&self) -> u64 {
+        self.0.read_failures.get()
     }
     fn observe(&self, input: ObserveInput) {
         let this = &self.0;
@@ -727,7 +726,7 @@ impl ThreadIndex for OpenThreadIndex {
         if let Err(error) = this.indexer.reset_thread(thread_id) {
             this.logger.warn(
                 "agent-host: thread index could not delete a thread",
-                Some(json!({ "threadId": thread_id, "error": describe_error(&error) }).into()),
+                Some(json!({ "threadId": thread_id, "error": error.message() }).into()),
             );
         }
     }
@@ -742,9 +741,6 @@ impl ThreadIndex for OpenThreadIndex {
     }
     fn total_turns(&self, thread_id: &str) -> i64 {
         self.0.read(|| self.0.queries.total_turns(thread_id)).unwrap_or_default()
-    }
-    fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Vec<IndexedTurn> {
-        self.0.read(|| self.0.queries.turns_before(thread_id, input)).unwrap_or_default()
     }
     fn rewindable(&self, thread_id: &str, turn: &IndexedTurn) -> bool {
         self.0.read(|| self.0.queries.rewindable(thread_id, turn)).unwrap_or_default()
@@ -850,6 +846,9 @@ impl ThreadIndex for UnavailableThreadIndex {
     fn available(&self) -> bool {
         false
     }
+    fn read_failures(&self) -> u64 {
+        0
+    }
     fn observe(&self, _input: ObserveInput) {}
     fn drain(&self) -> Promise<()> {
         Promise::resolved(())
@@ -869,9 +868,6 @@ impl ThreadIndex for UnavailableThreadIndex {
     }
     fn total_turns(&self, _thread_id: &str) -> i64 {
         0
-    }
-    fn turns_before(&self, _thread_id: &str, _input: TurnsBeforeInput) -> Vec<IndexedTurn> {
-        Vec::new()
     }
     fn rewindable(&self, _thread_id: &str, _turn: &IndexedTurn) -> bool {
         false

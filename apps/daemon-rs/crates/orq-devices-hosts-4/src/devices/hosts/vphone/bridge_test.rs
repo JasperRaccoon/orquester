@@ -37,6 +37,9 @@ fn bearer(token: &str) -> Vec<(&'static str, String)> {
 }
 impl World {
     async fn start() -> Self {
+        Self::start_with(rt::console::silent(), None).await
+    }
+    async fn start_with(logger: Rc<dyn Logger>, answers_after: Option<Deferred<()>>) -> Self {
         let rpc: IndexMap<String, FakeRpc> = IndexMap::from([
             (
                 "screen.screenshot".to_owned(),
@@ -47,13 +50,13 @@ impl World {
             ("input.hid".to_owned(), json!({}).into()),
             ("input.type".to_owned(), json!({}).into()),
         ]);
-        let vphoned = start_fake_vphoned(FakeVphonedOptions { token: GUEST_TOKEN.into(), rpc, ..Default::default() }).await.unwrap();
+        let vphoned = start_fake_vphoned(FakeVphonedOptions { token: GUEST_TOKEN.into(), rpc, answers_after, ..Default::default() }).await.unwrap();
         let client = Rc::new(VphoneGuestClient::new(VphoneGuestEndpoint { port: vphoned.port, token: GUEST_TOKEN.into() }));
         let device = VphoneBridgeDevice { client, screen: Some(VphoneScreenSize { width: 402.0, height: 874.0 }) };
         let bridge = VphoneBridge::new(VphoneBridgeOptions {
             token: BRIDGE_TOKEN.into(),
             device: Rc::new(move |id| (id == "orq-lease1").then(|| device.clone())),
-            logger: rt::console::silent(),
+            logger,
         });
         let origin = bridge.start().await.unwrap();
         World { vphoned, bridge, origin }
@@ -98,10 +101,10 @@ impl World {
 #[rt::test]
 async fn stream_avcc_vphone_frames_arrive_as_serve_sim_envelopes_the_panel_decodes() {
     let w = World::start().await;
-    let got = w.read_stream("/vendor/serve-sim/helper/orq-lease1/stream.avcc", |data| avcc_demux(data).chunks.len() >= 3).await;
+    let got = w.read_stream("/vendor/serve-sim/helper/orq-lease1/stream.avcc", |data| avcc_demux(data).len() >= 3).await;
     assert_eq!(got.status, 200);
     assert_eq!(got.type_.as_deref(), Some("application/octet-stream"));
-    let chunks: Vec<_> = avcc_demux(&got.bytes).chunks.into_iter().map(|chunk| (chunk.type_, chunk.payload.to_vec())).collect();
+    let chunks: Vec<_> = avcc_demux(&got.bytes).into_iter().map(|chunk| (chunk.type_, chunk.payload.to_vec())).collect();
     let expected = [
         (AvccChunkType::Description, FIXTURE_AVCC.to_vec()),
         (AvccChunkType::Keyframe, FIXTURE_KEY_AU.to_vec()),
@@ -211,7 +214,7 @@ async fn the_input_socket_admits_sends_the_screen_config_and_relays_touches_butt
     let first_two = received.borrow().clone();
     assert_eq!(first_two[0], [INPUT_ADMITTED][..]);
     assert_eq!(first_two[1][0], SCREEN_CONFIG);
-    assert_eq!(rt::json::parse(std::str::from_utf8(&first_two[1][1..]).unwrap()).unwrap(), json!({ "width": 402, "height": 874, "orientation": "portrait" }));
+    assert_eq!(rt::json::parse(std::str::from_utf8(&first_two[1][1..]).unwrap()).unwrap(), json!({ "width": 402, "height": 874, "orientation": "portrait", "acceptsText": true }));
 
     let send = |tag: u8, payload: Value| {
         ws.send_with([&[tag], rt::json::stringify(&payload).as_bytes()].concat(), SendOptions::binary(true)).unwrap();
@@ -258,5 +261,60 @@ async fn the_input_socket_admits_sends_the_screen_config_and_relays_touches_butt
     let first_button = calls.iter().position(|call| call.method == "input.button");
     assert!(first_button > calls.iter().rposition(|call| call.method == "input.touch"));
     assert!(w.vphoned.origin_refusals.borrow().is_empty());
+    w.close().await;
+}
+
+/// "a full input queue drops new presses but still releases what is held, and says so once"
+#[rt::test]
+async fn a_full_input_queue_drops_new_presses_but_still_releases_what_is_held_and_says_so_once() {
+    #[derive(Default)]
+    struct Warnings(RefCell<Vec<String>>);
+    impl Logger for Warnings {
+        fn warn(&self, line: &str) {
+            self.0.borrow_mut().push(line.into());
+        }
+    }
+    let answers = Deferred::<()>::new();
+    let warnings = Rc::new(Warnings::default());
+    let w = World::start_with(warnings.clone(), Some(answers.clone())).await;
+    let options = ClientOptions { headers: bearer(BRIDGE_TOKEN).into(), ..Default::default() };
+    let ws = WebSocket::new(&w.socket_url(), options).unwrap();
+    let (admitted, answered) = (Deferred::<()>::new(), Deferred::<()>::new());
+    let (first, pong) = (admitted.clone(), answered.clone());
+    ws.on_message(move |_, _| {
+        first.resolve(());
+    });
+    ws.on_pong(move |_| {
+        pong.resolve(());
+    });
+    admitted.promise().await;
+    let send = |tag: u8, payload: Value| {
+        ws.send_with([&[tag], rt::json::stringify(&payload).as_bytes()].concat(), SendOptions::binary(true)).unwrap();
+    };
+    send(KEY, json!({ "type": "down", "usage": 4 }));
+    w.vphoned.wait_for_call("input.hid", 0).await;
+
+    // The first key waits for its answer; 256 more fill the queue.
+    for i in 0..255 {
+        send(KEY, json!({ "type": if i % 2 == 0 { "down" } else { "up" }, "usage": 5 }));
+    }
+    send(BUTTON, json!({ "button": "home" }));
+    send(KEY, json!({ "type": "down", "usage": 6 }));
+    send(KEY, json!({ "type": "up", "usage": 6 }));
+    send(KEY, json!({ "type": "up", "usage": 5 }));
+    send(KEY, json!({ "type": "up", "usage": 4 }));
+    ws.ping("").unwrap();
+    answered.promise().await;
+
+    answers.resolve(());
+    w.vphoned.wait_for_call("input.button", 0).await;
+    ws.send(rt::json::stringify(&json!({ "type": "text", "text": "end" }))).unwrap();
+    w.vphoned.wait_for_call("input.type", 0).await;
+    let calls = w.vphoned.calls.borrow().clone();
+    assert_eq!(calls.iter().position(|call| call.method == "input.button"), Some(256));
+    let last: Vec<_> = calls[257..].iter().map(|call| Value::Object(call.params.clone())).collect();
+    assert_eq!(last, [json!({ "page": 7, "usage": 5, "down": false }), json!({ "page": 7, "usage": 4, "down": false }), json!({ "text": "end" })]);
+    assert_eq!(*warnings.0.borrow(), ["[devices] vphone input dropped: the research iPhone is not keeping up"]);
+    ws.terminate();
     w.close().await;
 }

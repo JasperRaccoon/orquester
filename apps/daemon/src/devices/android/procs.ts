@@ -2,7 +2,8 @@
  * Linux `/proc` reads for the local Android host: is a recorded pid still the process we started
  * (its environment names this appdir), its process group, its CPU time (golden-snapshot settle),
  * its children (hub capture sessions), and the loopback connections on a port (hub viewers).
- * Parsers are pure and tested; the readers swallow errors (a vanished pid reads as gone).
+ * Parsers are pure and tested; the per-process readers answer "gone" only for a pid that vanished or is another
+ * user's, and reject when `/proc` cannot be read (out of file descriptors).
  */
 
 import { readdir, readFile } from "node:fs/promises";
@@ -52,12 +53,22 @@ export function parseProcStat(text: string): ProcStat | null {
   };
 }
 
-export async function readProcStat(pid: number): Promise<ProcStat | null> {
+/** How many processes one pass over `/proc` reads at once (each holds a file descriptor). */
+const PROC_READ_CONCURRENCY = 24;
+
+/** A file of `/proc/<pid>`, or null when the process is gone or another user's. Any other failure says nothing about the process and rejects. */
+async function readProcFile(pid: number, name: "stat" | "cmdline" | "environ"): Promise<string | null> {
   try {
-    return parseProcStat(await readFile(`/proc/${pid}/stat`, "utf8"));
-  } catch {
-    return null;
+    return await readFile(`/proc/${pid}/${name}`, "utf8");
+  } catch (error) {
+    if (["ENOENT", "ESRCH", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    throw error;
   }
+}
+
+export async function readProcStat(pid: number): Promise<ProcStat | null> {
+  const text = await readProcFile(pid, "stat");
+  return text === null ? null : parseProcStat(text);
 }
 
 /** Alive and not a zombie. */
@@ -68,26 +79,19 @@ export async function isProcessAlive(pid: number, on?: Pick<ProcSource, "procSta
 }
 
 export async function readCmdline(pid: number): Promise<string[]> {
-  try {
-    return (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0").filter(Boolean);
-  } catch {
-    return [];
-  }
+  return ((await readProcFile(pid, "cmdline")) ?? "").split("\0").filter(Boolean);
 }
 
-/** The process's environment (same-user processes only), or null when unreadable. */
+/** The process's environment (same-user processes only), or null when it is gone or another user's. */
 export async function readEnviron(pid: number): Promise<Map<string, string> | null> {
-  try {
-    const raw = await readFile(`/proc/${pid}/environ`, "utf8");
-    const env = new Map<string, string>();
-    for (const entry of raw.split("\0")) {
-      const at = entry.indexOf("=");
-      if (at > 0) env.set(entry.slice(0, at), entry.slice(at + 1));
-    }
-    return env;
-  } catch {
-    return null;
+  const raw = await readProcFile(pid, "environ");
+  if (raw === null) return null;
+  const env = new Map<string, string>();
+  for (const entry of raw.split("\0")) {
+    const at = entry.indexOf("=");
+    if (at > 0) env.set(entry.slice(0, at), entry.slice(at + 1));
   }
+  return env;
 }
 
 /** Whether `pid` runs with `key=value` in its environment and its argv contains every `argvIncludes` (the pid was not reused). */
@@ -100,18 +104,20 @@ export async function processMatches(pid: number, marker: { key: string; value: 
   return argvIncludes.every((part) => argv.some((arg) => arg.includes(part)));
 }
 
-/** Every pid now. */
+/** Every pid now; none on a system without `/proc`. */
 export async function listPids(): Promise<number[]> {
-  try {
-    return (await readdir("/proc")).filter((name) => /^\d+$/.test(name)).map(Number);
-  } catch {
-    return [];
-  }
+  const names = await readdir("/proc").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  return names.filter((name) => /^\d+$/.test(name)).map(Number);
 }
 
 /** Every live process's stat (one pass over /proc). */
 export async function listProcStats(): Promise<ProcStat[]> {
-  const stats = await Promise.all((await listPids()).map((pid) => readProcStat(pid)));
+  const pids = await listPids();
+  const stats: (ProcStat | null)[] = [];
+  for (let at = 0; at < pids.length; at += PROC_READ_CONCURRENCY) stats.push(...(await Promise.all(pids.slice(at, at + PROC_READ_CONCURRENCY).map(readProcStat))));
   return stats.filter((stat): stat is ProcStat => stat !== null && stat.state !== "Z");
 }
 

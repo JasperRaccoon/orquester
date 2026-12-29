@@ -5,7 +5,6 @@ use rt_core::{Error, Result, next_tick};
 use rt_js::url::UrlSearchParams;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::cell::RefCell;
 
 /// `BodyInit | null`: what a request or a response is given as its body.
 #[derive(Clone, Debug, Default)]
@@ -97,16 +96,6 @@ impl Body {
     }
 }
 
-/// `cloneBody`: its body becomes one half of itself, the other is returned.
-pub(super) fn split(body: &RefCell<Option<ReadableStream>>, unusable: &str) -> Result<Option<ReadableStream>> {
-    let Some(b) = body.borrow().clone() else { return Ok(None) };
-    if b.locked() || b.disturbed() {
-        return Err(Error::type_error(unusable));
-    }
-    let (one, other) = b.tee()?;
-    body.replace(Some(one));
-    Ok(Some(other))
-}
 /// `consumeBody`.
 pub(super) async fn consume(body: Option<ReadableStream>) -> Result<Vec<u8>> {
     let Some(stream) = body else { return Ok(vec![]) };
@@ -141,11 +130,11 @@ macro_rules! mixin {
             }
             /// `body`: `None` for null.
             pub fn body(&self) -> Option<ReadableStream> {
-                self.0.body.borrow().clone()
+                self.0.body.clone()
             }
             /// `bodyUsed`.
             pub fn body_used(&self) -> bool {
-                self.0.body.borrow().as_ref().is_some_and(ReadableStream::disturbed)
+                self.0.body.as_ref().is_some_and(ReadableStream::disturbed)
             }
         }
     };

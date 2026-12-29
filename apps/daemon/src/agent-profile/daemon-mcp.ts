@@ -1,8 +1,8 @@
 /**
- * Daemon-pointing MCP servers (unified MCP design 2026-10-15 §12.1, D-12): every MCP server an
- * agent CLI would load that reaches THIS daemon's full-trust `/mcp`, so Orquester can deny it
- * inside the chats it launches (the manifest's `deny`) and the agent-profile panel
- * can say "Disabled inside Orquester chats".
+ * Daemon-pointing MCP servers: every MCP server an agent CLI would
+ * load that reaches THIS daemon's full-trust `/mcp`, so Orquester can
+ * deny it inside the chats it launches (the manifest's `deny`) and
+ * the agent-profile panel can say "Disabled inside Orquester chats".
  *
  * ## What is scanned
  *
@@ -19,21 +19,16 @@
  * scope may be keyed by any of them: with `cwd`, each of those directories is scanned as a project
  * (`projectPath` = the directory that holds the config).
  *
- * Codex loads a project-level `.codex/config.toml` only where it TRUSTS the directory (probed on
- * 0.159.0): in a git repository, each directory from the repository root down to the cwd, a
- * directory trusted when its own `[projects."<dir>"] trust_level` in that home's `config.toml` is
- * `"trusted"`, else when the repository root's is (an explicit `"untrusted"` wins; keys match
- * exactly); outside a repository, the cwd's directory alone, by its own entry. That is reported
- * for display only (`loadedByHomes`): a chat denies every Codex server found whatever the trust,
- * because the Codex session sends a harmless disabled stub for one its config does not define
- * (`adapters/codex/session-tools.ts`). For the same reason every ancestor of a scanned project is
- * read for a `.codex/config.toml` too, up to the filesystem root (Codex starts at its project
- * root — the git root, or what `project_root_markers` names — which may lie above an Orquester
- * project).
+ * Codex loads a project-level `.codex/config.toml` only where it trusts the directory, but a chat
+ * denies every Codex server found whatever the trust: the Codex session sends a harmless disabled
+ * stub for one its config does not define (`adapters/codex/session-tools.ts`). For the same reason
+ * every ancestor of a scanned project is read for a `.codex/config.toml` too, up to the filesystem
+ * root (Codex starts at its project root — the git root, or what `project_root_markers` names —
+ * which may lie above an Orquester project).
  *
  * Homes: the daemon user's own (`home: "system"`) and **every managed account home** of the
- * agent's family (`home: <account id>`; spec S11). A file already read through another home (an
- * account's `config.toml` is a symlink to the system one) is read once, under the first home.
+ * agent's family (`home: <account id>`). A file reached through several homes or projects (an
+ * account's `config.toml` is a symlink to the system one) is reported under each of them.
  * Project-level files carry `home: "system"`.
  *
  * ## When a server is flagged (most specific reason wins)
@@ -52,18 +47,6 @@
  *    nowhere near this daemon is left alone.
  *
  * Unreadable or unparsable files contribute nothing (logged by path, never by content).
- *
- * ## API (consumed by the chat manifest)
- *
- * - `DaemonMcpDetector.detect({projectPath?, cwd?})` → `DaemonPointingServer[]`: user-scope servers
- *   of every home, plus project-level ones — of `projectPath` only when it is given (what a chat in
- *   that project loads; with `cwd`, a directory inside it, of every directory from `projectPath`
- *   down to `cwd`), else of every project under the workspaces root (the panel's view).
- * - `GET /api/agent-profile/daemon-mcp-servers[?projectPath=<abs>[&cwd=<abs>]]` (both transports;
- *   bearer on HTTP) answers `{servers}` from the same call.
- * - `DaemonMcpDetector.check(candidate)` → the reason a definition (an `edit_agent_profile`
- *   change, the current one merged in) would be flagged, or null. Socket-only route
- *   `POST /api/agent-profile/daemon-mcp-servers/check` for the tool's card preview.
  */
 
 import type { Dirent } from "node:fs";
@@ -72,17 +55,22 @@ import { dirname, join, resolve, sep } from "node:path";
 import type { FastifyInstance } from "fastify";
 import {
   AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE,
+  DAEMON_MCP_SERVERS_CHECK_ROUTE,
   isAgentProfileAgentId,
+  SESSION_TOOLS_SERVER_NAME,
+  mcpEnvRefs,
   type AgentProfileAgentId,
+  type DaemonMcpCheckResponse,
+  type DaemonMcpReplaced,
   type DaemonMcpServersResponse,
   type DaemonPointingReason,
   type DaemonPointingServer
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import type { AgentHomes } from "./adapters/types.ts";
 import { parseToml, isTable, type TomlTable } from "./adapters/grok/toml-patch.ts";
 import { parseJsoncObject } from "./adapters/opencode/jsonc.ts";
 import { AgentProfileError } from "./errors.ts";
-import { DAEMON_MCP_SERVERS_CHECK_ROUTE, type DaemonMcpCheckResponse } from "@orquester/api";
 
 /** What the daemon knows about itself; injected by `index.ts`. Never exposes the bearer. */
 export interface DaemonMcpIdentity {
@@ -118,18 +106,12 @@ export interface McpCandidate {
   envRefs: string[];
 }
 
-/** The name Orquester's own in-chat server uses (`SESSION_TOOLS_SERVER_NAME`). */
-const ORQUESTER_NAME = "orquester";
 const MCP_PATH = "/mcp";
 const CLAUDE_JSON = ".claude.json";
 const OPENCODE_FILES = ["config.json", "opencode.json", "opencode.jsonc"] as const;
 const OPENCODE_PROJECT_FILES = ["opencode.json", "opencode.jsonc"] as const;
 /** A config file larger than this is not read (no CLI config is close). */
 const MAX_CONFIG_BYTES = 8 * 1024 * 1024;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];
@@ -218,7 +200,7 @@ export function pointingReason(candidate: McpCandidate, identity: DaemonMcpIdent
   for (const text of [candidate.url, ...candidate.values]) {
     if (text !== undefined && /^\s*(?:https?|wss?):\/\//i.test(text) && urlReachesDaemon(text, port, origins)) return "url";
   }
-  return candidate.name === ORQUESTER_NAME ? "name" : null;
+  return candidate.name === SESSION_TOOLS_SERVER_NAME ? "name" : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +231,7 @@ function tomlCandidates(doc: TomlTable): McpCandidate[] {
       name,
       ...(typeof def.url === "string" ? { url: def.url } : {}),
       values: [...strings(def.http_headers), ...strings(def.headers), ...strings(def.env), ...strings(def.args), ...strings(def.command)],
-      envRefs: [...strings(def.bearer_token_env_var), ...strings(def.env_http_headers), ...strings(def.env_vars)]
+      envRefs: mcpEnvRefs(def)
     }];
   });
 }
@@ -286,12 +268,7 @@ interface ScanTarget {
   local?: { only?: ReadonlySet<string> };
   /** Every home of `agent` loads this file (`DaemonPointingServer.allHomes`). */
   allHomes?: true;
-  /** A Codex project-level file: the cwd of the chat it is read for (its trust decides who loads it). */
-  codexCwd?: string;
 }
-
-/** Each Codex home's project trust table (`[projects."<dir>"] trust_level`). */
-type CodexTrust = { home: string; levels: ReadonlyMap<string, string> }[];
 
 export class DaemonMcpDetector {
   constructor(
@@ -316,23 +293,26 @@ export class DaemonMcpDetector {
     // A project reached through a symlink: Codex may resolve its layers from the LINK's path, so
     // that path's ancestors are read too.
     const lexical = options.projectPath !== undefined && projectFilter !== undefined && resolve(options.projectPath) !== projectFilter ? [resolve(options.projectPath)] : [];
-    const targets = await this.targets(dirs, options.cwd !== undefined ? dirs?.at(-1) : undefined, lexical);
-    const codexTrust = targets.some((target) => target.codexCwd !== undefined) ? await this.codexTrust() : [];
-    const gitRoots = new Map<string, Promise<string | undefined>>();
-    const seenFiles = new Set<string>();
+    const targets = await this.targets(dirs, lexical);
+    const texts = new Map<string, string | null>();
+    const unparsable = new Set<string>();
     const out: DaemonPointingServer[] = [];
     const seen = new Set<string>();
     for (const target of targets) {
       const real = await realpathOr(target.path);
-      const fileKey = `${target.agent}\0${target.shape}\0${real}`;
-      if (seenFiles.has(fileKey)) continue;
-      seenFiles.add(fileKey);
-      const text = await this.read(real);
+      let text = texts.get(real);
+      if (text === undefined) {
+        text = await this.read(real);
+        texts.set(real, text);
+      }
       if (text === null) continue;
       let found: { candidate: McpCandidate; scope: "user" | "project"; projectPath?: string }[];
       try {
         found = await this.candidatesOf(target, text);
       } catch (error) {
+        const fileKey = `${target.agent}\0${target.shape}\0${real}`;
+        if (unparsable.has(fileKey)) continue;
+        unparsable.add(fileKey);
         this.sources.logger?.warn(`daemon-pointing MCP scan: ${target.path} could not be parsed (${error instanceof Error ? error.name : "error"}); skipped.`);
         continue;
       }
@@ -352,17 +332,6 @@ export class DaemonMcpDetector {
           continue;
         }
         seen.add(key);
-        let loadedByHomes: string[] | undefined;
-        if (target.codexCwd !== undefined && target.projectPath !== undefined) {
-          // Codex matches its trust keys against real paths.
-          const cwd = await realpathOr(target.codexCwd);
-          let gitRoot = gitRoots.get(cwd);
-          if (gitRoot === undefined) {
-            gitRoot = this.gitRoot(cwd);
-            gitRoots.set(cwd, gitRoot);
-          }
-          loadedByHomes = codexLoadingHomes(await realpathOr(target.projectPath), cwd, await gitRoot, codexTrust);
-        }
         out.push({
           agent: target.agent,
           home: target.home,
@@ -370,8 +339,7 @@ export class DaemonMcpDetector {
           ...(projectPath ? { projectPath } : {}),
           name: candidate.name,
           reason,
-          ...(target.allHomes ? { allHomes: true as const } : {}),
-          ...(loadedByHomes !== undefined ? { loadedByHomes } : {})
+          ...(target.allHomes ? { allHomes: true as const } : {})
         });
       }
     }
@@ -418,54 +386,7 @@ export class DaemonMcpDetector {
     return dirs;
   }
 
-  /** The trust table of every Codex home (system and managed accounts); an unreadable one trusts nothing. */
-  private async codexTrust(): Promise<CodexTrust> {
-    let accounts: { id: string; home: string }[] = [];
-    try {
-      accounts = await this.sources.accountHomes("codex");
-    } catch {
-      accounts = [];
-    }
-    const homes = [{ id: "system", home: this.sources.homes.codexHome }, ...accounts];
-    const out: { home: string; levels: Map<string, string> }[] = [];
-    for (const { id, home } of homes) {
-      const levels = new Map<string, string>();
-      const text = await this.read(await realpathOr(join(home, "config.toml")));
-      let projects: unknown;
-      try {
-        projects = text === null ? undefined : parseToml(text).projects;
-      } catch {
-        projects = undefined;
-      }
-      if (isTable(projects)) {
-        for (const [dir, entry] of Object.entries(projects)) {
-          if (!isTable(entry) || typeof entry.trust_level !== "string") continue;
-          // As written, and as its real path: a key spelled through a symlink still counts (at worst
-          // a server is denied that Codex would not load — the thread fails closed, never open).
-          levels.set(dir, entry.trust_level);
-          const real = await realpathOr(dir);
-          if (!levels.has(real)) levels.set(real, entry.trust_level);
-        }
-      }
-      out.push({ home: id, levels });
-    }
-    return out;
-  }
-
-  /** The git repository `cwd` is in, as Codex finds it (display only: `loadedByHomes`). */
-  private async gitRoot(cwd: string): Promise<string | undefined> {
-    for (let dir = cwd; ; dir = dirname(dir)) {
-      try {
-        await lstat(join(dir, ".git"));
-        return dir;
-      } catch {
-        // Not here: one level up.
-      }
-      if (dirname(dir) === dir) return undefined;
-    }
-  }
-
-  private async targets(dirs: readonly string[] | undefined, cwd: string | undefined, lexical: readonly string[] = []): Promise<ScanTarget[]> {
+  private async targets(dirs: readonly string[] | undefined, lexical: readonly string[]): Promise<ScanTarget[]> {
     const { homes } = this.sources;
     const targets: ScanTarget[] = [];
     const local = dirs ? { only: new Set(dirs) } : {};
@@ -517,13 +438,12 @@ export class DaemonMcpDetector {
       }
     }
     for (const dir of ancestors) {
-      targets.push({ home: "system", scope: "project", projectPath: dir, agent: "codex", path: join(dir, ".codex", "config.toml"), shape: "toml", codexCwd: cwd ?? dir });
+      targets.push({ home: "system", scope: "project", projectPath: dir, agent: "codex", path: join(dir, ".codex", "config.toml"), shape: "toml" });
     }
     for (const project of projects) {
       const base = { home: "system", scope: "project" as const, projectPath: project };
       targets.push({ ...base, agent: "claude", path: join(project, ".mcp.json"), shape: "mcp-json" });
-      // A project root read on its own (no chat cwd) is its own cwd.
-      targets.push({ ...base, agent: "codex", path: join(project, ".codex", "config.toml"), shape: "toml", codexCwd: cwd ?? project });
+      targets.push({ ...base, agent: "codex", path: join(project, ".codex", "config.toml"), shape: "toml" });
       targets.push({ ...base, agent: "grok", path: join(project, ".grok", "config.toml"), shape: "toml" });
       for (const name of OPENCODE_PROJECT_FILES) targets.push({ ...base, agent: "opencode", path: join(project, name), shape: "opencode" });
     }
@@ -575,18 +495,6 @@ export class DaemonMcpDetector {
   }
 }
 
-/**
- * The Codex homes that load the project-level `.codex/config.toml` in `dir` for a chat in `cwd`
- * (see the module header): `dir` is one of the layers Codex reads there, and that home trusts it.
- */
-export function codexLoadingHomes(dir: string, cwd: string, gitRoot: string | undefined, trust: CodexTrust): string[] {
-  const layer = gitRoot !== undefined ? (dir === gitRoot || dir.startsWith(`${gitRoot}${sep}`)) && (cwd === dir || cwd.startsWith(`${dir}${sep}`)) : dir === cwd;
-  if (!layer) return [];
-  return trust
-    .filter(({ levels }) => (levels.get(dir) ?? (gitRoot !== undefined ? levels.get(gitRoot) : undefined)) === "trusted")
-    .map(({ home }) => home);
-}
-
 async function realpathOr(path: string): Promise<string> {
   try {
     return await realpath(path);
@@ -632,11 +540,29 @@ export async function listProjectDirs(workspacesRoot: string): Promise<string[]>
 // Routes
 // ---------------------------------------------------------------------------
 
-/** The current definition of an MCP item, as a candidate (real values, daemon-side only). */
-export type CurrentMcpCandidate = (agent: AgentProfileAgentId, id: string) => Promise<McpCandidate | null>;
+/** The current definition of an MCP item without its `replaced` parts, as a candidate (real values, daemon-side only). */
+export type CurrentMcpCandidate = (agent: AgentProfileAgentId, id: string, replaced: DaemonMcpReplaced) => Promise<McpCandidate | null>;
 
 const CHECK_VALUES_MAX = 2_000;
 const CHECK_VALUE_MAX_CHARS = 64 * 1024;
+
+/** Whether `value` is a list of strings within the check's limits. */
+function isCheckList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= CHECK_VALUES_MAX && value.every((entry) => typeof entry === "string" && entry.length <= CHECK_VALUE_MAX_CHARS);
+}
+
+/** A check's `replaced`, or null when it is malformed. */
+function parseReplaced(value: unknown): DaemonMcpReplaced | null {
+  if (value === undefined || value === null) return {};
+  if (!isRecord(value)) return null;
+  const replaced: DaemonMcpReplaced = { args: value.args === true, command: value.command === true };
+  for (const part of ["env", "headers", "advanced"] as const) {
+    const keys = value[part] ?? [];
+    if (!isCheckList(keys)) return null;
+    replaced[part] = keys;
+  }
+  return replaced;
+}
 
 export function registerDaemonMcpServersRoutes(
   app: FastifyInstance,
@@ -667,21 +593,25 @@ export function registerDaemonMcpServersRoutes(
   app.post<{ Body: unknown }>(DAEMON_MCP_SERVERS_CHECK_ROUTE, async (request, reply) => {
     const body = request.body;
     const bad = (message: string) => reply.code(400).send({ error: { code: "INVALID_REQUEST", message } });
-    if (!isRecord(body) || !isAgentProfileAgentId(body.agent) || typeof body.name !== "string") return bad("Expected {agent, name, url?, values?, id?}.");
+    if (!isRecord(body) || !isAgentProfileAgentId(body.agent) || typeof body.name !== "string") return bad("Expected {agent, name, url?, values?, envRefs?, id?}.");
     if (body.url !== undefined && typeof body.url !== "string") return bad("url must be a string.");
     if (body.id !== undefined && typeof body.id !== "string") return bad("id must be a string.");
     const values = body.values ?? [];
-    if (!Array.isArray(values) || values.length > CHECK_VALUES_MAX || !values.every((v) => typeof v === "string" && v.length <= CHECK_VALUE_MAX_CHARS)) {
-      return bad("values must be a list of strings.");
-    }
-    const candidate: McpCandidate = { name: body.name, ...(body.url ? { url: body.url } : {}), values: values as string[], envRefs: [] };
+    if (!isCheckList(values)) return bad("values must be a list of strings.");
+    const envRefs = body.envRefs ?? [];
+    if (!isCheckList(envRefs)) return bad("envRefs must be a list of strings.");
+    const replaced = parseReplaced(body.replaced);
+    if (replaced === null) return bad("replaced must name what the update replaces.");
+    const candidate: McpCandidate = { name: body.name, ...(body.url ? { url: body.url } : {}), values, envRefs };
     if (body.id && deps.current) {
       try {
-        const current = await deps.current(body.agent, body.id);
+        const current = await deps.current(body.agent, body.id, replaced);
         if (current) {
-          candidate.values.push(...current.values);
           candidate.envRefs.push(...current.envRefs);
-          if (candidate.url === undefined && current.url !== undefined) candidate.url = current.url;
+          if (body.transportSwitched !== true) {
+            candidate.values.push(...current.values);
+            if (candidate.url === undefined && current.url !== undefined) candidate.url = current.url;
+          }
         }
       } catch (error) {
         if (!(error instanceof AgentProfileError)) throw error;

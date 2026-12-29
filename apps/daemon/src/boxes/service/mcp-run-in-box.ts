@@ -1,5 +1,5 @@
 /**
- * "Run in box" for the agents' own MCP servers (Agent config, Global; spec 2026-10-19 §8.4):
+ * "Run in box" for the agents' own MCP servers (Agent config, Global):
  * `boxRoutes.mcpRunInBox`. The servers are the ones Agent config lists for Claude, Codex and Grok
  * (their config files stay the only source of truth); the switch lives in `box-mcp.json`
  * (`packages/config` box-mcp.ts), which the agent host reads at every box chat launch. A server
@@ -20,7 +20,7 @@ import {
 import { runInBoxServerNames, withRunInBox } from "@orquester/config";
 import type { FastifyInstance } from "fastify";
 
-import { BoxError } from "./errors.ts";
+import { BoxError, boxesDisabled } from "./errors.ts";
 import { sendBoxError } from "./routes.ts";
 
 /** The agents whose chats run in boxes (OpenCode has no box support). */
@@ -81,17 +81,11 @@ export function registerBoxMcpRunInBoxRoutes(app: FastifyInstance, deps: BoxMcpR
     return { servers };
   };
 
-  app.get(boxRoutes.mcpRunInBox, async (_request, reply) => {
-    try {
-      return await response();
-    } catch (error) {
-      return sendBoxError(reply, error);
-    }
-  });
+  app.get(boxRoutes.mcpRunInBox, () => response());
 
   app.put<{ Body: SetBoxMcpRunInBoxRequest }>(boxRoutes.mcpRunInBox, async (request, reply) => {
     try {
-      if (!deps.enabled()) throw new BoxError(409, "BOXES_DISABLED", "Ephemeral AI VMs is turned off in Settings → Plugins.");
+      if (!deps.enabled()) throw boxesDisabled();
       const body = parseSetRunInBox(request.body);
       if (!body) throw new BoxError(400, "BOX_INVALID_REQUEST", "Send `{ agent, name, runInBox }` for a Claude, Codex or Grok MCP server.");
       const write = writes.then(async () => deps.writeJson(deps.file, withRunInBox(await readSettings(deps), body.agent, body.name, body.runInBox)));

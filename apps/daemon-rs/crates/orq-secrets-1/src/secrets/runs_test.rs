@@ -4,13 +4,14 @@ use super::*;
 use orq_api_5::api_pkg::{BoxChannelSpec, BoxDetachedProcInfo, BoxPathMap, BoxSysInfo, SecretSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::principal::USER_PRINCIPAL;
 use orq_boxes_1::boxes::contracts::{
-    BoxFileData, BoxForwardToHostOptions, BoxHostForward, BoxProcessEvents, BoxReadFileOptions, BoxReadTarOptions, BoxWriteFileOptions, BoxWriteTarOptions,
+    BoxFileData, BoxForwardToHostOptions, BoxHostForward, BoxReadFileOptions, BoxReadTarOptions, BoxWriteFileOptions, BoxWriteTarOptions,
 };
+use orq_boxes_client_1::boxes::testing::ScriptedProcess;
 use orq_root_3::git::GitOriginReader;
 use rt::console::silent;
 use rt::events::Emitter;
 use rt::fs::MkdirOptions;
-use rt::stream::{Duplex, PassThrough, Readable, Writable};
+use rt::stream::{Duplex, Readable};
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
 
@@ -38,7 +39,6 @@ async fn loaded_service(file: String, workspaces_dir: String) -> Rc<SecretsServi
         machine_name: None,
         publish: None,
         logger: Some(silent()),
-        now: None,
     });
     service.load().await;
     service
@@ -151,62 +151,17 @@ async fn cancel_and_a_closed_chat_stop_a_run() {
 
 // A paired machine
 
-struct FakeProcess {
-    stdin: PassThrough,
-    stdout: PassThrough,
-    stderr: PassThrough,
-    events: BoxProcessEvents,
-}
-impl FakeProcess {
-    fn new() -> Rc<Self> {
-        Rc::new(Self { stdin: PassThrough::new(), stdout: PassThrough::new(), stderr: PassThrough::new(), events: BoxProcessEvents::new() })
-    }
-}
-impl BoxProcess for FakeProcess {
-    fn stdin(&self) -> Writable {
-        self.stdin.as_writable().clone()
-    }
-    fn stdout(&self) -> Readable {
-        self.stdout.as_readable().clone()
-    }
-    fn stderr(&self) -> Readable {
-        self.stderr.as_readable().clone()
-    }
-    fn pid(&self) -> Option<i64> {
-        Some(42)
-    }
-    fn proc_id(&self) -> Option<&str> {
-        None
-    }
-    fn exit_code(&self) -> Option<i64> {
-        None
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _signal: Option<Signal>) -> bool {
-        true
-    }
-    fn resize(&self, _cols: i64, _rows: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
-}
-
 struct Attach {
     proc_id: String,
     from: i64,
-    process: Rc<FakeProcess>,
+    process: Rc<ScriptedProcess>,
 }
 
 /// A machine whose link `connected` says is up; it answers `proc.list` with `listed`.
 struct FakeMachine {
     connected: Cell<bool>,
     status: Emitter<bool>,
-    execs: RefCell<Vec<(BoxExecOptions, Rc<FakeProcess>)>>,
+    execs: RefCell<Vec<(BoxExecOptions, Rc<ScriptedProcess>)>>,
     attaches: RefCell<Vec<Attach>>,
     listed: RefCell<Vec<BoxDetachedProcInfo>>,
     /// `(proc_id, signal)`.
@@ -260,14 +215,14 @@ impl BoxConnection for FakeMachine {
         Ok(Value::Null)
     }
     fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>> {
-        let process = FakeProcess::new();
+        let process = ScriptedProcess::new(Some(42), None);
         self.execs.borrow_mut().push((options, process.clone()));
         let spawned = process.clone();
         rt::tick::next_tick(move || spawned.events.emit_spawn());
         Ok(process)
     }
     fn attach(&self, proc_id: &str, from: i64) -> Result<Rc<dyn BoxProcess>> {
-        let process = FakeProcess::new();
+        let process = ScriptedProcess::new(Some(42), None);
         self.attaches.borrow_mut().push(Attach { proc_id: proc_id.to_owned(), from, process: process.clone() });
         Ok(process)
     }
@@ -308,9 +263,6 @@ impl SecretRunMachinesPort for FakePort {
             return Err(SecretsError::new(404, SecretsErrorCode::MachineNotFound, "No such machine."));
         }
         Ok(SecretRunMachine { name: "jasper-pc".into(), connection: self.0.clone() })
-    }
-    fn name(&self, _machine_id: &str) -> Option<String> {
-        Some("jasper-pc".into())
     }
 }
 
@@ -372,6 +324,18 @@ fn masker_drops_a_cut_start_and_holds_back_a_split_value() {
     assert_eq!(masker.mask(b"x abcd", true, false), "x ");
     assert_eq!(masker.mask(b"x abcd", false, false), "x abcd");
     assert_eq!(masker.mask(b"x abcdefgh y", false, false), "x «secret:A_KEY» y");
+}
+
+/// the masker masks a complete value whole where a running end is held back and where a cut tail starts
+#[test]
+fn masker_never_cuts_a_complete_value() {
+    // Its last character could start it again; its hex spelling (22 bytes) decides how much of a cut tail goes.
+    let keys = masker(&[("A_KEY", "s3cr3t-keys")]);
+    assert_eq!(keys.mask(b"pw s3cr3t-keys", true, false), "pw «secret:A_KEY»");
+    assert_eq!(keys.mask(format!("{}s3cr3t-keys tail", "x".repeat(20)).as_bytes(), false, true), "«secret:A_KEY» tail");
+    // What follows the complete value may start another one: it stays held back.
+    let overlap = masker(&[("A_KEY", "abcd1234"), ("B_KEY", "1234wxyz")]);
+    assert_eq!(overlap.mask(b"[abcd1234wx", true, false), "[«secret:A_KEY»");
 }
 
 /// the masker catches a value inside a longer base64 text, its trimmed form, and overlapping values

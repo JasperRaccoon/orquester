@@ -1,8 +1,8 @@
 /**
- * Legacy chat-tool aliases (unified MCP design 2026-10-15 §14.1, D-9): an agent host that booted
- * before the unified catalog still advertises the 16 old session-tool names, and its chats call
- * them until its drain-restart. Once the catalog no longer serves such a name, the daemon maps the
- * call onto the tool that replaced it — with the OLD semantics:
+ * Legacy chat-tool aliases: an agent host that booted before the unified catalog
+ * still advertises the 16 old session-tool names, and its chats call them until
+ * its drain-restart. Once the catalog no longer serves such a name, the daemon
+ * maps the call onto the tool that replaced it — with the OLD semantics:
  *
  * - `thread_send` without `wait` → `send_message {reply: "none"}` (a working target is steered, as
  *   before); with `wait` → `send_message {reply: "wait"}` and `ctx.legacyAlias`, which tells
@@ -66,7 +66,7 @@ function defined(args: Args): Args {
 const pick = (args: Args, keys: readonly string[]): Args => defined(Object.fromEntries(keys.map((key) => [key, args[key]])));
 const SETTINGS_KEYS = ["agent", "model", "options", "accountId", "runtimeMode", "title"] as const;
 
-/** Spec §14.1's table. */
+/** The table. */
 const LEGACY_CHAT_TOOL_ALIASES: Readonly<Record<string, LegacyChatToolAlias>> = {
   thread_list: {
     target: "list_sessions",
@@ -176,7 +176,6 @@ function aliasTool(name: string, alias: LegacyChatToolAlias, target: AnyOrqueste
     scope: (args: Args, ctx: ScopeContext) => target.scope(mapped(args), ctx),
     ...(approval ? { approval: (args: Args, ctx: ScopeContext) => approval(mapped(args), ctx) } : {}),
     annotations: target.annotations,
-    resultKind: target.resultKind,
     ...(target.secretResultKeys ? { secretResultKeys: target.secretResultKeys } : {}),
     run: (args: Args, ctx: CallContext) =>
       target.run(mapped(args), alias.legacySemantics?.(args) === true ? { ...ctx, legacyAlias: name } : ctx)

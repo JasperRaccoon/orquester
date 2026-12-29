@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/support/env.test.ts
 use super::*;
-use rt::testing::temp_dir;
+use rt::testing::{temp_dir, write};
 use serde_json::{Value, json};
 
 const SESSION_PATH: &str = "/usr/local/bin:/usr/bin:/home/orq/.local/bin";
@@ -56,7 +56,7 @@ fn every_adapter_binds_its_account_home_through_its_own_variable() {
         let env = with_home(adapter, "/var/lib/orquester/daemon/agent-accounts/x/home");
         assert_eq!(get(&env, variable), Some("/var/lib/orquester/daemon/agent-accounts/x/home"));
     }
-    // Claude binds CLAUDE_CONFIG_DIR and must NOT move HOME (§4.5).
+    // Claude binds CLAUDE_CONFIG_DIR and must NOT move HOME.
     let claude = with_home(AgentAdapterId::Claude, "/accounts/claude/home");
     assert_eq!(get(&claude, "HOME"), Some(HOME_DIR));
     assert_eq!(get(&claude, "CLAUDE_CONFIG_DIR"), Some("/accounts/claude/home"));
@@ -148,14 +148,10 @@ fn provider_node_preload_needs_the_file_and_the_plugin_on() {
     let appdir = dir.path();
     let preload = ts_rust_preload_path(appdir);
     let config = plugins_config_path(appdir);
-    let write = |path: &str, text: &str| {
-        fs::mkdir(&rt::path::dirname(path), rt::fs::MkdirOptions::RECURSIVE).unwrap();
-        fs::write_file(path, text).unwrap();
-    };
     let state = |record: Value| json!({ "version": 1, "plugins": { "ts-rust": record, "other": { "kept": true } } }).to_string();
 
     assert_eq!(provider_node_preload(appdir), None, "nothing on disk");
-    write(&config, &state(json!({ "enabled": true })));
+    write(&config, state(json!({ "enabled": true })));
     assert_eq!(provider_node_preload(appdir), None, "enabled, but no preload file yet");
 
     write(&preload, "// preload\n");

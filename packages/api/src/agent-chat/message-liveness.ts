@@ -1,39 +1,23 @@
 /**
- * Whether a message is still being written (spec §5.1, §7.3) — one rule for
- * every reader that shows it.
+ * Whether a message is still being written: one rule for every reader that
+ * shows it.
  *
  * A message's `streaming` flag is the log's last word on it, and the log can
  * say `true` for good:
  *
  * - a subagent's words that rode no turn were never closed until ingestion
- *   learned to settle them on their own completion (`handleTurnlessCompletion`
- *   in `apps/daemon/src/agent-host/ingestion/index.ts`) — Claude CLI 2.1.280
- *   runs agents in the background by default, and one live thread held 5 479
- *   such messages, each a "Thinking" shimmer in its drill-in forever;
+ *   learned to settle them on their own completion (`handleTurnlessCompletion`);
  * - a host that is killed closes nothing it was streaming, and the next host's
- *   first load does not close it either
- *   (`apps/daemon/src/agent-host/orchestration/leftover-work.ts`): every
+ *   first load does not close it either (`leftover-work.ts`): every
  *   `thread.message-sent` moves the message's span in the thread index to its
- *   line, so a settle appended at the end of the log stretched an old message
- *   over everything after it, and "Load older" lost those rows.
+ *   line, so a settle appended at the end of the log would stretch an old
+ *   message over everything after it.
  *
- * So the flag is never read on its own. A message reads as streaming
- * ({@link isMessageStreaming}) only while something can still be writing it:
- * its flag says so, the session is live — the notion the roster fold's
- * session-death pass uses ({@link isSessionLive}) — and either it belongs to
- * the turn the session is running or its owner (`agentId`) is an agent the
- * roster shows active (`pending`, `running`, `waiting`). Otherwise it reads as
- * settled. A turnless message nobody owns therefore never reads as streaming:
- * no turn and no agent can still be writing it.
- *
- * Pure and read-side. The fold keeps the flag as the log wrote it (so no
- * `FOLD_SNAPSHOT_VERSION` bump), the thread index still indexes a message at
- * its own close, and nothing is written. What renders or reports liveness goes
- * through it — the GUI's message rows (the reasoning row's "Thinking" shimmer,
- * an answer's streaming text) and its turn folds (a streaming answer keeps its
- * turn unfolded), in the timeline, the history and the drill-in alike; what
- * merges a stream keeps reading the flag — the fold, ingestion, the index, the
- * GUI's streamed-text fast path (`isStreamingMessageTextUpdate`).
+ * So the flag is never read on its own: what renders or reports liveness goes
+ * through {@link isMessageStreaming}. Pure and read-side; the fold keeps the
+ * flag as the log wrote it, and what merges a stream keeps reading it: the
+ * fold, ingestion, the index, and the GUI's streamed-text fast path
+ * (`isStreamingMessageTextUpdate`).
  */
 
 import { isSessionLive } from "./fold.ts";

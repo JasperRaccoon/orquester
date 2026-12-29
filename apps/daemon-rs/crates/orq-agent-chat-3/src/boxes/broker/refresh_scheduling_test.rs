@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/broker/refresh-scheduling.test.ts
 //!
-//! Refresh scheduling with the real pieces (spec 2026-10-19 boxes §7): the session router's host-local account set, `AgentAccountsService`'s
+//! Refresh scheduling with the real pieces: the session router's host-local account set, `AgentAccountsService`'s
 //! single refresher (fetch mocked), and the broker over real files.
 use crate::agent_chat::chat_sessions::{ChatSessionCreateInput, ChatSessionManager, ChatSessionManagerOptions};
 use crate::agent_chat::session_router::{ChatAwareSessionManager, ChatSessionLifecycle};
@@ -58,6 +58,7 @@ fn pty_row(id: &str, project_path: &str, account_id: &str, status: SessionStatus
 struct PtyRows {
     lifecycle: SessionLifecycle,
     rows: Vec<SessionSummary>,
+    unclaimed: Vec<String>,
 }
 #[async_trait(?Send)]
 impl ISessionManager for PtyRows {
@@ -74,9 +75,6 @@ impl ISessionManager for PtyRows {
         unreachable!()
     }
     async fn scrollback(&self, _: &str) -> String {
-        unreachable!()
-    }
-    fn buffer(&self, _: &str) -> String {
         unreachable!()
     }
     fn activity(&self, _: &str) -> Option<SessionActivity> {
@@ -99,12 +97,14 @@ impl ISessionManager for PtyRows {
         unreachable!()
     }
     fn shutdown(&self) {}
-    fn close_all(&self) {}
     async fn reattach(&self) -> Result<()> {
         Ok(())
     }
     fn live_account_ids(&self) -> IndexSet<String> {
         self.rows.iter().filter(|row| row.status == SessionStatus::Running).filter_map(|row| row.account_id.clone()).collect()
+    }
+    fn unclaimed_account_ids(&self) -> IndexSet<String> {
+        self.unclaimed.iter().cloned().collect()
     }
     fn persist_index_now(&self) {}
 }
@@ -125,8 +125,11 @@ struct Router {
     chat: Rc<ChatSessionManager>,
 }
 fn router(rows: Vec<SessionSummary>) -> Router {
+    router_with(rows, vec![])
+}
+fn router_with(rows: Vec<SessionSummary>, unclaimed: Vec<String>) -> Router {
     let chat = ChatSessionManager::new(ChatSessionManagerOptions::default());
-    let sessions = ChatAwareSessionManager::new(Rc::new(PtyRows { rows, ..Default::default() }), chat.clone(), Rc::new(NoHooks));
+    let sessions = ChatAwareSessionManager::new(Rc::new(PtyRows { rows, unclaimed, ..Default::default() }), chat.clone(), Rc::new(NoHooks));
     sessions.set_box_project_predicate(Rc::new(|path| path == BOX_PROJECT || path.starts_with(&format!("{BOX_PROJECT}/"))));
     Router { sessions, chat }
 }
@@ -169,6 +172,13 @@ fn host_local_account_ids_leaves_out_box_projects_and_live_account_ids_does_not(
         ["acc-chat-box", "acc-chat-host", "acc-pty-box", "acc-pty-host"],
         "account removal and the orphan-home sweep still see box sessions"
     );
+}
+
+/// the account of a terminal that lost its tab is host-local, so the daemon does not refresh it
+#[rt::test]
+async fn the_account_of_a_terminal_that_lost_its_tab_is_host_local() {
+    let r = router_with(vec![pty_row("pty-host", HOST_PROJECT, "acc-pty-host", SessionStatus::Running)], vec!["acc-unclaimed".into()]);
+    assert_eq!(sorted(r.sessions.host_local_account_ids()), ["acc-pty-host", "acc-unclaimed"]);
 }
 
 struct Service {

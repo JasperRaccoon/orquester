@@ -1,5 +1,5 @@
 /**
- * "Continue in another agent…" — the picker's rules (thread lineage, spec 2026-10-14 §6): which
+ * "Continue in another agent…" — the picker's rules: which
  * agents a chat can continue in, what the fork request says for the choice, and the line that
  * tells the user what will be carried over.
  *
@@ -17,6 +17,7 @@ import {
   handoffMessagesOf,
   handoffSummaryOf,
   retainedTurnsForFork,
+  sameModelSelection,
   selectHandoffMessages,
   type ForkHandoffSummary,
   type ModelSelection,
@@ -73,10 +74,7 @@ export interface ContinueSource {
 }
 
 function sameSelection(a: ModelSelection | null, b: ModelSelection | null): boolean {
-  if (a === null || b === null) return a === b;
-  const norm = (selection: ModelSelection) =>
-    JSON.stringify([...(selection.options ?? [])].sort((x, y) => x.id.localeCompare(y.id)));
-  return a.model === b.model && norm(a) === norm(b);
+  return a === null || b === null ? a === b : sameModelSelection(a, b);
 }
 
 /** The source's account as a chip id. */
@@ -148,6 +146,12 @@ export function continueHandoffBudget(
   );
 }
 
+/** What a handoff would carry, as far as the client's window can count it. */
+export interface ContinuePreview extends ForkHandoffSummary {
+  /** Turns before the fork point: none means nothing is carried, whatever history is not loaded. */
+  keptTurns: number;
+}
+
 /**
  * What a handoff from `target` would carry, counted over the client's window: the original
  * request and the newest messages within the budget. `null` when the window cannot place the
@@ -157,10 +161,13 @@ export function continueHandoffPreview(
   state: { turns: readonly Turn[]; items: readonly ThreadItem[] },
   target: ThreadForkTarget,
   budgetBytes?: number
-): ForkHandoffSummary | null {
+): ContinuePreview | null {
   const retained = retainedTurnsForFork(state, target);
   if (retained === null) return null;
-  return handoffSummaryOf(selectHandoffMessages(handoffMessagesOf(state.items, retained), budgetBytes));
+  return {
+    ...handoffSummaryOf(selectHandoffMessages(handoffMessagesOf(state.items, retained), budgetBytes)),
+    keptTurns: retained.length
+  };
 }
 
 /**
@@ -174,7 +181,7 @@ export function continueHandoffPreview(
 export function continueSummaryText(input: {
   mode: ContinueMode;
   targetName: string;
-  preview: ForkHandoffSummary | null;
+  preview: ContinuePreview | null;
   /** The client's window does not hold the oldest turns. */
   moreOlder: boolean;
   /** The handoff's budget for the picked model ({@link continueHandoffBudget}), when known. */
@@ -189,7 +196,7 @@ export function continueSummaryText(input: {
   const carried =
     input.preview === null
       ? `Carries the original request and the newest messages that fit (up to ${formatHandoffBytes(input.budgetBytes ?? HANDOFF_BUDGET_BYTES)}); the rest stays readable.`
-      : describeHandoffSummary(input.preview, { moreOlder: input.moreOlder });
+      : describeHandoffSummary(input.preview, { moreOlder: input.moreOlder && input.preview.keptTurns > 0 });
   return `${carried} ${input.targetName} reads it with your first message.`;
 }
 

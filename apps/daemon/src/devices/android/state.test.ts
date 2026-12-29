@@ -38,23 +38,23 @@ test("state file: unreadable entries are dropped, unknown keys kept on rewrite",
   assert.equal(parseHostState(JSON.stringify({ hub: { pid: "x" } })).hub, null);
 });
 
-test("reattach: keep what runs under a live lease, reap running orphans and golden boots, forget the gone", () => {
+test("reattach: keep what runs under a live lease, reap running orphans, golden boots and what a failed stop left, forget the gone", () => {
   const state = parseHostState(
     JSON.stringify({
       hub: { pid: 10, port: 4000 },
-      emulators: [emulator("emulator-5586", 20, "live"), emulator("emulator-5588", 21, "released"), emulator("emulator-5590", 22, "live2"), emulator("emulator-5592", 23, null, true), emulator("emulator-5594", 24, null)]
+      emulators: [emulator("emulator-5586", 20, "live"), emulator("emulator-5588", 21, "released"), emulator("emulator-5590", 22, "live2"), emulator("emulator-5592", 23, null, true), emulator("emulator-5594", 24, null), { ...emulator("emulator-5596", 25, "live"), stopping: true }]
     })
   );
-  const plan = planReattach(state, new Set([10, 20, 21, 23, 24]), new Set(["live", "live2"]));
+  const plan = planReattach(state, new Set([10, 20, 21, 23, 24, 25]), new Set(["live", "live2"]));
   assert.deepEqual(plan.keep.map((e) => e.serial), ["emulator-5586"]);
-  assert.deepEqual(plan.reap.map((e) => e.serial), ["emulator-5588", "emulator-5592", "emulator-5594"]);
+  assert.deepEqual(plan.reap.map((e) => e.serial), ["emulator-5588", "emulator-5592", "emulator-5594", "emulator-5596"]);
   assert.deepEqual(plan.forget.map((e) => e.serial), ["emulator-5590"]);
   assert.equal(plan.hub, "reattach");
   assert.equal(planReattach(state, new Set([20]), new Set()).hub, "forget");
   assert.equal(planReattach(parseHostState("{}"), new Set(), new Set()).hub, "none");
 });
 
-test("state file: written atomically with mode 0600; a missing file reads empty", async () => {
+test("state file: written atomically with mode 0600; a missing file reads empty, one that cannot be read is refused", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-devices-state-"));
   try {
     const file = join(dir, "hub.json");
@@ -62,6 +62,7 @@ test("state file: written atomically with mode 0600; a missing file reads empty"
     await writeHostState(file, { version: 1, hub: null, emulators: [emulator("emulator-5586", 20, "L")], extra: {} });
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.equal((await readHostState(file)).emulators[0]?.leaseId, "L");
+    await assert.rejects(readHostState(dir), { code: "EISDIR" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

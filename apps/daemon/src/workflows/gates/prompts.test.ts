@@ -1,4 +1,4 @@
-// What a gate tells its agent deciders (spec 2026-11-10 §6.3): literal text survives both agent
+// What a gate tells its agent deciders: literal text survives both agent
 // prompt passes unchanged, the question stays a template, and the exact call is named.
 
 import assert from "node:assert/strict";

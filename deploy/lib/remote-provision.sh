@@ -152,6 +152,8 @@ else
     # in place): rebuilt in place at $sha, as provision always did — never deleted under the daemon
     # that may run from it.
     log "release ${sha:0:12} is live but not a complete build of it — rebuilding it in place"
+    # Its marker may name this very commit: after the reset, a run that comes later would believe it.
+    rm -f -- "$release_dir/$MARKER"
     git -C "$release_dir" reset --hard -q "$sha"
   else
     # A leftover of an interrupted run: start that release over from a clean worktree.
@@ -278,10 +280,9 @@ bash deploy/lib/ensure-web-fallback.sh /etc/orquester/daemon.env </dev/null
 log "5/7 systemd unit + session devtools + start"
 bash deploy/install-unit.sh </dev/null
 bash deploy/provision-devtools.sh </dev/null
-systemctl daemon-reload
-systemctl enable --now orquester
+systemctl enable orquester
 systemctl restart orquester
-curl -fsS --retry 600 --retry-delay 1 --retry-max-time 600 --retry-connrefused http://127.0.0.1:47831/health 2>/dev/null \
+curl -fsS --max-time 10 --retry 600 --retry-delay 1 --retry-max-time 600 --retry-connrefused http://127.0.0.1:47831/health 2>/dev/null \
   || curl -fsS --max-time 10 http://127.0.0.1:47831/health; echo
 
 log "6/7 Caddy vhost for $DOMAIN"

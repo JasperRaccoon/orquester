@@ -1,5 +1,5 @@
 /**
- * Pure state helpers for desktop tabs (spec §10.1): shape checks for what the
+ * Pure state helpers for desktop tabs: shape checks for what the
  * daemon sends on the `desktop` channel and `GET /api/desktops`, and the list
  * reducers the app store applies them with. A payload that fails its check is
  * dropped rather than allowed to reach shared UI state.
@@ -12,13 +12,10 @@ import type {
   DesktopWindowsPayload
 } from "@orquester/api";
 import { parseDesktopControl } from "./desktops/handoff.logic";
+import { isRecord } from "./json-record";
 
 const DESKTOP_STATUSES = new Set(["starting", "running", "stopped", "error"]);
 const APP_STATUSES = new Set(["starting", "running", "exited"]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isStringOrNull(value: unknown): value is string | null {
   return value === null || typeof value === "string";
@@ -80,7 +77,7 @@ export function parseDesktopSummary(value: unknown): DesktopSummary | null {
     activeWindowId: (value.activeWindowId as string | null) ?? null,
     ...(vm ? { box: vm } : {}),
     ...(typeof statusDetail === "string" ? { statusDetail } : {}),
-    // Automation (spec 2026-11-10 §3.1): absent from older daemons, read as nobody.
+    // Automation: absent from older daemons, read as nobody.
     control: parseDesktopControl(value.control)
   };
 }
@@ -176,7 +173,7 @@ export function desktopTabTitle(desktop: DesktopSummary): string {
   return active?.title ? `${title} · ${active.title}` : title;
 }
 
-/** The close-confirm body for a desktop with running apps (spec §10.6). */
+/** The close-confirm body for a desktop with running apps. */
 export function desktopCloseMessage(desktop: DesktopSummary): string {
   const running = runningDesktopApps(desktop);
   const names = running.map(desktopAppLabel).join(", ");

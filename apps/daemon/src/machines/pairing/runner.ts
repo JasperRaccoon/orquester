@@ -51,11 +51,12 @@ export const spawnSshRunner: SshProcessRunner = (file, args, options) =>
       timedOut = true;
       child.kill("SIGKILL");
     }, options.timeoutMs);
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout = keepTail(stdout, chunk)));
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr = keepTail(stderr, chunk)));
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => (stdout = keepTail(stdout, chunk)));
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => (stderr = keepTail(stderr, chunk)));
     child.once("error", (error: NodeJS.ErrnoException) => finish({ code: null, stdout, stderr, timedOut, spawnError: error.code ?? error.message }));
     child.once("close", (code) => finish({ code, stdout, stderr, timedOut }));
     // The remote side may exit before reading everything (a refused login): not an error here.
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(options.input ?? "");
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(options.input ?? "");
   });

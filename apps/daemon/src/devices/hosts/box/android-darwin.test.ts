@@ -15,7 +15,6 @@ arch=arm64
 user=owner
 node=/Users/owner/.nvm/versions/node/v22.21.1/bin/node
 node_version=v22.21.1
-npm=/Users/owner/.nvm/versions/node/v22.21.1/bin/npm
 hvf=1
 vm=0
 chip=Apple M4 Max

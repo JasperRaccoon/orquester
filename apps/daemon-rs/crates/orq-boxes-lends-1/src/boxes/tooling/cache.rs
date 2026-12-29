@@ -1,19 +1,20 @@
 //! Port of apps/daemon/src/boxes/tooling/cache.ts
 //!
-//! The host cache of verified tooling archives for boxes (spec §10): `box_tooling_archive_path(appdir, { tool, version, os, arch, libc })`. Only the
+//! The host cache of verified tooling archives for boxes: `box_tooling_archive_path(appdir, { tool, version, os, arch, libc })`. Only the
 //! daemon downloads; a box receives bytes the daemon checked against the release's sha512 integrity. A cached file is hashed again before every use, so
 //! a truncated or altered file is downloaded afresh rather than sent.
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::{sha512_base64, sha512_digests};
 use orq_boxes_1::boxes::contracts::ToolTarget;
 use orq_boxes_sync_1::boxes::tooling::types::{ToolArtifact, ToolingStep, ToolingStepError};
 use orq_config_3::config_pkg::{BoxToolingArchiveKey, box_tooling_archive_path, box_tooling_cache_dir};
+use orq_root_1::abortable::abortable;
 use rt::abort::AbortSignal;
 use rt::crypto::random_uuid;
 use rt::fetch::{RequestInit, fetch};
 use rt::fs::{self, MkdirOptions, RmOptions, WriteStreamOptions, create_write_stream};
 use rt::stream::{PipelineOptions, pipeline_with};
-use rt::{Deferred, Error, Promise, Result, path, re};
+use rt::{Error, Promise, Result, path, re};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -80,10 +81,11 @@ impl ToolingArchiveCache {
             self.inflight.borrow_mut().insert(file, pending.clone());
             pending
         });
-        abortable(pending, signal).await
+        // The shared download carries on for others.
+        abortable(pending, signal, |_| ToolingStepError::new(ToolingStep::Download, "cancelled").into()).await
     }
-    /// Delete every cached version of `tool` not in `keep` (all platforms).
-    pub async fn prune(&self, tool: &str, keep: &IndexSet<String>) -> Result<()> {
+    /// Delete every cached version of `tool` (all platforms) that `in_use` denies when its turn comes.
+    pub async fn prune(&self, tool: &str, in_use: impl Fn(&str) -> bool) -> Result<()> {
         if !is_safe_tooling_segment(tool) {
             return Ok(());
         }
@@ -96,7 +98,7 @@ impl ToolingArchiveCache {
             // A download in flight for that version is kept too: a provision is about to use it.
             let version_dir = path::resolve(&[&dir, &version]);
             let downloading = self.inflight.borrow().keys().any(|file| path::resolve(&[&path::dirname(file)]) == version_dir);
-            if !keep.contains(&version) && !downloading {
+            if !in_use(&version) && !downloading {
                 fs::rm(&path::join(&[&dir, &version]), RmOptions::new().recursive(true).force(true)).await?;
             }
         }
@@ -105,7 +107,7 @@ impl ToolingArchiveCache {
 }
 
 async fn fill(file: &str, url: &str, digests: &[String]) -> Result<String> {
-    if fs::stat(file).await.is_ok_and(|info| info.is_file()) {
+    if fs::is_file(file).await {
         if digests.contains(&sha512_base64(file).await?) {
             return Ok(file.to_owned());
         }
@@ -139,24 +141,5 @@ async fn fetch_to(partial: &str, url: &str, timeout: &AbortSignal) -> Result<()>
         return Err(Error::new(format!("HTTP {} from {url}", response.status())));
     };
     let sink = create_write_stream(partial, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
-    pipeline_with(&[&body.to_readable(), &sink], PipelineOptions { signal: Some(timeout.clone()), ..Default::default() }).await
-}
-
-/// `pending`, or a failure as soon as `signal` aborts (the shared download carries on for others).
-async fn abortable(pending: Promise<Result<String>>, signal: &AbortSignal) -> Result<String> {
-    if signal.aborted() {
-        return Err(ToolingStepError::new(ToolingStep::Download, "cancelled").into());
-    }
-    let outcome = Deferred::new();
-    let (cancelled, done) = (outcome.clone(), outcome.clone());
-    let listener = signal.on_abort(move |_| {
-        cancelled.reject(ToolingStepError::new(ToolingStep::Download, "cancelled").into());
-    });
-    rt::spawn(async move {
-        done.resolve(pending.await);
-    })
-    .detach();
-    let result = outcome.promise().await;
-    signal.off(listener);
-    result
+    pipeline_with(&[&body.to_readable(), &sink], PipelineOptions { signal: Some(timeout.clone()) }).await
 }

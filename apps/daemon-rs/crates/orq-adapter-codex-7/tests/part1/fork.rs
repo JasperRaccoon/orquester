@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/fork.test.ts
 //!
-//! Thread lineage, Codex's native fork (spec 2026-10-14 §6): `thread/fork` through the last kept turn, on a short-lived app-server, against the
+//! Thread lineage, Codex's native fork: `thread/fork` through the last kept turn, on a short-lived app-server, against the
 //! mock server the session tests use.
 use crate::support::{Cleanups, methods, params};
 use orq_adapter_codex_6::agent_host::adapters::codex::fork::{ForkCodexThreadInput, codex_thread_id_of, fork_codex_thread};

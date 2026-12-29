@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/desktop-host.ts
 //!
-//! Where a desktop runs (desktop spec §5, boxes: Linux VM desktops). The manager does every operation on a desktop's machine (its tmux
+//! Where a desktop runs (boxes: Linux VM desktops). The manager does every operation on a desktop's machine (its tmux
 //! service session, the files of its directory, the watches on them, signals to its process groups) through a [`DesktopHost`]:
 //! [`LocalDesktopHost`] is this machine (the behaviour desktops always had), a box's host (boxes/remote/desktop) is the same operations over
 //! the box link.
@@ -17,6 +17,7 @@ use orq_config_3::config_pkg::desktop_runtime_dir;
 use orq_desktops_x11_1::desktops::windows::DesktopWindowTrackerOptions;
 use orq_html_preview_1::plugins::session_env::session_node_options;
 use orq_root_5::tmux::{session_env_base, session_path};
+use rt::abort::AbortSignal;
 use rt::env::Env;
 use rt::events::Subscription;
 use rt::fs::{self, FsWatcher, MkdirOptions, RmOptions, WatchOptions, WriteFileOptions};
@@ -51,7 +52,7 @@ pub enum DesktopGroupOwner {
 pub struct DesktopScripts {
     pub host: String,
     pub app: String,
-    /// voxl-run.sh (spec 2026-11-10 §5).
+    /// voxl-run.sh.
     pub voxl: String,
 }
 
@@ -119,7 +120,7 @@ pub trait DesktopHost {
     async fn signal_group(&self, pgid: i64, signal: Signal, owner: Option<DesktopGroupOwner>) -> Result<()>;
     /// Whether the process `pid` carries `XAUTHORITY=<xauthority>` (a desktop app's leader, not a recycled pid).
     async fn leader_belongs_to(&self, pid: i64, xauthority: &str) -> Result<bool>;
-    /// An app's whole environment there (§5.5): that machine's base, the desktop wiring, the user's variables.
+    /// An app's whole environment there: that machine's base, the desktop wiring, the user's variables.
     async fn app_env(&self, options: DesktopAppEnvOptions) -> Result<Env>;
     /// The window tracker's options for a display there.
     fn tracker_options(&self, options: DesktopWindowTrackerOptions) -> DesktopWindowTrackerOptions;
@@ -131,7 +132,7 @@ pub trait DesktopHost {
     fn audio_spawn(&self) -> Option<DesktopAudioSpawn> {
         None
     }
-    // voxl (spec 2026-11-10 §5)
+    // voxl
     /// The voxl binary there and whether it runs (`--version`). A box gets the host's binary copied in first (content-hashed, once).
     async fn voxl(&self, options: DesktopVoxlOptions) -> Result<DesktopVoxlStatus>;
     /// A 127.0.0.1 port there for voxl to listen on (a taken one fails voxl's bind; the start retries).
@@ -274,7 +275,7 @@ impl DesktopHost for LocalDesktopHost {
             render_threads: options.render_threads,
             user: options.user,
         });
-        // An app is a user command like a terminal's: the plugins' NODE_OPTIONS preload (plugins spec §3.3) goes after the app's own
+        // An app is a user command like a terminal's: the plugins' NODE_OPTIONS preload goes after the app's own
         // NODE_OPTIONS.
         if let Some(node_options) = session_node_options(env.get("NODE_OPTIONS").map(String::as_str)) {
             env.insert("NODE_OPTIONS".to_owned(), node_options);
@@ -398,8 +399,8 @@ pub trait DesktopBoxes {
     /// The desktop stack in the box as it is now (never installs).
     async fn status(&self, box_id: &str) -> Result<DesktopHostStatus>;
     /// Install what the box is missing (once per box), then its status; `on_progress` gets its output's lines. Fails with a `DesktopError`
-    /// (409 DESKTOP_UNAVAILABLE, with a hint) when it cannot.
-    async fn ensure(&self, box_id: &str, on_progress: Rc<dyn for<'l> Fn(&'l str)>) -> Result<DesktopHostStatus>;
+    /// (409 DESKTOP_UNAVAILABLE, with a hint) when it cannot. `signal` gives up the wait; the install ends with the last one waiting for it.
+    async fn ensure(&self, box_id: &str, on_progress: Rc<dyn for<'l> Fn(&'l str)>, signal: Option<AbortSignal>) -> Result<DesktopHostStatus>;
     /// A box connected, dropped its link, or changed state (destroyed included): `listener(box_id)`. The subscription's `off()` ends it.
     fn on_change(&self, listener: Rc<dyn Fn(&str)>) -> Subscription;
 }

@@ -6,8 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import type { StoredDeviceLease } from "@orquester/config";
-
 import {
   agentDeviceData,
   AgentDeviceError,
@@ -16,7 +14,7 @@ import {
   type AgentDeviceResult
 } from "./agent-device.ts";
 import { isDeviceError } from "./errors.ts";
-import { FakeDeviceHost } from "./testing.ts";
+import { FakeDeviceHost, testLease as lease } from "./testing.ts";
 import type { DeviceToolchain } from "./toolchain/index.ts";
 
 function fixture(name: string): AgentDeviceResult {
@@ -27,25 +25,6 @@ function fixture(name: string): AgentDeviceResult {
 
 function readFixture(name: string): string {
   return readFileSync(new URL(`./fixtures/agent-device/${name}.json`, import.meta.url), "utf8");
-}
-
-function lease(overrides: Partial<StoredDeviceLease> = {}): StoredDeviceLease {
-  return {
-    id: "lease-1",
-    threadId: "thread-1",
-    hostId: "local",
-    deviceId: "emulator-5554",
-    platform: "android",
-    profile: "pixel-9",
-    name: "Pixel 9",
-    osVersion: "Android 15",
-    state: "ready",
-    controller: "agent",
-    openedBy: "agent",
-    createdAt: "2026-10-27T00:00:00.000Z",
-    lastUsedAt: "2026-10-27T00:00:00.000Z",
-    ...overrides
-  };
 }
 
 test("automation sessions stay stable per chat, host and device without colliding across chats or hosts", () => {
@@ -117,8 +96,7 @@ const toolchain = (bin: string | null): DeviceToolchain => ({
   tools: async () => [],
   ensureTool: async () => "",
   toolBin: () => bin,
-  androidStatus: async () => ({ packages: [], avds: [] }),
-  ensureAndroid: async () => undefined
+  androidStatus: async () => ({ packages: [], avds: [] })
 });
 
 test("the runner: the toolchain's CLI under this Node, the host's config, no token in argv, stdin, scrubbed env", async (t) => {

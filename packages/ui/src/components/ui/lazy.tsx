@@ -29,7 +29,6 @@ export class LazyLoadError extends Error {
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyComponent = React.ComponentType<any>;
 
 /** `React.lazy` over the named export `name` of the module `load` imports. */

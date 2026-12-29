@@ -1,13 +1,13 @@
 //! The file API: listing, search, previews, downloads, edits and project uploads, all inside the fs root. A path in a box project is
 //! answered by its box before these handlers run.
-use super::{answer, body, fs_error, on, path_argument, refuse, text};
+use super::{answer, body, fs_error, on, refuse, text};
 use crate::daemon_index::RAW_MAX_BYTES;
 use crate::daemon_index::server::ServerContext;
-use crate::daemon_index::uploads::{MAX_UPLOAD_RENAME_ATTEMPTS, file_on_folder_path, list_files, next_available_name, place_exclusive};
+use crate::daemon_index::uploads::{file_on_folder_path, list_files, place_exclusive};
 use fastify::{Payload, Reply, Request};
 use orq_api_5::api_pkg::{FsCapabilitiesResponse, FsReadResponse, FsUploadConflictKind, FsUploadResponse};
 use orq_boxes_remote_2::boxes::remote::fs::routes::{BoxFsRoutingDeps, register_box_fs_routing};
-use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
+use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root, rename_target_taken};
 use orq_root_2::archive::list_archive_entries;
 use orq_root_2::download::{send_file_download, send_folder_zip};
 use orq_root_2::search::{FsSearchError, ListProjectFilesOptions, SearchProjectFilesOptions, list_project_files, search_project_files};
@@ -15,7 +15,8 @@ use orq_root_2::zip::resolve_zip_tool;
 use orq_root_5::fs_path_query::fs_path_from_query;
 use orq_root_5::parquet::{ParquetWindowOptions, read_parquet_window};
 use orq_root_5::upload_stream::{
-    UploadTooLargeError, accept_raw_body, declared_length_exceeds_cap, discard_upload, receive_upload, refuse_upload, upload_temp_path,
+    MAX_UPLOAD_RENAME_ATTEMPTS, UploadTooLargeError, accept_raw_body, declared_length_exceeds_cap, discard_upload, next_available_name, receive_upload,
+    refuse_upload, upload_temp_path,
 };
 use rt::abort::{AbortController, AbortSignal};
 use rt::http::HeaderValue;
@@ -82,7 +83,7 @@ async fn checked(ctx: &ServerContext, path: &str) -> Result<String> {
 
 async fn list(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let Some(path) = fs_path_from_query(&request.query()) else { return path_required(&reply) };
-    match async { list_files(&checked(&ctx, &path).await?).await }.await {
+    match async { list_files(&ctx.resolved.fs_root(), &checked(&ctx, &path).await?, &resolve(&[&path])).await }.await {
         Ok(entries) => answer(&entries),
         Err(error) => fs_error(&reply, &error),
     }
@@ -120,7 +121,7 @@ async fn list_tree(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Re
     abortable(&reply, |signal| async move {
         let safe = checked(&ctx, &path).await?;
         let options = ListProjectFilesOptions { include_ignored: query.get("includeIgnored") == Some("1"), signal: Some(signal), ..Default::default() };
-        list_project_files(&ctx.resolved.fs_root(), &safe, options).await
+        list_project_files(&safe, options).await
     })
     .await
 }
@@ -157,17 +158,14 @@ async fn search(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
 
 /// A file's text content (capped at 1 MB).
 async fn read(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
-    const CAP: usize = 1024 * 1024;
+    const CAP: i64 = 1024 * 1024;
     let Some(path) = fs_path_from_query(&request.query()) else { return path_required(&reply) };
     let content = async {
         let safe = checked(&ctx, &path).await?;
-        let buffer = fs::read_file(&safe).await?;
-        Ok::<_, Error>(FsReadResponse {
-            path: safe,
-            content: String::from_utf8_lossy(&buffer[..buffer.len().min(CAP)]).into_owned(),
-            size: buffer.len() as i64,
-            truncated: buffer.len() > CAP,
-        })
+        let info = fs::stat(&safe).await?;
+        let head = create_read_stream(&safe, ReadStreamOptions { end: Some(CAP - 1), ..Default::default() }).collect_bytes().await?;
+        let size = info.size.max(head.len() as i64);
+        Ok::<_, Error>(FsReadResponse { path: safe, content: String::from_utf8_lossy(&head).into_owned(), size, truncated: size > CAP })
     };
     match content.await {
         Ok(content) => answer(&content),
@@ -263,8 +261,9 @@ async fn write(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result
     let (true, Some(content)) = (truthy_opt(body.get("path")), text(&body, "content")) else {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and content required.");
     };
+    let Some(path) = text(&body, "path") else { return path_required(&reply) };
     let written = async {
-        let safe = checked(&ctx, &path_argument(body.get("path"))?).await?;
+        let safe = checked(&ctx, path).await?;
         fs::write_file(&safe, content).await?;
         Ok(None)
     };
@@ -277,8 +276,9 @@ async fn create(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     let (true, Some(kind @ ("file" | "dir"))) = (truthy_opt(body.get("path")), text(&body, "kind")) else {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and kind required.");
     };
+    let Some(path) = text(&body, "path") else { return path_required(&reply) };
     let created = async {
-        let safe = checked(&ctx, &path_argument(body.get("path"))?).await?;
+        let safe = checked(&ctx, path).await?;
         if kind == "dir" {
             fs::mkdir(&safe, MkdirOptions::RECURSIVE).await?;
             ctx.notify_workspaces_changed(&dirname(&safe)).await;
@@ -295,8 +295,8 @@ async fn create(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
 /// keeps its inline editor open.
 ///
 /// The sandbox check realpaths the PARENT dir only, keeping the leaf literal: realpathing the entry itself would follow a symlink and rename
-/// its target, and on a case-insensitive FS it folds a case-only rename back to the on-disk casing, a silent no-op. The dev+ino comparison
-/// still lets a case-only rename of the same inode through while a real occupant is a 409. Sessions running inside a renamed dir are left
+/// its target, and on a case-insensitive FS it folds a case-only rename back to the on-disk casing, a silent no-op. `rename_target_taken`
+/// still lets a case-only rename of the same entry through while a real occupant is a 409. Sessions running inside a renamed dir are left
 /// alone: their cwd follows the inode.
 async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
@@ -304,13 +304,14 @@ async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     if !truthy_opt(body.get("path")) || new_name.is_empty() {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and newName required.");
     }
+    let Some(path) = text(&body, "path") else { return path_required(&reply) };
     if new_name.contains(['\\', '/']) || new_name == "." || new_name == ".." {
         return refuse(&reply, 400, "INVALID_REQUEST", "newName must be a plain file or folder name.");
     }
     let renamed = async {
         let fs_root = ctx.resolved.fs_root();
         let real_root = fs::realpath(&fs_root).await.unwrap_or_else(|_| resolve(&[&fs_root]));
-        let resolved_path = resolve(&[&path_argument(body.get("path"))?]);
+        let resolved_path = resolve(&[path]);
         if resolved_path == real_root || resolved_path == resolve(&[&ctx.resolved.fs_root()]) {
             return refuse(&reply, 400, "FS_ERROR", "Cannot rename the workspaces root.").map(Some);
         }
@@ -322,10 +323,8 @@ async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
         // A single validated segment inside the sandboxed parent: inside the fs root by construction, so no second realpath (which would
         // reintroduce the symlink-follow and case-folding problems above).
         let target = join(&[&parent, new_name]);
-        let source_stat = fs::lstat(&source).await?;
-        if let Ok(existing) = fs::lstat(&target).await
-            && !(existing.dev == source_stat.dev && existing.ino == source_stat.ino)
-        {
+        // A missing source fails: FS_ERROR below.
+        if rename_target_taken(&source, &target).await? {
             return refuse(&reply, 409, "FS_EXISTS", &format!("A file or folder named \"{new_name}\" already exists.")).map(Some);
         }
         fs::rename(&source, &target).await?;
@@ -400,7 +399,10 @@ async fn store_upload(ctx: &ServerContext, request: &Request, reply: &Reply, upl
     let safe_dir = checked(ctx, dest_dir).await?;
     let mut parts = vec![safe_dir.as_str()];
     parts.extend(segments.iter().map(String::as_str));
-    let target = checked(ctx, &join(&parts)).await?;
+    let requested = join(&parts);
+    let followed = checked(ctx, &requested).await?;
+    // Only "overwrite" writes through a link at the name: to the others the link is an entry like any.
+    let target = if on_conflict == "overwrite" { followed } else { join(&[&checked(ctx, &dirname(&requested)).await?, leaf]) };
 
     // The temp file lives in the destination dir (same filesystem as the target, so the final rename is atomic). A file/dir type clash on the
     // way is a conflict the client resolves (Skip / Keep both), not an error. Refusing here leaves the body unread, so the connection closes.
@@ -438,7 +440,8 @@ async fn store_upload(ctx: &ServerContext, request: &Request, reply: &Reply, upl
         }
         "rename" => {
             for _ in 0..MAX_UPLOAD_RENAME_ATTEMPTS {
-                let renamed = next_available_name(&target).await;
+                // No entry (a dangling link is one): free.
+                let renamed = next_available_name(&target, async |path| Ok(fs::lstat(path).await.is_err())).await?;
                 if place_exclusive(tmp, &renamed).await? {
                     let name = basename(&renamed);
                     return Ok(placed(renamed, name));
@@ -456,20 +459,23 @@ async fn store_upload(ctx: &ServerContext, request: &Request, reply: &Reply, upl
 }
 
 /// Delete a file or directory from the project tree: a non-empty dir too, but a missing path is an error, and so is the sandbox root itself.
+/// Like rename, only the PARENT is realpath'd: deleting a symlink removes the link, never the file or folder it points to.
 async fn delete(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let query = request.query();
     let Some(path) = json::non_empty(query.get("path")) else { return path_required(&reply) };
     let deleted = async {
-        let safe = checked(&ctx, path).await?;
         let fs_root = ctx.resolved.fs_root();
-        // The realpath on both sides, so a symlinked root can't be matched away.
+        // The root in its configured or its real spelling.
         let real_root = fs::realpath(&fs_root).await.unwrap_or_else(|_| resolve(&[&fs_root]));
-        if safe == real_root {
+        let resolved_path = resolve(&[path]);
+        if resolved_path == real_root || resolved_path == resolve(&[&fs_root]) {
             return refuse(&reply, 400, "FS_ERROR", "Cannot delete the workspaces root.").map(Some);
         }
-        ctx.close_tree_users(&safe, &resolve(&[path])).await?;
+        let parent = checked(&ctx, &dirname(&resolved_path)).await?;
+        let safe = join(&[&parent, &basename(&resolved_path)]);
+        ctx.close_tree_users(&safe, &resolved_path).await?;
         fs::rm(&safe, RmOptions::RECURSIVE).await?;
-        ctx.notify_workspaces_changed(&dirname(&safe)).await;
+        ctx.notify_workspaces_changed(&parent).await;
         Ok(None)
     };
     done(&reply, deleted.await)

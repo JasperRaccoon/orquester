@@ -1,6 +1,4 @@
-// Catalog family module `workflows` (Workflows) — owned by plan Task 10 (unified MCP design
-// 2026-10-15 §4 rows 26–37, §4.1 "Workflows", §7, D-22, D-25).
-// Automated workflows through the MCP (docs/superpowers/specs/2026-09-28-automated-workflows-design.md §8.3).
+// Catalog family module `workflows`: automated workflows through the MCP.
 //
 // Every tool is an in-process client of the daemon's workflow routes (`workflowRoutes`), through DaemonApi only. The
 // waits ride the bus (`workflowRun.*` on the "workflows" channel) with a periodic re-read as the safety net, never a
@@ -10,12 +8,13 @@
 // `get_workflow_runs`, …) claim the workflow's HOME project; every change — create, update (enable/disable
 // included), delete, run, a secret — is Admin and claims the workflow's whole project UNION
 // (`./workflow-preview.ts`), so any member other than the caller's own project makes the card ungrantable. The card's
-// preview is complete (§7.1) and pins the workflow revision and the shown prompt bodies (§7.2): `run` re-verifies
+// preview is complete and pins the workflow revision and the shown prompt bodies: `run` re-verifies
 // them (`PREVIEW_STALE`). `set_workflow_secret` takes no value from a chat caller: the user types it into the card.
-// External callers are full trust (no card); their behaviour is the pre-catalog tools' except where §4/§11 changed it.
+// External callers are full trust (no card).
 
 import { z } from "zod";
 import { WORKFLOW_SECRET_MAX_VALUE_BYTES, WORKFLOW_SECRET_NAME_PATTERN } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import {
   applyWorkflowPatch,
   savedPromptIdsOf,
@@ -60,10 +59,11 @@ import {
   type WorkflowSummary,
   type WorkflowWriteResponse
 } from "@orquester/api";
-import { basename, join } from "node:path";
 
-import { resolveProject } from "../addressing.ts";
+import { hostTimeZone } from "../../local-time-zone.ts";
+import { ownProjectName, resolveProject } from "../addressing.ts";
 import {
+  agentLabel,
   defineTool,
   DESTRUCTIVE,
   MUTATING,
@@ -77,9 +77,9 @@ import {
 } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
-import { clipText, fitJsonBytes, jsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes, wholeUtf8Length } from "../result.ts";
+import { profileNames } from "../profiles.ts";
+import { clipText, fitJsonBytes, fitRows, jsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes, wholeUtf8Length } from "../result.ts";
 import {
-  agentLabel,
   connectionsOf,
   connectionText,
   definitionSections,
@@ -88,7 +88,6 @@ import {
   homeScope,
   inputsView,
   invalidInputError,
-  isRecord,
   passedPhrase,
   previewPins,
   problemSections,
@@ -127,11 +126,11 @@ const MIN_FIELD_CHARS = 200;
 const RUN_REREAD_MS = 10_000;
 /** A block output or log window read with get_workflow_runs {runId, nodeId}. */
 const OUTPUT_WINDOW_BYTES = 48_000;
-/** The longest wait a call may ask for (spec §5.6). */
+/** The longest wait a call may ask for. */
 const MAX_WAIT_SECONDS = 600;
 
 /**
- * Every Admin tool's chat note (spec §7.2). Short: the chat's instruction block already says to batch related changes
+ * Every Admin tool's chat note. Short: the chat's instruction block already says to batch related changes
  * and not to retry a denial.
  */
 const ADMIN_NOTE = "Needs the user's approval.";
@@ -146,16 +145,9 @@ const NOTHING: ScopeClaim = Object.freeze({ projects: [], sessions: [], reads: "
 const claim = (over: Partial<ScopeClaim>): ScopeClaim => ({ ...NOTHING, ...over });
 const isChat = (ctx: Pick<ScopeContext, "caller">): boolean => ctx.caller.kind === "thread";
 
-/** A read of `metadata` (§5.2: workflow definitions and runs) in the workflow's home. */
+/** A read of `metadata` (workflow definitions and runs) in the workflow's home. */
 async function homeRead(ctx: ScopeContext, project: WorkflowProject | undefined): Promise<ScopeClaim> {
   return claim({ ...(await homeScope(ctx.api, project)), reads: "metadata" });
-}
-
-/** The caller's own project as a `project` argument, for chat callers that named none. */
-function ownProjectArg(ctx: ScopeContext): string | null {
-  const caller = ctx.caller;
-  if (caller.kind !== "thread" || !caller.projectPath || !caller.workspace) return null;
-  return join(ctx.api.workspacesDir, caller.workspace, basename(caller.projectPath));
 }
 
 function runSummaryView(r: WorkflowRunSummary): Record<string, unknown> {
@@ -187,7 +179,7 @@ function workflowSummaryView(w: WorkflowSummary, workspacesDir: string): Record<
   view.project = workflowProjectLabel(w.project, workspacesDir);
   if (w.project.kind === "existing") view.projectPath = w.project.projectPath;
   view.triggers = w.triggers.map((t) => clipText(`${t.text}${t.lastError ? ` · error: ${t.lastError}` : ""}`, 300));
-  // What run_workflow's input must hold (the manual trigger's declared inputs, §4).
+  // What run_workflow's input must hold (the manual trigger's declared inputs).
   const typed = w.triggers.find((t) => t.type === "trigger.manual" && Array.isArray(t.inputs) && t.inputs.length > 0);
   if (typed?.inputs) view.inputs = inputsView(typed.inputs);
   view.nodeCount = w.nodeCount;
@@ -367,7 +359,7 @@ function blockView(b: WorkflowBlockRun): Record<string, unknown> {
       ...(s.earliestResetAt ? { earliestResetAt: s.earliestResetAt } : {})
     };
   }
-  // An agent block with outcomes/outputs (spec 2026-11-10 §5): its latest valid report. Its outputs
+  // An agent block with outcomes/outputs: its latest valid report. Its outputs
   // are not repeated here: they are the block output's `outputs`, which the result budget fits.
   if (b.report) {
     view.report = {
@@ -384,7 +376,7 @@ function blockView(b: WorkflowBlockRun): Record<string, unknown> {
   return view;
 }
 
-/** Earlier passes kept on a run (spec 2026-11-10 §7.2), newest last; their outputs are not repeated. */
+/** Earlier passes kept on a run, newest last; their outputs are not repeated. */
 const MAX_PASSES_SHOWN = 10;
 
 /** A block's loop fields: its pass, the feedback it got, a session note, and its earlier passes (compact). */
@@ -457,7 +449,7 @@ function decideCall(gate: Pick<WorkflowGateState, "runId" | "gateId">, rest = '"
   return `decide_workflow_gate {"runId": ${JSON.stringify(gate.runId)}, "gateId": ${JSON.stringify(gate.gateId)}, ${rest}}`;
 }
 
-/** A gate, compact (spec 2026-11-10 §8): what it asks, who decides, and how it ended. */
+/** A gate, compact: what it asks, who decides, and how it ended. */
 function gateView(gate: WorkflowGateState, now?: number): Record<string, unknown> {
   const view: Record<string, unknown> = { gateId: gate.gateId, runId: gate.runId };
   if (gate.rootRunId) view.rootRunId = gate.rootRunId;
@@ -498,7 +490,7 @@ function runView(run: WorkflowRun, opts: { includeOutputs: boolean; extra?: Reco
   // The sub-workflow revisions the run froze as it started (what its Run workflow blocks run).
   if (run.subWorkflowRevisions && Object.keys(run.subWorkflowRevisions).length > 0) summary.subWorkflowRevisions = { ...run.subWorkflowRevisions };
   const result: Record<string, unknown> = { ...(opts.extra ?? {}), run: summary, blocks: views };
-  // Gates (spec 2026-11-10 §8): waiting ones and the decisions, opened order.
+  // Gates: waiting ones and the decisions, opened order.
   const gates = Object.values(run.gates ?? {});
   if (gates.length > 0) result.gates = gates.sort((x, y) => (x.openedAt < y.openedAt ? -1 : 1)).map((gate) => gateView(gate));
   const loops = loopsView(run);
@@ -523,7 +515,8 @@ async function readRun(api: DaemonApi, runId: string): Promise<WorkflowRun> {
 /** A block of a run by node id, else by name; NODE_NOT_FOUND names the run's blocks. */
 function findBlock(run: WorkflowRun, ref: string): WorkflowBlockRun {
   const blocks = Object.values(run.blocks ?? {});
-  const found = run.blocks?.[ref] ?? blocks.find((b) => b.name === ref);
+  // Own keys only: a block may be named "constructor".
+  const found = Object.hasOwn(run.blocks ?? {}, ref) ? run.blocks[ref] : blocks.find((b) => b.name === ref);
   if (found) return found;
   const names = blocks.map((b) => b.name).slice(0, 40).join(", ");
   throw new ToolError("NODE_NOT_FOUND", `Run ${clipText(run.id, MAX_ECHO_CHARS)} has no block "${clipText(ref, MAX_ECHO_CHARS)}". Its blocks: ${names || "none yet"}.`);
@@ -560,7 +553,7 @@ function outputWindow(text: string, offset: number, maxBytes: number): { text: s
  */
 class RunEndTap {
   private readonly ended = new Set<string>();
-  /** Gates (spec 2026-11-10 §6.3) heard opening for a launcher, by their top-level run. */
+  /** Gates heard opening for a launcher, by their top-level run. */
   private readonly launcherGates = new Map<string, WorkflowGateState[]>();
   private wake: (() => void) | null = null;
   private readonly off: () => void;
@@ -636,7 +629,7 @@ async function waitForRunEnd(
     }
     return !isRunActive(run.status);
   };
-  /** A gate waiting for the caller (the run's launcher): the wait returns at once (spec 2026-11-10 §6.3). */
+  /** A gate waiting for the caller (the run's launcher): the wait returns at once. */
   const launcherGate = (): WorkflowGateState | undefined => (opts.launcher !== undefined ? tap.launcherGate(runId, opts.launcher) : undefined);
   // A heard end is acted on once: when the read still says active (it raced the write), the schedule decides.
   let heardHandled = false;
@@ -724,7 +717,7 @@ const settingsSchema = z.object({
 }).strict();
 
 /**
- * A loop edge's settings (spec 2026-11-10 §7.1). A fresh schema per use, like `nodeRef`: one shared
+ * A loop edge's settings. A fresh schema per use, like `nodeRef`: one shared
  * instance would be emitted as a `$ref` between ops, which the tool schemas must not contain.
  */
 const loopArg = () =>
@@ -758,11 +751,6 @@ async function toWorkflowProject(api: DaemonApi, project: ProjectArg, caller: To
 async function toNodeInput(api: DaemonApi, node: NodeInput, caller: ToolCaller): Promise<NodeInput> {
   if (node.projectOverride === undefined) return node;
   return { ...node, projectOverride: (await resolveProject(api, node.projectOverride, caller)).path };
-}
-
-/** The daemon host's own zone: what a schedule means when the caller names none. */
-function hostTimeZone(): string {
-  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
 }
 
 /**
@@ -896,27 +884,10 @@ function indexedCreateError(error: ToolError, nodeCount: number): ToolError {
   return new ToolError(error.code, `${where}: ${withoutEntryPrefix(error.message)}`, { ...detail, entry: where });
 }
 
-/**
- * Name the op a refused patch failed on. The daemon's body may carry it (`opIndex`); else, when the refusal is about
- * one op (no whole-workflow problems), the ops are replayed locally on the revision the caller named — the same
- * `applyWorkflowPatch` the daemon runs — to find it. A replay that applies cleanly names nothing.
- */
-async function indexedPatchError(api: DaemonApi, workflowId: string, revision: number, ops: WorkflowPatchOp[], error: ToolError): Promise<ToolError> {
-  const detail: Record<string, unknown> = isRecord(error.detail) ? { ...error.detail } : {};
-  let index = typeof detail.opIndex === "number" ? detail.opIndex : undefined;
-  const oneOp = !Array.isArray(detail.problems) || (detail.problems as unknown[]).length === 0;
-  if (index === undefined && oneOp && !["REVISION_CONFLICT", "WORKFLOW_NOT_FOUND", "WORKFLOWS_UNAVAILABLE", "INTERNAL", "HOST_UNAVAILABLE"].includes(error.code)) {
-    try {
-      const res = await api.request("GET", workflowRoutes.workflow(workflowId));
-      const current = res.status < 400 ? (res.body as GetWorkflowResponse).workflow : null;
-      if (current && current.revision === revision) {
-        let n = 0;
-        applyWorkflowPatch(current, ops, { mintId: () => `replay-${(n += 1)}`, now: new Date() });
-      }
-    } catch (replay) {
-      if (replay instanceof WorkflowPatchError) index = replay.opIndex;
-    }
-  }
+/** Name the op a refused patch failed on, when the daemon's body carries it (`opIndex`). */
+function indexedPatchError(ops: WorkflowPatchOp[], error: ToolError): ToolError {
+  const detail = isRecord(error.detail) ? error.detail : {};
+  const index = typeof detail.opIndex === "number" ? detail.opIndex : undefined;
   if (index === undefined || index < 0 || index >= ops.length) return error;
   const base = withoutEntryPrefix(error.message);
   const already = new RegExp(`\\bops?\\s*\\[?#?${index}\\b`, "i").test(base);
@@ -929,8 +900,8 @@ async function indexedPatchError(api: DaemonApi, workflowId: string, revision: n
 // ---------------------------------------------------------------------------
 
 /** One block type, as listed: the daemon's info with the fields an author reads. */
-function blockTypeView(t: WorkflowBlockTypeInfo, withSchema: boolean): Record<string, unknown> {
-  return { type: t.type, category: t.category, title: t.title, description: t.description, handles: t.handles, output: t.output, example: t.example, ...(withSchema ? { configSchema: t.configSchema } : {}) };
+function blockTypeView(t: WorkflowBlockTypeInfo): Record<string, unknown> {
+  return { type: t.type, category: t.category, title: t.title, description: t.description, handles: t.handles, output: t.output, example: t.example, configSchema: t.configSchema };
 }
 
 const listBlockTypes = defineTool({
@@ -943,7 +914,6 @@ const listBlockTypes = defineTool({
   tier: "read",
   scope: async () => NOTHING,
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     const body = expectWorkflowOk<WorkflowBlockTypesResponse>(await api.request("GET", workflowRoutes.blockTypes));
     const types = Array.isArray(body.types) ? body.types : [];
@@ -951,11 +921,11 @@ const listBlockTypes = defineTool({
       const one = types.find((t) => t.type === args.type);
       if (!one) throw new ToolError("NOT_FOUND", `The daemon lists no block type "${clipText(args.type, MAX_ECHO_CHARS)}" (types: ${types.map((t) => t.type).join(", ")}).`);
       // Its contract (arguments, result, limits…) too: the full listing carries every contract in the
-      // authoring guide already. An older daemon sends none.
+      // authoring guide already. A note's guide is empty.
       const guide = Array.isArray(one.guide) && one.guide.length > 0 ? { guide: one.guide } : {};
-      return { types: [{ ...blockTypeView(one, true), ...guide }], expressionGuide: body.expressionGuide };
+      return { types: [{ ...blockTypeView(one), ...guide }], expressionGuide: body.expressionGuide };
     }
-    const result: Record<string, unknown> = { types: types.map((t) => blockTypeView(t, true)), expressionGuide: body.expressionGuide, authoringGuide: WORKFLOW_AUTHORING_GUIDE };
+    const result: Record<string, unknown> = { types: types.map((t) => blockTypeView(t)), expressionGuide: body.expressionGuide, authoringGuide: WORKFLOW_AUTHORING_GUIDE };
     // Over budget: drop config schemas, largest first — the examples and the guides stay.
     const omitted: string[] = [];
     const bySize = types.map((t, i) => ({ i, size: resultBytes(t.configSchema ?? null) })).sort((a, b) => b.size - a.size);
@@ -974,7 +944,7 @@ const listBlockTypes = defineTool({
 async function listProject(ctx: ScopeContext, project: string | undefined): Promise<string | null> {
   if (project !== undefined) return (await resolveProject(ctx.api, project, ctx.caller)).path;
   if (!isChat(ctx)) return null;
-  const own = ownProjectArg(ctx);
+  const own = ownProjectName(ctx.caller);
   if (own === null) throw new ToolError("INVALID_ARGUMENT", "This chat has no project of its own: pass project (\"<workspace>/<project>\", list_projects).");
   return (await resolveProject(ctx.api, own)).path;
 }
@@ -997,20 +967,12 @@ const listWorkflows = defineTool({
     return claim({ projects: path ? [path] : [], reads: "metadata" });
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const projectPath = await listProject(ctx, args.project);
     const body = expectWorkflowOk<ListWorkflowsResponse>(await api.request("GET", workflowRoutes.list, projectPath !== null ? { query: { projectPath } } : undefined));
     const rows = (body.workflows ?? []).map((w) => workflowSummaryView(w, api.workspacesDir));
-    const result: Record<string, unknown> = { workflows: rows };
-    let kept = rows.length;
-    while (kept > 0 && resultBytes(result) > WORKFLOW_RESULT_BUDGET) {
-      kept -= 1;
-      result.workflows = rows.slice(0, kept);
-      result.truncated = true;
-      result.omitted = rows.length - kept;
-    }
+    const result = fitRows({}, "workflows", rows);
     if (result.truncated) result.note = "Workflows past the result size cap were left out: pass project to list fewer.";
     return result;
   }
@@ -1032,7 +994,6 @@ const getWorkflow = defineTool({
     return homeRead(ctx, (await readWorkflow(ctx.api, args.workflowId)).workflow.project);
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     const { workflow, problems } = await readWorkflow(api, args.workflowId);
     const declared = workflowRunInputs(workflow);
@@ -1121,7 +1082,7 @@ const createWorkflow = defineTool({
       ...(draft.enabled ? [{ kind: "warning" as const, level: "caution" as const, text: "Created ENABLED: its schedule and git triggers start firing at once." }] : []),
       workflowFields(draft, api.workspacesDir),
       ...(await unionSections(api, union, ctx.caller, { childrenJoinGrant: await unionGrantable(api, union, ctx.caller) })),
-      ...definitionSections(draft, prompts, api.workspacesDir),
+      ...definitionSections(draft, prompts, await profileNames(api), api.workspacesDir),
       ...problemSections(problems)
     ];
     return {
@@ -1133,7 +1094,6 @@ const createWorkflow = defineTool({
     };
   },
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const plan = await planCreate(api, args, ctx.now(), ctx.caller);
@@ -1142,7 +1102,7 @@ const createWorkflow = defineTool({
       const union = await workflowUnion(api, [plan.draft]);
       return dryRunResult(await validateDefinition(api, plan.draft), union);
     }
-    // What the user approved is what is saved: the prompts the card showed are unchanged (§7.2).
+    // What the user approved is what is saved: the prompts the card showed are unchanged.
     if (ctx.approval?.pins) await verifyPins(api, ctx.approval.pins, { creating: true, via: ctx.approval.outcome });
     const res = await api.request("POST", workflowRoutes.create, { body: plan.request });
     if (res.status >= 400) throw indexedCreateError(workflowError(res), args.nodes.length);
@@ -1204,7 +1164,7 @@ const updateWorkflow = defineTool({
       { kind: "code", title: "Ops", language: "json", text: JSON.stringify(args.ops, null, 2) },
       workflowFields(after, api.workspacesDir, "The workflow after the change"),
       ...(await unionSections(api, union, ctx.caller, { childrenJoinGrant: !secretUse && (await unionGrantable(api, union, ctx.caller)) })),
-      ...definitionSections(after, prompts, api.workspacesDir, only),
+      ...definitionSections(after, prompts, await profileNames(api), api.workspacesDir, only),
       ...problemSections(problems)
     ];
     const verb = enables ? "enable" : !after.enabled && current.enabled ? "disable" : "change";
@@ -1215,7 +1175,7 @@ const updateWorkflow = defineTool({
       workflowId: current.id,
       // The callers too: the write is refused if they changed since (CALLERS_CHANGED → PREVIEW_STALE).
       pins: { ...previewPins(current, prompts, union), ...callersPin(current.id, callerList) },
-      // A grant covers the edit only if it covers every sub-workflow it wires in (§7.6), and every
+      // A grant covers the edit only if it covers every sub-workflow it wires in, and every
       // workflow that runs this one.
       ...unionGrantFields(union),
       ...callers.grant,
@@ -1223,7 +1183,6 @@ const updateWorkflow = defineTool({
     };
   },
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     if (args.dryRun) {
@@ -1242,10 +1201,10 @@ const updateWorkflow = defineTool({
     const res = await api.request("POST", workflowRoutes.patch(args.workflowId), { body: { revision: args.revision, ops, ...(expectCallers ? { expectCallers } : {}) } });
     if (res.status >= 400) {
       const error = workflowError(res);
-      // Edited between the card and this write: the user approved another revision (§7.2).
+      // Edited between the card and this write: the user approved another revision.
       if (ctx.approval && error.code === "REVISION_CONFLICT") throw new ToolError("PREVIEW_STALE", `The workflow changed ${passedPhrase(ctx.approval.outcome)}; nothing was saved. Re-read it (get_workflow) and call again.`);
       if (ctx.approval && error.code === "CALLERS_CHANGED") throw callersStale(ctx.approval.outcome);
-      throw await indexedPatchError(api, args.workflowId, args.revision, ops, error);
+      throw indexedPatchError(ops, error);
     }
     return writeResult(api, res.body as WorkflowWriteResponse, "updated");
   }
@@ -1319,7 +1278,6 @@ const deleteWorkflow = defineTool({
     };
   },
   annotations: DESTRUCTIVE,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     if (ctx.approval?.pins) await verifyPins(api, ctx.approval.pins, { via: ctx.approval.outcome });
@@ -1363,7 +1321,6 @@ const previewExpression = defineTool({
     return homeRead(ctx, (await readWorkflow(ctx.api, args.workflowId)).workflow.project);
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     if ((args.template === undefined) === (args.templates === undefined)) {
       throw new ToolError("INVALID_ARGUMENT", "Pass template (one text) or templates (a list), not both and not neither.");
@@ -1429,19 +1386,20 @@ async function runHome(ctx: ScopeContext, runId: string, writes: boolean): Promi
 
 const stalePreview = (message: string) => new ToolError("PREVIEW_STALE", `${message} Re-read it (get_workflow) and call again.`);
 
-
-/**
- * A started run that froze another revision, or whose definition could not be read back: cancel it
- * and say truthfully what happened — including a cancel that failed.
- */
-async function refuseStartedRun(api: DaemonApi, runId: string, asked: number, ran: number | undefined, via: PassedBy | undefined): Promise<never> {
+/** Cancels a started run: what happened, truthfully (a cancel that failed included), and the refusal's detail. */
+async function cancelStarted(api: DaemonApi, runId: string): Promise<{ outcome: string; detail: Record<string, unknown> }> {
   const cancel = await api.request("POST", workflowRoutes.runCancel(runId)).catch(() => null);
   const outcome = cancel === null || cancel.status >= 500
     ? `it could NOT be cancelled (the cancel failed): cancel it with cancel_workflow_run {runId: "${runId}"}`
     : cancel.status >= 400
       ? "it had already ended"
       : "it was cancelled";
-  const detail = { runId, cancelled: cancel !== null && cancel.status < 400 };
+  return { outcome, detail: { runId, cancelled: cancel !== null && cancel.status < 400 } };
+}
+
+/** Cancels a started run that froze another revision, or whose definition could not be read back, and refuses the call. */
+async function refuseStartedRun(api: DaemonApi, runId: string, asked: number, ran: number | undefined, via: PassedBy | undefined): Promise<never> {
+  const { outcome, detail } = await cancelStarted(api, runId);
   if (ran === undefined) {
     throw new ToolError("RUN_UNVERIFIED", `Run ${runId} started, but its definition could not be checked against revision ${asked}, so ${outcome}.`, detail);
   }
@@ -1451,16 +1409,11 @@ async function refuseStartedRun(api: DaemonApi, runId: string, asked: number, ra
 
 /** A started run whose frozen sub-workflow is not the one pinned: cancelled, PREVIEW_STALE. */
 async function refuseStaleChildRun(api: DaemonApi, runId: string, child: string, via: PassedBy): Promise<never> {
-  const cancel = await api.request("POST", workflowRoutes.runCancel(runId)).catch(() => null);
-  const outcome = cancel === null || cancel.status >= 500
-    ? `it could NOT be cancelled (the cancel failed): cancel it with cancel_workflow_run {runId: "${runId}"}`
-    : cancel.status >= 400
-      ? "it had already ended"
-      : "it was cancelled";
+  const { outcome, detail } = await cancelStarted(api, runId);
   throw new ToolError(
     "PREVIEW_STALE",
     `The sub-workflow ${child} changed as run ${runId} started, ${passedPhrase(via)}; ${outcome}. Re-read it (get_workflow) and call again.`,
-    { runId, cancelled: cancel !== null && cancel.status < 400 }
+    detail
   );
 }
 
@@ -1537,10 +1490,10 @@ const runWorkflow = defineTool({
       runFields,
       inputSection,
       ...(await unionSections(api, union, ctx.caller, { childrenJoinGrant: grantable })),
-      ...definitionSections(workflow, prompts, api.workspacesDir),
+      ...definitionSections(workflow, prompts, await profileNames(api), api.workspacesDir),
       ...problemParts
     ];
-    // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls (§7.6).
+    // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls.
     if (approvalPreviewBytes(full) <= TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES) return { ...base, sections: full, ...unionGrantFields(union) };
     // Over the cap. The input is the agent's and is never cut: when the definition alone would fit,
     // the input is what is too large — refused, the agent passes a smaller one.
@@ -1563,7 +1516,6 @@ const runWorkflow = defineTool({
     return { ...base, sections: compact, ungrantable: true };
   },
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const { api, signal } = ctx;
     const { workflow } = await readWorkflow(api, args.workflowId);
@@ -1619,28 +1571,35 @@ const runWorkflow = defineTool({
   }
 });
 
-/** A block's stdout/stderr window: the route answers plain text, `offset`/`maxBytes` in bytes of the log file. */
+/** A block's stdout/stderr window; `offset`/`maxBytes` are in bytes of the log file. */
 async function logWindow(api: DaemonApi, run: WorkflowRun, block: WorkflowBlockRun, stream: "stdout" | "stderr", offset: number | undefined, room: number): Promise<Record<string, unknown>> {
   const size = block.logs ? (stream === "stdout" ? block.logs.stdoutBytes : block.logs.stderrBytes) : 0;
-  // Default: the tail, where a failure is.
-  const start = offset ?? Math.max(0, size - room);
-  const res = await api.request("GET", workflowRoutes.nodeLog(run.id, block.nodeId), { query: { stream, offset: String(start), maxBytes: String(room) } });
-  if (res.status >= 400) throw workflowError(res);
-  // The in-process client parses a body that happens to be JSON (a log of one number): put it back as text.
-  const exactText = typeof res.body === "string" || res.body === null;
-  const raw = typeof res.body === "string" ? res.body : res.body === null ? "" : JSON.stringify(res.body);
-  const fitted = fitJsonBytes(raw, room);
-  // Secret values are replaced by «secret:NAME» (by the daemon, as stored): offsets then drift from the text's length.
-  const exact = exactText && !fitted.text.includes("«secret:");
-  const next = start + (exact ? Buffer.byteLength(fitted.text, "utf8") : room);
-  return {
-    log: stream,
-    text: fitted.text,
-    offset: start,
-    logBytes: size,
-    ...(next < size ? { nextOffset: next, note: "The log continues: call again with outputOffset = nextOffset." } : {}),
-    ...(exact ? {} : { offsetsApproximate: true })
-  };
+  for (let window = room; ; ) {
+    // Default: the tail, where a failure is.
+    const start = offset ?? Math.max(0, size - window);
+    const res = await api.request("GET", workflowRoutes.nodeLog(run.id, block.nodeId), { query: { stream, offset: String(start), maxBytes: String(window), format: "json" } });
+    const { text, nextOffset } = expectWorkflowOk<{ text: string; nextOffset: number }>(res);
+    const bytes = Buffer.byteLength(text, "utf8");
+    const fitted = fitJsonBytes(text, room);
+    let next = nextOffset;
+    if (fitted.truncated) {
+      const kept = Buffer.byteLength(fitted.text, "utf8");
+      // Where a text with «secret:NAME» for a value, or that is not the log's bytes as they are, was cut is no offset of the log.
+      if ((text.includes("«secret:") || start + bytes !== nextOffset) && window > 1) {
+        // Read a window that fits whole.
+        window = Math.max(1, Math.floor((window * kept * 9) / (bytes * 10)));
+        continue;
+      }
+      next = start + kept;
+    }
+    return {
+      log: stream,
+      text: fitted.text,
+      offset: start,
+      logBytes: size,
+      ...(next < size ? { nextOffset: next, note: "The log continues: call again with outputOffset = nextOffset." } : {})
+    };
+  }
 }
 
 const getWorkflowRuns = defineTool({
@@ -1667,7 +1626,6 @@ const getWorkflowRuns = defineTool({
     return NOTHING;
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, signal }) {
     if (args.runId === undefined) {
       if (args.workflowId === undefined) throw new ToolError("INVALID_ARGUMENT", "Pass workflowId (its runs) or runId (one run).");
@@ -1677,16 +1635,7 @@ const getWorkflowRuns = defineTool({
       if (args.before !== undefined) query.before = args.before;
       const body = expectWorkflowOk<ListWorkflowRunsResponse>(await api.request("GET", workflowRoutes.runs(args.workflowId), { query }));
       const rows = (body.runs ?? []).map(runSummaryView);
-      const result: Record<string, unknown> = { runs: rows, before: body.before ?? null };
-      let kept = rows.length;
-      while (kept > 0 && resultBytes(result) > WORKFLOW_RESULT_BUDGET) {
-        kept -= 1;
-        result.runs = rows.slice(0, kept);
-        result.truncated = true;
-        result.omitted = rows.length - kept;
-        result.note = "Runs past the size cap were left out: ask again with a smaller limit.";
-      }
-      return result;
+      return fitRows({ runs: [], before: body.before ?? null }, "runs", rows, "Runs past the size cap were left out: ask again with a smaller limit.");
     }
     if (args.log !== undefined && args.nodeId === undefined) throw new ToolError("INVALID_ARGUMENT", "log needs nodeId (the block whose log to read).");
     // Tap the bus before the first read when waiting, so an end between the read and the wait is heard.
@@ -1724,7 +1673,7 @@ const getWorkflowRuns = defineTool({
 });
 
 // ---------------------------------------------------------------------------
-// Gates (spec 2026-11-10 §6.3, §8)
+// Gates
 // ---------------------------------------------------------------------------
 
 /** The route's refusal for a gate the calling chat is not assigned to, word for word. */
@@ -1779,14 +1728,13 @@ const decideGate = defineTool({
   // own run (the reviewer's chat, or `startedBy`), never an argument — so the gate opens no Admin or
   // boundary card for it, a workflow-owned reviewer and a launcher in another project included; every
   // other chat is refused by the route (403 GATE_NOT_DECIDER), without a card. `writes` keeps the
-  // existing refusal while the caller plans (spec 2026-11-10 §6.3).
+  // existing refusal while the caller plans.
   tier: "act",
   async scope(_args, ctx) {
     if (!isChat(ctx)) return NOTHING;
     return claim({ reads: "metadata", writes: true });
   },
   annotations: MUTATING_IDEMPOTENT,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     if (args.escalate !== true && args.choice === undefined) throw new ToolError("INVALID_ARGUMENT", "Pass choice (one of the gate's choice ids), or escalate: true with a comment.");
@@ -1829,7 +1777,7 @@ const decideGate = defineTool({
 /** list_workflow_gates' project: the argument, else (chat) the caller's own; null: every project. */
 async function gatesProject(ctx: ScopeContext, project: string | undefined): Promise<string | null> {
   if (project !== undefined) return (await resolveProject(ctx.api, project, ctx.caller)).path;
-  const own = isChat(ctx) ? ownProjectArg(ctx) : null;
+  const own = ownProjectName(ctx.caller);
   return own !== null ? (await resolveProject(ctx.api, own)).path : null;
 }
 
@@ -1852,7 +1800,6 @@ const listGates = defineTool({
     return claim({ projects: path !== null ? [path] : [], reads: "metadata" });
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const projectPath = await gatesProject(ctx, args.project);
@@ -1879,14 +1826,7 @@ const listGates = defineTool({
       }
       return row;
     });
-    const result: Record<string, unknown> = { gates: rows };
-    let kept = rows.length;
-    while (kept > 0 && resultBytes(result) > WORKFLOW_RESULT_BUDGET) {
-      kept -= 1;
-      result.gates = rows.slice(0, kept);
-      result.truncated = true;
-      result.omitted = rows.length - kept;
-    }
+    const result = fitRows({}, "gates", rows);
     if (result.truncated) result.note = "Gates past the result size cap were left out: pass project to list fewer.";
     result.next = rows.length === 0 ? "No gate is waiting." : "decide_workflow_gate {runId, gateId, choice, comment} decides one.";
     return result;
@@ -1906,7 +1846,6 @@ const cancelRun = defineTool({
     return runHome(ctx, args.runId, true);
   },
   annotations: MUTATING_IDEMPOTENT,
-  resultKind: "json",
   async run(args, { api }) {
     expectWorkflowOk(await api.request("POST", workflowRoutes.runCancel(args.runId)));
     const res = await api.request("GET", workflowRoutes.runDetail(args.runId));
@@ -1929,7 +1868,6 @@ const listSecrets = defineTool({
     return homeRead(ctx, (await readWorkflow(ctx.api, args.workflowId)).workflow.project);
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     const query = args.workflowId !== undefined ? { query: { workflowId: args.workflowId } } : undefined;
     const body = expectWorkflowOk<ListWorkflowSecretsResponse>(await api.request("GET", workflowRoutes.secrets, query));
@@ -1938,7 +1876,7 @@ const listSecrets = defineTool({
   }
 });
 
-/** The card's masked field: the one place a chat caller's secret value comes from (D-11). */
+/** The card's masked field: the one place a chat caller's secret value comes from. */
 const SECRET_FIELD = "value";
 
 const setSecret = defineTool({
@@ -1997,7 +1935,6 @@ const setSecret = defineTool({
     };
   },
   annotations: DESTRUCTIVE,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const scoped = args.workflowId !== undefined ? { query: { workflowId: args.workflowId } } : {};
@@ -2007,7 +1944,7 @@ const setSecret = defineTool({
       expectWorkflowOk(await api.request("DELETE", workflowRoutes.secret(args.name), scoped));
       return { deleted: true, ...result };
     }
-    // A chat caller's value comes only from the card (D-11); an external caller's from its arguments.
+    // A chat caller's value comes only from the card; an external caller's from its arguments.
     const value = ctx.caller.kind === "thread" ? ctx.approval?.secrets?.[SECRET_FIELD] : args.value;
     if (value === undefined || value === "") {
       throw new ToolError("INVALID_ARGUMENT", ctx.caller.kind === "thread" ? "The approval card returned no value; nothing was set." : "value is required unless delete: true.");
@@ -2019,7 +1956,7 @@ const setSecret = defineTool({
   }
 });
 
-/** This family in the catalog (`../catalog/index.ts`), in spec §4 order. */
+/** This family in the catalog (`../catalog/index.ts`), in catalog order. */
 export const workflowsFamily: readonly AnyOrquesterTool[] = [
   listBlockTypes, listWorkflows, getWorkflow, createWorkflow, updateWorkflow, deleteWorkflow,
   previewExpression, runWorkflow, getWorkflowRuns, cancelRun, decideGate, listGates, listSecrets, setSecret

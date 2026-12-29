@@ -23,14 +23,13 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { providerRequest } from "./http.ts";
+import { isoTime } from "./gpu-common.ts";
+import { isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { eurToUsd, roundUsd } from "./price-tables.ts";
 import {
   assertKind,
   BOX_TAG_KEY,
   baseSizeId,
-  isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   refString,
@@ -311,11 +310,7 @@ export const hetznerAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     const serverId = refString(PROVIDER, ref, "serverId");
-    await providerRequest(
-      PROVIDER,
-      { method: "DELETE", url: `${API}/servers/${encodeURIComponent(serverId)}`, headers: headers(credentials), okStatuses: [404] },
-      options
-    );
+    await providerDelete(PROVIDER, `${API}/servers/${encodeURIComponent(serverId)}`, headers(credentials), options);
   },
 
   async listManaged(credentials, options): Promise<ProviderManagedInstance[]> {
@@ -329,7 +324,7 @@ export const hetznerAdapter: BoxProviderAdapter = {
       ref: { serverId: server.id, location: server.location?.name ?? server.datacenter?.location?.name ?? null },
       name: server.name,
       boxId: managedBoxId(server.labels[BOX_TAG_KEY], server.name),
-      createdAt: isoOrNull(server.created),
+      createdAt: isoTime(server.created),
       state: mapState(server.status)
     }));
   }

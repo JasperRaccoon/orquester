@@ -1,4 +1,4 @@
-// Automated workflows — the hourly sweepers (spec §5.8, §5.10):
+// Automated workflows — the hourly sweepers:
 //
 //   - run retention (`RunStore.sweep`: the newest 100 runs per workflow, nothing past 30 days, never
 //     an active run);
@@ -19,6 +19,7 @@
 import { isRunActive, WORKFLOW_LIMITS, type SessionSummary } from "@orquester/api";
 
 import { readThread } from "../chat-client/index.ts";
+import { errorText } from "../error-text.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import type { Clock, ProjectOps, RunStore, WorkflowLogger, WorkflowStore } from "./contracts.ts";
 
@@ -47,10 +48,6 @@ export interface WorkflowSweepers {
 }
 
 const DAY_MS = 24 * 60 * 60_000;
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function createWorkflowSweepers(deps: WorkflowSweepersDeps): WorkflowSweepers {
   const intervalMs = 60 * 60_000;
@@ -83,7 +80,7 @@ export function createWorkflowSweepers(deps: WorkflowSweepersDeps): WorkflowSwee
             }
             report.tempProjectsDeleted.push(temp.path);
           } catch (error) {
-            report.errors.push(`temp project ${temp.path}: ${message(error)}`);
+            report.errors.push(`temp project ${temp.path}: ${errorText(error)}`);
           }
         }
         if (listing.before === null) break;
@@ -142,7 +139,7 @@ export function createWorkflowSweepers(deps: WorkflowSweepersDeps): WorkflowSwee
         }
         report.tabsClosed.push(session.id);
       } catch (error) {
-        report.errors.push(`tab ${session.id}: ${message(error)}`);
+        report.errors.push(`tab ${session.id}: ${errorText(error)}`);
       }
     }
   };
@@ -153,17 +150,17 @@ export function createWorkflowSweepers(deps: WorkflowSweepersDeps): WorkflowSwee
       try {
         await sweepTempProjects(report);
       } catch (error) {
-        report.errors.push(`temp projects: ${message(error)}`);
+        report.errors.push(`temp projects: ${errorText(error)}`);
       }
       try {
         await deps.runStore.sweep();
       } catch (error) {
-        report.errors.push(`run retention: ${message(error)}`);
+        report.errors.push(`run retention: ${errorText(error)}`);
       }
       try {
         await sweepTabs(report);
       } catch (error) {
-        report.errors.push(`tabs: ${message(error)}`);
+        report.errors.push(`tabs: ${errorText(error)}`);
       }
       if (report.errors.length > 0) deps.logger?.warn("workflow sweep had errors", { errors: report.errors });
       return report;

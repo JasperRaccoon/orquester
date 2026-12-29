@@ -1,5 +1,5 @@
 /**
- * The scripted OpenCode mock peer (spec §9), shared by the server-pool tests,
+ * The scripted OpenCode mock peer, shared by the server-pool tests,
  * the snapshot-budget tests and the server-recycle tests.
  *
  * A tiny Node script written into a temp dir and launched through the *same*
@@ -25,7 +25,7 @@ import { MINIMUM_OPENCODE_VERSION } from "../semver.ts";
 /**
  * `MOCK_MODE` selects the behaviour:
  *   `ok`          — ready line, then a healthy server on the requested port
- *   `old`         — healthy, but a version below the §4.1 minimum
+ *   `old`         — healthy, but a version below the minimum
  *   `unhealthy`   — `{healthy:false}`
  *   `silent`      — binds nothing and never prints the readiness line
  *                   (handshake deadline); it says it is up on stderr, so a
@@ -36,6 +36,11 @@ import { MINIMUM_OPENCODE_VERSION } from "../semver.ts";
  *                   says on stderr that it is not ready, with its pid, and
  *                   prints the readiness line only on `SIGUSR2` — so the test
  *                   decides when the start ends, not a clock
+ *   `late`        — like `ok`, but it says on stderr which port it will bind,
+ *                   with its pid, and binds it only on `SIGUSR2` — so the test
+ *                   can take the port first
+ *
+ * `MOCK_BIND_ERROR` is what it prints when the port is taken, instead of Node's own `EADDRINUSE`.
  *
  * `MOCK_PROVIDER_STATUS` makes `GET /provider` answer that status instead of a
  * catalogue, which is how a catalogue failure is told apart from a start
@@ -162,7 +167,14 @@ if (mode === "silent") {
     }
     res.writeHead(200, { "content-type": "application/json" }).end("{}");
   });
-  server.listen(port, host, async () => {
+  // The real CLI does not say why it could not bind.
+  if (process.env.MOCK_BIND_ERROR) {
+    server.on("error", () => {
+      process.stderr.write(process.env.MOCK_BIND_ERROR + "\\n");
+      process.exit(1);
+    });
+  }
+  const listen = () => server.listen(port, host, async () => {
     origin = "http://" + host + ":" + server.address().port;
     if (upstream !== undefined) await announceUpstream();
     const announce = () => {
@@ -182,6 +194,13 @@ if (mode === "silent") {
       announce();
     }
   });
+  if (mode === "late") {
+    process.on("SIGUSR2", listen);
+    setInterval(() => {}, 1000);
+    process.stderr.write("mock peer: will bind port " + port + " (pid " + process.pid + ")\\n");
+  } else {
+    listen();
+  }
 }
 `;
 
@@ -214,7 +233,7 @@ const CLI_SKILLS_OUTPUT = `[
 
 export interface Peer {
   dir: string;
-  /** A shell shim named `opencode`, exactly as §9 describes the mock peer. */
+  /** A shell shim named `opencode`, as every mock peer does. */
   bin: string;
   cleanup: () => void;
 }
@@ -236,7 +255,7 @@ export function makePeer(): Peer {
       `  echo "\${MOCK_VERSION:-${MINIMUM_OPENCODE_VERSION}}"`,
       "  exit 0",
       "fi",
-      // The catalogue fallbacks (§4.5): the cwd-less snapshot reads these three
+      // The catalogue fallbacks: the cwd-less snapshot reads these three
       // subcommands instead of starting a server, so the peer answers them in
       // the real shapes the parsers were written against.
       'if [ "$1" = "models" ]; then',

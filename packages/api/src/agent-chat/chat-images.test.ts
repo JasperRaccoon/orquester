@@ -1,5 +1,5 @@
 /**
- * Inline chat images' shared module (spec 2026-11-10 §9): the reference
+ * Inline chat images' shared module: the reference
  * reader on a tool row (slimmed or not), Codex's `image_generation` item, and
  * the image sources an agent names.
  */
@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { imageToolReferenceOfActivityPayload, parseChatImageSource, readImageToolReference } from "./chat-images.ts";
+import { IMAGE_TITLE_MAX_LENGTH, imageToolReferenceOfActivityPayload, parseChatImageSource, readImageToolReference } from "./chat-images.ts";
 import { boundSessionToolData, sessionToolMarkedData } from "./session-tools.ts";
 
 const REGISTERED = new Set(["show_image", "generate_image", "html_render"]);
@@ -50,6 +50,11 @@ test("a Codex image_generation item carries its images on data.imageRef", () => 
 test("an image whose id is a path is dropped, and a reference with none left is none", () => {
   assert.equal(readImageToolReference({ images: [{ attachmentId: "../../etc/passwd" }, { attachmentId: "a/b" }] }), undefined);
   assert.deepEqual(readImageToolReference({ images: [{ attachmentId: "x/y" }, { attachmentId: IMAGE_ID }] }), { images: [{ attachmentId: IMAGE_ID }] });
+});
+
+test("a long image title is cut before an emoji, never through it", () => {
+  const read = readImageToolReference({ title: `${"x".repeat(IMAGE_TITLE_MAX_LENGTH - 2)}🙂 more text`, images: [{ attachmentId: IMAGE_ID }] });
+  assert.equal(read?.title, `${"x".repeat(IMAGE_TITLE_MAX_LENGTH - 2)}…`);
 });
 
 test("recent:N and attachment:<id> parse; paths and out-of-range values do not", () => {

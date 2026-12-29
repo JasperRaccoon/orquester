@@ -236,6 +236,8 @@ pub mod auth_error_codes {
     pub const SECOND_FACTOR_ENABLED: &str = "SECOND_FACTOR_ENABLED";
     pub const SECOND_FACTOR_DISABLED: &str = "SECOND_FACTOR_DISABLED";
     pub const NO_PENDING_SETUP: &str = "NO_PENDING_SETUP";
+    /// A revocation holds until the daemon restarts: the sessions file could not be written. 500.
+    pub const REVOCATION_NOT_SAVED: &str = "REVOCATION_NOT_SAVED";
 }
 
 /// Longest label a session or API token keeps.

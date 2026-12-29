@@ -156,19 +156,14 @@ import { registerUsageLimitRoutes } from "./agent-chat/limit-recovery-routes.ts"
 import { ChatScheduledPrompts } from "./agent-chat/scheduled-prompts.ts";
 import { registerScheduledPromptRoutes } from "./agent-chat/scheduled-prompt-routes.ts";
 import { createCooldownStore } from "./workflows/agent/cooldowns.ts";
-import { realClock } from "./workflows/factory.ts";
-// umcp:t5 begin
+import { realClock } from "./workflows/clock.ts";
 import { registerReplySubscriptionRoutes } from "./agent-chat/lineage-routes.ts";
 import { ReplyRouter } from "./agent-chat/replies.ts";
 import { agentChatReplyOutboxFile, selfUpdateRequestPath, tailnetStorePath } from "@orquester/config";
-// umcp:t5 end
 import { registerSecretRequestRoutes, SecretRequestRegistry } from "./agent-chat/secret-requests.ts";
-// umcp:t3 begin
 import { connectExecutor, createAgentToolsRuntime, type AgentToolsRuntime } from "./agent-tools/approval-port.ts";
 import { registerAgentToolsRuntimeRoutes } from "./agent-tools/routes.ts";
 import { executorPorts } from "./mcp/executor.ts";
-// umcp:t3 end
-// umcp:t6 begin
 import { agentHostRoutes, SESSION_TOOLS_REFRESH_TIMEOUT_MS, type SessionToolsRefreshResponse } from "./agent-host/host-protocol.ts";
 import { catalogFor } from "./mcp/catalog/index.ts";
 import { canonicalProjectPath } from "./agent-tools/approval-port.ts";
@@ -176,10 +171,7 @@ import { registerSessionToolsManifestRoute, SessionToolsRefresher } from "./sess
 import { AGENT_PROFILE_CHANNEL, authRoutes, storageRoutes, type AgentProfileAgentId } from "@orquester/api";
 import { PUSH_CHANNEL, PUSH_NOTIFICATION_EVENT_TYPE } from "@orquester/api";
 import { SECRET_FILES_CHANGED, SECRET_FILES_CHANNEL, SECRET_FILES_PLUGIN_ID, type PluginsResponse } from "@orquester/api";
-// umcp:t6 end
-// umcp:t9 begin
 import { registerPushNotifyRoute } from "./push.ts";
-// umcp:t9 end
 import type { ActivityCause } from "./ansi-activity";
 import { TodoError, TodoListManager } from "./todos";
 import { RecentProjectsService, describeProjectPath } from "./recent-projects";
@@ -205,7 +197,7 @@ import { ensureKnowledgeIndexerProfile } from "./knowledge/linking/indexer-profi
 import { isBoxLocation, sendBoxError, type BoxService } from "./boxes/service/index.ts";
 // Device simulators plugin: the device service, its routes and the device tools' backend.
 import { createDaemonDevices, type DaemonDevices } from "./devices/wiring.ts";
-// GPT Image plugin (GPT Image design 2026-11-10): generate_image's service and its settings routes.
+// GPT Image plugin: generate_image's service and its settings routes.
 import { registerGptImageRoutes } from "./gpt-image/routes.ts";
 import { GptImageService } from "./gpt-image/service.ts";
 import { detectRepoInfo, remoteRepoFields } from "./repo-id";
@@ -222,11 +214,14 @@ import {
 import { ClaudeOAuthLinkService } from "./claude-oauth-link.ts";
 import { retireModelProxy } from "./model-proxy-retirement.ts";
 import { Broadcaster } from "./broadcaster";
-import { AccountError, AccountsService } from "./accounts";
+import { AccountError } from "./account-error";
+import { AccountsService } from "./accounts";
 import { cloneRefProblem } from "./workflows/git-remote";
 import type { ProjectOps, WorkflowEngine } from "./workflows/contracts.ts";
 import { WorkflowService, publishWorkflowEvents } from "./workflows/service.ts";
 import { WorkflowSecretsService } from "./workflows/secrets.ts";
+import { nameTimeZoneFile } from "./local-time-zone.ts";
+import { isInside } from "./path-probes.ts";
 import { FileRunStore } from "./workflows/run-store.ts";
 import { WorkflowStateStore } from "./workflows/state-store.ts";
 import { registerWorkflowRoutes } from "./workflows/routes.ts";
@@ -245,15 +240,13 @@ import { createAgentProfileAdapters } from "./agent-profile/adapters/index.ts";
 import { createProfileConverter } from "./agent-profile/convert.ts";
 import { ProfileImportStore } from "./agent-profile/import.ts";
 import { resolveAgentHomes } from "./agent-profile/homes.ts";
-// umcp:t11 begin
 import { DaemonMcpDetector, listProjectDirs, registerDaemonMcpServersRoutes } from "./agent-profile/daemon-mcp.ts";
-// umcp:t11 end
 import type { ValidationCatalog } from "./workflows/agent/validation-catalog.ts";
 import { consoleWorkflowLogger, createWorkflowDaemon } from "./workflows/daemon-wiring.ts";
 import { createInternalDaemonApi } from "./chat-client/index.ts";
 import { AgentAccountsService } from "./agent-accounts.ts";
-import { releaseAccountForRemoval } from "./agent-account-removal.ts";
-import { AgentAccountError } from "./agent-account-paths.ts";
+import { ACCOUNT_IN_UNCLAIMED_PANE_ERROR, accountStillInUseError, releaseAccountForRemoval } from "./agent-account-removal.ts";
+import { AgentAccountError, CREDENTIAL_FILENAME } from "./agent-account-paths.ts";
 import { PushService, isValidPushEndpoint } from "./push";
 import { GitError, GitService, GitWatcher, passesGitEventFilter, workingDiffMaxBytes } from "./git";
 import { UsageService } from "./usage";
@@ -273,8 +266,9 @@ import {
 } from "./usage-sources";
 import { UsageStateFile } from "./usage-state";
 import { currentScopedWindows, currentWindow } from "./usage-parse";
+import { tokenOf } from "./ws-data.ts";
 import { listArchiveEntries } from "./archive";
-import { ParquetRequestError, readParquetWindow } from "./parquet";
+import { readParquetWindow } from "./parquet";
 import { contentDisposition, sendFileDownload, sendFolderZip } from "./download";
 import { resolveZipTool } from "./zip";
 import { FsSearchError, listProjectFiles, searchProjectFiles } from "./search";
@@ -283,17 +277,19 @@ import { HtmlPreviewBrowser } from "./html-preview/index.ts";
 import { registerMcp } from "./mcp/server.ts";
 import { externalCredentialId, registerPrincipalHook, registerRemoteFieldStripping } from "./mcp/principal.ts";
 import { registerSessionToolsRoute } from "./session-tools/route.ts";
-// boxes: file routes of box projects (spec §8.7).
+// boxes: file routes of box projects.
 import type { BoxRegistry } from "./boxes/contracts.ts";
 import { registerBoxFsRouting } from "./boxes/remote/fs/routes.ts";
 import { boxAwareSecretFileIo } from "./boxes/remote/fs/secret-files.ts";
 import { boxImageReader } from "./boxes/remote/fs/images.ts";
 import {
+  MAX_UPLOAD_RENAME_ATTEMPTS,
   UploadTooLargeError,
   acceptRawBody,
   declaredLengthExceedsCap,
   discardUpload,
   isUploadTooLarge,
+  nextAvailableName,
   receiveUpload,
   refuseUpload,
   uploadTempPath
@@ -303,7 +299,6 @@ import {
   type ClientConfig,
   type ConfigVars,
   type DaemonConfig,
-  type DaemonPaths,
   type RemoteConnectionConfig,
   type RemotesConfig,
   type WorkspaceMeta,
@@ -359,26 +354,27 @@ import {
   autoCompactLimitsFor
 } from "@orquester/config";
 import { CHROMIUM_FAMILY_IDS, TEMPLATES } from "@orquester/registry";
-import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
+import { assertInsideFsRoot, FsSandboxError, renameTargetTaken } from "@orquester/config/fs";
 import fastifyStatic from "@fastify/static";
 import websocketPlugin from "@fastify/websocket";
 import { WebSocket as UpstreamWebSocket } from "ws";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
-import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync, statSync, watch } from "node:fs";
 import { chmod, link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, platform as osPlatform } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buffer as readStream } from "node:stream/consumers";
 import { fsPathFromQuery } from "./fs-path-query.js";
 import { randomUUID } from "node:crypto";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { hashPassword, loadDaemonConfig, migrateHttpPassword } from "./daemon-config.ts";
-// boxes: temporary boxes for agent chats (Ephemeral AI VMs spec §13).
+// boxes: temporary boxes for agent chats.
 import { registerTemporaryBoxRoutes, TemporaryBoxTools } from "./boxes/temporary/index.ts";
 // boxes: every box module wired over the daemon's services.
 import { createDaemonBoxes, type DaemonBoxes } from "./boxes/wiring.ts";
 import { createDaemonMachines, type DaemonMachines } from "./machines/wiring.ts";
-// Tailscale on the daemon host (tailnet machines spec 2026-11-22 §4.7): one LocalTailscale for the
+// Tailscale on the daemon host: one LocalTailscale for the
 // boxes and the daemon-level tailnet service (Settings → Server's HTTPS address, previews).
 import { createLocalTailscale } from "./boxes/tailscale/local.ts";
 import { registerTailnetRoutes } from "./tailnet/routes.ts";
@@ -389,7 +385,7 @@ const daemonId = randomUUID();
 
 /**
  * Hard ceiling on a single /api/fs/raw read: the in-memory + in-app download
- * limit for binary preview. See docs/superpowers/specs/2026-06-24-file-preview-design.md.
+ * limit for binary preview.
  */
 const RAW_MAX_BYTES = 100 * 1024 * 1024;
 
@@ -422,13 +418,13 @@ interface ResolvedPaths {
   recentProjectsFile: string;
   /** <appdir>/daemon/saved-prompts.json — the shared saved-prompt library. */
   savedPromptsFile: string;
-  /** <appdir>/daemon/workflows.json — automated workflow definitions (workflows spec §3.1). */
+  /** <appdir>/daemon/workflows.json — automated workflow definitions. */
   workflowsFile: string;
   /** <appdir>/daemon/workflow-state.json — schedule/git cursors, account cooldowns. */
   workflowStateFile: string;
   /** <appdir>/daemon/workflow-secrets.json — secret values (0600; names only leave the daemon). */
   workflowSecretsFile: string;
-  /** <appdir>/daemon/workflow-runs — one directory per run (§5.8). */
+  /** <appdir>/daemon/workflow-runs — one directory per run. */
   workflowRunsDir: string;
   /** <appdir>/daemon/push.json — Web Push VAPID keypair + subscriptions (0600). */
   pushConfigFile: string;
@@ -538,6 +534,7 @@ export function aggregateWorstAccountUsage(
 }
 
 export async function startDaemon(options: StartDaemonOptions = {}): Promise<RunningDaemon> {
+  nameTimeZoneFile(process.env);
   // Boot timing for the journal: `performance.now()` counts from process start, so its value here
   // is the time spent loading (and, on a cold tsx cache, transpiling) the module graph.
   const bootPhases: string[] = [`modules ${bootSeconds(performance.now())}`];
@@ -592,7 +589,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await prepareDirs(resolved);
 
   const buildInfo = daemonBuildInfo();
-  // Self-update (spec 2026-11-13): the running commit against its origin's branch on GitHub, at
+  // Self-update: the running commit against its origin's branch on GitHub, at
   // start and hourly. ORQUESTER_SELF_UPDATE_STATUS is set only by a unit installed with the update units.
   const selfUpdate = new SelfUpdateService({
     repoRoot: daemonRepoRoot(),
@@ -661,14 +658,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
    * The full launch env for one agent — account home and the Claude harness options.
    * Lifted out of the
    * session manager's `resolveExtraEnv` seam because a chat thread must get
-   * EXACTLY the env a terminal launch gets today (chat spec §3.1 "Launch
-   * environment"); two copies would drift on the first change.
+   * EXACTLY the env a terminal launch gets today;
+   * two copies would drift on the first change.
    */
   const resolveAgentLaunchEnv = async (entry: RegistryEntry, ctx: { accountId?: string }) => {
-    // Claude harness stream/API timeout (spec
-    // 2026-07-29-claude-agent-timeout-setting-design.md §3). Read fresh per
-    // launch so a settings change applies to the next session with no daemon
-    // restart; readAppConfigFile already falls back to schema defaults on a
+    // Claude harness stream/API timeout. Read fresh per
+    // launch so a settings change applies to the next
+    // session with no daemon restart; readAppConfigFile
+    // already falls back to schema defaults on a
     // missing or corrupt file, so this cannot throw.
     const { claudeTimeoutMinutes, claudeSubagentCacheTtl } = (await readAppConfigFile(resolved.appConfigFile)).agents;
     return buildAgentLaunchEnv(
@@ -685,7 +682,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // Web push and the event bus are dependency-free and are built here (rather
   // than below with the rest) because the agent-chat service needs both, and it
   // in turn has to exist before the session manager, which persists its tab
-  // records (chat spec §5.2).
+  // records.
   const broadcaster = new Broadcaster();
   // Every push also goes on the event bus: the desktop app shows it as a native notification.
   const push = new PushService(resolved.pushConfigFile, console, {
@@ -699,12 +696,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   const resolveChromium = (): string | undefined =>
     registry.list().browsers.find((b) => CHROMIUM_FAMILY_IDS.has(b.id) && b.enabled && b.resolvedBin)?.resolvedBin;
 
-  // The supervised agent host (chat spec §3.1). `init()` runs after
+  // The supervised agent host. `init()` runs after
   // `sessions.reattach()`, so the chat tab records are already loaded.
   const agentChatTmux = tmuxAvailable() && tmuxVersionOk() ? tmux : null;
-  // Agent pages (design 2026-10-14 §2.1): previews and publish-time heights, in a browser of their
+  // Agent pages: previews and publish-time heights, in a browser of their
   // own per call, never the browser tabs' process. Stopped with the daemon (its previews killed);
-  // the profiles a daemon that died mid-preview left behind are swept at boot (D-M4).
+  // the profiles a daemon that died mid-preview left behind are swept at boot.
   const htmlPreview = new HtmlPreviewBrowser({
     resolveChromium,
     log: (message, error) => console.warn(message, error ?? "")
@@ -715,7 +712,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   const agentChat = new AgentChatService({
     baseDir: paths.baseDir,
     daemonSocketPath: paths.socketPath,
-    daemonDir: resolved.daemonDir,
     platform: runtimePlatform,
     cwd,
     sessionPath: sessionPath(),
@@ -726,7 +722,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     registryEntry: (refId) => registry.get(refId),
     resolveLaunchEnv: (entry, ctx) => resolveAgentLaunchEnv(entry, ctx),
     htmlPreview,
-    // §7.7: "sign in again" only when NO account of the family is valid — the
+    // "sign in again" only when NO account of the family is valid — the
     // host probes under the daemon user's own login, which may well be stale
     // while every managed account is fine.
     listManagedAccounts: () => agentAccounts.list(),
@@ -734,13 +730,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       env.CLAUDE_CONFIG_DIR
         ? join(env.CLAUDE_CONFIG_DIR, ".claude.json")
         : join(resolved.vars.userhome, ".claude.json"),
-    // The ONE path a chat launch may grant Claude project trust for. Accepting
-    // the request's `cwd` would let a client permanently enable an arbitrary
-    // directory's Claude hooks (arbitrary shell as the daemon user, which holds
-    // scoped passwordless sudo) — and, for a system-home thread, for every
-    // future terminal `claude` tab on that path too. Same confinement the fs
-    // routes use: realpath, must be inside `fsRoot`.
-    // §6.3 attachment read-back. The host resolved and guarded the path (it
+    // Attachment read-back. The host resolved and guarded the path (it
     // owns that namespace); the daemon only streams it, with the same
     // attachment headers the other download routes use.
     sendAttachment: async (reply, path) => {
@@ -754,6 +744,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         .header("Content-Disposition", contentDisposition(basename(path)))
         .send(createReadStream(path));
     },
+    // The ONE path a chat launch may grant Claude project trust for. Accepting
+    // the request's `cwd` would let a client permanently enable an arbitrary
+    // directory's Claude hooks (arbitrary shell as the daemon user, which holds
+    // scoped passwordless sudo) — and, for a system-home thread, for every
+    // future terminal `claude` tab on that path too. Same confinement the fs
+    // routes use: realpath, must be inside `fsRoot`.
     resolveTrustedProjectDir: async (projectPath) => {
       if (!projectPath) return null;
       try {
@@ -762,7 +758,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         return null;
       }
     },
-    // boxes: html_render / html_preview read a box project's images in its box (spec §8.9).
+    // boxes: html_render / html_preview read a box project's images in its box.
     // `services` is read per call: no page is published before it exists.
     localImages: (projectDir) => boxImageReader(services.boxRegistry, projectDir),
     // "Continue in another agent": the working tree handed over with the transcript, read as the
@@ -771,11 +767,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
 
-  // boxes: begin
   // Git hosting accounts and the built-in plugins are built here (started below, where they were)
   // because the box modules need both before the session manager exists.
   const accounts = new AccountsService(resolved.accountsFile, resolved.keysDir);
-  // Built-in plugins (Settings → Plugins; plugins spec §4–5): plugins.json, the TypeScript engine install and
+  // Built-in plugins (Settings → Plugins): plugins.json, the TypeScript engine install and
   // its hourly update check, and the preload new sessions load through NODE_OPTIONS. Started before
   // any transport serves or any chat or workflow run starts, so new sessions already see the
   // preload; its update checks run in the background.
@@ -788,9 +783,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   publishPluginEvents(plugins, broadcaster);
-  // Ephemeral AI VMs (spec 2026-10-19): the hub, the box service, sync, tooling and the box
+  // Ephemeral AI VMs: the hub, the box service, sync, tooling and the box
   // terminals the session manager wraps (`boxes/wiring.ts` says what is wired when).
-  // voxl, the optional H.264 desktop streamer (spec 2026-11-10 §5): this host's binary, which VM
+  // voxl, the optional H.264 desktop streamer: this host's binary, which VM
   // desktops get a copy of.
   const voxlProbe = new VoxlProbe({ baseDir: paths.baseDir, env: () => env });
   // Tailscale on this host: the boxes' Connection card and the tailnet service below share it (and
@@ -818,8 +813,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     sshConfigInclude: async () => (await readAppConfigFile(resolved.appConfigFile)).agents.sshConfigInclude,
     logger: console
   });
-  // boxes: end
-  // Tailnet (spec 2026-11-22 §4.7): the daemon's tailnet HTTPS address with its 30 s repair, the
+  // Tailnet: the daemon's tailnet HTTPS address with its 30 s repair, the
   // operator grant and shared previews, whether or not the boxes plugin is on. It compares serve
   // routes with where the HTTP transport actually listens (`httpListening`, set by startHttp).
   let httpListening: { host: string; port: number } | null = null;
@@ -852,7 +846,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         daemonSockPath: paths.socketPath,
         onAgentLaunch: (entry, launchEnv) => agentHooks.ensureForEntry(entry.id, launchEnv),
         // Chat tabs share `sessions.json`; the PTY manager stays its only writer.
-        indexContributor
+        indexContributor,
+        allAccountIds: () => agentAccounts.list().accounts.map((account) => account.id)
       }),
     agentChat.indexContributor()
   );
@@ -865,7 +860,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 
   // One session list over both backends, so every existing surface (tab strip,
   // Attention Center, palette, upload sweep, delete cascade, kill guard) treats
-  // `agent-chat` as the agent kind without learning a second service (§7.1).
+  // `agent-chat` as the agent kind without learning a second service.
   const sessions: ChatAwareSessionManager = new ChatAwareSessionManager(
     ptySessions,
     agentChat.chat,
@@ -882,7 +877,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       onRename: (id, title, opts) => agentChat.renameThread(id, title, opts)
     }
   );
-  // Thread lineage (spec 2026-10-14 §6): the merge-back queue survives a restart; its delivery
+  // Thread lineage: the merge-back queue survives a restart; its delivery
   // starts once the daemon's own API exists (`attachApi` below).
   // Whether the tab records loaded (set by the reattach below): until then a queued merge never
   // takes a missing tab for a deleted thread.
@@ -902,7 +897,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await todos.load();
   const recentProjects = new RecentProjectsService(
     resolved.recentProjectsFile,
-    resolved.workspacesDir,
+    () => resolved.workspacesDir,
     console,
     // Same tolerant side-table read the workspace/project listings use, so a
     // recents row is behind the archive curtain exactly when the sidebar's is.
@@ -921,7 +916,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   await savedPrompts.load();
-  // Repo identities (a label and icon per git repo, spec 2026-10-18 §2). A file it cannot read
+  // Repo identities (a label and icon per git repo). A file it cannot read
   // is moved aside, never written over; unreferenced icon files are swept.
   const repoIdentities = new RepoIdentitiesService({
     file: repoIdentitiesPath(paths.baseDir),
@@ -947,7 +942,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await plugins.start();
   // boxes: the box records load (a reattached box terminal finds its box) and the plugin switch is followed.
   await boxes.start().catch((error) => console.error("Box service start failed", error instanceof Error ? error.message : error));
-  // Machines (tailnet machines spec §4.1): tailnet peers and paired machines with the owner's
+  // Machines: tailnet peers and paired machines with the owner's
   // policy, after the box records loaded. Its agent tool follows whether any machine is visible.
   const machines: DaemonMachines = createDaemonMachines({
     baseDir: paths.baseDir,
@@ -956,7 +951,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     localTailscale,
     agentToolsChanged: () => {
       void services.sessionToolsRefresher
-        ?.refresh(null)
+        ?.refresh()
         .catch((error) => console.warn("session-tools: machine tools refresh failed", error instanceof Error ? error.message : String(error)));
     },
     logger: console
@@ -975,13 +970,13 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // Its tools follow the plugin switch: every chat's manifest is sent again.
     toolsChanged: () => {
       void services.sessionToolsRefresher
-        ?.refresh(null)
+        ?.refresh()
         .catch((error) => console.warn("session-tools: secrets tools refresh failed", error instanceof Error ? error.message : String(error)));
     },
     logger: console
   });
   await secrets.start().catch((error) => console.error("Secrets start failed", error instanceof Error ? error.name : error));
-  // Secret files (the "Secret files" plugin, spec 2026-10-19): one vault per repo per workspace,
+  // Secret files (the "Secret files" plugin): one vault per repo per workspace,
   // synced to every clone while the plugin is on. A store it cannot load leaves it read-only (503).
   const secretVaults = new SecretVaultStore({ dir: secretFilesDir(paths.baseDir), logger: console });
   await secretVaults.load().catch((error) => console.error("Secret files store load failed", error instanceof Error ? error.name : error));
@@ -1012,14 +1007,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // Every clone write checks the clone root's realpath stays inside the (current) workspaces root.
     workspacesRoot: () => resolved.workspacesDir,
     logger: console,
-    // boxes: a clone in a box project is read, written and watched in its box (spec §8.7).
+    // boxes: a clone in a box project is read, written and watched in its box.
     // `services` is read per call: the service starts only after it exists.
     ...boxAwareSecretFileIo(() => services.boxRegistry)
   });
-  // Automated workflows (workflows spec §3, §5.7, §5.8): definitions, secrets, runs and runtime
+  // Automated workflows: definitions, secrets, runs and runtime
   // state. Each store is tolerant at load — a file it cannot parse is moved aside, one it cannot
   // read leaves that store read-only (503 WORKFLOWS_UNAVAILABLE) — so none of them blocks boot.
-  // The ENGINE is attached later (attachWorkflowEngine, after agentChat.init()); until then the
+  // The ENGINE is attached later (`services.workflowEngine`, after agentChat.init()); until then the
   // routes serve definitions, secrets and run history from these stores alone.
   const workflowSecrets = new WorkflowSecretsService({ file: resolved.workflowSecretsFile, logger: console });
   await workflowSecrets.load();
@@ -1053,7 +1048,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // finished or that an agent's version moved, so it is also where the agent
   // host is told to re-probe that provider — otherwise a CLI updated from
   // Settings → Agents leaves the host serving the catalog it probed under the
-  // old binary (chat design spec §3.2; fire-and-forget, debounced per adapter).
+  // old binary (fire-and-forget, debounced per adapter).
   registry.events.on("changed", (entry: RegistryEntry) => {
     broadcaster.publish("registry", "registry.changed", entry);
     agentChat.onRegistryEntryChanged(entry);
@@ -1072,7 +1067,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       state: { store: usageState, key: `claude:${home ?? ""}` }
     });
   const codexAccountSource = (home?: string) =>
-    createCodexSource({ userhome: resolved.vars.userhome, now: () => Date.now(), codexHome: home, logger: console });
+    createCodexSource({
+      userhome: resolved.vars.userhome,
+      now: () => Date.now(),
+      codexHome: home,
+      // Every managed home links its sessions/ to the System one.
+      sharedSessions: () => agentAccounts.list().accounts.some((a) => a.agent === "codex"),
+      logger: console
+    });
   const grokCliHome = process.env.GROK_HOME || join(resolved.vars.userhome, ".grok");
   // Grok System = the CLI login only. Managed homes are polled per-account below
   // (authFile), so they are NOT on the System chain.
@@ -1127,7 +1129,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     if (managed.length === 0) return base;
     // Otherwise always surface every managed account so the panel can show them all.
     const accounts: UsageAccount[] = [];
-    // boxes: only host-local sessions refresh their account (spec 2026-10-19 boxes §7).
+    // boxes: only host-local sessions refresh their account.
     const live = sessions.hostLocalAccountIds();
     for (const acct of managed) {
       // Keep an idle account's token warm so its usage never renders stale.
@@ -1193,7 +1195,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await usageTokens.init();
   await subagentCacheTtl.init();
   {
-    const { watch } = await import("node:fs");
     // With dozens of live agent sessions the watchers fire continuously; keep
     // the debounce coarse and route the transcript scan through the scanner's
     // rate-limited entry point (leading + trailing run per 30 s window). An
@@ -1248,28 +1249,39 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await retireModelProxy({
     daemonDir: resolved.daemonDir,
     killServiceSession: tmuxAvailable() && tmuxVersionOk() ? (name) => tmux.killServiceSession(name) : undefined,
-    managedCredentialPath: (agent, id) => join(agentAccounts.homePath(agent, id), MANAGED_CRED_FILENAME[agent])
+    managedCredentialPath: (agent, id) => join(agentAccounts.homePath(agent, id), CREDENTIAL_FILENAME[agent])
   }).catch((error) => console.error("Model proxy retirement failed", error));
   await agentAccounts.init();
+  // Panes alive without a tab record: their uploads and account homes are still in use.
+  const unclaimedPanes = sessions.unclaimedPanes();
   // After reattach, so a tab still running under a deleted account keeps its
-  // home until it is closed. Best-effort: a sweep error must not block startup.
-  await agentAccounts
-    .pruneOrphanHomes(sessions.liveAccountIds())
-    .then((removed) => {
-      for (const dir of removed) console.warn(`Removed orphan account home ${dir}`);
-    })
-    .catch((error) => console.error("Orphan account home sweep failed", error));
-  // boxes: box sessions never refresh, so they never stop the daemon refresher (spec 2026-10-19 boxes §7).
-  agentAccounts.startRefresher(() => sessions.hostLocalAccountIds());
+  // home until it is closed; skipped while a live pane's account is unknown.
+  // Best-effort: a sweep error must not block startup.
+  if (sessionsReattached && unclaimedPanes.length === 0) {
+    await agentAccounts
+      .pruneOrphanHomes(sessions.liveAccountIds())
+      .then((removed) => {
+        for (const dir of removed) console.warn(`Removed orphan account home ${dir}`);
+      })
+      .catch((error) => console.error("Orphan account home sweep failed", error));
+  }
+  // boxes: box sessions never refresh, so they never stop the daemon refresher.
+  agentAccounts.startRefresher(() => {
+    void sessions.releaseEndedPanes();
+    return sessions.hostLocalAccountIds();
+  });
   // First usage reading only now: managed accounts are loaded and reattached
   // sessions are known (its token-freshness pass consults liveAccountIds()).
   usage.start();
   // Sweep terminal-upload dirs for sessions that didn't survive (orphans from a
-  // crash): keep only dirs whose id matches a now-live session. Best-effort.
-  await sweepOrphanUploads(
-    resolved.daemonDir,
-    new Set(sessions.list().map((s) => s.id))
-  ).catch(() => undefined);
+  // crash): keep only dirs whose id matches a now-live session or pane. Without
+  // the tab records nothing says which are orphans. Best-effort.
+  if (sessionsReattached) {
+    await sweepOrphanUploads(
+      resolved.daemonDir,
+      new Set([...sessions.list().map((s) => s.id), ...unclaimedPanes])
+    ).catch(() => undefined);
+  }
   sessions.lifecycle.on("created", (s: SessionSummary) =>
     broadcaster.publish("sessions", "session.created", s)
   );
@@ -1306,11 +1318,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         id: event.id,
         activity: event.activity
       } satisfies SessionActivityEvent);
-      // Chat spec §6.4 widens this gate from "agent" to include "agent-chat".
-      // A chat tab produces no bells and no managed-hook events, so in practice
-      // its pushes come from the protocol path in `agent-chat/summary.ts`; the
-      // gate is widened anyway so a future chat-side `activity` emission is not
-      // silently swallowed here.
+      // A chat tab emits no bell or hook activity (its pushes come from
+      // `agent-chat/summary.ts`); it still passes, so one that did would be pushed.
       if (event.kind !== "agent" && event.kind !== "agent-chat") {
         return;
       }
@@ -1329,7 +1338,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   );
 
   // To-do list lifecycle → event bus (channel "todos"). Each payload is a full
-  // TodoListRecord; clients reconcile their cache/tabs by id (§6).
+  // TodoListRecord; clients reconcile their cache/tabs by id.
   todos.lifecycle.on("created", (r) => broadcaster.publish("todos", "todo.created", r));
   todos.lifecycle.on("updated", (r) => broadcaster.publish("todos", "todo.updated", r));
   todos.lifecycle.on("deleted", (r) => broadcaster.publish("todos", "todo.deleted", r));
@@ -1346,13 +1355,13 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // Repo identities → event bus (channel "repo-identities"), `repoIdentity.changed`.
   publishRepoIdentityEvents(repoIdentities, broadcaster);
 
-  // ---- Agent profile (agent profile spec §4.2) ------------------------------------------------
+  // ---- Agent profile ------------------------------------------------
   // Settings → Agent config: the manager of each agent CLI's own global config. Built here, after
   // `registry.init()` (an adapter takes its CLI's resolved bin) and `agentAccounts.init()` (Codex
   // writes hook trust for every managed home). Its watchers are armed once the transports serve
   // (`agentProfile.start()` below) and closed in `stop()`; changes go out on "agent-profile".
   const agentProfileHomes = resolveAgentHomes(env, resolved.vars.userhome);
-  // Git and upload imports (spec §6); `existing` marks the candidates the agent already has.
+  // Git and upload imports; `existing` marks the candidates the agent already has.
   const agentProfileImports: ProfileImportStore = new ProfileImportStore({
     dir: agentProfileImportsDir(paths.baseDir),
     existing: async (agent): Promise<Set<string>> => {
@@ -1389,14 +1398,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     converter: createProfileConverter({ tempRoot: agentProfileImportsDir(paths.baseDir) }),
     imports: agentProfileImports,
     // `opencode serve` caches its global config for its whole life: after an OpenCode write the
-    // host recycles its idle servers so the next turn reads the new config (spec §4.8).
+    // host recycles its idle servers so the next turn reads the new config.
     afterWrite: (agent) => (agent === "opencode" ? agentChat.recycleIdleOpenCodeServers() : undefined),
     logger: console
   });
   publishAgentProfileEvents(agentProfile, broadcaster);
   // ---- end agent profile ----------------------------------------------------------------------
 
-  // ---- Agent Profiles (spec 2026-10-18) ------------------------------------------------------
+  // ---- Agent Profiles ------------------------------------------------------
   // Orquester-owned per-session profiles under `<appdir>/daemon/session-profiles/`; changes go out
   // on "session-profiles". The preparation lifecycle builds each profile's prepared dirs (per agent,
   // per account for Codex) in the background and answers launches through `ensureReady`; it
@@ -1411,6 +1420,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     defaultAccountId: (agent) => (agent === "opencode" ? null : (agentAccounts.list().defaults[agent] ?? null)),
     // Read per call: an install or update from Settings > Agents patches the entry in place.
     cliVersion: (agent) => registry.get(agent)?.version ?? null,
+    cliVersionDetected: (agent) => registry.versionDetected(agent),
     // Preparers that run the CLI (Codex seeds its profile home's state DB).
     cliBin: (agent) => registry.get(agent)?.resolvedBin ?? null,
     // The prepared versions the agent host's live sessions (and starts in flight) launched from
@@ -1426,7 +1436,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     },
     logger: console
   });
-  // Filling profiles (spec §4.5): Import from Global through Agent config (copies; Global is never
+  // Filling profiles: Import from Global through Agent config (copies; Global is never
   // written), git / zip / md scans through Agent config's import store, copies between profiles,
   // marketplace plugins into each profile's own plugin cache, export and import of a profile.
   const sessionProfileImports = new SessionProfileImports({
@@ -1569,7 +1579,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // The runtime's view of the bus: its trigger-state watcher notes every row that goes out.
     broadcaster: workflowDaemon.events,
     // The builder itself — never `summarizeWorkflow`, which delegates to the engine, which calls
-    // this builder (the recursion the engine refuses).
+    // this builder (an endless recursion).
     summarize: (workflow) => workflowDaemon.summarize(workflow)
   });
 
@@ -1584,7 +1594,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   browsers.lifecycle.on("updated", (b) => broadcaster.publish("browser", "browser.updated", b));
   browsers.lifecycle.on("closed", (p) => broadcaster.publish("browser", "browser.closed", p));
 
-  // Desktop tabs (desktop spec §5): virtual X displays in tmux service sessions
+  // Desktop tabs: virtual X displays in tmux service sessions
   // on the sessions' tmux server, so they outlive the daemon like terminals do.
   // Reattached after `sessions.reattach()` (above); best-effort like it.
   const desktopHost = new DesktopHostProbe({ voxl: () => voxlProbe.status() });
@@ -1601,7 +1611,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     audio: desktopAudio,
     // boxes: desktops of Linux box projects run in their VM.
     boxes: boxes.desktops,
-    // Agents' screenshots, input and waits (spec 2026-11-10 §2).
+    // Agents' screenshots, input and waits.
     openAutomation: openDesktopAutomation,
     encodeScreenshot: encodeDesktopScreenshot,
     voxlStatus: () => voxlProbe.status()
@@ -1641,15 +1651,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     importAccount: (content, identity) => agentAccounts.importAccount({ content }, identity)
   });
   claudeOAuthLink.events.on("changed", (status) => broadcaster.publish("agent-accounts", "claude-link.changed", status));
-  // `request_secret` cards (design 2026-10-14 §5): in memory only, values
+  // `request_secret` cards: in memory only, values
   // handed straight to the waiting session-tool call.
   const secretRequests = new SecretRequestRegistry({
     publish: (payload) => broadcaster.publish("sessions", SECRET_REQUEST_EVENT_TYPE, payload),
     // A pending card is a pending question for the tab, the Attention Center and push.
     onChange: (threadId) => agentChat.secretRequestsChanged(threadId)
   });
-  agentChat.setSecretRequests(secretRequests);
-  // Knowledge Graph plugin (specs 2026-10-23, 2026-12-03): the server's knowledge graphs for agent chats. Built
+  // Knowledge Graph plugin: the server's knowledge graphs for agent chats. Built
   // here (it follows the plugin record, the chats' tabs and the Agent Profiles), started below once
   // the daemon's in-process API exists; while the plugin is off nothing of it is read, indexed or loaded.
   const knowledge = new KnowledgeService({
@@ -1688,8 +1697,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         clock: realClock,
         settings: () => settings.get(),
         workDir: knowledgeWorkersDir(paths.baseDir),
-        ensureProfile: () => ensureKnowledgeIndexerProfile(sessionProfiles),
-        logger: console
+        ensureProfile: () => ensureKnowledgeIndexerProfile(sessionProfiles)
       });
       return new KnowledgeLinkingService({
         appdir: paths.baseDir,
@@ -1710,7 +1718,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // `services` is read per call: the refresher is built below.
     toolsChanged: () => {
       void services.sessionToolsRefresher
-        ?.refresh(null)
+        ?.refresh()
         .catch((error) => console.warn("session-tools: knowledge tools refresh failed", error instanceof Error ? error.message : String(error)));
     },
     logger: console
@@ -1723,7 +1731,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // The login second factor: absent file → off; a file it cannot use → on and unusable (fail closed).
   const secondFactor = new SecondFactorStore({ file: authSecondFactorPath(paths.baseDir), logger: console });
   await secondFactor.load();
-  // Device simulators (devices spec 2026-10-27): the device service exists while the plugin is on
+  // Device simulators: the device service exists while the plugin is on
   // (`devices/wiring.ts`); it follows the plugin from `devices.start()` below. Chats are read from
   // their tab records (loaded by the reattach above; a failed reattach releases nothing).
   const devices: DaemonDevices = createDaemonDevices({
@@ -1763,8 +1771,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     mountPoints: () => readMountPoints(),
     appdir: paths.baseDir,
     homeDir: resolved.vars.userhome,
-    workspacesDir: resolved.workspacesDir,
-    fsRoot: resolved.fsRoot,
+    workspacesDir: () => resolved.workspacesDir,
+    fsRoot: () => resolved.fsRoot,
     daemonCheckoutDir:
       daemonRepoRoot() ?? fileURLToPath(new URL("../../..", import.meta.url)),
     toolDirs: ["/opt/orquester-tools", ...(gduAtBoot ? [gduAtBoot] : [])],
@@ -1786,8 +1794,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     desktops, desktopAudio,
     agentProfile,
     sessionProfiles,
-    sessionProfileLifecycle,
-    workflows, workflowSecrets, workflowRuns, workflowState, workflowEngine: null, internalApi: null,
+    workflows, workflowSecrets, workflowRuns, workflowEngine: null, internalApi: null,
     lineage,
     limitRecovery,
     scheduledPrompts,
@@ -1805,7 +1812,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     tailnet,
     storage: { scans: storageScans, guard: storageGuard }
   };
-  // umcp:t3 begin
   // Orquester approval cards (memory only; a journal of open ids resolves a crash's leftovers as
   // cancelled) and `agent-tools.json` (the grants). A pending card is pending user input like a
   // secret card; a closed chat's cards and chat grants go.
@@ -1824,37 +1830,31 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     list: (threadId) => secretRequests.list(threadId),
     approvals: (threadId) => agentToolsRuntime.approvals.pendingTitles(threadId)
   });
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) agentToolsRuntime.threadClosed(id);
-  });
+  // What a closed chat leaves behind ends with it; a fork's own rollback is not a close.
+  const onChatClosed = (closed: (id: string) => void): void => {
+    agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
+      if (!rolledBack) closed(id);
+    });
+  };
+  onChatClosed((id) => agentToolsRuntime.threadClosed(id));
   services.agentToolsRuntime = agentToolsRuntime;
   // The catalog executor (both transports) asks THIS port for cards and grants. Before this runs
   // no transport serves yet; after the disconnect at stop, cards are refused. Every chat tool is on
   // in every chat: there are no toolsets to resolve.
   const disconnectExecutor = connectExecutor(agentToolsRuntime, executorPorts);
-  // umcp:t3 end
-  // boxes: begin
-  // Temporary boxes for agent chats (Ephemeral AI VMs spec §13): the box MCP tools' daemon side.
+  // Temporary boxes for agent chats: the box MCP tools' daemon side.
   // The box service attaches itself with `temporaryBoxTools.connect({ boxes, hub, registry })` once
   // its records are loaded; until then the box tools are not advertised and answer BOXES_DISABLED.
-  // A closed chat's temporary boxes are destroyed (`chat-closed`, spec §13.3).
+  // A closed chat's temporary boxes are destroyed (`chat-closed`).
   const temporaryBoxTools = new TemporaryBoxTools({ isChatOpen: (id) => agentChat.chat.has(id), logger: console });
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) temporaryBoxTools.chatClosed(id);
-  });
+  onChatClosed((id) => temporaryBoxTools.chatClosed(id));
   services.temporaryBoxTools = temporaryBoxTools;
   services.agentSsh = boxes.agentSsh;
-  // Devices: a closed chat's leases end (their devices are turned off).
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) devices.chatClosed(id);
-  });
-  // Secrets: a closed chat's runs stop.
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) secrets.chatClosed(id);
-  });
-  // Tailnet: a closed chat's shared previews stop being shared.
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) tailnet.chatClosed(id);
+  // Its device leases end (the devices are turned off), its secret runs stop and its previews stop being shared.
+  onChatClosed((id) => {
+    devices.chatClosed(id);
+    secrets.chatClosed(id);
+    tailnet.chatClosed(id);
   });
   await devices.start().catch((error) => console.error("Device service start failed", error instanceof Error ? error.message : error));
   // GPT Image: follows the plugin switch and the Codex accounts (their plans) from now on.
@@ -1865,12 +1865,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await boxes
     .attach({ sessions, browsers, agentChat, agentProfile, temporaryBoxTools, sessionsLoaded: () => sessionsReattached })
     .catch((error) => console.error("Box wiring failed", error instanceof Error ? error.message : error));
-  // boxes: end
-  // umcp:t6 begin
-  // The chat transport (unified MCP design 2026-10-15 §9.4, §12.1): per-thread manifests for the
-  // agent host (every chat tool; no always-Admin one for a workflow-owned chat), pushed to it when a
-  // refused launch's denials become known (applied in-session where the provider re-lists, else at
-  // the chat's next idle point).
+  // The chat transport: per-thread manifests for the agent host (every
+  // chat tool; no always-Admin one for a workflow-owned chat), pushed to
+  // it when a refused launch's denials become known (applied in-session
+  // where the provider re-lists, else at the chat's next idle point).
   const sessionToolsRefresher = new SessionToolsRefresher({
     thread: (id) => {
       const tab = agentChat.chat.get(id);
@@ -1917,22 +1915,13 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   agentChat.chat.lifecycle.on("closed", ({ id }: { id: string }) => sessionToolsRefresher.forget(id));
-  // boxes: when boxes become rentable (or stop being), every open chat gets its new tool list.
-  temporaryBoxTools.onAvailabilityChange(() => {
-    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: box tools refresh failed", error instanceof Error ? error.message : String(error)));
-  });
-  // Devices: likewise when the device tools come or go.
-  devices.onToolsChange(() => {
-    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: device tools refresh failed", error instanceof Error ? error.message : String(error)));
-  });
-  // GPT Image: likewise when the plugin toggles or the Codex accounts change what can make images.
-  gptImage.onToolsChange(() => {
-    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: image tool refresh failed", error instanceof Error ? error.message : String(error)));
-  });
-  // Tailnet previews: likewise when Tailscale on this host starts or stops being able to serve HTTPS.
-  tailnet.onToolsChange(() => {
-    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: tailnet tools refresh failed", error instanceof Error ? error.message : String(error)));
-  });
+  // Every open chat gets its new tool list when boxes, devices, image generation or shared previews come or go.
+  const pushTools = (): void =>
+    void sessionToolsRefresher.refresh().catch((error) => console.warn("session-tools: refresh failed", error instanceof Error ? error.message : String(error)));
+  temporaryBoxTools.onAvailabilityChange(pushTools);
+  devices.onToolsChange(pushTools);
+  gptImage.onToolsChange(pushTools);
+  tailnet.onToolsChange(pushTools);
   // A changed MCP server config (agent profile) is read afresh by the next manifest.
   const agentProfileSink = {
     send: (data: string) => {
@@ -1949,9 +1938,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   };
   broadcaster.add(agentProfileSink);
   services.sessionToolsRefresher = sessionToolsRefresher;
-  // umcp:t6 end
 
-  // The agent host (chat spec §3.1), adopted or spawned AFTER reattach so the
+  // The agent host, adopted or spawned AFTER reattach so the
   // chat tab records are already loaded, and before any transport serves.
   // Best-effort: a host failure must not block the daemon — every chat route
   // then answers 503 HOST_UNAVAILABLE.
@@ -1970,11 +1958,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     await rm(paths.socketPath, { force: true });
   }
   const unixServer = createServer(config, resolved, clientConfig, logStream, services, {
-    authRequired: false,
     mode: "local"
   });
-  // umcp:t5 begin
-  // Reply subscriptions (unified MCP design 2026-10-15 §8.3): persisted before posting, delivered
+  // Reply subscriptions: persisted before posting, delivered
   // through the lineage delivery queue. The router starts and stops with that queue (its
   // `attachApi` below binds both); its routes are SOCKET-ONLY — the unix app alone.
   const replies = new ReplyRouter({
@@ -1991,15 +1977,13 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     replies: () => replies,
     isChatSession: (id) => agentChat.chat.has(id)
   });
-  // umcp:t5 end
   await unixServer.listen({ path: paths.socketPath });
 
-  // The daemon's in-process client of its OWN REST API for the workflow engine's agent blocks
-  // (workflows spec §2 "Driving agents"). Bound to the UNIX app on purpose: it is always on and
+  // The daemon's in-process client of its OWN REST API for the workflow engine's agent blocks.
+  // Bound to the UNIX app on purpose: it is always on and
   // never rebuilt, and it needs no bearer — the HTTP app is hot-reloadable (a reference to it goes
   // stale on the next config change) and would 401 an unauthenticated call. Every route gate the
-  // GUI meets applies to the engine through it by construction. `fsRoot`/`workspacesDir` are read
-  // once here, as the MCP's per-request client reads them.
+  // GUI meets applies to the engine through it by construction.
   services.internalApi = createInternalDaemonApi({
     app: unixServer,
     broadcaster,
@@ -2039,7 +2023,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     .catch((error) => console.error("Knowledge Graph start failed", error instanceof Error ? error.message : error))
     .then(() => {
       console.log(`[boot] knowledge open in ${bootSeconds(performance.now() - knowledgeStartedAt)}`);
-      return sessionToolsRefresher.refresh(null);
+      return sessionToolsRefresher.refresh();
     })
     .catch((error) => console.warn("session-tools: refresh after knowledge open failed", error instanceof Error ? error.message : String(error)));
   limitRecovery.attachApi(services.internalApi);
@@ -2047,24 +2031,19 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   scheduledPrompts.attachApi(services.internalApi);
   idleCompaction.attachApi(services.internalApi);
   delegateStops.attachApi(services.internalApi);
-  // umcp:t6 — every chat tool is on in every chat: a provider session the host kept across this
+  // Every chat tool is on in every chat: a provider session the host kept across this
   // boot (launched by an older build, with fewer tools) is handed the current manifest once. The
   // host answers `unchanged` for an equal list, else applies it in-session or at the chat's next
   // idle point (never under a running turn). Best effort.
-  void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: boot refresh failed", error instanceof Error ? error.message : String(error)));
+  pushTools();
 
-  /**
-   * Attach the workflow engine: after `agentChat.init()` (above — a resumed agent block re-enters
-   * its watcher against the adopted host) and after `services.internalApi` exists (the engine's
-   * ChatClient rides it). From then on the workflow routes run, test and cancel through it; before
-   * it they answer 503 ENGINE_UNAVAILABLE and history is read from the run store alone. `start`
-   * resumes every unfinished run, starts the queue and the sweepers, then arms the scheduler and the
-   * git poller. `stop()` below stops it before flushing the workflow stores.
-   */
-  const attachWorkflowEngine = (engine: WorkflowEngine): void => {
-    services.workflowEngine = engine;
-  };
-  attachWorkflowEngine(workflowDaemon.runtime.engine);
+  // Attach the workflow engine: after `agentChat.init()` (above — a resumed agent block re-enters
+  // its watcher against the adopted host) and after `services.internalApi` exists (the engine's
+  // ChatClient rides it). From then on the workflow routes run, test and cancel through it; before
+  // it they answer 503 ENGINE_UNAVAILABLE and history is read from the run store alone. `start`
+  // resumes every unfinished run, starts the queue and the sweepers, then arms the scheduler and the
+  // git poller. `stop()` below stops it before flushing the workflow stores.
+  services.workflowEngine = workflowDaemon.runtime.engine;
   // Runs resume and missed schedules fire as the engine starts, and their account selection reads
   // usage at once: let the first reading land first (the persisted one, usually no request at all;
   // up to 15 s when it has to be fetched). Only the engine waits for it — the remote transport below
@@ -2093,7 +2072,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       return;
     }
     const app = createServer(config, resolved, clientConfig, logStream, services, {
-      authRequired: true,
       mode: "remote",
       serveWeb,
       webFallback
@@ -2162,7 +2140,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     await usageState.flush();
     await usageHistory.flush();
     // Workflows first: the engine stops its timers, triggers and sweepers (never a sandbox child —
-    // those are detached and survive, §5.8), then every workflow store's write chain is flushed.
+    // those are detached and survive), then every workflow store's write chain is flushed.
     // Both are fast; the 3 s backstop in cli.ts bounds them regardless.
     await workflowDaemon.stop().catch((error) => console.error("Workflow engine stop failed", error));
     await Promise.all([workflows.flush(), workflowSecrets.flush(), workflowRuns.flush(), workflowState.flush()]);
@@ -2205,28 +2183,24 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // terminates the child PTYs (they'd die with the daemon regardless).
     sessions.shutdown();
     // Stops supervising only: under tmux the agent host is deliberately left
-    // running so in-flight turns survive the deploy (chat spec §3.1).
+    // running so in-flight turns survive the deploy.
     delegateStops.stop();
     await lineage.stop();
     limitRecovery.stop();
     busySwitch.stop();
     scheduledPrompts.stop();
     idleCompaction.stop();
-    // umcp:t3 begin
     // Disconnect FIRST, while the transports may still serve: new calls get no card or grant
     // (PERMISSION_DENIED). Then pending cards end `cancelled`
     // ("restarting"), and a call already past the port lookup is cancelled the same way.
     disconnectExecutor();
     await agentToolsRuntime.shutdown().catch((error) => console.error("Agent tools stop failed", error));
-    // umcp:t3 end
     // boxes: host-side port forwards close; detached jobs keep running in their boxes.
     await temporaryBoxTools.shutdown().catch((error) => console.error("Temporary box tools stop failed", error));
     // boxes: timers, setup runs, watchers and box links stop (boxes and their processes keep running).
     await boxes.stop().catch((error) => console.error("Box wiring stop failed", error));
-    // umcp:t6 begin
     broadcaster.remove(agentProfileSink);
     sessionToolsRefresher.stop();
-    // umcp:t6 end
     await htmlPreview.stop();
     await agentChat.stop();
     await browsers.shutdown();
@@ -2293,9 +2267,7 @@ export function buildAgentLaunchEnv(
   return merged;
 }
 
-/** On-disk credential filename per managed agent. */
-const MANAGED_CRED_FILENAME = { claude: ".credentials.json", codex: "auth.json", grok: "auth.json" } as const;
-
+/** What the routes work with. `startDaemon` sets the optional fields too, some once the apps exist; route tests build a partial one. */
 interface Services {
   /** The version and commit this daemon runs, read once at boot (build-info.ts). */
   buildInfo: BuildInfo;
@@ -2317,36 +2289,32 @@ interface Services {
   savedPrompts: SavedPromptsService;
   /** Daemon-owned repo identities (a label and icon per git repo), shared by every client. */
   repoIdentities: RepoIdentitiesService;
-  /** GitHub link previews for the chat's link pills. Optional: route tests build a partial `services`. */
+  /** GitHub link previews for the chat's link pills. */
   githubLinks?: GitHubLinkPreviewService;
   /** Built-in plugins (Settings → Plugins): plugins.json, the TypeScript engine (tsrs or tsc-rs) install, the session preload. */
   plugins: PluginsService;
-  /** The "Secret files" plugin's vaults and sync engine: ONE instance both transports share. Optional: route tests build a partial `services`. */
+  /** The "Secret files" plugin's vaults and sync engine: ONE instance both transports share. */
   secretFiles?: SecretFilesService;
-  /** Secrets management's named secrets and runs: ONE instance both transports share. Optional: route tests build a partial `services`. */
+  /** Secrets management's named secrets and runs: ONE instance both transports share. */
   secrets?: DaemonSecrets;
-  /** Self-update: the update check and the host updater's trigger. Optional: route tests build a partial `services`. */
+  /** Self-update: the update check and the host updater's trigger. */
   selfUpdate?: SelfUpdateService;
-  /** The Knowledge Graph plugin: ONE instance both transports share. Optional: route tests build a partial `services`. */
+  /** The Knowledge Graph plugin: ONE instance both transports share. */
   knowledge?: KnowledgeService;
-  // boxes: the Ephemeral AI VMs box service (spec 2026-10-19). Optional: route tests build a partial `services`.
+  // boxes: the Ephemeral AI VMs box service.
   boxes?: BoxService;
-  /** Each agent CLI's own global config (agent profile spec §4): Settings → Agent config. */
+  /** Each agent CLI's own global config: Settings → Agent config. */
   agentProfile: AgentProfileService;
-  /** Orquester-owned per-session Agent Profiles (spec 2026-10-18). */
+  /** Orquester-owned per-session Agent Profiles. */
   sessionProfiles: SessionProfileService;
-  /** Agent Profiles' prepared dirs: `ensureReady(profileId, agent, accountId)` for launches, `status`, `markStale`. */
-  sessionProfileLifecycle: SessionProfileLifecycle;
-  /** Automated workflow definitions (workflows spec §3.1). */
+  /** Automated workflow definitions. */
   workflows: WorkflowService;
-  /** Workflow secrets — names out, values only to the engine (§5.7). */
+  /** Workflow secrets — names out, values only to the engine. */
   workflowSecrets: WorkflowSecretsService;
-  /** Workflow runs on disk (§5.8). */
+  /** Workflow runs on disk. */
   workflowRuns: FileRunStore;
-  /** Schedule/git cursors and account cooldowns (§3.1); the engine and triggers own its contents. */
-  workflowState: WorkflowStateStore;
   /**
-   * The workflow engine, once `attachWorkflowEngine` (in `startDaemon`) has run; null before.
+   * The workflow engine, once `startDaemon` has attached it; null before.
    * The routes read it per request.
    */
   workflowEngine: WorkflowEngine | null;
@@ -2359,27 +2327,23 @@ interface Services {
    * (see its construction in `startDaemon`); null until that app exists. The engine's ChatClient.
    */
   internalApi: InjectDaemonApi | null;
-  /** Pending `request_secret` cards, memory only (optional: route-level tests build a partial `services`). */
+  /** Pending `request_secret` cards, memory only. */
   secretRequests?: SecretRequestRegistry;
-  // umcp:t3 begin
-  /** Approval cards and their grants (unified MCP §7, §9.6). Optional: route tests build a partial `services`. */
+  /** Approval cards and their grants. */
   agentToolsRuntime?: AgentToolsRuntime;
-  // umcp:t3 end
-  // umcp:t6 begin
-  /** The chat transport's manifests and manifest pushes (unified MCP §9.4). Optional: route tests build a partial `services`. */
+  /** The chat transport's manifests and manifest pushes. */
   sessionToolsRefresher?: SessionToolsRefresher;
-  // umcp:t6 end
-  // boxes: temporary boxes for agent chats (routes and the box tools' operations). Optional: route tests build a partial `services`.
+  // boxes: temporary boxes for agent chats (routes and the box tools' operations).
   temporaryBoxTools?: TemporaryBoxTools;
-  /** Agent SSH: the opt-in `Include` line follows `agents.sshConfigInclude`. Optional: route tests build a partial `services`. */
+  /** Agent SSH: the opt-in `Include` line follows `agents.sshConfigInclude`. */
   agentSsh?: Pick<DaemonBoxes["agentSsh"], "setIncludeEnabled">;
   usage: UsageService;
   usageTokens: UsageTokensScanner;
-  /** Per-day usage from Orquester's own chat logs, for agents without a transcript scanner (Grok, OpenCode). Optional: route tests build a partial `services`. */
+  /** Per-day usage from Orquester's own chat logs, for agents without a transcript scanner (Grok, OpenCode). */
   chatThreadUsage?: ChatThreadUsageScanner;
-  /** The user's model prices (`usage-pricing.json`). Optional: route tests build a partial `services`. */
+  /** The user's model prices (`usage-pricing.json`). */
   usagePricing?: UsagePricingStore;
-  /** The hourly usage ledger behind the Usage view. Optional: route tests build a partial `services`. */
+  /** The hourly usage ledger behind the Usage view. */
   usageHistory?: UsageHistory;
   /** The Claude subagent cache lifetime as it applies now (auto mode's decision). */
   subagentCacheTtl: SubagentCacheTtlController;
@@ -2387,7 +2351,7 @@ interface Services {
   broadcaster: Broadcaster;
   agentAccounts: AgentAccountsService;
   browsers: BrowserManager;
-  /** Desktop tabs (desktop spec §5). */
+  /** Desktop tabs. */
   desktops: DesktopManager;
   /** Per-desktop Opus encoders behind /ws-desktop-audio. */
   desktopAudio: DesktopAudioHub;
@@ -2395,51 +2359,48 @@ interface Services {
   urlWatcher: UrlWatcher;
   /**
    * The agent-chat half: the supervised agent host, the chat tab records and
-   * the §6.2/§6.3 proxy routes (chat design spec §3.1, §5.2, §6).
+   * the proxy routes.
    */
   agentChat: AgentChatService;
-  /**
-   * Thread lineage (spec 2026-10-14 §6): parents, children and the merge-back queue. Optional:
-   * route-level tests build a partial `services`.
-   */
+  /** Thread lineage: parents, children and the merge-back queue. */
   lineage?: LineageService;
-  /** Usage-limit recovery of interactive chats. Optional: route-level tests build a partial `services`. */
+  /** Usage-limit recovery of interactive chats. */
   limitRecovery?: ChatLimitRecovery;
-  /** Scheduled prompts of interactive chats. Optional: route-level tests build a partial `services`. */
+  /** Scheduled prompts of interactive chats. */
   scheduledPrompts?: ChatScheduledPrompts;
-  /** Idle Claude compaction. Optional: route-level tests build a partial `services`. */
+  /** Idle Claude compaction. */
   idleCompaction?: ChatIdleCompaction;
   /**
    * The delegate stop cascade (`agent-chat/delegates.ts`): the command routes report every
-   * accepted interrupt and stop to it. Optional: route-level tests build a partial `services`.
+   * accepted interrupt and stop to it.
    */
   delegateStops?: DelegateStopCascade;
   /** Restart the HTTP transport (set in main once the lifecycle exists). */
   reloadHttp?: () => Promise<void>;
   /**
-   * The remote transport's login sessions and API tokens (`auth/sessions.ts`). Optional: route
-   * tests build a partial `services` (each app then gets an empty in-memory store).
+   * The remote transport's login sessions and API tokens (`auth/sessions.ts`). Absent: each app
+   * gets an empty in-memory store.
    */
   authSessions?: AuthSessionStore;
   /**
-   * The login second factor (`auth/second-factor.ts`), shared by both transports. Optional: route
-   * tests build a partial `services` (each app then gets an in-memory store with the factor off).
+   * The login second factor (`auth/second-factor.ts`), shared by both transports. Absent: each app
+   * gets an in-memory store with the factor off.
    */
   secondFactor?: SecondFactorStore;
-  // boxes: which paths live in a box project (boxes/service). Absent: every path is a host path
-  // (route tests). Read per request.
+  // boxes: which paths live in a box project (boxes/service). Absent: every path is a host path.
+  // Read per request.
   boxRegistry?: BoxRegistry;
-  // boxes: the rest of the box wiring (hub, sync, tooling, forwards, broker routes). Optional: route tests build a partial `services`.
+  // boxes: the rest of the box wiring (hub, sync, tooling, forwards, broker routes).
   boxWiring?: DaemonBoxes;
-  /** Device simulators: the device service (while the plugin is on) and its routes. Optional: route tests build a partial `services`. */
+  /** Device simulators: the device service (while the plugin is on) and its routes. */
   devices?: DaemonDevices;
-  /** Machines: the registry of tailnet and paired machines (`machineRoutes`). Optional: route tests build a partial `services`. */
+  /** Machines: the registry of tailnet and paired machines (`machineRoutes`). */
   machines?: DaemonMachines;
-  /** GPT Image: the plugin's service (settings routes). Optional: route tests build a partial `services`. */
+  /** GPT Image: the plugin's service (settings routes). */
   gptImage?: GptImageService;
-  /** Tailnet: the daemon's tailnet HTTPS address, operator grant and previews (`tailnetRoutes`). Optional: route tests build a partial `services`. */
+  /** Tailnet: the daemon's tailnet HTTPS address, operator grant and previews (`tailnetRoutes`). */
   tailnet?: TailnetService;
-  /** Host storage: the scan service and the action guard (Storage routes). Optional: route tests build a partial `services`. */
+  /** Host storage: the scan service and the action guard (Storage routes). */
   storage?: { scans: StorageScanService; guard: StorageGuard };
 }
 
@@ -2449,10 +2410,12 @@ export function createServer(
   clientConfig: ClientConfig,
   logStream: { write(line: string): void },
   services: Services,
-  options: { authRequired: boolean; mode: "local" | "remote"; serveWeb?: string; webFallback?: string }
+  options: { mode: "local" | "remote"; serveWeb?: string; webFallback?: string }
 ): FastifyInstance {
   const { registry, sessions, accounts, git, todos, recentProjects, usage, usageTokens, subagentCacheTtl, push, agentAccounts } = services;
 
+  // The unix socket is trusted local control; the remote transport authenticates.
+  const authRequired = options.mode === "remote";
   const app = Fastify({
     // Remote requests arrive via Caddy on loopback (reverse_proxy 127.0.0.1:47831),
     // so trust ONLY the loopback hop. proxy-addr then resolves request.ip to the
@@ -2517,7 +2480,7 @@ export function createServer(
    * (the socket is then closed if that session is revoked).
    */
   const authorizeSocket = (token: string | undefined, socket: { close(code?: number, reason?: string): void; once(event: "close", listener: () => void): unknown }): boolean => {
-    if (!options.authRequired) return true;
+    if (!authRequired) return true;
     const session = authSessions.verify(token);
     if (!session) return false;
     socket.once("close", trackStream(session.id, () => socket.close(1008, "unauthorized")));
@@ -2566,7 +2529,7 @@ export function createServer(
     // An agent's page is framed by an iframe, which cannot send the bearer:
     // the route matched here is authorised by its own HMAC signature
     // (`agent-chat/visual-urls.ts`) and refuses anything that does not carry
-    // one (spec 2026-10-14 §2.2). Only the matched route pattern lets it
+    // one. Only the matched route pattern lets it
     // through, never a path prefix.
     if (routePath === AGENT_VISUAL_ROUTE_PATTERN) {
       return;
@@ -2591,7 +2554,7 @@ export function createServer(
       path !== authRoutes.secondFactorLogin;
     // A path that does not even decode is refused unless authenticated.
     const needsAuth = decodedPath === undefined || gated(rawPath) || gated(decodedPath) || gated(routePath);
-    if (!options.authRequired || !needsAuth) {
+    if (!authRequired || !needsAuth) {
       return;
     }
 
@@ -2612,9 +2575,9 @@ export function createServer(
     const queryToken = queryTokenRoute ? (request.query as { token?: string }).token : undefined;
     // The token is checked BEFORE the IP's lockout: the lockout counts invalid tokens from an IP,
     // and a stale tab's revoked token polling from the owner's home IP must not refuse the owner's
-    // live session from the same address (second-factor spec, "Keeping the signed-in owner in").
-    // Answering a guess while locked is no new oracle worth the lockout: a token is 256 random bits
-    // matched in constant time, so the lockout is defence in depth, not what keeps tokens secret.
+    // live session from the same address. Answering a guess while locked is no new oracle worth the
+    // lockout: a token is 256 random bits matched in constant time, so the lockout is defence in
+    // depth, not what keeps tokens secret.
     const ip = clientIp(request);
     const session = authSessions.verify(headerToken ?? queryToken);
     if (!session) {
@@ -2640,14 +2603,13 @@ export function createServer(
     endOnRevoke(session.id, reply);
   });
 
-  // umcp:t2 begin — principals (unified MCP design 2026-10-15; `@orquester/api` principal.ts).
+  // Principals (`@orquester/api` principal.ts).
   // After the bearer hook: an unauthenticated request never reaches the token registry. Both apps
   // resolve the in-process principal token; a request without one is the user's (the GUI, a local
   // CLI, a direct REST call with the bearer). The remote app also strips socket-trusted body
   // fields (`causedBy` on turns and merge-backs) before any route reads them.
   registerPrincipalHook(app);
   if (options.mode === "remote") registerRemoteFieldStripping(app);
-  // umcp:t2 end
 
   // Public `info` (whether auth is needed — never the hash, a salt or the username), `login` and `secondFactorLogin`;
   // the session and token management routes behind the bearer hook (auth/routes.ts).
@@ -2729,11 +2691,15 @@ export function createServer(
     const outcome = await queueDaemonConfigWrite(
       async (): Promise<{ merged: DaemonConfig } | { code: string; message: string }> => {
         // A new plaintext password (when provided) is hashed; otherwise keep the
-        // existing hash. We never persist plaintext.
-        const passwordHash =
-          httpPatch.password && httpPatch.password !== "********"
-            ? hashPassword(httpPatch.password)
-            : config.transports.http.passwordHash;
+        // existing hash. We never persist plaintext, so the config schema never
+        // sees it: its length is checked here.
+        let passwordHash = config.transports.http.passwordHash;
+        if (httpPatch.password && httpPatch.password !== "********") {
+          if (typeof httpPatch.password !== "string" || httpPatch.password.length < 8) {
+            return { code: "INVALID_CONFIG", message: "The password needs at least 8 characters." };
+          }
+          passwordHash = hashPassword(httpPatch.password);
+        }
 
         let merged: DaemonConfig;
         try {
@@ -2798,8 +2764,8 @@ export function createServer(
   // "Protect archived data" toggle. Deliberately allowed on BOTH transports —
   // unlike the full daemon-config PUT above — because it guards a client-side
   // UI curtain, not daemon security posture, and the remote web client must be
-  // able to flip it. The UI enforces retype-to-disable on its side. (Spec:
-  // docs/superpowers/specs/2026-07-26-archive-workspaces-projects-design.md)
+  // able to flip it. The UI enforces
+  // retype-to-disable on its side.
   app.put<{ Body: SetProtectArchivedRequest }>(
     "/api/config/daemon/protect-archived",
     async (request, reply): Promise<DaemonConfig | void> => {
@@ -2838,7 +2804,8 @@ export function createServer(
           // file; this guards a hand-edit made since).
           migrateHttpPassword(persisted);
         } catch (error) {
-          console.error("Failed to read daemon config; refusing to overwrite it", error);
+          // A JSON error's message can quote the text, a hand-written password included.
+          console.error("Failed to read daemon config; refusing to overwrite it", error instanceof SyntaxError ? "not JSON" : error);
           return false;
         }
         await writeJsonFile(resolved.configPath, persisted);
@@ -2911,11 +2878,13 @@ export function createServer(
     // gitAccountId/createdAt. `isArchived` is reset to false on purpose: the
     // caller just asked for this workspace to exist, so it must be visible.
     const createdAt = new Date().toISOString();
+    // Text only: workspaces.json with anything else is refused whole at the next read.
+    const gitAccountId = typeof body?.gitAccountId === "string" ? body.gitAccountId : undefined;
     const entry = await mutateWorkspacesMeta(resolved.workspacesMetaFile, (meta) => {
       const previous = meta.workspaces.find((w) => w.name === name);
       const next: WorkspaceMeta = {
         name,
-        gitAccountId: body?.gitAccountId ?? previous?.gitAccountId,
+        gitAccountId: gitAccountId ?? previous?.gitAccountId,
         createdAt: previous?.createdAt ?? createdAt,
         isArchived: false,
         archivedProjects: previous?.archivedProjects ?? []
@@ -3097,7 +3066,7 @@ export function createServer(
       const body = request.body ?? ({ name: "" } as CreateProjectRequest);
       const workspaceDir = join(resolved.workspacesDir, workspace);
 
-      // boxes: a project in a new box (Ephemeral AI VMs §8.1) — validated, stubbed on the host and
+      // boxes: a project in a new box — validated, stubbed on the host and
       // set up in the background by the box service; this answers at once with the project.
       const location: unknown = body.location;
       if (location !== undefined && location !== null && (location as { kind?: unknown }).kind !== "host") {
@@ -3233,7 +3202,8 @@ export function createServer(
           const repo = await accounts.createRepo(accountId, {
             owner: body.owner,
             name,
-            visibility: body.visibility,
+            // Only an explicit "public" makes the code public.
+            visibility: body.visibility === "public" ? "public" : "private",
             ...(body.description ? { description: body.description } : {})
           });
           await mkdir(workspaceDir, { recursive: true });
@@ -3245,9 +3215,7 @@ export function createServer(
 
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "Unknown project source." });
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not create the project.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not create the project.");
       }
     }
   );
@@ -3262,8 +3230,9 @@ export function createServer(
 
       const target = join(resolved.workspacesDir, workspace, project);
       const safe = await resolveWithinWorkspaces(target, resolved.workspacesDir);
-      if (!safe) {
-        // Either gone or outside the workspaces root — 404 (don't leak which).
+      if (!safe || (await isSymlink(join(resolved.workspacesDir, workspace))) || (await isSymlink(target))) {
+        // Gone, outside the workspaces root, or a link the lists hide (removing its realpath would
+        // erase another project) — 404 (don't leak which).
         return reply.code(404).send();
       }
 
@@ -3275,11 +3244,9 @@ export function createServer(
         return sendBoxError(reply, error);
       }
 
-      // Cascade against `target` (the non-realpath join), not `safe`: sessions
-      // store projectPath as the raw client-sent join path (sessions.ts:122/552
-      // ← listProjects index.ts), so closeByProjectPrefix must match that form,
-      // not the realpath, or symlinked workspace roots (e.g. /tmp → /private/tmp)
-      // never match and the dir is removed while sessions keep running.
+      // Match `target`, not the realpath `safe`: sessions store the raw client-sent
+      // join, so under a symlinked root the realpath matches none and the dir would
+      // go while they run.
       sessions.closeByProjectPrefix(target);
       // Cascade-close this project's browser tabs (kills its Chromium too).
       await services.browsers.closeForProject(target, safe);
@@ -3320,7 +3287,8 @@ export function createServer(
 
       const target = join(resolved.workspacesDir, workspace);
       const safe = await resolveWithinWorkspaces(target, resolved.workspacesDir);
-      if (!safe) {
+      // A link is refused as for a project: the lists hide it, and its realpath is another workspace.
+      if (!safe || (await isSymlink(target))) {
         return reply.code(404).send();
       }
 
@@ -3376,19 +3344,28 @@ export function createServer(
   app.get("/api/config/app", async (): Promise<AppConfig> => readAppConfigFile(resolved.appConfigFile));
 
   app.put("/api/config/app", async (request, reply): Promise<AppConfig | void> => {
-    const current = await readAppConfigFile(resolved.appConfigFile);
-    // The file as written, unknown fields included; a missing or unreadable one is the defaults.
-    let raw: unknown = current;
-    try {
-      raw = JSON.parse(await readFile(resolved.appConfigFile, "utf8")) as unknown;
-    } catch {
-      raw = current;
-    }
-    try {
-      // Field-wise per group, keeping what this build or the client does not know
-      // (`applyAppConfigUpdate`): an older client's `{agents}` lacks newer fields.
-      const { config: merged, stored } = applyAppConfigUpdate(raw, request.body);
-      await writeJsonFile(resolved.appConfigFile, stored);
+    // Read, merge and write in one queue: of two saves at once, the second merges onto the first.
+    // The reply is sent outside it: awaiting a reply waits for its client.
+    const saved = await queueAppConfigWrite(async (): Promise<AppConfig | undefined> => {
+      const current = await readAppConfigFile(resolved.appConfigFile);
+      // The file as written, unknown fields included; a missing or unreadable one is the defaults.
+      let raw: unknown = current;
+      try {
+        raw = JSON.parse(await readFile(resolved.appConfigFile, "utf8")) as unknown;
+      } catch {
+        raw = current;
+      }
+      let update: ReturnType<typeof applyAppConfigUpdate>;
+      try {
+        // Field-wise per group, keeping what this build or the client does not know
+        // (`applyAppConfigUpdate`): an older client's `{agents}` lacks newer fields.
+        update = applyAppConfigUpdate(raw, request.body);
+      } catch {
+        return undefined;
+      }
+      // A write the disk refuses is a 500 with its reason, not the client's mistake.
+      await writeJsonFile(resolved.appConfigFile, update.stored);
+      const merged = update.config;
       // A usage-limit setting moved: armed chats follow at once (off disarms, on re-arms).
       if (
         merged.agents.autoResumeLimitedChats !== current.agents.autoResumeLimitedChats ||
@@ -3420,9 +3397,8 @@ export function createServer(
         void services.agentSsh?.setIncludeEnabled(merged.agents.sshConfigInclude);
       }
       return merged;
-    } catch {
-      return reply.code(400).send({ code: "INVALID_CONFIG", message: "Invalid app config." });
-    }
+    });
+    return saved ?? reply.code(400).send({ code: "INVALID_CONFIG", message: "Invalid app config." });
   });
 
   app.get(
@@ -3432,16 +3408,16 @@ export function createServer(
   );
 
   app.put("/api/config/remotes", async (request, reply): Promise<RemoteConnectionConfig[] | void> => {
+    let parsed: RemotesConfig;
     try {
-      const parsed = parseRemotesConfig({
-        version: 1,
-        remotes: Array.isArray(request.body) ? request.body : []
-      });
-      await writeJsonFile(resolved.remotesFile, parsed);
-      return parsed.remotes;
+      // A body that is no list is refused: read as an empty one it would erase every saved server.
+      if (!Array.isArray(request.body)) throw new Error("not a list");
+      parsed = parseRemotesConfig({ version: 1, remotes: request.body });
     } catch {
       return reply.code(400).send({ code: "INVALID_CONFIG", message: "Invalid remotes config." });
     }
+    await writeJsonFile(resolved.remotesFile, parsed);
+    return parsed.remotes;
   });
 
   // Connected git accounts. Unlike PUT /api/config/daemon (unix-socket-only),
@@ -3452,11 +3428,11 @@ export function createServer(
 
   app.post("/api/accounts", async (request, reply): Promise<AccountSummary | void> => {
     try {
-      return await accounts.add((request.body ?? {}) as CreateAccountRequest);
+      // A field that is no text is as good as absent: refused by name when it is needed, else not read.
+      const fields = Object.entries(request.body ?? {}).filter(([name, value]) => name === "provider" || typeof value === "string");
+      return await accounts.add(Object.fromEntries(fields) as unknown as CreateAccountRequest);
     } catch (error) {
-      const status = error instanceof AccountError ? error.status : 500;
-      const message = error instanceof Error ? error.message : "Could not connect the account.";
-      return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+      return accountError(reply, error, "Could not connect the account.");
     }
   });
 
@@ -3470,9 +3446,7 @@ export function createServer(
         await accounts.remove(request.params.id, bound);
         return reply.code(204).send();
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not remove the account.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not remove the account.");
       }
     }
   );
@@ -3483,9 +3457,7 @@ export function createServer(
       try {
         return await accounts.test(request.params.id);
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not test the account.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not test the account.");
       }
     }
   );
@@ -3499,14 +3471,13 @@ export function createServer(
       try {
         await accounts.setToken(
           request.params.id,
-          request.body?.token ?? "",
-          request.body?.tokenExpiresAt
+          textField(request.body, "token") ?? "",
+          // Text only: accounts.json with anything else is refused whole at the next read.
+          typeof request.body?.tokenExpiresAt === "string" ? request.body.tokenExpiresAt : undefined
         );
         return reply.code(204).send();
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not save the token.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not save the token.");
       }
     }
   );
@@ -3519,9 +3490,7 @@ export function createServer(
       try {
         return await accounts.confirmKey(request.params.id);
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Key confirmation failed.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Key confirmation failed.");
       }
     }
   );
@@ -3534,9 +3503,7 @@ export function createServer(
       try {
         return await accounts.listRepos(request.params.id);
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not list repositories.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not list repositories.");
       }
     }
   );
@@ -3549,9 +3516,7 @@ export function createServer(
       try {
         return await accounts.listOwners(request.params.id);
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not list owners.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not list owners.");
       }
     }
   );
@@ -3562,12 +3527,7 @@ export function createServer(
     boxes: () => services.boxRegistry,
     fsRoot: () => resolved.fsRoot,
     rawMaxBytes: RAW_MAX_BYTES,
-    closeUnder: async (safe, raw) => {
-      sessions.closeByProjectPrefix(safe);
-      sessions.closeByProjectPrefix(raw);
-      await services.browsers.closeForProject(safe, raw);
-      await services.desktops.closeForProject(safe);
-    }
+    closeUnder: closeTreeUsers
   });
 
   // File browser: list a directory.
@@ -3580,15 +3540,9 @@ export function createServer(
       }
       try {
         const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await listFiles(safe);
+        return await listFiles(resolved.fsRoot, safe, resolve(path));
       } catch (error) {
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot read directory."
-        });
+        return fsError(reply, error, "Cannot read directory.");
       }
     }
   );
@@ -3606,22 +3560,16 @@ export function createServer(
       reply.raw.on("close", onClose);
       try {
         const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await listProjectFiles(resolved.fsRoot, safe, {
+        return await listProjectFiles(safe, {
           includeIgnored: request.query.includeIgnored === "1",
           signal: abort.signal
         });
       } catch (error) {
         if (abort.signal.aborted) return;
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
         if (error instanceof FsSearchError) {
           return reply.code(error.status).send({ code: error.code, message: error.message });
         }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot list project files."
-        });
+        return fsError(reply, error, "Cannot list project files.");
       } finally {
         reply.raw.off("close", onClose);
       }
@@ -3669,18 +3617,12 @@ export function createServer(
         });
       } catch (error) {
         if (abort.signal.aborted) return;
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
         if (error instanceof FsSearchError) {
           return reply
             .code(error.status)
             .send({ code: error.code, message: error.message, ...(error.field ? { field: error.field } : {}) });
         }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot search files."
-        });
+        return fsError(reply, error, "Cannot search files.");
       } finally {
         reply.raw.off("close", onClose);
       }
@@ -3697,22 +3639,13 @@ export function createServer(
       }
       try {
         const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        const buffer = await readFile(safe);
         const cap = 1024 * 1024;
-        return {
-          path: safe,
-          content: buffer.subarray(0, cap).toString("utf8"),
-          size: buffer.length,
-          truncated: buffer.length > cap
-        };
+        const info = await stat(safe);
+        const head = await readStream(createReadStream(safe, { end: cap - 1 }));
+        const size = Math.max(info.size, head.length);
+        return { path: safe, content: head.toString("utf8"), size, truncated: size > cap };
       } catch (error) {
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot read file."
-        });
+        return fsError(reply, error, "Cannot read file.");
       }
     }
   );
@@ -3743,14 +3676,7 @@ export function createServer(
       const buffer = await readFile(safe);
       void reply.header("X-Content-Type-Options", "nosniff").type("application/octet-stream").send(buffer);
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        return;
-      }
-      void reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot read file."
-      });
+      return fsError(reply, error, "Cannot read file.");
     }
   });
 
@@ -3765,14 +3691,7 @@ export function createServer(
       const safe = await assertInsideFsRoot(resolved.fsRoot, path);
       void reply.send(await listArchiveEntries(safe));
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        return;
-      }
-      void reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot read archive."
-      });
+      return fsError(reply, error, "Cannot read archive.");
     }
   });
 
@@ -3804,18 +3723,7 @@ export function createServer(
         })
       );
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        return;
-      }
-      if (error instanceof ParquetRequestError) {
-        void reply.code(400).send({ code: "FS_ERROR", message: error.message });
-        return;
-      }
-      void reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot read parquet file."
-      });
+      return fsError(reply, error, "Cannot read parquet file.");
     }
   });
 
@@ -3840,15 +3748,7 @@ export function createServer(
     try {
       safe = await assertInsideFsRoot(resolved.fsRoot, path);
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        return;
-      }
-      void reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot resolve path."
-      });
-      return;
+      return fsError(reply, error, "Cannot resolve path.");
     }
 
     let info;
@@ -3886,18 +3786,15 @@ export function createServer(
     if (!body.path || typeof body.content !== "string") {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and content required." });
     }
+    if (typeof body.path !== "string") {
+      return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
+    }
     try {
       const safe = await assertInsideFsRoot(resolved.fsRoot, body.path);
       await writeFile(safe, body.content, "utf8");
       return { ok: true };
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-      }
-      return reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot write file."
-      });
+      return fsError(reply, error, "Cannot write file.");
     }
   });
 
@@ -3906,6 +3803,9 @@ export function createServer(
     const body = (request.body ?? {}) as Partial<FsCreateRequest>;
     if (!body.path || (body.kind !== "file" && body.kind !== "dir")) {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and kind required." });
+    }
+    if (typeof body.path !== "string") {
+      return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
     }
     try {
       const safe = await assertInsideFsRoot(resolved.fsRoot, body.path);
@@ -3918,13 +3818,7 @@ export function createServer(
       }
       return { ok: true };
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-      }
-      return reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot create entry."
-      });
+      return fsError(reply, error, "Cannot create entry.");
     }
   });
 
@@ -3935,14 +3829,17 @@ export function createServer(
   // realpathing the entry itself would follow a symlink and rename its target
   // (in the target's directory — pnpm's node_modules is full of such links),
   // and on a case-insensitive FS it folds a case-only rename ("Foo" → "foo")
-  // back to the on-disk casing, turning it into a silent no-op. The dev+ino
-  // comparison still lets a case-only rename of the same inode through while a
-  // real occupant is a 409. Sessions running inside a renamed dir are left
+  // back to the on-disk casing, turning it into a silent no-op.
+  // renameTargetTaken still lets a case-only rename of the same entry through
+  // while a real occupant is a 409. Sessions running inside a renamed dir are left
   // alone: their cwd follows the inode.
   app.post("/api/fs/rename", async (request, reply): Promise<{ ok: true } | void> => {
     const body = (request.body ?? {}) as Partial<FsRenameRequest>;
     if (!body.path || typeof body.newName !== "string" || !body.newName.trim()) {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and newName required." });
+    }
+    if (typeof body.path !== "string") {
+      return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
     }
     const newName = body.newName.trim();
     if (/[\\/]/.test(newName) || newName === "." || newName === "..") {
@@ -3965,9 +3862,8 @@ export function createServer(
       // by construction, so no second realpath (which would reintroduce the
       // symlink-follow and case-folding problems above).
       const target = join(parent, newName);
-      const sourceStat = await lstat(source); // ENOENT → FS_ERROR below
-      const existing = await lstat(target).catch(() => null);
-      if (existing && !(existing.dev === sourceStat.dev && existing.ino === sourceStat.ino)) {
+      // A missing source throws: FS_ERROR below.
+      if (await renameTargetTaken(source, target)) {
         return reply
           .code(409)
           .send({ code: "FS_EXISTS", message: `A file or folder named "${newName}" already exists.` });
@@ -3976,13 +3872,7 @@ export function createServer(
       await notifyWorkspacesChanged(parent);
       return { ok: true };
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-      }
-      return reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot rename entry."
-      });
+      return fsError(reply, error, "Cannot rename entry.");
     }
   });
 
@@ -4008,7 +3898,8 @@ export function createServer(
       "/api/fs/upload",
       async (request, reply): Promise<FsUploadResponse | void> => {
         const { destDir, relativePath, onConflict = "error" } = request.query;
-        if (!destDir || !relativePath) {
+        // A name given several times is an array.
+        if (typeof destDir !== "string" || typeof relativePath !== "string" || !destDir || !relativePath) {
           return refuseUpload(reply, 400, "INVALID_REQUEST", "destDir and relativePath required.");
         }
         if (onConflict !== "error" && onConflict !== "overwrite" && onConflict !== "rename") {
@@ -4031,7 +3922,10 @@ export function createServer(
         let tmp: string | undefined;
         try {
           const safeDir = await assertInsideFsRoot(resolved.fsRoot, destDir);
-          const target = await assertInsideFsRoot(resolved.fsRoot, join(safeDir, ...segments));
+          const requested = join(safeDir, ...segments);
+          const followed = await assertInsideFsRoot(resolved.fsRoot, requested);
+          // Only "overwrite" writes through a link at the name: to the others the link is an entry like any.
+          const target = onConflict === "overwrite" ? followed : join(await assertInsideFsRoot(resolved.fsRoot, dirname(requested)), leaf);
 
           // The temp file lives in the destination dir (same filesystem as the
           // target, so the final rename is atomic). Creating it here — and the
@@ -4079,7 +3973,8 @@ export function createServer(
 
           if (onConflict === "rename") {
             for (let attempt = 0; attempt < MAX_UPLOAD_RENAME_ATTEMPTS; attempt += 1) {
-              const renamed = await nextAvailableName(target);
+              // No entry (a dangling link is one): free.
+              const renamed = await nextAvailableName(target, (path) => lstat(path).then(() => false, () => true));
               if (await placeExclusive(tmp, renamed)) return { path: renamed, name: basename(renamed), size };
             }
             throw new Error("No free name for the uploaded file.");
@@ -4113,33 +4008,30 @@ export function createServer(
   // Delete a file or directory from the project tree. Sibling of /api/fs/create:
   // same fsRoot sandbox + error mapping. `recursive` removes a non-empty dir;
   // `force:false` so a missing path is a real error, not a silent no-op. Refuses
-  // to delete the sandbox root itself (resolve the realpath both sides first so a
-  // symlinked root can't be matched away).
+  // to delete the sandbox root itself, in its configured or its real spelling.
+  // Like rename, only the PARENT is realpath'd: deleting a symlink removes the
+  // link, never the file or folder it points to.
   app.delete<{ Querystring: { path?: string } }>(
     "/api/fs",
     async (request, reply): Promise<{ ok: true } | void> => {
-      const path = request.query.path;
-      if (!path) {
+      const path: unknown = request.query.path;
+      if (typeof path !== "string" || !path) {
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
       }
       try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
         const realRoot = await realpath(resolved.fsRoot).catch(() => resolve(resolved.fsRoot));
-        if (safe === realRoot) {
+        const resolvedPath = resolve(path);
+        if (resolvedPath === realRoot || resolvedPath === resolve(resolved.fsRoot)) {
           return reply.code(400).send({ code: "FS_ERROR", message: "Cannot delete the workspaces root." });
         }
-        await closeTreeUsers(safe, resolve(path));
+        const parent = await assertInsideFsRoot(resolved.fsRoot, dirname(resolvedPath));
+        const safe = join(parent, basename(resolvedPath));
+        await closeTreeUsers(safe, resolvedPath);
         await rm(safe, { recursive: true, force: false });
-        await notifyWorkspacesChanged(dirname(safe));
+        await notifyWorkspacesChanged(parent);
         return { ok: true };
       } catch (error) {
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot delete entry."
-        });
+        return fsError(reply, error, "Cannot delete entry.");
       }
     }
   );
@@ -4151,56 +4043,54 @@ export function createServer(
   // shared `gitError` helper. Allowed on both transports (no secret returned),
   // exactly like /api/accounts.
 
-  // Status of the project's repo (isRepo:false — never an error — for non-repos).
-  app.get<{ Querystring: { path?: string } }>(
-    "/api/git/status",
-    async (request, reply): Promise<GitStatusResponse | void> => {
-      const path = request.query.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.status(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+  const inRepo = async <T>(reply: FastifyReply, path: string | undefined, run: (cwd: string) => Promise<T>): Promise<T | void> => {
+    if (!path) {
+      return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
     }
+    try {
+      textField({ path }, "path");
+      return await run(await assertInsideFsRoot(resolved.fsRoot, path));
+    } catch (error) {
+      return gitError(reply, error);
+    }
+  };
+
+  // Status of the project's repo (isRepo:false — never an error — for non-repos).
+  // Paths are relative to the repo's top directory; with relativeTo=project, to `path`.
+  app.get<{ Querystring: { path?: string; relativeTo?: string } }>(
+    "/api/git/status",
+    (request, reply): Promise<GitStatusResponse | void> =>
+      inRepo(reply, request.query.path, (cwd) => (request.query.relativeTo === "project" ? git.statusInProject(cwd) : git.status(cwd)))
   );
 
   // The project's uncommitted changes as ONE patch, cut to `maxBytes` (a saved
-  // prompt's `{diff}`), plus its untracked files. isRepo:false — never an
-  // error — for non-repos, like status.
-  app.get<{ Querystring: { path?: string; maxBytes?: string } }>(
+  // prompt's `{diff}`), plus its untracked files (relativeTo as for status).
+  // isRepo:false — never an error — for non-repos, like status.
+  app.get<{ Querystring: { path?: string; maxBytes?: string; relativeTo?: string } }>(
     "/api/git/working-diff",
     async (request, reply): Promise<GitWorkingDiffResponse | void> => {
-      const { path, maxBytes } = request.query;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.workingDiff(safe, workingDiffMaxBytes(typeof maxBytes === "string" ? maxBytes : undefined));
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      const { path, maxBytes, relativeTo } = request.query;
+      const cap = workingDiffMaxBytes(typeof maxBytes === "string" ? maxBytes : undefined);
+      return inRepo(reply, path, (cwd) => (relativeTo === "project" ? git.workingDiffInProject(cwd, cap) : git.workingDiff(cwd, cap)));
     }
   );
 
   // Unified diff for one file (working tree, index, or a commit).
-  app.get<{ Querystring: { path?: string; file?: string; staged?: string; commit?: string } }>(
+  // `file` is relative to the repo's top directory; with relativeTo=project, to `path`.
+  app.get<{ Querystring: { path?: string; file?: string; staged?: string; commit?: string; relativeTo?: string } }>(
     "/api/git/diff",
     async (request, reply): Promise<GitDiffResponse | void> => {
-      const { path, file, staged, commit } = request.query;
+      const { path, file, staged, commit, relativeTo } = request.query;
       if (!path || !file) {
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and file required." });
       }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.diff(safe, file, { staged: staged === "true", commit });
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) =>
+        git.diff(cwd, textField({ file }, "file") ?? "", {
+          staged: staged === "true",
+          commit: textField({ commit }, "commit"),
+          ...(relativeTo === "project" ? { relativeTo } : {})
+        })
+      );
     }
   );
 
@@ -4208,18 +4098,13 @@ export function createServer(
   app.get<{ Querystring: { path?: string; skip?: string; limit?: string } }>(
     "/api/git/log",
     async (request, reply): Promise<GitLogEntry[] | void> => {
-      const path = request.query.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        const skip = request.query.skip ? Number.parseInt(request.query.skip, 10) : undefined;
-        const limit = request.query.limit ? Number.parseInt(request.query.limit, 10) : undefined;
-        return await git.log(safe, { skip, limit });
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      const { path, skip, limit } = request.query;
+      return inRepo(reply, path, (cwd) =>
+        git.log(cwd, {
+          skip: skip ? Number.parseInt(skip, 10) : undefined,
+          limit: limit ? Number.parseInt(limit, 10) : undefined
+        })
+      );
     }
   );
 
@@ -4231,30 +4116,15 @@ export function createServer(
       if (!path || !sha) {
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and sha required." });
       }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.commitDetail(safe, sha);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.commitDetail(cwd, textField({ sha }, "sha") ?? ""));
     }
   );
 
   // Local + remote-tracking branches.
   app.get<{ Querystring: { path?: string } }>(
     "/api/git/branches",
-    async (request, reply): Promise<GitBranchesResponse | void> => {
-      const path = request.query.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.branches(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitBranchesResponse | void> =>
+      inRepo(reply, request.query.path, (cwd) => git.branches(cwd))
   );
 
   // Stage files (or everything when `files` is empty).
@@ -4262,15 +4132,7 @@ export function createServer(
     "/api/git/stage",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, files } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.stage(safe, files ?? []);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.stage(cwd, textListField({ files }, "files") ?? []));
     }
   );
 
@@ -4279,15 +4141,7 @@ export function createServer(
     "/api/git/unstage",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, files } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.unstage(safe, files ?? []);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.unstage(cwd, textListField({ files }, "files") ?? []));
     }
   );
 
@@ -4296,15 +4150,9 @@ export function createServer(
     "/api/git/commit",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, summary, description } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.commit(safe, summary ?? "", description);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) =>
+        git.commit(cwd, textField({ summary }, "summary") ?? "", textField({ description }, "description"))
+      );
     }
   );
 
@@ -4313,67 +4161,29 @@ export function createServer(
     "/api/git/discard",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, files } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.discard(safe, files ?? []);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.discard(cwd, textListField({ files }, "files") ?? []));
     }
   );
 
   // Fetch all remotes (prune stale tracking refs).
   app.post<{ Body: { path?: string } }>(
     "/api/git/fetch",
-    async (request, reply): Promise<GitOpResult | void> => {
-      const path = request.body?.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.fetch(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitOpResult | void> =>
+      inRepo(reply, request.body?.path, (cwd) => git.fetch(cwd))
   );
 
   // Pull (fast-forward/merge, no editor).
   app.post<{ Body: { path?: string } }>(
     "/api/git/pull",
-    async (request, reply): Promise<GitOpResult | void> => {
-      const path = request.body?.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.pull(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitOpResult | void> =>
+      inRepo(reply, request.body?.path, (cwd) => git.pull(cwd))
   );
 
   // Push the current branch.
   app.post<{ Body: { path?: string } }>(
     "/api/git/push",
-    async (request, reply): Promise<GitOpResult | void> => {
-      const path = request.body?.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.push(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitOpResult | void> =>
+      inRepo(reply, request.body?.path, (cwd) => git.push(cwd))
   );
 
   // Switch branches.
@@ -4381,15 +4191,7 @@ export function createServer(
     "/api/git/checkout",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, branch } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.checkout(safe, branch ?? "");
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.checkout(cwd, textField({ branch }, "branch") ?? ""));
     }
   );
 
@@ -4398,18 +4200,8 @@ export function createServer(
   // revision through these routes.
   app.get<{ Querystring: { path?: string } }>(
     "/api/git/stashes",
-    async (request, reply): Promise<GitStashEntry[] | void> => {
-      const path = request.query.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.stashList(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitStashEntry[] | void> =>
+      inRepo(reply, request.query.path, (cwd) => git.stashList(cwd))
   );
 
   // Stash the working tree (optionally including untracked files).
@@ -4417,15 +4209,7 @@ export function createServer(
     "/api/git/stash",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, message, includeUntracked } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.stashCreate(safe, { message, includeUntracked });
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.stashCreate(cwd, { message: textField({ message }, "message"), includeUntracked }));
     }
   );
 
@@ -4443,17 +4227,12 @@ export function createServer(
       `/api/git/stash/${suffix}`,
       async (request, reply): Promise<GitOpResult | void> => {
         const { path, index, sha } = request.body ?? {};
-        if (!path || typeof index !== "number" || !sha) {
+        if (!path || typeof index !== "number" || typeof sha !== "string" || !sha) {
           return reply
             .code(400)
             .send({ code: "INVALID_REQUEST", message: "path, index and sha required." });
         }
-        try {
-          const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-          return await run(safe, index, sha);
-        } catch (error) {
-          return gitError(reply, error);
-        }
+        return inRepo(reply, path, (cwd) => run(cwd, index, sha));
       }
     );
   }
@@ -4467,13 +4246,13 @@ export function createServer(
   // behind a short cache (the Broadcaster exposes no client-count signal to gate
   // one on, and an always-on poller on a VPS is not worth the wakeups).
   const systemStatus = new SystemStatusService({
-    fsRoot: resolved.fsRoot,
+    fsRoot: () => resolved.fsRoot,
     tmuxSocket: resolved.tmuxSocket,
     listSessionIds: () => new Set(sessions.list().map((session) => session.id)),
     // The agent host is infrastructure, not a user process: refuse it the way
-    // the tmux server is refused (chat spec §3.1 "Kill guard"). Provider
-    // CHILDREN stay legal targets — see `extraRootPids` below, which is what
-    // actually makes them reachable on a tmux host.
+    // the tmux server is refused. Provider CHILDREN stay
+    // legal targets — see `extraRootPids` below, which is
+    // what actually makes them reachable on a tmux host.
     protectedPids: () => {
       const pids: Array<{ pid: number; label: string; role: "agent-host" }> = [];
       for (const hostPid of services.agentChat?.protectedPids() ?? []) {
@@ -4484,7 +4263,7 @@ export function createServer(
     // The agent host runs in the `orqsvc-agent-host` service session, which
     // `panePids()` excludes from the daemon-tree roots — so without this a
     // runaway `codex`/`opencode` child of a chat thread answers
-    // PROCESS_NOT_MANAGED, contradicting §3.1.
+    // PROCESS_NOT_MANAGED.
     extraRootPids: () => services.agentChat?.protectedPids() ?? []
   });
 
@@ -4586,18 +4365,9 @@ export function createServer(
       templates: TEMPLATES.map((t) => {
         const missing = t.requires.filter((bin) => !isBinOnPath(bin, path));
         return {
-          id: t.id,
-          name: t.name,
-          category: t.category,
-          icon: t.icon,
+          ...t,
           requires: [...t.requires],
-          variants: t.variants.map((v) => ({
-            id: v.id,
-            name: v.name,
-            icon: v.icon,
-            command: v.command,
-            options: v.options.map((o) => ({ ...o }))
-          })),
+          variants: t.variants.map((v) => ({ ...v, options: [...v.options] })),
           available: missing.length === 0,
           missing
         };
@@ -4673,21 +4443,21 @@ export function createServer(
 
   app.post("/api/agent-accounts", async (request, reply) => {
     const body = (request.body ?? {}) as ImportAgentAccountRequest;
-    // Reading an arbitrary host path bypasses the /api/fs sandbox, so allow it
-    // only over the local unix socket; remote clients must upload `content`.
-    if (options.mode === "remote" && body.from?.trim()) {
-      return reply.code(403).send({
-        error: "Importing from a host path is only allowed locally over the unix socket; upload the file content instead."
-      });
-    }
     try {
+      // Reading an arbitrary host path bypasses the /api/fs sandbox, so allow it
+      // only over the local unix socket; remote clients must upload `content`.
+      if (options.mode === "remote" && textField(body, "from")?.trim()) {
+        return reply.code(403).send({
+          error: "Importing from a host path is only allowed locally over the unix socket; upload the file content instead."
+        });
+      }
       // `fromSystem: "grok"` adopts the host's own terminal `grok login` — a
       // FIXED server-side path (no traversal surface), so it stays allowed on
       // the remote transport where arbitrary `from` paths are refused above.
       if (body.fromSystem === "grok") {
         const from = join(process.env.GROK_HOME || join(resolved.vars.userhome, ".grok"), "auth.json");
         try {
-          return await agentAccounts.importAccount({ from, label: body.label });
+          return await agentAccounts.importAccount({ from, label: typeof body.label === "string" ? body.label : undefined });
         } catch (error) {
           if ((error as { code?: string }).code === "ENOENT") {
             return reply.code(400).send({
@@ -4697,16 +4467,25 @@ export function createServer(
           throw error;
         }
       }
-      return await agentAccounts.importAccount(body);
+      return await agentAccounts.importAccount({
+        content: textField(body, "content"),
+        from: textField(body, "from"),
+        label: textField(body, "label")
+      });
     } catch (error) {
-      if (error instanceof AgentAccountError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AgentAccountError || error instanceof RequestFieldError) return reply.code(400).send({ error: error.message });
       throw error;
     }
   });
 
   app.delete("/api/agent-accounts/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
-    // Idle chats on the account move to another one first; a working session refuses the removal.
+    // Before any chat moves: a pane without a tab record cannot be asked to move, only waited for.
+    await sessions.releaseEndedPanes();
+    if (sessions.unclaimedAccountIds().has(id)) {
+      return reply.code(409).send({ error: ACCOUNT_IN_UNCLAIMED_PANE_ERROR });
+    }
+    // Idle chats on the account move to another one first; a working session or an open terminal tab refuses the removal.
     if (services.agentChat) {
       const agentChat = services.agentChat;
       const released = await releaseAccountForRemoval(id, {
@@ -4720,13 +4499,8 @@ export function createServer(
     // A session still running under the account would write its next line into
     // the deleted home and re-create it as an orphan, so it goes first.
     if (sessions.liveAccountIds().has(id)) {
-      const titles = sessions
-        .list()
-        .filter((session) => session.accountId === id)
-        .map((session) => `"${session.title}"`);
-      return reply.code(409).send({
-        error: `This account is still in use by ${titles.length > 0 ? titles.join(", ") : "an open tab"}. Close ${titles.length === 1 ? "that tab" : "those tabs"} first, then remove it.`
-      });
+      const using = sessions.list().filter((session) => session.accountId === id);
+      return reply.code(409).send({ error: accountStillInUseError(using) });
     }
     try {
       await agentAccounts.removeAccount(id);
@@ -4785,6 +4559,7 @@ export function createServer(
 
   app.put("/api/agent-accounts/defaults", async (request, reply) => {
     const body = (request.body ?? {}) as SetAgentAccountDefaultsRequest;
+    if (typeof body !== "object") return reply.code(400).send({ error: "The body must be an object." });
     try {
       return await agentAccounts.setDefaults(body);
     } catch (error) {
@@ -4814,9 +4589,9 @@ export function createServer(
     return registry.openTarget(body.targetId, body.path);
   });
 
-  // Agent chat — every §6.2 command and §6.3 read, proxied to the agent host
+  // Agent chat — every command and read, proxied to the agent host
   // over its unix socket. Registered on BOTH transports, inheriting their auth
-  // unchanged (chat spec §6): bearer on HTTP, none on the socket. Declared
+  // unchanged: bearer on HTTP, none on the socket. Declared
   // before `/api/sessions/:id` so the more specific paths are unambiguous.
   // (Optional-chained: route-level tests build a partial `services`.)
   const agentChatDeps = services.agentChat?.routeDeps();
@@ -4826,7 +4601,7 @@ export function createServer(
       onStopCommand: (id, command, body) => services.delegateStops?.commandAccepted(id, command, body),
       beforeStopCommand: (id, command, body) => services.delegateStops?.commandRequested(id, command, body) ?? (() => undefined)
     });
-    // Thread lineage (spec 2026-10-14 §6): fork, merge back, the lineage read.
+    // Thread lineage: fork, merge back, the lineage read.
     registerLineageRoutes(app, {
       lineage: () => services.lineage ?? null,
       isChatSession: (id) => services.agentChat.chat.has(id),
@@ -4858,12 +4633,10 @@ export function createServer(
       });
     }
   }
-  // umcp:t3 begin
   // Approval cards and agent tools: daemon-owned, both transports (the bearer hook guards remote).
   if (services.agentToolsRuntime) {
     registerAgentToolsRuntimeRoutes(app, services.agentToolsRuntime);
   }
-  // umcp:t3 end
   // boxes: the temporary-box routes, both transports (ownership by the request's principal).
   if (services.temporaryBoxTools) {
     registerTemporaryBoxRoutes(app, services.temporaryBoxTools);
@@ -4876,8 +4649,8 @@ export function createServer(
   );
 
   app.post("/api/sessions", async (request, reply): Promise<SessionSummary | void> => {
-    const body = (request.body ?? {}) as CreateSessionRequest;
-    // workflows §5.10: only a chat tab can be a workflow's, and its owner must parse.
+    const body = sessionLaunchBody(request.body);
+    // Only a chat tab can be a workflow's, and its owner must parse.
     if (body.owner !== undefined) {
       const owner = parseSessionOwner(body.owner);
       if (!owner.ok || body.kind !== "agent-chat") {
@@ -4896,7 +4669,7 @@ export function createServer(
         message: "profileId is only accepted for agent-chat sessions: a terminal launch always uses the agent's own (Global) setup."
       });
     }
-    // A chat tab takes the §6.1 path: the tab record, then the host thread. It
+    // A chat tab takes the path: the tab record, then the host thread. It
     // shares nothing with the PTY branch below.
     if (body.kind === "agent-chat") {
       try {
@@ -4975,22 +4748,29 @@ export function createServer(
   app.put<{ Params: { id: string }; Body: RenameSessionRequest }>(
     "/api/sessions/:id",
     async (request, reply): Promise<SessionSummary | void> => {
-      const summary = sessions.rename(request.params.id, request.body?.title ?? "", {
-        seed: request.body?.seed === true
-      });
-      if (!summary) {
-        return reply.code(404).send();
+      try {
+        const summary = sessions.rename(request.params.id, textField(request.body, "title") ?? "", {
+          seed: request.body?.seed === true
+        });
+        return summary ?? reply.code(404).send();
+      } catch (error) {
+        return fieldError(reply, error);
       }
-      return summary;
     }
   );
 
   app.post<{ Body: ReorderSessionsRequest }>(
     "/api/sessions/reorder",
     async (request, reply): Promise<void> => {
-      const { projectPath, ids } = request.body ?? { projectPath: "", ids: [] };
-      sessions.reorder(projectPath, ids);
-      return reply.code(204).send();
+      const body = request.body ?? { projectPath: "", ids: [] };
+      try {
+        const ids = textListField(body, "ids");
+        if (!ids) throw new RequestFieldError("ids", "a list of strings");
+        sessions.reorder(body.projectPath, ids);
+        return reply.code(204).send();
+      } catch (error) {
+        return fieldError(reply, error);
+      }
     }
   );
 
@@ -5046,7 +4826,7 @@ export function createServer(
     }
   );
 
-  // Desktop tabs (desktop spec §7.1) — CRUD, apps and window actions; the view
+  // Desktop tabs — CRUD, apps and window actions; the view
   // and sound ride /ws-desktop and /ws-desktop-audio. Launch bodies may carry
   // credentials in `env`: the request logger above logs only method + URL.
   registerDesktopHttpRoutes(app, {
@@ -5062,7 +4842,7 @@ export function createServer(
   // Unauthenticated within remote by design: these are generic Chrome files at
   // the same trust level as the SPA bundle, behind an unguessable tab UUID —
   // the sensitive channel is the authenticated /ws-devtools proxy, and the
-  // DevTools frontend is sandboxed + CSP-locked client-side (see Task 5/6).
+  // DevTools frontend is sandboxed + CSP-locked client-side.
   // Chromium's /json/* discovery endpoints are deliberately NOT reachable here
   // (the sanitizer pins the path under /devtools/).
   if (options.mode === "remote") {
@@ -5117,8 +4897,8 @@ export function createServer(
   }
 
   if (options.mode === "local") {
-    // Managed agent hooks report lifecycle events here (see the agent-status
-    // design doc). Socket-only: sessions always run on the daemon's host, and
+    // Managed agent hooks report lifecycle events here.
+    // Socket-only: sessions always run on the daemon's host, and
     // the unix socket is the single-user trust boundary — the HTTP transport
     // never exposes this surface. 204 fail-open on unknown events so a hook
     // can never break an agent.
@@ -5143,7 +4923,7 @@ export function createServer(
 
   // Accept a file dropped/pasted onto a terminal, persist it to a daemon-private
   // dir, and return the absolute on-disk path (the client injects that path into
-  // the session so the running agent can read it — see the file-drop design doc).
+  // the session so the running agent can read it).
   // The client supplies only bytes + a name hint; the daemon fully controls the
   // directory and final name (random-prefixed, sanitized), so there is no
   // path-traversal surface. Inherits the bearer-auth hook (it lives under /api).
@@ -5163,10 +4943,10 @@ export function createServer(
           return refuseUpload(reply, 413, "UPLOAD_TOO_LARGE", new UploadTooLargeError().message);
         }
 
-        // Chat spec §6.3: a chat upload reuses this exact raw-binary path, but
+        // A chat upload reuses this exact raw-binary path, but
         // the bytes stream straight through to the agent host, which claims the
         // file into the thread's attachment namespace, mints its id, re-checks
-        // the §4.1 bounds against the file it stat'd, and cleans it up with the
+        // the bounds against the file it stat'd, and cleans it up with the
         // rest of the thread on delete. A terminal upload keeps its own dir.
         if (sessions.get(id)?.kind === "agent-chat") {
           // Every refusal here leaves `request.raw` unread, so it must answer
@@ -5198,7 +4978,8 @@ export function createServer(
           }
         }
 
-        const name = uploadFileName(request.query.name ?? "", request.query.type);
+        const { name: nameHint } = request.query;
+        const name = uploadFileName(typeof nameHint === "string" ? nameHint : "", request.query.type);
         const dir = sessionUploadsDir(resolved.daemonDir, id);
         const path = join(dir, name);
         // Mirror the accounts.json / keys conventions: 0700 dir, 0600 file. A
@@ -5237,8 +5018,7 @@ export function createServer(
   app.post<{ Params: { id: string }; Body: SessionResizeRequest }>(
     "/api/sessions/:id/resize",
     async (request, reply): Promise<void> => {
-      const { cols, rows } = request.body ?? { cols: 0, rows: 0 };
-      sessions.resize(request.params.id, cols, rows);
+      sessions.resize(request.params.id, terminalCells(request.body?.cols), terminalCells(request.body?.rows));
       return reply.code(204).send();
     }
   );
@@ -5259,6 +5039,11 @@ export function createServer(
     const replay = await sessions.scrollback(id);
 
     reply.hijack();
+    // The client can hang up during the wait: its "close" then fired while no listener
+    // existed, and a subscription made below would last until the session exits.
+    if (request.raw.destroyed) {
+      return;
+    }
     reply.raw.writeHead(200, {
       "content-type": "application/octet-stream",
       "cache-control": "no-cache",
@@ -5291,7 +5076,7 @@ export function createServer(
   // Errors map TodoError.status (else 500) to { code:"TODO_ERROR", message }.
   app.get<{ Querystring: { scope?: string; refKey?: string } }>("/api/todos", async (request, reply) => {
     const { scope, refKey } = request.query;
-    if ((scope !== "workspace" && scope !== "project") || !refKey) {
+    if ((scope !== "workspace" && scope !== "project") || typeof refKey !== "string" || !refKey) {
       return reply.code(400).send({ code: "BAD_REQUEST", message: "scope and refKey required" });
     }
     return reply.send(todos.list(scope, refKey));
@@ -5329,8 +5114,8 @@ export function createServer(
     }
   });
 
-  // umcp:t12 begin — the saved-prompt routes live with their service (unified MCP design
-  // 2026-10-15 D-16): `createdBy` and the pin refusal read the server-stamped principal, and the
+  // The saved-prompt routes live with their service:
+  // `createdBy` and the pin refusal read the server-stamped principal, and the
   // list rows carry `usedByWorkflows` (with each workflow's workspace) from the workflow store's
   // reference index. The atomic todo-item toggle beside the other /api/todos routes (update_todos toggle).
   registerSavedPromptRoutes(app, {
@@ -5339,9 +5124,8 @@ export function createServer(
     workspacesDir: () => resolved.workspacesDir
   });
   registerTodoToggleRoute(app, todos);
-  // umcp:t12 end
 
-  // Repo identities (spec 2026-10-18 §2). Both transports; the bearer hook gates HTTP like every
+  // Repo identities. Both transports; the bearer hook gates HTTP like every
   // /api route — no ?token= exemption (clients fetch icon bytes with auth).
   registerRepoIdentityRoutes(app, { service: services.repoIdentities });
   // GitHub link previews (the chat's link pills). Both transports; the bearer hook gates HTTP.
@@ -5358,13 +5142,13 @@ export function createServer(
     registerSelfUpdateRoutes(app, { service: services.selfUpdate });
   }
 
-  // Built-in plugins (plugins spec §5.3). Both transports, like the protect-archived toggle:
+  // Built-in plugins. Both transports, like the protect-archived toggle:
   // enabling downloads and runs a verified binary, which is no more than a remote user can do
   // already (installing agent CLIs, running shells), and nothing here is secret.
   registerPluginRoutes(app, { plugins: services.plugins });
-  // Knowledge Graph (its spec, "Agent tools", "Settings → Plugins entry"): settings, the data routes,
-  // status and rebuild on both transports (the bearer hook gates HTTP). In-chat tools reach them
-  // through the unix app's in-process client with the agent's stamped principal — the only
+  // Knowledge Graph: settings, the data routes, status and rebuild on both
+  // transports (the bearer hook gates HTTP). In-chat tools reach them through the
+  // unix app's in-process client with the agent's stamped principal — the only
   // identity the worker routes accept, which are therefore the unix app's alone.
   services.knowledge?.registerRoutes(app, options.mode);
   // boxes: the Ephemeral AI VMs routes (boxRoutes), on both transports like the plugin routes above.
@@ -5378,7 +5162,7 @@ export function createServer(
   // Tailnet (`tailnetRoutes`): both transports (the bearer hook gates HTTP); owner-only but for previews.
   if (services.tailnet) registerTailnetRoutes(app, { service: services.tailnet });
 
-  // Automated workflows (workflows spec §8.1) — definitions, runs, logs, secrets. Both
+  // Automated workflows — definitions, runs, logs, secrets. Both
   // transports; the bearer hook above gates HTTP. Secret values are write-only.
   registerWorkflowRoutes(app, {
     service: services.workflows,
@@ -5398,16 +5182,16 @@ export function createServer(
     }
   });
 
-  // Agent profile (agent profile spec §8): each agent CLI's global config. Both transports; the
+  // Agent profile: each agent CLI's global config. Both transports; the
   // bearer hook above gates HTTP. MCP secret values never leave the daemon.
   registerAgentProfileRoutes(app, {
     service: services.agentProfile,
     importsDir: agentProfileImportsDir(resolved.baseDir)
   });
 
-  // Agent Profiles (spec 2026-10-18 §4): Orquester-owned per-session profiles. Both transports;
+  // Agent Profiles: Orquester-owned per-session profiles. Both transports;
   // the bearer hook above gates HTTP. MCP secret values never leave the daemon.
-  // A delete's `expectWorkflowUses` (the delete guard, §5.5) is checked against the workflow
+  // A delete's `expectWorkflowUses` (the delete guard) is checked against the workflow
   // store's reference index in the delete's own step.
   registerSessionProfileRoutes(app, {
     service: services.sessionProfiles,
@@ -5415,7 +5199,7 @@ export function createServer(
     workflowReferences: () => services.workflows.references
   });
 
-  // umcp:t11 begin — daemon-pointing MCP servers (unified MCP design 2026-10-15 §12.1): every MCP
+  // Daemon-pointing MCP servers: every MCP
   // server in a CLI's user config (system home and every managed account home) or a project-level
   // config that reaches THIS daemon's /mcp, by its bearer (the transport's own constant-time check;
   // the credential never leaves the daemon) or its URL. GET on both transports (the chat manifest's
@@ -5427,8 +5211,10 @@ export function createServer(
         // A peek: finding a token in a config file is not a use of it.
         verifyBearer: (token) => authSessions.verify(token, false) !== null,
         httpPort: () => config.transports.http.port,
-        // No public origin is configured anywhere: a proxied URL is caught by its bearer.
-        publicOrigins: () => [],
+        publicOrigins: () => {
+          const url = process.env.ORQUESTER_PUBLIC_URL?.trim();
+          return url ? [url] : [];
+        },
         env: (name) => process.env[name]
       },
       {
@@ -5442,9 +5228,8 @@ export function createServer(
         logger: console
       }
     ),
-    current: (agent, id) => services.agentProfile.mcpCandidate(agent, id)
+    current: (...item) => services.agentProfile.mcpCandidate(...item)
   });
-  // umcp:t11 end
 
   // Web Push (PWA attention notifications). Allowed on both transports like
   // /api/sessions and /api/accounts — the response never carries the VAPID
@@ -5457,13 +5242,15 @@ export function createServer(
   // Register (upsert) a browser subscription.
   app.post<{ Body: PushSubscribeRequest }>("/api/push/subscriptions", async (request, reply): Promise<void> => {
     const body = (request.body ?? {}) as Partial<PushSubscribeRequest>;
-    if (!body.endpoint || !body.keys?.p256dh || !body.keys?.auth) {
+    const { p256dh, auth } = body.keys ?? {};
+    if (!body.endpoint || !p256dh || !auth || typeof p256dh !== "string" || typeof auth !== "string") {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "endpoint and keys required." });
     }
-    if (!isValidPushEndpoint(body.endpoint)) {
+    const endpoint = String(body.endpoint);
+    if (!isValidPushEndpoint(endpoint)) {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "endpoint must be a public https URL." });
     }
-    await push.subscribe({ endpoint: body.endpoint, keys: body.keys, userAgent: body.userAgent });
+    await push.subscribe({ endpoint, keys: { p256dh, auth }, userAgent: typeof body.userAgent === "string" ? body.userAgent : undefined });
     return reply.code(204).send();
   });
 
@@ -5480,9 +5267,8 @@ export function createServer(
   // Send a test push to every subscription; returns how many were delivered.
   app.post("/api/push/test", async (): Promise<PushTestResponse> => ({ sent: await push.sendTest() }));
 
-  // umcp:t9 begin — `notify_user`'s push (unified MCP design 2026-10-15 §4.1): rate-limited by request.principal.
+  // `notify_user`'s push: rate-limited by request.principal.
   registerPushNotifyRoute(app, push);
-  // umcp:t9 end
 
   // Daemon event bus (newline-delimited JSON): lifecycle broadcasts + heartbeat.
   app.get<{ Querystring: { project?: string } }>("/events", async (request, reply) => {
@@ -5561,21 +5347,16 @@ export function createServer(
   // ~6-connections-per-origin cap (which otherwise froze input/resize once more
   // than ~4 terminals were open).
   //
-  // @fastify/websocket is registered ONCE, at the root right after the app is made (above), for
-  // every WS route. Each registration hooks its own listener on the Node server's `upgrade` event,
-  // so registering it per route scope (as this once did) made every WebSocket handshake fire N
-  // listeners: the first assigned the socket and routed, the other N-1 threw
-  // ERR_HTTP_SOCKET_ASSIGNED — two spurious "websocket upgrade failed" warnings per connection,
-  // burying real ones. The routes stay in encapsulated child contexts only so they are declared
-  // after the plugin has loaded (avvio loads plugins in registration order).
+  // @fastify/websocket is registered ONCE, at the root (above): each registration adds an `upgrade`
+  // listener, and all but one throw ERR_HTTP_SOCKET_ASSIGNED per handshake. The routes stay in child
+  // contexts only to be declared after the plugin has loaded.
   // boxes: config-change, stats and "Run in box" routes on both transports; the box connect
   // WebSocket and orq-agent downloads (box-authenticated) on the remote one, after the WebSocket
   // plugin; the agent host's token and sync routes on the unix socket only.
   services.boxWiring?.registerRoutes(app, options.mode);
   void app.register(async (instance) => {
     instance.get(SPEECH_SOCKET, { websocket: true }, (socket, request) => {
-      const token = (request.query as { token?: unknown }).token;
-      if (!authorizeSocket(typeof token === "string" ? token : undefined, socket)) {
+      if (!authorizeSocket(tokenOf(request.query), socket)) {
         socket.close(1008, "unauthorized");
         return;
       }
@@ -5583,7 +5364,7 @@ export function createServer(
     });
 
     instance.get("/ws", { websocket: true }, (socket, request) => {
-      if (!authorizeSocket((request.query as { token?: string }).token, socket)) {
+      if (!authorizeSocket(tokenOf(request.query), socket)) {
         socket.close(1008, "unauthorized");
         return;
       }
@@ -5599,7 +5380,7 @@ export function createServer(
   // /ws so the terminal channel's text-only fast path is untouched.
   void app.register(async (instance) => {
     instance.get("/ws-browser", { websocket: true }, (socket, request) => {
-      if (!authorizeSocket((request.query as { token?: string }).token, socket)) {
+      if (!authorizeSocket(tokenOf(request.query), socket)) {
         socket.close(1008, "unauthorized");
         return;
       }
@@ -5627,18 +5408,23 @@ export function createServer(
 
       socket.on("message", async (raw, isBinary) => {
         if (isBinary) return; // client never sends binary
-        let msg: BrowserClientMessage;
+        let msg: BrowserClientMessage | null;
         try {
           msg = JSON.parse(raw.toString());
         } catch {
           return;
         }
+        if (msg === null || typeof msg !== "object") return;
         if (msg.t === "ping") {
           sendJson({ t: "pong" });
           return;
         }
         const id = "id" in msg ? msg.id : undefined;
         if (!id) return;
+        // A frame of a kind this daemon does not know does nothing: the tab's record keeps its viewport, and an unknown pointer or key would release or type.
+        const names = BROWSER_FRAME_NAMES.get(msg.t);
+        const named = msg.t === "nav" ? msg.action : msg.t === "viewport" ? msg.mode : "kind" in msg ? msg.kind : "";
+        if (names && !names.includes(named)) return;
 
         if (msg.t === "sub") {
           subs.get(id)?.();
@@ -5673,7 +5459,11 @@ export function createServer(
         } else if (msg.t === "key") {
           services.browsers.dispatchKey(id, msg.kind, msg.key, msg.code, msg.text, msg.modifiers, msg.keyCode);
         } else if (msg.t === "touch") {
-          services.browsers.dispatchTouch(id, msg.kind, msg.points);
+          // The points of an end or a cancel are not sent; a start or a move without readable ones does nothing.
+          const lifted = msg.kind === "end" || msg.kind === "cancel";
+          const points: unknown = lifted ? [] : msg.points;
+          if (!Array.isArray(points) || !points.every((point) => typeof point?.x === "number" && typeof point.y === "number")) return;
+          services.browsers.dispatchTouch(id, msg.kind, points);
         } else if (msg.t === "insertText" && typeof msg.text === "string") {
           services.browsers.insertText(id, msg.text);
         } else if (msg.t === "nav") {
@@ -5692,7 +5482,7 @@ export function createServer(
     });
   });
 
-  // Desktop RFB relay and Opus audio (desktop spec §7.2), in their own child
+  // Desktop RFB relay and Opus audio, in their own child
   // context like /ws-browser; `?token=` is checked after the upgrade (1008).
   void app.register(async (instance) => {
     await registerDesktopWsRoutes(instance, {
@@ -5707,7 +5497,7 @@ export function createServer(
     });
   });
 
-  // Device streams (devices spec §8): the hub relay, `?token=` checked after the upgrade like the
+  // Device streams: the hub relay, `?token=` checked after the upgrade like the
   // desktop relay above.
   if (services.devices) {
     const devicesWiring = services.devices;
@@ -5729,7 +5519,7 @@ export function createServer(
         "/ws-devtools/:browserId",
         { websocket: true },
         (socket, request) => {
-          if (!authorizeSocket((request.query as { token?: string }).token, socket)) {
+          if (!authorizeSocket(tokenOf(request.query), socket)) {
             socket.close(1008, "unauthorized");
             return;
           }
@@ -5822,7 +5612,7 @@ export function createServer(
     });
   }
 
-  // umcp:t6 begin — the in-chat server's per-thread manifest (unified MCP design 2026-10-15 §9.4):
+  // The in-chat server's per-thread manifest:
   // SOCKET-ONLY, and the agent host's bearer besides (it names a thread's MCP denials).
   if (options.mode === "local" && services.sessionToolsRefresher) {
     registerSessionToolsManifestRoute(app, {
@@ -5830,9 +5620,8 @@ export function createServer(
       refresher: services.sessionToolsRefresher
     });
   }
-  // umcp:t6 end
 
-  // Agent Profiles (spec 2026-10-18 §6.5): the agent host's refresh before every session start
+  // Agent Profiles: the agent host's refresh before every session start
   // of a profile thread. SOCKET-ONLY, and the agent host's bearer besides (it answers a thread's
   // launch environment).
   if (options.mode === "local" && services.agentChat) {
@@ -5844,13 +5633,13 @@ export function createServer(
     });
   }
 
-  // umcp:t2 begin — both transports of the unified catalog (design 2026-10-15 §3.3), through ONE
-  // executor whose port (`executorPorts.approvals`) the umcp:t3 block wires.
-  // Session tools (design 2026-10-14 §1.1) — the agent host's call-back
-  // route, SOCKET-ONLY: never on remote HTTP. It also requires the host's
-  // own bearer, and derives the caller from the thread's tab record and
-  // snapshot. Handlers reach the daemon through the unix app's in-process
-  // client, as the workflow engine does, each request carrying the agent's principal.
+  // Both transports of the unified catalog, through ONE executor whose port
+  // (`executorPorts.approvals`) `connectExecutor` wires in `startDaemon`.
+  // Session tools — the agent host's call-back route, SOCKET-ONLY: never
+  // on remote HTTP. It also requires the host's own bearer, and derives
+  // the caller from the thread's tab record and head. Handlers reach
+  // the daemon through the unix app's in-process client, as the workflow
+  // engine does, each request carrying the agent's principal.
   if (options.mode === "local") {
     registerSessionToolsRoute(app, {
       authorizeHost: (authorization) => services.agentChat?.authorizeHostRequest(authorization) ?? false,
@@ -5863,7 +5652,7 @@ export function createServer(
   // Orquester MCP — HTTP-only. The unix socket is unauthenticated, so full
   // session drive must never be reachable there; register /mcp only on remote.
   // Each request's tools call this app's own routes in-process with the
-  // caller's bearer (spec §4.2), so every gate and error code is the GUI's;
+  // caller's bearer, so every gate and error code is the GUI's;
   // each call acts as the external principal of the authenticated credential.
   if (options.mode === "remote") {
     registerMcp(app, {
@@ -5883,7 +5672,6 @@ export function createServer(
       credentialId: () => externalCredentialId(config.transports.http.username)
     });
   }
-  // umcp:t2 end
 
   // Serve the static web client build for everything outside the API, with an
   // SPA fallback to index.html. Reserved prefixes stay JSON 404s.
@@ -5898,11 +5686,11 @@ export function createServer(
   // fallback below; more-specific /api,/health,/events,/ws routes are never
   // shadowed by /*.
   //
-  // `/embed/` holds the embeddable chat's build (spec 2026-11-13 §5.2): public, data-free files that
+  // `/embed/` holds the embeddable chat's build: public, data-free files that
   // foreign origins load as cross-origin module scripts and fonts. Every response under it — hit,
   // miss or preflight — is open to any origin, and a miss is a JSON 404, never index.html.
   //
-  // `webFallback` is the previous release's build (staged releases, spec 2026-11-13): a page loaded
+  // `webFallback` is the previous release's build: a page loaded
   // before the switch still asks for its own lazy chunks, which the new build does not have. A hashed
   // asset the live build lacks is served from there, with the live headers; everything else —
   // index.html, the service worker, the manifest, any unhashed file — only ever comes from the live
@@ -6022,13 +5810,17 @@ const MIME_EXTENSIONS: Record<string, string> = {
   "text/plain": "txt"
 };
 
+/** The longest name kept of an upload: 255 bytes, the limit of the usual filesystems, less the `xxxxxxxx-` prefix. */
+const MAX_UPLOAD_NAME_LENGTH = 255 - 9;
+
 /**
  * Build the final on-disk basename for an uploaded file. The client only sends a
  * name HINT (and a MIME type); the daemon owns the real name. We strip any
  * directory components, keep `[A-Za-z0-9._-]` (dropping spaces and anything
  * else), and — if nothing usable remains — synthesize one from the MIME type
- * (`pasted.<ext>`). A short random id is ALWAYS prefixed so names never collide,
- * never contain spaces (no shell quoting needed) and cannot be path traversal.
+ * (`pasted.<ext>`). A name too long for the disk is cut before its extension. A
+ * short random id is ALWAYS prefixed so names never collide, never contain spaces
+ * (no shell quoting needed) and cannot be path traversal.
  */
 function uploadFileName(rawName: string, mime: string | undefined): string {
   // Drop directory components first (defense in depth — the result is also
@@ -6038,6 +5830,12 @@ function uploadFileName(rawName: string, mime: string | undefined): string {
   if (!safe || safe === "." || safe === "..") {
     const ext = mimeExtension(mime);
     safe = ext ? `pasted.${ext}` : "pasted";
+  }
+  if (safe.length > MAX_UPLOAD_NAME_LENGTH) {
+    // Cut before the extension, unless what follows the last dot is no extension.
+    const ext = extname(safe);
+    const kept = ext.length <= 32 ? ext : "";
+    safe = safe.slice(0, MAX_UPLOAD_NAME_LENGTH - kept.length) + kept;
   }
   return `${randomUUID().slice(0, 8)}-${safe}`;
 }
@@ -6096,10 +5894,12 @@ async function resolveWithinWorkspaces(target: string, root: string): Promise<st
   } catch {
     return null; // target (or root) doesn't exist
   }
-  if (realTarget === realRoot || realTarget.startsWith(realRoot + sep)) {
-    return realTarget;
-  }
-  return null;
+  return isInside(realRoot, realTarget) ? realTarget : null;
+}
+
+/** Whether `path` itself is a symlink; false when there is nothing there. */
+async function isSymlink(path: string): Promise<boolean> {
+  return lstat(path).then((entry) => entry.isSymbolicLink(), () => false);
 }
 
 async function listDirectories(path: string): Promise<string[]> {
@@ -6173,12 +5973,86 @@ async function listProjects(
   );
 }
 
+/** A field of a request's body or query that holds another type than its own. */
+class RequestFieldError extends Error {
+  constructor(name: string, type: "a string" | "a list of strings") {
+    super(`${name} must be ${type}.`);
+  }
+}
+
+/** `from[name]`, undefined when it is missing or null; a RequestFieldError for anything but a string. */
+function textField(from: unknown, name: string): string | undefined {
+  const value = (from as Record<string, unknown> | null | undefined)?.[name] ?? undefined;
+  if (value !== undefined && typeof value !== "string") throw new RequestFieldError(name, "a string");
+  return value;
+}
+
+/** `from[name]`, undefined when it is missing or null; a RequestFieldError for anything but a list of strings. */
+function textListField(from: unknown, name: string): string[] | undefined {
+  const value = (from as Record<string, unknown> | null | undefined)?.[name] ?? undefined;
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new RequestFieldError(name, "a list of strings");
+  return value;
+}
+
+/** Answer a RequestFieldError as 400 INVALID_REQUEST; anything else is thrown on. */
+function fieldError(reply: FastifyReply, error: unknown): void {
+  if (!(error instanceof RequestFieldError)) throw error;
+  void reply.code(400).send({ code: "INVALID_REQUEST", message: error.message });
+}
+
+/** Answer an error of a git account: an `AccountError`'s status, anything else 500, both as ACCOUNT_ERROR. */
+function accountError(reply: FastifyReply, error: unknown, fallback: string): void {
+  if (error instanceof RequestFieldError) return fieldError(reply, error);
+  const status = error instanceof AccountError ? error.status : 500;
+  void reply.code(status).send({ code: "ACCOUNT_ERROR", message: error instanceof Error ? error.message : fallback });
+}
+
+/** What each frame of the browser socket may name as its `kind`, `action` or `mode`. */
+const BROWSER_FRAME_NAMES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["pointer", ["move", "down", "up"]],
+  ["key", ["down", "up", "char"]],
+  ["touch", ["start", "move", "end", "cancel"]],
+  ["nav", ["goto", "back", "forward", "reload"]],
+  ["viewport", ["desktop", "mobile"]]
+]);
+
+/** A terminal dimension as a client sent it: whole cells; 0 (no size) for anything but a number. */
+function terminalCells(value: unknown): number {
+  return typeof value === "number" ? Math.trunc(value) : 0;
+}
+
 /**
- * Map a thrown error from a /api/git/* handler to a reply: a sandbox escape →
- * 403 FS_FORBIDDEN (as the fs routes do), a GitError → its `status`, anything
- * else → 500, both as { code:"GIT_ERROR", message }.
+ * The body of `POST /api/sessions`. A field of the wrong type is as good as absent: these land in the
+ * tab's record, and a record with one does not load, so its tab would be gone after a restart.
+ */
+function sessionLaunchBody(raw: unknown): CreateSessionRequest {
+  const body = { ...(raw as CreateSessionRequest) };
+  for (const name of ["projectPath", "cwd", "title", "accountId", "resumeConversationId", "boxId"] as const) {
+    if (typeof body[name] !== "string") delete body[name];
+  }
+  body.cols = terminalCells(body.cols);
+  body.rows = terminalCells(body.rows);
+  return body;
+}
+
+/** Answer an error of a file route: a sandbox escape is 403 FS_FORBIDDEN, anything else 400 FS_ERROR. */
+function fsError(reply: FastifyReply, error: unknown, fallback: string): void {
+  if (error instanceof FsSandboxError) {
+    void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
+    return;
+  }
+  void reply.code(400).send({ code: "FS_ERROR", message: error instanceof Error ? error.message : fallback });
+}
+
+/**
+ * Map a thrown error from a /api/git/* handler to a reply: a field of the wrong
+ * type → 400 INVALID_REQUEST, a sandbox escape → 403 FS_FORBIDDEN (as the fs
+ * routes do), a GitError → its `status`, anything else → 500, both as
+ * { code:"GIT_ERROR", message }.
  */
 function gitError(reply: FastifyReply, error: unknown): void {
+  if (error instanceof RequestFieldError) return fieldError(reply, error);
   if (error instanceof FsSandboxError) {
     void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
     return;
@@ -6189,9 +6063,6 @@ function gitError(reply: FastifyReply, error: unknown): void {
   const code = error instanceof GitError && error.code ? error.code : "GIT_ERROR";
   void reply.code(status).send({ code, message });
 }
-
-/** How often "rename" (keep both) looks for a free name when uploads race for each one it finds. */
-const MAX_UPLOAD_RENAME_ATTEMPTS = 100;
 
 /**
  * Put the received upload `tmp` at `target` only while nothing is there: a hard
@@ -6238,43 +6109,24 @@ async function fileOnFolderPath(dir: string, segments: readonly string[]): Promi
 }
 
 /**
- * Given a desired absolute file path, return it if free, else the next free
- * `name (n).ext` in the same directory (n = 1, 2, …). Backs the upload route's
- * "rename" (keep-both) conflict resolution. A leading-dot name (".env") is kept
- * whole — its dot is not an extension.
+ * List the directory `safe` (checked) for the file browser (dirs first, dotfiles included).
+ * A link to a directory inside `fsRoot` is a folder; any other link is a file. Paths are
+ * spelled under `path`, the caller's own spelling: a link that leads back to a folder above
+ * it then gets a new path at every level, so a client's tree of open folders stays finite.
  */
-async function nextAvailableName(desired: string): Promise<string> {
-  const dir = dirname(desired);
-  const base = basename(desired);
-  const dot = base.lastIndexOf(".");
-  const stem = dot > 0 ? base.slice(0, dot) : base;
-  const ext = dot > 0 ? base.slice(dot) : "";
-  for (let n = 1; ; n++) {
-    const candidate = join(dir, `${stem} (${n})${ext}`);
-    try {
-      await lstat(candidate);
-    } catch {
-      return candidate; // lstat threw → no entry (a dangling link is one) → free
-    }
-  }
-}
-
-/** List a directory for the file browser (dirs first, dotfiles included). */
-async function listFiles(path: string): Promise<FsListResponse> {
-  const dirents = await readdir(path, { withFileTypes: true });
-  const entries: FsEntry[] = await Promise.all(
-    dirents.map(async (dirent) => {
-      const full = join(path, dirent.name);
-      const kind = dirent.isDirectory() ? "dir" : "file";
-      let size = 0;
-      if (kind === "file") {
-        try {
-          size = (await stat(full)).size;
-        } catch {
-          size = 0;
-        }
+async function listFiles(fsRoot: string, safe: string, path: string): Promise<FsListResponse> {
+  const dirents = await readdir(safe, { withFileTypes: true });
+  const entries = await Promise.all(
+    dirents.map(async (dirent): Promise<FsEntry> => {
+      const link = dirent.isSymbolicLink() ? { link: true as const } : {};
+      const entry = { name: dirent.name, path: join(path, dirent.name) };
+      if (dirent.isDirectory()) return { ...entry, kind: "dir", size: 0 };
+      const full = join(safe, dirent.name);
+      const info = await stat(full).catch(() => null);
+      if (info?.isDirectory() && (await assertInsideFsRoot(fsRoot, full).catch(() => null)) !== null) {
+        return { ...entry, kind: "dir", size: 0, ...link };
       }
-      return { name: dirent.name, path: full, kind, size } as FsEntry;
+      return { ...entry, kind: "file", size: info?.size ?? 0, ...link };
     })
   );
 
@@ -6352,8 +6204,16 @@ async function readWorkspacesMetaStrict(file: string): Promise<WorkspacesConfig>
   }
 }
 
-async function writeWorkspacesMeta(file: string, value: WorkspacesConfig): Promise<void> {
-  await writeJsonFile(file, value);
+/** A queue of writes: each task starts once the one before it ended, whatever it answered. */
+function writeQueue(): <T>(task: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return (task) => {
+    const run = tail.then(task);
+    // Keep the chain alive after a failed write (a rejected queue head would
+    // reject every later write).
+    tail = run.catch(() => undefined);
+    return run;
+  };
 }
 
 /**
@@ -6364,15 +6224,10 @@ async function writeWorkspacesMeta(file: string, value: WorkspacesConfig): Promi
  * in-memory config keeps the new value — divergence that only surfaces at the
  * next restart. Module-level on purpose: both transports run in one process.
  */
-let daemonConfigQueue: Promise<unknown> = Promise.resolve();
+const queueDaemonConfigWrite = writeQueue();
 
-function queueDaemonConfigWrite<T>(task: () => Promise<T>): Promise<T> {
-  const run = daemonConfigQueue.then(task);
-  // Keep the chain alive after a failed write (a rejected queue head would
-  // reject every later write).
-  daemonConfigQueue = run.catch(() => undefined);
-  return run;
-}
+/** Serializes every save of app.json: each merges its fields onto the file, so of two at once the later would drop the other's. */
+const queueAppConfigWrite = writeQueue();
 
 /**
  * Serializes every read-modify-write of workspaces.json. Without it two
@@ -6381,7 +6236,7 @@ function queueDaemonConfigWrite<T>(task: () => Promise<T>): Promise<T> {
  * first one's change. Module-level on purpose: both transports (unix socket +
  * HTTP) run in one process and must share the queue.
  */
-let workspacesMetaQueue: Promise<unknown> = Promise.resolve();
+const queueWorkspacesMetaWrite = writeQueue();
 
 /**
  * Run `mutate` against a freshly read workspaces.json and persist the result,
@@ -6396,19 +6251,15 @@ async function mutateWorkspacesMeta<T>(
   file: string,
   mutate: (meta: WorkspacesConfig) => T | Promise<T>
 ): Promise<T> {
-  const run = workspacesMetaQueue.then(async () => {
+  return queueWorkspacesMetaWrite(async () => {
     const meta = await readWorkspacesMetaStrict(file);
     const before = JSON.stringify(meta);
     const result = await mutate(meta);
     if (JSON.stringify(meta) !== before) {
-      await writeWorkspacesMeta(file, meta);
+      await writeJsonFile(file, meta);
     }
     return result;
   });
-  // Keep the chain alive after a failed mutation (a rejected queue head would
-  // reject every later mutation).
-  workspacesMetaQueue = run.catch(() => undefined);
-  return run;
 }
 
 /**
@@ -6469,7 +6320,7 @@ function fallbackAssetAllowed(fallbackRoot: string, pathname: string): boolean {
   try {
     const real = realpathSync(join(fallbackRoot, pathname));
     const rel = relative(fallbackRoot, real);
-    if (rel === "" || rel.startsWith("..") || rel.startsWith(sep) || !statSync(real).isFile()) return false;
+    if (rel === "" || !isInside(fallbackRoot, real) || !statSync(real).isFile()) return false;
     return isHashedWebAsset(rel.split(sep).join("/"));
   } catch {
     return false;

@@ -179,3 +179,20 @@ fn closing_over_and_over_warns_of_the_listeners() {
         assert_eq!(*warnings.borrow(), [warning]);
     });
 }
+
+#[test]
+fn a_message_listener_that_panics_ends_its_connection() {
+    rt::runtime::run_test(false, async {
+        // Compressed, and in a turn of its own: both are told in a task of the receiver.
+        for (compressed, at_once) in [(true, true), (false, false)] {
+            let options = ServerOptions { per_message_deflate: compressed.into(), allow_synchronous_events: Some(at_once), ..Default::default() };
+            let (wss, url) = server(options).await;
+            wss.on_connection(|ws, _| _ = ws.on_message(|_, _| panic!("a listener")));
+            let ws = WebSocket::new(&url, ClientOptions::default()).unwrap();
+            let me = ws.clone();
+            ws.on_open(move || me.send("x".repeat(4096)).unwrap());
+            let closed = tokio::time::timeout(std::time::Duration::from_secs(60), ws.closed()).await;
+            assert_eq!(closed.expect("closed").0, 1006);
+        }
+    });
+}

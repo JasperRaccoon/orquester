@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/tailnet/decide.ts: the tailnet service's decisions as pure functions, what one check of `tailscale serve`
-//! should do about the daemon's HTTPS route and about each shared preview (spec 2026-11-22 §4.7.3–4). The service (`service.rs`)
+//! should do about the daemon's HTTPS route and about each shared preview. The service (`service.rs`)
 //! gathers the facts, calls these, and runs what they answer.
 //!
 //! Ownership, the one rule: a route is Orquester's when it proxies to the daemon's live listener, or when it sits on the port and target
@@ -145,6 +145,8 @@ pub struct PreviewCheckInput<'a> {
     pub listening: bool,
     /// Consecutive earlier checks that found nothing listening.
     pub misses: i64,
+    /// Nobody shares it any more (`StoredTailnetPreview::ending`).
+    pub ending: bool,
 }
 
 /// Checks in a row a preview's port may be silent (a dev server restarting) before its share goes.
@@ -156,7 +158,7 @@ pub enum PreviewDecision {
     Keep,
     /// Nothing listened this time; count it.
     Miss { misses: i64 },
-    /// The port stopped listening: remove Orquester's route and forget the share.
+    /// The port stopped listening, or nobody shares it any more: remove Orquester's route and forget the share.
     Remove,
     /// The route is gone or now another app's: forget the share without touching serve config.
     Forget,
@@ -167,6 +169,9 @@ pub fn decide_preview(input: &PreviewCheckInput<'_>) -> PreviewDecision {
     let route = input.routes.iter().find(|candidate| candidate.port == input.port);
     if !route.and_then(|route| route.target.as_ref()).is_some_and(|target| same_proxy_target(target, input.target)) {
         return PreviewDecision::Forget;
+    }
+    if input.ending {
+        return PreviewDecision::Remove;
     }
     if input.listening {
         return PreviewDecision::Keep;

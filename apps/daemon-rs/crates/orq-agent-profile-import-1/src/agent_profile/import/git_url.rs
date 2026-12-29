@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/import/git-url.ts
 //!
-//! Agent profile imports: which Git URLs may be cloned (spec §6), and what to clone for a browse URL.
+//! Agent profile imports: which Git URLs may be cloned, and what to clone for a browse URL.
 //!
 //! Accepted: `https://host/…`, `ssh://[user@]host/…`, the scp-like `user@host:owner/repo(.git)`, and the GitHub-style tree URL
 //! `https://host/<owner>/<repo>/tree/<ref>/<sub/path>` or the GitLab-style `https://host/<group…>/<repo>/-/tree/<ref>/<sub/path>`

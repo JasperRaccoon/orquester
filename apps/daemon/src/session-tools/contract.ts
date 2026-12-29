@@ -1,8 +1,8 @@
 /**
- * Session tools — the chat transport's shared types (unified MCP design 2026-10-15 §3.1, §9.4):
- * the one port a chat tool reaches besides `DaemonApi` (`request_secret`'s secret requests), the
- * per-call timeout providers are told, and the result type. The tools themselves are catalog tools
- * (`../mcp/catalog/`); this directory is the transport: route, manifest, instructions, aliases.
+ * Session tools — the chat transport's shared types: the one port a chat tool reaches besides
+ * `DaemonApi` (`request_secret`'s secret requests), the per-call timeout providers are told, and
+ * the result type. The tools themselves are catalog tools (`../mcp/catalog/`); this directory is
+ * the transport: route, manifest, instructions, aliases.
  *
  * Imported by both processes (the agent host reads the timeout); types and constants only.
  */

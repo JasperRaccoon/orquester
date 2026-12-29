@@ -1,11 +1,11 @@
 /**
- * What the status line says, as a pure function of connection + turn (§7.6).
+ * What the status line says, as a pure function of connection + turn.
  *
  * Two precedence decisions live here rather than in the component:
  *
  *  - **A degraded connection outranks a live turn.** While the stream is
  *    reconnecting the client cannot know whether the turn is still moving, so
- *    it says "Reconnecting…" instead of shimmering a stale activity label. The
+ *    it says "Reconnecting…" instead of showing a stale activity label. The
  *    elapsed ticker keeps running underneath, because the turn's start time is
  *    a fact the connection cannot invalidate.
  *    *T3: `Sidebar.logic.ts:835-864` — "A failed session outranks lingering
@@ -21,10 +21,8 @@ import type { ChatTone } from "../primitives/tone";
 export interface StatusLineModel {
   tone: ChatTone;
   label: string;
-  /** Shimmer the label: something is happening right now. */
+  /** Something is happening right now: the line shows its `ActivityPulse`. */
   live: boolean;
-  /** Breathe the dot. Never set on a settled state. */
-  pulse: boolean;
   /** The elapsed ticker keeps counting. */
   ticking: boolean;
 }
@@ -42,15 +40,15 @@ export function resolveStatusLine(input: StatusLineInput): StatusLineModel {
 
   switch (input.connection) {
     case "error":
-      return { tone: "danger", label: "Disconnected", live: false, pulse: false, ticking: false };
+      return { tone: "danger", label: "Disconnected", live: false, ticking: false };
     case "gone":
-      return { tone: "danger", label: "This chat no longer exists", live: false, pulse: false, ticking: false };
+      return { tone: "danger", label: "This chat no longer exists", live: false, ticking: false };
     case "reconnecting":
-      return { tone: "info", label: "Reconnecting…", live: true, pulse: true, ticking: turnActive };
+      return { tone: "info", label: "Reconnecting…", live: true, ticking: turnActive };
     case "connecting":
-      return { tone: "info", label: "Connecting…", live: true, pulse: true, ticking: turnActive };
+      return { tone: "info", label: "Connecting…", live: true, ticking: turnActive };
     case "idle":
-      return { tone: "muted", label: "Idle", live: false, pulse: false, ticking: false };
+      return { tone: "muted", label: "Idle", live: false, ticking: false };
     case "synchronized":
       break;
     default: {
@@ -61,7 +59,7 @@ export function resolveStatusLine(input: StatusLineInput): StatusLineModel {
   }
 
   if (!turnActive) {
-    return { tone: "muted", label: "Ready", live: false, pulse: false, ticking: false };
+    return { tone: "muted", label: "Ready", live: false, ticking: false };
   }
   return {
     // An empty label is not a missing turn: the row must exist from the moment
@@ -69,7 +67,6 @@ export function resolveStatusLine(input: StatusLineInput): StatusLineModel {
     label: input.activityLabel?.trim() || "Working",
     tone: "info",
     live: true,
-    pulse: true,
     ticking: true
   };
 }
@@ -83,9 +80,4 @@ export function formatPlanProgress(plan: ActivePlanState | null | undefined): st
   if (!plan || plan.steps.length === 0) return null;
   const done = plan.steps.filter((step) => step.status === "completed").length;
   return `${done}/${plan.steps.length}`;
-}
-
-/** True while some step is in progress — the plan chip is then in-motion. */
-export function planIsRunning(plan: ActivePlanState | null | undefined): boolean {
-  return plan?.steps.some((step) => step.status === "inProgress") ?? false;
 }

@@ -1,5 +1,5 @@
 /**
- * `generate_image` (GPT Image design 2026-11-10 §6) through the catalog executor and the real chat-images
+ * `generate_image` through the catalog executor and the real chat-images
  * module: references resolved in the calling chat and sent as bytes, the made image stored in that chat and
  * answered as the image itself plus its image row's reference; a refused reference sends nothing upstream.
  */
@@ -11,13 +11,14 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { boundSessionToolData, imageToolReferenceOfActivityPayload, sessionToolMarkedData } from "@orquester/api/agent-chat";
 
 import type { GptImageToolInput, GptImageToolResult } from "../../gpt-image/tool-port.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import type { DaemonOutcome } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { imageRowRef } from "../testing/call-tool.ts";
 
 const THREAD = "thread-1";
 
@@ -30,20 +31,10 @@ function png(width: number, height: number): Buffer {
   return bytes;
 }
 
-const caller: ThreadCaller = {
-  kind: "thread", threadId: THREAD, title: "Icons", projectPath: "", workspace: "", cwd: "/w/ws/p", agentId: "claude", callId: "call-1",
-  runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null
-};
+const caller = testCaller({ threadId: THREAD, title: "Icons", cwd: "/w/ws/p", runtimeMode: "approval-required" });
 
 const call = (api: FakeDaemonApi, args: unknown, as: ThreadCaller = caller): Promise<CallToolResult> =>
   executeToolCall({ approvals: null }, { name: "generate_image", arguments: args }, { caller: as, api, signal: new AbortController().signal });
-
-/** The image row a chat shows for a completed call: its result as a Claude row, marked and slimmed as ingestion does. */
-function imageRowRef(tool: string, result: CallToolResult) {
-  const text = JSON.stringify(result.structuredContent);
-  const data = sessionToolMarkedData({ toolName: `mcp__orquester__${tool}`, result: { type: "tool_result", content: [{ type: "text", text }] } }, new Set([tool]));
-  return imageToolReferenceOfActivityPayload({ itemType: "mcp_tool_call", status: "completed", data: boundSessionToolData(data) });
-}
 
 async function setup(t: { after(fn: () => Promise<void>): void }, made: GptImageToolResult) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "generate-image-")));
@@ -100,6 +91,13 @@ describe("generate_image", () => {
     });
     assert.equal(body.markdown, `![Turn this icon into a liquid glass style](attachment:${attachmentId})`);
     assert.equal(body.account, "Work Plus");
+  });
+
+  it("a long prompt's caption is cut between characters, never inside one", async (t) => {
+    const s = await setup(t, made);
+    const result = await call(s.api, { prompt: "😀".repeat(200) });
+    const { imageRef } = result.structuredContent as { imageRef: { images: { caption: string }[] } };
+    assert.equal(imageRef.images[0]!.caption, `${"😀".repeat(149)}…`);
   });
 
   it("a reference image in another project needs no approval card, in a workflow's chat too", async (t) => {

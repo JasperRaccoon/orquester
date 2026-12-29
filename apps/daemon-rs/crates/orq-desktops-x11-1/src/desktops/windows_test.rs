@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/desktops/windows.test.ts
 use super::*;
 use crate::desktops::x11::protocol::{longs, opcode, u32_at};
+use crate::desktops::x11::testing::reply_fixture;
 use crate::desktops::x11::xauth::{MIT_MAGIC_COOKIE, XauthEntry, encode_xauth_entry};
 
 /// parseProcStat reads ppid and pgrp after a comm with spaces and parentheses
@@ -122,7 +123,7 @@ impl FakeVm {
             done.ok();
             sequence.set(sequence.get() + 1);
             let Some(stream) = server.borrow().clone() else { return };
-            let answer = if sequence.get() == 0 { Some(setup()) } else { vm.answer(&request, sequence.get() as u16, &atoms) };
+            let answer = if sequence.get() == 0 { Some(setup().into()) } else { vm.answer(&request, sequence.get() as u16, &atoms) };
             let last = dropped && request[0] == opcode::GET_PROPERTY && u32_at(&request, 8) == ACTIVE_WINDOW;
             rt::next_tick(move || {
                 if let Some(answer) = answer {
@@ -137,10 +138,10 @@ impl FakeVm {
         self.streams.borrow_mut().push(duplex.clone());
         duplex
     }
-    fn answer(&self, request: &[u8], sequence: u16, atoms: &Cell<u32>) -> Option<Vec<u8>> {
+    fn answer(&self, request: &[u8], sequence: u16, atoms: &Cell<u32>) -> Option<bytes::Bytes> {
         let property = |r#type: u32, format: u8, value: &[u8]| (vec![r#type, 0, value.len() as u32 * 8 / u32::from(format)], format, value.to_vec());
         let (fields, byte1, mut extra) = match request[0] {
-            opcode::CHANGE_WINDOW_ATTRIBUTES => return None,
+            opcode::CHANGE_WINDOW_ATTRIBUTES | opcode::CREATE_WINDOW | opcode::SEND_EVENT => return None,
             opcode::INTERN_ATOM => (vec![atoms.replace(atoms.get() + 1)], 0, vec![]),
             opcode::GET_GEOMETRY => {
                 if u32_at(request, 4) == WINDOW {
@@ -158,16 +159,13 @@ impl FakeVm {
             _ => (vec![], 0, vec![]),
         };
         extra.resize(extra.len().next_multiple_of(4), 0);
-        let [low, high] = sequence.to_le_bytes();
-        let mut reply = [vec![1, byte1, low, high], longs(&[extra.len() as u32 / 4]), longs(&fields)].concat();
-        reply.resize(32, 0);
-        reply.extend(extra);
-        Some(reply)
+        Some(reply_fixture(sequence, byte1, &longs(&fields), &extra))
     }
 }
-/// One 1024×768 screen, no pixmap formats and no vendor.
+/// Ids from 0x200000, one 1024×768 screen, no pixmap formats and no vendor.
 fn setup() -> Vec<u8> {
     let mut setup = [vec![1, 0, 11, 0, 0, 0, 18, 0], vec![0; 72]].concat();
+    setup[12..20].copy_from_slice(&longs(&[0x200000, 0x1fffff]));
     setup[28] = 1;
     setup[40..44].copy_from_slice(&longs(&[0x1e5]));
     setup
@@ -250,5 +248,22 @@ async fn a_connection_lost_right_after_the_initial_read_is_reopened() {
     assert_eq!(vm.streams.borrow().len(), 3);
     assert!(!vm.streams.borrow()[2].destroyed());
     tracker.action("0x40000a", DesktopWindowAction::Close).await.unwrap();
+    tracker.stop();
+}
+
+/// A caller that stops waiting for the window manager leaves no listener on the connection.
+#[rt::test(paused)]
+async fn a_dropped_wait_for_the_window_manager_leaves_no_listener() {
+    let tracker = remote_tracker(&Rc::default());
+    tracker.start().await.unwrap();
+    let conn = tracker.session.borrow().as_ref().unwrap().conn.clone();
+    let listeners = || (conn.events.event.listener_count(), conn.events.close.listener_count());
+    let before = listeners();
+    // This server never answers the question.
+    let mut waiting = Box::pin(tracker.window_manager());
+    assert!(rt::time::timeout(1_000, &mut waiting).await.is_none());
+    assert_eq!(listeners(), (before.0 + 1, before.1 + 1));
+    drop(waiting);
+    assert_eq!(listeners(), before);
     tracker.stop();
 }

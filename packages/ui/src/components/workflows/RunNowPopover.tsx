@@ -1,5 +1,5 @@
 /**
- * Run now (workflows spec §6.3, §7.2): an optional JSON input — prefilled with
+ * Run now: an optional JSON input — prefilled with
  * the manual trigger's example — checked as JSON before it goes, then the run.
  * An overlap skip is not a failure: it says so and offers "Run anyway".
  *
@@ -13,16 +13,59 @@ import { AlertTriangle, Loader2, Play } from "lucide-react";
 import type { WorkflowInputError } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
+import type { runWorkflowNow } from "../../lib/workflows/store";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { WorkflowSheet } from "./phone/WorkflowSheet";
 import { Popover } from "./ui/Popover";
-import { SmallButton, TextArea } from "./ui/controls";
+import { Callout, SmallButton, TextArea } from "./ui/controls";
 
 export type RunNowResult =
   | { ok: true; runId: string | null; skipped?: "overlap" | "missed"; /** Why, in the daemon's words (a previous run waits on a gate). */ skipDetail?: string }
   /** `inputErrors`: the daemon refused the input against the declared inputs (the typed form shows them beside their fields). */
   | { ok: false; error: string; inputErrors?: WorkflowInputError[] };
+
+/** `runWorkflowNow`'s answer, as the Run now forms take it. */
+export function toRunNowResult(result: Awaited<ReturnType<typeof runWorkflowNow>>): RunNowResult {
+  if (!result.ok) return { ok: false, error: result.error, ...(result.inputErrors ? { inputErrors: result.inputErrors } : {}) };
+  const { runId, skipped, skipDetail } = result.value;
+  const detail = typeof skipDetail === "string" ? skipDetail.trim() : "";
+  return { ok: true, runId, ...(skipped ? { skipped } : {}), ...(detail ? { skipDetail: detail } : {}) };
+}
+
+/** What both Run now forms say of a run: problems that may stop it, and an overlap skip with "Run anyway". */
+export const RunNotices: React.FC<{
+  blockingErrors: number;
+  skipped: { detail?: string } | null;
+  busy: boolean;
+  phone: boolean;
+  onRunAnyway: () => void;
+}> = ({ blockingErrors, skipped, busy, phone, onRunAnyway }) => (
+  <>
+    {blockingErrors > 0 ? (
+      <p className="flex items-start gap-1.5 text-xs text-warn">
+        <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0" />
+        <span className="min-w-0">
+          {blockingErrors === 1 ? "1 problem" : `${blockingErrors} problems`} may stop the run: see the red badges.
+        </span>
+      </p>
+    ) : null}
+    {skipped ? (
+      <div role="status">
+        <Callout
+          tone="warn"
+          action={
+            <SmallButton onClick={onRunAnyway} disabled={busy} className={cn(phone ? "h-10 px-3" : "coarse:h-10")}>
+              Run anyway
+            </SmallButton>
+          }
+        >
+          {skipped.detail ? `This run was skipped: ${skipped.detail}.` : "It is already running, so this run was skipped (overlap: skip)."}
+        </Callout>
+      </div>
+    ) : null}
+  </>
+);
 
 export interface RunNowPopoverProps {
   open: boolean;
@@ -109,24 +152,7 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
           {error}
         </p>
       ) : null}
-      {blockingErrors > 0 ? (
-        <p className="flex items-start gap-1.5 text-xs text-warn">
-          <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0" />
-          <span className="min-w-0">
-            {blockingErrors === 1 ? "1 problem" : `${blockingErrors} problems`} may stop the run: see the red badges.
-          </span>
-        </p>
-      ) : null}
-      {skipped ? (
-        <div role="status" className="rounded-lg bg-warn-soft/25 px-3 py-2.5 text-xs text-neutral-200 [overflow-wrap:anywhere]">
-          {skipped.detail ? `This run was skipped: ${skipped.detail}.` : "It is already running, so this run was skipped (overlap: skip)."}
-          <div className="mt-2">
-            <SmallButton onClick={() => void run(true)} disabled={busy} className={cn(phone ? "h-10 px-3 text-ui" : "coarse:h-10")}>
-              Run anyway
-            </SmallButton>
-          </div>
-        </div>
-      ) : null}
+      <RunNotices blockingErrors={blockingErrors} skipped={skipped} busy={busy} phone={phone} onRunAnyway={() => void run(true)} />
     </>
   );
 

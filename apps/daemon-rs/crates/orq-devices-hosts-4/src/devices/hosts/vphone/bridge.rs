@@ -8,12 +8,12 @@
 //! | `GET /vendor/serve-sim/helper/<id>/stream.avcc` | `WS /v1/host/screen`: one `{codec:"h264", box, fps, bitrate, key}` pull per frame; each answer re-emitted as avcc envelopes (`screen_protocol.rs`) |
 //! | `GET /vendor/serve-sim/helper/<id>/stream.mjpeg` | `screen.screenshot` JPEGs as `multipart/x-mixed-replace` parts |
 //! | `POST /vendor/serve-sim/api/screenshot?device=<id>` | one `screen.screenshot` JPEG (the fleet view's thumbnail, through the daemon or the hub proxy) |
-//! | `WS /vendor/serve-sim/helper/ws?device=<id>` | `WS /v1/events`: `0x83` admitted and `0x82` screen config down; `0x03` touch → `input.touch {phase, x, y, normalized: true}`, `0x04` button → `input.button`, `0x06` key → `input.hid {page: 7, usage, down}`, a text frame `{"type":"text","text"}` → `input.type` |
+//! | `WS /vendor/serve-sim/helper/ws?device=<id>` | `WS /v1/events`: `0x83` admitted and `0x82` screen config down; `0x03` touch → `input.touch {phase, x, y, normalized: true}`, `0x04` button → `input.button`, `0x06` key → `input.hid {page: 7, usage, down}`, a text frame `{"type":"text","text"}` → `input.type` (the screen config's `acceptsText` tells the panel so: a paste is one frame per chunk, not hundreds of keys) |
 //!
 //! Input is sent one request at a time (vphoned runs requests concurrently; touches must stay in order), and queued moves collapse into the
 //! latest. Frames are pulled only while the client keeps up, so a slow viewer never builds a backlog.
 use super::agent_actions::VphoneScreenSize;
-use super::guest_client::{VphoneCallOptions, VphoneGuestClient, VphoneSocketPath};
+use super::guest_client::{VphoneCallOptions, VphoneGuestClient, VphoneSocketPath, record_of};
 use super::screen_protocol::{
     HostScreenCodec, HostScreenRequest, HostScreenStatus, HostScreenToAvcc, MJPEG_BOUNDARY, decode_screen_reply, encode_screen_request, mjpeg_part,
 };
@@ -29,7 +29,7 @@ use rt::url::Url;
 use rt::{Deferred, Error, str16};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
 use ws::{PerMessageDeflate, ReadyState, ServerOptions, WebSocket, WebSocketServer};
 
@@ -51,15 +51,12 @@ pub struct VphoneBridgeDevice {
     pub screen: Option<VphoneScreenSize>,
 }
 
-struct VphoneStreamTuning {
-    /// The box frames are fitted into (no enlarging).
-    box_: [i64; 2],
-    fps: i64,
-    bitrate: i64,
-    /// Least time between two MJPEG screenshots.
-    mjpeg_interval_ms: i64,
-}
-const DEFAULT_STREAM_TUNING: VphoneStreamTuning = VphoneStreamTuning { box_: [1600, 1600], fps: 30, bitrate: 6_000_000, mjpeg_interval_ms: 250 };
+/// The box frames are fitted into (no enlarging).
+const FRAME_BOX: [i64; 2] = [1600, 1600];
+const STREAM_FPS: i64 = 30;
+const STREAM_BITRATE: i64 = 6_000_000;
+/// Least time between two MJPEG screenshots.
+const MJPEG_INTERVAL_MS: i64 = 250;
 
 /// What [`VphoneBridge::new`] takes.
 #[derive(Clone)]
@@ -350,7 +347,7 @@ impl H264Pump {
     }
 
     fn start(&self) {
-        let every = (rt::num::round(1000.0 / DEFAULT_STREAM_TUNING.fps as f64) as i64).max(5);
+        let every = (rt::num::round(1000.0 / STREAM_FPS as f64) as i64).max(5);
         self.guest.on_open(self.listener(move |this| {
             this.timer.replace(Some(set_interval(every, this.listener(Self::pull))));
             this.pull();
@@ -381,9 +378,9 @@ impl H264Pump {
         }
         let key = self.want_key.replace(false);
         self.in_flight.set(self.in_flight.get() + 1);
-        let VphoneStreamTuning { box_, fps, bitrate, .. } = DEFAULT_STREAM_TUNING;
         let id = self.next_id.replace(self.next_id.get() + 1);
-        let _ = self.guest.send(encode_screen_request(&HostScreenRequest { id, codec: HostScreenCodec::H264, box_, fps, bitrate, key }));
+        let request = HostScreenRequest { id, codec: HostScreenCodec::H264, box_: FRAME_BOX, fps: STREAM_FPS, bitrate: STREAM_BITRATE, key };
+        let _ = self.guest.send(encode_screen_request(&request));
     }
 
     fn on_reply(&self, data: &Bytes, binary: bool) {
@@ -497,7 +494,7 @@ impl MjpegPump {
             if failures >= 5 {
                 break;
             }
-            let interval = DEFAULT_STREAM_TUNING.mjpeg_interval_ms * if failures > 0 { 4 } else { 1 };
+            let interval = MJPEG_INTERVAL_MS * if failures > 0 { 4 } else { 1 };
             timeout((interval - (now_ms() - started)).max(0), signal.wait()).await;
         }
         if !self.out.writable_ended() {
@@ -549,6 +546,9 @@ struct InputRelay {
     next_id: Cell<i64>,
     closed: Cell<bool>,
     warned: Cell<bool>,
+    warned_full: Cell<bool>,
+    /// What is pressed on the VM once the queue is sent: `None` the touch, else a key's usage.
+    held: RefCell<HashSet<Option<i64>>>,
 }
 impl InputRelay {
     fn new(device: VphoneBridgeDevice, panel: &WebSocket, logger: Rc<dyn Logger>, bridge: Weak<VphoneBridge>) -> rt::Result<Rc<Self>> {
@@ -566,6 +566,8 @@ impl InputRelay {
             next_id: Cell::new(1),
             closed: Cell::new(false),
             warned: Cell::new(false),
+            warned_full: Cell::new(false),
+            held: RefCell::default(),
         }))
     }
 
@@ -586,7 +588,7 @@ impl InputRelay {
             }
             let screen = this.device.screen.unwrap_or(VphoneScreenSize { width: 402.0, height: 874.0 });
             let _ = this.panel.send(vec![TAG_INPUT_ADMITTED]);
-            let config = json!({ "width": number(screen.width), "height": number(screen.height), "orientation": "portrait" });
+            let config = json!({ "width": number(screen.width), "height": number(screen.height), "orientation": "portrait", "acceptsText": true });
             let _ = this.panel.send(tagged(TAG_SCREEN_CONFIG, &config));
         }));
         let this = self.this.clone();
@@ -648,14 +650,31 @@ impl InputRelay {
         let move_ = method == "input.touch" && params.get("phase").and_then(Value::as_str) == Some("move");
         {
             let mut queue = self.queue.borrow_mut();
-            let full = queue.len() >= MAX_INPUT_QUEUE;
+            let room = queue.len() < MAX_INPUT_QUEUE;
             match queue.back_mut() {
                 Some(last) if move_ && last.move_ => last.params = params,
-                _ if !full => queue.push_back(GuestInput { method, params, move_ }),
+                _ if self.admits(&params, room) => queue.push_back(GuestInput { method, params, move_ }),
                 _ => {}
             }
         }
         self.drain();
+    }
+
+    /// Whether the queue takes this input. A full one takes only the release of what is held, so nothing stays pressed on the VM.
+    fn admits(&self, params: &Map<String, Value>, room: bool) -> bool {
+        let name = params.get("usage").and_then(Value::as_i64);
+        let is = |down: bool, phase: &str| params.get("down") == Some(&Value::Bool(down)) || params.get("phase").and_then(Value::as_str) == Some(phase);
+        if is(false, "up") && self.held.borrow_mut().remove(&name) {
+            return true;
+        }
+        if room {
+            if is(true, "down") {
+                self.held.borrow_mut().insert(name);
+            }
+        } else if !self.warned_full.replace(true) {
+            self.logger.warn("[devices] vphone input dropped: the research iPhone is not keeping up");
+        }
+        room
     }
 
     fn drain(&self) {
@@ -752,14 +771,6 @@ fn unit(value: Option<&Value>) -> Option<Value> {
 
 fn tagged(tag: u8, payload: &Value) -> Vec<u8> {
     [&[tag][..], rt::json::stringify(payload).as_bytes()].concat()
-}
-
-/// The JSON object `bytes` are; `None` for anything else.
-fn record_of(bytes: &[u8]) -> Option<Map<String, Value>> {
-    match rt::json::parse_bytes(bytes) {
-        Ok(Value::Object(record)) => Some(record),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

@@ -1,26 +1,17 @@
 //! Port of apps/daemon/src/mcp/tools/desktop-preview.ts
 //!
-//! The approval card of `control_desktop` (unified MCP design 2026-10-15 §7.1: "desktop open/launch: command, cwd, env keys"; values
-//! too, per final review F2). Pure: built from the frozen arguments and the desktop as `/api/desktops` lists it. Every env value is
-//! shown in full beside its key (the agent wrote them, so masking would hide nothing from it and everything from the user), and a key
-//! that changes which code runs (loader paths, the search path, runtime preloads, shell startup files, git's ssh/exec hooks) is named
-//! in a warning, because it can make the command run something else.
-use super::{caution, code, fields, row, text, untitled_fields};
+//! The approval card of `control_desktop`. Pure: built from the frozen arguments and the desktop as `/api/desktops` lists it. Env values
+//! are shown in full: the agent wrote them, so masking would only hide them from the user. Keys that change which code runs
+//! ([`LOADER_KEYS`]) get a warning.
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{ApprovalPreviewSection, DesktopAppSummary, DesktopSize, DesktopSummary, DesktopWindow};
+use orq_api_5::api_pkg::{ApprovalPreviewSection, DesktopAppSummary, DesktopSize, DesktopWindow, agent_adapter_label};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, fields, row, text, untitled_fields};
 use orq_mcp_catalog_1::mcp::catalog::contract::ApprovalPreview;
 use rt::str16;
 
 /// The agent's display name for card titles ("An agent" for external callers, who never see a card).
 pub fn agent_label(agent_id: Option<&str>) -> String {
-    match agent_id {
-        None | Some("") => "An agent".into(),
-        Some("claude") => "Claude".into(),
-        Some("codex") => "Codex".into(),
-        Some("grok") => "Grok".into(),
-        Some("opencode") => "OpenCode".into(),
-        Some(other) => other.into(),
-    }
+    agent_id.filter(|id| !id.is_empty()).map_or("An agent", agent_adapter_label).to_owned()
 }
 
 /// Environment keys that change which code runs: dynamic-loader paths and preloads, the search path, language runtime preloads and
@@ -68,19 +59,13 @@ rt::string_enum! {
     }
 }
 
-/// [`DesktopPreviewInput::desktop`]: what the card reads of a [`DesktopSummary`].
+/// [`DesktopPreviewInput::desktop`]: what the card reads of a `DesktopSummary`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DesktopPreviewTarget {
     pub id: String,
     pub title: String,
     pub apps: Vec<DesktopAppSummary>,
     pub windows: Vec<DesktopWindow>,
-}
-
-impl From<&DesktopSummary> for DesktopPreviewTarget {
-    fn from(desktop: &DesktopSummary) -> Self {
-        Self { id: desktop.id.clone(), title: desktop.title.clone(), apps: desktop.apps.clone(), windows: desktop.windows.clone() }
-    }
 }
 
 /// One `control_desktop` call, as [`desktop_preview`] reads it.

@@ -95,8 +95,7 @@ pub fn box_git_route(connection: &Rc<dyn BoxConnection>) -> GitExecRoute {
             Box::pin(async move {
                 let mut env = IndexMap::from_iter([("HOME".to_owned(), connection.sys().home.clone())]);
                 env.extend(options.env);
-                let options =
-                    BoxRunOptions { cwd: Some(options.cwd), env: Some(env), max_buffer: Some(options.max_buffer), timeout: options.timeout, ..Default::default() };
+                let options = BoxRunOptions { cwd: Some(options.cwd), env: Some(env), max_buffer: Some(options.max_buffer), timeout: options.timeout };
                 run_in_box(&*connection, &file, &args, options).await
             })
         }),

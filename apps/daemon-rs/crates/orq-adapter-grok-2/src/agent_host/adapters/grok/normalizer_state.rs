@@ -47,9 +47,9 @@ pub struct GrokNormalizerDeps {
     /// which every launch builds afresh, so their launch ids carry it: a loop a later launch reports again (a CLI restoring it on
     /// `session/load`) opens a run the roster reopens its row for, never a late delivery of the run a deploy ended (`loops.rs`).
     pub launch_nonce: String,
-    /// The goal the thread shows (`StartSessionInput.knownGoal`, goals §5.3), so a goal row goes out only for a real change (§6).
+    /// The goal the thread shows (`StartSessionInput.knownGoal`), so a goal row goes out only for a real change.
     pub known_goal: Option<AgentGoal>,
-    /// The clock the goal `progress` throttle reads (goals §6). Default: `Date.now`.
+    /// The clock the goal `progress` throttle reads. Default: `Date.now`.
     pub now: Option<Rc<dyn Fn() -> i64>>,
     /// Frames this adapter drops on purpose say why here, never in a warning.
     pub debug: Option<Rc<dyn Fn(&str, Option<&Value>)>>,
@@ -68,7 +68,7 @@ pub struct ProposedPlan {
 pub struct GrokNormalizerState {
     pub deps: GrokNormalizerDeps,
 
-    /// Assistant-message segmentation state (§4.5).
+    /// Assistant-message segmentation state.
     pub runtime_id: String,
     pub next_segment_index: Cell<i64>,
     pub active_assistant_item_id: RefCell<Option<String>>,

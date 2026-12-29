@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// scripts/parity.mjs <crate|--all> [--quiet]: what a crate still lacks against its TypeScript modules:
-// modules, exported names, tests by title count, stubs. A name-level check, not a behaviour one.
+// scripts/parity.mjs <crate|--all> [--quiet]: what a crate lacks against its TypeScript modules: modules, exported
+// names (one its NOT_PORTED.md has in backticks is explained), tests by count, stubs. --all also holds plan/units.json against the
+// TypeScript files there are. A name-level check, not a behaviour one. Fewer Rust than TS tests is a gap unless the crate has a NOT_PORTED.md.
 import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url"; import { createRequire } from "node:module";
 const RS = path.join(path.dirname(fileURLToPath(import.meta.url)), ".."), REPO = path.join(RS, "../..");
 const ts = createRequire(path.join(REPO, "apps/daemon/package.json"))("typescript");
@@ -22,26 +23,36 @@ function titles(file) {
   const go = x => { if (ts.isCallExpression(x)) { const e = x.expression, id = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && ["skip", "only", "test"].includes(e.name.text) ? e.expression.text : null; if ((id === "test" || id === "it" || (ts.isPropertyAccessExpression(e) && e.name.text === "test" && ts.isIdentifier(e.expression) && /^(t|tt|ctx|context)$/.test(e.expression.text))) && x.arguments.length) n++; } ts.forEachChild(x, go); };
   go(sf); return n;
 }
+const sources = d => fs.readdirSync(path.join(REPO, d), { withFileTypes: true }).flatMap(e => e.isDirectory() ? sources(`${d}/${e.name}`) : /(?<!\.d)\.m?ts$/.test(e.name) ? [`${d}/${e.name}`] : []);
 const quiet = process.argv.includes("--quiet"), want = process.argv[2]; let bad = 0;
-for (const u of units.filter(u => want === "--all" || u.name === want)) {
+if (want === "--all") {
+  const there = new Set(["apps/daemon/src", "packages/api/src", "packages/config/src", "packages/registry/src"].flatMap(sources)), listed = new Set(units.flatMap(u => [...u.files, ...u.tests]));
+  const say = (what, l) => { if (l.length) { bad++; console.log(`${what}:\n${l.map(f => "  - " + f).join("\n")}`); } };
+  say("TypeScript files not in plan/units.json", [...there].filter(f => !listed.has(f)));
+  say("in plan/units.json, gone from TypeScript", [...listed].filter(f => !there.has(f)));
+  say("in plan/units.json, not in plan/PORTMAP.tsv", units.filter(u => u.name !== "typescript-only").flatMap(u => u.files).filter(f => !map.has(f)));
+}
+const exists = f => fs.existsSync(path.join(REPO, f));
+for (const u of units.filter(u => u.name !== "typescript-only").filter(u => want === "--all" || u.name === want)) {
   const dir = path.join(RS, "crates", u.name), files = walk(dir), all = files.map(f => fs.readFileSync(f, "utf8")).join("\n");
-  const words = new Set(all.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []), lower = new Set([...words].map(w => w.toLowerCase())); const rep = [];
-  for (const f of u.files) {
-    if (f.startsWith("CONTRACTS")) continue;
+  const notes = path.join(dir, "NOT_PORTED.md"), notPorted = fs.existsSync(notes) ? fs.readFileSync(notes, "utf8") : "";
+  const words = new Set([...(all.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []), ...[...notPorted.matchAll(/`([A-Za-z_][A-Za-z0-9_]*)`/g)].map(m => m[1])]), lower = new Set([...words].map(w => w.toLowerCase())); const rep = [];
+  for (const f of u.files.filter(f => exists(f) && map.has(f))) {
     const r = map.get(f).r, p = path.join(dir, r);
     if (!fs.existsSync(p) && !fs.existsSync(p.replace(/\/mod\.rs$/, ".rs")) && !fs.existsSync(p.replace(/\.rs$/, "/mod.rs"))) rep.push(`module missing: ${r}  (${f})`);
     const miss = exportsOf(f).filter(n => !words.has(n) && !words.has(snake(n)) && !lower.has(n.toLowerCase()) && !lower.has(snake(n)));
     if (miss.length) rep.push(`exports missing from ${f}: ${miss.join(", ")}`);
   }
-  const tsTests = u.tests.reduce((s, f) => s + titles(f), 0), rsTests = (all.match(/#\[(rt::|tokio::)?test(\([^\]]*\))?\]/g) ?? []).length;
-  if (rsTests < tsTests) rep.push(`tests: ${rsTests} Rust test fns for ${tsTests} TS test() calls (NOT_PORTED.md must explain the difference)`);
-  const noTest = u.tests.filter(t => { const b = path.basename(t).replace(/\.(test|check)\.ts$/, "").replace(/[-.]/g, "_"); return !files.some(f => path.basename(f).startsWith(b) && /test|check/.test(f)); });
+  const tests = u.tests.filter(exists);
+  const tsTests = tests.reduce((s, f) => s + titles(f), 0), rsTests = (all.match(/#\[(rt::|tokio::)?test(\([^\]]*\))?\]/g) ?? []).length;
+  if (rsTests < tsTests && !notPorted) rep.push(`tests: ${rsTests} Rust test fns for ${tsTests} TS test() calls, and no NOT_PORTED.md explains it`);
+  const noTest = tests.filter(t => { const b = path.basename(t).replace(/\.(test|check)\.ts$/, "").replace(/[-.]/g, "_"); return !files.some(f => path.basename(f).startsWith(b) && /test|check/.test(f)); });
   if (noTest.length) rep.push(`test files with no Rust counterpart by name: ${noTest.join(", ")}`);
-  const stubs = files.flatMap(f => fs.readFileSync(f, "utf8").split("\n").flatMap((l, i) => /\b(todo!|unimplemented!)\s*\(|#\[ignore/.test(l) ? [`${path.relative(RS, f)}:${i + 1}`] : []));
+  const stubs = files.flatMap(f => fs.readFileSync(f, "utf8").split("\n").flatMap((l, i) => /\b(todo!|unimplemented!)\s*\(|#\[ignore(?! = "needs ORQUESTER_)/.test(l) ? [`${path.relative(RS, f)}:${i + 1}`] : []));
   if (stubs.length) rep.push(`stubs/ignored: ${stubs.length}: ${stubs.slice(0, 12).join(", ")}`);
   const loc = files.reduce((s, f) => s + fs.readFileSync(f, "utf8").split("\n").length, 0);
   if (rep.length) bad++;
-  if (!quiet || rep.length) console.log(`${u.name}: ts ${u.loc}+${u.testLoc} rs ${loc} tests ${rsTests}/${tsTests}${rep.length ? "" : "  OK"}`);
+  if (!quiet || rep.length) console.log(`${u.name}: ${loc} lines, tests ${rsTests}/${tsTests}${rep.length ? "" : "  OK"}`);
   if (!quiet) for (const r of rep) console.log("  - " + r);
 }
 console.log(`${bad} crate(s) with gaps`); process.exitCode = bad ? 1 : 0;

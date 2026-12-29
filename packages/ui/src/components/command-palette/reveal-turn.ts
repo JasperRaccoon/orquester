@@ -2,7 +2,7 @@ import { releaseThreadStore, retainThreadStore } from "../../lib/agent-chat/stor
 import type { AgentChatTransport } from "../../lib/agent-chat/transport";
 
 /**
- * Reveal a search hit's turn in its thread (design 2026-09-23 "Client").
+ * Reveal a search hit's turn in its thread.
  *
  * The palette has just activated the tab, whose view may not have mounted
  * yet, so it takes a reference on the thread's registry slice — the very one

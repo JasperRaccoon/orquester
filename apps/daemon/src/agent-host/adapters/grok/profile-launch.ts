@@ -1,5 +1,5 @@
 /**
- * Grok adapter — what a profile thread launches with (Agent Profiles spec §6.0, §6.3).
+ * Grok adapter — what a profile thread launches with.
  *
  * A Grok profile chat runs with `GROK_HOME` = its prepared (version) directory and
  * `GROK_AUTH_PATH` = the account's `auth.json`; both arrive in the launch env from the daemon's
@@ -25,7 +25,7 @@
  *   plugin and the generated hooks plugin) and the env the child must carry (`GROK_HOME` = the
  *   home, `GROK_PROFILE_ENV`).
  *
- * SHARED HOME, NOT PER-THREAD (spec §10 left it to the builder). Every chat of a profile version
+ * SHARED HOME, NOT PER-THREAD (left it to the builder). Every chat of a profile version
  * uses the one home; the rendered `config.toml` does not depend on the thread, the project or the
  * account (inspect runs with cwd = the home), so concurrent spawns write the same content, and a
  * render taken after a Global change is right for a chat already running too. Renders in this
@@ -36,12 +36,12 @@
  * Static imports only (AGENTS.md: no dynamic `import()` under `agent-host`).
  */
 
-import { randomUUID } from "node:crypto";
-import { chmod, open, readFile, rename, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { parse as parseToml } from "@decimalturn/toml-patch";
+import { asRecord } from "@orquester/config/json";
 
 import {
   GROK_AUTH_PATH_ENV,
@@ -51,8 +51,11 @@ import {
   renderGrokProfileConfigToml,
   type GrokPluginNamesResult
 } from "../../../agent-isolation/grok.ts";
+import { KeyedQueue } from "../../../keyed-queue.ts";
+import { isInside } from "../../../path-probes.ts";
 import type { GrokPreparedSection } from "../../../session-profiles/manifest/grok.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
+import { replaceFile } from "../../store/files.ts";
 import { ProfileLaunchError, loadProfileManifest } from "../profile-manifest.ts";
 
 type Doc = Record<string, unknown>;
@@ -99,7 +102,7 @@ export async function prepareGrokProfileSpawn(input: GrokProfileSpawnInput): Pro
       "This chat's Agent Profile could not be loaded, so the agent was not started: the Grok sign-in cannot live in the profile's home."
     );
   }
-  await renderSerialized(home, () => renderConfig(home, section, input));
+  await renders.run(home, () => renderConfig(home, section, input));
   return {
     env: { ...GROK_PROFILE_ENV, GROK_HOME: home },
     agentArgs: [
@@ -121,27 +124,8 @@ export function withAgentOptions(args: readonly string[], agentArgs: readonly st
   return [...args.slice(0, at + 1), ...agentArgs, ...args.slice(at + 1)];
 }
 
-function isInside(dir: string, path: string): boolean {
-  const rel = relative(dir, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
 /** One render at a time per home in this host; a failed render does not block the next. */
-const renders = new Map<string, Promise<void>>();
-
-async function renderSerialized(home: string, work: () => Promise<void>): Promise<void> {
-  const previous = renders.get(home) ?? Promise.resolve();
-  const next = previous.then(work, work);
-  const settled = next.then(
-    () => undefined,
-    () => undefined
-  );
-  renders.set(home, settled);
-  void settled.then(() => {
-    if (renders.get(home) === settled) renders.delete(home);
-  });
-  await next;
-}
+const renders = new KeyedQueue();
 
 async function renderConfig(home: string, section: GrokPreparedSection, input: GrokProfileSpawnInput): Promise<void> {
   const fail = (reason: string, cause?: unknown): never => {
@@ -154,8 +138,7 @@ async function renderConfig(home: string, section: GrokPreparedSection, input: G
   }
   let base: Doc = {};
   try {
-    const parsed: unknown = parseToml(await readFile(join(home, section.configBase), "utf8"));
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) base = parsed as Doc;
+    base = asRecord(parseToml(await readFile(join(home, section.configBase), "utf8"))) ?? {};
   } catch (error) {
     fail("its prepared Grok config could not be read.", error);
   }
@@ -182,23 +165,13 @@ async function renderConfig(home: string, section: GrokPreparedSection, input: G
 
   const text = renderGrokProfileConfigToml({
     carriedOver,
-    mcpServers: typeof mcpServers === "object" && mcpServers !== null && !Array.isArray(mcpServers) ? (mcpServers as Record<string, Doc>) : {},
+    mcpServers: (asRecord(mcpServers) ?? {}) as Record<string, Doc>,
     skillsIgnore,
     pluginsDisabled
   });
-  const target = join(home, "config.toml");
-  const temp = join(home, `.config.toml.${randomUUID()}.tmp`);
   try {
-    const handle = await open(temp, "wx", 0o600);
-    try {
-      await handle.writeFile(text);
-    } finally {
-      await handle.close();
-    }
-    await chmod(temp, 0o600);
-    await rename(temp, target);
+    await replaceFile(join(home, "config.toml"), text);
   } catch (error) {
-    await rm(temp, { force: true }).catch(() => undefined);
     fail("its Grok config could not be written.", error);
   }
 }

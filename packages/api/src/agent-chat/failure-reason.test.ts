@@ -2,36 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { failureReasonOfActivity, overloadOfActivity } from "./failure-reason.ts";
-import type { ThreadActivityItem } from "./thread.ts";
-
-let ids = 0;
-function activity(
-  activityKind: string,
-  payload: unknown,
-  extra: Partial<ThreadActivityItem> = {}
-): ThreadActivityItem {
-  ids += 1;
-  return {
-    kind: "activity",
-    id: `a${ids}`,
-    tone: activityKind === "runtime.error" ? "error" : "info",
-    activityKind,
-    summary: activityKind === "runtime.error" ? "Runtime error" : "summary",
-    payload,
-    turnId: "turn-1",
-    createdAt: `2026-09-28T10:00:${String(ids % 60).padStart(2, "0")}.000Z`,
-    updatedAt: `2026-09-28T10:00:${String(ids % 60).padStart(2, "0")}.000Z`,
-    ...extra
-  };
-}
+import { activity } from "./test-helpers.ts";
 
 test("the structured reason and reset are read off the payload", () => {
-  const row = activity("runtime.error", {
-    message: "Rate limit",
-    class: "provider_error",
-    reason: "usage_limit",
-    resetsAt: "2026-09-28T22:40:00Z"
-  });
+  const row = activity(
+    "runtime.error",
+    { message: "Rate limit", class: "provider_error", reason: "usage_limit", resetsAt: "2026-09-28T22:40:00Z" },
+    { tone: "error" }
+  );
   assert.deepEqual(failureReasonOfActivity(row), {
     reason: "usage_limit",
     resetsAt: "2026-09-28T22:40:00.000Z",

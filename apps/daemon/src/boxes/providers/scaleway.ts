@@ -41,17 +41,17 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { ProviderHttpError, providerRequest } from "./http.ts";
+import { isoTime } from "./gpu-common.ts";
+import { abortableDelay, ProviderHttpError, isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { eurToUsd, roundUsd, SCALEWAY_BLOCK_EUR_PER_GB_HOUR, SCALEWAY_IPV4_EUR_PER_HOUR } from "./price-tables.ts";
 import {
-  abortableDelay,
   assertKind,
   baseSizeId,
   BOX_TAG_KEY,
+  boxTags,
+  boxIdFromTags,
   isGpuKind,
   isManagedName,
-  isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   ProviderInputError,
@@ -232,19 +232,15 @@ async function availability(credentials: ProviderCredentials, zone: string, opti
   return levels;
 }
 
-async function listServers(
-  credentials: ProviderCredentials,
-  zone: string,
-  query: string,
-  options: ProviderCallOptions
-): Promise<ScalewayServer[]> {
-  const servers: ScalewayServer[] = [];
-  await forEachPage(credentials, zoneUrl(zone, `/servers?${query}`), options, (data) => {
-    const page = (data as { servers?: ScalewayServer[] }).servers ?? [];
-    servers.push(...page);
+/** Every page's `data[key] ?? []`. */
+async function listPages<T>(credentials: ProviderCredentials, url: string, key: string, options: ProviderCallOptions): Promise<T[]> {
+  const all: T[] = [];
+  await forEachPage(credentials, url, options, (data) => {
+    const page = (data as Record<string, T[] | undefined>)[key] ?? [];
+    all.push(...page);
     return page.length;
   });
-  return servers;
+  return all;
 }
 
 /** Server types a kind may use: GPU types only for linux-gpu, never the `-WIN` licence types. */
@@ -305,12 +301,6 @@ function blockVolumeIds(server: ScalewayServer): string[] {
     .map((volume) => volume.id);
 }
 
-function boxIdFromTags(tags: string[]): string | null {
-  const prefix = `${BOX_TAG_KEY}=`;
-  const tag = tags.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
-}
-
 function refVolumeIds(ref: ProviderInstanceRef): string[] {
   return Array.isArray(ref.volumeIds) ? ref.volumeIds.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
 }
@@ -326,14 +316,8 @@ async function resolveImage(
   image: string,
   options: ProviderCallOptions
 ): Promise<string> {
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(image)) return image;
   const query = `image_label=${encodeURIComponent(image)}&zone=${encodeURIComponent(zone)}&type=instance_sbs`;
-  const candidates: MarketplaceLocalImage[] = [];
-  await forEachPage(credentials, `${API}/marketplace/v2/local-images?${query}`, options, (data) => {
-    const page = (data as { local_images?: MarketplaceLocalImage[] }).local_images ?? [];
-    candidates.push(...page);
-    return page.length;
-  });
+  const candidates = await listPages<MarketplaceLocalImage>(credentials, `${API}/marketplace/v2/local-images?${query}`, "local_images", options);
   const match = candidates.find((entry) => entry.compatible_commercial_types.includes(commercialType));
   if (!match) throw new ProviderInputError(PROVIDER, `image ${image} is not available for ${commercialType} in ${zone}`);
   return match.id;
@@ -374,13 +358,9 @@ async function remainingVolumes(credentials: ProviderCredentials, zone: string, 
 
 /** Tagged volumes in a zone that no server holds: leftovers of a destroy cut off before its volume went. */
 async function looseVolumes(credentials: ProviderCredentials, zone: string, options: ProviderCallOptions): Promise<ScalewayBlockVolume[]> {
-  const volumes: ScalewayBlockVolume[] = [];
   const query = `project_id=${encodeURIComponent(projectId(credentials))}&tags=${encodeURIComponent(BOX_TAG_KEY)}`;
-  await forEachPage(credentials, `${API}/block/v1/zones/${encodeURIComponent(zone)}/volumes?${query}`, options, (data) => {
-    const page = (data as { volumes?: ScalewayBlockVolume[] }).volumes ?? [];
-    volumes.push(...page);
-    return page.length;
-  });
+  const url = `${API}/block/v1/zones/${encodeURIComponent(zone)}/volumes?${query}`;
+  const volumes = await listPages<ScalewayBlockVolume>(credentials, url, "volumes", options);
   return volumes.filter(
     (volume) =>
       (volume.tags ?? []).includes(BOX_TAG_KEY) &&
@@ -401,16 +381,7 @@ async function deleteBlockVolume(
 ): Promise<void> {
   for (;;) {
     try {
-      await providerRequest(
-        PROVIDER,
-        {
-          method: "DELETE",
-          url: blockVolumeUrl(zone, volumeId),
-          headers: headers(credentials),
-          okStatuses: [404]
-        },
-        options
-      );
+      await providerDelete(PROVIDER, blockVolumeUrl(zone, volumeId), headers(credentials), options);
       return;
     } catch (error) {
       // A volume still `in_use` (the detach trails the server's deletion) is refused; wait for it.
@@ -466,16 +437,7 @@ async function destroyServer(
         continue;
       }
       if (server.state === "stopped") {
-        await providerRequest(
-          PROVIDER,
-          {
-            method: "DELETE",
-            url: zoneUrl(zone, `/servers/${encodeURIComponent(serverId)}`),
-            headers: headers(credentials),
-            okStatuses: [404]
-          },
-          options
-        );
+        await providerDelete(PROVIDER, zoneUrl(zone, `/servers/${encodeURIComponent(serverId)}`), headers(credentials), options);
         requested = true;
         continue;
       }
@@ -538,15 +500,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
           return { zone: zone.id, types, levels };
         })
       ),
-      (async () => {
-        const all: MarketplaceImage[] = [];
-        await forEachPage(credentials, `${API}/marketplace/v2/images?arch=x86_64`, options, (data) => {
-          const page = (data as { images?: MarketplaceImage[] }).images ?? [];
-          all.push(...page);
-          return page.length;
-        });
-        return all;
-      })()
+      listPages<MarketplaceImage>(credentials, `${API}/marketplace/v2/images?arch=x86_64`, "images", options)
     ]);
 
     // Per type: the price in each zone that stocks it, and one representative definition.
@@ -610,7 +564,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
         return null;
       });
     const imageId = await resolveImage(credentials, zone, commercialType, label, options);
-    const tags = [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}=${value}`)];
+    const tags = boxTags(request.tags);
 
     const { data } = await providerRequest<{ server: ScalewayServer }>(
       PROVIDER,
@@ -725,7 +679,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
     const perZone = await Promise.all(
       ZONES.map(async (zone) => ({
         zone: zone.id,
-        servers: await listServers(credentials, zone.id, query, options),
+        servers: await listPages<ScalewayServer>(credentials, zoneUrl(zone.id, `/servers?${query}`), "servers", options),
         volumes: await looseVolumes(credentials, zone.id, options)
       }))
     );
@@ -736,7 +690,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
         ref: { serverId: server.id, zone: server.zone, volumeIds: blockVolumeIds(server) },
         name: server.name,
         boxId: managedBoxId(boxIdFromTags(server.tags), server.name),
-        createdAt: isoOrNull(server.creation_date),
+        createdAt: isoTime(server.creation_date),
         state: mapState(server.state)
       }));
     const held = new Set(servers.flatMap((server) => refVolumeIds(server.ref)));
@@ -747,7 +701,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
           ref: { zone: volume.zone ?? entry.zone, volumeIds: [volume.id] },
           name: volume.name,
           boxId: managedBoxId(boxIdFromTags(volume.tags ?? []), volume.name),
-          createdAt: isoOrNull(volume.created_at),
+          createdAt: isoTime(volume.created_at),
           // Billing with no server: a live record holding it is destroyed, an orphan swept.
           state: "error" as const
         }))

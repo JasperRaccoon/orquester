@@ -1,6 +1,6 @@
 /**
- * Agent host — thread lineage's fork, the parts that need no runtime (spec
- * 2026-10-14 §6): which turns a fork keeps, the transcript a provider without
+ * Agent host — thread lineage's fork, the parts that need no runtime:
+ * which turns a fork keeps, the transcript a provider without
  * a native fork is handed, and where that transcript waits for the child's
  * first message.
  *
@@ -22,11 +22,14 @@ import {
   handoffBlocks,
   handoffMessagesOf,
   handoffSummaryOf,
+  lostTurnsText,
   renderHandoffTranscript,
   selectHandoffMessages,
   SETTLED_TURN_STATES,
   startedTurns,
   type ForkHandoffSummary,
+  type HandoffMessage,
+  type HandoffSelection,
   type StartedTurn,
   type ThreadForkPoint,
   type ThreadForkTarget,
@@ -35,6 +38,9 @@ import {
   type Turn
 } from "@orquester/api/agent-chat";
 import { parseForkHandoff, type ForkHandoffRecord } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
+
+import { headOfText } from "../ingestion/text-boundary.ts";
 
 /** A fork the host refuses; the message is the user's. */
 export class ForkRefusal extends Error {
@@ -156,16 +162,44 @@ const FORK_TRANSCRIPT_MESSAGE_MAX_CHARS = 8_000;
 // The delimiters and their escaping are shared with the continuation's budgeted transcript
 // (`@orquester/api` `handoff.ts`), so {@link stripForkHandoff} strips either kind of handoff.
 
-const isHighSurrogate = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
 const isLowSurrogate = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff;
 
 /** `text` within `max` characters: its head and tail around a marker, never half a surrogate pair. */
 function clipForkMessage(text: string, max: number): string {
   if (text.length <= max) return text;
   const half = Math.floor((max - 40) / 2);
-  const head = isHighSurrogate(text.charCodeAt(half - 1)) ? half - 1 : half;
+  const head = headOfText(text, half);
   const tail = isLowSurrogate(text.charCodeAt(text.length - half)) ? text.length - half + 1 : text.length - half;
-  return `${text.slice(0, head)}\n[… ${tail - head} characters omitted …]\n${text.slice(tail)}`;
+  return `${head}\n[… ${tail - head.length} characters omitted …]\n${text.slice(tail)}`;
+}
+
+/**
+ * {@link selectHandoffMessages} over the messages still held of the `retained` turns, naming the
+ * turns the fold's window lost words of (retention evicted them): said, never passed off as the
+ * whole story. A turn that never had words (a goal's continuation, a background wake-up) lost
+ * nothing. The oldest messages go first, so what is left of them never starts with the original
+ * request.
+ */
+function selectHeldMessages(
+  input: { items: readonly ThreadItem[]; retained: readonly StartedTurn[]; budgetBytes?: number },
+  messages: readonly HandoffMessage[]
+): HandoffSelection {
+  const held = new Set(input.items.map((item) => item.id));
+  const turnsWithText = new Set(messages.map((message) => message.turn));
+  const lost: number[] = [];
+  input.retained.forEach((turn, index) => {
+    const promptLost = turn.userMessageId !== undefined && !held.has(turn.userMessageId);
+    const replyLost = turn.assistantMessageId !== null && !turnsWithText.has(index + 1);
+    if (promptLost || replyLost) lost.push(index + 1);
+  });
+  const selection = selectHandoffMessages(messages, input.budgetBytes);
+  if (lost.length === 0) return selection;
+  return {
+    ...selection,
+    firstRequest: false,
+    lostTurns: lost.length,
+    lastOmittedTurn: selection.lastOmittedTurn ?? lost.at(-1)!
+  };
 }
 
 /**
@@ -190,25 +224,15 @@ export function buildForkTranscript(input: {
     text: clipForkMessage(message.text, FORK_TRANSCRIPT_MESSAGE_MAX_CHARS)
   }));
   if (messages.length === 0) return null;
-  // Kept exchanges the fold's window no longer holds a word of (retention
-  // evicted them): said, never passed off as the whole story. Only a turn that
-  // had words to lose counts — a prompt or a recorded reply; a turn the
-  // provider started itself with neither (a goal's continuation, a background
-  // wake-up) lost nothing.
-  const turnsWithText = new Set(messages.map((message) => message.turn));
-  const lostTurns = input.retained.filter(
-    (turn, index) =>
-      !turnsWithText.has(index + 1) && (turn.userMessageId !== undefined || turn.assistantMessageId !== null)
-  ).length;
-  const selection = selectHandoffMessages(messages, input.budgetBytes ?? FORK_TRANSCRIPT_MAX_BYTES);
+  const selection = selectHeldMessages({ ...input, budgetBytes: input.budgetBytes ?? FORK_TRANSCRIPT_MAX_BYTES }, messages);
   const { omitted } = selection;
   const cut = selection.messages.filter((message) => message.cutBytes !== undefined).length;
   const title = escapeHandoffTags(input.parentTitle.replace(/\s+/g, " ").trim()) || "the original conversation";
   const preamble =
     `This conversation is a fork of "${title}". The user branched it off at the point below, so ` +
     "treat the transcript as what was said before their next message and continue from there." +
-    (lostTurns > 0
-      ? ` ${lostTurns} earlier exchange${lostTurns === 1 ? " is" : "s are"} no longer available and ${lostTurns === 1 ? "is" : "are"} missing from it.`
+    (selection.lostTurns !== undefined
+      ? ` ${lostTurnsText(selection.lostTurns)}, so the start of the conversation is missing from it.`
       : "") +
     (omitted > 0
       ? ` ${omitted} message${omitted === 1 ? " was" : "s were"} left out for length${selection.firstRequest ? " (the original request and the newest ones are kept)" : ""}, marked where ${omitted === 1 ? "it was" : "they were"}.`
@@ -243,7 +267,7 @@ export function buildContinuationTranscript(input: {
 }): { transcript: string; summary: ForkHandoffSummary } | null {
   const messages = handoffMessagesOf(input.items, input.retained);
   if (messages.length === 0) return null;
-  const selection = selectHandoffMessages(messages, input.budgetBytes);
+  const selection = selectHeldMessages(input, messages);
   return {
     transcript: renderHandoffTranscript({
       selection,
@@ -263,9 +287,9 @@ const CONTINUATION_GIT_STATUS_MAX_CHARS = 64 * 1024;
  * `gitStatus` kept only as a string, capped); anything else — absent included — is none.
  */
 export function parseForkContinuation(raw: unknown): { gitStatus?: string } | undefined {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const gitStatus = (raw as Record<string, unknown>).gitStatus;
-  return typeof gitStatus === "string" ? { gitStatus: gitStatus.slice(0, CONTINUATION_GIT_STATUS_MAX_CHARS) } : {};
+  if (!isRecord(raw)) return undefined;
+  const gitStatus = raw.gitStatus;
+  return typeof gitStatus === "string" ? { gitStatus: headOfText(gitStatus, CONTINUATION_GIT_STATUS_MAX_CHARS) } : {};
 }
 
 /** The continuation row's second line: what was carried over, and when the new agent reads it. */
@@ -278,6 +302,13 @@ export function continuationDetail(
   if (strategy !== "transcript" || handoff === undefined) {
     return `The conversation before this point could not be carried over: its messages are no longer held here, so ${targetLabel} starts fresh.`;
   }
+  const detail = carriedDetail(handoff, targetLabel);
+  return handoff.lostTurns === undefined
+    ? detail
+    : `${detail} ${lostTurnsText(handoff.lostTurns)}, so the start of the conversation is missing from it.`;
+}
+
+function carriedDetail(handoff: ForkHandoffSummary, targetLabel: string): string {
   const size = formatHandoffBytes(handoff.bytes);
   const when = `handed to ${targetLabel} with your first message`;
   if (handoff.carried === 0) {
@@ -285,6 +316,9 @@ export function continuationDetail(
   }
   const cut = handoff.clipped ? ", the longest cut in the middle to fit" : "";
   if (handoff.carried >= handoff.total) {
+    if (handoff.lostTurns !== undefined) {
+      return `Every message still held here (${handoff.total}, ${size})${cut === "" ? "" : `${cut},`} is ${when}; the full text stays readable in the original chat.`;
+    }
     return handoff.clipped
       ? `All ${handoff.total} message${handoff.total === 1 ? "" : "s"} (${size})${cut}, are ${when}; the full text stays readable in the original chat.`
       : `The whole conversation (${handoff.total} message${handoff.total === 1 ? "" : "s"}, ${size}) is ${when}.`;
@@ -295,7 +329,7 @@ export function continuationDetail(
 
 /**
  * The child's first real message, with the pending transcript in front of it.
- * A `/command` is never prefixed — it must still dispatch (§4.6.9) — so the
+ * A `/command` is never prefixed — it must still dispatch — so the
  * transcript waits for the next ordinary message.
  */
 export function withForkHandoff(input: string, transcript: string): string | null {

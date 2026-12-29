@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { agentChatRoutes } from "@orquester/api/agent-chat";
 import { isAgentChatCommandError } from "../../agent-host/orchestration/errors.ts";
-import { createTestHost, type TestHost } from "../../agent-host/orchestration/testing/index.ts";
+import { completeTurn, createTestHost, type TestHost } from "../../agent-host/orchestration/testing/index.ts";
 import type { AppendableDomainEvent } from "../../agent-host/services.ts";
 import type { DaemonApi, DaemonMethod, DaemonResponse } from "../daemon-api.ts";
 import { chatSummary } from "../fixtures.ts";
+import { externalContext } from "../catalog/approval-double.ts";
 import type { AnyOrquesterTool, CallContext } from "../catalog/contract.ts";
 import { outputFamily } from "./output.ts";
 import { sessionsFamily } from "./sessions.ts";
@@ -51,8 +52,7 @@ function hostApi(host: TestHost): DaemonApi {
 }
 
 const parse = (t: AnyOrquesterTool, args: Record<string, unknown>) => z.object(t.input).strict().parse(args) as never;
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const ctx = (api: DaemonApi): CallContext => ({ api, signal: new AbortController().signal, now: () => 0, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
+const ctx = (api: DaemonApi) => externalContext({ api });
 const asTool = (t: AnyOrquesterTool) => ({ ...t, run: (args: never, c: CallContext) => t.run(args, c) as Promise<Record<string, unknown>> });
 const transcriptTool = asTool(sessionsFamily.find((t) => t.name === "read_transcript")!);
 const outputTool = asTool(outputFamily.find((t) => t.name === "read_tool_output")!);
@@ -99,8 +99,7 @@ async function shellThread(): Promise<TestHost> {
     shellRow(host, "shell-start", "tool.started", { itemType: "command_execution", title: "Background shell", status: "inProgress", agentId: "task-1", data: DATA }),
     ...CHUNKS.map((delta, i) => shellRow(host, `chunk-${i}`, "tool.output", { streamKind: "command_output", delta }))
   ]);
-  await host.orchestrator.ingestionSink(THREAD, [sinkEvent(host, "turn-1:ready", "thread.session-set", { session: { status: "ready", activeTurnId: null } })]);
-  await host.settle();
+  await completeTurn(host, THREAD);
   return host;
 }
 

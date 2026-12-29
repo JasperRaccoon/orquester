@@ -8,19 +8,21 @@
  * object for all of them, so a subagent's end can close its calls and its
  * shells, and a tool call's answer can end a subagent. What none of these
  * functions touch stays on the class: the replayed history and the
- * session-level readings — the catalog, the mode and model, the context
+ * session-level readings — the catalog, the mode, the context
  * meter, the turn's usage, the hooks, the request counters and the
  * permission-denied flag.
  */
 
 import type { AgentGoal, RuntimeEvent, RuntimeEventRaw, RuntimeEventRawSource } from "@orquester/api/agent-chat";
 
+import { asReceived } from "../../support/frame-shape.ts";
 import type { BackgroundTrack, EndedTask } from "./background-tasks.ts";
 import type { LoopTrack, scheduledTask } from "./loops.ts";
 import type { GrokNormalizer } from "./normalize.ts";
 import type { PlanPathHost } from "./plan.ts";
 import type { ChildSession, HeldSpawn, subagentFromToolCall, SubagentLaunch, SubagentTrack } from "./subagents.ts";
 import type { FinishedCall, ToolTrack } from "./tool-calls.ts";
+export { recordOrUndefined as asRecord } from "@orquester/config/json";
 
 export const ACP_RAW_SOURCE: RuntimeEventRawSource = "acp.jsonrpc";
 export const XAI_RAW_SOURCE: RuntimeEventRawSource = "acp.grok.extension";
@@ -48,11 +50,11 @@ export interface GrokNormalizerDeps {
    */
   readonly launchNonce: string;
   /**
-   * The goal the thread shows (`StartSessionInput.knownGoal`, goals §5.3), so
-   * a goal row goes out only for a real change (goals §6).
+   * The goal the thread shows (`StartSessionInput.knownGoal`), so
+   * a goal row goes out only for a real change.
    */
   readonly knownGoal?: AgentGoal | null;
-  /** The clock the goal `progress` throttle reads (goals §6). Default `Date.now`. */
+  /** The clock the goal `progress` throttle reads. Default `Date.now`. */
   now?(): number;
   /** Frames this adapter drops on purpose say why here, never in a warning. */
   debug?(message: string, detail?: unknown): void;
@@ -67,7 +69,7 @@ export interface GrokNormalizerDeps {
 export interface GrokNormalizerState {
   readonly deps: GrokNormalizerDeps;
 
-  /** Assistant-message segmentation state (§4.5). */
+  /** Assistant-message segmentation state. */
   readonly runtimeId: string;
   nextSegmentIndex: number;
   activeAssistantItemId: string | undefined;
@@ -176,10 +178,15 @@ export function event(
     threadId: state.deps.threadId,
     createdAt: stamp.createdAt,
     ...(resolvedTurn === undefined ? {} : { turnId: resolvedTurn }),
-    ...(raw === undefined ? {} : { raw }),
+    ...(raw === undefined ? {} : { raw: rawAsReceived(raw) }),
     type,
     payload
   } as RuntimeEvent;
+}
+
+/** The frame a row quotes is the provider's, not the readable copy of it (`frames.ts`). */
+function rawAsReceived(raw: RuntimeEventRaw): RuntimeEventRaw {
+  return { ...raw, payload: asReceived(raw.payload) };
 }
 
 export function eventWithItem(
@@ -214,24 +221,19 @@ export function ownedEvent(
     ...(turnId === undefined ? {} : { turnId }),
     ...(itemId === undefined ? {} : { itemId }),
     agentId,
-    ...(raw === undefined ? {} : { raw }),
+    ...(raw === undefined ? {} : { raw: rawAsReceived(raw) }),
     type,
     payload
   } as RuntimeEvent;
 }
 
+/** A string field, trimmed; `undefined` when it is absent, blank or no string. */
 export function textArgument(
   record: Record<string, unknown> | undefined,
   key: string
 ): string | undefined {
   const value = record?.[key];
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-export function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 /** Drop the oldest entries a map may lose until it is back within `limit`. */

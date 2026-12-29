@@ -15,17 +15,15 @@
 //!
 //! [`stop_leftover_processes`]: super::leftover_processes::stop_leftover_processes
 use super::leftover_processes::{
-    LeftoverScope, LeftoverSweepResult, RecordedGroup, RecordedProcess, RecordedSession, StopLeftoversOptions, stop_leftover_processes,
+    LeftoverScope, LeftoverSweepResult, RecordedSession, StopLeftoversOptions, stop_leftover_processes,
 };
 use indexmap::IndexMap;
-use orq_agent_host_support_1::agent_host::store::files::read_file_or_null;
+use orq_agent_host_support_1::agent_host::store::files::{read_file_or_null, replace_file};
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::fs::{self, RmOptions};
-use rt::{Deferred, Promise, Result, json, num, path};
+use rt::{Result, json, num};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::future::Future;
 
 /// The launches a thread remembers: the last few, newest last.
 const LEFTOVER_WORK_LAUNCHES: usize = 8;
@@ -87,57 +85,18 @@ pub async fn read_leftover_work(path: &str) -> Vec<LeftoverLaunch> {
     text.and_then(|text| parse_leftover_work(&text)).unwrap_or_default()
 }
 
-/// Rewrite `path` atomically (a sibling temp, fsync, rename over, 0600) ONLY while its directory, the thread's, exists; once the
-/// store deleted the thread, nothing is written. `atomic_write_file` creates the directory it writes into: a record landing after
-/// a closed tab's deletion would raise a ghost the store's `list_threads` lists at the next boot.
+/// [`replace_file`], doing nothing once the thread's directory is gone. `atomic_write_file` would create it again: a record
+/// landing after a closed tab's deletion would raise a ghost thread the store's `list_threads` lists at the next boot.
 async fn write_into_existing_dir(path: &str, contents: &str) -> Result<()> {
-    let name = format!(".{}.{}.{}.tmp", path::basename(path), rt::process::pid(), rt::crypto::random_uuid());
-    let tmp = path::join(&[&path::dirname(path), &name]);
-    let handle = match fs::open_with_mode(&tmp, "wx", 0o600).await {
-        Ok(handle) => handle,
-        Err(error) if error.code() == Some("ENOENT") => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let written = async {
-        handle.write_file(contents).await?;
-        handle.sync().await
+    match replace_file(path, contents).await {
+        Err(error) if error.code() == Some("ENOENT") => Ok(()),
+        written => written,
     }
-    .await;
-    handle.close().await?;
-    written?;
-    if let Err(error) = fs::rename(&tmp, path).await {
-        let _ = fs::rm(&tmp, RmOptions::FORCE).await;
-        if error.code() != Some("ENOENT") {
-            return Err(error);
-        }
-    }
-    Ok(())
 }
 
 thread_local! {
     /// One writer per file at a time: a record and a sweep of one thread never interleave.
-    static CHAINS: RefCell<HashMap<String, Promise<()>>> = RefCell::default();
-}
-
-/// Runs `work` once everything queued before it on `path` has ended. Once started it runs to its end, even if the answer is dropped.
-async fn serialised<T: Clone + 'static>(path: &str, work: impl Future<Output = T> + 'static) -> T {
-    let path = path.to_owned();
-    let settled = Deferred::new();
-    let previous = CHAINS.with_borrow_mut(|chains| chains.insert(path.clone(), settled.promise()));
-    rt::spawn(async move {
-        if let Some(previous) = previous {
-            previous.await;
-        }
-        let result = work.await;
-        settled.resolve(());
-        CHAINS.with_borrow_mut(|chains| {
-            if chains.get(&path).is_some_and(|last| last.ptr_eq(&settled.promise())) {
-                chains.remove(&path);
-            }
-        });
-        result
-    })
-    .await
+    static WRITES: KeyedQueue = KeyedQueue::default();
 }
 
 /// `list.slice(-count)`.
@@ -151,7 +110,7 @@ fn newest<T>(mut list: Vec<T>, count: usize) -> Vec<T> {
 /// exists. Records and sweeps of one file run one at a time, in the order they were started.
 pub async fn record_leftover_work(path: &str, launch: LeftoverLaunch) -> Result<()> {
     let file = path.to_owned();
-    serialised(path, async move {
+    let work = async move {
         let mut launches = read_leftover_work(&file).await;
         let previous = launches.iter().find(|entry| entry.launch_id == launch.launch_id);
         let mut sessions: IndexMap<i64, RecordedSession> = IndexMap::new();
@@ -169,15 +128,13 @@ pub async fn record_leftover_work(path: &str, launch: LeftoverLaunch) -> Result<
         let launches = newest(launches, LEFTOVER_WORK_LAUNCHES);
         let contents = json::stringify(&LeftoverWorkFile { version: LEFTOVER_WORK_VERSION, launches: &launches });
         write_into_existing_dir(&file, &format!("{contents}\n")).await
-    })
-    .await
+    };
+    WRITES.with(|writes| writes.run(path, work)).await
 }
 
 /// TS `Omit<StopLeftoversOptions, "launchId" | "sessions">`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SweepLeftoverWorkOptions {
-    pub group: Option<RecordedGroup>,
-    pub processes: Vec<RecordedProcess>,
     /// SIGTERM, then SIGKILL this long after. Defaults to `spawn.rs`'s grace.
     pub grace_ms: Option<i64>,
 }
@@ -187,12 +144,12 @@ pub struct SweepLeftoverWorkOptions {
 /// or signalled is still in Settings → System.
 pub async fn sweep_leftover_work(path: &str, options: SweepLeftoverWorkOptions) -> LeftoverSweepResult {
     let file = path.to_owned();
-    serialised(path, async move {
+    let work = async move {
         // Every launch at once: one after another, eight launches kept a closing tab waiting eight times as long. Their processes
         // are disjoint (each sweep takes only its own launch's marker), so nothing is signalled twice.
         let results = rt::promise::all_settled(read_leftover_work(&file).await.into_iter().map(|launch| {
             stop_leftover_processes(StopLeftoversOptions {
-                scope: LeftoverScope { sessions: launch.sessions, group: options.group, processes: options.processes.clone() },
+                scope: LeftoverScope { sessions: launch.sessions, ..Default::default() },
                 launch_id: launch.launch_id,
                 grace_ms: options.grace_ms,
             })
@@ -200,8 +157,8 @@ pub async fn sweep_leftover_work(path: &str, options: SweepLeftoverWorkOptions) 
         .await;
         let _ = fs::rm(&file, RmOptions::FORCE).await;
         LeftoverSweepResult::total(&results)
-    })
-    .await
+    };
+    WRITES.with(|writes| writes.run(path, work)).await
 }
 
 #[cfg(test)]

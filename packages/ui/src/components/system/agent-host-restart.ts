@@ -24,7 +24,7 @@ export function groupRestartBlockers(blockers: readonly AgentHostRestartBlocker[
 }
 
 /**
- * Every chat a previous-version host still finishes (spec 2026-11-01 P2.4 R31), with what runs in
+ * Every chat a previous-version host still finishes, with what runs in
  * it — a chat with nothing itemised (it is about to move over) included, with no blockers.
  */
 export function retiringGroups(host: AgentHostRetiringStatus): RestartBlockerGroup[] {
@@ -81,7 +81,7 @@ export function shortCodeStamp(stamp: string | null): string {
  * line per blocker, or a single line saying nothing is running.
  */
 export function restartNowConsequences(status: AgentHostStatusResponse | null): string[] {
-  // A restart also ends every previous-version host (spec 2026-11-01 P2.4 R30): what runs there stops too.
+  // A restart also ends every previous-version host: what runs there stops too.
   const blockers = [
     ...(status?.pendingRestart?.blockers ?? []),
     ...(status?.retiringHosts ?? []).flatMap((host) => host.blockers)

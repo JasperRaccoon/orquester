@@ -398,7 +398,7 @@ async fn a_chromium_that_never_announces_its_endpoint_fails_at_the_deadline() {
 }
 
 /// a box that (re)connects has the Chromiums this daemon does not own stopped
-#[rt::test]
+#[rt::test(paused)]
 async fn a_box_that_reconnects_has_the_leftover_chromiums_stopped() {
     let r = rig(RigOptions::default());
     let own = format!("{BOX_BROWSER_PROC_PREFIX}{}-a", hash());
@@ -408,9 +408,12 @@ async fn a_box_that_reconnects_has_the_leftover_chromiums_stopped() {
     let _third = r.connection.exec(detached("sleep", "agent-claude-1".into())).unwrap();
     r.connection.drop_link();
     r.connection.restore_link(); // the hub announces the link back
-    r.vm.sweep_connected().await.unwrap(); // queued behind the reconnect's sweep
-    assert!(r.connection.proc(&own).is_none());
-    assert!(r.connection.proc(&other).is_none());
+    let swept = async {
+        while r.connection.proc(&own).is_some() || r.connection.proc(&other).is_some() {
+            r.connection.next_call("proc.release").await;
+        }
+    };
+    rt::time::timeout(60_000, swept).await.expect("the leftovers are killed and released");
     assert!(r.connection.proc("agent-claude-1").is_some(), "other detached processes are left alone");
     assert_eq!(*r.warnings.borrow(), Vec::<String>::new());
     r.done().await;
@@ -513,19 +516,41 @@ async fn closing_the_last_tab_cancels_a_launch_still_installing() {
 }
 
 /// closing the last tab while Chromium starts ends that Chromium before the close returns
-#[rt::test]
+#[rt::test(paused)]
 async fn closing_the_last_tab_while_chromium_starts_ends_it() {
-    let r = rig(RigOptions::default()); // never announces its endpoint
+    let r = rig(RigOptions { exit_deadline_ms: 60_000, ..Default::default() }); // never announces its endpoint
     let tab = r.manager.create(PROJECT, None).await.unwrap();
     let started = r.connection.next_exec(is_chrome);
     let (manager, id) = (r.manager.clone(), tab.id.clone());
     let subscribed = rt::spawn(async move { manager.subscribe(&id, Rc::new(StateSink::default())).await });
     let spec = started.await;
-    r.manager.close(&tab.id).await.unwrap();
+    // Nothing asked that Chromium to exit: the close does not wait for its exit, which only the deadline would end.
+    rt::time::timeout(30_000, r.manager.close(&tab.id)).await.expect("closed before the exit deadline").unwrap();
     assert!(r.connection.proc(proc_id_of(&spec)).is_none(), "killed and released");
     subscribed.await.unwrap().off();
     assert_eq!(r.vm.list(), []);
     r.done().await;
+}
+
+/// a shutdown waits for the end of a Chromium that is still starting
+#[rt::test]
+async fn a_shutdown_waits_for_the_end_of_a_starting_chromium() {
+    let r = rig(RigOptions::default().behavior(|control, _| {
+        let control = control.clone();
+        let on_signal = move |_: &str| {
+            let control = control.clone();
+            rt::time::set_timeout(1, move || control.exit(None, Some("SIGKILL")));
+        };
+        FakeProcHandlers { on_signal: Some(Rc::new(on_signal)), ..Default::default() }
+    }));
+    let tab = r.manager.create(PROJECT, None).await.unwrap();
+    let started = r.connection.next_exec(is_chrome);
+    let (manager, id) = (r.manager.clone(), tab.id.clone());
+    let state = rt::spawn(async move { first_state(&manager, &id).await });
+    let spec = started.await;
+    r.vm.stop().await;
+    assert!(r.connection.proc(proc_id_of(&spec)).is_none(), "killed and released while the link is still up");
+    state.await;
 }
 
 /// the CDP socket to a box closes on a message over the cap
@@ -537,7 +562,7 @@ async fn the_cdp_socket_closes_on_a_message_over_the_cap() {
         let to = socket.clone();
         socket.on_message(move |_, _| to.send("x".repeat(2048)).unwrap());
     });
-    let transport = connect_bounded_transport(&format!("ws://127.0.0.1:{}/devtools/browser/x", server.port()), 1024, None).await.unwrap();
+    let transport = connect_bounded_transport(&format!("ws://127.0.0.1:{}/devtools/browser/x", server.port()), 1024).await.unwrap();
     let closed = Deferred::new();
     let closes = closed.clone();
     transport.set_onclose(Some(Rc::new(move || _ = closes.resolve(()))));

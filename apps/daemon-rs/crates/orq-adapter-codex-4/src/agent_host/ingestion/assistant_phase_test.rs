@@ -1,28 +1,23 @@
 //! Port of apps/daemon/src/agent-host/ingestion/assistant-phase.test.ts
 //!
-//! An assistant message's phase (§7.3 `messageKind`) is read from `data.phase` on every path, never guessed from `detail` (final fix wave D3).
+//! An assistant message's phase (`messageKind`) is read from `data.phase` on every path, never guessed from `detail`.
 //!
 //! `detail` means two things on an `assistant_message`. Codex's LIVE normaliser mirrors the phase into it next to `data.phase`; every history
-//! row, and OpenCode's live completion, carry the message TEXT in it. Reading the phase from `detail` therefore filed a resumed Codex thread's
-//! commentary as its answer, and demoted, then swallowed as a marker, a reply whose whole text happened to be "commentary" or
-//! "final_answer".
+//! row, and OpenCode's live completion, carry the message TEXT in it.
 //!
-//! A message also keeps the kind of the item that OPENED it, so an item that never completes must not lend its message to the next one (final
-//! fix wave D4): Codex abandons an `agentMessage` mid-stream when the upstream stream is cut and silently re-samples, and the re-sample's text
-//! used to be glued onto the abandoned commentary and filed as commentary with it.
+//! A message keeps the kind of the item that OPENED it. Codex abandons an `agentMessage` when the upstream stream is cut and silently
+//! re-samples, so a new item closes the open one instead of continuing it.
 //!
-//! Everything is asserted on the REAL fold, because that is what the timeline and the MCP's `lastReply` read. Nothing here sleeps: every test
-//! waits on `drain()`. It lives here, not beside ingestion, because it needs the Codex normaliser.
-use crate::agent_host::adapters::codex::fold_testing::fold_codex_log;
+//! Everything is asserted on the REAL fold, because that is what the timeline reads. Nothing here sleeps: every test waits on `drain()`. It
+//! lives here, not beside ingestion, because it needs the Codex normaliser.
 use crate::agent_host::adapters::codex::history::project_codex_history;
 use crate::agent_host::adapters::codex::normalise::RuntimeEventDraft;
-use crate::agent_host::adapters::codex::test_support::{fixture_names, normaliser, notifications, notify};
+use crate::agent_host::adapters::codex::test_support::{agent_message_item, fixture_names, normaliser, notifications, notify};
 use indexmap::IndexMap;
-use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, IngestionDrainOptions};
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, counter_id_gen};
-use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
+use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{codex_phase, fold_appended, ingested};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    DomainEvent, HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent, ThreadItem, ThreadMessageItem, ThreadMessageRole, ThreadSnapshot,
+    HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent, ThreadItem, ThreadMessageItem, ThreadMessageRole, ThreadSnapshot,
 };
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -51,39 +46,18 @@ fn stamped(draft: RuntimeEventDraft) -> RuntimeEvent {
     draft.stamp(String::new(), THREAD_ID.to_owned(), CREATED_AT.to_owned())
 }
 
+/// The rows ingestion appends for these, whose ids are `pe1`, `pe2`, ….
 async fn ingest_all(events: Vec<RuntimeEvent>) -> Vec<AppendableDomainEvent> {
-    let sink = RecordingSink::new();
-    let ingestion = create_ingestion(IngestionOptions {
-        clock: Some(FakeClock::new(None)),
-        id_gen: Some(counter_id_gen(None)),
-        ..IngestionOptions::new(sink.sink(), Rc::new(RecordingLiveness))
-    });
-    for (index, mut event) in events.into_iter().enumerate() {
-        event.event_id = format!("pe{}", index + 1);
-        ingestion.ingest(Rc::new(event)).await.expect("ingest");
-    }
-    ingestion.drain(IngestionDrainOptions::default()).await.expect("drain");
-    sink.events()
+    ingested(events.into_iter().zip(1..).map(|(mut event, n)| {
+        event.event_id = format!("pe{n}");
+        Rc::new(event)
+    }))
+    .await
 }
 
-/// Stamp sequences the way the store does and fold. `thread.created` is the host's, not ingestion's, so it is prepended here.
+/// The messages of the thread these events fold to, by id.
 fn fold_messages(events: &[AppendableDomainEvent]) -> IndexMap<String, Rc<ThreadMessageItem>> {
-    let created: DomainEvent = serde_json::from_value(json!({
-        "seq": 1, "eventId": "created", "threadId": THREAD_ID, "occurredAt": "2026-09-21T09:59:00.000Z", "commandId": null,
-        "causationEventId": null, "metadata": {}, "type": "thread.created",
-        "payload": {
-            "projectPath": "/w/p", "cwd": "/w/p", "title": "New thread", "adapter": "codex", "refId": "codex", "accountId": "acc1",
-            "home": "system", "modelSelection": { "model": "gpt-5.5" }, "runtimeMode": "approval-required",
-        },
-    }))
-    .expect("thread.created");
-    let mut log = vec![created];
-    for event in events {
-        let mut event = event.clone();
-        event.seq = log.len() as i64 + 1;
-        log.push(event);
-    }
-    let state = fold_codex_log(&log);
+    let state = fold_appended(events);
     let messages = state.items.iter().filter_map(|item| match item {
         ThreadItem::Message(message) => Some((message.id.clone(), message.clone())),
         ThreadItem::Activity(_) => None,
@@ -94,12 +68,6 @@ fn fold_messages(events: &[AppendableDomainEvent]) -> IndexMap<String, Rc<Thread
 /// What the user sees of one message: its text and which kind of bubble.
 fn seen(messages: &IndexMap<String, Rc<ThreadMessageItem>>, id: &str) -> Value {
     messages.get(id).map_or(Value::Null, |message| json!([message.text, message.message_kind]))
-}
-
-/// A Codex `agentMessage`: complete, as `thread/turns/list` returns it, or as the live `item/*` notifications carry it (`text` empty on
-/// `item/started`).
-fn agent_message(id: &str, text: &str, phase: &str) -> Value {
-    json!({ "type": "agentMessage", "id": id, "text": text, "phase": phase, "memoryCitation": null, "delivery": null, "questions": null })
 }
 
 /// Server notifications through a fresh, REAL Codex normaliser, stamped as the session stamps them.
@@ -124,7 +92,7 @@ fn codex_turn(id: &str, status: &str) -> Value {
 async fn a_replayed_phase_word_is_kept() {
     // On a replayed row `detail` IS the text, even when it spells the phase. The live stream keeps the same message (its text arrives as
     // deltas), so treating it as a marker here would lose it from the resumed thread only.
-    let items = vec![agent_message("a1", "commentary", "commentary"), agent_message("a2", "final_answer", "final_answer")];
+    let items = vec![agent_message_item("a1", "commentary", Some("commentary")), agent_message_item("a2", "final_answer", Some("final_answer"))];
     let turn = ProviderThreadTurnSnapshot { id: "turn-1".to_owned(), items };
     let drafts = project_codex_history(&ThreadSnapshot { thread_id: THREAD_ID.to_owned(), turns: vec![turn] });
     let messages = fold_messages(&ingest_all(drafts.into_iter().map(stamped).collect()).await);
@@ -219,7 +187,7 @@ async fn every_capture_bubble_is_one_message() {
             let phase = phases.get(item_id).unwrap_or_else(|| panic!("{name}: {} is not a recorded agentMessage", bubble.id));
             let expected = if phase.as_deref() == Some("commentary") { "commentary" } else { "answer" };
             assert_eq!(json!(bubble.message_kind), expected, "{name} {}", bubble.id);
-            // …and never becomes its text, nor does another item's (D4). A completed item reads exactly what its `item/completed` recorded;
+            // …and never becomes its text, nor does another item's. A completed item reads exactly what its `item/completed` recorded;
             // the one item the corpus abandons (05) reads exactly the deltas it streamed before its re-sample opened a bubble of its own.
             let text = completed_texts.get(item_id).or_else(|| streamed_texts.get(item_id));
             assert_eq!(Some(&bubble.text), text, "{name} {}", bubble.id);
@@ -233,12 +201,7 @@ async fn every_capture_bubble_is_one_message() {
     }
 }
 
-// (D4) An abandoned assistant message is closed before the next one starts
-
-/// An `item.*` payload of an `agentMessage` whose phase is as Codex's live normaliser reports it: in `detail` AND in `data.phase`.
-fn codex_live(phase: &str) -> Value {
-    json!({ "itemType": "assistant_message", "detail": phase, "data": { "phase": phase, "delivery": null, "questions": null } })
-}
+// An abandoned assistant message is closed before the next one starts
 
 fn delta(text: &str) -> Value {
     json!({ "streamKind": "assistant_text", "delta": text })
@@ -262,7 +225,7 @@ fn assert_closed_once(events: &[AppendableDomainEvent], message_id: &str) {
     assert_eq!(closes(&rows), [last], "{message_id} is closed once, by its own completion");
 }
 
-/// "(a) abandoned commentary, then the final answer: two messages, and lastReply reads the answer alone"
+/// "(a) abandoned commentary, then the final answer: two messages"
 #[rt::test(paused)]
 async fn an_abandoned_commentary_and_its_answer_are_two() {
     let fragment = "I'll keep the plan self-contained and mark the one repo-derived";
@@ -279,15 +242,15 @@ async fn an_abandoned_commentary_and_its_answer_are_two() {
     };
     let events = through_codex_normaliser(&[
         turn_frame("turn/started", "inProgress"),
-        item_frame("item/started", "startedAtMs", 1, agent_message("msg-a", "", "commentary")),
+        item_frame("item/started", "startedAtMs", 1, agent_message_item("msg-a", "", Some("commentary"))),
         delta_frame("msg-a", "I'll keep the plan self-contained "),
         delta_frame("msg-a", "and mark the one repo-derived"),
         // The upstream stream is cut here: `msg-a` never completes, and Codex silently re-samples (fixture 05's own shape, t 17754–21063), with
         // the re-sample being the final answer, the case that lost the answer.
-        item_frame("item/started", "startedAtMs", 2, agent_message("msg-b", "", "final_answer")),
+        item_frame("item/started", "startedAtMs", 2, agent_message_item("msg-b", "", Some("final_answer"))),
         delta_frame("msg-b", "LICENSE is MIT, "),
         delta_frame("msg-b", "held by the project authors."),
-        item_frame("item/completed", "completedAtMs", 3, agent_message("msg-b", answer, "final_answer")),
+        item_frame("item/completed", "completedAtMs", 3, agent_message_item("msg-b", answer, Some("final_answer"))),
         turn_frame("turn/completed", "completed"),
     ]);
     // The adapter really abandons `msg-a`: its only completion is the empty one the normaliser synthesises.
@@ -316,12 +279,12 @@ async fn an_abandoned_commentary_and_its_answer_are_two() {
 async fn a_restarted_item_keeps_its_message() {
     let item = json!({ "turnId": "turn-1", "itemId": "msg-a" });
     let domain = ingest_all(vec![
-        live("item.started", codex_live("commentary"), &item),
+        live("item.started", codex_phase("commentary"), &item),
         live("content.delta", delta("Hello, "), &item),
         // The same item announced again (the same base key), so nothing was abandoned.
-        live("item.started", codex_live("commentary"), &item),
+        live("item.started", codex_phase("commentary"), &item),
         live("content.delta", delta("world."), &item),
-        live("item.completed", codex_live("commentary"), &item),
+        live("item.completed", codex_phase("commentary"), &item),
         live("turn.completed", json!({ "state": "completed" }), &json!({ "turnId": "turn-1" })),
     ])
     .await;
@@ -405,7 +368,7 @@ async fn a_parents_item_leaves_a_subagents_message() {
     assert_closed_once(&domain, "assistant:agent:task-1:msg-s");
 }
 
-// (D4) The completion drops a phase-marker `detail`, never `data.text`
+// The completion drops a phase-marker `detail`, never `data.text`
 
 /// A completion whose `data.text` rides beside the phase marker.
 fn completion_with_text() -> Value {
@@ -428,7 +391,7 @@ async fn data_text_stands_in_for_missing_deltas() {
 async fn data_text_is_never_printed_twice() {
     let item = json!({ "turnId": "turn-1", "itemId": "a1" });
     let events = vec![
-        live("item.started", codex_live("commentary"), &item),
+        live("item.started", codex_phase("commentary"), &item),
         live("content.delta", delta("I'll read the config first."), &item),
         live("item.completed", completion_with_text(), &item),
     ];

@@ -8,7 +8,9 @@ import {
   nextDesktopQuality
 } from "../../../lib/desktop-quality";
 import { openDesktopVncChannel, type DesktopVncChannel } from "../../../lib/desktop-vnc-socket";
+import { errorText } from "../../../lib/error-text";
 import { exitPoint } from "../desktop-pointer";
+import { blockTouches } from "./block-touches";
 import { WheelAccumulator } from "./wheel-steps";
 import type {
   DesktopPointerButton,
@@ -19,7 +21,7 @@ import type {
 
 /**
  * The RFB stream client: noVNC 1.7 over the daemon's RFB relay socket
- * (`/ws-desktop/:id`, spec 2026-09-30 §7.2), behind `DesktopStreamClient`.
+ * (`/ws-desktop/:id`), behind `DesktopStreamClient`.
  *
  * It keeps the v1 viewer's behaviour: noVNC loads lazily, the relay's
  * ping/pong RTT adapts the video quality (`desktop-quality.ts`), the three view
@@ -55,10 +57,6 @@ function loadRfb(): Promise<RfbCtor> {
     throw err;
   });
   return rfbModule;
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /**
@@ -152,14 +150,14 @@ type PointerMessage = (sock: unknown, x: number, y: number, mask: number) => voi
 
 /**
  * The few places the client reaches past noVNC's public API, each checked
- * before use so a different noVNC degrades to the public paths instead of
- * throwing:
+ * before use so a different noVNC loses the feature instead of throwing (check
+ * them all when noVNC's pinned version changes):
  *
  * - **Pointer events** go out with `RFB.messages.pointerEvent(sock, x, y,
  *   mask)` (absolute framebuffer pixels), the call noVNC's own `_sendMouse`
  *   makes, and `_mouseButtonMask` is kept in step so noVNC's mouse handling
  *   (a mouse on a touch laptop) carries on from the same buttons. Without it
- *   the client dispatches synthetic mouse events on the canvas instead.
+ *   touch input does not reach the desktop.
  * - **Layout measurement:** noVNC sizes the canvas and the requested display
  *   from `getBoundingClientRect()` of its screen element, which a CSS transform
  *   on an ancestor (the view's local zoom) would scale. `_screenSize` is
@@ -184,13 +182,11 @@ class NoVncHooks {
         : null;
   }
 
-  /** Send a PointerEvent (framebuffer px, RFB button mask); false when this noVNC has no message API to do it with. */
-  sendPointer(x: number, y: number, mask: number): boolean {
-    if (!this.pointerMessage) return false;
-    if (this.raw._rfbConnectionState !== "connected" || this.rfb.viewOnly) return true;
+  /** Send a PointerEvent (framebuffer px, RFB button mask). */
+  sendPointer(x: number, y: number, mask: number): void {
+    if (!this.pointerMessage || this.raw._rfbConnectionState !== "connected" || this.rfb.viewOnly) return;
     this.pointerMessage(this.raw._sock, x, y, mask & 0x7f);
     this.raw._mouseButtonMask = mask & BUTTON_BITS;
-    return true;
   }
 
   framebufferSize(): DesktopSize | null {
@@ -409,22 +405,6 @@ export class RfbStreamClient implements DesktopStreamClient {
     this.rfb?.focus({ preventScroll: true });
   }
 
-  surface(): HTMLElement | null {
-    return this.canvas();
-  }
-
-  clientToDisplay(clientX: number, clientY: number): { x: number; y: number } | null {
-    const canvas = this.canvas();
-    const rect = canvas?.getBoundingClientRect();
-    if (!canvas || !rect || rect.width <= 0 || rect.height <= 0) return null;
-    if (clientX < rect.left || clientX >= rect.right || clientY < rect.top || clientY >= rect.bottom) return null;
-    const origin = this.hooks?.viewportOrigin() ?? { x: 0, y: 0 };
-    return {
-      x: origin.x + ((clientX - rect.left) / rect.width) * canvas.width,
-      y: origin.y + ((clientY - rect.top) / rect.height) * canvas.height
-    };
-  }
-
   displayToClient(x: number, y: number): { x: number; y: number } | null {
     const canvas = this.canvas();
     const rect = canvas?.getBoundingClientRect();
@@ -445,19 +425,19 @@ export class RfbStreamClient implements DesktopStreamClient {
       x: Math.min(Math.max(Math.round(x), 0), size.width - 1),
       y: Math.min(Math.max(Math.round(y), 0), size.height - 1)
     };
-    this.sendPointer(this.buttons, "mousemove");
+    this.sendPointer(this.buttons);
   }
 
   pointerButton(button: DesktopPointerButton, down: boolean): void {
     const bit = 1 << (button - 1);
     this.buttons = down ? this.buttons | bit : this.buttons & ~bit;
-    this.sendPointer(this.buttons, down ? "mousedown" : "mouseup", button);
+    this.sendPointer(this.buttons);
   }
 
   scroll(dx: number, dy: number): void {
     const steps = this.wheel.add(dx, dy);
-    for (let i = 0; i < Math.abs(steps.y); i++) this.wheelClick(steps.y > 0 ? WHEEL_DOWN : WHEEL_UP, 0, steps.y);
-    for (let i = 0; i < Math.abs(steps.x); i++) this.wheelClick(steps.x > 0 ? WHEEL_RIGHT : WHEEL_LEFT, steps.x, 0);
+    for (let i = 0; i < Math.abs(steps.y); i++) this.wheelClick(steps.y > 0 ? WHEEL_DOWN : WHEEL_UP);
+    for (let i = 0; i < Math.abs(steps.x); i++) this.wheelClick(steps.x > 0 ? WHEEL_RIGHT : WHEEL_LEFT);
   }
 
   key(keysym: number, down: boolean, code?: string): void {
@@ -474,7 +454,7 @@ export class RfbStreamClient implements DesktopStreamClient {
     this.heldKeys.clear();
     if (this.buttons !== 0) {
       this.buttons = 0;
-      this.sendPointer(0, "mouseup");
+      this.sendPointer(0);
     }
     this.wheel.reset();
     this.hooks?.releaseKeys();
@@ -526,32 +506,13 @@ export class RfbStreamClient implements DesktopStreamClient {
     requestRemoteSize(rfb, container, request.size);
   }
 
-  private wheelClick(bit: number, dx: number, dy: number): void {
-    this.sendPointer(this.buttons | bit, "wheel", undefined, { dx, dy });
-    this.sendPointer(this.buttons, "wheel-release");
+  private wheelClick(bit: number): void {
+    this.sendPointer(this.buttons | bit);
+    this.sendPointer(this.buttons);
   }
 
-  /**
-   * Send the pointer state. The message path is exact; the fallback replays
-   * the step as a synthetic mouse event on the canvas, which noVNC maps itself.
-   */
-  private sendPointer(
-    mask: number,
-    kind: "mousemove" | "mousedown" | "mouseup" | "wheel" | "wheel-release",
-    button?: DesktopPointerButton,
-    wheel?: { dx: number; dy: number }
-  ): void {
-    if (!this.rfb) return;
-    if (this.hooks?.sendPointer(this.pointer.x, this.pointer.y, mask)) return;
-    const canvas = this.canvas();
-    const at = this.displayToClient(this.pointer.x + 0.5, this.pointer.y + 0.5);
-    if (!canvas || !at || kind === "wheel-release") return;
-    const init = { clientX: at.x, clientY: at.y, bubbles: true, cancelable: true, view: window, buttons: domButtons(mask) };
-    if (kind === "wheel") {
-      canvas.dispatchEvent(new WheelEvent("wheel", { ...init, deltaX: Math.sign(wheel?.dx ?? 0) * 50, deltaY: Math.sign(wheel?.dy ?? 0) * 50 }));
-    } else {
-      canvas.dispatchEvent(new MouseEvent(kind, { ...init, button: button === undefined ? 0 : DOM_BUTTON[button] }));
-    }
+  private sendPointer(mask: number): void {
+    this.hooks?.sendPointer(this.pointer.x, this.pointer.y, mask);
   }
 
   /** Off: touches in the container never reach noVNC (its gesture handler, its canvas focus) nor make mouse events. */
@@ -564,15 +525,7 @@ export class RfbStreamClient implements DesktopStreamClient {
       return;
     }
     if (this.removeTouchBlock) return;
-    const block = (e: TouchEvent) => {
-      e.stopPropagation();
-      if (e.cancelable) e.preventDefault();
-    };
-    const types = ["touchstart", "touchmove", "touchend", "touchcancel"] as const;
-    for (const type of types) container.addEventListener(type, block, { capture: true, passive: false });
-    this.removeTouchBlock = () => {
-      for (const type of types) container.removeEventListener(type, block, { capture: true });
-    };
+    this.removeTouchBlock = blockTouches(container);
   }
 
   /**
@@ -591,12 +544,4 @@ export class RfbStreamClient implements DesktopStreamClient {
     container.addEventListener("pointerleave", onPointerLeave);
     this.cleanups.push(() => container.removeEventListener("pointerleave", onPointerLeave));
   }
-}
-
-/** `MouseEvent.button` for an X button. */
-const DOM_BUTTON: Record<DesktopPointerButton, number> = { 1: 0, 2: 1, 3: 2 };
-
-/** RFB button mask → `MouseEvent.buttons` (DOM swaps middle and right). */
-function domButtons(mask: number): number {
-  return (mask & 1) | (mask & 2 ? 4 : 0) | (mask & 4 ? 2 : 0);
 }

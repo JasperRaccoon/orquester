@@ -1,5 +1,5 @@
 /**
- * Agent profile — the stash (spec §4.4): where an item goes when it is turned
+ * Agent profile — the stash: where an item goes when it is turned
  * off on an agent that has no native "off" for its kind (Claude hooks and
  * commands, Grok hooks, OpenCode commands and plugin files). Off moves the
  * item here exactly as it was; on moves it back, byte for byte.
@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type ProfileItemKind, isProfileItemKind } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "../errors.ts";
 import { assertSafeSegment } from "./names.ts";
 import { moveEntry, pathKind } from "./tree.ts";
@@ -70,10 +71,6 @@ function encodeStashId(id: string): string {
   const encoded = Buffer.from(id, "utf8").toString("base64url");
   // `~` is outside base64url's alphabet, so a hashed name never collides with an encoded one.
   return encoded.length <= MAX_ENCODED_ID ? encoded : `~${createHash("sha256").update(id).digest("hex")}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The manifest if `value` is a well-formed one; unknown extra fields are dropped. */
@@ -287,7 +284,8 @@ export class ProfileStash {
     try {
       manifest = parseManifest(JSON.parse(await readFile(join(dir, MANIFEST), "utf8")));
     } catch (error) {
-      return warn(error instanceof Error ? error.message : String(error));
+      // A JSON error's message can quote the text, a stashed MCP server's env value included.
+      return warn(error instanceof SyntaxError ? "not JSON" : error instanceof Error ? error.message : String(error));
     }
     if (manifest === null) {
       return warn("the manifest is not a stash manifest");

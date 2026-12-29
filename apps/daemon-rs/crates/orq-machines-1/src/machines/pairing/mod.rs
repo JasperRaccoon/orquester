@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/pairing/index.ts
 //!
-//! "Pair over SSH" (tailnet machines spec §4.2 items 1–5, §4.9, §4.10): the [`MachinePairingPort`] the machines registry calls from its owner-only
+//! "Pair over SSH": the [`MachinePairingPort`] the machines registry calls from its owner-only
 //! `pair-ssh` route.
 //!
 //! 1. **Where and as whom.** The machine's `~/.ssh/config` alias — the owner's, else the first literal `Host` in the daemon user's `~/.ssh/config` that
@@ -23,7 +23,7 @@
 //!    script goes over stdin to `WINDOWS_PAIRING_COMMAND` instead. It needs an administrator (elevated over SSH without a prompt, which is what
 //!    `sudo.passwordless` means there: `orq-agent` then runs as LocalSystem), installs the OrqAgent service and the desktop-session helper's logon task,
 //!    and probes the Windows Hypervisor Platform and the desktop session ([`probe`]). It prints ASCII only, so the console's code page can't garble what
-//!    is parsed here. No OOM protection on Windows (§4.9.3).
+//!    is parsed here. No OOM protection on Windows.
 //! 4. **Result.** `pairing` once the script succeeded; otherwise the record is removed and the failure classified ([`classify`]). The probe's findings
 //!    stay in [`MachinePairingPort::last_probe`] (in memory: the next pairing probes again).
 //!
@@ -33,11 +33,8 @@ pub mod host_keys;
 pub mod probe;
 pub mod runner;
 
-pub use classify::classify_ssh_failure;
-pub use runner::{SshProcessRunner, SshRunResult};
-
 use async_trait::async_trait;
-use classify::SshFailureContext;
+use classify::{SshFailureContext, classify_ssh_failure};
 use host_keys::{KnownHostKey, parse_known_hosts, preferred_host_key};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -53,9 +50,8 @@ use rt::console::Logger;
 use rt::fs::{self, RmOptions, WriteFileOptions};
 use rt::net::is_ip;
 use rt::path::join;
-use rt::time::now_ms;
-use rt::{Error, LocalBoxFuture, Regex, Result, date, os, re, str16};
-use runner::SshRunOptions;
+use rt::{Error, LocalBoxFuture, Regex, Result, os, re, str16};
+use runner::{SshProcessRunner, SshRunOptions, SshRunResult};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -89,8 +85,6 @@ pub struct MachinePairingDeps {
     pub run: Option<SshProcessRunner>,
     /// Where the throwaway known_hosts files go; default `os.tmpdir()`.
     pub temp_dir: Option<String>,
-    /// Epoch ms (default: the clock).
-    pub now: Option<Rc<dyn Fn() -> i64>>,
     /// Only `warn` is used.
     pub logger: Rc<dyn Logger>,
 }
@@ -157,10 +151,8 @@ pub fn create_machine_pairing(deps: MachinePairingDeps) -> Rc<dyn MachinePairing
         home: deps.home.clone().unwrap_or_else(os::homedir),
         // Without a passwd entry TS throws here; `ssh` itself then refuses to run.
         local_user: deps.local_user.clone().unwrap_or_else(|| os::user_info().map(|user| user.username).unwrap_or_default()),
-        now: deps.now.clone().unwrap_or_else(|| Rc::new(now_ms)),
         deps,
         probes: RefCell::default(),
-        in_flight: RefCell::default(),
     })
 }
 
@@ -170,11 +162,8 @@ struct MachinePairing {
     ssh: String,
     home: String,
     local_user: String,
-    now: Rc<dyn Fn() -> i64>,
     /// Machine id → its latest probe.
     probes: RefCell<IndexMap<String, MachineProbeResult>>,
-    /// Machine ids being paired now.
-    in_flight: RefCell<IndexSet<String>>,
 }
 
 /// What stops a pairing, as its answer; the outer `Result` is what TS rejects with.
@@ -215,11 +204,11 @@ impl MachinePairing {
         let port = request.port.or(target.ssh.port.flatten());
         let identity = request.identity_file.clone().or_else(|| target.ssh.identity_file.clone().flatten());
         if let Some(alias) = alias.as_deref().filter(|alias| !alias_pattern().test(alias)) {
-            let message = format!("\"{}\" isn't a usable ~/.ssh/config alias for {machine}.", str16::slice(alias, 0, 80));
+            let message = format!("\"{}\" isn't a usable ~/.ssh/config alias for {machine}.", str16::head(alias, 80));
             return Ok(Err(fail(target, SshResolveFailed, message, "Use the alias's Host name exactly as in ~/.ssh/config.")));
         }
         if let Some(user) = user.as_deref().filter(|user| !user_pattern().test(user)) {
-            let message = format!("\"{}\" isn't a valid user name for {machine}.", str16::slice(user, 0, 80));
+            let message = format!("\"{}\" isn't a valid user name for {machine}.", str16::head(user, 80));
             return Ok(Err(fail(target, SshAuthRefused, message, "Enter the account name you log in to it with.")));
         }
         if let Some(port) = port.filter(|port| !(1..=65_535).contains(port)) {
@@ -475,7 +464,7 @@ impl MachinePairing {
                 machine_name: name.clone(),
                 user: plan.context.user.clone().unwrap_or_else(|| self.local_user.clone()),
             };
-            let probe = probe_result(&facts, &context, &date::iso((self.now)()));
+            let probe = probe_result(&facts, &context);
             self.probes.borrow_mut().insert(machine_id.clone(), probe);
         }
         if result.code == Some(0) && !result.timed_out {
@@ -525,13 +514,7 @@ impl MachinePairing {
 #[async_trait(?Send)]
 impl MachinePairingPort for MachinePairing {
     async fn pair_over_ssh(&self, target: MachineTarget, request: PairMachineOverSshRequest) -> Result<PairMachineOverSshResponse> {
-        if !self.in_flight.borrow_mut().insert(target.machine_id.clone()) {
-            let message = format!("A pairing of {} is already running.", target.name);
-            return Ok(fail(&target, MachineProblemCode::PairBootstrapFailed, message, "Wait for it to finish."));
-        }
-        let answer = self.pair(&target, &request).await;
-        self.in_flight.borrow_mut().shift_remove(&target.machine_id);
-        answer
+        self.pair(&target, &request).await
     }
     fn last_probe(&self, machine_id: &str) -> Option<MachineProbeResult> {
         self.probes.borrow().get(machine_id).cloned()
@@ -562,6 +545,7 @@ fn literal_hosts(text: &str) -> Vec<String> {
 /// `ssh -G`'s answer: only the fields pairing reads.
 #[derive(Default)]
 struct SshConfig {
+    /// Any account name ssh logs in with (`CORP\bob`, `John Doe`).
     user: Option<String>,
     port: Option<i64>,
     hostname: Option<String>,
@@ -571,12 +555,13 @@ struct SshConfig {
 fn parse_ssh_config(text: &str) -> SshConfig {
     let mut config = SshConfig::default();
     for line in text.split('\n') {
-        let [key, value] = re!(r"\s+").split_limit(str16::trim(line), 2)[..] else { continue };
-        match key {
-            "user" if user_pattern().test(value) => config.user = Some(value.to_owned()),
+        let Some(entry) = re!(r"^(\S+)\s+(.+)$").exec(str16::trim(line)) else { continue };
+        let value = entry.str(2);
+        match entry.str(1) {
+            "user" => config.user = Some(value.to_owned()),
             "port" if re!(r"^\d{1,5}$").test(value) => config.port = value.parse().ok(),
-            "hostname" if !value.is_empty() => config.hostname = Some(plain_host(value)),
-            "proxyjump" | "proxycommand" if !value.is_empty() && value != "none" => config.proxied = true,
+            "hostname" => config.hostname = Some(plain_host(value)),
+            "proxyjump" | "proxycommand" if value != "none" => config.proxied = true,
             _ => {}
         }
     }

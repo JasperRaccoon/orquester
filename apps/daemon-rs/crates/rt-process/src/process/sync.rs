@@ -1,9 +1,9 @@
-//! `spawnSync`, `execFileSync`, `execSync`: they block the event loop, as Node's do.
+//! `spawnSync`, `execFileSync`: they block the event loop, as Node's do.
 use super::exec::ExecException;
 use super::info::stderr_write;
-use super::options::{MAX_BUFFER, Shell, SpawnSyncOptions, Stdio, check_timeout, normalize};
+use super::options::{MAX_BUFFER, SpawnSyncOptions, Stdio, check_timeout, normalize};
 use super::signal::{SIGKILL, SIGTERM, Signal, raw_kill};
-use super::sys::{ChildFd, ExitStatus, errno_of, launch, stdio_pair, try_wait};
+use super::sys::{ExitStatus, errno_of, launch, open_stdio, try_wait};
 use crate::errors::errno_exception;
 use rt_core::{Error, Result};
 use std::io::{Read, Write};
@@ -52,24 +52,9 @@ pub fn spawn_sync(file: &str, args: &[impl AsRef<str>], options: SpawnSyncOption
     if options.input.as_ref().is_some_and(|i| !i.is_empty()) {
         stdio[0] = Stdio::Pipe;
     }
-    let mut pipes: Vec<Option<UnixStream>> = vec![];
-    let mut theirs = vec![];
-    for (i, s) in stdio.iter().enumerate() {
-        let (ours, fd) = match s {
-            Stdio::Pipe => match stdio_pair() {
-                Ok((ours, child)) => {
-                    let fd = child.as_raw_fd();
-                    theirs.push(child);
-                    (Some(ours), ChildFd::Fd(fd))
-                }
-                Err(e) => return Ok(SpawnSyncReturns { error: Some(error(errno_of(e))), ..Default::default() }),
-            },
-            Stdio::Ignore => (None, ChildFd::Ignore),
-            Stdio::Inherit => (None, ChildFd::Fd(i as i32)),
-            Stdio::Fd(fd) => (None, ChildFd::Fd(*fd)),
-        };
-        pipes.push(ours);
-        plan.stdio.push(fd);
+    let (pipes, theirs, early) = open_stdio(&stdio, &mut plan);
+    if let Some(errno) = early {
+        return Ok(SpawnSyncReturns { error: Some(error(errno)), ..Default::default() });
     }
     let pid = match launch(&plan) {
         Ok(pid) => pid,
@@ -249,9 +234,17 @@ fn pidfd(_pid: i32) -> Option<OwnedFd> {
     None
 }
 
-fn exec_sync_bytes(file: &str, args: &[String], options: SpawnSyncOptions, shown: String) -> Result<Vec<u8>> {
+/// `execFileSync(file, args, { encoding: "utf8" })`: stdout. A failure is an [`ExecException`]:
+/// `spawnSync x ENOENT`, or `Command failed: …`. Without a `stdio` option stderr is also written to ours.
+pub fn exec_file_sync(file: &str, args: &[impl AsRef<str>], options: SpawnSyncOptions) -> Result<String> {
+    exec_file_sync_bytes(file, args, options).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+/// `execFileSync(file, args)` without an encoding: stdout as bytes.
+pub fn exec_file_sync_bytes(file: &str, args: &[impl AsRef<str>], options: SpawnSyncOptions) -> Result<Vec<u8>> {
+    let args: Vec<String> = args.iter().map(|a| a.as_ref().to_string()).collect();
+    let shown = std::iter::once(options.argv0.as_deref().unwrap_or(file)).chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
     let inherit = options.stdio.0.is_empty();
-    let r = spawn_sync(file, args, options)?;
+    let r = spawn_sync(file, &args, options)?;
     if inherit && !r.stderr.is_empty() {
         stderr_write(&r.stderr);
     }
@@ -264,21 +257,4 @@ fn exec_sync_bytes(file: &str, args: &[String], options: SpawnSyncOptions, shown
         Error::new(format!("Command failed: {shown}{tail}"))
     });
     Err(ExecException { base, exit_code: r.status, killed: false, signal: r.signal, cmd: None, stdout, stderr, pid: Some(r.pid) }.into())
-}
-
-/// `execFileSync(file, args, { encoding: "utf8" })`: stdout. A failure is an [`ExecException`]:
-/// `spawnSync x ENOENT`, or `Command failed: …`. Without a `stdio` option stderr is also written to ours.
-pub fn exec_file_sync(file: &str, args: &[impl AsRef<str>], options: SpawnSyncOptions) -> Result<String> {
-    exec_file_sync_bytes(file, args, options).map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-/// `execFileSync(file, args)` without an encoding: stdout as bytes.
-pub fn exec_file_sync_bytes(file: &str, args: &[impl AsRef<str>], options: SpawnSyncOptions) -> Result<Vec<u8>> {
-    let args: Vec<String> = args.iter().map(|a| a.as_ref().to_string()).collect();
-    let shown = std::iter::once(options.argv0.as_deref().unwrap_or(file)).chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
-    exec_sync_bytes(file, &args, options, shown)
-}
-/// `execSync(command, { encoding: "utf8" })`: through `/bin/sh -c`.
-pub fn exec_sync(command: &str, options: SpawnSyncOptions) -> Result<String> {
-    let shell = if options.shell == Shell::No { Shell::Default } else { options.shell.clone() };
-    exec_sync_bytes(command, &[], SpawnSyncOptions { shell, ..options }, command.into()).map(|b| String::from_utf8_lossy(&b).into_owned())
 }

@@ -1,5 +1,5 @@
 /**
- * "New desktop…" / "Open app in desktop" (spec §10.2): a command line with
+ * "New desktop…" / "Open app in desktop": a command line with
  * suggestions (.desktop entries, project executables, recent launches), a
  * working directory, env rows and a target — a new desktop, or one of the
  * project's running desktops. Mounted once; opens from the store's
@@ -21,9 +21,11 @@ import {
 } from "lucide-react";
 
 import type { DesktopSuggestionsResponse, RecentLaunch } from "@orquester/api";
+import { DESKTOP_DEFAULT_RENDER_THREADS } from "@orquester/config";
 
-import { useIsDesktop, useMediaQuery } from "../../hooks/use-media-query";
+import { useTouchLayout } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useAppStore, type LaunchDialogTarget } from "../../store/app";
 import { ActivityPulse } from "../ui/activity-pulse";
@@ -31,9 +33,9 @@ import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { Input } from "../ui/input";
 import { Modal } from "../ui/modal";
-import { DialogHeader, Field, SelectField } from "../right-rail/workflows/dialog-parts";
+import { Field } from "../right-rail/form";
+import { DialogHeader, SelectField } from "../right-rail/workflows/dialog-parts";
 import {
-  DEFAULT_RENDER_THREADS,
   DESKTOP_SIZE_PRESETS,
   DESKTOP_VIDEO_CHOICES,
   MAX_RENDER_THREADS,
@@ -74,9 +76,7 @@ const SUGGESTION_ICONS: Record<LaunchSuggestion["kind"], React.ReactNode> = {
 
 const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void }> = ({ target, onClose }) => {
   const ids = useId();
-  // Touch sizing: the phone layout, and any coarse pointer (a phone in landscape gets the wide layout).
-  const coarse = useMediaQuery("(pointer: coarse)");
-  const touch = !useIsDesktop() || coarse;
+  const touch = useTouchLayout();
   const api = useAppStore((s) => s.api);
   const allDesktops = useAppStore((s) => s.desktops);
   const createDesktopWithApp = useAppStore((s) => s.createDesktopWithApp);
@@ -99,7 +99,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
   const [desktopId, setDesktopId] = useState<string>(target.targetDesktopId ?? "");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [sizeId, setSizeId] = useState("fit");
-  const [renderThreads, setRenderThreads] = useState(DEFAULT_RENDER_THREADS);
+  const [renderThreads, setRenderThreads] = useState(DESKTOP_DEFAULT_RENDER_THREADS);
   const [video, setVideo] = useState<DesktopVideoChoiceId>("default");
   const [suggestions, setSuggestions] = useState<DesktopSuggestionsResponse | null>(null);
   const [listOpen, setListOpen] = useState(false);
@@ -184,6 +184,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
   };
 
   const onCommandKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKey(event)) return;
     if (event.key === "ArrowDown" && ranked.length > 0) {
       event.preventDefault();
       setListOpen(true);
@@ -240,7 +241,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
           onClose={onClose}
         />
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-          <Field id={`${ids}-command`} label="Command" error={commandError}>
+          <Field id={`${ids}-command`} label="Command" error={commandError ?? undefined}>
             <div className="relative">
               <Input
                 id={`${ids}-command`}

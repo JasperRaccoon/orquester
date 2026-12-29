@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/fork.ts
 //!
-//! OpenCode adapter: forking a conversation into ANOTHER thread (thread lineage, spec 2026-10-14 §6).
+//! OpenCode adapter: forking a conversation into ANOTHER thread.
 //!
-//! Native: `POST /session/:id/fork {messageID?, directory}` copies the source session's messages BEFORE `messageID` (all of them without one)
+//! Native: `POST /session/:id/fork {messageID?}` copies the source session's messages BEFORE `messageID` (all of them without one)
 //! into a new session, re-minting every message id (fixtures README observation 17): the call a rewind already makes (`session.rs`
 //! `rollback_thread`), and which is likewise verified here by the fork's message count. The source session is only read: unlike a rewind, nothing
 //! re-points it. The child resumes the fork in place (`OpenCodeThreadSession::start`, same directory), which re-asserts its own ruleset.
@@ -58,19 +58,18 @@ pub struct ForkOpenCodeSessionInput {
     pub source_session_id: String,
     /// The message the first removed turn is known by; `None` keeps the whole conversation.
     pub first_removed_message_id: Option<String>,
-    pub directory: String,
 }
 
 /// Fork `source_session_id` before `first_removed_message_id` and answer the new session id. A fork that did not keep the asked part, or that
 /// cannot be read back, is deleted before this fails.
 pub async fn fork_open_code_session(input: ForkOpenCodeSessionInput) -> Result<String> {
-    let ForkOpenCodeSessionInput { client, source_session_id, first_removed_message_id, directory } = input;
+    let ForkOpenCodeSessionInput { client, source_session_id, first_removed_message_id } = input;
     let source = list_messages(&client, &source_session_id).await?;
     let plan = plan_open_code_fork(&source, first_removed_message_id.as_deref())?;
     if plan.expected_count == 0 {
         return Err(Error::new(OPENCODE_FORK_NO_SESSION));
     }
-    let body = ForkBody { message_id: plan.message_id.clone(), directory: Some(directory) };
+    let body = ForkBody { message_id: plan.message_id.clone() };
     let fork = client.post::<Value>(&open_code_routes::fork(&source_session_id), options().body(&body)).await?;
     let Some(fork_id) = json::get_str(&fork, &["id"]) else {
         return Err(Error::new("OpenCode session fork returned no session payload."));

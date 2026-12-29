@@ -12,6 +12,7 @@ import type { SavedPrompt } from "@orquester/api";
 
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
+import { reconnectWatcher } from "../connection/on-reconnect";
 import { promptsForProject } from "./list.logic";
 import {
   loadSavedPrompts,
@@ -34,26 +35,7 @@ export interface SavedPromptsView {
   notice: string | null;
 }
 
-let watchingConnection = false;
-
-/**
- * Mark every loaded scope stale whenever the connection comes back: the
- * `/events` stream has no replay, so a change made while it was down is only
- * seen by asking again. Installed once, on the first panel mount — before
- * that nothing is loaded that could be stale.
- */
-function watchConnection(): void {
-  if (watchingConnection) return;
-  watchingConnection = true;
-  let previous = useAppStore.getState().connectionStatus;
-  useAppStore.subscribe((state) => {
-    const status = state.connectionStatus;
-    if (status === previous) return;
-    const was = previous;
-    previous = status;
-    if (status === "connected" && was !== "connected") markSavedPromptsStale();
-  });
-}
+const watchConnection = reconnectWatcher(markSavedPromptsStale);
 
 const getSnapshot = () => savedPromptsStore.getState();
 
@@ -79,7 +61,6 @@ export function useSavedPrompts(projectPath: string): SavedPromptsView {
     void loadSavedPrompts(api, projectPath || null);
     // `key` stands for `projectPath` (a trailing slash is the same project);
     // `stale` re-runs it after a reconnect marked the rows out of date.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, connected, key, stale]);
 
   const prompts = useMemo(

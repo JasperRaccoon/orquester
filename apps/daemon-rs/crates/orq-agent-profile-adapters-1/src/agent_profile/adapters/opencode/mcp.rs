@@ -11,7 +11,7 @@
 //! ever written. An entry `{"enabled": false}` alone is an override for a server defined elsewhere.
 //!
 //! `environment` and `headers` values are secrets: they never leave this module in a view, only their keys.
-use super::jsonc::{JsonObject, is_inherited_key};
+use super::jsonc::JsonObject;
 use indexmap::IndexMap;
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::PortableMcpServer;
@@ -37,7 +37,7 @@ fn string_record(value: Option<&Value>) -> IndexMap<String, String> {
 }
 
 fn secret_keys(value: Option<&Value>) -> Option<Vec<SecretEntryView>> {
-    let keys: Vec<_> = string_record(value).into_keys().map(|key| SecretEntryView { key, set: true }).collect();
+    let keys: Vec<_> = string_record(value).into_keys().map(SecretEntryView::new).collect();
     (!keys.is_empty()).then_some(keys)
 }
 
@@ -124,8 +124,7 @@ fn resolve_secrets(label: &str, drafts: Option<&[SecretEntryDraft]>, current: &I
         if str16::trim(key).is_empty() {
             return Err(profile_errors::invalid_item(format!("Every {label} entry needs a name.")).into());
         }
-        // TS asks `key in out`, which also finds what every object inherits.
-        if out.contains_key(key) || is_inherited_key(key) {
+        if out.contains_key(key) {
             return Err(profile_errors::invalid_item(format!("{label} \"{key}\" is listed twice.")).into());
         }
         let value = match draft {

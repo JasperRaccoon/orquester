@@ -1,5 +1,5 @@
 /**
- * Bring-your-own machines (Devices phase 3 §2.1): pairing, settings, removal, and lending a machine
+ * Bring-your-own machines: pairing, settings, removal, and lending a machine
  * to a project or a chat. The provider side is `providers/byo.ts`; the pairing script is
  * `bootstrap/bootstrap.ts` (`byoPairingScript`); connection state and release live in the
  * lifecycle (`BoxLifecycle.connectionChanged`, `BoxLifecycle.release`).
@@ -40,7 +40,7 @@ import type { BoxHub } from "../contracts.ts";
 import { hashSecret, secretMatches } from "../hub/auth.ts";
 import { BYO_REGION, byoMachineIdle } from "../providers/byo.ts";
 import { runBoxCommand, type BoxSetupLog } from "./box-exec.ts";
-import { BoxError, errorLine } from "./errors.ts";
+import { BoxError, boxesDisabled, errorLine } from "./errors.ts";
 import { newBoxId, type BoxClock, type BoxLifecycle, type StoredBoxProject } from "./lifecycle.ts";
 import { PROJECT_DELETED_FIELD } from "./registry.ts";
 import type { BoxSettings } from "./settings.ts";
@@ -215,13 +215,13 @@ export class ByoMachines {
   }
 
   /**
-   * "Pair over SSH" (tailnet machines spec §4.2): the `pairing` record and its unattended script
+   * "Pair over SSH": the `pairing` record and its unattended script
    * with a fresh bootstrap token, as if its one-time code had just been spent; no code exists.
    * The caller runs the script on the machine over SSH (stdin only) and calls {@link remove} when
    * that failed.
    */
   async addForSsh(request: ByoSshPairingRequest): Promise<ByoSshPairing> {
-    if (!this.deps.enabled()) throw new BoxError(409, "BOXES_DISABLED", "Ephemeral AI VMs is turned off in Settings → Plugins.");
+    if (!this.deps.enabled()) throw boxesDisabled();
     const name = machineName(request.name);
     const daemonUrl = normalizeDaemonUrl(request.daemonUrl);
     const id = await this.insertPairingRecord(request.kind, name, request.connectRoute, "Pairing over SSH: installing orq-agent…");

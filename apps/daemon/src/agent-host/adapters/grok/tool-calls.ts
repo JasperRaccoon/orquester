@@ -1,6 +1,6 @@
 /**
- * Grok adapter — tool calls: a call's frames coalesced into its item rows
- * (§4.2), a finished call never started again, and the one-call close the
+ * Grok adapter — tool calls: a call's frames coalesced into its item rows,
+ * a finished call never started again, and the one-call close the
  * adapter writes itself (a Stop, a steer's cancel, the session's end, a
  * subagent's end). A call's answer may start or end background work — a
  * `spawn_subagent` call is a roster agent (`subagents.ts`); a shell, a
@@ -48,7 +48,6 @@ import { xaiToolMeta } from "./xai-meta.ts";
 import { isGrokSessionToolCall } from "./session-tools.ts";
 
 export interface ToolTrack extends ToolCallSnapshot {
-  readonly toolCallId: string;
   kind?: string;
   rawInput?: unknown;
   itemType: ReturnType<typeof itemTypeFromToolKind>;
@@ -71,8 +70,7 @@ export interface ToolTrack extends ToolCallSnapshot {
   /**
    * A subagent's own call — its child session made it — and the turn it
    * rides: the turn live when its FIRST frame arrived, absent between parent
-   * turns, for every row of the call (AGENTS.md, "Agent rows must survive
-   * resumes and retention", rule 6). A parent call has neither.
+   * turns, for every row of the call. A parent call has neither.
    */
   owned?: { readonly agentId: string; readonly turnId: string | undefined };
 }
@@ -159,7 +157,6 @@ export function toolCall(
       : (command ?? contentText ?? title ?? undefined);
 
   const next: ToolTrack = {
-    toolCallId,
     kind: kind ?? undefined,
     rawInput,
     // `_meta["x.ai/tool"].kind` is Grok's own authoritative discriminant, it
@@ -170,7 +167,7 @@ export function toolCall(
       finished?.itemType ??
       (spawnsSubagent
         ? "collab_agent_tool_call"
-        : // A session tool is an MCP call (design 2026-10-14 §1.5), whatever
+        : // A session tool is an MCP call, whatever
           // kind Grok files it under — sticky, as a later frame may not repeat
           // the `_meta` that named it (nothing else here is an MCP call).
           previous?.itemType === "mcp_tool_call" ||
@@ -204,6 +201,12 @@ export function toolCall(
   const events: RuntimeEvent[] = [];
   const terminal = status === "completed" || status === "failed";
 
+  const raw: RuntimeEventRaw = {
+    source: ACP_RAW_SOURCE,
+    method: `session/update:${method}`,
+    payload: params
+  };
+
   if (decision.emit) {
     // A tool call ends its author's current bubble and thinking block.
     events.push(...(owner === undefined ? closeAssistantSegment(state) : closeChildSegments(state, owner)));
@@ -235,15 +238,10 @@ export function toolCall(
           : { locations: update.locations })
       }
     };
-    const lifecycleRaw: RuntimeEventRaw = {
-      source: ACP_RAW_SOURCE,
-      method: `session/update:${method}`,
-      payload: params
-    };
     events.push(
       next.owned === undefined
-        ? eventWithItem(state, lifecycle, payload, toolCallId, lifecycleRaw)
-        : ownedEvent(state, lifecycle, payload, next.owned.agentId, next.owned.turnId, toolCallId, lifecycleRaw)
+        ? eventWithItem(state, lifecycle, payload, toolCallId, raw)
+        : ownedEvent(state, lifecycle, payload, next.owned.agentId, next.owned.turnId, toolCallId, raw)
     );
   } else {
     next.skippedSinceEmit = decision.skipped;
@@ -256,11 +254,6 @@ export function toolCall(
     state.tools.set(toolCallId, next);
   }
 
-  const raw: RuntimeEventRaw = {
-    source: ACP_RAW_SOURCE,
-    method: `session/update:${method}`,
-    payload: params
-  };
   if (owner !== undefined) {
     // A child's plan mode is its own session's; the thread's is the parent's.
     events.push(

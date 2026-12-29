@@ -1,12 +1,12 @@
 /**
- * Agent host — in-memory fakes of the `services.ts` seams (spec §9).
+ * Agent host — in-memory fakes of the `services.ts` seams.
  *
  * Every package under the host codes against `ThreadStore`, `Ingestion` and
  * `CheckpointService`; these are the doubles that let one be built and tested
  * before its neighbour exists. They implement the interfaces honestly — the
  * store assigns a per-thread monotonic `seq` and writes the receipt in the same
  * step that appends the events, so a receipt never exists for events that did
- * not land (§5.1) — and they never sleep.
+ * not land — and they never sleep.
  */
 
 import type {
@@ -20,6 +20,10 @@ import type {
   ProviderSessionBindingPatch,
   ThreadFoldState,
   ThreadHead,
+  ThreadItem,
+  ThreadItemOutputResponse,
+  ThreadItemOutputWindowQuery,
+  ThreadItemOutputWindowResponse,
   AttachmentRef,
   AgentAdapterId
 } from "@orquester/api/agent-chat";
@@ -43,8 +47,9 @@ import type {
   ThreadTail,
   TurnDiffSummary
 } from "../../services.ts";
-import type { AdapterLogger } from "../../adapter.ts";
+import type { AdapterLogger, Clock, IdGen } from "../../adapter.ts";
 import { mergeSessionBinding } from "../../store/binding.ts";
+import { ToolOutputJoin, joinToolOutput } from "../../store/tool-output.ts";
 import type { LaunchConfigStore, ThreadLaunchConfig } from "../launch-config.ts";
 
 // ---------------------------------------------------------------------------
@@ -55,15 +60,23 @@ export interface FakeThreadStore extends ThreadStore {
   /** Every event ever appended, per thread. */
   readonly logs: Map<string, DomainEvent[]>;
   readonly heads: Map<string, ThreadHead>;
-  /** `binding.json`, per thread (§3.3). Survives a `createTestHost` restart. */
+  /** `binding.json`, per thread. Survives a `createTestHost` restart. */
   readonly bindings: Map<string, ProviderSessionBinding>;
   readonly receipts: Map<string, CommandReceipt>;
-  /** Cut the log at `index`, as a malformed line would (§5.1). */
+  /** Cut the log at `index`, as a malformed line would. */
   truncateAt(threadId: string, index: number): void;
-  /** Host updates (P2.3 R16): another host's thread, read with no write. */
+  /** Host updates: another host's thread, read with no write. */
   readThreadReadOnly(threadId: string): Promise<ForeignThreadRead | null>;
+  /** An activity's newest write. A message is not looked for: the fold holds those here. */
+  readItem(threadId: string, itemId: string): Promise<ThreadItem | null>;
+  readToolOutput(threadId: string, itemId: string): Promise<ThreadItemOutputResponse | null>;
+  readToolOutputWindow(
+    threadId: string,
+    itemId: string,
+    window: ThreadItemOutputWindowQuery
+  ): Promise<ThreadItemOutputWindowResponse | null>;
   /**
-   * `state.json` per thread, as `saveFoldSnapshot` wrote it (A2). Plant a
+   * `state.json` per thread, as `saveFoldSnapshot` wrote it. Plant a
    * stale or broken snapshot here to drive the fallback: `loadFoldSnapshot`
    * validates it exactly as the real store validates the file.
    */
@@ -151,6 +164,32 @@ export function createFakeThreadStore(): FakeThreadStore {
       return store.readTail(threadId, 0);
     },
 
+    async readItem(threadId: string, itemId: string): Promise<ThreadItem | null> {
+      const { events } = await store.readAll(threadId);
+      for (const event of [...events].reverse()) {
+        if (event.type === "thread.activity-appended" && event.payload.activity.id === itemId) {
+          return event.payload.activity;
+        }
+      }
+      return null;
+    },
+
+    async readToolOutput(threadId: string, itemId: string): Promise<ThreadItemOutputResponse | null> {
+      return joinToolOutput((await store.readAll(threadId)).events, itemId);
+    },
+
+    async readToolOutputWindow(
+      threadId: string,
+      itemId: string,
+      window: ThreadItemOutputWindowQuery
+    ): Promise<ThreadItemOutputWindowResponse | null> {
+      const joined = await store.readToolOutput(threadId, itemId);
+      if (joined === null) return null;
+      const join = new ToolOutputJoin(joined.toolUseId);
+      for (const event of (await store.readAll(threadId)).events) join.push(event);
+      return join.window(window);
+    },
+
     /**
      * The real store's cursor rules over the synthetic positions: an offset
      * that is not a line boundary, past the end, or whose line does not carry
@@ -227,10 +266,6 @@ export function createFakeThreadStore(): FakeThreadStore {
 
     async lastSeq(threadId: string): Promise<number> {
       return lastSeqOf(threadId);
-    },
-
-    async logLength(threadId: string): Promise<number> {
-      return logBytesOf(threadId);
     },
 
     /**
@@ -328,7 +363,7 @@ export function createFakeThreadStore(): FakeThreadStore {
       return [...new Set([...logs.keys(), ...heads.keys()])];
     },
 
-    /** Host updates (P2.3 R16): another host's thread, read with no write. */
+    /** Host updates: another host's thread, read with no write. */
     async readThreadReadOnly(threadId: string) {
       const head = heads.get(threadId);
       if (head === undefined && !logs.has(threadId)) return null;
@@ -369,7 +404,7 @@ export function createFakeThreadStore(): FakeThreadStore {
         name: input.name,
         ...(input.mimeType !== undefined ? { mimeType: input.mimeType } : {}),
         sizeBytes: 0,
-        // Mirrors the real store: the upload reply names the absolute path (§7.4).
+        // Mirrors the real store: the upload reply names the absolute path.
         path: input.sourcePath
       };
     },
@@ -414,8 +449,6 @@ export function createFakeIngestion(input: {
         await input.sink(event.threadId, events);
       }
     },
-    async flushTurn(): Promise<void> {},
-    async finalizeReasoning(): Promise<void> {},
     async flushThread(): Promise<void> {},
     async forget(): Promise<void> {},
     async drain(): Promise<void> {}
@@ -557,9 +590,7 @@ export function createRecordingLogger(): RecordingLogger {
 // Deterministic clock and ids
 // ---------------------------------------------------------------------------
 
-export interface TestClock {
-  now(): Date;
-  nowIso(): string;
+export interface TestClock extends Clock {
   advance(ms: number): void;
   set(ms: number): void;
 }
@@ -578,11 +609,7 @@ export function createTestClock(startMs = 0): TestClock {
   };
 }
 
-export function createTestIdGen(): {
-  eventId(): string;
-  messageId(prefix: string): string;
-  uuid(): string;
-} {
+export function createTestIdGen(): IdGen {
   let counter = 0;
   const next = (): number => {
     counter += 1;
@@ -607,6 +634,9 @@ export function createMemoryLaunchConfigStore(): LaunchConfigStore & {
     },
     async save(threadId: string, config: ThreadLaunchConfig): Promise<void> {
       entries.set(threadId, config);
+    },
+    async remove(threadId: string): Promise<void> {
+      entries.delete(threadId);
     }
   };
 }

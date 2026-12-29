@@ -11,8 +11,7 @@
 import { SYSTEM_ACCOUNT_ID, type AgentAccount, type SessionSummary } from "@orquester/api";
 import type { ChatLimitFailover, ChatUsageLimitState } from "@orquester/api/agent-chat";
 
-import { shortAccountLabel } from "../account-label";
-import { chatAccountSwitchSupported } from "./account-switch";
+import { chatAccountLabel, chatAccountSwitchSupported } from "./account-switch";
 
 /** "2d 3h", "1h 12m", "12m", "<1m" — floored, never negative. */
 function formatLimitCountdown(ms: number): string {
@@ -26,10 +25,6 @@ function formatLimitCountdown(ms: number): string {
   return `${mins}m`;
 }
 
-function dayKey(date: Date): string {
-  return date.toLocaleDateString("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
-}
-
 /**
  * The wall clock a limit resets (or the chat resumes) at: "3:40 PM" today, "Tue 3:40 PM" within
  * the week, "Oct 28, 3:40 PM" further out. "" for an unreadable stamp.
@@ -41,19 +36,12 @@ function formatLimitClock(iso: string, now: number): string {
   const time = date
     .toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
     .replace(/[\u202f\u00a0]/g, " ");
-  if (dayKey(date) === dayKey(new Date(now))) return time;
+  if (date.toDateString() === new Date(now).toDateString()) return time;
   const ahead = date.getTime() - now;
   if (ahead > 0 && ahead < 6 * 24 * 60 * 60_000) {
     return `${date.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
   }
   return `${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
-}
-
-/** An account id as the chat surfaces name it: "System" for the system login, else its short label. */
-function limitAccountLabel(accountId: string | undefined, accounts: readonly AgentAccount[] | undefined): string {
-  if (!accountId || accountId === SYSTEM_ACCOUNT_ID) return "System";
-  const account = (accounts ?? []).find((candidate) => candidate.id === accountId);
-  return shortAccountLabel(account?.label) || accountId;
 }
 
 /** "at 3:40 PM (in 1h 12m)", or "shortly" once the time is (about) here. */
@@ -95,7 +83,7 @@ function usageLimitStatusText(state: ChatUsageLimitState, now: number): string {
 export interface UsageLimitBannerModel {
   /** "Usage limit reached on <account>", or "Model at capacity" (an overload). */
   title: string;
-  /** "· Resumes automatically at 3:40 PM (in 1h 12m)", "· Resets at …", "· Reset time unknown". */
+  /** "Resumes automatically at 3:40 PM (in 1h 12m)", "Resets at …", "Reset time unknown". */
   detail: string;
   /** The provider's own message, for the banner's tooltip. */
   tooltip: string;
@@ -130,8 +118,8 @@ export function usageLimitBannerModel(input: {
     chatAccountSwitchSupported({ refId: input.refId }) &&
     (input.accounts ?? []).some((account) => account.agent === input.refId && account.id !== current && !account.needsReauth);
   return {
-    title: overloaded ? "Model at capacity" : `Usage limit reached on ${limitAccountLabel(state.accountId, input.accounts)}`,
-    detail: `· ${usageLimitStatusText(state, input.now)}`,
+    title: overloaded ? "Model at capacity" : `Usage limit reached on ${chatAccountLabel({ accountId: state.accountId, accounts: input.accounts })}`,
+    detail: usageLimitStatusText(state, input.now),
     tooltip: state.message ?? (overloaded ? "The provider had no capacity for the model." : "The agent's account ran out of quota."),
     toggle,
     busy,
@@ -142,8 +130,8 @@ export function usageLimitBannerModel(input: {
 /** The notice after a switch: "Switched to <to> after a usage limit on <from>". */
 export function limitFailoverText(failover: ChatLimitFailover, accounts: readonly AgentAccount[] | undefined): { title: string; detail: string } {
   return {
-    title: `Switched to ${limitAccountLabel(failover.toAccountId, accounts)}`,
-    detail: `after a usage limit on ${limitAccountLabel(failover.fromAccountId, accounts)}`
+    title: `Switched to ${chatAccountLabel({ accountId: failover.toAccountId, accounts })}`,
+    detail: `after a usage limit on ${chatAccountLabel({ accountId: failover.fromAccountId, accounts })}`
   };
 }
 

@@ -12,8 +12,8 @@
  * terminal launches have the same tools.
  */
 
-import { readFile } from "node:fs/promises";
-import { writeFileAtomic } from "../agent-hooks.ts";
+import { asRecord } from "@orquester/config/json";
+import { readTextOrNull, writeFileAtomic } from "../agent-hooks.ts";
 
 export interface HomePrepLogger {
   warn?: (...args: unknown[]) => void;
@@ -21,7 +21,9 @@ export interface HomePrepLogger {
 
 /**
  * Mark `projectDir` trusted in the `.claude.json` that the thread's home owns,
- * and force onboarding complete. Returns true when a write happened.
+ * and force onboarding complete. Returns true when a write happened. A config
+ * that cannot be read or parsed is left untouched: a fresh one in its place
+ * would lose the user's login, MCP servers and other projects.
  *
  * `claudeConfigFile` is `<CLAUDE_CONFIG_DIR>/.claude.json` for the thread — a
  * managed account home or the system config file — the same rule
@@ -36,15 +38,12 @@ export async function markClaudeProjectTrusted(
   logger?: HomePrepLogger
 ): Promise<boolean> {
   try {
-    let config: Record<string, unknown> = {};
-    try {
-      const parsed: unknown = JSON.parse(await readFile(claudeConfigFile, "utf8"));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        config = parsed as Record<string, unknown>;
-      }
-    } catch {
-      // Absent or unreadable: a fresh home. Writing the minimal shape is
-      // correct — `seedClaudeConfig` merges onto whatever is there next time.
+    // A read failure throws: what cannot be read must not be replaced.
+    const config = parseClaudeConfig((await readTextOrNull(claudeConfigFile)) ?? "");
+    if (config === null) {
+      // The parser's own error quotes the file, which may hold credentials.
+      logger?.warn?.(`could not mark ${projectDir} trusted: ${claudeConfigFile} is not a JSON object, so it was left as it is`);
+      return false;
     }
     const next = applyClaudeProjectTrust(config, projectDir);
     if (next === null) return false;
@@ -57,6 +56,16 @@ export async function markClaudeProjectTrusted(
   }
 }
 
+/** The config a file holds: `{}` for a blank one (a fresh home), null for anything that is no JSON object. */
+function parseClaudeConfig(raw: string): Record<string, unknown> | null {
+  if (raw.trim() === "") return {};
+  try {
+    return asRecord(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Pure half of {@link markClaudeProjectTrusted}. Returns the config to write,
  * or null when nothing would change (no write churn on every turn).
@@ -65,14 +74,8 @@ function applyClaudeProjectTrust(
   config: Record<string, unknown>,
   projectDir: string
 ): Record<string, unknown> | null {
-  const projects =
-    config.projects && typeof config.projects === "object" && !Array.isArray(config.projects)
-      ? { ...(config.projects as Record<string, unknown>) }
-      : {};
-  const existing =
-    projects[projectDir] && typeof projects[projectDir] === "object" && !Array.isArray(projects[projectDir])
-      ? projects[projectDir] as Record<string, unknown>
-      : {};
+  const projects = { ...asRecord(config.projects) };
+  const existing = asRecord(projects[projectDir]) ?? {};
   const alreadyTrusted =
     existing.hasTrustDialogAccepted === true &&
     existing.hasCompletedProjectOnboarding === true &&

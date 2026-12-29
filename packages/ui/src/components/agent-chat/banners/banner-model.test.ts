@@ -131,7 +131,7 @@ test("an agent's request for a secret docks after approvals and questions, befor
 });
 
 // ---------------------------------------------------------------------------
-// Orquester approval cards (unified MCP §7.1)
+// Orquester approval cards
 // ---------------------------------------------------------------------------
 
 test("an Orquester card comes after a provider approval and before everything else", () => {
@@ -204,10 +204,9 @@ test("a preview is cut when the summary says so or any section is partial", () =
   assert.equal(toolApprovalPreviewIsCut(parsed({ sections: [{ kind: "diff", title: "d", unifiedDiff: "+a", partial: true }] })), true);
 });
 
-// boxes: the temporary-box card (Ephemeral AI VMs §13.2) is named for what it is.
-test("a create_box card reads as renting a VM, by its kind or, before this build knows the kind, by its tool", () => {
-  assert.equal(isBoxApprovalCard({ kind: "box" as never }), true);
-  const unknownKind = parsed({ kind: "box", family: "boxes", tool: "create_box" });
+// boxes: the temporary-box card is named for what it is.
+test("a create_box card reads as renting a VM, by its tool, even with a kind this build does not know", () => {
+  const unknownKind = parsed({ kind: "later", family: "boxes", tool: "create_box" });
   assert.equal(unknownKind.kind, "unknown");
   assert.equal(isBoxApprovalCard(unknownKind), true);
   assert.notEqual(toolApprovalKindBadge(unknownKind), toolApprovalKindBadge(parsed({ kind: "unknown" })));

@@ -42,19 +42,6 @@ pub fn totalmem() -> i64 {
     let _ = unsafe { sysctl(c"hw.memsize", &mut bytes) };
     bytes as i64
 }
-/// `os.freemem()`, in bytes: the pages nothing is in, so far less than a new program could use.
-#[allow(deprecated)]
-pub fn freemem() -> i64 {
-    // SAFETY: the count says how much room there is, in words.
-    unsafe {
-        let mut info: libc::vm_statistics = std::mem::zeroed();
-        let mut count = (size_of::<libc::vm_statistics>() / size_of::<libc::integer_t>()) as libc::mach_msg_type_number_t;
-        if libc::host_statistics(host(), libc::HOST_VM_INFO, (&raw mut info).cast(), &mut count) != libc::KERN_SUCCESS {
-            return 0;
-        }
-        i64::from(info.free_count) * libc::sysconf(libc::_SC_PAGESIZE)
-    }
-}
 
 /// `os.cpus()`.
 #[allow(deprecated)]

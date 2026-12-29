@@ -7,7 +7,7 @@
 use crate::todos::{TodoListManager, TodoPatch};
 use fastify::Fastify;
 use orq_api_5::api_pkg::{TodoItemRef, ToggleTodoItemResponse};
-use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
+use orq_mcp_1::mcp::result::{clip_text, quoted};
 use rt::{ErrorClass, Result, json, num, re, str16};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -72,12 +72,6 @@ fn available_items(tasks: &[TaskLine]) -> String {
         tasks.iter().take(MAX_LISTED_ITEMS).map(|task| format!("{}. {}", task.index, clip_text(task.item, MAX_LISTED_ITEM_CHARS))).collect();
     let listed = listed.join(", ");
     if tasks.len() > MAX_LISTED_ITEMS { format!("{listed}, … ({} items)", tasks.len()) } else { listed }
-}
-
-/// A caller's value (a list id, an item's text) as a refusal quotes it: capped, quoted and escaped onto one line. The cap is in code
-/// points and comes BEFORE the escaping, so a control character costs six characters: a quote is at most 602.
-fn quoted(text: &str) -> String {
-    json::quote(&clip_text(text, MAX_ECHO_CHARS))
 }
 
 /// A refusal of the caller's item (400 on the route): the message names the list's items.

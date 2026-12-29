@@ -3,31 +3,33 @@
  * owner's pid) so a second daemon on the same appdir waits too.
  *
  * The pid file is written atomically inside the dir (temp file + rename), so a reader never sees
- * half of it. A lock whose owner pid is gone is stale and taken over; a dir with no readable pid is
+ * half of it. A lock whose owner pid is gone is stale and taken over; a dir with no pid is
  * held while it is young (its owner may be between `mkdir` and the rename) and stale only after
  * {@link EMPTY_LOCK_STALE_MS}. A takeover renames the stale dir aside and removes it only if it is
  * still the same dir it judged (same inode), so it never removes a lock another daemon just took.
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { readTextOrNull } from "../../agent-hooks.ts";
 import { delay, isProcessAlive } from "../android/procs.ts";
 
 const queues = new Map<string, Promise<unknown>>();
 
-/** A lock dir without a readable pid file is taken over only once it is this old. */
+/** A lock dir without a pid is taken over only once it is this old. */
 export const EMPTY_LOCK_STALE_MS = 30_000;
 const POLL_MS = 500;
 
 export type LockOwner = { state: "free" } | { state: "held" } | { state: "stale"; ino: number };
 
-/** What the lock dir at `path` is now: free, held by a live owner (or too young to judge), or stale. */
+/** What the lock dir at `path` is now: free, held by a live owner (or too young to judge), or stale. Rejects when its owner cannot be read. */
 export async function inspectLock(path: string): Promise<LockOwner> {
   const info = await stat(path).catch(() => null);
   if (!info) return { state: "free" };
-  const owner = Number((await readFile(join(path, "pid"), "utf8").catch(() => "")).trim());
+  const pid = (await readTextOrNull(join(path, "pid"))) ?? "";
+  const owner = Number(pid.trim());
   if (Number.isInteger(owner) && owner > 0) {
     // Our own pid: a crashed earlier run of this pid (this process queues its own takers first).
     return owner !== process.pid && (await isProcessAlive(owner)) ? { state: "held" } : { state: "stale", ino: info.ino };

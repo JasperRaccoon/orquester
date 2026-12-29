@@ -145,7 +145,7 @@ fn has_children(node: &ScanNode) -> bool {
 
 fn to_storage_node(node: &ScanNode, name: &str, path: &str, depth_left: i64, context: &QueryContext<'_>) -> StorageNode {
     let kind = if node.dir { StorageNodeKind::Dir } else { StorageNodeKind::File };
-    let actions = Some(context.guard.actions_for(path, kind));
+    let actions = Some(context.guard.actions_for(path));
     // The guard reads any second level under the workspaces root as a project: a loose file there (`<workspace>/README.md`) is not one.
     let project = context.guard.project_for(path).filter(|project| node.dir || path != project.project_path);
     StorageNode {
@@ -325,24 +325,13 @@ pub fn remove_from_scan(scan: &mut SavedScan, path: &str) -> bool {
     true
 }
 
-/// `from` was renamed to `to` (same directory): rename its node (an entry it replaced is dropped first). A move to another directory is
-/// not tracked and drops the node. False when the scan does not hold `from`.
+/// `from` was renamed to `to` (same directory): rename its node (an entry it replaced is dropped first). False when the scan does not hold `from`.
 pub fn rename_in_scan(scan: &mut SavedScan, from: &str, to: &str) -> bool {
     let Some(found) = find_node(scan, from).filter(|found| !found.ancestors.is_empty()) else { return false };
-    // The directory, and the name in it.
-    let split = |path: &str| {
-        let slash = path.rfind('/');
-        let parent = slash.filter(|at| *at > 0).map_or("/", |at| &path[..at]).to_owned();
-        (parent, path[slash.map_or(0, |at| at + 1)..].to_owned())
-    };
-    let ((to_parent, new_name), (from_parent, _)) = (split(to), split(from));
-    if to_parent != from_parent || new_name.is_empty() {
-        return remove_from_scan(scan, from);
-    }
     if find_node(scan, to).is_some() {
         remove_from_scan(scan, to);
     }
-    found.node.borrow_mut().name = new_name;
+    found.node.borrow_mut().name = to.rsplit('/').next().unwrap_or(to).to_owned();
     true
 }
 

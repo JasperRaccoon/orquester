@@ -1,5 +1,5 @@
 /**
- * Claude adapter — the resume cursor (spec §4.1).
+ * Claude adapter — the resume cursor.
  *
  * `resumeCursor` is `unknown` by contract: this adapter owns its shape and it
  * is the only thing persisted for resume. **A cursor that fails its own shape
@@ -23,29 +23,8 @@
  * still written, because an older host reads nothing else.
  */
 
-/**
- * The same shape rule the host's §6.1 create-time resume
- * (`orchestration/resume.ts`) and the terminal launch path (`resumeLaunchArgs`
- * in `apps/daemon/src/sessions.ts`) apply: the leading character excludes `-`,
- * so an id can never arrive as a flag, and no `..` segment survives.
- *
- * It is deliberately **not** a uuid check. Claude's own session ids are uuids
- * today, but the cursor also arrives in the minimal `{threadId, resume}` form
- * the resume picker builds, and a uuid-only rule would silently degrade a
- * perfectly good resume into a fresh session — the one outcome §6.1 exists to
- * prevent.
- */
-const RESUME_ID_PATTERN = /^[\w.][\w.\-/]*$/;
-
-function isResumeId(value: unknown): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 256) {
-    return false;
-  }
-  if (!RESUME_ID_PATTERN.test(value)) {
-    return false;
-  }
-  return !value.split("/").includes("..");
-}
+import { isRecord } from "@orquester/config/json";
+import { isUsableConversationId } from "../../orchestration/resume.ts";
 
 /**
  * One turn boundary: OUR turn id — the fold's, the one a `RollbackTarget`
@@ -85,7 +64,7 @@ export interface ClaudeResumeCursor {
  * `undefined`, which the caller reads as "start a fresh session".
  *
  * Both the **full** cursor this adapter writes and the **minimal**
- * `{threadId, resume}` form the host builds for a create-time resume (§6.1,
+ * `{threadId, resume}` form the host builds for a create-time resume (by
  * `orchestration/resumeCursorFor`) are accepted: every field beyond `resume`
  * is optional and the adapter refreshes them itself on the first turn.
  */
@@ -94,18 +73,19 @@ export function readClaudeResumeCursor(
   /**
    * The thread this cursor is about to be used for. A cursor that names a
    * DIFFERENT thread is rejected: "one live session per thread, a resume cursor
-   * must never be advanced by two processes" (§3.1) depends on it, and the
+   * must never be advanced by two processes" depends on it, and the
    * field's whole purpose is to catch a cursor copied onto the wrong thread.
    * Optional so a caller that is only validating a shape need not have one.
    */
   expectedThreadId?: string
 ): ClaudeResumeCursor | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const record = value as Record<string, unknown>;
   const resume = record.resume;
-  if (!isResumeId(resume)) {
+  // Not a uuid check: the ids of the resume picker's minimal cursor pass here too.
+  if (!isUsableConversationId(resume)) {
     return undefined;
   }
   const threadId = typeof record.threadId === "string" ? record.threadId : undefined;
@@ -116,7 +96,7 @@ export function readClaudeResumeCursor(
   ) {
     return undefined;
   }
-  const resumeSessionAt = isResumeId(record.resumeSessionAt)
+  const resumeSessionAt = isUsableConversationId(record.resumeSessionAt)
     ? record.resumeSessionAt
     : undefined;
   const turnCount =
@@ -152,7 +132,7 @@ function readTurnBoundaries(value: unknown): ClaudeTurnBoundary[] | undefined {
   }
   const boundaries: ClaudeTurnBoundary[] = [];
   for (const entry of value) {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    if (!isRecord(entry)) {
       continue;
     }
     const { turnId, uuid } = entry as { turnId?: unknown; uuid?: unknown };

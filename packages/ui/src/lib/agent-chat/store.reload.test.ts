@@ -10,17 +10,12 @@ async function loadPage(): Promise<void> {
   ({ isComposerSending } = page.sends);
 }
 /**
- * A reload never loses or duplicates a message (§7.4).
+ * A reload never loses or duplicates a message.
  *
- * `submit` clears the draft before the send leaves, and a queued message lives
- * in the thread store: a reload used to take both with it. What was still
- * sending came back only if its post had reached the host; the queue did not
- * come back at all. Now every send in flight and every queued message not yet
- * delivered is kept in the tab's `sessionStorage` with its `commandId`, and
- * the thread's first store after the reload picks it up: a send is re-posted
- * under the SAME id — the host's receipt turns a delivered one into a no-op —
- * or, too old for that, comes back to the draft; the queue comes back as it
- * was.
+ * Sends in flight and undelivered queued messages stay in the tab's
+ * `sessionStorage` with their `commandId`. After a reload a send is re-posted
+ * under the SAME id (the host's receipt makes a delivered one a no-op) or, if
+ * too old, returns to the draft; the queue comes back as it was.
  *
  * A reload is simulated in-process: every module-level memory of the page is
  * dropped (the thread stores, the send registry, the outbox's page identity)
@@ -46,7 +41,7 @@ let releaseThreadStore: typeof import("./store")["releaseThreadStore"];
 let retainThreadStore: typeof import("./store")["retainThreadStore"];
 import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
-import { head, snapshot, stamp } from "./test-helpers";
+import { head, inertTransport, mapStorage, queuedDraft, snapshot, stamp } from "./test-helpers";
 
 const DRAFTS_KEY = "orquester:agent-chat-drafts";
 const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
@@ -57,20 +52,23 @@ const NOW = Date.parse(stamp(1));
 let session = new Map<string, string>();
 let local = new Map<string, string>();
 
-function storage(backing: () => Map<string, string>) {
-  return {
-    getItem: (key: string) => backing().get(key) ?? null,
-    setItem: (key: string, value: string) => void backing().set(key, value),
-    removeItem: (key: string) => void backing().delete(key),
-    clear: () => backing().clear(),
-    key: (index: number) => [...backing().keys()][index] ?? null,
-    get length() {
-      return backing().size;
-    }
-  };
-}
-
 const flush = (): Promise<void> => new Promise((resolve) => queueMicrotask(resolve));
+
+/** Mounts a composer for thread A that does nothing but take a failed send back. Returns its unmount. */
+const mountComposer = (
+  restoreFailedSend: (restore: FailedSendRestore<StagedAttachment>) => boolean
+): (() => void) =>
+  registerComposerHandle("A", {
+    insertText: () => {},
+    stageAttachment: () => false,
+    returnMessage: () => [],
+    focusAtEnd: () => {},
+    openControl: () => {},
+    sendText: () => false,
+    submitText: () => ({ ok: false, reason: "not in this test" }),
+    restoreFailedSend
+  });
+
 /** Let every queued microtask run — a command's whole await chain settles. */
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
@@ -84,14 +82,12 @@ interface Attempt {
 /** A transport whose command responses are controlled by the test. */
 function fakeHost() {
   const attempts: Attempt[] = [];
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
-  const unused = async (): Promise<never> => {
-    throw new Error("unused");
-  };
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
   const transport: AgentChatTransport = {
+    ...inertTransport,
     stream(_sessionId, _options, handlers) {
-      onFrame = handlers.onFrame;
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      onFrames = handlers.onFrames;
+      return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
     },
     command(_sessionId, name, body) {
       const record = body as unknown as Record<string, unknown>;
@@ -103,27 +99,12 @@ function fakeHost() {
           fail: reject
         });
       });
-    },
-    switchAccount: unused,
-    switchProfile: unused,
-    read: unused,
-    readItem: unused,
-    readHistory: unused,
-    search: unused,
-    turnDiff: unused,
-    async providers() {
-      return { providers: [], hostInstanceId: "h1" };
-    },
-    refreshProvider: unused,
-    upload: unused,
-    async fetchAttachment() {
-      return new ArrayBuffer(0);
     }
   };
   return {
     transport,
     attempts,
-    push: (frame: AgentChatStreamFrame) => onFrame?.(frame),
+    push: (frame: AgentChatStreamFrame) => onFrames?.([frame]),
     posted: () => attempts.map((attempt) => [attempt.body.input, attempt.body.commandId])
   };
 }
@@ -215,17 +196,7 @@ const queuedLeft = (id: string, text: string, overrides: Record<string, unknown>
   kind: "queued",
   pageId: "previous-page",
   sessionId: "A",
-  message: {
-    id,
-    commandId: `c-${id}`,
-    text,
-    attachments: [],
-    context: [],
-    interactionMode: "default",
-    queuedAfterToolActivityId: null,
-    holdUntilUserAction: false,
-    queuedAt: stamp(1)
-  },
+  message: { ...queuedDraft(text), id, commandId: `c-${id}`, queuedAt: stamp(1) },
   ...overrides
 });
 
@@ -233,22 +204,13 @@ const stored = (): string | null => session.get(COMPOSER_OUTBOX_KEY) ?? null;
 const persistedDraft = (sessionId: string): { text: string; attachments: AttachmentRef[] } | undefined =>
   JSON.parse(local.get(DRAFTS_KEY) ?? "{}")[sessionId];
 
-const queuedInput = (text: string) => ({
-  text,
-  attachments: [],
-  context: [],
-  interactionMode: "default" as const,
-  queuedAfterToolActivityId: null,
-  holdUntilUserAction: false
-});
-
 describe("a reload never loses or duplicates a message", () => {
   beforeEach(async () => {
     mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
     session = new Map();
     local = new Map();
-    (globalThis as unknown as { sessionStorage: unknown }).sessionStorage = storage(() => session);
-    (globalThis as unknown as { localStorage: unknown }).localStorage = storage(() => local);
+    (globalThis as unknown as { sessionStorage: unknown }).sessionStorage = mapStorage(() => session);
+    (globalThis as unknown as { localStorage: unknown }).localStorage = mapStorage(() => local);
     await reload();
   });
 
@@ -351,7 +313,7 @@ describe("a reload never loses or duplicates a message", () => {
   });
 
   it("gives several stale sends back in the order they were sent, ahead of what the draft holds", async () => {
-    local.set(DRAFTS_KEY, JSON.stringify({ A: { text: "typed after", attachments: [], context: [] } }));
+    local.set(DRAFTS_KEY, JSON.stringify({ A: { text: "typed after", attachments: [] } }));
     left([
       sendLeft({ commandId: "first", sentAt: NOW - OUTBOX_REPLAY_MAX_AGE_MS - 2, turn: { input: "first" } }),
       sendLeft({ commandId: "second", sentAt: NOW - OUTBOX_REPLAY_MAX_AGE_MS - 1, turn: { input: "second" } })
@@ -363,18 +325,9 @@ describe("a reload never loses or duplicates a message", () => {
 
   it("hands a stale send to the composer that shows the thread, saying why it is back", async () => {
     const restored: FailedSendRestore<StagedAttachment>[] = [];
-    const unregister = registerComposerHandle("A", {
-      insertText: () => {},
-      stageAttachment: () => false,
-      returnMessage: () => [],
-      focusAtEnd: () => {},
-      openControl: () => {},
-      sendText: () => false,
-      submitText: () => ({ ok: false, reason: "not in this test" }),
-      restoreFailedSend: (restore) => {
-        restored.push(restore);
-        return true;
-      }
+    const unregister = mountComposer((restore) => {
+      restored.push(restore);
+      return true;
     });
     try {
       left([sendLeft({ sentAt: NOW - OUTBOX_REPLAY_MAX_AGE_MS - 1, turn: { input: "check first", attachments: [file("f1")] } })]);
@@ -427,18 +380,9 @@ describe("a reload never loses or duplicates a message", () => {
 
   it("tells the composer that shows the thread why a refused re-post is back — a message from before the reload", async () => {
     const restored: FailedSendRestore<StagedAttachment>[] = [];
-    const unregister = registerComposerHandle("A", {
-      insertText: () => {},
-      stageAttachment: () => false,
-      returnMessage: () => [],
-      focusAtEnd: () => {},
-      openControl: () => {},
-      sendText: () => false,
-      submitText: () => ({ ok: false, reason: "not in this test" }),
-      restoreFailedSend: (restore) => {
-        restored.push(restore);
-        return true;
-      }
+    const unregister = mountComposer((restore) => {
+      restored.push(restore);
+      return true;
     });
     try {
       left([sendLeft({ turn: { input: "deploy the fix" } })]);
@@ -460,7 +404,7 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    for (const text of ["one", "two", "three"]) page.getState().actions.queueMessage(queuedInput(text));
+    for (const text of ["one", "two", "three"]) page.getState().actions.queueMessage(queuedDraft(text));
     const queuedWith = page.getState().slice.queue.map((message) => message.commandId);
     assert.equal(new Set(queuedWith).size, 3, "each queued message has its own commandId");
     assert.equal(before.attempts.length, 0, "a running turn: nothing was due");
@@ -523,8 +467,8 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    page.getState().actions.queueMessage(queuedInput("one"));
-    page.getState().actions.queueMessage(queuedInput("two"));
+    page.getState().actions.queueMessage(queuedDraft("one"));
+    page.getState().actions.queueMessage(queuedDraft("two"));
     const [one, two] = page.getState().slice.queue.map((message) => message.commandId);
     before.push(ready("A"));
     await settle();
@@ -551,7 +495,7 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    page.getState().actions.queueMessage(queuedInput("one"));
+    page.getState().actions.queueMessage(queuedDraft("one"));
     page.getState().actions.drainQueueToComposer();
     assert.equal(page.getState().draft.text, "one");
 
@@ -590,8 +534,8 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    page.getState().actions.queueMessage(queuedInput("one"));
-    page.getState().actions.queueMessage(queuedInput("two"));
+    page.getState().actions.queueMessage(queuedDraft("one"));
+    page.getState().actions.queueMessage(queuedDraft("two"));
     return page.getState().slice.queue.map((message) => message.commandId);
   }
 
@@ -747,8 +691,8 @@ describe("a reload never loses or duplicates a message", () => {
     const first = open("A", host);
     await flush();
     host.push(running("A"));
-    first.getState().actions.queueMessage(queuedInput("first queued"));
-    first.getState().actions.queueMessage(queuedInput("second queued"));
+    first.getState().actions.queueMessage(queuedDraft("first queued"));
+    first.getState().actions.queueMessage(queuedDraft("second queued"));
     host.push(ready("A"));
     await settle();
     assert.deepEqual(host.posted().map(([input]) => input), ["first queued"]);
@@ -783,8 +727,8 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    page.getState().actions.queueMessage(queuedInput("one"));
-    page.getState().actions.queueMessage(queuedInput("two"));
+    page.getState().actions.queueMessage(queuedDraft("one"));
+    page.getState().actions.queueMessage(queuedDraft("two"));
     before.push(ready("A"));
     await settle();
     before.attempts[0]!.fail(new AgentChatCommandError(409, "COMMAND_REJECTED", "no"));
@@ -871,7 +815,7 @@ describe("a reload never loses or duplicates a message", () => {
   /** A tab storage that refuses every write while `full`. */
   function fillableSessionStorage(): { full(value: boolean): void } {
     let full = false;
-    const base = storage(() => session);
+    const base = mapStorage(() => session);
     (globalThis as unknown as { sessionStorage: unknown }).sessionStorage = {
       ...base,
       getItem: base.getItem,
@@ -883,6 +827,48 @@ describe("a reload never loses or duplicates a message", () => {
     };
     return { full: (value) => void (full = value) };
   }
+
+  it("a Stop while the in-flight leftovers are re-posted returns the queued ones to the composer, posting no more of them", async () => {
+    left([
+      queuedLeft("q1", "one", { sentAt: NOW - 2_000 }),
+      queuedLeft("q2", "two", { sentAt: NOW - 1_000 })
+    ]);
+    const host = fakeHost();
+    const thread = open("A", host);
+    await flush();
+    const stopping = thread.getState().actions.interrupt();
+    await settle();
+    host.attempts[0]!.fail(new AgentChatCommandError(503, "HOST_UNAVAILABLE", "The agent host is restarting."));
+    await settle();
+    host.attempts[1]!.answer();
+    await stopping;
+
+    assert.deepEqual(host.attempts.map((attempt) => attempt.name), ["turn", "interrupt"]);
+    assert.equal(thread.getState().draft.text, "one\n\ntwo");
+    assert.deepEqual(thread.getState().slice.queue, []);
+    assert.equal(stored(), null);
+  });
+
+  it("a Stop while a composer send is re-posted returns it to the draft with no banner, posting it no more", async () => {
+    left([sendLeft()]);
+    const host = fakeHost();
+    const thread = open("A", host);
+    await flush();
+    host.attempts[0]!.fail(new AgentChatCommandError(503, "HOST_UNAVAILABLE", "The agent host is restarting."));
+    await settle();
+    const stopping = thread.getState().actions.interrupt();
+    await settle();
+    mock.timers.tick(1_000);
+    await settle();
+    host.attempts[1]!.answer();
+    await stopping;
+
+    assert.deepEqual(host.attempts.map((attempt) => attempt.name), ["turn", "interrupt"]);
+    assert.equal(thread.getState().draft.text, "deploy the fix");
+    assert.equal(thread.getState().slice.errorBanner, null);
+    assert.equal(isComposerSending("A"), false);
+    assert.equal(stored(), null);
+  });
 
   it("never holds a failed re-post behind a waiting message once the user has sent the one held before it", async () => {
     left([
@@ -964,17 +950,8 @@ describe("a reload never loses or duplicates a message", () => {
   });
 
   it("never leaves a thread reading Sending when giving a refused re-post back throws — and still re-posts the rest", async () => {
-    const unregister = registerComposerHandle("A", {
-      insertText: () => {},
-      stageAttachment: () => false,
-      returnMessage: () => [],
-      focusAtEnd: () => {},
-      openControl: () => {},
-      sendText: () => false,
-      submitText: () => ({ ok: false, reason: "not in this test" }),
-      restoreFailedSend: () => {
-        throw new Error("the composer could not take it");
-      }
+    const unregister = mountComposer(() => {
+      throw new Error("the composer could not take it");
     });
     try {
       left([
@@ -999,17 +976,8 @@ describe("a reload never loses or duplicates a message", () => {
   });
 
   it("opens the thread's stream even when giving a stale send back throws: the outbox is a safety net, never a failure", async () => {
-    const unregister = registerComposerHandle("A", {
-      insertText: () => {},
-      stageAttachment: () => false,
-      returnMessage: () => [],
-      focusAtEnd: () => {},
-      openControl: () => {},
-      sendText: () => false,
-      submitText: () => ({ ok: false, reason: "not in this test" }),
-      restoreFailedSend: () => {
-        throw new Error("the composer could not take it");
-      }
+    const unregister = mountComposer(() => {
+      throw new Error("the composer could not take it");
     });
     const warn = console.warn;
     console.warn = () => {};
@@ -1032,9 +1000,9 @@ describe("a reload never loses or duplicates a message", () => {
     const first = open("A", host);
     await flush();
     host.push(running("A"));
-    first.getState().actions.queueMessage(queuedInput("one"));
+    first.getState().actions.queueMessage(queuedDraft("one"));
     storageFill.full(true);
-    first.getState().actions.queueMessage(queuedInput("two"));
+    first.getState().actions.queueMessage(queuedDraft("two"));
     destroy(first);
 
     const next = open("A", host);
@@ -1048,12 +1016,12 @@ describe("a reload never loses or duplicates a message", () => {
     const first = open("A", host);
     await flush();
     host.push(running("A"));
-    first.getState().actions.queueMessage(queuedInput("first"));
+    first.getState().actions.queueMessage(queuedDraft("first"));
     host.push(ready("A"));
     await settle();
     assert.deepEqual(host.posted().map(([input]) => input), ["first"]);
     storageFill.full(true);
-    first.getState().actions.queueMessage(queuedInput("second"));
+    first.getState().actions.queueMessage(queuedDraft("second"));
     destroy(first);
     storageFill.full(false);
     host.attempts[0]!.fail(new AgentChatCommandError(409, "COMMAND_REJECTED", "no"));

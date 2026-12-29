@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { AdapterCapabilities, ProviderSession } from "@orquester/api/agent-chat";
+import type { ProviderSession } from "@orquester/api/agent-chat";
 
 import {
   autoCompactKeyOf,
@@ -17,13 +17,6 @@ const session: ProviderSession = {
   runtimeMode: "approval-required",
   createdAt: "1970-01-01T00:00:00.000Z",
   updatedAt: "1970-01-01T00:00:00.000Z"
-};
-
-const capabilities: AdapterCapabilities = {
-  sessionModelSwitch: "in-session",
-  showPlanModeToggle: true,
-  reportsContextWindow: true,
-  compaction: { type: "native" }
 };
 
 const shape = (overrides: Partial<DesiredSessionShape> = {}): DesiredSessionShape => ({
@@ -43,7 +36,7 @@ const bound = (overrides: Partial<BoundSessionShape> = {}): BoundSessionShape =>
   ...overrides
 });
 
-describe("session restart policy (§3.4)", () => {
+describe("session restart policy", () => {
   it("a profile change restarts as a PROFILE change, carrying the cursor — never an account switch", () => {
     const profile = { profileId: "p1", revision: "3", preparedDir: "/prepared/p1/codex/acc1" };
     for (const [from, to] of [
@@ -53,24 +46,20 @@ describe("session restart policy (§3.4)", () => {
     ] as const) {
       const decision = decideSessionRestart({
         desired: shape({ profileKey: profileKeyOf(to) }),
-        bound: bound({ profileKey: profileKeyOf(from) }),
-        capabilities
+        bound: bound({ profileKey: profileKeyOf(from) })
       });
       assert.equal(decision.restart, true);
       assert.deepEqual(decision.reasons, ["profile"]);
-      assert.equal(decision.carryResumeCursor, true);
     }
     assert.equal(profileKeyOf(undefined), "", "Global");
   });
 
-  it("a changed autocompact limit restarts with the cursor, but only for the models the session's CLI was told about", () => {
+  it("a changed autocompact limit restarts, but only for the models the session's CLI was told about", () => {
     const restarts = (adapter: "codex" | "claude" | "opencode", from: Record<string, number>, to: Record<string, number>, model = "m1") => {
       const decision = decideSessionRestart({
         desired: shape({ adapter, modelSelection: { model }, autoCompactKey: autoCompactKeyOf(adapter, model, to) }),
-        bound: bound({ adapter, modelSelection: { model }, autoCompactKey: autoCompactKeyOf(adapter, "m1", from) }),
-        capabilities
+        bound: bound({ adapter, modelSelection: { model }, autoCompactKey: autoCompactKeyOf(adapter, "m1", from) })
       });
-      assert.equal(decision.carryResumeCursor, true, "never at the conversation's cost");
       return decision.restart;
     };
     assert.equal(restarts("codex", {}, { m1: 500_000 }), true);
@@ -82,33 +71,20 @@ describe("session restart policy (§3.4)", () => {
     assert.equal(restarts("opencode", {}, { m1: 500_000 }), false, "its shared server is recycled instead");
   });
 
-  it("a cwd change restarts with the resume cursor", () => {
+  it("a cwd change restarts", () => {
     const decision = decideSessionRestart({
       desired: shape({ cwd: "/work/other" }),
-      bound: bound(),
-      capabilities
+      bound: bound()
     });
     assert.equal(decision.restart, true);
-    assert.equal(decision.carryResumeCursor, true);
   });
 
-  it("applies a model change live where the adapter can switch in session", () => {
+  it("applies a model change live", () => {
     const decision = decideSessionRestart({
       desired: shape({ modelSelection: { model: "m2" } }),
-      bound: bound(),
-      capabilities
+      bound: bound()
     });
     assert.equal(decision.restart, false);
-  });
-
-  it("restarts and DROPS the cursor when the adapter cannot switch model in session", () => {
-    const decision = decideSessionRestart({
-      desired: shape({ modelSelection: { model: "m2" } }),
-      bound: bound(),
-      capabilities: { ...capabilities, sessionModelSwitch: "unsupported" }
-    });
-    assert.equal(decision.restart, true);
-    assert.equal(decision.carryResumeCursor, false);
   });
 
   it("Claude compares the whole selection object, options included", () => {
@@ -118,18 +94,16 @@ describe("session restart policy (§3.4)", () => {
     });
     const decision = decideSessionRestart({
       desired,
-      bound: bound({ adapter: "claude" }),
-      capabilities
+      bound: bound({ adapter: "claude" })
     });
     assert.equal(decision.restart, true);
-    assert.equal(decision.carryResumeCursor, true);
   });
 
   it("other adapters ignore an options-only change", () => {
     const desired = shape({
       modelSelection: { model: "m1", options: [{ id: "effort", value: "high" }] }
     });
-    const decision = decideSessionRestart({ desired, bound: bound(), capabilities });
+    const decision = decideSessionRestart({ desired, bound: bound() });
     assert.equal(decision.restart, false);
   });
 });

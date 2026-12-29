@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/github/workflow-template.ts
 //!
-//! The Blacksmith control repo's workflows (spec §11.2; Devices phase 2 §5). `orquester-box.yml`: one workflow run = one box, macOS
+//! The Blacksmith control repo's workflows. `orquester-box.yml`: one workflow run = one box, macOS
 //! on a Blacksmith M4 runner or Linux on a Blacksmith x64 runner (nested virtualization: KVM for Android emulators). It is
 //! dispatched with `workflow_dispatch` inputs (box id, lifetime, daemon URL, runner label, OS, what to prepare: nothing secret),
 //! downloads `orq-agent` from the daemon authenticated with the job's GitHub OIDC token, restores the device caches for a device
@@ -105,19 +105,9 @@ pub const BLACKSMITH_LINUX_IMAGES: &[BlacksmithImageInfo<BlacksmithLinuxImage>] 
     &[BlacksmithImageInfo { id: BlacksmithLinuxImage::Ubuntu2404, label: "Ubuntu 24.04" }];
 pub const BLACKSMITH_DEFAULT_LINUX_IMAGE: BlacksmithLinuxImage = BlacksmithLinuxImage::Ubuntu2404;
 
-/// Whether it spells a [`BlacksmithSize`] ([`BlacksmithSize::from_name`] gives it).
-pub fn is_blacksmith_size(value: &str) -> bool {
-    BlacksmithSize::from_name(value).is_some()
-}
-
 /// Whether it spells a [`BlacksmithImage`] ([`BlacksmithImage::from_name`] gives it).
 pub fn is_blacksmith_image(value: &str) -> bool {
     BlacksmithImage::from_name(value).is_some()
-}
-
-/// Whether it spells a [`BlacksmithLinuxSize`] ([`BlacksmithLinuxSize::from_name`] gives it).
-pub fn is_blacksmith_linux_size(value: &str) -> bool {
-    BlacksmithLinuxSize::from_name(value).is_some()
 }
 
 /// Whether it spells a [`BlacksmithLinuxImage`] ([`BlacksmithLinuxImage::from_name`] gives it).
@@ -235,12 +225,12 @@ const RUNNER_CHECK: &str = r#"case "$OS:$RUNNER" in
 esac
 "#;
 
-/// The input check step (bash).
+/// The input check step (bash: `[[ =~ ]]` matches the whole value, so one with a second line is refused).
 fn check_step_script() -> String {
     format!(
 r#"set -eu
-printf '%s' "$BOX_ID" | grep -Eq '^[A-Za-z0-9-]{{8,64}}$' || {{ echo "::error::invalid box_id"; exit 1; }}
-printf '%s' "$DAEMON_URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$' || {{ echo "::error::invalid daemon_url"; exit 1; }}
+[[ "$BOX_ID" =~ ^[A-Za-z0-9-]{{8,64}}$ ]] || {{ echo "::error::invalid box_id"; exit 1; }}
+[[ "$DAEMON_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] || {{ echo "::error::invalid daemon_url"; exit 1; }}
 case "$LIFETIME" in '' | *[!0-9]*) echo "::error::invalid lifetime_minutes"; exit 1 ;; esac
 if [ "$LIFETIME" -lt 1 ] || [ "$LIFETIME" -gt {BLACKSMITH_MAX_LIFETIME_MINUTES} ]; then echo "::error::lifetime_minutes must be 1-{BLACKSMITH_MAX_LIFETIME_MINUTES}"; exit 1; fi
 {RUNNER_CHECK}case "$PREPARE" in none | devices) ;; *) echo "::error::invalid prepare"; exit 1 ;; esac
@@ -252,12 +242,12 @@ if [ "$LIFETIME" -lt 1 ] || [ "$LIFETIME" -gt {BLACKSMITH_MAX_LIFETIME_MINUTES} 
 fn cache_check_step_script() -> String {
     format!(
 r#"set -eu
-printf '%s' "$REQUEST_ID" | grep -Eq '^[A-Za-z0-9-]{{8,64}}$' || {{ echo "::error::invalid request_id"; exit 1; }}
+[[ "$REQUEST_ID" =~ ^[A-Za-z0-9-]{{8,64}}$ ]] || {{ echo "::error::invalid request_id"; exit 1; }}
 {RUNNER_CHECK}"#
 )
 }
 
-/// Box host paths (spec §8.6) live under the daemon's appdir; orq-agent creates the rest itself. The runner user owns
+/// Box host paths live under the daemon's appdir; orq-agent creates the rest itself. The runner user owns
 /// /var/lib/orquester (user and group: on Linux the group is not `staff`), so the device caches restore into it without sudo.
 const PATHS_STEP_SCRIPT: &str = r#"set -eu
 sudo mkdir -p /var/lib/orquester

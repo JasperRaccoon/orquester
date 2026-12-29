@@ -1,5 +1,5 @@
 /**
- * Which way the viewer streams a device (tailnet machines spec §4.5): straight from the owner's
+ * Which way the viewer streams a device: straight from the owner's
  * machine over the tailnet or the LAN, or through the daemon. Pure: the hook
  * (`useStreamRoute.ts`) feeds events and the clock in and runs the probes this asks for.
  *

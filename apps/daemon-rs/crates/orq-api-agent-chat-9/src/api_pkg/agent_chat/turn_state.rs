@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/turn-state.ts
 //!
-//! The turn state machine (spec §5.1, §6.4), from T3 Code (MIT): `apps/server/src/orchestration/projector.ts:101-115`
+//! The turn state machine, from T3 Code (MIT): `apps/server/src/orchestration/projector.ts:101-115`
 //! (`settledTurnStateForSessionStatus`) and `:808-868` (the `thread.session-set` fold that drives `latestTurn`).
 
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{ThreadSessionStatus, Turn, TurnState};
@@ -11,7 +11,7 @@ pub const fn is_settled_turn_state(state: TurnState) -> bool {
     state.is_settled()
 }
 
-/// A turn is settled **by session status**, not by `turn.completed` (§5.1): leaving `running` for `idle`/`ready` settles it
+/// A turn is settled **by session status**, not by `turn.completed`: leaving `running` for `idle`/`ready` settles it
 /// `completed`, for `stopped` `interrupted`, for `error` `failed`. `starting` and `running` leave it unsettled, which is what
 /// keeps a late checkpoint or diff from extending the recorded duration.
 pub const fn settled_turn_state_for_session_status(status: ThreadSessionStatus) -> Option<TurnState> {
@@ -27,7 +27,7 @@ pub const fn settled_turn_state_for_session_status(status: ThreadSessionStatus) 
 /// exactly once. `Cow::Borrowed` is TS's "same reference": nothing moved.
 ///
 /// Only an UNSETTLED turn moves. A settled turn is final: a late checkpoint, diff or session bounce must never extend its
-/// recorded duration (§5.1).
+/// recorded duration.
 pub fn apply_session_status_to_turn<'a>(turn: &'a Turn, status: ThreadSessionStatus, at: &str) -> Cow<'a, Turn> {
     if is_settled_turn_state(turn.state) {
         return Cow::Borrowed(turn);

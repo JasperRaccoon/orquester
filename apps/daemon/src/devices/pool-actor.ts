@@ -1,5 +1,5 @@
 /**
- * The device pool actor (phase 2 spec goals 3, 5, 6, 10; §4): runs {@link decidePool} over the
+ * The device pool actor: runs {@link decidePool} over the
  * queued lease requests and the hosts, and does what it answers —
  *
  * - **Queue.** `acquire` queues one request (its deadline is the decision's); a placement resolves it
@@ -13,7 +13,7 @@
  *   {@link RENTAL_BACKOFF_MS}.
  * - **Scale down.** `destroy()` on idle and drained rented hosts (the one idle teardown of rented
  *   hosts: `pool.idleTeardownMinutes`; the factories only clean up failed ones), sparing the
- *   platform's `minWarmHosts`.
+ *   platform's `minWarmHosts` and the headroom. A failed one is tried again after {@link TEARDOWN_BACKOFF_MS}.
  * - **Spend.** Read from `deps.spend` (the box records: the factories' own source), never counted
  *   twice.
  * - **Learned capacity.** A host the pool rented reports its capacity once ready: recorded per
@@ -47,6 +47,7 @@ import {
 } from "@orquester/api";
 import type { DevicePoolCacheState } from "@orquester/config";
 
+import { errorText } from "../error-text.ts";
 import { DeviceError, isDeviceError } from "./errors.ts";
 import type { DeviceHost, DeviceHostFactory, DeviceHostProgress, DeviceHostRegistry, DeviceRentalCaps, DeviceRentalQuote } from "./host.ts";
 import {
@@ -66,12 +67,16 @@ import type { DevicePoolStore } from "./store.ts";
 const POOL_TICK_MS = 30_000;
 /** After a failed rental, no rental ahead of demand for this long. */
 const RENTAL_BACKOFF_MS = 5 * 60_000;
+/** A host whose teardown failed is not torn down again for this long. */
+const TEARDOWN_BACKOFF_MS = 5 * 60_000;
 /** Caches older than this are refreshed while the pool rents without asking (evicted after 7 days unused). */
 const CACHE_REFRESH_MS = 6 * 24 * 60 * 60_000;
 /** A cache miss warms at most once in this long. */
 const CACHE_MISS_WARM_MS = 24 * 60 * 60_000;
-/** A failed automatic warm is retried after this long. */
+/** No automatic warm for this long after the last run was started. */
 const CACHE_RETRY_MS = 60 * 60_000;
+/** A refresh whose run failed is tried again after an hour, then after twice as long each time, at most this (each run is billed). */
+const CACHE_RETRY_MAX_MS = 24 * 60 * 60_000;
 /** How often a running cache warm's state is read. */
 const CACHE_POLL_MS = 20_000;
 /** A cache warm still running after this long is given up on. */
@@ -142,8 +147,6 @@ export interface DevicePoolDeps {
   logger: Pick<Console, "info" | "warn" | "error">;
   /** Run the periodic tick and cache polls (default true; tests call `tick()` / `pollCacheRun`). Queue deadlines always run. */
   timers?: boolean;
-  /** Overrides {@link CACHE_POLL_MS} (tests). */
-  cachePollMs?: number;
   /** Whether the pool may place on a host now (a Hidden machine's, or one with "Device simulators" off, it may not); absent: every host. */
   placeable?: (host: DeviceHost) => boolean;
 }
@@ -175,6 +178,8 @@ interface CacheRun {
 }
 
 const round = (usd: number): number => Math.round(usd * 1e4) / 1e4;
+/** When the caches were last warmed: the last run that succeeded (`lastWarmAt` is any dispatched run's). */
+const warmedAt = (cache: DevicePoolCacheState | undefined): string | null => (cache?.lastConclusion === "success" ? cache.lastWarmAt : (cache?.lastSuccessAt ?? null));
 const dayKey = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 const monthKey = (ms: number): string => new Date(ms).toISOString().slice(0, 7);
 const parseMs = (iso: string | null | undefined): number | null => {
@@ -189,6 +194,8 @@ export class DevicePool {
   private readonly pending = new Map<string, PendingRental>();
   /** Hosts whose `destroy` is in flight. */
   private readonly destroying = new Set<string>();
+  /** When each host's last teardown failed (ms). */
+  private readonly teardownFailedAt = new Map<string, number>();
   /** Since when each host has had no lease (ms). */
   private readonly idleSince = new Map<string, number>();
   /** Hosts present at the last tick (a new box host may be a pending rental's). */
@@ -413,8 +420,6 @@ export class DevicePool {
   }
 
   private async startCacheRun(warmer: DeviceCacheWarmer, platform: DevicePlatform, trigger: "owner" | "miss" | "refresh" = "owner"): Promise<DeviceSetupJob> {
-    const running = this.cacheRuns.get(platform);
-    if (running?.job.state === "running") return running.job;
     const os = DEVICE_CACHE_OS[platform];
     const now = this.deps.now();
     const job: DeviceSetupJob = {
@@ -445,6 +450,7 @@ export class DevicePool {
       job.steps[0]!.state = "done";
       job.steps[1]!.state = "running";
       const cache = this.cacheState(platform);
+      cache.lastSuccessAt = warmedAt(cache);
       cache.lastWarmAt = new Date(this.deps.now()).toISOString();
       cache.lastRunId = started.runId;
       cache.lastConclusion = null;
@@ -469,7 +475,7 @@ export class DevicePool {
       }
       if (this.giveUpCacheRun(run)) this.publish();
       else this.scheduleCachePoll(platform, run);
-    }, this.deps.cachePollMs ?? CACHE_POLL_MS);
+    }, CACHE_POLL_MS);
     run.timer.unref?.();
   }
 
@@ -518,7 +524,7 @@ export class DevicePool {
   private cacheState(platform: DevicePlatform): DevicePoolCacheState {
     const cache = this.deps.store.state().cache;
     const os = DEVICE_CACHE_OS[platform];
-    cache[os] ??= { lastWarmAt: null, lastAutoWarmAt: null, lastRunId: null, lastConclusion: null };
+    cache[os] ??= { lastWarmAt: null, lastAutoWarmAt: null, lastRunId: null, lastConclusion: null, lastSuccessAt: null };
     return cache[os]!;
   }
 
@@ -528,9 +534,9 @@ export class DevicePool {
     if (!warmer) return;
     for (const platform of DEVICE_PLATFORMS) {
       if (this.cacheRuns.get(platform)?.job.state === "running") continue;
-      const attempted = this.cacheAttemptAt.get(platform);
-      if (attempted !== undefined && now - attempted < CACHE_RETRY_MS) continue;
       const cache = this.deps.store.state().cache[DEVICE_CACHE_OS[platform]];
+      const attempted = this.cacheAttemptAt.get(platform) ?? parseMs(cache?.lastWarmAt);
+      if (attempted !== null && now - attempted < CACHE_RETRY_MS) continue;
       const missed = this.deps.hosts.list().some((host) => host.kind === "box" && host.platforms.includes(platform) && host.cacheState?.() === "miss");
       const lastAuto = parseMs(cache?.lastAutoWarmAt);
       if (missed && (lastAuto === null || now - lastAuto >= CACHE_MISS_WARM_MS)) {
@@ -539,8 +545,11 @@ export class DevicePool {
       }
       const enabled = platform === "android" ? settings.android.enabled : settings.ios.enabled;
       const rents = enabled && settings.pool.placement !== "local-only" && settings.pool.rentWithoutAsking && this.provisioner(platform) !== null;
-      const last = parseMs(cache?.lastWarmAt);
-      if (rents && (last === null || now - last >= CACHE_REFRESH_MS)) void this.startCacheRun(warmer, platform, "refresh");
+      const last = parseMs(warmedAt(cache));
+      const lastRun = parseMs(cache?.lastWarmAt);
+      // The pause grows with the time the runs have been failing since the refresh was due.
+      const pause = last === null || lastRun === null ? CACHE_RETRY_MAX_MS : Math.min(CACHE_RETRY_MAX_MS, lastRun - last - CACHE_REFRESH_MS);
+      if (rents && (last === null || now - last >= CACHE_REFRESH_MS) && (lastRun === null || now - lastRun >= pause)) void this.startCacheRun(warmer, platform, "refresh");
     }
   }
 
@@ -688,6 +697,7 @@ export class DevicePool {
       this.seen.delete(id);
       this.idleSince.delete(id);
       this.destroying.delete(id);
+      this.teardownFailedAt.delete(id);
       if (state.drainingHostIds.includes(id)) {
         state.drainingHostIds = state.drainingHostIds.filter((entry) => entry !== id);
         changed = true;
@@ -768,7 +778,7 @@ export class DevicePool {
         this.rent(up.platform, up.approvedBy === "request" ? up.requestIds : up.requestIds.slice(index * per, (index + 1) * per), now);
       }
     }
-    for (const down of decision.scaleDown) this.teardown(down.hostId, down.reason);
+    for (const down of decision.scaleDown) this.teardown(down.hostId, down.reason, now);
   }
 
   private rent(platform: DevicePlatform, requestIds: string[], now: number): void {
@@ -779,14 +789,13 @@ export class DevicePool {
     if (!factory?.provision || !offer) return;
     const rental: PendingRental = { id: `pending:${this.newId()}`, platform, startedAt: now, offer, hostId: null };
     this.pending.set(rental.id, rental);
-    const threadId = requestIds.map((id) => this.waiters.get(id)?.request.threadId).find((id) => id !== undefined) ?? "";
     this.deps.logger.info(`[devices] renting a ${DEVICE_PLATFORM_LABELS[platform]} pool host (${offer.provider} ${offer.size})`);
     // The rental's progress reaches the requests it is for (their booting steps).
     const onProgress = (progress: DeviceHostProgress) => {
       for (const id of requestIds) this.waiters.get(id)?.hooks.onProgress?.(progress);
     };
     factory
-      .provision({ platform, approved: true, threadId, onProgress }, this.abort.signal)
+      .provision({ platform, approved: true, onProgress }, this.abort.signal)
       .then((host) => {
         const state = this.deps.store.state();
         // A factory renting one at a time may answer an earlier rental's host: recorded once.
@@ -820,7 +829,9 @@ export class DevicePool {
       });
   }
 
-  private teardown(hostId: string, reason: "idle" | "drained"): void {
+  private teardown(hostId: string, reason: "idle" | "drained", now: number): void {
+    const failed = this.teardownFailedAt.get(hostId);
+    if (failed !== undefined && now - failed < TEARDOWN_BACKOFF_MS) return;
     const host = this.deps.hosts.get(hostId);
     if (!host?.destroy || this.destroying.has(hostId)) return;
     this.destroying.add(hostId);
@@ -829,6 +840,7 @@ export class DevicePool {
       .destroy()
       .catch((error) => {
         this.destroying.delete(hostId);
+        this.teardownFailedAt.set(hostId, this.deps.now());
         this.deps.logger.warn(`[devices] destroying ${host.label} failed`, errorText(error));
       })
       .finally(() => this.kick());
@@ -913,7 +925,7 @@ export class DevicePool {
       };
     });
     const cacheWarmedAt: Partial<Record<DevicePlatform, string | null>> = {};
-    for (const platform of DEVICE_PLATFORMS) cacheWarmedAt[platform] = state.cache[DEVICE_CACHE_OS[platform]]?.lastWarmAt ?? null;
+    for (const platform of DEVICE_PLATFORMS) cacheWarmedAt[platform] = warmedAt(state.cache[DEVICE_CACHE_OS[platform]]);
     return {
       hosts: rented.length,
       capacity,
@@ -957,8 +969,4 @@ export class DevicePool {
   private newId(): string {
     return this.deps.id?.() ?? randomUUID();
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

@@ -421,20 +421,13 @@ async fn scenario(name: &str, log: Lines) {
             if early {
                 signal.abort_with(Error::new("stop"));
             }
-            let p = pipeline_with(&[&r, &b], PipelineOptions { signal: Some(signal.signal()), ..Default::default() });
+            let p = pipeline_with(&[&r, &b], PipelineOptions { signal: Some(signal.signal()) });
             if !early {
                 r.push("x");
                 settle().await;
                 signal.abort_with(Error::new("stop"));
             }
             log(threw(&p.await.unwrap_err()));
-        }
-        "finished_abort" => {
-            let signal = AbortController::new();
-            let p = finished_with(&r, FinishedOptions { signal: Some(signal.signal()), ..Default::default() });
-            signal.abort_with(Error::new("stop"));
-            log(threw(&p.await.unwrap_err()));
-            log(state(&r));
         }
         "option_signal" => {
             let signal = AbortController::new();
@@ -535,37 +528,43 @@ fn a_decoder_splits_text_where_node_does() {
 }
 
 #[test]
-fn tokio_io_goes_both_ways_and_pushes_back() {
+fn tokio_io_is_read_and_written_and_pushes_back() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     run_test(false, async {
         let (near, far) = tokio::io::duplex(16);
-        let stream = Duplex::from_async_io(near, true);
+        let (reader, writer) = tokio::io::split(near);
+        let (input, output) = (Readable::from_async_read(reader), Writable::from_async_write(writer));
         let mut far = far;
         let big = "0123456789".repeat(10_000);
-        assert!(!stream.write(&*big), "more than the high water mark asks to wait");
-        let drained = stream.once(Event::Drain);
+        assert!(!output.write(&*big), "more than the high water mark asks to wait");
+        let drained = output.once(Event::Drain);
         let mut buf = vec![0; big.len()];
         far.read_exact(&mut buf).await.unwrap();
         assert_eq!(buf, big.as_bytes());
         drained.await.unwrap();
         far.write_all(b"back").await.unwrap();
         far.shutdown().await.unwrap();
-        assert_eq!(stream.collect_text().await.unwrap(), "back");
-        stream.end();
+        assert_eq!(input.collect_text().await.unwrap(), "back");
+        output.end();
         assert_eq!(far.read(&mut buf).await.unwrap(), 0);
+    });
+}
 
-        let (a, b) = Duplex::pair();
-        let mut io = a.async_io();
-        io.write_all(b"ping").await.unwrap();
-        assert_eq!(b.once_data().await.unwrap(), "ping");
-        b.end_with("pong");
-        let mut got = String::new();
-        io.read_to_string(&mut got).await.unwrap();
-        assert_eq!(got, "pong");
-        a.on_error(|_| {});
-        a.destroy_with(Error::new("reset").with_code("ECONNRESET"));
-        let e = io.write_all(b"x").await.unwrap_err();
-        assert_eq!(io_error(e, "write").code(), Some("ECONNRESET"));
+/// A stream that aborts the pipeline's signal as it is destroyed ends the pipeline a second time, within the first.
+#[test]
+fn a_pipeline_ended_again_by_its_own_stream_keeps_its_error() {
+    run_test(false, async {
+        let controller = Rc::new(AbortController::new());
+        let abort = controller.clone();
+        let source = Readable::new(ReadableOptions::new().read(|_, _| {}).destroy(move |_, error, done| {
+            abort.abort();
+            done.call(error);
+        }));
+        let sink = PassThrough::new();
+        let piped = pipeline_with(&[&source, &sink], PipelineOptions { signal: Some(controller.signal()) });
+        sink.destroy_with(Error::new("boom"));
+        assert_eq!(piped.await.unwrap_err().message(), "boom");
+        assert!(source.destroyed());
     });
 }
 
@@ -597,4 +596,32 @@ fn a_generator_stops_with_its_stream() {
         assert!(r.closed());
     });
     assert!(dropped.get());
+}
+
+#[test]
+fn a_panic_in_a_listener_or_a_source_does_not_keep_the_end_of_the_stream_waiting() {
+    run_test(true, async {
+        let read = crate::fs::create_read_stream(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"), Default::default());
+        read.on_data(|_| panic!("a listener"));
+        let source = Readable::from_stream(generator::generator(|_| async {
+            tick().await;
+            panic!("a source")
+        }));
+        source.on_data(|_| {});
+        for stream in [read.stream(), source.stream()] {
+            let over = tokio::time::timeout(std::time::Duration::from_secs(60), finished(&stream)).await;
+            assert_eq!(over.expect("the end is told").unwrap_err().code(), Some("ERR_STREAM_PREMATURE_CLOSE"));
+        }
+        // The listeners after it are told, and 'close' follows the 'error'.
+        let failing = PassThrough::new();
+        failing.on_error(|_| panic!("a listener"));
+        failing.on_close(|| panic!("a listener"));
+        let (told, closed) = (finished(&failing.stream()), rt_core::Deferred::new());
+        let done = closed.clone();
+        failing.on_close(move || _ = done.resolve(()));
+        failing.destroy_with(Error::new("failed"));
+        let both = async { (told.await, closed.promise().await) };
+        let (over, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), both).await.expect("both are told");
+        assert_eq!(over.unwrap_err().message(), "failed");
+    });
 }

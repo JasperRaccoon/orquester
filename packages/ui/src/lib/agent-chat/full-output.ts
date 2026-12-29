@@ -1,9 +1,9 @@
 /**
- * Agent chat — a row's "Load full output" (spec §5.6, §6.3): what the row
+ * Agent chat — a row's "Load full output": what the row
  * offers, what the viewer reads for it, and what the viewer says about it.
  *
  * A call's whole output lives in its item or in its streamed chunks. A
- * payload the wire cut (§5.6, `truncated` on the row) is whole in its item,
+ * payload the wire cut (`truncated` on the row) is whole in its item,
  * `GET …/items/:itemId` — unless the item is stored cut too
  * (`payload.truncated` at rest): an update, which ingestion persists already
  * slimmed, or a completion that holds only part of a long output — Codex's
@@ -37,6 +37,7 @@ import {
 
 import { PROMPT_CUT_AT_REST_NOTE } from "./agent-prompt.logic";
 import type { WorkLogEntry } from "./contracts";
+import { asRecord } from "../json-record";
 
 /**
  * Where a row's whole output is read: its item, or — first — its call's
@@ -91,11 +92,6 @@ export type FullOutput =
   | { kind: "streamed"; text: string; running: boolean; cut: boolean }
   | { kind: "kept"; text: string }
   | { kind: "item"; item: ThreadItem };
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 /** The host's join as the viewer shows it, or `null` when it holds nothing to show. */
 function streamedFrom(join: ThreadItemOutputResponse | null): FullOutput | null {
@@ -167,7 +163,7 @@ export async function readFullOutput(
  * text, an OpenCode command's final output), exactly as the MCP's
  * `read_tool_output` reads a command item first; else a string payload as it
  * is, the payload as indented JSON, or — nothing to write — the row's summary.
- * The §5.6 allow-list is what the *row* renders; the item is whatever the
+ * The allow-list is what the *row* renders; the item is whatever the
  * adapter wrote, shown whole.
  *
  * Never a command's output out of an item stored cut (`payload.truncated`):
@@ -180,7 +176,7 @@ export function fullOutputText(item: ThreadItem): string {
     return item.text;
   }
   // An agent's launch: its prompt is what the drill-in's "Load the full
-  // prompt" asked for, never the row it rides as JSON (§7.6).
+  // prompt" asked for, never the row it rides as JSON.
   const prompt = launchPrompt(item);
   if (prompt !== null) {
     return prompt.text;
@@ -192,13 +188,7 @@ export function fullOutputText(item: ThreadItem): string {
   if (typeof item.payload === "string") {
     return item.payload;
   }
-  let json: string | undefined;
-  try {
-    json = JSON.stringify(item.payload, null, 2);
-  } catch {
-    json = undefined;
-  }
-  return json ?? item.summary;
+  return JSON.stringify(item.payload, null, 2) ?? item.summary;
 }
 
 /** An agent's launch prompt (`task.started`'s `payload.prompt`), and whether it was cut at rest. */
@@ -239,9 +229,6 @@ export function fullOutputNotes(output: FullOutput): string[] {
   }
   if (output.kind === "kept") {
     notes.push("Only part of this output was kept.");
-    return notes;
-  }
-  if (output.kind !== "streamed") {
     return notes;
   }
   if (output.running) {

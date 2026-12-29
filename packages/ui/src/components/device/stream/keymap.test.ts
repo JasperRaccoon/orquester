@@ -11,6 +11,7 @@ it("maps ASCII text to USB HID, drops CR and counts characters it cannot type", 
       { usage: 0x38, shift: true }, { usage: 0x34, shift: true },
       { usage: 0x28, shift: false }
     ],
+    typeable: "aA0)!(?\"\n",
     unsupported: 2
   });
 });

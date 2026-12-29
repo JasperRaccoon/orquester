@@ -1,20 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { tempDir } from "./fs-testing.ts";
 import {
   detectRepoInfo,
   normalizeGitUrl,
   parseOriginUrl,
   remoteRepoFields
 } from "./repo-id";
-
-async function tempDir(t: test.TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orquester-repo-id-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 async function gitRepo(dir: string, config: string): Promise<void> {
   await mkdir(join(dir, ".git"), { recursive: true });
@@ -133,6 +127,31 @@ test("detectRepoInfo: a linked worktree resolves to its main repo's config and r
   // Without an origin the worktree shares the main checkout's realpath, like a sibling clone would share a URL.
   await writeFile(join(main, ".git", "config"), "[core]\n", "utf8");
   assert.deepEqual(await detectRepoInfo(worktree), { repoId: await realpath(main), originUrl: null });
+});
+
+test("detectRepoInfo: worktrees of a bare repository share its config and path", async (t) => {
+  const base = await tempDir(t);
+  const bare = join(base, "app.git");
+  const worktrees = ["main", "feature"].map((name) => join(base, name));
+  for (const [index, name] of ["main", "feature"].entries()) {
+    const gitDir = join(bare, "worktrees", name);
+    await mkdir(gitDir, { recursive: true });
+    await writeFile(join(gitDir, "commondir"), "../..\n", "utf8");
+    await mkdir(worktrees[index]);
+    await writeFile(join(worktrees[index], ".git"), `gitdir: ${gitDir}\n`, "utf8");
+  }
+  await writeFile(join(bare, "config"), ORIGIN("git@github.com:me/repo.git"), "utf8");
+  for (const worktree of worktrees) {
+    assert.deepEqual(await detectRepoInfo(worktree), {
+      repoId: "github.com/me/repo",
+      originUrl: "git@github.com:me/repo.git"
+    });
+  }
+
+  await writeFile(join(bare, "config"), "[core]\n\tbare = true\n", "utf8");
+  for (const worktree of worktrees) {
+    assert.deepEqual(await detectRepoInfo(worktree), { repoId: await realpath(bare), originUrl: null });
+  }
 });
 
 test("detectRepoInfo: not a git checkout (or a broken gitfile) is null", async (t) => {

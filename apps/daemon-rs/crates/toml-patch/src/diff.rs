@@ -29,13 +29,12 @@ pub(crate) enum Change {
     },
 }
 
-/// `key` is present only for object-key moves (`updateOrder`): the child to place.
+/// An array element that goes to another index.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Move {
     pub path: Path,
     pub from: usize,
     pub to: usize,
-    pub key: Option<String>,
 }
 
 impl Change {
@@ -50,9 +49,6 @@ impl Change {
     pub fn is_add(&self) -> bool {
         matches!(self, Self::Add { .. })
     }
-    pub fn is_edit(&self) -> bool {
-        matches!(self, Self::Edit { .. })
-    }
     pub fn is_remove(&self) -> bool {
         matches!(self, Self::Remove { .. })
     }
@@ -64,14 +60,6 @@ impl Change {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct DiffOptions<'a> {
-    /// Emits Moves so that keys end up in `after`'s order; without it a pure key permutation has no changes.
-    pub update_order: bool,
-    /// The object whose key order is the caller's requested order.
-    pub order_source: Option<&'a TomlTable>,
-}
-
 /// `path.concat(part)`.
 pub(crate) fn concat(path: &[PathPart], part: PathPart) -> Path {
     let mut out = path.to_vec();
@@ -79,11 +67,13 @@ pub(crate) fn concat(path: &[PathPart], part: PathPart) -> Path {
     out
 }
 
+/// The changes that make `before` hold what `after` does; a pure key permutation has none. `order_source` is the whole
+/// value whose key order the caller asked for.
 pub(crate) fn diff(
     before: &TomlValue,
     after: &TomlValue,
     path: &[PathPart],
-    options: DiffOptions,
+    order_source: &TomlTable,
 ) -> Result<Vec<Change>> {
     let edit = || Ok(vec![Change::Edit { path: path.to_vec() }]);
     match (before, after) {
@@ -100,8 +90,8 @@ pub(crate) fn diff(
                 edit()
             }
         }
-        (TomlValue::Array(a), TomlValue::Array(b)) => compare_arrays(a, b, path, options),
-        (TomlValue::Table(a), TomlValue::Table(b)) => compare_objects(a, b, path, options),
+        (TomlValue::Array(a), TomlValue::Array(b)) => compare_arrays(a, b, path, order_source),
+        (TomlValue::Table(a), TomlValue::Table(b)) => compare_objects(a, b, path, order_source),
         (TomlValue::Number(_), _) | (_, TomlValue::Number(_)) => edit(),
         (a, b) if a == b => Ok(Vec::new()),
         _ => edit(),
@@ -109,9 +99,8 @@ pub(crate) fn diff(
 }
 
 /// `orderSource` at `path`, when it is an object there.
-fn order_object<'a>(options: DiffOptions<'a>, path: &[PathPart]) -> Option<&'a TomlTable> {
+fn order_object<'a>(root: &'a TomlTable, path: &[PathPart]) -> Option<&'a TomlTable> {
     let mut parts = path.iter();
-    let root = options.order_source?;
     let Some(first) = parts.next() else { return Some(root) };
     let mut node = root.get(&first.to_string())?;
     for part in parts {
@@ -142,7 +131,7 @@ fn compare_objects(
     before: &TomlTable,
     after: &TomlTable,
     path: &[PathPart],
-    options: DiffOptions,
+    order_source: &TomlTable,
 ) -> Result<Vec<Change>> {
     let mut changes: Vec<Change> = Vec::new();
     let before_keys: Vec<&String> = before.keys().collect();
@@ -170,12 +159,11 @@ fn compare_objects(
     let direct_edits_from = |index: usize, key: &String| -> Result<Vec<Change>> {
         let (a, b) = (&before[key], &after[key]);
         let non_finite = |v: &TomlValue| v.as_f64().is_some_and(|n| !n.is_finite());
-        if options.update_order
-            || non_finite(a)
+        if non_finite(a)
             || non_finite(b)
             || after_index.get(key).and_then(|i| after_stable.get(*i)) != before_stable.get(index)
         {
-            return diff(a, b, &concat(path, PathPart::Key(key.clone())), options);
+            return diff(a, b, &concat(path, PathPart::Key(key.clone())), order_source);
         }
         Ok(Vec::new())
     };
@@ -191,7 +179,7 @@ fn compare_objects(
 
     // Additions: normally appended, but anchored before the next requested member that already has a slot. A rename
     // runs in place, so its old key is the anchor.
-    let requested = order_object(options, path);
+    let requested = order_object(order_source, path);
     for key in &after_keys {
         if before_key_set.contains(*key) || rename_sources.contains_key(*key) {
             continue;
@@ -207,58 +195,30 @@ fn compare_objects(
 
     // Direct adds and renames go in the requested order, so that an added dotted member can land before a renamed
     // sibling.
-    if options.order_source.is_some() {
-        let position = |key: &str| -> i64 {
-            let found = match requested {
-                Some(order) => order.keys().filter(|k| after_key_set.contains(k)).position(|k| k == key),
-                None => after_keys.iter().position(|k| *k == key),
-            };
-            found.map_or(-1, |i| i as i64)
+    let position = |key: &str| -> i64 {
+        let found = match requested {
+            Some(order) => order.keys().filter(|k| after_key_set.contains(k)).position(|k| k == key),
+            None => after_keys.iter().position(|k| *k == key),
         };
-        let mut slots = Vec::new();
-        let mut direct = Vec::new();
-        for (i, change) in changes.iter().enumerate() {
-            let key = match change {
-                Change::Add { path: p, .. } if p.len() == path.len() + 1 => p.last().map(ToString::to_string),
-                Change::Rename { path: p, to, .. } if p.len() == path.len() => Some(to.clone()),
-                _ => None,
-            };
-            if let Some(key) = key {
-                slots.push(i);
-                direct.push((position(&key), change.clone()));
-            }
-        }
-        if slots.len() > 1 {
-            direct.sort_by_key(|(at, _)| *at);
-            for (slot, (_, change)) in slots.into_iter().zip(direct) {
-                changes[slot] = change;
-            }
+        found.map_or(-1, |i| i as i64)
+    };
+    let mut slots = Vec::new();
+    let mut direct = Vec::new();
+    for (i, change) in changes.iter().enumerate() {
+        let key = match change {
+            Change::Add { path: p, .. } if p.len() == path.len() + 1 => p.last().map(ToString::to_string),
+            Change::Rename { path: p, to, .. } if p.len() == path.len() => Some(to.clone()),
+            _ => None,
+        };
+        if let Some(key) = key {
+            slots.push(i);
+            direct.push((position(&key), change.clone()));
         }
     }
-
-    // Order: predict the key order once the changes above are applied, then emit a Move wherever it and the target
-    // disagree, splicing the prediction to match.
-    if options.update_order {
-        let mut sim: Vec<&String> = Vec::new();
-        for key in &before_keys {
-            let kept = if after_key_set.contains(*key) { Some(*key) } else { renamed.get(*key).copied() };
-            if let Some(kept) = kept.filter(|k| !sim.contains(k)) {
-                sim.push(kept);
-            }
-        }
-        for key in &after_keys {
-            if !sim.contains(key) {
-                sim.push(key);
-            }
-        }
-        for (to, key) in after_keys.iter().enumerate() {
-            if sim.get(to) == Some(key) {
-                continue;
-            }
-            let Some(from) = sim.iter().position(|k| k == key) else { continue };
-            changes.push(Change::Move(Move { path: path.to_vec(), from, to, key: Some((*key).clone()) }));
-            let key = sim.remove(from);
-            sim.insert(to.min(sim.len()), key);
+    if slots.len() > 1 {
+        direct.sort_by_key(|(at, _)| *at);
+        for (slot, (_, change)) in slots.into_iter().zip(direct) {
+            changes[slot] = change;
         }
     }
     Ok(changes)
@@ -285,7 +245,7 @@ fn compare_arrays(
     before: &[TomlValue],
     after: &[TomlValue],
     path: &[PathPart],
-    options: DiffOptions,
+    order_source: &TomlTable,
 ) -> Result<Vec<Change>> {
     let mut changes: Vec<Change> = Vec::new();
     let mut before_stable = before.iter().map(stable_stringify).collect::<Result<Vec<_>>>()?;
@@ -348,7 +308,7 @@ fn compare_arrays(
                 index += 1;
                 continue;
             }
-            changes.push(Change::Move(Move { path: path.to_vec(), from, to: index, key: None }));
+            changes.push(Change::Move(Move { path: path.to_vec(), from, to: index }));
             let stable = before_stable.remove(from);
             before_stable.insert(index, stable);
             let moved = before_sim.remove(from);
@@ -359,7 +319,7 @@ fn compare_arrays(
 
         if !overflow && is_surplus(&before_stable, index) {
             // Gone from its position: edited in place.
-            changes.extend(diff(before_sim[index], after_value, &at(index), options)?);
+            changes.extend(diff(before_sim[index], after_value, &at(index), order_source)?);
             before_stable[index] = value.clone();
             before_sim[index] = after_value;
             index += 1;

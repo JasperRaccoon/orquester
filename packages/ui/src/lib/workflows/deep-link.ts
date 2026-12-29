@@ -1,17 +1,19 @@
 /**
- * Opening a workflow run from outside the app (workflows spec §5.11): a push
+ * Opening a workflow run from outside the app: a push
  * notification's click. The service worker either messages an open window
  * (`{type: "orquester:open-workflow-run", workflowId, runId, gateId?}`) or opens
  * `/?workflow=<id>&run=<runId>[&gate=<gateId>]`; the web host hands either to
  * `requestWorkflowDeepLink`, and the mounted `WorkflowsHost` opens the tab once
- * it can — connected, and the workflow known. A gate's notification (spec
- * 2026-11-10 §6.4) names the gate too: the run opens with that gate's block
+ * it can — connected, and the workflow known. A gate's notification
+ * names the gate too: the run opens with that gate's block
  * selected.
  *
  * Everything off the wire (a URL, a message) is parsed here, strictly.
  */
 
-export const WORKFLOW_RUN_MESSAGE = "orquester:open-workflow-run";
+import { listenerSet } from "../listeners";
+
+const WORKFLOW_RUN_MESSAGE = "orquester:open-workflow-run";
 
 export interface WorkflowDeepLink {
   workflowId: string;
@@ -34,12 +36,7 @@ function linkOf(workflowId: string, runId: string | null, gateId: string | null)
  * is dropped, a malformed workflow id drops the link.
  */
 export function parseWorkflowDeepLink(search: string): WorkflowDeepLink | null {
-  let params: URLSearchParams;
-  try {
-    params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-  } catch {
-    return null;
-  }
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const workflowId = idOf(params.get("workflow"));
   if (!workflowId) return null;
   return linkOf(workflowId, idOf(params.get("run")), idOf(params.get("gate")));
@@ -75,12 +72,12 @@ export function parseWorkflowRunMessage(data: unknown): WorkflowDeepLink | null 
 // ---------------------------------------------------------------------------
 
 let pending: WorkflowDeepLink | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 /** Ask the app to open a workflow (a run of it) as soon as it can. */
 export function requestWorkflowDeepLink(link: WorkflowDeepLink): void {
   pending = linkOf(link.workflowId, link.runId, link.gateId ?? null);
-  for (const listener of [...listeners]) listener();
+  listeners.emit();
 }
 
 export function pendingWorkflowDeepLink(): WorkflowDeepLink | null {
@@ -91,16 +88,11 @@ export function pendingWorkflowDeepLink(): WorkflowDeepLink | null {
 export function takeWorkflowDeepLink(): WorkflowDeepLink | null {
   const link = pending;
   pending = null;
-  if (link) for (const listener of [...listeners]) listener();
+  if (link) listeners.emit();
   return link;
 }
 
-export function subscribeWorkflowDeepLink(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeWorkflowDeepLink = listeners.subscribe;
 
 export type DeepLinkDecision =
   | { kind: "wait" }

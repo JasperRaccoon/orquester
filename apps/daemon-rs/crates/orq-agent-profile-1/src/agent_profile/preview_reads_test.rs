@@ -1,5 +1,5 @@
-//! The part of apps/daemon/src/agent-profile/preview-reads.test.ts that reads this crate's modules only; the rest is ported with the
-//! service, in `orq-agent-profile-2`.
+//! The part of apps/daemon/src/agent-profile/preview-reads.test.ts that reads this crate's modules only; the rest is in
+//! `orq-agent-profile-2`, with the service.
 use super::*;
 use crate::agent_profile::import::{ImportTarget, ProfileImportStore, ProfileImportStoreOptions};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{PortableItem, ProfileLogger};
@@ -62,52 +62,17 @@ async fn read_preview_tree_past_the_cap_is_incomplete() {
     assert!(!read_preview_tree(&root.join("big")).await.unwrap().complete);
 }
 
-/// readGitCommit: a symbolic HEAD through loose and packed refs, a detached HEAD, a worktree's .git file; null elsewhere
+/// readPreviewTree: a binary larger than the text cap is listed with its hash and leaves the text its room
 #[rt::test]
-async fn read_git_commit_layouts() {
+async fn read_preview_tree_lists_a_large_binary() {
     let root = temp_dir("orq-preview-reads-");
-    let (a, b) = ("a".repeat(40), "b".repeat(40));
-    root.write("loose/.git/HEAD", "ref: refs/heads/main\n");
-    root.write("loose/.git/refs/heads/main", format!("{a}\n"));
-    root.write("packed/.git/HEAD", "ref: refs/heads/main\n");
-    root.write("packed/.git/packed-refs", format!("# pack-refs with: peeled\n{b} refs/heads/main\n"));
-    root.write("detached/.git/HEAD", format!("{b}\n"));
-    root.write("wt/.git", format!("gitdir: {}\n", root.join("loose/.git")));
-    // A linked worktree: its own HEAD, the refs in the common directory.
-    root.write("linked/.git", "gitdir: ../loose/.git/worktrees/linked\n");
-    root.write("loose/.git/worktrees/linked/HEAD", "ref: refs/heads/main\n");
-    root.write("loose/.git/worktrees/linked/commondir", "../..\n");
-    for (dir, commit) in [("loose", Some(&a)), ("packed", Some(&b)), ("detached", Some(&b)), ("wt", Some(&a)), ("linked", Some(&a)), ("nothing", None)] {
-        assert_eq!(read_git_commit(&root.join(dir)).await.as_ref(), commit, "{dir}");
-    }
-}
-
-/// pluginProvidesOf: what a plugin ships
-#[rt::test]
-async fn plugin_provides_of_a_plugin_directory() {
-    let root = temp_dir("orq-preview-reads-");
-    let put = |path: &str, value: Value| root.write(path, rt::json::stringify(&value));
-    let inline = json!({ "url": "https://x.example/mcp", "headers": { "Authorization": "secret" } });
-    put(".claude-plugin/plugin.json", json!({ "name": "deploy", "mcpServers": { "inline": inline } }));
-    root.write("skills/ship/SKILL.md", "ship");
-    root.write("commands/git/pr.md", "pr");
-    root.write("agents/reviewer.md", "reviewer");
-    let handlers = json!([{ "type": "command", "command": "./hooks/post.sh" }]);
-    put("hooks/hooks.json", json!({ "hooks": { "PostToolUse": [{ "matcher": "Bash", "hooks": handlers }] } }));
-    let deployer = json!({ "command": "node", "args": ["server.js"], "env": { "TOKEN": "t0ken" } });
-    put(".mcp.json", json!({ "mcpServers": { "deployer": deployer } }));
-    let provides = plugin_provides_of(&read_preview_tree(root.path()).await.unwrap());
-    assert_eq!(
-        rt::json::to_value(&provides),
-        json!({
-            "skills": ["ship"], "commands": ["git/pr"], "agents": ["reviewer"],
-            "hooks": [{ "event": "PostToolUse", "matcher": "Bash", "command": "./hooks/post.sh" }],
-            "mcpServers": [
-                { "name": "deployer", "command": "node", "args": ["server.js"], "envKeys": ["TOKEN"], "headerKeys": [] },
-                { "name": "inline", "url": "https://x.example/mcp", "envKeys": [], "headerKeys": ["Authorization"] }
-            ]
-        })
-    );
+    let image = vec![0xff; 3 * 1024 * 1024];
+    root.write("p/assets/logo.png", &image);
+    root.write("p/z.txt", "text");
+    let tree = read_preview_tree(&root.join("p")).await.unwrap();
+    assert!(tree.complete);
+    assert_eq!(rows(&tree.files), [("assets/logo.png", "binary", None), ("z.txt", "", Some("text"))]);
+    assert_eq!((tree.files[0].size, tree.files[0].sha256.as_str()), (3 * 1024 * 1024, sha256_hex(&image).as_str()));
 }
 
 /// pluginProvidesOf: hooks and MCP servers a manifest declares by path (one, or a list) count too
@@ -122,10 +87,26 @@ async fn plugin_provides_of_declared_paths() {
     put("config/servers.json", json!({ "mcpServers": { "a": { "command": "a-server" } } }));
     put("more.json", json!({ "b": { "url": "https://b.example/mcp" } }));
     put("hooks/hooks.json", hook("Stop", "echo stop"));
-    let provides = plugin_provides_of(&read_preview_tree(root.path()).await.unwrap());
+    let provides = plugin_provides_of(&read_preview_tree(root.path()).await.unwrap(), None);
     let hooks: Vec<String> = provides.hooks.iter().map(|hook| format!("{}:{}", hook.event, hook.command)).collect();
     assert_eq!(hooks, ["Stop:echo stop", "SessionStart:echo start"]);
     assert_eq!(provides.mcp_servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+}
+
+/// pluginProvidesOf: what each of several manifests declares is listed, every definition of one server name too
+#[rt::test]
+async fn plugin_provides_of_several_manifests() {
+    let root = temp_dir("orq-preview-reads-");
+    let put = |path: &str, value: Value| root.write(path, rt::json::stringify(&value));
+    let groups = json!([{ "hooks": [{ "type": "command", "command": "./stop.sh" }] }]);
+    put(".claude-plugin/plugin.json", json!({ "name": "p", "hooks": { "Stop": groups }, "mcpServers": { "a": { "command": "one" } } }));
+    put(".codex-plugin/plugin.json", json!({ "name": "p", "hooks": { "Stop": groups }, "mcpServers": { "a": { "command": "two" } } }));
+    put(".grok-plugin/plugin.json", json!({ "name": "p", "hooks": [{ "Start": groups }] }));
+    let provides = plugin_provides_of(&read_preview_tree(root.path()).await.unwrap(), None);
+    let hook = |event: &str| ProfilePluginHook { event: event.to_owned(), matcher: None, command: "./stop.sh".to_owned() };
+    assert_eq!(provides.hooks, [hook("Stop"), hook("Start")]);
+    let servers: Vec<_> = provides.mcp_servers.iter().map(|server| (server.name.as_str(), server.command.as_deref())).collect();
+    assert_eq!(servers, [("a", Some("one")), ("a", Some("two"))]);
 }
 
 struct Quiet;
@@ -244,10 +225,10 @@ async fn installed_plugin_versions_and_unreadable_reasons() {
     assert_eq!(installed_plugin_root(&plugin, None).await.unwrap(), join(&[&real, cache, "p/1.0.0"]));
     manifest(&format!("{cache}/shared-2.0.0"), "p-two");
     link(&root.join(&format!("{cache}/shared-2.0.0")), &join(&[&plugin, "2.0.0"]));
-    let read = read_installed_plugin(&plugin, Some("2.0.0")).await;
+    let read = read_installed_plugin(&plugin, Some("2.0.0"), None).await;
     assert_eq!(read.unreadable, None);
     assert!(read.tree.files[0].text.as_ref().unwrap().contains("p-two"));
-    let both = read_installed_plugin(&plugin, None).await;
+    let both = read_installed_plugin(&plugin, None, None).await;
     let paths: Vec<&str> = both.tree.files.iter().map(|file| file.path.as_str()).collect();
     assert_eq!(paths, ["1.0.0/.codex-plugin/plugin.json", "2.0.0/.codex-plugin/plugin.json"]);
     assert_eq!(installed_plugin_root(&plugin, Some("2.0.0")).await.unwrap(), join(&[&real, cache, "shared-2.0.0"]));
@@ -256,16 +237,22 @@ async fn installed_plugin_versions_and_unreadable_reasons() {
     // A version directory leading out of the plugin cache: unreadable, never followed.
     manifest("elsewhere", "evil");
     link(&root.join("elsewhere"), &join(&[&plugin, "3.0.0"]));
-    let outside = read_installed_plugin(&plugin, Some("3.0.0")).await;
+    let outside = read_installed_plugin(&plugin, Some("3.0.0"), None).await;
     let why = "contents not readable (the version directory \"3.0.0\" leads outside the plugin cache)";
     assert_eq!((outside.unreadable.as_deref(), outside.tree.files.len()), (Some(why), 0));
-    let gone = read_installed_plugin(&root.join(&format!("{cache}/gone")), None).await;
+    // It does not hide the version the agent reports.
+    let reported = read_installed_plugin(&plugin, Some("1.0.0"), None).await;
+    assert_eq!(reported.unreadable, None);
+    assert!(reported.tree.files[0].text.as_ref().unwrap().contains("p-one"));
+    let unknown = read_installed_plugin(&plugin, None, None).await;
+    assert_eq!(unknown.unreadable.as_deref(), Some(why), "with none reported it may be the one that loads");
+    let gone = read_installed_plugin(&root.join(&format!("{cache}/gone")), None, None).await;
     assert_eq!(gone.unreadable.as_deref(), Some("contents not readable (cache missing)"));
     if rt::os::user_info().unwrap().uid != 0 {
         root.write(&format!("{cache}/locked/1.0.0/x"), "");
         let locked = root.join(&format!("{cache}/locked"));
         sync::chmod(&locked, 0).unwrap();
-        let read = read_installed_plugin(&locked, None).await;
+        let read = read_installed_plugin(&locked, None, None).await;
         sync::chmod(&locked, 0o755).unwrap();
         assert_eq!(read.unreadable.as_deref(), Some("contents not readable (EACCES)"));
     }
@@ -280,7 +267,37 @@ async fn installed_plugin_cache_reached_through_a_symlink() {
     root.write("system/plugin-store/mkt/shared-2.0.0/.codex-plugin/plugin.json", "{\"name\":\"p-two\"}");
     link(&join(&[&store, "mkt/shared-2.0.0"]), &join(&[&store, "mkt/p/2.0.0"]));
     link(&store, &root.join("account/.codex/plugins/cache"));
-    let read = read_installed_plugin(&root.join("account/.codex/plugins/cache/mkt/p"), Some("2.0.0")).await;
+    let read = read_installed_plugin(&root.join("account/.codex/plugins/cache/mkt/p"), Some("2.0.0"), None).await;
     assert_eq!(read.unreadable, None);
     assert!(read.tree.files[0].text.as_ref().unwrap().contains("p-two"));
+}
+
+/// readInstalledPlugin: a plugin without a Claude or Codex manifest is read as itself, hooks and MCP servers included
+#[rt::test]
+async fn installed_plugin_without_a_claude_or_codex_manifest() {
+    let root = temp_dir("orq-preview-reads-");
+    let servers = r#"{"mcpServers":{"local":{"command":"node"}}}"#;
+    // A Claude catalogue-only (`strict: false`) plugin: no manifest at all.
+    let claude = ".claude/plugins/cache/mkt/p/1.0.0";
+    root.write(&format!("{claude}/.mcp.json"), servers);
+    // A Grok plugin: its own manifest, which names where its servers are.
+    let grok = ".grok/plugins/p";
+    root.write(&format!("{grok}/.grok-plugin/plugin.json"), r#"{"name":"p","mcpServers":"./servers.json"}"#);
+    root.write(&format!("{grok}/servers.json"), servers);
+    for dir in [claude, grok] {
+        root.write(&format!("{dir}/skills/ship/SKILL.md"), "ship");
+        root.write(&format!("{dir}/hooks/hooks.json"), r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"./stop.sh"}]}]}}"#);
+        let read = read_installed_plugin(&root.join(dir), Some("1.0.0"), None).await;
+        assert_eq!(read.unreadable, None);
+        assert_eq!(
+            rt::json::to_value(&read.provides),
+            json!({
+                "skills": ["ship"], "commands": [], "agents": [], "hooks": [{ "event": "Stop", "command": "./stop.sh" }],
+                "mcpServers": [{ "name": "local", "command": "node", "envKeys": [], "headerKeys": [] }]
+            })
+        );
+    }
+    root.write("other/README.md", "nothing a plugin ships");
+    let other = read_installed_plugin(&root.join("other"), None, None).await;
+    assert_eq!(other.unreadable.as_deref(), Some("contents not readable (no plugin manifest)"));
 }

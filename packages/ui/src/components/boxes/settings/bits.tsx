@@ -6,16 +6,15 @@ import { ActivityPulse, Button } from "../../ui";
 import { Badge, type Tone } from "../../settings/primitives";
 
 /** A machine's or provider's state. "info" is something under way, so it moves and wears the accent. */
-export const StateBadge: React.FC<{ tone: Tone; title?: string | null; icon?: React.ReactNode; children: React.ReactNode }> = ({
+export const StateBadge: React.FC<{ tone: Tone; title?: string | null; children: React.ReactNode }> = ({
   tone,
   title,
-  icon,
   children
 }) => (
   <Badge
     tone={tone === "info" ? "accent" : tone}
     title={title ?? undefined}
-    icon={tone === "info" ? <ActivityPulse active size={8} /> : icon}
+    icon={tone === "info" ? <ActivityPulse active size={8} /> : undefined}
   >
     {children}
   </Badge>

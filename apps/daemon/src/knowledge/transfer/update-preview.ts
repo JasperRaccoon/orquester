@@ -1,9 +1,9 @@
 /**
- * Knowledge Graph plugin — an update's preview (update-from-file spec, "The comparison"): what a
- * newer graph file changes in a copy and what was changed in the copy, per choice, and the plan the
- * update applies (`update-plan.ts`).
+ * Knowledge Graph plugin — an update's preview: what a newer
+ * graph file changes in a copy and what was changed in the copy,
+ * per choice, and the plan the update applies (`update-plan.ts`).
  *
- * Every entry id falls in one row of the spec's table: in the file only (new in the file, or with a
+ * Every entry id falls in one row of this table: in the file only (new in the file, or with a
  * baseline that has it, deleted here), in both (changed in the file, here, or both, by fingerprint
  * against the baseline; `unknown` without one), in the copy only (removed in the file when the
  * baseline has it, else the copy's own). Lists carry at most {@link KNOWLEDGE_GRAPH_UPDATE_LIST_MAX}
@@ -76,7 +76,7 @@ export interface ComputeUpdatePreviewOptions {
   conceptsBefore: number;
 }
 
-type Entry = { meta: KnowledgeEntryMeta; body: string; size: number };
+type Entry = { meta: KnowledgeEntryMeta; size: number };
 
 interface Changed {
   id: string;
@@ -93,8 +93,8 @@ export async function computeUpdatePreview(
   const { baseline, unpacked } = options;
   const exact = baseline !== null;
   // Without their bodies: those of the listed changed documents are read one at a time, for their diffs.
-  const fileEntries = await readGraphEntryMetas(options.appdir, options.unpackedDir, { bodies: false });
-  const copyEntries = await readGraphEntryMetas(options.appdir, options.copyDir, { bodies: false });
+  const fileEntries = await readGraphEntryMetas(options.appdir, options.unpackedDir);
+  const copyEntries = await readGraphEntryMetas(options.appdir, options.copyDir);
   const copyCollections = await readCollections(options.appdir, options.copyDir);
 
   // Collection ids: the unpacked file already uses the copy's ids where they matched.
@@ -216,7 +216,6 @@ export async function computeUpdatePreview(
   const plan: KnowledgeGraphUpdatePlan = {
     fileEntryIds: [...fileEntries.keys()],
     ownEntryIds: own.map((doc) => doc.id),
-    removedEntryIds: removed.map((doc) => doc.id),
     hereCollectionIds: collectionsHere.map((c) => c.id!),
     removedCollectionIds: collectionsRemoved.map((c) => c.id!),
     collections: planCollections,

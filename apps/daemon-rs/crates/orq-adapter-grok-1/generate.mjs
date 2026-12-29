@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// generate.mjs: writes generated/{meta,methods,schema,xai}.rs from apps/daemon/src/agent-host/adapters/grok/acp/_generated/*.ts.
-// Run it again after the TypeScript catalog is regenerated (or `xai.ts` is edited). What the output's types promise is in lib.rs.
+// generate.mjs: writes generated/{meta,schema,xai}.rs from apps/daemon/src/agent-host/adapters/grok/acp/_generated/*.ts.
+// Run it again after the TypeScript files are regenerated or trimmed to other roots (or `xai.ts` is edited). What the output's types promise is in lib.rs.
 import fs from "node:fs"; import path from "node:path"; import { createRequire } from "node:module";
 const HERE = import.meta.dirname, REPO = path.join(HERE, "../../../..");
 const ts = createRequire(path.join(REPO, "apps/daemon/package.json"))("typescript"), K = ts.SyntaxKind;
@@ -12,21 +12,17 @@ const camel = s => snake(s).split("_").map((w, i) => i ? w[0].toUpperCase() + w.
 const KEYWORDS = new Set(["type", "const", "enum"]), ident = s => KEYWORDS.has(snake(s)) ? `r#${snake(s)}` : snake(s);
 
 // `number`s that are not whole; everything else is a count, a size, an id or a code.
-const FLOAT = /^(Cost\.amount|Annotations\.priority|NumberPropertySchema\.(default|minimum|maximum)|XaiGoalUpdate\.live_context_pct|XaiSubagentProgressUpdate\.context_usage_pct)$/;
+const FLOAT = /^(Cost\.amount|Annotations\.priority|XaiGoalUpdate\.live_context_pct|XaiSubagentProgressUpdate\.context_usage_pct)$/;
 // Handed on as they came (their entries carry keys the schema does not name): `Value`, not the element type.
 const OPAQUE = /^((ToolCall|ToolCallUpdate)\.(content|locations)|\w+\.configOptions|\w+\._meta)$/;
 // Members told apart by a key alone: [variant, the key that says so], the last one takes the rest.
 const BY_SHAPE = {
-  AgentResponse: [["Error", "error"], ["Result"]], ClientResponse: [["Error", "error"], ["Result"]], EmbeddedResourceResource: [["Blob", "blob"], ["Text"]],
-  MultiSelectItems: [["Titled", "anyOf"], ["Untitled"]], SetSessionConfigOptionRequest: [["Boolean", "type"], ["Value"]],
+  EmbeddedResourceResource: [["Blob", "blob"], ["Text"]],
 };
 // A `ToolCall` is a `ToolCallUpdate` with a title; whoever reads one reads both.
 const MEMBER = { "SessionUpdate.tool_call": "ToolCallUpdate" };
 const BY_HAND = {
-  RequestId: `#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]\n#[serde(untagged)]\npub enum RequestId {\n    #[default]\n    Null,\n    Number(serde_json::Number),\n    String(String),\n}\n`,
-  ElicitationContentValue: `#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]\n#[serde(untagged)]\npub enum ElicitationContentValue {\n    String(String),\n    Number(serde_json::Number),\n    Boolean(bool),\n    Strings(Vec<String>),\n}\nimpl Default for ElicitationContentValue {\n    fn default() -> Self {\n        Self::String(String::new())\n    }\n}\n`,
   SessionConfigSelectOptions: `#[derive(Clone, Debug, PartialEq, Serialize)]\n#[serde(untagged)]\npub enum SessionConfigSelectOptions {\n    Options(Vec<SessionConfigSelectOption>),\n    Groups(Vec<SessionConfigSelectGroup>),\n}\nimpl Default for SessionConfigSelectOptions {\n    fn default() -> Self {\n        Self::Options(Vec::new())\n    }\n}\nimpl<'de> Deserialize<'de> for SessionConfigSelectOptions {\n    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {\n        let value = Value::deserialize(d)?;\n        let groups = value.get(0).is_some_and(|first| first.get("options").is_some());\n        if groups { serde_json::from_value(value).map(Self::Groups) } else { serde_json::from_value(value).map(Self::Options) }.map_err(serde::de::Error::custom)\n    }\n}\n`,
-  GrokContentChunk: `pub type GrokContentChunk = TextContent;\n`,
 };
 
 const unparen = n => ts.isParenthesizedTypeNode(n) ? unparen(n.type) : n;
@@ -36,7 +32,7 @@ const keyOf = m => m.name.text;
 const indexOf = n => ts.isTypeLiteralNode(n) && n.members.length === 1 && ts.isIndexSignatureDeclaration(n.members[0]) ? n.members[0].type : null;
 const isOpen = n => n.kind === K.StringKeyword || (ts.isIntersectionTypeNode(n) && n.types[0].kind === K.StringKeyword); // `string & {}`
 
-const sources = Object.fromEntries(["meta", "methods", "schema", "xai"].map(f => [f, ts.createSourceFile(f, fs.readFileSync(path.join(REPO, FROM, f + ".ts"), "utf8"), ts.ScriptTarget.Latest, true)]));
+const sources = Object.fromEntries(["meta", "schema", "xai"].map(f => [f, ts.createSourceFile(f, fs.readFileSync(path.join(REPO, FROM, f + ".ts"), "utf8"), ts.ScriptTarget.Latest, true)]));
 const declared = new Map();
 for (const sf of Object.values(sources)) for (const s of sf.statements) if (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) declared.set(s.name.text, s);
 const docs = (n, pad = "") => {
@@ -96,7 +92,7 @@ function struct(name, members, doc, tag = null) { // `tag`: the key a tagged uni
     if ((isCamel ? camel(k) : snake(k)) !== k) attrs.push(`rename = "${k}"`);
     if (t === "Value") { if (optional) attrs.push(`deserialize_with = "rt::serde_ext::present"`); }
     else if (optional && nullable) attrs.push(`deserialize_with = "super::nullable"`);
-    else if (t.startsWith("Vec<")) attrs.push(`deserialize_with = "${optional ? "super::optional_vec" : "rt::serde_ext::lenient_vec"}"`);
+    else if (t.startsWith("Vec<")) attrs.push(`deserialize_with = "rt::serde_ext::${optional ? "lenient_list" : "lenient_vec"}"`);
     else attrs.push(`deserialize_with = "rt::serde_ext::lenient"`);
     if (optional) { attrs.push(`skip_serializing_if = "Option::is_none"`); t = nullable && t !== "Value" ? `Option<Option<${t}>>` : `Option<${t}>`; }
     else if (nullable && t !== "Value") throw new Error(`${name}.${k}: required and nullable`);
@@ -142,11 +138,10 @@ function declare(name, d) {
 }
 
 const constOf = (f, name) => { const d = sources[f].statements.filter(ts.isVariableStatement).flatMap(s => [...s.declarationList.declarations].map(d => [s, d])).find(([, d]) => d.name.text === name); let e = d[1].initializer; while (ts.isAsExpression(e)) e = e.expression; return { doc: docs(d[0]), e }; };
-const rust = e => e.kind === K.NullKeyword ? null : e.kind === K.TrueKeyword ? "true" : e.kind === K.FalseKeyword ? "false" : ts.isStringLiteral(e) ? JSON.stringify(e.text) : (() => { throw new Error(e.getText()); })();
 const str = s => JSON.stringify(s);
 function names(f, name) { // `{ key: "method" } as const`
   const { doc, e } = constOf(f, name), type = pascal(name.toLowerCase()), ps = [...e.properties];
-  push(`/// The type of [\`${name}\`].\n#[derive(Clone, Copy, Debug)]\npub struct ${type} {\n${ps.map(p => `${docs(p, "    ")}    pub ${keyOf(p)}: &'static str,\n`).join("")}}\nimpl ${type} {\n    /// \`Object.values\`.\n    pub const fn values(&self) -> [&'static str; ${ps.length}] {\n        [${ps.map(p => `self.${keyOf(p)}`).join(", ")}]\n    }\n}\n${doc}pub const ${name}: ${type} = ${type} {\n${ps.map(p => `    ${keyOf(p)}: ${str(p.initializer.text)},\n`).join("")}};\n`);
+  push(`/// The type of [\`${name}\`].\n#[derive(Clone, Copy, Debug)]\npub struct ${type} {\n${ps.map(p => `${docs(p, "    ")}    pub ${keyOf(p)}: &'static str,\n`).join("")}}\n${doc}pub const ${name}: ${type} = ${type} {\n${ps.map(p => `    ${keyOf(p)}: ${str(p.initializer.text)},\n`).join("")}};\n`);
 }
 function write(f, uses) {
   const body = items.join("\n"); items = [];
@@ -156,34 +151,14 @@ function write(f, uses) {
   if (body.includes("IndexMap<")) head += "use indexmap::IndexMap;\n";
   fs.writeFileSync(path.join(OUT, f + ".rs"), `${head}${uses}\n${body}`);
 }
-const alias = (f, name) => push(`${docs(declared.get(name)) || `/// One of the names in the table above.\n`}pub type ${name} = &'static str;\n`);
 
-for (const t of ["AGENT_METHODS", "CLIENT_METHODS", "PROTOCOL_METHODS"]) names("meta", t);
-push(`/// The ACP major version negotiated in \`initialize\`.\npub const ACP_PROTOCOL_VERSION: i64 = ${constOf("meta", "ACP_PROTOCOL_VERSION").e.text};\n/// The upstream release these tables were generated from.\npub const ACP_SCHEMA_RELEASE: &str = ${str(constOf("meta", "ACP_SCHEMA_RELEASE").e.text)};\n`);
-for (const t of ["AgentMethodName", "ClientMethodName", "ProtocolMethodName", "AcpMethodName"]) alias("meta", t);
+push(`/// The ACP major version negotiated in \`initialize\`.\npub const ACP_PROTOCOL_VERSION: i64 = ${constOf("meta", "ACP_PROTOCOL_VERSION").e.text};\n`);
 write("meta", "");
-
-{
-  const { doc, e } = constOf("methods", "ACP_METHOD_CATALOG"), rows = e.properties.map(p => [p.name.text, Object.fromEntries(p.initializer.properties.map(q => [keyOf(q), q.initializer.kind === K.NullKeyword ? null : q.initializer.text]))]);
-  push(`rt::string_enum! {\n    /// Which side receives a method.\n    pub enum AcpMethodSide { Agent = "agent", Client = "client", Protocol = "protocol" }\n}\nrt::string_enum! {\n    /// \`Notification\`: the protocol defines no response type for it.\n    pub enum AcpMethodKind { Request = "request", Notification = "notification" }\n}\n\n/// One row of [\`ACP_METHOD_CATALOG\`].\n#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct AcpMethodDescriptor {\n    pub side: AcpMethodSide,\n    pub kind: AcpMethodKind,\n    /// The name of its params type in \`schema\`.\n    pub params: &'static str,\n    /// The name of its result type; \`None\` for a notification.\n    pub result: Option<&'static str>,\n}\n\n${doc}pub const ACP_METHOD_CATALOG: &[(&str, AcpMethodDescriptor)] = &[\n${rows.map(([m, r]) => `    (${str(m)}, AcpMethodDescriptor { side: AcpMethodSide::${pascal(r.side)}, kind: AcpMethodKind::${pascal(r.kind)}, params: ${str(r.params)}, result: ${r.result ? `Some(${str(r.result)})` : "None"} }),\n`).join("")}];\n\n/// \`ACP_METHOD_CATALOG[method]\`.\npub fn acp_method_descriptor(method: &str) -> Option<&'static AcpMethodDescriptor> {\n    ACP_METHOD_CATALOG.iter().find(|(name, _)| *name == method).map(|(_, descriptor)| descriptor)\n}\n`);
-  const used = new Set();
-  for (const [name, what] of [["AcpMethodParams", "params"], ["AcpMethodResult", "result"]]) push(`/// The ${what} of every method that has ${what === "params" ? "them" : "one"}, by method.\n#[derive(Clone, Debug, PartialEq)]\npub enum ${name} {\n${rows.filter(([, r]) => r[what]).map(([m, r]) => { used.add(r[what]); return `    /// \`${m}\`.\n    ${pascal(m)}(${r[what]}),\n`; }).join("")}}\n`);
-  push(`/// A key of [\`ACP_METHOD_CATALOG\`].\npub type AcpMethodWithParams = &'static str;\n`);
-  for (const t of ["CLIENT_HANDLED_METHODS", "AGENT_CALLABLE_METHODS"]) { const c = constOf("methods", t); push(`${c.doc}pub const ${t}: &[AcpMethodWithParams] = &[\n${c.e.elements.map(x => `    ${str(x.text)},\n`).join("")}];\n`); }
-  write("methods", `use super::schema::{${[...used].sort().join(", ")}};\n`);
-}
 
 for (const s of sources.schema.statements) if (ts.isTypeAliasDeclaration(s)) declare(s.name.text, s);
 write("schema", "");
 
 push(`/// Every extension method may exist in a bare (\`x.ai/…\`) and an underscore-prefixed (\`_x.ai/…\`) spelling. Dispatch is an exact\n/// string match, so BOTH must be registered for each entry.\npub fn xai_method_spellings(bare: &str) -> [String; 2] {\n    [bare.to_owned(), format!("_{bare}")]\n}\n`);
-names("xai", "XAI_EXTENSION_REQUESTS"); names("xai", "XAI_EXTENSION_NOTIFICATIONS"); alias("xai", "XaiExtensionRequestName"); alias("xai", "XaiExtensionNotificationName");
-{
-  const d = declared.get("XaiExtensionEntry"), doc = k => docs(d.members.find(m => keyOf(m) === k), "    ");
-  push(`rt::string_enum! {\n    /// Whether an extension expects a JSON-RPC result.\n    pub enum XaiExtensionKind { Request = "request", Notification = "notification" }\n}\nrt::string_enum! {\n    /// The spelling the CLI used.\n    pub enum XaiObservedSpelling { Bare = "bare", Underscore = "underscore" }\n}\n\n/// One row of [\`XAI_EXTENSION_CATALOG\`].\n#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct XaiExtensionEntry {\n${doc("method")}    pub method: &'static str,\n    pub kind: XaiExtensionKind,\n${doc("observed")}    pub observed: bool,\n${doc("observedSpelling")}    pub observed_spelling: Option<XaiObservedSpelling>,\n${doc("observedWrapped")}    pub observed_wrapped: bool,\n    pub note: &'static str,\n}\n`);
-  const cell = (k, e) => k === "kind" ? `XaiExtensionKind::${pascal(e.text)}` : k === "observedSpelling" ? (e.kind === K.NullKeyword ? "None" : `Some(XaiObservedSpelling::${pascal(e.text)})`) : rust(e);
-  push(`/// The extension surface: every method, and what the captures showed of it.\npub const XAI_EXTENSION_CATALOG: &[XaiExtensionEntry] = &[\n${constOf("xai", "XAI_EXTENSION_CATALOG").e.elements.map(o => `    XaiExtensionEntry {\n${o.properties.map(p => `        ${snake(keyOf(p))}: ${cell(keyOf(p), p.initializer)},\n`).join("")}    },\n`).join("")}];\n`);
-}
-const SKIP = new Set(["XaiExtensionEntry", "XaiExtensionRequestName", "XaiExtensionNotificationName"]);
-for (const s of sources.xai.statements) if ((ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) && !SKIP.has(s.name.text)) declare(s.name.text, s);
-write("xai", "use super::schema::{SessionId, StopReason, TextContent, ToolCallId};\n");
+names("xai", "XAI_EXTENSION_REQUESTS"); names("xai", "XAI_EXTENSION_NOTIFICATIONS");
+for (const s of sources.xai.statements) if (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) declare(s.name.text, s);
+write("xai", "use super::schema::{SessionId, StopReason, ToolCallId};\n");

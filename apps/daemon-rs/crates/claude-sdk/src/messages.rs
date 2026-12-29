@@ -65,10 +65,6 @@ impl SDKMessage {
     pub fn event(&self) -> Option<&Value> {
         self.get("event")
     }
-    /// `message.is_error`, of a `result`.
-    pub fn is_error(&self) -> bool {
-        json::truthy_opt(self.get("is_error"))
-    }
     /// A field that is a string.
     pub fn str(&self, key: &str) -> Option<&str> {
         self.get(key).and_then(Value::as_str)

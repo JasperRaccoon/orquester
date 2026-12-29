@@ -7,6 +7,7 @@ use super::*;
 use bytes::Bytes;
 use orq_desktops_x11_1::desktops::automation::pixels::{ImageByteOrder, pixels_to_rgb};
 use orq_desktops_x11_1::desktops::x11::connection::X11Error;
+use orq_desktops_x11_1::desktops::x11::testing::reply_fixture;
 use rt::abort::AbortController;
 use rt::stream::{Duplex, DuplexOptions};
 use rt::time::{advance, mock_now};
@@ -285,12 +286,7 @@ impl FakeXServer {
 
     /// `fields` start at byte 8.
     fn reply(&self, sequence: u16, byte1: u8, fields: &[(usize, &[u8])], extra: &[u8]) {
-        let mut buf = filled(32, &[(0, &[1, byte1]), (2, &sequence.to_le_bytes()), (4, &le32(extra.len() as u32 / 4))]);
-        for (at, bytes) in fields {
-            buf[8 + at..8 + at + bytes.len()].copy_from_slice(bytes);
-        }
-        buf.extend_from_slice(extra);
-        self.out(buf);
+        self.out(reply_fixture(sequence, byte1, &filled(24, fields), extra));
     }
 
     fn setup(&self) -> Vec<u8> {

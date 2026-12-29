@@ -24,12 +24,10 @@ import {
   type ProfileItemWarning,
   type ProfileMutationResponse
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 const SOURCE_TYPES: readonly ProfileItemSourceType[] = ["user", "plugin", "inherited", "bundled", "orquester", "cli"];
 const WARNING_ACTIONS = ["trust", "open-file"] as const;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const nonEmpty = (value: unknown): string | undefined =>
@@ -57,18 +55,12 @@ function sanitizeSource(value: unknown): ProfileItemSource {
 }
 
 /**
- * The warnings of an item or the instruction file. A bare string (the spec's
- * first draft) is taken as a warning with no code; anything else malformed is
- * dropped.
+ * The warnings of an item or the instruction file; a malformed one is dropped.
  */
 function sanitizeWarnings(value: unknown): ProfileItemWarning[] {
   if (!Array.isArray(value)) return [];
   const warnings: ProfileItemWarning[] = [];
   for (const raw of value) {
-    if (typeof raw === "string") {
-      if (raw.trim().length > 0) warnings.push({ code: "warning", message: raw });
-      continue;
-    }
     if (!isRecord(raw)) continue;
     const message = nonEmpty(raw.message);
     if (message === undefined) continue;
@@ -138,10 +130,6 @@ export function sanitizeInstructions(value: unknown): ProfileInstructionsInfo {
     revision: str(record.revision) ?? "",
     warnings: sanitizeWarnings(record.warnings)
   };
-  // The spec's first draft named it `warning` (one string).
-  if (info.warnings.length === 0 && nonEmpty(record.warning) !== undefined) {
-    info.warnings = [{ code: "warning", message: record.warning as string }];
-  }
   const mtime = nonEmpty(record.mtime);
   if (mtime !== undefined && Number.isFinite(Date.parse(mtime))) info.mtime = mtime;
   const legacyPath = nonEmpty(record.legacyPath);

@@ -80,7 +80,7 @@ describe("agent profile presentation", () => {
   });
 });
 
-describe("the workflow agent block's Agent Profile picker (§5.5)", () => {
+describe("the workflow agent block's Agent Profile picker", () => {
   const profiles = [{ id: "p1", name: "Developer" }, { id: "p2", name: "Editor" }];
   it("offers Global first, then every profile; a deleted one stays selected and says so", () => {
     assert.deepEqual(blockProfileChoices(profiles, undefined), [

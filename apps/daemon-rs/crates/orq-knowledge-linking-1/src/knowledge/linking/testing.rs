@@ -46,7 +46,7 @@ pub struct FakeWorkerSession {
     pub seen_instructions: RefCell<Vec<Option<String>>>,
     /// Every task's input, in order.
     pub inputs: RefCell<Vec<FakeWorkerInput>>,
-    /// `Some`: closed; true: its turn was interrupted first (by `interrupt` or `stop`).
+    /// `Some`: closed; true: its turn was interrupted first.
     pub stopped: Cell<Option<bool>>,
     /// The usage of the turn still running: reported (by `usage`) only once that turn ends.
     pub running_turn: Cell<Option<KnowledgeTokenCount>>,
@@ -112,8 +112,6 @@ pub struct FakeWorkerPortOptions {
     pub behaviour: IndexMap<String, FakeAccountBehaviour>,
     /// [`default_answer`] by default.
     pub answer_for: Option<AnswerFor>,
-    /// `broker`'s own calls by default.
-    pub tools: Option<Rc<dyn FakeWorkerTools>>,
 }
 
 /// The fake worker chats. The fields are the test's to read and change.
@@ -122,7 +120,7 @@ pub struct FakeWorkerPort {
     pub now: Rc<dyn Fn() -> Date>,
     pub behaviour: RefCell<IndexMap<String, FakeAccountBehaviour>>,
     pub answer_for: AnswerFor,
-    /// Set after construction where the tools need the port's own service.
+    /// `broker`'s own calls while `None`.
     pub tools: RefCell<Option<Rc<dyn FakeWorkerTools>>>,
     pub sessions: RefCell<Vec<Rc<FakeWorkerSession>>>,
     pub cool_downs: RefCell<Vec<FakeCoolDown>>,
@@ -130,8 +128,14 @@ pub struct FakeWorkerPort {
     pub limited: RefCell<IndexMap<String, i64>>,
     /// Starts that fail (non-fatal) before one succeeds.
     pub fail_starts: Cell<i64>,
+    /// `is_running` fails: the chats cannot be read.
+    pub unreadable: Cell<bool>,
     /// Every `start` fails with this error (TS tests replace `port.start`).
     pub start_error: RefCell<Option<Error>>,
+    /// Every `start` waits for it first.
+    pub start_gate: RefCell<Option<Deferred<()>>>,
+    /// Every `interrupt` waits for it first.
+    pub interrupt_gate: RefCell<Option<Deferred<()>>>,
     pub mode: Cell<FakeWorkerMode>,
     pub broker: RefCell<Option<Rc<dyn Fn() -> Option<Rc<InboxBroker>>>>>,
     pub running: RefCell<IndexSet<String>>,
@@ -148,19 +152,22 @@ pub struct FakeWorkerPort {
     this: Weak<Self>,
 }
 impl FakeWorkerPort {
-    /// `new FakeWorkerPort(accounts, now, behaviour, answerFor, tools)`.
+    /// `new FakeWorkerPort(accounts, now, behaviour, answerFor)`.
     pub fn new(accounts: Vec<String>, now: Rc<dyn Fn() -> Date>, options: FakeWorkerPortOptions) -> Rc<Self> {
         Rc::new_cyclic(|this| Self {
             accounts,
             now,
             behaviour: RefCell::new(options.behaviour),
             answer_for: options.answer_for.unwrap_or_else(|| Rc::new(default_answer)),
-            tools: RefCell::new(options.tools),
+            tools: RefCell::default(),
             sessions: RefCell::default(),
             cool_downs: RefCell::default(),
             limited: RefCell::default(),
             fail_starts: Cell::new(0),
+            unreadable: Cell::default(),
             start_error: RefCell::default(),
+            start_gate: RefCell::default(),
+            interrupt_gate: RefCell::default(),
             mode: Cell::new(FakeWorkerMode::Auto),
             broker: RefCell::default(),
             running: RefCell::default(),
@@ -308,6 +315,10 @@ impl WorkerSessionPort for FakeWorkerPort {
         }))
     }
     async fn start(&self, candidate: &WorkerCandidate, run_id: &str, _memory: &RefCell<FailoverMemory>) -> Result<String> {
+        let gate = self.start_gate.borrow().as_ref().map(Deferred::promise);
+        if let Some(gate) = gate {
+            gate.await;
+        }
         if let Some(error) = self.start_error.borrow().clone() {
             return Err(error);
         }
@@ -347,14 +358,14 @@ impl WorkerSessionPort for FakeWorkerPort {
         .detach();
         Ok(promise.await)
     }
-    async fn cool_down(&self, candidate: &WorkerCandidate, _memory: &RefCell<FailoverMemory>, outcome: &WorkerLimit) -> Result<()> {
+    async fn cool_down(&self, account_id: &str, _memory: &RefCell<FailoverMemory>, outcome: &WorkerLimit) -> Result<()> {
         let resets_at = outcome.resets_at.clone().filter(|at| !at.is_empty());
         let until = match &resets_at {
             Some(at) => date::parse(at) as i64,
             None => (self.now)().get_time() as i64 + 3_600_000,
         };
-        self.cool_downs.borrow_mut().push(FakeCoolDown { account_id: candidate.account_id.clone(), resets_at });
-        self.limited.borrow_mut().insert(candidate.account_id.clone(), until);
+        self.cool_downs.borrow_mut().push(FakeCoolDown { account_id: account_id.to_owned(), resets_at });
+        self.limited.borrow_mut().insert(account_id.to_owned(), until);
         Ok(())
     }
     async fn usage(&self, session_id: &str) -> Result<KnowledgeTokenCount> {
@@ -371,6 +382,10 @@ impl WorkerSessionPort for FakeWorkerPort {
     }
     /// The running turn ends (interrupted): its usage is reported from now on.
     async fn interrupt(&self, session_id: &str) {
+        let gate = self.interrupt_gate.borrow().as_ref().map(Deferred::promise);
+        if let Some(gate) = gate {
+            gate.await;
+        }
         self.calls.borrow_mut().push(format!("interrupt:{session_id}"));
         let Some(session) = self.session(session_id) else { return };
         session.interrupted.set(true);
@@ -379,10 +394,10 @@ impl WorkerSessionPort for FakeWorkerPort {
             session.ended_turns.set(KnowledgeTokenCount { r#in: ended.r#in + turn.r#in, out: ended.out + turn.out });
         }
     }
-    async fn stop(&self, session_id: &str, interrupt: bool) {
+    async fn stop(&self, session_id: &str) {
         self.calls.borrow_mut().push(format!("stop:{session_id}"));
         if let Some(session) = self.session(session_id).filter(|session| session.stopped.get().is_none()) {
-            session.stopped.set(Some(interrupt || session.interrupted.get()));
+            session.stopped.set(Some(session.interrupted.get()));
         }
         self.foreign_usage.borrow_mut().shift_remove(session_id);
         self.running.borrow_mut().shift_remove(session_id);
@@ -392,6 +407,9 @@ impl WorkerSessionPort for FakeWorkerPort {
         }
     }
     async fn is_running(&self, session_id: &str) -> Result<bool> {
+        if self.unreadable.get() {
+            return Err(Error::new("The agent host is not running."));
+        }
         Ok(self.running.borrow().contains(session_id))
     }
 }

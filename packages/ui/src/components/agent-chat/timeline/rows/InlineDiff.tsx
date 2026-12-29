@@ -2,9 +2,7 @@ import React from "react";
 import { FileTypeIcon } from "../../../../icons/files";
 import { cn } from "../../../../lib/cn";
 import { DIFF_TEXT, DiffHunks } from "../../../git/DiffView";
-import { parseUnifiedDiff } from "../../../git/git-diff";
-import { looksLikeUnifiedDiff } from "../row-format";
-import { countDiffLines, splitUnifiedDiff } from "../unified-diff";
+import { parseDiffFiles } from "../../../git/git-diff";
 import { shortenPath } from "../../../../lib/agent-chat/presentation.logic";
 
 /**
@@ -12,7 +10,7 @@ import { shortenPath } from "../../../../lib/agent-chat/presentation.logic";
  *
  * The daemon hands a file-change activity's patch through the slimmed `detail`
  * field; when it parses as a diff the git tab's own rows draw it. Clicking the
- * file heading opens it in an editor tab (§7.3); with no `onOpenFile` the
+ * file heading opens it in an editor tab; with no `onOpenFile` the
  * heading is plain.
  */
 export const InlineDiff = React.memo(function InlineDiff({
@@ -24,7 +22,7 @@ export const InlineDiff = React.memo(function InlineDiff({
   workspaceRoot: string | undefined;
   onOpenFile: ((path: string) => void) | null;
 }): React.ReactElement {
-  const files = React.useMemo(() => splitUnifiedDiff(diff), [diff]);
+  const files = React.useMemo(() => parseDiffFiles(diff), [diff]);
   if (files.length === 0) {
     return (
       <pre className="ac-scroll-thin max-h-64 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg bg-neutral-900 px-3.5 py-2.5 font-mono text-xs leading-[1.6] text-neutral-400">
@@ -35,8 +33,6 @@ export const InlineDiff = React.memo(function InlineDiff({
   return (
     <div className="flex flex-col gap-2">
       {files.map((file) => {
-        const parsed = parseUnifiedDiff(file.patch);
-        const stat = countDiffLines(file.patch);
         const heading = (
           <>
             <FileTypeIcon name={file.path} size={14} className="shrink-0" />
@@ -44,8 +40,8 @@ export const InlineDiff = React.memo(function InlineDiff({
               {shortenPath(file.path, workspaceRoot)}
             </span>
             <span className="ac-tabular shrink-0 text-xs">
-              <span className="text-[color:var(--diff-add-fg)]">+{stat.additions}</span>{" "}
-              <span className="text-[color:var(--diff-del-fg)]">−{stat.deletions}</span>
+              <span className="text-[color:var(--diff-add-fg)]">+{file.additions}</span>{" "}
+              <span className="text-[color:var(--diff-del-fg)]">−{file.deletions}</span>
             </span>
           </>
         );
@@ -66,7 +62,7 @@ export const InlineDiff = React.memo(function InlineDiff({
               <div className="px-3 pb-2 text-xs text-neutral-500">Binary file</div>
             ) : (
               <div className={cn(DIFF_TEXT, "ac-scroll-thin max-h-80 select-text overflow-auto overscroll-contain border-t border-neutral-800/60 pb-1.5 short:max-h-48")}>
-                <DiffHunks hunks={parsed.hunks} path={file.path} />
+                <DiffHunks hunks={file.hunks} path={file.path} />
               </div>
             )}
           </div>
@@ -75,5 +71,3 @@ export const InlineDiff = React.memo(function InlineDiff({
     </div>
   );
 });
-
-export { looksLikeUnifiedDiff };

@@ -11,6 +11,18 @@ export function noteFileRenamed(oldPath: string, newPath: string): void {
   renameCarry.set(newPath, oldPath);
 }
 
+/** The same number for as long as one file stays open, renames included; another file gets a new one. */
+export function useOpenFileId(path: string): number {
+  const open = useRef({ path, id: 0 });
+  if (open.current.path !== path) {
+    const renamed = renameCarry.get(path) === open.current.path;
+    open.current = { path, id: open.current.id + (renamed ? 0 : 1) };
+  }
+  // A viewer that reads no text leaves the note behind; it must not match a later navigation.
+  useEffect(() => void renameCarry.delete(path), [path]);
+  return open.current.id;
+}
+
 export interface FileTextState {
   content: string;
   setContent: (value: string) => void;
@@ -45,6 +57,8 @@ export function useFileText(path: string): FileTextState {
 
   // Path whose content the buffer currently holds, for the rename carry-over.
   const loadedPathRef = useRef<string | null>(null);
+  const unsavedRef = useRef(false);
+  unsavedRef.current = content !== original;
 
   useEffect(() => {
     // A pure rename of the loaded file: keep the buffer (and its dirty state)
@@ -52,6 +66,11 @@ export function useFileText(path: string): FileTextState {
     if (renameCarry.get(path) === loadedPathRef.current && loadedPathRef.current !== null) {
       renameCarry.delete(path);
       loadedPathRef.current = path;
+      return;
+    }
+    // The client is replaced on every reconnect: unsaved edits are not read over.
+    if (unsavedRef.current && loadedPathRef.current === path) {
+      setState("idle");
       return;
     }
     let active = true;

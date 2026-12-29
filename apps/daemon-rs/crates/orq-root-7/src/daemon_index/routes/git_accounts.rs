@@ -1,6 +1,6 @@
 //! Connected git accounts. Allowed over remote HTTP, unlike the daemon config: no response ever returns a private key or a token, so an
 //! authenticated client can create and bind accounts but cannot exfiltrate key material.
-use super::{body, end, given, on, refuse, text, words};
+use super::{RequestFieldError, body, end, field_error, given, on, refuse, text, text_field};
 use crate::daemon_index::server::ServerContext;
 use crate::daemon_index::services::{GitAccounts, present};
 use crate::daemon_index::workspaces_meta::read_workspaces_meta;
@@ -47,10 +47,11 @@ fn accounts(ctx: &ServerContext, method: &str) -> Result<Rc<dyn GitAccounts>> {
     present(&ctx.services.accounts, method)
 }
 
-/// The result, or ACCOUNT_ERROR with an `AccountError`'s status (else 500).
+/// The result, 400 for a field of the wrong type, or ACCOUNT_ERROR with an `AccountError`'s status (else 500).
 fn settle<T: Serialize>(reply: &Reply, result: Result<T>) -> Result<Payload> {
     match result {
         Ok(value) => super::answer(&value),
+        Err(error) if error.is::<RequestFieldError>() => field_error(reply, error),
         Err(error) => refuse(reply, error.downcast_ref::<AccountError>().map_or(500, |error| error.status), "ACCOUNT_ERROR", error.message()),
     }
 }
@@ -86,7 +87,7 @@ async fn remove(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
 async fn set_token(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
     let set = async {
-        accounts(&ctx, "setToken")?.set_token(request.param("id"), words(&body, "token", "token?.trim")?.unwrap_or(""), text(&body, "tokenExpiresAt")).await
+        accounts(&ctx, "setToken")?.set_token(request.param("id"), text_field(&body, "token")?.unwrap_or(""), text(&body, "tokenExpiresAt")).await
     };
     match set.await {
         Ok(()) => end(&reply, 204),

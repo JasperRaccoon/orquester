@@ -1,4 +1,0 @@
-[
-  {"title": "index writer: file lifecycle, indexer, turn reference and the index test scaffolding (tests: indexer.test.ts, sqlite.test.ts)", "modules": ["src/agent_host/index/indexer.rs", "src/agent_host/index/schema.rs", "src/agent_host/index/sqlite.rs", "src/agent_host/index/testing.rs", "src/agent_host/index/turn_reference.rs"]},
-  {"title": "index service and reads, the event stream, the box doubles (tests: index.test.ts, queries.test.ts, stream.test.ts, host-client.test.ts, box-tools.test.ts, claude-process.test.ts, remote-child.test.ts)", "modules": ["src/agent_host/index/mod.rs", "src/agent_host/index/queries.rs", "src/agent_host/server/extra_routes.rs", "src/agent_host/server/stream.rs", "src/agent_host/boxes/testing.rs"]}
-]

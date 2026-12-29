@@ -15,24 +15,20 @@ import {
   DeviceStreamError,
   resolveStreamUrl,
   type DeviceStreamState,
-  type DeviceStreamStats,
   type DeviceVideoSession,
   type VideoSessionOptions
 } from "./types.ts";
 
 export class ServeSimMjpegSession implements DeviceVideoSession {
-  readonly transport = "serve-sim-mjpeg" as const;
   private readonly lifecycle: StreamLifecycle;
   private decoding = false;
   private pending: { jpeg: Uint8Array; attempt: StreamAttempt } | null = null;
 
   constructor(private readonly options: VideoSessionOptions) {
     this.lifecycle = new StreamLifecycle({
-      transport: this.transport,
       callbacks: options,
       connect: (attempt) => void this.run(attempt)
     });
-    this.lifecycle.setDecoder("mjpeg");
     this.lifecycle.start();
   }
 
@@ -44,8 +40,9 @@ export class ServeSimMjpegSession implements DeviceVideoSession {
     return this.lifecycle.error;
   }
 
-  stats(): DeviceStreamStats {
-    return this.lifecycle.stats();
+  /** Subscribe again: serve-sim moved to another display. */
+  reopen(): void {
+    this.lifecycle.reopen();
   }
 
   close(): void {
@@ -82,7 +79,6 @@ export class ServeSimMjpegSession implements DeviceVideoSession {
         const { done, value } = await reader.read();
         if (!attempt.current()) return;
         if (done) break;
-        this.lifecycle.received(value.byteLength);
         const parts = parser.push(value);
         const latest = parts[parts.length - 1];
         if (latest) this.present(latest, attempt);

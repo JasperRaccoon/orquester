@@ -23,7 +23,7 @@ import type { BoxDetachedProcInfo, BrowserSummary } from "@orquester/api";
 
 import { BrowserManager, VM_DEVTOOLS_REFUSED } from "../../../browsers.ts";
 import type { BoxExecOptions, BoxHostForward, BoxProcess } from "../../contracts.ts";
-import { localBoxConnection, type LocalBoxConnection } from "../../testing.ts";
+import { localBoxConnection, type LocalBoxConnection, ScriptedProcess } from "../../testing.ts";
 import { boxRecord, fakeBoxes } from "../exec/testing.ts";
 import { BoxBrowsers, type BoxBrowserInstaller } from "./box-browsers.ts";
 
@@ -75,27 +75,15 @@ class WatchingProcess extends EventEmitter implements BoxProcess {
 }
 
 /** A process that writes Chromium's sandbox failure and exits, like a box without user namespaces. */
-class SandboxFailure extends EventEmitter implements BoxProcess {
-  readonly stdin = new PassThrough();
-  readonly stdout = new PassThrough();
-  readonly stderr = new PassThrough();
-  readonly pid = null;
-  exitCode: number | null = null;
-  readonly signalCode = null;
-  readonly killed = false;
-  constructor(readonly procId: string) {
-    super();
-    setImmediate(() => {
-      this.stderr.end("[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! Update your kernel.\n");
-      this.stdout.end();
-      this.exitCode = 1;
-      this.emit("exit", 1, null);
-    });
-  }
-  kill(): boolean {
-    return false;
-  }
-  resize(): void {}
+function sandboxFailure(procId: string): BoxProcess {
+  const fake = new ScriptedProcess(null, procId);
+  setImmediate(() => {
+    fake.stderr.end("[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! Update your kernel.\n");
+    fake.stdout.end();
+    fake.exitCode = 1;
+    fake.emit("exit", 1, null);
+  });
+  return fake;
 }
 
 function detachedLocalBox(dataDir: string): DetachedLocalBox {
@@ -121,7 +109,7 @@ function detachedLocalBox(dataDir: string): DetachedLocalBox {
       if (spec.command === CHROME && sandboxFailures > 0) {
         if (!box.connected) throw notConnected();
         sandboxFailures -= 1;
-        const fake = new SandboxFailure(procId);
+        const fake = sandboxFailure(procId);
         const entry: Detached = { proc: fake, exited: false };
         detached.set(procId, entry);
         fake.once("exit", () => (entry.exited = true));
@@ -221,26 +209,39 @@ async function rig(t: test.TestContext) {
   return { connection, boxes, vm, manager, pageUrl: `http://127.0.0.1:${(page.address() as AddressInfo).port}/` };
 }
 
-/** Subscribe; resolves with the first frame once one arrives (the subscribe primes one). */
+/** Why a tab's status means that what a test waits for no longer comes, if it does. */
+function tabEnd(status: BrowserSummary["status"], message = ""): Error | null {
+  return status === "error" || status === "crashed" ? new Error(`the tab ended (${status}) ${message}`) : null;
+}
+
+/** Subscribe; resolves with the first frame once one arrives (the subscribe primes one), rejects when the tab ends first. */
 async function subscribeForFrame(manager: BrowserManager, id: string): Promise<{ frame: Buffer; unsubscribe: () => void }> {
-  let resolveFrame!: (frame: Buffer) => void;
-  const frame = new Promise<Buffer>((resolve) => (resolveFrame = resolve));
+  let resolve!: (frame: Buffer) => void;
+  let reject!: (error: Error) => void;
+  const frame = new Promise<Buffer>((...settle) => ([resolve, reject] = settle));
+  frame.catch(() => undefined); // told below, by the status first
   const unsubscribe = await manager.subscribe(id, {
-    onFrame: (jpeg) => resolveFrame(jpeg),
-    onState: () => undefined,
+    onFrame: (jpeg) => resolve(jpeg),
+    onState: (state) => {
+      const end = tabEnd(state.status);
+      if (end) reject(end);
+    },
     onPicked: () => undefined,
-    onEnd: () => undefined
+    onEnd: () => reject(new Error("the tab was closed"))
   });
   assert.equal(manager.get(id)?.status, "running", manager.get(id)?.errorMessage);
   return { frame: await frame, unsubscribe };
 }
 
+/** The next update that satisfies `predicate`; rejects when the tab ends otherwise. */
 function nextUpdate(manager: BrowserManager, predicate: (summary: BrowserSummary) => boolean): Promise<BrowserSummary> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const listener = (summary: BrowserSummary): void => {
-      if (!predicate(summary)) return;
+      const end = tabEnd(summary.status, summary.errorMessage);
+      if (predicate(summary)) resolve(summary);
+      else if (end) reject(end);
+      else return;
       manager.lifecycle.off("updated", listener);
-      resolve(summary);
     };
     manager.lifecycle.on("updated", listener);
   });
@@ -326,7 +327,10 @@ test("a Linux box project's tab runs Chromium in the box: frames, navigation, no
 test("a dropped link evicts the box Chromium; the leftover is stopped on reconnect and Relaunch starts a new one", { skip: SKIP }, async (t) => {
   const r = await rig(t);
   const created = await r.manager.create(PROJECT, r.pageUrl);
+  // The page is up before the link drops: the first frame can be the blank page's.
+  const loaded = nextUpdate(r.manager, (next) => next.title === "Box page");
   const first = await subscribeForFrame(r.manager, created.id);
+  await loaded;
   const [chrome] = r.vm.list();
   const leftover = r.connection.detached.get(chrome!.procId)!.proc;
 
@@ -340,7 +344,7 @@ test("a dropped link evicts the box Chromium; the leftover is stopped on reconne
   first.unsubscribe();
 
   r.connection.setConnected(true);
-  await r.vm.sweepConnected();
+  await r.vm.sweepConnected(); // queued behind the reconnect's sweep
   assert.equal(isAlive(leftover.pid), false, "the reconnect's sweep stopped the leftover");
   assert.equal(r.connection.detached.has(chrome!.procId), false, "and released it");
 
@@ -394,8 +398,15 @@ test("a Chromium channel that fails after the launch (an output overrun) closes 
   const again = await subscribeForFrame(r.manager, created.id);
   assert.equal(isAlive(proc.pid), false);
   assert.equal(r.connection.detached.has(chrome!.procId), false);
-  assert.notEqual(r.vm.list()[0]?.procId, chrome!.procId);
+  const [relaunched] = r.vm.list();
+  assert.notEqual(relaunched!.procId, chrome!.procId);
   again.unsubscribe();
-  await r.manager.close(created.id);
+
+  // A shutdown waits for a close already under way.
+  const closing = r.connection.detached.get(relaunched!.procId)!.proc;
+  (closing as unknown as EventEmitter).emit("error", Object.assign(new Error("the output buffer moved past offset 0"), { code: "OUTPUT_OVERRUN" }));
+  assert.deepEqual(r.vm.list(), []);
+  await r.vm.stop();
+  assert.equal(isAlive(closing.pid), false);
   assert.equal(r.connection.detached.size, 0);
 });

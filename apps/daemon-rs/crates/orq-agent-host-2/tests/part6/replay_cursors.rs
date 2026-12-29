@@ -3,59 +3,28 @@
 //! A reconnect's `read_tail(after)` reads `events.ndjson` from line `after + 1` when this process appended it (`replay_cursors.rs`). A missing offset
 //! permits a scan only on small logs. Bytes read are observed at the real filesystem boundary.
 use crate::common::*;
-use orq_agent_host_1::agent_host::services::{AppendInput, AppendResult, Clock, IdGen};
-use orq_agent_host_2::agent_host::orchestration::testing::create_test_host_on;
+use orq_agent_host_1::agent_host::services::{AppendInput, AppendResult};
+use orq_agent_host_2::agent_host::orchestration::testing::{TestClock, create_test_clock, create_test_host_on, create_test_id_gen};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::ThreadReadOptions;
 use orq_agent_host_store_1::agent_host::store::{AgentThreadStore, ThreadStoreOptions, create_thread_store};
-use rt::date::Date;
 use rt::testing::{FileReadGuard, on_file_read};
 
 const START: &str = "2026-01-01T00:00:00.000Z";
 
-/// A clock that stays where a test puts it.
-struct TestClock(Cell<i64>);
-impl Clock for TestClock {
-    fn now(&self) -> Date {
-        Date::from_ms(self.0.get())
-    }
-    fn now_iso(&self) -> String {
-        rt::date::iso(self.0.get())
-    }
-}
 fn fixed_clock() -> Rc<TestClock> {
-    Rc::new(TestClock(Cell::new(rt::date::parse_ms(START).unwrap())))
-}
-
-#[derive(Default)]
-struct CountingIds(Cell<u32>);
-impl CountingIds {
-    fn next(&self) -> u32 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountingIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}:{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("00000000-0000-4000-8000-{:012}", self.next())
-    }
+    create_test_clock(rt::date::parse_ms(START).unwrap())
 }
 
 fn open_store(root: &TempDir, clock: Rc<TestClock>) -> Rc<dyn AgentThreadStore> {
     create_thread_store(ThreadStoreOptions {
         root_dir: root.path().to_owned(),
         clock: Some(clock),
-        id_gen: Some(Rc::new(CountingIds::default())),
+        id_gen: Some(create_test_id_gen()),
         ..Default::default()
     })
 }
-fn events_path(root: &TempDir) -> String {
-    root.join("threads/t1/events.ndjson")
+fn events_path(root: &str) -> String {
+    rt::path::join(&[root, "threads/t1/events.ndjson"])
 }
 fn size_of(path: &str) -> i64 {
     rt::fs::sync::stat(path).unwrap().size
@@ -93,10 +62,11 @@ struct Reads {
     _observing: FileReadGuard,
 }
 fn observe_reads(root: &TempDir) -> Reads {
-    let (bytes, log) = (Rc::new(Cell::new(0)), events_path(root));
+    // A handle's reads carry the real path, and macOS's own temp directory is behind a link.
+    let (bytes, logs) = (Rc::new(Cell::new(0)), [events_path(root), events_path(&rt::fs::sync::realpath(root).unwrap())]);
     let counted = bytes.clone();
     let observing = on_file_read(move |path, read| {
-        if path == log {
+        if logs.iter().any(|log| log == path) {
             counted.set(counted.get() + read as i64);
         }
     });
@@ -135,12 +105,12 @@ async fn a_thread_idle_for_the_drop_interval_loses_its_cursors_reconnects_then_r
     let whole = size_of(&events_path(&root));
     reads.clear();
 
-    clock.0.set(clock.0.get() + (10 * 60_000) - 1);
+    clock.advance(10 * 60_000 - 1);
     assert_eq!(store.drop_idle_replay_cursors(None), 0, "not idle long enough");
     store.read_tail("t1", 2).await.unwrap();
     assert!(reads.bytes() > 0 && reads.bytes() < whole);
 
-    clock.0.set(clock.0.get() + 1);
+    clock.advance(1);
     assert_eq!(store.drop_idle_replay_cursors(None), 1);
     reads.clear();
     let idle = store.read_tail("t1", 2).await.unwrap().unwrap();

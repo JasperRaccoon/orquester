@@ -1,4 +1,4 @@
-// The ProxyCommand of every Orquester `orq-<name>` ssh alias (spec 2026-11-22 §4.3; protocol in
+// The ProxyCommand of every Orquester `orq-<name>` ssh alias (protocol in
 // packages/api/src/agent-ssh.ts). Plain Node with no dependencies and no TypeScript, so ssh starts
 // it fast: connect to the daemon's proxy socket, send one request line, read one answer line, then
 // pipe stdin/stdout raw. On a refusal, print one line to stderr and exit 255 as ssh does.

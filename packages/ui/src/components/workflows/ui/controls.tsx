@@ -1,6 +1,6 @@
 /**
  * The workflow editor's form vocabulary: fields, inputs, a segmented switch,
- * radio cards, chips, toggles, collapsible sections, callouts, help tips,
+ * radio cards, chips, toggles, sections, callouts, help tips,
  * key/value tables and small icon buttons — the rail's and the composer's
  * look (the shared `Input`'s fields, the app's one accent for what is on), sized for a 320–640 px
  * inspector.
@@ -30,7 +30,9 @@ import {
   formatUnitCount,
   type DurationUnit
 } from "../../../lib/workflows/durations";
+import { Badge } from "../../ui/badge";
 import { Glide } from "../../ui/glide";
+import { Switch } from "../../ui/switch";
 import { Popover } from "./Popover";
 
 export const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
@@ -129,8 +131,8 @@ const ReadOnlyContext = createContext(false);
 /**
  * A `<fieldset disabled>` around a read-only form. The browser disables the
  * native form controls in it (inputs, selects, textareas, buttons); the
- * view-only buttons built on `ViewButton` (help tips, copy chips, section and
- * "More options" toggles) keep working, so a read-only form can still be
+ * view-only buttons built on `ViewButton` (help tips, copy chips, "More
+ * options" toggles) keep working, so a read-only form can still be
  * explored. It does NOT stop editors that aren't form controls
  * (contenteditable / CodeMirror): those read `useReadOnly()` and make
  * themselves read-only.
@@ -238,7 +240,6 @@ export const HelpTip: React.FC<{
           anchor={{ element: triggerRef.current }}
           onClose={() => setOpen(false)}
           align={align}
-          role="dialog"
           ariaLabel={label}
           ignoreOutside={ignoreOutside}
           className="w-max max-w-[min(280px,calc(100vw-16px))]"
@@ -561,7 +562,7 @@ const UNIT_ORDER: readonly DurationUnit[] = ["seconds", "minutes", "hours", "day
  * NumberInput, and writes `undefined` when emptied. Changing the unit keeps
  * the typed number ("4" minutes → 4 hours). The readout adds "= 1 h 30 min"
  * when the unit alone doesn't say it plainly, and "max 7 days" at the limit
- * or while empty (`readout={false}` hides it).
+ * or while empty.
  */
 export const DurationInput: React.FC<{
   value: number | undefined;
@@ -573,11 +574,8 @@ export const DurationInput: React.FC<{
   placeholder?: string;
   invalid?: boolean;
   ariaLabel?: string;
-  id?: string;
-  readout?: boolean;
-  className?: string;
-}> = ({ value, unit, units, onValue, min, max, placeholder, invalid, ariaLabel, id, readout = true, className }) => {
-  const control = useFieldControl(id);
+}> = ({ value, unit, units, onValue, min, max, placeholder, invalid, ariaLabel }) => {
+  const control = useFieldControl();
   const offered = UNIT_ORDER.filter((candidate) => units.includes(candidate));
   const [shownUnit, setShownUnit] = useState<DurationUnit>(() => displayUnitFor(value, unit, offered));
   // A value this field did not write (undo, another block) picks its best unit again. Not while
@@ -609,15 +607,15 @@ export const DurationInput: React.FC<{
 
   const count = value === undefined ? undefined : convertDuration(value, unit, shown);
   const notes: string[] = [];
-  if (readout && value !== undefined && value > 0) {
+  if (value !== undefined && value > 0) {
     const exact = formatDurationIn(value, unit);
     if (exact !== formatUnitCount(convertDuration(value, unit, shown), shown)) notes.push(`= ${exact}`);
   }
-  if (readout && max !== undefined && (value === undefined || value >= max)) notes.push(`max ${formatDurationIn(max, unit)}`);
+  if (max !== undefined && (value === undefined || value >= max)) notes.push(`max ${formatDurationIn(max, unit)}`);
 
   return (
     <div
-      className={cn("flex flex-wrap items-center gap-x-2 gap-y-1", className)}
+      className="flex flex-wrap items-center gap-x-2 gap-y-1"
       onFocus={() => {
         focused.current = true;
       }}
@@ -757,49 +755,38 @@ export function Segmented<T extends string>({
 export interface RadioCardOption<T extends string> {
   value: T;
   label: React.ReactNode;
-  description?: React.ReactNode;
-  disabled?: boolean;
-  /** Why it can't be picked; shown on the card, not only as a tooltip. */
-  disabledReason?: React.ReactNode;
-  /** Sub-choices shown inside the card while it is selected. */
-  children?: React.ReactNode;
 }
 
 /**
- * Stacked radio cards for 2–4 choices that need a line of explanation each
- * (role=radiogroup; arrow keys, Home and End move the choice). The selected
- * card is highlighted and shows its `children`.
+ * Stacked radio cards for a few choices too long to sit side by side
+ * (role=radiogroup; arrow keys, Home and End move the choice).
  */
 export function RadioCards<T extends string>({
   value,
   options,
   onValue,
-  ariaLabel,
-  className
+  ariaLabel
 }: {
   value: T;
   options: readonly RadioCardOption<T>[];
   onValue: (value: T) => void;
   ariaLabel: string;
-  className?: string;
 }): React.ReactElement {
   const buttons = useRef(new Map<T, HTMLButtonElement>());
-  const enabled = options.filter((option) => !option.disabled);
-  const focusable = enabled.some((option) => option.value === value) ? value : enabled[0]?.value;
+  const focusable = options.some((option) => option.value === value) ? value : options[0]?.value;
   const move = (from: T, key: string): void => {
-    if (enabled.length === 0) return;
-    const at = enabled.findIndex((option) => option.value === from);
+    const at = options.findIndex((option) => option.value === from);
     let index: number;
     if (key === "Home") index = 0;
-    else if (key === "End") index = enabled.length - 1;
-    else if (key === "ArrowDown" || key === "ArrowRight") index = (at + 1) % enabled.length;
-    else index = (at - 1 + enabled.length) % enabled.length;
-    const next = enabled[index]!.value;
+    else if (key === "End") index = options.length - 1;
+    else if (key === "ArrowDown" || key === "ArrowRight") index = (at + 1) % options.length;
+    else index = (at - 1 + options.length) % options.length;
+    const next = options[index]!.value;
     if (next !== value) onValue(next);
     buttons.current.get(next)?.focus();
   };
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className={cn("space-y-1.5", className)}>
+    <div role="radiogroup" aria-label={ariaLabel} className="space-y-1.5">
       <NoFieldId>
         {options.map((option) => {
           const active = option.value === value;
@@ -808,9 +795,7 @@ export function RadioCards<T extends string>({
               key={option.value}
               className={cn(
                 "rounded-lg border transition-colors",
-                active ? "border-accent/60 bg-accent-solid/10" : "border-neutral-800",
-                !active && !option.disabled && "can-hover:hover:border-neutral-700",
-                option.disabled && "opacity-60"
+                active ? "border-accent/60 bg-accent-solid/10" : "border-neutral-800 can-hover:hover:border-neutral-700"
               )}
             >
               <button
@@ -821,7 +806,6 @@ export function RadioCards<T extends string>({
                 type="button"
                 role="radio"
                 aria-checked={active}
-                disabled={option.disabled}
                 tabIndex={option.value === focusable ? 0 : -1}
                 onClick={() => {
                   // Re-picking the selected card changes nothing (callers may rebuild config on a change).
@@ -833,7 +817,7 @@ export function RadioCards<T extends string>({
                   move(option.value, event.key);
                 }}
                 className={cn(
-                  "flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left disabled:cursor-not-allowed",
+                  "flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left",
                   !active && "active:bg-neutral-900/60",
                   FOCUS_RING
                 )}
@@ -847,19 +831,8 @@ export function RadioCards<T extends string>({
                 >
                   {active ? <span className="h-1.5 w-1.5 rounded-full bg-accent-ink" /> : null}
                 </span>
-                <span className="min-w-0">
-                  <span className={cn("block text-ui font-medium", active ? "text-neutral-50" : "text-neutral-200")}>{option.label}</span>
-                  {present(option.description) ? (
-                    <span className="mt-0.5 block text-xs text-neutral-400">{option.description}</span>
-                  ) : null}
-                  {option.disabled && present(option.disabledReason) ? (
-                    <span className="mt-0.5 block text-xs text-neutral-400">{option.disabledReason}</span>
-                  ) : null}
-                </span>
+                <span className={cn("min-w-0 text-ui font-medium", active ? "text-neutral-50" : "text-neutral-200")}>{option.label}</span>
               </button>
-              {active && present(option.children) ? (
-                <div className="min-w-0 animate-fade-in space-y-3 pb-3 pl-9 pr-3 motion-reduce:animate-none">{option.children}</div>
-              ) : null}
             </div>
           );
         })}
@@ -939,30 +912,9 @@ export const ToggleRow: React.FC<{
         </label>
         {description ? <p className="mt-0.5 break-words text-xs text-neutral-400">{description}</p> : null}
       </div>
-      <button
-        id={id}
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={cn(
-          "group relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-40",
-          "coarse:after:absolute coarse:after:-inset-2.5 coarse:after:content-['']",
-          "focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-          // The shared `Switch`'s look; its own button only for the id the row's label points at.
-          checked
-            ? "bg-accent-solid can-hover:enabled:hover:bg-accent-solid-hover"
-            : "bg-neutral-700 can-hover:enabled:hover:bg-neutral-600 [[data-mode=light]_&]:bg-neutral-500"
-        )}
-      >
-        <span
-          className={cn(
-            "absolute top-[3px] h-3.5 rounded-full bg-white shadow-sm transition-[left,right] duration-200 ease-out-expo motion-reduce:transition-none",
-            checked ? "left-[19px] right-[3px] group-enabled:group-active:left-[15px]" : "left-[3px] right-[19px] group-enabled:group-active:right-[15px]"
-          )}
-        />
-      </button>
+      <span className="mt-0.5 flex shrink-0">
+        <Switch id={id} checked={checked} onChange={onChange} disabled={disabled} />
+      </span>
     </div>
   );
 };
@@ -975,137 +927,35 @@ export interface ProblemCounts {
   warnings: number;
 }
 
-/** Error / warning count pills ("2 errors", "1 warning" to a screen reader); nothing when both are 0. */
+/** Error / warning count badges ("2 errors", "1 warning" to a screen reader); nothing when both are 0. */
 export const ProblemBadge: React.FC<{ problems: ProblemCounts; className?: string }> = ({ problems, className }) => {
   if (problems.errors === 0 && problems.warnings === 0) return null;
   const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
   return (
     <span className={cn("inline-flex shrink-0 items-center gap-1", className)}>
       {problems.errors > 0 ? (
-        <Pill tone="danger" title={plural(problems.errors, "error")}>
-          <AlertCircle size={10} aria-hidden />
+        <Badge tone="danger" icon={<AlertCircle size={10} aria-hidden />} title={plural(problems.errors, "error")}>
           {problems.errors}
           <span className="sr-only">{problems.errors === 1 ? " error" : " errors"}</span>
-        </Pill>
+        </Badge>
       ) : null}
       {problems.warnings > 0 ? (
-        <Pill tone="warn" title={plural(problems.warnings, "warning")}>
-          <AlertTriangle size={10} aria-hidden />
+        <Badge tone="warn" icon={<AlertTriangle size={10} aria-hidden />} title={plural(problems.warnings, "warning")}>
           {problems.warnings}
           <span className="sr-only">{problems.warnings === 1 ? " warning" : " warnings"}</span>
-        </Pill>
+        </Badge>
       ) : null}
     </span>
   );
 };
 
-/**
- * A titled group of fields; collapsible when `collapsible`. `description` is a
- * line under the title (always shown); `summary` a muted one-liner under the
- * title while collapsed; `problems` shows count pills and opens a collapsed
- * section when errors appear. Open state is internal (`defaultOpen`) unless
- * `open` is given; `onOpenChange` hears every toggle either way. `sticky` pins
- * the header to the top of the scrolling panel while the section is in view.
- */
-export const Section: React.FC<{
-  title: React.ReactNode;
-  aside?: React.ReactNode;
-  collapsible?: boolean;
-  defaultOpen?: boolean;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  summary?: React.ReactNode;
-  description?: React.ReactNode;
-  problems?: ProblemCounts;
-  sticky?: boolean;
-  children: React.ReactNode;
-  className?: string;
-}> = ({
-  title,
-  aside,
-  collapsible = false,
-  defaultOpen = true,
-  open,
-  onOpenChange,
-  summary,
-  description,
-  problems,
-  sticky = false,
-  children,
-  className
-}) => {
-  const errors = problems?.errors ?? 0;
-  const [innerOpen, setInnerOpen] = useState(() => defaultOpen || errors > 0);
-  const isOpen = open ?? innerOpen;
-  const bodyId = useId();
-  const change = useCallback(
-    (next: boolean) => {
-      if (open === undefined) setInnerOpen(next);
-      onOpenChange?.(next);
-    },
-    [open, onOpenChange]
-  );
-  const lastErrors = useRef(errors);
-  useEffect(() => {
-    const before = lastErrors.current;
-    lastErrors.current = errors;
-    if (collapsible && before === 0 && errors > 0 && !isOpen) change(true);
-  }, [errors, collapsible, isOpen, change]);
-
-  const shown = !collapsible || isOpen;
-  const summaryShown = collapsible && !isOpen && present(summary);
-  const badge = problems ? <ProblemBadge problems={problems} /> : null;
-  return (
-    <section className={cn("border-t border-neutral-800/80 px-4 py-4 first:border-t-0", className)}>
-      <div
-        className={cn(
-          "mb-3 flex min-h-5 justify-between gap-2",
-          summaryShown ? "items-start" : "items-center",
-          sticky && "sticky top-0 z-10 -mx-4 -mt-4 mb-1 bg-neutral-950 px-4 pb-2 pt-4"
-        )}
-      >
-        <div className="flex min-w-0 items-start gap-1.5">
-          {collapsible ? (
-            <ViewButton
-              aria-expanded={isOpen}
-              aria-controls={shown ? bodyId : undefined}
-              onClick={() => change(!isOpen)}
-              className={cn(
-                "group/section -ml-1 flex min-w-0 flex-col items-start rounded px-1 text-left",
-                FOCUS_RING
-              )}
-            >
-              <span className="flex min-h-5 min-w-0 items-center gap-1 text-sm font-medium text-neutral-100 [.wf-touch_&]:min-h-10">
-                <ChevronRight
-                  size={13}
-                  aria-hidden
-                  className={cn(
-                    "shrink-0 text-neutral-500 transition-transform duration-150 ease-out group-hover/section:text-neutral-300 motion-reduce:transition-none",
-                    isOpen && "rotate-90"
-                  )}
-                />
-                <span className="min-w-0 break-words">{title}</span>
-              </span>
-              {summaryShown ? (
-                <span className="line-clamp-2 w-full min-w-0 pl-[17px] text-xs font-normal text-neutral-400">{summary}</span>
-              ) : null}
-            </ViewButton>
-          ) : (
-            <h3 className="flex min-h-5 min-w-0 items-center break-words text-sm font-medium text-neutral-100">{title}</h3>
-          )}
-          {badge ? <span className={cn("flex min-h-5 items-center", collapsible && "[.wf-touch_&]:min-h-10")}>{badge}</span> : null}
-        </div>
-        {aside}
-      </div>
-      {present(description) ? <p className="-mt-1.5 mb-3 break-words text-xs text-neutral-400">{description}</p> : null}
-      {shown ? (
-        <div id={bodyId} className={cn("min-w-0 space-y-4", collapsible && "animate-fade-in motion-reduce:animate-none")}>
-          {children}
-        </div>
-      ) : null}
-    </section>
-  );
-};
+/** A titled group of fields. */
+export const Section: React.FC<{ title: React.ReactNode; children: React.ReactNode; className?: string }> = ({ title, children, className }) => (
+  <section className={cn("border-t border-neutral-800/80 px-4 py-4 first:border-t-0", className)}>
+    <h3 className="mb-3 min-h-5 break-words text-sm font-medium text-neutral-100">{title}</h3>
+    <div className="min-w-0 space-y-4">{children}</div>
+  </section>
+);
 
 /**
  * An inline "More options" toggle (`label` to rename it) that shows its
@@ -1278,7 +1128,8 @@ export const CopyChip: React.FC<{ text: string; label?: string; className?: stri
       aria-label={label ?? `Copy ${text}`}
       title="Copy"
       onClick={() => {
-        void copyText(text).then(() => {
+        void copyText(text).then((ok) => {
+          if (!ok) return;
           setCopied(true);
           if (timer.current) clearTimeout(timer.current);
           timer.current = setTimeout(() => setCopied(false), 1200);
@@ -1388,27 +1239,4 @@ export const KeyValueTable: React.FC<{
       </SmallButton>
     </div>
   </NoFieldId>
-);
-
-/** A short status pill (validation counts, run states). */
-export const Pill: React.FC<{
-  tone?: "neutral" | "danger" | "warn" | "ok" | "info";
-  children: React.ReactNode;
-  className?: string;
-  title?: string;
-}> = ({ tone = "neutral", children, className, title }) => (
-  <span
-    title={title}
-    className={cn(
-      "inline-flex items-center gap-1 rounded-full px-1.5 py-px text-micro font-medium leading-4",
-      tone === "neutral" && "bg-neutral-800 text-neutral-300",
-      tone === "danger" && "bg-danger-soft/60 text-danger",
-      tone === "warn" && "bg-warn-soft/50 text-warn",
-      tone === "ok" && "bg-ok-soft/50 text-ok",
-      tone === "info" && "bg-info-soft/50 text-info",
-      className
-    )}
-  >
-    {children}
-  </span>
 );

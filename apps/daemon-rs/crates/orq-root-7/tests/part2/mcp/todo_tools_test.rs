@@ -1,17 +1,15 @@
 //! Port of apps/daemon/src/mcp/todo-tools.test.ts
 //!
-//! The todo tools' `/api/todos` client (unified MCP design 2026-10-15 D-19): the daemon's real todo routes (`create_server`, inject only,
+//! The todo tools' `/api/todos` client: the daemon's real todo routes (`create_server`, inject only,
 //! nothing listens) over a real `TodoListManager`, reached through the in-process `InjectDaemonApi` exactly as the catalog tools reach them.
 use crate::assert_matches_re;
 use crate::support::{LOCAL, config, server_with};
 use fastify::Fastify;
-use orq_api_5::api_pkg::{TodoItemRef, UpdateTodoRequest};
+use orq_api_5::api_pkg::{TodoItemRef, ToggleTodoItemResponse, UpdateTodoRequest};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::to_safe_tool_error;
-use orq_mcp_1::mcp::todo_tools::{
-    TodoDeleteResult, TodoProjection, TodoSelector, TodoToggleResult, create_todo_list, delete_todo_list, toggle_todo_item, update_todo_list,
-};
+use orq_mcp_1::mcp::todo_tools::{TodoProjection, TodoSelector, create_todo_list, delete_todo_list, toggle_todo_item, update_todo_list};
 use orq_mcp_3::mcp::testing::{Call, FakeDaemonApi, FakeDaemonApiOverrides};
 use orq_mcp_6::mcp::daemon_api::{InjectDaemonApi, InjectDaemonApiOptions};
 use orq_root_3::broadcaster::Broadcaster;
@@ -82,10 +80,10 @@ impl Tools {
     async fn update(&self, id: &str, patch: UpdateTodoRequest) -> Result<TodoProjection> {
         update_todo_list(&*self.api, &w(), id, patch).await
     }
-    async fn remove(&self, id: &str) -> Result<TodoDeleteResult> {
+    async fn remove(&self, id: &str) -> Result<()> {
         delete_todo_list(&*self.api, &w(), id).await
     }
-    async fn toggle_item(&self, id: &str, item: TodoItemRef) -> Result<TodoToggleResult> {
+    async fn toggle_item(&self, id: &str, item: TodoItemRef) -> Result<ToggleTodoItemResponse> {
         toggle_todo_item(&*self.api, &w(), id, item, None).await
     }
     fn count(&self, scope: &str, ref_key: &str) -> usize {
@@ -132,7 +130,7 @@ async fn a_write_names_the_lists_own_scope() {
     assert!(refused(t.remove(&list.id).await, "NOT_FOUND").contains(&list.id));
     assert!(refused(t.toggle_item(&list.id, nth(1)).await, "NOT_FOUND").contains(&list.id));
     assert_eq!(t.todos.get(&list.id).unwrap().name, "Project list");
-    assert!(delete_todo_list(&*t.api, &project("w", "p"), &list.id).await.unwrap().deleted);
+    delete_todo_list(&*t.api, &project("w", "p"), &list.id).await.unwrap();
     assert!(t.todos.get(&list.id).is_none());
     t.close().await;
 }
@@ -176,9 +174,9 @@ async fn a_missing_lists_id_is_echoed_capped_and_escaped() {
     t.close().await;
 }
 
-/// the routes' other refusals map as the store's always did: 409 CONFLICT, 4xx INVALID_ARGUMENT, a 5xx never echoed
+/// the routes' other refusals map by status: a 4xx INVALID_ARGUMENT with its text, a 5xx never echoed
 #[rt::test]
-async fn the_routes_other_refusals_map_as_the_stores_always_did() {
+async fn the_routes_other_refusals_map_by_status() {
     let root = temp_dir("todo-tools-fake-");
     sync::mkdir(&root.join("w"), MkdirOptions::RECURSIVE).unwrap();
     let api = FakeDaemonApi::new();
@@ -189,8 +187,8 @@ async fn the_routes_other_refusals_map_as_the_stores_always_did() {
         "createdAt": "2026-10-15T00:00:00.000Z", "updatedAt": "2026-10-15T00:00:00.000Z"
     });
     api.on(DaemonMethod::Get, "/api/todos", DaemonResponse { status: 200, body: json!([listed]) });
-    api.on(DaemonMethod::Put, "/api/todos/t1", refusal(409, "todo changed meanwhile"));
-    assert_eq!(refused(update_todo_list(&*api, &w(), "t1", body("")).await, "CONFLICT"), "todo changed meanwhile");
+    api.on(DaemonMethod::Put, "/api/todos/t1", refusal(400, "name is required"));
+    assert_eq!(refused(update_todo_list(&*api, &w(), "t1", body("")).await, "INVALID_ARGUMENT"), "name is required");
     api.on(DaemonMethod::Post, "/api/todos/t1/toggle", refusal(400, "No task item at index 9."));
     assert_eq!(refused(toggle_todo_item(&*api, &w(), "t1", nth(9), None).await, "INVALID_ARGUMENT"), "No task item at index 9.");
     let toggle = Call { method: DaemonMethod::Post, path: "/api/todos/t1/toggle".into(), query: None, body: Some(json!({ "item": 9 })) };

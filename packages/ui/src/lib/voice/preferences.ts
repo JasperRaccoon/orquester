@@ -1,4 +1,5 @@
 import { speechLanguages, speechModels, type SpeechOptions } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 export interface VoicePreferences extends SpeechOptions {
   enabled: boolean;
@@ -19,7 +20,7 @@ export const DEFAULT_VOICE: VoicePreferences = {
 
 export function readVoicePreferences(value: unknown): VoicePreferences {
   const out = { ...DEFAULT_VOICE };
-  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  if (!isRecord(value)) return out;
   const raw = value as Record<string, unknown>;
   for (const key of ["enabled", "cpuOnly", "filterSilence", "removeFillers", "streaming", "echoCancellation"] as const) {
     if (typeof raw[key] === "boolean") out[key] = raw[key];

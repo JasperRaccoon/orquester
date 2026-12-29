@@ -67,9 +67,6 @@ impl IdleCompactionChat for FakeChat {
     fn get(&self, id: &str) -> Option<SessionSummary> {
         self.tabs.borrow().get(id).cloned()
     }
-    fn list(&self) -> Vec<SessionSummary> {
-        self.tabs.borrow().values().cloned().collect()
-    }
     fn lifecycle(&self) -> &SessionLifecycle {
         &self.lifecycle
     }
@@ -159,7 +156,6 @@ fn unattached(clock: Rc<FakeClock>, host: Rc<FakeHost>) -> Harness {
         }),
         clock: clock.clone(),
         logger: None,
-        retry_ms: Some(15_000),
     });
     service.start();
     Harness { clock, chat, host, prefs, service }

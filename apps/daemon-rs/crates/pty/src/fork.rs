@@ -1,6 +1,6 @@
-//! What node-pty's `pty.cc` does: the fork, the resize, the foreground process's name and the wait for the exit.
+//! What node-pty's `pty.cc` does: the fork, the resize and the wait for the exit.
 use crate::IExitEvent;
-use rt_core::{Error, Result};
+use rt_core::{Error, Result, c_string};
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::ptr;
@@ -8,19 +8,12 @@ use std::ptr;
 pub(crate) struct Forked {
     pub master: OwnedFd,
     pub pid: i32,
-    /// The slave's path, `/dev/pts/7`.
-    pub pts_name: String,
 }
 
 #[cfg(target_os = "macos")]
 const FORK_FAILED: &str = "posix_spawnp failed.";
 #[cfg(not(target_os = "macos"))]
 const FORK_FAILED: &str = "forkpty(3) failed.";
-
-/// A C API reads a string up to its first NUL.
-fn c_string(s: &str) -> CString {
-    CString::new(s.split('\0').next().unwrap_or("")).unwrap_or_default()
-}
 
 /// Pointers to `strings`, ending in a null one.
 fn pointers(strings: &[CString]) -> Vec<*const c_char> {
@@ -33,13 +26,10 @@ fn window(cols: i64, rows: i64) -> libc::winsize {
 }
 
 /// The line discipline node-pty gives a terminal.
-fn discipline(utf8: bool) -> libc::termios {
+fn discipline() -> libc::termios {
     // SAFETY: an all-zero termios is a valid value.
     let mut t: libc::termios = unsafe { std::mem::zeroed() };
-    t.c_iflag = libc::ICRNL | libc::IXON | libc::IXANY | libc::IMAXBEL | libc::BRKINT;
-    if utf8 {
-        t.c_iflag |= libc::IUTF8;
-    }
+    t.c_iflag = libc::ICRNL | libc::IXON | libc::IXANY | libc::IMAXBEL | libc::BRKINT | libc::IUTF8;
     t.c_oflag = libc::OPOST | libc::ONLCR;
     t.c_cflag = libc::CREAD | libc::CS8 | libc::HUPCL;
     t.c_lflag = libc::ICANON | libc::ISIG | libc::IEXTEN | libc::ECHO | libc::ECHOE | libc::ECHOK | libc::ECHOKE | libc::ECHOCTL;
@@ -83,7 +73,7 @@ fn cloexec(fd: RawFd) {
 
 /// `openpty(3)`, but with neither end leaking into the processes the daemon starts (node-pty's master does; a leaked
 /// one keeps a dead terminal's children from being hung up).
-fn open_pair(termios: &libc::termios, size: &libc::winsize) -> Option<(OwnedFd, OwnedFd, String)> {
+fn open_pair(termios: &libc::termios, size: &libc::winsize) -> Option<(OwnedFd, OwnedFd)> {
     #[cfg(target_os = "linux")]
     const FLAGS: c_int = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
     #[cfg(not(target_os = "linux"))]
@@ -116,18 +106,18 @@ fn open_pair(termios: &libc::termios, size: &libc::winsize) -> Option<(OwnedFd, 
         cloexec(slave.as_raw_fd());
         libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, termios);
         libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, ptr::from_ref(size));
-        Some((master, slave, CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned()))
+        Some((master, slave))
     }
 }
 
-/// `pty.fork(file, args, env, cwd, cols, rows, utf8)`. A missing `cwd` or `file` is not an error here: as in node-pty the
+/// `pty.fork(file, args, env, cwd, cols, rows)`. A missing `cwd` or `file` is not an error here: as in node-pty the
 /// child says so on its terminal and exits with 1.
-pub(crate) fn fork(file: &str, args: &[String], env: &[String], cwd: &str, cols: i64, rows: i64, utf8: bool) -> Result<Forked> {
+pub(crate) fn fork(file: &str, args: &[String], env: &[String], cwd: &str, cols: i64, rows: i64) -> Result<Forked> {
     let argv: Vec<CString> = std::iter::once(file).chain(args.iter().map(String::as_str)).map(c_string).collect();
     let envp: Vec<CString> = env.iter().map(|pair| c_string(pair)).collect();
     let (argv, envp, cwd) = (pointers(&argv), pointers(&envp), c_string(cwd));
     let failed = || Error::new(FORK_FAILED);
-    let (master, slave, pts_name) = open_pair(&discipline(utf8), &window(cols, rows)).ok_or_else(failed)?;
+    let (master, slave) = open_pair(&discipline(), &window(cols, rows)).ok_or_else(failed)?;
     #[cfg(target_os = "macos")]
     let mut open = open_files();
     // SAFETY: between the fork and the exec the child only calls async-signal-safe functions on memory prepared above.
@@ -157,7 +147,7 @@ pub(crate) fn fork(file: &str, args: &[String], env: &[String], cwd: &str, cols:
     if !nonblocking {
         return Err(Error::new("Could not set master fd to nonblocking."));
     }
-    Ok(Forked { master, pid, pts_name })
+    Ok(Forked { master, pid })
 }
 
 /// Room for the descriptors this process has open, and as many again.
@@ -276,39 +266,6 @@ pub(crate) fn resize(fd: RawFd, cols: i64, rows: i64) -> Result<()> {
         Some(libc::ENOTTY) => "ioctl(2) failed, ENOTTY",
         _ => "ioctl(2) failed",
     }))
-}
-
-/// `pty.process(fd)`: `argv[0]` of the terminal's foreground process.
-#[cfg(target_os = "linux")]
-pub(crate) fn process(fd: RawFd) -> Option<String> {
-    // SAFETY: a bad descriptor is an error like any other.
-    let group = unsafe { libc::tcgetpgrp(fd) };
-    let cmdline = (group != -1).then(|| std::fs::read(format!("/proc/{group}/cmdline")).ok()).flatten()?;
-    let name = cmdline.split(|b| *b == 0).next().filter(|name| !name.is_empty())?;
-    Some(String::from_utf8_lossy(name).into_owned())
-}
-/// `pty.process(fd)`: the command name of the terminal's foreground process, whoever it runs as.
-#[cfg(target_os = "macos")]
-pub(crate) fn process(fd: RawFd) -> Option<String> {
-    // `struct kinfo_proc`, which the libc crate leaves out, and `kp_proc.p_comm` in it.
-    const SIZE: usize = 648;
-    const COMMAND: std::ops::Range<usize> = 243..243 + 17;
-    // As aligned as the kernel's.
-    let mut info = [0u64; SIZE / 8];
-    let mut size = SIZE;
-    // SAFETY: a bad descriptor is an error like any other, and the kernel writes at most `size` bytes.
-    let told = unsafe {
-        let group = libc::tcgetpgrp(fd);
-        let mut of = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, group];
-        group != -1 && libc::sysctl(of.as_mut_ptr(), of.len() as u32, info.as_mut_ptr().cast(), &mut size, ptr::null_mut(), 0) == 0
-    };
-    if !told || size != SIZE {
-        return None;
-    }
-    let bytes: Vec<u8> = info.iter().flat_map(|word| word.to_ne_bytes()).collect();
-    let name = bytes[COMMAND].split(|b| *b == 0).next().unwrap_or_default();
-    let name = String::from_utf8_lossy(name).into_owned();
-    (!name.is_empty() && name != "kernel_task").then_some(name)
 }
 
 /// Blocks until `pid` exits, and reaps it.

@@ -7,7 +7,7 @@ import { KATEX_OPTIONS } from "./math";
 import { loadMathEngine } from "./math-typeset";
 
 /**
- * Loading the diagram renderer (spec §4). `pele` draws Mermaid syntax to SVG
+ * Loading the diagram renderer. `pele` draws Mermaid syntax to SVG
  * synchronously, with no runtime dependencies; this file only decides what to
  * download and when.
  *
@@ -31,8 +31,6 @@ export interface PeleEngine {
   load(type: DiagramType | null): Promise<boolean>;
   mount(element: HTMLElement, text: string, options?: MountOptions): Mounted;
 }
-
-export type { DiagramType, MathResolver, MountOptions, Mounted };
 
 const defaultLoader = (): Promise<PeleEngine> => import("pele/lazy");
 let loader: () => Promise<PeleEngine> = defaultLoader;

@@ -7,9 +7,12 @@ use super::super::gpu_testing::shorthand::{answer, assert_fails, credentials, in
 use super::super::gpu_testing::{Route, call_options, fixture, routed_fetch, sample_create_request};
 use super::massed_adapter;
 use orq_api_5::api_pkg::BoxKind;
-use orq_boxes_1::boxes::contracts::{ProviderCreateRequest, ProviderCredentials};
+use orq_boxes_1::boxes::contracts::{ProviderCallOptions, ProviderCreateRequest, ProviderCredentials};
 use orq_boxes_providers_1::boxes::providers::gpu_common::detached_start_command;
 use orq_boxes_providers_1::boxes::providers::massed::{MassedGpu, massed_gpu, pick_massed_image};
+use rt::Error;
+use rt::abort::AbortController;
+use rt::fetch::{fetch_fn, override_fetch};
 use serde_json::json;
 
 const UUID: &str = "8b52a46b-0f3c-4c1e-9a7e-6d13226908f7";
@@ -34,7 +37,7 @@ fn key_deleted() -> Route {
     route("DELETE", "/api/v1/ssh-keys/412", [ok(f("ssh-key-deleted.json"))])
 }
 fn request(size: &str, region: &str) -> ProviderCreateRequest {
-    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request(None) }
+    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request() }
 }
 
 /// massed: validate posts the token check; 401 is ok:false
@@ -103,6 +106,35 @@ async fn a_refused_launch_removes_the_key() {
 
     let unknown = routed_fetch(vec![inventory(), images()]);
     assert_fails(massed_adapter().create(&creds(), &request("gpu_8x_b200", "any"), &call_options(&unknown.fetch)).await, "unknown product");
+}
+
+/// massed: a launch that fails on Massed's side removes the key; one cut off by the daemon's stop keeps it
+#[rt::test]
+async fn a_launch_failing_on_their_side_removes_the_key() {
+    let routes = |launch| vec![inventory(), key_created(), route("POST", "/api/v1/instance/launch", [launch]), key_deleted()];
+    let request = ProviderCreateRequest { image: Some("3".into()), ..request("gpu_1x_a6000", "us-central-1") };
+    for (launch, message) in [(answer(503, r#"{"message":"Service unavailable"}"#), "Service unavailable"), (ok("{}"), "carried no instance id")] {
+        let stub = routed_fetch(routes(launch));
+        assert_fails(massed_adapter().create(&creds(), &request, &call_options(&stub.fetch)).await, message);
+        assert_eq!(of_method(&stub.seen.borrow(), "DELETE").len(), 1);
+    }
+
+    let stop = AbortController::new();
+    let stopped = routed_fetch(routes(ok("{}")));
+    let (inner, stopping) = (stopped.fetch.clone(), stop.clone());
+    let _fetch = override_fetch(fetch_fn(move |url, init| {
+        if url.ends_with("/instance/launch") {
+            stopping.abort_with(Error::new("the daemon stops"));
+        }
+        let answer = match init.signal.as_ref().unwrap().throw_if_aborted() {
+            Ok(()) => Ok(inner(url, init)),
+            Err(reason) => Err(reason),
+        };
+        async move { answer?.await }
+    }));
+    let options = ProviderCallOptions { signal: stop.signal() };
+    assert_fails(massed_adapter().create(&creds(), &request, &options).await, "the daemon stops");
+    assert!(of_method(&stopped.seen.borrow(), "DELETE").is_empty());
 }
 
 /// massed: status maps booted/booting/terminated and 404 → gone

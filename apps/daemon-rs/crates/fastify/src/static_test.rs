@@ -19,22 +19,10 @@ struct Golden {
 #[serde(rename_all = "camelCase")]
 struct Setup {
     roots: Vec<String>,
-    accept_ranges: Option<bool>,
-    cache_control: Option<bool>,
-    etag: Option<bool>,
-    last_modified: Option<bool>,
-    dotfiles: Option<String>,
-    prefix: Option<String>,
-    redirect: Option<bool>,
-    max_age: Option<i64>,
-    immutable: Option<bool>,
-    extensions: Option<Vec<String>>,
-    index: Option<Vec<String>>,
-    pre_compressed: Option<bool>,
-    wildcard: Option<bool>,
     allowed: Option<bool>,
     headers: Option<bool>,
     page: Option<bool>,
+    vanishes: Option<bool>,
     wire: Vec<Wire>,
 }
 #[derive(Deserialize)]
@@ -57,37 +45,20 @@ async fn run(name: &str) {
     let app = Fastify::default();
     let roots: Vec<String> = setup.roots.iter().map(|r| format!("{root}/{r}")).collect();
     let second = roots.get(1).cloned();
-    let send = SendOptions {
-        accept_ranges: setup.accept_ranges.unwrap_or(true),
-        cache_control: setup.cache_control.unwrap_or(true),
-        etag: setup.etag.unwrap_or(true),
-        last_modified: setup.last_modified.unwrap_or(true),
-        dotfiles: match setup.dotfiles.as_deref() {
-            Some("deny") => Dotfiles::Deny,
-            Some("ignore") => Dotfiles::Ignore,
-            _ => Dotfiles::Allow,
-        },
-        extensions: setup.extensions.unwrap_or_default(),
-        immutable: setup.immutable.unwrap_or(false),
-        index: setup.index.unwrap_or(vec!["index.html".into()]),
-        max_age: setup.max_age.unwrap_or(0),
-    };
     app.register_static(StaticOptions {
         root: roots,
-        prefix: setup.prefix.unwrap_or("/".into()),
-        redirect: setup.redirect.unwrap_or(false),
-        wildcard: setup.wildcard.unwrap_or(true),
-        pre_compressed: setup.pre_compressed.unwrap_or(false),
         allowed_path: setup.allowed.map(|_| Rc::new(move |path: &str, r: &str, _: &Request| Some(r) != second.as_deref() || path.starts_with("/assets/")) as _),
         set_headers: setup.headers.map(|_| {
-            Rc::new(|res: &Reply, path: &str, _: &rt::fs::Stats| {
+            let gone = setup.vanishes.map(|_| format!("{root}/live/"));
+            Rc::new(move |res: &Reply, path: &str, _: &rt::fs::Stats| {
+                if gone.as_ref().is_some_and(|live| path.starts_with(live)) {
+                    fs::unlink(path).unwrap();
+                }
                 if path.contains("/assets/") {
                     res.header("cache-control", "immutable");
                 }
             }) as _
         }),
-        send,
-        ..Default::default()
     });
     if setup.page.is_some() {
         app.set_not_found_handler(|request, reply| async move {
@@ -98,7 +69,6 @@ async fn run(name: &str) {
         });
     }
     app.listen((0, "127.0.0.1")).await.unwrap();
-    fs::write_file(&format!("{root}/live/later.txt"), "later").unwrap();
     let mut failures = vec![];
     for w in setup.wire {
         let got = exchange(app.server().port(), &w.send).await.replace(&root, "ROOT");
@@ -118,21 +88,10 @@ async fn files_ranges_and_conditions() {
 async fn a_second_root_and_a_page_for_the_rest() {
     run("fallback").await;
 }
+/// Removed after it was looked at and before it is opened.
 #[rt::test]
-async fn a_prefix_redirects_and_dotfiles() {
-    run("options").await;
-}
-#[rt::test]
-async fn without_its_headers() {
-    run("off").await;
-}
-#[rt::test]
-async fn compressed_files() {
-    run("compressed").await;
-}
-#[rt::test]
-async fn a_route_for_each_file() {
-    run("listed").await;
+async fn a_file_that_goes_away_is_looked_for_in_the_second_root() {
+    run("vanishing").await;
 }
 #[rt::test]
 async fn a_root_must_be_an_absolute_directory() {
@@ -153,20 +112,15 @@ async fn a_root_must_be_an_absolute_directory() {
 async fn a_refused_file_is_logged_as_pino_writes_the_error() {
     let dir = temp_dir("static-log");
     dir.write("a.txt", "hello");
-    dir.write(".env", "x");
     let logged: Rc<RefCell<Vec<Value>>> = Rc::default();
     let seen = logged.clone();
     let write = move |line: &str| seen.borrow_mut().extend(json::parse(line).unwrap().get("err").cloned());
     let logger = Some(LoggerOptions { level: Level::Trace, stream: Some(Rc::new(write)), ..Default::default() });
     let app = Fastify::new(FastifyOptions { logger, ..Default::default() });
-    app.register_static(StaticOptions {
-        root: vec![dir.path().into()],
-        send: SendOptions { dotfiles: Dotfiles::Deny, ..Default::default() },
-        ..Default::default()
-    });
+    app.register_static(StaticOptions { root: vec![dir.path().into()], ..Default::default() });
     app.get("/many", |_, _| async { Err::<(), _>(Error::aggregate(vec![Error::new("a").with_code("X")], "many")) });
     app.inject(Inject::get("/a.txt").header("range", "bytes=99-")).await.unwrap();
-    app.inject("/.env").await.unwrap();
+    app.inject("/..%2foutside.txt").await.unwrap();
     app.inject("/many").await.unwrap();
     let mut lines: Vec<String> = logged.take().iter().map(json::stringify).collect();
     lines.dedup();

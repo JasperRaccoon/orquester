@@ -1,8 +1,8 @@
 /**
- * Knowledge Graph plugin — a copy's baseline (spec
- * docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md, "The baseline"):
- * what an imported graph received from its source the last time, so an update can tell "changed in
- * the file" from "changed here".
+ * Knowledge Graph plugin — a copy's baseline:
+ * what an imported graph received from its
+ * source the last time, so an update can tell
+ * "changed in the file" from "changed here".
  *
  * - **A fingerprint** of an entry ({@link fingerprintKnowledgeEntry}) covers what a person edits:
  *   the body (its content hash), title, kind, author, handle, url, posted date, and its memberships
@@ -15,7 +15,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { KnowledgeEntryMeta } from "@orquester/api";
 import {
@@ -62,29 +62,32 @@ export async function writeGraphBaseline(graphDir: string, record: KnowledgeGrap
   await writeFileAtomic(knowledgeGraphBaselinePath(graphDir), serializeKnowledgeGraphBaseline(record));
 }
 
+/** The names of the entry files (`<entryId>.md`) in a graph's `entries` directory, sorted; none when it is not there. */
+export async function entryFileNames(entriesDir: string): Promise<string[]> {
+  const names = await readdir(entriesDir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [] as string[];
+    throw error;
+  });
+  return names.filter((name) => name.endsWith(".md") && isKnowledgeEntryId(name.slice(0, -3))).sort();
+}
+
 /**
- * Every entry file of a graph directory that reads, by id (an unreadable one is left out). With
- * `bodies: false` the bodies are not kept (`body` is ""; `size` is still the body's length): a
- * large graph's texts are never all in memory at once.
+ * Every entry of a graph directory, by id (a file that is not an entry this build reads is left out), with its
+ * body's length as `size`. The bodies are not kept: a large graph's texts are never all in memory at once.
  */
-export async function readGraphEntryMetas(
-  appdir: string,
-  graphDir: string,
-  options: { bodies?: boolean } = {}
-): Promise<Map<string, { meta: KnowledgeEntryMeta; body: string; size: number }>> {
-  const keepBodies = options.bodies !== false;
+export async function readGraphEntryMetas(appdir: string, graphDir: string): Promise<Map<string, { meta: KnowledgeEntryMeta; size: number }>> {
   const dir = knowledgeEntriesDir(appdir, graphDir);
-  const names = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith(".md") && isKnowledgeEntryId(name.slice(0, -3))).sort();
-  const out = new Map<string, { meta: KnowledgeEntryMeta; body: string; size: number }>();
+  const names = await entryFileNames(dir);
+  const out = new Map<string, { meta: KnowledgeEntryMeta; size: number }>();
   for (let start = 0; start < names.length; start += READ_BATCH) {
     const batch = names.slice(start, start + READ_BATCH);
-    const texts = await Promise.all(batch.map((name) => readFile(join(dir, name), "utf8").catch(() => null)));
+    const texts = await Promise.all(batch.map((name) => readTextOrNull(join(dir, name))));
     texts.forEach((text, i) => {
       if (text === null) return;
       const id = batch[i]!.slice(0, -3);
       try {
         const parsed = parseEntryFile(text, id);
-        out.set(id, { meta: parsed.meta, body: keepBodies ? parsed.body : "", size: parsed.body.length });
+        out.set(id, { meta: parsed.meta, size: parsed.body.length });
       } catch {
         // Not an entry this build reads: neither the store's.
       }
@@ -93,15 +96,10 @@ export async function readGraphEntryMetas(
   return out;
 }
 
-/** One entry's body as its file has it; "" when the file no longer reads. */
+/** One entry's body as its file has it; "" when the file is gone. One that does not read throws: "" would show its whole text as added or removed. */
 export async function readGraphEntryBody(appdir: string, graphDir: string, id: string): Promise<string> {
-  const text = await readFile(join(knowledgeEntriesDir(appdir, graphDir), `${id}.md`), "utf8").catch(() => null);
-  if (text === null) return "";
-  try {
-    return parseEntryFile(text, id).body;
-  } catch {
-    return "";
-  }
+  const text = await readTextOrNull(join(knowledgeEntriesDir(appdir, graphDir), `${id}.md`));
+  return text === null ? "" : parseEntryFile(text, id).body;
 }
 
 export interface BaselineOfOptions {
@@ -125,10 +123,9 @@ export interface BaselineOfOptions {
 export async function baselineOf(options: BaselineOfOptions): Promise<KnowledgeGraphBaselineRecord> {
   const sourceIdOf = new Map([...options.collections].map(([source, local]) => [local, source]));
   const entries: Record<string, string> = {};
-  for (const [id, { meta }] of await readGraphEntryMetas(options.appdir, options.graphDir, { bodies: false })) {
+  for (const [id, { meta }] of await readGraphEntryMetas(options.appdir, options.graphDir)) {
     if (!options.fileEntryIds.has(id)) continue;
-    // `defineProperty`, not assignment: an id is never `__proto__`, but the record stays plain.
-    Object.defineProperty(entries, id, { value: fingerprintKnowledgeEntry(meta, (local) => sourceIdOf.get(local)), enumerable: true, writable: true, configurable: true });
+    entries[id] = fingerprintKnowledgeEntry(meta, (local) => sourceIdOf.get(local));
   }
   return {
     version: KNOWLEDGE_GRAPH_BASELINE_VERSION,

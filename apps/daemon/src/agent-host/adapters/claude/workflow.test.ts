@@ -374,6 +374,16 @@ describe("workflow review regressions", () => {
     );
   });
 
+  it("an agent first seen finished keeps its start row and its prompt beside its end", () => {
+    const normalizer = new ClaudeNormalizer({ threadId: "t", clock: fixedClock(), ids: countingIds() });
+    const events = normalizer.handleMessage(snapshot("w1", "done", { promptPreview: "Read alpha" }));
+    const rows = taskRows(events, "w1:wf:1");
+    assert.deepEqual(rows.map((event) => event.type), ["task.started", "task.completed"]);
+    assert.equal((rows[0]?.payload as { prompt?: unknown }).prompt, "Read alpha");
+    // The thread keys its rows by event id: one id for both would leave only the end.
+    assert.notEqual(rows[0]?.eventId, rows[1]?.eventId);
+  });
+
   it("reads in-session history but never follows outside links or journal ids", async () => {
     const temp = await fs.mkdtemp(nodePath.join(tmpdir(), "wf-history-boundary-"));
     const projectsDir = nodePath.join(temp, "projects");

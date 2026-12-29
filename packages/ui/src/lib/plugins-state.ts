@@ -14,14 +14,11 @@ import {
   type PluginLastErrorInfo,
   type PluginsResponse
 } from "@orquester/api";
+import { isRecord } from "./json-record";
 
 const PLATFORMS = new Set(["supported", "unsupported"]);
 const SCOPES = new Set(["workspace", "global"]);
 const JOBS = new Set(["idle", "checking", "installing"]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** A string, or null for null/absent (a daemon may drop an empty optional field). */
 function optionalString(value: unknown): string | null | undefined {

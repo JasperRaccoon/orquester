@@ -1,11 +1,11 @@
 /**
- * Agent host — the internal service seams every host package codes against
- * (spec §3.1, §3.3, §5.1, §5.4, §5.6, §6.3, §6.4).
+ * Agent host — the internal service seams
+ * every host package codes against.
  *
- * These are interfaces only. W1 wires them, W2 implements {@link ThreadStore},
- * W3 {@link Ingestion}, W4 {@link CheckpointService}; the adapters (W6–W9) see
- * only `AdapterContext`. Keeping them here means a package can be built and
- * tested against a fake before its neighbour exists.
+ * These are interfaces only: {@link ThreadStore},
+ * {@link Ingestion} and {@link CheckpointService}; the adapters
+ * see only `AdapterContext`. Keeping them here means a package can
+ * be built and tested against a fake before its neighbour exists.
  */
 
 import type {
@@ -31,7 +31,7 @@ import type { Clock, IdGen } from "./adapter.ts";
 export type { Clock, IdGen };
 
 // ---------------------------------------------------------------------------
-// ThreadStore (§5.1)
+// ThreadStore
 // ---------------------------------------------------------------------------
 
 /**
@@ -88,8 +88,8 @@ export interface ThreadTail {
   /** The thread's current head sequence. */
   seq: number;
   /**
-   * True when the log was truncated at a malformed line rather than read whole
-   * (§5.1). The caller must answer a snapshot, not a replay.
+   * True when the log was truncated at a malformed line rather than read whole.
+   * The caller must answer a snapshot, not a replay.
    */
   truncated: boolean;
 }
@@ -104,16 +104,7 @@ export interface AttachmentPutInput {
 }
 
 /**
- * The thread store owns `<appdir>/daemon/agent/`.
- *
- * Two invariants it must keep, both from §5.1:
- * - `seq` is **per thread** and monotonic. There is no global ordering to wait
- *   on, because subscriptions are per thread anyway.
- * - the receipt is written **in the same step** that appends the events, so a
- *   receipt never exists for events that did not land.
- */
-/**
- * Host updates (spec 2026-11-01 P2.3 R16): a thread another host serves, read off disk with no
+ * Host updates: a thread another host serves, read off disk with no
  * write and no cache entry (`AgentThreadStore.readThreadReadOnly`).
  */
 export interface ForeignThreadRead {
@@ -124,6 +115,15 @@ export interface ForeignThreadRead {
   truncated: boolean;
 }
 
+/**
+ * The thread store owns `<appdir>/daemon/agent/`.
+ *
+ * Two invariants it must keep:
+ * - `seq` is **per thread** and monotonic. There is no global ordering to wait
+ *   on, because subscriptions are per thread anyway.
+ * - the receipt is written **in the same step** that appends the events, so a
+ *   receipt never exists for events that did not land.
+ */
 export interface ThreadStore {
   /**
    * Append events and, atomically with them, the command receipt. Returns the
@@ -135,7 +135,7 @@ export interface ThreadStore {
     receipt?: Omit<CommandReceipt, "seq">;
   }): Promise<AppendResult>;
 
-  /** Events after `afterSeq`, or null when finding them would require an oversized log scan (§6.3). */
+  /** Events after `afterSeq`, or null when finding them would require an oversized log scan. */
   readTail(threadId: string, afterSeq: number): Promise<ThreadTail | null>;
 
   /** The whole log, for a cold fold. Truncates at a malformed line. */
@@ -161,11 +161,8 @@ export interface ThreadStore {
   /** entry.seq after ensureLoaded — meta.json + the log's last line, no fold. */
   lastSeq(threadId: string): Promise<number>;
 
-  /** Current byte length of events.ndjson (0 when absent). */
-  logLength(threadId: string): Promise<number>;
-
   /**
-   * `state.json`, the fold snapshot (A2). A cache of the log, never an
+   * `state.json`, the fold snapshot. A cache of the log, never an
    * authority: parsed and validated; null when missing/corrupt/other
    * version/other thread. Never throws.
    */
@@ -189,20 +186,24 @@ export interface ThreadStore {
    */
   loadHead(threadId: string, options?: { seedRuntime?: boolean }): Promise<ThreadHead | null>;
 
-  /** Atomic (tmp + rename). Called every 50 events and on turn end (§5.1). */
+  /**
+   * Atomic (tmp + rename). Called every 50 events and on turn end. Keeps a stored `forkStrategy`
+   * that `head` lacks, and rejects while the file there cannot be read.
+   */
   saveHead(head: ThreadHead): Promise<void>;
 
   /**
    * `binding.json`, or null when the thread has none or it does not decode
-   * (§8: a missing binding means "use the head's cursor").
+   * (a missing binding means "use the head's cursor"). Rejects when the file
+   * cannot be read; the next call reads it again.
    */
   loadBinding(threadId: string): Promise<ProviderSessionBinding | null>;
 
   /**
    * The ONE writer of the provider-session binding, and the reason the resume
    * cursor cannot be lost: every write is field-wise, `undefined` means
-   * unchanged and `null` means cleared (§3.3, §4.1). Returns the merged
-   * binding as it was persisted.
+   * unchanged and `null` means cleared. Returns the merged
+   * binding as it was persisted. Rejects when a stored binding cannot be read.
    */
   upsertSessionBinding(input: {
     threadId: string;
@@ -216,7 +217,7 @@ export interface ThreadStore {
 
   /**
    * Delete the thread directory, its attachments and every checkpoint ref
-   * under its prefix. A closed tab whose record is gone is gone (§6.1).
+   * under its prefix. A closed tab whose record is gone is gone.
    */
   deleteThread(threadId: string): Promise<void>;
 
@@ -229,9 +230,9 @@ export interface ThreadStore {
   /**
    * Claim an uploaded file into the thread's attachment namespace. Copies,
    * never hard-links, because an agent editing the delivered file in place
-   * must not mutate the retry source (§6.3). Bounds are validated against the
+   * must not mutate the retry source. Bounds are validated against the
    * **stat'd** file, not the declared size. Answers the ref with `path` — the
-   * absolute destination — for the upload reply (§7.4).
+   * absolute destination — for the upload reply.
    */
   putAttachment(input: AttachmentPutInput): Promise<AttachmentRef>;
 
@@ -244,9 +245,9 @@ export interface ThreadStore {
   resolveAttachment(threadId: string, attachmentId: string): Promise<string>;
 
   /**
-   * Thread lineage (spec 2026-10-14 §6): copy the `-html` attachments (agent
-   * pages, MCP App snapshots) and image attachments (inline image rows, design
-   * 2026-11-10 §9) of `fromThreadId` that `keep` selects into
+   * Thread lineage: copy the `-html` attachments (agent
+   * pages, MCP App snapshots) and image attachments (inline image rows)
+   * of `fromThreadId` that `keep` selects into
    * `toThreadId`'s own directory under the SAME ids — the forked child's
    * replayed rows name them as the parent's did. The child then holds its own
    * copies: its sweep keeps what its rows name, and deleting the parent
@@ -267,26 +268,26 @@ export interface ThreadStore {
 
   /**
    * Sweep: `pending`-segment uploads after 24 h, `.part` files after 1 h, and
-   * attachments referenced only by messages a revert truncated (§5.5).
+   * attachments referenced only by messages a revert truncated.
    */
   pruneAttachments(input?: { threadId?: string; now?: Date }): Promise<void>;
 
   /** Raw-frame writer for `AdapterContext.logRawFrame`. Best-effort, non-blocking. */
   logRawFrame(threadId: string, frame: unknown): void;
 
-  /** Flush every pending writer. The drain seam every test waits on (§9). */
+  /** Flush every pending writer. The drain seam every test waits on. */
   drain(): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
-// Ingestion (§5.1 ingestion rules, §5.6 batching)
+// Ingestion
 // ---------------------------------------------------------------------------
 
 /**
- * The runtime → domain hop. This is where the §5.1 ingestion rules live, so no
+ * The runtime → domain hop. This is where the ingestion rules live, so no
  * adapter decides which runtime event becomes what.
  *
- * Batching is a **write** reducer, not just a wire one (§5.6): assistant,
+ * Batching is a **write** reducer, not just a wire one: assistant,
  * reasoning and plan deltas buffer per message and flush every 250 ms or 8 KB,
  * whichever first, preferring a paragraph or closed-fence boundary. It sits
  * upstream of `events.ndjson`, so a token-by-token provider becomes a few
@@ -298,21 +299,6 @@ export interface Ingestion {
    * output is not returned here — it is emitted through the flush hooks.
    */
   ingest(event: RuntimeEvent): Promise<void>;
-
-  /**
-   * Flush and finalise the buffered assistant and reasoning text for a turn.
-   * Two call sites are **mandatory rather than opportunistic** (§5.6): a
-   * `request.opened` and a blocking `user-input.requested`, or the approval
-   * banner appears above text the agent had already produced.
-   */
-  flushTurn(threadId: string, turnId: string | undefined): Promise<void>;
-
-  /**
-   * Close the active reasoning segment. Called on a tool `item.started`, or
-   * post-tool thinking is appended to a block that already sits above the tool
-   * row (§5.6).
-   */
-  finalizeReasoning(threadId: string, turnId: string | undefined): Promise<void>;
 
   /** Flush every buffer for a thread (turn settled, session exited). */
   flushThread(threadId: string): Promise<void>;
@@ -326,22 +312,21 @@ export interface Ingestion {
    * weeks across deploys — so a thread whose record is gone must not stay
    * resident. Idempotent, and safe to call for a thread ingestion never saw.
    *
-   * *Added additively for Q1 #9 (W3 implements, W1 calls it).*
+   * The orchestrator calls it when it lets go of a thread.
    */
   forget(threadId: string): Promise<void>;
 
   /**
-   * Flush everything. The drain seam every test waits on instead of sleeping (§9).
+   * Flush everything. The drain seam every test waits on instead of sleeping.
    * `final` (the host's teardown) also releases what is held back from a
    * stream — the masked tail of a session-tool secret's possible start
-   * (design 2026-10-14 §5) — since no later chunk will come in this process.
+   * — since no later chunk will come in this process.
    */
   drain(options?: { final?: boolean }): Promise<void>;
-
 }
 
 // ---------------------------------------------------------------------------
-// Checkpoints (§5.4, §5.5)
+// Checkpoints
 // ---------------------------------------------------------------------------
 
 export interface CaptureResult {
@@ -350,7 +335,7 @@ export interface CaptureResult {
   status: CheckpointStatus;
   /**
    * Why the capture or the diff was not clean, for the
-   * `checkpoint.capture.failed` activity's payload (§5.4). Present with
+   * `checkpoint.capture.failed` activity's payload. Present with
    * `status: "error"` (the capture itself failed) and also with
    * `status: "ready"` when only the diff summary was unavailable. Absent on a
    * clean capture, which is the `checkpoint.captured` case.
@@ -370,7 +355,7 @@ export interface TurnDiffSummary extends CaptureResult {
  * `refs/orquester/checkpoints/<base64url(threadId)>/turn/<n>`. Nothing touches
  * the user's branch, HEAD or visible reflog. **Non-git projects skip
  * checkpoints silently**, and a capture or diff failure appends
- * `checkpoint.capture.failed` and never fails the turn (§5.4).
+ * `checkpoint.capture.failed` and never fails the turn.
  */
 export interface CheckpointService {
   /**
@@ -378,7 +363,7 @@ export interface CheckpointService {
    * asked, so the baseline really is the tree as it was before the turn:
    * capture the baseline at `turn/<turnCount>` if absent.
    *
-   * Checkpoints are numbered by turn ORDER (§5.5, `@orquester/api`'s
+   * Checkpoints are numbered by turn ORDER (`@orquester/api`'s
    * `turns.ts`): the turn with ordinal N has its baseline at `turn/<N - 1>`
    * and its completion checkpoint at `turn/<N>`, so the numbers stay pinned to
    * the turns they describe even where a non-git stretch, a failed capture or
@@ -435,12 +420,7 @@ export interface CheckpointService {
     checkpoints?: readonly Checkpoint[];
     /** The session's active turn, when known — the guard above needs it. */
     activeTurnId?: string | null;
-    /**
-     * The turn the host recorded as started, when it tracks one itself;
-     * otherwise the service uses what `captureBaseline` told it.
-     */
-    startedTurnId?: string | null;
-    /** The completing turn's ordinal (§5.5) — preferred over every derivation. */
+    /** The completing turn's ordinal — preferred over every derivation. */
     turnCount?: number;
   }): Promise<TurnDiffSummary | null>;
 
@@ -461,11 +441,13 @@ export interface CheckpointService {
   }): Promise<string>;
 
   /**
-   * §5.5 step 4: delete every checkpoint ref above the target turn count, and
+   * Delete every checkpoint ref above the target turn count, and
    * every ref whose count is in `droppedTurnCounts` — the checkpoint counts of
    * the turns the rewind drops. A thread written before checkpoints were
    * numbered by turn order carries DENSE counts (a resumed thread's 28th turn
    * can own `turn/2`), which a bare `> target` test would leave behind.
+   * Rejects when git could not delete them; the thread's next capture then
+   * tries again first, and fails while it cannot.
    */
   pruneAbove(input: {
     threadId: string;
@@ -474,32 +456,20 @@ export interface CheckpointService {
     droppedTurnCounts?: readonly number[];
   }): Promise<void>;
 
-  /** §6.1 cascade: delete every ref under the thread's prefix. */
+  /** cascade: delete every ref under the thread's prefix. */
   deleteThreadRefs(input: { threadId: string; cwd: string }): Promise<void>;
 
   /**
-   * §5.5 step 2, run **before anything on disk is touched**. Rejects for an
+   * Run **before anything on disk is touched**. Rejects for an
    * adapter with `supportsConversationRollback: false` (Grok).
    */
   assertRollbackSupported(adapter: AgentAdapterId): void;
 }
 
 // ---------------------------------------------------------------------------
-// Liveness (§3.1, §6.4)
+// Liveness
 // ---------------------------------------------------------------------------
 
-/**
- * T3's two-state background liveness, per thread and **in memory only**.
- *
- * Fed from the same task events the roster folds, classifying each transition
- * rather than making it sticky: a task reporting `idle` or any terminal status
- * drops out, a status-free progress row never resurrects one, and a
- * subagent's own shells count as background work — they can outlive the
- * agent — while a *nested* agent counts as an agent.
- *
- * Deliberately not persisted: after a host restart the registry is empty,
- * which is correct, because orphaned background work is not live.
- */
 /**
  * The owning adapter's answer to "is this background task's work still
  * running?" — `true` it runs (however quiet), `false` it is gone (its process
@@ -520,13 +490,23 @@ export interface LiveBackgroundTask {
   title?: string;
 }
 
+/**
+ * T3's two-state background liveness, per thread and **in memory only**.
+ *
+ * Fed from the same task events the roster folds, classifying each transition
+ * rather than making it sticky: a task reporting `idle` or any terminal status
+ * drops out, a status-free progress row never resurrects one, and a
+ * subagent's own shells count as background work — they can outlive the
+ * agent — while a *nested* agent counts as an agent.
+ *
+ * Deliberately not persisted: after a host restart the registry is empty,
+ * which is correct, because orphaned background work is not live.
+ */
 export interface LivenessRegistry {
   /** Fold one task event (or a `session.exited`) into the registry. */
   observe(event: RuntimeEvent): void;
-  /** `"working"` | `"monitoring"` | `null`, per §3.1. */
+  /** `"working"` | `"monitoring"` | `null`. */
   liveness(threadId: string): BackgroundLiveness | null;
-  /** How many live *agent* rows the thread has, for the banner's copy (§7.6). */
-  liveAgentCount(threadId: string): number;
   /** Every live task of the thread. */
   liveTasks(threadId: string): LiveBackgroundTask[];
   /** Install (or remove) the adapters' {@link TaskLivenessProbe}. */
@@ -536,11 +516,11 @@ export interface LivenessRegistry {
 }
 
 // ---------------------------------------------------------------------------
-// Provider snapshots (§3.2, §4.1, §6.3)
+// Provider snapshots
 // ---------------------------------------------------------------------------
 
 /**
- * Snapshots refresh on a slow interval, not per request (§3.2): computed on
+ * Snapshots refresh on a slow interval, not per request: computed on
  * demand, cached, re-probed in the background every few minutes. Refreshes are
  * **serialised** so two clients opening Settings cannot run two probes, an
  * identical configuration short-circuits to the cached value, and a refresh
@@ -556,13 +536,13 @@ export interface ProviderSnapshotRegistry {
   get(adapterId: AgentAdapterId): ProviderSnapshot | null;
   /**
    * Explicit user refresh (`POST /api/agent/providers/:id/refresh`) — the only
-   * refresh allowed to re-read model catalogs (§6.3). `cwd` refreshes just
-   * that directory's overlay (§4.6.4).
+   * refresh allowed to re-read model catalogs. `cwd` refreshes just
+   * that directory's overlay.
    */
   refresh(adapterId: AgentAdapterId, input?: { cwd?: string }): Promise<ProviderSnapshot>;
   /**
    * Forked off session start and off the reused-session path so it never
-   * delays a turn (§4.6.4). Collapses concurrent requests for the same
+   * delays a turn. Collapses concurrent requests for the same
    * `(adapter, cwd)` into one and never re-probes a cwd already present.
    */
   ensureWorkspaceSnapshot(adapterId: AgentAdapterId, cwd: string): void;

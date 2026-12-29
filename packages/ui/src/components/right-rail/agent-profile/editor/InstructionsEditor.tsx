@@ -1,5 +1,5 @@
 /**
- * The agent's global instruction file (agent profile spec §3, §7.4): a large
+ * The agent's global instruction file: a large
  * CodeMirror markdown editor. Save carries the revision it read; when the file
  * changed on disk meanwhile the owner picks Reload (take the disk's text) or
  * Overwrite (re-read for the fresh revision, then write theirs). The file's
@@ -7,7 +7,7 @@
  * `GROK.md` gets a "Move GROK.md into AGENTS.md".
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ProfileInstructionsInfo, ProfileInstructionsResponse } from "@orquester/api";
 
@@ -39,16 +39,23 @@ export const InstructionsEditor: React.FC = () => {
   const [attempt, setAttempt] = useState(0);
   const [migrating, setMigrating] = useState(false);
   const [migrateError, setMigrateError] = useState<string | null>(null);
+  const loadedRef = useRef<string | null>(null);
   const submit = useProfileSubmit();
   const loaded = load.status === "loaded" ? load.response : null;
   const dirty = loaded !== null && text !== loaded.text;
   useReportDirty(dirty);
 
   useEffect(() => {
+    // The client is replaced on every reconnect: a loaded text keeps what was typed in it.
+    const wanted = `${api.connection.id} ${agent} ${attempt}`;
+    if (loadedRef.current === wanted) return;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     api.getAgentProfileInstructions(agent, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
+        loadedRef.current = wanted;
         const response = readInstructions(raw);
         setLoad({ status: "loaded", response });
         setText(response.text);

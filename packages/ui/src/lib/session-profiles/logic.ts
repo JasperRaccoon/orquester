@@ -1,6 +1,6 @@
 /**
  * Agent Profiles — what the library, the editor and the composer chip say,
- * as pure functions of the store's data (agent profiles spec §5.1–§5.3).
+ * as pure functions of the store's data.
  */
 
 import {
@@ -16,7 +16,7 @@ import {
 
 export const agentLabel = (agent: SessionProfileAgentId): string => AGENT_PROFILE_AGENT_LABELS[agent];
 
-/** The editor's five categories, in the segmented bar's order (spec §5.2). */
+/** The editor's five categories, in the segmented bar's order. */
 export const PROFILE_KIND_ORDER: readonly SessionProfileItemKind[] = ["mcp", "skill", "plugin", "hook", "command"];
 
 export const PROFILE_KIND_LABELS: Record<SessionProfileItemKind, { one: string; many: string; short: string }> = {
@@ -41,6 +41,12 @@ export function itemsOfKind(items: readonly SessionProfileItem[], kind: SessionP
   return items.filter((item) => item.kind === kind);
 }
 
+/** The env and header keys of an MCP server whose value the daemon no longer has: chats skip the server until it is entered. */
+export function missingSecretKeys(item: SessionProfileItem): string[] {
+  if (item.kind !== "mcp") return [];
+  return [...(item.mcp.env ?? []), ...(item.mcp.headers ?? [])].filter((entry) => entry.missing).map((entry) => entry.key);
+}
+
 /** "2 of 3 on". */
 export function enabledLine(items: readonly SessionProfileItem[]): string {
   return `${items.filter((item) => item.enabled).length} of ${items.length} on`;
@@ -55,7 +61,7 @@ export function preparationFor(
 }
 
 /**
- * A library card's status pill (spec §5.1): while any agent is preparing,
+ * A library card's status pill: while any agent is preparing,
  * "Preparing Codex…" (or "Preparing Codex, Grok…"); else when one failed,
  * "Codex failed" with the reasons in the title; else none.
  */
@@ -81,16 +87,7 @@ export function profileStatusPill(
 
 /** A readiness cell's words: "ready", "preparing", "failed", "not prepared yet". */
 export function readinessText(status: SessionProfilePrepareStatus): string {
-  switch (status.state) {
-    case "ready":
-      return "ready";
-    case "preparing":
-      return "preparing";
-    case "failed":
-      return "failed";
-    default:
-      return "not prepared yet";
-  }
+  return status.state === "not-prepared" ? "not prepared yet" : status.state;
 }
 
 /** A readiness cell's tooltip: the state, and the reason when the daemon gave one. */
@@ -130,9 +127,9 @@ export function filterProfiles(
 
 /**
  * Why a profile cannot be picked for a chat of `agent`, or `null` when it can
- * (spec §5.3: "a profile not prepared for the chat's agent (preparing/failed)
+ * ("a profile not prepared for the chat's agent (preparing/failed)
  * shows disabled with the reason"). A profile not prepared YET is offered: a
- * launch waits for its preparation (§6.5).
+ * launch waits for its preparation.
  */
 export function profileUnavailableReason(
   profile: Pick<SessionProfileSummary, "preparation">,
@@ -187,7 +184,7 @@ export function profileChipLabel(
   return profiles === null ? { label: "Profile", missing: false } : { label: "Deleted profile", missing: true };
 }
 
-/** The one line the chip menu says about switching (spec §5.3). */
+/** The one line the chip menu says about switching. */
 export const PROFILE_SWITCH_NOTE =
   "Switching restarts the agent and keeps the conversation. Claude and Grok may keep the previous instructions until the conversation is compacted.";
 
@@ -198,7 +195,7 @@ export interface BlockProfileChoice {
 }
 
 /**
- * The agent block's Agent Profile picker (spec 2026-10-18 §5.5): Global first, then every profile
+ * The agent block's Agent Profile picker: Global first, then every profile
  * by name. A block naming a profile the list does not hold keeps it, marked — never shown as
  * Global (its runs fail until another is picked). While the list is not loaded, the id stands in.
  */

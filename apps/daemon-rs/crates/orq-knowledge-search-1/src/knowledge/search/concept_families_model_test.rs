@@ -2,10 +2,11 @@
 //!
 //! The concept-family calibration on the pinned model (see `E5_SMALL_FAMILY_PARAMS`), on concept names from the live graph of 2026-10-28 and the live
 //! graph's word counts (2,979 names). Runs only with ORQUESTER_KG_MODEL_DIR (a dir holding the model), as in embedder.model.test.ts.
-use super::{ConceptFamiliesInput, E5_SMALL_FAMILY_PARAMS, FamilyConcept, families_of, family_params_for, family_vocabulary_of, family_words};
+use super::{ConceptFamiliesInput, E5_SMALL_FAMILY_PARAMS, FamilyConcept, family_params_for, family_vocabulary_of, family_words, plan_concept_families};
 use crate::knowledge::search::concept_vectors::{ConceptText, concept_embedding_text, dot};
+use crate::knowledge::search::fake_vector_index::{model_dir, pinned};
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL;
-use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedKind, KnowledgeEmbedder, OnnxEmbedderOptions, OnnxSentenceEmbedder};
+use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedKind, KnowledgeEmbedder};
 use indexmap::IndexMap;
 use std::rc::Rc;
 
@@ -69,22 +70,10 @@ const LIVE_NAMES: i64 = 2_979;
 
 /// "concept family calibration on the pinned model: the audit's groups are families, look-alikes are not"
 #[rt::test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 async fn calibration_on_the_pinned_model() {
     assert_eq!(family_params_for(&EMBEDDING_MODEL.id), Some(E5_SMALL_FAMILY_PARAMS));
-    let Ok(model_dir) = std::env::var("ORQUESTER_KG_MODEL_DIR") else {
-        eprintln!("skipped: set ORQUESTER_KG_MODEL_DIR to a dir holding {} to run", EMBEDDING_MODEL.id);
-        return;
-    };
-    let embedder = OnnxSentenceEmbedder::new(OnnxEmbedderOptions {
-        model_dir,
-        model_id: EMBEDDING_MODEL.id.clone(),
-        dimensions: EMBEDDING_MODEL.dimensions as usize,
-        max_tokens: Some(EMBEDDING_MODEL.max_tokens),
-        query_prefix: Some(EMBEDDING_MODEL.query_prefix.clone()),
-        passage_prefix: Some(EMBEDDING_MODEL.passage_prefix.clone()),
-        thresholds: Some(EMBEDDING_MODEL.thresholds),
-        ..OnnxEmbedderOptions::default()
-    });
+    let embedder = pinned(model_dir());
     let names: Vec<&str> = GROUPS.iter().flat_map(|(_, members)| *members).chain(OUTSIDERS).copied().collect();
     let counts: IndexMap<String, i64> = LIVE_COUNTS.iter().map(|(word, count)| ((*word).to_owned(), *count)).collect();
     for name in &names {
@@ -113,12 +102,13 @@ async fn calibration_on_the_pinned_model() {
 
     let vectors = Rc::new(concepts.iter().map(|c| c.id.clone()).zip(out).collect());
     let name_of = |id: &String| concepts.iter().find(|c| c.id == *id).unwrap().name.clone();
-    let families = families_of(ConceptFamiliesInput {
+    let input = ConceptFamiliesInput {
         concepts: concepts.clone(),
         vectors,
-        params: None,
-        vocabulary: Some(family_vocabulary_of(counts, LIVE_NAMES)),
-    });
+        params: E5_SMALL_FAMILY_PARAMS,
+        vocabulary: family_vocabulary_of(counts, LIVE_NAMES),
+    };
+    let families = plan_concept_families(input, None).await;
     let sorted = |mut group: Vec<String>| {
         group.sort();
         group

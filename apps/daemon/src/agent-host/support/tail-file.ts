@@ -1,6 +1,6 @@
 /**
- * Agent host — an incremental, bounded tail of a file a provider child writes
- * (spec §4.5 Claude, "background shells").
+ * Agent host — an incremental, bounded
+ * tail of a file a provider child writes.
  *
  * The Claude CLI does not stream a `run_in_background` Bash's output on the
  * SDK channel at all: it writes it to a file under its own tmp tree and tells
@@ -38,13 +38,57 @@ interface FileTailRead {
   done: boolean;
 }
 
+/** What {@link TailSource.read} answers. */
+interface TailChunk {
+  /** Where `bytes` begins: the offset asked for, or 0 for a file that is shorter than that. */
+  start: number;
+  /** Empty when nothing was appended. */
+  bytes: Buffer;
+}
+
+/** The machine a tailed file is on. */
+export interface TailSource {
+  /**
+   * At most `limit` bytes from `offset` on — from the file's start when it was
+   * truncated or replaced below `offset`. `null`: the machine is out of reach
+   * right now, which says nothing about the file. Rejects when the file cannot
+   * be read. `followLink: false` refuses a path that is a link.
+   */
+  read(path: string, options: { offset: number; limit: number; followLink: boolean }): Promise<TailChunk | null>;
+}
+
+/** The files of this machine. */
+const hostTailSource: TailSource = {
+  async read(path, { offset, limit, followLink }) {
+    const handle = await fs.open(path, fsConstants.O_RDONLY | (followLink ? 0 : fsConstants.O_NOFOLLOW));
+    try {
+      const stat = await handle.stat();
+      const start = stat.size < offset ? 0 : offset;
+      const length = Math.min(stat.size - start, limit);
+      if (length <= 0) {
+        return { start, bytes: Buffer.alloc(0) };
+      }
+      const buffer = Buffer.allocUnsafe(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, start);
+      return { start, bytes: buffer.subarray(0, bytesRead) };
+    } finally {
+      await handle.close().catch(() => {
+        // The read already produced its answer; a failing close is noise.
+      });
+    }
+  }
+};
+
 interface FileTailOptions {
   path: string;
+  /** Where the file is; default: this machine. */
+  source?: TailSource;
 }
 
 export class FileTail {
   readonly path: string;
 
+  private readonly source: TailSource;
   private decoder = new StringDecoder("utf8");
   private offset = 0;
   private consumed = 0;
@@ -54,6 +98,7 @@ export class FileTail {
 
   constructor(options: FileTailOptions) {
     this.path = options.path;
+    this.source = options.source ?? hostTailSource;
   }
 
   /** Bytes taken out of the file so far — a drain loop's "did that do anything?". */
@@ -79,27 +124,21 @@ export class FileTail {
     if (this.done) {
       return { text: "", done: true };
     }
-    let handle: fs.FileHandle | undefined;
     try {
-      handle = await fs.open(this.path, "r");
-      const stat = await handle.stat();
-      if (stat.size < this.offset) {
-        // The file was truncated or replaced under us. Reading from the old
-        // offset would return nothing forever, so start over.
-        this.offset = 0;
-        this.decoder = new StringDecoder("utf8");
-      }
-      const budget = TAIL_MAX_TOTAL_BYTES - this.consumed;
-      const available = stat.size - this.offset;
-      if (available <= 0) {
+      const chunk = await this.source.read(this.path, {
+        offset: this.offset,
+        limit: Math.min(TAIL_MAX_READ_BYTES, TAIL_MAX_TOTAL_BYTES - this.consumed),
+        followLink: true
+      });
+      if (chunk === null) {
         return { text: "", done: false };
       }
-      const length = Math.min(available, TAIL_MAX_READ_BYTES, budget);
-      const buffer = Buffer.allocUnsafe(length);
-      const { bytesRead } = await handle.read(buffer, 0, length, this.offset);
-      this.offset += bytesRead;
-      this.consumed += bytesRead;
-      let text = this.decoder.write(buffer.subarray(0, bytesRead));
+      if (chunk.start < this.offset) {
+        this.decoder = new StringDecoder("utf8");
+      }
+      this.offset = chunk.start + chunk.bytes.length;
+      this.consumed += chunk.bytes.length;
+      let text = this.decoder.write(chunk.bytes);
       if (this.consumed >= TAIL_MAX_TOTAL_BYTES) {
         this.done = true;
         text += `${text.endsWith("\n") || text.length === 0 ? "" : "\n"}${this.capNotice()}`;
@@ -108,10 +147,6 @@ export class FileTail {
     } catch (error) {
       this.done = true;
       return { text: this.errorNotice(error), done: true };
-    } finally {
-      await handle?.close().catch(() => {
-        // The read already produced its answer; a failing close is noise.
-      });
     }
   }
 
@@ -164,11 +199,11 @@ interface JsonlFileTailRead {
 
 /**
  * An incremental tail of a JSONL file a provider appends to — a Claude
- * workflow agent's transcript (spec §4.5). Unlike {@link FileTail} it has no
+ * workflow agent's transcript. Unlike {@link FileTail} it has no
  * total cap: the reader turns records into items, not text, so the log grows
  * by what the agent did, and a transcript's bulk (the CLI's own context
  * attachments) is parsed and dropped. A partial last line waits for its
- * newline; a single line past `NDJSON_MAX_LINE_BYTES` is abandoned.
+ * newline; a single line past `NDJSON_MAX_LINE_CHARS` is abandoned.
  *
  * A missing file is not an error: the CLI creates it on the agent's first
  * write, which can come after the agent is named. Never throws.
@@ -176,6 +211,7 @@ interface JsonlFileTailRead {
 export class JsonlFileTail {
   readonly path: string;
 
+  private readonly source: TailSource;
   private offset = 0;
   private reader = new NdjsonLineReader();
   private done = false;
@@ -184,6 +220,7 @@ export class JsonlFileTail {
 
   constructor(options: FileTailOptions) {
     this.path = options.path;
+    this.source = options.source ?? hostTailSource;
   }
 
   /** Bytes taken out of the file so far. */
@@ -206,26 +243,23 @@ export class JsonlFileTail {
     if (this.done) {
       return { records: [], done: true };
     }
-    let handle: fs.FileHandle | undefined;
     try {
       // Never through a link: the file is the CLI's own, in its own tree.
-      handle = await fs.open(this.path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-      const stat = await handle.stat();
-      if (stat.size < this.offset) {
-        // Replaced under us: the caller skips records it already has.
-        this.offset = 0;
-        this.reader = new NdjsonLineReader();
-      }
-      const available = stat.size - this.offset;
-      if (available <= 0) {
+      const chunk = await this.source.read(this.path, {
+        offset: this.offset,
+        limit: JSONL_TAIL_MAX_READ_BYTES,
+        followLink: false
+      });
+      if (chunk === null) {
         return { records: [], done: false };
       }
-      const length = Math.min(available, JSONL_TAIL_MAX_READ_BYTES);
-      const buffer = Buffer.allocUnsafe(length);
-      const { bytesRead } = await handle.read(buffer, 0, length, this.offset);
-      this.offset += bytesRead;
+      if (chunk.start < this.offset) {
+        // Replaced under us: the caller skips records it already has.
+        this.reader = new NdjsonLineReader();
+      }
+      this.offset = chunk.start + chunk.bytes.length;
       const records: unknown[] = [];
-      for (const line of this.reader.push(buffer.subarray(0, bytesRead))) {
+      for (const line of this.reader.push(chunk.bytes)) {
         if (line.trim().length === 0) {
           continue;
         }
@@ -243,10 +277,6 @@ export class JsonlFileTail {
       }
       this.done = true;
       return { records: [], done: true };
-    } finally {
-      await handle?.close().catch(() => {
-        // The read already produced its answer; a failing close is noise.
-      });
     }
   }
 }

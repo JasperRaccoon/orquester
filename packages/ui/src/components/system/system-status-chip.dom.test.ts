@@ -5,11 +5,11 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { SystemResourcesResponse } from "@orquester/api";
+import { installDom, settle } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -18,35 +18,14 @@ let OrquesterProvider: typeof import("../../context/orquester-context").Orqueste
 let SystemStatusChip: typeof import("./SystemStatusChip").SystemStatusChip;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ OrquesterProvider } = await import("../../context/orquester-context"));
   ({ SystemStatusChip } = await import("./SystemStatusChip"));
   ({ useAppStore } = await import("../../store/app"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const resources: SystemResourcesResponse = {
@@ -84,14 +63,6 @@ describe("the host chip in the phone drawer", () => {
     }
   };
 
-  const flush = async () => {
-    for (let i = 0; i < 4; i += 1) {
-      await act(async () => {
-        await Promise.resolve();
-      });
-    }
-  };
-
   const chip = () => dom.window.document.querySelector('[aria-label^="Host: CPU"]');
 
   it("reads the host and shows CPU and memory once the drawer opens, and not before", async () => {
@@ -105,13 +76,41 @@ describe("the host chip in the phone drawer", () => {
         })
       );
     });
-    await flush();
+    await settle();
     assert.equal(reads, 0, "a closed drawer is off screen: nothing reads the host");
     assert.equal(chip(), null);
 
     await act(async () => useAppStore.setState({ sidebarDrawerOpen: true }));
-    await flush();
+    await settle();
     assert.equal(reads, 1);
+    assert.equal(chip()?.getAttribute("aria-label"), "Host: CPU 12%, memory 50%");
+  });
+
+  it("reads a server switched to after one that cannot report", async () => {
+    const show = (shown: object) =>
+      act(async () =>
+        root.render(
+          createElement(OrquesterProvider, {
+            runtime: "web",
+            api: shown as never,
+            useTitlebar: false,
+            children: createElement(SystemStatusChip)
+          })
+        )
+      );
+    useAppStore.setState({ sidebarDrawerOpen: true });
+    await show({ ...api, systemResources: async () => ({ ...resources, supported: false }) });
+    await settle();
+    assert.equal(chip(), null);
+    await show(api);
+    await settle();
+    assert.equal(chip()?.getAttribute("aria-label"), "Host: CPU 12%, memory 50%");
+
+    await show({ ...api, systemResources: async () => { throw Object.assign(new Error("not found"), { status: 404 }); } });
+    await settle();
+    assert.equal(chip(), null, "the other server's numbers are not shown for this one");
+    await show(api);
+    await settle();
     assert.equal(chip()?.getAttribute("aria-label"), "Host: CPU 12%, memory 50%");
   });
 
@@ -136,11 +135,11 @@ describe("the host chip in the phone drawer", () => {
           })
         );
       });
-      await flush();
+      await settle();
       assert.equal(reads, 1);
       for (let tick = 0; tick < 3; tick += 1) {
         await act(async () => mock.timers.tick(3000));
-        await flush();
+        await settle();
       }
       assert.equal(reads, 1, "a refused credential is not sent again");
     } finally {

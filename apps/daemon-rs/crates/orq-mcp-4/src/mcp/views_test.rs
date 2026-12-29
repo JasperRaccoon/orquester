@@ -11,7 +11,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ThreadSessionStatus, ThreadSnapshotPayload, Turn, TurnState,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
-use orq_mcp_3::mcp::fixtures::{WF, activity, chat_summary, head, message, roster_agent, shell_summary, snapshot, stamp, turn, workflow_roster};
+use orq_mcp_3::mcp::fixtures::{WF, activity, chat_summary, head, message, roster_agent, roster_row, shell_summary, snapshot, stamp, turn, workflow_roster};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use rt::json::{stringify, to_value};
 use serde::Serialize;
@@ -179,11 +179,7 @@ fn session_detail_merges_the_snapshot() {
     let of = |role, text: &str, turn: &str| -> ThreadItem { ThreadMessageItem { turn_id: Some(turn.into()), ..message(role, text) }.into() };
     let sub: ThreadItem = ThreadMessageItem { turn_id: Some("t2".into()), agent_id: Some("task-9".into()), ..message(ASSISTANT, "sub text") }.into();
     let question = json!({ "id": "Which db?", "header": "DB", "question": "Which db?", "options": [{ "label": "Postgres", "description": "pg" }] });
-    let with = |extra: Value| {
-        let mut question = question.clone();
-        rt::json::spread(question.as_object_mut().unwrap(), &extra);
-        question
-    };
+    let with = |extra: Value| rt::json::with(&question, extra);
     let snap = ThreadSnapshotPayload {
         head: thread_head,
         turns: vec![
@@ -274,7 +270,7 @@ fn advertised_decisions_win_over_the_default_four() {
     let snap = ThreadSnapshotPayload {
         pending: pending(json!({
             "approvals": [{ "requestId": "r2", "requestKind": "permission", "createdAt": stamp(1),
-                "options": [{ "decision": "accept", "label": "Allow once" }, { "decision": "decline", "label": "Deny", "warning": "w" }] }],
+                "options": [{ "decision": "accept", "label": "Allow once", "hint": "from another host version" }, { "decision": "decline", "label": "Deny", "warning": "w" }] }],
             "userInputs": [{ "requestId": "q2", "createdAt": stamp(2), "dismissible": true, "responseMode": "message",
                 "questions": [{ "id": "x", "header": "H", "question": "X?", "options": [], "multiSelect": true, "allowCustomAnswer": true }] }]
         })),
@@ -430,24 +426,6 @@ fn plan_actionable_is_judged_on_the_snapshot() {
     assert_eq!(plan, json!({ "planId": "p1", "markdown": "# p1", "truncated": false, "actionable": false }));
     // Just proposed: the summary has not flagged it yet.
     assert!(detail(&flagged(false), &items(vec![plan_row("p1", "# p1")])).plan.unwrap().actionable);
-}
-
-/// A roster row as the host folds it; `text` supplies its title, progress and error.
-fn roster_row(i: i64, status: RuntimeSubagentStatus, text: impl Fn(&str) -> String) -> Rc<RuntimeSubagent> {
-    Rc::new(RuntimeSubagent {
-        title: text("Title"),
-        effort: Some("high".into()),
-        status,
-        progress: Some(text("Progress")),
-        last_tool_name: Some("Read".into()),
-        error: Some(text("Error")),
-        attempt: Some(1),
-        first_seen_at: stamp(i),
-        started_at: Some(stamp(i)),
-        completed_at: (status != RuntimeSubagentStatus::Running).then(|| stamp(i + 1)),
-        updated_at: stamp(i + 1),
-        ..roster_agent(&format!("task-{i}"))
-    })
 }
 
 /// a subagent's title, progress and error are capped at 200 code points in a session view, a cut ending in "…"
@@ -666,7 +644,7 @@ fn the_details_goal_is_the_folds() {
     // Codex and Grok report a met goal as `complete` and keep it.
     let mut done = json!({ "objective": "Make the suite green", "status": "complete", "goalId": "g-7", "rounds": 3, "lastCheck": "All 412 tests pass.",
         "tokensUsed": 120_000, "tokenBudget": 500_000, "elapsedMs": 754_000, "setAt": stamp(0), "updatedAt": stamp(9) });
-    // The host drops a finished goal from the summary (goals §4.7), so nothing says it continues.
+    // The host drops a finished goal from the summary, so nothing says it continues.
     let s = summary(|s| s.chat.goal = Some(None));
     let d = detail(&s, &ThreadSnapshotPayload { goal: thread_goal(done.clone()), ..snapshot() });
     done["continuing"] = false.into();
@@ -722,7 +700,7 @@ fn a_stale_continuing_never_outlives_the_snapshots_goal() {
     assert_eq!(migrating(&stale, AgentGoalStatus::Active)["continuing"], true);
 }
 
-/// goals §5.7: a goal an Orquester update holds reads paused, continuing and heldForUpdate, in a list and in a detail, the GUI's
+/// goals: a goal an Orquester update holds reads paused, continuing and heldForUpdate, in a list and in a detail, the GUI's
 /// "paused for update"
 #[test]
 fn a_goal_an_update_holds_reads_held_for_update() {

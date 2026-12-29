@@ -1,5 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/preparers/claude.test.ts
 use crate::support::Root;
+use orq_agent_profile_infra_1::agent_profile::testing::tree;
 use orq_mcp_7::session_profiles::preparers::claude_testing::{
     ClaudeProfileFixture, FIXTURE_SECRETS, FIXTURE_SETTINGS, make_claude_profile_fixture,
 };
@@ -9,26 +10,8 @@ use orq_session_profiles_3::session_profiles::preparer::SessionProfilePreparer;
 use orq_session_profiles_3::session_profiles::preparers::claude::ClaudePreparer;
 use rt::fs::{self, MkdirOptions};
 use rt::path::join;
-use rt::{intl, json, sort};
+use rt::{json, sort};
 use serde_json::{Value, json};
-
-/// Every entry under `dir`, by name, a directory before what it holds: `/` ends a directory, ` ->` a symbolic link.
-pub async fn tree(dir: &str) -> Vec<String> {
-    async fn walk(dir: &str, prefix: &str, out: &mut Vec<String>) {
-        let mut entries = fs::readdir_types(dir).await.unwrap();
-        sort::sort_by(&mut entries, |a, b| intl::locale_compare(&a.name, &b.name));
-        for entry in entries {
-            let suffix = if entry.is_directory() { "/" } else if entry.is_symbolic_link() { " ->" } else { "" };
-            out.push(format!("{prefix}{}{suffix}", entry.name));
-            if entry.is_directory() {
-                Box::pin(walk(&join(&[dir, &entry.name]), &format!("{prefix}{}/", entry.name), out)).await;
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(dir, "", &mut out).await;
-    out
-}
 
 /// The section as the version dir's manifest writes it.
 async fn prepare_section(fixture: &ClaudeProfileFixture, staging_dir: &str, prepared_dir: &str) -> Value {

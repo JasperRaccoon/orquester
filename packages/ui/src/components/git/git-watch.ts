@@ -106,20 +106,12 @@ export function subscribeProjectGit(
   };
 }
 
-/* ── Client-local refresh nudges (agent chat spec §7.7) ─────────────────── */
+/* ── Client-local refresh nudges ─────────────────── */
 
 /**
- * The chat GUI's own reason to refresh a project's git view.
- *
- * When an open chat tab's thread stream delivers `thread.turn-diff-completed`,
- * the agent has just finished writing files — the Git tab must catch up. The
- * spec is explicit that **no new bus event is introduced for it** (§6.4): the
- * signal already arrived, on a stream this module knows nothing about, so it is
- * relayed in-process instead of asking the daemon to broadcast it again.
- *
- * Separate from `subscribeProjectGit`'s handlers on purpose: those describe a
- * daemon subscription with a lifetime, a refcount and a reconnect policy, while
- * this is a fire-and-forget "look again now" with no transport behind it.
+ * The chat's own reason to refresh a project's git view: its thread stream just
+ * said the agent finished writing files (`thread.turn-diff-completed`), so it is
+ * relayed in-process. No daemon subscription or retry behind it.
  */
 type Nudge = () => void;
 const nudges = new Map<string, Set<Nudge>>();

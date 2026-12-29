@@ -1,11 +1,8 @@
 /**
- * Catalog family `visuals` (unified MCP design 2026-10-15 §4 rows 42–43): `html_preview` and
- * `html_render`, chat-only, in the `core` group. Ported from the session toolkit
- * `session-tools/html/` (design 2026-10-14 §2.1; itself ported from T3 Code, MIT) with behaviour
- * unchanged and the descriptions trimmed to the §9.5 targets: the page rules are stated once (in
- * `html_render`) and the theme tokens compacted to one line of names. And `show_image` (images in chats, design
- * 2026-11-10 §9.3): image files the agent points at, copied into the chat and shown as an inline image row
- * (`imageRef`), resolved by `../chat-images.ts`.
+ * Catalog family `visuals`: `html_preview` and `html_render`, chat-only, in the
+ * `core` group (derived from T3 Code, MIT); the page rules are stated once, in
+ * `html_render`. `show_image` copies image files the agent points at into the
+ * chat as an inline image row (`imageRef`), resolved by `../chat-images.ts`.
  *
  * The agent host loads this module statically (the catalog), so it reaches the daemon only through
  * `ctx.api`: the preview browser, the page store and the image inlining all run in the daemon
@@ -34,18 +31,18 @@ import {
   type ChatImageReference
 } from "@orquester/api/agent-chat";
 
-import { defineTool, type AnyOrquesterTool, type ScopeClaim, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
+import { chatCaller, defineTool, ownChatClaim, type AnyOrquesterTool } from "../catalog/contract.ts";
 import { resolveChatImages, storeChatImage } from "../chat-images.ts";
-import { ToolError } from "../errors.ts";
+import { ToolError, unwrap } from "../errors.ts";
 import { imageResult } from "../../session-tools/results.ts";
 
 export const HTML_PREVIEW_TOOL_NAME = "html_preview";
 
-/** What `show_image` tells the agent once the images are shown (design 2026-11-10 §9.3). */
-const IMAGE_SHOWN_MESSAGE = "Shown to the user above your reply: don't describe what they can now see.";
+/** What `show_image` tells the agent once the images are shown. */
+export const IMAGE_SHOWN_MESSAGE = "Shown to the user above your reply: don't describe what they can now see.";
 
-/** What `html_render` tells the agent once the page is shown (design 2026-10-14 §2.1). */
-const HTML_RENDER_SHOWN_MESSAGE =
+/** What `html_render` tells the agent once the page is shown. */
+export const HTML_RENDER_SHOWN_MESSAGE =
   "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.";
 
 /** The theme tokens as one line of names, the six chart hues as a range. */
@@ -68,22 +65,6 @@ const THEME = `Theme: :root CSS variables (hex), following the user's theme and 
 
 const html = z.string().min(1).max(HTML_RENDER_MAX_HTML_CHARS).describe("A complete, self-contained HTML document.");
 
-/** The caller itself, nothing else the gate judges: a page shown or measured (`show_image` adds the files it reads). */
-const ownThread = (caller: ToolCaller, writes: boolean): ScopeClaim => ({
-  projects: [],
-  sessions: caller.kind === "thread" ? [caller.threadId] : [],
-  self: "allow",
-  reads: "none",
-  writes,
-  causesTurnIn: []
-});
-
-/** These are chat tools: the executor never serves them to an external caller (defence in depth). */
-function chatCaller(caller: ToolCaller, tool: string): ThreadCaller {
-  if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${tool} is a chat tool.`);
-  return caller;
-}
-
 export const visualsFamily: readonly AnyOrquesterTool[] = [
   defineTool({
     name: HTML_PREVIEW_TOOL_NAME,
@@ -104,21 +85,18 @@ export const visualsFamily: readonly AnyOrquesterTool[] = [
     toolset: "core",
     tier: "read",
     planSafe: true,
-    scope: async (_args, ctx) => ownThread(ctx.caller, false),
+    scope: async (_args, ctx) => ownChatClaim(ctx, "none", false),
     // Read-only: it touches no workspace and shows nothing to the reader. Open-world: the page may load remote resources.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    resultKind: "image",
     run: async (args, ctx) => {
       const caller = chatCaller(ctx.caller, HTML_PREVIEW_TOOL_NAME);
-      const outcome = await ctx.api.previewHtmlRender({
+      const { screenshot, ...preview } = unwrap(await ctx.api.previewHtmlRender({
         threadId: caller.threadId,
         html: args.html,
         ...(args.width !== undefined ? { width: args.width } : {}),
         ...(args.appearance !== undefined ? { appearance: args.appearance } : {}),
         signal: ctx.signal
-      });
-      if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
-      const { screenshot, ...preview } = outcome.value;
+      }));
       const { data, ...shot } = screenshot;
       return imageResult({ data, mimeType: screenshot.mimeType }, { ...preview, screenshot: shot });
     }
@@ -140,24 +118,22 @@ export const visualsFamily: readonly AnyOrquesterTool[] = [
     audiences: ["chat"],
     toolset: "core",
     tier: "act",
-    // Showing a visual is how a plan is explained, too (§4 row 43).
+    // Showing a visual is how a plan is explained, too.
     planSafe: true,
-    scope: async (_args, ctx) => ownThread(ctx.caller, true),
+    scope: async (_args, ctx) => ownChatClaim(ctx, "none", true),
     // Read-only in the MCP sense: it shows a page in the caller's own chat and touches no workspace.
     // Open-world: the page may load remote resources.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    resultKind: "json",
     run: async (args, ctx) => {
       const caller = chatCaller(ctx.caller, HTML_RENDER_TOOL_NAME);
-      const outcome = await ctx.api.publishHtmlRender({
+      const htmlRender = unwrap(await ctx.api.publishHtmlRender({
         threadId: caller.threadId,
         html: args.html,
         title: args.title,
         height: args.height,
         signal: ctx.signal
-      });
-      if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
-      return { htmlRender: outcome.value, message: HTML_RENDER_SHOWN_MESSAGE };
+      }));
+      return { htmlRender, message: HTML_RENDER_SHOWN_MESSAGE };
     }
   }),
   defineTool({
@@ -186,11 +162,10 @@ export const visualsFamily: readonly AnyOrquesterTool[] = [
     // Showing a picture explains a plan as well as a page does.
     planSafe: true,
     // The caller's own chat only: the images it reads are not claimed as paths, so an image anywhere the chat-images
-    // module allows is shown without an approval card (owner's call, 2026-11-10).
-    scope: async (_args, ctx) => ownThread(ctx.caller, true),
+    // module allows is shown without an approval card.
+    scope: async (_args, ctx) => ownChatClaim(ctx, "none", true),
     // Read-only in the MCP sense: it copies images into the caller's own chat and touches no workspace.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    resultKind: "json",
     run: async (args, ctx) => {
       const caller = chatCaller(ctx.caller, SHOW_IMAGE_TOOL_NAME);
       // Every image is read and checked before any is stored: a refusal stores nothing.

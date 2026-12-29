@@ -1,12 +1,13 @@
 /**
  * The POSIX shell scripts that install the desktop stack and Google Chrome in a Linux box, and the
  * one that checks whether Chrome's sandbox starts there. The install scripts expect to run as root
- * (the installer wraps them in `sudo -n` for a sudoer); every line they print is a progress line
- * for the tab, so they `say` what they are about to do. Exit codes: 0 done, 3 a required step
- * failed, 4 the box cannot have it (architecture). Pure: the installer runs them.
+ * (the installer runs them through {@link sudoRunnerScript} for a sudoer); every line they print is
+ * a progress line for the tab, so they `say` what they are about to do. Exit codes: 0 done, 3 a
+ * required step failed, 4 the box cannot have it (architecture). Pure: the installer runs them.
  */
 
-import { shQuote } from "../../service/box-exec.ts";
+import { shQuote } from "../../../shell-quote.ts";
+import { SUDO_STOP_TRAP } from "../../service/toolchain.ts";
 import { PROBE_PATH, type BoxPackageManager, type PackageChoice } from "./probe.ts";
 
 /** Google's Linux package signing key, and the fingerprint of its primary key (stable since 2016; subkeys rotate). */
@@ -55,6 +56,15 @@ function prelude(manager: BoxPackageManager): string[] {
     lines.push("add() { yum install -y \"$@\"; }", "install_set() { add \"$@\"; }");
   }
   return lines;
+}
+
+/** Runs `sh "$@"` as root through `sudo -n`, for a box user who is not root; it ends with everything it started ({@link SUDO_STOP_TRAP}). */
+export function sudoRunnerScript(): string {
+  return [
+    SUDO_STOP_TRAP,
+    'sudo -n /bin/sh "$@" &',
+    'wait "$!"'
+  ].join("\n");
 }
 
 function words(choices: readonly PackageChoice[]): string {

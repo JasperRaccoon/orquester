@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, type DaemonConfig } from "@orquester/config";
+import { errorText } from "../../lib/error-text";
 import { cn } from "../../lib/cn";
 import { Button, Input } from "../ui";
 import { useApi } from "../../context/orquester-context";
@@ -36,11 +37,6 @@ const validPort = (value: string): boolean => {
   return Number.isInteger(n) && n >= 1 && n <= 65535;
 };
 
-const serverMessage = (err: unknown): string | null => {
-  const message = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  return typeof message === "string" && message ? message : null;
-};
-
 type SaveResult = { tone: "ok" | "danger"; title: string; detail?: string };
 
 export const ServerSettings: React.FC = () => {
@@ -59,7 +55,13 @@ export const ServerSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
 
+  /** The connection the form was read from. */
+  const loadedFrom = useRef<string | null>(null);
+
   useEffect(() => {
+    // The client is replaced on every reconnect: that keeps what was typed.
+    if (loadedFrom.current === api.connection.id) return;
+    loadedFrom.current = null;
     let active = true;
     // A new connection starts from nothing: a failed read must not leave the
     // previous daemon's values in an editable form.
@@ -70,6 +72,7 @@ export const ServerSettings: React.FC = () => {
       .getDaemonConfig()
       .then((config: DaemonConfig) => {
         if (!active) return;
+        loadedFrom.current = api.connection.id;
         const loaded = draftFrom(config);
         setSaved(loaded);
         setDraft(loaded);
@@ -142,11 +145,10 @@ export const ServerSettings: React.FC = () => {
       });
       // Adopt what the daemon actually stored (normalised port, etc.) so the
       // form is clean against it.
-      const stored = next?.transports?.http ? draftFrom(next) : draft;
+      const stored = draftFrom(next);
       setSaved(stored);
       setDraft(stored);
-      if (next?.transports?.http) setPasswordSet(passwordSetIn(next));
-      else if (password) setPasswordSet(true);
+      setPasswordSet(passwordSetIn(next));
       setPassword("");
       setResult({
         tone: "ok",
@@ -158,7 +160,7 @@ export const ServerSettings: React.FC = () => {
       setResult({
         tone: "danger",
         title: "Could not save",
-        detail: serverMessage(err) ?? "Daemon config is editable only over the local socket."
+        detail: errorText(err, "The server did not answer.")
       });
     } finally {
       setBusy(false);

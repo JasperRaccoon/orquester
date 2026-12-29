@@ -24,14 +24,14 @@
  * plugin turns off (the app store), and a call through a client of another
  * connection resets first.
  *
- * **Graphs** (multiple graphs spec, "Knowledge tab"): the daemon keeps several
- * independent knowledge bases. `graphs` is their list and `graphId` the one the
- * Knowledge tab shows; the status, the collections and the revision counters
- * above are that graph's alone. Reads and edits go through that graph's facade
- * (`graph-api.ts`: `?graph=` on every call), and events of another graph only
- * refresh its line in the list. The graph shown is remembered per connection.
- * A daemon that predates graphs has no list: `graphs` stays null, `graphId`
- * null, and everything reads as the one knowledge base it has.
+ * **Graphs**: the daemon keeps several independent knowledge bases.
+ * `graphs` is their list and `graphId` the one the Knowledge tab shows; the
+ * status, the collections and the revision counters above are that graph's
+ * alone. Reads and edits go through that graph's facade (`graph-api.ts`:
+ * `?graph=` on every call), and events of another graph only refresh its
+ * line in the list. The graph shown is remembered per connection. A daemon
+ * that predates graphs has no list: `graphs` stays null, `graphId` null,
+ * and everything reads as the one knowledge base it has.
  */
 
 import { useSyncExternalStore } from "react";
@@ -62,6 +62,8 @@ import {
 import type { BinaryBody } from "../transporter";
 import { knowledgeGraphApi, type KnowledgeGraphApi, type KnowledgeGraphClient } from "./graph-api";
 import { parseKnowledgeChangedEvent, parseKnowledgeStatus, type ImportKnowledgeGraphResult } from "./validate";
+import { errorStatus } from "../error-text";
+import { listenerSet } from "../listeners";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface KnowledgeApi {
@@ -106,6 +108,7 @@ export interface KnowledgeState {
   graphRevision: number;
   /** Every graph; null until first read on this connection, and for good on a daemon that predates graphs. */
   graphs: KnowledgeGraphsResponse | null;
+  /** Why the last read of the graphs failed (cleared by the next good one, which a daemon that predates graphs also gives). */
   graphsError: unknown;
   /**
    * The graph the Knowledge tab shows (what `status`, `collections` and the revisions above are of);
@@ -145,7 +148,7 @@ const seq = { status: 0, collections: 0, graphs: 0 };
 let collectionsInFlight: Promise<void> | null = null;
 let collectionsAgain = false;
 
-const resetListeners = new Set<() => void>();
+const resetListeners = listenerSet();
 
 /**
  * Run `listener` on every {@link resetKnowledge} (connection switch, plugin
@@ -153,12 +156,7 @@ const resetListeners = new Set<() => void>();
  * state alone cannot say so: a reset before any entry changed leaves the
  * revision counters where they were.
  */
-export function onKnowledgeReset(listener: () => void): () => void {
-  resetListeners.add(listener);
-  return () => {
-    resetListeners.delete(listener);
-  };
-}
+export const onKnowledgeReset = resetListeners.subscribe;
 
 /** Forget everything (connection switch, plugin off). */
 export function resetKnowledge(): void {
@@ -172,7 +170,7 @@ export function resetKnowledge(): void {
   collectionsInFlight = null;
   collectionsAgain = false;
   knowledgeStore.setState(INITIAL, true);
-  for (const listener of [...resetListeners]) listener();
+  resetListeners.emit();
 }
 
 const isFacade = (api: KnowledgeApi): api is KnowledgeApi & KnowledgeGraphApi => "knowledgeGraphId" in api;
@@ -265,16 +263,17 @@ export function loadKnowledgeCollections(api: KnowledgeApi): Promise<void> {
     collectionsAgain = true;
     return collectionsInFlight;
   }
-  const gen = generation;
-  const run = (async () => {
+  // A reset or another graph shown lets go of this run: it then reads no more and clears nothing.
+  let run!: Promise<void>;
+  run = (async () => {
     try {
       await readCollections(api);
-      while (collectionsAgain && gen === generation) {
+      while (collectionsAgain && collectionsInFlight === run) {
         collectionsAgain = false;
         await readCollections(api);
       }
     } finally {
-      if (gen === generation) {
+      if (collectionsInFlight === run) {
         collectionsInFlight = null;
         collectionsAgain = false;
       }
@@ -291,18 +290,24 @@ async function loadShownGraph(api: KnowledgeApi): Promise<void> {
   if (failed) throw failed.reason;
 }
 
-/** A status that is plainly "this daemon has no such route": it predates graphs. */
-function isMissingRoute(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status;
-  const code = ((error as { body?: unknown } | null)?.body as { code?: unknown } | null | undefined)?.code;
-  return status === 404 && !(typeof code === "string" && code.startsWith("KNOWLEDGE_"));
+/**
+ * Whether a refused request means the daemon has no such route (one that
+ * predates it): a 404 without a knowledge error code. A refusal the knowledge
+ * routes made themselves (`KNOWLEDGE_NOT_FOUND`, …) carries one.
+ */
+export function isMissingRoute(error: unknown): boolean {
+  if (errorStatus(error) !== 404) return false;
+  const body = (error as { body?: unknown }).body;
+  const inner = body && typeof body === "object" ? ((body as { error?: unknown }).error ?? body) : null;
+  const code = inner && typeof inner === "object" ? (inner as { code?: unknown }).code : undefined;
+  return !(typeof code === "string" && code.startsWith("KNOWLEDGE_"));
 }
 
 /**
  * Read the graphs through the whole client and settle which one is shown: the one shown now while
  * it still exists, else the one remembered for this connection, else the daemon's default. A
  * daemon that predates graphs (no such route) leaves `graphs` null and shows its one knowledge
- * base. Answers whether the graph shown changed. Rejects with any other failure (kept in
+ * base. Answers whether the graph shown changed. Rejects with any other failure (also kept in
  * `graphsError`).
  */
 export async function loadKnowledgeGraphs(api: KnowledgeApi): Promise<boolean> {

@@ -185,18 +185,12 @@ impl BoxProcess for FakeProcess {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FakeMacBoxOptions {
-    /// Absent: `mac1`.
-    pub box_id: Option<String>,
-    /// Absent: `/Users/runner`.
-    pub home: Option<String>,
     /// Tools already restored from the cache.
     pub tools_installed: bool,
     /// Absent: true.
     pub vm: Option<bool>,
     /// Absent: `v22.11.0`; `Some(None)`: no Node.
     pub node_version: Option<Option<String>>,
-    /// Successive screenshot sizes (bytes) `simctl io screenshot` answers; the last repeats. Absent: 2.4 MB.
-    pub frames: Option<Vec<i64>>,
     /// simslim installs and runs (default: the Mac is "unsupported", simulators boot stock).
     pub simslim: bool,
 }
@@ -246,6 +240,7 @@ pub struct FakeMacBox {
     /// Hold publication of the external hub state file for startup-wait scenarios.
     pub hub_state_ready: RefCell<Option<Promise<()>>>,
     pub connected: Cell<bool>,
+    /// Successive screenshot sizes (bytes) `simctl io screenshot` answers; the last repeats.
     pub frames: RefCell<Vec<i64>>,
     pub vm: Cell<bool>,
     pub node_version: RefCell<Option<String>>,
@@ -254,6 +249,10 @@ pub struct FakeMacBox {
     pub archive_listing: RefCell<FakeArchiveListing>,
     /// Hold every `simslim on` until released (tests of preemption); `None`: answer at once.
     pub hold_slim: RefCell<Option<Promise<()>>>,
+    /// Hold every `simctl bootstatus` until released; `None`: answer at once.
+    pub hold_boot_status: RefCell<Option<Promise<()>>>,
+    /// Hold every signal to the hub process until released; `None`: it goes at once.
+    pub hold_hub_signal: RefCell<Option<Promise<()>>>,
     /// Finite commands that have not exited, by pid.
     pending_commands: RefCell<IndexMap<i64, Promise<()>>>,
     /// The connection's `on_status`.
@@ -267,7 +266,7 @@ impl FakeMacBox {
         let sys = local_sys_info(BoxSysInfoOverrides {
             os: Some(BoxOs::Darwin),
             arch: Some(BoxArch::Arm64),
-            home: Some(options.home.clone().unwrap_or_else(|| "/Users/runner".to_owned())),
+            home: Some("/Users/runner".to_owned()),
             user: Some("runner".to_owned()),
             ..Default::default()
         });
@@ -287,12 +286,14 @@ impl FakeMacBox {
             agent_running: Cell::new(false),
             hub_state_ready: RefCell::default(),
             connected: Cell::new(true),
-            frames: RefCell::new(options.frames.clone().unwrap_or_else(|| vec![2_400_000])),
+            frames: RefCell::new(vec![2_400_000]),
             vm: Cell::new(options.vm.unwrap_or(true)),
             node_version: RefCell::new(options.node_version.clone().unwrap_or_else(|| Some("v22.11.0".to_owned()))),
             fail_next: RefCell::default(),
             archive_listing: RefCell::default(),
             hold_slim: RefCell::default(),
+            hold_boot_status: RefCell::default(),
+            hold_hub_signal: RefCell::default(),
             pending_commands: RefCell::default(),
             status: Emitter::default(),
             next_pid: Cell::new(5000),
@@ -522,7 +523,19 @@ impl FakeMacBox {
             }
         } else if command == "xcrun" && arg(0) == "simctl" {
             self.log(format!("simctl {}", args[1..].join(" ")));
-            self.simctl(&args[1..]).end(&proc);
+            let held = self.hold_boot_status.borrow().clone().filter(|_| arg(1) == "bootstatus");
+            if let Some(held) = held {
+                let (this, proc, args) = (self.rc(), proc.clone(), args[1..].to_vec());
+                rt::spawn(async move {
+                    held.await;
+                    if !proc.killed() {
+                        this.simctl(&args).end(&proc);
+                    }
+                })
+                .detach();
+            } else {
+                self.simctl(&args[1..]).end(&proc);
+            }
         } else if arg(0) == "-e" && arg(1) == AGENT_DEVICE_START_SCRIPT {
             self.log("agent-device-start");
             self.agent_running.set(true);
@@ -761,7 +774,7 @@ struct FakeMacConnection {
 #[async_trait(?Send)]
 impl BoxConnection for FakeMacConnection {
     fn box_id(&self) -> &str {
-        self.mac.options.box_id.as_deref().unwrap_or("mac1")
+        "mac1"
     }
     fn sys(&self) -> Rc<BoxSysInfo> {
         self.mac.sys.clone()
@@ -779,6 +792,10 @@ impl BoxConnection for FakeMacConnection {
         self.mac.procs()
     }
     async fn request_value(&self, method: &str, params: Value, _options: BoxRequestOptions) -> rt::Result<Value> {
+        let held = self.mac.hold_hub_signal.borrow().clone().filter(|_| method == "proc.signal");
+        if let Some(held) = held {
+            held.await;
+        }
         self.mac.request(method, &params)
     }
     async fn request_raw(&self, _method: &str, _params: Value, _options: BoxRequestOptions) -> rt::Result<Value> {

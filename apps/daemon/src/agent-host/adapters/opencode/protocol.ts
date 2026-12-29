@@ -1,8 +1,7 @@
 /**
- * Agent host — OpenCode wire shapes (spec §4.5 OpenCode).
+ * Agent host — OpenCode wire shapes.
  *
- * Hand-written from the server's own `GET /doc` (committed as
- * `apps/daemon/test/fixtures/opencode/openapi.json`, 162 routes and an
+ * Hand-written from the server's own `GET /doc` (162 routes and an
  * 89-member `Event` union) and from the real frames in
  * `apps/daemon/test/fixtures/opencode/*.ndjson`, captured from **opencode
  * 1.18.5**.
@@ -10,9 +9,13 @@
  * These are decode-tolerant *views*, not a generated mirror: every field the
  * adapter does not read is left off, every field it reads is optional where
  * the capture ever showed it missing. A structural `isX` guard is what lets an
- * unknown frame reach the §10 fallback (surface + `runtime.warning`) instead of
+ * unknown frame reach the fallback (surface + `runtime.warning`) instead of
  * throwing inside the demux.
  */
+
+import { isRecord } from "@orquester/config/json";
+
+import { shaped, shapedFrame, type FrameShape } from "../../support/frame-shape.ts";
 
 // ---------------------------------------------------------------------------
 // Event names
@@ -20,7 +23,7 @@
 
 /**
  * The frames the adapter genuinely maps. The demux switch over this union ends
- * in `satisfies never` (§4.2/§10).
+ * in `satisfies never`.
  */
 const HANDLED_EVENT_TYPES = [
   "session.created",
@@ -148,8 +151,6 @@ export interface OpenCodeSessionInfo {
   parentID?: string;
   title?: string;
   directory?: string;
-  version?: string;
-  time?: { created?: number; updated?: number };
 }
 
 export type OpenCodeMessageRole = "user" | "assistant";
@@ -168,9 +169,6 @@ export interface OpenCodeMessageInfo {
    * conversation. A user message carries its diffs here instead (fixture 09).
    */
   summary?: unknown;
-  tokens?: OpenCodeTokens;
-  cost?: number;
-  finish?: string;
   time?: { created?: number; completed?: number };
 }
 
@@ -340,10 +338,6 @@ export interface OpenCodeRawEvent {
 
 const HANDLED = new Set<string>(HANDLED_EVENT_TYPES);
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** A frame off the SSE stream, before any type check. */
 export function asRawEvent(value: unknown): OpenCodeRawEvent | null {
   if (!isRecord(value) || typeof value.type !== "string" || value.type.length === 0) {
@@ -360,17 +354,86 @@ export function isHandledEventType(type: string): type is HandledEventType {
   return HANDLED.has(type);
 }
 
+const SESSION: FrameShape = { info: { parentID: "string", title: "string" } };
+const TOOL_REF: FrameShape = { messageID: "text", callID: "text" };
+const SPAN: FrameShape = { start: "number", end: "number" };
+
+/** What each handled frame must hold to be read, by type (`support/frame-shape.ts`). */
+const FRAME_SHAPES: Readonly<Record<string, FrameShape>> = {
+  "session.created": SESSION,
+  "session.updated": SESSION,
+  "session.deleted": SESSION,
+  "session.status": { status: { attempt: "number", message: "string" } },
+  "message.updated": { info: { sessionID: "string", parentID: "string", agent: "string", mode: "string", time: {} } },
+  "permission.asked": {
+    patterns: ["string"],
+    metadata: {},
+    always: ["string"],
+    tool: TOOL_REF
+  },
+  "question.asked": {
+    sessionID: "text",
+    questions: [
+      {
+        question: "text",
+        header: "text",
+        options: [{ label: "text", description: "string" }],
+        multiple: "boolean"
+      }
+    ],
+    tool: TOOL_REF
+  },
+  "todo.updated": { todos: [{ content: "text", status: "string" }] },
+  "command.executed": { arguments: "string" }
+};
+
+/** What a part must hold, by its own type. */
+const PART_SHAPES: Readonly<Record<string, FrameShape>> = {
+  text: { text: "string", synthetic: "boolean", time: SPAN },
+  reasoning: { text: "string", synthetic: "boolean", time: SPAN },
+  tool: {
+    tool: "text",
+    callID: "text",
+    state: {
+      status: "string",
+      input: {},
+      output: "string",
+      error: "string",
+      title: "string",
+      metadata: {},
+      time: SPAN
+    }
+  },
+  "step-finish": { reason: "string", cost: "number" }
+};
+const TOKENS: FrameShape = { input: "count", output: "count", reasoning: "count", total: "number" };
+const CACHE: FrameShape = { read: "count", write: "count" };
+
+/** A part as the adapter may read it. */
+export function readablePart(part: Record<string, unknown>): Record<string, unknown> {
+  const readable = shapedFrame(part, PART_SHAPES[String(part.type)] ?? {});
+  if (part.type === "tool" && readable.state === undefined) {
+    return { ...readable, state: {} };
+  }
+  if (part.type === "step-finish") {
+    const tokens = shapedFrame(part.tokens, TOKENS);
+    return { ...readable, tokens: { ...tokens, cache: shapedFrame(tokens.cache, CACHE) } };
+  }
+  return readable;
+}
+
 /**
  * Structural narrowing for the frames the demux maps. Deliberately shallow:
- * this proves the fields the switch dereferences exist, nothing more. A frame
- * whose type is handled but whose shape is wrong falls through to the §10
- * warning rather than throwing inside the switch.
+ * this proves the fields that name what a frame is about, and leaves out
+ * every other field of a type it was not declared with. A frame whose type is
+ * handled but whose shape is wrong falls through to the warning rather than
+ * throwing inside the switch, which would drop the event stream.
  */
 export function asHandledEvent(raw: OpenCodeRawEvent): OpenCodeHandledEvent | null {
-  const p = raw.properties;
-  if (!isRecord(p)) {
+  if (!isRecord(raw.properties)) {
     return null;
   }
+  const p = shapedFrame(raw.properties, FRAME_SHAPES[raw.type] ?? {});
   switch (raw.type) {
     case "session.created":
     case "session.updated":
@@ -406,7 +469,7 @@ export function asHandledEvent(raw: OpenCodeRawEvent): OpenCodeHandledEvent | nu
         typeof p.part.id === "string" &&
         typeof p.part.messageID === "string" &&
         typeof p.part.type === "string"
-        ? ({ type: raw.type, properties: p } as OpenCodeHandledEvent)
+        ? ({ type: raw.type, properties: { ...p, part: readablePart(p.part) } } as unknown as OpenCodeHandledEvent)
         : null;
     case "message.part.delta":
       return typeof p.messageID === "string" &&
@@ -434,13 +497,19 @@ export function asHandledEvent(raw: OpenCodeRawEvent): OpenCodeHandledEvent | nu
         : null;
     case "question.asked":
       return typeof p.id === "string" && Array.isArray(p.questions)
-        ? ({ type: raw.type, properties: p } as unknown as OpenCodeHandledEvent)
+        ? ({
+            type: raw.type,
+            properties: {
+              ...p,
+              questions: p.questions.map((question: OpenCodeQuestion) => ({ ...question, options: question.options ?? [] }))
+            }
+          } as unknown as OpenCodeHandledEvent)
         : null;
     case "question.replied":
       return typeof p.requestID === "string"
         ? ({
             type: raw.type,
-            properties: { ...p, answers: Array.isArray(p.answers) ? p.answers : [] }
+            properties: { ...p, answers: Array.isArray(p.answers) ? p.answers.map((answer) => shaped(answer, ["string"]) ?? []) : [] }
           } as OpenCodeHandledEvent)
         : null;
     case "question.rejected":
@@ -480,7 +549,7 @@ export function eventSessionId(raw: OpenCodeRawEvent): string | undefined {
   return undefined;
 }
 
-/** Request events are the only child-session frames T3 lets through (§4.5). */
+/** Request events are the only child-session frames T3 lets through. */
 export function isRequestEventType(type: string): boolean {
   return (
     type === "permission.asked" ||

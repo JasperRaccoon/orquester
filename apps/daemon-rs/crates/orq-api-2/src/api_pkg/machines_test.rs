@@ -2,30 +2,22 @@
 use super::*;
 use serde_json::json;
 
-/// machine ids round-trip and anything else parses as no machine
+/// machine ids are the prefixed StableID or box id, and a part that cannot be one throws
 #[test]
-fn machine_ids_round_trip_and_anything_else_parses_as_no_machine() {
-    assert_eq!(
-        parse_machine_id(&tailnet_machine_id("nX1abcCNTRL").unwrap()),
-        Some(MachineIdParts::Tailnet { stable_id: "nX1abcCNTRL".into() })
-    );
-    assert_eq!(
-        parse_machine_id(&box_machine_id("0a1b2c3d4e5f").unwrap()),
-        Some(MachineIdParts::Box { box_id: "0a1b2c3d4e5f".into() })
-    );
-    for id in ["", "ts:", "box:", "local", "ts:a/b", "box:../x", "vphone:abc"] {
-        assert_eq!(parse_machine_id(id), None, "{id}");
-    }
+fn machine_ids_are_the_prefixed_part_and_an_impossible_part_is_an_error() {
+    assert_eq!(tailnet_machine_id("nX1abcCNTRL").unwrap(), "ts:nX1abcCNTRL");
+    assert_eq!(box_machine_id("0a1b2c3d4e5f").unwrap(), "box:0a1b2c3d4e5f");
     assert!(tailnet_machine_id("a b").is_err());
 }
 
-/// Not in the TS suite: a refused id is quoted as JSON in the error, and `$` does not match before a final newline.
+/// Not in the TS suite: a refused id is quoted as JSON in the error, `$` does not match before a final newline, and a part
+/// longer than 128 characters is refused.
 #[test]
 fn refused_ids_are_quoted_in_the_error() {
     assert_eq!(tailnet_machine_id("a\"\n").unwrap_err().message(), r#"Not a Tailscale StableID: "a\"\n""#);
     assert_eq!(box_machine_id("").unwrap_err().message(), r#"Not a box id: """#);
-    assert_eq!(parse_machine_id("ts:abc\n"), None);
-    assert_eq!(parse_machine_id(&format!("box:{}", "a".repeat(129))), None);
+    assert!(tailnet_machine_id("abc\n").is_err());
+    assert!(box_machine_id(&"a".repeat(129)).is_err());
 }
 
 /// Not in the TS suite: TS only casts the daemon's answers, so a partial or odd machine still reads.
@@ -67,6 +59,8 @@ fn a_machine_serialises_as_ts_writes_it() {
         box_id: None,
         self_: Some(true),
         ssh_alias: None,
+        ssh_command: None,
+        create_box_block: None,
         ssh_overrides: Some(MachineSshOverrides { user: Some(None), port: Some(Some(22)), ..Default::default() }),
         wake: MachineWakeInfo::default(),
         sudo: MachineSudoInfo::default(),

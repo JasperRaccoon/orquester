@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/loops/state.ts
 //!
-//! Bounded loop edges: the run-state side (spec 2026-11-10 §7.2, §7.5). Pure functions over a run and its frozen definition. Taking a loop
+//! Bounded loop edges: the run-state side. Pure functions over a run and its frozen definition. Taking a loop
 //! edge is ONE synchronous mutation of the run (the counter, every reset block's new pass and its archived previous pass, the target's
 //! feedback), made before the engine saves and before it stops anything still running, so `run.json` never holds a source finished on a
 //! loop handle with its loop not taken (restart safety).
@@ -19,7 +19,7 @@ use rt::json::Value;
 use rt::str16;
 use std::ops::Deref;
 
-/// Feedback longer than this (UTF-16 units) is cut (a gate comment has no limit of its own).
+/// Feedback longer than this (UTF-16 units) is cut (a pinned gate's comment has no limit of its own).
 const MAX_FEEDBACK_CHARS: usize = 8_000;
 
 const INTERRUPTED_MESSAGE: &str = "A loop ran this block again before it finished.";
@@ -71,12 +71,12 @@ fn clip_feedback(text: &str) -> Option<String> {
         return None;
     }
     if str16::len(trimmed) > MAX_FEEDBACK_CHARS {
-        return Some(format!("{}…", str16::slice(trimmed, 0, MAX_FEEDBACK_CHARS as i64)));
+        return Some(format!("{}…", &trimmed[..str16::byte_index(trimmed, MAX_FEEDBACK_CHARS)]));
     }
     Some(trimmed.to_owned())
 }
 
-/// The feedback a loop edge carries into its target's next pass (§7.2): an agent's report `summary` (the pass's `report`, else its output's
+/// The feedback a loop edge carries into its target's next pass: an agent's report `summary` (the pass's `report`, else its output's
 /// `summary`), a gate decision's choice label and comment, nothing for If / Switch or any other block.
 pub fn loop_feedback_of(source: &WorkflowNode, block: &PersistedBlockState, output: Option<&Value>) -> Option<String> {
     let read = |key: &str| output.and_then(|output| output.get(key)).and_then(Value::as_str);
@@ -191,7 +191,7 @@ pub struct LoopResetInput<'a> {
     pub now: &'a str,
 }
 
-/// Take a loop edge whose count is under its limit (§7.2): count it, give every block of its reset set a new pass (archiving the one it
+/// Take a loop edge whose count is under its limit: count it, give every block of its reset set a new pass (archiving the one it
 /// had), reset the counters of loops nested inside the set, and hand the target its feedback. Mutates `run`; the caller saves and then
 /// stops `interrupt`.
 pub fn apply_loop_reset(input: LoopResetInput<'_>) -> LoopReset {

@@ -23,6 +23,11 @@ export interface ShellEntry {
 /** File contents the simulator is shown in full, up to this many bytes in all; past it, names only. */
 const FILES_SHOWN_MAX_BYTES = 24_000;
 
+export interface ShellAnswer {
+  output: string;
+  costUsd: number;
+}
+
 export interface ShellSimInput {
   testCase: ToolUseCase;
   cwd: string;
@@ -71,10 +76,12 @@ export function parseShellReply(reply: string): string {
   return reply.trim();
 }
 
-export async function simulateShell(input: ShellSimInput): Promise<string> {
+/** What the command prints, and what asking cost. Rejects when the model gave no answer. */
+export async function simulateShell(input: ShellSimInput): Promise<ShellAnswer> {
   const abort = new AbortController();
   input.signal.addEventListener("abort", () => abort.abort(), { once: true });
   let reply = "";
+  let costUsd = 0;
   const stream = query({
     prompt: shellPrompt(input),
     options: {
@@ -94,7 +101,10 @@ export async function simulateShell(input: ShellSimInput): Promise<string> {
   for await (const message of stream as AsyncIterable<SDKMessage>) {
     if (message.type === "assistant") {
       reply += (message.message.content as { type: string; text?: string }[]).filter((block) => block.type === "text").map((block) => block.text ?? "").join("");
+    } else if (message.type === "result") {
+      if (message.is_error) throw new Error(message.subtype === "success" ? message.result : message.errors.join("; ") || message.subtype);
+      costUsd = message.total_cost_usd;
     }
   }
-  return parseShellReply(reply) || "(Bash completed with no output)";
+  return { output: parseShellReply(reply) || "(Bash completed with no output)", costUsd };
 }

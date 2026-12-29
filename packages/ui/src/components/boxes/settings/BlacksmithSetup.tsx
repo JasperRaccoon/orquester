@@ -11,7 +11,7 @@ import type {
 
 import { cn } from "../../../lib/cn";
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import {
   loadBlacksmithSetup,
   saveBlacksmithSetup,
@@ -150,7 +150,7 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
     let current = true;
     listOwners(accountId)
       .then((list) => current && setOwners(list))
-      .catch((err: unknown) => current && setOwnersError(boxesErrorText(err, "Could not list the account's orgs.")));
+      .catch((err: unknown) => current && setOwnersError(errorText(err, "Could not list the account's orgs.")));
     return () => {
       current = false;
     };
@@ -170,7 +170,7 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
     try {
       await call();
     } catch (err) {
-      setError(boxesErrorText(err));
+      setError(errorText(err));
     } finally {
       setBusy(null);
     }

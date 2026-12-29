@@ -2,6 +2,7 @@
 use crate::header_test::deflate_options;
 use crate::{ClientOptions, PerMessageDeflate, ReadyState, SendOptions, ServerOptions, VerifyInfo, WebSocket, WebSocketServer};
 use bytes::Bytes;
+use rt::buffer::{from_latin1, to_hex, to_latin1};
 use rt::http::{self, HeaderValue, HeadersInit, HttpHeaders, Socket};
 use rt::stream::Duplex;
 use rt::time::{set_timeout, sleep};
@@ -15,15 +16,12 @@ const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const TURN: i64 = 30;
 type Log = Rc<RefCell<Vec<Value>>>;
 
-fn hex(data: &[u8]) -> String {
-    data.iter().map(|b| format!("{b:02x}")).collect()
-}
 fn unhex(text: &str) -> Vec<u8> {
     let plain = |t: &str| -> Vec<u8> { t.as_bytes().chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap()).collect() };
     text.split(',').flat_map(|p| p.split_once('*').map_or_else(|| plain(p), |(n, unit)| plain(unit).repeat(n.parse().unwrap()))).collect()
 }
 fn show(data: &[u8]) -> String {
-    let all = hex(data);
+    let all = to_hex(data);
     if all.len() <= 400 { all } else { format!("{}#{}", data.len(), &rt::crypto::sha1().update(data).digest_hex()[..12]) }
 }
 fn err(e: &Error) -> String {
@@ -31,9 +29,6 @@ fn err(e: &Error) -> String {
 }
 fn outcome(r: Result<()>) -> String {
     r.map_or_else(|e| err(&e), |()| "ok".into())
-}
-fn latin1(text: &str) -> Vec<u8> {
-    text.chars().map(|c| c as u8).collect()
 }
 fn data_of(d: &Value) -> Bytes {
     if let Some(n) = d["size"].as_u64() {
@@ -106,9 +101,7 @@ fn run(ws: &WebSocket, a: &Value, log: &Log) {
                 (None, false) => ws.send_with(data, options),
             }
         }
-        "ping" if cb => ws.ping_cb(data, done),
         "ping" => ws.ping(data),
-        "pong" if cb => ws.pong_cb(data, done),
         "pong" => ws.pong(data),
         "close" => match a["code"].as_u64() {
             Some(code) => ws.close_with(code as u16, data_of(&a["reason"])),
@@ -269,7 +262,7 @@ async fn program(spec: Value, dir: String) -> Value {
             let (text, off, socket) = (RefCell::new(String::new()), on_head.clone(), s.clone());
             let (log, flush, answer, extra) = (log.clone(), flush.clone(), answer.clone(), head.clone());
             *on_head.borrow_mut() = Some(s.on_data(move |c| {
-                text.borrow_mut().extend(c.iter().map(|b| char::from(*b)));
+                text.borrow_mut().push_str(&to_latin1(c));
                 let head = text.borrow().clone();
                 if !head.contains("\r\n\r\n") {
                     return;
@@ -280,7 +273,7 @@ async fn program(spec: Value, dir: String) -> Value {
                 *flush.borrow_mut() = Some(plain(&socket, &log));
                 if let Some(answer) = &answer {
                     let accept = rt::crypto::sha1().update(key).update(GUID).digest_base64();
-                    socket.write([latin1(&answer.replace("$ACCEPT", &accept)), extra.clone()].concat());
+                    socket.write([from_latin1(&answer.replace("$ACCEPT", &accept)), extra.clone()].concat());
                 }
             }));
         });
@@ -321,7 +314,7 @@ async fn program(spec: Value, dir: String) -> Value {
         let to = if unix { net::ConnectOptions::from(dir.as_str()) } else { net::ConnectOptions { port, host: Some("127.0.0.1".into()), no_delay: true, ..Default::default() } };
         let s = net::connect(to).as_duplex().clone();
         *flush.borrow_mut() = Some(plain(&s, &client_log));
-        s.write([latin1(spec["request"].as_str().unwrap()), unhex(spec["head"].as_str().unwrap_or_default())].concat());
+        s.write([from_latin1(spec["request"].as_str().unwrap()), unhex(spec["head"].as_str().unwrap_or_default())].concat());
         Some(Side::Plain(s))
     } else {
         let path = spec["path"].as_str().unwrap_or("/");

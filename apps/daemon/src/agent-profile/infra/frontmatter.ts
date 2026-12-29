@@ -12,7 +12,7 @@
  * Parsing is byte-faithful for the body (its line endings and leading blank
  * lines are kept), so parse → serialize of an unchanged document only
  * normalizes the YAML block. Frontmatter is validated before any write
- * (spec §4.5: OpenCode loses its whole config over a bad command frontmatter).
+ * (OpenCode loses its whole config over a bad command frontmatter).
  */
 
 import { type DocumentOptions, type ParseOptions, type SchemaOptions, parse as parseYaml, stringify as stringifyYaml } from "yaml";
@@ -115,7 +115,7 @@ export function serializeMarkdownDocument(
 }
 
 /**
- * The frontmatter an edit writes (spec: unknown keys on disk survive an
+ * The frontmatter an edit writes (unknown keys on disk survive an
  * edit): `existing` in its order, each key the draft sets overridden in place,
  * new keys appended, keys the draft sets to `null` removed. Keys the draft
  * does not mention (or leaves `undefined`) are kept.

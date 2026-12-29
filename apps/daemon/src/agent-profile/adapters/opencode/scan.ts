@@ -13,7 +13,7 @@
 import type { Dirent } from "node:fs";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { type FrontmatterYamlOptions, type MarkdownDocument, SKILL_FILE, parseMarkdownDocument } from "../../infra/index.ts";
+import { type FrontmatterYamlOptions, type MarkdownDocument, SKILL_FILE, frontmatterDescription, parseMarkdownDocument } from "../../infra/index.ts";
 
 /** How OpenCode reads a markdown file's frontmatter: gray-matter, i.e. js-yaml 3 (YAML 1.1). */
 const OPENCODE_YAML: FrontmatterYamlOptions = { yaml: "1.1" };
@@ -168,7 +168,7 @@ export async function findSkills(root: string, options: { dot: boolean }): Promi
     try {
       const doc = parseOpenCodeDocument(text);
       const name = typeof doc.frontmatter.name === "string" && doc.frontmatter.name.length > 0 ? doc.frontmatter.name : null;
-      const description = doc.frontmatter.description;
+      const description = frontmatterDescription(doc.frontmatter);
       skills.push({
         ...base,
         name: name ?? folderName(rel, root),
@@ -176,7 +176,7 @@ export async function findSkills(root: string, options: { dot: boolean }): Promi
         text,
         frontmatter: doc.frontmatter,
         body: doc.body,
-        ...(typeof description === "string" && description.trim().length > 0 ? { description: description.trim() } : {})
+        ...(description !== undefined ? { description } : {})
       });
     } catch (error) {
       skills.push({
@@ -225,7 +225,7 @@ export async function findCommands(root: string): Promise<FoundCommand[]> {
     }
     try {
       const doc = parseOpenCodeDocument(text);
-      const description = doc.frontmatter.description;
+      const description = frontmatterDescription(doc.frontmatter);
       const own = doc.frontmatter.name;
       commands.push({
         name,
@@ -234,7 +234,7 @@ export async function findCommands(root: string): Promise<FoundCommand[]> {
         text,
         frontmatter: doc.frontmatter,
         body: doc.body,
-        ...(typeof description === "string" && description.trim().length > 0 ? { description: description.trim() } : {})
+        ...(description !== undefined ? { description } : {})
       });
     } catch (error) {
       commands.push({

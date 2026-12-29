@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  KNOWLEDGE_GRAPH_MAX_NODES,
   KNOWLEDGE_SEARCH_DEFAULT_LIMIT,
   KNOWLEDGE_SEARCH_MAX_LIMIT,
   KNOWLEDGE_SEARCH_MAX_RESULTS,
@@ -25,6 +24,7 @@ import {
   type KnowledgeSearchSort,
   type KnowledgeVisibility
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { isKnowledgeEntryId } from "@orquester/config";
 import type { KnowledgeEntryChange, KnowledgeStorePort, KnowledgeVectorHit, KnowledgeVectorIndex, KnowledgeVectorThresholds } from "../ports.ts";
 import type { KnowledgePairChecksPort } from "../ports.ts";
@@ -37,7 +37,7 @@ import { computeKnowledgeFacets } from "./facets.ts";
 import type { KnowledgeConceptFamilySummariesPort } from "./concept-family-summaries.ts";
 import type { KnowledgeConceptSummariesPort } from "./concept-summaries.ts";
 import { findContradictions, isSurveyEntry } from "./contradictions.ts";
-import { KnowledgeSimilarity } from "./similarity.ts";
+import { KnowledgeSimilarity, dot } from "./similarity.ts";
 import { KnowledgeInsights } from "./insights.ts";
 import { claimFigure, namesPhrase, statesClaimNumber } from "./mentions.ts";
 import { type AnswerShape, DURATION, type TextSpan, bestSnippet, passageScore, tokenize } from "./text.ts";
@@ -69,7 +69,7 @@ const CONCEPT_ENTRY_IDS_LIMIT = 2_000;
 /** Candidates each signal list keeps. */
 const CANDIDATES = 100;
 const RRF_K = 60;
-const WEIGHT = { keyword: 1, meaning: 1, similar: 1, expansion: 0.5, concept: 1 } as const;
+const WEIGHT = { keyword: 1, meaning: 1, similar: 1, expansion: 0.5 } as const;
 /** MMR's trade-off between relevance and novelty. */
 const MMR_LAMBDA = 0.7;
 /** Hits that bring up the other side of a checked disagreement ({@link KnowledgeSearch.withOtherSides}). */
@@ -141,8 +141,8 @@ interface SearchCursor {
 }
 
 /**
- * Hybrid search and the read views over the knowledge base (spec "Querying", retrieval spec
- * "Search"):
+ * Hybrid search and the read views over
+ * the knowledge base:
  *
  * 1. embedding similarity over entry chunks (when the runtime is installed), through the
  *    {@link KnowledgeVectorIndex};
@@ -169,7 +169,7 @@ export class KnowledgeSearch {
   private readonly indexing = new Map<string, Promise<void>>();
   /** Similar entries, possible duplicates, near-duplicates on save and the similarity graph. */
   readonly similarity: KnowledgeSimilarity;
-  /** Contradictions, bridges, single-source concepts and link gaps (phase 2 spec, "Insights"). */
+  /** Contradictions, bridges, single-source concepts and link gaps. */
   readonly insights: KnowledgeInsights;
   /** What {@link connectLinking} wired in; `revision` moves whenever the pair checks change. */
   private linkingPorts: {
@@ -216,7 +216,7 @@ export class KnowledgeSearch {
   }
 
   /**
-   * Connects linking's side of the phase 2 cross-graph views (spec "Shared seams"): its LLM pair
+   * Connects linking's side of the phase 2 cross-graph views: its LLM pair
    * checks (contradictions in similar entries, the similarity graph and insights) and whether the
    * re-linker has queued both entries of a link gap (insights' `queued`). Until called, there are
    * no pair checks and no gap is queued. Calling again replaces both; `stop` disconnects.
@@ -279,7 +279,7 @@ export class KnowledgeSearch {
       .filter((id) => this.store.getMeta(id) !== null && statesClaimNumber(`${this.store.getMeta(id)!.title}\n${this.bodies.get(id) ?? ""}`, claim));
   }
 
-  /** The vector index search, similarity and facets share (retrieval spec, "The vector index port"). */
+  /** The vector index search, similarity and facets share. */
   vectorIndex(): KnowledgeVectorIndex {
     return this.vectors;
   }
@@ -316,13 +316,13 @@ export class KnowledgeSearch {
     await this.vectors.embedForSave(ids);
   }
 
-  /** Resolves once queued text indexing and embedding have finished (tests, shutdown). */
   /** Resolves once the entries are loaded and their vectors attached or embedded (linking waits on it). */
   async vectorsIdle(): Promise<void> {
     await this.whenReady();
     await this.vectors.idle();
   }
 
+  /** Resolves once queued text indexing and embedding have finished (tests, shutdown). */
   async idle(): Promise<void> {
     await this.whenReady();
     await this.textChain.catch(() => undefined);
@@ -363,7 +363,7 @@ export class KnowledgeSearch {
     const visibleScope = narrow ? knowledgeScope(visibility, known) : scope;
     for (const id of [...similarTo, ...unlike]) {
       const meta = this.store.getMeta(id);
-      if (!meta || !entryInScope(meta, visibleScope)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No visible entry "${id.slice(0, 80)}".`);
+      if (!meta || !entryInScope(meta, visibleScope)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No visible entry "${headChars(id, 80)}".`);
     }
     const fingerprint = searchFingerprint({ query, narrow, filter, similarTo, unlike, sort, diverse, visibility });
     if (cursor && cursor.h !== fingerprint) {
@@ -457,9 +457,8 @@ export class KnowledgeSearch {
     const offset = cursor?.o ?? 0;
     const conceptItems: { id: string; score: number; entryIds: string[] }[] = [];
     if (!cursor) {
-      const conceptScale = WEIGHT.concept / (RRF_K + 1);
       const scored = conceptMatches
-        .map((hit, rank) => ({ id: hit.id, rank, score: Math.round((WEIGHT.concept / (RRF_K + rank + 1) / conceptScale) * hit.named * 1e4) / 1e4 }))
+        .map((hit, rank) => ({ id: hit.id, rank, score: Math.round((1 / (RRF_K + rank + 1) / (1 / (RRF_K + 1))) * hit.named * 1e4) / 1e4 }))
         .sort((a, b) => b.score - a.score || a.rank - b.rank);
       for (const { id, score } of scored) {
         if (conceptItems.length >= maxConcepts) break;
@@ -561,7 +560,7 @@ export class KnowledgeSearch {
         .search(target, accept, KNOWLEDGE_SEARCH_MAX_RESULTS)
         .map((hit) => {
           const vector = this.vectors.entryVector(hit.entryId);
-          const awaySimilarity = vector ? dotOf(vector, awayTarget) : floor;
+          const awaySimilarity = vector ? dot(vector, awayTarget) : floor;
           const near = spread(hit.score);
           return { hit, order: near - Math.max(0, spread(awaySimilarity) - near) };
         })
@@ -588,11 +587,6 @@ export class KnowledgeSearch {
    * is most about the query first (its query words, by their BM25 idf), then those that would
    * otherwise fall past the window, then the higher placed. A side brought up from past the window
    * brings no other. The same results always come in the same order, so pages stay stable.
-   *
-   * Before, a hit another hit brought up brought none of its own, and a hit already placed was
-   * skipped: on the live base "VPN or proxy for a US TikTok account" placed jason first, who brought
-   * up daniel (#2) and Alex (#3), so neither brought up Ema's NordVPN post (daniel's checked
-   * disagreement, #9) or Ema's "VPN matters less" (Alex's, #7).
    */
   private withOtherSides(ranked: readonly Ranked[], scope: KnowledgeScope, groups: readonly (readonly string[])[]): Ranked[] {
     const checks = this.linkingPorts.pairChecks;
@@ -922,22 +916,9 @@ export class KnowledgeSearch {
     };
   }
 
-  /** `collections` is the contract's comma-separated list of ids (or `unfiled`). */
-  graphView(
-    query: { collections?: string; focus?: string; depth?: number; limit?: number },
-    visibility: KnowledgeVisibility
-  ): KnowledgeGraphResponse {
-    const refs = (query.collections ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    const narrow = refs.length > 0 ? this.resolveVisible(refs, visibility, true) : null;
-    const scope = this.scope(visibility, narrow);
-    const result = this.graph.graph(scope, {
-      focus: query.focus,
-      depth: query.depth,
-      limit: query.limit === undefined ? KNOWLEDGE_GRAPH_MAX_NODES : query.limit
-    });
+  /** The concept graph within `scope`; `KNOWLEDGE_NOT_FOUND` when nothing in it has the id of `focus`. */
+  graphView(options: { focus?: string; depth?: number; limit?: number }, scope: KnowledgeScope): KnowledgeGraphResponse {
+    const result = this.graph.graph(scope, options);
     if (!result) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "Nothing visible has that id.");
     return result;
   }
@@ -968,7 +949,7 @@ export class KnowledgeSearch {
         .map((c) => `"${c.name}"`);
       throw new KnowledgeError(
         "KNOWLEDGE_UNKNOWN_COLLECTION",
-        `No collection "${ref.slice(0, 80)}" here. ${names.length > 0 ? `Collections: ${names.join(", ")}.` : "No collections are visible."}`
+        `No collection "${headChars(ref, 80)}" here. ${names.length > 0 ? `Collections: ${names.join(", ")}.` : "No collections are visible."}`
       );
     }
     return out;
@@ -1085,10 +1066,7 @@ function mmr<T extends { id: string; rank: number }>(ranked: readonly T[], vecto
       for (let i = 0; i < n; i += 1) {
         if (taken[i]) continue;
         const v = vectors[i];
-        let sim = 0;
-        if (lv && v) {
-          for (let d = 0; d < v.length; d += 1) sim += v[d]! * lv[d]!;
-        }
+        const sim = lv && v ? dot(v, lv) : 0;
         if (sim > maxSim[i]!) maxSim[i] = sim;
       }
     }
@@ -1110,7 +1088,7 @@ function mmr<T extends { id: string; rank: number }>(ranked: readonly T[], vecto
 }
 
 /**
- * The spec's match bands. s = best-chunk cosine (meaning) or cosine to the example target
+ * The match bands. s = best-chunk cosine (meaning) or cosine to the example target
  * (similar), null without embeddings; c = share of the query's distinct tokens in the entry.
  */
 function matchBand(
@@ -1180,12 +1158,6 @@ function queryWords(query: string): { word: string; tokens: string[] }[] {
 
 function firstWords(text: string, count: number): string {
   return (text.match(/\S+/g) ?? []).slice(0, count).join(" ");
-}
-
-function dotOf(a: Float32Array, b: Float32Array): number {
-  let sum = 0;
-  for (let d = 0; d < a.length; d += 1) sum += a[d]! * b[d]!;
-  return sum;
 }
 
 function meanOf(vectors: readonly Float32Array[]): Float32Array {

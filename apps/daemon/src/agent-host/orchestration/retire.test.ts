@@ -1,5 +1,5 @@
 /**
- * Host updates (spec 2026-11-01 P2.3, P2.7 host tests): a retiring host keeps only the threads
+ * Host updates, the host side: a retiring host keeps only the threads
  * with live work and releases each one at its first idle moment; a host that boots beside it never
  * touches those threads until it adopts them, and adopts each one exactly as a boot takes in a
  * thread from a stopped host. Fake adapters and the in-memory store; every wait is a drain.
@@ -12,23 +12,25 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import type {
-  AdapterGoalSupport,
   DomainEvent,
-  GoalUpdatedPayload,
   RuntimeEvent
 } from "@orquester/api/agent-chat";
 
 import type { GoalCommandResult } from "../adapter.ts";
 import { createThreadIndex } from "../index/index.ts";
 import { AGENT_HOST_DEADLINES, DeadlineExceededError } from "../support/deadline.ts";
-import { runtimeEventToActivities } from "../ingestion/activities.ts";
-import { isContinuationPrompt } from "./continuation-prompt.ts";
 import { isAgentChatCommandError } from "./errors.ts";
-import { createThreadOwnership, type ThreadOwnership } from "./ownership.ts";
+import { createThreadOwnership } from "./ownership.ts";
 import {
+  completeTurn,
+  continuationSends,
   createRecordingLogger,
   createScriptedAdapter,
   createTestHost,
+  HOST_GOALS,
+  pushGoal,
+  sessionSet,
+  translateTurns,
   type FakeThreadStore,
   type ScriptedAdapter,
   type TestHost,
@@ -50,31 +52,6 @@ function claude(): ScriptedAdapter & { live: Set<string> } {
   return adapter;
 }
 
-/** The ingestion the real host runs, for the shapes these tests emit. */
-function translate(host: TestHost): void {
-  host.ingestion.translate = ((event: RuntimeEvent) => {
-    const envelope = {
-      eventId: `ingest-${event.eventId}`,
-      threadId: event.threadId,
-      occurredAt: event.createdAt,
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    };
-    if (event.type === "turn.started") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "running", activeTurnId: event.turnId ?? null } } }];
-    }
-    if (event.type === "turn.completed") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "ready", activeTurnId: null } } }];
-    }
-    return runtimeEventToActivities(event).map((activity) => ({
-      ...envelope,
-      type: "thread.activity-appended",
-      payload: { activity }
-    }));
-  }) as never;
-}
-
 function emitter(host: TestHost, adapter: ScriptedAdapter) {
   return (threadId: string, type: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}): void =>
     adapter.emit({
@@ -92,9 +69,8 @@ const isCode = (code: string) => (error: unknown): boolean => isAgentChatCommand
 interface Scene {
   host: TestHost;
   adapter: ReturnType<typeof claude>;
-  ownership: ThreadOwnership;
   emit: ReturnType<typeof emitter>;
-  /** At each `stopSession`: whether the thread was still owned (I4). */
+  /** At each `stopSession`: whether the thread was still owned. */
   stops: Array<{ threadId: string; ownedThen: boolean; endedByUser: boolean }>;
   released: string[];
   /** A turn the provider is running on the thread. */
@@ -108,17 +84,14 @@ interface Scene {
  * `waking` idle with a finished subagent the provider has not woken the agent for yet, and `idle`
  * with a live provider session and nothing running.
  */
-async function scene(options: Omit<TestHostOptions, "adapters"> = {}): Promise<Scene> {
+async function scene(): Promise<Scene> {
   const adapter = claude();
-  const ownership = options.ownership ?? createThreadOwnership();
   const released: string[] = [];
   const host = createTestHost({
-    ...options,
-    ownership,
     adapters: { claude: adapter },
     onThreadReleased: (threadId) => released.push(threadId)
   });
-  translate(host);
+  translateTurns(host);
   const consumed = host.orchestrator.consume(adapter);
   const emit = emitter(host, adapter);
   const stops: Scene["stops"] = [];
@@ -165,7 +138,6 @@ async function scene(options: Omit<TestHostOptions, "adapters"> = {}): Promise<S
   return {
     host,
     adapter,
-    ownership,
     emit,
     stops,
     released,
@@ -179,7 +151,7 @@ async function scene(options: Omit<TestHostOptions, "adapters"> = {}): Promise<S
   };
 }
 
-describe("POST /retire — the owned set (P2.3 R18)", () => {
+describe("POST /retire — the owned set", () => {
   it("keeps the threads with a turn, background work or a pending wake, and releases the idle one", async () => {
     const s = await scene();
     const { host } = s;
@@ -189,7 +161,7 @@ describe("POST /retire — the owned set (P2.3 R18)", () => {
     assert.deepEqual(await host.orchestrator.retire(), ["busy", "fleet", "waking"], "a second retire answers the same set");
 
     // The idle thread's session was closed as a restart closes it — cursor kept — while it was
-    // still owned, and its session reads stopped before it left (I4).
+    // still owned, and its session reads stopped before it left.
     assert.deepEqual(s.stops, [{ threadId: "idle", ownedThen: true, endedByUser: false }]);
     assert.equal(host.store.heads.get("idle")?.session.status, "stopped");
     assert.deepEqual(host.store.bindings.get("idle")?.resumeCursor, { cursor: "turn-4" }, "the cursor stays for the adopter");
@@ -220,7 +192,7 @@ describe("POST /retire — the owned set (P2.3 R18)", () => {
   });
 });
 
-describe("a retiring host releases each thread at its first idle moment (P2.3 R19)", () => {
+describe("a retiring host releases each thread at its first idle moment", () => {
   it("the turn's end, the subagent's end and the wake's turn each release their thread, session closed first", async () => {
     const s = await scene();
     const { host } = s;
@@ -260,19 +232,15 @@ describe("a retiring host releases each thread at its first idle moment (P2.3 R1
     const closing = new Promise<void>((resolve) => {
       closeSession = resolve;
     });
-    const stopSession = s.adapter.stopSession.bind(s.adapter);
-    s.adapter.stopSession = async (threadId, options) => {
-      await closing;
-      await stopSession(threadId, options);
-    };
     let reached!: () => void;
     const inClose = new Promise<void>((resolve) => {
       reached = resolve;
     });
-    const held = s.adapter.stopSession;
+    const stopSession = s.adapter.stopSession.bind(s.adapter);
     s.adapter.stopSession = async (threadId, options) => {
       reached();
-      await held(threadId, options);
+      await closing;
+      await stopSession(threadId, options);
     };
     s.emit("busy", "turn.completed", { state: "completed" }, { turnId: "turn-1" });
     // The release has begun and sits in the session close.
@@ -282,7 +250,7 @@ describe("a retiring host releases each thread at its first idle moment (P2.3 R1
     void entering.catch(() => undefined).finally(() => {
       settled = true;
     });
-    await Promise.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(settled, false, "the request waits for the release in flight");
     closeSession();
     await assert.rejects(entering, isCode("THREAD_NOT_OWNED"));
@@ -295,8 +263,10 @@ describe("a retiring host releases each thread at its first idle moment (P2.3 R1
     assert.deepEqual(await s.host.orchestrator.unretire(), ["busy", "fleet", "idle", "waking"]);
     assert.equal(s.host.orchestrator.isRetiring(), false);
     assert.equal(s.host.orchestrator.ownedThreadIds(), null);
+    const idleSends = (): number => s.adapter.calls.filter((call) => call.kind === "sendTurn" && call.threadId === "idle").length;
+    const sentBefore = idleSends();
     await s.end("idle", await s.turnOn("idle"));
-    assert.ok(s.adapter.calls.some((call) => call.kind === "sendTurn" && call.threadId === "idle" && call !== undefined));
+    assert.equal(idleSends(), sentBefore + 1);
     const created = await s.host.createThread({ threadId: "fresh", refId: "claude" });
     assert.equal(created, "fresh", "creation is back");
     await s.finish();
@@ -304,61 +274,8 @@ describe("a retiring host releases each thread at its first idle moment (P2.3 R1
 });
 
 // ---------------------------------------------------------------------------
-// A continuing goal (goals §5.7's hold, reused)
+// A continuing goal (hold, reused)
 // ---------------------------------------------------------------------------
-
-const HOST_GOALS: AdapterGoalSupport = {
-  command: "host",
-  actions: ["pause", "resume", "clear"],
-  continuesAcrossTurns: true
-};
-
-async function pushGoal(host: TestHost, threadId: string, payload: GoalUpdatedPayload): Promise<void> {
-  eventSeq += 1;
-  const event = {
-    eventId: `retire-goal-${eventSeq}`,
-    threadId,
-    createdAt: host.clock.nowIso(),
-    type: "thread.goal.updated",
-    payload
-  } as RuntimeEvent;
-  await host.orchestrator.ingestionSink(
-    threadId,
-    runtimeEventToActivities(event).map((activity) => ({
-      eventId: `ingest-retire-goal-${eventSeq}`,
-      threadId,
-      type: "thread.activity-appended" as const,
-      payload: { activity },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }))
-  );
-}
-
-async function sessionSet(
-  host: TestHost,
-  threadId: string,
-  status: "ready" | "running" | "stopped",
-  activeTurnId: string | null,
-  turnId?: string
-): Promise<void> {
-  eventSeq += 1;
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `retire-session-${eventSeq}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status, activeTurnId }, ...(turnId !== undefined ? { turn: { turnId } } : {}) } as never,
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-  await host.settle();
-}
 
 /** A Codex stand-in whose pause and resume land in the fold, as Codex's own goal update does. */
 function codexHost(options: Omit<TestHostOptions, "adapters"> & { store?: FakeThreadStore } = {}): TestHost {
@@ -370,9 +287,9 @@ function codexHost(options: Omit<TestHostOptions, "adapters"> & { store?: FakeTh
       const goal = host?.orchestrator.summary(threadId)?.goal ?? null;
       if (host !== undefined && goal !== null) {
         if (command.kind === "pause") {
-          await pushGoal(host, threadId, { goal: { objective: goal.objective, status: "paused" }, change: "paused" });
+          await pushGoal(host, { goal: { objective: goal.objective, status: "paused" }, change: "paused" }, threadId);
         } else if (command.kind === "resume" && goal.status === "paused") {
-          await pushGoal(host, threadId, { goal: { objective: goal.objective, status: "active" }, change: "resumed" });
+          await pushGoal(host, { goal: { objective: goal.objective, status: "active" }, change: "resumed" }, threadId);
         }
       }
       return { summary: "" };
@@ -382,13 +299,49 @@ function codexHost(options: Omit<TestHostOptions, "adapters"> & { store?: FakeTh
   return host;
 }
 
-describe("a retiring host hands a continuing goal over held (P2.3 R19, goals §5.7)", () => {
+describe("a retiring host hands a continuing goal over held", () => {
+  it("an unretire during the release waits for it, and resumes the held goal here", async () => {
+    const host = codexHost();
+    const threadId = await host.createThread({ threadId: "goal", refId: "codex", homePath: "/homes/acc1" });
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
+    await host.settle();
+    await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" }, threadId);
+    await host.orchestrator.retire();
+    await host.settle();
+
+    let closeSession!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      closeSession = resolve;
+    });
+    const stopSession = host.adapter.stopSession.bind(host.adapter);
+    const inClose = new Promise<void>((resolve) => {
+      host.adapter.stopSession = async (id, options) => {
+        resolve();
+        await closing;
+        await stopSession(id, options);
+      };
+    });
+    const ended = completeTurn(host, threadId);
+    await inClose;
+    const unretired = host.orchestrator.unretire();
+    closeSession();
+    assert.deepEqual(await unretired, ["goal"]);
+    await ended;
+    await host.settle();
+    const goalCalls = host.adapter.calls
+      .filter((call) => call.kind === "goalCommand")
+      .map((call) => (call.detail as { kind: string }).kind);
+    assert.deepEqual(goalCalls, ["pause", "resume"]);
+    assert.equal(host.store.heads.get(threadId)?.goalHeldForHandover, undefined, "the mark is consumed");
+    await host.stop();
+  });
+
   it("holds the goal at once, releases the thread at the turn's end, and the adopter resumes it", async () => {
     const host = codexHost();
     const threadId = await host.createThread({ threadId: "goal", refId: "codex", homePath: "/homes/acc1" });
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
     await host.settle();
-    await pushGoal(host, threadId, { goal: { objective: "ship it", status: "active" }, change: "set" });
+    await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" }, threadId);
 
     assert.deepEqual(await host.orchestrator.retire(), ["goal"]);
     await host.settle();
@@ -397,7 +350,7 @@ describe("a retiring host hands a continuing goal over held (P2.3 R19, goals §5
     assert.equal(host.store.heads.get(threadId)?.goalHeldForHandover, true, "marked for the next host");
     assert.deepEqual(host.orchestrator.ownedThreadIds(), ["goal"], "its turn still runs here");
 
-    await sessionSet(host, threadId, "ready", null);
+    await completeTurn(host, threadId);
     assert.deepEqual(host.orchestrator.ownedThreadIds(), [], "released at the turn boundary");
     assert.equal(host.store.heads.get(threadId)?.goalHeldForHandover, true, "the mark went with it");
     await host.stop();
@@ -419,7 +372,7 @@ describe("a retiring host hands a continuing goal over held (P2.3 R19, goals §5
 });
 
 // ---------------------------------------------------------------------------
-// The host that boots beside a retiring one (P2.3 R16, R17)
+// The host that boots beside a retiring one
 // ---------------------------------------------------------------------------
 
 /** A thread mid-turn when its host died (no marker): the crash path's input. */
@@ -432,12 +385,7 @@ async function crashedMidTurn(threadId: string): Promise<FakeThreadStore> {
   return first.store;
 }
 
-const continuationSends = (host: TestHost) =>
-  host.adapter.calls.filter(
-    (call) => call.kind === "sendTurn" && isContinuationPrompt((call.detail as { input?: string }).input ?? "")
-  );
-
-describe("nothing that is still on its way is released (P2.3 R19, I4)", () => {
+describe("nothing that is still on its way is released", () => {
   it("a continuation waiting to retry its start keeps its thread, and its retry runs here", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const store = await crashedMidTurn("retrying");
@@ -447,7 +395,8 @@ describe("nothing that is still on its way is released (P2.3 R19, I4)", () => {
     await host.settle();
     assert.equal(continuationSends(host).length, 0, "the first start timed out; a retry is armed");
     // The failed start's own end reads as a stopped session: nothing else says work is coming.
-    await sessionSet(host, "retrying", "stopped", null);
+    await sessionSet(host, { status: "stopped", activeTurnId: null }, "retrying");
+    await host.settle();
 
     assert.deepEqual(await host.orchestrator.retire(), ["retrying"], "the retry is a turn on its way");
     t.mock.timers.tick(30_000);
@@ -471,7 +420,7 @@ describe("nothing that is still on its way is released (P2.3 R19, I4)", () => {
           });
           const goal = host?.orchestrator.summary(threadId)?.goal ?? null;
           if (host !== undefined && goal !== null) {
-            await pushGoal(host, threadId, { goal: { objective: goal.objective, status: "paused" }, change: "paused" });
+            await pushGoal(host, { goal: { objective: goal.objective, status: "paused" }, change: "paused" }, threadId);
           }
         }
         return { summary: "" };
@@ -481,8 +430,8 @@ describe("nothing that is still on its way is released (P2.3 R19, I4)", () => {
     const threadId = await host.createThread({ threadId: "late", refId: "codex", homePath: "/homes/acc1" });
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
     await host.settle();
-    await pushGoal(host, threadId, { goal: { objective: "ship it", status: "active" }, change: "set" });
-    await sessionSet(host, threadId, "ready", null);
+    await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" }, threadId);
+    await completeTurn(host, threadId);
 
     const retired = host.orchestrator.retire();
     // The hold's pause is asked for, and runs out of time…
@@ -542,7 +491,7 @@ describe("nothing that is still on its way is released (P2.3 R19, I4)", () => {
     await host.createThread({ threadId: "parent" });
     await host.orchestrator.command("parent", "turn", { commandId: cmd(), input: "the question" });
     await host.settle();
-    await sessionSet(host, "parent", "ready", null);
+    await completeTurn(host, "parent");
 
     const forking = host.orchestrator.forkThread("parent", {
       threadId: "child",
@@ -568,7 +517,7 @@ describe("nothing that is still on its way is released (P2.3 R19, I4)", () => {
   });
 });
 
-describe("foreign threads are untouchable until adopted (P2.3 R16, R17)", () => {
+describe("foreign threads are untouchable until adopted", () => {
   it("the boot neither reconciles, marks nor starts anything for a foreign thread, and every route refuses it", async () => {
     const store = await crashedMidTurn("theirs");
     const before = JSON.stringify({ log: store.logs.get("theirs"), head: store.heads.get("theirs") });
@@ -649,7 +598,8 @@ describe("foreign threads are untouchable until adopted (P2.3 R16, R17)", () => 
     await first.settle();
     assert.deepEqual(await first.orchestrator.markThreadsForContinuation(), ["handed"]);
     // The teardown's rows: the turn interrupted, the session stopped.
-    await sessionSet(first, "handed", "stopped", null, "turn-1");
+    await sessionSet(first, { status: "stopped", activeTurnId: null }, "handed");
+    await first.settle();
     await first.stop();
     const host = createTestHost({
       store: first.store,
@@ -688,7 +638,7 @@ describe("foreign threads are untouchable until adopted (P2.3 R16, R17)", () => 
     await first.createThread({ threadId: "parent" });
     await first.orchestrator.command("parent", "turn", { commandId: cmd(), input: "the parent's question" });
     await first.settle();
-    await sessionSet(first, "parent", "ready", null);
+    await completeTurn(first, "parent");
     await first.stop();
     const store = first.store;
     const before = JSON.stringify({

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/self-update/service.ts
 //!
-//! Self-update (spec docs/superpowers/specs/2026-11-13-self-update-design.md): whether the commit the daemon runs is behind its install's branch on
+//! Self-update: whether the commit the daemon runs is behind its install's branch on
 //! GitHub, and the trigger for the host updater.
 //!
 //! The checkout's `origin` is read from its git config as files (no git child). A check asks GitHub's compare API (unauthenticated) at start and
@@ -33,10 +33,6 @@ pub struct SelfUpdateDeps {
     pub status_path: Option<String>,
     /// Default [`rt::fetch::global_fetch`].
     pub fetch: Option<FetchFn>,
-    /// Between checks; default one hour.
-    pub interval_ms: Option<i64>,
-    /// The branch the install tracks; default `main`.
-    pub branch: Option<String>,
     pub logger: Option<Rc<dyn SelfUpdateLogger>>,
     /// Epoch ms; default the clock.
     pub now: Option<Rc<dyn Fn() -> i64>>,
@@ -50,8 +46,6 @@ impl SelfUpdateDeps {
             request_path: request_path.into(),
             status_path: None,
             fetch: None,
-            interval_ms: None,
-            branch: None,
             logger: None,
             now: None,
         }
@@ -69,7 +63,9 @@ pub enum SelfUpdateRequestResult {
     Unavailable,
 }
 
-const DEFAULT_INTERVAL_MS: i64 = 3_600_000;
+/// The branch the host updater follows.
+const BRANCH: &str = "main";
+const CHECK_INTERVAL_MS: i64 = 3_600_000;
 const CHECK_TIMEOUT_MS: i64 = 15_000;
 /// A run still "running" this long after it started was cut off (the host rebooted or the updater was killed before it could record the outcome): it
 /// is reported as failed, so it neither blocks the next request nor keeps a client waiting. A real run (build, health wait, even a revert with its
@@ -133,10 +129,9 @@ fn message_of(error: &Error) -> &'static str {
         _ => "GitHub could not be reached",
     }
 }
-/// The update check and the host updater's trigger. [`Self::start`] checks now and then every `interval_ms`; [`Self::stop`] ends it.
+/// The update check and the host updater's trigger. [`Self::start`] checks now and then hourly; [`Self::stop`] ends it.
 pub struct SelfUpdateService {
     deps: SelfUpdateDeps,
-    branch: String,
     repo: Option<String>,
     latest: RefCell<Option<String>>,
     behind_by: Cell<i64>,
@@ -152,7 +147,6 @@ impl SelfUpdateService {
         let repo = deps.repo_root.as_deref().and_then(read_origin_url).and_then(|origin| github_repo_from_remote_url(&origin));
         let error = cannot_check(repo.as_deref(), deps.commit.as_deref()).err();
         Rc::new(Self {
-            branch: deps.branch.clone().unwrap_or_else(|| "main".into()),
             deps,
             repo,
             latest: RefCell::default(),
@@ -164,7 +158,7 @@ impl SelfUpdateService {
             aborts: RefCell::new(AbortController::new()),
         })
     }
-    /// Check now (in the background), then every interval. Again: nothing.
+    /// Check now (in the background), then hourly. Again: nothing.
     pub fn start(self: &Rc<Self>) {
         if self.timer.borrow().is_some() {
             return;
@@ -174,7 +168,7 @@ impl SelfUpdateService {
         }
         self.check().detach();
         let service = Rc::downgrade(self);
-        let timer = rt::time::set_interval(self.deps.interval_ms.unwrap_or(DEFAULT_INTERVAL_MS), move || {
+        let timer = rt::time::set_interval(CHECK_INTERVAL_MS, move || {
             if let Some(service) = service.upgrade() {
                 service.check().detach();
             }
@@ -208,7 +202,7 @@ impl SelfUpdateService {
     pub async fn status(&self) -> SelfUpdateStatusResponse {
         let status = SelfUpdateStatusResponse {
             current: self.deps.commit.clone(),
-            branch: self.branch.clone(),
+            branch: BRANCH.into(),
             repo: self.repo.clone(),
             latest: self.latest.borrow().clone(),
             behind_by: self.behind_by.get(),
@@ -266,7 +260,7 @@ impl SelfUpdateService {
                 return;
             }
         };
-        let url = format!("https://api.github.com/repos/{repo}/compare/{}...{commit}", rt::uri::encode_uri_component(&self.branch));
+        let url = format!("https://api.github.com/repos/{repo}/compare/{BRANCH}...{commit}");
         let signal = AbortSignal::any(&[self.aborts.borrow().signal(), AbortSignal::timeout(CHECK_TIMEOUT_MS)]);
         let failure = match self.ask(url, signal).await {
             Ok(Ok(result)) => {
@@ -295,7 +289,12 @@ impl SelfUpdateService {
         let headers = [("Accept", "application/vnd.github+json"), ("User-Agent", "orquester-daemon"), ("X-GitHub-Api-Version", "2022-11-28")];
         let response = fetch(url, RequestInit { headers: headers.into(), signal: Some(signal), ..Default::default() }).await?;
         if response.ok() {
-            let result = parse_compare(&response.json().await.unwrap_or(Value::Null));
+            // A body that is not JSON reads as null; one that could not be read is a failed check.
+            let answer = match response.json().await {
+                Err(error) if error.name() == "SyntaxError" => Value::Null,
+                answer => answer?,
+            };
+            let result = parse_compare(&answer);
             return Ok(result.ok_or_else(|| "GitHub answered an unexpected response".into()));
         }
         if let Some(body) = response.body() {

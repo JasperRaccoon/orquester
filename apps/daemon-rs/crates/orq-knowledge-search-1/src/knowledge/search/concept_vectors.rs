@@ -14,7 +14,7 @@ use std::rc::{Rc, Weak};
 pub const CONCEPT_VECTORS_CHUNKER: &str = "concept-1";
 /// `VectorCache` `input`: what [`concept_embedding_text`] builds (bump when it changes).
 pub const CONCEPT_EMBEDDING_INPUT_VERSION: &str = "concept-text-1";
-/// Concept texts per model call (phase 2 spec, "Performance": ≤ 16). The embedder runs one call at a time and is shared with query embedding, so a
+/// Concept texts per model call (≤ 16). The embedder runs one call at a time and is shared with query embedding, so a
 /// search waits behind at most one such call.
 pub const CONCEPT_EMBED_BATCH: usize = 16;
 
@@ -31,8 +31,11 @@ pub(crate) async fn pause_with(pause: Option<&ConceptPause>) {
     }
 }
 
+/// Rows of concept comparisons between two pauses.
+pub(crate) const PAUSE_EVERY_ROWS: usize = 16;
+
 /// The dot product of two vectors: the cosine, both being L2-normalized. As in TS, NaN when `b` is the shorter one.
-pub(crate) fn dot(a: &[f32], b: &[f32]) -> f64 {
+pub fn dot(a: &[f32], b: &[f32]) -> f64 {
     if b.len() < a.len() {
         return f64::NAN;
     }
@@ -84,7 +87,7 @@ pub struct ConceptVectorsOptions {
     pub pause: Option<ConceptPause>,
 }
 
-/// Concept vectors (phase 2 spec, "Concept vectors"): every concept of the graph embedded with the active embedder, in the background: small batches with
+/// Concept vectors: every concept of the graph embedded with the active embedder, in the background: small batches with
 /// a turn of the event loop between them, never awaited by a load or a search, and cached on disk by text hash, so a graph reload only embeds new or
 /// changed concepts. A newer graph or another model restarts the computation; a set is published ([`Self::current`], [`Self::on_computed`]) only once
 /// every concept has its vector.
@@ -205,11 +208,11 @@ impl ConceptVectors {
     }
 
     /// The open cache of the embedder's model (another model's cache is flushed and replaced).
-    async fn cache_for(&self, embedder: &Rc<dyn KnowledgeEmbedder>) -> Result<Rc<VectorCache>> {
+    async fn cache_for(&self, embedder: &Rc<dyn KnowledgeEmbedder>) -> Rc<VectorCache> {
         let open = self.cache.borrow().clone();
         if let Some(cache) = open {
             if cache.model_id() == embedder.model_id() && cache.dimensions() == embedder.dimensions() {
-                return Ok(cache);
+                return cache;
             }
             let _ = cache.flush().await;
         }
@@ -222,9 +225,9 @@ impl ConceptVectors {
             input: CONCEPT_EMBEDDING_INPUT_VERSION.to_owned(),
             logger: Some(self.logger.clone()),
         })
-        .await?;
+        .await;
         *self.cache.borrow_mut() = Some(cache.clone());
-        Ok(cache)
+        cache
     }
 
     fn is_current(&self, embedder: &Rc<dyn KnowledgeEmbedder>) -> bool {
@@ -237,7 +240,7 @@ impl ConceptVectors {
         let (Some(embedder), Some(concepts)) = (embedder, concepts) else { return Ok(()) };
         // What follows never runs inside the caller of `update`, even with everything cached.
         after_microtasks(1).await;
-        let cache = self.cache_for(&embedder).await?;
+        let cache = self.cache_for(&embedder).await;
         let mut vectors: IndexMap<String, Rc<[f32]>> = IndexMap::new();
         // By cache key: concepts sharing a text are embedded once.
         let mut missing: IndexMap<String, MissingText> = IndexMap::new();

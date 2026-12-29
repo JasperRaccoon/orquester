@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/capabilities.ts
 //!
-//! Codex adapter: static capabilities and identity (spec §4.1), one copy for the probe, the session and the factory.
+//! Codex adapter: static capabilities and identity, one copy for the probe and the factory.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AdapterCapabilities, AdapterGoalCommand, AdapterGoalSupport, GoalAction, ProviderCompaction, SessionModelSwitch,
 };
@@ -9,16 +9,16 @@ use std::borrow::Cow;
 /// Registry ids this adapter serves. Codex has no launcher variants.
 pub const CODEX_REF_IDS: &[&str] = &["codex"];
 
-/// §4.1's Codex row.
+/// The Codex row.
 ///
 /// - `session_model_switch: InSession`: `model`, `effort` and `serviceTier` on `turn/start` override "for this turn **and subsequent
 ///   turns**", which is confirmed sticky on 0.154.0 (fixtures README observation 10), so switching models needs no RPC of its own and
 ///   never restarts the session.
-/// - `promptless_turn_continuation`: Codex is the one provider that can start a turn with no user text (§4.1).
+/// - `promptless_turn_continuation`: Codex is the one provider that can start a turn with no user text.
 /// - `supports_conversation_rollback`: `thread/revert` on paginated threads (fixtures README observation 7), `thread/fork` on legacy
 ///   ones.
 /// - `compaction: Native`: `thread/compact/start`.
-/// - `goals` (goals §4.5): the host parses `/goal` and this adapter maps it onto `thread/goal/*` (`goalCommand`), because the
+/// - `goals`: the host parses `/goal` and this adapter maps it onto `thread/goal/*` (`goalCommand`), because the
 ///   app-server has no slash commands of its own; the chip offers pause, resume and clear; and the app-server starts the goal's turns
 ///   by itself (`continues_across_turns`).
 pub const CODEX_ADAPTER_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {

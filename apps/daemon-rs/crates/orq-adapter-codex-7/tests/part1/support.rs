@@ -1,18 +1,18 @@
 //! What the Codex files share: a test's teardown, the mock server and an adapter over it, and one session over a mock (`rig`).
-use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
-use orq_adapter_codex_5::agent_host::adapters::codex::session::{CodexSession, CodexSessionOptions};
+use orq_adapter_codex_5::agent_host::adapters::codex::session::CodexSessionOptions;
 use orq_adapter_codex_6::agent_host::adapters::codex::create_codex_adapter;
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::AsyncEventQueue;
 use orq_adapter_codex_7::agent_host::adapters::codex::seam_testing::Cleanup;
+use orq_adapter_codex_7::agent_host::adapters::codex::session_testing::{CodexSessionRig, codex_session_rig};
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{
-    EventCollector, FakeContext, FakeLog, MockCodexServer, MockConfig, MockReceived, create_fake_context, write_mock_codex_server,
+    FakeContext, MockCodexServer, MockConfig, MockReceived, write_mock_codex_server,
 };
-use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, ResolveBin, StartSessionInput, StoreAttachmentInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, ResolveBin, StartSessionInput};
+use orq_agent_host_index_1::agent_host::boxes::testing::write_executable;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, ModelSelection, RuntimeEvent, RuntimeMode};
 use rt::fs::{RmOptions, sync};
 use rt::{Env, Result};
 use serde_json::Value;
-use std::cell::{Cell, RefCell};
+use std::ops::Deref;
 use std::rc::Rc;
 
 /// `process.cwd()`.
@@ -73,8 +73,7 @@ pub fn methods(server: &MockCodexServer) -> Vec<String> {
 
 /// An executable shell script beside the mock.
 pub fn write_script(path: &str, body: &str) {
-    sync::write_file(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    sync::chmod(path, 0o755).unwrap();
+    write_executable(path, &format!("#!/bin/sh\n{body}\n"));
 }
 
 /// A test's teardown list, run last first.
@@ -109,62 +108,21 @@ impl Cleanups {
     }
 }
 
-/// One [`CodexSession`] over a mock, its events collected and its attachments recorded.
+/// One session over a mock, its attachments stored as `stored_id`.
 pub struct Rig {
-    pub session: Rc<CodexSession>,
-    pub events: EventCollector,
-    /// What the session stored: the thread and the attachment.
-    pub stored: Rc<RefCell<Vec<(String, StoreAttachmentInput)>>>,
-    pub logs: Rc<RefCell<Vec<FakeLog>>>,
+    rig: CodexSessionRig,
     pub server: MockCodexServer,
-    queue: Rc<AsyncEventQueue<RuntimeEvent>>,
-    stopped: Cell<bool>,
+}
+impl Deref for Rig {
+    type Target = CodexSessionRig;
+    fn deref(&self) -> &CodexSessionRig {
+        &self.rig
+    }
 }
 
-/// `stored_id` is the id every stored attachment gets; `overrides` is TS's `Partial<CodexSessionOptions>`.
 pub fn rig(cleanups: &mut Cleanups, mock: MockConfig, stored_id: &'static str, overrides: impl FnOnce(&mut CodexSessionOptions)) -> Rc<Rig> {
     let server = cleanups.server(mock);
-    let stored = Rc::new(RefCell::new(Vec::new()));
-    let FakeContext { context, logs, .. } = create_fake_context(|context| {
-        let stored = stored.clone();
-        context.store_attachment = Some(Rc::new(move |thread_id, input| {
-            stored.borrow_mut().push((thread_id.to_owned(), input));
-            Box::pin(async move { Ok(stored_id.to_owned()) })
-        }));
-    });
-    let queue = Rc::new(AsyncEventQueue::<RuntimeEvent>::default());
-    let events = EventCollector::new(queue.clone(), None);
-    let mut options = CodexSessionOptions {
-        context,
-        thread_id: "thread-1".to_owned(),
-        cwd: cwd(),
-        codex_home: None,
-        bin: server.bin.clone(),
-        env: process_env(),
-        runtime_mode: RuntimeMode::ApprovalRequired,
-        model_selection: gpt(),
-        auto_compact: None,
-        resume_cursor: None,
-        require_resume: false,
-        known_goal: None,
-        carry_goal: false,
-        emit: {
-            let (queue, seq) = (queue.clone(), Cell::new(0));
-            Rc::new(move |draft: RuntimeEventDraft| {
-                seq.set(seq.get() + 1);
-                queue.push(draft.stamp(format!("ev-{}", seq.get()), "thread-1".to_owned(), "2026-10-14T00:00:00.000Z".to_owned()));
-            })
-        },
-        on_closed: Rc::new(|_| {}),
-        session_tools: None,
-        denied_mcp_servers: Vec::new(),
-        app_context: None,
-        mcp_app_snapshots: None,
-        profile: None,
-        box_: None,
-    };
-    overrides(&mut options);
-    let rig = Rc::new(Rig { session: CodexSession::new(options), events, stored, logs, server, queue, stopped: Cell::new(false) });
+    let rig = Rc::new(Rig { rig: codex_session_rig(&server.bin, Some(stored_id), overrides), server });
     let stopping = rig.clone();
     cleanups.push(async move {
         stopping.stop().await;
@@ -190,13 +148,6 @@ impl Rig {
     pub async fn completed(&self, item_id: &'static str) -> Value {
         let event = self.events.wait_for(move |event| is_completion_of(event, item_id), item_id).await.unwrap();
         rt::json::to_value(&*event)
-    }
-    pub async fn stop(&self) {
-        if self.stopped.replace(true) {
-            return;
-        }
-        self.session.stop().await;
-        self.queue.close();
     }
 }
 

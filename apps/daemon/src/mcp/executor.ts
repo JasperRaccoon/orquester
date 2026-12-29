@@ -1,5 +1,5 @@
 /**
- * THE executor (unified MCP design 2026-10-15 §3.3): the only caller of a catalog tool's `run`,
+ * THE executor: the only caller of a catalog tool's `run`,
  * for both transports — the external `/mcp` server (`server.ts`) and the in-chat session-tool route
  * (`../session-tools/route.ts`).
  *
@@ -20,8 +20,7 @@
  * {credentialId}` for an external client (`./principal.ts`).
  */
 
-import { createHash, randomUUID } from "node:crypto";
-import { basename } from "node:path";
+import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -42,9 +41,10 @@ import {
   type ToolApprovalReference,
   type WorkspaceSummary
 } from "@orquester/api";
-import type { CallerPrincipal } from "@orquester/api/agent-chat";
+import { agentAdapterLabel, type CallerPrincipal } from "@orquester/api/agent-chat";
 
-import { canonicalProject, projectNamesFor, type CanonicalProject } from "./addressing.ts";
+import { canonicalProject, ownProjectName, projectNamesFor, type CanonicalProject } from "./addressing.ts";
+import { audienceShape } from "./catalog/contract.ts";
 import type {
   AnyOrquesterTool,
   ApprovalCancelReason,
@@ -67,11 +67,11 @@ import { gateFacts } from "./gate/scope.ts";
 import { assertExchangeRoom, assertTargetModeNotBroader, causedByFor, NEW_SESSION } from "./gate/turn-policy.ts";
 import { toolByName } from "./catalog/index.ts";
 import { readThreadHead } from "./reads.ts";
-import { argumentProblems, clipText, MAX_ECHO_CHARS, ok, toSafeToolError } from "./result.ts";
+import { argumentProblems, clipText, isCallToolResult, MAX_ECHO_CHARS, ok, toSafeToolError } from "./result.ts";
 import type { SessionSecretRequests } from "../session-tools/contract.ts";
 
 /**
- * Production wiring, set by the daemon's `index.ts` blocks (Task 3 sets `approvals`): read at call
+ * Production wiring, set by the daemon's `index.ts` blocks (which set `approvals`): read at call
  * time, so the order the blocks run in does not matter. Tests pass their own through
  * {@link ExecutorDeps}. Every chat tool is on in every chat: there is no per-chat tool switch.
  */
@@ -86,7 +86,7 @@ export interface ExecutorDeps {
   /** The tools by name for an audience (default: the catalog). */
   lookup?: (name: string, audience: Audience) => AnyOrquesterTool | undefined;
   approvals?: ApprovalPort | null;
-  /** The caller as it is NOW (mode, planning) — the gate re-runs on it after a card (§13). */
+  /** The caller as it is NOW (mode, planning) — the gate re-runs on it after a card. */
   refreshCaller?: (caller: ThreadCaller) => Promise<ThreadCaller>;
   secretRequests?: SessionSecretRequests;
   now?: () => number;
@@ -108,17 +108,6 @@ export interface CallEnv {
 
 const schemas = new WeakMap<AnyOrquesterTool, Map<Audience, z.ZodTypeAny>>();
 
-/** The keys an audience never sees: the other audience's only-inputs. */
-export function strippedKeys(tool: AnyOrquesterTool, audience: Audience): readonly string[] {
-  return ((audience === "external" ? tool.chatOnlyInput : tool.externalOnlyInput) ?? []) as readonly string[];
-}
-
-/** The tool's input shape as `audience` is served it. */
-export function audienceShape(tool: AnyOrquesterTool, audience: Audience): z.ZodRawShape {
-  const stripped = new Set(strippedKeys(tool, audience));
-  return Object.fromEntries(Object.entries(tool.input as z.ZodRawShape).filter(([key]) => !stripped.has(key)));
-}
-
 /** The strict schema one audience's arguments are parsed with (unknown and stripped keys refused). */
 export function audienceSchema(tool: AnyOrquesterTool, audience: Audience): z.ZodTypeAny {
   let byAudience = schemas.get(tool);
@@ -134,20 +123,9 @@ export function audienceSchema(tool: AnyOrquesterTool, audience: Audience): z.Zo
   return schema;
 }
 
-/** The description one audience reads: the shared text plus that audience's note. */
-export function audienceDescription(tool: AnyOrquesterTool, audience: Audience): string {
-  const note = audience === "external" ? tool.externalNote : tool.chatNote;
-  return note ? `${tool.description} ${note}` : tool.description;
-}
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/** A result is a record with a `content` array (a tool built it itself: an image, a text). */
-function isCallToolResult(value: unknown): value is CallToolResult {
-  return value !== null && typeof value === "object" && Array.isArray((value as { content?: unknown }).content);
-}
 
 /** What a cancelled call answers; a card withdrawn by a restart says so (the agent may call again later). */
 const cancelled = (reason?: ApprovalCancelReason): CallToolResult =>
@@ -171,19 +149,6 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-/** SHA-256 of a value's canonical JSON (sorted keys). */
-export function argumentsHash(value: unknown): string {
-  const canonical = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(canonical)
-      : v !== null && typeof v === "object"
-        ? Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().map((key) => [key, canonical((v as Record<string, unknown>)[key])]))
-        : v;
-  return createHash("sha256").update(JSON.stringify(canonical(value)) ?? "undefined").digest("hex");
-}
-
-const AGENT_LABELS: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
-
 /** The agent's own reason (`reason` on every Admin tool), when the arguments carry one. */
 function agentReason(args: unknown): string | undefined {
   const reason = (args as { reason?: unknown } | null)?.reason;
@@ -206,7 +171,7 @@ async function gitAccountLabels(api: DaemonApi): Promise<Map<string, string>> {
       accounts.status < 400 && Array.isArray(accounts.body) ? (accounts.body as AccountSummary[]).map((account) => [account.id, account.label]) : []
     );
     for (const workspace of workspaces.body as WorkspaceSummary[]) {
-      const label = workspace.gitAccount?.label ?? (workspace.gitAccountId ? byId.get(workspace.gitAccountId) : undefined);
+      const label = workspace.gitAccountId ? byId.get(workspace.gitAccountId) : undefined;
       if (label) labels.set(workspace.name, label);
     }
   } catch {
@@ -217,7 +182,7 @@ async function gitAccountLabels(api: DaemonApi): Promise<Map<string, string>> {
 
 /** The card a boundary decision opens when the tool has no `approval()` of its own. */
 function boundaryPreview(tool: AnyOrquesterTool, caller: ThreadCaller, args: unknown, decision: Extract<GateDecision, { kind: "card" }>, where: string): ApprovalPreview {
-  const agent = AGENT_LABELS[caller.agentId] ?? caller.agentId;
+  const agent = agentAdapterLabel(caller.agentId);
   const sections: ApprovalPreviewSection[] = [
     { kind: "text", text: `${agent} asks for ${decision.reason} with ${tool.name}.` },
     { kind: "code", title: "Arguments", language: "json", text: JSON.stringify(args, null, 2) }
@@ -229,26 +194,22 @@ function boundaryPreview(tool: AnyOrquesterTool, caller: ThreadCaller, args: unk
 // The executor
 // ---------------------------------------------------------------------------
 
-/** What one call learned about its Orquester card or grant: the tool row's `toolApproval` reference (§7.3). */
+/** What one call learned about its Orquester card or grant: the tool row's `toolApproval` reference. */
 interface CallRecord {
   reference?: ToolApprovalReference;
 }
 
 /**
- * The result with the call's `toolApproval` reference (§7.1 "After", §7.3): in
+ * The result with the call's `toolApproval` reference: in
  * `structuredContent` (Codex keeps it) and as one more JSON text block (Claude, Grok and OpenCode
  * keep only the text), where the host's slimming finds it (`sessionToolReferences`). No arguments,
  * no secrets: ids, kind, family, the card's title, the outcome and the user's deny reason.
  */
 export function withApprovalReference(result: CallToolResult, reference: ToolApprovalReference): CallToolResult {
-  const structured =
-    result.structuredContent !== null && typeof result.structuredContent === "object" && !Array.isArray(result.structuredContent)
-      ? (result.structuredContent as Record<string, unknown>)
-      : {};
   return {
     ...result,
-    content: [...(Array.isArray(result.content) ? result.content : []), { type: "text", text: JSON.stringify({ [TOOL_APPROVAL_REFERENCE_KEY]: reference }) }],
-    structuredContent: { ...structured, [TOOL_APPROVAL_REFERENCE_KEY]: reference }
+    content: [...result.content, { type: "text", text: JSON.stringify({ [TOOL_APPROVAL_REFERENCE_KEY]: reference }) }],
+    structuredContent: { ...result.structuredContent, [TOOL_APPROVAL_REFERENCE_KEY]: reference }
   };
 }
 
@@ -329,7 +290,7 @@ async function execute(deps: ExecutorDeps, call: { name: string; arguments: unkn
       approval = outcome.approval;
       card = { preview: outcome.preview, family: outcome.family };
       args = outcome.frozenArgs;
-      // §13: the caller may have changed while the card waited (now planning, a narrower mode): the
+      // The caller may have changed while the card waited (now planning, a narrower mode): the
       // gate re-runs on it, and the call proceeds as the caller is now. A card it would raise again
       // is the one the user just answered. A grant the user chose is recorded only AFTER this passes:
       // a call refused here leaves no grant (and no sub-workflows joined to one) behind.
@@ -339,7 +300,7 @@ async function execute(deps: ExecutorDeps, call: { name: string; arguments: unkn
         record.reference = withoutChosenGrant(record.reference, outcome);
         throw new ToolError(again.code, again.message);
       }
-      // A grant is honoured only while the caller is full-access and not workflow-owned (§7.6):
+      // A grant is honoured only while the caller is full-access and not workflow-owned:
       // re-checked on the caller as it is now, closing the race with a mode change.
       if (approval.outcome === "granted" && (current.runtimeMode !== "full-access" || current.workflowOwned)) {
         throw new ToolError("PERMISSION_DENIED", `${tool.name}: the grant covering it applies only while this chat is in Full access. Call it again to ask the user.`);
@@ -358,9 +319,6 @@ async function execute(deps: ExecutorDeps, call: { name: string; arguments: unkn
           approval = once;
           record.reference = withoutChosenGrant(record.reference, outcome);
         }
-      } else if (outcome.grantChosen === true) {
-        // A port that recorded the grant at answer time (test doubles): its children join it now.
-        await recordChildrenInGrant(deps, caller, card, approval);
       }
     }
   }
@@ -395,9 +353,7 @@ type CardOutcome =
       family: string;
       frozenArgs: Record<string, unknown>;
       reference: ToolApprovalReference;
-      /** The user chose a grant on this card (T10: sub-workflows join that grant). */
-      grantChosen?: boolean;
-      /** Records the chosen grant (the real port defers it until the post-card gate re-run passed). */
+      /** Records the grant the user chose on this card, which its sub-workflows join (the real port defers it until the post-card gate re-run passed). */
       commitGrant?: () => Promise<{ grantId: string; grantScope: "chat" | "project" } | null>;
     }
   | { kind: "refused"; error: ToolError; reference: ToolApprovalReference }
@@ -415,9 +371,8 @@ async function passCard(
   ownProject: CanonicalProject | null
 ): Promise<CardOutcome> {
   const port = deps.approvals === undefined ? executorPorts.approvals : deps.approvals;
-  // What runs is what was shown: a deep, frozen copy, hashed (§7.2).
+  // What runs is what was shown: a deep, frozen copy.
   const frozenArgs = deepFreeze(structuredClone(args));
-  const hash = argumentsHash(frozenArgs);
   const where = facts.targets.find((target) => target.class !== "own");
   const awayWorkspace = facts.pendingTargets[0]?.workspace ?? facts.workspaceTargets.find((target) => target.class !== "own")?.workspace;
   const unknown = facts.unknownTargets[0];
@@ -434,7 +389,7 @@ async function passCard(
   // scope did also has `ungrantable` / `workflowReferencedPrompt`.)
   const family = decision.approvalKind === "admin" ? stricterFamily(decision.family, preview?.family) : decision.family;
 
-  // A grant covers the call without a card (full-access, non workflow-owned callers only; §7.6).
+  // A grant covers the call without a card (full-access, non workflow-owned callers only).
   // Grants are recorded for the caller's canonical project: without one, none can match (skip the read).
   if (port && ownProject !== null && preview?.ungrantable !== true && !spend) {
     const query: GrantQuery = {
@@ -443,7 +398,7 @@ async function passCard(
       workflowOwned: caller.workflowOwned,
       threadId: caller.threadId,
       projectPath: ownProject?.canonical ?? "",
-      // Canonical, as the caller's own `projectPath` is (§7.6: Admin only inside the caller's project).
+      // Canonical, as the caller's own `projectPath` is (Admin only inside the caller's project).
       // An unclassifiable target is never the caller's project: no Admin grant covers it.
       projects: decision.approvalKind === "admin" ? [...facts.targets.map((target) => target.project), ...facts.unknownTargets] : [],
       pendingProjects: scope.pendingProjects?.length ?? 0,
@@ -488,7 +443,7 @@ async function passCard(
     const label = labels.get(workspace);
     projects.push({ path, workspace, ...(label ? { gitAccountLabel: label } : {}) });
   };
-  // A boundary card names the caller's own project and identity beside the targets (§5.2: a
+  // A boundary card names the caller's own project and identity beside the targets (a
   // cross-workspace action runs with the other workspace's identity, which the user compares).
   if (decision.approvalKind === "boundary" && ownProject) named(ownProject.canonical, ownProject.workspace);
   for (const target of facts.targets.filter((t) => decision.approvalKind === "admin" || t.class !== "own")) named(target.project, target.workspace);
@@ -541,10 +496,6 @@ async function passCard(
     ...(outcome.outcome === "approved" && outcome.grantId && outcome.grantScope ? { grantScope: outcome.grantScope } : {}),
     ...(outcome.outcome === "denied" && outcome.reason ? { reason: clipText(outcome.reason, TOOL_APPROVAL_DENY_REASON_MAX_CHARS) } : {})
   };
-  // The user answered: the row keeps that answer even when the call is refused for staleness.
-  if (argumentsHash(frozenArgs) !== hash) {
-    return { kind: "refused", reference, error: new ToolError("PREVIEW_STALE", "The arguments changed after the card opened; nothing was done.") };
-  }
   switch (outcome.outcome) {
     case "approved":
       return {
@@ -561,7 +512,6 @@ async function passCard(
         preview,
         family,
         frozenArgs,
-        ...(outcome.grantChosen !== undefined ? { grantChosen: true } : {}),
         ...(outcome.grantChosen !== undefined && outcome.commitGrant ? { commitGrant: outcome.commitGrant } : {})
       };
     case "denied":
@@ -610,7 +560,7 @@ async function callersInOneGrant(port: ApprovalPort, caller: ThreadCaller, proje
 }
 
 /** The tool row's reference without the grant a card chose but that was never recorded. */
-function withoutChosenGrant(reference: ToolApprovalReference | undefined, outcome: { grantChosen?: boolean; commitGrant?: unknown }): ToolApprovalReference | undefined {
+function withoutChosenGrant(reference: ToolApprovalReference | undefined, outcome: { commitGrant?: unknown }): ToolApprovalReference | undefined {
   if (!reference || !outcome.commitGrant) return reference;
   const { grantId: _id, grantScope: _scope, ...rest } = reference;
   return rest;
@@ -628,8 +578,8 @@ function stricterFamily(computed: ApprovalFamily, asked: AdminFamily | undefined
  * After an APPROVED Admin call of the `workflows` family that created a workflow (no
  * `preview.workflowId`; the result names `workflowId`) whose outcome named a grant (`grantId`: the
  * one the user chose on the card, or the one the card said the create joins): add the new id to
- * that grant (§7.6), so its later updates, runs and deletes are covered. Without the outcome's
- * `grantId` nothing joins (ruling: approving once never widens a standing grant).
+ * that grant, so its later updates, runs and deletes are covered. Without the outcome's
+ * `grantId` nothing joins (approving once never widens a standing grant).
  */
 async function afterApprovedRun(
   deps: ExecutorDeps,
@@ -654,7 +604,7 @@ async function afterApprovedRun(
  * A `workflows` card the user approved WITH an explicit grant choice (`grantChosen`; never
  * approve-once, never a create joining the chat's grant), for a workflow that runs sub-workflows
  * (`preview.childWorkflowIds`, each named on the card): the grant the user made covers those
- * children too, so it can ever take effect (§7.6: the grant rule above needs them all).
+ * children too, so it can ever take effect (the grant rule above needs them all).
  */
 async function recordChildrenInGrant(
   deps: ExecutorDeps,
@@ -674,7 +624,7 @@ async function recordChildrenInGrant(
 }
 
 // ---------------------------------------------------------------------------
-// Turn policy and the exchange (§5.3, §8.4)
+// Turn policy and the exchange
 // ---------------------------------------------------------------------------
 
 async function turnFor(deps: ExecutorDeps, tool: AnyOrquesterTool, caller: ToolCaller, scope: ScopeClaim, api: DaemonApi): Promise<CallContext["turn"]> {
@@ -682,7 +632,7 @@ async function turnFor(deps: ExecutorDeps, tool: AnyOrquesterTool, caller: ToolC
     // External turns carry no `causedBy` (a fresh exchange) and no provenance header.
     return { interactionMode: "default", provenance: (_origin, text) => text };
   }
-  const fromProject = caller.workspace && caller.projectPath ? `${caller.workspace}/${basename(caller.projectPath)}` : "";
+  const fromProject = ownProjectName(caller);
   const turn: CallContext["turn"] = {
     interactionMode: caller.planning ? "plan" : "default",
     provenance: (origin, text, replyMode, opts) =>

@@ -16,8 +16,10 @@ function isoOrUndefined(v: unknown): string | undefined {
 }
 
 function epochSecondsToIso(v: unknown): string | undefined {
-  if (typeof v !== "number" || !Number.isFinite(v)) return undefined;
-  return new Date(v * 1000).toISOString();
+  if (typeof v !== "number") return undefined;
+  // A stamp no date can hold is left out: the window itself still counts.
+  const date = new Date(v * 1000);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 export function claudePlanLabel(creds: ClaudeCreds): string | undefined {
@@ -162,17 +164,27 @@ function codexSlotFor(win: UsageWindow, limitSeconds: number | null, now: number
   return "session";
 }
 
-/** Slot raw Codex windows into session/weekly by duration, not primary/secondary. */
+type RawCodexWindow = { win: UsageWindow | null; limitSeconds: number | null };
+
+/**
+ * Slot raw Codex windows into session/weekly by duration. Primary/secondary only decides when both look
+ * like the 5h window: a weekly one does too in its last hours, when its length is not stated.
+ */
 function assignCodexWindows(
-  windows: Array<{ win: UsageWindow | null; limitSeconds: number | null }>,
+  [primary, secondary]: [RawCodexWindow, RawCodexWindow],
   now: number
 ): { session: UsageWindow | null; weekly: UsageWindow | null } {
   let session: UsageWindow | null = null;
   let weekly: UsageWindow | null = null;
-  for (const { win, limitSeconds } of windows) {
+  for (const { win, limitSeconds } of [primary, secondary]) {
     if (!win) continue;
-    if (codexSlotFor(win, limitSeconds, now) === "session") session = win;
-    else weekly = win;
+    if (codexSlotFor(win, limitSeconds, now) === "weekly") weekly = win;
+    else if (session === null) session = win;
+    else if (limitSeconds === null) weekly = win;
+    else {
+      if (primary.limitSeconds === null) weekly = session;
+      session = win;
+    }
   }
   return { session, weekly };
 }
@@ -203,7 +215,7 @@ function whamWindow(w: unknown, now: number): UsageWindow | null {
   if (pct === null) return null;
   const resetSec = typeof o.reset_at === "number" ? o.reset_at : null;
   const win: UsageWindow = { percent: Math.max(0, Math.min(100, pct)) };
-  if (resetSec !== null && resetSec * 1000 > now - 86_400_000) win.resetsAt = new Date(resetSec * 1000).toISOString();
+  if (resetSec !== null && resetSec * 1000 > now - 86_400_000) win.resetsAt = epochSecondsToIso(resetSec);
   return withWindowMinutes(win, codexLimitSeconds(o));
 }
 
@@ -265,8 +277,8 @@ export function parseGrokBilling(json: unknown, now: number): AgentUsage {
   };
 }
 
-/** Scan rollout JSONL lines from the end for the last token_count event's rate_limits. */
-export function findLastCodexTokenCount(lines: string[]): unknown | null {
+/** Scan rollout JSONL lines from the end for the last token_count event's rate_limits, and when it was logged (ms epoch, NaN when the line does not say). */
+export function findLastCodexTokenCount(lines: string[]): { rateLimits: unknown; at: number } | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i].trim();
     if (!line) continue;
@@ -277,7 +289,7 @@ export function findLastCodexTokenCount(lines: string[]): unknown | null {
       continue;
     }
     if (obj?.type === "event_msg" && obj?.payload?.type === "token_count" && obj.payload.rate_limits) {
-      return obj.payload.rate_limits;
+      return { rateLimits: obj.payload.rate_limits, at: typeof obj.timestamp === "string" ? Date.parse(obj.timestamp) : Number.NaN };
     }
   }
   return null;

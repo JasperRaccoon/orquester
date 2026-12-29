@@ -5,7 +5,10 @@ import { SECRET_FILE_HISTORY_MAX, SECRET_FILE_MAX_BYTES, type SecretFileUpdatedB
 import {
   SECRET_BLOBS_DIR_NAME,
   SECRET_VAULT_INDEX_FILE,
+  type SecretVaultFileRecordConfig,
+  type SecretVaultFileVersionRecord,
   type SecretVaultRecordConfig,
+  type SecretVaultUpdatedByRecord,
   isSecretBlobSha256,
   isValidName,
   parseSecretVaultsConfig,
@@ -14,9 +17,11 @@ import {
   serializeSecretVaultsFile
 } from "@orquester/config";
 import { writeFileAtomic } from "../agent-hooks.ts";
+import { stableStringify } from "../agent-profile/infra/hash.ts";
+import { exists } from "../path-probes.ts";
 
 /**
- * The secret-files vault store (spec §3): `<appdir>/daemon/secret-files/`
+ * The secret-files vault store: `<appdir>/daemon/secret-files/`
  * (dir 0700) holding `vaults.json` (0600, a tolerant schema in
  * `packages/config`) and content blobs (0600) keyed by content sha256.
  *
@@ -38,46 +43,18 @@ import { writeFileAtomic } from "../agent-hooks.ts";
  *   one (permissions, EIO, …) makes the store read-only for this run.
  */
 
-/** One stored version of one file. */
-export interface VaultFileVersion {
-  /** Opaque, random; what the wire calls `version`. */
-  id: string;
-  /** sha256 (hex) of the content — host-only, never sent. */
-  sha256: string;
-  updatedAt: string;
-  updatedBy: SecretFileUpdatedBy;
-}
+/** One stored version of one file. `id`: opaque, random, what the wire calls `version`; `sha256`: of the content, host-only, never sent. */
+export type VaultFileVersion = SecretVaultFileVersionRecord;
 
-export interface VaultFileRecord {
-  /** Relative to the clone root, `/`-separated. */
-  path: string;
-  /** Newest first; `versions[0]` is current. At most SECRET_FILE_HISTORY_MAX. */
-  versions: VaultFileVersion[];
-}
+/** `path`: relative to the clone root. `versions`: newest first (`versions[0]` is current), at most SECRET_FILE_HISTORY_MAX. */
+export type VaultFileRecord = SecretVaultFileRecordConfig;
 
-/** Per clone, per managed path: the vault version id that clone last received or pushed. */
-export interface VaultCloneRecord {
-  baselines: Record<string, string>;
-  /** Since when the clone is no longer listed with the repo (absent: listed); see the service's pruning grace. */
-  unlistedAt?: string;
-}
-
-export interface VaultRecord {
-  workspace: string;
-  repoKey: string;
-  files: VaultFileRecord[];
-  /**
-   * Files no longer managed (unmanaged or excluded), their history kept for manual recovery: these
-   * versions count as blob references and are capped like a managed file's. Absent on older records.
-   */
-  retired?: VaultFileRecord[];
-  /** Candidate paths the user turned off. */
-  excluded: string[];
-  /** Keyed by project directory (as `ProjectSummary.path`). */
-  clones: Record<string, VaultCloneRecord>;
-  createdAt: string;
-  updatedAt: string;
-}
+/**
+ * One vault. `retired`: files no longer managed, their history kept for manual recovery (it counts as blob
+ * references and is capped like a managed file's). `excluded`: candidate paths the user turned off.
+ * `clones`: keyed by project directory (as `ProjectSummary.path`).
+ */
+export type VaultRecord = SecretVaultRecordConfig;
 
 /** Inside an `update`: store content first, get its new version (deduplicated by sha256). */
 export interface VaultTransaction {
@@ -136,7 +113,7 @@ export class SecretVaultStore {
     return this.enqueue(() => this.loadNow());
   }
 
-  /** False after an unreadable index: every `update`/`delete` throws SECRET_FILES_UNAVAILABLE. */
+  /** False before load and after an unreadable index: every `update` throws SECRET_FILES_UNAVAILABLE. */
   get writable(): boolean {
     return this.blockedReason === null;
   }
@@ -233,7 +210,7 @@ export class SecretVaultStore {
       return;
     }
     for (const record of parsed.vaults) {
-      this.records.set(secretVaultKey(record.workspace, record.repoKey), record as VaultRecord);
+      this.records.set(secretVaultKey(record.workspace, record.repoKey), record);
     }
     this.rejected = parsed.rejected;
     this.extra = parsed.extra;
@@ -294,7 +271,8 @@ export class SecretVaultStore {
     }
 
     const record = this.normalize(next, workspace, repoKey, current);
-    if (current && canonicalJson({ ...current, updatedAt: "" }) === canonicalJson({ ...record, updatedAt: "" })) {
+    // Keys sorted: a reordered but equal record changes nothing.
+    if (current && stableStringify({ ...current, updatedAt: "" }) === stableStringify({ ...record, updatedAt: "" })) {
       return structuredClone(current);
     }
     await this.requireBlobs(record, current, stored);
@@ -326,7 +304,7 @@ export class SecretVaultStore {
       const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the record";
       throw new SecretVaultStoreError("SECRET_FILES_ERROR", `The vault record is invalid (${where}: ${issue?.message ?? "invalid"}).`);
     }
-    return parsed.data as SecretVaultRecordConfig as VaultRecord;
+    return parsed.data;
   }
 
   /**
@@ -353,7 +331,7 @@ export class SecretVaultStore {
   private async writeIndex(records: Map<string, VaultRecord>): Promise<void> {
     const data = serializeSecretVaultsFile({
       version: 1,
-      vaults: [...records.values()] as SecretVaultRecordConfig[],
+      vaults: [...records.values()],
       rejected: this.rejected,
       extra: this.extra
     });
@@ -487,30 +465,12 @@ function newVersionId(): string {
   return `v_${randomBytes(16).toString("base64url")}`;
 }
 
-function copyUpdatedBy(updatedBy: SecretFileUpdatedBy): SecretFileUpdatedBy {
+function copyUpdatedBy(updatedBy: SecretFileUpdatedBy): SecretVaultUpdatedByRecord {
   return {
     kind: updatedBy.kind,
     ...(updatedBy.threadId !== undefined ? { threadId: updatedBy.threadId } : {}),
     ...(updatedBy.projectName !== undefined ? { projectName: updatedBy.projectName } : {})
   };
-}
-
-/** JSON with object keys sorted, so a reordered but equal record compares equal. */
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) =>
-    item !== null && typeof item === "object" && !Array.isArray(item)
-      ? Object.fromEntries(Object.keys(item).sort().map((k) => [k, (item as Record<string, unknown>)[k]]))
-      : item
-  );
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function errorCode(error: unknown): string {

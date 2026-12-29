@@ -1,5 +1,5 @@
 /**
- * Copy / paste / duplicate of workflow blocks (workflows spec §7.2).
+ * Copy / paste / duplicate of workflow blocks.
  *
  * The clipboard holds JSON with a marker, so a paste recognises its own
  * payload among whatever else the user copied — as `text/plain` (what every
@@ -23,6 +23,7 @@ import {
   type WorkflowNode
 } from "@orquester/api";
 import { workflowEdgeSchema, workflowNodeSchema } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 export const WORKFLOW_CLIPBOARD_MIME = "application/x-orquester-workflow";
 export const WORKFLOW_CLIPBOARD_MARKER = "orquester.workflow-clipboard";
@@ -62,7 +63,7 @@ export function parseWorkflowClipboard(text: string | null | undefined): Workflo
   } catch {
     return null;
   }
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!isRecord(raw)) return null;
   const record = raw as Record<string, unknown>;
   if (record[WORKFLOW_CLIPBOARD_MARKER] !== 1 || !Array.isArray(record.nodes)) return null;
   const nodes: WorkflowNode[] = [];
@@ -95,13 +96,13 @@ function freeNodeName(wanted: string, type: WorkflowNode["type"], taken: Readonl
   return defaultNodeName(type, taken);
 }
 
-/** Rewrite every name in `renames` at once (so A→B, B→C never turns an A into a C). */
+/** Rewrite every name in `renames` at once (so A→B, B→C never turns an A into a C); may change `node` in place. */
 function renameReferences(node: WorkflowNode, renames: ReadonlyMap<string, string>): WorkflowNode {
   if (renames.size === 0) return node;
   const tokens = new Map<string, string>();
   let index = 0;
   for (const from of renames.keys()) tokens.set(from, `Qpaste${index++}Q`);
-  let next = mapNodeTemplateFields(node, (value) => {
+  const next = mapNodeTemplateFields(node, (value) => {
     let out = value;
     for (const [from, token] of tokens) out = rewriteNodeReferences(out, from, token);
     for (const [from, token] of tokens) out = rewriteNodeReferences(out, token, renames.get(from)!);
@@ -109,10 +110,7 @@ function renameReferences(node: WorkflowNode, renames: ReadonlyMap<string, strin
   });
   if (next.type === "agent" && next.config.session.kind === "continue") {
     const renamed = renames.get(next.config.session.fromNode);
-    if (renamed !== undefined) {
-      next = structuredClone(next);
-      if (next.type === "agent" && next.config.session.kind === "continue") next.config.session.fromNode = renamed;
-    }
+    if (renamed !== undefined) next.config.session.fromNode = renamed;
   }
   return next;
 }
@@ -121,8 +119,6 @@ export interface PasteOptions {
   mintId: () => string;
   /** Put the pasted group's top-left corner here (a flow position). Default: the copy's own + {@link PASTE_OFFSET}. */
   at?: { x: number; y: number } | null;
-  /** Extra offset, e.g. a second paste of the same copy. */
-  offset?: number;
 }
 
 export interface PasteResult<W> {
@@ -148,9 +144,8 @@ export function pasteWorkflowClipboard<W extends Pick<Workflow, "nodes" | "edges
   }
   const minX = Math.min(...clip.nodes.map((node) => node.position.x));
   const minY = Math.min(...clip.nodes.map((node) => node.position.y));
-  const shift = options.offset ?? PASTE_OFFSET;
-  const dx = options.at ? snap(options.at.x) - minX : shift;
-  const dy = options.at ? snap(options.at.y) - minY : shift;
+  const dx = options.at ? snap(options.at.x) - minX : PASTE_OFFSET;
+  const dy = options.at ? snap(options.at.y) - minY : PASTE_OFFSET;
 
   const nodes = clip.nodes.map((node) => {
     const copy = renameReferences(structuredClone(node), renames);

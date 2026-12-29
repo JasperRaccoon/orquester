@@ -1,17 +1,8 @@
 /**
- * §3.3 reconcile, asserted headlessly (spec §9: "tested headlessly, not only by
- * restarting a real daemon"). Every restart flavour is driven through a
- * scripted adapter and a temporary in-memory store; the assertions are on the
- * resulting head and on which continuation call the adapter received — and on
- * what a thread's first load closes of the work a dead process left open (one
- * of those on the real store, for what reaches the disk), when a turn that
- * process was running ends (its last write, never the restart), and the
- * launch ids a first load gives the agents an older host launched with none.
- * The late rows those closings write stretch an old turn's range in the
- * thread index, and so does a background agent's late completion: the "Load
- * older" walks over a real index are here, a rewind that keeps such a turn
- * among them — whose late rows past the rewind's cut stay on a page once the
- * window evicts them.
+ * reconcile, tested headlessly: every restart flavour runs on a scripted
+ * adapter and an in-memory store (one test on the real store). The "Load
+ * older" tests walk a real thread index, because late rows stretch an old
+ * turn's range there.
  */
 
 import assert from "node:assert/strict";
@@ -41,13 +32,15 @@ import { createThreadIndex, type ThreadIndex } from "../index/index.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 import { createThreadStore } from "../store/index.ts";
 import {
+  continuationSends,
   createRecordingLogger,
   createScriptedAdapter,
   createTestHost,
+  headOf,
   type FakeThreadStore,
+  type ScriptedAdapter,
   type TestHost
 } from "./testing/index.ts";
-import { isContinuationPrompt } from "./continuation-prompt.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `rc-${(commandSeq += 1)}`;
@@ -65,15 +58,9 @@ async function threadInFlight(): Promise<{ store: FakeThreadStore; threadId: str
   return { store: first.store, threadId, first };
 }
 
-function headOf(store: FakeThreadStore, threadId: string) {
-  const head = store.heads.get(threadId);
-  assert.ok(head, "the head was persisted");
-  return head;
-}
-
 /**
  * Count every read of a thread's LOG the store serves, per thread — the cost
- * the lazy boot (design 2026-09-23, A1) exists to avoid. Installed on the
+ * the lazy boot exists to avoid. Installed on the
  * store the next host is built on, before it is built.
  */
 function countLogReads(store: FakeThreadStore): Map<string, number> {
@@ -97,6 +84,17 @@ function countLogReads(store: FakeThreadStore): Map<string, number> {
     return readEventsFrom(threadId, input);
   };
   return reads;
+}
+
+/** Start a session on the adapter behind the orchestrator's back. */
+async function startSessionFor(adapter: ScriptedAdapter, threadId: string): Promise<void> {
+  await adapter.startSession({
+    threadId,
+    cwd: "/work/project",
+    home: { kind: "account", path: "/tmp/home/acc1" },
+    modelSelection: { model: "test-model" },
+    runtimeMode: "approval-required"
+  });
 }
 
 /** A persisted event, as a host that died mid-command left it in the log. */
@@ -388,7 +386,7 @@ function snapshotItems(read: Awaited<ReturnType<TestHost["orchestrator"]["readTh
   return read.kind === "snapshot" ? read.thread.items : [];
 }
 
-describe("reconcile — the lazy boot (design 2026-09-23, A1)", () => {
+describe("reconcile — the lazy boot", () => {
   it("folds an orphaned thread at boot and never reads an idle one", async () => {
     const first = createTestHost();
     const orphan = await first.createThread({ threadId: "orphan" });
@@ -425,7 +423,7 @@ describe("reconcile — the lazy boot (design 2026-09-23, A1)", () => {
     const logLength = first.store.logs.get(threadId)!.length;
 
     const next = createTestHost({ store: first.store });
-    // Well past §3.4's grace window: this send is never going to happen.
+    // Well past the grace window: this send is never going to happen.
     next.clock.advance(10 * 60_000);
     await next.orchestrator.reconcile();
     await next.settle();
@@ -535,7 +533,7 @@ describe("reconcile — the lazy boot (design 2026-09-23, A1)", () => {
   });
 });
 
-describe("reconcile (§3.3)", () => {
+describe("reconcile", () => {
   it("sends a promptless continuation where the adapter declares it (Codex)", async () => {
     const codex = createScriptedAdapter({
       id: "codex",
@@ -592,6 +590,7 @@ describe("reconcile (§3.3)", () => {
     await next.orchestrator.reconcile();
     await next.settle();
     assert.equal(next.adapter.calls.filter((call) => call.kind === "sendTurn").length, 0);
+    assert.equal(headOf(first.store, threadId).session.status, "error");
     await next.stop();
   });
 
@@ -607,19 +606,16 @@ describe("reconcile (§3.3)", () => {
       session: { ...head.session, status: "ready", activeTurnId: null },
       continueAfterRestart: { turnId: "turn-1", prepared: true }
     });
-    store.logs.get(threadId)?.push({
-      seq: (store.logs.get(threadId)?.length ?? 0) + 1,
-      eventId: "prepared",
-      threadId,
-      type: "thread.session-set",
-      payload: {
-        session: { status: "ready", activeTurnId: null, resumeCursor: { cursor: "turn-1" } }
-      },
-      occurredAt: new Date(0).toISOString(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    } as DomainEvent);
+    const log = store.logs.get(threadId)!;
+    log.push(
+      persisted(
+        threadId,
+        log.length + 1,
+        "thread.session-set",
+        { session: { status: "ready", activeTurnId: null, resumeCursor: { cursor: "turn-1" } } },
+        new Date(0).toISOString()
+      )
+    );
 
     const next = createTestHost({ store, continuationEnabled: () => false });
     await next.orchestrator.reconcile();
@@ -675,7 +671,7 @@ describe("reconcile (§3.3)", () => {
   });
 
   it("an intentional stop does NOT mark a project that opted out", async () => {
-    // §3.3: continuation is opt-in per project over a host-wide default that
+    // continuation is opt-in per project over a host-wide default that
     // is off. The reconcile trusts a marker on its own, so writing one for an
     // opted-out thread is what would resume it — and spend tokens on a turn
     // that may have been halfway through something destructive.
@@ -698,7 +694,7 @@ describe("reconcile (§3.3)", () => {
     await first.stop();
 
     const next = createTestHost({ store, continuationEnabled: () => true });
-    // What the world looked like at the instant the provider was asked. §3.3:
+    // What the world looked like at the instant the provider was asked.
     // "the second write is what makes recovery survive a host that dies
     // BETWEEN resuming and sending".
     const snapshot = (label: string) => ({
@@ -799,7 +795,7 @@ describe("reconcile (§3.3)", () => {
   });
 });
 
-describe("reconcile — an intentional stop's marked turn the host's own teardown settled (§3.3)", () => {
+describe("reconcile — an intentional stop's marked turn the host's own teardown settled", () => {
   /**
    * The session-set ingestion writes when a turn ends: `stopped` settles it
    * `interrupted` (a teardown's, a Stop's), `ready` `completed`.
@@ -847,11 +843,6 @@ describe("reconcile — an intentional stop's marked turn the host's own teardow
     assert.equal(read.kind, "snapshot");
     return read.kind === "snapshot" ? read.thread.turns : [];
   };
-
-  const continuationSends = (host: TestHost) =>
-    host.adapter.calls.filter(
-      (call) => call.kind === "sendTurn" && isContinuationPrompt((call.detail as { input?: string }).input ?? "")
-    );
 
   it("continues it: the next host resumes the turn the teardown settled, and never settles it again", async () => {
     const { store, threadId } = await markedThenTornDown();
@@ -1165,13 +1156,7 @@ describe("reconcile — a host start closes what a dead process left open", () =
     await first.settle();
     const logLength = first.store.logs.get(threadId)!.length;
     const surviving = createScriptedAdapter({ id: "claude" });
-    await surviving.startSession({
-      threadId,
-      cwd: "/work/project",
-      home: { kind: "account", path: "/tmp/home/acc1" },
-      modelSelection: { model: "test-model" },
-      runtimeMode: "approval-required"
-    });
+    await startSessionFor(surviving, threadId);
     const next = createTestHost({
       store: first.store,
       adapters: { claude: surviving },
@@ -1191,13 +1176,7 @@ describe("reconcile — a host start closes what a dead process left open", () =
     await next.orchestrator.reconcile();
     // A session came up for the thread between the boot and its first load:
     // whatever it runs is its own to settle.
-    await next.adapter.startSession({
-      threadId,
-      cwd: "/work/project",
-      home: { kind: "account", path: "/tmp/home/acc1" },
-      modelSelection: { model: "test-model" },
-      runtimeMode: "approval-required"
-    });
+    await startSessionFor(next.adapter, threadId);
     await next.orchestrator.readThread(threadId);
     await next.settle();
     assert.equal(store.logs.get(threadId)!.length, logLength);
@@ -1247,7 +1226,7 @@ describe("reconcile — a host start closes what a dead process left open", () =
     await store.saveFoldSnapshot({
       threadId,
       seq: logLength,
-      logBytes: await store.logLength(threadId),
+      logBytes: (await store.readEventsFrom(threadId, { byteOffset: 0, afterSeq: 0 })).logBytes,
       state: foldThread(store.logs.get(threadId)!),
       extras: { revertedTo: null, titleManual: false }
     });
@@ -1589,17 +1568,15 @@ describe("reconcile — a crash-settled turn ends when its process died", () => 
     appendStrandedTurn(first.store, threadId, requestedAt);
     const log = first.store.logs.get(threadId)!;
     // A line written after the request, stamped seconds before it.
-    log.push({
-      seq: log.length + 1,
-      eventId: "late-flush",
-      threadId,
-      type: "thread.message-sent",
-      payload: { messageId: "assistant:late", role: "assistant", text: "late", streaming: false, turnId: null },
-      occurredAt: new Date(Date.parse(requestedAt) - 2_000).toISOString(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    } as DomainEvent);
+    log.push(
+      persisted(
+        threadId,
+        log.length + 1,
+        "thread.message-sent",
+        { messageId: "assistant:late", role: "assistant", text: "late", streaming: false, turnId: null },
+        new Date(Date.parse(requestedAt) - 2_000).toISOString()
+      )
+    );
 
     const next = createTestHost({ store: first.store });
     next.clock.advance(10 * 60_000);
@@ -1617,17 +1594,15 @@ describe("reconcile — a crash-settled turn ends when its process died", () => 
     await first.settle();
     await first.stop();
     const log = first.store.logs.get(threadId)!;
-    log.push({
-      seq: log.length + 1,
-      eventId: "no-time",
-      threadId,
-      type: "thread.message-sent",
-      payload: { messageId: "assistant:x", role: "assistant", text: "x", streaming: false, turnId: "turn-1" },
-      occurredAt: "not a time",
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    } as DomainEvent);
+    log.push(
+      persisted(
+        threadId,
+        log.length + 1,
+        "thread.message-sent",
+        { messageId: "assistant:x", role: "assistant", text: "x", streaming: false, turnId: "turn-1" },
+        "not a time"
+      )
+    );
 
     const next = createTestHost({ store: first.store, continuationEnabled: () => false });
     next.clock.advance(3_600_000);
@@ -1789,13 +1764,7 @@ describe("reconcile — a first load gives a legacy agent the launch id an older
     const { store, threadId, logLength } = await legacyThread("opencode");
     const next = hostFor("opencode", store);
     await next.orchestrator.reconcile();
-    await next.adapter.startSession({
-      threadId,
-      cwd: "/work/project",
-      home: { kind: "account", path: "/tmp/home/acc1" },
-      modelSelection: { model: "test-model" },
-      runtimeMode: "approval-required"
-    });
+    await startSessionFor(next.adapter, threadId);
     await next.orchestrator.readThread(threadId);
     await next.settle();
     assert.equal(store.logs.get(threadId)!.length, logLength);

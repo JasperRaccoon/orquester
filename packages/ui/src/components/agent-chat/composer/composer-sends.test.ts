@@ -1,6 +1,6 @@
 /**
  * A send in flight belongs to the thread it left from, not to the composer
- * that sent it (§7.4): a project switch unmounts that composer while the post
+ * that sent it: a project switch unmounts that composer while the post
  * keeps retrying, and the one that shows the thread when its tab comes back
  * must still see it — or the user sends the same message a second time.
  */
@@ -56,8 +56,8 @@ describe("the per-thread in-flight send registry", () => {
 });
 
 /**
- * A thread's queued sends leave one at a time, across store generations
- * (§7.4): the generation a project switch tore down may still be posting the
+ * A thread's queued sends leave one at a time, across store generations:
+ * the generation a project switch tore down may still be posting the
  * head of the queue when the thread's next generation reaches a boundary, and
  * sending the next message then let it overtake — or, when the first failed
  * and was held at the front, jump — the one still on its way.

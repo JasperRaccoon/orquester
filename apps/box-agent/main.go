@@ -1,5 +1,5 @@
-// orq-agent: the program Orquester runs in every box (spec
-// docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md §5).
+// orq-agent: the program
+// Orquester runs in every box.
 //
 //	orq-agent run [--data-dir DIR]          serve in the foreground (containers, macOS job step)
 //	orq-agent install-service [--data-dir DIR] [--dry-run]    systemd unit / LaunchAgent / Windows service, then start it
@@ -72,33 +72,13 @@ func flagValue(args []string, name string) (string, []string) {
 // [--data-dir DIR] [--dry-run]. Anything else is refused, so a typo cannot
 // install for real what was meant as a dry run.
 func parseServiceArgs(args []string) (agent.ServiceOptions, error) {
-	var opts agent.ServiceOptions
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--dry-run":
-			opts.DryRun = true
-		case arg == "--data-dir":
-			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
-				return opts, errors.New("--data-dir needs a directory")
-			}
-			opts.DataDir = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--data-dir="):
-			opts.DataDir = strings.TrimPrefix(arg, "--data-dir=")
-			if opts.DataDir == "" {
-				return opts, errors.New("--data-dir needs a directory")
-			}
-		default:
-			return opts, fmt.Errorf("unknown argument %q", arg)
-		}
-	}
-	return opts, nil
+	opts, err := parseInstallArgs(args, false)
+	return agent.ServiceOptions{DataDir: opts.DataDir, DryRun: opts.DryRun}, err
 }
 
-// parseDesktopHelperArgs reads install-desktop-helper's and uninstall-desktop-helper's flags:
-// [--user NAME] [--data-dir DIR] [--dry-run]; anything else is refused.
-func parseDesktopHelperArgs(args []string, withUser bool) (agent.DesktopHelperOptions, error) {
+// parseInstallArgs reads the flags of the commands that install or remove a service or the
+// desktop helper: [--data-dir DIR] [--dry-run], and withUser a required --user NAME.
+func parseInstallArgs(args []string, withUser bool) (agent.DesktopHelperOptions, error) {
 	var opts agent.DesktopHelperOptions
 	value := func(i int, name string) (string, error) {
 		if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
@@ -163,7 +143,7 @@ func run(args []string) int {
 		return 0
 	case "install-desktop-helper", "uninstall-desktop-helper":
 		install := command == "install-desktop-helper"
-		opts, err := parseDesktopHelperArgs(args, install)
+		opts, err := parseInstallArgs(args, install)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "orq-agent %s: %v\nusage: orq-agent install-desktop-helper --user NAME [--data-dir DIR] [--dry-run]\n       orq-agent uninstall-desktop-helper [--data-dir DIR] [--dry-run]\n", command, err)
 			return 2

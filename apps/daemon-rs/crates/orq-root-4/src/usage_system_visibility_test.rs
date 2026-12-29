@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/usage-system-visibility.test.ts
+use crate::agent_account_identity::agent_account_identity_test::jwt;
 use crate::usage_sources::{ShouldHideSystemUsageOptions, should_hide_system_usage};
 use orq_config_3::config_pkg::AgentAccountAgent::{Claude, Codex};
-use rt::json::{Value, stringify};
+use rt::date;
 use rt::testing::{TempDir, temp_dir};
-use rt::{base64, date};
 use serde_json::json;
 
 fn now() -> i64 {
@@ -14,10 +14,6 @@ fn past() -> i64 {
 }
 fn future() -> i64 {
     now() + 60 * 60_000
-}
-fn fake_jwt(claims: Value) -> String {
-    let b64 = |value: &Value| base64::encode_url(stringify(value));
-    format!("{}.{}.sig", b64(&json!({ "alg": "none" })), b64(&claims))
 }
 
 async fn hides_claude(expires_at: i64) -> bool {
@@ -34,12 +30,12 @@ struct Auth {
     expires_at: Option<i64>,
 }
 fn write_codex_auth(dir: &TempDir, home: &str, auth: Auth) {
-    let mut tokens = json!({ "access_token": fake_jwt(json!({ "exp": auth.expires_at.unwrap_or_else(future) / 1000 })) });
+    let mut tokens = json!({ "access_token": jwt(json!({ "exp": auth.expires_at.unwrap_or_else(future) / 1000 })) });
     if let Some(id) = auth.account_id {
         tokens["account_id"] = json!(id);
     }
     if let Some(email) = auth.email {
-        tokens["id_token"] = json!(fake_jwt(json!({ "email": email })));
+        tokens["id_token"] = json!(jwt(json!({ "email": email })));
     }
     dir.write(&format!("{home}/auth.json"), json!({ "tokens": tokens }).to_string());
 }

@@ -1,6 +1,6 @@
 /**
  * Run one command in a box and collect its output — the box twin of a
- * promisified `execFile` (spec §8.7, §8.8). Callers that today shell out on the
+ * promisified `execFile`. Callers that today shell out on the
  * host (GitService's runner, the workflow project helpers) get the same
  * contract back, so their parsing and error handling stay unchanged:
  *
@@ -14,13 +14,14 @@
  * - a link drop ends a non-detached process with `SIGHUP` and rejects the same
  *   way as a signal death.
  *
- * Paths: `cwd` is a HOST path (the box mirrors host paths, spec §8.6) and is
+ * Paths: `cwd` is a HOST path (the box mirrors host paths) and is
  * mapped with `hostToBoxPath` here. Arguments are passed through unchanged.
  * Nothing about the command's env or output is logged.
  */
 
 import { hostToBoxPath } from "@orquester/api";
 
+import { BOX_DISCONNECTED, disconnectedError } from "../../client/mux.ts";
 import type { BoxConnection, BoxProcess } from "../../contracts.ts";
 
 export interface BoxRunOptions {
@@ -28,14 +29,10 @@ export interface BoxRunOptions {
   cwd?: string;
   /** Merged over `orq-agent`'s own environment. */
   env?: Record<string, string>;
-  envUnset?: string[];
   /** Kill the process after this many ms (SIGTERM), like execFile's `timeout`. */
   timeout?: number;
   /** Per-stream output cap in bytes (default 64 MiB). */
   maxBuffer?: number;
-  /** Written to stdin, which is then closed. Without it stdin is closed at once. */
-  input?: string | Uint8Array;
-  signal?: AbortSignal;
 }
 
 export interface BoxRunResult {
@@ -64,17 +61,33 @@ export class BoxRunError extends Error {
 
 const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
 
-/** Resolves once a box process is running; rejects with its spawn error (or an exit before it ran). */
-export function waitSpawned(proc: BoxProcess): Promise<void> {
-  if (proc.pid !== null) return Promise.resolve();
+/** Whether a box process was given up on because the link dropped: it may be running in the box. */
+export function isLinkLost(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === BOX_DISCONNECTED;
+}
+
+/**
+ * Resolves once a box process is running; rejects with its spawn error (or an exit before it ran),
+ * and with an {@link isLinkLost} error when the link dropped before the box confirmed a detached one.
+ *
+ * `listen` runs within the spawn event: attach the listeners of what follows there, not after the
+ * await, which resumes only after the exit of a process that is over at once.
+ */
+export function waitSpawned(proc: BoxProcess, listen: () => void): Promise<void> {
+  if (proc.pid !== null) {
+    listen();
+    return Promise.resolve();
+  }
   return new Promise<void>((resolve, reject) => {
     const cleanup = (): void => {
       proc.off("spawn", onSpawn);
       proc.off("error", onError);
       proc.off("exit", onExit);
+      proc.off("detached", onDetached);
     };
     const onSpawn = (): void => {
       cleanup();
+      listen();
       resolve();
     };
     const onError = (error: Error): void => {
@@ -85,9 +98,14 @@ export function waitSpawned(proc: BoxProcess): Promise<void> {
       cleanup();
       reject(new Error(`The process ended before it started (${code !== null ? `exit ${code}` : signal ?? "no status"}).`));
     };
+    const onDetached = (): void => {
+      cleanup();
+      reject(disconnectedError());
+    };
     proc.on("spawn", onSpawn);
     proc.on("error", onError);
     proc.on("exit", onExit);
+    proc.on("detached", onDetached);
   });
 }
 
@@ -134,9 +152,7 @@ export function runInBox(connection: BoxConnection, file: string, args: readonly
         command: file,
         args: [...args],
         ...(options.cwd !== undefined ? { cwd: hostToBoxPath(connection.paths, options.cwd) } : {}),
-        ...(options.env ? { env: options.env } : {}),
-        ...(options.envUnset?.length ? { envUnset: options.envUnset } : {}),
-        ...(options.signal ? { signal: options.signal } : {})
+        ...(options.env ? { env: options.env } : {})
       });
     } catch (error) {
       reject(error);
@@ -202,12 +218,8 @@ export function runInBox(connection: BoxConnection, file: string, args: readonly
     }
 
     child.stdin.on("error", () => {
-      // The process may exit before reading its input; the exit tells the story.
+      // The process may exit before its stdin is closed; the exit tells the story.
     });
-    if (options.input !== undefined) {
-      child.stdin.end(options.input);
-    } else {
-      child.stdin.end();
-    }
+    child.stdin.end();
   });
 }

@@ -1,4 +1,4 @@
-// The Storage view's guarded actions (design §4): delete, rename and download any
+// The Storage view's guarded actions: delete, rename and download any
 // scanned path on the host the service user may touch, outside the /api/fs
 // sandbox; a delete it lacks permission for is finished as root where the host
 // gives it passwordless sudo. Every request is re-judged by the guard against the
@@ -21,6 +21,7 @@ import {
   type StorageRenameRequest,
   type StorageRenameResponse
 } from "@orquester/api";
+import { renameTargetTaken } from "@orquester/config/fs";
 
 import { sendFileDownload, sendFolderZip } from "../download";
 import { fsPathFromQuery } from "../fs-path-query";
@@ -101,7 +102,7 @@ export function registerStorageActionRoutes(app: FastifyInstance, deps: StorageA
 
   // Same parent only (not a move), never onto an existing entry. Like
   // /api/fs/rename the leaf stays literal (renaming a symlink renames the link),
-  // a case-only rename of the same inode goes through, and sessions inside a
+  // a case-only rename of the same entry goes through, and sessions inside a
   // renamed dir are left alone (their cwd follows the inode).
   app.post(storageRoutes.rename, async (request, reply): Promise<StorageRenameResponse | void> => {
     if (!deps.supported) return unsupported(reply);
@@ -121,7 +122,7 @@ export function registerStorageActionRoutes(app: FastifyInstance, deps: StorageA
       if (newName === basename(source)) return { ok: true, path: source };
       const parent = dirname(source);
       const target = join(parent, newName);
-      const targetActions = guard.actionsFor(target, checked.stats.isDirectory() ? "dir" : "file");
+      const targetActions = guard.actionsFor(target);
       if (targetActions.rename) {
         return fail(reply, 403, "STORAGE_FORBIDDEN", `Can't rename it to "${newName}": ${targetActions.rename}`);
       }
@@ -129,8 +130,7 @@ export function registerStorageActionRoutes(app: FastifyInstance, deps: StorageA
       if (checked.actions.download && !targetActions.download) {
         return fail(reply, 403, "STORAGE_FORBIDDEN", `Can't rename it to "${newName}": that would make it downloadable. ${checked.actions.download}`);
       }
-      const existing = await lstat(target).catch(() => null);
-      if (existing && !(existing.dev === checked.stats.dev && existing.ino === checked.stats.ino)) {
+      if (await renameTargetTaken(source, target)) {
         return fail(reply, 409, "STORAGE_EXISTS", `A file or folder named "${newName}" already exists.`);
       }
       await rename(source, target);
@@ -248,8 +248,9 @@ function run(command: string, args: string[]): Promise<{ code: number; stderr: s
   return new Promise((resolve) => {
     const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, LC_ALL: "C" } });
     let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-      if (stderr.length < 16_384) stderr += chunk.toString("utf8");
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stderr.length < 16_384) stderr += chunk;
     });
     child.on("error", (error) => resolve({ code: -1, stderr: error.message }));
     child.on("close", (code) => resolve({ code: code ?? -1, stderr }));

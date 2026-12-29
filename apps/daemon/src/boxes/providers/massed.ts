@@ -18,14 +18,13 @@ import type {
   ProviderCallOptions,
   ProviderCreateResult,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { detachedStartCommand, gpuSizeLabel, hourly, isNotFound, isoTime, num, requireCredential, str, validateWith } from "./gpu-common.ts";
-import { ProviderHttpError, boxIdFromInstanceName, providerRequest } from "./http.ts";
+import { bearer, detachedStartCommand, gpuSizeLabel, hourly, isoTime, num, refField, str, validateWith } from "./gpu-common.ts";
+import { ProviderHttpError, boxIdFromInstanceName, isNotFound, providerDelete, providerRequest } from "./http.ts";
 
 const PROVIDER = "Massed Compute";
 const API = "https://vm.massedcompute.com/api/v1";
@@ -58,10 +57,6 @@ interface MassedInstance {
   product?: { name?: string; price_hr?: string | number };
 }
 
-function headers(credentials: ProviderCredentials): Record<string, string> {
-  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", PROVIDER)}` };
-}
-
 /** `gpu_2x_h100_sxm5` / "2x H100 SXM5" → model and count. */
 export function massedGpu(name: string, description: string | undefined): { model: string; count: number } | null {
   const fromName = /^gpu_(\d+)x_(.+)$/.exec(name);
@@ -90,23 +85,17 @@ function instanceState(instance: MassedInstance): ProviderInstanceState {
   return "pending";
 }
 
-function instanceUuid(ref: ProviderInstanceRef): string {
-  const id = ref.uuid;
-  if (typeof id !== "string" || id.length === 0) throw new Error(`${PROVIDER}: the box record has no instance id`);
-  return id;
-}
-
 async function inventory(credentials: ProviderCredentials, options: ProviderCallOptions): Promise<Record<string, MassedProduct>> {
   const { data } = await providerRequest<{ gpu_inventory?: Record<string, MassedProduct> }>(
     PROVIDER,
-    { url: `${API}/gpu-inventory`, headers: headers(credentials) },
+    { url: `${API}/gpu-inventory`, headers: bearer(credentials, PROVIDER) },
     options
   );
   return data?.gpu_inventory ?? {};
 }
 
 async function images(credentials: ProviderCredentials, options: ProviderCallOptions): Promise<MassedImage[]> {
-  const { data } = await providerRequest<{ images?: MassedImage[] }>(PROVIDER, { url: `${API}/images`, headers: headers(credentials) }, options);
+  const { data } = await providerRequest<{ images?: MassedImage[] }>(PROVIDER, { url: `${API}/images`, headers: bearer(credentials, PROVIDER) }, options);
   return data?.images ?? [];
 }
 
@@ -114,7 +103,7 @@ async function getInstance(credentials: ProviderCredentials, uuid: string, optio
   try {
     const { data } = await providerRequest<{ runningInstance?: MassedInstance | null }>(
       PROVIDER,
-      { url: `${API}/instance/${encodeURIComponent(uuid)}`, headers: headers(credentials) },
+      { url: `${API}/instance/${encodeURIComponent(uuid)}`, headers: bearer(credentials, PROVIDER) },
       options
     );
     return data?.runningInstance ?? null;
@@ -125,11 +114,7 @@ async function getInstance(credentials: ProviderCredentials, uuid: string, optio
 }
 
 async function deleteSshKey(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/ssh-keys/${id}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/ssh-keys/${id}`, bearer(credentials, PROVIDER), options);
 }
 
 export const massedAdapter: BoxProviderAdapter = {
@@ -146,7 +131,7 @@ export const massedAdapter: BoxProviderAdapter = {
 
   validate(credentials, options) {
     return validateWith(PROVIDER, options.signal, () =>
-      providerRequest(PROVIDER, { method: "POST", url: `${API}/account/token/validation`, headers: headers(credentials) }, options)
+      providerRequest(PROVIDER, { method: "POST", url: `${API}/account/token/validation`, headers: bearer(credentials, PROVIDER) }, options)
     );
   },
 
@@ -200,13 +185,13 @@ export const massedAdapter: BoxProviderAdapter = {
 
     const { data: keyData } = await providerRequest<{ sshKey?: { id?: number; name?: string } }>(
       PROVIDER,
-      { method: "POST", url: `${API}/ssh-keys`, headers: headers(credentials), body: { name: request.name, publicKey: request.sshPublicKey }, attempts: 1 },
+      { method: "POST", url: `${API}/ssh-keys`, headers: bearer(credentials, PROVIDER), body: { name: request.name, publicKey: request.sshPublicKey }, attempts: 1 },
       options
     );
     const sshKeyId = num(keyData?.sshKey?.id);
     const keyName = str(keyData?.sshKey?.name) ?? request.name;
 
-    let uuid: string | null = null;
+    let uuid: string | null;
     try {
       // One attempt: launch has no idempotency key.
       const { data } = await providerRequest<{ response?: string; warning?: string }>(
@@ -214,7 +199,7 @@ export const massedAdapter: BoxProviderAdapter = {
         {
           method: "POST",
           url: `${API}/instance/launch`,
-          headers: headers(credentials),
+          headers: bearer(credentials, PROVIDER),
           body: {
             imageId,
             productName: request.size,
@@ -229,14 +214,15 @@ export const massedAdapter: BoxProviderAdapter = {
         options
       );
       uuid = str(data?.response);
+      if (!uuid) throw new Error(`${PROVIDER}: the launch response carried no instance id`);
     } catch (error) {
-      // A 4xx launched nothing: drop the key again. Anything else may have launched; destroy removes it.
-      if (sshKeyId !== null && error instanceof ProviderHttpError && error.status >= 400 && error.status < 500) {
-        await deleteSshKey(credentials, sshKeyId, options).catch(() => undefined);
+      // Drop the key here: without an instance nothing else finds it. A launch cut off by the daemon's
+      // stop may have started one, which the next daemon takes over with its key.
+      if (sshKeyId !== null && !options.signal.aborted) {
+        await deleteSshKey(credentials, sshKeyId, { signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
       }
       throw error;
     }
-    if (!uuid) throw new Error(`${PROVIDER}: the launch response carried no instance id`);
     return {
       ref: { uuid, sshKeyId, product: request.size },
       hourlyUsd: hourly((num(product.instance_type?.price_cents_per_hour) ?? 0) / 100)
@@ -244,7 +230,7 @@ export const massedAdapter: BoxProviderAdapter = {
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {
-    const instance = await getInstance(credentials, instanceUuid(ref), options);
+    const instance = await getInstance(credentials, refField(PROVIDER, str(ref.uuid), "instance id"), options);
     if (!instance) return { state: "gone", detail: "No longer exists in Massed Compute", publicIp: null, hourlyUsd: null };
     return {
       state: instanceState(instance),
@@ -255,11 +241,11 @@ export const massedAdapter: BoxProviderAdapter = {
   },
 
   async destroy(credentials, ref, options): Promise<void> {
-    const uuid = instanceUuid(ref);
+    const uuid = refField(PROVIDER, str(ref.uuid), "instance id");
     try {
       await providerRequest(
         PROVIDER,
-        { method: "POST", url: `${API}/instance/terminate`, headers: headers(credentials), body: { instanceUuids: [uuid] }, okStatuses: [404] },
+        { method: "POST", url: `${API}/instance/terminate`, headers: bearer(credentials, PROVIDER), body: { instanceUuids: [uuid] }, okStatuses: [404] },
         options
       );
     } catch (error) {
@@ -274,7 +260,7 @@ export const massedAdapter: BoxProviderAdapter = {
       // Refs from listManaged know the key only by its name (= the instance name).
       const { data } = await providerRequest<{ sshKeys?: Array<{ id?: number; name?: string }> }>(
         PROVIDER,
-        { url: `${API}/ssh-keys`, headers: headers(credentials) },
+        { url: `${API}/ssh-keys`, headers: bearer(credentials, PROVIDER) },
         options
       );
       sshKeyId = num(data?.sshKeys?.find((key) => key.name === keyName)?.id);
@@ -285,7 +271,7 @@ export const massedAdapter: BoxProviderAdapter = {
   async listManaged(credentials, options): Promise<ProviderManagedInstance[]> {
     const { data } = await providerRequest<{ runningInstances?: MassedInstance[] }>(
       PROVIDER,
-      { url: `${API}/instance`, headers: headers(credentials) },
+      { url: `${API}/instance`, headers: bearer(credentials, PROVIDER) },
       options
     );
     return (data?.runningInstances ?? [])

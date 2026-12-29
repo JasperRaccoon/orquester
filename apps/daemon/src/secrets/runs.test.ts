@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import test, { type TestContext } from "node:test";
 
 import { USER_PRINCIPAL } from "@orquester/api/agent-chat";
 
 import type { BoxConnection, BoxExecOptions } from "../boxes/contracts.ts";
+import { ScriptedProcess } from "../boxes/testing.ts";
 import { createMasker, SecretRuns, type SecretRunMachinesPort } from "./runs.ts";
 import { SecretsError, SecretsService } from "./service.ts";
 
@@ -95,38 +94,21 @@ test("cancel stops a running run; its chat closing stops it too", async (t) => {
 // A paired machine
 // ---------------------------------------------------------------------------
 
-class FakeProcess extends EventEmitter {
-  readonly stdin = new PassThrough();
-  readonly stdout = new PassThrough();
-  readonly stderr = new PassThrough();
-  readonly pid = 42;
-  readonly procId: string | null = null;
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  killed = false;
-  readonly signals: string[] = [];
-  kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
-    this.signals.push(signal);
-    return true;
-  }
-  resize(): void {}
-}
-
 function fakeMachine() {
-  const execs: { options: BoxExecOptions; process: FakeProcess }[] = [];
-  const attaches: { procId: string; from: number; process: FakeProcess }[] = [];
+  const execs: { options: BoxExecOptions; process: ScriptedProcess }[] = [];
+  const attaches: { procId: string; from: number; process: ScriptedProcess }[] = [];
   const status = new Set<(connected: boolean) => void>();
   const connection = {
     connected: true,
     sys: { os: "linux" },
     exec(options: BoxExecOptions) {
-      const process = new FakeProcess();
+      const process = new ScriptedProcess(42);
       execs.push({ options, process });
       queueMicrotask(() => process.emit("spawn"));
       return process;
     },
     attach(procId: string, from: number) {
-      const process = new FakeProcess();
+      const process = new ScriptedProcess(42);
       attaches.push({ procId, from, process });
       return process;
     },
@@ -138,8 +120,7 @@ function fakeMachine() {
   };
   const port: SecretRunMachinesPort = {
     forRun: (machineId) =>
-      machineId === "ts:pc" ? { ok: true, name: "jasper-pc", connection: connection as unknown as BoxConnection } : { ok: false, status: 404, code: "MACHINE_NOT_FOUND", message: "No such machine." },
-    name: () => "jasper-pc"
+      machineId === "ts:pc" ? { ok: true, name: "jasper-pc", connection: connection as unknown as BoxConnection } : { ok: false, status: 404, code: "MACHINE_NOT_FOUND", message: "No such machine." }
   };
   return { port, execs, attaches, reconnect: () => [...status].forEach((listener) => listener(true)) };
 }
@@ -153,7 +134,7 @@ test("a machine run of a project secret: env only, detached, re-followed from th
 
   const started = await runs.start({ threadId: "t-1", projectPath: project, body: { secrets: ["KS_PASS"], command, machineId: "ts:pc", cwd: "/home/jasper/arcade" } });
   assert.equal(started.machineName, "jasper-pc");
-  const [{ options, process }] = machine.execs as [{ options: BoxExecOptions; process: FakeProcess }];
+  const [{ options, process }] = machine.execs as [{ options: BoxExecOptions; process: ScriptedProcess }];
   assert.equal(options.env?.KS_PASS, VALUE);
   assert.ok(!JSON.stringify([options.command, options.args]).includes(VALUE));
   assert.equal(options.detach?.procId, started.runId);
@@ -183,6 +164,16 @@ test("the masker drops the cut start of a tail and masks values split across chu
   assert.equal(masker.mask(Buffer.from("x abcdefgh y"), false, false), "x «secret:A_KEY» y");
 });
 
+test("the masker masks a complete value whole where a running end is held back and where a cut tail starts", () => {
+  // Its last character could start it again; its hex spelling (22 bytes) decides how much of a cut tail goes.
+  const masker = createMasker({ A_KEY: "s3cr3t-keys" });
+  assert.equal(masker.mask(Buffer.from("pw s3cr3t-keys"), true, false), "pw «secret:A_KEY»");
+  assert.equal(masker.mask(Buffer.from(`${"x".repeat(20)}s3cr3t-keys tail`), false, true), "«secret:A_KEY» tail");
+  // What follows the complete value may start another one: it stays held back.
+  const overlap = createMasker({ A_KEY: "abcd1234", B_KEY: "1234wxyz" });
+  assert.equal(overlap.mask(Buffer.from("[abcd1234wx"), true, false), "[«secret:A_KEY»");
+});
+
 test("the masker catches a value inside a longer base64 text, its trimmed form, and overlapping values", () => {
   const basic = Buffer.from("jasper:hunter2-Sup3r").toString("base64");
   const masker = createMasker({ PASS: "hunter2-Sup3r\n" });
@@ -199,16 +190,15 @@ test("a stop sent while the machine's link is down reaches the process when the 
   const released: string[] = [];
   const connect = new Set<(connection: BoxConnection) => void>();
   const link = {
-    boxId: "box-1",
     connected: true,
     sys: { os: "linux" },
     exec: () => {
-      const process = new FakeProcess();
+      const process = new ScriptedProcess(42);
       queueMicrotask(() => process.emit("spawn"));
       return process;
     },
     attach: (procId: string) => {
-      const handle = new FakeProcess();
+      const handle = new ScriptedProcess(42);
       attached.set(procId, handle);
       return handle;
     },
@@ -223,9 +213,9 @@ test("a stop sent while the machine's link is down reaches the process when the 
       return undefined;
     }
   };
-  const attached = new Map<string, FakeProcess>();
+  const attached = new Map<string, ScriptedProcess>();
   const listed: { procId: string; running: boolean; outputBytes: number }[] = [];
-  const port: SecretRunMachinesPort = { forRun: () => ({ ok: true, name: "jasper-pc", connection: link as unknown as BoxConnection }), name: () => "jasper-pc" };
+  const port: SecretRunMachinesPort = { forRun: () => ({ ok: true, name: "jasper-pc", connection: link as unknown as BoxConnection }) };
   const root = await mkdtemp(join(tmpdir(), "orquester-secret-runs-"));
   const service = new SecretsService({
     file: join(root, "secrets.json"),

@@ -1,5 +1,5 @@
 /**
- * Agent host — the test kit every host package may use (spec §9).
+ * Agent host — the test kit every host package may use.
  *
  * `ScriptedAdapter` plus in-memory `ThreadStore` / `Ingestion` /
  * `CheckpointService` fakes and a manual event clock. Elapsed-time tests use
@@ -28,6 +28,21 @@ export {
 } from "./fakes.ts";
 export { createTestHost, type TestHost, type TestHostOptions } from "./harness.ts";
 export {
-  type LaunchConfigStore,
-  type ThreadLaunchConfig
-} from "../launch-config.ts";
+  HOST_GOALS,
+  PROVIDER_GOALS,
+  activities,
+  callsOf,
+  clockFrom,
+  completeTurn,
+  continuationSends,
+  gateStart,
+  headOf,
+  historyEvents,
+  logOf,
+  openApproval,
+  pushActivity,
+  pushGoal,
+  sessionSet,
+  translateTurns,
+  until
+} from "./thread-events.ts";

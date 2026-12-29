@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/forwards.ts: port forwards from a leased device to its chat's project (tailnet machines spec
-//! 2026-11-22 §4.6): Metro and other dev servers reach simulators on the owner's machines.
+//! Port of apps/daemon/src/devices/forwards.ts: port forwards from a leased device to its chat's project:
+//! Metro and other dev servers reach simulators on the owner's machines.
 //!
 //! - **Where things run.** The device runs on its host's machine (this host, or a box: a rented one or the owner's paired machine);
 //!   the project on the daemon host or in its project box ([`DeviceForwardLink::project_machine`]).
@@ -24,8 +24,9 @@ use orq_boxes_temporary_1::boxes::temporary::project_forwards::{
     ProjectBoxForward, ProjectBoxForwardBind, ProjectBoxForwardOpener, ProjectBoxForwardOptions,
 };
 use orq_config_3::config_pkg::StoredDeviceLease;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric};
+use orq_devices_1::devices::errors::{invalid, unavailable};
 use orq_devices_1::devices::host::DeviceCommandResult;
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::console::Logger;
 use rt::json::Value;
 use rt::net::{self, ConnectOptions, Server, ServerOptions, Socket, create_server};
@@ -95,6 +96,8 @@ pub struct DeviceForwardTarget {
 #[derive(Clone)]
 pub struct DeviceForwardsDeps {
     pub link: Option<Rc<dyn DeviceForwardLink>>,
+    /// `live(lease_id)`: whether the lease still holds its device.
+    pub live: Rc<dyn Fn(&str) -> bool>,
     /// `changed(lease_id, forwards)`: the lease's wanted forwards changed; persist them with it.
     pub changed: Rc<dyn Fn(&str, &[DevicePortForward])>,
     /// Only `info` and `warn` are used.
@@ -109,14 +112,8 @@ const MAX_PORT: i64 = 65_535;
 /// How long Metro's `/status` may take to answer.
 const METRO_PROBE_MS: i64 = 3_000;
 
-#[derive(Clone)]
-struct Active {
-    forward: DevicePortForward,
-    listener: Option<Rc<dyn DeviceListener>>,
-}
-
-/// One lease's [`Active`]s by device port, shared by the change that is making them.
-type ActiveForwards = Rc<RefCell<IndexMap<i64, Active>>>;
+/// What listens for one lease by device port (`None`: a forward that needs no listener), shared by the change that is making them.
+type ActiveForwards = Rc<RefCell<IndexMap<i64, Option<Rc<dyn DeviceListener>>>>>;
 
 pub fn same_machine(a: &DeviceMachine, b: &DeviceMachine) -> bool {
     a == b
@@ -141,12 +138,6 @@ pub fn stored_forwards(lease: &StoredDeviceLease) -> Vec<DevicePortForward> {
 fn valid_port(value: i64, min: i64) -> bool {
     (min..=MAX_PORT).contains(&value)
 }
-fn invalid(message: impl Into<String>) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, message).into()
-}
-fn unavailable(message: impl Into<String>) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into()
-}
 async fn close_quietly(listener: Option<Rc<dyn DeviceListener>>) {
     if let Some(listener) = listener {
         listener.close().await.ok();
@@ -170,12 +161,12 @@ pub struct DeviceForwards {
     wanted: RefCell<IndexMap<String, Vec<DevicePortForward>>>,
     /// What listens now, by lease and device port.
     active: RefCell<IndexMap<String, ActiveForwards>>,
-    /// One change at a time per lease: the tail of its queue.
-    queues: RefCell<IndexMap<String, Promise<()>>>,
+    /// One change at a time per lease.
+    queue: KeyedQueue,
 }
 impl DeviceForwards {
     pub fn new(deps: DeviceForwardsDeps) -> Rc<Self> {
-        Rc::new(Self { deps, wanted: RefCell::default(), active: RefCell::default(), queues: RefCell::default() })
+        Rc::new(Self { deps, wanted: RefCell::default(), active: RefCell::default(), queue: KeyedQueue::default() })
     }
 
     /// The lease's wanted forwards (a copy).
@@ -194,7 +185,7 @@ impl DeviceForwards {
     /// owner or agent.
     pub fn add(self: &Rc<Self>, target: DeviceForwardTarget, request: DeviceForwardRequest) -> Promise<rt::Result<Vec<DevicePortForward>>> {
         let (this, lease_id) = (self.clone(), target.lease.id.clone());
-        self.serial(&target.lease.id.clone(), async move {
+        self.queue.run(&target.lease.id.clone(), async move {
             let forward = DevicePortForward { device_port: request.device_port, target_port: request.target_port.unwrap_or(request.device_port), auto: request.auto };
             if !valid_port(forward.device_port, MIN_DEVICE_PORT) {
                 return Err(invalid(format!("The device port must be a whole number from {MIN_DEVICE_PORT} to {MAX_PORT}.")));
@@ -203,13 +194,23 @@ impl DeviceForwards {
                 return Err(invalid(format!("The project port must be a whole number from 1 to {MAX_PORT}.")));
             }
             let mut wanted = this.list(&lease_id);
+            let replaced = wanted.iter().find(|entry| entry.device_port == forward.device_port).copied();
             wanted.retain(|entry| entry.device_port != forward.device_port);
             if wanted.len() >= MAX_FORWARDS_PER_LEASE {
                 return Err(invalid(format!("A device holds at most {MAX_FORWARDS_PER_LEASE} port forwards. Remove one first.")));
             }
             this.close_one(&target, forward.device_port, false).await;
-            let active = this.apply(&target, forward).await?;
-            this.active_of(&lease_id).borrow_mut().insert(forward.device_port, active);
+            let listener = match this.apply(&target, forward).await {
+                Ok(listener) => listener,
+                Err(error) => {
+                    // The one it was to replace stays the lease's: it is made again.
+                    if let Some(replaced) = replaced {
+                        this.apply_again(&target, replaced).await;
+                    }
+                    return Err(error);
+                }
+            };
+            this.active_of(&lease_id).borrow_mut().insert(forward.device_port, listener);
             wanted.push(forward);
             wanted.sort_by_key(|entry| entry.device_port);
             this.set_wanted(&lease_id, wanted);
@@ -220,7 +221,7 @@ impl DeviceForwards {
     /// Remove one forward (none on that port: the list as it is).
     pub fn remove(self: &Rc<Self>, target: DeviceForwardTarget, device_port: i64) -> Promise<rt::Result<Vec<DevicePortForward>>> {
         let (this, lease_id) = (self.clone(), target.lease.id.clone());
-        self.serial(&target.lease.id.clone(), async move {
+        self.queue.run(&target.lease.id.clone(), async move {
             let mut wanted = this.list(&lease_id);
             if !wanted.iter().any(|entry| entry.device_port == device_port) {
                 return Ok(wanted);
@@ -240,12 +241,12 @@ impl DeviceForwards {
             return Promise::resolved(());
         }
         let this = self.clone();
-        self.serial(&target.lease.id.clone(), async move {
+        self.queue.run(&target.lease.id.clone(), async move {
             let active = this.active_of(&lease_id);
             for forward in this.list(&lease_id) {
                 let current = active.borrow().get(&forward.device_port).cloned();
                 if let Some(current) = current {
-                    let listens = match &current.listener {
+                    let listens = match &current {
                         None => true,
                         Some(listener) => match listener.alive().await {
                             Ok(alive) => alive,
@@ -256,20 +257,10 @@ impl DeviceForwards {
                     if listens {
                         continue;
                     }
-                    close_quietly(current.listener).await;
+                    close_quietly(current).await;
                 }
                 active.borrow_mut().shift_remove(&forward.device_port);
-                match this.apply(&target, forward).await {
-                    Ok(made) => {
-                        active.borrow_mut().insert(forward.device_port, made);
-                    }
-                    Err(error) => this.deps.logger.warn(&format!(
-                        "[devices] the forward of port {} to {} could not be made again: {}",
-                        forward.device_port,
-                        target.host_label,
-                        error.message()
-                    )),
-                }
+                this.apply_again(&target, forward).await;
             }
         })
     }
@@ -290,6 +281,10 @@ impl DeviceForwards {
             if !metro_running(async move { link.connect(&project, net::port(DEVICE_METRO_PORT)?).await }).await {
                 return None;
             }
+            // The device may have been closed meanwhile.
+            if !(this.deps.live)(&target.lease.id) {
+                return None;
+            }
             let host_label = target.host_label.clone();
             let request = DeviceForwardRequest { device_port: DEVICE_METRO_PORT, target_port: None, auto: true };
             match this.add(target, request).await {
@@ -308,11 +303,12 @@ impl DeviceForwards {
     /// The lease ended: every listener closes and the list goes. `target` (the device still there): its `adb reverse` rules go too;
     /// `None`: the device is gone (lost), nothing to undo on it. Never fails.
     pub fn close(self: &Rc<Self>, lease_id: &str, target: Option<DeviceForwardTarget>) -> Promise<()> {
-        if !self.wanted.borrow().contains_key(lease_id) && !self.active.borrow().contains_key(lease_id) {
+        // A change still queued may be making the lease's first forward.
+        if !self.queue.has(lease_id) && !self.wanted.borrow().contains_key(lease_id) && !self.active.borrow().contains_key(lease_id) {
             return Promise::resolved(());
         }
         let (this, id) = (self.clone(), lease_id.to_owned());
-        self.serial(lease_id, async move {
+        self.queue.run(lease_id, async move {
             let listening = |this: &Self| this.active.borrow().get(&id).cloned();
             let device_ports: Vec<i64> = listening(&this).map(|active| active.borrow().keys().copied().collect()).unwrap_or_default();
             for device_port in device_ports {
@@ -321,7 +317,7 @@ impl DeviceForwards {
                     continue;
                 }
                 let current = listening(&this).and_then(|active| active.borrow().get(&device_port).cloned());
-                close_quietly(current.and_then(|current| current.listener)).await;
+                close_quietly(current.flatten()).await;
                 if let Some(active) = listening(&this) {
                     active.borrow_mut().shift_remove(&device_port);
                 }
@@ -335,7 +331,7 @@ impl DeviceForwards {
     pub async fn dispose(&self) {
         let forwards: Vec<ActiveForwards> = self.active.borrow().values().cloned().collect();
         for forwards in forwards {
-            let listeners: Vec<_> = forwards.borrow().values().map(|active| active.listener.clone()).collect();
+            let listeners: Vec<_> = forwards.borrow().values().cloned().collect();
             for listener in listeners {
                 close_quietly(listener).await;
             }
@@ -343,8 +339,23 @@ impl DeviceForwards {
         self.active.borrow_mut().clear();
     }
 
-    /// Listen (when the device's machine is not the project's) and point the device at it.
-    async fn apply(&self, target: &DeviceForwardTarget, forward: DevicePortForward) -> rt::Result<Active> {
+    /// Make a wanted forward again; one that cannot be made stays wanted for the next [`DeviceForwards::ensure`].
+    async fn apply_again(&self, target: &DeviceForwardTarget, forward: DevicePortForward) {
+        match self.apply(target, forward).await {
+            Ok(listener) => {
+                self.active_of(&target.lease.id).borrow_mut().insert(forward.device_port, listener);
+            }
+            Err(error) => self.deps.logger.warn(&format!(
+                "[devices] the forward of port {} to {} could not be made again: {}",
+                forward.device_port,
+                target.host_label,
+                error.message()
+            )),
+        }
+    }
+
+    /// Listen (when the device's machine is not the project's) and point the device at it; answers the listener.
+    async fn apply(&self, target: &DeviceForwardTarget, forward: DevicePortForward) -> rt::Result<Option<Rc<dyn DeviceListener>>> {
         let DevicePortForward { device_port, target_port, .. } = forward;
         let host = &target.host_label;
         let Some(link) = &self.deps.link else {
@@ -384,13 +395,13 @@ impl DeviceForwards {
                 return Err(unavailable(format!("adb reverse for port {device_port} failed on {host}: {why}.")));
             }
         }
-        Ok(Active { forward, listener })
+        Ok(listener)
     }
 
     async fn close_one(&self, target: &DeviceForwardTarget, device_port: i64, unreverse: bool) {
         let forwards = self.active.borrow().get(&target.lease.id).cloned();
-        let active = forwards.and_then(|forwards| forwards.borrow_mut().shift_remove(&device_port));
-        close_quietly(active.and_then(|active| active.listener)).await;
+        let listener = forwards.and_then(|forwards| forwards.borrow_mut().shift_remove(&device_port));
+        close_quietly(listener.flatten()).await;
         if let (true, "android", Some(device_id)) = (unreverse, target.lease.platform.as_str(), &target.lease.device_id) {
             let args = ["-s", device_id, "reverse", "--remove", &format!("tcp:{device_port}")].map(str::to_owned);
             (target.adb)(args.into()).await.ok();
@@ -408,33 +419,6 @@ impl DeviceForwards {
             self.wanted.borrow_mut().insert(lease_id.to_owned(), forwards);
         }
         (self.deps.changed)(lease_id, &self.list(lease_id));
-    }
-
-    /// Runs `run` once every change queued before it for the lease ended.
-    fn serial<T: Clone + 'static>(self: &Rc<Self>, lease_id: &str, run: impl Future<Output = T> + 'static) -> Promise<T> {
-        let before = self.queues.borrow().get(lease_id).cloned();
-        let result = rt::spawn(async move {
-            match before {
-                Some(before) => before.await,
-                None => rt::promise::tick().await,
-            }
-            run.await
-        });
-        let ended = result.clone();
-        let tail = rt::spawn(async move {
-            ended.await;
-        });
-        self.queues.borrow_mut().insert(lease_id.to_owned(), tail.clone());
-        let (this, id) = (self.clone(), lease_id.to_owned());
-        rt::spawn(async move {
-            tail.clone().await;
-            let mut queues = this.queues.borrow_mut();
-            if queues.get(&id).is_some_and(|last| last.ptr_eq(&tail)) {
-                queues.shift_remove(&id);
-            }
-        })
-        .detach();
-        result
     }
 }
 
@@ -611,6 +595,8 @@ async fn listen_loopback(port: u16, upstream: DeviceUpstream, options: DeviceLis
             };
             drop(gone);
         });
+        // A reset, also before the upstream opened: `close` follows and does the rest.
+        client.on_error(|_| {});
         client.pause();
         let client = client.clone();
         let opening = upstream();
@@ -624,8 +610,6 @@ async fn listen_loopback(port: u16, upstream: DeviceUpstream, options: DeviceLis
             client.resume();
             let failing = client.clone();
             stream.on_error(move |_| failing.destroy());
-            let failing = stream.clone();
-            client.on_error(move |_| failing.destroy());
             let closing = stream.clone();
             client.once_close(move || closing.destroy());
             stream.once_close(move || client.end());

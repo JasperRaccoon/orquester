@@ -1,24 +1,24 @@
 //! Port of apps/daemon/src/agent-chat/lineage-routes.ts
 //!
-//! Thread lineage's routes (spec 2026-10-14 §6): fork, merge back, and the lineage read. Daemon-owned (none is a proxied §6.2 command) and
-//! answered in the §6.2 error envelope, so the client's command error handling and the MCP's `daemon_error` read them as they read every
+//! Thread lineage's routes: fork, merge back, and the lineage read. Daemon-owned (none is a proxied command) and
+//! answered in the error envelope, so the client's command error handling and the MCP's `daemon_error` read them as they read every
 //! chat route.
 //!
 //! Registered on BOTH transports, inheriting their auth unchanged (bearer on HTTP, none on the unix socket), exactly as the chat routes are;
 //! the session tools reach them through `DaemonApi`.
 //!
-//! Unified MCP design 2026-10-15: the principal-gated lineage hints (`principal.rs`) are honoured here: `ForkSessionRequest.agentCreated`
+//! The principal-gated lineage hints (`principal.rs`) are honoured here: `ForkSessionRequest.agentCreated`
 //! and, through a hook on `POST /api/sessions`, `lineage.agentCreated` reach the service only from the matching agent principal; and an agent
-//! may act on merges only as itself. The reply-subscription routes (§8.3) are SOCKET-ONLY: [`register_reply_subscription_routes`] is called
+//! may act on merges only as itself. The reply-subscription routes are SOCKET-ONLY: [`register_reply_subscription_routes`] is called
 //! for the unix app alone.
 use super::replies::{ReplyError, ReplyRouter, ReplyWaitOptions};
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_agent_chat_1::agent_chat::lineage::{LineageError, LineageErrorCode, LineageService};
-use orq_agent_chat_3::agent_chat::proxy_routes::{chat_error_status, pattern};
+use orq_agent_chat_2::agent_chat::route_support::{chat_error_code, pattern, refuse_chat};
 use orq_api_5::api_pkg::{ForkSessionResponse, SessionLineageResponse};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentChatErrorCode, AgentChatErrorEnvelope, CallerPrincipal, MergeBackActionResponse, MergeBackResponse, ReplySubscriptionReleaseResponse,
+    AgentChatErrorCode, CallerPrincipal, MergeBackActionResponse, MergeBackResponse, ReplySubscriptionReleaseResponse,
     ReplySubscriptionResponse, ReplyWaitResponse, agent_chat_routes, is_agent_principal_for,
 };
 use rt::LocalBoxFuture;
@@ -63,26 +63,18 @@ pub struct LineageRouteDeps {
     pub fork: Rc<dyn Fn(String, Value) -> LocalBoxFuture<'static, rt::Result<ForkSessionResponse>>>,
 }
 
-fn answer(reply: &Reply, code: AgentChatErrorCode, message: &str) -> rt::Result<Payload> {
-    reply.code(chat_error_status(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
-}
-/// A refusal whose code is not on the closed §6.2 list.
+/// A refusal whose code is not on the closed list.
 fn answer_raw(reply: &Reply, status: i64, code: &str, message: &str) -> rt::Result<Payload> {
     reply.code(status).send_json(&json!({ "error": { "code": code, "message": message } }))
 }
 fn no_chat(reply: &Reply) -> rt::Result<Payload> {
-    answer(reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.")
+    refuse_chat(reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.")
 }
 fn starting(reply: &Reply) -> rt::Result<Payload> {
-    answer(reply, AgentChatErrorCode::HostUnavailable, "Orquester is still starting. Try again in a moment.")
+    refuse_chat(reply, AgentChatErrorCode::HostUnavailable, "Orquester is still starting. Try again in a moment.")
 }
 fn not_as_another(reply: &Reply) -> rt::Result<Payload> {
     answer_raw(reply, 403, "PERMISSION_DENIED", "A chat may act on merges only as itself.")
-}
-
-/// A daemon-side refusal's code on the closed §6.2 list; anything else is a 409 rejection.
-fn code_of(error: &rt::Error) -> AgentChatErrorCode {
-    error.code().and_then(AgentChatErrorCode::from_name).unwrap_or(AgentChatErrorCode::CommandRejected)
 }
 
 fn refuse(reply: &Reply, error: &rt::Error, fallback: &str) -> rt::Result<Payload> {
@@ -90,13 +82,13 @@ fn refuse(reply: &Reply, error: &rt::Error, fallback: &str) -> rt::Result<Payloa
     if let Some(refusal) = lineage.filter(|refusal| matches!(refusal.code, LineageErrorCode::ExchangeLimit | LineageErrorCode::TargetBusy)) {
         return answer_raw(reply, 409, refusal.code.as_str(), &refusal.message);
     }
-    let code = code_of(error);
+    let code = chat_error_code(error);
     // A thrown non-refusal can name a host path: only a refusal's own words leave.
     if lineage.is_some() || error.name() == "ChatSessionError" {
-        return answer(reply, code, error.message());
+        return refuse_chat(reply, code, error.message());
     }
     rt::console::error(&format!("[lineage] route failed {error:?}"));
-    answer(reply, code, fallback)
+    refuse_chat(reply, code, fallback)
 }
 
 /// What a route's work came to: its answer, or its refusal in `refuse`'s words.
@@ -117,8 +109,7 @@ fn body_of(request: &Request) -> Value {
     request.body_value().filter(|body| !body.is_null()).unwrap_or_else(|| Value::Object(Map::new()))
 }
 
-/// The request's server-stamped principal (`principal.rs`): set by the principal hook on both apps; a request without one (the GUI, a local
-/// client, a build before the hook) is the user.
+/// The request's server-stamped principal (`register_principal_hook`); `None` only in a test app without the hook.
 pub fn principal_of(request: &Request) -> Option<CallerPrincipal> {
     request.get::<CallerPrincipal>("principal")
 }
@@ -284,7 +275,7 @@ pub struct ReplySubscriptionRouteDeps {
     pub is_chat_session: Rc<dyn Fn(&str) -> bool>,
 }
 
-/// The reply-subscription routes (unified MCP design 2026-10-15 §8.3). SOCKET-ONLY: register them on the unix app alone, never on the remote
+/// The reply-subscription routes. SOCKET-ONLY: register them on the unix app alone, never on the remote
 /// transport. Every field is socket-trusted; an agent principal must be the requester (`fromThreadId`, or the subscription's).
 pub fn register_reply_subscription_routes(app: &Fastify, deps: ReplySubscriptionRouteDeps) {
     app.post(

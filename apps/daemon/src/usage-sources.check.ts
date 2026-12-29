@@ -93,7 +93,7 @@ async function codexTests() {
   await writeFile(join(codex, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "sk-x" }));
   assert.equal(await createCodexSource({ userhome: home, now })(), null, "api-key mode → null");
 
-  // REGRESSION (F8): auth.json missing (or no access_token) must NOT return null —
+  // REGRESSION: auth.json missing (or no access_token) must NOT return null —
   // usage rendered purely from rollout token_count events must still fall back to the
   // log-scrape reading, mirroring the old scan-rollouts-when-unauthenticated behavior.
   const noAuth = await mkdtemp(join(fixtureRoot, "usage-codex-noauth-"));
@@ -202,6 +202,11 @@ async function grokTests() {
   const stale1 = await src429();
   assert.equal(stale1?.stale, true);
   assert.equal(stale1?.weekly?.percent, 50, "last-good carried through the 429");
+  assert.deepEqual(
+    [stale1?.accounts?.[0].stale, stale1?.accounts?.[0].weekly?.percent],
+    [true, 50],
+    "the account row says so too"
+  );
   const stale2 = await src429();
   assert.equal(calls, 2, "backed off after the 429");
   assert.ok(stale2?.stale);
@@ -270,8 +275,11 @@ async function homeOverrideTests() {
     })();
     assert.equal(pinned, null, "an explicit claudeHome wins over CLAUDE_CONFIG_DIR");
 
-    process.env.CODEX_HOME = codexDir;
     globalThis.fetch = async () => jsonRes(500, {});
+    process.env.CODEX_HOME = codexLogs;
+    const codexViaEnv = await createCodexSource({ userhome: empty, now })();
+    assert.equal(codexViaEnv?.session?.percent, 9, "CODEX_HOME wins over userhome, as the CLI reads it");
+    process.env.CODEX_HOME = codexDir;
     const pinnedCodex = await createCodexSource({ userhome: empty, codexHome: codexLogs, now })();
     assert.equal(pinnedCodex?.session?.percent, 9, "an explicit codexHome wins over CODEX_HOME");
   } finally {

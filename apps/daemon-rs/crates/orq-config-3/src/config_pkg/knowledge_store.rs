@@ -5,17 +5,16 @@
 //! and the colour palette are MIRRORED from `packages/api/src/knowledge.ts`; keep them in step.
 //!
 //! A field a newer build added survives this build's rewrite; a collection this build cannot read is kept VERBATIM in `rejected`; a bad
-//! outer shape is an error, so the daemon moves the file aside. A bare array is read as version 1. Any change to an existing field's
+//! outer shape is an error, so the daemon moves the file aside. Any change to an existing field's
 //! TYPE or MEANING must bump the file `version`.
-use super::auth_sessions::{first_problem, read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{iso_datetime, read_record_store, with_unread};
 use rt::json::{self, Value};
 use rt::{Error, Regex, re, str16, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, Schema, z};
+use zod::{Schema, z};
 
 type Map = json::Map<String, Value>;
 
@@ -40,19 +39,15 @@ pub fn is_knowledge_entry_id(value: &str) -> bool {
     KNOWLEDGE_ENTRY_ID_PATTERN.test(value)
 }
 
-fn timestamp() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
-}
 /// A non-empty text, or null for anything else allowed (absent, null, "").
 fn nullable_text() -> Schema {
     z::union([z::string(), z::null()]).optional().transform(|v| if v.str().is_empty() { Value::Null.into() } else { v })
 }
-/// The object the contract describes, or a bare session id (the spec's sketch); null: the user. `by` is any non-empty string: a value this
+/// The object the contract describes; null: the user. `by` is any non-empty string: a value this
 /// build does not know still reads.
 fn saved_from() -> Schema {
     z::union([
         z::object([("by", z::string().min(1)), ("sessionId", z::string().min(1).optional())]).passthrough(),
-        z::string().min(1).transform(|session_id| json!({ "by": "agent", "sessionId": session_id.str() })),
         z::null().transform(|_| json!({ "by": "user" })),
     ])
 }
@@ -65,8 +60,8 @@ zod::schema! {
         ("name", z::string().min(1)),
         ("description", z::string().default("")),
         ("color", z::string().min(1).catch("chart-1")),
-        ("createdAt", timestamp()),
-        ("updatedAt", timestamp()),
+        ("createdAt", iso_datetime()),
+        ("updatedAt", iso_datetime()),
     ])
     .passthrough();
 
@@ -80,8 +75,8 @@ zod::schema! {
         ("handle", nullable_text()),
         ("url", nullable_text()),
         ("postedAt", nullable_text()),
-        ("savedAt", timestamp()),
-        ("updatedAt", timestamp().optional()),
+        ("savedAt", iso_datetime()),
+        ("updatedAt", iso_datetime().optional()),
         (
             "savedFrom",
             saved_from().optional().transform(|v| if v.is_nullish() { json!({ "by": "user" }).into() } else { v }),
@@ -91,11 +86,6 @@ zod::schema! {
         ("linkState", z::enum_(["pending", "linked", "failed"]).catch("pending").default("pending")),
     ])
     .passthrough();
-}
-
-zod::schema! {
-    static KNOWLEDGE_COLLECTIONS_OUTER_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("collections", z::array(z::unknown()).default(json!([])))]);
 }
 
 /// One stored collection.
@@ -128,14 +118,10 @@ pub struct KnowledgeCollectionsFile {
 /// Entry-wise tolerant (a repeated id, or a name that differs only in case or outer blanks, is set aside); a bad outer shape (a `version`
 /// other than 1 included) is an error.
 pub fn parse_knowledge_collections_config(raw: &Value) -> rt::Result<KnowledgeCollectionsFile> {
-    let source = if raw.is_array() { Cow::Owned(json!({ "version": 1, "collections": raw })) } else { Cow::Borrowed(raw) };
-    let outer = KNOWLEDGE_COLLECTIONS_OUTER_SCHEMA
-        .safe_parse(source.as_ref())
-        .map_err(|error| Error::new(format!("Not a version-1 knowledge collections file ({})", first_problem(&error))))?;
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
-    let (collections, rejected) =
-        read_records(outer.get("collections"), &KNOWLEDGE_COLLECTION_RECORD_SCHEMA, |collection: &KnowledgeCollectionRecordConfig| {
+    let (collections, rejected, extra) =
+        read_record_store(raw, "knowledge collections", "collections", &KNOWLEDGE_COLLECTION_RECORD_SCHEMA, |collection: &KnowledgeCollectionRecordConfig| {
             let name = str16::trim(&collection.name).to_lowercase();
             let fresh = !ids.contains(&collection.id) && !names.contains(&name);
             if fresh {
@@ -143,8 +129,7 @@ pub fn parse_knowledge_collections_config(raw: &Value) -> rt::Result<KnowledgeCo
                 names.insert(name);
             }
             fresh
-        });
-    let extra = source.as_object().map(|record| without_keys(record, &["version", "collections"])).unwrap_or_default();
+        })?;
     Ok(KnowledgeCollectionsFile { version: 1, collections, rejected, extra })
 }
 

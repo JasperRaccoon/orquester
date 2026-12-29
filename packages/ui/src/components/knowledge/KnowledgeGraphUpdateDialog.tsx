@@ -1,8 +1,8 @@
-// Updating a copy from a newer graph file (update-from-file spec, "What the user sees"): the
-// preview the daemon computed from one upload, for the copy here the file's graph is. Two choices
-// ("Keep their own", marked, and "Mirror"), what each leaves, what changed in the file and here,
-// with titles and the changed paragraphs; then the update, or a cancel that drops the preview.
-// Nothing changes until the primary button is pressed; while it applies, it cannot be dismissed.
+// Updating a copy from a newer graph file: the preview the daemon computed from one upload, for
+// the copy here the file's graph is. Two choices ("Keep their own", marked, and "Mirror"), what
+// each leaves, what changed in the file and here, with titles and the changed paragraphs; then
+// the update, or a cancel that drops the preview. Nothing changes until the primary button is
+// pressed; while it applies, it cannot be dismissed.
 
 import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, Info, Loader2 } from "lucide-react";
@@ -23,7 +23,7 @@ import { Button, Modal } from "../ui";
 import { cn } from "../../lib/cn";
 import { applyKnowledgeGraphUpdate, cancelKnowledgeGraphUpdate, type KnowledgeGraphFilesApi } from "../../lib/knowledge/store";
 import { ErrorLine } from "./parts";
-import { changedDocText, collectionGoes, collectionProfilesWarning, knowledgeErrorText, updateDateText } from "./knowledge.logic";
+import { changedDocText, collectionGoes, collectionProfilesWarning, knowledgeErrorText, plural, updateDateText } from "./knowledge.logic";
 
 /** An update offer: the preview, and the name of the file the user picked (the file's own name for its graph is in the preview). */
 export interface KnowledgeGraphUpdateOfferView {
@@ -45,7 +45,6 @@ export interface KnowledgeGraphUpdateDialogProps {
 const LIST_SHOWN = 8;
 
 const fmt = (n: number) => n.toLocaleString("en-US");
-const plural = (n: number, one: string, many: string) => `${fmt(n)} ${n === 1 ? one : many}`;
 const quoted = (name: string) => `“${name}”`;
 
 export const KnowledgeGraphUpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps> = ({ api, offer, onClose, onApplied }) => {
@@ -68,13 +67,18 @@ const UpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps & { offer: Knowledg
   const settled = useRef(false);
   const live = useRef({ api, graphId: preview.graph.id, previewId: preview.previewId });
   live.current = { api, graphId: preview.graph.id, previewId: preview.previewId };
-  useEffect(
-    () => () => {
-      const { api: client, graphId, previewId } = live.current;
-      if (!settled.current && client) cancelKnowledgeGraphUpdate(client, graphId, previewId);
-    },
-    []
-  );
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // Once the unmount stands: StrictMode's rehearsal mounts the dialog again right away.
+      queueMicrotask(() => {
+        const { api: client, graphId, previewId } = live.current;
+        if (!mounted.current && !settled.current && client) cancelKnowledgeGraphUpdate(client, graphId, previewId);
+      });
+    };
+  }, []);
 
   const close = (): void => {
     if (busy) return;

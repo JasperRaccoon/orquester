@@ -1,13 +1,12 @@
 //! Port of packages/api/src/desktops.ts
 //!
 //! Desktop tabs: a virtual X display (Xvnc + Openbox + PulseAudio + D-Bus) that one or more GUI apps run in, streamed to the tab over
-//! RFB (or voxl H.264) and an Opus audio socket, and driven by agents through the daemon's X11 automation. See
-//! docs/superpowers/specs/2026-09-30-desktop-tab-design.md and docs/superpowers/specs/2026-11-10-desktop-agents-touch-voxl-design.md.
+//! RFB (or voxl H.264) and an Opus audio socket, and driven
+//! by agents through the daemon's X11 automation.
 
 use indexmap::IndexMap;
 use rt::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::ops::Deref;
 use std::sync::LazyLock;
 
@@ -129,7 +128,7 @@ pub struct DesktopSummary {
     pub voxl: Option<DesktopVoxlStream>,
 }
 
-// Automation, control and the action log (spec 2026-11-10 §2–§3)
+// Automation, control and the action log
 
 /// Who issued an automation action.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,11 +193,6 @@ pub const DESKTOP_ACTION_KINDS: &[DesktopActionKind] = DesktopActionKind::ALL;
 /// Actions that change nothing: allowed while the user has control, `read` tier for the tool.
 pub const DESKTOP_READ_ONLY_ACTIONS: &[DesktopActionKind] =
     &[DesktopActionKind::Screenshot, DesktopActionKind::Wait, DesktopActionKind::ClipboardGet];
-
-/// Whether an unknown value is a [`DesktopActionKind`] ([`DesktopActionKind::from_name`] gives it).
-pub fn is_desktop_action_kind(value: &Value) -> bool {
-    value.as_str().and_then(DesktopActionKind::from_name).is_some()
-}
 
 /// Whether `kind` is one of [`DESKTOP_READ_ONLY_ACTIONS`].
 pub fn is_read_only_desktop_action(kind: DesktopActionKind) -> bool {
@@ -461,17 +455,11 @@ pub const DESKTOP_AGENT_CONTROL_LAPSE_MS: i64 = 2 * 60_000;
 pub const DESKTOP_CONTROLLED_BY_USER_CODE: &str = "DESKTOP_CONTROLLED_BY_USER";
 pub const DESKTOP_RESIZED_CODE: &str = "DESKTOP_RESIZED";
 pub const DESKTOP_NOT_RUNNING_CODE: &str = "DESKTOP_NOT_RUNNING";
-pub const DESKTOP_UNSUPPORTED_VISUAL_CODE: &str = "DESKTOP_UNSUPPORTED_VISUAL";
 
-// voxl video backend (spec 2026-11-10 §5)
+// voxl video backend
 
 rt::string_enum! {
     pub enum DesktopVideoBackend { Rfb = "rfb", Voxl = "voxl" }
-}
-
-/// Whether an unknown value is a [`DesktopVideoBackend`] ([`DesktopVideoBackend::from_name`] gives it).
-pub fn is_desktop_video_backend(value: &Value) -> bool {
-    value.as_str().and_then(DesktopVideoBackend::from_name).is_some()
 }
 
 rt::string_enum! {
@@ -697,16 +685,6 @@ pub const DESKTOP_WS_PREFIXES: &[&str] = &["/ws-desktop/", "/ws-desktop-audio/",
 
 /// The `/events` channel desktop lifecycle and window events go out on.
 pub const DESKTOP_CHANNEL: &str = "desktop";
-rt::string_enum! {
-    /// An event on [`DESKTOP_CHANNEL`].
-    pub enum DesktopEventType {
-        Created = "desktop.created",
-        Updated = "desktop.updated",
-        Closed = "desktop.closed",
-        Windows = "desktop.windows",
-        Action = "desktop.action",
-    }
-}
 
 /// `desktop.closed`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -730,14 +708,6 @@ pub const DESKTOP_UNAVAILABLE_CODE: &str = "DESKTOP_UNAVAILABLE";
 pub const DESKTOP_MAX_COMMAND_LENGTH: usize = 4096;
 /// The environment variable names a launch request may set.
 pub static DESKTOP_ENV_KEY_PATTERN: LazyLock<Regex> = LazyLock::new(|| rt::re!(r"^[A-Za-z_][A-Za-z0-9_]*$").clone());
-
-/// Text-frame control messages on the RFB relay (binary frames are RFB bytes).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum DesktopVncControlMessage {
-    Ping { t: f64 },
-    Pong { t: f64 },
-}
 
 /// First text message on the audio socket, and on any audio state change. Its JSON starts with `type: "state"`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -765,21 +735,6 @@ impl DesktopAudioStateMessage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "type", rename = "pong")]
 pub struct DesktopAudioPong {}
-
-/// A text frame the daemon sends on the audio socket.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum DesktopAudioServerJsonMessage {
-    State(DesktopAudioStateMessage),
-    Pong(DesktopAudioPong),
-}
-
-/// A text frame the client sends on the audio socket.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum DesktopAudioClientMessage {
-    Ping,
-}
 
 /// Binary audio packet: `[u8 type=1][u8 flags=0][u16 reserved=0][u32 seq BE][opus packet]`. A gap in `seq` means the server dropped
 /// packets for this socket (backpressure).

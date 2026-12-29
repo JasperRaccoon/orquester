@@ -1,12 +1,12 @@
 /**
- * Agent chat — provider-native goals (goals spec §4.1, §4.3:
- * `docs/superpowers/specs/2026-09-24-agent-goals-design.md`).
+ * Agent chat —
+ * provider-native goals.
  *
  * A goal is the PROVIDER's: Claude's `/goal` Stop hook, Codex's thread goal,
  * Grok's goal workflow. Orquester only mirrors it — an adapter normalises what
  * its provider says into {@link AgentGoal} and emits `thread.goal.updated`,
  * ingestion writes one `goal.updated` activity per update, and the fold keeps
- * the last one as the thread's {@link ThreadGoal} (goals §4.4). Nothing here is
+ * the last one as the thread's {@link ThreadGoal}. Nothing here is
  * ported: T3 Code has no goal surface.
  *
  * Every goal that reaches typed code from the wire or the disk goes through
@@ -14,24 +14,17 @@
  * {@link parseThreadGoal} first: field-wise, unknown keys dropped, never a
  * throw.
  *
- * Imports nothing, on purpose: `runtime-events.ts` and `thread.ts` read these
- * types, and the fold reads these helpers.
+ * Imports only the leaf JSON guard, on purpose: `runtime-events.ts` and
+ * `thread.ts` read these types, and the fold reads these helpers.
  */
 
+import { isRecord } from "@orquester/config/json";
+
 // ---------------------------------------------------------------------------
-// The shape (§4.1)
+// The shape
 // ---------------------------------------------------------------------------
 
-export type AgentGoalStatus =
-  | "active"
-  | "paused"
-  | "blocked"
-  | "budget-limited"
-  | "usage-limited"
-  | "complete"
-  | "failed";
-
-/** Every {@link AgentGoalStatus}, in the spec's order — what the parsers accept. */
+/** Every goal status — what the parsers accept. */
 export const AGENT_GOAL_STATUSES = [
   "active",
   "paused",
@@ -40,7 +33,9 @@ export const AGENT_GOAL_STATUSES = [
   "usage-limited",
   "complete",
   "failed"
-] as const satisfies readonly AgentGoalStatus[];
+] as const;
+
+export type AgentGoalStatus = (typeof AGENT_GOAL_STATUSES)[number];
 
 /** One provider-native goal, normalised. Everything but objective/status is optional. */
 export interface AgentGoal {
@@ -66,21 +61,7 @@ export interface AgentGoal {
   setAt?: string;
 }
 
-export type AgentGoalChange =
-  | "set"
-  | "replaced"
-  | "restored"
-  | "progress"
-  | "checked"
-  | "paused"
-  | "resumed"
-  | "blocked"
-  | "limited"
-  | "achieved"
-  | "failed"
-  | "cleared";
-
-/** Every {@link AgentGoalChange}, in the spec's order — what the parsers accept. */
+/** Every goal change — what the parsers accept. */
 export const AGENT_GOAL_CHANGES = [
   "set",
   "replaced",
@@ -94,7 +75,9 @@ export const AGENT_GOAL_CHANGES = [
   "achieved",
   "failed",
   "cleared"
-] as const satisfies readonly AgentGoalChange[];
+] as const;
+
+export type AgentGoalChange = (typeof AGENT_GOAL_CHANGES)[number];
 
 /** The folded goal: the last `goal.updated` row wins. */
 export interface ThreadGoal extends AgentGoal {
@@ -119,22 +102,29 @@ export interface GoalUpdatedPayload {
 }
 
 // ---------------------------------------------------------------------------
-// Parsers (§4.1)
+// Parsers
 // ---------------------------------------------------------------------------
 
 const GOAL_STATUSES: ReadonlySet<string> = new Set(AGENT_GOAL_STATUSES);
 const GOAL_CHANGES: ReadonlySet<string> = new Set(AGENT_GOAL_CHANGES);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-function count(value: unknown): number | undefined {
+/** A finite number of at least 0; anything else is `undefined`. */
+export function nonNegativeNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** The first `max` UTF-16 units of `text`, one fewer when the cut would leave half a surrogate pair. */
+export function headChars(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+}
+
+/** `text` trimmed and on one-space gaps. */
+export function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 function isGoalStatus(value: unknown): value is AgentGoalStatus {
@@ -165,11 +155,11 @@ export function parseAgentGoal(value: unknown): AgentGoal | null {
   }
   const goalId = nonEmptyString(value.goalId);
   const phase = nonEmptyString(value.phase);
-  const rounds = count(value.rounds);
+  const rounds = nonNegativeNumber(value.rounds);
   const lastCheck = nonEmptyString(value.lastCheck);
-  const tokensUsed = count(value.tokensUsed);
-  const tokenBudget = value.tokenBudget === null ? null : count(value.tokenBudget);
-  const elapsedMs = count(value.elapsedMs);
+  const tokensUsed = nonNegativeNumber(value.tokensUsed);
+  const tokenBudget = value.tokenBudget === null ? null : nonNegativeNumber(value.tokenBudget);
+  const elapsedMs = nonNegativeNumber(value.elapsedMs);
   const setAt = nonEmptyString(value.setAt);
   return {
     objective,
@@ -225,31 +215,26 @@ export function parseThreadGoal(value: unknown): ThreadGoal | null {
 }
 
 // ---------------------------------------------------------------------------
-// The row text (§4.3)
+// The row text
 // ---------------------------------------------------------------------------
 
 /**
  * Free text a goal row's summary quotes — the objective, the last check — is
- * cut to this many characters, the last one an ellipsis (§4.3). The payload
+ * cut to this many characters, the last one an ellipsis. The payload
  * keeps the whole text; the summary is a row label and must stay one.
  */
-export const GOAL_SUMMARY_TEXT_CHARS = 200;
+const GOAL_SUMMARY_TEXT_CHARS = 200;
 
 /** Cut to {@link GOAL_SUMMARY_TEXT_CHARS}, never splitting a surrogate pair. */
-function clip(text: string): string {
+export function clipGoalText(text: string): string {
   if (text.length <= GOAL_SUMMARY_TEXT_CHARS) {
     return text;
   }
-  let end = GOAL_SUMMARY_TEXT_CHARS - 1;
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) {
-    end -= 1;
-  }
-  return `${text.slice(0, end).trimEnd()}…`;
+  return `${headChars(text, GOAL_SUMMARY_TEXT_CHARS - 1).trimEnd()}…`;
 }
 
 /**
- * The summary of a `goal.updated` row (§4.3). It reads the current goal, or —
+ * The summary of a `goal.updated` row. It reads the current goal, or —
  * on the achieved/failed/cleared rows whose goal is null — the one that ended;
  * a row naming neither still gets its bare label. The text it quotes is cut to
  * {@link GOAL_SUMMARY_TEXT_CHARS}.
@@ -257,8 +242,8 @@ function clip(text: string): string {
 export function goalActivitySummary(payload: GoalUpdatedPayload): string {
   const subject = payload.goal ?? payload.previous ?? null;
   const naming = (label: string, source: AgentGoal | null | undefined): string =>
-    source === null || source === undefined ? label : `${label}: ${clip(source.objective)}`;
-  const lastCheck = subject?.lastCheck !== undefined ? clip(subject.lastCheck) : undefined;
+    source === null || source === undefined ? label : `${label}: ${clipGoalText(source.objective)}`;
+  const lastCheck = subject?.lastCheck !== undefined ? clipGoalText(subject.lastCheck) : undefined;
   switch (payload.change) {
     case "set":
       return naming("Goal set", subject);
@@ -302,12 +287,34 @@ export function goalActivitySummary(payload: GoalUpdatedPayload): string {
 }
 
 // ---------------------------------------------------------------------------
-// Predicates (§4.1)
+// Predicates
 // ---------------------------------------------------------------------------
 
 /** A change the timeline does not show as a row of its own: `progress` only. */
 export function isHiddenGoalChange(change: AgentGoalChange): boolean {
   return change === "progress";
+}
+
+/** The change a move to `to` names: never `progress`, which the timeline hides. */
+export function goalStatusChange(to: AgentGoalStatus): AgentGoalChange {
+  switch (to) {
+    case "active":
+      return "resumed";
+    case "paused":
+      return "paused";
+    case "blocked":
+      return "blocked";
+    case "budget-limited":
+    case "usage-limited":
+      return "limited";
+    case "complete":
+      return "achieved";
+    case "failed":
+      return "failed";
+    default:
+      to satisfies never;
+      return "progress";
+  }
 }
 
 /**
@@ -344,13 +351,13 @@ export function sameGoalState(
 }
 
 // ---------------------------------------------------------------------------
-// The typed command (§5.1)
+// The typed command
 // ---------------------------------------------------------------------------
 
 const GOAL_COMMAND_PATTERN = /^\/goal(?:\s|$)/i;
 
 /**
- * Whether typed text is a `/goal …` command (goals §5.1): the trimmed text is
+ * Whether typed text is a `/goal …` command: the trimmed text is
  * `/goal` followed by whitespace or nothing, in any case — `/goals` is not
  * one. Where goals are the host's to parse (`capabilities.goals.command ===
  * "host"`, Codex) such a text is a goal command and never a prompt; where the

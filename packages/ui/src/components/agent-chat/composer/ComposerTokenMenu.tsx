@@ -3,7 +3,7 @@ import { Folder, SlidersHorizontal, Sparkles, SquareSlash, Target } from "lucide
 
 import { cn } from "../../../lib/cn";
 import { FileTypeIcon } from "../../../icons/files";
-import { Kbd } from "../primitives";
+import { Kbd } from "../../ui/kbd";
 import type { ComposerMenuItem } from "./composer-menu";
 
 export interface ComposerTokenMenuProps {
@@ -25,7 +25,7 @@ function iconFor(item: ComposerMenuItem): React.ReactNode {
     case "path":
       return item.pathKind === "dir" ? <Folder size={14} aria-hidden /> : <FileTypeIcon name={item.label} size={14} />;
     case "host-command":
-      // The goal chip's glyph (goals §8.2), so `/goal` reads as that feature.
+      // The goal chip's glyph, so `/goal` reads as that feature.
       return item.command === "goal" ? <Target size={14} aria-hidden /> : <SlidersHorizontal size={14} aria-hidden />;
     case "provider-command":
       return <SquareSlash size={14} aria-hidden />;
@@ -84,7 +84,7 @@ function Matched({ text, query }: { text: string; query: string }): React.ReactE
 }
 
 /**
- * The token overlay — the `@`, `/` and `$` menus (§4.6.7, §7.4).
+ * The token overlay — the `@`, `/` and `$` menus.
  *
  * It sits **above** the composer rather than over the timeline: the composer
  * is pinned to the bottom of the view, so a menu below it would be off screen.

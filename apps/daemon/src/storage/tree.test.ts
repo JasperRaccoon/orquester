@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { StorageNode, StorageNodeActions, StorageScanSummary } from "@orquester/api";
 
-import { subtree, type SavedScan, type ScanNode } from "./tree.ts";
+import { findNode, removeFromScan, renameInScan, subtree, type SavedScan, type ScanNode } from "./tree.ts";
 import type { StorageGuardPort } from "./types.ts";
 
 const ALLOWED: StorageNodeActions = { delete: null, rename: null, download: null, confirmDelete: true };
@@ -183,4 +183,14 @@ test("Open in Files: a project dir and what is inside it carry the project; a lo
     ]
   );
   assert.deepEqual(children[0]!.children![0]!.project, app);
+});
+
+test("a rename onto an entry drops the entry it replaced", () => {
+  const root = dir("/", [dir("d", [file("a", 5), file("b", 3)]), file("c", 1)]);
+  const scan: SavedScan = { volume: "/", root, summary: summary(root.size, root.size + 10) };
+  assert.equal(renameInScan(scan, "/d/a", "/d/b"), true);
+  assert.deepEqual(["/d/a", "/d/b", "/d"].map((path) => findNode(scan, path)?.node.size), [undefined, 5, 5]);
+  assert.deepEqual([scan.summary.scannedBytes, scan.summary.usedBytesAtScan], [6, 16]);
+  assert.equal(renameInScan(scan, "/d/a", "/d/x"), false);
+  assert.equal(removeFromScan(scan, "/"), false);
 });

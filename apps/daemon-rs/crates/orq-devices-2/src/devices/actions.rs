@@ -1,9 +1,9 @@
-//! Port of apps/daemon/src/devices/actions.ts: `device_action`, `device_install` and `open_device`'s `app` on a leased device
-//! (devices spec §9).
+//! Port of apps/daemon/src/devices/actions.ts: `device_action`,
+//! `device_install` and `open_device`'s `app` on a leased device.
 //!
 //! Every action kind maps onto agent-device (the table in the README), or onto the host's own `adb` / `simctl` (`DeviceHost::run`)
 //! where agent-device lacks it or ends the session (`close_app`, `open_url`, `logs`, Android emulator rotation). A host that drives
-//! devices itself answers first (`DeviceHost::perform_action`; `None` falls through).
+//! devices itself answers first (`DeviceHost::perform_action`; `None` falls through), for `launch` and `restart_app` too.
 //!
 //! - Input actions run with `--settle`, so the result carries the snapshot diff.
 //! - Coordinates: the agent and the action log speak device points (dp on Android); agent-device speaks pixels on Android (× the
@@ -23,15 +23,16 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{DeviceActionInput, DeviceActionKind, DeviceDirection, DeviceOrientation, DevicePermissionGrant, DevicePlatform, DevicePoint, DevicePressKey};
 use orq_config_3::config_pkg::StoredDeviceLease;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, is_device_error};
+use orq_devices_1::devices::errors::{DeviceError, invalid, is_device_error, refusal, unavailable};
 use orq_devices_1::devices::host::{DeviceActionImage, DeviceActionOutcome, DeviceHostTool, DeviceImageMimeType, DeviceInstalledApp, DeviceRect, DeviceRunOptions};
+use orq_root_1::shell_quote::sh_quote;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::fs::{self, ReadStreamOptions, RmOptions};
 use rt::json::{self, Map, Value};
 use rt::path::{basename, dirname, extname, join};
-use rt::process::{SpawnOptions, Stdio, spawn};
-use rt::stream::Readable;
+use rt::process::{SIGTERM, SpawnOptions, Stdio, spawn};
+use rt::stream::{PassThrough, Readable};
 use rt::url::Url;
 use rt::{Error, num, str16};
 use std::cell::{Cell, RefCell};
@@ -102,16 +103,6 @@ pub trait DeviceActionExecutor {
 pub struct DeviceActionExecutorDeps {
     pub agent_device: Rc<dyn AgentDeviceClient>,
     pub logger: Rc<dyn Logger>,
-}
-
-fn refusal(code: DeviceErrorCodeOrGeneric, message: impl Into<String>) -> Error {
-    DeviceError::new(code, message).into()
-}
-fn unavailable(message: impl Into<String>) -> Error {
-    refusal(DeviceErrorCodeOrGeneric::Unavailable, message)
-}
-fn invalid(message: impl Into<String>) -> Error {
-    refusal(DeviceErrorCodeOrGeneric::InvalidArgument, message)
 }
 
 // ---------------------------------------------------------------------------
@@ -212,11 +203,6 @@ fn swipe_points(direction: DeviceDirection, screen: ScreenSize) -> (DevicePoint,
     }
 }
 
-/// Quote one argument for the device's `sh` (adb shell joins its arguments into one command line).
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
-}
-
 /// A URL `open_url` accepts: any scheme (deep links too), no whitespace or control characters.
 fn check_url(url: &str) -> rt::Result<&str> {
     if rt::re!(r"[\s\u0000-\u001f\u007f]").test(url) {
@@ -301,13 +287,14 @@ fn plan_action(input: &DeviceActionInput, ctx: &PlanContext<'_>) -> rt::Result<A
             args: strings([given(input.app.as_ref())]),
             options: CallOptions::timeout(OPEN_TIMEOUT_MS),
         })),
-        // agent-device's `close <app>` ends the whole session; stop just the app.
+        // agent-device's `close <app>` ends the whole session; stop just the app. Quoted, because `adb shell`
+        // joins its arguments into one command line for the device's `sh`.
         DeviceActionKind::CloseApp => {
             let app = given(input.app.as_ref());
             Ok(if ios {
                 ActionPlan::Host { tool: DeviceHostTool::Simctl, args: strings(["terminate", ctx.device_id, app]) }
             } else {
-                ActionPlan::Host { tool: DeviceHostTool::Adb, args: strings(["-s", ctx.device_id, "shell", &format!("am force-stop {}", shell_quote(app))]) }
+                ActionPlan::Host { tool: DeviceHostTool::Adb, args: strings(["-s", ctx.device_id, "shell", &format!("am force-stop {}", sh_quote(app))]) }
             })
         }
         // agent-device opens a URL inside the session's app; the system should pick the handler.
@@ -316,7 +303,7 @@ fn plan_action(input: &DeviceActionInput, ctx: &PlanContext<'_>) -> rt::Result<A
             Ok(if ios {
                 ActionPlan::Host { tool: DeviceHostTool::Simctl, args: strings(["openurl", ctx.device_id, url]) }
             } else {
-                let start = format!("am start -a android.intent.action.VIEW -d {}", shell_quote(url));
+                let start = format!("am start -a android.intent.action.VIEW -d {}", sh_quote(url));
                 ActionPlan::Host { tool: DeviceHostTool::Adb, args: strings(["-s", ctx.device_id, "shell", &start]) }
             })
         }
@@ -366,18 +353,13 @@ fn number_text(value: Option<f64>) -> String {
 
 const TEXT_CAP: usize = 20_000;
 
-/// `text.slice(0, max)`.
-fn head(text: &str, max: i64) -> String {
-    str16::slice(text, 0, max).into_owned()
-}
-
 fn clip_text(text: String) -> String {
-    if str16::len(&text) > TEXT_CAP { format!("{}\n… (cut at {TEXT_CAP} characters)", head(&text, TEXT_CAP as i64)) } else { text }
+    if str16::len(&text) > TEXT_CAP { format!("{}\n… (cut at {TEXT_CAP} characters)", str16::head(&text, TEXT_CAP)) } else { text }
 }
 
 fn quoted(value: Option<&str>) -> Option<String> {
     let value = value.filter(|value| !str16::trim(value).is_empty())?;
-    Some(format!("\"{}\"", head(&rt::re!(r"\s+", "g").replace(value, " "), 200)))
+    Some(format!("\"{}\"", str16::head(&rt::re!(r"\s+", "g").replace(value, " "), 200)))
 }
 
 type Refs = IndexMap<String, DeviceRect>;
@@ -471,7 +453,7 @@ fn resolve_point(input: &DeviceActionInput, data: &Map<String, Value>, refs: &Re
 
 /// The element's label, as agent-device reports it.
 fn ref_label(data: &Map<String, Value>) -> Option<String> {
-    data.get("refLabel").and_then(Value::as_str).filter(|label| !label.is_empty()).map(|label| head(label, 60))
+    data.get("refLabel").and_then(Value::as_str).filter(|label| !label.is_empty()).map(|label| str16::head(label, 60).to_owned())
 }
 
 /// The action log's line for an action that succeeded.
@@ -499,7 +481,7 @@ fn default_summary(input: &DeviceActionInput, data: &Map<String, Value>) -> Stri
         DeviceActionKind::OpenUrl => {
             let given = given(input.url.as_ref());
             let host = Url::parse(given).map_or_else(|_| given.to_owned(), |url| if url.host().is_empty() { url.protocol() } else { url.host() }.to_owned());
-            format!("Opened {}", head(&host, 80))
+            format!("Opened {}", str16::head(&host, 80))
         }
         DeviceActionKind::Screenshot => "Took a screenshot".to_owned(),
         DeviceActionKind::Logs => format!("Read {} s of logs", input.seconds.unwrap_or(10)),
@@ -515,7 +497,7 @@ fn default_summary(input: &DeviceActionInput, data: &Map<String, Value>) -> Stri
         }
         DeviceActionKind::Wait => match &input.ref_ {
             Some(reference) => format!("Waited for {reference}"),
-            None => format!("Waited for “{}”", head(given(input.text.as_ref()), 60)),
+            None => format!("Waited for “{}”", str16::head(given(input.text.as_ref()), 60)),
         },
     }
 }
@@ -577,8 +559,8 @@ struct LeaseState {
     session_open: Cell<bool>,
     /// Android pixels per dp from a snapshot, when the lease has no screen.
     density: Cell<Option<f64>>,
-    /// The screen in points from a snapshot's viewport.
-    viewport: Cell<Option<ScreenSize>>,
+    /// agent-device ran for it: its session is closed at the end.
+    agent_device: Cell<bool>,
 }
 impl LeaseState {
     fn expire_refs(&self) {
@@ -592,7 +574,7 @@ impl LeaseState {
 }
 
 const LOG_LINES: usize = 300;
-const LOG_CHARS: i64 = 32_000;
+const LOG_CHARS: usize = 32_000;
 const INSTALL_TIMEOUT_MS: i64 = 300_000;
 const END_TIMEOUT_MS: i64 = 15_000;
 const HOST_TIMEOUT_MS: i64 = 30_000;
@@ -602,7 +584,10 @@ const IOS_BUILD_EXTENSIONS: &[&str] = &[".app", ".ipa", ".zip"];
 fn last_lines(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').filter(|line| !str16::trim(line).is_empty() && !line.starts_with("--------- beginning of")).collect();
     let tail = lines[lines.len().saturating_sub(LOG_LINES)..].join("\n");
-    str16::slice_from(&tail, -LOG_CHARS).into_owned()
+    let tail = &tail[str16::byte_index(&tail, str16::len(&tail).saturating_sub(LOG_CHARS))..];
+    // A character the cut splits goes whole.
+    let split = if str16::len(tail) > LOG_CHARS { tail.chars().next().map_or(0, char::len_utf8) } else { 0 };
+    tail[split..].to_owned()
 }
 
 /// The stale Orquester session a `DEVICE_IN_USE` names, when it is not the lease's own.
@@ -629,6 +614,20 @@ fn left_session_app(error: &Error) -> Option<LeftApp> {
     let details = error.details.as_ref().filter(|details| details.get("permissionDialog") != Some(&Value::Bool(true)))?;
     let package = |key: &str| Some(details.get(key)?.as_str()?.to_owned());
     Some(LeftApp { expected: package("expectedPackage")?, foreground: package("foregroundPackage")? })
+}
+
+const REFS_EXPIRED: &str = "Refs from earlier snapshots expired: take a snapshot.";
+
+/// The refusal, saying too that earlier refs expired; any other error as it is.
+fn with_refs_expired(error: Error) -> Error {
+    let said = |refusal: &DeviceError| {
+        let message = refusal.message.strip_suffix('.').unwrap_or(&refusal.message);
+        DeviceError::new(refusal.code, format!("{message}. {REFS_EXPIRED}"))
+    };
+    if let Some(refusal) = error.downcast_ref::<AgentDeviceError>() {
+        return AgentDeviceError { error: said(refusal), ..refusal.clone() }.into();
+    }
+    error.downcast_ref::<DeviceError>().map(said).map_or(error, Error::from)
 }
 
 fn app_id_of(data: &Map<String, Value>) -> Option<String> {
@@ -659,6 +658,7 @@ impl Executor {
     }
 
     async fn once(&self, ctx: &DeviceActionContext, command: &str, args: &[String], signal: &AbortSignal, options: &CallOptions) -> rt::Result<Data> {
+        self.state_of(&ctx.lease).agent_device.set(true);
         let CallOptions { timeout_ms, stdin } = options.clone();
         let result = self.deps.agent_device.run(ctx, command, args, AgentDeviceRunOptions { signal: signal.clone(), timeout_ms, stdin, session: None }).await?;
         agent_device_data(&result, command)
@@ -723,17 +723,18 @@ impl Executor {
         let result = ctx.host.run(tool, args, options).await.map_err(|error| {
             if is_device_error(&error) { error } else { unavailable(format!("{what} failed: the device host did not run {tool}.")) }
         })?;
-        // `adb shell` exits 0 on a failed `am start`: its error lines tell.
-        if result.exit_code != 0 || rt::re!(r"^(Error|Exception)\b", "m").test(&result.stdout) {
+        // `adb shell` exits 0 on a failed `am start`: its error lines tell. simctl's exit code does, and its log text may hold such lines.
+        if result.exit_code != 0 || (tool == DeviceHostTool::Adb && rt::re!(r"^(Error|Exception)\b", "m").test(&result.stdout)) {
             let output = format!("{}\n{}", result.stderr, result.stdout);
             let line = str16::trim(&output).split('\n').find(|entry| rt::re!("error|exception|invalid|unknown", "i").test(entry));
             let line = line.map_or_else(|| format!("exit code {}", result.exit_code), str::to_owned);
-            return Err(unavailable(format!("{what} failed: {}", head(str16::trim(&line), 300))));
+            return Err(unavailable(format!("{what} failed: {}", str16::head(str16::trim(&line), 300))));
         }
         Ok(result.stdout)
     }
 
-    async fn snapshot(&self, ctx: &DeviceActionContext, signal: &AbortSignal) -> rt::Result<RenderedSnapshot> {
+    /// The snapshot, and the screen in points when it told its viewport.
+    async fn snapshot(&self, ctx: &DeviceActionContext, signal: &AbortSignal) -> rt::Result<(RenderedSnapshot, Option<ScreenSize>)> {
         let state = self.state_of(&ctx.lease);
         let data = self.call(ctx, "snapshot", &strings(["-i"]), signal, &CallOptions::timeout(45_000)).await?;
         let number = |key: &str, field: &str| data.get(key).and_then(|value| json::get_num(value, &[field]));
@@ -741,12 +742,44 @@ impl Executor {
             state.density.set(Some(density));
         }
         let upp = units_per_point(&ctx.lease, &state);
-        if let (Some(width), Some(height)) = (number("viewport", "width"), number("viewport", "height")) {
-            state.viewport.set(Some(ScreenSize { width: width / upp, height: height / upp }));
-        }
+        let viewport = number("viewport", "width").zip(number("viewport", "height"));
+        let viewport = viewport.map(|(width, height)| ScreenSize { width: width / upp, height: height / upp });
         let rendered = render_snapshot(&data, upp);
         state.refs.replace(rendered.refs.clone());
-        Ok(rendered)
+        Ok((rendered, viewport))
+    }
+
+    /// The screen in points as it is now. The lease's size is the boot's: a rotation or a fold, the agent's or the user's, changes it, so it
+    /// stands in only when the device does not tell. `sizing` turns true when it takes a snapshot, whose refs the agent never sees.
+    async fn current_screen(&self, ctx: &DeviceActionContext, device_id: &str, signal: &AbortSignal, sizing: &Cell<bool>) -> rt::Result<Option<ScreenSize>> {
+        let lease = &ctx.lease;
+        let state = self.state_of(lease);
+        let unseen_snapshot = async || {
+            // A snapshot that fails may have re-issued the refs too.
+            sizing.set(true);
+            let taken = self.snapshot(ctx, signal).await;
+            state.expire_refs();
+            taken
+        };
+        let booted = lease.screen.as_ref().and_then(Option::as_ref).map(|screen| ScreenSize { width: screen.width, height: screen.height });
+        let read = async {
+            if platform_of(lease) == DevicePlatform::Ios {
+                return Ok(unseen_snapshot().await?.1);
+            }
+            if booted.is_none() && state.density.get().is_none() {
+                unseen_snapshot().await?;
+            }
+            let args = strings(["-s", device_id, "shell", "dumpsys", "window", "displays"]);
+            let displays = self.host_run(ctx, DeviceHostTool::Adb, &args, signal, "Reading the screen size").await?;
+            let upp = units_per_point(lease, &state);
+            let size = rt::re!(r"\bcur=(\d+)x(\d+)").exec(&displays);
+            Ok(size.map(|size| ScreenSize { width: num::number(size.str(1)) / upp, height: num::number(size.str(2)) / upp }))
+        };
+        match read.await {
+            Ok(screen) => Ok(screen.or(booted)),
+            Err(error) if signal.aborted() || booted.is_none() => Err(error),
+            Err(_) => Ok(booted),
+        }
     }
 
     async fn screenshot(&self, ctx: &DeviceActionContext, signal: &AbortSignal) -> rt::Result<DeviceActionOutcome> {
@@ -769,7 +802,7 @@ impl Executor {
     async fn special(&self, ctx: &DeviceActionContext, input: &DeviceActionInput, device_id: &str, kind: Special, signal: &AbortSignal) -> rt::Result<DeviceActionOutcome> {
         match kind {
             Special::Snapshot => {
-                let rendered = self.snapshot(ctx, signal).await?;
+                let (rendered, _) = self.snapshot(ctx, signal).await?;
                 let summary = format!("Read the screen ({} elements)", rendered.count);
                 Ok(DeviceActionOutcome { text: Some(rendered.text), summary: Some(summary), refs: Some(rendered.refs), ..Default::default() })
             }
@@ -810,22 +843,16 @@ impl Executor {
         }
     }
 
-    async fn run_action(&self, ctx: &DeviceActionContext, input: &DeviceActionInput, signal: &AbortSignal) -> rt::Result<DeviceActionOutcome> {
+    async fn run_action(&self, ctx: &DeviceActionContext, input: &DeviceActionInput, signal: &AbortSignal, sizing: &Cell<bool>) -> rt::Result<DeviceActionOutcome> {
         let lease = &ctx.lease;
         let Some(device_id) = lease.device_id.as_deref() else {
             return Err(unavailable("The device is still starting. Call list_devices to see when it is ready."));
         };
         let state = self.state_of(lease);
-        let mut upp = units_per_point(lease, &state);
-        let screen_points = || match lease.screen.as_ref().and_then(Option::as_ref) {
-            Some(screen) => Some(ScreenSize { width: screen.width, height: screen.height }),
-            None => state.viewport.get(),
-        };
-        if input.action == DeviceActionKind::Swipe && input.direction.is_some() && screen_points().is_none() {
-            self.snapshot(ctx, signal).await?;
-            upp = units_per_point(lease, &state);
-        }
-        let plan = plan_action(input, &PlanContext { platform: platform_of(lease), device_id, units_per_point: upp, screen: screen_points() })?;
+        let directed = input.action == DeviceActionKind::Swipe && input.direction.is_some();
+        let screen = if directed { self.current_screen(ctx, device_id, signal, sizing).await? } else { None };
+        let upp = units_per_point(lease, &state);
+        let plan = plan_action(input, &PlanContext { platform: platform_of(lease), device_id, units_per_point: upp, screen })?;
         let AgentDeviceCall { command, args, options } = match plan {
             ActionPlan::Special(kind) => return self.special(ctx, input, device_id, kind, signal).await,
             ActionPlan::Host { tool, args } => {
@@ -861,6 +888,9 @@ impl Executor {
             DeviceActionKind::Swipe => {
                 outcome.from = input.from.or_else(|| point_of(&data, "x1", "y1", upp));
                 outcome.to = input.to.or_else(|| point_of(&data, "x2", "y2", upp));
+                if sizing.get() {
+                    outcome.text = Some(REFS_EXPIRED.to_owned());
+                }
             }
             DeviceActionKind::Scroll => {
                 outcome.from = point_of(&data, "x1", "y1", upp);
@@ -868,7 +898,7 @@ impl Executor {
             }
             DeviceActionKind::OpenApp => {
                 state.session_open.set(true);
-                outcome.text = Some(format!("Opened {}. Refs from earlier snapshots expired: take a snapshot.", or_undefined(input.app.as_ref())));
+                outcome.text = Some(format!("Opened {}. {REFS_EXPIRED}", or_undefined(input.app.as_ref())));
             }
             DeviceActionKind::Wait => outcome.text = Some("Found it.".to_owned()),
             _ => {}
@@ -878,17 +908,17 @@ impl Executor {
             // The settle re-issued refs: earlier frames no longer match them.
             state.expire_refs();
         } else if outcome.text.is_none() {
-            outcome.text = data.get("message").and_then(Value::as_str).map(|message| head(message, 500));
+            outcome.text = data.get("message").and_then(Value::as_str).map(|message| str16::head(message, 500).to_owned());
         }
         let mut note = |note: &str| {
             let text = format!("{}\nNote: {note}", outcome.text.as_deref().unwrap_or_default());
             outcome.text = Some(str16::trim(&text).to_owned());
         };
         if let Some(warning) = data.get("warning").and_then(Value::as_str) {
-            note(&head(warning, 300));
+            note(str16::head(warning, 300));
         }
         let warnings = data.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-        let warnings: Vec<String> = warnings.map(|entry| head(entry, 300)).collect();
+        let warnings: Vec<&str> = warnings.map(|entry| str16::head(entry, 300)).collect();
         if !warnings.is_empty() {
             note(&warnings.join(" "));
         }
@@ -896,19 +926,51 @@ impl Executor {
     }
 }
 
-/// A build as one stream: a file as-is, an `.app` directory as a tar archive.
+/// `{ action, app }`.
+fn app_action(action: DeviceActionKind, app: &str) -> DeviceActionInput {
+    DeviceActionInput { app: Some(app.to_owned()), ..DeviceActionInput::new(action) }
+}
+
+/// A build as one stream: a file as-is, an `.app` directory as a tar archive (it fails with a `DeviceError` when tar does).
 async fn build_stream(local_path: &str) -> rt::Result<(Readable, String)> {
     let info = fs::stat(local_path).await?;
     let name = basename(local_path);
     if !info.is_directory() {
         return Ok((fs::create_read_stream(local_path, ReadStreamOptions::default()).into(), name));
     }
-    let options = SpawnOptions { stdio: [Stdio::Ignore, Stdio::Pipe, Stdio::Ignore].into(), ..Default::default() };
-    let child = spawn("tar", &["-cf", "-", "-C", &dirname(local_path), &name], options)?;
-    let stdout = child.stdout();
-    let stream = stdout.clone();
-    child.once_error(move |error| stream.destroy_with(error.clone()));
-    Ok((stdout, format!("{name}.tar")))
+    let options = SpawnOptions { stdio: [Stdio::Ignore, Stdio::Pipe, Stdio::Pipe].into(), ..Default::default() };
+    let child = spawn("tar", &["-cf", "-", "-C", &dirname(local_path), "--", &name], options)?;
+    // `--`: a bundle name with a leading dash is not an option. tar ends its output normally after skipping a file it cannot read: only its exit code completes the archive.
+    let archive = PassThrough::new();
+    let fail = {
+        let (archive, name) = (archive.clone(), name.clone());
+        Rc::new(move |reason: &str| archive.destroy_with(unavailable(format!("Packing {name} failed: {}", str16::head(reason, 300)))))
+    };
+    let stderr = Rc::new(RefCell::new(String::new()));
+    let said = stderr.clone();
+    child.stderr().on_text(move |chunk| {
+        if said.borrow().len() < 1000 {
+            said.borrow_mut().push_str(chunk);
+        }
+    });
+    child.stdout().pipe_no_end(&archive);
+    let failed = fail.clone();
+    child.once_error(move |error| failed(error.message()));
+    let packed = archive.clone();
+    child.once_close(move |code, _| {
+        if code == Some(0) {
+            return packed.end();
+        }
+        let said = stderr.borrow();
+        match str16::trim(&said).split('\n').next().filter(|line| !line.is_empty()) {
+            Some(line) => fail(line),
+            None => fail(&format!("tar exited with code {}", code.map_or_else(|| "null".to_owned(), |code| code.to_string()))),
+        }
+    });
+    archive.once_close(move || {
+        child.kill(SIGTERM);
+    });
+    Ok((archive.into(), format!("{name}.tar")))
 }
 
 #[async_trait(?Send)]
@@ -917,7 +979,11 @@ impl DeviceActionExecutor for Executor {
         let state = self.state_of(&ctx.lease);
         let outcome = match ctx.host.perform_action(&ctx.lease, input, signal).await? {
             Some(own) => own,
-            None => self.run_action(ctx, input, signal).await?,
+            None => {
+                let sizing = Cell::new(false);
+                let ran = self.run_action(ctx, input, signal, &sizing).await;
+                ran.map_err(|error| if sizing.get() { with_refs_expired(error) } else { error })?
+            }
         };
         if let Some(refs) = &outcome.refs {
             state.refs.replace(refs.clone());
@@ -937,11 +1003,16 @@ impl DeviceActionExecutor for Executor {
             }));
         }
         let (stream, name) = build_stream(local_path).await?;
+        // It may fail before the host reads it: the upload reports it, not an unhandled `error` event.
+        stream.on_error(|_| {});
         let uploaded = match host.upload_file(stream.clone(), &name, Some(signal)).await {
             Ok(uploaded) => uploaded.path,
             Err(error) => {
+                let packing = stream.errored().filter(is_device_error);
                 stream.destroy();
-                return Err(if is_device_error(&error) {
+                return Err(if let Some(packing) = packing {
+                    packing
+                } else if is_device_error(&error) {
                     error
                 } else {
                     unavailable(format!("Sending {} to the device host failed. Try again.", basename(local_path)))
@@ -961,8 +1032,13 @@ impl DeviceActionExecutor for Executor {
     }
 
     async fn launch(&self, ctx: &DeviceActionContext, app: &str, signal: &AbortSignal) -> rt::Result<()> {
+        let state = self.state_of(&ctx.lease);
+        if ctx.host.perform_action(&ctx.lease, &app_action(DeviceActionKind::OpenApp, app), signal).await?.is_some() {
+            state.expire_refs();
+            return Ok(());
+        }
         self.call(ctx, "open", &strings([app]), signal, &CallOptions::timeout(OPEN_TIMEOUT_MS)).await?;
-        self.state_of(&ctx.lease).opened();
+        state.opened();
         Ok(())
     }
 
@@ -976,7 +1052,11 @@ impl DeviceActionExecutor for Executor {
         let state = self.state_of(lease);
         let appstate = CallOptions::timeout(30_000);
         let open = CallOptions::timeout(OPEN_TIMEOUT_MS);
-        let (app, home) = if platform_of(lease) == DevicePlatform::Ios {
+        let own = ctx.host.front_app(lease, signal).await?;
+        let itself = own.is_some();
+        let (app, home) = if let Some(front) = own {
+            (Some(front).filter(|front| !front.is_empty()), Some(SPRINGBOARD.to_owned()))
+        } else if platform_of(lease) == DevicePlatform::Ios {
             // `appstate` answers per session: binding the session to the app in front first makes it the foreground's.
             let opened = self.raw(ctx, "open", &strings(["--foreground"]), signal, &open).await?;
             state.opened();
@@ -998,14 +1078,20 @@ impl DeviceActionExecutor for Executor {
             None => rt::re!("launcher", "i").test(app),
         };
         let app = app.filter(|app| !is_home(app)).ok_or_else(|| invalid("No app is open: the home screen is in front."))?;
-        self.call(ctx, "open", &strings([&app, "--relaunch"]), signal, &open).await?;
-        state.opened();
+        if itself {
+            ctx.host.perform_action(lease, &app_action(DeviceActionKind::CloseApp, &app), signal).await?;
+            ctx.host.perform_action(lease, &app_action(DeviceActionKind::OpenApp, &app), signal).await?;
+            state.expire_refs();
+        } else {
+            self.call(ctx, "open", &strings([&app, "--relaunch"]), signal, &open).await?;
+            state.opened();
+        }
         Ok(DeviceRestartedApp { app_id: app })
     }
 
     async fn end(&self, ctx: &DeviceActionContext) {
-        let known = self.states.borrow_mut().shift_remove(&ctx.lease.id).is_some();
-        if !known || ctx.lease.device_id.is_none() {
+        let used = self.states.borrow_mut().shift_remove(&ctx.lease.id).is_some_and(|state| state.agent_device.get());
+        if !used || ctx.lease.device_id.is_none() {
             return;
         }
         let options = AgentDeviceRunOptions { signal: AbortSignal::timeout(END_TIMEOUT_MS), timeout_ms: Some(END_TIMEOUT_MS), ..Default::default() };

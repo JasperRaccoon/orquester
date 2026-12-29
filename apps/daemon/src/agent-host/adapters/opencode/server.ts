@@ -1,23 +1,23 @@
 /**
- * Agent host — the ref-counted `opencode serve` pool (spec §3.2, §4.5).
+ * Agent host — the ref-counted `opencode serve` pool.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/opencodeRuntime.ts`
  * (`startOpenCodeServerProcess`, the readiness scrape, the group kill) and
  * `apps/server/src/provider/OpenCodeServerOwner.ts` (the refcount + idle
  * close), translated from Effect into plain promises.
  *
- * **This is where Orquester deliberately differs from T3** (§3.2): T3 runs one
+ * **This is where Orquester deliberately differs from T3**: T3 runs one
  * chat server *per thread*; this pool runs **one per (project, pool key)**,
  * shared by the threads that name that pair. The key is
  * {@link OPENCODE_GLOBAL_POOL_KEY} unless a thread's launch config names
  * another one ({@link OpenCodeServerPoolSpec}): an opaque string plus env
  * overrides applied only to that server — `opencode serve` reads its config
- * once, at start, so a different config needs a different process (agent
- * profiles design §6.4). The divergence from T3 holds on exactly two
+ * once, at start, so a different config needs a different process.
+ * The divergence from T3 holds on exactly two
  * invariants, and both are enforced elsewhere in this directory:
  *   1. a thread-scoped registration never lets one thread act as another.
- *      The only one is the session-tool server (design 2026-10-14 §1.2,
- *      `session-tools.ts`): each thread registers its OWN `orquester-<key>`
+ *      The only one is the session-tool server (`session-tools.ts`):
+ * each thread registers its OWN `orquester-<key>`
  *      MCP server, and each thread's session permission ruleset hides every
  *      other thread's (OpenCode drops a tool whose last matching rule is a
  *      `*` deny) — so co-tenant threads neither replace nor reach each
@@ -51,6 +51,7 @@ import {
 } from "../../support/spawn.ts";
 import { ProviderLeftovers } from "../../support/provider-leftovers.ts";
 import { OpenCodeClient } from "./http.ts";
+import { openCodeRoutes } from "./routes.ts";
 import { meetsMinimumOpenCodeVersion, tooOldMessage } from "./semver.ts";
 // boxes:
 import type { BoxHostForward } from "../../../boxes/contracts.ts";
@@ -145,10 +146,17 @@ const STARTUP_CAPTURE_MAX_CHARS = 64 * 1024;
 /** How long a project's server survives its last thread (T3's 30 s). */
 const SERVER_IDLE_CLOSE_MS = 30_000;
 /**
- * §4.5: "SIGTERM to the **process group**, 1 s, then SIGKILL". `spawn.ts`
+ * "SIGTERM to the **process group**, 1 s, then SIGKILL". `spawn.ts`
  * defaults to 2 s, which doubles teardown latency on host shutdown.
  */
 const OPENCODE_KILL_GRACE_MS = 1_000;
+/** Another process can bind a port between its probe and the server's own bind: tries, each on a fresh one. */
+const PORT_ATTEMPTS = 3;
+/** What a bind failure prints (Node, Bun); OpenCode 1.19 says only "Unexpected error", so the port is looked at too. */
+const PORT_TAKEN_RE = /EADDRINUSE|address already in use/i;
+
+/** The server's child was gone before it printed its readiness line. */
+class ExitedBeforeReadyError extends Error {}
 
 /**
  * Scrape the readiness URL out of accumulated stdout. Line-oriented on
@@ -182,12 +190,12 @@ function trimToLastLines(text: string, maxChars: number): string {
   return text.slice(start);
 }
 
-/** Bind :0, read the assigned port, release it. */
-async function probeFreePort(host: string): Promise<number> {
+/** Bind `port` (0: any free one), read the assigned port, release it. */
+async function probeFreePort(host: string, port = 0): Promise<number> {
   return await new Promise<number>((resolve, reject) => {
     const probe = createServer();
     probe.once("error", reject);
-    probe.listen({ host, port: 0, exclusive: true }, () => {
+    probe.listen({ host, port, exclusive: true }, () => {
       const address = probe.address();
       if (address === null || typeof address === "string") {
         probe.close(() => reject(new Error("could not read a probed port")));
@@ -240,7 +248,7 @@ interface OpenCodeServerPoolOptions {
   onStderr?: (projectDir: string, line: ClassifiedStderrLine, poolKey: string) => void;
   /**
    * A reference to this server was dropped. The adapter re-checks a recycle
-   * it had to defer (agent profile §4.8): a snapshot probe holding the server
+   * it had to defer: a snapshot probe holding the server
    * is in-flight work too.
    */
   onRelease?: (projectDir: string, poolKey: string) => void;
@@ -257,7 +265,6 @@ interface PoolEntry {
   idleTimer?: ReturnType<typeof setTimeout>;
   starting?: Promise<Started>;
   started?: Started;
-  closing?: Promise<void>;
 }
 
 interface Started {
@@ -271,7 +278,7 @@ interface Started {
 /**
  * One `opencode serve` per (project directory, pool key), ref-counted by its
  * threads and torn down shortly after the last one closes — so a project
- * nobody is working in holds no process (§3.2). Two keys of one project are
+ * nobody is working in holds no process. Two keys of one project are
  * two independent servers: their own refcount, idle close, crash handling,
  * recycle and retirement. Every query below takes the key and defaults to
  * {@link OPENCODE_GLOBAL_POOL_KEY}, so a caller that knows nothing of keys
@@ -280,17 +287,15 @@ interface Started {
 export class OpenCodeServerPool {
   private readonly entries = new Map<string, PoolEntry>();
   /**
-   * The server stops `stopAll` started and that have not settled, so every
+   * The server stops in flight, whatever began them, so every `stopAll`
    * call waits for all of them: the host's teardown calls the adapter's
-   * `stopAll()` twice (its abort listener, then its own `stop()`), and the
-   * second pool stop used to find the entries cleared and return while the
-   * first one's kills were still in their SIGTERM grace — the host could
-   * exit before a `serve` that ignored SIGTERM got its SIGKILL (final review
-   * A r1, m4).
+   * `stopAll()` twice (its abort listener, then its own `stop()`), and a call
+   * that returned while a kill is still in its SIGTERM grace would let the
+   * host exit before a `serve` that ignored SIGTERM got its SIGKILL.
    */
   private readonly stopping = new Set<Promise<void>>();
   /**
-   * Agent profile §4.8: a recycled server's stop, per (project, key), until
+   * The stop of a recycled or idle-closed server, per (project, key), until
    * its child is gone. That server's next start waits for it, so one key never
    * has two `opencode serve` of its own config running at once. (Servers of
    * DIFFERENT keys do share the data directory concurrently, by design: that
@@ -389,7 +394,7 @@ export class OpenCodeServerPool {
   }
 
   /**
-   * Agent profile §4.8: stop this (project, key)'s server now, so the next
+   * Stop this (project, key)'s server now, so the next
    * acquire starts a fresh one — `opencode serve` reads its config once, at
    * start, and keeps it for its whole life. Only a server nobody holds is
    * stopped: null when a reference is held, a start is under way, or nothing
@@ -413,6 +418,8 @@ export class OpenCodeServerPool {
     if (started === undefined || started.child.hasExited()) {
       return null;
     }
+    // SIGTERM to the process GROUP, then SIGKILL on the grace deadline —
+    // `opencode serve` is a bun binary that spawns its own children.
     const stop = started.child.kill().then(
       () => undefined,
       () => undefined
@@ -517,14 +524,7 @@ export class OpenCodeServerPool {
       if (entry.refs > 0 || this.entries.get(entry.id) !== entry) {
         return;
       }
-      this.entries.delete(entry.id);
-      const started = entry.started;
-      entry.started = undefined;
-      if (started !== undefined) {
-        // SIGTERM to the process GROUP, then SIGKILL on the grace deadline —
-        // `opencode serve` is a bun binary that spawns its own children.
-        void started.child.kill().catch(() => undefined);
-      }
+      void this.recycle(entry.projectDir, entry.spec.key);
     }, SERVER_IDLE_CLOSE_MS);
     entry.idleTimer.unref?.();
   }
@@ -535,7 +535,6 @@ export class OpenCodeServerPool {
     // boxes: the project's server runs in its box, reached through a forwarded port.
     if (entry.box !== undefined) return this.startInBox(entry, entry.box);
     const bin = await this.options.resolveBin();
-    const port = await probeFreePort(this.hostname);
     const password = randomBytes(24).toString("base64url");
 
     // The global server's env is exactly `buildEnv`'s, as it always was; a
@@ -548,7 +547,7 @@ export class OpenCodeServerPool {
     // `extendEnv` has no analogue here — `buildProviderEnv` never spreads
     // `process.env` — so both variables are set explicitly. `{}` is only a
     // fallback: setting `OPENCODE_CONFIG_CONTENT` unconditionally clobbers the
-    // user's own config and hides their providers (§4.5).
+    // user's own config and hides their providers.
     const { configContent, contextMaximums } = await this.withContextLimits(
       projectDir,
       env.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT ?? "{}",
@@ -561,25 +560,52 @@ export class OpenCodeServerPool {
       OPENCODE_SERVER_PASSWORD: password
     };
 
-    const child = spawnProviderChild({
-      command: bin,
-      args: ["serve", `--hostname=${this.hostname}`, `--port=${port}`],
-      env: childEnv,
-      cwd: projectDir,
-      // The whole process group is what a kill must signal (§3.1): `opencode
-      // serve` is a Bun binary that spawns its own children.
-      killGraceMs: OPENCODE_KILL_GRACE_MS
+    return await this.serveOnFreePort(entry, {
+      freePort: () => probeFreePort(this.hostname),
+      isTaken: (port) => probeFreePort(this.hostname, port).then(() => false, (error: NodeJS.ErrnoException) => error.code === "EADDRINUSE"),
+      serve: async (port) => {
+        const child = spawnProviderChild({
+          command: bin,
+          args: ["serve", `--hostname=${this.hostname}`, `--port=${port}`],
+          env: childEnv,
+          cwd: projectDir,
+          // The whole process group is what a kill must signal: `opencode
+          // serve` is a Bun binary that spawns its own children.
+          killGraceMs: OPENCODE_KILL_GRACE_MS
+        });
+        // A stop signals the server's whole group; its own exit (a crash) now does the same, by the
+        // launch marker and never a shared daemon (`support/provider-leftovers.ts`).
+        const leftovers = new ProviderLeftovers({ env: childEnv, label: "opencode", logger: this.options.logger });
+        void leftovers.watchGroup(child.pid);
+        void child.exited.then(() => leftovers.sweep());
+        return await this.awaitReady(entry, child, { homeDir: childEnv.HOME ?? "", password, contextMaximums });
+      }
     });
-    // A stop signals the server's whole group; its own exit (a crash) now does the same, by the
-    // launch marker and never a shared daemon (`support/provider-leftovers.ts`).
-    const leftovers = new ProviderLeftovers({ env: childEnv, label: "opencode", logger: this.options.logger });
-    void leftovers.watchGroup(child.pid);
-    void child.exited.then(() => leftovers.sweep());
-    return await this.awaitReady(entry, child, { homeDir: childEnv.HOME ?? "", password, contextMaximums });
+  }
+
+  /** `serve` on a port from `freePort`, again on a fresh one while another process took the port first. */
+  private async serveOnFreePort(
+    entry: PoolEntry,
+    input: { freePort: () => Promise<number>; isTaken: (port: number) => Promise<boolean>; serve: (port: number) => Promise<Started> }
+  ): Promise<Started> {
+    for (let attempt = 1; ; attempt += 1) {
+      const port = await input.freePort();
+      try {
+        return await input.serve(port);
+      } catch (error) {
+        if (attempt >= PORT_ATTEMPTS || !(error instanceof ExitedBeforeReadyError)) throw error;
+        if (!PORT_TAKEN_RE.test(error.message) && !(await input.isTaken(port))) throw error;
+        this.options.logger.warn("opencode server found its port taken; starting it on another", {
+          projectDir: entry.projectDir,
+          poolKey: entry.spec.key,
+          port
+        });
+      }
+    }
   }
 
   /**
-   * boxes (spec 2026-10-19 §8.5): the project's server in its box. A free port THERE (the box's
+   * boxes: the project's server in its box. A free port THERE (the box's
    * listening ports, `sys.ports`), the box env with the launch's config content merged in, the
    * readiness line scraped as for a local server — and then the box port forwarded to a loopback
    * port HERE, which every client (the health check included) talks to. The child is detached:
@@ -596,12 +622,9 @@ export class OpenCodeServerPool {
       env[key] = box.launch.toBox(value);
     }
     // The bridged MCP servers belong to THIS server: registered now, released when it is gone.
-    const config = await box.configContent();
-    let configContent: string;
-    let contextMaximums: ReadonlyMap<string, number>;
-    let port: number;
+    const config = await box.configContent(spec);
     try {
-      ({ configContent, contextMaximums } = await this.withContextLimits(
+      const { configContent, contextMaximums } = await this.withContextLimits(
         projectDir,
         mergeOpenCodeConfigContent(env.OPENCODE_CONFIG_CONTENT ?? "{}", config.content),
         (args, content) =>
@@ -612,43 +635,47 @@ export class OpenCodeServerPool {
             envUnset: box.envUnset,
             cwd: box.launch.toBox(projectDir)
           })
-      ));
-      port = await freeBoxPort(box.launch);
+      );
+      const childEnv: Record<string, string> = {
+        ...env,
+        OPENCODE_CONFIG_CONTENT: configContent,
+        OPENCODE_SERVER_PASSWORD: password
+      };
+      const started = await this.serveOnFreePort(entry, {
+        freePort: () => freeBoxPort(box.launch),
+        isTaken: async (port) => (await boxListeningPorts(box.launch)).has(port),
+        serve: async (port) => {
+          const child = box.launch.spawn({
+            command: box.launch.bin,
+            args: ["serve", `--hostname=${this.hostname}`, `--port=${port}`],
+            env: childEnv,
+            envUnset: box.envUnset,
+            cwd: box.launch.toBox(projectDir),
+            killGraceMs: OPENCODE_KILL_GRACE_MS,
+            detached: true
+          });
+          let forward: BoxHostForward | null = null;
+          void child.exited.then(() => forward?.close().catch(() => undefined));
+          return await this.awaitReady(entry, child, {
+            homeDir: box.launch.sys.home,
+            password,
+            contextMaximums,
+            toHostUrl: async (scraped) => {
+              const boxPort = Number(new URL(scraped).port) || port;
+              const opened = await box.launch.connection.forwardToHost(boxPort);
+              forward = opened;
+              if (child.hasExited()) await opened.close().catch(() => undefined);
+              return `http://127.0.0.1:${opened.hostPort}`;
+            }
+          });
+        }
+      });
+      void started.child.exited.then(() => config.release());
+      return started;
     } catch (error) {
       await config.release();
       throw error;
     }
-    const childEnv: Record<string, string> = {
-      ...env,
-      OPENCODE_CONFIG_CONTENT: configContent,
-      OPENCODE_SERVER_PASSWORD: password
-    };
-    const child = box.launch.spawn({
-      command: box.launch.bin,
-      args: ["serve", `--hostname=${this.hostname}`, `--port=${port}`],
-      env: childEnv,
-      envUnset: box.envUnset,
-      cwd: box.launch.toBox(projectDir),
-      killGraceMs: OPENCODE_KILL_GRACE_MS,
-      detached: true
-    });
-    let forward: BoxHostForward | null = null;
-    void child.exited.then(async () => {
-      await forward?.close().catch(() => undefined);
-      await config.release();
-    });
-    return await this.awaitReady(entry, child, {
-      homeDir: box.launch.sys.home,
-      password,
-      contextMaximums,
-      toHostUrl: async (scraped) => {
-        const boxPort = Number(new URL(scraped).port) || port;
-        const opened = await box.launch.connection.forwardToHost(boxPort);
-        forward = opened;
-        if (child.hasExited()) await opened.close().catch(() => undefined);
-        return `http://127.0.0.1:${opened.hostPort}`;
-      }
-    });
   }
 
   /**
@@ -737,7 +764,7 @@ export class OpenCodeServerPool {
       if (readyUrl === null) {
         const tail = stderr.excerpt().trim();
         rejectReady?.(
-          new Error(
+          new ExitedBeforeReadyError(
             `OpenCode server ${describeExit(reason)} before startup completed${
               tail.length > 0 ? `:\n${tail}` : "."
             }`
@@ -762,7 +789,7 @@ export class OpenCodeServerPool {
     }
 
     // Startup output is no longer needed, but the readers must keep draining:
-    // stopping them blocks OpenCode once its output buffers fill (§4.5).
+    // stopping them blocks OpenCode once its output buffers fill.
     stdoutCapture = null;
 
     const client = new OpenCodeClient({
@@ -792,14 +819,18 @@ export class OpenCodeServerPool {
   }
 }
 
+/** boxes: the ports something listens on in the box; none when it does not say. */
+async function boxListeningPorts(launch: OpenCodeBoxServer["launch"]): Promise<Set<number>> {
+  const listening = await launch.connection.request("sys.ports", {}).catch(() => []);
+  return new Set(listening.map((entry) => entry.port));
+}
+
 /**
- * boxes: a port nothing listens on in the box, from its own listening-port list. Random in the
- * ephemeral range, so two servers starting at once rarely pick the same one — and a clash is the
- * server's own bind failure, reported like any failed start.
+ * boxes: a port nothing listens on in the box. Random in the ephemeral range, so two servers
+ * starting at once rarely pick the same one.
  */
 async function freeBoxPort(launch: OpenCodeBoxServer["launch"]): Promise<number> {
-  const listening = await launch.connection.request("sys.ports", {}).catch(() => []);
-  const taken = new Set(listening.map((entry) => entry.port));
+  const taken = await boxListeningPorts(launch);
   for (let attempt = 0; attempt < 64; attempt += 1) {
     const port = 20_000 + Math.floor(Math.random() * 40_000);
     if (!taken.has(port)) return port;
@@ -809,12 +840,12 @@ async function freeBoxPort(launch: OpenCodeBoxServer["launch"]): Promise<number>
 
 /**
  * `GET /global/health` must answer `{healthy:true, version}` within 5 s and
- * satisfy the §4.1 minimum. The check runs against the **server**, not only
+ * satisfy the minimum. The check runs against the **server**, not only
  * the binary, because an already-running server can be older than the
- * `opencode` on PATH (§3.2).
+ * `opencode` on PATH.
  */
 async function verifyServerVersion(client: OpenCodeClient): Promise<string> {
-  const health = await client.get<Partial<OpenCodeHealth>>("/global/health", {
+  const health = await client.get<Partial<OpenCodeHealth>>(openCodeRoutes.health, {
     label: "opencode global.health",
     timeoutMs: AGENT_HOST_DEADLINES.healthMs
   });

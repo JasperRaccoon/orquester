@@ -13,7 +13,7 @@ mod unicode_tables;
 use js::{array_of, or, string, text};
 use model::{Model, Token};
 use normalizer::Normalizer;
-use post_processor::{PostProcessor, Processed};
+use post_processor::PostProcessor;
 use pre_tokenizer::PreTokenizer;
 use regex::JsRegex;
 use rt_core::{Error, Result};
@@ -21,42 +21,14 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// `encode`'s options; the defaults are the package's.
-#[derive(Clone, Debug)]
-pub struct EncodeOptions<'a> {
-    /// The second sequence of a pair (an empty one counts as none).
-    pub text_pair: Option<&'a str>,
-    /// Whether the post-processor adds the model's special tokens (true).
-    pub add_special_tokens: bool,
-    /// Whether to fill `Encoding::token_type_ids` (false).
-    pub return_token_type_ids: bool,
-}
-impl Default for EncodeOptions<'_> {
-    fn default() -> Self {
-        Self { text_pair: None, add_special_tokens: true, return_token_type_ids: false }
-    }
-}
-
-/// What `encode` returns.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Encoding {
-    pub ids: Vec<i64>,
-    pub tokens: Vec<Arc<str>>,
-    /// All ones: `encode` never pads.
-    pub attention_mask: Vec<i64>,
-    pub token_type_ids: Option<Vec<i64>>,
-}
-
 /// A token matched in the raw text, before the model sees it.
 #[derive(Clone, Debug)]
 pub struct AddedToken {
     pub content: String,
     pub id: i64,
-    pub single_word: bool,
     pub lstrip: bool,
     pub rstrip: bool,
     pub normalized: bool,
-    pub special: bool,
 }
 
 /// A tokenizer read from a model's `tokenizer.json` and `tokenizer_config.json`. `Send + Sync`:
@@ -91,11 +63,9 @@ impl Tokenizer {
             let token = AddedToken {
                 content: string(config.get("content")),
                 id: config.get("id").and_then(Value::as_i64).unwrap_or(0),
-                single_word: or(config.get("single_word"), false),
                 lstrip: or(config.get("lstrip"), false),
                 rstrip: or(config.get("rstrip"), false),
                 normalized: or(config.get("normalized"), !special),
-                special,
             };
             model.add(&token.content, token.id);
             added_tokens.insert(token.content.clone(), token.clone());
@@ -121,48 +91,33 @@ impl Tokenizer {
         })
     }
 
-    /// `tokenizer.encode(text)` with the default options. An id the vocabulary cannot give
+    /// The ids of `tokenizer.encode(text)`, special tokens included. An id the vocabulary cannot give
     /// (`undefined` in JS) is the `TypeError` making a tensor of it throws there.
-    pub fn encode(&self, text: &str) -> Result<Encoding> {
-        self.encode_with(text, &EncodeOptions::default())
+    pub fn encode(&self, text: &str) -> Result<Vec<i64>> {
+        self.encode_with(text, true)
     }
-    /// `tokenizer.encode(text, options)`.
-    pub fn encode_with(&self, text: &str, options: &EncodeOptions) -> Result<Encoding> {
-        let processed = self.tokenize_helper(text, options.text_pair, options.add_special_tokens);
-        let ids = processed.tokens.iter().map(|t| {
-            let added = self.added_tokens.get(&**t).map(|a| a.id);
-            added.or_else(|| self.token_to_id(t)).or(self.model.unk_token_id).ok_or_else(|| Error::type_error("Cannot convert undefined to a BigInt"))
+    /// The ids of `tokenizer.encode(text, { add_special_tokens })`.
+    pub fn encode_with(&self, text: &str, add_special_tokens: bool) -> Result<Vec<i64>> {
+        let ids = self.tokenize_helper(text, add_special_tokens).into_iter().map(|t| {
+            let added = self.added_tokens.get(&*t).map(|a| a.id);
+            added.or_else(|| self.token_to_id(&t)).or(self.model.unk_token_id).ok_or_else(|| Error::type_error("Cannot convert undefined to a BigInt"))
         });
-        let ids: Vec<i64> = ids.collect::<Result<_>>()?;
-        Ok(Encoding {
-            attention_mask: vec![1; ids.len()],
-            ids,
-            tokens: processed.tokens,
-            token_type_ids: processed.token_type_ids.filter(|_| options.return_token_type_ids),
-        })
+        ids.collect()
     }
     /// `tokenizer.tokenize(text)`: the tokens alone, without special tokens.
     pub fn tokenize(&self, text: &str) -> Vec<Arc<str>> {
-        self.tokenize_helper(text, None, false).tokens
+        self.tokenize_helper(text, false)
     }
     /// The id of a token, `None` when the vocabulary lacks it.
     pub fn token_to_id(&self, token: &str) -> Option<i64> {
         self.model.tokens_to_ids.get(token).copied()
     }
-    /// The token of an id, `None` when the vocabulary lacks it.
-    pub fn id_to_token(&self, id: i64) -> Option<&str> {
-        self.model.id_to_token(id)
-    }
 
-    fn tokenize_helper(&self, text: &str, text_pair: Option<&str>, add_special_tokens: bool) -> Processed {
-        let mut tokens = self.encode_text(text);
-        let pair = text_pair.filter(|t| !t.is_empty()).map(|t| self.encode_text(t));
+    fn tokenize_helper(&self, text: &str, add_special_tokens: bool) -> Vec<Token> {
+        let tokens = self.encode_text(text);
         match &self.post_processor {
-            Some(p) => p.post_process(tokens, pair, add_special_tokens),
-            None => {
-                tokens.extend(pair.into_iter().flatten());
-                Processed { tokens, tokens_pair: None, token_type_ids: None }
-            }
+            Some(p) => p.post_process(tokens, add_special_tokens),
+            None => tokens,
         }
     }
 

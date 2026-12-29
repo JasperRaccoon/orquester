@@ -1,12 +1,12 @@
 /**
- * Codex adapter — the provider snapshot probe (spec §4.1, §4.5 Codex "Probe",
- * §4.6.2, §4.6.3).
+ * Codex adapter — the provider
+ * snapshot probe (Codex "Probe").
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexProvider.ts:325-487, 674-687`.
  *
  * One short-lived `codex app-server` serves models, auth, skills and usage.
- * **Probes never authenticate and never open a real session** (§4.1): the
+ * **Probes never authenticate and never open a real session**: the
  * whole sequence below is `initialize` + read-only reads, and `10-…` in the
  * fixtures proves it costs no tokens and starts no turn.
  *
@@ -25,6 +25,7 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
 import type { CodexProtocol } from "./_generated/index.ts";
 import { pendingStatusMessage } from "../pending.ts";
 import { CODEX_ADAPTER_CAPABILITIES, CODEX_REF_IDS } from "./capabilities.ts";
@@ -34,9 +35,9 @@ import { usageWindowsFromRateLimits } from "./usage.ts";
 /**
  * Codex advertises exactly **two** slash commands and has no custom-prompt
  * catalogue: `~/.codex/prompts/*.md` is never enumerated by any RPC, and
- * `command.list` has no Codex equivalent (§4.6.2).
+ * `command.list` has no Codex equivalent.
  *
- * `/compact` is the host-synthesised entry of §4.6.3 (compaction is a host
+ * `/compact` is the host-synthesised entry (compaction is a host
  * route), `/feedback` is Codex's own. `/effort` is NOT here — it is
  * client-only.
  *
@@ -49,19 +50,9 @@ export const CODEX_SLASH_COMMANDS: readonly SlashCommand[] = [
 ] as const;
 
 /**
- * The menu's empty state when the catalogue is what it is. Orquester treats
- * Codex's missing command catalog as a **known gap** and says so, rather than
- * letting an empty list read as a failed probe (§4.6.2 "differs").
- *
- * Carried on the snapshot as `commandCatalogNote` so the composer can render
- * it; a constant nothing reads never reaches a user (R2 finding 9).
- */
-const CODEX_COMMAND_CATALOG_NOTE = "Codex reports no commands";
-
-/**
  * The oldest `codex` this adapter speaks to. Below it the session is refused
  * with the required version in the message rather than started and allowed to
- * fail on the first unrecognised frame (§3.2, §10).
+ * fail on the first unrecognised frame.
  *
  * The bindings are generated from 0.154.0, and `thread/turns/list` /
  * `thread/revert` — the only rollback path that works on a paginated thread —
@@ -73,52 +64,24 @@ interface CodexProbeInput {
   peer: CodexPeer;
   /** The `initialize` response, already obtained by the handshake. */
   initialize: CodexProtocol.InitializeResponse;
-  /** Scopes the per-cwd skills overlay (§4.6.4). */
+  /** Scopes the per-cwd skills overlay. */
   cwd?: string;
   nowIso: string;
   onWarning?: (message: string, detail?: unknown) => void;
 }
 
-/** Parse the version out of `initialize`'s `userAgent` — the ONLY source (§4.5). */
+/** Parse the version out of `initialize`'s `userAgent` — the ONLY source. */
 export function codexVersionFromUserAgent(userAgent: string): string | null {
   const match = /\/([^\s]+)/.exec(userAgent);
   return match?.[1] ?? null;
 }
 
 /**
- * Compare two dotted versions. Returns true when `version` is at least
- * `minimum`. An unreadable version is treated as **unsupported** wherever a
- * window exists (§10 "a CLI whose version cannot be read is treated as
- * unsupported").
- */
-export function meetsMinimumVersion(version: string | null, minimum: string): boolean {
-  if (version === null) {
-    return false;
-  }
-  const parse = (value: string): number[] =>
-    value
-      .split(/[.+-]/)
-      .map((part) => Number.parseInt(part, 10))
-      .map((part) => (Number.isFinite(part) ? part : 0));
-  const left = parse(version);
-  const right = parse(minimum);
-  const length = Math.max(left.length, right.length);
-  for (let index = 0; index < length; index += 1) {
-    const a = left[index] ?? 0;
-    const b = right[index] ?? 0;
-    if (a !== b) {
-      return a > b;
-    }
-  }
-  return true;
-}
-
-/**
  * Run the whole probe against an already-handshaken peer.
  *
  * Every read is individually bounded and individually recoverable: a failed
- * one shrinks the snapshot, it never fails it (§3.1 "Provider snapshots
- * refresh on a slow interval").
+ * one shrinks the snapshot, it
+ * never fails it.
  */
 export async function probeCodex(input: CodexProbeInput): Promise<ProviderSnapshot> {
   const { peer, initialize, cwd, nowIso } = input;
@@ -134,8 +97,8 @@ export async function probeCodex(input: CodexProbeInput): Promise<ProviderSnapsh
   const auth = toProviderAuth(account);
 
   // Early return when unauthenticated: a logged-out CLI has no models, no
-  // skills and no usage to report, and asking for them wastes a round trip
-  // (§4.5). Login is never performed from the GUI — the flow is
+  // skills and no usage to report, and asking for them wastes a round trip.
+  // Login is never performed from the GUI — the flow is
   // `CODEX_HOME=… codex login` on the host.
   if (auth.status === "unauthenticated") {
     return {
@@ -149,7 +112,6 @@ export async function probeCodex(input: CodexProbeInput): Promise<ProviderSnapsh
       checkedAt: nowIso,
       models: [],
       slashCommands: [...CODEX_SLASH_COMMANDS],
-      commandCatalogNote: CODEX_COMMAND_CATALOG_NOTE,
       skills: [],
       capabilities: CODEX_ADAPTER_CAPABILITIES
     };
@@ -179,10 +141,9 @@ export async function probeCodex(input: CodexProbeInput): Promise<ProviderSnapsh
     checkedAt: nowIso,
     models,
     slashCommands,
-    commandCatalogNote: CODEX_COMMAND_CATALOG_NOTE,
     skills,
     // Only SKILLS are re-scoped per cwd for Codex; the command list is
-    // machine-level (§4.6.4).
+    // machine-level.
     ...(cwd !== undefined
       ? { workspaceSnapshots: [{ cwd, checkedAt: nowIso, slashCommands, skills }] }
       : {}),
@@ -192,7 +153,7 @@ export async function probeCodex(input: CodexProbeInput): Promise<ProviderSnapsh
 }
 
 /**
- * The §3.2 PENDING snapshot: what `GET /providers` answers for Codex before
+ * The PENDING snapshot: what `GET /providers` answers for Codex before
  * any probe has run in this host process. Synchronous, no I/O.
  *
  * *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73` —
@@ -220,7 +181,6 @@ export function pendingCodexSnapshot(nowIso: string): ProviderSnapshot {
     checkedAt: nowIso,
     models: [],
     slashCommands: [...CODEX_SLASH_COMMANDS],
-    commandCatalogNote: CODEX_COMMAND_CATALOG_NOTE,
     skills: [],
     capabilities: CODEX_ADAPTER_CAPABILITIES
   };
@@ -249,7 +209,7 @@ export function uninstalledCodexSnapshot(nowIso: string, message?: string): Prov
 // ---------------------------------------------------------------------------
 
 /**
- * §7.7: `unauthenticated` only on PROOF — here, `account/read` answering with
+ * `unauthenticated` only on PROOF — here, `account/read` answering with
  * no account AND `requiresOpenaiAuth`. An unreadable answer, or one that
  * simply has no account while the CLI does not require an OpenAI login, is
  * `unknown`. *T3: `CodexProvider.ts:540-558`.*
@@ -281,7 +241,7 @@ function toProviderAuth(account: CodexProtocol.v2.GetAccountResponse | undefined
   }
 }
 
-/** `model/list` is **paginated by `cursor`** (§4.5); follow it to the end. */
+/** `model/list` is **paginated by `cursor`**; follow it to the end. */
 async function readModels(
   peer: CodexPeer,
   onWarning: CodexProbeInput["onWarning"]
@@ -322,7 +282,7 @@ function toProviderModel(model: CodexProtocol.v2.Model): ProviderModel {
       label: "Reasoning",
       type: "select",
       // Codex `effort` is a plain non-empty STRING on the wire, not an enum
-      // (§4.1) — the option ids are whatever the server reports, including
+      // — the option ids are whatever the server reports, including
       // `xhigh`, `max` and `ultra`.
       options: model.supportedReasoningEfforts.map((option) => ({
         id: option.reasoningEffort,
@@ -358,7 +318,7 @@ function toProviderModel(model: CodexProtocol.v2.Model): ProviderModel {
   };
 }
 
-/** Skills come from `skills/list {cwds:[cwd]}` (§4.6.2). */
+/** Skills come from `skills/list {cwds:[cwd]}`. */
 async function readSkills(
   peer: CodexPeer,
   cwd: string | undefined,
@@ -384,11 +344,8 @@ export function skillsFromList(response: CodexProtocol.v2.SkillsListResponse, cw
   // Prefer the entry for the cwd we ASKED about; only fall back to flattening
   // every entry. With `cwds:[cwd]` there is normally exactly one, so this is
   // latent — but a server that answers for more than it was asked would
-  // otherwise let another directory's skills win the dedupe (R2 finding 10).
-  const entries =
-    cwd !== undefined
-      ? (response.data.filter((entry) => entry.cwd === cwd) ?? [])
-      : [];
+  // otherwise let another directory's skills win the dedupe.
+  const entries = response.data.filter((entry) => entry.cwd === cwd);
   const source = entries.length > 0 ? entries : response.data;
 
   const skills: Skill[] = [];
@@ -418,7 +375,7 @@ export function skillsFromList(response: CodexProtocol.v2.SkillsListResponse, cw
   return skills;
 }
 
-/** Codex's scopes are `user|repo|system|admin`; §4.6.1's are `user|project|plugin|bundled`. */
+/** Codex's scopes are `user|repo|system|admin`; ours are `user|project|plugin|bundled`. */
 function mapSkillScope(scope: CodexProtocol.v2.SkillScope): Skill["scope"] {
   switch (scope) {
     case "user":
@@ -436,7 +393,7 @@ function mapSkillScope(scope: CodexProtocol.v2.SkillScope): Skill["scope"] {
 }
 
 /**
- * Usage is an **enrichment** (§4.5): a failure here degrades to "no usage this
+ * Usage is an **enrichment**: a failure here degrades to "no usage this
  * probe" — `probeFailed` keeps the last good bars — rather than costing the
  * account and model list.
  */
@@ -457,7 +414,7 @@ async function readUsage(
   const windows = usageWindowsFromRateLimits(response.rateLimits);
   if (windows.length === 0) {
     // An API-key account has no subscription window: `unsupported` CLEARS the
-    // bars rather than keeping stale ones (§4.1).
+    // bars rather than keeping stale ones.
     return { checkedAt: nowIso, windows: [], unavailable: { reason: "unsupported" } };
   }
   return { checkedAt: nowIso, windows };

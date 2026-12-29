@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/plugins/plugins-routes.test.ts
 //!
-//! Route-level coverage for /api/plugins (spec §5.3) through the daemon's own router: the real `create_server` and a real `PluginsService`
+//! Route-level coverage for /api/plugins through the daemon's own router: the real `create_server` and a real `PluginsService`
 //! over a temp appdir, in-memory registries of both engines (tsrs is the default on the linux-x64 glibc host it fakes) and a stub preload
 //! writer: validation (404/400/409), enabling triggering the first install, the broadcast payload, and auth on the remote transport.
 //! Nothing listens.
@@ -22,9 +22,9 @@ use orq_root_3::saved_prompts::{SavedPromptsService, SavedPromptsServiceOptions}
 use orq_root_7::daemon_index::{ResolvedPaths, Services, TodoLists};
 use rt::console::silent;
 use rt::env::Env;
-use rt::fs::{self, MkdirOptions, sync};
+use rt::fs::{self, sync};
 use rt::json::{Value, from_value, parse, stringify};
-use rt::path::dirname;
+use rt::testing::write;
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -45,16 +45,17 @@ struct NoTodos;
 #[async_trait::async_trait(?Send)]
 impl TodoLists for NoTodos {}
 
-/// What a service writes: the file, its directory made first.
-async fn write(path: String, text: String) -> rt::Result<()> {
-    fs::mkdir(&dirname(&path), MkdirOptions::RECURSIVE).await?;
-    fs::write_file(&path, text).await
-}
 /// The plugins of a daemon in `<root>/appdir`, on an x64 host of `platform`.
 fn options(root: &Root, installer: TsRustInstallerDeps, platform: &str) -> PluginsServiceOptions {
     let workspaces = root.join("workspaces");
-    let write_json: WritePluginsJson = Rc::new(|path, value| Box::pin(write(path, stringify(&value))));
-    let write_preload: WritePreload = Rc::new(|path, _| Box::pin(write(path, "// preload\n".into())));
+    let write_json: WritePluginsJson = Rc::new(|path, value| {
+        write(&path, stringify(&value));
+        Box::pin(async { Ok(()) })
+    });
+    let write_preload: WritePreload = Rc::new(|path, _| {
+        write(&path, "// preload\n");
+        Box::pin(async { Ok(()) })
+    });
     PluginsServiceOptions {
         installer: Some(installer),
         env: Some(Env::default()),
@@ -179,7 +180,7 @@ impl Harness {
 
 /// A registry of `engine` whose latest release is `version`.
 async fn registry_of(root: &Root, engine: &'static TsCheckerEngineSpec, version: &str) -> FakeRegistry {
-    let registry = fake_registry(None, Some(engine), None);
+    let registry = fake_registry(Some(engine), None);
     release(&registry, root, version).await;
     registry
 }
@@ -270,7 +271,7 @@ async fn an_unknown_plugin_and_a_rollback_with_no_previous_version_are_refused()
     h.close().await;
 }
 
-/// turning tsc-rs on answers its state, installs it, turns on the session preload, and broadcasts every step
+/// turning the typecheck plugin on answers its state, installs it, turns on the session preload, and broadcasts every step
 #[rt::test]
 async fn turning_ts_rust_on_installs_it_turns_on_the_preload_and_broadcasts_every_step() {
     let h = Harness::new().await;
@@ -427,7 +428,7 @@ async fn put_refuses_an_unknown_engine_an_empty_body_and_an_engine_for_a_bundled
 #[rt::test]
 async fn put_refuses_an_engine_with_no_build_on_the_daemons_platform() {
     let root = Root::new("orq-plugins-routes-unsupported-", &[]);
-    let options = PluginsServiceOptions { libc: None, ..options(&root, fake_registry(None, None, None).deps(), "win32") };
+    let options = PluginsServiceOptions { libc: None, ..options(&root, fake_registry(None, None).deps(), "win32") };
     let plugins = PluginsService::new(options).unwrap();
     let app = Fastify::new(FastifyOptions::default());
     register_plugin_routes(&app, PluginRoutesDeps { plugins: plugins.clone() });

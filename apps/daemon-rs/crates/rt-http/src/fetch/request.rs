@@ -1,5 +1,5 @@
 //! `Request` and the options of `fetch` (`lib/web/fetch/request.js`).
-use super::body::{Body, BodyInit, split};
+use super::body::{Body, BodyInit};
 use super::headers::{Headers, byte_string, byte_strings};
 use crate::common::{HeadersInit, is_http_token};
 use crate::undici::Dispatcher;
@@ -8,7 +8,6 @@ use bytes::Bytes;
 use rt_core::abort::AbortSignal;
 use rt_core::{Error, Result};
 use rt_js::url::Url;
-use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
@@ -52,7 +51,7 @@ pub(super) struct Inner {
     pub method: String,
     pub url: Url,
     pub headers: Headers,
-    pub body: RefCell<Option<ReadableStream>>,
+    pub body: Option<ReadableStream>,
     /// What the body was made of, when it is not a stream.
     pub source: Option<Bytes>,
     pub signal: AbortSignal,
@@ -89,7 +88,7 @@ impl Request {
             method,
             url,
             headers,
-            body: RefCell::new(body),
+            body,
             source,
             signal: init.signal.unwrap_or_else(AbortSignal::never),
             redirect: init.redirect.unwrap_or_default(),
@@ -115,21 +114,6 @@ impl Request {
     /// `redirect`.
     pub fn redirect(&self) -> Redirect {
         self.0.redirect
-    }
-    /// `clone()`: another request with the same body, each sent or read once.
-    pub fn duplicate(&self) -> Result<Self> {
-        let body = split(&self.0.body, "unusable")?;
-        let i = &self.0;
-        Ok(Self(Rc::new(Inner {
-            method: i.method.clone(),
-            url: i.url.clone(),
-            headers: i.headers.clone(),
-            body: RefCell::new(body),
-            source: i.source.clone(),
-            signal: i.signal.clone(),
-            redirect: i.redirect,
-            dispatcher: i.dispatcher.clone(),
-        })))
     }
 }
 

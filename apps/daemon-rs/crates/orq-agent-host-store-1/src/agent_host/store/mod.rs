@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/agent-host/store/index.ts
 //!
-//! The thread store, `<appdir>/daemon/agent/` (spec §5.1).
+//! The thread store, `<appdir>/daemon/agent/`.
 //!
 //! ```text
 //! <rootDir>/
 //!   threads/<threadId>/
 //!     meta.json          the head, rewritten atomically every 50 events and on turn end
 //!     events.ndjson      append-only domain events, per-thread monotonic `seq`
-//!     state.json         the fold snapshot: a cache of the fold as of one seq (A2)
-//!     raw.ndjson         provider frames, rotated + redacted (§3.1)
+//!     state.json         the fold snapshot: a cache of the fold as of one seq
+//!     raw.ndjson         provider frames, rotated + redacted
 //!     attachments/<thread>-<uuid>.<ext>   the id `<thread>-<uuid>-<ext>`
 //!   pending-attachments/ uploads made before their thread existed, swept after 24 h
 //!   receipts.json        commandId -> {seq, status}, a ring of 500
@@ -22,10 +22,9 @@
 //! - **A thread directory that fails to parse marks THAT thread `error`** with the parse message. It never affects other threads or host
 //!   startup.
 //! - **A malformed line truncates the fold at that point** rather than discarding the file: `read_all`/`read_tail` stop at the first line that
-//!   does not decode and answer `truncated: true`, and §6.3 turns that into a snapshot rather than a replay.
+//!   does not decode and answer `truncated: true`, and the stream turns that into a snapshot rather than a replay.
 pub mod attachments;
 pub mod binding;
-pub mod head;
 pub mod replay_cursors;
 pub mod tool_output;
 pub mod tool_output_cache;
@@ -36,16 +35,18 @@ use self::attachments::{
     parse_attachment_id_from_relative_path, parse_thread_segment_from_attachment_id, to_safe_thread_attachment_segment,
 };
 use self::binding::{BINDING_FILE_NAME, MergeSessionBindingInput, merge_session_binding};
-use self::head::apply_event_to_head;
 use self::replay_cursors::{REPLAY_CURSOR_IDLE_MS, ReplayCursorRing};
 use self::tool_output::{ItemWrite, join_tool_output};
 use self::tool_output_cache::{ToolOutputCache, ToolOutputCacheOptions, create_tool_output_cache};
+use crate::agent_host::orchestration::ownership::is_thread_id;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{
     AppendInput, AppendResult, AttachmentFilter, AttachmentPutInput, Clock, CopyPagesOptions, DeleteThreadRefsInput, EventByteRange,
     EventCursor, EventPosition, EventRangeResult, EventsFromResult, ForeignThreadRead, IdGen, LoadHeadOptions, PruneAttachmentsInput,
     SaveFoldSnapshotInput, ThreadStore, ThreadTail, UpsertSessionBindingInput,
 };
+use orq_agent_host_orchestration_1::agent_host::orchestration::errors::thread_not_found;
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{system_clock, system_id_gen};
 use orq_agent_host_support_1::agent_host::store::files::{
     CompleteLineSpans, FileWindow, atomic_write_file, file_size_or_zero, read_file_or_null, read_file_window, read_last_complete_line,
     split_complete_line_spans, split_complete_lines, truncate_torn_tail,
@@ -57,14 +58,14 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ProviderSessionBinding, SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES, ThreadFoldState, ThreadHead, ThreadItem, ThreadItemOutputResponse,
     ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, apply_domain_event, apply_full_history_event, create_empty_thread_state,
     html_render_reference_of_activity_payload, image_tool_reference_of_activity_payload, is_html_render_attachment_id,
-    mcp_app_reference_of_activity_payload, parse_fold_snapshot_file, restore_fold_state, serialize_fold_state,
+    mcp_app_reference_of_activity_payload, parse_fold_snapshot_file, project_head, restore_fold_state, serialize_fold_state,
 };
 use orq_config_3::config_pkg::{
     AGENT_RECEIPTS_RING_SIZE, AgentCommandReceiptStatus, parse_agent_domain_event, parse_agent_provider_session_binding,
     parse_agent_receipts_file, parse_agent_thread_head,
 };
-use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions};
+use rt::promise::enqueue_on;
 use rt::time::Timer;
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, buffer, json, path, str16, time};
 use serde::Serialize;
@@ -72,7 +73,7 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-/// Host updates (spec 2026-11-01 P2.3 R16, R18): the threads this host's sweeps may touch, and whether they run at all. Another host's thread
+/// Host updates: the threads this host's sweeps may touch, and whether they run at all. Another host's thread
 /// is never swept, neither its attachments nor its raw log, and a retiring host sweeps nothing (the primary does).
 #[derive(Clone)]
 pub struct SweepScope {
@@ -92,71 +93,64 @@ pub struct ThreadStoreOptions {
     pub clock: Option<Rc<dyn Clock>>,
     /// `None`: random UUIDs. Only `uuid` is asked.
     pub id_gen: Option<Rc<dyn IdGen>>,
-    /// Home dirs collapsed to `~` in `raw.ndjson`'s redaction pass (§3.1).
+    /// Home dirs collapsed to `~` in `raw.ndjson`'s redaction pass.
     pub home_dirs: Vec<String>,
-    /// Called by `delete_thread` before it removes the directory, so a thread can never be deleted and leave its checkpoint refs behind
-    /// (§5.4). The store deliberately owns no git; the `cwd` the service needs is read off the thread's head.
+    /// Called by `delete_thread` before it removes the directory, so a thread can never be deleted and leave its checkpoint refs behind.
+    /// The store deliberately owns no git; the `cwd` the service needs is read off the thread's head.
     pub delete_thread_refs: Option<DeleteThreadRefs>,
-    /// TS's `logger.warn(message, detail)`: where the store says what it could not make right, today only an append whose rollback failed too.
-    /// Silent by default (tests); the host wires its own logger.
+    /// TS's `logger.warn(message, detail)`: where the store says what it could not make right: an append whose rollback failed
+    /// too, a receipt that could not be written. Silent by default (tests); the host wires its own logger.
     pub warn: Option<Rc<dyn Fn(&str, Value)>>,
     /// `None`: every thread, always.
     pub sweep_scope: Option<SweepScope>,
-    /// Host updates (P2.3, P2.5 I1): true while another host may write `receipts.json` beside this one. Each write then merges the ring on
+    /// Host updates: true while another host may write `receipts.json` beside this one. Each write then merges the ring on
     /// disk first, so neither host's receipts are lost to the other's rewrite. `None`: this host is the file's only writer.
     pub shared_receipts: Option<Rc<dyn Fn() -> bool>>,
 }
 
 /// The store, plus the members beyond [`ThreadStore`] that the host reads. Used as `Rc<dyn AgentThreadStore>`.
 ///
-/// It is also TS's `HostThreadStore` (`orchestrator.ts`) and the HTTP server's store, which are the seam with these members optional: every
-/// one has a default, "a store without it", which a test's store keeps. The store [`create_thread_store`] makes has them all.
+/// It is also TS's `HostThreadStore` (`orchestrator.ts`) and the HTTP server's store, which are the seam with some members optional: each of
+/// those has a default, "a store without it", which a test's store keeps. The store [`create_thread_store`] makes has them all.
 pub trait AgentThreadStore: ThreadStore {
-    /// The parse message for a thread marked `error`, or `None` (§5.1).
+    /// The parse message for a thread marked `error`, or `None`.
     fn thread_error(&self, _thread_id: &str) -> Option<String> {
         None
+    }
+    /// Read a thread's head and log again when its error is a file that could not be read, and answer the error it is left with, or `None`. A
+    /// thread in error for what its files hold is not read again.
+    fn reread_thread(&self, thread_id: &str) -> Promise<Option<String>> {
+        Promise::resolved(self.thread_error(thread_id))
     }
     /// Where an upload made before its thread exists is written. `None` from a store without one.
     fn pending_attachments_dir(&self) -> Option<String> {
         None
     }
-    /// `GET /api/sessions/:id/items/:itemId` (§6.3): one item with its FULL, unslimmed payload, or null.
+    /// `GET /api/sessions/:id/items/:itemId`: one item with its FULL, unslimmed payload, or null.
     ///
     /// The item's NEWEST write in the log, never the fold: the newest write for an id is the authoritative one, and an item that aged out of
-    /// the fold's activity window (§5.1) is exactly the kind of row a "load full output" click asks for. The tool-output cache's item cursor
+    /// the fold's activity window is exactly the kind of row a "load full output" click asks for. The tool-output cache's item cursor
     /// says where that write is, so an activity costs the log's tail and one read of its own line; a message (a body only its deltas folded
     /// rebuild) and a line that no longer checks out are read from the whole log.
-    ///
-    /// Optional: `None` from a store without it; the caller then folds [`ThreadStore::read_all`].
-    fn read_item(&self, _thread_id: &str, _item_id: &str) -> Option<Promise<Result<Option<ThreadItem>>>> {
-        None
-    }
+    fn read_item(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItem>>>;
     /// `GET …/items/:itemId/output`: the streamed output of the tool call the item belongs to, every `tool.output` chunk of its
     /// `payload.toolUseId` joined in log order (`tool_output`), or null when the item names no call. One whole read of the log per call.
-    ///
-    /// Optional: `None` from a store without it; the caller then joins [`ThreadStore::read_all`].
-    fn read_tool_output(&self, _thread_id: &str, _item_id: &str) -> Option<Promise<Result<Option<ThreadItemOutputResponse>>>> {
-        None
-    }
+    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItemOutputResponse>>>;
     /// `GET …/items/:itemId/output?offset=&maxBytes=`: one window of the same join, served from the tool-output cache
     /// (`tool_output_cache`), built once per call, then extended by the log's tail alone.
-    ///
-    /// Optional: `None` from a store without it; the caller then cuts the whole join (`tool_output_window`).
     fn read_tool_output_window(
         &self,
-        _thread_id: &str,
-        _item_id: &str,
-        _window: ThreadItemOutputWindowQuery,
-    ) -> Option<Promise<Result<Option<ThreadItemOutputWindowResponse>>>> {
-        None
-    }
-    /// Host updates (spec 2026-11-01 P2.3 R16): a thread another host serves, read off disk without a write and without a cache entry: its
+        thread_id: &str,
+        item_id: &str,
+        window: ThreadItemOutputWindowQuery,
+    ) -> Promise<Result<Option<ThreadItemOutputWindowResponse>>>;
+    /// Host updates: a thread another host serves, read off disk without a write and without a cache entry: its
     /// head, its binding and every complete line of its log (a trailing line still being written is left out; no torn tail is cut). `None`
     /// when it does not exist, which a store without this answers for every thread.
     fn read_thread_read_only(&self, _thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
         Promise::resolved(Ok(None))
     }
-    /// Host updates (P2.3 R17): take in the receipts another host wrote to `receipts.json`: an adopted thread's command retried here is then
+    /// Host updates: take in the receipts another host wrote to `receipts.json`: an adopted thread's command retried here is then
     /// answered from its receipt, never run twice.
     fn refresh_receipts(&self) -> Promise<Result<()>> {
         Promise::resolved(Ok(()))
@@ -174,7 +168,7 @@ pub trait AgentThreadStore: ThreadStore {
     fn close(&self) {}
 }
 
-/// `meta.json` is rewritten after this many appended events (§5.1).
+/// `meta.json` is rewritten after this many appended events.
 const HEAD_CHECKPOINT_EVENTS: i64 = 50;
 
 /// A fold the store runs itself (the attachment sweep's) yields to the event loop every this many events, like the host's cold load: a big log
@@ -193,7 +187,7 @@ async fn yield_to_loop() {
 /// How far back an image reference's `attachmentId` key is looked for before the id it names.
 const REFERENCE_KEY_LOOKBEHIND: usize = 32;
 
-/// The stored extensions that make a file an image for the §4.1 size bound.
+/// The stored extensions that make a file an image for the size bound.
 const IMAGE_FILE_EXTENSIONS: [&str; 5] = [".gif", ".jpg", ".jpeg", ".png", ".webp"];
 
 /// Whether an attachment id is an image's: its stored extension is an image extension.
@@ -202,7 +196,7 @@ fn is_image_attachment_id(attachment_id: &str) -> bool {
 }
 
 /// What a fork copies from an ancestor under the same id (`copy_pages`): a published page or MCP App snapshot (`-html`), or an image an inline
-/// image row shows (design 2026-11-10 §9).
+/// image row shows.
 fn is_fork_copyable_attachment_id(attachment_id: &str) -> bool {
     is_html_render_attachment_id(attachment_id) || is_image_attachment_id(attachment_id)
 }
@@ -210,7 +204,7 @@ fn is_fork_copyable_attachment_id(attachment_id: &str) -> bool {
 /// A thread id may name a directory the store creates, reads and recursively deletes, so it is shape-checked here rather than trusted from the
 /// caller: one wrong caller would turn a `DELETE` into an arbitrary recursive delete.
 fn is_safe_thread_id(thread_id: &str) -> bool {
-    rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").test(thread_id) && !thread_id.contains("..")
+    is_thread_id(thread_id) && !thread_id.contains("..")
 }
 
 fn assert_safe_thread_id(thread_id: &str) -> Result<()> {
@@ -222,7 +216,7 @@ fn is_cursor_count(value: i64) -> bool {
     (0..=9_007_199_254_740_991).contains(&value)
 }
 
-/// An unreferenced attachment younger than this is never swept: it is a file uploaded for a turn that has not dispatched yet (§6.3).
+/// An unreferenced attachment younger than this is never swept: it is a file uploaded for a turn that has not dispatched yet.
 const UNREFERENCED_ATTACHMENT_GRACE_MS: i64 = PENDING_ATTACHMENT_MAX_AGE_MS;
 
 /// `receipts.json.lock` (host updates): how long a writer waits for it, how often it asks, when it is stale.
@@ -232,29 +226,6 @@ const RECEIPTS_LOCK_STALE_MS: i64 = 10_000;
 
 /// Default cadence for the background sweep.
 const DEFAULT_SWEEP_INTERVAL_MS: i64 = 6 * 60 * 60 * 1000;
-
-struct DefaultClock;
-impl Clock for DefaultClock {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn now_iso(&self) -> String {
-        rt::date::now_iso()
-    }
-}
-
-struct RandomIds;
-impl IdGen for RandomIds {
-    fn event_id(&self) -> String {
-        self.uuid()
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}{}", self.uuid())
-    }
-    fn uuid(&self) -> String {
-        rt::crypto::random_uuid()
-    }
-}
 
 /// One line of the log, or `None` for one that does not decode.
 fn decode_line(line: &str) -> Option<DomainEvent> {
@@ -364,7 +335,7 @@ async fn fold_forward(state: ThreadFoldState, events: &[Rc<DomainEvent>], apply_
     folded
 }
 
-/// Every attachment id a thread's SURVIVING items still reference (§5.5).
+/// Every attachment id a thread's SURVIVING items still reference.
 fn referenced_attachment_ids(state: &ThreadFoldState) -> IndexSet<String> {
     /// Anything `AttachmentRef`-shaped counts, wherever it sits: a message's own list, or an answered question that carried files.
     fn visit(value: &Value, depth: usize, referenced: &mut IndexSet<String>) {
@@ -394,11 +365,11 @@ fn referenced_attachment_ids(state: &ThreadFoldState) -> IndexSet<String> {
             }
             ThreadItem::Activity(activity) => {
                 visit(&activity.payload, 0, &mut referenced);
-                // An agent's published page (spec 2026-10-14 §2.2): its reference sits in the tool's result, as JSON text more often than not.
+                // An agent's published page: its reference sits in the tool's result, as JSON text more often than not.
                 referenced.extend(html_render_reference_of_activity_payload(&activity.payload).map(|page| page.attachment_id));
-                // An MCP App's snapshot (§3): its reference sits on the call's row.
+                // An MCP App's snapshot: its reference sits on the call's row.
                 referenced.extend(mcp_app_reference_of_activity_payload(&activity.payload).map(|app| app.attachment_id));
-                // An inline image row (design 2026-11-10 §9).
+                // An inline image row.
                 let images = image_tool_reference_of_activity_payload(&activity.payload).map(|reference| reference.images);
                 referenced.extend(images.into_iter().flatten().map(|image| image.attachment_id));
             }
@@ -460,18 +431,26 @@ struct ThreadRuntime {
     /// Byte length of `events.ndjson`: one `stat` when the thread is first loaded, then advanced by every append's own arithmetic, never
     /// re-`stat`ed per event. The next appended line starts here, which is what makes `AppendResult::positions` exact.
     log_bytes: Cell<i64>,
-    head: RefCell<Option<ThreadHead>>,
+    head: RefCell<Option<Rc<ThreadHead>>>,
+    /// `meta.json` could not be read, so `head` lacks what only that file holds.
+    head_unread: Cell<bool>,
     /// `binding.json`, cached after the first read. `None`: not read yet; `Some(None)`: read, and this thread has none.
     binding: RefCell<Option<Option<ProviderSessionBinding>>>,
     events_since_head_save: Cell<i64>,
     /// The per-thread write queue: every mutation chains onto it.
     queue: RefCell<Promise<()>>,
     raw: RefCell<Option<Rc<RawFrameLog>>>,
-    /// Set when this thread's own directory failed to parse (§5.1).
+    /// Set when this thread's own directory failed to parse.
     error: RefCell<Option<String>>,
-    /// The log may still end in a torn fragment the store could not cut. The next append cuts it first, or fails without writing: a batch
-    /// glued onto a fragment is one malformed line `read_all` stops at forever.
-    torn_tail: Cell<bool>,
+    /// `error` says that a file could not be READ, not that its content is bad, so reading it again may clear it
+    /// ([`AgentThreadStore::reread_thread`]).
+    read_failed: Cell<bool>,
+    /// The second read under way, which every caller shares: `error` is not settled before it ends.
+    rereading: RefCell<Option<Promise<Option<String>>>>,
+    /// The end of the log could not be read or repaired, so it may be a torn fragment and `seq` may not be the last one on disk. The next
+    /// append settles both first, or fails without writing: a batch glued onto a fragment, or one that re-uses a sequence, is where
+    /// `read_all` stops forever.
+    unsettled_tail: Cell<bool>,
     /// Where the thread's newest lines start, from this process's own appends. `None` until the first append, and again once the thread has
     /// been idle `REPLAY_CURSOR_IDLE_MS`. Cleared whenever the log's length is re-read from disk.
     replay_cursors: RefCell<Option<ReplayCursorRing>>,
@@ -482,12 +461,15 @@ impl ThreadRuntime {
             seq: Cell::new(0),
             log_bytes: Cell::new(0),
             head: RefCell::default(),
+            head_unread: Cell::new(false),
             binding: RefCell::default(),
             events_since_head_save: Cell::new(0),
             queue: RefCell::new(Promise::resolved(())),
             raw: RefCell::default(),
             error: RefCell::default(),
-            torn_tail: Cell::new(false),
+            read_failed: Cell::new(false),
+            rereading: RefCell::default(),
+            unsettled_tail: Cell::new(false),
             replay_cursors: RefCell::default(),
         }
     }
@@ -498,6 +480,13 @@ impl ThreadRuntime {
     fn set_first_error(&self, error: impl FnOnce() -> String) {
         self.error.borrow_mut().get_or_insert_with(error);
     }
+}
+
+/// Where a log ends ([`Files::read_log_end`]).
+struct LogEnd {
+    seq: i64,
+    /// Its last complete line does not decode.
+    corrupt: bool,
 }
 
 /// `receipts.json` in memory: the ring, and its index by command id.
@@ -531,6 +520,8 @@ struct Files {
     pending_dir: String,
     threads: RefCell<IndexMap<String, Rc<ThreadRuntime>>>,
     loaded: RefCell<IndexSet<String>>,
+    /// Threads deleted here: a provider's late raw frame or a late attachment must not make the directory again.
+    deleted: RefCell<IndexSet<String>>,
     /// In-flight first loads, keyed by thread: every caller awaits the same promise, so the seed happens exactly once and nobody sees a
     /// half-seeded runtime (a `seq` of 0 there would mint sequences already on disk).
     loading: RefCell<IndexMap<String, Promise<Rc<ThreadRuntime>>>>,
@@ -541,28 +532,11 @@ struct Files {
     replay_cursor_timer: RefCell<Option<Timer>>,
 }
 
-/// Runs `task` after everything queued, whether that failed or not. The queue moves on once whoever waits for `task` has been told.
-fn enqueue_on<T: Clone + 'static>(queue: &RefCell<Promise<()>>, task: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-    let settled = Deferred::new();
-    let previous = queue.replace(settled.promise());
-    let next = rt::spawn(async move {
-        previous.await;
-        task.await
-    });
-    let ran = next.clone();
-    rt::spawn(async move {
-        let _ = ran.await;
-        settled.resolve(());
-    })
-    .detach();
-    next
-}
-
 /// The store over `options.root_dir`. Reads and creates nothing yet, and starts the two background sweeps: call it on the event loop, and
 /// [`AgentThreadStore::close`] it.
 pub fn create_thread_store(options: ThreadStoreOptions) -> Rc<dyn AgentThreadStore> {
-    let clock = options.clock.clone().unwrap_or_else(|| Rc::new(DefaultClock));
-    let ids = options.id_gen.clone().unwrap_or_else(|| Rc::new(RandomIds));
+    let clock = options.clock.clone().unwrap_or_else(system_clock);
+    let ids = options.id_gen.clone().unwrap_or_else(system_id_gen);
     let files = Rc::new_cyclic(|files: &Weak<Files>| {
         let (files, root_dir, cache_clock) = (files.clone(), options.root_dir.clone(), clock.clone());
         Files {
@@ -572,6 +546,7 @@ pub fn create_thread_store(options: ThreadStoreOptions) -> Rc<dyn AgentThreadSto
             options,
             threads: RefCell::default(),
             loaded: RefCell::default(),
+            deleted: RefCell::default(),
             loading: RefCell::default(),
             receipts: RefCell::default(),
             receipt_queue: RefCell::new(Promise::resolved(())),
@@ -717,32 +692,40 @@ impl Files {
     }
 
     async fn write_receipt(&self, receipt: CommandReceipt) -> Result<()> {
+        // In memory first: a retry is answered from here even when the file cannot be read or written, and the next write carries the receipt
+        // to disk.
+        self.hold_receipt(receipt).await?;
         if self.options.shared_receipts.as_ref().is_some_and(|shared| shared()) {
             let merge_and_write = async {
                 self.merge_receipts_from_disk().await?;
-                self.write_receipt_now(receipt).await
+                self.write_receipts_file().await
             };
             return self.with_receipts_lock(merge_and_write).await;
         }
-        self.write_receipt_now(receipt).await
+        self.write_receipts_file().await
     }
 
-    async fn write_receipt_now(&self, receipt: CommandReceipt) -> Result<()> {
+    async fn hold_receipt(&self, receipt: CommandReceipt) -> Result<()> {
         self.load_receipts().await?;
+        let mut receipts = self.receipts.borrow_mut();
+        let ring = receipts.ring.get_or_insert_default();
+        if let Some(existing) = ring.iter().position(|entry| entry.command_id == receipt.command_id) {
+            ring.remove(existing);
+        }
+        ring.push(receipt.clone());
+        receipts.evict();
+        receipts.index.insert(receipt.command_id.clone(), receipt);
+        Ok(())
+    }
+
+    async fn write_receipts_file(&self) -> Result<()> {
         // Compact, not pretty-printed: this file is rewritten once per command and the indentation roughly doubled the bytes fsynced each time.
         let contents = {
-            let mut receipts = self.receipts.borrow_mut();
-            let ring = receipts.ring.get_or_insert_default();
-            if let Some(existing) = ring.iter().position(|entry| entry.command_id == receipt.command_id) {
-                ring.remove(existing);
-            }
-            ring.push(receipt.clone());
-            receipts.evict();
-            receipts.index.insert(receipt.command_id.clone(), receipt);
+            let receipts = self.receipts.borrow();
             let receipts = receipts.ring.as_deref().unwrap_or_default();
             format!("{}\n", json::stringify(&ReceiptsFile { version: 1, receipts }))
         };
-        atomic_write_file(&self.receipts_path(), &contents, None).await
+        atomic_write_file(&self.receipts_path(), &contents).await
     }
 
     // per-thread runtime
@@ -774,55 +757,80 @@ impl Files {
         Ok(answer)
     }
 
-    async fn load_runtime(&self, thread_id: &str, entry: &ThreadRuntime) {
-        match read_file_or_null(&self.meta_path(thread_id)).await {
-            Ok(None) => {}
-            Ok(Some(raw)) => {
-                let head = match json::parse(&raw) {
-                    Ok(decoded) => {
-                        let head = decode_head(&decoded);
-                        if head.is_none() {
-                            entry.set_first_error(|| "meta.json does not match the thread head schema".to_owned());
-                        }
-                        head
-                    }
-                    Err(error) => {
-                        entry.set_error(format!("meta.json is not JSON: {}", error.message()));
-                        None
-                    }
-                };
-                *entry.head.borrow_mut() = head;
+    /// Read `meta.json` into the entry and answer the head it holds. A missing or unreadable file answers `None` and leaves the entry's head; one
+    /// that holds no head clears it. A failure marks THIS thread `error`; it never propagates.
+    async fn read_head_into(&self, thread_id: &str, entry: &ThreadRuntime) -> Option<ThreadHead> {
+        let raw = match read_file_or_null(&self.meta_path(thread_id)).await {
+            Ok(raw) => {
+                entry.head_unread.set(false);
+                raw?
             }
-            Err(error) => entry.set_error(format!("meta.json is unreadable: {}", error.message())),
+            Err(error) => {
+                entry.set_error(format!("meta.json is unreadable: {}", error.message()));
+                entry.read_failed.set(true);
+                entry.head_unread.set(true);
+                return None;
+            }
+        };
+        let head = match json::parse(&raw) {
+            Ok(decoded) => {
+                let head = decode_head(&decoded);
+                if head.is_none() {
+                    entry.set_error("meta.json does not match the thread head schema".to_owned());
+                }
+                head
+            }
+            Err(error) => {
+                entry.set_error(format!("meta.json is not JSON: {}", error.message()));
+                None
+            }
+        };
+        *entry.head.borrow_mut() = head.clone().map(Rc::new);
+        head
+    }
+
+    /// Also the second read of an entry whose first one failed, which its caller runs on the thread's write queue. A head the entry holds by then
+    /// is at least as new as the file.
+    async fn load_runtime(&self, thread_id: &str, entry: &ThreadRuntime) {
+        entry.error.take();
+        entry.read_failed.set(false);
+        entry.unsettled_tail.set(false);
+        if let Some(cursors) = entry.replay_cursors.borrow_mut().as_mut() {
+            cursors.clear();
+        }
+        let holds_head = self.loaded.borrow().contains(thread_id) && entry.head.borrow().is_some();
+        if !holds_head {
+            self.read_head_into(thread_id, entry).await;
         }
 
         // A torn trailing fragment is a batch that never completed: `append` writes a whole batch and fsyncs before it answers, so nobody was
         // told about it. Cut it BEFORE anything appends: the next batch would otherwise be written onto it, one glued, malformed line that
         // `read_all` stops at forever while position-based reads step over it. A complete line that does not decode ends with its newline and is
-        // left alone: that stays §5.1's truncated read. The size this answers is the one `stat` behind every position this store reports.
+        // left alone: that stays the truncated read. The size this answers is the one `stat` behind every position this store reports.
         let events_path = self.events_path(thread_id);
         match truncate_torn_tail(&events_path).await {
             Ok(size) => entry.log_bytes.set(size),
             Err(error) => {
                 entry.set_first_error(|| format!("events.ndjson could not be read or repaired: {}", error.message()));
                 entry.log_bytes.set(file_size_or_zero(&events_path).await.unwrap_or(0));
-                entry.torn_tail.set(true);
+                entry.read_failed.set(true);
+                entry.unsettled_tail.set(true);
             }
         }
 
         // The log is authoritative for the sequence, even when `meta.json` is stale or gone: reading the last complete line is what makes boot
         // cheap.
-        if let Some(last_line) = read_last_complete_line(&events_path).await {
-            if let Some(event) = decode_line(&last_line) {
-                entry.seq.set(event.seq);
-            } else {
-                match self.seq_past_corrupt_line(thread_id).await {
-                    Ok(seq) => {
-                        entry.seq.set(seq);
-                        entry.set_first_error(|| "events.ndjson has a line that does not decode".to_owned());
-                    }
-                    Err(error) => entry.set_first_error(|| format!("events.ndjson is unreadable: {}", error.message())),
+        match self.read_log_end(thread_id).await {
+            Ok(end) => {
+                entry.seq.set(end.seq);
+                if end.corrupt {
+                    entry.set_first_error(|| "events.ndjson has a line that does not decode".to_owned());
                 }
+            }
+            Err(error) => {
+                entry.read_failed.set(true);
+                entry.unsettled_tail.set(true);
+                entry.set_first_error(|| format!("events.ndjson is unreadable: {}", error.message()));
             }
         }
 
@@ -830,23 +838,29 @@ impl Files {
         if let Some(head) = entry.head.borrow_mut().as_mut()
             && head.seq > entry.seq.get()
         {
-            head.seq = entry.seq.get();
+            Rc::make_mut(head).seq = entry.seq.get();
         }
         // Marked loaded only now, with `seq` seeded: anything earlier is the race.
         self.loaded.borrow_mut().insert(thread_id.to_owned());
     }
 
-    /// The sequence of a log whose last line is genuinely corrupt (an unknown TYPE decodes fine): a full scan, and then the highest sequence the
-    /// file mentions rather than the scan's. The scan stops AT the bad line, so trusting it would let the next append re-use a sequence that is
-    /// already on disk (R1-8).
-    async fn seq_past_corrupt_line(&self, thread_id: &str) -> Result<i64> {
+    /// The sequence the log ends at, from its last complete line; an error when the log cannot be read. A `corrupt` last line (an unknown TYPE
+    /// decodes fine) costs a full scan, and then the highest sequence the file mentions rather than the scan's: the scan stops AT the bad line,
+    /// so trusting it would let the next append re-use a sequence that is already on disk.
+    async fn read_log_end(&self, thread_id: &str) -> Result<LogEnd> {
+        let Some(last_line) = read_last_complete_line(&self.events_path(thread_id)).await? else {
+            return Ok(LogEnd { seq: 0, corrupt: false });
+        };
+        if let Some(event) = decode_line(&last_line) {
+            return Ok(LogEnd { seq: event.seq, corrupt: false });
+        }
         let tail = self.read_log(thread_id).await?;
-        Ok(tail.seq.max(self.highest_seq_on_disk(thread_id).await?))
+        Ok(LogEnd { seq: tail.seq.max(self.highest_seq_on_disk(thread_id).await?), corrupt: true })
     }
 
     /// Re-seed a loaded entry's `seq` and `log_bytes` from the file, exactly as [`Self::load_runtime`] seeds them, after a write the store could
-    /// not undo. The torn-tail cut is attempted again, the length is what the file says, and the sequence is the last complete line's, with the
-    /// load's own corrupt-last-line fallback. Never fails: this runs inside a failure path that is about to report its own error.
+    /// not undo. The torn-tail cut is attempted again, the length is what the file says, and the sequence is the last complete line's, as
+    /// [`Self::read_log_end`] answers it. Never fails: this runs inside a failure path that is about to report its own error.
     async fn resync_from_disk(&self, thread_id: &str, entry: &ThreadRuntime) {
         let events_path = self.events_path(thread_id);
         // Positions recorded before a write nobody can account for are not trusted.
@@ -856,24 +870,20 @@ impl Files {
         match truncate_torn_tail(&events_path).await {
             Ok(size) => {
                 entry.log_bytes.set(size);
-                entry.torn_tail.set(false);
+                entry.unsettled_tail.set(false);
             }
             Err(_) => {
                 if let Ok(size) = file_size_or_zero(&events_path).await {
                     entry.log_bytes.set(size);
                 }
-                entry.torn_tail.set(true);
+                entry.unsettled_tail.set(true);
             }
         }
-        let Some(last_line) = read_last_complete_line(&events_path).await else {
-            entry.seq.set(0);
-            return;
-        };
-        if let Some(event) = decode_line(&last_line) {
-            entry.seq.set(event.seq);
-        } else if let Ok(seq) = self.seq_past_corrupt_line(thread_id).await {
-            // Unreadable: keep the advanced counter; above anything on disk is the one place a sequence can never collide.
-            entry.seq.set(seq);
+        match self.read_log_end(thread_id).await {
+            Ok(end) => entry.seq.set(end.seq),
+            // Unreadable: keep the advanced counter (above anything on disk is the one place a sequence can never collide) until the next append
+            // can read it.
+            Err(_) => entry.unsettled_tail.set(true),
         }
     }
 
@@ -919,6 +929,20 @@ impl Files {
         Ok(enqueue_on(&self.runtime(thread_id)?.queue, task))
     }
 
+    /// Fill the thread's attachments folder in its write queue: a deletion comes wholly before it, and the folder is then not made again, or
+    /// wholly after it and takes what it wrote.
+    async fn write_attachment(self: &Rc<Self>, thread_id: &str, write: impl Future<Output = Result<()>> + 'static) -> Result<()> {
+        let (files, thread) = (self.clone(), thread_id.to_owned());
+        self.enqueue(thread_id, async move {
+            if files.deleted.borrow().contains(&thread) {
+                return Err(thread_not_found(&thread).into());
+            }
+            fs::mkdir(&files.attachments_dir(&thread), MkdirOptions::RECURSIVE).await?;
+            write.await
+        })?
+        .await
+    }
+
     /// The highest `seq` any line of the log mentions, ignoring whether the line folds. A corrupt line still occupied a sequence; re-using it
     /// would corrupt the ordering the fold and `/events?after=` depend on, which is worse than skipping one.
     async fn highest_seq_on_disk(&self, thread_id: &str) -> Result<i64> {
@@ -929,7 +953,7 @@ impl Files {
 
     /// Read the whole log, truncating at the first line that does not decode.
     ///
-    /// An event type this build does not know is **not** such a line (§8): it decodes, it advances `seq`, and the fold ignores it. Only corrupt
+    /// An event type this build does not know is **not** such a line: it decodes, it advances `seq`, and the fold ignores it. Only corrupt
     /// JSON, a broken envelope or a sequence that goes backwards truncates.
     async fn read_log(&self, thread_id: &str) -> Result<ThreadTail> {
         let Some(contents) = read_file_or_null(&self.events_path(thread_id)).await? else { return Ok(ThreadTail::default()) };
@@ -986,34 +1010,34 @@ impl Files {
     }
 
     async fn write_head(&self, head: &ThreadHead) -> Result<()> {
-        atomic_write_file(&self.meta_path(&head.id), &format!("{}\n", json::stringify_pretty(head, 2)), None).await
+        atomic_write_file(&self.meta_path(&head.id), &format!("{}\n", json::stringify_pretty(head, 2))).await
     }
 
-    // provider session binding (§3.3, §4.1)
+    // provider session binding
 
-    /// Read `binding.json` once per thread and cache it. An unreadable or undecodable file is "this thread has no binding", which the
-    /// orchestrator reads as "fall back to the head's cursor" (§8). It never marks the thread `error`: a lost binding costs one resume, a lost
-    /// thread costs the conversation.
+    /// Read `binding.json` once per thread and cache it. An undecodable file is "this thread has no binding", which the orchestrator reads as
+    /// "fall back to the head's cursor". One that cannot be read fails and is not cached: the next call reads it again. Neither marks the
+    /// thread `error`: a lost binding costs one resume, a lost thread costs the conversation.
     async fn read_binding(&self, thread_id: &str) -> Result<Option<ProviderSessionBinding>> {
         let entry = self.runtime(thread_id)?;
         if let Some(binding) = &*entry.binding.borrow() {
             return Ok(binding.clone());
         }
-        let binding = self.read_binding_file(thread_id).await;
+        let binding = self.read_binding_file(thread_id).await?;
         *entry.binding.borrow_mut() = Some(binding.clone());
         Ok(binding)
     }
 
-    /// `binding.json` off disk, uncached; `None` when absent or unreadable.
-    async fn read_binding_file(&self, thread_id: &str) -> Option<ProviderSessionBinding> {
-        let raw = read_file_or_null(&self.thread_path(thread_id, BINDING_FILE_NAME)).await.ok()??;
-        let parsed = parse_agent_provider_session_binding(&json::parse(&raw).ok()?)?;
-        json::from_value(json::to_value(&parsed)).ok()
+    /// `binding.json` off disk, uncached; `None` when absent or undecodable. Fails when it cannot be read.
+    async fn read_binding_file(&self, thread_id: &str) -> Result<Option<ProviderSessionBinding>> {
+        let raw = read_file_or_null(&self.thread_path(thread_id, BINDING_FILE_NAME)).await?;
+        let parsed = raw.and_then(|raw| parse_agent_provider_session_binding(&json::parse(&raw).ok()?));
+        Ok(parsed.and_then(|parsed| json::from_value(json::to_value(&parsed)).ok()))
     }
 
     async fn write_binding(&self, binding: &ProviderSessionBinding) -> Result<()> {
         let contents = format!("{}\n", json::stringify_pretty(&BindingFile { version: 1, binding }, 2));
-        atomic_write_file(&self.thread_path(&binding.thread_id, BINDING_FILE_NAME), &contents, None).await
+        atomic_write_file(&self.thread_path(&binding.thread_id, BINDING_FILE_NAME), &contents).await
     }
 
     // attachments
@@ -1048,11 +1072,11 @@ impl Files {
 
     /// Which of `ids` the thread's log mentions anywhere: one streamed pass over `events.ndjson`, no decode. A published page's reference lives
     /// only in its tool's result, and the fold's activity window forgets a row long before the page stops being part of the conversation, so a
-    /// page the fold no longer holds is live while ANY line of the log still names it (spec 2026-10-14 §2.2). Attachment ids are `[a-z0-9_-]`
+    /// page the fold no longer holds is live while ANY line of the log still names it. Attachment ids are `[a-z0-9_-]`
     /// and never escaped in JSON, so a byte search is exact; a chunk keeps the previous one's tail so an id split across two reads is still
     /// found.
     ///
-    /// An id in `as_reference` counts only where the log names it as an image reference's `attachmentId` (design 2026-11-10 §9), in any JSON
+    /// An id in `as_reference` counts only where the log names it as an image reference's `attachmentId`, in any JSON
     /// escaping: an inline image row's picture stays while its row is in the log, but a pasted image a revert dropped (named only as a message's
     /// `id`) still goes.
     async fn log_mentions(&self, thread_id: &str, ids: &IndexSet<String>, as_reference: &IndexSet<String>) -> Result<IndexSet<String>> {
@@ -1147,11 +1171,12 @@ impl Files {
     async fn append(self: &Rc<Self>, input: AppendInput) -> Result<AppendResult> {
         let AppendInput { thread_id, events, receipt } = input;
         let entry = self.ensure_loaded(&thread_id)?.await;
-        if entry.torn_tail.get() && !events.is_empty() {
-            // A fragment nobody could cut is still at the end of the log. Cut it before a byte is written, or fail here, having minted nothing
-            // and written nothing, so the caller sees an ordinary failed append.
+        if entry.unsettled_tail.get() && !events.is_empty() {
+            // Cut a fragment and read where the sequence stands before a byte is written, or fail here, having minted nothing and written
+            // nothing, so the caller sees an ordinary failed append.
             entry.log_bytes.set(truncate_torn_tail(&self.events_path(&thread_id)).await?);
-            entry.torn_tail.set(false);
+            entry.seq.set(self.read_log_end(&thread_id).await?.seq);
+            entry.unsettled_tail.set(false);
         }
         let seq_before = entry.seq.get();
 
@@ -1175,6 +1200,7 @@ impl Files {
 
         if !stamped.is_empty() {
             let events_path = self.events_path(&thread_id);
+            self.deleted.borrow_mut().shift_remove(&thread_id);
             if let Err(error) = self.write_lines(&thread_id, &events_path, &lines).await {
                 // A batch that failed never happened (the caller is told so, and nothing was published or receipted), but a failed write may
                 // still have landed some or all of it. Roll the log back to where it stood, sequences too: a partial write left in place is a
@@ -1207,16 +1233,31 @@ impl Files {
             entry.replay_cursors.borrow_mut().get_or_insert_with(|| ReplayCursorRing::new(now_ms)).note(&positions, now_ms);
         }
 
-        // STRICTLY after the events: a receipt must never exist for events that did not land (§5.1).
+        // STRICTLY after the events: a receipt must never exist for events that did not land.
         if let Some(receipt) = receipt {
             let (files, receipt) = (self.clone(), receipt.with_seq(entry.seq.get()));
-            self.enqueue_receipt(async move { files.write_receipt(receipt).await }).await?;
+            let command_id = receipt.command_id.clone();
+            // The events are in the log, so the append happened: failing it here would leave them unfolded and unpublished. The receipt stands in
+            // memory, and only a restart before the next write forgets it.
+            if let Err(error) = self.enqueue_receipt(async move { files.write_receipt(receipt).await }).await
+                && let Some(warn) = &self.options.warn
+            {
+                warn(
+                    "agent-host: an append's receipt could not be written",
+                    json!({ "threadId": thread_id, "commandId": command_id, "error": error.message() }),
+                );
+            }
         }
 
         {
             let mut head = entry.head.borrow_mut();
             for event in &stamped {
-                *head = apply_event_to_head(head.take(), event);
+                project_head(&mut head, event);
+                if let Some(head) = &mut *head {
+                    let head = Rc::make_mut(head);
+                    head.seq = event.seq;
+                    head.updated_at.clone_from(&event.occurred_at);
+                }
             }
         }
         entry.events_since_head_save.set(entry.events_since_head_save.get() + stamped.len() as i64);
@@ -1286,7 +1327,7 @@ impl Files {
         Ok(EventRangeResult { events: decoded.events, truncated: decoded.truncated || window.size < to_byte })
     }
 
-    /// `state.json` (A2), a cache of the log, so every doubt answers `None` and the caller folds from byte 0: missing, unreadable, not JSON,
+    /// `state.json`, a cache of the log, so every doubt answers `None` and the caller folds from byte 0: missing, unreadable, not JSON,
     /// another version or thread, or AHEAD of the log. Written after the append it covers, a snapshot can only trail the log; one that claims
     /// more would make the fold drop every event appended up to its seq.
     async fn load_fold_snapshot(self: &Rc<Self>, thread_id: &str) -> Option<FoldSnapshotFile> {
@@ -1328,57 +1369,46 @@ impl Files {
             if entry.log_bytes.get() == 0 || seq > entry.seq.get() || log_bytes > entry.log_bytes.get() {
                 return Ok(());
             }
-            atomic_write_file(&files.state_path(&id), &contents, None).await
+            atomic_write_file(&files.state_path(&id), &contents).await
         })
     }
 
     async fn load_head(self: &Rc<Self>, thread_id: &str, options: LoadHeadOptions) -> Result<Option<ThreadHead>> {
         if options.seed_runtime != Some(false) {
             let entry = self.ensure_loaded(thread_id)?.await;
-            return Ok(entry.head.borrow().clone());
+            return Ok(entry.head.borrow().as_deref().cloned());
         }
         let entry = self.runtime(thread_id)?;
         // A seeded entry's head is at least as new as the file (appends advance it between checkpoints), so re-reading `meta.json` over it would
         // roll it back.
         if self.loaded.borrow().contains(thread_id) {
-            return Ok(entry.head.borrow().clone());
+            return Ok(entry.head.borrow().as_deref().cloned());
         }
-        let raw = match read_file_or_null(&self.meta_path(thread_id)).await {
-            Ok(Some(raw)) => raw,
-            Ok(None) => return Ok(None),
-            Err(error) => {
-                entry.set_error(format!("meta.json is unreadable: {}", error.message()));
-                return Ok(None);
-            }
-        };
-        let decoded = match json::parse(&raw) {
-            Ok(decoded) => decoded,
-            Err(error) => {
-                entry.set_error(format!("meta.json is not JSON: {}", error.message()));
-                return Ok(None);
-            }
-        };
-        let head = decode_head(&decoded);
-        match &head {
-            Some(head) => *entry.head.borrow_mut() = Some(head.clone()),
-            None => entry.set_error("meta.json does not match the thread head schema".to_owned()),
-        }
-        Ok(head)
+        Ok(self.read_head_into(thread_id, &entry).await)
     }
 
-    async fn save_head(self: &Rc<Self>, head: ThreadHead) -> Result<()> {
+    async fn save_head(self: &Rc<Self>, mut head: ThreadHead) -> Result<()> {
         let entry = self.ensure_loaded(&head.id)?.await;
+        if entry.head_unread.get() {
+            self.read_head_into(&head.id, &entry).await;
+            if entry.head_unread.get() {
+                let error = entry.error.borrow().clone();
+                return Err(Error::new(error.unwrap_or_else(|| "meta.json is unreadable".to_owned())));
+            }
+        }
+        // Only this file holds a fork's strategy, which never changes: a caller whose own read of it failed saves a head without it.
+        head.fork_strategy = head.fork_strategy.or_else(|| entry.head.borrow().as_ref().and_then(|stored| stored.fork_strategy.clone()));
         self.write_head(&head).await?;
         // The fold is authoritative: adopt it, and restart the checkpoint counter so the next automatic write is 50 events from here.
         if head.seq > entry.seq.get() {
             entry.seq.set(head.seq);
         }
-        *entry.head.borrow_mut() = Some(head);
+        *entry.head.borrow_mut() = Some(Rc::new(head));
         entry.events_since_head_save.set(0);
         Ok(())
     }
 
-    /// Field-wise, on the thread's own write queue, so two concurrent writers cannot lose each other's fields (§3.3). There is no "replace the
+    /// Field-wise, on the thread's own write queue, so two concurrent writers cannot lose each other's fields. There is no "replace the
     /// binding" call, by construction: that is what erased the cursor from the head.
     async fn upsert_session_binding(&self, input: UpsertSessionBindingInput) -> Result<ProviderSessionBinding> {
         let entry = self.runtime(&input.thread_id)?;
@@ -1403,7 +1433,7 @@ impl Files {
         threads
     }
 
-    /// Deletes the thread directory, its attachments, its raw log **and its checkpoint refs** (§5.4, §6.1). Two orderings matter: the refs go
+    /// Deletes the thread directory, its attachments, its raw log **and its checkpoint refs**. Two orderings matter: the refs go
     /// FIRST, so a failure leaves the thread whole and retryable instead of a directory-less pile of refs, and a failure of the hook aborts the
     /// delete rather than being swallowed.
     async fn delete_thread(self: &Rc<Self>, thread_id: &str) -> Result<()> {
@@ -1412,6 +1442,7 @@ impl Files {
         if let (Some(delete_thread_refs), Some(cwd)) = (&self.options.delete_thread_refs, cwd) {
             delete_thread_refs(DeleteThreadRefsInput { thread_id: thread_id.to_owned(), cwd }).await?;
         }
+        self.deleted.borrow_mut().insert(thread_id.to_owned());
         if let Some(raw) = entry.raw.take() {
             raw.close();
         }
@@ -1425,7 +1456,7 @@ impl Files {
         Ok(())
     }
 
-    async fn put_attachment(&self, input: AttachmentPutInput) -> Result<AttachmentRef> {
+    async fn put_attachment(self: &Rc<Self>, input: AttachmentPutInput) -> Result<AttachmentRef> {
         assert_safe_thread_id(&input.thread_id)?;
         let stat = fs::stat(&input.source_path).await?;
         if !stat.is_file() {
@@ -1437,7 +1468,7 @@ impl Files {
         let image_mime_type = mime_type.clone().filter(|mime_type| SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES.contains(&mime_type.as_str()));
         let extension = attachment_file_extension(&input.name);
         // The image cap keys on BOTH the declared mime and the extension the host actually stores: the wider of the two claims decides, so
-        // neither string alone buys the larger bound (S1 #7).
+        // neither string alone buys the larger bound.
         let is_image = image_mime_type.is_some() || IMAGE_FILE_EXTENSIONS.contains(&extension.as_str());
         let limit = if is_image { MAX_TURN_IMAGE_BYTES } else { MAX_TURN_FILE_BYTES };
         if size_bytes > limit {
@@ -1447,14 +1478,16 @@ impl Files {
         let Some(id) = create_attachment_id(&input.thread_id, &self.ids.uuid(), Some(&extension)) else {
             return Err(Error::new("agent-chat: thread id cannot be expressed as an attachment segment"));
         };
-        let dir = self.attachments_dir(&input.thread_id);
-        fs::mkdir(&dir, MkdirOptions::RECURSIVE).await?;
-        let destination = path::join(&[&dir, &attachment_file_name(&id)]);
-        // COPIED, never hard-linked: an agent editing the delivered file in place must not mutate the retry source (§6.3).
-        fs::copy_file(&input.source_path, &destination, 0).await?;
-        fs::chmod(&destination, 0o600).await?;
+        let destination = path::join(&[&self.attachments_dir(&input.thread_id), &attachment_file_name(&id)]);
+        // COPIED, never hard-linked: an agent editing the delivered file in place must not mutate the retry source.
+        let (from, to) = (input.source_path, destination.clone());
+        let copy = async move {
+            fs::copy_file(&from, &to, 0).await?;
+            fs::chmod(&to, 0o600).await
+        };
+        self.write_attachment(&input.thread_id, copy).await?;
 
-        // `path` is the absolute path the composer names in the prompt (§7.4). Only the upload reply carries it; `validate` strips it from
+        // `path` is the absolute path the composer names in the prompt. Only the upload reply carries it; `validate` strips it from
         // commands.
         let mut attachment = match image_mime_type {
             Some(mime_type) => AttachmentRef::image(id, input.name, mime_type, size_bytes),
@@ -1468,7 +1501,7 @@ impl Files {
         Ok(attachment)
     }
 
-    async fn copy_pages(&self, from_thread_id: &str, to_thread_id: &str, keep: AttachmentFilter, options: CopyPagesOptions) -> Result<Vec<String>> {
+    async fn copy_pages(self: &Rc<Self>, from_thread_id: &str, to_thread_id: &str, keep: AttachmentFilter, options: CopyPagesOptions) -> Result<Vec<String>> {
         assert_safe_thread_id(from_thread_id)?;
         assert_safe_thread_id(to_thread_id)?;
         let (from_dir, to_dir) = (self.attachments_dir(from_thread_id), self.attachments_dir(to_thread_id));
@@ -1496,13 +1529,12 @@ impl Files {
             if !fs::lstat(&source).await.is_ok_and(|stat| stat.is_file()) {
                 continue;
             }
-            fs::mkdir(&to_dir, MkdirOptions::RECURSIVE).await?;
             let destination = path::join(&[&to_dir, &entry]);
-            let copy = async {
+            let copy = async move {
                 fs::copy_file(&source, &destination, fs::constants::COPYFILE_EXCL).await?;
                 fs::chmod(&destination, 0o600).await
             };
-            match copy.await {
+            match self.write_attachment(to_thread_id, copy).await {
                 Err(error) if error.code() != Some("EEXIST") => return Err(error),
                 _ => copied.push(attachment_id),
             }
@@ -1528,8 +1560,8 @@ impl Files {
         // `pending`-segment uploads and `.part` files: nothing references them by construction, so the age bounds are the whole rule.
         sweep_directory(&self.pending_dir, now_ms, |_| false).await;
 
-        // §3.1's host-wide raw-log ceiling rides the same schedule: it is the only bound above the per-thread rotation, and it cannot live inside
-        // a single thread's writer (S1 #5).
+        // The host-wide raw-log ceiling rides the same schedule: it is the only bound above the per-thread rotation, and it cannot live inside
+        // a single thread's writer.
         if input.thread_id.is_none() {
             self.prune_raw_logs(now_ms);
         }
@@ -1540,7 +1572,7 @@ impl Files {
         };
         targets.retain(|thread_id| self.sweeps(thread_id));
         for thread_id in targets {
-            // One unreadable thread never stops the sweep of the others (§5.1).
+            // One unreadable thread never stops the sweep of the others.
             let _ = self.prune_thread_attachments(&thread_id, now_ms).await;
             // One thread at a time, with the loop breathing in between.
             yield_to_loop().await;
@@ -1563,15 +1595,16 @@ impl Files {
     }
 
     fn log_raw_frame(&self, thread_id: &str, frame: &Value) {
+        if self.deleted.borrow().contains(thread_id) {
+            return;
+        }
         let Ok(entry) = self.runtime(thread_id) else { return };
         // One writer per thread: two writers rotating the same file race.
         let mut raw = entry.raw.borrow_mut();
         let raw = raw.get_or_insert_with(|| {
-            let clock = self.clock.clone();
             RawFrameLog::new(RawLogOptions {
                 file_path: self.thread_path(thread_id, "raw.ndjson"),
                 home_dirs: self.options.home_dirs.clone(),
-                now: Some(Rc::new(move || clock_ms(&*clock))),
             })
         });
         raw.write(frame);
@@ -1595,7 +1628,7 @@ impl Files {
                 raw.flush();
             }
         }
-        // A queued write may have enqueued another; settle once more so `drain` is the seam a test can wait on instead of sleeping (§9).
+        // A queued write may have enqueued another; settle once more so `drain` is the seam a test can wait on instead of sleeping.
         self.settle_queues().await;
     }
 
@@ -1620,7 +1653,7 @@ impl Files {
         let Some(raw) = read_file_or_null(&self.meta_path(thread_id)).await? else { return Ok(None) };
         let head = json::parse(&raw).ok().and_then(|decoded| decode_head(&decoded));
         let tail = self.read_log(thread_id).await?;
-        let binding = self.read_binding_file(thread_id).await;
+        let binding = self.read_binding_file(thread_id).await.unwrap_or(None);
         Ok(Some(ForeignThreadRead { head, binding, events: tail.events, truncated: tail.truncated }))
     }
 
@@ -1705,9 +1738,6 @@ impl ThreadStore for FileThreadStore {
     fn last_seq(&self, thread_id: &str) -> Promise<Result<i64>> {
         run!(self, |files, thread_id| Ok(files.ensure_loaded(&thread_id)?.await.seq.get()))
     }
-    fn log_length(&self, thread_id: &str) -> Promise<Result<i64>> {
-        run!(self, |files, thread_id| Ok(files.ensure_loaded(&thread_id)?.await.log_bytes.get()))
-    }
     fn load_fold_snapshot(&self, thread_id: &str) -> Promise<Result<Option<FoldSnapshotFile>>> {
         run!(self, |files, thread_id| Ok(files.load_fold_snapshot(&thread_id).await))
     }
@@ -1791,27 +1821,51 @@ impl AgentThreadStore for FileThreadStore {
     fn thread_error(&self, thread_id: &str) -> Option<String> {
         self.0.threads.borrow().get(thread_id)?.error.borrow().clone()
     }
+    fn reread_thread(&self, thread_id: &str) -> Promise<Option<String>> {
+        let Some(entry) = self.0.threads.borrow().get(thread_id).cloned() else { return Promise::resolved(None) };
+        if let Some(rereading) = &*entry.rereading.borrow() {
+            return rereading.clone();
+        }
+        if !entry.read_failed.get() {
+            return Promise::resolved(entry.error.borrow().clone());
+        }
+        let (files, thread_id, reread) = (self.0.clone(), thread_id.to_owned(), entry.clone());
+        let read = enqueue_on(&entry.queue, async move {
+            // `rereading` is this read before it can end.
+            rt::promise::after_microtasks(1).await;
+            // Deleted while this waited, or not loaded yet: the load reads the files itself.
+            let current = files.threads.borrow().get(&thread_id).is_some_and(|current| Rc::ptr_eq(current, &reread));
+            let loaded = files.loaded.borrow().contains(&thread_id);
+            if current && loaded {
+                files.load_runtime(&thread_id, &reread).await;
+            }
+            reread.rereading.take();
+            reread.error.borrow().clone()
+        });
+        *entry.rereading.borrow_mut() = Some(read.clone());
+        read
+    }
     fn pending_attachments_dir(&self) -> Option<String> {
         Some(self.0.pending_dir.clone())
     }
-    fn read_item(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItem>>>> {
-        Some(run!(self, |files, thread_id, item_id| files.read_item(&thread_id, &item_id).await))
+    fn read_item(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItem>>> {
+        run!(self, |files, thread_id, item_id| files.read_item(&thread_id, &item_id).await)
     }
-    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItemOutputResponse>>>> {
-        Some(run!(self, |files, thread_id, item_id| {
+    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItemOutputResponse>>> {
+        run!(self, |files, thread_id, item_id| {
             assert_safe_thread_id(&thread_id)?;
             // One whole read of the log, the route's answer when no window is asked for: the item's newest write names the call, and every
             // chunk of it is joined from the same events.
             Ok(join_tool_output(&files.read_log(&thread_id).await?.events, &item_id))
-        }))
+        })
     }
     fn read_tool_output_window(
         &self,
         thread_id: &str,
         item_id: &str,
         window: ThreadItemOutputWindowQuery,
-    ) -> Option<Promise<Result<Option<ThreadItemOutputWindowResponse>>>> {
-        Some(match assert_safe_thread_id(thread_id) {
+    ) -> Promise<Result<Option<ThreadItemOutputWindowResponse>>> {
+        match assert_safe_thread_id(thread_id) {
             Ok(()) => {
                 let files = self.0.clone();
                 let answer = files.tool_output_cache.window(thread_id, item_id, window);
@@ -1823,7 +1877,7 @@ impl AgentThreadStore for FileThreadStore {
                 })
             }
             Err(error) => Promise::resolved(Err(error)),
-        })
+        }
     }
     fn read_thread_read_only(&self, thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
         run!(self, |files, thread_id| files.read_thread_read_only(&thread_id).await)

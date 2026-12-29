@@ -1,7 +1,7 @@
 import type { DesktopVncControlMessage } from "@orquester/api";
 
 /**
- * The RFB relay socket for a desktop viewer (spec §7.2).
+ * The RFB relay socket for a desktop viewer.
  *
  * `/ws-desktop/:id` carries RFB bytes in binary frames and a small control side
  * channel in text frames: the client sends `{type:"ping", t}` every 2 s and the
@@ -11,7 +11,7 @@ import type { DesktopVncControlMessage } from "@orquester/api";
  *
  * - binary frames are handed to noVNC's `onmessage` unchanged;
  * - text frames are consumed here; a pong yields an RTT sample (the congestion
- *   signal for adaptive quality, §11.2);
+ *   signal for adaptive quality);
  * - no frame at all for 20 seconds (pongs arrive every 2 s even on an idle
  *   display) closes the socket, so a dead link turns into a reconnect.
  *
@@ -46,10 +46,6 @@ const DESKTOP_VNC_STALE_CLOSE_CODE = 4000;
 
 const OPEN = 1;
 
-function defaultNow(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now();
-}
-
 function parseControl(text: string): DesktopVncControlMessage | null {
   try {
     const value: unknown = JSON.parse(text);
@@ -71,9 +67,6 @@ export class DesktopVncChannel {
   onclose: ((ev: CloseEvent) => unknown) | null = null;
   onerror: ((ev: Event) => unknown) | null = null;
 
-  /** Latest RTT sample, or null before the first pong. */
-  lastRttMs: number | null = null;
-
   private readonly socket: VncRawSocket;
   private readonly onRtt: ((rttMs: number) => void) | undefined;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -84,7 +77,7 @@ export class DesktopVncChannel {
     this.onRtt = options.onRtt;
     socket.binaryType = "arraybuffer";
     socket.onopen = (ev) => {
-      this.lastFrameAt = defaultNow();
+      this.lastFrameAt = performance.now();
       this.startPinging();
       this.onopen?.(ev);
     };
@@ -94,10 +87,6 @@ export class DesktopVncChannel {
       this.onclose?.(ev);
     };
     socket.onerror = (ev) => this.onerror?.(ev);
-    if (socket.readyState === OPEN) {
-      this.lastFrameAt = defaultNow();
-      this.startPinging();
-    }
   }
 
   get readyState(): number {
@@ -127,13 +116,11 @@ export class DesktopVncChannel {
   }
 
   private receive(ev: MessageEvent): void {
-    this.lastFrameAt = defaultNow();
+    this.lastFrameAt = performance.now();
     if (typeof ev.data === "string") {
       const msg = parseControl(ev.data);
       if (msg?.type === "pong") {
-        const rtt = Math.max(0, defaultNow() - msg.t);
-        this.lastRttMs = rtt;
-        this.onRtt?.(rtt);
+        this.onRtt?.(Math.max(0, performance.now() - msg.t));
       }
       return; // control frames never reach noVNC
     }
@@ -142,7 +129,7 @@ export class DesktopVncChannel {
 
   private tick(): void {
     if (this.socket.readyState !== OPEN) return;
-    const now = defaultNow();
+    const now = performance.now();
     if (now - this.lastFrameAt > DESKTOP_VNC_STALE_AFTER_MS) {
       this.close(DESKTOP_VNC_STALE_CLOSE_CODE, "stale");
       return;
@@ -166,7 +153,5 @@ export class DesktopVncChannel {
 
 /** Open the relay socket for `url` (from `api.desktopSocketUrl`) and wrap it. */
 export function openDesktopVncChannel(url: string, options: DesktopVncChannelOptions = {}): DesktopVncChannel {
-  const socket = new WebSocket(url);
-  socket.binaryType = "arraybuffer";
-  return new DesktopVncChannel(socket, options);
+  return new DesktopVncChannel(new WebSocket(url), options);
 }

@@ -1,6 +1,5 @@
 /**
- * Codex adapter — a collab child re-engaged after it settled launches again
- * (AGENTS.md, "Agent rows must survive resumes and retention", rule 1).
+ * Codex adapter — a collab child re-engaged after it settled launches again.
  *
  * The roster fold reopens a terminal agent only on a `task.started` naming a
  * DIFFERENT launch id than the previous start did, and an `idle` one on any
@@ -26,30 +25,13 @@ import {
 import { runtimeEventToActivities } from "../../ingestion/activities.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import type { CodexProtocol } from "./_generated/index.ts";
-import { CodexNormaliser, type RuntimeEventDraft } from "./normalise.ts";
-import { CodexUsageTracker } from "./usage.ts";
+import { PARENT, parentNormaliser } from "./fold-testing.ts";
+import type { CodexNormaliser, RuntimeEventDraft } from "./normalise.ts";
+import { codexTurn } from "./testing.ts";
 
-const PARENT = "parent-thread";
 const CHILD = "child-thread";
 const CHILD_PATH = "/root/explorer";
 const LAUNCH_ITEM = "sub-launch";
-
-function make(): CodexNormaliser {
-  return new CodexNormaliser({ usage: new CodexUsageTracker(), ownThreadId: () => PARENT });
-}
-
-function turn(id: string, status: CodexProtocol.v2.TurnStatus): CodexProtocol.v2.Turn {
-  return {
-    id,
-    items: [],
-    itemsView: "notLoaded",
-    status,
-    error: null,
-    startedAt: 0,
-    completedAt: null,
-    durationMs: null
-  };
-}
 
 /** The parent's own `subAgentActivity` record about the child. */
 function activity(
@@ -84,7 +66,7 @@ function turnStarted(
 ): RuntimeEventDraft[] {
   const params: CodexProtocol.v2.TurnStartedNotification = {
     threadId,
-    turn: turn(turnId, "inProgress")
+    turn: codexTurn(turnId, "inProgress")
   };
   return normaliser.notification("turn/started", params);
 }
@@ -97,7 +79,7 @@ function turnCompleted(
 ): RuntimeEventDraft[] {
   const params: CodexProtocol.v2.TurnCompletedNotification = {
     threadId,
-    turn: turn(turnId, status)
+    turn: codexTurn(turnId, status)
   };
   return normaliser.notification("turn/completed", params);
 }
@@ -148,7 +130,7 @@ function rosterRow(drafts: readonly RuntimeEventDraft[]): RuntimeSubagent {
   return row;
 }
 
-describe("a settled child's own turn launches it again (I2)", () => {
+describe("a settled child's own turn launches it again", () => {
   // Every way a child's run can settle, each after the launch's first turn.
   const settles: [string, (normaliser: CodexNormaliser) => void][] = [
     ["its own turn/completed", (n) => turnCompleted(n, "child-turn-1")],
@@ -171,7 +153,7 @@ describe("a settled child's own turn launches it again (I2)", () => {
 
   for (const [label, settle] of settles) {
     it(`after ${label}: a start under a new id, before the run's progress row`, () => {
-      const normaliser = make();
+      const normaliser = parentNormaliser();
       const launched = startOf(launch(normaliser));
       turnStarted(normaliser, "child-turn-1");
       settle(normaliser);
@@ -200,7 +182,7 @@ describe("a settled child's own turn launches it again (I2)", () => {
   ];
   for (const [label, before] of stopped) {
     it(`after a Stop closed ${label}: its next turn is a new run`, () => {
-      const normaliser = make();
+      const normaliser = parentNormaliser();
       launch(normaliser);
       before(normaliser);
       normaliser.forgetAgents();
@@ -213,7 +195,7 @@ describe("a settled child's own turn launches it again (I2)", () => {
   // An end record settles a run on its own, with no turn of the child's seen.
   for (const kind of ["completed", "interrupted"] as const) {
     it(`subAgentActivity ${kind} before the child's first turn: that turn is new`, () => {
-      const normaliser = make();
+      const normaliser = parentNormaliser();
       launch(normaliser);
       activity(normaliser, kind, `sub-${kind}`);
 
@@ -228,7 +210,7 @@ describe("a settled child's own turn launches it again (I2)", () => {
     // whose turn comes first is one this session never saw launched, so its
     // turn starts it; the launch record then starts it again. The fold finds
     // the agent running at that second start and only fills its metadata.
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     const events = [...turnStarted(normaliser, "child-turn-1"), ...launch(normaliser)];
     assert.deepEqual(taskRows(events), ["task.started", "task.progress:running", "task.started"]);
 
@@ -239,13 +221,13 @@ describe("a settled child's own turn launches it again (I2)", () => {
   });
 
   it("a child launched before this session (a host restart) starts on its turn", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     const events = turnStarted(normaliser, "child-turn-9");
     assert.deepEqual(taskRows(events), ["task.started", "task.progress:running"]);
   });
 
   it("the parent turn that re-engages a settled child reports subagents", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     turnStarted(normaliser, "parent-turn-1", PARENT);
     launch(normaliser);
     turnStarted(normaliser, "child-turn-1");
@@ -266,7 +248,7 @@ describe("a settled child's own turn launches it again (I2)", () => {
   });
 });
 
-describe("an end record never ends a run a relaunch opened (I4)", () => {
+describe("an end record never ends a run a relaunch opened", () => {
   // How `subAgentActivity` records are ordered against the child's own
   // notifications is unverified (fixtures README observation 19). A
   // `completed`/`interrupted` record that arrives while a turn a relaunch
@@ -289,7 +271,7 @@ describe("an end record never ends a run a relaunch opened (I4)", () => {
 
   /** Launched, one run settled by its own turn, and the child's next turn: a relaunch. */
   function relaunched(): CodexNormaliser {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     launch(normaliser);
     turnStarted(normaliser, "child-turn-1");
     turnCompleted(normaliser, "child-turn-1");
@@ -316,7 +298,7 @@ describe("an end record never ends a run a relaunch opened (I4)", () => {
     });
 
     it(`subAgentActivity ${kind} during the LAUNCH's first turn still ends that run`, () => {
-      const normaliser = make();
+      const normaliser = parentNormaliser();
       launch(normaliser);
       turnStarted(normaliser, "child-turn-1");
       assert.deepEqual(taskRows(activity(normaliser, kind, `sub-${kind}`)), [end]);
@@ -328,7 +310,7 @@ describe("interacted is no evidence of a run", () => {
   it("interacted alone does not make a settled agent live; its own turn does", () => {
     // `send_message` "does not trigger a new turn": an interaction that is not
     // followed by one left the thread reading "working" with nothing to end it.
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     const registry = createLivenessRegistry();
     const observe = (drafts: readonly RuntimeEventDraft[]): void => {
       for (const event of stamp(drafts)) registry.observe(event);
@@ -402,24 +384,24 @@ function collabCall(
   return normaliser.notification("item/completed", params);
 }
 
-describe("a child's start carries the prompt its collab call gave it (§7.6)", () => {
+describe("a child's start carries the prompt its collab call gave it", () => {
   const SPAWN = "Survey packages/ui and list every store.";
 
   it("a spawn naming the child as its receiver: the launch record's start carries the spawn's prompt", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     collabCall(normaliser, "started", { id: "call-spawn", tool: "spawnAgent", receivers: [], prompt: SPAWN });
     collabCall(normaliser, "completed", { id: "call-spawn", tool: "spawnAgent", receivers: [CHILD], prompt: SPAWN });
     assert.equal(startOf(launch(normaliser)).payload.prompt, SPAWN);
   });
 
   it("a spawn that is the launch record's own call — the same item id — before it names a receiver", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     collabCall(normaliser, "started", { id: LAUNCH_ITEM, tool: "spawnAgent", receivers: [], prompt: SPAWN });
     assert.equal(startOf(launch(normaliser)).payload.prompt, SPAWN);
   });
 
   it("a follow-up re-engaging a settled child: the relaunch carries ITS prompt, once, and never the launch's", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     collabCall(normaliser, "completed", { id: "call-spawn", tool: "spawnAgent", receivers: [CHILD], prompt: SPAWN });
     assert.equal(startOf(launch(normaliser)).payload.prompt, SPAWN);
     turnStarted(normaliser, "child-turn-1");
@@ -439,7 +421,7 @@ describe("a child's start carries the prompt its collab call gave it (§7.6)", (
   });
 
   it("input sent to a child mid-run joins that run: no later start carries it", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     launch(normaliser);
     turnStarted(normaliser, "child-turn-1");
     collabCall(normaliser, "started", { id: "call-input", tool: "sendInput", receivers: [CHILD], prompt: "Also check tests." });
@@ -448,21 +430,21 @@ describe("a child's start carries the prompt its collab call gave it (§7.6)", (
   });
 
   it("a call that starts no work — a wait, a message — gives no start its text", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     collabCall(normaliser, "completed", { id: "call-wait", tool: "wait", receivers: [CHILD], prompt: null });
     collabCall(normaliser, "completed", { id: "call-message", tool: "sendMessage", receivers: [CHILD], prompt: "FYI." });
     assert.equal("prompt" in startOf(launch(normaliser)).payload, false);
   });
 
   it("a child this session never saw launched: its first turn's start carries the call that addressed it", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     collabCall(normaliser, "completed", { id: "call-spawn", tool: "spawnAgent", receivers: [CHILD], prompt: SPAWN });
     const start = startOf(turnStarted(normaliser, "child-turn-1"));
     assert.equal(start.payload.prompt, SPAWN);
   });
 
   it("a grandchild: a child's own spawn gives the grandchild's first start its prompt", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     launch(normaliser);
     turnStarted(normaliser, "child-turn-1");
     const GRANDCHILD = "grandchild-thread";
@@ -480,7 +462,7 @@ describe("a child's start carries the prompt its collab call gave it (§7.6)", (
 
   /** Launched, one run settled by its own turn: the child's next turn is a relaunch. */
   function settledChild(): CodexNormaliser {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     launch(normaliser);
     turnStarted(normaliser, "child-turn-1");
     turnCompleted(normaliser, "child-turn-1");
@@ -512,7 +494,7 @@ describe("a child's start carries the prompt its collab call gave it (§7.6)", (
   });
 
   it("a call that fails after one receiver's run took its prompt still drops what it left for another", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     const OTHER = "other-child-thread";
     for (const child of [CHILD, OTHER]) {
       turnStarted(normaliser, `${child}-turn-1`, child);
@@ -571,7 +553,7 @@ describe("a child's start carries the prompt its collab call gave it (§7.6)", (
   });
 
   it("a child's own call its interrupted turn abandons drops what it left for the grandchild", () => {
-    const normaliser = make();
+    const normaliser = parentNormaliser();
     launch(normaliser);
     turnStarted(normaliser, "child-turn-1");
     const GRANDCHILD = "grandchild-thread";

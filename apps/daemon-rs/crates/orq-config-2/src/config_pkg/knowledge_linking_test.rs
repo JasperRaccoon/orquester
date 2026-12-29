@@ -1,12 +1,7 @@
 //! Port of packages/config/src/knowledge-linking.test.ts
 use super::*;
+use crate::config_pkg::devices::devices_test::same;
 
-/// `assert.deepEqual(a, b)` on what both serialise to.
-#[track_caller]
-fn same<T: Serialize + ?Sized>(actual: &T, expected: Value) {
-    let actual = json::to_value(actual);
-    assert!(json::deep_equal(&actual, &expected), "{actual}\nis not\n{expected}");
-}
 fn parse(value: Value) -> KnowledgeLinkingStateRecord {
     parse_knowledge_linking_state(&value).unwrap()
 }
@@ -206,11 +201,7 @@ fn pair_checks_keep_unreadable_records_and_unknown_keys() {
 #[test]
 fn pair_checks_input_version_reads_when_valid() {
     let base = json!({ "a": "ke_a", "b": "ke_b", "hashA": "h1", "hashB": "h2", "verdict": "consistent", "note": "n", "checkedAt": "t" });
-    let with = |more: Value| {
-        let mut record = base.clone();
-        json::spread(record.as_object_mut().unwrap(), &more);
-        record
-    };
+    let with = |more: Value| json::with(&base, more);
     let file = read_knowledge_pair_checks_file(&json!({
         "version": 1,
         "checks": [

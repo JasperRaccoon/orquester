@@ -118,7 +118,6 @@ export function bindPhoneTrackpad(
   canvas.addEventListener("gesturechange", change, { passive: false });
   canvas.addEventListener("gestureend", end, { passive: false });
   return {
-    endOrbit,
     cancel() {
       endOrbit();
       finish();

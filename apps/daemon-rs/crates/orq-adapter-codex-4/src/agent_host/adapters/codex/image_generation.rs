@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/image-generation.ts
 //!
-//! Codex adapter: Codex's own built-in image tool (design `2026-11-10-gpt-image-plugin-design.md` §9.4).
+//! Codex adapter: Codex's own built-in image tool.
 //!
 //! The app-server reports a generated image as an `imageGeneration` item whose completion carries the picture whole: `result` (base64), and
 //! on newer CLIs `savedPath` (the copy Codex wrote under `$CODEX_HOME/generated_images/`). The bytes never go into the event log: the session
@@ -13,7 +13,7 @@ use indexmap::IndexSet;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, AttachmentEncoding, StoreAttachment, StoreAttachmentInput};
 use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    CanonicalItemType, ChatImageMimeType, ImageToolReference, MAX_TURN_IMAGE_BYTES, RuntimeEventBody, RuntimeItemStatus, read_image_tool_reference,
+    CanonicalItemType, ImageToolReference, MAX_TURN_IMAGE_BYTES, RuntimeEventBody, RuntimeItemStatus, chat_image_extension, read_image_tool_reference,
     sniff_chat_image,
 };
 use rt::abort::AbortSignal;
@@ -123,7 +123,7 @@ async fn store_image(input: StoreCodexImageInput, store: StoreAttachment) -> Res
         return Ok(None);
     }
     let attachment = StoreAttachmentInput {
-        name: format!("codex-image.{}", mime_extension(sniffed.mime_type)),
+        name: format!("codex-image.{}", chat_image_extension(sniffed.mime_type)),
         mime_type: sniffed.mime_type.to_string(),
         bytes: base64::encode(bytes),
         encoding: Some(AttachmentEncoding::Base64),
@@ -210,14 +210,4 @@ pub fn with_image_outcome(item_ids: IndexSet<String>, outcome: CodexImageOutcome
         }
         draft
     })
-}
-
-/// The stored attachment's file extension.
-const fn mime_extension(mime_type: ChatImageMimeType) -> &'static str {
-    match mime_type {
-        ChatImageMimeType::Png => "png",
-        ChatImageMimeType::Jpeg => "jpg",
-        ChatImageMimeType::Webp => "webp",
-        ChatImageMimeType::Gif => "gif",
-    }
 }

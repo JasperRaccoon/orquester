@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/runner.ts
 //!
-//! Knowledge Graph linking: one myKG child (spec "Linking runs"; myKG 0.4.10 `cli.py` `extract_graph`).
+//! Knowledge Graph linking: one myKG child (myKG 0.4.10 `cli.py` `extract_graph`).
 //!
 //! Invocations (cwd = the plugin's myKG dir, where `mykg_config.yaml` is found):
 //! - first run / rebuild: `mykg extract-graph <input>`: a full extract with schema induction into a NEW session; myKG prints `Session: <name>` (before any log
@@ -32,7 +32,7 @@ use std::sync::LazyLock;
 pub type SpawnMykg = Rc<dyn Fn(&str, &[String], SpawnOptions) -> Result<ChildProcess>>;
 
 /// Orquester's runtime patch of myKG, on the child's `PYTHONPATH` so Python loads it as `sitecustomize` (`mykg-site/sitecustomize.py`: name normalization's
-/// batches asked at once). It ends with "/", as in TS.
+/// batches asked at once; stable ids resolved per document and unified across related types). It ends with "/", as in TS.
 pub static MYKG_SITE_DIR: LazyLock<String> = LazyLock::new(|| {
     let dir = rt::assets::path("knowledge/linking/mykg-site");
     format!("{}/", dir.trim_end_matches('/'))
@@ -122,13 +122,11 @@ pub struct MykgRunDeps {
     pub clock: Rc<dyn Clock>,
     /// `rt::process::spawn` by default.
     pub spawn: Option<SpawnMykg>,
-    /// 10 s by default.
-    pub kill_grace_ms: Option<i64>,
 }
 impl MykgRunDeps {
     /// `{ clock }`: the rest at its default.
     pub fn new(clock: Rc<dyn Clock>) -> Self {
-        Self { clock, spawn: None, kill_grace_ms: None }
+        Self { clock, spawn: None }
     }
 }
 
@@ -138,7 +136,6 @@ pub struct MykgRun {
     pub done: Promise<MykgRunResult>,
     spec: MykgRunSpec,
     clock: Rc<dyn Clock>,
-    kill_grace_ms: i64,
     child: ChildProcess,
     session: RefCell<Option<String>>,
     session_listeners: Emitter<String>,
@@ -167,7 +164,6 @@ impl MykgRun {
             session: RefCell::new(spec.session.clone()),
             spec,
             clock: deps.clock,
-            kill_grace_ms: deps.kill_grace_ms.unwrap_or(DEFAULT_KILL_GRACE_MS),
             child,
             session_listeners: Emitter::new(),
             cancelled: Cell::new(false),
@@ -268,7 +264,7 @@ impl MykgRun {
                 child.kill(process::SIGKILL);
             }
         };
-        let timer = self.clock.set_timeout(Box::new(kill), self.kill_grace_ms);
+        let timer = self.clock.set_timeout(Box::new(kill), DEFAULT_KILL_GRACE_MS);
         self.kill_timer.replace(Some(timer));
     }
 
@@ -391,16 +387,15 @@ pub struct StopStaleMykgOptions {
     pub term_grace_ms: Option<i64>,
     /// How long a SIGKILL'd child gets to be gone before it is reported alive (5 s).
     pub kill_wait_ms: Option<i64>,
-    /// Liveness re-checks while waiting, on the injected clock (100 ms).
-    pub poll_ms: Option<i64>,
 }
 impl StopStaleMykgOptions {
     /// `{ clock }`: the rest at its default.
     pub fn new(clock: Rc<dyn Clock>) -> Self {
-        Self { clock, probe: None, term_grace_ms: None, kill_wait_ms: None, poll_ms: None }
+        Self { clock, probe: None, term_grace_ms: None, kill_wait_ms: None }
     }
 }
 
+/// Liveness re-checks while waiting (on the injected clock).
 const STALE_POLL_MS: i64 = 100;
 const STALE_KILL_WAIT_MS: i64 = 5_000;
 
@@ -419,7 +414,7 @@ rt::string_enum! {
 /// A child a previous daemon process left running (its pid and start time recorded with the run): stopped before the run is started again, so two myKG
 /// processes never share a session. It is signalled only while the pid is still that child: a myKG `extract-graph` of this plugin's input whose start time
 /// matches the recorded one (a reused pid is left alone); elsewhere than Linux nothing is read, so nothing is killed. SIGTERM, then a wait for the exit
-/// (liveness re-checked every `poll_ms` on the injected clock), SIGKILL after `term_grace_ms`, then a bounded wait again.
+/// (liveness re-checked every [`STALE_POLL_MS`] on the injected clock), SIGKILL after `term_grace_ms`, then a bounded wait again.
 pub async fn stop_stale_mykg(child: &StaleMykgChild, options: StopStaleMykgOptions) -> StaleMykgOutcome {
     let Some(pid) = child.pid.filter(|pid| num::is_safe_integer(*pid as f64) && *pid > 1) else { return StaleMykgOutcome::None };
     let probe = options.probe.unwrap_or_else(|| Rc::new(ProcMykgProbe));
@@ -437,7 +432,6 @@ pub async fn stop_stale_mykg(child: &StaleMykgChild, options: StopStaleMykgOptio
         }
         child.start_time.is_none() || probe.start_time(pid).await == child.start_time
     };
-    let poll_ms = options.poll_ms.unwrap_or(STALE_POLL_MS);
     let now = || options.clock.now().get_time() as i64;
     // True once the child is gone, false when `ms` passed with it still there.
     let gone = async |ms: i64| -> bool {
@@ -455,7 +449,7 @@ pub async fn stop_stale_mykg(child: &StaleMykgChild, options: StopStaleMykgOptio
             let wake = move || {
                 waited.resolve(());
             };
-            options.clock.set_timeout(Box::new(wake), poll_ms.min(left));
+            options.clock.set_timeout(Box::new(wake), STALE_POLL_MS.min(left));
             promise.await;
         }
     };

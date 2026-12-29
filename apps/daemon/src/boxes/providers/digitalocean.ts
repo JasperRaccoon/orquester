@@ -25,7 +25,6 @@ import type { BoxGpuInfo, BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer }
 import type {
   BoxProviderAdapter,
   ProviderCallOptions,
-  ProviderCreateRequest,
   ProviderCreateResult,
   ProviderCredentials,
   ProviderInstanceRef,
@@ -34,15 +33,16 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { providerRequest } from "./http.ts";
+import { isoTime } from "./gpu-common.ts";
+import { isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { roundUsd } from "./price-tables.ts";
 import {
   assertKind,
   BOX_TAG_KEY,
+  boxIdFromTags,
+  boxTags,
   isGpuKind,
   isManagedName,
-  isNotFound,
-  isoOrNull,
   managedBoxId,
   refString,
   requireCredential,
@@ -219,22 +219,8 @@ function sizeFits(size: DoSize, gpu: boolean): boolean {
   return gpu || size.memory >= LINUX_MIN_MEMORY_MB;
 }
 
-function boxIdFromTags(tags: string[] | undefined): string | null {
-  const prefix = `${BOX_TAG_KEY}:`;
-  const tag = tags?.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
-}
-
-function tagsFor(request: ProviderCreateRequest): string[] {
-  return [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}:${value}`)];
-}
-
 async function deleteSshKey(credentials: ProviderCredentials, keyId: string, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/account/keys/${encodeURIComponent(keyId)}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/account/keys/${encodeURIComponent(keyId)}`, headers(credentials), options);
 }
 
 export const digitaloceanAdapter: BoxProviderAdapter = {
@@ -339,7 +325,7 @@ export const digitaloceanAdapter: BoxProviderAdapter = {
             image,
             ssh_keys: [keyData.ssh_key.id],
             user_data: request.bootstrap.cloudInit,
-            tags: tagsFor(request),
+            tags: boxTags(request.tags, ":"),
             ipv6: true,
             monitoring: false,
             backups: false
@@ -384,11 +370,7 @@ export const digitaloceanAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     const dropletId = refString(PROVIDER, ref, "dropletId");
-    await providerRequest(
-      PROVIDER,
-      { method: "DELETE", url: `${API}/droplets/${encodeURIComponent(dropletId)}`, headers: headers(credentials), okStatuses: [404] },
-      options
-    );
+    await providerDelete(PROVIDER, `${API}/droplets/${encodeURIComponent(dropletId)}`, headers(credentials), options);
     // The key only matters at create; it can go whether or not the Droplet is fully deleted yet.
     if (typeof ref.sshKeyId === "string" && ref.sshKeyId.length > 0) {
       await deleteSshKey(credentials, ref.sshKeyId, options);
@@ -406,8 +388,8 @@ export const digitaloceanAdapter: BoxProviderAdapter = {
     return droplets.map((droplet) => ({
       ref: { dropletId: droplet.id, region: droplet.region?.slug ?? null, sshKeyName: droplet.name },
       name: droplet.name,
-      boxId: managedBoxId(boxIdFromTags(droplet.tags), droplet.name),
-      createdAt: isoOrNull(droplet.created_at),
+      boxId: managedBoxId(boxIdFromTags(droplet.tags, ":"), droplet.name),
+      createdAt: isoTime(droplet.created_at),
       state: mapState(droplet.status)
     }));
   }

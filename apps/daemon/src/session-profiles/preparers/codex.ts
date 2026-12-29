@@ -1,15 +1,15 @@
 /**
- * Agent Profiles — Codex's preparer (spec §6.0, §6.2): one prepared `CODEX_HOME` per (account,
+ * Agent Profiles — Codex's preparer: one prepared `CODEX_HOME` per (account,
  * profile), built in the staging dir and published as an immutable version (`../lifecycle.ts`).
  *
  * Layout of the prepared home (the version dir `ctx.preparedDir`):
  *
  *   auth.json      → SYMLINK to the account home's `auth.json` (System: the system `CODEX_HOME`'s).
- *                    Never copied; Codex's own token refresh writes THROUGH it (verified, §6.2).
+ *                    Never copied; Codex's own token refresh writes THROUGH it (verified).
  *   sessions       → SYMLINK to the account's `sessions/` (which links to the shared one): history,
  *                    usage scans and resume see every profile's rollouts. Placed only after the
  *                    state DB was seeded against an EMPTY real `sessions/` (`seedCodexHome`).
- *   config.toml    the Global `config.toml` minus its item keys (`codexRuntimeConfig`, §6.0: model,
+ *   config.toml    the Global `config.toml` minus its item keys (`codexRuntimeConfig`: model,
  *                  approvals, sandbox, `projects.*` trust, `notify`, … carry over) plus the recipe:
  *                  `[features] apps = false, remote_plugin = false` (+ `plugins = false` without a
  *                  Codex plugin item), `[skills.bundled] enabled = false` when built-ins are hidden,
@@ -43,11 +43,13 @@ import type { McpServerDraft } from "@orquester/api";
 import { daemonConfigDir } from "@orquester/config";
 import { eventSnake, codexHookHash, stateKey, type CodexHookHandler } from "../../agent-profile/adapters/codex/hooks.ts";
 import { mcpEntryFromDraft } from "../../agent-profile/adapters/codex/mcp.ts";
-import { parseToml } from "../../agent-profile/adapters/grok/toml-patch.ts";
+import { isTable, parseToml } from "../../agent-profile/adapters/grok/toml-patch.ts";
 import { commandToSkillDocument } from "../../agent-profile/convert.ts";
 import { copyTree, isValidSkillName, parseMarkdownDocument, serializeMarkdownDocument } from "../../agent-profile/infra/index.ts";
 import { CODEX_MANAGED_HOOK_EVENTS, agentHookScriptPath, codexManagedHookGroup, ensureAgentHookScript } from "../../agent-hooks.ts";
 import { CODEX_STATE_DB_FILE, codexRuntimeConfig, codexStateDbPresent, seedCodexHome } from "../../agent-isolation/index.ts";
+import { tomlErrorText } from "../../error-text.ts";
+import { lexists } from "../../path-probes.ts";
 import type { CodexPreparedSection } from "../manifest/codex.ts";
 import type { SessionProfilePrepareContext, SessionProfilePreparer } from "../preparer.ts";
 import type { ResolvedHook, ResolvedMcpServer } from "../resolve.ts";
@@ -65,7 +67,7 @@ const SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 type Doc = Record<string, unknown>;
 type CodexPrepareContext = SessionProfilePrepareContext<"codex">;
 
-/** The Global `config.toml` every prepared home carries over from (§6.0); `inputs()` names it. */
+/** The Global `config.toml` every prepared home carries over from; `inputs()` names it. */
 function codexGlobalConfigPath(ctx: Pick<CodexPrepareContext, "systemHomes">): string {
   return join(ctx.systemHomes.codexHome, "config.toml");
 }
@@ -109,7 +111,7 @@ async function prepareCodexHome(ctx: CodexPrepareContext): Promise<CodexPrepared
     await copyFile(join(ctx.systemHomes.codexHome, marker), join(home, marker)).catch(() => undefined);
   }
 
-  // Seed the state DB against an empty real `sessions/`, then link it (spec §6.2 "Index seeding").
+  // Seed the state DB against an empty real `sessions/`, then link it.
   await seedCodexHome({
     codexHome: home,
     sessionsTarget: await sessionsTarget(ctx),
@@ -119,9 +121,6 @@ async function prepareCodexHome(ctx: CodexPrepareContext): Promise<CodexPrepared
   // Only now the login: preparation never ran Codex with it.
   await symlink(join(ctx.accountHome, "auth.json"), join(home, "auth.json"));
 
-  for (const skipped of resolved.skipped) {
-    ctx.logger.info(`Agent Profiles: profile ${resolved.profileId} leaves ${skipped.name ?? skipped.itemId ?? "an item"} out for Codex: ${skipped.reason}`);
-  }
   return {
     stateDbFile: CODEX_STATE_DB_FILE,
     hideBuiltinSkills: resolved.settings.hideBuiltinSkills,
@@ -133,7 +132,7 @@ async function prepareCodexHome(ctx: CodexPrepareContext): Promise<CodexPrepared
   };
 }
 
-/** The finished staging dir is a seeded, linked home (the lifecycle's `validate` step, §6.5). */
+/** The finished staging dir is a seeded, linked home (the lifecycle's `validate` step). */
 async function validateCodexHome(ctx: CodexPrepareContext): Promise<void> {
   const home = ctx.stagingDir;
   if (!(await codexStateDbPresent(home))) {
@@ -163,15 +162,11 @@ async function readGlobalConfig(ctx: CodexPrepareContext): Promise<Doc> {
   try {
     return parseToml(text);
   } catch (error) {
-    throw new Error(`The Global Codex config.toml does not parse: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`The Global Codex config.toml does not parse: ${tomlErrorText(error)}`);
   }
 }
 
-function isTable(value: unknown): value is Doc {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
-}
-
-/** The runtime settings of Global (§6.0) with the recipe's keys over them — the recipe wins. */
+/** The runtime settings of Global with the recipe's keys over them — the recipe wins. */
 async function buildConfig(
   ctx: CodexPrepareContext,
   parts: { mcpServers: Record<string, Doc>; plugins: string[]; hookState: Record<string, Doc> }
@@ -179,7 +174,7 @@ async function buildConfig(
   const config = codexRuntimeConfig(await readGlobalConfig(ctx));
   const features: Doc = isTable(config.features) ? { ...config.features } : {};
   // Without these the account's remote plugins (skills and a 106-tool MCP server) and its ChatGPT
-  // apps download into the profile home (spec §6.2).
+  // apps download into the profile home.
   features.apps = false;
   features.remote_plugin = false;
   if (parts.plugins.length === 0) features.plugins = false;
@@ -345,17 +340,10 @@ function profileHookGroup(hook: ResolvedHook): HookGroup {
  */
 async function sessionsTarget(ctx: CodexPrepareContext): Promise<string> {
   const own = join(ctx.accountHome as string, "sessions");
-  if (await exists(own)) return own;
+  if (await lexists(own)) return own;
   const shared = join(ctx.systemHomes.codexHome, "sessions");
-  if (await exists(shared)) return shared;
+  if (await lexists(shared)) return shared;
   throw new Error("The Codex history folder (sessions/) does not exist yet; start one Codex chat first.");
-}
-
-async function exists(path: string): Promise<boolean> {
-  return lstat(path).then(
-    () => true,
-    () => false
-  );
 }
 
 /** The seeding child's env: enough to run the CLI, nothing of the account (no keys, no login). */

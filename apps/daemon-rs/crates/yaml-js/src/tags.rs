@@ -1,8 +1,8 @@
-//! Schemas and tags: `core`, `json`, `failsafe`, `yaml-1.1`, and custom scalar tags.
+//! Schemas and tags: `core`, `yaml-1.1`, and custom scalar tags.
 use crate::date;
 use crate::js;
 use crate::node::Scalar;
-use crate::options::{Compat, CustomTags, Options, SortMapEntries};
+use crate::options::{CustomTags, Options, Version};
 use crate::value::Value;
 use rt_core::{Error, Result};
 use std::fmt;
@@ -15,7 +15,6 @@ pub(crate) const STR_TAG: &str = "tag:yaml.org,2002:str";
 pub(crate) const FLOAT_TAG: &str = "tag:yaml.org,2002:float";
 pub(crate) const SET_TAG: &str = "tag:yaml.org,2002:set";
 pub(crate) const OMAP_TAG: &str = "tag:yaml.org,2002:omap";
-pub(crate) const PAIRS_TAG: &str = "tag:yaml.org,2002:pairs";
 pub(crate) const MERGE_TAG: &str = "tag:yaml.org,2002:merge";
 
 /// `tag.default`: whether plain scalars resolve to the tag without naming it.
@@ -87,12 +86,6 @@ pub enum Kind {
     FloatNaN,
     FloatExp,
     Float,
-    JsonStr,
-    JsonNull,
-    JsonBool,
-    JsonInt,
-    JsonFloat,
-    JsonError,
     Binary,
     Merge,
     OMap,
@@ -121,15 +114,15 @@ impl Tag {
         let (name, default, format) = match kind {
             Map => ("map", true, None),
             Seq => ("seq", true, None),
-            Str | JsonStr => ("str", true, None),
-            Null | JsonNull => ("null", true, None),
-            Bool | JsonBool | True11 | False11 => ("bool", true, None),
-            Int | JsonInt | Int11 => ("int", true, None),
+            Str => ("str", true, None),
+            Null => ("null", true, None),
+            Bool | True11 | False11 => ("bool", true, None),
+            Int | Int11 => ("int", true, None),
             IntOct | IntOct11 => ("int", true, Some("OCT")),
             IntHex | IntHex11 => ("int", true, Some("HEX")),
             IntBin11 => ("int", true, Some("BIN")),
             IntTime => ("int", true, Some("TIME")),
-            FloatNaN | Float | JsonFloat | Float11 => ("float", true, None),
+            FloatNaN | Float | Float11 => ("float", true, None),
             FloatExp | FloatExp11 => ("float", true, Some("EXP")),
             FloatTime => ("float", true, Some("TIME")),
             Timestamp => ("timestamp", true, None),
@@ -138,10 +131,10 @@ impl Tag {
             Pairs => ("pairs", false, None),
             Set => ("set", false, None),
             Merge => ("merge", false, None),
-            JsonError | Custom => ("", true, None),
+            Custom => ("", true, None),
         };
         Tag {
-            tag: if kind == JsonError { String::new() } else { format!("{PREFIX}{name}") },
+            tag: format!("{PREFIX}{name}"),
             default: if kind == Merge {
                 TagDefault::Key
             } else if default {
@@ -170,15 +163,15 @@ impl Tag {
         let int = || matches!(v, Value::Number(n) if n.is_finite() && n.fract() == 0.0);
         match self.kind {
             Custom => self.identify.as_ref().is_some_and(|f| f(v)),
-            Map | Seq | Pairs | JsonError => false,
-            Str | JsonStr => matches!(v, Value::String(_)),
-            Null | JsonNull => v.is_nullish(),
-            Bool | JsonBool => matches!(v, Value::Bool(_)),
+            Map | Seq | Pairs => false,
+            Str => matches!(v, Value::String(_)),
+            Null => v.is_nullish(),
+            Bool => matches!(v, Value::Bool(_)),
             True11 => matches!(v, Value::Bool(true)),
             False11 => matches!(v, Value::Bool(false)),
             IntOct | IntHex => int() && matches!(v, Value::Number(n) if *n >= 0.0),
-            Int | JsonInt | IntBin11 | IntOct11 | Int11 | IntHex11 | IntTime => int(),
-            FloatNaN | FloatExp | Float | JsonFloat | FloatExp11 | Float11 | FloatTime => matches!(v, Value::Number(_)),
+            Int | IntBin11 | IntOct11 | Int11 | IntHex11 | IntTime => int(),
+            FloatNaN | FloatExp | Float | FloatExp11 | Float11 | FloatTime => matches!(v, Value::Number(_)),
             Binary => matches!(v, Value::Bytes(_)),
             Merge => matches!(v, Value::String(s) if s == "<<"),
             OMap => matches!(v, Value::Map(_)),
@@ -190,7 +183,7 @@ impl Tag {
         match self.kind {
             _ if self.untested => false,
             Kind::Custom => self.test.is_some(),
-            Kind::Map | Kind::Seq | Kind::Str | Kind::JsonStr | Kind::Binary | Kind::OMap | Kind::Pairs | Kind::Set => false,
+            Kind::Map | Kind::Seq | Kind::Str | Kind::Binary | Kind::OMap | Kind::Pairs | Kind::Set => false,
             _ => true,
         }
     }
@@ -213,15 +206,6 @@ impl Tag {
                 Some((i, f)) => digits(i) && digits(f) && !(i.is_empty() && f.is_empty()),
             }),
             Float => unsigned(s).split_once('.').is_some_and(|(i, f)| digits(i) && digits(f) && !(i.is_empty() && f.is_empty())),
-            JsonNull => s == "null",
-            JsonBool => s == "true" || s == "false",
-            JsonInt => is_json_int(s.strip_prefix('-').unwrap_or(s)),
-            JsonFloat => {
-                let t = s.strip_prefix('-').unwrap_or(s);
-                let m = split_exp(t).unwrap_or(t);
-                m.split_once('.').map_or(is_json_int(m), |(i, f)| is_json_int(i) && digits(f))
-            }
-            JsonError => true,
             Merge => s == "<<",
             True11 => is_true11(s),
             False11 => is_false11(s),
@@ -237,7 +221,7 @@ impl Tag {
             IntTime => is_sexagesimal(unsigned(s)),
             FloatTime => unsigned(s).split_once('.').is_some_and(|(i, f)| is_sexagesimal(i) && digits_(f)),
             Timestamp => match_timestamp(s).is_some(),
-            Map | Seq | Str | JsonStr | Binary | OMap | Pairs | Set => false,
+            Map | Seq | Str | Binary | OMap | Pairs | Set => false,
         }
     }
     /// `tag.resolve(str, onError)` of a scalar tag.
@@ -249,15 +233,14 @@ impl Tag {
                 Some(f) => f(s, on_error)?,
                 None => return Err(Error::type_error("tag.resolve is not a function")),
             },
-            Str | JsonStr => Value::from(s),
-            Null | JsonNull => Value::Null,
+            Str => Value::from(s),
+            Null => Value::Null,
             Bool => Value::Bool(s.starts_with(['t', 'T'])),
-            JsonBool => Value::Bool(s == "true"),
             True11 => Value::Bool(true),
             False11 => Value::Bool(false),
             IntOct => Value::Number(js::parse_int(&s[2..], 8)),
             IntHex => Value::Number(js::parse_int(&s[2..], 16)),
-            Int | JsonInt => Value::Number(js::parse_int(s, 10)),
+            Int => Value::Number(js::parse_int(s, 10)),
             IntBin11 => Value::Number(int_resolve11(s, 2, 2)),
             IntOct11 => Value::Number(int_resolve11(s, 1, 8)),
             Int11 => Value::Number(int_resolve11(s, 0, 10)),
@@ -269,7 +252,7 @@ impl Tag {
             } else {
                 f64::INFINITY
             }),
-            FloatExp | JsonFloat => Value::Number(js::parse_float(s)),
+            FloatExp => Value::Number(js::parse_float(s)),
             FloatExp11 => Value::Number(js::parse_float(&strip())),
             Float => {
                 let mut node = Scalar::new(Value::Number(js::parse_float(s)));
@@ -301,10 +284,6 @@ impl Tag {
                 let mut node = Scalar::new(Value::from("<<"));
                 node.merge_key = true;
                 return Ok(node);
-            }
-            JsonError => {
-                on_error(format!("Unresolved plain scalar {}", js::json_quote_str(s)));
-                Value::from(s)
             }
             Map | Seq | OMap | Pairs | Set => return Err(Error::type_error("tag.resolve is not a scalar resolver")),
         };
@@ -343,17 +322,14 @@ impl From<&str> for TagSpec {
 /// The tags a document resolves and writes with.
 #[derive(Clone, Debug)]
 pub struct Schema {
-    /// `core`, `failsafe`, `json`, `yaml-1.1` or the custom name.
-    pub name: String,
     pub tags: Vec<Arc<Tag>>,
-    pub compat: Option<Vec<Arc<Tag>>>,
     pub(crate) known_tags: bool,
 }
 
 static BUILTIN: LazyLock<Vec<Arc<Tag>>> = LazyLock::new(|| {
     use Kind::*;
     [
-        Map, Seq, Str, Null, Bool, IntOct, Int, IntHex, FloatNaN, FloatExp, Float, JsonStr, JsonNull, JsonBool, JsonInt, JsonFloat, JsonError, Binary, Merge,
+        Map, Seq, Str, Null, Bool, IntOct, Int, IntHex, FloatNaN, FloatExp, Float, Binary, Merge,
         OMap, Pairs, Set, True11, False11, IntBin11, IntOct11, Int11, IntHex11, FloatExp11, Float11, IntTime, FloatTime, Timestamp,
     ]
     .into_iter()
@@ -377,19 +353,17 @@ pub(crate) fn seq_tag() -> &'static Arc<Tag> {
     &SEQ
 }
 
-fn schema_tags(name: &str) -> Option<Vec<Arc<Tag>>> {
+/// The tags of the `yaml-1.1` schema (1.1) or of `core`.
+fn schema_tags(version: Version) -> Vec<TagSpec> {
     use Kind::*;
-    let kinds: &[Kind] = match name {
-        "core" => &[Map, Seq, Str, Null, Bool, IntOct, Int, IntHex, FloatNaN, FloatExp, Float],
-        "failsafe" => &[Map, Seq, Str],
-        "json" => &[Map, Seq, JsonStr, JsonNull, JsonBool, JsonInt, JsonFloat, JsonError],
-        "yaml11" | "yaml-1.1" => &[
+    let kinds: &[Kind] = match version {
+        Version::V1_1 => &[
             Map, Seq, Str, Null, True11, False11, IntBin11, IntOct11, Int11, IntHex11, FloatNaN, FloatExp11, Float11, Binary, Merge, OMap, Pairs, Set, IntTime,
             FloatTime, Timestamp,
         ],
-        _ => return None,
+        Version::V1_2 | Version::Next => &[Map, Seq, Str, Null, Bool, IntOct, Int, IntHex, FloatNaN, FloatExp, Float],
     };
-    Some(kinds.iter().map(|&k| builtin(k)).collect())
+    kinds.iter().map(|&k| TagSpec::Tag(builtin(k))).collect()
 }
 
 const TAGS_BY_NAME: [(&str, Kind); 18] = [
@@ -418,24 +392,12 @@ pub(crate) fn core_known_tag(tag: &str) -> Option<Arc<Tag>> {
     [Kind::Binary, Kind::Merge, Kind::OMap, Kind::Pairs, Kind::Set, Kind::Timestamp].into_iter().map(builtin).find(|t| t.tag == tag)
 }
 
-fn get_tags(custom: Option<&CustomTags>, name: &str, merge: bool) -> Result<Vec<Arc<Tag>>> {
-    let schema = schema_tags(name);
-    let mut tags: Vec<TagSpec> = match (&schema, custom) {
-        (Some(t), _) => t.iter().cloned().map(TagSpec::Tag).collect(),
-        (None, Some(CustomTags::List(_))) => Vec::new(),
-        (None, _) => {
-            return Err(Error::new(format!(
-                "Unknown schema \"{name}\"; use one of \"core\", \"failsafe\", \"json\", \"yaml-1.1\" or define customTags array"
-            )));
-        }
-    };
+fn get_tags(custom: Option<&CustomTags>, version: Version) -> Result<Vec<Arc<Tag>>> {
+    let mut tags = schema_tags(version);
     match custom {
         None => {}
         Some(CustomTags::List(list)) => tags.extend(list.iter().cloned()),
         Some(CustomTags::Map(f)) => tags = f(tags),
-    }
-    if merge {
-        tags.push(TagSpec::Tag(builtin(Kind::Merge)));
     }
     let mut out: Vec<Arc<Tag>> = Vec::with_capacity(tags.len());
     for tag in tags {
@@ -457,20 +419,9 @@ fn get_tags(custom: Option<&CustomTags>, name: &str, merge: bool) -> Result<Vec<
 }
 
 impl Schema {
-    /// `new Schema(options)`, with the version's defaults.
-    pub(crate) fn new(options: &Options, default_name: &str, default_known: bool) -> Result<Self> {
-        let name = options.schema.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| default_name.into());
-        Ok(Schema {
-            compat: match &options.compat {
-                None => None,
-                Some(Compat::Schema(s)) if s.is_empty() => None,
-                Some(Compat::Schema(s)) => Some(get_tags(None, s, false)?),
-                Some(Compat::Tags(t)) => Some(get_tags(Some(&CustomTags::List(t.clone())), "compat", false)?),
-            },
-            tags: get_tags(options.custom_tags.as_ref(), &name, options.merge)?,
-            known_tags: options.resolve_known_tags.unwrap_or(default_known),
-            name,
-        })
+    /// `new Schema(options)` of a version; 1.2 also resolves the 1.1 tags that are explicit.
+    pub(crate) fn new(options: &Options, version: Version) -> Result<Self> {
+        Ok(Schema { tags: get_tags(options.custom_tags.as_ref(), version)?, known_tags: version != Version::V1_1 })
     }
     pub(crate) fn known_tag(&self, tag: &str) -> Option<Arc<Tag>> {
         if self.known_tags { core_known_tag(tag) } else { None }
@@ -498,9 +449,6 @@ fn split_exp(s: &str) -> Option<&str> {
 }
 fn is_int11(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_digit()) && digits_(s)
-}
-fn is_json_int(s: &str) -> bool {
-    s == "0" || (some_of(s, |b| b.is_ascii_digit()) && !s.starts_with('0'))
 }
 pub(crate) fn is_null_source(s: &str) -> bool {
     matches!(s, "" | "~" | "null" | "Null" | "NULL")
@@ -610,8 +558,4 @@ fn match_timestamp(s: &str) -> Option<f64> {
     }
     out -= 60_000.0 * d;
     Some(date::time_clip(out))
-}
-
-pub(crate) fn sorts(options: &Options) -> bool {
-    !matches!(options.sort_map_entries, SortMapEntries::No)
 }

@@ -1,7 +1,7 @@
 //! Port of packages/api/src/box-tools.ts
 //!
-//! Ephemeral AI VMs: temporary boxes for agent chats (spec docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md §13): the HTTP
-//! routes between the box MCP tools (through `DaemonApi`) and the daemon, and the limits both sides share.
+//! Ephemeral AI VMs: temporary boxes for agent chats: the HTTP routes between the box
+//! MCP tools (through `DaemonApi`) and the daemon, and the limits both sides share.
 //!
 //! A temporary box belongs to the agent chat that created it (`BoxSummary.threadId`). The daemon enforces that on every route: a request
 //! carrying an agent principal reaches only its own chat's boxes (another chat's box reads as not found); a person (no principal)
@@ -13,7 +13,7 @@
 use orq_api_1::api_pkg::boxes::{BoxDestroyedReason, BoxKind, BoxLendAgent, BoxLentAccount, BoxProviderId, BoxSummary};
 use serde::{Deserialize, Serialize};
 
-/// `create_box`'s default time limit (spec §13.1).
+/// `create_box`'s default time limit.
 pub const TEMPORARY_BOX_DEFAULT_LIFETIME_MINUTES: i64 = 120;
 
 pub const TEMPORARY_BOX_MIN_LIFETIME_MINUTES: i64 = 10;
@@ -177,4 +177,4 @@ pub struct AccountLend {
     pub lent: BoxLentAccount,
     pub box_id: String,
 }
-extends!(AccountLend.lent: BoxLentAccount);
+rt::extends!(AccountLend.lent: BoxLentAccount);

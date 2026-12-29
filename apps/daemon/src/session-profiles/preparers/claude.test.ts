@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { tree } from "../../fs-testing.ts";
 import { claudePreparedSectionSchema } from "../manifest/claude.ts";
 import { claudePreparer } from "./claude.ts";
 import { FIXTURE_SECRETS, makeClaudeProfileFixture } from "./claude.testing.ts";
@@ -11,19 +12,6 @@ const roots: string[] = [];
 after(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
-
-async function tree(dir: string): Promise<string[]> {
-  const out: string[] = [];
-  const walk = async (path: string): Promise<void> => {
-    for (const entry of (await readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      const full = join(path, entry.name);
-      out.push(relative(dir, full) + (entry.isDirectory() ? "/" : ""));
-      if (entry.isDirectory()) await walk(full);
-    }
-  };
-  await walk(dir);
-  return out;
-}
 
 async function prepare(settings: Parameters<typeof makeClaudeProfileFixture>[1] = {}) {
   const root = await mkdtemp(join(tmpdir(), "orq-claude-preparer-"));

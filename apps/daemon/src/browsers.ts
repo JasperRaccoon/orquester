@@ -8,9 +8,10 @@ import {
   type BrowserStateMessage,
   type BrowserStatus,
   type BrowserSummary,
-  type BrowserViewportMode
+  type BrowserViewportMode,
+  headChars
 } from "@orquester/api";
-import { type BrowserRecord, createDefaultBrowsersFile, parseBrowsersFile } from "@orquester/config";
+import { type BrowserRecord, type BrowsersFile, parseBrowsersFile } from "@orquester/config";
 import {
   FOCUS_WATCH_SCRIPT,
   PICKER_SCRIPT,
@@ -72,6 +73,8 @@ interface Tab {
    *  navigation); present only while picking, removed on disarm/pick. */
   pickScriptId?: string;
   loading: boolean;
+  /** `record.url` was not loaded because it cannot be reached; `errorMessage` says why. */
+  refused: boolean;
   /** While starting: the launch's latest step (a VM installing Chromium). */
   progress?: string;
 }
@@ -113,6 +116,12 @@ export interface RemoteChromeLauncher {
 /** The launcher of a project whose Chromium does not run on the host; null = host. */
 export type RemoteChromeResolver = (projectPath: string) => RemoteChromeLauncher | null;
 
+/**
+ * Told a project and the URL one of its tabs is about to load: resolves to the address to load for
+ * it (mostly the same) once that can be reached. A rejection is shown on the tab, which loads nothing.
+ */
+export type BrowserBeforeLoad = (projectPath: string, url: string) => Promise<string>;
+
 export class BrowserManager {
   readonly lifecycle = new EventEmitter();
   private readonly tabs = new Map<string, Tab>();
@@ -125,7 +134,12 @@ export class BrowserManager {
   // Serialize on-disk writes: concurrent persist() calls (framenavigated + load
   // fire close together) would otherwise race the same tmp file and corrupt it.
   private persistChain: Promise<void> = Promise.resolve();
+  /** What of the index this build cannot use (records, top-level keys), written back verbatim. */
+  private kept: Pick<BrowsersFile, "rejected" | "extra"> = { rejected: [], extra: {} };
+  /** False when the index may hold tabs and could not be read or moved aside: this run's tabs are not saved over it. */
+  private indexWritable = true;
   private remoteChrome: RemoteChromeResolver | null;
+  private beforeLoad: BrowserBeforeLoad | null = null;
 
   constructor(
     private readonly opts: {
@@ -144,18 +158,54 @@ export class BrowserManager {
     this.remoteChrome = resolver;
   }
 
+  /** boxes: set by the box wiring; what a page needs to be reachable (a dev server's forward) before it loads. */
+  setBeforeLoad(beforeLoad: BrowserBeforeLoad | null): void {
+    this.beforeLoad = beforeLoad;
+  }
+
+  /**
+   * Read the tab index. Never throws: a missing file is the first run, a record this build cannot
+   * read stays in the file, a file that does not parse is moved aside, and one that cannot be read
+   * or moved is left alone (this run's tabs are then not saved).
+   */
   async load(): Promise<void> {
-    let file = createDefaultBrowsersFile();
+    let text: string;
     try {
-      file = parseBrowsersFile(JSON.parse(await readFile(this.opts.indexFile, "utf8")));
+      text = await readFile(this.opts.indexFile, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT") return;
+      this.indexWritable = false;
+      console.warn(`browsers.json could not be read (${code}); browser tabs are not saved until the next start.`);
+      return;
+    }
+    let file: BrowsersFile;
+    try {
+      file = parseBrowsersFile(JSON.parse(text));
     } catch {
-      /* first boot or unreadable — start empty; a corrupt file must not block boot */
+      await this.quarantine();
+      return;
+    }
+    this.kept = { rejected: file.rejected, extra: file.extra };
+    if (file.rejected.length > 0) {
+      console.warn(`browsers.json: ${file.rejected.length} tab(s) this build cannot read are not listed; they stay in the file untouched.`);
     }
     for (const record of file.browsers) {
       this.tabs.set(record.id, {
         record, status: "stopped", sandboxed: true, page: null, cdp: null,
-        sinks: new Set(), streaming: false, picking: false, loading: false
+        sinks: new Set(), streaming: false, picking: false, loading: false, refused: false
       });
+    }
+  }
+
+  private async quarantine(): Promise<void> {
+    const aside = `${this.opts.indexFile}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    try {
+      await rename(this.opts.indexFile, aside);
+      console.warn(`browsers.json did not parse; it was moved to ${aside}, and the browser tabs start empty.`);
+    } catch {
+      this.indexWritable = false;
+      console.warn("browsers.json did not parse and could not be moved aside; browser tabs are not saved until the next start.");
     }
   }
 
@@ -184,7 +234,7 @@ export class BrowserManager {
     };
     const tab: Tab = {
       record, status: "stopped", sandboxed: true, page: null, cdp: null,
-      sinks: new Set(), streaming: false, picking: false, loading: false
+      sinks: new Set(), streaming: false, picking: false, loading: false, refused: false
     };
     this.tabs.set(record.id, tab);
     await this.persist();
@@ -200,7 +250,7 @@ export class BrowserManager {
     tab.sinks.clear();
     await tab.page?.close().catch(() => undefined);
     // Last tab of the project → kill its Chromium (the "no open browser tab →
-    // no Chromium running" rule from the spec).
+    // no Chromium running" rule).
     const project = tab.record.projectPath;
     if (![...this.tabs.values()].some((t) => t.record.projectPath === project)) {
       const pending = this.chromes.get(project);
@@ -256,11 +306,14 @@ export class BrowserManager {
       const shot = await tab.cdp!.send("Page.captureScreenshot", { format: "jpeg", quality: 60 }).catch(() => null);
       if (shot) sink.onFrame(Buffer.from(shot.data, "base64"));
     } catch (error) {
-      tab.status = "error";
-      tab.progress = undefined;
-      tab.errorMessage = error instanceof Error ? error.message.slice(0, 500) : String(error);
-      this.emitUpdated(tab);
-      sink.onState(this.state(tab));
+      // A tab closed meanwhile has told its sinks the end.
+      if (this.has(tab)) {
+        tab.status = "error";
+        tab.progress = undefined;
+        tab.errorMessage = error instanceof Error ? headChars(error.message, 500) : String(error);
+        this.emitUpdated(tab);
+        sink.onState(this.state(tab));
+      }
     }
     return () => {
       tab.sinks.delete(sink);
@@ -270,19 +323,61 @@ export class BrowserManager {
 
   async navigate(id: string, action: "goto" | "back" | "forward" | "reload", url?: string): Promise<void> {
     const tab = this.mustGet(id);
+    const opened = !tab.page || tab.page.isClosed();
     await this.ensurePage(tab);
+    // A page made here has none yet, though the tab can have viewers (a Relaunch).
+    if (tab.sinks.size > 0) await this.startScreencast(tab);
     const page = tab.page!;
     try {
       if (action === "goto" && url) {
-        const target = /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `http://${url}`;
-        await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30_000 });
-      } else if (action === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 30_000 });
-      else if (action === "forward") await page.goForward({ waitUntil: "domcontentloaded", timeout: 30_000 });
-      else if (action === "reload") await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
+        // "localhost:5173" is a host and a port, not a scheme.
+        const target = /^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))/i.test(url) ? url : `http://${url}`;
+        const address = await this.reach(tab, target);
+        if (address !== null) await page.goto(address, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      } else if (action === "back" && tab.refused) {
+        this.recover(tab); // the page behind the refused address
+      } else if (action === "back" || action === "forward") {
+        this.recover(tab);
+        if (action === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 30_000 });
+        else await page.goForward({ waitUntil: "domcontentloaded", timeout: 30_000 });
+      } else if (action === "reload" && !opened) {
+        // (A page made just now is already loading the tab's address.)
+        const { refused, record: { url: shown } } = tab;
+        const address = await this.reach(tab, shown);
+        if (address !== null && (refused || address !== shown)) await page.goto(address, { waitUntil: "domcontentloaded", timeout: 30_000 });
+        else if (address !== null) await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
+      }
     } catch {
       /* navigation errors render Chromium's own error page — streamed like anything */
     }
     await this.syncRecord(tab);
+  }
+
+  /**
+   * Load `url` again in the tab that still has it as its address and could not load it; anything
+   * else is left alone. For an address that can be reached only since then.
+   */
+  async retryFailedLoad(id: string, url: string): Promise<void> {
+    const tab = await this.tabAt(id, url);
+    if (tab && (tab.refused || tab.page!.url().startsWith("chrome-error:"))) await this.navigate(id, "goto", url);
+  }
+
+  /**
+   * Load what {@link beforeLoad} finds for `url` in the tab that shows, or failed to load, what
+   * answered at `url` itself (a link loads its address as it is). A tab refused that address stays so.
+   */
+  async replaceLoad(id: string, url: string): Promise<void> {
+    const tab = await this.tabAt(id, url);
+    const shown = tab?.page?.url();
+    if (tab && !tab.refused && (shown === url || shown?.startsWith("chrome-error:"))) await this.navigate(id, "goto", url);
+  }
+
+  /** The tab with a page whose address is `url`. */
+  private async tabAt(id: string, url: string): Promise<Tab | null> {
+    // A page being made may have asked for the address before it could be reached.
+    await this.tabs.get(id)?.ensuring?.catch(() => undefined);
+    const tab = this.tabs.get(id);
+    return tab?.page && tab.record.url === url ? tab : null;
   }
 
   async setViewport(id: string, mode: BrowserViewportMode): Promise<void> {
@@ -367,15 +462,15 @@ export class BrowserManager {
     if (!cdp || typeof text !== "string" || text.length === 0) return;
     // Viewer-clipboard paste. Cap defensively — Input.insertText is synchronous
     // in the renderer and a multi-MB paste would stall it.
-    void cdp.send("Input.insertText", { text: text.slice(0, 262_144) }).catch(() => undefined);
+    void cdp.send("Input.insertText", { text: headChars(text, 262_144) }).catch(() => undefined);
   }
 
-  dispatchTouch(id: string, kind: "start" | "move" | "end", points: Array<{ x: number; y: number }>): void {
+  dispatchTouch(id: string, kind: "start" | "move" | "end" | "cancel", points: Array<{ x: number; y: number }>): void {
     const cdp = this.tabs.get(id)?.cdp;
     if (!cdp) return;
-    const type = kind === "start" ? "touchStart" : kind === "move" ? "touchMove" : "touchEnd";
+    const type = kind === "start" ? "touchStart" : kind === "move" ? "touchMove" : kind === "cancel" ? "touchCancel" : "touchEnd";
     void cdp.send("Input.dispatchTouchEvent", {
-      type, touchPoints: kind === "end" ? [] : points.map((p) => ({ x: p.x, y: p.y }))
+      type, touchPoints: kind === "end" || kind === "cancel" ? [] : points.map((p) => ({ x: p.x, y: p.y }))
     }).catch(() => undefined);
   }
 
@@ -403,7 +498,7 @@ export class BrowserManager {
    *  stable tab id and resolved at WS-upgrade time so the iframe URL survives
    *  tab relaunches (Chrome's target id changes; ours doesn't). Rejects unless
    *  the tab is already running — an authenticated WS must not spawn Chromium
-   *  (matches devtoolsPort + the spec; the DevTools toggle is only offered on a
+   *  (matches devtoolsPort; the DevTools toggle is only offered on a
    *  running tab, and the asset route would 409 first regardless). */
   async devtoolsEndpoint(id: string): Promise<{ port: number; targetId: string }> {
     const tab = this.mustGet(id);
@@ -431,10 +526,50 @@ export class BrowserManager {
 
   // ── internals ──────────────────────────────────────────────────────────────
 
+  /**
+   * The address a running tab loads for `url` once {@link beforeLoad} says it can be reached; null
+   * when it cannot: the tab then keeps `url`, in error, with its page behind it.
+   */
+  private async reach(tab: Tab, url: string): Promise<string | null> {
+    try {
+      const address = this.beforeLoad ? await this.beforeLoad(tab.record.projectPath, url) : url;
+      this.recover(tab);
+      return address;
+    } catch (error) {
+      if (!tab.page) return null; // crashed meanwhile, and says so
+      this.refuse(tab, error);
+      tab.record.url = url;
+      tab.record.title = "";
+      await this.persist();
+      this.emitUpdated(tab);
+      return null;
+    }
+  }
+
+  private refuse(tab: Tab, error: unknown): void {
+    tab.refused = true;
+    tab.status = "error";
+    tab.errorMessage = error instanceof Error ? headChars(error.message, 500) : String(error);
+  }
+
+  /** A refused tab shows its page again. */
+  private recover(tab: Tab): void {
+    if (!tab.refused || !tab.page) return;
+    tab.refused = false;
+    tab.status = "running";
+    tab.errorMessage = undefined;
+    this.emitUpdated(tab);
+  }
+
   private mustGet(id: string): Tab {
     const tab = this.tabs.get(id);
     if (!tab) throw new BrowserError("Unknown browser tab", 404);
     return tab;
+  }
+
+  /** `tab` was not closed. */
+  private has(tab: Tab): boolean {
+    return this.tabs.get(tab.record.id) === tab;
   }
 
   private summary(tab: Tab): BrowserSummary {
@@ -461,7 +596,9 @@ export class BrowserManager {
     for (const sink of tab.sinks) sink.onState(state);
   }
 
+  /** Not for a closed tab: clients would add it again. */
   private emitUpdated(tab: Tab): void {
+    if (!this.has(tab)) return;
     this.lifecycle.emit("updated", this.summary(tab));
   }
 
@@ -519,7 +656,7 @@ export class BrowserManager {
     void page?.close().catch(() => undefined);
     tab.status = "error";
     tab.progress = undefined;
-    tab.errorMessage = error instanceof Error ? error.message.slice(0, 500) : String(error);
+    tab.errorMessage = error instanceof Error ? headChars(error.message, 500) : String(error);
     this.emitUpdated(tab);
     this.pushState(tab);
   }
@@ -562,13 +699,8 @@ export class BrowserManager {
     try {
       return await this.launchWith(base, true);
     } catch (error) {
-      // Sandbox unavailable (no userns / setuid helper) is the one retryable
-      // launch failure — retry unsandboxed and FLAG it; never silently. It can
-      // surface two ways: puppeteer.launch() throws with a "sandbox" message, or
-      // (on hosts where the setuid sandbox aborts *after* the pipe connects) the
-      // browser connects and then crashes when the first renderer target starts,
-      // reported as "Target closed" / "Protocol error". Probing in tryLaunch()
-      // turns the latter into a throw here so both take the unsandboxed path.
+      // An unavailable sandbox (no userns / setuid helper) is the one retryable failure: retry
+      // without it and FLAG it, never silently. tryLaunch() makes a late zygote crash throw here too.
       if (!isRetryableSandboxFailure(error)) throw error;
       return await this.launchWith({ ...base, args: [...base.args, "--no-sandbox"] }, false);
     }
@@ -585,7 +717,7 @@ export class BrowserManager {
   }
 
   // Launch Chromium and force a renderer target to start, so a present-but-broken
-  // sandbox (which lets the browser pipe connect, then aborts the zygote) fails
+  // sandbox (which lets the browser connect, then aborts the zygote) fails
   // here instead of silently later in ensurePage(). On failure the browser is
   // torn down so no orphan process leaks before the caller's retry.
   private async tryLaunch(options: Parameters<typeof puppeteer.launch>[0]): Promise<Browser> {
@@ -610,7 +742,7 @@ export class BrowserManager {
         .catch((error: unknown) => {
           // Not left "starting": every caller (subscribe, navigate's Relaunch,
           // pick) sees the failure on the tab.
-          if (this.tabs.get(tab.record.id) === tab) this.failTab(tab, error);
+          if (this.has(tab)) this.failTab(tab, error);
           throw error;
         })
         .finally(() => { tab.ensuring = undefined; });
@@ -623,7 +755,18 @@ export class BrowserManager {
     this.emitUpdated(tab);
     const chrome = await this.chromeFor(tab.record.projectPath);
     tab.sandboxed = chrome.sandboxed;
+    let address = tab.record.url;
+    let unreachable: { error: unknown } | null = null;
+    try {
+      if (this.beforeLoad) address = await this.beforeLoad(tab.record.projectPath, address);
+    } catch (error) {
+      unreachable = { error };
+    }
     const page = await chrome.browser.newPage();
+    if (!this.has(tab)) {
+      await page.close().catch(() => undefined);
+      throw new BrowserError("Unknown browser tab", 404);
+    }
     tab.page = page;
     tab.cdp = await page.createCDPSession();
     tab.streaming = false;
@@ -648,7 +791,7 @@ export class BrowserManager {
     });
     page.on("load", () => { tab.loading = false; void this.syncRecord(tab).catch(() => undefined); });
     page.on("close", () => {
-      if (this.tabs.get(tab.record.id) !== tab) return; // our own close()
+      if (!this.has(tab)) return; // our own close()
       if (tab.page !== page) return; // already dropped with its browser
       tab.page = null; tab.cdp = null; tab.streaming = false;
       tab.status = "crashed";
@@ -658,9 +801,12 @@ export class BrowserManager {
     tab.status = "running";
     tab.errorMessage = undefined;
     tab.progress = undefined;
-    if (tab.record.url && tab.record.url !== "about:blank") {
+    tab.refused = false;
+    if (unreachable) {
+      this.refuse(tab, unreachable.error);
+    } else if (address && address !== "about:blank") {
       tab.loading = true;
-      void page.goto(tab.record.url, { waitUntil: "domcontentloaded", timeout: 30_000 })
+      void page.goto(address, { waitUntil: "domcontentloaded", timeout: 30_000 })
         .catch(() => undefined)
         .finally(() => { tab.loading = false; void this.syncRecord(tab).catch(() => undefined); });
     }
@@ -700,9 +846,9 @@ export class BrowserManager {
     const cdp = tab.cdp;
     if (!tab.streaming || !cdp) return;
     tab.streaming = false;
-    // The session captured: a browser that goes away meanwhile nulls `tab.cdp`.
-    await cdp.send("Page.stopScreencast").catch(() => undefined);
+    // Before the wait: a screencast started meanwhile has its own listener.
     cdp.removeAllListeners("Page.screencastFrame");
+    await cdp.send("Page.stopScreencast").catch(() => undefined);
   }
 
   private async onPickReport(tab: Tab, raw: string): Promise<void> {
@@ -755,23 +901,26 @@ export class BrowserManager {
   }
 
   private async syncRecord(tab: Tab): Promise<void> {
-    if (!tab.page || tab.page.isClosed()) return;
-    const url = tab.page.url();
-    const title = await tab.page.title().catch(() => tab.record.title);
+    const page = tab.page;
+    if (!page || page.isClosed()) return;
+    const shown = await page.title().catch(() => tab.record.title);
+    const history = await tab.cdp?.send("Page.getNavigationHistory").catch(() => null);
+    // A refused address is not the page's, which is still the one before it.
+    const title = tab.refused ? tab.record.title : shown;
+    // No history: the page is between documents, and the one that commits is recorded.
+    let url = history && !tab.refused ? page.url() : tab.record.url;
+    // A page that could not load keeps its address in the history, not in its URL.
+    if (url.startsWith("chrome-error:")) url = history?.entries[history.currentIndex]?.url ?? url;
     if (url !== tab.record.url || title !== tab.record.title) {
       tab.record.url = url;
       tab.record.title = title;
       await this.persist();
       this.emitUpdated(tab);
     }
-    // canGoBack/Forward need real history state; fetch per push.
     const state = this.state(tab);
-    if (tab.cdp) {
-      try {
-        const h = await tab.cdp.send("Page.getNavigationHistory");
-        state.canGoBack = h.currentIndex > 0;
-        state.canGoForward = h.currentIndex < h.entries.length - 1;
-      } catch { /* page gone */ }
+    if (history) {
+      state.canGoBack = history.currentIndex > 0 || (tab.refused && page.url() !== "about:blank");
+      state.canGoForward = history.currentIndex < history.entries.length - 1;
     }
     for (const sink of tab.sinks) sink.onState(state);
   }
@@ -779,18 +928,17 @@ export class BrowserManager {
   private persist(): Promise<void> {
     // Chain every write so only one is in flight; a unique tmp name per write
     // means even a bug in the chain can't make two writers share a tmp file.
-    const next = this.persistChain.then(
-      () => this.writeIndex(),
-      () => this.writeIndex()
-    );
+    const next = this.persistChain.then(() => this.writeIndex());
     this.persistChain = next.catch(() => undefined);
     return next;
   }
 
   private async writeIndex(): Promise<void> {
+    if (!this.indexWritable) return;
     const file = {
       version: 1 as const,
-      browsers: [...this.tabs.values()].map((t) => t.record)
+      browsers: [...[...this.tabs.values()].map((t) => t.record), ...this.kept.rejected],
+      ...this.kept.extra
     };
     const tmp = `${this.opts.indexFile}.${randomUUID()}.tmp`;
     await mkdir(dirname(this.opts.indexFile), { recursive: true });

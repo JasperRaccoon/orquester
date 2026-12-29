@@ -1,8 +1,8 @@
 /**
- * Agent host — the OpenCode adapter (spec §4.5 OpenCode).
+ * Agent host — the OpenCode adapter.
  *
  * One `opencode serve` **per (project, pool key)**, shared by the threads that
- * name that pair and ref-counted inside this adapter (§3.2 — a deliberate
+ * name that pair and ref-counted inside this adapter (a deliberate
  * divergence from T3's per-thread server). HTTP + SSE, every call with a
  * deadline, no cwd on the process: the directory travels per request.
  *
@@ -28,25 +28,25 @@
  * | `http.ts` | `fetch` client: Basic auth, `?directory=`, deadlines, `isOpenCodeNotFound` |
  * | `sse.ts` | The `GET /event` reader |
  * | `routes.ts` | Every route path and request body, in one place |
- * | `ruleset.ts` | §4.4's rule list and §4.3's decision map |
+ * | `ruleset.ts` | the rule list and the decision map |
  * | `state.ts` | Per-thread mutable state, text merging, usage accumulation |
  * | `normalize.ts` | The pure frame → `RuntimeEvent` demux (replayed by the tests) |
  * | `session.ts` | The three completion machines, turns, interrupt, compaction, rollback |
- * | `server.ts` | The ref-counted per-project server pool, and its recycle (agent profile §4.8, `recycleIdleServers` here) |
+ * | `server.ts` | The ref-counted per-project server pool, and its recycle (`recycleIdleServers` here) |
  * | `snapshot.ts` | `GET /provider` → models + auth + commands + skills |
  * | `cli-inventory.ts` | The machine-level CLI catalogue, for a cwd-less probe, and the models read ahead of a server start |
  * | `context-limits.ts` | The user's autocompact limits, as the server's `limit` overrides |
- * | `history.ts` | A `readThread` snapshot replayed as runtime events (E6) |
+ * | `history.ts` | A `readThread` snapshot replayed as runtime events |
  *
  * **`StartSessionInput.home` is deliberately not honoured.** The server is
- * shared by a project's threads (§3.2), and `OPENCODE_DATA` is a property of
+ * shared by a project's threads, and `OPENCODE_DATA` is a property of
  * that one process — so a per-thread account home is not expressible without
  * giving up the sharing. Every OpenCode server therefore runs under the system
  * identity, and a non-`system` home is **refused** rather than silently
  * ignored, so an account selection can never look applied when it is not.
  * There is no OpenCode account family today, so nothing reaches that refusal.
  *
- * No lazy dynamic `import()` anywhere (§8): every import above is static.
+ * No lazy dynamic `import()` anywhere: every import above is static.
  */
 
 import { realpath, stat } from "node:fs/promises";
@@ -78,6 +78,7 @@ import type {
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
 import { spawnProviderChild } from "../../support/spawn.ts";
 import { StderrCapture } from "../../support/stderr.ts";
+import { keepNonEmpty } from "../../support/workspace-snapshots.ts";
 import { OpenCodeThreadSession, parseOpenCodeResume } from "./session.ts";
 import { forkOpenCodeSession, OPENCODE_FORK_NO_SESSION } from "./fork.ts";
 import { OpenCodeServerPool, type OpenCodeServerHandle } from "./server.ts";
@@ -87,11 +88,9 @@ import { projectOpenCodeHistory } from "./history.ts";
 import {
   OPENCODE_CAPABILITIES,
   buildSnapshot,
-  keepNonEmpty,
   loadOpenCodeCatalog,
   loadOpenCodeInventory,
   modelContextLimits,
-  pendingSnapshot,
   retainWorkspaceSnapshots,
   unusableSnapshot,
   type OpenCodeInventory
@@ -110,7 +109,7 @@ const ADAPTER_ID: AgentAdapterId = "opencode";
 const OPENCODE_REF_ID = "opencode";
 
 /**
- * How long a computed snapshot is served without re-probing. §3.2: snapshots
+ * How long a computed snapshot is served without re-probing. Snapshots
  * refresh on a slow interval, not per request, and refreshes are serialised so
  * two clients opening Settings cannot run two probes — moving ~5 MB each.
  */
@@ -125,16 +124,14 @@ const SNAPSHOT_TTL_MS = 5 * 60_000;
 const VERSION_PROBE_TIMEOUT_MS = 15_000;
 
 /**
- * The ceiling the host must give this adapter's snapshot probe (E9).
+ * The ceiling the host must give this adapter's snapshot probe.
  *
  * Unlike every other provider, OpenCode's catalogue is not on disk: it lives
  * behind a per-project `opencode serve` that a **cold** probe has to start
  * first. That is two phases — spawn to readiness, then the catalogue reads —
  * and each keeps its own deadline inside (`handshakeMs` + `healthMs` in
  * `server.ts`, `authProbeMs`/`probeMs` per call in `loadOpenCodeInventory`).
- * The host's default `authProbeMs` covered the *pair*, so the first probe on a
- * machine measured 10 435 ms against a 10 s window, answered an error, and the
- * user's first visit to Settings showed no OpenCode at all.
+ * The host's default `authProbeMs` does not cover the two together.
  *
  * This is a ceiling for the pathological case, not a target: a warm probe
  * returns in ~20 ms, and a genuinely stuck phase is still cut by that phase's
@@ -148,14 +145,18 @@ interface CachedSnapshot {
   at: number;
 }
 
+/** The env input of a child that belongs to `threadId` under the system identity, the only one OpenCode runs under. */
+function systemEnvInput(threadId: string, projectPath?: string): Parameters<AdapterContext["buildEnv"]>[0] {
+  return {
+    ...(projectPath !== undefined ? { projectPath } : {}),
+    threadId,
+    home: { kind: "system", path: process.env.HOME ?? "/" }
+  };
+}
+
 class OpenCodeAdapterImpl implements AgentAdapter {
   readonly id = ADAPTER_ID;
   readonly capabilities: AdapterCapabilities = OPENCODE_CAPABILITIES;
-
-  /** §3.2 layer one. Synchronous, no I/O — see `adapters/pending.ts`. */
-  pendingSnapshot(checkedAt: string): ProviderSnapshot {
-    return pendingSnapshot(checkedAt);
-  }
 
   private readonly ctx: AdapterContext;
   private readonly pool: OpenCodeServerPool;
@@ -170,12 +171,12 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   /**
    * `opencode --version` is a Bun cold start (~1–2 s) and the binary does not
    * change between refreshes, so it is cached for the same window as the
-   * snapshot. Re-spawning it on every probe was a large part of E9's budget.
+   * snapshot. Re-spawning it on every probe was a large part of the cold snapshot budget.
    */
   private cachedVersion:
     | { value: { installed: boolean; version: string | null }; at: number }
     | undefined;
-  /** The machine-level CLI catalogue: three Bun spawns and several MB (E9). */
+  /** The machine-level CLI catalogue: three Bun spawns and several MB. */
   private cachedCliInventory: { value: OpenCodeInventory; at: number } | undefined;
   /**
    * The binary the caches above were filled from (`realpath:mtime:size`). An
@@ -184,16 +185,15 @@ class OpenCodeAdapterImpl implements AgentAdapter {
    */
   private cachedBinSignature: string | null | undefined;
   /**
-   * `provider/model → limit.context`, per SERVER (§7.6's denominator). Keyed
+   * `provider/model → limit.context`, per SERVER (denominator). Keyed
    * on the server URL, so the project's threads share one `GET /provider`
    * rather than each paying for the catalogue, and a restarted server (new
    * port) is a new key rather than a stale map.
    */
   private readonly contextLimits = new Map<string, Promise<Map<string, number>>>();
-  private binPath: string | undefined;
   private stopped = false;
   /**
-   * Agent profile §4.8 — server recycling. Each live session's start input,
+   * Server recycling. Each live session's start input,
    * so a thread whose idle session a recycle let go of can be told apart and,
    * as a backstop, brought back by `sendTurn` (`recycled`).
    */
@@ -220,21 +220,10 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       logger: ctx.logger,
       resolveBin: () => this.resolveBin(),
       buildEnv: ({ projectDir }) =>
-        ctx.buildEnv({
-          // The server is shared by a project's threads, so it is stamped with
-          // the project rather than any one thread's session id. The host
-          // resolves the project's launcher env from `projectPath`; the
-          // `project:<dir>` thread id is the older convention it still
-          // honours, kept here so this works either way.
-          //
-          // `projectPath` is passed through a SPREAD on purpose: the field is
-          // additive on `AdapterContext.buildEnv` and lands with W1's change,
-          // and a spread is not subject to excess-property checking — so this
-          // compiles against both shapes and needs no follow-up edit.
-          ...{ projectPath: projectDir },
-          threadId: `project:${projectDir}`,
-          home: { kind: "system", path: process.env.HOME ?? "/" }
-        }),
+        // The server is shared by a project's threads, so it is stamped with
+        // the project rather than any one thread's session id. The host
+        // resolves the project's launcher env from `projectPath`.
+        ctx.buildEnv(systemEnvInput(`project:${projectDir}`, projectDir)),
       ...(ctx.autoCompactLimits !== undefined ? { autoCompactLimits: ctx.autoCompactLimits } : {}),
       signal: ctx.signal,
       onStderr: (projectDir, line, poolKey) => {
@@ -270,7 +259,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   /**
    * The adapter's canonical event stream. One consumer: the host's ingestion.
    * Backed by an unbounded FIFO so a slow consumer can never make the SSE pump
-   * drop a frame — the ingestion layer (§5.6) is what batches.
+   * drop a frame — the ingestion layer is what batches.
    */
   get events(): AsyncIterable<RuntimeEvent> {
     const self = this;
@@ -308,7 +297,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     }
   }
 
-  // -- server recycling (agent profile §4.8) ------------------------------
+  // -- server recycling ------------------------------
 
   /**
    * `POST /opencode/recycle-idle`: `opencode serve` reads its global config
@@ -321,7 +310,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
    * each thread's next turn starts a fresh server through the host's usual
    * `ensureSession`. A server with work running is marked instead and recycled
    * ONCE, the first time it is found idle afterwards (re-checked after its
-   * events, a released reference and each operation's end); running turns are
+   * events, a released reference and each operation's or ancestry probe's end); running turns are
    * never disturbed.
    *
    * `recycled` counts servers stopped by this call, `deferred` the ones marked.
@@ -398,10 +387,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       .find((server) => server.projectDir === projectDir && server.poolKey === poolKey)?.url;
     for (const [threadId, session] of onServer) {
       const input = this.startInputs.get(threadId);
-      if (!session.detachForRecycle()) {
-        // Cannot happen after the check above; never stop a server under a live session.
-        return "busy";
-      }
+      session.detachForRecycle();
       if (input !== undefined) {
         this.recycled.set(threadId, { ...input, resumeCursor: session.resumeCursor });
       }
@@ -449,15 +435,12 @@ class OpenCodeAdapterImpl implements AgentAdapter {
 
   // -- binary --------------------------------------------------------------
 
+  /** Looked up on every call: the binary can be moved or removed while the host runs. */
   private async resolveBin(): Promise<string> {
-    if (this.binPath !== undefined) {
-      return this.binPath;
-    }
     const resolved = await this.ctx.resolveBin(OPENCODE_REF_ID);
     if (resolved === null || resolved.length === 0) {
       throw new Error("OpenCode is not installed: no `opencode` binary on the session PATH.");
     }
-    this.binPath = resolved;
     return resolved;
   }
 
@@ -497,10 +480,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     } catch {
       return { installed: false, version: null };
     }
-    const probeEnv = this.ctx.buildEnv({
-      threadId: "probe",
-      home: { kind: "system", path: process.env.HOME ?? "/" }
-    });
+    const probeEnv = this.ctx.buildEnv(systemEnvInput("probe"));
     const child = spawnProviderChild({
       command: bin,
       args: ["--version"],
@@ -512,7 +492,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     child.stdout.on("data", (chunk: string) => {
       stdout = `${stdout}${chunk}`.slice(0, 4096);
     });
-    // Home-redacted like every other capture (S1 #4): this tail reaches a log
+    // Home-redacted like every other capture: this tail reaches a log
     // line on a failed probe, and a host path in a log is a path off the host.
     const stderr = new StderrCapture({ homeDirs: [probeEnv.HOME ?? ""] });
     child.stderr.setEncoding("utf8");
@@ -542,13 +522,13 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   // -- snapshot ------------------------------------------------------------
 
   /**
-   * One call, not two (§4.1). Probes **never authenticate** and never open a
+   * One call, not two. Probes **never authenticate** and never open a
    * real session: the whole inventory comes off `GET /provider` and friends on
    * a server this adapter may already be running for the project.
    *
    * The gate runs on **both** `opencode --version` and the server's own health
    * response, because an already-running server can be older than the binary
-   * on PATH (§3.2).
+   * on PATH.
    */
   async refreshSnapshot(input?: { cwd?: string }): Promise<ProviderSnapshot> {
     return await this.snapshotLock.run(async () => {
@@ -562,7 +542,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       }
       const cached = this.cachedSnapshot;
       const fresh = cached !== undefined && Date.now() - cached.at < SNAPSHOT_TTL_MS;
-      // A cwd already present is never re-probed (§4.6.4).
+      // A cwd already present is never re-probed.
       if (fresh && (cwd === undefined || this.workspaceSnapshots.has(cwd))) {
         return cached.snapshot;
       }
@@ -588,7 +568,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       }
 
       if (cwd === undefined) {
-        // §4.5 "Catalogue fallbacks": with no project directory there is no
+        // With no project directory there is no
         // server to start, so the machine-level catalogue comes from the CLI.
         // Without this the host's background refresh — which never carries a
         // cwd — would leave the OpenCode card with no models and unknown auth
@@ -602,17 +582,10 @@ class OpenCodeAdapterImpl implements AgentAdapter {
         return snapshot;
       }
 
-      // E9: the cold probe measured 10 435 ms against the host's 10 s budget,
-      // so the user's FIRST visit to Settings showed no OpenCode at all. Two
-      // things fixed that, and both are load-bearing:
-      //
-      //  1. the four catalogue reads are CONCURRENT (`loadOpenCodeInventory`),
-      //     which alone brought a cold probe to ~7.4 s and a warm one to ~20 ms;
-      //  2. the two phases are budgeted SEPARATELY — waiting for the server to
-      //     report ready (`handshakeMs` + `healthMs`, inside the pool) and then
-      //     reading the catalogue (`authProbeMs`/`probeMs` per call) — and the
-      //     host gives this probe `OPENCODE_SNAPSHOT_TIMEOUT_MS` to cover both
-      //     rather than the auth window that covered neither.
+      // The catalogue reads must stay CONCURRENT (`loadOpenCodeInventory`), and
+      // readiness (`handshakeMs` + `healthMs`) and catalogue reads
+      // (`authProbeMs`/`probeMs` per call) are budgeted separately;
+      // `OPENCODE_SNAPSHOT_TIMEOUT_MS` covers both.
       //
       // The CLI inventory is deliberately NOT used here as a fast path: it and
       // `opencode serve` open the same SQLite database, and running them
@@ -621,7 +594,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       // cwd-less probe, which starts no server at all.
       //
       // The pool is keyed on the PROJECT dir, resolved the same way a session
-      // keys it (R4 #6) — a probe and a thread in one project must never end up
+      // keys it — a probe and a thread in one project must never end up
       // starting two servers because one spelled the path differently. The
       // probe reads the GLOBAL server: the catalogue is the project's, not a
       // keyed thread's.
@@ -638,24 +611,23 @@ class OpenCodeAdapterImpl implements AgentAdapter {
           });
         }
         const inventory = await loadOpenCodeInventory(server.client(cwd));
-        const merged = this.mergeInventory(inventory, cached?.snapshot);
-        const workspace: WorkspaceSnapshot = {
-          cwd,
-          checkedAt,
-          slashCommands: merged.slashCommands,
-          skills: merged.skills
-        };
-        this.workspaceSnapshots.delete(cwd);
-        this.workspaceSnapshots.set(cwd, workspace);
         const snapshot = buildSnapshot({
           version: server.version,
           checkedAt,
           inventory,
-          contextMaximums: server.contextMaximums,
-          workspaceSnapshots: retainWorkspaceSnapshots(this.workspaceSnapshots)
+          contextMaximums: server.contextMaximums
         });
-        snapshot.slashCommands = merged.slashCommands;
-        snapshot.skills = merged.skills;
+        // A list this probe has none of keeps the previous snapshot's.
+        snapshot.slashCommands = keepNonEmpty(snapshot.slashCommands, cached?.snapshot.slashCommands);
+        snapshot.skills = keepNonEmpty(snapshot.skills, cached?.snapshot.skills);
+        this.workspaceSnapshots.delete(cwd);
+        this.workspaceSnapshots.set(cwd, {
+          cwd,
+          checkedAt,
+          slashCommands: snapshot.slashCommands,
+          skills: snapshot.skills
+        });
+        snapshot.workspaceSnapshots = retainWorkspaceSnapshots(this.workspaceSnapshots);
         this.cachedSnapshot = { snapshot, at: Date.now() };
         return snapshot;
       } catch (error) {
@@ -680,12 +652,12 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   }
 
   /**
-   * The machine-level snapshot, from the CLI rather than from a server
-   * (§4.5 "Catalogue fallbacks"). The probe runs in the appdir tmp dir on
-   * purpose: `opencode` walks **up** from its cwd for project config, and a
-   * directory with none is what makes this catalogue machine-level.
+   * The machine-level snapshot, from the CLI rather than from a server.
+   * The probe runs in the appdir tmp dir on purpose: `opencode` walks
+   * **up** from its cwd for project config, and a directory with none is
+   * what makes this catalogue machine-level.
    *
-   * A failure never blanks a good snapshot (§4.6.4) — it degrades the status
+   * A failure never blanks a good snapshot — it degrades the status
    * and keeps the last models, commands and skills.
    */
   private async machineSnapshotFromCli(input: {
@@ -704,10 +676,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
         inventory = await loadInventoryFromCli({
           bin,
           cwd: this.ctx.tmpDir(),
-          env: this.ctx.buildEnv({
-            threadId: "probe",
-            home: { kind: "system", path: process.env.HOME ?? "/" }
-          }),
+          env: this.ctx.buildEnv(systemEnvInput("probe")),
           logger: this.ctx.logger,
           signal: this.ctx.signal
         });
@@ -742,21 +711,6 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     }
   }
 
-  private mergeInventory(
-    inventory: OpenCodeInventory,
-    previous: ProviderSnapshot | undefined
-  ): { slashCommands: ProviderSnapshot["slashCommands"]; skills: ProviderSnapshot["skills"] } {
-    const built = buildSnapshot({
-      version: previous?.version ?? "0.0.0",
-      checkedAt: this.ctx.clock.nowIso(),
-      inventory
-    });
-    return {
-      slashCommands: keepNonEmpty(built.slashCommands, previous?.slashCommands),
-      skills: keepNonEmpty(built.skills, previous?.skills)
-    };
-  }
-
   // -- sessions ------------------------------------------------------------
 
   listSessions(): ProviderSession[] {
@@ -775,7 +729,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     }
     const live = this.sessions.get(input.threadId);
     if (live !== undefined) {
-      // One live session per thread (§3.1): a restart stops the old one first,
+      // One live session per thread: a restart stops the old one first,
       // so a resume cursor is never advanced by two processes.
       await live.stop({ reason: "restarted", hostInitiated: true });
     }
@@ -805,20 +759,16 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     const cwd = input.box !== undefined ? mapHostValue(input.box.paths, resolvePath(input.cwd)) : resolvePath(input.cwd);
     // The SERVER is keyed by the project and the thread's pool key (global
     // unless its launch config names one); the thread's own `cwd` still
-    // travels per request as the client-level `directory` (§4.5 "there is no
-    // cwd on the process"), so a subdirectory thread shares the project's
-    // server while still scoping every call to itself.
-    // boxes (spec 2026-10-19 §8.5): the project's server runs in its box (API-key logins only).
+    // travels per request as the client-level `directory`,
+    // so a subdirectory thread shares the project's server
+    // while still scoping every call to itself. boxes: the
+    // project's server runs in its box (API-key logins only).
     const boxServer =
       input.box !== undefined
         ? await prepareOpenCodeBoxServer({
             context: this.ctx,
             start: { ...input, box: input.box },
-            hostEnv: this.ctx.buildEnv({
-              ...{ projectPath: projectDirFor(input) },
-              threadId: `project:${projectDirFor(input)}`,
-              home: { kind: "system", path: process.env.HOME ?? "/" }
-            })
+            hostEnv: this.ctx.buildEnv(systemEnvInput(`project:${projectDirFor(input)}`, projectDirFor(input)))
           })
         : undefined;
     let server: OpenCodeServerHandle;
@@ -833,10 +783,10 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     try {
       // Resolved BEFORE the session starts so the meter has its denominator
       // from the first `step-finish`: a window that arrives late is exactly the
-      // on/off flicker §7.6 forbids, because the client keeps only the latest
+      // on/off flicker to avoid, because the client keeps only the latest
       // reading.
       const contextLimits = await this.modelContextLimits(server, cwd);
-      // Design 2026-10-14 §1.2: the thread's own credential, registered on the
+      // The thread's own credential, registered on the
       // shared server under the thread's own name (`session-tools.ts`). This
       // issue revokes the thread's previous one; the session revokes this.
       const tools = await issueSessionToolsGrant(this.ctx, input.threadId, {
@@ -863,7 +813,8 @@ class OpenCodeAdapterImpl implements AgentAdapter {
             this.servers.delete(threadId);
             this.startInputs.delete(threadId);
             void boxServer?.launch.close();
-          }
+          },
+          onSettled: (threadId) => this.noteSettled(threadId)
         },
         {
           threadId: input.threadId,
@@ -878,7 +829,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
           // The isolation rules whenever the host has session tools — this
           // thread's own grant may have failed, its co-tenants' did not.
           isolateSessionTools: this.ctx.sessionTools !== undefined,
-          // §12.1: denied with or without the thread's own grant.
+          // Denied with or without the thread's own grant.
           deniedMcpServers: tools.prepared?.deny ?? [],
           ...(grant !== undefined
             ? {
@@ -887,7 +838,6 @@ class OpenCodeAdapterImpl implements AgentAdapter {
                   url: grant.url,
                   authorization: grant.authorization,
                   instructions: grant.prepared.instructions,
-                  deny: grant.prepared.deny,
                   names: grant.prepared.names,
                   revoke: grant.revoke,
                   ...(sessionToolsBridge !== undefined
@@ -900,7 +850,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       );
       this.sessions.set(input.threadId, session);
       this.startInputs.set(input.threadId, input);
-      // §4.6.4: the per-cwd catalogue refresh is forked so it never delays the
+      // The per-cwd catalogue refresh is forked so it never delays the
       // turn that follows. boxes: never for a box project (its server is the box's).
       if (boxServer === undefined) void this.refreshSnapshot({ cwd }).catch(() => undefined);
       return session;
@@ -948,7 +898,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   }
 
   /**
-   * §4.1 "Lazy recovery": a turn on a thread with no live session starts one
+   * A turn on a thread with no live session starts one
    * from the persisted cursor first. A crashed, OOM-killed or restarted
    * session is indistinguishable from a fresh one.
    */
@@ -956,7 +906,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     let session = this.sessions.get(input.threadId);
     const recycled = this.recycled.get(input.threadId);
     if (session === undefined && recycled !== undefined) {
-      // Backstop for agent profile §4.8: the host's `ensureSession` restarts a
+      // Backstop for server recycling: the host's `ensureSession` restarts a
       // thread a recycle let go of, and nothing it awaits sits between that
       // and this call — but should a turn ever arrive first, it brings the
       // session back from where the recycle left it rather than failing.
@@ -969,7 +919,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       );
     }
     if (input.continuation === true && input.input.trim().length === 0) {
-      // §4.1: promptless continuation is validated, not assumed — OpenCode
+      // Promptless continuation is validated, not assumed — OpenCode
       // does not declare `promptlessTurnContinuation`.
       throw new Error("OpenCode does not support a continuation turn with no prompt.");
     }
@@ -981,8 +931,8 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   }
 
   /**
-   * An operation that held the session's prompt lock ended: a recycle
-   * deferred behind it may go now (the lock's release emits no event).
+   * Something that held the session ended without an event (its prompt lock,
+   * an ancestry probe): a recycle deferred behind it may go now.
    */
   private noteSettled(threadId: string): void {
     if (this.recyclePending.size > 0) {
@@ -1038,15 +988,12 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   }
 
   /**
-   * E6: replay a conversation this host never saw.
+   * Replay a conversation this host never saw.
    *
    * A thread adopted from an upstream `ses_…` has no `events.ndjson` behind
    * it — the transcript lives only in OpenCode's own store, which
    * `readThread` already reads. Pure and synchronous: the snapshot is the
    * only input, so the host decides when to call it and pays no I/O here.
-   *
-   * Optional on `AgentAdapter` and not yet declared there (W1 owns the seam),
-   * so it is a plain public method; nothing breaks when the declaration lands.
    */
   projectHistory(snapshot: ThreadSnapshot): RuntimeEvent[] {
     return projectOpenCodeHistory(snapshot, {
@@ -1056,28 +1003,28 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   }
 
   /**
-   * §4.1 two-phase rollback: `assertRollbackSupported` runs before anything is
+   * two-phase rollback: `assertRollbackSupported` runs before anything is
    * touched. OpenCode **can** roll back (by forking, never by
-   * `session.revert`), so the only refusal here is a missing session; with
-   * `target` the session itself cuts at the named turn, and refuses an id it
-   * cannot find (§5.5, `RollbackTarget`).
+   * `session.revert`), so the only refusal here is a missing session; the
+   * session itself cuts at the turn `target` names, and refuses an id it
+   * cannot find (`RollbackTarget`).
    */
   async rollbackThread(
     threadId: string,
     numTurns: number,
-    target?: RollbackTarget
+    target: RollbackTarget
   ): Promise<ProviderSession> {
     return await this.withSession(threadId, async (session) => {
       if (!Number.isInteger(numTurns) || numTurns <= 0) {
         throw new Error("OpenCode rollback needs a positive number of turns.");
       }
-      await session.rollbackThread(numTurns, target);
+      await session.rollbackThread(target);
       return session.session;
     });
   }
 
   /**
-   * Thread lineage (spec 2026-10-14 §6): `POST /session/:id/fork` on the
+   * Thread lineage: `POST /session/:id/fork` on the
    * child's server (`fork.ts`) — the source's too unless their pool keys
    * differ, and either way the session store behind it is the same.
    * A live source session is only read — its current upstream session and
@@ -1107,11 +1054,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
         ? await prepareOpenCodeBoxServer({
             context: this.ctx,
             start: { threadId: input.threadId, home: input.home, cwd: input.cwd, box: input.box, ...(input.profile !== undefined ? { profile: input.profile } : {}) },
-            hostEnv: this.ctx.buildEnv({
-              ...{ projectPath: projectDirFor(input) },
-              threadId: `project:${projectDirFor(input)}`,
-              home: { kind: "system", path: process.env.HOME ?? "/" }
-            })
+            hostEnv: this.ctx.buildEnv(systemEnvInput(`project:${projectDirFor(input)}`, projectDirFor(input)))
           })
         : undefined;
     // On the CHILD's server: the session store is shared by every key's
@@ -1127,8 +1070,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       const sessionId = await forkOpenCodeSession({
         client: server.client(directory),
         sourceSessionId: source.sessionId,
-        firstRemovedMessageId: source.messageId,
-        directory
+        firstRemovedMessageId: source.messageId
       });
       return { resumeCursor: { schemaVersion: 1, sessionId } };
     } finally {
@@ -1162,7 +1104,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
 
   /**
    * Runs `op` on the thread's live session. A thread whose idle session a
-   * server recycle let go of (agent profile §4.8) is brought back first, as
+   * server recycle let go of is brought back first, as
    * `sendTurn`'s backstop does. The whole call counts
    * as work in flight, so a recycle defers rather than stopping the server
    * under it, and re-checks once it ends.
@@ -1226,15 +1168,10 @@ async function assertProfileServerPool(input: Pick<StartSessionInput, "profile" 
 
 /**
  * The project directory a thread belongs to — half the pool's key, and the whole
- * basis of §3.2's "one `opencode serve` **per project**, shared by its
+ * basis of "one `opencode serve` **per project**, shared by its
  * threads".
  *
- * It reads `projectPath` **structurally** rather than off `StartSessionInput`,
- * because the field is the host's to add: until it lands, a thread at
- * `/p/packages/ui` would otherwise key its own server and a project would run
- * as many `opencode serve` children, ports and ~4.3 MB catalogue probes as it
- * has threads. `cwd` is the fallback, which is exactly the old behaviour, so
- * this is correct before and after the seam exists.
+ * `cwd` is the fallback for a start that names no project, or a malformed one.
  *
  * The path is resolved, never trusted verbatim: a directory that does not
  * exist is **not** rejected by the server — it silently serves a different
@@ -1256,12 +1193,12 @@ function projectDirFor(input: { cwd: string; projectPath?: string }): string {
 export const createOpenCodeAdapter: AdapterFactory = async (
   context: AdapterContext
 ): Promise<AgentAdapter> => {
-  // Acquiring an adapter happens before the command gate opens (§3.1), so the
+  // Acquiring an adapter happens before the command gate opens, so the
   // factory may resolve a binary — but must not start a provider session, and
   // a missing binary must not fail the whole host.
   const adapter = new OpenCodeAdapterImpl(context);
   return await Promise.resolve(adapter);
 };
 
-/** §3.2 layer one — the pending seed the snapshot registry reads at construction. */
+/** Layer one — the pending seed the snapshot registry reads at construction. */
 export { pendingSnapshot as pendingOpenCodeSnapshot } from "./snapshot.ts";

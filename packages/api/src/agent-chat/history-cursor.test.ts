@@ -1,5 +1,5 @@
 /**
- * The history page cursor (design 2026-09-23 "thread index and lazy boot").
+ * The history page cursor.
  */
 
 import assert from "node:assert/strict";
@@ -92,7 +92,7 @@ test("standard base64 (with + / and padding) is not base64url", () => {
   assert.equal(decodeHistoryCursor(standard, THREAD), null);
 });
 
-test("fields beyond {t, a, i} are ignored, so a later field cannot break an old host", () => {
+test("fields beyond {t, a, i, s} are ignored, so a later field cannot break an old host", () => {
   const extended = base64Url(
     JSON.stringify({ t: THREAD, a: cursor.beforeAnchorAt, i: cursor.beforeTurnId, v: 2 })
   );

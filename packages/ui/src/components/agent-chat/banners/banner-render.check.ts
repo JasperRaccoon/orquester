@@ -30,7 +30,7 @@ const request: PendingUserInput = {
 const questionProps = { request, isResponding: false, attachments: {}, onSubmit: noop, onDismiss: null, onCarryTextToDraft: noop };
 
 try {
-  // GUI §7.5: posting one decision disables all controls that can post another.
+  // Posting one decision disables all controls that can post another.
   const approvalHtml = renderToStaticMarkup(createElement(ApprovalCard, {
     approval, pendingCount: 1, isResponding: true, onRespond: noop
   }));
@@ -92,7 +92,7 @@ try {
   assert.match(secret, /<input\b[^>]*type="password"/);
   assert.doesNotMatch(secret, /<input\b[^>]*type="(?:text|file)"/);
 
-  // An agent's request_secret (design 2026-10-14 §5): docked after a question,
+  // An agent's request_secret: docked after a question,
   // a hidden, unremembered field, the prompt and purpose, Decline and Send.
   const secretRequest = {
     requestId: "secret-1", sessionId: "s1", name: "DEPLOY_KEY", prompt: "Paste the deploy key.",

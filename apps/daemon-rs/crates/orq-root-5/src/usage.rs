@@ -1,16 +1,16 @@
 //! Port of apps/daemon/src/usage.ts
 use orq_api_5::api_pkg::{AgentUsage, UsageResponse};
-use orq_config_3::config_pkg::{UsageChip, UsagePrefs, usage_agent_enabled};
+use orq_config_3::config_pkg::{UsagePrefs, usage_agent_enabled};
 use rt::events::Emitter;
 use rt::time::{Timer, set_timeout, timeout};
-use rt::{Deferred, LocalBoxFuture, Result};
+use rt::{Deferred, LocalBoxFuture, Promise, Result};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Reads one agent's usage; `None` when it is not logged in.
 pub type UsageReader = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<Option<AgentUsage>>>>;
 
-/// What [`UsageService::new`] takes. A reader that fails counts as `None`, failing preferences as the defaults.
+/// What [`UsageService::new`] takes. A reader that fails counts as `None`.
 #[derive(Clone)]
 pub struct UsageServiceDeps {
     /// The Claude agent (possibly stale), or `None` when not logged in.
@@ -19,7 +19,7 @@ pub struct UsageServiceDeps {
     pub read_codex: UsageReader,
     /// The Grok agent, or `None` when no xai/grok credential exists.
     pub read_grok: Option<UsageReader>,
-    pub get_prefs: Rc<dyn Fn() -> LocalBoxFuture<'static, Result<UsagePrefs>>>,
+    pub get_prefs: Rc<dyn Fn() -> LocalBoxFuture<'static, UsagePrefs>>,
 }
 
 /// The events of [`UsageService::events`].
@@ -27,10 +27,6 @@ pub struct UsageServiceDeps {
 pub struct UsageEvents {
     /// "changed": a reading whose agents differ from the last one's.
     pub changed: Emitter<UsageResponse>,
-}
-
-fn default_prefs() -> UsagePrefs {
-    UsagePrefs { enabled: true, agents: Default::default(), chip: UsageChip::Busiest }
 }
 
 /// The agents' usage, read every five minutes and on demand.
@@ -42,6 +38,10 @@ pub struct UsageService {
     hash: RefCell<String>,
     timer: RefCell<Option<Timer>>,
     stopped: Cell<bool>,
+    /// The last reading started; settled once it ended.
+    running: RefCell<Option<Promise<()>>>,
+    /// The reading that follows the running one.
+    queued: RefCell<Option<Promise<()>>>,
     first_reading: Deferred<()>,
 }
 impl UsageService {
@@ -53,6 +53,8 @@ impl UsageService {
             hash: RefCell::default(),
             timer: RefCell::default(),
             stopped: Cell::new(false),
+            running: RefCell::default(),
+            queued: RefCell::default(),
             first_reading: Deferred::new(),
         })
     }
@@ -63,9 +65,31 @@ impl UsageService {
         timeout(timeout_ms, self.first_reading.promise()).await;
     }
 
-    /// Reads every enabled agent, one after another, and emits `changed` when the reading differs.
-    pub async fn recompute(&self) {
-        let prefs = (self.deps.get_prefs)().await.unwrap_or_else(|_| default_prefs());
+    /// Reads every enabled agent. Starts now; one reading at a time: asked for while one runs, a fresh one follows it, shared by all who
+    /// asked.
+    pub fn recompute(self: &Rc<Self>) -> Promise<()> {
+        let this = self.clone();
+        let running = self.running.borrow().clone().filter(|running| !running.is_settled());
+        let Some(running) = running else {
+            let run = rt::spawn(async move { this.read().await });
+            self.running.replace(Some(run.clone()));
+            return run;
+        };
+        if let Some(queued) = self.queued.borrow().as_ref() {
+            return queued.clone();
+        }
+        let next = rt::spawn(async move {
+            running.await;
+            this.queued.take();
+            this.recompute().await;
+        });
+        self.queued.replace(Some(next.clone()));
+        next
+    }
+
+    /// One agent after another; emits `changed` when the reading differs.
+    async fn read(&self) {
+        let prefs = (self.deps.get_prefs)().await;
         let mut agents: Vec<AgentUsage> = Vec::new();
         if usage_agent_enabled(&prefs, "claude") {
             agents.extend((self.deps.fetch_claude)().await.ok().flatten());
@@ -85,7 +109,7 @@ impl UsageService {
     }
 
     /// The last reading; a new one with `force`.
-    pub async fn snapshot(&self, force: bool) -> UsageResponse {
+    pub async fn snapshot(self: &Rc<Self>, force: bool) -> UsageResponse {
         if force {
             self.recompute().await;
         }

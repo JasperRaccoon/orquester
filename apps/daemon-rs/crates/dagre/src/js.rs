@@ -1,5 +1,6 @@
 //! The JavaScript object, number and array behaviour that dagre's results depend on.
 use indexmap::IndexMap;
+use rt_js::json::array_index;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -18,13 +19,6 @@ impl<V> Default for JsMap<V> {
     fn default() -> Self {
         Self { indices: BTreeMap::new(), names: IndexMap::new() }
     }
-}
-
-fn array_index(key: &str) -> Option<u32> {
-    if key.is_empty() || key.len() > 10 || !key.bytes().all(|b| b.is_ascii_digit()) || (key.len() > 1 && key.starts_with('0')) {
-        return None;
-    }
-    key.parse::<u32>().ok().filter(|n| *n != u32::MAX)
 }
 
 impl<V> JsMap<V> {

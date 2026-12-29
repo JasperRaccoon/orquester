@@ -1,5 +1,5 @@
 /**
- * §5.4 "On `turn.started`: capture the baseline …" — WHEN that happens.
+ * "On `turn.started`: capture the baseline …" — WHEN that happens.
  *
  * The baseline must be the tree as it was BEFORE the turn. Capturing it only
  * from the runtime `turn.started`, on a queue, leaves an unbounded window in
@@ -9,19 +9,19 @@
  * (`CheckpointReactor.ensurePreTurnBaselineFromDomainTurnStart`).
  *
  * This lives in the checkpoints package because the guarantee is a checkpoint
- * guarantee; the call site it pins is W1's `sendTurnEffect`.
+ * guarantee; the call site it pins is the orchestrator's `sendTurnEffect`.
  */
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { CaptureResult } from "../services.ts";
-import { createTestHost } from "../orchestration/testing/index.ts";
+import { createTestHost, sessionSet } from "../orchestration/testing/index.ts";
 import { checkpointRefForThreadTurn } from "./refs.ts";
 import { createCheckpointService } from "./service.ts";
 import { createTempRepo } from "./test-support.ts";
 
-test("R5 #6: the pre-turn baseline is captured before the provider is asked", async (t) => {
+test("the pre-turn baseline is captured before the provider is asked", async (t) => {
   const repo = await createTempRepo();
   const host = createTestHost();
   t.after(async () => { await host.stop(); await repo.cleanup(); });
@@ -47,16 +47,7 @@ test("R5 #6: the pre-turn baseline is captured before the provider is asked", as
     threadId, cwd: repo.dir, turnId: "turn-1", assistantMessageId: null
   });
   assert.deepEqual(completed?.files, [{ path: "tracked.txt", additions: 1, deletions: 1 }]);
-  await host.orchestrator.ingestionSink(threadId, [{
-    eventId: "first-turn-complete",
-    threadId,
-    type: "thread.session-set",
-    payload: { session: { status: "ready", activeTurnId: null } },
-    occurredAt: host.clock.nowIso(),
-    commandId: null,
-    causationEventId: null,
-    metadata: {}
-  }]);
+  await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
 
   await host.orchestrator.command(threadId, "turn", { commandId: "cmd-2", input: "next turn" });
   await host.settle();
@@ -74,7 +65,7 @@ test("R5 #6: the pre-turn baseline is captured before the provider is asked", as
   );
 });
 
-test("R5 #6: a baseline failure never blocks the turn", async (t) => {
+test("a baseline failure never blocks the turn", async (t) => {
   const host = createTestHost();
   t.after(() => host.stop());
   const threadId = await host.createThread();

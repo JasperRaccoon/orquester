@@ -17,4 +17,4 @@
 mod fork;
 mod terminal;
 
-pub use terminal::{Encoding, IExitEvent, IPty, IPtyForkOptions, spawn};
+pub use terminal::{IExitEvent, IPty, IPtyForkOptions, spawn};

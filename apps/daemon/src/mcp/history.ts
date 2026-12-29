@@ -1,4 +1,5 @@
-import { agentChatRoutes, decodeHistoryCursor, encodeHistoryCursor, isCompactionActivity, openWorkOf, startedTurns, THREAD_HISTORY_MAX_TURNS, type Checkpoint, type StartedTurn, type ThreadActivityItem, type ThreadHistoryBounds, type ThreadHistoryPage, type ThreadItem, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
+import { agentChatRoutes, decodeHistoryCursor, encodeHistoryCursor, isAgentAnchorRow, isCompactionActivity, openWorkOf, startedTurns, THREAD_HISTORY_MAX_TURNS, type Checkpoint, type StartedTurn, type ThreadActivityItem, type ThreadHistoryBounds, type ThreadHistoryPage, type ThreadItem, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import type { DaemonApi } from "./daemon-api.ts";
 import { itemTurnId } from "./transcript.ts";
 
@@ -25,8 +26,6 @@ interface OlderHistory {
   unavailable: HistoryUnavailable | null;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
 /**
  * The snapshot read_transcript builds the turns `[start, end]` from: the retained window, plus the pages of older
  * history the range needs, read from the host's thread index through the daemon's own history route. It pages only
@@ -35,19 +34,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
  * evicted, so the snapshot names it — else at the window's boundary; each next page ends where the one before began
  * (its `beforeCursor`), until turn `start` is whole, the thread's start is reached, or HISTORY_PAGES_PER_READ pages were
  * read. Nothing here throws for a page: a read that fails for any reason ends the walk, and the turns left unread are
- * reported beside the rows that were read. An EMPTY page with a null cursor is such a failed read — what a host answers
- * where it could not plan a block or read one back whole — except as the first page below turn `end + 1`. The host
- * plans a block from the activities below its end, and its own cursors and the window's boundary each have one below
- * them; turn `end + 1`'s start, the one cursor minted here, may have none (the replayed first turns of a resumed
- * conversation can be pure chat), so there an empty page is the thread's start reached. Reported the same way: the
- * turns no index can read — a host without a usable one, or one whose index has not caught up with this thread
- * (`behindIndex`) — and, in the parent view, any turn of the range still without a row once the walk is done, unless
- * it stopped at the page limit (`missingTurns`, its net). A host that predates `history` is read as it always was: the
- * window alone. `agentId` names the subagent a drill-in reads: its rows keep windows of their own, so where no index
- * can read them the drill-in names its own span (`windowSpan`), whatever the parent's rows say; the turns a walk left
- * unread — a failed read's, the page limit's — start, as that span does, at the turn it was launched in
- * (`sinceLaunch`); and it has no net, because a subagent has no row in the turns it did not run in, so "no row" says
- * nothing there.
+ * reported beside the rows that were read. An EMPTY page with a null cursor is such a failed read, except as the first
+ * page below turn `end + 1`, which may have no activity below it (the replayed first turns of a resumed conversation can
+ * be pure chat). A host that predates `history` is read as it always was: the window alone. `agentId` names the subagent
+ * a drill-in reads: what it could not read is told by that subagent's own rows, never the parent's.
  */
 export async function readOlderHistory(api: DaemonApi, sessionId: string, snap: ThreadSnapshotPayload, range: { start: number; end: number }, opts: { agentId?: string } = {}): Promise<OlderHistory> {
   const { start, end } = range;
@@ -156,7 +146,7 @@ function sinceLaunch(span: HistoryUnavailable, snap: ThreadSnapshotPayload, orde
 function keptWhateverItsAge(activity: ThreadActivityItem, openings: ReadonlySet<ThreadActivityItem>): boolean {
   const payload = isRecord(activity.payload) ? activity.payload : {};
   if (typeof activity.agentId === "string" && activity.agentId.length > 0) return true;
-  if (isAgentAnchor(activity)) return true;
+  if (isAgentAnchorRow(activity)) return true;
   if (isCompactionActivity(activity)) return true;
   if (openings.has(activity)) return true;
   return activity.activityKind === "user-input.requested" && payload.responseMode === "message";
@@ -205,11 +195,11 @@ function windowOldestTurn(snap: ThreadSnapshotPayload, ordered: readonly Started
  * an end naming the agent in `taskId` that is not stamped with the agent's own id (a nested Claude agent's end is
  * stamped with its owner's), when it is the agent's last task row (`isTaskRowOf`) — a Claude subagent that resumes
  * launches again with a new `task.started`, so a run after that end would show as a later launch. An end stamped with
- * the agent's own id (Codex, OpenCode, Grok) bounds nothing. Codex and OpenCode now launch a child again too when it is
- * re-engaged after its end (the relaunch contract, AGENTS.md "Agent rows must survive resumes and retention"), but a
- * log written before that holds children resumed after their end that kept writing rows under their id with no new
- * launch (OpenCode's `task` tool resumed a child session; Codex's `interacted` after `completed` wrote only
- * `task.progress`), and a snapshot cannot tell the two apart — so rows can still follow that end, and the floor stays.
+ * the agent's own id (Codex, OpenCode, Grok) bounds nothing. Codex and OpenCode launch a child again too when it is
+ * re-engaged after its end, but a log written by an older version holds children resumed after their end that kept
+ * writing rows under their id with no new launch (OpenCode's `task` tool resumed a child session; Codex's `interacted`
+ * after `completed` wrote only `task.progress`), and a snapshot cannot tell the two apart — so rows can still follow
+ * that end, and the floor stays.
  * Null when nothing is there to go by.
  */
 function agentWindowOldestTurn(snap: ThreadSnapshotPayload, ordered: readonly StartedTurn[], agentId: string): number | null {
@@ -221,7 +211,7 @@ function agentWindowOldestTurn(snap: ThreadSnapshotPayload, ordered: readonly St
   for (const item of snap.items) {
     if (item.kind !== "activity") continue;
     if (isTaskRowOf(item, agentId)) lastTask = item;
-    if (typeof item.agentId !== "string" || item.agentId.length === 0 || isAgentAnchor(item) || openings.has(item)) continue;
+    if (typeof item.agentId !== "string" || item.agentId.length === 0 || isAgentAnchorRow(item) || openings.has(item)) continue;
     if (own === undefined && item.agentId === agentId) own = item;
     if (floor === undefined || item.createdAt < floor.createdAt) floor = item;
   }
@@ -253,11 +243,6 @@ function isTaskRowOf(item: ThreadActivityItem, agentId: string): boolean {
   return typeof taskId === "string" ? taskId === agentId : item.agentId === agentId;
 }
 
-/** An agent's launch or end row (`agentKind: "agent"`): the fold keeps it whatever its age (`isAgentAnchorRow`). */
-function isAgentAnchor(activity: ThreadActivityItem): boolean {
-  return (activity.activityKind === "task.started" || activity.activityKind === "task.completed") && isRecord(activity.payload) && activity.payload.agentKind === "agent";
-}
-
 /**
  * The turn a row belongs to: its own, or — for a row with no turn — the last turn requested at or before it, as the
  * transcript places it; turn 1 when it is older than every turn.
@@ -273,7 +258,7 @@ function turnOfRow(row: ThreadActivityItem, ordered: readonly StartedTurn[]): nu
 /**
  * The first turn a page holds whole, read off the cursor of the page below it — which ends where this one begins: at
  * the start of the turn `k` the cursor names, so `k` is whole; or, with `beforeSeq`, inside it, so `k + 1` is. The walk
- * stops once that reaches turn `start`, which is the design's rule: `k <= start` without `beforeSeq`, `k < start` with
+ * stops once that reaches turn `start`, which is the rule: `k <= start` without `beforeSeq`, `k < start` with
  * it. Null for a cursor that names no started turn of this thread: nothing below it can be placed.
  */
 function wholeFromCursor(cursor: string, sessionId: string, ordered: readonly StartedTurn[]): number | null {

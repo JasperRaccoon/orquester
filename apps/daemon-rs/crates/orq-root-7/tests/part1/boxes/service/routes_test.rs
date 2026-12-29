@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/boxes/service/routes.test.ts
 //!
-//! The project routes and the plugin's routes, through the real fastify handlers with a box service over fakes. The fake hub never connects a
-//! box here: setup stops at `connect`, which is all these routes need (the lifecycle tests run setup to the end).
+//! The project routes and the plugin's routes, through the real fastify handlers with a box service over fakes. A rented box never connects here:
+//! its setup stops at `connect` (the lifecycle tests run it to the end). The paired-machine tests connect theirs by hand.
 use crate::boxes::remote::fs::routes_test::NoBrowsers;
 use crate::desktops::http_routes_test::Desktops;
 use crate::support::{FakeSessions, LOCAL, resolved, server};
@@ -14,7 +14,7 @@ use orq_boxes_client_1::boxes::testing::{LocalBoxConnection, LocalBoxConnectionO
 use orq_boxes_providers_2::boxes::providers::byo::byo_adapter;
 use orq_boxes_service_1::boxes::tailscale::local::{CommandRunner, DaemonHttpAddress, LocalTailscaleDeps, RunResult, create_local_tailscale};
 use orq_boxes_service_2::boxes::service::testing::{
-    FakeAdapter, FakeAdapterOptions, TestService, TestServiceOptions, connect_provider, test_box_service,
+    FakeAdapter, FakeAdapterOptions, TestService, TestServiceOptions, connect_provider, test_box_service, until,
 };
 use orq_boxes_service_2::boxes::service::{BoxService, CreateTemporaryBoxRequest};
 use orq_boxes_service_2::machines::ports::{MachineAccessPort, MachineBoxPolicy};
@@ -30,7 +30,7 @@ use rt::json::Value;
 use rt::path::join;
 use rt::process::ExecException;
 use rt::testing::{TempDir, temp_dir};
-use rt::{Deferred, Error, fs};
+use rt::{Error, fs};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -139,17 +139,8 @@ impl Harness {
     }
     /// Resolves once `predicate` holds for the box (checked on every record change).
     async fn until(&self, box_id: &str, predicate: impl Fn(&StoredBox) -> bool + 'static) {
-        let reached = Deferred::new();
-        let (registry, id, found) = (self.service().registry.clone(), box_id.to_owned(), reached.clone());
-        let check = move || {
-            if registry.get(&id).is_some_and(|record| predicate(&record)) {
-                found.resolve(());
-            }
-        };
-        check();
-        let changes = self.service().registry.on_change(Rc::new(move |_| check()));
-        reached.promise().await;
-        changes.off();
+        let (registry, id) = (self.service().registry.clone(), box_id.to_owned());
+        until(self.service(), move || registry.get(&id).is_some_and(|record| predicate(&record))).await;
     }
     async fn close(self) {
         self.test.service.stop().await;
@@ -520,7 +511,7 @@ async fn set_up_for_me_without_permission_answers_409_with_both_remedies() {
     h.close().await;
 }
 
-/// Set up for me refuses when Tailscale isn't installed or running
+/// Set up for me refuses when Tailscale isn't installed or running, or can't tell what it serves
 #[rt::test]
 async fn set_up_for_me_refuses_when_tailscale_is_not_installed_or_running() {
     let run: CommandRunner = Rc::new(|_, _, _| Box::pin(async { Err(Error::new("spawn tailscale ENOENT").with_code("ENOENT")) }));
@@ -539,6 +530,20 @@ async fn set_up_for_me_refuses_when_tailscale_is_not_installed_or_running() {
     assert_eq!(refused.status_code, 409);
     assert!(json_of(&refused)["message"].as_str().unwrap().contains("Tailscale isn't running on this machine"));
     stopped.close().await;
+
+    let (answer, calls) = fake_tailscale(false);
+    let run: CommandRunner = Rc::new(move |file, args, options| {
+        if args.join(" ") == "serve status --json" {
+            return Box::pin(async { Err(command_failed("serve status failed")) });
+        }
+        answer(file, args, options)
+    });
+    let unreadable = harness(Options { tailscale: Some(run), ..Options::default() }).await;
+    let unknown = set_up(&unreadable).await;
+    assert_eq!(unknown.status_code, 409);
+    assert!(json_of(&unknown)["message"].as_str().unwrap().contains("Tailscale didn't answer `tailscale serve status`"));
+    assert!(!calls.borrow().iter().any(|line| line.contains("serve --bg")), "no port is served over what may be there");
+    unreadable.close().await;
 }
 
 /// the Check explains a failure and, in Tailscale mode, how to fix it

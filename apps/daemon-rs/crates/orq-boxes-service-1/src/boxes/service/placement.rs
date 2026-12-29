@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/boxes/service/placement.ts
 //!
-//! Where a new box goes: provider, size, region, image and lifetime, checked against the provider's live offers (spec §8.1, §13.1).
+//! Where a new box goes: provider, size, region, image and lifetime, checked against the provider's live offers.
 //! Project boxes name everything; temporary boxes may leave the provider, size and region to the cheapest offer.
 use super::settings::BoxSettings;
 use orq_api_5::api_pkg::{BOX_KIND_LABELS, BoxErrorCode, BoxKind, BoxProviderId, BoxRegionOffer, BoxSizeOffer};
 use orq_boxes_1::boxes::contracts::BoxProviderAdapter;
-use orq_root_4::boxes::service::errors::BoxError;
+use orq_root_4::boxes::service::errors::{BoxError, invalid};
 use rt::{Error, Result, num, sort, str16};
 use serde_json::Value;
 use std::rc::Rc;
@@ -34,10 +34,6 @@ pub struct Placement {
     pub region: BoxRegionOffer,
     pub image: Option<String>,
     pub lifetime_minutes: Option<i64>,
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
 }
 
 fn optional_id<'v>(value: &'v Value, name: &str) -> Result<Option<&'v str>> {
@@ -70,7 +66,7 @@ pub async fn resolve_placement(settings: &Rc<BoxSettings>, request: &PlacementRe
 
     let adapter = if let Some(provider_id) = provider_id {
         let Ok(adapter) = settings.adapter(provider_id) else {
-            return Err(invalid(format!("No box provider \"{}\".", str16::slice(provider_id, 0, 64))));
+            return Err(invalid(format!("No box provider \"{}\".", str16::head(provider_id, 64))));
         };
         if !adapter.kinds().contains(&kind) {
             return Err(BoxError::new(400, BoxErrorCode::BoxUnsupported, format!("{} does not rent {kind_label} boxes.", adapter.label())).into());

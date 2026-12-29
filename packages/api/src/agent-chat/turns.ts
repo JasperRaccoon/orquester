@@ -1,19 +1,18 @@
 /**
- * Turn order (spec §5.5).
+ * Turn order.
  *
  * A thread's turns are numbered by their POSITION among the turns that
  * actually started — the fold's `turns[]` in order, skipping the rows that
  * never got a provider turn id. That ordinal, not the checkpoint list, is the
  * `turnCount` every rewind speaks in: `targetTurnCount` is the number of turns
- * kept, and a turn's own checkpoint is keyed by its ordinal (§5.4).
+ * kept, and a turn's own checkpoint is keyed by its ordinal.
  *
  * Both the host (the `/revert` command, the checkpoint numbering) and the
  * client (the "rewind to here" affordance) derive it from here, so the two can
- * never disagree on which turn a number names. The checkpoint list used to be
- * that numbering, and it is sparse exactly where a rewind matters most: a
- * non-git project captures nothing, a failed capture skips a turn, and a
- * thread resumed from the provider's own transcript has no checkpoint for any
- * of its history.
+ * never disagree on which turn a number names. The checkpoint list is sparse
+ * exactly where a rewind matters most: a non-git project captures nothing, a
+ * failed capture skips a turn, and a thread resumed from the provider's own
+ * transcript has no checkpoint for any of its history.
  */
 
 import type { Turn } from "./thread.ts";

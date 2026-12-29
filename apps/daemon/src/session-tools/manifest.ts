@@ -1,26 +1,25 @@
 /**
- * The per-thread manifest of the in-chat `orquester` server (unified MCP design 2026-10-15 §9.4):
+ * The per-thread manifest of the in-chat `orquester` server:
  * which chat tools ONE provider session of a thread advertises — every chat tool, but no
- * always-Admin one to a workflow-owned chat (§5.4), the box tools only while a box can be
- * rented (Ephemeral AI VMs §13), the knowledge tools only while the Knowledge Graph plugin is
- * on (its spec, "Agent tools"), the device tools only while devices can be used (devices spec §9),
- * `generate_image` only while GPT Image can make images (GPT Image design 2026-11-10 §10)
- * — its instruction block (§10) and the MCP servers it must deny
- * (§12.1). The agent host asks for it at every provider-session start
- * (`daemonRoutesForHost.sessionToolsManifest`) and is handed a new one when the daemon pushes one
+ * always-Admin one to a workflow-owned chat, the box tools only while a box can be
+ * rented, the knowledge tools only while the Knowledge Graph plugin is
+ * on, the device tools only while devices can be used, `generate_image`
+ * only while GPT Image can make images — its instruction block and the MCP
+ * servers it must deny. The agent host asks for it at every
+ * provider-session start (`daemonRoutesForHost.sessionToolsManifest`) and
+ * is handed a new one when the daemon pushes one
  * (`agentHostRoutes.sessionToolsRefresh`).
  *
  * Pure: the daemon's service (`./session-tools-refresh.ts`) reads the thread and the
  * daemon-pointing servers and passes them in.
  */
 
-import { isAbsolute, relative, resolve } from "node:path";
-
 import type { DaemonPointingServer } from "@orquester/api";
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
 import type { SessionToolsManifest } from "../agent-host/host-protocol.ts";
 import type { AnyOrquesterTool } from "../mcp/catalog/contract.ts";
+import { isInside } from "../path-probes.ts";
 import { composeOrquesterInstructions, KNOWLEDGE_WORKER_INSTRUCTIONS } from "./instructions.ts";
 
 /** The thread a manifest is for, as the daemon's records say. */
@@ -41,7 +40,7 @@ export interface ManifestThread {
    * scope or home is denied by name (an unrelated same-named server too — harmless otherwise).
    */
   denyEveryKnown?: boolean;
-  /** Spec §5.4: no Admin tool is advertised to it. */
+  /** No Admin tool is advertised to it. */
   workflowOwned: boolean;
   /** boxes: its CLI runs in a project box ({@link BOX_CHAT_TOOLS}). */
   inBox?: boolean;
@@ -51,7 +50,7 @@ export interface ManifestInput {
   thread: ManifestThread;
   /** The chat audience of the catalog, in catalog order (`catalogFor("chat")`). */
   catalog: readonly AnyOrquesterTool[];
-  /** The daemon-pointing MCP servers the agent-profile service found (Task 11's read; [] until known). */
+  /** The daemon-pointing MCP servers the agent-profile service found (the detector's read; [] until known). */
   daemonPointing: readonly DaemonPointingServer[];
   /** boxes: whether temporary boxes can be rented now (the Ephemeral AI VMs plugin is wired); absent = no. */
   boxesAvailable?: boolean;
@@ -98,28 +97,12 @@ export const KNOWLEDGE_SEARCH_TOOLS: readonly string[] = ["knowledge_search", "k
 const BOX_CHAT_TOOLS: readonly string[] = ["list_boxes", "box_lend_accounts", "box_return_accounts"];
 
 /**
- * The chat tools a thread advertises, in catalog order: all of them, less the always-Admin ones for
- * a workflow-owned chat — and (boxes) less the `boxes` toolset while no box can be rented, so no
- * chat pays for tools it cannot use, but for {@link BOX_CHAT_TOOLS} in a chat running in a box; (devices) less the `devices` toolset likewise. Knowledge Graph:
- * the `knowledge` toolset only while the plugin is on, without the entry tools
- * ({@link KNOWLEDGE_SEARCH_TOOLS}) for a chat that sees no collection, and never the worker tools; a
- * worker session gets ONLY the worker tools. GPT Image: the `images` toolset only while it can make images. Machines: the
- * `machines` toolset only while one of the owner's machines is visible to agents. Tailnet previews: the `tailnet` toolset
- * only while Tailscale on the daemon host can serve HTTPS. Secrets management: the `secrets` toolset only while
- * the plugin is on.
+ * The chat tools a thread advertises, in catalog order: none always-Admin for a workflow-owned
+ * chat, each gated toolset only while its {@link ManifestInput} flag says it is usable (so no chat
+ * pays for tools it cannot use); a worker session gets ONLY the worker tools.
  */
-function advertisedChatTools(
-  catalog: readonly AnyOrquesterTool[],
-  workflowOwned: boolean,
-  boxesAvailable = false,
-  knowledge?: ManifestKnowledge,
-  devicesAvailable = false,
-  inBox = false,
-  imagesAvailable = false,
-  machinesAvailable = false,
-  tailnetAvailable = false,
-  secretsAvailable = false
-): string[] {
+function advertisedChatTools(input: ManifestInput): string[] {
+  const { thread, catalog, knowledge } = input;
   if (knowledge?.worker === true) return catalog.filter((tool) => KNOWLEDGE_WORKER_TOOLS.includes(tool.name)).map((tool) => tool.name);
   const knowledgeTool = (tool: AnyOrquesterTool): boolean => {
     if (KNOWLEDGE_WORKER_TOOLS.includes(tool.name)) return false;
@@ -130,24 +113,20 @@ function advertisedChatTools(
   return catalog
     .filter(
       (tool) =>
-        !(workflowOwned && tool.tier === "admin") &&
-        (boxesAvailable || tool.toolset !== "boxes" || (inBox && BOX_CHAT_TOOLS.includes(tool.name))) &&
-        (devicesAvailable || tool.toolset !== "devices") &&
-        (imagesAvailable || tool.toolset !== "images") &&
-        (machinesAvailable || tool.toolset !== "machines") &&
-        (tailnetAvailable || tool.toolset !== "tailnet") &&
-        (secretsAvailable || tool.toolset !== "secrets") &&
+        !(thread.workflowOwned && tool.tier === "admin") &&
+        (input.boxesAvailable || tool.toolset !== "boxes" || (thread.inBox && BOX_CHAT_TOOLS.includes(tool.name))) &&
+        (input.devicesAvailable || tool.toolset !== "devices") &&
+        (input.imagesAvailable || tool.toolset !== "images") &&
+        (input.machinesAvailable || tool.toolset !== "machines") &&
+        (input.tailnetAvailable || tool.toolset !== "tailnet") &&
+        (input.secretsAvailable || tool.toolset !== "secrets") &&
         knowledgeTool(tool)
     )
     .map((tool) => tool.name);
 }
 
 /** `dir` is `parent` or a directory inside it (lexically). */
-export const isWithinDir = (dir: string, parent: string): boolean => {
-  if (dir === "" || parent === "") return false;
-  const rel = relative(resolve(parent), resolve(dir));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-};
+export const isWithinDir = (dir: string, parent: string): boolean => dir !== "" && parent !== "" && isInside(parent, dir);
 
 /**
  * Whether a project-scope config in `dir` is one this thread's CLI loads: its project root, or a
@@ -183,8 +162,8 @@ function denyFor(thread: ManifestThread, servers: readonly DaemonPointingServer[
       server.scope === "project"
         ? server.projectPath !== undefined && loadsProjectConfigIn(thread, server.projectPath)
         : server.allHomes === true || server.home === thread.home;
-    // `loadedByHomes` is display only: a Codex denial of a server its config does not load is
-    // harmless (the session sends a disabled stub for it), so trust is never predicted here.
+    // A Codex denial of a server its config does not load is harmless (the session sends a
+    // disabled stub for it), so Codex's directory trust is never predicted here.
     if (inScope) names.add(server.name);
   }
   return [...names].sort();
@@ -193,34 +172,18 @@ function denyFor(thread: ManifestThread, servers: readonly DaemonPointingServer[
 /** The manifest of one thread. */
 export function buildSessionToolsManifest(input: ManifestInput): SessionToolsManifest {
   const knowledge = input.knowledge;
-  const tools = advertisedChatTools(
-    input.catalog,
-    input.thread.workflowOwned,
-    input.boxesAvailable === true,
-    knowledge,
-    input.devicesAvailable === true,
-    input.thread.inBox === true,
-    input.imagesAvailable === true,
-    input.machinesAvailable === true,
-    input.tailnetAvailable === true,
-    input.secretsAvailable === true
-  );
+  const tools = advertisedChatTools(input);
   const instructions =
     knowledge?.worker === true
       ? KNOWLEDGE_WORKER_INSTRUCTIONS
-      : composeOrquesterInstructions({
+      : // Each line names a tool, so it is written only where that tool is advertised.
+        composeOrquesterInstructions({
           workflowOwned: input.thread.workflowOwned,
-          // The boxes line names create_box: only where it is advertised.
           boxes: tools.includes("create_box"),
-          // The devices line names list_devices: only where it is advertised.
           devices: tools.includes("list_devices"),
-          // The images line names generate_image: only where it is advertised.
           images: tools.includes("generate_image"),
-          // The machines line names list_machines: only while a machine is visible to agents.
           machines: tools.includes("list_machines"),
-          // The secrets line names run_with_secrets: only while the plugin is on.
           secrets: tools.includes("run_with_secrets"),
-          // The line names knowledge_search: only where it is advertised.
           ...(knowledge?.enabled === true && tools.includes("knowledge_search")
             ? { knowledgeCollections: knowledge.visibleCollectionNames, ...(knowledge.graphs ? { knowledgeGraphs: knowledge.graphs } : {}) }
             : {})

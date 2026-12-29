@@ -7,15 +7,15 @@ use rt::testing::temp_dir;
 async fn an_atomic_write_replaces_the_file_with_its_mode_and_leaves_no_temp_behind() {
     let dir = temp_dir("orq-files-");
     let file = dir.join("a/b/meta.json");
-    atomic_write_file(&file, "one", None).await.unwrap();
-    atomic_write_file(&file, "two", None).await.unwrap();
+    atomic_write_file(&file, "one").await.unwrap();
+    atomic_write_file(&file, "two").await.unwrap();
     assert_eq!(read_file_or_null(&file).await.unwrap().as_deref(), Some("two"));
     assert_eq!(sync::stat(&file).unwrap().mode & 0o777, 0o600);
     assert_eq!(sync::readdir(&dir.join("a/b")).unwrap(), ["meta.json"]);
 
     // A rename that fails takes its temp away and reports the failure.
     sync::mkdir(&dir.join("a/b/dir/full"), MkdirOptions::RECURSIVE).unwrap();
-    assert!(atomic_write_file(&dir.join("a/b/dir"), "x", None).await.is_err());
+    assert!(atomic_write_file(&dir.join("a/b/dir"), "x").await.is_err());
     assert_eq!(sync::readdir(&dir.join("a/b")).unwrap().len(), 2);
 }
 
@@ -27,7 +27,7 @@ async fn a_missing_file_is_no_error_for_any_reader() {
     assert_eq!(file_size_or_zero(&file).await.unwrap(), 0);
     assert_eq!(read_file_window(&file, 0, None).await.unwrap(), None);
     assert_eq!(truncate_torn_tail(&file).await.unwrap(), 0);
-    assert_eq!(read_last_complete_line(&file).await, None);
+    assert_eq!(read_last_complete_line(&file).await.unwrap(), None);
     assert_eq!(read_file_or_null(&dir).await.unwrap_err().code(), Some("EISDIR"));
 }
 
@@ -87,6 +87,6 @@ async fn the_last_complete_line_is_whole_even_past_one_window() {
         (format!("a\n{long}\ntorn"), Some(long.as_str())),
         (format!("{long}\n"), Some(long.as_str())),
     ] {
-        assert_eq!(read_last_complete_line(&dir.write("log", &text)).await.as_deref(), last);
+        assert_eq!(read_last_complete_line(&dir.write("log", &text)).await.unwrap().as_deref(), last);
     }
 }

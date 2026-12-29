@@ -7,7 +7,7 @@ use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{
     FakeClock, RecordingLiveness, RuntimeEventOverrides, counter_id_gen, runtime_event_json,
 };
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
-use orq_agent_host_store_1::agent_host::store::tool_output::{ToolOutputJoin, join_tool_output, tool_output_window};
+use orq_agent_host_store_1::agent_host::store::tool_output::{ToolOutputJoin, join_tool_output};
 use orq_agent_host_store_1::agent_host::store::tool_output_cache::{ToolOutputCache, ToolOutputCacheOptions, create_tool_output_cache};
 use orq_agent_host_store_1::agent_host::store::{AgentThreadStore, ThreadStoreOptions, create_thread_store};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -115,39 +115,36 @@ fn cap_cuts_on_a_character_boundary() {
     assert!(join_tool_output(&events, "done") == Some(joined("call-1", &prefix, true, true)));
 }
 
-/// toolOutputWindow windows a whole join: the default and widest sizes, the end, and the flags
+/// a join's windows: the default size, the end, and at least one character
 #[test]
-fn window_of_a_whole_join() {
-    const TASK: &str = "bgshell:task-1";
-    let whole = joined(TASK, "one\n  two\n", false, true);
+fn windows_of_a_join() {
+    let join_of = |output: &str| {
+        let mut join = ToolOutputJoin::new("call-1");
+        join.push(&chunk("o1", "call-1", output));
+        join
+    };
     let window = |offset, text: &str, next_offset: Option<i64>| ThreadItemOutputWindowResponse {
-        tool_use_id: TASK.to_owned(),
+        tool_use_id: "call-1".to_owned(),
         offset,
         text: text.to_owned(),
         total_bytes: 10,
         next_offset,
         complete: false,
-        truncated: true,
+        truncated: false,
     };
-    assert_eq!(tool_output_window(&whole, query(0, 4)), window(0, "one\n", Some(4)));
-    assert_eq!(tool_output_window(&whole, query(4, 4)), window(4, "  tw", Some(8)));
+    let join = join_of("one\n  two\n");
+    assert_eq!(join.window(query(0, 4)), window(0, "one\n", Some(4)));
+    assert_eq!(join.window(query(4, 4)), window(4, "  tw", Some(8)));
     // No query at all: from 0, the default size: here the whole join, so no nextOffset.
-    assert_eq!(tool_output_window(&whole, query(None, None)), window(0, "one\n  two\n", None));
+    assert_eq!(join.window(query(None, None)), window(0, "one\n  two\n", None));
     // Past the end: at the end, empty, no nextOffset.
-    assert_eq!(tool_output_window(&whole, query(99, None)), window(10, "", None));
-    // maxBytes below 1 is one character; above the widest window it is the widest window.
-    assert_eq!(tool_output_window(&whole, query(None, 0)).text, "o");
-    let wide = joined(TASK, &"x".repeat(MIB + 10), false, true);
-    assert_eq!(tool_output_window(&wide, query(None, 10 * MIB as i64)).next_offset, Some(MIB as i64));
-    assert_eq!(tool_output_window(&wide, query(None, None)).next_offset, Some(65_536));
-    // Numbers no query string carries: an unbounded size is the widest, and any offset reads as bytes.
-    assert_eq!(tool_output_window(&wide, query(None, i64::MAX)).next_offset, Some(MIB as i64));
-    assert_eq!(tool_output_window(&whole, query(-5, 3)).offset, 0);
-    assert_eq!(tool_output_window(&whole, query(i64::MAX, None)).offset, 10);
+    assert_eq!(join.window(query(99, None)), window(10, "", None));
+    assert_eq!(join.window(query(None, 0)).text, "o");
+    assert_eq!(join_of(&"x".repeat(MIB + 10)).window(query(None, None)).next_offset, Some(65_536));
 }
 
-/// `ToolOutputJoin` answers the same windows from the events themselves, as they arrive: what is left of "a lone high surrogate at the
-/// join's end …" (see NOT_PORTED.md).
+/// A join answers from the events that arrived so far: what is left of "a lone high surrogate at the join's end …"
+/// (see NOT_PORTED.md).
 #[test]
 fn join_grows_with_its_events() {
     let mut join = ToolOutputJoin::new("call-1");
@@ -221,17 +218,17 @@ async fn append(store: &TestStore, events: Vec<AppendableDomainEvent>) -> Append
     appending(store, events).await.unwrap()
 }
 async fn read_whole(store: &TestStore, item_id: &str) -> Whole {
-    store.read_tool_output("t1", item_id).unwrap().await.unwrap()
+    store.read_tool_output("t1", item_id).await.unwrap()
 }
 async fn read_window(store: &TestStore, item_id: &str, window: ThreadItemOutputWindowQuery) -> Window {
-    store.read_tool_output_window("t1", item_id, window).unwrap().await.unwrap()
+    store.read_tool_output_window("t1", item_id, window).await.unwrap()
 }
 /// The text of the window at the start.
 async fn read_text(store: &TestStore, item_id: &str) -> String {
     read_window(store, item_id, query(None, None)).await.unwrap().text
 }
 async fn read_item(store: &TestStore, item_id: &str) -> Option<ThreadItem> {
-    store.read_item("t1", item_id).unwrap().await.unwrap()
+    store.read_item("t1", item_id).await.unwrap()
 }
 async fn read_activity(store: &TestStore, item_id: &str) -> Rc<ThreadActivityItem> {
     match read_item(store, item_id).await {
@@ -485,7 +482,7 @@ async fn concurrent_windows_join_each_chunk_once() {
     let lines: Vec<String> = (0..30).map(|i| format!("line {i}\n")).collect();
     let events = lines.iter().enumerate().flat_map(|(i, line)| [streamed(&format!("o{i}"), SHELL, line), noise(&format!("n{i}"))]);
     append(&store, events.collect()).await;
-    let started_at = |offset| store.read_tool_output_window("t1", "start", query(offset, 1_000)).unwrap();
+    let started_at = |offset| store.read_tool_output_window("t1", "start", query(offset, 1_000));
     let windows: Vec<_> = (0..6).map(|i| started_at(i * 7)).collect();
     let whole = lines.concat();
     for (i, window) in windows.into_iter().enumerate() {
@@ -660,7 +657,7 @@ async fn deletion_during_a_read_answers_the_recreated_thread() {
             Ok(())
         })
     });
-    let pending = store.read_tool_output_window("t1", "start", query(None, None)).unwrap();
+    let pending = store.read_tool_output_window("t1", "start", query(None, None));
     is_reading.await;
     store.delete_thread("t1").await.unwrap();
     append(&store, vec![created(), bare(), streamed("o1", SHELL, "new\n")]).await;
@@ -706,8 +703,8 @@ async fn rolled_back_append_never_reaches_the_cache() {
         }
         let (reader, seen) = (reader.clone(), seen.clone());
         Box::pin(async move {
-            let window = reader.read_tool_output_window("t1", "start", query(None, None)).unwrap().await?;
-            let whole = reader.read_tool_output("t1", "start").unwrap().await?;
+            let window = reader.read_tool_output_window("t1", "start", query(None, None)).await?;
+            let whole = reader.read_tool_output("t1", "start").await?;
             seen.replace(Some((window, whole)));
             Err(Error::new("EIO: fsync failed").with_code("EIO"))
         })

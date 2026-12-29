@@ -1,5 +1,5 @@
 /**
- * ACP client — the JSON-RPC error taxonomy (spec §4.5 Grok, §10).
+ * ACP client — the JSON-RPC error taxonomy.
  *
  * Ported from T3 Code (MIT): `packages/effect-acp/src/errors.ts`, translated
  * from Effect's tagged errors into plain classes.
@@ -55,7 +55,7 @@ export class AcpRpcError extends Error {
   /**
    * The peer's own `message`, undecorated. `Error.message` additionally
    * carries the method and the data for a human; re-sending THAT over the wire
-   * produced `"boom: Invalid params (bad)"` plus a duplicated `data` (R4 #15).
+   * produced `"boom: Invalid params (bad)"` plus a duplicated `data`.
    */
   readonly wireMessage: string;
 
@@ -87,23 +87,11 @@ export class AcpTransportClosedError extends Error {
   }
 }
 
-/** A line arrived that is not a JSON-RPC frame. Surfaced, never swallowed. */
-export class AcpProtocolError extends Error {
-  readonly line: string;
-
-  constructor(message: string, line: string) {
-    super(message);
-    this.name = "AcpProtocolError";
-    // Bounded: a malformed line can be a whole file's worth of bytes.
-    this.line = line.length > 512 ? `${line.slice(0, 512)}…` : line;
-  }
-}
-
-/** The §4.2 `runtime.error` class for a failure that reached the adapter. */
+/** The `runtime.error` class for a failure that reached the adapter. */
 export function classifyAcpError(
   error: unknown
 ): "provider_error" | "transport_error" | "validation_error" | "unknown" {
-  if (error instanceof AcpTransportClosedError || error instanceof AcpProtocolError) {
+  if (error instanceof AcpTransportClosedError) {
     return "transport_error";
   }
   if (error instanceof AcpRpcError) {
@@ -119,7 +107,7 @@ export function classifyAcpError(
 }
 
 /**
- * The account failure an RPC error names (workflows §5.4). By its CODE first — T3's typed
+ * The account failure an RPC error names. By its CODE first — T3's typed
  * rate-limit code is a usage limit, ACP's authentication-required code a refused login — and,
  * since CLI 1.0.34 produces neither code in any capture, by the CLI's own wording of a refused
  * login or an exhausted quota on the error's message or data ({@link grokAuthFailureText},
@@ -166,8 +154,8 @@ function grokAuthFailureText(text: string): boolean {
 }
 
 /**
- * The words of an exhausted quota on an RPC error: xAI's `…-usage-exhausted` 429 (the model
- * proxy's accepted risk, AGENTS.md), a bare 429 / "too many requests", or a rate / usage limit.
+ * The words of an exhausted quota on an RPC error: xAI's `…-usage-exhausted` 429, a bare 429 /
+ * "too many requests", or a rate / usage limit.
  */
 function grokUsageLimitText(text: string): boolean {
   return (

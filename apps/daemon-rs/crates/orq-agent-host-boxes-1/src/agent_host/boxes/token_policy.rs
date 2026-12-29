@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/token-policy.ts
 //!
-//! Agent host: when a box CLI's access token needs a fresh one (spec 2026-10-19 §7, Claude Code row; spikes doc (a)).
+//! Agent host: when a box CLI's access token needs a fresh one (Claude Code row).
 //!
 //! A CLI in a box holds only an access token: it can never refresh, so it can never race the host's refresher. Claude reads its token from
 //! a refresh-token-free `.credentials.json` in the box's config dir and re-reads that file on its next request, so before the token's

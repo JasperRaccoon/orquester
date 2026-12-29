@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session-tools.test.ts
 //!
-//! Claude's `orquester` session-tool server (design 2026-10-14 §1.2-§1.4): the in-process SDK server advertises the registered tools and calls
+//! Claude's `orquester` session-tool server: the in-process SDK server advertises the registered tools and calls
 //! them as the thread it was bound to; the launch options carry it, its pre-approval and its instruction block, and nothing secret.
 use crate::support::connect_in_process;
 use claude_sdk::{McpServerConfig, Options, PermissionResult, SystemPrompt, can_use_tool};
@@ -18,7 +18,6 @@ use orq_agent_host_support_1::agent_host::host_protocol::SessionToolsManifest;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_auth_1::session_tools::testing::{TEST_INSTRUCTIONS, TestChatTool, test_chat_tool};
 use orq_mcp_catalog_1::mcp::catalog::contract::ToolArgs;
-use orq_session_tools_1::session_tools::results::json_result;
 use rt::abort::{AbortController, AbortSignal};
 use rt::{Deferred, json};
 use serde_json::{Value, json};
@@ -75,7 +74,7 @@ async fn advertises_every_tool_and_calls_them_as_its_own_thread() {
 #[rt::test(paused)]
 async fn forwards_the_arguments_raw() {
     let input = z::shape([("limit", z::number().int().default(20)), ("text", z::string().optional())]);
-    let mut paged = TestChatTool::new("paged", input, |_: ToolArgs, _| async { Ok(json_result(ToolArgs::new())) });
+    let mut paged = TestChatTool::new("paged", input, |_: ToolArgs, _| async { Ok(ToolArgs::new()) });
     paged.title = Some("Paged".to_owned());
     paged.description = Some("Has a default.".to_owned());
     let tools = recording_session_tools(Some(Rc::new([test_chat_tool(paged)])), Default::default());
@@ -216,17 +215,17 @@ async fn options_attach_the_server_its_pre_approval_and_its_instructions() {
     // Nothing that reaches argv carries a credential: the SDK serialises an `sdk` server as its type and name only, and there is no token at
     // all.
     assert_eq!(json::to_value(server), json!({ "type": "sdk", "name": "orquester" }));
-    // A user-config server named `orquester` never connects (it would race ours, Task 6 probe); nothing else is denied without a manifest
+    // A user-config server named `orquester` never connects (it would race ours, probed); nothing else is denied without a manifest
     // denial.
     assert_eq!(denied(&options), json!([{ "serverName": "orquester" }]));
     assert_eq!(options.disallowed_tools, None);
 }
 
-/// "deny every daemon-pointing server twice: the server-level rule and deniedMcpServers (§12.1)"
+/// "deny every daemon-pointing server twice: the server-level rule and deniedMcpServers "
 #[rt::test(paused)]
 async fn options_deny_every_daemon_pointing_server_twice() {
     let deny = ["orquester_remote", "my.remote", "orquester"].map(str::to_owned).to_vec();
-    let tools = recording_session_tools(None, RecordingSessionToolsOptions { deny, instructions: None });
+    let tools = recording_session_tools(None, RecordingSessionToolsOptions { deny });
     let options = options_with(Some(launch_on(&tools, "t", AbortSignal::never()).await));
     // `mcp__orquester` would remove our own server's tools: never.
     assert_eq!(options.disallowed_tools.as_deref().unwrap(), ["mcp__orquester_remote", "mcp__my_remote"]);

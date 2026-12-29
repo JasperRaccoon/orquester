@@ -1,14 +1,15 @@
-// The session-addressed families' shared helpers (unified MCP design 2026-10-15 §4.3, §5.1, §5.2, §7.1, §13 a):
-// the scope claim of a call naming one session, content rights, the chat result frame (`notice`, `threadRef`), the
-// boundary cards of a session- or project-addressed call, and the Attention Center order. A module of its own, below
-// every family that uses it (`sessions.ts`, `output.ts`, `requests.ts`, `search.ts`, `messages.ts`, `lineage.ts`,
-// `watch.ts`), so none of them imports another for these.
+// The session-addressed families' shared helpers: the scope claim of a call naming one session,
+// content rights, the chat result frame (`notice`, `threadRef`), the boundary cards of a
+// session- or project-addressed call, and the Attention Center order. A module of its own,
+// below every family that uses it (`sessions.ts`, `output.ts`, `requests.ts`, `search.ts`,
+// `messages.ts`, `lineage.ts`, `watch.ts`), so none of them imports another for these.
 import type { ApprovalPreviewSection, SessionSummary } from "@orquester/api";
-import { RUNTIME_MODES, threadToolReference, UNTRUSTED_NOTICE, type RuntimeMode, type ThreadToolReference, type ThreadToolRelation } from "@orquester/api/agent-chat";
+import { threadToolReference, UNTRUSTED_NOTICE, type ThreadToolReference, type ThreadToolRelation } from "@orquester/api/agent-chat";
 import { canonicalProject, resolveProject, type CanonicalProject } from "../addressing.ts";
-import type { ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { agentLabel, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
+import { breadth } from "../gate/turn-policy.ts";
 import { findSession, listSessions } from "../reads.ts";
 import { clipText, MAX_ECHO_CHARS, resultBytes } from "../result.ts";
 
@@ -19,20 +20,12 @@ import { clipText, MAX_ECHO_CHARS, resultBytes } from "../result.ts";
 /** The calling chat, or null for an external caller. */
 export const threadCaller = (caller: ToolCaller): ThreadCaller | null => (caller.kind === "thread" ? caller : null);
 
-const AGENT_LABELS: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
-
-/** The caller as a card's title names it ("An agent" for an external caller). */
-export const agentLabel = (caller: ToolCaller): string => (caller.kind === "thread" ? (AGENT_LABELS[caller.agentId] ?? caller.agentId) : "An agent");
-
 // ---------------------------------------------------------------------------
-// Content rights and the scope claim (§5.1, §5.2, §13 a)
+// Content rights and the scope claim
 // ---------------------------------------------------------------------------
-
-/** A permission mode's breadth; an unknown one is the narrowest (fail closed). */
-const breadth = (mode: RuntimeMode): number => RUNTIME_MODES.indexOf(mode);
 
 /**
- * Whether a chat caller may read the CONTENT of a target project without a card (§5.2, §13 a): its own project
+ * Whether a chat caller may read the CONTENT of a target project without a card: its own project
  * always; another project of its workspace from `auto`; any other project — and every project when the caller has
  * none — only in `full-access`. A target in no project never is. The caller itself always is.
  */
@@ -62,7 +55,7 @@ export async function sessionAmongTabs(api: DaemonApi, sessionId: string): Promi
 }
 
 /**
- * The scope claim of a call naming one session (§5.1): the session and — for a chat caller — its canonical project,
+ * The scope claim of a call naming one session: the session and — for a chat caller — its canonical project,
  * which the gate classifies (the caller itself is its own project: no project claimed). A session in no project is
  * refused to chat callers (it lies in no project they could be allowed into). External callers claim the session only:
  * they are full trust, and the tool validates the address itself. `causesTurnIn` defaults to none.
@@ -82,7 +75,7 @@ export async function sessionClaim(
 }
 
 // ---------------------------------------------------------------------------
-// The chat result frame (§4.3)
+// The chat result frame
 // ---------------------------------------------------------------------------
 
 /** `notice`: a chat caller reading another chat's words is told they are data, first thing in the result. */
@@ -115,7 +108,7 @@ export function chatFrame(caller: ToolCaller, sessions: readonly SessionSummary[
 }
 
 // ---------------------------------------------------------------------------
-// Boundary cards (§7.1): composed from structured arguments, never the raw arguments
+// Boundary cards: composed from structured arguments, never the raw arguments
 // ---------------------------------------------------------------------------
 
 /** `workspace/project`, or a phrase when the path is no project. */

@@ -1,9 +1,9 @@
 /**
  * Automated workflows — the JSON tree viewer's rules (a block's input, output
- * and error detail in the run view, workflows spec §7.3): what kind a value
+ * and error detail in the run view): what kind a value
  * is, its one-line preview, its children one page at a time, the expression
  * path of a child (`nodes.Review.output.items[0]["a key"]` — the `{{…}}`
- * grammar of §3.3, so a copied path pastes straight into a prompt), and the
+ * grammar, so a copied path pastes straight into a prompt), and the
  * text a copy puts on the clipboard.
  *
  * Every function is bounded: a preview reads a few keys, a page reads its own
@@ -83,8 +83,19 @@ export function jsonChildren(value: unknown, path: string, offset = 0, limit = 1
   return [];
 }
 
+/** The entry `keys` lead to from `root`, as the value is now; null when nothing is there. */
+export function jsonEntryAt(root: JsonEntry, keys: readonly (string | number)[]): JsonEntry | null {
+  let entry = root;
+  for (const key of keys) {
+    const parent = entry.value;
+    if (!isJsonContainer(parent) || Array.isArray(parent) !== (typeof key === "number") || !Object.hasOwn(parent, key)) return null;
+    entry = { key, path: jsonChildPath(entry.path, key), value: (parent as Record<string | number, unknown>)[key] };
+  }
+  return entry.value === undefined ? null : entry;
+}
+
 /** A string for a preview: quoted, one line, cut at `max` characters. */
-export function previewString(text: string, max = 80): string {
+function previewString(text: string, max = 80): string {
   const flat = text.replace(/\s*\n\s*/g, " ⏎ ");
   const cut = flat.length > max ? `${flat.slice(0, Math.max(1, max - 1))}…` : flat;
   return JSON.stringify(cut).replace(/\\"/g, '"');
@@ -142,14 +153,14 @@ export function jsonCopyText(value: unknown): string {
 }
 
 /** Open by default: the root and — when small — its first level. */
-export function jsonDefaultExpanded(depth: number, value: unknown, maxDepth = 1): boolean {
+export function jsonDefaultExpanded(depth: number, value: unknown): boolean {
   if (!isJsonContainer(value)) return false;
   if (depth === 0) return true;
-  return depth <= maxDepth && jsonChildCount(value) <= 20;
+  return depth === 1 && jsonChildCount(value) <= 20;
 }
 
 /** Strings longer than this show their head and a "Show all" (a 2 MiB agent reply must not freeze the view). */
-export const JSON_STRING_CLIP = 2_000;
+const JSON_STRING_CLIP = 2_000;
 
 /** A long string's head for display, and whether it was cut. */
 export function clipString(text: string, max = JSON_STRING_CLIP): { text: string; clipped: boolean } {

@@ -1,9 +1,12 @@
 /**
- * Agent host — the one error a box launch fails with (spec 2026-10-19 §8.5).
+ * Agent host — the one error a box launch fails with.
  *
  * Its message is what the chat shows: written for the user, naming the box
  * step that failed and what to do. Never a token, never a secret.
  */
+
+import { BOX_DISCONNECTED } from "../../boxes/client/mux.ts";
+import { excerpt } from "../../error-text.ts";
 
 export type BoxLaunchErrorCode =
   | "BOX_UNAVAILABLE"
@@ -27,9 +30,15 @@ export class BoxLaunchError extends Error {
   }
 }
 
+/** A failure that only says the box's link went away: the daemon's (`BOX_NOT_READY`, `BOX_DISCONNECTED`) or this host's own. */
+export function isLinkDrop(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === BOX_DISCONNECTED || code === "BOX_NOT_READY";
+}
+
 /** One line of a failure detail, for a user-facing message (no stack, bounded). */
 export function describeBoxFailure(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const line = text.trim().split("\n", 1)[0] ?? "";
-  return line.length > 300 ? `${line.slice(0, 300)}…` : line;
+  return excerpt(line, 300);
 }

@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { createIncrementalMarkdownPlugin } from "./incremental";
+import { remarkChatMath } from "./math";
 
 function stream() {
   const plugin = createIncrementalMarkdownPlugin();
@@ -48,4 +49,16 @@ test("a BOM inside streamed text remains an interior character", () => {
   render(`${FENCE}tail`);
   const result = render(`${FENCE}\uFEFFtail`);
   assert.ok(result.includes("\uFEFFtail"));
+});
+
+test("math that first appears after a cached fence is parsed while the message streams", () => {
+  const plugin = createIncrementalMarkdownPlugin() as unknown as typeof remarkGfm;
+  const math = remarkChatMath as unknown as typeof remarkGfm;
+  const render = (children: string, remarkPlugins: Array<typeof remarkGfm>) =>
+    renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins, children }));
+  render(`${FENCE}so `, [remarkGfm, plugin]);
+  const source = `${FENCE}so \\(x^2\\) and\n\n$$\ny\n$$`;
+  const streamed = render(source, [remarkGfm, math, plugin]);
+  assert.ok(streamed.includes("math-inline") && streamed.includes("math-display"), streamed);
+  assert.equal(streamed, render(source, [remarkGfm, math]));
 });

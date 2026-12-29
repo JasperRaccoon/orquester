@@ -198,7 +198,6 @@ async fn read(file: &dyn AsyncBuffer, options: &Json) -> Result<String, Error> {
         columns: columns.as_deref(),
         row_start: options["rowStart"].as_u64(),
         row_end: options["rowEnd"].as_u64(),
-        compressors: (options["compressors"] != false).then_some(compressors),
         utf8: options["utf8"].as_bool(),
     };
     Ok(dump_rows(&parquet_read_objects(file, options).await?))
@@ -206,7 +205,7 @@ async fn read(file: &dyn AsyncBuffer, options: &Json) -> Result<String, Error> {
 
 async fn show(file: &dyn AsyncBuffer, dates: bool) -> Result<String, Error> {
     let metadata = parquet_metadata_async(file, Default::default()).await?;
-    let rows = parquet_read_objects(file, ReadOptions { metadata: Some(&metadata), compressors: Some(compressors), ..Default::default() }).await?;
+    let rows = parquet_read_objects(file, ReadOptions { metadata: Some(&metadata), ..Default::default() }).await?;
     let seen = |v: &Value| match v {
         Value::BigInt(n) => Some(Value::string(n.to_string())),
         Value::Bytes(b) => Some(Value::string(format!("0x…({}B)", b.len()))),

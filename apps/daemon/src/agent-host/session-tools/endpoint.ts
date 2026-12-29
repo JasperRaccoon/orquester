@@ -1,6 +1,6 @@
 /**
  * Agent host — the loopback MCP endpoint Codex, Grok and OpenCode reach their
- * `orquester` tools through (design §1.2): Streamable HTTP, stateless, JSON
+ * `orquester` tools through: Streamable HTTP, stateless, JSON
  * responses, on `127.0.0.1:<ephemeral port>/mcp`, one listener per host
  * process, started on the first credential issued.
  *
@@ -8,12 +8,12 @@
  * `credentials.ts`) — anything else is a 401 — and the thread a call acts as
  * is the one that credential was issued for, never anything in the request.
  *
- * The list a request is served is its thread's CURRENT list (`listFor`, the manifest's names —
- * unified MCP design 2026-10-15 §9.4). Stateless, so nothing is pushed: a changed list reaches a
+ * The list a request is served is its thread's CURRENT list (`listFor`, the manifest's names).
+ * Stateless, so nothing is pushed: a changed list reaches a
  * provider that re-lists on its own or through its session's restart.
  *
  * `/mcp/denied` (no credential, nothing of any thread) is the inert server a denied MCP server name
- * is shadowed with (Grok: an ACP entry replaces the user's config entry of that name, §12.1): it
+ * is shadowed with (Grok: an ACP entry replaces the user's config entry of that name): it
  * lists no tools and refuses every call.
  *
  * Cancellation: a provider that cancels a call sends `notifications/cancelled`
@@ -80,6 +80,27 @@ async function readBody(req: IncomingMessage): Promise<Buffer | null> {
   return Buffer.concat(chunks);
 }
 
+/** The parsed body of a POST; null once the request was refused. */
+async function readMessage(req: IncomingMessage, res: ServerResponse): Promise<{ body: unknown } | null> {
+  if (req.method !== "POST") {
+    // Stateless: no server-initiated stream, no session to delete.
+    req.resume();
+    jsonRpcError(res, 405, -32000, "Method not allowed.", { allow: "POST" });
+    return null;
+  }
+  const raw = await readBody(req);
+  if (raw === null) {
+    jsonRpcError(res, 413, -32600, "Request too large");
+    return null;
+  }
+  try {
+    return { body: JSON.parse(raw.toString("utf8")) as unknown };
+  } catch {
+    jsonRpcError(res, 400, -32700, "Parse error");
+    return null;
+  }
+}
+
 /** The JSON-RPC ids a body's `notifications/cancelled` messages name. */
 function cancelledRequestIds(body: unknown): Array<string | number> {
   const messages = Array.isArray(body) ? body : [body];
@@ -111,7 +132,8 @@ export async function startSessionToolsEndpoint(options: SessionToolsEndpointOpt
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const path = (req.url ?? "").split("?")[0];
     if (path === SESSION_TOOLS_DENIED_PATH) {
-      await serveStateless(req, res, () => buildDeniedMcpServer());
+      const message = await readMessage(req, res);
+      if (message !== null) await connectAndHandle(buildDeniedMcpServer(), req, res, message.body);
       return;
     }
     if (path !== SESSION_TOOLS_ENDPOINT_PATH) {
@@ -124,38 +146,16 @@ export async function startSessionToolsEndpoint(options: SessionToolsEndpointOpt
       jsonRpcError(res, 401, -32001, "Unauthorized");
       return;
     }
-    if (req.method !== "POST") {
-      // Stateless: no server-initiated stream, no session to delete.
-      req.resume();
-      jsonRpcError(res, 405, -32000, "Method not allowed.", { allow: "POST" });
-      return;
-    }
-    const raw = await readBody(req);
-    if (raw === null) {
-      jsonRpcError(res, 413, -32600, "Request too large");
-      return;
-    }
-    let body: unknown;
-    try {
-      body = JSON.parse(raw.toString("utf8"));
-    } catch {
-      jsonRpcError(res, 400, -32700, "Parse error");
-      return;
-    }
+    const message = await readMessage(req, res);
+    if (message === null) return;
+    const { body } = message;
     for (const requestId of cancelledRequestIds(body)) {
       inFlight.get(key(scope.grantId, requestId))?.abort();
     }
 
-    // Everything this request started ends with its connection.
-    const connection = new AbortController();
-    res.on("close", () => {
-      if (!res.writableFinished) connection.abort();
-    });
-
     const mcp = buildSessionToolsMcpServer(options.listFor(scope), async (invocation) => {
       const call = new AbortController();
       const abort = () => call.abort();
-      connection.signal.addEventListener("abort", abort, { once: true });
       invocation.signal.addEventListener("abort", abort, { once: true });
       const id = invocation.requestId === undefined ? null : key(scope.grantId, invocation.requestId);
       if (id !== null) inFlight.set(id, call);
@@ -163,7 +163,6 @@ export async function startSessionToolsEndpoint(options: SessionToolsEndpointOpt
         return await options.invoke(scope, { ...invocation, signal: call.signal });
       } finally {
         if (id !== null && inFlight.get(id) === call) inFlight.delete(id);
-        connection.signal.removeEventListener("abort", abort);
         invocation.signal.removeEventListener("abort", abort);
       }
     });
@@ -179,34 +178,13 @@ export async function startSessionToolsEndpoint(options: SessionToolsEndpointOpt
       enableDnsRebindingProtection: true,
       allowedHosts: [`127.0.0.1:${port}`, `localhost:${port}`]
     });
+    // Everything this request started ends with its connection: the close aborts its calls' signals.
     res.on("close", () => {
       void transport.close();
       void mcp.close();
     });
     await mcp.connect(transport);
     await transport.handleRequest(req, res, body);
-  };
-
-  /** The inert server: POST only, a parsed body, nothing else read. */
-  const serveStateless = async (req: IncomingMessage, res: ServerResponse, build: () => McpServer): Promise<void> => {
-    if (req.method !== "POST") {
-      req.resume();
-      jsonRpcError(res, 405, -32000, "Method not allowed.", { allow: "POST" });
-      return;
-    }
-    const raw = await readBody(req);
-    if (raw === null) {
-      jsonRpcError(res, 413, -32600, "Request too large");
-      return;
-    }
-    let body: unknown;
-    try {
-      body = JSON.parse(raw.toString("utf8"));
-    } catch {
-      jsonRpcError(res, 400, -32700, "Parse error");
-      return;
-    }
-    await connectAndHandle(build(), req, res, body);
   };
 
   await new Promise<void>((resolve, reject) => {

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { ChevronDown, MessageCircleQuestion, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../../lib/cn";
+import { noticeOnFailure } from "../../lib/launch-notice";
 import { shortAccountLabel } from "../../lib/account-label";
 import { AdaptiveMenu, Badge, ConfirmDialog, DropdownItem, Glide } from "../ui";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
@@ -21,13 +22,13 @@ import {
   useProjectTabs,
   type ProjectTab
 } from "../../store/app";
-import { canRenameTab, tabIcon, tabTitle, TabUnreadMark, useTabActions } from "./tab-parts";
+import { canRenameTab, tabIcon, TabRenameInput, tabTitle, TabUnreadMark, useTabActions } from "./tab-parts";
 import { useTabMotion } from "./use-tab-motion";
 
 /**
- * A forked or delegated chat's mark (thread lineage, spec 2026-10-14 §6),
- * titled with its parent's current title. Its own component, so only this tab
- * re-renders when a title changes.
+ * A forked or delegated chat's mark, titled with
+ * its parent's current title. Its own component, so
+ * only this tab re-renders when a title changes.
  */
 const TabLineageMark: React.FC<{ session: ReturnType<typeof tabSession> }> = ({ session }) => {
   const lineage = session?.lineage;
@@ -55,36 +56,6 @@ const TabDelegateAttentionMark: React.FC<{ sessionId: string }> = ({ sessionId }
     <span role="img" aria-label={label} title={label} data-delegate-attention={waiting.length} className="inline-flex shrink-0 text-warn">
       <MessageCircleQuestion size={11} strokeWidth={2} aria-hidden />
     </span>
-  );
-};
-
-/** Small inline editor shown in place of a tab label while renaming. */
-const TabRenameInput: React.FC<{
-  initial: string;
-  onSubmit: (value: string) => void;
-  onCancel: () => void;
-}> = ({ initial, onSubmit, onCancel }) => {
-  const [value, setValue] = useState(initial);
-  return (
-    <input
-      autoFocus
-      value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      onBlur={() => onSubmit(value)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          onSubmit(value);
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          onCancel();
-        }
-      }}
-      aria-label="Tab name"
-      className="h-6 w-36 rounded bg-neutral-900 px-1.5 text-ui text-neutral-50 outline-none ring-1 ring-accent coarse:h-8 max-sm:text-base"
-    />
   );
 };
 
@@ -343,7 +314,7 @@ export const TabStrip: React.FC = () => {
               ? shortAccountLabel(agentAccounts?.accounts.find((a) => a.id === accountId)?.label)
               : undefined;
             // A pre-chat agent terminal still reattaches until its tab is closed
-            // (§5.2 migration), so it says so rather than being mistaken for a chat
+            // (migration), so it says so rather than being mistaken for a chat
             // tab that failed to render. Nothing creates one any more.
             const legacy = session !== null && isLegacyAgentTerminal(session);
             const editing = editingId === tab.id;
@@ -449,6 +420,7 @@ export const TabStrip: React.FC = () => {
                 {tab.type === "agent-chat" ? <TabUnreadMark sessionId={tab.id} /> : null}
                 {editing ? (
                   <TabRenameInput
+                    className="h-6 w-36 rounded bg-neutral-900 px-1.5 text-ui text-neutral-50 outline-none ring-1 ring-accent coarse:h-8 max-sm:text-base"
                     initial={title}
                     onSubmit={(value) => {
                       setEditingId(null);
@@ -537,7 +509,7 @@ export const TabStrip: React.FC = () => {
         danger
         onCancel={() => setConfirmDelete(null)}
         onConfirm={() => {
-          if (confirmDelete) void deleteTodo(confirmDelete.todoId);
+          if (confirmDelete) void noticeOnFailure(deleteTodo(confirmDelete.todoId), `Could not delete ${confirmDelete.name}`);
           setConfirmDelete(null);
         }}
       />

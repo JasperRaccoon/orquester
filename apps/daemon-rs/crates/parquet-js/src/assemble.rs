@@ -1,6 +1,6 @@
 //! Nested values from flat ones: Dremel levels to lists, columns to structs and maps (`assemble.js`).
 use crate::decoded::Decoded;
-use crate::reader::{null_read, undefined_read};
+use crate::reader::null_read;
 use crate::schema::{SchemaTree, is_list_like, is_map_like, max_definition_level};
 use crate::value::{Object, Value, key_set};
 use crate::variant::decode_variant_column;
@@ -49,7 +49,7 @@ pub(crate) fn assemble_lists(output: Vec<Value>, definition_levels: &[i32], repe
                 match stack.last_mut().and_then(Vec::pop) {
                     Some(Value::Array(list)) => stack.push(Rc::unwrap_or_clone(list)),
                     Some(Value::Null) => return Err(null_read("at")),
-                    _ => return Err(undefined_read("at")),
+                    _ => return Err(Error::undefined_read("at")),
                 }
                 definition += 1;
             }
@@ -183,9 +183,9 @@ fn flatten_at_depth(items: &mut [Value], depth: usize) -> Result<()> {
     for item in items {
         match (&mut *item, depth) {
             (Value::Null, 0) => return Err(null_read("0")),
-            (Value::Undefined, 0) => return Err(undefined_read("0")),
+            (Value::Undefined, 0) => return Err(Error::undefined_read("0")),
             (Value::Null, _) => return Err(null_read("length")),
-            (Value::Undefined, _) => return Err(undefined_read("length")),
+            (Value::Undefined, _) => return Err(Error::undefined_read("length")),
             (Value::Array(list), 0) => *item = list.first().cloned().unwrap_or_default(),
             (Value::Array(list), _) => flatten_at_depth(Rc::<Vec<Value>>::make_mut(list), depth - 1)?,
             (_, 0) => *item = Value::Undefined,
@@ -198,7 +198,7 @@ fn flatten_at_depth(items: &mut [Value], depth: usize) -> Result<()> {
 fn assemble_maps(keys: &[Value], values: &[Value], depth: usize) -> Result<Vec<Value>> {
     let list = |v: Option<&Value>| match v {
         Some(Value::Array(a)) => Ok(Some(a.clone())),
-        None | Some(Value::Undefined) => Err(undefined_read(if depth > 0 { "length" } else { "0" })),
+        None | Some(Value::Undefined) => Err(Error::undefined_read(if depth > 0 { "length" } else { "0" })),
         Some(Value::Null) => Err(null_read(if depth > 0 { "length" } else { "0" })),
         _ => Ok(None),
     };
@@ -241,7 +241,7 @@ fn invert_struct(keys: &Rc<indexmap::IndexSet<Rc<str>>>, columns: Vec<Vec<Value>
             Value::Array(list) => Ok(Rc::unwrap_or_clone(list)),
             // The first column only decides the length.
             Value::Null if i > 0 => Err(null_read("length")),
-            Value::Undefined if i > 0 => Err(undefined_read("length")),
+            Value::Undefined if i > 0 => Err(Error::undefined_read("length")),
             _ => Ok(Vec::new()),
         };
         // Without a first list there is nothing to read the others for.

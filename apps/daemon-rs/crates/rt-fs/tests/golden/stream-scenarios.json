@@ -54,10 +54,6 @@
   "b AbortError/ABORT_ERR/The operation was aborted",
   "threw AbortError/ABORT_ERR/The operation was aborted Error/-/stop"
  ],
- "finished_abort": [
-  "threw AbortError/ABORT_ERR/The operation was aborted Error/-/stop",
-  "false ok 0"
- ],
  "option_signal": [
   "error AbortError/ABORT_ERR/The operation was aborted",
   "close",

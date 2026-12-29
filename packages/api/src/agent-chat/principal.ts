@@ -1,6 +1,5 @@
 /**
- * Who is acting on a daemon route (unified MCP design 2026-10-15; coordinator rulings on the agent
- * principal, rounds 1 and 2).
+ * Who is acting on a daemon route.
  *
  * Several routes behave differently when the caller is an in-chat AGENT acting through an
  * Orquester tool, or an EXTERNAL MCP client: what an agent creates is stamped `agentCreated` /
@@ -9,7 +8,7 @@
  * never come from anything a network client can write — not a body field, not a header value it
  * chooses.
  *
- * ## How the principal travels (requirements for Task 2)
+ * ## How the principal travels
  *
  * 1. **One process-wide registry.** The daemon holds ONE in-memory `nonce → {principal, expiresAt}`
  *    registry shared by both Fastify apps (unix-socket and remote HTTP).
@@ -59,11 +58,11 @@
  * - every field of the reply-subscription routes, which exist on the socket app only. When the
  *   request carries an agent principal, its `threadId` must equal `fromThreadId` (403 otherwise).
  *
- * ## Trust assumption (spec §12.6)
+ * ## Trust assumption
  *
  * The unix socket is unauthenticated, trusted local control. An agent that runs shell commands as
  * the daemon's OS user can reach it, and so can set `causedBy`, post reply subscriptions, answer
- * its own cards, or edit `agent-tools.json`. Spec §12.6 accepts this: cards, denials, grants and
+ * its own cards, or edit `agent-tools.json`. Spec accepts this: cards, denials, grants and
  * principals protect against model mistakes and injected tool calls, not against an agent
  * deliberately subverting its host. Nothing here may be weakened on the REMOTE app on that ground:
  * there, socket-trusted fields are stripped and only live in-process tokens carry a principal.

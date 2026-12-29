@@ -5,7 +5,8 @@ import {
   selectHeldAccountsToRefresh,
   mergeClaudeRefreshedCreds,
   refreshClaudeToken,
-  mergeCodexRefreshedTokens
+  mergeCodexRefreshedTokens,
+  refreshCodexToken
 } from "./agent-account-refresh.ts";
 import type { AgentAccountRecord } from "@orquester/config";
 
@@ -97,4 +98,14 @@ test("mergeCodexRefreshedTokens preserves account_id and overwrites tokens", () 
   assert.equal(merged.tokens.id_token, "newi");
   assert.equal(merged.tokens.account_id, "acc");
   assert.equal(merged.OPENAI_API_KEY, null);
+});
+
+test("a Codex answer whose id_token is null keeps the stored id token", async (t) => {
+  const fake: typeof fetch = async () =>
+    new Response(JSON.stringify({ access_token: "new", refresh_token: "newr", id_token: null }), { status: 200 });
+  t.mock.method(globalThis, "fetch", fake);
+  const out = await refreshCodexToken("r");
+  assert.ok(out.ok);
+  const merged = mergeCodexRefreshedTokens({ tokens: { access_token: "old", refresh_token: "oldr", id_token: "oldi" } }, out);
+  assert.deepEqual(merged.tokens, { access_token: "new", refresh_token: "newr", id_token: "oldi" });
 });

@@ -1,4 +1,4 @@
-// Automated workflows — branch/tag name globs for the git triggers (spec §6.2).
+// Automated workflows — branch/tag name globs for the git triggers.
 //
 // `@orquester/config`'s glob is a PATH matcher (an unanchored term is `**/term`, a metachar-free
 // term also matches everything beneath it), which is wrong for a ref name: `feature/*` must not

@@ -1,5 +1,5 @@
 /**
- * The Connection card (spec §6): how boxes reach this daemon — its public
+ * The Connection card: how boxes reach this daemon — its public
  * HTTPS address, or Tailscale (an API token or an OAuth client, and the
  * daemon's tailnet address). The form edits a draft; Save sends only what
  * changed, and secrets only when typed (they are write-only).
@@ -7,7 +7,7 @@
 
 import type { BoxConnectionMode, BoxConnectionSettings, SetBoxConnectionRequest } from "@orquester/api";
 
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import type { Tone } from "../../settings/primitives";
 
 export type TailscaleCredentialKind = "api-token" | "oauth";
@@ -36,6 +36,28 @@ export function connectionDraft(settings: BoxConnectionSettings | null): Connect
     oauthClientSecret: "",
     workloadClientId: settings?.tailscale.workloadIdentity?.clientId ?? "",
     workloadAudience: settings?.tailscale.workloadIdentity?.audience ?? ""
+  };
+}
+
+/**
+ * The draft after "Set up for me" saved the mode and the tailnet address: those
+ * come from the daemon, and what the user typed in another field and has not
+ * saved (`before`: the settings it was typed over) stays.
+ */
+export function draftAfterSetup(
+  draft: ConnectionDraft,
+  before: BoxConnectionSettings,
+  next: BoxConnectionSettings
+): { draft: ConnectionDraft; unsaved: boolean } {
+  const stored = connectionDraft(before);
+  const saved = connectionDraft(next);
+  const typed: Partial<ConnectionDraft> = {};
+  for (const field of ["publicUrl", "apiToken", "oauthClientId", "oauthClientSecret", "workloadClientId", "workloadAudience"] as const) {
+    if (draft[field].trim() !== stored[field]) typed[field] = draft[field];
+  }
+  return {
+    draft: { ...saved, daemonUrl: saved.daemonUrl || draft.daemonUrl, credentialKind: draft.credentialKind, ...typed },
+    unsaved: Object.keys(typed).length > 0
   };
 }
 
@@ -191,5 +213,5 @@ export function tailscaleSetupFailure(err: unknown): { message: string; commands
     record.code === "BOX_TAILSCALE_NEEDS_PERMISSION" && Array.isArray(record.commands)
       ? record.commands.filter((command): command is string => typeof command === "string" && command.length > 0 && command.length < 500).slice(0, 4)
       : [];
-  return { message: boxesErrorText(err, "Tailscale could not be set up."), commands };
+  return { message: errorText(err, "Tailscale could not be set up."), commands };
 }

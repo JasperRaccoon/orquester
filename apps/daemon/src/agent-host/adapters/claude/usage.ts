@@ -1,6 +1,6 @@
 /**
- * Claude adapter — token usage and subscription windows (spec §4.1, §4.2,
- * §4.5 "Token usage").
+ * Claude adapter — token usage
+ * and subscription windows.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts` (the usage normalisers)
@@ -12,10 +12,10 @@
  *
  * - `usage_EXPERIMENTAL…` (during the probe) reports every window at once as
  *   0–100 percentages with ISO reset times.
- * - `rate_limit_event` (streamed during a turn) names one window at a time,
- *   with an epoch-seconds reset — and, on CLI 2.1.210, **no percentage at
- *   all** (fixtures/claude README observation 16), which is why that path can
- *   only mark the cached snapshot stale.
+ * - `rate_limit_event` (streamed during a turn) carries both account windows as
+ *   0–1 fractions with epoch-seconds resets on CLI 2.1.280; a 2.1.210 frame
+ *   has no percentage (fixtures/claude README observation 16) and only marks
+ *   the cached snapshot stale.
  */
 
 import type {
@@ -27,6 +27,7 @@ import type {
   ThreadTokenUsage,
   TurnTokenUsage
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { nonNegativeInt } from "./classify.ts";
 
@@ -67,15 +68,15 @@ function lastClaudeUsageIteration(
   const iterations = Array.isArray(value.iterations) ? value.iterations : [];
   for (let index = iterations.length - 1; index >= 0; index -= 1) {
     const iteration: unknown = iterations[index];
-    if (iteration !== null && typeof iteration === "object" && !Array.isArray(iteration)) {
-      return iteration as Record<string, unknown>;
+    if (isRecord(iteration)) {
+      return iteration;
     }
   }
   return undefined;
 }
 
 export function claudeTotalProcessedTokens(value: unknown): number | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const usage = value as Record<string, unknown>;
@@ -90,7 +91,7 @@ export function claudeTotalProcessedTokens(value: unknown): number | undefined {
 /**
  * The context-meter snapshot, plus `lastUsedTokens` — the before-value a
  * compaction boundary reports. `ThreadTokenUsage` on the wire has no such
- * field (§4.2 puts it on `thread.state.changed {beforeTokens}` instead), so it
+ * field (it is on `thread.state.changed {beforeTokens}` instead), so it
  * stays internal to this module and its caller.
  */
 export interface ClaudeTokenUsageSnapshot extends ThreadTokenUsage {
@@ -101,19 +102,13 @@ function makeTokenUsageSnapshot(input: {
   activeTokens: number;
   contextWindow?: number;
   totalProcessedTokens?: number;
-  lastUsedTokens?: number;
-}): ClaudeTokenUsageSnapshot | undefined {
-  const activeTokens = finiteNonNegativeInteger(input.activeTokens);
-  if (activeTokens === undefined || activeTokens <= 0) {
-    return undefined;
-  }
+}): ClaudeTokenUsageSnapshot {
+  const { activeTokens } = input;
   const maxTokens = finitePositiveInteger(input.contextWindow);
   const usedTokens = maxTokens !== undefined ? Math.min(activeTokens, maxTokens) : activeTokens;
-  const lastUsedTokens = finiteNonNegativeInteger(input.lastUsedTokens) ?? usedTokens;
   const totalProcessedTokens = finiteNonNegativeInteger(input.totalProcessedTokens);
   return {
     usedTokens,
-    lastUsedTokens,
     ...(totalProcessedTokens !== undefined && totalProcessedTokens > usedTokens
       ? { totalProcessedTokens }
       : {}),
@@ -131,11 +126,8 @@ export function normalizeActiveTokenUsage(
     return undefined;
   }
   const usage = value as Record<string, unknown>;
-  const activeUsage = lastClaudeUsageIteration(usage) ?? usage;
-  const activeTokens =
-    claudeTotalProcessedTokens(activeUsage) ??
-    claudeUsageInputTokens(activeUsage) + claudeUsageOutputTokens(activeUsage);
-  if (activeTokens <= 0) {
+  const activeTokens = claudeTotalProcessedTokens(lastClaudeUsageIteration(usage) ?? usage);
+  if (activeTokens === undefined) {
     return undefined;
   }
   return makeTokenUsageSnapshot({
@@ -157,12 +149,12 @@ const PROMPT_CACHE_5M_MS = 5 * 60_000;
  */
 // Adapted from T3 Code (MIT): apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 export function claudePromptCacheTtlMs(value: unknown): number | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const usage = value as Record<string, unknown>;
   const creation = usage.cache_creation ?? lastClaudeUsageIteration(usage)?.cache_creation;
-  if (creation === null || typeof creation !== "object" || Array.isArray(creation)) {
+  if (!isRecord(creation)) {
     return undefined;
   }
   const split = creation as Record<string, unknown>;
@@ -178,7 +170,7 @@ export function toThreadTokenUsage(snapshot: ClaudeTokenUsageSnapshot): ThreadTo
 }
 
 /**
- * `result.modelUsage` → §7.6's "total processed across the thread".
+ * `result.modelUsage` → the "total processed across the thread".
  *
  * `result.usage` cannot answer this: the SDK documents it as *"MAIN AGENT LOOP
  * ONLY — excludes Task subagent, sidechain, and auxiliary model calls, and is
@@ -188,11 +180,11 @@ export function toThreadTokenUsage(snapshot: ClaudeTokenUsageSnapshot): ThreadTo
  * the running total and summing across results would double-count.
  */
 export function totalProcessedFromModelUsage(modelUsage: unknown): number | undefined {
-  if (modelUsage === null || typeof modelUsage !== "object" || Array.isArray(modelUsage)) {
+  if (!isRecord(modelUsage)) {
     return undefined;
   }
   let total = 0;
-  for (const value of Object.values(modelUsage as Record<string, unknown>)) {
+  for (const value of Object.values(modelUsage)) {
     if (value === null || typeof value !== "object") {
       continue;
     }
@@ -231,7 +223,7 @@ export function contextUsageSnapshot(
   response: unknown,
   lastKnownTotalProcessedTokens: number | undefined
 ): ClaudeTokenUsageSnapshot | undefined {
-  if (response === null || typeof response !== "object" || Array.isArray(response)) {
+  if (!isRecord(response)) {
     return undefined;
   }
   const record = response as Record<string, unknown>;
@@ -249,7 +241,6 @@ export function contextUsageSnapshot(
   const totalProcessedTokens = finiteNonNegativeInteger(lastKnownTotalProcessedTokens);
   return {
     usedTokens,
-    lastUsedTokens: usedTokens,
     compactsAutomatically,
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(autoCompactAtTokens !== undefined ? { autoCompactAtTokens } : {}),
@@ -278,7 +269,7 @@ function autoCompactFromBuffers(categories: unknown, maxTokens: number | undefin
 }
 
 export function maxContextWindowFromModelUsage(modelUsage: unknown): number | undefined {
-  if (modelUsage === null || typeof modelUsage !== "object" || Array.isArray(modelUsage)) {
+  if (!isRecord(modelUsage)) {
     return undefined;
   }
   let max: number | undefined;
@@ -295,7 +286,7 @@ export function maxContextWindowFromModelUsage(modelUsage: unknown): number | un
 }
 
 /**
- * `result.usage` → the turn rollup of §4.2. `complete` only when the turn
+ * `result.usage` → the turn rollup. `complete` only when the turn
  * really ended successfully AND both totals are present; `partial` when every
  * included count is valid but the turn total is not known; `unavailable` when
  * the turn produced none.
@@ -307,7 +298,7 @@ export function normalizeTurnTokenUsage(input: {
   terminalStatus: RuntimeTurnState;
 }): TurnTokenUsage {
   const { usage: rawUsage, resultSubtype, hasSubagents, terminalStatus } = input;
-  if (rawUsage === null || typeof rawUsage !== "object" || Array.isArray(rawUsage)) {
+  if (!isRecord(rawUsage)) {
     return { usageStatus: "unavailable", usageScope: "main_agent", hasSubagents };
   }
   const usage = rawUsage as Record<string, unknown>;
@@ -395,17 +386,12 @@ export function compactBoundarySnapshot(input: {
   const preTokens = finiteNonNegativeInteger(metadata.pre_tokens);
   const snapshot = makeTokenUsageSnapshot({
     activeTokens: postTokens,
-    ...(preTokens !== undefined ? { lastUsedTokens: preTokens } : {}),
     ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
     ...(input.totalProcessedTokens !== undefined
       ? { totalProcessedTokens: input.totalProcessedTokens }
       : {})
   });
-  if (snapshot === undefined || preTokens !== undefined) {
-    return snapshot;
-  }
-  const { lastUsedTokens: _dropped, ...withoutBefore } = snapshot;
-  return withoutBefore;
+  return preTokens !== undefined ? { ...snapshot, lastUsedTokens: preTokens } : snapshot;
 }
 
 /**
@@ -414,7 +400,7 @@ export function compactBoundarySnapshot(input: {
  * input yields `undefined` rather than a partial guess.
  */
 export function normalizeTaskUsage(usage: unknown): RuntimeTaskUsage | undefined {
-  if (usage === null || typeof usage !== "object" || Array.isArray(usage)) {
+  if (!isRecord(usage)) {
     return undefined;
   }
   const record = usage as Record<string, unknown>;
@@ -472,6 +458,36 @@ function isoFromString(value: unknown): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
+/** Builds one usage window from its 0–100 percentage and its reset time. */
+type WindowBuilder = (percent: number, resetsAt: string | undefined) => ProviderUsageWindow;
+
+const usageWindow =
+  (
+    id: string,
+    kind: ProviderUsageWindow["kind"],
+    label: string,
+    windowDurationMins: number
+  ): WindowBuilder =>
+  (percent, resetsAt) => ({
+    id,
+    kind,
+    label,
+    windowDurationMins,
+    usedPercent: clampPercent(percent),
+    ...(resetsAt ? { resetsAt } : {})
+  });
+
+const sessionWindow = usageWindow(CLAUDE_SESSION_WINDOW_ID, "session", "Session", SESSION_MINS);
+const weeklyWindow = usageWindow(CLAUDE_WEEKLY_WINDOW_ID, "weekly", "Weekly", WEEK_MINS);
+const scopedWindow = (displayName: string): WindowBuilder =>
+  usageWindow(scopedWindowId(displayName), "weekly", `Weekly · ${displayName}`, WEEK_MINS);
+
+/** The two account-wide windows, by the key the CLI's window maps name them with. */
+const ACCOUNT_WINDOWS: ReadonlyArray<[string, WindowBuilder]> = [
+  ["five_hour", sessionWindow],
+  ["seven_day", weeklyWindow]
+];
+
 /** The scoped-bucket names the last probe saw, reused by the event mapper. */
 export interface ClaudeScopedLimitNames {
   overageIncluded?: string;
@@ -493,24 +509,10 @@ function windowFromLimitsRow(row: UsageLimitRow): ProviderUsageWindow | undefine
   }
   const resetsAt = isoFromString(row.resets_at);
   if (kind === "session") {
-    return {
-      id: CLAUDE_SESSION_WINDOW_ID,
-      kind: "session",
-      label: "Session",
-      windowDurationMins: SESSION_MINS,
-      usedPercent: clampPercent(percent),
-      ...(resetsAt ? { resetsAt } : {})
-    };
+    return sessionWindow(percent, resetsAt);
   }
   if (kind === "weekly_all") {
-    return {
-      id: CLAUDE_WEEKLY_WINDOW_ID,
-      kind: "weekly",
-      label: "Weekly",
-      windowDurationMins: WEEK_MINS,
-      usedPercent: clampPercent(percent),
-      ...(resetsAt ? { resetsAt } : {})
-    };
+    return weeklyWindow(percent, resetsAt);
   }
   if (kind === "weekly_scoped") {
     const displayName =
@@ -519,23 +521,16 @@ function windowFromLimitsRow(row: UsageLimitRow): ProviderUsageWindow | undefine
         : "";
     if (displayName.length === 0) {
       // Two scoped rows would collapse onto one id without a discriminator, so
-      // an unnamed scope is skipped rather than merged (§4.1 "stable id").
+      // an unnamed scope is skipped rather than merged.
       return undefined;
     }
-    return {
-      id: scopedWindowId(displayName),
-      kind: "weekly",
-      label: `Weekly · ${displayName}`,
-      windowDurationMins: WEEK_MINS,
-      usedPercent: clampPercent(percent),
-      ...(resetsAt ? { resetsAt } : {})
-    };
+    return scopedWindow(displayName)(percent, resetsAt);
   }
   return undefined;
 }
 
 /**
- * The `usage_EXPERIMENTAL…` response → §4.1's `usageLimits`. The modern
+ * The `usage_EXPERIMENTAL…` response → the `usageLimits`. The modern
  * `rate_limits.limits[]` array is preferred; the legacy
  * `five_hour`/`seven_day`/`model_scoped` map is the fallback for a CLI that
  * does not ship it. The dozen `null` codename windows beside them are skipped
@@ -588,11 +583,7 @@ export function usageResponseToLimits(input: {
       }
     }
   } else {
-    const legacy: Array<[string, ProviderUsageWindow["kind"], string, number]> = [
-      ["five_hour", "session", "Session", SESSION_MINS],
-      ["seven_day", "weekly", "Weekly", WEEK_MINS]
-    ];
-    for (const [key, kind, label, durationMins] of legacy) {
+    for (const [key, build] of ACCOUNT_WINDOWS) {
       const entry = rateLimits[key];
       if (entry === null || typeof entry !== "object") {
         continue;
@@ -601,15 +592,7 @@ export function usageResponseToLimits(input: {
       if (typeof utilization !== "number") {
         continue;
       }
-      const resetsAt = isoFromString((entry as { resets_at?: unknown }).resets_at);
-      windows.push({
-        id: key === "five_hour" ? CLAUDE_SESSION_WINDOW_ID : CLAUDE_WEEKLY_WINDOW_ID,
-        kind,
-        label,
-        windowDurationMins: durationMins,
-        usedPercent: clampPercent(utilization),
-        ...(resetsAt ? { resetsAt } : {})
-      });
+      windows.push(build(utilization, isoFromString((entry as { resets_at?: unknown }).resets_at)));
     }
     const modelScoped = Array.isArray(rateLimits.model_scoped) ? rateLimits.model_scoped : [];
     for (const entry of modelScoped) {
@@ -621,15 +604,7 @@ export function usageResponseToLimits(input: {
         continue;
       }
       const displayName = row.display_name.trim();
-      const resetsAt = isoFromString(row.resets_at);
-      windows.push({
-        id: scopedWindowId(displayName),
-        kind: "weekly",
-        label: `Weekly · ${displayName}`,
-        windowDurationMins: WEEK_MINS,
-        usedPercent: clampPercent(row.utilization),
-        ...(resetsAt ? { resetsAt } : {})
-      });
+      windows.push(scopedWindow(displayName)(row.utilization, isoFromString(row.resets_at)));
       names.overageIncluded ??= displayName;
     }
   }
@@ -648,16 +623,12 @@ export function usageResponseToLimits(input: {
  */
 function unifiedWindowsToUpdate(info: Record<string, unknown>): ProviderUsageWindow[] {
   const unified = info.unifiedWindows;
-  if (unified === null || typeof unified !== "object" || Array.isArray(unified)) {
+  if (!isRecord(unified)) {
     return [];
   }
   const windows: ProviderUsageWindow[] = [];
-  const known: Array<[string, ProviderUsageWindow["kind"], string, string, number]> = [
-    ["five_hour", "session", CLAUDE_SESSION_WINDOW_ID, "Session", SESSION_MINS],
-    ["seven_day", "weekly", CLAUDE_WEEKLY_WINDOW_ID, "Weekly", WEEK_MINS]
-  ];
-  for (const [key, kind, id, label, durationMins] of known) {
-    const entry = (unified as Record<string, unknown>)[key];
+  for (const [key, build] of ACCOUNT_WINDOWS) {
+    const entry = unified[key];
     if (entry === null || typeof entry !== "object") {
       continue;
     }
@@ -665,15 +636,9 @@ function unifiedWindowsToUpdate(info: Record<string, unknown>): ProviderUsageWin
     if (typeof utilization !== "number" || !Number.isFinite(utilization)) {
       continue;
     }
-    const resetsAt = isoFromEpochSeconds((entry as { resetsAt?: unknown }).resetsAt);
-    windows.push({
-      id,
-      kind,
-      label,
-      windowDurationMins: durationMins,
-      usedPercent: clampPercent(utilization * 100),
-      ...(resetsAt ? { resetsAt } : {})
-    });
+    windows.push(
+      build(utilization * 100, isoFromEpochSeconds((entry as { resetsAt?: unknown }).resetsAt))
+    );
   }
   return windows;
 }
@@ -702,49 +667,16 @@ export function rateLimitEventToUpdate(
   if (type === undefined || typeof utilization !== "number") {
     return undefined;
   }
-  const usedPercent = clampPercent(utilization * 100);
+  const percent = utilization * 100;
   const resetsAt = isoFromEpochSeconds(record.resetsAt);
   if (type === "five_hour") {
-    return {
-      windows: [
-        {
-          id: CLAUDE_SESSION_WINDOW_ID,
-          kind: "session",
-          label: "Session",
-          windowDurationMins: SESSION_MINS,
-          usedPercent,
-          ...(resetsAt ? { resetsAt } : {})
-        }
-      ]
-    };
+    return { windows: [sessionWindow(percent, resetsAt)] };
   }
   if (type === "seven_day") {
-    return {
-      windows: [
-        {
-          id: CLAUDE_WEEKLY_WINDOW_ID,
-          kind: "weekly",
-          label: "Weekly",
-          windowDurationMins: WEEK_MINS,
-          usedPercent,
-          ...(resetsAt ? { resetsAt } : {})
-        }
-      ]
-    };
+    return { windows: [weeklyWindow(percent, resetsAt)] };
   }
   if (type === "seven_day_overage_included" && names.overageIncluded !== undefined) {
-    return {
-      windows: [
-        {
-          id: scopedWindowId(names.overageIncluded),
-          kind: "weekly",
-          label: `Weekly · ${names.overageIncluded}`,
-          windowDurationMins: WEEK_MINS,
-          usedPercent,
-          ...(resetsAt ? { resetsAt } : {})
-        }
-      ]
-    };
+    return { windows: [scopedWindow(names.overageIncluded)(percent, resetsAt)] };
   }
   // Guessing a name for a bucket no probe has drawn would open a row the next
   // probe cannot reconcile.
@@ -765,8 +697,8 @@ const USAGE_LIMIT_MAX_WAIT_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * A rejected window parks the turn inside the SDK: no further messages arrive
- * and no result lands, so without this row the thread just spins (§4.5
- * "Traps"). The wait is stated as a duration rather than a wall-clock time
+ * and no result lands, so without this row the thread just spins.
+ * The wait is stated as a duration rather than a wall-clock time
  * because this renders on the host and is read on clients in other timezones.
  */
 export function describeUsageLimit(input: {
@@ -812,7 +744,7 @@ function formatUsageLimitWait(waitMs: number): string {
 /**
  * The ISO time a `rate_limit_info` window resets (`resetsAt` is epoch
  * SECONDS on the wire), for the structured `resetsAt` a usage-limit warning
- * or error carries (workflows §5.4). Undefined when the frame names none.
+ * or error carries. Undefined when the frame names none.
  */
 export function rateLimitResetsAtIso(info: unknown): string | undefined {
   if (info === null || typeof info !== "object") {

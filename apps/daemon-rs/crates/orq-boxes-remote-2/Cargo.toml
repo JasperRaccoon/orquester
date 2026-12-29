@@ -30,6 +30,7 @@ parquet-js.workspace = true
 
 [dev-dependencies]
 orq-agent-chat-1.workspace = true
+orq-boxes-sync-1.workspace = true
 orq-boxes-temporary-1.workspace = true
 orq-mcp-1.workspace = true
 orq-mcp-3.workspace = true

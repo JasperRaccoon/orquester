@@ -1,5 +1,5 @@
 /**
- * Prepare a chosen image for `uploadRepoIcon` (spec 2026-10-18 §3a): sent as
+ * Prepare a chosen image for `uploadRepoIcon`: sent as
  * it is when the daemon takes it (PNG/JPEG/WebP/SVG within the cap), else
  * decoded, drawn onto a canvas at most 512px on its longest side and
  * re-encoded as WebP (PNG where the browser can't), stepping quality and then

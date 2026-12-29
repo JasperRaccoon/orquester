@@ -1,6 +1,6 @@
 /**
- * The editor's layout decisions, as data: phone or desktop, wide or narrow,
- * and the header's title.
+ * The editor's layout decisions, as data: wide or narrow, and the header's
+ * title.
  */
 
 import {
@@ -9,13 +9,6 @@ import {
   type AgentProfileAgentId,
   type ProfileItemKind
 } from "@orquester/api";
-
-/**
- * A phone: a narrow viewport, or a touch screen not much wider (a small tablet
- * in portrait) — the workflows editor's rule, so both full-screen editors
- * agree on the same device.
- */
-export const EDITOR_PHONE_QUERY = "(max-width: 767px), ((pointer: coarse) and (max-width: 1023px))";
 
 export type EditorVariant = "desktop" | "phone";
 

@@ -24,9 +24,10 @@ import { AGENT_HOST_AUTH_HEADER } from "../agent-host/host-protocol.ts";
 import { AgentHostClient } from "./host-client.ts";
 import { registerAgentChatRoutes, type AgentChatRouteDeps } from "./proxy-routes.ts";
 import { busySwitchCommandId, busySwitchCommandRefusal, type SwitchState } from "./busy-switch.ts";
+import { chatTab } from "./testing.ts";
 import { createVisualUrlSigner } from "./visual-urls.ts";
 
-// §6.2/§6.3 route coverage. A fake host on a real unix socket stands in for
+// route coverage. A fake host on a real unix socket stands in for
 // `agent-host.sock`, so the proxy hop — auth header, body passthrough, error
 // envelope passthrough, streaming and client-disconnect cancellation — is
 // exercised end to end without an agent host ever being started.
@@ -48,7 +49,7 @@ async function makeFakeHost(): Promise<FakeHost> {
   const fake: FakeHost = {
     socketPath,
     requests: [],
-    handler: (_req, res) => res.writeHead(200, { "content-type": "application/json" }).end("{}"),
+    handler: (_req, res) => respond(res, 200, {}),
     streamClosed: new Promise<void>((resolve) => {
       signalClosed = resolve;
     }),
@@ -76,14 +77,22 @@ async function makeFakeHost(): Promise<FakeHost> {
   return fake;
 }
 
+function respond(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+}
+
+/** Answers every request alike. */
+function answers(host: FakeHost, status: number, body: unknown): void {
+  host.handler = (_req, res) => respond(res, status, body);
+}
+
 interface Harness {
   app: FastifyInstance;
   host: FakeHost;
   healthy: boolean;
-  seqs: Array<[string, number]>;
   providerBroadcasts: string[];
   restartResult: { hostInstanceId: string | null; markedThreadIds: string[] };
-  /** `[sessionId, accountId]` per §3.4 account switch reaching the service. */
+  /** `[sessionId, accountId]` per account switch reaching the service. */
   accountSwitches: Array<[string, string]>;
   close(): Promise<void>;
 }
@@ -97,7 +106,6 @@ async function makeHarness(
   const harness: Partial<Harness> = {
     host,
     healthy: true,
-    seqs: [],
     providerBroadcasts: [],
     restartResult: { hostInstanceId: "host-2", markedThreadIds: ["t1"] },
     accountSwitches: []
@@ -106,7 +114,6 @@ async function makeHarness(
     client: new AgentHostClient({ socketPath: host.socketPath, token: () => "tok" }),
     isHostHealthy: () => harness.healthy === true,
     chatSession: (id) => sessions[id],
-    noteSeq: (id, seq) => harness.seqs?.push([id, seq]),
     switchAccount: async (id, body) => {
       harness.accountSwitches?.push([id, body.accountId]);
       // `throw:<code>` refuses with that code, to pin the status of each one.
@@ -133,23 +140,9 @@ async function makeHarness(
   return harness as Harness;
 }
 
-const tab = (id: string): SessionSummary => ({
-  id,
-  kind: "agent-chat",
-  refId: "claude",
-  title: id,
-  projectPath: "/w/p",
-  cwd: "/w/p",
-  cols: 0,
-  rows: 0,
-  status: "running",
-  order: 0,
-  createdAt: "2026-09-21T00:00:00.000Z"
-});
-
 test("documented commands preserve their path, body, authentication and acknowledgement", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) => res.writeHead(200, { "content-type": "application/json" }).end('{"seq":42}');
+  const h = await makeHarness({ t1: chatTab("t1") });
+  answers(h.host, 200, { seq: 42 });
   for (const suffix of ["turn", "interrupt", "approval", "answer", "dismiss", "revert", "compact", "mode", "background", "task/stop", "session/stop"]) {
     const response = await h.app.inject({
       method: "POST", url: `/api/sessions/t1/${suffix}`, payload: { commandId: "c1", input: "hi" }
@@ -167,8 +160,8 @@ test("documented commands preserve their path, body, authentication and acknowle
 
 test("an accepted interrupt or stop is reported to the delegate stop cascade; a refused one, or any other command, is not", async () => {
   const heard: Array<[string, string, unknown]> = [];
-  const h = await makeHarness({ t1: tab("t1") }, { onStopCommand: (id, command, body) => heard.push([id, command, body]) });
-  h.host.handler = (_req, res) => res.writeHead(200, { "content-type": "application/json" }).end('{"seq":5}');
+  const h = await makeHarness({ t1: chatTab("t1") }, { onStopCommand: (id, command, body) => heard.push([id, command, body]) });
+  answers(h.host, 200, { seq: 5 });
   for (const suffix of ["interrupt", "session/stop", "turn", "compact"]) {
     const response = await h.app.inject({ method: "POST", url: `/api/sessions/t1/${suffix}`, payload: { commandId: `c-${suffix}` } });
     assert.equal(response.statusCode, 200, suffix);
@@ -177,8 +170,7 @@ test("an accepted interrupt or stop is reported to the delegate stop cascade; a 
     ["t1", "interrupt", { commandId: "c-interrupt" }],
     ["t1", "session/stop", { commandId: "c-session/stop" }]
   ]);
-  h.host.handler = (_req, res) =>
-    res.writeHead(409, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "COMMAND_REJECTED", message: "no" } }));
+  answers(h.host, 409, { error: { code: "COMMAND_REJECTED", message: "no" } });
   const refused = await h.app.inject({ method: "POST", url: "/api/sessions/t1/interrupt", payload: { commandId: "c-2" } });
   assert.equal(refused.statusCode, 409);
   assert.equal(heard.length, 2, "a refused interrupt cascades nothing");
@@ -188,7 +180,7 @@ test("an accepted interrupt or stop is reported to the delegate stop cascade; a 
 test("a stop opens its hold before it is forwarded and closes it after the cascade heard it — accepted or refused", async () => {
   const log: string[] = [];
   const h = await makeHarness(
-    { t1: tab("t1") },
+    { t1: chatTab("t1") },
     {
       onStopCommand: (id, command) => log.push(`accepted ${id} ${command}`),
       beforeStopCommand: (id, command) => {
@@ -199,14 +191,13 @@ test("a stop opens its hold before it is forwarded and closes it after the casca
   );
   h.host.handler = (_req, res) => {
     log.push("forwarded");
-    res.writeHead(200, { "content-type": "application/json" }).end('{"seq":5}');
+    respond(res, 200, { seq: 5 });
   };
   await h.app.inject({ method: "POST", url: "/api/sessions/t1/interrupt", payload: { commandId: "c-1" } });
   await h.app.inject({ method: "POST", url: "/api/sessions/t1/turn", payload: { commandId: "c-2", input: "hi" } });
   assert.deepEqual(log, ["before t1 interrupt", "forwarded", "accepted t1 interrupt", "done t1 interrupt", "forwarded"]);
   log.length = 0;
-  h.host.handler = (_req, res) =>
-    res.writeHead(409, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "COMMAND_REJECTED", message: "no" } }));
+  answers(h.host, 409, { error: { code: "COMMAND_REJECTED", message: "no" } });
   await h.app.inject({ method: "POST", url: "/api/sessions/t1/session/stop", payload: { commandId: "c-3" } });
   assert.deepEqual(log, ["before t1 session/stop", "done t1 session/stop"], "a refused stop still closes its hold");
   await h.close();
@@ -214,11 +205,8 @@ test("a stop opens its hold before it is forwarded and closes it after the casca
 
 test("the host's error envelope is passed through verbatim, status included", async () => {
   // Exactly one surface describes a failure, whichever layer produced it.
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(409, { "content-type": "application/json" })
-      .end(JSON.stringify({ error: { code: "COMMAND_REJECTED", message: "revert past turnCount" } }));
+  const h = await makeHarness({ t1: chatTab("t1") });
+  answers(h.host, 409, { error: { code: "COMMAND_REJECTED", message: "revert past turnCount" } });
   const response = await h.app.inject({
     method: "POST",
     url: agentChatRoutes.revert("t1"),
@@ -245,7 +233,7 @@ test("an unknown session is 404 THREAD_NOT_FOUND and never reaches the host", as
 });
 
 test("a down host is 503 HOST_UNAVAILABLE on commands, reads and the stream", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   h.healthy = false;
   for (const [method, url] of [
     ["POST", agentChatRoutes.turn("t1")],
@@ -270,7 +258,7 @@ test("a down host is 503 HOST_UNAVAILABLE on commands, reads and the stream", as
 });
 
 test("an unreachable host socket is 503, not a 500", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   await h.host.close(); // the socket is gone; the supervisor has not noticed yet
   const response = await h.app.inject({
     method: "POST",
@@ -283,7 +271,7 @@ test("an unreachable host socket is 503, not a 500", async () => {
 });
 
 test("a non-JSON body from the host is a 502, never leaked raw", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   h.host.handler = (_req, res) => res.writeHead(200, { "content-type": "text/html" }).end("<html>");
   const response = await h.app.inject({
     method: "POST",
@@ -296,16 +284,16 @@ test("a non-JSON body from the host is a 502, never leaked raw", async () => {
 });
 
 test("a tool call's streamed output is proxied verbatim — the host's own 404 and an older host's route miss alike", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const joined = { toolUseId: "bgshell:task-1", output: "one\n  two\n", complete: false, truncated: false };
   h.host.handler = (req, res) => {
     if (req.url?.includes("/items/gone/")) {
-      res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "ITEM_NOT_FOUND", message: "No tool call behind item 'gone'." } }));
+      respond(res, 404, { error: { code: "ITEM_NOT_FOUND", message: "No tool call behind item 'gone'." } });
     } else if (req.url?.includes("/items/old/")) {
       // A host that predates the route: its generic route miss, which the daemon does not interpret.
-      res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "THREAD_NOT_FOUND", message: `No route for GET ${req.url}.` } }));
+      respond(res, 404, { error: { code: "THREAD_NOT_FOUND", message: `No route for GET ${req.url}.` } });
     } else {
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(joined));
+      respond(res, 200, joined);
     }
   };
   const served = await h.app.inject({ method: "GET", url: agentChatRoutes.itemOutput("t1", "bgshell:task-1") });
@@ -332,9 +320,9 @@ test("a tool call's streamed output is proxied verbatim — the host's own 404 a
 });
 
 test("a window of a tool call's streamed output forwards offset/maxBytes verbatim, and passes the window through", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const window = { toolUseId: "bgshell:task-1", offset: 40_000, text: "two\n", totalBytes: 40_004, complete: true, truncated: false };
-  h.host.handler = (_req, res) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(window));
+  answers(h.host, 200, window);
   const served = await h.app.inject({ method: "GET", url: `${agentChatRoutes.itemOutput("t1", "bgshell:task-1")}?offset=40000&maxBytes=55000` });
   assert.equal(served.statusCode, 200);
   assert.deepEqual(served.json(), window);
@@ -350,7 +338,7 @@ test("a window of a tool call's streamed output forwards offset/maxBytes verbati
   await h.app.inject({ method: "GET", url: `${agentChatRoutes.itemOutput("t1", "i1")}?offset=&maxBytes=` });
   assert.equal(h.host.requests[3].url, "/threads/t1/items/i1/output?offset=&maxBytes=");
   // The host's refusal is passed through as it came.
-  h.host.handler = (_req, res) => res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "INVALID_COMMAND", message: "`offset` must be a non-negative integer." } }));
+  answers(h.host, 400, { error: { code: "INVALID_COMMAND", message: "`offset` must be a non-negative integer." } });
   const refused = await h.app.inject({ method: "GET", url: `${agentChatRoutes.itemOutput("t1", "i1")}?offset=` });
   assert.equal(h.host.requests[4].url, "/threads/t1/items/i1/output?offset=");
   assert.equal(refused.statusCode, 400);
@@ -359,7 +347,7 @@ test("a window of a tool call's streamed output forwards offset/maxBytes verbati
 });
 
 test("a malformed turn count is rejected before the hop", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const response = await h.app.inject({ method: "GET", url: "/api/sessions/t1/turns/abc/diff" });
   assert.equal(response.statusCode, 400);
   assert.equal(response.json().error.code, "INVALID_COMMAND");
@@ -367,63 +355,31 @@ test("a malformed turn count is rejected before the hop", async () => {
   await h.close();
 });
 
-test("a thread read records the sequence it served (§5.2 lastSeq)", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ kind: "snapshot", thread: { seq: 17 } }));
-  await h.app.inject({ method: "GET", url: `${agentChatRoutes.thread("t1")}?after=3` });
-  assert.deepEqual(h.seqs, [["t1", 17]]);
-  assert.equal(h.host.requests[0].url, "/threads/t1/thread?after=3");
-  await h.close();
-});
-
-test("a thread read passes the window it asks for on to the host", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ kind: "snapshot", thread: { seq: 17 } }));
-  await h.app.inject({ method: "GET", url: `${agentChatRoutes.thread("t1")}?window=recent` });
+test("a thread read passes the cursor and the window it asks for on to the host", async () => {
+  const h = await makeHarness({ t1: chatTab("t1") });
+  answers(h.host, 200, { kind: "snapshot", thread: { seq: 17 } });
+  await h.app.inject({ method: "GET", url: `${agentChatRoutes.thread("t1")}?after=3&window=recent` });
   await h.app.inject({ method: "GET", url: agentChatRoutes.thread("t1") });
   assert.deepEqual(
     h.host.requests.map((request) => request.url),
-    ["/threads/t1/thread?window=recent", "/threads/t1/thread"]
+    ["/threads/t1/thread?after=3&window=recent", "/threads/t1/thread"]
   );
-  await h.close();
-});
-
-test("an events-shaped read records its sequence too", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ kind: "events", seq: 9, events: [] }));
-  await h.app.inject({ method: "GET", url: agentChatRoutes.thread("t1") });
-  assert.deepEqual(h.seqs, [["t1", 9]]);
   await h.close();
 });
 
 test("a refresh broadcasts agent.providers.changed ONLY when it changed something", async () => {
   const h = await makeHarness();
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ provider: { id: "codex" }, changed: false }));
+  answers(h.host, 200, { provider: { id: "codex" }, changed: false });
   await h.app.inject({ method: "POST", url: agentChatRoutes.providerRefresh("codex"), payload: {} });
   assert.deepEqual(h.providerBroadcasts, [], "a no-op refresh must not wake every client");
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ provider: { id: "codex" }, changed: true }));
+  answers(h.host, 200, { provider: { id: "codex" }, changed: true });
   await h.app.inject({ method: "POST", url: agentChatRoutes.providerRefresh("codex"), payload: {} });
   assert.deepEqual(h.providerBroadcasts, ["codex"]);
   await h.close();
 });
 
 test("attachment reads reject missing IDs, unknown tabs and unavailable hosts", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const missing = await h.app.inject({ method: "GET", url: agentChatRoutes.attachment("t1", "nope") });
   assert.equal(missing.statusCode, 404);
   assert.equal(missing.json().error.code, "THREAD_NOT_FOUND");
@@ -477,10 +433,10 @@ test("the host-status route answers the supervisor's pending-restart view, and 4
   await bare.close();
 });
 
-// --- the long-lived §6.3 stream --------------------------------------------
+// --- the long-lived stream --------------------------------------------
 
 test("the stream is piped through, and the client disconnect cancels the upstream", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   h.host.handler = (_req, res) => {
     res.writeHead(200, { "content-type": "application/x-ndjson" });
     res.write(`${JSON.stringify({ kind: "synchronized", hostInstanceId: "host-1" })}\n`);
@@ -519,7 +475,7 @@ function rawGet(port: number, path: string, headers: Record<string, string>): Pr
 }
 
 test("a client that accepts gzip gets the stream gzipped, each line flushed as it is written", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   // Big and repetitive, like a snapshot: crosses many socket chunks and compresses well.
   const snapshot = JSON.stringify({ kind: "snapshot", thread: { seq: 3, items: Array.from({ length: 4000 }, (_, i) => ({ id: `item-${i}`, text: "hello" })) } });
   let release: () => void = () => undefined;
@@ -553,7 +509,7 @@ test("a client that accepts gzip gets the stream gzipped, each line flushed as i
 });
 
 test("a client that does not ask for gzip gets plain NDJSON, every byte through the host's end", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const snapshot = JSON.stringify({ kind: "snapshot", thread: { seq: 3, items: Array.from({ length: 4000 }, (_, i) => ({ id: `item-${i}` })) } });
   h.host.handler = (_req, res) => {
     res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -572,7 +528,7 @@ test("a client that does not ask for gzip gets plain NDJSON, every byte through 
 });
 
 test("a gzipped stream the host ends is ended with its trailer, nothing lost", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const lines = Array.from({ length: 50 }, (_, i) => JSON.stringify({ kind: "event", seq: i + 1, event: { type: "x", seq: i + 1, pad: "y".repeat(5000) } }));
   h.host.handler = (_req, res) => {
     res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -591,21 +547,18 @@ test("a gzipped stream the host ends is ended with its trailer, nothing lost", a
 });
 
 test("a stream refusal answers the host's envelope rather than an empty stream", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(404, { "content-type": "application/json" })
-      .end(JSON.stringify({ error: { code: "THREAD_NOT_FOUND", message: "gone" } }));
+  const h = await makeHarness({ t1: chatTab("t1") });
+  answers(h.host, 404, { error: { code: "THREAD_NOT_FOUND", message: "gone" } });
   const response = await h.app.inject({ method: "GET", url: agentChatRoutes.events("t1") });
   assert.equal(response.statusCode, 404);
   assert.equal(response.json().error.code, "THREAD_NOT_FOUND");
   await h.close();
 });
 
-// --- §3.4 the account switch ----------------------------------------------
+// --- the account switch ----------------------------------------------
 
 test("the account route is daemon-owned: it never hits the host socket itself", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const response = await h.app.inject({
     method: "POST",
     url: agentChatRoutes.account("t1"),
@@ -620,7 +573,7 @@ test("the account route is daemon-owned: it never hits the host socket itself", 
 
 test("the account route hands the user's whileBusy confirmation to the service — and only a literal true", async () => {
   const bodies: unknown[] = [];
-  const h = await makeHarness({ t1: tab("t1") }, {
+  const h = await makeHarness({ t1: chatTab("t1") }, {
     switchAccount: async (_id, body) => {
       bodies.push(body);
       return { seq: 7 };
@@ -648,8 +601,8 @@ test("a busy account switch fences the chat: turns, answers, compactions and rev
     goal: null
   };
   const state: SwitchState = { ...published, nonce: "private" };
-  const h = await makeHarness({ t1: tab("t1") }, { commandRefusal: (id, name, body) => busySwitchCommandRefusal(id, state, name, body) });
-  h.host.handler = (_req, res) => res.writeHead(200, { "content-type": "application/json" }).end('{"seq":5}');
+  const h = await makeHarness({ t1: chatTab("t1") }, { commandRefusal: (id, name, body) => busySwitchCommandRefusal(id, state, name, body) });
+  answers(h.host, 200, { seq: 5 });
   const refusals: Array<[string, number, string]> = [];
   for (const [suffix, payload] of [
     ["turn", { commandId: "user-1", input: "hi" }],
@@ -682,7 +635,7 @@ test("a busy account switch fences the chat: turns, answers, compactions and rev
 });
 
 test("the account route is 404 for an unknown tab and 503 while the host is down", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const missing = await h.app.inject({
     method: "POST",
     url: agentChatRoutes.account("nope"),
@@ -701,10 +654,9 @@ test("the account route is 404 for an unknown tab and 503 while the host is down
   await h.close();
 });
 
-test("a daemon-side refusal answers the §6.2 status of its code, INDEX_UNAVAILABLE included", async () => {
-  // The account route is the one place the daemon maps a code onto a status
-  // itself; a code must never fall through to a 409 it was not documented as.
-  const h = await makeHarness({ t1: tab("t1") });
+test("a daemon-side refusal answers the status of its code, INDEX_UNAVAILABLE included", async () => {
+  // A code must never fall through to a 409 it was not documented as.
+  const h = await makeHarness({ t1: chatTab("t1") });
   const expected: Record<AgentChatErrorCode, number> = {
     INVALID_COMMAND: 400,
     THREAD_NOT_FOUND: 404,
@@ -737,7 +689,7 @@ test("a daemon-side refusal answers the §6.2 status of its code, INDEX_UNAVAILA
 test("the profile route is daemon-owned like the account's: 404, 503, the receipt, and refusals mapped", async () => {
   const switches: Array<[string, { commandId: string; profileId: string | null }]> = [];
   const h = await makeHarness(
-    { t1: tab("t1") },
+    { t1: chatTab("t1") },
     {
       switchProfile: async (id, body) => {
         switches.push([id, body]);
@@ -769,7 +721,7 @@ test("the profile route is daemon-owned like the account's: 404, 503, the receip
   await h.close();
 });
 
-// --- indexed history and search (design 2026-09-23) ------------------------
+// --- indexed history and search ------------------------
 
 const historyPage = {
   threadId: "t1",
@@ -791,9 +743,8 @@ const historyPage = {
 } satisfies ThreadHistoryPage;
 
 test("a history read forwards before/turns verbatim and passes the page through", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(historyPage));
+  const h = await makeHarness({ t1: chatTab("t1") });
+  answers(h.host, 200, historyPage);
   // Clamping is the host's, in one place: an out-of-range count crosses unchanged.
   const response = await h.app.inject({
     method: "GET",
@@ -805,19 +756,14 @@ test("a history read forwards before/turns verbatim and passes the page through"
   assert.equal(h.host.requests[0].method, "GET");
   assert.equal(h.host.requests[0].url, "/threads/t1/history?before=eyJ0IjoidDEifQ&turns=500&windowCut=eyJ0IjoidDIifQ");
   assert.equal(h.host.requests[0].auth, "Bearer tok");
-  // The page names the thread's CURRENT seq but delivers only old turns:
-  // noting it would move the tab's §6.3 reconnect cursor past live events the
-  // client was never sent.
-  assert.deepEqual(h.seqs, []);
   await h.close();
 });
 
 test("a history read with no query asks the host for the page below the window", async () => {
   // No cursor = "the turns just below the retained window", no count = the
   // host's default. The proxy invents neither.
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(historyPage));
+  const h = await makeHarness({ t1: chatTab("t1") });
+  answers(h.host, 200, historyPage);
   const response = await h.app.inject({ method: "GET", url: agentChatRoutes.history("t1") });
   assert.equal(response.statusCode, 200);
   assert.equal(h.host.requests[0].url, "/threads/t1/history");
@@ -825,7 +771,7 @@ test("a history read with no query asks the host for the page below the window",
 });
 
 test("a history read for an unknown tab is 404 THREAD_NOT_FOUND and never reaches the host", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const response = await h.app.inject({ method: "GET", url: agentChatRoutes.history("ghost") });
   assert.equal(response.statusCode, 404);
   assert.equal(response.json().error.code, "THREAD_NOT_FOUND");
@@ -859,8 +805,7 @@ test("a search forwards q/limit/projectPath verbatim, and only those", async () 
     truncated: false,
     indexed: true
   } satisfies ThreadSearchResponse;
-  h.host.handler = (_req, res) =>
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer));
+  answers(h.host, 200, answer);
   const q = 'say "héllo" wörld* NEAR(a b) + 100%';
   const query = new URLSearchParams({ q, limit: "7", projectPath: "/w/my project", after: "3" });
   const response = await h.app.inject({ method: "GET", url: `${agentChatRoutes.search}?${query}` });
@@ -886,12 +831,11 @@ test("the host's INDEX_UNAVAILABLE 503 passes through verbatim on history and se
   // A host without a usable index (driver missing, file being rebuilt)
   // answers it itself; the client sees the host's envelope, not one the
   // proxy made up.
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const envelope = {
     error: { code: "INDEX_UNAVAILABLE", message: "The thread index is being rebuilt." }
   };
-  h.host.handler = (_req, res) =>
-    res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify(envelope));
+  answers(h.host, 503, envelope);
   for (const url of [agentChatRoutes.history("t1"), `${agentChatRoutes.search}?q=x`]) {
     const response = await h.app.inject({ method: "GET", url });
     assert.equal(response.statusCode, 503, url);
@@ -906,13 +850,11 @@ test("a host that predates the index (404 on /search) answers the unavailable se
   // generic route-miss 404 — a current host never 404s there. The palette must
   // read "unavailable on this host", not a failure. History keeps passing the
   // host's 404 through: there it can also mean a missing thread.
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   h.host.handler = (req, res) =>
-    res.writeHead(404, { "content-type": "application/json" }).end(
-      JSON.stringify({
-        error: { code: "THREAD_NOT_FOUND", message: `No route for GET ${req.url?.split("?")[0]}.` }
-      })
-    );
+    respond(res, 404, {
+      error: { code: "THREAD_NOT_FOUND", message: `No route for GET ${req.url?.split("?")[0]}.` }
+    });
 
   const long = "ü".repeat(250);
   const clamped = await h.app.inject({
@@ -960,11 +902,9 @@ const promptsPage = {
   indexed: true
 } satisfies ThreadPromptsResponse;
 
-const json = { "content-type": "application/json" };
-
 test("a prompts read forwards before/limit verbatim, and only those, and passes the page through", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) => res.writeHead(200, json).end(JSON.stringify(promptsPage));
+  const h = await makeHarness({ t1: chatTab("t1") });
+  answers(h.host, 200, promptsPage);
   // Clamping and the cursor are the host's, in one place: both cross unchanged.
   const response = await h.app.inject({
     method: "GET",
@@ -975,8 +915,6 @@ test("a prompts read forwards before/limit verbatim, and only those, and passes 
   assert.equal(h.host.requests[0].method, "GET");
   assert.equal(h.host.requests[0].url, "/threads/t1/prompts?before=eyJ0IjoidDEifQ&limit=9999");
   assert.equal(h.host.requests[0].auth, "Bearer tok");
-  // A page of old prompts says nothing about the live stream's cursor.
-  assert.deepEqual(h.seqs, []);
 
   await h.app.inject({ method: "GET", url: agentChatRoutes.prompts("t1") });
   assert.equal(h.host.requests[1].url, "/threads/t1/prompts", "no query: the host's first page");
@@ -984,13 +922,13 @@ test("a prompts read forwards before/limit verbatim, and only those, and passes 
 });
 
 test("a prompt's text is proxied with its id kept one encoded segment", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const answer = {
     messageId: "user:9",
     text: "fix the parser",
     truncated: false
   } satisfies ThreadPromptTextResponse;
-  h.host.handler = (_req, res) => res.writeHead(200, json).end(JSON.stringify(answer));
+  answers(h.host, 200, answer);
   const response = await h.app.inject({
     method: "GET",
     url: agentChatRoutes.promptText("t1", "user:9")
@@ -1003,7 +941,7 @@ test("a prompt's text is proxied with its id kept one encoded segment", async ()
 });
 
 test("prompt reads for an unknown tab are 404 THREAD_NOT_FOUND and never reach the host", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   for (const url of [agentChatRoutes.prompts("ghost"), agentChatRoutes.promptText("ghost", "user:1")]) {
     const response = await h.app.inject({ method: "GET", url });
     assert.equal(response.statusCode, 404, url);
@@ -1019,17 +957,15 @@ test("every prompt-read 404 passes through untouched — the host's own and an o
   // route miss. Neither is interpreted, and the list's miss is NOT turned
   // into `indexed:false` the way `/search`'s is: on a per-thread route a 404
   // can also mean the thread is gone, and the client falls back on it itself.
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   const gone = { error: { code: "PROMPT_NOT_FOUND", message: "No prompt 'user:gone' in this thread." } };
   h.host.handler = (req, res) => {
     const path = req.url?.split("?")[0] ?? "";
     if (path === "/threads/t1/prompts/user%3Agone") {
-      res.writeHead(404, json).end(JSON.stringify(gone));
+      respond(res, 404, gone);
       return;
     }
-    res
-      .writeHead(404, json)
-      .end(JSON.stringify({ error: { code: "THREAD_NOT_FOUND", message: `No route for GET ${path}.` } }));
+    respond(res, 404, { error: { code: "THREAD_NOT_FOUND", message: `No route for GET ${path}.` } });
   };
 
   const missing = await h.app.inject({ method: "GET", url: agentChatRoutes.promptText("t1", "user:gone") });
@@ -1051,7 +987,7 @@ test("every prompt-read 404 passes through untouched — the host's own and an o
 });
 
 test("the host's `indexed:false` page and its INDEX_UNAVAILABLE 503 pass through verbatim", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   // `catchingUp` included: the client asks again for it, and only it.
   const unindexed = {
     threadId: "t1",
@@ -1065,10 +1001,10 @@ test("the host's `indexed:false` page and its INDEX_UNAVAILABLE 503 pass through
   };
   h.host.handler = (req, res) => {
     if (req.url?.startsWith("/threads/t1/prompts/")) {
-      res.writeHead(503, json).end(JSON.stringify(envelope));
+      respond(res, 503, envelope);
       return;
     }
-    res.writeHead(200, json).end(JSON.stringify(unindexed));
+    respond(res, 200, unindexed);
   };
   const list = await h.app.inject({ method: "GET", url: agentChatRoutes.prompts("t1") });
   assert.equal(list.statusCode, 200);
@@ -1080,14 +1016,14 @@ test("the host's `indexed:false` page and its INDEX_UNAVAILABLE 503 pass through
 });
 
 // ---------------------------------------------------------------------------
-// Agent pages (spec 2026-10-14 §2.2)
+// Agent pages
 // ---------------------------------------------------------------------------
 
 const PAGE_ID = "t1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
 
 test("a page URL is minted only for a known tab and a published page's id", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   try {
     const minted = await h.app.inject({ method: "POST", url: agentChatRoutes.visualUrl("t1", PAGE_ID) });
     assert.equal(minted.statusCode, 200, minted.body);
@@ -1115,7 +1051,7 @@ test("a signed page is served under the sandbox CSP; a bad signature never reach
   await writeFile(file, "<!doctype html><p>page</p>");
   const resolved: string[] = [];
   const h = await makeHarness(
-    { t1: tab("t1") },
+    { t1: chatTab("t1") },
     {
       attachmentPath: async (_id, attachmentId) => {
         resolved.push(attachmentId);
@@ -1152,7 +1088,7 @@ test("a signed page is served under the sandbox CSP; a bad signature never reach
 });
 
 test("a signed page whose file is gone, or whose host is down, is refused plainly", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   try {
     const { path } = (await h.app.inject({ method: "POST", url: agentChatRoutes.visualUrl("t1", PAGE_ID) })).json() as {
       path: string;
@@ -1166,9 +1102,8 @@ test("a signed page whose file is gone, or whose host is down, is refused plainl
 });
 
 test("an MCP App's request is forwarded to the host with its row, and refused before the host when it cannot be one", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res.writeHead(200, { "content-type": "application/json" }).end('{"content":[{"type":"text","text":"ok"}]}');
+  const h = await makeHarness({ t1: chatTab("t1") });
+  answers(h.host, 200, { content: [{ type: "text", text: "ok" }] });
   const response = await h.app.inject({
     method: "POST",
     url: agentChatRoutes.mcpApp("t1", "item 1", "call-tool"),
@@ -1184,10 +1119,7 @@ test("an MCP App's request is forwarded to the host with its row, and refused be
   assert.deepEqual(JSON.parse(forwarded.body), { name: "reset", arguments: { hard: true }, itemId: "item 1" });
 
   // The host's refusal reaches the client as it is: its message is what the app shows.
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(409, { "content-type": "application/json" })
-      .end(JSON.stringify({ error: { code: "COMMAND_REJECTED", message: "This app cannot call that tool." } }));
+  answers(h.host, 409, { error: { code: "COMMAND_REJECTED", message: "This app cannot call that tool." } });
   const refused = await h.app.inject({ method: "POST", url: agentChatRoutes.mcpApp("t1", "i", "call-tool"), payload: {} });
   assert.equal(refused.statusCode, 409);
   assert.equal(refused.json().error.message, "This app cannot call that tool.");
@@ -1234,18 +1166,18 @@ function headHost(h: Harness, head: unknown): void {
     const path = (req.url ?? "").split("?")[0];
     if (path === "/threads/t1/head") {
       if (head === null) {
-        res.writeHead(404, json).end(JSON.stringify({ error: { code: "THREAD_NOT_FOUND", message: `No route for GET ${path}.` } }));
+        respond(res, 404, { error: { code: "THREAD_NOT_FOUND", message: `No route for GET ${path}.` } });
       } else {
-        res.writeHead(200, json).end(JSON.stringify(head));
+        respond(res, 200, head);
       }
       return;
     }
-    res.writeHead(200, json).end(JSON.stringify({ kind: "snapshot", thread: headSnapshot }));
+    respond(res, 200, { kind: "snapshot", thread: headSnapshot });
   };
 }
 
-test("a head read is the host's own head, its query forwarded, its seq noted", async () => {
-  const h = await makeHarness({ t1: tab("t1") }, { hostInstanceId: () => "host-1" });
+test("a head read is the host's own head, its query forwarded", async () => {
+  const h = await makeHarness({ t1: chatTab("t1") }, { hostInstanceId: () => "host-1" });
   const hostHead = threadHeadOf(headSnapshot, { replyChars: 100 });
   headHost(h, hostHead);
   const response = await h.app.inject({ method: "GET", url: `${agentChatRoutes.threadHead("t1")}?replyChars=100&turnIds=turn-1&messageIds=u%252C1&bogus=1` });
@@ -1253,13 +1185,12 @@ test("a head read is the host's own head, its query forwarded, its seq noted", a
   assert.deepEqual(response.json(), hostHead);
   assert.equal(h.host.requests.length, 1, "no snapshot read");
   assert.equal(h.host.requests[0].url, "/threads/t1/head?replyChars=100&turnIds=turn-1&messageIds=u%252C1");
-  assert.deepEqual(h.seqs, [["t1", 31]]);
   await h.close();
 });
 
 test("an older host's route miss: the head is derived from its snapshot, and that host instance is not asked again", async () => {
   let instance = "host-old";
-  const h = await makeHarness({ t1: tab("t1") }, { hostInstanceId: () => instance });
+  const h = await makeHarness({ t1: chatTab("t1") }, { hostInstanceId: () => instance });
   headHost(h, null);
   const query = { replyChars: 5, turnIds: ["turn-1"] };
   const url = `${agentChatRoutes.threadHead("t1")}?replyChars=5&turnIds=turn-1`;
@@ -1283,9 +1214,8 @@ test("an older host's route miss: the head is derived from its snapshot, and tha
 });
 
 test("a head the host refuses for its own reason passes through, never falling back; an unknown tab never reaches the host", async () => {
-  const h = await makeHarness({ t1: tab("t1") }, { hostInstanceId: () => "host-1" });
-  h.host.handler = (_req, res) =>
-    res.writeHead(404, json).end(JSON.stringify({ error: { code: "THREAD_NOT_FOUND", message: "Thread 't1' was not found." } }));
+  const h = await makeHarness({ t1: chatTab("t1") }, { hostInstanceId: () => "host-1" });
+  answers(h.host, 404, { error: { code: "THREAD_NOT_FOUND", message: "Thread 't1' was not found." } });
   const gone = await h.app.inject({ method: "GET", url: agentChatRoutes.threadHead("t1") });
   assert.equal(gone.statusCode, 404);
   assert.equal(gone.json().error.message, "Thread 't1' was not found.");
@@ -1300,7 +1230,7 @@ test("a head the host refuses for its own reason passes through, never falling b
 
 test("a route miss is remembered only for a host instance adopted before AND after the answer", async () => {
   let instance = "host-old";
-  const h = await makeHarness({ t1: tab("t1") }, { hostInstanceId: () => instance });
+  const h = await makeHarness({ t1: chatTab("t1") }, { hostInstanceId: () => instance });
   headHost(h, null);
   // The handover lands while the old host answers its route miss.
   const answer = h.host.handler;
@@ -1320,7 +1250,7 @@ test("a route miss is remembered only for a host instance adopted before AND aft
 });
 
 test("a head lookup past the cap is refused 400 INVALID_COMMAND, before the host is asked", async () => {
-  const h = await makeHarness({ t1: tab("t1") }, { hostInstanceId: () => "host-1" });
+  const h = await makeHarness({ t1: chatTab("t1") }, { hostInstanceId: () => "host-1" });
   headHost(h, threadHeadOf(headSnapshot));
   const ids = Array.from({ length: THREAD_HEAD_LOOKUP_MAX + 1 }, (_, i) => `t${i}`).join(",");
   const refused = await h.app.inject({ method: "GET", url: `${agentChatRoutes.threadHead("t1")}?turnIds=${ids}` });
@@ -1333,10 +1263,10 @@ test("a head lookup past the cap is refused 400 INVALID_COMMAND, before the host
 // --- an Agent Profile chat's composer catalog ----------------------------------
 
 test("a profile chat's catalog is its live session's report, else the profile's own items — a Global chat's is none, without asking the host", async () => {
-  const profileTab = { ...tab("p1"), profileId: "editor" };
+  const profileTab = { ...chatTab("p1"), profileId: "editor" };
   const asked: string[] = [];
   const h = await makeHarness(
-    { t1: tab("t1"), p1: profileTab },
+    { t1: chatTab("t1"), p1: profileTab },
     {
       profileCatalog: async (summary) => {
         asked.push(summary.id);
@@ -1352,7 +1282,7 @@ test("a profile chat's catalog is its live session's report, else the profile's 
 
   // A live report wins.
   const live = { live: true, slashCommands: [{ name: "profile-skill", description: "Mine" }], skills: [] };
-  h.host.handler = (_req, res) => res.writeHead(200, json).end(JSON.stringify(live));
+  answers(h.host, 200, live);
   const session = await h.app.inject({ method: "GET", url: agentChatRoutes.catalog("p1") });
   assert.deepEqual(session.json(), { threadId: "p1", source: "session", slashCommands: live.slashCommands, skills: [] });
   assert.equal(h.host.requests.at(-1)?.url, "/threads/p1/catalog");
@@ -1365,10 +1295,9 @@ test("a profile chat's catalog is its live session's report, else the profile's 
     slashCommands: [{ name: "compact" }, { name: "ship" }],
     skills: [{ name: "cut", path: "/profile/cut/SKILL.md", enabled: true, scope: "profile" }]
   };
-  h.host.handler = (_req, res) => res.writeHead(200, json).end(JSON.stringify({ live: false, slashCommands: [], skills: [] }));
+  answers(h.host, 200, { live: false, slashCommands: [], skills: [] });
   assert.deepEqual((await h.app.inject({ method: "GET", url: agentChatRoutes.catalog("p1") })).json(), fallback);
-  h.host.handler = (_req, res) =>
-    res.writeHead(404, json).end(JSON.stringify({ error: { code: "THREAD_NOT_FOUND", message: "No route for GET /threads/p1/catalog" } }));
+  answers(h.host, 404, { error: { code: "THREAD_NOT_FOUND", message: "No route for GET /threads/p1/catalog" } });
   assert.deepEqual((await h.app.inject({ method: "GET", url: agentChatRoutes.catalog("p1") })).json(), fallback);
   h.healthy = false;
   const before = h.host.requests.length;
@@ -1383,7 +1312,7 @@ test("a profile chat's catalog is its live session's report, else the profile's 
 test("a profile chat with no profile catalog to offer — or one that fails — answers its profile's, empty: never none (the provider's Global)", async () => {
   let fail = false;
   const h = await makeHarness(
-    { p1: { ...tab("p1"), profileId: "gone" } },
+    { p1: { ...chatTab("p1"), profileId: "gone" } },
     {
       profileCatalog: async () => {
         if (fail) throw new Error("profile store unreadable");
@@ -1391,7 +1320,7 @@ test("a profile chat with no profile catalog to offer — or one that fails — 
       }
     }
   );
-  h.host.handler = (_req, res) => res.writeHead(200, json).end(JSON.stringify({ live: false, slashCommands: [], skills: [] }));
+  answers(h.host, 200, { live: false, slashCommands: [], skills: [] });
   const empty = { threadId: "p1", source: "profile", slashCommands: [], skills: [] };
   const first = await h.app.inject({ method: "GET", url: agentChatRoutes.catalog("p1") });
   assert.equal(first.statusCode, 200);
@@ -1406,14 +1335,14 @@ test("a profile chat with no profile catalog to offer — or one that fails — 
 // --- on-demand agent rows ------------------------------------------------------
 
 test("the on-demand opt-in passes through on both reads, and only its one value", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   h.host.handler = (req, res) => {
     if ((req.url ?? "").includes("/events")) {
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       res.end(`${JSON.stringify({ kind: "synchronized", hostInstanceId: "host-1", streamId: "s-1" })}\n`);
       return;
     }
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ kind: "snapshot", thread: { seq: 2 } }));
+    respond(res, 200, { kind: "snapshot", thread: { seq: 2 } });
   };
   await h.app.inject({ method: "GET", url: `${agentChatRoutes.thread("t1")}?agentRows=on-demand` });
   await h.app.inject({ method: "GET", url: `${agentChatRoutes.thread("t1")}?after=3&agentRows=on-demand` });
@@ -1435,16 +1364,14 @@ test("the on-demand opt-in passes through on both reads, and only its one value"
 });
 
 test("POST agent-rows is forwarded to the host as it is, and its answers come back verbatim", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
+  const h = await makeHarness({ t1: chatTab("t1") });
   h.host.handler = (_req, res, body) => {
     const parsed = JSON.parse(body) as { streamId: string };
     if (parsed.streamId === "gone") {
-      res
-        .writeHead(404, { "content-type": "application/json" })
-        .end(JSON.stringify({ error: { code: "STREAM_NOT_FOUND", message: "That stream is no longer open." } }));
+      respond(res, 404, { error: { code: "STREAM_NOT_FOUND", message: "That stream is no longer open." } });
       return;
     }
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
+    respond(res, 200, { ok: true });
   };
   const ok = await h.app.inject({
     method: "POST",

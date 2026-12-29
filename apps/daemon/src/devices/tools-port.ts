@@ -1,5 +1,5 @@
 /**
- * What the `devices` MCP tools reach through `DaemonApi` (devices spec §9): the device service's
+ * What the `devices` MCP tools reach through `DaemonApi`: the device service's
  * agent-facing operations, always for ONE chat — the calling agent's, taken from its principal by
  * `InjectDaemonApi` (never from arguments). Types and one adapter: the tool module
  * (`mcp/tools/devices.ts`) imports this file's types alone.
@@ -16,7 +16,7 @@ import type {
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 
-import { isDeviceError } from "./errors.ts";
+import { devicesDisabled, isDeviceError } from "./errors.ts";
 import type { DeviceRentalQuote } from "./host.ts";
 
 /** An answer or a refusal written for the agent (the same shape as `DaemonOutcome`). */
@@ -122,8 +122,6 @@ export interface DeviceToolsPort {
   toolForward(threadId: string, input: DeviceToolForwardInput): Promise<DeviceToolForwardResult>;
 }
 
-const UNWIRED: DeviceOutcome<never> = { ok: false, code: "DEVICES_DISABLED", message: "Device simulators are off. Ask the owner to turn the plugin on in Settings → Plugins." };
-
 /**
  * Run one tool operation for the calling agent's chat: refuses callers that are not an agent chat,
  * and turns a thrown `DeviceError` into an outcome. Anything else is logged and answered `INTERNAL`
@@ -134,7 +132,10 @@ export async function runDeviceTool<T>(
   opts: DeviceCallOptions | undefined,
   run: (port: DeviceToolsPort, threadId: string, signal: AbortSignal) => T | Promise<T>
 ): Promise<DeviceOutcome<T>> {
-  if (!port) return UNWIRED;
+  if (!port) {
+    const { code, message } = devicesDisabled();
+    return { ok: false, code, message };
+  }
   const principal = opts?.principal;
   if (principal?.kind !== "agent") return { ok: false, code: "PERMISSION_DENIED", message: "The device tools are for agent chats only." };
   try {

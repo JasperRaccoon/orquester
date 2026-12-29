@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/routes.ts
 //!
-//! The machines routes (`machine_routes`, tailnet machines spec §4.1, §4.2, §4.8), on both transports (the bearer hook gates remote HTTP like every
+//! The machines routes (`machine_routes`), on both transports (the bearer hook gates remote HTTP like every
 //! other route).
 //!
 //! Who asks is the request's server-stamped principal: `user` is the owner and sees every machine; any other principal (an agent chat's tools, an
@@ -9,9 +9,10 @@
 //! `MACHINE_APPROVAL_REQUIRED`: `wake_machine` wakes it after the owner's card, through [`wake_approved_for_agent`], which no HTTP route reaches).
 //! Policy changes, pairing and removal are the owner's (403 `MACHINE_OWNER_ONLY`).
 use super::registry::{MachineRegistry, MachineViewer};
-use super::store::MachineStoreReadOnlyError;
+use super::store::MachineStoreError;
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request};
+use orq_agent_chat_2::agent_chat::tool_approvals::request_principal;
 use orq_api_5::api_pkg::{
     MachineCapability, MachineErrorCode, MachineProblem, MachineProblemCode, MachineResponse, MachineSshOverrides, MachineState, MachineSummary,
     MachineVisibility, PairMachineOverSshRequest, PairMachineOverSshResponse, PartialMachineCapabilities, RemoveByoMachineResponse,
@@ -31,10 +32,8 @@ use std::rc::Rc;
 /// What removal needs from the box service.
 #[async_trait(?Send)]
 pub trait MachineRemoval {
-    /// Unpair a paired machine (`ByoMachines::remove`): uninstall, revoke, delete the record. Only `uninstalled` is read.
+    /// Unpair a paired machine (`ByoMachines::remove`): uninstall, revoke, delete the record.
     async fn remove_box(&self, box_id: &str) -> Result<RemoveByoMachineResponse>;
-    /// Every bring-your-own box id now (to find the one "Pair over SSH" created).
-    fn byo_box_ids(&self) -> Vec<String>;
     /// Whether the Ephemeral AI VMs plugin is on (pairing needs it).
     fn pairing_enabled(&self) -> bool;
 }
@@ -103,9 +102,6 @@ fn is_fingerprint(value: &str) -> bool {
 }
 const MAX_NAME_CHARS: usize = 60;
 
-fn principal_of(request: &Request) -> CallerPrincipal {
-    request.get::<CallerPrincipal>("principal").unwrap_or_default()
-}
 fn viewer_of(principal: &CallerPrincipal) -> MachineViewer {
     match principal {
         CallerPrincipal::User => MachineViewer::Owner,
@@ -133,7 +129,7 @@ fn parse_update(body: Option<&Value>) -> std::result::Result<UpdateMachineReques
         let mut changed = PartialMachineCapabilities::default();
         for (key, value) in capabilities {
             let Some(capability) = MachineCapability::from_name(key) else {
-                return Err(invalid(format!("Unknown capability \"{}\".", str16::slice(key, 0, 40))));
+                return Err(invalid(format!("Unknown capability \"{}\".", str16::head(key, 40))));
             };
             let Value::Bool(on) = value else { return Err(invalid(format!("`capabilities.{key}` must be true or false."))) };
             changed.set(capability, *on);
@@ -206,7 +202,7 @@ fn parse_pair_request(body: Option<&Value>) -> std::result::Result<PairMachineOv
     }
     if let Some(name) = raw.get("name") {
         let Some(name) = name.as_str() else { return Err(invalid("`name` must be text.")) };
-        let name = re!(r"\s+", "g").replace(str16::trim(name), " ").to_string();
+        let name = str16::one_line(name);
         if name.is_empty() || str16::len(&name) > MAX_NAME_CHARS || re!(r"[\u0000-\u001f\u007f]").test(&name) {
             return Err(invalid(format!("The name must be one line of 1–{MAX_NAME_CHARS} characters.")));
         }
@@ -258,8 +254,12 @@ impl MachineRoutesDeps {
         if let Some(MachineRouteError { status, code, message }) = error.downcast_ref::<MachineRouteError>() {
             return reply.code(*status).send_json(&json!({ "code": code, "message": message }));
         }
-        if error.is::<MachineStoreReadOnlyError>() {
-            return reply.code(409).send_json(&json!({ "code": MachineErrorCode::MachineInvalidRequest, "message": error.message() }));
+        if let Some(MachineStoreError { read_only, message }) = error.downcast_ref::<MachineStoreError>() {
+            return if *read_only {
+                reply.code(409).send_json(&json!({ "code": MachineErrorCode::MachineInvalidRequest, "message": message }))
+            } else {
+                reply.code(500).send_json(&json!({ "code": "MACHINES_ERROR", "message": message }))
+            };
         }
         if error.code() == Some("BOX_IN_USE") {
             return reply.code(409).send_json(&json!({ "code": MachineErrorCode::MachineInUse, "message": error.message() }));
@@ -279,7 +279,7 @@ impl MachineRoutesDeps {
 
     /// An owner-only action: a machine hidden from the caller is 404 first (its existence is not told), then 403.
     fn owner_machine(&self, request: &Request, what: &str) -> std::result::Result<MachineSummary, MachineRouteError> {
-        let principal = principal_of(request);
+        let principal = request_principal(request);
         self.machine_for(request.param("id"), &viewer_of(&principal))?;
         require_owner(&principal, what)?;
         self.machine_for(request.param("id"), &MachineViewer::Owner)
@@ -299,12 +299,33 @@ impl MachineRoutesDeps {
         if machine.self_ == Some(true) {
             return Err(unsupported("The machine Orquester runs on can't be removed.").into());
         }
-        let uninstalled = match &machine.box_id {
-            Some(box_id) => self.boxes.remove_box(box_id).await?.uninstalled,
-            None => false,
+        let Some(box_id) = &machine.box_id else {
+            self.registry.reset_machine(&machine.id).await?;
+            return Ok(RemoveMachineResponse { uninstalled: false, problems: vec![] });
         };
-        self.registry.reset_machine(&machine.id).await?;
-        Ok(RemoveMachineResponse { uninstalled, problems: vec![] })
+        let RemoveByoMachineResponse { uninstalled, leftovers } = self.boxes.remove_box(box_id).await?;
+        // The machine is unpaired whatever else fails: what is left to do is reported, not an error.
+        let mut problems = vec![];
+        let name = &machine.name;
+        if let Some(leftovers) = leftovers {
+            let message = format!(
+                "{name} could not delete files Orquester added, because its account has no passwordless sudo: {}.",
+                leftovers.join(", ")
+            );
+            problems.push(problem(MachineProblemCode::SudoUnavailable, &machine, message, format!("Delete them on {name} with sudo.")));
+        }
+        if let Err(error) = self.registry.reset_machine(&machine.id).await {
+            if !error.is::<MachineStoreError>() {
+                return Err(error);
+            }
+            problems.push(MachineProblem {
+                code: MachineProblemCode::SettingsNotSaved,
+                machine_id: Some(machine.id.clone()),
+                message: format!("{name} was removed, but the reset of its settings was not saved. {}", error.message()),
+                fix: None,
+            });
+        }
+        Ok(RemoveMachineResponse { uninstalled, problems })
     }
 
     async fn pair_ssh(&self, request: &Request) -> Result<PairMachineOverSshResponse> {
@@ -320,7 +341,7 @@ impl MachineRoutesDeps {
             return Err(MachineRouteError::new(409, MachineErrorCode::MachineAlreadyPaired, format!("{name} is paired already.")).into());
         }
         let pair_request = parse_pair_request(request.body_value().as_ref())?;
-        // The overrides given replace the saved ones (spec §4.2.1), whatever the outcome: a field left blank means this server's SSH setup, so a
+        // The overrides given replace the saved ones, whatever the outcome: a field left blank means this server's SSH setup, so a
         // value saved by an earlier attempt is cleared.
         let overrides = MachineSshOverrides {
             user: Some(pair_request.user.clone()),
@@ -348,18 +369,12 @@ impl MachineRoutesDeps {
             let message = format!("{name} is being paired already.");
             return Err(MachineRouteError::new(409, MachineErrorCode::MachinePairingInProgress, message).into());
         }
-        let before = self.boxes.byo_box_ids();
         let pair = async {
             let target = self.registry.target(&machine.id).ok_or_else(not_found)?;
             let paired = match port.pair_over_ssh(target, pair_request).await? {
                 PairMachineOverSshResponse::Pairing { machine } => machine,
                 outcome => return Ok(outcome),
             };
-            // The record the bootstrap created is this machine's, before its orq-agent ever connects.
-            let created: Vec<String> = self.boxes.byo_box_ids().into_iter().filter(|id| !before.contains(id)).collect();
-            if let [created] = &created[..] {
-                self.registry.link_box(&machine.id, created).await?;
-            }
             Ok(PairMachineOverSshResponse::Pairing { machine: self.registry.get(&machine.id, &MachineViewer::Owner).unwrap_or(paired) })
         };
         let outcome = pair.await;
@@ -389,7 +404,7 @@ impl MachineRoutesDeps {
     }
 
     async fn wake(&self, request: &Request) -> Result<WakeMachineResponse> {
-        let viewer = viewer_of(&principal_of(request));
+        let viewer = viewer_of(&request_principal(request));
         let machine = self.machine_for(request.param("id"), &viewer)?;
         if machine.self_ == Some(true) {
             return Err(unsupported("This is the machine Orquester runs on; it is awake.").into());
@@ -421,10 +436,10 @@ pub fn register_machine_routes(app: &Fastify, deps: MachineRoutesDeps) {
     }
     route!(get, machine_routes::LIST, |deps, request| {
         deps.registry.ensure_fresh().await;
-        Ok(deps.registry.list(&viewer_of(&principal_of(request))))
+        Ok(deps.registry.list(&viewer_of(&request_principal(request))))
     });
     route!(get, "/api/machines/:id", |deps, request| {
-        let machine = deps.machine_for(request.param("id"), &viewer_of(&principal_of(request)));
+        let machine = deps.machine_for(request.param("id"), &viewer_of(&request_principal(request)));
         machine.map(|machine| MachineResponse { machine }).map_err(Into::into)
     });
     route!(patch, "/api/machines/:id", |deps, request| deps.update(request).await);

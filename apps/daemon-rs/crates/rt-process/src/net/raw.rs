@@ -1,5 +1,5 @@
 //! The connection under a [`Socket`](super::Socket): connecting and listening with Node's rules and
-//! error text, for code that wants tokio's `AsyncRead + AsyncWrite` rather than a Node stream.
+//! error text.
 use super::AddressInfo;
 use super::ip::is_ip;
 use crate::dns::{LookupAddress, LookupFunction, LookupOptions, lookup_with};
@@ -7,14 +7,13 @@ use crate::errors::{coded, exception_with_host_port, io_exception, uv_exception_
 use rt_core::{Error, Result};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
-use std::pin::Pin;
+use std::os::fd::{AsRawFd, RawFd};
 use std::task::{Context, Poll};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
+use tokio::io::Interest;
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixSocket, UnixStream};
 
-/// A connected TCP or unix-socket stream: tokio's `AsyncRead + AsyncWrite`, no Node semantics.
+/// A connected TCP or unix-socket stream, read and written without waiting; `poll_readable` and `poll_writable` wait.
 #[derive(Debug)]
 pub enum Stream {
     Tcp(TcpStream),
@@ -146,28 +145,14 @@ impl Stream {
         let mut at = libc::pollfd { fd: self.as_raw_fd(), events: libc::POLLIN, revents: 0 };
         unsafe { libc::poll(&raw mut at, 1, 0) > 0 }
     }
-    /// Resolves when a read would not block.
-    pub async fn readable(&self) -> io::Result<()> {
-        match self {
-            Self::Tcp(s) => s.readable().await,
-            Self::Unix(s) => s.readable().await,
-        }
-    }
-    /// Resolves when a write would not block.
-    pub async fn writable(&self) -> io::Result<()> {
-        match self {
-            Self::Tcp(s) => s.writable().await,
-            Self::Unix(s) => s.writable().await,
-        }
-    }
-    /// [`readable`](Self::readable) for a hand-written future; one waiter at a time.
+    /// Ready when a read would not block; one waiter at a time.
     pub fn poll_readable(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self {
             Self::Tcp(s) => s.poll_read_ready(cx),
             Self::Unix(s) => s.poll_read_ready(cx),
         }
     }
-    /// [`writable`](Self::writable) for a hand-written future; one waiter at a time.
+    /// Ready when a write would not block; one waiter at a time.
     pub fn poll_writable(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self {
             Self::Tcp(s) => s.poll_write_ready(cx),
@@ -182,10 +167,6 @@ impl Stream {
         }
     }
     /// Writes what fits now or fails with `WouldBlock`.
-    pub fn try_write(&self, data: &[u8]) -> io::Result<usize> {
-        self.try_write_vectored(&[io::IoSlice::new(data)])
-    }
-    /// [`Self::try_write`] of several pieces at once.
     pub fn try_write_vectored(&self, data: &[io::IoSlice<'_>]) -> io::Result<usize> {
         // Straight to the kernel: tokio's cached readiness starts out empty on a new socket.
         let send = || {
@@ -208,7 +189,7 @@ impl Stream {
             match send() {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    // Clears the cached readiness, so `writable()` really waits.
+                    // Clears the cached readiness, so `poll_writable` really waits.
                     return match self {
                         Self::Tcp(s) => s.try_io(Interest::WRITABLE, send),
                         Self::Unix(s) => s.try_io(Interest::WRITABLE, send),
@@ -232,53 +213,9 @@ impl AsRawFd for Stream {
         }
     }
 }
-impl AsFd for Stream {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        match self {
-            Self::Tcp(s) => s.as_fd(),
-            Self::Unix(s) => s.as_fd(),
-        }
-    }
-}
-impl From<TcpStream> for Stream {
-    fn from(s: TcpStream) -> Self {
-        Self::Tcp(s)
-    }
-}
 impl From<UnixStream> for Stream {
     fn from(s: UnixStream) -> Self {
         Self::Unix(s)
-    }
-}
-impl AsyncRead for Stream {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Self::Tcp(s) => Pin::new(s).poll_read(cx, buf),
-            Self::Unix(s) => Pin::new(s).poll_read(cx, buf),
-        }
-    }
-}
-impl AsyncWrite for Stream {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        match self.get_mut() {
-            Self::Tcp(s) => Pin::new(s).poll_write(cx, buf),
-            Self::Unix(s) => Pin::new(s).poll_write(cx, buf),
-        }
-    }
-    fn poll_write_vectored(self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[io::IoSlice<'_>]) -> Poll<io::Result<usize>> {
-        match self.get_mut() {
-            Self::Tcp(s) => Pin::new(s).poll_write_vectored(cx, bufs),
-            Self::Unix(s) => Pin::new(s).poll_write_vectored(cx, bufs),
-        }
-    }
-    fn is_write_vectored(&self) -> bool {
-        true
-    }
-    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
-    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(self.shutdown_write())
     }
 }
 
@@ -378,7 +315,6 @@ pub struct Bind {
     pub port: u16,
     /// 511 when `None`.
     pub backlog: Option<u32>,
-    pub ipv6_only: bool,
 }
 
 impl Listener {
@@ -412,10 +348,6 @@ impl Listener {
         }
     }
     /// The next connection; `accept EMFILE` and the like otherwise.
-    pub async fn accept(&self) -> Result<Stream> {
-        std::future::poll_fn(|cx| self.poll_accept(cx)).await
-    }
-    /// [`accept`](Self::accept) for a hand-written future.
     pub fn poll_accept(&self, cx: &mut Context<'_>) -> Poll<Result<Stream>> {
         match self {
             Self::Tcp(l) => l.poll_accept(cx).map_ok(|(s, _)| Stream::Tcp(s)),
@@ -438,8 +370,8 @@ fn bind_tcp(address: &str, at: &Bind, backlog: u32) -> Result<Listener> {
     let socket = if to.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() }.map_err(fail)?;
     socket.set_reuseaddr(true).map_err(fail)?;
     if to.is_ipv6() {
-        // Never the system default: `::` also takes IPv4 unless asked not to.
-        let only = at.ipv6_only as i32;
+        // Never the system default: `::` also takes IPv4.
+        let only = 0i32;
         unsafe { libc::setsockopt(socket.as_raw_fd(), libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, (&raw const only).cast(), size_of::<i32>() as libc::socklen_t) };
     }
     socket.bind(to).map_err(fail)?;

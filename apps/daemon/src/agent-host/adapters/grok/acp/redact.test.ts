@@ -83,7 +83,7 @@ test("a deeply nested frame is bounded rather than walked forever", () => {
 });
 
 test("an MCP env given as an OBJECT MAP is masked too", () => {
-  // R4 #13: Grok's ACP frames use `[{name, value}]`, but `~/.claude.json` —
+  // Grok's ACP frames use `[{name, value}]`, but `~/.claude.json` —
   // which Grok reads through its Claude-compat layer — stores the same thing
   // as an object map, and only the array spelling was recognised.
   const redacted = JSON.stringify(

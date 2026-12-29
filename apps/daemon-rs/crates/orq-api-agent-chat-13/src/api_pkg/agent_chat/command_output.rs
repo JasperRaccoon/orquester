@@ -12,12 +12,9 @@
 //! preview, and `GET …/items/:itemId` holds the whole of it. [`command_output_text`] reads the WHOLE output out of the
 //! unslimmed item, from the one list of places the preview reads, in its order.
 
+use orq_api_agent_chat_8::api_pkg::agent_chat::slim::as_trimmed_string;
 use rt::{json, str16};
 use serde_json::{Map, Value};
-
-fn as_trimmed_string(value: Option<&Value>) -> Option<&str> {
-    Some(str16::trim(value?.as_str()?)).filter(|trimmed| !trimmed.is_empty())
-}
 
 /// `record?.key`.
 fn field<'v>(record: Option<&'v Map<String, Value>>, key: &str) -> Option<&'v Value> {

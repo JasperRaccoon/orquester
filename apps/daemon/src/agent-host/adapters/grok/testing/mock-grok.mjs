@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * A scripted mock Grok agent (spec §9 "Runtime-level tests spawn a small mock
- * peer that speaks the provider's transport").
+ * A scripted mock Grok
+ * agent.
  *
  * It is a real child process speaking real ACP NDJSON on stdio, launched
  * through the same `support/spawn.ts` path as the CLI, so the adapter's
@@ -16,12 +16,14 @@
  */
 
 import { spawn } from "node:child_process";
-import { readFileSync, watch } from "node:fs";
+import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
 import { dirname } from "node:path";
 
 const scenario = process.env.GROK_MOCK_SCENARIO ?? "happy";
 const agentVersion = process.env.GROK_MOCK_VERSION ?? "1.0.34";
 const sessionId = "01a0c19e-de22-78c0-a72a-7e230ccfbec0";
+/** The project's own commands, one file each, as the CLI lists them beside its built-in ones. */
+const projectCommands = existsSync(".grok/commands") ? readdirSync(".grok/commands").map((file) => file.replace(/\.md$/, "")) : [];
 
 /**
  * `GROK_MOCK_SCENARIO=replay` plays a recorded capture back
@@ -173,7 +175,7 @@ const initializeResult = {
 
 let promptSeq = 0;
 
-// The `goal` scenario's goal (goals §6.3). Every field is a real
+// The `goal` scenario's goal. Every field is a real
 // `goal_updated` row's, in its order (fixtures README observation 57); the
 // text is invented.
 const goalId = "3f6b2c1e-8a4d-4f0b-9c2e-7d5a1b9e0c44";
@@ -225,6 +227,11 @@ function handle(frame) {
     return;
   }
   const { id, method, params } = frame;
+
+  if (method === undefined && id === BARE_REQUEST_ID) {
+    bareAnswered(frame);
+    return;
+  }
 
   // The adapter's answer to `_x.ai/ask_user_question`, likewise.
   if (method === undefined && id === QUESTION_REQUEST_ID && frame.result !== undefined) {
@@ -281,7 +288,8 @@ function handle(frame) {
           { name: "compact", description: "Compress conversation history" },
           { name: "always-approve", description: "Toggle always-approve mode" },
           { name: "context", description: "Show context window usage" },
-          { name: "loop", description: "Run a loop" }
+          { name: "loop", description: "Run a loop" },
+          ...projectCommands.map((name) => ({ name, description: "A command of this project" }))
         ]
       }
     });
@@ -352,7 +360,7 @@ function handle(frame) {
     cancelled = true;
     return;
   }
-  // MCP Apps (spec 2026-10-14 §3): the CLI's own MCP client, reached by the
+  // MCP Apps: the CLI's own MCP client, reached by the
   // client→agent extension requests Grok 1.0.46 answers (probed 2026-10-14,
   // `adapters/grok/mcp-apps.ts`): every answer wrapped in `{result: …}`.
   if (method === "_x.ai/mcp/read_resource") {
@@ -434,15 +442,51 @@ let heldReadAnswer = null;
 let pendingPermissionId = null;
 let permissionAnswer = null;
 
+/**
+ * Answer a prompt with a failure, when the test asks for one: the JSON-RPC
+ * error `GROK_MOCK_PROMPT_ERROR_MESSAGE`, or a stop with
+ * `GROK_MOCK_STOP_REASON`, which `prompt_complete` names first unless
+ * `GROK_MOCK_NO_PROMPT_COMPLETE=1`.
+ */
+function answeredFailure(id, promptId) {
+  const { GROK_MOCK_PROMPT_ERROR_MESSAGE: message, GROK_MOCK_STOP_REASON: stopReason } = process.env;
+  if (message !== undefined) {
+    send({ jsonrpc: "2.0", id, error: { code: -32603, message } });
+  } else if (stopReason !== undefined) {
+    if (process.env.GROK_MOCK_NO_PROMPT_COMPLETE !== "1") notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason });
+    result(id, { stopReason, _meta: { sessionId, promptId } });
+  }
+  return message !== undefined || stopReason !== undefined;
+}
+
 async function runPrompt(id, params) {
   promptSeq += 1;
   const promptId = `prompt-${promptSeq}`;
   const text = (params.prompt ?? []).map((block) => block.text ?? "").join("");
 
-  notify("_x.ai/queue/changed", {
-    sessionId,
-    entries: [{ id: promptId, version: 0, kind: "prompt", text, position: 0 }]
-  });
+  const queued = () =>
+    notify("_x.ai/queue/changed", {
+      sessionId,
+      entries: [{ id: promptId, version: 0, kind: "prompt", text, position: 0 }]
+    });
+
+  if (scenario === "cut-unseen") {
+    // The first prompt is cut before any frame names it. It answers, as `answeredFailure` says, only
+    // once the next prompt is in; with `GROK_MOCK_LATE_QUEUE=1` a queue frame names it first.
+    if (promptSeq === 1) {
+      await waitFor(() => promptSeq > 1);
+      if (process.env.GROK_MOCK_LATE_QUEUE === "1") queued();
+      answeredFailure(id, promptId);
+      firstPromptAnswered = true;
+      return;
+    }
+    await waitFor(() => firstPromptAnswered);
+    queued();
+    answerEndTurn(id, promptId);
+    return;
+  }
+
+  queued();
 
   if (scenario === "exit-mid-turn") {
     notify("session/update", {
@@ -586,13 +630,7 @@ async function runPrompt(id, params) {
         sessionId,
         update: { sessionUpdate: "turn_completed", prompt_id: promptId, stop_reason: "cancelled" }
       });
-      notify("_x.ai/session/prompt_complete", {
-        sessionId,
-        promptId,
-        stopReason: "cancelled",
-        cancellationCategory: "MidTurnAbort"
-      });
-      result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+      answerCancelled(id, promptId);
       return;
     }
     await waitFor(() => permissionAnswer !== null);
@@ -654,13 +692,7 @@ async function runPrompt(id, params) {
         _meta: { promptId }
       });
       await waitFor(() => cancelled);
-      notify("_x.ai/session/prompt_complete", {
-        sessionId,
-        promptId,
-        stopReason: "cancelled",
-        cancellationCategory: "MidTurnAbort"
-      });
-      result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+      answerCancelled(id, promptId);
       return;
     }
     notify("session/update", {
@@ -668,8 +700,7 @@ async function runPrompt(id, params) {
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "DONE" } },
       _meta: { promptId }
     });
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -683,6 +714,10 @@ async function runPrompt(id, params) {
       // Answers only once the client cancels — exactly what
       // `05-cancel-with-pending-permission.ndjson` records.
       await waitFor(() => cancelled);
+      if (answeredFailure(id, promptId)) {
+        firstPromptAnswered = true;
+        return;
+      }
       if (scenario === "steer-tail") {
         // ACP lets a cancelled prompt flush what it already produced before it
         // answers `cancelled`; the chunk still carries ITS OWN promptId.
@@ -692,13 +727,7 @@ async function runPrompt(id, params) {
           _meta: { totalTokens: 1705, promptId }
         });
       }
-      notify("_x.ai/session/prompt_complete", {
-        sessionId,
-        promptId,
-        stopReason: "cancelled",
-        cancellationCategory: "MidTurnAbort"
-      });
-      result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+      answerCancelled(id, promptId);
       firstPromptAnswered = true;
       return;
     }
@@ -728,7 +757,7 @@ async function runPrompt(id, params) {
 
   if (scenario === "background") {
     // A turn that settles while a background shell keeps running — the state
-    // §7.6 keeps the Stop button up for, with no active turn to interrupt.
+    // that keeps the Stop button up, with no active turn to interrupt.
     notify("_x.ai/task_backgrounded", {
       sessionId,
       update: {
@@ -739,8 +768,7 @@ async function runPrompt(id, params) {
         description: "Start sleep 600 in background"
       }
     });
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -769,8 +797,7 @@ async function runPrompt(id, params) {
         description: "dev server"
       }
     });
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     if (scenario === "open-work-exit") {
       setTimeout(() => process.exit(143), 20);
     }
@@ -827,8 +854,7 @@ async function runPrompt(id, params) {
       chunkFrame("steered;", promptId),
       turnCompletedFrame(promptId)
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -851,26 +877,18 @@ async function runPrompt(id, params) {
     if (scenario !== "wake-held") {
       await waitFor(() => cancelled);
     }
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    if (answeredFailure(id, promptId)) {
+      return;
+    }
+    answerEndTurn(id, promptId);
     return;
   }
 
   if (scenario === "wake-queued-steer") {
     if (promptSeq === 1) {
-      notify("session/update", {
-        sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "one;" } },
-        _meta: { totalTokens: 1700, promptId }
-      });
+      send(chunkFrame("one;", promptId));
       await waitFor(() => cancelled);
-      notify("_x.ai/session/prompt_complete", {
-        sessionId,
-        promptId,
-        stopReason: "cancelled",
-        cancellationCategory: "MidTurnAbort"
-      });
-      result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+      answerCancelled(id, promptId);
       firstPromptAnswered = true;
       return;
     }
@@ -937,21 +955,30 @@ async function runPrompt(id, params) {
       announceFrame(WAKE_ID),
       questionRequestFrame(sessionId)
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     await waitFor(() => questionAnswer !== null);
     sendTogether([chunkFrame(`answered:${JSON.stringify(questionAnswer.answers)};`, WAKE_ID), turnCompletedFrame(WAKE_ID)]);
+    return;
+  }
+
+  if (scenario === "bare-requests") {
+    // A question and an approval that came without params; the reply says what each was answered.
+    const ask = (request) =>
+      new Promise((resolve) => {
+        bareAnswered = resolve;
+        send({ jsonrpc: "2.0", id: BARE_REQUEST_ID, method: request });
+      });
+    const { error } = await ask("_x.ai/ask_user_question");
+    const { result: approval } = await ask("session/request_permission");
+    sendTogether([chunkFrame(JSON.stringify([error, approval]), promptId), turnCompletedFrame(promptId)]);
+    answerEndTurn(id, promptId);
     return;
   }
 
   if (scenario === "child-question" || scenario === "child-question-exit") {
     // A subagent's child session asks the user while our prompt runs: the
     // request names the CHILD's session. Our prompt goes on once answered.
-    notify("session/update", {
-      sessionId,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "one;" } },
-      _meta: { totalTokens: 1700, promptId }
-    });
+    send(chunkFrame("one;", promptId));
     send(questionRequestFrame(CHILD_SESSION_ID));
     // The process dies with the question open: the adapter settles it itself.
     if (scenario === "child-question-exit") {
@@ -960,8 +987,7 @@ async function runPrompt(id, params) {
     }
     await waitFor(() => questionAnswer !== null);
     sendTogether([chunkFrame("two;", promptId), turnCompletedFrame(promptId)]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -969,16 +995,6 @@ async function runPrompt(id, params) {
     // A background shell as `leftover` starts one, then a question left open:
     // the user's stop answers it first, and this CLI exits on that answer.
     await startLeftoverShell();
-    notify("_x.ai/task_backgrounded", {
-      sessionId,
-      update: {
-        sessionUpdate: "task_backgrounded",
-        tool_call_id: "call-bg-1",
-        task_id: "task-bg-1",
-        command: "sleep 302",
-        description: "leftover"
-      }
-    });
     send(questionRequestFrame(sessionId));
     await waitFor(() => false);
     return;
@@ -988,22 +1004,11 @@ async function runPrompt(id, params) {
     // A background shell as the real CLI starts one ({@link startLeftoverShell}),
     // in place before the turn goes on.
     await startLeftoverShell();
-    notify("_x.ai/task_backgrounded", {
-      sessionId,
-      update: {
-        sessionUpdate: "task_backgrounded",
-        tool_call_id: "call-bg-1",
-        task_id: "task-bg-1",
-        command: "sleep 302",
-        description: "leftover"
-      }
-    });
     sendTogether([
       chunkFrame(`launch:${process.env.ORQUESTER_AGENT_LAUNCH ?? "none"};`, promptId),
       turnCompletedFrame(promptId)
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     if (scenario === "leftover-exit") {
       // It ends on its own, once the host has recorded its work: the host
       // reads the shell's session off `/proc` while this CLI lives, and an exit
@@ -1019,16 +1024,11 @@ async function runPrompt(id, params) {
     // Our own prompt asks the user (fixture 07b's request, in the parent's
     // session) and goes on once answered, echoing the WHOLE reply it got — so
     // a test reads exactly what reached the CLI: an answer, or a cancel.
-    notify("session/update", {
-      sessionId,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "one;" } },
-      _meta: { totalTokens: 1700, promptId }
-    });
+    send(chunkFrame("one;", promptId));
     send(questionRequestFrame(sessionId));
     await waitFor(() => questionAnswer !== null);
     sendTogether([chunkFrame(`reply:${JSON.stringify(questionAnswer)};`, promptId), turnCompletedFrame(promptId)]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -1057,8 +1057,7 @@ async function runPrompt(id, params) {
       turnCompletedFrame(WAKE_ID),
       readMarkerFrame()
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -1109,8 +1108,7 @@ async function runPrompt(id, params) {
       turnCompletedFrame(WAKE_ID),
       readMarkerFrame()
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -1121,10 +1119,7 @@ async function runPrompt(id, params) {
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "steered" } },
       _meta: { totalTokens: 2100, promptId }
     });
-    notify("_x.ai/session_notification", {
-      sessionId,
-      update: { sessionUpdate: "turn_completed", prompt_id: promptId, stop_reason: "end_turn" }
-    });
+    send(turnCompletedFrame(promptId));
     notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
     result(id, {
       stopReason: "end_turn",
@@ -1137,6 +1132,10 @@ async function runPrompt(id, params) {
     // Answers only after a cancel arrives; otherwise it runs forever, which
     // is what the liveness watchdog is for.
     await waitFor(() => cancelled);
+    if (answeredFailure(id, promptId)) {
+      send(readMarkerFrame());
+      return;
+    }
     result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
     return;
   }
@@ -1145,13 +1144,30 @@ async function runPrompt(id, params) {
     // What the CLI does for a tool under `--always-approve`, `--permission-mode
     // auto` — or with `support_permission` off: it opens and resolves its own
     // interaction 6 ms apart and never asks the client (observation 5).
-    notify("_x.ai/session_notification", {
+    const toolCallId = `call-write-${promptSeq}`;
+    notify("session/update", {
       sessionId,
-      update: { sessionUpdate: "pending_interaction", tool_call_id: `call-${promptSeq}`, kind: "permission" }
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "write",
+        rawInput: { file_path: "/tmp/notes.txt", content: "hi" },
+        _meta: { "x.ai/tool": { version: 1, name: "write", kind: "write", namespace: "opencode", label: "Write", read_only: false } }
+      },
+      _meta: { promptId }
     });
     notify("_x.ai/session_notification", {
       sessionId,
-      update: { sessionUpdate: "interaction_resolved", tool_call_id: `call-${promptSeq}` }
+      update: { sessionUpdate: "pending_interaction", tool_call_id: toolCallId, kind: "permission" }
+    });
+    notify("_x.ai/session_notification", {
+      sessionId,
+      update: { sessionUpdate: "interaction_resolved", tool_call_id: toolCallId }
+    });
+    notify("session/update", {
+      sessionId,
+      update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" },
+      _meta: { promptId }
     });
   }
 
@@ -1254,7 +1270,7 @@ async function runPrompt(id, params) {
     const appTool = promptSeq === 2 && process.env.GROK_MOCK_SECOND_TOOL ? process.env.GROK_MOCK_SECOND_TOOL : "show_widget";
     const appCallId = `call-app-${promptSeq}`;
     // A `use_tool` call of an MCP Apps tool, as Grok 1.0.46 streams it (the
-    // 2026-10-14 probe, spec appendix): its completed update carries the TOOL
+    // 2026-10-14 probe): its completed update carries the TOOL
     // definition's `_meta` (`ui.resourceUri`) and an MCP `rawOutput`.
     const vendor = {
       "x.ai/tool": { version: 1, name: "use_tool", kind: "use_tool", namespace: "grok_build", label: "Use Tool", read_only: false }
@@ -1343,6 +1359,23 @@ async function runPrompt(id, params) {
   }
 }
 
+/** A prompt a `session/cancel` cut, answered as fixture 05 records it. */
+function answerCancelled(id, promptId) {
+  notify("_x.ai/session/prompt_complete", {
+    sessionId,
+    promptId,
+    stopReason: "cancelled",
+    cancellationCategory: "MidTurnAbort"
+  });
+  result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+}
+
+/** A prompt run to its end, answered without usage. */
+function answerEndTurn(id, promptId) {
+  notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
+  result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+}
+
 /** The CLI's own prompt the wake scenarios run: a background agent's end (fixture 16). */
 const WAKE_ID = "subagent-completed-01a0d90e-56c2-78d2-9a27-2d007429d073";
 
@@ -1350,6 +1383,8 @@ const WAKE_ID = "subagent-completed-01a0d90e-56c2-78d2-9a27-2d007429d073";
 const CHILD_SESSION_ID = "01a0d90e-56c2-78d2-9a27-2d007429d0bb";
 const QUESTION_REQUEST_ID = 7100;
 let questionAnswer = null;
+const BARE_REQUEST_ID = 7200;
+let bareAnswered = null;
 
 /** Fixture 07b's `_x.ai/ask_user_question`, asked in `inSession`. */
 function questionRequestFrame(inSession) {
@@ -1423,31 +1458,18 @@ function readMarkerFrame() {
  * a `session/cancel` arrives, when it settles `cancelled`.
  */
 async function wakeUntilCancelled() {
-  const wake = "subagent-completed-01a0d90e-56c2-78d2-9a27-2d007429d073";
   await new Promise((resolve) => setTimeout(resolve, 5));
   // One write: the wake's announcement and its first words reach the adapter
   // in the same read, the tightest order the CLI could produce.
   sendTogether([
     { jsonrpc: "2.0", method: "_x.ai/queue/changed", params: { sessionId, entries: [] } },
-    {
-      jsonrpc: "2.0",
-      method: "_x.ai/queue/changed",
-      params: { sessionId, entries: [], runningPromptId: wake, runningText: "<system-reminder>…</system-reminder>", runningKind: "prompt" }
-    },
-    {
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The subagent finished" } },
-        _meta: { totalTokens: 1800, promptId: wake }
-      }
-    }
+    announceFrame(WAKE_ID),
+    chunkFrame("The subagent finished", WAKE_ID)
   ]);
   await waitFor(() => cancelled);
   notify("_x.ai/session_notification", {
     sessionId,
-    update: { sessionUpdate: "turn_completed", prompt_id: wake, stop_reason: "cancelled" }
+    update: { sessionUpdate: "turn_completed", prompt_id: WAKE_ID, stop_reason: "cancelled" }
   });
 }
 
@@ -1459,11 +1481,11 @@ async function wakeUntilCancelled() {
  * `setsid`s away (`sleep 303`, a browser daemon's or an SSH master's move).
  * All inherit the launch environment, marker included.
  *
- * Resolves once both run as what they are: a test tells them apart by their
- * command line (`leftovers()` in `lifecycle.test.ts`), and a forked child
- * keeps its parent's until its `exec` — an `echo` before that `exec` let a
- * test under load read the daemon as an unnamed `sh` and then find a `sleep
- * 303` it "never had". So the shell says `shell` only once each child's
+ * Reported (`task_backgrounded`) once both run as what they are: a test tells
+ * them apart by their command line (`leftovers()` in `lifecycle.test.ts`), and
+ * a forked child keeps its parent's until its `exec` — an `echo` before that
+ * `exec` let a test under load read the daemon as an unnamed `sh` and then
+ * find a `sleep 303` it "never had". So the shell says `shell` only once each child's
  * `/proc/<pid>/stat` names `sleep` (comm changes at the `exec`; the pids are
  * kept: neither `setsid`, not a group leader here, nor `sh -c 'exec …'`
  * forks) AND its `/proc/<pid>/cmdline` — what the tests classify by — is no
@@ -1486,7 +1508,18 @@ function startLeftoverShell() {
     { detached: true, stdio: ["ignore", "pipe", "ignore"] }
   );
   shell.unref();
-  return linesFrom(shell.stdout, ["shell"]);
+  return linesFrom(shell.stdout, ["shell"]).then(() =>
+    notify("_x.ai/task_backgrounded", {
+      sessionId,
+      update: {
+        sessionUpdate: "task_backgrounded",
+        tool_call_id: "call-bg-1",
+        task_id: "task-bg-1",
+        command: "sleep 302",
+        description: "leftover"
+      }
+    })
+  );
 }
 
 /**
@@ -1495,16 +1528,22 @@ function startLeftoverShell() {
  * real CLI's MCP servers are (fixture 31). `GROK_MOCK_HELPER_IGNORES_TERM=1`
  * makes it one that ignores SIGTERM (an ignored signal stays ignored across
  * `exec`), so only the sweep's SIGKILL ends it.
+ *
+ * Returns once `/proc/<pid>/cmdline` reads `sleep 301`: `spawn` returns before
+ * the shell's own `exec`, and a moment before a new image's argv is readable,
+ * and the tests find the helper by that line.
  */
 function startHelper() {
   if (!scenario.startsWith("leftover")) {
     return;
   }
-  if (process.env.GROK_MOCK_HELPER_IGNORES_TERM === "1") {
-    spawn("sh", ["-c", "trap '' TERM; exec sleep 301"], { detached: true, stdio: "ignore" }).unref();
-    return;
-  }
-  spawn("sleep", ["301"], { detached: true, stdio: "ignore" }).unref();
+  const [command, args] =
+    process.env.GROK_MOCK_HELPER_IGNORES_TERM === "1"
+      ? ["sh", ["-c", "trap '' TERM; exec sleep 301"]]
+      : ["sleep", ["301"]];
+  const helper = spawn(command, args, { detached: true, stdio: "ignore" });
+  helper.unref();
+  while (readFileSync(`/proc/${helper.pid}/cmdline`, "latin1") !== "sleep\x00301\x00");
 }
 
 /**

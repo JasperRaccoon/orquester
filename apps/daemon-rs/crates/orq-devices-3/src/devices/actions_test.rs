@@ -143,6 +143,55 @@ async fn actions_reach_the_agent_device_protocol() {
     refused(execute(&executor, &ios, json!({ "action": "press", "key": "lock" })).await, "INVALID_ARGUMENT", "");
 }
 
+/// execute: a swipe by direction fits the screen as it is after a rotation or a fold, not as it was at boot
+#[rt::test]
+async fn a_directed_swipe_fits_the_current_screen() {
+    let (agent, executor) = scripted(|calls| match command(calls) {
+        "snapshot" => ok(json!({ "nodes": [], "viewport": { "x": 0, "y": 0, "width": 500, "height": 300 } })),
+        _ => ok(json!({})),
+    });
+    let host = FakeDeviceHost::local();
+    let swipe = json!({ "action": "swipe", "direction": "up" });
+    // The device does not tell: the boot's size.
+    execute(&executor, &android(&host), swipe.clone()).await.unwrap();
+    assert_eq!(agent.last(), call("swipe", &["360", "896", "360", "384"], None));
+    let displays = "  Display: mDisplayId=0\n    init=720x1280 320dpi cur=1280x720 app=1280x656\n";
+    host.run_impl.replace(Rc::new(|_, _| Box::pin(async { Ok(printed(displays)) })));
+    execute(&executor, &android(&host), swipe.clone()).await.unwrap();
+    assert_eq!(agent.last(), call("swipe", &["640", "504", "640", "216"], None));
+
+    execute(&executor, &ios(&mac_host(), json!({ "id": "ios" })), swipe).await.unwrap();
+    assert_eq!(agent.last(), call("swipe", &["250", "210", "250", "90"], None));
+}
+
+/// execute: a swipe by direction that took a snapshot for the size says that earlier refs expired, failed or not
+#[rt::test]
+async fn a_directed_swipe_that_took_a_snapshot_says_that_earlier_refs_expired() {
+    let fail = Rc::new(Cell::new(true));
+    let failing = fail.clone();
+    let (_, executor) = scripted(move |calls| match command(calls) {
+        "snapshot" => result("snapshot-noopen"),
+        "swipe" if failing.get() => failed(json!({ "code": "COMMAND_FAILED", "message": "The swipe did not land." })),
+        _ => ok(json!({})),
+    });
+    let swipe = json!({ "action": "swipe", "direction": "up" });
+    let expired = r"Refs from earlier snapshots expired: take a snapshot\.$";
+    let mac = ios(&mac_host(), json!({ "id": "ios" }));
+    execute(&executor, &mac, json!({ "action": "snapshot" })).await.unwrap();
+    refused(execute(&executor, &mac, swipe.clone()).await, "UNAVAILABLE", &format!(r"^The swipe did not land\. {expired}"));
+    let tap = execute(&executor, &mac, json!({ "action": "tap", "ref": "@e10" })).await.unwrap();
+    assert_eq!(tap.log.point, None, "an old ref's place is forgotten");
+    fail.set(false);
+    matches(&execute(&executor, &mac, swipe.clone()).await.unwrap().text.unwrap(), expired);
+
+    // Android takes one only for the density of a screen the lease does not know.
+    fail.set(true);
+    let host = FakeDeviceHost::local();
+    let unsized_ = DeviceActionContext { host: host.clone(), lease: screened(json!({ "id": "unsized", "screen": null })) };
+    refused(execute(&executor, &unsized_, swipe.clone()).await, "UNAVAILABLE", expired);
+    refused(execute(&executor, &android(&host), swipe).await, "UNAVAILABLE", r"^The swipe did not land\.$");
+}
+
 /// execute: snapshot keeps refs; a ref tap logs its point, target and diff; fill keeps its text out of argv
 #[rt::test]
 async fn a_ref_tap_logs_its_point_and_fill_keeps_its_text_private() {
@@ -284,8 +333,29 @@ async fn host_tool_actions_run_through_the_host() {
     execute(&executor, &ios, json!({ "action": "close_app", "app": "com.example" })).await.unwrap();
     execute(&executor, &ios, json!({ "action": "open_url", "url": "myapp://x" })).await.unwrap();
     assert_eq!(runs(&mac), [["terminate", "UDID-1", "com.example"], ["openurl", "UDID-1", "myapp://x"]]);
+    // A log message's second line is printed without a prefix.
+    let crash = "2026-10-27 05:32:22.522 E  Demo[1:2] Request failed\nError: 401\n";
+    mac.run_impl.replace(Rc::new(|_, _| Box::pin(async { Ok(printed(crash)) })));
+    let logs = execute(&executor, &ios, json!({ "action": "logs" })).await.unwrap();
+    assert_eq!(logs.text.as_deref(), Some(crash.trim()));
     let failed = refusal(execute(&executor, &ctx, json!({ "action": "open_url", "url": "myapp://x" })).await);
     matches(&failed.message, "Activity not started");
+}
+
+/// execute: a cut message or log never holds half a character
+#[rt::test]
+async fn a_cut_message_or_log_never_holds_half_a_character() {
+    let host = FakeDeviceHost::local();
+    host.run_impl.replace(Rc::new(|_tool, args| {
+        let answer = if args.iter().any(|arg| arg == "logcat") { format!("\u{1F600}{}", "a".repeat(31_999)) } else { "1000\n".to_owned() };
+        Box::pin(async move { Ok(printed(&answer)) })
+    }));
+    let (_, executor) = scripted(|_| ok(json!({ "message": format!("{}\u{1F600}", "a".repeat(499)) })));
+    let ctx = android(&host);
+    let pressed = execute(&executor, &ctx, json!({ "action": "press", "key": "enter" })).await.unwrap();
+    assert_eq!(pressed.text, Some("a".repeat(499)));
+    let logs = execute(&executor, &ctx, json!({ "action": "logs" })).await.unwrap();
+    assert_eq!(logs.text, Some("a".repeat(31_999)));
 }
 
 /// execute: a screenshot comes back as an image; a host that drives devices itself answers first
@@ -355,6 +425,25 @@ async fn a_build_streams_to_the_host_and_is_installed() {
     let (name, bytes) = uploads(&mac).remove(0);
     assert_eq!(name, "Demo.app.tar");
     assert!(bytes >= 1024, "a tar archive");
+
+    dir.write("--version.app/Info.plist", "<plist/>");
+    executor.install(&ios(&mac, json!({})), &dir.join("--version.app"), &signal).await.unwrap();
+    assert!(uploads(&mac)[1].1 >= 1024, "its name is not a tar option");
+}
+
+/// install: an .app that tar cannot read whole is refused
+#[rt::test]
+async fn an_app_tar_cannot_read_whole_is_refused() {
+    if rt::process::getuid() == 0 {
+        return; // root ignores file modes
+    }
+    let dir = temp_dir("orq-install-");
+    let secret = dir.write("Demo.app/Secret.dat", "x");
+    rt::fs::sync::chmod(&secret, 0).unwrap();
+    let (agent, executor) = scripted(|_| ok(json!({})));
+    let installed = executor.install(&ios(&mac_host(), json!({})), &dir.join("Demo.app"), &AbortSignal::never()).await;
+    matches(&refusal(installed).message, r"^Packing Demo\.app failed: .*Secret\.dat");
+    assert!(agent.calls.borrow().is_empty(), "nothing is installed");
 }
 
 /// end: the agent-device session of a used lease is closed once; an unused one needs nothing
@@ -369,6 +458,18 @@ async fn a_used_leases_session_is_closed_once() {
     executor.end(&ctx).await;
     let commands: Vec<String> = agent.calls.borrow().iter().map(|call| call.command.clone()).collect();
     assert_eq!(commands, ["snapshot", "close"]);
+}
+
+/// end: a lease its host drove itself has no agent-device session to close
+#[rt::test]
+async fn a_lease_its_host_drove_has_no_session_to_close() {
+    let (agent, executor) = scripted(|_| ok(json!({})));
+    let host = FakeDeviceHost::local();
+    host.perform_action
+        .replace(Some(Rc::new(|_, _, _| Box::pin(async { Ok(Some(DeviceActionOutcome { text: Some("1 nodes".into()), ..Default::default() })) }))));
+    execute(&executor, &android(&host), json!({ "action": "snapshot" })).await.unwrap();
+    executor.end(&android(&host)).await;
+    assert_eq!(agent.calls.borrow().len(), 0);
 }
 
 /// a stale Orquester session holding the device is closed and the call retried; anyone else's is left alone
@@ -423,4 +524,28 @@ async fn restart_app_relaunches_the_app_in_front_but_not_the_home_screen() {
     front.set("com.example.ios");
     assert_eq!(executor.restart_app(&ctx, &signal).await.unwrap().app_id, "com.example.ios");
     assert_eq!(agent.lines(0), ["open --foreground", "open --foreground", "open com.example.ios --relaunch"]);
+}
+
+/// launch and restartApp go through a host that drives devices itself
+#[rt::test]
+async fn launch_and_restart_go_through_a_host_that_drives_devices_itself() {
+    let signal = AbortSignal::never();
+    let (agent, executor) = scripted(|_| ok(json!({})));
+    let host = FakeDeviceHost::new("vphone:mac", DeviceHostKind::Byo, &[DevicePlatform::Ios], "This machine");
+    let done = Rc::new(RefCell::new(Vec::new()));
+    let log = done.clone();
+    host.perform_action.replace(Some(Rc::new(move |_, action, _| {
+        log.borrow_mut().push(format!("{} {}", action.action.as_str(), action.app.unwrap()));
+        Box::pin(async { Ok(Some(DeviceActionOutcome::default())) })
+    })));
+    host.front_app.replace(Some("com.apple.springboard".into()));
+    let ctx = ios(&host, json!({ "deviceId": "orq-lease-1" }));
+    executor.launch(&ctx, "com.example.ios", &signal).await.unwrap();
+    assert_eq!(done.take(), ["open_app com.example.ios"]);
+    refused(executor.restart_app(&ctx, &signal).await, "INVALID_ARGUMENT", "");
+    assert!(done.borrow().is_empty());
+    host.front_app.replace(Some("com.example.ios".into()));
+    assert_eq!(executor.restart_app(&ctx, &signal).await.unwrap().app_id, "com.example.ios");
+    assert_eq!(done.take(), ["close_app com.example.ios", "open_app com.example.ios"]);
+    assert!(agent.calls.borrow().is_empty());
 }

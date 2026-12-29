@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { HostRegistryUnreadableError, readHostRegistry, writeHostRegistry } from "./host-registry.ts";
 
-// Host updates (spec 2026-11-01 P2.2): the registry is tolerant like every persisted store — a
+// Host updates: the registry is tolerant like every persisted store — a
 // rewrite by this daemon keeps what a newer one recorded.
 
 test("a rewrite keeps unknown fields, and entries it cannot parse, as they were", async (t) => {

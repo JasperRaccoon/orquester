@@ -3,9 +3,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  HISTORICAL_RAW_SOURCE,
-  applyDomainEvent,
-  createEmptyThreadState,
   type DomainEvent,
   type RuntimeEvent,
   type ThreadMessageItem
@@ -18,6 +15,8 @@ import {
   FakeClock,
   RecordingSink,
   counterIdGen,
+  foldAppended,
+  historical,
   runtimeEvent
 } from "./test-harness.ts";
 
@@ -50,39 +49,8 @@ async function replay(events: readonly RuntimeEvent[]) {
   return h;
 }
 
-function fold(events: AppendableDomainEvent[]) {
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: THREAD_ID,
-    occurredAt: "2026-09-21T09:00:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "claude",
-      refId: "claude",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "sonnet" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let state = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of events) {
-    seq += 1;
-    state = applyDomainEvent(state, { ...event, seq } as DomainEvent);
-  }
-  return state;
-}
-
 function messages(events: AppendableDomainEvent[]): ThreadMessageItem[] {
-  return fold(events).items.filter(
+  return foldAppended(events).items.filter(
     (item): item is ThreadMessageItem => item.kind === "message"
   );
 }
@@ -95,30 +63,7 @@ function roleText(events: AppendableDomainEvent[]): string[] {
 // The invariants a replayed row owes, whatever produced it
 // ---------------------------------------------------------------------------
 
-let historicalCounter = 0;
-
-/**
- * One replayed event. Built here rather than delegating to `runtimeEvent`, so
- * the payload keeps its own arm's type instead of collapsing to `never` when
- * the generic is re-forwarded.
- */
-function historical<TType extends RuntimeEvent["type"]>(
-  type: TType,
-  payload: Extract<RuntimeEvent, { type: TType }>["payload"],
-  overrides: Partial<Omit<RuntimeEvent, "type" | "payload">> = {}
-): RuntimeEvent {
-  return {
-    eventId: `he${++historicalCounter}`,
-    threadId: THREAD_ID,
-    createdAt: "2026-09-21T10:00:00.000Z",
-    ...overrides,
-    raw: { source: HISTORICAL_RAW_SOURCE, payload: null },
-    type,
-    payload
-  } as RuntimeEvent;
-}
-
-describe("E6: a replayed row never looks live", () => {
+describe("a replayed row never looks live", () => {
   it("a historical turn settles WITHOUT touching session status", async () => {
     const { sink } = await replay([
       historical("turn.started", {}, { turnId: "turn-1" }),
@@ -151,7 +96,7 @@ describe("E6: a replayed row never looks live", () => {
       0,
       "history must not move the live session"
     );
-    const state = fold(sink.events());
+    const state = foldAppended(sink.events());
     assert.equal(state.head?.session.status, "idle");
     const turn = state.turns.find((entry) => entry.turnId === "turn-1");
     assert.ok(turn, "the replayed turn produced no row");
@@ -163,7 +108,7 @@ describe("E6: a replayed row never looks live", () => {
 
   it("a half-replayed transcript leaves NO running turn", async () => {
     const { sink } = await replay([historical("turn.started", {}, { turnId: "turn-1" })]);
-    assert.equal(fold(sink.events()).turns.length, 0);
+    assert.equal(foldAppended(sink.events()).turns.length, 0);
   });
 
   it("an interrupted historical turn replays as interrupted, not completed", async () => {
@@ -171,7 +116,7 @@ describe("E6: a replayed row never looks live", () => {
       historical("turn.started", {}, { turnId: "turn-1" }),
       historical("turn.completed", { state: "interrupted" }, { turnId: "turn-1" })
     ]);
-    assert.equal(fold(sink.events()).turns[0]?.state, "interrupted");
+    assert.equal(foldAppended(sink.events()).turns[0]?.state, "interrupted");
   });
 
   it("history feeds neither liveness nor the checkpoint service", async () => {
@@ -183,7 +128,7 @@ describe("E6: a replayed row never looks live", () => {
       historical("turn.diff.updated", { unifiedDiff: "d" }, { turnId: "turn-1" }),
       historical("turn.completed", { state: "completed" }, { turnId: "turn-1" })
     ]);
-    assert.equal(liveness.liveAgentCount(THREAD_ID), 0, "a replayed task is not live work");
+    assert.equal(liveness.liveness(THREAD_ID), null, "a replayed task is not live work");
     assert.deepEqual(checkpointCalls, [], "history never invokes checkpoint creation");
     assert.equal(sink.ofType("thread.turn-diff-completed").length, 0);
   });
@@ -323,7 +268,7 @@ describe("E6: a replayed row never looks live", () => {
   });
 });
 
-describe("E6: a LIVE user_message is never a row", () => {
+describe("a LIVE user_message is never a row", () => {
   it("the provider echoing the prompt does not duplicate what /turn appended", async () => {
     // Codex echoes the prompt back as an item; `/turn` already appended the
     // user's message, so ingestion must stay silent.

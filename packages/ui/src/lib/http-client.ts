@@ -151,15 +151,10 @@ export class FetchHttpClient implements HttpClient {
       signal: req.signal
     });
 
-    const headers: Record<string, string> = {};
-    response.headers.forEach((value, key) => {
-      headers[key] = value;
-    });
-
     return {
       status: response.status,
       ok: response.ok,
-      headers,
+      headers: Object.fromEntries(response.headers),
       text: () => response.text()
     };
   }
@@ -171,10 +166,7 @@ export class FetchHttpClient implements HttpClient {
       headers: req.headers,
       signal: req.signal
     });
-    const headers: Record<string, string> = {};
-    response.headers.forEach((value, key) => {
-      headers[key] = value;
-    });
+    const headers: Record<string, string> = Object.fromEntries(response.headers);
     const progress = req.onDownloadProgress;
     return {
       status: response.status,

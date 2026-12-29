@@ -3,13 +3,15 @@
  * line to the setup log, and the setup log itself (`boxSetupLogPath`, plain text, no secrets).
  */
 
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Readable } from "node:stream";
 
 import { boxSetupLogPath } from "@orquester/config";
 
+import { readTextOrNull } from "../../agent-hooks.ts";
+import { KeyedQueue } from "../../keyed-queue.ts";
 import type { BoxConnection, BoxExecOptions } from "../contracts.ts";
 import { redactUrlUserinfo } from "../../workflows/git-remote/index.ts";
 
@@ -89,23 +91,11 @@ export async function runBoxCommand(
   const exit = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
     proc.once("exit", (code, signal) => resolve({ code, signal }));
     proc.once("error", reject);
-    const onAbort = () => proc.kill("SIGTERM");
-    options.signal.addEventListener("abort", onAbort, { once: true });
   });
   const status = await exit;
   await outputs;
   options.signal.throwIfAborted();
   return { ...status, tail: redactSetupText(tail), stdout };
-}
-
-/** One shell-safe single-quoted POSIX word. */
-export function shQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
-/** One PowerShell single-quoted string. */
-export function psQuote(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
 }
 
 /**
@@ -118,9 +108,9 @@ export function redactSetupText(text: string): string {
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|tskey-[A-Za-z0-9-]{10,})\b/g, "***");
 }
 
-/** Appends timestamped lines to each box's setup log, one write chain per box. */
+/** Appends timestamped lines to each box's setup log, one at a time per box. */
 export class BoxSetupLog {
-  private readonly chains = new Map<string, Promise<void>>();
+  private readonly queue = new KeyedQueue();
 
   constructor(
     private readonly baseDir: string,
@@ -133,8 +123,7 @@ export class BoxSetupLog {
 
   append(boxId: string, line: string): Promise<void> {
     const text = `${new Date().toISOString()} ${redactSetupText(line).replace(/[\r\n]+/g, " ")}\n`;
-    const previous = this.chains.get(boxId) ?? Promise.resolve();
-    const next = previous.then(async () => {
+    return this.queue.run(boxId, async () => {
       const file = this.path(boxId);
       try {
         await mkdir(dirname(file), { recursive: true, mode: 0o700 });
@@ -143,24 +132,13 @@ export class BoxSetupLog {
         this.logger.warn(`Could not write the setup log of box ${boxId} (${(error as NodeJS.ErrnoException)?.code ?? "error"})`);
       }
     });
-    this.chains.set(boxId, next);
-    void next.finally(() => {
-      if (this.chains.get(boxId) === next) this.chains.delete(boxId);
-    });
-    return next;
   }
 
-  async read(boxId: string): Promise<string> {
-    await this.chains.get(boxId);
-    try {
-      return await readFile(this.path(boxId), "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "";
-      throw error;
-    }
+  read(boxId: string): Promise<string> {
+    return this.queue.run(boxId, async () => (await readTextOrNull(this.path(boxId))) ?? "");
   }
 
   async flush(): Promise<void> {
-    await Promise.all([...this.chains.values()]);
+    await Promise.all(this.queue.pending());
   }
 }

@@ -1,5 +1,5 @@
 /**
- * Fix-wave regressions for the provider-snapshot cache (Q2-11, Q2-12, and the
+ * Regressions of the provider-snapshot cache (and the
  * `auth.status {error}` toast the arbitration routes here).
  */
 
@@ -60,7 +60,7 @@ function transportServing(providers: ProviderSnapshot[], refreshed?: ProviderSna
 }
 
 
-describe("authErrorNotice — `unknown` is not `unauthenticated` (§7.7, T3 §7)", () => {
+describe("authErrorNotice — `unknown` is not `unauthenticated` (T3)", () => {
 
   it("says nothing at all for an `unknown` provider that merely is not installed", async () => {
     // Settings → Agents, not Settings → Accounts: an absent CLI has no
@@ -74,7 +74,7 @@ describe("authErrorNotice — `unknown` is not `unauthenticated` (§7.7, T3 §7)
   });
 
   it("is silent for a PENDING snapshot — nobody has looked at that provider yet", async () => {
-    // Host §3.2 layer one seeds every provider with this shape at construction
+    // Host layer one seeds every provider with this shape at construction
     // so `GET /providers` is never `[]`. It claims no verdict, so it must not
     // read as "sign in again": `status` is `unknown`, deliberately never
     // `error`, and `auth.status` is `unknown`, never `unauthenticated`.
@@ -93,7 +93,7 @@ describe("authErrorNotice — `unknown` is not `unauthenticated` (§7.7, T3 §7)
   });
 });
 
-describe("Q2-11 — auth errors are published for the sink to de-duplicate", () => {
+describe("auth errors are published for the sink to de-duplicate", () => {
 
   it("says nothing at all for a healthy catalog", async () => {
     const raised: string[] = [];
@@ -103,7 +103,75 @@ describe("Q2-11 — auth errors are published for the sink to de-duplicate", () 
   });
 });
 
-describe("Q2-12 — refresh appends a provider the catalog has not seen", () => {
+describe("only the newest answer of the current daemon is kept", () => {
+  /** A transport whose reads answer when the test says so. */
+  function heldTransport() {
+    const answers: Array<(version: string) => void> = [];
+    const refreshes: Array<(version: string) => void> = [];
+    const transport = {
+      providers: () =>
+        new Promise((resolve) => {
+          answers.push((version) => resolve({ providers: [provider({ version })], hostInstanceId: "h1" }));
+        }),
+      refreshProvider: () =>
+        new Promise((resolve) => {
+          refreshes.push((version) => resolve({ provider: provider({ version }), changed: true }));
+        })
+    } as unknown as AgentChatTransport;
+    return { transport, answers, refreshes };
+  }
+  const shown = () => providersStore.getState().providers.map((row) => row.version);
+
+  it("drops a late answer from the daemon the window left", async () => {
+    const a = heldTransport();
+    const b = heldTransport();
+    const fromA = loadProviders(a.transport);
+    const refreshedOnA = refreshProvider(a.transport, "claude");
+    const fromB = loadProviders(b.transport);
+    a.answers[0]!("a");
+    await fromA;
+    assert.deepEqual(shown(), []);
+    assert.equal(loadProviders(b.transport), fromB, "the read still out is joined, not repeated");
+    b.answers[0]!("b");
+    await fromB;
+    a.refreshes[0]!("a");
+    await refreshedOnA;
+    assert.deepEqual(shown(), ["b"]);
+  });
+
+  it("drops an older answer that lands after a newer one", async () => {
+    const { transport, answers } = heldTransport();
+    const first = loadProviders(transport);
+    const second = loadProviders(transport, { force: true });
+    answers[1]!("new");
+    await second;
+    answers[0]!("old");
+    await first;
+    assert.deepEqual(shown(), ["new"]);
+  });
+
+  it("reads the new daemon again after a failed first read", async () => {
+    await loadProviders(transportServing([provider({ version: "a" })]));
+    let reads = 0;
+    const b = {
+      async providers() {
+        reads += 1;
+        if (reads === 1) throw new Error("offline");
+        return { providers: [provider({ version: "b" })], hostInstanceId: "h2" };
+      },
+      async refreshProvider() {
+        return { provider: provider({ id: "codex", refIds: ["codex"] }), changed: true };
+      }
+    } as unknown as AgentChatTransport;
+    await loadProviders(b);
+    // One refreshed row is not the catalog: the rest is still the left daemon's.
+    await refreshProvider(b, "codex");
+    await loadProviders(b);
+    assert.deepEqual(shown(), ["b"]);
+  });
+});
+
+describe("refresh appends a provider the catalog has not seen", () => {
   it("appends rather than silently dropping it", async () => {
     await loadProviders(transportServing([provider()]), { force: true });
     assert.equal(providersStore.getState().providers.length, 1);
@@ -149,13 +217,10 @@ describe("rate limits", () => {
   });
 });
 
-describe("R8-M4 hop 3 — the values the host actually writes reach the toast", () => {
+describe("the values the host actually writes reach the toast", () => {
   /**
-   * V1 §9 found the two halves of this contract disagreeing: the host marked an
-   * `auth.status {error}` one way and the client tested for another, so the
-   * toast could never fire in production while both suites stayed green. These
-   * cases pin the client half to the two markings the host writes, and — just
-   * as importantly — to the one it writes for non-credential trouble.
+   * The markings the host writes for a credential failure must reach the toast;
+   * the one it writes for non-credential trouble must not.
    */
   const raise = (): Array<{ adapterId: string; agentName: string; message: string; tone: string }> => {
     const raised: Array<{ adapterId: string; agentName: string; message: string; tone: string }> = [];
@@ -240,9 +305,9 @@ describe("R8-M4 hop 3 — the values the host actually writes reach the toast", 
   });
 });
 
-describe("R6 #11 — a provider row from an older host is repaired, never trusted", () => {
+describe("a provider row from an older host is repaired, never trusted", () => {
   /**
-   * §8: a host that survived a deploy runs OLD code, so the wire can hand this
+   * a host that survived a deploy runs OLD code, so the wire can hand this
    * client a snapshot shape it predates. Consumers read
    * `provider?.capabilities.showPlanModeToggle` — the `?.` guards the provider,
    * not the block — so one such row used to crash the composer for every thread.
@@ -315,7 +380,7 @@ describe("R6 #11 — a provider row from an older host is repaired, never truste
   });
 });
 
-describe("goals §8.1 — `capabilities.goals` is validated field-wise; a malformed block is absent", () => {
+describe("`capabilities.goals` is validated field-wise; a malformed block is absent", () => {
 
   it("a row from the catalog read is repaired the same way", async () => {
     await loadProviders(

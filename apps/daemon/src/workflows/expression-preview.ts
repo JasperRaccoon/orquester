@@ -25,6 +25,7 @@ import {
   isTriggerType,
   outputHandles,
   parseTemplate,
+  headChars,
   renderTemplate,
   renderTemplateValue,
   type ExpressionContext,
@@ -38,6 +39,7 @@ import {
   type WorkflowNode,
   type WorkflowRun
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import type { NodeExecutionContext } from "./contracts.ts";
 import { loopNamespace } from "./loops/state.ts";
 import { isFinishedBlockStatus, truncateUtf8 } from "./run-context.ts";
@@ -88,10 +90,6 @@ function jsonType(value: unknown): string {
   return typeof value;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** A value's type in one word or two: "string", "array (3)", "object (5 keys)". */
 function typeLabel(value: unknown): string {
   if (Array.isArray(value)) return `array (${value.length})`;
@@ -136,11 +134,6 @@ function nodeReferences(templates: readonly string[]): { all: boolean; names: Se
     }
   }
   return { all, names, roots, branch };
-}
-
-/** The run's record of a block (its `pass` / `loopFeedback`), when a run is read. */
-function previewBlockOf(run: WorkflowRun | undefined, nodeId: string): WorkflowBlockRun | undefined {
-  return run?.blocks[nodeId];
 }
 
 /** engine.ts `handleOf`: the handle a finished block left by. */
@@ -281,7 +274,7 @@ export async function previewExpressions(input: ExpressionPreviewInput): Promise
     ) as ReturnType<NodeExecutionContext["expressionContext"]>["project"],
     workflow: redactValues({ id: workflow.id, name: workflow.name }, redactor) as ReturnType<NodeExecutionContext["expressionContext"]>["workflow"],
     // engine.ts loopNamespace: the block's pass in the run read, and the feedback that pass got.
-    loop: loopNamespace(node ? previewBlockOf(run, node.id) : undefined)
+    loop: loopNamespace(node ? run?.blocks[node.id] : undefined)
   };
   if (redacted.loop?.feedback !== undefined) redacted.loop.feedback = redactor.text(redacted.loop.feedback);
   const context: ExpressionContext = { ...redacted, secrets: placeholders };
@@ -337,7 +330,7 @@ export async function previewExpressions(input: ExpressionPreviewInput): Promise
       const shape = shapeOf(entry.output);
       if (shape) view.output = shape;
     }
-    if (isRecord(entry.error) && typeof entry.error.message === "string") view.error = `${String(entry.error.kind)}: ${entry.error.message.slice(0, 300)}`;
+    if (isRecord(entry.error) && typeof entry.error.message === "string") view.error = `${String(entry.error.kind)}: ${headChars(entry.error.message, 300)}`;
     outlineNodes[state.name] = view;
   }
   const inputShape = shapeOf(redacted.input);

@@ -1,6 +1,6 @@
 //! The pages of a column chunk (`column.js`, `datapage.js`).
 use crate::assemble::{Assembled, assemble_lists};
-use crate::compressors::{Compressors, snappy};
+use crate::compressors::compressors;
 use crate::convert::{Column, convert, convert_with_dictionary};
 use crate::decoded::Decoded;
 use crate::encoding::{byte_stream_split, delta_binary_unpack, delta_byte_array, delta_length_byte_array, read_plain, read_rle_bit_packed_hybrid};
@@ -23,7 +23,6 @@ pub(crate) struct ColumnDecoder<'a> {
     /// Physical type, from the column chunk.
     pub kind: Option<&'static str>,
     pub codec: Option<&'static str>,
-    pub compressors: Option<Compressors>,
 }
 impl ColumnDecoder<'_> {
     fn path(&self) -> &[&SchemaTree] {
@@ -228,10 +227,8 @@ fn decompress_page(compressed: View, size: Option<i64>, decoder: &ColumnDecoder)
     let length = size.unwrap_or(0);
     let page = if codec == Some("UNCOMPRESSED") {
         compressed
-    } else if let Some(decompress) = codec.and_then(|c| decoder.compressors?(c)) {
+    } else if let Some(decompress) = codec.and_then(compressors) {
         decompress(compressed.bytes(), length)?.into()
-    } else if codec == Some("SNAPPY") {
-        snappy::snappy_uncompress(compressed.bytes(), length)?.into()
     } else {
         return Err(Error::new(format!("parquet unsupported compression codec: {}", codec.unwrap_or("undefined"))));
     };

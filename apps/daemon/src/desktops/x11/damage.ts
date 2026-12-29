@@ -1,6 +1,6 @@
 // DAMAGE extension (1.1) subset, and the XFIXES QueryVersion it needs first: the automation engine
-// follows every change to the screen through a RawRectangles damage on the root (spec 2026-11-10
-// §2.2–§2.3).
+// follows every change to the screen through
+// a RawRectangles damage on the root.
 
 import { extensionRequest } from "./protocol.ts";
 
@@ -30,18 +30,12 @@ function queryVersion(majorOpcode: number, minor: number, clientMajor: number, c
   return extensionRequest(majorOpcode, minor, body);
 }
 
-const decodeVersion = (reply: Buffer): { major: number; minor: number } => ({ major: reply.readUInt32LE(8), minor: reply.readUInt32LE(12) });
-
 /** XFIXES QueryVersion: the server only enables DAMAGE's region handling for a client that has sent it. */
 export const encodeXFixesQueryVersion = (majorOpcode: number, clientMajor = 5, clientMinor = 0): Buffer =>
   queryVersion(majorOpcode, XFIXES_QUERY_VERSION, clientMajor, clientMinor);
 
-export const decodeXFixesQueryVersionReply = decodeVersion;
-
 export const encodeDamageQueryVersion = (majorOpcode: number, clientMajor = 1, clientMinor = 1): Buffer =>
   queryVersion(majorOpcode, DAMAGE_QUERY_VERSION, clientMajor, clientMinor);
-
-export const decodeDamageQueryVersionReply = decodeVersion;
 
 export function encodeDamageCreate(majorOpcode: number, damage: number, drawable: number, level: number): Buffer {
   const body = Buffer.alloc(12);

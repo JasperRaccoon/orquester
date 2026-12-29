@@ -20,7 +20,6 @@ import {
   createDuoScene,
   duoDisplayKey,
   duoFrameMatches,
-  type DuoPanelId,
   type DuoHingeLeaf,
 } from "./duoScene.ts";
 import { loadDeviceModel } from "./modelScene.ts";
@@ -30,20 +29,24 @@ import { createDeviceMotion } from "./deviceMotion.ts";
 import { duoViewSnaps, nearestDuoView, type DuoRestFace } from "./duoSnap.ts";
 import { createRenderScheduler } from "./renderScheduler.ts";
 import type { DeviceRenderer, DeviceScreenSize } from "./types.ts";
-import { duoScreenSettled, type DuoPose } from "./duoControl.ts";
+import { rawSimulatorPoint } from "../stream/serveSimInput.ts";
+import type { DuoPose } from "../stream/types.ts";
+import { duoScreenSettled, type DuoPanelId } from "./duoControl.ts";
 
 export interface DuoViewer {
   readonly setScreen: (screen: DeviceScreenSize | null) => void;
   readonly setHingePreview: (angle: number | null, pinch?: boolean) => void;
   readonly setInteractionActive: (active: boolean, mode?: "touch" | "orbit") => void;
   readonly rejectOrientation: () => void;
-  readonly frameUpdated: (panel: DuoPanelId, primary?: HTMLCanvasElement) => void;
+  readonly frameUpdated: (panel: DuoPanelId, source: HTMLCanvasElement) => void;
   readonly resize: (width: number, height: number, pixelRatio: number) => void;
   readonly screenPoint: (
     x: number,
     y: number,
     captured?: boolean,
   ) => { x: number; y: number } | null;
+  /** Where a point of the lit display as seen (0..1) shows, 0..1 of the canvas; null when it does not. */
+  readonly projectPoint: (x: number, y: number) => { x: number; y: number } | null;
   readonly orbit: (x: number, y: number) => void;
   readonly beginHinge: (x: number, y: number) => boolean;
   readonly resetPose: () => void;
@@ -64,7 +67,6 @@ function roomEnvironment(renderer: DeviceRenderer) {
 
 export function createDuoViewer(options: {
   canvas: HTMLCanvasElement;
-  sources: Record<DuoPanelId, HTMLCanvasElement>;
   model: DeviceModelSource;
   onUnavailable: () => void;
   onModelError?: (cause: unknown) => void;
@@ -123,8 +125,6 @@ export function createDuoViewer(options: {
   let model: ReturnType<typeof createDuoScene> | null = null;
   let screen: DeviceScreenSize | null = null;
   let readyKey = "";
-  let primaryKey = "";
-  let activationAt = 0;
   let disposed = false;
   let viewport = { width: 0, height: 0, ratio: 1 };
   let buffer = { width: 0, height: 0, ratio: 0 };
@@ -328,7 +328,6 @@ export function createDuoViewer(options: {
       const wasMoving = moving() || orbit.needsFrame();
       if (duoDisplayKey(screen) !== duoDisplayKey(next)) {
         readyKey = "";
-        activationAt = performance.now();
         model?.cancelInput();
       }
       const previous = screen;
@@ -340,9 +339,15 @@ export function createDuoViewer(options: {
       requestedOrientation = null;
       screen = next;
       const changedPose = next?.hingePose && next.hingePose !== previous?.hingePose;
-      const folding = hingeLeaf !== null && !changedPose;
       const angleBefore = previous?.hingeAngle ?? (previous?.screenId === 1 ? 0 : 180);
       const angleAfter = next?.hingeAngle ?? (next?.screenId === 1 ? 0 : 180);
+      const turned = next?.orientation !== previous?.orientation;
+      // A finished pinch still holds the body where it was; a later fold or turn places the phone anew.
+      const pinchOver =
+        previewAngle === null &&
+        !!next &&
+        (angleBefore !== angleAfter || (turned && !changedDisplay && duoScreenSettled(next)));
+      const folding = hingeLeaf !== null && !changedPose && !pinchOver;
       if (!next || folding || changedPose) foldPending = false;
       else if (previous && angleBefore !== angleAfter) foldPending = true;
       const landedFold = foldPending && !!next && duoScreenSettled(next) && !ownedHandoff;
@@ -351,7 +356,7 @@ export function createDuoViewer(options: {
         !foldPending &&
         next?.screenId === previous?.screenId &&
         next?.hingeAngle === previous?.hingeAngle &&
-        next?.orientation !== previous?.orientation;
+        turned;
       const leftPhysicalPose =
         rotated &&
         !ownedRotation &&
@@ -365,12 +370,12 @@ export function createDuoViewer(options: {
       }
       // A command reply/config confirms hinge state. Display identity, never an angle heuristic, owns input.
       targetAngle = previewAngle ?? next?.hingeAngle ?? (next?.screenId === 1 ? 0 : 180);
-      if (
+      const placed =
         firstPose ||
         changedPose ||
         landedFold ||
-        (rotated && !ownedRotation && !ownedHandoff && !folding)
-      ) {
+        (rotated && !ownedRotation && !ownedHandoff && !folding);
+      if (placed) {
         hingeLeaf = null;
         viewOrientation = next?.orientation ?? null;
         const poseAngle = presentationAngle;
@@ -402,8 +407,11 @@ export function createDuoViewer(options: {
         if (firstPose) angle = targetAngle;
         restFace = next?.screenId === 1 ? "cover" : physicalPose === "laptop" ? "right" : "inside";
         orbit.setPose(targetPresentation, performance.now(), firstPose);
-        firstPose = false;
-      } else if (
+        // Without a screen the phone only waits: the first one to come places it.
+        firstPose = !next;
+      } else if (next && (changedDisplay || turned)) viewOrientation = next.orientation;
+      if (
+        !placed &&
         next &&
         changedDisplay &&
         !ownedHandoff &&
@@ -473,31 +481,10 @@ export function createDuoViewer(options: {
       }
       scheduler.invalidate();
     },
-    frameUpdated(id, primary) {
-      if (disposed || screen?.screenId !== id) return;
-      const key = duoDisplayKey(screen);
-      // The elected native feed is authoritative during handoff. Fixed-panel
-      // encoders can retain an inactive blank until that surface changes again.
-      if (!primary && primaryKey === key) return;
-      const source = primary ?? options.sources[id];
-      if (!duoFrameMatches(source, screen)) return;
+    frameUpdated(id, source) {
+      if (disposed || screen?.screenId !== id || !duoFrameMatches(source, screen)) return;
       const surface = surfaces[id === 1 ? 0 : 1]!;
       const { context, canvas } = surface;
-      // Ignore native shutdown blanks only while waiting for an activation. Steady black application content remains valid.
-      if (!primary && !readyKey && performance.now() - activationAt < 1500) {
-        const probe = document.createElement("canvas");
-        probe.width = probe.height = 8;
-        const probeContext = probe.getContext("2d", { willReadFrequently: true });
-        if (probeContext) {
-          probeContext.drawImage(source, 0, 0, 8, 8);
-          if (
-            !probeContext
-              .getImageData(0, 0, 8, 8)
-              .data.some((value, index) => index % 4 !== 3 && value > 3)
-          )
-            return;
-        }
-      }
       context.save();
       context.fillStyle = "#080a10";
       context.fillRect(0, 0, canvas.width, canvas.height);
@@ -519,7 +506,6 @@ export function createDuoViewer(options: {
       context.restore();
       surface.texture.needsUpdate = true;
       readyKey = duoDisplayKey(screen);
-      if (primary) primaryKey = readyKey;
       scheduler.invalidate();
     },
     resize(width, height, ratio) {
@@ -540,6 +526,13 @@ export function createDuoViewer(options: {
         return null;
       applyPose();
       return model?.screenPoint(x, y, camera, screen, readyKey, captured) ?? null;
+    },
+    projectPoint(x, y) {
+      // No picture is drawn for this screen: the lit display is folded away, or changing.
+      if (disposed || !screen || !readyKey || readyKey !== duoDisplayKey(screen)) return null;
+      applyPose();
+      const raw = rawSimulatorPoint(screen, x, y);
+      return model?.viewPoint(screen.screenId === 1 ? 1 : 3, raw.x, raw.y, camera) ?? null;
     },
     cancelInput() {
       hingeLeaf = null;
@@ -574,7 +567,7 @@ export function createDuoViewer(options: {
         requestedOrientation = snap.orientation;
         options.onOrientationRequested(snap.orientation);
       }
-      orbit.reset(snap?.rotation ?? targetPresentation, performance.now());
+      orbit.setPose(snap?.rotation ?? targetPresentation, performance.now());
       applyPose();
       fit();
       scheduler.invalidate();

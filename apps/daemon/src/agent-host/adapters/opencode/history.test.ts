@@ -1,8 +1,8 @@
 /**
- * Replay tests for the E6 history projection: a committed
+ * Replay tests for the history projection: a committed
  * `GET /session/:id/message` body, read through the thread session and
  * `projectOpenCodeHistory`, asserting the `RuntimeEvent` sequence a resumed
- * thread would render (spec §4.1, §9).
+ * thread would render.
  *
  * Fixture 10 is the primary source because it captures the whole shape the
  * projection cares about in one file: a prompt, its answer, a trailing
@@ -10,55 +10,29 @@
  * fork. Fixtures 3 and 6 add the two part kinds fixture 10 has no example of —
  * a completed tool call (and a prompt answered by two assistant messages) and
  * an aborted one with reasoning.
- *
- * Nothing here is hand-written: every message body is read out of the capture.
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
 import { CONTINUATION_PROMPT } from "../../host-protocol.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { projectOpenCodeHistory } from "./history.ts";
 import type { OpenCodeMessageWithParts } from "./routes.ts";
-import type { AdapterContext } from "../../adapter.ts";
 import { OpenCodeClient } from "./http.ts";
 import { OpenCodeThreadSession } from "./session.ts";
-
-const FIXTURE_DIR = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../test/fixtures/opencode"
-);
-
-interface FixtureRecord {
-  kind: "sse" | "http" | "stdout" | "note";
-  data: unknown;
-}
-
-interface HttpRecord {
-  method: string;
-  path: string;
-  status: number;
-  responseBody?: unknown;
-}
+import { readFixture, type HttpRecord } from "./testing/fixtures.ts";
 
 /**
  * Every `GET /session/<id>/message` body in a capture, keyed by session id —
  * the exact payload `readThread` would have received.
  */
 function messageHistories(name: string): Map<string, OpenCodeMessageWithParts[]> {
-  const records = readFileSync(join(FIXTURE_DIR, name), "utf8")
-    .split("\n")
-    .filter((line) => line.trim().length > 0)
-    .map((line) => JSON.parse(line) as FixtureRecord);
-
   const histories = new Map<string, OpenCodeMessageWithParts[]>();
-  for (const record of records) {
+  for (const record of readFixture(name)) {
     if (record.kind !== "http") {
       continue;
     }
@@ -81,15 +55,7 @@ function historyFor(fixture: string, sessionId: string): OpenCodeMessageWithPart
 /** Captured HTTP bytes enter through the same read interface as a resumed thread. */
 async function project(threadId: string, messages: OpenCodeMessageWithParts[]): Promise<RuntimeEvent[]> {
   let counter = 0;
-  const abort = new AbortController();
-  const ctx: AdapterContext = {
-    logger: { debug() {}, info() {}, warn() {}, error() {} },
-    clock: { now: () => new Date(0), nowIso: () => "2026-09-21T00:00:00.000Z" },
-    ids: { eventId: () => "event", messageId: () => "message", uuid: () => "id" },
-    resolveAttachmentPath: async () => "/unused", attachmentsDir: () => "/unused",
-    logRawFrame() {}, buildEnv: () => ({}), resolveBin: async () => "/unused",
-    sessionPath: () => "/unused", tmpDir: () => "/unused", signal: abort.signal
-  };
+  const { context: ctx, abort } = createFakeContext();
   const fetchImpl: typeof fetch = async (input, init) => {
     const path = new URL(String(input)).pathname;
     if (path === "/event") {
@@ -104,7 +70,7 @@ async function project(threadId: string, messages: OpenCodeMessageWithParts[]): 
     if (path === "/session/status") return Response.json({});
     return Response.json([]);
   };
-  const session = await OpenCodeThreadSession.start({ ctx, emit() {}, onClosed() {} }, {
+  const session = await OpenCodeThreadSession.start({ ctx, emit() {}, onClosed() {}, onSettled() {} }, {
     threadId, cwd: "/repo", modelSelection: { model: "provider/model" }, runtimeMode: "approval-required",
     server: {
       url: "http://opencode.test", version: "1.18.32", projectDir: "/repo", poolKey: "global", pid: undefined, contextMaximums: new Map(),
@@ -273,7 +239,7 @@ test("fixture 3: a completed tool call replays under its lifecycle type with its
   assert.equal(tool.payload.status, "completed");
   assert.equal(tool.payload.title, "echo hi");
   assert.equal(tool.payload.detail, "hi\n");
-  // §5.1: the stable handle across a call's lifecycle.
+  // the stable handle across a call's lifecycle.
   const data = tool.payload.data as Record<string, unknown> | undefined;
   assert.equal(data?.toolUseId, "tool_bash_hUFbWmc0v5dvHJZ6lgfR");
   assert.equal(tool.itemId, "tool_bash_hUFbWmc0v5dvHJZ6lgfR");
@@ -308,7 +274,7 @@ test("fixture 6: reasoning replays as its own item and an aborted tool call is f
 
 test("fixture 10: the per-turn system addendum — session-tool instructions included — never replays", async () => {
   // OpenCode stores a prompt's `system` on its user message info, beside the
-  // parts (design 2026-10-14 §1.4): the "Orquester" block must stay there.
+  // parts: the "Orquester" block must stay there.
   const messages = structuredClone(historyFor(FIXTURE_10, ROOT_SESSION));
   const user = messages.find((message) => message.info.role === "user");
   assert.ok(user !== undefined);
@@ -361,5 +327,18 @@ test("fixture 10: a prompt no reply names — the user sent another first — st
       ["msg_orphan", "hello"],
       [messages[3]!.info.id, "Say the single word: bravo."]
     ]
+  );
+});
+
+test("a stored call without its tool's name is still a row, never a lost history", () => {
+  const info = { id: "msg_1", role: "assistant" };
+  const part = { id: "prt_1", messageID: "msg_1", type: "tool", tool: 0, callID: "call_1", state: { status: "completed", title: 5, output: "out" } };
+  const events = projectOpenCodeHistory(
+    { threadId: "thread-1", turns: [{ id: "turn-1", items: [info, part] }] },
+    { eventId: () => "e", nowIso: () => "2026-09-21T00:00:00.000Z" }
+  );
+  assert.deepEqual(
+    itemsOf(events).map(({ payload }) => [payload.title, payload.detail, payload.data]),
+    [["", "out", { tool: "", toolUseId: "call_1", state: part.state }]]
   );
 });

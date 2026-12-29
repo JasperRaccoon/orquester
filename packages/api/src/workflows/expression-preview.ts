@@ -3,6 +3,7 @@
 // Pure: the daemon route and its callers share one reading of the body, so a refusal names the
 // same field wherever it is judged.
 
+import { isRecord } from "@orquester/config/json";
 import { MAX_TEMPLATE_LENGTH } from "./expressions.ts";
 import type { PreviewWorkflowExpressionRequest } from "./types.ts";
 
@@ -18,10 +19,6 @@ export const EXPRESSION_PREVIEW_LIMITS = {
 export type ExpressionPreviewRequestParse =
   | { ok: true; request: PreviewWorkflowExpressionRequest }
   | { ok: false; error: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** Read a preview request body; unknown keys are ignored (a newer client may send more). */
 export function parseExpressionPreviewRequest(body: unknown): ExpressionPreviewRequestParse {

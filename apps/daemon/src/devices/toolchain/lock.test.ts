@@ -1,19 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
+import { withTempDir } from "../testing.ts";
 import { inspectLock, withLock } from "./lock.ts";
 
-async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-lock-"));
-  try {
-    await run(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
+const withDir = (run: (dir: string) => Promise<void>) => withTempDir("orq-lock-", run);
 
 test("lock: the owner pid is published while held and the lock is removed after the run", async () => {
   await withDir(async (dir) => {
@@ -39,6 +32,18 @@ test("lock: a young dir with no pid file is held (its owner is between mkdir and
     await utimes(path, old, old);
     assert.equal((await inspectLock(path)).state, "stale");
     assert.equal(await withLock(path, new AbortController().signal, async () => "ran"), "ran");
+  });
+});
+
+test("lock: one whose owner cannot be read is not taken over", async () => {
+  await withDir(async (dir) => {
+    const path = join(dir, ".tool.lock");
+    // A directory stands in for a pid file whose read fails.
+    await mkdir(join(path, "pid"), { recursive: true });
+    const old = (Date.now() - 60_000) / 1000;
+    await utimes(path, old, old);
+    await assert.rejects(withLock(path, new AbortController().signal, async () => "ran"), { code: "EISDIR" });
+    assert.deepEqual(await readdir(path), ["pid"]);
   });
 });
 

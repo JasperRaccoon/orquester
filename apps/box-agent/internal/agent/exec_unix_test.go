@@ -11,7 +11,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -192,12 +191,9 @@ func TestProcessesNeverInheritTheTailscaleAuthKey(t *testing.T) {
 	t.Setenv("ORQ_TAILSCALE_AUTHKEY", "tskey-auth-"+"test-secret")
 	d := newTestDaemon(t)
 	d.openExec(1, shellSpec(`echo "key=${ORQ_TAILSCALE_AUTHKEY:-none}"`, false))
-	var out strings.Builder
-	for !strings.Contains(out.String(), "\n") {
-		out.Write(d.nextData(1))
-	}
-	if out.String() != "key=none\n" {
-		t.Fatalf("output = %q", out.String())
+	out := d.readUntil(1, "\n")
+	if out != "key=none\n" {
+		t.Fatalf("output = %q", out)
 	}
 }
 
@@ -214,12 +210,9 @@ func TestProcessesGetHomeAndUserWhenOrqAgentHasNone(t *testing.T) {
 	// Refresh the agent as Run does, but use the OS account as the independent oracle.
 	d.agent.refreshSysInfo()
 	d.openExec(1, shellSpec(`echo "home=${HOME:-none} user=${USER:-none}"`, false))
-	var out strings.Builder
-	for !strings.Contains(out.String(), "\n") {
-		out.Write(d.nextData(1))
-	}
-	if want := "home=" + account.HomeDir + " user=" + account.Username + "\n"; out.String() != want {
-		t.Fatalf("output = %q, want %q", out.String(), want)
+	out := d.readUntil(1, "\n")
+	if want := "home=" + account.HomeDir + " user=" + account.Username + "\n"; out != want {
+		t.Fatalf("output = %q, want %q", out, want)
 	}
 }
 
@@ -283,6 +276,28 @@ func TestUnixChannelBridgesASocketInTheBox(t *testing.T) {
 	}
 }
 
+// "localhost" resolves to ::1 first for many dev servers, which then listen there alone.
+func TestTCPChannelReachesAServerOnTheIPv6LoopbackAlone(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("no IPv6 loopback here: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.Write([]byte("hello"))
+	}()
+	d := newTestDaemon(t)
+	d.send(map[string]any{"t": "open", "ch": 3, "spec": map[string]any{"kind": "tcp", "port": ln.Addr().(*net.TCPAddr).Port}})
+	if got := string(d.nextData(3)); got != "hello" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestUnixChannelRefusesARelativePathAndAMissingSocket(t *testing.T) {
 	d := newTestDaemon(t)
 	for _, tc := range []struct {
@@ -298,17 +313,5 @@ func TestUnixChannelRefusesARelativePathAndAMissingSocket(t *testing.T) {
 		if info["code"] != tc.code {
 			t.Fatalf("open %q failed for the wrong reason: %v", tc.path, failed)
 		}
-	}
-}
-
-// A build without the desktop-session helper refuses a desktop-session exec
-// instead of running it in its own session.
-func TestExecInTheDesktopSessionIsRefusedWithoutTheHelper(t *testing.T) {
-	d := newTestDaemon(t)
-	d.send(map[string]any{"t": "open", "ch": 10, "spec": map[string]any{"kind": "exec", "command": "true", "args": []string{}, "session": "desktop"}})
-	failed := d.expect("open-failed", isMsg("open-failed", 10))
-	info, _ := failed["error"].(map[string]any)
-	if info["code"] != "NO_DESKTOP_SESSION" {
-		t.Fatalf("open failed for the wrong reason: %v", failed)
 	}
 }

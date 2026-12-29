@@ -892,7 +892,7 @@ async fn events_reach_the_bus() {
     );
 }
 
-// --- Who created it (unified MCP design 2026-10-15 D-16)
+// --- Who created it
 
 fn agent() -> CallerPrincipal {
     CallerPrincipal::Agent(AgentPrincipal {

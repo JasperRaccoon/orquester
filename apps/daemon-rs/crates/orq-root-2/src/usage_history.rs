@@ -24,7 +24,7 @@ use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use orq_root_1::usage_pricing::{PricedSlice, SliceTokens, UsageRateSource, canonical_model, override_for, price_slice, resolve_pricing_key};
 use rt::console::Logger;
 use rt::date::{self, Date};
-use rt::fs::{self, constants, sync};
+use rt::fs::{self, sync};
 use rt::intl::{DateTimeFormat, DateTimeFormatOptions, locale_compare};
 use rt::json::{self, Value};
 use rt::time::{Timer, set_timeout};
@@ -190,7 +190,8 @@ impl Day {
         for _ in 0..2 {
             at = target - (wall(zone, at).1 - at);
         }
-        at
+        // Still short of midnight: a DST change skips it, and the day starts at the change.
+        at + (target - wall(zone, at).1).max(0)
     }
 }
 
@@ -206,7 +207,7 @@ fn wall(zone: &DateTimeFormat, ms: i64) -> (Day, i64) {
 /// "<workspace>/<project>" when `cwd` lies two or more segments under `root`.
 fn project_under(root: &str, cwd: &str) -> Option<String> {
     let rel = path::relative(root, cwd);
-    if rel.is_empty() || rel.starts_with("..") || path::is_absolute(&rel) {
+    if rel.is_empty() || !path::is_inside(root, cwd) {
         return None;
     }
     let mut segments = rel.split('/');
@@ -469,7 +470,7 @@ impl UsageHistory {
 
         let stored = self.buckets.borrow();
         let canonical: HashMap<&str, String> =
-            stored.keys().map(|key| key.model.as_str()).collect::<HashSet<_>>().into_iter().map(|model| (model, canonical_model(model, None))).collect();
+            stored.keys().map(|key| key.model.as_str()).collect::<HashSet<_>>().into_iter().map(|model| (model, canonical_model(model))).collect();
         let mut cells: IndexMap<(usize, &str, &str, UsageSpeed), Sums> = IndexMap::new();
         let mut project_cells: IndexMap<(&str, &str, &str, UsageSpeed), Sums> = IndexMap::new();
         // Ids are per agent: the same id under two agents is two sessions.
@@ -599,7 +600,7 @@ impl UsageHistory {
         let mut models: Vec<_> = seen
             .into_iter()
             .map(|((agent, model), (tokens, reported))| {
-                let target = canonical_model(model, None);
+                let target = canonical_model(model);
                 let pricing_key = resolve_pricing_key(&target).map(str::to_owned);
                 let alias_of = (target != str16::trim(model)).then_some(target);
                 let status = if alias_of.as_ref().is_some_and(|target| !target.is_empty()) {
@@ -626,7 +627,7 @@ impl UsageHistory {
         let from = &self.opts.path;
         let mut to = format!("{base}{suffix}");
         let mut n = 1;
-        while fs::access(&to, constants::F_OK).await.is_ok() {
+        while fs::exists(&to).await {
             to = format!("{base}-{n}{suffix}");
             n += 1;
         }

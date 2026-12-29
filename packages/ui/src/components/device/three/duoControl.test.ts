@@ -1,7 +1,7 @@
 // Adapted from T3 Code (MIT, Copyright 2026 T3 Tools Inc.): packages/client-runtime/src/device/duoControl.test.ts
 import assert from "node:assert/strict";
 import { it, mock, type Mock } from "node:test";
-import { createDuoPinch } from "./duoControl.ts";
+import { createDuoPinch, duoDeviceOrientation, duoPose, duoView } from "./duoControl.ts";
 
 const lastArgs = (fn: Mock<(...args: any[]) => unknown>) => fn.mock.calls.at(-1)?.arguments;
 
@@ -36,4 +36,26 @@ it("pinches only a hit device, accumulates independently of native readback, cla
   pinch.end();
   assert.equal(change.mock.callCount(), count);
   assert.equal(pinch.active, false);
+});
+
+const inner = { width: 2007, height: 2853, orientation: "landscape_left" as const };
+
+it("shows a simulator that reports its hinge as it is, whatever the 3D model was folded to", () => {
+  const screen = { ...inner, screenId: 3, supportsHingeAngle: true, hingeAngle: 90, hingePose: "laptop" as const };
+  assert.deepEqual(duoView(screen, 0), { panel: 3, screen });
+  assert.equal(duoPose(screen, null), "laptop");
+  assert.equal(duoPose(screen, { control: "angle", value: 0 }), "closed");
+});
+
+it("folds the 3D model alone without a reported hinge: the picture stays on its display", () => {
+  // No display is named: the picture's shape tells it.
+  assert.deepEqual(duoView(inner, null), { panel: 3, screen: { ...inner, screenId: 3, hingeAngle: 180 } });
+  assert.deepEqual(duoView({ ...inner, width: 1398, height: 2034 }, null).screen.hingeAngle, 0);
+  assert.deepEqual(duoView(inner, 90), { panel: 3, screen: { ...inner, screenId: 3, hingeAngle: 90 } });
+  const closed = duoView(inner, 0);
+  assert.deepEqual(closed, { panel: 3, screen: { ...inner, screenId: 1, hingeAngle: 0, orientation: "portrait" } });
+  assert.equal(duoPose(closed.screen, null), "closed");
+  // Turned while closed: the cover's upright is the inner display's landscape.
+  assert.equal(duoDeviceOrientation(closed, "portrait"), "landscape_left");
+  assert.equal(duoDeviceOrientation(duoView(inner, 90), "portrait"), "portrait");
 });

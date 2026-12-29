@@ -4,64 +4,19 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { PluginId, PluginInfo, TsCheckerEngine } from "@orquester/api";
 
+import { pluginInfo as plugin } from "../../lib/plugins.test-helpers";
 import { useAppStore } from "../../store/app";
 
 import { PluginsSettings } from "./PluginsSettings";
+import { buttonNamed, click, installDom } from "../../testing/dom";
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-before(() => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
-
-function plugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
-  return {
-    id: "ts-rust",
-    name: "Better TS Typecheck",
-    description: "Runs tsc-rs instead of tsc.",
-    source: { label: "pingdotgg/ts-rust", url: "https://github.com/pingdotgg/ts-rust" },
-    provider: "Community",
-    scope: "global",
-    updates: true,
-    platform: "supported",
-    enabled: false,
-    enabledWorkspaces: [],
-    current: null,
-    previous: null,
-    skippedVersion: null,
-    lastCheckAt: null,
-    lastError: null,
-    job: "idle",
-    ...overrides
-  };
-}
+const dom = installDom();
 
 const whiteboard = (overrides: Partial<PluginInfo> = {}): PluginInfo =>
   plugin({
@@ -115,20 +70,13 @@ describe("PluginsSettings toggles", () => {
     assert.ok(found, `a switch for ${name}`);
     return found;
   };
-  const button = (text: string) =>
-    [...document().querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
-  const click = async (element: HTMLElement) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
 
   it("turning tsc-rs on asks first, then turns it on for the whole server", async () => {
     show([plugin()]);
     await click(switchFor("Better TS Typecheck"));
     assert.deepEqual(calls, [], "nothing is sent before the confirmation");
 
-    const confirm = button("Confirm");
+    const confirm = buttonNamed("Confirm");
     assert.ok(confirm, "the confirmation dialog is open");
     await click(confirm);
     assert.deepEqual(calls, [["ts-rust", true]]);
@@ -138,14 +86,14 @@ describe("PluginsSettings toggles", () => {
   it("cancelling the confirmation sends nothing", async () => {
     show([plugin()]);
     await click(switchFor("Better TS Typecheck"));
-    await click(button("Cancel")!);
+    await click(buttonNamed("Cancel"));
     assert.deepEqual(calls, []);
   });
 
   it("turning tsc-rs off goes ahead without asking", async () => {
     show([plugin({ enabled: true })]);
     await click(switchFor("Better TS Typecheck"));
-    assert.equal((button("Confirm")) === undefined, true);
+    assert.equal(buttonNamed("Confirm") === undefined, true);
     assert.deepEqual(calls, [["ts-rust", false]]);
   });
 
@@ -166,7 +114,7 @@ describe("PluginsSettings toggles", () => {
     await click(radio("tsrs"));
     assert.deepEqual(calls, []);
     await click(radio("tsc-rs"));
-    assert.equal((button("Confirm")) === undefined, true, "no confirmation for an engine switch");
+    assert.equal(buttonNamed("Confirm") === undefined, true, "no confirmation for an engine switch");
     assert.deepEqual(calls, [["ts-rust", "tsc-rs"]]);
     assert.equal(useAppStore.getState().plugins?.[0]?.engine, "tsc-rs");
     assert.equal(radio("tsc-rs").getAttribute("aria-checked"), "true");

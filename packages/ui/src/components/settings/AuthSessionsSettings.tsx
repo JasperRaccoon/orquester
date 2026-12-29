@@ -9,15 +9,12 @@ import {
 import { Button, Input } from "../ui";
 import { CopyButton } from "../agent-chat/primitives/CopyButton";
 import { useApi } from "../../context/orquester-context";
+import { apiErrorText } from "../../lib/api-client";
+import { isComposingKey } from "../../lib/ime";
 import { relativeTime } from "../../lib/relative-time";
 import { useAppStore } from "../../store/app";
 import { Badge, EmptyState, Notice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
 import { ProofPrompt } from "./ProofPrompt";
-
-const errorText = (err: unknown, fallback: string): string => {
-  const message = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  return typeof message === "string" && message ? message : fallback;
-};
 
 const dateOf = (iso: string): string => {
   const date = new Date(iso);
@@ -42,7 +39,9 @@ export const AuthSessionsSettings: React.FC<{
   const isLocal = api.connection.kind === "local";
   const signOut = useAppStore((s) => s.signOut);
   const [sessions, setSessions] = useState<AuthSessionSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** Why the last revoke failed. Apart from `loadError`: the reload after a revoke must not clear it. */
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [confirmOthers, setConfirmOthers] = useState(false);
@@ -55,9 +54,9 @@ export const AuthSessionsSettings: React.FC<{
   const reload = useCallback(async () => {
     try {
       setSessions((await api.listAuthSessions()).sessions);
-      setError(null);
+      setLoadError(null);
     } catch (err) {
-      setError(errorText(err, "Could not load signed-in devices."));
+      setLoadError(apiErrorText(err, "Could not load signed-in devices."));
     }
   }, [api]);
 
@@ -66,6 +65,8 @@ export const AuthSessionsSettings: React.FC<{
     setIssued(null);
     void reload();
   }, [reload]);
+
+  useEffect(() => setRevokeError(null), [api.connection.id]);
 
   const seenSignal = useRef(reloadSignal);
   useEffect(() => {
@@ -76,11 +77,11 @@ export const AuthSessionsSettings: React.FC<{
 
   const run = async (id: string, action: () => Promise<unknown>, failure: string) => {
     setBusyId(id);
-    setError(null);
+    setRevokeError(null);
     try {
       await action();
     } catch (err) {
-      setError(errorText(err, failure));
+      setRevokeError(apiErrorText(err, failure));
     } finally {
       setBusyId(null);
       await reload();
@@ -112,7 +113,7 @@ export const AuthSessionsSettings: React.FC<{
     const name = label.trim();
     if (!name) return;
     setBusyId("create");
-    setError(null);
+    setRevokeError(null);
     try {
       setIssued(await api.createApiToken(name, proof));
       setNaming(false);
@@ -176,13 +177,13 @@ export const AuthSessionsSettings: React.FC<{
             <Notice tone="info">Remote access is off, so no device or token can connect until it is back on.</Notice>
           </div>
         )}
-        {error && (
+        {(revokeError ?? loadError) && (
           <div className="px-4 py-3">
-            <Notice tone="danger">{error}</Notice>
+            <Notice tone="danger">{revokeError ?? loadError}</Notice>
           </div>
         )}
         {sessions === null ? (
-          !error && <RowsSkeleton rows={3} icon label="Loading signed-in devices" />
+          !loadError && <RowsSkeleton rows={3} icon label="Loading signed-in devices" />
         ) : devices.length === 0 ? (
           <EmptyState title="No signed-in devices" description="They appear here after signing in over remote access." />
         ) : (
@@ -230,7 +231,7 @@ export const AuthSessionsSettings: React.FC<{
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key !== "Escape") return;
+                  if (e.key !== "Escape" || isComposingKey(e)) return;
                   // Closes this form, not Settings around it.
                   e.stopPropagation();
                   e.nativeEvent.stopImmediatePropagation();
@@ -277,7 +278,7 @@ export const AuthSessionsSettings: React.FC<{
         )}
 
         {sessions === null
-          ? !error && <RowsSkeleton rows={1} icon label="Loading API tokens" />
+          ? !loadError && <RowsSkeleton rows={1} icon label="Loading API tokens" />
           : tokens.length === 0
             ? !naming && !issued && <p className="px-4 py-3 text-xs text-neutral-400">No tokens yet.</p>
             : tokens.map(row)}

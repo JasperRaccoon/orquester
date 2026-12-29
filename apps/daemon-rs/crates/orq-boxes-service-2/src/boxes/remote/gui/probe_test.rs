@@ -3,10 +3,7 @@ use super::*;
 use rt::process::{SpawnSyncOptions, exec_file_sync};
 
 /// What the probe printed on a fresh Hetzner Ubuntu 24.04 box with the desktop packages installed (trimmed).
-const INSTALLED: &str = "os-id=ubuntu
-os-like=debian
-os-version=24.04
-machine=x86_64
+const INSTALLED: &str = "machine=x86_64
 uid=0
 sudo=0
 pm=apt-get
@@ -42,10 +39,7 @@ chrome-version=Google Chrome 156.0.8078.47
 ";
 
 /// The same box before anything was installed (Ubuntu's cloud image has tmux and dbus).
-const FRESH: &str = "os-id=ubuntu
-os-like=debian
-os-version=24.04
-machine=aarch64
+const FRESH: &str = "machine=aarch64
 uid=1000
 sudo=1
 pm=apt-get
@@ -75,9 +69,6 @@ fn syntax_ok(script: &str) {
 #[test]
 fn parses_lines_and_sections() {
     let parsed = parse_gui_probe(INSTALLED);
-    assert_eq!(parsed.os_id, "ubuntu");
-    assert_eq!(parsed.os_like, ["debian"]);
-    assert_eq!(parsed.os_version, "24.04");
     assert_eq!(parsed.machine, "x86_64");
     assert_eq!(parsed.uid, Some(0));
     assert_eq!(parsed.package_command.as_deref(), Some("apt-get"));
@@ -181,6 +172,62 @@ fn voxl_libraries_are_optional_packages() {
     assert!(desktop_install_plan(&parse_gui_probe(INSTALLED), &[], BoxPackageManager::Apt).missing.is_empty());
 }
 
+/// the probe names the optional packages the box's lists lack or that are installed already; the plan leaves them out
+#[rt::test]
+async fn uninstallable_packages_are_left_out() {
+    let bin = rt::testing::temp_dir("orq-gui-probe-");
+    let stub = |name: &str, text: &str| {
+        let path = bin.write(name, &format!("#!/bin/sh\n{text}\n"));
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    };
+    stub("apt-get", "exit 1");
+    stub("sudo", "exit 1");
+    stub("ffmpeg", "exit 0");
+    stub("dpkg-query", r#"for p in "$@"; do :; done; if [ "$p" = xterm ]; then echo installed; else exit 1; fi"#);
+    stub(
+        "apt-cache",
+        r#"shift; for p in "$@"; do case " $LISTED " in *" $p "*) echo "  $p | 1.0 | http://archive.ubuntu.com/ubuntu jammy/universe amd64 Packages" ;; esac; done"#,
+    );
+    let optional = |listed: &str| {
+        let mut env = rt::process::env();
+        env.insert("PATH".into(), format!("{}:{}", bin.path(), rt::process::env_var("PATH").unwrap_or_default()));
+        env.insert("LISTED".into(), listed.into());
+        let script = gui_probe_script(GuiProbeParts { desktop: true, browser: false });
+        let output = exec_file_sync("/bin/sh", &["-c", &script], SpawnSyncOptions { env: Some(env), ..Default::default() }).unwrap();
+        let mut facts = parse_gui_probe(&output);
+        facts.tools.insert("xterm".into(), None);
+        facts.fonts = true;
+        facts.libraries = [("libx264.so.164".to_string(), false), ("libyuv.so.0".into(), false)].into_iter().collect();
+        desktop_install_plan(&facts, &["openbox".into(), "pulseaudio".into()], BoxPackageManager::Apt).missing
+    };
+    assert_eq!(optional("openbox pulseaudio libyuv0"), ["openbox", "pulseaudio", "libyuv0"]);
+    assert_eq!(optional("pulseaudio"), ["openbox", "pulseaudio", "libx264-164", "libyuv0"], "incomplete lists prove nothing");
+}
+
+/// dnf's lists count only when they offer openbox: an installed one is listed without them
+#[rt::test]
+async fn dnf_lists_count_only_when_they_offer_openbox() {
+    let bin = rt::testing::temp_dir("orq-gui-probe-");
+    // Without --showduplicates dnf leaves out the installed version.
+    let dnf = r#"printf 'Installed Packages\nopenbox.x86_64 3.6.1-26.fc41 @fedora\n'; case " $* " in *" --showduplicates "*) printf "$OFFERED" ;; esac"#;
+    for (name, text) in [("sudo", r#"shift; exec "$@""#), ("ffmpeg", "exit 0"), ("rpm", "exit 1"), ("dnf", dnf)] {
+        let path = bin.write(name, &format!("#!/bin/sh\n{text}\n"));
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    // This machine may have apt-get too.
+    let script = gui_probe_script(GuiProbeParts { desktop: true, browser: false }).replace("in apt-get dnf", "in dnf");
+    let uninstallable = |offered: &str| {
+        let mut env = rt::process::env();
+        env.insert("PATH".into(), format!("{}:{}", bin.path(), rt::process::env_var("PATH").unwrap_or_default()));
+        env.insert("OFFERED".into(), offered.into());
+        let output = exec_file_sync("/bin/sh", &["-c", &script], SpawnSyncOptions { env: Some(env), ..Default::default() }).unwrap();
+        parse_gui_probe(&output).uninstallable
+    };
+    assert!(uninstallable("").is_empty());
+    let offered = uninstallable("Available Packages\\nopenbox.x86_64 3.6.1-26.fc41 fedora\\nxterm.x86_64 390-1.fc41 fedora\\n");
+    assert!(offered.iter().any(|name| name == "pulseaudio") && !offered.iter().any(|name| name == "xterm"), "{offered:?}");
+}
+
 /// package managers and Chrome architectures
 #[test]
 fn package_managers_and_chrome_architectures() {
@@ -190,9 +237,9 @@ fn package_managers_and_chrome_architectures() {
     assert_eq!(manager(Some("yum")), Some(BoxPackageManager::Yum));
     assert_eq!(manager(Some("apk")), None);
     assert_eq!(manager(None), None);
-    assert_eq!(chrome_arch("x86_64"), Some(ChromeArch::Amd64));
-    assert_eq!(chrome_arch("aarch64"), Some(ChromeArch::Arm64));
-    assert_eq!(chrome_arch("armv7l"), None);
+    assert!(chrome_supports("x86_64"));
+    assert!(chrome_supports("aarch64"));
+    assert!(!chrome_supports("armv7l"));
 }
 
 /// every probe variant is valid POSIX sh
@@ -206,7 +253,7 @@ async fn probes_are_valid_sh() {
 /// the browser probe reads the CJK and emoji fonts; only missing ones are installed, per package manager
 #[rt::test]
 async fn browser_probe_reads_fonts() {
-    let facts = parse_gui_probe("os-id=ubuntu\nuid=0\npm=apt-get\ncjk-fonts=0\nemoji-font=1\n");
+    let facts = parse_gui_probe("uid=0\npm=apt-get\ncjk-fonts=0\nemoji-font=1\n");
     assert!(!facts.cjk_fonts);
     assert!(facts.emoji_font);
     assert_eq!(browser_font_choices(&facts, BoxPackageManager::Apt), [["fonts-noto-cjk"]]);

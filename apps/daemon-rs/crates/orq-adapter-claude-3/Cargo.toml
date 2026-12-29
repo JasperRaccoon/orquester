@@ -12,9 +12,12 @@ claude-sdk.workspace = true
 orq-adapter-claude-1.workspace = true
 orq-adapter-claude-2.workspace = true
 orq-agent-host-boxes-1.workspace = true
+orq-agent-host-store-1.workspace = true
+orq-agent-host-support-1.workspace = true
 orq-api-agent-chat-13.workspace = true
 
 [dev-dependencies]
+orq-agent-host-ingestion-2.workspace = true
 
 [lints]
 workspace = true

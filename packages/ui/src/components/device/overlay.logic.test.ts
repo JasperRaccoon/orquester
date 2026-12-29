@@ -44,9 +44,9 @@ describe("overlay mapping", () => {
     assert.ok(scroll?.kind === "swipe" && scroll.from.y > scroll.to.y, "scrolling down drags the finger up");
     assert.equal(overlayMarkOf(entry({ kind: "scroll", summary: "Scrolled" }), screen, "portrait"), null);
   });
-  it("typing shows its text; a key press its name; reads and the user's input draw nothing", () => {
-    const typed = overlayMarkOf(entry({ kind: "type", summary: "Typed “hello world”" }), screen, "portrait");
-    assert.deepEqual(typed, { kind: "text", id: "a1", at: null, text: "hello world", failed: false });
+  it("typing says where and how much, never the field's label as the typed text; a key press its name; reads and the user's input draw nothing", () => {
+    const filled = overlayMarkOf(entry({ kind: "fill", summary: "Filled @e7 “Search” with 5 characters" }), screen, "portrait");
+    assert.deepEqual(filled, { kind: "text", id: "a1", at: null, text: "Filled “Search” with 5 characters", failed: false });
     assert.deepEqual(overlayMarkOf(entry({ kind: "press", summary: "Pressed home" }), screen, "portrait"), { kind: "key", id: "a1", label: "Home", failed: false });
     assert.equal(overlayMarkOf(entry({ kind: "screenshot" }), screen, "portrait"), null);
     assert.equal(overlayMarkOf(entry({ actor: "user" }), screen, "portrait"), null);

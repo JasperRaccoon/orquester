@@ -20,7 +20,7 @@ import type { HostDirectory, HostEndpoint, HostRole } from "./host-directory.ts"
 
 // The host client reports every failed request as HOST_UNAVAILABLE. The one
 // failure that is the CALLER's rather than the host's — a chat upload's body
-// passing the daemon's cap (§6.3) — must still be tellable from a host that is
+// passing the daemon's cap — must still be tellable from a host that is
 // gone, so it rides the wrapper as its `cause`, and `isUploadTooLarge` reads it
 // there.
 
@@ -63,7 +63,7 @@ test("upload cap classification does not mistake timeouts, cancellation or messa
   assert.equal(isUploadTooLarge(new UploadTooLargeError().message), false, "its message alone is not the refusal");
 });
 
-// Host updates (spec 2026-11-01 P2.4 R24): the routing client over several hosts.
+// Host updates: the routing client over several hosts.
 
 interface Sent {
   method: string;

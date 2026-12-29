@@ -1,6 +1,6 @@
 /**
- * Regression tests for the fix wave. Each one fails against the code as it was
- * before its fix; the finding id is named so the pairing stays legible.
+ * Orchestrator regressions: cold load, failed sends, deletion, watchdog,
+ * payload slimming, plans, attachment caps, reverts.
  */
 
 import assert from "node:assert/strict";
@@ -12,53 +12,13 @@ import { describe, it } from "node:test";
 import {
   PLAN_IMPLEMENTATION_PROMPT_PREFIX,
   type DomainEvent,
-  type RuntimeEvent,
-  type ThreadActivityItem
+  type RuntimeEvent
 } from "@orquester/api/agent-chat";
 
-import { createTestHost, type TestHost } from "./testing/index.ts";
+import { activities, createTestHost, pushActivity, sessionSet, type TestHost } from "./testing/index.ts";
 
 let seq = 0;
 const cmd = (): string => `fw-${(seq += 1)}`;
-
-function activities(host: TestHost, threadId = "thread-1"): ThreadActivityItem[] {
-  return (host.store.logs.get(threadId) ?? [])
-    .filter(
-      (event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-        event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
-
-async function pushActivity(
-  host: TestHost,
-  threadId: string,
-  activity: Partial<ThreadActivityItem> & { id: string; activityKind: string }
-): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `ing-${activity.id}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          tone: "info",
-          summary: activity.activityKind,
-          payload: {},
-          turnId: null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso(),
-          ...activity
-        } as ThreadActivityItem
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-}
 
 /**
  * A settled turn with its completion checkpoint, the way a real thread gets
@@ -125,7 +85,7 @@ async function seedCheckpointedTurn(
   }
 }
 
-describe("Q1-1: one runtime per thread under concurrent first-touches", () => {
+describe("one runtime per thread under concurrent first-touches", () => {
   it("a subscription taken while the thread is cold still receives events", async () => {
     const host = createTestHost();
     const threadId = await host.createThread({ threadId: "cold-1" });
@@ -165,7 +125,7 @@ describe("Q1-1: one runtime per thread under concurrent first-touches", () => {
   });
 });
 
-describe("Q1-8: a failed sendTurn settles the session instead of leaving it starting", () => {
+describe("a failed sendTurn settles the session instead of leaving it starting", () => {
   it("persists error, so /session/stop and /revert can still recover the thread", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -184,9 +144,32 @@ describe("Q1-8: a failed sendTurn settles the session instead of leaving it star
     );
     await host.stop();
   });
+
+  it("a send the host's own stop tears down is no failure of the turn", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    let stopSession = (_reason: Error): void => undefined;
+    const asked = new Promise<void>((resolve) => {
+      host.adapter.sendTurn = () => {
+        resolve();
+        return new Promise((_, reject) => {
+          stopSession = reject;
+        });
+      };
+    });
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
+    await asked;
+    host.orchestrator.beginTeardown();
+    stopSession(new Error("the session was stopped"));
+    await host.settle();
+
+    assert.deepEqual(activities(host), []);
+    assert.equal(host.store.heads.get(threadId)?.session.status, "starting", "the next host settles it");
+    await host.stop();
+  });
 });
 
-describe("Q1-9 / Q1-25: deleting a thread frees what the host held for it", () => {
+describe("deleting a thread tells its open streams", () => {
   it("delivers the terminal deletion event to subscribers", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -204,7 +187,7 @@ describe("Q1-9 / Q1-25: deleting a thread frees what the host held for it", () =
   });
 });
 
-describe("Q1-10: a continuation arms the turn watchdog", () => {
+describe("a continuation arms the turn watchdog", () => {
   it("the resumed turn has a liveness bound like any other", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const first = createTestHost({ continuationEnabled: () => true });
@@ -253,7 +236,7 @@ describe("Q1-10: a continuation arms the turn watchdog", () => {
   });
 });
 
-describe("R5-1: activity payloads are slimmed on the way out, not on disk", () => {
+describe("activity payloads are slimmed on the way out, not on disk", () => {
   it("the snapshot caps a huge tool payload and stamps truncated", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -291,7 +274,7 @@ describe("R5-1: activity payloads are slimmed on the way out, not on disk", () =
   });
 });
 
-describe("R6-3: hasActionableProposedPlan means the LATEST plan is unimplemented", () => {
+describe("hasActionableProposedPlan means the LATEST plan is unimplemented", () => {
   it("clears once the user sends the implementation turn", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -317,30 +300,33 @@ describe("R6-3: hasActionableProposedPlan means the LATEST plan is unimplemented
   });
 });
 
-describe("S1-7: the image cap is re-checked against the stat'd file at dispatch", () => {
+/** A stored attachment whose file is one byte over the image cap, as the client claims it: a small image. */
+async function oversizedImage(host: TestHost, dir: string, threadId: string) {
+  const big = join(dir, "big.png");
+  await writeFile(big, "");
+  await truncate(big, 10 * 1024 * 1024 + 1);
+  assert.ok((await stat(big)).size > 10 * 1024 * 1024);
+  const ref = await host.store.putAttachment({
+    threadId,
+    name: "big.png",
+    mimeType: "application/octet-stream",
+    sourcePath: big
+  });
+  return { type: "image", id: ref.id, name: "big.png", mimeType: "image/png", sizeBytes: 1_000 };
+}
+
+describe("the image cap is re-checked against the stat'd file at dispatch", () => {
   it("refuses a 'small image' that is really a large file", async () => {
     const dir = await mkdtemp(join(tmpdir(), "agent-host-attach-"));
     try {
       const host = createTestHost();
       const threadId = await host.createThread();
-      const big = join(dir, "big.png");
-      await writeFile(big, "");
-      await truncate(big, 10 * 1024 * 1024 + 1);
-      assert.ok((await stat(big)).size > 10 * 1024 * 1024);
-      const ref = await host.store.putAttachment({
-        threadId,
-        name: "big.png",
-        mimeType: "application/octet-stream",
-        sourcePath: big
-      });
+      const image = await oversizedImage(host, dir, threadId);
 
       await host.orchestrator.command(threadId, "turn", {
         commandId: cmd(),
         input: "look",
-        // The client claims it is a small image; the file says otherwise.
-        attachments: [
-          { type: "image", id: ref.id, name: "big.png", mimeType: "image/png", sizeBytes: 1_000 }
-        ]
+        attachments: [image]
       });
       await host.settle();
 
@@ -360,16 +346,8 @@ describe("S1-7: the image cap is re-checked against the stat'd file at dispatch"
   });
 });
 
-describe("S1-7 on every path: a queued turn and a message-mode answer are re-checked too", () => {
-  // The re-check used to live in `decide("turn")`'s direct path only, so a
-  // turn queued behind a compaction and a message-mode answer's steer reached
-  // the provider with a "small image" the file itself contradicted.
-  const oversized = async (dir: string): Promise<string> => {
-    const big = join(dir, "big.png");
-    await writeFile(big, "");
-    await truncate(big, 10 * 1024 * 1024 + 1);
-    return big;
-  };
+describe("the image cap on every path: a queued turn and a message-mode answer are re-checked too", () => {
+  // Every path to the provider re-checks the stored file's real size, not the size the client claimed.
   const sendCount = (host: TestHost): number =>
     host.adapter.calls.filter((call) => call.kind === "sendTurn").length;
 
@@ -380,18 +358,7 @@ describe("S1-7 on every path: a queued turn and a message-mode answer are re-che
       const threadId = await host.createThread();
       await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
       await host.settle();
-      await host.orchestrator.ingestionSink(threadId, [
-        {
-          eventId: "settle-for-compact",
-          threadId,
-          type: "thread.session-set",
-          payload: { session: { status: "ready", activeTurnId: null } },
-          occurredAt: host.clock.nowIso(),
-          commandId: null,
-          causationEventId: null,
-          metadata: {}
-        }
-      ]);
+      await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
       let release: () => void = () => undefined;
       const gate = new Promise<void>((resolve) => {
         release = () => resolve();
@@ -404,18 +371,11 @@ describe("S1-7 on every path: a queued turn and a message-mode answer are re-che
       await host.orchestrator.command(threadId, "compact", { commandId: cmd() });
       await new Promise((resolve) => setImmediate(resolve));
 
-      const ref = await host.store.putAttachment({
-        threadId,
-        name: "big.png",
-        mimeType: "application/octet-stream",
-        sourcePath: await oversized(dir)
-      });
+      const image = await oversizedImage(host, dir, threadId);
       await host.orchestrator.command(threadId, "turn", {
         commandId: cmd(),
         input: "queued",
-        attachments: [
-          { type: "image", id: ref.id, name: "big.png", mimeType: "image/png", sizeBytes: 1_000 }
-        ]
+        attachments: [image]
       });
       await new Promise((resolve) => setImmediate(resolve));
       release();
@@ -456,20 +416,13 @@ describe("S1-7 on every path: a queued turn and a message-mode answer are re-che
       await host.settle();
       const before = sendCount(host);
 
-      const ref = await host.store.putAttachment({
-        threadId,
-        name: "big.png",
-        mimeType: "application/octet-stream",
-        sourcePath: await oversized(dir)
-      });
+      const image = await oversizedImage(host, dir, threadId);
       await host.orchestrator.command(threadId, "answer", {
         commandId: cmd(),
         requestId: "codex-async:t:7",
         answers: { "Which branch?": "main" },
         attachmentsByQuestionId: {
-          "Which branch?": [
-            { type: "image", id: ref.id, name: "big.png", mimeType: "image/png", sizeBytes: 1_000 }
-          ]
+          "Which branch?": [image]
         }
       });
       await host.settle();
@@ -486,7 +439,7 @@ describe("S1-7 on every path: a queued turn and a message-mode answer are re-che
   });
 });
 
-describe("E2: a pending turn row is adopted, never settled", () => {
+describe("a pending turn row is adopted, never settled", () => {
   it("a `ready` session state while a turn start is in flight does not complete it", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -495,18 +448,7 @@ describe("E2: a pending turn row is adopted, never settled", () => {
     // What the adapter reports the moment its session is up, before the
     // provider has minted a turn id — the exact frame the E2E trace saw at
     // seq 4, one step after `thread.turn-start-requested`.
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ready",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
     await host.settle();
 
     const read = await host.orchestrator.readThread(threadId);
@@ -521,12 +463,12 @@ describe("E2: a pending turn row is adopted, never settled", () => {
   });
 });
 
-describe("E8: a capture for a reverted turn never resurrects the head", () => {
+describe("a capture for a reverted turn never resurrects the head", () => {
   it("drops a turn-diff whose turn count is above the revert target", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
-    // Three started turns, each with its checkpoint: turns count by ORDER
-    // (§5.5), so a rewind to 2 needs two turns to keep.
+    // Three started turns, each with its checkpoint: turns count by ORDER,
+    // so a rewind to 2 needs two turns to keep.
     for (const turnCount of [1, 2, 3]) {
       await seedCheckpointedTurn(host, threadId, `turn-${turnCount}`, turnCount);
     }

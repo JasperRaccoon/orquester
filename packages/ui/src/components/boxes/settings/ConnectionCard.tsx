@@ -3,17 +3,18 @@ import { Loader2, PlugZap, Trash2, Wand2 } from "lucide-react";
 import type { BoxConnectionMode, BoxConnectionSettings } from "@orquester/api";
 
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { relativeTime } from "../../../lib/relative-time";
 import { saveBoxConnection, setupBoxTailscaleServe, testBoxConnection, useBoxConnection } from "../../../lib/boxes/store";
 import { cn } from "../../../lib/cn";
-import { Button, ConfirmDialog, Input } from "../../ui";
-import { Badge, FormField, Notice, RowsSkeleton, SegmentedControl, SettingRow, SettingsFold, SettingsSection } from "../../settings/primitives";
+import { Button, ConfirmDialog, Input, Segmented } from "../../ui";
+import { Badge, FormField, Notice, RowsSkeleton, SettingRow, SettingsFold, SettingsSection } from "../../settings/primitives";
 import { CopyBlock } from "./bits";
 import {
   connectionDraft,
   connectionProblems,
   connectionRequest,
+  draftAfterSetup,
   reachabilityView,
   tailscaleLocalView,
   tailscaleSetupFailure,
@@ -31,6 +32,8 @@ const CREDENTIAL_KINDS: { value: TailscaleCredentialKind; label: string }[] = [
   { value: "oauth", label: "OAuth client" }
 ];
 
+const FAILURE_TITLES = { save: "Not saved", check: "The check failed", clear: "Not removed" } as const;
+
 /**
  * The Connection card: how boxes reach this daemon (its public HTTPS address,
  * or Tailscale), the tailnet policy snippet, and the reachability check.
@@ -42,7 +45,7 @@ export const ConnectionCard: React.FC = () => {
   const [dirty, setDirty] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState<"save" | "check" | "clear" | "setup" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; message: string } | null>(null);
   const [setupFailure, setSetupFailure] = useState<{ message: string; commands: string[] } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   /** Saves refused by a field in the folded "macOS boxes": each opens it again. */
@@ -71,7 +74,7 @@ export const ConnectionCard: React.FC = () => {
   const local = tailscaleLocalView(settings, draft.daemonUrl);
   const checked = settings.checkedAt ? relativeTime(settings.checkedAt) : "";
 
-  const run = async (kind: "save" | "check" | "clear", call: () => Promise<BoxConnectionSettings>) => {
+  const run = async (kind: keyof typeof FAILURE_TITLES, call: () => Promise<BoxConnectionSettings>) => {
     setBusy(kind);
     setError(null);
     try {
@@ -83,7 +86,7 @@ export const ConnectionCard: React.FC = () => {
         setDraft(connectionDraft(next));
       }
     } catch (err) {
-      setError(boxesErrorText(err));
+      setError({ title: FAILURE_TITLES[kind], message: errorText(err) });
     } finally {
       setBusy(null);
     }
@@ -97,14 +100,10 @@ export const ConnectionCard: React.FC = () => {
     setSetupFailure(null);
     try {
       const next = await setupBoxTailscaleServe(api);
-      if (draft.apiToken.trim() || draft.oauthClientId.trim() || draft.oauthClientSecret.trim()) {
-        // Typed credentials are not saved yet: keep them, take the new address.
-        setDraft((current) => ({ ...current, mode: next.mode, daemonUrl: next.tailscale.daemonUrl ?? current.daemonUrl }));
-      } else {
-        setDirty(false);
-        setAttempted(false);
-        setDraft(connectionDraft(next));
-      }
+      const after = draftAfterSetup(draft, settings, next);
+      setDraft(after.draft);
+      setDirty(after.unsaved);
+      if (!after.unsaved) setAttempted(false);
     } catch (err) {
       setSetupFailure(tailscaleSetupFailure(err));
     } finally {
@@ -154,8 +153,9 @@ export const ConnectionCard: React.FC = () => {
       description="How boxes reach this Orquester server. Each box connects out to it; nothing is opened on the box."
     >
       <SettingRow label="Boxes connect through" description="Use the public URL on a server; Tailscale on a desktop or a private network.">
-        <SegmentedControl
-          ariaLabel="Connection mode"
+        <Segmented
+          wrap
+          label="Connection mode"
           value={draft.mode}
           options={MODES}
           onChange={(mode) => edit({ mode })}
@@ -167,9 +167,10 @@ export const ConnectionCard: React.FC = () => {
       ) : (
         <div className="space-y-3 px-4 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <SegmentedControl
-              size="xs"
-              ariaLabel="Tailscale credentials"
+            <Segmented
+              size="sm"
+              wrap
+              label="Tailscale credentials"
               value={draft.credentialKind}
               options={CREDENTIAL_KINDS}
               onChange={(credentialKind) => edit({ credentialKind })}
@@ -371,8 +372,8 @@ export const ConnectionCard: React.FC = () => {
       {(settings.reachable === "failed" && settings.reachableMessage) || error ? (
         <div className="space-y-2 px-4 py-3">
           {error && (
-            <Notice tone="danger" title="Not saved">
-              {error}
+            <Notice tone="danger" title={error.title}>
+              {error.message}
             </Notice>
           )}
           {settings.reachable === "failed" && settings.reachableMessage && (

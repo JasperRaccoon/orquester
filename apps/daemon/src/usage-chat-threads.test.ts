@@ -1,5 +1,5 @@
 /**
- * Grok's usage from Orquester's own chat logs (final review ruling): the per-turn reported cost and
+ * Grok's usage from Orquester's own chat logs: the per-turn reported cost and
  * tokens of an agent's `thread.session-set` rows, summed per UTC day and model; other agents' logs
  * never read past their first line; appended bytes read once; a partial last line waits; a rebuilt
  * log is read again; a removed thread drops out.

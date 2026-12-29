@@ -1,5 +1,5 @@
 /**
- * Thread store durability (spec §5.1): the sequence, the torn trailing line,
+ * Thread store durability: the sequence, the torn trailing line,
  * a corrupt `meta.json`, one bad thread never touching another, the atomic
  * head checkpoint, the receipt ring and the attachment rules.
  */
@@ -9,78 +9,22 @@ import * as fs from "node:fs/promises";
 import fsSync from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
-import * as os from "node:os";
 import * as path from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 
-import type { AttachmentRef, ThreadHead } from "@orquester/api/agent-chat";
+import type { AttachmentRef, ThreadHead, ThreadLineage } from "@orquester/api/agent-chat";
 import { foldThread } from "@orquester/api/agent-chat";
 
 // The store's layout under its own `rootDir` (`@orquester/config`'s helpers
 // take the APPDIR; `rootDir` is already `<appdir>/daemon/agent`).
-const threadDir = (root: string, id: string): string => path.join(root, "threads", id);
 const metaPath = (root: string, id: string): string => path.join(threadDir(root, id), "meta.json");
-const eventsPathOf = (root: string, id: string): string =>
-  path.join(threadDir(root, id), "events.ndjson");
 const attachmentsDirOf = (root: string, id: string): string =>
   path.join(threadDir(root, id), "attachments");
 const receiptsPathOf = (root: string): string => path.join(root, "receipts.json");
 
-import type { AppendableDomainEvent, Clock, IdGen } from "../services.ts";
+import type { AppendableDomainEvent } from "../services.ts";
 import { createThreadStore } from "./index.ts";
-
-/**
- * The sweep reads REAL file mtimes, so its clock has to move relative to now
- * rather than to a fixture date.
- */
-function hoursFromNow(hours: number): Date {
-  return new Date(Date.now() + hours * 60 * 60 * 1000);
-}
-
-const roots: string[] = [];
-after(async () => { await Promise.all(roots.map((root) => fs.rm(root, { recursive: true, force: true }))); });
-async function tempRoot(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "orq-agent-store-"));
-  roots.push(root);
-  return root;
-}
-
-function fixedClock(iso = "2026-01-01T00:00:00.000Z"): Clock {
-  return { now: () => new Date(iso), nowIso: () => iso };
-}
-
-function countingIds(): IdGen {
-  let n = 0;
-  return {
-    eventId: () => `e${++n}`,
-    messageId: (prefix) => `${prefix}:${++n}`,
-    // A real UUID shape is load-bearing: the attachment id pattern requires it.
-    uuid: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`
-  };
-}
-
-function created(threadId = "t1"): AppendableDomainEvent {
-  return {
-    eventId: "e-created",
-    threadId,
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "claude",
-      refId: "claude",
-      accountId: "acc-1",
-      home: "account",
-      modelSelection: { model: "sonnet" },
-      runtimeMode: "approval-required"
-    },
-    occurredAt: "2026-01-01T00:00:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {}
-  } as AppendableDomainEvent;
-}
+import { countingIds, created, eventsPathOf, fixedClock, hoursFromNow, tempRoot, threadDir } from "./testing.ts";
 
 function message(threadId: string, id: string, attachments?: AttachmentRef[]): AppendableDomainEvent {
   return {
@@ -94,6 +38,31 @@ function message(threadId: string, id: string, attachments?: AttachmentRef[]): A
       streaming: false,
       turnId: null,
       ...(attachments !== undefined ? { attachments } : {})
+    },
+    occurredAt: "2026-01-01T00:00:01.000Z",
+    commandId: null,
+    causationEventId: null,
+    metadata: {}
+  } as AppendableDomainEvent;
+}
+
+function activityEvent(id: string, payload: unknown): AppendableDomainEvent {
+  return {
+    eventId: `e-${id}`,
+    threadId: "t1",
+    type: "thread.activity-appended",
+    payload: {
+      activity: {
+        kind: "activity",
+        id,
+        tone: "tool",
+        activityKind: "tool.completed",
+        summary: "tool",
+        payload,
+        turnId: null,
+        createdAt: "2026-01-01T00:00:01.000Z",
+        updatedAt: "2026-01-01T00:00:01.000Z"
+      }
     },
     occurredAt: "2026-01-01T00:00:01.000Z",
     commandId: null,
@@ -140,11 +109,8 @@ test("concurrent appends never reuse a sequence", async (t) => {
 });
 
 test("a first-touch read racing a first-touch append never re-uses a seq", async (t) => {
-  // Q1 #2: `ensureLoaded` used to mark a thread loaded BEFORE its disk reads,
-  // so a read that arrived in that window returned `seq: 0` and the queued
-  // append stamped 1 over sequences already on disk. On-disk seqs came back
-  // `[1, 2, 3, 1]`, and `readLog` then truncated the thread at the duplicate
-  // FOREVER.
+  // A thread marked loaded before its disk reads would answer `seq: 0` to a racing read, and the
+  // append would re-use sequences; `readLog` then truncates at the duplicate for good.
   const rootDir = await tempRoot();
   const first = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => first.close());
@@ -176,8 +142,8 @@ test("a first-touch read racing a first-touch append never re-uses a seq", async
   assert.equal(tail.events.length, 4);
 });
 
-test("an event type from a NEWER host folds inertly and never truncates (R1-8, §8)", async (t) => {
-  // §8: the thread log is outside every rollback — events appended by a newer
+test("an event type from a NEWER host folds inertly and never truncates", async (t) => {
+  // the thread log is outside every rollback — events appended by a newer
   // host stay on disk and the older host must still fold them. A closed type
   // enum made a new event type indistinguishable from a malformed line, so an
   // older host silently dropped the whole tail after it.
@@ -246,10 +212,8 @@ test("an event type from a NEWER host folds inertly and never truncates (R1-8, �
 });
 
 test("an unknown type as the LAST line still seeds seq, so no append re-uses it", async (t) => {
-  // The seq-reuse half of R1-8: when the undecodable line was the last one,
-  // `entry.seq` was seeded from the TRUNCATED scan (line N-1) while `append`
-  // stamped `++entry.seq` regardless — permanently corrupting the ordering
-  // that the fold and `/events?after=` depend on.
+  // `append` stamps from the seeded sequence, so an unknown last line must count towards it or its
+  // number is used twice.
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -284,7 +248,7 @@ test("an unknown type as the LAST line still seeds seq, so no append re-uses it"
   assert.equal((await reopened.readAll("t1")).truncated, false);
 });
 
-test("genuinely malformed lines still truncate — §5.1's rule is unchanged", async (t) => {
+test("genuinely malformed lines still truncate — the rule is unchanged", async (t) => {
   // Not JSON at all, and a JSON object missing the envelope's own fields:
   // both are corruption, not a newer build.
   for (const bad of ['{"seq":2,"type":', JSON.stringify({ seq: 2, type: "thread.deleted" })]) {
@@ -342,7 +306,7 @@ test("a thread whose meta.json is corrupt is marked error and still readable", a
   t.after(() => reopened.close());
   assert.equal(await reopened.loadHead("bad"), null);
   assert.match(reopened.threadError("bad") ?? "", /meta\.json/);
-  // The other thread is untouched: one bad directory never spreads (§5.1).
+  // The other thread is untouched: one bad directory never spreads.
   assert.equal(reopened.threadError("good"), null);
   const good = await reopened.readAll("good");
   assert.equal(good.events.length, 1);
@@ -350,6 +314,62 @@ test("a thread whose meta.json is corrupt is marked error and still readable", a
   // And the bad thread's LOG is still the record.
   const bad = await reopened.readAll("bad");
   assert.equal(bad.events.length, 1);
+});
+
+test("everyone who asks while a thread is read again gets that read's answer", async (t) => {
+  const rootDir = await tempRoot();
+  await fs.mkdir(metaPath(rootDir, "t1"), { recursive: true });
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  await store.loadHead("t1");
+
+  let ended = false;
+  const answers = [store.rereadThread("t1").finally(() => { ended = true; })];
+  while (!ended) {
+    answers.push(store.rereadThread("t1"));
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  for (const answer of await Promise.all(answers)) {
+    assert.match(answer ?? "", /meta\.json is unreadable/);
+  }
+});
+
+test("a second read asked for before the thread is loaded does not answer for a later one", async (t) => {
+  const rootDir = await tempRoot();
+  await fs.mkdir(metaPath(rootDir, "t1"), { recursive: true });
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  await store.loadHead("t1", { seedRuntime: false });
+  assert.match((await store.rereadThread("t1")) ?? "", /meta\.json is unreadable/);
+
+  await fs.rmdir(metaPath(rootDir, "t1"));
+  await store.loadHead("t1");
+  assert.equal(await store.rereadThread("t1"), null);
+});
+
+test("a head saved after a failed read of meta.json keeps the fork's strategy it could not read", async (t) => {
+  const rootDir = await tempRoot();
+  const writer = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => writer.close());
+  await writer.append({ threadId: "t1", events: [created()] });
+  const head = await headOf(writer, "t1");
+  await writer.saveHead({ ...head, forkStrategy: "transcript" });
+
+  const file = metaPath(rootDir, "t1");
+  await fs.rename(file, `${file}.aside`);
+  await fs.mkdir(file);
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  await store.loadHead("t1");
+  await assert.rejects(store.saveHead({ ...head, title: "Too early" }), /meta\.json is unreadable/);
+
+  await fs.rmdir(file);
+  await fs.rename(`${file}.aside`, file);
+  await store.saveHead({ ...head, title: "First" });
+  await store.saveHead({ ...head, title: "Second" });
+  const saved = JSON.parse(await fs.readFile(file, "utf8"));
+  assert.equal(saved.title, "Second");
+  assert.equal(saved.forkStrategy, "transcript");
 });
 
 test("a meta.json that does not match the schema marks the thread error", async (t) => {
@@ -473,6 +493,16 @@ test("the Agent Profile is rebuilt from the log alone: meta.json and state.json 
   assert.equal("profileId" in foldThread((await reopened.readAll("t1")).events).head!, false, "\"\" is Global");
 });
 
+test("the store's own projection keeps a forked chat's lineage", async (t) => {
+  const store = createThreadStore({ rootDir: await tempRoot(), clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  const lineage: ThreadLineage = { parentThreadId: "t0", relation: "fork", createdAt: "2026-01-01T00:00:00.000Z" };
+  const forked = created();
+  Object.assign(forked.payload, { lineage });
+  await store.append({ threadId: "t1", events: [forked, message("t1", "m1")] });
+  assert.deepEqual((await headOf(store, "t1")).lineage, lineage);
+});
+
 test("saveHead wins over the store's own projection and survives a reopen", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
@@ -486,13 +516,13 @@ test("saveHead wins over the store's own projection and survives a reopen", asyn
   const reopened = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => reopened.close());
   const loaded = await headOf(reopened, "t1");
-  // The stamp too (§3.3): `meta.json` is parsed by a zod object, which drops
+  // The stamp too: `meta.json` is parsed by a zod object, which drops
   // a key it does not list, and a marker that lost its stamp could never
   // continue a turn the host's own teardown settled.
   assert.deepEqual(loaded.continueAfterRestart, marker);
 });
 
-test("goal-resume and goal-hold markers survive appends and a reopen, and clear explicitly (goals §5.5, §5.7)", async (t) => {
+test("goal-resume and goal-hold markers survive appends and a reopen, and clear explicitly", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -572,6 +602,23 @@ test("listThreads names every directory on disk; deleteThread removes one whole"
   await assert.rejects(fs.stat(threadDir(rootDir, "a")));
 });
 
+test("a raw frame that comes after the delete does not make the directory again", async (t) => {
+  const rootDir = await tempRoot();
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  await store.append({ threadId: "a", events: [created("a")] });
+  await store.deleteThread("a");
+  store.logRawFrame("a", { type: "late" });
+  await store.drain();
+  assert.deepEqual(await store.listThreads(), []);
+
+  // The same id created again is logged as any other.
+  await store.append({ threadId: "a", events: [created("a")] });
+  store.logRawFrame("a", { type: "first" });
+  await store.drain();
+  await fs.stat(path.join(threadDir(rootDir, "a"), "raw.ndjson"));
+});
+
 // --- receipts --------------------------------------------------------------
 
 test("a receipt is written with the events and replays their sequence", async (t) => {
@@ -599,6 +646,40 @@ test("a receipt is written with the events and replays their sequence", async (t
   t.after(() => reopened.close());
   assert.equal((await reopened.getReceipt("cmd-1"))?.seq, result.seq);
   assert.equal(await reopened.getReceipt("never-seen"), null);
+});
+
+test("an append whose receipt cannot be written still succeeds, and the next write carries the receipt", async (t) => {
+  const rootDir = await tempRoot();
+  const warnings: string[] = [];
+  const store = createThreadStore({
+    rootDir,
+    clock: fixedClock(),
+    idGen: countingIds(),
+    logger: { warn: (text) => warnings.push(text) }
+  });
+  t.after(() => store.close());
+  const accepted = (commandId: string) => ({
+    commandId,
+    threadId: "t1",
+    status: "accepted" as const,
+    acceptedAt: "2026-01-01T00:00:00.000Z"
+  });
+  assert.equal(await store.getReceipt("cmd-1"), null);
+  // A directory in the file's place: no rename over it succeeds.
+  await fs.mkdir(receiptsPathOf(rootDir));
+
+  const result = await store.append({ threadId: "t1", events: [created()], receipt: accepted("cmd-1") });
+  assert.deepEqual(result.events.map((event) => event.seq), [1]);
+  assert.equal((await headOf(store, "t1")).seq, 1);
+  assert.equal((await store.getReceipt("cmd-1"))?.seq, 1);
+  assert.deepEqual(warnings, ["agent-host: an append's receipt could not be written"]);
+
+  await fs.rmdir(receiptsPathOf(rootDir));
+  await store.append({ threadId: "t1", events: [message("t1", "m1")], receipt: accepted("cmd-2") });
+  const reopened = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => reopened.close());
+  assert.equal((await reopened.getReceipt("cmd-1"))?.seq, 1);
+  assert.equal((await reopened.getReceipt("cmd-2"))?.seq, 2);
 });
 
 test("a rejected receipt is persisted too, so a retry replays the rejection", async (t) => {
@@ -700,7 +781,7 @@ test("putAttachment copies the file, names the thread in the id and stats the si
   assert.ok(ref.id.startsWith("t1-"), `id ${ref.id} names its thread`);
 
   const resolved = await store.resolveAttachment("t1", ref.id);
-  // The reply names the absolute path the composer puts in the prompt (§7.4).
+  // The reply names the absolute path the composer puts in the prompt.
   assert.equal(ref.path, resolved);
   assert.equal(path.dirname(resolved), attachmentsDirOf(rootDir, "t1"));
   assert.equal(path.basename(resolved), `${ref.id.slice(0, -"-png".length)}.png`, "the extension is not doubled");
@@ -708,6 +789,24 @@ test("putAttachment copies the file, names the thread in the id and stats the si
   // Copied, not linked: editing the delivered file must not touch the source.
   await fs.writeFile(resolved, Buffer.alloc(8, 2));
   assert.equal((await fs.stat(source)).size, 64);
+});
+
+test("an attachment stored after its thread's deletion is refused and makes no folder", async (t) => {
+  const rootDir = await tempRoot();
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  const source = await writeSource(path.join(rootDir, "src"), "shot.png", 64);
+  const put = (threadId: string, name: string) => store.putAttachment({ threadId, name, mimeType: "image/png", sourcePath: source });
+  const missing = { code: "THREAD_NOT_FOUND", message: "Thread 't1' was not found." };
+
+  await put("t1", "before.png");
+  // One already asked for as the deletion starts, one after it.
+  const deletion = store.deleteThread("t1");
+  await Promise.all([deletion, assert.rejects(put("t1", "during.png"), missing)]);
+  await assert.rejects(put("t1", "after.png"), missing);
+  await store.putAttachment({ threadId: "t2", name: "page.html", mimeType: "text/html", sourcePath: source });
+  await assert.rejects(store.copyPages!("t2", "t1", () => true), missing);
+  await assert.rejects(fs.stat(path.join(rootDir, "threads", "t1")), { code: "ENOENT" });
 });
 
 test("resolveAttachment reads legacy ids without an extension suffix", async (t) => {
@@ -744,7 +843,7 @@ test("an attachment id belonging to another thread is refused, not looked up", a
   t.after(() => store.close());
   const source = await writeSource(path.join(rootDir, "src"), "a.bin", 8);
   const ref = await store.putAttachment({ threadId: "t1", name: "a.bin", sourcePath: source });
-  // The file arm names its absolute path too (§7.4).
+  // The file arm names its absolute path too.
   assert.equal(ref.type, "file");
   assert.equal(ref.path, await store.resolveAttachment("t1", ref.id));
 
@@ -795,7 +894,7 @@ test("pruneAttachments keeps referenced files and sweeps stale orphans", async (
   await store.drain();
 
   // Right now nothing is swept: an unreferenced upload inside the grace window
-  // is a turn that has not dispatched yet (§6.3).
+  // is a turn that has not dispatched yet.
   await store.pruneAttachments({ threadId: "t1", now: hoursFromNow(1) });
   await store.resolveAttachment("t1", orphanRef.id);
 
@@ -805,7 +904,7 @@ test("pruneAttachments keeps referenced files and sweeps stale orphans", async (
   await assert.rejects(store.resolveAttachment("t1", orphanRef.id), /not found/);
 });
 
-test("a published page stays while any log line names it, past the fold's window (spec 2026-10-14 §2.2)", async (t) => {
+test("a published page stays while any log line names it, past the fold's window", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -823,29 +922,6 @@ test("a published page stays while any log line names it, past the fold's window
     sourcePath: await writeSource(src, "page2.html", 64)
   });
   assert.match(page.id, /-html$/);
-  const activityEvent = (id: string, payload: unknown): AppendableDomainEvent =>
-    ({
-      eventId: `e-${id}`,
-      threadId: "t1",
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id,
-          tone: "tool",
-          activityKind: "tool.completed",
-          summary: "html_render",
-          payload,
-          turnId: null,
-          createdAt: "2026-01-01T00:00:01.000Z",
-          updatedAt: "2026-01-01T00:00:01.000Z"
-        }
-      },
-      occurredAt: "2026-01-01T00:00:01.000Z",
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }) as AppendableDomainEvent;
   // Claude's shape, as the host's ingestion persists it (the session-tool
   // marker stamped): the reference is JSON text inside the tool_result block.
   const result = JSON.stringify({ htmlRender: { attachmentId: page.id, title: "Chart", height: 300 }, message: "Shown." });
@@ -901,7 +977,7 @@ test("a published page stays while any log line names it, past the fold's window
   await store.resolveAttachment("t1", page.id);
 });
 
-test("an inline image row's picture stays while its row is held or named in the log (design 2026-11-10 §9)", async (t) => {
+test("an inline image row's picture stays while its row is held or named in the log", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -918,29 +994,6 @@ test("an inline image row's picture stays while its row is held or named in the 
     mimeType: "image/png",
     sourcePath: await writeSource(src, "b.png", 64)
   });
-  const activityEvent = (id: string, payload: unknown): AppendableDomainEvent =>
-    ({
-      eventId: `e-${id}`,
-      threadId: "t1",
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id,
-          tone: "tool",
-          activityKind: "tool.completed",
-          summary: "image",
-          payload,
-          turnId: null,
-          createdAt: "2026-01-01T00:00:01.000Z",
-          updatedAt: "2026-01-01T00:00:01.000Z"
-        }
-      },
-      occurredAt: "2026-01-01T00:00:01.000Z",
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }) as AppendableDomainEvent;
   // A Codex `image_generation` row, as its adapter writes it.
   await store.append({
     threadId: "t1",
@@ -966,7 +1019,7 @@ test("an inline image row's picture stays while its row is held or named in the 
   await assert.doesNotReject(store.resolveAttachment("t1", image.id));
 });
 
-test("an image an image row shows stays past the fold's window; an image never shown goes (design 2026-11-10 §9)", async (t) => {
+test("an image an image row shows stays past the fold's window; an image never shown goes", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -975,29 +1028,6 @@ test("an image an image row shows stays past the fold's window; an image never s
     store.putAttachment({ threadId: "t1", name, mimeType: "image/png", sourcePath: await writeSource(src, name, 64) });
   const shown = await put("shot.png");
   const unsent = await put("unsent.png");
-  const activityEvent = (id: string, payload: unknown): AppendableDomainEvent =>
-    ({
-      eventId: `e-${id}`,
-      threadId: "t1",
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id,
-          tone: "tool",
-          activityKind: "tool.completed",
-          summary: "show_image",
-          payload,
-          turnId: null,
-          createdAt: "2026-01-01T00:00:01.000Z",
-          updatedAt: "2026-01-01T00:00:01.000Z"
-        }
-      },
-      occurredAt: "2026-01-01T00:00:01.000Z",
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }) as AppendableDomainEvent;
   const result = JSON.stringify({ imageRef: { images: [{ attachmentId: shown.id, mimeType: "image/png" }] }, shown: 1 });
   await store.append({
     threadId: "t1",
@@ -1060,32 +1090,11 @@ test("readItem serves the FULL payload, even for a row past the fold's window", 
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
   const bigOutput = "y".repeat(40_000);
-  const activity = {
-    kind: "activity" as const,
-    id: "a-old",
-    tone: "tool" as const,
-    activityKind: "tool.completed",
-    summary: "pnpm test",
-    payload: { itemType: "command_execution", data: { rawOutput: { stdout: bigOutput } } },
-    turnId: null,
-    createdAt: "2026-01-01T00:00:01.000Z",
-    updatedAt: "2026-01-01T00:00:01.000Z"
-  };
-  const appendActivity = (id: string, payload: unknown): AppendableDomainEvent =>
-    ({
-      eventId: `e-${id}`,
-      threadId: "t1",
-      type: "thread.activity-appended",
-      payload: { activity: { ...activity, id, payload } },
-      occurredAt: "2026-01-01T00:00:01.000Z",
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }) as AppendableDomainEvent;
+  const stored = { itemType: "command_execution", data: { rawOutput: { stdout: bigOutput } } };
 
-  await store.append({ threadId: "t1", events: [created(), appendActivity("a-old", activity.payload)] });
+  await store.append({ threadId: "t1", events: [created(), activityEvent("a-old", stored)] });
   // Push it well past the 500-row retention window the fold keeps.
-  await store.append({ threadId: "t1", events: Array.from({ length: 600 }, (_, i) => appendActivity(`noise-${i}`, { i })) });
+  await store.append({ threadId: "t1", events: Array.from({ length: 600 }, (_, i) => activityEvent(`noise-${i}`, { i })) });
   await store.drain();
 
   const item = await store.readItem("t1", "a-old");
@@ -1095,10 +1104,10 @@ test("readItem serves the FULL payload, even for a row past the fold's window", 
   assert.equal(await store.readItem("t1", "never-written"), null);
 });
 
-// --- fix-wave regressions ---------------------------------------------------
+// --- regressions ---------------------------------------------------
 
 test("an unusable thread id is refused before it reaches path.join or rm -rf", async (t) => {
-  // S1 #11: the host is a separate process with its own trust boundary; one
+  // the host is a separate process with its own trust boundary; one
   // wrong caller would turn a DELETE into an arbitrary recursive delete.
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
@@ -1110,7 +1119,7 @@ test("an unusable thread id is refused before it reaches path.join or rm -rf", a
 });
 
 test("the image cap follows the stored extension, not just the declared mime", async (t) => {
-  // S1 #7: `?name=x.png&type=application/octet-stream` carried 40 MiB in under
+  // `?name=x.png&type=application/octet-stream` carried 40 MiB in under
   // the 50 MiB FILE limit and was then re-declared `image/png` on the turn.
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });

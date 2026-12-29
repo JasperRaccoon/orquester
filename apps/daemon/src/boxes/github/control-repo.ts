@@ -1,5 +1,5 @@
 /**
- * The Blacksmith control repo (spec §11.2), over the GitHub REST API with a Git
+ * The Blacksmith control repo, over the GitHub REST API with a Git
  * hosting account's token (a classic PAT with `repo` + `workflow`; the caller
  * reads it from the accounts store — nothing here touches files). The token is
  * sent only to api.github.com and never appears in errors.
@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 
 import type { ProviderCallOptions } from "../contracts.ts";
-import { providerRequest, ProviderHttpError } from "../providers/http.ts";
+import { abortableDelay, providerErrorMessage, providerRequest, ProviderHttpError } from "../providers/http.ts";
 import {
   BLACKSMITH_CONTROL_REPO_NAME,
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH,
@@ -72,24 +72,6 @@ function repoPath(repository: string): string {
   return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
 
-function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 /** A poll's deadline passed. */
 export class GithubPollTimeoutError extends Error {
   constructor(message: string) {
@@ -125,10 +107,12 @@ export interface GithubAccountCheck {
   scopes: string[] | null;
   /** Required scopes the token lacks (all of them when `scopes` is null). */
   missingScopes: string[];
-  /** The account's role in the org; null when it is not a member. */
+  /** The account's role in the org; null when it is not a member or GitHub refused to say. */
   orgRole: "admin" | "member" | null;
   /** `pending` = invited but not accepted yet. */
   membershipState: "active" | "pending" | null;
+  /** GitHub's reason when it refused to show the membership (a token the org's SSO does not accept, a rate limit), else null. */
+  membershipRefusal: string | null;
   /** Whether the account can create private repos in the org; null when GitHub does not say (members of some orgs). */
   canCreateRepo: boolean | null;
   /** One line for the setup step when something is missing, else null. */
@@ -152,7 +136,7 @@ export async function checkGithubToken(options: GithubCallOptions): Promise<Gith
   return { login: user.data.login, scopes, missingScopes, problem };
 }
 
-/** Check the token's scopes and its membership in `org` (spec §11.2 step 1). Throws only on network/server failures. */
+/** Check the token's scopes and its membership in `org`. Throws on network/server failures and a rejected token. */
 export async function checkGithubAccount(org: string, options: GithubCallOptions): Promise<GithubAccountCheck> {
   const token = await checkGithubToken(options);
   const { login, scopes, missingScopes } = token;
@@ -162,6 +146,7 @@ export async function checkGithubAccount(org: string, options: GithubCallOptions
     okStatuses: [403, 404]
   });
   const member = membership.status === 200;
+  const membershipRefusal = membership.status === 403 ? providerErrorMessage(membership.data, "HTTP 403") : null;
   const orgRole = member ? (membership.data.role === "admin" ? "admin" : "member") : null;
   const membershipState = member ? (membership.data.state === "pending" ? "pending" : "active") : null;
 
@@ -175,21 +160,23 @@ export async function checkGithubAccount(org: string, options: GithubCallOptions
     });
     const value = orgInfo.data?.members_can_create_private_repositories ?? orgInfo.data?.members_can_create_repositories;
     canCreateRepo = typeof value === "boolean" ? value : null;
-  } else {
+  } else if (membershipRefusal === null) {
     canCreateRepo = false;
   }
 
   // The token's scopes come first.
   let problem: string | null = token.problem;
-  if (problem !== null) return { login, scopes, missingScopes, orgRole, membershipState, canCreateRepo, problem };
-  if (orgRole === null) {
+  if (problem !== null) return { login, scopes, missingScopes, orgRole, membershipState, membershipRefusal, canCreateRepo, problem };
+  if (membershipRefusal !== null) {
+    problem = `GitHub refused to show ${login}'s membership of ${org}: ${membershipRefusal}`;
+  } else if (orgRole === null) {
     problem = `${login} is not a member of ${org}.`;
   } else if (membershipState === "pending") {
     problem = `Accept the invitation to ${org} on GitHub first.`;
   } else if (canCreateRepo === false) {
     problem = `${login} cannot create private repositories in ${org}; ask an org owner to allow it or to make them an owner.`;
   }
-  return { login, scopes, missingScopes, orgRole, membershipState, canCreateRepo, problem };
+  return { login, scopes, missingScopes, orgRole, membershipState, membershipRefusal, canCreateRepo, problem };
 }
 
 export interface BlacksmithAppStatus {
@@ -202,7 +189,7 @@ export interface BlacksmithAppStatus {
   installUrl: string;
 }
 
-/** Whether the Blacksmith GitHub App is installed on the org (spec §11.2 step 3). */
+/** Whether the Blacksmith GitHub App is installed on the org. */
 export async function detectBlacksmithApp(org: string, options: GithubCallOptions): Promise<BlacksmithAppStatus> {
   const unknown: BlacksmithAppStatus = { installed: null, repositorySelection: null, suspended: false, installUrl: BLACKSMITH_APP_INSTALL_URL };
   const found = await findInPages<{ app_slug?: string; repository_selection?: string; suspended_at?: string | null }>(
@@ -249,45 +236,38 @@ export interface ControlRepo {
   /** `owner/name`. */
   repository: string;
   defaultBranch: string;
-  htmlUrl: string;
-  created: boolean;
 }
 
 interface RepoResponse {
   full_name: string;
   default_branch: string;
-  html_url: string;
   private: boolean;
   archived?: boolean;
 }
 
-function toControlRepo(data: RepoResponse, created: boolean): ControlRepo {
+function toControlRepo(data: RepoResponse): ControlRepo {
   if (!data.private) throw new Error(`${data.full_name} exists but is public; make it private or delete it first`);
   if (data.archived) throw new Error(`${data.full_name} is archived; unarchive it first`);
-  return { repository: data.full_name, defaultBranch: data.default_branch, htmlUrl: data.html_url, created };
+  return { repository: data.full_name, defaultBranch: data.default_branch };
 }
 
 /** The control repo, or null when it does not exist (or the token cannot see it). */
 export async function getControlRepo(repository: string, options: GithubCallOptions): Promise<ControlRepo | null> {
   const response = await gh<RepoResponse>(options, { path: repoPath(repository), okStatuses: [404] });
-  return response.status === 404 ? null : toControlRepo(response.data, false);
+  return response.status === 404 ? null : toControlRepo(response.data);
 }
 
 /** Create the private control repo in the org, or return it when it exists (idempotent). */
-export async function ensureControlRepo(
-  org: string,
-  options: GithubCallOptions & { name?: string }
-): Promise<ControlRepo> {
-  const name = options.name ?? BLACKSMITH_CONTROL_REPO_NAME;
-  const path = repoPath(`${org}/${name}`);
+export async function ensureControlRepo(org: string, options: GithubCallOptions): Promise<ControlRepo> {
+  const path = repoPath(`${org}/${BLACKSMITH_CONTROL_REPO_NAME}`);
   const existing = await gh<RepoResponse>(options, { path, okStatuses: [404] });
-  if (existing.status === 200) return toControlRepo(existing.data, false);
+  if (existing.status === 200) return toControlRepo(existing.data);
 
   const created = await gh<RepoResponse>(options, {
     method: "POST",
     path: `/orgs/${encodeURIComponent(org)}/repos`,
     body: {
-      name,
+      name: BLACKSMITH_CONTROL_REPO_NAME,
       private: true,
       auto_init: true,
       description: "Orquester macOS boxes (managed by Orquester; runs on Blacksmith)",
@@ -298,16 +278,10 @@ export async function ensureControlRepo(
     okStatuses: [422],
     attempts: 1
   });
-  if (created.status === 201) return toControlRepo(created.data, true);
+  if (created.status === 201) return toControlRepo(created.data);
   // 422 "name already exists": created concurrently, or by an earlier attempt whose response was lost.
   const again = await gh<RepoResponse>(options, { path });
-  return toControlRepo(again.data, false);
-}
-
-export interface WorkflowFileResult {
-  changed: boolean;
-  /** The commit that wrote the file (null when unchanged). */
-  commitSha: string | null;
+  return toControlRepo(again.data);
 }
 
 /** The git blob id of `content` (what the contents API reports as a file's `sha`). */
@@ -319,14 +293,14 @@ function gitBlobSha(content: string): string {
 /**
  * Commit `content` at `path` on the default branch unless it is already there (idempotent,
  * updates when the template changes). The committed file's blob sha is compared with the
- * content's first; the decoded content decides when they differ.
+ * content's first; the decoded content decides when they differ. Resolves whether it wrote.
  */
 export async function ensureWorkflowFile(
   repo: ControlRepo,
   path: string,
   content: string,
   options: GithubCallOptions & { label?: string }
-): Promise<WorkflowFileResult> {
+): Promise<boolean> {
   const label = options.label ?? "the Orquester box workflow";
   const wanted = gitBlobSha(content);
   const filePath = `${repoPath(repo.repository)}/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
@@ -338,11 +312,11 @@ export async function ensureWorkflowFile(
     let sha: string | undefined;
     if (current.status === 200) {
       sha = current.data.sha;
-      if (sha === wanted) return { changed: false, commitSha: null };
+      if (sha === wanted) return false;
       const existing = current.data.encoding === "base64" ? Buffer.from(current.data.content ?? "", "base64").toString("utf8") : null;
-      if (existing === content) return { changed: false, commitSha: null };
+      if (existing === content) return false;
     }
-    const written = await gh<{ commit?: { sha?: string } }>(options, {
+    const written = await gh(options, {
       method: "PUT",
       path: filePath,
       body: {
@@ -355,7 +329,7 @@ export async function ensureWorkflowFile(
       okStatuses: [409, 422],
       attempts: 1
     });
-    if (written.status === 200 || written.status === 201) return { changed: true, commitSha: written.data.commit?.sha ?? null };
+    if (written.status === 200 || written.status === 201) return true;
   }
   throw new Error(`${PROVIDER}: could not write ${path} in ${repo.repository} (it keeps changing)`);
 }
@@ -380,29 +354,24 @@ export async function ensureControlWorkflows(
 ): Promise<{ changed: string[] }> {
   const changed: string[] = [];
   for (const file of controlWorkflowFiles(templateOptions)) {
-    const result = await ensureWorkflowFile(repo, file.path, file.content, { ...options, label: file.label });
-    if (result.changed) changed.push(file.path);
+    if (await ensureWorkflowFile(repo, file.path, file.content, { ...options, label: file.label })) changed.push(file.path);
   }
   return { changed };
 }
 
 /** Wait until GitHub has registered the workflow file (it 404s for a short while after the commit). */
-export async function waitWorkflowReady(
-  repository: string,
-  workflowFile: string,
-  options: GithubCallOptions & { deadlineMs?: number }
-): Promise<{ id: number; state: string }> {
-  return pollUntil(
+export async function waitWorkflowReady(repository: string, workflowFile: string, options: GithubCallOptions): Promise<void> {
+  await pollUntil(
     async () => {
-      const response = await gh<{ id: number; state: string }>(options, {
+      const response = await gh<{ state: string }>(options, {
         path: `${repoPath(repository)}/actions/workflows/${encodeURIComponent(workflowFile)}`,
         okStatuses: [404]
       });
       if (response.status !== 200) return undefined;
       if (response.data.state !== "active") throw new Error(`${PROVIDER}: the workflow ${workflowFile} is ${response.data.state}; enable it in the repo's Actions tab`);
-      return response.data;
+      return true;
     },
-    { signal: options.signal, deadlineMs: options.deadlineMs ?? 120_000, timeoutMessage: () => `${PROVIDER}: ${workflowFile} did not appear in ${repository}'s workflows` }
+    { signal: options.signal, deadlineMs: 120_000, timeoutMessage: () => `${PROVIDER}: ${workflowFile} did not appear in ${repository}'s workflows` }
   );
 }
 
@@ -419,10 +388,7 @@ export interface WorkflowRun {
   /** success | failure | cancelled | timed_out | … once completed. */
   conclusion: string | null;
   createdAt: string;
-  runStartedAt: string | null;
   htmlUrl: string;
-  event: string;
-  path: string;
 }
 
 interface RunResponse {
@@ -432,10 +398,7 @@ interface RunResponse {
   status: string;
   conclusion: string | null;
   created_at: string;
-  run_started_at?: string | null;
   html_url: string;
-  event: string;
-  path?: string;
 }
 
 function toRun(data: RunResponse): WorkflowRun {
@@ -445,10 +408,7 @@ function toRun(data: RunResponse): WorkflowRun {
     status: data.status,
     conclusion: data.conclusion,
     createdAt: data.created_at,
-    runStartedAt: data.run_started_at ?? null,
-    htmlUrl: data.html_url,
-    event: data.event,
-    path: data.path ?? ""
+    htmlUrl: data.html_url
   };
 }
 
@@ -530,13 +490,7 @@ export async function getRun(repository: string, runId: number | string, options
 }
 
 export interface WorkflowJob {
-  id: number;
-  name: string;
   status: string;
-  conclusion: string | null;
-  startedAt: string | null;
-  runnerName: string | null;
-  labels: string[];
 }
 
 export async function getRunJobs(repository: string, runId: number | string, options: GithubCallOptions): Promise<WorkflowJob[]> {
@@ -545,15 +499,7 @@ export async function getRunJobs(repository: string, runId: number | string, opt
     okStatuses: [404]
   });
   if (response.status === 404) return [];
-  return (response.data.jobs ?? []).map((job) => ({
-    id: job.id as number,
-    name: String(job.name ?? ""),
-    status: String(job.status ?? ""),
-    conclusion: (job.conclusion as string | null | undefined) ?? null,
-    startedAt: (job.started_at as string | null | undefined) ?? null,
-    runnerName: (job.runner_name as string | null | undefined) ?? null,
-    labels: Array.isArray(job.labels) ? (job.labels as string[]) : []
-  }));
+  return (response.data.jobs ?? []).map((job) => ({ status: String(job.status ?? "") }));
 }
 
 /** Request cancellation. Resolves `false` when the run had already finished or no longer exists. */

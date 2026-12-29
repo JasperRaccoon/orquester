@@ -1,19 +1,13 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, mkdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { tempDir } from "../fs-testing.ts";
 import { SelfUpdateService, githubRepoFromRemoteUrl, type SelfUpdateDeps } from "./service.ts";
 
 const RUNNING = "a".repeat(40);
 const HEAD = "b".repeat(40);
 const FROM = "c".repeat(40);
-
-async function tempDir(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-self-update-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 function gitConfig(url: string): string {
   return `[core]\n\tbare = false\n[remote "upstream"]\n\turl = git@github.com:someone/else.git\n[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`;
@@ -120,6 +114,24 @@ test("a failed check keeps the last result and records the error", async (t) => 
   assert.equal(recovered.error, null);
 });
 
+test("an answer that breaks off is a failed check with its own reason, silent once stopped", async (t) => {
+  const warnings: string[] = [];
+  let broken: (signal: AbortSignal) => unknown = () => new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  const fetch = (async (_input: string | URL | Request, init?: RequestInit) =>
+    new Response(new ReadableStream({ pull: (controller) => controller.error(broken(init!.signal!)) }, { highWaterMark: 0 }))) as typeof globalThis.fetch;
+  const s = await service(t, { fetch, logger: { warn: (m) => warnings.push(m) } });
+  await s.check();
+  assert.equal((await s.status()).error, "GitHub did not answer in time");
+  assert.equal(warnings.length, 1);
+
+  broken = (signal) => {
+    s.stop();
+    return signal.reason;
+  };
+  await s.check();
+  assert.equal(warnings.length, 1);
+});
+
 test("overlapping checks share one request", async (t) => {
   const { fetch, calls } = fakeFetch([{ body: { status: "behind", behind_by: 1, base_commit: { sha: HEAD } } }]);
   const s = await service(t, { fetch });
@@ -205,8 +217,8 @@ test("a request the host updater never took is reported, and a new request repla
   const requestPath = join(dir, "daemon", "update-request");
   let now = Date.parse("2026-11-13T10:30:00Z");
   const s = await service(t, { requestPath, statusPath: join(dir, "status.json"), now: () => now });
-  assert.equal(typeof (await s.requestUpdate()), "object");
   const made = new Date(now);
+  assert.deepEqual(await s.requestUpdate(), { started: true, requestedAt: made.toISOString() });
   await utimes(requestPath, made, made);
 
   now += 60_000;

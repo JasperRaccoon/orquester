@@ -1,5 +1,5 @@
 //! `cdp/Target.ts`: what a browser runs — pages, workers, the browser itself.
-use crate::browser::{Browser, BrowserContext};
+use crate::browser::BrowserContext;
 use crate::connection::{CDPSession, CdpCDPSession};
 use crate::page::{CdpPage, Page, Viewport};
 use crate::target_manager::TargetManager;
@@ -46,7 +46,6 @@ pub(crate) struct TargetInfo {
     pub kind: String,
     pub url: String,
     pub attached: bool,
-    pub opener_id: Option<String>,
     pub browser_context_id: Option<String>,
     pub subtype: Option<String>,
 }
@@ -60,7 +59,6 @@ impl TargetInfo {
             kind: text_or_empty(info, "type").to_owned(),
             url: text_or_empty(info, "url").to_owned(),
             attached: flag(info, "attached"),
-            opener_id: some("openerId"),
             browser_context_id: some("browserContextId"),
             subtype: some("subtype"),
         }
@@ -122,18 +120,9 @@ impl Target {
     pub fn target_type(&self) -> TargetType {
         kind_of(&self.info.borrow())
     }
-    /// `target.browser()`.
-    pub fn browser(&self) -> Rc<dyn Browser> {
-        self.context.browser()
-    }
     /// `target.browserContext()`.
     pub fn browser_context(&self) -> Rc<BrowserContext> {
         self.context.clone()
-    }
-    /// `target.opener()`.
-    pub fn opener(&self) -> Option<Rc<Target>> {
-        let id = self.info.borrow().opener_id.clone()?;
-        self.browser().targets().into_iter().find(|t| t.id() == id)
     }
     /// `target.page()`: `None` unless it is a page.
     pub fn page(&self) -> Async<Option<Rc<dyn Page>>> {
@@ -176,10 +165,6 @@ impl Target {
             });
         })
         .detach();
-        self.page.borrow().clone()
-    }
-    /// The page, when somebody asked for it (`pagePromise`).
-    pub(crate) fn page_promise(&self) -> Option<Async<Rc<CdpPage>>> {
         self.page.borrow().clone()
     }
     /// The page moved here from the target it replaced.
@@ -233,34 +218,10 @@ impl Target {
         self.check_if_initialized();
     }
     /// A page without a URL yet is not up.
-    fn check_if_initialized(&self) {
+    pub(crate) fn check_if_initialized(&self) {
         if self.page_viewport.is_none() || !self.info.borrow().url.is_empty() {
             self.initialized.resolve(Initialization::Success);
         }
-    }
-    pub(crate) fn initialize(&self) {
-        if self.page_viewport.is_some() {
-            let target = this(&self.this);
-            let initialized = self.initialized.promise();
-            rt::spawn(async move {
-                if initialized.await == Initialization::Success {
-                    _ = target.tell_opener().await;
-                }
-            })
-            .detach();
-        }
-        self.check_if_initialized();
-    }
-    /// `popup` on the page that opened this one, when it listens.
-    async fn tell_opener(&self) -> Result<()> {
-        let opener = self.opener().and_then(|o| o.page_promise());
-        let Some(opener) = opener.filter(|_| self.target_type() == TargetType::Page) else { return Ok(()) };
-        let opener = opener.await?;
-        if opener.events().popup.listener_count() > 0 {
-            let page = self.page().await?;
-            opener.events().popup.emit(&page);
-        }
-        Ok(())
     }
 }
 /// `target.type()` of what the protocol says.

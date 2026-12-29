@@ -1,5 +1,5 @@
 /**
- * Codex adapter — MCP Apps (spec 2026-10-14 §3), against the scripted mock
+ * Codex adapter — MCP Apps, against the scripted mock
  * peer: the extension declared at `initialize`, a completed call's `ui://`
  * resource captured through `mcpServer/resource/read` and written on the
  * call's row, the frames after it held in order, a capture that fails or is
@@ -9,14 +9,13 @@
  */
 
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
 import { afterEach, describe, it } from "node:test";
 
 import { mcpAppReferenceOfActivityPayload, type RuntimeEvent } from "@orquester/api/agent-chat";
 
-import { AsyncEventQueue } from "./event-queue.ts";
-import { CodexSession, type CodexSessionOptions } from "./session.ts";
-import { EventCollector, createFakeContext, writeMockCodexServer, type MockConfig } from "./testing.ts";
+import type { CodexSession, CodexSessionOptions } from "./session.ts";
+import { codexSessionRig } from "./session-testing.ts";
+import { agentMessageItem } from "./testing.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -26,55 +25,8 @@ afterEach(async () => {
 const STORED_ID = "thread_1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
 const APP_HTML = "<!doctype html><h1>widget</h1>";
 
-function rig(mock: Omit<MockConfig, "logPath">, overrides: Partial<CodexSessionOptions> = {}) {
-  const server = writeMockCodexServer(mock);
-  cleanups.push(() => rmSync(server.dir, { recursive: true, force: true }));
-  const stored: Array<{ threadId: string; name: string; mimeType: string; bytes: string }> = [];
-  const { context, logs } = createFakeContext({
-    storeAttachment: async (threadId, input) => {
-      stored.push({ threadId, ...input });
-      return STORED_ID;
-    }
-  });
-  const queue = new AsyncEventQueue<RuntimeEvent>();
-  const events = new EventCollector(queue);
-  let seq = 0;
-  const session = new CodexSession({
-    context,
-    threadId: "thread-1",
-    cwd: process.cwd(),
-    bin: server.bin,
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "/tmp" },
-    runtimeMode: "approval-required",
-    modelSelection: { model: "gpt-5.5" },
-    emit: (draft) => {
-      queue.push({ ...draft, eventId: `ev-${++seq}`, threadId: "thread-1", createdAt: "2026-10-14T00:00:00.000Z" } as RuntimeEvent);
-    },
-    onClosed: () => undefined,
-    ...overrides
-  });
-  let stopped = false;
-  const stop = async () => {
-    if (stopped) return;
-    stopped = true;
-    await session.stop();
-    queue.close();
-  };
-  cleanups.push(stop);
-  return {
-    session,
-    events,
-    stored,
-    logs,
-    received: () => server.received(),
-    /** Push a notification; resolves once the session read past it. */
-    notify: async (method: string, params: unknown) => {
-      server.notify(method, params);
-      await session.readThread();
-    },
-    stop
-  };
-}
+const rig = (mock: Parameters<typeof codexSessionRig>[1], overrides?: Partial<CodexSessionOptions>) =>
+  codexSessionRig(cleanups, mock, overrides, STORED_ID);
 
 const appCall = (overrides: Record<string, unknown> = {}) => ({
   type: "mcpToolCall",
@@ -90,16 +42,6 @@ const appCall = (overrides: Record<string, unknown> = {}) => ({
   error: null,
   durationMs: 5,
   ...overrides
-});
-
-const agentMessage = (id: string, text: string) => ({
-  type: "agentMessage",
-  id,
-  text,
-  phase: null,
-  memoryCitation: null,
-  delivery: null,
-  questions: null
 });
 
 const threadIdOf = (session: CodexSession) => (session.summary().resumeCursor as { threadId: string }).threadId;
@@ -130,7 +72,7 @@ describe("codex — MCP Apps", () => {
     assert.deepEqual(capabilities?.extensions?.["io.modelcontextprotocol/ui"], { mimeTypes: ["text/html;profile=mcp-app"] });
     const threadId = threadIdOf(r.session);
     await r.notify("item/completed", { item: appCall(), threadId, turnId: "turn-x", completedAtMs: 1 });
-    await r.notify("item/completed", { item: agentMessage("msg-after", "after the app"), threadId, turnId: "turn-x", completedAtMs: 2 });
+    await r.notify("item/completed", { item: agentMessageItem("msg-after", "after the app"), threadId, turnId: "turn-x", completedAtMs: 2 });
     await r.events.waitFor((event) => event.type === "item.completed" && event.itemId === "msg-after", "the later message");
 
     const read = r.received().find((frame) => frame.method === "mcpServer/resource/read");
@@ -192,7 +134,7 @@ describe("codex — MCP Apps", () => {
     await r.session.start();
     const threadId = threadIdOf(r.session);
     await r.notify("item/completed", { item: appCall(), threadId, turnId: "turn-x", completedAtMs: 1 });
-    await r.notify("item/completed", { item: agentMessage("msg-after", "x"), threadId, turnId: "turn-x", completedAtMs: 2 });
+    await r.notify("item/completed", { item: agentMessageItem("msg-after", "x"), threadId, turnId: "turn-x", completedAtMs: 2 });
     await r.events.waitFor((event) => event.type === "item.completed" && event.itemId === "msg-after", "the later message");
     const events = r.events.events;
     const completed = events[completedCall(events)] as Extract<RuntimeEvent, { type: "item.completed" }>;
@@ -234,7 +176,7 @@ describe("codex — MCP Apps", () => {
       result: { content: [{ type: "text", text: JSON.stringify(reference) }], structuredContent: reference, _meta: null }
     });
     await r.notify("item/completed", { item: sessionToolCall, threadId, turnId: "t", completedAtMs: 1 });
-    await r.notify("item/completed", { item: agentMessage("msg-after", "x"), threadId, turnId: "t", completedAtMs: 2 });
+    await r.notify("item/completed", { item: agentMessageItem("msg-after", "x"), threadId, turnId: "t", completedAtMs: 2 });
     await r.events.waitFor((event) => event.type === "item.completed" && event.itemId === "msg-after", "the later message");
     assert.equal(r.received().some((frame) => frame.method === "mcpServer/resource/read"), false, "never read");
     assert.equal(r.stored.length, 0);
@@ -244,7 +186,7 @@ describe("codex — MCP Apps", () => {
     >;
     const data = completed.payload.data as Record<string, unknown>;
     assert.equal("mcpApp" in data, false);
-    // Task 1's rule stands: the session tool's result carries its reference.
+    // A session tool's result is kept: it carries the reference its row renders from.
     assert.deepEqual((data.result as { structuredContent?: unknown }).structuredContent, reference);
   });
 

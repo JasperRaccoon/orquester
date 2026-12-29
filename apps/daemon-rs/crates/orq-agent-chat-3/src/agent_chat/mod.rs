@@ -2,7 +2,6 @@
 pub mod busy_switch;
 pub mod chat_sessions;
 pub mod idle_compaction;
-mod lanes;
 pub mod limit_recovery;
 pub mod limit_recovery_routes;
 pub mod ndjson_forward;

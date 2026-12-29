@@ -221,8 +221,9 @@ impl AntigravityEvents {
 
     fn tool(&self, update: &Map<String, Value>) {
         self.close_text();
-        // TS keeps an id that is no string as it came; events here name an item by text.
-        let Some(item_id) = update.get("toolCallId").filter(|id| json::truthy(id)).map(json::string) else {
+        let mut update = update.clone();
+        update.retain(|key, value| !matches!(key.as_str(), "toolCallId" | "title" | "kind" | "status") || value.is_string());
+        let Some(item_id) = json::non_empty(text(Some(&update), "toolCallId")).map(str::to_owned) else {
             return self.warn("Antigravity sent a tool call without an id.");
         };
         let previous = self.calls.borrow().get(&item_id).cloned();
@@ -230,7 +231,7 @@ impl AntigravityEvents {
         let raw_output = merged("rawOutput").map(|value| (*bound_raw_output(&value)).clone());
         let content = merged("content").map(|value| (*bound_tool_content(&value)).clone());
         let mut call = previous.clone().unwrap_or_default();
-        call.extend(update.clone());
+        call.extend(update);
         assign(&mut call, "rawOutput", raw_output);
         assign(&mut call, "content", content);
 
@@ -281,12 +282,11 @@ impl AntigravityEvents {
         let kind = property(Some(update), "sessionUpdate")?;
         match kind.and_then(Value::as_str) {
             Some(chunk @ ("agent_message_chunk" | "agent_thought_chunk")) => {
-                let content = property(Some(update), "content")?;
-                if property(content, "type")?.and_then(Value::as_str) != Some("text") {
+                if json::get_str(update, &["content", "type"]) != Some("text") {
                     self.warn("Unsupported Antigravity message content.");
                     return Ok(());
                 }
-                let Some(delta) = json::non_empty(property(content, "text")?.and_then(Value::as_str)) else { return Ok(()) };
+                let Some(delta) = json::non_empty(json::get_str(update, &["content", "text"])) else { return Ok(()) };
                 if chunk == "agent_thought_chunk" {
                     self.close_text();
                     self.emit(RuntimeEventBody::ContentDelta(ContentDeltaPayload::new(RuntimeContentStreamKind::ReasoningText, delta)));
@@ -305,23 +305,16 @@ impl AntigravityEvents {
             }
             Some("tool_call" | "tool_call_update") => self.tool(update.as_object().unwrap_or(&Map::new())),
             Some("plan") => {
-                let entries = property(Some(update), "entries")?;
-                let _ = property(entries, "map")?;
-                let Some(entries) = entries.and_then(Value::as_array) else {
-                    return Err(Error::type_error("update.entries.map is not a function"));
-                };
-                let mut plan = Vec::new();
-                for entry in entries {
-                    plan.push(RuntimePlanStep {
-                        step: property(Some(entry), "content")?.and_then(Value::as_str).unwrap_or_default().to_owned(),
-                        status: match json::get_str(entry, &["status"]) {
-                            Some("in_progress") => RuntimePlanStepStatus::InProgress,
-                            Some(status) => RuntimePlanStepStatus::from(status),
-                            None => RuntimePlanStepStatus::Pending,
-                        },
-                    });
-                }
-                self.emit(RuntimeEventBody::TurnPlanUpdated(TurnPlanUpdatedPayload { plan, ..Default::default() }));
+                let entries = json::get_array(update, &["entries"]).ok_or_else(|| Error::undefined_read("map"))?;
+                let plan = entries.iter().filter(|entry| entry.is_object()).map(|entry| RuntimePlanStep {
+                    step: json::get_str(entry, &["content"]).unwrap_or_default().to_owned(),
+                    status: match json::get_str(entry, &["status"]) {
+                        Some("in_progress") => RuntimePlanStepStatus::InProgress,
+                        Some(status) => RuntimePlanStepStatus::from(status),
+                        None => RuntimePlanStepStatus::Pending,
+                    },
+                });
+                self.emit(RuntimeEventBody::TurnPlanUpdated(TurnPlanUpdatedPayload { plan: plan.collect(), ..Default::default() }));
             }
             Some("session_info_update") => {
                 if let Some(title) = json::get_str(update, &["title"]).filter(|title| !str16::trim(title).is_empty()) {
@@ -354,8 +347,8 @@ impl AntigravityEvents {
             // Echo of the user's own prompt, already committed by the host.
             Some("user_message_chunk") => {}
             _ => {
-                let kind = kind.map_or_else(|| "undefined".to_owned(), json::string);
-                self.warn(&format!("Unrecognized Antigravity update: {}", str16::slice(&kind, 0, 100)));
+                let kind = kind.map_or_else(|| "undefined".to_owned(), |kind| redact_stderr(&json::string(kind), RedactOptions::default()));
+                self.warn(&format!("Unrecognized Antigravity update: {}", &kind[..str16::byte_index(&kind, 100)]));
             }
         }
         Ok(())

@@ -63,6 +63,19 @@ test("totals come from the children, hard links count once, and small entries fo
   assert.deepEqual(child(a, "big"), { name: "big", size: 102400, apparent: 100000, items: 1, dir: false });
 });
 
+test("a small unreadable directory is kept with the small directories that lead to it", async () => {
+  const text =
+    `[1,2,{},[{"name":"/etc","asize":0,"dsize":8192},` +
+    `[{"name":"ssl","asize":0,"dsize":8192},{"name":"cnf","asize":10,"dsize":4096},` +
+    `[{"name":"private","asize":0,"dsize":4096,"read_error":true}]]]]`;
+  const { root, unreadableDirs } = await parse(text, 1024 * 1024);
+  assert.equal(unreadableDirs, 1);
+  const ssl = child(root, "ssl");
+  assert.equal(child(ssl, "private").unreadable, true);
+  assert.deepEqual(ssl.smaller, { size: 4096, apparent: 10, items: 1 });
+  assert.equal(root.smaller, undefined);
+});
+
 test("names decode every JSON escape and raw UTF-8, whatever the chunk boundaries", async () => {
   const whole = await parse(EXPORT, 1);
   const spaced = child(whole.root, "sp ace");

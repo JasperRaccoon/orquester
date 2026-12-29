@@ -6,14 +6,14 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import { SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, type SessionProfileDetail } from "@orquester/api";
 
 import { collection, collections, graphs, knowledgePlugin } from "../../../lib/knowledge/fixtures.test-helpers";
 import type { ProfileSettingsForm } from "./ProfileSettingsDialog";
+import { buttonNamed, click, installDom, settle } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -22,31 +22,14 @@ let knowledgeStore: typeof import("../../../lib/knowledge/store").knowledgeStore
 let resetKnowledge: typeof import("../../../lib/knowledge/store").resetKnowledge;
 let dialog: typeof import("./ProfileSettingsDialog");
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ useAppStore } = await import("../../../store/app"));
   ({ knowledgeStore, resetKnowledge } = await import("../../../lib/knowledge/store"));
   dialog = await import("./ProfileSettingsDialog");
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 function profile(knowledgeCollections?: string[]): SessionProfileDetail {
@@ -80,7 +63,7 @@ describe("profile knowledge collections (pure)", () => {
 
   it("drops deleted ids first when the list would pass its cap", () => {
     const live = Array.from({ length: SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX - 1 }, (_, i) => `kc_${i}`);
-    const next = dialog.toggleKnowledgeCollection(["kc_gone", ...live], "kc_new", true, [...live, "kc_new"]);
+    const next = dialog.toggleKnowledgeId(["kc_gone", ...live], "kc_new", true, [...live, "kc_new"], SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX);
     assert.equal(next.length, SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX);
     assert.ok(!next.includes("kc_gone"));
     assert.ok(next.includes("kc_new"));
@@ -130,14 +113,7 @@ describe("the profile settings dialog's Knowledge section", () => {
     resetKnowledge();
   });
 
-  const show = async (on: boolean, stored: SessionProfileDetail) => {
-    useAppStore.setState({ plugins: [knowledgePlugin(on)] });
-    knowledgeStore.setState({
-      collections: collections([
-        collection({ id: "kc_seo", name: "SEO", description: "Ranking in search engines" }),
-        collection({ id: "kc_ads", name: "Ads", description: "", color: "chart-2" })
-      ])
-    });
+  const renderDialog = async (stored: SessionProfileDetail) => {
     await act(async () =>
       root.render(
         createElement(dialog.ProfileSettingsDialog, {
@@ -152,17 +128,21 @@ describe("the profile settings dialog's Knowledge section", () => {
     );
   };
 
+  const show = async (on: boolean, stored: SessionProfileDetail) => {
+    useAppStore.setState({ plugins: [knowledgePlugin(on)] });
+    knowledgeStore.setState({
+      collections: collections([
+        collection({ id: "kc_seo", name: "SEO", description: "Ranking in search engines" }),
+        collection({ id: "kc_ads", name: "Ads", description: "", color: "chart-2" })
+      ])
+    });
+    await renderDialog(stored);
+  };
+
   const doc = () => dom.window.document;
   const box = (id: string) => doc().querySelector<HTMLInputElement>(`input[data-knowledge-collection="${id}"]`);
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
   const submit = async () => {
-    const save = [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save")!;
-    await click(save);
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
+    await click(buttonNamed("Save"));
   };
 
   it("is absent while the plugin is off", async () => {
@@ -192,33 +172,21 @@ describe("the profile settings dialog's Knowledge section", () => {
       }
     };
     useAppStore.setState({ plugins: [knowledgePlugin(true)], api: api as never });
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
+    await settle();
     // The load when the plugin turned on failed: no collections, only the error.
     assert.equal((knowledgeStore.getState().collections) === null, true);
     reads.length = 0;
-    await act(async () =>
-      root.render(
-        createElement(dialog.ProfileSettingsDialog, {
-          open: true,
-          mode: "edit",
-          profile: profile(["kc_seo"]),
-          sheet: false,
-          onCancel: () => undefined,
-          onSubmit: async () => null
-        })
-      )
-    );
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
+    await renderDialog(profile(["kc_seo"]));
+    await settle();
     assert.deepEqual(reads, ["collections"], "read on open");
     const section = () => doc().querySelector('fieldset[aria-label="Knowledge"]')!;
     assert.match(section().textContent!, /The server is unreachable\./);
     assert.doesNotMatch(section().textContent!, /Loading collections/);
 
     fail = false;
-    const retry = [...section().querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    const retry = buttonNamed("Retry", section());
     assert.ok(retry, "a retry");
     await click(retry);
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
     assert.equal(box("kc_seo")?.checked, true);
   });
 
@@ -247,19 +215,8 @@ describe("the profile settings dialog's Knowledge section", () => {
     useAppStore.setState({ plugins: [knowledgePlugin(true)], api: api as never });
     knowledgeStore.setState({ graphs: graphs(), graphId: "kg_root000000" });
     const stored = profile(["kc_seo"]);
-    await act(async () =>
-      root.render(
-        createElement(dialog.ProfileSettingsDialog, {
-          open: true,
-          mode: "edit",
-          profile: stored,
-          sheet: false,
-          onCancel: () => undefined,
-          onSubmit: async (form: ProfileSettingsForm) => (submitted.push(form), null)
-        })
-      )
-    );
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
+    await renderDialog(stored);
+    await settle();
 
     assert.deepEqual([...new Set(reads)].sort(), ["kg_legal00000", "kg_root000000"], "each graph's collections are read, by name");
     const group = (id: string) => doc().querySelector(`[data-knowledge-graph-group="${id}"]`)!;

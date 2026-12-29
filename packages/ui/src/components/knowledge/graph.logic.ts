@@ -176,7 +176,7 @@ export function searchSummary(hits: readonly KnowledgeSearchHit[], onCanvas: Rea
 }
 
 // ---------------------------------------------------------------------------
-// The similarity layer (retrieval spec R7, "Graph view (U3)")
+// The similarity layer
 // ---------------------------------------------------------------------------
 
 /** What the canvas draws: concepts and their relations, or entries joined by meaning. */
@@ -187,20 +187,6 @@ export type SimilarityColorBy = "cluster" | "collection";
 /** The similarity graph a view asks for: the collections filtered to (empty = every one), the daemon's default size. */
 export function similarityQueryOf(collections: readonly string[]): KnowledgeSimilarityGraphQuery {
   return collections.length > 0 ? { collections: [...collections].sort().join(",") } : {};
-}
-
-/**
- * Whether a refused request means the daemon has no such route (one that
- * predates it): a 404 without a knowledge error code. A refusal the knowledge
- * routes made themselves (`KNOWLEDGE_NOT_FOUND`, …) carries one.
- */
-export function isMissingRoute(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status;
-  if (status !== 404) return false;
-  const body = (error as { body?: unknown }).body;
-  const inner = body && typeof body === "object" ? ((body as { error?: unknown }).error ?? body) : null;
-  const code = inner && typeof inner === "object" ? (inner as { code?: unknown }).code : undefined;
-  return !(typeof code === "string" && code.startsWith("KNOWLEDGE_"));
 }
 
 /** A cluster with one entry (or an index the answer has no cluster for): drawn neutral, left out of the legend. */

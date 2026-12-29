@@ -1,7 +1,7 @@
 /**
- * The pieces the workflows panel's two dialogs (New workflow, Secrets) are
- * built from: a header with a close button, a labelled field, and a themed
- * native select, so a phone opens its own picker.
+ * Pieces shared by the workflow dialogs, the desktop's Launch app dialog and the
+ * sidebar's create dialogs: a header with a close button, and a themed native
+ * select, so a phone opens its own picker.
  */
 
 import React from "react";
@@ -22,26 +22,6 @@ export const DialogHeader: React.FC<{ title: string; subtitle?: string; onClose:
       {subtitle ? <p className="mt-0.5 text-xs text-pretty text-neutral-400">{subtitle}</p> : null}
     </div>
     <ModalCloseButton onClose={onClose} />
-  </div>
-);
-
-export const Field: React.FC<{
-  id?: string;
-  label: string;
-  hint?: React.ReactNode;
-  error?: string | null;
-  children: React.ReactNode;
-}> = ({ id, label, hint, error, children }) => (
-  <div className="space-y-1.5">
-    <label htmlFor={id} className="block text-xs font-medium text-neutral-300">
-      {label}
-    </label>
-    {children}
-    {error ? (
-      <p className="text-xs text-danger">{error}</p>
-    ) : hint ? (
-      <p className="text-xs text-neutral-500">{hint}</p>
-    ) : null}
   </div>
 );
 

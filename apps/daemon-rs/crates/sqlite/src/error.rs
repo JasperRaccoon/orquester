@@ -40,12 +40,6 @@ pub(crate) unsafe fn last_error(db: *mut ffi::sqlite3) -> Error {
     }
 }
 
-/// An error known only by its code.
-pub(crate) fn code_error(code: i32) -> Error {
-    // SAFETY: `sqlite3_errstr` returns a static string for every code.
-    SqliteError { message: unsafe { text(ffi::sqlite3_errstr(code)) }, code: code_name(code) }.into()
-}
-
 /// A C string as JavaScript reads it: invalid UTF-8 becomes U+FFFD.
 ///
 /// # Safety

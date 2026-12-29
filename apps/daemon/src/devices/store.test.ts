@@ -1,39 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rmdirSync } from "node:fs";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
-import { DEFAULT_DEVICES_SETTINGS, type StoredDeviceLease } from "@orquester/config";
+import { DEFAULT_DEVICES_SETTINGS } from "@orquester/config";
 
 import { DeviceLeaseStore, DeviceSettingsStore } from "./store.ts";
+import { testLease, withTempDir } from "./testing.ts";
 
 const quiet = { warn: () => undefined, error: () => undefined };
 
-async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-devices-store-"));
-  try {
-    await run(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
+const withDir = (run: (dir: string) => Promise<void>) => withTempDir("orq-devices-store-", run);
 
-const lease = (id: string): StoredDeviceLease => ({
-  id,
-  threadId: "t",
-  hostId: "local",
-  deviceId: "emulator-5554",
-  platform: "android",
-  profile: "pixel-9",
-  name: "Pixel 9",
-  osVersion: "Android 15",
-  state: "ready",
-  controller: "agent",
-  openedBy: "agent",
-  createdAt: "a",
-  lastUsedAt: "b"
-});
+const lease = (id: string) => testLease({ id });
 
 test("settings: a missing file reads the defaults; an update is written atomically and keeps unknown keys", async () => {
   await withDir(async (dir) => {
@@ -79,6 +59,32 @@ test("settings: a corrupt file is moved aside and the store refuses updates unti
     assert.match(store.readOnlyReason ?? "", /corrupt/);
     assert.ok((await readdir(dir)).some((name) => name.startsWith("devices.json.corrupt-")));
     await assert.rejects(store.update({ android: { enabled: true } }), /cannot be saved/);
+  });
+});
+
+test("settings: an update whose write fails is refused and taken back", async () => {
+  await withDir(async (dir) => {
+    const file = join(dir, "devices.json");
+    const store = new DeviceSettingsStore({ file, logger: quiet });
+    await store.load();
+    // A directory in the file's place: no write can replace it.
+    await mkdir(file);
+    await assert.rejects(store.update({ android: { enabled: true } }), /cannot be saved: devices\.json could not be written/);
+    assert.equal(store.settings().android.enabled, false);
+  });
+});
+
+test("settings: an update is saved although the write of the one before it failed", async () => {
+  await withDir(async (dir) => {
+    const file = join(dir, "devices.json");
+    // The first write finds a directory in the file's place; its failure clears it for the second.
+    const store = new DeviceSettingsStore({ file, logger: { warn: () => undefined, error: () => rmdirSync(file) } });
+    await store.load();
+    await mkdir(file);
+    const [first, second] = await Promise.allSettled([store.update({ android: { enabled: true } }), store.update({ ios: { enabled: true } })]);
+    assert.deepEqual([first.status, second.status], ["rejected", "fulfilled"]);
+    assert.equal(store.settings().ios.enabled, true);
+    assert.equal(JSON.parse(await readFile(file, "utf8")).settings.ios.enabled, true);
   });
 });
 

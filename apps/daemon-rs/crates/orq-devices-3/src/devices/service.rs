@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/service.ts: the device service (devices spec §6–§9): one per daemon while the "Device simulators"
+//! Port of apps/daemon/src/devices/service.ts: the device service: one per daemon while the "Device simulators"
 //! plugin is on (`wiring.rs` builds and disposes it). It owns
 //!
 //! - the hosts, through the factories `wiring.rs` hands it ([`DeviceHostRegistry`]);
@@ -8,9 +8,9 @@
 //! - the live-device reconcile: each host's `list_devices` on its changes and every [`DEVICE_SWEEP_MS`]; a ready lease whose device
 //!   vanished is lost;
 //! - the agent tools' operations ([`DeviceToolsPort`], reached through `DaemonApi`);
-//! - port forwards from leased devices to their chat's project, Metro automatically (`forwards.rs`, tailnet machines spec §4.6),
+//! - port forwards from leased devices to their chat's project, Metro automatically (`forwards.rs`),
 //!   closed with the lease;
-//! - visibility (tailnet machines spec §4.4.5): with the machines registry's port, a host on a Hidden machine or one with "Device
+//! - visibility: with the machines registry's port, a host on a Hidden machine or one with "Device
 //!   simulators" off is in no summary, no placement and no tool answer, and naming it reads like an unknown host (its factory drops it
 //!   too: `hosts/box_host.rs`).
 //!
@@ -40,7 +40,7 @@ use orq_api_5::api_pkg::{
     device_routes, validate_device_action_input,
 };
 use orq_config_3::config_pkg::StoredDeviceLease;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, is_device_error};
+use orq_devices_1::devices::errors::{DeviceErrorCodeOrGeneric as Code, is_device_error, refusal, released_while_booting};
 use orq_devices_1::devices::host::{
     DeviceBootRequest, DeviceHost, DeviceHostFactory, DeviceHostFactoryContext, DeviceHostFactoryStopOptions, DeviceHostProgress, DeviceHostProgressState,
     DeviceHostRegistry, DeviceHostTool, DeviceReleaseOptions, DeviceResearchInfo, DeviceRunOptions, DeviceTicketInput, ProgressFn, device_host_summary,
@@ -60,13 +60,14 @@ use orq_devices_1::devices::tools_port::{
     DeviceToolPlatform, DeviceToolsPort,
 };
 use orq_devices_2::devices::actions::{DeviceActionContext, DeviceActionExecutor};
+use orq_devices_2::devices::screenshot_image::DEVICE_SCREENSHOT_MAX_BASE64_CHARS;
 use orq_devices_hosts_2::devices::direct::routes::{StreamRoutesInput, stream_routes};
 use rt::abort::{AbortController, AbortSignal};
 use rt::console::Logger;
 use rt::events::{Emitter, Subscription};
 use rt::fetch::FetchFn;
 use rt::json::Value;
-use rt::path::{is_absolute, relative};
+use rt::path::{is_absolute, is_inside};
 use rt::time::{Timer, set_interval, set_timeout};
 use rt::{Deferred, Promise, fs};
 use serde::Serialize;
@@ -76,9 +77,7 @@ use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::task::Poll;
 
-pub use orq_devices_2::devices::screenshot_image::DEVICE_SCREENSHOT_MAX_BASE64_CHARS;
-
-/// How long `open_device` waits for a device before answering `starting` (spec §9: 9 min).
+/// How long `open_device` waits for a device before answering `starting` (9 min).
 const OPEN_DEVICE_WAIT_MS: i64 = 9 * 60_000;
 /// The idle sweep's period.
 const IDLE_SWEEP_MS: i64 = 60_000;
@@ -316,11 +315,10 @@ impl DeviceService {
             id: deps.id.clone(),
             logger: logger.clone(),
             timers: (deps.idle_timer == Some(false)).then_some(false),
-            cache_poll_ms: None,
             placeable: Some(Rc::new(move |host| host_allowed(host, access.as_deref()))),
         });
         Rc::new_cyclic(|this: &Weak<Self>| {
-            let saving = this.clone();
+            let (saving, holding) = (this.clone(), leases.clone());
             Self {
                 events: Emitter::new(),
                 hosts,
@@ -330,6 +328,7 @@ impl DeviceService {
                 thumbnails: DeviceThumbnails::new(DeviceThumbnailsDeps { now: now.clone(), fetch: deps.thumbnail_fetch.clone() }),
                 forwards: DeviceForwards::new(DeviceForwardsDeps {
                     link: deps.forward_link.clone(),
+                    live: Rc::new(move |lease_id| holding.borrow().iter().any(|lease| lease.id == lease_id && is_live_lease(lease))),
                     logger: logger.clone(),
                     changed: Rc::new(move |lease_id, forwards| {
                         if let Some(service) = saving.upgrade() {
@@ -378,7 +377,6 @@ impl DeviceService {
             settings: self.deps.settings_store.clone(),
             leases: self.leases.clone(),
             hosts: self.hosts.clone(),
-            logger: self.logger.clone(),
         });
         for factory in &self.deps.factories {
             if let Err(error) = factory.start(ctx.clone()).await {
@@ -470,7 +468,6 @@ struct FactoryContext {
     settings: Rc<DeviceSettingsStore>,
     leases: Rc<RefCell<Vec<StoredDeviceLease>>>,
     hosts: Rc<DeviceHostRegistry>,
-    logger: Rc<dyn Logger>,
 }
 impl DeviceHostFactoryContext for FactoryContext {
     fn settings(&self) -> DevicesSettings {
@@ -485,9 +482,6 @@ impl DeviceHostFactoryContext for FactoryContext {
     fn remove_host(&self, host_id: &str) {
         self.hosts.remove(host_id);
     }
-    fn logger(&self) -> Rc<dyn Logger> {
-        self.logger.clone()
-    }
 }
 
 impl DeviceService {
@@ -498,7 +492,7 @@ impl DeviceService {
         let leases = self.leases.borrow().clone();
         for lease in leases {
             if !self.thread_exists(&lease.thread_id) {
-                self.release_lease(&lease.id, DeviceLeaseCloseReason::ChatClosed, ReleaseLeaseOptions { shutdown: true }).await;
+                self.release_thread(&lease.thread_id).await;
                 continue;
             }
             if !is_live_lease(&lease) {
@@ -516,6 +510,10 @@ impl DeviceService {
         }
         if changed {
             self.deps.lease_store.persist().detach();
+        }
+        // A chat with no lease left is only known by its screenshots.
+        if let Some(thread_exists) = &self.deps.thread_exists {
+            self.deps.screenshots.forget_missing_threads(thread_exists.clone()).await;
         }
     }
 
@@ -905,11 +903,6 @@ impl DeviceService {
         Ok(OpeningLease { lease, done })
     }
 
-    /// [`DeviceService::begin_open`] and wait for the boot.
-    pub async fn open_lease(&self, request: OpenLeaseRequest, signal: &AbortSignal) -> rt::Result<DeviceLeaseSummary> {
-        self.begin_open(request, signal, OpenWait::default()).await?.done.await
-    }
-
     /// The panel's Open: answers once the lease exists or, as soon as placement has to wait (the pool's queue, a host being rented or
     /// started, a setup), at once with a stand-in lease (`starting`, `hostId` `DEVICE_QUEUED_HOST_ID`, the wait as its progress) that
     /// `devices.lease` events carry on: it becomes the placed lease (same id), or `lost` with the reason when placement fails.
@@ -968,7 +961,7 @@ impl DeviceService {
         let lease = self.stored_lease(lease_id)?;
         self.leases.borrow_mut().retain(|entry| entry.id != lease_id);
         let opening = self.opening.borrow().get(lease_id).cloned();
-        if let Some(opening) = opening {
+        if let Some(opening) = &opening {
             opening.abort();
         }
         self.progress.borrow_mut().shift_remove(lease_id);
@@ -984,13 +977,18 @@ impl DeviceService {
         }
         self.publish_closed(lease_id, &lease.thread_id, reason);
         self.publish_hosts();
+        let host = self.hosts.get(&lease.host_id);
         // The device is still there while its host is.
-        let host = self.hosts.get(&lease.host_id).filter(|_| lease.device_id.is_some());
+        let target = host.as_ref().filter(|_| lease.device_id.is_some()).map(|host| self.forward_target(&lease, host));
         // Its port forwards close (and their `adb reverse` rules go while the device is still there).
-        self.forwards.close(&lease.id, host.as_ref().map(|host| self.forward_target(&lease, host))).await;
-        if let Some(host) = host {
-            // Its agent-device session ends first (Android gets its own keyboard back).
-            self.deps.actions.end(&DeviceActionContext { host: host.clone(), lease: lease.clone() }).await;
+        self.forwards.close(&lease.id, target).await;
+        // Without a device id either its boot here still runs, and hands back what came up, or an earlier daemon died in it and only
+        // the host knows what it left.
+        if let Some(host) = host.filter(|_| lease.device_id.is_some() || opening.is_none()) {
+            if lease.device_id.is_some() {
+                // Its agent-device session ends first (Android gets its own keyboard back).
+                self.deps.actions.end(&DeviceActionContext { host: host.clone(), lease: lease.clone() }).await;
+            }
             if let Err(error) = host.release(&lease, DeviceReleaseOptions { shutdown: options.shutdown }).await {
                 self.logger.warn(&format!("[devices] releasing {} failed {}", describe_lease(&lease), error.message()));
             }
@@ -1020,16 +1018,16 @@ impl DeviceService {
         host.destroy().await
     }
 
-    /// A chat closed: every lease it holds ends, and its kept screenshots go. TS's default `reason` is `ChatClosed`.
-    pub async fn release_thread(&self, thread_id: &str, reason: DeviceLeaseCloseReason) {
+    /// A chat closed: every lease it holds ends, and its kept screenshots go.
+    pub async fn release_thread(&self, thread_id: &str) {
         let waiting = self.waiting_opens.borrow().values().filter(|entry| entry.lease.borrow().thread_id == thread_id).cloned().collect::<Vec<_>>();
         for waiting in waiting {
             let lease_id = waiting.lease.borrow().id.clone();
-            self.release_lease(&lease_id, reason, ReleaseLeaseOptions::default()).await;
+            self.release_lease(&lease_id, DeviceLeaseCloseReason::ChatClosed, ReleaseLeaseOptions::default()).await;
         }
         let leases: Vec<String> = self.leases.borrow().iter().filter(|lease| lease.thread_id == thread_id).map(|lease| lease.id.clone()).collect();
         for lease_id in leases {
-            self.release_lease(&lease_id, reason, ReleaseLeaseOptions { shutdown: true }).await;
+            self.release_lease(&lease_id, DeviceLeaseCloseReason::ChatClosed, ReleaseLeaseOptions { shutdown: true }).await;
         }
         self.deps.screenshots.forget_thread(thread_id).await;
     }
@@ -1100,7 +1098,7 @@ impl DeviceService {
         self.summary(&self.live_lease_showing(host_id, device_param)?)
     }
 
-    /// Whether a host has a live lease (viewing its hub needs one, spec §8).
+    /// Whether a host has a live lease (viewing its hub needs one).
     pub fn host_has_lease(&self, host_id: &str) -> bool {
         live_leases_on(&self.leases.borrow(), host_id) > 0
     }
@@ -1115,7 +1113,7 @@ impl DeviceService {
         self.hosts.get(host_id)?.hub_token()
     }
 
-    /// The owner's viewer asks how to stream a leased device (tailnet machines spec §4.5): the routes best first and, when the host's
+    /// The owner's viewer asks how to stream a leased device: the routes best first and, when the host's
     /// machine offers direct ones, a ticket for that device only (`DEVICE_STREAM_TICKET_TTL_MS`), bound to the asking page's `origin`.
     /// The hub token stays here.
     pub fn stream_ticket(&self, host_id: &str, request: &DeviceStreamTicketRequest, context: StreamTicketContext) -> rt::Result<DeviceStreamTicketResponse> {
@@ -1143,7 +1141,7 @@ impl DeviceService {
         }
     }
 
-    /// Release every idle lease (spec §7: `leaseIdleMinutes` with no agent or viewer activity).
+    /// Release every idle lease (`leaseIdleMinutes` with no agent or viewer activity).
     pub async fn sweep_idle(&self) {
         let minutes = self.settings().lease_idle_minutes;
         let idle: Vec<String> = idle_leases(&self.leases.borrow(), (self.now)(), minutes).into_iter().map(|lease| lease.id.clone()).collect();
@@ -1155,11 +1153,14 @@ impl DeviceService {
     /// Append one action-log row and broadcast it; the lease's idle clock restarts.
     pub fn record_action(&self, lease_id: &str, draft: DeviceActionDraft) -> DeviceActionEntry {
         let entry = self.action_log.append(lease_id, draft);
-        if let Some(lease) = self.stored_lease(lease_id) {
-            self.replace(touch_lease(&lease, &entry.at));
-            let payload = DeviceActionEventPayload { lease_id: lease_id.to_owned(), thread_id: lease.thread_id, entry: entry.clone() };
-            self.publish(DevicesEventType::Action, &payload);
-        }
+        let Some(lease) = self.stored_lease(lease_id) else {
+            // Released while the action ran: a released lease keeps no log.
+            self.action_log.forget(lease_id);
+            return entry;
+        };
+        self.replace(touch_lease(&lease, &entry.at));
+        let payload = DeviceActionEventPayload { lease_id: lease_id.to_owned(), thread_id: lease.thread_id, entry: entry.clone() };
+        self.publish(DevicesEventType::Action, &payload);
         entry
     }
 
@@ -1480,8 +1481,11 @@ impl DeviceToolsPort for DeviceService {
         let entry = self.record_action(&lease_id, DeviceActionDraft { point: log.point, from: log.from, to: log.to, target: log.target, ..row });
         let (mut screenshot_id, mut image) = (None, None);
         if let Some(taken) = result.image {
-            let kept = DeviceScreenshotImage { mime_type: taken.mime_type, data: taken.data.clone() };
-            screenshot_id = self.deps.screenshots.save(thread_id, &lease_id, kept).await?;
+            // A chat that closed meanwhile keeps nothing: its screenshots were already deleted.
+            if self.thread_exists(thread_id) {
+                let kept = DeviceScreenshotImage { mime_type: taken.mime_type, data: taken.data.clone() };
+                screenshot_id = self.deps.screenshots.save(thread_id, &lease_id, kept).await?;
+            }
             let base64 = rt::base64::encode(&taken.data);
             if base64.len() <= DEVICE_SCREENSHOT_MAX_BASE64_CHARS as usize {
                 image = Some(DeviceToolImage { mime_type: taken.mime_type, base64, width: taken.width, height: taken.height });
@@ -1636,6 +1640,9 @@ impl DeviceService {
             Err(error) => {
                 // Read before the release below: releasing aborts this very signal.
                 let aborted = signal.aborted();
+                if let Some(lost) = self.stored_lease(&lease.id).filter(|lease| !is_live_lease(lease)) {
+                    return Err(lost_while_booting(&lost));
+                }
                 if self.stored_lease(&lease.id).is_some() {
                     self.release_lease(&lease.id, DeviceLeaseCloseReason::Failed, ReleaseLeaseOptions { shutdown: true }).await;
                 }
@@ -1650,12 +1657,12 @@ impl DeviceService {
                 return Err(refusal(Code::Unavailable, message));
             }
         };
-        let current = self.stored_lease(&lease.id).filter(|_| !signal.aborted());
-        let Some(current) = current else {
-            // Released (or the chat closed) while it booted: hand the device back.
+        let stored = self.stored_lease(&lease.id);
+        let Some(current) = stored.clone().filter(|lease| !signal.aborted() && is_live_lease(lease)) else {
+            // Released (or the chat closed, or its host went away) while it booted: hand the device back.
             let made = StoredDeviceLease { device_id: Some(booted.device_id), ..lease.clone() };
             host.release(&made, DeviceReleaseOptions { shutdown: true }).await.ok();
-            return Err(released_while_booting());
+            return Err(stored.filter(|lease| !is_live_lease(lease)).map_or_else(released_while_booting, |lost| lost_while_booting(&lost)));
         };
         self.progress.borrow_mut().shift_remove(&lease.id);
         let ready = lease_booted(&current, &booted, &self.iso());
@@ -1929,8 +1936,7 @@ impl DeviceService {
             Ok((real, root))
         };
         let Ok((real, root)) = resolved().await else { return Err(refusal(Code::InvalidArgument, format!("{path} does not exist."))) };
-        let rel = relative(&root, &real);
-        if rel.starts_with("..") || is_absolute(&rel) {
+        if !is_inside(&root, &real) {
             return Err(refusal(Code::InvalidArgument, "`path` must be inside this chat's project."));
         }
         Ok(real)
@@ -2090,7 +2096,11 @@ impl DeviceService {
         if let Some(change) = change {
             let changed = host_leases_changed(&self.leases.borrow(), host_id, change, Some("Its host is gone."));
             for lease in changed {
+                let opening = self.opening.borrow().get(&lease.id).cloned();
                 self.commit(lease);
+                if let Some(opening) = opening.filter(|_| change == HostLeaseChange::Lost) {
+                    opening.abort();
+                }
             }
         }
         if self.running.get() && change == Some(HostLeaseChange::Ready) {
@@ -2111,14 +2121,13 @@ impl DeviceService {
 /// [`OpenWait::on_wait`].
 type OnWait = Rc<dyn Fn(&str, &str)>;
 
-fn refusal(code: Code, message: impl Into<String>) -> rt::Error {
-    DeviceError::new(code, message).into()
-}
 fn cancelled() -> rt::Error {
     refusal(Code::Cancelled, "The request was cancelled.")
 }
-fn released_while_booting() -> rt::Error {
-    refusal(Code::Cancelled, "The device was released before it finished starting.")
+/// The answer to an open whose lease was lost (its host went away) before the device was ready.
+fn lost_while_booting(lease: &StoredDeviceLease) -> rt::Error {
+    let why = lease.error.as_ref().and_then(Option::as_deref).unwrap_or("Its host is gone.");
+    refusal(Code::DeviceLost, format!("{} was lost before it finished starting: {why}", lease.name))
 }
 fn unknown_host(host_id: &str) -> rt::Error {
     refusal(Code::HostNotFound, format!("There is no device host {host_id}. Call list_devices for the hosts."))
@@ -2193,7 +2202,7 @@ fn setup_progress(job: &mut DeviceSetupJob, progress: DeviceHostProgress) {
         job.percent = Some(rt::num::max(0.0, rt::num::min(100.0, percent)));
     }
     if let Some(line) = progress.log_line {
-        job.log_line = Some(rt::str16::slice(&line, 0, 500).into_owned());
+        job.log_line = Some(rt::str16::head(&line, 500).to_owned());
     }
 }
 

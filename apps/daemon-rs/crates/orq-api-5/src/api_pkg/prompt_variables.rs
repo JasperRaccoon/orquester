@@ -1,7 +1,7 @@
 //! Port of packages/api/src/prompt-variables.ts
 //!
 //! Saved-prompt `{variable}` values, gathered at use time: shared by the right rail (the client renders a saved prompt at Insert /
-//! Send) and by workflow agent blocks (the daemon renders the prompt when the block runs, spec §5.3).
+//! Send) and by workflow agent blocks (the daemon renders the prompt when the block runs).
 //!
 //! Only what the body uses is computed: a prompt without `{diff}` never asks for a patch, and one with no git variable never touches
 //! git; the two git reads it may need run in parallel and stop with the caller's signal. Which names exist and how a body renders is
@@ -315,9 +315,6 @@ fn format_prompt_time(now: Date, time_zone: Option<&str>) -> String {
     }
 }
 
-#[cfg(test)]
-#[path = "prompt_variable_values_test.rs"]
-mod prompt_variable_values_test;
 #[cfg(test)]
 #[path = "prompt_variables_test.rs"]
 mod prompt_variables_test;

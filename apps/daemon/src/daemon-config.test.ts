@@ -54,9 +54,10 @@ test("a boot that finds daemon.json emptied restores the last good one and keeps
 test("an unreadable daemon.json with no last good copy fails the boot and is left untouched", async (t) => {
   const paths = await appdir(t);
   await mkdir(dirname(paths.configPath), { recursive: true });
-  await writeFile(paths.configPath, "{");
+  const typo = '{"transports":{"http":{"password":hunter22}}}';
+  await writeFile(paths.configPath, typo);
 
-  await assert.rejects(loadDaemonConfig(paths, env), /daemon\.json is unreadable/);
+  await assert.rejects(loadDaemonConfig(paths, env), /daemon\.json is unreadable \(not JSON\)/);
 
-  assert.equal(await readFile(paths.configPath, "utf8"), "{");
+  assert.equal(await readFile(paths.configPath, "utf8"), typo);
 });

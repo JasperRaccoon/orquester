@@ -1,6 +1,6 @@
 /**
- * Agent chat — the secrets agents ask the user for (`request_secret`, design
- * `2026-10-14-agent-visuals-and-session-tools-design.md` §5 "Secrets").
+ * Agent chat — the secrets agents ask
+ * the user for (`request_secret`).
  *
  * Adapted from T3 Code (MIT): `apps/server/src/secrets/SecretRequests.ts` and
  * the `requestSecret` wait in `apps/server/src/mcp/OrchestratorMcpService.ts`.
@@ -33,12 +33,14 @@ import {
   type SecretRequestOutcome,
   type SecretRequestSummary
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type {
   SessionSecretRequestInput,
   SessionSecretRequestResult,
   SessionSecretRequests
 } from "../session-tools/contract.ts";
+import { pattern } from "./route-support.ts";
 
 /** An answer body is a value and a word: anything bigger is refused unread. */
 const ANSWER_BODY_LIMIT = 64 * 1024;
@@ -53,7 +55,7 @@ interface Pending {
 
 /**
  * How long a provided value's call may take to hand its result over before
- * the answer is reported as not delivered. A safety bound only: the route
+ * the answer is reported as `unconfirmed`. A safety bound only: the route
  * resolves `delivered` as soon as its reply finishes or its connection drops.
  */
 const DELIVERY_BOUND_MS = 30_000;
@@ -227,18 +229,13 @@ const STATUS: Record<SecretRequestErrorCode, number> = {
  * trimmed; no message ever quotes it.
  */
 function parseSecretAnswer(body: unknown): SecretAnswer | null {
-  if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+  if (!isRecord(body)) return null;
   const record = body as Record<string, unknown>;
   if (record.answer === "decline") return { answer: "decline" };
   if (record.answer !== "provide" || typeof record.value !== "string") return null;
   const value = record.value;
   if (value.trim().length === 0 || value.length > SECRET_VALUE_MAX_CHARS) return null;
   return { answer: "provide", value };
-}
-
-/** The shared builder's path with its percent-encoded `:param` placeholders decoded (as `proxy-routes.ts`). */
-function pattern(path: string): string {
-  return decodeURIComponent(path);
 }
 
 export interface SecretRequestRouteDeps {

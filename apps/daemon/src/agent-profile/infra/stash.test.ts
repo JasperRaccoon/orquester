@@ -145,7 +145,7 @@ test("list is sorted, per agent, and skips broken entries with a warning", async
   // Broken: bad JSON, a foreign manifest, a path entry without payload, an unknown kind dir.
   const commands = join(root, "stash", "grok", "command");
   await mkdir(join(commands, "bad-json"));
-  await writeFile(join(commands, "bad-json", "manifest.json"), "{nope");
+  await writeFile(join(commands, "bad-json", "manifest.json"), '{"original":{"env":{"TOKEN":sekret}}}');
   await mkdir(join(commands, "foreign"));
   await writeFile(
     join(commands, "foreign", "manifest.json"),
@@ -166,6 +166,7 @@ test("list is sorted, per agent, and skips broken entries with a warning", async
     ["command:alpha", "command:zeta", "hook:stop"]
   );
   assert.equal(warnings.length, 4, warnings.join("\n"));
+  assert.doesNotMatch(warnings.join("\n"), /sekret/);
   assert.deepEqual(await stash.list("opencode"), []);
 });
 

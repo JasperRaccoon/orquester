@@ -1,7 +1,7 @@
 /**
  * The device cache of chat threads (`persistent-cache.ts`): records, their
- * validation and versions, eviction, the write cadence, connection isolation
- * and the IndexedDB adapter. The store's use of it is `store.device-cache.test.ts`.
+ * validation and versions, eviction, the write cadence and connection
+ * isolation. The store's use of it is `store.device-cache.test.ts`.
  */
 
 import assert from "node:assert/strict";
@@ -29,7 +29,7 @@ async function loadPersistedThread(scope: string, id: string) {
   finally { link?.close(); }
 }
 import { applyFrame, createReducerState, patchSlice } from "./reducer.logic";
-import { head, message, resetBuilders, snapshot, stamp } from "./test-helpers";
+import { head, mapStorage, message, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -93,11 +93,7 @@ function transportFor(endpoint: string): object {
 let backend: ReturnType<typeof fakeIndexedDb>;
 /** The page's `localStorage`: where clears are recorded. */
 const local = new Map<string, string>();
-(globalThis as { localStorage?: unknown }).localStorage = {
-  getItem: (key: string) => local.get(key) ?? null,
-  setItem: (key: string, value: string) => void local.set(key, value),
-  removeItem: (key: string) => void local.delete(key)
-};
+(globalThis as { localStorage?: unknown }).localStorage = mapStorage(() => local);
 
 function useStorage(factory: IDBFactory | undefined): void {
   page?.dispose();
@@ -273,6 +269,11 @@ function meta(id: string, usedAt: number, chars = 10) {
 }
 
 describe("eviction", () => {
+  beforeEach(() => {
+    // The generation `meta` writes its records under.
+    for (const scope of ["*", SCOPE_A]) local.set(`orquester:agent-chat-device-cache-cleared:${scope}`, "0");
+  });
+
   it("evicts through a save", async () => {
     for (let index = 0; index < 20; index += 1) {
       await backend.put("thread-meta", meta(`t${index}`, index));
@@ -511,6 +512,28 @@ describe("the write cadence", () => {
     assert.equal(backend.bodyWrites, 0);
   });
 
+  it("a clear holds when a full localStorage refuses its record and the page closes before the deletes", async () => {
+    const storage = (globalThis as unknown as { localStorage: { setItem(key: string, value: string): void } }).localStorage;
+    for (const scope of [SCOPE_A, undefined]) {
+      await save(transportFor("https://a.example"), synchronizedState(5));
+      const key = threadCacheKey(SCOPE_A, "s1");
+      const rows = [
+        ["thread-meta", await backend.read("thread-meta", key)],
+        ["thread-body", await backend.read("thread-body", key)]
+      ] as const;
+      const refuse = mock.method(storage, "setItem", () => { throw new Error("QuotaExceededError"); });
+      const factory = globalThis.indexedDB;
+      await clearThreadCache(scope);
+      refuse.mock.restore();
+      // What the device holds when the page dies before the deletes run.
+      for (const [store, row] of rows) await backend.put(store, row);
+      useStorage(factory);
+      assert.equal(await loadPersistedThread(SCOPE_A, "s1"), null);
+      await settled();
+      assert.equal((await backend.all("thread-meta")).length, 0, "and the next page sweeps it");
+    }
+  });
+
   it("does not rewrite the copy it was painted from", async () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
     await save(transportFor("https://a.example"), synchronizedState(5));
@@ -631,10 +654,6 @@ describe("loading", () => {
     assert.equal(stored.savedAt, 5_000);
   });
 });
-
-// ---------------------------------------------------------------------------
-// The IndexedDB adapter
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // On-demand agent rows

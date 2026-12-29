@@ -1,14 +1,7 @@
 /**
- * Codex adapter — a probe whose child dies before it answers fails at once.
- *
- * A probe (`runProbe`, `index.ts`) handshakes a short-lived `codex app-server`
- * and never watched that child: one that exited before answering left the
- * probe waiting on `initialize` until the 30 s handshake deadline. That timer
- * is ref'd by design (`support/deadline.ts`), so every session start — which
- * forks a probe for its cwd — could hold the process half a minute after the
- * child was gone: the seam tests idled ~30 s after their last assertion
- * whenever their teardown removed the mock before the forked probe's child
- * had read it.
+ * Codex adapter — a probe whose child exits before answering fails at once, not
+ * at the 30 s handshake deadline. That timer is ref'd, and every session start
+ * forks a probe for its cwd.
  */
 
 import assert from "node:assert/strict";
@@ -83,5 +76,48 @@ describe("codex adapter — the probe's child", () => {
     const snapshot = await adapter.refreshSnapshot();
     assert.equal(snapshot.installed, true);
     assert.ok(snapshot.models.length > 0, "the probe reads the installed CLI's catalogue");
+  });
+
+  it("a failed probe is not an outdated codex: a start names the failure, and the next one probes again", async () => {
+    const dying = writeMockCodexServer({ hangOnInitialize: true, exitAfterMs: 0, exitCode: 1 });
+    const outdated = writeMockCodexServer({ version: "0.100.0" });
+    const server = writeMockCodexServer({});
+    cleanups.push(() => {
+      for (const { dir } of [dying, outdated, server]) rmSync(dir, { recursive: true, force: true });
+    });
+    let bin = dying.bin;
+    const { context, abort } = createFakeContext({ resolveBin: () => Promise.resolve(bin) });
+    const adapter = await createCodexAdapter(context);
+    cleanups.push(async () => {
+      await adapter.stopAll();
+      abort.abort();
+    });
+    const start = () =>
+      adapter.startSession({
+        threadId: "t1",
+        cwd: process.cwd(),
+        home: { kind: "system", path: server.dir },
+        runtimeMode: "approval-required",
+        modelSelection: { model: "gpt-5.5" }
+      });
+
+    await assert.rejects(start(), /could not be checked on this host: .*exited/);
+
+    // An outdated CLI that was replaced since: its old version says nothing about the one that failed.
+    bin = outdated.bin;
+    await assert.rejects(start(), /codex 0\.100\.0 is below the required/);
+    bin = dying.bin;
+    await adapter.refreshSnapshot();
+    await assert.rejects(start(), /could not be checked on this host: .*exited/);
+
+    bin = server.bin;
+    await start();
+    assert.equal(adapter.hasSession("t1"), true);
+
+    // The version the good probe read outlives a later failure.
+    bin = dying.bin;
+    const failed = await adapter.refreshSnapshot();
+    assert.equal(failed.status, "error");
+    assert.equal(failed.version, "0.154.0");
   });
 });

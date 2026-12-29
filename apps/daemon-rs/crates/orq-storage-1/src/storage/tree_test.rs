@@ -11,7 +11,7 @@ struct Guard {
     project: fn(&str) -> Option<StorageNodeProject>,
 }
 impl StorageGuardPort for Guard {
-    fn actions_for(&self, path: &str, _kind: StorageNodeKind) -> StorageNodeActions {
+    fn actions_for(&self, path: &str) -> StorageNodeActions {
         (self.actions)(path)
     }
     fn project_for(&self, path: &str) -> Option<StorageNodeProject> {
@@ -222,16 +222,14 @@ fn entries_past_the_largest_integer_fold_and_are_removed() {
     assert_eq!((scan.summary.scanned_bytes, scan.summary.items), (1_000_001, 3));
 }
 
-/// A rename onto an entry drops the entry it replaced; one to another directory drops the node.
+/// A rename onto an entry drops the entry it replaced.
 #[test]
-fn a_rename_replaces_an_entry_and_a_move_drops_the_node() {
+fn a_rename_replaces_an_entry() {
     let mut scan = scan_of("/", dir("/", vec![dir("d", vec![file("a", 5), file("b", 3)]), file("c", 1)]), Some(10));
     assert!(rename_in_scan(&mut scan, "/d/a", "/d/b"));
     let size_of = |scan: &SavedScan, path: &str| find_node(scan, path).map(|found| found.node.borrow().size);
     assert_eq!((size_of(&scan, "/d/a"), size_of(&scan, "/d/b"), size_of(&scan, "/d")), (None, Some(5), Some(5)));
     assert_eq!((scan.summary.scanned_bytes, scan.summary.used_bytes_at_scan), (6, Some(16)));
-    assert!(rename_in_scan(&mut scan, "/d/b", "/b"));
-    assert_eq!((size_of(&scan, "/b"), size_of(&scan, "/d")), (None, Some(0)));
-    assert!(!rename_in_scan(&mut scan, "/d/b", "/d/x"));
+    assert!(!rename_in_scan(&mut scan, "/d/a", "/d/x"));
     assert!(!remove_from_scan(&mut scan, "/"));
 }

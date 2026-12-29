@@ -8,7 +8,7 @@ use orq_html_preview_1::workflows::sandbox::sandbox::{DetailedSandboxRunner, San
 use orq_workflows_1::workflows::contracts::{
     Clock, ClockTimer, SandboxHandle, SandboxKind, SandboxResult, SandboxSpawnRequest, SandboxWaitOptions,
 };
-use orq_workflows_testing_1::workflows::testing::manual_trigger_clock::ManualClock;
+use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use orq_config_3::config_pkg::ShellKind;
 use rt::abort::{AbortController, AbortSignal};
 use rt::date::Date;
@@ -277,6 +277,22 @@ async fn a_missing_cwd_refuses_the_spawn() {
     assert_eq!(refused.code(), Some("ENOENT"), "the runner cannot start in a directory that does not exist");
 }
 
+/// "a code block whose runner cannot start leaves no input.json"
+#[rt::test]
+async fn a_code_block_whose_runner_cannot_start_leaves_no_input() {
+    let sandbox = Sandbox::new();
+    let request = SandboxSpawnRequest {
+        cwd: sandbox.root.join("does-not-exist"),
+        input: json!({ "secrets": { "TOKEN": "x" } }).as_object().cloned(),
+        ..sandbox.request(SandboxKind::Code, "export default () => 1")
+    };
+    let there = |name: &str| rt::fs::sync::exists(&join(&[&request.attempt_dir, name]));
+    let refused = sandbox.runner.spawn(request.clone()).await.unwrap_err();
+    assert_eq!(refused.code(), Some("ENOENT"));
+    assert!(there("block.mjs"), "the attempt was laid out");
+    assert!(!there("input.json"));
+}
+
 // Deadlines, cancels and restarts
 
 /// "the runner enforces the deadline itself"
@@ -290,6 +306,31 @@ async fn the_runner_enforces_the_deadline_itself() {
     assert_eq!(exit.cancelled, Some(false), "a timeout is not a cancel");
     assert_eq!(exit.signal.as_deref(), Some("SIGTERM"), "the work was ended by SIGTERM");
     assert_eq!(exit.interrupted, None, "the runner recorded it");
+}
+
+/// The wall clock, this many ms ahead: a machine that slept.
+#[derive(Default)]
+struct SleptClock(Cell<i64>);
+impl Clock for SleptClock {
+    fn now(&self) -> Date {
+        Date::from_ms(rt::time::now_ms() + self.0.get())
+    }
+    fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
+        rt::time::set_timeout(ms, f).into()
+    }
+}
+
+/// "a runner that slept past its deadline is ended as a timeout, not as a cancel"
+#[rt::test]
+async fn a_runner_that_slept_past_its_deadline_is_ended_as_a_timeout() {
+    let clock = Rc::new(SleptClock::default());
+    let sandbox = Sandbox::with(SandboxRunnerOptions { clock: Some(clock.clone()), ..Default::default() });
+    let handle = sandbox.runner.spawn(sandbox.request(SandboxKind::Shell, "sleep 30")).await.unwrap();
+    clock.0.set(60_000);
+    let exit = sandbox.runner.wait(&handle, wait_opts(AbortSignal::never(), 30_000)).await.unwrap();
+    assert!(exit.timed_out);
+    assert_eq!(exit.cancelled, Some(false));
+    assert_eq!(exit.interrupted, None, "the runner recorded its end");
 }
 
 /// "a work that ignores SIGTERM is SIGKILLed after the grace"
@@ -335,6 +376,32 @@ async fn a_cancel_kills_the_whole_group_grandchildren_included() {
     assert!(!is_same_process_alive(grandchild, grandchild_start), "the grandchild is gone when the runner exits");
 }
 
+/// "a background process that ignores SIGTERM does not outlive the attempt, though it holds no pipe"
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn a_background_process_that_ignores_sigterm_does_not_outlive_the_attempt() {
+    let sandbox = Sandbox::new();
+    let (pid_file, fifo) = (sandbox.root.join("attempt-1/background.pid"), sandbox.root.join("attempt-1/trap-installed"));
+    let source = format!(
+        "mkfifo {fifo:?}; (trap '' TERM; echo ready > {fifo:?}; exec sleep 60) >/dev/null 2>&1 & echo $! > {pid_file:?}; read -r _ < {fifo:?}"
+    );
+    let handle = sandbox.runner.spawn(sandbox.request(SandboxKind::Shell, &source)).await.unwrap();
+    let read = || async { Ok(rt::fs::read_file_to_string(&pid_file).await.unwrap_or_default()) };
+    let pid = wait_for_file_state(&pid_file, read, |text: &String| rt::re!(r"^\d+\s*$").test(text)).await.unwrap();
+    let background: i64 = pid.trim().parse().unwrap();
+    let background_start = read_starttime(background);
+    assert!(background_start > 0, "the background process is running");
+    let exit = sandbox.runner.wait(&handle, wait_opts(AbortSignal::never(), 30_000)).await.unwrap();
+    assert_eq!(exit.code, Some(0), "the script itself ended well");
+    assert_eq!(exit.cancelled, Some(false));
+    let outlived = is_same_process_alive(background, background_start);
+    if outlived {
+        // SAFETY: the call only takes numbers.
+        unsafe { libc::kill(background as libc::pid_t, libc::SIGKILL) };
+    }
+    assert!(!outlived, "SIGKILLed before exit.json was written");
+}
+
 /// "kill() ends a running attempt"
 #[rt::test]
 async fn kill_ends_a_running_attempt() {
@@ -353,7 +420,7 @@ async fn kill_ends_a_running_attempt() {
 struct SwitchClock(RefCell<Option<Rc<ManualClock>>>);
 impl SwitchClock {
     fn take_over(&self) -> Rc<ManualClock> {
-        let manual = ManualClock::new(&Date::now().to_iso_string().unwrap());
+        let manual = ManualClock::starting_at(&Date::now().to_iso_string().unwrap());
         self.0.replace(Some(manual.clone()));
         manual
     }
@@ -416,7 +483,7 @@ async fn a_runner_killed_outright_reads_as_interrupted_and_its_work_is_ended() {
     let waiting = rt::spawn(async move { runner.wait(&waited, wait_opts(AbortSignal::never(), 30_000)).await });
     gone.promise().await;
 
-    time.advance(5_000);
+    time.advance_sync(5_000);
     let exit = waiting.await.unwrap();
     assert_eq!(exit.interrupted, Some(true), "no exit.json: interrupted");
     assert_eq!(exit.code, None, "no exit code");

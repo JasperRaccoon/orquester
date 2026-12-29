@@ -18,39 +18,9 @@ import {
   registerToolApprovalRoutes,
   ToolApprovalAnswerRefusal,
   ToolApprovalRegistry,
-  type ToolApprovalClock,
   type ToolApprovalOpenInput
 } from "./tool-approvals.ts";
-
-/** A clock the test advances by hand: no sleeps. */
-class FakeClock implements ToolApprovalClock {
-  private t = Date.parse("2026-10-15T10:00:00.000Z");
-  private timers = new Map<number, { at: number; fn: () => void }>();
-  private next = 1;
-  now(): number {
-    return this.t;
-  }
-  setTimer(fn: () => void, ms: number): unknown {
-    const id = this.next++;
-    this.timers.set(id, { at: this.t + ms, fn });
-    return id;
-  }
-  clearTimer(handle: unknown): void {
-    this.timers.delete(handle as number);
-  }
-  advance(ms: number): void {
-    this.t += ms;
-    for (const [id, timer] of [...this.timers]) {
-      if (timer.at <= this.t) {
-        this.timers.delete(id);
-        timer.fn();
-      }
-    }
-  }
-  get armed(): number {
-    return this.timers.size;
-  }
-}
+import { FakeApprovalClock } from "./tool-approvals.testing.ts";
 
 function card(over: Partial<ToolApprovalOpenInput> = {}): ToolApprovalOpenInput {
   return {
@@ -68,8 +38,8 @@ function card(over: Partial<ToolApprovalOpenInput> = {}): ToolApprovalOpenInput 
   };
 }
 
-function harness(opts: { journalFile?: string; timeoutMs?: number } = {}) {
-  const clock = new FakeClock();
+function harness(opts: { journalFile?: string } = {}) {
+  const clock = new FakeApprovalClock();
   const events: AgentChatToolApprovalEventPayload[] = [];
   const logs: string[] = [];
   const changes: string[] = [];
@@ -80,8 +50,7 @@ function harness(opts: { journalFile?: string; timeoutMs?: number } = {}) {
     log: (line) => logs.push(line),
     clock,
     newId: () => `a${++n}`,
-    ...(opts.journalFile ? { journalFile: opts.journalFile } : {}),
-    ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {})
+    ...(opts.journalFile ? { journalFile: opts.journalFile } : {})
   });
   return { registry, clock, events, logs, changes };
 }
@@ -327,7 +296,7 @@ test("a daemon that died with cards open resolves them as cancelled at the next 
   assert.equal(after.logs.length, 2);
   assert.ok(after.logs.every((line) => /outcome=cancelled\b/.test(line)));
   const late = await after.registry.answer("t1", "a1", { decision: "approve" });
-  assert.deepEqual(late.ok ? null : [late.status, late.code], [404, "APPROVAL_NOT_FOUND"], "the old card is gone (spec §13) and can never be approved");
+  assert.deepEqual(late.ok ? null : [late.status, late.code], [404, "APPROVAL_NOT_FOUND"], "the old card is gone and can never be approved");
   assert.deepEqual((JSON.parse(await readFile(journalFile, "utf8")) as { open: unknown[] }).open, []);
   // A garbled journal is ignored.
   await writeFile(journalFile, "{not json");
@@ -419,7 +388,7 @@ test("remember: a card that offers it shows it and hands the choice to the waiti
   const plain = h.registry.open(card(), new AbortController().signal);
   const refused = await h.registry.answer("t1", "a2", { decision: "approve", remember: true });
   assert.equal(refused.ok, false);
-  assert.ok(h.registry.isPending("a2"));
+  assert.deepEqual(h.registry.list("t1").map((c) => c.approvalId), ["a2"]);
   await h.registry.answer("t1", "a2", { decision: "approve" });
   assert.deepEqual(await plain, { outcome: "approved", approvalId: "a2" });
 });

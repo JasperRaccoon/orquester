@@ -1,11 +1,11 @@
 /**
- * Agent chat — images shown inline in a chat (design
- * `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §9).
+ * Agent chat — images shown
+ * inline in a chat.
  *
  * Three producers put an image in front of the user as an inline image row:
- * - the session tool `show_image` (any image file the agent points at, §9.3);
- * - the session tool `generate_image` (GPT Image, §6);
- * - Codex's own built-in image tool, an `image_generation` item (§9.4).
+ * - the session tool `show_image` (any image file the agent points at);
+ * - the session tool `generate_image`;
+ * - Codex's own built-in image tool, an `image_generation` item.
  *
  * Each image is a stored attachment of the thread; the row reads it back
  * through the existing attachment read-back route
@@ -14,11 +14,13 @@
  * for a Codex item — as `data.imageRef` on the `image_generation` item.
  */
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
+import { headChars } from "./goal.ts";
 import { SESSION_TOOL_REFERENCE_MAX_BYTES, sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
 
-/** The session tool that shows image files the agent points at (§9.3). */
+/** The session tool that shows image files the agent points at. */
 export const SHOW_IMAGE_TOOL_NAME = "show_image";
-/** The session tool that generates or edits an image with GPT Image (§6). */
+/** The session tool that generates or edits an image with GPT Image. */
 export const GENERATE_IMAGE_TOOL_NAME = "generate_image";
 /** The session tools whose result carries an {@link ImageToolReference}. */
 export const IMAGE_TOOL_NAMES: readonly string[] = [SHOW_IMAGE_TOOL_NAME, GENERATE_IMAGE_TOOL_NAME];
@@ -37,6 +39,13 @@ const IMAGE_PATH_MAX_LENGTH = 1024;
 /** The image MIME types an inline image may have. */
 export const CHAT_IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type ChatImageMimeType = (typeof CHAT_IMAGE_MIME_TYPES)[number];
+/** The file extension of each type, without its dot. */
+export const CHAT_IMAGE_EXTENSIONS: Readonly<Record<ChatImageMimeType, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif"
+};
 
 /**
  * A stored attachment id (`<thread segment>-<uuid>[-<ext>]`, the host's
@@ -77,17 +86,11 @@ export interface ImageToolReference {
   revisedPrompt?: string;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
 function oneLine(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const text = value.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
   if (!text) return undefined;
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return text.length > max ? `${headChars(text, max - 1)}…` : text;
 }
 
 function dimension(value: unknown): number | undefined {
@@ -239,7 +242,7 @@ export function imageToolReferenceOfActivityPayload(payload: unknown): ImageTool
 }
 
 // ---------------------------------------------------------------------------
-// Image sources an agent names (tool arguments and Markdown, §6.1 / §9.2)
+// Image sources an agent names (tool arguments and Markdown)
 // ---------------------------------------------------------------------------
 
 /** The newest image of a chat is `recent:1`; this many back is the limit. */

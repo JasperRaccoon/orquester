@@ -1,7 +1,7 @@
 /**
  * Agent Profiles — the daemon's socket-only route the agent host calls before every provider
- * session start of a profile thread (`daemonRoutesForHost.threadLaunchProfile`, spec 2026-10-18
- * §5.6, §6.5): the thread's current prepared profile and launch fields, or a refusal the host
+ * session start of a profile thread (`daemonRoutesForHost.threadLaunchProfile`):
+ * the thread's current prepared profile and launch fields, or a refusal the host
  * fails the start with.
  *
  * Registered ONLY on the unix-socket app, never on remote HTTP, and it requires the agent host's

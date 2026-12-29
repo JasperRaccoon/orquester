@@ -1,4 +1,4 @@
-// Automated workflows — the schedule trigger (spec §6.1).
+// Automated workflows — the schedule trigger.
 //
 // croner only COMPUTES fire times (`nextScheduleRun`); this module owns the one timer. Per enabled
 // `trigger.schedule` node a cursor lives in `workflow-state.json` under `<workflowId>:<nodeId>`:
@@ -166,10 +166,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const nextRunAt = computeNext(trigger.key, cursor.cron, cursor.timezone, now);
       const firedAt = now.toISOString();
       const persisted = await writeCursors((draft) => {
-        const live = draft[trigger.key];
-        // An edit that landed meanwhile owns the cursor.
-        if (!live || live.nextRunAt !== cursor.nextRunAt || live.cron !== cursor.cron) return;
-        draft[trigger.key] = { ...live, nextRunAt, lastFiredAt: fire ? firedAt : live.lastFiredAt };
+        draft[trigger.key] = { ...cursor, nextRunAt, lastFiredAt: fire ? firedAt : cursor.lastFiredAt };
       });
       if (stopped) return;
       // The advanced cursor is in memory but not on disk: skip this one run (a crash now must not

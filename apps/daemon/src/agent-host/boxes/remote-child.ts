@@ -1,5 +1,5 @@
 /**
- * Agent host — a provider child that runs in a box (spec 2026-10-19 §8.5):
+ * Agent host — a provider child that runs in a box:
  * the remote variant of `spawnProviderChild` (`support/spawn.ts`), with the
  * same {@link ProviderChild} shape, so a session drives it exactly as it
  * drives a local child.
@@ -54,7 +54,7 @@ import { DEFAULT_KILL_GRACE_MS, type ChildExitReason, type ProviderChild } from 
  */
 const DETACHED_BUFFER_BYTES = 128 * 1024 * 1024;
 
-/** How long a detached child waits for its box link to come back (spec §9.2 decides the box's fate). */
+/** How long a detached child waits for its box link to come back (the workflow decides the box's fate). */
 export const BOX_REATTACH_DEADLINE_MS = 15 * 60_000;
 
 /**
@@ -472,7 +472,6 @@ export function spawnBoxChild(options: SpawnBoxChildOptions): BoxProviderChild {
     stdin,
     stdout,
     stderr,
-    process: null,
     exited,
     hasExited: () => reason !== null,
     exitReason: () => reason,

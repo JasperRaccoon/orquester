@@ -1,5 +1,5 @@
 /**
- * Session tools as the timeline reads them (design 2026-10-14 §1.1, §1.5):
+ * Session tools as the timeline reads them:
  * every provider's spelling, and the reference fields kept through slimming.
  */
 

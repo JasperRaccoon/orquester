@@ -1,5 +1,5 @@
 /**
- * Screenshots kept for chat rows (devices spec §9): the last {@link SCREENSHOTS_PER_LEASE} of each
+ * Screenshots kept for chat rows: the last {@link SCREENSHOTS_PER_LEASE} of each
  * lease under `deviceScreenshotsDir` as `<leaseId>/<screenshotId>.<png|jpg>`, with a `thread` file
  * naming the chat, so a `deviceRef` thumbnail still loads after its lease ended and everything of a
  * chat goes when the chat closes. Ids are generated here and checked on every read: a request can
@@ -7,8 +7,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { listIds } from "../desktops/screenshots.ts";
 
 const SCREENSHOTS_PER_LEASE = 20;
 
@@ -38,7 +40,7 @@ export class DeviceScreenshots {
         this.logger.warn("[devices] could not keep a screenshot", error instanceof Error ? error.message : String(error));
         return null;
       }
-      const ids = this.kept.get(leaseId) ?? (await this.listIds(leaseDir));
+      const ids = this.kept.get(leaseId) ?? (await listIds(leaseDir));
       if (!ids.includes(id)) ids.push(id);
       while (ids.length > SCREENSHOTS_PER_LEASE) {
         const old = ids.shift()!;
@@ -65,8 +67,25 @@ export class DeviceScreenshots {
     return null;
   }
 
-  /** The chat closed: every screenshot of its leases goes. */
-  async forgetThread(threadId: string): Promise<void> {
+  /** The chat closed: every screenshot of its leases goes (after any write still running). */
+  forgetThread(threadId: string): Promise<void> {
+    return this.forget((owner) => owner === threadId);
+  }
+
+  /** The screenshots of every chat `threadExists` denies go: what an earlier daemon left of chats that closed. */
+  forgetMissingThreads(threadExists: (threadId: string) => boolean): Promise<void> {
+    return this.forget((owner) => !threadExists(owner));
+  }
+
+  /** Queued: the directory of every lease whose chat is `gone` is removed. */
+  private forget(gone: (threadId: string) => boolean): Promise<void> {
+    const run = (): Promise<void> => this.removeThreads(gone);
+    const result = this.writes.then(run, run);
+    this.writes = result;
+    return result;
+  }
+
+  private async removeThreads(gone: (threadId: string) => boolean): Promise<void> {
     let leases: string[];
     try {
       leases = await readdir(this.dir);
@@ -76,20 +95,9 @@ export class DeviceScreenshots {
     for (const leaseId of leases) {
       if (!LEASE_ID.test(leaseId)) continue;
       const owner = await readFile(join(this.dir, leaseId, "thread"), "utf8").catch(() => null);
-      if (owner !== threadId) continue;
+      if (owner === null || !gone(owner)) continue;
       this.kept.delete(leaseId);
       await rm(join(this.dir, leaseId), { recursive: true, force: true }).catch(() => undefined);
     }
-  }
-
-  /** The ids on disk, oldest first. */
-  private async listIds(leaseDir: string): Promise<string[]> {
-    const names = await readdir(leaseDir).catch(() => [] as string[]);
-    const shots = await Promise.all(
-      names
-        .filter((name) => /\.(png|jpg)$/.test(name))
-        .map(async (name) => ({ id: name.replace(/\.(png|jpg)$/, ""), at: (await stat(join(leaseDir, name)).catch(() => null))?.mtimeMs ?? 0 }))
-    );
-    return shots.sort((a, b) => a.at - b.at).map((shot) => shot.id);
   }
 }

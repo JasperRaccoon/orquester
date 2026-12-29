@@ -100,7 +100,8 @@ export class SecondFactorStore {
     try {
       this.state = parseAuthSecondFactorFile(JSON.parse(text));
     } catch (error) {
-      this.markUnavailable(`does not parse (${error instanceof Error ? error.message : String(error)})`);
+      // A JSON error's message can quote the text, the authenticator secret included.
+      this.markUnavailable(`does not parse (${error instanceof SyntaxError ? "not JSON" : error instanceof Error ? error.message : String(error)})`);
       return;
     }
     if (this.state.unreadableRecoveryCodes.length > 0) {
@@ -112,11 +113,6 @@ export class SecondFactorStore {
     this.unavailable = true;
     this.state = createDefaultAuthSecondFactorFile();
     this.opts.logger?.error(`auth-second-factor.json ${detail}; two-step sign-in counts as on and no password login can finish until it is fixed (or reset with \`deploy.sh reset-2fa\`) and the daemon restarts.`);
-  }
-
-  /** Wait for every queued write (failed ones included). */
-  flush(): Promise<void> {
-    return this.writes;
   }
 
   /**

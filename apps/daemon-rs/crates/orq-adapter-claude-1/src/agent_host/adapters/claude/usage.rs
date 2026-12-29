@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/usage.ts
 //!
-//! Claude adapter: token usage and subscription windows (spec §4.1, §4.2, §4.5 "Token usage").
+//! Claude adapter: token usage and subscription windows.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts` (the usage normalisers) and
 //! `apps/server/src/provider/Layers/claudeUsageLimits.ts`.
 //!
 //! Two sources produce the same window ids so a turn-driven `rate_limit_event` lands on the row the probe's `get_usage` established:
 //! - `usage_EXPERIMENTAL…` (during the probe) reports every window at once as 0–100 percentages with ISO reset times.
-//! - `rate_limit_event` (streamed during a turn) names one window at a time, with an epoch-seconds reset and, on CLI 2.1.210, **no
-//!   percentage at all** (fixtures/claude README observation 16), which is why that path can only mark the cached snapshot stale.
+//! - `rate_limit_event` (streamed during a turn) carries both account windows as 0–1 fractions with epoch-seconds resets on CLI
+//!   2.1.280; a 2.1.210 frame has no percentage (fixtures/claude README observation 16) and only marks the cached snapshot stale.
 //!
 //! An `unknown` argument is an `Option<&Value>`: `None` is JS `undefined`, so `record.get("key")` passes as it is.
 use super::classify::non_negative_int;
@@ -19,7 +19,6 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::date::Date;
 use rt::json::{self, Map, Value};
 use rt::{Error, KeyOrder, Result, num, str16};
-use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
 
 const SESSION_MINS: i64 = 5 * 60;
@@ -66,24 +65,14 @@ fn total_processed_tokens_of(usage: &Map<String, Value>) -> Option<i64> {
 }
 
 /// The context-meter snapshot, plus `last_used_tokens`: the before-value a compaction boundary reports. `ThreadTokenUsage` on the wire
-/// has no such field (§4.2 puts it on `thread.state.changed {beforeTokens}` instead), so it stays internal to this module and its
+/// has no such field (it is on `thread.state.changed {beforeTokens}` instead), so it stays internal to this module and its
 /// caller. TS `extends ThreadTokenUsage`: the wire fields are reached by deref.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClaudeTokenUsageSnapshot {
     pub base: ThreadTokenUsage,
     pub last_used_tokens: Option<i64>,
 }
-impl Deref for ClaudeTokenUsageSnapshot {
-    type Target = ThreadTokenUsage;
-    fn deref(&self) -> &ThreadTokenUsage {
-        &self.base
-    }
-}
-impl DerefMut for ClaudeTokenUsageSnapshot {
-    fn deref_mut(&mut self) -> &mut ThreadTokenUsage {
-        &mut self.base
-    }
-}
+rt::extends!(ClaudeTokenUsageSnapshot.base: ThreadTokenUsage);
 
 /// What [`make_token_usage_snapshot`] reads.
 #[derive(Default)]
@@ -91,7 +80,6 @@ struct SnapshotInput {
     active_tokens: i64,
     context_window: Option<i64>,
     total_processed_tokens: Option<i64>,
-    last_used_tokens: Option<i64>,
 }
 
 fn make_token_usage_snapshot(input: SnapshotInput) -> Option<ClaudeTokenUsageSnapshot> {
@@ -108,7 +96,7 @@ fn make_token_usage_snapshot(input: SnapshotInput) -> Option<ClaudeTokenUsageSna
             key_order: KeyOrder::of(&["usedTokens", "totalProcessedTokens", "maxTokens"]),
             ..Default::default()
         },
-        last_used_tokens: Some(input.last_used_tokens.unwrap_or(used_tokens)),
+        last_used_tokens: None,
     })
 }
 
@@ -120,7 +108,7 @@ pub fn normalize_active_token_usage(
 ) -> Option<ClaudeTokenUsageSnapshot> {
     let usage = json::record(value)?;
     let active_tokens = total_processed_tokens_of(last_claude_usage_iteration(usage).unwrap_or(usage))?;
-    make_token_usage_snapshot(SnapshotInput { active_tokens, context_window, total_processed_tokens, last_used_tokens: None })
+    make_token_usage_snapshot(SnapshotInput { active_tokens, context_window, total_processed_tokens })
 }
 
 const PROMPT_CACHE_1H_MS: i64 = 60 * 60_000;
@@ -147,7 +135,7 @@ pub fn to_thread_token_usage(snapshot: &ClaudeTokenUsageSnapshot) -> ThreadToken
     snapshot.base.clone()
 }
 
-/// `result.modelUsage` → §7.6's "total processed across the thread".
+/// `result.modelUsage` → the "total processed across the thread".
 ///
 /// `result.usage` cannot answer this: the SDK documents it as *"MAIN AGENT LOOP ONLY — excludes Task subagent, sidechain, and auxiliary
 /// model calls, and is per-turn in streaming-input sessions"*. `modelUsage` is the opposite: every model call through the query
@@ -199,7 +187,7 @@ pub fn context_usage_snapshot(
             key_order: KeyOrder::of(&["usedTokens", "compactsAutomatically", "maxTokens", "autoCompactAtTokens", "totalProcessedTokens"]),
             ..Default::default()
         },
-        last_used_tokens: Some(used_tokens),
+        last_used_tokens: None,
     })
 }
 
@@ -235,7 +223,7 @@ pub struct NormalizeTurnTokenUsageInput<'a> {
     pub terminal_status: RuntimeTurnState,
 }
 
-/// `result.usage` → the turn rollup of §4.2. `complete` only when the turn really ended successfully AND both totals are present;
+/// `result.usage` → the turn rollup. `complete` only when the turn really ended successfully AND both totals are present;
 /// `partial` when every included count is valid but the turn total is not known; `unavailable` when the turn produced none.
 pub fn normalize_turn_token_usage(input: NormalizeTurnTokenUsageInput<'_>) -> TurnTokenUsage {
     let NormalizeTurnTokenUsageInput { usage, result_subtype, has_subagents, terminal_status } = input;
@@ -302,7 +290,6 @@ pub fn compact_boundary_snapshot(input: CompactBoundarySnapshotInput<'_>) -> Opt
     let pre_tokens = finite_non_negative_integer(metadata.get("pre_tokens"));
     let mut snapshot = make_token_usage_snapshot(SnapshotInput {
         active_tokens: finite_non_negative_integer(metadata.get("post_tokens"))?,
-        last_used_tokens: pre_tokens,
         context_window: input.context_window,
         total_processed_tokens: input.total_processed_tokens,
     })?;
@@ -426,8 +413,8 @@ fn window_from_limits_row(row: &Value) -> Option<ProviderUsageWindow> {
     match kind {
         "session" => Some(session_window(used_percent, resets_at)),
         "weekly_all" => Some(weekly_window(used_percent, resets_at)),
-        // Two scoped rows would collapse onto one id without a discriminator, so an unnamed scope is skipped rather than merged
-        // (§4.1 "stable id").
+        // Two scoped rows would collapse onto one id without a
+        // discriminator, so an unnamed scope is skipped rather than merged.
         "weekly_scoped" => {
             let display_name = scope_display_name(row).filter(|name| !name.is_empty())?;
             Some(scoped_window(display_name, used_percent, resets_at))
@@ -436,7 +423,7 @@ fn window_from_limits_row(row: &Value) -> Option<ProviderUsageWindow> {
     }
 }
 
-/// The `usage_EXPERIMENTAL…` response → §4.1's `usageLimits`. The modern `rate_limits.limits[]` array is preferred; the legacy
+/// The `usage_EXPERIMENTAL…` response → the `usageLimits`. The modern `rate_limits.limits[]` array is preferred; the legacy
 /// `five_hour`/`seven_day`/`model_scoped` map is the fallback for a CLI that does not ship it. The dozen `null` codename windows beside
 /// them are skipped rather than rendered. `Err`: a `null` in `limits[]`, on which TS throws.
 pub fn usage_response_to_limits(input: UsageResponseToLimitsInput<'_>) -> Result<ClaudeUsageLimits> {
@@ -576,7 +563,7 @@ pub struct DescribeUsageLimitInput<'a> {
 }
 
 /// A rejected window parks the turn inside the SDK: no further messages arrive and no result lands, so without this row the thread just
-/// spins (§4.5 "Traps"). The wait is stated as a duration rather than a wall-clock time because this renders on the host and is read on
+/// spins. The wait is stated as a duration rather than a wall-clock time because this renders on the host and is read on
 /// clients in other timezones.
 pub fn describe_usage_limit(input: DescribeUsageLimitInput<'_>) -> String {
     let record = json::record(input.info);
@@ -606,7 +593,7 @@ fn format_usage_limit_wait(wait_ms: f64) -> String {
 }
 
 /// The ISO time a `rate_limit_info` window resets (`resetsAt` is epoch SECONDS on the wire), for the structured `resetsAt` a
-/// usage-limit warning or error carries (workflows §5.4). `None` when the frame names none.
+/// usage-limit warning or error carries. `None` when the frame names none.
 pub fn rate_limit_resets_at_iso(info: Option<&Value>) -> Option<String> {
     iso_from_epoch_seconds(json::record(info)?.get("resetsAt"))
 }

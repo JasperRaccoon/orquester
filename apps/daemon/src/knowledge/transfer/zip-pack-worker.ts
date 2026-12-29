@@ -4,7 +4,7 @@
  * parallel), then writes the batch's records into the zip at the next offsets in one write, in the
  * order given. Answers the new offset and the central directory records; the main thread only
  * writes the end of the zip. It runs with tsx registered (`ts-worker.ts`) and imports only
- * `zip-writer.ts` and Node built-ins.
+ * `zip-writer.ts`, `zip-records.ts` and Node built-ins.
  */
 
 import { open, readFile } from "node:fs/promises";
@@ -12,7 +12,8 @@ import { promisify } from "node:util";
 import { deflateRaw } from "node:zlib";
 import { parentPort } from "node:worker_threads";
 
-import { END_RECORDS_MAX, zipEntryRecords, type ZipPackReply, type ZipPackRequest } from "./zip-writer.ts";
+import { zipEntryRecords } from "../../zip-records.ts";
+import { END_RECORDS_MAX, writeAllAt, type ZipPackReply, type ZipPackRequest } from "./zip-writer.ts";
 
 const port = parentPort;
 if (!port) throw new Error("zip-pack-worker.ts runs only as a worker thread");
@@ -61,8 +62,7 @@ async function pack(request: ZipPackRequest): Promise<Extract<ZipPackReply, { ok
         centralBytes += central.length;
       }
       if (written > 0) {
-        const batch = Buffer.concat(records);
-        await file.write(batch, 0, batch.length, offset);
+        await writeAllAt(file, Buffer.concat(records), offset);
         offset += written;
       }
     }

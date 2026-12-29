@@ -1,5 +1,5 @@
 /**
- * `tailscale serve` on the owner's device machine (tailnet machines spec §4.5 item 1): the stream
+ * `tailscale serve` on the owner's device machine: the stream
  * gate's loopback port behind the machine's own MagicDNS HTTPS name, so an HTTPS Orquester page
  * can stream from it (a valid certificate, no mixed-content block). Everything runs ON the machine
  * through its box link, with the same CLI handling as the daemon's own serve route
@@ -27,7 +27,7 @@ import {
   type TailscaleSnapshot
 } from "../../boxes/tailscale/local.ts";
 import { chooseHttpsPort, decideHttps, ownHttpsRoutes } from "../../tailnet/decide.ts";
-import { execRemote } from "../hosts/box/remote.ts";
+import { execRemote, probeValues } from "../hosts/box/remote.ts";
 
 /** HTTPS ports tried, in order, for a machine's direct stream (apart from the daemon's own 10000–10005). */
 export const GATE_SERVE_PORTS: readonly number[] = [10043, 10044, 10045, 10046, 10047, 8444];
@@ -49,11 +49,7 @@ printf 'uid=%s\\n' "$(id -u 2>/dev/null)"
 `;
 
 export function parseTailscaleLocate(stdout: string): MachineTailscaleCli {
-  const values = new Map<string, string>();
-  for (const line of stdout.split(/\r?\n/)) {
-    const at = line.indexOf("=");
-    if (at > 0) values.set(line.slice(0, at), line.slice(at + 1).trim());
-  }
+  const values = probeValues(stdout);
   const uid = Number(values.get("uid"));
   return { cli: values.get("cli") || null, user: values.get("user") || null, uid: values.get("uid") && Number.isInteger(uid) ? uid : null };
 }

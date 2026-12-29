@@ -27,10 +27,6 @@ pub struct BoxGuiChrome {
 /// What the probe found in a box.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoxGuiFacts {
-    /// `/etc/os-release` ID, ID_LIKE (split) and VERSION_ID; empty when unknown.
-    pub os_id: String,
-    pub os_like: Vec<String>,
-    pub os_version: String,
     /// `uname -m`: "x86_64", "aarch64"…
     pub machine: String,
     /// Effective uid in the box; `None` when unreadable.
@@ -52,6 +48,8 @@ pub struct BoxGuiFacts {
     pub fonts: bool,
     /// Desktop part only: whether each of voxl's runtime libraries ([`VOXL_LIBRARIES`]) is installed, by soname; absent = not probed.
     pub libraries: IndexMap<String, bool>,
+    /// Desktop part only: optional packages an install cannot add: already installed, or not in the box's package lists.
+    pub uninstallable: Vec<String>,
     /// Browser part only: a font with CJK glyphs is installed (else Chinese, Japanese and Korean pages show boxes).
     pub cjk_fonts: bool,
     /// Browser part only: a color emoji font is installed.
@@ -70,7 +68,7 @@ pub struct VoxlLibrary {
     pub rpm: &'static [&'static str],
 }
 
-/// voxl's runtime libraries (spec 2026-11-10 §5: the host's voxl binary runs in the VM when they are there; its direct `NEEDED` entries beside libc),
+/// voxl's runtime libraries (the host's voxl binary runs in the VM when they are there; its direct `NEEDED` entries beside libc),
 /// with their packages. Optional like sound: a VM without them streams with RFB.
 pub const VOXL_LIBRARIES: &[VoxlLibrary] = &[
     VoxlLibrary { soname: "libx264.so.164", apt: "libx264-164", rpm: &["x264-libs"] },
@@ -104,11 +102,6 @@ pub fn gui_probe_script(parts: GuiProbeParts) -> String {
         "LC_ALL=C".into(),
         "export PATH LC_ALL".into(),
         r#"kv() { printf '%s=%s\n' "$1" "$2"; }"#.into(),
-        "if [ -r /etc/os-release ]; then".into(),
-        r#"  kv os-id "$(. /etc/os-release && printf '%s' "${ID:-}")""#.into(),
-        r#"  kv os-like "$(. /etc/os-release && printf '%s' "${ID_LIKE:-}")""#.into(),
-        r#"  kv os-version "$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")""#.into(),
-        "fi".into(),
         r#"kv machine "$(uname -m)""#.into(),
         r#"kv uid "$(id -u)""#.into(),
         r#"if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then kv sudo 1; else kv sudo 0; fi"#.into(),
@@ -134,6 +127,27 @@ pub fn gui_probe_script(parts: GuiProbeParts) -> String {
             format!("for l in {}; do", VOXL_LIBRARIES.iter().map(|lib| lib.soname).collect::<Vec<_>>().join(" ")),
             r#"  f=0; for d in /usr/lib /usr/lib64 /usr/lib/*-linux-gnu /lib /lib64 /lib/*-linux-gnu; do if [ -e "$d/$l" ]; then f=1; break; fi; done"#.into(),
             r#"  kv "lib:$l" "$f""#.into(),
+            "done".into(),
+            // The package lists are trusted only when they have openbox, which every supported distro ships beside the optional packages: a fresh
+            // box often has no lists, or only part of them. dnf and yum name an installed openbox without any list, under "Installed Packages";
+            // with --showduplicates the lists offer the installed version too.
+            "names=; known=".into(),
+            "case $pm in".into(),
+            format!("  apt-get) names='{}'", optional_package_names(BoxPackageManager::Apt)),
+            "    known=$(apt-cache madison openbox $names 2>/dev/null | awk '{ print $1 }') ;;".into(),
+            format!("  dnf | yum) names='{}'", optional_package_names(BoxPackageManager::Dnf)),
+            r#"    as_root=; [ "$(id -u)" = 0 ] || as_root="sudo -n""#.into(),
+            r#"    if list=$($as_root "$pm" -C -q list --showduplicates openbox $names 2>/dev/null </dev/null); then"#.into(),
+            r#"      known=$(printf '%s\n' "$list" | awk '/^[A-Z][a-z]+ [Pp]ackages$/ { skip = $1 == "Installed"; next } !skip { sub(/\.[^.]*$/, "", $1); print $1 }')"#.into(),
+            "    fi ;;".into(),
+            "esac".into(),
+            r#"known=" $(echo $known) ""#.into(),
+            "installed() {".into(),
+            r#"  if [ "$pm" = apt-get ]; then dpkg-query -W -f='${db:Status-Status}\n' "$1" 2>/dev/null | grep -qx installed; else rpm -q "$1" >/dev/null 2>&1; fi"#.into(),
+            "}".into(),
+            "for p in $names; do".into(),
+            r#"  if installed "$p"; then kv uninstallable "$p"; continue; fi"#.into(),
+            r#"  case $known in *" $p "*) ;; *" openbox "*) kv uninstallable "$p" ;; esac"#.into(),
             "done".into(),
         ]);
     }
@@ -212,11 +226,6 @@ pub fn parse_gui_probe(stdout: &str) -> BoxGuiFacts {
         }
         let filled = || (!value.is_empty()).then(|| value.to_string());
         match key {
-            "os-id" => facts.os_id = value.to_lowercase(),
-            "os-like" => {
-                facts.os_like = rt::re!(r"\s+").split(&value.to_lowercase()).into_iter().filter(|word| !word.is_empty()).map(str::to_owned).collect()
-            }
-            "os-version" => facts.os_version = value.into(),
             "machine" => facts.machine = value.into(),
             "uid" => facts.uid = if rt::re!(r"^\d+$").test(value) { value.parse().ok() } else { None },
             "sudo" => facts.sudo = value == "1",
@@ -229,6 +238,7 @@ pub fn parse_gui_probe(stdout: &str) -> BoxGuiFacts {
             "fonts" => facts.fonts = value == "1",
             "cjk-fonts" => facts.cjk_fonts = value == "1",
             "emoji-font" => facts.emoji_font = value == "1",
+            "uninstallable" => facts.uninstallable.push(value.into()),
             "chrome" => chrome_path = value.starts_with('/').then(|| value.into()),
             "chrome-version" => chrome_version = value.into(),
             "chrome-skip" => facts.chrome_skipped.push(value.into()),
@@ -276,6 +286,15 @@ pub static DESKTOP_PACKAGES: LazyLock<Vec<DesktopPackage>> = LazyLock::new(|| {
     own.into_iter().chain(VOXL_LIBRARIES.iter().map(|lib| package(lib.apt, lib.rpm, false))).collect()
 });
 
+fn package_names(apt: &'static str, rpm: &'static [&'static str], manager: BoxPackageManager) -> PackageChoice {
+    if manager == BoxPackageManager::Apt { vec![apt] } else { rpm.to_vec() }
+}
+
+fn optional_package_names(manager: BoxPackageManager) -> String {
+    let names = DESKTOP_PACKAGES.iter().filter(|pkg| !pkg.required).flat_map(|pkg| package_names(pkg.apt, pkg.rpm, manager));
+    names.collect::<Vec<_>>().join(" ")
+}
+
 rt::string_enum! {
     /// The [`BoxGuiFacts`] field a browser font package answers for.
     pub enum BrowserFontFact { CjkFonts = "cjkFonts", EmojiFont = "emojiFont" }
@@ -312,7 +331,7 @@ pub fn browser_font_choices(facts: &BoxGuiFacts, manager: BoxPackageManager) -> 
             BrowserFontFact::CjkFonts => !facts.cjk_fonts,
             BrowserFontFact::EmojiFont => !facts.emoji_font,
         })
-        .map(|pkg| if manager == BoxPackageManager::Apt { vec![pkg.apt] } else { pkg.rpm.to_vec() })
+        .map(|pkg| package_names(pkg.apt, pkg.rpm, manager))
         .collect()
 }
 
@@ -322,7 +341,7 @@ pub type PackageChoice = Vec<&'static str>;
 /// What [`desktop_install_plan`] found to install.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DesktopInstallPlan {
-    /// Ubuntu names of everything missing (the status' rules plus the terminal and fonts).
+    /// Ubuntu names of everything missing (the status' rules plus the terminal and fonts) that can be installed.
     pub missing: Vec<String>,
     pub required: Vec<PackageChoice>,
     pub optional: Vec<PackageChoice>,
@@ -364,8 +383,14 @@ pub fn desktop_install_plan(facts: &BoxGuiFacts, missing_packages: &[String], ma
     }
     let mut plan = DesktopInstallPlan::default();
     for pkg in DESKTOP_PACKAGES.iter().filter(|pkg| missing.contains(pkg.apt)) {
+        let mut choice = package_names(pkg.apt, pkg.rpm, manager);
+        if !pkg.required {
+            choice.retain(|name| !facts.uninstallable.iter().any(|other| other == name));
+        }
+        if choice.is_empty() {
+            continue;
+        }
         plan.missing.push(pkg.apt.into());
-        let choice = if manager == BoxPackageManager::Apt { vec![pkg.apt] } else { pkg.rpm.to_vec() };
         if pkg.required { plan.required.push(choice) } else { plan.optional.push(choice) }
     }
     plan
@@ -426,18 +451,9 @@ pub fn non_linux_desktop_status() -> DesktopHostStatus {
 pub const NON_LINUX_DESKTOP: &str = "Desktops run only in Linux VMs.";
 pub const NON_LINUX_BROWSER: &str = "The in-box browser runs only in Linux VMs.";
 
-rt::string_enum! {
-    /// Chrome's Linux builds (Google's deb/rpm repositories).
-    pub enum ChromeArch { Amd64 = "amd64", Arm64 = "arm64" }
-}
-
-/// The Chrome build for a `uname -m`: x86-64 and arm64 have one.
-pub fn chrome_arch(machine: &str) -> Option<ChromeArch> {
-    match machine {
-        "x86_64" | "amd64" => Some(ChromeArch::Amd64),
-        "aarch64" | "arm64" => Some(ChromeArch::Arm64),
-        _ => None,
-    }
+/// Whether Google's deb/rpm repositories have a Chrome for this `uname -m` (x86-64 and arm64).
+pub fn chrome_supports(machine: &str) -> bool {
+    matches!(machine, "x86_64" | "amd64" | "aarch64" | "arm64")
 }
 
 #[cfg(test)]

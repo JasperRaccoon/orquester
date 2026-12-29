@@ -41,7 +41,8 @@ impl Recording {
             Ok(())
         })
     }
-    /// Finds the command where the recording has it: next, or a little later when something else came of the same event.
+    /// The command must be the next one the recording has, though what Chromium said before it may still be to play. The
+    /// look-ahead only tells a wrong order from an unknown command.
     fn command(&self, command: &Value) {
         let without_id = |c: &Value| {
             let mut params = c.get("params").cloned();
@@ -242,8 +243,6 @@ async fn tabs() {
     r.step("proxy", goto("http://nowhere.test/", vec![]).await);
     r.step("file", goto("file:///no/such/file", vec![]).await);
     r.step("blank", goto("about:blank", vec![]).await);
-    r.step("set content", page.set_content(&html("<p>set</p>", "Set"), Default::default()).await);
-    r.step("content", page.content().await);
     r.step("raw error", cdp.send("Page.navigate", json!({})).await);
     r.step("raw unknown", cdp.send("No.such", Value::Null).await);
     r.step("raw", cdp.send("Runtime.evaluate", json!({ "expression": "1+1" })).await);
@@ -251,7 +250,6 @@ async fn tabs() {
     r.step("detached", cdp.send("Runtime.enable", Value::Null).await);
     r.step("detach twice", cdp.detach().await);
     r.note("steps", json!({ "detached": cdp.detached() }));
-    page.bring_to_front().await.unwrap();
     page.close().await.unwrap();
     r.step("closed goto", goto("about:blank", vec![]).await);
     r.step("closed evaluate", page.evaluate("1").await);
@@ -381,8 +379,7 @@ fn clip(x: f64, y: f64, width: f64, height: f64, scale: Option<f64>) -> Option<S
 #[rt::test]
 async fn preview() {
     let r = Recording::load("preview");
-    let download_behavior = Some(DownloadBehavior { policy: DownloadPolicy::Deny, download_path: None });
-    let browser = connect(ConnectOptions { transport: Some(r.transport()), default_viewport: None, download_behavior, ..Default::default() }).await.unwrap();
+    let browser = connect(ConnectOptions { transport: Some(r.transport()), default_viewport: None, deny_downloads: true, ..Default::default() }).await.unwrap();
     let page = browser.new_page().await.unwrap();
     listen(&page, &r);
     page.evaluate_on_new_document("delete window.RTCPeerConnection;").await.unwrap();
@@ -420,7 +417,7 @@ async fn preview() {
         let at = m.location();
         let mut location = json!({ "url": at.url, "lineNumber": at.line_number, "columnNumber": at.column_number });
         location.as_object_mut().unwrap().retain(|_, v| !v.is_null());
-        own.note("console", json!([m.message_type(), m.text(), m.args().len(), location, m.stack_trace().len()]));
+        own.note("console", json!([m.message_type(), m.text(), m.args().len(), location]));
     });
     let own = r.clone();
     e.pageerror.on(move |e| {
@@ -435,9 +432,8 @@ async fn preview() {
     r.note("steps", json!({ "url": page.url(), "frames": frames }));
     r.step("body", async {
         let x = goto("json").await?.unwrap();
-        let (text, bytes) = (x.text().await?, x.buffer().await?);
         let request = x.request();
-        Ok(json!([x.status(), x.status_text(), text, bytes.len(), request.redirect_chain().len(), request.response().is_some_and(|y| y.url() == x.url())]))
+        Ok(json!([x.status(), x.status_text(), request.redirect_chain().len(), request.response().is_some_and(|y| y.url() == x.url())]))
     }.await);
     r.step("no content", goto("empty").await);
     r.step("missing", goto("missing").await);
@@ -469,14 +465,11 @@ async fn preview() {
     let jpeg = Some(ImageFormat::Jpeg);
     let options = ScreenshotOptions { image_type: jpeg, quality: Some(40.0), clip: clip(0.0, 0.0, 20.0, 20.0, None), capture_beyond_viewport: Some(true), ..none() };
     r.step("jpeg", shot(options).await.map(|d| d[..4].to_owned()));
-    r.step("full page", size(shot(ScreenshotOptions { full_page: true, ..none() }).await));
-    r.step("full page in viewport", size(shot(ScreenshotOptions { full_page: true, capture_beyond_viewport: Some(false), omit_background: true, ..none() }).await));
     r.step("quality too high", shot(ScreenshotOptions { image_type: jpeg, quality: Some(101.0), ..none() }).await);
     r.step("quality of png", shot(ScreenshotOptions { quality: Some(10.0), ..none() }).await);
     r.step("quality of png named", shot(ScreenshotOptions { image_type: png, quality: Some(0.0), ..none() }).await);
     r.step("no width", shot(ScreenshotOptions { clip: clip(0.0, 0.0, 0.0, 1.0, None), ..none() }).await);
     r.step("no height", shot(ScreenshotOptions { clip: clip(0.0, 0.0, 1.0, -1.0, None), ..none() }).await);
-    r.step("clip and full page", shot(ScreenshotOptions { full_page: true, clip: clip(0.0, 0.0, 1.0, 1.0, None), ..none() }).await);
     let mobile = Viewport { width: 200, height: 300, device_scale_factor: Some(2.0), is_mobile: true, has_touch: true, is_landscape: true };
     r.step("mobile", page.set_viewport(Some(mobile)).await);
     r.step("ratio", page.evaluate("devicePixelRatio + ' ' + innerHeight").await);
@@ -533,31 +526,11 @@ async fn extras() {
     gone.await;
     r.note("steps", json!({ "workers": page.workers().len() }));
 
-    let own = r.clone();
-    e.dialog.on(move |d| {
-        own.note("dialogs", json!([d.dialog_type(), d.message(), d.default_value()]));
-        let (own, d) = (own.clone(), d.clone());
-        rt::spawn(async move {
-            match (d.dialog_type(), d.message()) {
-                ("prompt", _) => d.accept(Some("typed")).await.unwrap(),
-                (_, "no") => d.dismiss().await.unwrap(),
-                _ => d.accept(None).await.unwrap(),
-            }
-            own.step("dialog again", d.accept(None).await);
-            own.step("dialog dismissed again", d.dismiss().await);
-        })
-        .detach();
-    });
-    for (what, source) in [("alert", "alert('hey')"), ("confirm", "confirm('yes')"), ("confirm no", "confirm('no')"), ("prompt", "prompt('name?', 'x')")] {
-        r.step(what, page.evaluate(source).await);
-    }
-
-    let popup = next(&e.popup, |_| true);
+    let popup = next(&browser.events().targetcreated, |t| t.target_type() == TargetType::Page);
     page.evaluate("window.open('about:blank#popup'); 0").await.unwrap();
-    let opened = popup.await.unwrap();
+    let opened = popup.await.page().await.unwrap().unwrap();
     let targets: Vec<_> = browser.targets().iter().map(|t| t.target_type().as_str()).collect();
-    let opener = opened.target().unwrap().opener().unwrap();
-    r.note("steps", json!({ "popup": opened.url(), "pages": browser.pages().await.unwrap().len(), "targets": targets, "opener": Rc::ptr_eq(&opener, &page.target().unwrap()) }));
+    r.note("steps", json!({ "popup": opened.url(), "pages": browser.pages().await.unwrap().len(), "targets": targets }));
     opened.close().await.unwrap();
 
     let attached = next(&e.frameattached, |_| true);
@@ -718,15 +691,12 @@ async fn server() {
     r.step("redirected", async {
         let x = goto("/from", vec![]).await?.unwrap();
         let chain: Vec<Value> = x.request().redirect_chain().iter().map(|q| json!([q.url(), q.response().unwrap().status()])).collect();
-        Ok(json!([x.url(), chain, x.text().await?.encode_utf16().count()]))
+        Ok(json!([x.url(), chain]))
     }.await);
-    let x = goto("/from", vec![]).await.unwrap().unwrap();
-    r.step("redirect body", x.request().redirect_chain()[0].response().unwrap().buffer().await.map(|_| ()));
     r.step("reload", page.reload(WaitForOptions { wait_until: vec![Load, PuppeteerLifeCycleEvent::NetworkIdle2], ..Default::default() }).await);
-    r.step("slow", goto("/slow", vec![PuppeteerLifeCycleEvent::NetworkIdle0]).await.unwrap().unwrap().text().await);
+    r.step("slow", goto("/slow", vec![PuppeteerLifeCycleEvent::NetworkIdle0]).await);
     r.step("cut", goto("/cut", vec![]).await);
-    let x = goto("/missing", vec![]).await.unwrap().unwrap();
-    r.step("missing", x.text().await.map(|t| json!([x.status(), x.ok(), t])));
+    r.step("missing", goto("/missing", vec![]).await);
     page.close().await.unwrap();
     browser.disconnect().await.unwrap();
     r.at.set(r.transcript.len());

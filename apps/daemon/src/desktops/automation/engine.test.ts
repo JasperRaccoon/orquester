@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, mock, test } from "node:test";
 
 import { MAX_SERVER_MESSAGE_BYTES, X11Error } from "../x11/connection.ts";
 import { encodeSelectionNotify } from "../x11/protocol.ts";
+import { replyFixture } from "../x11/testing.ts";
 import { openDesktopAutomation } from "./engine.ts";
 import { pixelsToRgb } from "./pixels.ts";
 import { DesktopAutomationError, type DesktopAutomation } from "./types.ts";
@@ -202,15 +203,8 @@ class FakeXServer {
     queueMicrotask(() => this.stream.push(buf));
   }
 
-  private reply(sequence: number, byte1: number, fields: Buffer = Buffer.alloc(0), extra: Buffer = Buffer.alloc(0)): void {
-    const buf = Buffer.alloc(32 + extra.length);
-    buf.writeUInt8(1, 0);
-    buf.writeUInt8(byte1, 1);
-    buf.writeUInt16LE(sequence & 0xffff, 2);
-    buf.writeUInt32LE(extra.length / 4, 4);
-    fields.copy(buf, 8);
-    extra.copy(buf, 32);
-    this.out(buf);
+  private reply(sequence: number, byte1: number, fields?: Buffer, extra?: Buffer): void {
+    this.out(replyFixture(sequence, byte1, fields, extra));
   }
 
   private error(request: Request, code: number): void {

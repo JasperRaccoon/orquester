@@ -12,11 +12,10 @@
 //! Every surface reads them off `SessionSummary.scheduledPrompts` (a light view without the full text or attachments); the
 //! full prompt comes back only from a cancel, so "Edit" can put it into the composer.
 
-use super::adapter_types::{InteractionMode, lenient_int, lenient_list};
-use rt::serde_ext::{lenient, lenient_vec};
+use super::adapter_types::InteractionMode;
+use rt::serde_ext::{lenient, lenient_int, lenient_list, lenient_vec};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::ops::{Deref, DerefMut};
 
 /// At most this many scheduled prompts wait on one chat.
 pub const MAX_SCHEDULED_PROMPTS_PER_CHAT: usize = 20;
@@ -33,7 +32,8 @@ rt::string_enum! {
         /// Armed, waiting for its time.
         #[default]
         Scheduled = "scheduled",
-        /// Its time came while the chat was busy (a turn, an approval, a question); it goes out once the chat is idle.
+        /// Due, or sent by the user ahead of its time, while the chat was busy (a turn, an approval, a question) or its host unavailable; it
+        /// goes out once the chat can take it.
         Waiting = "waiting",
         /// Being posted now.
         Sending = "sending",
@@ -92,19 +92,7 @@ pub struct ScheduledPrompt {
     pub origin: rt::Origin,
 }
 rt::as_read!(ScheduledPrompt);
-
-impl Deref for ScheduledPrompt {
-    type Target = ScheduledPromptTurn;
-    fn deref(&self) -> &ScheduledPromptTurn {
-        &self.turn
-    }
-}
-
-impl DerefMut for ScheduledPrompt {
-    fn deref_mut(&mut self) -> &mut ScheduledPromptTurn {
-        &mut self.turn
-    }
-}
+rt::extends!(ScheduledPrompt.turn: ScheduledPromptTurn);
 
 /// One scheduled prompt on `SessionSummary.scheduledPrompts`: everything but the full text and attachments.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,19 +125,6 @@ pub struct ScheduledPromptCreateRequest {
     pub turn: ScheduledPromptTurn,
 }
 
-impl Deref for ScheduledPromptCreateRequest {
-    type Target = ScheduledPromptTurn;
-    fn deref(&self) -> &ScheduledPromptTurn {
-        &self.turn
-    }
-}
-
-impl DerefMut for ScheduledPromptCreateRequest {
-    fn deref_mut(&mut self) -> &mut ScheduledPromptTurn {
-        &mut self.turn
-    }
-}
-
 /// What every scheduled-prompt route answers: the chat's list after the action.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,7 +149,7 @@ pub fn scheduled_prompt_view(prompt: &ScheduledPrompt) -> ScheduledPromptView {
         created_at: prompt.created_at.clone(),
         send_at: prompt.send_at.clone(),
         state: prompt.state,
-        preview: rt::str16::slice(&prompt.input, 0, SCHEDULED_PROMPT_PREVIEW_CHARS as i64).into_owned(),
+        preview: prompt.input[..rt::str16::byte_index(&prompt.input, SCHEDULED_PROMPT_PREVIEW_CHARS)].to_owned(),
         attachment_count: prompt.attachments.as_ref().map_or(0, |attachments| attachments.len() as i64),
         error: prompt.error.clone(),
     }

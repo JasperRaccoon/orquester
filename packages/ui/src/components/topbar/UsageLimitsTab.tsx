@@ -7,10 +7,10 @@ import { useUsageNow, useUsageResetFormat } from "../../hooks";
 import { shortAccountLabel } from "../../lib/account-label";
 import type { UsageResetFormat } from "../../lib/usage-display";
 import { cn } from "../../lib/cn";
+import { relativeTime } from "../../lib/relative-time";
 import { LoginExpiryWarning } from "../auth/LoginExpiryWarning";
 import { UsageMeter } from "./UsageMeter";
 import {
-  formatAgo,
   formatReset,
   formatUsageCapacity,
   labelForAgent,
@@ -80,6 +80,23 @@ const WindowRow: React.FC<{
   );
 };
 
+/** The logins an agent's table shows: its accounts and the System login, else the agent's own reading. */
+function loginsOf(agent: AgentUsage): Array<AgentUsage | UsageAccount> {
+  if (!agent.accounts?.length) return [agent];
+  return agent.system ? [...agent.accounts, agent.system] : agent.accounts;
+}
+
+/** A reading that no longer follows the clock: the last one known of a login that does not answer. */
+const isHistorical = (reading: Pick<AgentUsage | UsageAccount, "stale" | "lastKnown">): boolean => reading.stale || !!reading.lastKnown;
+
+/** Whether some window of the agent draws the even-pace mark. */
+function showsPace(agent: AgentUsage, now: number): boolean {
+  if (!agent.accounts?.length && minutesSince(agent.asOf, now) > STALE_MIN) return false;
+  return loginsOf(agent).some(
+    (login) => !isHistorical(login) && normalizeUsageWindows(agent.id, login).some((w) => usagePace(w, now) !== null)
+  );
+}
+
 /** One login: its name over its windows. A pooled agent has a single one, without a name. */
 const Login: React.FC<{
   name?: string;
@@ -91,10 +108,10 @@ const Login: React.FC<{
   format: UsageResetFormat;
   now: number;
 }> = ({ name, plan, agentId, reading, login, muted, format, now }) => {
-  const historical = reading.stale || !!reading.lastKnown;
+  const historical = isHistorical(reading);
   const windows = normalizeUsageWindows(agentId, reading.lastKnown ?? reading);
   const asOf = reading.lastKnown?.asOf ?? reading.asOf;
-  const age = historical && windows.length > 0 ? formatAgo(asOf, now) || "Last known" : null;
+  const age = historical && windows.length > 0 ? relativeTime(asOf, now) || "Last known" : null;
   return (
     <div role="rowgroup" aria-label={name}>
       {(name !== undefined || age) && (
@@ -136,7 +153,7 @@ const AgentLimits: React.FC<{ agent: AgentUsage }> = ({ agent }) => {
         {/* Each account carries its own plan; shown here only when pooled. */}
         {accounts.length === 0 && agent.plan && <span className="shrink-0 text-xs text-neutral-500">{agent.plan}</span>}
         <span className={cn("ml-auto shrink-0 text-xs", !hasData || isOld ? "text-warn" : "text-neutral-500")}>
-          {!hasData ? "Signed in, reading usage…" : isOld ? `Updated ${formatAgo(agent.asOf, now)}` : RESET_HEADING[format]}
+          {!hasData ? "Signed in, reading usage…" : isOld ? `Updated ${relativeTime(agent.asOf, now)}` : RESET_HEADING[format]}
         </span>
       </header>
       <div className="flex flex-col gap-2.5 md:pl-6">
@@ -183,8 +200,7 @@ const AgentLimits: React.FC<{ agent: AgentUsage }> = ({ agent }) => {
 function rowsOf(agent: AgentUsage): number {
   const windows = (src: Pick<AgentUsage, "session" | "weekly" | "scopedWindows" | "lastKnown">) =>
     Math.max(1, normalizeUsageWindows(agent.id, src.lastKnown ?? src).length);
-  const logins = [...(agent.accounts ?? []), ...(agent.accounts?.length && agent.system ? [agent.system] : [])];
-  return 2 + (logins.length > 0 ? logins.reduce((sum, login) => sum + 1.4 + windows(login), 0) : windows(agent));
+  return 2 + (agent.accounts?.length ? loginsOf(agent).reduce((sum, login) => sum + 1.4 + windows(login), 0) : windows(agent));
 }
 
 /** Past this many rows one column is a screenful: two are read at a glance. */
@@ -215,9 +231,7 @@ export function limitColumns(agents: readonly AgentUsage[]): AgentUsage[][] {
 export const UsageLimitsTab: React.FC<{ columns: AgentUsage[][]; missing: readonly string[] }> = ({ columns, missing }) => {
   const now = useUsageNow();
   // The mark is explained only where one shows: many plans state no window length.
-  const paced = columns.flat().some((agent) =>
-    [agent, ...(agent.accounts ?? [])].some((src) => !src.lastKnown && normalizeUsageWindows(agent.id, src).some((w) => usagePace(w, now) !== null))
-  );
+  const paced = columns.flat().some((agent) => showsPace(agent, now));
   return (
   <div className="px-3 pb-2 pt-1">
     <div className={cn("grid gap-x-8 gap-y-5", columns.length > 1 && "md:grid-cols-2")}>

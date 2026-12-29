@@ -32,7 +32,7 @@ import {
   type BoxWelcome
 } from "@orquester/api";
 import { boxSocketPath, type StoredBox } from "@orquester/config";
-import type { WebSocket } from "ws";
+import type { RawData, WebSocket } from "ws";
 
 import { DEFAULT_REQUEST_TIMEOUT_MS, LinkedBoxConnection, channelDuplex } from "../client/connection.ts";
 import { BoxError, BoxMux, type MuxChannel } from "../client/mux.ts";
@@ -46,6 +46,7 @@ import type {
   BoxRequestHandler,
   VerifyGithubOidc
 } from "../contracts.ts";
+import { toBuffer } from "../../ws-data.ts";
 import { githubOidcAudience, parseGithubOidcAuthorization } from "../github/oidc.ts";
 import { boxIdOfSecret, hashSecret, mintBoxSecret, secretMatches, unverifiedJwtAudience } from "./auth.ts";
 import type { BoxAgentBuilds } from "./builds.ts";
@@ -130,12 +131,6 @@ interface LiveLink {
   socket: WebSocket;
   mux: BoxMux;
   heartbeat: NodeJS.Timeout;
-}
-
-function rawDataToBuffer(data: Buffer | ArrayBuffer | Buffer[]): Buffer {
-  if (Buffer.isBuffer(data)) return data;
-  if (Array.isArray(data)) return Buffer.concat(data);
-  return Buffer.from(data);
 }
 
 function headerValue(value: string | string[] | undefined): string | undefined {
@@ -425,6 +420,8 @@ export function createBoxHub(deps: BoxHubDeps): BoxHubServer {
       }
       return;
     }
+    // Closed meanwhile: its `close` event may be over, so nothing would ever drop the link.
+    if (socket.readyState !== socket.OPEN) return;
     limitMessageBytes(socket, BOX_LINK_MAX_MESSAGE_BYTES);
     const previous = links.get(boxId);
     if (previous) {
@@ -507,7 +504,11 @@ export function createBoxHub(deps: BoxHubDeps): BoxHubServer {
       ...(nics ? { nics } : {})
     };
     if (!connection) {
-      connection = new LinkedBoxConnection(boxId, info, { replay: true });
+      connection = new LinkedBoxConnection(boxId, info, {
+        replay: true,
+        onWatchLost: (watchId, error) =>
+          logger.warn("box file watch not restored; asking again", { boxId, watchId, code: (error as BoxError).code })
+      });
       connections.set(boxId, connection);
     }
     connection.attachLink(mux, info);
@@ -542,8 +543,8 @@ export function createBoxHub(deps: BoxHubDeps): BoxHubServer {
       helloTimer.unref?.();
       socket.on("error", () => undefined);
       socket.on("close", () => clearTimeout(helloTimer));
-      socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
-        const buffer = rawDataToBuffer(data);
+      socket.on("message", (data: RawData, isBinary: boolean) => {
+        const buffer = toBuffer(data);
         if (feed.target) {
           feed.target(buffer, isBinary);
           return;

@@ -1,7 +1,4 @@
-/**
- * The History panel's words — pure, so the render check and the tests read
- * the same strings the panel shows.
- */
+/** The History panel's words and labels. Pure. */
 
 import type { DiffSummary } from "../../../lib/prompt-history/checkpoints.logic";
 import {
@@ -185,10 +182,8 @@ export type IndexView =
 
 export function indexViewOf(
   state: PromptIndexState | undefined,
-  options: {
-    /** A search is typed: its pager may be running. */
-    searching?: boolean;
-  } = {}
+  /** A search is typed: its pager may be running. */
+  searching: boolean
 ): IndexView {
   if (state === undefined || state.status === "loading") return { kind: "loading" };
   switch (state.status) {
@@ -198,7 +193,7 @@ export function indexViewOf(
         hasOlder: state.before !== null,
         loadingOlder: state.loadingOlder,
         olderError: state.olderError,
-        autoPaging: options.searching === true && searchIsPaging(state)
+        autoPaging: searching && searchIsPaging(state)
       };
     case "catchingUp":
       // Asked again by itself until it gives up; then the user's Retry.

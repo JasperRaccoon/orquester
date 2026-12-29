@@ -12,6 +12,7 @@
  */
 
 import type { MachineProblem, MachineSudoInfo } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import { PAIRING_PROBE_PREFIX } from "../../boxes/bootstrap/bootstrap.ts";
 import type { MachineProbeResult } from "../ports.ts";
@@ -38,8 +39,10 @@ export interface ProbeContext {
 }
 
 /** What the facts mean for the owner; `facts` empty means the run never got as far as the probes. */
-export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeContext, probedAt: string): MachineProbeResult {
+export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeContext): MachineProbeResult {
   const { machineId, machineName, user } = context;
+  /** The user in a command to paste: a shell would drop the backslash of a domain account (`CORP\bob`). */
+  const shellUser = /^[\w.@-]+$/.test(user) ? user : `'${user.replaceAll("'", "'\\''")}'`;
   const problems: MachineProblem[] = [];
   const add = (code: MachineProblem["code"], message: string, fix: string) => problems.push({ code, machineId, message, fix });
   const sudoFact = facts.get("sudo");
@@ -47,7 +50,7 @@ export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeCo
   const noSudo = sudo.passwordless === false;
 
   if (facts.get("linger") === "off") {
-    add("linger-off", `Linger is off for ${user} on ${machineName}, so orq-agent stops when ${user} logs out and doesn't start at boot.`, `On ${machineName}: sudo loginctl enable-linger ${user}`);
+    add("linger-off", `Linger is off for ${user} on ${machineName}, so orq-agent stops when ${user} logs out and doesn't start at boot.`, `On ${machineName}: sudo loginctl enable-linger ${shellUser}`);
   }
   const kvm = facts.get("kvm");
   if (kvm === "added" || kvm === "pending") {
@@ -61,7 +64,7 @@ export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeCo
     add(
       "kvm-permission",
       `orq-agent on ${machineName} can't open /dev/kvm: ${user} isn't in the ${group} group, so Android emulators get no acceleration once ${user} logs out.`,
-      group === "root" ? `On ${machineName}: give the ${user} account read-write access to /dev/kvm (a udev rule), then restart it.` : `On ${machineName}: sudo usermod -aG ${group} ${user}, then restart ${machineName}.`
+      group === "root" ? `On ${machineName}: give the ${user} account read-write access to /dev/kvm (a udev rule), then restart it.` : `On ${machineName}: sudo usermod -aG ${group} ${shellUser}, then restart ${machineName}.`
     );
   }
 
@@ -126,7 +129,7 @@ export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeCo
     add(
       "no-desktop-session",
       `Automatic sign-in is off on ${machineName}, so after a restart nothing runs in its desktop session (Android emulators need it) until ${user} signs in there.`,
-      `Turn on automatic sign-in for ${user} on ${machineName}: run Sysinternals Autologon (autologon.exe, which keeps the password encrypted), or, for an account without a password, set AutoAdminLogon=1 and DefaultUserName=${user} under HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon. Then restart ${machineName}.`
+      `Turn on automatic sign-in for ${user} on ${machineName}: run Sysinternals Autologon (autologon.exe, which keeps the password encrypted), or, for an account without a password, set AutoAdminLogon=1 and DefaultUserName=${user} under HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon. Then restart ${machineName}.`
     );
   } else if (desktop === "none") {
     add("no-desktop-session", `Nobody is signed in at ${machineName}'s screen right now, so programs that need its desktop can't start there.`, `Restart ${machineName} (automatic sign-in then signs ${desktopUser} in), or sign in at it.`);
@@ -146,7 +149,7 @@ export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeCo
       fix: `Run the fixes below on ${machineName}, or allow passwordless sudo for ${user} and pair again.`
     });
   }
-  return { sudo, problems, probedAt };
+  return { sudo, problems };
 }
 
 /** Secrets that must never leave in a message, even from our own script's output. */
@@ -160,9 +163,9 @@ export function bootstrapErrorLine(output: string): string | null {
   const lines = output.split(/\r?\n/).filter((line) => line.startsWith("orq-bootstrap: error: "));
   const last = lines.at(-1);
   if (!last) return null;
-  return last
+  const message = last
     .slice("orq-bootstrap: error: ".length)
     .replace(SECRET_LIKE, "[hidden]")
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .slice(0, 200);
+    .replace(/[\u0000-\u001f\u007f]/g, "");
+  return headChars(message, 200);
 }

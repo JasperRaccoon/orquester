@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/regex-worker.ts
 //!
-//! The IF / Switch `matches` operator, run OFF the event loop (spec §4).
+//! The IF / Switch `matches` operator, run OFF the event loop.
 //!
 //! The pattern guard in `@orquester/api` (`unsafe_regex_reason`) refuses the classic catastrophic shapes, but no heuristic catches
 //! every slow pattern: `.*foo.*bar` over 100 KB took seconds, `a*a*a*b` never finished. A regular expression cannot be interrupted in
@@ -223,7 +223,7 @@ impl RegexMatcher {
             Box::pin(async move { Ok(answer.await) })
         })
     }
-    /// Terminates the worker (tests, daemon stop); a later search starts a new one.
+    /// Terminates the worker (tests); a later search starts a new one. At daemon stop the worker ends with its stdin.
     pub async fn close(&self) {
         let current = self.worker.take();
         if let Some(current) = current {

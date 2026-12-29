@@ -4,13 +4,16 @@ use crate::session_profiles::manifest::claude::ClaudePreparedSection;
 use crate::session_profiles::manifest::codex::CodexPreparedSection;
 use crate::session_profiles::manifest::{ExpectedPreparedManifest, PreparedSections, read_prepared_manifest};
 use crate::session_profiles::service::{SessionProfileService, SessionProfileServiceOptions};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{
     CreateSessionProfileRequest, SessionProfileDetail, SessionProfileItemDraft, SessionProfilePrepareState as State, UpdateSessionProfileRequest,
 };
+use orq_config_3::config_pkg::session_profile_dir;
+use orq_root_3::session_profiles::layout::profile_layout;
 use orq_session_profiles_1::session_profiles::store::SessionProfileStoreOptions;
-use rt::LocalBoxFuture;
 use rt::fs::WatchOptions;
 use rt::testing::{TempDir, temp_dir};
+use rt::{Env, LocalBoxFuture};
 use serde_json::json;
 use std::cell::OnceCell;
 
@@ -21,16 +24,7 @@ const GROK: SessionProfileAgentId = SessionProfileAgentId::Grok;
 
 /// The agent homes of a daemon user at `home`.
 pub(in crate::session_profiles) fn homes_in(home: &str) -> AgentHomes {
-    let at = |path: &str| join(&[home, path]);
-    AgentHomes {
-        home: home.to_owned(),
-        claude_dir: at(".claude"),
-        claude_json: at(".claude.json"),
-        codex_home: at(".codex"),
-        grok_home: at(".grok"),
-        opencode_dir: at(".config/opencode"),
-        agents_skills_dir: at(".agents/skills"),
-    }
+    resolve_agent_homes(&Env::new(), Some(home))
 }
 
 /// A logger that keeps its lines.
@@ -191,6 +185,17 @@ impl Harness {
     async fn create(&self, name: &str) -> SessionProfileDetail {
         self.service.create(CreateSessionProfileRequest { name: name.into(), ..Default::default() }).await.unwrap()
     }
+    /// A profile with the MCP server `github`, whose `GITHUB_TOKEN` is [`SECRET`].
+    async fn create_with_mcp(&self, name: &str) -> SessionProfileDetail {
+        let created = self.create(name).await;
+        let mcp: SessionProfileItemDraft = json::from_value(json!({
+            "kind": "mcp",
+            "agents": "all",
+            "mcp": { "name": "github", "transport": "stdio", "command": "gh-mcp", "env": [{ "key": "GITHUB_TOKEN", "value": SECRET }] },
+        }))
+        .unwrap();
+        self.service.create_item(&created.id, &created.revision, mcp).await.unwrap().profile
+    }
     /// Another revision of the profile; that revision.
     async fn describe(&self, profile: &SessionProfileDetail, description: &str) -> SessionProfileDetail {
         let description = Some(description.to_owned());
@@ -231,10 +236,6 @@ fn code(result: rt::Result<SessionProfileReady>) -> String {
     let error = result.expect_err("a refusal");
     let refusal = error.downcast_ref::<SessionProfileError>().unwrap_or_else(|| panic!("{error}"));
     format!("{}: {}", refusal.code, refusal.message)
-}
-
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
 }
 
 async fn sorted_entries(dir: &str) -> Vec<String> {
@@ -363,7 +364,7 @@ fn file_state(directory: &str, ready: impl AsyncFn() -> bool + 'static) -> Promi
 
 /// Resolves once `path` is gone.
 fn gone(root: &str, path: String) -> Promise<()> {
-    file_state(root, async move || !exists(&path).await)
+    file_state(root, async move || !fs::exists(&path).await)
 }
 
 fn pointer(prepared_dir: &str) -> String {
@@ -392,7 +393,6 @@ async fn prepares_atomically_for_the_final_path_and_answers_the_ready_dir() {
     // Path contract: built in staging, told the final versioned path, renamed there.
     let call = claude.call(0);
     assert_eq!(call.prepared_dir, dir);
-    assert_eq!(call.previous_prepared_dir, None);
     assert_ne!(call.staging_dir, dir);
     assert_eq!(call.account_home, None);
     assert_eq!(sorted_entries(&key_dir).await, ["current.json", &version]);
@@ -448,14 +448,7 @@ async fn keeps_the_previous_ready_dir_when_a_preparation_fails() {
     };
     let claude = Rc::new(FakePreparer { during: during(run), ..FakePreparer::of(CLAUDE) });
     let h = setup(&[&claude]).await;
-    let created = h.create("Dev").await;
-    let mcp: SessionProfileItemDraft = json::from_value(json!({
-        "kind": "mcp",
-        "agents": "all",
-        "mcp": { "name": "github", "transport": "stdio", "command": "gh-mcp", "env": [{ "key": "GITHUB_TOKEN", "value": SECRET }] },
-    }))
-    .unwrap();
-    let profile = h.service.create_item(&created.id, &created.revision, mcp).await.unwrap().profile;
+    let profile = h.create_with_mcp("Dev").await;
     let first = claude_ready(&h.lifecycle, &profile.id).await;
     assert_eq!(first.revision, "2");
 
@@ -486,6 +479,18 @@ async fn keeps_the_previous_ready_dir_when_a_preparation_fails() {
     fail.set(false);
     assert_eq!(claude_ready(&h.lifecycle, &profile.id).await.revision, updated.revision);
     assert_eq!(status_of(&h.lifecycle, &profile.id, CLAUDE).state, State::Ready);
+}
+
+/// logs each item a prepared profile leaves out, and why
+#[rt::test]
+async fn logs_the_items_a_prepared_profile_leaves_out() {
+    let h = setup(&[&Rc::new(FakePreparer::of(GROK))]).await;
+    let profile = h.create_with_mcp("Dev").await;
+    let secrets = profile_layout(&session_profile_dir(&h.appdir, &profile.id).unwrap()).secrets;
+    fs::unlink(&secrets).await.unwrap();
+    launch(&h.lifecycle, &profile.id, GROK, None).await.unwrap();
+    let line = format!("Agent Profiles: profile {} leaves github out for Grok: The value of GITHUB_TOKEN is missing; enter it again.", profile.id);
+    assert!(h.logs.lines().contains(&line), "{:?}", h.logs.lines());
 }
 
 /// A Claude fake that signals `started`, then waits for `gate`, then answers `outcome`.
@@ -558,15 +563,16 @@ async fn serializes_one_key_and_caps_concurrent_keys() {
         }
     };
     let claude = Rc::new(FakePreparer { during: during(run), ..FakePreparer::of(CLAUDE) });
-    let h = setup_with(&[&claude], |options| options.concurrency = Some(2)).await;
+    let h = setup(&[&claude]).await;
     let one = h.create("One").await;
     let two = h.create("Two").await;
     let three = h.create("Three").await;
 
-    // Same key: `mark_stale` while preparing queues behind, never overlaps.
+    // Same key: a change while preparing queues behind, never overlaps.
     let first = launch(&h.lifecycle, &one.id, CLAUDE, None);
     starts[0].promise().await;
-    h.lifecycle.mark_stale(&one.id, CLAUDE, None);
+    h.describe(&one, "x").await;
+    h.lifecycle.global_config_changed(CLAUDE);
     // Another key runs at once (slot 2 of 2) …
     let second = launch(&h.lifecycle, &two.id, CLAUDE, None);
     starts[1].promise().await;
@@ -581,7 +587,7 @@ async fn serializes_one_key_and_caps_concurrent_keys() {
     second.await.unwrap();
     third.await.unwrap();
     claude_ready(&h.lifecycle, &one.id).await;
-    assert_eq!(claude.calls(), 4); // + the `mark_stale` re-preparation of `one`
+    assert_eq!(claude.calls(), 4); // + the re-preparation of `one`
     assert_eq!(claude.calls.borrow().iter().filter(|ctx| ctx.resolved.profile_id == one.id).count(), 2);
     assert_eq!(claude.max_running.get(), 2);
 }
@@ -675,8 +681,8 @@ async fn prepares_a_new_profile_and_removes_a_deleted_one_after_its_jobs_settle(
     assert_eq!(codex.call(0).account_key, "acc-1");
     assert_eq!(codex.call(0).account_home, Some(h.appdir.join("accounts/codex/acc-1/home")));
     let root = join(&[&h.root(), &profile.id]);
-    assert!(exists(&join(&[&root, "claude", "shared"])).await);
-    assert!(exists(&join(&[&root, "codex", "acc-1"])).await);
+    assert!(fs::exists(&join(&[&root, "claude", "shared"])).await);
+    assert!(fs::exists(&join(&[&root, "codex", "acc-1"])).await);
 
     // Delete while a re-preparation is in flight: removal waits, nothing is recreated.
     hold.set(true);
@@ -688,7 +694,7 @@ async fn prepares_a_new_profile_and_removes_a_deleted_one_after_its_jobs_settle(
     gate.resolve(());
     h.lifecycle.gc().await;
     removed.await;
-    assert!(!exists(&root).await);
+    assert!(!fs::exists(&root).await);
     assert!(sorted_entries(&h.staging()).await.is_empty());
 }
 
@@ -715,20 +721,6 @@ async fn keys_per_account_and_aggregates_their_status() {
     assert!(refusal.starts_with("PROFILE_NOT_READY: initialize failed"), "{refusal}");
     let status = status_of(&h.lifecycle, &profile.id, CODEX);
     assert_eq!((status.state, status.reason.as_deref()), (State::Failed, Some("initialize failed")));
-}
-
-/// re-prepares a key marked stale (Codex re-seed)
-#[rt::test]
-async fn re_prepares_a_key_marked_stale() {
-    let codex = Rc::new(FakePreparer { per_account: true, ..FakePreparer::of(CODEX) });
-    let h = setup(&[&codex]).await;
-    let profile = h.create("Dev").await;
-    launch(&h.lifecycle, &profile.id, CODEX, Some("acc-1")).await.unwrap();
-    h.lifecycle.mark_stale(&profile.id, CODEX, Some("acc-1"));
-    for _ in 0..2 {
-        launch(&h.lifecycle, &profile.id, CODEX, Some("acc-1")).await.unwrap();
-        assert_eq!(codex.calls(), 2);
-    }
 }
 
 /// re-prepares a current version its preparer calls unusable (Codex: state DB gone) and hands preparers the CLI binary
@@ -763,12 +755,14 @@ async fn cleans_up_at_boot_and_re_prepares_stale_dirs() {
     let orphan = join(&[&h.root(), "gone-profile", "claude", "shared"]);
     fs::mkdir(&join(&[&orphan, "v-0123456789ab-k1-deadbeef"]), MkdirOptions::RECURSIVE).await.unwrap();
     fs::write_file(&join(&[&orphan, "current.json"]), r#"{"schema":1,"version":"v-0123456789ab-k1-deadbeef"}"#).await.unwrap();
+    // What a crash while the pointer was replaced leaves: the key's dir only goes once it is gone.
+    fs::write_file(&join(&[&orphan, ".current.json.stale.tmp"]), "half").await.unwrap();
 
     let preparer = Rc::new(FakePreparer { version: "2", ..FakePreparer::of(CLAUDE) });
     let booted = h.make_with(&[&preparer]);
     booted.start().await.unwrap();
     assert!(sorted_entries(&h.staging()).await.is_empty());
-    assert!(!exists(&join(&[&orphan, "current.json"])).await, "a deleted profile's pointer goes at once");
+    assert!(!fs::exists(&join(&[&orphan, "current.json"])).await, "a deleted profile's pointer goes at once");
     assert_ne!(status_of(&booted, &profile.id, CLAUDE).state, State::NotPrepared);
     claude_ready(&booted, &profile.id).await;
     booted.gc().await;
@@ -785,7 +779,7 @@ async fn cleans_up_at_boot_and_re_prepares_stale_dirs() {
     assert_eq!(again.calls(), 0);
 }
 
-/// Not in TS, whose boot is slower than `--version`: a boot before the CLI's version is known finds the prepared version current.
+/// a boot waits for the version the CLI is being asked for
 #[rt::test(paused)]
 async fn a_boot_waits_for_the_version_the_cli_is_being_asked_for() {
     let known = |version: &Rc<RefCell<Option<String>>>| {
@@ -816,30 +810,19 @@ async fn a_boot_waits_for_the_version_the_cli_is_being_asked_for() {
     assert_eq!(preparer.calls(), 0);
 }
 
-/// refuses launches after stop and passes an aborted signal to preparations in flight
+/// refuses launches after stop and does not publish a preparation in flight
 #[rt::test]
-async fn refuses_launches_after_stop_and_aborts_preparations_in_flight() {
-    let started = Deferred::new();
-    let start = started.clone();
-    let run = move |ctx: SessionProfilePrepareContext| {
-        start.resolve(());
-        async move {
-            let aborted = Deferred::new();
-            let done = aborted.clone();
-            ctx.signal.unwrap().on_abort(move |_| {
-                done.resolve(());
-            });
-            aborted.promise().await;
-            Err(rt::Error::new("aborted"))
-        }
-    };
-    let claude = Rc::new(FakePreparer { during: during(run), ..FakePreparer::of(CLAUDE) });
-    let h = setup(&[&claude]).await;
+async fn refuses_launches_after_stop_and_publishes_nothing() {
+    let (started, gate) = (Deferred::new(), Deferred::new());
+    let h = setup(&[&gated(&started, &gate, Ok(()))]).await;
     let profile = h.create("Dev").await;
     let pending = launch(&h.lifecycle, &profile.id, CLAUDE, None);
     started.promise().await;
     h.lifecycle.stop();
-    assert!(code(pending.await).starts_with("PROFILE_NOT_READY"));
+    gate.resolve(());
+    let refusal = code(pending.await);
+    assert!(refusal.starts_with("PROFILE_NOT_READY: The daemon is stopping"), "{refusal}");
+    assert_eq!(read_current_version(&h.key_dir(&profile, "claude", "shared")).await, None);
     let refusal = code(launch(&h.lifecycle, &profile.id, CLAUDE, None).await);
     assert!(refusal.starts_with("PROFILE_NOT_READY: The daemon is stopping"), "{refusal}");
 }
@@ -861,7 +844,6 @@ async fn publishes_every_preparation_as_a_new_version() {
     assert_ne!(second, first);
     let key_dir = dirname(&first);
     assert_eq!(dirname(&second), key_dir);
-    assert_eq!(claude.call(1).previous_prepared_dir.as_ref(), Some(&first));
     assert_eq!(claude.call(1).prepared_dir, second);
     assert_eq!(read_current_version(&key_dir).await, Some(rt::path::basename(&second)));
     // No leases source: the old version stays, byte for byte.
@@ -883,8 +865,9 @@ async fn never_reuses_a_version_name() {
     let profile = h.create("Dev").await;
     let mut seen = HashSet::new();
     for _ in 0..5 {
-        h.lifecycle.mark_stale(&profile.id, CLAUDE, None);
-        seen.insert(claude_ready(&h.lifecycle, &profile.id).await.prepared_dir);
+        let prepared_dir = claude_ready(&h.lifecycle, &profile.id).await.prepared_dir;
+        *claude.broken.borrow_mut() = Some(prepared_dir.clone());
+        seen.insert(prepared_dir);
     }
     assert_eq!(claude.calls(), 5);
     assert_eq!(seen.len(), 5);
@@ -906,17 +889,17 @@ async fn keeps_a_leased_old_version_and_removes_it_once_unleased() {
     let v2 = claude_ready(&h.lifecycle, &profile.id).await.prepared_dir;
     h.lifecycle.gc().await;
     // v1 was handed out a moment ago (its launch may not hold a lease yet): kept.
-    assert!(exists(&v1).await);
+    assert!(fs::exists(&v1).await);
 
     time.advance(SESSION_PROFILE_HANDOUT_GRACE_MS + 1);
     leases.add(&v1);
     h.lifecycle.gc().await;
-    assert!(exists(&v1).await, "a leased version survives");
+    assert!(fs::exists(&v1).await, "a leased version survives");
 
     leases.set.borrow_mut().clear();
     h.lifecycle.gc().await;
-    assert!(!exists(&v1).await, "an unleased old version goes");
-    assert!(exists(&v2).await, "the current version is never collected");
+    assert!(!fs::exists(&v1).await, "an unleased old version goes");
+    assert!(fs::exists(&v2).await, "the current version is never collected");
     assert_eq!(versions_of(&dirname(&v2)).await, [v2]);
     assert!(h.logs.any(&format!("removed unused prepared dir {v1}")));
 }
@@ -947,14 +930,15 @@ async fn re_reads_the_leases_for_a_key_reached_after_the_handout_grace() {
     .await;
     let profile = h.create("Dev").await;
     let v1 = claude_ready(&h.lifecycle, &profile.id).await.prepared_dir;
-    h.describe(&profile, "x").await;
+    let changed = h.describe(&profile, "x").await;
     claude_ready(&h.lifecycle, &profile.id).await;
     h.lifecycle.gc().await;
 
     // A slow preparation holds the key; a GC pass reads the leases (none) and waits behind it.
     let release = Deferred::new();
     let _ = gate.set(release.promise());
-    h.lifecycle.mark_stale(&profile.id, CLAUDE, None);
+    h.describe(&changed, "y").await;
+    h.lifecycle.global_config_changed(CLAUDE);
     entered.promise().await;
     let read = Deferred::new();
     *leases.read.borrow_mut() = Some(read.clone());
@@ -967,7 +951,7 @@ async fn re_reads_the_leases_for_a_key_reached_after_the_handout_grace() {
     pass.await;
     claude_ready(&h.lifecycle, &profile.id).await;
     h.lifecycle.gc().await;
-    assert!(exists(&v1).await, "the stale snapshot must not remove a dir leased since");
+    assert!(fs::exists(&v1).await, "the stale snapshot must not remove a dir leased since");
 }
 
 /// removes an unleased old version right after publishing
@@ -979,7 +963,7 @@ async fn removes_an_unleased_old_version_right_after_publishing() {
     h.describe(&profile, "x").await;
     let v2 = claude_ready(&h.lifecycle, &profile.id).await.prepared_dir;
     gone(&h.root(), v1.clone()).await;
-    assert!(!exists(&v1).await);
+    assert!(!fs::exists(&v1).await);
     assert_eq!(versions_of(&dirname(&v2)).await, [v2]);
 }
 
@@ -995,7 +979,7 @@ async fn deletes_nothing_when_the_leases_are_unknown() {
     claude_ready(&h.lifecycle, &profile.id).await;
     h.lifecycle.gc().await;
     assert!(leases.calls.get() >= 2);
-    assert!(exists(&v1).await);
+    assert!(fs::exists(&v1).await);
     assert!(h.logs.any("keeping them all: agent host unreachable"));
 
     // A lifecycle without a leases source: even a deleted profile's versions stay.
@@ -1006,8 +990,8 @@ async fn deletes_nothing_when_the_leases_are_unknown() {
     h.remove(&other).await;
     gone(&h.root(), pointer(&o1)).await;
     plain.gc().await;
-    assert!(!exists(&pointer(&o1)).await);
-    assert!(exists(&o1).await);
+    assert!(!fs::exists(&pointer(&o1)).await);
+    assert!(fs::exists(&o1).await);
     plain.stop();
 }
 
@@ -1020,7 +1004,7 @@ async fn boot_with_unknown_leases(h: &Harness) -> String {
     h.lifecycle.start().await.unwrap();
     claude_ready(&h.lifecycle, &profile.id).await;
     h.lifecycle.gc().await;
-    assert!(exists(&v1).await, "nothing is known yet: kept");
+    assert!(fs::exists(&v1).await, "nothing is known yet: kept");
     v1
 }
 
@@ -1037,7 +1021,7 @@ async fn skips_quietly_while_the_host_is_not_adopted_yet() {
     let collected = gone(&h.root(), v1.clone());
     leases.available.emit(&());
     collected.await;
-    assert!(!exists(&v1).await, "collected once the host is adopted");
+    assert!(!fs::exists(&v1).await, "collected once the host is adopted");
     h.lifecycle.stop();
 }
 
@@ -1055,16 +1039,16 @@ async fn runs_a_slow_periodic_pass() {
     h.remove(&profile).await;
     gone(&h.root(), pointer(&v1)).await;
     h.lifecycle.gc().await;
-    assert!(exists(&v1).await, "leased at the delete");
+    assert!(fs::exists(&v1).await, "leased at the delete");
 
     leases.set.borrow_mut().clear();
     rt::time::advance(SESSION_PROFILE_GC_INTERVAL_MS as u64 - 1).await;
-    assert!(exists(&v1).await, "not before the interval");
+    assert!(fs::exists(&v1).await, "not before the interval");
     let profile_dir = join(&[&h.root(), &profile.id]);
     let collected = gone(&h.root(), profile_dir.clone());
     rt::time::advance(1).await;
     collected.await;
-    assert!(!exists(&profile_dir).await);
+    assert!(!fs::exists(&profile_dir).await);
     h.lifecycle.stop();
 }
 
@@ -1083,12 +1067,12 @@ async fn on_delete_removes_pointers_and_unleased_versions() {
 
     h.remove(&profile).await;
     let pointers = [pointer(&one), pointer(&two)];
-    file_state(&h.root(), async move || !exists(&pointers[0]).await && !exists(&pointers[1]).await).await;
+    file_state(&h.root(), async move || !fs::exists(&pointers[0]).await && !fs::exists(&pointers[1]).await).await;
     h.lifecycle.gc().await;
     assert!(code(launch(&h.lifecycle, &profile.id, CODEX, Some("acc-1")).await).starts_with("PROFILE_NOT_FOUND"));
-    assert!(!exists(&pointer(&one)).await);
-    assert!(exists(&one).await, "the leased version survives the delete");
-    assert!(!exists(&dirname(&two)).await, "the unleased key is gone");
+    assert!(!fs::exists(&pointer(&one)).await);
+    assert!(fs::exists(&one).await, "the leased version survives the delete");
+    assert!(!fs::exists(&dirname(&two)).await, "the unleased key is gone");
 
     leases.set.borrow_mut().clear();
     h.lifecycle.gc().await;
@@ -1108,7 +1092,9 @@ async fn flips_the_pointer_atomically() {
     let claude = Rc::new(FakePreparer::of(CLAUDE));
     let h = setup(&[&claude]).await;
     let profile = h.create("Dev").await;
-    let key_dir = dirname(&claude_ready(&h.lifecycle, &profile.id).await.prepared_dir);
+    let first = claude_ready(&h.lifecycle, &profile.id).await.prepared_dir;
+    let key_dir = dirname(&first);
+    *claude.broken.borrow_mut() = Some(first);
     let done = Rc::new(Cell::new(false));
     let (finished, id) = (done.clone(), profile.id.clone());
     let reader = rt::spawn(async move {
@@ -1123,46 +1109,10 @@ async fn flips_the_pointer_atomically() {
         reads
     });
     for _ in 0..10 {
-        h.lifecycle.mark_stale(&profile.id, CLAUDE, None);
-        claude_ready(&h.lifecycle, &profile.id).await;
+        let prepared_dir = claude_ready(&h.lifecycle, &profile.id).await.prepared_dir;
+        *claude.broken.borrow_mut() = Some(prepared_dir);
     }
     done.set(true);
     assert!(reader.await > 0);
     assert_eq!(claude.calls(), 11);
-}
-
-/// treats a legacy unversioned key dir as stale and collects it subject to its lease
-#[rt::test]
-async fn collects_a_legacy_unversioned_key_dir_subject_to_its_lease() {
-    let leases: Rc<Leases> = Rc::default();
-    let h = setup_with(&[&Rc::new(FakePreparer::of(CLAUDE))], collecting(&leases)).await;
-    let profile = h.create("Dev").await;
-    let key_dir = h.key_dir(&profile, "claude", "shared");
-    let skill = join(&[&key_dir, "skills", "a", "SKILL.md"]);
-    fs::mkdir(&dirname(&skill), MkdirOptions::RECURSIVE).await.unwrap();
-    fs::write_file(&skill, "legacy").await.unwrap();
-    let manifest = json!({
-        "schema": 1, "profileId": profile.id, "revision": "1", "agent": "claude", "accountKey": "shared", "preparedAt": "x", "agentSection": {},
-    });
-    let manifest_file = join(&[&key_dir, "manifest.json"]);
-    fs::write_file(&manifest_file, json::stringify(&manifest)).await.unwrap();
-    let stale = join(&[&key_dir, ".current.json.stale.tmp"]);
-    fs::write_file(&stale, "half").await.unwrap();
-    leases.add(&key_dir); // a chat launched before versioning runs in it
-
-    let preparer = Rc::new(FakePreparer::of(CLAUDE));
-    let booted = h.make_with(&[&preparer]);
-    booted.start().await.unwrap();
-    claude_ready(&booted, &profile.id).await;
-    booted.gc().await;
-    assert_eq!(preparer.calls(), 1, "the legacy dir is not a current version");
-    let ready = claude_ready(&booted, &profile.id).await.prepared_dir;
-    assert_eq!(dirname(&ready), key_dir);
-    assert!(exists(&manifest_file).await, "leased legacy content is kept");
-    assert!(exists(&skill).await);
-    assert!(!exists(&stale).await);
-
-    leases.set.borrow_mut().clear();
-    booted.gc().await;
-    assert_eq!(sorted_entries(&key_dir).await, ["current.json", &rt::path::basename(&ready)]);
 }

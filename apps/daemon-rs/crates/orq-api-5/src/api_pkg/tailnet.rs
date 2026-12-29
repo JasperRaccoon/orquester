@@ -1,8 +1,8 @@
 //! Port of packages/api/src/tailnet.ts
 //!
-//! Tailscale on the daemon host, beyond box connections (spec
-//! docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.7): the daemon's tailnet HTTPS address for web
-//! clients (Settings → Server), the one-time operator grant, and dev-server previews shared on the tailnet.
+//! Tailscale on the daemon host, beyond box connections: the daemon's
+//! tailnet HTTPS address for web clients (Settings → Server), the one-time
+//! operator grant, and dev-server previews shared on the tailnet.
 //!
 //! The raw facts come from the same `LocalTailscale` that fills `BoxLocalTailscale`; [`TailnetHttpsStatus`] is Settings → Server's
 //! view of them. Ownership rule for every `tailscale serve` change: Orquester never takes a port another live app serves
@@ -11,7 +11,7 @@
 use orq_api_2::api_pkg::machines::MachineProblem;
 use serde::{Deserialize, Serialize};
 
-// Which addresses are tailnet ones (§4.7.5): by interface or Tailscale's IPv6 range, never 100.64/10 alone.
+// Which hosts are on the tailnet: MagicDNS names and Tailscale's IPv6 range, never 100.64/10 alone.
 pub use super::tailnet_address::*;
 
 rt::string_enum! {
@@ -51,7 +51,7 @@ pub struct TailnetHttpsStatus {
     pub problem: Option<MachineProblem>,
 }
 
-/// A dev-server port shared on the tailnet as `https://<host>.ts.net:<port>` (spec §4.7.4).
+/// A dev-server port shared on the tailnet as `https://<host>.ts.net:<port>`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TailnetPreviewShare {
@@ -59,7 +59,8 @@ pub struct TailnetPreviewShare {
     #[serde(with = "rt::serde_ext::int")]
     pub port: i64,
     pub url: String,
-    /// The chat that shared it (removed when it closes); null when shared from the UI outside a chat.
+    /// The chat that shared it (removed when the last chat sharing it closes); null when shared from the UI outside a chat. A chat's own list
+    /// names that chat.
     pub thread_id: Option<String>,
     /// ISO time it was shared.
     pub created_at: String,

@@ -1,5 +1,5 @@
 // Even-spend pace for a quota window: how much of the window's time has passed, against how
-// much of its quota is used (spec §6.2 "Limits tab").
+// much of its quota is used.
 
 export type UsagePaceStatus = "ahead" | "on" | "under";
 

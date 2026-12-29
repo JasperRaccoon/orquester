@@ -5,12 +5,11 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 async-trait.workspace = true
 indexmap.workspace = true
 orq-api-5.workspace = true
 orq-boxes-1.workspace = true
+orq-boxes-client-1.workspace = true
 orq-boxes-github-1.workspace = true
 orq-boxes-lends-1.workspace = true
 orq-boxes-service-1.workspace = true
@@ -21,9 +20,10 @@ orq-devices-2.workspace = true
 orq-devices-3.workspace = true
 orq-devices-hosts-1.workspace = true
 orq-devices-hosts-2.workspace = true
+orq-root-1.workspace = true
 
 [dev-dependencies]
-orq-boxes-client-1.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

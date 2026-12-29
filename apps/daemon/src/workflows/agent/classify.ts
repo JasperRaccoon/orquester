@@ -1,4 +1,4 @@
-// Automated workflows — what a watched session's thread says about the block (spec §5.4, §5.5).
+// Automated workflows — what a watched session's thread says about the block.
 //
 // Account failures are read STRUCTURALLY — `failureReasonOfActivity` (@orquester/api/agent-chat),
 // which reads the `reason` / `resetsAt` every adapter stamps on its `runtime.error` /
@@ -12,6 +12,7 @@
 import type { SessionSummary } from "@orquester/api";
 import {
   failureReasonOfActivity,
+  headChars,
   SETTLED_TURN_STATES,
   type ActivityFailureReason,
   type LatestTurnSummary,
@@ -21,7 +22,7 @@ import {
 } from "@orquester/api/agent-chat";
 import { turnBaseline, type TurnBaseline } from "../../chat-client/index.ts";
 
-/** Where a block started watching a session: persisted with the command it precedes (§5.8). */
+/** Where a block started watching a session: persisted with the command it precedes. */
 export interface AgentBaseline {
   /** `turnBaseline(summary)` — the chat-client's turn baseline. */
   turn: TurnBaseline;
@@ -171,5 +172,5 @@ export function activityLine(snap: ThreadSnapshotPayload): string | undefined {
 }
 
 function clipLine(line: string): string {
-  return line.length > 160 ? `${line.slice(0, 157)}…` : line;
+  return line.length > 160 ? `${headChars(line, 157)}…` : line;
 }

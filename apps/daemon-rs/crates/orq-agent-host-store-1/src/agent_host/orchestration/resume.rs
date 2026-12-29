@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-host/orchestration/resume.ts
 //!
-//! Agent host: the §6.1 create-time resume (spec §4.1 "resumeCursor", §6.1).
+//! Agent host: the create-time resume.
 //!
-//! `resumeCursor` is adapter-owned, but a thread created from the resume picker has only a conversation id. §4.1 pins the shapes, so the
+//! `resumeCursor` is adapter-owned, but a thread created from the resume picker has only a conversation id. The shapes are fixed, so the
 //! host builds the minimal cursor for the adapter and refuses (400 `RESUME_UNAVAILABLE`) rather than opening a fresh thread the user
 //! believes is their old one.
 use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
@@ -21,7 +21,7 @@ pub fn is_usable_conversation_id(value: &str) -> bool {
     !value.split('/').any(|segment| segment == "..")
 }
 
-/// The minimal cursor for each adapter, exactly as §4.1 documents it. Adapters must accept this partial form: Claude's full cursor
+/// The minimal cursor for each adapter, as the wire contract documents it. Adapters must accept this partial form: Claude's full cursor
 /// additionally carries `resumeSessionAt`, `turnCount` and `turnStartMessageIds`, which the adapter refreshes itself on the first turn.
 pub fn resume_cursor_for(adapter: AgentAdapterId, thread_id: &str, conversation_id: &str) -> Value {
     match adapter {

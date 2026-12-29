@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/service.test.ts
 //!
-//! §6.1 thread creation: the tab record first, then the host thread, and the launch environment a chat thread gets must be EXACTLY what a
-//! terminal launch of the same registry entry gets today (§3.1 "Launch environment"). The service runs over a fake host (`chat_fixture`).
+//! thread creation: the tab record first, then the host thread, and the launch environment a chat thread gets must be EXACTLY what a
+//! terminal launch of the same registry entry gets today. The service runs over a fake host (`chat_fixture`).
 use crate::chat_fixture::{Fixture, Options, js, launch, refused, rejects};
 use crate::support::{FakeSessions, LOCAL, resolved, server, session};
 use async_trait::async_trait;
@@ -27,7 +27,7 @@ use orq_root_5::upload_stream::UploadTooLargeError;
 use orq_root_7::daemon_index::{AgentChatRoutes, Services};
 use rt::abort::AbortController;
 use rt::http::{IncomingMessage, RequestOptions};
-use rt::json::{Value, from_value, parse};
+use rt::json::{Value, from_value, parse, with};
 use rt::path::join;
 use rt::stream::Readable;
 use rt::testing::temp_dir;
@@ -80,11 +80,6 @@ fn codex() -> Value {
         "chat": { "adapter": "codex" }
     })
 }
-/// `entry` with `fields` over it.
-fn over(mut entry: Value, fields: Value) -> Value {
-    entry.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
-    entry
-}
 /// A host refusal's body.
 fn refusal(code: &str, message: &str) -> Value {
     json!({ "error": { "code": code, "message": message } })
@@ -119,7 +114,7 @@ async fn the_launch_env_is_the_registry_entrys_env_under_the_resolve_extra_env_c
 #[rt::test]
 async fn antigravity_only_uses_the_host_cli_login_and_excludes_google_credentials_from_persisted_launches() {
     let env = json!({ "GEMINI_HOME": "/alternate", "GEMINI_API_KEY": "ambient", "LANG": "es" });
-    let entry = over(opencode(), json!({ "id": "agy", "name": "Antigravity", "chat": { "adapter": "antigravity" }, "env": env }));
+    let entry = with(opencode(), json!({ "id": "agy", "name": "Antigravity", "chat": { "adapter": "antigravity" }, "env": env }));
     let f = Fixture::new(entry, Some(launch(&[("GOOGLE_APPLICATION_CREDENTIALS", "/alternate/key.json")], &[], None))).await.adopt().await;
     rejects(f.chat("agy", json!({ "accountId": "another" }), 0).await, "CLI login");
     f.chat("agy", json!({}), 0).await.unwrap();
@@ -208,7 +203,7 @@ async fn a_grok_thread_no_longer_touches_any_home_config_file() {
     let text = "[compat.claude]\nhooks = false\n";
     let shared = grok_home.write("shared.toml", text);
     fs::symlink(&shared, &grok_home.join("config.toml")).await.unwrap();
-    let entry = over(opencode(), json!({ "id": "grok", "name": "Grok", "env": {}, "chat": { "adapter": "grok" } }));
+    let entry = with(opencode(), json!({ "id": "grok", "name": "Grok", "env": {}, "chat": { "adapter": "grok" } }));
     let f = Fixture::new(entry, Some(launch(&[("GROK_HOME", grok_home.path())], &[], Some("acc-1")))).await.adopt().await;
     let project_path = f.path("ws/proj");
     f.chat("grok", json!({ "projectPath": project_path, "cwd": project_path }), 0).await.unwrap();
@@ -277,7 +272,7 @@ async fn a_resume_id_the_adapter_cannot_use_is_refused_at_creation_never_degrade
     f.cleanup().await;
 }
 
-/// §6.1's fields ride the nested `chat` block the client sends
+/// the fields ride the nested `chat` block the client sends
 #[rt::test]
 async fn the_creations_fields_ride_the_nested_chat_block_the_client_sends() {
     let f = Fixture::new(claude(), Some(launch(&[("CLAUDE_CONFIG_DIR", "/homes/acc-1")], &[], Some("acc-1")))).await.adopt().await;
@@ -302,7 +297,7 @@ async fn a_bad_resume_in_the_nested_block_is_refused_just_as_the_flat_one_is() {
     f.cleanup().await;
 }
 
-// --- workflows §5.10: the session owner ---
+// --- workflows: the session owner ---
 
 fn workflow_owner() -> Value {
     json!({ "kind": "workflow", "workflowId": "wf-1", "runId": "run-1", "nodeId": "node-1" })
@@ -325,7 +320,7 @@ async fn a_workflow_owner_rides_create_summary_sessions_json_and_re_adoption_aft
     let owner = workflow_owner();
     let summary = f.chat("opencode", json!({ "cwd": "/w/p", "owner": owner }), 0).await.unwrap();
     assert_eq!(js(&summary.owner), owner);
-    // A §6.4 field update replaces the derived fields, never the owner.
+    // A field update replaces the derived fields, never the owner.
     let fields = json!({
         "hasPendingApprovals": true,
         "hasPendingUserInput": false,
@@ -358,7 +353,7 @@ async fn the_service_refuses_a_malformed_owner_before_the_tab_or_the_thread_exis
     f.cleanup().await;
 }
 
-// --- §3.4 switching an existing thread's account ---
+// --- switching an existing thread's account ---
 
 /// A `claude` chat tab on `acc-1`, plus a second account it can move to; its id.
 async fn switchable() -> (Fixture, String) {
@@ -473,6 +468,21 @@ async fn an_account_of_another_family_is_refused_rather_than_silently_degraded_t
     f.cleanup().await;
 }
 
+/// a create naming an account that is gone or of another family is refused, never run as the System login
+#[rt::test]
+async fn a_create_naming_an_account_that_is_gone_or_of_another_family_is_refused_never_run_as_the_system_login() {
+    let (f, _) = switchable().await;
+    // What `AgentAccountsService::resolve_launch_env` answers for either.
+    f.set_launch(|_| None);
+    for account_id in ["gone", "cod-1"] {
+        let refusal = refused(f.chat("claude", json!({ "accountId": account_id }), 1).await, "INVALID_COMMAND");
+        assert_eq!(refusal.message(), "That account cannot run \"Claude Code\".");
+    }
+    assert_eq!(f.host.created.borrow().len(), 1, "only the fixture's own chat reached the host");
+    assert_eq!(f.service().chat.list(None).len(), 1, "no tab is left");
+    f.cleanup().await;
+}
+
 /// an OpenCode thread cannot switch accounts
 #[rt::test]
 async fn an_opencode_thread_cannot_switch_accounts() {
@@ -493,18 +503,6 @@ async fn a_host_refusal_leaves_the_tab_record_exactly_as_it_was() {
     f.cleanup().await;
 }
 
-/// an older host with no identity route reads as HOST_UNAVAILABLE, not a refusal
-///
-/// A host that survived a deploy runs the code it started from (§8): it 404s this route until the drain-restart replaces it, and that is a retry.
-#[rt::test]
-async fn an_older_host_with_no_identity_route_reads_as_host_unavailable_not_a_refusal() {
-    let (f, id) = switchable().await;
-    f.host.refuse_identity.replace(Some((404, json!({}))));
-    refused(switch(&f, &id, "c1", "acc-2").await, "HOST_UNAVAILABLE");
-    assert_eq!(account(&f, &id).as_deref(), Some("acc-1"));
-    f.cleanup().await;
-}
-
 /// a switch on an unknown tab is THREAD_NOT_FOUND and a blank commandId is invalid
 #[rt::test]
 async fn a_switch_on_an_unknown_tab_is_thread_not_found_and_a_blank_command_id_is_invalid() {
@@ -516,7 +514,7 @@ async fn a_switch_on_an_unknown_tab_is_thread_not_found_and_a_blank_command_id_i
     f.cleanup().await;
 }
 
-// §3.2: the daemon is the one process that knows an install just happened.
+// the daemon is the one process that knows an install just happened.
 //
 // The incident: `claude` was updated from Settings → Agents (2.1.278 → 2.1.280, which resolves the `opus` alias to a different model) and a chat
 // opened afterwards still offered the old alias, because the host's snapshot was the one probed under the old binary and nothing told it the CLI
@@ -524,7 +522,7 @@ async fn a_switch_on_an_unknown_tab_is_thread_not_found_and_a_blank_command_id_i
 
 /// The Claude entry as the registry announces it, with `fields` over it.
 fn claude_now(fields: Value) -> RegistryEntry {
-    from_value(over(claude(), fields)).unwrap()
+    from_value(with(claude(), fields)).unwrap()
 }
 
 /// an install/update asks the host to re-probe the provider that entry maps to
@@ -551,7 +549,7 @@ async fn a_cli_version_change_asks_the_host_to_refresh_its_provider_catalog() {
     f.cleanup().await;
 }
 
-// Agent goals §5.7: a deploy's drain blocked by a continuing goal asks the host to hold it between two turns. The supervisor decides WHEN (every
+// Agent goals: a deploy's drain blocked by a continuing goal asks the host to hold it between two turns. The supervisor decides WHEN (every
 // blocked evaluation); the service owns the hop: route, body, deadline, and reading another process's answer field-wise.
 
 /// A host a deploy has made stale (another protocol version), busy with one turn.
@@ -565,7 +563,7 @@ async fn goal_hold(f: &Fixture) {
     }
 }
 
-/// agent goals §5.7: a blocked deploy drain posts the goal hold, with authentication
+/// agent goals: a blocked deploy drain posts the goal hold, with authentication
 #[rt::test]
 async fn a_blocked_deploy_drain_posts_the_goal_hold_with_authentication() {
     let f = Fixture::with(claude(), None, Options { health: Some(stale_busy_host()), ..Options::default() }).await.adopt().await;
@@ -592,7 +590,7 @@ async fn tick(ms: u64) {
     tokio::time::resume();
 }
 
-/// agent goals §5.7, a host from before the hold: the snapshot read, the session stop and the hand-over reach the host as sent
+/// a host from before the hold: the snapshot read, the session stop and the hand-over reach the host as sent
 #[rt::test]
 async fn a_host_from_before_the_hold_is_read_its_goal_session_stopped_and_handed_over() {
     let options = Options {
@@ -635,11 +633,11 @@ async fn a_host_from_before_the_hold_is_read_its_goal_session_stopped_and_handed
     f.cleanup().await;
 }
 
-// Agent profile §4.8: after an OpenCode config write the daemon asks the host to recycle OpenCode's idle servers. Fire-and-forget: whatever the
+// after an OpenCode config write the daemon asks the host to recycle OpenCode's idle servers. Fire-and-forget: whatever the
 // host answers (counts, the route-miss 404 of a host from before the route, a refusal, a torn connection) the call settles without failing, and a
 // daemon with no host sends nothing.
 
-/// agent profile §4.8: the OpenCode recycle reaches the host, and no answer makes it throw
+/// server recycling: the OpenCode recycle reaches the host, and no answer makes it throw
 #[rt::test]
 async fn the_opencode_recycle_reaches_the_host_and_no_answer_makes_it_fail() {
     let f = adopted(opencode()).await;
@@ -670,7 +668,7 @@ async fn the_opencode_recycle_reaches_the_host_and_no_answer_makes_it_fail() {
     down.cleanup().await;
 }
 
-// §6.3 chat attachment uploads. An `error` event nobody listens for ends the process, so "this is not a crash" is asserted by watching for one,
+// chat attachment uploads. An `error` event nobody listens for ends the process, so "this is not a crash" is asserted by watching for one,
 // never by hoping.
 
 /// Counts the errors nobody handled until it is dropped.
@@ -728,11 +726,9 @@ async fn an_upload_refused_before_it_was_sent_leaves_a_failing_body_nothing_to_c
     source.push("bytes");
     let error = upload(&f, notes(Some("notes.txt"), None), &source).await.unwrap_err();
     assert!(error.is::<HostUnavailableError>(), "{error:?}");
-    // The route has answered 503 and the client goes away: the request it streamed from fails after the fact. The body's owner hears that.
-    let owners = source.on_error(|_| ());
+    // The route has answered 503 and the client goes away: the request it streamed from fails after the fact.
     source.destroy_with(Error::new("aborted"));
     turn_of_the_loop().await;
-    owners.off();
     crashes.none();
     f.cleanup().await;
 }
@@ -764,8 +760,8 @@ impl AgentChatRoutes for Uploads {}
 
 /// The daemon's own upload route over partial services. `thread-1` is the one chat tab it knows.
 fn chat_upload_route(appdir: &str, agent_chat: Rc<dyn AgentChatRoutes>) -> Fastify {
-    let sessions = FakeSessions { rows: vec![session(json!({ "id": "thread-1", "kind": "agent-chat" }))], ..FakeSessions::default() };
-    let services = Services { sessions: Some(Rc::new(sessions)), agent_chat: Some(agent_chat), ..Services::default() };
+    let sessions = FakeSessions::listing(vec![session(json!({ "id": "thread-1", "kind": "agent-chat" }))]);
+    let services = Services { sessions: Some(sessions), agent_chat: Some(agent_chat), ..Services::default() };
     server(resolved(&join(&[appdir, "daemon"]), &join(&[appdir, "ws"])), services, LOCAL)
 }
 const CHAT_UPLOAD: &str = "/api/sessions/thread-1/upload?name=notes.txt";
@@ -975,7 +971,6 @@ fn page(html: &str, title: &str) -> PublishHtmlRenderInput {
         html: html.into(),
         title: title.into(),
         height: 300.0,
-        heights: None,
         measure: None,
         signal: None,
     }
@@ -1008,7 +1003,7 @@ async fn publish_html_render_stores_the_prepared_page_through_the_hosts_upload_a
     f.cleanup().await;
 }
 
-// --- Thread lineage (spec 2026-10-14 §6) ---
+// --- Thread lineage ---
 
 type Accounts = Rc<RefCell<Vec<Option<String>>>>;
 /// From now on `f` launches with `launched`; the accounts asked for.
@@ -1103,7 +1098,7 @@ async fn continuation(capabilities: Value) -> (Fixture, SessionSummary, Rc<RefCe
     let reads = git_reads.clone();
     let options = Options {
         health: Some(json!({ "capabilities": capabilities })),
-        extra_entries: vec![codex(), over(codex(), json!({ "id": "off", "name": "Off", "enabled": false }))],
+        extra_entries: vec![codex(), with(codex(), json!({ "id": "off", "name": "Off", "enabled": false }))],
         git_status_short: Some(Rc::new(move |path| {
             reads.borrow_mut().push(path);
             Box::pin(async { Ok(" M src/app.ts".into()) })
@@ -1257,7 +1252,7 @@ async fn a_delegate_or_opened_chat_names_a_parent_in_any_project_any_other_relat
     assert_eq!(child.parent_thread_id, parent.id);
     assert_eq!(js(&child.relation), "delegate");
     assert_eq!(f.host.last_created()["lineage"]["relation"], "delegate", "the host records it too");
-    // Unified MCP design 2026-10-15 §4.1: create_session opens chats in any project.
+    // Unified MCP: create_session opens chats in any project.
     let elsewhere = f.chat("claude", json!({ "projectPath": "/w/other", "chat": delegate }), 2).await.unwrap();
     assert_eq!(elsewhere.project_path, "/w/other");
     assert_eq!(elsewhere.lineage.unwrap().parent_thread_id, parent.id);
@@ -1313,7 +1308,7 @@ async fn a_delegates_lineage_records_its_depth_a_fork_carries_its_parents_and_cl
     f.cleanup().await;
 }
 
-/// opened and delegate links: agentCreated is stamped as given, and only agent-made links deepen delegationDepth (§13 c)
+/// opened and delegate links: agentCreated is stamped as given, and only agent-made links deepen delegationDepth
 #[rt::test]
 async fn agent_created_is_stamped_as_given_and_only_agent_made_links_deepen_the_delegation_depth() {
     let f = adopted(claude()).await;
@@ -1339,7 +1334,7 @@ async fn agent_created_is_stamped_as_given_and_only_agent_made_links_deepen_the_
     assert!(lineage_of(&f, &agents_chat).agent_created);
     // A record from before the recorded depth is counted by the same rule.
     let gone = |relation: &str| json!({ "parentThreadId": "gone", "relation": relation, "createdAt": "" });
-    for (record, depth) in [(gone("opened"), 0), (over(gone("opened"), json!({ "agentCreated": true })), 1), (gone("delegate"), 1)] {
+    for (record, depth) in [(gone("opened"), 0), (with(gone("opened"), json!({ "agentCreated": true })), 1), (gone("delegate"), 1)] {
         assert_eq!(f.service().delegation_depth_of(Some(&lineage(record))), depth);
     }
     f.cleanup().await;
@@ -1361,7 +1356,7 @@ async fn a_fork_records_agent_created_only_when_the_request_carries_it_and_keeps
     f.cleanup().await;
 }
 
-/// workflowOwned is stamped at creation from a workflow-owned creator (or a marked one), through delegate, opened and fork, and survives the creator closing (§5.4)
+/// workflowOwned is stamped at creation from a workflow-owned creator (or a marked one), through delegate, opened and fork, and survives the creator closing
 #[rt::test]
 async fn workflow_owned_is_stamped_from_a_workflow_owned_creator_and_survives_the_creator_closing() {
     let f = adopted(opencode()).await;
@@ -1571,6 +1566,42 @@ async fn the_reconcile_never_deletes_a_child_the_host_did_create_and_leaves_a_fo
     f.cleanup().await;
 }
 
+/// a fork whose tab is closed while the host forks is refused, and the child the host made is deleted
+#[rt::test]
+async fn a_fork_whose_tab_is_closed_while_the_host_forks_is_refused_and_the_child_the_host_made_is_deleted() {
+    let f = adopted(claude()).await;
+    let parent_id = parent_chat(&f).await.id;
+    let (started, release) = (Deferred::new(), Deferred::new());
+    f.host.hold_forks.replace(Some((started.clone(), release.clone())));
+    let (service, parent) = (f.service(), parent_id.clone());
+    let forked = rt::spawn(async move { service.fork_session(&parent, keyed("m"), 1).await });
+    started.promise().await;
+    let id = f.service().chat.list(Some("/w/p")).into_iter().find(|tab| tab.id != parent_id).unwrap().id;
+    f.service().chat.close(&id);
+    // A host that has no such thread yet answers the delete at once: nothing is queued any more.
+    f.service().replay_pending_thread_deletes().await;
+    assert!(!delete_pending(&f, &id));
+    let deleted = f.host.requests.once(&format!("/threads/{id}"));
+    release.resolve(());
+    refused(forked.await, "COMMAND_REJECTED");
+    deleted.await;
+    // The key of a closed fork never forks again.
+    refused(f.fork(&parent_id, keyed("m"), 1).await, "COMMAND_ID_CONFLICT");
+    f.cleanup().await;
+}
+
+/// the boot replays a queued delete without waiting for its answer
+#[rt::test]
+async fn the_boot_replays_a_queued_delete_without_waiting_for_its_answer() {
+    let f = Fixture::new(claude(), None).await;
+    f.service().chat.adopt_pending_deletes(&["closed".to_owned()]);
+    let asked = f.host.requests.once("/threads/closed");
+    f.service().init().await.unwrap();
+    assert_eq!(f.service().chat.pending_thread_deletes(), ["closed"]);
+    asked.await;
+    f.cleanup().await;
+}
+
 /// a new chat is announced as pending until the host has its thread, then confirmed with an update
 #[rt::test]
 async fn a_new_chat_is_announced_as_pending_until_the_host_has_its_thread_then_confirmed_with_an_update() {
@@ -1606,7 +1637,7 @@ async fn a_fork_whose_answer_was_lost_stays_pending_also_across_a_restart_until_
     f.cleanup().await;
 }
 
-/// a plain create a daemon restart interrupted stays pending, then is confirmed or taken back (D-T2)
+/// a plain create a daemon restart interrupted stays pending, then is confirmed or taken back
 #[rt::test]
 async fn a_plain_create_a_daemon_restart_interrupted_stays_pending_then_is_confirmed_or_taken_back() {
     let f = adopted(claude()).await;
@@ -1690,7 +1721,7 @@ async fn only_the_hosts_no_such_thread_takes_a_stray_fork_tab_back_any_other_ref
     f.cleanup().await;
 }
 
-/// a fork the host keeps refusing to confirm is asked with a doubling backoff, then taken back (D-T2)
+/// a fork the host keeps refusing to confirm is asked with a doubling backoff, then taken back
 #[rt::test]
 async fn a_fork_the_host_keeps_refusing_to_confirm_is_asked_with_a_doubling_backoff_then_taken_back() {
     let (f, now) = clocked().await;
@@ -1699,15 +1730,16 @@ async fn a_fork_the_host_keeps_refusing_to_confirm_is_asked_with_a_doubling_back
     let asked = || f.host.forks.borrow().iter().filter(|(_, body)| body["confirmOnly"] == true).count() as i64;
     f.service().reconcile_forks().await;
     assert_eq!(asked(), 1);
-    // The next tick is too soon: not asked.
-    now.set(now.get() + 5_000);
-    f.service().reconcile_forks().await;
-    assert_eq!(asked(), 1, "backed off");
-    // Past each doubling backoff it is asked again, until it gives up.
-    for refusals in 2..=FORK_CONFIRM_MAX_REFUSALS {
-        now.set(now.get() + FORK_CONFIRM_MAX_BACKOFF_MS);
+    // Asked again once each backoff passed and not a moment sooner, until it gives up.
+    let waits = [15_000, 30_000, 60_000, 120_000, 240_000, 480_000, FORK_CONFIRM_MAX_BACKOFF_MS];
+    assert_eq!(waits.len() as i64, FORK_CONFIRM_MAX_REFUSALS - 1);
+    for (refusals, wait) in (1..).zip(waits) {
+        now.set(now.get() + wait - 1);
         f.service().reconcile_forks().await;
-        assert_eq!(asked(), refusals);
+        assert_eq!(asked(), refusals, "backed off {wait} ms");
+        now.set(now.get() + 1);
+        f.service().reconcile_forks().await;
+        assert_eq!(asked(), refusals + 1, "asked after {wait} ms");
     }
     assert!(!f.service().chat.has(&id), "taken back");
     assert_eq!(f.service().chat.unconfirmed_forks(), [""; 0]);

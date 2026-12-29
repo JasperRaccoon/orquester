@@ -1,32 +1,32 @@
-// Automated workflows — the graph: handles, order, reachability and the engine's readiness step
-// (spec §3.4). Pure functions over a definition; shared by the daemon's engine, the editor and the
+// Automated workflows — the graph: handles, order, reachability and the engine's readiness step.
+// Pure functions over a definition; shared by the daemon's engine, the editor and the
 // MCP.
 
 import type { WorkflowBlockStatus } from "./types.ts";
 import { isTriggerType, type Workflow, type WorkflowEdge, type WorkflowNode } from "./types.ts";
 
 type NodeLike = Pick<WorkflowNode, "id" | "type"> & { config?: unknown };
-/** An edge as the helpers read it; `loop` marks a loop edge (spec 2026-11-10 §7.1), which every order, readiness and reachability helper leaves out. */
+/** An edge as the helpers read it; `loop` marks a loop edge, which every order, readiness and reachability helper leaves out. */
 type EdgeLike = Pick<WorkflowEdge, "id" | "source" | "sourceHandle" | "target"> & { loop?: unknown };
 type GraphLike = { nodes: readonly NodeLike[]; edges: readonly EdgeLike[] };
 
 /** The ids of a config list's entries (`outcomes`, `choices`) that are strings, in order; malformed ones are left out. */
-function declaredIds(list: unknown, key: "id"): string[] {
+function declaredIds(list: unknown): string[] {
   if (!Array.isArray(list)) return [];
   return list.flatMap((entry) => {
-    const id = entry !== null && typeof entry === "object" ? (entry as Record<string, unknown>)[key] : undefined;
+    const id = entry !== null && typeof entry === "object" ? (entry as { id?: unknown }).id : undefined;
     return typeof id === "string" && id.length > 0 ? [id] : [];
   });
 }
 
 /** An agent block's declared outcome ids (`config.outcomes`), in order; [] when none are declared. */
 export function agentOutcomeIds(node: NodeLike): string[] {
-  return node.type === "agent" ? declaredIds(((node.config ?? {}) as { outcomes?: unknown }).outcomes, "id") : [];
+  return node.type === "agent" ? declaredIds(((node.config ?? {}) as { outcomes?: unknown }).outcomes) : [];
 }
 
 /** A gate's choice ids (`config.choices`), in order. */
 export function gateChoiceIds(node: NodeLike): string[] {
-  return node.type === "gate" ? declaredIds(((node.config ?? {}) as { choices?: unknown }).choices, "id") : [];
+  return node.type === "gate" ? declaredIds(((node.config ?? {}) as { choices?: unknown }).choices) : [];
 }
 
 export function outcomeHandle(id: string): string {
@@ -45,7 +45,7 @@ export function outputHandles(node: NodeLike): string[] {
     case "trigger.git":
       return ["success"];
     case "agent": {
-      // Declared outcomes replace `success` (spec 2026-11-10 §5.1).
+      // Declared outcomes replace `success`.
       const outcomes = agentOutcomeIds(node);
       return outcomes.length > 0 ? [...outcomes.map(outcomeHandle), "error"] : ["success", "error"];
     }
@@ -110,23 +110,18 @@ export function workflowHandleLabel(node: NodeLike, handle: string): string {
   return handle;
 }
 
-/** A loop edge (spec 2026-11-10 §7.1): it carries `loop` settings and points back to an ancestor. */
+/** A loop edge: it carries `loop` settings and points back to an ancestor. */
 export function isLoopEdge(edge: { loop?: unknown }): boolean {
   return edge.loop !== undefined && edge.loop !== null;
 }
 
 /**
- * The graph without its loop edges: the forward graph (§7.1). Every order, readiness and
+ * The graph without its loop edges: the forward graph. Every order, readiness and
  * reachability helper here already reads only it; this is for callers that walk `edges` themselves.
  */
 export function withoutLoopEdges<G extends { edges: readonly { loop?: unknown }[] }>(graph: G): G {
   if (!graph.edges.some(isLoopEdge)) return graph;
   return { ...graph, edges: graph.edges.filter((edge) => !isLoopEdge(edge)) };
-}
-
-/** The loop edges of a graph, in definition order. */
-export function loopEdges<E extends { loop?: unknown }>(graph: { edges: readonly E[] }): E[] {
-  return graph.edges.filter(isLoopEdge);
 }
 
 /** Triggers start runs and notes never run: neither takes an input edge. */
@@ -149,7 +144,7 @@ interface Adjacency {
 /**
  * Adjacency over executable nodes, forward edges only: edges naming a missing or note node are
  * ignored, and so are loop edges — a loop edge is followed only by the engine's loop mechanism,
- * never by an order, a readiness step or a reachability walk (§7.1).
+ * never by an order, a readiness step or a reachability walk.
  */
 function adjacency(workflow: GraphLike): Adjacency {
   const ids = executableNodes(workflow).map((node) => node.id);
@@ -268,7 +263,7 @@ export function downstreamOf(workflow: GraphLike, nodeId: string): Set<string> {
 
 /**
  * The loop edge leaving `nodeId` on `handle`, when there is one (a handle with a loop edge carries
- * exactly that edge, §7.1 — the first one is returned if a definition breaks that rule).
+ * exactly that edge — the first one is returned if a definition breaks that rule).
  */
 export function loopEdgeFrom<E extends Pick<WorkflowEdge, "source" | "sourceHandle"> & { loop?: unknown }>(
   workflow: { edges: readonly E[] },
@@ -279,7 +274,7 @@ export function loopEdgeFrom<E extends Pick<WorkflowEdge, "source" | "sourceHand
 }
 
 /**
- * A loop edge's reset set (§3, §7.2): the blocks taking it runs again — its target and every block
+ * A loop edge's reset set: the blocks taking it runs again — its target and every block
  * downstream of the target through forward edges (the loop's source among them). Notes never are.
  */
 export function loopResetSet(workflow: GraphLike, edge: Pick<WorkflowEdge, "target">): Set<string> {
@@ -301,7 +296,7 @@ export function reachableFromTriggers(workflow: GraphLike): Set<string> {
 }
 
 // ---------------------------------------------------------------------------
-// Readiness (dead-path elimination, §3.4)
+// Readiness (dead-path elimination)
 // ---------------------------------------------------------------------------
 
 export type EdgeState = "live" | "dead" | "pending";

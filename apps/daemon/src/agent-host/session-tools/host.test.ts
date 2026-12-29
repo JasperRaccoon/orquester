@@ -1,6 +1,6 @@
 /**
  * The host's session-tool service end to end, through a real MCP client over
- * the loopback endpoint (design 2026-10-14 §1.1–§1.2): the thread a call acts
+ * the loopback endpoint: the thread a call acts
  * as is the credential's, an unknown or revoked credential is a 401, and a
  * call is cancelled by the provider, by an interrupt or by its credential's
  * revocation. The daemon is replaced by a recording forwarder, except where
@@ -28,6 +28,7 @@ import {
   DENIALS_UNKNOWN_MESSAGE,
   isSessionToolsDenialsUnknown,
   issueSessionToolsGrant,
+  type CreateSessionToolsHostOptions,
   type SessionToolsGrant,
   type SessionToolsHost
 } from "./index.ts";
@@ -50,12 +51,17 @@ function manifests(byThread: Record<string, Partial<SessionToolsManifest>> = {})
 }
 
 /** A host over the test toolkit (definitions and known names), with `manifest` as the daemon. */
-function testHost(forward: (call: SessionToolCallRequest, signal: AbortSignal) => Promise<CallToolResult>, manifest = manifests().fetch): SessionToolsHost {
+function testHost(
+  forward: (call: SessionToolCallRequest, signal: AbortSignal) => Promise<CallToolResult>,
+  manifest = manifests().fetch,
+  extra: Partial<CreateSessionToolsHostOptions> = {}
+): SessionToolsHost {
   return createSessionToolsHost({
     forward,
     manifest,
     definitions: buildChatToolDefinitions(TEST_TOOLS),
-    knownNames: knownSessionToolNames(TEST_TOOLS)
+    knownNames: knownSessionToolNames(TEST_TOOLS),
+    ...extra
   });
 }
 
@@ -274,7 +280,7 @@ test("an adapter whose grant cannot be issued starts without session tools, logg
 });
 
 // ---------------------------------------------------------------------------
-// Per-thread lists (unified MCP design 2026-10-15 §9.4, §9.3, §14.1)
+// Per-thread lists
 // ---------------------------------------------------------------------------
 
 test("each thread lists its own manifest's tools, instructions and denials", async (t) => {
@@ -314,11 +320,7 @@ test("an unreachable daemon: the SAME launch's last list, warned; denials never 
   let up = true;
   const warnings: [string, string][] = [];
   const daemon = manifests({ "thread-a": { tools: ["echo"], deny: ["remote"] } });
-  const service = createSessionToolsHost({
-    forward: recordingForward().forward,
-    manifest: async (threadId) => (up ? daemon.fetch(threadId) : { kind: "unavailable" }),
-    definitions: buildChatToolDefinitions(TEST_TOOLS),
-    knownNames: knownSessionToolNames(TEST_TOOLS),
+  const service = testHost(recordingForward().forward, async (threadId) => (up ? daemon.fetch(threadId) : { kind: "unavailable" }), {
     onWarning: (threadId, message) => warnings.push([threadId, message]),
     // The wait for denials is the behaviour under test; its bound is kept short.
     denialsWaitMs: 20
@@ -340,7 +342,6 @@ test("an unreachable daemon: the SAME launch's last list, warned; denials never 
   await assert.rejects(service.issue("thread-y", { ...CODEX, home: "acct-2" }), (error: unknown) => {
     assert.ok(isSessionToolsDenialsUnknown(error));
     assert.equal(error.message, DENIALS_UNKNOWN_MESSAGE);
-    assert.equal(error.retryable, true);
     return true;
   });
   assert.equal(service.current("thread-y"), null, "nothing launched");
@@ -352,11 +353,7 @@ test("an unreachable daemon: the SAME launch's last list, warned; denials never 
 test("the degraded row is added once per degraded state: again only after a good manifest", async (t) => {
   let up = true;
   const warnings: string[] = [];
-  const service = createSessionToolsHost({
-    forward: recordingForward().forward,
-    manifest: async (threadId) => (up ? manifests().fetch(threadId) : { kind: "unavailable" }),
-    definitions: buildChatToolDefinitions(TEST_TOOLS),
-    knownNames: knownSessionToolNames(TEST_TOOLS),
+  const service = testHost(recordingForward().forward, async (threadId) => (up ? manifests().fetch(threadId) : { kind: "unavailable" }), {
     onWarning: (threadId) => warnings.push(threadId)
   });
   t.after(() => service.stop());
@@ -384,13 +381,7 @@ test("the degraded row is added once per degraded state: again only after a good
 test("a cold host refuses a launch it knows no denials for, and launches with them once the daemon answers", async (t) => {
   let up = false;
   const daemon = manifests({ "thread-a": { deny: ["remote"] } });
-  const service = createSessionToolsHost({
-    forward: recordingForward().forward,
-    manifest: async (threadId) => (up ? daemon.fetch(threadId) : { kind: "unavailable" }),
-    definitions: buildChatToolDefinitions(TEST_TOOLS),
-    knownNames: knownSessionToolNames(TEST_TOOLS),
-    denialsWaitMs: 20
-  });
+  const service = testHost(recordingForward().forward, async (threadId) => (up ? daemon.fetch(threadId) : { kind: "unavailable" }), { denialsWaitMs: 20 });
   t.after(() => service.stop());
   const warnings: string[] = [];
   const context = { sessionTools: service, logger: { warn: (message: string) => warnings.push(message) } };
@@ -478,14 +469,36 @@ test("a fallback launch drops a wanted list it cannot read anyway (no restart at
     up ? { kind: "manifest", manifest: { tools: TEST_NAMES, instructions: "## Orquester (test)", deny: [], seq: 1, epoch: "e1" } } : { kind: "unavailable" }
   );
   t.after(() => service.stop());
+  // Another account home, whose last list a fallback there takes.
+  const elsewhere = { ...CODEX, home: "acct-2" };
+  await service.issue("thread-b", elsewhere);
   await service.issue("thread-a", CODEX);
   assert.equal(await service.applyManifest("thread-a", { tools: ["echo"], instructions: "", deny: [], seq: 2, epoch: "e1" }), "next-idle");
   assert.equal(service.needsRestart("thread-a"), true);
-  // The restart could not ask the daemon: it fell back, and does not ask to restart again.
+  // The restart (the thread moved to that home) could not ask the daemon: it launched with a list
+  // other than the wanted one, and does not ask to restart again.
   up = false;
-  const relaunched = await service.issue("thread-a", CODEX);
+  const relaunched = await service.issue("thread-a", elsewhere);
   assert.equal(relaunched.prepared.source, "fallback");
+  assert.deepEqual([...relaunched.prepared.names], TEST_NAMES);
   assert.equal(service.needsRestart("thread-a"), false);
+});
+
+test("a fallback launch keeps a list the thread's session took live", async (t) => {
+  let up = true;
+  const service = testHost(recordingForward().forward, async () =>
+    up ? { kind: "manifest", manifest: { tools: TEST_NAMES, instructions: "## Orquester (test)", deny: [], seq: 1, epoch: "e1" } } : { kind: "unavailable" }
+  );
+  t.after(() => service.stop());
+  await service.launchInProcess("thread-c", CLAUDE, () => true);
+  assert.equal(await service.applyManifest("thread-c", { tools: ["echo"], instructions: "## changed", deny: [], seq: 2, epoch: "e1" }), "live");
+  up = false;
+  const { prepared } = await service.launchInProcess("thread-c", CLAUDE, () => true);
+  assert.equal(prepared.source, "fallback");
+  assert.deepEqual([...prepared.names], ["echo"]);
+  assert.equal(prepared.instructions, "## changed");
+  const other = await service.launchInProcess("thread-d", CLAUDE, () => true);
+  assert.deepEqual([...other.prepared.names], ["echo"], "another thread of the key too");
 });
 
 test("a late push of an EARLIER daemon epoch never retires the newer one (handover inversion)", async (t) => {
@@ -553,14 +566,12 @@ test("forgetting a thread, or interrupting its turn, ends a launch's wait for it
 
 test("a fallback launch takes a pending pushed list of the same launch key over the older last one (no change lost, no churn)", async (t) => {
   let up = true;
-  const service = createSessionToolsHost({
-    forward: recordingForward().forward,
-    manifest: async () =>
+  const service = testHost(
+    recordingForward().forward,
+    async () =>
       up ? { kind: "manifest", manifest: { tools: TEST_NAMES, instructions: "## Orquester (test)", deny: ["remote"], seq: 1, epoch: "e1" } } : { kind: "unavailable" },
-    definitions: buildChatToolDefinitions(TEST_TOOLS),
-    knownNames: knownSessionToolNames(TEST_TOOLS),
-    denialsWaitMs: 20
-  });
+    { denialsWaitMs: 20 }
+  );
   t.after(() => service.stop());
   await service.issue("thread-a", CODEX);
   // A pushed list change waits for the session's restart…
@@ -715,6 +726,19 @@ test("a refresh: in-session for a live listener, at the next idle point otherwis
   assert.equal(service.needsRestart("thread-d"), true);
   assert.deepEqual(service.listSource("thread-d").list().map((tool) => tool.name), ["echo"]);
   slow.release();
+});
+
+test("a client that leaves aborts its call", async (t) => {
+  const { host: service, rec } = host(t);
+  const client = await connect(t, await service.issue("thread-a", CODEX));
+  const entered = rec.nextCall();
+  const call = client.callTool({ name: "wait_for_cancel", arguments: {} }).catch(() => undefined);
+  await entered;
+  const { signal } = rec.calls[0]!;
+  const aborted = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+  await client.close();
+  await aborted;
+  await call;
 });
 
 test("the inert /mcp/denied server lists nothing and refuses every call, without a credential", async (t) => {

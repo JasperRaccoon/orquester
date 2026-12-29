@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/android/golden.ts: a profile's golden snapshot (spikes §2). One writable cold boot of its AVD,
+//! Port of apps/daemon/src/devices/android/golden.ts: a profile's golden snapshot. One writable cold boot of its AVD,
 //! wait for `sys.boot_completed`, wait for the first-boot work to settle (a fresh AVD burns 200–400 % CPU for ~3.5 min), apply the
 //! guest settings every lease wants (animations off, screen never off, error dialogs hidden), pre-install agent-device's helper
 //! APKs, then `adb emu kill`, which saves `default_boot`. Leases then boot read-only from it in seconds. Made lazily, the first
@@ -8,7 +8,7 @@ use super::emulator::{
     BootWaitDeps, EmulatorLaunch, EmulatorPorts, EmulatorStop, KvmMode, ProcessMarker, SpawnEmulatorOptions, StopEmulatorDeps, emulator_log_failure, find_qemu_pid,
     read_emulator_log, serial_of, signal_launcher, spawn_emulator, stop_emulator, wait_for_boot_completed,
 };
-use super::exec::{ExecFn, ExecOptions, ExecResult, last_line};
+use super::exec::{ExecFn, ExecOptions, ExecResult, failure, last_line};
 use super::executor::{DeviceExecutor, local_executor};
 use super::procs::{delay, is_process_alive};
 use crate::devices::host::{DeviceHostProgress, DeviceHostProgressState, ProgressFn};
@@ -34,7 +34,7 @@ macro_rules! close_system_dialogs_script {
     };
 }
 
-/// Guest settings baked into every golden snapshot (and re-applied after each lease boot).
+/// Guest settings baked into every golden snapshot ([`LEASE_BOOT_SCRIPT`] re-applies only the animations).
 pub const GUEST_SETTINGS_SCRIPT: &str = concat!(
     animations_off_script!(),
     "; settings put system screen_off_timeout 2147483647; settings put global hide_error_dialogs 1; svc power stayon true; input keyevent KEYCODE_WAKEUP"
@@ -96,8 +96,8 @@ pub struct GoldenDeps {
     pub reserve_ports: Rc<dyn Fn() -> LocalBoxFuture<'static, rt::Result<ReservedPorts>>>,
     /// Record the running golden boot (orphan reaping after a crash).
     pub track: Rc<dyn Fn(GoldenBootRecord) -> LocalBoxFuture<'static, rt::Result<()>>>,
-    /// Forget it, by serial.
-    pub untrack: Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<()>>>,
+    /// It ended, by serial; `false`: its stop failed, and it may still run.
+    pub untrack: Rc<dyn Fn(String, bool) -> LocalBoxFuture<'static, rt::Result<()>>>,
     /// agent-device's helper APKs to pre-install (best effort; paths where the emulator runs).
     pub helper_apks: Vec<String>,
     pub logger: Rc<dyn Logger>,
@@ -377,7 +377,6 @@ pub async fn create_golden_snapshot(profile: &DeviceProfile, deps: &GoldenDeps, 
             })),
             signal: signal.clone(),
             timeout_ms: deps.boot_timeout_ms.unwrap_or(GOLDEN_BOOT_TIMEOUT_MS),
-            poll_ms: None,
         })
         .await?;
         deps.logger.info(&format!("[devices] golden {id}: booted in {} s", seconds_since(started)));
@@ -435,7 +434,7 @@ pub async fn create_golden_snapshot(profile: &DeviceProfile, deps: &GoldenDeps, 
         if let Some(name) = snapshot_name {
             let save = run(&["-s", &serial, "emu", "avd", "snapshot", "save", name], 180_000, Some(signal)).await?;
             if save.exit_code != 0 || save.stdout.contains("KO") {
-                let why = Some(last_line(&save)).filter(|line| !line.is_empty()).unwrap_or_else(|| format!("exit {}", save.exit_code));
+                let why = failure(&save);
                 return Err(Error::new(format!("saving the {name} snapshot failed: {why}")));
             }
         }
@@ -448,14 +447,15 @@ pub async fn create_golden_snapshot(profile: &DeviceProfile, deps: &GoldenDeps, 
         Ok(())
     }
     .await;
+    let mut stopped = true;
     if made.is_err() {
         if let Some(pid) = booted.get() {
-            let _ = stop(pid, 5_000).await;
+            stopped = stop(pid, 5_000).await.is_ok();
         } else if let Some(pgid) = launched.get() {
             let _ = signal_launcher(&*x, pgid, &deps.marker, SIGKILL).await;
         }
     }
-    let _ = (deps.untrack)(serial.clone()).await;
+    let _ = (deps.untrack)(serial.clone(), stopped).await;
     reserved.release();
     made
 }

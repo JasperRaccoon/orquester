@@ -1,6 +1,6 @@
 //! The tests of `orq-agent-host-2`, second group: the Grok adapter through its real spawn path and its recorded captures, an OpenCode fork's session
-//! tools, the pre-turn baseline, the masking of streamed secrets, and what a host restart, a crash and the fix wave keep. (`main.test.ts`, the boot
-//! itself, is beside `main.rs`: `src/agent_host/main_test.rs`.)
+//! tools, the pre-turn baseline, the masking of streamed secrets, and what a host restart and a crash keep, and regressions. (`main.test.ts`, the
+//! boot itself, is beside `main.rs`: `src/agent_host/main_test.rs`.)
 mod support;
 
 mod baseline_dispatch_test;

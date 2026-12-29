@@ -1,16 +1,16 @@
 /**
- * Agent host — a scripted in-process adapter (spec §9).
+ * Agent host — a scripted in-process adapter.
  *
  * Ported in spirit from T3 Code (MIT):
  * `apps/server/integration/TestProviderAdapter.integration.ts` — a fake
  * `ProviderAdapterShape` with scripted per-turn events and an optional resume
  * failure.
  *
- * It emits canned {@link RuntimeEvent}s and records every call, so the §3.3
- * reconcile, the §3.4 restart policy and every §6.2 command can be asserted
+ * It emits canned {@link RuntimeEvent}s and records every call, so the
+ * reconcile, the restart policy and every command can be asserted
  * without a provider, an account or a network. **Nothing here waits on a
  * timer** — a test drives it by pushing events and awaiting the orchestrator's
- * drain (§9).
+ * drain.
  */
 
 import type {
@@ -62,19 +62,15 @@ export interface ScriptedCall {
 
 export interface ScriptedAdapterOptions {
   id?: AgentAdapterId;
-  /** The `readThread` result a resume replays (E6). */
+  /** The `readThread` result a resume replays. */
   history?: ThreadSnapshot;
   /** Omit to model an adapter with no `projectHistory` at all. */
   projectHistory?: (snapshot: ThreadSnapshot) => RuntimeEvent[];
   capabilities?: Partial<AdapterCapabilities>;
   /** Fail the next `startSession` with this error, then clear it. */
   failStartSession?: Error | null;
-  failSendTurn?: Error | null;
-  failApproval?: Error | null;
-  failStopTask?: Error | null;
-  version?: string | null;
   /**
-   * A host-parsed `/goal …` (goals §4.6). Omit to model an adapter with no
+   * A host-parsed `/goal …`. Omit to model an adapter with no
    * `goalCommand` at all — every provider but Codex. Every call is recorded,
    * as `goalCommand` with the command as its detail, before this runs.
    */
@@ -84,7 +80,7 @@ export interface ScriptedAdapterOptions {
     options?: GoalCommandOptions
   ) => Promise<GoalCommandResult>;
   /**
-   * Thread lineage's native fork (spec 2026-10-14 §6). Omit to model an
+   * Thread lineage's native fork. Omit to model an
    * adapter with no fork of its own (Grok). Every call is recorded, as
    * `forkConversation` with the input as its detail, before this runs.
    */
@@ -98,7 +94,10 @@ export interface ScriptedAdapter extends AgentAdapter {
   /** Close the stream so `consume()` returns. */
   close(): void;
   /** Make the next call of that kind reject. */
-  failNext(kind: keyof ScriptedAdapterOptions, error: Error): void;
+  failNext(
+    kind: "failStartSession" | "failSendTurn" | "failApproval" | "failStopTask",
+    error: Error
+  ): void;
   /** Turn ids handed out by `sendTurn`, in order. */
   readonly turnIds: string[];
   /** The last `startSession` input, for restart assertions. */
@@ -127,10 +126,7 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
   const goalCommandOptions: Array<GoalCommandOptions | undefined> = [];
 
   const failures: Record<string, Error | null> = {
-    failStartSession: options.failStartSession ?? null,
-    failSendTurn: options.failSendTurn ?? null,
-    failApproval: options.failApproval ?? null,
-    failStopTask: options.failStopTask ?? null
+    failStartSession: options.failStartSession ?? null
   };
 
   const take = (key: string): Error | null => {
@@ -326,14 +322,14 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
     async rollbackThread(
       threadId: string,
       numTurns: number,
-      target?: RollbackTarget
+      target: RollbackTarget
     ): Promise<void> {
-      // `target` is the cut by turn id (§5.5) — recorded whole, because naming
+      // `target` is the cut by turn id — recorded whole, because naming
       // the right turns is the whole point of it.
       calls.push({
         kind: "rollbackThread",
         threadId,
-        detail: { numTurns, ...(target !== undefined ? { target } : {}) }
+        detail: { numTurns, target }
       });
     },
 
@@ -375,28 +371,10 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
         id,
         refIds: [id],
         installed: true,
-        version: options.version ?? "9.9.9",
+        version: "9.9.9",
         status: "ready",
         auth: { status: "authenticated" },
         checkedAt: new Date(0).toISOString(),
-        models: [],
-        slashCommands: [],
-        skills: [],
-        capabilities
-      };
-    },
-
-    /** §3.2 layer one: the synchronous, never-`error` pending seed. */
-    pendingSnapshot(checkedAt: string): ProviderSnapshot {
-      return {
-        id,
-        refIds: [id],
-        installed: false,
-        version: null,
-        status: "unknown",
-        message: `${id} provider status has not been checked in this session yet.`,
-        auth: { status: "unknown" },
-        checkedAt,
         models: [],
         slashCommands: [],
         skills: [],

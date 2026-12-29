@@ -2137,19 +2137,5 @@
    "stderr": "",
    "status": null
   }
- },
- "execSync": {
-  "ok": "b\n"
- },
- "execSync fails": {
-  "error": {
-   "name": "Error",
-   "message": "Command failed: echo e >&2; exit 2\ne\n",
-   "code": null,
-   "signal": null,
-   "stdout": "",
-   "stderr": "e\n",
-   "status": 2
-  }
  }
 }

@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/action-log.ts: each lease's action log (devices spec §9): the last [`DEVICE_ACTION_LOG_LIMIT`]
+//! Port of apps/daemon/src/devices/action-log.ts: each lease's action log: the last [`DEVICE_ACTION_LOG_LIMIT`]
 //! agent and user actions, in memory only (a restart starts it empty), oldest first. The service appends a row for every action and
 //! broadcasts it; the panel draws taps and swipes from it.
 //!
@@ -14,8 +14,6 @@ const SUMMARY_MAX_CHARS: usize = 200;
 /// A row before the log stamps it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceActionDraft {
-    /// ISO time; `None`: now.
-    pub at: Option<String>,
     pub actor: DeviceActor,
     pub kind: DeviceActionKind,
     pub summary: String,
@@ -29,7 +27,7 @@ pub struct DeviceActionDraft {
 impl DeviceActionDraft {
     /// `{ actor, kind, summary, ok }`.
     pub fn new(actor: DeviceActor, kind: DeviceActionKind, summary: impl Into<String>, ok: bool) -> Self {
-        Self { at: None, actor, kind, summary: summary.into(), point: None, from: None, to: None, target: None, ok, error: None }
+        Self { actor, kind, summary: summary.into(), point: None, from: None, to: None, target: None, ok, error: None }
     }
 }
 
@@ -53,17 +51,16 @@ impl DeviceActionLog {
 
     /// Append a row (stamped with an id and time; the summary cut to one short line); returns it.
     pub fn append(&self, lease_id: &str, draft: DeviceActionDraft) -> DeviceActionEntry {
-        let summary = rt::re!(r"\s+", "g").replace(&draft.summary, " ");
-        let summary = str16::trim(&summary);
-        let summary = if str16::len(summary) > SUMMARY_MAX_CHARS {
-            format!("{}…", str16::slice(summary, 0, SUMMARY_MAX_CHARS as i64 - 1))
+        let summary = str16::one_line(&draft.summary);
+        let summary = if str16::len(&summary) > SUMMARY_MAX_CHARS {
+            format!("{}…", &summary[..str16::byte_index(&summary, SUMMARY_MAX_CHARS - 1)])
         } else {
-            summary.to_owned()
+            summary
         };
         let entry = DeviceActionEntry {
             id: rt::crypto::random_uuid(),
             lease_id: lease_id.to_owned(),
-            at: draft.at.unwrap_or_else(|| rt::date::iso(self.options.now.as_ref().map_or_else(rt::time::now_ms, |now| now()))),
+            at: rt::date::iso(self.options.now.as_ref().map_or_else(rt::time::now_ms, |now| now())),
             actor: draft.actor,
             kind: draft.kind,
             summary,

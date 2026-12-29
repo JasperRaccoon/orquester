@@ -1,5 +1,5 @@
 /**
- * The add menu (workflows spec §7.2): opened by a "+" on an output, by the
+ * The add menu: opened by a "+" on an output, by the
  * "+" on a hovered edge, by Tab or a double-click on empty canvas. Search
  * first, arrows to move, Enter to add. From an output or into an edge it
  * offers only blocks that take an input.
@@ -16,6 +16,7 @@ import { WORKFLOW_BLOCK_CATALOG, type WorkflowNodeType } from "@orquester/api";
 
 import { getRegistryIcon } from "../../icons";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { accentClass, BLOCK_ICONS, filterPalette } from "../../lib/workflows/catalog-ui";
 import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
@@ -95,7 +96,7 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
   const highlighted = flat[active];
   let index = -1;
   return (
-    <Popover open={open} anchor={{ point }} onClose={onClose} role="dialog" ariaLabel="Add a block" className="w-[300px] max-w-[calc(100vw-16px)]">
+    <Popover open={open} anchor={{ point }} onClose={onClose} ariaLabel="Add a block" className="w-[300px] max-w-[calc(100vw-16px)]">
       <div className="shrink-0 p-2 pb-1">
         {context ? (
           <div className="truncate px-1 pb-1.5 text-xs text-neutral-400" title={context}>
@@ -112,6 +113,7 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
               setActive(0);
             }}
             onKeyDown={(event) => {
+              if (isComposingKey(event)) return;
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setActive((current) => Math.min(flat.length - 1, current + 1));

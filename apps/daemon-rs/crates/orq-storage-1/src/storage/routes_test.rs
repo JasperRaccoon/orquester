@@ -28,7 +28,7 @@ fn refused() -> StorageNodeActions {
 }
 struct Guard;
 impl StorageGuardPort for Guard {
-    fn actions_for(&self, path: &str, _kind: StorageNodeKind) -> StorageNodeActions {
+    fn actions_for(&self, path: &str) -> StorageNodeActions {
         if matches!(path, "/" | "/var") { refused() } else { allowed() }
     }
     fn project_for(&self, _path: &str) -> Option<StorageNodeProject> {

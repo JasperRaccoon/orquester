@@ -1,21 +1,21 @@
 //! Port of apps/daemon/src/agent-host/orchestration/retire.ts
 //!
-//! Agent host: retiring (spec 2026-11-01 P2.3 R18, R19, R21; P2.5 I1, I2, I4).
+//! Agent host: retiring.
 //!
 //! When the host's code changed, the daemon retires this host instead of stopping it: `POST /retire` keeps only the threads with live work,
 //! releases every other one, and from then on releases each kept thread at its first idle moment; a new host serves everything else and
 //! adopts each released thread. The policy lives here; the orchestrator supplies the mechanics ([`RetireSeams`]): what live work a thread
 //! has, how a continuing goal is held, and the release itself.
 //!
-//! - **The owned set** (R18) is every loaded thread with live work (an active turn, live background work, a pending wake, a continuing goal
+//! - **The owned set** is every loaded thread with live work (an active turn, live background work, a pending wake, a continuing goal
 //!   not held yet) and every thread a request or an effect is in flight for. Every other loaded thread is released before `/retire`
 //!   answers; an unloaded thread has nothing in memory, so it is foreign at once.
-//! - **Release on idle** (R19): the end of a request, of an effect, and every event of a thread look at it again ([`Retirement::poke`]); a
+//! - **Release on idle**: the end of a request, of an effect, and every event of a thread look at it again ([`Retirement::poke`]); a
 //!   backstop timer does too, for live work that ends with no event. A continuing goal is HELD first (paused between its turns, marked for
-//!   the adopting host, goals §5.7), and its thread then releases once its turn is over.
-//! - **One writer** (I1, I4): a release runs with the thread marked `releasing`, so a request that arrives meanwhile waits and then answers
+//!   the adopting host), and its thread then releases once its turn is over.
+//! - **One writer**: a release runs with the thread marked `releasing`, so a request that arrives meanwhile waits and then answers
 //!   409 `THREAD_NOT_OWNED`; the provider session is closed and the last rows written BEFORE the thread leaves the owned set, which is what
-//!   the daemon's adoption waits for (I2).
+//!   the daemon's adoption waits for.
 use super::ownership::ThreadOwnership;
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
 use rt::time::Timer;
@@ -50,8 +50,6 @@ pub struct RetireSeams {
     pub release: Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<bool>>>,
     /// Told once a thread left the owned set: its open streams end (clients re-read elsewhere).
     pub on_released: Option<Rc<dyn Fn(&str)>>,
-    /// The host stopped retiring: what a retirement held for the next host is let go of here.
-    pub on_unretired: Option<Rc<dyn Fn()>>,
 }
 
 /// The retirement policy over its seams. Shared as `Rc<Retirement>`.
@@ -78,7 +76,7 @@ pub fn create_retirement(seams: RetireSeams) -> Rc<Retirement> {
 }
 
 impl Retirement {
-    /// R18: answers the threads kept. Repeatable: a second call answers the current owned set.
+    /// Answers the threads kept. Repeatable: a second call answers the current owned set.
     pub fn retire(self: &Rc<Self>) -> Promise<Vec<String>> {
         let policy = self.clone();
         rt::spawn(async move {
@@ -115,7 +113,7 @@ impl Retirement {
             ownership.owned_thread_ids().unwrap_or_default()
         })
     }
-    /// R21: the released threads are owned again. Answers nothing new to release.
+    /// The released threads are owned again. Answers nothing new to release.
     pub fn unretire(&self) {
         self.clear_backstop();
         if !self.seams.ownership.retiring() {
@@ -123,9 +121,6 @@ impl Retirement {
         }
         self.seams.ownership.unretire();
         self.seams.logger.info("agent-host: no longer retiring; every thread is served here again", None);
-        if let Some(on_unretired) = &self.seams.on_unretired {
-            on_unretired();
-        }
     }
     /// Look at one thread again (an event, an effect's end). Cheap when not retiring.
     pub fn poke(self: &Rc<Self>, thread_id: &str) {
@@ -140,7 +135,7 @@ impl Retirement {
             release.detach();
         }
     }
-    /// Every release in flight, settled (§9: tests and the stop wait on this, never a timer).
+    /// Every release in flight, settled (tests and the stop wait on this, never a timer).
     pub async fn drain(&self) {
         loop {
             let running = self.in_flight.borrow().clone();

@@ -23,13 +23,15 @@ use orq_boxes_1::boxes::contracts::{
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
 use orq_boxes_providers_1::boxes::providers::gpu_common::{
-    GpuSizeLabelExtras, checked_iso_time, gone, gpu_size_label, hourly, is_not_found, list, no_offers, num, object, poll_until, present, require_credential,
-    sort_by_price, str, text, text_or_null, throw_if_aborted, validate_with,
+    GpuSizeLabelExtras, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, poll_until, present, ref_field, require_credential,
+    shown, sort_by_price, str, text_or_null, validate_with,
 };
 use orq_boxes_providers_1::boxes::providers::gpu_price_tables::table_hourly_usd;
 use orq_boxes_providers_1::boxes::providers::http::{
-    ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request,
+    ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_delete, provider_request,
 };
+use orq_boxes_providers_1::boxes::providers::vm_common::{BOX_TAG_KEY, box_id_from_tags};
+use rt::abort::AbortSignal;
 use rt::json::{get, get_str, non_empty};
 use rt::uri::encode_uri_component;
 use rt::{Error, Promise, Result, str16};
@@ -42,7 +44,6 @@ const PROVIDER: &str = "Hyperstack";
 const API: &str = "https://infrahub-api.nexgencloud.com/v1";
 const KINDS: &[BoxKind] = &[BoxKind::LinuxGpu];
 const NAME_MAX: i64 = 50;
-const LABEL_PREFIX: &str = "orquester-box=";
 /// How long destroy waits for a VM that is still being created before it can be deleted.
 const DESTROY_WAIT_MS: i64 = 10 * 60_000;
 
@@ -91,13 +92,8 @@ fn upper(status: Option<&Value>) -> String {
     text_or_null(status).unwrap_or_default().to_uppercase()
 }
 
-fn vm_id(ref_: &ProviderInstanceRef) -> Result<f64> {
-    num(ref_.get("vmId")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no VM id")))
-}
-
 fn box_id_of(instance: &Value) -> Option<String> {
-    let labels = instance.get("labels").and_then(Value::as_array);
-    match labels.and_then(|labels| labels.iter().filter_map(Value::as_str).find_map(|label| label.strip_prefix(LABEL_PREFIX))) {
+    match box_id_from_tags(instance.get("labels"), '=') {
         Some(box_id) => Some(box_id.to_owned()),
         None => box_id_from_instance_name(get_str(instance, &["name"]).unwrap_or("")),
     }
@@ -181,27 +177,11 @@ async fn keypair_id_by_name(credentials: &ProviderCredentials, name: &str, optio
 }
 
 async fn delete_keypair(credentials: &ProviderCredentials, id: f64, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/core/keypair/{}", rt::num::to_string(id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/core/keypair/{}", rt::num::to_string(id)), headers(credentials)?, options).await
 }
 
 async fn delete_vm(credentials: &ProviderCredentials, id: f64, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/core/virtual-machines/{}", rt::num::to_string(id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/core/virtual-machines/{}", rt::num::to_string(id)), headers(credentials)?, options).await
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -281,7 +261,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
             if count < 1.0 || flavor["stock_available"] != true {
                 continue;
             }
-            let name = text(flavor.get("name"));
+            let name = shown(flavor.get("name"));
             if let Some(existing) = by_name.get_mut(&name) {
                 existing.regions.push(region.to_owned());
                 continue;
@@ -324,7 +304,6 @@ impl BoxProviderAdapter for HyperstackAdapter {
         request: &ProviderCreateRequest,
         options: &ProviderCallOptions,
     ) -> Result<ProviderCreateResult> {
-        let box_id = request.tags.get("orquester-box").unwrap_or(&request.box_id);
         let region = encode_uri_component(&request.region);
         let (flavor_data, prices, image_data) = try_join!(
             reading(credentials, format!("/core/flavors?region={region}"), options),
@@ -347,7 +326,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
         let Some(image) = image else { return Err(Error::new(format!("{PROVIDER}: no Ubuntu CUDA image in {}", request.region))) };
 
         let environment = ensure_environment(credentials, &request.region, options).await?;
-        throw_if_aborted(&options.signal)?;
+        options.signal.throw_if_aborted()?;
         let key_request = ProviderRequest {
             method: Some(ProviderMethod::Post),
             url: format!("{API}/core/keypairs"),
@@ -384,31 +363,35 @@ impl BoxProviderAdapter for HyperstackAdapter {
                 "assign_floating_ip": true,
                 "create_bootable_volume": false,
                 "user_data": request.bootstrap.cloud_init,
-                "labels": [format!("{LABEL_PREFIX}{box_id}")],
+                "labels": [format!("{BOX_TAG_KEY}={}", request.box_id)],
             })),
             attempts: Some(1),
             timeout_ms: Some(90_000),
             ..Default::default()
         };
-        let data = match provider_request(PROVIDER, vm_request, options).await {
-            Ok(response) => response.data,
+        let created = match provider_request(PROVIDER, vm_request, options).await {
+            Ok(response) => get(&response.data, &["instances", "0", "id"])
+                .filter(|id| num(*id).is_some())
+                .cloned()
+                .ok_or_else(|| Error::new(format!("{PROVIDER}: the create response carried no VM id"))),
+            Err(error) => Err(error),
+        };
+        let id = match created {
+            Ok(id) => id,
             Err(error) => {
-                // Nothing billable was accepted with a 4xx: drop the key pair again. Other failures may have
-                // created the VM; the key pair stays with it for destroy/the reconciler to remove.
+                // Drop the key pair here: without a VM nothing else finds it. A create cut off by the daemon's stop may have made one,
+                // which the next daemon takes over with its key pair.
                 if let Some(id) = keypair_id
-                    && error.downcast_ref::<ProviderHttpError>().is_some_and(|error| (400..500).contains(&error.status))
+                    && !options.signal.aborted()
                 {
-                    let _ = delete_keypair(credentials, id, options).await;
+                    let _ = delete_keypair(credentials, id, &ProviderCallOptions { signal: AbortSignal::timeout(30_000) }).await;
                 }
                 return Err(error);
             }
         };
-        let Some(id) = get(&data, &["instances", "0", "id"]).filter(|id| num(*id).is_some()) else {
-            return Err(Error::new(format!("{PROVIDER}: the create response carried no VM id")));
-        };
         Ok(ProviderCreateResult {
             ref_: object([
-                ("vmId", Some(id.clone())),
+                ("vmId", Some(id)),
                 ("region", Some(json!(request.region))),
                 ("environment", Some(json!(environment))),
                 ("keypairId", Some(keypair_id.map_or(Value::Null, rt::json::number))),
@@ -425,7 +408,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
         ref_: &ProviderInstanceRef,
         options: &ProviderCallOptions,
     ) -> Result<ProviderInstanceStatus> {
-        let Some(vm) = get_vm(credentials, vm_id(ref_)?, options).await? else {
+        let Some(vm) = get_vm(credentials, ref_field(PROVIDER, num(ref_.get("vmId")), "VM id")?, options).await? else {
             return Ok(gone("No longer exists in Hyperstack"));
         };
         Ok(ProviderInstanceStatus {
@@ -437,7 +420,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
-        let id = vm_id(ref_)?;
+        let id = ref_field(PROVIDER, num(ref_.get("vmId")), "VM id")?;
         if let Err(error) = delete_vm(credentials, id, options).await {
             // A VM still being created cannot be deleted yet (400): wait until it leaves CREATING/BUILD.
             if error.downcast_ref::<ProviderHttpError>().is_none_or(|error| error.status != 400) {
@@ -476,7 +459,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
         let mut managed = vec![];
         let mut page: usize = 1;
         loop {
-            throw_if_aborted(&options.signal)?;
+            options.signal.throw_if_aborted()?;
             let request = ProviderRequest {
                 url: format!("{API}/core/virtual-machines?page={page}&pageSize={PAGE_SIZE}"),
                 headers: headers(credentials)?,
@@ -500,7 +483,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
                     ]),
                     name,
                     box_id,
-                    created_at: checked_iso_time(vm.get("created_at"))?,
+                    created_at: iso_time(vm.get("created_at"))?,
                     state: instance_state(vm.get("status")),
                 });
             }

@@ -1,7 +1,7 @@
 /**
- * The secret-files sync engine (spec docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md
- * §3–§6): one vault per (workspace, repoKey), the per-clone file states of §4, the automatic copy /
- * update actions, Push / Reset, the setup scan, the watchers and the reconcile pass.
+ * The secret-files sync engine: one vault per (workspace, repoKey),
+ * the per-clone file states, the automatic copy / update actions,
+ * Push / Reset, the setup scan, the watchers and the reconcile pass.
  *
  * Invariants:
  *
@@ -83,6 +83,7 @@ import {
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { isValidName } from "@orquester/config";
+import { asRecord, isRecord } from "@orquester/config/json";
 import {
   CloneFileError,
   type CloneFileRead,
@@ -225,12 +226,8 @@ export interface SecretFilesServiceOptions {
   now?: () => Date;
   realpath?: (path: string) => Promise<string>;
   logger?: SecretFilesLogger;
-  /** Per-clone watcher debounce (spec §5: 500 ms). */
+  /** Per-clone watcher debounce (500 ms). */
   debounceMs?: number;
-  /** Debounce of the reconcile a projects listing asks for. */
-  listDebounceMs?: number;
-  /** The safety-net reconcile interval (spec §5: 5 minutes). */
-  intervalMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -294,7 +291,7 @@ function updatedByOf(actor: SecretFilesActor, projectName: string): SecretFileUp
 }
 
 // ---------------------------------------------------------------------------
-// States (spec §4)
+// States
 // ---------------------------------------------------------------------------
 
 /** One managed file in one clone, as last evaluated. `sha256`/`mode` are host-only. */
@@ -311,7 +308,7 @@ export function sha256Of(content: Uint8Array): string {
 }
 
 /**
- * The §4 state of one clone file: `read` is the clone's copy (already known not to be tracked),
+ * The state of one clone file: `read` is the clone's copy (already known not to be tracked),
  * `baselineId` the vault version that clone last had. A missing file whose directory is gone is
  * `missing-dir` whether or not it had a baseline (nothing can be restored there).
  */
@@ -374,14 +371,13 @@ function pathListOf(value: unknown, field: string): string[] | undefined {
 }
 
 function sourceOf(value: unknown): SecretFileSource {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalid("Each file needs a source.");
-  const record = value as Record<string, unknown>;
-  if (record.merge === true) {
-    if (typeof record.primary !== "string" || record.primary.length === 0) throw invalid("A merged source needs a primary project.");
-    return { merge: true, primary: record.primary };
+  if (!isRecord(value)) throw invalid("Each file needs a source.");
+  if (value.merge === true) {
+    if (typeof value.primary !== "string" || value.primary.length === 0) throw invalid("A merged source needs a primary project.");
+    return { merge: true, primary: value.primary };
   }
-  if (typeof record.projectPath !== "string" || record.projectPath.length === 0) throw invalid("A source needs a project.");
-  return { projectPath: record.projectPath };
+  if (typeof value.projectPath !== "string" || value.projectPath.length === 0) throw invalid("A source needs a project.");
+  return { projectPath: value.projectPath };
 }
 
 function fileSourcesOf(value: unknown, field: string, required: boolean): Array<{ path: string; source: SecretFileSource }> | undefined {
@@ -389,17 +385,16 @@ function fileSourcesOf(value: unknown, field: string, required: boolean): Array<
   if (!Array.isArray(value) || value.length > LIST_MAX) throw invalid(`${field} must be a list of at most ${LIST_MAX} files.`);
   const seen = new Set<string>();
   return value.map((entry: unknown) => {
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw invalid(`Each entry of ${field} needs a path and a source.`);
-    const record = entry as Record<string, unknown>;
-    const path = newPathOf(record.path);
+    if (!isRecord(entry)) throw invalid(`Each entry of ${field} needs a path and a source.`);
+    const path = newPathOf(entry.path);
     if (seen.has(path)) throw invalid(`${path} is listed twice.`);
     seen.add(path);
-    return { path, source: sourceOf(record.source) };
+    return { path, source: sourceOf(entry.source) };
   });
 }
 
 function bodyOf(body: unknown): Record<string, unknown> {
-  return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  return asRecord(body) ?? {};
 }
 
 function disjoint(lists: Array<readonly string[] | undefined>): void {
@@ -415,8 +410,8 @@ function disjoint(lists: Array<readonly string[] | undefined>): void {
 /** `SecretFilesCloneRequest.expect`: path → the content token the caller saw (null: no copy). */
 function expectOf(value: unknown): Map<string, string | null> | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalid("expect must map file paths to content tokens.");
-  const entries = Object.entries(value as Record<string, unknown>);
+  if (!isRecord(value)) throw invalid("expect must map file paths to content tokens.");
+  const entries = Object.entries(value);
   if (entries.length > LIST_MAX) throw invalid(`expect may name at most ${LIST_MAX} files.`);
   const out = new Map<string, string | null>();
   for (const [path, token] of entries) {
@@ -495,10 +490,9 @@ interface RefreshOptions {
   projects?: SecretFilesProject[];
   /** Only this clone (a watcher check). */
   only?: string;
-  /** Re-run the candidate scan / tracked check for every clone (else only for clones without one). */
-  scan: boolean;
-  git: boolean;
-  /** Apply §4's automatic actions (only while enabled and writable). */
+  /** Re-run the candidate scan and the tracked check for every clone (else only for clones without one). */
+  full: boolean;
+  /** Apply the automatic actions (only while enabled and writable). */
   auto: boolean;
 }
 
@@ -519,6 +513,11 @@ const UNLISTED_CLONE_GRACE_MS = 7 * 24 * 60 * 60_000;
  * leaving those paths refused until the next full pass.
  */
 export const TRACKED_RETRY_MS = 30_000;
+
+/** Debounce of the reconcile a projects listing asks for. */
+const LIST_DEBOUNCE_MS = 1000;
+/** The safety-net reconcile interval. */
+const RECONCILE_INTERVAL_MS = 5 * 60_000;
 
 const noop = (): void => undefined;
 
@@ -546,8 +545,6 @@ export class SecretFilesService {
   private readonly realpath: (path: string) => Promise<string>;
   private readonly logger: SecretFilesLogger;
   private readonly debounceMs: number;
-  private readonly listDebounceMs: number;
-  private readonly intervalMs: number;
   private readonly unlistedGraceMs: number;
 
   /** This process's revision `boot`; `seq` counts every detail published, across vaults. */
@@ -580,8 +577,6 @@ export class SecretFilesService {
     this.realpath = options.realpath ?? fsRealpath;
     this.logger = options.logger ?? console;
     this.debounceMs = options.debounceMs ?? 500;
-    this.listDebounceMs = options.listDebounceMs ?? 1000;
-    this.intervalMs = options.intervalMs ?? 5 * 60_000;
     this.unlistedGraceMs = options.unlistedGraceMs ?? UNLISTED_CLONE_GRACE_MS;
     // Every git child of every vault listens on this one signal: no listener cap (and no warning).
     setMaxListeners(0, this.abort.signal);
@@ -625,15 +620,13 @@ export class SecretFilesService {
     }
   }
 
-  get isEnabled(): boolean {
-    return this.enabled;
-  }
-
   private pluginChanged(enabled: boolean): void {
     if (this.stopped || enabled === this.enabled) return;
     this.enabled = enabled;
     if (enabled) {
-      this.interval = this.timers.setInterval(() => void this.reconcile(true), this.intervalMs);
+      // Reads made while off left states that nothing kept fresh.
+      for (const runtime of this.runtimes.values()) runtime.evals = null;
+      this.interval = this.timers.setInterval(() => void this.reconcile(true), RECONCILE_INTERVAL_MS);
       void this.reconcile(true);
     } else {
       this.deactivate();
@@ -662,7 +655,7 @@ export class SecretFilesService {
     this.listTimer = this.timers.setTimeout(() => {
       this.listTimer = null;
       void this.reconcile(false);
-    }, this.listDebounceMs);
+    }, LIST_DEBOUNCE_MS);
   }
 
   /**
@@ -678,7 +671,7 @@ export class SecretFilesService {
         if (!project?.repoKey || project.isArchived) return;
         if (!this.store.get(project.workspace, project.repoKey)) return;
         const runtime = this.runtime(project.workspace, project.repoKey);
-        await this.enqueue(runtime, () => this.refreshVault(runtime, { projects, scan: false, git: false, auto: true }));
+        await this.enqueue(runtime, () => this.refreshVault(runtime, { projects, full: false, auto: true }));
       })().catch((error) => this.logger.warn(`secret-files: reconcile after a project create failed (${errorText(error)})`))
     );
   }
@@ -725,7 +718,7 @@ export class SecretFilesService {
     await Promise.all(
       [...keys.values()].map(({ workspace, repoKey }) => {
         const runtime = this.runtime(workspace, repoKey);
-        return this.enqueue(runtime, () => this.refreshVault(runtime, { projects, scan: full, git: full, auto: true })).catch((error) =>
+        return this.enqueue(runtime, () => this.refreshVault(runtime, { projects, full, auto: true })).catch((error) =>
           this.logger.warn(`secret-files: reconcile of ${workspace}/${repoKey} failed (${errorText(error)})`)
         );
       })
@@ -757,19 +750,16 @@ export class SecretFilesService {
     return this.read(id.workspace, id.repoKey);
   }
 
-  private read(workspace: string, repoKey: string): Promise<SecretVaultDetail> {
+  private async read(workspace: string, repoKey: string): Promise<SecretVaultDetail> {
     // No runtime for a vault that doesn't exist (an arbitrary query must not grow the map).
     this.requireVault(workspace, repoKey);
     const runtime = this.runtime(workspace, repoKey);
     return this.enqueue(runtime, async () => {
-      const record = this.store.get(workspace, repoKey);
-      if (!record) throw new SecretFilesError("VAULT_NOT_FOUND", "This repo has no secret files vault in this workspace.");
+      const record = this.requireVault(workspace, repoKey);
       // While on, watchers and reconciles keep the evaluation fresh.
       if (this.enabled && runtime.evals) return this.publishIfChanged(runtime, this.detailOf(runtime, record));
       const projects = await this.options.listProjects();
-      const detail = await this.refreshVault(runtime, { projects, scan: true, git: true, auto: false });
-      if (!detail) throw new SecretFilesError("VAULT_NOT_FOUND", "This repo has no secret files vault in this workspace.");
-      return detail;
+      return this.requireDetail(await this.refreshVault(runtime, { projects, full: true, auto: false }));
     });
   }
 
@@ -937,10 +927,9 @@ export class SecretFilesService {
         }
         const nowManaged = new Set(next.files.map((file) => file.path));
         next.excluded = [...new Set([...next.excluded, ...excluded])].filter((path) => !nowManaged.has(path));
-        next.updatedAt = stamp;
         return next;
       });
-      return this.requireDetail(await this.refreshVault(runtime, { projects, scan: true, git: true, auto: true }));
+      return this.requireDetail(await this.refreshVault(runtime, { projects, full: true, auto: true }));
     });
   }
 
@@ -977,7 +966,6 @@ export class SecretFilesService {
       }
       const projects = await this.options.listProjects();
       const sources = await this.sourceContents(workspace, repoKey, added, projects);
-      const stamp = this.now().toISOString();
       await this.store.update(workspace, repoKey, async (current, tx) => {
         if (!current) throw new SecretFilesError("VAULT_NOT_FOUND", "This repo has no secret files vault in this workspace.");
         const retiring = current.files.filter((file) => removed.has(file.path));
@@ -994,10 +982,9 @@ export class SecretFilesService {
         const nowManaged = new Set(current.files.map((file) => file.path));
         const included = new Set(include ?? []);
         current.excluded = [...new Set([...current.excluded, ...(exclude ?? [])])].filter((path) => !included.has(path) && !nowManaged.has(path));
-        current.updatedAt = stamp;
         return current;
       });
-      return this.requireDetail(await this.refreshVault(runtime, { projects, scan: true, git: true, auto: true }));
+      return this.requireDetail(await this.refreshVault(runtime, { projects, full: true, auto: true }));
     });
   }
 
@@ -1059,7 +1046,6 @@ export class SecretFilesService {
       if (expect) this.requireExpected(source, expect, this.tokensOf(source.path, sourceEvals));
       if (contents.length === 0) throw new SecretFilesError("NOTHING_TO_PUSH", `No selected file differs from the vault in ${source.name}.`);
 
-      const stamp = this.now().toISOString();
       await this.store.update(workspace, repoKey, async (current, tx) => {
         if (!current) throw new SecretFilesError("VAULT_NOT_FOUND", "This repo has no secret files vault in this workspace.");
         for (const { path, content } of contents) {
@@ -1076,16 +1062,15 @@ export class SecretFilesService {
           file.versions = [version, ...file.versions.filter((candidate) => candidate.id !== version.id)];
           (current.clones[source.path] ??= { baselines: {} }).baselines[path] = version.id;
         }
-        current.updatedAt = stamp;
         return current;
       });
       // The automatic `outdated` update carries the new version to every clone that had the old one.
-      return this.requireDetail(await this.refreshVault(runtime, { projects, scan: false, git: false, auto: true }));
+      return this.requireDetail(await this.refreshVault(runtime, { projects, full: false, auto: true }));
     });
   }
 
   /** Reset (vault → clone): overwrite the clone's `modified`/`deleted`/`outdated`/`missing` files. */
-  async reset(request: unknown, _actor: SecretFilesActor = { kind: "user" }): Promise<SecretVaultDetail> {
+  async reset(request: unknown): Promise<SecretVaultDetail> {
     const body = bodyOf(request);
     const { workspace, repoKey } = vaultIdOf(body.workspace, body.repoKey);
     const selection = pathListOf(body.files, "files");
@@ -1134,14 +1119,14 @@ export class SecretFilesService {
           // Edited meanwhile: left as it is. What was already reset keeps its baseline; the clone is
           // evaluated again (and published) so the caller sees the copy it now has.
           if (written.length > 0) await this.setBaselines(workspace, repoKey, [{ clonePath: clone.path, entries: written }]);
-          await this.refreshVault(runtime, { projects, only: clone.path, scan: false, git: false, auto: true });
+          await this.refreshVault(runtime, { projects, only: clone.path, full: false, auto: true });
           const done = written.length > 0 ? ` (${written.map((entry) => entry.path).join(", ")} ${written.length === 1 ? "was" : "were"} reset)` : "";
           throw new SecretFilesError("CONTENT_CHANGED", `${file.path} changed in ${clone.name} while it was being reset; it was left as it is${done}.`);
         }
         written.push({ path: file.path, versionId: current.id });
       }
       if (written.length > 0) await this.setBaselines(workspace, repoKey, [{ clonePath: clone.path, entries: written }]);
-      return this.requireDetail(await this.refreshVault(runtime, { projects, scan: false, git: false, auto: true }));
+      return this.requireDetail(await this.refreshVault(runtime, { projects, full: false, auto: true }));
     });
   }
 
@@ -1423,17 +1408,17 @@ export class SecretFilesService {
       targets.map(async (clone) => {
         // A light check asks git only for a clone it never fully answered for (backed off after a failure).
         const tracked =
-          options.git || this.trackedRetryDue(runtime, clone.path, snapshot)
+          options.full || this.trackedRetryDue(runtime, clone.path, snapshot)
             ? await this.refreshTracked(runtime, clone.path, snapshot)
             : (runtime.tracked.get(clone.path) ?? NOTHING_KNOWN);
-        if (options.scan || !runtime.candidates.has(clone.path)) {
+        if (options.full || !runtime.candidates.has(clone.path)) {
           runtime.candidates.set(clone.path, await this.files.scanCandidates(clone.path, this.abort.signal).catch(() => [] as string[]));
         }
         return { clone, evals: await this.evaluateClone(clone, snapshot, tracked) };
       })
     );
 
-    // §4's automatic actions — only while on; re-checked before every write, so turning the plugin
+    // The automatic actions — only while on; re-checked before every write, so turning the plugin
     // off (or stopping) during a pass stops it there.
     const live = () => this.enabled && !this.stopped;
     const changes: Array<{ clonePath: string; entries: Array<{ path: string; versionId: string }> }> = [];
@@ -1668,7 +1653,7 @@ export class SecretFilesService {
     return promise;
   }
 
-  // -- internals: watchers (spec §5) -------------------------------------------
+  // -- internals: watchers -------------------------------------------
 
   /**
    * Bring a vault's watches in line with its clones and files (`only`: that clone's alone). A watch
@@ -1777,7 +1762,7 @@ export class SecretFilesService {
     watch.timer = this.timers.setTimeout(() => {
       watch.timer = null;
       if (!this.enabled || this.stopped) return;
-      void this.enqueue(runtime, () => this.refreshVault(runtime, { only: clonePath, scan: false, git: false, auto: true })).catch((error) =>
+      void this.enqueue(runtime, () => this.refreshVault(runtime, { only: clonePath, full: false, auto: true })).catch((error) =>
         this.logger.warn(`secret-files: checking a clone of ${runtime.workspace}/${runtime.repoKey} failed (${errorText(error)})`)
       );
     }, this.debounceMs);
@@ -1832,17 +1817,8 @@ function lineCountOf(content: Uint8Array): number {
 
 /** Per key, per variant: a small class number shared by variants with an equal value (null: no such key). */
 function valueClasses(variants: SecretFileVariant[], parsed: Array<Map<string, string>>): NonNullable<SecretFileCandidate["keys"]> {
-  const order: string[] = [];
-  const seen = new Set<string>();
-  for (const env of parsed) {
-    for (const key of env.keys()) {
-      if (!seen.has(key)) {
-        seen.add(key);
-        order.push(key);
-      }
-    }
-  }
-  return order.map((key) => {
+  const keys = [...new Set(parsed.flatMap((env) => [...env.keys()]))];
+  return keys.map((key) => {
     const classes = new Map<string, number>();
     const byVariant: Record<string, number | null> = {};
     variants.forEach((variant, index) => {

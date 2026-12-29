@@ -8,6 +8,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { temporaryBoxRoutes, type BoxResponse, type TemporaryBoxDestroyReason, type TemporaryBoxesResponse } from "@orquester/api";
 
+import { pattern } from "../../agent-chat/route-support.ts";
 import { requestPrincipal } from "../../agent-chat/tool-approvals.ts";
 import type { BoxOutcome, TemporaryBoxTools } from "./tools.ts";
 
@@ -20,7 +21,7 @@ function send<T>(reply: FastifyReply, outcome: BoxOutcome<T>, body: (value: T) =
 }
 
 export function registerTemporaryBoxRoutes(app: FastifyInstance, tools: TemporaryBoxTools): void {
-  const boxPattern = decodeURIComponent(temporaryBoxRoutes.box(":id"));
+  const boxPattern = pattern(temporaryBoxRoutes.box(":id"));
 
   app.get<{ Querystring: { threadId?: string } }>(temporaryBoxRoutes.list, async (request, reply) => {
     const threadId = typeof request.query.threadId === "string" && request.query.threadId !== "" ? request.query.threadId : undefined;

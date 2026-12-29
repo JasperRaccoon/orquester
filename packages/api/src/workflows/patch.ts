@@ -1,4 +1,4 @@
-// Automated workflows — patch operations (spec §8.2) and the create request's materialisation.
+// Automated workflows — patch operations and the create request's materialisation.
 //
 // `applyWorkflowPatch` applies ops IN ORDER to a copy and throws `WorkflowPatchError` naming the
 // first op that cannot apply — the caller then keeps the original (the batch is atomic). It checks
@@ -15,7 +15,9 @@ import {
   type WorkflowNode,
   type WorkflowProject
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
+import { headChars } from "../agent-chat/goal.ts";
 import { defaultNodeConfig, defaultNodeName } from "./block-types.ts";
 import { rewriteNodeReferences } from "./expressions.ts";
 import { mapNodeTemplateFields } from "./fields.ts";
@@ -32,6 +34,7 @@ import {
   type WorkflowPatchNodeInput,
   type WorkflowPatchOp
 } from "./types.ts";
+import { issueText } from "./validate.ts";
 
 export class WorkflowPatchError extends Error {
   constructor(
@@ -52,19 +55,7 @@ export interface PatchEnvironment {
 
 const nowIso = (env: PatchEnvironment): string => (typeof env.now === "function" ? env.now() : env.now).toISOString();
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-interface ZodIssueLike {
-  path: (string | number)[];
-  message: string;
-}
-function firstIssue(issues: readonly ZodIssueLike[]): string {
-  const issue = issues[0];
-  if (issue === undefined) return "invalid";
-  return issue.path.length > 0 ? `${issue.path.join(".")}: ${issue.message}` : issue.message;
-}
+const firstIssue = (issues: readonly Parameters<typeof issueText>[0][]): string => (issues[0] ? issueText(issues[0]) : "invalid");
 
 /** Resolve a node reference: an id first, then a name. */
 export function findWorkflowNode(workflow: Pick<Workflow, "nodes">, ref: WorkflowNodeRef): WorkflowNode | undefined {
@@ -93,7 +84,7 @@ class Patcher {
 
   checkName(index: number, name: unknown, exceptId?: string): string {
     if (typeof name !== "string" || !WORKFLOW_NODE_NAME_PATTERN.test(name)) {
-      this.fail(index, `"${String(name).slice(0, 60)}" is not a valid block name: a letter, then letters, digits or _ (at most 40)`);
+      this.fail(index, `"${headChars(String(name), 60)}" is not a valid block name: a letter, then letters, digits or _ (at most 40)`);
     }
     if (this.workflow.nodes.some((node) => node.name === name && node.id !== exceptId)) {
       this.fail(index, `A block named "${name}" already exists`);
@@ -110,7 +101,7 @@ class Patcher {
     return parsed.data;
   }
 
-  addNode(index: number, input: WorkflowPatchNodeInput | undefined): WorkflowNode {
+  addNode(index: number, input: WorkflowPatchNodeInput | undefined): void {
     if (!isRecord(input)) this.fail(index, "add_node needs a node");
     if (this.workflow.nodes.length >= WORKFLOW_LIMITS.maxNodes) {
       this.fail(index, `At most ${WORKFLOW_LIMITS.maxNodes} blocks per workflow`);
@@ -141,7 +132,6 @@ class Patcher {
     const node = this.parseNode(index, candidate);
     this.workflow.nodes.push(node);
     if (input.position === undefined) this.unplaced.add(node.id);
-    return node;
   }
 
   updateNode(index: number, ref: WorkflowNodeRef, set: Record<string, unknown> | undefined): void {
@@ -164,8 +154,7 @@ class Patcher {
           break;
         case "config": {
           if (!isRecord(value)) this.fail(index, "config must be an object");
-          // The rename above may have rewritten references in this very node: start from the current config.
-          const current = { ...(findWorkflowNode(this.workflow, node.id)!.config as Record<string, unknown>) };
+          const current = { ...(next.config as Record<string, unknown>) };
           for (const [configKey, configValue] of Object.entries(value)) {
             if (configValue === null) delete current[configKey];
             else current[configKey] = configValue;
@@ -196,7 +185,6 @@ class Patcher {
     this.workflow.edges = this.workflow.edges.filter((edge) => edge.source !== node.id && edge.target !== node.id);
     if (this.workflow.pinned && node.id in this.workflow.pinned) {
       const { [node.id]: _dropped, ...rest } = this.workflow.pinned;
-      void _dropped;
       if (Object.keys(rest).length === 0) delete this.workflow.pinned;
       else this.workflow.pinned = rest;
     }
@@ -279,7 +267,6 @@ class Patcher {
     if (position < 0) this.fail(index, `There is no connection "${op.edgeId}"`);
     if (op.loop === undefined) this.fail(index, "set_loop needs `loop` (settings, or null for an ordinary connection)");
     const { loop: _previous, ...rest } = this.workflow.edges[position]!;
-    void _previous;
     this.workflow.edges[position] = op.loop === null ? rest : { ...rest, loop: this.loopSettings(index, op.loop) };
   }
 

@@ -15,7 +15,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ChatUsageLimitState, ThreadSessionStatus, ThreadUsageLimitNotice, TurnState, USAGE_LIMIT_CONTINUE_MESSAGE, USAGE_LIMIT_RESUME_MARGIN_MS,
     UsageLimitActionResponse, UsageLimitKind,
 };
-use orq_config_3::config_pkg::{AccountCooldown, AccountCooldownReason, AgentChatHome};
+use orq_config_3::config_pkg::{AccountCooldown, AccountCooldownReason, AgentChatHome, ChatUsageLimitActionKind, parse_sessions_config};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonChatBox;
 use orq_workflows_1::workflows::contracts::{AccountsReader, CooldownStore, UsageReader};
 use orq_workflows_agent_1::workflows::agent::prompt::continue_message;
@@ -442,6 +442,53 @@ async fn boot_runs_an_action_cut_short_again() {
     assert_eq!(next.api.turns()[0]["commandId"], first.api.turns()[0]["commandId"]);
 }
 
+/// boot: an automatic switch that no longer goes out leaves the resume as the setting has it
+#[rt::test]
+async fn boot_leaves_the_resume_as_the_setting_has_it() {
+    for (auto_resume, older_record, stands) in
+        [(false, false, ChatAutoResumeStatus::Off), (false, true, ChatAutoResumeStatus::Off), (true, true, ChatAutoResumeStatus::Armed)]
+    {
+        let prefs = LimitRecoveryPrefs { auto_resume, switch_account: true };
+        let first = harness_with(chat_input("claude", "acc1"), prefs);
+        first.switches_apply();
+        first.report(Some(notice())).await;
+        let mut records = first.chat.records();
+        let action = records[0].chat.as_mut().unwrap().usage_limit.as_mut().unwrap().action.as_mut().unwrap();
+        assert_eq!(action.kind, ChatUsageLimitActionKind::Switch);
+        if older_record {
+            action.replaced = None;
+        }
+        let chat = ChatSessionManager::new(Default::default());
+        chat.adopt(&records);
+        let next = unattached(chat, FakeClock::at(T0), FakeApi::new(), prefs);
+        next.api.turn_answer.replace(refusal(409, "COMMAND_REJECTED", "no"));
+        next.recovery.attach_api(next.api.api.clone());
+        next.recovery.idle().await;
+        assert_eq!(next.api.turns().len(), 1);
+        assert_eq!(next.limit().auto_resume, stands);
+        assert_eq!(next.clock.pending(), usize::from(stands == ChatAutoResumeStatus::Armed));
+    }
+}
+
+/// boot: a user's action that no longer goes out leaves the resume scheduled as it was
+#[rt::test]
+async fn boot_leaves_the_resume_scheduled_after_a_users_action() {
+    let first = harness();
+    first.report(Some(notice())).await;
+    let scheduled = first.limit().resume_at;
+    first.recovery.resume_now("s1", "c1").await.unwrap();
+    let stored = parse_sessions_config(&json!({ "sessions": json::to_value(&first.chat.records()) })).unwrap();
+    let chat = ChatSessionManager::new(Default::default());
+    chat.adopt(&stored.sessions);
+    let next = unattached(chat, FakeClock::at(T0), FakeApi::new(), RESUME_ONLY);
+    next.api.turn_answer.replace(refusal(409, "COMMAND_REJECTED", "no"));
+    next.recovery.attach_api(next.api.api.clone());
+    next.recovery.idle().await;
+    assert_eq!(next.api.turns().len(), 1);
+    assert_eq!((next.limit().auto_resume, next.limit().resume_at), (ChatAutoResumeStatus::Armed, scheduled));
+    assert_eq!(next.clock.pending(), 1);
+}
+
 /// failover (opt-in): moves to the least-used other account and continues with the workflows' message
 #[rt::test]
 async fn failover_moves_to_another_account_and_continues() {
@@ -479,6 +526,28 @@ async fn failover_with_every_account_cooling_down_falls_back() {
     h.advance(30 * 60_000 + MARGIN).await;
     assert_eq!(h.api.sent("account")[0]["accountId"], "acc2");
     assert_eq!(h.api.turns().len(), 1);
+}
+
+/// a chat that moved but could not be told to continue is told once the host is back, under the same command id
+#[rt::test]
+async fn a_chat_that_moved_but_was_not_told_is_told_once_the_host_is_back() {
+    let h = harness_with(chat_input("claude", "acc1"), LimitRecoveryPrefs { auto_resume: false, switch_account: true });
+    h.readers.accounts.borrow_mut().push(account("acc3", AgentAccountAgent::Claude));
+    h.switches_apply();
+    h.api.turn_answer.replace(refusal(503, "HOST_UNAVAILABLE", "restarting"));
+    h.report(Some(notice())).await;
+    assert_eq!(h.account().as_deref(), Some("acc2"));
+    h.api.turn_answer.replace(super::support::ok(9));
+    h.advance(30_000).await;
+    assert_eq!(h.api.sent("account").len(), 1, "the account is switched once");
+    let turns = h.api.turns();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0]["commandId"], turns[1]["commandId"]);
+    assert_eq!(turns[1]["input"], continue_message(false, Some(AgentFailureReason::UsageLimit)));
+    let moved = h.chat.get("s1").unwrap().limit_failover.flatten().unwrap();
+    assert_eq!((moved.from_account_id.as_str(), moved.to_account_id.as_str()), ("acc1", "acc2"));
+    h.advance(HOUR).await;
+    assert_eq!(h.api.turns().len(), 2, "sent once the host took it, and not again");
 }
 
 /// never fails over for OpenCode: it only resumes
@@ -520,6 +589,21 @@ async fn a_chat_with_a_vm_fails_over_to_an_account_the_vm_has() {
     h.switches_apply();
     h.report(Some(notice())).await;
     assert_eq!(h.account().as_deref(), Some("acc3"));
+}
+
+/// a moved chat whose VM cannot use its new account keeps the resume at the reset
+#[rt::test]
+async fn a_moved_chat_whose_vm_cannot_use_its_new_account_keeps_the_resume_at_the_reset() {
+    let h = failover();
+    h.switches_apply();
+    h.api.turn_answer.replace(refusal(503, "HOST_UNAVAILABLE", "restarting"));
+    h.report(Some(notice())).await;
+    h.api.turn_answer.replace(super::support::ok(9));
+    h.has_a_vm(|_| false);
+    h.advance(30_000).await;
+    assert_eq!(h.api.turns().len(), 1);
+    h.advance(HOUR + MARGIN).await;
+    assert_eq!(h.api.turns()[1]["commandId"], format!("limit-resume:s1:turn-1:{}", T0 + HOUR));
 }
 
 /// manual switch and resume now: idempotent by the client's command id, refused when nothing is limited

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/lifecycle.test.ts
 //!
 //! Runtime-level tests: the real adapter, the real normaliser and the real supervision, driven against a **scripted peer** that speaks the Agent
-//! SDK's `Query` surface (§9). Nothing here waits on a timer: every deadline is advanced on a paused clock, and every I/O wait follows file
+//! SDK's `Query` surface. Nothing here waits on a timer: every deadline is advanced on a paused clock, and every I/O wait follows file
 //! completion.
 //!
 //! Covered: spawn failure, a missing binary, a CLI below the version gate, a handshake timeout, an exit mid-turn, interrupt ordering with a
@@ -15,21 +15,30 @@ use claude_sdk::{
 use futures::{FutureExt, StreamExt};
 use orq_adapter_claude_3::agent_host::adapters::claude::fixtures::{FixtureLineKind, counting_ids, read_claude_fixture};
 use orq_adapter_claude_4::agent_host::adapters::claude::deps::ClaudeAdapterDeps;
-use orq_adapter_claude_5::agent_host::adapters::claude::async_queue::AsyncEventQueue;
 use orq_adapter_claude_6::agent_host::adapters::claude::create_claude_adapter_with;
+use orq_adapters_1::agent_host::adapters::event_queue::AsyncEventQueue;
+use orq_agent_host_2::agent_host::orchestration::testing::{TestClock, create_test_clock};
 use orq_agent_host_2::agent_host::session_tools::testing::recording_session_tools;
 use orq_agent_host_boxes_1::agent_host::adapter::{
     APPROVAL_REDIRECT_MESSAGE, AdapterContext, AgentAdapter, ApprovalResponseOptions, Clock, ForkConversationInput, ForkCut, RefreshSnapshotInput,
     RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput, StopSessionOptions,
 };
+use orq_agent_host_boxes_1::agent_host::boxes::connections::BoxConnector;
+use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxes, AgentHostBoxesOptions, create_agent_host_boxes};
+use orq_agent_host_index_1::agent_host::boxes::testing::{
+    recording_sync, recording_tokens, redirected_box_connection, rooted_reads_box_connection, write_executable, write_login_shell,
+};
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, ProviderChild};
 use orq_agent_host_session_tools_2::agent_host::session_tools::SessionToolsHost;
 use orq_agent_host_store_1::agent_host::orchestration::resume::resume_cursor_for;
-use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
+use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
+use orq_api_5::api_pkg::{BoxOs, BoxPathMap};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentAdapterId, ApprovalDecision, AttachmentRef, HISTORICAL_RAW_SOURCE, InteractionMode, ModelSelection,
     ProviderSessionStatus, RuntimeMode,
 };
+use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxConnection, BoxExecOptions, BoxReadFileOptions};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_config_3::config_pkg::IdleCompactionMode;
 use orq_mcp_7::session_profiles::preparers::claude_testing::{FIXTURE_SECRETS, FIXTURE_SETTINGS, make_claude_profile_fixture};
 use orq_session_profiles_3::session_profiles::manifest::{PreparedManifest, write_prepared_manifest};
@@ -37,10 +46,11 @@ use orq_session_profiles_3::session_profiles::preparer::SessionProfilePreparer;
 use orq_session_profiles_3::session_profiles::preparers::claude::ClaudePreparer;
 use rt::abort::{AbortController, AbortSignal};
 use rt::crypto::random_uuid;
-use rt::date::{self, Date};
+use rt::date;
 use rt::fs::{MkdirOptions, sync};
+use rt::json::with;
 use rt::promise::{after_microtasks, tick};
-use rt::stream::{Readable, Writable};
+use rt::stream::{PassThrough, Readable, Writable};
 use rt::testing::{TempDir, hold_file_calls, temp_dir};
 use rt::time::{monotonic_ms, timeout};
 use rt::{Deferred, Error, Promise, Result, json, path, re};
@@ -59,7 +69,7 @@ async fn soon<T>(what: &str, seen: impl Fn() -> String, wait: impl Future<Output
 
 // The scripted peer
 
-/// How the scripted peer answers `getContextUsage` (§7.6).
+/// How the scripted peer answers `getContextUsage`.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum ContextUsage {
     /// With [`context_usage_response`].
@@ -99,6 +109,8 @@ struct ScriptedQuery {
     context_usage_calls: Cell<i64>,
     interrupt_receipt: RefCell<InterruptReceipt>,
     closed: Cell<bool>,
+    /// Runs inside the call it names, before that answers.
+    on_call: RefCell<Option<(&'static str, Box<dyn FnOnce()>)>>,
     /// What the handshake's `commands` carries.
     init_commands: Value,
     /// How many turns [`Self::next_turn`] has waited for.
@@ -108,7 +120,7 @@ struct ScriptedQuery {
 impl ScriptedQuery {
     fn new(params: QueryParams, options: &HarnessOptions) -> Rc<Self> {
         let peer = Rc::new(Self {
-            messages: Rc::new(AsyncEventQueue::new()),
+            messages: Rc::default(),
             received: RefCell::default(),
             calls: RefCell::default(),
             can_use_tool: params.options.can_use_tool,
@@ -118,6 +130,7 @@ impl ScriptedQuery {
             context_usage_calls: Cell::new(0),
             interrupt_receipt: RefCell::default(),
             closed: Cell::new(false),
+            on_call: RefCell::default(),
             init_commands: options.init_commands.clone(),
             awaited: Cell::new(0),
             turn_waiters: RefCell::default(),
@@ -175,6 +188,10 @@ impl ScriptedQuery {
     }
     fn called(&self, op: &'static str, arg: Value) -> Promise<Result<()>> {
         self.calls.borrow_mut().push((op, arg));
+        let hook = self.on_call.borrow_mut().take_if(|hook| hook.0 == op);
+        if let Some((_, run)) = hook {
+            run();
+        }
         Promise::resolved(Ok(()))
     }
     /// The CLI asks for a permission.
@@ -320,7 +337,6 @@ fn fake_child(output: String) -> Rc<ProviderChild> {
         stdin: Writable::null(),
         stdout,
         stderr,
-        process: None,
         box_: None,
         exited,
         has_exited: Rc::new(|| false),
@@ -359,23 +375,18 @@ struct HarnessOptions {
     signal: Option<AbortSignal>,
     /// The directory an attachment id is a file of, for a test that needs the bytes read for real.
     attachments: Option<String>,
-    /// The host's session-tool service (design 2026-10-14 §1); absent = none registered.
+    /// Told that an attachment's path is asked for, and what the path then waits for; absent = nothing.
+    attachments_held: Option<(Deferred<()>, Promise<()>)>,
+    /// The host's session-tool service; absent = none registered.
     session_tools: Option<Rc<dyn SessionToolsHost>>,
     /// `<appdir>/tmp` (a profile chat writes its launch files there); default `/tmp`.
     tmp_dir: Option<String>,
     /// The NODE_OPTIONS `build_env` adds (the plugins' preload); default none.
     node_options: Option<&'static str>,
-}
-
-/// The injected clock: 2026-09-21, moved by the harness alone.
-struct TestClock(Cell<i64>);
-impl Clock for TestClock {
-    fn now(&self) -> Date {
-        Date::from_ms(self.0.get())
-    }
-    fn now_iso(&self) -> String {
-        date::iso(self.0.get())
-    }
+    /// What launches a box thread's CLI; absent = no box is served.
+    boxes: Option<Rc<dyn AgentHostBoxes>>,
+    /// Where a thread's attachments live (made at a box start); default `/appdir/threads/<id>/attachments`.
+    attachments_dir: Option<String>,
 }
 
 struct Harness {
@@ -387,6 +398,7 @@ struct Harness {
     first_peer: Promise<Rc<ScriptedQuery>>,
     /// Every `logger.debug` message, in order.
     debug: Rc<DebugLines>,
+    /// 2026-09-21, moved by the harness alone.
     clock: Rc<TestClock>,
 }
 
@@ -396,12 +408,14 @@ async fn make_harness(options: HarnessOptions) -> Harness {
     let peers: Rc<RefCell<Vec<Rc<ScriptedQuery>>>> = Rc::default();
     let query_options: Rc<RefCell<Vec<Options>>> = Rc::default();
     let debug = Rc::new(DebugLines::default());
-    let clock = Rc::new(TestClock(Cell::new(date::utc(2026, 8, 21, 0, 0, 0, 0))));
+    let clock = create_test_clock(date::utc(2026, 8, 21, 0, 0, 0, 0));
     let first_peer = Deferred::new();
     let first = first_peer.promise();
 
     let binary = (!options.no_binary).then(|| "/usr/local/bin/claude".to_owned());
     let attachments = options.attachments.clone().unwrap_or_else(|| "/attachments".to_owned());
+    let attachments_held = options.attachments_held.clone();
+    let attachments_dir = options.attachments_dir.clone();
     let node_options = options.node_options;
     let tmp_dir = options.tmp_dir.clone().unwrap_or_else(|| "/tmp".to_owned());
     let context = AdapterContext {
@@ -410,9 +424,18 @@ async fn make_harness(options: HarnessOptions) -> Harness {
         ids: counting_ids(),
         resolve_attachment_path: Rc::new(move |_, id| {
             let found = path::join(&[&attachments, id]);
-            Box::pin(async move { Ok(found) })
+            let held = attachments_held.clone();
+            Box::pin(async move {
+                if let Some((asked, held)) = held {
+                    asked.resolve(());
+                    held.await;
+                }
+                Ok(found)
+            })
         }),
-        attachments_dir: Rc::new(|thread_id| format!("/appdir/threads/{thread_id}/attachments")),
+        attachments_dir: Rc::new(move |thread_id| {
+            attachments_dir.clone().unwrap_or_else(|| format!("/appdir/threads/{thread_id}/attachments"))
+        }),
         store_attachment: None,
         log_raw_frame: Rc::new(|_, _| {}),
         // As production builds it: only a managed (non-system) home is bound through CLAUDE_CONFIG_DIR; a system home's path is the user's own
@@ -429,12 +452,11 @@ async fn make_harness(options: HarnessOptions) -> Harness {
             let binary = binary.clone();
             Box::pin(async move { Ok(binary) })
         }),
-        session_path: Rc::new(|| "/usr/bin".to_owned()),
         tmp_dir: Rc::new(move || tmp_dir.clone()),
         leftover_work_path: None,
         signal: options.signal.clone().unwrap_or_else(AbortSignal::never),
         session_tools: options.session_tools.clone(),
-        boxes: None,
+        boxes: options.boxes.clone(),
         idle_compaction_mode: options.idle_compaction_mode.clone().map(|mode| -> Rc<dyn Fn(&AccountHome) -> _> {
             Rc::new(move |home: &AccountHome| {
                 let mode = mode(home);
@@ -494,18 +516,26 @@ impl Harness {
         self.start_with(start()).await
     }
     async fn start_with(&self, input: StartSessionInput) -> Rc<ScriptedQuery> {
+        // A box start runs real processes, whose deadlines a paused clock would skip to at once.
+        let in_box = input.box_.is_some();
+        if in_box {
+            tokio::time::resume();
+        }
         self.adapter.start_session(input).await.unwrap();
+        if in_box {
+            tokio::time::pause();
+        }
         self.peers.borrow().last().unwrap().clone()
     }
-    /// Moves the injected clock, then the timers, so a window expires without a real wait (§9).
+    /// Moves the injected clock, then the timers, so a window expires without a real wait.
     async fn advance(&self, ms: i64) {
-        self.clock.0.set(self.clock.0.get() + ms);
+        self.clock.advance(ms);
         rt::time::advance(ms.unsigned_abs()).await;
     }
     /// Lets the file operations under way finish: a paused clock moves only once nothing is running, so this returns a millisecond later.
     async fn settle_files(&self) {
         rt::time::sleep(1).await;
-        self.clock.0.set(self.clock.0.get() + 1);
+        self.clock.advance(1);
     }
     async fn initialized(&self) {
         let peer = self.first_peer.clone().await;
@@ -666,16 +696,11 @@ fn assistant_row(uuid: &str) -> Value {
         "message": { "role": "assistant", "content": [{ "type": "text", "text": "ok" }] }
     })
 }
-/// `{ ...base, ...fields }`.
-fn with(mut base: Value, fields: Value) -> Value {
-    json::spread(base.as_object_mut().unwrap(), &fields);
-    base
-}
 fn str_of(value: &Value) -> &str {
     value.as_str().unwrap()
 }
 
-/// A project dir holding one real `review` skill, so a `$review` turn takes the dispatch branch (§4.6.8). The harness's own cwd does not exist, so
+/// A project dir holding one real `review` skill, so a `$review` turn takes the dispatch branch. The harness's own cwd does not exist, so
 /// without it every turn here takes the plain branch.
 fn project_with_review_skill() -> TempDir {
     let dir = temp_dir("orq-skill-");
@@ -733,7 +758,7 @@ async fn an_expired_handshake_deadline_kills_the_child() {
     h.close().await;
 }
 
-// claude adapter — Agent Profile threads (spec 2026-10-18 §6.1)
+// claude adapter — Agent Profile threads
 
 struct PreparedProfile {
     root: TempDir,
@@ -849,7 +874,7 @@ async fn a_turn_starts_runs_and_settles() {
     let peer = h.peers.borrow()[0].clone();
 
     let turn = h.turn("hello").await;
-    // The turn id is stamped on the SDKUserMessage, so the native transcript id equals our turn id (§4.5): the whole basis of rollback.
+    // The turn id is stamped on the SDKUserMessage, so the native transcript id equals our turn id: the whole basis of rollback.
     assert_eq!(peer.message(0)["uuid"], turn.turn_id);
     // The final content block is text, so a typed `/command` still expands.
     assert_eq!(peer.content(0).last().unwrap()["type"], "text");
@@ -903,7 +928,7 @@ fn spreadsheet() -> Vec<AttachmentRef> {
     vec![AttachmentRef::file("att-2", "q3.xlsx", None, 10)]
 }
 
-/// "under a skill dispatch, a path typed after the `$skill` mention is not repeated (§4.6.8)"
+/// "under a skill dispatch, a path typed after the `$skill` mention is not repeated "
 #[rt::test(paused)]
 async fn a_path_typed_after_the_skill_mention_is_not_repeated() {
     let project = project_with_review_skill();
@@ -920,7 +945,7 @@ async fn a_path_typed_after_the_skill_mention_is_not_repeated() {
     h.close().await;
 }
 
-/// "under a skill dispatch, the block rides the LEADING text and the command block stays last and untouched (§4.5)"
+/// "under a skill dispatch, the block rides the LEADING text and the command block stays last and untouched "
 #[rt::test(paused)]
 async fn the_attachment_block_rides_the_leading_text_of_a_skill_dispatch() {
     let project = project_with_review_skill();
@@ -957,6 +982,29 @@ async fn steering_reuses_the_active_turn() {
     // The steer rides the same prompt queue, with no uuid of its own.
     assert_eq!(peer.received.borrow().len(), 2);
     assert_eq!(peer.message(1).get("uuid"), None);
+    h.close().await;
+}
+
+/// "a message whose running turn settles while it is prepared opens a turn of its own"
+#[rt::test(paused)]
+async fn a_message_whose_running_turn_settles_while_it_is_prepared_opens_a_turn_of_its_own() {
+    let (asked, held) = (Deferred::new(), Deferred::new());
+    let h = make_harness(HarnessOptions { attachments_held: Some((asked.clone(), held.promise())), ..Default::default() }).await;
+    let peer = h.start().await;
+    let first = h.turn("do the thing").await;
+    let attachments = vec![AttachmentRef::file("att-1", "q3.xlsx", None, 10)];
+    let sending = h.adapter.send_turn(SendTurnInput { attachments, ..turn("and then this") });
+    asked.promise().await;
+    peer.emit(success_result());
+    h.wait_for("turn.completed").await;
+    held.resolve(());
+    let second = soon("the send", String::new, sending).await.unwrap();
+    peer.next_turn().await;
+    assert_ne!(second.turn_id, first.turn_id);
+    drain().await;
+    assert_eq!(h.count("turn.started"), 2);
+    assert_eq!(h.count("turn.completed"), 1);
+    assert_eq!(peer.message(1)["uuid"], second.turn_id.as_str());
     h.close().await;
 }
 
@@ -1007,7 +1055,7 @@ async fn compaction_is_the_compact_turn_and_resolves_when_it_settles() {
     h.close().await;
 }
 
-// claude adapter — attachment delivery (§4.1)
+// claude adapter — attachment delivery
 
 fn png() -> AttachmentRef {
     AttachmentRef::image("img-1", "shot.png", "image/png", 4)
@@ -1237,12 +1285,31 @@ async fn a_redelivered_request_does_not_open_a_second_card() {
     h.close().await;
 }
 
+/// Answers the open request while `op` runs in the peer; what [`assert_settled_before`] reads.
+fn answer_during(op: &'static str, h: &Harness, peer: &ScriptedQuery, request_id: String) -> Promise<Result<()>> {
+    let (adapter, answered) = (h.adapter.clone(), Deferred::new());
+    let answer = answered.promise();
+    let run = move || {
+        let accepted = adapter.respond_to_approval(THREAD, &request_id, ApprovalDecision::Accept, Default::default());
+        rt::spawn(async move { answered.resolve(accepted.await) }).detach();
+    };
+    peer.on_call.replace(Some((op, Box::new(run))));
+    answer
+}
+/// The adapter had settled the request before the call of [`answer_during`].
+async fn assert_settled_before(answer: Promise<Result<()>>) {
+    let refused = soon("the peer's call", String::new, answer).await.expect_err("the request was still open");
+    assert!(refused.message().contains("Unknown pending approval request"), "{refused}");
+}
+
 /// "a stop settles the open request as cancel BEFORE it closes the query"
 #[rt::test(paused)]
 async fn a_stop_settles_the_open_request_before_it_closes_the_query() {
-    let OpenApproval { h, peer, decision, .. } = open_approval().await;
+    let OpenApproval { h, peer, decision, request_id } = open_approval().await;
     let before = h.seen();
+    let answer = answer_during("close", &h, &peer, request_id);
     h.stop_session().await;
+    assert_settled_before(answer).await;
     drain().await;
     let events = h.events.borrow()[before..].to_vec();
     let tail = types(&events);
@@ -1262,12 +1329,15 @@ async fn a_stop_settles_the_open_request_before_it_closes_the_query() {
 /// "an interrupt settles the pending request before the interrupt RPC"
 #[rt::test(paused)]
 async fn an_interrupt_settles_the_pending_request_first() {
-    let OpenApproval { h, peer, .. } = open_approval().await;
+    let OpenApproval { h, peer, request_id, .. } = open_approval().await;
     let before = h.seen();
+    // An open prompt would deadlock Stop on a transport that it blocks.
+    let answer = answer_during("interrupt", &h, &peer, request_id);
     let interrupt = h.adapter.interrupt_turn(THREAD, None);
+    assert_settled_before(answer).await;
     drain().await;
-    assert!(h.event_after("request.resolved", before).is_some(), "the card is cancelled first: an open prompt would deadlock Stop");
-    assert_eq!(peer.calls_of("interrupt").len(), 1);
+    let resolved = h.event_after("request.resolved", before).expect("the card is cancelled");
+    assert_eq!(resolved["payload"]["decision"], "cancel");
 
     // The receipt was empty, so the session survives once the turn settles.
     peer.emit(success_result());
@@ -1404,7 +1474,7 @@ async fn stopping_a_task_without_a_live_session_is_refused() {
     h.close().await;
 }
 
-// claude adapter — stopped subagents stay resumable (spec 2026-11-14 §2)
+// claude adapter — stopped subagents stay resumable
 
 const STOPPED_SESSION: &str = "0a8aa749-8f08-45c1-bdc3-61483e589092";
 fn subagent_meta() -> Value {
@@ -1613,11 +1683,10 @@ async fn an_options_preview_reaches_the_card_and_rides_back() {
     h.close().await;
 }
 
-// claude adapter — a card nobody answered is withdrawn (final fix wave)
+// claude adapter — a card nobody answered is withdrawn
 //
-// The session's own teardown settled a parked card as `cancel` / `{}`, which ingestion writes as "Approval resolved" / "User input submitted",
-// saying someone answered. Nobody did: its row is marked `withdrawn`, so it reads as the host's own "Request cancelled" / "Question cancelled".
-// Once.
+// Nobody answered a card that teardown settles, so its row is marked `withdrawn`, once: "Request cancelled" / "Question cancelled", not "Approval
+// resolved" / "User input submitted".
 
 struct Parked {
     h: Harness,
@@ -1720,7 +1789,7 @@ async fn lazy_recovery_restarts_from_the_persisted_cursor() {
     h.wait_for("session.exited").await;
     assert!(!h.has_session());
 
-    // A crashed session is indistinguishable from a fresh one (§4.1).
+    // A crashed session is indistinguishable from a fresh one.
     let before = h.query_options.borrow().len();
     h.send("two").await;
     assert!(h.has_session());
@@ -1737,7 +1806,7 @@ fn resuming() -> StartSessionInput {
     StartSessionInput { resume_cursor: Some(resume_cursor_for(AgentAdapterId::Claude, THREAD, CONVERSATION)), ..start() }
 }
 
-/// "the §6.1 create-time cursor resumes, and its first turn refreshes it"
+/// "the create-time cursor resumes, and its first turn refreshes it"
 ///
 /// The minimal `{threadId, resume}` the host builds from the resume picker. Accepting only the adapter's own full cursor would silently degrade a
 /// real resume into a fresh session.
@@ -1749,7 +1818,7 @@ async fn the_create_time_cursor_resumes_and_its_first_turn_refreshes_it() {
     assert_eq!(options.resume.as_deref(), Some(CONVERSATION));
     assert_eq!(options.session_id, None);
 
-    // The turn runs, and the cursor it returns is the full shape: the fields the minimal form omits are the adapter's to fill in (§4.1).
+    // The turn runs, and the cursor it returns is the full shape: the fields the minimal form omits are the adapter's to fill in.
     let turn = h.turn("carry on").await;
     let cursor = turn.resume_cursor.unwrap();
     assert_eq!(cursor["resume"], CONVERSATION);
@@ -1781,7 +1850,7 @@ async fn the_watchdog_cancels_a_silent_turn_and_pauses_on_a_pending_request() {
     h.turn("go").await;
     let silent = || h.events_of("runtime.error").iter().any(|event| str_of(&event["payload"]["message"]).contains("no activity"));
 
-    // A pending approval pauses the watchdog: a turn waiting on a human is not a stalled turn (§3.1).
+    // A pending approval pauses the watchdog: a turn waiting on a human is not a stalled turn.
     let _asking = peer.ask("Bash", json!({ "command": "ls" }), asked("t", "req-w"));
     h.wait_for("request.opened").await;
 
@@ -1877,40 +1946,29 @@ async fn snapshot_turn_ids(h: &Harness) -> Vec<String> {
     assert_eq!(snapshot.thread_id, THREAD);
     snapshot.turns.into_iter().map(|turn| turn.id).collect()
 }
-fn rewind_to(first_removed: &str, dropped: &[&str], retained: &[&str]) -> Option<RollbackTarget> {
+fn rewind_to(first_removed: &str, dropped: &[&str], retained: &[&str]) -> RollbackTarget {
     let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
-    Some(RollbackTarget { first_removed_turn_id: first_removed.to_owned(), dropped_turn_ids: owned(dropped), retained_turn_ids: owned(retained) })
+    RollbackTarget { first_removed_turn_id: first_removed.to_owned(), dropped_turn_ids: owned(dropped), retained_turn_ids: owned(retained) }
 }
 /// The session the last query resumes.
 fn last_resume(h: &Harness) -> Option<String> {
     h.query_options.borrow().last().unwrap().resume.clone()
 }
-async fn rollback_error(h: &Harness, turns: i64, target: Option<RollbackTarget>) -> String {
+async fn rollback_error(h: &Harness, turns: i64, target: RollbackTarget) -> String {
     h.adapter.rollback_thread(THREAD, turns, target).await.unwrap_err().message().to_owned()
-}
-
-/// "forks the native session and restarts on the fork's id"
-#[rt::test(paused)]
-async fn a_rollback_forks_the_native_session_and_restarts_on_it() {
-    let (options, _, ids) = two_turn_worker(true);
-    let h = make_harness(options).await;
-    let peer = two_turns(&h).await;
-    ids.replace(started_turn_ids(&h));
-    h.adapter.rollback_thread(THREAD, 1, None).await.unwrap();
-    assert_eq!(snapshot_turn_ids(&h).await.len(), 1, "one turn is kept");
-    assert_eq!(last_resume(&h).as_deref(), Some(FORK_SESSION));
-    assert!(peer.closed.get());
-    h.close().await;
 }
 
 /// "rolling back every turn starts a fresh session rather than forking"
 #[rt::test(paused)]
 async fn rolling_back_every_turn_starts_a_fresh_session() {
-    let (options, forks, _) = two_turn_worker(true);
+    let (options, forks, ids) = two_turn_worker(true);
     let h = make_harness(options).await;
     two_turns(&h).await;
+    ids.replace(started_turn_ids(&h));
+    let known = ids.borrow().clone();
+    let [first, second] = known.as_slice() else { panic!("{known:?}") };
     let before = h.query_options.borrow().len();
-    h.adapter.rollback_thread(THREAD, 2, None).await.unwrap();
+    h.adapter.rollback_thread(THREAD, 2, rewind_to(first, &[first, second], &[])).await.unwrap();
     assert_eq!(snapshot_turn_ids(&h).await, [] as [&str; 0]);
     let restarted = h.query_options.borrow()[before..].last().unwrap().clone();
     assert_eq!(restarted.resume, None);
@@ -1919,28 +1977,12 @@ async fn rolling_back_every_turn_starts_a_fresh_session() {
     h.close().await;
 }
 
-/// "refuses a misaligned fork rather than guessing"
-///
-/// The fork's retained body differs: role matching alone must not pass.
-#[rt::test(paused)]
-async fn a_misaligned_fork_is_refused() {
-    let (options, _, ids) = two_turn_worker(false);
-    let h = make_harness(options).await;
-    two_turns(&h).await;
-    ids.replace(started_turn_ids(&h));
-    let refused = rollback_error(&h, 1, None).await;
-    assert!(refused.contains("did not preserve the retained turn boundaries"), "{refused}");
-    // Phase 1 refused, so the live session is untouched.
-    assert!(h.has_session());
-    h.close().await;
-}
-
 /// "rejects a non-integer rewind"
 #[rt::test(paused)]
 async fn a_rewind_of_no_turn_is_refused() {
     let h = harness().await;
     h.start().await;
-    assert!(rollback_error(&h, 0, None).await.contains("integer >= 1"));
+    assert!(rollback_error(&h, 0, rewind_to("t1", &["t1"], &[])).await.contains("integer >= 1"));
     h.close().await;
 }
 
@@ -1958,7 +2000,7 @@ async fn a_stopped_chat_opens_on_the_verified_fork_in_a_single_launch() {
     let h = make_harness(options).await;
     let cursor = json!({ "resume": "source", "turnBoundaries": [{ "turnId": "t1", "uuid": "x1" }, { "turnId": "t2", "uuid": "x2" }] });
     let input = StartSessionInput { resume_cursor: Some(cursor), ..start() };
-    let result = h.adapter.start_rewound_session(input, rewind_to("t2", &["t2"], &["t1"]).unwrap()).await.unwrap();
+    let result = h.adapter.start_rewound_session(input, rewind_to("t2", &["t2"], &["t1"])).await.unwrap();
     let launches =
         h.query_options.borrow().iter().filter(|options| options.persist_session != Some(false)).map(|o| o.resume.clone()).collect::<Vec<_>>();
     assert_eq!(launches, [Some(FORK_SESSION.to_owned())]);
@@ -2000,7 +2042,7 @@ async fn by_id_a_count_that_disagrees_is_logged_and_the_id_decides() {
     let known = ids.borrow().clone();
     let [first, second] = known.as_slice() else { panic!("{known:?}") };
 
-    // Two over this session's two boundaries is "every turn", a fresh session on the count path. The id says only the second turn goes.
+    // Two of this session's two turns would be a fresh session. The id says only the second one goes.
     h.adapter.rollback_thread(THREAD, 2, rewind_to(second, &[second], &[first])).await.unwrap();
     assert_eq!(snapshot_turn_ids(&h).await, [first.clone()]);
     assert_eq!(last_resume(&h).as_deref(), Some(FORK_SESSION));
@@ -2104,6 +2146,21 @@ async fn by_id_a_turn_one_rewind_kept_is_still_rewindable_after_the_fork() {
     h.close().await;
 }
 
+/// "by id: a misaligned fork still refuses, and the live session is untouched"
+#[rt::test(paused)]
+async fn by_id_a_misaligned_fork_still_refuses() {
+    let (options, _, ids) = two_turn_worker(false);
+    let h = make_harness(options).await;
+    two_turns(&h).await;
+    ids.replace(started_turn_ids(&h));
+    let known = ids.borrow().clone();
+    let [first, second] = known.as_slice() else { panic!("{known:?}") };
+    let refused = rollback_error(&h, 1, rewind_to(second, &[second], &[first])).await;
+    assert!(refused.contains("did not preserve the retained turn boundaries"), "{refused}");
+    assert!(h.has_session());
+    h.close().await;
+}
+
 /// "by id: an id the transcript cannot place refuses before any fork"
 #[rt::test(paused)]
 async fn by_id_an_id_the_transcript_cannot_place_refuses_before_any_fork() {
@@ -2129,7 +2186,7 @@ fn in_project() -> RefreshSnapshotInput {
     RefreshSnapshotInput { cwd: Some("/work/project".to_owned()), ..Default::default() }
 }
 
-/// "probes without authenticating and publishes the §4.1 shape"
+/// "probes without authenticating and publishes the shape"
 #[rt::test(paused)]
 async fn the_probe_publishes_the_snapshot_without_authenticating() {
     let h = harness().await;
@@ -2144,7 +2201,7 @@ async fn the_probe_publishes_the_snapshot_without_authenticating() {
     assert_eq!(snapshot["auth"]["email"], "user@example.invalid");
     assert_eq!(snapshot["auth"]["label"], "Claude Max");
     assert!(has(&snapshot["models"], "slug", "sonnet"));
-    // `/compact` is synthesised for every provider that can serve it (§4.6.3).
+    // `/compact` is synthesised for every provider that can serve it.
     assert!(has(&snapshot["slashCommands"], "name", "compact"));
     assert!(has(&snapshot["slashCommands"], "name", "review"));
     let overlays = snapshot["workspaceSnapshots"].as_array().unwrap();
@@ -2176,14 +2233,14 @@ async fn a_cli_below_the_minimum_is_degraded_and_not_probed() {
     let h = make_harness(HarnessOptions { version: Some("2.0.1"), ..Default::default() }).await;
     let snapshot = json::to_value(&h.adapter.refresh_snapshot(Default::default()).await.unwrap());
     assert_eq!(snapshot["status"], "degraded");
-    assert_eq!(snapshot["versionAdvisory"]["status"], "behind_latest");
+    assert!(str_of(&snapshot["message"]).contains("2.0.1 is below"));
     assert!(probes(&h).is_empty());
     h.close().await;
 }
 
-// claude adapter — fix-wave regressions
+// claude adapter — stops, compaction, rewinds and probes
 
-/// "R6 #1: a session-scoped Stop with no running turn stops the background work"
+/// "a session-scoped Stop with no running turn stops the background work"
 #[rt::test(paused)]
 async fn a_session_scoped_stop_with_no_running_turn_stops_the_background_work() {
     let h = harness().await;
@@ -2196,7 +2253,7 @@ async fn a_session_scoped_stop_with_no_running_turn_stops_the_background_work() 
     h.wait_for("turn.completed").await;
     assert!(h.has_session());
 
-    // §6.2: `/interrupt` is addressed to the SESSION and is valid with no turn running: it is the only way to stop background work.
+    // `/interrupt` is addressed to the SESSION and is valid with no turn running: it is the only way to stop background work.
     let before = h.seen();
     h.adapter.interrupt_turn(THREAD, None).await.unwrap();
     h.wait_for_after("session.exited", before).await;
@@ -2211,7 +2268,7 @@ async fn a_session_scoped_stop_with_no_running_turn_stops_the_background_work() 
     h.close().await;
 }
 
-/// "R6 #1: naming a turn that is not running is still a no-op"
+/// "naming a turn that is not running is still a no-op"
 #[rt::test(paused)]
 async fn naming_a_turn_that_is_not_running_is_a_no_op() {
     let h = harness().await;
@@ -2222,7 +2279,7 @@ async fn naming_a_turn_that_is_not_running_is_a_no_op() {
     h.close().await;
 }
 
-/// "Q1 #12: an already-aborted host signal still stops everything"
+/// "an already-aborted host signal still stops everything"
 ///
 /// A listener on an already-aborted signal never fires, so the adapter has to check it itself or the event queue is never closed and the ingestion
 /// iterator hangs forever.
@@ -2238,7 +2295,7 @@ async fn an_already_aborted_host_signal_still_stops_everything() {
     h.close().await;
 }
 
-/// "Q1 #13: a compaction that never settles is bounded, not a permanent wedge"
+/// "a compaction that never settles is bounded, not a permanent wedge"
 #[rt::test(paused)]
 async fn a_compaction_that_never_settles_is_bounded() {
     let h = harness().await;
@@ -2254,7 +2311,28 @@ async fn a_compaction_that_never_settles_is_bounded() {
     h.close().await;
 }
 
-/// "Q1 #14: a rewind during a live turn keeps the right number of turns"
+/// "a stop while the compaction is still being sent ends it"
+#[rt::test(paused)]
+async fn a_stop_while_the_compaction_is_still_being_sent_ends_it() {
+    let project = temp_dir("orq-skill-");
+    let h = harness().await;
+    h.start_with(StartSessionInput { cwd: project.path().to_owned(), ..start() }).await;
+    h.settle_files().await;
+    // The send reads the project's skills before it opens a turn. This one is a FIFO: opening its writing end waits for that read, which then
+    // waits for the writer to close.
+    sync::mkdir(&project.join(".claude/skills/held"), MkdirOptions::RECURSIVE).unwrap();
+    let skill = project.join(".claude/skills/held/SKILL.md");
+    rt::process::exec_file_sync("mkfifo", &[&skill], Default::default()).unwrap();
+    let compaction = h.adapter.compact(THREAD);
+    let reading = rt::fs::open(&skill, "w").await.unwrap();
+    h.adapter.interrupt_turn(THREAD, None).await.unwrap();
+    reading.close().await.unwrap();
+    let refused = soon("the compaction's end", String::new, compaction).await.unwrap_err();
+    assert!(refused.message().contains("no longer running"), "{refused}");
+    h.close().await;
+}
+
+/// "a rewind during a live turn keeps the right number of turns"
 #[rt::test(paused)]
 async fn a_rewind_during_a_live_turn_keeps_the_right_number_of_turns() {
     // Three human turns, each followed by an assistant reply. The uuids of the three user rows are the turn ids the adapter actually mints.
@@ -2271,20 +2349,21 @@ async fn a_rewind_during_a_live_turn_keeps_the_right_number_of_turns() {
     });
     let h = make_harness(options).await;
     two_turns(&h).await;
-    // A third turn that is still RUNNING: `turnStartMessageIds` now leads `turns` by one, which is exactly where the old slice went wrong.
+    // A third turn that is still RUNNING: `turnStartMessageIds` now leads `turns` by one.
     h.turn("three").await;
     drain().await;
     boundaries.replace(started_turn_ids(&h));
     assert_eq!(boundaries.borrow().len(), 3);
 
-    h.adapter.rollback_thread(THREAD, 1, None).await.unwrap();
-    // Three boundaries minus one rewound turn = two retained. The old code sliced `turns.length - numTurns` = 1 and seeded one turn fewer than the
-    // cursor claimed, so every later rewind targeted the wrong boundary.
+    let known = boundaries.borrow().clone();
+    let [first, second, third] = known.as_slice() else { panic!("{known:?}") };
+    h.adapter.rollback_thread(THREAD, 1, rewind_to(third, &[third], &[first, second])).await.unwrap();
+    // Three boundaries minus one rewound turn: two retained.
     assert_eq!(snapshot_turn_ids(&h).await.len(), 2);
     h.close().await;
 }
 
-/// "Q1 #15 / R3 #5: a rewind across a compaction refuses BEFORE forking"
+/// "a rewind across a compaction refuses BEFORE forking"
 #[rt::test(paused)]
 async fn a_rewind_across_a_compaction_refuses_before_forking() {
     let (options, forks, ids) = two_turn_worker(true);
@@ -2310,14 +2389,16 @@ async fn a_rewind_across_a_compaction_refuses_before_forking() {
     peer.emit(json!({ "type": "system", "subtype": "status", "status": "requesting", "session_id": CONVERSATION, "uuid": "u-after-compact" }));
     h.wait_for("thread.state.changed").await;
 
-    let refused = rollback_error(&h, 1, None).await;
+    let known = ids.borrow().clone();
+    let [first, second] = known.as_slice() else { panic!("{known:?}") };
+    let refused = rollback_error(&h, 1, rewind_to(second, &[second], &[first])).await;
     assert!(refused.contains("compacted after that turn"), "{refused}");
     assert_eq!(forks_of(&forks), [], "no orphan fork session may be created by a doomed rewind");
     assert!(h.has_session());
     h.close().await;
 }
 
-/// "Q1 #37: a redelivered question does not open a second card"
+/// "a redelivered question does not open a second card"
 #[rt::test(paused)]
 async fn a_redelivered_question_does_not_open_a_second_card() {
     let h = harness().await;
@@ -2330,7 +2411,7 @@ async fn a_redelivered_question_does_not_open_a_second_card() {
     drain().await;
     assert_eq!(h.count("user-input.requested"), 1);
     h.adapter.respond_to_user_input(THREAD, "req-q", answers("Which file?", "a.txt"), Default::default()).await.unwrap();
-    // BOTH deliveries settle: the old code dropped the first deferred, parking that control request forever.
+    // BOTH deliveries settle.
     assert_eq!(first.behavior().await, "allow");
     assert_eq!(second.behavior().await, "allow");
     h.close().await;
@@ -2343,7 +2424,7 @@ fn dialog(h: &Harness, kind: &str, payload: Value, signal: AbortSignal) -> Promi
     rt::spawn(on_user_dialog(request, DialogOptions { signal, request_id: "req-d".to_owned() }))
 }
 
-/// "R3 #8: an undeclared dialog kind is not answered at all"
+/// "an undeclared dialog kind is not answered at all"
 ///
 /// `{behavior:"cancelled"}` is a real settlement the SDK forbids here.
 #[rt::test(paused)]
@@ -2385,7 +2466,7 @@ async fn idle_compaction_set_to_never_keeps_the_history_without_asking() {
     asks.close().await;
 }
 
-/// "R3 #13: the probe runs under the account home when one is named"
+/// "the probe runs under the account home when one is named"
 #[rt::test(paused)]
 async fn the_probe_runs_under_the_account_home_when_one_is_named() {
     let h = harness().await;
@@ -2394,7 +2475,7 @@ async fn the_probe_runs_under_the_account_home_when_one_is_named() {
     h.close().await;
 }
 
-/// "Q1 #35: two probes with different keys do not share one in-flight result"
+/// "two probes with different keys do not share one in-flight result"
 #[rt::test(paused)]
 async fn two_probes_with_different_keys_do_not_share_one_result() {
     let h = harness().await;
@@ -2407,7 +2488,22 @@ async fn two_probes_with_different_keys_do_not_share_one_result() {
     h.close().await;
 }
 
-/// "Q1 #38: a cursor naming another thread is rejected"
+/// "two projects scanned at once both keep their overlay"
+#[rt::test(paused)]
+async fn two_projects_scanned_at_once_both_keep_their_overlay() {
+    let h = harness().await;
+    let scan = |cwd: &str| h.adapter.refresh_snapshot(RefreshSnapshotInput { cwd: Some(cwd.to_owned()), ..Default::default() });
+    let (project, other) = (scan("/work/project"), scan("/work/other"));
+    project.await.unwrap();
+    other.await.unwrap();
+    let wide = h.adapter.refresh_snapshot(Default::default()).await.unwrap();
+    let mut cwds: Vec<_> = wide.workspace_snapshots.unwrap_or_default().into_iter().map(|entry| entry.cwd).collect();
+    cwds.sort();
+    assert_eq!(cwds, ["/work/other", "/work/project"]);
+    h.close().await;
+}
+
+/// "a cursor naming another thread is rejected"
 #[rt::test(paused)]
 async fn a_cursor_naming_another_thread_is_rejected() {
     let h = harness().await;
@@ -2421,8 +2517,8 @@ async fn a_cursor_naming_another_thread_is_rejected() {
 
 /// "a supervised start launches supervised — no permission mode, no skip flag"
 ///
-/// The runtime mode is the only authority. The `claude` registry row's TERMINAL argv (`--dangerously-skip-permissions --effort max --verbose`) used
-/// to reach this start and was folded into `bypassPermissions`, so the permission chip did nothing.
+/// The runtime mode is the only authority: the `claude` registry row's terminal argv (`--dangerously-skip-permissions …`) must never reach this
+/// start, or the permission chip does nothing.
 #[rt::test(paused)]
 async fn a_supervised_start_launches_supervised() {
     let h = harness().await;
@@ -2436,7 +2532,7 @@ async fn a_supervised_start_launches_supervised() {
     h.close().await;
 }
 
-// claude adapter — a resumed thread has a timeline (E6)
+// claude adapter — a resumed thread has a timeline
 
 fn capitals() -> Vec<Value> {
     vec![user_row("turn-a", "what is the capital of France?"), assistant_row("asst-a"), user_row("turn-b", "and of Spain?"), assistant_row("asst-b")]
@@ -2511,10 +2607,125 @@ const SHELL_ITEM: &str = "bgshell:bvf4wz8g5";
 /// How often a tail polls its file.
 const POLL_MS: i64 = 750;
 
+/// A chat whose CLI runs in a box whose files are those below `root` (this machine's own at the same paths are not the box's).
+struct BoxChat {
+    options: HarnessOptions,
+    start: StartSessionInput,
+    local: Rc<LocalBoxConnection>,
+    /// The link is up and nothing answers.
+    silent: Rc<Cell<bool>>,
+    /// A file read brings its first bytes and then nothing.
+    stalling: Rc<Cell<bool>>,
+    /// Such a read has begun.
+    stalled: Promise<()>,
+}
+/// Such a chat on the account home `config_dir`.
+fn box_chat(root: &str, config_dir: &str) -> BoxChat {
+    let home = path::join(&[root, "box-user"]);
+    let shell = write_login_shell(&home);
+    write_executable(&path::join(&[&home, ".local/bin/claude"]), "#!/bin/sh\necho \"9.9.9 (stand-in)\"\n");
+    let sys = BoxSysInfoOverrides { home: Some(home), shell: Some(shell), agent_path: Some("/opt/orq-agent".into()), ..Default::default() };
+    box_chat_on(local_box_connection(LocalBoxConnectionOptions { sys, ..Default::default() }), root, config_dir)
+}
+
+const WINDOWS_HOME: &str = r"C:\Users\dev";
+/// [`box_chat`] in a Windows box, which maps this machine's paths to below `C:\orq`.
+fn windows_box_chat(root: &str, config_dir: &str) -> BoxChat {
+    let sys = BoxSysInfoOverrides {
+        os: Some(BoxOs::Win32),
+        home: Some(WINDOWS_HOME.to_owned()),
+        agent_path: Some(r"C:\orq\orq-agent.exe".to_owned()),
+        ..Default::default()
+    };
+    let paths = Some(BoxPathMap::WindowsPrefix { prefix: r"C:\orq".to_owned() });
+    let local = local_box_connection(LocalBoxConnectionOptions { sys, paths, ..Default::default() });
+    let exec = local.exec.borrow().clone();
+    local.exec.replace(Rc::new(move |options| {
+        // PowerShell's PATH, `where.exe claude` and `claude --version`.
+        let said = match options.command.as_str() {
+            "powershell.exe" => r"C:\Windows".to_owned(),
+            "where.exe" => format!(r"{WINDOWS_HOME}\claude.exe"),
+            _ => "9.9.9 (stand-in)".to_owned(),
+        };
+        exec(BoxExecOptions { command: "/bin/echo".to_owned(), args: vec![said], ..Default::default() })
+    }));
+    let answer = local.request.borrow().clone();
+    // The directories of a Windows path are not made on this machine.
+    local.request.replace(Rc::new(move |method, params, options| {
+        if method == "agent.ensurePaths" { Box::pin(async { Ok(Value::Null) }) } else { answer(method, params, options) }
+    }));
+    box_chat_on(local, root, config_dir)
+}
+
+fn box_chat_on(local: Rc<LocalBoxConnection>, root: &str, config_dir: &str) -> BoxChat {
+    let silent = Rc::new(Cell::new(false));
+    let (quiet, answer) = (silent.clone(), local.request.borrow().clone());
+    // A box that does not answer: the request ends with its own time limit, or later than a tail's read may take.
+    local.request.replace(Rc::new(move |method, params, options| {
+        if !quiet.get() {
+            return answer(method, params, options);
+        }
+        let within = options.timeout_ms.is_some_and(|limit| limit < 5_000);
+        Box::pin(async move { if within { Err(rt::Error::new(format!("{method} timed out")).with_code("TIMEOUT")) } else { std::future::pending().await } })
+    }));
+    let (stalling, begun) = (Rc::new(Cell::new(false)), Deferred::new());
+    let (stalls, stalled, read) = (stalling.clone(), begun.promise(), local.read_file.borrow().clone());
+    local.read_file.replace(Rc::new(move |path, options| {
+        if !stalls.get() {
+            return read(path, options);
+        }
+        let first = read(path, BoxReadFileOptions { length: Some(4), ..options.clone() });
+        let begun = begun.clone();
+        Box::pin(async move {
+            let stream = PassThrough::new();
+            if let Some(signal) = &options.signal {
+                let aborted = stream.clone();
+                signal.on_abort(move |_| aborted.destroy());
+            }
+            let mut chunks = first.await?.iter();
+            while let Some(chunk) = chunks.next().await {
+                stream.write(chunk?);
+            }
+            begun.resolve(());
+            Ok(stream.into())
+        })
+    }));
+    let connection = redirected_box_connection(rooted_reads_box_connection(local.clone(), root), &path::join(&[root, "writes"]));
+    let host_box = HostThreadBox {
+        box_id: connection.box_id().to_owned(),
+        socket_path: "/nonexistent/relay.sock".to_owned(),
+        sys: (*connection.sys()).clone(),
+        paths: connection.paths(),
+        ..Default::default()
+    };
+    let connector: BoxConnector = Rc::new(move |_, _| {
+        let connection = connection.clone();
+        Box::pin(async move { Ok(connection as Rc<dyn BoxConnection>) })
+    });
+    let tokens = recording_tokens(AgentTokenGrant { access_token: "t".to_owned(), expires_at: None, extra: None });
+    let appdir = path::join(&[root, "appdir"]);
+    let boxes = AgentHostBoxesOptions::new(&appdir, Some(connector), tokens, recording_sync(), Rc::new(DebugLines::default()));
+    BoxChat {
+        options: HarnessOptions {
+            boxes: Some(create_agent_host_boxes(boxes)),
+            attachments_dir: Some(path::join(&[root, "attachments"])),
+            ..Default::default()
+        },
+        start: StartSessionInput { home: account_home(config_dir), box_: Some(host_box), ..start() },
+        local,
+        silent,
+        stalling,
+        stalled,
+    }
+}
+
 /// What a turn that runs the suites in a background shell emits: the call, the task, and the placeholder result naming the output file.
 async fn background_shell(output_file: &str) -> (Harness, Rc<ScriptedQuery>) {
-    let h = harness().await;
-    let peer = h.start().await;
+    background_shell_of(output_file, HarnessOptions::default(), start()).await
+}
+async fn background_shell_of(output_file: &str, options: HarnessOptions, start: StartSessionInput) -> (Harness, Rc<ScriptedQuery>) {
+    let h = make_harness(options).await;
+    let peer = h.start_with(start).await;
     h.turn("run the suites in the background").await;
     peer.emit(json!({
         "type": "stream_event",
@@ -2732,6 +2943,97 @@ async fn a_poll_in_flight_when_the_shell_completes_lands_before_the_completion_o
     h.close().await;
 }
 
+/// "a box chat lists no project skill of this machine"
+#[rt::test(paused)]
+async fn a_box_chat_lists_no_project_skill_of_this_machine() {
+    let dir = temp_dir("orq-box-skills-");
+    dir.write("workspace/.claude/skills/release/SKILL.md", "---\ndescription: Release\n---\nx\n");
+    dir.write("workspace/project/.keep", "");
+    let BoxChat { options, start, .. } = box_chat(&dir.join("box"), &dir.join("account"));
+    let h = make_harness(HarnessOptions { init_commands: json!([]), ..options }).await;
+    h.start_with(StartSessionInput { cwd: dir.join("workspace/project"), ..start }).await;
+    assert_eq!(h.adapter.session_catalog(THREAD).await.unwrap().unwrap().skills, []);
+    h.settle_files().await;
+    assert_eq!(h.adapter.refresh_snapshot(RefreshSnapshotInput::default()).await.unwrap().workspace_snapshots, None);
+    h.close().await;
+}
+
+/// "a box chat's output file is the box's, never this machine's at the same path"
+#[rt::test(paused)]
+async fn a_box_chats_output_file_is_the_boxs() {
+    let dir = temp_dir("orq-bgshell-");
+    let output = dir.write("bvf4wz8g5.output", "of this machine\n");
+    let root = dir.join("box");
+    let in_box = path::join(&[&root, &output]);
+    sync::mkdir(&path::dirname(&in_box), MkdirOptions::RECURSIVE).unwrap();
+    append(&in_box, "of the box\n");
+    let BoxChat { options, start, local, silent, .. } = box_chat(&root, &dir.join("account"));
+    let (h, peer) = background_shell_of(&output, options, start).await;
+
+    // A link that is down, or up without an answer, says nothing about the file: the tail goes on when it is back.
+    let seen = h.seen();
+    for connected in [false, true] {
+        local.set_connected(connected);
+        silent.set(connected);
+        h.advance(POLL_MS).await;
+        drain().await;
+        assert_eq!(h.events.borrow()[seen..], [] as [Value; 0]);
+    }
+    silent.set(false);
+    h.advance(POLL_MS).await;
+    let polled = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(polled["payload"]["delta"], "of the box\n");
+
+    append(&in_box, "# pass 1\n");
+    let seen = h.seen();
+    peer.emit(shell_completed(&output));
+    h.wait_for_after("task.completed", seen).await;
+    assert_eq!(shell_deltas(&h.events.borrow()[seen..]), ["# pass 1\n"]);
+    h.close().await;
+}
+
+/// "a box link that goes silent in the middle of a read of the output file does not end its tail"
+#[rt::test(paused)]
+async fn a_box_link_that_goes_silent_in_the_middle_of_a_read_does_not_end_the_tail() {
+    let dir = temp_dir("orq-bgshell-");
+    let (root, output) = (dir.join("box"), dir.join("bvf4wz8g5.output"));
+    let in_box = path::join(&[&root, &output]);
+    sync::mkdir(&path::dirname(&in_box), MkdirOptions::RECURSIVE).unwrap();
+    append(&in_box, "ok 1\nok 2\n");
+    let BoxChat { options, start, stalling, stalled, .. } = box_chat(&root, &dir.join("account"));
+    let (h, _peer) = background_shell_of(&output, options, start).await;
+
+    let seen = h.seen();
+    stalling.set(true);
+    h.advance(POLL_MS).await;
+    stalled.await;
+    drain().await;
+    h.advance(3_000).await;
+    drain().await;
+    stalling.set(false);
+    h.advance(2_000).await;
+    let first = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(first["payload"]["delta"], "ok 1", "what had arrived is kept");
+    let seen = h.events.borrow().iter().position(|event| *event == first).unwrap() + 1;
+    let rest = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(rest["payload"]["delta"], "\nok 2\n");
+    h.close().await;
+}
+
+/// "a Windows box's output file is tailed at the path the CLI abbreviated"
+#[rt::test(paused)]
+async fn a_windows_boxs_output_file_is_tailed_at_the_path_the_cli_abbreviated() {
+    let dir = temp_dir("orq-bgshell-");
+    dir.write("box/Users/dev/tasks/bvf4wz8g5.output", "of the box\n");
+    let BoxChat { options, start, .. } = windows_box_chat(&dir.join("box"), &dir.join("account"));
+    let (h, _peer) = background_shell_of(r"~\tasks\bvf4wz8g5.output", options, start).await;
+    let seen = h.seen();
+    h.advance(POLL_MS).await;
+    let polled = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(polled["payload"]["delta"], "of the box\n");
+    h.close().await;
+}
+
 /// "an unreadable output file says so once and stops, rather than polling forever"
 #[rt::test(paused)]
 async fn an_unreadable_output_file_says_so_once_and_stops() {
@@ -2767,7 +3069,7 @@ async fn the_meter_is_read_once_the_session_is_ready() {
         json!({ "detail": "summary" }),
         "summary mode: it answers from the last response and makes no token-count call"
     );
-    // The denominator used to arrive only with the first `result`, so the opening turn showed a bare count and no ring.
+    // Without the denominator, the opening turn shows a bare count and no ring.
     let usage = &row["payload"]["usage"];
     assert_eq!(usage["usedTokens"], 15_868);
     assert_eq!(usage["maxTokens"], 1_000_000);
@@ -2842,7 +3144,7 @@ async fn an_sdk_without_the_meter_degrades_silently() {
     h.close().await;
 }
 
-// claude adapter — goals (goals §6.1)
+// claude adapter — goals
 
 /// The CLI session every goal test's frames name, so its transcript is `<id>.jsonl`.
 const GOAL_SESSION: &str = "5e0c7a1d-2b3f-4c5d-8e9f-0a1b2c3d4e5f";
@@ -2891,7 +3193,7 @@ fn goal_met(iterations: i64) -> String {
 fn conversation_row(text: &str) -> String {
     transcript_row(json!({ "type": "user", "message": { "role": "user", "content": text } }))
 }
-/// The `/goal` command's own output frame (goals §3.1).
+/// The `/goal` command's own output frame.
 fn goal_output(text: &str) -> Value {
     json!({
         "type": "assistant",
@@ -3005,7 +3307,7 @@ async fn an_unmet_goal_waits_for_the_background_and_a_throttled_change_is_flushe
     peer.emit(goal_task_started());
     h.wait_for("task.started").await;
 
-    let emitted = h.clock.0.get();
+    let emitted = h.clock.now().get_time() as i64;
     let before = end_goal_turn(&h, &peer).await;
     let waiting = settled_goal(&h, before, "progress").await;
     assert_eq!(waiting["payload"]["goal"]["phase"], "waiting-background");
@@ -3015,7 +3317,7 @@ async fn an_unmet_goal_waits_for_the_background_and_a_throttled_change_is_flushe
     let before = end_goal_turn(&h, &peer).await;
     h.settle_files().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "throttled, not dropped");
-    h.advance(emitted + 29_999 - h.clock.0.get()).await;
+    h.advance(emitted + 29_999 - h.clock.now().get_time() as i64).await;
     drain().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "never before the throttle window ends");
     h.advance(1).await;
@@ -3269,7 +3571,7 @@ async fn a_session_that_ends_drops_the_waiting_phase() {
     h.close().await;
 }
 
-// On resume, the transcript's goal against the thread's (goals §6.1.5)
+// On resume, the transcript's goal against the thread's
 
 fn ship() -> Value {
     json!({ "objective": "ship the release", "status": "active", "rounds": 0 })
@@ -3397,17 +3699,8 @@ fn agent_said(uuid: &str, message_id: &str, block: Value) -> String {
     agent_row(json!({ "type": "assistant", "uuid": uuid, "message": { "id": message_id, "role": "assistant", "content": [block] } }))
 }
 
-/// "tails an agent's transcript into its member's drill-in, drained before the row that ends it"
-#[rt::test(paused)]
-async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
-    let config_dir = temp_dir("orq-workflow-");
-    let transcript_dir = config_dir.join("projects/-work-project/sess-1/subagents/workflows/wf_test");
-    sync::mkdir(&transcript_dir, MkdirOptions { recursive: true, ..Default::default() }).unwrap();
-    let transcript = path::join(&[&transcript_dir, "agent-a1b2c3.jsonl"]);
-    let h = harness().await;
-    let peer = h.start_with(StartSessionInput { home: account_home(config_dir.path()), ..start() }).await;
-    h.turn("run the workflow").await;
-
+/// The run's start edge, and the tool result that names where its transcripts are.
+fn launch_workflow(peer: &ScriptedQuery, transcript_dir: &str) {
     peer.emit(json!({
         "type": "system",
         "subtype": "task_started",
@@ -3438,6 +3731,41 @@ async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
         "session_id": "sess-1",
         "uuid": "u-wf-result"
     }));
+}
+/// Where the run's transcripts are in an account home.
+fn transcript_dir_of(config_dir: &str) -> String {
+    path::join(&[config_dir, "projects/-work-project/sess-1/subagents/workflows/wf_test"])
+}
+/// A turn that launched the workflow, whose transcript directory nobody made.
+async fn workflow_turn(config_dir: &str, options: HarnessOptions, start: StartSessionInput) -> (Harness, Rc<ScriptedQuery>) {
+    let h = make_harness(options).await;
+    let peer = h.start_with(start).await;
+    h.turn("run the workflow").await;
+    launch_workflow(&peer, &transcript_dir_of(config_dir));
+    h.wait_for("task.started").await;
+    (h, peer)
+}
+/// The transcript of the snapshot's agent below `root`: one call, unanswered.
+fn write_transcript(root: &str, config_dir: &str) -> String {
+    let dir = path::join(&[root, &transcript_dir_of(config_dir)]);
+    sync::mkdir(&dir, MkdirOptions::RECURSIVE).unwrap();
+    let transcript = path::join(&[&dir, "agent-a1b2c3.jsonl"]);
+    append(&transcript, &agent_said("r1", "m1", json!({ "type": "tool_use", "id": "toolu_read", "name": "Read", "input": { "file_path": "a.txt" } })));
+    transcript
+}
+
+/// "tails an agent's transcript into its member's drill-in, drained before the row that ends it"
+#[rt::test(paused)]
+async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
+    let config_dir = temp_dir("orq-workflow-");
+    let transcript_dir = transcript_dir_of(config_dir.path());
+    sync::mkdir(&transcript_dir, MkdirOptions { recursive: true, ..Default::default() }).unwrap();
+    let transcript = path::join(&[&transcript_dir, "agent-a1b2c3.jsonl"]);
+    let h = harness().await;
+    let peer = h.start_with(StartSessionInput { home: account_home(config_dir.path()), ..start() }).await;
+    h.turn("run the workflow").await;
+
+    launch_workflow(&peer, &transcript_dir);
     let after_event = |event: &Value| h.events.borrow().iter().position(|seen| seen == event).unwrap() + 1;
     let coordinator = h.wait_for("task.started").await;
     assert_eq!(coordinator["payload"]["taskId"], WF_TASK);
@@ -3522,6 +3850,83 @@ async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
     h.close().await;
 }
 
+/// "a transcript whose directory comes after the snapshot that names the agent is tailed once it is there"
+#[rt::test(paused)]
+async fn a_transcript_whose_directory_comes_later_is_tailed_once_it_is_there() {
+    let config_dir = temp_dir("orq-workflow-");
+    let on_account = StartSessionInput { home: account_home(config_dir.path()), ..start() };
+    let (h, peer) = workflow_turn(config_dir.path(), HarnessOptions::default(), on_account).await;
+    peer.emit(workflow_snapshot("progress", json!({})));
+    h.wait_for("task.progress").await;
+    h.settle_files().await;
+    h.advance(POLL_MS).await;
+    h.settle_files().await;
+
+    write_transcript("/", config_dir.path());
+    h.advance(POLL_MS).await;
+    let call = h.wait_for("item.started").await;
+    assert_eq!(call["itemId"], "toolu_read");
+    h.close().await;
+}
+
+/// "a box chat's transcripts are read in the box"
+#[rt::test(paused)]
+async fn a_box_chats_transcripts_are_read_in_the_box() {
+    let dir = temp_dir("orq-workflow-box-");
+    let (root, config_dir) = (dir.join("box"), dir.join("account"));
+    let BoxChat { options, start, .. } = box_chat(&root, &config_dir);
+    let (h, peer) = workflow_turn(&config_dir, options, start).await;
+    write_transcript(&root, &config_dir);
+    peer.emit(workflow_snapshot("progress", json!({})));
+    h.wait_for("task.progress").await;
+    h.advance(POLL_MS).await;
+    let call = h.wait_for("item.started").await;
+    assert_eq!(call["itemId"], "toolu_read");
+    assert_eq!(call["agentId"], WF_MEMBER);
+    h.close().await;
+}
+
+/// "a Windows box's transcripts are read at the backslash paths its CLI names"
+#[rt::test(paused)]
+async fn a_windows_boxs_transcripts_are_read_at_the_backslash_paths_its_cli_names() {
+    let dir = temp_dir("orq-workflow-box-");
+    let (root, config_dir) = (dir.join("box"), dir.join("account"));
+    let BoxChat { options, start, .. } = windows_box_chat(&root, &config_dir);
+    let h = make_harness(options).await;
+    let peer = h.start_with(start).await;
+    h.turn("run the workflow").await;
+    launch_workflow(&peer, &format!(r"C:\orq{}", transcript_dir_of(&config_dir).replace('/', r"\")));
+    h.wait_for("task.started").await;
+    write_transcript(&path::join(&[&root, "orq"]), &config_dir);
+    peer.emit(workflow_snapshot("progress", json!({})));
+    h.wait_for("task.progress").await;
+    h.advance(POLL_MS).await;
+    assert_eq!(h.wait_for("item.started").await["itemId"], "toolu_read");
+    h.close().await;
+}
+
+/// "an agent first named already finished has its transcript read once, and no call of it stays open"
+#[rt::test(paused)]
+async fn an_agent_first_named_already_finished_is_read_once() {
+    let config_dir = temp_dir("orq-workflow-");
+    let on_account = StartSessionInput { home: account_home(config_dir.path()), ..start() };
+    let (h, peer) = workflow_turn(config_dir.path(), HarnessOptions::default(), on_account).await;
+    let transcript = write_transcript("/", config_dir.path());
+    peer.emit(workflow_snapshot("done", json!({ "resultPreview": "alpha" })));
+    h.wait_for("item.started").await;
+    let closed = h.wait_for("item.completed").await;
+    assert_eq!(closed["itemId"], "toolu_read");
+    assert_eq!(closed["payload"]["status"], "failed");
+
+    append(&transcript, &agent_said("r2", "m2", json!({ "type": "tool_use", "id": "toolu_late", "name": "Read", "input": { "file_path": "a.txt" } })));
+    let seen = h.seen();
+    h.settle_files().await;
+    h.advance(POLL_MS).await;
+    h.settle_files().await;
+    assert_eq!(h.events.borrow()[seen..], [] as [Value; 0]);
+    h.close().await;
+}
+
 /// "never tails a path outside the account's projects directory"
 #[rt::test(paused)]
 async fn a_path_outside_the_accounts_projects_is_never_tailed() {
@@ -3552,7 +3957,7 @@ async fn a_path_outside_the_accounts_projects_is_never_tailed() {
     h.close().await;
 }
 
-// Claude adapter — session tools (design 2026-10-14 §1)
+// Claude adapter — session tools
 
 fn with_session_tools() -> HarnessOptions {
     HarnessOptions { session_tools: Some(recording_session_tools(None, Default::default())), ..Default::default() }
@@ -3607,7 +4012,7 @@ async fn without_a_toolkit_an_orquester_tool_is_asked_about() {
     h.close().await;
 }
 
-/// "a fork's child runs its own in-process server, bound to the child — never the parent's (spec §6)"
+/// "a fork's child runs its own in-process server, bound to the child — never the parent's "
 #[rt::test(paused)]
 async fn a_forks_child_runs_its_own_in_process_server() {
     let tools = recording_session_tools(None, Default::default());

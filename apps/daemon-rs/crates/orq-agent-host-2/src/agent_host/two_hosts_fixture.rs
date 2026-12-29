@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/two-hosts.fixture.ts
 //!
-//! A stand-in agent host process for `two_hosts_test.rs` (host updates, spec 2026-11-01 P2.7): the real host (`start_agent_host`: store, index,
+//! A stand-in agent host process for `two_hosts_test.rs`: the real host (`start_agent_host`: store, index,
 //! server, ingestion) with a scripted Claude adapter in place of the CLI. The generation, socket, token and foreign threads come from the
 //! environment, exactly as the daemon passes them (`AGENT_HOST_ENV`).
 //!

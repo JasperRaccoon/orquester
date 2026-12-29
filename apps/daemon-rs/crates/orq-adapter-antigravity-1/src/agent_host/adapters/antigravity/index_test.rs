@@ -1,12 +1,13 @@
-//! [`create_antigravity_adapter`] over a scripted CLI, for `scripted_test.rs`. The port of
-//! apps/daemon/src/agent-host/adapters/antigravity/index.test.ts is in `orq-agent-host-2`, whose `adapter_factory` and recording session tools
-//! it uses.
+//! The harness of `scripted_test.rs`: [`create_antigravity_adapter`] over a CLI script, with a session-tools host that grants every session.
+//! `index.test.ts` is ported in `orq-agent-host-2`.
 use super::create_antigravity_adapter;
 use indexmap::{IndexMap, IndexSet};
 use mcp_sdk::types::CallToolResult;
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AdapterLogger, AgentAdapter, Clock, IdGen, LogDetail, SendTurnInput, StartSessionInput,
+    AdapterContext, AgentAdapter, IdGen, SendTurnInput, StartSessionInput,
 };
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_agent_host_session_tools_1::agent_host::session_tools::mcp_server::SessionToolsListSource;
 use orq_agent_host_session_tools_2::agent_host::session_tools::{
     InProcessSessionTools, LiveSessionToolsListener, PreparedSessionTools, PreparedSessionToolsSource, SessionToolsApplied, SessionToolsCallInput,
@@ -18,32 +19,14 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentAdapterId, InteractionMode, ModelSelection, default_runtime_mode_for,
 };
 use rt::abort::AbortSignal;
-use rt::date::Date;
 use rt::testing::{TempDir, temp_dir};
-use rt::{Error, Promise, Result};
+use rt::{Env, Error, Promise, Result};
 use std::ops::Deref;
 use std::rc::Rc;
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
-struct Now;
-impl Clock for Now {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn now_iso(&self) -> String {
-        Date::now().to_iso_string().unwrap()
-    }
-}
-
 /// What the adapter asks of a session-tools host: a grant per session.
-struct FakeTools;
-impl SessionToolsHost for FakeTools {
+struct GrantingTools;
+impl SessionToolsHost for GrantingTools {
     fn issue(&self, thread_id: &str, _: SessionToolsLaunch) -> Promise<Result<SessionToolsGrant>> {
         let prepared = PreparedSessionTools {
             thread_id: thread_id.to_owned(),
@@ -119,10 +102,9 @@ pub(super) async fn setup_with(cli: &str, ids: Rc<dyn IdGen>) -> Setup {
     let dir = cwd.path().to_owned();
     let session_path = || rt::env::get("PATH").unwrap_or_default();
     let env_dir = dir.clone();
-    let (tmp_dir, attachments_dir, image) = (dir.clone(), dir.clone(), cwd.join("image"));
+    let image = cwd.join("image");
     let adapter = create_antigravity_adapter(AdapterContext {
-        logger: Rc::new(Quiet),
-        clock: Rc::new(Now),
+        clock: system_clock(),
         ids,
         resolve_bin: Rc::new(move |ref_id| {
             let bin = (ref_id == "agy").then(|| bin.clone());
@@ -141,21 +123,12 @@ pub(super) async fn setup_with(cli: &str, ids: Rc<dyn IdGen>) -> Setup {
                 node_preload_path: None,
             }))
         }),
-        signal: AbortSignal::never(),
-        session_path: Rc::new(session_path),
-        tmp_dir: Rc::new(move || tmp_dir.clone()),
-        attachments_dir: Rc::new(move |_| attachments_dir.clone()),
         resolve_attachment_path: Rc::new(move |_, _| {
             let image = image.clone();
             Box::pin(async move { Ok(image) })
         }),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
-        leftover_work_path: None,
-        session_tools: Some(Rc::new(FakeTools)),
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        session_tools: Some(Rc::new(GrantingTools)),
+        ..adapter_context(&dir, None, Env::new(), AbortSignal::never())
     })
     .await
     .unwrap();

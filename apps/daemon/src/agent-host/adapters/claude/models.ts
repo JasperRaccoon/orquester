@@ -5,6 +5,7 @@
  * used when no live catalog is available. The version gate applies to the CLI.
  */
 
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ModelCapabilities,
   ModelSelection,
@@ -13,12 +14,14 @@ import type {
   ProviderOptionSelectionValue
 } from "@orquester/api/agent-chat";
 
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
+
 /**
  * The CLI version this adapter was validated against, and the floor it
- * refuses below (§3.2, §10 "version gates refuse rather than degrade").
+ * refuses below.
  *
  * 2.1.121 is the release in which `AskUserQuestion` answers are looked up by
- * **question text** (§4.5). Below it the reply shape this adapter sends is
+ * **question text**. Below it the reply shape this adapter sends is
  * silently ignored, which is the difference between a question the user can
  * answer and a turn that hangs — so it is refused with the required version
  * rather than started.
@@ -31,32 +34,8 @@ export function parseClaudeVersion(output: string): string | null {
   return match ? match[0] : null;
 }
 
-/**
- * Compare two dotted versions numerically. Returns <0, 0 or >0. Unparsable
- * segments count as 0, which is deliberate: a version that cannot be read must
- * fail a minimum rather than pass it (§10).
- */
-function compareVersions(left: string, right: string): number {
-  const a = left.split(/[.+-]/);
-  const b = right.split(/[.+-]/);
-  const length = Math.max(a.length, b.length);
-  for (let index = 0; index < length; index += 1) {
-    const x = Number.parseInt(a[index] ?? "0", 10);
-    const y = Number.parseInt(b[index] ?? "0", 10);
-    const xn = Number.isFinite(x) ? x : 0;
-    const yn = Number.isFinite(y) ? y : 0;
-    if (xn !== yn) {
-      return xn < yn ? -1 : 1;
-    }
-  }
-  return 0;
-}
-
 export function meetsMinimumClaudeVersion(version: string | null): boolean {
-  if (version === null) {
-    return false;
-  }
-  return compareVersions(version, MINIMUM_CLAUDE_CLI_VERSION) >= 0;
+  return meetsMinimumVersion(version, MINIMUM_CLAUDE_CLI_VERSION);
 }
 
 export function claudeVersionGateMessage(version: string | null): string {
@@ -278,13 +257,13 @@ export function hasKnownCapabilities(model: ProviderModel | undefined): model is
   return model !== undefined && !FALLBACK_CLAUDE_MODELS.includes(model);
 }
 
-/** The SDK's `EffortLevel` union — anything else is dropped, never passed on. */
-const EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
+/** Anything outside the SDK's union is dropped, never passed on. */
+const EFFORT_LEVELS: ReadonlySet<string> = new Set<EffortLevel>(["low", "medium", "high", "xhigh", "max"]);
 
 export function resolveEffortLevel(
   selection: ModelSelection | undefined,
   model: ProviderModel | undefined
-): "low" | "medium" | "high" | "xhigh" | "max" | undefined {
+): EffortLevel | undefined {
   const requested = selectionStringOption(selection, CLAUDE_OPTION_IDS.effort);
   if (requested === undefined) {
     // No choice made: apply the catalogue default the picker marks, but only
@@ -300,7 +279,7 @@ export function resolveEffortLevel(
     // No catalogue entry to check against (a probe that failed, or a session
     // started on the fallback aliases): pass the level through and let the CLI
     // reject it rather than silently dropping the user's choice.
-    return requested as "low" | "medium" | "high" | "xhigh" | "max";
+    return requested as EffortLevel;
   }
   const descriptor = model.capabilities?.optionDescriptors?.find(
     (entry) => entry.id === CLAUDE_OPTION_IDS.effort
@@ -313,7 +292,7 @@ export function resolveEffortLevel(
   if (!descriptor.options.some((option) => option.id === requested)) {
     return undefined;
   }
-  return requested as "low" | "medium" | "high" | "xhigh" | "max";
+  return requested as EffortLevel;
 }
 
 /**
@@ -322,21 +301,12 @@ export function resolveEffortLevel(
  * unknown) or a model without effort support gets none — the CLI keeps its
  * own default rather than being sent a level nothing validated.
  */
-function defaultEffortLevel(
-  model: ProviderModel | undefined
-): "low" | "medium" | "high" | "xhigh" | "max" | undefined {
-  if (!hasKnownCapabilities(model)) {
-    return undefined;
-  }
-  const descriptor = model.capabilities?.optionDescriptors?.find(
+function defaultEffortLevel(model: ProviderModel | undefined): EffortLevel | undefined {
+  const descriptor = model?.capabilities?.optionDescriptors?.find(
     (entry) => entry.id === CLAUDE_OPTION_IDS.effort
   );
-  if (descriptor === undefined || descriptor.type !== "select") {
-    return undefined;
-  }
-  const choice = descriptor.options.find((option) => option.isDefault)?.id;
-  return choice !== undefined && EFFORT_LEVELS.has(choice)
-    ? (choice as "low" | "medium" | "high" | "xhigh" | "max")
+  return descriptor?.type === "select" && descriptor.options.some((option) => option.isDefault)
+    ? DEFAULT_EFFORT_CHOICE
     : undefined;
 }
 

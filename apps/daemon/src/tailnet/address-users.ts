@@ -1,5 +1,5 @@
 /**
- * Who reaches the daemon through its tailnet HTTPS address (tailnet machines spec §4.7.1): the
+ * Who reaches the daemon through its tailnet HTTPS address: the
  * boxes' Connection setting names the URL boxes and paired machines dial (`BoxSettings.route`), so
  * turning that address off disconnects them. Pure: the daemon wiring passes the settings and records.
  */

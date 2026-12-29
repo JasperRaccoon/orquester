@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/probe.ts
 //!
-//! Grok adapter: the provider snapshot probe (spec §4.1, §4.6.2, §4.6.4). Ported from T3 Code (MIT):
+//! Grok adapter: the provider snapshot probe. Ported from T3 Code (MIT):
 //! `apps/server/src/provider/Layers/GrokProvider.ts` and `apps/server/src/provider/Drivers/GrokSkills.ts`.
 //!
-//! Three steps, **none of which authenticate and none of which open a real session** (§4.1, §6.3):
+//! Three steps, **none of which authenticate and none of which open a real session**:
 //!
 //! 1. `grok --version` (4 s): the only step whose failure is fatal.
 //! 2. `grok models` (10 s): its text carries BOTH the model list and the login sentence, and it exits 0 either way, so the text is the only
@@ -23,6 +23,7 @@ use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::Init
 use orq_adapter_grok_1::agent_host::adapters::grok::xai_meta::model_state_of;
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, SpawnProviderChildOptions, spawn_provider_child};
+use orq_agent_host_support_1::agent_host::support::stderr::{RedactOptions, redact_stderr, strip_ansi};
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ModelCapabilities, ProviderAuth, ProviderAuthStatus, ProviderModel, ProviderModelAutoCompact, ProviderOptionChoice, ProviderOptionDescriptor,
@@ -36,15 +37,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// Provider commands the host removes from the catalog (§4.6.2).
-const FILTERED_SLASH_COMMANDS: [&str; 2] = [
+/// Provider commands the host removes from the catalog.
+pub const FILTERED_SLASH_COMMANDS: [&str; 2] = [
     // Permission mode is a host chip; a provider-side change desynchronises it, and `/always-approve off` is additionally a no-op on this CLI.
     "always-approve",
     // Its ACP handler completes in 15 ms with no output at all, so the user would type it and see nothing happen.
     "context",
 ];
 
-/// Synthesised by the host on every provider that can serve it (§4.6.3).
+/// Synthesised by the host on every provider that can serve it.
 pub static COMPACT_SLASH_COMMAND: LazyLock<SlashCommand> = LazyLock::new(|| SlashCommand {
     name: "compact".to_owned(),
     description: Some("Summarize the conversation and reduce context usage".to_owned()),
@@ -52,7 +53,7 @@ pub static COMPACT_SLASH_COMMAND: LazyLock<SlashCommand> = LazyLock::new(|| Slas
     origin: rt::Origin::new(),
 });
 
-/// The bundled fallback catalog for the §3.2 pending snapshot, so a never-probed Grok row is still launchable: the catalogue the newest
+/// The bundled fallback catalog for the pending snapshot, so a never-probed Grok row is still launchable: the catalogue the newest
 /// captured CLI advertised in its `initialize` (grok 1.0.34 on 2026-09-25, fixtures 15-23; `pending_test.rs` holds the two equal), default
 /// included. An older CLI knew only `grok-4.6` (then the default) and `grok-4.5`; a chat launched on this seed there asks for `grok-4.7`,
 /// which the CLI refuses: the session warns once and remembers the refusal, and the CLI keeps its own default. The first probe replaces this
@@ -67,9 +68,9 @@ pub static FALLBACK_GROK_MODELS: LazyLock<Vec<ProviderModel>> = LazyLock::new(||
     ]
 });
 
-/// Which catalogues a run could not read (§4.5: "typed probe errors so a failure never caches an empty catalogue"). A caller MUST keep its
+/// Which catalogues a run could not read ("typed probe errors so a failure never caches an empty catalogue"). A caller MUST keep its
 /// previous non-empty list for every entry named here: one timed-out `grok inspect --json` otherwise blanks the Settings card and the
-/// composer skill menu until a later refresh happens to succeed (R4 #5).
+/// composer skill menu until a later refresh happens to succeed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProbeUnavailable {
     pub models: bool,
@@ -99,7 +100,6 @@ pub struct ProbeDeps {
     pub env: Env,
     pub cwd: String,
     pub client_info: AcpClientInfo,
-    pub home_dirs: Vec<String>,
     /// Only its `warn` is called.
     pub logger: Option<Rc<dyn AdapterLogger>>,
 }
@@ -123,7 +123,7 @@ impl CommandOutput {
 fn collect(stream: &Readable, cap: usize) -> Rc<RefCell<String>> {
     let kept: Rc<RefCell<String>> = Rc::default();
     let (into, length) = (kept.clone(), Cell::new(0));
-    stream.on_data(move |chunk| {
+    stream.set_encoding_utf8().on_data(move |chunk| {
         if length.get() < cap {
             let text = rt::stream::text(chunk);
             length.set(length.get() + str16::len(&text));
@@ -290,7 +290,7 @@ fn effort_descriptors(meta: &Map<String, Value>) -> Option<ProviderOptionDescrip
     Some(SelectProviderOptionDescriptor { id, label, options, current_value, ..Default::default() }.into())
 }
 
-/// `_meta.availableCommands` → the machine-level catalog, filtered (§4.6.2).
+/// `_meta.availableCommands` → the machine-level catalog, filtered.
 fn slash_commands_from_initialize(initialize: &InitializeResponse) -> Vec<SlashCommand> {
     let entries = json::record(initialize.meta.as_ref()).and_then(|meta| meta.get("availableCommands")?.as_array());
     let mut by_name = IndexMap::from([(COMPACT_SLASH_COMMAND.name.clone(), COMPACT_SLASH_COMMAND.clone())]);
@@ -414,7 +414,7 @@ pub async fn probe_grok(deps: ProbeDeps) -> Result<ProbeResult> {
     }
     let acp_failed = acp_commands.is_none();
 
-    let probed_skills = probe_skills(command, &env, &deps.cwd).await?;
+    let probed_skills = probe_skills(command, &env, &deps.cwd, deps.logger.as_deref()).await?;
 
     let auth = match cli.authenticated {
         Some(true) => ProviderAuth {
@@ -460,7 +460,6 @@ async fn probe_initialize(command: &str, env: &Env, deps: &ProbeDeps) -> Result<
     let args = vec!["agent".to_owned(), "stdio".to_owned()];
     let logger = deps.logger.clone();
     let connection = AcpConnection::spawn(AcpConnectionOptions {
-        home_dirs: deps.home_dirs.clone(),
         handshake_timeout_ms: Some(8_000),
         on_warning: Some(Rc::new(move |message, detail| {
             if let Some(logger) = &logger {
@@ -475,11 +474,44 @@ async fn probe_initialize(command: &str, env: &Env, deps: &ProbeDeps) -> Result<
     initialize
 }
 
-/// Per-cwd when a cwd is given: only SKILLS are re-scoped for Grok (§4.6.4). `None` means **the catalogue could not be read**, which is a
-/// different thing from "this directory has no skills"; the caller keeps whatever it had. `Err` as [`probe_grok`]'s.
-pub async fn probe_skills(command: &str, env: &Env, cwd: &str) -> Result<Option<Vec<Skill>>> {
+/// Per-cwd when a cwd is given: only SKILLS are re-scoped for Grok. `None` means **the catalogue could not be read**, which is a
+/// different thing from "this directory has no skills"; the caller keeps whatever it had, and why is logged here. `Err` as [`probe_grok`]'s.
+pub async fn probe_skills(command: &str, env: &Env, cwd: &str, logger: Option<&dyn AdapterLogger>) -> Result<Option<Vec<Skill>>> {
     let output = run_command(command, &["inspect", "--json"], env, cwd, AGENT_HOST_DEADLINES.probe_ms).await?;
-    Ok(if output.clean() { parse_grok_inspect_skills(&output.stdout) } else { None })
+    let skills = if output.clean() { parse_grok_inspect_skills(&output.stdout) } else { None };
+    if let (None, Some(logger)) = (&skills, logger) {
+        let how = if output.failed {
+            "could not be started".to_owned()
+        } else if output.timed_out {
+            "timed out".to_owned()
+        } else {
+            grok_inspect_exit(output.code)
+        };
+        logger.warn(SKILLS_UNREADABLE_MESSAGE, Some(json!({ "error": grok_inspect_failure("", &how, &output.stderr) }).into()));
+    }
+    Ok(skills)
+}
+
+/// The log line of a skill list that could not be read; its detail says why.
+pub const SKILLS_UNREADABLE_MESSAGE: &str = "grok: could not list the skills";
+
+/// How a `grok inspect --json` that gave nothing to read ended.
+pub(super) fn grok_inspect_exit(code: Option<i64>) -> String {
+    match code {
+        Some(0) => "printed no report that reads".to_owned(),
+        Some(code) => format!("exited with code {code}"),
+        None => "was stopped by a signal".to_owned(),
+    }
+}
+
+/// Why a `grok inspect --json` gave nothing to read: how it ended, with the last lines of its stderr, redacted. `place`: " in the box", or
+/// nothing for this machine.
+pub(super) fn grok_inspect_failure(place: &str, how: &str, stderr: &str) -> String {
+    let stderr = redact_stderr(&strip_ansi(stderr), RedactOptions::default());
+    let lines: Vec<&str> = str16::trim(&stderr).split('\n').collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join("\n");
+    let tail = if tail.is_empty() { tail } else { format!(": {tail}") };
+    format!("grok inspect --json{place} {how}{tail}")
 }
 
 #[cfg(test)]

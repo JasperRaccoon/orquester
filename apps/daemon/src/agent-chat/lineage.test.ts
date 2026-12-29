@@ -1,5 +1,5 @@
 /**
- * Thread lineage, the daemon side (spec 2026-10-14 §6): the lineage read, and
+ * Thread lineage, the daemon side: the lineage read, and
  * the merge back — sent at once to an idle parent, queued (and persisted) for
  * a busy one, delivered on the parent's next idle point, idempotent by its id,
  * surviving a restart.
@@ -11,12 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import type { EventMessage, PendingMergeBack, SessionSummary } from "@orquester/api";
+import type { PendingMergeBack, SessionSummary } from "@orquester/api";
 import { mergeBackContext, parseMergeBackMessage, threadHeadOf, type ThreadSnapshotPayload, type Turn } from "@orquester/api/agent-chat";
 
-import type { DaemonApi, DaemonResponse } from "../mcp/daemon-api.ts";
-import { headFromThreadRead } from "../mcp/testing.ts";
+import type { DaemonResponse } from "../mcp/daemon-api.ts";
+import { busEvent, FakeDaemonApi, headFromThreadRead } from "../mcp/testing.ts";
 import { acceptsMessage, LineageError, LineageService } from "./lineage.ts";
+import { chatTab } from "./testing.ts";
 
 const turn = (turnId: string, state: Turn["state"]): Turn => ({
   turnId,
@@ -56,28 +57,11 @@ function snapshot(input: { busy?: boolean; reply?: string } = {}): ThreadSnapsho
   } as unknown as ThreadSnapshotPayload;
 }
 
-const summary = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary =>
-  ({
-    id,
-    kind: "agent-chat",
-    refId: "claude",
-    title: id,
-    projectPath: "/w/p",
-    cwd: "/w/p",
-    cols: 0,
-    rows: 0,
-    status: "running",
-    order: 0,
-    createdAt: "2026-10-14T00:00:00.000Z",
-    ...extra
-  }) as SessionSummary;
-
 /** The daemon's own routes, faked: thread reads by session, `/turn` recorded. */
 function fakeWorld() {
   const sessions = new Map<string, SessionSummary>();
   const threads = new Map<string, ThreadSnapshotPayload>();
   const turns: Array<{ sessionId: string; body: Record<string, unknown> }> = [];
-  const listeners = new Set<(event: EventMessage) => void>();
   let turnStatus = 200;
   let turnCode = "HOST_UNAVAILABLE";
   let turnRefusal: { message?: string; detail?: unknown } = {};
@@ -86,47 +70,31 @@ function fakeWorld() {
    * again (orchestration `replayRecordedRejection`); a 503 records nothing.
    */
   const receipts = new Map<string, DaemonResponse>();
-  const api: DaemonApi = {
-    fsRoot: "/",
-    workspacesDir: "/w",
-    async request(method, path, opts): Promise<DaemonResponse> {
-      const read = /^\/api\/sessions\/([^/]+)\/(thread|head)$/.exec(path);
-      if (method === "GET" && read) {
-        const snap = threads.get(decodeURIComponent(read[1]!));
-        const answer: DaemonResponse = snap ? { status: 200, body: { kind: "snapshot", thread: snap } } : { status: 404, body: null };
-        return read[2] === "head" ? headFromThreadRead(answer, opts?.query) : answer;
-      }
-      const post = /^\/api\/sessions\/([^/]+)\/turn$/.exec(path);
-      if (method === "POST" && post) {
-        const body = opts?.body as Record<string, unknown>;
-        const recorded = receipts.get(body.commandId as string);
-        if (recorded) return recorded;
-        turns.push({ sessionId: decodeURIComponent(post[1]!), body });
-        const answer: DaemonResponse =
-          turnStatus < 400
-            ? { status: 200, body: { seq: 9 } }
-            : {
-                status: turnStatus,
-                body: { error: { code: turnCode, message: turnRefusal.message ?? `refused: ${turnCode}`, ...("detail" in turnRefusal ? { detail: turnRefusal.detail } : {}) } }
-              };
-        if (answer.status !== 503) receipts.set(body.commandId as string, answer);
-        return answer;
-      }
-      return { status: 404, body: null };
-    },
-    async uploadAttachment() {
-      return { status: 503, value: null };
-    },
-    async publishHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "no pages in tests" };
-    },
-    async previewHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "no pages in tests" };
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+  const api = new FakeDaemonApi();
+  api.request = async (method, path, opts): Promise<DaemonResponse> => {
+    const read = /^\/api\/sessions\/([^/]+)\/(thread|head)$/.exec(path);
+    if (method === "GET" && read) {
+      const snap = threads.get(decodeURIComponent(read[1]!));
+      const answer: DaemonResponse = snap ? { status: 200, body: { kind: "snapshot", thread: snap } } : { status: 404, body: null };
+      return read[2] === "head" ? headFromThreadRead(answer, opts?.query) : answer;
     }
+    const post = /^\/api\/sessions\/([^/]+)\/turn$/.exec(path);
+    if (method === "POST" && post) {
+      const body = opts?.body as Record<string, unknown>;
+      const recorded = receipts.get(body.commandId as string);
+      if (recorded) return recorded;
+      turns.push({ sessionId: decodeURIComponent(post[1]!), body });
+      const answer: DaemonResponse =
+        turnStatus < 400
+          ? { status: 200, body: { seq: 9 } }
+          : {
+              status: turnStatus,
+              body: { error: { code: turnCode, message: turnRefusal.message ?? `refused: ${turnCode}`, ...("detail" in turnRefusal ? { detail: turnRefusal.detail } : {}) } }
+            };
+      if (answer.status !== 503) receipts.set(body.commandId as string, answer);
+      return answer;
+    }
+    return { status: 404, body: null };
   };
   return {
     api,
@@ -148,11 +116,7 @@ function fakeWorld() {
       };
     },
     /** The parent's tab changed: the bus event the summary service raises. */
-    touch(id: string): void {
-      for (const listener of listeners) {
-        listener({ channel: "sessions", type: "updated", payload: { id } } as unknown as EventMessage);
-      }
-    },
+    touch: (id: string): void => api.emit(busEvent("updated", { id })),
     listing: {
       get: (id: string) => sessions.get(id),
       list: () => [...sessions.values()]
@@ -166,10 +130,10 @@ async function setup(options: { parentBusy?: boolean; outbox?: string; outboxIsD
   if (options.outbox !== undefined) await writeFile(outboxFile, options.outbox);
   if (options.outboxIsDirectory === true) await mkdir(outboxFile);
   const world = fakeWorld();
-  world.sessions.set("parent", summary("parent", { title: "Parent" }));
+  world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
   world.sessions.set(
     "child",
-    summary("child", {
+    chatTab("child", {
       title: "Try B",
       lineage: {
         parentThreadId: "parent",
@@ -182,7 +146,7 @@ async function setup(options: { parentBusy?: boolean; outbox?: string; outboxIsD
   world.threads.set("parent", snapshot({ busy: options.parentBusy === true }));
   world.threads.set("child", snapshot({ reply: "B works; A does not." }));
   if (options.parentBusy) {
-    world.sessions.set("parent", summary("parent", { title: "Parent", chatSessionStatus: "running" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent", chatSessionStatus: "running" }));
   }
   let ids = 0;
   const published = new Map<string, PendingMergeBack[]>();
@@ -221,12 +185,12 @@ async function setup(options: { parentBusy?: boolean; outbox?: string; outboxIsD
 
 describe("acceptsMessage", () => {
   it("is false while anything runs or waits on the user", () => {
-    assert.equal(acceptsMessage(summary("p"), threadHeadOf(snapshot())), true);
-    assert.equal(acceptsMessage(summary("p"), threadHeadOf(snapshot({ busy: true }))), false);
-    assert.equal(acceptsMessage(summary("p", { hasPendingApprovals: true }), threadHeadOf(snapshot())), false);
-    assert.equal(acceptsMessage(summary("p", { chatSessionStatus: "starting" }), threadHeadOf(snapshot())), false);
+    assert.equal(acceptsMessage(chatTab("p"), threadHeadOf(snapshot())), true);
+    assert.equal(acceptsMessage(chatTab("p"), threadHeadOf(snapshot({ busy: true }))), false);
+    assert.equal(acceptsMessage(chatTab("p", { hasPendingApprovals: true }), threadHeadOf(snapshot())), false);
+    assert.equal(acceptsMessage(chatTab("p", { chatSessionStatus: "starting" }), threadHeadOf(snapshot())), false);
     assert.equal(
-      acceptsMessage(summary("p", { goal: { objective: "x", status: "active", continuing: true } } as Partial<SessionSummary>), threadHeadOf(snapshot())),
+      acceptsMessage(chatTab("p", { goal: { objective: "x", status: "active", continuing: true } } as Partial<SessionSummary>), threadHeadOf(snapshot())),
       false
     );
   });
@@ -263,7 +227,7 @@ describe("merge back", () => {
     await busy.service.whenIdle();
     const persisted = JSON.parse(await readFile(busy.outboxFile, "utf8")) as { entries: Array<{ interactionMode?: string }> };
     assert.equal(persisted.entries[0]!.interactionMode, "plan");
-    busy.world.sessions.set("parent", summary("parent", { title: "Parent", chatSessionStatus: "ready" }));
+    busy.world.sessions.set("parent", chatTab("parent", { title: "Parent", chatSessionStatus: "ready" }));
     busy.world.threads.set("parent", snapshot());
     busy.world.touch("parent");
     await busy.service.whenIdle();
@@ -271,7 +235,7 @@ describe("merge back", () => {
     await busy.cleanup();
   });
 
-  it("a merge keeps a planning parent in plan mode — sent at once or delivered later (D-I1)", async () => {
+  it("a merge keeps a planning parent in plan mode — sent at once or delivered later", async () => {
     const planning = (busy: boolean) => {
       const snap = snapshot({ busy });
       return { ...snap, turns: snap.turns.map((t) => ({ ...t, interactionMode: "plan" as const })) };
@@ -280,7 +244,7 @@ describe("merge back", () => {
     now.world.threads.set("parent", planning(false));
     await now.service.mergeBack("child", { text: "Plain." });
     assert.equal(now.world.turns.at(-1)!.body.interactionMode, "plan", "the parent's own mode, not default");
-    // Marked as Orquester's merge, never a header the user typed (T6-M3).
+    // Marked as Orquester's merge, never a header the user typed.
     assert.deepEqual(now.world.turns.at(-1)!.body.context, [mergeBackContext(now.world.turns.at(-1)!.body.commandId as string)]);
     await now.cleanup();
 
@@ -288,7 +252,7 @@ describe("merge back", () => {
     later.world.threads.set("parent", planning(true));
     await later.service.mergeBack("child", { text: "Plain." });
     await later.service.whenIdle();
-    later.world.sessions.set("parent", summary("parent", { title: "Parent", chatSessionStatus: "ready" }));
+    later.world.sessions.set("parent", chatTab("parent", { title: "Parent", chatSessionStatus: "ready" }));
     later.world.threads.set("parent", planning(false));
     later.world.touch("parent");
     await later.service.whenIdle();
@@ -296,7 +260,7 @@ describe("merge back", () => {
     await later.cleanup();
   });
 
-  it("never answers queued for a merge it could not save: refused, nothing left queued (D-M1)", async () => {
+  it("never answers queued for a merge it could not save: refused, nothing left queued", async () => {
     const { service, outboxFile, published, cleanup } = await setup({ parentBusy: true });
     // The file's place is taken: the write's rename fails.
     await mkdir(outboxFile);
@@ -309,7 +273,7 @@ describe("merge back", () => {
     await cleanup();
   });
 
-  it("a corrupt outbox, or another version, is moved aside and never overwritten (D-I2)", async () => {
+  it("a corrupt outbox, or another version, is moved aside and never overwritten", async () => {
     for (const body of ["{not json", JSON.stringify({ version: 2, entries: [{ future: true }] })]) {
       const { service, dir, cleanup } = await setup({ parentBusy: true, outbox: body });
       const aside = (await readdir(dir)).find((name) => name.startsWith("agent-merge-outbox.json.corrupt-"));
@@ -321,7 +285,7 @@ describe("merge back", () => {
     }
   });
 
-  it("an unreadable outbox makes merges that would queue refused for the run, the file left alone (D-I2)", async () => {
+  it("an unreadable outbox makes merges that would queue refused for the run, the file left alone", async () => {
     const { service, outboxFile, cleanup } = await setup({ parentBusy: true, outboxIsDirectory: true });
     await assert.rejects(
       service.mergeBack("child", { commandId: "x" }),
@@ -331,7 +295,7 @@ describe("merge back", () => {
     await cleanup();
   });
 
-  it("unknown top-level keys and entries of a newer build survive a rewrite (D-I2)", async () => {
+  it("unknown top-level keys and entries of a newer build survive a rewrite", async () => {
     const { service, outboxFile, cleanup } = await setup({
       parentBusy: true,
       outbox: JSON.stringify({ version: 1, entries: [{ fromTheFuture: 1 }], newerBuild: { keep: true } })
@@ -344,7 +308,7 @@ describe("merge back", () => {
     await cleanup();
   });
 
-  it("drops a merge once its parent and its fork are both closed — never while either is open (D-T2)", async () => {
+  it("drops a merge once its parent and its fork are both closed — never while either is open", async () => {
     const { world, service, outboxFile, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "orphan" });
     await service.whenIdle();
@@ -393,7 +357,7 @@ describe("merge back", () => {
     assert.equal(world.turns.length, 0);
 
     // The turn ends: the next event delivers it.
-    world.sessions.set("parent", summary("parent", { title: "Parent", chatSessionStatus: "ready" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent", chatSessionStatus: "ready" }));
     world.threads.set("parent", snapshot());
     world.touch("parent");
     await service.whenIdle();
@@ -402,6 +366,13 @@ describe("merge back", () => {
     assert.equal(service.pending().length, 0);
     const after = JSON.parse(await readFile(outboxFile, "utf8")) as { entries: unknown[] };
     assert.deepEqual(after.entries, []);
+    await cleanup();
+  });
+
+  it("previews a long result cut between characters, never inside one", async () => {
+    const { service, cleanup } = await setup({ parentBusy: true });
+    await service.mergeBack("child", { text: "😀".repeat(200) });
+    assert.equal(service.view("parent").pendingMerges[0]?.preview, `${"😀".repeat(99)}…`);
     await cleanup();
   });
 
@@ -414,7 +385,7 @@ describe("merge back", () => {
     // A new daemon: same outbox, parent idle now, host still restarting.
     const second = first.make();
     await second.load();
-    first.world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    first.world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     first.world.threads.set("parent", snapshot());
     first.world.setTurnStatus(503);
     second.attachApi(first.world.api);
@@ -458,7 +429,7 @@ describe("merge back", () => {
   it("the host's deadline refusal is retried under a NEW command id, once its retry delay has passed", async () => {
     const { world, service, advance, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "m1" });
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     world.refuseWithDeadline();
     world.touch("parent");
@@ -483,10 +454,32 @@ describe("merge back", () => {
     await cleanup();
   });
 
+  it("a merge delivered on a retry is not posted again when its id is repeated after a restart", async () => {
+    const first = await setup();
+    first.world.refuseWithDeadline();
+    assert.equal((await first.service.mergeBack("child", { commandId: "m1" })).delivery, "queued");
+    first.world.setTurnStatus(200);
+    first.advance(1_000);
+    first.world.touch("parent");
+    await first.service.whenIdle();
+    assert.deepEqual(first.world.turns.map((turn) => turn.body.commandId), ["m1", "m1:1"]);
+    await first.service.stop();
+
+    const second = first.make();
+    await second.load();
+    second.attachApi(first.world.api);
+    assert.deepEqual(await second.mergeBack("child", { commandId: "m1" }), {
+      parentSessionId: "parent", delivery: "sent", mergeId: "m1", seq: 9
+    });
+    assert.equal(first.world.turns.length, 2);
+    await second.stop();
+    await first.cleanup();
+  });
+
   it("three deadline refusals a delay apart fail it; Retry then delivers under a fresh id", async () => {
     const { world, service, published, advance, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "m1" });
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     world.refuseWithDeadline();
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -523,6 +516,10 @@ describe("merge back", () => {
     await service.whenIdle();
     assert.deepEqual(world.turns.map((turn) => turn.body.commandId), ["m7", "m7:1"]);
     assert.equal(service.pending().length, 0);
+    // The caller repeats its request: the merge was delivered, so it is answered and not sent again.
+    const repeat = await service.mergeBack("child", { commandId: "m7" });
+    assert.deepEqual([repeat.delivery, repeat.seq !== undefined], ["sent", true]);
+    assert.equal(world.turns.length, 2);
     await cleanup();
   });
 
@@ -533,7 +530,7 @@ describe("merge back", () => {
     ] as const) {
       const { world, service, published, cleanup } = await setup({ parentBusy: true });
       await service.mergeBack("child", { commandId: "m8" });
-      world.sessions.set("parent", summary("parent", { title: "Parent" }));
+      world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
       world.threads.set("parent", snapshot());
       world.setTurnStatus(409, code, { message });
       world.touch("parent");
@@ -562,7 +559,7 @@ describe("merge back", () => {
   it("a refusal that will not pass fails it at once; a 503 re-posts the SAME id", async () => {
     const { world, service, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "m2" });
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     world.setTurnStatus(503);
     world.touch("parent");
@@ -578,7 +575,7 @@ describe("merge back", () => {
   it("a discard that races a delivery answers what happened: sent", async () => {
     const { world, service, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "m3" });
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     // The drain gets into the lane first; the discard asked in the meantime runs after it.
     world.touch("parent");
@@ -593,7 +590,7 @@ describe("merge back", () => {
     const { world, service, cleanup } = await setup({ parentBusy: true });
     world.sessions.set(
       "parent",
-      summary("parent", { title: "Parent", goal: { objective: "x", status: "active", continuing: true } } as Partial<SessionSummary>)
+      chatTab("parent", { title: "Parent", goal: { objective: "x", status: "active", continuing: true } } as Partial<SessionSummary>)
     );
     await service.mergeBack("child", { commandId: "m1" });
     world.touch("parent");
@@ -612,7 +609,7 @@ describe("merge back", () => {
     const { world, service, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "older", text: "first" });
     // The parent goes idle; the bus event that would drain has not come yet.
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     const newer = await service.mergeBack("child", { commandId: "newer", text: "second" });
     await service.whenIdle();
@@ -665,7 +662,7 @@ describe("the lineage read", () => {
     const { world, service, cleanup } = await setup();
     world.sessions.set(
       "delegate",
-      summary("delegate", {
+      chatTab("delegate", {
         title: "Task",
         chatSessionStatus: "running",
         lineage: { parentThreadId: "parent", relation: "delegate", createdAt: "2026-10-14T00:30:00.000Z" }

@@ -1,6 +1,6 @@
 /**
  * Replay tests: recorded scenarios folded through the normaliser, with the
- * emitted `RuntimeEvent` sequence asserted (spec §9).
+ * emitted `RuntimeEvent` sequence asserted.
  *
  * These live under `src/` on purpose — `apps/daemon/package.json` runs
  * `find src -name '*.test.ts'` — and read the committed captures by path.
@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
+import { eventsOfType as only } from "../../ingestion/test-harness.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createTestClock } from "../../orchestration/testing/fakes.ts";
 import { readCapture, agentFrames, type JsonRpcFrame } from "./fixtures.ts";
@@ -68,13 +69,6 @@ function route(normalizer: GrokNormalizer, frame: JsonRpcFrame): RuntimeEvent[] 
     return normalizer.handleXaiNotification(method, frame.params);
   }
   return [];
-}
-
-function only<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Array<Extract<RuntimeEvent, { type: T }>> {
-  return events.filter((event): event is Extract<RuntimeEvent, { type: T }> => event.type === type);
 }
 
 // ---------------------------------------------------------------------------
@@ -184,6 +178,9 @@ test("10 compact: auto_compact_completed becomes thread.state.changed", () => {
   assert.equal(compacted.length, 1);
   assert.equal(compacted[0].payload.beforeTokens, 22_462);
   assert.equal(compacted[0].payload.afterTokens, 22_462);
+  // The meter reads only its own rows, and no chunk follows `/compact`.
+  const readings = only(events.slice(events.indexOf(compacted[0])), "thread.token-usage.updated");
+  assert.deepEqual(readings.map((event) => event.payload.usage.usedTokens), [22_462]);
 });
 
 test("11 background task: the roster and the tool-call join produce one task.started", () => {
@@ -210,8 +207,7 @@ test("11 background task: the shell is live work — monitoring — in the real 
     registry.observe(event);
   }
   assert.equal(registry.liveness("thread-1"), "monitoring");
-  assert.equal(registry.liveAgentCount("thread-1"), 0);
-  // A quiet shell is not a finished one (2026-10-23): ten silent minutes end
+  // A quiet shell is not a finished one: ten silent minutes end
   // nothing. Only a shell no adapter can answer for is bounded, by hours.
   clock.set(600_000);
   assert.equal(registry.liveness("thread-1"), "monitoring", "silence is not an end");

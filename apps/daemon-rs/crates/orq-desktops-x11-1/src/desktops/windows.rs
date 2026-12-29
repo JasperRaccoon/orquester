@@ -16,7 +16,7 @@ use futures::try_join;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{DesktopRect, DesktopSize, DesktopWindow, DesktopWindowAction};
 use rt::buffer::{to_latin1, to_utf8};
-use rt::events::Emitter;
+use rt::events::{Emitter, Subscription};
 use rt::stream::Duplex;
 use rt::time::{Timer, now_ms, set_timeout};
 use rt::{Deferred, Error, ErrorClass, LocalBoxFuture, Promise, Result, json, num, str16};
@@ -507,25 +507,32 @@ impl DesktopWindowTracker {
         conn.send_event(false, conn.root(), CLIENT_MESSAGE_MASK, &message).await
     }
 
-    /// Not in TS: resolves once the window manager answers, or the connection closes. The caller sets the bound.
+    /// Resolves once the window manager answers, or the connection closes. The caller sets the bound.
     ///
     /// `_NET_SUPPORTING_WM_CHECK` on the root says too little: Openbox sets it before it listens, and a window mapped in the milliseconds
     /// between is not managed until some other event wakes Openbox. It drops a question asked too early the same way and tells nothing of
     /// its own when it begins, so this asks again until there is an answer: `_NET_REQUEST_FRAME_EXTENTS`, for a window that is never mapped.
     pub async fn window_manager(&self) -> Result<()> {
         const ASK_AGAIN_MS: i64 = 25;
+        /// Off when dropped: the caller's bound drops this future while it waits.
+        struct Listening(Subscription);
+        impl Drop for Listening {
+            fn drop(&mut self) {
+                self.0.off();
+            }
+        }
         let Some(session) = self.session.borrow().clone() else { return Ok(()) };
         let conn = &session.conn;
-        let (ask, extents) = (conn.intern_atom("_NET_REQUEST_FRAME_EXTENTS", false).await?, conn.intern_atom("_NET_FRAME_EXTENTS", false).await?);
+        let (ask, extents) = (conn.intern_atom("_NET_REQUEST_FRAME_EXTENTS").await?, conn.intern_atom("_NET_FRAME_EXTENTS").await?);
         let window = conn.allocate_id()?;
         let answered = Deferred::new();
         let (set, closed) = (answered.clone(), answered.clone());
-        let on_event = conn.events.event.on(move |event| {
+        let _on_event = Listening(conn.events.event.on(move |event| {
             if matches!(event, XEvent::PropertyNotify(event) if (event.window, event.atom) == (window, extents)) {
                 set.resolve(());
             }
-        });
-        let on_close = conn.events.close.on(move |_| _ = closed.resolve(()));
+        }));
+        let _on_close = Listening(conn.events.close.on(move |_| _ = closed.resolve(())));
         let values = CreateWindowValues { event_mask: Some(event_mask::PROPERTY_CHANGE), ..Default::default() };
         let rect = DesktopRect { x: -1, y: -1, width: 1, height: 1 };
         conn.request_void(encode_create_window(window, conn.root(), &rect, window_class::INPUT_ONLY, &values)?).await?;
@@ -536,8 +543,6 @@ impl DesktopWindowTracker {
                 break;
             }
         }
-        on_event.off();
-        on_close.off();
         Ok(())
     }
 
@@ -545,10 +550,10 @@ impl DesktopWindowTracker {
     pub async fn open_connection(&self) -> Result<Rc<X11Connection>> {
         if let Some(remote) = &self.options.remote {
             let auth = find_mit_cookie(&parse_xauthority(&remote.read_authority().await?)?, self.options.display);
-            return X11Connection::handshake(remote.connect().await?, auth.as_ref(), None).await;
+            return X11Connection::handshake(remote.connect().await?, auth.as_ref()).await;
         }
         let auth = read_xauth_cookie(&self.options.xauthority_path, self.options.display).await?;
-        X11Connection::connect(X11ConnectOptions { path: x11_socket_path(self.options.display), auth, timeout_ms: None }).await
+        X11Connection::connect(X11ConnectOptions { path: x11_socket_path(self.options.display), auth }).await
     }
 
     async fn connect(self: Rc<Self>) -> Result<()> {
@@ -600,7 +605,7 @@ impl DesktopWindowTracker {
     }
 
     async fn initialize(self: Rc<Self>, conn: Rc<X11Connection>) -> Result<()> {
-        let atoms = rt::promise::all(ATOM_NAMES.iter().map(|name| conn.intern_atom(name, false))).await?;
+        let atoms = rt::promise::all(ATOM_NAMES.iter().map(|name| conn.intern_atom(name))).await?;
         let atoms = Atoms::new(&atoms);
         let extension = conn.query_extension(XRES_EXTENSION_NAME).await?;
         let mut xres = None;
@@ -685,18 +690,11 @@ impl DesktopWindowTracker {
             }
             XEvent::PropertyNotify(event) => {
                 let Some(w) = self.window(event.window) else { return Ok(()) };
-                let read = [
-                    atoms.net_wm_name,
-                    predefined_atom::WM_NAME,
-                    predefined_atom::WM_CLASS,
-                    atoms.net_wm_state,
-                    atoms.net_frame_extents,
-                    atoms.net_wm_pid,
-                ];
-                if !read.contains(&event.atom) {
-                    return Ok(());
+                match self.reload_property(&session, &w, event.atom).await {
+                    Ok(false) => return Ok(()),
+                    Ok(true) => {}
+                    Err(error) => unless_x11_error(Err(error))?,
                 }
-                unless_x11_error(self.reload_property(&session, &w, event.atom).await)?;
             }
             XEvent::ConfigureNotify(event) => {
                 if event.window == conn.root() {
@@ -719,7 +717,8 @@ impl DesktopWindowTracker {
         Ok(())
     }
 
-    async fn reload_property(&self, session: &Rc<Session>, w: &Tracked, atom: u32) -> Result<()> {
+    /// Reads a changed property of `w` again; false for one the tracker does not follow.
+    async fn reload_property(&self, session: &Rc<Session>, w: &Tracked, atom: u32) -> Result<bool> {
         let atoms = &session.atoms;
         let id = w.borrow().id;
         if atom == atoms.net_wm_name {
@@ -742,8 +741,10 @@ impl DesktopWindowTracker {
             w.borrow_mut().net_wm_pid = pid;
             self.load_chain(w).await;
             self.assign_app(w);
+        } else {
+            return Ok(false);
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn load_client_list(self: &Rc<Self>, session: &Rc<Session>) -> Result<()> {

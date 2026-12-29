@@ -1,13 +1,12 @@
 /**
- * GitHub Actions OIDC tokens (spec §5 "Authentication", §11.2): macOS runners
- * prove which dispatch they belong to with a JWT GitHub signs for the job, so the
- * control repo holds no secret.
+ * GitHub Actions OIDC tokens: Blacksmith runners (macOS and Linux) prove which
+ * dispatch they belong to with a JWT GitHub signs for
+ * the job, so the control repo holds no secret.
  *
  * Where a runner sends it:
- * - Downloading `orq-agent`: `GET <daemonUrl>/api/boxes/agent/darwin-arm64` with
- *   `Authorization: GitHubOIDC <jwt>` and `X-Orq-Box-Id: <boxId>`
- *   ({@link GITHUB_OIDC_AUTH_SCHEME}, {@link BOX_ID_HEADER}, parsed by
- *   {@link parseGithubOidcAuthorization}).
+ * - Downloading `orq-agent`: `GET <daemonUrl>/api/boxes/agent/<platform>` with
+ *   `Authorization: GitHubOIDC <jwt>` and `X-Orq-Box-Id: <boxId>` (the JWT names only
+ *   the run), parsed by {@link parseGithubOidcAuthorization}.
  * - Connecting: `orq-agent` with `ORQ_GITHUB_OIDC=1` requests its own JWT from the
  *   runner (`ACTIONS_ID_TOKEN_REQUEST_URL` + `&audience=<daemon origin>`, bearer
  *   `ACTIONS_ID_TOKEN_REQUEST_TOKEN`) for every connect and sends it in `hello`
@@ -23,10 +22,6 @@ import { createPublicKey, verify as verifySignature, type JsonWebKey, type KeyOb
 import type { GithubOidcExpectation, VerifyGithubOidc } from "../contracts.ts";
 
 export const GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
-/** `Authorization: GitHubOIDC <jwt>` on box-authenticated HTTP routes. */
-export const GITHUB_OIDC_AUTH_SCHEME = "GitHubOIDC";
-/** Names the box a GitHub OIDC request is for (the JWT itself only names the run). */
-export const BOX_ID_HEADER = "X-Orq-Box-Id";
 
 /** Clock skew tolerated on exp/nbf/iat. */
 const CLOCK_SKEW_SECONDS = 60;
@@ -89,8 +84,8 @@ interface KeyCache {
   inflight: Promise<Map<string, KeyObject>> | null;
 }
 
-async function fetchJson(doFetch: typeof fetch, url: string, signal: AbortSignal): Promise<unknown> {
-  const response = await doFetch(url, {
+async function fetchJson(url: string, signal: AbortSignal): Promise<unknown> {
+  const response = await fetch(url, {
     headers: { Accept: "application/json" },
     signal: AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
   });
@@ -98,14 +93,14 @@ async function fetchJson(doFetch: typeof fetch, url: string, signal: AbortSignal
   return (await response.json()) as unknown;
 }
 
-async function loadKeys(issuer: string, doFetch: typeof fetch, signal: AbortSignal): Promise<Map<string, KeyObject>> {
-  const config = (await fetchJson(doFetch, `${issuer}/.well-known/openid-configuration`, signal)) as { jwks_uri?: unknown };
+async function loadKeys(signal: AbortSignal): Promise<Map<string, KeyObject>> {
+  const config = (await fetchJson(`${GITHUB_OIDC_ISSUER}/.well-known/openid-configuration`, signal)) as { jwks_uri?: unknown };
   const jwksUri = config.jwks_uri;
   // The keys must come from the issuer's own host.
-  if (typeof jwksUri !== "string" || new URL(jwksUri).origin !== new URL(issuer).origin) {
+  if (typeof jwksUri !== "string" || new URL(jwksUri).origin !== new URL(GITHUB_OIDC_ISSUER).origin) {
     throw new Error("GitHub OIDC: the discovery document has no usable jwks_uri");
   }
-  const jwks = (await fetchJson(doFetch, jwksUri, signal)) as { keys?: unknown };
+  const jwks = (await fetchJson(jwksUri, signal)) as { keys?: unknown };
   if (!Array.isArray(jwks.keys)) throw new Error("GitHub OIDC: the JWKS has no keys");
   const keys = new Map<string, KeyObject>();
   for (const jwk of jwks.keys as Array<Record<string, unknown>>) {
@@ -127,13 +122,8 @@ function claimString(payload: Record<string, unknown>, name: string): string | n
   return null;
 }
 
-function checkClaims(
-  payload: Record<string, unknown>,
-  expectation: GithubOidcExpectation,
-  issuer: string,
-  nowSeconds: number
-): string | null {
-  if (payload.iss !== issuer) return "the token was not issued by GitHub Actions";
+function checkClaims(payload: Record<string, unknown>, expectation: GithubOidcExpectation, nowSeconds: number): string | null {
+  if (payload.iss !== GITHUB_OIDC_ISSUER) return "the token was not issued by GitHub Actions";
   const aud = payload.aud;
   const audiences = Array.isArray(aud) ? aud : [aud];
   if (!audiences.includes(expectation.audience)) return "the token's audience is not this daemon";
@@ -151,22 +141,16 @@ function checkClaims(
   return null;
 }
 
-export interface GithubOidcVerifierOptions {
-  /** Default {@link GITHUB_OIDC_ISSUER}. */
-  issuer?: string;
-}
-
 /**
  * A `VerifyGithubOidc` with its own signing-key cache (discovery → JWKS, cached
  * for an hour, refetched early when a token names an unknown key). Failure
  * messages never quote the token.
  */
-export function createGithubOidcVerifier(options: GithubOidcVerifierOptions = {}): VerifyGithubOidc {
-  const issuer = (options.issuer ?? GITHUB_OIDC_ISSUER).replace(/\/+$/, "");
+export function createGithubOidcVerifier(): VerifyGithubOidc {
   const cache: KeyCache = { keys: new Map(), fetchedAt: 0, inflight: null };
 
-  const refresh = (doFetch: typeof fetch, signal: AbortSignal, now: number): Promise<Map<string, KeyObject>> => {
-    cache.inflight ??= loadKeys(issuer, doFetch, signal)
+  const refresh = (signal: AbortSignal, now: number): Promise<Map<string, KeyObject>> => {
+    cache.inflight ??= loadKeys(signal)
       .then((keys) => {
         cache.keys = keys;
         cache.fetchedAt = now;
@@ -180,7 +164,6 @@ export function createGithubOidcVerifier(options: GithubOidcVerifierOptions = {}
 
   return async (jwt, expectation, callOptions) => {
     const now = (callOptions.now ?? Date.now)();
-    const doFetch = fetch;
     const parts = parseJwt(jwt);
     if (parts === null) return { ok: false, message: "not a JWT" };
     if (parts.header.alg !== "RS256") return { ok: false, message: "unsupported token algorithm" };
@@ -190,7 +173,7 @@ export function createGithubOidcVerifier(options: GithubOidcVerifierOptions = {}
     let key = now - cache.fetchedAt < JWKS_TTL_MS ? cache.keys.get(kid) : undefined;
     if (key === undefined && (now - cache.fetchedAt >= JWKS_MIN_REFETCH_MS || cache.keys.size === 0)) {
       try {
-        key = (await refresh(doFetch, callOptions.signal, now)).get(kid);
+        key = (await refresh(callOptions.signal, now)).get(kid);
       } catch (error) {
         if (callOptions.signal.aborted) throw callOptions.signal.reason;
         return { ok: false, message: `could not fetch GitHub's signing keys: ${(error as Error).message}` };
@@ -201,7 +184,7 @@ export function createGithubOidcVerifier(options: GithubOidcVerifierOptions = {}
     if (!verifySignature("RSA-SHA256", parts.signedData, key, parts.signature)) {
       return { ok: false, message: "the token signature is invalid" };
     }
-    const problem = checkClaims(parts.payload, expectation, issuer, Math.floor(now / 1000));
+    const problem = checkClaims(parts.payload, expectation, Math.floor(now / 1000));
     return problem === null ? { ok: true } : { ok: false, message: problem };
   };
 }

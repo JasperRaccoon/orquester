@@ -6,6 +6,8 @@
 //!
 //! These are pure functions over the parsed JSON: the adapter reads and writes the files. Every edit answers a fresh object and keeps
 //! keys it does not know (other top-level keys, other group and handler fields).
+//!
+//! TS's `isRecord` guard is `Value::as_object` here.
 use orq_agent_profile_infra_2::agent_profile::infra::{hook_item_id, stable_stringify};
 use rt::json::{self, Map, Value};
 
@@ -21,11 +23,6 @@ pub struct HookLocation {
     /// `None` = matches everything; never empty when it comes from [`normalize_matcher`].
     pub matcher: Option<String>,
     pub handler: JsonObject,
-}
-
-/// Whether `value` is an object.
-pub fn is_json_object(value: &Value) -> bool {
-    value.is_object()
 }
 
 /// The matcher when it is a non-empty string: `""` and absent are the same matcher to Grok.

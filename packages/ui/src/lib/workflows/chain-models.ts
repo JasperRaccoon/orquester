@@ -21,11 +21,10 @@ import {
   type WorkflowNodeConfig,
   type WorkflowNodeType
 } from "@orquester/api";
-import type { ProviderModel, ProviderSnapshot } from "@orquester/api/agent-chat";
+import { resolveSelectedModel, type ProviderModel, type ProviderSnapshot } from "@orquester/api/agent-chat";
 
-import { resolveSelectedModel } from "../../components/agent-chat/composer/composer-model";
 import { providerForRefId, providersStore } from "../agent-chat/providers";
-import { isRecord } from "./sanitize";
+import { isRecord } from "../json-record";
 
 /**
  * The catalogue the editor validates chains against, or `undefined` while the

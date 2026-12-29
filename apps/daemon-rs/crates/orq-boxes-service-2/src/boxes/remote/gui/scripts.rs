@@ -1,11 +1,12 @@
 //! Port of apps/daemon/src/boxes/remote/gui/scripts.ts
 //!
 //! The POSIX shell scripts that install the desktop stack and Google Chrome in a Linux box, and the one that checks whether Chrome's sandbox starts
-//! there. The install scripts expect to run as root (the installer wraps them in `sudo -n` for a sudoer); every line they print is a progress line for
-//! the tab, so they `say` what they are about to do. Exit codes: 0 done, 3 a required step failed, 4 the box cannot have it (architecture). Pure: the
-//! installer runs them.
+//! there. The install scripts expect to run as root (the installer runs them through [`sudo_runner_script`] for a sudoer); every line they print is
+//! a progress line for the tab, so they `say` what they are about to do. Exit codes: 0 done, 3 a required step failed, 4 the box cannot have it
+//! (architecture). Pure: the installer runs them.
 use super::probe::{BoxPackageManager, PROBE_PATH, PackageChoice};
-use orq_root_4::boxes::service::box_exec::sh_quote;
+use orq_root_1::shell_quote::sh_quote;
+use orq_root_4::boxes::service::toolchain::SUDO_STOP_TRAP;
 
 /// Google's Linux package signing key.
 pub const GOOGLE_SIGNING_KEY_URL: &str = "https://dl.google.com/linux/linux_signing_key.pub";
@@ -63,6 +64,16 @@ fn prelude(manager: BoxPackageManager) -> Vec<String> {
         BoxPackageManager::Yum => push(&mut lines, &[r#"add() { yum install -y "$@"; }"#, r#"install_set() { add "$@"; }"#]),
     }
     lines
+}
+
+/// Runs `sh "$@"` as root through `sudo -n`, for a box user who is not root; it ends with everything it started ([`SUDO_STOP_TRAP`]).
+pub fn sudo_runner_script() -> String {
+    [
+        SUDO_STOP_TRAP,
+        r#"sudo -n /bin/sh "$@" &"#,
+        r#"wait "$!""#,
+    ]
+    .join("\n")
 }
 
 fn first_names(choices: &[PackageChoice]) -> impl Iterator<Item = &'static str> {

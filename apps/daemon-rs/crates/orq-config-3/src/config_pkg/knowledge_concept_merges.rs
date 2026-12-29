@@ -8,7 +8,7 @@
 //! A record this build cannot read is kept VERBATIM and written back unchanged; unknown top-level keys are kept. A bad outer shape
 //! (a `version` other than 1 included) is an error: the daemon then leaves the file alone and makes no merges. Any change to an
 //! existing field's TYPE or MEANING must bump the file `version`.
-use super::auth_sessions::{first_problem, read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{first_problem, read_records, with_unread, without_keys};
 use super::sessions::or_absent;
 use rt::Error;
 use rt::json::{self, Value};
@@ -37,6 +37,7 @@ zod::schema! {
         ("id", z::string().min(1)),
         ("type", z::string().min(1)),
         ("concepts", z::array(z::string().min(1)).min(2)),
+        ("names", or_absent(z::array(z::string()))),
         ("rejectedAt", z::string().catch("")),
     ])
     .passthrough();
@@ -97,6 +98,9 @@ pub struct KnowledgeConceptMergeRejection {
     pub r#type: String,
     /// Every concept of the undone merge (its `into` first).
     pub concepts: Vec<String>,
+    /// The names of `concepts`, in their order (`""`: not known): finds a concept again when its id changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
     pub rejected_at: String,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]

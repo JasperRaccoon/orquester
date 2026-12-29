@@ -7,35 +7,26 @@ use rt_core::Error;
 use rt_core::events::Subscription;
 use rt_process::dns::LookupFunction;
 use rt_process::net::{self, ConnectOptions};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+
+/// `keepAliveMsecs`.
+const KEEP_ALIVE_MS: i64 = 1000;
+/// `maxFreeSockets` per host.
+const MAX_FREE_SOCKETS: usize = 256;
 
 /// `new http.Agent(options)`. Milliseconds.
 #[derive(Clone, Default)]
 pub struct AgentOptions {
     /// `keepAlive`: keep connections open for the next request.
     pub keep_alive: bool,
-    /// `keepAliveMsecs`: 1000 by default.
-    pub keep_alive_msecs: Option<i64>,
     /// `maxSockets` per host; no limit by default.
     pub max_sockets: Option<usize>,
-    /// `maxTotalSockets`; no limit by default.
-    pub max_total_sockets: Option<usize>,
-    /// `maxFreeSockets` per host: 256 by default.
-    pub max_free_sockets: Option<usize>,
     /// `timeout` of its sockets.
     pub timeout: Option<i64>,
-    /// `scheduling: "fifo"`.
-    pub fifo: bool,
-    /// `noDelay: false`.
-    pub no_no_delay: bool,
-    /// `lookup`: how hosts are resolved.
+    /// Resolves the host instead of `dns.lookup`: how a caller pins vetted addresses.
     pub lookup: Option<LookupFunction>,
-    pub family: u8,
-    pub local_address: Option<String>,
-    /// What `https` adds.
-    pub tls: Option<TlsOptions>,
 }
 
 /// Where a request connects to.
@@ -52,7 +43,6 @@ struct Inner {
     sockets: Sockets,
     free: Sockets,
     requests: RefCell<IndexMap<String, VecDeque<(ClientRequest, Target)>>>,
-    total: Cell<usize>,
 }
 
 /// `http.Agent` / `https.Agent`.
@@ -85,7 +75,7 @@ impl Agent {
         Self::build(options, true)
     }
     fn build(options: AgentOptions, https: bool) -> Self {
-        Self(Rc::new(Inner { options, https, sockets: Sockets::default(), free: Sockets::default(), requests: RefCell::default(), total: Cell::new(0) }))
+        Self(Rc::new(Inner { options, https, sockets: Sockets::default(), free: Sockets::default(), requests: RefCell::default() }))
     }
     /// `agent.destroy()`: closes every connection, in use or not.
     pub fn destroy(&self) {
@@ -93,18 +83,6 @@ impl Agent {
             let all: Vec<Socket> = set.borrow().values().flatten().cloned().collect();
             all.iter().for_each(|s| s.destroy());
         }
-    }
-    /// How many connections are in use.
-    pub fn socket_count(&self) -> usize {
-        self.0.sockets.borrow().values().map(Vec::len).sum()
-    }
-    /// How many wait for a request.
-    pub fn free_socket_count(&self) -> usize {
-        self.0.free.borrow().values().map(Vec::len).sum()
-    }
-    /// How many requests wait for a connection.
-    pub fn pending_request_count(&self) -> usize {
-        self.0.requests.borrow().values().map(VecDeque::len).sum()
     }
     pub(crate) fn is_https(&self) -> bool {
         self.0.https
@@ -117,30 +95,17 @@ impl Agent {
         self.0.options.timeout.unwrap_or(0)
     }
 
-    /// Lays the agent's own options over the request's, and names the pair (`getName`).
+    /// The options of the connection, and the name of those that can take the same one (`getName`).
     fn complete(&self, mut target: Target, req: &ClientRequest) -> Target {
-        let o = &self.0.options;
         let net = &mut target.net;
-        if o.lookup.is_some() {
-            net.lookup.clone_from(&o.lookup);
-        }
-        if o.family != 0 {
-            net.family = o.family;
-        }
-        if o.local_address.is_some() {
-            net.local_address.clone_from(&o.local_address);
-        }
-        net.no_delay = !o.no_no_delay;
+        net.no_delay = true;
         let host = net.host.clone().unwrap_or_else(|| "localhost".into());
-        let mut name = format!("{host}:{}:{}", net.port, net.local_address.as_deref().unwrap_or_default());
-        if matches!(net.family, 4 | 6) {
-            name.push_str(&format!(":{}", net.family));
-        }
+        let mut name = format!("{host}:{}:", net.port);
         if let Some(p) = &net.path {
             name.push_str(&format!(":{p}"));
         }
         if self.0.https {
-            let mut tls = o.tls.clone().or(target.tls).unwrap_or_default();
+            let mut tls = target.tls.unwrap_or_default();
             // `calculateServerName`: what the Host header says, else the host; never an address.
             tls.servername.get_or_insert_with(|| {
                 let header = req.get_header("host").map(|h| h.to_string()).filter(|h| !h.is_empty());
@@ -176,7 +141,7 @@ impl Agent {
             while list.first().is_some_and(|s| s.destroyed()) {
                 list.remove(0);
             }
-            let s = if list.is_empty() { None } else { Some(if i.options.fifo { list.remove(0) } else { list.remove(list.len() - 1) }) };
+            let s = list.pop();
             if list.is_empty() {
                 free.shift_remove(&name);
             }
@@ -196,7 +161,7 @@ impl Agent {
             req.part().reused.set(true);
             self.assign(req, &socket);
             i.sockets.borrow_mut().entry(name).or_default().push(socket);
-        } else if open < i.options.max_sockets.unwrap_or(usize::MAX) && i.total.get() < i.options.max_total_sockets.unwrap_or(usize::MAX) {
+        } else if open < i.options.max_sockets.unwrap_or(usize::MAX) {
             let socket = self.create_socket(req, target);
             self.assign(req, &socket);
         } else {
@@ -207,20 +172,20 @@ impl Agent {
     fn create_socket(&self, req: &ClientRequest, target: Target) -> Socket {
         let i = &self.0;
         let mut net = target.net;
+        net.lookup = i.options.lookup.clone();
         let timeout = req.part().timeout.get().filter(|t| *t != 0).unwrap_or(self.timeout());
         if timeout != 0 {
             net.timeout = Some(timeout);
         }
         if i.options.keep_alive {
             net.keep_alive = true;
-            net.keep_alive_initial_delay = i.options.keep_alive_msecs.unwrap_or(1000);
+            net.keep_alive_initial_delay = KEEP_ALIVE_MS;
         }
         let socket: Socket = match target.tls.filter(|_| i.https) {
             Some(options) => tls::connect(net, options).into(),
             None => net::connect(net).into(),
         };
         i.sockets.borrow_mut().entry(target.name.clone()).or_default().push(socket.clone());
-        i.total.set(i.total.get() + 1);
         self.install_listeners(&socket, target.name);
         socket
     }
@@ -243,7 +208,6 @@ impl Agent {
         let (agent, w, n) = (self.clone(), weak.clone(), name.clone());
         let close = socket.on_close(move || {
             if let Some(s) = w.upgrade() {
-                agent.0.total.set(agent.0.total.get().saturating_sub(1));
                 agent.remove_socket(&s, &n);
             }
         });
@@ -260,7 +224,6 @@ impl Agent {
         socket.0.agent_remove.once(move |()| {
             listeners.take().iter().for_each(Subscription::off);
             if let Some(s) = weak.upgrade() {
-                agent.0.total.set(agent.0.total.get().saturating_sub(1));
                 agent.remove_socket(&s, &name);
             }
         });
@@ -285,9 +248,8 @@ impl Agent {
         let Some(message) = socket.message().filter(|m| m.should_keep_alive() && i.options.keep_alive) else { return socket.destroy() };
         let free = i.free.borrow().get(name).map_or(0, Vec::len);
         let count = free + i.sockets.borrow().get(name).map_or(0, Vec::len);
-        if i.total.get() > i.options.max_total_sockets.unwrap_or(usize::MAX)
-            || count > i.options.max_sockets.unwrap_or(usize::MAX)
-            || free >= i.options.max_free_sockets.unwrap_or(256)
+        if count > i.options.max_sockets.unwrap_or(usize::MAX)
+            || free >= MAX_FREE_SOCKETS
             || !self.keep_socket_alive(socket, &ClientRequest::from_message(message))
         {
             return socket.destroy();
@@ -313,7 +275,7 @@ impl Agent {
     }
     /// `agent.keepSocketAlive(socket)`: as long as the server's `Keep-Alive: timeout=` allows.
     fn keep_socket_alive(&self, socket: &Socket, req: &ClientRequest) -> bool {
-        socket.set_keep_alive(true, self.0.options.keep_alive_msecs.unwrap_or(1000));
+        socket.set_keep_alive(true, KEEP_ALIVE_MS);
         let mut timeout = self.timeout();
         let hint = req.part().res.borrow().as_ref().and_then(|r| r.header("keep-alive"));
         let digits = hint.as_deref().and_then(|h| h.strip_prefix("timeout=")).map(|h| h.split(|c: char| !c.is_ascii_digit()).next().unwrap_or_default());

@@ -1,10 +1,12 @@
 // Ported from T3 Code (MIT): apps/web/src/uiStateStore.ts:250-296,
 // apps/web/src/components/Sidebar.logic.ts:635-644
+import { isRecord } from "@orquester/config/json";
+
 /**
- * Unread state for chat tabs (spec §7.7).
+ * Unread state for chat tabs.
  *
  * > **Needs-attention and unread are two different things.** Needs-attention is
- * > the §6.4 ladder read off `SessionSummary` — this surface re-derives nothing.
+ * > the ladder read off `SessionSummary` — this surface re-derives nothing.
  * > Unread is separate: the latest turn's `completedAt` is newer than this
  * > client's last visit to that tab. A "mark unread" action is just a last-visit
  * > stamp set one millisecond before that completion.
@@ -33,11 +35,11 @@ function isStamp(value: unknown): value is string {
 }
 
 function sanitizeThreadVisits(raw: unknown): ThreadVisits {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     return {};
   }
   const entries: Array<[string, string]> = [];
-  for (const [id, stamp] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [id, stamp] of Object.entries(raw)) {
     if (id.length > 0 && isStamp(stamp)) {
       entries.push([id, stamp]);
     }

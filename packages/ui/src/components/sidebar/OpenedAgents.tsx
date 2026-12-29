@@ -20,7 +20,7 @@ import {
 } from "../../lib/project-index";
 import { agentRepo, groupAgentSessionsByRepo } from "../../lib/opened-agents";
 import { useRepoIdentities, useRepoIdentity } from "../../lib/repo-identities/hooks";
-import { formatAgo } from "../../lib/workflows/format";
+import { relativeTime } from "../../lib/relative-time";
 import { dismissWorkflowAttention } from "../../lib/workflows/notifications";
 import { useGateAttention } from "../../lib/workflows/gate-hooks";
 import { RepoIcon } from "../repo/RepoIcon";
@@ -96,7 +96,7 @@ const ProjectName: React.FC<{ entry: AgentSessionEntry; repo: AgentRepo; showWor
  * project's heading over it (`named`), a second line names the project; one
  * that waits on the user (`waiting`) says there what it wants.
  *
- * Rows **recede** when they want nothing from you (§7.7): a quieter title,
+ * Rows **recede** when they want nothing from you: a quieter title,
  * never a faded row — what it says stays readable. The rule itself lives in
  * `status.logic.ts` (*T3: `Sidebar.logic.ts:820-833`*); this supplies its
  * three inputs. `isUnread` is the per-device "finished since you last looked"
@@ -121,7 +121,7 @@ const AgentRow: React.FC<{
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   // Right-click, or a long press on a touch screen (iOS fires no `contextmenu`).
   const press = useLongPress((point) => setMenu(point));
-  // boxes: a heading carries the badge and the destroyed banner for its rows (§8.10, §9.3).
+  // boxes: a heading carries the badge and the destroyed banner for its rows.
   const boxView = useProjectBox(entry.project.path, entry.project.box);
 
   const recede =
@@ -152,7 +152,7 @@ const AgentRow: React.FC<{
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="flex min-w-0 items-center gap-1">
-              {/* A fork or a delegated task (spec 2026-10-14 §6), titled with its parent. */}
+              {/* A fork or a delegated task, titled with its parent. */}
               <LineageMark lineage={session.lineage} parentTitle={parentTitle} />
               <span
                 className={cn(
@@ -216,13 +216,13 @@ const AgentRow: React.FC<{
 /** The project over the agents that share it: said once, instead of under each of them. */
 const ProjectHeading: React.FC<{
   entry: AgentSessionEntry;
-  /** The project's remote repo (spec 2026-10-18 §5): its icon leads the line. */
+  /** The project's remote repo: its icon leads the line. */
   repo: AgentRepo;
   /** Agents run in more than one workspace: name this one's. */
   showWorkspace: boolean;
   first: boolean;
 }> = ({ entry, repo, showWorkspace, first }) => {
-  // boxes: the project's box badge, and the destroyed banner (§8.10, §9.3).
+  // boxes: the project's box badge, and the destroyed banner.
   const boxView = useProjectBox(entry.project.path, entry.project.box);
   return (
     <div data-flip={`project:${entry.session.projectPath}`} className={cn("relative px-2 pb-0.5", first ? "pt-0.5" : "pt-2.5")}>
@@ -246,7 +246,7 @@ const OnlyProject: React.FC<{ entry: AgentSessionEntry; repo: AgentRepo }> = ({ 
   </span>
 );
 
-/** A workflow that wants the user: a gate to decide (spec 2026-11-10 §6.4) or a failed run (workflows spec §5.11). */
+/** A workflow that wants the user: a gate to decide or a failed run. */
 const WorkflowRow: React.FC<{
   flip: string;
   name: string;
@@ -361,7 +361,7 @@ export const OpenedAgents: React.FC = () => {
     () => agentList(index === null ? [] : groupAgentSessionsByRepo(entries, index).flatMap((group) => group.items)),
     [entries, index]
   );
-  // A child row's parent title, from every agent the section knows (spec 2026-10-14 §6).
+  // A child row's parent title, from every agent the section knows.
   const titleById = useMemo(
     () => new Map(entries.map((entry) => [entry.session.id, entry.session.title])),
     [entries]
@@ -408,7 +408,7 @@ export const OpenedAgents: React.FC = () => {
               </div>
             ),
             ...gates.map((row) => {
-              const age = formatAgo(row.openedAt, now);
+              const age = relativeTime(row.openedAt, now);
               return (
                 <WorkflowRow
                   key={row.key}
@@ -434,7 +434,7 @@ export const OpenedAgents: React.FC = () => {
                 detail={run.detail}
                 detailClassName="text-danger"
                 projectName={projectNameOf(run.projectPath)}
-                age={formatAgo(run.at, now)}
+                age={relativeTime(run.at, now)}
                 label={`${run.workflowName} failed: ${run.detail}`}
                 onOpen={() =>
                   void openWorkflowRunInEditor({

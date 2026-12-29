@@ -1,10 +1,11 @@
 /**
- * One item of an Agent Profile (spec §5.2): its name, then a short description
+ * One item of an Agent Profile: its name, then a short description
  * on the second line — led by the agents it is for when that is not all of
  * them ("Claude only") — the on/off switch and a "…" menu (Edit · Delete). The
  * name and description are a button too: a tap opens the editor (the menu's Edit).
  * Agents in scope that cannot load it (an MCP transport the agent lacks) are
- * an amber line — the item still loads for the others. Off rows are dimmed;
+ * an amber line — the item still loads for the others; so is an MCP server
+ * whose env or header value is missing, which no chat loads. Off rows are dimmed;
  * the row never shifts around its controls.
  *
  * Presentational: everything arrives as props.
@@ -16,13 +17,13 @@ import { Loader2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import type { SessionProfileItem } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
-import { agentLabel, scopeLabel } from "../../../lib/session-profiles/logic";
+import { agentLabel, missingSecretKeys, scopeLabel } from "../../../lib/session-profiles/logic";
 import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { DropdownItem, DropdownSeparator } from "../../ui/dropdown";
+import { Switch } from "../../ui/switch";
+import { FOCUS_RING } from "../agent-profile/editor/fields";
 import { WarningLine } from "../agent-profile/InstructionsCard";
-import { RailSwitch, railCardClass } from "../primitives";
-
-const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+import { railCardClass } from "../primitives";
 
 export const SessionProfileItemRow: React.FC<{
   item: SessionProfileItem;
@@ -46,6 +47,8 @@ export const SessionProfileItemRow: React.FC<{
           ? [item.plugin.marketplace, item.plugin.version].filter(Boolean).join(" · ")
           : "");
   const scope = scopeLabel(item.agents);
+  const missing = missingSecretKeys(item);
+  const unsupported = item.unsupported ?? [];
   // Every agent is the rule: only a narrower scope is worth a word on the row.
   const narrowed = scope !== scopeLabel("all");
   return (
@@ -93,9 +96,8 @@ export const SessionProfileItemRow: React.FC<{
             </span>
           ) : null}
         </button>
-        <RailSwitch
+        <Switch
           checked={item.enabled}
-          sheet={sheet}
           label={`${item.name} ${item.enabled ? "on" : "off"}`}
           title={item.enabled ? "On — click to turn it off for this profile" : "Off — click to turn it on"}
           busy={busy}
@@ -133,9 +135,10 @@ export const SessionProfileItemRow: React.FC<{
           </DropdownItem>
         </AdaptiveMenu>
       </div>
-      {item.unsupported && item.unsupported.length > 0 ? (
+      {missing.length > 0 || unsupported.length > 0 ? (
         <div className="flex flex-col items-start gap-1 px-2 pb-2">
-          {item.unsupported.map((entry) => (
+          {missing.length > 0 ? <WarningLine message={`Skipped in chats: enter the value of ${missing.join(", ")} again`} /> : null}
+          {unsupported.map((entry) => (
             <WarningLine key={entry.agent} message={`Skipped for ${agentLabel(entry.agent)}: ${entry.reason}`} />
           ))}
         </div>

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/session-tools.ts
 //!
-//! Grok adapter: the `orquester` session-tool server (design 2026-10-14 §1.2–§1.4).
+//! Grok adapter: the `orquester` session-tool server.
 //!
 //! - **Transport.** An ACP `McpServer` entry of type `http` on both `session/new` and `session/load`. The credential rides the
 //!   entry's `headers`, a protocol frame, never argv or a file; the raw-frame redaction masks every `headers` value structurally
@@ -8,10 +8,12 @@
 //!   `orquester__<tool>`, and wrote the credential to no file of its home. The `GROK_CONFIG_PATH` overlay cannot carry MCP
 //!   (`launch.rs`), so the protocol is the only way in.
 //! - **Instructions.** `session/new`'s `_meta.rules`: "extra rules appended to the system prompt". Also sent on `session/load`, where
-//!   a CLI that keeps the session's first system prompt may ignore it; the tool descriptions carry the full guidance either way.
-//! - **The list** is the thread's manifest (unified MCP §9.4), served per request by the endpoint; Grok 1.0.46 ignores
+//!   a CLI that keeps the session's first system prompt may ignore it; the tool descriptions carry the full guidance either way. Grok
+//!   stores them in the session's `system_prompt.txt` and as its history's `type: "system"` entry, and a `session/load` replays no frame
+//!   carrying them.
+//! - **The list** is the thread's manifest, served per request by the endpoint; Grok 1.0.46 ignores
 //!   `notifications/tools/list_changed`, so a changed list reaches it through a session restart.
-//! - **Denials (§12.1).** Neither the overlay nor an argv `--deny MCPTool(...)` rule keeps a user server from connecting. What does
+//! - **Denials.** Neither the overlay nor an argv `--deny MCPTool(...)` rule keeps a user server from connecting. What does
 //!   (probed on 1.0.46, twice): an ACP `mcpServers` entry REPLACES the user-config server of the same name. So each denied server is
 //!   shadowed by a same-named entry pointing at the host's inert endpoint (`/mcp/denied`: no tools, every call refused). The same
 //!   rule is why a user server named `orquester` never shadows ours.
@@ -36,7 +38,7 @@ pub struct GrokSessionToolsLaunch {
     pub instructions: String,
     /// The registered tools' bare names: only these are answered without a card.
     pub tool_names: IndexSet<String>,
-    /// MCP servers to deny in this session (§12.1), by their config names.
+    /// MCP servers to deny in this session, by their config names.
     pub deny: Option<Vec<String>>,
     /// The inert endpoint a denied name is shadowed with (`…/mcp/denied`); else [`GROK_UNREACHABLE_SHADOW_URL`].
     pub denied_url: Option<String>,
@@ -46,7 +48,7 @@ pub struct GrokSessionToolsLaunch {
 /// user's same-named server is still replaced (fail closed).
 pub const GROK_UNREACHABLE_SHADOW_URL: &str = "http://127.0.0.1:9/mcp/denied";
 
-/// boxes (spec 2026-10-19 §8.4): a session whose CLI runs in a box. Ours is a stdio server there (`orq-agent mcp-bridge <serverId>`,
+/// boxes: a session whose CLI runs in a box. Ours is a stdio server there (`orq-agent mcp-bridge <serverId>`,
 /// the endpoint and its credential held on the host) and the user's own servers that must run on the host are same-named stdio
 /// entries of the bridge. A denied name's shadow points at the host's loopback, which the box cannot reach: it still replaces the
 /// user's server and connects to nothing (fail closed).

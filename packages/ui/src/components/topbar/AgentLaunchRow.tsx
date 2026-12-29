@@ -1,6 +1,6 @@
 import React from "react";
 import { History, SlidersHorizontal } from "lucide-react";
-import { RUNTIME_MODES, SYSTEM_ACCOUNT_ID, type CreateAgentChatSessionFields, type RegistryEntry } from "@orquester/api";
+import { RUNTIME_MODE_HINTS, RUNTIME_MODE_LABELS, RUNTIME_MODES, SYSTEM_ACCOUNT_ID, type CreateAgentChatSessionFields, type RegistryEntry } from "@orquester/api";
 import { DropdownItem, IconButton, Input, SkeletonRows } from "../ui";
 import { getRegistryIcon } from "../../icons";
 import { useAppStore } from "../../store/app";
@@ -10,9 +10,9 @@ import { relativeTime } from "../../lib/relative-time";
 import { launchWithNotice } from "../../lib/launch-notice";
 import { resumeAccountId } from "../../lib/resume-account";
 import { isResumableByAgent } from "../../lib/session-kind";
-import { RUNTIME_MODE_HINTS, RUNTIME_MODE_LABELS, runtimeModeForAgent } from "../../lib/chat-prefs";
+import { runtimeModeForAgent } from "../../lib/chat-prefs";
 import { useProviderSnapshot } from "../../lib/agent-chat/hooks";
-import { launchModelList, resolveLaunchModel } from "../../lib/launch-models";
+import { launchModelList, modelDisplayName, resolveLaunchModel } from "../../lib/launch-models";
 // boxes:
 import { BOX_MANAGED_ACCOUNTS_NOTE, boxAccountOptions, launchAccountFor } from "../boxes/surfaces/box-surfaces.logic";
 import { Choice, ChoiceGroup, LaunchRow } from "./launch-parts";
@@ -49,7 +49,7 @@ const ResumeList: React.FC<{
 
   // `undefined` (key absent) is "not fetched yet"; `[]` is "fetched, none".
   // Chat resumes under the conversation's own HOME instead of going through the
-  // launcher's `resumeArgs` (§5.3).
+  // launcher's `resumeArgs`.
   const mine = cached?.filter((c) => isResumableByAgent(c, agent.id));
   const shown = mine?.slice(0, MAX_INLINE_CONVERSATIONS) ?? [];
   const hidden = (mine?.length ?? 0) - shown.length;
@@ -146,8 +146,8 @@ export const AgentLaunchRow: React.FC<{
 
   const managed = (agentAccounts?.accounts ?? []).filter((a) => a.agent === agent.id);
 
-  // boxes: a chat in a box project runs under a managed account only (spec 2026-10-19
-  // §17.16) — no System chip, and the first managed account when the wanted one is System.
+  // boxes: a chat in a box project runs under a managed account only
+  // — no System chip, and the first managed account when the wanted one is System.
   const options = boxAccountOptions(
     [
       { id: SYSTEM_ACCOUNT_ID, label: "System" },
@@ -194,13 +194,10 @@ export const AgentLaunchRow: React.FC<{
   // Chips are offered wherever there is more than one thing to pick.
   const showModelChips = catalogModelsForAgent.length > 1;
   const runtimeMode = runtimeModeForAgent(chatPrefs, agent.id);
-  const selectedModelLabel = selectedModel
-    ? (catalogModelsForAgent.find((m) => m.slug === selectedModel)?.shortName ??
-      catalogModelsForAgent.find((m) => m.slug === selectedModel)?.name ??
-      selectedModel)
-    : null;
+  const selectedEntry = catalogModelsForAgent.find((m) => m.slug === selectedModel);
+  const selectedModelLabel = selectedEntry ? modelDisplayName(selectedEntry) : null;
 
-  // The §6.1 launch block, shared by the row's own click and its resume rows so
+  // The launch block, shared by the row's own click and its resume rows so
   // a resumed thread starts under exactly the settings the row advertises.
   //
   // `modelSelection.model` is REQUIRED by the host — a blank is refused at
@@ -235,8 +232,6 @@ export const AgentLaunchRow: React.FC<{
       return;
     }
     launchWithNotice(
-      // Agent tabs are chat only (§1): the terminal launch path for agents
-      // is gone, and a row without an adapter is never rendered.
       openTab({
         kind: "agent-chat",
         refId: agent.id,
@@ -251,7 +246,7 @@ export const AgentLaunchRow: React.FC<{
   // Resume is offered inside a project (conversations are scoped to one), and
   // only where the row itself could launch: no resolvable model means no launch
   // block, so its conversations would be offered and refused. Chat resumes under
-  // the conversation's HOME rather than through the launcher's `resumeArgs` (§5.3).
+  // the conversation's HOME rather than through the launcher's `resumeArgs`.
   const resumable = projectPath !== undefined && chatFields !== null && launchAccount !== null;
   const summary = [
     managed.length > 0
@@ -315,10 +310,7 @@ export const AgentLaunchRow: React.FC<{
           ) : null}
           {showModelChips ? (
             <ChoiceGroup label="Model">
-              {/* A catalogue is not a picker: OpenCode reports 378 models, and
-                  rendering them inline made this menu a multi-screen wall that
-                  every open paid for. Search appears only once there is more than
-                  a screenful to search. */}
+              {/* Search only once there is more than a screenful of models. */}
               {catalogList.searchable ? (
                 <Input
                   type="search"
@@ -346,7 +338,7 @@ export const AgentLaunchRow: React.FC<{
               ) : null}
             </ChoiceGroup>
           ) : null}
-          {/* Permission mode (§4.4). Every provider expresses it as launch
+          {/* Permission mode. Every provider expresses it as launch
               configuration, so it is picked BEFORE the session exists; changing it
               later restarts the session, which the composer's own chip owns. */}
           <ChoiceGroup label="Permissions" hint={RUNTIME_MODE_HINTS[runtimeMode]}>

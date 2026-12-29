@@ -1,5 +1,5 @@
 /**
- * The local Android host's readiness checklist (devices spec §6.2), built from one probe. Pure:
+ * The local Android host's readiness checklist, built from one probe. Pure:
  * `local-android.ts` gathers the probe, this turns it into checks with fix action ids the setup
  * job runs. KVM, Node, ffmpeg and Java have no fix action: the owner fixes those on the machine.
  * Golden snapshots are not a check: each is made the first time its profile is opened.
@@ -11,7 +11,6 @@ export const FIX_ACTIONS = {
   sdk: "install-android-sdk",
   systemImage: "install-system-image",
   avd: (profile: string) => `create-avd:${profile}`,
-  snapshot: (profile: string) => `create-snapshot:${profile}`,
   tool: (name: string) => `install-tool:${name}`
 } as const;
 

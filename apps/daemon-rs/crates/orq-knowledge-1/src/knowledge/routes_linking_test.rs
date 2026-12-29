@@ -39,18 +39,15 @@ impl FakeLinking {
     }
 }
 #[async_trait(?Send)]
-impl KnowledgeLinkingRouteService for FakeLinking {
-    fn snapshot(&self) -> KnowledgeLinkingSnapshot {
-        snapshot()
-    }
-    async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
+impl KnowledgeLinkingRoutePort for FakeLinking {
+    async fn rebuild(&self, _graph: Option<&str>) -> Result<()> {
         self.called(&["rebuild"]);
         match &self.rebuild_error {
             Some(error) => Err(error.clone()),
-            None => Ok(KnowledgeRebuildRequested { queued: false, running: true }),
+            None => Ok(()),
         }
     }
-    async fn rebuild_estimate(&self) -> Result<KnowledgeRebuildEstimate> {
+    async fn rebuild_estimate(&self, _graph: Option<&str>) -> Result<KnowledgeRebuildEstimate> {
         Ok(rt::json::from_value(json!({ "entries": 2, "tasks": 7 }))?)
     }
     fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool {
@@ -95,7 +92,7 @@ fn setup(options: Setup) -> (Fastify, Calls) {
         KnowledgeLinkingRoutesDeps {
             linking: Rc::new(FakeLinking { calls: calls.clone(), rebuild_error: options.rebuild_error }),
             counts: Rc::new(move |_| Ok(counts)),
-            status: None,
+            status: Rc::new(move |_| Ok(build_knowledge_status(snapshot(), counts))),
             session_owner: Rc::new(move |id| owners.iter().find(|(owned, _)| *owned == id).map(|(_, owner)| owner.clone())),
             worker_routes: true,
             logger: None,

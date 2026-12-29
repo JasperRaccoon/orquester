@@ -1,6 +1,6 @@
 /**
  * Grok adapter — tool-call bounding, coalescing and kind normalisation
- * (spec §4.5 Grok "Tool output must be bounded and coalesced or it floods the
+ * (Grok "Tool output must be bounded and coalesced or it floods the
  * bus").
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/acp/AcpRuntimeModel.ts`
@@ -23,6 +23,7 @@
  */
 
 import type { CanonicalRequestType, ToolLifecycleItemType } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 /** Bounded output keeps the LAST this-many characters. */
 const TOOL_CALL_CONTENT_MAX_CHARS = 8_000;
@@ -73,7 +74,7 @@ function boundToolOutputText(text: string): string {
  * defeats coalescing outright.
  */
 export function boundRawOutput(rawOutput: unknown): unknown {
-  if (rawOutput === null || typeof rawOutput !== "object" || Array.isArray(rawOutput)) {
+  if (!isRecord(rawOutput)) {
     return rawOutput;
   }
   const source = rawOutput as Record<string, unknown>;
@@ -96,7 +97,7 @@ export function boundRawOutput(rawOutput: unknown): unknown {
     // One level down: Grok nests its real payload under a discriminated key
     // (`{"type":"ReadFile","FileContent":{content,…}}`), so a top-level-only
     // walk would bound nothing on a read.
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    if (isRecord(value)) {
       const bounded = boundRawOutput(value);
       if (bounded !== value) {
         changed = true;
@@ -174,7 +175,7 @@ export function toolContentText(content: unknown): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Coalescing (§4.5: "always on completed/failed or a title/status change,
+// Coalescing ("always on completed/failed or a title/status change,
 // otherwise only when progress grew ≥ 256 chars or 10 updates were skipped")
 // ---------------------------------------------------------------------------
 
@@ -221,10 +222,10 @@ export function toolProgressLength(snapshot: ToolCallSnapshot): number {
     length = Math.max(length, sum);
   }
   const raw = snapshot.rawOutput;
-  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+  if (isRecord(raw)) {
     let sum = 0;
     for (const field of RAW_OUTPUT_TEXT_FIELDS) {
-      const value = (raw as Record<string, unknown>)[field];
+      const value = raw[field];
       if (typeof value === "string") {
         sum += value.length;
       }
@@ -269,7 +270,7 @@ export function decideToolEmission(input: {
 }
 
 // ---------------------------------------------------------------------------
-// Kind normalisation (§4.5). TWO maps, differing on `read` and on
+// Kind normalisation. TWO maps, differing on `read` and on
 // `search`/`fetch`. They are not interchangeable.
 // ---------------------------------------------------------------------------
 
@@ -292,7 +293,7 @@ export function itemTypeFromToolKind(kind: string | undefined): ToolLifecycleIte
   }
 }
 
-/** ACP `ToolKind` → the canonical request type of an approval (§4.3). */
+/** ACP `ToolKind` → the canonical request type of an approval. */
 export function requestTypeFromToolKind(kind: string | undefined): CanonicalRequestType {
   switch (kind) {
     case "execute":
@@ -351,7 +352,7 @@ export function normalizeToolKind(kind: unknown): string | undefined {
  * *T3: `AcpRuntimeModel.ts:468-539` + `extractCommandFromTitle` at `:256`.*
  */
 export function extractToolCommand(rawInput: unknown, title: string | undefined): string | undefined {
-  if (rawInput !== null && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+  if (isRecord(rawInput)) {
     const record = rawInput as Record<string, unknown>;
     const command = record["command"];
     if (typeof command === "string" && command.trim().length > 0) {

@@ -27,9 +27,12 @@ struct Fixture {
     root: String,
 }
 fn setup() -> Fixture {
+    setup_with(vec!["/ws".into()])
+}
+fn setup_with(arg_roots: Vec<String>) -> Fixture {
     let dir = temp_dir("orq-box-secrets-");
-    // `ln` names the temp file and the target by their box paths.
-    let options = BoxDiskOptions { disk: sync::realpath(dir.path()).unwrap(), arg_roots: vec!["/ws".into()], ..Default::default() };
+    // `link` names the temp file and the target by their box paths.
+    let options = BoxDiskOptions { disk: sync::realpath(dir.path()).unwrap(), arg_roots, ..Default::default() };
     let connection = box_disk_connection(options);
     let fs = BoxProjectFs::new(connection.clone());
     let root = connection.local(&fs.to_box(CLONE).unwrap());
@@ -128,6 +131,44 @@ async fn write_box_clone_file_writes_atomically_with_the_mode() {
     assert!(sync::readdir(&f.root).unwrap().iter().all(|name| !name.contains("orq-tmp")), "no temp left");
 }
 
+/// "without hard links, createOnly never replaces a file that appeared meanwhile"
+#[rt::test]
+async fn without_hard_links_create_only_never_replaces_a_file_that_appeared_meanwhile() {
+    // No argument is mapped into the box's disk, so `link` fails.
+    let f = setup_with(vec![]);
+    let (below, rival) = (f.connection.request.borrow().clone(), f.local(".env"));
+    f.connection.request.replace(Rc::new(move |method, params, options| {
+        if method == "fs.rename" {
+            sync::write_file(&rival, "RIVAL=1\n").unwrap();
+        }
+        below(method, params, options)
+    }));
+    assert!(f.write(".env", "A=1\n", None, create_only()).await.unwrap_err().exists);
+    assert_eq!(f.read_local(".env"), "RIVAL=1\n");
+    assert_eq!(sync::readdir(&f.root).unwrap(), [".env"], "no temp left");
+}
+
+/// "createOnly never writes into a directory that appeared at the target meanwhile"
+#[rt::test]
+async fn create_only_never_writes_into_a_directory_that_appeared_at_the_target_meanwhile() {
+    for linked in [true, false] {
+        let f = setup();
+        let (below, target, folder) = (f.connection.request.borrow().clone(), f.local(".env"), f.connection.local("/etc"));
+        mkdirs(&folder);
+        f.connection.request.replace(Rc::new(move |method, params, options| {
+            match method.as_str() {
+                "fs.chmod" if linked => sync::symlink(&folder, &target).unwrap(),
+                "fs.chmod" => mkdirs(&target),
+                _ => {}
+            }
+            below(method, params, options)
+        }));
+        assert!(f.write(".env", "A=1\n", None, create_only()).await.unwrap_err().exists);
+        assert!(sync::readdir(&f.local(".env")).unwrap().is_empty(), "no copy of the secret in the directory");
+        assert_eq!(sync::readdir(&f.root).unwrap(), [".env"], "no temp left");
+    }
+}
+
 /// "writeBoxCloneFile refuses a symlink at the target and never writes through it"
 #[rt::test]
 async fn write_box_clone_file_refuses_a_symlink_at_the_target() {
@@ -195,12 +236,18 @@ async fn watch_box_dir_filters_events_and_invalidates_on_a_link_drop() {
     f.connection.set_connected(false);
     assert_eq!(changes.borrow()[2..], [None], "a link drop asks for a check");
     assert_eq!(errors.get(), 1, "and reports the watch dead (the check re-arms it)");
-    f.connection.set_connected(true);
+    // Closed while the link is down: the unwatch is asked all the same, so a connection that replays watches forgets this one.
+    let asked: Rc<RefCell<Vec<_>>> = Rc::default();
+    let out = asked.clone();
+    f.connection.request.replace(Rc::new(move |method, params, _| {
+        out.borrow_mut().push((method, params));
+        Box::pin(async { Ok(json!(null)) })
+    }));
     handle.close();
     change(watch_id.clone(), json!([env]));
     assert_eq!(changes.borrow().len(), 3, "nothing after close");
     rt::promise::tick().await;
-    assert!(f.connection.calls.borrow().iter().any(|call| call.method == "fs.unwatch" && call.params["watchId"] == watch_id));
+    assert_eq!(*asked.borrow(), [("fs.unwatch".to_owned(), json!({ "watchId": watch_id }))]);
 }
 
 /// "boxAwareSecretFileIo routes host clones to the host helpers and box clones to the box"

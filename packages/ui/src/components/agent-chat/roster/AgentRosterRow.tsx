@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT): apps/web/src/components/AgentsPanel.tsx:139-192
 
 /**
- * One roster row — the agent rows and the thread's own `main` row (§7.6).
+ * One roster row — the agent rows and the thread's own `main` row.
  *
  * The shape — columns, fixed height, how a narrow roster stacks it — is
  * `RosterRow.tsx`, shared by every row. Every slot is always rendered: the
@@ -34,7 +34,7 @@ export function rosterRowIcon(agent: Pick<RuntimeSubagent, "kind">): typeof Bot 
 
 export interface AgentRosterRowProps {
   agent: RuntimeSubagent;
-  /** Rendered, but on its way out after the turn settled (§7.6). */
+  /** Rendered, but on its way out after the turn settled. */
   fading?: boolean;
   /** Under its phase's own heading, which is then not repeated beside the name. */
   inPhase?: boolean;
@@ -118,7 +118,7 @@ export function AgentRosterRow({
 }
 
 /**
- * A background shell's row (§7.6).
+ * A background shell's row.
  *
  * A shell is a command, not a persona: it has no model, spends no tokens and
  * calls no tools. Its row carries the one fact a process has — running, or how
@@ -189,12 +189,7 @@ export interface RosterMainRowProps {
   title: string;
   tone: ChatTone;
   pulse: boolean;
-  /**
-   * The act-now halo, D's one "at most one dot on screen should ever ping"
-   * affordance. The thread's own row is where it belongs in this surface: the
-   * roster's other rows are agents doing their job, and only the parent can be
-   * *waiting on the user*.
-   */
+  /** The act-now halo: the thread is waiting on the user. */
   ping?: boolean;
   statusLabel: string;
   activityLabel: string | null;
@@ -207,9 +202,9 @@ export interface RosterMainRowProps {
 }
 
 /**
- * The thread's own row, first in the list and never interactive: you are
- * already looking at it. It has the same columns, so the roster reads as one
- * list rather than a header plus a list.
+ * The thread's own row, first in the list: a status line, or the way back
+ * while an agent's drill-in is open. It has the same columns, so the roster
+ * reads as one list rather than a header plus a list.
  */
 export function RosterMainRow({
   title,

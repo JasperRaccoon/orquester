@@ -3,7 +3,7 @@
 //! Checkpoint service tests against REAL temporary git repositories.
 //!
 //! Every assertion here is about what git actually did: the captured tree, the refs that exist, and, above all, what the user's repository looks
-//! like afterwards (§5.4: nothing touches the index, HEAD, a branch, the stash or the visible reflog).
+//! like afterwards (nothing touches the index, HEAD, a branch, the stash or the visible reflog).
 use super::*;
 use crate::agent_host::checkpoints::test_support::{TempRepo, create_temp_repo, ref_names, snapshot_user_git_state, tree_paths};
 use rt::fs::{self, RmOptions};
@@ -502,9 +502,7 @@ async fn assert_rollback_supported_refuses_without_rewind() {
     }
 }
 
-// Fix-wave regressions (R5 #10, #11, #14, #20; Q1 #42, #43; S1 #9)
-
-/// R5 #10: a turn whose baseline is missing diffs against HEAD, not 404
+/// a turn whose baseline is missing diffs against HEAD, not 404
 #[rt::test]
 async fn r5_10_a_missing_baseline_diffs_against_head() {
     let repo = seeded_repo().await;
@@ -521,12 +519,12 @@ async fn r5_10_a_missing_baseline_diffs_against_head() {
     assert!(diff.contains("tracked.txt"), "the HEAD fallback produced a real patch");
     assert!(rt::re!(r"^\+second line$", "m").test(&diff));
 
-    // A turn ABOVE the highest checkpoint is still a 404: that is the one case the spec reserves it for.
+    // A turn ABOVE the highest checkpoint is still a 404: that is the one case it is for.
     let error = service.read_turn_diff(diff_of(&repo.dir, 1, 2)).await.unwrap_err();
     assert_eq!(error.downcast_ref::<CheckpointTurnRangeError>(), Some(&CheckpointTurnRangeError::new(2, 1)));
 }
 
-/// R5 #10: with no HEAD at all the fallback is the empty tree
+/// with no HEAD at all the fallback is the empty tree
 #[rt::test]
 async fn r5_10_with_no_head_the_fallback_is_the_empty_tree() {
     let repo = temp_repo().await;
@@ -539,7 +537,7 @@ async fn r5_10_with_no_head_the_fallback_is_the_empty_tree() {
     assert!(rt::re!(r"^\+hello$", "m").test(&diff));
 }
 
-/// R5 #11: a stale turn end for a turn that never started is refused
+/// a stale turn end for a turn that never started is refused
 #[rt::test]
 async fn r5_11_a_stale_turn_end_is_refused() {
     let repo = seeded_repo().await;
@@ -554,7 +552,7 @@ async fn r5_11_a_stale_turn_end_is_refused() {
     assert_eq!(service.capture_turn_end(turn_end(&repo.dir, "turn-2")).await.unwrap().unwrap().turn_count, 1);
 }
 
-/// R5 #11: a replayed turn end is refused even with no fold rows to check
+/// a replayed turn end is refused even with no fold rows to check
 #[rt::test]
 async fn r5_11_a_replayed_turn_end_is_refused() {
     let repo = seeded_repo().await;
@@ -567,7 +565,7 @@ async fn r5_11_a_replayed_turn_end_is_refused() {
     assert_eq!(repo.thread_refs(THREAD).await, turn_refs(&[0, 1]));
 }
 
-/// R5 #20: a non-cone sparse checkout that cannot be rebuilt fails the capture
+/// a non-cone sparse checkout that cannot be rebuilt fails the capture
 #[rt::test]
 async fn r5_20_a_non_cone_sparse_checkout_fails_the_capture() {
     let repo = temp_repo().await;
@@ -588,7 +586,7 @@ async fn r5_20_a_non_cone_sparse_checkout_fails_the_capture() {
     assert_eq!(repo.thread_refs(THREAD).await, [""; 0], "no ref was written");
 }
 
-/// Q1 #42: a ref that survives deletion fails the prune instead of reporting success
+/// a ref that survives deletion fails the prune instead of reporting success
 #[rt::test]
 async fn q1_42_a_surviving_ref_fails_the_prune() {
     let repo = seeded_repo().await;
@@ -605,7 +603,28 @@ async fn q1_42_a_surviving_ref_fails_the_prune() {
     assert_eq!(repo.thread_refs(THREAD).await, turn_refs(&[0, 1]), "the refs really are still there: the rejection told the truth");
 }
 
-/// E2E #E8: a capture for a turn a revert truncated is dropped
+/// refs a prune could not delete go before the next capture, never standing in for its baseline
+#[rt::test]
+async fn refs_a_prune_could_not_delete_go_before_the_next_capture() {
+    let repo = seeded_repo().await;
+    let service = service_for(&repo);
+    let stale = turn_ref(THREAD, 1);
+    repo.plant(&turn_refs(&[0, 1])).await;
+    let lock = format!(".git/{stale}.lock");
+    repo.put(&lock, "another git operation\n").await;
+    service.prune_above(prune_to(&repo.dir, 0)).await.unwrap_err();
+
+    let next = || CaptureBaselineInput { turn_count: Some(1), ..baseline(&repo.dir) };
+    let blocked = service.capture_baseline(next()).await.unwrap().unwrap();
+    assert_eq!(blocked.status, CheckpointStatus::Error, "the discarded turn's ref is no baseline");
+
+    fs::sync::rm(&path::join(&[&repo.dir, &lock]), RmOptions::default()).unwrap();
+    let captured = service.capture_baseline(next()).await.unwrap().unwrap();
+    assert_eq!(captured.status, CheckpointStatus::Ready);
+    assert!(repo.tree(&stale).await.contains(&"untracked.txt".to_owned()), "the ref is the work tree's, not the planted commit");
+}
+
+/// a capture for a turn a revert truncated is dropped
 #[rt::test]
 async fn e8_a_capture_for_a_truncated_turn_is_dropped() {
     let repo = seeded_repo().await;
@@ -631,9 +650,9 @@ async fn e8_a_capture_for_a_truncated_turn_is_dropped() {
     assert_eq!(fresh.expect("the rewound thread can still make new checkpoints").turn_count, 2);
 }
 
-// Turn-ordered numbering (§5.5): the host names the count, the refs follow it
+// Turn-ordered numbering: the host names the count, the refs follow it
 
-/// §5.5: a named turn count numbers the baseline and the turn end — a sparse 26 → 27 pair
+/// a named turn count numbers the baseline and the turn end — a sparse 26 → 27 pair
 #[rt::test]
 async fn a_named_turn_count_numbers_a_sparse_pair() {
     let repo = seeded_repo().await;
@@ -673,7 +692,7 @@ async fn a_named_turn_count_numbers_a_sparse_pair() {
     assert_eq!(service.capture_baseline(named("turn-28", 27)).await.unwrap(), ready(27));
 }
 
-/// §5.5: a named turn count wins over a placeholder's count and over the derived counter
+/// a named turn count wins over a placeholder's count and over the derived counter
 #[rt::test]
 async fn a_named_turn_count_wins() {
     let repo = seeded_repo().await;
@@ -690,7 +709,7 @@ async fn a_named_turn_count_wins() {
     assert_eq!(repo.thread_refs(THREAD).await, turn_refs(&[0, 3]));
 }
 
-/// §5.5: a turn count no ref can carry is ignored, never thrown into the turn (TS's 1.5 is not an `i64`: here a count past the safe integers)
+/// a turn count no ref can carry is ignored, never thrown into the turn (TS's 1.5 is not an `i64`: here a count past the safe integers)
 #[rt::test]
 async fn a_turn_count_no_ref_can_carry_is_ignored() {
     let repo = seeded_repo().await;
@@ -716,7 +735,7 @@ async fn a_fold_row_with_an_absurd_count_is_refused() {
     assert_eq!(service_for(&repo).capture_turn_end(end).await.unwrap_err().name(), "TypeError");
 }
 
-/// §5.5: pruneAbove also deletes the dropped turns' own counts, however low
+/// pruneAbove also deletes the dropped turns' own counts, however low
 #[rt::test]
 async fn prune_above_deletes_the_dropped_turns_own_counts() {
     let repo = seeded_repo().await;

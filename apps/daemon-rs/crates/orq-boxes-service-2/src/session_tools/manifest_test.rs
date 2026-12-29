@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/session-tools/manifest.test.ts
 //!
-//! The per-thread manifest (unified MCP design 2026-10-15 §9.4, §12.1, spec §14.2.5): every chat tool (none always-Admin for a workflow-owned
+//! The per-thread manifest: every chat tool (none always-Admin for a workflow-owned
 //! chat), the instruction block, and the deny list per thread (agent, account home, project).
 use super::*;
 use orq_api_5::api_pkg::{AdminFamily, AgentProfileAgentId, DaemonPointingReason};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    ApprovalPreview, Audience, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ToolArgs, ToolResultKind, ToolRunResult, ToolSpec, define_tool,
+    ApprovalPreview, Audience, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ToolArgs, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_mcp_catalog_2::mcp::catalog::catalog_for;
 use rt::re;
@@ -23,7 +23,6 @@ fn tool(name: &'static str, toolset: ToolsetId, tier: PerCall<ToolArgs, Tier>) -
         toolset,
         tier,
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let tool = OrquesterTool::<ToolArgs>::new(spec, |_, _| async { Ok(ScopeClaim::default()) }, |_, _| async { Ok(ToolRunResult::from(Map::new())) });
     if !needs_approval {
@@ -117,13 +116,13 @@ fn deny_from_the_root_down_to_the_cwd() {
     assert_eq!(denials(thread(), &servers), ["outside", "root"], "at the project root: the root's and its ancestors'");
 }
 
-/// deny: a Codex project server in every home — trust (`loadedByHomes`) is display only
+/// deny: a Codex project server in every home
 #[test]
 fn deny_a_codex_project_server_in_every_home() {
-    for loaded_by_homes in [Some(vec!["acct-1".to_string()]), Some(vec![]), None] {
-        let codex = DaemonPointingServer { home: "system".into(), loaded_by_homes, ..of_codex(in_project("proj", "/w/acme/api")) };
-        let thread = ManifestThread { agent_id: AgentAdapterId::Codex, home: "system".into(), ..thread() };
-        assert_eq!(denials(thread, &[codex]), ["proj"]);
+    let codex = DaemonPointingServer { home: "system".into(), ..of_codex(in_project("proj", "/w/acme/api")) };
+    for home in ["system", "acct-1"] {
+        let thread = ManifestThread { agent_id: AgentAdapterId::Codex, home: home.into(), ..thread() };
+        assert_eq!(denials(thread, std::slice::from_ref(&codex)), ["proj"]);
     }
 }
 
@@ -208,7 +207,7 @@ fn knowledge_gating_matrix() {
         assert!(knowledge_of(&manifest.tools).is_empty());
         assert!(!mentions_knowledge(&manifest.instructions));
     }
-    // On, Global (every collection) and a profile ticking collections: the four user tools, the line naming them.
+    // On, Global (every collection) and a profile ticking collections: the user tools, the line naming them.
     for names in [vec!["SEO", "Ads", "SaaS"], vec!["SEO"]] {
         let seen = names.iter().map(|name| name.to_string()).collect();
         let manifest = build(Some(ManifestKnowledge { visible_collection_names: seen, ..knowledge() }));

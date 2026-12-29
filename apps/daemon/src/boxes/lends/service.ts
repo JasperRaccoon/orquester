@@ -1,5 +1,5 @@
 /**
- * Lending managed agent accounts to a box (lending spec 2026-11-03): the lend records on
+ * Lending managed agent accounts to a box: the lend records on
  * `StoredBox.accountLends`, resolving and validating what an agent asks for, the all-or-nothing
  * install, one {@link LendKeeper} per active lend, and every way a lend ends.
  *
@@ -50,9 +50,11 @@ import {
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { agentAccountsFile, createDefaultAgentAccounts, type AgentAccountsIndex, type StoredAccountLend, type StoredBox } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { BoxTokenTracker } from "../../agent-host/boxes/token-policy.ts";
 import { ACCOUNT_ID_PATTERN } from "../../agent-account-paths.ts";
+import { KeyedQueue } from "../../keyed-queue.ts";
 import { AgentTokenError, GONE_STATES } from "../broker/broker.ts";
 import { BOX_FILE_MARKER, boxLoginFile, credentialPath, grantFromCredentials, isOwnBoxLogin, NOT_OURS, readOwnBoxFile, type CredentialFiles } from "../broker/credentials.ts";
 import type { AgentTokenBroker, BoxConnection, BoxHub, BoxRegistry } from "../contracts.ts";
@@ -183,10 +185,6 @@ function appdirInUse(path: string): AccountLendError {
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function capitalized(agent: BoxLendAgent): string {
   return agent === "claude" ? "Claude" : "Codex";
 }
@@ -216,12 +214,15 @@ export class AccountLends {
   private readonly now: () => number;
   private readonly tracker: BoxTokenTracker;
   private readonly runtimes = new Map<string, LendRuntime>();
-  private readonly queues = new Map<string, Promise<unknown>>();
+  /** One piece of file work at a time per box. */
+  private readonly queue = new KeyedQueue();
   /** One `lend` at a time per box: a second one finds the first's lends installed, or gone. */
-  private readonly lending = new Map<string, Promise<unknown>>();
+  private readonly lending = new KeyedQueue();
   /** Boxes with an ended lend whose login a live chat still reads. */
   private readonly keptForChats = new Set<string>();
   private readonly hostWatches = new Map<string, { listeners: Set<() => void>; stop: () => void }>();
+  /** Box id → the lends the `lend` in progress there gives a new end time: their deadline waits for its outcome. */
+  private readonly extending = new Map<string, ReadonlySet<string>>();
   private readonly background = new Set<Promise<unknown>>();
   private readonly unsubscribers: (() => void)[] = [];
   private stopped = false;
@@ -276,10 +277,10 @@ export class AccountLends {
   /** Every background end, cleanup and keeper pass has finished (a drain, for tests and shutdown). */
   async settled(): Promise<void> {
     for (;;) {
-      const pending = [...this.background, ...this.queues.values(), ...[...this.runtimes.values()].map((runtime) => runtime.keeper.idle())];
+      const pending = [...this.background, ...this.queue.pending(), ...[...this.runtimes.values()].map((runtime) => runtime.keeper.idle())];
       await Promise.allSettled(pending);
       // A pass may have queued another while these settled.
-      const after = [...this.background, ...this.queues.values(), ...[...this.runtimes.values()].map((runtime) => runtime.keeper.idle())];
+      const after = [...this.background, ...this.queue.pending(), ...[...this.runtimes.values()].map((runtime) => runtime.keeper.idle())];
       if (after.every((work) => pending.includes(work))) return;
     }
   }
@@ -344,11 +345,12 @@ export class AccountLends {
   /**
    * An APPROVED lend, all or nothing: the records are persisted, the logins and the index written,
    * then the keepers start; any failure ends every lend this call created. An account this chat
-   * already has on the box only gets the new end time, once everything else succeeded. One at a time
-   * per box, so a second call for an account never answers with the first's unfinished install.
+   * already has on the box only gets the new end time, once everything else succeeded; its old one
+   * does not end it meanwhile. One at a time per box, so a second call for an account never answers
+   * with the first's unfinished install.
    */
   lend(principal: CallerPrincipal, boxId: string, body: unknown): Promise<LendAccountsResponse> {
-    const run = this.chain(this.lending, boxId, () => this.lendNow(principal, boxId, body));
+    const run = this.lending.run(boxId, () => this.lendNow(principal, boxId, body).finally(() => this.releaseDeadlines(boxId)));
     this.track(run);
     return run;
   }
@@ -372,6 +374,7 @@ export class AccountLends {
     const createdAt = new Date(this.now()).toISOString();
     const created: StoredAccountLend[] = [];
     const extended = new Set<string>();
+    this.extending.set(boxId, extended);
     const updated = await this.deps.records.update(boxId, (next) => {
       created.length = 0;
       extended.clear();
@@ -640,6 +643,8 @@ export class AccountLends {
     const delay = Number.isFinite(expiresAt) ? Math.max(0, expiresAt - this.now()) : 0;
     runtime.deadline = setTimeout(() => {
       runtime.deadline = null;
+      // An approved new end time is on its way: `lend` arms this again once it is over.
+      if (this.extending.get(runtime.boxId)?.has(runtime.lendId)) return;
       // Read again: an extension may have landed since this was armed, or be landing now.
       const limit = Date.parse(activeLends(this.deps.registry.get(runtime.boxId)).find((lend) => lend.id === runtime.lendId)?.expiresAt ?? "");
       if (limit > this.now()) {
@@ -687,6 +692,16 @@ export class AccountLends {
     for (const id of ids) {
       const runtime = this.runtimes.get(id);
       if (runtime) this.armDeadline(runtime, Date.parse(expiresAt));
+    }
+  }
+
+  /** The box's `lend` is over: a lend whose deadline passed during it goes by the end time its record has. */
+  private releaseDeadlines(boxId: string): void {
+    const ids = this.extending.get(boxId) ?? new Set<string>();
+    this.extending.delete(boxId);
+    for (const lend of activeLends(this.deps.registry.get(boxId))) {
+      const runtime = ids.has(lend.id) ? this.runtimes.get(lend.id) : undefined;
+      if (runtime && runtime.deadline === null) this.armDeadline(runtime, Date.parse(lend.expiresAt));
     }
   }
 
@@ -818,6 +833,8 @@ export class AccountLends {
     if (record.purpose === "machine") {
       const ids = activeLends(record).map((lend) => lend.id);
       if (ids.length > 0) this.endQuietly(boxId, ids, "box-released");
+      // Its project's chats read no login there any more.
+      else if (this.keptForChats.has(boxId)) this.track(this.cleanUp(boxId));
     }
   }
 
@@ -975,20 +992,7 @@ export class AccountLends {
   /** Run `job` after the box's earlier file work; a failure is the caller's, not the queue's. */
   private serial<T>(boxId: string, job: () => Promise<T>): Promise<T> {
     // Nothing reaches a box once the service stopped.
-    return this.chain(this.queues, boxId, () => (this.stopped ? Promise.reject(stopping()) : job()));
-  }
-
-  private chain<T>(queues: Map<string, Promise<unknown>>, key: string, job: () => Promise<T>): Promise<T> {
-    const run = (queues.get(key) ?? Promise.resolve()).then(job);
-    const tail = run.then(
-      () => undefined,
-      () => undefined
-    );
-    queues.set(key, tail);
-    void tail.then(() => {
-      if (queues.get(key) === tail) queues.delete(key);
-    });
-    return run;
+    return this.queue.run(boxId, () => (this.stopped ? Promise.reject(stopping()) : job()));
   }
 
   /** The chat is known to be gone: with no session list, nothing is known. */

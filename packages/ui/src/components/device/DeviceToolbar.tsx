@@ -1,8 +1,8 @@
 /**
- * The Device panel's controls (spec §10.1): a compact vertical rail beside the device with its
+ * The Device panel's controls: a compact vertical rail beside the device with its
  * tooltips on the left (t3code's `DeviceControlsRail`), or a bottom bar on a phone. Every disabled
- * control says why in its tooltip. Fold controls appear for Android foldables. More holds Restart
- * app (the daemon's user action), Copy device key, Release and Power off.
+ * control says why in its tooltip. Fold controls appear for Android foldables and the iPhone Duo.
+ * More holds Restart app (the daemon's user action), Copy device key, Release and Power off.
  */
 
 import React from "react";
@@ -29,8 +29,8 @@ import { AdaptiveMenu } from "../ui/adaptive-menu";
 import { DropdownItem, DropdownSeparator } from "../ui/dropdown";
 import { Tooltip, useTooltip } from "../ui/tooltip";
 import { DeviceDuoGlyph } from "./three/DeviceDuoGlyph";
-import type { AndroidFoldPosture } from "./three/DeviceAndroidFoldControls";
 import type { DeviceButton } from "./stream";
+import type { DuoPose } from "./stream/types";
 
 export type ToolbarLayout = "rail" | "bar";
 
@@ -41,6 +41,20 @@ export interface ToolbarControl {
   reason?: string | null;
 }
 
+/** The fold controls of a foldable: one button per pose it can take. */
+export interface ToolbarFold extends ToolbarControl {
+  poses: readonly DuoPose[];
+  /** The pose the device is in (or on its way to); null while unknown. */
+  pose: DuoPose | null;
+  /** Folding moves the 3D model, not the device. */
+  modelOnly?: boolean;
+  /** Why the last fold failed. */
+  error: string | null;
+  onChange: (pose: DuoPose) => void;
+}
+
+const FOLD_LABELS: Record<DuoPose, string> = { closed: "Fold", book: "Half open", open: "Unfold", laptop: "Laptop stand", tent: "Tent stand" };
+
 export interface DeviceToolbarProps {
   layout: ToolbarLayout;
   platform: "ios" | "android";
@@ -50,8 +64,8 @@ export interface DeviceToolbarProps {
   rotate: ToolbarControl & { onRotate: () => void };
   screenshot: ToolbarControl & { pending: boolean; onShot: (download: boolean) => void };
   keyboard: ToolbarControl & { active: boolean; onToggle: () => void };
-  view: { mode: "3d" | "flat"; unavailable: string | null; enabled: boolean; onMode: (mode: "3d" | "flat") => void; onReset?: () => void };
-  fold?: { posture: AndroidFoldPosture | null; pending: boolean; enabled: boolean; error: string | null; onChange: (posture: "closed" | "opened") => void };
+  view: { mode: "3d" | "flat"; unavailable: string | null; onMode: (mode: "3d" | "flat") => void; onReset?: () => void };
+  fold?: ToolbarFold;
   more: { onRelease: () => void; onPowerOff: () => void; onCopyKey: () => void; releasing: boolean; onRestartApp: () => void; restarting: boolean };
 }
 
@@ -128,7 +142,7 @@ function Divider({ layout }: { layout: ToolbarLayout }) {
 const ICON = { size: 16, strokeWidth: 1.8, "aria-hidden": true } as const;
 
 export function DeviceToolbar(props: DeviceToolbarProps): React.ReactElement {
-  const { layout } = props;
+  const { layout, fold } = props;
   const group = cn(
     // The border keeps the rail's height as `railToolbarHeight` counts it.
     "pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-xl border border-transparent bg-neutral-900 p-1",
@@ -186,7 +200,7 @@ export function DeviceToolbar(props: DeviceToolbarProps): React.ReactElement {
         <ToolbarButton
           layout={layout}
           label={props.view.mode === "3d" ? "Show flat" : "Show in 3D"}
-          control={{ enabled: props.view.enabled && (props.view.mode === "3d" || props.view.unavailable === null), reason: props.view.unavailable }}
+          control={{ enabled: props.view.mode === "3d" || props.view.unavailable === null, reason: props.view.unavailable }}
           onClick={() => props.view.onMode(props.view.mode === "3d" ? "flat" : "3d")}
         >
           {props.view.mode === "3d" ? <Smartphone {...ICON} /> : <Box {...ICON} />}
@@ -225,31 +239,25 @@ export function DeviceToolbar(props: DeviceToolbarProps): React.ReactElement {
           </DropdownItem>
         </AdaptiveMenu>
       </div>
-      {props.fold ? (
-        <div className={group} aria-label="Fold controls">
-          <ToolbarButton
-            layout={layout}
-            label="Fold"
-            control={{ enabled: props.fold.enabled && !props.fold.pending, reason: props.fold.pending ? "Folding…" : props.fold.error }}
-            pressed={props.fold.posture === "closed"}
-            onClick={() => props.fold?.onChange("closed")}
-          >
-            <DeviceDuoGlyph pose="closed" />
-          </ToolbarButton>
-          <ToolbarButton
-            layout={layout}
-            label="Unfold"
-            control={{ enabled: props.fold.enabled && !props.fold.pending, reason: props.fold.pending ? "Unfolding…" : props.fold.error }}
-            pressed={props.fold.posture === "opened"}
-            onClick={() => props.fold?.onChange("opened")}
-          >
-            <DeviceDuoGlyph pose="open" />
-          </ToolbarButton>
+      {fold ? (
+        <div className={group} role="group" aria-label="Fold controls">
+          {fold.poses.map((pose) => (
+            <ToolbarButton
+              key={pose}
+              layout={layout}
+              label={fold.modelOnly ? `${FOLD_LABELS[pose]} the 3D model` : FOLD_LABELS[pose]}
+              control={fold}
+              pressed={fold.pose === pose}
+              onClick={() => fold.onChange(pose)}
+            >
+              <DeviceDuoGlyph pose={pose} />
+            </ToolbarButton>
+          ))}
         </div>
       ) : null}
-      {props.fold?.error ? (
+      {fold?.error ? (
         <span role="alert" className="max-w-[8rem] text-center text-micro leading-tight text-danger">
-          {props.fold.error}
+          {fold.error}
         </span>
       ) : null}
     </div>

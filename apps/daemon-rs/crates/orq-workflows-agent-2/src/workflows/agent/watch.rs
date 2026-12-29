@@ -1,13 +1,19 @@
 //! Port of apps/daemon/src/workflows/agent/watch.ts
 //!
-//! Watching an unattended agent (spec §5.5).
+//! Watching an unattended agent.
 //!
 //! Event-driven: the watcher subscribes to the daemon bus (`api.subscribe`) and re-reads the session summary and thread on every event
 //! about its session, plus a safety re-read every 10 s: a parked Claude turn writes its usage-limit warning without moving the summary.
 //! No sleeps: every wait is the injected clock's timer or a bus event.
 //!
-//! What it decides, in order, on every observation (only rows / turns after the block's baseline):
-//!   1. an account failure (usage limit / auth, `failure_reason_of_activity`) → the failover loop (§5.4);
+//! While a busy account switch is in flight on the chat (`summary.account_switch`) it decides nothing: the daemon stops the turn itself,
+//! refuses answers meanwhile, and continues the work on the other account. A goal it paused has a minute to go on before the stopped turn
+//! counts; that wait is handed out ([`WatchOutcome::GoalResume`]) for the caller to persist and pass back, so a new watch after a restart
+//! keeps it.
+//!
+//! What it decides, in order, on every other observation (only rows / turns after the block's baseline):
+//!   0. the chat runs on another account than the caller knows → [`WatchOutcome::Account`], before anything is put on it;
+//!   1. an account failure (usage limit / auth, `failure_reason_of_activity`) → the failover loop;
 //!   2. an open question → answer it (never /dismiss), message-mode ones too;
 //!   3. an open approval (should not happen under full access) → accept;
 //!   4. a plan card on a settled turn (the model called ExitPlanMode anyway) → implement it;
@@ -24,15 +30,16 @@
 //!
 //! and `maxMinutes` / the run's cancel end the watch from outside.
 //!
-//! The watcher itself performs NO side effect: it returns what to do, and the executor persists its `WaitingOn` before doing it (§5.8).
+//! The watcher itself performs NO side effect: it returns what to do, and the executor persists its `WaitingOn` before doing it.
 use super::classify::{
     AgentBaseline, activity_line, agent_error_message, failure_after_baseline, is_new_turn, is_settled, items_after_baseline,
 };
 use indexmap::IndexSet;
-use orq_api_5::api_pkg::SessionSummary;
+use orq_api_5::api_pkg::{SYSTEM_ACCOUNT_ID, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ActivityFailureReason, ApprovalDecision, PendingApproval, PendingUserInput, ThreadItem, ThreadMessageRole, ThreadSessionStatus,
-    ThreadSnapshotPayload, TurnState, agent_chat_routes, is_plan_implementation_message,
+    ActivityFailureReason, AgentGoalStatus, ApprovalDecision, ChatBusySwitchGoal, ChatBusySwitchState, IDENTITY_CHANGED_ACTIVITY_KIND,
+    PendingApproval, PendingUserInput, ThreadItem, ThreadMessageRole, ThreadSessionStatus, ThreadSnapshotPayload, TurnState,
+    agent_chat_routes, failure_reason_of_activity, is_plan_implementation_message,
 };
 use orq_chat_client_1::chat_client::{ChatActivityRung, DaemonApi, expect_ok, list_sessions, read_thread, resolve_chat_activity};
 use orq_config_3::config_pkg::AgentWatchLoopsPolicy;
@@ -43,6 +50,7 @@ use rt::abort::AbortSignal;
 use rt::date::{self, Date};
 use rt::events::Subscription;
 use rt::{Deferred, Error, Result, json, num, str16};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -53,15 +61,31 @@ const QUIET_MS: f64 = 5_000.0;
 const WAKE_QUIET_MS: f64 = 90_000.0;
 /// How long only watch loops must remain before [`AgentWatchLoopsPolicy::Finish`] finishes.
 const MONITOR_GRACE_MS: f64 = 60_000.0;
+/// How long a goal a busy account switch paused may take to go on: `/goal resume` opens no turn, and starts the session first.
+const GOAL_RESUME_MS: f64 = 60_000.0;
 /// The safety re-read, whatever the bus says.
 const REREAD_MS: f64 = 10_000.0;
 /// At most one `activity` update per this long.
 const ACTIVITY_THROTTLE_MS: f64 = 2_000.0;
 
+/// The goal a busy account switch paused and sets going again after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalResumeWait {
+    /// ISO time: past it the stopped turn counts.
+    pub until: String,
+    /// The thread's last turn meanwhile.
+    pub turn_id: Option<String>,
+}
+
 /// What [`watch_agent`] ends on: what the executor does next.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WatchOutcome {
     Done,
+    /// The chat's account is not `input.account_id`: a user switched it. Watch on with this one.
+    Account { account_id: String },
+    /// `input.goal_resume` changed: persist it and watch on with this one (`None`: over).
+    GoalResume { wait: Option<GoalResumeWait> },
     Failure { failure: ActivityFailureReason },
     Question { request: PendingUserInput },
     Approval { request: PendingApproval },
@@ -87,6 +111,10 @@ pub struct WatchInput {
     pub when_only_watch_loops_remain: AgentWatchLoopsPolicy,
     /// Request ids this block already answered (a snapshot may list one for a moment longer).
     pub handled: IndexSet<String>,
+    /// The account the caller believes the chat runs on ("system" for the CLI's own login). `None`: not checked.
+    pub account_id: Option<String>,
+    /// The wait the last [`WatchOutcome::GoalResume`] handed out.
+    pub goal_resume: Option<GoalResumeWait>,
     pub on_activity: Option<Rc<dyn Fn(&str)>>,
     pub logger: Option<Rc<dyn WorkflowLogger>>,
 }
@@ -220,7 +248,7 @@ fn is_idle(obs: &Observation) -> bool {
         return false;
     }
     // A busy account switch fences the chat's turns until it ends (`agent-chat/busy-switch.ts`).
-    if s.account_switch.as_ref().is_some_and(Option::is_some) {
+    if switch_in_flight(s).is_some() {
         return false;
     }
     let head = &snap.head.session;
@@ -282,7 +310,7 @@ pub async fn actionable_plan_markdown(
     None
 }
 
-/// §5.5: the answers an unattended block gives, by question id: a custom answer where allowed, else "(Recommended)", else the first
+/// The answers an unattended block gives, by question id: a custom answer where allowed, else "(Recommended)", else the first
 /// option.
 pub fn autonomous_answers(request: &PendingUserInput) -> Map<String, Value> {
     let mut answers = Map::new();
@@ -304,7 +332,7 @@ pub fn autonomous_answers(request: &PendingUserInput) -> Map<String, Value> {
     answers
 }
 
-/// §5.5: an approval is accepted (a one-shot grant, never "always": OpenCode's is directory-wide).
+/// An approval is accepted (a one-shot grant, never "always": OpenCode's is directory-wide).
 pub fn autonomous_decision(request: &PendingApproval) -> String {
     let offered: Vec<_> = request.options.iter().flatten().map(|o| o.decision).collect();
     let decision = match offered.first() {
@@ -314,6 +342,36 @@ pub fn autonomous_decision(request: &PendingApproval) -> String {
         _ => &ApprovalDecision::Accept,
     };
     decision.as_str().to_owned()
+}
+
+fn turn_failed(state: Option<TurnState>) -> bool {
+    is_settled(state) && state != Some(TurnState::Completed)
+}
+
+/// The busy account switch in flight on the chat.
+fn switch_in_flight(s: &SessionSummary) -> Option<&ChatBusySwitchState> {
+    s.account_switch.as_ref()?.as_ref()
+}
+
+fn last_turn_id(snap: &ThreadSnapshotPayload) -> Option<&str> {
+    snap.turns.last()?.turn_id.as_deref()
+}
+
+/// The account the thread's news is about: the one its newest failure row after the baseline was written under (a switch row after it
+/// names the account it left), else the one the chat runs on.
+fn reported_account(snap: &ThreadSnapshotPayload, baseline: &AgentBaseline) -> String {
+    let named = |account_id: &str| json::non_empty(Some(account_id)).unwrap_or(SYSTEM_ACCOUNT_ID).to_owned();
+    let after = items_after_baseline(&snap.items, baseline);
+    let mut account_id = snap.head.account_id.as_str();
+    for item in after.iter().rev().filter_map(ThreadItem::as_activity) {
+        if failure_reason_of_activity(item).is_some() {
+            return named(account_id);
+        }
+        if item.activity_kind == IDENTITY_CHANGED_ACTIVITY_KIND {
+            account_id = json::get_str(&item.payload, &["previousAccountId"]).unwrap_or_default();
+        }
+    }
+    named(&snap.head.account_id)
 }
 
 /// Watches a session until something needs doing, the work is done, the deadline passes or the run is cancelled.
@@ -328,6 +386,9 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
     // Background work this watch saw running, and when it was first seen gone (`background_ended_at`).
     let mut saw_background = false;
     let mut background_gone_at: Option<f64> = None;
+    // What the caller persisted; a difference from it is handed out.
+    let held_goal = &input.goal_resume;
+    let mut goal_resume = held_goal.clone();
     let mut last_activity: Option<String> = None;
     let mut last_activity_at = f64::NEG_INFINITY;
     loop {
@@ -346,8 +407,36 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
         if obs.as_ref().is_some_and(|obs| obs.gone) {
             return WatchOutcome::Closed;
         }
-        if let Some(Observation { summary: Some(s), snapshot: Some(snap), .. }) = &obs {
+        if let Some(switch) = obs.as_ref().and_then(|obs| obs.summary.as_ref()).and_then(switch_in_flight) {
+            done_since = None;
+            done_key = None;
+            monitor_since = None;
+            goal_resume = (switch.goal == Some(ChatBusySwitchGoal::Continuing)).then(|| GoalResumeWait {
+                until: Date::new(clock.now().get_time() + GOAL_RESUME_MS).to_iso_string().unwrap_or_default(),
+                turn_id: obs.as_ref().and_then(|obs| last_turn_id(obs.snapshot.as_ref()?)).map(str::to_owned),
+            });
+            // Its end moves with the switch: handed out again only once the switch is over.
+            if goal_resume.as_ref().map(|wait| &wait.turn_id) != held_goal.as_ref().map(|wait| &wait.turn_id) {
+                return WatchOutcome::GoalResume { wait: goal_resume };
+            }
+        } else if let Some(Observation { summary: Some(s), snapshot: Some(snap), .. }) = &obs {
             let at = clock.now().get_time();
+
+            // Before any other answer: the caller would watch on with the end this wait had when the switch began.
+            let goal_paused =
+                s.chat.goal.as_ref().and_then(Option::as_ref).is_some_and(|goal| goal.status == AgentGoalStatus::Paused && !goal.continuing);
+            goal_resume =
+                goal_resume.filter(|wait| at < date::parse(&wait.until) && goal_paused && last_turn_id(snap) == wait.turn_id.as_deref());
+            if goal_resume != *held_goal {
+                return WatchOutcome::GoalResume { wait: goal_resume };
+            }
+
+            if let Some(expected) = &input.account_id {
+                let account_id = reported_account(snap, baseline);
+                if account_id != *expected {
+                    return WatchOutcome::Account { account_id };
+                }
+            }
 
             if let Some(failure) = failure_after_baseline(snap, baseline) {
                 return WatchOutcome::Failure { failure };
@@ -392,13 +481,15 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
                 let session_error =
                     s.chat_session_status == Some(ThreadSessionStatus::Error) && snap.head.session.status == ThreadSessionStatus::Error;
                 let latest_state = latest.map(|latest| latest.state);
-                let failed_turn = new_turn && is_settled(latest_state) && latest_state != Some(TurnState::Completed);
+                // The summary may still name the turn a switch stopped when the thread already has the one that continues.
+                let thread_agrees = snap.turns.last().is_none_or(|last| turn_failed(Some(last.state)));
+                let failed_turn = new_turn && goal_resume.is_none() && turn_failed(latest_state) && thread_agrees;
                 if failed_turn || (session_error && (new_turn || baseline.session_status.as_deref() != Some("error"))) {
                     return WatchOutcome::Failed { message: agent_error_message(Some(snap), baseline) };
                 }
             }
 
-            let completed = latest.filter(|latest| new_turn && latest.state == TurnState::Completed && snap_quiet);
+            let completed = latest.filter(|latest| new_turn && goal_resume.is_none() && latest.state == TurnState::Completed && snap_quiet);
             match completed {
                 Some(latest) if matches!(rung, ChatActivityRung::Completed | ChatActivityRung::PlanReady) => {
                     monitor_since = None;
@@ -415,7 +506,7 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
                     let completed_at = latest.completed_at.as_deref().map_or(f64::NAN, date::parse);
                     // An unreadable `completed_at` (NaN) may be before the work's end.
                     let wake_may_come = ended_at.is_some_and(|ended_at| completed_at.is_nan() || completed_at < ended_at);
-                    let quiet = if wake_may_come { QUIET_MS.max(WAKE_QUIET_MS) } else { QUIET_MS };
+                    let quiet = if wake_may_come { WAKE_QUIET_MS } else { QUIET_MS };
                     if at - since >= quiet {
                         return WatchOutcome::Done;
                     }
@@ -425,11 +516,10 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
                     done_since = None;
                     done_key = None;
                     let since = *monitor_since.get_or_insert(at);
-                    let grace = MONITOR_GRACE_MS.max(QUIET_MS);
-                    if at - since >= grace {
+                    if at - since >= MONITOR_GRACE_MS {
                         return WatchOutcome::Done;
                     }
-                    next_wake = next_wake.min(since + grace);
+                    next_wake = next_wake.min(since + MONITOR_GRACE_MS);
                 }
                 _ => {
                     done_since = None;

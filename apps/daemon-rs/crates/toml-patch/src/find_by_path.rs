@@ -38,10 +38,6 @@ pub(crate) fn key_to_path(key: &[String]) -> Path {
     key.iter().cloned().map(PathPart::Key).collect()
 }
 
-fn starts_with(path: &[PathPart], key: &[PathPart]) -> bool {
-    path.starts_with(key)
-}
-
 pub(crate) fn find_by_path(node: &Node, path: &[PathPart]) -> Result<Node> {
     try_find_by_path(node, path).ok_or_else(|| Error::new(format!("Node not found at {}", join_path(path))))
 }
@@ -80,7 +76,7 @@ pub(crate) fn try_find_by_path(node: &Node, path: &[PathPart]) -> Option<Node> {
             key.push(PathPart::Index(item_index));
         }
 
-        if !key.is_empty() && starts_with(path, &key) {
+        if !key.is_empty() && path.starts_with(&key) {
             let remaining = &path[key.len()..];
             let found = if node.is_document() && item.is_table_array() && !remaining.is_empty() {
                 // Sub-tables and sub-arrays of this entry are its siblings in the document: everything up to the
@@ -101,7 +97,7 @@ pub(crate) fn try_find_by_path(node: &Node, path: &[PathPart]) -> Option<Node> {
             }
         } else if (item.is_kv() || inline_kv.is_some())
             && key.len() > path.len()
-            && starts_with(&key, path)
+            && key.starts_with(path)
             && prefix_candidate.is_none()
         {
             prefix_candidate = Some(item.clone());
@@ -136,7 +132,7 @@ fn find_by_path_in_aot_scope(
             key.push(PathPart::Index(*next));
             *next += 1;
         }
-        if starts_with(remaining, &key)
+        if remaining.starts_with(&key)
             && let Some(found) = try_find_by_path(item, &remaining[key.len()..])
         {
             return Some(found);

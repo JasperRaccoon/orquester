@@ -1,3 +1,4 @@
+import { headChars } from "@orquester/api";
 import type {
   FsFilesResponse,
   FsProjectFile,
@@ -15,7 +16,7 @@ import {
   parseGlobList
 } from "@orquester/config/glob";
 import { spawn } from "node:child_process";
-import { lstatSync, type Dirent } from "node:fs";
+import { lstatSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { lstat, open, readdir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
@@ -58,7 +59,7 @@ export class FsSearchError extends Error {
 }
 
 // boxes: the seams below let `boxes/remote/fs/search.ts` run the same listers, ripgrep
-// argument building, output parsing and node engine against a box project (spec §8.7).
+// argument building, output parsing and node engine against a box project.
 // Every one is optional and defaults to this host's own spawn and node:fs, unchanged.
 
 /** The parts of a spawned rg/git process the listers and the rg engine use (a ChildProcess fits). */
@@ -96,7 +97,6 @@ export interface NodeSearchSource {
  * vendored, generated or worktree tree can't crowd the project's own files out.
  */
 export async function listProjectFiles(
-  _fsRoot: string,
   root: string,
   options: { maxFiles?: number | string; includeIgnored?: boolean; signal?: AbortSignal } = {}
 ): Promise<FsFilesResponse> {
@@ -139,39 +139,27 @@ export async function listProjectFiles(
     candidates = preferred && !includeIgnored ? preferred : await walkCandidates(rootPath, maxFiles, checkAbort);
   }
 
-  let preferredSet: Set<string> | null = null;
-  if (preferred && includeIgnored) {
-    preferredSet = new Set(preferred.paths);
-    if (candidates.truncated) {
-      // A gather that stopped early (walk depth, scan ceiling) may have missed some.
-      const gathered = new Set(candidates.paths);
-      const missing = preferred.paths.filter((path) => !gathered.has(path));
-      if (missing.length > 0) candidates = { paths: candidates.paths.concat(missing), truncated: true };
-    }
-  }
-  const selected = selectListing(candidates.paths, maxFiles, preferredSet);
-  const files = await statCandidates(rootPath, selected, verifyParent, checkAbort);
+  const selected = selectListing(candidates, maxFiles, includeIgnored ? preferred : null);
+  const files = await statCandidates(rootPath, selected.paths, verifyParent, checkAbort);
   checkAbort();
   files.sort((a, b) => a.path.localeCompare(b.path));
-  return { root: rootPath, files, truncated: candidates.truncated || candidates.paths.length > maxFiles };
+  return { root: rootPath, files, truncated: selected.truncated };
 }
 
-export async function searchProjectFiles(
-  fsRoot: string,
-  root: string,
-  options: {
-    query: string;
-    caseSensitive?: boolean;
-    wholeWord?: boolean;
-    regex?: boolean;
-    include?: string;
-    exclude?: string;
-    maxResults?: number | string;
-    /** Search gitignored files too. `.git` and `node_modules` stay excluded. */
-    includeIgnored?: boolean;
-    signal?: AbortSignal;
-  }
-): Promise<FsSearchResponse> {
+export interface SearchProjectFilesOptions {
+  query: string;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  regex?: boolean;
+  include?: string;
+  exclude?: string;
+  maxResults?: number | string;
+  /** Search gitignored files too. `.git` and `node_modules` stay excluded. */
+  includeIgnored?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function searchProjectFiles(fsRoot: string, root: string, options: SearchProjectFilesOptions): Promise<FsSearchResponse> {
   if (!options.query) throw new FsSearchError(400, "INVALID_REQUEST", "q required.", "query");
   if (options.query.length > SEARCH_QUERY_LIMIT) {
     throw new FsSearchError(400, "INVALID_REQUEST", `q must be ${SEARCH_QUERY_LIMIT} characters or fewer.`, "query");
@@ -353,11 +341,6 @@ export async function searchWithNode(root: string, opts: NodeSearchOpts): Promis
       commitSeq += 1;
       if (!result || stop) continue; // no matches, or budget already spent — drop
       const budget = opts.maxResults - totalMatches;
-      if (budget <= 0) {
-        limitHit = true;
-        stop = true;
-        continue;
-      }
       if (result.matches.length > budget) {
         result.matches = result.matches.slice(0, budget);
         result.truncated = true;
@@ -431,7 +414,6 @@ export async function searchWithNode(root: string, opts: NodeSearchOpts): Promis
     fail(error);
   }
   await Promise.allSettled([...active]);
-  drainCommits(); // flush any scans that settled out of order after the walk finished
   if (firstError !== null) throw firstError;
   // Final backstop: a request that aborted/timed-out just as the last scans settled
   // (nothing left to re-check it) must surface 499/504, never a success payload.
@@ -564,21 +546,7 @@ function rgFieldBytes(field: RgTextField): Buffer {
  * shape matches the node engine, then reuses formatLineMatch() for windowing.
  */
 async function searchWithRipgrep(fsRoot: string, root: string, opts: RipgrepOpts): Promise<FsSearchResponse> {
-  // A positive rg glob overrides ignore rules (`-g '*.ts'` also searches a gitignored
-  // `x.ts`). While ignored files are hidden, an include glob therefore needs the set of
-  // visible files (`rg --files` with the same ignore rules, cheap next to the search)
-  // to drop such matches before they count. Without that set (lister failed or hit its
-  // ceiling) the includes are matched in Node instead: correct, but rg then reads every
-  // visible file.
-  let visible: Set<string> | null = null;
-  let includesInNode = false;
-  if (!opts.includeIgnored && opts.globs && opts.globs.include.length > 0) {
-    const listing = await listWithRipgrep(root, false, opts.signal).catch(() => null);
-    if (opts.signal.aborted) throw opts.makeAbortError();
-    if (listing && !listing.truncated) visible = new Set(listing.paths);
-    else includesInNode = true;
-  }
-  const collected = await runRipgrep(root, opts, visible, includesInNode);
+  const collected = await runRipgrep(root, opts);
 
   // A request aborted/timed-out AFTER runRipgrep resolves (e.g. during the stat loop
   // below) has no other checkpoint — without these the engine would still resolve a
@@ -613,13 +581,24 @@ async function searchWithRipgrep(fsRoot: string, root: string, opts: RipgrepOpts
   return { files: collected.files, totalMatches: collected.totalMatches, limitHit: collected.limitHit, tool: "rg" };
 }
 
-export function runRipgrep(
+export async function runRipgrep(
   root: string,
   opts: RipgrepOpts,
-  visible: Set<string> | null,
-  includesInNode: boolean,
   spawnIn?: SearchSpawn
 ): Promise<{ files: FsSearchFileResult[]; totalMatches: number; limitHit: boolean }> {
+  // A positive rg glob overrides ignore rules (`-g '*.ts'` also searches a gitignored
+  // `x.ts`). While ignored files are hidden, an include glob therefore needs the set of
+  // visible files (`rg --files` with the same ignore rules, cheap next to the search)
+  // to drop such matches before they count. Without that set (lister failed or hit its
+  // ceiling) the includes are matched in Node instead: correct, but rg then reads every
+  // visible file.
+  let visible: Set<string> | null = null;
+  let includesInNode = false;
+  if (!opts.includeIgnored && opts.globs && opts.globs.include.length > 0) {
+    const listing = await listWithRipgrep(root, false, opts.signal, spawnIn).catch(() => null);
+    if (listing && !listing.truncated) visible = new Set(listing.paths);
+    else includesInNode = true;
+  }
   return new Promise((resolveResult, rejectResult) => {
     if (opts.signal.aborted) {
       rejectResult(opts.makeAbortError());
@@ -646,7 +625,7 @@ export function runRipgrep(
     // the raw user field it came from, so a glob-parse failure — whose stderr echoes that
     // same argument string — can be attributed back to "include"/"exclude" for the UI.
     const fieldByGlob = new Map<string, "include" | "exclude">();
-    // See searchWithRipgrep: drop matches in files the ignore rules hide, or match the
+    // As decided above: drop matches in files the ignore rules hide, or match the
     // includes here when they are not handed to rg. Exclusions only remove files, so
     // they always go to rg.
     const nodeGlobs = includesInNode ? opts.globs : null;
@@ -660,20 +639,13 @@ export function runRipgrep(
       }
       return checkedAllowed;
     };
-    // Glob ORDER: user includes, then user excludes, then the built-in `!.git`/
-    // `!node_modules` LAST. rg applies "later glob wins", so the built-ins always
-    // override any user glob (parity with the node walker, which cannot descend into
-    // SKIP_DIRS). This diverges from VS Code, where the user could re-include
-    // node_modules; here they cannot — a deliberate round-1 non-goal.
+    // Glob ORDER: user includes, user excludes, then the built-in `!.git`/`!node_modules`
+    // LAST. rg applies "later glob wins", so users cannot re-include SKIP_DIRS (parity
+    // with the node walker).
     if (opts.globs) {
       const emit = (pattern: CompiledPattern, negate: boolean): void => {
-        // Restore the root-anchor that `source` drops: a slash-less rg glob matches the
-        // basename at any depth, so an anchored `/keep.ts` would widen to `**/keep.ts`
-        // and diverge from the node matcher (which anchors). Prefixing `/` keeps rg's
-        // gitignore-style anchoring aligned with the node engine. Escape `[`/`]` so rg
-        // treats them as literals — our glob grammar has no `[]` classes, so `file[1].ts`
-        // must match a literal `file[1].ts` on BOTH engines (and `file[.ts` must not
-        // become an rg parse error). rg 14 escapes a bracket as its own one-char class.
+        // Restore the root anchor `source` drops: a slash-less rg glob matches the basename
+        // at any depth, so `/keep.ts` would widen to `**/keep.ts`.
         const body = escapeRgBrackets(pattern.source);
         const glob = `${negate ? "!" : ""}${pattern.anchored ? "/" : ""}${body}`;
         fieldByGlob.set(glob, pattern.field ?? "include");
@@ -698,7 +670,7 @@ export function runRipgrep(
     let stdoutBuf = "";
     let stderrBuf = "";
     let settled = false;
-    let killedForLimit = false;
+    let searched = false;
 
     const finishOk = () => {
       if (settled) return;
@@ -716,7 +688,6 @@ export function runRipgrep(
     };
 
     const onAbort = () => {
-      killedForLimit = false;
       child.kill();
       finishErr(opts.makeAbortError());
     };
@@ -729,8 +700,10 @@ export function runRipgrep(
       try {
         msg = JSON.parse(line);
       } catch {
-        return; // begin/end/summary or a stray partial line — ignore
+        return; // a stray partial line — ignore
       }
+      // rg ends every search it ran with a summary, and prints none for a bad glob or regex.
+      if (msg.type === "summary") searched = true;
       if (msg.type !== "match" || !msg.data) return;
       const data = msg.data;
 
@@ -758,7 +731,6 @@ export function runRipgrep(
           if (current.matches.length > 0) current.truncated = true;
           else current = null;
           limitHit = true;
-          killedForLimit = true;
           child.kill();
           finishOk();
           return;
@@ -777,8 +749,9 @@ export function runRipgrep(
       }
     };
 
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
       if (settled) return;
       stdoutBuf += chunk;
       let nl: number;
@@ -790,8 +763,8 @@ export function runRipgrep(
       }
     });
 
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
       if (stderrBuf.length < 8192) stderrBuf += chunk;
     });
 
@@ -801,18 +774,15 @@ export function runRipgrep(
 
     child.on("close", (code) => {
       if (settled) return;
-      if (killedForLimit) {
-        finishOk();
-        return;
-      }
       if (stdoutBuf.length > 0) handleLine(stdoutBuf);
       if (settled) return;
-      // 0 = matches, 1 = no matches (both success); 2 = error.
-      if (code === 0 || code === 1) {
+      // 0 = matches, 1 = no matches (both success); 2 = error. An unreadable file or directory
+      // also exits 2, after the rest was searched: it is skipped, like in the node engine.
+      if (code === 0 || code === 1 || (code === 2 && searched)) {
         finishOk();
         return;
       }
-      const tail = stderrBuf.trim().split("\n").slice(-4).join(" ").slice(0, 500) || `ripgrep exited with code ${code}.`;
+      const tail = headChars(stderrBuf.trim().split("\n").slice(-4).join(" "), 500) || `ripgrep exited with code ${code}.`;
       // A bad `-g` glob and a bad regex both exit 2; distinguish by stderr so the
       // client can annotate the right field. Check glob first — rg's glob error text
       // ("error parsing glob '…'") also matches the regex pattern below.
@@ -828,41 +798,6 @@ export function runRipgrep(
       finishErr(new FsSearchError(400, isRegexError ? "INVALID_REQUEST" : "FS_ERROR", tail));
     });
   });
-}
-
-/**
- * Classify one dirent of an already-inside-root directory into a directory to
- * descend or a regular file to process, preserving the sandbox invariant WITHOUT any
- * realpath chain (the walk hotspot).
- *
- * Symlinks are SKIPPED entirely — files and directories alike — matching ripgrep's
- * default (no `-L`), so the two engines see the identical file set. This is also the
- * sandbox guarantee (a symlink is the only dirent that could point outside the root)
- * AND the cycle guard: a self-referential link (`self -> .`) or an in-tree link
- * (`docs-link -> docs`) would otherwise re-walk the tree, re-emitting the same files
- * until the cap. A non-symlink child of an inside-root directory cannot escape the
- * root — its realpath is `realpath(dir)` joined with the name, still under the root —
- * so such dirents are trusted via `dirent.isFile()`/`isDirectory()` (no realpath,
- * files `stat`'d only for their size).
- */
-type DirentResolution =
-  | { kind: "dir"; dir: string }
-  | { kind: "file"; safePath: string; candidate: string; size: number }
-  | null;
-
-async function resolveDirent(dir: string, dirent: Dirent): Promise<DirentResolution> {
-  if (dirent.isSymbolicLink()) return null; // never follow symlinks (parity, sandbox, cycle guard)
-  if (dirent.isDirectory()) {
-    if (SKIP_DIRS.has(dirent.name)) return null;
-    return { kind: "dir", dir: join(dir, dirent.name) };
-  }
-  if (dirent.isFile()) {
-    const candidate = join(dir, dirent.name);
-    const info = await stat(candidate).catch(() => null); // regular file — stat only for size
-    if (!info) return null;
-    return { kind: "file", safePath: candidate, candidate, size: info.size };
-  }
-  return null; // fifo/socket/blockdev/etc.
 }
 
 /** The node engine's files: git's visible files when ignored ones are hidden, else a DFS walk. */
@@ -897,7 +832,12 @@ async function* listedFileEntries(
   }
 }
 
-/** Depth-first walk of every regular file under `dir`, siblings in byte order. */
+/**
+ * Depth-first walk of every regular file under `dir`, siblings in byte order.
+ *
+ * Symlinks are never followed: rg parity, sandbox guarantee (only a link can leave the
+ * root; any other child of an inside-root directory is still under it), cycle guard.
+ */
 async function* walkFileEntries(root: string, dir: string, checkAbort: () => void): AsyncGenerator<NodeFileEntry> {
   checkAbort();
   let dirents;
@@ -912,15 +852,18 @@ async function* walkFileEntries(root: string, dir: string, checkAbort: () => voi
 
   for (const dirent of dirents) {
     checkAbort();
-    const resolved = await resolveDirent(dir, dirent);
-    if (!resolved) continue;
-    if (resolved.kind === "dir") {
-      yield* walkFileEntries(root, resolved.dir, checkAbort);
+    if (dirent.isSymbolicLink()) continue;
+    const candidate = join(dir, dirent.name);
+    if (dirent.isDirectory()) {
+      if (!SKIP_DIRS.has(dirent.name)) yield* walkFileEntries(root, candidate, checkAbort);
       continue;
     }
-    const rel = relative(root, resolved.candidate);
+    if (!dirent.isFile()) continue;
+    const info = await stat(candidate).catch(() => null);
+    if (!info) continue;
+    const rel = relative(root, candidate);
     if (!rel || rel === ".." || rel.startsWith(`..${sep}`)) continue;
-    yield { relPosix: rel.split(sep).join("/"), safePath: resolved.safePath, size: resolved.size };
+    yield { relPosix: rel.split(sep).join("/"), safePath: candidate, size: info.size };
   }
 }
 
@@ -929,7 +872,7 @@ async function* walkFileEntries(root: string, dir: string, checkAbort: () => voi
 /** Root-relative POSIX paths gathered for the listing, before selection and sizing. */
 export interface CandidatePaths {
   paths: string[];
-  /** True when gathering stopped at FILE_LIST_SCAN_CEILING. */
+  /** True when gathering stopped early: at FILE_LIST_SCAN_CEILING, or at the walk level that passed maxFiles. */
   truncated: boolean;
 }
 
@@ -997,7 +940,8 @@ export function runPathLister(
     };
     signal.addEventListener("abort", onAbort, { once: true });
 
-    child.stdout.on("data", (chunk: Buffer) => {
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.on("data", (chunk: Buffer) => {
       if (settled) return;
       const buffer = pending.length > 0 ? Buffer.concat([pending, chunk]) : chunk;
       // Decode up to the last terminator in one go; a multi-byte character can't
@@ -1023,8 +967,8 @@ export function runPathLister(
         }
       }
     });
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
       if (stderr.length < 8192) stderr += chunk;
     });
     child.on("error", (error) => {
@@ -1123,16 +1067,24 @@ async function walkCandidates(root: string, maxFiles: number, checkAbort: () => 
 }
 
 /**
- * Keep every path when they fit. Otherwise keep `preferred` paths first, then fill
- * the remaining room shallowest-first (byte order within the boundary depth).
+ * Keep every candidate when they fit. Otherwise keep the `preferred` paths first (with
+ * includeIgnored, the non-ignored files), then fill the remaining room shallowest-first
+ * (byte order within the boundary depth).
  */
-export function selectListing(paths: string[], maxFiles: number, preferred: Set<string> | null): string[] {
-  if (paths.length <= maxFiles) return paths;
+export function selectListing(candidates: CandidatePaths, maxFiles: number, preferred: CandidatePaths | null): CandidatePaths {
+  let { paths } = candidates;
+  if (preferred && candidates.truncated) {
+    // A gather that stopped early (walk depth, scan ceiling) may have missed some.
+    const gathered = new Set(paths);
+    paths = paths.concat(preferred.paths.filter((path) => !gathered.has(path)));
+  }
+  if (paths.length <= maxFiles) return { paths, truncated: candidates.truncated };
   let tiers = [paths];
   if (preferred) {
+    const preferredPaths = new Set(preferred.paths);
     const first: string[] = [];
     const rest: string[] = [];
-    for (const path of paths) (preferred.has(path) ? first : rest).push(path);
+    for (const path of paths) (preferredPaths.has(path) ? first : rest).push(path);
     tiers = [first, rest];
   }
   const selected: string[] = [];
@@ -1140,7 +1092,7 @@ export function selectListing(paths: string[], maxFiles: number, preferred: Set<
     appendShallowest(selected, tier, maxFiles - selected.length);
     if (selected.length >= maxFiles) break;
   }
-  return selected;
+  return { paths: selected, truncated: true };
 }
 
 /** Append up to `room` paths of `paths` to `out`, shallowest first. */
@@ -1240,13 +1192,13 @@ export interface Matcher {
 // cannot be driven into catastrophic backtracking.
 const WORD_CHAR = /[\p{L}\p{M}\p{N}_]/u;
 
-/** The code point that STARTS at `index`, or null when out of range. */
+/** Whether the code point starting at `index` is a word character; false out of range. */
 function wordCharAt(line: string, index: number): boolean {
   if (index < 0 || index >= line.length) return false;
   return WORD_CHAR.test(String.fromCodePoint(line.codePointAt(index)!));
 }
 
-/** The code point ENDING just before `index` (surrogate-aware), or null at the start. */
+/** Whether the code point ending before `index` (surrogate-aware) is a word character; false at the start. */
 function wordCharBefore(line: string, index: number): boolean {
   if (index <= 0) return false;
   const low = line.charCodeAt(index - 1);
@@ -1341,10 +1293,7 @@ export function createMatcher(query: string, caseSensitive: boolean, wholeWord: 
       for (;;) {
         index = folded.indexOf(needle, index);
         if (index === -1) return out;
-        // Map the folded hit back to the original line's offsets before recording it.
-        // The START uses the source code point's start; the END uses the LAST matched
-        // folded unit's source-code-point END, so a boundary falling inside an expanded
-        // fold (İ → "i̇") snaps to the code point's end instead of collapsing to zero.
+        // Back to the original offsets (see foldLine).
         const start = startMap[index];
         const end = endMap[index + needle.length - 1];
         if (!wholeWord || isWordBoundary(line, start, end)) out.push({ start, end });
@@ -1385,12 +1334,15 @@ function formatLineMatch(line: string, start: number, end: number): Omit<FsSearc
   const matchLength = end - start;
   if (line.length <= SEARCH_LINE_TEXT_LIMIT) return { text: line, start, end, column: start, matchLength };
 
-  const windowStart = Math.max(0, Math.min(start - 80, line.length - SEARCH_LINE_TEXT_LIMIT));
+  let windowStart = Math.max(0, Math.min(start - 80, line.length - SEARCH_LINE_TEXT_LIMIT));
+  // Neither end of the window splits a surrogate pair. The start moves towards the match, so the match's end stays inside.
+  if (windowStart > 0 && /[\uDC00-\uDFFF]/.test(line[windowStart]!)) windowStart += 1;
+  const text = headChars(line.slice(windowStart), SEARCH_LINE_TEXT_LIMIT);
   const adjustedStart = Math.max(0, start - windowStart);
   return {
-    text: line.slice(windowStart, windowStart + SEARCH_LINE_TEXT_LIMIT),
+    text,
     start: adjustedStart,
-    end: Math.min(SEARCH_LINE_TEXT_LIMIT, adjustedStart + matchLength),
+    end: Math.min(text.length, adjustedStart + matchLength),
     column: start,
     matchLength
   };

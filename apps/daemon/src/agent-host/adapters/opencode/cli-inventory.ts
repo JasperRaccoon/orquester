@@ -1,6 +1,6 @@
 /**
- * Agent host — the OpenCode **CLI fallback inventory** (spec §4.5 OpenCode,
- * "Catalogue fallbacks").
+ * Agent host — the OpenCode **CLI
+ * fallback inventory**.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/opencodeRuntime.ts`
  * (`loadInventoryFromCli`, `parseModelsCliOutput`, `parseAgentListCliOutput`,
@@ -13,8 +13,8 @@
  * opens. This is the machine-level answer: three CLI probes, no server, no
  * port, no session.
  *
- * **Sequential, not concurrent** — and this is the whole reason the spec says
- * so: every OpenCode CLI command opens the same shared SQLite database, and
+ * **Sequential, not concurrent** — and for one reason: every
+ * OpenCode CLI command opens the same shared SQLite database, and
  * running them together fails with `database is locked`. A non-zero exit gets
  * one retry after a second, for the same reason.
  *
@@ -24,9 +24,10 @@
  * buffer for some commands.
  */
 
+import { errorText } from "../../../error-text.ts";
 import type { AdapterLogger } from "../../adapter.ts";
 import { withDeadline } from "../../support/deadline.ts";
-import { spawnProviderChild, type ProviderChild } from "../../support/spawn.ts";
+import { describeExit, spawnProviderChild, type ProviderChild } from "../../support/spawn.ts";
 import type {
   OpenCodeAgentRow,
   OpenCodeModelRow,
@@ -71,7 +72,7 @@ async function runOpenCodeCli(input: RunOpenCodeCliInput): Promise<CliCommandRes
   try {
     child = input.spawn(input.args);
   } catch (error) {
-    return { stdout: "", code: -1, failure: describe(error) };
+    return { stdout: "", code: -1, failure: errorText(error) };
   }
 
   let stdout = "";
@@ -101,21 +102,13 @@ async function runOpenCodeCli(input: RunOpenCodeCliInput): Promise<CliCommandRes
       ...(input.signal !== undefined ? { signal: input.signal } : {})
     });
     if (reason.kind !== "exit") {
-      return { stdout, code: -1, failure: describeExitReason(reason) };
+      return { stdout, code: -1, failure: describeExit(reason) };
     }
     return { stdout, code: reason.code };
   } catch (error) {
     await child.kill().catch(() => undefined);
-    return { stdout, code: -1, failure: describe(error) };
+    return { stdout, code: -1, failure: errorText(error) };
   }
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function describeExitReason(reason: { kind: string }): string {
-  return reason.kind === "signal" ? "killed by a signal" : "failed to spawn";
 }
 
 // ---------------------------------------------------------------------------
@@ -164,11 +157,6 @@ function isSlugLine(line: string): boolean {
 /**
  * `opencode models --verbose` prints a `provider/model` slug line followed by
  * that model's pretty-printed JSON body.
- *
- * The `{`-guard is load-bearing, and T3 learned it the hard way: a body line
- * with no interior whitespace and a `/` in one of its values — an OpenRouter
- * model whose `id` is `vendor/model` — also matches `SLUG_LINE_RE`, which
- * would flush an empty body and silently drop the model.
  */
 function parseModelsCliOutput(stdout: string): ProviderListResponse {
   const providers = new Map<string, OpenCodeProviderRow>();
@@ -214,39 +202,18 @@ function parseModelsCliOutput(stdout: string): ProviderListResponse {
   flush();
 
   // A provider only appears in this output when it is usable, so the CLI's
-  // catalogue IS the connected list — which is what §4.5 infers login from.
+  // catalogue IS the connected list — which is what login is inferred from.
   return { all: [...providers.values()], connected: [...providers.keys()] };
 }
 
 /** `opencode agent list` — a `name (mode)` header, then its permission JSON. */
 function parseAgentListCliOutput(stdout: string): OpenCodeAgentRow[] {
-  const agents: OpenCodeAgentRow[] = [];
-  let header: { name: string; mode: string } | null = null;
-  let body: string[] = [];
-
-  const flush = (): void => {
-    if (header !== null) {
-      agents.push({
-        name: header.name,
-        mode: header.mode as OpenCodeAgentRow["mode"],
-        hidden: KNOWN_HIDDEN_AGENTS.has(header.name)
-      });
-    }
-    header = null;
-    body = [];
-  };
-
-  for (const line of stdout.split("\n")) {
+  return stdout.split("\n").flatMap((line) => {
     const match = line.trimStart().startsWith("{") ? null : AGENT_HEADER_RE.exec(line);
-    if (match !== null && match[1] !== undefined && match[2] !== undefined) {
-      flush();
-      header = { name: match[1].trim(), mode: match[2] };
-    } else if (header !== null) {
-      body.push(line);
-    }
-  }
-  flush();
-  return agents;
+    if (match === null) return [];
+    const name = match[1]!.trim();
+    return [{ name, mode: match[2] as OpenCodeAgentRow["mode"], hidden: KNOWN_HIDDEN_AGENTS.has(name) }];
+  });
 }
 
 /**
@@ -399,7 +366,7 @@ export async function loadInventoryFromCli(
   const runSkills = (): Promise<CliCommandResult> =>
     runOpenCodeCli({ ...base, args: ["debug", "skill"], maxOutputBytes: SKILLS_MAX_OUTPUT_BYTES });
 
-  // One at a time: concurrent runs hit the same SQLite file (§4.5).
+  // One at a time: concurrent runs hit the same SQLite file.
   let models = await runModels();
   let agents = await runAgents();
   let skills = await runSkills();

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/transfer/update-preview.test.ts
 use super::{ComputeUpdatePreviewOptions, ComputedUpdatePreview, collection_id_for_copy, compute_update_preview};
 use crate::knowledge::store::entry_file::serialize_entry_file;
-use crate::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of};
+use crate::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of, read_graph_entry_body};
 use crate::knowledge::transfer::graph_file::{GraphFileCollectionName, UnpackedGraphCollection, UnpackedGraphCounts, UnpackedGraphFile, UnpackedGraphRecord};
 use crate::knowledge::transfer::update_plan::{KnowledgeGraphUpdatePlan, KnowledgeGraphUpdatePlanCounts};
 use orq_api_5::api_pkg::{
@@ -13,7 +13,7 @@ use rt::fs::{MkdirOptions, RmOptions, mkdir, rm, write_file};
 use rt::json::{self, Value};
 use rt::path::join;
 use rt::testing::temp_dir;
-use rt::{crypto, sort};
+use rt::{Result, crypto, sort};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -118,6 +118,8 @@ struct Scenario {
     lineage_id: Option<&'static str>,
     exported_at: Option<&'static str>,
     profiles: HashMap<String, Vec<KnowledgeProfileRef>>,
+    /// An entry of the copy that is there and cannot be read.
+    unreadable: Option<String>,
 }
 impl Default for Scenario {
     fn default() -> Self {
@@ -130,12 +132,16 @@ impl Default for Scenario {
             lineage_id: Some(LINEAGE),
             exported_at: Some("2026-12-10T09:00:00.000Z"),
             profiles: HashMap::new(),
+            unreadable: None,
         }
     }
 }
 
 /// Unpacks the scenario's file as an update would (collection ids from `collection_id_for_copy`, else minted), then previews it.
 async fn preview(root: &str, scenario: Scenario) -> ComputedUpdatePreview {
+    try_preview(root, scenario).await.unwrap()
+}
+async fn try_preview(root: &str, scenario: Scenario) -> Result<ComputedUpdatePreview> {
     let id_for = collection_id_for_copy(scenario.baseline.as_ref(), &scenario.copy_collections);
     let unpack = |c: &GraphFileCollectionName| {
         let id = id_for(c).unwrap_or_else(|| cid(&format!("new{}", &c.id[3..9])));
@@ -145,6 +151,9 @@ async fn preview(root: &str, scenario: Scenario) -> ComputedUpdatePreview {
     let copy_dir = join(&[root, "copy"]);
     let unpacked_dir = join(&[root, "unpacked"]);
     write_graph(&copy_dir, &scenario.copy, &scenario.copy_collections).await;
+    if let Some(id) = &scenario.unreadable {
+        mkdir(&join(&[&copy_dir, "entries", &format!("{id}.md")]), MkdirOptions::RECURSIVE).await.unwrap();
+    }
     write_graph(&unpacked_dir, &scenario.file, &collections.iter().map(|c| named(&c.id, &c.name)).collect::<Vec<_>>()).await;
     let mut entry_ids: Vec<String> = scenario.file.iter().map(|doc| doc.id.clone()).collect();
     sort::sort(&mut entry_ids);
@@ -172,7 +181,7 @@ async fn preview(root: &str, scenario: Scenario) -> ComputedUpdatePreview {
         profiles_for: Rc::new(move |id| profiles.get(id).cloned().unwrap_or_default()),
         concepts_before: 300,
     };
-    compute_update_preview(options).await.unwrap()
+    compute_update_preview(options).await
 }
 
 fn as_json(value: &impl Serialize) -> Value {
@@ -358,7 +367,6 @@ async fn an_exact_copy_every_row_of_the_comparison_table_with_collections_profil
         KnowledgeGraphUpdatePlan {
             file_entry_ids: ["added", "alike", "bothchg", "deleted", "filechg", "filed", "herechg", "moved", "same"].map(eid).into(),
             own_entry_ids: ["own", "ownsmall"].map(eid).into(),
-            removed_entry_ids: vec![eid("removed")],
             here_collection_ids: vec![c.mine],
             removed_collection_ids: vec![c.drafts, c.evidence],
             collections: [(c.src_contracts, c.contracts), (c.src_customers, c.customers), (c.src_suppliers, suppliers_id)].into(),
@@ -417,7 +425,6 @@ async fn a_copy_without_a_baseline_collections_matched_by_name_differences_of_un
     let mine = json!([{ "id": c.mine, "name": "Mine", "profiles": [personal] }]);
     assert_eq!(as_json(&result.local_changes.collections), mine);
     assert_eq!(plan.collections[&c.src_contracts], c.contracts);
-    assert!(plan.removed_entry_ids.is_empty());
     assert!(plan.removed_collection_ids.is_empty());
     assert_eq!(plan.own_entry_ids, [eid("onlyhere")]);
     assert_eq!(plan.here_collection_ids, [c.mine]);
@@ -474,6 +481,28 @@ async fn a_file_as_received_with_only_the_copys_own_additions_nothing_to_update_
 
     let newer = preview(root.path(), Scenario { exported_at: Some("2026-12-06T00:00:00.000Z"), ..scenario }).await;
     assert!(!newer.preview.older);
+}
+
+/// "a document of the copy that cannot be read refuses the preview: the update would lose it unsaid"
+#[rt::test]
+async fn a_document_of_the_copy_that_cannot_be_read_refuses_the_preview() {
+    let root = temp_dir("kg-update-preview-");
+    let scenario = Scenario { unreadable: Some(eid("own")), ..Scenario::default() };
+    let refused = try_preview(root.path(), scenario).await.map(|_| ()).unwrap_err();
+    assert_eq!(refused.code(), Some("EISDIR"));
+}
+
+/// a document's text that cannot be read is an error, not an empty text; one that is gone is empty
+#[rt::test]
+async fn a_documents_text_that_cannot_be_read_is_an_error() {
+    let dir = temp_dir("kg-update-preview-");
+    let root = dir.path();
+    let (malformed, unreadable) = (eid("malformed"), eid("unreadable"));
+    mkdir(&join(&[root, "entries", &format!("{unreadable}.md")]), MkdirOptions::RECURSIVE).await.unwrap();
+    write_file(&join(&[root, "entries", &format!("{malformed}.md")]), "no frontmatter").await.unwrap();
+    assert_eq!(read_graph_entry_body(root, root, &unreadable).await.unwrap_err().code(), Some("EISDIR"));
+    read_graph_entry_body(root, root, &malformed).await.unwrap_err();
+    assert_eq!(read_graph_entry_body(root, root, &eid("gone")).await.unwrap(), "");
 }
 
 #[rt::test]

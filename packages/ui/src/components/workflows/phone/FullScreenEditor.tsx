@@ -1,6 +1,6 @@
 /**
- * A code, shell or prompt editor full screen on a phone (workflows spec
- * §7.4): the editor fills the visible screen — laid out in the visual
+ * A code, shell or prompt editor full screen on a phone:
+ * the editor fills the visible screen — laid out in the visual
  * viewport, so the soft keyboard never covers the line being typed — with the
  * key bar over the keyboard. A fixed overlay: it pads its own safe-area
  * insets. Escape, Back and Done close it (the edit is already saved: every
@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
 
 import { useOpenLayer } from "../../../hooks/use-open-layer";
+import { isComposingKey } from "../../../lib/ime";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
 import { pushBackClose } from "../../../lib/back-close";
 import { Button } from "../../ui/button";
@@ -44,15 +45,21 @@ const Frame: React.FC<FullScreenEditorProps> = ({ open, onClose, title, subtitle
   const box = useVisualViewportBox(true);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const frameRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isComposingKey(event)) return;
       event.preventDefault();
       closeRef.current();
     };
+    // The editor keeps its keys from React's handlers, and with them from `document`; the frame hears them
+    // first, after the editor itself (whose completion list takes its own Escape).
+    const frame = frameRef.current;
+    frame?.addEventListener("keydown", onKey);
     document.addEventListener("keydown", onKey);
     const release = pushBackClose(() => closeRef.current());
     return () => {
+      frame?.removeEventListener("keydown", onKey);
       document.removeEventListener("keydown", onKey);
       release();
     };
@@ -62,6 +69,7 @@ const Frame: React.FC<FullScreenEditorProps> = ({ open, onClose, title, subtitle
   const editorHeight = Math.max(120, box.height - HEADER - KEYBAR - (box.keyboard ? 0 : 34));
   return (
     <div
+      ref={frameRef}
       role="dialog"
       aria-modal="true"
       aria-label={title}

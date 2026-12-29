@@ -26,7 +26,7 @@ use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::{FakeClock, flush_async, flush_async_rounds};
 use rt::process::{ChildParts, ChildProcess, SIGKILL, SIGTERM, Signal};
 use rt::stream::PassThrough;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write as write_in};
 use rt::{LocalBoxFuture, re};
 use std::collections::HashMap;
 
@@ -67,6 +67,8 @@ struct FakeStore {
     link_contexts: RefCell<HashMap<String, i64>>,
     /// Linking-context writes fail (a disk error, a file that does not read back).
     fail_contexts: bool,
+    /// Link-state writes fail.
+    fail_states: Cell<bool>,
 }
 impl FakeStore {
     fn new(appdir: &TempDir, fail_contexts: bool) -> Rc<Self> {
@@ -77,6 +79,7 @@ impl FakeStore {
             bodies: RefCell::default(),
             link_contexts: RefCell::default(),
             fail_contexts,
+            fail_states: Cell::new(false),
         })
     }
     fn link_state(&self, id: &str) -> Option<KnowledgeLinkState> {
@@ -127,6 +130,9 @@ impl KnowledgeStorePort for FakeStore {
         Ok(self.get_meta(id).map(|meta| KnowledgeEntry { meta: (*meta).clone(), body }))
     }
     async fn set_link_state(&self, ids: &[String], state: KnowledgeLinkState) -> Result<()> {
+        if self.fail_states.get() {
+            return Err(Error::new("disk full"));
+        }
         for id in ids {
             self.link_states.borrow_mut().insert(id.clone(), state);
             if let Some(meta) = self.metas.borrow_mut().get_mut(id) {
@@ -162,6 +168,8 @@ struct FakeGraph {
     loads: RefCell<Vec<String>>,
     /// Each node's type, when it has one.
     nodes: RefCell<Vec<Option<String>>>,
+    /// A load says it was reached, then waits.
+    gate: RefCell<Option<(Deferred<()>, Promise<()>)>>,
 }
 impl FakeGraph {
     fn set(&self, types: &[(&str, usize)]) {
@@ -172,6 +180,11 @@ impl FakeGraph {
 impl KnowledgeGraphPort for FakeGraph {
     async fn load(&self, output_dir: &str) -> Result<KnowledgeGraphTotals> {
         self.loads.borrow_mut().push(output_dir.to_owned());
+        let gate = self.gate.take();
+        if let Some((reached, read)) = gate {
+            reached.resolve(());
+            read.await;
+        }
         let text = fs::read_file_to_string(&path::join(&[output_dir, "nodes.jsonl"])).await?;
         let nodes: Result<Vec<_>> =
             text.split('\n').filter(|line| !line.is_empty()).map(|line| Ok(json::parse(line)?["type"].as_str().map(str::to_owned))).collect();
@@ -368,7 +381,6 @@ fn harness(setup: Setup) -> Harness {
         FakeWorkerPortOptions {
             behaviour: setup.behaviour.into_iter().map(|(id, behaviour)| (id.to_owned(), behaviour)).collect(),
             answer_for: setup.answer_for,
-            tools: None,
         },
     );
     port.mode.set(if setup.manual { FakeWorkerMode::Manual } else { FakeWorkerMode::Auto });
@@ -444,7 +456,7 @@ impl Harness {
     /// What the fake myKG does next (`fake-mykg.json`).
     async fn steer(&self, control: Value) {
         fs::mkdir(&self.mykg_dir, MkdirOptions::RECURSIVE).await.unwrap();
-        write_json(&self.mykg("fake-mykg.json"), &control).await;
+        write_in(&self.mykg("fake-mykg.json"), json::stringify(&control));
     }
     async fn unsteer(&self) {
         fs::rm(&self.mykg("fake-mykg.json"), RmOptions::default()).await.unwrap();
@@ -456,7 +468,7 @@ impl Harness {
     }
     /// `state.json` as it is right now.
     async fn on_disk(&self) -> KnowledgeLinkingStateRecord {
-        parse_knowledge_linking_state(&read_json(&self.state_path()).await).unwrap()
+        parse_knowledge_linking_state(&read_json(&self.state_path())).unwrap()
     }
     fn state_path(&self) -> String {
         knowledge_state_path(self.appdir.path(), None)
@@ -502,17 +514,6 @@ impl Harness {
     }
 }
 
-async fn read_json(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
-async fn write_json(path: &str, value: &Value) {
-    fs::write_file(path, json::stringify(value)).await.unwrap();
-}
-/// Writes a file whose directory may not exist yet.
-async fn write_in(file: &str, text: &str) {
-    fs::mkdir(&path::dirname(file), MkdirOptions::RECURSIVE).await.unwrap();
-    fs::write_file(file, text).await.unwrap();
-}
 async fn lines_of(file: &str) -> Vec<Value> {
     fs::read_file_to_string(file).await.unwrap().trim().split('\n').map(|line| json::parse(line).unwrap()).collect()
 }
@@ -580,7 +581,7 @@ fn recorded_run(id_: &str, mode: KnowledgeRunRecordMode) -> KnowledgeCurrentRunR
     }
 }
 async fn write_state(appdir: &TempDir, state: &KnowledgeLinkingStateRecord) {
-    write_in(&knowledge_state_path(appdir.path(), None), &serialize_knowledge_linking_state(state, None)).await;
+    write_in(&knowledge_state_path(appdir.path(), None), &serialize_knowledge_linking_state(state, None));
 }
 
 // The coalesced queue
@@ -602,6 +603,24 @@ async fn a_save_made_while_the_state_loads_is_queued_and_linked() {
     h.debounce().await;
     children.started(&h, 1).await;
     assert_eq!(h.state().await.current_run.unwrap().entry_ids, [id(1)], "the run links it");
+    stop_all().await;
+}
+
+/// entries saved while linking could not start are queued by the next start, those already linked are not
+#[rt::test]
+async fn entries_saved_while_linking_could_not_start_are_queued_by_the_next_start() {
+    let children = Children::default();
+    let h = harness(Setup { spawn: Some(children.spawn()), ..Default::default() });
+    for n in 1..=2 {
+        h.store.put(&id(n), &n.to_string()).await;
+    }
+    h.store.set_link_state(&[id(1)], KnowledgeLinkState::Linked).await.unwrap();
+    h.service.start().await.unwrap();
+    let KnowledgeLinkingState::Queued { pending_entries, starts_at, .. } = h.service.status() else { panic!("not queued") };
+    assert_eq!((pending_entries, starts_at.as_str()), (1, "2026-10-23T10:00:20.000Z"));
+    assert_eq!(h.state().await.pending_entry_ids, [id(2)]);
+    h.debounce().await;
+    children.started(&h, 1).await;
     stop_all().await;
 }
 
@@ -640,7 +659,7 @@ async fn a_run_starts_after_the_debounce_and_never_later_than_two_minutes() {
     children.at(0).session(session);
     h.until(|h| h.last().is_some_and(|run| !run.id.is_empty()) && is_running(&h.service.status())).await;
     let paths = mykg_session_paths(&h.mykg_dir, session);
-    write_in(&paths.nodes, "{\"id\":\"a\"}\n").await;
+    write_in(&paths.nodes, "{\"id\":\"a\"}\n");
     children.at(0).exit(0);
     h.ran_ok(1).await;
     assert_eq!(h.store.link_state(&id(1)), LINKED);
@@ -714,7 +733,7 @@ async fn an_interrupted_schema_growth_grows_the_schema_once() {
     let pipeline = async |flattened_at: &str| {
         let done = json!({ "status": "done", "completed_at": flattened_at });
         let steps = json!({ "pass1": done, "schema_flatten": done, "pass2": { "status": "running" } });
-        write_json(&path::join(&[&paths.intermediate, "pipeline_state.json"]), &json!({ "status": "running", "steps": steps })).await;
+        write_in(&path::join(&[&paths.intermediate, "pipeline_state.json"]), json::stringify(&json!({ "status": "running", "steps": steps })));
     };
     let children = Children::default();
     let service = |store: Option<Rc<FakeStore>>| {
@@ -737,8 +756,8 @@ async fn an_interrupted_schema_growth_grows_the_schema_once() {
     let manifest = path::join(&[&paths.intermediate, "file_manifest.json"]);
     let committed = path::join(&[&paths.root, "orquester-committed-manifest.json"]);
     let files = json!({ "ke_old000000001.md": {}, "ke_old000000002.md": {}, "ke_old000000003.md": {} });
-    write_json(&manifest, &files).await;
-    write_json(&committed, &files).await;
+    write_in(&manifest, json::stringify(&files));
+    write_in(&committed, json::stringify(&files));
     let log = async |lines: &[&str]| fs::write_file(&path::join(&[&paths.root, "run.log"]), format!("{}\n", lines.join("\n"))).await.unwrap();
     log(&[
         &format!("09:44:00 [INFO] mykg.cli — Command: /venv/bin/mykg {}", grow_args.join(" ")),
@@ -754,7 +773,7 @@ async fn an_interrupted_schema_growth_grows_the_schema_once() {
     let run = second.state().await.current_run.unwrap();
     assert_eq!(run.mode, KnowledgeRunRecordMode::GrowSchema, "still recorded as the schema-growth run it is");
     for file in [&manifest, &committed] {
-        let left = read_json(file).await;
+        let left = read_json(file);
         assert_eq!(json::keys(left.as_object().unwrap()), ["ke_old000000003.md"], "the unfinished back-fill's entries are extracted again");
     }
     second.service.stop().await;
@@ -1058,7 +1077,7 @@ async fn a_re_run_hands_out_only_its_own_process_tasks() {
     // The first process asked for two tasks; one was answered, then it died.
     let task = |system, user, step, context, created_at| MykgTaskInput { system, user, step, context, created_at };
     let answered = write_mykg_task(&inbox, task("PASS1", "corpus", "pass1", "pass1 batch 0/1", "2026-10-23T10:00:21.000Z")).await.unwrap();
-    write_json(&path::join(&[&outbox, &format!("{answered}.answer.json")]), &json!({ "task_id": answered, "answer": "{}" })).await;
+    write_in(&path::join(&[&outbox, &format!("{answered}.answer.json")]), json::stringify(&json!({ "task_id": answered, "answer": "{}" })));
     fs::write_file(&path::join(&[&outbox, &format!("{answered}.done")]), "").await.unwrap();
     let leftover = write_mykg_task(&inbox, task("PASS2", "FILE old.md", "pass2", "pass2 batch 1", "2026-10-23T10:00:22.000Z")).await.unwrap();
     // The run waits for its chats to end their turns (they never do here), then records the failure.
@@ -1123,7 +1142,7 @@ async fn edited_mid_run(edit: impl AsyncFnOnce(&Harness)) -> Harness {
     children.started(&h, 1).await;
     edit(&h).await;
     children.at(0).session(SESSION);
-    write_in(&mykg_session_paths(&h.mykg_dir, SESSION).nodes, "").await;
+    write_in(&mykg_session_paths(&h.mykg_dir, SESSION).nodes, "");
     h.ended(KnowledgeRunOutcome::Running).await;
     children.at(0).exit(0);
     h.ran_ok(1).await;
@@ -1326,7 +1345,7 @@ async fn an_update_that_died_after_the_ingest_is_re_run_from_the_last_good_manif
     let mut sources: Vec<String> = lines_of(&paths.nodes).await.iter().map(|node| node["source_files"][0].as_str().unwrap().to_owned()).collect();
     sources.sort();
     assert_eq!(sources, [format!("{}.md", id(1)), format!("{}.md", id(2))], "the edited entry is extracted again and the deleted one is gone");
-    let shard = read_json(&path::join(&[&paths.intermediate, "raw_extractions_shards", &format!("{}.md.json", id(2))])).await;
+    let shard = read_json(&path::join(&[&paths.intermediate, "raw_extractions_shards", &format!("{}.md.json", id(2))]));
     assert_eq!(shard["sha"], crypto::sha256_hex("two, edited"));
     assert_eq!(h.store.link_state(&id(2)), LINKED);
     stop_all().await;
@@ -1390,6 +1409,32 @@ async fn turning_the_plugin_off_cancels_the_run() {
     stop_all().await;
 }
 
+/// a recorded run resumed before its error retry leaves no pause behind when the plugin is turned off and on
+#[rt::test]
+async fn a_run_resumed_before_its_error_retry_leaves_no_pause() {
+    let appdir = temp_appdir();
+    let mut state = empty_knowledge_linking_state();
+    state.current_run = Some(recorded_run("kr_retry", KnowledgeRunRecordMode::Full));
+    state.pause = Some(KnowledgePauseRecord {
+        reason: KnowledgePauseRecordReason::Error,
+        message: "The linking run could not be resumed: disk full".into(),
+        resumes_at: Some("2026-10-23T10:20:00.000Z".into()),
+        extra: Map::new(),
+    });
+    write_state(&appdir, &state).await;
+    let children = Children::default();
+    let h = harness(Setup { appdir: Some(appdir), spawn: Some(children.spawn()), manual: true, ..Default::default() });
+    h.service.start().await.unwrap();
+    children.started(&h, 1).await;
+    h.settings.set(false);
+    h.ended(KnowledgeRunOutcome::Cancelled).await;
+    h.service.idle().await;
+    h.settings.set(true);
+    let status = h.service.status();
+    assert!(matches!(status, KnowledgeLinkingState::Queued { .. }), "{status:?}");
+    stop_all().await;
+}
+
 /// rebuild extracts into a fresh session and switches to it only on success
 #[rt::test]
 async fn a_rebuild_switches_to_its_fresh_session_on_success() {
@@ -1433,6 +1478,72 @@ async fn a_failed_rebuild_waits_for_the_error_retry() {
     h.ran_ok(2).await;
     assert_eq!(h.last_run().mode, KnowledgeRunMode::Rebuild, "the rebuild is still owed, and runs at the retry");
     assert_eq!(h.argv().await.len(), spawned + 1);
+    stop_all().await;
+}
+
+/// a rebuild of a graph without entries has nothing to do: linking is idle, also after a restart
+#[rt::test]
+async fn a_rebuild_of_a_graph_without_entries_has_nothing_to_do() {
+    let h = harness(Setup::default());
+    h.service.start().await.unwrap();
+    h.service.rebuild().await.unwrap();
+    assert_eq!(h.service.status(), KnowledgeLinkingState::Idle);
+    assert!(!h.state().await.rebuild_requested);
+    stop_all().await;
+}
+
+/// a run or a rebuild whose record cannot be written is not left queued: the run waits for the error retry, the rebuild is refused
+#[rt::test]
+async fn a_run_or_rebuild_that_cannot_be_recorded_is_not_left_queued() {
+    let h = harness(Setup::default());
+    // A directory in its place: the write's rename fails.
+    let path = h.state_path();
+    h.service.start().await.unwrap();
+    fs::mkdir(&path, MkdirOptions::RECURSIVE).await.unwrap();
+    h.save(&id(1), "one").await;
+    h.debounce().await;
+    h.until(|h| paused(&h.service.status()).is_some()).await;
+    let status = h.service.status();
+    let KnowledgeLinkingState::Paused { reason: KnowledgePauseReason::Error, message, resumes_at, pending_entries: 1 } = &status else { panic!("{status:?}") };
+    assert!(message.contains("could not start"), "{message}");
+    assert_eq!(resumes_at.as_deref(), Some("2026-10-23T10:30:20.000Z"));
+    h.service.rebuild().await.unwrap_err();
+    assert_eq!(h.service.status(), status, "nothing is queued for the refused rebuild");
+    fs::rm(&path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
+    h.clock.advance(ERROR_RETRY_MS).await;
+    h.ran_ok(1).await;
+    assert_eq!(h.last_run().mode, KnowledgeRunMode::Full);
+    assert_eq!(h.store.link_state(&id(1)), LINKED);
+    stop_all().await;
+}
+
+/// a run whose end cannot be recorded, or that cannot be resumed, stays recorded and is resumed at the error retry
+#[rt::test]
+async fn a_run_whose_end_cannot_be_recorded_is_resumed_at_the_error_retry() {
+    let h = harness(Setup::default());
+    h.store.fail_states.set(true);
+    h.service.start().await.unwrap();
+    h.save(&id(1), "one").await;
+    h.debounce().await;
+    let paused_with = |why: &'static str| move |h: &Harness| paused(&h.service.status()).is_some_and(|(_, message, _)| message.contains(why));
+    h.until(paused_with("end could not be recorded: disk full")).await;
+    h.service.idle().await;
+    let run = h.state().await.current_run.unwrap().id;
+    h.store.fail_states.set(false);
+
+    // The retry cannot write myKG's config (a directory in its place).
+    let config = h.mykg("mykg_config.yaml");
+    fs::rm(&config, RmOptions::default()).await.unwrap();
+    fs::mkdir(&config, MkdirOptions::default()).await.unwrap();
+    h.clock.advance(ERROR_RETRY_MS).await;
+    h.until(paused_with("could not be resumed")).await;
+    assert_eq!(h.state().await.current_run.unwrap().id, run);
+
+    fs::rm(&config, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
+    h.clock.advance(ERROR_RETRY_MS).await;
+    h.ran_ok(1).await;
+    assert_eq!(h.last_run().id, run);
+    assert_eq!(h.store.link_state(&id(1)), LINKED);
     stop_all().await;
 }
 
@@ -1488,6 +1599,63 @@ async fn no_run_starts_while_a_copy_holds_them_off() {
     stop_all().await;
 }
 
+/// a recorded run loaded while a copy holds runs off is resumed once it lets go, not by a start or a settings change
+#[rt::test]
+async fn a_recorded_run_loaded_while_a_copy_holds_runs_off_is_resumed_once_it_lets_go() {
+    let children = Children::default();
+    let first = harness(Setup { spawn: Some(children.spawn()), manual: true, ..Default::default() });
+    first.service.start().await.unwrap();
+    first.save(&id(1), "one").await;
+    first.debounce().await;
+    children.started(&first, 1).await;
+    first.service.stop().await;
+
+    let h = harness(Setup {
+        appdir: Some(first.appdir.clone()),
+        store: Some(first.store.clone()),
+        spawn: Some(children.spawn()),
+        manual: true,
+        ..Default::default()
+    });
+    let held: Deferred<()> = Deferred::new();
+    let (service, wait) = (h.service.clone(), held.promise());
+    let copy = rt::spawn(async move { service.without_runs(|| async move { Ok(wait.await) }).await });
+    flush_async().await;
+    h.service.start().await.unwrap();
+    h.settings.set(true);
+    flush_async_rounds(20).await;
+    assert_eq!(children.len(), 1, "the files are still being copied");
+    held.resolve(());
+    copy.await.unwrap();
+    h.until(|h| is_running(&h.service.status())).await;
+    assert_eq!(children.len(), 2);
+    stop_all().await;
+}
+
+/// a recorded run is not launched while a start still reads the graph, and the start launches it
+#[rt::test]
+async fn a_recorded_run_is_not_launched_while_a_start_still_reads_the_graph() {
+    let children = Children::default();
+    let h = harness(Setup { spawn: Some(children.spawn()), manual: true, ..Default::default() });
+    write_in(&mykg_session_paths(&h.mykg_dir, OLD_SESSION).nodes, "{\"id\":\"a\"}\n");
+    let mut state = empty_knowledge_linking_state();
+    state.session = Some(OLD_SESSION.into());
+    state.current_run = Some(recorded_run("kr_left", KnowledgeRunRecordMode::Update));
+    write_state(&h.appdir, &state).await;
+    let (reached, read): (Deferred<()>, Deferred<()>) = (Deferred::new(), Deferred::new());
+    h.graph.gate.replace(Some((reached.clone(), read.promise())));
+    let service = h.service.clone();
+    let starting = rt::spawn(async move { service.start().await });
+    reached.promise().await;
+    h.settings.set(true);
+    flush_async_rounds(20).await;
+    assert_eq!(children.len(), 0, "the start may still be putting the last good graph back");
+    read.resolve(());
+    starting.await.unwrap();
+    assert_eq!(children.len(), 1);
+    stop_all().await;
+}
+
 /// a copy is refused while a run is recorded, running or waiting to resume
 #[rt::test]
 async fn a_copy_is_refused_while_a_run_is_recorded() {
@@ -1526,7 +1694,7 @@ async fn the_pair_check_chats_a_crashed_daemon_left_are_closed() {
         ],
         "tokens": { "total": { "in": 10, "out": 1 }, "byDay": {} }
     });
-    write_in(&h.state_path(), &json::stringify(&state)).await;
+    write_in(&h.state_path(), &json::stringify(&state));
     h.port.foreign_usage.borrow_mut().insert("pair-1".into(), count(700, 70));
     h.port.foreign_usage.borrow_mut().insert("pair-2".into(), count(300, 30));
     h.service.start().await.unwrap();
@@ -1552,12 +1720,30 @@ async fn the_pair_check_chats_a_crashed_daemon_left_are_closed() {
     stop_all().await;
 }
 
+// A state.json that cannot be read
+
+/// fails the start and is not written over
+#[rt::test]
+async fn a_state_that_cannot_be_read_fails_the_start() {
+    let h = harness(Setup::default());
+    let file = h.state_path();
+    fs::mkdir(&path::dirname(&file), MkdirOptions::RECURSIVE).await.unwrap();
+    // A link to itself: every read fails, a write's rename would replace it.
+    fs::symlink(&file, &file).await.unwrap();
+    assert_eq!(h.service.start().await.unwrap_err().code(), Some("ELOOP"));
+    h.save(&id(1), "one").await;
+    h.service.stop().await;
+    assert!(fs::lstat(&file).await.unwrap().is_symbolic_link());
+    stop_all().await;
+}
+
 // A state.json a newer Orquester wrote
 
 const NEWER_SESSION: &str = "2026-10-20T08-00-00";
+
 /// Writes a version 2 state with `pending` as its pending entries; its text.
 async fn newer_state(h: &Harness, pending: Value) -> String {
-    write_in(&mykg_session_paths(&h.mykg_dir, NEWER_SESSION).nodes, "{\"id\":\"a\",\"type\":\"Person\"}\n").await;
+    write_in(&mykg_session_paths(&h.mykg_dir, NEWER_SESSION).nodes, "{\"id\":\"a\",\"type\":\"Person\"}\n");
     let state = json!({
         "version": 2,
         "session": NEWER_SESSION,
@@ -1573,7 +1759,7 @@ async fn newer_state(h: &Harness, pending: Value) -> String {
         "futureField": { "kept": true }
     });
     let text = format!("{}\n", json::stringify_pretty(&state, 2));
-    write_in(&h.state_path(), &text).await;
+    write_in(&h.state_path(), &text);
     text
 }
 
@@ -1599,7 +1785,7 @@ async fn a_newer_state_is_kept_and_nothing_is_linked() {
     h.service.idle().await;
     assert_eq!(children.len(), 0, "no myKG child on a newer build's session");
     assert!(paused(&h.service.status()).is_some());
-    let written = read_json(&h.state_path()).await;
+    let written = read_json(&h.state_path());
     assert_eq!(written["version"], 2);
     assert_eq!(written["futureField"], json!({ "kept": true }));
     assert_eq!(written["currentRun"]["stage"], "newer");
@@ -2110,7 +2296,7 @@ async fn a_version_1_check_of_a_cut_body_is_asked_again_once() {
         "note": "Same playbook.", "checkedAt": "t"
     });
     let file = knowledge_pair_checks_path(h.appdir.path(), None);
-    write_in(&file, &json::stringify(&json!({ "version": 1, "checks": [v1] }))).await;
+    write_in(&file, &json::stringify(&json!({ "version": 1, "checks": [v1] })));
     h.service.start().await.unwrap();
     for (i, body) in bodies.iter().enumerate() {
         h.save(&id(i + 1), body).await;
@@ -2128,7 +2314,7 @@ async fn a_version_1_check_of_a_cut_body_is_asked_again_once() {
     assert!(asked[0].input.contains("Use Gmail specifically, never Outlook."), "with the passage that bears on the other entry");
     assert!(asked[0].input.contains("(Excerpts chosen for relevance to the other entry"));
     h.service.pair_checks.flush().await;
-    let written = read_json(&file).await;
+    let written = read_json(&file);
     let checks: Vec<_> = written["checks"].as_array().unwrap().iter().map(|c| json!([c["a"], c["b"], c["inputVersion"], c["note"]])).collect();
     assert_eq!(checks, [json!([id(1), id(2), PAIR_CHECK_INPUT_VERSION, "Both say the same."])]);
 
@@ -2481,7 +2667,7 @@ async fn an_item_no_chat_answers_acceptably_is_given_up_on() {
     let file = knowledge_pair_checks_path(h.appdir.path(), None);
     let attempts = async || {
         h.service.pair_checks.flush().await;
-        let written = read_json(&file).await;
+        let written = read_json(&file);
         written["attempts"].as_array().unwrap().iter().map(|a| (a["label"].as_str().unwrap().to_owned(), a["failures"].as_i64().unwrap())).collect::<Vec<_>>()
     };
     // Each round, two chats gave up on it (each refused MAX_REFUSALS times), then it was out of the round: a third chat answered the rest instead of failing the round's
@@ -2493,7 +2679,6 @@ async fn an_item_no_chat_answers_acceptably_is_given_up_on() {
     source.work();
     h.until(|h| h.service.pair_checks.gave_up(&round_task_key("bad"))).await;
     h.service.pair_checks_idle().await;
-    assert!(h.service.pair_checks.gave_up(&round_task_key("bad")), "given up after three rounds");
     let asked = asked_for(&h, "bad");
     source.work();
     flush_async_rounds(50).await;

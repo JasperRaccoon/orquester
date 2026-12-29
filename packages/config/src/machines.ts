@@ -1,19 +1,22 @@
 /**
- * Machines — the owner's policy for every tailnet machine and paired bring-your-own machine
- * (spec docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.1, §4.2, §4.8).
+ * Machines — the owner's policy for every tailnet
+ * machine and paired bring-your-own machine.
  *
  * - `machines.json` ({@link parseMachinesFile}, path helper `machinesStorePath` in `index.ts`):
  *   one record per machine id (`ts:<StableID>` or `box:<boxId>`, see `@orquester/api` `machines.ts`)
  *   with its visibility, capabilities, SSH overrides, the paired box and Wake-on-LAN details.
  *   Discovered facts (hostname, OS, online) are never stored here: they come live from Tailscale.
- * - Tolerant: records are read one by one; a record this build cannot read is kept verbatim, and
- *   unknown keys (top level and inside records) survive a rewrite. Enum-like fields are plain
+ * - Tolerant: records are read field by field, so one unreadable field neither opens a machine nor
+ *   drops the rest of its record; what this build cannot read is kept verbatim, and unknown keys
+ *   (top level and inside records) survive a rewrite. Enum-like fields are plain
  *   strings so a newer build's values are not dropped; {@link resolveMachinePolicy} narrows them.
  *
  * The transport contracts (`@orquester/api` `machines.ts`) re-export the policy types.
  */
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const MACHINES_STORE_VERSION = 1;
 
@@ -22,7 +25,7 @@ export const MACHINES_STORE_VERSION = 1;
 // ---------------------------------------------------------------------------
 
 /**
- * Who may use a machine (spec §4.1.3): `hidden` — only the owner sees it, in Settings, and
+ * Who may use a machine: `hidden` — only the owner sees it, in Settings, and
  * Orquester never connects to it; `ask` — visible to agents, every use goes through an approval
  * card; `free` — visible to agents and used without a card.
  */
@@ -34,7 +37,7 @@ export function isMachineVisibility(value: unknown): value is MachineVisibility 
 }
 
 /**
- * What a visible machine may be used for (spec §4.1.4); a capability that is off behaves like
+ * What a visible machine may be used for; a capability that is off behaves like
  * `hidden` for that purpose. `devices`: device simulators; `commands`: commands and SSH (`ssh
  * orq-<name>`, box exec); `chats`: agent chats and projects placed on it.
  */
@@ -53,15 +56,15 @@ export interface MachinePolicy {
   capabilities: MachineCapabilities;
 }
 
-/** Every newly discovered tailnet peer: hidden, with every capability off (spec §4.1.3). */
+/** Every newly discovered tailnet peer: hidden, with every capability off. */
 export const NEW_TAILNET_PEER_POLICY: Readonly<MachinePolicy> = Object.freeze({
   visibility: "hidden",
   capabilities: Object.freeze({ devices: false, commands: false, chats: false })
 });
 
 /**
- * The migration rule for a bring-your-own machine paired before machine policies existed (spec
- * §4.1.5): `ask`, with `devices` carried over from its box record's `deviceHost` flag and commands
+ * The migration rule for a bring-your-own machine paired before machine policies existed:
+ * `ask`, with `devices` carried over from its box record's `deviceHost` flag and commands
  * and chats on — so nothing changes until the owner chooses.
  */
 export function migratedByoMachinePolicy(box: { deviceHost?: boolean }): MachinePolicy {
@@ -96,7 +99,7 @@ export function resolveMachinePolicy(stored: StoredMachine | undefined, byo?: { 
 // ---------------------------------------------------------------------------
 
 /**
- * Per-machine SSH overrides for "Pair over SSH" (spec §4.2.1). Absent fields use the host's SSH
+ * Per-machine SSH overrides for "Pair over SSH". Absent fields use the host's SSH
  * setup (`~/.ssh/config`, default key `~/.ssh/id_ed25519`). `alias` names an existing
  * `~/.ssh/config` host to connect through instead of the machine's tailnet name.
  */
@@ -111,7 +114,7 @@ export const storedMachineSshSchema = z
   .passthrough();
 export type StoredMachineSsh = z.infer<typeof storedMachineSshSchema>;
 
-/** One wired NIC as `orq-agent` last reported it (box protocol `BoxNic`), for Wake-on-LAN (spec §4.8). */
+/** One wired NIC as `orq-agent` last reported it (box protocol `BoxNic`), for Wake-on-LAN. */
 export const storedWolNicSchema = z
   .object({
     /** Interface name on the machine (`enp5s0`, `Ethernet`). */
@@ -133,10 +136,7 @@ export const storedMachineWolSchema = z
     nics: z
       .array(z.unknown())
       .default([])
-      .transform((entries) => entries.flatMap((entry) => {
-        const parsed = storedWolNicSchema.safeParse(entry);
-        return parsed.success ? [parsed.data] : [];
-      })),
+      .transform((entries) => readRecords(entries, storedWolNicSchema).good),
     /** ISO time of the report these came from. */
     updatedAt: z.string()
   })
@@ -163,14 +163,20 @@ export const storedMachineSchema = z
     updatedAt: z.string().optional()
   })
   .passthrough();
-export type StoredMachine = z.infer<typeof storedMachineSchema>;
+export type StoredMachine = z.infer<typeof storedMachineSchema> & {
+  /**
+   * In memory only: the fields {@link parseMachinesFile} could not read, as found. Written back
+   * unless the record has the field again; it travels with the record when that moves to another id.
+   */
+  unreadable?: Record<string, unknown>;
+};
 
 /** A read `machines.json`, with everything this build cannot use kept verbatim. */
 export interface MachinesFile {
   version: typeof MACHINES_STORE_VERSION;
   /** Machine id → readable record. */
   machines: Record<string, StoredMachine>;
-  /** Machine id → a record that failed the schema, as found (written back unchanged). */
+  /** Machine id → an entry that is no record at all, as found (written back unchanged). */
   rejected: Record<string, unknown>;
   /** Every top-level key but `version` and `machines`, as found. */
   extra: Record<string, unknown>;
@@ -180,11 +186,58 @@ export function createDefaultMachinesFile(): MachinesFile {
   return { version: MACHINES_STORE_VERSION, machines: {}, rejected: {}, extra: {} };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+/** The parts of a record whose own fields are read one by one. */
+const isFieldGroup = (field: unknown): field is "capabilities" | "ssh" => field === "capabilities" || field === "ssh";
 
 /**
- * Record-wise tolerant read. The OUTER shape throws (not an object, `machines` not an object, a
- * `version` other than 1), like the device stores: the daemon then moves the file aside.
+ * One record without the fields this build cannot read (they go to `unreadable`); undefined when the
+ * entry is no object. An unreadable `visibility` reads as `hidden`, and the box id of an unreadable
+ * link is taken from a `box:<boxId>` machine id: the machine is never more open than its owner chose.
+ */
+function readMachine(id: string, entry: unknown): StoredMachine | undefined {
+  if (!isRecord(entry)) return undefined;
+  const readable: Record<string, unknown> = { ...entry };
+  const unreadable: Record<string, unknown> = {};
+  const setAside = (from: Record<string, unknown>, to: Record<string, unknown>, field: string): void => {
+    if (!Object.hasOwn(from, field)) return;
+    to[field] = from[field];
+    delete from[field];
+  };
+  // A stored key of that name would be taken for this build's own.
+  setAside(readable, unreadable, "unreadable");
+  for (const { path } of storedMachineSchema.safeParse(readable).error?.issues ?? []) {
+    const [field, key] = path;
+    if (isFieldGroup(field) && key !== undefined) {
+      const group = { ...(readable[field] as Record<string, unknown>) };
+      const aside = (unreadable[field] ??= {}) as Record<string, unknown>;
+      setAside(group, aside, String(key));
+      readable[field] = group;
+    } else {
+      setAside(readable, unreadable, String(field));
+    }
+  }
+  if (Object.hasOwn(unreadable, "visibility")) readable.visibility = "hidden";
+  if (Object.hasOwn(unreadable, "byoBoxId") && id.startsWith("box:")) readable.byoBoxId = id.slice("box:".length);
+  const parsed = storedMachineSchema.safeParse(readable);
+  if (!parsed.success) return undefined;
+  return Object.keys(unreadable).length > 0 ? { ...parsed.data, unreadable } : parsed.data;
+}
+
+/** The record as written: its unreadable fields put back where it has none of its own (`hidden` may stand for an unreadable `visibility`). */
+function writtenMachine({ unreadable = {}, ...record }: StoredMachine): Record<string, unknown> {
+  const out: Record<string, unknown> = record;
+  for (const [field, value] of Object.entries(unreadable)) {
+    const current = out[field];
+    if (current === undefined || (field === "visibility" && current === "hidden")) out[field] = value;
+    else if (isFieldGroup(field) && isRecord(current) && isRecord(value)) out[field] = { ...current, ...value, ...current };
+  }
+  return out;
+}
+
+/**
+ * Tolerant read, record by record and field by field. The OUTER shape throws (not an object,
+ * `machines` not an object, a `version` other than 1), like the device stores: the daemon then
+ * moves the file aside.
  */
 export function parseMachinesFile(raw: unknown): MachinesFile {
   if (!isRecord(raw)) throw new Error("Not a machines file (the file is not a JSON object)");
@@ -195,8 +248,8 @@ export function parseMachinesFile(raw: unknown): MachinesFile {
   const machines: Record<string, StoredMachine> = {};
   const rejected: Record<string, unknown> = {};
   for (const [id, entry] of Object.entries(raw.machines ?? {})) {
-    const parsed = storedMachineSchema.safeParse(entry);
-    if (parsed.success && id.length > 0) machines[id] = parsed.data;
+    const machine = id.length > 0 ? readMachine(id, entry) : undefined;
+    if (machine) machines[id] = machine;
     else rejected[id] = entry;
   }
   const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "version" && key !== "machines"));
@@ -205,5 +258,6 @@ export function parseMachinesFile(raw: unknown): MachinesFile {
 
 /** The on-disk JSON. A readable record replaces an unreadable one under the same id. */
 export function serializeMachinesFile(file: MachinesFile): Record<string, unknown> {
-  return { ...file.extra, version: MACHINES_STORE_VERSION, machines: { ...file.rejected, ...file.machines } };
+  const machines = Object.fromEntries(Object.entries(file.machines).map(([id, machine]) => [id, writtenMachine(machine)]));
+  return { ...file.extra, version: MACHINES_STORE_VERSION, machines: { ...file.rejected, ...machines } };
 }

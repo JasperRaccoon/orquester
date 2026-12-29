@@ -2,8 +2,8 @@
 // apps/web/src/components/chat/ComposerPendingApprovalActions.tsx,
 // apps/web/src/components/chat/ComposerPendingApprovalPanel.tsx
 /**
- * What the dock shows, in what order, and what each card's copy is
- * (spec §7.5, §4.3, §7.6).
+ * What the dock shows, in what order,
+ * and what each card's copy is.
  *
  * Pure. The dock component renders this; nothing here reaches the host.
  */
@@ -19,7 +19,7 @@ import {
 import { workingLivenessTitle } from "../../../lib/agent-chat/roster.logic";
 
 // ---------------------------------------------------------------------------
-// Stack order (§7.5)
+// Stack order
 // ---------------------------------------------------------------------------
 
 export type BannerPriority = "activity" | "urgent" | "notice";
@@ -52,7 +52,7 @@ export function sortBannerStack<T extends BannerStackEntry>(entries: readonly T[
 }
 
 // ---------------------------------------------------------------------------
-// Approvals (§4.3)
+// Approvals
 // ---------------------------------------------------------------------------
 
 /**
@@ -132,7 +132,7 @@ export function approvalDetailIsProse(kind: ProviderRequestKind): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Background liveness (§7.6)
+// Background liveness
 // ---------------------------------------------------------------------------
 
 /**
@@ -167,14 +167,14 @@ export function showBackgroundLivenessBanner(input: {
 }
 
 // ---------------------------------------------------------------------------
-// Dock order (§7.5)
+// Dock order
 // ---------------------------------------------------------------------------
 
 /**
  * The dock's fixed priority order: approval, then pending question, then an
- * agent's request for a secret (`request_secret`, design 2026-10-14 §5 — the
- * agent waits on it as on a question, on mobile too), then an MCP App's
- * consent request (spec 2026-10-14 §3 — the agent's own requests come first:
+ * agent's request for a secret (`request_secret`— the agent waits
+ * on it as on a question, on mobile too), then an MCP App's
+ * consent request (the agent's own requests come first:
  * an app waits, a turn is blocked), then the plan-ready prompt. On a phone
  * the question takes its compact layout (`question-mobile`). One request at a
  * time.
@@ -193,7 +193,7 @@ export type DockCard =
   | null;
 
 /**
- * An Orquester approval card (unified MCP §7) comes right after a provider approval: both are a
+ * An Orquester approval card comes right after a provider approval: both are a
  * tool call held for the user's decision, and the provider's request is the older of the two when
  * both are up (an Orquester card only opens inside a running tool call).
  */
@@ -222,7 +222,7 @@ export function resolveDockCard(input: {
 }
 
 // ---------------------------------------------------------------------------
-// Orquester approval cards (unified MCP §7.1, §9.3)
+// Orquester approval cards
 // ---------------------------------------------------------------------------
 
 type CardFacts = Pick<ParsedToolApprovalSummary, "kind" | "family" | "scope"> & { tool?: string };
@@ -255,19 +255,19 @@ export function toolApprovalChangeSentence(card: CardFacts): string {
     case "cross-project-read":
     case "cross-workspace-read":
       return "Approving lets the agent read content (transcripts, files or diffs) of another project, as the preview shows. Nothing is changed.";
-    // boxes: a temporary box (Ephemeral AI VMs §13.2).
+    // boxes: a temporary box.
     case "boxes":
       return "Approving rents this machine from the provider shown, billed to your account at about the price shown until it is destroyed: by the agent, at its time limit, or when this chat closes.";
-    // devices: a device host for the device an agent opens (devices spec §6.3).
+    // devices: a device host for the device an agent opens.
     case "devices":
       return "Approving rents this device host from the provider shown, billed to your account at about the price shown. Every chat's devices share it; it is destroyed once idle, at its time limit, or from Settings → Devices.";
-    // accounts: a login on a VM spends quota, not money (lending spec §9).
+    // accounts: a login on a VM spends quota, not money.
     case "accounts":
       if (!isLendToolCard(card)) {
         return "Approving puts a login without a refresh token for this account on the VM shown, so the chat can use it. Anything running there can use its subscription quota until the token expires, even after the chat ends. Its refresh token stays on this server.";
       }
       return "Approving puts logins without refresh tokens for these accounts on the VM shown. Anything running there can use their subscription quota until each token expires, even after the lend ends. Their refresh tokens stay on this server. You can end a lend at any time, from this chat or Settings.";
-    // machines: waking an Ask-first machine (tailnet machines §4.8).
+    // machines: waking an Ask-first machine.
     case "machines":
       return "Approving has another of your machines on the same network send this machine a Wake-on-LAN packet, so it turns on. The agent gets nothing else on it: using it afterwards follows its settings in Settings → Machines.";
     default:
@@ -275,18 +275,14 @@ export function toolApprovalChangeSentence(card: CardFacts): string {
   }
 }
 
-/**
- * boxes: a temporary-box card — `create_box` asking to rent a VM (Ephemeral AI VMs spec §13.2).
- * Read by its kind `"box"`, or by the tool's name while this build's parser does not know that
- * kind yet (it then reads `"unknown"`, with its caution, and is still named for what it is).
- */
-export function isBoxApprovalCard(card: Pick<ParsedToolApprovalSummary, "kind"> & { tool?: string }): boolean {
-  return (card.kind as string) === "box" || card.tool === "create_box";
+/** boxes: a temporary-box card — `create_box` asking to rent a VM, whatever its approval kind. */
+export function isBoxApprovalCard(card: { tool?: string }): boolean {
+  return card.tool === "create_box";
 }
 
 /**
- * accounts: a card putting an account's login on a VM: a lend (`box_lend_accounts`, lending spec
- * §9), or a chat a tool opens or moves on a VM with an account not yet used there.
+ * accounts: a card putting an account's login on a VM: a lend (`box_lend_accounts`),
+ * or a chat a tool opens or moves on a VM with an account not yet used there.
  */
 export function isAccountApprovalCard(card: { family?: ParsedToolApprovalSummary["family"] }): boolean {
   return card.family === "accounts";
@@ -318,7 +314,7 @@ export function toolApprovalKindBadge(
   }
 }
 
-/** The primary button: "Enable for this chat" on an older daemon's toolset card (§9.3), else "Approve once". */
+/** The primary button: "Enable for this chat" on an older daemon's toolset card, else "Approve once". */
 export function toolApprovalPrimaryLabel(card: Pick<ParsedToolApprovalSummary, "kind">): string {
   return card.kind === "toolset" ? "Enable for this chat" : "Approve once";
 }
@@ -364,7 +360,7 @@ export interface ToolApprovalKeyEvent {
 }
 
 /**
- * What a key pressed INSIDE a card does (§7.1): ⌘/Ctrl+Enter is the only keyboard approval —
+ * What a key pressed INSIDE a card does: ⌘/Ctrl+Enter is the only keyboard approval —
  * Enter alone never approves, and Shift/Alt chords are someone else's (⌘/Ctrl+Shift+Enter steers
  * the queue). Pressed within {@link TOOL_APPROVAL_KEYBOARD_GUARD_MS} of the card appearing or
  * changing, it is swallowed (`guarded`): a chord meant for the composer a moment ago must not land
@@ -428,7 +424,7 @@ export function toolApprovalClickGuarded(input: { now: number; shownAt: number }
 /**
  * What the loaded full preview is valid for: the card's decision-bearing content as the summary
  * showed it (sections, `fullPreview`, title, scope, reason). The same `approvalId` re-opened with
- * other content (`upsertApproval` replaces in place) gets another key, so a full preview loaded
+ * other content (the store replaces it in place) gets another key, so a full preview loaded
  * for the old content no longer counts and the preview gate locks again.
  */
 export function toolApprovalCardKey(card: ParsedToolApprovalSummary): string {
@@ -438,7 +434,7 @@ export function toolApprovalCardKey(card: ParsedToolApprovalSummary): string {
 /**
  * Whether the card's preview was cut for the summary — `fullPreview`, or any section marked
  * `partial` — so the whole preview must be loaded (by the user opening "View all") before
- * approving (coordinator ruling on spec §7.1 MUST 5).
+ * approving.
  */
 export function toolApprovalPreviewIsCut(card: Pick<ParsedToolApprovalSummary, "fullPreview" | "sections">): boolean {
   return (

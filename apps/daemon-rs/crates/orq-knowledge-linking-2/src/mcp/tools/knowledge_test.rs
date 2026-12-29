@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/tools/knowledge.test.ts
 //!
-//! The knowledge tools (Knowledge Graph plugin spec, "Agent tools", "Citations"), through the executor: inputs mirror the contract's limits, every request
+//! The knowledge tools, through the executor: inputs mirror the contract's limits, every request
 //! names the calling session, results are compact text with collections by name and each entry's citation, and the daemon's refusals (plugin off, not a
-//! worker, an invalid worker answer) come back as clean tool errors. The retrieval spec's additions (filters, examples, paging, match explanations, body
+//! worker, an invalid worker answer) come back as clean tool errors. The hybrid retrieval additions (filters, examples, paging, match explanations, body
 //! windows, similar entries and duplicates) render when the daemon sends them and are left out when an older one does not; so do the phase 2 ones
 //! (insights, disagreements, novelty, clusters, merged and similar concepts).
 use crate::knowledge::linking::inbox_pages_test::text_of;
@@ -14,15 +14,16 @@ use orq_api_5::api_pkg::{
     knowledge_routes, knowledge_worker_text_size,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_knowledge_linking_1::knowledge::store::validate::{KNOWLEDGE_AUTHOR_MAX, KNOWLEDGE_HANDLE_MAX, KNOWLEDGE_KIND_MAX, KNOWLEDGE_URL_MAX};
 use orq_knowledge_search_3::knowledge::search::search::KNOWLEDGE_QUERY_MAX;
 use orq_mcp_3::mcp::testing::{Call, FakeDaemonApi};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ThreadCaller, ToolCaller};
 use orq_mcp_tools_6::mcp::tools::knowledge::{WorkerTaskPart, split_worker_text};
 use rt::abort::AbortController;
+use rt::json::with;
 use rt::regex::Regex;
 use rt::{json, re, str16};
 use serde_json::{Value, json};
@@ -37,15 +38,8 @@ fn caller() -> ThreadCaller {
         project_path: "/w/acme/web".into(),
         workspace: "acme".into(),
         cwd: "/w/acme/web".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
-        call_id: "call-1".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 fn planning() -> ThreadCaller {
@@ -141,13 +135,6 @@ fn no_match(text: &str, pattern: &Regex) {
     assert!(!pattern.test(text), "/{}/\n{text}", pattern.source());
 }
 
-/// `{ ...base, ...over }`.
-fn with(mut base: Value, over: Value) -> Value {
-    if let (Some(base), Value::Object(over)) = (base.as_object_mut(), over) {
-        base.extend(over);
-    }
-    base
-}
 fn seo() -> Value {
     json!({
         "id": "kc_seo0000000", "name": "SEO", "description": "Ranking in search engines.", "color": "chart-1", "createdAt": "t", "updatedAt": "t",
@@ -881,9 +868,9 @@ async fn a_part_that_cannot_be_read_is_refused() {
     assert_eq!(ok(&api, "knowledge_worker_next_task", parts_of(json!(2))).await, "No task (run-finished). End your turn now.");
 }
 
-/// worker tools: no result of any step exceeds the budget, whatever the task's size, characters or lines
+/// worker tools: no result exceeds the budget, whatever the task's size, characters or lines
 #[rt::test]
-async fn no_result_of_any_step_is_over_the_budget() {
+async fn no_result_is_over_the_budget() {
     let long = |bytes: usize| "Pass 2 document with no line break at all, 中文 and 😀 emoji, \"quoted\" \\ back\tslash. ".repeat(bytes.div_ceil(90));
     let inputs = [
         name_list(10_000),
@@ -894,25 +881,23 @@ async fn no_result_of_any_step_is_over_the_budget() {
         long(130_000),
         format!("{}\n{}", "\u{1}".repeat(9_000), "😀".repeat(12_000)),
     ];
-    let step = "normalize_names";
     for (i, input) in inputs.iter().enumerate() {
         for instructions in [Some("I".repeat(6_000)), None] {
             let same = instructions.is_none().then(|| "t0".to_owned());
-            let id = str16::pad_end(&format!("{step}-{i}"), 200, "0");
-            let task =
-                KnowledgeWorkerTask { task_id: id.clone(), step: step.into(), instructions, same_instructions_as: same, ..worker_task(input.clone()) };
+            let id = str16::pad_end(&format!("task-{i}"), 200, "0");
+            let task = KnowledgeWorkerTask { task_id: id.clone(), instructions, same_instructions_as: same, ..worker_task(input.clone()) };
             let api = post(&FakeDaemonApi::new(), knowledge_routes::WORKER_NEXT, next_task(&task));
             post(&api, knowledge_routes::WORKER_SUBMIT, accepted(&task));
             let first = ok(&api, "knowledge_worker_next_task", json!({})).await;
-            assert_fits(&first, &format!("{step} {i}"));
+            assert_fits(&first, &format!("input {i}"));
             let submitted = ok(&api, "knowledge_worker_submit", json!({ "taskId": id, "answer": "{}" })).await;
-            assert_fits(&submitted, &format!("{step} {i} after submit"));
+            assert_fits(&submitted, &format!("input {i} after submit"));
             if knowledge_worker_text_size(&body_of(&task)) <= KNOWLEDGE_WORKER_PART_MAX {
-                assert!(!first.contains("This task is in"), "{step} {i}: one result");
+                assert!(!first.contains("This task is in"), "input {i}: one result");
                 continue;
             }
             let (body, _) = read_parts(&api, &first, &id).await;
-            assert!(body == body_of(&task), "{step} {i}: rebuilt");
+            assert!(body == body_of(&task), "input {i}: rebuilt");
         }
     }
 }
@@ -990,7 +975,7 @@ async fn get_bounds_a_concepts_text_fields() {
     has_all(&out, ["tactic-x", "word word", "alias 0", "…"]);
 }
 
-// Retrieval (spec 2026-10-27-knowledge-retrieval-phase0-1-design.md, "Agent tools (A1)")
+// Retrieval
 
 fn empty_search() -> Value {
     json!({ "hits": [], "searched": ["kc_seo0000000"], "total": 0, "nextCursor": null })
@@ -1055,6 +1040,7 @@ async fn search_refuses_what_the_daemon_would() {
         x(json!({ "years": ["25"] })),
         x(json!({ "years": ["2025-01"] })),
         x(json!({ "postedAfter": "last week" })),
+        x(json!({ "savedAfter": "2026-12-01T25:00" })),
         x(json!({ "postedBefore": "2026-13-45" })),
         x(json!({ "savedAfter": "" })),
         x(json!({ "savedBefore": "27/10/2026" })),
@@ -1286,7 +1272,7 @@ async fn save_names_possible_duplicates() {
     assert_eq!(out.matches("possible duplicate").count(), 2, "only where the daemon named one");
 }
 
-// Phase 2 (docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "Agent tools")
+// Phase 2
 
 const G: &str = "ke_gggggggggggg";
 const H: &str = "ke_hhhhhhhhhhhh";
@@ -1415,6 +1401,25 @@ async fn insights_says_none_and_names_a_comma_collection_by_id() {
     let (code, message) = error(&api, "knowledge_insights", json!({ "collections": ["Nope, none"] })).await;
     assert_eq!(code, "INVALID_ARGUMENT");
     has_all(&message, [r#"No collection named "Nope, none""#]);
+}
+
+/// knowledge_insights: a collection name holding a comma is looked up in the graph the route answers from, whose refusal passes through
+#[rt::test]
+async fn insights_looks_a_comma_name_up_in_its_graph() {
+    let graphs = json!([{ "id": "kg_a", "name": "Marketing", "searchable": true }, { "id": "kg_b", "name": "Marketing copy", "searchable": true }]);
+    let api = get(&FakeDaemonApi::new(), knowledge_routes::GRAPHS, json!({ "graphs": graphs }));
+    get(&api, knowledge_routes::INSIGHTS, insights(json!({})));
+    api.on_fn(DaemonMethod::Get, knowledge_routes::COLLECTIONS, |call| {
+        let Some(graph) = call.query.as_ref().and_then(|query| query.get("graph")) else {
+            return Ok(refused(400, "KNOWLEDGE_INVALID", "Name the knowledge graph (graph): Marketing, Marketing copy."));
+        };
+        let id = if ["kg_b", "Marketing copy"].contains(&graph.as_str()) { "kc_bbbbbbbbbb" } else { "kc_aaaaaaaaaa" };
+        Ok(answer(200, collections_response(json!([with(seo(), json!({ "id": id, "name": "Growth, paid" }))]))))
+    });
+    run(&api, "knowledge_insights", json!({ "graph": "Marketing copy", "collections": ["Growth, paid"] })).await;
+    let query = last_call(&api).query.unwrap();
+    assert_eq!((query["graph"].as_str(), query["collections"].as_str()), ("Marketing copy", "kc_bbbbbbbbbb"));
+    has_all(&error(&api, "knowledge_insights", json!({ "collections": ["Growth, paid"] })).await.1, ["Name the knowledge graph"]);
 }
 
 /// knowledge_insights: inputs (limit 1..20, collection refs) are checked before any request; an older daemon's 404 says it has no insights; knowledge

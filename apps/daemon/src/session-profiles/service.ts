@@ -27,6 +27,7 @@ import {
   type TakeSessionProfileImportRequest,
   type DeleteSessionProfileResponse,
   type McpServerView,
+  type SecretEntryView,
   type SessionProfileAgentId,
   type SessionProfileChangedPayload,
   type SessionProfileDeletedPayload,
@@ -153,7 +154,7 @@ export class SessionProfileService {
   async readItem(profileId: string, itemId: string): Promise<SessionProfileItemDetail> {
     await this.assertUserProfile(profileId);
     const stored = await this.store.readItem(profileId, itemId);
-    const item = toWireItem(stored.record, stored.cached === true);
+    const item = toWireItem(stored.record, stored.cached === true, stored.missingSecrets);
     if (item === null) throw sessionProfileErrors.invalidItem(`Item "${itemId}" applies to no agent this build knows.`);
     switch (item.kind) {
       case "skill":
@@ -211,7 +212,7 @@ export class SessionProfileService {
     return { profileId, revision, agents: this.prepareStatusSource({ profileId, revision, updatedAt: manifest.updatedAt }) };
   }
 
-  // --- Filling a profile (spec §4.5; `imports.ts`) -----------------------------------------------
+  // --- Filling a profile (`imports.ts`) -----------------------------------------------
 
   async globalSource(profileId: string, agent: SessionProfileAgentId): Promise<SessionProfileGlobalSourceResponse> {
     const imports = this.requireImports();
@@ -240,7 +241,7 @@ export class SessionProfileService {
 
   /** The refusals an upload gets before its body is read (no imports, no such profile). */
   async assertCanScanUpload(profileId: string): Promise<void> {
-    await this.requireImports().assertCanScan(profileId);
+    this.requireImports();
     await this.assertUserProfile(profileId);
   }
 
@@ -297,8 +298,8 @@ export class SessionProfileService {
   }
 
   /**
-   * What `agent` gets from the profile now — WITH secret values. For the preparation lifecycle
-   * only: never return it from a route, never log it.
+   * What `agent` gets from the profile now — WITH secret values: never return it from a route,
+   * never log it.
    */
   async resolveForAgent(profileId: string, agent: SessionProfileAgentId): Promise<ResolvedAgentProfile> {
     return resolveForAgent(await this.store.readSource(profileId), agent);
@@ -382,7 +383,7 @@ export class SessionProfileService {
         itemErrors.push({ ...(entry.id ? { itemId: entry.id } : {}), message: entry.error });
         continue;
       }
-      const item = toWireItem(entry.record, profile.cachedPlugins.has(entry.record.id));
+      const item = toWireItem(entry.record, profile.cachedPlugins.has(entry.record.id), profile.missingSecrets.get(entry.record.id));
       if (item === null) itemErrors.push({ itemId: entry.record.id, message: "It applies to no agent this build knows." });
       else items.push(item);
     }
@@ -396,7 +397,7 @@ export class SessionProfileService {
 }
 
 /** A stored record as the wire shows it — secret values masked. `null` when its scope names no known agent. */
-function toWireItem(record: SessionProfileItemRecord, cached: boolean): SessionProfileItem | null {
+function toWireItem(record: SessionProfileItemRecord, cached: boolean, missingSecrets: readonly string[] = []): SessionProfileItem | null {
   const agents = wireScope(record.agents);
   if (agents === null) return null;
   const unsupported: { agent: SessionProfileAgentId; reason: string }[] = [];
@@ -419,7 +420,7 @@ function toWireItem(record: SessionProfileItemRecord, cached: boolean): SessionP
     case "command":
       return { ...base, kind: record.kind };
     case "mcp":
-      return { ...base, kind: "mcp", mcp: mcpView(record) };
+      return { ...base, kind: "mcp", mcp: mcpView(record, missingSecrets) };
     case "hook":
       return {
         ...base,
@@ -461,18 +462,19 @@ function pluginSourceView(source: SessionProfilePluginSourceRecord | undefined):
   };
 }
 
-/** The MCP server with its env and header KEYS only (`{key, set: true}`): values never leave the store. */
-function mcpView(record: Extract<SessionProfileItemRecord, { kind: "mcp" }>): McpServerView {
+/** The MCP server with its env and header KEYS only (`{key, set: true}`, `missing` for one without a stored value): values never leave the store. */
+function mcpView(record: Extract<SessionProfileItemRecord, { kind: "mcp" }>, missingSecrets: readonly string[]): McpServerView {
   const { mcp } = record;
+  const entry = (key: string): SecretEntryView => ({ key, set: true, ...(missingSecrets.includes(key) ? { missing: true } : {}) });
   return {
     name: record.name,
     transport: mcp.transport,
     ...(mcp.command !== undefined ? { command: mcp.command } : {}),
     ...(mcp.args !== undefined ? { args: [...mcp.args] } : {}),
     ...(mcp.cwd !== undefined ? { cwd: mcp.cwd } : {}),
-    ...(mcp.envKeys && mcp.envKeys.length > 0 ? { env: mcp.envKeys.map((key) => ({ key, set: true as const })) } : {}),
+    ...(mcp.envKeys && mcp.envKeys.length > 0 ? { env: mcp.envKeys.map(entry) } : {}),
     ...(mcp.url !== undefined ? { url: mcp.url } : {}),
-    ...(mcp.headerKeys && mcp.headerKeys.length > 0 ? { headers: mcp.headerKeys.map((key) => ({ key, set: true as const })) } : {}),
+    ...(mcp.headerKeys && mcp.headerKeys.length > 0 ? { headers: mcp.headerKeys.map(entry) } : {}),
     ...(mcp.advanced !== undefined ? { advanced: { ...mcp.advanced } } : {}),
     // boxes: "Run in box".
     ...(mcp.runInBox === true ? { runInBox: true } : {})

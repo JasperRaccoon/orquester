@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use indexmap::IndexMap;
-use super::schema::{SessionId, StopReason, TextContent, ToolCallId};
+use super::schema::{SessionId, StopReason, ToolCallId};
 
 /// Every extension method may exist in a bare (`x.ai/…`) and an underscore-prefixed (`_x.ai/…`) spelling. Dispatch is an exact
 /// string match, so BOTH must be registered for each entry.
@@ -15,14 +15,12 @@ pub fn xai_method_spellings(bare: &str) -> [String; 2] {
 /// The type of [`XAI_EXTENSION_REQUESTS`].
 #[derive(Clone, Copy, Debug)]
 pub struct XaiExtensionRequests {
+    /// Only fires when `GROK_ASK_USER_QUESTION=1` is in the child environment. A question carries no
+    /// `id`, so answers must be keyed by question text.
     pub ask_user_question: &'static str,
+    /// Fires when the model calls the `exit_plan_mode` tool. `planContent` was populated with the full
+    /// plan markdown.
     pub exit_plan_mode: &'static str,
-}
-impl XaiExtensionRequests {
-    /// `Object.values`.
-    pub const fn values(&self) -> [&'static str; 2] {
-        [self.ask_user_question, self.exit_plan_mode]
-    }
 }
 /// Agent -> client extension REQUESTS (they expect a JSON-RPC result).
 pub const XAI_EXTENSION_REQUESTS: XaiExtensionRequests = XaiExtensionRequests {
@@ -33,43 +31,60 @@ pub const XAI_EXTENSION_REQUESTS: XaiExtensionRequests = XaiExtensionRequests {
 /// The type of [`XAI_EXTENSION_NOTIFICATIONS`].
 #[derive(Clone, Copy, Debug)]
 pub struct XaiExtensionNotifications {
-    /// Races the `session/prompt` RPC; carries the authoritative stop reason.
+    /// Races the `session/prompt` RPC; carries the authoritative stop reason. Always arrived 1-3 ms
+    /// BEFORE the RPC's result, never instead of it.
     pub prompt_complete: &'static str,
-    /// Live private session events (see `XaiSessionUpdate`).
+    /// Live private session events (see `XaiSessionUpdate`). A subagent's child session speaks on it
+    /// too, under the child's own sessionId. `retry_state` and `compaction_checkpoint` were read off
+    /// 1.0.3 sessions and are named by the 1.0.34 binary (observations 57-58).
     pub session_notification: &'static str,
-    /// The same payload shape as `session_notification`, used only during `session/load` replay.
+    /// The same payload shape as `session_notification`, used only for `_meta.isReplay` frames during
+    /// `session/load`.
     pub session_update: &'static str,
-    /// A `{sessionId, update, _meta}` frame of its own when a shell command — or
-    /// a monitor — is backgrounded.
+    /// A `{sessionId, update, _meta}` frame of its own when a shell command, or a monitor, is
+    /// backgrounded. Ties `tool_call_id` to `task_id`, and names the on-disk `output_file`. A
+    /// monitor's also carries `monitor_description`. Never sent for a subagent.
     pub task_backgrounded: &'static str,
-    /// A background shell's or monitor's end, as its own `{sessionId, update,
-    /// _meta}` frame: `update.task_snapshot` is the task's final state (fixtures
-    /// README observation 39). Never sent for a subagent.
+    /// A background shell's or monitor's end: `{update: {sessionUpdate, task_snapshot, will_wake}}`,
+    /// the snapshot with its final output, exit_code, signal and explicitly_killed (observation 39).
+    /// Sent in the session that owns the task: a subagent's own shell ends in the child's. Never sent
+    /// for a subagent.
     pub task_completed: &'static str,
-    /// One line a monitor's command printed, as its own frame (observation 41).
+    /// One line a monitor's command printed: `{update: {sessionUpdate, task_id, description,
+    /// event_text}}` (observation 41). The CLI then wakes the agent with it as a prompt of its own.
     pub monitor_event: &'static str,
-    /// The scheduler's own reports (`/loop`, `scheduler_create`), each a
-    /// `{sessionId, update, _meta}` frame of its own (fixture 29, observation 52):
-    /// a scheduled prompt created, fired — naming the subagent its fire runs in —
-    /// and deleted.
+    /// A scheduled prompt (`/loop`, `scheduler_create`) created: `{update: {sessionUpdate, task_id,
+    /// prompt, human_schedule, next_fire_at}}`; `_meta` adds `x.ai/schedulerGeneration` and
+    /// `x.ai/schedulerRevision` (fixture 29, observation 52).
     pub scheduled_task_created: &'static str,
+    /// One fire of it: the same fields and `subagent_id`, the detached background subagent the CLI
+    /// spawns itself to run it; its `subagent_spawned` follows (fixture 29).
     pub scheduled_task_fired: &'static str,
+    /// `{update: {sessionUpdate, task_id, reason}}`, `reason: "deleted"` after `scheduler_delete`
+    /// (fixture 29). Expiry after seven days is read off the docs, not captured.
     pub scheduled_task_deleted: &'static str,
+    /// A `SessionModelState`, identical in shape to `initialize`'s `_meta.modelState`.
     pub models_update: &'static str,
+    /// Server-pushed product settings: tips, announcements, campaigns, gating, permission_mode
+    /// (observed null).
     pub settings_update: &'static str,
+    /// Marketing announcements keyed by `gen`. Never surface these in the timeline.
     pub announcements_update: &'static str,
+    /// DANGER: echoes every configured MCP server INCLUDING its env values, i.e. the host's real
+    /// credentials. Must never be written to raw.ndjson unredacted.
     pub mcp_servers_updated: &'static str,
+    /// `{total, connected, sessionId}` while MCP servers boot after `session/new`.
     pub mcp_init_progress: &'static str,
+    /// `{sessionId, name, source, status, reason, tools}`.
     pub mcp_server_status: &'static str,
+    /// `{sessionId, mcpToolCount, elapsedMs}`. Fires AFTER the first turn may already have completed.
     pub mcp_initialized: &'static str,
+    /// The prompt queue: how a steering prompt is visible before it starts running. A client's prompt
+    /// is listed in `entries` before it runs; a prompt the CLI starts on its own (a wake:
+    /// subagent-completed-*, task-completed-*, notifications-*) appears only as `runningPromptId`.
     pub queue_changed: &'static str,
+    /// `{upserted: SessionRow\[], removed: \[]}` with activity working|idle and a resident flag.
     pub sessions_changed: &'static str,
-}
-impl XaiExtensionNotifications {
-    /// `Object.values`.
-    pub const fn values(&self) -> [&'static str; 18] {
-        [self.prompt_complete, self.session_notification, self.session_update, self.task_backgrounded, self.task_completed, self.monitor_event, self.scheduled_task_created, self.scheduled_task_fired, self.scheduled_task_deleted, self.models_update, self.settings_update, self.announcements_update, self.mcp_servers_updated, self.mcp_init_progress, self.mcp_server_status, self.mcp_initialized, self.queue_changed, self.sessions_changed]
-    }
 }
 /// Agent -> client extension NOTIFICATIONS (no result).
 pub const XAI_EXTENSION_NOTIFICATIONS: XaiExtensionNotifications = XaiExtensionNotifications {
@@ -93,201 +108,6 @@ pub const XAI_EXTENSION_NOTIFICATIONS: XaiExtensionNotifications = XaiExtensionN
     sessions_changed: "x.ai/sessions/changed",
 };
 
-/// One of the names in the table above.
-pub type XaiExtensionRequestName = &'static str;
-
-/// One of the names in the table above.
-pub type XaiExtensionNotificationName = &'static str;
-
-rt::string_enum! {
-    /// Whether an extension expects a JSON-RPC result.
-    pub enum XaiExtensionKind { Request = "request", Notification = "notification" }
-}
-rt::string_enum! {
-    /// The spelling the CLI used.
-    pub enum XaiObservedSpelling { Bare = "bare", Underscore = "underscore" }
-}
-
-/// One row of [`XAI_EXTENSION_CATALOG`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct XaiExtensionEntry {
-    /// The bare spelling; `_` + this is the other legal spelling.
-    pub method: &'static str,
-    pub kind: XaiExtensionKind,
-    /// True when this build's capture actually contains the frame.
-    pub observed: bool,
-    /// The spelling the CLI actually used, when we saw it.
-    pub observed_spelling: Option<XaiObservedSpelling>,
-    /// True when params were seen wrapped as `{ method, params }`. Never observed on
-    /// 1.0.34 — every frame arrived unwrapped — but T3 unwraps defensively and so must we.
-    pub observed_wrapped: bool,
-    pub note: &'static str,
-}
-
-/// The extension surface: every method, and what the captures showed of it.
-pub const XAI_EXTENSION_CATALOG: &[XaiExtensionEntry] = &[
-    XaiExtensionEntry {
-        method: "x.ai/exit_plan_mode",
-        kind: XaiExtensionKind::Request,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Fires when the model calls the `exit_plan_mode` tool. `planContent` was populated with the full plan markdown.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/ask_user_question",
-        kind: XaiExtensionKind::Request,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Only fires when GROK_ASK_USER_QUESTION=1 is in the child environment. Question carries no `id`, so answers must be keyed by question text.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/session/prompt_complete",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Always arrived 1-3 ms BEFORE the session/prompt result, never instead of it.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/session_notification",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "The private live event channel. Carries turn_completed, response_completed, hook_*, pending_interaction, background_tasks, tool_call_delta_chunk, model_changed, auto_compact_completed, last_turn_summary, session_summary_generated, (2026-09-25) subagent_spawned / subagent_progress / subagent_finished, (2026-09-26) goal_updated, and — read off 1.0.3 sessions, named by the 1.0.34 binary — retry_state and compaction_checkpoint (README 57-58). A subagent's child session speaks on it too, under the child's own sessionId.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/session/update",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Same payload as session_notification but used only for `_meta.isReplay` frames during session/load.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/task_backgrounded",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Its own method rather than a session_notification variant. Ties tool_call_id to task_id, and names the on-disk output_file. A monitor's also carries monitor_description. Never sent for a subagent.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/task_completed",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: task_completed, task_snapshot, will_wake } } — a background shell's or monitor's end, with its final output, exit_code, signal and explicitly_killed. Sent in the session that owns the task (a subagent's own shell ends in the child's session).",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/monitor_event",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: monitor_event, task_id, description, event_text } } — one line of a monitor's output; the CLI then wakes the agent with it as a prompt of its own.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/scheduled_task_created",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: scheduled_task_created, task_id, prompt, human_schedule, next_fire_at } } — a scheduled prompt (`/loop`, `scheduler_create`) created; `_meta` adds `x.ai/schedulerGeneration` and `x.ai/schedulerRevision` (fixture 29).",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/scheduled_task_fired",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: scheduled_task_fired, task_id, prompt, human_schedule, next_fire_at, subagent_id } } — one fire, run in a detached background subagent the CLI spawns itself; its `subagent_spawned` follows (fixture 29).",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/scheduled_task_deleted",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: scheduled_task_deleted, task_id, reason } } — `reason: \"deleted\"` after `scheduler_delete` (fixture 29); expiry after seven days is read off the docs, not captured.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/models/update",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "A SessionModelState, identical in shape to initialize._meta.modelState.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/settings/update",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Server-pushed product settings: tips, announcements, campaigns, gating, permission_mode (observed null).",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/announcements/update",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Marketing announcements keyed by `gen`. Never surface these in the timeline.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/mcp/servers_updated",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "DANGER: echoes every configured MCP server INCLUDING its env values, i.e. the host's real credentials. Must never be written to raw.ndjson unredacted.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/mcp/init_progress",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ total, connected, sessionId } while MCP servers boot after session/new.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/mcp/server_status",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ sessionId, name, source, status, reason, tools }.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/mcp_initialized",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ sessionId, mcpToolCount, elapsedMs } — fires AFTER the first turn may already have completed.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/queue/changed",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "The prompt queue. This is how a steering prompt is visible before it starts running. A client's prompt is listed in `entries` before it runs; a prompt the CLI starts on its own (a wake: subagent-completed-*, task-completed-*, notifications-*) appears only as `runningPromptId`.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/sessions/changed",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ upserted: SessionRow[], removed: [] } with activity working|idle and a resident flag.",
-    },
-];
-
 rt::string_enum! {
     /// `XaiAskUserQuestionParams.mode`.
     pub enum XaiAskUserQuestionParamsMode {
@@ -303,7 +123,7 @@ impl Default for XaiAskUserQuestionParamsMode {
 }
 
 /// `x.ai/ask_user_question` params. Observed verbatim on 1.0.34 (gated behind
-/// `GROK_ASK_USER_QUESTION=1`); see the catalog entry above and README 16.
+/// `GROK_ASK_USER_QUESTION=1`); see README 16.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct XaiAskUserQuestionParams {
@@ -344,53 +164,6 @@ pub struct XaiAskUserQuestionOption {
     pub id: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct XaiAskUserQuestionResponseAcceptedAnnotations {
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub preview: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub notes: Option<String>,
-}
-
-/// `XaiAskUserQuestionResponse`'s `accepted`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct XaiAskUserQuestionResponseAccepted {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub answers: IndexMap<String, Vec<String>>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub annotations: Option<IndexMap<String, XaiAskUserQuestionResponseAcceptedAnnotations>>,
-}
-
-/// Keys of `answers`/`annotations` are the QUESTION TEXT, not the question id.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "outcome")]
-pub enum XaiAskUserQuestionResponse {
-    #[serde(rename = "accepted")]
-    Accepted(XaiAskUserQuestionResponseAccepted),
-    #[serde(rename = "cancelled")]
-    Cancelled,
-    /// A `outcome` this build does not know: the object as it came.
-    #[serde(untagged)]
-    Unrecognized(Value),
-}
-impl XaiAskUserQuestionResponse {
-    /// Its `outcome`, `""` without one.
-    pub fn outcome(&self) -> &str {
-        match self {
-            Self::Accepted(_) => "accepted",
-            Self::Cancelled => "cancelled",
-            Self::Unrecognized(value) => value.get("outcome").and_then(Value::as_str).unwrap_or(""),
-        }
-    }
-}
-impl Default for XaiAskUserQuestionResponse {
-    fn default() -> Self {
-        Self::Unrecognized(Value::Null)
-    }
-}
-
 /// `x.ai/exit_plan_mode` params. Observed verbatim on 1.0.34.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -401,29 +174,6 @@ pub struct XaiExitPlanModeParams {
     pub tool_call_id: ToolCallId,
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub plan_content: Option<Option<String>>,
-}
-
-rt::string_enum! {
-    pub enum XaiExitPlanModeOutcome {
-        Approved = "approved",
-        Abandoned = "abandoned",
-        RequestChanges = "request_changes",
-        ..Other
-    }
-}
-impl Default for XaiExitPlanModeOutcome {
-    fn default() -> Self {
-        Self::Other(String::new())
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct XaiExitPlanModeResponse {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub outcome: XaiExitPlanModeOutcome,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub feedback: Option<String>,
 }
 
 rt::string_enum! {
@@ -460,48 +210,6 @@ pub struct XaiPromptCompleteParams {
     pub agent_result: Option<Value>,
 }
 
-/// Wrapper for the private event channel. `update.sessionUpdate` is xAI's own
-/// vocabulary and does NOT overlap the ACP `SessionUpdate` union.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct XaiSessionNotificationParams {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub update: XaiSessionUpdate,
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-/// `_meta` seen on both `session/update` and `_x.ai/session_notification`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct XaiUpdateMeta {
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub event_id: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub agent_timestamp_ms: Option<i64>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub prompt_id: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub turn_start_ms: Option<i64>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub stream_start_ms: Option<i64>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub update_type: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub chunk_id: Option<i64>,
-    /// Running context size in tokens. Present on every streamed chunk.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub total_tokens: Option<i64>,
-    /// `true` on every frame replayed by `session/load`.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub is_replay: Option<bool>,
-    /// Every other key, as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
 /// Per-turn token accounting, as it appears in several places.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -529,36 +237,6 @@ pub struct XaiUsage {
     pub model_usage: Option<IndexMap<String, XaiUsage>>,
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub num_turns: Option<i64>,
-}
-
-/// `session/prompt`'s own `_meta` — the richest usage report Grok emits.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct XaiPromptResponseMeta {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub request_id: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub prompt_id: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub model_id: Option<String>,
-    /// Context size after the turn. 0 for locally-handled slash commands.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub total_tokens: Option<i64>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub input_tokens: Option<i64>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub output_tokens: Option<i64>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub cached_read_tokens: Option<i64>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub reasoning_tokens: Option<i64>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub usage: Option<XaiUsage>,
-    /// Every other key, as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
 }
 
 /// `XaiSessionUpdate`'s `model_changed`.
@@ -742,6 +420,7 @@ pub struct XaiSessionUpdateSessionSummaryGenerated {
     pub session_summary: String,
 }
 
+/// The private event channel's `update`: xAI's own vocabulary, which does NOT overlap the ACP `SessionUpdate` union.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "sessionUpdate")]
 pub enum XaiSessionUpdate {
@@ -901,7 +580,7 @@ pub struct XaiGoalUpdate {
     pub finished_subagent_tokens: i64,
     /// Sticky: it names the LAST event, repeated on every frame until the next
     /// one. Observed `goal_created`, `worker_completed`, `goal_completed`; the
-    /// rest are named by the binary (goals §3.3).
+    /// rest are named by the binary.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub last_event: XaiGoalUpdateLastEvent,
     /// RFC 3339 with nanoseconds, e.g. `2026-08-31T11:16:34.622415836+00:00`.
@@ -972,50 +651,6 @@ pub struct XaiCompactionCheckpoint {
 }
 
 rt::string_enum! {
-    /// `XaiTaskBackgroundedParamsUpdate.sessionUpdate`.
-    pub enum XaiTaskBackgroundedParamsUpdateSessionUpdate {
-        TaskBackgrounded = "task_backgrounded",
-        ..Other
-    }
-}
-impl Default for XaiTaskBackgroundedParamsUpdateSessionUpdate {
-    fn default() -> Self {
-        Self::TaskBackgrounded
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct XaiTaskBackgroundedParamsUpdate {
-    #[serde(rename = "sessionUpdate", deserialize_with = "rt::serde_ext::lenient")]
-    pub session_update: XaiTaskBackgroundedParamsUpdateSessionUpdate,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub tool_call_id: String,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub task_id: String,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub command: String,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub output_file: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-}
-
-/// `_x.ai/task_backgrounded` params.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct XaiTaskBackgroundedParams {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub update: XaiTaskBackgroundedParamsUpdate,
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-rt::string_enum! {
     /// `XaiBackgroundTask.kind`.
     pub enum XaiBackgroundTaskKind {
         Bash = "bash",
@@ -1072,45 +707,6 @@ pub struct XaiBackgroundTask {
     pub output_file: Option<String>,
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub signal: Option<Option<String>>,
-}
-
-rt::string_enum! {
-    /// `XaiTaskCompletedParamsUpdate.sessionUpdate`.
-    pub enum XaiTaskCompletedParamsUpdateSessionUpdate {
-        TaskCompleted = "task_completed",
-        ..Other
-    }
-}
-impl Default for XaiTaskCompletedParamsUpdateSessionUpdate {
-    fn default() -> Self {
-        Self::TaskCompleted
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct XaiTaskCompletedParamsUpdate {
-    #[serde(rename = "sessionUpdate", deserialize_with = "rt::serde_ext::lenient")]
-    pub session_update: XaiTaskCompletedParamsUpdateSessionUpdate,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub task_snapshot: XaiTaskSnapshot,
-    /// The CLI will wake the agent with the end as a prompt of its own.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub will_wake: Option<bool>,
-}
-
-/// `_x.ai/task_completed` params (fixtures 16, 18, 20): a background shell's or
-/// monitor's end, in the session that owns the task. Never sent for a subagent,
-/// whose end is `subagent_finished`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct XaiTaskCompletedParams {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub update: XaiTaskCompletedParamsUpdate,
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1193,95 +789,6 @@ pub struct XaiTaskSnapshot {
     pub is_backgrounded: Option<bool>,
 }
 
-rt::string_enum! {
-    /// `XaiMonitorEventParamsUpdate.sessionUpdate`.
-    pub enum XaiMonitorEventParamsUpdateSessionUpdate {
-        MonitorEvent = "monitor_event",
-        ..Other
-    }
-}
-impl Default for XaiMonitorEventParamsUpdateSessionUpdate {
-    fn default() -> Self {
-        Self::MonitorEvent
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct XaiMonitorEventParamsUpdate {
-    #[serde(rename = "sessionUpdate", deserialize_with = "rt::serde_ext::lenient")]
-    pub session_update: XaiMonitorEventParamsUpdateSessionUpdate,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub task_id: String,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub event_text: String,
-}
-
-/// `_x.ai/monitor_event` params (fixture 20): one line of a monitor's output.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct XaiMonitorEventParams {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub update: XaiMonitorEventParamsUpdate,
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
-rt::string_enum! {
-    /// `XaiScheduledTaskParamsUpdate.sessionUpdate`.
-    pub enum XaiScheduledTaskParamsUpdateSessionUpdate {
-        ScheduledTaskCreated = "scheduled_task_created",
-        ScheduledTaskFired = "scheduled_task_fired",
-        ScheduledTaskDeleted = "scheduled_task_deleted",
-        ..Other
-    }
-}
-impl Default for XaiScheduledTaskParamsUpdateSessionUpdate {
-    fn default() -> Self {
-        Self::Other(String::new())
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct XaiScheduledTaskParamsUpdate {
-    #[serde(rename = "sessionUpdate", deserialize_with = "rt::serde_ext::lenient")]
-    pub session_update: XaiScheduledTaskParamsUpdateSessionUpdate,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub task_id: String,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub prompt: Option<String>,
-    /// `"every 1 minute"`.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub human_schedule: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub next_fire_at: Option<String>,
-    /// A fire's: the subagent it runs in, whose `subagent_spawned` follows.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub subagent_id: Option<String>,
-    /// A deletion's: `"deleted"` after `scheduler_delete`.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-/// `_x.ai/scheduled_task_created` / `_fired` / `_deleted` params (fixture 29):
-/// the scheduler's reports of one scheduled prompt, keyed by its `task_id` (the
-/// id `scheduler_create` answered and `scheduler_delete` takes).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct XaiScheduledTaskParams {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub session_id: SessionId,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub update: XaiScheduledTaskParamsUpdate,
-    #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
 /// `subagent_spawned` on the parent's `_x.ai/session_notification` (fixtures
 /// 15–23). `subagent_id` equals `child_session_id`: the child's own frames
 /// arrive under that session id. A `resume_from` launch spawns a NEW id,
@@ -1349,7 +856,7 @@ pub struct XaiSubagentProgressUpdate {
     pub context_window_tokens: Option<i64>,
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub context_usage_pct: Option<f64>,
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub tools_used: Option<Vec<String>>,
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub error_count: Option<i64>,
@@ -1428,59 +935,3 @@ pub struct XaiToolMeta {
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub input: Option<Map<String, Value>>,
 }
-
-rt::string_enum! {
-    /// `rawOutput` discriminants used to reconstruct background work.
-    pub enum XaiRawOutputType {
-        Bash = "Bash",
-        BackgroundTaskStarted = "BackgroundTaskStarted",
-        TaskOutput = "TaskOutput",
-        Monitor = "Monitor",
-        KillTask = "KillTask",
-        ..Other
-    }
-}
-impl Default for XaiRawOutputType {
-    fn default() -> Self {
-        Self::Other(String::new())
-    }
-}
-
-rt::string_enum! {
-    /// `XaiBackgroundTaskStartedRawOutput.type`.
-    pub enum XaiBackgroundTaskStartedRawOutputType {
-        BackgroundTaskStarted = "BackgroundTaskStarted",
-        ..Other
-    }
-}
-impl Default for XaiBackgroundTaskStartedRawOutputType {
-    fn default() -> Self {
-        Self::BackgroundTaskStarted
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct XaiBackgroundTaskStartedRawOutput {
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub r#type: XaiBackgroundTaskStartedRawOutputType,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub task_id: String,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub task_type: String,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub command: String,
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
-    pub status: String,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub output_file: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub retrieval_hint: Option<String>,
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub pid: Option<i64>,
-}
-
-/// The ONLY content block shape Grok streams in chunks.
-pub type GrokContentChunk = TextContent;

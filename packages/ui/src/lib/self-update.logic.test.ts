@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SelfUpdateRun, SelfUpdateStatusResponse } from "@orquester/api";
+import { mapStorage } from "./agent-chat/test-helpers.ts";
 import { lastRunFailure, nextUpdatePhase, readDismissedUpdate, updateToastKey, writeDismissedUpdate } from "./self-update.logic.ts";
 
 const FROM = "1111111111111111111111111111111111111111";
@@ -81,17 +82,9 @@ test("updateToastKey offers the branch head only to an install behind it that ca
   assert.equal(updateToastKey(status({ latest: null })), null, "never checked");
 });
 
-const memoryStorage = () => {
-  const map = new Map<string, string>();
-  return {
-    getItem: (key: string) => map.get(key) ?? null,
-    setItem: (key: string, value: string) => void map.set(key, value),
-    map
-  };
-};
-
 test("a dismissed update round-trips per connection", () => {
-  const storage = memoryStorage();
+  const map = new Map<string, string>();
+  const storage = mapStorage(() => map);
   assert.equal(readDismissedUpdate(storage, "local"), null);
   writeDismissedUpdate(storage, "local", NEW);
   assert.equal(readDismissedUpdate(storage, "local"), NEW);
@@ -99,7 +92,8 @@ test("a dismissed update round-trips per connection", () => {
 });
 
 test("a garbage or unreadable dismissal reads as none, and a failed write does not throw", () => {
-  const storage = memoryStorage();
+  const map = new Map<string, string>();
+  const storage = mapStorage(() => map);
   writeDismissedUpdate(storage, "local", "not a sha");
   assert.equal(readDismissedUpdate(storage, "local"), null);
   const broken = {

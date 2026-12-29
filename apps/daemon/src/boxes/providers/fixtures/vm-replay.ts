@@ -94,14 +94,19 @@ export function replayFetch(routes: ReplayRoute[]): Replay {
   };
 }
 
-/** Call options for a replayed adapter call. */
 const fetchMocks = new WeakMap<TestContext, Mock<typeof fetch>>();
 
-export function replayOptions(t: TestContext, replay: Replay): ProviderCallOptions {
+/** Serve the test's requests from `fetchStub` (the latest one wins); returns the call options of an adapter call. */
+export function installFetch(t: TestContext, fetchStub: typeof fetch): ProviderCallOptions {
   const mocked = fetchMocks.get(t);
-  if (mocked) mocked.mock.mockImplementation(replay.fetch);
-  else fetchMocks.set(t, t.mock.method(globalThis, "fetch", replay.fetch));
+  if (mocked) mocked.mock.mockImplementation(fetchStub);
+  else fetchMocks.set(t, t.mock.method(globalThis, "fetch", fetchStub));
   return { signal: AbortSignal.timeout(10_000) };
+}
+
+/** Call options for a replayed adapter call. */
+export function replayOptions(t: TestContext, replay: Replay): ProviderCallOptions {
+  return installFetch(t, replay.fetch);
 }
 
 /** A bootstrap with recognizable bodies, so tests can find it in request payloads. */

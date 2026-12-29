@@ -1,8 +1,8 @@
 /**
- * Filling an Agent Profile (agent profiles spec §4.5, §5.1, §5.2): the
- * dialogs behind the editor's quick actions — Import from Global, Git, .zip /
- * .md, Copy from profile — the Plugins tab's "Add plugin", and the library's
- * "Import profile from file".
+ * Filling an Agent Profile: the dialogs behind the
+ * editor's quick actions — Import from Global, Git, .zip
+ * / .md, Copy from profile — the Plugins tab's "Add
+ * plugin", and the library's "Import profile from file".
  *
  * They reuse the Agent config editor's frame, shell, fields, scan checklist
  * and progress (`agent-profile/editor/*`). Every import carries the profile's
@@ -30,10 +30,8 @@ import {
   type SessionProfilePluginSourceRequest
 } from "@orquester/api";
 
-import { useApi } from "../../../context/orquester-context";
-import { useMediaQuery } from "../../../hooks/use-media-query";
-import { sanitizeAgentProfileSnapshot } from "../../../lib/agent-profile/store";
-import type { ApiClient } from "../../../lib/api-client";
+import { sanitizeAgentProfileSnapshot } from "../../../lib/agent-profile/sanitize";
+import { isComposingKey } from "../../../lib/ime";
 import { useSessionProfileList } from "../../../lib/session-profiles/hooks";
 import { agentLabel, PROFILE_KIND_LABELS, PROFILE_KIND_ORDER, scopeLabel } from "../../../lib/session-profiles/logic";
 import { sanitizeGlobalSource, sanitizeSessionProfileDetail, sanitizeSessionProfileImport } from "../../../lib/session-profiles/sanitize";
@@ -45,8 +43,7 @@ import {
   sessionProfileDetailEntry,
   setSessionProfilesNotice
 } from "../../../lib/session-profiles/store";
-import { useAppStore } from "../../../store/app";
-import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch, type EditorEnv } from "../agent-profile/editor/env";
+import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch } from "../agent-profile/editor/env";
 import { EditorFrame } from "../agent-profile/editor/EditorFrame";
 import { EditorShell } from "../agent-profile/editor/EditorShell";
 import { isAbort, profileError, type ProfileErrorInfo } from "../agent-profile/editor/errors";
@@ -66,7 +63,7 @@ import {
 import { RailSearchInput } from "../primitives";
 import { CandidateChecklist, ChoiceLegend, FileDrop, ListLoading, Progress } from "../agent-profile/editor/ImportSources";
 import { defaultPicks, gitUrlError, importSummary, pickedCollisions, uploadFileError, uploadPercent } from "../agent-profile/editor/import.logic";
-import { EDITOR_PHONE_QUERY, type EditorVariant } from "../agent-profile/editor/layout.logic";
+import { useEditorDialog } from "../agent-profile/editor/use-editor-dialog";
 import { AgentScopePicker } from "./AgentScopePicker";
 
 /** What opens a dialog: an editor quick action, the Plugins tab, or the library. */
@@ -125,69 +122,24 @@ export const SessionProfileImportDialog: React.FC<{
   onClose: () => void;
   onImported: (itemIds: string[]) => void;
 }> = ({ request, profileName, onClose, onImported }) => {
-  const api = useApi();
-  const connected = useAppStore((state) => state.connectionStatus === "connected");
-  const variant: EditorVariant = useMediaQuery(EDITOR_PHONE_QUERY) ? "phone" : "desktop";
-  const [confirming, setConfirming] = useState(false);
-  const dirty = useRef(false);
-  const saving = useRef(false);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const { env, frame, close } = useEditorDialog(onClose);
   const importedRef = useRef(onImported);
   importedRef.current = onImported;
 
-  const setDirty = useCallback((value: boolean) => {
-    dirty.current = value;
-  }, []);
-  const setSaving = useCallback((value: boolean) => {
-    saving.current = value;
-  }, []);
-  const requestClose = useCallback(() => {
-    if (dirty.current && !saving.current) setConfirming(true);
-    else closeRef.current();
-  }, []);
-
-  const env = useMemo<EditorEnv>(
-    () => ({
-      agent: "claude",
-      api,
-      variant,
-      connected,
-      requestClose,
-      finish: () => closeRef.current(),
-      setDirty,
-      setSaving,
-      switchKind: () => undefined
-    }),
-    [api, variant, connected, requestClose, setDirty, setSaving]
-  );
   const dialog = useMemo<DialogContext>(
     () => ({
       profileId: request.mode === "import-profile" ? null : request.profileId,
       profileName,
       done: (itemIds) => {
-        dirty.current = false;
         importedRef.current(itemIds);
-        closeRef.current();
+        close();
       }
     }),
-    [request, profileName]
+    [request, profileName, close]
   );
 
   return (
-    <EditorFrame
-      open
-      variant={variant}
-      label={TITLES[request.mode]}
-      onRequestClose={requestClose}
-      confirmingDiscard={confirming}
-      onKeepEditing={() => setConfirming(false)}
-      onDiscard={() => {
-        setConfirming(false);
-        dirty.current = false;
-        closeRef.current();
-      }}
-    >
+    <EditorFrame {...frame} label={TITLES[request.mode]}>
       <EditorEnvContext.Provider value={env}>
         <DialogCtx.Provider value={dialog}>
           {request.mode === "global" ? (
@@ -279,14 +231,19 @@ const ConflictPrompt: React.FC<{
     }
   >
     {names.length > 1 ? <span className="font-mono">{names.join(", ")}. </span> : null}
-    Replace the profile&apos;s, keep both (the new one gets a suffix), or skip {names.length === 1 ? "it" : "them"}?
+    Replace the profile&apos;s{keepBoth ? ", keep both (the new one gets a suffix)," : ""} or skip {names.length === 1 ? "it" : "them"}?
   </Banner>
 );
 
-/** The status area every body shares: the conflict question, then the last refusal. */
-function useImportFlow() {
+/**
+ * The status area every body shares: the conflict question, then the last refusal.
+ * `subject` is what the body would import (same length on every render): a change
+ * withdraws an open question, whose answer would send what was picked before.
+ */
+function useImportFlow(subject: readonly unknown[]) {
   const send = useImportSend();
   const [asking, setAsking] = useState<{ names: string[]; keepBoth: boolean; go: (policy?: ConflictChoice) => void } | null>(null);
+  useEffect(() => setAsking(null), subject);
   const start = (names: readonly string[], go: (policy?: ConflictChoice) => void, keepBoth = true) => {
     send.clear();
     if (names.length > 0) setAsking({ names: [...names], keepBoth, go });
@@ -445,18 +402,25 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
   const [picks, setPicks] = useState<string[]>([]);
   const [instructions, setInstructions] = useState<InstructionsChoice>("none");
   const [scope, setScope] = useState<SessionProfileAgentScope>("all");
-  const flow = useImportFlow();
+  const loadedRef = useRef<string | null>(null);
+  const flow = useImportFlow([agent, picks, instructions, scope]);
   useReportDirty(picks.length > 0 || instructions !== "none");
 
   useEffect(() => {
     if (profileId === null) return undefined;
+    // The client is replaced on every reconnect: a loaded list keeps what was picked in it.
+    const wanted = `${api.connection.id} ${profileId} ${agent} ${attempt}`;
+    if (loadedRef.current === wanted) return undefined;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     setPicks([]);
     setInstructions("none");
-    (api as ApiClient).getSessionProfileGlobalSource(profileId, agent, controller.signal).then(
+    api.getSessionProfileGlobalSource(profileId, agent, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const value = sanitizeGlobalSource(raw);
+        if (value) loadedRef.current = wanted;
         setLoad(value ? { status: "loaded", value } : { status: "error", message: "The daemon's answer could not be read." });
       },
       (error) => {
@@ -495,7 +459,7 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
       picked.filter((row) => row.exists).map((row) => row.name),
       (policy) =>
         void flow.run((revision) =>
-          (api as ApiClient).importSessionProfileFromGlobal(profileId, {
+          api.importSessionProfileFromGlobal(profileId, {
             revision,
             agent,
             itemIds: picks,
@@ -577,7 +541,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
   const [scan, setScan] = useState<ProfileImportScanResponse | null>(null);
   const [picks, setPicks] = useState<string[]>([]);
   const [scope, setScope] = useState<SessionProfileAgentScope>("all");
-  const flow = useImportFlow();
+  const flow = useImportFlow([scan, picks, scope]);
   useReportDirty(url.trim() !== "" || scan !== null || progress !== null);
   const urlProblem = gitUrlError(url);
 
@@ -594,7 +558,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
     setScanning(true);
     setScanError(null);
     try {
-      accept(await (api as ApiClient).scanSessionProfileGitImport(profileId, { url: url.trim() }));
+      accept(await api.scanSessionProfileGitImport(profileId, { url: url.trim() }));
     } catch (error) {
       setScanError(profileError(error).message);
     } finally {
@@ -614,7 +578,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
     setScanError(null);
     setProgress(0);
     try {
-      accept(await (api as ApiClient).scanSessionProfileUpload(profileId, file.name, file, (sent, total) => setProgress(uploadPercent(sent, total))));
+      accept(await api.scanSessionProfileUpload(profileId, file.name, file, (sent, total) => setProgress(uploadPercent(sent, total))));
     } catch (error) {
       if (!isAbort(error)) setScanError(profileError(error).message);
     } finally {
@@ -629,7 +593,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
       pickedCollisions(scan.candidates, picks).map((candidate) => candidate.name),
       (policy) =>
         void flow.run((revision) =>
-          (api as ApiClient).takeSessionProfileImport(profileId, scan.importId, { revision, picks, agents: scope, onConflict: policy ?? "fail" })
+          api.takeSessionProfileImport(profileId, scan.importId, { revision, picks, agents: scope, onConflict: policy ?? "fail" })
         )
     );
   };
@@ -690,7 +654,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
             inputMode="url"
             value={url}
             placeholder="https://github.com/owner/repo"
-            readOnly={scan !== null}
+            readOnly={scanning || scan !== null}
             autoFocus={!touch}
             invalid={showErrors && Boolean(urlProblem)}
             aria-required
@@ -700,7 +664,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
               setScanError(null);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && scan === null && !scanning) {
+              if (event.key === "Enter" && !isComposingKey(event) && scan === null && !scanning) {
                 event.preventDefault();
                 void scanGit();
               }
@@ -764,19 +728,26 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
   const [load, setLoad] = useState<Load<SessionProfileDetail> | null>(null);
   const [picks, setPicks] = useState<string[]>([]);
   const [instructions, setInstructions] = useState<InstructionsChoice>("none");
-  const flow = useImportFlow();
+  const loadedRef = useRef<string | null>(null);
+  const flow = useImportFlow([fromId, picks, instructions]);
   useReportDirty(picks.length > 0 || instructions !== "none");
   const current = profileId !== null ? sessionProfileDetailEntry(profileId).detail : null;
 
   useEffect(() => {
     if (fromId === null) return undefined;
+    // The client is replaced on every reconnect: a loaded list keeps what was picked in it.
+    const wanted = `${api.connection.id} ${fromId}`;
+    if (loadedRef.current === wanted) return undefined;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     setPicks([]);
     setInstructions("none");
-    (api as ApiClient).getSessionProfile(fromId, controller.signal).then(
+    api.getSessionProfile(fromId, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const value = sanitizeSessionProfileDetail(raw);
+        if (value) loadedRef.current = wanted;
         setLoad(value ? { status: "loaded", value } : { status: "error", message: "The profile could not be read." });
       },
       (error) => {
@@ -810,7 +781,7 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
       rows.filter((row) => row.exists && picks.includes(row.id)).map((row) => row.name),
       (policy) =>
         void flow.run((revision) =>
-          (api as ApiClient).copySessionProfileItems(profileId, {
+          api.copySessionProfileItems(profileId, {
             revision,
             fromProfileId: fromId,
             itemIds: picks,
@@ -880,18 +851,26 @@ const PluginBody: React.FC = () => {
   const [marketplace, setMarketplace] = useState<string | null>(null);
   const [plugins, setPlugins] = useState<Load<MarketplacePluginEntry[]> | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const flow = useImportFlow();
-  const current = profileId !== null ? sessionProfileDetailEntry(profileId).detail : null;
   const effectiveMode: PluginSourceMode = agent === "opencode" ? "global" : mode;
+  const loadedAgentRef = useRef<string | null>(null);
+  const loadedPluginsRef = useRef<string | null>(null);
+  const flow = useImportFlow([agent, effectiveMode, marketplace, selected]);
+  const current = profileId !== null ? sessionProfileDetailEntry(profileId).detail : null;
 
   useEffect(() => {
+    // The client is replaced on every reconnect: a loaded list keeps what was picked in it.
+    const wanted = `${api.connection.id} ${agent}`;
+    if (loadedAgentRef.current === wanted) return undefined;
+    loadedAgentRef.current = null;
     const controller = new AbortController();
     setSnapshot({ status: "loading" });
     setSelected(null);
     setMarketplace(null);
     api.getAgentProfile(agent, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const value = sanitizeAgentProfileSnapshot(raw);
+        if (value) loadedAgentRef.current = wanted;
         setSnapshot(value ? { status: "loaded", value } : { status: "error", message: "The daemon's answer could not be read." });
         const first = value?.items.find((item) => item.kind === "marketplace");
         if (first) setMarketplace(first.name);
@@ -904,12 +883,20 @@ const PluginBody: React.FC = () => {
   }, [api, agent]);
 
   useEffect(() => {
-    if (marketplace === null || effectiveMode !== "marketplace") return undefined;
+    const wanted = `${api.connection.id} ${agent} ${marketplace}`;
+    if (effectiveMode === "marketplace" && loadedPluginsRef.current === wanted) return undefined;
+    loadedPluginsRef.current = null;
+    if (marketplace === null || effectiveMode !== "marketplace") {
+      setPlugins(null);
+      return undefined;
+    }
     const controller = new AbortController();
     setPlugins({ status: "loading" });
     setSelected(null);
     api.listAgentProfileMarketplacePlugins(agent, marketplace, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
+        loadedPluginsRef.current = wanted;
         const list = Array.isArray((raw as { plugins?: unknown })?.plugins) ? (raw as { plugins: MarketplacePluginEntry[] }).plugins : [];
         setPlugins({ status: "loaded", value: list.filter((entry) => typeof entry?.name === "string") });
       },
@@ -945,7 +932,7 @@ const PluginBody: React.FC = () => {
       exists ? [shortName(chosen.name)] : [],
       (policy) =>
         void flow.run((revision) =>
-          (api as ApiClient).addSessionProfilePlugin(profileId, {
+          api.addSessionProfilePlugin(profileId, {
             revision,
             agent,
             source,
@@ -984,8 +971,8 @@ const PluginBody: React.FC = () => {
             setSelected(null);
           }}
           options={[
-            { id: "marketplace", label: "From a marketplace", shortLabel: "Marketplace" },
-            { id: "global", label: "Installed in Global", shortLabel: "Installed" }
+            { value: "marketplace", label: "From a marketplace", shortLabel: "Marketplace" },
+            { value: "global", label: "Installed in Global", shortLabel: "Installed" }
           ]}
         />
       )}
@@ -1077,10 +1064,8 @@ const ImportProfileBody: React.FC = () => {
     setError(null);
     setProgress(0);
     try {
-      const raw = await (api as ApiClient).importSessionProfile(file.name, file, (sent, total) => setProgress(uploadPercent(sent, total)));
-      const record = typeof raw === "object" && raw !== null ? (raw as unknown as Record<string, unknown>) : {};
-      const profile = sanitizeSessionProfileDetail(record.profile);
-      const answerNotes = Array.isArray(record.notes) ? record.notes.filter((note): note is string => typeof note === "string") : [];
+      const raw = await api.importSessionProfile(file.name, file, (sent, total) => setProgress(uploadPercent(sent, total)));
+      const { profile, notes: answerNotes } = sanitizeSessionProfileImport(raw);
       if (profile === null) {
         setError("The daemon's answer could not be read.");
         return;

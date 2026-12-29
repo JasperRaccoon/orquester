@@ -1,5 +1,5 @@
 /**
- * Agent profile — the Codex adapter (spec §3 Codex column, §4.6 Codex).
+ * Agent profile — the Codex adapter.
  *
  * Where each kind lives and how it is written:
  *
@@ -42,9 +42,10 @@
  *   with a warning, and can only be deleted (or copied to another agent).
  */
 
+import { errorText } from "../../../error-text.ts";
 import { SecretDigester } from "../../infra/secret-digest.ts";
 import { randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { realpath, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import {
   AGENT_PROFILE_AGENT_LABELS,
@@ -63,6 +64,7 @@ import {
   type ProfileItemWarning
 } from "@orquester/api";
 import { agentProfileImportsDir, agentProfileStashDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { CodexRpcError } from "../../../agent-host/adapters/codex/protocol.ts";
 import { profileErrors } from "../../errors.ts";
 import {
@@ -74,6 +76,7 @@ import {
   copyTree,
   itemId,
   keepBothTakenSets,
+  lineCount,
   parseMarkdownDocument,
   pathKind,
   readSkillFiles,
@@ -172,7 +175,6 @@ type ItemRef =
       pluginId: string;
       name: string;
       marketplace: string;
-      summary?: CodexPluginSummary;
       detail?: CodexPluginReadResult["plugin"];
     }
   | { kind: "marketplace"; name: string; entry?: Record<string, unknown> }
@@ -205,16 +207,8 @@ interface Loaded {
 
 const USER_SOURCE = { type: "user", label: "User" } as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function record(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 async function realOrSelf(path: string): Promise<string> {
@@ -223,11 +217,6 @@ async function realOrSelf(path: string): Promise<string> {
   } catch {
     return path;
   }
-}
-
-function lineCount(text: string): number {
-  if (text.length === 0) return 0;
-  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 }
 
 /** `superpowers@openai-curated` → `{name: "superpowers", marketplace: "openai-curated"}`. */
@@ -369,7 +358,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
 
   private warn(what: string, error: unknown): void {
     this.ctx.logger.warn(
-      `agent-profile codex: ${what}: ${redactCliOutput(message(error), { homeDirs: [this.ctx.homes.home] })}`
+      `agent-profile codex: ${what}: ${redactCliOutput(errorText(error), { homeDirs: [this.ctx.homes.home] })}`
     );
   }
 
@@ -398,7 +387,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
     if (configResult.status === "fulfilled") {
       userConfig = configResult.value;
     } else if (installed) {
-      configError = message(configResult.reason);
+      configError = errorText(configResult.reason);
       fileErrors.push({ path: this.configPath, message: configError });
     }
     const skillsList = skillsResult.status === "fulfilled" ? skillsResult.value : null;
@@ -416,7 +405,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       hooksText = await readTextIfExists(this.hooksPath);
       hooksDoc = hooksText === null ? emptyHooksDocument() : parseHooksDocument(hooksText);
     } catch (error) {
-      hooksError = message(error);
+      hooksError = errorText(error);
       fileErrors.push({ path: this.hooksPath, message: hooksError });
     }
     const hookEntries = hooksDoc === null ? [] : listHookEntries(hooksDoc);
@@ -440,7 +429,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
     try {
       instructions = (await this.readInstructions()).info;
     } catch (error) {
-      fileErrors.push({ path: this.instructionsPath, message: message(error) });
+      fileErrors.push({ path: this.instructionsPath, message: errorText(error) });
       instructions = { path: this.instructionsPath, exists: true, bytes: 0, lines: 0, revision: "", warnings: [] };
     }
 
@@ -565,7 +554,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       try {
         scanned = await scanSkills(root);
       } catch (error) {
-        fileErrors.push({ path: root, message: message(error) });
+        fileErrors.push({ path: root, message: errorText(error) });
         return;
       }
       for (const skill of scanned) {
@@ -652,11 +641,11 @@ export class CodexProfileAdapter implements ProfileAdapter {
 
   // --- plugins and marketplaces --------------------------------------------
 
-  private installedSummaries(list: CodexPluginListResult | null): Map<string, { summary: CodexPluginSummary; path: string | null; marketplace: string }> {
-    const out = new Map<string, { summary: CodexPluginSummary; path: string | null; marketplace: string }>();
+  private installedSummaries(list: CodexPluginListResult | null): Map<string, { summary: CodexPluginSummary; path: string | null }> {
+    const out = new Map<string, { summary: CodexPluginSummary; path: string | null }>();
     for (const marketplace of list?.marketplaces ?? []) {
       for (const plugin of marketplace.plugins) {
-        if (plugin.installed) out.set(plugin.id, { summary: plugin, path: marketplace.path, marketplace: marketplace.name });
+        if (plugin.installed) out.set(plugin.id, { summary: plugin, path: marketplace.path });
       }
     }
     return out;
@@ -722,7 +711,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
           warnings,
           meta: { marketplace, ...(version ? { version } : {}) }
         },
-        { kind: "plugin", pluginId: id, name, marketplace, ...(summary ? { summary } : {}), ...(detail ? { detail } : {}) }
+        { kind: "plugin", pluginId: id, name, marketplace, ...(detail ? { detail } : {}) }
       );
     }
   }
@@ -896,7 +885,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
     try {
       commands = await scanCommands(this.promptsRoot, { nested: false });
     } catch (error) {
-      fileErrors.push({ path: this.promptsRoot, message: message(error) });
+      fileErrors.push({ path: this.promptsRoot, message: errorText(error) });
       return;
     }
     for (const command of commands) {
@@ -1086,17 +1075,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
     document: Extract<ProfileItemDraft, { kind: "skill" }>["document"],
     onConflict: ProfileConflictPolicy
   ): Promise<AdapterMutationResult> {
-    let name = document.name;
-    assertSkillName(name);
-    const taken = (candidate: string) => this.skillNameTaken(candidate);
-    if (await taken(name)) {
-      if (onConflict === "fail") throw profileErrors.exists(name);
-      if (onConflict === "keep-both") {
-        name = await uniqueNameAsync(name, taken);
-      } else {
-        await removeProfilePath(join(this.skillsRoot, name), { backups: this.deps.backups, agent: AGENT });
-      }
-    }
+    const name = await this.claimSkillName(document.name, onConflict);
     await writeSkill(this.skillsRoot, { ...document, name }, { backups: this.deps.backups, agent: AGENT, mergeExisting: false });
     return { itemIds: [itemId("skill", name)], notes: name !== document.name ? [`Added as "${name}".`] : [] };
   }
@@ -1364,9 +1343,10 @@ export class CodexProfileAdapter implements ProfileAdapter {
     } else {
       delete handler.timeout;
     }
-    const trusted = codexHookHash(eventSnake(hook.event), handler, hook.matcher);
-    const state: HookStateEntry = { enabled: item.enabled, ...(trusted !== null ? { trusted_hash: trusted } : {}) };
     const samePlace = hook.event === entry.event && (hook.matcher ?? "") === (entry.matcher ?? "");
+    // An edit in place keeps the group's own matcher, and Codex hashes an empty one unlike a missing one.
+    const trusted = codexHookHash(eventSnake(hook.event), handler, samePlace ? entry.matcher : hook.matcher);
+    const state: HookStateEntry = { enabled: item.enabled, ...(trusted !== null ? { trusted_hash: trusted } : {}) };
     const entries = await this.mutateHooks(loaded, (doc) => {
       if (samePlace) {
         const handlers = doc.hooks[entry.event][entry.groupIndex].hooks as CodexHookHandler[];
@@ -1439,7 +1419,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       return { itemIds: [itemId("mcp", name)], notes: [] };
     }
     if (ref.kind === "skill" && draft.kind === "skill") {
-      return this.updateSkill(item, ref, draft.document);
+      return this.updateSkill(loaded, item, ref, draft.document);
     }
     if (ref.kind === "hook" && draft.kind === "hook" && ref.entry !== undefined) {
       return this.updateHook(loaded, item, ref.entry, draft.hook);
@@ -1448,6 +1428,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
   }
 
   private async updateSkill(
+    loaded: Loaded,
     item: ProfileItem,
     ref: Extract<ItemRef, { kind: "skill" }>,
     document: Extract<ProfileItemDraft, { kind: "skill" }>["document"]
@@ -1465,24 +1446,33 @@ export class CodexProfileAdapter implements ProfileAdapter {
     if ((await pathKind(dest)) !== null) {
       throw profileErrors.exists(document.name);
     }
-    await copyTree(ref.dir, dest, { refuseSymlinks: false });
-    await writeSkill(this.skillsRoot, document, options);
-    if (!item.enabled) {
-      // The off switch is keyed by path: carry it over, and drop the old entry while its path still resolves.
-      await this.rpc("skills/config/write", { path: join(dest, SKILL_FILE), enabled: false });
-      await this.clearSkillSwitch(ref.configPath);
+    const copied = await copyTree(ref.dir, dest, { refuseSymlinks: false });
+    try {
+      await writeSkill(this.skillsRoot, document, options);
+      // The off switch is keyed by path: carry it over.
+      if (!item.enabled) await this.rpc("skills/config/write", { path: join(dest, SKILL_FILE), enabled: false });
+    } catch (error) {
+      // The old skill and its switch are untouched: only the copy goes.
+      await rm(dest, { recursive: true, force: true });
+      throw error;
     }
+    if (!item.enabled) await this.clearSkillSwitch(loaded, ref);
     await removeProfilePath(ref.dir, options);
-    return { itemIds: [itemId("skill", document.name)], notes: [] };
+    const notes = copied.skipped.length > 0 ? [`Left out while renaming (symlinks): ${copied.skipped.join(", ")}.`] : [];
+    return { itemIds: [itemId("skill", document.name)], notes };
   }
 
   /**
    * Drops a skill's `[[skills.config]]` off entry (enabling does that) before
    * the skill goes away: Codex canonicalizes the path, so it must still exist.
+   * Another listed skill behind the same realpath shares the entry and keeps it.
    * Best effort — a leftover entry for a missing path is harmless.
    */
-  private async clearSkillSwitch(configPath: string): Promise<void> {
-    await this.rpc("skills/config/write", { path: configPath, enabled: true }).catch((error: unknown) => {
+  private async clearSkillSwitch(loaded: Loaded, skill: Extract<ItemRef, { kind: "skill" }>): Promise<void> {
+    for (const { ref } of loaded.refs.values()) {
+      if (ref !== skill && ref.kind === "skill" && ref.configPath === skill.configPath) return;
+    }
+    await this.rpc("skills/config/write", { path: skill.configPath, enabled: true }).catch((error: unknown) => {
       this.warn("clearing a skill's off switch failed", error);
     });
   }
@@ -1540,7 +1530,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       case "skill": {
         if (ref.dir === undefined) throw profileErrors.notDeletable(item.name);
         if (!item.enabled) {
-          await this.clearSkillSwitch(ref.configPath);
+          await this.clearSkillSwitch(loaded, ref);
         }
         await removeProfilePath(ref.dir, options);
         break;
@@ -1589,9 +1579,20 @@ export class CodexProfileAdapter implements ProfileAdapter {
     });
   }
 
-  /** A skill directory of that name exists (`createSkill` / `importItem`'s check). */
+  /** A skill directory of that name exists. */
   private async skillNameTaken(candidate: string): Promise<boolean> {
     return (await pathKind(join(this.skillsRoot, candidate))) !== null;
+  }
+
+  /** The directory name a new skill lands in, per `onConflict`; "replace" removes the old directory (backed up). */
+  private async claimSkillName(name: string, onConflict: ProfileConflictPolicy): Promise<string> {
+    assertSkillName(name);
+    if (await this.skillNameTaken(name)) {
+      if (onConflict === "fail") throw profileErrors.exists(name);
+      if (onConflict === "keep-both") return uniqueNameAsync(name, (candidate) => this.skillNameTaken(candidate));
+      await removeProfilePath(join(this.skillsRoot, name), { backups: this.deps.backups, agent: AGENT });
+    }
+    return name;
   }
 
   async keepBothNames(requests: readonly KeepBothRequest[], alsoTaken?: KeepBothTaken): Promise<string[]> {
@@ -1660,17 +1661,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       case "mcp":
         return this.createMcp(draftFromPortable(item.server), options.onConflict);
       case "skill": {
-        let name = item.name;
-        assertSkillName(name);
-        const taken = (candidate: string) => this.skillNameTaken(candidate);
-        if (await taken(name)) {
-          if (options.onConflict === "fail") throw profileErrors.exists(name);
-          if (options.onConflict === "keep-both") {
-            name = await uniqueNameAsync(name, taken);
-          } else {
-            await removeProfilePath(join(this.skillsRoot, name), { backups: this.deps.backups, agent: AGENT });
-          }
-        }
+        const name = await this.claimSkillName(item.name, options.onConflict);
         const copied = await copyTree(item.dir, join(this.skillsRoot, name), { refuseSymlinks: true });
         const notes = name !== item.name ? [`Added as "${name}".`] : [];
         if (copied.skipped.length > 0) notes.push(`Skipped: ${copied.skipped.join(", ")}.`);
@@ -1754,7 +1745,7 @@ function parseDocumentOrUnreadable(path: string, text: string): { frontmatter: R
     const { frontmatter, body } = parseMarkdownDocument(text);
     return { frontmatter, body };
   } catch (error) {
-    throw profileErrors.unreadable(path, message(error));
+    throw profileErrors.unreadable(path, errorText(error));
   }
 }
 

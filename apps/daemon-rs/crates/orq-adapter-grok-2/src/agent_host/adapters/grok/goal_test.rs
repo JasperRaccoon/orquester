@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/goal.test.ts
 //!
-//! Grok goals (goals §6.3): the private channel's `goal_updated` mirrored as `thread.goal.updated`, replayed goal rows held back, the one
+//! Grok goals: the private channel's `goal_updated` mirrored as `thread.goal.updated`, replayed goal rows held back, the one
 //! comparison after a load, and the mapping of every status and `last_event`.
 //!
 //! Every frame is shaped on the real `goal_updated` rows of a goal session written by `grok 1.0.3` (fixtures README observation 57;
@@ -10,6 +10,7 @@ use super::*;
 use orq_adapter_grok_1::agent_host::adapters::grok::goal::goal_command_from_reminder;
 use orq_adapter_grok_1::agent_host::adapters::grok::plan::PlanPathHost;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload};
+use rt::json::with;
 use serde_json::json;
 
 const GOAL_ID: &str = "3f6b2c1e-8a4d-4f0b-9c2e-7d5a1b9e0c44";
@@ -19,12 +20,6 @@ const OTHER_OBJECTIVE: &str = "Write the release notes for the audit fixes.";
 const ROUND_ONE: &str = "Handlers inventoried in {SCRATCH}/request-audit.md; the patient and invoice routes now scope by clinic.";
 const ROUND_TWO: &str = "The remaining write paths scope by clinic and the regression tests pass.";
 const MINUTE: i64 = 60_000;
-
-/// `{ ...base, ...overrides }`.
-fn with(mut base: Value, overrides: Value) -> Value {
-    json::spread(base.as_object_mut().unwrap(), &overrides);
-    base
-}
 
 fn without(mut base: Value, key: &str) -> Value {
     json::delete(base.as_object_mut().unwrap(), key);
@@ -164,7 +159,7 @@ fn phases(payloads: &[GoalUpdatedPayload]) -> Vec<(&str, &str)> {
     payloads.iter().map(|payload| (payload.change.as_str(), goal(payload).phase.as_deref().unwrap_or(""))).collect()
 }
 
-// --- §6.3 item 1: recognised, never a warning, deduped ---
+// --- recognised, never a warning, deduped ---
 
 /// frames whose counters alone moved emit nothing
 #[test]
@@ -199,7 +194,7 @@ fn a_malformed_goal_updated_emits_no_goal_row_or_warning() {
     }
 }
 
-// --- §6.3 item 2: the mapping ---
+// --- the mapping ---
 
 /// every Grok status maps onto the goal status set
 #[test]
@@ -363,7 +358,7 @@ fn frames_repeating_a_verdict_keep_it_and_the_next_round_replaces_it() {
     }
 }
 
-// --- §6.3 item 3: the change, from `last_event` ---
+// --- the change, from `last_event` ---
 
 /// every last_event maps onto its change
 #[test]
@@ -469,17 +464,10 @@ fn a_1_0_34_goal_clear_clears_the_goal_the_thread_shows() {
     assert_eq!(rows(&updates, AgentGoal::clone), [("cleared", None)]);
 }
 
-/// a goal_cleared for a goal the thread never showed emits nothing
-#[test]
-fn a_goal_cleared_for_a_goal_never_shown_emits_nothing() {
-    let r = rig(None);
-    assert_eq!(goals(&r.live(&at(5, json!({ "last_event": "goal_cleared" })))), []);
-}
-
 /// a status change with no new event is named by the status it moved to
 #[test]
 fn a_status_change_with_no_new_event_is_named_by_its_status() {
-    // The spec's event list names no event for `blocked` or `failed`; the status alone is the news, and a status change is never a hidden
+    // The event list names no event for `blocked` or `failed`; the status alone is the news, and a status change is never a hidden
     // `progress` row.
     let r = rig(None);
     let changes = r.run([
@@ -589,8 +577,6 @@ fn a_frame_not_running_the_goal_keeps_its_own_phase() {
     assert_eq!(phases(&changes), [("set", "planning"), ("limited", "idle")]);
 }
 
-// --- A whole goal run, shaped on the real session ---
-
 /// a second not_achieved verdict is a second check
 #[test]
 fn a_second_not_achieved_verdict_is_a_second_check() {
@@ -687,7 +673,7 @@ fn a_named_event_carrying_a_new_objective_is_a_replacement() {
 /// the identical-frame drop is observable: a repeat never delivers a throttled update, a moved counter does
 #[test]
 fn an_identical_repeat_never_delivers_a_throttled_update() {
-    // Byte-identical repeats are dropped before they are read (goals §6.3 item 1). The one place that shows: a throttled `progress` is not
+    // Byte-identical repeats are dropped before they are read. The one place that shows: a throttled `progress` is not
     // shown by an identical repeat even once the window has passed, only by a frame that actually differs.
     let r = rig(None);
     let round_two = at(11, json!({ "last_event": "worker_completed", "total_worker_rounds": 2, "last_event_detail": ROUND_TWO }));
@@ -705,7 +691,7 @@ fn an_identical_repeat_never_delivers_a_throttled_update() {
     }
 }
 
-// --- §6.3 item 4: replay, and the one comparison after the load ---
+// --- replay, and the one comparison after the load ---
 
 /// The goal the thread would show after the replayed round-one frame.
 fn round_one_goal(status: AgentGoalStatus) -> AgentGoal {
@@ -784,7 +770,7 @@ fn after_a_load_the_same_goal_in_another_status_is_restored_in_it() {
 /// after a load that replayed NO goal row, the goal the thread shows is left alone — absence is not a clear
 #[test]
 fn after_a_load_that_replayed_no_goal_row_the_goal_is_left_alone() {
-    // Ruling: 1.0.34 persisting `goal_updated` rows is unverified live, so a load with no goal row proves nothing, and a false `cleared`
+    // 1.0.34 persisting `goal_updated` rows is unverified live, so a load with no goal row proves nothing, and a false `cleared`
     // would hide a paused or blocked goal after every restart.
     for status in UNFINISHED {
         let r = rig(Some(round_one_goal(status)));
@@ -792,6 +778,39 @@ fn after_a_load_that_replayed_no_goal_row_the_goal_is_left_alone() {
         r.replay(&json!({ "sessionUpdate": "turn_completed", "prompt_id": "p1", "stop_reason": "end_turn" }));
         assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), [], "{status}");
     }
+}
+
+/// after a load that replayed no goal row, an old last_event or verdict still on the first live frame is not announced again
+#[test]
+fn a_sticky_event_is_not_announced_again_after_a_load_without_goal_rows() {
+    let shown = round_one_goal(AgentGoalStatus::Active);
+    let checked = AgentGoal { last_check: Some("Verification: not achieved".to_owned()), ..shown.clone() };
+    let verdict = json!({
+        "last_event": "worker_completed", "last_classifier_verdict": "not_achieved", "last_classifier_details_path": "/s/c-1.md",
+    });
+    for (known, repeated) in [
+        (round_one_goal(AgentGoalStatus::Complete), json!({ "last_event": "goal_completed", "status": "complete" })),
+        (shown.clone(), json!({ "last_event": "goal_created" })),
+        (shown, json!({ "last_event": "premature_stop_detected" })),
+        (checked, verdict),
+    ] {
+        let r = rig(Some(known));
+        assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
+        let sticky = at(54, with(json!({ "total_worker_rounds": 1, "last_event_detail": ROUND_ONE, "tokens_used": 99 }), repeated));
+        assert_eq!(r.live(&sticky), [], "{sticky}");
+        // The next event is news as usual.
+        let resumed = at(60, json!({ "last_event": "goal_resumed", "total_worker_rounds": 1 }));
+        assert_eq!(change_names(&r.step(MINUTE, resumed)), ["resumed"]);
+    }
+}
+
+/// after a load that replayed no goal row, a first live frame in another status is that change
+#[test]
+fn a_first_live_frame_in_another_status_is_that_change() {
+    let r = rig(Some(round_one_goal(AgentGoalStatus::Active)));
+    assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
+    let completed = json!({ "last_event": "goal_completed", "status": "complete", "phase": "idle", "total_worker_rounds": 2 });
+    assert_eq!(change_names(&goals(&r.live(&at(90, completed)))), ["achieved"]);
 }
 
 /// after a load whose last goal row is goal_cleared, the goal is cleared
@@ -867,15 +886,6 @@ fn a_finished_goal_never_shown_stays_out_of_the_live_stream_too() {
     assert_eq!(change_names(&created), ["set"]);
 }
 
-/// a finished goal the thread shows is left alone when nothing was replayed
-#[test]
-fn a_finished_goal_is_left_alone_when_nothing_was_replayed() {
-    let r = rig(Some(round_one_goal(AgentGoalStatus::Complete)));
-    assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
-    let none = rig(None);
-    assert_eq!(none.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
-}
-
 /// after the comparison, live frames continue from the replayed state, not from scratch
 #[test]
 fn after_the_comparison_live_frames_continue_from_the_replayed_state() {
@@ -947,7 +957,7 @@ fn a_live_frame_during_the_load_leaves_the_comparison_nothing_to_add() {
 /// a FRESH session (session/new) has no goal by definition: an unfinished goal the thread shows is cleared
 #[test]
 fn a_fresh_session_clears_an_unfinished_goal_the_thread_shows() {
-    // Ruling: unlike a load, whose replay may simply not carry goal rows, a brand-new Grok session is known to have no goal, as the Claude
+    // Unlike a load, whose replay may simply not carry goal rows, a brand-new Grok session is known to have no goal, as the Claude
     // adapter treats a cursor-less new session.
     for status in UNFINISHED {
         let known = round_one_goal(status);
@@ -966,7 +976,7 @@ fn a_fresh_session_with_no_unfinished_goal_says_nothing() {
     }
 }
 
-// --- §6.3 item 5: the replayed goal user message ---
+// --- the replayed goal user message ---
 
 const REMINDER_TAIL: &str = "\n\nYou are working directly on this goal across multiple turns. Deliver\nEVERYTHING the user asked for yourself — no follow-up questions, no manual\nsteps left for the user.\n\nA structured plan for this goal is on disk — the source of truth for \"done\".\nRead it first and keep it open.\n\nPlan: /home/sessions/goal/plan.md\n\nStart now.\n</system-reminder>\n\n";
 

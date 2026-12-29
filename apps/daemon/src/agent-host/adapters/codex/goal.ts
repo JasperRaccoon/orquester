@@ -1,6 +1,6 @@
 /**
- * Codex adapter — the provider's goal (goals §3.2, §6, §6.2:
- * `docs/superpowers/specs/2026-09-24-agent-goals-design.md`).
+ * Codex adapter — the
+ * provider's goal.
  *
  * Codex owns its goal outright: `thread/goal/*` reads and writes it, the
  * app-server starts the continuation turns itself, and
@@ -11,21 +11,25 @@
  *
  * - {@link agentGoalFromCodex} normalises a `ThreadGoal` field-wise;
  * - {@link CodexGoalTracker} keeps, per session, the goal as the provider last
- *   described it and the goal the thread was last told, names every change
- *   (goals §6.2.1), throttles `progress` (goals §6), weighs the resume
- *   snapshot against the fold's goal and decides a carry (goals §6.2.2), and
- *   discards a response a later notification overtook (goals §6.2.5);
- * - {@link codexGoalStatusSummary} is the host `/goal` status text (goals
- *   §6.2.3).
+ *   described it and the goal the thread was last told, names every change,
+ *   throttles `progress`, weighs the resume snapshot
+ *   against the fold's goal and decides a carry, and
+ *   discards a response a later notification overtook;
+ * - {@link codexGoalStatusSummary}
+ *   is the host `/goal` status text.
  *
  * Pure over its own state and an injected clock, like the normaliser, so a
  * test drives it without a child. Nothing here is ported: T3 Code has no goal
  * surface.
  */
 
+import { isDeepStrictEqual } from "node:util";
+
 import {
-  GOAL_SUMMARY_TEXT_CHARS,
+  clipGoalText,
+  goalStatusChange,
   isUnfinishedGoal,
+  nonNegativeNumber,
   parseAgentGoal,
   sameGoalState,
   type AgentGoal,
@@ -33,18 +37,19 @@ import {
   type AgentGoalStatus,
   type GoalUpdatedPayload
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { CodexProtocol } from "./_generated/index.ts";
 
 // ---------------------------------------------------------------------------
-// Windows (goals §6, §6.2.3, §6.2.4)
+// Windows
 // ---------------------------------------------------------------------------
 
-/** At most one counters-only `progress` row per thread in this window (goals §6). */
+/** At most one counters-only `progress` row per thread in this window. */
 const CODEX_GOAL_PROGRESS_INTERVAL_MS = 30_000;
 
 /**
- * ONE deadline for a whole `/goal` command (goals §6.2.3) — its settle wait
+ * ONE deadline for a whole `/goal` command — its settle wait
  * and every request it makes share it, so a replace (`get`, `clear`, `set`)
  * against a wedged goal store is refused at 10 s, not 30. The same bound as
  * `AGENT_HOST_DEADLINES.submitMs`, the host's other "one call to the
@@ -61,7 +66,7 @@ export const CODEX_GOAL_COMMAND_MS = 10_000;
 export const CODEX_GOAL_SETTLE_MS = 2_000;
 
 /**
- * The `/goal` answer when there is no goal (goals §6.2.3): `status`, `clear`,
+ * The `/goal` answer when there is no goal: `status`, `clear`,
  * `pause` and `resume` alike — never an error row quoting the provider.
  */
 export const NO_GOAL_SUMMARY = "No goal is set.";
@@ -84,12 +89,12 @@ export const GOAL_AT_BUDGET_SUMMARY = "This goal already stopped at its token bu
 
 /**
  * The `/goal edit` answer when there is no goal to edit. A bare `set
- * {objective}` would CREATE an active goal instead (fix round 1, ruling 1).
+ * {objective}` would CREATE an active goal instead.
  */
 export const NO_GOAL_TO_EDIT_SUMMARY = "No goal is set. Use /goal <objective> to set one.";
 
 // ---------------------------------------------------------------------------
-// Mapping (goals §6.2.1)
+// Mapping
 // ---------------------------------------------------------------------------
 
 /** A Codex `ThreadGoalStatus` in the normalised spelling, or `null` for one this build does not know. */
@@ -127,7 +132,7 @@ function agentGoalStatusFromCodex(status: unknown): AgentGoalStatus | null {
  * is left out rather than failing the goal (`parseAgentGoal`). Never throws.
  */
 export function agentGoalFromCodex(value: unknown): AgentGoal | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return null;
   }
   const record = value as Record<string, unknown>;
@@ -135,7 +140,7 @@ export function agentGoalFromCodex(value: unknown): AgentGoal | null {
   if (status === null) {
     return null;
   }
-  const seconds = count(record.timeUsedSeconds);
+  const seconds = nonNegativeNumber(record.timeUsedSeconds);
   const setAt = isoFromUnixSeconds(record.createdAt);
   return parseAgentGoal({
     objective: record.objective,
@@ -147,12 +152,8 @@ export function agentGoalFromCodex(value: unknown): AgentGoal | null {
   });
 }
 
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 function isoFromUnixSeconds(value: unknown): string | undefined {
-  const seconds = count(value);
+  const seconds = nonNegativeNumber(value);
   if (seconds === undefined || seconds === 0) {
     return undefined;
   }
@@ -161,11 +162,11 @@ function isoFromUnixSeconds(value: unknown): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Naming a change (goals §6.2.1)
+// Naming a change
 // ---------------------------------------------------------------------------
 
 /**
- * The change the goal `next` makes to `previous` (goals §6.2.1), before the
+ * The change the goal `next` makes to `previous`, before the
  * throttle and the resume rules; a clear is the tracker's, since it has no
  * goal to name. The same goal in the same status is `progress` — whether that
  * is news is the tracker's call too.
@@ -173,7 +174,7 @@ function isoFromUnixSeconds(value: unknown): string | undefined {
  * `replaced` is an objective edited in place; a NEW goal row after a finished
  * one — `create_goal` rewrites a complete goal with a fresh creation time — is
  * `set`, as it is after a clear, and only one replacing an unfinished goal
- * without a clear is `replaced` (the Claude and Grok rules, goals §6.1, §6.3).
+ * without a clear is `replaced` (the Claude and Grok rules).
  * Any move to `active` is `resumed`.
  */
 function codexGoalChange(previous: AgentGoal | null, next: AgentGoal): AgentGoalChange {
@@ -189,25 +190,7 @@ function codexGoalChange(previous: AgentGoal | null, next: AgentGoal): AgentGoal
   if (next.status === previous.status) {
     return "progress";
   }
-  switch (next.status) {
-    case "active":
-      return "resumed";
-    case "paused":
-      return "paused";
-    case "blocked":
-      return "blocked";
-    case "budget-limited":
-    case "usage-limited":
-      return "limited";
-    case "complete":
-      return "achieved";
-    case "failed":
-      // Not a Codex status; kept so the switch stays exhaustive.
-      return "failed";
-    default:
-      next.status satisfies never;
-      return "progress";
-  }
+  return goalStatusChange(next.status);
 }
 
 /**
@@ -219,37 +202,21 @@ function sameGoalRow(a: AgentGoal, b: AgentGoal): boolean {
   return a.setAt === undefined || b.setAt === undefined || a.setAt === b.setAt;
 }
 
-/** Every field equal — counters included. What a `progress` row is compared on. */
-function sameGoalSnapshot(a: AgentGoal, b: AgentGoal): boolean {
-  return (
-    a.objective === b.objective &&
-    a.status === b.status &&
-    a.goalId === b.goalId &&
-    a.phase === b.phase &&
-    a.rounds === b.rounds &&
-    a.lastCheck === b.lastCheck &&
-    a.tokensUsed === b.tokensUsed &&
-    a.tokenBudget === b.tokenBudget &&
-    a.elapsedMs === b.elapsedMs &&
-    a.setAt === b.setAt
-  );
-}
-
 // ---------------------------------------------------------------------------
-// The tracker (goals §6, §6.2)
+// The tracker
 // ---------------------------------------------------------------------------
 
 interface CodexGoalTrackerOptions {
   /**
-   * The goal the host's fold holds (goals §4.6 `knownGoal`): what the thread
+   * The goal the host's fold holds (`knownGoal`): what the thread
    * already shows, so only a real change becomes a row. `undefined` reads as
    * no goal.
    */
   known?: AgentGoal | null;
   /**
-   * This session replaces one for an account switch (goals §4.6 `carryGoal`):
+   * This session replaces one for an account switch (`carryGoal`):
    * an unfinished goal the new account's home does not know is re-created
-   * rather than reported cleared (goals §6.2.2).
+   * rather than reported cleared.
    */
   carry?: boolean;
   /** Milliseconds, for the throttle. */
@@ -257,7 +224,7 @@ interface CodexGoalTrackerOptions {
 }
 
 /**
- * One session's view of its thread's goal (goals §6).
+ * One session's view of its thread's goal.
  *
  * Two goals are kept apart on purpose: the provider's latest word, which the
  * next change is named against and a `cleared` row's `previous` quotes, and
@@ -279,7 +246,7 @@ export class CodexGoalTracker {
 
   constructor(options: CodexGoalTrackerOptions = {}) {
     // Field-wise, like everything else the tracker holds: the fold's
-    // `ThreadGoal` carries its own `updatedAt`, which §5.3 strips — and a
+    // `ThreadGoal` carries its own `updatedAt`, which strips — and a
     // row's `previous` must never quote it back if a caller did not.
     const known =
       options.known === undefined || options.known === null ? null : parseAgentGoal(options.known);
@@ -296,7 +263,7 @@ export class CodexGoalTracker {
 
   /**
    * How many goal notifications this session has observed. A request captures
-   * it when sent; its response is stale once it moved (goals §6.2.5).
+   * it when sent; its response is stale once it moved.
    */
   get notificationCount(): number {
     return this.notifications;
@@ -304,7 +271,7 @@ export class CodexGoalTracker {
 
   /**
    * A reply to a request sent at `sentAt` is stale when a notification was
-   * observed since (goals §6.2.5) — or when the resume snapshot has not been
+   * observed since — or when the resume snapshot has not been
    * read yet: until it has, a reply describes a home the snapshot has not
    * been weighed against, and on an account switch a `get` answered before it
    * would clear the very goal the carry is about to re-create.
@@ -365,7 +332,7 @@ export class CodexGoalTracker {
    * The goal a response to one of our requests carries. Discarded when it is
    * {@link isStale}: a notification observed since is at least as new, and
    * re-emitting the response would put an older state back (#8615's stale
-   * re-emit, goals §6.2.5).
+   * re-emit).
    */
   responded(next: AgentGoal | null, sentAt: number): GoalUpdatedPayload | null {
     if (this.isStale(sentAt)) {
@@ -394,7 +361,7 @@ export class CodexGoalTracker {
   }
 
   /**
-   * Goals §6.2.2, against the fold's goal: the same state is no news (moved
+   * Against the fold's goal: the same state is no news (moved
    * counters are `progress`), a different one is `restored`, none at all
    * clears an unfinished goal — or, on an account switch, re-creates it.
    */
@@ -431,16 +398,16 @@ export class CodexGoalTracker {
       }
     }
     if (next === null) {
-      // `cleared` only when there was something to clear (goals §6.2.1).
+      // `cleared` only when there was something to clear.
       return previous === null ? null : this.row({ goal: null, change: "cleared", previous });
     }
     const change = codexGoalChange(previous, next);
     return change === "progress" ? this.progress(next) : this.row({ goal: next, change });
   }
 
-  /** Goals §6: a counters-only update is a row only when it is news and the window has passed. */
+  /** A counters-only update is a row only when it is news and the window has passed. */
   private progress(next: AgentGoal): GoalUpdatedPayload | null {
-    if (this.told !== null && sameGoalSnapshot(this.told, next)) {
+    if (this.told !== null && isDeepStrictEqual(this.told, next)) {
       return null;
     }
     if (this.lastRowAt !== null && this.now() - this.lastRowAt < CODEX_GOAL_PROGRESS_INTERVAL_MS) {
@@ -457,7 +424,7 @@ export class CodexGoalTracker {
 }
 
 // ---------------------------------------------------------------------------
-// The carry (goals §6.2.2)
+// The carry
 // ---------------------------------------------------------------------------
 
 /**
@@ -479,7 +446,7 @@ export function codexGoalCarry(goal: AgentGoal): {
 }
 
 // ---------------------------------------------------------------------------
-// The `/goal` status text (goals §6.2.3)
+// The `/goal` status text
 // ---------------------------------------------------------------------------
 
 /**
@@ -503,7 +470,7 @@ export function codexGoalStatusSummary(goal: AgentGoal | null): string {
   if (goal.elapsedMs !== undefined) {
     parts.push(formatGoalElapsed(goal.elapsedMs));
   }
-  const head = `Goal ${goal.status}: ${clip(goal.objective)}`;
+  const head = `Goal ${goal.status}: ${clipGoalText(goal.objective)}`;
   return parts.length > 0 ? `${head} — ${parts.join(", ")}` : head;
 }
 
@@ -531,20 +498,4 @@ function formatGoalElapsed(ms: number): string {
 /** `12345` → `12,345`, without depending on the host's ICU data. */
 function groupDigits(value: number): string {
   return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
-/**
- * At most {@link GOAL_SUMMARY_TEXT_CHARS}, the last an ellipsis, never
- * splitting a surrogate pair — the same cut a goal row's summary makes.
- */
-function clip(text: string): string {
-  if (text.length <= GOAL_SUMMARY_TEXT_CHARS) {
-    return text;
-  }
-  let end = GOAL_SUMMARY_TEXT_CHARS - 1;
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) {
-    end -= 1;
-  }
-  return `${text.slice(0, end).trimEnd()}…`;
 }

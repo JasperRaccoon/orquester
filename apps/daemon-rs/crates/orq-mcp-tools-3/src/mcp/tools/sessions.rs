@@ -1,16 +1,15 @@
 //! Port of apps/daemon/src/mcp/tools/sessions.ts
 //!
 //! Catalog family module `sessions` (Sessions: reads and lifecycle): list_sessions, get_session, read_transcript, get_turn_diff,
-//! update_session, control_session (unified MCP design 2026-10-15 §4 rows 4–6, 8, 11, 12; §4.1; §5; §13 a–c). `create_session` is the
+//! update_session, control_session. `create_session` is the
 //! conversation family's (`messages.rs`).
 //!
-//! The scope claim of a session-addressed call, content rights (§5.2, §13 a), the chat result frame (§4.3) and the boundary cards
-//! (§7.1) are shared with every session-addressed family (`session_access.rs`).
+//! The scope claim of a session-addressed call, content rights, the chat result frame and the boundary cards
+//! are shared with every session-addressed family (`session_access.rs`).
 use super::session_access::{
     SessionCardMore, by_attention, canonical_projects, chat_frame, chat_notice, chat_thread_ref, has_content_rights, project_card, session_among_tabs,
     session_card, session_claim,
 };
-use super::{object_of, row, set, spread};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{RegistryKind, SYSTEM_ACCOUNT_ID, SessionActivityState, SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -20,7 +19,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     started_turns,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonChatBoxTarget, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, invalid};
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, fit_json_bytes, json_bytes, result_bytes, to_safe_tool_error};
 use orq_mcp_2::mcp::addressing::{CanonicalProject, canonical_project, resolve_project};
 use orq_mcp_3::mcp::agents::{LoadAgentsOptions, ModelSelectionInput, ResolvedSelection, find_agent, load_agents, resolve_model_selection, validate_account_id};
@@ -29,25 +28,24 @@ use orq_mcp_4::mcp::reads::{SendCommandName, SendCommandOptions, find_session, l
 use orq_mcp_4::mcp::views::{
     CONTENT_OMITTED_HINT, build_view_context, chat_detail, detail_without_content, fit_detail, row_without_content, session_detail, session_view,
 };
+use orq_mcp_5::mcp::wait::{SessionEvents, remaining_from};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::row;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING_IDEMPOTENT, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext,
-    ScopeReads, ScopeSelf, Tier, ToolAnnotations, ToolResultKind, ToolSpec, define_tool,
+    ScopeReads, ScopeSelf, Tier, ToolAnnotations, ToolSpec, define_tool,
 };
 use orq_mcp_gate_1::mcp::gate::turn_policy::runtime_modes_up_to;
 use orq_mcp_tools_1::mcp::history::{ReadOlderHistoryOptions, read_older_history, unavailable_hint};
 use orq_mcp_tools_1::mcp::tools::boxes::{ACCOUNT_SPEND, BoxAccountExposure, box_account_card, exposed_box, require_box_account_card};
-use rt::events::Subscription;
-use rt::json::{self, Map, Value};
-use rt::time::{Timer, monotonic_ms, set_timeout};
-use rt::{Deferred, Result, intl, num, str16, uri};
+use rt::json::{self, Map, Value, object_of, set};
+use rt::{Result, intl, num, str16, uri};
 use serde::Deserialize;
-use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::Future;
 use std::rc::Rc;
 use zod::{ZodRawShape, z};
 
-/// The most running tabs a project may hold before a tool opens another (`create_session`, `fork_session`; spec §5.6).
+/// The most running tabs a project may hold before a tool opens another (`create_session`, `fork_session`).
 pub const MAX_RUNNING_SESSIONS_PER_PROJECT: usize = 24;
 
 zod::schema! {
@@ -57,7 +55,7 @@ zod::schema! {
     /// Model options by id, as create_session and update_session take them (also the session tools' thread_create / delegate_task).
     /// Reads as an `IndexMap<String, ProviderOptionSelectionValue>`.
     pub static OPTIONS_SCHEMA = z::record_of(z::union([z::string(), z::boolean()])).describe("By id, e.g. {\"effort\":\"high\"}; `effort` works for every agent.");
-    /// The session a call names (§9.5: shared field texts stay short).
+    /// The session a call names (shared field texts stay short).
     pub static SESSION_ID_FIELD = z::string().min(1).describe("The session id (list_sessions).");
 }
 
@@ -96,7 +94,7 @@ fn is_turn_active<'a>(s: &SessionSummary, snap: impl Into<ThreadState<'a>>) -> b
     matches!(session.status, ThreadSessionStatus::Starting | ThreadSessionStatus::Running) || session.active_turn_id.is_some()
 }
 
-/// The goal continues (goals §4.7): the summary's `continuing` (the host's own predicate, grace included) while the thread just read
+/// The goal continues: the summary's `continuing` (the host's own predicate, grace included) while the thread just read
 /// still holds the goal `active`. The summary trails the host by up to one poll (right after a `/goal pause` it can still say
 /// continuing), and the host reports a goal continuing only while it is active, or while an Orquester update holds it
 /// ([`goal_held_for_update`]).
@@ -105,7 +103,7 @@ fn goal_continuing(s: &SessionSummary, snap: ThreadState<'_>) -> bool {
     (continuing && snap.goal.is_some_and(|goal| goal.status == AgentGoalStatus::Active)) || goal_held_for_update(s, snap)
 }
 
-/// Goals §5.7: an Orquester update holds the goal: paused between two of its turns, and set going again by the agent host itself once
+/// An Orquester update holds the goal: paused between two of its turns, and set going again by the agent host itself once
 /// it has restarted. The host reports it `paused` and continuing, and the thread just read holds it `paused`: the GUI's "paused for
 /// update" (`isGoalHeldForUpdate`).
 fn goal_held_for_update(s: &SessionSummary, snap: ThreadState<'_>) -> bool {
@@ -115,13 +113,13 @@ fn goal_held_for_update(s: &SessionSummary, snap: ThreadState<'_>) -> bool {
 
 /// The GUI's `canSwitchChatAccount` / the host's `identity_switch_refusal`; the host stays authoritative.
 fn switch_refusal(s: &SessionSummary, snap: ThreadState<'_>) -> Option<&'static str> {
-    // Goals §5.7: the host refuses the switch while it holds the goal, which it will set going again by itself, and then it continues,
+    // The host refuses the switch while it holds the goal, which it will set going again by itself, and then it continues,
     // and is refused anyway: waiting never opens the switch. Any `/goal` but `status` takes the goal back from the hold and leaves it
     // paused, and a paused goal may switch (the host's `GOAL_HELD_SWITCH_REFUSAL`).
     if goal_held_for_update(s, snap) {
         return Some("The goal is held for an Orquester update and resumes by itself once the agent host has restarted, when it continues again. Take it back first — send_message \"/goal pause\" keeps it paused — then switch accounts.");
     }
-    // Goals §5.5, ahead of the turn check as on the host: between a continuing goal's turns idle never comes, so "wait for the turn" is
+    // Ahead of the turn check as on the host: between a continuing goal's turns idle never comes, so "wait for the turn" is
     // advice that never comes true, and a switch let through between two of them would be the host's 409 only after the other fields
     // were written. A `/goal pause` only stops the NEXT turn; an interrupt stops both.
     if goal_continuing(s, snap) {
@@ -172,7 +170,6 @@ fn session_tool<A>(name: &str, title: &str, description: &str, toolset: ToolsetI
         toolset,
         tier: tier.into(),
         annotations,
-        result_kind: ToolResultKind::Json,
     }
 }
 
@@ -184,8 +181,8 @@ fn reading(reads: ScopeReads) -> ScopeClaim {
 /// `{ ...frame.before, ...data, ...frame.after }`.
 fn framed(before: Map<String, Value>, data: Map<String, Value>, after: Map<String, Value>) -> Map<String, Value> {
     let mut result = before;
-    spread(&mut result, data);
-    spread(&mut result, after);
+    result.extend(data);
+    result.extend(after);
     result
 }
 
@@ -207,7 +204,7 @@ struct ListArgs {
 
 async fn scope_list_sessions(args: ListArgs, ctx: ScopeContext) -> Result<ScopeClaim> {
     let claim = ScopeClaim { reads: ScopeReads::Metadata, ..Default::default() };
-    // "all" is narrowed in run, never carded (a fan-out over unknown projects cannot be judged on one card, §13 b).
+    // "all" is narrowed in run, never carded (a fan-out over unknown projects cannot be judged on one card).
     let Some(caller) = ctx.caller.thread().filter(|_| args.project.as_deref() != Some("all")) else { return Ok(claim) };
     let projects = match &args.project {
         Some(project) => vec![resolve_project(&*ctx.api, project, Some(caller)).await?.path],
@@ -234,8 +231,8 @@ async fn run_list_sessions(args: ListArgs, ctx: CallContext) -> Result<Map<Strin
     if let Some(caller) = caller {
         let is_self = |s: &SessionSummary| s.id == caller.thread_id;
         if all && caller.runtime_mode != RuntimeMode::FullAccess {
-            // Below Full access another workspace's metadata needs a card (§5.2, ruling S13): "all" is this workspace's, and the chats
-            // this chat created, wherever they are: they are its own work (§13 c).
+            // Below Full access another workspace's metadata needs a card: "all" is this workspace's, and the chats
+            // this chat created, wherever they are: they are its own work.
             let own_child =
                 |s: &SessionSummary| s.lineage.as_ref().is_some_and(|lineage| lineage.parent_thread_id == caller.thread_id && lineage.agent_created);
             let in_workspace = |s: &SessionSummary| {
@@ -283,7 +280,7 @@ async fn run_list_sessions(args: ListArgs, ctx: CallContext) -> Result<Map<Strin
         };
         let is_self = s.id == caller.thread_id;
         if has_content_rights(caller, project_of(s), is_self) {
-            // A goal's objective is another chat's words (§4.3): the list then opens with the notice.
+            // A goal's objective is another chat's words: the list then opens with the notice.
             if !is_self && row.chat.as_ref().is_some_and(|chat| chat.goal.is_some()) {
                 others_words = true;
             }
@@ -305,7 +302,7 @@ async fn run_list_sessions(args: ListArgs, ctx: CallContext) -> Result<Map<Strin
     if rows.len() < sessions.len() {
         set(&mut result, "more", sessions.len() - rows.len());
     }
-    spread(&mut result, frame);
+    result.extend(frame);
     if omitted {
         set(&mut result, "hint", format!("Rows marked contentOmitted leave out the goal's text: {CONTENT_OMITTED_HINT}."));
     }
@@ -369,7 +366,7 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
     if summary.kind != RegistryKind::AgentChat {
         let mut result = Map::new();
         set(&mut result, "session", session_view(summary, &build_view_context(api).await?));
-        spread(&mut result, reference);
+        result.extend(reference);
         return Ok(result);
     }
     let readable = match ctx.caller.thread() {
@@ -403,7 +400,7 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
     }
     // The detail gets what the result leaves beside the lineage (ok()'s cap less a margin for the frame).
     let mut detail = fit_detail(session_detail(summary, &snap, &view), MAX_RESULT_BYTES - 1_000 - result_bytes(&beside));
-    // §8.5: a delegate's final reply IS its task's result, once the turn that produced it settled.
+    // A delegate's final reply IS its task's result, once the turn that produced it settled.
     let delegate = summary.lineage.as_ref().is_some_and(|lineage| lineage.relation == ThreadLineageRelation::Delegate);
     let reply = if delegate && !is_turn_active(summary, &snap) { detail.last_reply.take() } else { None };
     let mut result = if readable { chat_notice(&ctx.caller, &summary.id) } else { Map::new() };
@@ -425,7 +422,7 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
         set(&mut result, "contentOmitted", true);
         set(&mut result, "hint", CONTENT_OMITTED_HINT);
     }
-    spread(&mut result, reference);
+    result.extend(reference);
     Ok(result)
 }
 
@@ -496,14 +493,14 @@ struct TranscriptArgs {
     max_chars: i64,
 }
 
-/// The transcript as read_transcript has always answered it (the pre-catalog tool, moved here from `messages.rs`), within `max_chars`.
+/// The transcript within `max_chars`, before the chat frame.
 async fn read_transcript_record(api: &dyn DaemonApi, args: &TranscriptArgs, max_chars: i64) -> Result<Map<String, Value>> {
     let session_id = &args.session_id;
     require_chat_session(api, session_id).await?;
     let snap = read_thread(api, session_id).await?;
     let turn_count = started_turns(&snap.turns).len() as i64;
     if args.before_turn.is_some_and(|before_turn| before_turn > (turn_count + 1) as f64) {
-        return Err(ToolError::new("INVALID_ARGUMENT", before_turn_refusal(turn_count)).into());
+        return Err(invalid(before_turn_refusal(turn_count)));
     }
     let before_turn = args.before_turn.map(|before_turn| before_turn as i64);
     // Turns older than the window come from the host's thread index; a page it cannot read is reported, never thrown.
@@ -519,7 +516,7 @@ async fn read_transcript_record(api: &dyn DaemonApi, args: &TranscriptArgs, max_
     {
         let known = read.roster.iter().map(|r| r.id.as_str()).collect::<Vec<_>>().join(", ");
         let known = json::non_empty(Some(&known)).unwrap_or("none");
-        return Err(ToolError::new("INVALID_ARGUMENT", format!("No subagent \"{agent_id}\". Known: {known}.")).into());
+        return Err(invalid(format!("No subagent \"{agent_id}\". Known: {known}.")));
     }
     let unavailable = older.unavailable.as_ref().map(|unavailable| TranscriptUnavailable { turns: unavailable.turns, hint: unavailable_hint(unavailable, range.end) });
     let options = TranscriptOptions {
@@ -613,7 +610,7 @@ fn fit_files(files: &[CheckpointFile], budget: i64) -> FittedFiles<'_> {
     FittedFiles { files: &files[..kept], omitted: files.len() - kept }
 }
 
-/// A turn's diff within `budget` bytes of result (the pre-catalog get_turn_diff's answer at the full cap).
+/// A turn's diff within `budget` bytes of result.
 async fn turn_diff(api: &dyn DaemonApi, session_id: &str, turn: Option<f64>, ignore_whitespace: bool, budget: i64) -> Result<Map<String, Value>> {
     require_chat_session(api, session_id).await?;
     let snap = read_thread(api, session_id).await?;
@@ -621,7 +618,7 @@ async fn turn_diff(api: &dyn DaemonApi, session_id: &str, turn: Option<f64>, ign
     let latest_checkpointed = snap.checkpoints.iter().fold(0, |max, c| max.max(c.checkpoint_turn_count));
     let turn_count = turn.map_or(latest_checkpointed, |turn| turn as i64);
     if turn_count < 1 {
-        return Err(ToolError::new("INVALID_ARGUMENT", "This session has no checkpointed turn yet.").into());
+        return Err(invalid("This session has no checkpointed turn yet."));
     }
     let query = [("ignoreWhitespace".to_owned(), if ignore_whitespace { "1" } else { "0" }.to_owned())].into();
     let opts = DaemonRequestOptions { query: Some(query), ..Default::default() };
@@ -739,9 +736,9 @@ async fn scope_update_session(args: UpdateArgs, ctx: ScopeContext) -> Result<Sco
             let message = "A chat may change only its own title; ask the user to change its model, options, permission mode or account.";
             return Err(ToolError::new("PERMISSION_DENIED", message).into());
         }
-        // Never broader (§4.1): a chat it created may run in the caller's mode or a narrower one. A caller mode the catalogue does not know
+        // Never broader: a chat it created may run in the caller's mode or a narrower one. A caller mode the catalogue does not know
         // allows none (fail closed: `runtime_modes_up_to` is empty for it).
-        let allowed = runtime_modes_up_to(caller.runtime_mode.as_str());
+        let allowed = runtime_modes_up_to(caller.runtime_mode);
         if let Some(mode) = args.runtime_mode.filter(|mode| !allowed.contains(mode)) {
             let allowed = allowed.into_iter().map(RuntimeMode::as_str).collect::<Vec<_>>().join(", ");
             let allowed = json::non_empty(Some(&allowed)).unwrap_or("none");
@@ -828,7 +825,7 @@ async fn run_update_session(args: UpdateArgs, ctx: CallContext) -> Result<Map<St
     // Decided on the registry id first, then the thread's adapter: the GUI's `chatAccountSwitchSupported`.
     if args.account_id.is_some() && (summary.ref_id == "opencode" || snap.head.adapter.as_str() == "opencode") {
         let message = "OpenCode runs one server per project under the daemon's own identity; it has no per-session account.";
-        return Err(ToolError::new("INVALID_ARGUMENT", message).into());
+        return Err(invalid(message));
     }
     // The catalogue only when something is checked against it, so a rename or a permission change never depends on it.
     let mut selection = None;
@@ -863,8 +860,8 @@ async fn run_update_session(args: UpdateArgs, ctx: CallContext) -> Result<Map<St
     // Only a real change restarts the agent, so only a real change is refused mid-turn: a field that already holds its value is skipped
     // below and cuts nothing.
     if !mode_fields.is_empty() && is_turn_active(&summary, state) && !args.force {
-        // Under a continuing goal the next turn starts as this one ends (goals §4.7): waiting never helps, and a `/goal pause` alone lets
-        // this turn run to its end: an interrupt pauses the goal and stops the turn. A goal an Orquester update holds (§5.7) starts no
+        // Under a continuing goal the next turn starts as this one ends: waiting never helps, and a `/goal pause` alone lets
+        // this turn run to its end: an interrupt pauses the goal and stops the turn. A goal an Orquester update holds starts no
         // next turn here: waiting does help.
         let message = if goal_continuing(&summary, state) && !goal_held_for_update(&summary, state) {
             "A goal turn is running, and the goal starts the next one by itself; changing the model or permission mode restarts the agent and would cut it. control_session {action: \"interrupt\"} pauses the goal and stops the turn — or pass force:true."
@@ -898,14 +895,14 @@ async fn run_update_session(args: UpdateArgs, ctx: CallContext) -> Result<Map<St
         return Err(ToolError::with_detail(code, message, landed).into());
     }
     let session = chat_detail(api, &args.session_id).await?;
-    // The detail carries the target's words (its last reply, plan, requests): another chat's are marked as data (§4.3).
+    // The detail carries the target's words (its last reply, plan, requests): another chat's are marked as data.
     let mut result = chat_notice(&ctx.caller, &args.session_id);
     set(&mut result, "applied", applied);
     set(&mut result, "session", &session);
     if !ctx.caller.is_external() {
         let sessions = list_sessions(api, None).await?;
         let target = SessionSummary { title: session.title, ..summary };
-        spread(&mut result, chat_thread_ref(&ctx.caller, &sessions, &target, None));
+        result.extend(chat_thread_ref(&ctx.caller, &sessions, &target, None));
     }
     Ok(result)
 }
@@ -945,7 +942,7 @@ const REWIND_WAIT_MS: i64 = 10_000;
 /// How long that wait goes without reading the thread again when no bus event about the session wakes it first: a rewind's failure row
 /// moves nothing on the session's summary, so no event may ever announce it.
 const REWIND_RECHECK_MS: i64 = 1_000;
-/// What §5.5 step 6 appends, as an `error` activity, for any rewind that failed (`orchestrator.rs` `revert_effect`).
+/// What a failed rewind appends, as an `error` activity, for any rewind that failed (`orchestrator.rs` `revert_effect`).
 const REVERT_FAILED_ACTIVITY_KIND: &str = "checkpoint.revert.failed";
 
 /// A failed rewind's row.
@@ -1028,43 +1025,6 @@ struct RewindTarget<'a> {
     seq: i64,
 }
 
-/// Until `wake` settles, `ms` (cut to whole milliseconds, as Node's timers do) passes, or `signal` aborts from now on. Its timer and its
-/// abort listener end with it.
-async fn pause(ms: f64, signal: &rt::abort::AbortSignal, wake: Deferred<()>) {
-    struct End<'a>(&'a rt::abort::AbortSignal, u64, Timer);
-    impl Drop for End<'_> {
-        fn drop(&mut self) {
-            self.2.clear();
-            self.0.off(self.1);
-        }
-    }
-    let (timed, aborted) = (wake.clone(), wake.clone());
-    let timer = set_timeout(ms as i64, move || {
-        timed.resolve(());
-    });
-    let listener = signal.on_abort(move |_| {
-        aborted.resolve(());
-    });
-    let _end = End(signal, listener, timer);
-    wake.promise().await
-}
-
-/// What the bus said about the session while [`await_rewind`] waits.
-#[derive(Default)]
-struct Heard {
-    events: Cell<u64>,
-    closed: Cell<bool>,
-    wake: RefCell<Option<Deferred<()>>>,
-}
-
-/// Ends the subscription with the wait, however it ends.
-struct Off(Subscription);
-impl Drop for Off {
-    fn drop(&mut self) {
-        self.0.off();
-    }
-}
-
 /// The host answers `/revert` with `{seq}` long before the rollback runs: that is an effect (`orchestrator.rs` `revert_effect`), and an
 /// adapter's refusal leaves only a `checkpoint.revert.failed` row. So, as the GUI does (`waitForRewind`), the outcome is read off the
 /// thread: the rewind landed once at most `keep_turns` turns are started, or the first dropped one is gone (a turn sent right after the
@@ -1073,10 +1033,7 @@ impl Drop for Off {
 /// once. The bus listener, the timer and the abort listener are always removed.
 async fn await_rewind(ctx: &CallContext, session_id: &str, target: RewindTarget<'_>, known_failures: &HashSet<String>) -> Result<()> {
     let RewindTarget { keep_turns, first_dropped_turn_id, seq } = target;
-    // Elapsed time as wait.rs counts it: the larger of the caller's clock and the monotonic one.
-    let started_at = ctx.now();
-    let started_mono = monotonic_ms();
-    let remaining = || REWIND_WAIT_MS as f64 - ((ctx.now() - started_at) as f64).max(monotonic_ms() - started_mono);
+    let remaining = remaining_from(REWIND_WAIT_MS as f64, &ctx.now);
     // A retry would take a late failure row of THIS rewind for its own (the row names no command), and get_session shows no failure: so
     // the text says how to tell the outcome instead.
     let in_progress = || {
@@ -1085,31 +1042,16 @@ async fn await_rewind(ctx: &CallContext, session_id: &str, target: RewindTarget<
         );
         ToolError::with_detail("SESSION_BUSY", message, seq_detail(seq))
     };
-    let heard = Rc::new(Heard::default());
-    let (listener, id) = (heard.clone(), session_id.to_owned());
-    let _off = Off(ctx.api.subscribe(Rc::new(move |event| {
-        if event.channel != "sessions" || json::get_str(&event.payload, &["id"]) != Some(&id) {
-            return Ok(());
-        }
-        listener.events.set(listener.events.get() + 1);
-        if event.r#type == "session.closed" {
-            listener.closed.set(true);
-        }
-        let wake = listener.wake.take();
-        if let Some(wake) = wake {
-            wake.resolve(());
-        }
-        Ok(())
-    })));
+    let events = SessionEvents::new(&*ctx.api, [session_id]);
     loop {
-        if heard.closed.get() {
+        if events.closed() {
             let message = format!("Session \"{session_id}\" was closed while rewinding.");
             return Err(ToolError::with_detail("SESSION_NOT_FOUND", message, seq_detail(seq)).into());
         }
         if ctx.signal.aborted() {
             return Err(in_progress().into());
         }
-        let seen = heard.events.get();
+        let seen = events.count();
         let snap = read_thread(&*ctx.api, session_id).await?;
         let started = started_turns(&snap.turns);
         if started.len() <= keep_turns || !started.iter().any(|turn| turn.turn_id == first_dropped_turn_id) {
@@ -1123,12 +1065,7 @@ async fn await_rewind(ctx: &CallContext, session_id: &str, target: RewindTarget<
             return Err(in_progress().into());
         }
         // Nothing about the session moved during that read: wait until something does, or look again shortly.
-        if heard.events.get() == seen {
-            let wake = Deferred::new();
-            heard.wake.replace(Some(wake.clone()));
-            pause(left.min(REWIND_RECHECK_MS as f64), &ctx.signal, wake).await;
-            heard.wake.replace(None);
-        }
+        events.next(seen, left.min(REWIND_RECHECK_MS as f64), &ctx.signal).await;
     }
 }
 
@@ -1140,35 +1077,34 @@ async fn commanded(api: &dyn DaemonApi, session_id: &str, seq: i64) -> Result<Ma
     Ok(result)
 }
 
-/// The GUI's "Rewind to here" (the pre-catalog revert_session).
+/// The GUI's "Rewind to here".
 async fn rewind(ctx: &CallContext, session_id: &str, keep_turns: f64) -> Result<Map<String, Value>> {
     let api = &*ctx.api;
-    let invalid = |message: String| Err(ToolError::new("INVALID_ARGUMENT", message).into());
     let summary = require_chat_session(api, session_id).await?;
     let snap = read_thread(api, session_id).await?;
     let agents = load_agents(api, LoadAgentsOptions::default()).await?;
     if !find_agent(&agents, &summary.ref_id)?.supports.rollback {
-        return invalid(format!("{} does not support conversation rollback.", summary.ref_id));
+        return Err(invalid(format!("{} does not support conversation rollback.", summary.ref_id)));
     }
     let started = started_turns(&snap.turns); // turns are counted by START ORDER (turns.rs), never by checkpoints
     let count = started.len();
     if count == 0 {
-        return invalid("This conversation has no turns to rewind.".to_owned());
+        return Err(invalid("This conversation has no turns to rewind."));
     }
     // A whole number of any size: the schema sets no maximum.
     let Some(first_dropped) = started.get(keep_turns as usize) else {
         let plural = if count == 1 { "" } else { "s" };
-        return invalid(format!("keepTurns must be between 0 and {}: this conversation has {count} started turn{plural}.", count - 1));
+        return Err(invalid(format!("keepTurns must be between 0 and {}: this conversation has {count} started turn{plural}.", count - 1)));
     };
     let keep_turns = keep_turns as usize;
     let fewest = fewest_kept_turns(&snap);
     if keep_turns < fewest {
         let why = "Cannot rewind past the last context compaction — the agent no longer holds what came before it";
-        return invalid(if fewest < count {
+        return Err(invalid(if fewest < count {
             format!("{why}. keepTurns must be between {fewest} and {}.", count - 1)
         } else {
             format!("{why}, and it happened in the latest turn: there is no turn to rewind to.")
-        });
+        }));
     }
     if is_turn_active(&summary, &snap) {
         return Err(ToolError::new("SESSION_BUSY", "Stop the current turn before rewinding.").into());
@@ -1208,7 +1144,7 @@ rt::string_enum! {
 }
 
 impl ControlAction {
-    /// Spec §4.1: acts only on the caller's own children (lineage parent + `agent_created`, §13 c).
+    /// Acts only on the caller's own children (lineage parent + `agent_created`).
     const fn own_child_only(self) -> bool {
         matches!(self, Self::StopProcess | Self::Compact | Self::Rewind | Self::Close)
     }
@@ -1254,7 +1190,7 @@ fn check_control_args(args: &ControlArgs) -> Result<()> {
     } else {
         return Ok(());
     };
-    Err(ToolError::new("INVALID_ARGUMENT", problem).into())
+    Err(invalid(problem))
 }
 
 async fn scope_control_session(args: ControlArgs, ctx: ScopeContext) -> Result<ScopeClaim> {
@@ -1288,7 +1224,7 @@ async fn run_control_session(args: ControlArgs, ctx: CallContext) -> Result<Map<
     let target = if ctx.caller.is_external() { None } else { Some(session_among_tabs(&*ctx.api, &args.session_id).await?) };
     let result = control(&ctx, &args).await?;
     let Some(target) = target else { return Ok(result) };
-    // A detail carries the target's words (its last reply, plan, requests): marked as another chat's data (§4.3).
+    // A detail carries the target's words (its last reply, plan, requests): marked as another chat's data.
     let notice = if result.contains_key("session") { chat_notice(&ctx.caller, &args.session_id) } else { Map::new() };
     Ok(framed(notice, result, chat_thread_ref(&ctx.caller, &target.sessions, &target.summary, None)))
 }

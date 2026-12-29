@@ -1,14 +1,15 @@
 //! Port of apps/daemon/src/repo-identities/favicon.ts
 //!
-//! Fetching a website's favicon for a repo icon (spec 2026-10-18 §3b): the homepage over HTTPS, a tolerant `<link>` scan, then up to four
-//! candidate fetches, every hop behind the SSRF guard in [`super::safe_fetch`], every image capped and sniffed like an upload.
+//! Fetching a website's favicon for a repo icon: the homepage over HTTPS, a tolerant `<link>` scan, then up to four
+//! candidate fetches, every hop behind the SSRF guard in [`orq_root_5::repo_identities::safe_fetch`], every image
+//! capped and sniffed like an upload.
 use super::image_sniff::sniff_repo_icon;
-use super::safe_fetch::{
+use indexmap::{IndexMap, IndexSet};
+use orq_api_5::api_pkg::{REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, RepoIconStoredType, RepoIdentityErrorCode};
+use orq_root_5::repo_identities::safe_fetch::{
     GuardedGetOptions, HostnameProblem, LookupAll, Overflow, SafeFetchError, SafeFetchErrorKind, UnsafeTestServer, check_request_url,
     guarded_get, hostname_problem,
 };
-use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, RepoIconStoredType, RepoIdentityErrorCode};
 use rt::abort::AbortSignal;
 use rt::buffer::TextDecoder;
 use rt::net::{is_ipv4, is_ipv6};
@@ -87,7 +88,7 @@ const IMAGE_ACCEPT: &str = "image/svg+xml,image/png,image/webp,image/jpeg,image/
 pub fn normalize_favicon_domain(input: &str) -> Result<String> {
     let trimmed = trim(input);
     let refuse = |why: &str| {
-        let shown = if str16::len(trimmed) > 60 { format!("{}...", str16::slice(trimmed, 0, 57)) } else { trimmed.to_owned() };
+        let shown = if str16::len(trimmed) > 60 { format!("{}...", str16::head(trimmed, 57)) } else { trimmed.to_owned() };
         let message =
             if shown.is_empty() { "Enter a website domain, like example.com.".to_owned() } else { format!("Can't use \"{shown}\": {why}.") };
         Err(FaviconError::new(FaviconErrorCode::FaviconBadDomain, message).into())
@@ -139,11 +140,11 @@ pub fn normalize_favicon_domain(input: &str) -> Result<String> {
 pub struct FetchFaviconOptions {
     /// Aborts the fetch (reported as `FAVICON_UNREACHABLE`).
     pub signal: Option<AbortSignal>,
-    /// DNS resolution; [`super::safe_fetch::default_lookup_all`] when `None`.
+    /// DNS resolution; [`orq_root_5::repo_identities::safe_fetch::default_lookup_all`] when `None`.
     pub lookup: Option<LookupAll>,
     /// Replaces the built-in [`FAVICON_TIMEOUT_MS`] deadline (tests drive it by hand).
     pub deadline: Option<AbortSignal>,
-    /// TEST ONLY, see [`super::safe_fetch::GuardedGetOptions::unsafe_test_server`]. The routes never pass it.
+    /// TEST ONLY, see [`orq_root_5::repo_identities::safe_fetch::GuardedGetOptions::unsafe_test_server`]. The routes never pass it.
     pub unsafe_test_server: Option<UnsafeTestServer>,
 }
 
@@ -281,8 +282,8 @@ const FETCHABLE_TYPES: &[&str] = &[
 /// tolerant scan, not a parser: comments, scripts and styles are skipped; unquoted and single-quoted attributes are read. Linear in
 /// `html`.
 pub fn scan_icon_links(html: &str, page_url: &str) -> Vec<IconLink> {
-    let text = re!(r"<!--[\s\S]*?(?:-->|$)", "g").replace(html, " ");
-    let text = re!(r"<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)", "gi").replace(&text, " ");
+    // One pattern, in document order: a `<!--` inside a script opens no comment, nor a `<script` inside a comment a script.
+    let text = re!(r"<!--[\s\S]*?(?:-->|$)|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)", "gi").replace(html, " ");
     let mut base_url = page_url.to_owned();
     let base_href = tags_named(&text, "base").next().and_then(|tag| read_attributes(tag).shift_remove("href"));
     // A broken <base> is ignored.
@@ -451,8 +452,6 @@ fn decode_entities(value: &str) -> String {
                 "lt" => "<",
                 "gt" => ">",
                 "nbsp" => " ",
-                // TS looks the name up in a plain object, which inherits this one.
-                "constructor" => "function Object() { [native code] }",
                 _ => entity.text(),
             };
             units.extend(named.encode_utf16());

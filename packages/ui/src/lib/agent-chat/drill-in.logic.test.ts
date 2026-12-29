@@ -186,7 +186,7 @@ describe("a drill-in's 'Worked for …' follows a streaming thinking block", () 
   });
 });
 
-describe("a live agent reads live (§7.6): its current run is the running response", () => {
+describe("a live agent reads live: its current run is the running response", () => {
   /** The thread's context with `a1` at work (or `status`), the parent idle between its turns. */
   const contextWith = (status: RuntimeSubagentStatus, session: ThreadSessionState = { status: "ready", activeTurnId: null }) =>
     messageStreamingContext({ head: head({ session }), roster: [{ id: "a1", status }] });
@@ -212,7 +212,7 @@ describe("a live agent reads live (§7.6): its current run is the running respon
   const liveRow = (rows: readonly AgentChatTimelineRow[]) =>
     rows.find((row): row is Extract<AgentChatTimelineRow, { kind: "work-live" }> => row.kind === "work-live");
 
-  it("a completed call and one still running: the running one is live (probe 1 B)", () => {
+  it("a completed call and one still running: the running one is live", () => {
     const rows = project(
       [
         activity("tool.completed", command("call-0", "ls", "completed"), { id: "done0", agentId: "a1", turnId: "t1", createdAt: stamp(2) }),
@@ -254,7 +254,7 @@ describe("a live agent reads live (§7.6): its current run is the running respon
     assert.deepEqual(kinds(project([], "pending", null)), ["working", "thinking"]);
   });
 
-  it("a streaming thought is an active group, with no fold coming and going (probes 1 D, 5)", () => {
+  it("a streaming thought is an active group, with no fold coming and going", () => {
     const rows = project(
       [
         activity("tool.completed", command("call-0", "ls", "completed"), { id: "done0", agentId: "a1", turnId: "t1", createdAt: stamp(2) }),
@@ -285,7 +285,7 @@ describe("a live agent reads live (§7.6): its current run is the running respon
     assert.equal(liveRow(rows)?.entry.toolCallId, "call-1");
   });
 
-  it("a nested agent's live batch is the live spawn row (probe 6)", () => {
+  it("a nested agent's live batch is the live spawn row", () => {
     const rows = projectAgentDrillIn(EMPTY_AGENT_DRILL_IN, {
       items: [
         activity(
@@ -347,7 +347,7 @@ describe("a live agent reads live (§7.6): its current run is the running respon
   });
 });
 
-describe("a drill-in's turn folds start open, and a collapse sticks (R4, S11)", () => {
+describe("a drill-in's turn folds start open, and a collapse sticks", () => {
   it("a toggle's patch becomes the collapsed list: closing adds the turn, opening removes it", () => {
     // The timeline patches the WHOLE open list; the drill-in keeps what the user closed.
     assert.deepEqual(collapsedTurnsAfter([], ["t1", "t2"], ["t2"]), ["t1"]);
@@ -357,7 +357,7 @@ describe("a drill-in's turn folds start open, and a collapse sticks (R4, S11)", 
   });
 });
 
-describe("its prompt at the top (§7.6): each launch's prompt heads the run it started", () => {
+describe("its prompt at the top: each launch's prompt heads the run it started", () => {
   const launch = (id: string, at: number, prompt: string, toolUseId: string): ThreadItem =>
     activity(
       "task.started",
@@ -413,7 +413,7 @@ describe("its prompt at the top (§7.6): each launch's prompt heads the run it s
   });
 });
 
-describe("a launch prompt times only the rows right after it (content review I1)", () => {
+describe("a launch prompt times only the rows right after it", () => {
   /** The launch: a PARENT row on the parent's launch turn, carrying the prompt. */
   const launch = (id: string, at: number, prompt: string, toolUseId: string, turnId: string | null = "t1"): ThreadItem =>
     activity(
@@ -509,7 +509,7 @@ describe("a launch prompt times only the rows right after it (content review I1)
   });
 });
 
-describe("a relaunch inside the same parent turn heads a run of its own (content review M1)", () => {
+describe("a relaunch inside the same parent turn heads a run of its own", () => {
   const launch = (id: string, at: number, prompt: string, toolUseId: string): ThreadItem =>
     activity(
       "task.started",
@@ -610,7 +610,7 @@ describe("a drill-in holds its disclosure sets only while their members stay the
   });
 });
 
-describe("the drill-in's agent row outlives the roster's cap (final review C, M2 and r1 m1)", () => {
+describe("the drill-in's agent row outlives the roster's cap", () => {
   const row = (id: string, overrides: Record<string, unknown> = {}) =>
     ({ id, kind: "subagent", agentKind: "background", title: id, status: "completed", ...overrides }) as never;
 

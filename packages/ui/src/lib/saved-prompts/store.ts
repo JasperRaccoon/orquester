@@ -26,15 +26,18 @@
 
 import { createStore } from "zustand/vanilla";
 
-import type {
-  CreateSavedPromptRequest,
-  SavedPrompt,
-  SavedPromptListResponse,
-  UpdateSavedPromptRequest
+import {
+  normalizePromptProjectPath,
+  type CreateSavedPromptRequest,
+  type SavedPrompt,
+  type SavedPromptListResponse,
+  type UpdateSavedPromptRequest
 } from "@orquester/api";
 
-import { savedPromptErrorStatus, savedPromptErrorText } from "./errors";
-import { belongsToProject, normalizeProjectPath } from "./list.logic";
+import { errorStatus, errorText } from "../error-text";
+import { belongsToProject } from "./list.logic";
+import { isRecord } from "../json-record";
+import { timeOf } from "../relative-time";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface SavedPromptsApi {
@@ -120,7 +123,7 @@ const PROJECT_KEY_PREFIX = "project:";
 
 /** The load a `projectPath` means: the global list alone for none, else global + that project. */
 export function savedPromptsLoadKey(projectPath: string | null): string {
-  const normalized = projectPath === null ? "" : normalizeProjectPath(projectPath);
+  const normalized = projectPath === null ? "" : normalizePromptProjectPath(projectPath);
   return normalized.length === 0 ? GLOBAL_KEY : `${PROJECT_KEY_PREFIX}${normalized}`;
 }
 
@@ -136,14 +139,11 @@ function setLoad(key: string, load: SavedPromptsLoad): void {
 // Wire validation
 // ---------------------------------------------------------------------------
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /**
  * One prompt from the wire, repaired field-wise — or `null` when it cannot be
  * trusted at all (no id, no title or body, a scope that is neither global nor
  * a project). A daemon of another version may send another shape, and raw
- * JSON must never reach typed code (AGENTS.md, "Adapter/localStorage loads").
+ * JSON must never reach typed code.
  */
 function sanitizeSavedPrompt(value: unknown): SavedPrompt | null {
   if (!isRecord(value)) return null;
@@ -157,7 +157,6 @@ function sanitizeSavedPrompt(value: unknown): SavedPrompt | null {
   }
   const useCount = value.useCount;
   const createdBy = sanitizeCreatedBy(value.createdBy);
-  const usedByWorkflows = sanitizeWorkflowUses(value.usedByWorkflows);
   return {
     id,
     title,
@@ -176,13 +175,12 @@ function sanitizeSavedPrompt(value: unknown): SavedPrompt | null {
       typeof useCount === "number" && Number.isFinite(useCount) && useCount > 0
         ? Math.floor(useCount)
         : 0,
-    ...(createdBy ? { createdBy } : {}),
-    ...(usedByWorkflows ? { usedByWorkflows } : {})
+    ...(createdBy ? { createdBy } : {})
   };
 }
 
 /**
- * Who created a prompt (unified MCP D-16), kept only when it reads: an agent-created prompt shows
+ * Who created a prompt (unified MCP), kept only when it reads: an agent-created prompt shows
  * a "by <agent>" badge and no one-click pin. Any other shape reads as the user's (absent).
  */
 function sanitizeCreatedBy(value: unknown): SavedPrompt["createdBy"] {
@@ -192,17 +190,6 @@ function sanitizeCreatedBy(value: unknown): SavedPrompt["createdBy"] {
   const agent = text(value.agent);
   const title = text(value.title);
   return { kind: value.kind, ...(threadId ? { threadId } : {}), ...(agent ? { agent } : {}), ...(title ? { title } : {}) };
-}
-
-/** The workflows that reference a prompt (list rows), each `{workflowId, name}`; malformed entries dropped. */
-function sanitizeWorkflowUses(value: unknown): SavedPrompt["usedByWorkflows"] {
-  if (!Array.isArray(value)) return undefined;
-  const uses = value.flatMap((entry) =>
-    isRecord(entry) && typeof entry.workflowId === "string" && entry.workflowId.length > 0 && typeof entry.name === "string"
-      ? [{ workflowId: entry.workflowId, name: entry.name }]
-      : []
-  );
-  return uses.length > 0 ? uses : undefined;
 }
 
 function readListResponse(response: unknown): SavedPromptListResponse {
@@ -224,12 +211,6 @@ function readListResponse(response: unknown): SavedPromptListResponse {
 // ---------------------------------------------------------------------------
 // Versions: a write never goes backwards
 // ---------------------------------------------------------------------------
-
-function timeOf(value: string | null): number {
-  if (!value) return Number.NEGATIVE_INFINITY;
-  const time = Date.parse(value);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-}
 
 function compare(a: number, b: number): number {
   return a === b ? 0 : a > b ? 1 : -1;
@@ -356,10 +337,10 @@ function applyLoaded(key: string, response: SavedPromptListResponse, touched: Re
 }
 
 function loadFailureText(error: unknown): string {
-  if (savedPromptErrorStatus(error) === 404) {
+  if (errorStatus(error) === 404) {
     return "This daemon does not support saved prompts yet — update it.";
   }
-  return savedPromptErrorText(error, "The daemon did not answer.");
+  return errorText(error, "The daemon did not answer.");
 }
 
 /**
@@ -369,7 +350,7 @@ function loadFailureText(error: unknown): string {
  * project's own are missing.
  */
 function refusedProjectText(error: unknown): string {
-  const reason = savedPromptErrorText(error, "the daemon refused this project");
+  const reason = errorText(error, "the daemon refused this project");
   return `${reason} — only global prompts are listed.`;
 }
 
@@ -438,7 +419,7 @@ export function loadSavedPrompts(
       });
     } catch (error) {
       if (gen !== generation) return;
-      fallBackToGlobal = key !== GLOBAL_KEY && savedPromptErrorStatus(error) === 400;
+      fallBackToGlobal = key !== GLOBAL_KEY && errorStatus(error) === 400;
       const message = fallBackToGlobal ? refusedProjectText(error) : loadFailureText(error);
       setLoad(
         key,
@@ -534,7 +515,7 @@ async function mutate(
     if (gen !== generation) return { ok: false, error: "The connection changed before the daemon answered." };
     return { ok: true, prompt: apply(answer) };
   } catch (error) {
-    const message = savedPromptErrorText(error);
+    const message = errorText(error);
     if (gen === generation) {
       if (!options.quiet) {
         savedPromptsStore.setState({

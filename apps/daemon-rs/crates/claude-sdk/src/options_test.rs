@@ -69,7 +69,7 @@ async fn the_command_line_the_environment_and_the_first_lines() {
 fn options_are_the_objects_of_the_typescript() {
     for given in list(&golden("options")["cases"]).iter().map(|c| &c["options"]) {
         let mut plain = given.clone();
-        for callback in ["canUseTool", "onUserDialog", "onElicitation", "hooks", "stderr"] {
+        for callback in ["canUseTool", "onUserDialog", "hooks", "stderr"] {
             plain.as_object_mut().unwrap().shift_remove(callback);
         }
         let options: Options = json::from_ref(&plain).unwrap();

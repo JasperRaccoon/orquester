@@ -6,19 +6,12 @@
  * Pure (no React, no store), so every rule is testable on its own.
  */
 
-import { promptVariablesUsed, type PromptVariableName, type SavedPrompt } from "@orquester/api";
+import { normalizePromptProjectPath, promptVariablesUsed, type PromptVariableName, type SavedPrompt } from "@orquester/api";
+
+import { timeOf } from "../relative-time";
 
 /** The panel's switch: everything the project can use (global + its own), or only its own. */
 export type SavedPromptScopeFilter = "all" | "project";
-
-/**
- * A project directory as the panel compares it: trailing separators stripped,
- * so `/w/ws/app/` and `/w/ws/app` are one project. The root stays the root.
- */
-export function normalizeProjectPath(path: string): string {
-  const stripped = path.replace(/[\\/]+$/, "");
-  return stripped.length > 0 || path.length === 0 ? stripped : path.charAt(0);
-}
 
 /**
  * A prompt belongs to its own folder, and — shared by its repository — to every checkout whose key
@@ -31,8 +24,8 @@ export function belongsToProject(
   projectRepoKey?: string
 ): boolean {
   if (prompt.projectPath === null) return false;
-  const wanted = normalizeProjectPath(projectPath);
-  return wanted.length > 0 && (normalizeProjectPath(prompt.projectPath) === wanted
+  const wanted = normalizePromptProjectPath(projectPath);
+  return wanted.length > 0 && (normalizePromptProjectPath(prompt.projectPath) === wanted
     || (!!prompt.repoKey && prompt.repoKey === projectRepoKey));
 }
 
@@ -47,20 +40,6 @@ export function promptsForProject(
     if (prompt.projectPath === null || belongsToProject(prompt, projectPath, projectRepoKey)) out.push(prompt);
   }
   return out;
-}
-
-/** `all` = global + this project's; `project` = this project's only. */
-function promptsInScope(
-  prompts: readonly SavedPrompt[],
-  scope: SavedPromptScopeFilter,
-  projectPath: string,
-  projectRepoKey?: string
-): SavedPrompt[] {
-  return prompts.filter((prompt) =>
-    scope === "project"
-      ? belongsToProject(prompt, projectPath, projectRepoKey)
-      : prompt.projectPath === null || belongsToProject(prompt, projectPath, projectRepoKey)
-  );
 }
 
 /** What a scope chip says. */
@@ -121,12 +100,6 @@ function matchesSearch(prompt: SavedPrompt, words: readonly string[]): boolean {
 // Order and sections
 // ---------------------------------------------------------------------------
 
-function timeOf(value: string | null | undefined): number {
-  if (!value) return Number.NEGATIVE_INFINITY;
-  const time = Date.parse(value);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-}
-
 function descending(a: number, b: number): number {
   return a === b ? 0 : a > b ? -1 : 1;
 }
@@ -163,7 +136,11 @@ export function savedPromptSections(
   prompts: readonly SavedPrompt[],
   input: { scope: SavedPromptScopeFilter; projectPath: string; projectRepoKey?: string; query: string }
 ): SavedPromptSections {
-  const scoped = promptsInScope(prompts, input.scope, input.projectPath, input.projectRepoKey);
+  const { projectPath, projectRepoKey } = input;
+  const scoped =
+    input.scope === "project"
+      ? prompts.filter((prompt) => belongsToProject(prompt, projectPath, projectRepoKey))
+      : promptsForProject(prompts, projectPath, projectRepoKey);
   const words = searchWords(input.query);
   const pinned: SavedPrompt[] = [];
   const others: SavedPrompt[] = [];

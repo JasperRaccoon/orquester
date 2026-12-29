@@ -1,5 +1,5 @@
 /**
- * Agent host — the orchestration test harness (spec §9).
+ * Agent host — the orchestration test harness.
  *
  * Ported in spirit from T3 Code (MIT):
  * `apps/server/integration/OrchestrationEngineHarness.integration.ts`
@@ -14,13 +14,11 @@
 import type {
   AgentAdapterId,
   DomainEvent,
-  ProviderSnapshot,
-  RuntimeEvent
+  ProviderSnapshot
 } from "@orquester/api/agent-chat";
 
-import type { HostThreadProfile, HostThreadServerPool } from "../../host-protocol.ts";
+import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "../../host-protocol.ts";
 import type { ThreadIndex } from "../../index/index.ts";
-import type { ProviderSnapshotRegistry } from "../../services.ts";
 import { createLivenessRegistry } from "../liveness.ts";
 import {
   createOrchestrator,
@@ -55,7 +53,7 @@ import { createScriptedAdapter, type ScriptedAdapter } from "./scripted-adapter.
  */
 export interface TestHostOptions<S extends HostThreadStore = FakeThreadStore> {
   adapters?: Partial<Record<AgentAdapterId, ScriptedAdapter>>;
-  /** Reuse a store from an earlier host, to assert a restart (§3.3), or run on the real one. */
+  /** Reuse a store from an earlier host, to assert a restart, or run on the real one. */
   store?: S;
   continuationEnabled?: (projectPath: string) => boolean;
   isThreadClosed?: (threadId: string) => boolean;
@@ -63,11 +61,11 @@ export interface TestHostOptions<S extends HostThreadStore = FakeThreadStore> {
   openGate?: boolean;
   /** Reuse a launch-config store, to assert what survives a host restart. */
   launchConfigs?: LaunchConfigStore & { readonly entries: Map<string, ThreadLaunchConfig> };
-  /** The production thread-index interface (design 2026-09-23, C). */
+  /** The production thread-index interface. */
   index?: ThreadIndex;
-  /** Told on every host-initiated interrupt (session tools, design 2026-10-14 §1.1). */
+  /** Told on every host-initiated interrupt. */
   onTurnInterrupt?: (threadId: string) => void;
-  /** Unified MCP §9.3: the session-tool list moved and needs a restart at the next idle point. */
+  /** The session-tool list moved and needs a restart at the next idle point. */
   sessionToolsStale?: (threadId: string) => boolean;
   /** The user's autocompact limits, read at every ensure. */
   autoCompactLimits?: OrchestratorOptions["autoCompactLimits"];
@@ -82,11 +80,11 @@ export interface TestHostOptions<S extends HostThreadStore = FakeThreadStore> {
    * daemon that answers the thread's launch config as it stands (the same version, nothing moved).
    */
   launchProfile?: OrchestratorOptions["launchProfile"];
-  /** Host updates (spec 2026-11-01 P2.3): the threads this host owns, and whether it retires. */
+  /** Host updates: the threads this host owns, and whether it retires. */
   ownership?: OrchestratorOptions["ownership"];
-  /** Host updates (P2.3 R19): told of every release. */
+  /** Host updates: told of every release. */
   onThreadReleased?: OrchestratorOptions["onThreadReleased"];
-  /** Host updates (P2.3 R17): what an adoption stops of the previous owner's processes. */
+  /** Host updates: what an adoption stops of the previous owner's processes. */
   stopForeignProviderProcesses?: OrchestratorOptions["stopForeignProviderProcesses"];
 }
 
@@ -97,10 +95,7 @@ export interface TestHost<S extends HostThreadStore = FakeThreadStore> {
   store: S;
   ingestion: FakeIngestion;
   checkpoints: FakeCheckpointService;
-  snapshots: ProviderSnapshotRegistry & {
-    set(snapshot: ProviderSnapshot): void;
-    applyAuthStatus?(adapterId: AgentAdapterId, event: RuntimeEvent): void;
-  };
+  snapshots: ReturnType<typeof createStubSnapshotRegistry>;
   logger: RecordingLogger;
   launchConfigs: LaunchConfigStore & { readonly entries: Map<string, ThreadLaunchConfig> };
   clock: TestClock;
@@ -112,24 +107,23 @@ export interface TestHost<S extends HostThreadStore = FakeThreadStore> {
     cwd?: string;
     accountId?: string;
     home?: "system" | "account";
-    /** §6.1 create-time resume, for the E5/E6 paths. */
+    /** create-time resume, for both resume paths. */
     resume?: { home: "system" | "account"; conversationId: string };
     launchEnv?: Record<string, string>;
     unsetEnv?: string[];
     homePath?: string;
     serverPool?: HostThreadServerPool;
     profile?: HostThreadProfile;
+    box?: HostThreadBox;
   }): Promise<string>;
   settle(): Promise<void>;
   stop(): Promise<void>;
 }
 
-function createStubSnapshotRegistry(): ProviderSnapshotRegistry & {
+function createStubSnapshotRegistry(): OrchestratorOptions["snapshots"] & {
   set(snapshot: ProviderSnapshot): void;
-  applyAuthStatus?(adapterId: AgentAdapterId, event: RuntimeEvent): void;
 } {
   const snapshots = new Map<AgentAdapterId, ProviderSnapshot>();
-  const listeners = new Set<(adapterId: AgentAdapterId) => void>();
   return {
     set(snapshot: ProviderSnapshot): void {
       snapshots.set(snapshot.id, snapshot);
@@ -141,12 +135,12 @@ function createStubSnapshotRegistry(): ProviderSnapshotRegistry & {
       if (!snapshot) throw new Error(`no snapshot for ${adapterId}`);
       return snapshot;
     },
+    async refreshDetailed(adapterId, input) {
+      return { snapshot: await this.refresh(adapterId, input), changed: false };
+    },
     ensureWorkspaceSnapshot() {},
     applyUsageLimits() {},
-    onChange(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    }
+    onChange: () => () => {}
   };
 }
 
@@ -185,7 +179,6 @@ export function createTestHost<S extends HostThreadStore = FakeThreadStore>(
     snapshots,
     adapters,
     logger,
-    hostInstanceId: "host-test",
     adapterForRefId: (refId) =>
       adapters.has(refId as AgentAdapterId) ? (refId as AgentAdapterId) : null,
     // Mirrors `main.ts`: the daemon's resolved `homePath` is the authority.
@@ -257,6 +250,7 @@ export function createTestHost<S extends HostThreadStore = FakeThreadStore>(
         ...(input.unsetEnv ? { unsetEnv: input.unsetEnv } : {}),
         ...(input.homePath ? { homePath: input.homePath } : {}),
         ...(input.serverPool ? { serverPool: input.serverPool } : {}),
+        ...(input.box ? { box: input.box } : {}),
         ...(input.profile ? { profileId: input.profile.profileId, profile: input.profile } : {})
       });
       await orchestrator.subscribe(threadId, {

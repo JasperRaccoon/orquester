@@ -6,12 +6,12 @@
 //! record that does not read is kept verbatim (`unreadable_sessions`) and never accepted as a bearer. Anything that is not a
 //! version-1 file is an error, so the daemon moves it aside and starts with no sessions (fail closed). Any change to an existing
 //! field's TYPE or MEANING must bump the file `version`.
+use orq_config_1::config_pkg::records::{other_version, read_records, with_unread, without_keys};
 use rt::json::{self, Value};
 use rt::{Error, re, string_enum};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use zod::{Schema, ZodError, z};
+use zod::z;
 
 type Map = json::Map<String, Value>;
 
@@ -116,40 +116,6 @@ pub fn serialize_auth_sessions_file(file: &AuthSessionsFile) -> String {
     }
     out.insert("sessions".into(), with_unread(&file.sessions, &file.unreadable_sessions));
     json::stringify_pretty(&out, 2)
-}
-
-// What the tolerant stores of this directory share.
-
-/// A list read record by record: those that read and that `fresh` accepts (it is asked once per readable record, in order), and the
-/// others exactly as found. No list, no records.
-pub(super) fn read_records<T: DeserializeOwned>(items: Option<&Value>, schema: &Schema, mut fresh: impl FnMut(&T) -> bool) -> (Vec<T>, Vec<Value>) {
-    let mut read = vec![];
-    let mut unread = vec![];
-    for item in items.and_then(Value::as_array).into_iter().flatten() {
-        match schema.safe_parse_as::<T>(item) {
-            Ok(record) if fresh(&record) => read.push(record),
-            _ => unread.push(item.clone()),
-        }
-    }
-    (read, unread)
-}
-/// `[...read, ...unread]`.
-pub(super) fn with_unread<T: Serialize>(read: &[T], unread: &[Value]) -> Value {
-    read.iter().map(json::to_value).chain(unread.iter().cloned()).collect()
-}
-/// Every entry of `record` but those under `keys`, in order.
-pub(super) fn without_keys(record: &Map, keys: &[&str]) -> Map {
-    record.iter().filter(|(key, _)| !keys.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect()
-}
-/// The file's `version` as JSON when it has one that is not `version`; `None`: it has none, or that one.
-pub(super) fn other_version(record: &Map, version: i64) -> Option<String> {
-    record.get("version").filter(|found| json::num(found) != Some(version as f64)).map(json::stringify)
-}
-/// `<where>: <message>` of the first issue; an issue with no path is about "the file".
-pub(super) fn first_problem(error: &ZodError) -> String {
-    let issue = error.first();
-    let place = issue.map(|issue| issue.path_join(".")).filter(|path| !path.is_empty()).unwrap_or_else(|| "the file".into());
-    format!("{place}: {}", issue.map_or("invalid", |issue| &issue.message))
 }
 
 #[cfg(test)]

@@ -1,13 +1,14 @@
 import React, { useState } from "react";
 import { Check, Laptop, Loader2, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
-import type { BoxSummary, ByoMachineKind, ByoPairingResponse } from "@orquester/api";
+import type { BoxKind, BoxSummary, ByoMachineKind, ByoPairingResponse } from "@orquester/api";
 
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { useNow } from "../../../lib/boxes/hooks";
 import { addByoMachine, newByoPairing, removeByoMachine, useBoxes, useBoxesLoaded } from "../../../lib/boxes/store";
-import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton } from "../../ui";
-import { EmptyState, FormField, Notice, RowsSkeleton, SegmentedControl, SettingsSection } from "../../settings/primitives";
+import { isComposingKey } from "../../../lib/ime";
+import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton, Segmented } from "../../ui";
+import { EmptyState, FormField, Notice, RowsSkeleton, SettingsSection } from "../../settings/primitives";
 import { CopyBlock, StateBadge } from "./bits";
 import {
   byoKindOf,
@@ -35,7 +36,7 @@ const NAME_PLACEHOLDERS: Readonly<Record<ByoMachineKind, string>> = { macos: "Ma
 const TICK_MS = 15_000;
 
 /**
- * "Your machines" (Devices phase 3 §2.1): the owner's own always-on Mac,
+ * "Your machines": the owner's own always-on Mac,
  * Linux or Windows machines. "Add your machine" shows a one-line pairing command and
  * follows it live (waiting → connected); each machine can be removed (it
  * uninstalls its own service when connected). What agents may do on a paired
@@ -48,6 +49,8 @@ export const ByoMachinesCard: React.FC = () => {
   const machines = byoMachines(boxes);
   /** The dialog: a new machine (no pairing yet), or the pairing of one. */
   const [dialog, setDialog] = useState<{ pairing: ByoPairingResponse | null } | null>(null);
+  /** A removed machine that kept its service. Held here: its row leaves the list. */
+  const [leftService, setLeftService] = useState<{ name: string; kind: BoxKind } | null>(null);
 
   return (
     <SettingsSection
@@ -59,6 +62,13 @@ export const ByoMachinesCard: React.FC = () => {
         </Button>
       }
     >
+      {leftService && (
+        <div className="px-4 py-3">
+          <Notice tone="warn" title={`Removed ${leftService.name}, but its service is still installed`}>
+            {manualUninstallText(leftService.kind)}
+          </Notice>
+        </div>
+      )}
       {!loaded ? (
         <RowsSkeleton rows={2} icon label="Loading machines" />
       ) : machines.length === 0 ? (
@@ -70,7 +80,13 @@ export const ByoMachinesCard: React.FC = () => {
       ) : (
         <ul aria-label="Your machines" className="divide-y divide-neutral-800/80">
           {machines.map((box) => (
-            <MachineRow key={box.id} box={box} now={now} onPairing={(pairing) => setDialog({ pairing })} />
+            <MachineRow
+              key={box.id}
+              box={box}
+              now={now}
+              onPairing={(pairing) => setDialog({ pairing })}
+              onServiceLeft={(name) => setLeftService({ name, kind: box.kind })}
+            />
           ))}
         </ul>
       )}
@@ -79,12 +95,16 @@ export const ByoMachinesCard: React.FC = () => {
   );
 };
 
-const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: ByoPairingResponse) => void }> = ({ box, now, onPairing }) => {
+const MachineRow: React.FC<{
+  box: BoxSummary;
+  now: number;
+  onPairing: (pairing: ByoPairingResponse) => void;
+  onServiceLeft: (name: string) => void;
+}> = ({ box, now, onPairing, onServiceLeft }) => {
   const api = useAppStore((s) => s.api);
   const openSettings = useAppStore((s) => s.openSettings);
   const [busy, setBusy] = useState<"remove" | "pairing" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const status = byoStatusView(box, now);
   const name = box.byo?.name ?? box.sizeLabel;
@@ -96,7 +116,7 @@ const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: 
     try {
       await action();
     } catch (err) {
-      setError(boxesErrorText(err, fallback));
+      setError(errorText(err, fallback));
     } finally {
       setBusy(null);
     }
@@ -150,7 +170,6 @@ const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: 
           )}
         </div>
       </div>
-      {notice && <p className="text-xs text-neutral-400">{notice}</p>}
       {error && <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">{error}</p>}
       <ConfirmDialog
         open={confirm}
@@ -164,7 +183,7 @@ const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: 
             "remove",
             async () => {
               const { uninstalled } = await removeByoMachine(api!, box.id);
-              if (!uninstalled && box.state !== "pairing") setNotice(`Removed. ${manualUninstallText(box.kind)}`);
+              if (!uninstalled && box.state !== "pairing") onServiceLeft(name);
             },
             "Could not remove the machine."
           );
@@ -200,7 +219,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
     try {
       await action();
     } catch (err) {
-      setError(boxesErrorText(err, fallback));
+      setError(errorText(err, fallback));
     } finally {
       setBusy(null);
     }
@@ -226,7 +245,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
           {!pairing ? (
             <>
               <FormField label="Kind">
-                <SegmentedControl ariaLabel="Machine kind" value={kind} options={KINDS} onChange={setKind} />
+                <Segmented wrap label="Machine kind" value={kind} options={KINDS} onChange={setKind} />
               </FormField>
               <FormField
                 label="Name"
@@ -242,7 +261,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
                   aria-invalid={touched && problem ? true : undefined}
                   onChange={(e) => setName(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") create();
+                    if (e.key === "Enter" && !isComposingKey(e)) create();
                   }}
                 />
               </FormField>

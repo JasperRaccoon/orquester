@@ -1,6 +1,6 @@
 /**
- * Claude adapter — forking a conversation into ANOTHER thread (thread lineage,
- * spec 2026-10-14 §6).
+ * Claude adapter — forking a
+ * conversation into ANOTHER thread.
  *
  * Native: the SDK's `forkSession(sessionId, {upToMessageId})` copies the
  * source transcript, sliced inclusively at a message uuid, into a NEW session
@@ -9,7 +9,7 @@
  * Unlike a rewind, nothing about the source changes: no session is stopped,
  * no cursor moves, and the fork is a different session id the child resumes
  * through its minimal `{threadId, resume}` cursor, whose history the host then
- * replays into the child's timeline (§4.1 `projectHistory`).
+ * replays into the child's timeline (`projectHistory`).
  *
  * The cut is resolved by turn ID through the rewind planner
  * (`planClaudeRollbackById`): the boundary pairs the source's cursor carries,

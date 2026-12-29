@@ -1,6 +1,6 @@
 /**
- * Which connections the canvas accepts (workflows spec §3.4; loops: spec
- * 2026-11-10 §7.1): an existing output handle of the source, a target that
+ * Which connections the canvas accepts (loops included):
+ * an existing output handle of the source, a target that
  * takes input, no self-loop and no duplicate. A connection onto a block that
  * already runs before the source (an ancestor through ordinary edges) is a
  * **loop edge** — made with the default limit — unless it leaves a failure

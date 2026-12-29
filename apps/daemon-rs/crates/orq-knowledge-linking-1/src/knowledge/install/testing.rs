@@ -16,7 +16,7 @@ use rt::date::Date;
 use rt::fs::{self, MkdirOptions, WriteFileOptions};
 use rt::json::{self, Value};
 use rt::process::{ExecFileOptions, exec_file};
-use rt::{Env, Error, LocalBoxFuture, Result, crypto, os, path, uri};
+use rt::{Env, Error, LocalBoxFuture, Result, crypto, path, uri};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -45,11 +45,6 @@ pub fn sha256(bytes: impl AsRef<[u8]>) -> String {
     crypto::sha256_hex(bytes)
 }
 
-/// A new temporary directory; the caller removes it.
-pub async fn temp_root(prefix: &str) -> Result<String> {
-    fs::mkdtemp(&path::join(&[&os::tmpdir(), prefix])).await
-}
-
 /// What [`make_uv_build`] made.
 #[derive(Clone, Debug)]
 pub struct FakeUvBuild {
@@ -57,9 +52,9 @@ pub struct FakeUvBuild {
     pub tgz: Vec<u8>,
 }
 
-/// A uv release archive (`uv-<target>/uv`, a shell script) under `dir`, and the build that names it. `target`: "x86_64-unknown-linux-gnu" by default.
-pub async fn make_uv_build(dir: &str, target: Option<&str>) -> Result<FakeUvBuild> {
-    let target = target.unwrap_or("x86_64-unknown-linux-gnu");
+/// A uv release archive (`uv-<target>/uv`, a shell script) under `dir`, and the build that names it.
+pub async fn make_uv_build(dir: &str) -> Result<FakeUvBuild> {
+    let target = "x86_64-unknown-linux-gnu";
     let name = format!("uv-{target}");
     let src = fs::mkdtemp(&path::join(&[dir, "uv-src-"])).await?;
     fs::mkdir(&path::join(&[&src, &name]), MkdirOptions::new()).await?;
@@ -331,8 +326,6 @@ fn failed(exit_code: i64, stderr: String) -> CommandResult {
 pub struct FakeKnowledgeHostOptions {
     pub uv: FakeUvBuild,
     pub model: FakeModel,
-    /// The installer's clock; "2026-10-23T12:00:00.000Z" by default.
-    pub now: Option<String>,
 }
 
 /// The fake host: serves `uv` (from [`make_uv_build`]), the model files and PyPI's myKG index (the pinned 0.4.10 by default), and plays uv and mykg.
@@ -347,9 +340,8 @@ pub fn fake_knowledge_host(options: FakeKnowledgeHostOptions) -> Rc<FakeKnowledg
     let texts = IndexMap::from([(build.sha256_url, format!("{}  uv-{}.tar.gz\n", build.sha256, build.target))]);
     let pinned = pypi_wheel(MYKG_PINNED_VERSION, MYKG_PINNED_WHEEL_SHA256, false);
     let help = "Usage: mykg [OPTIONS] COMMAND [ARGS]...\n\nCommands:\n  extract-graph\n  query\n";
-    let now = options.now.unwrap_or_else(|| "2026-10-23T12:00:00.000Z".to_owned());
     Rc::new_cyclic(|host| FakeKnowledgeHost {
-        deps: RefCell::new(deps_of(host, now)),
+        deps: RefCell::new(deps_of(host)),
         downloads: RefCell::new(downloads),
         texts: RefCell::new(texts),
         pypi: RefCell::new(IndexMap::from([(MYKG_PINNED_VERSION.to_owned(), vec![pinned])])),
@@ -364,7 +356,7 @@ pub fn fake_knowledge_host(options: FakeKnowledgeHostOptions) -> Rc<FakeKnowledg
     })
 }
 
-fn deps_of(host: &Weak<FakeKnowledgeHost>, now: String) -> KnowledgeInstallerDeps {
+fn deps_of(host: &Weak<FakeKnowledgeHost>) -> KnowledgeInstallerDeps {
     let alive = |host: &Weak<FakeKnowledgeHost>| host.upgrade().ok_or_else(|| Error::new("the fake host is gone"));
     let (json, text, download, run) = (host.clone(), host.clone(), host.clone(), host.clone());
     KnowledgeInstallerDeps {
@@ -384,6 +376,6 @@ fn deps_of(host: &Weak<FakeKnowledgeHost>, now: String) -> KnowledgeInstallerDep
             let host = alive(&run);
             Box::pin(async move { host?.run(command, args, options).await })
         }),
-        now: Rc::new(move || Date::parse(&now)),
+        now: Rc::new(|| Date::parse("2026-10-23T12:00:00.000Z")),
     }
 }

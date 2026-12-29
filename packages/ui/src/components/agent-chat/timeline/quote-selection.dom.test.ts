@@ -7,11 +7,11 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
+import { buttonNamed, installDom, select } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -21,49 +21,25 @@ let QuoteSelectionToolbar: typeof import("./QuoteSelectionToolbar").QuoteSelecti
 let bridge: typeof import("../composer/composer-bridge");
 let isAnyLayerOpen: typeof import("../../../lib/open-layers").isAnyLayerOpen;
 
-let dom: JSDOM;
-const globals = [
-  "window", "document", "HTMLElement", "Element", "Node", "Text", "navigator", "KeyboardEvent",
-  "MouseEvent", "Event", "localStorage", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
+const dom = installDom({}, {
   // The toolbar measures after a frame; here the frame is now.
-  dom.window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+  requestAnimationFrame(callback: FrameRequestCallback) {
     callback(0);
     return 1;
-  };
-  dom.window.cancelAnimationFrame = () => undefined;
-  // JSDOM lays nothing out: every selection line sits at one place on screen.
-  (dom.window.Range.prototype as unknown as { getClientRects: () => DOMRect[] }).getClientRects = () => [
-    { left: 40, top: 200, right: 300, bottom: 220, width: 260, height: 20 } as DOMRect
-  ];
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  },
+  cancelAnimationFrame: () => undefined
+});
+// JSDOM lays nothing out: every selection line sits at one place on screen.
+Range.prototype.getClientRects = () =>
+  [{ left: 40, top: 200, right: 300, bottom: 220, width: 260, height: 20 }] as unknown as DOMRectList;
+
+before(async () => {
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ resolveQuoteSelection, selectionMarkdown } = await import("./quote-selection"));
   ({ QuoteSelectionToolbar } = await import("./QuoteSelectionToolbar"));
   bridge = await import("../composer/composer-bridge");
   ({ isAnyLayerOpen } = await import("../../../lib/open-layers"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 /**
@@ -105,16 +81,6 @@ function text(id: string): Text {
   const node = byId(id).firstChild;
   assert.ok(node && node.nodeType === 3, `#${id} text`);
   return node as Text;
-}
-
-function select(start: Node, startOffset: number, end: Node, endOffset: number): Selection {
-  const range = document.createRange();
-  range.setStart(start, startOffset);
-  range.setEnd(end, endOffset);
-  const selection = window.getSelection()!;
-  selection.removeAllRanges();
-  selection.addRange(range);
-  return selection;
 }
 
 function lastText(id: string): Text {
@@ -307,7 +273,7 @@ describe("the selection toolbar", () => {
     assert.equal(shown.style.visibility, "visible");
     assert.equal(isAnyLayerOpen(), true, "an open layer, so the chat's Escape stands down");
 
-    const quote = Array.from(shown.querySelectorAll("button")).find((button) => button.textContent === "Quote");
+    const quote = buttonNamed("Quote", shown);
     assert.ok(quote);
     await act(async () => {
       quote.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));

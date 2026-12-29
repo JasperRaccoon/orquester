@@ -1,5 +1,5 @@
 /**
- * Catalog family `boxes` (Ephemeral AI VMs spec §13): temporary cloud machines an agent chat rents
+ * Catalog family `boxes`: temporary cloud machines an agent chat rents
  * for a task — `create_box`, `list_boxes`, `box_exec`, `box_exec_output`, `box_upload`,
  * `box_download`, `box_forward_port`, `destroy_box` — and lending it logins (`box_lend_accounts`,
  * `box_return_accounts`). Chat-only (like `request_secret`): external MCP clients do not get them;
@@ -16,24 +16,24 @@
  *   "Use your machine" card (same family, same rules, never grantable) naming the machine; the
  *   approved machine is lent to the chat until its time limit, `destroy_box` or the chat closing,
  *   then given back (never destroyed). It is used only when asked for by provider, or when no
- *   rented provider rents the kind. Machines (tailnet machines spec 2026-11-22 §4.1): the daemon
+ *   rented provider rents the kind. Machines: the daemon
  *   offers an agent only machines it may run commands on (a Hidden one is unknown to it), a machine
  *   the owner set to Free use with Commands and SSH on is lent without a card, and `list_boxes`
  *   shows an owner's machine only while the daemon lists it to the chat.
  * - **Ownership** is the daemon's: the temporary-box routes and the `DaemonApi` box operations reach
  *   only the calling chat's own boxes (`boxes/temporary/tools.ts`).
  * - **Nothing is copied into a box**: the agent moves what it needs itself — over plain `ssh`, `scp`
- *   and `rsync` with the box's `orq-<name>` alias (agent SSH, spec 2026-11-22 §4.3: `create_box`
+ *   and `rsync` with the box's `orq-<name>` alias (agent SSH: `create_box`
  *   and `list_boxes` return `ssh_alias` and the exact `ssh_command`; the daemon tunnels it through
  *   its connection to the box, `boxes/agent-ssh/`), or with `box_upload` / `box_download`
  *   (streamed by the daemon, never through JSON; paths inside the chat's project, spelled as host
  *   paths, whose files are in the project's own box for a box project), which stay available.
- * - **Lending** (spec docs/superpowers/specs/2026-11-03-lend-accounts-to-boxes-design.md §8, §9):
- *   `box_lend_accounts` uses subscription quota and exposes tokens to the box, so it opens a `spend`
- *   card like `create_box`. The accounts, box and minutes are resolved BEFORE the card and pinned;
- *   no token ever passes through this module.
+ * - **Lending**: `box_lend_accounts` uses subscription quota and
+ *   exposes tokens to the box, so it opens a `spend` card like
+ *   `create_box`. The accounts, box and minutes are resolved BEFORE
+ *   the card and pinned; no token ever passes through this module.
  *
- * Everything goes through `DaemonApi` (D-1): this module imports types and pure contracts only.
+ * Everything goes through `DaemonApi`: this module imports types and pure contracts only.
  */
 
 import { z } from "zod";
@@ -73,14 +73,15 @@ import {
   type LendAccountsRequest,
   type LendAccountsResponse,
   type MachinesResponse,
+  type MachineSummary,
   type TemporaryBoxesResponse
 } from "@orquester/api";
 
 import type { BoxExecResult, BoxJobOutput, BoxOutputTail } from "../../boxes/temporary/contract.ts";
 import { callerHostPath } from "../addressing.ts";
-import { defineTool, DESTRUCTIVE, MUTATING, type AnyOrquesterTool, type ApprovalPreview, type CallContext, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
-import type { DaemonApi, DaemonChatBox, DaemonOutcome } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { chatCaller, defineTool, DESTRUCTIVE, MUTATING, ownChatClaim, type AnyOrquesterTool, type ApprovalPreview, type CallContext, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
+import type { DaemonApi, DaemonChatBox } from "../daemon-api.ts";
+import { expectOk, ToolError, unwrap } from "../errors.ts";
 import { clipText, MAX_ECHO_CHARS } from "../result.ts";
 
 // ---------------------------------------------------------------------------
@@ -118,25 +119,9 @@ const SETUP_HINT = "Settings › Plugins › Ephemeral AI VMs";
 
 const boxIdField = z.string().trim().min(1).max(100).describe("A box id from create_box or list_boxes.");
 
-function threadCaller(caller: ScopeContext["caller"], tool: string): ThreadCaller {
-  if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${tool} is a chat tool.`);
-  return caller;
-}
-
-/** A box operation's refusal as a tool error (the daemon's message is written for the agent). */
-function unwrap<T>(outcome: DaemonOutcome<T>): T {
-  if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
-  return outcome.value;
-}
-
 const unwired = (): never => {
   throw new ToolError("BOXES_DISABLED", "Temporary boxes are not available right now.");
 };
-
-/** The claim of a call on the caller's own box: no project, the caller itself. */
-function ownBoxScope(ctx: ScopeContext, reads: ScopeClaim["reads"], writes: boolean): ScopeClaim {
-  return { projects: [], sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [], self: "allow", reads, writes, causesTurnIn: [] };
-}
 
 /**
  * The claim of a transfer: the box call's, plus the host path it reads (upload) or writes
@@ -145,26 +130,27 @@ function ownBoxScope(ctx: ScopeContext, reads: ScopeClaim["reads"], writes: bool
  * lies in this chat's project (`boxes/temporary/tools.ts`).
  */
 function transferScope(args: { local_path: string }, ctx: ScopeContext, reads: ScopeClaim["reads"], writes: boolean): ScopeClaim {
-  const scope = ownBoxScope(ctx, reads, writes);
+  const scope = ownChatClaim(ctx, reads, writes);
   return ctx.caller.kind === "thread" ? { ...scope, paths: [hostPath(ctx.caller, args.local_path)] } : scope;
 }
 
-/** A host path the agent gave (`callerHostPath`): relative ones are taken from its cwd (else its project root). */
-function hostPath(caller: ThreadCaller, path: string): string {
-  if (caller.projectPath === "") throw new ToolError("NO_PROJECT", "This chat has no project, so there is nowhere on the host to move files from or to.");
+/** A host path the agent gave (`callerHostPath`): relative ones are taken from its cwd (else its project root). A chat without a project is refused with `noProject`. */
+export function hostPath(caller: ThreadCaller, path: string, noProject = "This chat has no project, so there is nowhere on the host to move files from or to."): string {
+  if (caller.projectPath === "") throw new ToolError("NO_PROJECT", noProject);
   return callerHostPath(caller, path, caller.cwd || caller.projectPath);
 }
 
-function money(usd: number): string {
+/** Dollars as spend cards show them: three decimals below $1, else two. */
+export function money(usd: number): string {
   return `$${usd < 1 ? usd.toFixed(3) : usd.toFixed(2)}`;
 }
 
-/** Minutes as the card says them: "45 min", "2 h", "1 h 30 min", "3 d 4 h". */
+/** Minutes as the card says them: "45 min", "2 h", "1 h 30 min", "1 d 59 min". */
 function durationLabel(minutes: number): string {
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
   const mins = minutes % 60;
-  const parts = [days ? `${days} d` : "", hours ? `${hours} h` : "", mins && days === 0 ? `${mins} min` : ""].filter((part) => part !== "");
+  const parts = [days ? `${days} d` : "", hours ? `${hours} h` : "", mins ? `${mins} min` : ""].filter((part) => part !== "");
   return parts.length > 0 ? parts.join(" ") : "0 min";
 }
 
@@ -215,16 +201,15 @@ function sshView(box: BoxSummary): Record<string, unknown> {
   return box.sshAlias && box.sshCommand ? { ssh_alias: box.sshAlias, ssh_command: box.sshCommand } : {};
 }
 
-async function getJson<T>(api: DaemonApi, path: string, notFound: { code: string; message: string }): Promise<T> {
+async function getJson<T>(api: DaemonApi, path: string): Promise<T> {
   const res = await api.request("GET", path);
   // A 404 that is not the plugin's own refusal (a `BOX_*` code): its routes are not there.
   const code = (res.body as { code?: unknown } | null)?.code;
-  if (res.status === 404 && !(typeof code === "string" && code.startsWith("BOX"))) throw new ToolError(notFound.code, notFound.message);
-  if (res.status >= 400) throw daemonError(res);
-  return res.body as T;
+  if (res.status === 404 && !(typeof code === "string" && code.startsWith("BOX"))) {
+    throw new ToolError("BOXES_DISABLED", `The Ephemeral AI VMs plugin is not enabled. Ask the owner to turn it on and connect a provider in ${SETUP_HINT}.`);
+  }
+  return expectOk<T>(res);
 }
-
-const PLUGIN_OFF = { code: "BOXES_DISABLED", message: `The Ephemeral AI VMs plugin is not enabled. Ask the owner to turn it on and connect a provider in ${SETUP_HINT}.` };
 
 // ---------------------------------------------------------------------------
 // create_box: the plan the card shows and the run rents
@@ -251,12 +236,18 @@ export async function planBox(
   args: { kind: BoxKind; provider?: string; size?: string; region?: string; lifetime_minutes?: number }
 ): Promise<BoxPlan> {
   const [kinds, providers] = await Promise.all([
-    getJson<BoxKindsResponse>(api, boxRoutes.kinds, PLUGIN_OFF),
-    getJson<BoxProvidersResponse>(api, boxRoutes.providers, PLUGIN_OFF)
+    getJson<BoxKindsResponse>(api, boxRoutes.kinds),
+    getJson<BoxProvidersResponse>(api, boxRoutes.providers)
   ]);
   const label = BOX_KIND_LABELS[args.kind];
   const availability = kinds.kinds.find((entry) => entry.kind === args.kind);
   const connected = availability?.providers ?? [];
+  if (args.provider === BYO_PROVIDER_ID && !connected.includes(BYO_PROVIDER_ID)) {
+    throw new ToolError(
+      "BOX_NOT_READY",
+      `${await noMachine(api, args.kind)} Ask the owner${connected.length > 0 ? `, or rent one from ${connected.join(", ")}` : ""}.`
+    );
+  }
   if (connected.length === 0) {
     const candidates = providers.providers.filter((provider) => provider.kinds.includes(args.kind)).map((provider) => provider.label);
     throw new ToolError(
@@ -269,12 +260,6 @@ export async function planBox(
   }
   let providerId: BoxProviderId;
   if (args.provider !== undefined) {
-    if (args.provider === BYO_PROVIDER_ID && !connected.includes(BYO_PROVIDER_ID)) {
-      throw new ToolError(
-        "BOX_NOT_READY",
-        `None of the owner's own ${KIND_WORDS[args.kind]} machines is free and online right now (they are paired in ${SETUP_HINT}). Ask the owner, or rent one${connected.length > 0 ? ` from ${connected.join(", ")}` : ""}.`
-      );
-    }
     if (!isBoxProviderId(args.provider) || !connected.includes(args.provider)) {
       throw new ToolError("INVALID_ARGUMENT", `provider must be one of the connected providers for ${label}: ${connected.join(", ")}.`);
     }
@@ -284,7 +269,7 @@ export async function planBox(
   }
   const provider = providers.providers.find((entry) => entry.id === providerId);
   if (!provider) throw new ToolError("BOX_PROVIDER_NOT_CONFIGURED", `The provider ${providerId} is not set up (${SETUP_HINT}).`);
-  const offers = await getJson<BoxOffersResponse>(api, boxRoutes.offers(providerId, args.kind), PLUGIN_OFF);
+  const offers = await getJson<BoxOffersResponse>(api, boxRoutes.offers(providerId, args.kind));
 
   let size: BoxSizeOffer | undefined;
   if (args.size !== undefined) {
@@ -307,18 +292,35 @@ export async function planBox(
   const lifetimeMinutes = args.lifetime_minutes ?? Math.min(TEMPORARY_BOX_DEFAULT_LIFETIME_MINUTES, max);
   if (lifetimeMinutes > max) throw new ToolError("INVALID_ARGUMENT", `lifetime_minutes is at most ${max} with ${provider.label}.`);
   const image = offers.images[0] ? { id: offers.images[0].id, label: offers.images[0].label } : null;
+  // Some providers' labels name the country already.
+  const named = !region.country || region.label.includes(region.country);
   return {
     kind: args.kind,
     provider,
     size,
-    region: { id: region.id, label: region.country ? `${region.label} (${region.country})` : region.label },
+    region: { id: region.id, label: named ? region.label : `${region.label} (${region.country})` },
     image,
     lifetimeMinutes,
     hourlyUsd: size.hourlyUsd
   };
 }
 
-const UNATTENDED_WARNING =
+/** Why none of the owner's machines of `kind` can be taken: each one this chat may see, with its reason. */
+async function noMachine(api: DaemonApi, kind: BoxKind): Promise<string> {
+  const machines = await listedMachines(api);
+  const blocked = machines.filter((machine) => machine.createBoxBlock && machine.os === kind);
+  if (blocked.length === 0) return `None of the owner's own ${KIND_WORDS[kind]} machines is free and online right now (they are paired in ${SETUP_HINT}).`;
+  return `None of the owner's own ${KIND_WORDS[kind]} machines can be taken right now: ${blocked.map((machine) => `${machine.name} is ${machine.createBoxBlock}`).join("; ")}.`;
+}
+
+/** The machines the daemon shows this chat; none when they cannot be read. */
+async function listedMachines(api: DaemonApi): Promise<MachineSummary[]> {
+  const res = await api.request("GET", machineRoutes.list);
+  return res.status < 400 ? (res.body as MachinesResponse).machines : [];
+}
+
+/** The caution on a card raised by an unattended chat. */
+export const UNATTENDED_WARNING =
   "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
 
 /**
@@ -348,7 +350,7 @@ export function byoMachineCard(plan: BoxPlan, purpose: string, unattended: boole
   return { title: `Use your machine: ${plan.size.label}`, scopeLabel: "Runs on your own machine", sections, pins: planPins(plan), ungrantable: true };
 }
 
-/** The card (spec §13.2): what is rented, what it costs per hour and at worst. */
+/** The card: what is rented, what it costs per hour and at worst. */
 export function boxCard(plan: BoxPlan, purpose: string, unattended: boolean): ApprovalPreview {
   if (plan.provider.id === BYO_PROVIDER_ID) return byoMachineCard(plan, purpose, unattended);
   const worst = plan.hourlyUsd !== null ? (plan.hourlyUsd * plan.lifetimeMinutes) / 60 : null;
@@ -392,15 +394,13 @@ function planPins(plan: BoxPlan): Record<string, string> {
 }
 
 /**
- * Machines (tailnet machines spec §4.1.3): whether the plan borrows one of the owner's machines that
+ * Machines: whether the plan borrows one of the owner's machines that
  * is Free use with Commands and SSH on — then no card is shown. Asked of the daemon with the chat's
  * principal: a machine it does not list (Hidden, or unknown) or a failed read means a card (fail closed).
  */
 async function freeUseMachine(api: DaemonApi, plan: BoxPlan): Promise<boolean> {
   if (plan.provider.id !== BYO_PROVIDER_ID) return false;
-  const res = await api.request("GET", machineRoutes.list);
-  if (res.status >= 400) return false;
-  const machine = (res.body as MachinesResponse).machines.find((entry) => entry.boxId === plan.size.id);
+  const machine = (await listedMachines(api)).find((entry) => entry.boxId === plan.size.id);
   return machine?.visibility === "free" && machine.capabilities.commands;
 }
 
@@ -413,11 +413,14 @@ async function abandon(api: DaemonApi, boxId: string, reason: "agent" | "provisi
   }
 }
 
+/** What `create_box` says of a fresh box. */
+export const BOX_READY_NOTE = "Ready and empty: Orquester copied nothing into it. It bills until destroy_box, its deadline, or this chat closing.";
+
 const createBox = defineTool({
   name: "create_box",
   title: "Rent a temporary box",
   description:
-    "Rent a cloud machine for this chat when the host can't do the job (CPU, RAM, another OS, a GPU, isolation). It COSTS the owner money: each box needs their approval card (up to 30 min); if denied, don't retry: ask. Waits until ready (minutes). It starts empty. Work on it from bash with the result's ssh_command (ssh orq-<name>; scp and rsync the same way); box_exec, box_upload and box_download also work. destroy_box when done; it is also destroyed at its time limit and when this chat closes.",
+    "Rent a cloud machine for this chat when the host can't do the job (CPU, RAM, another OS, a GPU, isolation). It COSTS the owner money: each box needs their approval card (up to 30 min); if denied, don't retry: ask. Waits until ready (minutes). It starts empty. Work on it from bash with the result's ssh_command (scp and rsync with the same -F file); box_exec, box_upload and box_download also work. destroy_box when done; it is also destroyed at its time limit and when this chat closes.",
   input: {
     kind: z.enum(BOX_KINDS as unknown as [BoxKind, ...BoxKind[]]),
     provider: z
@@ -444,20 +447,19 @@ const createBox = defineTool({
   // A spend card for every call, but for one of the owner's Free-use machines (looked up by `scope`).
   spendFamily: (_args, scope) => (scope.resolved && scope.resolved.spendFamily === undefined ? undefined : "boxes"),
   async scope(args, ctx) {
-    const claim = ownBoxScope(ctx, "none", true);
+    const claim = ownChatClaim(ctx, "none", true);
     if (ctx.caller.kind !== "thread" || (args.provider !== undefined && args.provider !== BYO_PROVIDER_ID)) return claim;
     const plan = await planBox(ctx.api, args);
     return (await freeUseMachine(ctx.api, plan)) ? { ...claim, resolved: { tier: "act" } } : claim;
   },
   async approval(args, ctx) {
-    const caller = threadCaller(ctx.caller, "create_box");
+    const caller = chatCaller(ctx.caller, "create_box");
     const plan = await planBox(ctx.api, args);
     return boxCard(plan, args.purpose, caller.workflowOwned || caller.exchange !== null);
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-  resultKind: "json",
   async run(args, ctx) {
-    threadCaller(ctx.caller, "create_box");
+    chatCaller(ctx.caller, "create_box");
     let pins = ctx.approval?.pins;
     if (!pins) {
       // No card: only one of the owner's Free-use machines, checked again now (fail closed).
@@ -480,8 +482,7 @@ const createBox = defineTool({
       purposeNote: args.purpose
     };
     const res = await api.request("POST", temporaryBoxRoutes.list, { body });
-    if (res.status >= 400) throw daemonError(res);
-    const created = (res.body as BoxResponse).box;
+    const created = expectOk<BoxResponse>(res).box;
     if (signal.aborted) {
       await abandon(api, created.id, "agent");
       throw new ToolError("CANCELLED", "The call was cancelled; the box was destroyed.");
@@ -506,7 +507,7 @@ const createBox = defineTool({
       note:
         box.provider === BYO_PROVIDER_ID
           ? "The owner's own machine, lent to this chat: it is not empty, so touch only what the task needs. destroy_box gives it back (nothing is deleted); so do its deadline and this chat closing."
-          : "Ready and empty: Orquester copied nothing into it. It bills until destroy_box, its deadline, or this chat closing."
+          : BOX_READY_NOTE
     };
   }
 });
@@ -520,25 +521,22 @@ const listBoxes = defineTool({
   audiences: ["chat"],
   toolset: "boxes",
   tier: "read",
-  scope: async (_args, ctx) => ownBoxScope(ctx, "metadata", false),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "metadata", false),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(_args, { api, caller }) {
-    threadCaller(caller, "list_boxes");
+    chatCaller(caller, "list_boxes");
     const [boxes, lends] = await Promise.all([api.request("GET", temporaryBoxRoutes.list), api.request("GET", accountLendRoutes.all)]);
     // No box can be rented, but a chat running in a box may still have lends to see.
     const noRental = (boxes.body as { code?: unknown } | null)?.code === "BOXES_DISABLED";
-    if (boxes.status >= 400 && !noRental) throw daemonError(boxes);
-    if (lends.status >= 400) throw daemonError(lends);
-    let listed = noRental ? [] : (boxes.body as TemporaryBoxesResponse).boxes;
+    let listed = noRental ? [] : expectOk<TemporaryBoxesResponse>(boxes).boxes;
+    const lent = expectOk<AccountLendsResponse>(lends);
     if (listed.some((box) => box.provider === BYO_PROVIDER_ID)) {
-      // Machines (tailnet machines spec §4.1.3): an owner's machine shows only while the daemon lists
+      // Machines: an owner's machine shows only while the daemon lists
       // it to this chat (never a Hidden one); a failed read shows none of them.
-      const machines = await api.request("GET", machineRoutes.list);
-      const visible = new Set(machines.status < 400 ? (machines.body as MachinesResponse).machines.map((machine) => machine.boxId) : []);
+      const visible = new Set((await listedMachines(api)).map((machine) => machine.boxId));
       listed = listed.filter((box) => box.provider !== BYO_PROVIDER_ID || visible.has(box.id));
     }
-    return { boxes: listed.map(boxView), lent_accounts: (lends.body as AccountLendsResponse).lends.map(lentView) };
+    return { boxes: listed.map(boxView), lent_accounts: lent.lends.map(lentView) };
   }
 });
 
@@ -558,11 +556,10 @@ const boxExec = defineTool({
   audiences: ["chat"],
   toolset: "boxes",
   tier: "act",
-  scope: async (_args, ctx) => ownBoxScope(ctx, "content", true),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "content", true),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
-    threadCaller(caller, "box_exec");
+    chatCaller(caller, "box_exec");
     if (!api.boxExec) unwired();
     const result: BoxExecResult = unwrap(
       await api.boxExec!(
@@ -606,11 +603,10 @@ const boxExecOutput = defineTool({
   audiences: ["chat"],
   toolset: "boxes",
   tier: "read",
-  scope: async (_args, ctx) => ownBoxScope(ctx, "content", false),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "content", false),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
-    threadCaller(caller, "box_exec_output");
+    chatCaller(caller, "box_exec_output");
     if (!api.boxJobOutput) unwired();
     const job: BoxJobOutput = unwrap(await api.boxJobOutput!(args.box_id, args.job_id, (args.wait_seconds ?? 0) * 1000, { signal }));
     return {
@@ -642,9 +638,8 @@ const boxUpload = defineTool({
   tier: "act",
   scope: async (args, ctx) => transferScope(args, ctx, "content", true),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
-    const thread = threadCaller(caller, "box_upload");
+    const thread = chatCaller(caller, "box_upload");
     if (!api.boxUpload) unwired();
     const result = unwrap(await api.boxUpload!(args.box_id, { localPath: hostPath(thread, args.local_path), remotePath: args.remote_path }, { signal }));
     return { kind: result.kind, bytes: result.bytes, local_path: result.localPath, remote_path: result.remotePath };
@@ -662,9 +657,8 @@ const boxDownload = defineTool({
   tier: "act",
   scope: async (args, ctx) => transferScope(args, ctx, "content", true),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
-    const thread = threadCaller(caller, "box_download");
+    const thread = chatCaller(caller, "box_download");
     if (!api.boxDownload) unwired();
     const result = unwrap(await api.boxDownload!(args.box_id, { remotePath: args.remote_path, localPath: hostPath(thread, args.local_path) }, { signal }));
     return { kind: result.kind, bytes: result.bytes, local_path: result.localPath, remote_path: result.remotePath };
@@ -680,11 +674,10 @@ const boxForwardPort = defineTool({
   audiences: ["chat"],
   toolset: "boxes",
   tier: "act",
-  scope: async (_args, ctx) => ownBoxScope(ctx, "none", true),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "none", true),
   annotations: { ...MUTATING, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
-    threadCaller(caller, "box_forward_port");
+    chatCaller(caller, "box_forward_port");
     if (!api.boxForwardPort) unwired();
     const forward = unwrap(await api.boxForwardPort!(args.box_id, args.port, { signal }));
     if (forward.projectBoxPort === undefined) return { url: forward.url, host_port: forward.hostPort, box_port: forward.boxPort };
@@ -712,14 +705,12 @@ const destroyBox = defineTool({
   tier: "act",
   // Stopping spend is never refused while planning.
   planSafe: true,
-  scope: async (_args, ctx) => ownBoxScope(ctx, "none", true),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "none", true),
   annotations: { ...DESTRUCTIVE, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller }) {
-    threadCaller(caller, "destroy_box");
+    chatCaller(caller, "destroy_box");
     const res = await api.request("DELETE", temporaryBoxRoutes.box(args.box_id), { query: { reason: "agent" } });
-    if (res.status >= 400) throw daemonError(res);
-    return boxView((res.body as BoxResponse).box);
+    return boxView(expectOk<BoxResponse>(res).box);
   }
 });
 
@@ -729,7 +720,7 @@ const destroyBox = defineTool({
 
 const AGENT_WORDS: Readonly<Record<BoxLendAgent, string>> = { claude: "Claude", codex: "Codex" };
 
-const LEND_NEXT = "Pass this appdir to the eval (--appdir or ORQUESTER_APPDIR). Logins renew by themselves until lent_until. Call box_return_accounts when the run ends.";
+export const LEND_NEXT = "Pass this appdir to the eval (--appdir or ORQUESTER_APPDIR). Logins renew by themselves until lent_until. Call box_return_accounts when the run ends.";
 
 /** A fresh schema per field: a shared one serializes as a `$ref`, which clients do not take. */
 const lendNames = () => z.array(z.string().trim().min(1).max(200)).max(BOX_LEND_MAX_ACCOUNTS).optional();
@@ -753,15 +744,14 @@ function lentView(lend: AccountLendsResponse["lends"][number]): Record<string, u
 async function defaultLendBox(api: DaemonApi, caller: ThreadCaller): Promise<string> {
   if (caller.projectBoxId !== undefined) return caller.projectBoxId;
   const res = await api.request("GET", temporaryBoxRoutes.list);
-  if (res.status >= 400) throw daemonError(res);
   // The route keeps a chat's destroyed boxes on the list.
-  const live = (res.body as TemporaryBoxesResponse).boxes.filter((box) => box.state !== "destroying" && box.state !== "destroy-failed" && box.state !== "destroyed");
+  const live = expectOk<TemporaryBoxesResponse>(res).boxes.filter((box) => box.state !== "destroying" && box.state !== "destroy-failed" && box.state !== "destroyed");
   if (live.length === 1) return live[0]!.id;
   if (live.length === 0) throw new ToolError("LEND_NO_BOX", "This chat has no VM: rent one with create_box first.");
   throw new ToolError("LEND_NO_BOX", `This chat has several VMs: pass box_id (${live.map((box) => box.id).join(", ")}).`);
 }
 
-/** The card (spec §9): what is lent, to what, until when, and what approving exposes. */
+/** The card: what is lent, to what, until when, and what approving exposes. */
 function lendCard(boxId: string, plan: LendAccountsPreviewResponse, purpose: string, caller: ThreadCaller, now: number): ApprovalPreview {
   const count = plan.accounts.length;
   const sections: ApprovalPreviewSection[] = [
@@ -839,9 +829,9 @@ const boxLendAccounts = defineTool({
   toolset: "boxes",
   tier: "act",
   spendFamily: "accounts",
-  scope: async (_args, ctx) => ownBoxScope(ctx, "none", true),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "none", true),
   async approval(args, ctx) {
-    const caller = threadCaller(ctx.caller, "box_lend_accounts");
+    const caller = chatCaller(ctx.caller, "box_lend_accounts");
     const named = (args.claude?.length ?? 0) + (args.codex?.length ?? 0);
     if (named === 0) throw new ToolError("INVALID_ARGUMENT", "Name at least one account in claude or codex (labels from list_agents).");
     if (named > BOX_LEND_MAX_ACCOUNTS) throw new ToolError("INVALID_ARGUMENT", `At most ${BOX_LEND_MAX_ACCOUNTS} accounts in one call.`);
@@ -852,20 +842,17 @@ const boxLendAccounts = defineTool({
       ...(args.minutes !== undefined ? { minutes: args.minutes } : {})
     };
     const res = await ctx.api.request("POST", accountLendRoutes.preview(boxId), { body });
-    if (res.status >= 400) throw daemonError(res);
-    return lendCard(boxId, res.body as LendAccountsPreviewResponse, args.purpose, caller, ctx.now());
+    return lendCard(boxId, expectOk<LendAccountsPreviewResponse>(res), args.purpose, caller, ctx.now());
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, approval, caller }) {
-    threadCaller(caller, "box_lend_accounts");
+    chatCaller(caller, "box_lend_accounts");
     // Fail closed: logins are lent only as a card showed them.
     const pinned = readLendPins(approval?.pins);
     if (!pinned) throw new ToolError("PERMISSION_DENIED", "box_lend_accounts needs the owner's approval on its card.");
     const body: LendAccountsRequest = { accounts: pinned.accounts, minutes: pinned.minutes, purposeNote: args.purpose };
     const res = await api.request("POST", accountLendRoutes.box(pinned.boxId), { body });
-    if (res.status >= 400) throw daemonError(res);
-    const lent = res.body as LendAccountsResponse;
+    const lent = expectOk<LendAccountsResponse>(res);
     return {
       box_id: lent.boxId,
       appdir: lent.appdir,
@@ -896,15 +883,13 @@ const boxReturnAccounts = defineTool({
   tier: "act",
   // Ending a lend stops quota use: never refused while planning.
   planSafe: true,
-  scope: async (_args, ctx) => ownBoxScope(ctx, "none", true),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "none", true),
   annotations: { ...MUTATING, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(args, { api, caller }) {
-    const thread = threadCaller(caller, "box_return_accounts");
+    const thread = chatCaller(caller, "box_return_accounts");
     const res = await api.request("GET", accountLendRoutes.all);
-    if (res.status >= 400) throw daemonError(res);
     // This chat's own lends: another chat's on the same VM stay.
-    const mine = (res.body as AccountLendsResponse).lends;
+    const mine = expectOk<AccountLendsResponse>(res).lends;
     const boxIds = [...new Set(mine.map((lend) => lend.boxId))];
     const boxId = args.box_id ?? (thread.projectBoxId !== undefined && boxIds.includes(thread.projectBoxId) ? thread.projectBoxId : boxIds.length === 1 ? boxIds[0] : undefined);
     if (boxId === undefined && boxIds.length > 1) throw new ToolError("LEND_NO_BOX", `This chat borrowed on several VMs: pass box_id (${boxIds.join(", ")}).`);
@@ -912,8 +897,7 @@ const boxReturnAccounts = defineTool({
     const named = [...(args.claude ?? []).map((name) => ({ agent: "claude", name })), ...(args.codex ?? []).map((name) => ({ agent: "codex", name }))];
     const targets = named.length === 0 ? onBox : onBox.filter((lend) => named.some(({ agent, name }) => lend.agent === agent && namesLend(lend, name)));
     for (const lend of targets) {
-      const ended = await api.request("DELETE", accountLendRoutes.lend(lend.boxId, lend.id));
-      if (ended.status >= 400) throw daemonError(ended);
+      expectOk(await api.request("DELETE", accountLendRoutes.lend(lend.boxId, lend.id)));
     }
     const notLent = named.filter(({ agent, name }) => !onBox.some((lend) => lend.agent === agent && namesLend(lend, name))).map(({ name }) => name);
     return {
@@ -943,7 +927,7 @@ export interface BoxAccountExposure {
 /**
  * A chat using an account makes `token.get` answer for it on that box, so a process there could get
  * and renew its token. The box this chat would newly open to `accountId`, or null: on the host, the
- * box already uses it, or the System login (a box chat refuses it, spec §7).
+ * box already uses it, or the System login (a box chat refuses it).
  */
 export function exposedBox(api: DaemonApi, target: { projectPath: string; threadId?: string }, accountId: string | undefined): DaemonChatBox | null {
   if (accountId === undefined || accountId === "" || accountId === SYSTEM_ACCOUNT_ID) return null;

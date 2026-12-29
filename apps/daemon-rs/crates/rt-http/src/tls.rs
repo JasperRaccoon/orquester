@@ -171,11 +171,7 @@ impl TlsSocket {
     pub fn net(&self) -> Option<&net::Socket> {
         if let Raw::Net(s) = &self.i.raw { Some(s) } else { None }
     }
-    /// `on("secureConnect", f)`: the handshake is over and the certificate good.
-    pub fn on_secure_connect(&self, f: impl Fn() + 'static) -> Subscription {
-        self.i.on_secure.on(move |()| f())
-    }
-    /// `once("secureConnect", f)`.
+    /// `once("secureConnect", f)`: the handshake is over and the certificate good.
     pub fn once_secure_connect(&self, f: impl Fn() + 'static) -> Subscription {
         self.i.on_secure.once(move |()| f())
     }
@@ -190,26 +186,6 @@ impl TlsSocket {
     /// `socket.authorizationError`: why the certificate was refused, also with `no_reject_unauthorized`.
     pub fn authorization_error(&self) -> Option<Error> {
         self.i.refusal()
-    }
-    /// `socket.alpnProtocol`.
-    pub fn alpn_protocol(&self) -> Option<String> {
-        self.i.conn.borrow().as_ref()?.alpn_protocol().map(|p| String::from_utf8_lossy(p).into_owned())
-    }
-    /// `destroySoon()`.
-    pub fn destroy_soon(&self) {
-        if self.duplex.writable() {
-            self.duplex.end();
-        }
-        if self.duplex.writable_finished() {
-            self.duplex.destroy();
-        } else {
-            let d = self.duplex.downgrade();
-            self.duplex.once_finish(move || {
-                if let Some(d) = d.upgrade() {
-                    d.destroy();
-                }
-            });
-        }
     }
 }
 
@@ -266,7 +242,8 @@ impl Inner {
     fn close(&self, error: Option<Error>, done: Callback) {
         self.listeners.take().iter().for_each(Subscription::off);
         self.raw.duplex().destroy();
-        for (_, cb) in std::mem::take(&mut *self.waiting.borrow_mut()) {
+        let waiting = self.waiting.take();
+        for (_, cb) in waiting {
             cb.err(Error::node("Error", "ERR_SOCKET_CLOSED_BEFORE_CONNECTION", "Socket closed before the connection was established"));
         }
         if let Some(cb) = self.finishing.take() {
@@ -304,7 +281,8 @@ impl Inner {
             if !self.secure.get() && self.conn.borrow().as_ref().is_some_and(|c| !c.is_handshaking()) {
                 self.secure.set(true);
                 self.on_secure.emit(&());
-                for (chunk, cb) in std::mem::take(&mut *self.waiting.borrow_mut()) {
+                let waiting = self.waiting.take();
+                for (chunk, cb) in waiting {
                     self.write(chunk, cb);
                 }
                 if let Some(cb) = self.finishing.take() {
@@ -676,12 +654,7 @@ fn der_time((tag, text): (u8, &[u8])) -> Option<i64> {
     };
     let n = |at: usize| rest.get(at..at + 2).and_then(|t| t.parse::<i64>().ok());
     let (month, day, hour, minute, second) = (n(0)?, n(2)?, n(4)?, n(6)?, n(8).unwrap_or(0));
-    // Days from the civil calendar.
-    let y = if month <= 2 { year - 1 } else { year };
-    let (era, m) = (y.div_euclid(400), (month + 9) % 12);
-    let yoe = y - era * 400;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * m + 2) / 5 + day - 1 - 719_468;
-    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+    Some(node_tz::days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second)
 }
 impl<'a> Cert<'a> {
     fn parse(cert: &'a [u8]) -> Option<Self> {
@@ -793,7 +766,7 @@ fn matches(host: &[String], pattern: &str) -> bool {
 /// `tls.checkServerIdentity(hostname, cert)`: the reason it does not match.
 fn check_server_identity(hostname: &str, cert: &Cert) -> std::result::Result<(), String> {
     let hostname = hostname.strip_suffix('.').unwrap_or(hostname);
-    let text = |b: &[u8]| b.iter().map(|&b| b as char).collect::<String>();
+    let text = rt_js::buffer::to_latin1;
     let (mut dns, mut ips, mut all) = (vec![], vec![], vec![]);
     for (tag, value) in cert.alt_names() {
         let shown = match tag & 0x1f {

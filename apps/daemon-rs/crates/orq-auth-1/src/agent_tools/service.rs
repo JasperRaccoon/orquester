@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-tools/service.ts
 //!
-//! Agent tools: the daemon's `agent-tools.json` (unified MCP design 2026-10-15 §9.6, §7.6): the approval grants. Every chat tool is on in every
+//! Agent tools: the daemon's `agent-tools.json`: the approval grants. Every chat tool is on in every
 //! chat; there are no toolset switches to store (an older build's are kept in the file verbatim and never read).
 //!
 //! The durability model of `saved_prompts.rs`:
@@ -11,14 +11,14 @@
 //!   refused 503) so nothing is written over it;
 //! - whatever the file holds that this build does not know is written back verbatim.
 //!
-//! Grants (§7.6, MUST 8): honoured only for `full-access`, non workflow-owned callers (`find_grant`), stamped `last_used_at` on use; a chat's
+//! Grants: honoured only for `full-access`, non workflow-owned callers (`find_grant`), stamped `last_used_at` on use; a chat's
 //! grants are deleted with its thread; a project grant whose project is missing is dropped only after REPEATED misses over time
 //! ([`PROJECT_GRANT_PRUNE_MISSES`] checks spanning [`PROJECT_GRANT_PRUNE_AFTER_MS`], counted by `find_grant`), never on one transient miss, never
 //! from a read route.
 //!
 //! Changes are announced on the bus (`agent-tools` / `agentTools.changed`).
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{AgentAdapterId, AgentToolGrant, AgentToolsChangedPayload, AgentToolsErrorCode, AgentToolsResponse, GrantScope, ThreadAgentToolsResponse};
+use orq_api_5::api_pkg::{AgentAdapterId, AgentToolGrant, AgentToolsChangedPayload, AgentToolsResponse, GrantScope, ThreadAgentToolsResponse};
 use orq_config_3::config_pkg::agent_tools::{AgentToolGrantQuery, AgentToolGrantRecord, AgentToolsFile, create_default_agent_tools_file, find_grant as find_grant_in, parse_agent_tools_file, remove_thread_from_agent_tools, serialize_agent_tools_file};
 use orq_mcp_catalog_1::mcp::catalog::contract::WorkflowInGrant;
 use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
@@ -32,18 +32,10 @@ use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
 rt::string_enum! {
-    /// The store's refusals: the wire's [`AgentToolsErrorCode`]s (a person-only write is the routes' own).
+    /// The store's refusals: the wire's `AgentToolsErrorCode`s (a person-only write is the routes' own).
     pub enum AgentToolsServiceErrorCode {
         GrantNotFound = "GRANT_NOT_FOUND",
         AgentToolsUnavailable = "AGENT_TOOLS_UNAVAILABLE",
-    }
-}
-impl From<AgentToolsServiceErrorCode> for AgentToolsErrorCode {
-    fn from(code: AgentToolsServiceErrorCode) -> Self {
-        match code {
-            AgentToolsServiceErrorCode::GrantNotFound => Self::GrantNotFound,
-            AgentToolsServiceErrorCode::AgentToolsUnavailable => Self::AgentToolsUnavailable,
-        }
     }
 }
 
@@ -290,7 +282,7 @@ impl AgentToolsService {
         }
     }
 
-    // --- Grants (§7.6) ---
+    // --- Grants ---
 
     /// The grant covering a gated call, or `None` (config `find_grant`); a hit is stamped `last_used_at`.
     pub fn find_grant(&self, query: &AgentToolGrantQuery) -> Option<AgentToolGrantRecord> {
@@ -365,8 +357,8 @@ impl AgentToolsService {
         })
     }
 
-    /// Add `workflow_id` to the chat's `workflows` grant `grant_id` (§7.6), only when `grant_id` IS that chat's `workflows` chat grant in that
-    /// project. Returns the grant id, or `None` (a no-op): there is no fallback to "the chat's grant" (ruling: approving once never widens a
+    /// Add `workflow_id` to the chat's `workflows` grant `grant_id`, only when `grant_id` IS that chat's `workflows` chat grant in that
+    /// project. Returns the grant id, or `None` (a no-op): there is no fallback to "the chat's grant" (approving once never widens a
     /// standing grant). Fails with an [`AgentToolsError`] 503 while the store is read-only.
     pub fn record_workflow_in_grant(&self, input: &WorkflowInGrant) -> Result<Option<String>> {
         let Some(grant) = self.grant_where(|grant| {

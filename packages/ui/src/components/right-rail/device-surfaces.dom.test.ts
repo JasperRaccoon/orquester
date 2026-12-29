@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, test } from "node:test";
+import { afterEach, before, beforeEach, test } from "node:test";
 import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
-import { DEVICES_PLUGIN_ID, type PluginInfo } from "@orquester/api";
+import { DEVICES_PLUGIN_ID } from "@orquester/api";
 
+import { pluginInfo } from "../../lib/plugins.test-helpers";
 import { fixtureLease } from "../devices-fleet/fixtures.test-helpers";
+import { installDom } from "../../testing/dom";
 
 let createRoot: typeof import("react-dom/client").createRoot;
 let devicesStore: typeof import("../../lib/devices/store").devicesStore;
@@ -16,33 +17,15 @@ let MobileSectionOverlay: typeof import("./MobileSections").MobileSectionOverlay
 let mobileSection: typeof import("./mobile-section").mobileSection;
 let setMobileSection: typeof import("./mobile-section").setMobileSection;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLCanvasElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ createRoot } = await import("react-dom/client"));
   ({ devicesStore } = await import("../../lib/devices/store"));
   ({ useAppStore } = await import("../../store/app"));
   ({ DeviceShowButton } = await import("../device/DeviceRowLink"));
   ({ MobileSectionOverlay } = await import("./MobileSections"));
   ({ mobileSection, setMobileSection } = await import("./mobile-section"));
-});
-
-after(() => {
-  dom.window.close();
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else Reflect.deleteProperty(globalThis, name);
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 let root: Root;
@@ -69,12 +52,7 @@ afterEach(async () => {
   setMobileSection(previousSection);
 });
 
-const plugin: PluginInfo = {
-  id: DEVICES_PLUGIN_ID, name: "Device simulators", description: "", source: { label: "Built in", url: "" },
-  provider: "Orquester", scope: "global", updates: false, platform: "supported", enabled: true,
-  enabledWorkspaces: [], current: null, previous: null, skippedVersion: null, lastCheckAt: null,
-  lastError: null, job: "idle"
-};
+const plugin = pluginInfo({ id: DEVICES_PLUGIN_ID, name: "Device simulators", updates: false, enabled: true });
 
 test("turning the Devices plugin off hides an already selected mobile device panel", async () => {
   setMobileSection("device");

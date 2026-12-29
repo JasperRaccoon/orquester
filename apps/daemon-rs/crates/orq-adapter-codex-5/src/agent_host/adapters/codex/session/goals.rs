@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/agent-host/adapters/codex/session.ts (lines 1215-1643, 3384-3421): the thread's goal (goals §6.2).
+//! Port of apps/daemon/src/agent-host/adapters/codex/session.ts (lines 1215-1643, 3384-3421): the thread's goal.
 use super::CodexSession;
 use super::state::object;
 use super::turns::{same_turn_settings, selected_option_of};
@@ -7,7 +7,7 @@ use orq_adapter_codex_3::agent_host::adapters::codex::goal::{
     CODEX_GOAL_COMMAND_MS, CODEX_GOAL_SETTLE_MS, GOAL_AT_BUDGET_SUMMARY, GOAL_BUDGET_REACHED_SUMMARY, NO_GOAL_SUMMARY, NO_GOAL_TO_EDIT_SUMMARY,
     agent_goal_from_codex, codex_goal_carry, codex_goal_status_summary,
 };
-use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{CodexPeer, CodexRpcError, describe_error};
+use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{CodexPeer, CodexRpcError};
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::{GoalUpdatedEventsOptions, goal_updated_events, presentable_error};
 use orq_agent_host_boxes_1::agent_host::adapter::{GoalCommandOptions, GoalCommandResult, HostGoalCommand};
 use orq_agent_host_support_2::agent_host::support::deadline::{
@@ -48,7 +48,7 @@ struct GoalReply {
     replied: Option<AgentGoal>,
 }
 
-/// Goals §6.2.3: a provider refusal reads in the provider's own words ("cannot update goal for thread …: no goal exists", "goals feature is
+/// A provider refusal reads in the provider's own words ("cannot update goal for thread …: no goal exists", "goals feature is
 /// disabled"), not behind our `thread/goal/set failed:` prefix, and a JSON-string message is unwrapped (fixtures README obs. 13). Anything else (a
 /// deadline, a closed transport) is already worded by us.
 fn goal_command_error(error: Error) -> Error {
@@ -75,19 +75,19 @@ fn done_or_no_goal(done: bool) -> GoalCommandResult {
 }
 
 impl CodexSession {
-    /// A host-parsed `/goal …` (goals §4.6, §5.1, §6.2.3), mapped onto `thread/goal/*` the way Codex's own TUI maps it. A provider refusal fails
+    /// A host-parsed `/goal …`, mapped onto `thread/goal/*` the way Codex's own TUI maps it. A provider refusal fails
     /// in the provider's own words.
     ///
     /// ONE deadline (`CODEX_GOAL_COMMAND_MS`) covers the whole command, so a wedged goal store cannot hold the thread's effect queue (Stop, the next
     /// turn) for a deadline per request. Within it the command first waits, briefly, for this home's goal to settle: a resume snapshot still on its
-    /// way or a carry still landing (fix round 1).
+    /// way or a carry still landing.
     ///
     /// A `pause` skips that wait: pausing is idempotent, and a Stop's pause must never stall behind a snapshot that may not come, past the host's
     /// own `AGENT_HOST_DEADLINES.goal_pause_ms`. A model picked together with the command is applied before any goal request.
     ///
     /// The goal itself moves only through `thread.goal.updated` rows; the summary is text only for `status`, for a goal a command found missing (or,
     /// on `resume`, out of budget) and for a `clear` that found nothing to clear. A `resume` handed `only_if_paused` (the host's own, of a goal it
-    /// held for a deploy, goals §5.7) sets the goal going only when Codex's reply to the `get` says `paused`, and otherwise answers `not_paused`
+    /// held for a deploy) sets the goal going only when Codex's reply to the `get` says `paused`, and otherwise answers `not_paused`
     /// with no text.
     pub fn goal_command(self: &Rc<Self>, command: HostGoalCommand, options: GoalCommandOptions) -> Promise<Result<GoalCommandResult>> {
         let session = self.clone();
@@ -105,15 +105,7 @@ impl CodexSession {
         command: HostGoalCommand,
         options: GoalCommandOptions,
     ) -> Result<GoalCommandResult> {
-        let kind = match &command {
-            HostGoalCommand::Status => "status",
-            HostGoalCommand::Set { .. } => "set",
-            HostGoalCommand::Edit { .. } => "edit",
-            HostGoalCommand::Pause => "pause",
-            HostGoalCommand::Resume => "resume",
-            HostGoalCommand::Clear => "clear",
-        };
-        let budget = GoalBudget::new(format!("codex /goal {kind}"), CODEX_GOAL_COMMAND_MS);
+        let budget = GoalBudget::new(format!("codex /goal {}", command.kind()), CODEX_GOAL_COMMAND_MS);
         if command != HostGoalCommand::Pause {
             self.goals_settled(CODEX_GOAL_SETTLE_MS.min(budget.remaining())).await;
         }
@@ -122,7 +114,7 @@ impl CodexSession {
             HostGoalCommand::Status => said(codex_goal_status_summary(self.read_goal(peer, thread_id, &budget).await?.as_ref())),
             HostGoalCommand::Set { objective } => {
                 // Replacing a goal, unfinished or complete, is clear, then set, so the new one starts from zero rather than inheriting the old one's
-                // tokens and time (goals §3.2, the TUI's own rule).
+                // tokens and time (the TUI's own rule).
                 if self.read_goal(peer, thread_id, &budget).await?.is_some() {
                     self.clear_goal(peer, thread_id, &budget).await?;
                 }
@@ -131,7 +123,7 @@ impl CodexSession {
                 said("")
             }
             HostGoalCommand::Edit { objective } => {
-                // `set {objective}` with no goal would CREATE one, active: not what an edit asked for (fix round 1, ruling 1).
+                // `set {objective}` with no goal would CREATE one, active: not what an edit asked for.
                 if self.read_goal(peer, thread_id, &budget).await?.is_none() {
                     return Ok(said(NO_GOAL_TO_EDIT_SUMMARY));
                 }
@@ -149,7 +141,7 @@ impl CodexSession {
             HostGoalCommand::Resume => {
                 let GoalReply { goal, replied } = self.read_goal_reply(peer, thread_id, &budget).await?;
                 if options.only_if_paused {
-                    // Goals §5.7, the host's own resume of a goal it held: decided on what Codex REPLIED, not on the tracker: a notification queued
+                    // The host's own resume of a goal it held: decided on what Codex REPLIED, not on the tracker: a notification queued
                     // before the hold's pause (a progress flush still saying `active`) can have reached the tracker during the `get`, and the goal
                     // would stay paused for good. A goal going already, or one that ended, blocked or hit a limit meanwhile, is left as it is.
                     if replied.map(|goal| goal.status) != Some(AgentGoalStatus::Paused) {
@@ -173,9 +165,9 @@ impl CodexSession {
         self.goals.current().map(|goal| goal.status)
     }
 
-    /// Goals §6.2.4: bounded at `AGENT_HOST_DEADLINES.goal_pause_ms` and never in the interrupt's way: a refusal or an expiry is logged and the
-    /// interrupt goes out regardless. Awaited, because the pause must land before the interrupt does: pause-then-interrupt is ordered per thread
-    /// (goals §3.2).
+    /// Bounded at `AGENT_HOST_DEADLINES.goal_pause_ms` and never in the interrupt's way: a refusal or an expiry is logged and the
+    /// interrupt goes out regardless. Awaited, because the pause must land
+    /// before the interrupt does: pause-then-interrupt is ordered per thread.
     pub(super) async fn pause_goal_before_interrupt(&self) {
         if self.goal_status() != Some(AgentGoalStatus::Active) {
             return;
@@ -189,7 +181,7 @@ impl CodexSession {
     }
 
     /// `thread/goal/get`. A stale reply (a notification observed since, or the resume snapshot not read yet) is never emitted, and the tracker's
-    /// latest word is answered instead (#8615's stale re-emit, goals §6.2.5). Any other reply is observed: no notification follows a `get`, so a fold
+    /// latest word is answered instead (#8615's stale re-emit). Any other reply is observed: no notification follows a `get`, so a fold
     /// that fell behind the provider catches up only here.
     async fn read_goal(&self, peer: &CodexPeer, thread_id: &str, budget: &GoalBudget) -> Result<Option<AgentGoal>> {
         Ok(self.read_goal_reply(peer, thread_id, budget).await?.goal)
@@ -197,7 +189,7 @@ impl CodexSession {
 
     /// [`Self::read_goal`]'s answer, and the goal the reply itself carried: what Codex held as it answered. The two differ only when a notification
     /// was observed during the `get`, and that notification can be OLDER than the reply (goal notifications trail replies, fixtures README observation
-    /// 23): the tracker's word is what may be emitted, but a decision about the goal as it stands (the host's conditional resume, goals §5.7) is
+    /// 23): the tracker's word is what may be emitted, but a decision about the goal as it stands (the host's conditional resume) is
     /// taken on the reply.
     async fn read_goal_reply(&self, peer: &CodexPeer, thread_id: &str, budget: &GoalBudget) -> Result<GoalReply> {
         let sent_at = self.goals.notification_count();
@@ -241,7 +233,7 @@ impl CodexSession {
         }
     }
 
-    /// Goals §4.6 `GoalCommandOptions::model_selection`: Codex starts the goal's turns itself, on the thread's own settings, so a model picked
+    /// `GoalCommandOptions::model_selection`: Codex starts the goal's turns itself, on the thread's own settings, so a model picked
     /// together with the command must reach the thread BEFORE the goal request: the next turn the user sends would be too late.
     /// `thread/settings/update` sets them for subsequent turns, sticky like `turn/start`'s overrides (fixtures README observation 10), and is spelled
     /// the way `send_turn` spells those: the model always, effort and service tier when the selection names them.
@@ -265,7 +257,7 @@ impl CodexSession {
                 self.normaliser.note_thread_settings(&selection.model, effort.as_deref());
             }
             Err(error) => {
-                let detail = json!({ "threadId": self.thread_id, "model": selection.model, "error": describe_error(&goal_command_error(error)) });
+                let detail = json!({ "threadId": self.thread_id, "model": selection.model, "error": goal_command_error(error).message() });
                 self.options.context.logger.warn("codex: could not apply the model picked with /goal", Some(detail.into()));
             }
         }
@@ -332,7 +324,7 @@ impl CodexSession {
         self.refresh_liveness_watchdog();
     }
 
-    /// Goals §6.2.2: re-create, on this account's home, the unfinished goal the resume snapshot (or a fresh thread) says it does not know. Only once the
+    /// Re-create, on this account's home, the unfinished goal the resume snapshot (or a fresh thread) says it does not know. Only once the
     /// thread is open (the snapshot can be read before the resume's own reply) and only once.
     pub(super) fn maybe_carry_goal(self: &Rc<Self>) {
         if self.provider_thread_id.borrow().is_none() {
@@ -354,7 +346,7 @@ impl CodexSession {
             return;
         }
         // The new home has no goal, so the thread's is cleared, and the user is told why rather than watching it vanish.
-        self.warn("Could not carry this thread's goal over to the new account, so it was cleared.", Some(describe_error(&error).into()));
+        self.warn("Could not carry this thread's goal over to the new account, so it was cleared.", Some(error.message().into()));
         self.emit_goal(self.goals.carry_failed());
         self.release_goal_waiters(false);
     }

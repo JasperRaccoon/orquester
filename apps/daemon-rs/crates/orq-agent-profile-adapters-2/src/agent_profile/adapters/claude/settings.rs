@@ -14,6 +14,8 @@
 //!   value "off" replaced);
 //! - `enabledPlugins.<id>`: `true | false` (plugin toggle; "on" writes back a version-constraint list "off" replaced);
 //! - `hooks.<Event>[group].hooks[handler]`: user hooks.
+//!
+//! TS's `isRecord` guard is `rt::json::record` here.
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{ProfileWriteOptions, hook_item_id, read_text_if_exists, write_profile_file_verified};
 use orq_root_1::agent_hooks::is_managed_group;
@@ -22,34 +24,6 @@ use serde::{Deserialize, Serialize};
 
 /// The parsed file, unknown keys and key order included.
 pub type SettingsDoc = Map<String, Value>;
-
-/// Whether `value` is a plain object: not null, not an array. `rt::json::record` hands the object out.
-pub fn is_record(value: &Value) -> bool {
-    value.is_object()
-}
-
-/// `key in record`: what every JS object inherits counts too.
-pub(super) fn has_key(record: &Map<String, Value>, key: &str) -> bool {
-    record.contains_key(key) || is_inherited_key(key)
-}
-/// A name `Object.prototype` has.
-pub(super) fn is_inherited_key(key: &str) -> bool {
-    matches!(
-        key,
-        "constructor"
-            | "__defineGetter__"
-            | "__defineSetter__"
-            | "hasOwnProperty"
-            | "__lookupGetter__"
-            | "__lookupSetter__"
-            | "isPrototypeOf"
-            | "propertyIsEnumerable"
-            | "toString"
-            | "valueOf"
-            | "__proto__"
-            | "toLocaleString"
-    )
-}
 
 /// A JSON parser's complaint without the text it quotes; see [`parse_json_text`].
 fn safe_json_error(error: &rt::Error) -> String {
@@ -72,8 +46,8 @@ pub fn parse_json_text(text: &str) -> rt::Result<Value> {
     rt::json::parse(text).map_err(|error| rt::Error::new(safe_json_error(&error)))
 }
 
-/// Parses settings text; fails naming the problem (never quoting the file) when it is not a JSON object.
-pub fn parse_settings(text: &str) -> rt::Result<SettingsDoc> {
+/// Parses a file's text; fails naming the problem (never quoting the file) when it is not a JSON object.
+pub fn parse_json_object(text: &str) -> rt::Result<Map<String, Value>> {
     match parse_json_text(text)? {
         Value::Object(doc) => Ok(doc),
         _ => Err(rt::Error::new("the top level is not a JSON object")),
@@ -89,7 +63,7 @@ pub async fn patch_settings<T>(
     options: &ProfileWriteOptions,
 ) -> rt::Result<T> {
     let text = read_text_if_exists(path).await?;
-    let parsed = text.as_deref().map_or_else(|| Ok(SettingsDoc::new()), parse_settings);
+    let parsed = text.as_deref().map_or_else(|| Ok(SettingsDoc::new()), parse_json_object);
     let mut doc = parsed.map_err(|error| profile_errors::unreadable(path, error.message()))?;
     let before = json::stringify(&doc);
     let result = mutate(&mut doc)?;
@@ -97,7 +71,7 @@ pub async fn patch_settings<T>(
         return Ok(result);
     }
     let trailing_newline = if text.is_none_or(|text| text.ends_with('\n')) { "\n" } else { "" };
-    let options = options.clone().with_default_mode(0o600).verified(|written| parse_settings(written).map(drop));
+    let options = options.clone().with_default_mode(0o600).verified(|written| parse_json_object(written).map(drop));
     write_profile_file_verified(path, format!("{}{trailing_newline}", json::stringify_pretty(&doc, 2)), &options).await?;
     Ok(result)
 }
@@ -151,7 +125,7 @@ pub fn set_skill_override(doc: &mut SettingsDoc, name: &str, enabled: bool, rest
             overrides.insert(name.to_owned(), restore.into());
         }
         (true, None) => {
-            if !has_key(&overrides, name) {
+            if !overrides.contains_key(name) {
                 return;
             }
             overrides.shift_remove(name);
@@ -201,7 +175,7 @@ pub struct SettingsHook {
     pub managed: bool,
 }
 
-/// A stashed hook's fragment (spec §4.4): everything needed to put it back.
+/// A stashed hook's fragment: everything needed to put it back.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HookFragment {

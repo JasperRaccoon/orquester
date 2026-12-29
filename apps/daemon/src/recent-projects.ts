@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { readFile, rename, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { RecentProjectSummary } from "@orquester/api";
 import {
   MAX_RECENT_PROJECTS,
@@ -9,6 +9,7 @@ import {
   isValidName,
   parseRecentProjectsConfig
 } from "@orquester/config";
+import { writeFileAtomic } from "./agent-hooks.ts";
 
 /**
  * Derive the {name, workspace} pair the project routes use from a path, which
@@ -56,16 +57,20 @@ function byRecency(a: RecentProject, b: RecentProject): number {
  */
 export class RecentProjectsService {
   private entries: RecentProject[] = [];
-  /** `<workspace>/<project>` keys behind the archive curtain, as of the last `list()`. */
+  /** `<workspace>/<project>` keys behind the archive curtain, as of the last `refreshArchived()`. */
   private archived = new Set<string>();
-  /** Workspace names archived wholesale, as of the last `list()`. */
+  /** Workspace names archived wholesale, as of the last `refreshArchived()`. */
   private archivedWorkspaces = new Set<string>();
+  /** The latest write of the index, for the next one to wait on. Never rejects. */
+  private writes: Promise<void> = Promise.resolve();
+  /** The index is on disk but could not be read: nothing is written over it until it is. */
+  private unread = false;
   readonly lifecycle = new EventEmitter();
 
   constructor(
     private readonly indexPath: string,
-    /** Root the `<workspace>/<project>` shape of an entry's path is measured from. */
-    private readonly workspacesDir: string,
+    /** Root the `<workspace>/<project>` shape of an entry's path is measured from; read per mark, for a running daemon can move it. */
+    private readonly workspacesDir: () => string,
     private readonly logger: Pick<Console, "warn"> = console,
     /**
      * Reader for the workspaces side-table (`workspaces.json`), injected so the
@@ -75,15 +80,48 @@ export class RecentProjectsService {
     private readonly readWorkspacesMeta?: () => Promise<WorkspacesConfig>
   ) {}
 
+  /**
+   * Read the index, behind the entries marked before it could be read. Never throws: a missing file
+   * is the first run, one that does not parse is moved aside, and one that cannot be read or moved
+   * stays as it is, tried again before each write.
+   */
   async load(): Promise<void> {
+    const wasUnread = this.unread;
+    this.unread = false;
+    let text: string;
     try {
-      const text = await readFile(this.indexPath, "utf8");
-      this.entries = parseRecentProjectsConfig(JSON.parse(text)).projects.sort(byRecency);
-      this.entries.length = Math.min(this.entries.length, MAX_RECENT_PROJECTS);
+      text = await readFile(this.indexPath, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
-        // Corrupt/unreadable: keep the list empty but DON'T overwrite the file.
-        this.logger.warn(`Failed to read recent projects index: ${String(error)}`);
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return;
+      this.unread = true;
+      if (!wasUnread) this.logger.warn(`Failed to read recent projects index: ${String(error)}`);
+      return;
+    }
+    let stored: RecentProject[];
+    try {
+      stored = parseRecentProjectsConfig(JSON.parse(text)).projects.sort(byRecency);
+    } catch (error) {
+      await this.quarantine(error instanceof Error ? error.message : String(error), wasUnread);
+      return;
+    }
+    const counts = new Map(stored.map((entry) => [entry.path, entry.interactionCount]));
+    const marked = this.entries.map((entry) => ({
+      ...entry,
+      interactionCount: entry.interactionCount + (counts.get(entry.path) ?? 0)
+    }));
+    const paths = new Set(marked.map((entry) => entry.path));
+    this.entries = [...marked, ...stored.filter((entry) => !paths.has(entry.path))].slice(0, MAX_RECENT_PROJECTS);
+  }
+
+  private async quarantine(detail: string, wasUnread: boolean): Promise<void> {
+    const aside = `${this.indexPath}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    try {
+      await rename(this.indexPath, aside);
+      this.logger.warn(`recent-projects.json did not parse (${detail}); it was moved to ${aside}, and the list starts empty.`);
+    } catch {
+      this.unread = true;
+      if (!wasUnread) {
+        this.logger.warn(`recent-projects.json did not parse (${detail}) and could not be moved aside; recent projects are not saved.`);
       }
     }
   }
@@ -96,8 +134,9 @@ export class RecentProjectsService {
    */
   async list(): Promise<RecentProjectSummary[]> {
     await this.refreshArchived();
+    const looked = this.entries;
     const alive = await Promise.all(
-      this.entries.map(async (entry) => {
+      looked.map(async (entry) => {
         try {
           return (await stat(entry.path)).isDirectory();
         } catch (error) {
@@ -105,8 +144,11 @@ export class RecentProjectsService {
         }
       })
     );
-    if (alive.includes(false)) {
-      this.entries = this.entries.filter((_, i) => alive[i]);
+    // By entry, not by position: a mark or another `list()` may have changed the list during the stats.
+    const gone = new Set(looked.filter((_, i) => !alive[i]));
+    const kept = this.entries.filter((entry) => !gone.has(entry));
+    if (kept.length < this.entries.length) {
+      this.entries = kept;
       await this.persist();
       this.lifecycle.emit("changed", this.decorate());
     }
@@ -176,7 +218,7 @@ export class RecentProjectsService {
    * trailing slash can't create a duplicate entry.
    */
   async markInteracted(rawPath: string): Promise<RecentProjectSummary | null> {
-    const described = describeProjectPath(this.workspacesDir, rawPath);
+    const described = describeProjectPath(this.workspacesDir(), rawPath);
     if (!described) {
       return null;
     }
@@ -210,15 +252,18 @@ export class RecentProjectsService {
     return decorated[0] ?? record;
   }
 
-  private async persist(): Promise<void> {
-    const tmpPath = `${this.indexPath}.tmp`;
-    try {
-      await mkdir(dirname(this.indexPath), { recursive: true });
+  /** Writes run one after another, each with the list as it is when it runs. */
+  private persist(): Promise<void> {
+    this.writes = this.writes.then(async () => {
+      if (this.unread) await this.load();
+      if (this.unread) return;
       const data = { version: 1 as const, projects: this.entries };
-      await writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
-      await rename(tmpPath, this.indexPath);
-    } catch (error) {
-      console.error("Failed to persist recent projects index", error);
-    }
+      try {
+        await writeFileAtomic(this.indexPath, `${JSON.stringify(data, null, 2)}\n`, 0o600, false);
+      } catch (error) {
+        console.error("Failed to persist recent projects index", error);
+      }
+    });
+    return this.writes;
   }
 }

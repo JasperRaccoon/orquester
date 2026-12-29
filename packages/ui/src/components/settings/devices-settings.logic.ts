@@ -22,6 +22,7 @@ import {
 } from "@orquester/api";
 
 import { costForMinutes, formatCountdown, formatHourlyRate, formatUsd } from "../../lib/boxes/format";
+import { formatUptime } from "../devices-fleet/fleet.logic";
 
 // ---------------------------------------------------------------------------
 // Number fields
@@ -77,26 +78,21 @@ export function nullableText(text: string): string | null {
 // ---------------------------------------------------------------------------
 
 export interface ReadinessSummary {
-  ok: number;
-  total: number;
   /** "3 of 8 ready", "All 8 ready", "Not checked yet". */
   label: string;
   /** Something is missing: "Install all". */
   canInstall: boolean;
   /** Something failed: "Repair". */
   canRepair: boolean;
-  /** A setup job is on it. */
-  working: boolean;
 }
 
 export function readinessSummary(checks: readonly Pick<DeviceReadinessCheck, "state">[]): ReadinessSummary {
   const total = checks.length;
   const ok = checks.filter((check) => check.state === "ok").length;
-  const working = checks.some((check) => check.state === "working");
   const canRepair = checks.some((check) => check.state === "error");
   const canInstall = checks.some((check) => check.state === "missing");
   const label = total === 0 ? "Not checked yet" : ok === total ? `All ${total} ready` : `${ok} of ${total} ready`;
-  return { ok, total, label, canInstall, canRepair, working };
+  return { label, canInstall, canRepair };
 }
 
 export const READINESS_BADGE: Readonly<Record<DeviceReadinessState, { tone: "ok" | "warn" | "danger" | "info"; text: string }>> = {
@@ -158,19 +154,7 @@ export function setupJobView(job: DeviceSetupJob | undefined): SetupJobView | nu
 // Mac hosts
 // ---------------------------------------------------------------------------
 
-/** "45m", "2h 05m", "1d 3h". */
-function formatUptime(ms: number): string {
-  const minutes = Math.max(0, Math.floor(ms / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-}
-
 export interface MacHostView {
-  rate: string | null;
-  uptime: string | null;
-  costSoFar: string | null;
   countdown: string | null;
   /** "$4.80/h · up 2h 05m · ~$10.00 so far" */
   line: string;
@@ -178,7 +162,7 @@ export interface MacHostView {
 
 export function macHostView(host: Pick<DeviceHostSummary, "box" | "statusDetail">, now: number): MacHostView {
   const box = host.box;
-  if (!box) return { rate: null, uptime: null, costSoFar: null, countdown: null, line: host.statusDetail ?? "" };
+  if (!box) return { countdown: null, line: host.statusDetail ?? "" };
   const started = Date.parse(box.startedAt);
   const upMs = Number.isNaN(started) ? null : Math.max(0, now - started);
   const rate = box.hourlyUsd !== null ? formatHourlyRate(box.hourlyUsd) : null;
@@ -186,7 +170,7 @@ export function macHostView(host: Pick<DeviceHostSummary, "box" | "statusDetail"
   const costSoFar = box.hourlyUsd !== null && upMs !== null ? formatUsd(costForMinutes(box.hourlyUsd, upMs / 60_000)) : null;
   const countdown = formatCountdown(box.deadlineAt, now);
   const line = [rate, uptime ? `up ${uptime}` : null, costSoFar ? `~${costSoFar} so far` : null].filter(Boolean).join(" · ");
-  return { rate, uptime, costSoFar, countdown, line };
+  return { countdown, line };
 }
 
 /** The Mac device hosts (rented boxes running iOS). */
@@ -202,8 +186,8 @@ export function ownMacHosts(hosts: readonly DeviceHostSummary[]): DeviceHostSumm
 /** The empty state's words, with the size's price when the quote is known. */
 export function noMacHostText(hourlyUsd: number | null): string {
   return hourlyUsd !== null
-    ? `No Mac host running — the first iPhone or iPad rents one (~${formatHourlyRate(hourlyUsd)}).`
-    : "No Mac host running — the first iPhone or iPad rents one.";
+    ? `The first iPhone or iPad rents one (~${formatHourlyRate(hourlyUsd)}).`
+    : "The first iPhone or iPad rents one.";
 }
 
 // ---------------------------------------------------------------------------
@@ -233,12 +217,6 @@ export function toolRows(hosts: readonly DeviceHostSummary[]): ToolRow[] {
 // Fleet
 // ---------------------------------------------------------------------------
 
-export const PLACEMENT_LABELS: Readonly<Record<DevicePlacementMode, string>> = {
-  "local-only": "This host only",
-  "prefer-local": "Prefer this host",
-  "pool-only": "Pool only"
-};
-
 export const PLACEMENT_HINTS: Readonly<Record<DevicePlacementMode, string>> = {
   "local-only": "Devices run here; above capacity an agent gets DEVICE_CAPACITY.",
   "prefer-local": "Devices run here first and spill to rented pool hosts.",
@@ -246,7 +224,7 @@ export const PLACEMENT_HINTS: Readonly<Record<DevicePlacementMode, string>> = {
 };
 
 // ---------------------------------------------------------------------------
-// Device hosts (tailnet machines spec §4.4.7)
+// Device hosts
 // ---------------------------------------------------------------------------
 
 export type DeviceHostOwner = "this-host" | "own" | "rented";

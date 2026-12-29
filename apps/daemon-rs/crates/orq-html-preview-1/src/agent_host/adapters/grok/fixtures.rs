@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/fixtures.ts
 //!
-//! The recorded-capture reader shared by the Grok adapter's replay tests (spec §9).
+//! The recorded-capture reader shared by the Grok adapter's replay tests.
 //!
 //! The fixtures under `apps/daemon/test/fixtures/grok/` are real ACP traffic from `grok 1.0.34`. This module only reads them; it holds no
 //! assertions, so a test can feed the same frames through the normaliser, through the peer, or through the session without duplicating the parser.

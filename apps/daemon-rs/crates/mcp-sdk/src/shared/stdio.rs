@@ -26,10 +26,6 @@ impl ReadBuffer {
         let text = String::from_utf8_lossy(&line);
         deserialize_message(text.strip_suffix('\r').unwrap_or(&text)).map(Some)
     }
-    /// Forgets what is there.
-    pub fn clear(&self) {
-        self.0.take();
-    }
 }
 /// A line as a message; `SyntaxError` when it is no JSON, a `ZodError` when it is no message.
 pub fn deserialize_message(line: &str) -> Result<JSONRPCMessage> {

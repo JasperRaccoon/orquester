@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, describe, it } from "node:test";
 
-import { AGENT_LAUNCH_ENV_VAR, recordHelperProcesses } from "./leftover-processes.ts";
+import { AGENT_LAUNCH_ENV_VAR, parseStat, recordHelperProcesses } from "./leftover-processes.ts";
 import { isLifelineWatcher, LIFELINE_SUPPORTED } from "./lifeline.ts";
 import { spawnProviderChild } from "./spawn.ts";
 
@@ -51,9 +51,8 @@ function groupMembers(pgid: number): number[] {
   for (const entry of readdirSync("/proc")) {
     if (!/^\d+$/.test(entry)) continue;
     try {
-      const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
-      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      if (Number(fields[2]) === pgid && fields[0] !== "Z") pids.push(Number(entry));
+      const stat = parseStat(readFileSync(`/proc/${entry}/stat`, "utf8"));
+      if (stat?.pgid === pgid && stat.state !== "Z") pids.push(Number(entry));
     } catch {
       // Gone meanwhile.
     }
@@ -129,12 +128,6 @@ describe("the host-death lifeline", { skip: !LIFELINE_SUPPORTED || process.platf
   });
 });
 
-/** `/proc/<pid>/stat` field 22, the starttime that makes a pid one process. */
-function starttime(pid: number): number {
-  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-  return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
-}
-
 describe("the lifeline and the leftover sweep (real /proc)", { skip: process.platform !== "linux" }, () => {
   it("the watcher, a marked child of the CLI, is never recorded as one of its helpers", async () => {
     const child = spawnProviderChild({
@@ -150,7 +143,8 @@ describe("the lifeline and the leftover sweep (real /proc)", { skip: process.pla
       const members = groupMembers(pid).filter((member) => member !== pid);
       const watchers = members.filter((member) => isLifelineWatcher(readFileSync(`/proc/${member}/cmdline`, "latin1")));
       assert.equal(watchers.length, 1, "the CLI's group holds its watcher");
-      const helpers = await recordHelperProcesses({ pid, starttime: starttime(pid) });
+      const { starttime } = parseStat(readFileSync(`/proc/${pid}/stat`, "utf8"))!;
+      const helpers = await recordHelperProcesses({ pid, starttime });
       assert.deepEqual(
         helpers.map((entry) => entry.pid),
         members.filter((member) => !watchers.includes(member)),

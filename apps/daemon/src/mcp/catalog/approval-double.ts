@@ -1,13 +1,12 @@
 /**
- * A test double of the `ApprovalPort` (Task 1's contract; Task 3 ships the real one in
- * `agent-tools/approval-port.ts`): records every card and grant query, answers cards with a
- * scripted outcome, and honours grants by `@orquester/config`'s real `findGrant` rules over an
- * in-memory `agent-tools.json`. For the executor's tests and every family task's.
+ * A test double of the `ApprovalPort` (the real one: `agent-tools/approval-port.ts`):
+ * records every card and grant query, answers cards with a scripted outcome, and honours grants by
+ * `@orquester/config`'s real `findGrant` rules over an in-memory `agent-tools.json`.
  */
 
 import { createDefaultAgentToolsFile, findGrant, type AgentToolsFile } from "@orquester/config";
 
-import type { ApprovalOutcome, ApprovalPort, ApprovalRequest, Grant, GrantQuery } from "./contract.ts";
+import type { ApprovalOutcome, ApprovalPort, ApprovalRequest, CallContext, Grant, GrantQuery, ThreadCaller } from "./contract.ts";
 
 export type CardAnswer = ApprovalOutcome | ((card: ApprovalRequest, signal: AbortSignal) => ApprovalOutcome | Promise<ApprovalOutcome>);
 
@@ -55,4 +54,20 @@ export class FakeApprovalPort implements ApprovalPort {
   async recordWorkflowInGrant(input: { threadId: string; callerProjectPath: string; workflowId: string; grantId: string }): Promise<void> {
     this.recorded.push(input);
   }
+}
+
+/** The chat `me` of the tool tests: Claude on the host in full access, in no project, its call neither planned, workflow-owned nor caused by an exchange. */
+export function testCaller(over: Partial<ThreadCaller> = {}): ThreadCaller {
+  return {
+    kind: "thread", threadId: "me", title: "Me", projectPath: "", workspace: "", cwd: "/", agentId: "claude", callId: "call-1",
+    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
+  };
+}
+
+/** What a tool test hands a tool of its own: the daemon API, and the call's signal and clock where it reads them. */
+export type ToolContext = Pick<CallContext, "api"> & Partial<Pick<CallContext, "signal" | "now">>;
+
+/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
+export function externalContext(ctx: ToolContext): CallContext {
+  return { signal: new AbortController().signal, now: () => 0, ...ctx, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } };
 }

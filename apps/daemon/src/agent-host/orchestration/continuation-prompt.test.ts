@@ -1,7 +1,7 @@
 /**
- * The continue prompts the host sends on its own (spec 2026-11-01 R8), through
+ * The continue prompts the host sends on its own, through
  * the builder's export: what each variant tells the agent, the cap on the
- * stopped list, and the recogniser old logs and new texts both pass (R10).
+ * stopped list, and the recogniser old logs and new texts both pass.
  */
 
 import assert from "node:assert/strict";
@@ -16,7 +16,7 @@ import { isHostRestartPrompt, wakePrompt } from "./pending-wake.ts";
 const subagent = (name: string) => ({ name, kind: "subagent" as const });
 const background = (name: string) => ({ name, kind: "background" as const });
 
-describe("continuation prompts (spec 2026-11-01 R8)", () => {
+describe("continuation prompts", () => {
   it("a cut turn: names what the restart stopped and asks to relaunch what is still needed", () => {
     const text = continuationPrompt({
       cause: "restart",
@@ -56,7 +56,7 @@ describe("continuation prompts (spec 2026-11-01 R8)", () => {
   });
 });
 
-describe("recognising the host's own prompts (R10)", () => {
+describe("recognising the host's own prompts", () => {
   it("every built prompt, and the literal older hosts sent", () => {
     assert.equal(isContinuationPrompt(CONTINUATION_PROMPT), true, "old logs hold the bare literal");
     for (const text of [

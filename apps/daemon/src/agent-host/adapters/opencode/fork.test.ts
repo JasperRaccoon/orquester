@@ -1,5 +1,5 @@
 /**
- * Thread lineage — OpenCode's native fork (spec 2026-10-14 §6): where the cut
+ * Thread lineage — OpenCode's native fork: where the cut
  * lands in the message list, and the fork call against a fake client.
  */
 
@@ -38,24 +38,23 @@ describe("forkOpenCodeSession", () => {
   it("refuses a boundary the source no longer holds before creating a fork", async () => {
     const { client, calls } = fakeClient(2);
     await assert.rejects(
-      forkOpenCodeSession({ client, sourceSessionId: "ses-1", firstRemovedMessageId: "missing", directory: "/work/project" }),
+      forkOpenCodeSession({ client, sourceSessionId: "ses-1", firstRemovedMessageId: "missing" }),
       /message to fork from is no longer in this conversation/
     );
     assert.equal(calls.some((call) => call.method === "POST"), false, "an unknown cut creates no session");
   });
 
-  it("forks with the cut's messageID and the thread's directory, then checks the count", async () => {
+  it("forks with the cut's messageID, then checks the count", async () => {
     const { client, calls } = fakeClient(2);
     const id = await forkOpenCodeSession({
       client,
       sourceSessionId: "ses-1",
-      firstRemovedMessageId: "a2",
-      directory: "/work/project"
+      firstRemovedMessageId: "a2"
     });
     assert.equal(id, "forked-1");
     const post = calls.find((call) => call.method === "POST");
     assert.match(post!.path, /\/session\/ses-1\/fork$/);
-    assert.deepEqual(post!.body, { messageID: "u2", directory: "/work/project" });
+    assert.deepEqual(post!.body, { messageID: "u2" });
     assert.equal(calls.some((call) => call.method === "DELETE"), false, "the source survives a successful fork");
   });
 
@@ -65,8 +64,7 @@ describe("forkOpenCodeSession", () => {
       forkOpenCodeSession({
         client,
         sourceSessionId: "ses-1",
-        firstRemovedMessageId: "u2",
-        directory: "/work/project"
+        firstRemovedMessageId: "u2"
       }),
       /did not preserve/
     );
@@ -90,7 +88,7 @@ describe("forkOpenCodeSession", () => {
       }
     });
     await assert.rejects(
-      forkOpenCodeSession({ client: failing, sourceSessionId: "ses-1", firstRemovedMessageId: "u2", directory: "/w" }),
+      forkOpenCodeSession({ client: failing, sourceSessionId: "ses-1", firstRemovedMessageId: "u2" }),
       /timed out/,
       "a delete that fails too never masks why the fork was refused"
     );
@@ -102,9 +100,8 @@ describe("forkOpenCodeSession", () => {
     await forkOpenCodeSession({
       client,
       sourceSessionId: "ses-1",
-      firstRemovedMessageId: null,
-      directory: "/work/project"
+      firstRemovedMessageId: null
     });
-    assert.deepEqual(calls.find((call) => call.method === "POST")!.body, { directory: "/work/project" });
+    assert.deepEqual(calls.find((call) => call.method === "POST")!.body, {});
   });
 });

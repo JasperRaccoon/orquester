@@ -8,6 +8,7 @@ use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::TS_CHECKER_ENGINE
 use orq_api_5::api_pkg::PluginBoxToolingState;
 use orq_config_3::config_pkg::{ts_rust_plugin_dir, tsrs_engine_dir};
 use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions};
+use rt::promise::Deferred;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
 use std::time::Duration;
@@ -134,7 +135,7 @@ async fn harness(host: Host) -> Harness {
     let package = |engine: TsCheckerEngine| TS_CHECKER_ENGINE_SPECS[engine].platform_package(host.platform, host.arch, host.libc);
     let registry = |engine: TsCheckerEngine| {
         let package = package(engine).unwrap_or_else(|| format!("@{engine}/none"));
-        fake_registry(None, Some(TS_CHECKER_ENGINE_SPECS[engine]), Some(&package))
+        fake_registry(Some(TS_CHECKER_ENGINE_SPECS[engine]), Some(&package))
     };
     let registries = PerEngine { tsrs: registry(TSRS), tsc_rs: registry(TSC_RS) };
     let options = options(&seen, &base_dir, &host, &registries);
@@ -168,7 +169,7 @@ impl Harness {
         parts.extend(sub);
         path::join(&parts)
     }
-    /// Publish `version` of `engine`, and make it the latest when `latest`.
+    /// Publish `version` of `engine`; it is not made the latest.
     async fn publish(&self, engine: TsCheckerEngine, version: &str) {
         publish(&self.registries[engine], &self.root, version, PublishOptions::default()).await.unwrap();
     }
@@ -257,13 +258,10 @@ impl Harness {
     }
 }
 
-fn version(installed: &Option<PluginInstalledVersionInfo>) -> Option<&str> {
+pub(crate) fn version(installed: &Option<PluginInstalledVersionInfo>) -> Option<&str> {
     installed.as_ref().map(|installed| installed.version.as_str())
 }
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
-}
-async fn rm(path: &str) {
+pub(crate) async fn rm(path: &str) {
     fs::rm(path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
 }
 #[track_caller]
@@ -288,7 +286,7 @@ async fn a_first_start_writes_and_fetches_nothing() {
     let initial = h.plugin().await;
     assert!(!initial.enabled);
     assert_eq!((initial.current, initial.previous, initial.job), (None, None, PluginJobState::Idle));
-    assert!(!exists(&h.file).await);
+    assert!(!fs::exists(&h.file).await);
     assert_eq!(h.latest_calls(), 0);
     assert!(h.seen.preload_writes.borrow().is_empty());
     assert_eq!(*h.seen.session_preload.borrow(), [None]);
@@ -473,10 +471,26 @@ async fn remove_downloads_clears_the_versions_but_never_the_preload() {
 
     let info = h.service.remove_downloads(ID).await.unwrap();
     assert_eq!((info.current, info.previous, info.skipped_version), (None, None, None));
-    assert!(!exists(&h.engine_path(&["versions"])).await);
-    assert!(exists(&ts_rust_preload_path(&h.base_dir)).await);
+    assert!(!fs::exists(&h.engine_path(&["versions"])).await);
+    assert!(fs::exists(&ts_rust_preload_path(&h.base_dir)).await);
     let stored = h.stored_engine().await;
     assert!(["current", "previous", "skippedVersion"].iter().all(|key| stored.get(key).is_none()));
+}
+
+/// remove downloads is refused while the plugin is being turned on
+#[rt::test]
+async fn remove_downloads_is_refused_while_the_plugin_is_being_turned_on() {
+    let h = harness(Host::default()).await;
+    h.installed(&["0.7.0"]).await;
+    h.turn(false).await;
+
+    let (_, removed) = tokio::join!(h.turn(true), h.service.remove_downloads(ID));
+    refused(removed, 409, PluginsErrorCode::PluginEnabled);
+    h.service.settled().await;
+    let info = h.plugin().await;
+    assert!(info.enabled);
+    assert_eq!(version(&info.current), Some("0.7.0"));
+    assert_eq!(h.versions(h.engine).await, ["0.7.0"]);
 }
 
 /// start turns a per-workspace record on for the whole server, keeping its list until turned off
@@ -686,7 +700,7 @@ async fn start_empties_staging_rewrites_the_preload_and_checks() {
 
     h.service.start().await;
     h.service.settled().await;
-    assert!(!exists(&left_over).await);
+    assert!(!fs::exists(&left_over).await);
     assert_eq!(h.seen.preload_writes.borrow().len(), 1);
     assert_eq!(version(&h.plugin().await.current), Some("0.7.0"));
 
@@ -1025,7 +1039,7 @@ async fn a_record_from_before_the_engine_choice() {
     assert_eq!(stored["lastCheckAt"], "2026-10-14T10:00:00.000Z");
     assert_eq!(stored.get("engine"), None);
     assert_eq!(stored["tsrs"]["current"]["version"], TSRS_VERSION);
-    assert!(exists(&old_binary).await);
+    assert!(fs::exists(&old_binary).await);
 }
 
 /// rollback, skip and errors are the active engine's; remove downloads clears both engines
@@ -1059,9 +1073,9 @@ async fn versions_and_errors_are_the_active_engines() {
     h.turn(false).await;
     assert_eq!(h.service.remove_downloads(ID).await.unwrap().current, None);
     for dir in [&h.engine_dirs.tsrs, &h.engine_dirs.tsc_rs] {
-        assert!(!exists(&path::join(&[dir, "versions"])).await);
+        assert!(!fs::exists(&path::join(&[dir, "versions"])).await);
     }
-    assert!(exists(&ts_rust_preload_path(&h.base_dir)).await);
+    assert!(fs::exists(&ts_rust_preload_path(&h.base_dir)).await);
     let stored = h.stored().await;
     for record in [&stored, &stored["tsrs"]] {
         assert!(["current", "previous", "skippedVersion"].iter().all(|key| record.get(key).is_none()));
@@ -1080,7 +1094,7 @@ async fn start_empties_both_staging_dirs() {
     h.service.start().await;
     h.service.settled().await;
     for dir in &left_over {
-        assert!(!exists(dir).await);
+        assert!(!fs::exists(dir).await);
     }
 }
 

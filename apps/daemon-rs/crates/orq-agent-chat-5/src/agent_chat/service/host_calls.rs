@@ -22,20 +22,20 @@ const PROVIDER_REFRESH_DEBOUNCE_MS: i64 = 10_000;
 /// Deadline on the refresh hop. Wider than the host's own 10 s auth probe so a provider that must start a server first (OpenCode) still fits, and finite
 /// because nothing else bounds a fire-and-forget call.
 const PROVIDER_REFRESH_DEADLINE_MS: i64 = 30_000;
-/// Deadline on the agent goals §5.7 `POST /goals/hold`. Short: the host only pauses goals and writes a few head files. The supervisor never awaits it
+/// Deadline on the  `POST /goals/hold`. Short: the host only pauses goals and writes a few head files. The supervisor never awaits it
 /// (one request in flight at a time), so it bounds only how long a request can occupy that slot. A missed renewal costs nothing: the next evaluation asks
 /// again, well inside the host's lease.
 const GOAL_HOLD_DEADLINE_MS: i64 = 5_000;
-/// Deadline on the agent profile §4.8 `POST /opencode/recycle-idle`. The host answers once every idle server it stopped is gone (each within its 1 s kill
+/// Deadline on the  `POST /opencode/recycle-idle`. The host answers once every idle server it stopped is gone (each within its 1 s kill
 /// grace), so this only bounds a host that hangs.
 const OPENCODE_RECYCLE_DEADLINE_MS: i64 = 15_000;
 /// Deadline on `GET /profiles/leases` (Agent Profiles): an in-memory read on the host.
 const PROFILE_LEASES_DEADLINE_MS: i64 = 5_000;
-/// Deadlines on the agent goals §5.7 legacy handover's host calls (a host from before the goal hold): a thread snapshot, a session stop, and, on the
+/// Deadlines on the legacy handover's host calls (a host from before the goal hold): a thread snapshot, a session stop, and, on the
 /// replacement, the resume of the sessions stopped. The supervisor awaits the first two inside its transition queue, never on boot adoption, so each
 /// stays short; a missed one is simply tried on the next evaluation.
 const LEGACY_GOAL_CALL_DEADLINE_MS: i64 = 5_000;
-/// Host updates (spec 2026-11-01 P2.3): `/retire`, `/unretire` and `.../adopt`. Each runs under the host's per-thread command serialisation, so it is
+/// Host updates: `/retire`, `/unretire` and `.../adopt`. Each runs under the host's per-thread command serialisation, so it is
 /// given as long as a `/stop`. A timeout is a failure the supervisor handles (fall back, retry).
 const HOST_CONTROL_DEADLINE_MS: i64 = 30_000;
 
@@ -122,11 +122,11 @@ impl AgentChatService {
         };
         let (adapters, revision, background) = (service.clone(), service.clone(), service.clone());
         SupervisorAdapters {
-            // Host updates (spec 2026-11-01 P2.3/P2.4): retire the old host instead of stopping it.
+            // Host updates: retire the old host instead of stopping it.
             request_retire: Some(call!(|service, generation| service.request_host_retire(generation))),
             request_unretire: Some(call!(|service, generation| service.request_host_unretire(generation))),
             request_adopt: Some(call!(|service, generation, thread_id| service.request_host_adopt(generation, thread_id))),
-            // Agent goals §5.7: asked on every blocked drain evaluation while a deploy waits, which is what keeps the host's hold lease alive.
+            // Asked on every blocked drain evaluation while a deploy waits, which is what keeps the host's hold lease alive.
             request_hold_goals: Some(call!(|service| service.request_host_hold_goals())),
             // ...and, on a host from before that route, the legacy handover's calls.
             inspect_legacy_goal_turn: Some(call!(|service, thread_id| async move { Ok(service.inspect_legacy_goal_turn(thread_id).await) })),
@@ -137,13 +137,13 @@ impl AgentChatService {
             })),
             stop_thread_session: Some(call!(|service, thread_id| service.request_host_session_stop(thread_id))),
             resume_goal_sessions: Some(call!(|service, thread_ids| service.request_host_resume_goal_sessions(thread_ids))),
-            // The host's OWN refresh (§4.6.4) reaches the bus through here; the explicit refresh route publishes separately.
+            // The host's OWN refresh reaches the bus through here; the explicit refresh route publishes separately.
             on_providers_revision: Some(Rc::new(move || {
                 if let Some(service) = revision.upgrade() {
                     service.summary.publish_providers_changed(AgentProvidersChangedPayload::default());
                 }
             })),
-            // The daemon's own liveness view for the §3.1 drain: the host a deploy replaces may predate `backgroundWorkThreadIds` on `/health`. Unknown
+            // The daemon's own liveness view for the drain: the host a deploy replaces may predate `backgroundWorkThreadIds` on `/health`. Unknown
             // (`None`) until the first poll round: boot adoption runs before the poll starts, and an empty view would read as "nothing running".
             background_work_thread_ids: Some(Rc::new(move || {
                 let service = background.upgrade().filter(|service| service.summary.has_polled())?;
@@ -156,7 +156,7 @@ impl AgentChatService {
         }
     }
 
-    /// Authenticated `GET /health` on host `generation`; classifies exactly the five §3.1 cases.
+    /// Authenticated `GET /health` on host `generation`; classifies exactly the five cases.
     async fn probe(&self, generation: i64) -> ProbeOutcome {
         let client = self.supervisor.client_for(generation);
         let Ok(response) = client.json("GET", agent_host_routes::HEALTH, None, HostJsonInit::timeout(5_000)).await else {
@@ -180,7 +180,7 @@ impl AgentChatService {
 
     async fn request_host_stop(&self, generation: i64) -> Result<()> {
         let response = self.control(generation, agent_host_routes::STOP, Some(json!({})), 30_000).await?;
-        // "Restart now" may stop several hosts (spec 2026-11-01 P2.4 R30): it answers them all.
+        // "Restart now" may stop several hosts: it answers them all.
         if let Some(marked) = strings(&response, "markedThreadIds")
             && let Some(collected) = self.marked_thread_ids.borrow().as_ref()
         {
@@ -189,7 +189,7 @@ impl AgentChatService {
         Ok(())
     }
 
-    /// Host updates (spec 2026-11-01 P2.3 R18): `POST /retire` on host `generation` → the threads it keeps. `None` for a host that predates the route (its
+    /// Host updates: `POST /retire` on host `generation` → the threads it keeps. `None` for a host that predates the route (its
     /// route-miss 404); fails on anything else.
     async fn request_host_retire(&self, generation: i64) -> Result<Option<Vec<String>>> {
         let response = self.control(generation, agent_host_routes::RETIRE, None, HOST_CONTROL_DEADLINE_MS).await?;
@@ -200,13 +200,13 @@ impl AgentChatService {
         }
     }
 
-    /// P2.3 R21: `POST /unretire` on host `generation`. Fails on anything but 200.
+    /// `POST /unretire` on host `generation`. Fails on anything but 200.
     async fn request_host_unretire(&self, generation: i64) -> Result<()> {
         let response = self.control(generation, agent_host_routes::UNRETIRE, None, HOST_CONTROL_DEADLINE_MS).await?;
         if response.status == 200 { Ok(()) } else { Err(host_answer_error(&response, "/unretire")) }
     }
 
-    /// P2.3 R17: `POST /threads/:id/adopt` on host `generation`. A 404 is a thread that no longer exists (deleted): nothing to adopt. Fails on anything
+    /// `POST /threads/:id/adopt` on host `generation`. A 404 is a thread that no longer exists (deleted): nothing to adopt. Fails on anything
     /// else but 200, and the supervisor retries.
     async fn request_host_adopt(&self, generation: i64, thread_id: String) -> Result<AdoptOutcome> {
         let response = self.control(generation, &agent_host_routes::adopt(&thread_id), None, HOST_CONTROL_DEADLINE_MS).await?;
@@ -218,7 +218,7 @@ impl AgentChatService {
         }
     }
 
-    /// Agent goals §5.7: `POST /goals/hold` → the threads the host holds after this request. `None` is a host that predates the route (its generic
+    /// `POST /goals/hold` → the threads the host holds after this request. `None` is a host that predates the route (its generic
     /// route-miss 404), which the supervisor then stops asking; every other non-200 fails, for the supervisor to log. The answer is another process's
     /// JSON, so it is read field-wise: anything but an array reads as nothing held, and a non-string entry is dropped.
     async fn request_host_hold_goals(&self) -> Result<Option<Vec<String>>> {
@@ -231,14 +231,14 @@ impl AgentChatService {
         }
     }
 
-    /// Agent goals §5.7 legacy handover: one blocking thread's running turn, off the host's own snapshot.
+    /// Legacy handover: one blocking thread's running turn, off the host's own snapshot.
     async fn inspect_legacy_goal_turn(&self, thread_id: String) -> Option<LegacyGoalTurn> {
         let init = HostJsonInit::timeout(LEGACY_GOAL_CALL_DEADLINE_MS);
         let response = self.client.json("GET", &agent_host_routes::read(&thread_id), None, init).await.ok()?;
         if response.status == 200 { legacy_goal_turn_of(&response.value.unwrap_or_default()) } else { None }
     }
 
-    /// Agent goals §5.7 legacy handover: stop one Codex goal thread's provider session.
+    /// Legacy handover: stop one Codex goal thread's provider session.
     async fn request_host_session_stop(&self, thread_id: String) -> Result<()> {
         let body = json!({ "commandId": format!("goal-handover:{}", rt::crypto::random_uuid()) });
         let init = HostJsonInit::timeout(LEGACY_GOAL_CALL_DEADLINE_MS);
@@ -246,7 +246,7 @@ impl AgentChatService {
         if (200..300).contains(&response.status) { Ok(()) } else { Err(host_answer_error(&response, "the session stop")) }
     }
 
-    /// Agent goals §5.7 legacy handover: the replacement resumes the sessions stopped, without a turn.
+    /// Legacy handover: the replacement resumes the sessions stopped, without a turn.
     async fn request_host_resume_goal_sessions(&self, thread_ids: Vec<String>) -> Result<Option<Vec<String>>> {
         let (client, init) = (self.supervisor.primary_client(), HostJsonInit::timeout(LEGACY_GOAL_CALL_DEADLINE_MS));
         let response = client.json("POST", agent_host_routes::RESUME_GOAL_SESSIONS, Some(json!({ "threadIds": thread_ids })), init).await?;
@@ -261,7 +261,7 @@ impl AgentChatService {
     /// dropped: an install response must never fail because the host was busy.
     ///
     /// A refresh that actually changed something publishes the same coarse `agent.providers.changed` the manual refresh route does, so an open client
-    /// re-reads §6.3 exactly as it does today. (The host also bumps `providersRevision`, which the supervisor's health poll turns into the same event;
+    /// re-reads exactly as it does today. (The host also bumps `providersRevision`, which the supervisor's health poll turns into the same event;
     /// this only makes it immediate.)
     pub(super) fn refresh_provider(self: &Rc<Self>, adapter_id: AgentAdapterId, reason: String) {
         if self.provider_refresh_in_flight.borrow().contains(&adapter_id) {
@@ -343,8 +343,11 @@ impl AgentChatService {
         }
     }
 
-    /// [`Self::rename_thread`].
-    pub(super) fn send_rename(self: &Rc<Self>, id: &str, title: &str, seed: bool) {
+    /// `PUT` rename: the host appends `thread.meta-updated`. Starts it and returns; a failure is logged.
+    ///
+    /// `seed` (TS `opts.seed`) forwards so the host leaves the title replaceable by a provider
+    /// retitle.
+    pub fn rename_thread(self: &Rc<Self>, id: &str, title: &str, seed: bool) {
         let (service, id, body) = (self.clone(), id.to_owned(), json!({ "title": title, "seed": seed }));
         rt::spawn(async move {
             if let Err(error) = service.client.json("PUT", &agent_host_routes::update_thread(&id), Some(body), HostJsonInit::default()).await {

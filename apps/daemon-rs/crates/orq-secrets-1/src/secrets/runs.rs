@@ -14,9 +14,9 @@
 //! - **Who sees a run.** Its own chat (and the owner).
 //! - **How it ends.** Exit, `cancel` (SIGTERM, SIGKILL after a grace period), its time limit (the same), or `lost` when it cannot be followed. On the
 //!   host a run is its own process group, and the whole group is stopped when the run ends, however it ends: nothing it started keeps the secrets. On a
-//!   machine it is detached there: it survives a dropped link and is followed again from the last byte seen; a stop sent while the link is down is sent
-//!   again when it is back, and every connect stops runs of an earlier daemon life (`srun_*` processes nobody follows).
-use super::service::{ResolvedRunSecrets, SecretsError, SecretsLogger, SecretsService, invalid, refused};
+//!   machine it is detached there: it survives a dropped link and is followed again from the last byte seen. Every connect stops the `srun_*` processes
+//!   there that nobody follows: the ones a stop could not reach, and the ones of an earlier daemon life.
+use super::service::{ResolvedRunSecrets, SecretsError, SecretsService, invalid, refused};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -36,7 +36,7 @@ use rt::process::{self, SIGKILL, SIGTERM, Signal, SpawnOptions, Stdio};
 use rt::promise::Deferred;
 use rt::stream::Bytes;
 use rt::time::Timer;
-use rt::{Error, LocalBoxFuture, Result, base64, buffer, date, fs, num, path, str16, uri};
+use rt::{Error, Result, base64, buffer, date, fs, num, path, str16, uri};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -104,8 +104,6 @@ pub type SecretRunMachineLookup = std::result::Result<SecretRunMachine, SecretsE
 pub trait SecretRunMachinesPort {
     /// The machine as `thread_id`'s agent may use it for commands (visible, Commands on, paired and connected).
     fn for_run(&self, machine_id: &str, thread_id: Option<&str>) -> SecretRunMachineLookup;
-    /// A machine's name for display (any machine the owner has), or `None`.
-    fn name(&self, machine_id: &str) -> Option<String>;
 }
 
 /// The box links, for stopping machine processes no run follows any more.
@@ -149,14 +147,6 @@ impl SecretRunSecrets for SecretsService {
     }
 }
 
-/// The host shell a run's command goes to.
-#[derive(Clone)]
-pub struct SecretRunHostShell {
-    pub command: String,
-    /// The shell's arguments for one command line.
-    pub args: Rc<dyn Fn(&str) -> Vec<String>>,
-}
-
 /// What [`SecretRuns::new`] takes. `None` takes the default.
 #[derive(Clone)]
 pub struct SecretRunsDeps {
@@ -166,19 +156,13 @@ pub struct SecretRunsDeps {
     pub links: Option<Rc<dyn SecretRunLinks>>,
     /// The environment a host run starts from (default: the daemon's, minus Orquester's own variables).
     pub host_env: Option<Rc<dyn Fn() -> Env>>,
-    /// The host shell (default `bash --noprofile --norc` when it exists, else `sh`).
-    pub host_shell: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, Result<SecretRunHostShell>>>>,
     /// Default: the system's, with unref'd timers.
     pub clock: Option<Rc<dyn SecretRunsClock>>,
-    /// Default `srun_` + 16 base64url characters.
-    pub new_id: Option<Rc<dyn Fn() -> String>>,
-    /// Only `warn` is used.
-    pub logger: Option<Rc<dyn SecretsLogger>>,
 }
 impl SecretRunsDeps {
     /// Every default.
     pub fn new(secrets: Rc<dyn SecretRunSecrets>, machines: Rc<dyn Fn() -> Option<Rc<dyn SecretRunMachinesPort>>>) -> Self {
-        Self { secrets, machines, links: None, host_env: None, host_shell: None, clock: None, new_id: None, logger: None }
+        Self { secrets, machines, links: None, host_env: None, clock: None }
     }
 }
 
@@ -189,7 +173,7 @@ pub struct StartSecretRun {
     pub thread_id: Option<String>,
     /// The caller's project (stored spelling); `None`: no project (global secrets, machines only).
     pub project_path: Option<String>,
-    /// `StartSecretRunRequest` as sent; [`check_start`] validates it.
+    /// The request as sent; [`check_start`] validates it.
     pub body: Value,
     /// The owner approved exactly this call on its card.
     pub approved: Option<SecretRunApproval>,
@@ -218,24 +202,8 @@ struct Span<'n> {
 
 impl Masker {
     /// `bytes` as text, masked. `running`: more may follow, so an end that could be the start of a value is held back. `cut`: bytes before these were
-    /// dropped, so a start that could be the end of a value is dropped too.
+    /// dropped, so a start that could be the end of a value is dropped too. A complete value at either place is masked, not cut.
     pub fn mask(&self, bytes: &[u8], running: bool, cut: bool) -> String {
-        let mut bytes = bytes;
-        // A cut tail may begin inside a value: drop what could be the end of one.
-        if cut && self.max_bytes > 1 {
-            bytes = &bytes[bytes.len().min(self.max_bytes - 1)..];
-        }
-        // A running run's last bytes may be the start of a value whose rest has not arrived.
-        if running {
-            let mut hold = 0;
-            for needle in &self.needles {
-                let longest = (needle.bytes.len() - 1).min(bytes.len());
-                if let Some(size) = (hold + 1..=longest).rev().find(|size| bytes.ends_with(&needle.bytes[..*size])) {
-                    hold = size;
-                }
-            }
-            bytes = &bytes[..bytes.len() - hold];
-        }
         let mut found: Vec<Span> = vec![];
         for needle in &self.needles {
             let mut from = 0;
@@ -253,14 +221,28 @@ impl Masker {
                 _ => spans.push(matched),
             }
         }
+        // A cut tail may begin inside a value: what could be the end of one is not shown.
+        let from = if cut { bytes.len().min(self.max_bytes.saturating_sub(1)) } else { 0 };
+        // A running run's last bytes may be the start of a value whose rest has not arrived.
+        let mut hold = 0;
+        if running {
+            for needle in &self.needles {
+                let longest = (needle.bytes.len() - 1).min(bytes.len());
+                if let Some(size) = (hold + 1..=longest).rev().find(|size| bytes.ends_with(&needle.bytes[..*size])) {
+                    hold = size;
+                }
+            }
+        }
+        let to = from.max(bytes.len() - hold);
+        // Only `from..to` is shown; a complete value reaching over either limit is masked whole, never cut.
         let mut joined: Vec<u8> = vec![];
-        let mut at = 0;
-        for span in &spans {
-            joined.extend_from_slice(&bytes[at..span.start]);
+        let mut at = from;
+        for span in spans.iter().filter(|span| span.end > from && span.start < to) {
+            joined.extend_from_slice(&bytes[at..at.max(span.start)]);
             joined.extend_from_slice(format!("«secret:{}»", span.name).as_bytes());
             at = span.end;
         }
-        joined.extend_from_slice(&bytes[at..]);
+        joined.extend_from_slice(&bytes[at..at.max(to)]);
         // A cut start may also be inside a UTF-8 character.
         let start = if cut { joined.iter().take(3).take_while(|byte| **byte & 0xc0 == 0x80).count() } else { 0 };
         buffer::to_utf8(&joined[start..])
@@ -412,25 +394,21 @@ pub fn check_start(body: &Value) -> Result<CheckedStart> {
     Ok(CheckedStart { names, command: command.to_owned(), machine_id, cwd, env, timeout_minutes })
 }
 
-fn is_inside(root: &str, path: &str) -> bool {
-    let rel = path::relative(root, path);
-    rel.is_empty() || !(rel == ".." || rel.starts_with("../") || path::is_absolute(&rel))
-}
-
 /// The daemon's environment without Orquester's own variables (tokens, paths of its appdir).
 fn default_host_env() -> Env {
     let own = rt::re!(r"^ORQUESTER_", "i");
     process::env().into_iter().filter(|(key, _)| !own.test(key)).collect()
 }
 
-async fn default_host_shell() -> SecretRunHostShell {
+/// The host shell and its arguments that run `command`.
+async fn host_shell(command: &str) -> (&'static str, Vec<String>) {
     for bash in ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"] {
         // No profile or rc file: what runs is the command, not whatever a dotfile says (agents can write those).
         if fs::stat(bash).await.is_ok_and(|stats| stats.is_file()) {
-            return SecretRunHostShell { command: bash.into(), args: Rc::new(|command| ["--noprofile", "--norc", "-c", command].map(str::to_owned).into()) };
+            return (bash, ["--noprofile", "--norc", "-c", command].map(str::to_owned).into());
         }
     }
-    SecretRunHostShell { command: "/bin/sh".into(), args: Rc::new(|command| ["-c", command].map(str::to_owned).into()) }
+    ("/bin/sh", ["-c", command].map(str::to_owned).into())
 }
 
 /// The program and its arguments that run `command` on a machine.
@@ -461,7 +439,7 @@ fn signal_group(pgid: i64, signal: Signal) {
 
 /// 502 `RUN_FAILED`.
 fn not_started(target: &str, reason: &str) -> Error {
-    refused(502, SecretsErrorCode::RunFailed, format!("The command could not be started{target}: {}", str16::slice(reason, 0, 200)))
+    refused(502, SecretsErrorCode::RunFailed, format!("The command could not be started{target}: {}", str16::head(reason, 200)))
 }
 
 /// One run. Shared as `Rc<Run>` with its process listeners and timers.
@@ -495,8 +473,6 @@ pub struct SecretRuns {
     starting: RefCell<IndexMap<String, usize>>,
     /// Host process groups that may still hold secrets: stopped for good at Orquester's stop.
     host_groups: RefCell<IndexSet<i64>>,
-    /// Per box: machine processes to stop (SIGKILL, then release) when its link is back.
-    pending_kills: RefCell<IndexMap<String, IndexSet<String>>>,
     /// Machine runs being started (their process exists before the run is listed): the sweep leaves them alone.
     starting_runs: RefCell<IndexSet<String>>,
     /// Chats that closed: a start that finishes after its chat closed is stopped at once.
@@ -516,7 +492,6 @@ impl SecretRuns {
             runs: RefCell::default(),
             starting: RefCell::default(),
             host_groups: RefCell::default(),
-            pending_kills: RefCell::default(),
             starting_runs: RefCell::default(),
             closed_chats: RefCell::default(),
             links_subscription: RefCell::default(),
@@ -621,10 +596,7 @@ impl SecretRuns {
 
     /// The started run, listed.
     async fn start_process(self: &Rc<Self>, input: &StartSecretRun, checked: &CheckedStart, values: &IndexMap<String, String>) -> Result<Rc<Run>> {
-        let run_id = match &self.deps.new_id {
-            Some(new_id) => new_id(),
-            None => format!("{RUN_ID_PREFIX}{}", base64::encode_url(rt::crypto::random_bytes(12))),
-        };
+        let run_id = format!("{RUN_ID_PREFIX}{}", base64::encode_url(rt::crypto::random_bytes(12)));
         let started_ms = self.clock.now();
         let mut env = checked.env.clone();
         env.extend(values.clone());
@@ -773,7 +745,6 @@ impl SecretRuns {
                 *chunks = vec![tail];
             }
         }
-        wake(run);
     }
 
     /// The run ended (exit) or is ended (cancel, time limit, lost). Idempotent: the first end wins.
@@ -870,7 +841,7 @@ impl SecretRuns {
             let Ok(real) = fs::realpath(&wanted).await else {
                 return Err(invalid("cwd does not exist."));
             };
-            if !is_inside(&root, &real) {
+            if !path::is_inside(&root, &real) {
                 return Err(invalid("On the Orquester host a run's cwd must be inside the chat's project."));
             }
             if !fs::stat(&real).await?.is_directory() {
@@ -878,10 +849,7 @@ impl SecretRuns {
             }
             cwd = real;
         }
-        let shell = match &self.deps.host_shell {
-            Some(host_shell) => host_shell().await?,
-            None => default_host_shell().await,
-        };
+        let (command, args) = host_shell(&checked.command).await;
         let run = Self::new_run(run_id, input, checked, HOST_TARGET_NAME, Some(cwd.clone()), started_ms);
         let mut environment = self.deps.host_env.as_ref().map_or_else(default_host_env, |host_env| host_env());
         environment.extend(env);
@@ -893,7 +861,7 @@ impl SecretRuns {
             detached: true,
             ..Default::default()
         };
-        let child = process::spawn(&shell.command, &(shell.args)(&checked.command), options).map_err(|error| not_started("", error.message()))?;
+        let child = process::spawn(command, &args, options).map_err(|error| not_started("", error.message()))?;
         let Some(pgid) = child.pid else {
             let reason = child.spawned().await.err();
             return Err(not_started("", reason.as_ref().map_or("no process", Error::message)));
@@ -930,58 +898,13 @@ impl SecretRuns {
 
     // A machine
 
-    /// Send `signal` to a machine process; one that cannot be reached now is stopped when its link is back.
-    fn signal_machine(self: &Rc<Self>, connection: &Rc<dyn BoxConnection>, proc_id: &str, signal: Signal) {
-        if !connection.connected() {
-            self.kill_later(connection.box_id(), proc_id);
-            return;
-        }
-        let (this, connection, proc_id) = (self.clone(), connection.clone(), proc_id.to_owned());
-        rt::spawn(async move { this.signal_or_later(&connection, &proc_id, signal).await }).detach();
-    }
-
-    async fn signal_or_later(&self, connection: &Rc<dyn BoxConnection>, proc_id: &str, signal: Signal) {
-        let params = BoxProcSignalParams { proc_id: proc_id.to_owned(), signal: signal.name().to_owned() };
-        if connection.request(box_methods::ProcSignal, params, BoxRequestOptions::default()).await.is_err() {
-            self.kill_later(connection.box_id(), proc_id);
-        }
-    }
-
-    fn kill_later(&self, box_id: &str, proc_id: &str) {
-        self.pending_kills.borrow_mut().entry(box_id.to_owned()).or_default().insert(proc_id.to_owned());
-    }
-
-    /// Free a machine process's buffer (its unmasked output) once it has exited: the machine refuses to release a running one. `proc`: a followed
-    /// handle of it (its exit is awaited), or `None` when it has exited already.
-    fn release_when_exited(self: &Rc<Self>, connection: &Rc<dyn BoxConnection>, proc_id: &str, proc: Option<&Rc<dyn BoxProcess>>) {
-        let Some(proc) = proc.filter(|proc| proc.exit_code().is_none() && proc.signal_code().is_none()) else {
-            release(connection, proc_id);
-            return;
-        };
-        proc.on_error(|_| {});
-        let (link, id) = (connection.clone(), proc_id.to_owned());
-        proc.once_exit(move |_, _| release(&link, &id));
-        // The link dropped first: the next connect's sweep stops and releases it.
-        let (this, box_id, id) = (self.this.clone(), connection.box_id().to_owned(), proc_id.to_owned());
-        proc.once_detached(move || {
-            if let Some(this) = this.upgrade() {
-                this.kill_later(&box_id, &id);
-            }
-        });
-    }
-
     /// A link connected: stop and release every run process there that no run follows or is starting: the ones a stop could not reach, and the ones of
     /// an earlier daemon life.
     async fn sweep(self: Rc<Self>, connection: Rc<dyn BoxConnection>) {
         if self.stopped.get() {
             return;
         }
-        let box_id = connection.box_id();
-        let pending = self.pending_kills.borrow_mut().shift_remove(box_id);
         let Ok(listed) = connection.request(box_methods::ProcList, BoxNoParams {}, BoxRequestOptions::default()).await else {
-            for proc_id in pending.into_iter().flatten() {
-                self.kill_later(box_id, &proc_id);
-            }
             return;
         };
         for proc in listed {
@@ -991,15 +914,14 @@ impl SecretRuns {
                 continue;
             }
             if !proc.running {
-                self.release_when_exited(&connection, proc_id, None);
+                release_when_exited(&connection, proc_id, None);
                 continue;
             }
             // Followed from its end (no output wanted): its exit says when the buffer can go.
-            match connection.attach(proc_id, proc.output_bytes) {
-                Ok(handle) => self.release_when_exited(&connection, proc_id, Some(&handle)),
-                Err(_) => self.kill_later(box_id, proc_id),
+            if let Ok(handle) = connection.attach(proc_id, proc.output_bytes) {
+                release_when_exited(&connection, proc_id, Some(&handle));
             }
-            self.signal_or_later(&connection, proc_id, SIGKILL).await;
+            send_signal(&connection, proc_id, SIGKILL).await;
         }
     }
 
@@ -1072,6 +994,33 @@ impl SecretRuns {
 fn wake(run: &Run) {
     let waiters: Vec<_> = run.waiters.borrow().values().cloned().collect();
     waiters.iter().for_each(|waiter| waiter());
+}
+
+/// Send `signal` to a machine process; one that cannot be reached now is stopped by the next connect's sweep.
+fn signal_machine(connection: &Rc<dyn BoxConnection>, proc_id: &str, signal: Signal) {
+    if connection.connected() {
+        let (connection, proc_id) = (connection.clone(), proc_id.to_owned());
+        rt::spawn(async move { send_signal(&connection, &proc_id, signal).await }).detach();
+    }
+}
+
+/// A failure is ignored.
+async fn send_signal(connection: &Rc<dyn BoxConnection>, proc_id: &str, signal: Signal) {
+    let params = BoxProcSignalParams { proc_id: proc_id.to_owned(), signal: signal.name().to_owned() };
+    _ = connection.request(box_methods::ProcSignal, params, BoxRequestOptions::default()).await;
+}
+
+/// Free a machine process's buffer (its unmasked output) once it has exited: the machine refuses to release a running one. `proc`: a followed handle of
+/// it (its exit is awaited), or `None` when it has exited already.
+fn release_when_exited(connection: &Rc<dyn BoxConnection>, proc_id: &str, proc: Option<&Rc<dyn BoxProcess>>) {
+    let Some(proc) = proc.filter(|proc| proc.exit_code().is_none() && proc.signal_code().is_none()) else {
+        release(connection, proc_id);
+        return;
+    };
+    proc.on_error(|_| {});
+    // When the link drops first, the next connect's sweep stops and releases it.
+    let (link, id) = (connection.clone(), proc_id.to_owned());
+    proc.once_exit(move |_, _| release(&link, &id));
 }
 
 /// Frees an exited machine process's buffer.
@@ -1204,13 +1153,13 @@ impl MachineRun {
             // Its buffer on the machine (unmasked output) is freed once it has exited.
             if self.connection.connected() {
                 let current = self.current.borrow().clone();
-                engine.release_when_exited(&self.connection, &self.run_id, Some(&current));
+                release_when_exited(&self.connection, &self.run_id, Some(&current));
             }
             // Whatever is left of it after the grace period goes.
-            let (this, killer) = (self.clone(), engine.clone());
-            engine.clock.set_timer(Box::new(move || killer.signal_machine(&this.connection, &this.run_id, SIGKILL)), KILL_GRACE_MS);
+            let this = self.clone();
+            engine.clock.set_timer(Box::new(move || signal_machine(&this.connection, &this.run_id, SIGKILL)), KILL_GRACE_MS);
         }
-        engine.signal_machine(&self.connection, &self.run_id, signal);
+        signal_machine(&self.connection, &self.run_id, signal);
     }
 
     /// The engine and the run, while the run is known.
@@ -1264,7 +1213,7 @@ impl MachineRun {
         let (this, clean) = (self.clone(), cleanup.clone());
         let on_error = move |error: &Error| {
             clean();
-            this.lost(&format!("The run failed on {}: {}", this.name, str16::slice(error.message(), 0, 200)));
+            this.lost(&format!("The run failed on {}: {}", this.name, str16::head(error.message(), 200)));
         };
         let (this, clean) = (self.clone(), cleanup.clone());
         let on_detached = move || {
@@ -1296,7 +1245,7 @@ impl MachineRun {
             match this.connection.attach(&this.run_id, this.received.get()) {
                 Ok(proc) => this.follow(proc),
                 Err(error) => {
-                    let reason = str16::slice(error.message(), 0, 200);
+                    let reason = str16::head(error.message(), 200);
                     this.lost(&format!("{} reconnected, but the run could not be followed again: {reason}", this.name));
                 }
             }

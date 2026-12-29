@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 async-trait.workspace = true
 fastify.workspace = true
@@ -17,6 +16,7 @@ orq-agent-profile-adapters-4.workspace = true
 orq-api-5.workspace = true
 orq-boxes-1.workspace = true
 orq-boxes-client-1.workspace = true
+orq-boxes-remote-1.workspace = true
 orq-config-3.workspace = true
 orq-mcp-tools-1.workspace = true
 orq-root-1.workspace = true

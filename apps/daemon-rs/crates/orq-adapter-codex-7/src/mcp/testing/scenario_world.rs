@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/testing/scenario-world.ts
 //!
-//! The scenario world (unified MCP design 2026-10-15 §14.2.11): the daemon's REAL routes and services wired the way the daemon wires them, on two
+//! The scenario world: the daemon's REAL routes and services wired the way the daemon wires them, on two
 //! in-process Fastify apps (the unix-socket one, `local`: the chat transport, the manifest and reply-subscription routes; and the remote HTTP one,
 //! `remote`: the external `/mcp`, the GUI's routes, socket-trusted fields stripped), over a FAKE agent host: chat tabs, threads, turns and provider
 //! snapshots held in memory and served on the same paths the daemon's chat proxy serves them.
@@ -18,9 +18,10 @@ use fastify::{Fastify, FastifyOptions, Inject, Payload, Reply};
 use indexmap::{IndexMap, IndexSet};
 use mcp_sdk::types::CallToolResult;
 use orq_agent_chat_1::agent_chat::lineage::{LineageService, LineageServiceOptions, LineageSessions};
+use orq_agent_chat_2::agent_chat::route_support::pattern;
 use orq_agent_chat_5::agent_chat::service::{CreatedChildLink, created_child_lineage};
 use orq_agent_chat_6::agent_chat::lineage_routes::{
-    LineageRouteDeps, ReplySubscriptionRouteDeps, gate_session_create_body, principal_of, register_lineage_routes, register_reply_subscription_routes,
+    LineageRouteDeps, ReplySubscriptionRouteDeps, register_lineage_routes, register_reply_subscription_routes,
 };
 use orq_agent_chat_6::agent_chat::replies::{ReplyRouter, ReplyRouterOptions};
 use orq_agent_host_support_1::agent_host::host_protocol::{SessionToolsRefreshApplied, SessionToolsRefreshResponse, daemon_routes_for_host};
@@ -33,6 +34,7 @@ use orq_agent_profile_2::agent_profile::routes::{AgentProfileRouteDeps, register
 use orq_agent_profile_2::agent_profile::service::{AgentInstallInfo, AgentProfileService, AgentProfileServiceOptions};
 use orq_agent_profile_adapters_2::agent_profile::adapters::claude::{ClaudeProfileAdapter, ClaudeProfileAdapterDeps};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileAdapter, ProfileAdapterContext, ProfileLogger};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_1::agent_profile::infra::backups::{ProfileBackups, ProfileBackupsOptions};
 use orq_agent_profile_infra_2::agent_profile::infra::stash::{ProfileStash, ProfileStashOptions};
 use orq_api_5::api_pkg::{
@@ -69,12 +71,13 @@ use orq_root_2::usage_chat_threads::{ChatThreadUsageScanner, ChatThreadUsageScan
 use orq_root_2::usage_tokens::{UsageTokensScanner, UsageTokensScannerOptions};
 use orq_root_3::broadcaster::{Broadcaster, sink};
 use orq_root_3::git::GitService;
+use orq_root_3::recent_projects::describe_project_path;
 use orq_root_3::saved_prompts::{SavedPromptRoutesDeps, SavedPromptsService, SavedPromptsServiceOptions, register_saved_prompt_routes};
 use orq_session_profiles_1::session_profiles::store::{SessionProfileStore, SessionProfileStoreOptions};
 use orq_session_profiles_3::session_profiles::launch::SessionProfileNames;
 use orq_session_profiles_3::session_profiles::service::{SessionProfileService, SessionProfileServiceOptions};
 use orq_workflows_1::workflows::contracts::SavedPromptBody;
-use orq_workflows_2::workflows::routes::{WorkflowRouteDeps, register_workflow_routes};
+use orq_workflows_2::workflows::routes::{ProjectPathTarget, WorkflowRouteDeps, register_workflow_routes};
 use orq_workflows_2::workflows::run_store::{FileRunStore, RunStoreOptions};
 use orq_workflows_2::workflows::secrets::{WorkflowSecretsService, WorkflowSecretsServiceOptions};
 use orq_workflows_2::workflows::service::{WorkflowEventsInput, WorkflowService, WorkflowServiceOptions, publish_workflow_events};
@@ -85,10 +88,10 @@ use orq_workflows_testing_1::workflows::testing::fakes::silent_logger;
 use rt::console::silent;
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions};
-use rt::path::{dirname, join};
+use rt::path::join;
 use rt::promise::{Deferred, race};
 use rt::time::now_ms;
-use rt::{Error, LocalBoxFuture, Promise, Result, json as js, num, os, str16, uri};
+use rt::{Env, Error, LocalBoxFuture, Promise, Result, json as js, num, os, str16};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
@@ -199,9 +202,6 @@ pub struct ChatSeed {
 pub struct SettleOptions {
     pub token_usage: Option<TurnTokenUsage>,
     pub total_cost_usd: Option<f64>,
-    pub model: Option<String>,
-    /// Default: completed.
-    pub state: Option<TurnState>,
 }
 
 /// A turn posted to a chat.
@@ -211,15 +211,7 @@ pub struct FakePost {
     pub body: Value,
 }
 
-/// A manifest pushed to the host.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FakePush {
-    pub thread_id: String,
-    pub tools: Vec<String>,
-    pub deny: Vec<String>,
-}
-
-/// `AgentChatService::create_session`'s Agent Profile check (spec 2026-10-18 §5.5): a create naming a profile the store does not hold is refused
+/// `AgentChatService::create_session`'s Agent Profile check: a create naming a profile the store does not hold is refused
 /// `PROFILE_NOT_FOUND`; `not_ready` names profiles whose preparation fails (`PROFILE_NOT_READY`), with the reason.
 pub struct FakeHostProfiles {
     pub exists: Rc<dyn Fn(&str) -> LocalBoxFuture<'static, bool>>,
@@ -252,8 +244,6 @@ pub struct FakeHost {
     pub unattended: RefCell<IndexSet<String>>,
     /// Every accepted turn post, in order.
     pub posts: RefCell<Vec<FakePost>>,
-    /// Manifests pushed to the host (applied in-session).
-    pub pushes: RefCell<Vec<FakePush>>,
     /// Set by the world.
     pub profiles: RefCell<Option<Rc<FakeHostProfiles>>>,
     receipts: RefCell<IndexMap<String, FakeReceipt>>,
@@ -269,7 +259,6 @@ impl FakeHost {
             threads: RefCell::default(),
             unattended: RefCell::default(),
             posts: RefCell::default(),
-            pushes: RefCell::default(),
             profiles: RefCell::default(),
             receipts: RefCell::default(),
             post_waiters: RefCell::default(),
@@ -457,16 +446,13 @@ impl FakeHost {
             let mut threads = self.threads.borrow_mut();
             let thread = &mut threads[id];
             let turn = thread.turns.iter_mut().find(|turn| matches!(turn.state, TurnState::Running | TurnState::Pending)).expect("a running turn");
-            turn.state = opts.state.unwrap_or(TurnState::Completed);
+            turn.state = TurnState::Completed;
             turn.completed_at = Some("t".to_owned());
             if opts.token_usage.is_some() {
                 turn.token_usage = opts.token_usage;
             }
             if opts.total_cost_usd.is_some() {
                 turn.total_cost_usd = opts.total_cost_usd;
-            }
-            if let Some(model) = opts.model.filter(|model| !model.is_empty()) {
-                turn.model = Some(model);
             }
             let turn_id = turn.turn_id.clone();
             let item = json!({
@@ -509,8 +495,7 @@ impl FakeHost {
         app.post("/api/sessions", move |request, reply| {
             let this = this.clone();
             async move {
-                // Defence in depth: the real route's gate already ran in the preHandler.
-                let body = gate_session_create_body(request.body_value().unwrap_or_default(), principal_of(&request).as_ref());
+                let body = request.body_value().unwrap_or_default();
                 this.create_session(&body, &reply).await
             }
         });
@@ -547,7 +532,7 @@ impl FakeHost {
             async move { Ok(providers) }
         });
         let this = self.clone();
-        app.get(&pattern(agent_chat_routes::thread(":id")), move |request, reply| {
+        app.get(&pattern(&agent_chat_routes::thread(":id")), move |request, reply| {
             let id = request.param("id");
             let thread = this.threads.borrow().get(id).cloned();
             let answer = match (thread, request.query_str("after")) {
@@ -563,7 +548,7 @@ impl FakeHost {
         });
         // The head, as the daemon derives it from a snapshot (its fallback for a host without `/head`).
         let this = self.clone();
-        app.get(&pattern(agent_chat_routes::thread_head(":id")), move |request, reply| {
+        app.get(&pattern(&agent_chat_routes::thread_head(":id")), move |request, reply| {
             let id = request.param("id");
             let known = this.threads.borrow().contains_key(id);
             let answer = if known {
@@ -574,12 +559,12 @@ impl FakeHost {
             async move { answer }
         });
         let this = self.clone();
-        app.post(&pattern(agent_chat_routes::turn(":id")), move |request, reply| {
+        app.post(&pattern(&agent_chat_routes::turn(":id")), move |request, reply| {
             let answer = this.take_turn(request.param("id"), request.body_value().unwrap_or_default(), &reply);
             async move { answer }
         });
         let this = self.clone();
-        app.post(&pattern(agent_chat_routes::interrupt(":id")), move |request, reply| {
+        app.post(&pattern(&agent_chat_routes::interrupt(":id")), move |request, reply| {
             let id = request.param("id");
             let interrupted = this.threads.borrow_mut().get_mut(id).map(|thread| {
                 let running = thread.turns.iter_mut().find(|turn| matches!(turn.state, TurnState::Running | TurnState::Pending));
@@ -737,10 +722,6 @@ impl FakeHost {
 }
 fn not_found(reply: &Reply) -> Result<Payload> {
     reply.code(404).send(json!({ "error": { "code": "THREAD_NOT_FOUND", "message": "No chat session with that id." } }))
-}
-/// A route built from `":id"`, its colon as the router reads it.
-fn pattern(route: String) -> String {
-    uri::decode_uri_component(&route).unwrap_or(route)
 }
 impl LineageSessions for FakeHost {
     fn get(&self, id: &str) -> Option<SessionSummary> {
@@ -900,7 +881,6 @@ pub struct ScenarioWorld {
     pub saved_prompts: Rc<SavedPromptsService>,
     pub workflows: ScenarioWorkflows,
     pub agent_profile: Rc<AgentProfileService>,
-    pub session_profiles: Rc<SessionProfileService>,
     pub lineage: Rc<LineageService>,
     pub router: Rc<ReplyRouter>,
     pub refresher: Rc<SessionToolsRefresher>,
@@ -1108,14 +1088,10 @@ impl Listings {
         [git_account("acct-jasper", "JasperDev (GitHub)", "jasperdev"), git_account("acct-acme", "Acme Bot (GitHub)", "acme-bot")]
     }
     fn workspaces(&self) -> Value {
-        let accounts = Self::accounts();
         let row = |(name, projects): (&String, &Vec<String>)| {
-            let id = self.seed.git_accounts.get(name);
-            let account = accounts.iter().find(|row| id.is_some_and(|id| row["id"] == **id));
             json!({
-                "name": name, "path": join(&[&self.workspaces_dir, name]), "projectCount": projects.len(), "gitAccountId": id,
-                "gitAccount": account.map(|account| json!({ "label": account["label"], "login": account["login"], "provider": account["provider"] })),
-                "isArchived": false,
+                "name": name, "path": join(&[&self.workspaces_dir, name]), "projectCount": projects.len(),
+                "gitAccountId": self.seed.git_accounts.get(name), "isArchived": false,
             })
         };
         self.seed.projects.iter().map(row).collect()
@@ -1214,7 +1190,13 @@ impl Shared {
                     let saved_prompts = self.saved_prompts.clone();
                     Rc::new(move || saved_prompts.all_ids())
                 },
-                project_path_filter: None,
+                project_path_filter: {
+                    let root = self.workspaces.workspaces_dir.clone();
+                    Rc::new(move |path| {
+                        let described = describe_project_path(&root, path)?;
+                        Some(ProjectPathTarget { path: join(&[&root, &described.workspace, &described.name]), workspace: described.workspace })
+                    })
+                },
                 projects: None,
                 agent_catalog_ready: Some({
                     let catalog_ref = self.catalog_ref.clone();
@@ -1245,9 +1227,9 @@ impl Shared {
                 mode,
                 current: Some({
                     let agent_profile = self.agent_profile.clone();
-                    Rc::new(move |agent, id| {
+                    Rc::new(move |agent, id, replaced| {
                         let agent_profile = agent_profile.clone();
-                        Box::pin(async move { agent_profile.mcp_candidate(agent, &id).await })
+                        Box::pin(async move { agent_profile.mcp_candidate(agent, &id, &replaced).await })
                     })
                 }),
             },
@@ -1317,15 +1299,7 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
             fs::mkdir(&join(&[&workspaces_dir, workspace, project]), MkdirOptions::RECURSIVE).await?;
         }
     }
-    let homes = AgentHomes {
-        home: home.clone(),
-        claude_dir: join(&[&home, ".claude"]),
-        claude_json: join(&[&home, ".claude.json"]),
-        codex_home: join(&[&home, ".codex"]),
-        grok_home: join(&[&home, ".grok"]),
-        opencode_dir: join(&[&home, ".config", "opencode"]),
-        agents_skills_dir: join(&[&home, ".agents", "skills"]),
-    };
+    let homes = resolve_agent_homes(&Env::new(), Some(&home));
     fs::mkdir(&homes.claude_dir, MkdirOptions::RECURSIVE).await?;
     let the_workspaces_dir: Rc<dyn Fn() -> String> = {
         let dir = workspaces_dir.clone();
@@ -1393,7 +1367,6 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         api: internal.clone(),
         project_exists: Some(Rc::new(fs::sync::exists)),
         logger: Some(silent()),
-        clock: None,
         // A card the test never answers ends in a minute, not the production 30: no scenario can hang.
         timeout_ms: Some(60_000),
     });
@@ -1598,13 +1571,7 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         secrets_available: None,
         knowledge_for_session: None,
         api: internal.clone(),
-        push_to_host: {
-            let host = host.clone();
-            Rc::new(move |thread_id, manifest| {
-                host.pushes.borrow_mut().push(FakePush { thread_id, tools: manifest.tools, deny: manifest.deny });
-                Box::pin(async { Ok(Some(SessionToolsRefreshResponse { applied: SessionToolsRefreshApplied::Live })) })
-            })
-        },
+        push_to_host: Rc::new(|_, _| Box::pin(async { Ok(Some(SessionToolsRefreshResponse { applied: SessionToolsRefreshApplied::Live })) })),
         now: None,
         pointing_read_timeout_ms: None,
         sessions_read_timeout_ms: None,
@@ -1645,7 +1612,7 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         workflows: ScenarioWorkflows { service, run_store, secrets, daemon: daemon.clone() },
         catalog_ref,
         agent_profile: agent_profile.clone(),
-        session_profiles: session_profiles.clone(),
+        session_profiles,
         imports_dir: agent_profile_imports_dir(&appdir),
         detector,
     };
@@ -1726,7 +1693,6 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         saved_prompts,
         workflows: shared.workflows,
         agent_profile,
-        session_profiles,
         lineage,
         router,
         refresher,
@@ -1741,12 +1707,6 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         rpc: Cell::new(0),
         closed: Cell::new(false),
     }))
-}
-
-/// A file under the world's home, its directories made.
-pub async fn write_home_file(path: &str, text: &str) -> Result<()> {
-    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await?;
-    fs::write_file(path, text).await
 }
 
 /// A tool result's structured content; null when it has none. Indexing it answers null for a missing field.

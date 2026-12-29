@@ -1,15 +1,12 @@
 /**
- * The composer's Agent Profile chip (agent profiles spec §5.3), between the
- * permission / plan controls and the account chip: the thread's profile icon
- * and name, or "Global". Its menu lists Global, a separator, then every
- * profile with its counts; a profile not ready for this chat's agent
- * (preparing, or preparing it failed) is disabled with the reason as its
- * second line. Picking one switches the running chat — the agent restarts
- * with it and the conversation is kept — and the menu says so in one line.
- * Global is reported even when the chat is already Global: it still clears
- * the agent's remembered profile (the caller does not switch the chat then).
+ * The composer's Agent Profile chip: the chosen profile's icon and name, in the
+ * row only while one is chosen; otherwise the "+" menu names it. The menu, here
+ * and there, lists Global, a separator, then every profile with its counts; one
+ * not ready for this chat's agent is disabled with the reason as its second
+ * line. Picking one switches the running chat: the agent restarts with it and
+ * the conversation is kept.
  *
- * Gated like the account chip: only while the thread is idle.
+ * Only while the thread is idle, unlike the account picker.
  */
 
 import React from "react";
@@ -102,7 +99,7 @@ export function ProfileChip(props: ProfileChipProps): React.ReactElement {
   );
 }
 
-/** The choices themselves: the chip's menu, and a page of the "+" menu while the chat is Global. */
+/** The choices themselves: the chip's menu, and a page of the "+" menu. */
 export function ProfileMenu({
   agent,
   profiles,

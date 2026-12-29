@@ -3,9 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { KnowledgeCollection, KnowledgeEntry, KnowledgeEntryMeta } from "@orquester/api";
+import { EMBEDDING_MODEL } from "../install/pins.ts";
 import type { KnowledgeEntryChange, KnowledgeVectorThresholds } from "../ports.ts";
 import { knowledgeContentHash } from "../store/normalize.ts";
-import type { KnowledgeEmbedKind, KnowledgeEmbedder, KnowledgeEmbedderSource } from "./embedder.ts";
+import { OnnxSentenceEmbedder, type KnowledgeEmbedKind, type KnowledgeEmbedder, type KnowledgeEmbedderSource } from "./embedder.ts";
 import type { KnowledgeGraph } from "./graph.ts";
 import type { KnowledgeSearchStore } from "./search.ts";
 
@@ -214,6 +215,18 @@ export function edge(id: string, from: string, to: string, sourceFiles: string[]
   };
 }
 
+/** A seeded generator of numbers in [0, 1). */
+export function prng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+
+/** The `n`th id of a fixture corpus: `prefix` and `width` digits. */
+export const recordId = (prefix: string, n: number, width: number): string => `${prefix}${n.toString(32).padStart(width, "0")}`;
+
 /** Process CPU excludes time descheduled by other test workers or a busy host. */
 export const cpu = (): number => { const { user, system } = process.cpuUsage(); return (user + system) / 1_000; };
 
@@ -223,4 +236,17 @@ export function workClock(t: TestContext, checksPerSlice: number): void {
   const now = performance.now;
   performance.now = () => Math.floor(++checks / checksPerSlice) * 40;
   t.after(() => { performance.now = now; });
+}
+
+/** The pinned model over the files in `modelDir`. */
+export function pinned(modelDir: string): OnnxSentenceEmbedder {
+  return new OnnxSentenceEmbedder({
+    modelDir,
+    modelId: EMBEDDING_MODEL.id,
+    dimensions: EMBEDDING_MODEL.dimensions,
+    maxTokens: EMBEDDING_MODEL.maxTokens,
+    queryPrefix: EMBEDDING_MODEL.queryPrefix,
+    passagePrefix: EMBEDDING_MODEL.passagePrefix,
+    thresholds: EMBEDDING_MODEL.thresholds
+  });
 }

@@ -4,8 +4,9 @@ import { mkdtemp,mkdir,rm,symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { boxPathMapFor, hostToBoxPath } from "@orquester/api";
-import { resolveProject } from "./addressing.ts";
+import { projectNamesFor, resolveProject } from "./addressing.ts";
 import type { ThreadCaller } from "./catalog/contract.ts";
+import { testCaller } from "./catalog/approval-double.ts";
 
 async function sandbox() {
   const root = await mkdtemp(join(tmpdir(), "mcp-addr-"));
@@ -22,20 +23,25 @@ test("an absolute path inside the sandbox resolves and is normalised; names are 
   assert.deepEqual(r, { workspace: "acme", name: "api", path: join(s.api.workspacesDir, "acme", "api") });
 });
 
-test("a Windows box chat's C:\\orq\\… project path resolves as its host path; ws/project and host paths as for everyone; a host chat's C:\\… is no project", async (t) => {
+test("a Windows box chat's C:\\orq\\… or /c/orq/… project path resolves as its host path; ws/project and host paths as for everyone; a host chat's C:\\… is no project", async (t) => {
   const s = await sandbox(); t.after(() => rm(s.root, { recursive: true, force: true }));
   const project = { workspace: "acme", name: "api", path: join(s.api.workspacesDir, "acme", "api") };
-  const host: ThreadCaller = {
-    kind: "thread", threadId: "me", title: "Me", projectPath: project.path, workspace: "acme", cwd: project.path, agentId: "claude", callId: "c1",
-    runtimeMode: "auto", planning: false, workflowOwned: false, exchange: null
-  };
+  const host = testCaller({ projectPath: project.path, workspace: "acme", cwd: project.path, runtimeMode: "auto" });
   const windows: ThreadCaller = { ...host, boxPaths: boxPathMapFor("win32") };
   const boxed = hostToBoxPath(boxPathMapFor("win32"), project.path);
-  for (const input of [boxed, `c:${boxed.slice(2).replace(/\\/g, "/")}\\`, "acme/api", project.path]) {
+  const slashed = boxed.slice(2).replace(/\\/g, "/");
+  for (const input of [boxed, `c:${slashed}\\`, `/c${slashed}`, `/cygdrive/c${slashed}/`, "acme/api", project.path, `${project.path}/`]) {
     assert.deepEqual(await resolveProject(s.api, input, windows), project, input);
   }
   await assert.rejects(resolveProject(s.api, "D:\\acme\\api", windows), (e: { code: string }) => e.code === "PERMISSION_DENIED");
   await assert.rejects(resolveProject(s.api, boxed, host), (e: { code: string }) => e.code === "PROJECT_NOT_FOUND");
+});
+
+test("a directory under the root whose name begins with two dots is inside it; the root's parent is not", () => {
+  const names = (path: string) => { const { workspace, name } = projectNamesFor(path, "/w"); return [workspace, name]; };
+  assert.deepEqual(names("/w/..cache/api"), ["..cache", "api"]);
+  assert.deepEqual(names("/w/../x/y"), [null, null]);
+  assert.deepEqual(names("/x"), [null, null]);
 });
 
 test("missing project, bad names and escapes are refused with codes", async (t) => {

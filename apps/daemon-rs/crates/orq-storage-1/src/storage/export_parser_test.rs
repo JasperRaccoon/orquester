@@ -61,6 +61,22 @@ async fn totals_come_from_the_children_and_small_entries_fold() {
     assert_eq!(*child(&a, "big").borrow(), big);
 }
 
+/// a small unreadable directory is kept with the small directories that lead to it
+#[rt::test]
+async fn a_small_unreadable_directory_is_kept_with_the_ones_that_lead_to_it() {
+    let text = concat!(
+        r#"[1,2,{},[{"name":"/etc","asize":0,"dsize":8192},"#,
+        r#"[{"name":"ssl","asize":0,"dsize":8192},{"name":"cnf","asize":10,"dsize":4096},"#,
+        r#"[{"name":"private","asize":0,"dsize":4096,"read_error":true}]]]]"#,
+    );
+    let scan = parse(text, 1024 * 1024).await.unwrap();
+    assert_eq!(scan.unreadable_dirs, 1);
+    let ssl = child(&scan.root, "ssl");
+    assert!(child(&ssl, "private").borrow().unreadable);
+    assert_eq!(ssl.borrow().smaller, Some(SmallerEntries { size: 4096, apparent: 10, items: 1 }));
+    assert_eq!(scan.root.borrow().smaller, None);
+}
+
 /// names decode every JSON escape and raw UTF-8, whatever the chunk boundaries
 #[rt::test]
 async fn names_decode_every_escape_whatever_the_chunk_boundaries() {

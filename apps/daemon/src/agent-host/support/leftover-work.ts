@@ -1,7 +1,6 @@
 /**
  * Agent host — the user's work a provider's earlier launches of one thread
- * left running, remembered until the USER ends the thread's session
- * (AGENTS.md, "What a Grok CLI starts outlives it").
+ * left running, remembered until the USER ends the thread's session.
  *
  * A Grok session's end stops the work its agent started — its shells, the
  * dev servers they run — only when the user ends it: at a deploy, a restart or
@@ -25,11 +24,10 @@
  * every marked orphan whatever this file says.
  */
 
-import { randomUUID } from "node:crypto";
-import { open, rename, rm } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { rm } from "node:fs/promises";
 
-import { readFileOrNull } from "../store/files.ts";
+import { KeyedQueue } from "../../keyed-queue.ts";
+import { readFileOrNull, replaceFile } from "../store/files.ts";
 import {
   stopLeftoverProcesses,
   type LeftoverSweepResult,
@@ -112,61 +110,23 @@ export async function readLeftoverWork(path: string): Promise<LeftoverLaunch[]> 
 }
 
 /**
- * Rewrite `path` atomically (a sibling temp, fsync, rename over, 0600) ONLY
- * while its directory — the thread's — exists: `false`, having written
- * nothing, once the store deleted the thread. `atomicWriteFile` creates the
- * directory it writes into, and a record landing after a closed tab's
- * deletion recreated the thread's directory: a ghost the store's
- * `listThreads` would list at the next boot.
+ * {@link replaceFile}, doing nothing once the thread's directory is gone.
+ * `atomicWriteFile` would create it again: a record landing after a closed
+ * tab's deletion would raise a ghost thread the store's `listThreads` lists
+ * at the next boot.
  */
-async function writeIntoExistingDir(path: string, contents: string): Promise<boolean> {
-  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
-  let handle;
+async function writeIntoExistingDir(path: string, contents: string): Promise<void> {
   try {
-    handle = await open(tmp, "wx", 0o600);
+    await replaceFile(path, contents);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return false;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
     }
-    throw error;
   }
-  try {
-    await handle.writeFile(contents, "utf8");
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
-    await rename(tmp, path);
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
-  return true;
 }
 
 /** One writer per file at a time: a record and a sweep of one thread never interleave. */
-const chains = new Map<string, Promise<unknown>>();
-
-async function serialised<T>(path: string, work: () => Promise<T>): Promise<T> {
-  const previous = chains.get(path) ?? Promise.resolve();
-  const next = previous.then(work, work);
-  const settled = next.then(
-    () => undefined,
-    () => undefined
-  );
-  chains.set(path, settled);
-  try {
-    return await next;
-  } finally {
-    if (chains.get(path) === settled) {
-      chains.delete(path);
-    }
-  }
-}
+const writes = new KeyedQueue();
 
 /**
  * Remember a launch's task sessions: merged with what the launch recorded
@@ -175,7 +135,7 @@ async function serialised<T>(path: string, work: () => Promise<T>): Promise<T> {
  * directory that still exists ({@link writeIntoExistingDir}).
  */
 export async function recordLeftoverWork(path: string, launch: LeftoverLaunch): Promise<void> {
-  await serialised(path, async () => {
+  await writes.run(path, async () => {
     const launches = await readLeftoverWork(path);
     const previous = launches.find((entry) => entry.launchId === launch.launchId);
     const sessions = new Map<number, RecordedSession>();
@@ -206,20 +166,15 @@ export async function sweepLeftoverWork(
   path: string,
   options: Omit<StopLeftoversOptions, "launchId" | "sessions"> = {}
 ): Promise<LeftoverSweepResult> {
-  return await serialised(path, async () => {
+  return await writes.run(path, async () => {
     // Every launch at once: each sweep may wait out a SIGTERM grace and then a
     // SIGKILL's, and one after another eight launches kept a closing tab
     // waiting eight times as long. Their processes are disjoint — each sweep
     // takes only its own launch's marker — so nothing is signalled twice.
     const results = await Promise.all(
-      (await readLeftoverWork(path)).map(async (launch) => {
-        try {
-          return await stopLeftoverProcesses({ ...options, launchId: launch.launchId, sessions: launch.sessions });
-        } catch {
-          // One launch that cannot be swept never keeps the others running.
-          return { found: 0, terminated: 0, killed: 0 };
-        }
-      })
+      (await readLeftoverWork(path)).map((launch) =>
+        stopLeftoverProcesses({ ...options, launchId: launch.launchId, sessions: launch.sessions })
+      )
     );
     await rm(path, { force: true }).catch(() => undefined);
     return results.reduce(

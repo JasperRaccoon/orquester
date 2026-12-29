@@ -49,10 +49,15 @@ import puppeteer, { type Browser, type ConnectionTransport } from "puppeteer-cor
 import { WebSocket } from "ws";
 
 import type { BoxDetachedProcInfo } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { StoredBox } from "@orquester/config";
 
+import { abortable } from "../../../abortable.ts";
 import { BrowserError, isRetryableSandboxFailure, type BrowserChrome, type RemoteChromeLauncher } from "../../../browsers.ts";
+import { errorText } from "../../../error-text.ts";
+import { KeyedQueue } from "../../../keyed-queue.ts";
 import type { BoxConnection, BoxHostForward, BoxHub, BoxProcess, BoxRegistry } from "../../contracts.ts";
+import { toBuffer } from "../../../ws-data.ts";
 
 /** What the GUI installer (`remote/gui`) hands back for a box. */
 export interface BoxBrowserRuntime {
@@ -84,8 +89,6 @@ export interface BoxBrowsersDeps {
   reconnectDeadlineMs?: number;
   /** Deadline for a stopping Chromium to exit before it is SIGKILLed (and again after). Default 5 s. */
   exitDeadlineMs?: number;
-  /** Largest CDP message accepted from a box Chromium. Default {@link BOX_CDP_MAX_PAYLOAD}. */
-  cdpMaxPayload?: number;
 }
 
 /** Every detached Chromium process this module starts has an id with this prefix. */
@@ -159,9 +162,15 @@ function boxChromiumArgs(profileDir: string, noSandbox: boolean): string[] {
  * A CDP transport over `ws` with a message size cap and a handshake deadline (puppeteer's own
  * allows 256 MiB messages and waits on the handshake without one).
  */
-export function connectBoundedTransport(url: string, maxPayload: number, handshakeTimeout = CDP_HANDSHAKE_DEADLINE_MS): Promise<ConnectionTransport> {
+export function connectBoundedTransport(url: string, maxPayload: number): Promise<ConnectionTransport> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, [], { perMessageDeflate: false, allowSynchronousEvents: false, maxPayload, handshakeTimeout, followRedirects: false });
+    const ws = new WebSocket(url, [], {
+      perMessageDeflate: false,
+      allowSynchronousEvents: false,
+      maxPayload,
+      handshakeTimeout: CDP_HANDSHAKE_DEADLINE_MS,
+      followRedirects: false
+    });
     const transport: ConnectionTransport = {
       send: (message) => {
         if (ws.readyState === WebSocket.OPEN) ws.send(message);
@@ -169,18 +178,13 @@ export function connectBoundedTransport(url: string, maxPayload: number, handsha
       close: () => ws.close()
     };
     ws.on("message", (data: WebSocket.RawData) => {
-      const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
-      transport.onmessage?.(bytes.toString("utf8"));
+      transport.onmessage?.(toBuffer(data).toString("utf8"));
     });
     ws.on("close", () => transport.onclose?.());
     ws.once("open", () => resolve(transport));
     // Before open: the connect fails. After: a close follows (an oversized message is a 1009).
     ws.on("error", (error) => reject(error));
   });
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isGuiUnavailable(error: unknown): error is Error & { hint?: string | null } {
@@ -252,25 +256,8 @@ function cancelled(): BrowserError {
  * then unused, and handed to `dispose` (a socket or forward nobody will close otherwise).
  */
 function unlessAborted<T>(promise: Promise<T>, signal: AbortSignal, dispose?: (value: T) => void): Promise<T> {
-  if (signal.aborted) {
-    if (dispose) promise.then(dispose, () => undefined);
-    return Promise.reject(cancelled());
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(cancelled());
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        if (signal.aborted) dispose?.(value);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      }
-    );
-  });
+  void promise.then((value) => (signal.aborted ? dispose?.(value) : undefined), () => undefined);
+  return abortable(promise, signal, cancelled);
 }
 
 /** A start that failed; `ended` says whether its process is known to be gone (or never ran). */
@@ -298,20 +285,20 @@ export class BoxBrowsers {
    * crashed) while `BrowserManager` already relaunches: the new one waits for the old one's end.
    */
   private readonly closingByProject = new Map<string, Set<Promise<void>>>();
-  /** In-flight leftover sweeps per box, so a launch waits for one already running. */
-  private readonly sweeping = new Map<string, Promise<void>>();
+  /** Starts under way, until their Chromium is tracked or torn down. */
+  private readonly starting = new Set<Promise<BoxChrome>>();
+  /** One leftover sweep at a time per box, so a launch waits for one already running. */
+  private readonly sweeping = new KeyedQueue();
   private readonly unsubscribe: (() => void)[] = [];
   private readonly stopping = new AbortController();
   private readonly launchDeadlineMs: number;
   private readonly reconnectDeadlineMs: number;
   private readonly exitDeadlineMs: number;
-  private readonly cdpMaxPayload: number;
 
   constructor(private readonly deps: BoxBrowsersDeps) {
     this.launchDeadlineMs = deps.launchDeadlineMs ?? DEFAULT_LAUNCH_DEADLINE_MS;
     this.reconnectDeadlineMs = deps.reconnectDeadlineMs ?? DEFAULT_RECONNECT_DEADLINE_MS;
     this.exitDeadlineMs = deps.exitDeadlineMs ?? DEFAULT_EXIT_DEADLINE_MS;
-    this.cdpMaxPayload = deps.cdpMaxPayload ?? BOX_CDP_MAX_PAYLOAD;
     this.unsubscribe.push(
       // A box back on its link: what a dropped link or a crashed daemon left running there goes.
       deps.hub.onConnectionChange((boxId, connected) => {
@@ -349,7 +336,12 @@ export class BoxBrowsers {
   async stop(): Promise<void> {
     this.stopping.abort();
     for (const off of this.unsubscribe.splice(0)) off();
-    await Promise.all([...this.live.keys()].map((boxId) => this.closeBox(boxId)));
+    // A start the abort just cancelled and a close already under way still need the links for their kill.
+    await Promise.all([
+      Promise.allSettled(this.starting),
+      ...[...this.closingByProject.values()].flatMap((closing) => [...closing]),
+      ...[...this.live.keys()].map((boxId) => this.closeBox(boxId))
+    ]);
   }
 
   /**
@@ -384,7 +376,7 @@ export class BoxBrowsers {
     }
     const progress = (line: string): void => {
       const text = line.trim();
-      if (text && !signal.aborted) onProgress(text.slice(0, PROGRESS_MAX_CHARS));
+      if (text && !signal.aborted) onProgress(headChars(text, PROGRESS_MAX_CHARS));
     };
     let connection = location.connection ?? this.deps.hub.get(boxId);
     if (!connection?.connected) {
@@ -421,8 +413,15 @@ export class BoxBrowsers {
     if (signal.aborted) throw cancelled();
 
     progress("Starting Chromium in the VM…");
-    const start = (sandboxed: boolean): Promise<BoxChrome> =>
-      this.start(connection, boxId, hash, runtime.chromiumPath, profileDir, sandboxed, signal);
+    const start = async (sandboxed: boolean): Promise<BoxChrome> => {
+      const run = this.start(connection, boxId, hash, runtime.chromiumPath, profileDir, sandboxed, signal);
+      this.starting.add(run);
+      try {
+        return await run;
+      } finally {
+        this.starting.delete(run);
+      }
+    };
     try {
       if (runtime.noSandbox) return await start(false);
       try {
@@ -515,7 +514,7 @@ export class BoxBrowsers {
       forward = await unlessAborted(connection.forwardToHost(endpoint.port), signal, (late) => void late.close().catch(() => undefined));
       const hostPort = forward.hostPort;
       transport = await unlessAborted(
-        connectBoundedTransport(`ws://127.0.0.1:${hostPort}${endpoint.path}`, this.cdpMaxPayload),
+        connectBoundedTransport(`ws://127.0.0.1:${hostPort}${endpoint.path}`, BOX_CDP_MAX_PAYLOAD),
         signal,
         (late) => late.close()
       );
@@ -565,8 +564,7 @@ export class BoxBrowsers {
         else resolve(endpoint!);
       };
       const tailText = (): string => (tail.trim() ? `: ${tail.trim().slice(-STDERR_TAIL_CHARS)}` : "");
-      const onData = (chunk: Buffer | string): void => {
-        const text = String(chunk);
+      const onData = (text: string): void => {
         tail = (tail + text).slice(-STDERR_TAIL_CHARS);
         pending += text;
         const lines = pending.split("\n");
@@ -594,7 +592,7 @@ export class BoxBrowsers {
         return;
       }
       signal.addEventListener("abort", onAbort, { once: true });
-      proc.stderr.on("data", onData);
+      proc.stderr.setEncoding("utf8").on("data", onData);
       proc.on("exit", onExit);
       proc.on("error", onError);
       proc.on("detached", onDetached);
@@ -678,7 +676,8 @@ export class BoxBrowsers {
     try {
       if (browser?.connected) await withDeadline(browser.close(), this.exitDeadlineMs).catch(() => undefined);
       if (proc && connection.connected) {
-        ended = await waitExit(proc, this.exitDeadlineMs);
+        // Without a browser nothing has asked the process to exit: there is no exit to wait for.
+        ended = browser ? await waitExit(proc, this.exitDeadlineMs) : hasExited(proc);
         if (!ended && !unobservable.has(proc) && connection.connected) {
           proc.kill("SIGKILL");
           await connection.request("proc.signal", { procId, signal: "SIGKILL" }).catch(() => undefined);
@@ -713,8 +712,7 @@ export class BoxBrowsers {
    * launch; a reconnect's sweep only logs.
    */
   private sweepBox(boxId: string, prefix = BOX_BROWSER_PROC_PREFIX, launching?: BoxConnection): Promise<void> {
-    const previous = this.sweeping.get(boxId) ?? Promise.resolve();
-    const run = previous.then(async () => {
+    return this.sweeping.run(boxId, async () => {
       const connection = launching ?? this.deps.hub.get(boxId);
       if (!connection?.connected) return;
       let procs: BoxDetachedProcInfo[];
@@ -736,12 +734,6 @@ export class BoxBrowsers {
         await connection.request("proc.release", { procId: info.procId }).catch(() => undefined);
       }
     });
-    const settled = run.catch(() => undefined);
-    this.sweeping.set(boxId, settled);
-    void settled.then(() => {
-      if (this.sweeping.get(boxId) === settled) this.sweeping.delete(boxId);
-    });
-    return run;
   }
 
   /** A process this daemon can no longer follow on its own channel: listed, and stopped if it runs. */

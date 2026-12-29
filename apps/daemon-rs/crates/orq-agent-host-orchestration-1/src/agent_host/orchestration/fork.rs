@@ -1,17 +1,19 @@
 //! Port of apps/daemon/src/agent-host/orchestration/fork.ts
 //!
-//! Thread lineage's fork, the parts that need no runtime (spec 2026-10-14 §6): which turns a fork keeps, the transcript a provider
+//! Thread lineage's fork, the parts that need no runtime: which turns a fork keeps, the transcript a provider
 //! without a native fork is handed, and where that transcript waits for the child's first message.
 //!
 //! Providers fork at turn boundaries, so a message names a TURN: an assistant message keeps every turn through its own; a user message
 //! keeps every turn before its own (the fork starts just before that prompt). Only settled turns are kept: a provider cannot fork a turn
 //! in progress (Codex refuses one by contract, and the others would copy half a reply).
+use crate::agent_host::ingestion::text_boundary::head_of_text;
 use async_trait::async_trait;
 use orq_agent_host_support_1::agent_host::host_protocol::ForkContinuation;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    FORK_HANDOFF_CLOSE_TAG as CLOSE_TAG, FORK_HANDOFF_OPEN_TAG as OPEN_TAG, ForkHandoffSummary, HandoffRole, HandoffSource, HandoffTranscriptInput, StartedTurn,
-    ThreadForkPoint, ThreadForkRole, ThreadForkStrategy, ThreadForkTarget, ThreadItem, ThreadMessageItem, ThreadMessageRole, Turn, escape_fork_handoff_tags,
-    format_handoff_bytes, handoff_blocks, handoff_messages_of, handoff_summary_of, render_handoff_transcript, select_handoff_messages, started_turns,
+    FORK_HANDOFF_CLOSE_TAG as CLOSE_TAG, FORK_HANDOFF_OPEN_TAG as OPEN_TAG, ForkHandoffSummary, HandoffMessage, HandoffRole, HandoffSelection,
+    HandoffSource, HandoffTranscriptInput, StartedTurn, ThreadForkPoint, ThreadForkRole, ThreadForkStrategy, ThreadForkTarget, ThreadItem,
+    ThreadMessageItem, ThreadMessageRole, Turn, escape_fork_handoff_tags, format_handoff_bytes, handoff_blocks, handoff_messages_of,
+    handoff_summary_of, lost_turns_text, render_handoff_transcript, select_handoff_messages, started_turns,
 };
 use orq_config_3::config_pkg::{ForkHandoffRecord, parse_fork_handoff};
 use rt::fs::{self, MkdirOptions, WriteFileOptions};
@@ -136,10 +138,38 @@ fn clip_fork_message(text: &str, max: usize) -> String {
         return text.to_owned();
     }
     let half = (max - 40) / 2;
-    let head = if (0xd800..=0xdbff).contains(&units[half - 1]) { half - 1 } else { half };
+    let head = head_of_text(text, half);
     let tail = units.len() - half;
     let tail = if (0xdc00..=0xdfff).contains(&units[tail]) { tail + 1 } else { tail };
-    format!("{}\n[… {} characters omitted …]\n{}", str16::from_units(&units[..head]), tail - head, str16::from_units(&units[tail..]))
+    format!("{head}\n[… {} characters omitted …]\n{}", tail - str16::len(&head), str16::from_units(&units[tail..]))
+}
+
+/// [`select_handoff_messages`] over the messages still held of the `retained` turns, naming the turns the fold's window lost words of
+/// (retention evicted them): said, never passed off as the whole story. A turn that never had words (a goal's continuation, a background
+/// wake-up) lost nothing. The oldest messages go first, so what is left of them never starts with the original request.
+fn select_held_messages(
+    items: &[ThreadItem],
+    retained: &[StartedTurn<'_>],
+    messages: &[HandoffMessage],
+    budget_bytes: Option<i64>,
+) -> HandoffSelection {
+    let held: HashSet<&str> = items.iter().map(ThreadItem::id).collect();
+    let turns_with_text: HashSet<Option<i64>> = messages.iter().map(|message| message.turn).collect();
+    let lost: Vec<i64> = (1..)
+        .zip(retained)
+        .filter(|(number, turn)| {
+            let prompt_lost = turn.user_message_id.as_deref().is_some_and(|id| !held.contains(id));
+            prompt_lost || (turn.assistant_message_id.is_some() && !turns_with_text.contains(&Some(*number)))
+        })
+        .map(|(number, _)| number)
+        .collect();
+    let mut selection = select_handoff_messages(messages, budget_bytes);
+    if let Some(last) = lost.last() {
+        selection.first_request = false;
+        selection.lost_turns = Some(lost.len() as i64);
+        selection.last_omitted_turn.get_or_insert(*last);
+    }
+    selection
 }
 
 /// What [`build_fork_transcript`] renders.
@@ -165,26 +195,17 @@ pub fn build_fork_transcript(input: ForkTranscriptInput<'_>) -> Option<String> {
     if messages.is_empty() {
         return None;
     }
-    // Kept exchanges the fold's window no longer holds a word of (retention evicted them): said, never passed off as the whole story. Only
-    // a turn that had words to lose counts: a prompt or a recorded reply; a turn the provider started itself with neither (a goal's
-    // continuation, a background wake-up) lost nothing.
-    let turns_with_text: HashSet<Option<i64>> = messages.iter().map(|message| message.turn).collect();
-    let lost = |(index, turn): &(usize, &StartedTurn<'_>)| {
-        !turns_with_text.contains(&Some(*index as i64 + 1)) && (turn.user_message_id.is_some() || turn.assistant_message_id.is_some())
-    };
-    let lost_turns = input.retained.iter().enumerate().filter(lost).count();
-    let selection = select_handoff_messages(&messages, Some(input.budget_bytes.unwrap_or(FORK_TRANSCRIPT_MAX_BYTES)));
+    let selection = select_held_messages(input.items, input.retained, &messages, Some(input.budget_bytes.unwrap_or(FORK_TRANSCRIPT_MAX_BYTES)));
     let omitted = selection.omitted;
     let cut = selection.messages.iter().filter(|message| message.cut_bytes.is_some()).count();
-    let title = escape_fork_handoff_tags(str16::trim(&rt::re!(r"\s+", "g").replace(input.parent_title, " ")));
+    let title = escape_fork_handoff_tags(&str16::one_line(input.parent_title));
     let title = if title.is_empty() { "the original conversation" } else { &title };
     let mut preamble = format!(
         "This conversation is a fork of \"{title}\". The user branched it off at the point below, so treat the transcript as what was said before \
          their next message and continue from there."
     );
-    if lost_turns > 0 {
-        let (exchanges, are) = if lost_turns == 1 { (" is", "is") } else { ("s are", "are") };
-        preamble += &format!(" {lost_turns} earlier exchange{exchanges} no longer available and {are} missing from it.");
+    if let Some(lost) = selection.lost_turns {
+        preamble += &format!(" {}, so the start of the conversation is missing from it.", lost_turns_text(lost));
     }
     if omitted > 0 {
         let (messages, they) = if omitted == 1 { (" was", "it was") } else { ("s were", "they were") };
@@ -235,7 +256,7 @@ pub fn build_continuation_transcript(input: ContinuationTranscriptInput<'_>) -> 
     if messages.is_empty() {
         return None;
     }
-    let selection = select_handoff_messages(&messages, input.budget_bytes);
+    let selection = select_held_messages(input.items, input.retained, &messages, input.budget_bytes);
     let source = HandoffSource {
         session_id: input.parent_thread_id.to_owned(),
         title: input.parent_title.to_owned(),
@@ -259,7 +280,7 @@ const CONTINUATION_GIT_STATUS_MAX_CHARS: usize = 64 * 1024;
 /// anything else is none. `Null` stands for an absent one, so `rt::json::to_value(&request.continuation)` can be passed.
 pub fn parse_fork_continuation(raw: &Value) -> Option<ForkContinuation> {
     let git_status = raw.as_object()?.get("gitStatus").and_then(Value::as_str);
-    Some(ForkContinuation { git_status: git_status.map(|text| str16::slice(text, 0, CONTINUATION_GIT_STATUS_MAX_CHARS as i64).into_owned()) })
+    Some(ForkContinuation { git_status: git_status.map(|text| head_of_text(text, CONTINUATION_GIT_STATUS_MAX_CHARS).into_owned()) })
 }
 
 /// The continuation row's second line: what was carried over, and when the new agent reads it.
@@ -272,6 +293,14 @@ pub fn continuation_detail(strategy: ThreadForkStrategy, handoff: Option<&ForkHa
             "The conversation before this point could not be carried over: its messages are no longer held here, so {target_label} starts fresh."
         );
     };
+    let detail = carried_detail(handoff, target_label);
+    match handoff.lost_turns {
+        Some(lost) => format!("{detail} {}, so the start of the conversation is missing from it.", lost_turns_text(lost)),
+        None => detail,
+    }
+}
+
+fn carried_detail(handoff: &ForkHandoffSummary, target_label: &str) -> String {
     let ForkHandoffSummary { carried, total, .. } = *handoff;
     let size = format_handoff_bytes(handoff.bytes);
     let when = format!("handed to {target_label} with your first message");
@@ -281,6 +310,10 @@ pub fn continuation_detail(strategy: ThreadForkStrategy, handoff: Option<&ForkHa
     }
     let cut = if handoff.clipped { ", the longest cut in the middle to fit" } else { "" };
     if carried >= total {
+        if handoff.lost_turns.is_some() {
+            let comma = if handoff.clipped { "," } else { "" };
+            return format!("Every message still held here ({total}, {size}){cut}{comma} is {when}; the full text stays readable in the original chat.");
+        }
         return if handoff.clipped {
             format!("All {total} message{s} ({size}){cut}, are {when}; the full text stays readable in the original chat.")
         } else {
@@ -291,8 +324,8 @@ pub fn continuation_detail(strategy: ThreadForkStrategy, handoff: Option<&ForkHa
     format!("{carried} of {total} messages ({size}) — {which}{cut} — are {when}; the rest stays readable in the original chat.")
 }
 
-/// The child's first real message, with the pending transcript in front of it. A `/command` is never prefixed (it must still dispatch,
-/// §4.6.9), so `None`: the transcript waits for the next ordinary message.
+/// The child's first real message, with the pending transcript in front of it. A `/command` is never prefixed (it must still dispatch),
+/// so `None`: the transcript waits for the next ordinary message.
 pub fn with_fork_handoff(input: &str, transcript: &str) -> Option<String> {
     if rt::str16::trim_start(input).starts_with('/') { None } else { Some(format!("{transcript}\n\n{input}")) }
 }

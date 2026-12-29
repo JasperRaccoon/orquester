@@ -1,18 +1,13 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import yauzl from "yauzl";
 
+import { tempDir } from "../../fs-testing.ts";
 import { ZipFileWriter, ZipTooLargeError } from "./zip-writer.ts";
-
-async function scratch(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "kg-zip-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 /** Every entry of a zip as yauzl (the importer's reader) reads it: name → content. */
 async function read(path: string, wanted?: ReadonlySet<string>): Promise<{ count: number; files: Map<string, Buffer> }> {
@@ -34,7 +29,7 @@ async function read(path: string, wanted?: ReadonlySet<string>): Promise<{ count
 }
 
 test("a zip written file by file reads back whole: compressible, incompressible and empty files, nested and non-ASCII names", async (t) => {
-  const path = join(await scratch(t), "out.zip");
+  const path = join(await tempDir(t), "out.zip");
   const zip = await ZipFileWriter.create(path, { maxBytes: 10 * 1024 * 1024 });
   const text = Buffer.from("the same line again\n".repeat(5000), "utf8");
   const noise = randomBytes(4096);
@@ -53,7 +48,7 @@ test("a zip written file by file reads back whole: compressible, incompressible 
 });
 
 test("a zip of more files than the plain format counts (65,535) still reads back, last file included", async (t) => {
-  const path = join(await scratch(t), "many.zip");
+  const path = join(await tempDir(t), "many.zip");
   const zip = await ZipFileWriter.create(path, { maxBytes: 64 * 1024 * 1024 });
   const total = 66_000;
   const last = `inbox/${total - 1}.done`;
@@ -66,7 +61,7 @@ test("a zip of more files than the plain format counts (65,535) still reads back
 });
 
 test("a zip that would pass its ceiling refuses the file that takes it there, and the finished zip never weighs more", async (t) => {
-  const dir = await scratch(t);
+  const dir = await tempDir(t);
   const tight = await ZipFileWriter.create(join(dir, "tight.zip"), { maxBytes: 1200 });
   const noise = randomBytes(500);
   await tight.add("a.bin", noise);
@@ -79,7 +74,7 @@ test("a zip that would pass its ceiling refuses the file that takes it there, an
 });
 
 test("many files at once (read from disk or given) land between files added one by one, in order, and read back whole; a file gone meanwhile is skipped", async (t) => {
-  const dir = await scratch(t);
+  const dir = await tempDir(t);
   const path = join(dir, "batch.zip");
   const text = Buffer.from("una línea más\n".repeat(3000), "utf8");
   const noise = randomBytes(8192);
@@ -108,7 +103,7 @@ test("many files at once (read from disk or given) land between files added one 
 });
 
 test("many files at once refuse the one that would pass the ceiling", async (t) => {
-  const dir = await scratch(t);
+  const dir = await tempDir(t);
   const zip = await ZipFileWriter.create(join(dir, "tight.zip"), { maxBytes: 1200 });
   const noise = randomBytes(500);
   await assert.rejects(
@@ -119,4 +114,28 @@ test("many files at once refuse the one that would pass the ceiling", async (t) 
     (error) => error instanceof ZipTooLargeError && error.maxBytes === 1200
   );
   await zip.abort();
+});
+
+test("a zip the disk has no room for fails wherever it is cut short: a file, many files at once, or the end records", async (t) => {
+  // A process whose files may not grow past a few KiB: the write that crosses the limit is cut short without an error.
+  const script = `import { randomBytes } from "node:crypto";
+    import { ZipFileWriter } from ${JSON.stringify(new URL("./zip-writer.ts", import.meta.url).href)};
+    const create = (name) => ZipFileWriter.create(process.argv[1] + "/" + name, { maxBytes: 1_000_000 });
+    const failure = (write) => write.then(() => "written", (error) => error.message.split(":")[0]);
+    const noise = randomBytes(10_000);
+    const [one, many, end] = [await create("one.zip"), await create("many.zip"), await create("end.zip")];
+    const answers = [await failure(one.add("a", noise)), await failure(many.addMany([{ name: "a", data: noise }]))];
+    // Long names, so the end records alone cross the limit.
+    for (let i = 10; i < 24; i += 1) await end.add(String(i).repeat(100), Buffer.alloc(0));
+    console.log([...answers, await failure(end.finish())].join(" "));`;
+  const dir = await tempDir(t);
+  const answer = await new Promise<string>((resolve, reject) => {
+    execFile(
+      "sh",
+      ["-c", 'trap "" XFSZ; ulimit -f 12; exec "$0" --import tsx --input-type=module -e "$1" "$2"', process.execPath, script, dir],
+      { env: { ...process.env, TSX_DISABLE_CACHE: "1" } },
+      (error, stdout) => (error ? reject(error) : resolve(stdout.trim()))
+    );
+  });
+  assert.equal(answer, "EFBIG EFBIG EFBIG");
 });

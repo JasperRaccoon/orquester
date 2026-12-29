@@ -234,6 +234,23 @@ describe("a navigation on a bad link", () => {
     assert.equal(await (await caches.containing("/index.html").match("/index.html")).text(), "<html>new</html>");
   });
 
+  it("a file opened in a tab never replaces the cached shell, and is not answered with it offline", async () => {
+    const network = controlledNetwork();
+    const { listeners, caches } = worker(network.globals);
+    const open = async (path, body) => {
+      const event = fetchEvent(listeners, path);
+      network.answer(response(body));
+      await event.answered;
+      await Promise.all(event.lifetimes);
+    };
+    await open("/", "<html>app</html>");
+    for (const path of ["/embed/LICENSES.txt", "/embed/manifest.json", "/icon-192.png"]) await open(path, "not the app");
+    assert.equal(await (await caches.containing("/index.html").match("/index.html")).text(), "<html>app</html>");
+    const offline = fetchEvent(listeners, "/embed/variables.json");
+    network.fail();
+    assert.deepEqual(plain(await offline.answered), { error: true });
+  });
+
   it("serves the cached shell once the timeout passes, and still caches the late answer", async () => {
     const network = controlledNetwork();
     const { listeners, caches } = worker(network.globals);

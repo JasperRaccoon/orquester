@@ -1,20 +1,8 @@
 /**
- * One rule, four adapters: **`unknown` is not `unauthenticated`** (spec §7.7).
- *
- * T3's Claude driver emits `auth: {status:"unknown"}` on every failure and
- * ambiguity path — disabled, version probe failed, timed out, capabilities
- * missing, no credentials found, pending — and `"authenticated"` only when the
- * initialization result positively yields credentials
- * (`apps/server/src/provider/Layers/ClaudeProvider.ts:452,478,496,520,552,582-587,617,632`).
- * `unauthenticated` is reserved for a driver that can PROVE it:
- * `CodexProvider.ts:553` (the credential answer says an OpenAI login is
- * required) and `GrokProvider.ts:491` (the CLI printed that it is not logged
- * in).
- *
- * The rule is load-bearing rather than cosmetic: the client turns
- * `unauthenticated` into "needs signing in again", and a Claude probe reading
- * its own silence as a verdict toasted exactly that at a host whose managed
- * accounts were all valid.
+ * **`unknown` is not `unauthenticated`**: only a probe that can PROVE a missing
+ * login may say `unauthenticated`; every failure or silence is `unknown`. The
+ * client turns `unauthenticated` into "needs signing in again", so a wrong
+ * verdict tells users with valid accounts to sign in.
  */
 
 import assert from "node:assert/strict";

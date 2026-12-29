@@ -40,7 +40,7 @@ const event = (type: RuntimeEvent["type"], extra: Record<string, unknown> = {}):
     ...extra
   }) as RuntimeEvent;
 
-describe("turn liveness watchdog (§3.1)", () => {
+describe("turn liveness watchdog", () => {
   it("does not arm until the protocol produces observable progress", () => {
     const { watchdog, at, stalled } = harness();
     watchdog.observe(event("turn.started", { turnId: "turn-1" }));
@@ -121,7 +121,7 @@ describe("turn liveness watchdog (§3.1)", () => {
   });
 });
 
-describe("turn liveness watchdog — the goal window (goals §5.2)", () => {
+describe("turn liveness watchdog — the goal window", () => {
   it("a card the user holds under an active goal: looked at again a normal window later, and the goal's window names the stall", () => {
     let waiting = true;
     const { watchdog, at, stalled } = harness({

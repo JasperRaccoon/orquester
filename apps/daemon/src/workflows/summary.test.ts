@@ -6,7 +6,7 @@ import { edge, node, workflow } from "./testing/fakes.ts";
 
 const runStore = { latestForWorkflow: () => undefined, activeForWorkflow: () => [] };
 
-test("a manual trigger's declared inputs are on its trigger summary (spec 2026-11-10 §8)", () => {
+test("a manual trigger's declared inputs are on its trigger summary", () => {
   const inputs = [{ name: "env", type: "enum" as const, values: ["stg", "prd"], required: true }];
   const summary = buildWorkflowSummary(
     workflow("w1", [node("T", "trigger.manual", { inputs }), node("Plain", "trigger.manual"), node("A", "code")], [edge("T", "A"), edge("Plain", "A")]),

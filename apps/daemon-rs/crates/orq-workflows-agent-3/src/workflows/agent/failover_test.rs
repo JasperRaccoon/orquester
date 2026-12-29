@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/workflows/agent/failover.test.ts
 //!
-//! The failover matrix (spec §5.4, §9): a usage limit or an auth failure never fails the block while an eligible candidate remains in its chain.
+//! The failover matrix: a usage limit or an auth failure never fails the block while an eligible candidate remains in its chain.
 use super::*;
 use crate::workflows::agent::testing::fake_context::{MemoryCooldowns, account, agent_node, static_accounts, static_usage, test_workflow};
-use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun};
+use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun, error_of, output_of, run_one};
 use orq_api_5::api_pkg::{
     AgentAccount, AgentAccountAgent, AgentUsage, UsageAccount, UsageAggregate, UsageAggregateStrategy, UsageResponse, UsageWindow,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, TurnState};
-use orq_contracts_1::mcp::daemon_api_contract::DaemonMethod;
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
 use orq_workflows_agent_1::workflows::agent::failover::empty_memory as new_memory;
 use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{
     AccountSteps, BackgroundStep, DEFAULT_FAKE_AGENTS, FakeAgent, FakeBehaviour, FakeChatHost, FakeChatHostOptions, FakeModel, LimitStep,
@@ -56,24 +56,8 @@ fn limits_then(sc: &Scenario, limits: usize, text: &'static str, limit: impl Fn(
     });
     calls
 }
-/// Runs a workflow of the one block `n1`.
-async fn run_one(sc: &Scenario, config: Value, extra: RunOptions) -> ScenarioRun {
-    sc.run(&test_workflow(vec![agent_node("n1", config, None)], Value::Null), "n1", extra).await.unwrap()
-}
 async fn output(sc: &Scenario, config: Value) -> AgentBlockOutput {
     output_of(&run_one(sc, config, RunOptions::default()).await.result)
-}
-fn output_of(result: &NodeResult) -> AgentBlockOutput {
-    match result {
-        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
-        other => panic!("{other:?}"),
-    }
-}
-fn error_of(result: &NodeResult) -> &WorkflowBlockError {
-    match result {
-        NodeResult::Failed { error, .. } => error,
-        other => panic!("{other:?}"),
-    }
 }
 fn detail_hops(error: &WorkflowBlockError) -> Vec<AgentHop> {
     json::from_ref(&error.detail.as_ref().unwrap()["hops"]).unwrap()
@@ -101,7 +85,7 @@ fn until_of(cooldowns: &MemoryCooldowns, key: &str) -> Option<String> {
     cooldowns.entries.borrow().get(key).map(|cooldown| cooldown.until.clone())
 }
 
-/// The same-family switch of §5.4 step 3: interrupt, idle, `/account`, the continue message; the session kept.
+/// The same-family switch of step 3: interrupt, idle, `/account`, the continue message; the session kept.
 fn assert_switched(sc: &Scenario, out: &AgentBlockOutput, accounts: &[&str]) {
     assert_eq!(sessions(sc), 1, "the session is kept");
     let expected: Vec<_> =
@@ -242,7 +226,7 @@ async fn the_handoff_caps_its_parts() {
     let big = format!("old {}", "x".repeat(40 * 1024));
     let cut = vec![ProviderStep::say(big), ProviderStep::say("NEWEST"), ProviderStep::limit()];
     let sc = scenario(alpha_and_codex(), by([("a1", cut), ("c1", finished())]));
-    let extra = RunOptions { git_status: Some("M f\n".repeat(4 * 1024).as_str().into()), ..Default::default() };
+    let extra = RunOptions { git_status: Some("M f\n".repeat(4 * 1024)), ..Default::default() };
     run_one(&sc, json!({ "chain": claude_then_codex() }), extra).await;
     let handoff = asked(&sc, "codex");
     assert!(handoff.contains("NEWEST"));
@@ -326,6 +310,27 @@ async fn wait_for_reset() {
     assert!(fc.persisted.borrow().iter().any(waits), "the wait is persisted");
 }
 
+/// a user who moves the chat during a wait for a reset is not moved away again
+#[rt::test]
+async fn a_user_who_moves_the_chat_during_a_wait() {
+    let sc = scenario(claude()[..2].to_vec(), silent());
+    let limits = RefCell::new([2, 3].map(|hours| ProviderStep::limit_until(limit_at(&sc, hours * HOUR))).to_vec());
+    sc.host.set_behaviour(move |_| limits.borrow_mut().pop().map_or_else(|| ok("on the user's account"), |limit| vec![limit]));
+    let host = sc.host.clone();
+    let moves = move || {
+        rt::spawn(async move {
+            let id = host.sessions_owned_by("n1")[0].borrow().id.clone();
+            let body = Some(json!({ "commandId": "user-account", "accountId": "a1" }));
+            let opts = DaemonRequestOptions { body, ..Default::default() };
+            host.request(DaemonMethod::Post, &format!("/api/sessions/{id}/account"), opts).await.unwrap();
+        });
+    };
+    sc.clock.set_timeout(Box::new(moves), HOUR);
+    let out = output(&sc, json!({ "whenAllBurnt": { "kind": "wait-for-reset", "maxWaitHours": 5 } })).await;
+    assert_eq!(out.text, "on the user's account");
+    assert_eq!(hops(&out), [("claude", "a1", "initial"), ("claude", "a2", "switched"), ("claude", "a1", "switched")]);
+}
+
 /// wait-for-reset refuses a reset beyond maxWaitHours measured from the first wait
 #[rt::test]
 async fn wait_for_reset_is_bounded_from_the_first_wait() {
@@ -356,6 +361,62 @@ async fn an_auth_failure_skips_the_account() {
     let cooldown = sc.cooldowns.entries.borrow()["claude:a1"].clone();
     assert_eq!(cooldown.reason, AccountCooldownReason::Auth);
     assert_eq!(date::parse(&cooldown.until), date::parse(&cooldown.set_at) + HOUR as f64);
+}
+
+/// wait-for-reset never waits for an account whose login was refused: the block fails at once
+#[rt::test]
+async fn wait_for_reset_never_waits_for_a_refused_login() {
+    let sc = scenario(vec![alpha()], by([("a1", vec![ProviderStep::Auth { message: None }])]));
+    let start = sc.clock.now().get_time();
+    let config = json!({ "whenAllBurnt": { "kind": "wait-for-reset", "maxWaitHours": 5 } });
+    let result = run_one(&sc, config, RunOptions::default()).await.result;
+    assert_eq!(error_of(&result).kind, WorkflowBlockErrorKind::AllBurnt);
+    assert!(sc.clock.now().get_time() - start < HOUR as f64);
+}
+
+/// an account whose limit was reset early is tried again in the same block, once
+#[rt::test]
+async fn an_early_reset_lets_an_account_be_tried_again_once() {
+    let sc = scenario(claude().into_iter().take(2).collect(), silent());
+    let resets_at = limit_at(&sc, 5 * HOUR);
+    // Every limit names a reset 5 h away, while each usage reading (a minute into the turn) says 3 %.
+    let (clock, usage) = (sc.clock.clone(), sc.usage.clone());
+    sc.host.set_behaviour(move |_| {
+        let (now, usage, session_reset) = (clock.now().get_time() as i64 + 60_000, usage.clone(), resets_at.clone());
+        let read = move || {
+            let as_of = Some(date::iso(now));
+            let row = |id: &str| UsageAccount {
+                id: id.into(),
+                available: true,
+                session: Some(UsageWindow { percent: 3.0, resets_at: Some(session_reset.clone()), ..Default::default() }),
+                as_of: as_of.clone(),
+                ..Default::default()
+            };
+            let accounts = Some(vec![row("a1"), row("a2")]);
+            let agent = AgentUsage { id: "claude".into(), available: true, as_of: as_of.clone(), accounts, ..Default::default() };
+            *usage.current.borrow_mut() = UsageResponse { agents: vec![agent] };
+        };
+        clock.set_timeout(Box::new(read), 60_000);
+        vec![ProviderStep::Wait { ms: 3 * 60_000 }, ProviderStep::limit_until(resets_at.clone())]
+    });
+    let result = run_one(&sc, json!({ "chain": chain(&[("claude", "opus")]) }), RunOptions::default()).await.result;
+    let error = error_of(&result);
+    assert_eq!(error.kind, WorkflowBlockErrorKind::AllBurnt);
+    let hops = detail_hops(error);
+    assert_eq!(hops.iter().map(|h| h.account_id.as_str()).collect::<Vec<_>>(), ["a1", "a2", "a1", "a2"]);
+}
+
+/// a wait for a reset ends on the wall clock when the machine slept through part of it
+#[rt::test]
+async fn a_wait_for_a_reset_survives_a_suspend() {
+    let sc = scenario(vec![alpha()], silent());
+    let resets_at = limit_at(&sc, 3 * HOUR);
+    let limit = ProviderStep::limit_until(resets_at.clone());
+    limits_then(&sc, 1, "finished", move || limit.clone());
+    let clock = sc.clock.clone();
+    sc.clock.set_timeout(Box::new(move || clock.suspend(2 * HOUR)), HOUR / 2);
+    output(&sc, json!({ "whenAllBurnt": { "kind": "wait-for-reset", "maxWaitHours": 5 } })).await;
+    assert!(sc.clock.now().get_time() - date::parse(&resets_at) < 120_000.0);
 }
 
 /// at most 12 hops: a chain of 14 burnt accounts gives up with limit_exceeded

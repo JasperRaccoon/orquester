@@ -61,7 +61,7 @@ func TestServiceDryRunsWriteNothing(t *testing.T) {
 	home := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "data dir")
 	t.Setenv("HOME", home)
-	for _, key := range serviceEnvKeys {
+	for _, key := range []string{"ORQ_DAEMON_URL", "ORQ_BOX_ID", "ORQ_WORK_USER", "ORQ_GITHUB_OIDC", "ORQ_PROXY"} {
 		t.Setenv(key, "")
 	}
 	tokenFile := filepath.Join(t.TempDir(), "one-time-token")
@@ -106,5 +106,28 @@ func TestServiceDryRunsWriteNothing(t *testing.T) {
 	}
 	if data, err := os.ReadFile(tokenFile); err != nil || string(data) != secret+"\n" {
 		t.Fatalf("dry run consumed or changed the source token: %q %v", data, err)
+	}
+}
+
+func TestInstallingTheServiceAgainKeepsItsConfiguration(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	want := []string{"ORQ_BOX_ID=box-1", "ORQ_DAEMON_URL=https://d.example", "ORQ_GITHUB_OIDC=1", "ORQ_PROXY=http://127.0.0.1:1055", "ORQ_WORK_USER=dev"}
+	for _, line := range append(want, "ORQ_BOOTSTRAP_TOKEN=", "ORQ_BOOTSTRAP_TOKEN_FILE=") {
+		key, _, _ := strings.Cut(line, "=")
+		t.Setenv(key, "") // restores the caller's value afterwards
+		_ = os.Unsetenv(key)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "agent.env"), []byte(strings.Join(want, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := InstallServiceCommand("test", ServiceOptions{DataDir: dataDir, DryRun: true}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range want {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("the new agent.env lost %q", line)
+		}
 	}
 }

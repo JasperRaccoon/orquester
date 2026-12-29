@@ -1,4 +1,4 @@
-// Automated workflows — the one error type every workflow route answers with (spec §8.1).
+// Automated workflows — the one error type every workflow route answers with.
 //
 // A `WorkflowError` carries its HTTP status, a stable machine code (`WorkflowErrorCode`) and a
 // message for people; `INVALID_WORKFLOW` also carries the validation problems. The routes turn it
@@ -7,6 +7,7 @@
 // the daemon holds (a secret, a path outside the sandbox).
 
 import type { WorkflowErrorBody, WorkflowErrorCode, WorkflowProblem } from "@orquester/api";
+import { excerpt } from "../error-text.ts";
 
 export type WorkflowErrorStatus = 400 | 403 | 404 | 409 | 413 | 500 | 503;
 
@@ -33,11 +34,6 @@ export class WorkflowError extends Error {
       }
     };
   }
-}
-
-/** A user-supplied string quoted in an error message, bounded. */
-export function excerpt(value: string, max = 120): string {
-  return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
 export const workflowNotFound = (id: string): WorkflowError =>

@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/session-tools/session-tools-refresh.ts
 //!
-//! The chat transport's daemon half of session-tool manifests (unified MCP design 2026-10-15 §9.4, §12.1):
+//! The chat transport's daemon half of session-tool manifests:
 //!
 //! - **The manifest route** (`daemon_routes_for_host::SESSION_TOOLS_MANIFEST`, socket-only, the agent host's bearer): `{tools, instructions, deny}`
 //!   for one provider session of a thread, built from the thread's tab, the workflow-owned trait (owner + lineage walk) and the daemon-pointing MCP
-//!   servers (`GET /api/agent-profile/daemon-mcp-servers`; none until it answers). Every chat tool is advertised to every chat (no always-Admin one to
-//!   a workflow-owned chat).
+//!   servers (`GET /api/agent-profile/daemon-mcp-servers`; 503 until it has answered once). Every chat tool is advertised to every chat (no
+//!   always-Admin one to a workflow-owned chat).
 //! - **Push** (`agent_host_routes::session_tools_refresh`): a chat whose launch manifest was refused (503, its denials unknown) gets its manifest
 //!   pushed once a daemon-pointing read succeeds (the host's launch waiting for its denials takes it), and [`SessionToolsRefresher::refresh`] pushes
-//!   one chat's, or every open chat's ([`REFRESH_CONCURRENCY`] at a time), manifest. The host applies it in-session where the provider re-lists on
+//!   every open chat's manifest ([`REFRESH_CONCURRENCY`] at a time). The host applies it in-session where the provider re-lists on
 //!   `tools/list_changed` (Claude) and otherwise marks the live session stale (restart with resume at its next idle point, never under a running
 //!   turn); an equal list is `unchanged`.
 use fastify::Fastify;
@@ -19,9 +19,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, AgentProfileAgentId, DaemonPointingReason, DaemonPointingScope, DaemonPointingServer,
 };
-use orq_boxes_service_2::session_tools::manifest::{
-    ManifestInput, ManifestKnowledge, ManifestThread, build_session_tools_manifest, is_within_dir,
-};
+use orq_boxes_service_2::session_tools::manifest::{ManifestInput, ManifestKnowledge, ManifestThread, build_session_tools_manifest, is_within_dir};
 use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_knowledge_1::knowledge::visibility::{KNOWLEDGE_WORKER_OWNER_KIND, KnowledgeForSession};
@@ -31,7 +29,7 @@ use orq_mcp_gate_1::mcp::gate::scope::is_workflow_owned;
 use rt::console::Logger;
 use rt::path::resolve;
 use rt::time::timeout;
-use rt::{LocalBoxFuture, Promise, Result, json, re, str16};
+use rt::{LocalBoxFuture, Promise, Result, json, str16};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -230,17 +228,6 @@ impl SessionToolsRefreshDeps {
     }
 }
 
-/// Fastify's own 404 for a route the app does not have (`{message: "Route GET:<url> not found", error: "Not Found", statusCode: 404}`, nothing else):
-/// the detection route does not exist. Any other 404 body (an error envelope, a flat code) came from a route that does.
-pub fn is_fastify_route_miss(body: &Value) -> bool {
-    let Some(record) = body.as_object() else { return false };
-    record.len() == 3
-        && ["error", "message", "statusCode"].iter().all(|key| record.contains_key(*key))
-        && record["statusCode"].as_f64() == Some(404.0)
-        && record["error"] == "Not Found"
-        && record["message"].as_str().is_some_and(|message| re!(r"^Route [A-Z]+:\S* not found$").test(message))
-}
-
 /// A listed server as the detection sends it: `None` for one without a name, agent or home, and for an agent this build does not know (no thread
 /// is one). Any other odd field reads as absent.
 fn read_pointing_server(server: &Value) -> Option<DaemonPointingServer> {
@@ -255,7 +242,6 @@ fn read_pointing_server(server: &Value) -> Option<DaemonPointingServer> {
         name: name.to_owned(),
         reason: text("reason").and_then(DaemonPointingReason::from_name).unwrap_or_default(),
         all_homes: record.get("allHomes").and_then(Value::as_bool),
-        loaded_by_homes: record.get("loadedByHomes").and_then(|homes| json::from_value(homes.clone()).ok()),
     })
 }
 
@@ -283,8 +269,10 @@ pub struct SessionToolsRefresher {
     pointing: RefCell<IndexMap<String, PointingEntry>>,
     /// The read in flight per scope: concurrent manifests share it, and it outlives their timeouts.
     pointing_reads: RefCell<IndexMap<String, Promise<PointingRead>>>,
-    /// Chats whose launch manifest was refused (503), and since when: pushed once a read succeeds, and kept until a push really reached the host (or
-    /// [`REFUSED_PUSH_WINDOW_MS`] passed).
+    /// How often the daemon-pointing reads were invalidated: a read that one overtook is made again.
+    invalidations: Cell<u64>,
+    /// Chats whose manifest was refused (503), and since when (a launch's newest refusal): pushed once a read succeeds, and kept until a push really
+    /// reached the host (or [`REFUSED_PUSH_WINDOW_MS`] passed).
     refused: RefCell<IndexMap<String, i64>>,
     /// The manifest sequence clock: monotonic within this daemon process.
     seq_clock: Cell<i64>,
@@ -300,6 +288,7 @@ impl SessionToolsRefresher {
             deps,
             pointing: RefCell::default(),
             pointing_reads: RefCell::default(),
+            invalidations: Cell::new(0),
             refused: RefCell::default(),
             seq_clock: Cell::new(0),
             epoch: rt::crypto::random_uuid(),
@@ -319,11 +308,9 @@ impl SessionToolsRefresher {
 
     /// The daemon-pointing servers of every project, reused for [`DAEMON_POINTING_CACHE_MS`]. Concurrent callers share ONE read per scope, which
     /// outlives a caller's bound ([`DAEMON_POINTING_READ_TIMEOUT_MS`]): when it lands it is cached, and the chats refused meanwhile get their manifest
-    /// pushed. Fails CLOSED (§12.1): every failed read is a warning and answers the last GOOD list (also after an invalidation, which only marks it
+    /// pushed. Fails CLOSED: every failed read is a warning and answers the last GOOD list (also after an invalidation, which only marks it
     /// stale), or `None` when none was ever read: the manifest is then unavailable (503) and the host waits for its denials (bounded), else refuses the
-    /// launch. Only a route-miss 404 (a daemon without the detection) means "none", and only when its body is exactly Fastify's default not-found body
-    /// ([`is_fastify_route_miss`]). Every answer of the detection itself that is not a 200 list (its own 404 or 400, e.g. a `projectPath` outside the
-    /// workspaces root, in any envelope) is a failed read.
+    /// launch. Every answer that is not a 200 list (a 404 or 400, e.g. a `projectPath` outside the workspaces root, in any envelope) is a failed read.
     pub async fn daemon_pointing(&self) -> Option<Rc<[DaemonPointingServer]>> {
         match self.read_daemon_pointing(None).await {
             DaemonPointing::Servers(servers) => Some(servers),
@@ -346,9 +333,11 @@ impl SessionToolsRefresher {
             return DaemonPointing::Servers(cached.servers.clone());
         }
         let failed = |why: &str| {
-            let then = if cached.is_some() { "the last good list is reused" } else { "manifests are unavailable until a read succeeds" };
+            // Looked up here: a read an invalidation overtook may have left the first good list meanwhile.
+            let last = self.pointing.borrow().get(&key).cloned();
+            let then = if last.is_some() { "the last good list is reused" } else { "manifests are unavailable until a read succeeds" };
             self.warn(&format!("session-tools: the daemon-pointing MCP servers could not be read ({why}); {then}"));
-            cached.as_ref().map_or(DaemonPointing::Unavailable, |cached| DaemonPointing::Servers(cached.servers.clone()))
+            last.map_or(DaemonPointing::Unavailable, |last| DaemonPointing::Servers(last.servers))
         };
         let Some(api) = (self.deps.api)() else { return failed("no API yet") };
         let in_flight = self.pointing_reads.borrow().get(&key).cloned();
@@ -382,40 +371,43 @@ impl SessionToolsRefresher {
         started
     }
 
-    /// One read of the detection route; a good answer is cached and releases the refused chats.
+    /// Reads the detection route; a good answer is cached and releases the refused chats. A list an invalidation overtook may miss the change, so it
+    /// is only the fallback and the route is read again.
     async fn read_pointing(&self, api: &dyn DaemonApi, key: String, scope: Option<PointingScope>) -> PointingRead {
         let scoped = scope.is_some();
         let query = scope.map(|scope| IndexMap::from([("projectPath".to_owned(), scope.project_path), ("cwd".to_owned(), scope.cwd)]));
         let options = DaemonRequestOptions { query, ..DaemonRequestOptions::default() };
-        let res = match api.request(DaemonMethod::Get, AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, options).await {
-            Ok(res) => res,
-            Err(error) => return PointingRead::Failed(error.message().to_owned()),
-        };
-        // A chat-cwd read the detection refuses outright (its project's or cwd's real path is not inside the workspaces root): no per-cwd scan is
-        // possible, and never a failure that lasts.
-        if scoped && res.status == 400 && res.body.pointer("/error/code").and_then(Value::as_str) == Some("PATH_NOT_CONTAINED") {
-            return PointingRead::Uncontained;
-        }
-        let servers: Rc<[DaemonPointingServer]> = if res.status == 404 && is_fastify_route_miss(&res.body) {
-            Rc::new([])
-        } else {
-            match res.body.get("servers").and_then(Value::as_array).filter(|_| res.status == 200) {
+        loop {
+            let invalidations = self.invalidations.get();
+            let res = match api.request(DaemonMethod::Get, AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, options.clone()).await {
+                Ok(res) => res,
+                Err(error) => return PointingRead::Failed(error.message().to_owned()),
+            };
+            // A chat-cwd read the detection refuses outright (its project's or cwd's real path is not inside the workspaces root): no per-cwd scan is
+            // possible, and never a failure that lasts.
+            if scoped && res.status == 400 && res.body.pointer("/error/code").and_then(Value::as_str) == Some("PATH_NOT_CONTAINED") {
+                return PointingRead::Uncontained;
+            }
+            let servers: Rc<[DaemonPointingServer]> = match res.body.get("servers").and_then(Value::as_array).filter(|_| res.status == 200) {
                 Some(listed) => listed.iter().filter_map(read_pointing_server).collect(),
                 None => return PointingRead::Failed(format!("HTTP {}", res.status)),
+            };
+            let stale = invalidations != self.invalidations.get();
+            {
+                let mut pointing = self.pointing.borrow_mut();
+                pointing.shift_remove(&key);
+                pointing.insert(key.clone(), PointingEntry { at: self.now(), servers: servers.clone(), stale });
+                // Bounded: the oldest chat-cwd read goes first (the all-projects one, "", always stays).
+                let scoped: Vec<String> = pointing.keys().filter(|entry| !entry.is_empty()).cloned().collect();
+                for old in &scoped[..scoped.len().saturating_sub(MAX_POINTING_SCOPES)] {
+                    pointing.shift_remove(old);
+                }
             }
-        };
-        {
-            let mut pointing = self.pointing.borrow_mut();
-            pointing.shift_remove(&key);
-            pointing.insert(key, PointingEntry { at: self.now(), servers: servers.clone(), stale: false });
-            // Bounded: the oldest chat-cwd read goes first (the all-projects one, "", always stays).
-            let scoped: Vec<String> = pointing.keys().filter(|entry| !entry.is_empty()).cloned().collect();
-            for old in &scoped[..scoped.len().saturating_sub(MAX_POINTING_SCOPES)] {
-                pointing.shift_remove(old);
+            self.release_refused();
+            if !stale {
+                return PointingRead::Servers(servers);
             }
         }
-        self.release_refused();
-        PointingRead::Servers(servers)
     }
 
     /// A read succeeded: push the manifest of every chat whose launch was refused within [`REFUSED_PUSH_WINDOW_MS`]: the host's launch waiting for its
@@ -454,6 +446,7 @@ impl SessionToolsRefresher {
 
     /// A newer read is wanted (a new or changed MCP server config); the last good lists stay the fallback.
     pub fn invalidate_daemon_pointing(&self) {
+        self.invalidations.set(self.invalidations.get() + 1);
         for entry in self.pointing.borrow_mut().values_mut() {
             entry.stale = true;
         }
@@ -508,7 +501,11 @@ impl SessionToolsRefresher {
         }
         let Some(daemon_pointing) = daemon_pointing else {
             let now = self.now();
-            self.refused.borrow_mut().entry(thread_id.to_owned()).or_insert(now);
+            let mut refused = self.refused.borrow_mut();
+            // The host waits from its newest launch on; a look only stands in until one is refused.
+            if purpose == SessionToolsManifestPurpose::Launch || !refused.contains_key(thread_id) {
+                refused.insert(thread_id.to_owned(), now);
+            }
             return ThreadManifest::Unavailable;
         };
         let scanned = inside && !uncontained;
@@ -566,17 +563,11 @@ impl SessionToolsRefresher {
             thread: manifest_thread,
             catalog: (self.deps.catalog)().to_vec(),
             daemon_pointing: daemon_pointing.to_vec(),
-            // boxes: the box tools only while a box can be rented.
             boxes_available: available(&self.deps.boxes_available),
-            // Devices: the device tools only while devices can be used.
             devices_available: available(&self.deps.devices_available),
-            // GPT Image: generate_image only while an account can make images.
             images_available: available(&self.deps.images_available),
-            // Machines: list_machines only while a machine is visible to agents.
             machines_available: available(&self.deps.machines_available),
-            // Tailnet previews: share_preview only while Tailscale can serve HTTPS.
             tailnet_available: available(&self.deps.tailnet_available),
-            // Secrets management: its run tools only while the plugin is on.
             secrets_available: available(&self.deps.secrets_available),
             knowledge,
         });
@@ -619,11 +610,10 @@ impl SessionToolsRefresher {
         Ok(answer.applied.into())
     }
 
-    /// Push the new manifest of one chat, or (`None`) of every open chat ([`REFRESH_CONCURRENCY`] at a time). A failed push is a warning and
-    /// `NoHost`.
-    pub async fn refresh(&self, thread_id: Option<&str>) -> IndexMap<String, RefreshAnswer> {
+    /// Push every open chat its new manifest ([`REFRESH_CONCURRENCY`] at a time). A failed push is a warning and `NoHost`.
+    pub async fn refresh(&self) -> IndexMap<String, RefreshAnswer> {
         let answers = RefCell::new(IndexMap::new());
-        let ids = thread_id.map_or_else(|| (self.deps.open_threads)(), |id| vec![id.to_owned()]);
+        let ids = (self.deps.open_threads)();
         let next = Cell::new(0);
         let worker = || async {
             while next.get() < ids.len() && !self.stopped.get() {
@@ -662,7 +652,7 @@ pub fn register_session_tools_manifest_route(app: &Fastify, deps: SessionToolsMa
             let purpose = if check { SessionToolsManifestPurpose::Check } else { SessionToolsManifestPurpose::Launch };
             match deps.refresher.manifest(thread_id, purpose).await {
                 ThreadManifest::NoThread => refuse(404, "THREAD_NOT_FOUND", "No chat thread with that id."),
-                // §12.1 fails closed: no denials can be derived. The host falls back to what it knows for this launch, and warns.
+                // Fails closed: no denials can be derived. The host falls back to what it knows for this launch, and warns.
                 ThreadManifest::Unavailable => refuse(503, "UNAVAILABLE", "The daemon-pointing MCP servers cannot be read yet."),
                 ThreadManifest::Manifest(manifest) => reply.code(200).send_json(&manifest),
             }

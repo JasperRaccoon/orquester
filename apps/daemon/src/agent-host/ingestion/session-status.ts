@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/ProviderRuntimeIngestion.ts:376-398, 1790-1846
 /**
- * Runtime session/turn lifecycle → `thread.session-set` (spec §5.1).
+ * Runtime session/turn lifecycle → `thread.session-set`.
  *
  * `session.*`, `thread.started`, the turn lifecycle and `runtime.error` all
  * fold onto one `ThreadSessionState`. The turn itself is settled **by the fold
@@ -9,10 +9,8 @@
  * `error` `failed`. That is what keeps a late checkpoint or diff from
  * extending the recorded duration.
  *
- * *differs from T3: there is no `interrupted` session status here — §5.1 folds
- * it into `stopped`. T3's `waiting → running` collapse IS kept, even though
- * `RuntimeSessionState` has no `waiting` arm: Codex puts the state on the wire
- * anyway (see {@link threadStatusFromRuntimeState}).*
+ * *differs from T3: there is no `interrupted` session status here — it is
+ * folded into `stopped`.*
  */
 
 import type {
@@ -54,24 +52,11 @@ export function isSessionLifecycleEvent(event: RuntimeEvent): event is SessionLi
   return SESSION_LIFECYCLE_TYPES.has(event.type);
 }
 
-/**
- * `RuntimeSessionState` has no `waiting` arm — §4.2 says `waiting` is derived
- * from an unresolved request and is never emitted. Codex nevertheless puts it
- * on the wire as a `thread/status/changed` active flag
- * (`apps/daemon/test/fixtures/codex/README.md`, observation 4), so the string
- * is accepted here and mapped to `running`, per §5.1 ("a runtime `waiting`
- * state maps to session status `running` — `waiting` is a derived UI state
- * from an unresolved request, never a stored status"). Keeping the mapping in
- * one place means no adapter has to remember it.
- */
-function threadStatusFromRuntimeState(
-  state: RuntimeSessionState | "waiting"
-): ThreadSessionStatus {
+function threadStatusFromRuntimeState(state: RuntimeSessionState): ThreadSessionStatus {
   switch (state) {
     case "starting":
       return "starting";
     case "running":
-    case "waiting":
       return "running";
     case "ready":
       return "ready";
@@ -107,7 +92,7 @@ function statusAllowsActiveTurn(status: ThreadSessionStatus): boolean {
  * | `interrupted` | `stopped` | `interrupted` |
  * | `cancelled`   | `stopped` | `interrupted` |
  *
- * `cancelled` collapses onto `interrupted` because §5.1 gives the head no
+ * `cancelled` collapses onto `interrupted` because the head has no
  * `cancelled` session status and the two are the same user-visible fact: the
  * turn stopped before it finished.
  */
@@ -149,20 +134,13 @@ export function nextSessionState(input: {
         return "running";
       case "session.exited":
         return "stopped";
-      // §5.1 folds T3's `interrupted` session status into `stopped`.
+      // T3's `interrupted` session status folds into `stopped`.
       case "turn.aborted":
         return "stopped";
       case "turn.completed":
-        // The WHOLE `RuntimeTurnState` vocabulary has to be honoured here,
-        // because §5.1 settles the turn from the session status and nowhere
-        // else: `ready` settles it `completed`, `stopped` `interrupted`,
-        // `error` `failed`. Mapping only `failed` and letting
-        // `interrupted`/`cancelled` fall through to `ready` recorded every
-        // user Stop as a completed turn on Claude, Codex and Grok — only
-        // OpenCode routes an interrupt through `turn.aborted`. T3 has the same
-        // two-way shape but owns an `interrupted` SESSION status; this design
-        // folded that into `stopped`, so the `turn.completed` arm has to move
-        // with it (R5 #2).
+        // Every `RuntimeTurnState` counts here: the turn is settled from the
+        // session status alone, so letting `interrupted`/`cancelled` reach
+        // `ready` would record a user Stop as completed.
         return turnStatusFromTurnState(event.payload.state);
       case "runtime.error":
         return "error";

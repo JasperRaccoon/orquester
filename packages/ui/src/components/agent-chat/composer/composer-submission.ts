@@ -2,7 +2,7 @@
 // apps/web/src/composer-logic.ts, packages/client-runtime/src/textPaste.ts
 /**
  * What Enter means, what a send is allowed to carry, and when a paste stops
- * being text (spec §7.4, §7.8).
+ * being text.
  *
  * Pure: the component hands these a description of the draft and renders what
  * comes back. Nothing here touches the host.
@@ -23,40 +23,19 @@ import { blockedProviderCommandMessage } from "./composer-menu";
 import { imageOrdinal, imagePlaceholder } from "./composer-images";
 import { parseStandaloneComposerSlashCommand } from "./composer-trigger";
 import { planPendingRequestSend, type ComposerPendingRequests } from "./composer-pending-send";
-import type { FollowUpBehavior } from "../../../lib/agent-chat/queue.logic";
+import type { ComposerSubmissionIntent, FollowUpBehavior } from "../../../lib/agent-chat/queue.logic";
 
 // ---------------------------------------------------------------------------
 // Enter
 // ---------------------------------------------------------------------------
 
-/** Per-device preference: which chord sends. `enter` is the default. */
-export type SendShortcut = "enter" | "mod-enter" | "mod-enter-multiline";
-
 /**
- * Per-device preference: what a plain send does while a turn is running.
+ * What Enter means: `foreground` = send it, `alternate` = send it with the
+ * follow-up preference inverted for this message, `null` = a newline.
  *
- * Re-exported from `lib/agent-chat/queue.logic.ts` rather than redeclared —
- * the store, the Settings toggle and this module must be one union or they
- * drift. (`lib/chat-prefs.ts` holds the third spelling; it is the persisted
- * shape and structurally identical.)
- */
-export type { FollowUpBehavior } from "../../../lib/agent-chat/queue.logic";
-
-/**
- * `foreground` = send it; `alternate` = the per-message inversion of the
- * follow-up preference; `null` = this keystroke is a newline, not a send.
- *
- * T3's `background` arm is dropped: it only exists for its draft-thread
- * concept, which Orquester has no equivalent of (a new thread is a new tab).
- *
- * *T3: `composer-logic.ts:27-44`.*
- */
-export type ComposerSubmissionIntent = "foreground" | "alternate";
-
-/**
- * **Mobile never sends on Enter** (§7.8): the on-screen Return inserts a
+ * **Mobile never sends on Enter**: the on-screen Return inserts a
  * newline and the send button is the only send. That is the first branch on
- * purpose — no modifier and no setting can talk past it.
+ * purpose — no modifier can talk past it.
  *
  * **An IME composition never sends** either. While a candidate window is open
  * Enter *commits the candidate* and fires `keydown` with `isComposing: true`;
@@ -70,24 +49,14 @@ export function composerSubmissionIntentForEnter(input: {
   shiftKey: boolean;
   modifierKey: boolean;
   isRunning: boolean;
-  sendShortcut?: SendShortcut;
-  prompt?: string;
   /** `event.nativeEvent.isComposing` — an IME candidate window is open. */
   isComposing?: boolean;
   /** The pre-`isComposing` fallback some engines still report. */
   keyCode?: number;
 }): ComposerSubmissionIntent | null {
   if (input.isComposing === true || input.keyCode === 229) return null;
-  const requiresModifier =
-    input.sendShortcut === "mod-enter" ||
-    (input.sendShortcut === "mod-enter-multiline" && /[\r\n]/.test(input.prompt ?? ""));
-
-  if (input.isMobileViewport || (requiresModifier && !input.modifierKey)) return null;
-  if (input.shiftKey && !(requiresModifier && input.modifierKey && input.isRunning)) return null;
-  if (input.isRunning && input.modifierKey && (!requiresModifier || input.shiftKey)) {
-    return "alternate";
-  }
-  return "foreground";
+  if (input.isMobileViewport || input.shiftKey) return null;
+  return input.isRunning && input.modifierKey ? "alternate" : "foreground";
 }
 
 /**
@@ -96,10 +65,10 @@ export function composerSubmissionIntentForEnter(input: {
  * opposite for that one message.
  *
  * **A command the host applies itself is never queued** (`hostCommand`): a
- * typed `/goal …` where the host parses `/goal` ({@link isHostGoalCommandText},
- * goals §5.1) starts no turn and never reaches the model, so holding it behind
+ * typed `/goal …` where the host parses `/goal` ({@link isHostGoalCommandText})
+ * starts no turn and never reaches the model, so holding it behind
  * the running turn — a Pause held until the goal's own turn ends — would only
- * defeat it. The same rule as the goal chip's actions (goals §8.2).
+ * defeat it. The same rule as the goal chip's actions.
  *
  * **Nor is a redirect** (`redirect`): a message sent over a pending approval
  * declines it and steers the turn that was waiting on it — queued, it would
@@ -120,7 +89,7 @@ export function resolveFollowUpDisposition(input: {
 
 /**
  * A typed `/goal …` the HOST parses — the host's own recognition rule
- * (`isGoalCommandText`, goals §5.1) — on an adapter whose
+ * (`isGoalCommandText`) — on an adapter whose
  * `capabilities.goals.command` is `"host"` (Codex). Where the provider parses
  * `/goal` itself (Claude, Grok) it is an ordinary prompt and queues like one.
  */
@@ -132,7 +101,7 @@ export function isHostGoalCommandText(text: string, hostParsesGoal: boolean): bo
 // Length
 // ---------------------------------------------------------------------------
 
-/** The trimmed prompt must fit the shared provider-turn input bound (§4.1). */
+/** The trimmed prompt must fit the shared provider-turn input bound. */
 export function composerPromptLengthValidationMessage(
   prompt: string
 ): string | null {
@@ -144,21 +113,6 @@ export function composerPromptLengthValidationMessage(
   return `Prompt is ${excess.toLocaleString("en-US")} ${noun} over the ${MAX_TURN_INPUT_CHARS.toLocaleString(
     "en-US"
   )}-character limit. Shorten or split it before sending.`;
-}
-
-/**
- * **An answer to a pending question is exempt** — it is not a provider turn
- * and never rides the turn input bound.
- *
- * *T3: `composerSubmission.ts:25-31`.*
- */
-export function composerSubmissionValidationMessage(input: {
-  prompt: string;
-  submissionTarget: "provider-turn" | "pending-user-input";
-}): string | null {
-  return input.submissionTarget === "provider-turn"
-    ? composerPromptLengthValidationMessage(input.prompt)
-    : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -196,11 +150,9 @@ export function pastedTextDisposition(input: {
   text: string;
   canAttach: boolean;
   bypassAutoAttachment?: boolean;
-  wouldExceedInputLimit?: boolean;
 }): PastedTextDisposition {
   if (input.bypassAutoAttachment || !input.canAttach || input.text.length === 0) return "inline";
-  return input.wouldExceedInputLimit ||
-    input.text.length >= PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES ||
+  return input.text.length >= PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES ||
     new TextEncoder().encode(input.text).byteLength >= PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES
     ? "attachment"
     : "inline";
@@ -231,7 +183,7 @@ export function isSupportedAttachmentImage(mimeType: string): boolean {
  * Whether one more file fits, and why not when it does not.
  *
  * **Staged files and in-flight preparations count together** against the same
- * budget (§7.5) — a file whose upload has not finished still occupies a slot.
+ * budget — a file whose upload has not finished still occupies a slot.
  *
  * An image the composer downscales before upload (`downscales`) is measured
  * after that instead, with {@link attachmentSizeRejection}: a phone photo over
@@ -282,7 +234,7 @@ export interface StagedAttachmentLike {
 }
 
 /**
- * What staging an **already-uploaded** reference should do (§7.4, §7.7).
+ * What staging an **already-uploaded** reference should do.
  *
  * A browser element pick, a chat-targeted file drop and a queued message
  * coming back to the composer all arrive as an `AttachmentRef` whose bytes are
@@ -339,7 +291,7 @@ export function decideStagedAttachmentForRef(input: {
   ref: AttachmentRef;
   /**
    * `false` for a file coming BACK — a persisted draft loaded, a message
-   * returned: the count limit never refuses it (§7.4). The MIME and size bounds
+   * returned: the count limit never refuses it. The MIME and size bounds
    * still apply, and so does de-duplication. Defaults to `true`, a new file.
    */
   enforceCount?: boolean;
@@ -360,7 +312,7 @@ export function decideStagedAttachmentForRef(input: {
   return { kind: "staged", ...fields };
 }
 
-/** §7.4: **uploads must finish before send.** */
+/** **uploads must finish before send.** */
 export function uploadsBlockSend(
   attachments: readonly { status: "uploading" | "ready" | "failed" }[]
 ): string | null {
@@ -374,7 +326,7 @@ export function uploadsBlockSend(
 }
 
 /**
- * The attachment count also gates sending (§7.4). New files are refused at the limit,
+ * The attachment count also gates sending. New files are refused at the limit,
  * but a draft that files came BACK into — a failed send's ahead of the ones
  * staged while it was in flight, two queued messages a Stop returned, a
  * persisted draft an older build wrote — keeps every one of them, visible and
@@ -388,7 +340,7 @@ export function attachmentCountBlockSend(attachments: readonly unknown[]): strin
 }
 
 /**
- * What the composer's status line says (§7.4): its notice — a failure, a
+ * What the composer's status line says: its notice — a failure, a
  * refusal, a hint — and, while the draft holds more than the attachment limit, the count
  * gate beside it. The count part is worked out from the draft on every
  * render, never held in the notice: a held copy went on saying "remove 8"
@@ -404,37 +356,19 @@ export function composerStatusText(input: {
   return over === null ? input.notice : `${input.notice} ${over}`;
 }
 
-/** Why nothing can be sent while a revert rewrites the thread (§7.5). */
+/** Why nothing can be sent while a revert rewrites the thread. */
 export const REVERT_RUNNING_REASON = "A revert is running.";
 
 /**
- * Why an open card holds a send back (§7.5): a question, for text another
- * surface hands over (the composer's own text answers it), or any card where
- * the caller does not say what the dock holds. An approval never does: a
- * message over it is a redirect (`composer-pending-send.ts`).
+ * Why an open question holds back text another surface hands over: only the
+ * composer's own text answers it. An approval never does: a message over it
+ * is a redirect (`composer-pending-send.ts`).
  */
 export const PENDING_REQUEST_REASON = "Answer the request above first.";
 
 /**
- * Whether an open approval or question card holds a send back.
- *
- * Everything waits for the card — except a `/goal …` the HOST applies itself
- * ({@link isHostGoalCommandText}, goals §5.1): the host needs no such guard
- * (it starts no turn for it), and Pause or Clear is exactly what a user
- * reaches for while an approval waits. Where the provider parses `/goal`
- * (Claude, Grok) it is an ordinary prompt and waits like one.
- */
-export function pendingRequestBlocksSend(input: {
-  hasPendingRequest: boolean;
-  text: string;
-  hostParsesGoal: boolean;
-}): boolean {
-  return input.hasPendingRequest && !isHostGoalCommandText(input.text, input.hostParsesGoal);
-}
-
-/**
  * Why a message another surface hands the composer cannot be sent now, or
- * `null` when it can — the goal chip's actions (goals §8.2), which go through
+ * `null` when it can — the goal chip's actions, which go through
  * the composer's own send path so they are the user's message.
  *
  * The composer's own guards, minus the draft's: the text is the caller's, so
@@ -445,52 +379,39 @@ function externalSendRefusal(input: {
   text: string;
   reverting: boolean;
   sending: boolean;
-  hasPendingRequest: boolean;
   /**
-   * What the dock holds, when the caller knows: an approval makes the message
+   * What the dock holds: an approval makes the message
    * a redirect ({@link planPendingRequestSend}), as it does the composer's own
    * send. A question still holds it back — text another surface hands over is
-   * not the user's answer to it. Absent: any open card holds it back.
+   * not the user's answer to it.
    */
-  pendingRequests?: ComposerPendingRequests | undefined;
-  /** The thread's adapter, for the provider-command refusals (§4.6.5(c)). */
+  pendingRequests: ComposerPendingRequests;
+  /** The thread's adapter, for the provider-command refusals. */
   adapterId: string | undefined;
-  /** `capabilities.goals.command === "host"` — see {@link pendingRequestBlocksSend}. */
+  /** `capabilities.goals.command === "host"` — see {@link isHostGoalCommandText}. */
   hostParsesGoal?: boolean | undefined;
 }): { refusal: string } | { declineApprovals?: string[] } {
   if (input.reverting) return { refusal: REVERT_RUNNING_REASON };
   if (input.sending) return { refusal: "A message is still being sent." };
-  let declineApprovals: string[] | undefined;
-  if (input.pendingRequests !== undefined) {
-    const plan = planPendingRequestSend({
-      pending: input.pendingRequests,
-      text: input.text,
-      attachmentCount: 0,
-      hostParsesGoal: input.hostParsesGoal === true
-    });
-    if (plan.kind === "refuse") return { refusal: plan.reason };
-    if (plan.kind === "answer-question") return { refusal: PENDING_REQUEST_REASON };
-    if (plan.kind === "redirect") declineApprovals = plan.declineApprovals;
-  } else if (
-    pendingRequestBlocksSend({
-      hasPendingRequest: input.hasPendingRequest,
-      text: input.text,
-      hostParsesGoal: input.hostParsesGoal === true
-    })
-  ) {
-    return { refusal: PENDING_REQUEST_REASON };
-  }
+  const plan = planPendingRequestSend({
+    pending: input.pendingRequests,
+    text: input.text,
+    attachmentCount: 0,
+    hostParsesGoal: input.hostParsesGoal === true
+  });
+  if (plan.kind === "refuse") return { refusal: plan.reason };
+  if (plan.kind === "answer-question") return { refusal: PENDING_REQUEST_REASON };
   if (input.text.trim().length === 0) return { refusal: "Nothing to send." };
   const refusal =
     blockedProviderCommandMessage(input.adapterId, input.text) ??
-    composerSubmissionValidationMessage({ prompt: input.text, submissionTarget: "provider-turn" });
+    composerPromptLengthValidationMessage(input.text);
   if (refusal !== null) return { refusal };
-  return declineApprovals !== undefined ? { declineApprovals } : {};
+  return plan.kind === "redirect" ? { declineApprovals: plan.declineApprovals } : {};
 }
 
 /**
  * What the composer does with a message another surface hands it (a goal chip
- * action, goals §8.2): send `text` — and clear its notice, exactly as its own
+ * action): send `text` — and clear its notice, exactly as its own
  * submit does on a send it accepts — or send nothing and say why.
  */
 export function planExternalSend(
@@ -515,7 +436,7 @@ const ALREADY_QUEUED_REASON = "Already queued — it sends when the current turn
 
 /**
  * What the composer does with a message the right rail hands it to SEND —
- * exactly what Enter does with that text as the whole draft (§7.4):
+ * exactly what Enter does with that text as the whole draft:
  *
  * - `plan-mode`: a bare `/plan` or `/default` where the plan toggle shows is
  *   the mode switch, never a message (`swallowsStandalonePlanCommand`);
@@ -539,8 +460,7 @@ export function planExternalSubmit(input: {
   text: string;
   reverting: boolean;
   sending: boolean;
-  hasPendingRequest: boolean;
-  pendingRequests?: ComposerPendingRequests | undefined;
+  pendingRequests: ComposerPendingRequests;
   adapterId: string | undefined;
   hostParsesGoal: boolean;
   showPlanModeToggle: boolean;
@@ -561,7 +481,6 @@ export function planExternalSubmit(input: {
     text,
     reverting: input.reverting,
     sending: input.sending,
-    hasPendingRequest: input.hasPendingRequest,
     pendingRequests: input.pendingRequests,
     adapterId: input.adapterId,
     hostParsesGoal: input.hostParsesGoal
@@ -601,14 +520,8 @@ export function hasSendableContent(input: {
 }
 
 // ---------------------------------------------------------------------------
-// The plan follow-up (§7.5, §7.4 primary actions)
+// The plan follow-up (primary actions)
 // ---------------------------------------------------------------------------
-
-/** The plan's own title — its first markdown heading — or `null`. */
-export function proposedPlanTitle(planMarkdown: string): string | null {
-  const heading = planMarkdown.match(/^\s{0,3}#{1,6}\s+(.+)$/m)?.[1]?.trim();
-  return heading && heading.length > 0 ? heading : null;
-}
 
 /**
  * The primary action's two meanings while a plan is waiting to be implemented.
@@ -636,7 +549,7 @@ export function resolvePlanFollowUpSubmission(input: {
 }
 
 // ---------------------------------------------------------------------------
-// The send step (§7.3, §7.4)
+// The send step
 // ---------------------------------------------------------------------------
 
 /**
@@ -647,9 +560,10 @@ export function resolvePlanFollowUpSubmission(input: {
  *    with the chips the send carried ({@link draftAfterSend}); it is the only
  *    outcome that writes the draft. It holds the user's own words from a
  *    plain send or a Refine, and `null` from an Implement, whose prompt the
- *    composer generated. The draft is then left as it is and the plan stays
- *    actionable. It is `null` too for a message another surface handed over
- *    (a goal chip action, goals §8.2), which never came from the draft.
+ *    composer generated: in the draft it would turn Implement into a Refine
+ *    that carries the implementation prefix. The draft is then left as it is
+ *    and the plan stays actionable. It is `null` too for a message another surface handed over
+ *    (a goal chip action), which never came from the draft.
  */
 export type ComposerSendOutcome =
   | { kind: "sent" }
@@ -659,7 +573,7 @@ export type ComposerSendOutcome =
 /**
  * The `resolveText` of an Implement, and of no other send: the proposal read
  * through `read` (the store's `readFullPlanMarkdown`: as is when intact, read
- * back whole when the wire cut it at 16 KiB, §5.6), built into the
+ * back whole when the wire cut it at 16 KiB), built into the
  * implementation prompt at send time.
  *
  * Every Implement gets one, not only a cut plan's, because `resolveText` is
@@ -682,36 +596,20 @@ export function implementationTextResolver<Proposal>(input: {
 /**
  * The step between "the user pressed send" and the wire.
  *
- * A plain send, or a Refine, holds its text: the user's own words. An
- * Implement resolves its prompt here through `resolveText`
- * ({@link implementationTextResolver}), which reads the whole plan even when
- * the wire cut it at 16 KiB (§5.6). When the plan cannot be read, nothing is
- * sent. The resolved prompt is also the one measured against the turn input
- * bound (§4.1) here. The draft was validated on the CUT prompt, and a prompt
- * only the host refuses would come back as a failed send. A plain send was
- * validated before its draft was cleared, and is not measured again.
+ * `resolveText` ({@link implementationTextResolver}) reads the whole plan at
+ * send time. Its result is measured here because the draft was validated on
+ * the CUT prompt; a plain send was validated before its draft was cleared.
  *
- * A failed send puts the user's own words back into the draft, never a
- * resolved prompt. Written into the draft, the prompt would turn the primary
- * button into a plan-mode "Refine" that carries the implementation prefix.
- * Left out, the plan stays actionable and Implement is pressed again. Nor does
- * a failed goal chip action come back (`returnToDraftOnFailure: false`): it
- * would glue a command onto whatever the user is typing.
- *
- * `send` is the transport (the store's `sendTurn`), passed in so every branch
- * is testable without a renderer. It is told when the text is not the
- * draft's (`generatedPrompt`): an Implement's resolved prompt, or a message
- * another surface handed over (a goal chip action). The store keeps every
- * send in the tab's outbox until it settles, and gives one a reload left
- * behind back to the draft when it cannot re-post it — never one of these,
- * for the reasons their failures above write nothing back.
+ * What a failure writes back is {@link ComposerSendOutcome}'s `text`.
+ * `generatedPrompt` tells `send` (the store's `sendTurn`) that the text is not
+ * the draft's, so its outbox never restores it to the draft.
  */
 export async function sendComposerTurn(input: {
   text: string;
   resolveText?: () => Promise<string>;
   /**
-   * `false` for a message another surface handed over (a goal chip action,
-   * goals §8.2): a failure then writes nothing back, its notice alone.
+   * `false` for a message another surface handed over (a goal chip action):
+   * a failure then writes nothing back, its notice alone.
    */
   returnToDraftOnFailure?: boolean;
   send: (text: string, options: { generatedPrompt: boolean }) => Promise<void>;
@@ -726,10 +624,7 @@ export async function sendComposerTurn(input: {
         notice: error instanceof Error ? error.message : "The full plan could not be loaded."
       };
     }
-    const validation = composerSubmissionValidationMessage({
-      prompt: text,
-      submissionTarget: "provider-turn"
-    });
+    const validation = composerPromptLengthValidationMessage(text);
     if (validation) return { kind: "refused", notice: validation };
   }
   try {
@@ -760,7 +655,7 @@ export interface RestorableAttachment {
 const IMAGE_PLACEHOLDER = /\[Image #(\d+)\]/g;
 
 /**
- * One message merged into a draft (§7.4) — the one merge every message that
+ * One message merged into a draft — the one merge every message that
  * comes back to the composer goes through: a failed send AHEAD of what was
  * typed or staged while it was in flight ({@link draftAfterSend}), and a
  * returned queued message, a Stop's drain or a rewound message BEHIND what the
@@ -871,7 +766,7 @@ export interface FailedSendRestore<A extends RestorableAttachment = RestorableAt
 }
 
 /**
- * Which draft a send that did not go out comes back to (§7.4) — always a
+ * Which draft a send that did not go out comes back to — always a
  * draft of **the thread it was sent FROM**, decided when the send settles: by
  * then a project switch may have unmounted the composer that sent it. (That
  * composer showing another thread instead is defensive only — each chat tab
@@ -903,7 +798,7 @@ export function failedSendRestoreTarget(input: {
 }
 
 // ---------------------------------------------------------------------------
-// The submit-path guards (V1: R7-3 and R2-3 had no honest test)
+// The submit-path guards (pure, so they are tested)
 // ---------------------------------------------------------------------------
 
 /**
@@ -911,7 +806,7 @@ export function failedSendRestoreTarget(input: {
  *
  * **The plan is resolved BEFORE this runs.** An empty draft is exactly the
  * input "Implement" is defined on — the plan supplies the text — so guarding
- * on emptiness alone made the enabled Implement button a silent no-op (R7-3).
+ * on emptiness alone made the enabled Implement button a silent no-op.
  */
 export function submitIsNoOp(input: {
   hasSendableContent: boolean;
@@ -923,10 +818,10 @@ export function submitIsNoOp(input: {
 /**
  * Whether a standalone `/plan` or `/default` is swallowed client-side.
  *
- * §4.6.5(a) scopes it to providers that show the toggle. With the toggle
+ * Scopes it to providers that show the toggle. With the toggle
  * hidden (OpenCode, Grok) the draft is ordinary text and goes to the wire —
  * OpenCode genuinely dispatches `/plan` natively, and swallowing it left the
- * user with a cleared composer and nothing happening (R2-3).
+ * user with a cleared composer and nothing happening.
  */
 export function swallowsStandalonePlanCommand(input: {
   text: string;

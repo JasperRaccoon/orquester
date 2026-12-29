@@ -1,62 +1,42 @@
 //! Port of apps/daemon/src/mcp/tools/lineage.ts
 //!
-//! Catalog family module `lineage` (`fork_session`, `merge_back_session`; unified MCP design 2026-10-15 §4 rows 15 and 16) for both
+//! Catalog family module `lineage` (`fork_session`, `merge_back_session`) for both
 //! audiences. `merge_back_session` sends a FORK's result to its parent, and delivers or discards a queued delivery for its receiver or
-//! sender. A chat's fork is marked `agent_created` (the fork route honours it only from the forked chat's own agent, §13 c) and inherits
-//! workflow ownership through the service (§5.4). Merge-back is for forks only: a delegated or opened chat's final reply goes back by
-//! itself (§8.5). `get_session_lineage` and `resolve_merge_back` are folded into `get_session` and `merge_back_session` (§11).
+//! sender. A chat's fork is marked `agent_created` (the fork route honours it only from the forked chat's own agent) and inherits
+//! workflow ownership through the service. Merge-back is for forks only: a delegated or opened chat's final reply goes back by
+//! itself. `get_session_lineage` and `resolve_merge_back` are folded into `get_session` and `merge_back_session`.
 //!
 //! Every call goes through the daemon's own routes (`agent_chat_routes` fork, merge_back, merge_back_item), so the GUI's checks and the
 //! host's refusals apply unchanged.
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{AgentAdapterId, ApprovalPreviewFieldRow, SessionStatus, SessionSummary, ToolsetId};
+use orq_api_5::api_pkg::{AgentAdapterId, SessionStatus, SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ForkSessionRequest, InteractionMode, MergeBackAction, MergeBackActionRequest, MergeBackRequest, ModelSelection, ProviderOptionSelectionValue,
     SETTLED_TURN_STATES, ThreadForkRole, ThreadHeadQuery, ThreadLineage, ThreadLineageRelation, ThreadToolRelation, agent_chat_routes, started_turns,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonChatBoxTarget, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, invalid, tool_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, to_safe_tool_error};
 use orq_mcp_2::mcp::addressing::canonical_project;
 use orq_mcp_3::mcp::agents::{LoadAgentsOptions, ModelSelectionInput, find_agent, find_model, load_agents, resolve_model_selection, validate_account_id};
 use orq_mcp_4::mcp::profiles::{profile_names, profile_ref, resolve_profile_arg};
 use orq_mcp_4::mcp::reads::{SendCommandOptions, list_sessions, post_idempotent, read_session, read_thread, read_thread_head, require_chat_session};
 use orq_mcp_4::mcp::views::chat_detail;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::row;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, Tier,
-    ToolResultKind, ToolSpec, define_tool,
+    ToolSpec, define_tool,
 };
 use orq_mcp_tools_1::mcp::tools::boxes::{ACCOUNT_SPEND, BOX_ACCOUNT_PIN, BoxAccountExposure, box_account_card, exposed_box, require_box_account_card};
 use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, chat_thread_ref, session_card, session_claim, thread_caller};
 use orq_mcp_tools_3::mcp::tools::sessions::{MAX_RUNNING_SESSIONS_PER_PROJECT, OPTIONS_SCHEMA};
-use orq_mcp_tools_5::mcp::tools::messages::launch_model;
+use orq_mcp_tools_5::mcp::tools::messages::{create_in_turn, launch_model};
 use rt::Result;
-use rt::json::{self, Map, Value};
-use serde::{Deserialize, Serialize};
+use rt::json::{self, Map, Value, object_of, set};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::rc::Rc;
 use zod::{Schema, z};
-
-fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
-    ToolError::new(code, message).into()
-}
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    tool_error("INVALID_ARGUMENT", message)
-}
-
-/// `object[key] = value`.
-fn set(object: &mut Map<String, Value>, key: &str, value: impl Serialize) {
-    object.insert(key.to_owned(), json::to_value(&value));
-}
-
-/// `{ ...answer }`: a route's answer as the tool's result. An answer that is no object spreads to nothing, never to a failure: what was
-/// asked is done by then.
-fn spread(answer: &Value) -> Map<String, Value> {
-    let mut result = Map::new();
-    json::spread(&mut result, answer);
-    result
-}
 
 // --- fork_session ---
 
@@ -114,7 +94,7 @@ async fn fork_cut(api: &dyn DaemonApi, session_id: &str, through_turn: i64, fini
     })
 }
 
-/// Refuse a fork once the target's project holds as many open chats as a tool may add to (§5.6). Projects compare canonically (two
+/// Refuse a fork once the target's project holds as many open chats as a tool may add to. Projects compare canonically (two
 /// spellings of one project are one project).
 async fn assert_room_in_project(api: &dyn DaemonApi, sessions: &[SessionSummary], project_path: &str) -> Result<()> {
     let own = canonical_project(api, project_path).await.map(|project| project.canonical);
@@ -256,11 +236,6 @@ async fn scope_fork_session(args: ForkArgs, ctx: ScopeContext) -> Result<ScopeCl
     Ok(ScopeClaim { resolved, ..claim })
 }
 
-/// A card's `fields` row.
-fn row(label: &str, value: impl Into<String>) -> ApprovalPreviewFieldRow {
-    ApprovalPreviewFieldRow { label: label.to_owned(), value: value.into(), state: None }
-}
-
 async fn approve_fork_session(args: ForkArgs, ctx: ScopeContext) -> Result<ApprovalPreview> {
     let caller = thread_caller(&ctx.caller);
     let target = args.session_id.as_deref().or(caller.map(|caller| caller.thread_id.as_str())).unwrap_or_default();
@@ -299,7 +274,7 @@ async fn run_fork_session(args: ForkArgs, ctx: CallContext) -> Result<Map<String
     let summary = require_chat_session(api, &target).await?;
     let sessions = list_sessions(api, None).await?;
     assert_room_in_project(api, &sessions, &summary.project_path).await?;
-    // The fork's profile (spec 2026-10-18 §5.5): named (null = Global), else the original's. A tool's fork is unattended.
+    // The fork's profile: named (null = Global), else the original's. A tool's fork is unattended.
     let (profile_id, profile) = match &args.profile {
         None => (None, summary.profile_id.clone().flatten().map_or(ForkProfile::Global, ForkProfile::Id)),
         Some(None) => (Some(None), ForkProfile::Global),
@@ -333,9 +308,14 @@ async fn run_fork_session(args: ForkArgs, ctx: CallContext) -> Result<Map<String
             require_box_account_card(&ctx, &box_target(&summary), account_id.as_deref(), "fork_session")?;
         }
     }
-    // A chat's fork is its own child (§13 c): the route keeps the flag only from the forked chat's own agent.
+    // A chat's fork is its own child: the route keeps the flag only from the forked chat's own agent.
     body.agent_created = caller.is_some();
-    let Forked { session, rest } = fork_with_profile(api, &target, &body, &profile).await?;
+    let fork = async {
+        // The chats opened since the first check count too.
+        assert_room_in_project(api, &list_sessions(api, None).await?, &summary.project_path).await?;
+        fork_with_profile(api, &target, &body, &profile).await
+    };
+    let Forked { session, rest } = create_in_turn(&ctx, &summary.project_path, caller, fork).await?;
     let lineage = rest.get("lineage");
     let mut result = Map::new();
     if caller.is_some() {
@@ -411,7 +391,6 @@ fn build_fork_session() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_fork_session, run_fork_session)
@@ -424,7 +403,7 @@ fn build_fork_session() -> AnyOrquesterTool {
 
 // --- merge_back_session ---
 
-/// Why a session that is no fork cannot merge back (§8.5): a delegate's final reply is its result and an opened chat's goes back by
+/// Why a session that is no fork cannot merge back: a delegate's final reply is its result and an opened chat's goes back by
 /// itself; `is_self` words it for the chat itself, else for an outsider.
 fn not_a_fork(lineage: Option<&ThreadLineage>, is_self: bool) -> Option<&'static str> {
     let Some(lineage) = lineage else { return Some("This session was not forked from another one: there is nothing to merge back into.") };
@@ -485,7 +464,7 @@ async fn scope_merge_back_session(args: MergeArgs, ctx: ScopeContext) -> Result<
     }
     let sessions = list_sessions(&*ctx.api, None).await?;
     let lineage = fork_lineage(sessions.iter().find(|s| s.id == caller.thread_id).and_then(|s| s.lineage.as_ref()), true)?;
-    // The parent's turn is caused by this merge: the turn policy and the exchange apply to it (§5.3, §8.4). A parent that is closed is
+    // The parent's turn is caused by this merge: the turn policy and the exchange apply to it. A parent that is closed is
     // left to the route, which refuses it.
     let Some(parent) = sessions.iter().find(|s| s.id == lineage.parent_thread_id) else { return Ok(own) };
     let claim = session_claim(&ctx, &parent.id, ScopeClaim { causes_turn_in: vec![parent.id.clone()], ..Default::default() }).await?;
@@ -512,13 +491,13 @@ async fn run_merge_back_session(args: MergeArgs, ctx: CallContext) -> Result<Map
     if let (Some(merge_id), Some(action)) = (&args.merge_id, args.action) {
         let opts = DaemonRequestOptions { body: Some(json::to_value(&MergeBackActionRequest { action })), ..Default::default() };
         let done: Value = expect_ok(api.request(DaemonMethod::Post, &agent_chat_routes::merge_back_item(&target, merge_id), opts).await?)?;
-        return Ok(spread(&done));
+        return Ok(object_of(&done));
     }
     let summary = require_chat_session(api, &target).await?;
     let lineage = fork_lineage(summary.lineage.as_ref(), caller.is_some())?;
     let mut interaction_mode = None;
     if caller.is_some() && ctx.turn.interaction_mode == InteractionMode::Plan {
-        // Plan carries on (§5.3): the parent's turn plans too; refused for an agent with no plan mode.
+        // Plan carries on: the parent's turn plans too; refused for an agent with no plan mode.
         if let Some(parent) = list_sessions(api, None).await?.into_iter().find(|s| s.id == lineage.parent_thread_id)
             && !find_agent(&load_agents(api, LoadAgentsOptions::default()).await?, &parent.ref_id)?.supports.plan_mode
         {
@@ -531,7 +510,8 @@ async fn run_merge_back_session(args: MergeArgs, ctx: CallContext) -> Result<Map
     // A fresh commandId (the merge's id), re-sent unchanged on a 503: a retry is the same merge.
     let body = MergeBackRequest { text: args.text, interaction_mode, caused_by: ctx.turn.caused_by.clone(), ..Default::default() };
     let answer: Value = post_idempotent(api, &agent_chat_routes::merge_back(&target), body, SendCommandOptions::default()).await?;
-    let mut result = spread(&answer);
+    // An answer that is no object adds nothing and fails nothing: what was asked is done by now.
+    let mut result = object_of(&answer);
     if caller.is_some() {
         let sessions = list_sessions(api, None).await?;
         let parent = result.get("parentSessionId").and_then(Value::as_str).and_then(|id| sessions.iter().find(|s| s.id == id));
@@ -557,7 +537,6 @@ fn build_merge_back_session() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_merge_back_session, run_merge_back_session)
@@ -567,19 +546,7 @@ fn build_merge_back_session() -> AnyOrquesterTool {
 }
 
 thread_local! {
-    static FORK_SESSION: AnyOrquesterTool = build_fork_session();
-    static MERGE_BACK_SESSION: AnyOrquesterTool = build_merge_back_session();
-    static FAMILY: Rc<[AnyOrquesterTool]> = Rc::from([fork_session_tool(), merge_back_session_tool()]);
-}
-
-/// `fork_session`: every call returns the same tool, the one in [`lineage_family`].
-pub fn fork_session_tool() -> AnyOrquesterTool {
-    FORK_SESSION.with(Rc::clone)
-}
-
-/// `merge_back_session`: every call returns the same tool, the one in [`lineage_family`].
-pub fn merge_back_session_tool() -> AnyOrquesterTool {
-    MERGE_BACK_SESSION.with(Rc::clone)
+    static FAMILY: Rc<[AnyOrquesterTool]> = Rc::from([build_fork_session(), build_merge_back_session()]);
 }
 
 /// This family in the catalog (`catalog/mod.rs`): every call returns the same tools.

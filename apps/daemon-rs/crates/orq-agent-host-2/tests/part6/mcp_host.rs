@@ -71,7 +71,7 @@ pub fn sink_event(host: &TestHost, event_id: &str, r#type: &str, payload: Value)
 pub async fn sink(host: &TestHost, events: Vec<DomainEvent>) {
     host.orchestrator.ingestion_sink(THREAD, events).await.unwrap();
 }
-/// A prompt as a live turn opens (§5.1): written with the idle session's null turnId and linked back by `userMessageId`, then the provider's id
+/// A prompt as a live turn opens: written with the idle session's null turnId and linked back by `userMessageId`, then the provider's id
 /// adopted by a running session. Three appends.
 pub async fn open_turn(host: &TestHost, message_id: &str, text: &str, turn_id: &str) {
     let sent = json!({ "messageId": message_id, "role": "user", "text": text, "streaming": false, "turnId": null });

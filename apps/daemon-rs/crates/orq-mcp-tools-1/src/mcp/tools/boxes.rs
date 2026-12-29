@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/boxes.ts
 //!
-//! Catalog family `boxes` (Ephemeral AI VMs spec §13): temporary cloud machines an agent chat rents for a task (`create_box`,
+//! Catalog family `boxes`: temporary cloud machines an agent chat rents for a task (`create_box`,
 //! `list_boxes`, `box_exec`, `box_exec_output`, `box_upload`, `box_download`, `box_forward_port`, `destroy_box`) and lending it logins
 //! (`box_lend_accounts`, `box_return_accounts`). Chat-only (like `request_secret`): external MCP clients do not get them; the daemon
 //! advertises them only while the plugin can rent a box, and the two lending tools also to a chat already running in a box
@@ -13,21 +13,20 @@
 //! - **The owner's own machines** (`provider: "byo"`, paired in the plugin's settings) cost nothing, but an agent must not run commands on
 //!   them unseen: `create_box` with that provider opens a "Use your machine" card (same family, same rules, never grantable) naming the
 //!   machine; the approved machine is lent to the chat until its time limit, `destroy_box` or the chat closing, then given back (never
-//!   destroyed). It is used only when asked for by provider, or when no rented provider rents the kind. Machines (tailnet machines spec
-//!   2026-11-22 §4.1): the daemon offers an agent only machines it may run commands on (a Hidden one is unknown to it), a machine the
+//!   destroyed). It is used only when asked for by provider, or when no rented provider rents the kind. Machines:
+//!   the daemon offers an agent only machines it may run commands on (a Hidden one is unknown to it), a machine the
 //!   owner set to Free use with Commands and SSH on is lent without a card, and `list_boxes` shows an owner's machine only while the
 //!   daemon lists it to the chat.
 //! - **Ownership** is the daemon's: the temporary-box routes and the `DaemonApi` box operations reach only the calling chat's own boxes
 //!   (`boxes/temporary/tools.rs`).
 //! - **Nothing is copied into a box**: the agent moves what it needs itself, over plain `ssh`, `scp` and `rsync` with the box's
-//!   `orq-<name>` alias (agent SSH, spec 2026-11-22 §4.3), or with `box_upload` / `box_download` (streamed by the daemon, never through
+//!   `orq-<name>` alias (agent SSH), or with `box_upload` / `box_download` (streamed by the daemon, never through
 //!   JSON; paths inside the chat's project, spelled as host paths, whose files are in the project's own box for a box project).
-//! - **Lending** (spec docs/superpowers/specs/2026-11-03-lend-accounts-to-boxes-design.md §8, §9): `box_lend_accounts` uses subscription
-//!   quota and exposes tokens to the box, so it opens a `spend` card like `create_box`. The accounts, box and minutes are resolved BEFORE
-//!   the card and pinned; no token ever passes through this module.
+//! - **Lending**: `box_lend_accounts` uses subscription quota and exposes tokens to the
+//!   box, so it opens a `spend` card like `create_box`. The accounts, box and minutes
+//!   are resolved BEFORE the card and pinned; no token ever passes through this module.
 //!
-//! Everything goes through `DaemonApi` (D-1): this module uses types and pure contracts only.
-use super::{caution, row, set, set_text};
+//! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     AccountLend, AccountLendsResponse, ApprovalPreviewSection, BOX_KIND_LABELS, BOX_KINDS, BOX_LEND_MAX_ACCOUNTS, BOX_LEND_MAX_MINUTES, BOX_LEND_MIN_MINUTES,
@@ -39,17 +38,18 @@ use orq_api_5::api_pkg::{
 };
 use orq_boxes_temporary_1::boxes::temporary::contract::{BoxExecRequest, BoxExecResult, BoxOutputTail, BoxShell, BoxTransferRequest, BoxTransferResult};
 use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonBoxCallOptions, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonOutcome, DaemonRequestOptions, DaemonResponse,
+    DaemonApi, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions,
 };
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, invalid, unwrap};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_2::mcp::addressing::caller_host_path;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeResolution,
-    ScopeSelf, ThreadCaller, Tier, ToolAnnotations, ToolCaller, ToolResultKind, ToolSpec, define_tool,
+    AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads,
+    ScopeResolution, ThreadCaller, Tier, ToolAnnotations, ToolSpec, chat_caller, define_tool, own_chat_claim,
 };
 use rt::intl::{DateTimeFormat, DateTimeFormatOptions};
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set, set_text};
 use rt::promise::finish2;
 use rt::{Result, date, num};
 use serde::de::DeserializeOwned;
@@ -93,55 +93,35 @@ zod::schema! {
     static BOX_ID_FIELD = z::string().trim().min(1).max(100).describe("A box id from create_box or list_boxes.");
 }
 
-fn thread_caller<'c>(caller: &'c ToolCaller, tool: &str) -> Result<&'c ThreadCaller> {
-    caller.thread().ok_or_else(|| ToolError::new("TOOL_NOT_FOUND", format!("{tool} is a chat tool.")).into())
-}
-
-fn invalid(message: String) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
-}
-
-/// A box operation's refusal as a tool error (the daemon's message is written for the agent).
-fn unwrap<T>(outcome: DaemonOutcome<T>) -> Result<T> {
-    outcome.map_err(|refusal| ToolError::new(refusal.code, refusal.message).into())
-}
-
 fn unwired() -> rt::Error {
     ToolError::new("BOXES_DISABLED", "Temporary boxes are not available right now.").into()
 }
 
-/// A daemon answer that is not an error.
-fn accepted(res: DaemonResponse) -> Result<Value> {
-    if res.status >= 400 { Err(daemon_error(&res, None).into()) } else { Ok(res.body) }
-}
-
-/// The claim of a call on the caller's own box: no project, the caller itself.
-fn own_box_scope(ctx: &ScopeContext, reads: ScopeReads, writes: bool) -> ScopeClaim {
-    let sessions = ctx.caller.thread().map(|thread| thread.thread_id.clone()).into_iter().collect();
-    ScopeClaim { sessions, self_: Some(ScopeSelf::Allow), reads, writes, ..Default::default() }
-}
+const NO_TRANSFER: &str = "This chat has no project, so there is nowhere on the host to move files from or to.";
 
 /// The claim of a transfer: the box call's, plus the host path it reads (upload) or writes (download). The gate classifies that path
 /// like any other tool's (outside every project is refused; another project's is a card below Full access) before the daemon's own check
 /// that it lies in this chat's project (`boxes/temporary/tools.rs`).
 fn transfer_scope(local_path: &str, ctx: &ScopeContext, reads: ScopeReads, writes: bool) -> Result<ScopeClaim> {
-    let paths = ctx.caller.thread().map(|thread| Ok::<_, rt::Error>(vec![host_path(thread, local_path)?])).transpose()?;
-    Ok(ScopeClaim { paths, ..own_box_scope(ctx, reads, writes) })
+    let paths = ctx.caller.thread().map(|thread| Ok::<_, rt::Error>(vec![host_path(thread, local_path, NO_TRANSFER)?])).transpose()?;
+    Ok(ScopeClaim { paths, ..own_chat_claim(ctx, reads, writes) })
 }
 
-/// A host path the agent gave ([`caller_host_path`]): relative ones are taken from its cwd (else its project root).
-fn host_path(caller: &ThreadCaller, path: &str) -> Result<String> {
+/// A host path the agent gave ([`caller_host_path`]): relative ones are taken from its cwd (else its project root). A
+/// chat without a project is refused with `no_project`.
+pub fn host_path(caller: &ThreadCaller, path: &str, no_project: &str) -> Result<String> {
     if caller.project_path.is_empty() {
-        return Err(ToolError::new("NO_PROJECT", "This chat has no project, so there is nowhere on the host to move files from or to.").into());
+        return Err(ToolError::new("NO_PROJECT", no_project).into());
     }
     caller_host_path(Some(caller), path, if caller.cwd.is_empty() { &caller.project_path } else { &caller.cwd })
 }
 
-fn money(usd: f64) -> String {
+/// Dollars as spend cards show them: three decimals below $1, else two.
+pub fn money(usd: f64) -> String {
     format!("${}", num::to_fixed(usd, if usd < 1.0 { 3 } else { 2 }))
 }
 
-/// Minutes as the card says them: "45 min", "2 h", "1 h 30 min", "3 d 4 h".
+/// Minutes as the card says them: "45 min", "2 h", "1 h 30 min", "1 d 59 min".
 fn duration_label(minutes: i64) -> String {
     let (days, hours, mins) = (minutes / 1440, minutes % 1440 / 60, minutes % 60);
     let mut parts = Vec::new();
@@ -151,7 +131,7 @@ fn duration_label(minutes: i64) -> String {
     if hours != 0 {
         parts.push(format!("{hours} h"));
     }
-    if mins != 0 && days == 0 {
+    if mins != 0 {
         parts.push(format!("{mins} min"));
     }
     if parts.is_empty() { "0 min".to_owned() } else { parts.join(" ") }
@@ -229,7 +209,7 @@ async fn get_json<T: DeserializeOwned>(api: &dyn DaemonApi, path: &str) -> Resul
         )
         .into());
     }
-    json::from_value(accepted(res)?)
+    expect_ok(res)
 }
 
 /// `a, b, c`.
@@ -277,6 +257,10 @@ pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxP
     let label = BOX_KIND_LABELS.get(args.kind);
     let availability = kinds.kinds.iter().find(|entry| entry.kind == args.kind);
     let connected = availability.map(|entry| entry.providers.as_slice()).unwrap_or_default();
+    if args.provider == Some(BYO_PROVIDER_ID.as_str()) && !connected.contains(&BYO_PROVIDER_ID) {
+        let rent = if connected.is_empty() { String::new() } else { format!(", or rent one from {}", joined(connected)) };
+        return Err(ToolError::new("BOX_NOT_READY", format!("{} Ask the owner{rent}.", no_machine(api, args.kind).await?)).into());
+    }
     let Some(cheapest) = connected.first().copied() else {
         let candidates = joined(providers.providers.iter().filter(|provider| provider.kinds.contains(&args.kind)).map(|provider| &provider.label));
         let candidates = if candidates.is_empty() { candidates } else { format!(": {candidates}") };
@@ -297,17 +281,6 @@ pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxP
     let provider_id = match args.provider {
         Some(name) => {
             let named = BoxProviderId::parse(name);
-            if named == Some(BYO_PROVIDER_ID) && !connected.contains(&BYO_PROVIDER_ID) {
-                return Err(ToolError::new(
-                    "BOX_NOT_READY",
-                    format!(
-                        "None of the owner's own {} machines is free and online right now (they are paired in {SETUP_HINT}). Ask the owner, or rent one from {}.",
-                        kind_words(args.kind),
-                        joined(connected)
-                    ),
-                )
-                .into());
-            }
             named
                 .filter(|named| connected.contains(named))
                 .ok_or_else(|| invalid(format!("provider must be one of the connected providers for {label}: {}.", joined(connected))))?
@@ -356,7 +329,8 @@ pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxP
     if lifetime_minutes > max {
         return Err(invalid(format!("lifetime_minutes is at most {max} with {}.", provider.label)));
     }
-    let region_label = match json::non_empty(region.country.as_deref()) {
+    // Some providers' labels name the country already.
+    let region_label = match json::non_empty(region.country.as_deref()).filter(|country| !region.label.contains(*country)) {
         Some(country) => format!("{} ({country})", region.label),
         None => region.label.clone(),
     };
@@ -371,7 +345,8 @@ pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxP
     })
 }
 
-const UNATTENDED_WARNING: &str = "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
+/// The caution on a card raised by an unattended chat.
+pub const UNATTENDED_WARNING: &str = "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
 
 /// The card for one of the owner's own machines: nothing is billed, but the agent gets a shell on their machine, so it says whose
 /// machine, as which user, and until when.
@@ -379,15 +354,15 @@ pub fn byo_machine_card(plan: &BoxPlan, purpose: &str, unattended: bool) -> Appr
     let machine = &plan.size.label;
     let mut sections = vec![
         purpose_section(purpose),
-        ApprovalPreviewSection::Fields {
-            title: Some("Your machine".to_owned()),
-            rows: vec![
+        fields(
+            "Your machine",
+            vec![
                 row("Machine", machine),
                 row("Kind", BOX_KIND_LABELS.get(plan.kind)),
                 row("Time limit", duration_label(plan.lifetime_minutes)),
                 row("Cost", "Free (your own machine)"),
             ],
-        },
+        ),
     ];
     if unattended {
         sections.push(caution(UNATTENDED_WARNING));
@@ -406,10 +381,10 @@ pub fn byo_machine_card(plan: &BoxPlan, purpose: &str, unattended: bool) -> Appr
 }
 
 fn purpose_section(purpose: &str) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Text { title: Some("Purpose".to_owned()), text: purpose.to_owned(), partial: None }
+    titled_text("Purpose", purpose)
 }
 
-/// The card (spec §13.2): what is rented, what it costs per hour and at worst.
+/// The card: what is rented, what it costs per hour and at worst.
 pub fn box_card(plan: &BoxPlan, purpose: &str, unattended: bool) -> ApprovalPreview {
     if plan.provider.id == BYO_PROVIDER_ID {
         return byo_machine_card(plan, purpose, unattended);
@@ -422,7 +397,7 @@ pub fn box_card(plan: &BoxPlan, purpose: &str, unattended: bool) -> ApprovalPrev
     rows.push(row("Time limit", &whole));
     let worst = plan.hourly_usd.map(|usd| usd * plan.lifetime_minutes as f64 / 60.0);
     rows.push(row("Worst case", worst.map_or_else(|| "unknown".to_owned(), |usd| format!("{} if it runs the whole {whole}", money(usd)))));
-    let mut sections = vec![purpose_section(purpose), ApprovalPreviewSection::Fields { title: Some("The box".to_owned()), rows }];
+    let mut sections = vec![purpose_section(purpose), fields("The box", rows)];
     if plan.hourly_usd.is_none() {
         sections.push(caution(format!("{provider} reported no price for this size: check its pricing before approving.")));
     }
@@ -465,7 +440,22 @@ async fn listed_machines(api: &dyn DaemonApi) -> Result<Option<Vec<Value>>> {
     Ok(Some(json::get_array(&res.body, &["machines"]).cloned().unwrap_or_default()))
 }
 
-/// Machines (tailnet machines spec §4.1.3): whether the plan borrows one of the owner's machines that is Free use with Commands and SSH
+/// Why none of the owner's machines of `kind` can be taken: each one this chat may see, with its reason.
+async fn no_machine(api: &dyn DaemonApi, kind: BoxKind) -> Result<String> {
+    let machines = listed_machines(api).await?.unwrap_or_default();
+    let blocked = machines.iter().filter(|machine| json::get_str(machine, &["os"]) == Some(kind.as_str())).filter_map(|machine| {
+        let block = json::non_empty(json::get_str(machine, &["createBoxBlock"]))?;
+        Some(format!("{} is {block}", json::get_str(machine, &["name"]).unwrap_or_default()))
+    });
+    let (blocked, words) = (blocked.collect::<Vec<_>>().join("; "), kind_words(kind));
+    Ok(if blocked.is_empty() {
+        format!("None of the owner's own {words} machines is free and online right now (they are paired in {SETUP_HINT}).")
+    } else {
+        format!("None of the owner's own {words} machines can be taken right now: {blocked}.")
+    })
+}
+
+/// Machines: whether the plan borrows one of the owner's machines that is Free use with Commands and SSH
 /// on (then no card is shown). Asked of the daemon with the chat's principal: a machine it does not list (Hidden, or unknown) or a
 /// failed read means a card (fail closed).
 async fn free_use_machine(api: &dyn DaemonApi, plan: &BoxPlan) -> Result<bool> {
@@ -494,8 +484,8 @@ fn with_body(body: &impl Serialize) -> DaemonRequestOptions {
 }
 
 /// `{ signal }`: the principal is the caller's own, which `DaemonApi` forces.
-fn aborted_with(ctx: &CallContext) -> DaemonBoxCallOptions {
-    DaemonBoxCallOptions { signal: Some(ctx.signal.clone()), principal: None }
+fn aborted_with(ctx: &CallContext) -> DaemonOperationOptions {
+    DaemonOperationOptions { signal: Some(ctx.signal.clone()), principal: None }
 }
 
 /// The data every tool here shares: chat only, filed under `boxes`, a JSON result.
@@ -509,7 +499,6 @@ fn box_tool<A>(name: &str, title: &str, description: &str, tier: Tier, annotatio
         toolset: ToolsetId::Boxes,
         tier: tier.into(),
         annotations,
-        result_kind: ToolResultKind::Json,
     }
 }
 
@@ -559,8 +548,12 @@ fn rental(args: CreateArgs, pins: &IndexMap<String, String>) -> Option<CreateTem
     })
 }
 
+/// What `create_box` says of a fresh box.
+const BOX_READY_NOTE: &str =
+    "Ready and empty: Orquester copied nothing into it. It bills until destroy_box, its deadline, or this chat closing.";
+
 async fn run_create_box(args: CreateArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "create_box")?;
+    chat_caller(&ctx.caller, "create_box")?;
     let mut pins = ctx.approval.as_ref().and_then(|approval| approval.pins.clone());
     if pins.is_none() {
         // No card: only one of the owner's Free-use machines, checked again now (fail closed).
@@ -577,7 +570,7 @@ async fn run_create_box(args: CreateArgs, ctx: CallContext) -> Result<Map<String
     let (api, signal) = (&*ctx.api, &ctx.signal);
     let Some(wait_ready) = api.optional().box_wait_ready else { return Err(unwired()) };
     let res = api.request(DaemonMethod::Post, temporary_box_routes::LIST, with_body(&body)).await?;
-    let created = json::from_value::<BoxResponse>(accepted(res)?)?.r#box;
+    let created = expect_ok::<BoxResponse>(res)?.r#box;
     let cancelled = || ToolError::new("CANCELLED", "The call was cancelled; the box was destroyed.");
     if signal.aborted() {
         abandon(api, &created.id, "agent").await;
@@ -611,7 +604,7 @@ async fn run_create_box(args: CreateArgs, ctx: CallContext) -> Result<Map<String
         if r#box.provider == BYO_PROVIDER_ID {
             "The owner's own machine, lent to this chat: it is not empty, so touch only what the task needs. destroy_box gives it back (nothing is deleted); so do its deadline and this chat closing."
         } else {
-            "Ready and empty: Orquester copied nothing into it. It bills until destroy_box, its deadline, or this chat closing."
+            BOX_READY_NOTE
         },
     );
     Ok(result)
@@ -621,7 +614,7 @@ fn create_box() -> AnyOrquesterTool {
     let spec = box_tool(
         "create_box",
         "Rent a temporary box",
-        "Rent a cloud machine for this chat when the host can't do the job (CPU, RAM, another OS, a GPU, isolation). It COSTS the owner money: each box needs their approval card (up to 30 min); if denied, don't retry: ask. Waits until ready (minutes). It starts empty. Work on it from bash with the result's ssh_command (ssh orq-<name>; scp and rsync the same way); box_exec, box_upload and box_download also work. destroy_box when done; it is also destroyed at its time limit and when this chat closes.",
+        "Rent a cloud machine for this chat when the host can't do the job (CPU, RAM, another OS, a GPU, isolation). It COSTS the owner money: each box needs their approval card (up to 30 min); if denied, don't retry: ask. Waits until ready (minutes). It starts empty. Work on it from bash with the result's ssh_command (scp and rsync with the same -F file); box_exec, box_upload and box_download also work. destroy_box when done; it is also destroyed at its time limit and when this chat closes.",
         Tier::Act,
         hints(false, Some(false), false, true),
         z::shape([
@@ -647,7 +640,7 @@ fn create_box() -> AnyOrquesterTool {
         ]),
     );
     let scope = async |args: CreateArgs, ctx: ScopeContext| {
-        let claim = own_box_scope(&ctx, ScopeReads::None, true);
+        let claim = own_chat_claim(&ctx, ScopeReads::None, true);
         if ctx.caller.thread().is_none() || args.provider.as_deref().is_some_and(|provider| provider != BYO_PROVIDER_ID.as_str()) {
             return Ok(claim);
         }
@@ -663,7 +656,7 @@ fn create_box() -> AnyOrquesterTool {
                 _ => Some(SpendFamily::Boxes),
             }))
             .with_approval(async |args: CreateArgs, ctx| {
-                let caller = thread_caller(&ctx.caller, "create_box")?;
+                let caller = chat_caller(&ctx.caller, "create_box")?;
                 let plan = plan_box(&*ctx.api, args.plan()).await?;
                 Ok(box_card(&plan, &args.purpose, is_unattended(caller)))
             }),
@@ -675,7 +668,7 @@ fn create_box() -> AnyOrquesterTool {
 struct NoArgs {}
 
 async fn run_list_boxes(_args: NoArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "list_boxes")?;
+    chat_caller(&ctx.caller, "list_boxes")?;
     let api = &*ctx.api;
     let (boxes, lends) = finish2(
         api.request(DaemonMethod::Get, temporary_box_routes::LIST, DaemonRequestOptions::default()),
@@ -684,14 +677,14 @@ async fn run_list_boxes(_args: NoArgs, ctx: CallContext) -> Result<Map<String, V
     .await?;
     // No box can be rented, but a chat running in a box may still have lends to see.
     let no_rental = json::get_str(&boxes.body, &["code"]) == Some("BOXES_DISABLED");
-    let boxes = if no_rental { None } else { Some(accepted(boxes)?) };
-    let lends: AccountLendsResponse = json::from_value(accepted(lends)?)?;
+    let boxes = if no_rental { None } else { Some(expect_ok::<Value>(boxes)?) };
+    let lends: AccountLendsResponse = expect_ok(lends)?;
     let mut listed = match boxes {
         Some(boxes) => json::from_value::<TemporaryBoxesResponse>(boxes)?.boxes,
         None => Vec::new(),
     };
     if listed.iter().any(|r#box| r#box.provider == BYO_PROVIDER_ID) {
-        // Machines (tailnet machines spec §4.1.3): an owner's machine shows only while the daemon lists it to this chat (never a
+        // Machines: an owner's machine shows only while the daemon lists it to this chat (never a
         // Hidden one); a failed read shows none of them.
         let machines = listed_machines(api).await?.unwrap_or_default();
         listed.retain(|r#box| r#box.provider != BYO_PROVIDER_ID || machines.iter().any(|machine| json::get_str(machine, &["boxId"]) == Some(r#box.id.as_str())));
@@ -711,7 +704,7 @@ fn list_boxes() -> AnyOrquesterTool {
         hints(true, None, true, false),
         ZodRawShape::default(),
     );
-    define_tool(OrquesterTool::new(spec, async |_: NoArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::Metadata, false)), run_list_boxes))
+    define_tool(OrquesterTool::new(spec, async |_: NoArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::Metadata, false)), run_list_boxes))
 }
 
 #[derive(Deserialize)]
@@ -726,7 +719,7 @@ struct ExecArgs {
 }
 
 async fn run_box_exec(args: ExecArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "box_exec")?;
+    chat_caller(&ctx.caller, "box_exec")?;
     let Some(exec) = ctx.api.optional().box_exec else { return Err(unwired()) };
     let request = BoxExecRequest {
         command: args.command,
@@ -787,7 +780,7 @@ fn box_exec() -> AnyOrquesterTool {
             ("background", z::boolean().optional()),
         ]),
     );
-    define_tool(OrquesterTool::new(spec, async |_: ExecArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::Content, true)), run_box_exec))
+    define_tool(OrquesterTool::new(spec, async |_: ExecArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::Content, true)), run_box_exec))
 }
 
 #[derive(Deserialize)]
@@ -799,7 +792,7 @@ struct ExecOutputArgs {
 }
 
 async fn run_box_exec_output(args: ExecOutputArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "box_exec_output")?;
+    chat_caller(&ctx.caller, "box_exec_output")?;
     let Some(job_output) = ctx.api.optional().box_job_output else { return Err(unwired()) };
     let job = unwrap(job_output(args.box_id, args.job_id, args.wait_seconds.unwrap_or(0) * 1000, aborted_with(&ctx)).await?)?;
     let mut result = Map::new();
@@ -827,7 +820,7 @@ fn box_exec_output() -> AnyOrquesterTool {
             ("wait_seconds", z::number().int().min(0).max(BOX_OUTPUT_MAX_WAIT_SECONDS).optional()),
         ]),
     );
-    define_tool(OrquesterTool::new(spec, async |_: ExecOutputArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::Content, false)), run_box_exec_output))
+    define_tool(OrquesterTool::new(spec, async |_: ExecOutputArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::Content, false)), run_box_exec_output))
 }
 
 #[derive(Deserialize)]
@@ -846,10 +839,10 @@ fn transfer_input() -> ZodRawShape {
 }
 
 async fn run_transfer(args: TransferArgs, ctx: CallContext, tool: &'static str) -> Result<Map<String, Value>> {
-    let thread = thread_caller(&ctx.caller, tool)?;
+    let thread = chat_caller(&ctx.caller, tool)?;
     let ops = ctx.api.optional();
     let Some(transfer) = (if tool == "box_upload" { ops.box_upload } else { ops.box_download }) else { return Err(unwired()) };
-    let request = BoxTransferRequest { local_path: host_path(thread, &args.local_path)?, remote_path: args.remote_path };
+    let request = BoxTransferRequest { local_path: host_path(thread, &args.local_path, NO_TRANSFER)?, remote_path: args.remote_path };
     let BoxTransferResult { kind, bytes, local_path, remote_path } = unwrap(transfer(args.box_id, request, aborted_with(&ctx)).await?)?;
     let mut result = Map::new();
     set(&mut result, "kind", kind);
@@ -889,7 +882,7 @@ struct ForwardArgs {
 }
 
 async fn run_box_forward_port(args: ForwardArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "box_forward_port")?;
+    chat_caller(&ctx.caller, "box_forward_port")?;
     let Some(forward_port) = ctx.api.optional().box_forward_port else { return Err(unwired()) };
     let forward = unwrap(forward_port(args.box_id, args.port, aborted_with(&ctx)).await?)?;
     let mut result = Map::new();
@@ -930,7 +923,7 @@ fn box_forward_port() -> AnyOrquesterTool {
         ToolAnnotations { idempotent_hint: Some(true), open_world_hint: Some(false), ..MUTATING },
         z::shape([("box_id", BOX_ID_FIELD.clone()), ("port", z::number().int().min(1).max(65_535))]),
     );
-    define_tool(OrquesterTool::new(spec, async |_: ForwardArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::None, true)), run_box_forward_port))
+    define_tool(OrquesterTool::new(spec, async |_: ForwardArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::None, true)), run_box_forward_port))
 }
 
 #[derive(Deserialize)]
@@ -939,9 +932,9 @@ struct DestroyArgs {
 }
 
 async fn run_destroy_box(args: DestroyArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "destroy_box")?;
+    chat_caller(&ctx.caller, "destroy_box")?;
     let res = ctx.api.request(DaemonMethod::Delete, &temporary_box_routes::box_(&args.box_id), with_reason("agent")).await?;
-    Ok(box_view(&json::from_value::<BoxResponse>(accepted(res)?)?.r#box))
+    Ok(box_view(&expect_ok::<BoxResponse>(res)?.r#box))
 }
 
 fn destroy_box() -> AnyOrquesterTool {
@@ -953,7 +946,7 @@ fn destroy_box() -> AnyOrquesterTool {
         ToolAnnotations { open_world_hint: Some(true), ..DESTRUCTIVE },
         z::shape([("box_id", BOX_ID_FIELD.clone())]),
     );
-    let scope = async |_: DestroyArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::None, true));
+    let scope = async |_: DestroyArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     // Stopping spend is never refused while planning.
     define_tool(OrquesterTool::new(spec, scope, run_destroy_box).with_plan_safe())
 }
@@ -996,7 +989,7 @@ async fn default_lend_box(api: &dyn DaemonApi, caller: &ThreadCaller) -> Result<
         return Ok(project_box.clone());
     }
     let res = api.request(DaemonMethod::Get, temporary_box_routes::LIST, DaemonRequestOptions::default()).await?;
-    let boxes = json::from_value::<TemporaryBoxesResponse>(accepted(res)?)?.boxes;
+    let boxes = expect_ok::<TemporaryBoxesResponse>(res)?.boxes;
     // The route keeps a chat's destroyed boxes on the list.
     let gone = |state| matches!(state, BoxState::Destroying | BoxState::DestroyFailed | BoxState::Destroyed);
     let mut live: Vec<String> = boxes.into_iter().filter(|r#box| !gone(r#box.state)).map(|r#box| r#box.id).collect();
@@ -1007,7 +1000,7 @@ async fn default_lend_box(api: &dyn DaemonApi, caller: &ThreadCaller) -> Result<
     }
 }
 
-/// The card (spec §9): what is lent, to what, until when, and what approving exposes.
+/// The card: what is lent, to what, until when, and what approving exposes.
 fn lend_card(box_id: &str, plan: &LendAccountsPreviewResponse, purpose: &str, caller: &ThreadCaller, now: i64) -> Result<ApprovalPreview> {
     let own_vm = caller.project_box_id.as_deref() == Some(box_id);
     let mut accounts = Vec::new();
@@ -1026,11 +1019,8 @@ fn lend_card(box_id: &str, plan: &LendAccountsPreviewResponse, purpose: &str, ca
     let limit = if own_vm { "" } else { ", at most until the VM's own time limit" };
     let mut sections = vec![
         purpose_section(purpose),
-        ApprovalPreviewSection::Fields {
-            title: Some("The VM".to_owned()),
-            rows: vec![row("VM", &plan.box_label), row("Time limit", format!("{} from approval{limit}", duration_label(plan.minutes)))],
-        },
-        ApprovalPreviewSection::Fields { title: Some("Accounts".to_owned()), rows: accounts },
+        fields("The VM", vec![row("VM", &plan.box_label), row("Time limit", format!("{} from approval{limit}", duration_label(plan.minutes)))]),
+        fields("Accounts", accounts),
     ];
     if is_unattended(caller) {
         sections.push(caution(UNATTENDED_WARNING));
@@ -1108,7 +1098,7 @@ struct LendArgs {
 }
 
 async fn approve_lend(args: LendArgs, ctx: ScopeContext) -> Result<ApprovalPreview> {
-    let caller = thread_caller(&ctx.caller, "box_lend_accounts")?;
+    let caller = chat_caller(&ctx.caller, "box_lend_accounts")?;
     let named = args.claude.as_ref().map_or(0, Vec::len) + args.codex.as_ref().map_or(0, Vec::len);
     if named == 0 {
         return Err(invalid("Name at least one account in claude or codex (labels from list_agents).".to_owned()));
@@ -1126,18 +1116,18 @@ async fn approve_lend(args: LendArgs, ctx: ScopeContext) -> Result<ApprovalPrevi
         minutes: args.minutes,
     };
     let res = ctx.api.request(DaemonMethod::Post, &account_lend_routes::preview(&box_id), with_body(&body)).await?;
-    lend_card(&box_id, &json::from_value(accepted(res)?)?, &args.purpose, caller, ctx.now())
+    lend_card(&box_id, &expect_ok(res)?, &args.purpose, caller, ctx.now())
 }
 
 async fn run_box_lend_accounts(args: LendArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "box_lend_accounts")?;
+    chat_caller(&ctx.caller, "box_lend_accounts")?;
     // Fail closed: logins are lent only as a card showed them.
     let Some(pinned) = read_lend_pins(ctx.approval.as_ref().and_then(|approval| approval.pins.as_ref())) else {
         return Err(ToolError::new("PERMISSION_DENIED", "box_lend_accounts needs the owner's approval on its card.").into());
     };
     let body = LendAccountsRequest { accounts: pinned.accounts, minutes: pinned.minutes, purpose_note: args.purpose };
     let res = ctx.api.request(DaemonMethod::Post, &account_lend_routes::box_(&pinned.box_id), with_body(&body)).await?;
-    let lent: LendAccountsResponse = json::from_value(accepted(res)?)?;
+    let lent: LendAccountsResponse = expect_ok(res)?;
     let account = |lend: &BoxLentAccount| {
         let mut view = Map::new();
         set(&mut view, "agent", lend.agent);
@@ -1179,7 +1169,7 @@ fn box_lend_accounts() -> AnyOrquesterTool {
             ("box_id", BOX_ID_FIELD.optional().describe("Default: this chat's VM, or its only temporary box.")),
         ]),
     );
-    let scope = async |_: LendArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::None, true));
+    let scope = async |_: LendArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     define_tool(OrquesterTool::new(spec, scope, run_box_lend_accounts).with_spend_family(Some(SpendFamily::Accounts)).with_approval(approve_lend))
 }
 
@@ -1197,10 +1187,10 @@ struct ReturnArgs {
 }
 
 async fn run_box_return_accounts(args: ReturnArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    let thread = thread_caller(&ctx.caller, "box_return_accounts")?;
+    let thread = chat_caller(&ctx.caller, "box_return_accounts")?;
     let res = ctx.api.request(DaemonMethod::Get, account_lend_routes::ALL, DaemonRequestOptions::default()).await?;
     // This chat's own lends: another chat's on the same VM stay.
-    let mine = json::from_value::<AccountLendsResponse>(accepted(res)?)?.lends;
+    let mine = expect_ok::<AccountLendsResponse>(res)?.lends;
     let box_ids: IndexSet<&str> = mine.iter().map(|lend| lend.box_id.as_str()).collect();
     let own_vm = thread.project_box_id.as_deref().filter(|own| box_ids.contains(own));
     let only = box_ids.first().copied().filter(|_| box_ids.len() == 1);
@@ -1217,7 +1207,7 @@ async fn run_box_return_accounts(args: ReturnArgs, ctx: CallContext) -> Result<M
     let targets: Vec<&AccountLend> = on_box.iter().copied().filter(|lend| named.is_empty() || named.iter().any(|name| is_named(lend, name))).collect();
     for lend in &targets {
         let ended = ctx.api.request(DaemonMethod::Delete, &account_lend_routes::lend(&lend.box_id, &lend.lent.id), DaemonRequestOptions::default()).await?;
-        accepted(ended)?;
+        expect_ok::<Value>(ended)?;
     }
     let not_lent: Vec<&String> = named.iter().filter(|name| !on_box.iter().any(|lend| is_named(lend, name))).map(|(_, name)| *name).collect();
     let returned = |lend: &&AccountLend| {
@@ -1251,7 +1241,7 @@ fn box_return_accounts() -> AnyOrquesterTool {
             ("codex", lend_names()),
         ]),
     );
-    let scope = async |_: ReturnArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::None, true));
+    let scope = async |_: ReturnArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     // Ending a lend stops quota use: never refused while planning.
     define_tool(OrquesterTool::new(spec, scope, run_box_return_accounts).with_plan_safe())
 }
@@ -1273,7 +1263,7 @@ pub struct BoxAccountExposure {
 
 /// A chat using an account makes `token.get` answer for it on that box, so a process there could get and renew its token. The box this
 /// chat would newly open to `account_id`, or `None`: on the host, the box already uses it, or no account or the System login (a box
-/// chat refuses it, spec §7).
+/// chat refuses it).
 pub fn exposed_box(api: &dyn DaemonApi, target: &DaemonChatBoxTarget, account_id: Option<&str>) -> Option<DaemonChatBox> {
     let account_id = json::non_empty(account_id).filter(|id| *id != SYSTEM_ACCOUNT_ID)?;
     api.optional().boxes_of_chat?(target).into_iter().find(|r#box| !(r#box.uses_account)(account_id))
@@ -1285,10 +1275,7 @@ pub const ACCOUNT_SPEND: ScopeResolution = ScopeResolution { tier: Tier::Act, ad
 /// The tool's own card, led by what approving really gives the VM.
 pub fn box_account_card(base: ApprovalPreview, exposure: &BoxAccountExposure, caller: &ThreadCaller) -> ApprovalPreview {
     let label = &exposure.label;
-    let mut sections = vec![ApprovalPreviewSection::Fields {
-        title: Some("The login".to_owned()),
-        rows: vec![row("Account", label), row("VM", &exposure.r#box.label)],
-    }];
+    let mut sections = vec![fields("The login", vec![row("Account", label), row("VM", &exposure.r#box.label)])];
     sections.extend(base.sections);
     if is_unattended(caller) {
         sections.push(caution(UNATTENDED_WARNING));

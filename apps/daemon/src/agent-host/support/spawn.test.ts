@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ChildProcess } from "node:child_process";
 import test from "node:test";
 
 import { getPriority } from "node:os";
@@ -27,12 +28,37 @@ test("records the pid and resolves with the exit code", async () => {
   assert.deepEqual(proc.exitReason(), reason);
 });
 
+test("a child that got no file descriptors is a spawn error, with streams that end", async (t) => {
+  // As Node leaves a child on EMFILE: no streams, and its `error` on the next tick.
+  t.mock.method(ChildProcess.prototype as unknown as { spawn(): number }, "spawn", function (this: ChildProcess) {
+    process.nextTick(() => this.emit("error", Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" })));
+    return -24;
+  });
+  const proc = child("");
+  proc.stdin.end("input");
+  const chunks: Buffer[] = [];
+  for await (const chunk of proc.stdout) chunks.push(chunk as Buffer);
+  assert.deepEqual(chunks, []);
+  const reason = await proc.exited;
+  assert.equal(reason.kind === "spawn-error" && reason.error.message, "spawn EMFILE");
+});
+
 test("stderr is piped, not discarded", async () => {
   const proc = child("process.stderr.write('boom\\n'); process.exit(1)");
   const chunks: Buffer[] = [];
   proc.stderr.on("data", (c: Buffer) => chunks.push(c));
   await proc.exited;
   assert.equal(Buffer.concat(chunks).toString("utf8"), "boom\n");
+});
+
+test("a write the child no longer reads is not an uncaught error", async () => {
+  const proc = child("require('fs').closeSync(0); process.stdout.write('up'); setInterval(() => {}, 1000)");
+  const closed = new Promise<void>((resolve) => proc.stdin.once("close", () => resolve()));
+  await new Promise<void>((resolve) => proc.stdout.once("data", () => resolve()));
+  proc.stdin.write("{}\n");
+  await closed;
+  assert.match(String(proc.stdin.errored), /EPIPE|ECONNRESET/);
+  await proc.kill();
 });
 
 test("the child runs at a lower CPU priority than the host", { skip: process.platform === "win32" }, async () => {
@@ -68,7 +94,7 @@ test("kill is idempotent and safe after the child is already gone", async () => 
   assert.deepEqual(a, { kind: "exit", code: 0, signal: null });
 });
 
-test("exitOutcome follows the §3.1 rule", () => {
+test("exitOutcome follows the rule", () => {
   const zero = { kind: "exit", code: 0, signal: null } as const;
   const nonZero = { kind: "exit", code: 2, signal: null } as const;
 

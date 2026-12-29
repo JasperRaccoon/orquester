@@ -1,19 +1,17 @@
 /**
- * The desktop agent overlay's geometry and marks, pure (spec 2026-11-10 R2.4): which action entries
+ * The desktop agent overlay's geometry and marks, pure: which action entries
  * draw a mark over the desktop (a click ripple, a drag trail, scroll chevrons, a typed-text bubble,
  * a key chip), and where in the view a display point lands.
  *
- * Entry points are display pixels. The view shows the display scaled into its surface element
- * (noVNC's canvas, a video) — letterboxed when the aspect ratios differ — possibly zoomed or panned
- * by a transform, so a point maps through the surface's on-screen rectangle, never through CSS
- * sizes, and lands relative to the overlay's own box.
+ * Entry points are display pixels. The stream client maps them to on-screen client points, zoom and
+ * pan included; {@link clientToBox} places those in the overlay's own box.
  */
 
-import type { DesktopActionEntry, DesktopMouseButton, DesktopScrollDirection, DesktopSize } from "@orquester/api";
+import type { DesktopActionEntry, DesktopMouseButton, DesktopScrollDirection } from "@orquester/api";
 
 import { DESKTOP_TYPED_TEXT_MAX, formatDesktopKeys } from "../../../lib/desktops/handoff.logic";
 
-/** How long a mark stays (R2.4: each fades in ~1.2 s). */
+/** How long a mark stays (each fades in ~1.2 s). */
 export const DESKTOP_MARK_MS = 1200;
 
 export interface ViewPoint {
@@ -43,41 +41,6 @@ export function clientToBox(point: ViewPoint, container: Rect): ViewPoint | null
   const slack = 1;
   if (x < -slack || y < -slack || x > container.width + slack || y > container.height + slack) return null;
   return { x, y };
-}
-
-/**
- * Where display point `point` shows, in pixels from the top-left of `container` (the overlay box),
- * when `surface` (screen rectangle) shows the whole `display` scaled to fit (letterboxed, centred).
- * Null for an unknown size or a point outside the container (scrolled or zoomed out of view).
- */
-export function mapDisplayPoint(point: ViewPoint, display: DesktopSize, surface: Rect, container: Rect): ViewPoint | null {
-  if (!(display.width > 0 && display.height > 0 && surface.width > 0 && surface.height > 0)) return null;
-  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
-  const scale = Math.min(surface.width / display.width, surface.height / display.height);
-  const left = surface.left + (surface.width - display.width * scale) / 2;
-  const top = surface.top + (surface.height - display.height * scale) / 2;
-  return clientToBox({ x: left + point.x * scale, y: top + point.y * scale }, container);
-}
-
-/** The smallest rectangle around `rects` (a striped video), or null with none of any size. */
-export function unionRect(rects: readonly Rect[]): Rect | null {
-  const sized = rects.filter((rect) => rect.width > 0 && rect.height > 0);
-  if (sized.length === 0) return null;
-  const left = Math.min(...sized.map((rect) => rect.left));
-  const top = Math.min(...sized.map((rect) => rect.top));
-  const right = Math.max(...sized.map((rect) => rect.left + rect.width));
-  const bottom = Math.max(...sized.map((rect) => rect.top + rect.height));
-  return { left, top, width: right - left, height: bottom - top };
-}
-
-/**
- * Whether a canvas of `pixels` (its drawing-buffer size) draws the whole display. noVNC's canvas is
- * the framebuffer's size when it scales, and the visible part's when it clips (actual size, drag to
- * pan) — whose offset it does not publish, so points cannot be placed then.
- */
-export function canvasShowsWholeDisplay(pixels: DesktopSize, display: DesktopSize): boolean {
-  if (!(pixels.width > 0 && pixels.height > 0)) return true;
-  return pixels.width >= display.width - 1 && pixels.height >= display.height - 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -146,9 +109,4 @@ export function desktopOverlayMark(entry: DesktopActionEntry, map: MapDisplayPoi
     default:
       return null;
   }
-}
-
-/** The entries that arrived since the overlay last looked (`seen` ids), oldest first. */
-export function newDesktopEntries(entries: readonly DesktopActionEntry[], seen: ReadonlySet<string>): DesktopActionEntry[] {
-  return entries.filter((entry) => !seen.has(entry.id));
 }

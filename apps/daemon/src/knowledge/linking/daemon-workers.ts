@@ -27,21 +27,29 @@ import {
   type SessionSummary
 } from "@orquester/api";
 import type { AgentChainEntry } from "@orquester/config";
-import { readThread, sendCommand, ToolError, type DaemonApi } from "../../chat-client/index.ts";
+import { listSessions, readThread, sendCommand, ToolError, type DaemonApi } from "../../chat-client/index.ts";
 import type { AccountsReader, Clock, CooldownStore, UsageReader } from "../../workflows/contracts.ts";
-import { takeBaseline, type AgentBaseline } from "../../workflows/agent/classify.ts";
+import type { AgentBaseline } from "../../workflows/agent/classify.ts";
 import { AgentCatalog, createSession, profileRefusalMessage } from "../../workflows/agent/create.ts";
 import { candidateKey, coolDown, pickCandidate, type AgentCandidate, type CandidateCheck, type FailoverDeps, type FailoverMemory } from "../../workflows/agent/failover.ts";
-import { autonomousAnswers, autonomousDecision, observe, waitForIdle, watchAgent } from "../../workflows/agent/watch.ts";
+import { cooldownSubject } from "../../workflows/agent/families.ts";
+import { autonomousAnswers, autonomousDecision, waitForIdle, watchAgent, type GoalResumeWait } from "../../workflows/agent/watch.ts";
 import { KNOWLEDGE_WORKER_PROMPT } from "./indexer-profile.ts";
 import { WorkerStartError, type WorkerCandidate, type WorkerOutcome, type WorkerPick, type WorkerSessionPort } from "./workers.ts";
 
+/** The agent of every worker chat. */
+const WORKER_AGENT = "claude";
 /** The indexing model when the settings name none (a Sonnet-class model). */
 const DEFAULT_KNOWLEDGE_MODEL = "sonnet";
 /** A worker's turn never runs this long; past it the chat is treated as failed. */
 const WATCH_DEADLINE_MS = 24 * 60 * 60_000;
 /** How long an interrupted turn may take to end (the session's events end the wait sooner). */
 const INTERRUPT_WAIT_MS = 60_000;
+/**
+ * A worker chat is watched from its beginning: its one turn is the pool's, so whatever its thread
+ * says counts, also what it said while no daemon watched it.
+ */
+const FROM_THE_BEGINNING: AgentBaseline = { turn: { turnId: null, completedAt: null, running: false }, lastItemId: null, at: new Date(0).toISOString() };
 
 export interface DaemonWorkerCandidate extends WorkerCandidate {
   agent: AgentCandidate;
@@ -60,7 +68,10 @@ export interface DaemonWorkerSessionsDeps {
   workDir: string;
   /** Ensures the managed "Knowledge indexer" profile; answers its id. */
   ensureProfile: () => Promise<string>;
-  logger?: { warn(message: string, meta?: Record<string, unknown>): void };
+}
+
+function workerModel(settings: KnowledgeSettings): string {
+  return settings.model?.trim() || DEFAULT_KNOWLEDGE_MODEL;
 }
 
 /**
@@ -68,25 +79,15 @@ export interface DaemonWorkerSessionsDeps {
  * policy as it is (a legacy `accountId` was already mapped to its policy when the settings were read).
  */
 function knowledgeWorkerChain(settings: KnowledgeSettings): AgentChainEntry[] {
-  const model = settings.model?.trim() || DEFAULT_KNOWLEDGE_MODEL;
-  return [{ agent: "claude", model, options: [], accounts: settings.accountPolicy }];
+  return [{ agent: WORKER_AGENT, model: workerModel(settings), options: [], accounts: settings.accountPolicy }];
 }
 
 function chosen(agent: AgentCandidate): WorkerPick<DaemonWorkerCandidate> {
-  return {
-    kind: "chosen",
-    candidate: { accountId: agent.accountId, ...(agent.accountLabel ? { accountLabel: agent.accountLabel } : {}), model: agent.model, agent }
-  };
+  return { kind: "chosen", candidate: { accountId: agent.accountId, model: agent.model, agent } };
 }
 
 export function createDaemonWorkerSessions(deps: DaemonWorkerSessionsDeps): WorkerSessionPort<DaemonWorkerCandidate> {
   const failover: FailoverDeps = { usage: deps.usage, accounts: deps.accounts, cooldowns: deps.cooldowns, clock: deps.clock };
-  const baselines = new Map<string, AgentBaseline>();
-
-  const readBaseline = async (sessionId: string, summary?: SessionSummary): Promise<AgentBaseline> => {
-    const obs = await observe(deps.api, sessionId);
-    return takeBaseline(summary ?? obs?.summary ?? null, obs?.snapshot ?? null, deps.clock.now());
-  };
 
   return {
     async pick(memory: FailoverMemory, busy: ReadonlyMap<string, number>): Promise<WorkerPick<DaemonWorkerCandidate>> {
@@ -153,25 +154,27 @@ export function createDaemonWorkerSessions(deps: DaemonWorkerSessionsDeps): Work
         }
         throw new WorkerStartError(`The worker chat could not be created: ${error.message}`, false);
       }
-      const baseline = await readBaseline(summary.id, summary);
       try {
         await sendCommand(deps.api, summary.id, "turn", { input: KNOWLEDGE_WORKER_PROMPT, interactionMode: "default" });
       } catch (error) {
         await closeSession(deps.api, summary.id);
         throw new WorkerStartError(`The worker chat could not be started: ${error instanceof Error ? error.message : String(error)}`, false);
       }
-      baselines.set(summary.id, baseline);
       return { sessionId: summary.id };
     },
 
     async watch(sessionId: string, signal: AbortSignal): Promise<WorkerOutcome> {
-      const baseline = baselines.get(sessionId) ?? (await readBaseline(sessionId));
-      baselines.set(sessionId, baseline);
       const handled = new Set<string>();
+      let goalResume: GoalResumeWait | undefined;
       const deadlineAt = new Date(deps.clock.now().getTime() + WATCH_DEADLINE_MS);
       for (;;) {
-        const outcome = await watchAgent({ api: deps.api, sessionId, baseline, clock: deps.clock, signal, deadlineAt, whenOnlyWatchLoopsRemain: "finish", handled });
+        const outcome = await watchAgent({ api: deps.api, sessionId, baseline: FROM_THE_BEGINNING, clock: deps.clock, signal, deadlineAt, whenOnlyWatchLoopsRemain: "finish", handled, ...(goalResume ? { goalResume } : {}) });
         switch (outcome.kind) {
+          case "goal-resume":
+            goalResume = outcome.wait ?? undefined;
+            continue;
+          case "account": // Only answered to a caller that names the account it expects.
+            continue;
           case "done":
           case "plan":
             return { kind: "done" };
@@ -202,8 +205,10 @@ export function createDaemonWorkerSessions(deps: DaemonWorkerSessionsDeps): Work
       }
     },
 
-    async coolDown(candidate, memory, outcome): Promise<void> {
-      await coolDown(failover, memory, candidate.agent, {
+    async coolDown(accountId, memory, outcome): Promise<void> {
+      const model = workerModel(deps.settings());
+      const { family, account } = cooldownSubject(WORKER_AGENT, model, accountId);
+      await coolDown(failover, memory, { chainIndex: 0, agent: WORKER_AGENT, model, options: [], accountId, family, cooldownAccount: account }, {
         reason: outcome.reason,
         ...(outcome.resetsAt ? { resetsAt: outcome.resetsAt } : {}),
         message: outcome.message
@@ -238,18 +243,13 @@ export function createDaemonWorkerSessions(deps: DaemonWorkerSessionsDeps): Work
       await waitForIdle({ api: deps.api, sessionId, clock: deps.clock, signal: new AbortController().signal, until }).catch(() => undefined);
     },
 
-    async stop(sessionId: string, options: { interrupt: boolean }): Promise<void> {
-      baselines.delete(sessionId);
-      if (options.interrupt) {
-        await sendCommand(deps.api, sessionId, "interrupt", {}, { retryDelayMs: () => 0 }).catch(() => undefined);
-      }
+    async stop(sessionId: string): Promise<void> {
       await closeSession(deps.api, sessionId);
     },
 
     async isRunning(sessionId: string): Promise<boolean> {
-      const obs = await observe(deps.api, sessionId);
-      if (!obs?.summary) return false;
-      const s = obs.summary;
+      const s = (await listSessions(deps.api)).find((session) => session.id === sessionId);
+      if (!s) return false;
       return s.latestTurn?.state === "running" || s.latestTurn?.state === "pending" || s.chatSessionStatus === "running" || s.chatSessionStatus === "starting";
     }
   };

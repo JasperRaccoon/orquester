@@ -1,8 +1,9 @@
 //! Port of apps/daemon/src/secrets/routes.ts
 use super::service::{SecretsError, SecretsLogger, SecretsService, to_secrets_error};
 use fastify::{Fastify, Payload, Reply, Request};
+use orq_agent_chat_2::agent_chat::tool_approvals::request_principal;
 use orq_api_5::api_pkg::{SecretResponse, SecretSummary, secrets_routes};
-use orq_api_agent_chat_13::api_pkg::agent_chat::principal::{CallerPrincipal, USER_PRINCIPAL};
+use orq_api_agent_chat_13::api_pkg::agent_chat::principal::CallerPrincipal;
 use orq_root_3::recent_projects::describe_project_path;
 use rt::Result;
 use rt::console::console;
@@ -52,7 +53,7 @@ pub fn register_secrets_routes(app: &Fastify, deps: SecretsRoutesDeps) {
 
     let workspaces_dir = deps.workspaces_dir;
     let list = route(&context, 200, async move |service, request| {
-        let project_path = match principal_of(&request) {
+        let project_path = match request_principal(&request) {
             CallerPrincipal::Agent(agent) => agent_project_path(&workspaces_dir(), &agent.project_path).into(),
             _ => request.query().to_value().get("projectPath").cloned().unwrap_or_default(),
         };
@@ -62,20 +63,20 @@ pub fn register_secrets_routes(app: &Fastify, deps: SecretsRoutesDeps) {
 
     app.post(
         secrets_routes::LIST,
-        route(&context, 201, async |service, request| secret(service.create(&body_of(&request), &principal_of(&request)).await)),
+        route(&context, 201, async |service, request| secret(service.create(&body_of(&request), &request_principal(&request)).await)),
     );
 
     app.put(
         secrets_routes::SECRET,
         route(&context, 200, async |service, request| {
-            secret(service.update(request.param("id"), &body_of(&request), &principal_of(&request)).await)
+            secret(service.update(request.param("id"), &body_of(&request), &request_principal(&request)).await)
         }),
     );
 
     app.delete(
         secrets_routes::SECRET,
         route(&context, 204, async |service, request| {
-            service.remove(request.param("id"), &principal_of(&request)).await?;
+            service.remove(request.param("id"), &request_principal(&request)).await?;
             Ok(Payload::Undefined)
         }),
     );
@@ -83,7 +84,7 @@ pub fn register_secrets_routes(app: &Fastify, deps: SecretsRoutesDeps) {
     app.post(
         secrets_routes::ALLOWED,
         route(&context, 200, async |service, request| {
-            secret(service.add_allowed(request.param("id"), &body_of(&request), &principal_of(&request)).await)
+            secret(service.add_allowed(request.param("id"), &body_of(&request), &request_principal(&request)).await)
         }),
     );
 
@@ -91,14 +92,14 @@ pub fn register_secrets_routes(app: &Fastify, deps: SecretsRoutesDeps) {
         secrets_routes::ALLOWED_ENTRY,
         route(&context, 200, async |service, request| {
             let (id, entry_id) = (request.param("id"), request.param("entryId"));
-            secret(service.update_allowed(id, entry_id, &body_of(&request), &principal_of(&request)).await)
+            secret(service.update_allowed(id, entry_id, &body_of(&request), &request_principal(&request)).await)
         }),
     );
 
     app.delete(
         secrets_routes::ALLOWED_ENTRY,
         route(&context, 200, async |service, request| {
-            secret(service.remove_allowed(request.param("id"), request.param("entryId"), &principal_of(&request)).await)
+            secret(service.remove_allowed(request.param("id"), request.param("entryId"), &request_principal(&request)).await)
         }),
     );
 }
@@ -140,10 +141,6 @@ fn secret(summary: Result<SecretSummary>) -> Result<Payload> {
 
 fn body_of(request: &Request) -> Value {
     request.body_value().unwrap_or_default()
-}
-
-fn principal_of(request: &Request) -> CallerPrincipal {
-    request.get::<CallerPrincipal>("principal").unwrap_or(USER_PRINCIPAL)
 }
 
 #[cfg(test)]

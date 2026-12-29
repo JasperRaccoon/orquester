@@ -7,7 +7,7 @@ import { useAppStore } from "../../../store/app";
 import { loadBoxKinds, loadBoxOffers, loadBoxProviders, useBoxKinds, useBoxProviders } from "../../../lib/boxes/store";
 import { useBoxesEnabled } from "../../../lib/boxes/hooks";
 import { formatLifetime } from "../../../lib/boxes/format";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { ActivityPulse, Button, Select } from "../../ui";
 import {
   RUNS_ON_INITIAL,
@@ -38,8 +38,6 @@ const KIND_ICON: Record<BoxKind, React.ReactNode> = {
   "windows-gpu": <Cpu size={14} />,
   macos: <Apple size={14} />
 };
-
-const errorText = (err: unknown): string => boxesErrorText(err, "Could not load the offers.");
 
 export interface RunsOn {
   /** The plugin is on: the row shows. */
@@ -89,7 +87,7 @@ export function useRunsOn(open: boolean): RunsOn {
     let current = true;
     loadBoxOffers(api, provider, kind)
       .then((offers) => current && dispatch({ type: "offers-loaded", offers }))
-      .catch((err: unknown) => current && dispatch({ type: "offers-failed", provider, kind, message: errorText(err) }));
+      .catch((err: unknown) => current && dispatch({ type: "offers-failed", provider, kind, message: errorText(err, "Could not load the offers.") }));
     return () => {
       current = false;
     };
@@ -170,12 +168,6 @@ const Choice: React.FC<{ label: string; hint?: string; className?: string } & Re
   </label>
 );
 
-/** The summary's first sentence is the price; the rest says how long it is paid. */
-function splitSummary(text: string): { price: string; rest: string } {
-  const at = text.indexOf(". ");
-  return at < 0 ? { price: text, rest: "" } : { price: text.slice(0, at + 1), rest: text.slice(at + 2) };
-}
-
 /**
  * The New project dialog's "Runs on" row: This host, one card per box kind,
  * "Set up more…"; a chosen kind reveals what it will cost, then its provider,
@@ -203,7 +195,6 @@ export const RunsOnRow: React.FC<{
   const lifetimes = lifetimeOptions(state.maxLifetimeMinutes);
   const offersLoading = state.offers.status === "loading";
 
-  const cost = summary ? splitSummary(summary.text) : null;
   // An odd one out leaves the size, the longest label, a row of its own.
   const fields = 2 + Number(placement.region) + Number(placement.image) + Number(lifetimes.length > 0);
   const nothing = <option value="">{offersLoading ? "Loading…" : "None"}</option>;
@@ -285,11 +276,11 @@ export const RunsOnRow: React.FC<{
           )}
 
           {/* Above the choices, so what it costs is read (and seen moving) before Create, on a phone too. */}
-          {summary && cost && (
+          {summary && (
             <div role="note" className="rounded-lg bg-neutral-800/50 px-3 py-2.5 text-xs">
-              <span className="block text-sm font-medium tabular-nums text-neutral-50">{cost.price}</span>{" "}
+              <span className="block text-sm font-medium tabular-nums text-neutral-50">{summary.price}</span>{" "}
               <span className="block text-pretty text-neutral-400">
-                {cost.rest}
+                {summary.rest}
               </span>
             </div>
           )}

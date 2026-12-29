@@ -1,24 +1,31 @@
 //! Port of apps/daemon/src/knowledge/install/live.test.ts
 //!
 //! The real install, over the network, into a temp dir: uv from GitHub, CPython 3.12, myKG from PyPI with the shipped lock, the overlay, tiktoken's
-//! encodings, the config smoke test, the model from Hugging Face. Off unless ORQUESTER_KG_LIVE_INSTALL=1 (a few minutes and a few hundred MB). Keep the
-//! dir for a look with ORQUESTER_KG_LIVE_KEEP=1.
+//! encodings, the config smoke test, the model from Hugging Face. Runs only with `--ignored` and
+//! ORQUESTER_KG_LIVE_INSTALL=1 (a few minutes and a few hundred MB). Keep the dir for a look with ORQUESTER_KG_LIVE_KEEP=1.
 use super::*;
 use crate::knowledge::install::pins::uv_build_for;
-use crate::knowledge::install::testing::temp_root;
 use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::{HostLibc, detect_host_libc};
+use rt::testing::temp_dir;
 use serde_json::json;
 
 /// live: the pinned runtime installs, relocates and runs
 #[rt::test]
+#[ignore = "needs ORQUESTER_KG_LIVE_INSTALL"]
 async fn the_pinned_runtime_installs_and_runs() {
-    if rt::env::get("ORQUESTER_KG_LIVE_INSTALL").as_deref() != Some("1") {
-        return;
-    }
+    assert_eq!(rt::env::get("ORQUESTER_KG_LIVE_INSTALL").as_deref(), Some("1"), "ORQUESTER_KG_LIVE_INSTALL=1 is set");
     let (platform, arch) = (rt::process::platform(), rt::process::arch());
     let uv = uv_build_for(platform, arch, if platform == "linux" { detect_host_libc() } else { HostLibc::Glibc });
     let uv = uv.unwrap_or_else(|| panic!("uv has no build for {platform}/{arch}"));
-    let root = temp_root("orq-kg-live-").await.unwrap();
+    let temp = temp_dir("orq-kg-live-");
+    let root = temp.path().to_owned();
+    // Removed at the end, a failed one too, unless it is to be kept.
+    let _temp = if rt::env::get("ORQUESTER_KG_LIVE_KEEP").as_deref() == Some("1") {
+        std::mem::forget(temp);
+        None
+    } else {
+        Some(temp)
+    };
     let in_root = |name: &str| path::join(&[&root, name]);
     let runtime_dir = in_root("runtime");
     // Where uv would write under the daemon user's HOME without the runtime's own env.
@@ -33,8 +40,7 @@ async fn the_pinned_runtime_installs_and_runs() {
     let started = rt::time::now_ms();
     let path_env = || rt::env::get("PATH").map(|value| ("PATH".to_owned(), value));
     let proxy = rt::env::truthy("HTTPS_PROXY").map(|value| ("HTTPS_PROXY".to_owned(), value));
-    let options =
-        InstallKnowledgeRuntimeOptions { uv, env: path_env().into_iter().chain(proxy).collect(), signal: signal.clone(), ..Default::default() };
+    let options = InstallKnowledgeRuntimeOptions { uv, env: path_env().into_iter().chain(proxy).collect(), signal: signal.clone(), ..Default::default() };
     let installed = install_knowledge_runtime(&runtime_dir, &release, &deps, options).await.unwrap();
     let seconds = num::round((rt::time::now_ms() - started) as f64 / 1000.0);
     assert_eq!(installed.version, MYKG_PINNED_VERSION);
@@ -93,8 +99,5 @@ async fn the_pinned_runtime_installs_and_runs() {
         sizes.push(exec_file("du", &["-sh", dir], ExecFileOptions::default()).await.unwrap().stdout);
     }
     let manifest = read_knowledge_manifest(&version_dir).await.unwrap();
-    println!("installed myKG {} with uv {} in {seconds}s; sizes:\n{}", installed.version, manifest.uv_version, sizes.concat());
-    if rt::env::get("ORQUESTER_KG_LIVE_KEEP").as_deref() != Some("1") {
-        fs::rm(&root, RmOptions::RECURSIVE_FORCE).await.unwrap();
-    }
+    println!("installed myKG {} with uv {} in {seconds}s; sizes:\n{}", installed.version, manifest["uvVersion"].as_str().unwrap(), sizes.concat());
 }

@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 1568-1769, 2356-2392): the one teardown and the host's stop.
 use super::ClaudeSession;
-use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
+use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ProviderSessionStatus, RuntimeSessionExitKind, RuntimeTurnState, SessionExitedPayload};
-use rt::{Deferred, Promise, time};
+use rt::Promise;
 use std::rc::Rc;
 
 /// [`ClaudeSession::teardown`]'s argument.
@@ -12,23 +12,18 @@ pub struct ClaudeTeardownInput {
     /// `Stopped` or `Error`.
     pub status: ProviderSessionStatus,
     pub exit_kind: RuntimeSessionExitKind,
-    pub recoverable: bool,
     /// How an open turn ends: `Interrupted` (the default) or `Failed`.
     pub turn_state: Option<RuntimeTurnState>,
     /// `reason` when absent.
     pub turn_error: Option<String>,
-    /// `Some(false)`: no `session.exited`.
-    pub emit_exit: Option<bool>,
 }
 
 impl ClaudeSession {
-    /// §3.1: a dead child never leaves a running turn. Pending requests are settled **before** the process is signalled (§4.1 "settle before
-    /// interrupt"), then every live task is closed `stopped`, then the turn is settled, and `session.exited` is the very last event.
+    /// A dead child never leaves a running turn. Pending requests are settled **before** the process is signalled,
+    /// then every live task is closed `stopped`, then the turn is settled, and `session.exited` is the very last event.
     ///
-    /// ONE teardown per session, and every caller waits for all of it: a second call joins the first. Teardown awaits the goal reads in flight
-    /// (goals §6.1.4), so between `closed` and `session.exited` there is time, and a replacement session started in that gap had the old
-    /// `session.exited` land after its own events (the host unbound a live thread on it) and the old `on_closed` overwrite the new start record.
-    /// [`Self::until_closed`] is how the adapter waits the gap out before it starts anything.
+    /// ONE teardown per session; a second call joins the first. It awaits the goal reads in flight, so a replacement started before it ends
+    /// would get this session's `session.exited` and `on_closed` after its own events: wait on [`Self::until_closed`] first.
     pub fn teardown(self: &Rc<Self>, input: ClaudeTeardownInput) -> Promise<()> {
         if let Some(done) = self.teardown_done.borrow().clone() {
             return done;
@@ -87,11 +82,11 @@ impl ClaudeSession {
             }
         });
 
-        // A goal met at the turn end that just settled is only in the transcript; a stop right behind that `result` must not lose it (goals
-        // §6.1.4). Bounded, after the turn's own events.
+        // A goal met at the turn end that just settled is only in the transcript; a stop right behind that `result` must not lose it.
+        // Bounded, after the turn's own events.
         self.settle_goal_work().await;
         // The background work a `waiting-background` goal waited on dies with this process, and a throttled `progress` has no timer left to flush
-        // it (goals §6): both go out now, still before `session.exited`.
+        // it: both go out now, still before `session.exited`.
         self.emit(self.normalizer.goal_at_session_end());
         self.goal_output_open.set(false);
 
@@ -102,12 +97,10 @@ impl ClaudeSession {
             box_.launch.close().await;
         }
 
-        if input.emit_exit != Some(false) {
-            self.emit(vec![self.normalizer.session_exited(SessionExitedPayload {
-                reason: Some(input.reason),
-                ..SessionExitedPayload::new(input.recoverable, input.exit_kind)
-            })]);
-        }
+        self.emit(vec![self.normalizer.session_exited(SessionExitedPayload {
+            reason: Some(input.reason),
+            ..SessionExitedPayload::new(true, input.exit_kind)
+        })]);
         (self.options.on_closed)(self);
     }
 
@@ -140,22 +133,22 @@ impl ClaudeSession {
                 reason: reason.clone(),
                 status: ProviderSessionStatus::Stopped,
                 exit_kind: RuntimeSessionExitKind::Graceful,
-                recoverable: true,
                 turn_state: Some(RuntimeTurnState::Interrupted),
                 turn_error: Some(reason),
-                emit_exit: None,
             })
             .await;
             // The stream loop ends once the query is closed; wait so a caller that stops and immediately restarts cannot race two loops on one
             // thread.
             let stream_done = this.stream_done.borrow().clone().unwrap_or_else(|| Promise::resolved(()));
-            let guard = Deferred::new();
-            let expired = guard.clone();
-            let timer = time::set_timeout(AGENT_HOST_DEADLINES.cancel_ms, move || {
-                expired.resolve(());
-            });
-            rt::promise::race([stream_done, guard.promise()]).await;
-            timer.clear();
+            let deadline = DeadlineOptions::new("claude/stop", AGENT_HOST_DEADLINES.cancel_ms);
+            let _ = with_deadline(
+                async move {
+                    stream_done.await;
+                    Ok(())
+                },
+                deadline,
+            )
+            .await;
         })
     }
 }

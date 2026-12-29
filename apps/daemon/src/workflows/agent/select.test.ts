@@ -48,7 +48,7 @@ function agentRow(id: string, accounts: UsageAccount[], extra: Partial<AgentUsag
   };
 }
 
-// The owner's example (spec §5.2).
+// The owner's example.
 const claudeAccounts = [
   account("claude", "a-jasperclaude", "jasperclaude"),
   account("claude", "a-arakuma", "arakuma.panama"),
@@ -336,6 +336,9 @@ test("system: the family's system row, or its head row when it has no managed ac
   const grokHead: AgentUsage = { id: "grok", available: true, stale: false, session: null, weekly: { percent: 30, resetsAt: at(2 * DAY) }, asOf: fresh };
   const solo = selectAccount(input({ usage: { agents: [grokHead] }, accounts: accountsOf(), chain: [entry("grok", "grok-build", { includeSystem: true, maxSessionPct: 10, unknownUsage: "exclude" })] }));
   assert.equal(solo.chosen?.accountId, "system");
+  // That reading, taken after a usage-limit cooldown, ends it too.
+  const reset = selectAccount(input({ usage: { agents: [grokHead] }, accounts: accountsOf(), cooldowns: { "grok:system": { until: at(4 * DAY), reason: "usage_limit", setAt: at(-2 * HOUR) } }, chain: [entry("grok", "grok-build", { includeSystem: true })] }));
+  assert.equal(reset.chosen?.accountId, "system");
 
   // With managed accounts the system row is `.system`; hidden (undefined) → unknown, tried last.
   const managedUsage = agentRow("claude", claudeUsage.accounts!, {

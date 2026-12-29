@@ -73,8 +73,8 @@ pub(crate) fn to_js(
 }
 
 /// The data of an already parsed tree.
-pub(crate) fn items_to_js(items: &[Node], input: &[u16], options: ParseOptions) -> Result<TomlTable> {
-    to_js(items.iter().cloned().map(Ok), input, options)
+pub(crate) fn items_to_js(items: &[Node]) -> Result<TomlTable> {
+    to_js(items.iter().cloned().map(Ok), &[], ParseOptions::default())
 }
 
 impl<'a> ToJs<'a> {

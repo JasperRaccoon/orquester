@@ -1,4 +1,4 @@
-// Usage from Orquester's own agent-chat threads (unified MCP final review, ruling: "Grok weekly usage").
+// Usage from Orquester's own agent-chat threads.
 //
 // Grok has no transcript the Cost tab's scanner (`usage-tokens.ts`) can read, but every Orquester chat
 // records, per settled turn, the provider's reported cost and tokens in the thread's durable log:
@@ -17,6 +17,7 @@ import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ChatThreadUsageResponse, ChatThreadUsageRow } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { HOUR_MS, type UsageRecord, type UsageRecordSource } from "./usage-records.ts";
 
@@ -71,7 +72,6 @@ interface ThreadEntry {
 const finite = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 /** A token count as the ledger sums it: a finite number, never below 0. */
 const count = (value: unknown): number => Math.max(0, finite(value) ?? 0);
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function modelOf(payload: Record<string, unknown>): string | undefined {
   const selection = payload.modelSelection;
@@ -177,7 +177,7 @@ export class ChatThreadUsageScanner implements UsageRecordSource {
   /** Every settled turn of `agent`'s Orquester chats, summed per UTC day and model (a fresh scan first). */
   async snapshot(agent: string): Promise<ChatThreadUsageResponse> {
     if (!this.opts.agents.includes(agent)) return { agent, scope: "orquester-chats", rows: [], asOf: new Date(this.opts.now()).toISOString() };
-    await this.scan();
+    await this.refresh();
     const merged = new Map<string, ChatThreadUsageRow>();
     let skippedLines = 0;
     for (const entry of this.threads.values()) {
@@ -201,11 +201,6 @@ export class ChatThreadUsageScanner implements UsageRecordSource {
     return { agent, scope: "orquester-chats", rows, asOf: new Date(this.opts.now()).toISOString(), ...(skippedLines > 0 ? { skippedLines } : {}) };
   }
 
-  /** Read what the logs appended since the last scan (single-flight). */
-  refresh(): Promise<void> {
-    return this.scan();
-  }
-
   /** Hourly per-thread records of every scanned agent for the usage ledger; null before the first scan. */
   historyRecords(): UsageRecord[] | null {
     if (!this.scanned) return null;
@@ -223,8 +218,8 @@ export class ChatThreadUsageScanner implements UsageRecordSource {
     return records;
   }
 
-  /** Single-flight: a scan asked for while one runs waits for that one. */
-  private scan(): Promise<void> {
+  /** Read what the logs appended since the last scan. Single-flight: a scan asked for while one runs waits for that one. */
+  refresh(): Promise<void> {
     this.inflight ??= this.doScan().finally(() => {
       this.inflight = null;
     });

@@ -5,12 +5,14 @@
  *
  * Offers and size ids: `offers()` searches rentable, verified, on-demand,
  * single-GPU offers from hosts with ≥ 98 % reliability, room for the box disk and
- * a CUDA driver new enough for the images below, and returns one size per GPU
- * model at its best price. A size id is the vast.ai `gpu_name` (`RTX 4090`); a
- * region id is a two-letter country code or `any`. `create()` re-runs that same
- * search narrowed to the size (and country) and rents the cheapest offer; when
- * the offer was taken in between (404/410 `no_such_ask`, nothing rented) it tries
- * the next one, up to three. Rents are never retried on any other failure.
+ * a CUDA driver new enough for every image below, and returns each GPU model's
+ * best offer per country, one size per price, vCPU and RAM: what is listed can be rented with any
+ * image. A size id is the vast.ai `gpu_name` (`RTX 4090`), with `@<country>` where
+ * the best offer is another one; a region id is a two-letter country code or `any`.
+ * `create()` repeats that search with the chosen image's CUDA floor, narrowed to the
+ * size (and country), and rents the cheapest offer; when the offer was taken in
+ * between (404/410 `no_such_ask`, nothing rented) it tries the next one, up to three.
+ * Rents are never retried on any other failure.
  *
  * Bootstrap: `runtype: "ssh"` keeps vast.ai's own init in the container (it keeps
  * the container alive) and runs `onstart`, which vast.ai caps at 4048 characters:
@@ -23,23 +25,24 @@
  * (`orq-<boxId>`). Prices (`dph_total`) include the disk's storage.
  */
 
-import type { BoxImageOffer, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxImageOffer, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import type {
   BoxProviderAdapter,
   ProviderCallOptions,
   ProviderCreateResult,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
 import { ORQ_AGENT_ENV } from "../bootstrap/bootstrap.ts";
-import { gpuSizeLabel, hourly, isoTime, num, providerRequestWorded, requireCredential, str, throwIfAborted, validateWith } from "./gpu-common.ts";
+import { bearer, gpuSizeLabel, hourly, isoTime, num, providerRequestWorded, refField, str, validateWith } from "./gpu-common.ts";
 import { ProviderHttpError, boxIdFromInstanceName } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
+import { baseSizeId } from "./vm-common.ts";
 
 const PROVIDER = "vast.ai";
 const API = "https://console.vast.ai/api";
@@ -59,6 +62,8 @@ const VAST_IMAGES: ReadonlyArray<BoxImageOffer & { minCuda: number }> = [
 ];
 const VAST_DEFAULT_IMAGE = VAST_IMAGES[0]!.id;
 const LOWEST_CUDA = Math.min(...VAST_IMAGES.map((image) => image.minCuda));
+/** The floor every image runs on: what is listed with it can be rented with any of them. */
+const HIGHEST_CUDA = Math.max(...VAST_IMAGES.map((image) => image.minCuda));
 
 interface VastOffer {
   id: number;
@@ -85,10 +90,6 @@ interface VastInstance {
   dph_total?: number | null;
   start_date?: number | null;
   gpu_name?: string | null;
-}
-
-function headers(credentials: ProviderCredentials): Record<string, string> {
-  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", PROVIDER)}` };
 }
 
 /** vast.ai error bodies are `{success, error, msg}`: `error` is a code (`auth_error`, `no_such_ask`), `msg` the sentence. */
@@ -128,13 +129,31 @@ function vastSearchBody(filters: { gpuName?: string; country?: string; minCuda: 
   };
 }
 
+/** The size `offer` stands for in `region`; its label holds everything a size shows besides the price. */
+function vastSize(offer: VastOffer, model: string, hourlyUsd: number, region: string): BoxSizeOffer {
+  const vramMb = num(offer.gpu_ram);
+  const gpu = { model, count: 1, vramGb: vramMb ? Math.round(vramMb / 1024) : null };
+  const vcpu = Math.floor(num(offer.cpu_cores_effective) ?? 0);
+  const ramGb = Math.round((num(offer.cpu_ram) ?? 0) / 1024);
+  return {
+    id: region === VAST_ANY_REGION ? model : `${model}@${region}`,
+    label: gpuSizeLabel(gpu, { vcpu, ramGb, note: "best offer now" }),
+    vcpu,
+    ramGb,
+    diskGb: VAST_DISK_GB,
+    gpu,
+    hourlyUsd,
+    regions: [region]
+  };
+}
+
 async function searchOffers(
   credentials: ProviderCredentials,
   filters: Parameters<typeof vastSearchBody>[0],
   options: ProviderCallOptions
 ): Promise<VastOffer[]> {
   const { data } = await vastRequest<{ offers?: VastOffer[] }>(
-    { method: "POST", url: `${API}/v0/bundles/`, headers: headers(credentials), body: vastSearchBody(filters) },
+    { method: "POST", url: `${API}/v0/bundles/`, headers: bearer(credentials, PROVIDER), body: vastSearchBody(filters) },
     options
   );
   return (data?.offers ?? []).filter((offer) => typeof offer.id === "number" && typeof offer.gpu_name === "string");
@@ -157,12 +176,6 @@ function instanceState(instance: VastInstance): ProviderInstanceState {
   }
 }
 
-function instanceId(ref: ProviderInstanceRef): number {
-  const id = num(ref.instanceId);
-  if (id === null) throw new Error(`${PROVIDER}: the box record has no instance id`);
-  return id;
-}
-
 /** vast.ai's no-longer-available offer answers (nothing was rented). */
 function offerGone(error: unknown): boolean {
   if (!(error instanceof ProviderHttpError)) return false;
@@ -172,11 +185,11 @@ function offerGone(error: unknown): boolean {
 
 async function showInstance(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<VastInstance | null> {
   const { data } = await vastRequest<{ instances?: VastInstance | null }>(
-    { url: `${API}/v0/instances/${id}/?owner=me`, headers: headers(credentials), okStatuses: [404] },
+    { url: `${API}/v0/instances/${id}/?owner=me`, headers: bearer(credentials, PROVIDER), okStatuses: [404] },
     options
   );
   const instance = data?.instances;
-  return instance && typeof instance === "object" && !Array.isArray(instance) ? instance : null;
+  return isRecord(instance) ? instance : null;
 }
 
 export const vastaiAdapter: BoxProviderAdapter = {
@@ -193,43 +206,32 @@ export const vastaiAdapter: BoxProviderAdapter = {
 
   validate(credentials, options) {
     return validateWith(PROVIDER, options.signal, () =>
-      vastRequest({ url: `${API}/v0/users/current/`, headers: headers(credentials) }, options)
+      vastRequest({ url: `${API}/v0/users/current/`, headers: bearer(credentials, PROVIDER) }, options)
     );
   },
 
   async offers(credentials, kind, options): Promise<ProviderOffers> {
     if (kind !== "linux-gpu") return { sizes: [], regions: [], images: [], priceSource: "live" };
-    const offers = await searchOffers(credentials, { minCuda: LOWEST_CUDA, limit: 1000 }, options);
-    // Offers arrive cheapest first, so the first offer per GPU model is its best price.
-    const byModel = new Map<string, { best: VastOffer; countries: Set<string> }>();
+    const offers = await searchOffers(credentials, { minCuda: HIGHEST_CUDA, limit: 1000 }, options);
+    // Offers arrive cheapest first, so the first offer per GPU model (and country) is its best one.
+    const byModel = new Map<string, { countries: Set<string>; sizes: BoxSizeOffer[] }>();
     const countries = new Set<string>();
     for (const offer of offers) {
-      const model = offer.gpu_name!;
-      const country = vastCountry(offer.geolocation);
-      if (country) countries.add(country);
-      const entry = byModel.get(model) ?? { best: offer, countries: new Set<string>() };
-      if (country) entry.countries.add(country);
-      byModel.set(model, entry);
-    }
-    const sizes: BoxSizeOffer[] = [];
-    for (const [model, { best, countries: where }] of byModel) {
-      const price = hourly(num(best.dph_total));
+      const price = hourly(num(offer.dph_total));
       if (price === null) continue;
-      const vramMb = num(best.gpu_ram);
-      const gpu = { model, count: 1, vramGb: vramMb ? Math.round(vramMb / 1024) : null };
-      const vcpu = Math.floor(num(best.cpu_cores_effective) ?? 0);
-      const ramGb = Math.round((num(best.cpu_ram) ?? 0) / 1024);
-      sizes.push({
-        id: model,
-        label: gpuSizeLabel(gpu, { vcpu, ramGb, note: "best offer now" }),
-        vcpu,
-        ramGb,
-        diskGb: VAST_DISK_GB,
-        gpu,
-        hourlyUsd: price,
-        regions: [VAST_ANY_REGION, ...[...where].sort()]
-      });
+      const model = offer.gpu_name!;
+      const entry = byModel.get(model) ?? { countries: new Set<string>(), sizes: [vastSize(offer, model, price, VAST_ANY_REGION)] };
+      byModel.set(model, entry);
+      const country = vastCountry(offer.geolocation);
+      if (!country || entry.countries.has(country)) continue;
+      countries.add(country);
+      entry.countries.add(country);
+      const size = vastSize(offer, model, price, country);
+      const same = entry.sizes.find((listed) => listed.hourlyUsd === price && listed.label === size.label);
+      if (same) same.regions.push(country);
+      else entry.sizes.push(size);
     }
+    const sizes = [...byModel.values()].flatMap((entry) => entry.sizes);
     sizes.sort((a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity));
     const regions: BoxRegionOffer[] = [
       { id: VAST_ANY_REGION, label: "Any country (cheapest)", country: null },
@@ -246,22 +248,22 @@ export const vastaiAdapter: BoxProviderAdapter = {
     const image = request.image ?? VAST_DEFAULT_IMAGE;
     const minCuda = VAST_IMAGES.find((candidate) => candidate.id === image)?.minCuda ?? LOWEST_CUDA;
     const country = request.region && request.region !== VAST_ANY_REGION ? request.region : undefined;
-    const found = await searchOffers(credentials, { gpuName: request.size, country, minCuda, limit: RENT_CANDIDATES }, options);
-    const candidates = found.filter((offer) => offer.gpu_name === request.size).slice(0, RENT_CANDIDATES);
+    const gpuName = baseSizeId(request.size);
+    const found = await searchOffers(credentials, { gpuName, country, minCuda, limit: RENT_CANDIDATES }, options);
+    const candidates = found.filter((offer) => offer.gpu_name === gpuName).slice(0, RENT_CANDIDATES);
     if (candidates.length === 0) {
-      throw new Error(`${PROVIDER}: no rentable ${request.size} offer${country ? ` in ${country}` : ""} right now`);
+      throw new Error(`${PROVIDER}: no rentable ${gpuName} offer${country ? ` in ${country}` : ""} right now`);
     }
-    const boxId = request.tags["orquester-box"] ?? request.boxId;
     let lastError: unknown;
     for (const offer of candidates) {
-      throwIfAborted(options.signal);
+      options.signal.throwIfAborted();
       try {
         // One attempt per offer: a retried rent could rent twice.
         const { data } = await vastRequest<{ success?: boolean; new_contract?: number; msg?: string; error?: string }>(
           {
             method: "PUT",
             url: `${API}/v0/asks/${offer.id}/`,
-            headers: headers(credentials),
+            headers: bearer(credentials, PROVIDER),
             body: {
               client_id: "me",
               image,
@@ -269,7 +271,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
               label: request.name,
               runtype: "ssh",
               onstart,
-              env: { ...vastEnv(request.bootstrap.env), ORQUESTER_BOX_ID: boxId },
+              env: { ...vastEnv(request.bootstrap.env), ORQUESTER_BOX_ID: request.boxId },
               cancel_unavail: true
             },
             attempts: 1,
@@ -286,7 +288,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
           });
         }
         return {
-          ref: { instanceId: contract, offerId: offer.id, gpuName: offer.gpu_name ?? request.size },
+          ref: { instanceId: contract, offerId: offer.id, gpuName: offer.gpu_name ?? gpuName },
           hourlyUsd: hourly(num(offer.dph_total))
         };
       } catch (error) {
@@ -298,22 +300,23 @@ export const vastaiAdapter: BoxProviderAdapter = {
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {
-    const instance = await showInstance(credentials, instanceId(ref), options);
+    const instance = await showInstance(credentials, refField(PROVIDER, num(ref.instanceId), "instance id"), options);
     if (!instance) return { state: "gone", detail: "No longer exists in vast.ai", publicIp: null, hourlyUsd: null };
     const state = instanceState(instance);
+    const message = str(instance.status_msg);
     return {
       state,
-      detail: str(instance.status_msg)?.split("\n")[0]?.slice(0, 200) ?? str(instance.actual_status),
+      detail: message === null ? str(instance.actual_status) : headChars(message.split("\n")[0]!, 200),
       publicIp: str(instance.public_ipaddr)?.trim() ?? null,
       hourlyUsd: hourly(num(instance.dph_total))
     };
   },
 
   async destroy(credentials, ref, options): Promise<void> {
-    const id = instanceId(ref);
+    const id = refField(PROVIDER, num(ref.instanceId), "instance id");
     // Destroying deletes the container disk; Orquester attaches no separate volumes.
     const { status, data } = await vastRequest<{ success?: boolean; msg?: string; error?: string } | null>(
-      { method: "DELETE", url: `${API}/v0/instances/${id}/`, headers: headers(credentials), body: {}, okStatuses: [404] },
+      { method: "DELETE", url: `${API}/v0/instances/${id}/`, headers: bearer(credentials, PROVIDER), body: {}, okStatuses: [404] },
       options
     );
     if (status === 404 || data?.success !== false) return;
@@ -326,10 +329,10 @@ export const vastaiAdapter: BoxProviderAdapter = {
     const managed: ProviderManagedInstance[] = [];
     let token: string | null = null;
     do {
-      throwIfAborted(options.signal);
+      options.signal.throwIfAborted();
       const url: string = `${API}/v1/instances/?limit=25${token ? `&after_token=${encodeURIComponent(token)}` : ""}`;
       const response = await vastRequest<{ instances?: VastInstance[]; next_token?: string | null }>(
-        { url, headers: headers(credentials) },
+        { url, headers: bearer(credentials, PROVIDER) },
         options
       );
       for (const instance of response.data?.instances ?? []) {

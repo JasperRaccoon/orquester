@@ -4,19 +4,48 @@
 //! Used by tests only.
 use super::adapters::types::{
     AdapterFuture, AdapterMutationResult, AdapterSnapshot, KeepBothRequest, KeepBothTaken, PluginSourceLocation, PortableItem, PortableMcpServer,
-    ProfileAdapter,
+    ProfileAdapter, user_source,
 };
 use super::errors::profile_errors;
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AgentProfileAgentId, HookView, McpTransport, PluginInstallDraft, ProfileConflictPolicy, ProfileCopyableKind, ProfileInstructionsInfo,
-    ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind, ProfileItemSource, ProfileItemSourceType,
+    ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind,
 };
 use rt::{Deferred, LocalBoxFuture, Promise, fs, os, path, str16};
+use rt::process::{ExecFileOptions, exec_file};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
+
+/// `git args…` in `cwd`, without the user's own config.
+pub async fn git(cwd: &str, args: &[&str]) {
+    let config = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "init.defaultBranch=main"];
+    let mut env = rt::env::all();
+    env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
+    env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
+    let options = ExecFileOptions { cwd: Some(cwd.into()), env: Some(env), ..ExecFileOptions::default() };
+    exec_file("git", &[&config[..], args].concat(), options).await.unwrap();
+}
+
+/// Every entry under `dir`, by name, a directory before what it holds: `/` ends a directory, ` ->` a symbolic link.
+pub async fn tree(dir: &str) -> Vec<String> {
+    async fn walk(dir: &str, prefix: &str, out: &mut Vec<String>) {
+        let mut entries = fs::readdir_types(dir).await.unwrap();
+        rt::sort::sort_by(&mut entries, |a, b| rt::intl::locale_compare(&a.name, &b.name));
+        for entry in entries {
+            let suffix = if entry.is_directory() { "/" } else if entry.is_symbolic_link() { " ->" } else { "" };
+            out.push(format!("{prefix}{}{suffix}", entry.name));
+            if entry.is_directory() {
+                Box::pin(walk(&path::join(&[dir, &entry.name]), &format!("{prefix}{}/", entry.name), out)).await;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out).await;
+    out
+}
 
 /// An editable user item. TS's `patch` argument is a struct update: `ProfileItem { id, ..fake_item(kind, name) }`.
 pub fn fake_item(kind: ProfileItemKind, name: &str) -> ProfileItem {
@@ -29,7 +58,7 @@ pub fn fake_item(kind: ProfileItemKind, name: &str) -> ProfileItem {
         editable: true,
         deletable: true,
         locked: false,
-        source: ProfileItemSource { r#type: ProfileItemSourceType::User, label: "User".to_owned(), ..Default::default() },
+        source: user_source(),
         revision: format!("rev-{name}"),
         ..Default::default()
     }

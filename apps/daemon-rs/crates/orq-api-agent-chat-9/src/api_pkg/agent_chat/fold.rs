@@ -1,10 +1,10 @@
 //! Port of packages/api/src/agent-chat/fold.ts
 //!
-//! The shared thread fold (spec §5.1). The host projects `meta.json` and the §6.3 snapshot with this, and the client applies
+//! The shared thread fold. The host projects `meta.json` and the snapshot with this, and the client applies
 //! the same reducer to stream frames, so there is exactly one definition of "what the thread looks like after these events".
 //! From T3 Code (MIT): `apps/server/src/orchestration/projector.ts`.
 //!
-//! Rules (§5.1) both callers depend on:
+//! Rules both callers depend on:
 //! - a `thread.message-sent` with `streaming: true` **appends** its text to the existing id; with `streaming: false`, empty
 //!   text keeps the accumulated body and non-empty text replaces it;
 //! - a turn is settled **by session status**, not by `turn.completed`, so a late checkpoint or diff never extends the recorded
@@ -12,11 +12,11 @@
 //! - the fold retains the last [`ACTIVITY_RETENTION_LIMIT`] parent-visible activities (agent-owned rows have their own window,
 //!   see [`AGENT_ACTIVITY_RETENTION_LIMIT`]), plus every unresolved async question and any long-lived singleton row regardless
 //!   of age, and the opening row of the most recently active work still running ([`OPEN_WORK_RETENTION_LIMIT`]), in BATCHES: a
-//!   class grows past its limit by its slack before one pass cuts every class back to its limit (design
-//!   `2026-09-23-fold-performance-design.md`, B);
-//! - a revert (§5.5) keeps the first `turn_count` STARTED turns, by turn ORDER (`turns`); the checkpoint list decides only for
+//!   class grows past its limit by its slack before one
+//!   pass cuts every class back to its limit;
+//! - a revert keeps the first `turn_count` STARTED turns, by turn ORDER (`turns`); the checkpoint list decides only for
 //!   a log that recorded no started turn at all, the legacy fallback;
-//! - the thread's goal is the last `goal.updated` row that parses (goals §4.4), and neither retention nor a revert touches it;
+//! - the thread's goal is the last `goal.updated` row that parses, and neither retention nor a revert touches it;
 //! - a malformed line truncates the fold at that point rather than discarding the file (the reader's job: this fold only ever
 //!   sees decoded events).
 //!
@@ -27,7 +27,7 @@
 //! holds is changed in place, one a clone still holds is copied first, so the clone never moves. `Rc::ptr_eq` on a field is
 //! TS's `===` on it: an unchanged collection keeps its `Rc`.
 //!
-//! **What the fold derives to go fast lives beside the state, never on it** (design A1/A2): the id → position index, the
+//! **What the fold derives to go fast lives beside the state, never on it**: the id → position index, the
 //! retention counters and the roster engine ride in [`FoldSideTable`], which no comparison, no debug output and no
 //! serialisation shows, and which is rebuilt from the arrays whenever it was not built for the very arrays the state holds.
 
@@ -42,7 +42,7 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     ThreadMessageRole, ThreadSessionState, ThreadSessionStatus, ThreadSnapshotPayload, Turn, TurnState,
 };
 use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::{
-    DomainEvent, DomainEventBody, ThreadCreatedPayload, ThreadMessageSentPayload, ThreadMetaUpdatedPayload, ThreadSessionSetPayload,
+    DomainEvent, DomainEventBody, ThreadCreatedPayload, ThreadMessageSentPayload, ThreadSessionSetPayload,
     ThreadTurnDiffCompletedPayload, ThreadTurnStartRequestedPayload,
 };
 use orq_api_agent_chat_5::api_pkg::agent_chat::open_work::open_work_of;
@@ -62,7 +62,7 @@ use std::fmt;
 use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
 
-/// §5.1: the fold retains this many activities per thread.
+/// The fold retains this many activities per thread.
 pub const ACTIVITY_RETENTION_LIMIT: usize = 500;
 /// Rows an agent owns (`agent_id` set: a subagent's own tool calls, a shell's output) are retained PER AGENT, outside the
 /// parent window: they render only in that agent's drill-in, and counting them against the parent's 500 evicted the parent's own
@@ -72,9 +72,9 @@ pub const ACTIVITY_RETENTION_LIMIT: usize = 500;
 pub const AGENT_ACTIVITY_RETENTION_LIMIT: usize = 200;
 /// Across every agent, so a thousand short-lived shells still bound memory.
 pub const AGENT_ACTIVITY_TOTAL_LIMIT: usize = 2_000;
-/// §5.1: message retention.
+/// Message retention.
 pub const MESSAGE_RETENTION_LIMIT: usize = 2_000;
-/// §5.1: checkpoint retention.
+/// Checkpoint retention.
 pub const CHECKPOINT_RETENTION_LIMIT: usize = 500;
 
 /// Batch retention: a class is trimmed back to its limit only once it holds more than its limit PLUS its slack in rows
@@ -129,15 +129,15 @@ pub struct ThreadFoldState {
     pub head: Option<Rc<ThreadHead>>,
     /// Timeline order: messages and activities interleaved by arrival.
     pub items: Rc<Vec<ThreadItem>>,
-    /// The activity subset of `items`, same objects, same order. Kept beside `items` because both derivations (§5.1 pending,
-    /// §7.6 roster) and the retention window are activity-only.
+    /// The activity subset of `items`, same objects, same order. Kept beside `items` because both derivations (pending,
+    /// roster) and the retention window are activity-only.
     pub activities: Rc<Vec<Rc<ThreadActivityItem>>>,
     pub turns: Rc<Vec<Turn>>,
     pub checkpoints: Rc<Vec<Checkpoint>>,
-    /// Derived from the activity fold, never stored separately (§5.1).
+    /// Derived from the activity fold, never stored separately.
     pub pending: Rc<PendingRequests>,
     pub roster: Rc<Vec<Rc<RuntimeSubagent>>>,
-    /// The provider's goal as the last `goal.updated` row that parsed left it (goals §4.4), `Some(None)` when the thread has
+    /// The provider's goal as the last `goal.updated` row that parsed left it, `Some(None)` when the thread has
     /// none. The provider's state, not the conversation's: retention and a revert never touch it, and the provider's next update
     /// corrects it. `None` (TS `undefined`: a state built before goals) reads as no goal.
     pub goal: Option<Option<ThreadGoal>>,
@@ -216,20 +216,20 @@ pub fn create_empty_thread_state() -> ThreadFoldState {
 }
 
 /// A session is live while a provider process is attached to it. `idle` means "no session yet", so it is NOT live: orphaned
-/// background work must not read as working (§7.6). The roster's session-death pass reads it, and so does a message's liveness
-/// (`message_liveness`): no process, no stream. `None` is a thread with no head.
+/// background work must not read as working. The roster's session-death pass reads it, and so does the clients' rule for a
+/// message still being written (`message-liveness.ts`). `None` is a thread with no head.
 pub const fn is_session_live(status: Option<ThreadSessionStatus>) -> bool {
     matches!(status, Some(ThreadSessionStatus::Starting | ThreadSessionStatus::Ready | ThreadSessionStatus::Running))
 }
 
 // --- Helpers ---
 
-/// The kinds whose arrival can change the pending set (§5.1 tombstones).
+/// The kinds whose arrival can change the pending set (tombstones).
 fn touches_pending(activity_kind: &str) -> bool {
     REQUEST_ACTIVITY_KINDS.contains(&activity_kind)
 }
 
-/// The kinds the roster fold reads (§7.6).
+/// The kinds the roster fold reads.
 fn touches_roster(activity_kind: &str) -> bool {
     matches!(activity_kind, "task.started" | "task.progress" | "task.updated" | "task.completed" | "tool.progress")
 }
@@ -242,14 +242,14 @@ fn payload_str<'a>(activity: &'a ThreadActivityItem, key: &str) -> Option<&'a st
 /// A row's identity (TS keys its sets by the object). Only ever compared, and only while the list that holds the row does.
 type RowId = *const ThreadActivityItem;
 
-/// The retention window (§5.1): the rows to drop so that the last [`ACTIVITY_RETENTION_LIMIT`] activities stay, plus every
+/// The retention window: the rows to drop so that the last [`ACTIVITY_RETENTION_LIMIT`] activities stay, plus every
 /// unresolved async question regardless of age, so a chatty turn cannot scroll a still-open question out of the pending set.
 ///
 /// Every rule at its EXACT limit: batch retention changes when this runs ([`retention_triggered`]), never what it drops.
 ///
-/// A compaction marker ([`is_compaction_activity`]) is exempt from the parent window (§4.6.5, §7.3). It is structure, not
+/// A compaction marker ([`is_compaction_activity`]) is exempt from the parent window. It is structure, not
 /// chatter: it is where the provider's memory of the conversation begins, which "rewind to here" reads to withhold the
-/// messages before it (§5.5) and the timeline reads to draw the divider. There is one per compaction, so keeping them all costs
+/// messages before it and the timeline reads to draw the divider. There is one per compaction, so keeping them all costs
 /// nothing. In an agent's own window a marker is an ordinary row.
 ///
 /// Running work keeps its opening row in every window, and under the ceiling across agents ([`OPEN_WORK_RETENTION_LIMIT`],
@@ -376,7 +376,7 @@ fn openings_kept(units: &HashMap<RowId, OpenUnitRank>, rows: &[&Rc<ThreadActivit
 
 /// The rows that anchor an agent's presence, its launch and its terminal state, as stamped by the host (`agentKind: "agent"`).
 /// Background shells and watch loops are not anchors: their rows are ordinary work-log rows.
-fn is_agent_anchor_row(activity: &ThreadActivityItem) -> bool {
+pub fn is_agent_anchor_row(activity: &ThreadActivityItem) -> bool {
     matches!(activity.activity_kind.as_str(), "task.started" | "task.completed") && payload_str(activity, "agentKind") == Some("agent")
 }
 
@@ -385,7 +385,7 @@ fn owner_of(activity: &ThreadActivityItem) -> Option<&str> {
     activity.agent_id.as_deref().filter(|id| !id.is_empty())
 }
 
-// --- Batch retention (design `2026-09-23-fold-performance-design.md`, B) ---
+// --- Batch retention ---
 
 /// Whether messages are held to their window, or all kept ([`apply_full_history_event`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -543,7 +543,7 @@ fn retention_triggered(
             || counts.agent_total > (AGENT_ACTIVITY_TOTAL_LIMIT + AGENT_ACTIVITY_TOTAL_SLACK) as i64)
 }
 
-// --- Per-state caches (design A1/A2) ---
+// --- Per-state caches ---
 
 /// Each item id → its LAST position in `items`. `base` maps the ids of the first `base_length` rows and is shared by every state
 /// since it was built. The rest of the list is the overlay: positions move only when rows leave the list (a trim or a revert,
@@ -592,7 +592,7 @@ impl PositionIndex {
 struct FoldCaches {
     index: PositionIndex,
     counts: RetentionCounts,
-    /// The incremental roster (design A4), standing for `activities`. `None` until a step first derives a roster, and again
+    /// The incremental roster, standing for `activities`. `None` until a step first derives a roster, and again
     /// after a change it cannot take incrementally (a trim, a revert, a replacement the engine refuses): the next derive builds
     /// it from the list, which is the same roster by the engine's contract.
     roster: Option<Rc<RosterEngine>>,
@@ -676,8 +676,8 @@ fn order_checkpoints(checkpoints: &mut Vec<Checkpoint>) {
     checkpoints.drain(..checkpoints.len().saturating_sub(CHECKPOINT_RETENTION_LIMIT));
 }
 
-/// `false`, and nothing moves, when `next` is refused: a `missing` placeholder never clobbers a captured `ready` checkpoint
-/// (§5.4).
+/// `false`, and nothing moves, when `next` is refused: a `missing`
+/// placeholder never clobbers a captured `ready` checkpoint.
 fn fold_checkpoint(checkpoints: &mut Rc<Vec<Checkpoint>>, next: Checkpoint) -> bool {
     let existing = checkpoints.iter().find(|entry| same_checkpoint(entry, &next));
     if existing.is_some_and(|existing| existing.status != CheckpointStatus::Missing) && next.status == CheckpointStatus::Missing {
@@ -700,7 +700,7 @@ struct RevertPromptClaims<'a> {
     dropped: HashSet<&'a str>,
 }
 
-/// The §5.5 message passes, by turn ORDER. The first keeps a message whose `turn_id` is retained, and a turn-less one a retained
+/// The message passes, by turn ORDER. The first keeps a message whose `turn_id` is retained, and a turn-less one a retained
 /// turn names as its `user_message_id`. The second pass: a revert must never leave the thread showing fewer turns than it
 /// reverted to, so up to `turn_count` user messages and up to `turn_count` assistant messages are restored in `created_at` order
 /// when the first pass retained fewer.
@@ -737,11 +737,9 @@ fn retain_messages_after_revert<'a>(
             .copied()
             .filter(|message| {
                 message.role == role
+                    && message.turn_id.is_none()
                     && !retained.contains(message.id.as_str())
-                    && match &message.turn_id {
-                        None => !prompts.dropped.contains(message.id.as_str()),
-                        Some(turn_id) => retained_turn_ids.contains(turn_id.as_str()),
-                    }
+                    && !prompts.dropped.contains(message.id.as_str())
             })
             .collect();
         rt::sort::sort_by(&mut fallback, |left, right| {
@@ -796,8 +794,8 @@ fn commit(
     message_retention: MessageRetention,
 ) {
     // The tombstone set is updated BEFORE pending is derived from it, and from the list as it stood before this step's trim: a
-    // `*.resolved` row must close its request in the same step it arrives, and it must keep closing it after retention drops it
-    // (§5.1).
+    // `*.resolved` row must close its request in the same step it
+    // arrives, and it must keep closing it after retention drops it.
     if mutation.rederive_pending {
         close_ids_from(&state.activities, &mut state.closed_request_ids, state.closed_request_at.get_or_insert_default());
     }
@@ -816,7 +814,7 @@ fn commit(
         {
             retention_dropped = activities_dropped;
             dropped = rows;
-            state.evicted = with_evictions(state.evicted, &dropped);
+            state.evicted = Some(with_evictions(state.evicted, &dropped));
             // Positions moved, so the index is rebuilt; the counts lose exactly the dropped rows; and a dropped activity always
             // re-derives the roster below, which rebuilds the engine from the trimmed list.
             next.index = index_from(&state.items);
@@ -837,7 +835,7 @@ fn commit(
         ));
     }
     // Re-derived on a task row, a session-liveness change or a dropped activity, and otherwise kept by identity. The engine
-    // carries each task's fold from step to step, so a task row does not refold the whole list (design A4).
+    // carries each task's fold from step to step, so a task row does not refold the whole list.
     if mutation.rederive_roster || was_live != live || retention_dropped {
         let current = caches.get_or_insert_with(|| build_caches(&state.items, &state.activities));
         let engine = current.roster.get_or_insert_with(|| create_roster_engine(&state.activities));
@@ -911,19 +909,16 @@ fn answered_after(
     }
 }
 
-/// The evictions after a trim that removed `dropped` (unchanged when it removed none).
-fn with_evictions(previous: Option<FoldEvictions>, dropped: &[ThreadItem]) -> Option<FoldEvictions> {
-    if dropped.is_empty() {
-        return previous;
-    }
+/// The evictions after a trim that removed `dropped`.
+fn with_evictions(previous: Option<FoldEvictions>, dropped: &[ThreadItem]) -> FoldEvictions {
     let previous = previous.unwrap_or_default();
-    Some(FoldEvictions {
+    FoldEvictions {
         activities: previous.activities || dropped.iter().any(|item| item.as_activity().is_some()),
         messages: previous.messages || dropped.iter().any(|item| item.as_message().is_some()),
-    })
+    }
 }
 
-/// The tombstone set (§5.1), with the stamp that makes it order-aware.
+/// The tombstone set, with the stamp that makes it order-aware.
 ///
 /// Ids accumulate and never shrink, including across a revert, so a request whose closing row has aged out of the retention
 /// window stays closed. The stamp is what keeps that from swallowing a *newer* request that happens to reuse the id: the
@@ -947,14 +942,8 @@ fn close_ids_from(activities: &[Rc<ThreadActivityItem>], ids: &mut Rc<IndexSet<S
 
 fn reduce(state: &mut ThreadFoldState, caches: &mut Option<FoldCaches>, event: &DomainEvent) -> Mutation {
     match &event.body {
-        DomainEventBody::ThreadCreated(payload) => state.head = Some(Rc::new(created_head(event, payload))),
-
-        DomainEventBody::ThreadMetaUpdated(payload) => reduce_meta_updated(state, payload),
-
-        DomainEventBody::ThreadRuntimeModeSet(payload) => {
-            if let Some(head) = &mut state.head {
-                Rc::make_mut(head).runtime_mode = payload.runtime_mode;
-            }
+        DomainEventBody::ThreadCreated(_) | DomainEventBody::ThreadMetaUpdated(_) | DomainEventBody::ThreadRuntimeModeSet(_) => {
+            project_head(&mut state.head, event);
         }
 
         DomainEventBody::ThreadMessageSent(payload) => return reduce_message_sent(state, caches, event, payload),
@@ -964,17 +953,21 @@ fn reduce(state: &mut ThreadFoldState, caches: &mut Option<FoldCaches>, event: &
             turns_after_event(&mut state.turns, event, TurnEventContext { head: state.head.as_deref(), message: None });
         }
 
-        DomainEventBody::ThreadSessionSet(payload) => reduce_session_set(state, event, payload),
+        // The turn arm (`session_set_turns`) reads only the event.
+        DomainEventBody::ThreadSessionSet(_) => {
+            project_head(&mut state.head, event);
+            turns_after_event(&mut state.turns, event, TurnEventContext::default());
+        }
 
         DomainEventBody::ThreadActivityAppended(payload) => return reduce_activity_appended(state, caches, &payload.activity),
 
         DomainEventBody::ThreadTurnDiffCompleted(payload) => reduce_turn_diff_completed(state, event, payload),
 
-        DomainEventBody::ThreadReverted(payload) => return reduce_reverted(state, payload.turn_count),
+        DomainEventBody::ThreadReverted(payload) => return reduce_reverted(state, event, payload.turn_count),
 
         DomainEventBody::ThreadDeleted(_) => state.deleted = true,
 
-        // Commands that record intent and project nothing of their own: the provider's answer arrives as an activity (§5.1), and
+        // Commands that record intent and project nothing of their own: the provider's answer arrives as an activity, and
         // an interrupt settles its turn through `thread.session-set`. An approval's answer is remembered until that activity
         // lands (`answered_approvals`).
         DomainEventBody::ThreadApprovalResponseRequested(payload) => {
@@ -988,7 +981,7 @@ fn reduce(state: &mut ThreadFoldState, caches: &mut Option<FoldCaches>, event: &
 
         DomainEventBody::ThreadTurnInterruptRequested(_) | DomainEventBody::ThreadCheckpointRevertRequested(_) => {}
 
-        // §8 puts the thread log outside every rollback, so a log may hold an event type a NEWER host wrote. Such an event folds
+        // The thread log is outside every rollback, so a log may hold an event type a NEWER host wrote. Such an event folds
         // to a no-op and still advances the sequence, rather than truncating the thread.
         DomainEventBody::Unknown(_) => {}
     }
@@ -1017,37 +1010,65 @@ fn created_head(event: &DomainEvent, payload: &ThreadCreatedPayload) -> ThreadHe
         auto_continues: None,
         resume_goal_after_restart: false,
         goal_held_for_handover: false,
-        // Lineage (spec 2026-10-14 §6) is additive: one that does not read is no lineage, never an unreadable thread. Read here
+        // Lineage is additive: one that does not read is no lineage, never an unreadable thread. Read here
         // too, not only by the decoder: an event the host just built must fold to the head its own log line will.
         lineage: payload.lineage.as_ref().and_then(|lineage| parse_thread_lineage(&serde_json::to_value(lineage).unwrap_or(Value::Null))),
         fork_strategy: None,
         // Agent Profiles: additive too; anything but a non-empty string is Global.
         profile_id: profile_id_of(payload.profile_id.as_deref()).flatten().map(str::to_owned),
+        box_id: payload.box_id.clone().filter(|id| !id.is_empty()),
         created_at: event.occurred_at.clone(),
         updated_at: event.occurred_at.clone(),
         origin: rt::Origin::new(),
     }
 }
 
-fn reduce_meta_updated(state: &mut ThreadFoldState, payload: &ThreadMetaUpdatedPayload) {
-    let Some(head) = &mut state.head else { return };
-    let head = Rc::make_mut(head);
-    if let Some(title) = &payload.title {
-        head.title.clone_from(title);
+/// The head after `event`. The fold and the host's store, which advances `meta.json` without holding a timeline, both project it here;
+/// `seq` and `updated_at` are the caller's to stamp. `None` until `thread.created`.
+pub fn project_head(head: &mut Option<Rc<ThreadHead>>, event: &DomainEvent) {
+    if let DomainEventBody::ThreadCreated(payload) = &event.body {
+        *head = Some(Rc::new(created_head(event, payload)));
+        return;
     }
-    if let Some(model_selection) = &payload.model_selection {
-        head.model_selection.clone_from(model_selection);
-    }
-    // §3.4's account switch. Field-wise: a rename must not clear the identity, and an identity change must not clear the title.
-    if let Some(account_id) = &payload.account_id {
-        head.account_id.clone_from(account_id);
-    }
-    if let Some(home) = payload.home {
-        head.home = home;
-    }
-    // Agent Profiles' switch: a profile, or `""`, back to Global.
-    if let Some(profile_id) = profile_id_of(payload.profile_id.as_deref()) {
-        head.profile_id = profile_id.map(str::to_owned);
+    let Some(head) = head else { return };
+    match &event.body {
+        DomainEventBody::ThreadMetaUpdated(payload) => {
+            let head = Rc::make_mut(head);
+            if let Some(title) = &payload.title {
+                head.title.clone_from(title);
+            }
+            if let Some(model_selection) = &payload.model_selection {
+                head.model_selection.clone_from(model_selection);
+            }
+            // The account switch. Field-wise: a rename must not clear the identity, and an identity change must not clear the title.
+            if let Some(account_id) = &payload.account_id {
+                head.account_id.clone_from(account_id);
+            }
+            if let Some(home) = payload.home {
+                head.home = home;
+            }
+            // Agent Profiles' switch: a profile, or `""`, back to Global.
+            if let Some(profile_id) = profile_id_of(payload.profile_id.as_deref()) {
+                if head.profile_id.is_none() && profile_id.is_some() {
+                    head.origin = head.origin.then("profileId");
+                }
+                head.profile_id = profile_id.map(str::to_owned);
+            }
+        }
+        DomainEventBody::ThreadRuntimeModeSet(payload) => Rc::make_mut(head).runtime_mode = payload.runtime_mode,
+        DomainEventBody::ThreadSessionSet(payload) => {
+            // The resume cursor and the provider thread id OUTLIVE any one session block: a `session-set` that names neither (a turn
+            // settling to `ready`, a stop) must not erase what the start recorded, or the next host to start the session would open a
+            // FRESH provider session with no memory of the conversation. Only an explicit new value replaces the old one.
+            let head = Rc::make_mut(head);
+            let previous = std::mem::replace(&mut head.session, payload.session.clone());
+            head.session.carry_forward(&previous);
+        }
+        DomainEventBody::ThreadTurnDiffCompleted(payload) if head.turn_count < payload.turn_count => {
+            Rc::make_mut(head).turn_count = payload.turn_count;
+        }
+        DomainEventBody::ThreadReverted(payload) => Rc::make_mut(head).turn_count = payload.turn_count,
+        _ => {}
     }
 }
 
@@ -1145,7 +1166,7 @@ fn keys_added_last(message: &mut ThreadMessageItem, had: [(&'static str, bool); 
     }
 }
 
-/// The turn's `assistant_message_id` is what "rewind to here" (§5.5) and the §5.4 diff card anchor on. First assistant message of
+/// The turn's `assistant_message_id` is what "rewind to here" and the diff card anchor on. First assistant message of
 /// the turn wins; a checkpoint may overwrite it with the provider's own answer.
 fn stamp_assistant_message(turns: &mut Rc<Vec<Turn>>, message: MessageStamp) {
     if message.role != ThreadMessageRole::Assistant || message.agent_id.is_some() {
@@ -1167,21 +1188,6 @@ fn stamp_assistant_message(turns: &mut Rc<Vec<Turn>>, message: MessageStamp) {
 static REPLAYED_TURN: LazyLock<rt::Origin> = LazyLock::new(|| {
     rt::Origin::ordered(&["turnId", "state", "turnCount", "requestedAt", "startedAt", "completedAt", "assistantMessageId", "userMessageId", "tokenUsage"])
 });
-
-fn reduce_session_set(state: &mut ThreadFoldState, event: &DomainEvent, payload: &ThreadSessionSetPayload) {
-    // The resume cursor and the provider thread id OUTLIVE any one session block: a `session-set` that names neither (a turn
-    // settling to `ready`, a stop) must not erase what the start recorded, or the next host to start the session would open a
-    // FRESH provider session with no memory of the conversation. Only an explicit new value replaces the old one.
-    if let Some(head) = &mut state.head {
-        let head = Rc::make_mut(head);
-        let mut session = payload.session.clone();
-        session.carry_forward(&head.session);
-        head.session = session;
-    }
-    // The turn arm (`session_set_turns`) reads only the event: the status and the active turn id are the incoming block's, which
-    // the carry-forward above never touches.
-    turns_after_event(&mut state.turns, event, TurnEventContext::default());
-}
 
 /// The turn arm of `thread.session-set`: stamp the settled turn's numbers, then adopt or settle.
 fn session_set_turns(turns: &mut Rc<Vec<Turn>>, payload: &ThreadSessionSetPayload, at: &str) {
@@ -1208,7 +1214,7 @@ fn session_set_turns(turns: &mut Rc<Vec<Turn>>, payload: &ThreadSessionSetPayloa
     {
         return adopt_active_turn(turns, active_turn_id, at);
     }
-    // Leaving `running` is the turn-end signal: settle every unsettled turn so a duration reflects the whole turn (§5.1). Only the
+    // Leaving `running` is the turn-end signal: settle every unsettled turn so a duration reflects the whole turn. Only the
     // trailing run of unsettled turns can exist, but walking them all is what keeps a lost `turn.started` from stranding a
     // pending row forever.
     for index in 0..turns.len() {
@@ -1220,8 +1226,8 @@ fn session_set_turns(turns: &mut Rc<Vec<Turn>>, payload: &ThreadSessionSetPayloa
     }
 }
 
-/// Bind the provider's own turn id to the row the `/turn` command opened. The turn id is the provider's, never host-minted
-/// (§5.1), so a pending row adopts the first id the session reports while it is still unsettled.
+/// Bind the provider's own turn id to the row the `/turn` command opened. The turn id is the provider's, never host-minted,
+/// so a pending row adopts the first id the session reports while it is still unsettled.
 fn adopt_active_turn(turns: &mut Rc<Vec<Turn>>, active_turn_id: &str, at: &str) {
     if let Some(index) = turns.iter().position(|turn| turn.turn_id.as_deref() == Some(active_turn_id)) {
         if turns[index].state == TurnState::Running && turns[index].started_at.is_some() {
@@ -1288,7 +1294,7 @@ fn reduce_activity_appended(
     }
 }
 
-/// Goals §4.4: a `goal.updated` row whose payload parses sets the thread's goal (`Some(None)`: none, included), stamped with the
+/// A `goal.updated` row whose payload parses sets the thread's goal (`Some(None)`: none, included), stamped with the
 /// row's own `updated_at`. Any other row, and one that does not parse, leaves it alone (`None`); either way the row itself is
 /// appended as usual.
 fn goal_after_activity(activity: &ThreadActivityItem) -> Option<Option<ThreadGoal>> {
@@ -1321,18 +1327,14 @@ fn reduce_turn_diff_completed(state: &mut ThreadFoldState, event: &DomainEvent, 
         origin: rt::Origin::new(),
     };
     if !fold_checkpoint(&mut state.checkpoints, checkpoint) {
-        // Refused (§5.4): nothing moves, the turns included.
+        // Refused: nothing moves, the turns included.
         return;
     }
     turns_after_event(&mut state.turns, event, TurnEventContext::default());
-    if let Some(head) = &mut state.head
-        && head.turn_count < payload.turn_count
-    {
-        Rc::make_mut(head).turn_count = payload.turn_count;
-    }
+    project_head(&mut state.head, event);
 }
 
-/// The turn arm of `thread.turn-diff-completed`. The turn keeps its own settlement (session status decides that, §5.1); the
+/// The turn arm of `thread.turn-diff-completed`. The turn keeps its own settlement (session status decides that); the
 /// checkpoint only stamps the turn count and the anchor message.
 fn checkpoint_turns(turns: &mut Rc<Vec<Turn>>, payload: &ThreadTurnDiffCompletedPayload) {
     if payload.turn_id.is_none() {
@@ -1350,7 +1352,7 @@ fn checkpoint_turns(turns: &mut Rc<Vec<Turn>>, payload: &ThreadTurnDiffCompleted
     turn.assistant_message_id = assistant_message_id;
 }
 
-/// §5.5 truncation, by turn ORDER. `target` is the number of STARTED turns kept ([`started_turns`]): their ids are the retained
+/// Truncation, by turn ORDER. `target` is the number of STARTED turns kept ([`started_turns`]): their ids are the retained
 /// set, and every message, activity, turn row and checkpoint follows its `turn_id`, never a timestamp. A turn-less prompt follows
 /// the turn that names it as its `user_message_id`. Activities with no `turn_id` survive, as does a turn-less checkpoint within
 /// the target count, and the fallback pass restores up to `target` user and assistant messages no turn claims, so a revert never
@@ -1362,7 +1364,7 @@ fn checkpoint_turns(turns: &mut Rc<Vec<Turn>>, payload: &ThreadTurnDiffCompleted
 /// only as the legacy fallback, for a log with no started turn at all (written before turns were recorded).
 ///
 /// *T3: `projector.ts:985-1030`.*
-fn reduce_reverted(state: &mut ThreadFoldState, target: i64) -> Mutation {
+fn reduce_reverted(state: &mut ThreadFoldState, event: &DomainEvent, target: i64) -> Mutation {
     // Which turns survive, and with them which checkpoints.
     let RevertPlan { retained_turn_ids, checkpoints, turns } = plan_revert(&state.turns, &state.checkpoints, target);
 
@@ -1393,14 +1395,12 @@ fn reduce_reverted(state: &mut ThreadFoldState, target: i64) -> Mutation {
     state.items = Rc::new(items);
     state.turns = Rc::new(turns);
     state.checkpoints = Rc::new(checkpoints);
-    if let Some(head) = &mut state.head {
-        Rc::make_mut(head).turn_count = target;
-    }
+    project_head(&mut state.head, event);
     // Rows left from anywhere in the list: every position may have moved.
     Mutation { change: Some(WindowChange::Rebuilt), rederive_pending: true, rederive_roster: true }
 }
 
-/// What a rewind to `target` started turns keeps (§5.5).
+/// What a rewind to `target` started turns keeps.
 struct RevertPlan<'a> {
     retained_turn_ids: HashSet<&'a str>,
     checkpoints: Vec<Checkpoint>,
@@ -1435,7 +1435,7 @@ fn plan_revert<'a>(turns: &'a [Turn], checkpoints: &'a [Checkpoint], target: i64
 
     let mut kept_turns: Vec<Turn> =
         turns.iter().filter(|turn| turn.turn_id.as_deref().is_some_and(|id| retained_turn_ids.contains(id))).cloned().collect();
-    // The latest turn is recomputed from the last surviving checkpoint (§5.5): if that checkpoint has no turn row left, synthesise
+    // The latest turn is recomputed from the last surviving checkpoint: if that checkpoint has no turn row left, synthesise
     // one so every ambient surface still reads a settled turn rather than nothing. Only the legacy fallback gets here (a retained
     // turn always keeps its own row), and a row that exists is never moved: with a sparse checkpoint list the last checkpoint is
     // rarely the last turn, and moving its row to the end would reorder the started turns under every later rewind.
@@ -1489,7 +1489,7 @@ impl<'a> MessageStamp<'a> {
 }
 
 /// What a turn arm reads from OUTSIDE `turns`: the rest of the fold as it stands when the event lands. Each reducer fills in what
-/// its arm needs; [`apply_turn_event`] has none of it, and its doc says what that changes. (A refused checkpoint, §5.4, never
+/// its arm needs; [`apply_turn_event`] has none of it, and its doc says what that changes. (A refused checkpoint, never
 /// reaches its arm, and a rewind takes the turns [`plan_revert`] kept with the checkpoints at hand.)
 #[derive(Clone, Copy, Default)]
 struct TurnEventContext<'a> {
@@ -1522,7 +1522,7 @@ fn turns_after_event(turns: &mut Rc<Vec<Turn>>, event: &DomainEvent, context: Tu
         | DomainEventBody::ThreadUserInputResponseRequested(_)
         | DomainEventBody::ThreadCheckpointRevertRequested(_)
         | DomainEventBody::ThreadDeleted(_)
-        // A type a newer host wrote is inert (§8).
+        // A type a newer host wrote is inert.
         | DomainEventBody::Unknown(_) => {}
     }
 }
@@ -1543,7 +1543,7 @@ fn requested_turn(payload: &ThreadTurnStartRequestedPayload, at: &str, head: Opt
         token_usage: settled.and_then(|settled| settled.token_usage.clone()),
         interaction_mode: Some(payload.interaction_mode),
         model: payload.model_selection.as_ref().or(head.map(|head| &head.model_selection)).map(|selection| selection.model.clone()),
-        // Read like every persisted field: a value that does not parse is no exchange (§8.4).
+        // Read like every persisted field: a value that does not parse is no exchange.
         caused_by: payload.caused_by.as_ref().and_then(|caused_by| parse_caused_by(&serde_json::to_value(caused_by).unwrap_or(Value::Null))),
         origin: if settled.is_some_and(|settled| settled.token_usage.is_some()) { REPLAYED_TURN.clone() } else { rt::Origin::new() },
         ..Turn::new(payload.turn_id.clone(), settled.map_or(unsettled, |settled| settled.state), at)
@@ -1553,10 +1553,10 @@ fn requested_turn(payload: &ThreadTurnStartRequestedPayload, at: &str, head: Opt
 // --- Entry points ---
 
 /// Apply one persisted event. `state` comes back untouched when the event is not for it: `event.seq <= state.seq` (which makes
-/// the overlapping snapshot/replay/live windows of §6.6 safe) or another thread's event. Keep the old state with
+/// the overlapping snapshot/replay/live windows safe) or another thread's event. Keep the old state with
 /// `state.clone()`.
 ///
-/// An event whose `type` this build does not know folds to a no-op and still advances `seq` (§8): the log outlives a rollback,
+/// An event whose `type` this build does not know folds to a no-op and still advances `seq`: the log outlives a rollback,
 /// so a newer host's event type must be inert here, never fatal and never a reason to stop folding.
 pub fn apply_domain_event(state: ThreadFoldState, event: &DomainEvent) -> ThreadFoldState {
     apply_event(state, event, MessageRetention::Window)
@@ -1577,7 +1577,7 @@ pub fn items_dropped_by_retention(state: &ThreadFoldState) -> &[ThreadItem] {
 /// A logged `profileId` as the fold reads it (Agent Profiles): a non-empty string names a profile, `""` is Global (`Some(None)`
 /// here; on `thread.meta-updated`, an explicit switch back to it), anything else (`None`: absent, or a value no build writes,
 /// which the payload already reads as absent) says nothing.
-pub fn profile_id_of(value: Option<&str>) -> Option<Option<&str>> {
+fn profile_id_of(value: Option<&str>) -> Option<Option<&str>> {
     value.map(|id| (!id.is_empty()).then_some(id))
 }
 
@@ -1596,7 +1596,7 @@ pub fn fold_thread<E: Borrow<DomainEvent>>(events: impl IntoIterator<Item = E>) 
 /// - a message stamps a turn's anchor by the event's own role and owner (the fold: by those of the row a delta merges onto, set
 ///   by its first event);
 /// - a checkpoint always stamps its turn (the fold moves nothing for a capture it refuses, a `missing` placeholder over a `ready`
-///   one, §5.4);
+///   one);
 /// - a rewind on a log with no started turn keeps none (the fold's legacy fallback reads the checkpoints and synthesises the
 ///   latest turn).
 ///
@@ -1608,11 +1608,11 @@ pub fn apply_turn_event(turns: &Rc<Vec<Turn>>, event: &DomainEvent) -> Rc<Vec<Tu
     next
 }
 
-/// Project a fold state onto the §6.3 read shape. `seq` is the floor, not the ceiling (§6.3): every projection here is folded to
+/// Project a fold state onto the read shape. `seq` is the floor, not the ceiling: every projection here is folded to
 /// the same sequence, so it is the state's own.
 ///
 /// `Err` for a state with no `thread.created`: the read shape requires a head, and a headless directory is a thread the host
-/// must mark `error` (§5.1) rather than serve.
+/// must mark `error` rather than serve.
 pub fn to_thread_snapshot(state: &ThreadFoldState) -> rt::Result<ThreadSnapshotPayload> {
     let Some(head) = &state.head else {
         return Err(rt::Error::new("agent-chat: cannot snapshot a thread with no thread.created event"));

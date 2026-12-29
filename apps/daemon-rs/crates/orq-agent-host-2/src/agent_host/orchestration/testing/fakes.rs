@@ -1,10 +1,11 @@
 //! Port of apps/daemon/src/agent-host/orchestration/testing/fakes.ts
 //!
-//! Agent host: in-memory fakes of the `services` seams (spec §9).
+//! Agent host: in-memory fakes of the `services` seams.
 //!
 //! Every package under the host codes against `ThreadStore`, `Ingestion` and `CheckpointService`; these are the doubles that let one be built and
 //! tested before its neighbour exists. They implement the interfaces honestly (the store assigns a per-thread monotonic `seq` and writes the receipt
-//! in the same step that appends the events, so a receipt never exists for events that did not land, §5.1) and they never sleep.
+//! in the same step that appends the events, so a receipt never exists for events that did not land) and they never sleep.
+use super::harness::domain_event;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{
@@ -14,17 +15,21 @@ use orq_agent_host_1::agent_host::services::{
     UpsertSessionBindingInput,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock, IdGen, LogDetail};
+pub use orq_agent_host_boxes_1::agent_host::adapter_testing::{TestClock, create_test_clock};
+use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_agent_host_ingestion_2::agent_host::ingestion::IngestionSink;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::{LaunchConfigStore, ThreadLaunchConfig};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::HostThreadStore;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentAdapterId, AttachmentRef, CheckpointStatus, CommandReceipt, DomainEvent, FOLD_SNAPSHOT_VERSION, FileAttachmentRef, FileType, FoldSnapshotFile,
-    ProviderSessionBinding, RuntimeEvent, ThreadHead, parse_fold_snapshot_file, serialize_fold_state,
+    AgentAdapterId, AttachmentRef, CheckpointStatus, CommandReceipt, DomainEvent, DomainEventBody, FOLD_SNAPSHOT_VERSION, FileAttachmentRef, FileType,
+    FoldSnapshotFile, ProviderSessionBinding, RuntimeEvent, RuntimeEventBody, RuntimeTurnState, ThreadHead, ThreadItem, ThreadItemOutputResponse,
+    ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, parse_fold_snapshot_file, serialize_fold_state,
 };
 use orq_agent_host_store_1::agent_host::store::binding::{MergeSessionBindingInput, merge_session_binding};
+use orq_agent_host_store_1::agent_host::store::tool_output::{ToolOutputJoin, join_tool_output};
 use rt::date::Date;
-use rt::{Error, Promise, Result};
-use serde_json::Value;
+use rt::{Error, Promise, Result, json};
+use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -88,10 +93,10 @@ pub struct FakeThreadStore {
     /// Every event ever appended, per thread. A test may push onto it.
     pub logs: Rc<RefCell<IndexMap<String, Vec<Rc<DomainEvent>>>>>,
     pub heads: Rc<RefCell<IndexMap<String, ThreadHead>>>,
-    /// `binding.json`, per thread (§3.3).
+    /// `binding.json`, per thread.
     pub bindings: Rc<RefCell<IndexMap<String, ProviderSessionBinding>>>,
     pub receipts: Rc<RefCell<IndexMap<String, CommandReceipt>>>,
-    /// `state.json` per thread, as `save_fold_snapshot` wrote it (A2). Plant a stale or broken snapshot here to drive the fallback:
+    /// `state.json` per thread, as `save_fold_snapshot` wrote it. Plant a stale or broken snapshot here to drive the fallback:
     /// `load_fold_snapshot` validates it exactly as the real store validates the file.
     pub snapshots: Rc<RefCell<IndexMap<String, Value>>>,
     pub overrides: FakeThreadStoreOverrides,
@@ -102,7 +107,7 @@ pub struct FakeThreadStore {
 }
 
 impl FakeThreadStore {
-    /// Cut the log at `index`, as a malformed line would (§5.1).
+    /// Cut the log at `index`, as a malformed line would.
     pub fn truncate_at(&self, thread_id: &str, index: usize) {
         self.truncated.borrow_mut().insert(thread_id.to_owned(), index);
     }
@@ -119,8 +124,14 @@ impl FakeThreadStore {
             truncated: self.truncated.clone(),
         })
     }
-    fn log(&self, thread_id: &str) -> Vec<Rc<DomainEvent>> {
+    /// The thread's log as it stands.
+    pub fn log(&self, thread_id: &str) -> Vec<Rc<DomainEvent>> {
         self.logs.borrow().get(thread_id).cloned().unwrap_or_default()
+    }
+    /// The thread's saved head, which must be there.
+    #[track_caller]
+    pub fn head(&self, thread_id: &str) -> ThreadHead {
+        self.heads.borrow().get(thread_id).cloned().expect("the thread has a head")
     }
     fn last_seq_of(&self, thread_id: &str) -> i64 {
         self.logs.borrow().get(thread_id).and_then(|log| log.last()).map_or(0, |event| event.seq)
@@ -233,9 +244,6 @@ impl ThreadStore for FakeThreadStore {
     fn last_seq(&self, thread_id: &str) -> Promise<Result<i64>> {
         Promise::resolved(Ok(self.last_seq_of(thread_id)))
     }
-    fn log_length(&self, thread_id: &str) -> Promise<Result<i64>> {
-        Promise::resolved(Ok(self.log_bytes_of(thread_id)))
-    }
     /// The real store's rules: validated through `parse_fold_snapshot_file`, and refused when it claims more of the log than there is. Never fails.
     fn load_fold_snapshot(&self, thread_id: &str) -> Promise<Result<Option<FoldSnapshotFile>>> {
         let stored = self.snapshots.borrow().get(thread_id).cloned();
@@ -334,7 +342,7 @@ impl ThreadStore for FakeThreadStore {
             name: input.name,
             mime_type: input.mime_type,
             size_bytes: 0,
-            // Mirrors the real store: the upload reply names the absolute path (§7.4).
+            // Mirrors the real store: the upload reply names the absolute path.
             path: Some(input.source_path),
             origin: rt::Origin::new(),
         })))
@@ -353,7 +361,39 @@ impl ThreadStore for FakeThreadStore {
 }
 
 impl HostThreadStore for FakeThreadStore {
-    /// Host updates (P2.3 R16): another host's thread, read with no write.
+    /// An activity's newest write. A message is not looked for: the fold holds those here.
+    fn read_item(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItem>>> {
+        let (reading, item_id) = (self.read_all(thread_id), item_id.to_owned());
+        rt::spawn(async move {
+            Ok(reading.await?.events.iter().rev().find_map(|event| match &event.body {
+                DomainEventBody::ThreadActivityAppended(payload) if payload.activity.id == item_id => {
+                    Some(ThreadItem::Activity(payload.activity.clone()))
+                }
+                _ => None,
+            }))
+        })
+    }
+    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItemOutputResponse>>> {
+        let (reading, item_id) = (self.read_all(thread_id), item_id.to_owned());
+        rt::spawn(async move { Ok(join_tool_output(&reading.await?.events, &item_id)) })
+    }
+    fn read_tool_output_window(
+        &self,
+        thread_id: &str,
+        item_id: &str,
+        window: ThreadItemOutputWindowQuery,
+    ) -> Promise<Result<Option<ThreadItemOutputWindowResponse>>> {
+        let (reading, item_id) = (self.read_all(thread_id), item_id.to_owned());
+        rt::spawn(async move {
+            let events = reading.await?.events;
+            Ok(join_tool_output(&events, &item_id).map(|joined| {
+                let mut join = ToolOutputJoin::new(joined.tool_use_id);
+                events.iter().for_each(|event| join.push(event));
+                join.window(window)
+            }))
+        })
+    }
+    /// Host updates: another host's thread, read with no write.
     fn read_thread_read_only(&self, thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
         let head = self.heads.borrow().get(thread_id).cloned();
         if head.is_none() && !self.logs.borrow().contains_key(thread_id) {
@@ -388,6 +428,32 @@ pub struct FakeIngestion {
     pub sink: Option<IngestionSink>,
 }
 
+/// Appends what the real ingestion does for the events an adapter emits: a turn's start and end and the session's own state as
+/// `thread.session-set`, the rest as activity rows.
+pub fn translate_turns(ingestion: &FakeIngestion) {
+    ingestion.translate.set(Rc::new(|event| {
+        let append = |kind: &str, payload: Value| -> AppendableDomainEvent {
+            domain_event(&format!("ingest-{}", event.event_id), &event.thread_id, &event.created_at, kind, payload)
+        };
+        let session = |status: &str, active: Option<&str>| json!({ "session": { "status": status, "activeTurnId": active } });
+        let payload = match &event.body {
+            RuntimeEventBody::TurnStarted(_) => session("running", event.turn_id.as_deref()),
+            RuntimeEventBody::TurnCompleted(payload) => {
+                let mut settled = session(if payload.state == RuntimeTurnState::Interrupted { "stopped" } else { "ready" }, None);
+                settled["turn"] = json!({ "turnId": event.turn_id });
+                settled
+            }
+            RuntimeEventBody::SessionStateChanged(_) => session("running", None),
+            RuntimeEventBody::SessionExited(_) => session("stopped", None),
+            _ => {
+                let rows = runtime_event_to_activities(event, RuntimeEventToActivitiesOptions::default());
+                return rows.iter().map(|row| append("thread.activity-appended", json!({ "activity": json::to_value(row) }))).collect();
+            }
+        };
+        vec![append("thread.session-set", payload)]
+    }));
+}
+
 impl FakeIngestion {
     /// [`Self::replacement`]'s answer to a method, or this double's own: nothing to do.
     fn hand_over(&self, method: impl FnOnce(Rc<dyn Ingestion>) -> Promise<Result<()>>) -> Promise<Result<()>> {
@@ -408,12 +474,6 @@ impl Ingestion for FakeIngestion {
             Some(sink) if !events.is_empty() => rt::spawn(sink(&event.thread_id, events)),
             _ => Promise::resolved(Ok(())),
         }
-    }
-    fn flush_turn(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
-        self.hand_over(|replacement| replacement.flush_turn(thread_id, turn_id))
-    }
-    fn finalize_reasoning(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
-        self.hand_over(|replacement| replacement.finalize_reasoning(thread_id, turn_id))
     }
     fn flush_thread(&self, thread_id: &str) -> Promise<Result<()>> {
         self.hand_over(|replacement| replacement.flush_thread(thread_id))
@@ -480,6 +540,12 @@ pub struct FakeCheckpointService {
     pub replacement: RefCell<Option<Rc<dyn CheckpointService>>>,
     /// Replaces `capture_baseline` alone (it wins over [`Self::replacement`]).
     pub capture_baseline: Override<dyn Fn(CaptureBaselineInput) -> Promise<Result<Option<CaptureResult>>>>,
+    /// Run before `capture_turn_end` answers.
+    pub turn_end_gate: Override<dyn Fn() -> Promise<()>>,
+    /// Replaces `prune_above` alone.
+    pub prune_above: Override<dyn Fn(PruneAboveInput) -> Promise<Result<()>>>,
+    /// Replaces `delete_thread_refs` alone.
+    pub delete_thread_refs: Override<dyn Fn(DeleteThreadRefsInput) -> Promise<Result<()>>>,
 }
 
 impl FakeCheckpointService {
@@ -521,13 +587,20 @@ impl CheckpointService for FakeCheckpointService {
         // The turn's ordinal when the host names it; the counter otherwise.
         let turn_count = input.turn_count.unwrap_or(self.turn_count.get() + 1);
         self.turn_count.set(self.turn_count.get().max(turn_count));
-        Promise::resolved(Ok(Some(TurnDiffSummary {
+        let summary = TurnDiffSummary {
             capture: capture_of(&input.thread_id, turn_count),
             turn_id: input.turn_id,
             files: vec![],
             assistant_message_id: input.assistant_message_id,
             completed_at: EPOCH_ISO.to_owned(),
-        })))
+        };
+        match self.turn_end_gate.get() {
+            Some(gate) => rt::spawn(async move {
+                gate().await;
+                Ok(Some(summary))
+            }),
+            None => Promise::resolved(Ok(Some(summary))),
+        }
     }
     fn read_turn_diff(&self, input: ReadTurnDiffInput) -> Promise<Result<String>> {
         if let Some(replacement) = self.replacement() {
@@ -542,6 +615,9 @@ impl CheckpointService for FakeCheckpointService {
         Promise::resolved(Ok(self.diff.borrow().clone()))
     }
     fn prune_above(&self, input: PruneAboveInput) -> Promise<Result<()>> {
+        if let Some(prune_above) = self.prune_above.get() {
+            return prune_above(input);
+        }
         if let Some(replacement) = self.replacement() {
             return replacement.prune_above(input);
         }
@@ -553,6 +629,9 @@ impl CheckpointService for FakeCheckpointService {
         Promise::resolved(Ok(()))
     }
     fn delete_thread_refs(&self, input: DeleteThreadRefsInput) -> Promise<Result<()>> {
+        if let Some(delete_thread_refs) = self.delete_thread_refs.get() {
+            return delete_thread_refs(input);
+        }
         if let Some(replacement) = self.replacement() {
             return replacement.delete_thread_refs(input);
         }
@@ -622,39 +701,6 @@ pub fn create_recording_logger() -> Rc<RecordingLogger> {
 
 // Deterministic clock and ids
 
-/// A clock that moves only when told. The timers have their own (the runtime's paused clock).
-#[derive(Debug)]
-pub struct TestClock {
-    current: Cell<i64>,
-}
-impl TestClock {
-    pub fn now(&self) -> Date {
-        Date::new(self.current.get() as f64)
-    }
-    pub fn now_iso(&self) -> String {
-        self.now().to_iso_string().expect("TestClock: a time out of range")
-    }
-    pub fn advance(&self, ms: i64) {
-        self.current.set(self.current.get() + ms);
-    }
-    pub fn set(&self, ms: i64) {
-        self.current.set(ms);
-    }
-}
-impl Clock for TestClock {
-    fn now(&self) -> Date {
-        TestClock::now(self)
-    }
-    fn now_iso(&self) -> String {
-        TestClock::now_iso(self)
-    }
-}
-
-/// A [`TestClock`] at `start_ms` (TS's default: 0).
-pub fn create_test_clock(start_ms: i64) -> Rc<TestClock> {
-    Rc::new(TestClock { current: Cell::new(start_ms) })
-}
-
 /// Ids off one counter: `evt-1`, `<prefix>2`, `uuid-3`.
 #[derive(Debug, Default)]
 pub struct TestIdGen {
@@ -687,6 +733,8 @@ pub fn create_test_id_gen() -> Rc<TestIdGen> {
 #[derive(Default)]
 pub struct MemoryLaunchConfigStore {
     pub entries: RefCell<IndexMap<String, ThreadLaunchConfig>>,
+    /// Why every `save` fails, while set.
+    pub save_failure: RefCell<Option<String>>,
 }
 #[async_trait(?Send)]
 impl LaunchConfigStore for MemoryLaunchConfigStore {
@@ -694,7 +742,14 @@ impl LaunchConfigStore for MemoryLaunchConfigStore {
         Ok(self.entries.borrow().get(thread_id).cloned())
     }
     async fn save(&self, thread_id: &str, config: &ThreadLaunchConfig) -> Result<()> {
+        if let Some(failure) = &*self.save_failure.borrow() {
+            return Err(Error::new(failure.clone()));
+        }
         self.entries.borrow_mut().insert(thread_id.to_owned(), config.clone());
+        Ok(())
+    }
+    async fn remove(&self, thread_id: &str) -> Result<()> {
+        self.entries.borrow_mut().shift_remove(thread_id);
         Ok(())
     }
 }

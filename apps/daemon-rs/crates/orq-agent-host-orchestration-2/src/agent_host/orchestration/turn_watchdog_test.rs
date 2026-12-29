@@ -1,18 +1,8 @@
 //! Port of apps/daemon/src/agent-host/orchestration/turn-watchdog.test.ts
 use super::*;
-use rt::date::Date;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{TestClock, create_test_clock};
 use serde_json::{Value, json};
 use std::cell::Cell;
-
-struct TestClock(Cell<i64>);
-impl Clock for TestClock {
-    fn now(&self) -> Date {
-        Date::from_ms(self.0.get())
-    }
-    fn now_iso(&self) -> String {
-        rt::date::iso(self.0.get())
-    }
-}
 
 struct Harness {
     clock: Rc<TestClock>,
@@ -27,7 +17,7 @@ fn flag(value: &Rc<Cell<bool>>) -> Option<Rc<dyn Fn() -> bool>> {
 }
 
 fn harness(waiting_on_user: Option<Rc<dyn Fn() -> bool>>, is_goal_active: Option<Rc<dyn Fn() -> bool>>) -> Harness {
-    let clock = Rc::new(TestClock(Cell::new(0)));
+    let clock = create_test_clock(0);
     let stalled: Rc<RefCell<Vec<StalledTurn>>> = Rc::default();
     let sink = stalled.clone();
     let watchdog = create_turn_watchdog(TurnWatchdogOptions {
@@ -42,7 +32,7 @@ fn harness(waiting_on_user: Option<Rc<dyn Fn() -> bool>>, is_goal_active: Option
 
 impl Harness {
     async fn at(&self, ms: i64) {
-        self.clock.0.set(ms);
+        self.clock.set(ms);
         rt::time::advance((ms - self.elapsed.replace(ms)) as u64).await;
     }
     fn observe(&self, r#type: &str, extra: Value) {

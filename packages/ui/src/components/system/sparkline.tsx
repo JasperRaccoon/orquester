@@ -16,12 +16,15 @@ export interface ResourceSample {
  * The last {@link HISTORY_LENGTH} resource readings, appended once per new
  * payload. Kept on the client, by whichever surface polls: history only
  * matters while someone is watching, and only the surface knows that. Null
- * (nothing read yet) appends nothing.
+ * (nothing read from this server yet) starts it over.
  */
 export function useResourceHistory(resources: SystemResourcesResponse | null): ResourceSample[] {
   const [history, setHistory] = useState<ResourceSample[]>([]);
   useEffect(() => {
-    if (!resources) return;
+    if (!resources) {
+      setHistory((previous) => (previous.length > 0 ? [] : previous));
+      return;
+    }
     const sample: ResourceSample = {
       cpu: resources.cpu.percent,
       memory: resources.memory.totalBytes > 0 ? resources.memory.usedPercent : null,

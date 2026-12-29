@@ -1,16 +1,15 @@
 //! Port of apps/daemon/src/mcp/tools/watch.ts
 //!
-//! Catalog family module `watch` (Waiting: `wait_for_session`; unified MCP design 2026-10-15 §4 row 14, §8.1, §13 a, §13 d) for both
-//! audiences. Content rights, the scope claim, the chat result frame and the Attention Center order are `session_access.rs`'s.
+//! Catalog family module `watch` (Waiting: `wait_for_session`) for both audiences. Content rights, the scope claim, the chat result
+//! frame and the Attention Center order are `session_access.rs`'s.
 use super::session_access::{
-    SessionCardMore, agent_label, by_attention, chat_thread_ref, has_content_rights, session_card, session_claim, thread_caller,
+    SessionCardMore, by_attention, chat_thread_ref, has_content_rights, session_card, session_claim, thread_caller,
 };
-use super::{object_of, row, set, spread};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_chat_2::agent_chat::waits::register_wait;
-use orq_api_5::api_pkg::{ApprovalPreviewSection, SessionSummary, ToolsetId};
+use orq_api_5::api_pkg::{SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::UNTRUSTED_NOTICE;
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_2::mcp::addressing::{canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::{find_session, list_sessions};
@@ -18,17 +17,18 @@ use orq_mcp_4::mcp::views::{CONTENT_OMITTED_HINT, SessionView, build_view_contex
 use orq_mcp_5::mcp::wait::{
     WaitForAttentionOptions, WaitWhileWorkingOptions, WatchScope, WorkReport, read_work_report, wait_for_attention, wait_while_working,
 };
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, Tier,
-    ToolResultKind, ToolSpec, define_tool,
+    ToolSpec, agent_label, define_tool,
 };
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::{Result, date, path};
 use serde::Deserialize;
 use std::rc::Rc;
 use zod::{Schema, z};
 
-/// A work report without another chat's words (§13 a): state and turn numbers stay.
+/// A work report without another chat's words: state and turn numbers stay.
 fn report_without_content(report: &WorkReport) -> Map<String, Value> {
     let mut rest = object_of(report);
     for words in ["reply", "replyTruncated", "emptyReply", "hint", "error"] {
@@ -44,7 +44,7 @@ fn omit_content(result: &mut Map<String, Value>) {
     set(result, "hint", CONTENT_OMITTED_HINT);
 }
 
-/// An attention row without the words it may carry (a goal's objective, §13 a).
+/// An attention row without the words it may carry (a goal's objective).
 fn view_without_content(view: &SessionView) -> Map<String, Value> {
     let mut row = object_of(view);
     if let Some(goal) = row.get_mut("chat").and_then(|chat| chat.get_mut("goal")?.as_object_mut()) {
@@ -54,7 +54,7 @@ fn view_without_content(view: &SessionView) -> Map<String, Value> {
     row
 }
 
-// --- wait_for_session (spec §4 row 14, §8.1) ---
+// --- wait_for_session ---
 
 const MAX_WAIT_SECONDS: i64 = 600;
 const MAX_WAIT_SESSIONS: usize = 20;
@@ -80,10 +80,10 @@ fn wait_targets(args: &WaitArgs) -> Vec<String> {
 fn check_wait_args(args: &WaitArgs) -> Result<()> {
     let given = [args.session_id.is_some(), args.session_ids.is_some(), args.project.is_some()].into_iter().filter(|given| *given).count();
     if given > 1 {
-        return Err(ToolError::new("INVALID_ARGUMENT", "Pass one of sessionId, sessionIds or project.").into());
+        return Err(invalid("Pass one of sessionId, sessionIds or project."));
     }
     if args.after.as_deref().is_some_and(|after| date::parse(after).is_nan()) {
-        return Err(ToolError::new("INVALID_ARGUMENT", "`after` must be an ISO-8601 timestamp.").into());
+        return Err(invalid("`after` must be an ISO-8601 timestamp."));
     }
     Ok(())
 }
@@ -98,8 +98,8 @@ fn noticed(words: bool) -> Map<String, Value> {
 }
 
 /// A chat waiting on chats it names, with no `after`: until one of them is not working (at once if one already is), registered in the
-/// wait registry (`WAIT_CYCLE` across projects, §8.6); each row carries its state and final reply, the reply only with content rights
-/// (§13 a, §13 d).
+/// wait registry (`WAIT_CYCLE` across projects); each row carries
+/// its state and final reply, the reply only with content rights.
 async fn settle_wait(caller: &ThreadCaller, ctx: &ScopeContext, targets: &[String], timeout_ms: f64, single: bool) -> Result<Map<String, Value>> {
     let api = &*ctx.api;
     let mut releases = Vec::new(); // released on drop, however this ends
@@ -128,12 +128,12 @@ async fn settle_wait(caller: &ThreadCaller, ctx: &ScopeContext, targets: &[Strin
             words = true;
         }
         let mut row = if readable { object_of(report) } else { report_without_content(report) };
-        spread(&mut row, chat_thread_ref(&ctx.caller, &sessions, summary, None));
+        row.extend(chat_thread_ref(&ctx.caller, &sessions, summary, None));
         rows.push(row);
     }
     let mut result = noticed(words);
     if single {
-        spread(&mut result, rows.into_iter().next().unwrap_or_default());
+        result.extend(rows.into_iter().next().unwrap_or_default());
     } else {
         set(&mut result, "sessions", rows);
     }
@@ -180,7 +180,7 @@ async fn attention_wait(args: &WaitArgs, ctx: &ScopeContext, after: String, time
     } else if let Some(caller) = caller {
         // A chat's default: its own project.
         if caller.project_path.is_empty() {
-            return Err(ToolError::new("INVALID_ARGUMENT", "This chat belongs to no project: name sessionId, sessionIds or project.").into());
+            return Err(invalid("This chat belongs to no project: name sessionId, sessionIds or project."));
         }
         let own = caller.project_path.clone();
         WatchScope::select(move |s| s.project_path == own || path::resolve(&[&s.project_path]) == own)
@@ -208,25 +208,25 @@ async fn attention_wait(args: &WaitArgs, ctx: &ScopeContext, after: String, time
     set(&mut result, "cursor", r.cursor);
     set(&mut result, "timedOut", r.timed_out);
     if let Some(session_id) = &args.session_id {
-        // The one session's state and latest reply (content, §13 a).
+        // The one session's state and latest reply (content).
         if let Some(report) = read_work_report(api, session_id, None).await? {
             let ok = match list_sessions(api, None).await?.iter().find(|s| s.id == *session_id) {
                 Some(summary) => rights.readable(summary).await,
                 None => false,
             };
-            if ok && caller.is_some() && report.reply.is_some() {
+            if ok && caller.is_some() && (report.reply.is_some() || report.error.is_some()) {
                 words = true;
             }
             set(&mut result, "state", report.state);
             if ok {
-                spread(&mut result, pick_words(&report));
+                result.extend(pick_words(&report));
             } else {
                 omit_content(&mut result);
             }
         }
     }
     let mut framed = noticed(words);
-    spread(&mut framed, result);
+    framed.extend(result);
     Ok(framed)
 }
 
@@ -295,10 +295,7 @@ async fn approve_wait_for_session(args: WaitArgs, ctx: ScopeContext) -> Result<A
     Ok(ApprovalPreview {
         title: format!("{} wants to wait on chats in another project", agent_label(&ctx.caller)),
         scope_label: "Another project".to_owned(),
-        sections: vec![ApprovalPreviewSection::Fields {
-            title: Some("Request".to_owned()),
-            rows: vec![row("Action", "wait on the status of"), row(label, place), timeout],
-        }],
+        sections: vec![fields("Request", vec![row("Action", "wait on the status of"), row(label, place), timeout])],
         ..Default::default()
     })
 }
@@ -330,7 +327,6 @@ fn build_wait_for_session() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_wait_for_session, run_wait_for_session)

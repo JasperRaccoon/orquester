@@ -1,14 +1,15 @@
-// Automated workflows — gates (spec 2026-11-10 §6): the pure rules. A gate's record
+// Automated workflows — gates: the pure rules. A gate's record
 // (`WorkflowGateState`, kept in `PersistedRun.gates`) is the authority for its phase, deadlines,
 // escalation and decision; the gate block's `WaitingOn {kind: "gate"}` mirrors the phase fields and
 // carries the executor's own resume state (the reviewer agent's, the launcher message's).
 //
-// Phases (§6.1): an agent or launcher decider has an AGENT phase bounded by `decider.maxMinutes`;
+// Phases: an agent or launcher decider has an AGENT phase bounded by `decider.maxMinutes`;
 // the PERSON phase (decider human, or after escalation) is bounded by `timeout.minutes` counted
 // from its start, else by the 7-day maximum. `timeout` never applies to the agent phase.
 
 import {
   GATE_NOT_DECIDER_MESSAGE,
+  isGateWaiting,
   WORKFLOW_LIMITS,
   type DecideWorkflowGateRequest,
   type GateBlockConfig,
@@ -91,7 +92,7 @@ export function extrasOf(waitingOn: WaitingOn | undefined): GateExtras {
   return extras;
 }
 
-/** A loop-limit gate's wait (§7.2): the engine's own, never a block executor's. */
+/** A loop-limit gate's wait: the engine's own, never a block executor's. */
 export function isLoopLimitWait(waitingOn: WaitingOn | undefined): waitingOn is GateWaitingOn & { loopLimit: { edgeId: string; handle: string } } {
   return (
     waitingOn?.kind === "gate" &&
@@ -101,7 +102,7 @@ export function isLoopLimitWait(waitingOn: WaitingOn | undefined): waitingOn is 
   );
 }
 
-/** The gate's output (§6.2). */
+/** The gate's output. */
 export function gateOutput(gate: WorkflowGateState): WorkflowGateOutput {
   const decision = gate.decision!;
   return { ...structuredClone(decision), escalated: gate.escalated };
@@ -112,15 +113,11 @@ export function ownGateCounts(gates: Record<string, WorkflowGateState> | undefin
   let pending = 0;
   let person = 0;
   for (const gate of Object.values(gates ?? {})) {
-    if (!isWaiting(gate)) continue;
+    if (!isGateWaiting(gate)) continue;
     pending += 1;
     if (gate.phase === "person" && gate.test !== true) person += 1;
   }
   return { pending, person };
-}
-
-export function isWaiting(gate: Pick<WorkflowGateState, "decision" | "cancelled" | "expired">): boolean {
-  return gate.decision === undefined && gate.cancelled !== true && gate.expired !== true;
 }
 
 // ---------------------------------------------------------------------------
@@ -131,7 +128,7 @@ export function isWaiting(gate: Pick<WorkflowGateState, "decision" | "cancelled"
 export class GateRefusal extends Error {
   constructor(
     readonly statusCode: number,
-    readonly code: "GATE_NOT_FOUND" | "GATE_NOT_DECIDER" | "INVALID_REQUEST" | "RUN_NOT_ACTIVE" | "ENGINE_UNAVAILABLE",
+    readonly code: "GATE_NOT_FOUND" | "GATE_NOT_DECIDER" | "INVALID_REQUEST" | "RUN_NOT_ACTIVE" | "ENGINE_UNAVAILABLE" | "WORKFLOWS_UNAVAILABLE",
     message: string
   ) {
     super(message);
@@ -145,7 +142,7 @@ export type GateActor =
   | { kind: "decider"; decidedBy: WorkflowGateDecidedBy };
 
 /**
- * The principal's standing on this gate (§6.3): an in-chat agent is the assigned decider only when
+ * The principal's standing on this gate: an in-chat agent is the assigned decider only when
  * the gate's record names its chat (the reviewer agent's session, or the launcher's thread) and the
  * gate is still in its agent phase; every other agent is refused. The person — the GUI, a direct
  * REST client, an external MCP client — may always decide.
@@ -155,7 +152,7 @@ export function actorFor(gate: WorkflowGateState, principal: CallerPrincipal): G
     const assigned = (gate.decider.kind === "agent" || gate.decider.kind === "launcher") && gate.decider.sessionId !== undefined && gate.decider.sessionId === principal.threadId;
     // Never the decider's label: another project's chat title is not this chat's to read.
     if (!assigned) throw new GateRefusal(403, "GATE_NOT_DECIDER", GATE_NOT_DECIDER_MESSAGE);
-    if (gate.phase !== "agent" && isWaiting(gate)) {
+    if (gate.phase !== "agent" && isGateWaiting(gate)) {
       throw new GateRefusal(403, "GATE_NOT_DECIDER", "This gate was handed to the person (escalated): only they may decide it now. End your turn.");
     }
     return {

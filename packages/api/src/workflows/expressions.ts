@@ -1,21 +1,23 @@
-// Automated workflows — the `{{ … }}` expression language (spec §3.3).
+// Automated workflows — the `{{ … }}` expression language.
 //
 // A hand-written parser and evaluator: NO eval, NO Function, no WASM, no node-only import — it runs
 // in the daemon, the browser (whose CSP forbids eval) and the MCP alike. The grammar:
 //
 //   template   := ( text | "\{{" | "{{" expression "}}" )*
-//   expression := path ( "|" filter )*
+//   expression := path ("|" filter )*
 //   path       := root ( "." ident | "[" index "]" | "[" string "]" )*
 //   filter     := ident ( "(" literal ( "," literal )* ")" )?
 //   literal    := string | number | true | false | null
 //
-// Roots: nodes, input, trigger, run, project, secrets, workflow. Filters: json, compact,
-// default(x), trim, lines(n), first, last, length, upper, lower.
+// Roots and filters: EXPRESSION_ROOTS and EXPRESSION_FILTERS below; default(x) and lines(n) take
+// an argument.
 //
 // Rules that keep hostile input harmless: a template longer than MAX_TEMPLATE_LENGTH is not parsed;
 // a path is at most MAX_EXPRESSION_PATH_DEPTH segments; `__proto__`, `constructor` and `prototype`
 // are refused as keys; only OWN properties of plain objects and arrays are ever read (anything
 // inherited reads as missing); `secrets` must name exactly one secret (never the whole store).
+
+import { isRecord } from "@orquester/config/json";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -111,7 +113,7 @@ export interface ExpressionNodeState {
   error?: unknown;
 }
 
-/** What an expression reads (§3.2). */
+/** What an expression reads. */
 export interface ExpressionContext {
   nodes: Record<string, ExpressionNodeState>;
   input: unknown;
@@ -122,7 +124,7 @@ export interface ExpressionContext {
   secrets: Record<string, string>;
   workflow?: unknown;
   /**
-   * The `loop` namespace (spec 2026-11-10 §7.2): the current block's pass and the feedback the loop
+   * The `loop` namespace: the current block's pass and the feedback the loop
    * edge carried into it. The engine always sets it (`{ pass: 1 }` outside loops).
    */
   loop?: ExpressionLoopContext;
@@ -144,14 +146,7 @@ type Token =
   | { t: "string"; v: string; start: number; end: number }
   | { t: "punct"; v: "." | "[" | "]" | "|" | "(" | ")" | ","; start: number; end: number };
 
-class ExpressionSyntaxError extends Error {
-  constructor(
-    message: string,
-    readonly at: number
-  ) {
-    super(message);
-  }
-}
+class ExpressionSyntaxError extends Error {}
 
 const IDENT_START = /[A-Za-z_$]/;
 const IDENT_PART = /[A-Za-z0-9_$]/;
@@ -181,7 +176,7 @@ function tokenize(src: string, from: number, to: number): Token[] {
         while (i < to && DIGIT.test(src[i]!)) i += 1;
       }
       const text = src.slice(start, i);
-      if (text.length > 32) throw new ExpressionSyntaxError(`The number ${text.slice(0, 20)}… is too long`, start);
+      if (text.length > 32) throw new ExpressionSyntaxError(`The number ${text.slice(0, 20)}… is too long`);
       tokens.push({ t: "number", v: Number(text), start, end: i });
       continue;
     }
@@ -207,13 +202,10 @@ function tokenize(src: string, from: number, to: number): Token[] {
           i += 1;
         }
         if (value.length > MAX_EXPRESSION_LITERAL_LENGTH) {
-          throw new ExpressionSyntaxError(
-            `A text literal is longer than ${MAX_EXPRESSION_LITERAL_LENGTH} characters`,
-            start
-          );
+          throw new ExpressionSyntaxError(`A text literal is longer than ${MAX_EXPRESSION_LITERAL_LENGTH} characters`);
         }
       }
-      if (!closed) throw new ExpressionSyntaxError("A text literal is not closed (missing quote)", start);
+      if (!closed) throw new ExpressionSyntaxError("A text literal is not closed (missing quote)");
       tokens.push({ t: "string", v: value, start, end: i });
       continue;
     }
@@ -222,7 +214,7 @@ function tokenize(src: string, from: number, to: number): Token[] {
       i += 1;
       continue;
     }
-    throw new ExpressionSyntaxError(`Unexpected character "${ch}"`, i);
+    throw new ExpressionSyntaxError(`Unexpected character "${ch}"`);
   }
   return tokens;
 }
@@ -233,21 +225,11 @@ function describeToken(token: Token | undefined): string {
   return `"${String(token.v)}"`;
 }
 
-const FILTER_ARITY: Record<ExpressionFilterName, { min: number; max: number }> = {
-  json: { min: 0, max: 0 },
-  compact: { min: 0, max: 0 },
-  default: { min: 1, max: 1 },
-  trim: { min: 0, max: 0 },
-  lines: { min: 1, max: 1 },
-  first: { min: 0, max: 0 },
-  last: { min: 0, max: 0 },
-  length: { min: 0, max: 0 },
-  upper: { min: 0, max: 0 },
-  lower: { min: 0, max: 0 }
-};
+/** The filters that take one argument; every other one takes none. */
+const ONE_ARGUMENT: ReadonlySet<ExpressionFilterName> = new Set(["default", "lines"]);
 
-function checkKey(key: string, at: number): void {
-  if (FORBIDDEN_KEYS.has(key)) throw new ExpressionSyntaxError(`"${key}" cannot be read in an expression`, at);
+function checkKey(key: string): void {
+  if (FORBIDDEN_KEYS.has(key)) throw new ExpressionSyntaxError(`"${key}" cannot be read in an expression`);
 }
 
 function parseExpression(
@@ -262,17 +244,15 @@ function parseExpression(
   const isPunct = (token: Token | undefined, v: string): boolean => token?.t === "punct" && token.v === v;
 
   const first = next();
-  if (first === undefined) throw new ExpressionSyntaxError("Empty expression", from);
+  if (first === undefined) throw new ExpressionSyntaxError("Empty expression");
   if (first.t !== "ident") {
     throw new ExpressionSyntaxError(
-      `An expression starts with one of ${EXPRESSION_ROOTS.join(", ")} — not ${describeToken(first)}`,
-      first.start
+      `An expression starts with one of ${EXPRESSION_ROOTS.join(", ")} — not ${describeToken(first)}`
     );
   }
   if (!ROOTS.has(first.v)) {
     throw new ExpressionSyntaxError(
-      `Unknown "${first.v}" — an expression starts with one of ${EXPRESSION_ROOTS.join(", ")}`,
-      first.start
+      `Unknown "${first.v}" — an expression starts with one of ${EXPRESSION_ROOTS.join(", ")}`
     );
   }
   const root = first.v as ExpressionRoot;
@@ -282,17 +262,17 @@ function parseExpression(
   while (isPunct(peek(), ".") || isPunct(peek(), "[")) {
     const opener = next()!;
     if (path.length >= MAX_EXPRESSION_PATH_DEPTH) {
-      throw new ExpressionSyntaxError(`A path is at most ${MAX_EXPRESSION_PATH_DEPTH} steps deep`, opener.start);
+      throw new ExpressionSyntaxError(`A path is at most ${MAX_EXPRESSION_PATH_DEPTH} steps deep`);
     }
     if (opener.t === "punct" && opener.v === ".") {
       const key = next();
       if (key?.t === "number") {
-        throw new ExpressionSyntaxError(`Use [${String(key.v)}] to read a list item, not .${String(key.v)}`, key.start);
+        throw new ExpressionSyntaxError(`Use [${String(key.v)}] to read a list item, not .${String(key.v)}`);
       }
       if (key?.t !== "ident") {
-        throw new ExpressionSyntaxError(`Expected a name after ".", found ${describeToken(key)}`, key?.start ?? to);
+        throw new ExpressionSyntaxError(`Expected a name after ".", found ${describeToken(key)}`);
       }
-      checkKey(key.v, key.start);
+      checkKey(key.v);
       path.push(key.v);
       keySpans.push({ start: key.start, end: key.end, style: "dot" });
       continue;
@@ -300,23 +280,20 @@ function parseExpression(
     const key = next();
     if (key?.t === "number") {
       if (!Number.isSafeInteger(key.v) || key.v < 0) {
-        throw new ExpressionSyntaxError("A list index is a whole number, 0 or more", key.start);
+        throw new ExpressionSyntaxError("A list index is a whole number, 0 or more");
       }
       path.push(key.v);
       keySpans.push({ start: key.start, end: key.end, style: "bracket-index" });
     } else if (key?.t === "string") {
-      checkKey(key.v, key.start);
+      checkKey(key.v);
       path.push(key.v);
       keySpans.push({ start: key.start, end: key.end, style: "bracket-string" });
     } else {
-      throw new ExpressionSyntaxError(
-        `Expected a list index or a quoted key after "[", found ${describeToken(key)}`,
-        key?.start ?? to
-      );
+      throw new ExpressionSyntaxError(`Expected a list index or a quoted key after "[", found ${describeToken(key)}`);
     }
     const close = next();
     if (!isPunct(close, "]")) {
-      throw new ExpressionSyntaxError(`Expected "]", found ${describeToken(close)}`, close?.start ?? to);
+      throw new ExpressionSyntaxError(`Expected "]", found ${describeToken(close)}`);
     }
   }
 
@@ -325,16 +302,13 @@ function parseExpression(
     next();
     const name = next();
     if (name?.t !== "ident") {
-      throw new ExpressionSyntaxError(`Expected a filter name after "|", found ${describeToken(name)}`, name?.start ?? to);
+      throw new ExpressionSyntaxError(`Expected a filter name after "|", found ${describeToken(name)}`);
     }
     if (!FILTERS.has(name.v)) {
-      throw new ExpressionSyntaxError(
-        `Unknown filter "${name.v}" — filters: ${EXPRESSION_FILTERS.join(", ")}`,
-        name.start
-      );
+      throw new ExpressionSyntaxError(`Unknown filter "${name.v}" — filters: ${EXPRESSION_FILTERS.join(", ")}`);
     }
     if (filters.length >= MAX_EXPRESSION_FILTERS) {
-      throw new ExpressionSyntaxError(`At most ${MAX_EXPRESSION_FILTERS} filters`, name.start);
+      throw new ExpressionSyntaxError(`At most ${MAX_EXPRESSION_FILTERS} filters`);
     }
     const args: ExpressionLiteral[] = [];
     if (isPunct(peek(), "(")) {
@@ -347,8 +321,7 @@ function parseExpression(
           else if (literal?.t === "ident" && literal.v === "null") args.push(null);
           else {
             throw new ExpressionSyntaxError(
-              `A filter argument is a quoted text, a number, true, false or null — not ${describeToken(literal)}`,
-              literal?.start ?? to
+              `A filter argument is a quoted text, a number, true, false or null — not ${describeToken(literal)}`
             );
           }
           if (isPunct(peek(), ",")) {
@@ -360,23 +333,20 @@ function parseExpression(
       }
       const close = next();
       if (!isPunct(close, ")")) {
-        throw new ExpressionSyntaxError(`Expected ")", found ${describeToken(close)}`, close?.start ?? to);
+        throw new ExpressionSyntaxError(`Expected ")", found ${describeToken(close)}`);
       }
     }
     const filterName = name.v as ExpressionFilterName;
-    const arity = FILTER_ARITY[filterName];
-    if (args.length < arity.min || args.length > arity.max) {
+    const arity = ONE_ARGUMENT.has(filterName) ? 1 : 0;
+    if (args.length !== arity) {
       throw new ExpressionSyntaxError(
-        arity.max === 0
-          ? `The filter "${filterName}" takes no arguments`
-          : `The filter "${filterName}" takes ${arity.min === arity.max ? arity.min : `${arity.min}–${arity.max}`} argument${arity.max === 1 ? "" : "s"}`,
-        name.start
+        `The filter "${filterName}" takes ${arity === 1 ? "1 argument" : "no arguments"}`
       );
     }
     if (filterName === "lines") {
       const n = args[0];
       if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) {
-        throw new ExpressionSyntaxError('lines(n) takes a whole number, e.g. lines(20)', name.start);
+        throw new ExpressionSyntaxError('lines(n) takes a whole number, e.g. lines(20)');
       }
     }
     filters.push({ name: filterName, args });
@@ -384,10 +354,7 @@ function parseExpression(
 
   const rest = peek();
   if (rest !== undefined) {
-    throw new ExpressionSyntaxError(
-      isPunct(rest, "|") ? `Unexpected "|"` : `Unexpected ${describeToken(rest)} — use "|" before a filter`,
-      rest.start
-    );
+    throw new ExpressionSyntaxError(`Unexpected ${describeToken(rest)} — use "|" before a filter`);
   }
   return { root, path, filters, source: src.slice(from, to).trim(), keySpans };
 }
@@ -496,7 +463,7 @@ export interface ExpressionResult {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  if (!isRecord(value)) return false;
   const proto = Object.getPrototypeOf(value) as unknown;
   return proto === Object.prototype || proto === null;
 }
@@ -667,12 +634,10 @@ export function evaluateExpression(expr: TemplateExpression, ctx: ExpressionCont
 }
 
 export interface RenderOptions {
-  /** Applied to every inserted value (e.g. `escapePromptVariables` before the `{variables}` pass). */
-  escapeValue?: (text: string) => string;
   /**
    * Turns an evaluated expression's value into the text inserted, in place of the default
-   * (`expressionValueToText`, then `escapeValue`): it knows which expression the value came from,
-   * so it can treat some sources differently (an agent prompt frames untrusted data).
+   * (`expressionValueToText`): it knows which expression the value came from, so it can treat some
+   * sources differently (an agent prompt frames untrusted data).
    */
   insertValue?: (value: unknown, expr: TemplateExpression) => string;
   /**
@@ -715,12 +680,7 @@ export function renderTemplate(src: string, ctx: ExpressionContext, opts: Render
     } else {
       const result = evaluateExpression(segment, ctx);
       warnings.push(...result.warnings);
-      if (opts.insertValue) {
-        text += opts.insertValue(result.value, segment);
-      } else {
-        const inserted = expressionValueToText(result.value);
-        text += opts.escapeValue ? opts.escapeValue(inserted) : inserted;
-      }
+      text += opts.insertValue ? opts.insertValue(result.value, segment) : expressionValueToText(result.value);
     }
     if (max !== undefined && text.length > max) return { text: cutText(text, max), warnings, truncated: true };
   }

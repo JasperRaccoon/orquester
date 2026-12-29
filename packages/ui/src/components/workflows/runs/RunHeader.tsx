@@ -1,5 +1,5 @@
 /**
- * The head of a run's view (spec §7.3): how it stands in one line — "Failed at
+ * The head of a run's view: how it stands in one line — "Failed at
  * Audit", "Running Backfill", "Needs your decision" — the cause under it
  * when it failed, what started it, when and for how long (live while it runs),
  * the project it ran in — a temporary one's fate, with "Delete temp project
@@ -26,15 +26,13 @@ import { ConfirmDialog } from "../../ui/confirm-dialog";
 import type { RunActionsState } from "./use-run-actions";
 import { FOCUS_RING, startedByText, StatusGlyph, type RunsVariant } from "./shared";
 
-export interface RunHeaderProps {
+interface RunHeaderProps {
   run: WorkflowRunSummary;
   /** The run's live block states (for "Retry from failed block"). */
   blocks: Readonly<Record<string, WorkflowBlockRun>>;
   now: number;
   actions: RunActionsState;
   variant?: RunsVariant;
-  /** Name the workflow in the title (a view outside its editor tab). */
-  showWorkflowName?: boolean;
   /** Take the user to the decision the run waits on; omitted while it is already on screen. */
   onDecide?: () => void;
   /** The decision itself, where it is the first thing to do (a phone): above the other actions. */
@@ -71,7 +69,6 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
   now,
   actions,
   variant = "docked",
-  showWorkflowName = false,
   onDecide,
   decision,
   aside,
@@ -91,7 +88,6 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
   const buttonClass = cn("whitespace-nowrap", sheet && "h-10 flex-1 basis-[calc(50%-0.25rem)] text-ui");
   const spinner = <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" />;
   const facts: React.ReactNode[] = [
-    ...(showWorkflowName ? [<span key="workflow">{run.workflowName}</span>] : []),
     <span key="trigger">{startedByText(run)}</span>,
     <span key="started" title={started}>
       {run.startedAt ? "Started" : "Queued"} {formatClock(started, now)}

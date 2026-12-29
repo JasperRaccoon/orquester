@@ -4,6 +4,8 @@ import { cn } from "../../../lib/cn";
 
 const ROW_H = 30; // px, fixed row height for virtualization
 const HEAD_H = 36;
+/** Browsers cut an element's height (Firefox near 17.9 million px, Chrome near 33.5 million). */
+const MAX_BODY_H = 16_000_000;
 const OVERSCAN = 20; // extra rows rendered above/below the viewport
 const GUTTER_W = 56; // px, sticky row-number gutter
 
@@ -54,8 +56,14 @@ export const DataTable: React.FC<{
     return () => observer.disconnect();
   }, [measure]);
 
-  const first = Math.max(0, Math.floor(range.top / ROW_H) - OVERSCAN);
-  const last = Math.min(rowCount - 1, Math.ceil((range.top + range.height) / ROW_H) + OVERSCAN);
+  // A table taller than the cap scrolls faster than its scrollbar: `shift` is how far the rows are
+  // ahead of the scroll position, 0 at the top and the height left out at the bottom.
+  const bodyH = Math.min(rowCount * ROW_H, MAX_BODY_H);
+  const scrollable = Math.max(1, HEAD_H + bodyH - range.height);
+  const shift = (rowCount * ROW_H - bodyH) * Math.min(1, range.top / scrollable);
+  const top = range.top + shift;
+  const first = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
+  const last = Math.min(rowCount - 1, Math.ceil((top + range.height) / ROW_H) + OVERSCAN);
   useEffect(() => {
     if (rowCount > 0) onVisible?.(first, last);
   }, [first, last, rowCount, onVisible]);
@@ -73,7 +81,7 @@ export const DataTable: React.FC<{
       <div
         key={r}
         className="group/row absolute left-0 flex min-w-full border-b border-neutral-800/60 can-hover:hover:bg-neutral-900"
-        style={{ top: r * ROW_H, height: ROW_H, width: totalW }}
+        style={{ top: r * ROW_H - shift, height: ROW_H, width: totalW }}
       >
         <div
           className="sticky left-0 z-[1] flex shrink-0 items-center justify-end bg-neutral-950 pr-3 text-micro text-neutral-500 can-hover:group-hover/row:bg-neutral-900"
@@ -136,7 +144,7 @@ export const DataTable: React.FC<{
           {rowCount === 0 ? (
             <p className="p-4 text-ui text-neutral-400">This table has columns but no rows.</p>
           ) : (
-            <div className="relative" style={{ height: rowCount * ROW_H }}>
+            <div className="relative" style={{ height: bodyH }}>
               {visible}
             </div>
           )}

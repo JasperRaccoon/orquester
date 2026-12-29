@@ -1,6 +1,6 @@
 // API-equivalent prices for usage estimates: the built-in table plus the user's overrides and
 // "map to" aliases (`daemon/usage-pricing.json`). Subscription users don't pay per token, so every
-// figure priced here is labelled an estimate. Spec: docs/superpowers/specs/2026-11-02-usage-panel-design.md §4.1.
+// figure priced here is labelled an estimate.
 //
 // Prices apply at aggregation time, never at scan time: a changed price reprices all history
 // without rereading a transcript. `usagePricingRevision()` tells the scanners when to.
@@ -163,12 +163,12 @@ export function usagePricingRevision(): number {
  * The model a raw id is counted as after the user's "map to" aliases (chains followed). A chain
  * that runs into a cycle is ignored as a whole: the id stays itself.
  */
-export function canonicalModel(model: string, aliases: Record<string, string> = config.aliases): string {
+export function canonicalModel(model: string): string {
   const start = model.trim();
   let current = start;
   const seen = new Set<string>([current]);
   for (;;) {
-    const next = aliases[current];
+    const next = config.aliases[current];
     if (next === undefined) return current;
     if (seen.has(next)) return start;
     seen.add(next);

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/e2e-tools.test.ts
 //!
-//! The knowledge tools end to end (Knowledge Graph plugin spec, "Agent tools", goal 2): the real `KnowledgeService` behind the daemon's own app
+//! The knowledge tools end to end: the real `KnowledgeService` behind the daemon's own app
 //! (`create_server`, unix transport), driven through the catalog executor and the in-process client with each chat's principal, as an in-chat
 //! call runs. Real store, search (a fake embedder), Agent Profiles and visibility; the chats' tab records are a map. Covers: collections, saving
 //! from a Global and a profile chat, visibility in search and get, a relabel leaving the myKG mirror alone, deletes, the manifest read and the
@@ -230,7 +230,7 @@ impl Harness {
         let now = clock.clone();
         let behaviour = FakeAccountBehaviour { invalid_first: true, ..Default::default() };
         let answering =
-            FakeWorkerPortOptions { behaviour: [("acct-1".to_owned(), behaviour)].into(), answer_for: Some(Rc::new(answer_for)), tools: None };
+            FakeWorkerPortOptions { behaviour: [("acct-1".to_owned(), behaviour)].into(), answer_for: Some(Rc::new(answer_for)) };
         let workers = FakeWorkerPort::new(vec!["acct-1".into()], Rc::new(move || now.now()), answering);
         let (linkings, neutral_prompts, mykg) = (Linkings::default(), Rc::<RefCell<HashMap<String, bool>>>::default(), Rc::<Mykg>::default());
         let (events, pushes) = (Rc::<Published>::default(), Rc::<Cell<usize>>::default());
@@ -552,9 +552,6 @@ fn sorted(mut names: Vec<String>) -> Vec<String> {
 #[track_caller]
 fn row<'a>(rows: &'a Value, id: &str) -> &'a Value {
     list(rows).iter().find(|row| row["id"] == id).expect("the row")
-}
-fn exists(path: &str) -> bool {
-    sync::stat(path).is_ok()
 }
 
 /// Resolves once `holds`, re-checked on every status event of `linkings` (never a sleep).
@@ -1022,7 +1019,7 @@ async fn several_graphs_end_to_end() {
     // Nothing crosses between graphs: no merge, no search by example.
     assert_eq!(h.refusal("counsel-chat", "knowledge_merge", ids(&[contract_id, copy_id])).await, "KNOWLEDGE_NOT_FOUND");
     let example = json!({ "similarTo": [contract_id], "graph": "Main" });
-    assert!(!h.refusal("counsel-chat", "knowledge_search", example).await.is_empty());
+    assert_eq!(h.refusal("counsel-chat", "knowledge_search", example).await, "KNOWLEDGE_NOT_FOUND");
 
     // The user's routes, per graph; an older client's (no graph) are the default graph's.
     let entries_of = async |graph: Option<&str>| sorted(pluck(&h.get(&with_knowledge_graph(routes::ENTRIES, graph)).await["entries"], "id"));
@@ -1057,7 +1054,7 @@ async fn several_graphs_end_to_end() {
 
     // Deleting a graph removes that graph only.
     assert_eq!(h.user("DELETE", &routes::graph_item(legal_id), None).await.0, 204);
-    assert!(!exists(&legal_dir));
+    assert!(!sync::exists(&legal_dir));
     assert_eq!(h.graphs(None).await, ["Main"]);
     assert_eq!(entries_of(None).await, in_default, "the other graph is untouched");
     assert!(sync::readdir(&knowledge_graph_plugin_dir(&h.appdir)).unwrap().contains(&"entries".to_owned()));

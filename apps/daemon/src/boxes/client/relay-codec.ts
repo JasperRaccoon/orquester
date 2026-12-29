@@ -19,6 +19,7 @@
  */
 
 import type { BoxDetachedProcInfo, BoxPathMap, BoxSysInfo } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 export const RELAY_PROTOCOL_VERSION = 1;
 export const RELAY_FRAME_TEXT = 0;
@@ -53,8 +54,6 @@ export interface RelayCancel {
   t: "relay-cancel";
   id: number;
 }
-
-export type RelayLocalMessage = RelayHello | RelayWelcome | RelayStatus | RelayReject | RelayCancel;
 
 export function encodeRelayFrame(kind: typeof RELAY_FRAME_TEXT | typeof RELAY_FRAME_BINARY, payload: Uint8Array): Buffer {
   const frame = Buffer.allocUnsafe(5 + payload.byteLength);
@@ -94,8 +93,8 @@ export class RelayFrameDecoder {
 export function parseRelayJson(text: string): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text);
-    return typeof value === "object" && value !== null && !Array.isArray(value) && typeof (value as { t?: unknown }).t === "string"
-      ? (value as Record<string, unknown>)
+    return isRecord(value) && typeof (value as { t?: unknown }).t === "string"
+      ? value
       : null;
   } catch {
     return null;

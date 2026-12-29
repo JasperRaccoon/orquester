@@ -5,11 +5,13 @@ import { REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, isSingleEmoji, type RepoI
 
 import { useApi } from "../../context/orquester-context";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { repoIdentityErrorText } from "../../lib/repo-identities/errors";
 import { useRepoIdentity } from "../../lib/repo-identities/hooks";
 import { prepareRepoIconUpload, RepoIconPrepareError, type PreparedRepoIcon } from "../../lib/repo-identities/shrink";
-import { formatBytes, IMAGE_UNREADABLE } from "../../lib/repo-identities/shrink.logic";
+import { IMAGE_UNREADABLE } from "../../lib/repo-identities/shrink.logic";
 import { clearRepoIcon, fetchRepoFavicon, setRepoEmoji, uploadRepoIcon } from "../../lib/repo-identities/store";
+import { formatBytes } from "../system/system-format";
 import { Button, Glide, Input, Kbd, Modal, ModalCloseButton } from "../ui";
 import { RepoIcon } from "./RepoIcon";
 
@@ -55,7 +57,7 @@ function preparedNote(prepared: PreparedRepoIcon): string | null {
 
 /**
  * "Change icon…" for one repo: an emoji, an uploaded image (shrunk to fit
- * first) or a website's favicon (spec 2026-10-18 §3, §3a, §3b).
+ * first) or a website's favicon.
  *
  * Every change is applied to the shared identity store as soon as the daemon
  * answers — even when the dialog was closed meanwhile; only the dialog's own
@@ -112,7 +114,7 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
     if (previewUrlRef.current !== null) URL.revokeObjectURL(previewUrlRef.current);
   }, []);
 
-  const run = async (kind: Exclude<Busy, null>, work: () => Promise<string | null | void>, failureDomain = "") => {
+  const run = async (kind: Exclude<Busy, null>, work: () => Promise<string | null | void>) => {
     const token = ++requestRef.current;
     setBusy(kind);
     setError(null);
@@ -125,7 +127,7 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
     } catch (failure) {
       if (!liveRef.current || token !== requestRef.current) return;
       setBusy(null);
-      setError(failure instanceof RepoIconPrepareError ? failure.message : repoIdentityErrorText(failure, failureDomain));
+      setError(failure instanceof RepoIconPrepareError ? failure.message : repoIdentityErrorText(failure));
     }
   };
 
@@ -176,15 +178,11 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
       return;
     }
     const host = shownDomain(value);
-    void run(
-      "website",
-      async () => {
-        const answered = await fetchRepoFavicon(api, repoKey, value);
-        const source = answered?.icon?.kind === "image" ? answered.icon.source?.domain : undefined;
-        return `Using the icon from ${source ?? host}.`;
-      },
-      host
-    );
+    void run("website", async () => {
+      const answered = await fetchRepoFavicon(api, repoKey, value);
+      const source = answered?.icon?.kind === "image" ? answered.icon.source?.domain : undefined;
+      return `Using the icon from ${source ?? host}.`;
+    });
   };
 
   const remove = () => {
@@ -202,7 +200,7 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
     setNotice(null);
   };
   const onEnter = (submit: () => void) => (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !isComposingKey(event)) {
       event.preventDefault();
       if (!disabled) submit();
     }

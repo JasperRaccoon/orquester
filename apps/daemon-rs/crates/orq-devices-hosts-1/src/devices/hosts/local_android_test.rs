@@ -6,12 +6,7 @@ use rt::abort::AbortController;
 use rt::console::silent;
 use rt::fetch::{Response, fetch_fn, override_fetch};
 use rt::process::{ChildProcess, SpawnOptions, Stdio, node_path, spawn};
-use rt::testing::{TempDir, temp_dir};
-
-async fn touch(path: &str, text: &str) {
-    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    fs::write_file(path, text).await.unwrap();
-}
+use rt::testing::{TempDir, temp_dir, write as touch};
 
 /// serial → process, for the fake `adb emu kill`; whatever is left is killed when the test ends.
 #[derive(Clone, Default)]
@@ -38,7 +33,7 @@ struct Harness {
 impl Harness {
     /// Another toolchain over the same appdir: its layout, env and paths.
     fn toolchain(&self) -> Rc<dyn LocalDeviceToolchain> {
-        create_device_toolchain(DeviceToolchainDeps { npm_cli: Some(None), ..DeviceToolchainDeps::new(self.app_dir.path(), Env::new(), silent()) })
+        create_device_toolchain(DeviceToolchainDeps { npm_cli: Some(None), ..DeviceToolchainDeps::new(self.app_dir.path(), Env::new()) })
     }
     async fn close(self) {
         self.host.dispose().await.unwrap();
@@ -55,8 +50,8 @@ struct HarnessOptions {
 async fn make_avd(args: &[String], config: &str) {
     let after = |flag: &str| args[args.iter().position(|arg| arg == flag).unwrap() + 1].clone();
     let path = after("--path");
-    touch(&join(&[&path, "config.ini"]), config).await;
-    touch(&join(&[&dirname(&path), &format!("{}.ini", after("--name"))]), "").await;
+    touch(&join(&[&path, "config.ini"]), config);
+    touch(&join(&[&dirname(&path), &format!("{}.ini", after("--name"))]), "");
 }
 
 async fn harness(options: HarnessOptions) -> Harness {
@@ -97,12 +92,12 @@ async fn harness(options: HarnessOptions) -> Harness {
         exec: Some(exec.clone()),
         node_path: Some(node_path()),
         npm_cli: Some(None),
-        ..DeviceToolchainDeps::new(app_dir.path(), env, silent())
+        ..DeviceToolchainDeps::new(app_dir.path(), env)
     });
     if options.sdk {
         let image = format!("{}/system.img", ANDROID_SYSTEM_IMAGE.replace(';', "/"));
         for file in ["cmdline-tools/latest/bin/sdkmanager", "cmdline-tools/latest/bin/avdmanager", "platform-tools/adb", "emulator/emulator", &image] {
-            touch(&join(&[&toolchain.layout().sdk, file]), "").await;
+            touch(&join(&[&toolchain.layout().sdk, file]), "");
         }
     }
     let active = leases.clone();
@@ -164,6 +159,7 @@ fn record(serial: &str, pid: i64, lease_id: &str) -> EmulatorRecord {
         avd: "orq-pixel-9".into(),
         lease_id: Some(lease_id.into()),
         golden: false,
+        stopping: false,
         started_at: String::new(),
         log_path: String::new(),
     }
@@ -280,7 +276,7 @@ async fn a_restart_reattaches_and_reaps() {
     assert!(exits(orphan, 5_000).await, "the orphan was stopped");
     assert!(exits(stray, 15_000).await, "the stray was stopped");
     assert!(alive(foreign).await, "another appdir's emulator is left alone");
-    let state = read_host_state(&layout.state_file).await;
+    let state = read_host_state(&layout.state_file).await.unwrap();
     assert_eq!(state.emulators.iter().map(|entry| entry.serial.as_str()).collect::<Vec<_>>(), ["emulator-5586"]);
     assert_eq!(state.hub, None);
     assert_eq!(state.extra, future);
@@ -293,6 +289,154 @@ async fn a_restart_reattaches_and_reaps() {
     host.release(&lease("live", "emulator-5586"), DeviceReleaseOptions { shutdown: true }).await.unwrap();
     assert!(exits(kept, 5_000).await);
     assert_eq!(host.capacity().used, 0);
+    h.close().await;
+}
+
+/// an emulator that dies by itself is no longer listed and frees its slot
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn an_emulator_that_dies_by_itself_frees_its_slot() {
+    let h = harness(HarnessOptions::default()).await;
+    let host = &h.host;
+    let layout = h.toolchain().layout().clone();
+    let running = fake_emulator(h.app_dir.path(), &layout.avd).await;
+    let dying = fake_emulator(h.app_dir.path(), &layout.avd).await;
+    h.emulators.add("emulator-5586", &running);
+    h.emulators.add("emulator-5588", &dying);
+    fs::mkdir(&dirname(&layout.state_file), MkdirOptions::RECURSIVE).await.unwrap();
+    let emulators = vec![record("emulator-5586", running.pid.unwrap(), "a"), record("emulator-5588", dying.pid.unwrap(), "b")];
+    write_host_state(&layout.state_file, &HostStateFile { emulators, ..empty_host_state() }).await.unwrap();
+    h.leases.borrow_mut().extend([lease("a", "emulator-5586"), lease("b", "emulator-5588")]);
+    host.reattach().await.unwrap();
+    assert_eq!(host.capacity().used, 2);
+    dying.kill(SIGKILL);
+    assert!(exits(dying.pid.unwrap(), 5_000).await);
+    host.start().await.unwrap();
+    let devices = host.list_devices(None).await.unwrap();
+    assert_eq!(devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), ["emulator-5586"]);
+    assert_eq!(host.capacity().used, 1);
+    let recorded = read_host_state(&layout.state_file).await.unwrap().emulators;
+    assert_eq!(recorded.iter().map(|entry| entry.serial.as_str()).collect::<Vec<_>>(), ["emulator-5586"]);
+    h.close().await;
+}
+
+/// Runs the test `name` in a process of its own, where few files can be open (descriptors belong to the whole process); false in that process.
+fn run_with_few_files(name: &str) -> bool {
+    const ALONE: &str = "ORQ_TEST_FEW_FILES";
+    if std::env::var_os(ALONE).is_some() {
+        return false;
+    }
+    let name = format!("{}::{name}", module_path!().split_once("::").unwrap().1);
+    let mut sh = std::process::Command::new("sh");
+    sh.args(["-c", "ulimit -n 128 && exec \"$0\" \"$@\""]).arg(std::env::current_exe().unwrap()).args([&name, "--exact"]);
+    let run = sh.env(ALONE, "1").output().unwrap();
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success() && stdout.contains("1 passed"), "{stdout}\n{}", String::from_utf8_lossy(&run.stderr));
+    true
+}
+
+/// a running emulator whose process cannot be read (out of file descriptors) keeps its slot and its lease
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn an_emulator_that_cannot_be_read_keeps_its_slot() {
+    if run_with_few_files("an_emulator_that_cannot_be_read_keeps_its_slot") {
+        return;
+    }
+    let h = harness(HarnessOptions::default()).await;
+    let host = &h.host;
+    let layout = h.toolchain().layout().clone();
+    let running = fake_emulator(h.app_dir.path(), &layout.avd).await;
+    h.emulators.add("emulator-5586", &running);
+    let pid = running.pid.unwrap();
+    fs::mkdir(&dirname(&layout.state_file), MkdirOptions::RECURSIVE).await.unwrap();
+    let emulators = vec![record("emulator-5586", pid, "live")];
+    let hub = Some(HubRecord { pid: 999_999, port: 1, started_at: String::new() });
+    write_host_state(&layout.state_file, &HostStateFile { hub: hub.clone(), emulators, ..empty_host_state() }).await.unwrap();
+    h.leases.borrow_mut().push(lease("live", "emulator-5586"));
+    // The descriptors run out once the state file is read.
+    let open = Rc::new(RefCell::new(Vec::new()));
+    let taken = open.clone();
+    let reads = rt::testing::on_file_read(move |_, _| {
+        while let Ok(file) = std::fs::File::open("/dev/null") {
+            taken.borrow_mut().push(file);
+        }
+    });
+    // The records are kept; only the search for strays fails.
+    assert_eq!(host.reattach().await.unwrap_err().code(), Some("EMFILE"));
+    host.start().await.unwrap();
+    drop(reads);
+    open.borrow_mut().clear();
+    let devices = host.list_devices(None).await.unwrap();
+    let listed: Vec<_> = devices.iter().map(|device| (device.id.as_str(), device.lease_id.as_deref())).collect();
+    assert_eq!(listed, [("emulator-5586", Some("live"))]);
+    assert!(alive(pid).await);
+    host.shutdown("emulator-5586", None).await.unwrap();
+    assert_eq!(read_host_state(&layout.state_file).await.unwrap().hub, hub, "a hub nobody could ask about stays recorded");
+    h.close().await;
+}
+
+/// a record that cannot be read at start stops, starts and overwrites nothing; it is read again and reattached to
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn a_record_that_cannot_be_read_is_read_again() {
+    let h = harness(HarnessOptions::default()).await;
+    let host = &h.host;
+    let layout = h.toolchain().layout().clone();
+    let running = fake_emulator(h.app_dir.path(), &layout.avd).await;
+    h.emulators.add("emulator-5586", &running);
+    let pid = running.pid.unwrap();
+    h.leases.borrow_mut().push(lease("live", "emulator-5586"));
+    // A dir in its place: the read fails (EISDIR).
+    fs::mkdir(&layout.state_file, MkdirOptions::RECURSIVE).await.unwrap();
+    assert_eq!(host.reattach().await.unwrap_err().code(), Some("EISDIR"));
+    host.start().await.unwrap();
+    let refused = host.ensure_ready(&AbortController::new().signal(), Rc::new(|_| {}), Some(&[])).await.unwrap_err();
+    assert_eq!(refused.code(), Some("UNAVAILABLE"));
+    assert!(refused.message().contains("cannot be read"), "{}", refused.message());
+    assert!(fs::stat(&layout.state_file).await.unwrap().is_directory());
+    assert!(alive(pid).await);
+    fs::rm(&layout.state_file, RmOptions::RECURSIVE).await.unwrap();
+    let state = HostStateFile { emulators: vec![record("emulator-5586", pid, "live")], ..empty_host_state() };
+    write_host_state(&layout.state_file, &state).await.unwrap();
+    host.start().await.unwrap();
+    let devices = host.list_devices(None).await.unwrap();
+    let listed: Vec<_> = devices.iter().map(|device| (device.id.as_str(), device.lease_id.as_deref())).collect();
+    assert_eq!(listed, [("emulator-5586", Some("live"))]);
+    assert!(alive(pid).await);
+    h.close().await;
+}
+
+/// an emulator whose stop failed holds no slot, and a later sample stops it
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn an_emulator_whose_stop_failed_is_stopped_later() {
+    if run_with_few_files("an_emulator_whose_stop_failed_is_stopped_later") {
+        return;
+    }
+    let h = harness(HarnessOptions::default()).await;
+    let host = &h.host;
+    let layout = h.toolchain().layout().clone();
+    let running = fake_emulator(h.app_dir.path(), &layout.avd).await;
+    h.emulators.add("emulator-5586", &running);
+    let pid = running.pid.unwrap();
+    fs::mkdir(&dirname(&layout.state_file), MkdirOptions::RECURSIVE).await.unwrap();
+    let state = HostStateFile { emulators: vec![record("emulator-5586", pid, "live")], ..empty_host_state() };
+    write_host_state(&layout.state_file, &state).await.unwrap();
+    h.leases.borrow_mut().push(lease("live", "emulator-5586"));
+    host.reattach().await.unwrap();
+    let mut open = Vec::new();
+    while let Ok(file) = std::fs::File::open("/dev/null") {
+        open.push(file);
+    }
+    let failed = host.release(&lease("live", "emulator-5586"), DeviceReleaseOptions { shutdown: true }).await;
+    drop(open);
+    assert_eq!(failed.unwrap_err().code(), Some("EMFILE"));
+    assert_eq!(host.capacity().used, 0);
+    assert_eq!(host.list_devices(None).await.unwrap(), []);
+    assert!(alive(pid).await);
+    host.start().await.unwrap();
+    assert!(exits(pid, 5_000).await);
+    assert_eq!(read_host_state(&layout.state_file).await.unwrap().emulators, []);
     h.close().await;
 }
 
@@ -315,7 +459,7 @@ async fn teardown_stops_everything() {
     host.teardown().await.unwrap();
     assert!(exits(kept, 5_000).await, "the leased emulator was stopped too");
     assert!(h.exec.borrow().iter().any(|call| call.len() > 1 && call[0] == "adb" && call[1] == "kill-server"), "the adb server stops");
-    assert_eq!(read_host_state(&layout.state_file).await.emulators, []);
+    assert_eq!(read_host_state(&layout.state_file).await.unwrap().emulators, []);
     let late = host.boot(boot_request("late", device_profile("pixel-9").unwrap()), &AbortController::new().signal(), None).await.unwrap_err();
     assert!(late.message().contains("being turned off"));
     h.close().await;
@@ -344,7 +488,7 @@ async fn teardown_while_hub_health_is_pending() {
     let avd_creator = create_device_toolchain(DeviceToolchainDeps {
         npm_cli: Some(None),
         exec: Some(creator),
-        ..DeviceToolchainDeps::new(h.app_dir.path(), Env::new(), silent())
+        ..DeviceToolchainDeps::new(h.app_dir.path(), Env::new())
     });
     avd_creator.ensure_avd("pixel-9", &AbortController::new().signal(), EnsureAvdOptions::default()).await.unwrap();
     for (name, entry) in [
@@ -352,10 +496,10 @@ async fn teardown_while_hub_health_is_pending() {
         (DeviceToolName::ExpoDeviceHub, "node_modules/expo-device-hub/dist/server/cli.mjs"),
     ] {
         let root = join(&[&layout.tools, &format!("{name}@{}", DEVICE_TOOL_VERSIONS[&name])]);
-        touch(&join(&[&root, entry]), "").await;
-        touch(&join(&[&root, ".install-complete"]), "").await;
+        touch(&join(&[&root, entry]), "");
+        touch(&join(&[&root, ".install-complete"]), "");
         if name == DeviceToolName::ExpoDeviceHub {
-            touch(&join(&[&root, "node_modules/expo-device-hub/vendor/serve-emu/vendor/scrcpy-server-v4.0"]), "").await;
+            touch(&join(&[&root, "node_modules/expo-device-hub/vendor/serve-emu/vendor/scrcpy-server-v4.0"]), "");
         }
     }
     let child = fake_emulator(h.app_dir.path(), &layout.avd).await;
@@ -367,7 +511,7 @@ async fn teardown_while_hub_health_is_pending() {
         let port = args[args.iter().position(|arg| arg == "--port").unwrap() + 1].clone();
         let file = join(&[&hub_state, &format!("server-{port}.json")]);
         Box::pin(async move {
-            touch(&file, &format!(r#"{{"pid":{pid},"token":"fixture-token"}}"#)).await;
+            touch(&file, &format!(r#"{{"pid":{pid},"token":"fixture-token"}}"#));
             Ok(pid)
         })
     })));
@@ -389,7 +533,7 @@ async fn teardown_while_hub_health_is_pending() {
     release.resolve(());
     rt::promise::all([starting, stopping]).await.unwrap();
     assert!(exits(pid, 5_000).await);
-    assert_eq!(read_host_state(&layout.state_file).await.hub, None);
+    assert_eq!(read_host_state(&layout.state_file).await.unwrap().hub, None);
     assert_eq!(h.host.agent_device_config_path(), None);
     let has = |call: &[String], arg: &str| call.iter().any(|other| other == arg);
     assert!(!h.exec.borrow().iter().any(|call| has(call, "devices") && has(call, "--json")), "agent-device never started");
@@ -425,8 +569,8 @@ async fn agent_device_is_the_pinned_cli() {
     let name = format!("agent-device@{}", DEVICE_TOOL_VERSIONS[&DeviceToolName::AgentDevice]);
     let dir = join(&[&toolchain.layout().tools, &name]);
     let entry = join(&[&dir, "node_modules/agent-device/bin/agent-device.mjs"]);
-    touch(&entry, "").await;
-    touch(&join(&[&dir, ".install-complete"]), "").await;
+    touch(&entry, "");
+    touch(&join(&[&dir, ".install-complete"]), "");
     let command = LocalAndroidHost::agent_device_command(&h.host).unwrap();
     assert!(host.agent_device_command_error().is_none());
     assert_eq!(command.command, node_path());
@@ -461,7 +605,7 @@ async fn a_release_ends_even_when_its_caller_leaves() {
     assert!(futures::poll!(host.release(&live, DeviceReleaseOptions { shutdown: true })).is_pending());
     gone.promise().await;
     assert!(exits(kept.pid.unwrap(), 5_000).await);
-    assert_eq!(read_host_state(&layout.state_file).await.emulators, []);
+    assert_eq!(read_host_state(&layout.state_file).await.unwrap().emulators, []);
     h.close().await;
 }
 
@@ -498,9 +642,6 @@ async fn settings_changed_while_stopping_add_no_host() {
         fn remove_host(&self, _host_id: &str) {
             self.seen.borrow_mut().push("remove");
         }
-        fn logger(&self) -> Rc<dyn Logger> {
-            silent()
-        }
     }
     let app_dir = temp_dir("orq-devices-local-");
     // `adb kill-server`, the last step of the stop, waits for the second host's reattach.
@@ -519,7 +660,7 @@ async fn settings_changed_while_stopping_add_no_host() {
     let toolchain = create_device_toolchain(DeviceToolchainDeps {
         exec: Some(exec.clone()),
         npm_cli: Some(None),
-        ..DeviceToolchainDeps::new(app_dir.path(), Env::new(), silent())
+        ..DeviceToolchainDeps::new(app_dir.path(), Env::new())
     });
     let factory = create_local_android_host_factory(LocalAndroidHostDeps {
         exec: Some(exec),

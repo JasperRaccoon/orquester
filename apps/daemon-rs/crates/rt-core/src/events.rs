@@ -1,6 +1,7 @@
 //! `EventEmitter` for one event type: listeners run synchronously, in registration order, over the
 //! list as it was when `emit` was called. For a multi-event emitter, keep one `Emitter` per event.
 use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
 type Listeners<E> = Vec<(u64, bool, Rc<dyn Fn(&E)>)>;
@@ -41,14 +42,21 @@ impl<E: 'static> Emitter<E> {
     pub fn once(&self, f: impl Fn(&E) + 'static) -> Subscription {
         self.add(true, Rc::new(f))
     }
-    /// True when someone listened.
+    /// True when someone listened. A listener that panics keeps the event from no other one, who may settle what somebody waits for: the
+    /// panic goes on after the last.
     pub fn emit(&self, event: &E) -> bool {
         let now: Listeners<E> = self.listeners.borrow().clone();
+        let mut panicked = None;
         for (id, once, f) in &now {
             if *once {
                 self.listeners.borrow_mut().retain(|(i, _, _)| i != id);
             }
-            f(event);
+            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| f(event))) {
+                panicked.get_or_insert(panic);
+            }
+        }
+        if let Some(panic) = panicked {
+            resume_unwind(panic);
         }
         !now.is_empty()
     }

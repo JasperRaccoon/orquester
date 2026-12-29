@@ -7,7 +7,6 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::errors::is_agent_
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadResume;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentAdapterId, AgentChatCommandName, DomainEvent, ModelSelection, RuntimeEvent, RuntimeMode, ThreadActivityItem,
-    ThreadHead,
 };
 use rt::{Error, Promise, Result};
 use serde_json::{Value, json};
@@ -23,30 +22,10 @@ pub fn cmd() -> String {
     format!("cmd-{}", COMMANDS.get())
 }
 
-/// A domain event from its JSON; without a `seq` it is one the store has yet to stamp.
-#[track_caller]
-pub fn domain(mut event: Value) -> DomainEvent {
-    if event.get("seq").is_none() {
-        event["seq"] = json!(0);
-    }
-    let event: DomainEvent = serde_json::from_value(event).unwrap();
-    assert!(event.event_type().is_some(), "the payload of {} reads", event.type_name());
-    event
-}
-
 /// A runtime event from its JSON.
 #[track_caller]
 pub fn runtime(event: Value) -> RuntimeEvent {
     serde_json::from_value(event).unwrap()
-}
-
-/// An envelope with no command behind it.
-#[track_caller]
-pub fn host_event(event_id: &str, thread_id: &str, r#type: &str, payload: Value, occurred_at: &str) -> DomainEvent {
-    domain(json!({
-        "eventId": event_id, "threadId": thread_id, "type": r#type, "payload": payload, "occurredAt": occurred_at,
-        "commandId": null, "causationEventId": null, "metadata": {}
-    }))
 }
 
 /// `new Promise((resolve) => setImmediate(resolve))`: everything already settled has run its course.
@@ -56,17 +35,6 @@ pub async fn immediate() {
     }
 }
 
-/// The thread's log as it stands.
-pub fn log_of(store: &FakeThreadStore, thread_id: &str) -> Vec<Rc<DomainEvent>> {
-    store.logs.borrow().get(thread_id).cloned().unwrap_or_default()
-}
-
-/// The thread's head, which must be there.
-#[track_caller]
-pub fn head_of(store: &FakeThreadStore, thread_id: &str) -> ThreadHead {
-    store.heads.borrow().get(thread_id).cloned().expect("the head was persisted")
-}
-
 /// The activity an event appended.
 pub fn activity_of(event: &DomainEvent) -> Option<&Rc<ThreadActivityItem>> {
     event.as_activity_appended().map(|event| &event.payload.activity)
@@ -74,7 +42,7 @@ pub fn activity_of(event: &DomainEvent) -> Option<&Rc<ThreadActivityItem>> {
 
 /// Every activity the thread's log appended.
 pub fn activities(store: &FakeThreadStore, thread_id: &str) -> Vec<Rc<ThreadActivityItem>> {
-    log_of(store, thread_id).iter().filter_map(|event| activity_of(event).cloned()).collect()
+    store.log(thread_id).iter().filter_map(|event| activity_of(event).cloned()).collect()
 }
 
 /// The calls of one kind the adapter took.

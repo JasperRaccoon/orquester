@@ -188,7 +188,7 @@ impl UsagePricingStore {
     /// install it, so every later estimate is repriced. [`UsagePricingValidationError`], changing nothing, when the patch is
     /// invalid; [`UsagePricingUnavailableError`] when the file could not be read at boot. Starts now; edits are applied one at a
     /// time.
-    pub fn update(self: &Rc<Self>, patch: Value) -> Promise<rt::Result<UsagePricingConfig>> {
+    pub fn update(self: &Rc<Self>, patch: Value) -> Promise<rt::Result<()>> {
         let (this, previous) = (self.clone(), self.writes.borrow().clone());
         let run = rt::spawn(async move {
             previous.await;
@@ -207,7 +207,7 @@ impl UsagePricingStore {
         UsagePricesResponse { currency: UsagePriceCurrency::Usd, unit: UsagePriceUnit::PerMillionTokens, builtin: pricing_table(), overrides, aliases, seen_models }
     }
 
-    async fn apply(&self, patch: &Value) -> rt::Result<UsagePricingConfig> {
+    async fn apply(&self, patch: &Value) -> rt::Result<()> {
         if self.read_only.get() {
             return Err(UsagePricingUnavailableError::new(
                 "Prices can't be saved: the daemon could not read its prices file at start (see its log). Fix the file and restart the daemon.",
@@ -277,7 +277,7 @@ impl UsagePricingStore {
         write_file_atomic(&self.opts.path, &format!("{}\n", json::stringify_pretty(&serialize_usage_pricing_file(&next), 2)), 0o600, false, Default::default()).await?;
         self.file.replace(next);
         set_usage_pricing_config(self.config());
-        Ok(self.config())
+        Ok(())
     }
 }
 

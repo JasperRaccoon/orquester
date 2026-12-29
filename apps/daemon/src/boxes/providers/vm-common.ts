@@ -58,10 +58,6 @@ export async function validateWith(
   }
 }
 
-export function isNotFound(error: unknown): boolean {
-  return error instanceof ProviderHttpError && error.status === 404;
-}
-
 export function assertKind(provider: string, kinds: readonly BoxKind[], kind: BoxKind): void {
   if (!kinds.includes(kind)) throw new ProviderInputError(provider, `does not rent ${kind} boxes`);
 }
@@ -92,13 +88,25 @@ export function base64(text: string): string {
   return Buffer.from(text, "utf8").toString("base64");
 }
 
+/** An instance's tags: the marker, then each `<key>=<value>` (`separator` where a provider's tags cannot hold `=`). */
+export function boxTags(tags: Readonly<Record<string, string>>, separator = "="): string[] {
+  return [BOX_TAG_KEY, ...Object.entries(tags).map(([key, value]) => `${key}${separator}${value}`)];
+}
+
+/** The box id of an `orquester-box=<boxId>` tag (`separator` as in {@link boxTags}). */
+export function boxIdFromTags(tags: readonly string[] | null | undefined, separator = "="): string | null {
+  const prefix = `${BOX_TAG_KEY}${separator}`;
+  const tag = tags?.find((entry) => entry.startsWith(prefix));
+  return tag ? tag.slice(prefix.length) : null;
+}
+
 /** The box id an instance belongs to: the tag value when present, else parsed from `orq-<boxId>`. */
 export function managedBoxId(tagValue: string | null | undefined, name: string): string | null {
   if (typeof tagValue === "string" && tagValue.length > 0) return tagValue;
   return boxIdFromInstanceName(name);
 }
 
-/** Whether an instance carries Orquester's marker (the tag, or an `orq-<boxId>` name). */
+/** Whether an instance's name is Orquester's marker (`orq-<boxId>`). */
 export function isManagedName(name: string): boolean {
   return boxIdFromInstanceName(name) !== null;
 }
@@ -142,41 +150,6 @@ export function sortSizes(sizes: BoxSizeOffer[]): BoxSizeOffer[] {
   return sizes.sort(
     (a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity) || a.vcpu - b.vcpu || a.ramGb - b.ramGb || a.id.localeCompare(b.id)
   );
-}
-
-/** ISO string or null from a provider timestamp (seconds, milliseconds or a date string). */
-export function isoOrNull(value: unknown): string | null {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return new Date(value < 1e12 ? value * 1000 : value).toISOString();
-  }
-  if (typeof value === "string" && value.length > 0) {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
-  }
-  return null;
-}
-
-/**
- * Wait `ms` between two polls of a provider inside a deadline loop (a create
- * operation, a server that must stop before it can be deleted). Rejects with
- * the signal's reason as soon as the caller aborts.
- */
-export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 /** A required string field of a provider instance ref (persisted `StoredBox.providerRef`). */

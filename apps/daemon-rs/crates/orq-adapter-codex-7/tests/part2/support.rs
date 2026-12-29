@@ -1,5 +1,5 @@
 //! What several TS tests of this group each declare for themselves.
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
+pub use orq_agent_host_index_1::agent_host::boxes::testing::{write_executable, write_login_shell};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
 use orq_agent_host_boxes_1::agent_host::boxes::BoxConnector;
 use orq_agent_host_orchestration_1::agent_host::boxes::errors::BoxLaunchError;
@@ -41,38 +41,12 @@ pub fn cwd() -> String {
     rt::process::cwd().unwrap()
 }
 
-/// A logger that says nothing.
-pub struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn info(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn warn(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn error(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-}
-
-pub fn write_executable(path: &str, text: &str) {
-    sync::write_file(path, text).unwrap();
-    sync::chmod(path, 0o755).unwrap();
-}
-
 pub fn write_json(path: &str, value: &impl Serialize) {
     sync::write_file(path, json::stringify(value)).unwrap();
 }
 
-pub fn read_json(path: &str) -> Value {
-    json::parse(&sync::read_file_to_string(path).unwrap()).unwrap()
-}
-
 pub fn mkdirs(path: &str) {
     sync::mkdir(path, MkdirOptions::RECURSIVE).unwrap();
-}
-
-/// A login shell (`<home>/sh`) that reports a PATH without this machine's own agent CLIs, and an empty `~/.local/bin`. The shell's path.
-pub fn write_login_shell(home: &str) -> String {
-    mkdirs(&rt::path::join(&[home, ".local", "bin"]));
-    let shell = rt::path::join(&[home, "sh"]);
-    write_executable(&shell, "#!/bin/sh\nprintf \"%s\" \"/usr/bin:/bin\"\n");
-    shell
 }
 
 /// The thread's box field for a launch on `connection`.

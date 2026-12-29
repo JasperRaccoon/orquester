@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/images.ts
 //!
-//! Catalog family `images` (GPT Image design `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §6): `generate_image`,
-//! chat-only, advertised while the GPT Image plugin is on and a Codex account can make images (`session_tools/manifest.rs`). Act
+//! Catalog family `images`: `generate_image`, chat-only, advertised while the GPT Image
+//! plugin is on and a Codex account can make images (`session_tools/manifest.rs`). Act
 //! tier, no card: it cannot cost money (the ChatGPT plan's own limits apply).
 //!
 //! One call: the reference images are resolved by the shared chat-images module (paths, `recent:N`, `attachment:<id>`; nothing is
@@ -10,21 +10,20 @@
 //! through slimming) the chat row shows inline.
 //!
 //! Everything goes through `DaemonApi`: this module imports types, pure contracts and the DaemonApi-only chat-images helpers.
-use super::{chat_caller, object, own_chat_claim, set, tool_error, unwrap};
+use super::{chat_caller, object, own_chat_claim, unwrap};
 use orq_api_5::api_pkg::ToolsetId;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ChatImageReference, GENERATE_IMAGE_TOOL_NAME, IMAGE_CAPTION_MAX_LENGTH, ImageToolReference, bound_image_tool_reference, chat_image_markdown,
     parse_chat_image_source,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{GptImageCallOptions, GptImageToolImage, GptImageToolInput};
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, tool_error};
 use orq_mcp_5::mcp::chat_images::{ChatImageInput, resolve_chat_images, store_chat_image};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolResultKind, ToolRunResult, ToolSpec,
-    define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
-use rt::json;
+use rt::json::{self, set};
 use rt::{Result, base64, str16};
 use serde::Deserialize;
 use serde_json::json;
@@ -44,7 +43,7 @@ fn image_input(entry: &str) -> ChatImageInput {
 fn caption(prompt: &str) -> String {
     let line = rt::re!(r"[\u0000-\u001f\u007f\s]+", "g").replace(prompt, " ");
     let line = str16::trim(&line);
-    if str16::len(line) > IMAGE_CAPTION_MAX_LENGTH { format!("{}…", str16::slice(line, 0, IMAGE_CAPTION_MAX_LENGTH as i64 - 1)) } else { line.to_owned() }
+    if str16::len(line) > IMAGE_CAPTION_MAX_LENGTH { format!("{}…", &line[..str16::byte_index(line, IMAGE_CAPTION_MAX_LENGTH - 1)]) } else { line.to_owned() }
 }
 
 #[derive(Deserialize)]
@@ -158,10 +157,9 @@ fn generate_image() -> AnyOrquesterTool {
             idempotent_hint: Some(false),
             open_world_hint: Some(true),
         },
-        result_kind: ToolResultKind::Image,
     };
     // It shows an image in the caller's own chat and may add a file to its own project. The reference images it reads are not claimed as
-    // paths: an image anywhere the chat-images module allows is used without an approval card (owner's call, 2026-11-10). `save_as` is
+    // paths: an image anywhere the chat-images module allows is used without an approval card. `save_as` is
     // written only inside the caller's own project (`gpt_image/storage.rs` refuses anything else before generating).
     let scope = async |_args: GenerateArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Content, true));
     let note = "It takes seconds to a couple of minutes. The result's markdown shows the image again in a reply.";

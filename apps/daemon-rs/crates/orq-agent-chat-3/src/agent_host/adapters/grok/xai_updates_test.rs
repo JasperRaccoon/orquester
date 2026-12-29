@@ -555,7 +555,7 @@ fn a_repeated_spawn_starts_nothing_twice() {
 /// a subagent_spawned without an id is one visible warning; a finish without one writes nothing
 #[test]
 fn a_spawn_without_an_id_is_one_warning() {
-    // A known kind of frame missing the id every row keys on is a protocol change worth seeing (§10: never a silent drop); a finish without an id
+    // A known kind of frame missing the id every row keys on is a protocol change worth seeing (never a silent drop); a finish without an id
     // names no agent to end.
     let r = rig();
     let warned: Vec<Value> = r.live(json!({ "sessionUpdate": "subagent_spawned", "description": "x" })).iter().map(json::to_value).collect();

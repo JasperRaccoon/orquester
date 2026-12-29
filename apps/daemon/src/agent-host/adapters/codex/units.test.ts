@@ -1,5 +1,5 @@
 /**
- * Codex adapter — pure-logic unit tests (spec §9 "Pure logic gets unit tests").
+ * Codex adapter — pure-logic unit tests.
  *
  * The item classifier, the usage accumulator, the probe's shaping and the
  * event queue's drop rule.
@@ -13,9 +13,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
-import { AsyncEventQueue } from "./event-queue.ts";
+import { AsyncEventQueue } from "../event-queue.ts";
 import { createCodexAdapter } from "./index.ts";
-import { createFakeContext, writeMockCodexServer, type MockConfig } from "./testing.ts";
+import { agentMessageItem, createFakeContext, writeMockCodexServer, type MockConfig } from "./testing.ts";
 import { classifyItem, type CodexThreadItem } from "./items.ts";
 import { normaliseSkillMentions } from "./modes.ts";
 import { CodexUsageTracker, usageWindowsFromRateLimits } from "./usage.ts";
@@ -82,19 +82,11 @@ describe("item classification — typed on the generated discriminants", () => {
   });
 
   it("the answer carries its phase the same way, and no phase means no marker", () => {
-    const agentMessage = (phase: "final_answer" | null): CodexThreadItem => ({
-      type: "agentMessage",
-      id: "i",
-      text: "It listens on port 8080.",
-      phase,
-      memoryCitation: null,
-      delivery: null,
-      questions: null
-    });
-    const answer = classifyItem(agentMessage("final_answer"));
+    const answered = (phase: "final_answer" | null) => agentMessageItem("i", "It listens on port 8080.", phase);
+    const answer = classifyItem(answered("final_answer"));
     assert.equal((answer.data as { phase?: unknown } | undefined)?.phase, "final_answer");
     assert.equal(answer.detail, "final_answer");
-    const unphased = classifyItem(agentMessage(null));
+    const unphased = classifyItem(answered(null));
     assert.equal((unphased.data as { phase?: unknown } | undefined)?.phase, null);
     assert.equal(unphased.detail, undefined);
   });
@@ -239,8 +231,7 @@ describe("token usage — the delta is two reported totals, not a sum of `last`"
     usage.observe(usageNotification("earlier", 5000, 4500, 500));
     // A compaction turn the server started on its own, so `beginTurn` never
     // ran for it. The baseline is the thread total as it stood a moment
-    // before — NOT zero, which would charge this turn the whole thread
-    // (Q1 finding 18; the previous assertion locked that bug in).
+    // before — NOT zero, which would charge this turn the whole thread.
     usage.observe(usageNotification("compaction", 5500, 4500, 1000));
     const settled = usage.completeTurn("compaction");
     assert.equal(settled.usageStatus, "complete");
@@ -328,6 +319,15 @@ describe("rate limits", () => {
     assert.equal(windows[1]!.resetsAt, undefined);
   });
 
+  it("keeps a window whose reset no date can hold, without the reset", () => {
+    const windows = usageWindowsFromRateLimits({
+      ...snapshot(10_080),
+      primary: { usedPercent: 30, windowDurationMins: 10_080, resetsAt: 1_790_220_221_000_000 }
+    });
+    assert.equal(windows[0]!.usedPercent, 30);
+    assert.equal("resetsAt" in windows[0]!, false);
+  });
+
   it("falls back to `codex` when limitId is null", () => {
     const windows = usageWindowsFromRateLimits({ ...snapshot(10_080), limitId: null });
     assert.equal(windows[0]!.id, "codex:primary");
@@ -342,7 +342,7 @@ describe("rate limits", () => {
   });
 });
 
-describe("§4.6.8 skill mentions are normalised to `$name`", () => {
+describe("skill mentions are normalised to `$name`", () => {
   it("rewrites any currency symbol, because that is where $ sits on other layouts", () => {
     assert.equal(normaliseSkillMentions("run €review please"), "run $review please");
     assert.equal(normaliseSkillMentions("£deep-dive"), "$deep-dive");
@@ -383,7 +383,7 @@ function adapterRig(t: TestContext) {
   };
 }
 
-describe("§4.5 CODEX_HOME reaches the provider as an absolute path", () => {
+describe("CODEX_HOME reaches the provider as an absolute path", () => {
   it("expands tilde homes and preserves an absolute account home on session start", async (t) => {
     const r = adapterRig(t);
     const adapter = await r.adapter;
@@ -401,7 +401,7 @@ describe("§4.5 CODEX_HOME reaches the provider as an absolute path", () => {
   });
 });
 
-describe("§4.6.4 public provider snapshots", () => {
+describe("public provider snapshots", () => {
   it("an empty probe preserves the cached model and skills, including its cwd overlay", async (t) => {
     const r = adapterRig(t);
     const adapter = await r.adapter;
@@ -460,6 +460,21 @@ describe("the adapter event queue", () => {
     queue.push(event("c"));
     assert.equal((await pending).value?.eventId, "c");
     queue.close();
+  });
+
+  it("past its cap the queue drops the oldest values and reports each drop", async () => {
+    const drops: number[] = [];
+    const queue = new AsyncEventQueue<number>({ onDrop: (dropped) => drops.push(dropped) });
+    for (let value = 0; value < 10_002; value += 1) {
+      queue.push(value);
+    }
+    queue.close();
+    const kept: number[] = [];
+    for await (const value of queue) {
+      kept.push(value);
+    }
+    assert.deepEqual(drops, [1, 1]);
+    assert.deepEqual([kept.length, kept[0], kept.at(-1)], [10_000, 2, 10_001]);
   });
 
   it("close releases a parked consumer and is idempotent", async () => {

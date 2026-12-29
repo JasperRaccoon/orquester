@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/fork.ts
 //!
-//! Codex adapter: forking a conversation into ANOTHER thread (thread lineage, spec 2026-10-14 §6).
+//! Codex adapter: forking a conversation into ANOTHER thread.
 //!
 //! Native: app-server `thread/fork {threadId, lastTurnId}` (`generated`'s `v2/ThreadForkParams`: "Optional last turn id to fork through,
 //! inclusive … The referenced turn cannot be in progress"). It reads the source's rollout from disk, so it needs no live session of the source
@@ -14,7 +14,7 @@
 //! trailing line the parent is still writing lies past it and is skipped. `deferGoalContinuation` keeps a goal the parent is continuing from
 //! starting a turn inside this throwaway process. Should the fork fail anyway, the host falls back to the transcript handoff.
 //!
-//! No MCP server runs in it (§12.1): no turn ever does, so every server the thread's effective config defines (`config/read` with the cwd) is
+//! No MCP server runs in it: no turn ever does, so every server the thread's effective config defines (`config/read` with the cwd) is
 //! switched off in the fork's own `config`. The override is NOT persisted: the child's own session, resumed later, loads its servers (and its
 //! denials) as any resume does. A config that cannot be read leaves the fork as it was (logged).
 use super::ThrowawayPeerHandlers;
@@ -34,7 +34,7 @@ use std::rc::Rc;
 /// The refusal of a thread without a provider conversation or a kept turn.
 pub const CODEX_FORK_NO_THREAD: &str = "Codex has no saved conversation for this thread yet, so there is nothing to fork.";
 
-/// The Codex thread a source cursor names, or `None` for a cursor that does not read (§4.1).
+/// The Codex thread a source cursor names, or `None` for a cursor that does not read.
 pub fn codex_thread_id_of(cursor: Option<&Value>) -> Option<String> {
     json::get_str(cursor?, &["threadId"]).filter(|id| is_usable_conversation_id(id)).map(str::to_owned)
 }

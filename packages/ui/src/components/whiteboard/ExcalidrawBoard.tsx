@@ -57,7 +57,7 @@ const ExcalidrawBoard: React.FC<{
   onSave: (text: string, force: boolean) => Promise<void>;
   /** Drop this board's edits and load the file as it is now. */
   onReload: () => void;
-  /** This board was closed and its last save failed. */
+  /** This board was closed with edits it did not save. */
   onLostEdits: (message: string) => void;
 }> = ({ initialText, name, theme, active, sync, onSave, onReload, onLostEdits }) => {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
@@ -91,11 +91,25 @@ const ExcalidrawBoard: React.FC<{
     // One save at a time; a change made during it is saved after it.
     while (saving.current) await saving.current;
     const scene = latest.current;
-    if (!sync.current.dirty || !scene || (conflicted.current && !force)) return;
+    if (!sync.current.dirty || !scene) return;
+    const waiting = conflicted.current && !force;
+    if (waiting && mounted.current) return;
     const text = serializeAsJSON(scene.elements, scene.appState, scene.files, "local");
+    const unchanged = text === sync.current.text;
     sync.current.dirty = false;
-    if (text === sync.current.text) return;
-    if (mounted.current) setStatus({ state: "saving" });
+    if (waiting) {
+      // Closed before the user picked: the edits go with the board.
+      if (!unchanged) onLostEdits(new WhiteboardConflictError().message);
+      return;
+    }
+    // An overwrite writes even the text last saved: the file holds another version.
+    if (unchanged && !force) {
+      if (mounted.current) setStatus({ state: "idle" });
+      return;
+    }
+    // A save already running when the board closes reports nothing: the closing flush follows it.
+    const closing = !mounted.current;
+    if (!closing) setStatus({ state: "saving" });
     const run = onSave(text, force).then(
       () => {
         sync.current.text = text;
@@ -106,9 +120,9 @@ const ExcalidrawBoard: React.FC<{
         sync.current.dirty = true;
         const message = err instanceof Error ? err.message : String(err);
         if (err instanceof WhiteboardConflictError) conflicted.current = true;
-        if (!mounted.current) {
+        if (closing) {
           onLostEdits(message);
-        } else {
+        } else if (mounted.current) {
           setStatus(err instanceof WhiteboardConflictError ? { state: "conflict" } : { state: "failed", message });
         }
       }
@@ -173,7 +187,8 @@ const ExcalidrawBoard: React.FC<{
           title={status.message}
           onClick={() => {
             sync.current.dirty = true;
-            void flush();
+            // Still in conflict: what failed is the overwrite the user picked.
+            void flush(conflicted.current);
           }}
         >
           Not saved. Try again

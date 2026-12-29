@@ -359,7 +359,8 @@ fixes the problem. The codes include:
   `EXCHANGE_LIMIT`, …) are the in-chat audience's: an external call never meets
   a card.
 - **The stores' codes**: the todo store's `NOT_FOUND` (`No todo list with id "<id>"; list_todos
-  shows the ids.`) and `CONFLICT`; the workflow, agent-profile and desktop codes of §12–§14.
+  shows the ids.`), `CONFLICT` and `UNAVAILABLE` (its file cannot be read, so the lists are
+  read-only); the workflow, agent-profile and desktop codes of §12–§14.
 
 An argument the tool's schema refuses gets the same envelope: `INVALID_ARGUMENT` with one line,
 `Invalid arguments for <tool>: <field>: <reason>; …`. It names at most five bad fields, each in at
@@ -380,7 +381,8 @@ times (250 ms · 2ⁿ) before the error reaches you.
 MCP results). The tools that could return more bound themselves and say so: `read_transcript` (to
 `maxChars`; `truncated`), `list_agents` (the options of non-default models, then whole non-default
 models, largest catalogue first; `optionsOmitted`, `modelsTruncated`, `modelCount`),
-`list_conversations` (the oldest rows; `truncated`, `omitted`), `search_sessions` (the lowest-ranked
+`list_projects` (the last rows of the list; `truncated`, `omitted`), `list_conversations` (the
+oldest rows; `truncated`, `omitted`), `search_sessions` (the lowest-ranked
 hits, once each hit's title and snippet are cut to 300 characters; `truncated`, `omittedHits`),
 every session detail (its subagent rows, settled ones first; `subagentsTruncated`), `get_session`'s
 lineage (at most 50 children, `childrenOmitted`), `get_turn_diff` (the diff is cut at the end,
@@ -389,8 +391,9 @@ cost (whole buckets of rows, oldest first; `truncated`, `rowsDropped`), `read_fi
 shrinks; `truncated`, `nextOffset`; a directory: at most 500 entries, `truncated`),
 `get_git_state` (cut to fit, `truncated`), `read_tool_output` (the window shrinks; `nextOffset`),
 `list_todos` (the oldest lists, counted by `omittedLists`; a newest list too big on its own is cut,
-marked `bodyTruncated`) and the todo writes (a body too big for one result comes back as its head,
-marked `bodyTruncated`). Long texts inside a session view — the plan, the last reply — are capped at
+marked `bodyTruncated`), `list_saved_prompts` (the first prompts that fit, `truncated`,
+`omittedPrompts`; a first one too big on its own is cut, marked `bodyTruncated`), and the todo and
+saved-prompt writes (a body too big for one result comes back as its head, marked `bodyTruncated`). Long texts inside a session view — the plan, the last reply — are capped at
 16 384 characters, and a subagent's title, progress and error at 200. The plan and the last reply
 are also cut by bytes when a session result would pass the cap. The reply goes first, then the
 plan, each cut on a character boundary and only as far as needed, with its `truncated` flag set
@@ -581,7 +584,7 @@ it can answer with `respond_to_request`; anything else it asks its user about.
 
 | Tool | Input | Returns | GUI equivalent |
 |---|---|---|---|
-| `list_projects` | `workspace?`, `query?`, `includeArchived? = false` | `{projects: [{workspace, name, path, isArchived, lastInteractedAt?, openSessions, repoId?}], workspaces: [{name, isArchived?, gitAccount: {label, login, provider} \| null}], warnings?}` | The sidebar's workspaces and projects; the recent-projects list |
+| `list_projects` | `workspace?`, `query?`, `includeArchived? = false` | `{projects: [{workspace, name, path, isArchived, lastInteractedAt?, openSessions, repoId?}], workspaces: [{name, isArchived?, gitAccount: {label, login, provider} \| null}], truncated?, omitted?, warnings?}` | The sidebar's workspaces and projects; the recent-projects list |
 | `list_agents` | `agent?`, `model?` (with `agent`), `query?`, `includeLegacy? = false` | `{agents: AgentView[], profiles?: ProfileView[], profilesOmitted?}` — with `model`, that agent alone, `models` holding just that model | The `+` menu and the composer's model, effort, permission and account chips; the Agent Profiles picker |
 | `list_conversations` | `project`, `agent?`, `limit? = 20` (≤ 200) | `{conversations: [{id, agent, title, preview?, updatedAt, home, accountId?, resumable}], truncated?, omitted?}` | The project's conversation history (resume picker) |
 
@@ -594,6 +597,8 @@ it can answer with `respond_to_request`; anything else it asks its user about.
   one names the workspaces). `warnings` appears only when there is something to say: a workspace
   whose projects cannot be read is left out and named there rather than failing the whole list,
   and naming an archived workspace without `includeArchived` says why the list is empty.
+  A list over the size cap loses its last projects, and the workspaces with none left in it:
+  `truncated` and `omitted` say so, and `workspace` or `query` reaches them.
 - **`list_agents`** — the composer's model picker, agent by agent, enabled or not (`enabled`).
   Call it before `create_session` and `update_session`: it has every valid model, option value,
   permission mode and account, and `isDefault` marks what a launch naming no model gets. `query`
@@ -754,7 +759,8 @@ it can answer with `respond_to_request`; anything else it asks its user about.
   instead of falling back to Global. The result's `profile` is the one it got.
   With `prompt`, the first message goes out at once, as `send_message` sends it: `reply: "none"`
   (the default) returns as soon as it is sent, `reply: "wait"` returns the reply of that turn (or
-  at `timeoutSeconds`); `firstTurn` carries the send's `outcome`, `seq`, `turnId`, `reply`. If the
+  at `timeoutSeconds`); `firstTurn` carries the send's `outcome`, `seq`, `turnId`, `reply` — for a
+  `/goal` Codex runs, `outcome: "goal"` or `"failed"` with its `answer`, as `send_message`. If the
   tab was created but could not be read back — or its first message could not be sent — the
   error's `detail` carries `sessionId` and `created: true`: use that id and do not create again.
   An empty `agent`, `model` or `cwd` is refused (`INVALID_ARGUMENT`), never read as the default;
@@ -1122,7 +1128,7 @@ TranscriptEntry = { turn: number | null, turnId: string | null, kind, createdAt,
   (at most 50) for more. With `omittedHits`, the result cap dropped hits, and a higher `limit`
   brings none of them back: narrow the query or pass `project`.
   `indexed: false` is an answer, not an error: the host has no usable index right now (it could
-  not load or open one, or it is restarting), so there are no hits, and a `hint` says search is
+  not load, open or read one, or it is restarting), so there are no hits, and a `hint` says search is
   unavailable; try again later. An index the host is rebuilding (after an update, say) does
   answer, but finds only the threads it has re-indexed so far. A request that fails — the agent
   host restarting, for one — is an error with its code, as everywhere.
@@ -1388,7 +1394,8 @@ that one whole character (up to 4 bytes), so paging always advances. Binary file
 
 `get_git_state` is read only (no tool writes git): `diff` is the uncommitted changes against
 `HEAD` plus untracked files, or one file's (`path`, `staged`), cut to fit (`truncated`); the lists
-are capped and say so.
+are capped and say so. File paths are relative to the project, `../` for a file outside it; only the
+patch itself names files from the repo's top directory.
 
 ### Secret files
 
@@ -1412,8 +1419,8 @@ that is never covered by a grant.
 |---|---|---|---|
 | `list_todos` | `workspace?` or `project?` (exactly one) | `{todos: Todo[], truncated?, omittedLists?}` | The Todo tab |
 | `update_todos` | `action` (`"create"` \| `"update"` \| `"toggle"` \| `"delete"`), `workspace?` or `project?`, `id?`, `name?`, `body?`, `item?`, `checked?` | create / update: `{todo: Todo}`; toggle: `{id, item, checked, body, bodyTruncated?}`; delete: `{deleted: true, id}` | Adding, renaming, editing, ticking, deleting a list |
-| `list_saved_prompts` | `project?`, `query?`, `includeBody? = false` | `{prompts: [{id, title, description, tags, scope, projectPath?, repoKey?, pinned, createdBy?, usedByWorkflows?, usedByWorkflowsElsewhere?, usesUnknown?, bodyChars, body?}], truncated?, omittedPrompts?, sharedElsewhere?}` | The right rail's Saved prompts |
-| `update_saved_prompts` | `action` (`"create"` \| `"update"` \| `"delete"`), `id?`, `title?`, `body?`, `description?`, `tags?`, `project?` or `global?`, `pinned?`, `reason?` | `{prompt}` (its row, with its body), or `{deleted: true, id}` | Saving, editing, pinning, deleting a prompt |
+| `list_saved_prompts` | `project?`, `query?`, `includeBody? = false` | `{prompts: [{id, title, description, tags, scope, projectPath?, repoKey?, pinned, createdBy?, usedByWorkflows?, usedByWorkflowsElsewhere?, usesUnknown?, bodyChars, body?, bodyTruncated?}], truncated?, omittedPrompts?, sharedElsewhere?}` | The right rail's Saved prompts |
+| `update_saved_prompts` | `action` (`"create"` \| `"update"` \| `"delete"`), `id?`, `title?`, `body?`, `description?`, `tags?`, `project?` or `global?`, `pinned?`, `reason?` | `{prompt}` (its row, with its body; `bodyTruncated?`), or `{deleted: true, id}` | Saving, editing, pinning, deleting a prompt |
 
 `Todo = {id, name, scope: "workspace" | "project", body, createdAt, updatedAt, bodyTruncated?}`. A
 list belongs to a workspace (`workspace`, by name) or to a project (`project`, a path or
@@ -1449,7 +1456,7 @@ prompts), and a prompt is always listed in its own folder, whatever its stored k
 the right rail's; it never decides what is the chat's own project. For the gate a project prompt
 belongs to `projectPath`, the checkout that first saved it (validated by the daemon at create; a
 create stamps the project it is made in, by default the chat's own), and that project is
-classified against the chat as in §5.2: a sibling checkout of the same repository is another
+classified against the chat like any other: a sibling checkout of the same repository is another
 project of the same workspace (a card below Full access for an Act), a checkout in another
 workspace is another workspace. A first checkout that is no project any more cannot be classified:
 editing its prompt is a boundary card naming it in every mode, never grantable (Admin: never
@@ -1851,7 +1858,7 @@ limit (the daemon's backoff floor applies) but is still not for polling loops.
 | `read_tool_output`'s first page of a long thread's output is slow; later pages are quick | Expected: the host reads the thread's log once to find the item and join the call's output, then keeps both and extends them by what the log gained. A host restart (a deploy), or ten minutes without a read, starts that over. Every page is slow while the host is still the one from before windows — see the row above. |
 | `INTERNAL` (`Expected a window of a tool call's streamed output.`) | The host answered a window its own rules could not have cut (out of place, wider than asked, past the output's end). Nothing was returned; read again, and report it with the session and item ids if it persists. |
 | `HOST_UNAVAILABLE` | The agent host is restarting (for example after a deploy). A command has already been retried three times — try again shortly. |
-| `search_sessions` answers `indexed: false` | The agent host has no usable thread index right now: its SQLite driver did not load or the index file could not be opened (the host's log says which), or the host is stopping or being replaced (a deploy). Try again later; `read_transcript` still reads each session. |
+| `search_sessions` answers `indexed: false` | The agent host has no usable thread index right now: its SQLite driver did not load, or the index file could not be opened or read (the host's log says which), or the host is stopping or being replaced (a deploy). Try again later; `read_transcript` still reads each session. |
 | `send_message` ends in `timeout` and `read_transcript` shows "Attachment rejected" | The host refused an attachment when starting the turn, so the turn never started. Check the file against §9. |
 | An error whose `detail` has `"created": true` | `create_session` opened the tab but could not read it back: use `detail.sessionId`; don't create it again. |
 | The old terminal tools are missing | This version has no terminal I/O (§1). A client that still lists them cached the old tool list — see the next row. |
@@ -1901,7 +1908,7 @@ routes, like every other tool; everything a tool changes shows up live in the ed
   defaulting to `success` (`loop`: "Loop edges" below).
 - **`settings`**: `overlap` (`skip` — the default: a trigger that fires while a run is active is
   skipped —, `queue`, `parallel`), `maxConcurrent` (1–8, parallel only), `timezone` (IANA;
-  defaults to the daemon host's own zone), `runTimeoutMinutes`, `notify {onFailure, onSuccess}`,
+  defaults to the daemon host's own zone, as its offset — `+09:00` — when that has no name), `runTimeoutMinutes`, `notify {onFailure, onSuccess}`,
   `keepFailedTempDays` (0–30).
 - A new workflow is **disabled** unless `enabled: true` — its schedule and git triggers do not
   fire. Disabled means "no triggers of its own", nothing more: manual runs (`run_workflow`) work
@@ -2074,8 +2081,9 @@ card); for it the call is Act and opens no approval card, even from another proj
 workflow-owned chat — except that a planning turn gets the usual planning refusal. An agent must
 `comment`; a choice with `comment: "required"` needs one from anyone. The person may always decide
 first. The **first decision wins**: it is persisted before the run moves on, and a later call
-answers `alreadyDecided: true` with the decision that stands. `escalate: true` (agent deciders
-only, with a comment) hands the gate to the person.
+answers `alreadyDecided: true` with the decision that stands; one that could not be saved is undone
+and refused `WORKFLOWS_UNAVAILABLE` (send it again). `escalate: true` (agent deciders only, with a
+comment) hands the gate to the person.
 
 Time: the agent phase lasts `maxMinutes`; the person phase lasts `timeout.minutes` from its start
 (then `timeout.then`: take a choice, `decidedBy.kind: "timeout"`, or fail `gate_expired`, never
@@ -2125,7 +2133,8 @@ read may call the workflow), the card says so and offers no grant. The write is 
 (`PREVIEW_STALE`, nothing done) if the callers changed between the card — or the grant's check —
 and the write. An edit that adds or changes a block reading a workflow
 secret — or a block feeding one that interpolates other blocks' data — always asks too. That check
-reads the block's text (`{{ secrets.NAME }}`, or `secrets` used in a Code block's source); a Code
+reads the block's text (`{{ secrets.NAME }}`, or `secrets` used in a Code block's source, or a Code
+block whose entry can reach its argument whole: `ctx => …`, `...rest`, `arguments`); a Code
 block's process receives every secret whatever its text says, but grants exist only for Full-access
 chats, which can already read the secrets store, so a Code edit under a grant reaches nothing more.
 
@@ -2139,7 +2148,8 @@ as `output`, and when they do not all fit, the largest become `outputText` — t
 JSON — with `outputTruncated: true` (the daemon's own preview cut sets it too). Read a whole
 output with `get_workflow_runs {runId, nodeId}`: it answers `output` when it fits, else a window of
 its JSON text (`outputText`, `offset`, `totalBytes`, `nextOffset`); call again with
-`outputOffset = nextOffset` until there is none.
+`outputOffset = nextOffset` until there is none. A `log` window (`{log, text, offset, logBytes,
+nextOffset?}`) pages the same way, in bytes of the log file.
 
 ### Secrets
 
@@ -2188,8 +2198,9 @@ The call is checked against the block's declarations and refused `INVALID_REPORT
 problem and what is allowed (``outcome "lgtm" is not one of this step's outcomes: use `approved` or
 `changes_requested`.``, ``outputs.pr_url is required: a string.``, unknown outputs, enum values);
 `"42"` and `"true"`/`"false"` are accepted for number and boolean outputs, nothing else is coerced.
-A valid call is stored on the block's run (persisted before the answer); a later valid call in the
-same pass replaces it until the block settles. The tool does not end the turn; the agent should.
+A valid call is stored on the block's run (persisted before the answer; `WORKFLOWS_UNAVAILABLE` asks
+to call again when it could not be saved); a later valid call in the same pass replaces it until the
+block settles. The tool does not end the turn; the agent should.
 Route: `POST /api/workflow-step-report` (`workflowRoutes.stepReport`), honoured only with an
 in-chat agent principal.
 
@@ -2425,11 +2436,14 @@ An `update` change takes the object named after **the item's own kind** (`mcp`, 
 what changes**; everything you leave out keeps its current value:
 
 - a new `name` renames the item (`itemIds` has the new id, `previousId` the old);
+- fields of the other side (`url`, `headers` on a stdio server; `command`, `args`, `cwd`, `env` on an http/sse one)
+  are refused unless `transport` moves the server there;
 - **MCP `env` / `headers`: a key set to a string sets or replaces that value, a key set to `null`
   is removed, and every key you do not mention is kept as it is** (the tool sends it as
   `{key, keep: true}`, so its value never leaves the daemon). `args` replaces the whole list;
   `cwd: null` removes it; `advanced` keys merge the same way (`null` removes one). Switching
-  between stdio and http/sse drops the old side's fields — send `command` or `url` for the new one;
+  between stdio and http/sse drops the old side's fields and is refused without the new one's
+  `command` or `url`;
 - skill/command `frontmatter`: only the keys you name change, `null` removes one; `body` is the
   whole new body — omit it to keep the current one;
 - hook `matcher: null` / `timeoutSec: null` remove them.
@@ -2568,7 +2582,7 @@ and one the user opens is listed here.
   (llvmpipe) thread count per app, `LP_NUM_THREADS` (default 4).
 - **`close_window`** asks the app to close (`_NET_CLOSE_WINDOW`), so it may prompt to save instead.
   `stop_app` sends SIGTERM to the app's process group, then SIGKILL after 5 s (at once with
-  `force`). `close` stops every app and removes the tab everywhere — unsaved work is lost.
+  `force`); it fails while the desktop's VM is not connected. `close` stops every app and removes the tab everywhere — unsaved work is lost.
   Raising or maximizing a window is the user's, in the tab (or `desktop_action`'s clicks).
 - **`get_desktops {desktopId, appId}`** returns the app's recent stdout and stderr (the daemon keeps the last
   64 KiB); a log too long for one result keeps its tail, `truncated: true`.
@@ -2606,8 +2620,7 @@ emulators: Android emulators on the daemon's host (Linux with KVM), iPhones and 
 macOS boxes ("Mac device hosts"). The owner watches the same device live in the chat's **Device
 panel** and can take control at any moment. These 5 tools are **chat-only** (external MCP clients
 do not get them) and are advertised to a chat only while the plugin is on, Settings → Devices lets
-agents use devices, and at least one platform is enabled. Design:
-`docs/superpowers/specs/2026-10-27-devices-phase-1-core.md` §9.
+agents use devices, and at least one platform is enabled.
 
 | Tool | Tier | Input | Returns |
 |---|---|---|---|
@@ -2671,7 +2684,6 @@ tool, `generate_image`, is **chat-only** (toolset `images`) and is advertised on
 is on and at least one Codex account can make images (not flagged "needs signing in", not on the
 Free plan). It calls the ChatGPT image endpoint the Codex CLI uses
 (`chatgpt.com/backend-api/codex/images/generations`, `…/edits`), which OpenAI does not document.
-Design: `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md`.
 
 | Tool | Tier | Input | Returns |
 |---|---|---|---|
@@ -2681,7 +2693,8 @@ Design: `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md`.
   the user or generated or shown in it; `recent:1` is the latest), `attachment:<id>` (an
   `attachmentId` an earlier result returned, of this chat only), or a path (as `read_file` takes
   it, or inside this chat's own attachments). Any entry switches the call to editing. A bad entry
-  fails the call as `images[i]: …` before anything is sent.
+  fails the call as `images[i]: …` before anything is sent. A `recent:N` the chat's latest messages
+  do not hold, while the host's index cannot serve the older ones, is `INDEX_UNAVAILABLE`: try again.
 - **Size and quality** are chosen by the endpoint (the spike found `size` and `quality` ignored), so
   the tool has neither. `transparent: true` returns a PNG with an alpha channel.
 - **Where it goes.** Every image is stored as an attachment of the calling chat and shown there
@@ -2706,9 +2719,7 @@ Design: `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md`.
 
 ---
 
-*Design references: `docs/superpowers/specs/2026-10-15-unified-orquester-mcp-design.md` (the unified
-catalog, tiers, approval cards, toolsets, the conversation protocol; §11 is the migration above) and
-`docs/superpowers/specs/2026-09-22-orquester-mcp-v2-design.md`. Implementation:
+*Implementation:
 `apps/daemon/src/mcp/` — `catalog/` (the tool contract and the catalog), `executor.ts` (the one
 runner of a tool), `gate/` (tiers, scope and the turn policy), `server.ts` (this server: the mount,
 the instructions and the external audience), `daemon-api.ts` (the in-process client), `views.ts`,

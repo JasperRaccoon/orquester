@@ -1,21 +1,21 @@
 /**
- * Agent host — which threads a restart continues, and how (spec 2026-11-01
- * P1.2): the decisions the intentional stop (`markThreadsForContinuation`) and
+ * Agent host — which threads a restart continues, and how:
+ * the decisions the intentional stop (`markThreadsForContinuation`) and
  * the boot reconcile (`reconcileThread`) take, kept apart from those bodies.
  *
- * - **R2** — `/stop` marks a running turn, and a thread whose turn had ended
+ * - `/stop` marks a running turn, and a thread whose turn had ended
  *   but whose subagents or background commands the stop kills: a revival
  *   ({@link stopMarkFor}, {@link revivalMarkFor}). Background commands alone
  *   revive only a thread whose last turn ended less than
  *   {@link REVIVAL_BACKGROUND_FRESH_MS} before the stop: a days-old dev server
  *   is nothing the agent waits on.
- * - **R3** — a crash applies the same rule to the roster the dead process
+ * - A crash applies the same rule to the roster the dead process
  *   left ({@link activeTopLevelWork}).
- * - **R4** — a user's Stop before the teardown is never undone; a thread the
+ * - A user's Stop before the teardown is never undone; a thread the
  *   hosts keep continuing ({@link autoContinueChain}) is not continued again.
- * - **R6** — a transient start failure is retried, twice
+ * - A transient start failure is retried, twice
  *   ({@link continuationRetryDelay}).
- * - **R7** — Codex's promptless continuation only when nothing but the turn
+ * - Codex's promptless continuation only when nothing but the turn
  *   was cut ({@link promptlessAllowed}).
  *
  * Pure: no clock, no I/O — the orchestrator hands in what it read.
@@ -28,6 +28,7 @@ import {
   type AutoContinue,
   type ContinuationStoppedWork,
   type ContinueAfterRestart,
+  nonBlank,
   type RuntimeSubagent,
   type ThreadFoldState,
   type Turn
@@ -37,13 +38,13 @@ import { AUTO_CONTINUE_LOOP_MAX, AUTO_CONTINUE_LOOP_WINDOW_MS } from "../host-pr
 import type { LiveBackgroundTask } from "../services.ts";
 import { DeadlineExceededError } from "../support/deadline.ts";
 
-/** R2b: background commands alone revive a thread only this soon after its last turn ended. */
+/** Background commands alone revive a thread only this soon after its last turn ended. */
 export const REVIVAL_BACKGROUND_FRESH_MS = 6 * 60 * 60_000;
 
-/** R6: the waits before the first and the second retry of a continuation that failed to start. */
+/** The waits before the first and the second retry of a continuation that failed to start. */
 export const CONTINUATION_RETRY_DELAYS_MS: readonly number[] = [30_000, 120_000];
 
-/** What a marker records of the stop besides its turn (R2, R5). */
+/** What a marker records of the stop besides its turn. */
 export type ContinuationDetails = Pick<
   ContinueAfterRestart,
   "revival" | "stoppedWork" | "moreStoppedWork" | "requestCancelled"
@@ -53,8 +54,8 @@ export type ContinuationDetails = Pick<
 export type StopMark = { turnId: string } & ContinuationDetails;
 
 /**
- * R2, at `/stop`, for a thread that opted in and has a cursor: the running
- * turn, unless the user's Stop for it is already under way (R4); else a
+ * At `/stop`, for a thread that opted in and has a cursor: the running
+ * turn, unless the user's Stop for it is already under way; else a
  * revival ({@link revivalMarkFor}); else nothing.
  */
 export function stopMarkFor(input: {
@@ -62,7 +63,7 @@ export function stopMarkFor(input: {
   turns: readonly Turn[] | undefined;
   /** What the stop is about to kill: the thread's live subagents and background commands. */
   live: readonly ContinuationStoppedWork[];
-  /** An approval or a question the cut turn waits on (R5). */
+  /** An approval or a question the cut turn waits on. */
   requestPending: boolean;
   /** The turn the user asked to stop, while that stop is under way. */
   userInterruptedTurnId: string | null;
@@ -81,10 +82,10 @@ export function stopMarkFor(input: {
 }
 
 /**
- * R2b / R3: a thread with no turn running whose stop killed `stopped` — when
+ * A thread with no turn running whose stop killed `stopped` — when
  * the stop is worth waking the agent for. Its latest turn must have ended on
  * its own: one still pending or running is not idle, and one the user
- * interrupted is not revived (R4). Any subagent qualifies; background commands
+ * interrupted is not revived. Any subagent qualifies; background commands
  * alone only within {@link REVIVAL_BACKGROUND_FRESH_MS} of that turn's end.
  */
 export function revivalMarkFor(input: {
@@ -145,7 +146,7 @@ export function namedLiveWork(
 }
 
 /**
- * R3: what a dead process left running, as its roster shows it — the work its
+ * What a dead process left running, as its roster shows it — the work its
  * crash stopped. Not work that outlives it ({@link StopSurvival}): the host
  * lifeline's group kill never reaches a Grok shell, which runs in a process
  * session of its own.
@@ -177,7 +178,7 @@ export function mergeStoppedWork(
   return [...first, ...second.filter((item) => !seen.has(keyOf(item)))];
 }
 
-/** R5: an approval, or a question that parked its request, waits for the user. */
+/** An approval, or a question that parked its request, waits for the user. */
 export function requestPending(pending: ThreadFoldState["pending"]): boolean {
   return (
     (pending?.approvals.length ?? 0) > 0 ||
@@ -186,7 +187,7 @@ export function requestPending(pending: ThreadFoldState["pending"]): boolean {
 }
 
 /**
- * R4: the automatic continues in a row that still count at `nowMs` — none once
+ * The automatic continues in a row that still count at `nowMs` — none once
  * a message came in after the last one (a turn the host was asked for:
  * `Turn.userMessageId`; a turn the provider started by itself, such as a
  * subagent's wake, is none), or once that turn is gone from the thread (a
@@ -207,7 +208,7 @@ export function autoContinueChain(
   });
 }
 
-/** R4: the chain is as long as the cap allows: no continue is sent again. */
+/** The chain is as long as the cap allows: no continue is sent again. */
 export function loopCapReached(chain: readonly AutoContinue[]): boolean {
   return chain.length >= AUTO_CONTINUE_LOOP_MAX;
 }
@@ -218,7 +219,7 @@ export function withAutoContinue(chain: readonly AutoContinue[], entry: AutoCont
 }
 
 /**
- * R6: the wait before retrying a continuation whose start failed, or null when
+ * The wait before retrying a continuation whose start failed, or null when
  * it is not retried — after {@link CONTINUATION_RETRY_DELAYS_MS} retries, and
  * for any failure that is not transient ({@link isTransientStartFailure}).
  */
@@ -236,7 +237,7 @@ const TRANSIENT_FAILURE =
   /timed out|timeout|handshake|ECONNRESET|ECONNREFUSED|EPIPE|socket hang up|exited before|closed before|transport closed/i;
 
 /**
- * R6: a provider start that timed out, or a resume handshake that failed —
+ * A provider start that timed out, or a resume handshake that failed —
  * what a retry a little later can fix. Never a usage limit, an auth error or a
  * validation error: those are settled at once.
  */
@@ -249,7 +250,7 @@ export function isTransientStartFailure(error: unknown): boolean {
 }
 
 /**
- * R7: a continuation may go without a prompt (Codex) only when nothing but the
+ * A continuation may go without a prompt (Codex) only when nothing but the
  * turn was cut: stopped work or a cancelled request needs the prompt that says
  * so, and a revival has no cut turn to continue at all.
  */
@@ -268,8 +269,4 @@ function isOwnWork(row: RuntimeSubagent): boolean {
 
 function keyOf(item: ContinuationStoppedWork): string {
   return `${item.kind}:${item.name}`;
-}
-
-function nonBlank(value: string | undefined | null): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }

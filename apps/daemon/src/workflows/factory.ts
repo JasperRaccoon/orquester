@@ -24,6 +24,7 @@ import type {
   WorkflowLogger,
   WorkflowStore
 } from "./contracts.ts";
+import { realClock } from "./clock.ts";
 import { createAgentExecutor } from "./agent/executor.ts";
 import { createAccountPreview } from "./agent/preview.ts";
 import { createWorkflowEngine, type WorkflowRuntimeEngine } from "./engine.ts";
@@ -32,7 +33,7 @@ import { createWorkflowNotifier, type WorkflowPushSender } from "./notifier.ts";
 import { createProjectOps } from "./projects.ts";
 import { createPromptRenderer } from "./prompt-renderer.ts";
 import { createSandboxRunner } from "./sandbox/sandbox.ts";
-import { createWorkflowSweepers, type WorkflowSweepers } from "./sweepers.ts";
+import { createWorkflowSweepers } from "./sweepers.ts";
 // boxes: box projects' blocks run in their box.
 import { createBoxAwareSandboxRunner, type BoxSandboxDeps } from "../boxes/remote/exec/sandbox.ts";
 
@@ -41,14 +42,14 @@ export interface WorkflowRuntimeDeps {
   store: WorkflowStore;
   /** Runs on disk (storage's RunStore). */
   runStore: RunStore;
-  /** Secret values (storage's WorkflowSecrets); only `resolve` is used here. */
-  secrets: Pick<SecretStore, "resolve">;
+  /** Secret values (storage's WorkflowSecrets). */
+  secrets: SecretStore;
   /** The WORKFLOWS_CHANNEL broadcaster: `broadcaster.publish(WORKFLOWS_CHANNEL, {type, payload})`-shaped. */
   publish(type: WorkflowsEventType, payload: unknown): void;
   /**
    * The rail's summary of a workflow: BUILD it — `buildWorkflowSummary(workflow, {runStore,
    * triggerState, validation})` from summary.ts — never `summarizeWorkflow` from routes.ts, which
-   * delegates to `engine.summarize` once the engine is attached (the engine refuses the loop).
+   * delegates to `engine.summarize` once the engine is attached (an endless recursion).
    */
   summarize(workflow: Workflow): WorkflowSummary;
   /** In-memory usage cache (`usage.snapshot()`), managed agent accounts, and the shared cooldowns. */
@@ -68,7 +69,7 @@ export interface WorkflowRuntimeDeps {
   fsRoot: string | (() => string);
   /** `<appdir>/tmp` — the sandbox attempts' TMPDIR. */
   appdirTmp?: string;
-  // boxes: shell/code blocks of box projects run in their box (Ephemeral AI VMs spec §8.8). Absent = host only.
+  // boxes: shell/code blocks of box projects run in their box. Absent = host only.
   boxSandbox?: BoxSandboxDeps;
   /** The daemon's PushService (`notifyWorkflowRun`); null disables pushes. */
   push: WorkflowPushSender | null;
@@ -79,7 +80,6 @@ export interface WorkflowRuntimeDeps {
 export interface WorkflowRuntime {
   engine: WorkflowRuntimeEngine;
   projects: ProjectOps;
-  sweepers: WorkflowSweepers;
   /** Hand the engine the daemon's own client (the unix app is built after the services). */
   attachApi(api: DaemonApi): void;
   /** Resume unfinished runs, then start the queue and the sweepers. Call once, after `attachApi`. */
@@ -87,15 +87,6 @@ export interface WorkflowRuntime {
   /** Fast: stops the sweepers and the engine (which persists, and kills nothing). */
   stop(): Promise<void>;
 }
-
-export const realClock: Clock = {
-  now: () => new Date(),
-  setTimeout(fn, ms) {
-    const timer = setTimeout(fn, Math.max(0, Math.min(ms, 2 ** 31 - 1)));
-    timer.unref?.();
-    return { cancel: () => clearTimeout(timer) };
-  }
-};
 
 export function createWorkflowRuntime(deps: WorkflowRuntimeDeps): WorkflowRuntime {
   const clock = deps.clock ?? realClock;
@@ -121,8 +112,7 @@ export function createWorkflowRuntime(deps: WorkflowRuntimeDeps): WorkflowRuntim
     cooldowns: deps.cooldowns,
     prompts,
     clock,
-    mintId,
-    logger: deps.logger
+    mintId
   });
   const accountPreview = createAccountPreview({ usage: deps.usage, accounts: deps.accounts, cooldowns: deps.cooldowns, clock, api: () => api });
   const executors = createNodeExecutors({ agent });
@@ -164,7 +154,6 @@ export function createWorkflowRuntime(deps: WorkflowRuntimeDeps): WorkflowRuntim
   return {
     engine,
     projects,
-    sweepers,
     attachApi(next: DaemonApi): void {
       api = next;
     },

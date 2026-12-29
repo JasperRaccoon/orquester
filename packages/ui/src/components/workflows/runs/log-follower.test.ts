@@ -2,15 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { parseWorkflowLogWindow, type WorkflowLogWindow } from "../../../lib/api-client.ts";
+import { deferred } from "../../../lib/deferred.test-helpers.ts";
 import { readWholeLog, startLogFollower } from "./log-follower.ts";
 
 type FollowState = { following: boolean; loading: boolean; error: string | null };
 
-function receipt() {
-  let resolve!: (state: FollowState) => void;
-  const promise = new Promise<FollowState>((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const receipt = () => deferred<FollowState>();
 
 /** A raw file of `raw`, served in windows of `size` bytes; the text is "redacted" (longer than the raw bytes). */
 function server(raw: string, size: number, liveRef: { live: boolean }) {

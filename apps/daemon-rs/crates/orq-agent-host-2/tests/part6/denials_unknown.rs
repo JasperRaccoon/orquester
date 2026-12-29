@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/session-tools/denials-unknown.test.ts
 //!
-//! §12.1 at the orchestrator (unified MCP design 2026-10-15; final-review ruling F1): a chat whose MCP denials are unknown (a cold host, and a daemon
+//! at the orchestrator: a chat whose MCP denials are unknown (a cold host, and a daemon
 //! that cannot answer its manifest) never starts its provider session without them. The turn fails with a retryable row on the thread; the next
 //! message, once the daemon answers, starts the session with the denials.
 //!
@@ -70,7 +70,7 @@ async fn a_cold_host_with_no_manifest_refuses_the_session_retryable_row_then_sta
     command(&host, &thread_id, "turn", json!({ "commandId": "cmd-denials-1", "input": "hello" })).await.unwrap();
     host.settle().await.unwrap();
     assert!(launched_with.borrow().is_empty(), "no provider session started without its denials");
-    let rows = activities(&log(&host, &thread_id));
+    let rows = activities(&host.store.log(&thread_id));
     let failure = rows.iter().find(|row| row.activity_kind == "provider.turn.start.failed").expect("the refusal is a row on the thread");
     assert_eq!(to_value(&failure.payload)["detail"], DENIALS_UNKNOWN_MESSAGE);
 
@@ -79,8 +79,7 @@ async fn a_cold_host_with_no_manifest_refuses_the_session_retryable_row_then_sta
     command(&host, &thread_id, "turn", json!({ "commandId": "cmd-denials-2", "input": "again" })).await.unwrap();
     host.settle().await.unwrap();
     assert_eq!(*launched_with.borrow(), [["orquester_remote"]]);
-    let sent = adapter.calls.borrow().iter().filter(|call| call.kind == ScriptedCallKind::SendTurn).count();
-    assert_eq!(sent, 1, "the retry's turn was sent");
+    assert_eq!(count_calls(&adapter, ScriptedCallKind::SendTurn), 1, "the retry's turn was sent");
     host.stop().await.unwrap();
     session_tools.stop().await;
 }

@@ -7,11 +7,9 @@
  */
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   KNOWLEDGE_WORKER_PART_MAX,
@@ -22,18 +20,16 @@ import {
   type KnowledgeEntryMeta
 } from "@orquester/api";
 import type { ThreadCaller } from "../../mcp/catalog/contract.ts";
+import { testCaller } from "../../mcp/catalog/approval-double.ts";
 import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../../mcp/daemon-api.ts";
 import { executeToolCall } from "../../mcp/executor.ts";
 import { FakeDaemonApi } from "../../mcp/testing.ts";
 import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import { around, axis, FakeVectorIndex } from "../search/fake-vector-index.ts";
 import { CONTEXT_CONCEPTS_MAX, CONTEXT_HEADING, linkContextProvider } from "./context.ts";
 import { InboxBroker } from "./inbox.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
+import { writeMykgTask } from "./testing.ts";
 
 /** The worker routes as `KnowledgeLinkingService.workerNext` / `workerSubmit` answer them, over one broker. */
 class BrokerDaemonApi extends FakeDaemonApi {
@@ -57,10 +53,8 @@ class BrokerDaemonApi extends FakeDaemonApi {
   }
 }
 
-const chat = (threadId: string): ThreadCaller => ({
-  kind: "thread", threadId, title: "Knowledge indexer", projectPath: "/w", workspace: "w", cwd: "/w", agentId: "claude", callId: "c1",
-  runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null
-});
+const chat = (threadId: string): ThreadCaller =>
+  testCaller({ threadId, title: "Knowledge indexer", projectPath: "/w", workspace: "w", cwd: "/w", runtimeMode: "approval-required" });
 const textOf = (r: CallToolResult): string => r.content.map((part) => (part.type === "text" ? part.text : "")).join("");
 
 /** myKG's Pass 2 prompt: the document comes last (`context.ts` finds the entry by it). */
@@ -90,8 +84,7 @@ const NORMALIZE_SYSTEM = `You merge names that mean the same thing.\n${"Group on
 
 describe("worker tasks in parts, through the worker tools and the broker", () => {
   it("a 75 KB name-normalization task and a 50 KB Pass 2 task never make a result over the budget; the parts come from the held task without a lease; the context only goes where it fits and only those entries count as linked with it", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-inbox-pages-"));
-    roots.push(dir);
+    const dir = await scratch("orq-inbox-pages-");
     const mirrors = join(dir, "mirrors");
     const inbox = join(dir, "agent_inbox");
     await mkdir(mirrors, { recursive: true });
@@ -123,14 +116,9 @@ describe("worker tasks in parts, through the worker tools and the broker", () =>
     await broker.attach(dir);
 
     let n = 0;
-    const addTask = async (step: string, system: string, user: string): Promise<string> => {
-      const label = `${step} ${n}`;
-      const id = createHash("sha256").update(`${system}\n--user--\n${user}\n--ctx--\n${label}`).digest("hex");
-      const envelope = { task_id: id, step, context_label: label, system, user, max_tokens: 32000, timeout_seconds: 172800, created_at: `2026-10-28T10:00:${String(n).padStart(2, "0")}.000Z` };
-      n += 1;
-      await writeFile(join(inbox, `${id}.task.json.tmp`), JSON.stringify(envelope));
-      await rename(join(inbox, `${id}.task.json.tmp`), join(inbox, `${id}.task.json`));
-      return id;
+    const addTask = (step: string, system: string, user: string): Promise<string> => {
+      const createdAt = `2026-10-28T10:00:${String(n).padStart(2, "0")}.000Z`;
+      return writeMykgTask(inbox, { system, user, step, context: `${step} ${n++}`, createdAt });
     };
     const tasks = {
       normalize: { id: await addTask("normalize_names", NORMALIZE_SYSTEM, nameList(75_000)), user: nameList(75_000) },

@@ -1,5 +1,5 @@
 /**
- * "Lent logins" on a box (lending spec 2026-11-03 §9): one row per lend, each with End, and End all.
+ * "Lent logins" on a box: one row per lend, each with End, and End all.
  * Ending has no confirm: it is the safe direction. Shared by the chat's box panel and Settings.
  */
 
@@ -8,7 +8,7 @@ import { Loader2 } from "lucide-react";
 import type { BoxSummary } from "@orquester/api";
 
 import { getRegistryIcon } from "../../../icons";
-import { ApiError } from "../../../lib/api-client";
+import { errorText } from "../../../lib/error-text";
 import { endAccountLend, endAccountLends } from "../../../lib/boxes/store";
 import { cn } from "../../../lib/cn";
 import { useAppStore } from "../../../store/app";
@@ -116,11 +116,7 @@ export const LentAccountsSection: React.FC<{
     try {
       await (target === ALL ? endAccountLends(api, box.id) : endAccountLend(api, box.id, target));
     } catch (failure) {
-      setError(
-        failure instanceof ApiError
-          ? (failure.serverMessage ?? `Orquester answered ${failure.status}.`)
-          : "Could not reach Orquester."
-      );
+      setError(errorText(failure));
     } finally {
       setEnding(null);
     }

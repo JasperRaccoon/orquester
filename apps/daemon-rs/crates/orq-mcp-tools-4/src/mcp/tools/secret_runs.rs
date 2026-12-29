@@ -12,25 +12,26 @@
 //!   allowed commands for that target.
 //! - A workflow-owned chat cannot raise the card (`ADMIN_NOT_AVAILABLE`): it runs allowed commands only.
 //!
-//! Everything goes through `DaemonApi` (D-1): the list route, and the run operations (`secret_run_start` / `secret_run_read` /
+//! Everything goes through `DaemonApi`: the list route, and the run operations (`secret_run_start` / `secret_run_read` /
 //! `secret_run_cancel`, bound to the calling chat's principal).
-use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, spread, titled_text, tool_error, unwrap};
+use super::{chat_caller, object, own_chat_claim, unwrap};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    AdminFamily, ApprovalPreviewSection, MachineResponse, SECRET_COMMAND_MAX_CHARS, SECRET_RUN_DEFAULT_TIMEOUT_MINUTES, SECRET_RUN_MAX_ENV,
+    AdminFamily, MachineResponse, SECRET_COMMAND_MAX_CHARS, SECRET_RUN_DEFAULT_TIMEOUT_MINUTES, SECRET_RUN_MAX_ENV,
     SECRET_RUN_MAX_SECRETS, SECRET_RUN_MAX_TIMEOUT_MINUTES, SECRET_RUN_OUTPUT_TAIL_BYTES, SecretRunShape, SecretRunStatus, SecretRunSummary,
     SecretSummary, SecretsListResponse, ToolApprovalRememberOption, ToolsetId, machine_routes, secret_allowed_command_allows, secrets_routes,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonApiOptional, DaemonMethod, DaemonRequestOptions, DaemonSecretRunOptions, SecretRunApproval, SecretRunStartRequest,
+    DaemonApi, DaemonApiOptional, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, SecretRunApproval, SecretRunStartRequest,
 };
-use orq_mcp_1::mcp::errors::expect_ok;
+use orq_mcp_1::mcp::errors::{expect_ok, tool_error};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallApprovalOutcome, CallContext, MUTATING, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext,
-    ScopeReads, ThreadCaller, Tier, ToolAnnotations, ToolArgs, ToolResultKind, ToolSpec, define_tool,
+    ScopeReads, ThreadCaller, Tier, ToolAnnotations, ToolArgs, ToolSpec, define_tool,
 };
 use rt::Result;
-use rt::json::{Map, Value};
+use rt::json::{Map, Value, set};
 use rt::path::{basename, join};
 use serde::Deserialize;
 use serde_json::json;
@@ -151,7 +152,6 @@ fn list_secrets() -> AnyOrquesterTool {
         toolset: ToolsetId::Secrets,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: ToolArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Metadata, false));
     define_tool(OrquesterTool::new(spec, scope, run_list))
@@ -212,13 +212,7 @@ fn run_card(args: &RunArgs, check: RunCheck, caller: &ThreadCaller) -> ApprovalP
     let directory = args.cwd.as_deref().unwrap_or(if args.machine_id.is_some() { "The machine user's home" } else { "The project folder" });
     let limit = args.timeout_minutes.unwrap_or(SECRET_RUN_DEFAULT_TIMEOUT_MINUTES);
     let rows = vec![row("Secrets", &names), row("Runs on", &machine_name), row("Directory", directory), row("Time limit", format!("{limit} minutes"))];
-    let command = ApprovalPreviewSection::Code {
-        title: "Command".into(),
-        language: Some("bash".into()),
-        text: args.command.clone(),
-        partial: None,
-        sha256: None,
-    };
+    let command = code("Command", "bash", &args.command);
     let mut sections = vec![fields("The run", rows), command];
     if let Some(env) = args.env.as_ref().filter(|env| !env.is_empty()) {
         sections.push(fields("Plain variables", env.iter().map(|(name, value)| row(name, value)).collect()));
@@ -260,7 +254,7 @@ async fn run_run(args: RunArgs, ctx: CallContext) -> Result<Map<String, Value>> 
     let DaemonApiOptional { secret_run_start: Some(start), secret_run_read: Some(read), .. } = ctx.api.optional() else {
         return Err(unavailable());
     };
-    let opts = || DaemonSecretRunOptions { signal: Some(ctx.signal.clone()), ..Default::default() };
+    let opts = || DaemonOperationOptions { signal: Some(ctx.signal.clone()), ..Default::default() };
     let approval = ctx.approval.as_ref().filter(|approval| approval.outcome == CallApprovalOutcome::Approved);
     let approved = approval.map(|approval| SecretRunApproval { remember: approval.remember });
     let started = unwrap(start(SecretRunStartRequest { body: run_body(&args), approved }, opts()).await?)?;
@@ -275,14 +269,11 @@ async fn run_run(args: RunArgs, ctx: CallContext) -> Result<Map<String, Value>> 
         run = read;
     }
     let mut result = run_view(&run);
-    spread(
-        &mut result,
-        match remembered {
-            Some(true) => object(json!({ "remembered": "The owner allowed this command for these secrets: run exactly the same way (command, machine, directory, variable names), it runs without asking." })),
-            Some(false) => object(json!({ "remembered_not_kept": "The owner chose Always allow, but it could not be kept for every secret; the next run may ask again." })),
-            None => Map::new(),
-        },
-    );
+    result.extend(match remembered {
+        Some(true) => object(json!({ "remembered": "The owner allowed this command for these secrets: run exactly the same way (command, machine, directory, variable names), it runs without asking." })),
+        Some(false) => object(json!({ "remembered_not_kept": "The owner chose Always allow, but it could not be kept for every secret; the next run may ask again." })),
+        None => Map::new(),
+    });
     Ok(result)
 }
 
@@ -349,7 +340,6 @@ fn run_with_secrets() -> AnyOrquesterTool {
         toolset: ToolsetId::Secrets,
         tier: PerCall::by(|_args: &RunArgs, scope: &ScopeClaim| scope.resolved.as_ref().map_or(Tier::Admin, |resolved| resolved.tier)),
         annotations: ToolAnnotations { open_world_hint: Some(true), ..MUTATING },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: RunArgs, ctx: ScopeContext| {
         let claim = own_chat_claim(&ctx, ScopeReads::Metadata, true);
@@ -386,7 +376,7 @@ struct ReadArgs {
 async fn run_read(args: ReadArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     chat_caller(&ctx.caller, "get_secret_run")?;
     let read = ctx.api.optional().secret_run_read.ok_or_else(unavailable)?;
-    let opts = DaemonSecretRunOptions { signal: Some(ctx.signal.clone()), ..Default::default() };
+    let opts = DaemonOperationOptions { signal: Some(ctx.signal.clone()), ..Default::default() };
     let run = unwrap(read(args.run_id, args.wait_seconds.unwrap_or(0) * 1000, opts).await?)?;
     Ok(run_view(&run))
 }
@@ -404,7 +394,6 @@ fn get_secret_run() -> AnyOrquesterTool {
         toolset: ToolsetId::Secrets,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: ReadArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Metadata, false));
     define_tool(OrquesterTool::new(spec, scope, run_read))
@@ -418,7 +407,7 @@ struct CancelArgs {
 async fn run_cancel(args: CancelArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     chat_caller(&ctx.caller, "cancel_secret_run")?;
     let cancel = ctx.api.optional().secret_run_cancel.ok_or_else(unavailable)?;
-    let run = unwrap(cancel(args.run_id, DaemonSecretRunOptions::default()).await?)?;
+    let run = unwrap(cancel(args.run_id, DaemonOperationOptions::default()).await?)?;
     Ok(run_view(&run))
 }
 
@@ -432,7 +421,6 @@ fn cancel_secret_run() -> AnyOrquesterTool {
         toolset: ToolsetId::Secrets,
         tier: Tier::Act.into(),
         annotations: ToolAnnotations { destructive_hint: Some(true), ..MUTATING },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: CancelArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Metadata, true));
     define_tool(OrquesterTool::new(spec, scope, run_cancel))

@@ -1,5 +1,5 @@
 /**
- * The timeline with no app around it (embeddable chat design §5.6): a thread
+ * The timeline with no app around it: a thread
  * folded from its events and projected the way the app projects it (fold →
  * entries → rows) renders in `ChatTimeline` with no provider of any kind — no
  * `OrquesterProvider`, no chat host, no thread store — and shows its messages.
@@ -7,13 +7,13 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, it, mock } from "node:test";
+import { afterEach, before, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import { foldThread, type DomainEvent } from "@orquester/api/agent-chat";
 
+import { installDom, layoutStubs } from "../../../testing/dom";
 import { activity, ev, message, resetBuilders } from "../../../lib/agent-chat/test-helpers";
 
 let act: typeof import("react").act;
@@ -22,64 +22,15 @@ let ChatTimeline: typeof import("./ChatTimeline").ChatTimeline;
 let deriveTimelineEntriesFromItems: typeof import("../../../lib/agent-chat/entries.logic").deriveTimelineEntriesFromItems;
 let deriveTimelineRowsWithState: typeof import("../../../lib/agent-chat/rows.logic").deriveTimelineRowsWithState;
 
-let dom: JSDOM;
-const globals = [
-  "window", "document", "HTMLElement", "Element", "Node", "Text", "navigator", "KeyboardEvent",
-  "MouseEvent", "FocusEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame",
-  "ResizeObserver", "IntersectionObserver", "MutationObserver", "CSS"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-class InertObserver {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
+const dom = installDom({ pretendToBeVisual: true }, layoutStubs());
+Object.assign(HTMLElement.prototype, { scrollTo: () => {}, scrollIntoView: () => {} });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  // What jsdom lacks and a browser has: layout observers, media queries, scrolling.
-  const window = dom.window as unknown as Record<string, unknown>;
-  window.matchMedia = (query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {}
-  });
-  window.ResizeObserver = InertObserver;
-  window.IntersectionObserver = InertObserver;
-  window.CSS = { escape: (value: string) => value.replace(/["\\]/g, "\\$&") };
-  (dom.window.HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = () => {};
-  (dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = window[name];
-    Object.defineProperty(globalThis, name, {
-      value:
-        typeof value === "function" && (name === "getComputedStyle" || name.endsWith("AnimationFrame"))
-          ? (value as (...args: unknown[]) => unknown).bind(dom.window)
-          : value,
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ChatTimeline } = await import("./ChatTimeline"));
   ({ deriveTimelineEntriesFromItems } = await import("../../../lib/agent-chat/entries.logic"));
   ({ deriveTimelineRowsWithState } = await import("../../../lib/agent-chat/rows.logic"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 let root: Root | null = null;
@@ -347,4 +298,215 @@ it("opening a row stops following only for the row's own height, not for text st
   await act(async () => root?.unmount());
   const tall = await toggleWhileStreaming({ open: true, grow: 300, streamed: 0 });
   assert.equal(tall.follows.at(-1), false, "a tall row leaves the user reading it");
+});
+
+/** One command's open row and what it printed, in a timeline whose disclosures the test holds. */
+async function mountCommand(
+  detail: string,
+  options: { backgroundShell?: boolean; toolOutputOffsets?: Record<string, number>; onOffsets?: (offsets: Record<string, number>) => void } = {}
+): Promise<HTMLElement> {
+  const createdAt = "2026-11-13T10:00:01.000Z";
+  const noop = (): void => {};
+  const mount = document.createElement("div");
+  document.body.appendChild(mount);
+  root = createRoot(mount);
+  await act(async () => {
+    root!.render(
+      createElement(ChatTimeline, {
+        sessionId: "s1",
+        rows: [
+          {
+            kind: "work",
+            isExpandedToolGroup: false,
+            id: "row-1",
+            createdAt,
+            groupedEntries: [
+              { id: "cmd-1", createdAt, turnId: null, label: "Command", tone: "tool", command: "git show", itemType: "command_execution", detail }
+            ]
+          }
+        ],
+        follow: true,
+        onFollowChange: noop,
+        disclosures: {
+          expandedTurnIds: [],
+          expandedGroupIds: ["cmd-1"],
+          expandedAgentIds: [],
+          expandedReasoningIds: [],
+          toolOutputOffsets: options.toolOutputOffsets ?? {}
+        },
+        onDisclosureChange: (patch) => options.onOffsets?.(patch.toolOutputOffsets ?? {}),
+        bottomInset: 0,
+        canRevert: false,
+        onRevert: noop,
+        onOpenTurnDiff: noop,
+        onOpenFile: noop,
+        onLoadFullOutput: noop,
+        onOpenAgent: noop,
+        onSendQueuedNow: noop,
+        onReturnQueuedToComposer: noop,
+        errorBanner: null,
+        onDismissErrorBanner: noop,
+        threadReady: true,
+        backgroundShell: options.backgroundShell ?? false
+      })
+    );
+  });
+  return mount;
+}
+
+const PATCH = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
+
+it("a command's output shows the text around a diff as well as the diff", async () => {
+  const shown = await mountCommand(`commit 1234abc\n\n    Rename it\n\n${PATCH}`);
+  assert.match(shown.textContent ?? "", /commit 1234abc\s+Rename it/);
+  assert.ok(shown.querySelector('[title="src/a.ts"]'), "the diff keeps its own view");
+  assert.ok(shown.querySelector('[aria-label="Copy output"]'));
+  await act(async () => root?.unmount());
+
+  const followed = await mountCommand(`${PATCH}commit 5678def\n`);
+  assert.match(followed.textContent ?? "", /\+new\s+commit 5678def/);
+});
+
+it("a command's output keeps the leading spaces of its first line", async () => {
+  const shown = await mountCommand("\n M src/a.ts\nM  src/b.ts\n");
+  const panes = Array.from(shown.querySelectorAll("pre")).map((pane) => pane.textContent);
+  assert.ok(panes.includes(" M src/a.ts\nM  src/b.ts"), JSON.stringify(panes));
+});
+
+it("a background shell's output left at its end reopens at its end; one left above it, even at its top, reopens there", async () => {
+  let height = 1000;
+  const pane = dom.window.HTMLPreElement.prototype;
+  Object.defineProperty(pane, "clientHeight", { value: 200, configurable: true });
+  Object.defineProperty(pane, "scrollHeight", { get: () => height, configurable: true });
+  const leaveAt = async (scrollTop: number): Promise<number> => {
+    height = 1000;
+    let toolOutputOffsets: Record<string, number> = {};
+    const open = async (): Promise<HTMLElement> =>
+      (
+        await mountCommand("listening", {
+          backgroundShell: true,
+          toolOutputOffsets,
+          onOffsets: (next) => void (toolOutputOffsets = next)
+        })
+      ).querySelector<HTMLElement>("[data-shell-output]")!;
+    const output = await open();
+    await act(async () => {
+      output.scrollTop = scrollTop;
+      output.dispatchEvent(new dom.window.Event("scroll"));
+    });
+    await act(async () => root?.unmount());
+    height = 1500;
+    const reopened = (await open()).scrollTop;
+    await act(async () => root?.unmount());
+    return reopened;
+  };
+  try {
+    assert.equal(await leaveAt(800), 1500);
+    assert.equal(await leaveAt(300), 300);
+    assert.equal(await leaveAt(0), 0);
+  } finally {
+    delete (pane as { clientHeight?: number }).clientHeight;
+    delete (pane as { scrollHeight?: number }).scrollHeight;
+  }
+});
+
+it("using the scrollbar while a reply streams stops following, and a bar released at the end follows on", async () => {
+  resetBuilders();
+  const follows: boolean[] = [];
+  const noop = (): void => {};
+  const mount = document.createElement("div");
+  document.body.appendChild(mount);
+  root = createRoot(mount);
+  let follow = true;
+  let rows: Parameters<typeof ChatTimeline>[0]["rows"] = [];
+  const stream = async (text: string): Promise<void> => {
+    const items = [message("assistant", text, { id: "a1", turnId: "t1", createdAt: "2026-11-13T10:00:00.000Z", streaming: true })];
+    ({ rows } = deriveTimelineRowsWithState({
+      timelineEntries: deriveTimelineEntriesFromItems(items).entries,
+      isWorking: true,
+      activeTurnStartedAt: "2026-11-13T10:00:00.000Z",
+      supportsConversationRollback: false
+    }));
+    await act(async () => draw());
+  };
+  const draw = (): void =>
+    root!.render(
+      createElement(ChatTimeline, {
+        sessionId: "s1",
+        rows,
+        follow,
+        onFollowChange: (next) => {
+          follow = next;
+          follows.push(next);
+          draw();
+        },
+        disclosures: { expandedTurnIds: [], expandedGroupIds: [], expandedAgentIds: [], expandedReasoningIds: [], toolOutputOffsets: {} },
+        onDisclosureChange: noop,
+        bottomInset: 0,
+        canRevert: false,
+        onRevert: noop,
+        onOpenTurnDiff: noop,
+        onOpenFile: noop,
+        onLoadFullOutput: noop,
+        onOpenAgent: noop,
+        onSendQueuedNow: noop,
+        onReturnQueuedToComposer: noop,
+        errorBanner: null,
+        onDismissErrorBanner: noop,
+        threadReady: true
+      })
+    );
+  await stream("So");
+  const list = mount.querySelector<HTMLElement>("[data-agent-chat-timeline]")!;
+  let height = 1000;
+  Object.defineProperty(list, "clientHeight", { value: 400 });
+  Object.defineProperty(list, "scrollHeight", { get: () => height });
+  list.scrollTop = 600;
+  let scrolledToEnd = 0;
+  list.scrollTo = (() => void (scrolledToEnd += 1)) as typeof list.scrollTo;
+  const frames = async (count: number): Promise<void> => {
+    for (let i = 0; i < count; i += 1) await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  };
+  const scrollAt = async (top: number): Promise<void> => {
+    list.scrollTop = top;
+    list.dispatchEvent(new Event("scroll"));
+    await frames(1);
+  };
+  // On the bar the scroller itself is the target, never a child of it.
+  const pointer = (type: string): Promise<void> =>
+    act(async () => void list.dispatchEvent(new MouseEvent(type, { bubbles: true, buttons: type === "pointerup" ? 0 : 1 })));
+
+  await pointer("pointerdown");
+  height += 24;
+  await stream("So far");
+  assert.equal(scrolledToEnd, 0, "a held bar is not pulled back to the end");
+  await pointer("pointerup");
+  await frames(1);
+  assert.ok(scrolledToEnd > 0, "released without a drag, the end is followed again");
+
+  await pointer("pointerdown");
+  await stream("So far so");
+  await scrollAt(200);
+  assert.deepEqual(follows, [false]);
+  scrolledToEnd = 0;
+  await stream("So far so good");
+  await pointer("pointerup");
+  await frames(1);
+  assert.equal(scrolledToEnd, 0);
+
+  await scrollAt(height - 400);
+  assert.deepEqual(follows, [false, true], "a scroll that reaches the end after the release is not ignored");
+
+  // A click on the track so short that its scroll is told only after the release.
+  await stream("So far so good.");
+  scrolledToEnd = 0;
+  await pointer("pointerdown");
+  await act(async () => {
+    list.scrollTop = 200;
+    list.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    list.dispatchEvent(new Event("scroll"));
+  });
+  await frames(3);
+  assert.deepEqual(follows, [false, true, false]);
+  assert.equal(scrolledToEnd, 0, "the click is not lost");
 });

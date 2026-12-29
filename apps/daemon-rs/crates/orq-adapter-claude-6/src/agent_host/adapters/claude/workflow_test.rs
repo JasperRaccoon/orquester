@@ -46,7 +46,7 @@ fn row_summary(event: &Value) -> String {
 }
 
 fn tail(path: &str) -> std::rc::Rc<JsonlFileTail> {
-    JsonlFileTail::new(FileTailOptions { path: path.to_owned() })
+    JsonlFileTail::new(FileTailOptions { path: path.to_owned(), ..Default::default() })
 }
 
 fn phases() -> [TaskWorkflowPhase; 2] {
@@ -390,6 +390,30 @@ fn a_late_snapshot_reopens_nothing() {
     })));
     let late = values(&late);
     assert!(!task_rows(&late, None).iter().any(|event| task_id(event).contains(":wf:")));
+}
+
+/// "an agent first seen finished keeps its start row and its prompt beside its end"
+#[test]
+fn an_agent_first_seen_finished_keeps_its_start_row() {
+    let normalizer = ClaudeNormalizer::new(NormalizerOptions::new("t", fixed_clock(None), counting_ids()));
+    let events = normalizer.handle_message(&SDKMessage::new(json!({
+        "type": "system", "subtype": "task_progress", "task_id": "w1", "description": "Slow: slow:1",
+        "usage": { "total_tokens": 1, "tool_uses": 0, "duration_ms": 1 },
+        "workflow_progress": [
+            { "type": "workflow_phase", "index": 1, "title": "Slow" },
+            {
+                "type": "workflow_agent", "index": 1, "label": "slow:1", "phaseIndex": 1, "state": "done", "startedAt": 1, "agentId": "a1",
+                "promptPreview": "Read alpha"
+            }
+        ],
+        "session_id": "s", "uuid": "u-done"
+    })));
+    let events = values(&events);
+    let rows = task_rows(&events, Some("w1:wf:1"));
+    assert_eq!(rows.iter().map(|event| event["type"].as_str().unwrap()).collect::<Vec<_>>(), ["task.started", "task.completed"]);
+    assert_eq!(rows[0]["payload"]["prompt"], "Read alpha");
+    // The thread keys its rows by event id: one id for both would leave only the end.
+    assert_ne!(rows[0]["eventId"], rows[1]["eventId"]);
 }
 
 /// "reads in-session history but never follows outside links or journal ids"

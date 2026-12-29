@@ -1,13 +1,14 @@
 /**
- * Ephemeral AI VMs — what an agent chat shows about boxes (spec 2026-10-19
- * §8.3, §9.3, §13.3), at the top of the chat above the transcript:
+ * Ephemeral AI VMs — what an agent chat shows about boxes,
+ * at the top of the chat above the transcript:
  *
  *  - for a chat of a box project, a chip naming the box, and the state's
  *    banner or notice — destroyed (read-only; the composer is replaced by
  *    {@link BoxComposerLock}), provisioning (disabled until ready),
  *    unreachable ("Reconnecting", non-blocking);
  *  - a card per temporary box this chat created, with its cost so far, its
- *    countdown, Watch (a terminal in the box) and Destroy;
+ *    countdown, Watch (a terminal in the box) and Destroy (Release for the
+ *    owner's own machine, which is given back untouched);
  *  - the logins lent to the box, on a temporary box's card and for the chat's
  *    project box, each of which can be ended;
  *  - the box → host config change sets this chat's turns made, to approve or
@@ -25,10 +26,11 @@ import type { BoxConfigChangeSet, BoxSummary } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
 import { useUsageNow } from "../../../hooks/use-usage-display";
-import { ApiError } from "../../../lib/api-client";
+import { errorText } from "../../../lib/error-text";
 import { cn } from "../../../lib/cn";
 import { launchWithNotice } from "../../../lib/launch-notice";
 import { ActivityPulse, Button, ConfirmDialog, ResizeHandle } from "../../ui";
+import { RELEASE_MACHINE_CONFIRM, deadlineTitle, destroyBoxLabel } from "../settings/boxes-list.logic";
 import { destroyBox, useBoxConfigChanges, useBoxes, watchBox, type ProjectBoxView } from "./box-data";
 import { BOX_PILL_TONE, BOX_TEXT_TONE } from "./BoxBadge";
 import {
@@ -48,6 +50,8 @@ import { lentAccountsModel } from "./lent-accounts.logic";
 const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now }) => {
   const api = useApi();
   const model = temporaryBoxCard(box, now);
+  const ownMachine = box.provider === "byo";
+  const endLabel = destroyBoxLabel(box);
   const [confirming, setConfirming] = React.useState(false);
   const [destroying, setDestroying] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -59,11 +63,7 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
     try {
       await destroyBox(api, box.id);
     } catch (failure) {
-      setError(
-        failure instanceof ApiError
-          ? (failure.serverMessage ?? `Orquester answered ${failure.status}.`)
-          : "Could not reach Orquester."
-      );
+      setError(errorText(failure));
     } finally {
       setDestroying(false);
     }
@@ -103,7 +103,7 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
             {model.countdown ? (
               <span
                 className={cn("block", model.countdown.urgency === "normal" ? "text-neutral-500" : "text-danger")}
-                title="Destroyed automatically when its time limit ends"
+                title={deadlineTitle(box)}
               >
                 {model.countdown.text}
               </span>
@@ -127,10 +127,10 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
                 disabled={!model.canDestroy || destroying}
                 onClick={() => setConfirming(true)}
                 className="-mr-2.5 text-danger can-hover:hover:bg-danger-soft/40 can-hover:hover:text-danger"
-                title="Destroy this VM now"
+                title={ownMachine ? "Give this machine back now" : "Destroy this VM now"}
               >
                 {destroying ? <Loader2 size={12} aria-hidden className="animate-spin motion-reduce:animate-none" /> : null}
-                Destroy
+                {endLabel}
               </Button>
             </>
           ) : null}
@@ -144,14 +144,18 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
       <LentAccountsSection box={box} now={now} className="pl-6" />
       <ConfirmDialog
         open={confirming}
-        title="Destroy VM"
+        title={ownMachine ? RELEASE_MACHINE_CONFIRM.title : "Destroy VM"}
         message={
-          <>
-            Destroy <span className="font-medium text-neutral-200">{model.title}</span> at {box.providerLabel}? Anything
-            in it the agent did not copy out is lost, and the agent can no longer use it.
-          </>
+          ownMachine ? (
+            RELEASE_MACHINE_CONFIRM.message
+          ) : (
+            <>
+              Destroy <span className="font-medium text-neutral-200">{model.title}</span> at {box.providerLabel}? Anything
+              in it the agent did not copy out is lost, and the agent can no longer use it.
+            </>
+          )
         }
-        confirmLabel="Destroy"
+        confirmLabel={endLabel}
         onCancel={() => setConfirming(false)}
         onConfirm={() => void destroy()}
       />

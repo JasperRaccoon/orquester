@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/session-tools/manifest.ts
 //!
-//! The per-thread manifest of the in-chat `orquester` server (unified MCP design 2026-10-15 §9.4): which chat tools ONE provider session of a
-//! thread advertises: every chat tool, but no always-Admin one to a workflow-owned chat (§5.4), the box tools only while a box can be rented
-//! (Ephemeral AI VMs §13), the knowledge tools only while the Knowledge Graph plugin is on (its spec, "Agent tools"), the device tools only while
-//! devices can be used (devices spec §9), `generate_image` only while GPT Image can make images (GPT Image design 2026-11-10 §10); its
-//! instruction block (§10) and the MCP servers it must deny (§12.1). The agent host asks for it at every provider-session start
+//! The per-thread manifest of the in-chat `orquester` server: which chat tools ONE provider session of a
+//! thread advertises: every chat tool, but no always-Admin one to a workflow-owned chat, the box tools only while a box can be rented,
+//! the knowledge tools only while the Knowledge Graph plugin is on, the device tools only while
+//! devices can be used, `generate_image` only while GPT Image can make images; its
+//! instruction block and the MCP servers it must deny. The agent host asks for it at every provider-session start
 //! (`daemon_routes_for_host::SESSION_TOOLS_MANIFEST`) and is handed a new one when the daemon pushes one
 //! (`agent_host_routes::SESSION_TOOLS_REFRESH`).
 //!
@@ -15,7 +15,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::SessionToolsManifest;
 use orq_api_5::api_pkg::{DaemonPointingScope, DaemonPointingServer, ToolsetId};
 use orq_config_3::config_pkg::AgentAdapterId;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Tier};
-use rt::path::{is_absolute, relative, resolve};
+use rt::path::is_inside;
 
 /// The thread a manifest is for, as the daemon's records say.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub struct ManifestThread {
     /// Its cwd's real path leaves its project, or its project's real path leaves the workspaces root: what its CLI loads cannot be told, so EVERY
     /// daemon-pointing server of its agent known in any scope or home is denied by name (an unrelated same-named server too; harmless otherwise).
     pub deny_every_known: bool,
-    /// Spec §5.4: no Admin tool is advertised to it.
+    /// No Admin tool is advertised to it.
     pub workflow_owned: bool,
     /// boxes: its CLI runs in a project box ([`BOX_CHAT_TOOLS`]).
     pub in_box: bool,
@@ -110,13 +110,8 @@ pub const KNOWLEDGE_SEARCH_TOOLS: &[&str] =
 /// The `boxes` tools a chat already running in a box is advertised even while no box can be rented.
 const BOX_CHAT_TOOLS: &[&str] = &["list_boxes", "box_lend_accounts", "box_return_accounts"];
 
-/// The chat tools a thread advertises, in catalog order: all of them, less the always-Admin ones for a workflow-owned chat, and (boxes) less the
-/// `boxes` toolset while no box can be rented, so no chat pays for tools it cannot use, but for [`BOX_CHAT_TOOLS`] in a chat running in a box;
-/// (devices) less the `devices` toolset likewise. Knowledge Graph: the `knowledge` toolset only while the plugin is on, without the entry tools
-/// ([`KNOWLEDGE_SEARCH_TOOLS`]) for a chat that sees no collection, and never the worker tools; a worker session gets ONLY the worker tools. GPT
-/// Image: the `images` toolset only while it can make images. Machines: the `machines` toolset only while one of the owner's machines is visible to
-/// agents. Tailnet previews: the `tailnet` toolset only while Tailscale on the daemon host can serve HTTPS. Secrets management: the `secrets`
-/// toolset only while the plugin is on.
+/// The chat tools a thread advertises, in catalog order: none always-Admin for a workflow-owned chat, each gated toolset only while its
+/// [`ManifestInput`] flag says it is usable (so no chat pays for tools it cannot use); a worker session gets ONLY the worker tools.
 fn advertised_chat_tools(input: &ManifestInput) -> Vec<String> {
     let names = |keep: &dyn Fn(&AnyOrquesterTool) -> bool| input.catalog.iter().filter(|tool| keep(tool)).map(|tool| tool.name.clone()).collect();
     let knowledge = input.knowledge.as_ref();
@@ -147,11 +142,7 @@ fn advertised_chat_tools(input: &ManifestInput) -> Vec<String> {
 }
 /// `dir` is `parent` or a directory inside it (lexically).
 pub fn is_within_dir(dir: &str, parent: &str) -> bool {
-    if dir.is_empty() || parent.is_empty() {
-        return false;
-    }
-    let rel = relative(&resolve(&[parent]), &resolve(&[dir]));
-    rel.is_empty() || (!rel.starts_with("..") && !is_absolute(&rel))
+    !dir.is_empty() && !parent.is_empty() && is_inside(parent, dir)
 }
 
 /// Whether a project-scope config in `dir` is one this thread's CLI loads: its project root, or a directory on the way from it down to the thread's
@@ -183,8 +174,8 @@ fn deny_for(thread: &ManifestThread, servers: &[DaemonPointingServer]) -> Vec<St
         } else {
             server.all_homes == Some(true) || server.home == thread.home
         };
-        // `loaded_by_homes` is display only: a Codex denial of a server its config does not load is harmless (the session sends a disabled stub for
-        // it), so trust is never predicted here.
+        // A Codex denial of a server its config does not load is harmless (the session sends a disabled stub for it), so Codex's directory trust
+        // is never predicted here.
         if in_scope {
             names.insert(&server.name);
         }
@@ -201,19 +192,14 @@ pub fn build_session_tools_manifest(input: &ManifestInput) -> SessionToolsManife
     let instructions = if knowledge.is_some_and(|knowledge| knowledge.worker) {
         KNOWLEDGE_WORKER_INSTRUCTIONS.to_string()
     } else {
-        // The line names knowledge_search: only where it is advertised.
+        // Each line names a tool, so it is written only where that tool is advertised.
         let named = knowledge.filter(|knowledge| knowledge.enabled && has("knowledge_search"));
         compose_orquester_instructions(&OrquesterInstructionsInput {
             workflow_owned: input.thread.workflow_owned,
-            // The boxes line names create_box: only where it is advertised.
             boxes: has("create_box"),
-            // The devices line names list_devices: only where it is advertised.
             devices: has("list_devices"),
-            // The images line names generate_image: only where it is advertised.
             images: has("generate_image"),
-            // The machines line names list_machines: only while a machine is visible to agents.
             machines: has("list_machines"),
-            // The secrets line names run_with_secrets: only while the plugin is on.
             secrets: has("run_with_secrets"),
             knowledge_collections: named.map(|knowledge| knowledge.visible_collection_names.clone()).unwrap_or_default(),
             knowledge_graphs: named.and_then(|knowledge| knowledge.graphs.clone()),

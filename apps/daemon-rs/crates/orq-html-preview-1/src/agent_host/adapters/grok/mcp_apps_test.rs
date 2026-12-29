@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/mcp-apps.test.ts
 //!
-//! Grok adapter: MCP Apps (spec 2026-10-14 §3): the readers of what Grok 1.0.46 says about a UI resource (frames from the 2026-10-14 probe, spec
-//! appendix), and the REAL adapter against the scripted mock peer: a completed `use_tool` call's resource captured through
+//! Grok adapter: MCP Apps: the readers of what Grok 1.0.46 says about a UI resource (frames from the 2026-10-14
+//! probe), and the REAL adapter against the scripted mock peer: a completed `use_tool` call's resource captured through
 //! `_x.ai/mcp/read_resource` onto its row ahead of the reply and the turn's end, a stop that lets a hanging capture go, and an app's own requests.
 //!
 //! Nothing sleeps: every wait is on an emitted event or a logged frame.
@@ -10,22 +10,21 @@ use orq_adapter_grok_3::agent_host::adapters::grok::mcp_apps::{
     grok_call_tool_result, grok_mcp_app_call_of, grok_mcp_tools, grok_resource_contents, with_grok_mcp_app,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AdapterLogger, AgentAdapter, Clock, IdGen, LogDetail, McpAppCallToolInput, McpAppReadResourceInput, SendTurnInput,
-    StartSessionInput, StopSessionOptions,
+    AdapterContext, AgentAdapter, McpAppCallToolInput, McpAppReadResourceInput, SendTurnInput, StartSessionInput, StopSessionOptions,
 };
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, InteractionMode, ModelSelection, RuntimeEvent, RuntimeMode, mcp_app_reference_of_activity_payload,
 };
 use rt::abort::AbortController;
-use rt::date::Date;
 use rt::events::Emitter;
 use rt::fs::RmOptions;
 use rt::testing::fixture_path;
 use rt::{Deferred, Env, json};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -108,42 +107,6 @@ fn only_the_calls_own_completion_takes_the_app() {
 
 // The real adapter against the mock peer
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
-struct Epoch;
-impl Clock for Epoch {
-    fn now(&self) -> Date {
-        Date::from_ms(0)
-    }
-    fn now_iso(&self) -> String {
-        "2026-10-14T00:00:00.000Z".to_owned()
-    }
-}
-#[derive(Default)]
-struct CountedIds(Cell<i64>);
-impl CountedIds {
-    fn next(&self) -> i64 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountedIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}-{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("u{}", self.next())
-    }
-}
-
 /// What the rig recorded: grows at the end only, and tells of it.
 struct Recorded {
     rows: RefCell<Vec<Value>>,
@@ -208,18 +171,9 @@ async fn rig(scenario: &str, env: &[(&str, &str)]) -> Rig {
     let mut child_env: Env =
         [("PATH", path.as_str()), ("HOME", &cwd), ("TMPDIR", &cwd), ("GROK_MOCK_SCENARIO", scenario)].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
     child_env.extend(env.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())));
-    let here = |dir: &str| dir.to_owned();
-    let (attachment, attachments, tmp) = (here(&cwd), here(&cwd), here(&cwd));
+    let mock = fixture_path("agent-host/adapters/grok/testing/mock-grok.mjs");
     let (stores, sends) = (stored.clone(), sent.clone());
     let adapter = create_grok_adapter(AdapterContext {
-        logger: Rc::new(Quiet),
-        clock: Rc::new(Epoch),
-        ids: Rc::new(CountedIds::default()),
-        resolve_attachment_path: Rc::new(move |_, _| {
-            let path = attachment.clone();
-            Box::pin(async move { Ok(path) })
-        }),
-        attachments_dir: Rc::new(move |_| attachments.clone()),
         store_attachment: Some(Rc::new(move |_, input| {
             stores.borrow_mut().push(input.bytes);
             Box::pin(async { Ok(STORED_ID.to_owned()) })
@@ -229,16 +183,7 @@ async fn rig(scenario: &str, env: &[(&str, &str)]) -> Rig {
                 sends.push(entry["frame"].clone());
             }
         }),
-        build_env: Rc::new(move |_| Ok(child_env.clone())),
-        resolve_bin: Rc::new(|_| Box::pin(async { Ok(Some(fixture_path("agent-host/adapters/grok/testing/mock-grok.mjs"))) })),
-        session_path: Rc::new(move || path.clone()),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal: controller.signal(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context(&cwd, Some(mock), child_env, controller.signal())
     })
     .await
     .unwrap();

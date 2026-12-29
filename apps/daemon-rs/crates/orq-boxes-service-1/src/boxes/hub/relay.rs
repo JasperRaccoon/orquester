@@ -2,7 +2,7 @@
 //!
 //! The per-box local relay server (protocol: `client/relay_codec.rs`). Each client's requests go through the box's
 //! [`LinkedBoxConnection`] (so they wait for a reconnect like any daemon request); its channels are passed through to the box raw, with
-//! ids remapped, so flow control stays end to end. When a client goes away its channels are closed and its watches and forwards are
+//! ids remapped, so flow control stays end to end. When a client goes away its channels are closed and its watches are
 //! removed from the box.
 //!
 //! A link drop reaches clients as `relay-status {connected:false}` BEFORE the `close {BOX_DISCONNECTED}` of their channels (the hub
@@ -26,7 +26,7 @@ use rt::fs::MkdirOptions;
 use rt::net::{Server, ServerOptions, Socket, create_server};
 use rt::stream::Bytes;
 use rt::time::now_ms;
-use rt::{Error, Result, json};
+use rt::{Deferred, Error, Promise, Result, json};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -77,8 +77,6 @@ struct RelayClientSession {
     pending_opens: RefCell<IndexMap<i64, Rc<PendingOpen>>>,
     requests: RefCell<IndexMap<i64, AbortController>>,
     watches: RefCell<IndexSet<String>>,
-    /// Box ports (`None`: `NaN`).
-    forwards: RefCell<IndexSet<Option<i64>>>,
     closed: Cell<bool>,
 }
 impl RelayClientSession {
@@ -92,7 +90,6 @@ impl RelayClientSession {
             pending_opens: RefCell::default(),
             requests: RefCell::default(),
             watches: RefCell::default(),
-            forwards: RefCell::default(),
             closed: Cell::new(false),
         });
         let decoder = RelayFrameDecoder::new();
@@ -233,12 +230,9 @@ impl RelayClientSession {
         let response = match self.relay.connection.request_raw(&method, params.clone(), options).await {
             Ok(result) => {
                 let watch_id = || params.get("watchId").map_or_else(|| "undefined".to_owned(), json::string);
-                let box_port = || params.get("boxPort").and_then(|port| rt::num::safe_int(rt::num::number_value(port)));
                 match method.as_str() {
                     "fs.watch" => drop(self.watches.borrow_mut().insert(watch_id())),
                     "fs.unwatch" => drop(self.watches.borrow_mut().shift_remove(&watch_id())),
-                    "forward.listen" => drop(self.forwards.borrow_mut().insert(box_port())),
-                    "forward.unlisten" => drop(self.forwards.borrow_mut().shift_remove(&box_port())),
                     _ => {}
                 }
                 BoxResponseMessage::Ok { id, result }
@@ -319,9 +313,6 @@ impl RelayClientSession {
         for watch_id in self.watches.borrow().iter() {
             ask("fs.unwatch", json!({ "watchId": watch_id }));
         }
-        for box_port in self.forwards.borrow().iter() {
-            ask("forward.unlisten", json!({ "boxPort": box_port }));
-        }
     }
 
     fn destroy(&self) {
@@ -367,6 +358,8 @@ pub struct BoxRelayServer {
     socket_path: String,
     logger: Option<Rc<dyn BoxHubLogger>>,
     server: RefCell<Option<Server>>,
+    /// Settles once [`Self::start`] is over, however it ended.
+    starting: RefCell<Option<Promise<()>>>,
     sessions: RefCell<Vec<Rc<RelayClientSession>>>,
     unsubscribe: RefCell<Vec<Subscription>>,
 }
@@ -379,6 +372,7 @@ impl BoxRelayServer {
             socket_path: socket_path.to_owned(),
             logger,
             server: RefCell::default(),
+            starting: RefCell::default(),
             sessions: RefCell::default(),
             unsubscribe: RefCell::default(),
         })
@@ -398,6 +392,14 @@ impl BoxRelayServer {
 
     /// Listen on the socket (mode 0600 in a 0700 directory), replacing a stale one.
     pub async fn start(self: &Rc<Self>) -> Result<()> {
+        let started = Deferred::new();
+        self.starting.replace(Some(started.promise()));
+        let result = self.listen().await;
+        started.resolve(());
+        result
+    }
+
+    async fn listen(self: &Rc<Self>) -> Result<()> {
         let path = &self.socket_path;
         let dir = rt::path::dirname(path);
         rt::fs::mkdir(&dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
@@ -452,6 +454,11 @@ impl BoxRelayServer {
 
     /// Drop every client, stop listening and remove the socket.
     pub async fn close(&self) {
+        // A start in progress goes on to listen: what it opens is closed below.
+        let starting = self.starting.borrow().clone();
+        if let Some(starting) = starting {
+            starting.await;
+        }
         for subscription in self.unsubscribe.take() {
             subscription.off();
         }

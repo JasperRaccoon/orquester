@@ -15,23 +15,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// process is a started child, with pipes or a PTY.
-type process interface {
-	pid() int
-	stdin() io.WriteCloser
-	stdout() io.Reader
-	stderr() io.Reader
-	// wait blocks until the process exits: (code, nil) or (nil, signal name).
-	wait() (*int, *string)
-	signal(name string) error
-	resize(cols, rows int) error
-	kill()
-	// closeOutput aborts output reads (pipes held open by a background child).
-	closeOutput()
-	// release frees the PTY / stdin after the output was drained.
-	release()
-}
-
 type unixProcess struct {
 	cmd  *exec.Cmd
 	ptmx *os.File
@@ -55,7 +38,7 @@ func startProcess(s *startSpec) (process, error) {
 	if s.pty != nil {
 		attrs.Setsid = true
 		attrs.Setctty = true
-		cols, rows := clampSize(s.pty.Cols, s.pty.Rows)
+		cols, rows := clampSize[uint16](s.pty.Cols, s.pty.Rows, 65535)
 		ptmx, err := pty.StartWithAttrs(cmd, &pty.Winsize{Cols: cols, Rows: rows}, attrs)
 		if err != nil {
 			return nil, spawnError(err)
@@ -68,59 +51,13 @@ func startProcess(s *startSpec) (process, error) {
 	}
 	attrs.Setpgid = true
 	cmd.SysProcAttr = attrs
-	stdinR, stdinW, err := os.Pipe()
+	stdin, stdout, stderr, err := startWithPipes(cmd)
 	if err != nil {
 		return nil, err
-	}
-	stdoutR, stdoutW, err := os.Pipe()
-	if err != nil {
-		stdinR.Close()
-		stdinW.Close()
-		return nil, err
-	}
-	stderrR, stderrW, err := os.Pipe()
-	if err != nil {
-		stdinR.Close()
-		stdinW.Close()
-		stdoutR.Close()
-		stdoutW.Close()
-		return nil, err
-	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinR, stdoutW, stderrW
-	err = cmd.Start()
-	// The child holds its ends now; ours read EOF once every writer is gone.
-	stdinR.Close()
-	stdoutW.Close()
-	stderrW.Close()
-	if err != nil {
-		stdinW.Close()
-		stdoutR.Close()
-		stderrR.Close()
-		return nil, spawnError(err)
 	}
 	resetChildOOMScore(cmd.Process.Pid)
-	p.in, p.out, p.errOut = stdinW, stdoutR, stderrR
+	p.in, p.out, p.errOut = stdin, stdout, stderr
 	return p, nil
-}
-
-func spawnError(err error) error {
-	if errors.Is(err, os.ErrNotExist) {
-		return rpcErr("ENOENT", err.Error())
-	}
-	if errors.Is(err, os.ErrPermission) {
-		return rpcErr("EACCES", err.Error())
-	}
-	return rpcErr("SPAWN_FAILED", err.Error())
-}
-
-func clampSize(cols, rows int) (uint16, uint16) {
-	if cols <= 0 {
-		cols = 80
-	}
-	if rows <= 0 {
-		rows = 24
-	}
-	return uint16(min(cols, 65535)), uint16(min(rows, 65535))
 }
 
 func (p *unixProcess) pid() int { return p.cmd.Process.Pid }
@@ -240,7 +177,7 @@ func (p *unixProcess) resize(cols, rows int) error {
 	if p.ptmx == nil {
 		return nil
 	}
-	c, r := clampSize(cols, rows)
+	c, r := clampSize[uint16](cols, rows, 65535)
 	// Not pty.Setsize: it reads ptmx.Fd(), the same race as in targets.
 	return p.withPtmx(func(fd int) error {
 		return unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Col: c, Row: r})

@@ -10,7 +10,7 @@ import test from "node:test";
 
 import { SSH_CONFIG_INCLUDE_LINE, agentChatThreadSshDir, managedSshConfigPath, managedSshKnownHostsPath, sshProxySocketPath, type StoredBox } from "@orquester/config";
 
-import type { BoxConnection, ProjectLocation } from "../contracts.ts";
+import type { ProjectLocation } from "../contracts.ts";
 import { localBoxConnection, type LocalBoxConnection } from "../testing.ts";
 import type { ProjectBoxForward } from "../temporary/project-forwards.ts";
 import { AgentSsh, SSH_PROXY_HELPER_PATH } from "./index.ts";
@@ -52,13 +52,17 @@ class Registry {
 }
 
 class Hub {
-  readonly connections = new Map<string, BoxConnection>();
+  readonly connections = new Map<string, LocalBoxConnection>();
   private readonly listeners = new Set<(boxId: string, connected: boolean) => void>();
   get = (boxId: string) => this.connections.get(boxId);
   onConnectionChange = (listener: (boxId: string, connected: boolean) => void) => {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
   };
+  setConnected(boxId: string, connected: boolean): void {
+    this.connections.get(boxId)?.setConnected(connected);
+    for (const listener of this.listeners) listener(boxId, connected);
+  }
 }
 
 async function echoServer(t: test.TestContext): Promise<number> {
@@ -214,7 +218,7 @@ test("Phase 2: a chat's ready box gets an alias whose ProxyCommand reaches orq-a
 
 test("the proxy serves a chat only its own alias, and every chat a live machine-level alias until the registry drops it", async (t) => {
   const port = await echoServer(t);
-  const { dir, baseDir, registry, hub, agentSsh } = await setup(t);
+  const { dir, baseDir, home, registry, hub, agentSsh } = await setup(t);
   hub.connections.set("b1", builtInServerBox(t, "b1", dir, port));
   hub.connections.set("m1", builtInServerBox(t, "m1", dir, port));
   registry.set(record("b1"));
@@ -230,13 +234,14 @@ test("the proxy serves a chat only its own alias, and every chat a live machine-
   assert.equal(other.code, 255);
   assert.match(other.stderr, /belongs to another chat/);
   assert.deepEqual(await helper("orq-jasper"), { code: 0, stdout: "hello", stderr: "" });
-  assert.deepEqual(agentSsh.machineAlias("m1")?.alias, "orq-jasper");
+  assert.deepEqual(agentSsh.machineAliasFor("m1", null), { alias: "orq-jasper", command: `ssh -F ${managedSshConfigPath(home, "jasper")} orq-jasper` });
 
   await agentSsh.syncMachines([]);
+  assert.equal(agentSsh.machineAliasFor("m1", null), null);
   const revoked = await helper("orq-jasper");
   assert.equal(revoked.code, 255);
   assert.match(revoked.stderr, /not a live Orquester alias/);
-  (hub.connections.get("b1") as LocalBoxConnection).setConnected(false);
+  hub.setConnected("b1", false);
   const offline = await helper("orq-b1", "t-1");
   assert.equal(offline.code, 255);
   assert.match(offline.stderr, /offline/);
@@ -275,8 +280,7 @@ test("a machine that was away when it was handed back loses its line at its next
   await mkdir(join(dir, "sshd"));
   await writeFile(join(dir, "sshd", "ssh_host_ed25519_key.pub"), `${HOST_KEY}\n`);
   const machineHome = join(dir, "away-home");
-  const machine = localBoxConnection({ boxId: "m2", sys: { home: machineHome } });
-  hub.connections.set("m2", machine);
+  hub.connections.set("m2", localBoxConnection({ boxId: "m2", sys: { home: machineHome } }));
   const lent = record("m2", { provider: "byo", machineName: "away" });
   registry.set(lent);
   await agentSsh.start();
@@ -284,14 +288,62 @@ test("a machine that was away when it was handed back loses its line at its next
   const authorized = join(machineHome, ".ssh", "authorized_keys");
   assert.match(await readFile(authorized, "utf8"), /orquester chat=t-1 box=m2/);
 
-  machine.setConnected(false);
+  hub.setConnected("m2", false);
   registry.set({ ...lent, purpose: "machine", threadId: null, state: "offline" });
   await agentSsh.settled("t-1", "m2");
   assert.match(await readFile(authorized, "utf8"), /orquester chat=t-1 box=m2/, "unreachable while away");
-  machine.setConnected(true);
-  registry.set({ ...lent, purpose: "machine", threadId: null, state: "ready" });
-  await agentSsh.settled("t-1", "m2");
+  hub.setConnected("m2", true);
+  // Waits for the work the connect started, and starts none itself.
+  await agentSsh.stop();
   assert.equal(await readFile(authorized, "utf8"), "");
+});
+
+test("a box that reconnects gets its keys again, though nothing about it changed", async (t) => {
+  const port = await echoServer(t);
+  const { dir, registry, hub, agentSsh } = await setup(t);
+  const box = builtInServerBox(t, "b1", dir, port);
+  hub.connections.set("b1", box);
+  registry.set(record("b1"));
+  await agentSsh.start();
+  await agentSsh.settled("t-1", "b1");
+  box.calls.length = 0;
+
+  hub.setConnected("b1", false);
+  hub.setConnected("b1", true);
+  await agentSsh.settled("t-1", "b1");
+  assert.deepEqual(keysPushed(box)?.map((key) => key.comment), ["orquester chat=t-1 box=b1"]);
+});
+
+test("an authorized_keys file too large to be read whole is left as it is: no alias without the built-in SSH server, one with it", async (t) => {
+  const port = await echoServer(t);
+  const { dir, registry, hub, agentSsh } = await setup(t);
+  await mkdir(join(dir, "sshd"));
+  await writeFile(join(dir, "sshd", "ssh_host_ed25519_key.pub"), `${HOST_KEY}\n`);
+  const owners = `${"# padding\n".repeat(110_000)}ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwnersLaptopKey000000000000000000000000 me@laptop\n`;
+  hub.connections.set("m1", localBoxConnection({ boxId: "m1", sys: { home: join(dir, "m1-home") } }));
+  hub.connections.set("b1", builtInServerBox(t, "b1", dir, port));
+  for (const id of ["m1", "b1"]) {
+    await mkdir(join(dir, `${id}-home`, ".ssh"), { recursive: true });
+    await writeFile(join(dir, `${id}-home`, ".ssh", "authorized_keys"), owners);
+    registry.set(record(id));
+  }
+  await agentSsh.start();
+
+  assert.equal(await agentSsh.settled("t-1", "m1"), null);
+  assert.equal((await agentSsh.settled("t-1", "b1"))?.alias, "orq-b1");
+  for (const id of ["m1", "b1"]) assert.ok((await readFile(join(dir, `${id}-home`, ".ssh", "authorized_keys"), "utf8")) === owners, `${id}'s file is unchanged`);
+});
+
+test("two machines of the same name lent at the same time get an alias each", async (t) => {
+  const port = await echoServer(t);
+  const { dir, registry, hub, agentSsh } = await setup(t);
+  for (const [id, threadId] of [["m1", "t-1"], ["m2", "t-2"]] as const) {
+    hub.connections.set(id, builtInServerBox(t, id, dir, port));
+    registry.set(record(id, { provider: "byo", machineName: "Laptop", threadId }));
+  }
+  await agentSsh.start();
+  assert.equal((await agentSsh.settled("t-1", "m1"))?.alias, "orq-laptop");
+  assert.equal((await agentSsh.settled("t-2", "m2"))?.alias, "orq-laptop-2");
 });
 
 test("a closed chat's aliases go, and so does its thread ssh dir", async (t) => {
@@ -337,6 +389,26 @@ test("the Include setting adds one line on top of ~/.ssh/config and removes exac
   await agentSsh.setIncludeEnabled(true);
   assert.equal(await readFile(config, "utf8"), `${SSH_CONFIG_INCLUDE_LINE}\n`);
   assert.equal((await stat(config)).mode & 0o777, 0o600);
+});
+
+test("listeners hear when a machine alias starts or stops working, and when its command changes", async (t) => {
+  const { dir, home, registry, hub, agentSsh } = await setup(t);
+  registry.set(record("m1", { purpose: "machine", provider: "byo", machineName: "Jasper", threadId: null }));
+  await agentSsh.start();
+  await agentSsh.syncMachines([{ machineId: "ts:jasper", boxId: "m1", alias: "jasper" }]);
+  const heard: (string | undefined)[] = [];
+  const first = new Promise<void>((resolve) => {
+    agentSsh.onChange(() => {
+      heard.push(agentSsh.machineAliasFor("m1", null)?.command);
+      resolve();
+    });
+  });
+  hub.connections.set("m1", builtInServerBox(t, "m1", dir, 1));
+  hub.setConnected("m1", true);
+  await first;
+  await agentSsh.setIncludeEnabled(true);
+  await agentSsh.syncMachines([]);
+  assert.deepEqual(heard, [`ssh -F ${managedSshConfigPath(home, "jasper")} orq-jasper`, "ssh orq-jasper", undefined]);
 });
 
 test("after a restart a live alias keeps its name and key, served before its box reconnects", async (t) => {
@@ -399,7 +471,8 @@ test("a chat closed while the daemon was down loses its aliases once the chat li
   assert.deepEqual(keysPushed(box), []);
 });
 
-test("a box project's chat gets the alias in its own box, dialling a forward that goes through the same checks", async (t) => {
+/** A box project `/work/app` in box `p1`, whose chat `t-1` owns the box `b1`; forwards listen on this machine. */
+async function boxProject(t: test.TestContext) {
   const port = await echoServer(t);
   const forwards: { close(): Promise<void> }[] = [];
   const projectForwards = {
@@ -424,12 +497,19 @@ test("a box project's chat gets the alias in its own box, dialling a forward tha
     }
   };
   t.after(() => Promise.all(forwards.map((forward) => forward.close())));
-  const { dir, registry, hub, agentSsh, open } = await setup(t, { projectForwards, projectPath: () => "/work/app" });
+  const world = await setup(t, { projectForwards, projectPath: () => "/work/app" });
+  const { dir, registry, hub } = world;
   const projectHome = join(dir, "project-home");
-  hub.connections.set("p1", localBoxConnection({ boxId: "p1", sys: { home: projectHome } }));
+  const projectBox = localBoxConnection({ boxId: "p1", sys: { home: projectHome } });
+  hub.connections.set("p1", projectBox);
   registry.set(record("p1", { purpose: "project", threadId: null, project: { path: "/work/app" } as StoredBox["project"] }));
   hub.connections.set("b1", builtInServerBox(t, "b1", dir, port));
   registry.set(record("b1"));
+  return { ...world, projectHome, projectBox };
+}
+
+test("a box project's chat gets the alias in its own box, dialling a forward that goes through the same checks", async (t) => {
+  const { agentSsh, open, projectHome } = await boxProject(t);
   await agentSsh.start();
 
   const info = await agentSsh.settled("t-1", "b1");
@@ -448,11 +528,29 @@ test("a box project's chat gets the alias in its own box, dialling a forward tha
     socket.on("close", () => resolve(text));
   });
   assert.equal(echoed, "via the project box");
+  await agentSsh.syncMachines([{ machineId: "ts:jasper", boxId: "b1", alias: "jasper" }]);
+  assert.equal(agentSsh.machineAliasFor("b1", null)?.alias, "orq-jasper");
+  assert.equal(agentSsh.machineAliasFor("b1", "t-1"), null, "the host's config is out of the chat's reach");
 
   open.delete("t-1");
   await agentSsh.chatClosed("t-1");
   assert.equal(existsSync(boxConf), false);
   assert.equal(existsSync(join(projectHome, ".ssh", "orquester", "keys", "orq-b1")), false);
+});
+
+test("an alias whose pin could not be written into the project box is not offered, and the next reconcile writes it", async (t) => {
+  const { agentSsh, projectHome, projectBox } = await boxProject(t);
+  const writeFileInBox = projectBox.writeFile.bind(projectBox);
+  projectBox.writeFile = async (path, ...rest) => {
+    if (path.endsWith("/known_hosts")) throw new Error("timed out");
+    await writeFileInBox(path, ...rest);
+  };
+  await agentSsh.start();
+  assert.equal(await agentSsh.settled("t-1", "b1"), null);
+
+  projectBox.writeFile = writeFileInBox;
+  assert.equal((await agentSsh.settled("t-1", "b1"))?.alias, "orq-b1");
+  assert.equal(await readFile(join(projectHome, ".ssh", "orquester", "known_hosts"), "utf8"), `orq-b1 ${HOST_KEY}\n`);
 });
 
 test("with a real sshd (Phase 1), plain ssh -F <conf> orq-<name> logs in with the chat's key and the pinned host key", { skip: !existsSync("/usr/sbin/sshd") && "no sshd on this host" }, async (t) => {

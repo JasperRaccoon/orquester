@@ -10,70 +10,47 @@ import { describe, it } from "node:test";
 import type { SessionSummary, ThreadLineage } from "@orquester/api";
 import { parseInterruptCause, type InterruptCause } from "@orquester/api/agent-chat";
 
-import type { DaemonApi, DaemonResponse } from "../mcp/daemon-api.ts";
+import type { DaemonResponse } from "../mcp/daemon-api.ts";
+import { FakeDaemonApi } from "../mcp/testing.ts";
 import {
   DelegateStopCascade,
   REPEAT_INTERRUPT_WINDOW_MS
 } from "./delegates.ts";
+import { chatTab } from "./testing.ts";
 
 const RUNNING = { chatSessionStatus: "running", latestTurn: { turnId: "turn-1", state: "running", startedAt: "t", completedAt: null } } as const;
 const DONE = { chatSessionStatus: "ready", latestTurn: { turnId: "turn-1", state: "completed", startedAt: "t", completedAt: "t" } } as const;
 
 function tab(id: string, lineage: Partial<ThreadLineage> | null, extra: Partial<SessionSummary> = {}): SessionSummary {
-  return {
-    id,
-    kind: "agent-chat",
-    refId: "claude",
+  return chatTab(id, {
     title: `Chat ${id}`,
-    projectPath: "/w/p",
-    cwd: "/w/p",
-    cols: 0,
-    rows: 0,
-    status: "running",
-    order: 0,
-    createdAt: "2026-10-20T00:00:00.000Z",
     ...(lineage ? { lineage: { createdAt: "2026-10-20T00:00:00.000Z", relation: "delegate", parentThreadId: "root", ...lineage } as ThreadLineage } : {}),
     ...extra
-  } as SessionSummary;
+  });
 }
 
 /** The daemon's own routes, faked: heads by session (running ones name their turn), interrupts recorded. */
 function world(tabs: SessionSummary[]) {
   const sessions = new Map(tabs.map((summary) => [summary.id, summary]));
   const interrupts: Array<{ sessionId: string; body: { commandId: string; turnId?: string; cause?: InterruptCause } }> = [];
-  const api: DaemonApi = {
-    fsRoot: "/",
-    workspacesDir: "/w",
-    async request(method, path, opts): Promise<DaemonResponse> {
-      const head = /^\/api\/sessions\/([^/]+)\/head$/.exec(path);
-      if (method === "GET" && head) {
-        const summary = sessions.get(decodeURIComponent(head[1]!));
-        if (!summary) return { status: 404, body: null };
-        const running = summary.chatSessionStatus === "running";
-        return {
-          status: 200,
-          body: { head: { session: { status: running ? "running" : "ready", activeTurnId: running ? `active-${summary.id}` : null } }, pending: { approvals: [], userInputs: [] }, recentTurns: [] }
-        };
-      }
-      const interrupt = /^\/api\/sessions\/([^/]+)\/interrupt$/.exec(path);
-      if (method === "POST" && interrupt) {
-        interrupts.push({ sessionId: decodeURIComponent(interrupt[1]!), body: opts?.body as never });
-        return { status: 200, body: { seq: 1 } };
-      }
-      return { status: 404, body: null };
-    },
-    async uploadAttachment() {
-      return { status: 503, value: null };
-    },
-    async publishHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "none" };
-    },
-    async previewHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "none" };
-    },
-    subscribe() {
-      return () => undefined;
+  const api = new FakeDaemonApi();
+  api.request = async (method, path, opts): Promise<DaemonResponse> => {
+    const head = /^\/api\/sessions\/([^/]+)\/head$/.exec(path);
+    if (method === "GET" && head) {
+      const summary = sessions.get(decodeURIComponent(head[1]!));
+      if (!summary) return { status: 404, body: null };
+      const running = summary.chatSessionStatus === "running";
+      return {
+        status: 200,
+        body: { head: { session: { status: running ? "running" : "ready", activeTurnId: running ? `active-${summary.id}` : null } }, pending: { approvals: [], userInputs: [] }, recentTurns: [] }
+      };
     }
+    const interrupt = /^\/api\/sessions\/([^/]+)\/interrupt$/.exec(path);
+    if (method === "POST" && interrupt) {
+      interrupts.push({ sessionId: decodeURIComponent(interrupt[1]!), body: opts?.body as never });
+      return { status: 200, body: { seq: 1 } };
+    }
+    return { status: 404, body: null };
   };
   let now = 1_000_000;
   const cascade = new DelegateStopCascade({
@@ -250,7 +227,10 @@ describe("the delegate stop cascade", () => {
     await w.cascade.whenIdle();
     assert.equal(w.interrupts.length, 0);
     const unbound = new DelegateStopCascade({ sessions: { get: () => undefined, list: () => tree() } });
+    let heard = 0;
+    unbound.setListener({ delegatesStopped: async () => void (heard += 1) });
     unbound.commandAccepted("root", "interrupt", { commandId: "x" });
     await unbound.whenIdle();
+    assert.equal(heard, 0);
   });
 });

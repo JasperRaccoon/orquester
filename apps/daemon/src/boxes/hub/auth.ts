@@ -1,5 +1,5 @@
 /**
- * Box secrets the hub mints and checks (spec §5 "Authentication"). Bootstrap
+ * Box secrets the hub mints and checks. Bootstrap
  * tokens and box credentials are both `<boxId>.<32 random bytes, base64url>`:
  * the prefix names the record to check, so a bearer token alone authenticates
  * the agent-binary route. Only SHA-256 hex digests are stored

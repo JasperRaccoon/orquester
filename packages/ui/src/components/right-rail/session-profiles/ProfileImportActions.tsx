@@ -1,14 +1,13 @@
 /**
- * The ways to bring items into a profile (agent profiles spec §4.5, §5.2):
- * from Global, a Git repository, a file, or another profile — and the Plugins
- * tab's "Add plugin" from a marketplace (routes `sessionProfileRoutes.importGlobal`,
- * `importGit`, `importUpload`, `importScan`, `copyFrom`, `plugins`).
+ * The ways to bring items into a profile: from Global, a Git repository,
+ * a file, or another profile — and the Plugins tab's "Add plugin" from a
+ * marketplace (routes `sessionProfileRoutes.importGlobal`, `importGit`,
+ * `importUpload`, `importScan`, `copyFrom`, `plugins`).
  *
  * One list, drawn twice by `ProfileEditorView`: `ProfileImportMenu` beside the
  * Add button of a tab that has items, and `ProfileImportWays` spelled out in
- * an empty one. Each handler given becomes an entry (`SessionProfilesPanel`
- * opens a `SessionProfileImportDialog`); one left out is not drawn at all.
- * Handlers receive the profile and the kind tab shown.
+ * an empty one. Handlers receive the profile and the kind tab shown
+ * (`SessionProfilesPanel` opens a `SessionProfileImportDialog`).
  */
 
 import React from "react";
@@ -21,12 +20,12 @@ import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { DropdownItem } from "../../ui/dropdown";
 
 export interface ProfileImportActionHandlers {
-  importFromGlobal?: (profile: SessionProfileDetail, kind: SessionProfileItemKind) => void;
-  importFromGit?: (profile: SessionProfileDetail, kind: SessionProfileItemKind) => void;
-  importFromZip?: (profile: SessionProfileDetail, kind: SessionProfileItemKind) => void;
-  copyFromProfile?: (profile: SessionProfileDetail, kind: SessionProfileItemKind) => void;
+  importFromGlobal: (profile: SessionProfileDetail, kind: SessionProfileItemKind) => void;
+  importFromGit: (profile: SessionProfileDetail, kind: SessionProfileItemKind) => void;
+  importFromZip: (profile: SessionProfileDetail, kind: SessionProfileItemKind) => void;
+  copyFromProfile: (profile: SessionProfileDetail, kind: SessionProfileItemKind) => void;
   /** The Plugins tab's "Add plugin" (from the agent's marketplaces into the profile's plugin cache). */
-  addPlugin?: (profile: SessionProfileDetail) => void;
+  addPlugin: (profile: SessionProfileDetail) => void;
 }
 
 interface ImportWaysProps {
@@ -44,19 +43,17 @@ interface ImportWay {
 }
 
 function importWays({ profile, kind, handlers }: Omit<ImportWaysProps, "sheet">): ImportWay[] {
-  const { importFromGlobal, importFromGit, importFromZip, copyFromProfile } = handlers;
-  const ways: ImportWay[] = [];
-  if (importFromGlobal) ways.push({ id: "global", label: "Import from Global", Icon: Globe, run: () => importFromGlobal(profile, kind) });
-  if (importFromGit) ways.push({ id: "git", label: "From a Git repository", Icon: FolderGit2, run: () => importFromGit(profile, kind) });
-  if (importFromZip) ways.push({ id: "file", label: "From a .zip or .md file", Icon: FileArchive, run: () => importFromZip(profile, kind) });
-  if (copyFromProfile) ways.push({ id: "copy", label: "Copy from another profile", Icon: Layers, run: () => copyFromProfile(profile, kind) });
-  return ways;
+  return [
+    { id: "global", label: "Import from Global", Icon: Globe, run: () => handlers.importFromGlobal(profile, kind) },
+    { id: "git", label: "From a Git repository", Icon: FolderGit2, run: () => handlers.importFromGit(profile, kind) },
+    { id: "file", label: "From a .zip or .md file", Icon: FileArchive, run: () => handlers.importFromZip(profile, kind) },
+    { id: "copy", label: "Copy from another profile", Icon: Layers, run: () => handlers.copyFromProfile(profile, kind) }
+  ];
 }
 
 /** Import, at the end of the Add button's row: a word on a phone, its glyph in the dock, whose narrowest has no room for more. */
 export const ProfileImportMenu: React.FC<ImportWaysProps> = ({ sheet, ...props }) => {
   const ways = importWays(props);
-  if (ways.length === 0) return null;
   return (
     <AdaptiveMenu
       align="right"
@@ -90,7 +87,6 @@ export const ProfileImportMenu: React.FC<ImportWaysProps> = ({ sheet, ...props }
 /** The same ways, in the open: what an empty tab offers under its main button. */
 export const ProfileImportWays: React.FC<ImportWaysProps & { skipGlobal?: boolean }> = ({ sheet, skipGlobal = false, ...props }) => {
   const ways = importWays(props).filter((way) => !(skipGlobal && way.id === "global"));
-  if (ways.length === 0) return null;
   return (
     <div role="group" aria-label="Import" className="mx-auto flex w-full max-w-[18rem] flex-col">
       {ways.map(({ id, label, Icon, run }) => (

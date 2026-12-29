@@ -3,7 +3,7 @@ use crate::daemon_index::testing::{remote, test_server};
 use crate::daemon_index::{BrowserTabs, EventBus, Services};
 use async_trait::async_trait;
 use fastify::{Fastify, Inject};
-use orq_api_5::api_pkg::{BrowserPointerButton, BrowserPointerKind};
+use orq_api_5::api_pkg::{BrowserKeyKind, BrowserNavAction, BrowserPointerButton, BrowserPointerKind, BrowserTouchKind, BrowserTouchPoint, BrowserViewportMode};
 use orq_auth_1::auth::testing::{TestAuthSessions, test_auth_sessions};
 use orq_root_2::browsers::{BrowserSink, DevtoolsEndpoint};
 use orq_root_3::broadcaster::{Broadcaster, Sink};
@@ -25,6 +25,9 @@ const TAB: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 struct OneTab {
     ended: Rc<Cell<usize>>,
     pointers: RefCell<Vec<(BrowserPointerKind, f64, f64, BrowserPointerButton, i64, i64)>>,
+    touches: RefCell<Vec<(BrowserTouchKind, Vec<BrowserTouchPoint>)>>,
+    /// The keys, navigations and viewports asked for.
+    others: Cell<usize>,
     devtools_port: Cell<Option<i64>>,
 }
 
@@ -40,6 +43,20 @@ impl BrowserTabs for OneTab {
     }
     fn dispatch_pointer(&self, _: &str, kind: BrowserPointerKind, x: f64, y: f64, button: BrowserPointerButton, modifiers: i64, clicks: i64) {
         self.pointers.borrow_mut().push((kind, x, y, button, modifiers, clicks));
+    }
+    fn dispatch_touch(&self, _: &str, kind: BrowserTouchKind, points: &[BrowserTouchPoint]) {
+        self.touches.borrow_mut().push((kind, points.to_vec()));
+    }
+    fn dispatch_key(&self, _: &str, _: BrowserKeyKind, _: &str, _: &str, _: Option<&str>, _: i64, _: Option<i64>) {
+        self.others.set(self.others.get() + 1);
+    }
+    async fn navigate(self: Rc<Self>, _: &str, _: BrowserNavAction, _: Option<&str>) -> Result<()> {
+        self.others.set(self.others.get() + 1);
+        Ok(())
+    }
+    async fn set_viewport(self: Rc<Self>, _: &str, _: BrowserViewportMode) -> Result<()> {
+        self.others.set(self.others.get() + 1);
+        Ok(())
     }
     async fn devtools_endpoint(self: Rc<Self>, _: &str) -> Result<DevtoolsEndpoint> {
         let port = self.devtools_port.get().ok_or_else(|| Error::new("not running"))?;
@@ -93,7 +110,7 @@ impl Listening {
     }
     async fn revoke(&self) {
         let session = self.auth.auth_sessions.verify(Some(&self.auth.token)).unwrap();
-        assert!(self.auth.auth_sessions.revoke(&session.id).await);
+        assert!(self.auth.auth_sessions.revoke(&session.id).await.unwrap());
     }
 }
 
@@ -130,6 +147,7 @@ async fn an_event_reaches_the_stream_until_its_session_is_revoked() {
     h.app.close().await.unwrap();
 }
 
+/// Also "a malformed frame on the browser socket is ignored" (websocket-plugin.test.ts).
 #[rt::test]
 async fn a_browser_client_gets_frames_and_drives_its_tab_until_revoked() {
     let tab = Rc::new(OneTab::default());
@@ -146,11 +164,29 @@ async fn a_browser_client_gets_frames_and_drives_its_tab_until_revoked() {
     assert!(binary);
     assert_eq!((frame[0], &frame[1..37], &frame[37..]), (1, TAB.as_bytes(), &b"jpeg"[..]));
 
-    client.send("not json").unwrap();
+    for ignored in ["not json", "null", "1"] {
+        client.send(ignored).unwrap();
+    }
+    let malformed = [json!({ "kind": "start" }), json!({ "kind": "move", "points": [null] }), json!({ "kind": "tap", "points": [] })];
+    for touch in malformed.into_iter().chain([json!({ "kind": "start", "points": [{ "x": 1, "y": 2 }] }), json!({ "kind": "end" })]) {
+        let mut frame = json!({ "t": "touch", "id": TAB });
+        frame.as_object_mut().unwrap().extend(touch.as_object().unwrap().clone());
+        client.send(json::stringify(&frame)).unwrap();
+    }
+    for unknown in [
+        json!({ "t": "pointer", "id": TAB, "kind": "tap", "x": 1, "y": 2, "button": "left" }),
+        json!({ "t": "key", "id": TAB, "kind": "press", "key": "a", "code": "KeyA", "text": "a" }),
+        json!({ "t": "nav", "id": TAB, "action": "stop" }),
+        json!({ "t": "viewport", "id": TAB, "mode": "tablet" }),
+    ] {
+        client.send(json::stringify(&unknown)).unwrap();
+    }
     client.send(json::stringify(&json!({ "t": "pointer", "id": TAB, "kind": "down", "x": 1.5, "y": 2, "button": "left", "modifiers": 0, "clickCount": 1 }))).unwrap();
     client.send(r#"{"t":"ping"}"#).unwrap();
     assert_eq!(next_json(&client).await, json!({ "t": "pong" }));
     assert_eq!(*tab.pointers.borrow(), [(BrowserPointerKind::Down, 1.5, 2.0, BrowserPointerButton::Left, 0, 1)]);
+    assert_eq!(*tab.touches.borrow(), [(BrowserTouchKind::Start, vec![BrowserTouchPoint { x: 1.0, y: 2.0 }]), (BrowserTouchKind::End, vec![])]);
+    assert_eq!(tab.others.get(), 0);
 
     let closed = client.closed();
     h.revoke().await;

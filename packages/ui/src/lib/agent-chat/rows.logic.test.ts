@@ -27,7 +27,7 @@ type TimelineRowsProjection
 } from "./rows.logic";
 import { EMPTY_HISTORY_ROWS,mergeTimelineRows } from "./history.logic";
 import { workEntryDisplayLabel } from "./presentation.logic";
-import { activity,message,resetBuilders,stamp } from "./test-helpers";
+import { activity,message,queuedDraft,resetBuilders,stamp } from "./test-helpers";
 
 beforeEach(() => {
   resetBuilders();
@@ -382,7 +382,7 @@ describe("compaction and changed-files rows", () => {
     assert.deepEqual(revertCounts(with_), { um1: 0 });
   });
 
-  it("offers a fork before a prompt only once its turn started (spec 2026-10-14 §6)", () => {
+  it("offers a fork before a prompt only once its turn started", () => {
     const items = [
       message("user", "answered", { id: "um1", createdAt: stamp(1) }),
       message("assistant", "done", { id: "am1", turnId: "t1", createdAt: stamp(2) }),
@@ -402,7 +402,7 @@ describe("compaction and changed-files rows", () => {
   });
 });
 
-describe("rewind to here — numbered by turn order (§5.5)", () => {
+describe("rewind to here — numbered by turn order", () => {
   const threeTurns = () => [
     message("user", "one", { id: "u1", createdAt: stamp(1) }),
     message("assistant", "a", { id: "a1", turnId: "t1", createdAt: stamp(2) }),
@@ -464,6 +464,17 @@ describe("rewind to here — numbered by turn order (§5.5)", () => {
       )
     ).rows;
     assert.deepEqual(revertCounts(rows), { u1: 0, c2: 2 });
+  });
+
+  it("only a bare /compact from the user, in any case and spacing, is left out of the rows", () => {
+    const texts = ["/compact", "  /COMPACT  ", "/Compact\n", "/compact please", "run /compact"];
+    const { rows } = deriveTimelineRowsWithState(
+      baseInput(entriesFrom([
+        ...texts.map((text, index) => message("user", text, { id: `u${index}`, createdAt: stamp(index) })),
+        message("assistant", "/compact", { id: "a1", turnId: "t1", createdAt: stamp(9) })
+      ]))
+    );
+    assert.deepEqual(rows.flatMap((row) => (row.kind === "message" ? [row.message.id] : [])), ["u3", "u4", "a1"]);
   });
 
   it("never offers it on a user row the provider's transcript wrote itself", () => {
@@ -608,26 +619,8 @@ describe("the live rows", () => {
     const rows = deriveTimelineRowsWithState(
       baseInput([], {
         queuedMessages: [
-          {
-            id: "q1",
-            text: "one",
-            attachments: [],
-            context: [],
-            interactionMode: "default",
-            queuedAfterToolActivityId: null,
-            holdUntilUserAction: false,
-            queuedAt: stamp(1)
-          },
-          {
-            id: "q2",
-            text: "two",
-            attachments: [],
-            context: [],
-            interactionMode: "default",
-            queuedAfterToolActivityId: null,
-            holdUntilUserAction: false,
-            queuedAt: stamp(2)
-          }
+          { ...queuedDraft("one"), id: "q1", queuedAt: stamp(1) },
+          { ...queuedDraft("two"), id: "q2", queuedAt: stamp(2) }
         ]
       })
     ).rows;
@@ -732,7 +725,7 @@ describe("a command's streamed output is the inside of its row", () => {
   });
 });
 
-describe("a timeline split into the history and the window (design 2026-09-23)", () => {
+describe("a timeline split into the history and the window", () => {
   /** Turn tR, still running: its prompt, a word from the agent, a call still in flight. */
   const running = () =>
     entriesFrom([
@@ -817,7 +810,7 @@ describe("a timeline split into the history and the window (design 2026-09-23)",
 });
 
 // ---------------------------------------------------------------------------
-// The compaction phase (§7.3)
+// The compaction phase
 // ---------------------------------------------------------------------------
 
 describe("the compaction phase", () => {
@@ -1118,7 +1111,7 @@ describe("a fold its rows time moves with the last row its clock reads (the stre
 });
 
 // ---------------------------------------------------------------------------
-// Goal markers (goals §8.4)
+// Goal markers
 // ---------------------------------------------------------------------------
 
 describe("goal marker rows", () => {
@@ -1374,7 +1367,7 @@ describe("a settled turn always shows the text it ended on", () => {
   });
 });
 
-describe("agent visuals — the visual row (spec 2026-10-14 §2.5)", () => {
+describe("agent visuals — the visual row", () => {
   const PAGE = "t1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
   const reference = { attachmentId: PAGE, title: "Revenue", height: 360 };
   const resultText = JSON.stringify({ htmlRender: reference, message: "Shown to the reader above your reply." });
@@ -1551,7 +1544,7 @@ describe("agent visuals — the visual row (spec 2026-10-14 §2.5)", () => {
 
 });
 
-describe("images in the chat — the image row (design 2026-11-10 §9)", () => {
+describe("images in the chat — the image row", () => {
   const FIRST = "t1-0f8fad5b-d9cb-469f-a165-70867728950e-png";
   const SECOND = "t1-1f8fad5b-d9cb-469f-a165-70867728950e-png";
   const imageRef = {
@@ -1714,7 +1707,7 @@ describe("images in the chat — the image row (design 2026-11-10 §9)", () => {
   });
 });
 
-describe("MCP Apps — the mcp-app row (spec 2026-10-14 §3)", () => {
+describe("MCP Apps — the mcp-app row", () => {
   const APP = "t1-1f8fad5b-d9cb-469f-a165-70867728950e-html";
   const reference = { attachmentId: APP, server: "charts", tool: "show_chart", resourceUri: "ui://charts/view" };
   /** The completed row of an MCP call whose app the adapter captured, per exposing provider. */
@@ -1727,7 +1720,7 @@ describe("MCP Apps — the mcp-app row (spec 2026-10-14 §3)", () => {
     grok: {
       itemType: "dynamic_tool_call",
       title: "charts__show_chart",
-      // As Task 1's Grok normaliser writes a `use_tool` end (fixture 32).
+      // As the Grok normaliser writes a `use_tool` end (fixture 32).
       data: {
         toolUseId: "call-1",
         vendorTool: "use_tool",

@@ -1,6 +1,6 @@
 /**
  * Codex adapter — routing notifications that belong to a COLLAB CHILD thread
- * (spec §4.5 Codex "Trap"; R3 finding 2).
+ * (Codex "Trap").
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexSessionRuntime.ts:1080-1131`
@@ -14,7 +14,7 @@
  * `thread/compacted` / `thread/archived` / repeat `thread/started` would
  * rewrite the parent's thread state.
  *
- * The spec's own warning is why the default is `"parent"` and not `"drop"`:
+ * A known trap is why the default is `"parent"` and not `"drop"`:
  *
  * > *Unknown child methods default to "pass to parent", not "drop" — two
  * > shipped bugs came from a catch-all.*
@@ -70,7 +70,7 @@ const CHILD_AGENT_EVENT_METHODS: ReadonlySet<string> = new Set([
  * notifications above that T3 drops, plus the two goal notifications,
  * which T3 does not map at all: a collab child has the goal tools too, a goal
  * it sets is announced on its own thread id, and the parent maps every goal
- * notification onto the thread's one goal (goals §6.2).
+ * notification onto the thread's one goal.
  */
 const CHILD_CHATTER_METHODS: ReadonlySet<string> = new Set([
   "item/agentMessage/delta",

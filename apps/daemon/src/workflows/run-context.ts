@@ -1,9 +1,12 @@
 // Automated workflows — the engine's pure helpers: limits, per-type timeouts, output capping,
-// the run views that cross the wire, the live inputs of a block, and a resumable wall-clock sleep
-// (spec §3.2, §5.8, §5.9).
+// the run views that cross the wire, and a resumable wall-clock sleep.
 
 import {
   WORKFLOW_LIMITS,
+  evaluateExpression,
+  nodeTemplateFields,
+  parseTemplate,
+  type Workflow,
   type WorkflowBlockRun,
   type WorkflowErrorCode,
   type WorkflowInputError,
@@ -46,6 +49,18 @@ export class EngineStoppedError extends Error {
 }
 
 /**
+ * Thrown by `setWaitingOn` when `run.json` could not be written: the executor must NOT go on to its
+ * side effect, which a restart would not find. The block fails, and may be retried. The gate host
+ * throws it too, for a gate's change it undid.
+ */
+export class WaitNotSavedError extends Error {
+  constructor(readonly detail: string) {
+    super(`The block's progress could not be saved: ${detail}`);
+    this.name = "WaitNotSavedError";
+  }
+}
+
+/**
  * `runChild` cannot tell whether this attempt's child run exists (its record unreadable, or one still
  * being started): the block fails `interrupted` and is never retried — a child is never started twice.
  */
@@ -60,36 +75,24 @@ export class ChildRunUnknownError extends Error {
 // Limits
 // ---------------------------------------------------------------------------
 
-interface EngineLimits {
-  maxConcurrentRuns: number;
-  maxConcurrentAgentBlocks: number;
-  maxConcurrentProcesses: number;
-  maxSubWorkflowDepth: number;
-  maxOutputBytes: number;
-  inlineOutputPreviewBytes: number;
-  /** Minimum spacing of `workflowRun.updated` per run (≤ 4/s). */
-  eventIntervalMs: number;
-  /** How long an ending run waits for blocks that ignore their abort before finalizing anyway. */
-  endingGraceMs: number;
-  /** How many recent runs `fromNodeId` searches for upstream outputs. */
-  seedSearchRuns: number;
-}
-
-export const DEFAULT_ENGINE_LIMITS: EngineLimits = {
+export const DEFAULT_ENGINE_LIMITS = {
   maxConcurrentRuns: WORKFLOW_LIMITS.maxConcurrentRuns,
   maxConcurrentAgentBlocks: WORKFLOW_LIMITS.maxConcurrentAgentBlocks,
   maxConcurrentProcesses: WORKFLOW_LIMITS.maxConcurrentProcesses,
   maxSubWorkflowDepth: WORKFLOW_LIMITS.maxSubWorkflowDepth,
   maxOutputBytes: WORKFLOW_LIMITS.maxOutputBytes,
   inlineOutputPreviewBytes: WORKFLOW_LIMITS.inlineOutputPreviewBytes,
+  /** Minimum spacing of `workflowRun.updated` per run (≤ 4/s). */
   eventIntervalMs: 250,
+  /** How long an ending run waits for blocks that ignore their abort before finalizing anyway. */
   endingGraceMs: 30_000,
+  /** How many recent runs `fromNodeId` searches for upstream outputs. */
   seedSearchRuns: 20
 };
 
 const MINUTE = 60_000;
 
-/** A block's timeout in ms, its type's default and maximum applied (§5.9). */
+/** A block's timeout in ms, its type's default and maximum applied. */
 export function blockTimeoutMs(node: WorkflowNode): number {
   const nodeMinutes = typeof node.timeoutMinutes === "number" && node.timeoutMinutes > 0 ? node.timeoutMinutes : undefined;
   switch (node.type) {
@@ -113,7 +116,7 @@ export function blockTimeoutMs(node: WorkflowNode): number {
     case "workflow":
       return nodeMinutes !== undefined ? nodeMinutes * MINUTE : Number.POSITIVE_INFINITY;
     case "gate":
-      // Exempt from the 5-minute default (spec 2026-11-10 §6.1): its phases carry their own deadlines.
+      // Exempt from the 5-minute default: its phases carry their own deadlines.
       return Number.POSITIVE_INFINITY;
     default:
       return (nodeMinutes ?? 5) * MINUTE;
@@ -218,6 +221,77 @@ export function outputPreview(value: unknown, maxBytes: number): string {
 }
 
 // ---------------------------------------------------------------------------
+// Secrets
+// ---------------------------------------------------------------------------
+
+/**
+ * Adds the secrets of a run above to those `union` redacts. A name both hold with different values
+ * keeps both (the ancestor's under a suffixed name).
+ */
+export function addParentSecrets(union: Record<string, string>, above: Readonly<Record<string, string>>): void {
+  for (const [name, value] of Object.entries(above)) {
+    let key = name;
+    for (let n = 1; Object.hasOwn(union, key) && union[key] !== value; n += 1) key = n === 1 ? `${name} (parent)` : `${name} (parent ${n})`;
+    union[key] = value;
+  }
+}
+
+/**
+ * The texts `template`'s filters make of a secret (`{{ secrets.X | upper }}`), each filter's own, by
+ * `X | upper`: a redactor of the raw values finds none of them. A text that `default` gives in place
+ * of an empty one is not a secret's.
+ */
+function filteredSecretTexts(template: string, secrets: Readonly<Record<string, string>>): Record<string, string> {
+  const texts: Record<string, string> = Object.create(null) as Record<string, string>;
+  const context = { nodes: {}, input: undefined, trigger: undefined, run: undefined, project: undefined, secrets };
+  for (const expr of parseTemplate(template).segments) {
+    if (expr.kind !== "expr" || expr.root !== "secrets") continue;
+    let name = String(expr.path[0]);
+    let { value } = evaluateExpression({ ...expr, filters: [] }, context);
+    for (const [index, filter] of expr.filters.entries()) {
+      if (typeof value !== "string" || value === "") break;
+      value = evaluateExpression({ ...expr, filters: expr.filters.slice(0, index + 1) }, context).value;
+      name += ` | ${filter.name}${filter.args.length > 0 ? `(${JSON.stringify(filter.args[0])})` : ""}`;
+      if (typeof value === "string") texts[name] = value;
+    }
+  }
+  return texts;
+}
+
+/** The expressions of `template` that filter a secret (`secrets.X | upper`), as written. */
+export function filteredSecretExpressions(template: string): string[] {
+  return parseTemplate(template).segments.flatMap((expr) =>
+    expr.kind === "expr" && expr.root === "secrets" && expr.filters.length > 0 ? [expr.source] : []
+  );
+}
+
+/**
+ * What a run of `workflow` redacts of its own: its secrets, and the texts its blocks' templates and
+ * `expressions` (`PersistedRun.secretExpressions`) make of them. Reads a damaged definition as far as it can.
+ */
+export function ownRedactSecrets(
+  workflow: Pick<Workflow, "nodes"> | undefined,
+  secrets: Readonly<Record<string, string>>,
+  expressions?: readonly string[]
+): Record<string, string> {
+  const own = Object.create(null) as Record<string, string>;
+  for (const node of Array.isArray(workflow?.nodes) ? workflow.nodes : []) {
+    for (const field of readableTemplateFields(node)) Object.assign(own, filteredSecretTexts(field.value, secrets));
+  }
+  for (const expression of Array.isArray(expressions) ? expressions : []) Object.assign(own, filteredSecretTexts(`{{ ${expression} }}`, secrets));
+  return Object.assign(own, secrets);
+}
+
+/** A stored block's template fields; none for one whose config cannot be read. */
+function readableTemplateFields(node: WorkflowNode): ReturnType<typeof nodeTemplateFields> {
+  try {
+    return nodeTemplateFields(node);
+  } catch {
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Views
 // ---------------------------------------------------------------------------
 
@@ -243,7 +317,7 @@ export function toRunSummary(run: PersistedRun): WorkflowRunSummary {
   if (run.tempProject !== undefined) summary.tempProject = structuredClone(run.tempProject);
   if (run.parentRunId !== undefined) summary.parentRunId = run.parentRunId;
   if (run.retryOf !== undefined) summary.retryOf = run.retryOf;
-  // gates (spec 2026-11-10 §6.2, §6.4)
+  // gates
   if (typeof run.pendingGates === "number" && run.pendingGates > 0) summary.pendingGates = run.pendingGates;
   if (typeof run.pendingPersonGates === "number" && run.pendingPersonGates > 0) summary.pendingPersonGates = run.pendingPersonGates;
   if (run.parked === true) summary.parked = true;
@@ -273,7 +347,7 @@ export function publicRun(run: PersistedRun): WorkflowRun {
     deadEdges: [...run.deadEdges]
   };
   if (run.finalOutput !== undefined) out.finalOutput = structuredClone(run.finalOutput);
-  // gates (spec 2026-11-10 §6)
+  // gates
   if (run.startedBy !== undefined) out.startedBy = structuredClone(run.startedBy);
   if (run.gates !== undefined) out.gates = structuredClone(run.gates);
   if (run.parkedMs !== undefined) out.parkedMs = run.parkedMs;
@@ -292,6 +366,17 @@ export function subWorkflowRevisionsOf(run: Pick<PersistedRun, "subWorkflows">):
   const out: Record<string, number> = {};
   for (const [id, workflow] of Object.entries(frozen)) if (typeof workflow?.revision === "number") out[id] = workflow.revision;
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** The top of a run's parent chain; a cycle ends at its last new run. */
+export function rootRun<R extends { readonly run: PersistedRun }>(run: R, parentOf: (run: R) => R | null | undefined): R {
+  let root = run;
+  const seen = new Set<string>([run.run.id]);
+  for (let parent = parentOf(root); parent && !seen.has(parent.run.id); parent = parentOf(root)) {
+    seen.add(parent.run.id);
+    root = parent;
+  }
+  return root;
 }
 
 export function isFinishedBlockStatus(status: WorkflowBlockRun["status"]): boolean {

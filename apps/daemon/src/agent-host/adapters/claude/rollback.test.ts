@@ -1,5 +1,5 @@
 /**
- * Rollback alignment (§4.5, §5.5) and the resume cursor (§4.1).
+ * Rollback alignment and the resume cursor.
  *
  * The rule under test is "refuse rather than guess": a fork rewrites every
  * uuid, so the retained turns are matched from the truncated end on deep-equal
@@ -21,7 +21,6 @@ import {
   isAnchorReachableAfterCompaction,
   isClaudeHumanTurnStart,
   mergeClaudeTurnBoundaries,
-  planClaudeRollback,
   planClaudeRollbackById,
   remapClaudeForkTurnBoundaries,
   type ClaudeHistoryMessage
@@ -85,63 +84,6 @@ describe("claude rollback — turn starts", () => {
       }),
       true
     );
-  });
-});
-
-describe("claude rollback — planning", () => {
-  const messages = [
-    user("t1", "first"),
-    assistant("a1", "ok"),
-    user("t2", "second"),
-    assistant("a2", "ok"),
-    user("t3", "third"),
-    assistant("a3", "ok")
-  ];
-
-  it("keeps the turns before the removed one and anchors on the last kept entry", () => {
-    const plan = planClaudeRollback({
-      messages,
-      boundaries: ["t1", "t2", "t3"],
-      numTurns: 1
-    });
-    assert.equal(plan.retainedCount, 2);
-    assert.deepEqual(plan.retainedBoundaries, ["t1", "t2"]);
-    assert.equal(plan.rollbackAt, "a2");
-    assert.equal(plan.firstRemoved, 4);
-  });
-
-  it("infers boundaries from history only when the turn counts agree", () => {
-    const plan = planClaudeRollback({
-      messages,
-      boundaries: [null, null, null],
-      numTurns: 1
-    });
-    assert.deepEqual(plan.retainedBoundaries, ["t1", "t2"]);
-
-    assert.throws(
-      () => planClaudeRollback({ messages, boundaries: [null, null], numTurns: 1 }),
-      /turn boundary is unavailable/
-    );
-  });
-
-  it("refuses when a boundary is missing from the history", () => {
-    assert.throws(
-      () => planClaudeRollback({ messages, boundaries: ["t1", "gone"], numTurns: 1 }),
-      /turn boundary is unavailable/i
-    );
-  });
-
-  it("refuses an empty history", () => {
-    assert.throws(
-      () => planClaudeRollback({ messages: [], boundaries: ["t1"], numTurns: 1 }),
-      /history is unavailable/i
-    );
-  });
-
-  it("returns no anchor when every turn is removed", () => {
-    const plan = planClaudeRollback({ messages, boundaries: ["t1", "t2", "t3"], numTurns: 3 });
-    assert.equal(plan.retainedCount, 0);
-    assert.equal(plan.rollbackAt, undefined);
   });
 });
 
@@ -438,20 +380,15 @@ describe("claude rollback — by turn id", () => {
 describe("claude resume cursor — a bad cursor means no resume, never an error", () => {
   const sessionId = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
 
-  it("accepts the minimal {threadId, resume} the §6.1 resume picker builds", () => {
+  it("accepts the minimal {threadId, resume} the resume picker builds", () => {
     // The host builds this shape in `orchestration/resume.ts`; a uuid-only
     // rule here would silently degrade a real resume into a fresh session.
     const built = resumeCursorFor("claude", "thread-1", sessionId);
     assert.deepEqual(readClaudeResumeCursor(built), { threadId: "thread-1", resume: sessionId });
-
-    // The picker's ids are not guaranteed to be uuids, only usable.
-    assert.deepEqual(readClaudeResumeCursor({ threadId: "t", resume: "conv_2026-09-21.01" }), {
-      threadId: "t",
-      resume: "conv_2026-09-21.01"
-    });
   });
 
   it("accepts every id the host's own resume rule accepts", () => {
+    // The picker's ids are not guaranteed to be uuids, only usable.
     for (const id of [sessionId, "conv_2026-09-21.01", "a", "a/b/c", "x.y-z_0"]) {
       assert.equal(readClaudeResumeCursor({ resume: id })?.resume, id, id);
     }
@@ -464,10 +401,10 @@ describe("claude resume cursor — a bad cursor means no resume, never an error"
       turnStartMessageIds: ["t1"]
     });
     // "one live session per thread, a resume cursor must never be advanced by
-    // two processes" (§3.1) is what this guard protects.
+    // two processes" is what this guard protects.
     assert.equal(readClaudeResumeCursor(cursor, "thread-2"), undefined);
     assert.ok(readClaudeResumeCursor(cursor, "thread-1"));
-    // A cursor that names no thread is still usable — the minimal §6.1 form
+    // A cursor that names no thread is still usable — the minimal form
     // may omit it.
     assert.ok(readClaudeResumeCursor({ resume: sessionId }, "thread-2"));
   });

@@ -3,33 +3,15 @@
 //! Archive listing (`/api/fs/archive`) and folder zips (`/api/fs/download` of a directory) for box projects: the same tools,
 //! arguments and parsers as the host (`archive.rs`, `zip.rs`), run in the box. The archive or folder never crosses the link whole: a
 //! listing returns text, a zip streams out of the tool's stdout.
-use orq_api_5::api_pkg::FsArchiveResponse;
+use orq_api_5::api_pkg::{BoxOs, FsArchiveResponse};
 use orq_boxes_1::boxes::contracts::{BoxExecOptions, BoxProcess};
 use orq_boxes_remote_1::boxes::remote::fs::exec::{BoxCommandOptions, BoxTools, box_tools, run_box_command};
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::BoxProjectFs;
-use orq_root_2::archive::{MAX_ENTRIES, TOOL_TIMEOUT_MS, parse_bsdtar, parse7z};
+use orq_root_2::archive::{ArchiveTool, ArchiveTools, MAX_ENTRIES, TOOL_TIMEOUT_MS, archive_list_args, archive_list_env, parse_archive_listing, pick_archive_tool};
 use orq_root_2::zip::{ZipTool, ZipToolKind, zip_argv};
 use rt::path::posix;
 use rt::{Result, buffer, str16};
 use std::rc::Rc;
-
-rt::string_enum! {
-    /// Which archive tool: its arguments and output format.
-    pub enum BoxArchiveToolKind { SevenZ = "7z", Bsdtar = "bsdtar" }
-}
-
-/// An archive tool of a box.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BoxArchiveTool {
-    pub bin: String,
-    pub kind: BoxArchiveToolKind,
-}
-
-/// The archive tool a box has, in the host's order of preference (7-Zip, then bsdtar).
-pub fn archive_tool_of(tools: &BoxTools) -> Option<BoxArchiveTool> {
-    let of = |bin: &Option<String>, kind| bin.clone().filter(|bin| !bin.is_empty()).map(|bin| BoxArchiveTool { bin, kind });
-    of(&tools.seven_zip, BoxArchiveToolKind::SevenZ).or_else(|| of(&tools.bsdtar, BoxArchiveToolKind::Bsdtar))
-}
 
 /// The zip-writing tool a box has, in the host's order of preference (bsdtar, zip, 7-Zip).
 pub fn zip_tool_of(tools: &BoxTools) -> Option<ZipTool> {
@@ -43,17 +25,16 @@ pub fn zip_tool_of(tools: &BoxTools) -> Option<ZipTool> {
 /// a tool that fails is a `supported: false` answer.
 pub async fn list_box_archive_entries(fs: &BoxProjectFs, path: &str) -> Result<FsArchiveResponse> {
     let unsupported = |tool: Option<&str>, reason: String| FsArchiveResponse { tool: tool.map(str::to_owned), reason: Some(reason), ..Default::default() };
-    let Some(BoxArchiveTool { bin, kind }) = archive_tool_of(&box_tools(fs).await?) else {
+    let tools = box_tools(fs).await?;
+    let tools = ArchiveTools { seven_zip: tools.seven_zip.as_deref(), bsdtar: tools.bsdtar.as_deref(), gnu_tar: tools.gnu_tar };
+    let Some(ArchiveTool { bin, kind }) = pick_archive_tool(path, tools) else {
         return Ok(unsupported(None, "No archive tool (7z/bsdtar) in the project's box.".to_owned()));
     };
     let box_path = fs.to_box(path)?;
-    let args = match kind {
-        BoxArchiveToolKind::SevenZ => vec!["l", "-slt", "-p", "--", &box_path],
-        BoxArchiveToolKind::Bsdtar => vec!["-tvf", &box_path],
-    };
     let options = BoxCommandOptions {
         command: bin.clone(),
-        args: args.into_iter().map(str::to_owned).collect(),
+        args: archive_list_args(kind, &box_path).into_iter().map(str::to_owned).collect(),
+        env: Some(archive_list_env(fs.connection.sys().os == BoxOs::Darwin).into()),
         timeout_ms: Some(TOOL_TIMEOUT_MS),
         max_stdout_bytes: Some(32 * 1024 * 1024),
         ..Default::default()
@@ -72,11 +53,7 @@ pub async fn list_box_archive_entries(fs: &BoxProjectFs, path: &str) -> Result<F
         };
         return Ok(unsupported(Some(&bin), reason));
     }
-    let stdout = buffer::to_utf8(&run.stdout);
-    let mut entries = match kind {
-        BoxArchiveToolKind::SevenZ => parse7z(&stdout),
-        BoxArchiveToolKind::Bsdtar => parse_bsdtar(&stdout),
-    };
+    let mut entries = parse_archive_listing(kind, &buffer::to_utf8(&run.stdout));
     let truncated = entries.len() > MAX_ENTRIES;
     entries.truncate(MAX_ENTRIES);
     Ok(FsArchiveResponse { supported: true, entries, truncated, tool: Some(bin), reason: None })

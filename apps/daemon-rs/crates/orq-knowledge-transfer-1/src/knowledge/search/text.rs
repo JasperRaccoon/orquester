@@ -1,8 +1,9 @@
 //! Port of apps/daemon/src/knowledge/search/text.ts
 //!
-//! Text helpers shared by BM25, chunking and snippets. Deterministic and dependency-free. Offsets and lengths are UTF-16 units.
+//! Text helpers shared by BM25, chunking and snippets. Deterministic. Offsets and lengths are UTF-16 units.
 use super::vector_index::VectorEntryText;
-use orq_api_5::api_pkg::KnowledgeEntryMeta;
+pub use rt::str16::one_line;
+use rt::json::{self, Value};
 use rt::{Regex, re, str16};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -20,6 +21,28 @@ static STOPWORDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     .split(' ')
     .collect()
 });
+
+/// A concept's type and name without case, accents or punctuation: finds a concept again when its id changed.
+pub fn concept_name_key(r#type: &str, name: &str) -> String {
+    let plain = re!(r"\p{M}", "gu").replace(&str16::nfkd(name), "").to_lowercase();
+    format!("{type}\0{}", str16::trim(&re!(r"[^\p{L}\p{N}]+", "gu").replace(&plain, " ")))
+}
+
+/// The text of a myKG node's attribute, plain or `{value, confidence}`; `None` when it has none (myKG writes nulls for unknown attributes).
+pub fn attribute_text(raw: &Value) -> Option<String> {
+    fn plain_text(value: &Value) -> Option<String> {
+        match value {
+            Value::Null | Value::Object(_) => None,
+            Value::String(text) => json::non_empty(Some(str16::trim(text))).map(str::to_owned),
+            Value::Number(_) | Value::Bool(_) => Some(json::string(value)),
+            Value::Array(values) => {
+                let parts: Vec<String> = values.iter().filter_map(plain_text).collect();
+                (!parts.is_empty()).then(|| parts.join(", "))
+            }
+        }
+    }
+    plain_text(raw.as_object().and_then(|raw| raw.get("value")).unwrap_or(raw))
+}
 
 /// A chunk of an entry body, as character offsets into it.
 pub use orq_knowledge_linking_1::knowledge::ports::KnowledgeVectorSpan as TextSpan;
@@ -39,6 +62,40 @@ pub fn tokenize(text: &str) -> Vec<String> {
         out.push(stem(word));
     }
     out
+}
+
+/// Lower case, without the accents of Latin, Greek and Cyrillic letters. The marks that spell other scripts (a vowel sign, a voiced kana) stay: without
+/// them two names would read the same.
+pub fn fold_accents(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let accent = |c: &char| matches!(c, '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}' | '\u{20d0}'..='\u{20f0}');
+    str16::nfkd(text).chars().filter(|c| !accent(c)).collect::<String>().to_lowercase()
+}
+
+/// The words of a [folded](fold_accents) text: runs of letters and digits of any script, with their marks. Latin letters and digits are words apart from
+/// another script's letters beside them ("tiktok" in "次にtiktokで").
+pub fn script_words(folded: &str) -> impl Iterator<Item = &str> {
+    let mut rest = folded;
+    std::iter::from_fn(move || {
+        let start = rest.find(|c| is(c, LETTER | NUMERIC))?;
+        let latin = rest[start..].starts_with(|c| is(c, LATIN | NUMERIC));
+        let same = |c| is(c, MARK) || (is(c, LETTER | NUMERIC) && is(c, LATIN | NUMERIC) == latin);
+        let end = rest[start..].find(|c| !same(c)).map_or(rest.len(), |length| start + length);
+        let word = &rest[start..end];
+        rest = &rest[end..];
+        Some(word)
+    })
+}
+
+pub fn is_spaceless(word: &str) -> bool {
+    word.chars().any(|c| is(c, SPACELESS))
+}
+
+/// Whether a word is too short to say what a name is about: under 3 letters, under 2 in a script without spaces ("広告").
+pub fn is_short_word(word: &str) -> bool {
+    str16::len(word) < if is_spaceless(word) { 2 } else { 3 }
 }
 
 fn stem(word: &str) -> String {
@@ -71,6 +128,8 @@ const NUMERIC: u16 = 1 << 2;
 const LOWER: u16 = 1 << 3;
 /// `\p{Lu}`
 const UPPER: u16 = 1 << 4;
+/// Letters of scripts that write no spaces between words.
+const SPACELESS: u16 = 1 << 8;
 /// Han, Hiragana, Katakana and Hangul.
 const CJK: u16 = 1 << 5;
 const LATIN: u16 = 1 << 6;
@@ -101,6 +160,14 @@ fn classes(c: char) -> u16 {
         (LOWER, re!(r"\p{Ll}", "u").test(text)),
         (UPPER, re!(r"\p{Lu}", "u").test(text)),
         (CJK, re!(r"[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]", "u").test(text)),
+        (
+            SPACELESS,
+            re!(
+                r"[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]",
+                "u"
+            )
+            .test(text),
+        ),
         (LATIN, re!(r"\p{Script=Latin}", "u").test(text)),
         (WELL_COVERED, re!(r"[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}]", "u").test(text)),
     ];
@@ -122,11 +189,6 @@ fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
         at = end;
         Some((start, &text[start..end]))
     })
-}
-
-/// `text.replace(/\s+/g, " ").trim()`.
-fn squash(text: &str) -> String {
-    words(text).map(|(_, word)| word).collect::<Vec<_>>().join(" ")
 }
 
 /// Bumped whenever [`embedding_header`] or [`embedding_passage`] changes: part of the vector cache key, so cached vectors are recomputed.
@@ -182,7 +244,7 @@ fn cap_tokens(text: &str, budget: f64) -> &str {
     str16::trim_end(&text[..end])
 }
 
-/// What [`embedding_header`] reads of an entry. A `&KnowledgeEntryMeta` or a `&VectorEntryText` converts into it.
+/// What [`embedding_header`] reads of an entry. A `&VectorEntryText` converts into it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EmbeddingHeaderFields<'a> {
     pub title: &'a str,
@@ -190,18 +252,13 @@ pub struct EmbeddingHeaderFields<'a> {
     pub handle: Option<&'a str>,
     pub kind: &'a str,
 }
-impl<'a> From<&'a KnowledgeEntryMeta> for EmbeddingHeaderFields<'a> {
-    fn from(meta: &'a KnowledgeEntryMeta) -> Self {
-        Self { title: &meta.title, author: meta.author.as_deref(), handle: meta.handle.as_deref(), kind: &meta.kind }
-    }
-}
 impl<'a> From<&'a VectorEntryText> for EmbeddingHeaderFields<'a> {
     fn from(entry: &'a VectorEntryText) -> Self {
         Self { title: &entry.title, author: entry.author.as_deref(), handle: entry.handle.as_deref(), kind: &entry.kind }
     }
 }
 
-/// The context line embedded with every chunk of an entry (retrieval spec, "Contextual chunks"): title, author and handle, kind, so a chunk
+/// The context line embedded with every chunk of an entry: title, author and handle, kind, so a chunk
 /// deep in a long article still carries what the article is. Collections are left out on purpose: relabelling never re-embeds. Capped at
 /// [`HEADER_TOKEN_BUDGET`] estimated tokens: a long byline and kind are cut first to a share of it, then the title to what is left.
 pub fn embedding_header<'a>(meta: impl Into<EmbeddingHeaderFields<'a>>) -> String {
@@ -210,14 +267,14 @@ pub fn embedding_header<'a>(meta: impl Into<EmbeddingHeaderFields<'a>>) -> Strin
         None | Some("") => String::new(),
         Some(handle) => format!("@{}", str16::trim(handle).trim_start_matches('@')),
     };
-    let author = meta.author.map(squash).unwrap_or_default();
+    let author = meta.author.map(one_line).unwrap_or_default();
     let who = [author, handle].into_iter().filter(|part| !part.is_empty() && part != "@").collect::<Vec<_>>().join(" ");
     let who = cap_tokens(&who, HEADER_WHO_TOKENS);
-    let kind = squash(meta.kind);
+    let kind = one_line(meta.kind);
     let by = if who.is_empty() { String::new() } else { format!("by {who}") };
     let rest: Vec<&str> = [by.as_str(), cap_tokens(&kind, HEADER_KIND_TOKENS)].into_iter().filter(|part| !part.is_empty()).collect();
     let rest_tokens = if rest.is_empty() { 0.0 } else { estimate_text_tokens(&format!("{HEADER_SEPARATOR}{}", rest.join(HEADER_SEPARATOR))) };
-    let title = squash(meta.title);
+    let title = one_line(meta.title);
     let title = cap_tokens(&title, HEADER_TOKEN_BUDGET - rest_tokens);
     [title].into_iter().chain(rest).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(HEADER_SEPARATOR)
 }
@@ -408,12 +465,12 @@ fn cut(text: String) -> String {
     if str16::len(&text) <= max {
         return text;
     }
-    let slice = str16::slice(&text, 0, max as i64 - 1);
-    let kept = match str16::last_index_of(&slice, " ") {
-        Some(space) if space as f64 > max as f64 * 0.6 => str16::slice(&slice, 0, space as i64),
-        _ => slice.clone(),
+    let slice = str16::head(&text, max - 1);
+    let kept = match str16::last_index_of(slice, " ") {
+        Some(space) if space as f64 > max as f64 * 0.6 => str16::head(slice, space),
+        _ => slice,
     };
-    format!("{}…", str16::trim_end(&kept))
+    format!("{}…", str16::trim_end(kept))
 }
 
 /// Sentence-ish pieces: lines, then sentence ends.
@@ -421,7 +478,7 @@ fn passages(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in re!(r"\n+").split(text) {
         for piece in re!(r"(?<=[.!?])\s+(?=\S)").split(line) {
-            let clean = squash(piece);
+            let clean = one_line(piece);
             if !clean.is_empty() {
                 out.push(clean);
             }
@@ -456,7 +513,7 @@ rt::string_enum! {
 }
 
 /// How well a passage answers a query: how many of its terms it holds (a term is a group of alternatives: its forms and synonyms, counted
-/// once; TS's lone string is a group of one), plus 2 for a stated duration when the query asks how long, or 0.5 for a stated number beside a
+/// once), plus 2 for a stated duration when the query asks how long, or 0.5 for a stated number beside a
 /// term it holds when the query asks how many.
 pub fn passage_score(text: &str, groups: &[Vec<String>], shape: Option<AnswerShape>) -> f64 {
     let tokens: HashSet<String> = tokenize(text).into_iter().collect();

@@ -1,30 +1,34 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/lifecycle.test.ts
 //!
-//! Lifecycle tests: the REAL adapter driven against a scripted mock peer launched through the REAL spawn path (spec §9).
+//! Lifecycle tests: the REAL adapter driven against a scripted mock peer launched through the REAL spawn path.
 //!
 //! Spawn failure, a bad binary, a version below the gate, a handshake timeout, an exit mid-turn, interrupt ordering with a pending approval,
-//! settle-as-cancel, lazy recovery after death, steering, resume, rollback and compaction all go through `create_grok_adapter`, `support/spawn.rs` and
+//! settle-as-cancel, steering, resume, rollback and compaction's refusal all go through `create_grok_adapter`, `support/spawn.rs` and
 //! the ACP peer: no stubs below the adapter's own seam.
 //!
 //! Nothing here sleeps: every wait is on an emitted event.
 use crate::assert_matches_re;
 use crate::support::{
-    LoggedMessages, Recorded, absent, adapter_context, index_of, is, model, of, path_env, runtime_event, system_home, text, turn_input,
+    LoggedMessages, Recorded, absent, index_of, is, model, of, path_env, runtime_event, system_home, text, turn_input,
 };
 use indexmap::IndexMap;
 use orq_agent_host_1::agent_host::services::{Ingestion, IngestionDrainOptions};
 use orq_agent_host_2::agent_host::session_tools::testing::{RecordingSessionTools, RecordingSessionToolsOptions, recording_session_tools};
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AgentAdapter, ApprovalResponseOptions, RefreshSnapshotInput, SendTurnInput, SendTurnResult, StartSessionInput, StopSessionOptions,
-    UserInputResponseOptions,
+    AdapterContext, AgentAdapter, ApprovalResponseOptions, RefreshSnapshotInput, RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput,
+    StopSessionOptions, UserInputResponseOptions,
 };
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
+use orq_agent_host_index_1::agent_host::boxes::testing::write_executable;
 use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, counter_id_gen, settle};
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::with_fork_handoff;
 use orq_agent_host_session_tools_2::agent_host::session_tools::SessionToolsHost;
 use orq_agent_host_store_1::agent_host::orchestration::resume::resume_cursor_for;
 use orq_agent_host_support_1::agent_host::support::lifeline::is_lifeline_watcher;
-use orq_agent_host_support_2::agent_host::support::leftover_processes_testing::observe_signals;
+use orq_agent_host_support_2::agent_host::support::leftover_processes_testing::{
+    GrokMockLeftovers, grok_mock_leftovers, is_running, kill_processes_with, observe_signals, processes_with,
+};
 use orq_agent_host_support_2::agent_host::support::leftover_work::read_leftover_work;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, AgentGoal, ApprovalDecision, MAX_TURN_INPUT_CHARS, ProviderSession, RuntimeMode};
 use orq_html_preview_1::agent_host::adapters::grok::create_grok_adapter;
@@ -56,7 +60,7 @@ struct RigOptions {
     env: Vec<(&'static str, String)>,
     /// Share another rig's `leftover-work.json`: a later host of the same thread.
     leftover_work: Option<String>,
-    /// The host's session-tool service (design 2026-10-14 §1); absent: none registered.
+    /// The host's session-tool service; absent: none registered.
     session_tools: Option<Rc<dyn SessionToolsHost>>,
 }
 
@@ -200,9 +204,7 @@ impl Rig {
 /// Kill what a test left alive, so nothing outlives the suite, a failed one's included.
 impl Drop for Rig {
     fn drop(&mut self) {
-        for pid in processes_with("GROK_RIG_MARK", &self.mark) {
-            let _ = kill(pid, SIGKILL);
-        }
+        kill_processes_with(&format!("GROK_RIG_MARK={}", self.mark));
     }
 }
 
@@ -257,8 +259,8 @@ fn ends(events: &[Value]) -> Value {
     let ends = events.iter().filter(|event| is("item.completed")(event) || is("task.completed")(event));
     ends.map(|event| json!([event["type"], event.get("itemId").unwrap_or(&event["payload"]["taskId"])])).collect()
 }
-/// Every adapter's teardown closes calls before tasks (AGENTS.md, "A running state never outlives its process"): a background shell's call closes before
-/// its task.
+/// Every adapter's teardown closes calls before tasks (`apps/daemon/src/agent-host/README.md`, "A running state never outlives its process"): a background
+/// shell's call closes before its task.
 fn open_work_ends() -> Value {
     json!([["item.completed", "call-open-1"], ["task.completed", "task-bg-1"]])
 }
@@ -313,7 +315,7 @@ async fn a_handshake_that_never_answers_times_out() {
     tokio::time::resume();
     assert_matches_re!(opening.await.unwrap_err().message(), "initialize: timed out after 30000ms");
     // The timed-out real CLI is gone before start rejects.
-    let cli = processes_with("GROK_RIG_MARK", &r.mark).into_iter().map(cmdline_of);
+    let cli = processes_with(&format!("GROK_RIG_MARK={}", r.mark)).into_iter().map(|(_, cmdline)| cmdline);
     let cli: Vec<String> = cli.filter(|command| command.contains("mock-grok.mjs") && !is_lifeline_watcher(command)).collect();
     assert_eq!(cli, NO_ROWS);
     assert_eq!(lifecycle_rows(&r.drained().await), NO_ROWS, "the timeout is the report, never a crash");
@@ -387,14 +389,14 @@ async fn an_autocompact_limit_is_the_processs_threshold() {
     // A `grok` that answers the probe's one-shot commands and hands the rest to the mock ACP peer.
     let dir = temp_dir("grok-limit-");
     let answers = "  --version) echo \"grok 1.0.77 (abc) [stable]\"; exit 0 ;;\n  models*|*inspect*) exit 1 ;;";
-    let bin = dir.write("grok", format!("#!/bin/sh\ncase \"$*\" in\n{answers}\nesac\nexec \"{}\" \"$@\"\n", mock()));
-    fs::chmod(&bin, 0o755).unwrap();
+    let bin = dir.join("grok");
+    write_executable(&bin, &format!("#!/bin/sh\ncase \"$*\" in\n{answers}\nesac\nexec \"{}\" \"$@\"\n", mock()));
     let r = rig_with(RigOptions { bin: Some(Some(bin)), ..Default::default() }).await;
     let limits = IndexMap::from([("grok-4.6".to_owned(), 300_000)]);
     r.open(StartSessionInput { auto_compact_limits: Some(limits), ..r.input() }).await.unwrap();
-    let own = processes_with("GROK_RIG_MARK", &r.mark);
-    let limited = processes_with("GROK_AUTO_COMPACT_THRESHOLD_PERCENT", "60");
-    assert!(limited.iter().any(|pid| own.contains(pid)), "300k of the catalogue's 500k, before any probe ran");
+    let own = processes_with(&format!("GROK_RIG_MARK={}", r.mark));
+    let limited = processes_with("GROK_AUTO_COMPACT_THRESHOLD_PERCENT=60");
+    assert!(limited.iter().any(|(pid, _)| own.iter().any(|(own, _)| own == pid)), "300k of the catalogue's 500k, before any probe ran");
     r.turn("hi").await;
     let metered = r.events.first("thread.token-usage.updated").await;
     assert_eq!(metered["payload"]["usage"]["maxTokens"], 500_000);
@@ -402,12 +404,9 @@ async fn an_autocompact_limit_is_the_processs_threshold() {
     r.dispose().await;
 }
 
-/// the session's own catalog: its live commands and the skills `grok inspect` lists under its env (Agent Profiles composer)
-#[rt::test]
-async fn the_sessions_own_catalog() {
-    // A `grok` that answers `inspect` itself (skills under the env's GROK_HOME, so the test sees the session's own env was used) and hands everything
-    // else to the mock ACP peer.
-    let dir = temp_dir("grok-catalog-");
+/// A `grok` that answers `inspect` itself (skills under the env's GROK_HOME, so a test sees the session's own env was used) and hands everything
+/// else to the mock ACP peer.
+fn inspecting_grok(dir: &TempDir) -> String {
     let skills = r#"{"skills":[{"name":"profile-skill","description":"Mine","source":{"type":"user","path":"%s/skills/s1/SKILL.md"}}]}"#;
     let lines = [
         "#!/bin/sh".to_owned(),
@@ -420,8 +419,16 @@ async fn the_sessions_own_catalog() {
         format!(r#"exec "{}" "{}" "$@""#, node_path(), mock()),
         String::new(),
     ];
-    let bin = dir.write("grok", lines.join("\n"));
-    fs::chmod(&bin, 0o755).unwrap();
+    let bin = dir.join("grok");
+    write_executable(&bin, &lines.join("\n"));
+    bin
+}
+
+/// the session's own catalog: its live commands and the skills `grok inspect` lists under its env (Agent Profiles composer)
+#[rt::test]
+async fn the_sessions_own_catalog() {
+    let dir = temp_dir("grok-catalog-");
+    let bin = inspecting_grok(&dir);
     let r = rig_with(RigOptions { bin: Some(Some(bin)), env: vec![("GROK_HOME", dir.join("home"))], ..Default::default() }).await;
     assert_eq!(r.adapter.session_catalog("t1").await.unwrap(), None, "no session");
     r.start().await;
@@ -433,12 +440,44 @@ async fn the_sessions_own_catalog() {
     let snapshot_names = names(&snapshot["slashCommands"]);
     assert!(live(&snapshot_names), "{snapshot_names:?}");
     assert!(!refused(&snapshot_names), "{snapshot_names:?}");
+    // A project's overlay wins over the machine list in the composer: it names the same commands.
+    let in_project = RefreshSnapshotInput { cwd: Some(r.cwd.clone()), ..Default::default() };
+    let in_project = json::to_value(&r.adapter.refresh_snapshot(in_project).await.unwrap());
+    let overlays = in_project["workspaceSnapshots"].as_array().unwrap();
+    assert_eq!(overlays.len(), 1);
+    assert_eq!((&overlays[0]["cwd"], &overlays[0]["slashCommands"]), (&json!(r.cwd), &snapshot["slashCommands"]));
     let catalog = json::to_value(&r.adapter.session_catalog("t1").await.unwrap().expect("a catalog"));
     let catalog_names = names(&catalog["slashCommands"]);
     assert!(live(&catalog_names), "{catalog_names:?}");
     assert!(!refused(&catalog_names), "the refused names stay out");
     let path = dir.join("home/skills/s1/SKILL.md");
     assert_eq!(catalog["skills"], json!([{ "name": "profile-skill", "path": path, "enabled": true, "scope": "user", "description": "Mine" }]));
+    r.dispose().await;
+}
+
+/// a project's menu offers the commands of its own chat, not of another project's
+#[rt::test]
+async fn a_projects_menu_offers_the_commands_of_its_own_chat() {
+    let dir = temp_dir("grok-projects-");
+    let r = rig_with(RigOptions { bin: Some(Some(inspecting_grok(&dir))), ..Default::default() }).await;
+    for (thread_id, command) in [("t1", "deploy-a"), ("t2", "deploy-b")] {
+        let cwd = join(&[&r.cwd, thread_id]);
+        let commands = join(&[&cwd, ".grok", "commands"]);
+        fs::mkdir(&commands, MkdirOptions::RECURSIVE).unwrap();
+        fs::write_file(&join(&[&commands, &format!("{command}.md")]), "Deploy.").unwrap();
+        r.open(StartSessionInput { thread_id: thread_id.to_owned(), cwd: cwd.clone(), ..r.input() }).await.unwrap();
+        r.events.wait_for(|event| is("session.state.changed")(event) && event["threadId"] == thread_id, "ready").await;
+        r.adapter.refresh_snapshot(RefreshSnapshotInput { cwd: Some(cwd), ..Default::default() }).await.unwrap();
+    }
+    let snapshot = r.adapter.refresh_snapshot(RefreshSnapshotInput::default()).await.unwrap();
+    let mut offered: Vec<(String, Vec<String>)> = Vec::new();
+    for overlay in snapshot.workspace_snapshots.unwrap() {
+        let names = overlay.slash_commands.into_iter().map(|command| command.name);
+        offered.push((overlay.cwd, names.filter(|name| name.starts_with("deploy-")).collect()));
+    }
+    offered.sort();
+    let expected = [("t1", "deploy-a"), ("t2", "deploy-b")].map(|(thread, command)| (join(&[&r.cwd, thread]), vec![command.to_owned()]));
+    assert_eq!(offered, expected);
     r.dispose().await;
 }
 
@@ -608,8 +647,9 @@ async fn compaction_is_refused_while_a_turn_runs() {
 async fn rollback_validates_first_and_then_refuses() {
     let r = rig("happy").await;
     r.start().await;
-    assert_matches_re!(r.adapter.rollback_thread("t1", 0, None).await.unwrap_err().message(), "integer >= 1");
-    let refused = r.adapter.rollback_thread("t1", 2, None).await.unwrap_err();
+    let target = RollbackTarget { first_removed_turn_id: "t".to_owned(), dropped_turn_ids: vec!["t".to_owned()], retained_turn_ids: vec![] };
+    assert_matches_re!(r.adapter.rollback_thread("t1", 0, target.clone()).await.unwrap_err().message(), "integer >= 1");
+    let refused = r.adapter.rollback_thread("t1", 2, target).await.unwrap_err();
     assert_matches_re!(refused.message(), "do not support provider-side conversation rollback");
     r.dispose().await;
 }
@@ -663,21 +703,18 @@ async fn the_input_guard_bounds_the_typed_text() {
     r.dispose().await;
 }
 
-/// readThread returns the turns the adapter actually observed
+/// readThread returns the turns session/load replayed, never one this process ran
 #[rt::test]
-async fn read_thread_returns_the_turns_observed() {
+async fn read_thread_returns_the_replayed_turns() {
     let r = rig("happy").await;
-    r.start().await;
-    let first = r.turn("one").await;
+    let cursor = resume_cursor_for(AgentAdapterId::Grok, "t1", MOCK_SESSION);
+    r.open(StartSessionInput { resume_cursor: Some(cursor), ..r.input() }).await.unwrap();
+    r.turn("one").await;
     r.turn_end().await;
     let snapshot = r.adapter.read_thread("t1").await.unwrap();
     assert_eq!(snapshot.thread_id, "t1");
-    assert_eq!(snapshot.turns.len(), 1);
-    assert_eq!(snapshot.turns[0].id, first);
-    let item = json::to_value(&snapshot.turns[0].items[0]);
-    assert_eq!(item["stopReason"], "end_turn");
-    // The provider's OWN prompt id, resolved from `_x.ai/queue/changed`.
-    assert_eq!(item["providerPromptId"], "prompt-1");
+    let items: Vec<_> = snapshot.turns.iter().map(|turn| json::to_value(&turn.items)).collect();
+    assert_eq!(items, [json!([{ "kind": "user_message", "text": "earlier" }])]);
     r.dispose().await;
 }
 
@@ -732,10 +769,8 @@ async fn a_steer_closes_the_call_its_cancel_cut() {
 /// a steer closes the cancelled prompt's bubble: the steered reply is a new assistant item
 #[rt::test]
 async fn a_steer_closes_the_cancelled_prompts_bubble() {
-    // ACP's `agent_message_chunk` names no message, so the normaliser's segment is the only thing that tells two prompts' text apart. A steer re-opened
-    // the stream without closing that segment, so the steered reply streamed into the bubble the cancelled prompt was writing: one "oneDONE" message,
-    // which keeps its first position and so rendered ABOVE the user's steer. T3 closes the active segment on every prompt dispatch
-    // (`AcpSessionRuntime.ts:1033-1034`).
+    // ACP's `agent_message_chunk` names no message, so the normaliser's segment alone separates two prompts' text: unclosed, the steered reply joins the
+    // cancelled prompt's bubble ("oneDONE"), above the user's steer.
     let r = rig("steer").await;
     r.start().await;
     let first = r.turn("count to twenty").await;
@@ -802,7 +837,7 @@ async fn a_late_chunk_of_the_cancelled_prompt_stays_in_its_bubble() {
 /// Stop with NO active turn is session-scoped: live background work is closed
 #[rt::test]
 async fn stop_with_no_active_turn_closes_background_work() {
-    // R6 #1 / §6.2. The turn settles while a background shell keeps running, so §7.6 still shows Stop and the client posts an interrupt with no turnId.
+    // The turn settles while a background shell keeps running, so the client still shows Stop and the client posts an interrupt with no turnId.
     // An early return here leaves the work running and the client's `stopping` flag stuck, because `backgroundLiveness` never drops to null.
     let r = rig("background").await;
     r.start().await;
@@ -1027,6 +1062,22 @@ async fn a_wakes_question_rides_no_turn() {
     r.dispose().await;
 }
 
+/// a question without questions is refused, and an approval without its params still gets a card
+#[rt::test]
+async fn a_question_without_questions_is_refused_and_a_bare_approval_gets_a_card() {
+    let r = rig("bare-requests").await;
+    r.start().await;
+    let turn_id = r.turn("go").await;
+    let opened = r.events.first("request.opened").await;
+    assert_eq!(opened["payload"]["args"], json!({}));
+    r.decide(&opened, ApprovalDecision::Accept, ApprovalResponseOptions::default()).await;
+    r.end_of(&turn_id).await;
+    let answers = json!([{ "code": -32602, "message": "no answerable questions in the request" }, { "outcome": { "outcome": "cancelled" } }]);
+    assert_eq!(json::parse(&turn_text(&r.events.all(), &turn_id)).unwrap(), answers);
+    assert!(!r.events.has(is("user-input.requested")));
+    r.dispose().await;
+}
+
 /// a subagent's child session's question rides no turn, as Codex's does
 #[rt::test]
 async fn a_child_sessions_question_rides_no_turn() {
@@ -1158,8 +1209,8 @@ async fn supervised_a_self_resolving_cli_is_told_once() {
 
 /// auto-accept-edits: a permission answered without a card raises no support_permission advisory
 ///
-/// A-I1: a request answered without a card is still the CLI asking; the interaction it opens and resolves around that answer (fixtures 09a, 33) is not
-/// the `support_permission` symptom.
+/// `--permission-mode acceptEdits` still asks: the adapter is what honours the mode. The interaction the CLI opens and resolves around that answer
+/// (fixtures 09a, 33) is not the `support_permission` symptom.
 #[rt::test]
 async fn a_request_answered_without_a_card_raises_no_advisory() {
     let r = rig_with(RigOptions { scenario: "permission", session_tools: Some(session_tools()), ..Default::default() }).await;
@@ -1168,7 +1219,7 @@ async fn a_request_answered_without_a_card_raises_no_advisory() {
     assert_eq!(r.outcome().await["payload"]["state"], "completed");
     let events = r.drained().await;
     assert!(!has(&events, "request.opened"), "answered without a card");
-    assert_eq!(advisories(&events), 0);
+    assert_eq!(advisories(&events), 0, "a request answered without a card is still the CLI asking");
     r.dispose().await;
 }
 
@@ -1184,31 +1235,12 @@ async fn send_turn_refuses_always_approve() {
     r.dispose().await;
 }
 
-// What the CLI leaves behind (AGENTS.md, "What a Grok CLI starts outlives it"; Grok fixtures README observations 48 and 55)
+// What the CLI leaves behind (Grok fixtures README observations 48 and 55)
 //
 // The real CLI starts its MCP servers and background shells in sessions of their own, so a stop's group signal reaches the CLI alone and they outlive it,
 // reparented to init. The mock's `leftover` scenarios do the same: a helper (`sleep 301`, an MCP server's stand-in) before `session/new` answers, and
 // during the turn a shell (`sh -c 'sleep 302 & …'`) whose member `sleep 302` stays in its session while `sleep 303` daemonizes into one of its own. They
 // are found by the launch marker they inherited and the sessions recorded while the CLI lived, never by the parent chain they lost.
-
-fn proc_file(pid: i64, file: &str) -> Option<String> {
-    fs::read_file(&format!("/proc/{pid}/{file}")).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-}
-/// Whether `pid` is a live (non-zombie) process.
-fn is_running(pid: i64) -> bool {
-    let state = proc_file(pid, "stat").and_then(|stat| stat[stat.rfind(')')? + 2..].chars().next());
-    state.is_some_and(|state| state != 'Z' && state != 'X')
-}
-/// `/proc/<pid>/cmdline`, NUL-separated; `""` for a process gone or unreadable.
-fn cmdline_of(pid: i64) -> String {
-    proc_file(pid, "cmdline").unwrap_or_default()
-}
-/// Every live process whose environment carries `name=value`; none where there is no `/proc`.
-fn processes_with(name: &str, value: &str) -> Vec<i64> {
-    let entry = format!("{name}={value}");
-    let pids = fs::readdir("/proc").unwrap_or_default().into_iter().filter_map(|entry| entry.parse::<i64>().ok()).filter(|pid| *pid > 1);
-    pids.filter(|pid| proc_file(*pid, "environ").is_some_and(|environ| environ.split('\0').any(|it| it == entry)) && is_running(*pid)).collect()
-}
 
 #[cfg(target_os = "linux")]
 mod leftover_work {
@@ -1223,27 +1255,8 @@ mod leftover_work {
     }
 
     /// What the rig's launch left running, by role.
-    #[derive(Debug, Default)]
-    struct Leftovers {
-        helper: Vec<i64>,
-        shell: Vec<i64>,
-        member: Vec<i64>,
-        daemon: Vec<i64>,
-    }
-    fn leftovers(r: &Rig) -> Leftovers {
-        let mut found = Leftovers::default();
-        for pid in processes_with("GROK_RIG_MARK", &r.mark) {
-            let cmdline = cmdline_of(pid);
-            let argv: Vec<&str> = cmdline.split('\0').filter(|arg| !arg.is_empty()).collect();
-            match argv.join(" ").as_str() {
-                "sleep 301" => found.helper.push(pid),
-                "sleep 302" => found.member.push(pid),
-                "sleep 303" => found.daemon.push(pid),
-                line if argv.first() == Some(&"sh") && line.contains("sleep 302 &") => found.shell.push(pid),
-                _ => {}
-            }
-        }
-        found
+    fn leftovers(r: &Rig) -> GrokMockLeftovers {
+        grok_mock_leftovers(&r.mark)
     }
     const NOTHING: [i64; 0] = [];
 
@@ -1384,7 +1397,7 @@ mod leftover_work {
     }
 
     /// A card open while the shell's task runs, in a CLI that exits once the card is answered.
-    async fn rig_that_exits_on_its_answer() -> (Rig, Value, Leftovers) {
+    async fn rig_that_exits_on_its_answer() -> (Rig, Value, GrokMockLeftovers) {
         let r = rig("leftover-question-exit").await;
         r.start().await;
         r.turn("go").await;
@@ -1503,7 +1516,7 @@ mod leftover_work {
         let unknown = json!({ "schemaVersion": 1, "sessionId": "01a0c19e-0000-7000-8000-000000000000" });
         let error = r.open(StartSessionInput { resume_cursor: Some(unknown), ..r.input() }).await.unwrap_err();
         assert_matches_re!(error.message(), "Path not found");
-        assert_eq!(processes_with("GROK_RIG_MARK", &r.mark), NOTHING, "nothing of the launch is left running");
+        assert_eq!(processes_with(&format!("GROK_RIG_MARK={}", r.mark)), [], "nothing of the launch is left running");
         r.dispose().await;
     }
 
@@ -1537,15 +1550,15 @@ mod leftover_work {
         assert_eq!(leftovers(&r).helper.len(), 1, "the helper runs");
         // The marked processes running the mock: the CLI itself, and the host-death lifeline's watcher (`support/lifeline.rs`), a child of the CLI that
         // keeps the wrapper's argv.
-        let mock = processes_with("GROK_RIG_MARK", &r.mark).into_iter().filter(|pid| cmdline_of(*pid).contains("mock-grok.mjs"));
-        let (watchers, cli): (Vec<i64>, Vec<i64>) = mock.partition(|pid| is_lifeline_watcher(&cmdline_of(*pid)));
+        let mock = processes_with(&format!("GROK_RIG_MARK={}", r.mark)).into_iter().filter(|(_, cmdline)| cmdline.contains("mock-grok.mjs"));
+        let (watchers, cli): (Vec<_>, Vec<_>) = mock.partition(|(_, cmdline)| is_lifeline_watcher(cmdline));
         assert_eq!(cli.len(), 1, "the CLI runs");
         assert_eq!(watchers.len(), 1, "with its lifeline watcher");
-        kill(cli[0], SIGKILL).unwrap();
+        kill(cli[0].0, SIGKILL).unwrap();
         opening.await.unwrap_err();
         assert_eq!(leftovers(&r).helper, NOTHING, "its exit swept the helper it booted");
         // The host lives: the CLI's exit released the watcher, which goes by itself.
-        gone(watchers[0]).await;
+        gone(watchers[0].0).await;
         assert_eq!(lifecycle_rows(&r.events.all()), NO_ROWS, "the open's rejection is its whole report");
         r.dispose().await;
     }
@@ -1564,7 +1577,7 @@ fn mock_replayed_goal() -> Value {
 /// goals: live goal frames on every private-channel spelling become goal rows, never warnings
 #[rt::test]
 async fn goals_live_goal_frames_become_goal_rows() {
-    // Goals §6.3 item 1, through the real peer: the mock sends the goal's frames on `_x.ai/session_notification`, bare `x.ai/session_notification` and
+    // through the real peer: the mock sends the goal's frames on `_x.ai/session_notification`, bare `x.ai/session_notification` and
     // (live, not a replay) `_x.ai/session/update`.
     let r = rig("goal").await;
     r.start().await;
@@ -1619,6 +1632,16 @@ async fn goals_a_load_restores_the_goal_once() {
     r.dispose().await;
 }
 
+/// a loaded session writes no meter reading of its own: the thread's last one stands
+#[rt::test]
+async fn a_loaded_session_writes_no_meter_reading() {
+    let r = rig("goal").await;
+    let cursor = json!({ "schemaVersion": 1, "sessionId": MOCK_SESSION });
+    r.open(StartSessionInput { resume_cursor: Some(cursor), ..r.input() }).await.unwrap();
+    assert_eq!(of(&r.drained().await, "thread.token-usage.updated"), Vec::<Value>::new());
+    r.dispose().await;
+}
+
 /// goals: a fresh session (session/new) clears the unfinished goal the thread still shows
 #[rt::test]
 async fn goals_a_fresh_session_clears_the_unfinished_goal() {
@@ -1634,11 +1657,10 @@ async fn goals_a_fresh_session_clears_the_unfinished_goal() {
     r.dispose().await;
 }
 
-// A card nobody answered is settled ONCE (final fix wave, item 2)
+// A card nobody answered is settled ONCE
 //
-// Every teardown path resolved the parked card's deferred AND emitted its resolution, and the handler awaiting that deferred then emitted another: two
-// closing rows for one card, the second of an exit landing after `session.exited`. One emitter per card now, at the moment it is settled; a card nobody
-// answered is marked `withdrawn`, which ingestion writes as the host's own "Request cancelled" / "Question cancelled".
+// One emitter per card, at the moment it is settled, before `session.exited`. A card nobody answered is marked `withdrawn`, which ingestion writes as the
+// host's own "Request cancelled" / "Question cancelled".
 
 /// stopSession with a parked approval settles it once, as nobody's answer
 #[rt::test]
@@ -1697,7 +1719,7 @@ async fn an_exit_settles_a_parked_question_once() {
     r.dispose().await;
 }
 
-// Account failures carry a structured reason (workflows §5.4)
+// Account failures carry a structured reason
 
 /// The one `runtime.error` a prompt ends with.
 async fn failure_of(scenario: &'static str, env: Vec<(&'static str, String)>, until: &'static str) -> Value {
@@ -1735,7 +1757,91 @@ async fn a_failed_prompts_message_names_its_reason() {
     assert_eq!(error["reason"], "auth");
 }
 
-// Session tools (design 2026-10-14 §1)
+/// a prompt a steer superseded that answers with ${failure} does not fail the steered turn
+#[rt::test]
+async fn a_superseded_prompts_failure_does_not_fail_the_steered_turn() {
+    let failures: [&[(&'static str, &str)]; 3] = [
+        &[("GROK_MOCK_PROMPT_ERROR_MESSAGE", "Prompt failed")],
+        &[("GROK_MOCK_STOP_REASON", "rate_limit")],
+        &[("GROK_MOCK_STOP_REASON", "rate_limit"), ("GROK_MOCK_NO_PROMPT_COMPLETE", "1")],
+    ];
+    for failure in failures {
+        let env = failure.iter().map(|(name, value)| (*name, (*value).to_owned())).collect();
+        let r = rig_with(RigOptions { scenario: "steer-tail", env, ..Default::default() }).await;
+        r.start().await;
+        let turn_id = r.turn("count").await;
+        r.events.first("content.delta").await;
+        r.turn("no, say DONE").await;
+        let completed = r.turn_end().await;
+        let events = r.drained().await;
+        assert_eq!(completed["turnId"], turn_id);
+        assert_eq!(completed["payload"]["state"], "completed");
+        assert!(!has(&events, "runtime.error"), "{failure:?}");
+        r.dispose().await;
+    }
+}
+
+/// a prompt ${cut} cut before any frame named it does not fail the open turn with its usage limit
+#[rt::test]
+async fn a_prompt_cut_before_any_frame_named_it_does_not_fail_the_open_turn() {
+    // (Stop instead of steer, a late queue frame names the cut prompt first)
+    for (stop, late_queue) in [(false, false), (false, true), (true, false)] {
+        let mut env = vec![("GROK_MOCK_STOP_REASON", "rate_limit".to_owned())];
+        if late_queue {
+            env.push(("GROK_MOCK_LATE_QUEUE", "1".to_owned()));
+        }
+        let r = rig_with(RigOptions { scenario: "cut-unseen", env, ..Default::default() }).await;
+        r.start().await;
+        r.turn("count").await;
+        if stop {
+            r.interrupt().await;
+        }
+        let open = r.turn("no, say DONE").await;
+        let ended = |event: &Value| is("turn.completed")(event) && event["payload"]["state"] != "interrupted";
+        let completed = r.events.wait_for(ended, "the open turn's end").await;
+        let events = r.drained().await;
+        assert_eq!(completed["turnId"], open);
+        assert_eq!(completed["payload"]["state"], "completed");
+        assert!(!has(&events, "runtime.error"), "stop {stop}, late queue {late_queue}");
+        r.dispose().await;
+    }
+}
+
+/// a failed prompt's error goes out before the turn of the CLI's own waiting prompt opens
+#[rt::test]
+async fn a_failed_prompts_error_goes_out_before_the_waiting_wakes_turn_opens() {
+    let env = vec![("GROK_MOCK_WAKE_CHUNKS", "2".to_owned()), ("GROK_MOCK_PROMPT_ERROR_MESSAGE", "Prompt failed".to_owned())];
+    let r = rig_with(RigOptions { scenario: "wake-held", env, ..Default::default() }).await;
+    r.start().await;
+    let turn_id = r.turn("go").await;
+    r.end_of_other(&turn_id).await;
+    let events = r.drained().await;
+    assert_eq!(turn_marks(&events, &turn_id), OURS_THEN_ANOTHER);
+    let errors = of(&events, "runtime.error");
+    assert_eq!(errors.len(), 1);
+    assert!(absent(&errors[0], "turnId"), "no turn is open any more");
+    let wake = events.iter().position(|event| is("turn.started")(event) && event["turnId"] != turn_id).expect("the wake's turn");
+    assert!(position(&events, "turn.completed").expect("our end") < index_of(&events, &errors[0]));
+    assert!(index_of(&events, &errors[0]) < wake);
+    r.dispose().await;
+}
+
+/// a prompt that fails after its Stop reports nothing: the turn is already interrupted
+#[rt::test]
+async fn a_prompt_that_fails_after_its_stop_reports_nothing() {
+    let env = vec![("GROK_MOCK_PROMPT_ERROR_MESSAGE", "Prompt failed".to_owned())];
+    let r = rig_with(RigOptions { scenario: "slow", env, ..Default::default() }).await;
+    r.start().await;
+    r.turn("go").await;
+    r.interrupt().await;
+    r.events.wait_for(read_marker, "the prompt's error read").await;
+    let events = r.drained().await;
+    assert_eq!(of(&events, "turn.completed")[0]["payload"]["state"], "interrupted");
+    assert!(!has(&events, "runtime.error"));
+    r.dispose().await;
+}
+
+// Session tools
 
 fn session_tools() -> Rc<RecordingSessionTools> {
     recording_session_tools(None, RecordingSessionToolsOptions::default())
@@ -1762,7 +1868,7 @@ async fn session_tools_the_server_rides_session_new() {
     assert_eq!(r.outcome().await["payload"]["state"], "completed", "the agent got its allow without a card");
     let events = r.drained().await;
     assert!(!has(&events, "request.opened"), "no approval card");
-    assert_eq!(advisories(&events), 0);
+    assert_eq!(advisories(&events), 0, "a request answered without a card is still the CLI asking");
     let mut tool_rows = of(&events, "item.completed");
     tool_rows.retain(|event| event["itemId"] == "call-1");
     assert_eq!(tool_rows.first().expect("the tool's row")["payload"]["itemType"], "mcp_tool_call");
@@ -1780,7 +1886,7 @@ async fn session_tools_a_forks_child_opens_with_its_own_grant() {
     let tools = session_tools();
     let r = rig_with(RigOptions { session_tools: Some(tools.clone()), ..Default::default() }).await;
     r.start().await;
-    // Grok has no native fork (spec §6): the child is a fresh session of its own.
+    // Grok has no native fork: the child is a fresh session of its own.
     let before = r.frames.len();
     r.open(StartSessionInput { thread_id: "child".to_owned(), ..r.input() }).await.unwrap();
     let grants = tools.grants.borrow().clone();
@@ -1825,7 +1931,7 @@ async fn session_tools_without_a_toolkit_an_orquester_named_call_still_asks() {
 
 /// session tools: denied MCP servers are shadowed on session/new, even when no grant could be issued
 ///
-/// Unified MCP §12.1: the thread's denials reach session/new (as same-named inert entries) with or without a grant (and without one, a user's
+/// Unified MCP: the thread's denials reach session/new (as same-named inert entries) with or without a grant (and without one, a user's
 /// `orquester` is shadowed too).
 #[rt::test]
 async fn session_tools_denied_mcp_servers_are_shadowed() {

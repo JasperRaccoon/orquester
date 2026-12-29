@@ -14,7 +14,6 @@ import {
   focusFor,
   graphQueryOf,
   graphScopeKey,
-  isMissingRoute,
   legendMemberIds,
   nodeColors,
   searchSummary,
@@ -139,16 +138,6 @@ describe("the similarity layer", () => {
   it("asks for the collections filtered to, sorted, or for everything", () => {
     assert.deepEqual(similarityQueryOf([]), {});
     assert.deepEqual(similarityQueryOf(["kc_b", "kc_a"]), { collections: "kc_a,kc_b" });
-  });
-
-  it("knows a daemon without the route from a refusal of its own", () => {
-    assert.equal(isMissingRoute({ status: 404, body: { message: "Route GET:/api/knowledge/similarity-graph not found", error: "Not Found", statusCode: 404 } }), true);
-    assert.equal(isMissingRoute({ status: 404 }), true);
-    assert.equal(isMissingRoute({ status: 404, body: { code: "KNOWLEDGE_NOT_FOUND", message: "x" } }), false);
-    assert.equal(isMissingRoute({ status: 404, body: { error: { code: "KNOWLEDGE_UNKNOWN_COLLECTION" } } }), false);
-    assert.equal(isMissingRoute({ status: 500, body: {} }), false);
-    assert.equal(isMissingRoute(new Error("offline")), false);
-    assert.equal(isMissingRoute(null), false);
   });
 
   it("projects entry identities, titles and cluster membership to the canvas", () => {

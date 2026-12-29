@@ -5,7 +5,6 @@ import { stopCascadedSummary } from "@orquester/api/agent-chat";
 import type { RuntimeSubagent } from "@orquester/api";
 
 import { cn } from "../../../../lib/cn";
-import { shortAccountLabel } from "../../../../lib/account-label";
 import { identityChangeSummary } from "../../../../lib/agent-chat/account-switch";
 import { profileChangeSummary } from "../../../../lib/session-profiles/logic";
 import type { AgentChatTimelineRow, WorkLogEntry } from "../../../../lib/agent-chat/contracts";
@@ -38,7 +37,7 @@ import {
   workEntryIsRerouteNotice,
   type RowGlyphName
 } from "../row-chrome";
-import { COMPACTING_LABEL } from "../row-format";
+import { COMPACTING_LABEL, looksLikeUnifiedDiff, splitTrailingDiff } from "../row-format";
 import {
   deriveAgentSpawnSummary,
   isTerminalSubagentStatus,
@@ -48,7 +47,7 @@ import { TimelineRowTimestamp } from "../timestamp";
 import { ChatMarkdown, REASONING_PROSE } from "../markdown/ChatMarkdown";
 import { Unfold } from "../Unfold";
 import { FileTypeIcon } from "../../../../icons/files";
-import { InlineDiff, looksLikeUnifiedDiff } from "./InlineDiff";
+import { InlineDiff } from "./InlineDiff";
 import { WorkEntryIcon } from "./icons";
 import { FailedMark, TRAIL_INDENT, TRAIL_LINE, TRAIL_PRESS, TrailChevron, TrailSlot } from "./Trail";
 import { ChatIconButton } from "../../primitives/ChatIconButton";
@@ -117,16 +116,15 @@ function ToolOutput({
   const atEndRef = React.useRef(true);
 
   // The scroll offset inside an expanded tool output is part of the remembered
-  // page shape (§7.2), so returning to a tab restores where you were reading
+  // page shape, so returning to a tab restores where you were reading
   // inside the output, not just which rows were open.
   React.useLayoutEffect(() => {
     const node = ref.current;
-    if (node && remembered > 0) {
+    if (node && remembered !== undefined) {
       node.scrollTop = remembered;
       atEndRef.current = false;
     }
     // Restore once per mount; later scrolls are the user's.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   // Follow-to-bottom, and only while the user is already there: scrolling up
@@ -144,7 +142,8 @@ function ToolOutput({
         const node = event.currentTarget;
         atEndRef.current =
           node.scrollHeight - node.scrollTop - node.clientHeight <= FOLLOW_OUTPUT_BAND;
-        ctx.setToolOutputOffset(id, node.scrollTop);
+        // A followed pane left at its end has no place to restore: it reopens at the end, following.
+        ctx.setToolOutputOffset(id, shell && atEndRef.current ? undefined : node.scrollTop);
       }}
       {...(shell ? { "data-shell-output": "true" } : {})}
       className={cn(
@@ -230,16 +229,9 @@ function NoticeLine({
 }
 
 /**
- * "You asked for X, Y answered" (§7.3).
- *
- * DELIBERATE DIFFERENCE FROM T3: T3 has **no** rerouted-model UI at all —
- * `model.rerouted` exists in its contracts (`providerRuntime.ts:757-762,
- * 1127-1132`) and is never rendered. Here it is a banded inline notice, because
- * a provider silently answering with a different model than the chip says is the
- * kind of thing a user must be able to see without reading a log.
- *
- * It is an inline row rather than a banner on purpose: it is a fact about *this
- * point in the conversation*, and a banner would outlive the turn it describes.
+ * "You asked for X, Y answered": shown because a provider silently answering with another model
+ * must be visible without reading a log. Inline, not a banner, which would outlive the turn it
+ * describes.
  */
 function RerouteNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactElement {
   const detail = entry.detail?.trim() ?? "";
@@ -252,7 +244,7 @@ function RerouteNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactElemen
 }
 
 /**
- * "From here on, another identity" (§3.4).
+ * "From here on, another identity".
  *
  * The label is resolved against the LIVE account list (the chat host's) rather
  * than read off the event: the host has no labels to write, and an account
@@ -263,11 +255,7 @@ function RerouteNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactElemen
 function IdentityNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactElement {
   const useAccounts = useChatHost().useAgentAccounts ?? useNoAccounts;
   const accounts = useAccounts();
-  const label = identityChangeSummary({
-    payload: entry.accountSwitch,
-    accounts,
-    shortLabel: shortAccountLabel
-  });
+  const label = identityChangeSummary({ accountSwitch: entry.accountSwitch, accounts });
   return (
     <NoticeLine id={entry.id} icon={<UserRound size={14} strokeWidth={1.8} aria-hidden />}>
       {label}
@@ -276,7 +264,7 @@ function IdentityNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactEleme
 }
 
 /**
- * "From here on, another Agent Profile" (agent profiles §5.3), named from the LIVE profile list
+ * "From here on, another Agent Profile", named from the LIVE profile list
  * (the chat host's; in the app, the one the composer's chip loads) like the identity row: the log
  * keeps ids only, and a profile renamed later reads under its current name.
  */
@@ -326,7 +314,7 @@ function StopCascadeNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactEl
 }
 
 /**
- * "Continued from “<source>” (Claude Opus 4.1)" (thread lineage §6): the first row of a chat
+ * "Continued from “<source>” (Claude Opus 4.1)": the first row of a chat
  * continued in another agent or account. The source's title links back to its tab — its live
  * title, else the one recorded at the fork, marked closed (a host with no tabs: that title, inert)
  * — and the second line says what the handoff carried and when the agent reads it.
@@ -371,8 +359,8 @@ function ContinuationNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactE
 // ---------------------------------------------------------------------------
 
 /**
- * The thread a thread or delegation session tool created or acted on (design
- * 2026-10-14 §5): a link that opens its tab, named by the tab's live title
+ * The thread a thread or delegation session tool created or acted on:
+ * a link that opens its tab, named by the tab's live title
  * (`title`, undefined once the tab is gone: "closed"). Never the reference's
  * own title — a provider's result is not trusted to name a tab.
  */
@@ -434,21 +422,19 @@ function liveLabel(entry: WorkLogEntry, active: boolean, workspaceRoot: string |
 
 const ToolEntryRow = React.memo(function ToolEntryRow({
   entry,
-  insideExpandedGroup = false,
   displayLabel
 }: {
   entry: WorkLogEntry;
-  insideExpandedGroup?: boolean;
   displayLabel?: string | undefined;
 }): React.ReactElement {
   const ctx = useTimelineRowContext();
   const { chatTabs, deviceRows, desktopRows } = useChatHost();
   const expanded = ctx.isExpanded(entry.id);
-  // Devices §10.3: a device tool's row names its device as the host's store knows it.
+  // A device tool's row names its device as the host's store knows it.
   const deviceLink = entry.sessionTool !== undefined ? entry.deviceLink : undefined;
   const useDeviceName = deviceRows?.useName ?? useNoName;
   const storeDeviceName = useDeviceName(deviceLink);
-  // Desktops R2.6: a desktop tool's row names its desktop as the host's store knows it.
+  // Desktops: a desktop tool's row names its desktop as the host's store knows it.
   const desktopLink = entry.sessionTool !== undefined ? entry.desktopLink : undefined;
   const useDesktopTitle = desktopRows?.useTitle ?? useNoName;
   const desktopTitle = useDesktopTitle(desktopLink);
@@ -462,7 +448,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
   // user picked is not the model that answered, and that is a statement about
   // the thread, not an action the agent took.
   if (reroute) return <RerouteNoticeRow entry={entry} />;
-  // The §3.4 account switch is the same kind of statement.
+  // The account switch is the same kind of statement.
   if (workEntryIsIdentityChange(entry)) return <IdentityNoticeRow entry={entry} />;
   if (workEntryIsProfileChange(entry)) return <ProfileNoticeRow entry={entry} />;
   if (workEntryIsStopCascade(entry)) return <StopCascadeNoticeRow entry={entry} />;
@@ -477,10 +463,18 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
         : (displayLabel ?? workEntryDisplayLabel(entry, ctx.workspaceRoot));
   // An edit whose detail is its patch is named by its file, not by `diff --git`.
   const label = looksLikeUnifiedDiff(namedLabel) ? patchedFileLabel(entry, ctx.workspaceRoot) : namedLabel;
-  const detail = entry.detail?.trim() ?? "";
+  // Blank lines around it go; the first line's own indentation is part of a command's output.
+  const detail = entry.detail?.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd() ?? "";
   const command = entry.command?.trim() ?? "";
   const changedFiles = entry.changedFiles ?? [];
-  const diff = looksLikeUnifiedDiff(detail) ? detail : null;
+  // A file change's detail is its patch. Any other text may hold more than a diff, and all of it is shown.
+  const patch = !looksLikeUnifiedDiff(detail)
+    ? null
+    : entry.itemType === "file_change"
+      ? { lead: "", diff: detail }
+      : splitTrailingDiff(detail);
+  const diff = patch?.diff ?? null;
+  const output = patch === null ? detail : patch.lead.trimEnd();
   const fullOutput = fullOutputSourceOf(entry);
 
   const canExpand =
@@ -490,10 +484,10 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
     changedFiles.length > 0;
 
   // The shell's own command row, inside its drill-in: its output pane is the
-  // content of that view, not a detail folded under a label (§7.6).
+  // content of that view, not a detail folded under a label.
   const shellRow = ctx.backgroundShell && entry.itemType === "command_execution";
 
-  // §7.3's row-tone table, and nothing beyond it: a warning gets the warn
+  // The row-tone table, and nothing beyond it: a warning gets the warn
   // colour, a SEVERE failure the destructive one, and every other row —
   // including a tool that exited non-zero, which only says "failed" — stays muted.
   const headingClass = warning ? "text-warn" : destructive ? "text-danger" : "text-neutral-400";
@@ -501,8 +495,8 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
   // mono; the words of any other tool in the interface's own type.
   const mono = command.length > 0 ? label.trim() === command : changedFiles.length > 0 && (detail.length === 0 || diff !== null);
   // Likewise a detail that is the row's own label, when it fits in one.
-  const detailInLabel = label.trim() === detail && detail.length <= 160 && !detail.includes("\n");
-  const hasOutput = diff === null && detail.length > 0 && !detailInLabel;
+  const detailInLabel = label.trim() === detail.trim() && detail.length <= 160 && !detail.includes("\n");
+  const hasOutput = output.length > 0 && !detailInLabel;
   // A short command is whole in its own label; one too long for a line, or a
   // label in words, repeats it in the body — as does a command that printed
   // nothing, so that opening its row always shows something to copy.
@@ -512,7 +506,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
       command.length > 72 ||
       command.includes("\n") ||
       (!hasOutput && diff === null && changedFiles.length === 0));
-  const wrapLabel = expanded && !commandInBody && (detailInLabel || label.trim() !== detail);
+  const wrapLabel = expanded && !commandInBody && (detailInLabel || label.trim() !== detail.trim());
 
   // Every path in a project starts with the same folders: closed, the row names
   // the file from the project down; open, it says the whole path. Never in a
@@ -587,7 +581,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
                 {commandInBody ? <CommandPane command={command} /> : null}
                 {hasOutput ? (
                   <div className={cn("group/output relative px-3.5 py-2.5", commandInBody && "border-t border-neutral-800")}>
-                    <ToolOutput id={entry.id} text={detail} ctx={ctx} shell={shellRow} />
+                    <ToolOutput id={entry.id} text={output} ctx={ctx} shell={shellRow} />
                     <CopyButton
                       value={detail}
                       label="Copy output"
@@ -599,7 +593,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
               </div>
             ) : null}
             {diff !== null ? (
-              <div className={cn("min-w-0", commandInBody && "mt-2")}>
+              <div className={cn("min-w-0", (commandInBody || hasOutput) && "mt-2")}>
                 <InlineDiff diff={diff} workspaceRoot={ctx.workspaceRoot} onOpenFile={ctx.onOpenFile} />
               </div>
             ) : null}
@@ -611,7 +605,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
               </div>
             ) : null}
             {/* A promise that the read really has more: where the slimmer
-                stamped `truncated` (§5.6), the item; where a command's output
+                stamped `truncated`, the item; where a command's output
                 streamed, the host's join of it, of which this row may hold only
                 the latest (`fullOutputSourceOf`). */}
             {fullOutput !== null && ctx.onLoadFullOutput ? (
@@ -685,20 +679,13 @@ export const WorkRow = React.memo(function WorkRow({ row }: { row: Row<"work"> }
   return (
     <div className={cn("flex min-w-0 flex-col", row.isExpandedToolGroup && "ms-[1.625rem] max-sm:ms-3")}>
       {entries.map((entry) =>
-        // A spawn batch is its spawn row in every state — "Kicked off …" while
-        // a member works, "Ran …" once all are done, its members one click
-        // from their drill-ins — never a plain tool row labelled with its
-        // entry's merged detail, the latest member row's (usually the
-        // last-finished member's result), as a settled batch was (§7.6).
-        // *T3: `SimpleWorkEntryRow`, `MessagesTimeline.tsx:4701-4711`, active
-        // unless inside a group.*
+        // A spawn batch is its spawn row in every state, never a tool row labelled with one member's detail.
         entry.agentSpawn ? (
           <AgentSpawnRow key={entry.id} entry={entry} active={!row.isExpandedToolGroup} />
         ) : (
           <ToolEntryRow
             key={entry.id}
             entry={entry}
-            insideExpandedGroup={row.isExpandedToolGroup}
             displayLabel={entries.length === 1 ? row.displayLabel : undefined}
           />
         )
@@ -764,19 +751,13 @@ export const WorkLiveRow = React.memo(function WorkLiveRow({
   );
 });
 
-/** The "+N more" toggle inside a long expanded group. */
+/** The toggle of a tool group, named by what the group did. */
 export const WorkToggleRow = React.memo(function WorkToggleRow({
   row
 }: {
   row: Row<"work-toggle">;
 }): React.ReactElement {
   const ctx = useTimelineRowContext();
-  // The row always reads as what the group did ("Read 3 files", "Ran a
-  // command"), collapsed or expanded, exactly as T3's
-  // `WorkGroupToggleTimelineRow` (`MessagesTimeline.tsx:3320-3348`). A bare
-  // "+N more" told the user nothing — a settled Codex turn rendered as three
-  // consecutive "+1 more" rows — and the chevron already says it opens.
-  const label = row.summary;
   return (
     <button
       type="button"
@@ -786,8 +767,8 @@ export const WorkToggleRow = React.memo(function WorkToggleRow({
       className={cn(TRAIL_LINE, TRAIL_PRESS)}
     >
       <TrailSlot iconName={toolGroupSummaryIconName(row.summaryKind)} />
-      <span className={cn("min-w-0 truncate", row.expanded ? "text-neutral-200" : "text-neutral-400")} title={label}>
-        {label}
+      <span className={cn("min-w-0 truncate", row.expanded ? "text-neutral-200" : "text-neutral-400")} title={row.summary}>
+        {row.summary}
       </span>
       <TrailChevron open={row.expanded} />
       <span className="ms-auto flex shrink-0">
@@ -852,7 +833,7 @@ export const ActivityGroupRow = React.memo(function ActivityGroupRow({
 
   // A live group's header is a live placeholder like any other: while the
   // provider is rewriting the conversation it must name the phase rather than
-  // claim the agent is thinking. Swapped in place, never remounted (§7.3).
+  // claim the agent is thinking. Swapped in place, never remounted.
   const label = row.active
     ? row.compacting === true
       ? COMPACTING_LABEL
@@ -868,7 +849,7 @@ export const ActivityGroupRow = React.memo(function ActivityGroupRow({
     for (let index = 0; index < joined.length; index += 1) {
       const entry = joined[index]!;
       if (entry.tone !== "thinking") {
-        details.push(<ToolEntryRow key={entry.id} entry={entry} insideExpandedGroup />);
+        details.push(<ToolEntryRow key={entry.id} entry={entry} />);
         continue;
       }
       const run = [entry];
@@ -988,7 +969,7 @@ const MEMBER_STATUS_LABEL: Record<RuntimeSubagent["status"], string> = {
  * **The row stores only ids** — the batch's `workflowId` and its member task
  * ids — and resolves its label, live flag and member list from the roster **at
  * render time**. Persisting a count here would go stale the moment a member
- * finished (§7.6).
+ * finished.
  */
 const AgentSpawnRow = React.memo(function AgentSpawnRow({
   entry,

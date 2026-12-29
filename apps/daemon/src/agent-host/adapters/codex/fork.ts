@@ -1,6 +1,6 @@
 /**
- * Codex adapter — forking a conversation into ANOTHER thread (thread lineage,
- * spec 2026-10-14 §6).
+ * Codex adapter — forking a
+ * conversation into ANOTHER thread.
  *
  * Native: app-server `thread/fork {threadId, lastTurnId}` (`_generated`
  * `v2/ThreadForkParams`: "Optional last turn id to fork through, inclusive …
@@ -23,7 +23,7 @@
  * continuing from starting a turn inside this throwaway process. Should the
  * fork fail anyway, the host falls back to the transcript handoff.
  *
- * No MCP server runs in it (§12.1): no turn ever does, so every server the thread's effective
+ * No MCP server runs in it: no turn ever does, so every server the thread's effective
  * config defines (`config/read` with the cwd) is switched off in the fork's own `config`. Probed on
  * 0.159.0 (one minimal turn in a scratch home): `thread/fork` takes `config`, the server is
  * `disabled` in that process, and the override is NOT persisted — the child's own session, resumed
@@ -41,7 +41,7 @@ import { codexDenyConfig } from "./session-tools.ts";
 export const CODEX_FORK_NO_THREAD =
   "Codex has no saved conversation for this thread yet, so there is nothing to fork.";
 
-/** The Codex thread a source cursor names, or null for a cursor that does not read (§4.1). */
+/** The Codex thread a source cursor names, or null for a cursor that does not read. */
 export function codexThreadIdOf(cursor: unknown): string | null {
   if (cursor === null || typeof cursor !== "object") return null;
   const threadId = (cursor as { threadId?: unknown }).threadId;
@@ -58,7 +58,7 @@ interface ForkCodexThreadInput {
   /** The last turn the fork keeps, inclusive. */
   lastTurnId: string;
   logger: AdapterLogger;
-  /** Overridden in tests. */
+  /** How the child is started: a box's `spawnFn`; `spawnProviderChild` by default. */
   spawn?: typeof spawnProviderChild;
 }
 

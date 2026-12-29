@@ -1,19 +1,19 @@
 //! Port of apps/daemon/src/agent-host/support/spawn.ts
 //!
-//! Provider child processes (spec §3.1 "Supervision of provider children").
+//! Provider child processes.
 //!
 //! Every child is spawned with an EXPLICIT env (see `env.rs`, never a copy of the process's own), its exit code is watched, and
 //! killing is SIGTERM then SIGKILL after a grace deadline. Where the child spawns its own server the whole process **group** is
-//! signalled, not just the direct child (§4.5 OpenCode).
+//! signalled, not just the direct child.
 //!
-//! There is **no restart backoff, by construction** (§3.1): a child that exits is not respawned. The thread's session becomes
+//! There is **no restart backoff, by construction**: a child that exits is not respawned. The thread's session becomes
 //! `stopped`/`error` and the next `sendTurn` starts a fresh one from the persisted cursor. A retry loop would burn an account's
 //! rate limit against a problem (a missing binary, a stale login) that only a user action fixes.
 use orq_agent_host_support_1::agent_host::support::lifeline::{LifelineLaunch, lifeline_launch, release_lifeline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeSessionExitKind, RuntimeSessionState};
 use rt::fs::constants::X_OK;
 use rt::fs::sync as fs;
-use rt::process::{self, ChildProcess, SIGKILL, SIGTERM, Signal, Stdio};
+use rt::process::{self, SIGKILL, SIGTERM, Signal, Stdio};
 use rt::stream::{Readable, Writable};
 use rt::time::set_timeout;
 use rt::{Deferred, Env, Error, Promise, Result};
@@ -22,12 +22,12 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// SIGTERM, then SIGKILL after this long (§3.1 "a short grace").
+/// SIGTERM, then SIGKILL after this long.
 pub const DEFAULT_KILL_GRACE_MS: i64 = 2_000;
 
 /// The nice value every provider child runs at, and so every build, test run and tool command it starts. The host and the
-/// daemon stay at the default, so they keep answering while agent workloads saturate the box (owner incident 2026-10-07: a load
-/// of ~180 on 12 CPUs starved the host past its health probes and it was restarted under every live turn).
+/// daemon stay at the default, so they keep answering while agent workloads saturate the box: a host starved
+/// past its health probes is restarted under every live turn.
 const PROVIDER_CHILD_NICENESS: i64 = 10;
 
 /// `nice(1)`, where the platform has one. It sets the value before it execs the provider, so every thread the provider later
@@ -134,13 +134,11 @@ pub struct ProviderChild {
     pub stdin: Writable,
     pub stdout: Readable,
     pub stderr: Readable,
-    /// The underlying handle, for callers that need its events; `None` for a box child.
-    pub process: Option<ChildProcess>,
-    /// boxes: set when the child runs in a box (spec 2026-10-19 §8.5): `kill()` goes to `orq-agent`, and the leftover-process
+    /// boxes: set when the child runs in a box: `kill()` goes to `orq-agent`, and the leftover-process
     /// sweep, the nice wrapper and every `/proc` read skip it.
     pub box_: Option<ProviderChildBox>,
     /// Resolves exactly once with how the child ended. A spawn failure is an outcome, not an error, because the caller has to
-    /// settle the turn either way (§3.1 "A dead child never leaves a running turn").
+    /// settle the turn either way.
     pub exited: Promise<ChildExitReason>,
     /// [`Self::has_exited`].
     pub has_exited: Rc<dyn Fn() -> bool>,
@@ -176,7 +174,7 @@ impl fmt::Debug for ProviderChild {
     }
 }
 
-/// Spawn a provider child, its three streams always piped: stderr is **captured, not discarded** (§3.1), and a pipe for stdin
+/// Spawn a provider child, its three streams always piped: stderr is **captured, not discarded**, and a pipe for stdin
 /// is what every one of the four protocols needs. A binary that cannot run is a [`ChildExitReason::SpawnError`] of `exited`;
 /// `Err` is only what Node's `spawn` throws for (an argument it refuses).
 pub fn spawn_provider_child(options: SpawnProviderChildOptions) -> Result<Rc<ProviderChild>> {
@@ -213,6 +211,8 @@ pub fn spawn_provider_child(options: SpawnProviderChildOptions) -> Result<Rc<Pro
     child.once_error(move |error| {
         finish.resolve(ChildExitReason::SpawnError { error: error.clone() });
     });
+    // A child that is gone breaks the pipe under a write still in flight. The exit is reported through `exited`.
+    child.stdin().on_error(|_| {});
     // Ended while the host lives: its watcher goes without signalling anything.
     let pipe = child.stdio.get(3).cloned().flatten();
     child.once_exit(move |_, _| release_lifeline(pipe.as_deref()));
@@ -256,7 +256,6 @@ pub fn spawn_provider_child(options: SpawnProviderChildOptions) -> Result<Rc<Pro
         stdin: child.stdin(),
         stdout: child.stdout(),
         stderr: child.stderr(),
-        process: Some(child),
         box_: None,
         exited,
         has_exited: Rc::new(move || has_exited.is_settled()),
@@ -265,7 +264,7 @@ pub fn spawn_provider_child(options: SpawnProviderChildOptions) -> Result<Rc<Pro
     }))
 }
 
-/// Signals the whole process group (negative pid), which is what catches a child that spawned its own server (§4.5 OpenCode).
+/// Signals the whole process group (negative pid), which is what catches a child that spawned its own server.
 fn signal_tree(pid: Option<i64>, signal: Signal) {
     let Some(pid) = pid else { return };
     // ESRCH: already gone. Any other failure is equally not actionable here: the exit watcher is what decides the outcome.
@@ -280,7 +279,7 @@ pub struct ExitOutcome {
     pub reason: Option<String>,
 }
 
-/// The §3.1 exit rule, in one place: a non-zero exit puts the session in `error` and a zero exit in `stopped`; a host-initiated
+/// The exit rule, in one place: a non-zero exit puts the session in `error` and a zero exit in `stopped`; a host-initiated
 /// close is `graceful` whatever the code.
 pub fn exit_outcome(reason: &ChildExitReason, host_initiated: bool) -> ExitOutcome {
     let described = Some(describe_exit(reason));

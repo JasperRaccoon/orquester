@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/knowledge/search/concept-families.ts
 //!
-//! Concept families (quality round 5, `KnowledgeConceptDetail::family`). myKG splits one question across many concepts of one type, each one guide's
+//! Concept families (`KnowledgeConceptDetail::family`). myKG splits one question across many concepts of one type, each one guide's
 //! answer: "Warm up the account for 48 hours before posting" (jason), "Warm up each account for 3 days" (yanme), "3-5 days of warming up" (Evgeniy). They
 //! are not duplicates (merges keep them apart: their numbers differ) and each concept's summary sees only its own entries, so the spread across guides was
 //! never put together. A family groups them: concepts of one claim type ([`FAMILY_TYPES`]) that answer the same question.
 //!
-//! - The rule ([`families_of`], deterministic): two concepts of one type are linked when their vectors are close ([`ConceptFamilyParams::near`], below the
-//!   merge and similar-concept bars) AND their names share a topic word ([`family_words`]: no glue or generic words, no numbers). A word on many names
+//! - The rule ([`plan_concept_families`], deterministic): two concepts of one type are linked when their vectors are close ([`ConceptFamilyParams::near`],
+//!   below the merge and similar-concept bars) AND their names share a topic word ([`family_words`]: no glue or generic words, no numbers). A word on many names
 //!   ([`family_vocabulary`]: "account", "tiktok", "device") links only with a second one, when the names say little else (the shorter nothing more, or each
 //!   one word the other lacks), at [`ConceptFamilyParams::common_near`]; a word on very many ("app", "guideline") never. A link is worth its cosine, less
 //!   when what the names share is not specific ([`ConceptFamilyParams::specific`]). Concepts are then grouped by average linkage over the links (a missing
@@ -21,13 +21,11 @@ use super::concept_vectors::{ConceptPause, ConceptVectorMap, ConceptVectorSet, d
 use super::graph::GraphConcept;
 use indexmap::{IndexMap, IndexSet};
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL_ID;
-use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
 use rt::crypto::sha256_hex;
 use rt::events::{Emitter, Subscription};
 use rt::promise::after_microtasks;
 use rt::sort::{sort, sort_by};
 use rt::{Promise, str16};
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -218,14 +216,12 @@ pub struct ConceptFamily {
     pub entry_ids: Rc<[String]>,
 }
 
-#[derive(Clone, Default)]
 pub struct ConceptFamiliesInput {
     pub concepts: Vec<FamilyConcept>,
     pub vectors: ConceptVectorMap,
-    /// [`E5_SMALL_FAMILY_PARAMS`] when `None`.
-    pub params: Option<ConceptFamilyParams>,
-    /// [`family_vocabulary`] of every concept name; `None`: computed from `concepts`.
-    pub vocabulary: Option<FamilyVocabulary>,
+    pub params: ConceptFamilyParams,
+    /// [`family_vocabulary`] of every concept name.
+    pub vocabulary: FamilyVocabulary,
 }
 
 /// The family id of a member set ([`ConceptFamily::id`]).
@@ -307,7 +303,7 @@ fn link_of(a: &Prepared, b: &Prepared, params: &ConceptFamilyParams, vocabulary:
 /// One type's links: index → index → link (both directions).
 type Links = IndexMap<usize, IndexMap<usize, f64>>;
 
-/// Two groups, or a concept and a group, that may join.
+/// Two groups that may join.
 struct BestPair {
     a: usize,
     b: usize,
@@ -405,9 +401,6 @@ fn families_from(r#type: &str, items: &[Prepared], groups: Vec<Vec<usize>>) -> V
     for group in groups {
         let mut concepts: Vec<&FamilyConcept> = group.into_iter().map(|i| items[i].concept).collect();
         let entries: HashSet<&String> = concepts.iter().flat_map(|concept| &concept.entry_ids).collect();
-        if concepts.len() < 2 || entries.len() < 2 {
-            continue;
-        }
         sort_by(&mut concepts, |a, b| b.entry_ids.len().cmp(&a.entry_ids.len()).then_with(|| str16::compare(&a.id, &b.id)));
         let ids: Vec<String> = concepts.into_iter().map(|concept| concept.id.clone()).collect();
         let mut entry_ids: Vec<String> = entries.into_iter().cloned().collect();
@@ -422,42 +415,20 @@ fn sort_families(families: &mut Vec<ConceptFamily>) {
     sort_by(families, |a, b| b.concepts.len().cmp(&a.concepts.len()).then_with(|| str16::compare(&a.id, &b.id)));
 }
 
-/// The bars and vocabulary an input is read with.
-fn rule_of(input: &ConceptFamiliesInput) -> (ConceptFamilyParams, Cow<'_, FamilyVocabulary>) {
-    let vocabulary = match &input.vocabulary {
-        Some(vocabulary) => Cow::Borrowed(vocabulary),
-        None => Cow::Owned(family_vocabulary(input.concepts.iter().map(|concept| &concept.name))),
-    };
-    (input.params.unwrap_or(E5_SMALL_FAMILY_PARAMS), vocabulary)
-}
-
 const PAUSE_EVERY_ROWS: usize = 32;
 
-/// The families of a set of concepts (see the module header), largest first; deterministic. For other modules that need the rule itself; the live families
-/// are [`KnowledgeConceptFamilies`]'.
-pub fn families_of(input: ConceptFamiliesInput) -> Vec<ConceptFamily> {
-    let (params, vocabulary) = rule_of(&input);
-    let mut out = Vec::new();
-    for (r#type, items) in prepare(&input) {
-        let mut links = Links::new();
-        links_of(&items, &params, &vocabulary, 0..items.len(), &mut links);
-        out.extend(families_from(r#type, &items, cluster(&items, &links, &params)));
-    }
-    sort_families(&mut out);
-    out
-}
-
-/// [`families_of`], a turn of the event loop (or `pause`) every few rows (the daemon's background computation).
+/// The families of a set of concepts (see the module header), largest first; deterministic. Takes a turn of the event loop (or `pause`) every
+/// few rows (the daemon's background computation).
 pub async fn plan_concept_families(input: ConceptFamiliesInput, pause: Option<ConceptPause>) -> Vec<ConceptFamily> {
-    let (params, vocabulary) = rule_of(&input);
+    let ConceptFamiliesInput { params, vocabulary, .. } = &input;
     let mut out = Vec::new();
     for (r#type, items) in prepare(&input) {
         let mut links = Links::new();
         for from in (0..items.len()).step_by(PAUSE_EVERY_ROWS) {
-            links_of(&items, &params, &vocabulary, from..items.len().min(from + PAUSE_EVERY_ROWS), &mut links);
+            links_of(&items, params, vocabulary, from..items.len().min(from + PAUSE_EVERY_ROWS), &mut links);
             pause_with(pause.as_ref()).await;
         }
-        out.extend(families_from(r#type, &items, cluster(&items, &links, &params)));
+        out.extend(families_from(r#type, &items, cluster(&items, &links, params)));
     }
     sort_families(&mut out);
     out
@@ -510,20 +481,16 @@ pub struct KnowledgeConceptFamiliesOptions {
     pub canonical: Rc<dyn Fn(&str) -> String>,
     /// Moves when the concepts may have changed (`KnowledgeGraph::revision`): a read then computes the families again.
     pub revision: Option<Rc<dyn Fn() -> i64>>,
-    /// Every concept's vector (myKG's ids, before the overlay), complete; `None` until then (`ConceptVectors::current`).
+    /// Every concept's vector (myKG's ids, before the overlay), complete; `None` until then (`ConceptVectors::current`). A model without [`family_params_for`]
+    /// bars makes no families.
     pub vectors: Rc<dyn Fn() -> Option<Rc<ConceptVectorSet>>>,
-    /// The bars (tests); default [`family_params_for`] the vectors' model (none: no families).
-    pub params: Option<ConceptFamilyParams>,
     pub pause: Option<ConceptPause>,
-    /// `console` when `None`.
-    pub logger: Option<Rc<dyn KnowledgeLogger>>,
 }
 
 /// The families of the current graph: [`Self::update`] (after a complete vector computation, a graph load or a merge change) recomputes them in the
 /// background; readers get the last complete set (and, when the graph moved since, set off a new computation).
 pub struct KnowledgeConceptFamilies {
     options: KnowledgeConceptFamiliesOptions,
-    logger: Rc<dyn KnowledgeLogger>,
     list: RefCell<Rc<[Rc<ConceptFamily>]>>,
     by_concept: RefCell<HashMap<String, Rc<ConceptFamily>>>,
     rev: Cell<i64>,
@@ -537,10 +504,8 @@ pub struct KnowledgeConceptFamilies {
 }
 impl KnowledgeConceptFamilies {
     pub fn new(options: KnowledgeConceptFamiliesOptions) -> Rc<Self> {
-        let logger = options.logger.clone().unwrap_or_else(rt::console::console);
         Rc::new_cyclic(|this| Self {
             options,
-            logger,
             list: RefCell::default(),
             by_concept: RefCell::default(),
             rev: Cell::new(0),
@@ -602,15 +567,15 @@ impl KnowledgeConceptFamilies {
     async fn compute(&self) {
         self.computed_at.set(self.options.revision.as_ref().map(|revision| revision()));
         let set = (self.options.vectors)();
-        let calibrated = set.and_then(|set| Some((self.options.params.or_else(|| family_params_for(&set.model_id))?, set)));
+        let calibrated = set.and_then(|set| Some((family_params_for(&set.model_id)?, set)));
         let mut families = Vec::new();
         if let Some((params, set)) = calibrated {
             let concepts = (self.options.concepts)();
             let input = ConceptFamiliesInput {
                 concepts: family_concepts_of(&concepts),
                 vectors: set.vectors.clone(),
-                params: Some(params),
-                vocabulary: Some(family_vocabulary(concepts.iter().map(|concept| concept.name()))),
+                params,
+                vocabulary: family_vocabulary(concepts.iter().map(|concept| concept.name())),
             };
             families = plan_concept_families(input, self.options.pause.clone()).await;
             // Never published inside the caller of `update`, even with a `pause` that is over at once.

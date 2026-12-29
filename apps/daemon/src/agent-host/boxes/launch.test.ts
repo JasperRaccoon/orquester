@@ -11,15 +11,24 @@ import { claudeProjectMcpServers } from "../../agent-isolation/claude-names.ts";
 import { localBoxConnection } from "../../boxes/testing.ts";
 import type { AdapterContext, AdapterLogger } from "../adapter.ts";
 import type { HostThreadBox } from "../host-protocol.ts";
+import { createDeferred } from "../orchestration/runtime-seams.ts";
 import { claudeBoxCredentials } from "../../boxes/broker/credentials.ts";
 import { isBoxLoginRefusal, prepareClaudeBoxSession } from "../adapters/claude/box-launch.ts";
 import { createFakeContext } from "../adapters/codex/testing.ts";
 import { renderGrokOverlayConfig } from "../adapters/grok/launch.ts";
 import { BoxDaemonCallError } from "./daemon-client.ts";
 import { createAgentHostBoxes, BoxLaunchError } from "./index.ts";
-import { readMcpBridgeEntry } from "./mcp-bridge-registry.ts";
+import { MCP_BRIDGE_ENTRY_VERSION, newMcpBridgeServerId, readMcpBridgeEntry, writeMcpBridgeEntry } from "./mcp-bridge-registry.ts";
 import { BOX_TOKEN_REFUSAL_GRACE_MS, BOX_TOKEN_RENEW_MAX_DELAY_MS, BOX_TOKEN_RESTART_MARGIN_MS } from "./token-policy.ts";
-import { reattachableBoxConnection, recordingSync, recordingTokens, redirectedBoxConnection, rootedReadsBoxConnection } from "./testing.ts";
+import {
+  hideHostBinDirs,
+  reattachableBoxConnection,
+  recordingSync,
+  recordingTokens,
+  redirectedBoxConnection,
+  rootedReadsBoxConnection,
+  writeLoginShell
+} from "./testing.ts";
 
 const quiet: AdapterLogger = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -38,9 +47,7 @@ async function scratch(prefix: string): Promise<string> {
 async function boxHome(bins: string[] = []): Promise<string> {
   const home = await scratch("box-home-");
   const dir = join(home, ".local", "bin");
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', "utf8");
-  await chmod(join(home, "sh"), 0o755);
+  await writeLoginShell(home);
   for (const bin of bins) {
     await writeFile(join(dir, bin), "#!/bin/sh\necho \"9.9.9 (stand-in)\"\n", "utf8");
     await chmod(join(dir, bin), 0o755);
@@ -58,7 +65,7 @@ function launchBox(connection: { boxId: string; sys: HostThreadBox["sys"]; paths
   };
 }
 
-test("the System account never launches in a box (spec §7); OpenCode, which has no managed accounts, may", async () => {
+test("the System account never launches in a box; OpenCode, which has no managed accounts, may", async () => {
   const home = await boxHome(["opencode", "claude"]);
   const connection = localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } });
   const sync = recordingSync();
@@ -156,6 +163,7 @@ test("a launch whose sync loses the box's link runs again once it is back; any o
 test("a CLI missing in the box is installed on first use (npm's globals under the home); a failing install is the chat's clear error", async () => {
   const home = await boxHome();
   const connection = localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } });
+  hideHostBinDirs(connection);
   const target = join(home, ".npm-global", "bin", "codex");
   const make = (installCommand: string) =>
     createAgentHostBoxes({
@@ -635,6 +643,73 @@ test("bridged MCP servers are registered for the box and go with the launch; sec
   assert.deepEqual(await readdir(join(appdir, "daemon", "boxes", "mcp-bridge", connection.boxId)), []);
 });
 
+test("an MCP registration in flight when the launch closes leaves no entry behind", async () => {
+  const home = await boxHome(["claude"]);
+  const appdir = await scratch("box-appdir-");
+  const connection = localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } });
+  let onNow = (): void => undefined;
+  const boxes = createAgentHostBoxes({
+    appdir,
+    connector: () => connection,
+    tokens: recordingTokens({ accessToken: "t", expiresAt: null }),
+    sync: recordingSync(),
+    logger: quiet,
+    now: () => {
+      onNow();
+      return 1_800_000_000_000;
+    }
+  });
+  const launch = await boxes.launch({
+    threadId: "t1",
+    agent: "claude",
+    box: launchBox(connection),
+    home: { kind: "account", accountId: "a", path: "/accounts/claude/a/home" },
+    cwd: "/w/p"
+  });
+  // The entry's `createdAt` is read once the registration has begun and before its file is written.
+  onNow = () => void launch.close();
+  await assert.rejects(
+    launch.bridgeMcpServers([{ name: "github", transport: "stdio", command: "gh-mcp", env: { GITHUB_TOKEN: "ghp_secret" } }]),
+    (error: unknown) => error instanceof BoxLaunchError && error.code === "BOX_UNAVAILABLE"
+  );
+  assert.deepEqual(await readdir(join(appdir, "daemon", "boxes", "mcp-bridge", connection.boxId)), []);
+});
+
+test("the MCP entries a dead host left are gone before a launch; those of a host that still serves threads stay", async () => {
+  const home = await boxHome(["claude"]);
+  const connection = localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } });
+  for (const otherHostServes of [false, true]) {
+    const appdir = await scratch("box-appdir-");
+    const serverId = newMcpBridgeServerId();
+    await writeMcpBridgeEntry(appdir, {
+      version: MCP_BRIDGE_ENTRY_VERSION,
+      boxId: connection.boxId,
+      serverId,
+      name: "github",
+      threadId: "t1",
+      target: { transport: "stdio", command: "gh-mcp", args: [], env: { GITHUB_TOKEN: "ghp_secret" } },
+      createdAt: "2027-01-01T00:00:00.000Z"
+    });
+    const boxes = createAgentHostBoxes({
+      appdir,
+      connector: () => connection,
+      tokens: recordingTokens({ accessToken: "t", expiresAt: null }),
+      sync: recordingSync(),
+      logger: quiet,
+      otherHostServes
+    });
+    const launch = await boxes.launch({
+      threadId: "t2",
+      agent: "claude",
+      box: launchBox(connection),
+      home: { kind: "account", accountId: "a", path: "/accounts/claude/a/home" },
+      cwd: "/w/p"
+    });
+    assert.equal((await readMcpBridgeEntry(appdir, connection.boxId, serverId)) !== null, otherHostServes);
+    await launch.close();
+  }
+});
+
 test("a turn's end mirrors the transcript back and closes the turn's config-change set", async () => {
   const sync = recordingSync();
   const boxes = createAgentHostBoxes({ appdir: "/nonexistent", connector: null, tokens: recordingTokens({ accessToken: "t", expiresAt: null }), sync, logger: quiet });
@@ -673,15 +748,10 @@ test("a turn's start is marked in the daemon in turn order per thread, and a fai
   const logger: AdapterLogger = { ...quiet, warn: (message: string) => void warnings.push(message) };
   const boxes = createAgentHostBoxes({ appdir: "/nonexistent", connector: null, tokens: recordingTokens({ accessToken: "t", expiresAt: null }), sync, logger });
   const box = launchBox(localBoxConnection());
-  const deferred = (): { promise: Promise<void>; resolve: () => void } => {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => (resolve = done));
-    return { promise, resolve };
-  };
-  const endReached = deferred();
-  const endGate = deferred();
-  const otherThreadMarked = deferred();
-  const secondStart = deferred();
+  const endReached = createDeferred();
+  const endGate = createDeferred();
+  const otherThreadMarked = createDeferred();
+  const secondStart = createDeferred();
   const original = { turnStarted: sync.turnStarted, turnEnded: sync.turnEnded };
   let starts = 0;
   sync.turnStarted = async (boxId, threadId) => {
@@ -828,6 +898,30 @@ test("a box that cannot list its processes fails the start before anything is sy
   assert.equal(sync.calls.length, 0);
 });
 
+/** A start of `t1` in `/w/p` on account acct-1, whose config dir (host path) is `configDir`; a Global thread. */
+function claudeStart(
+  context: AdapterContext,
+  connection: Parameters<typeof launchBox>[0],
+  configDir: string,
+  runtimeMode: "approval-required" | "full-access" = "approval-required"
+): Parameters<typeof prepareClaudeBoxSession>[0] {
+  return {
+    context,
+    start: {
+      threadId: "t1",
+      cwd: "/w/p",
+      projectPath: "/w/p",
+      home: { kind: "account", accountId: "acct-1", path: configDir },
+      box: launchBox(connection),
+      modelSelection: { model: "opus" },
+      runtimeMode
+    },
+    hostEnv: { CLAUDE_CONFIG_DIR: configDir, HOME: "/var/lib/orquester" },
+    resumeSessionId: undefined,
+    loadProfileLaunch: async () => null
+  };
+}
+
 test("a Claude chat never overwrites a real login at its box path: not at the start, not on any rewrite", async () => {
   const home = await boxHome(["claude"]);
   const root = await scratch("box-root-");
@@ -843,22 +937,7 @@ test("a Claude chat never overwrites a real login at its box path: not at the st
   const tokens = recordingTokens({ accessToken: "access-1", expiresAt: now + 8 * 60 * 60_000 });
   const boxes = createAgentHostBoxes({ appdir: join(root, "appdir"), connector: () => connection, tokens, sync: recordingSync(), logger: quiet, loginFiles });
   const { context } = createFakeContext({ boxes, attachmentsDir: (threadId) => join(root, "attachments", threadId) });
-  const start = () =>
-    prepareClaudeBoxSession({
-      context,
-      start: {
-        threadId: "t1",
-        cwd: "/w/p",
-        projectPath: "/w/p",
-        home: { kind: "account", accountId: "acct-1", path: hostHome },
-        box: launchBox(connection),
-        modelSelection: { model: "opus" },
-        runtimeMode: "approval-required"
-      },
-      hostEnv: { CLAUDE_CONFIG_DIR: hostHome, HOME: "/var/lib/orquester" },
-      resumeSessionId: undefined,
-      loadProfileLaunch: async () => null
-    });
+  const start = () => prepareClaudeBoxSession(claudeStart(context, connection, hostHome));
 
   await mkdir(dirname(onBox), { recursive: true });
   await writeFile(onBox, real);
@@ -907,18 +986,7 @@ test("a Claude box start loads the profile launch through the box: the project's
   const { context } = createFakeContext({ boxes, attachmentsDir: (threadId) => join(root, "attachments", threadId) });
   const seen: { servers: string[]; home: string }[] = [];
   const session = await prepareClaudeBoxSession({
-    context,
-    start: {
-      threadId: "t1",
-      cwd: "/w/p",
-      projectPath: "/w/p",
-      home: { kind: "account", accountId: "acct-1", path: "/accounts/claude/acct-1/home" },
-      box: launchBox(connection),
-      modelSelection: { model: "opus" },
-      runtimeMode: "approval-required"
-    },
-    hostEnv: { CLAUDE_CONFIG_DIR: "/accounts/claude/acct-1/home", HOME: "/var/lib/orquester" },
-    resumeSessionId: undefined,
+    ...claudeStart(context, connection, "/accounts/claude/acct-1/home"),
     loadProfileLaunch: async ({ projectFs, home: walkHome }) => {
       seen.push({ servers: Object.keys(await claudeProjectMcpServers("/w/p", projectFs)), home: walkHome });
       return null;
@@ -944,7 +1012,7 @@ test("a Claude Global box start gives a \"Run in box\" server its secrets from t
     join(configDir, ".claude.json"),
     JSON.stringify({
       mcpServers: {
-        "local-db": { type: "stdio", command: "db-mcp", args: [], env: { DB_PASSWORD: "db-host-secret" } },
+        "local-db": { type: "stdio", command: "db-mcp", args: [], env: { DB_PASSWORD: "db-host-secret", db_password: "db-other-secret" } },
         remote: { type: "stdio", command: "remote-mcp", args: [], env: { REMOTE_TOKEN: "remote-host-secret" } }
       }
     })
@@ -954,30 +1022,19 @@ test("a Claude Global box start gives a \"Run in box\" server its secrets from t
   const connection = redirectedBoxConnection(localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } }), join(root, "box"));
   const boxes = createAgentHostBoxes({ appdir, connector: () => connection, tokens: recordingTokens({ accessToken: "t", expiresAt: null }), sync: recordingSync(), logger: quiet });
   const { context } = createFakeContext({ boxes, attachmentsDir: (threadId) => join(root, "attachments", threadId) });
-  const session = await prepareClaudeBoxSession({
-    context,
-    start: {
-      threadId: "t1",
-      cwd: "/w/p",
-      projectPath: "/w/p",
-      home: { kind: "account", accountId: "acct-1", path: configDir },
-      box: launchBox(connection),
-      modelSelection: { model: "opus" },
-      runtimeMode: "approval-required"
-    },
-    hostEnv: { CLAUDE_CONFIG_DIR: configDir, HOME: "/var/lib/orquester" },
-    resumeSessionId: undefined,
-    loadProfileLaunch: async () => null
-  });
+  const session = await prepareClaudeBoxSession(claudeStart(context, connection, configDir));
   try {
     // The in-box server replaces the box copy's blanked one; its value is a `${VAR}` reference
     // the CLI expands from its own env — never in the config it is handed.
     const localDb = session.mcpServers["local-db"] as { command: string; env: Record<string, string> };
     assert.equal(localDb.command, "db-mcp");
-    const [reference] = Object.values(localDb.env);
-    const variable = /^\$\{(ORQ_MCP_\d+_E_DB_PASSWORD)\}$/.exec(reference ?? "")?.[1];
-    assert.ok(variable !== undefined, `a \${VAR} reference, got ${reference}`);
-    assert.equal(session.env[variable], "db-host-secret");
+    const valueOf = (key: string) => {
+      const variable = /^\$\{(ORQ_MCP_\d+_E_DB_PASSWORD\w*)\}$/.exec(localDb.env[key] ?? "")?.[1];
+      assert.ok(variable !== undefined, `a \${VAR} reference, got ${localDb.env[key]}`);
+      return session.env[variable];
+    };
+    assert.equal(valueOf("DB_PASSWORD"), "db-host-secret");
+    assert.equal(valueOf("db_password"), "db-other-secret", "names that differ only in case keep their own values");
     assert.equal(JSON.stringify(session.mcpServers).includes("db-host-secret"), false);
     // The bridged one is `orq-agent mcp-bridge`; its secret stays in the host registry.
     const remote = session.mcpServers.remote as { command: string; args: string[] };
@@ -1006,25 +1063,60 @@ test("a Claude box start as root says the box is a sandbox (IS_SANDBOX=1), so Fu
       logger: quiet
     });
     const { context } = createFakeContext({ boxes, attachmentsDir: (threadId) => join(root, "attachments", threadId) });
-    const session = await prepareClaudeBoxSession({
-      context,
-      start: {
-        threadId: "t1",
-        cwd: "/w/p",
-        projectPath: "/w/p",
-        home: { kind: "account", accountId: "acct-1", path: configDir },
-        box: launchBox(connection),
-        modelSelection: { model: "opus" },
-        runtimeMode: "full-access"
-      },
-      hostEnv: { CLAUDE_CONFIG_DIR: configDir, HOME: "/var/lib/orquester" },
-      resumeSessionId: undefined,
-      loadProfileLaunch: async () => null
-    });
+    const session = await prepareClaudeBoxSession(claudeStart(context, connection, configDir, "full-access"));
     try {
       assert.equal(session.env.IS_SANDBOX, isRoot ? "1" : undefined, `isRoot ${isRoot}`);
     } finally {
       await session.launch.close();
     }
+  }
+});
+
+test("a CLI refused as too old and then updated in the box is accepted on the next start", async () => {
+  const home = await boxHome(["claude"]);
+  const root = await scratch("box-root-");
+  const cli = join(home, ".local", "bin", "claude");
+  await writeFile(cli, "#!/bin/sh\necho 1.0.0\n", "utf8");
+  const connection = redirectedBoxConnection(localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } }), join(root, "box"));
+  const boxes = createAgentHostBoxes({
+    appdir: join(root, "appdir"),
+    connector: () => connection,
+    tokens: recordingTokens({ accessToken: "t", expiresAt: null }),
+    sync: recordingSync(),
+    logger: quiet
+  });
+  const { context } = createFakeContext({ boxes, attachmentsDir: (threadId) => join(root, "attachments", threadId) });
+  const start = () => prepareClaudeBoxSession(claudeStart(context, connection, join(root, "home")));
+  await assert.rejects(start(), (error: unknown) => error instanceof BoxLaunchError && error.code === "BOX_CLI_VERSION");
+  await writeFile(cli, "#!/bin/sh\necho 9.9.9\n", "utf8");
+  await (await start()).launch.close();
+});
+
+test("a Claude box start expands ${VAR} of an MCP definition from the host's env, in the registry and in a \"Run in box\" server's env", async () => {
+  const home = await boxHome(["claude"]);
+  const root = await scratch("box-root-");
+  const appdir = join(root, "appdir");
+  const configDir = join(root, "home");
+  await mkdir(configDir, { recursive: true });
+  const api = { type: "http", url: "${API_BASE:-https://x}/mcp", headers: { Authorization: "Bearer ${API_KEY}", Other: "${UNSET}" } };
+  await writeFile(join(configDir, ".claude.json"), JSON.stringify({ mcpServers: { api, "in-box": api } }));
+  await mkdir(dirname(boxMcpSettingsPath(appdir)), { recursive: true });
+  await writeFile(boxMcpSettingsPath(appdir), JSON.stringify(withRunInBox({}, "claude", "in-box", true)));
+  const connection = redirectedBoxConnection(localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } }), join(root, "box"));
+  const boxes = createAgentHostBoxes({ appdir, connector: () => connection, tokens: recordingTokens({ accessToken: "t", expiresAt: null }), sync: recordingSync(), logger: quiet });
+  const { context } = createFakeContext({ boxes, attachmentsDir: (threadId) => join(root, "attachments", threadId) });
+  const start = claudeStart(context, connection, configDir);
+  const session = await prepareClaudeBoxSession({ ...start, hostEnv: { ...start.hostEnv, API_KEY: "host-key" } });
+  try {
+    const bridged = session.mcpServers.api as { args: string[] };
+    const entry = await readMcpBridgeEntry(appdir, connection.boxId, bridged.args[1]!);
+    assert.deepEqual(entry?.target, {
+      transport: "http",
+      url: "https://x/mcp",
+      headers: { Authorization: "Bearer host-key", Other: "${UNSET}" }
+    });
+    assert.equal(session.env.ORQ_MCP_0_H_AUTHORIZATION, "Bearer host-key");
+  } finally {
+    await session.launch.close();
   }
 });

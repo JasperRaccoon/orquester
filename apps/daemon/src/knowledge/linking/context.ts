@@ -1,5 +1,5 @@
 /**
- * Knowledge Graph linking — neighbour context for Pass 2 (phase 2 spec, "Neighbour context").
+ * Knowledge Graph linking — neighbour context for Pass 2.
  *
  * myKG extracts each entry on its own (one Pass 2 task per entry, `batch_per_file`), so it never
  * sees what similar entries already said and names the same thing in slightly different ways. A
@@ -31,6 +31,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { knowledgeWorkerTextSize, type KnowledgeConceptRef } from "@orquester/api";
 import type { KnowledgeStorePort, KnowledgeVectorIndex } from "../ports.ts";
+import { dot } from "../search/concept-vectors.ts";
+import { oneLine } from "../search/text.ts";
 import type { InboxTaskEnvelope } from "./inbox.ts";
 import { MYKG_CHUNK_TOKENS } from "./mykg-config.ts";
 
@@ -112,9 +114,8 @@ export function nearestNeighbours(index: KnowledgeVectorIndex, entryId: string, 
     if (id === entryId || !accept(id)) continue;
     const other = index.entryVector(id);
     if (!other || other.length !== vector.length) continue;
-    let dot = 0;
-    for (let d = 0; d < vector.length; d += 1) dot += vector[d]! * other[d]!;
-    if (dot >= minimum) out.push({ entryId: id, similarity: dot });
+    const similarity = dot(vector, other);
+    if (similarity >= minimum) out.push({ entryId: id, similarity });
   }
   out.sort((a, b) => b.similarity - a.similarity || (a.entryId < b.entryId ? -1 : 1));
   return out.slice(0, k);
@@ -163,22 +164,10 @@ export function neighbourContextBlock(entryId: string, view: KnowledgeLinkGraphV
   return fit === 0 ? null : [head, ...lines.slice(0, fit)].join("\n");
 }
 
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
 /** The document a Pass 2 prompt extracts from (after its last `DOCUMENT` header), or null. */
 export function documentOf(user: string): string | null {
   const at = user.lastIndexOf(DOCUMENT_MARKER);
   return at < 0 ? null : user.slice(at + DOCUMENT_MARKER.length);
-}
-
-/** Whether `document` is the mirror file `mirror`, or windows of it as myKG cuts a long entry (see the header). */
-export function documentMatches(document: string, mirror: string): boolean {
-  const doc = document.trim();
-  if (doc === "") return false;
-  const text = mirror.trim();
-  return doc === text || isWindowsOf(document.trimEnd(), text);
 }
 
 /**
@@ -212,12 +201,10 @@ function isWindowsOf(doc: string, text: string): boolean {
     // Where this window ends: the document's end, or the blank line before the next window (the run
     // may have gone past it where the mirror has a blank line too).
     let end = pos + run;
-    let next: number;
-    if (end === doc.length) next = end;
-    else {
-      let cut = end;
-      while (doc.charCodeAt(cut) === REPLACEMENT) cut += 1;
-      const separator = doc.startsWith(SEPARATOR, cut) ? cut : doc.lastIndexOf(SEPARATOR, end);
+    let next = end;
+    while (doc.charCodeAt(next) === REPLACEMENT) next += 1;
+    if (next < doc.length) {
+      const separator = doc.startsWith(SEPARATOR, next) ? next : doc.lastIndexOf(SEPARATOR, end);
       if (separator <= pos) return false;
       if (separator < end) end = separator;
       next = separator + SEPARATOR.length;

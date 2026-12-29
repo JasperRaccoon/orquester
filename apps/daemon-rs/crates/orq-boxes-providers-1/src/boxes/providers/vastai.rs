@@ -6,12 +6,14 @@
 //!
 //! Offers and size ids: `offers()` searches rentable, verified, on-demand,
 //! single-GPU offers from hosts with ≥ 98 % reliability, room for the box disk and
-//! a CUDA driver new enough for the images below, and returns one size per GPU
-//! model at its best price. A size id is the vast.ai `gpu_name` (`RTX 4090`); a
-//! region id is a two-letter country code or `any`. `create()` re-runs that same
-//! search narrowed to the size (and country) and rents the cheapest offer; when
-//! the offer was taken in between (404/410 `no_such_ask`, nothing rented) it tries
-//! the next one, up to three. Rents are never retried on any other failure.
+//! a CUDA driver new enough for every image below, and returns each GPU model's
+//! best offer per country, one size per price, vCPU and RAM: what is listed can be rented with any
+//! image. A size id is the vast.ai `gpu_name` (`RTX 4090`), with `@<country>` where
+//! the best offer is another one; a region id is a two-letter country code or `any`.
+//! `create()` repeats that search with the chosen image's CUDA floor, narrowed to the
+//! size (and country), and rents the cheapest offer; when the offer was taken in
+//! between (404/410 `no_such_ask`, nothing rented) it tries the next one, up to three.
+//! Rents are never retried on any other failure.
 //!
 //! Bootstrap: `runtype: "ssh"` keeps vast.ai's own init in the container (it keeps
 //! the container alive) and runs `onstart`, which vast.ai caps at 4048 characters:
@@ -23,10 +25,11 @@
 //! already carries. No ports are mapped; `orq-agent` dials out. The marker is the instance `label`
 //! (`orq-<boxId>`). Prices (`dph_total`) include the disk's storage.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, checked_iso_time, gone, gpu_size_label, hourly, list, no_offers, num, object, provider_request_worded, sort_by_price, str, text,
-    text_or_null, throw_if_aborted, validate_with,
+    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, provider_request_worded, ref_field, shown,
+    sort_by_price, str, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, box_id_from_instance_name};
+use super::vm_common::base_size_id;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -70,9 +73,9 @@ const VAST_DEFAULT_IMAGE: &str = VAST_IMAGES[0].id;
 fn lowest_cuda() -> f64 {
     VAST_IMAGES.iter().map(|image| image.min_cuda).fold(f64::INFINITY, f64::min)
 }
-
-fn headers(credentials: &ProviderCredentials) -> Result<IndexMap<String, String>> {
-    bearer(credentials, PROVIDER)
+/// `HIGHEST_CUDA`: the floor every image runs on: what is listed with it can be rented with any of them.
+fn highest_cuda() -> f64 {
+    VAST_IMAGES.iter().map(|image| image.min_cuda).fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// vast.ai error bodies are `{success, error, msg}`: `error` is a code (`auth_error`, `no_such_ask`), `msg` the sentence.
@@ -125,11 +128,29 @@ fn vast_search_body(filters: SearchFilters) -> Value {
     .into()
 }
 
+/// The size `offer` stands for in `region`; its label holds everything a size shows besides the price.
+fn vast_size(offer: &Value, model: &str, price: f64, region: &str) -> BoxSizeOffer {
+    let vram_mb = num(offer.get("gpu_ram")).filter(|vram| *vram != 0.0);
+    let gpu = BoxGpuInfo { model: model.to_owned(), count: 1, vram_gb: vram_mb.map(|vram| rt::num::round(vram / 1024.0)) };
+    let vcpu = num(offer.get("cpu_cores_effective")).unwrap_or(0.0).floor();
+    let ram_gb = rt::num::round(num(offer.get("cpu_ram")).unwrap_or(0.0) / 1024.0);
+    BoxSizeOffer {
+        id: if region == VAST_ANY_REGION { model.to_owned() } else { format!("{model}@{region}") },
+        label: gpu_size_label(&gpu, GpuSizeLabelExtras { vcpu: Some(vcpu), ram_gb: Some(ram_gb), note: Some("best offer now".into()) }),
+        vcpu,
+        ram_gb,
+        disk_gb: Some(VAST_DISK_GB as f64),
+        gpu: Some(gpu),
+        hourly_usd: Some(price),
+        regions: vec![region.to_owned()],
+    }
+}
+
 async fn search_offers(credentials: &ProviderCredentials, filters: SearchFilters<'_>, options: &ProviderCallOptions) -> Result<Vec<Value>> {
     let request = ProviderRequest {
         method: Some(ProviderMethod::Post),
         url: format!("{API}/v0/bundles/"),
-        headers: headers(credentials)?,
+        headers: bearer(credentials, PROVIDER)?,
         body: Some(vast_search_body(filters)),
         ..Default::default()
     };
@@ -151,10 +172,6 @@ fn instance_state(instance: &Value) -> ProviderInstanceState {
     }
 }
 
-fn instance_id(ref_: &ProviderInstanceRef) -> Result<f64> {
-    num(ref_.get("instanceId")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no instance id")))
-}
-
 /// vast.ai's no-longer-available offer answers (nothing was rented).
 fn offer_gone(error: &Error) -> bool {
     let Some(error) = error.downcast_ref::<ProviderHttpError>() else { return false };
@@ -164,7 +181,7 @@ fn offer_gone(error: &Error) -> bool {
 async fn show_instance(credentials: &ProviderCredentials, id: f64, options: &ProviderCallOptions) -> Result<Option<Value>> {
     let request = ProviderRequest {
         url: format!("{API}/v0/instances/{}/?owner=me", rt::num::to_string(id)),
-        headers: headers(credentials)?,
+        headers: bearer(credentials, PROVIDER)?,
         ok_statuses: vec![404],
         ..Default::default()
     };
@@ -222,7 +239,11 @@ impl BoxProviderAdapter for VastaiAdapter {
 
     async fn validate(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<OkOrMessage> {
         validate_with(PROVIDER, &options.signal, async {
-            vast_request(ProviderRequest { url: format!("{API}/v0/users/current/"), headers: headers(credentials)?, ..Default::default() }, options).await
+            vast_request(
+                ProviderRequest { url: format!("{API}/v0/users/current/"), headers: bearer(credentials, PROVIDER)?, ..Default::default() },
+                options,
+            )
+            .await
         })
         .await
     }
@@ -231,44 +252,32 @@ impl BoxProviderAdapter for VastaiAdapter {
         if kind != BoxKind::LinuxGpu {
             return Ok(no_offers());
         }
-        let offers = search_offers(credentials, SearchFilters { gpu_name: None, country: None, min_cuda: lowest_cuda(), limit: 1000 }, options).await?;
-        // Offers arrive cheapest first, so the first offer per GPU model is its best price.
-        let mut by_model: IndexMap<String, (&Value, IndexSet<String>)> = IndexMap::new();
+        let offers = search_offers(credentials, SearchFilters { gpu_name: None, country: None, min_cuda: highest_cuda(), limit: 1000 }, options).await?;
+        // Offers arrive cheapest first, so the first offer per GPU model (and country) is its best one.
+        let mut by_model: IndexMap<String, (IndexSet<String>, Vec<BoxSizeOffer>)> = IndexMap::new();
         let mut countries: IndexSet<String> = IndexSet::new();
         for offer in &offers {
-            let country = vast_country(json::get_str(offer, &["geolocation"]));
-            let (_, where_) = by_model.entry(text(offer.get("gpu_name"))).or_insert_with(|| (offer, IndexSet::new()));
-            if let Some(country) = country {
-                where_.insert(country.clone());
-                countries.insert(country);
+            let Some(price) = hourly(num(offer.get("dph_total"))) else { continue };
+            let model = shown(offer.get("gpu_name"));
+            let (listed, sizes) =
+                by_model.entry(model.clone()).or_insert_with(|| (IndexSet::new(), vec![vast_size(offer, &model, price, VAST_ANY_REGION)]));
+            let Some(country) = vast_country(json::get_str(offer, &["geolocation"])) else { continue };
+            if !listed.insert(country.clone()) {
+                continue;
             }
+            let size = vast_size(offer, &model, price, &country);
+            match sizes.iter_mut().find(|listed| listed.hourly_usd == Some(price) && listed.label == size.label) {
+                Some(same) => same.regions.push(country.clone()),
+                None => sizes.push(size),
+            }
+            countries.insert(country);
         }
-        let sorted = |countries: IndexSet<String>| {
-            let mut countries: Vec<String> = countries.into_iter().collect();
-            rt::sort::sort(&mut countries);
-            countries
-        };
-        let mut sizes = vec![];
-        for (model, (best, where_)) in by_model {
-            let Some(price) = hourly(num(best.get("dph_total"))) else { continue };
-            let vram_mb = num(best.get("gpu_ram")).filter(|vram| *vram != 0.0);
-            let gpu = BoxGpuInfo { model: model.clone(), count: 1, vram_gb: vram_mb.map(|vram| rt::num::round(vram / 1024.0)) };
-            let vcpu = num(best.get("cpu_cores_effective")).unwrap_or(0.0).floor();
-            let ram_gb = rt::num::round(num(best.get("cpu_ram")).unwrap_or(0.0) / 1024.0);
-            sizes.push(BoxSizeOffer {
-                id: model,
-                label: gpu_size_label(&gpu, GpuSizeLabelExtras { vcpu: Some(vcpu), ram_gb: Some(ram_gb), note: Some("best offer now".into()) }),
-                vcpu,
-                ram_gb,
-                disk_gb: Some(VAST_DISK_GB as f64),
-                gpu: Some(gpu),
-                hourly_usd: Some(price),
-                regions: std::iter::once(VAST_ANY_REGION.to_owned()).chain(sorted(where_)).collect(),
-            });
-        }
+        let mut countries: Vec<String> = countries.into_iter().collect();
+        rt::sort::sort(&mut countries);
+        let mut sizes: Vec<BoxSizeOffer> = by_model.into_values().flat_map(|(_, sizes)| sizes).collect();
         sort_by_price(&mut sizes);
         let mut regions = vec![BoxRegionOffer { id: VAST_ANY_REGION.into(), label: "Any country (cheapest)".into(), country: None }];
-        regions.extend(sorted(countries).into_iter().map(|country| BoxRegionOffer { id: country.clone(), label: country.clone(), country: Some(country) }));
+        regions.extend(countries.into_iter().map(|country| BoxRegionOffer { id: country.clone(), label: country.clone(), country: Some(country) }));
         let images = VAST_IMAGES.iter().map(|image| BoxImageOffer { id: image.id.into(), label: image.label.into() }).collect();
         Ok(ProviderOffers { sizes, regions, images, price_source: BoxPriceSource::Live })
     }
@@ -287,25 +296,25 @@ impl BoxProviderAdapter for VastaiAdapter {
         let image = request.image.as_deref().unwrap_or(VAST_DEFAULT_IMAGE);
         let min_cuda = VAST_IMAGES.iter().find(|candidate| candidate.id == image).map_or_else(lowest_cuda, |image| image.min_cuda);
         let country = json::non_empty(Some(&request.region)).filter(|region| *region != VAST_ANY_REGION);
-        let filters = SearchFilters { gpu_name: Some(&request.size), country, min_cuda, limit: RENT_CANDIDATES };
+        let gpu_name = base_size_id(&request.size);
+        let filters = SearchFilters { gpu_name: Some(gpu_name), country, min_cuda, limit: RENT_CANDIDATES };
         let found = search_offers(credentials, filters, options).await?;
-        let candidates: Vec<&Value> = found.iter().filter(|offer| offer["gpu_name"] == request.size.as_str()).take(RENT_CANDIDATES).collect();
+        let candidates: Vec<&Value> = found.iter().filter(|offer| offer["gpu_name"] == gpu_name).take(RENT_CANDIDATES).collect();
         if candidates.is_empty() {
             let place = country.map(|country| format!(" in {country}")).unwrap_or_default();
-            return Err(Error::new(format!("{PROVIDER}: no rentable {} offer{place} right now", request.size)));
+            return Err(Error::new(format!("{PROVIDER}: no rentable {gpu_name} offer{place} right now")));
         }
-        let box_id = request.tags.get("orquester-box").unwrap_or(&request.box_id);
         let mut env = vast_env(&request.bootstrap.env);
-        env.insert("ORQUESTER_BOX_ID".into(), box_id.clone());
+        env.insert("ORQUESTER_BOX_ID".into(), request.box_id.clone());
         let mut last_error = None;
         for offer in candidates {
-            throw_if_aborted(&options.signal)?;
+            options.signal.throw_if_aborted()?;
             let rent = async {
                 // One attempt per offer: a retried rent could rent twice.
                 let request = ProviderRequest {
                     method: Some(ProviderMethod::Put),
-                    url: format!("{API}/v0/asks/{}/", text(offer.get("id"))),
-                    headers: headers(credentials)?,
+                    url: format!("{API}/v0/asks/{}/", shown(offer.get("id"))),
+                    headers: bearer(credentials, PROVIDER)?,
                     body: Some(json!({
                         "client_id": "me",
                         "image": image,
@@ -353,10 +362,10 @@ impl BoxProviderAdapter for VastaiAdapter {
         ref_: &ProviderInstanceRef,
         options: &ProviderCallOptions,
     ) -> Result<ProviderInstanceStatus> {
-        let Some(instance) = show_instance(credentials, instance_id(ref_)?, options).await? else {
+        let Some(instance) = show_instance(credentials, ref_field(PROVIDER, num(ref_.get("instanceId")), "instance id")?, options).await? else {
             return Ok(gone("No longer exists in vast.ai"));
         };
-        let message = str(instance.get("status_msg")).map(|message| str16::slice(message.split('\n').next().unwrap_or(""), 0, 200).into_owned());
+        let message = str(instance.get("status_msg")).map(|message| str16::head(message.split('\n').next().unwrap_or(""), 200).to_owned());
         Ok(ProviderInstanceStatus {
             state: instance_state(&instance),
             detail: message.or_else(|| str(instance.get("actual_status")).map(str::to_owned)),
@@ -366,12 +375,12 @@ impl BoxProviderAdapter for VastaiAdapter {
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
-        let id = instance_id(ref_)?;
+        let id = ref_field(PROVIDER, num(ref_.get("instanceId")), "instance id")?;
         // Destroying deletes the container disk; Orquester attaches no separate volumes.
         let request = ProviderRequest {
             method: Some(ProviderMethod::Delete),
             url: format!("{API}/v0/instances/{}/", rt::num::to_string(id)),
-            headers: headers(credentials)?,
+            headers: bearer(credentials, PROVIDER)?,
             body: Some(json!({})),
             ok_statuses: vec![404],
             ..Default::default()
@@ -391,9 +400,13 @@ impl BoxProviderAdapter for VastaiAdapter {
         let mut managed = vec![];
         let mut token: Option<String> = None;
         loop {
-            throw_if_aborted(&options.signal)?;
+            options.signal.throw_if_aborted()?;
             let after = token.map(|token| format!("&after_token={}", encode_uri_component(&token))).unwrap_or_default();
-            let request = ProviderRequest { url: format!("{API}/v1/instances/?limit=25{after}"), headers: headers(credentials)?, ..Default::default() };
+            let request = ProviderRequest {
+                url: format!("{API}/v1/instances/?limit=25{after}"),
+                headers: bearer(credentials, PROVIDER)?,
+                ..Default::default()
+            };
             let data = vast_request(request, options).await?.data;
             for instance in list(data.get("instances"), "instances")? {
                 let Some(label) = str(instance.get("label")).filter(|label| label.starts_with("orq-")) else { continue };
@@ -401,7 +414,7 @@ impl BoxProviderAdapter for VastaiAdapter {
                     ref_: object([("instanceId", instance.get("id").cloned()), ("gpuName", Some(instance["gpu_name"].clone()))]),
                     name: label.to_owned(),
                     box_id: box_id_from_instance_name(label),
-                    created_at: checked_iso_time(instance.get("start_date"))?,
+                    created_at: iso_time(instance.get("start_date"))?,
                     state: instance_state(instance),
                 });
             }

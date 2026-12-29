@@ -1,14 +1,10 @@
 import { strict as assert } from "node:assert";
-import { Writable } from "node:stream";
 import { test } from "node:test";
 
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import type { FastifyInstance } from "fastify";
 
 import { testAuthSessions } from "./auth/testing.ts";
-import { createServer } from "./index.js";
-
-type CreateServerArgs = Parameters<typeof createServer>;
+import { testServer } from "./server-testing.ts";
 
 // @fastify/websocket's preClose hook closes its WebSocketServer. Fastify copies a hook added after
 // child contexts exist onto each of them, so a plugin registered late closed the server once per
@@ -29,13 +25,8 @@ test("shutting the app down leaves no WebSocketServer listener warning", async (
       },
       registerWsRoutes: async () => {}
     }
-  } as unknown as CreateServerArgs[4];
-  const resolved = { daemonDir: "/tmp", workspacesDir: "/tmp", workspacesMetaFile: "/tmp/workspaces.json", fsRoot: "/tmp" } as unknown as CreateServerArgs[1];
-  const log = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const app = createServer(createDefaultDaemonConfig({ env: {} }), resolved, createDefaultClientConfig("/tmp/daemon.sock"), log, services, {
-    authRequired: true,
-    mode: "remote"
-  });
+  };
+  const app = testServer("/tmp", services, "remote");
   t.after(() => app.close());
   await app.ready();
   const warnings: string[] = [];
@@ -48,4 +39,32 @@ test("shutting the app down leaves no WebSocketServer listener warning", async (
     process.off("warning", onWarning);
   }
   assert.deepEqual(warnings.filter((name) => name === "MaxListenersExceededWarning"), []);
+});
+
+test("a malformed frame on the browser socket is ignored", async (t) => {
+  const { authSessions, token } = await testAuthSessions();
+  const touches: unknown[] = [];
+  const unknown: unknown[] = [];
+  const record = async (...args: unknown[]) => void unknown.push(args);
+  const browsers = {
+    dispatchTouch: (_id: string, kind: string, points: unknown) => void touches.push([kind, points]),
+    dispatchPointer: record,
+    dispatchKey: record,
+    navigate: record,
+    setViewport: record
+  };
+  const app = testServer("/tmp", { authSessions, browsers }, "remote");
+  t.after(() => app.close());
+  await app.ready();
+  const socket = await app.injectWS(`/ws-browser?token=${token}`);
+  const answer = new Promise<string>((resolve) => socket.once("message", (data: Buffer) => resolve(data.toString())));
+  const touch = (fields: object) => JSON.stringify({ t: "touch", id: "tab", ...fields });
+  const malformed = ["not json", "null", "1", touch({ kind: "start" }), touch({ kind: "move", points: [null] }), touch({ kind: "tap", points: [] })];
+  malformed.push(JSON.stringify({ t: "pointer", id: "tab", kind: "tap", x: 1, y: 2, button: "left" }), JSON.stringify({ t: "key", id: "tab", kind: "press", key: "a", code: "KeyA", text: "a" }));
+  malformed.push(JSON.stringify({ t: "nav", id: "tab", action: "stop" }), JSON.stringify({ t: "viewport", id: "tab", mode: "tablet" }));
+  for (const frame of [...malformed, touch({ kind: "start", points: [{ x: 1, y: 2 }] }), touch({ kind: "end" }), '{"t":"ping"}']) socket.send(frame);
+  assert.deepEqual(JSON.parse(await answer), { t: "pong" });
+  assert.deepEqual(touches, [["start", [{ x: 1, y: 2 }]], ["end", []]]);
+  assert.deepEqual(unknown, []);
+  socket.terminate();
 });

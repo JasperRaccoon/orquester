@@ -19,11 +19,12 @@
 //! - GPU Droplets boot DO's AI/ML-ready image (drivers and CUDA preinstalled);
 //!   its slug depends on the plan (single NVIDIA GPU, 8 NVIDIA GPUs, AMD), so
 //!   the offered image is a virtual id resolved per size at create.
-use super::http::{ProviderMethod, ProviderRequest, provider_request};
+use super::gpu_common::{gone, iso_time, object, present, shown};
+use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_delete, provider_request};
 use super::price_tables::round_usd;
 use super::vm_common::{
-    BOX_TAG_KEY, assert_kind, finite, instance_ref, is_gpu_kind, is_managed_name, is_not_found, iso_or_null, items, managed_box_id, mb_to_gb, number,
-    present, read, ref_string, require_credential, shown, sort_sizes, spread, text, validate_with,
+    BOX_TAG_KEY, assert_kind, box_id_from_tags, box_tags, finite, is_gpu_kind, is_managed_name, items, managed_box_id, mb_to_gb, number, read,
+    ref_string, require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -188,25 +189,8 @@ fn size_fits(size: &Value, gpu: bool) -> Result<bool> {
     Ok(gpu || number(size.get("memory")) >= LINUX_MIN_MEMORY_MB)
 }
 
-fn box_id_from_tags(tags: Option<&Value>) -> Option<&str> {
-    let tags = tags?.as_array()?;
-    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix(':'))
-}
-
-fn tags_for(request: &ProviderCreateRequest) -> Vec<String> {
-    std::iter::once(BOX_TAG_KEY.to_owned()).chain(request.tags.iter().map(|(key, value)| format!("{key}:{value}"))).collect()
-}
-
 async fn delete_ssh_key(credentials: &ProviderCredentials, key_id: &str, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/account/keys/{}", encode_uri_component(key_id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/account/keys/{}", encode_uri_component(key_id)), headers(credentials)?, options).await
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -368,7 +352,7 @@ impl BoxProviderAdapter for DigitaloceanAdapter {
                 "image": image,
                 "ssh_keys": [key_id],
                 "user_data": request.bootstrap.cloud_init,
-                "tags": tags_for(request),
+                "tags": box_tags(&request.tags, ':'),
                 "ipv6": true,
                 "monitoring": false,
                 "backups": false
@@ -393,7 +377,7 @@ impl BoxProviderAdapter for DigitaloceanAdapter {
             None => finite(present(read(droplet.as_ref(), &["size"])?).and_then(|size| size.get("price_hourly"))),
         };
         Ok(ProviderCreateResult {
-            ref_: instance_ref([
+            ref_: object([
                 ("dropletId", read(droplet.as_ref(), &["id"])?.cloned()),
                 ("region", Some(request.region.as_str().into())),
                 ("sshKeyId", Some(ssh_key_id.into())),
@@ -427,26 +411,14 @@ impl BoxProviderAdapter for DigitaloceanAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The Droplet no longer exists in DigitalOcean".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_not_found(&error) => Ok(gone("The Droplet no longer exists in DigitalOcean")),
             status => status,
         }
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
         let droplet_id = ref_string(PROVIDER, ref_, "dropletId")?;
-        let request = ProviderRequest {
-            method: Some(ProviderMethod::Delete),
-            url: format!("{API}/droplets/{}", encode_uri_component(&droplet_id)),
-            headers: headers(credentials)?,
-            ok_statuses: vec![404],
-            ..Default::default()
-        };
-        provider_request(PROVIDER, request, options).await?;
+        provider_delete(PROVIDER, format!("{API}/droplets/{}", encode_uri_component(&droplet_id)), headers(credentials)?, options).await?;
         // The key only matters at create; it can go whether or not the Droplet is fully deleted yet.
         if let Some(key_id) = ref_.get("sshKeyId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
             return delete_ssh_key(credentials, key_id, options).await;
@@ -470,10 +442,10 @@ impl BoxProviderAdapter for DigitaloceanAdapter {
                 let name = read(droplet, &["name"])?;
                 let region = present(get(droplet, &["region", "slug"])).cloned().unwrap_or_default();
                 Ok(ProviderManagedInstance {
-                    ref_: instance_ref([("dropletId", droplet.get("id").cloned()), ("region", Some(region)), ("sshKeyName", name.cloned())]),
+                    ref_: object([("dropletId", droplet.get("id").cloned()), ("region", Some(region)), ("sshKeyName", name.cloned())]),
                     name: shown(name),
-                    box_id: managed_box_id(box_id_from_tags(droplet.get("tags")), &shown(name)),
-                    created_at: iso_or_null(droplet.get("created_at"))?,
+                    box_id: managed_box_id(box_id_from_tags(droplet.get("tags"), ':'), &shown(name)),
+                    created_at: iso_time(droplet.get("created_at"))?,
                     state: map_state(droplet.get("status")),
                 })
             })

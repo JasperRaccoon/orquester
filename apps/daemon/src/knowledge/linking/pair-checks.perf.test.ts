@@ -3,7 +3,7 @@ import test from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import type { KnowledgeConceptRef } from "@orquester/api";
-import { workClock } from "../search/test-fakes.ts";
+import { prng, workClock } from "../search/test-fakes.ts";
 import { FakeVectorIndex } from "../search/fake-vector-index.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
 import { pairCheckCandidates } from "./pair-checks.ts";
@@ -22,14 +22,6 @@ const HEAP_LIMIT = 150 * 2 ** 20;
 
 setFlagsFromString("--expose-gc");
 const collectGarbage = runInNewContext("gc") as () => void;
-
-function prng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-}
 
 test("pair-check candidates at 3,000 entries: bounded memory, and the event loop keeps turning", async (t) => {
   const random = prng(11);

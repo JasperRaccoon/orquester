@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/ownership.ts
 //!
-//! Agent host: which threads this host may touch (spec 2026-11-01 P2.3 R15–R21, P2.5 I1/I2/I4).
+//! Agent host: which threads this host may touch.
 //!
 //! Every thread has exactly one writing host. A host knows two kinds of thread it does NOT own:
 //!
@@ -11,7 +11,7 @@
 //!   idle moment ([`ThreadOwnership::begin_release`]). `POST /unretire` takes them all back.
 //!
 //! A foreign thread is never folded, written, reconciled, swept, indexed, or given a provider session, and every request naming it answers
-//! 409 `THREAD_NOT_OWNED` ([`ThreadOwnership::enter`]). A thread being released still counts as owned (I4: the session is closed BEFORE the
+//! 409 `THREAD_NOT_OWNED` ([`ThreadOwnership::enter`]). A thread being released still counts as owned (the session is closed BEFORE the
 //! thread leaves the owned set), but a request that arrives meanwhile waits for the release, then answers as the release left it.
 //!
 //! Requests in flight are counted per thread ([`ThreadOwnership::enter`], [`ThreadOwnership::track`]): a thread with one is never released,
@@ -37,12 +37,12 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// A thread id the host's routes accept (`server/http_server.rs`): a directory name, never a path.
-fn is_thread_id(id: &str) -> bool {
+/// A thread id as the host's routes, its foreign-threads file and its store take it: a directory name, never a path.
+pub fn is_thread_id(id: &str) -> bool {
     rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").test(id)
 }
 
-/// P2.3 R15: the foreign-threads file, `{ "threadIds": string[] }`. Anything else fails: a host that cannot tell which threads another host
+/// The foreign-threads file, `{ "threadIds": string[] }`. Anything else fails: a host that cannot tell which threads another host
 /// serves must not boot and guess.
 pub fn parse_foreign_threads_file(raw: &str) -> Result<Vec<String>> {
     let parsed = rt::json::parse(raw)?;
@@ -52,13 +52,13 @@ pub fn parse_foreign_threads_file(raw: &str) -> Result<Vec<String>> {
         .ok_or_else(|| Error::new(r#"The foreign-threads file must be { "threadIds": [<thread id>, …] }."#))
 }
 
-/// The 409 every route answers for a thread another host owns (P2.3 R16, R19).
+/// The 409 every route answers for a thread another host owns.
 pub fn thread_not_owned(thread_id: &str) -> AgentChatCommandError {
     AgentChatCommandError::new(AgentChatErrorCode::ThreadNotOwned, format!("Thread '{thread_id}' belongs to another agent host."))
         .with_detail(json!({ "threadId": thread_id }))
 }
 
-/// The 409 a retiring host answers a thread creation with (P2.3 R18).
+/// The 409 a retiring host answers a thread creation with.
 pub fn host_retiring() -> AgentChatCommandError {
     AgentChatCommandError::new(AgentChatErrorCode::HostRetiring, "This agent host is retiring and takes no new threads.")
 }
@@ -129,7 +129,7 @@ impl ThreadOwnership {
         ids.sort_unstable();
         Some(ids)
     }
-    /// R17: take a foreign thread in, owned at once (the adoption's own reconcile writes it), while requests for it wait for the returned
+    /// Take a foreign thread in, owned at once (the adoption's own reconcile writes it), while requests for it wait for the returned
     /// finisher. `None` when it was not foreign (nothing to do). Fails with [`host_retiring`] on a retiring host: only the primary adopts.
     pub fn adopt(self: &Rc<Self>, thread_id: &str) -> Result<Option<FinishAdoption>> {
         if self.retiring() {
@@ -150,7 +150,7 @@ impl ThreadOwnership {
             gate.resolve(());
         })
     }
-    /// R18: retire, keeping `owned`, and answer the owned set, sorted. Repeatable: a second call keeps the current owned set.
+    /// Retire, keeping `owned`, and answer the owned set, sorted. Repeatable: a second call keeps the current owned set.
     pub fn retire(&self, owned: impl IntoIterator<Item = String>) -> Vec<String> {
         if !self.retiring() {
             let foreign = self.foreign.borrow();
@@ -159,11 +159,11 @@ impl ThreadOwnership {
         }
         self.owned_thread_ids().unwrap_or_default()
     }
-    /// R21: stop retiring; every released thread is owned again (the boot-foreign ones stay foreign).
+    /// Stop retiring; every released thread is owned again (the boot-foreign ones stay foreign).
     pub fn unretire(&self) {
         *self.owned.borrow_mut() = None;
     }
-    /// R19: start releasing an owned thread, when nothing is in flight for it. `None` when the thread cannot be released now (not retiring,
+    /// Start releasing an owned thread, when nothing is in flight for it. `None` when the thread cannot be released now (not retiring,
     /// not owned, already releasing, a request in flight). Requests arriving meanwhile wait for the finisher.
     pub fn begin_release(self: &Rc<Self>, thread_id: &str) -> Option<FinishRelease> {
         let owns = self.owned.borrow().as_ref().is_some_and(|owned| owned.contains(thread_id));
@@ -319,9 +319,6 @@ impl ThreadStore for Guarded<dyn AgentThreadStore> {
     fn last_seq(&self, thread_id: &str) -> Promise<Result<i64>> {
         self.store.last_seq(thread_id)
     }
-    fn log_length(&self, thread_id: &str) -> Promise<Result<i64>> {
-        self.store.log_length(thread_id)
-    }
     fn load_fold_snapshot(&self, thread_id: &str) -> Promise<Result<Option<FoldSnapshotFile>>> {
         self.store.load_fold_snapshot(thread_id)
     }
@@ -390,13 +387,16 @@ impl AgentThreadStore for Guarded<dyn AgentThreadStore> {
     fn thread_error(&self, thread_id: &str) -> Option<String> {
         self.store.thread_error(thread_id)
     }
+    fn reread_thread(&self, thread_id: &str) -> Promise<Option<String>> {
+        self.store.reread_thread(thread_id)
+    }
     fn pending_attachments_dir(&self) -> Option<String> {
         self.store.pending_attachments_dir()
     }
-    fn read_item(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItem>>>> {
+    fn read_item(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItem>>> {
         self.store.read_item(thread_id, item_id)
     }
-    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItemOutputResponse>>>> {
+    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItemOutputResponse>>> {
         self.store.read_tool_output(thread_id, item_id)
     }
     fn read_tool_output_window(
@@ -404,7 +404,7 @@ impl AgentThreadStore for Guarded<dyn AgentThreadStore> {
         thread_id: &str,
         item_id: &str,
         window: ThreadItemOutputWindowQuery,
-    ) -> Option<Promise<Result<Option<ThreadItemOutputWindowResponse>>>> {
+    ) -> Promise<Result<Option<ThreadItemOutputWindowResponse>>> {
         self.store.read_tool_output_window(thread_id, item_id, window)
     }
     fn read_thread_read_only(&self, thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
@@ -433,6 +433,10 @@ impl LaunchConfigStore for Guarded<dyn LaunchConfigStore> {
         self.check(thread_id)?;
         self.store.save(thread_id, config).await
     }
+    async fn remove(&self, thread_id: &str) -> Result<()> {
+        self.check(thread_id)?;
+        self.store.remove(thread_id).await
+    }
 }
 
 #[async_trait(?Send)]
@@ -446,7 +450,7 @@ impl ForkHandoffStore for Guarded<dyn ForkHandoffStore> {
     }
 }
 
-/// I1 (spec 2026-11-01 P2.5) at the one place every thread write passes: the store, wrapped so a write naming a thread this host does not own
+/// Ownership, held at the one place every thread write passes: the store, wrapped so a write naming a thread this host does not own
 /// never reaches its files, whatever path asked for it (a timer that still holds a released runtime, a late adapter row, a route), and
 /// fails with [`thread_not_owned`]. Reads pass through untouched. A thread being released is still owned, so its last rows land.
 pub fn guard_thread_writes<S: GuardThreadWrites + ?Sized>(store: Rc<S>, ownership: Rc<ThreadOwnership>) -> Rc<S> {

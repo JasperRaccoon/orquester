@@ -9,6 +9,7 @@
  * (other top-level keys, other group and handler fields).
  */
 
+import { isRecord } from "@orquester/config/json";
 import { hookItemId, stableStringify } from "../../infra/index.ts";
 
 export type JsonObject = Record<string, unknown>;
@@ -21,10 +22,6 @@ export interface HookLocation {
   /** Absent or empty = matches everything. */
   matcher?: string;
   handler: JsonObject;
-}
-
-export function isJsonObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** `""` and absent are the same matcher to Grok. */
@@ -43,10 +40,10 @@ export function hookId(location: HookLocation): string {
 /** Parses a hook file; throws an `Error` when it is not JSON or not an object with an object `hooks`. */
 export function parseHookFile(text: string): JsonObject {
   const parsed: unknown = JSON.parse(text);
-  if (!isJsonObject(parsed)) {
+  if (!isRecord(parsed)) {
     throw new Error("A hook file must hold a JSON object.");
   }
-  if (parsed.hooks !== undefined && !isJsonObject(parsed.hooks)) {
+  if (parsed.hooks !== undefined && !isRecord(parsed.hooks)) {
     throw new Error('"hooks" must be an object of events.');
   }
   return parsed;
@@ -58,16 +55,16 @@ export function parseHookFile(text: string): JsonObject {
  */
 export function listHandlers(file: string, hooks: unknown): HookLocation[] {
   const out: HookLocation[] = [];
-  if (!isJsonObject(hooks)) {
+  if (!isRecord(hooks)) {
     return out;
   }
   for (const [event, groups] of Object.entries(hooks)) {
     if (!Array.isArray(groups)) continue;
     for (const group of groups) {
-      if (!isJsonObject(group) || !Array.isArray(group.hooks)) continue;
+      if (!isRecord(group) || !Array.isArray(group.hooks)) continue;
       const matcher = normalizeMatcher(group.matcher);
       for (const handler of group.hooks) {
-        if (!isJsonObject(handler)) continue;
+        if (!isRecord(handler)) continue;
         out.push({ file, event, ...(matcher !== undefined ? { matcher } : {}), handler });
       }
     }
@@ -87,14 +84,14 @@ function sameHandler(a: unknown, b: unknown): boolean {
  */
 export function removeHandler(data: JsonObject, location: HookLocation): JsonObject | null {
   const next = structuredClone(data);
-  const hooks = isJsonObject(next.hooks) ? next.hooks : null;
+  const hooks = isRecord(next.hooks) ? next.hooks : null;
   const groups = hooks?.[location.event];
   if (hooks === null || !Array.isArray(groups)) {
     return null;
   }
   for (let g = 0; g < groups.length; g += 1) {
     const group = groups[g];
-    if (!isJsonObject(group) || !Array.isArray(group.hooks) || normalizeMatcher(group.matcher) !== location.matcher) {
+    if (!isRecord(group) || !Array.isArray(group.hooks) || normalizeMatcher(group.matcher) !== location.matcher) {
       continue;
     }
     const index = group.hooks.findIndex((handler) => sameHandler(handler, location.handler));
@@ -118,7 +115,7 @@ export function removeHandler(data: JsonObject, location: HookLocation): JsonObj
  */
 export function insertHandler(data: JsonObject, location: HookLocation): JsonObject {
   const next = structuredClone(data);
-  if (!isJsonObject(next.hooks)) {
+  if (!isRecord(next.hooks)) {
     next.hooks = {};
   }
   const hooks = next.hooks as JsonObject;
@@ -128,7 +125,7 @@ export function insertHandler(data: JsonObject, location: HookLocation): JsonObj
   const groups = hooks[location.event] as unknown[];
   const group = groups.find(
     (candidate): candidate is JsonObject & { hooks: unknown[] } =>
-      isJsonObject(candidate) && Array.isArray(candidate.hooks) && normalizeMatcher(candidate.matcher) === location.matcher
+      isRecord(candidate) && Array.isArray(candidate.hooks) && normalizeMatcher(candidate.matcher) === location.matcher
   );
   if (group !== undefined) {
     if (!group.hooks.some((handler) => sameHandler(handler, location.handler))) {
@@ -148,10 +145,10 @@ export function insertHandler(data: JsonObject, location: HookLocation): JsonObj
 export function replaceHandler(data: JsonObject, from: HookLocation, to: HookLocation): JsonObject | null {
   if (from.event === to.event && from.matcher === to.matcher) {
     const next = structuredClone(data);
-    const groups = isJsonObject(next.hooks) ? next.hooks[from.event] : undefined;
+    const groups = isRecord(next.hooks) ? next.hooks[from.event] : undefined;
     if (!Array.isArray(groups)) return null;
     for (const group of groups) {
-      if (!isJsonObject(group) || !Array.isArray(group.hooks) || normalizeMatcher(group.matcher) !== from.matcher) continue;
+      if (!isRecord(group) || !Array.isArray(group.hooks) || normalizeMatcher(group.matcher) !== from.matcher) continue;
       const index = group.hooks.findIndex((handler) => sameHandler(handler, from.handler));
       if (index === -1) continue;
       group.hooks[index] = to.handler;

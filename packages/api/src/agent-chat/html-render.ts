@@ -1,6 +1,6 @@
 /**
  * Agent visuals — the page an agent publishes with the `orquester` MCP
- * server's `html_render` tool (spec 2026-10-14 §2), and the bridge between
+ * server's `html_render` tool, and the bridge between
  * that page and the client that frames it.
  *
  * Ported from T3 Code (MIT): `packages/shared/src/htmlRender.ts` (reference,
@@ -24,6 +24,8 @@
  *   parsers below. The method names are MCP Apps' (`ui/…`) where one exists.
  */
 
+import { isRecord, recordOrUndefined as asRecord } from "@orquester/config/json";
+import { headChars } from "./goal.ts";
 import { sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
 
 // ---------------------------------------------------------------------------
@@ -74,7 +76,7 @@ export function clampHtmlRenderHeight(height: number): number {
   return Math.min(HTML_RENDER_MAX_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.round(height)));
 }
 
-/** Whether an attachment id is a published page's (`…-html`). */
+/** Whether an attachment id is a stored HTML document's (`…-html`): a published page or an MCP App. */
 export function isHtmlRenderAttachmentId(value: unknown): value is string {
   return typeof value === "string" && value.length <= 256 && HTML_ATTACHMENT_ID.test(value);
 }
@@ -101,7 +103,7 @@ function readMeasuredHeights(value: unknown): Array<readonly [number, number]> |
 
 /** A validated, clamped reference, or undefined when `value` is not one. */
 export function readHtmlRenderReference(value: unknown): HtmlRenderReference | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const { attachmentId, title, height, heights } = value as Record<string, unknown>;
   if (
     !isHtmlRenderAttachmentId(attachmentId) ||
@@ -114,7 +116,7 @@ export function readHtmlRenderReference(value: unknown): HtmlRenderReference | u
   const measured = readMeasuredHeights(heights);
   return {
     attachmentId,
-    title: title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
+    title: headChars(title.trim(), HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
     height: clampHtmlRenderHeight(height),
     ...(measured === undefined ? {} : { heights: measured })
   };
@@ -171,12 +173,11 @@ export function htmlRenderFrameHeight(
 
 /** A readable download name: the title without characters file systems reject. */
 export function htmlRenderFileName(title: string): string {
-  const name = title
+  const line = title
     .replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120)
     .trim();
+  const name = headChars(line, 120).trim();
   return `${name || "Page"}.html`;
 }
 
@@ -184,13 +185,7 @@ export function htmlRenderFileName(title: string): string {
 // Finding the reference in a tool row, whatever the provider
 // ---------------------------------------------------------------------------
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-/** The result field the reference travels in, and its slim-kept session-tool reference key (§1.5). */
+/** The result field the reference travels in, and its slim-kept session-tool reference key. */
 const HTML_RENDER_REFERENCE_KEY = "htmlRender";
 
 /**
@@ -409,8 +404,8 @@ function mix(top: Rgb, base: Rgb, amount: number): Rgb {
 }
 
 /**
- * Maps a palette to the variables a page styles against (T3's token names,
- * spec §2.3), as hex. `--background` is the thread surface behind the frame
+ * Maps a palette to the variables a page styles against (T3's token names),
+ * as hex. `--background` is the thread surface behind the frame
  * (`bg-neutral-950`); `--accent` is the first lane hue, since every scheme's
  * neutrals are greys. A palette variable that does not read as a triple
  * falls back to the stock palette's for the same mode, so a page always gets
@@ -730,13 +725,13 @@ export function injectHtmlRenderBootstrap(html: string): string {
 // ---------------------------------------------------------------------------
 
 /**
- * The CSP every served page carries (spec §2.2): an opaque origin, scripts
+ * The CSP every served page carries: an opaque origin, scripts
  * and forms, popups and downloads — no modals, no same-origin, no top
  * navigation. The web's Caddy adds `frame-ancestors 'self'` on its own.
  */
 export const HTML_RENDER_CONTENT_SECURITY_POLICY = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
-/** A signed page URL lives at most this long (spec §2.2). */
+/** A signed page URL lives at most this long. */
 export const HTML_RENDER_URL_MAX_LIFETIME_MS = 15 * 60_000;
 /** A frame mounting with less life than this left on a cached URL mints a new one. */
 export const HTML_RENDER_URL_MIN_REMAINING_MS = 5 * 60_000;

@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/agent-host/support/leftover-processes.test.ts
-use super::super::leftover_processes_testing::{KernelProcess, drain, mock_proc};
+use super::super::leftover_processes_testing::{KernelProcess, drain, is_running, mock_proc};
 use super::*;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ProviderChild, SpawnProviderChildOptions, spawn_provider_child};
 use orq_agent_host_support_1::agent_host::support::lifeline::{LIFELINE_ARGV0, LIFELINE_SCRIPT};
@@ -323,12 +323,6 @@ async fn the_lifeline_watcher_is_never_a_helper_nor_swept() {
 
 // The real /proc
 
-/// Whether `pid` is a live (non-zombie) process.
-fn alive(pid: i64) -> bool {
-    let stat = rt::fs::sync::read_file(&format!("/proc/{pid}/stat")).ok();
-    stat.and_then(|bytes| parse_stat(&buffer::to_latin1(&bytes))).is_some_and(|stat| runs(&stat))
-}
-
 /// Processes killed at the end of a test, however it ends.
 struct KillAtEnd(Vec<i64>);
 impl Drop for KillAtEnd {
@@ -399,11 +393,11 @@ async fn the_real_proc_a_sessions_members_are_stopped() {
     let scope = LeftoverScope { sessions, ..Default::default() };
     let result = stop_leftover_processes(StopLeftoversOptions { launch_id, scope, grace_ms: Some(300) }).await;
     assert_eq!(result.found, 3, "the shell and its two members");
-    assert!(!alive(pids["shell"]));
-    assert!(!alive(pids["polite"]), "SIGTERM stopped it");
-    assert!(!alive(pids["stubborn"]), "SIGKILL after the grace stopped the one ignoring SIGTERM");
-    assert!(alive(pids["daemon"]), "a process that daemonized into a session of its own is spared");
-    assert!(alive(stranger), "another launch's process is never touched");
+    assert!(!is_running(pids["shell"]));
+    assert!(!is_running(pids["polite"]), "SIGTERM stopped it");
+    assert!(!is_running(pids["stubborn"]), "SIGKILL after the grace stopped the one ignoring SIGTERM");
+    assert!(is_running(pids["daemon"]), "a process that daemonized into a session of its own is spared");
+    assert!(is_running(stranger), "another launch's process is never touched");
 }
 
 /// A stand-in CLI through the real lifeline, in its own group; answers once it runs.
@@ -418,7 +412,7 @@ async fn launch(thread_id: &str) -> (Rc<ProviderChild>, KillAtEnd) {
     (child, guard)
 }
 
-/// an adopting host stops the CLI another host left for the thread, and nothing of another thread (host updates P2.3 R17)
+/// an adopting host stops the CLI another host left for the thread, and nothing of another thread (host updates)
 #[cfg(target_os = "linux")]
 #[rt::test]
 async fn an_adopting_host_stops_the_cli_another_host_left() {

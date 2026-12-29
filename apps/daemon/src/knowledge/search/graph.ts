@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
   KNOWLEDGE_GRAPH_MAX_NODES,
@@ -11,14 +11,16 @@ import {
   type KnowledgeGraphResponse
 } from "@orquester/api";
 import { isKnowledgeEntryId } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
+import { isFile } from "../../path-probes.ts";
 import type { KnowledgeGraphPort, KnowledgeStorePort } from "../ports.ts";
-import type { KnowledgeLogger } from "../store/errors.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { Bm25Index } from "./bm25.ts";
 import { type KnowledgeConceptFamiliesPort, familyWords } from "./concept-families.ts";
 import { commonNameWords } from "./concept-merges.ts";
 import { isSurveyEntry } from "./contradictions.ts";
 import { type SameQuestion, type SameQuestionConcept, sameQuestionByVectors, sameQuestionWithFamilies } from "./same-question.ts";
-import { tokenize } from "./text.ts";
+import { attributeText, foldAccents, isShortWord, scriptWords, tokenize } from "./text.ts";
 import { type KnowledgeScope, entryInScope, visibleCollections } from "./visibility.ts";
 
 /** A concept as held in memory: the contract's fields plus the entries it came from. */
@@ -26,7 +28,7 @@ export interface GraphConcept extends KnowledgeConcept {
   /** Entry ids from the node's `source_files` (only files named `<entryId>.md`). */
   entryIds: readonly string[];
   /**
-   * Set on a concept other concepts were merged into (phase 2 spec, "Concept merges"): every concept
+   * Set on a concept other concepts were merged into: every concept
    * of the merge as myKG wrote it, the kept one first, each with the entries it came from. A scoped
    * caller is shown only what the sources a visible entry backs say (their names, descriptions,
    * attributes, aliases, confidence; `View.present`): the fields above are the unions, read by
@@ -43,6 +45,9 @@ export interface GraphConceptSource extends KnowledgeConcept {
 /** One of myKG's edges a merged-graph edge stands for (a merge folds repeated edges into one). */
 export interface GraphEdgeSource {
   id: string;
+  /** Its ends as myKG wrote them, before merges. */
+  from: string;
+  to: string;
   confidence: number;
   entryIds: readonly string[] | null;
   context?: string;
@@ -52,22 +57,22 @@ export interface GraphEdgeSource {
 export interface GraphEdge extends KnowledgeEdge {
   /**
    * Entry ids from the edge's `source_files`, or `null` when the edge carries no provenance at all
-   * (then it is visible iff both ends are). An edge whose files map to no entry has `[]` and is
-   * never visible.
+   * (then it is visible iff both ends, as myKG wrote them, are). An edge whose files map to no entry
+   * has `[]` and is never visible.
    */
   entryIds: readonly string[] | null;
   /** myKG's `context` attribute of a `contradicts` edge (what the two disagree on); absent otherwise. */
   context?: string;
   /**
-   * Set when a merge folded repeated edges into this one: each with its own provenance, so a scoped
-   * caller gets the id, confidence and context of the ones it can see only (the fields above are
-   * the first one's id and the unions).
+   * Set when a merge re-pointed this edge or folded repeated ones into it: each edge of myKG's with
+   * its own ends and provenance, so a scoped caller gets the id, confidence and context of the ones
+   * it can see only (the fields above are the first one's id and the unions).
    */
   sources?: readonly GraphEdgeSource[];
 }
 
 /**
- * A merge the overlay applies (`concept-merges.json`, phase 2 spec "Concept merges"): `merged`
+ * A merge the overlay applies (`concept-merges.json`): `merged`
  * concepts of `type` folded into `into`.
  */
 export interface ConceptMergeOverlay {
@@ -141,12 +146,8 @@ const SHORT_NAME_WORDS = 3;
 const SHORT_NAME_SIMILAR_MIN = 0.985;
 /**
  * Two longer names that are not related ({@link namesRelated}) are listed as similar only at or above
- * this. Live graph of 2026-10-28 (2,979 concepts after merges, 6,274 pairs at `similar`): 717 pairs of
- * longer names were listed; 123 of them share no topic word, nearly all look-alikes ("Remove
- * entitlements you don't actively use" ~ "Use an erased iPhone" 0.931, "Use a US phone number" ~
- * "Use Outlook or Proton" 0.941, "Pick one niche and commit to it" ~ "Create a fresh account and do
- * not sync contacts" 0.937); one at 0.96 or more ("Battery level and charging state" ~ "Low power
- * mode on/off" 0.963), none at 0.97.
+ * this: on the live graph, pairs sharing no topic word were nearly all look-alikes, the highest at
+ * 0.963, none at 0.97.
  */
 const SIMILAR_UNRELATED_MIN = 0.97;
 
@@ -176,29 +177,14 @@ function confidenceOf(value: unknown): number {
   return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
 }
 
-function attributeText(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "string") return value.trim() || null;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) {
-    const parts = value.map(attributeText).filter((v): v is string => v !== null);
-    return parts.length > 0 ? parts.join(", ") : null;
-  }
-  return null;
-}
-
-/** The attribute's `{value, confidence}` with a text value, or null (myKG writes nulls for unknown attributes). */
+/** The attribute's text with its confidence, or null when it has none. */
 function attributeOf(raw: unknown): { value: string; confidence: number } | null {
-  if (raw !== null && typeof raw === "object" && !Array.isArray(raw) && "value" in raw) {
-    const value = attributeText((raw as { value: unknown }).value);
-    return value === null ? null : { value, confidence: confidenceOf((raw as { confidence?: unknown }).confidence ?? 0.5) };
-  }
   const value = attributeText(raw);
-  return value === null ? null : { value, confidence: 0.5 };
+  return value === null ? null : { value, confidence: confidenceOf((raw as { confidence?: unknown }).confidence ?? 0.5) };
 }
 
 function parseConcept(raw: unknown): GraphConcept | null {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!isRecord(raw)) return null;
   const node = raw as Record<string, unknown>;
   if (typeof node.id !== "string" || node.id.length === 0 || typeof node.type !== "string") return null;
   const rawAttributes = node.attributes !== null && typeof node.attributes === "object" ? (node.attributes as Record<string, unknown>) : {};
@@ -229,7 +215,7 @@ function parseConcept(raw: unknown): GraphConcept | null {
 }
 
 function parseEdge(raw: unknown): GraphEdge | null {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!isRecord(raw)) return null;
   const edge = raw as Record<string, unknown>;
   if (typeof edge.id !== "string" || typeof edge.type !== "string" || typeof edge.from !== "string" || typeof edge.to !== "string") {
     return null;
@@ -257,13 +243,6 @@ async function readJsonl(path: string, logger: KnowledgeLogger, what: string, di
   }
   if (bad > 0) logger.warn(`knowledge: skipped ${bad} unreadable line(s) in ${what}`);
   return out;
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    (s) => s.isFile(),
-    () => false
-  );
 }
 
 /** myKG's records parsed: the valid concepts and the edges between them. */
@@ -310,13 +289,7 @@ export function isMachineSlug(name: string, type: string): boolean {
 
 /** A name as a Person's names and entries' authors are compared: no case, accents, spaces or punctuation, no leading "@". */
 function personKey(value: string | null | undefined): string | null {
-  if (typeof value !== "string") return null;
-  const out = value
-    .normalize("NFKD")
-    .replace(/\p{M}+/gu, "")
-    .toLowerCase()
-    .replace(/^@+/, "")
-    .replace(/[^\p{L}\p{N}]+/gu, "");
+  const out = typeof value === "string" ? squashed(value) : "";
   return out.length >= 2 ? out : null;
 }
 
@@ -399,11 +372,11 @@ function combineSources(sources: readonly GraphConceptSource[]): KnowledgeConcep
 
 /** An edge source as it stands alone. */
 function edgeSourceOf(edge: GraphEdge): GraphEdgeSource {
-  return { id: edge.id, confidence: edge.confidence, entryIds: edge.entryIds, ...(edge.context !== undefined ? { context: edge.context } : {}) };
+  return { id: edge.id, from: edge.from, to: edge.to, confidence: edge.confidence, entryIds: edge.entryIds, ...(edge.context !== undefined ? { context: edge.context } : {}) };
 }
 
 /**
- * The merge overlay over myKG's graph (phase 2 spec, "Concept merges"): each merge whose kept
+ * The merge overlay over myKG's graph: each merge whose kept
  * concept exists folds in its other concepts that exist (same type, not claimed by an earlier
  * merge). The kept concept gets the union of their entries, their names and aliases as aliases,
  * and its edges; edges are re-pointed, and self-loops and repeated (type, from, to) edges dropped.
@@ -461,15 +434,15 @@ function applyConceptMerges(
     const key = `${edge.type}\u0000${from}\u0000${to}`;
     const same = byKey.get(key);
     if (same) {
-      // One edge for the pair: the first's id, every source (none at all wins: visible iff both ends
-      // are). Each source keeps its own provenance: a scoped caller sees only the visible ones'.
+      // One edge for the pair: the first's id, every source. Each source keeps its own ends and
+      // provenance: a scoped caller sees only the visible ones'.
       same.sources = [...(same.sources ?? [edgeSourceOf(same)]), edgeSourceOf(edge)];
       same.entryIds = same.entryIds === null || edge.entryIds === null ? null : unionIds([same.entryIds, edge.entryIds]);
       same.confidence = Math.max(same.confidence, edge.confidence);
       if (same.context === undefined && edge.context !== undefined) same.context = edge.context;
       continue;
     }
-    const next: GraphEdge = from === edge.from && to === edge.to ? { ...edge } : { ...edge, from, to };
+    const next: GraphEdge = from === edge.from && to === edge.to ? { ...edge } : { ...edge, from, to, sources: [edgeSourceOf(edge)] };
     byKey.set(key, next);
     edges.push(next);
   }
@@ -524,7 +497,7 @@ function sourceKey(conceptId: string, index: number): string {
 /**
  * Visibility of one request over one snapshot, memoized: an entry is visible iff it exists in
  * the store and is in scope; a concept iff at least one of its entries is visible; an edge iff
- * both ends are visible and — when it carries provenance — at least one of its entries is.
+ * both ends are visible and one of myKG's edges behind it is ({@link edgeBacked}).
  */
 class View {
   private readonly entries = new Map<string, boolean>();
@@ -564,13 +537,16 @@ class View {
   }
 
   edge(edge: GraphEdge): boolean {
-    if (!this.concept(edge.from) || !this.concept(edge.to)) return false;
-    return edge.entryIds === null || edge.entryIds.some((entryId) => this.entry(entryId));
+    return this.concept(edge.from) && this.concept(edge.to) && (edge.sources ?? [edge]).some((source) => this.edgeBacked(source));
   }
 
-  /** Whether a source (of a merged concept or edge) is backed by a visible entry (no provenance: yes). */
-  private backed(entryIds: readonly string[] | null): boolean {
-    return entryIds === null || entryIds.some((entryId) => this.entry(entryId));
+  /**
+   * Whether one of myKG's edges is visible: a visible entry backs it or, without provenance, both
+   * ends myKG gave it are visible (a merge into a visible concept shows no link of a hidden one).
+   */
+  private edgeBacked(source: GraphEdgeSource): boolean {
+    if (source.entryIds === null) return this.resolve(source.from) !== null && this.resolve(source.to) !== null;
+    return source.entryIds.some((entryId) => this.entry(entryId));
   }
 
   /**
@@ -582,7 +558,7 @@ class View {
     if (!concept?.merge) return null;
     let sources = this.sources.get(conceptId);
     if (!sources) {
-      sources = concept.merge.sources.filter((source) => this.backed(source.entryIds));
+      sources = concept.merge.sources.filter((source) => source.entryIds.some((entryId) => this.entry(entryId)));
       this.sources.set(conceptId, sources);
     }
     return sources;
@@ -634,11 +610,11 @@ class View {
 
   /**
    * An edge as this scope sees it: its ends by the ids they go by here; for a folded edge, the id,
-   * confidence and `contradicts` context of its sources a visible entry backs. `from`/`to` stay the
-   * graph's own ids when `internalEnds` (callers that walk the graph further).
+   * confidence and `contradicts` context of its visible sources ({@link edgeBacked}). `from`/`to`
+   * stay the graph's own ids when `internalEnds` (callers that walk the graph further).
    */
   presentEdge(edge: GraphEdge, internalEnds = false): GraphEdge {
-    const sources = edge.sources?.filter((source) => this.backed(source.entryIds)) ?? [];
+    const sources = edge.sources?.filter((source) => this.edgeBacked(source)) ?? [];
     const from = internalEnds ? edge.from : this.shownId(edge.from);
     const to = internalEnds ? edge.to : this.shownId(edge.to);
     if (sources.length === 0) {
@@ -769,11 +745,23 @@ function nameWords(concept: KnowledgeConcept): Set<string> {
 /** A name compared without case, accents, spaces or punctuation. */
 const squashed = (name: string): string => name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
+/**
+ * Whether a name contains another; a name of one or two letters only as a word of its own ("X" is in
+ * "X Ads", not in "Netflix"; "AI" not in "Gmail"), or as two words ("A/B" is in "A/B testing"). Two
+ * letters are a word anywhere in a script without spaces ("広告" is in "広告費").
+ */
+function nameContains(name: string, part: string): boolean {
+  const key = squashed(part);
+  if (key.length === 1 || (key.length === 2 && isShortWord(key))) {
+    const words = scriptWords(foldAccents(name)).map(squashed);
+    return words.some((word, i) => word === key || word + (words[i + 1] ?? "") === key);
+  }
+  return key.length > 0 && squashed(name).includes(key);
+}
+
 /** Whether two concepts' names are related: a shared topic word (names and aliases), or one name containing the other. */
 export function namesRelated(a: KnowledgeConcept, b: KnowledgeConcept): boolean {
-  const x = squashed(a.name);
-  const y = squashed(b.name);
-  if (x.length > 0 && y.length > 0 && (x.includes(y) || y.includes(x))) return true;
+  if (nameContains(a.name, b.name) || nameContains(b.name, a.name)) return true;
   const words = nameWords(a);
   for (const word of nameWords(b)) if (words.has(word)) return true;
   return false;
@@ -808,11 +796,11 @@ export interface KnowledgeConceptView {
 }
 
 /**
- * myKG's graph in memory (spec "Querying"), with every query scoped while it walks: hidden
+ * myKG's graph in memory, with every query scoped while it walks: hidden
  * entries never make a concept, an edge or a path visible. `load` swaps in a new snapshot
  * atomically; a query holds the snapshot it started with.
  *
- * The concept-merge overlay (phase 2 spec, "Concept merges") is applied to every load, and
+ * The concept-merge overlay is applied to every load, and
  * {@link setConceptMerges} re-applies a changed one over the graph last loaded.
  */
 export class KnowledgeGraph implements KnowledgeGraphPort {
@@ -851,13 +839,13 @@ export class KnowledgeGraph implements KnowledgeGraphPort {
   /** Reads `nodes.jsonl` / `edges.jsonl` from `outputDir` (or its `output/`). Throws when there is no nodes file. */
   async load(outputDir: string): Promise<{ nodes: number; edges: number }> {
     const seq = ++this.loadSeq;
-    const dir = (await exists(join(outputDir, "nodes.jsonl"))) ? outputDir : join(outputDir, "output");
+    const dir = (await isFile(join(outputDir, "nodes.jsonl"))) ? outputDir : join(outputDir, "output");
     const nodesPath = join(dir, "nodes.jsonl");
     const edgesPath = join(dir, "edges.jsonl");
     const digest = createHash("sha256");
     const nodes = await readJsonl(nodesPath, this.logger, "nodes.jsonl", digest);
     digest.update("\u0001");
-    const edges = (await exists(edgesPath)) ? await readJsonl(edgesPath, this.logger, "edges.jsonl", digest) : [];
+    const edges = (await isFile(edgesPath)) ? await readJsonl(edgesPath, this.logger, "edges.jsonl", digest) : [];
     const contentDigest = digest.digest("hex");
     const { base, skipped } = parseGraph(nodes, edges);
     if (skipped > 0) this.logger.warn(`knowledge: skipped ${skipped} graph record(s) (unreadable, repeated, or an edge to an unknown concept)`);
@@ -872,13 +860,7 @@ export class KnowledgeGraph implements KnowledgeGraphPort {
       this.content += 1;
     }
     this.swap(buildGraphSnapshot(base, this.merges));
-    for (const listener of this.loadListeners) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a graph load listener failed (${(error as Error).message})`);
-      }
-    }
+    notifyListeners(this.loadListeners, [], (error) => this.logger.warn(`knowledge: a graph load listener failed (${(error as Error).message})`));
     return this.counts();
   }
 
@@ -1353,8 +1335,8 @@ export class KnowledgeGraph implements KnowledgeGraphPort {
   }
 
   /**
-   * Visible edges of one relation type, compared without case (`contradicts` for the phase 2
-   * spec's "Contradictions"), with whatever attributes the snapshot keeps; `around`: only those
+   * Visible edges of one relation type, compared without case (`contradicts` for "Contradictions"),
+   * with whatever attributes the snapshot keeps; `around`: only those
    * touching one of these concepts. Each as the scope sees it (`View.presentEdge`: a folded edge's
    * id, confidence and context are its visible sources'), with the graph's own ids as `from`/`to`.
    */

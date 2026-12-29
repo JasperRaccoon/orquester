@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-chat/session-router.ts
 //!
-//! One `ISessionManager` over two backends: the PTY sessions (tmux or direct PTY) and the chat tabs of §5.2.
+//! One `ISessionManager` over two backends: the PTY sessions (tmux or direct PTY) and the chat tabs.
 //!
 //! Why a router rather than a second service the routes have to learn about: every existing surface (the tab strip, `GET /api/sessions`, the
 //! Attention Center, the command palette, the push gate, the upload sweep, the delete-project cascade, the system-status kill guard) reads
-//! exactly one session list. §7.1's rule is that `agent-chat` is treated as the agent kind at each of those sites, and the cheapest way to
+//! exactly one session list. The rule is that `agent-chat` is treated as the agent kind at each of those sites, and the cheapest way to
 //! make and keep that true is for there to be one list.
 //!
 //! The PTY half owns `sessions.json`: it is the only writer, and the chat half contributes its records through `SessionIndexContributor`. Two
@@ -25,12 +25,12 @@ use std::rc::Rc;
 #[async_trait(?Send)]
 pub trait ChatSessionLifecycle {
     async fn create(&self, req: CreateSessionRequest) -> Result<SessionSummary>;
-    /// Cascade the host-side thread delete (§6.1). Best-effort: it reports nothing.
+    /// Cascade the host-side thread delete. Best-effort: it reports nothing.
     fn on_close(&self, id: &str);
-    /// Append the host's `thread.meta-updated` for a rename (§6.1).
+    /// Append the host's `thread.meta-updated` for a rename.
     ///
     /// `opts.seed` says this is the client's auto-seed from the first message, not a rename the user typed: the host must leave such a title
-    /// replaceable by a provider retitle (§5.1, §7.7).
+    /// replaceable by a provider retitle.
     fn on_rename(&self, id: &str, title: &str, opts: RenameSessionOptions);
 }
 
@@ -48,7 +48,7 @@ pub struct ChatAwareSessionManager {
     chat: Rc<ChatSessionManager>,
     hooks: Rc<dyn ChatSessionLifecycle>,
     lifecycle: SessionLifecycle,
-    /// boxes: refresh scheduling (spec 2026-10-19 boxes §7). A session whose project lives in a box runs its CLI there with an access token
+    /// boxes: refresh scheduling. A session whose project lives in a box runs its CLI there with an access token
     /// only, so it never refreshes the account: it must not stop the daemon from refreshing. `live_account_ids()` keeps meaning "in use"
     /// (account removal, the orphan-home sweep); the refresher and the token broker read `host_local_account_ids()`.
     is_box_project: RefCell<Rc<dyn Fn(&str) -> bool>>,
@@ -81,13 +81,14 @@ impl ChatAwareSessionManager {
         *self.is_box_project.borrow_mut() = is_box_project;
     }
     /// The accounts a HOST-LOCAL session pins right now: the ones whose CLI on this machine refreshes them. Same rules as
-    /// [`ISessionManager::live_account_ids`] (a running PTY session, any chat tab), minus the sessions in box projects.
+    /// [`ISessionManager::live_account_ids`] (a running PTY session, an unclaimed pane, any chat tab), minus the sessions in
+    /// box projects.
     pub fn host_local_account_ids(&self) -> IndexSet<String> {
         let is_box_project = self.is_box_project.borrow().clone();
         let running = self.pty.list(None).into_iter().filter(|summary| summary.status == SessionStatus::Running);
         let sessions = running.chain(self.chat.list(None));
         let pinned = sessions.filter_map(|summary| summary.account_id.filter(|id| !id.is_empty() && !is_box_project(&summary.project_path)));
-        pinned.collect()
+        self.pty.unclaimed_account_ids().into_iter().chain(pinned).collect()
     }
 }
 #[async_trait(?Send)]
@@ -115,16 +116,13 @@ impl ISessionManager for ChatAwareSessionManager {
     async fn scrollback(&self, id: &str) -> String {
         if self.chat.has(id) { String::new() } else { self.pty.scrollback(id).await }
     }
-    fn buffer(&self, id: &str) -> String {
-        if self.chat.has(id) { String::new() } else { self.pty.buffer(id) }
-    }
     fn activity(&self, id: &str) -> Option<SessionActivity> {
         if self.chat.has(id) { self.chat.get(id)?.activity } else { self.pty.activity(id) }
     }
-    /// A chat session is **accepted and ignored**, never 404'd (SEAMS §2, W10).
+    /// A chat session is **accepted and ignored**, never 404'd.
     ///
     /// The account home's user-level `settings.json` carries Orquester's managed terminal hooks, and a chat launch sets
-    /// `ORQUESTER_SESSION_ID` too (spec §3.1 requires it), so those hooks fire with a chat session id. The protocol is the only activity
+    /// `ORQUESTER_SESSION_ID` too (on purpose), so those hooks fire with a chat session id. The protocol is the only activity
     /// source for a chat thread, so the event is dropped; but answering 404 would make a hook look broken to the user's agent, and the
     /// route's contract is "never break an agent".
     fn agent_event(&self, id: &str, req: &AgentEventRequest) -> bool {
@@ -153,7 +151,7 @@ impl ISessionManager for ChatAwareSessionManager {
         }
         renamed
     }
-    /// §6.1: reorder spans both kinds: `ids` is the whole strip. Each backend is told the new index of the tabs it owns, so a chat tab
+    /// Reorder spans both kinds: `ids` is the whole strip. Each backend is told the new index of the tabs it owns, so a chat tab
     /// dragged between two terminals lands where the user dropped it.
     fn reorder(&self, project_path: &str, ids: &[String]) {
         let mut chat_moved = false;
@@ -198,12 +196,6 @@ impl ISessionManager for ChatAwareSessionManager {
     fn shutdown(&self) {
         self.pty.shutdown();
     }
-    fn close_all(&self) {
-        for summary in self.chat.list(None) {
-            self.close(&summary.id);
-        }
-        self.pty.close_all();
-    }
     async fn reattach(&self) -> Result<()> {
         self.pty.reattach().await
     }
@@ -211,6 +203,15 @@ impl ISessionManager for ChatAwareSessionManager {
         let mut ids = self.pty.live_account_ids();
         ids.extend(self.chat.live_account_ids());
         ids
+    }
+    fn unclaimed_panes(&self) -> Vec<String> {
+        self.pty.unclaimed_panes()
+    }
+    fn unclaimed_account_ids(&self) -> IndexSet<String> {
+        self.pty.unclaimed_account_ids()
+    }
+    async fn release_ended_panes(&self) {
+        self.pty.release_ended_panes().await;
     }
     fn persist_index_now(&self) {
         self.pty.persist_index_now();

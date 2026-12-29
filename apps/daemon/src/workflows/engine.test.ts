@@ -5,18 +5,10 @@ import type { RunWorkflowResponse, WorkflowRunSummary } from "@orquester/api";
 
 
 import { controlledExecutor, edge, flush, node, workflow } from "./testing/fakes.ts";
-import { createHarness, scripted } from "./testing/harness.ts";
+import { createHarness, runToEnd, scripted } from "./testing/harness.ts";
 import { WorkflowEngineError } from "./run-context.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
-
-async function runToEnd(h: ReturnType<typeof createHarness>, workflowId: string, request: Parameters<typeof h.engine.run>[1] = {}) {
-  const response = await h.engine.run(workflowId, request);
-  assert.ok(response.runId, "the run started");
-  const result = await h.engine.waitForRun(response.runId);
-  const run = (await h.engine.getRun(response.runId))!;
-  return { runId: response.runId, result, run };
-}
 
 describe("engine: the graph walk", () => {
 
@@ -902,6 +894,36 @@ describe("engine: sub-workflows", () => {
     };
     assert.equal((await childPayloadFor("{{ trigger.branch }}") as { untrusted?: boolean }).untrusted, true, "a branch name is free text");
     assert.equal("untrusted" in (await childPayloadFor("{{ trigger.sha }}") as object), false, "a sha is not");
+  });
+
+  test("a secret a filter changed is redacted in the child it is passed to, and in the refusal of its input", async () => {
+    const secret = " s3cret \"value\"\n";
+    const run = async (input: string, target: ReturnType<typeof workflow>) => {
+      const h = createHarness({ workflows: [workflow("p", [T(), node("S", "workflow", { workflowId: "c", input })], [edge("T", "S")]), target], executors: { code: scripted("code") } });
+      await h.secrets.set("KEY", secret);
+      const { runId } = await h.engine.run("p", {});
+      await h.engine.waitForRun(runId!);
+      return { h, block: (await h.runStore.load(runId!))!.blocks.S! };
+    };
+    const { h, block } = await run('{{ secrets.KEY | trim | json }} {{ secrets.KEY | upper }} {{ secrets.NONE | default("dev") }}', child("c"));
+    const { triggerPayload } = (await h.runStore.load(block.childRunId!))!;
+    assert.equal((triggerPayload as { input: unknown }).input, "«secret:KEY | trim | json» «secret:KEY | upper» dev");
+
+    const typed = workflow("c", [node("T", "trigger.manual", { inputs: [{ name: "n", type: "number" }] }), node("X", "code")], [edge("T", "X")]);
+    const refused = await run('{"n": {{ secrets.KEY | trim | upper | json }}}', typed);
+    assert.equal(refused.block.error!.kind, "validation");
+    assert.doesNotMatch(JSON.stringify(refused.block.error), /s3cret/i);
+
+    // Two workflows of the chain filter a secret of the same name.
+    const passOn = (id: string, to: string) => workflow(id, [T(), node("S", "workflow", { workflowId: to, input: "{{ secrets.KEY | upper }}" })], [edge("T", "S")]);
+    const h2 = createHarness({ workflows: [passOn("p", "c"), passOn("c", "d"), child("d")], executors: { code: scripted("code") } });
+    await h2.secrets.set("KEY", "outer-key", "p");
+    await h2.secrets.set("KEY", "inner-key", "c");
+    const { runId } = await h2.engine.run("p", {});
+    await h2.engine.waitForRun(runId!);
+    const middle = (await h2.runStore.load((await h2.runStore.load(runId!))!.blocks.S!.childRunId!))!;
+    const inner = (await h2.runStore.load(middle.blocks.S!.childRunId!))!;
+    assert.equal((inner.triggerPayload as { input: unknown }).input, "«secret:KEY | upper»");
   });
 
   test("a failing child fails the block with child_run_failed", async () => {

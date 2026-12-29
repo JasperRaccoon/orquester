@@ -5,10 +5,14 @@ import { useTooltip } from "./tooltip";
 
 export interface SegmentedOption<T extends string> {
   value: T;
-  label: string;
+  label: React.ReactNode;
+  /** The full name of an abbreviated label: its accessible name and tooltip. */
+  name?: string;
   icon?: React.ReactNode;
-  /** Show only the icon; the label becomes the name and the tooltip. */
+  /** Show only the icon; the label, a plain string here, becomes the name and the tooltip. */
   iconOnly?: boolean;
+  /** What a tooltip adds to the label. */
+  title?: string;
   disabled?: boolean;
 }
 
@@ -21,6 +25,8 @@ export interface SegmentedProps<T extends string> {
   size?: "sm" | "default";
   /** Options share the width evenly. */
   fill?: boolean;
+  /** Options flow onto more lines, each filled, instead of truncating where it is narrow. */
+  wrap?: boolean;
   className?: string;
 }
 
@@ -32,14 +38,16 @@ export function Segmented<T extends string>({
   label,
   size = "default",
   fill = false,
+  wrap = false,
   className
 }: SegmentedProps<T>): React.ReactElement {
   return (
     <div
-      role="group"
+      role="radiogroup"
       aria-label={label}
       className={cn(
-        "relative inline-flex min-w-0 max-w-full shrink-0 items-center gap-0.5 rounded-lg bg-neutral-800/50 p-0.5",
+        "relative inline-flex max-w-full items-center gap-0.5 rounded-lg bg-neutral-800/50 p-0.5",
+        wrap ? "flex-wrap" : "min-w-0 shrink-0",
         fill && "flex w-full",
         className
       )}
@@ -51,7 +59,7 @@ export function Segmented<T extends string>({
           option={option}
           active={option.value === value}
           size={size}
-          fill={fill}
+          grow={fill ? "flex-1" : wrap ? "flex-auto" : undefined}
           onSelect={() => onChange(option.value)}
         />
       ))}
@@ -63,18 +71,20 @@ const SegmentedButton: React.FC<{
   option: SegmentedOption<string>;
   active: boolean;
   size: "sm" | "default";
-  fill: boolean;
+  grow: string | undefined;
   onSelect: () => void;
-}> = ({ option, active, size, fill, onSelect }) => {
-  const name = option.iconOnly ? option.label : "";
-  const { hovered, handlers, tip } = useTooltip<HTMLButtonElement>({ label: name });
+}> = ({ option, active, size, grow, onSelect }) => {
+  const name = option.name ?? (option.iconOnly && typeof option.label === "string" ? option.label : "");
+  const help = option.title ?? name;
+  const { hovered, handlers, tip } = useTooltip<HTMLButtonElement>({ label: help });
   return (
     <>
       <button
         type="button"
-        aria-pressed={active}
+        role="radio"
+        aria-checked={active}
         aria-label={name || undefined}
-        title={hovered ? undefined : name || undefined}
+        title={hovered ? undefined : help || undefined}
         disabled={option.disabled}
         data-glide={active ? "" : undefined}
         onClick={onSelect}
@@ -84,7 +94,7 @@ const SegmentedButton: React.FC<{
           "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40",
           size === "sm" ? "h-6 text-xs coarse:h-9 coarse:text-ui" : "h-7 text-ui coarse:h-9",
           option.iconOnly ? "aspect-square coarse:w-10" : size === "sm" ? "px-2 coarse:px-3" : "px-3",
-          fill && "flex-1",
+          grow,
           active ? "text-neutral-50" : "text-neutral-400 can-hover:hover:text-neutral-200"
         )}
       >

@@ -1,6 +1,6 @@
 /**
  * The index file's lifecycle: bootstrap, 0600, WAL, and "any doubt → delete
- * and start empty" (design 2026-09-23 §C, invariants 1, 5 and 8).
+ * and start empty".
  */
 
 import assert from "node:assert/strict";

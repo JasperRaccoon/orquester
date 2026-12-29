@@ -1,36 +1,16 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import type { SessionSummary } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../index.js";
+import { localServer } from "../server-testing.ts";
 import type { CreateAgentChatRequest } from "./service.ts";
+import { chatTab } from "./testing.ts";
 
-// workflows spec §5.10: `owner` on `POST /api/sessions`. Route-level, with the inject-only harness
-// of project-create-routes.test.ts — nothing listens and no host exists: `agentChat.createSession`
+// workflows: `owner` on `POST /api/sessions`. Route-level, and no host exists: `agentChat.createSession`
 // is a fake that records what the route handed it.
-
-type CreateServerArgs = Parameters<typeof createServer>;
 
 const OWNER = { kind: "workflow", workflowId: "wf-1", runId: "run-1", nodeId: "node-1" } as const;
 
-async function harness(): Promise<{
-  created: CreateAgentChatRequest[];
-  inject: ReturnType<typeof createServer>["inject"];
-  close: () => Promise<void>;
-}> {
-  const root = await mkdtemp(join(tmpdir(), "orquester-owner-"));
-  const workspacesDir = join(root, "workspaces");
-  await mkdir(workspacesDir, { recursive: true });
-  const resolved = {
-    daemonDir: join(root, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(root, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
+async function harness(t: test.TestContext) {
   const created: CreateAgentChatRequest[] = [];
   const services = {
     sessions: { list: () => [] },
@@ -39,46 +19,24 @@ async function harness(): Promise<{
       protectedPids: () => [],
       createSession: async (req: CreateAgentChatRequest, order: number): Promise<SessionSummary> => {
         created.push(req);
-        return {
-          id: "c1",
-          kind: "agent-chat",
+        return chatTab("c1", {
           refId: req.refId,
-          title: "Claude",
           projectPath: req.projectPath ?? "",
           cwd: req.cwd ?? "",
-          cols: 0,
-          rows: 0,
-          status: "running",
           order,
-          createdAt: "2026-09-28T00:00:00.000Z",
           ...(req.owner ? { owner: req.owner } : {})
-        };
+        });
       }
     }
-  } as unknown as CreateServerArgs[4];
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    services,
-    { authRequired: false, mode: "local" }
-  );
-  return {
-    created,
-    inject: app.inject.bind(app),
-    close: async () => {
-      await app.close();
-      await rm(root, { recursive: true, force: true });
-    }
   };
+  const { app } = await localServer(t, services);
+  return { app, created };
 }
 
 test("POST /api/sessions hands a valid owner to the chat create and returns it on the summary", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
   for (const owner of [OWNER, { ...OWNER, workflowId: "w".repeat(200) }]) {
-    const res = await h.inject({
+    const res = await h.app.inject({
       method: "POST",
       url: "/api/sessions",
       payload: { kind: "agent-chat", refId: "claude", projectPath: "/w/p", owner: { ...owner, stray: 1 } }
@@ -91,10 +49,9 @@ test("POST /api/sessions hands a valid owner to the chat create and returns it o
 });
 
 test("POST /api/sessions refuses a malformed owner with 400 INVALID_OWNER before anything is created", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
   for (const owner of [{ ...OWNER, runId: "" }, { ...OWNER, kind: "cron" }, "wf-1", null]) {
-    const res = await h.inject({
+    const res = await h.app.inject({
       method: "POST",
       url: "/api/sessions",
       payload: { kind: "agent-chat", refId: "claude", projectPath: "/w/p", owner }
@@ -106,9 +63,8 @@ test("POST /api/sessions refuses a malformed owner with 400 INVALID_OWNER before
 });
 
 test("POST /api/sessions refuses an owner on a terminal tab", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
-  const res = await h.inject({
+  const h = await harness(t);
+  const res = await h.app.inject({
     method: "POST",
     url: "/api/sessions",
     payload: { kind: "shell", refId: "sh", owner: OWNER }
@@ -120,9 +76,8 @@ test("POST /api/sessions refuses an owner on a terminal tab", async (t) => {
 const KNOWLEDGE_OWNER = { kind: "knowledge-indexer", runId: "kr_1" } as const;
 
 test("POST /api/sessions keeps a knowledge-indexer owner on the chat it creates", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
-  const res = await h.inject({
+  const h = await harness(t);
+  const res = await h.app.inject({
     method: "POST",
     url: "/api/sessions",
     payload: { kind: "agent-chat", refId: "claude", projectPath: "/plugin/workers/w1", owner: { ...KNOWLEDGE_OWNER, nodeId: "dropped" } }

@@ -1,7 +1,7 @@
 /**
- * Machines (tailnet machines spec 2026-11-22 §4.1, §6) — the client's copy of the daemon's machine
- * list: loaded by Settings → Machines and Devices, kept live by `MACHINES_CHANGED_EVENT` on
- * `MACHINES_CHANNEL` (routed here by the app store), forgotten on a connection switch.
+ * Machines — the client's copy of the daemon's machine list: loaded by Settings → Machines and
+ * Devices, kept live by `MACHINES_CHANGED_EVENT` on `MACHINES_CHANNEL` (routed here by the app
+ * store), forgotten on a connection switch.
  *
  * Everything the daemon sends is shape-checked first ({@link sanitizeMachinesResponse}): a machine
  * this client cannot read is dropped, never half-applied; a payload whose outer shape is wrong is
@@ -30,6 +30,7 @@ import {
   type UpdateMachineRequest,
   type WakeMachineResponse
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 /** The client calls the store makes (`ApiClient` satisfies it; tests pass a fake). */
 export interface MachinesApi {
@@ -57,7 +58,6 @@ export const machinesStore = createStore<MachinesState>(() => INITIAL);
 // Validation
 // ---------------------------------------------------------------------------
 
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const str = (value: unknown): value is string => typeof value === "string";
 const strOrNull = (value: unknown): string | null => (str(value) ? value : null);
 const OSES: readonly MachineOs[] = ["linux", "macos", "windows", "other"];
@@ -106,6 +106,7 @@ export function sanitizeMachine(value: unknown): MachineSummary | null {
     boxId: strOrNull(value.boxId),
     ...(value.self === true ? { self: true } : {}),
     ...(str(value.sshAlias) ? { sshAlias: value.sshAlias } : {}),
+    ...(str(value.sshCommand) ? { sshCommand: value.sshCommand } : {}),
     ...(isRecord(value.sshOverrides) ? { sshOverrides: readSshOverrides(value.sshOverrides) } : {}),
     wake: { canWake: wake.canWake === true, ...(str(wake.via) ? { via: wake.via } : {}) },
     sudo: typeof sudo.passwordless === "boolean" ? { passwordless: sudo.passwordless } : {},

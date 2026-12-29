@@ -1,6 +1,6 @@
 /**
- * Entries that disagree (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md,
- * "Contradictions"), read by similar entries, the similarity graph and insights:
+ * Entries that disagree, read by similar entries,
+ * the similarity graph and insights:
  *
  * - `graph`: a concept of A `contradicts` a concept of B in the concept graph (either direction,
  *   after merges), A ≠ B, both visible, the edge itself visible; note = the edge's `context`;
@@ -32,7 +32,7 @@
 import type { KnowledgeConceptRef, KnowledgeEntryMeta } from "@orquester/api";
 import type { KnowledgePairChecksPort } from "../ports.ts";
 import type { GraphEdge, KnowledgeGraph } from "./graph.ts";
-import { tokenize } from "./text.ts";
+import { oneLine, tokenize } from "./text.ts";
 import type { KnowledgeScope } from "./visibility.ts";
 
 /** The concept-graph relation that says one concept contradicts another. */
@@ -111,13 +111,16 @@ const RESOLVED_NOTE =
 /** A note that opens with the verdict "compatible" or "consistent" ("Compatible only because …", "Consistent: …"). */
 const RESOLVED_VERDICT = /^\s*(compatible|consistent)(\s+(only|after all|overall)\b|\s*[:;,.—–-])/i;
 /** A negation within the two words before a phrase turns it around ("Not resolved", "isn't really resolved"). */
-const NEGATED = /(?:^|\s)(?:not|never|no|\S+n['’]t)(?:\s+\S+)?\s*$/i;
+const NEGATED = /(?:^|\s)(?:not|never|no|cannot|\S+n['’]t)(?:\s+\S+)?\s*$/i;
+/** Words before "resolved" that ask for it ("to be resolved", "must still be fully resolved"); "seems to be resolved" reports it. */
+const STILL_OPEN = /(?:(?<!(?:^|\s)(?:seems?|seemed|appears?|appeared|found|said|known|believed|thought|considered|out)\s*)(?:^|\s+)to|(?:^|\s)(?:must|should)(?:\s+still)?)\s+be(?:\s+\S+)?\s*$/i;
 
 /**
  * Whether a `contradicts` context says the conflict is only apparent or resolved ("Apparent only;
  * …", "both true", "not a real conflict", "resolved by …", a note opening with the verdict
  * "Compatible only because …"); a phrase never counts when a negation comes within two
- * words before it ("Not resolved: sources disagree", "isn't really resolved").
+ * words before it ("Not resolved: sources disagree", "isn't really resolved"), nor does a "resolved"
+ * that is only asked for ("needs to be resolved").
  */
 export function isResolvedNote(note: string): boolean {
   if (RESOLVED_VERDICT.test(note)) return true;
@@ -125,7 +128,9 @@ export function isResolvedNote(note: string): boolean {
     const raw = note.slice(0, match.index);
     if (/\bun-?$/i.test(raw)) continue; // "un-resolved"
     const before = raw.replace(/[^\p{L}\p{N}'’\s]+/gu, " ").trimEnd();
-    if (!NEGATED.test(before)) return true;
+    if (NEGATED.test(before)) continue;
+    if (match[0].toLowerCase() === "resolved" && STILL_OPEN.test(before)) continue;
+    return true;
   }
   return false;
 }
@@ -175,8 +180,8 @@ export function noteUsesSideLetters(note: string): boolean {
   return letters.size === 2;
 }
 
-/** A word as {@link noteInvolves} compares it: {@link tokenize}'s, without "-ing" and "-ed" ("hosted" → "host"). */
-const involvementWord = (token: string): string => (token.length > 5 && token.endsWith("ing") ? token.slice(0, -3) : token.length > 4 && token.endsWith("ed") ? token.slice(0, -2) : token);
+/** A note's word as it is compared with another's: {@link tokenize}'s, without "-ing" and "-ed" ("hosted" → "host"). */
+export const involvementWord = (token: string): string => (token.length > 5 && token.endsWith("ing") ? token.slice(0, -3) : token.length > 4 && token.endsWith("ed") ? token.slice(0, -2) : token);
 const involvementWords = (text: string): string[] => tokenize(text).filter((token) => token.length >= 2 && !/^\d+$/.test(token)).map(involvementWord);
 
 /**
@@ -202,7 +207,7 @@ const SHORT_TITLE_WORDS = 6;
 
 /** A title's first clause (before ":", " — ", " (" or " | "), at most {@link SHORT_TITLE_WORDS} words, in quotes. */
 function shortTitle(title: string): string {
-  const clause = title.replace(/\s+/g, " ").trim().split(/:\s| [—–|] | \(/)[0]!.trim() || title.trim();
+  const clause = oneLine(title).split(/:\s| [—–|] | \(/)[0]!.trim() || title.trim();
   const words = clause.split(" ");
   return `“${words.length > SHORT_TITLE_WORDS ? `${words.slice(0, SHORT_TITLE_WORDS).join(" ")}…` : clause}”`;
 }
@@ -213,7 +218,7 @@ function shortTitle(title: string): string {
  */
 export function sideNames(a: ContradictionSide, b: ContradictionSide): [string, string] {
   const name = (side: ContradictionSide): string | null => {
-    const author = side.author?.replace(/\s+/g, " ").trim();
+    const author = oneLine(side.author ?? "");
     if (author) return author;
     const handle = side.handle?.trim().replace(/^@+/, "");
     return handle ? `@${handle}` : null;
@@ -238,7 +243,7 @@ export function nameNoteSides(note: string, a: ContradictionSide, b: Contradicti
 /** The edge's `context` (graph.ts reads myKG's attribute as text) as one line, or null. */
 function contextOf(edge: GraphEdge): string | null {
   if (typeof edge.context !== "string") return null;
-  const text = edge.context.replace(/\s+/g, " ").trim();
+  const text = oneLine(edge.context);
   return text.length > 0 ? text : null;
 }
 

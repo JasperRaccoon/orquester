@@ -58,7 +58,7 @@ test("usage settings, account settings and the selected composer account carry t
   assert.match(usage, /Last known usage/);
   assert.match(usage, /98%/);
   assert.match(usage, /Login expired, please re-login/);
-  const options = buildChatAccountOptions({ refId: "claude", accounts: [account], shortLabel: (s) => s });
+  const options = buildChatAccountOptions({ refId: "claude", accounts: [account] });
   const composer = renderToStaticMarkup(createElement(AccountChip, {
     label: "Work", options, selectedId: "a", canSwitch: false, onChange() {}
   }));

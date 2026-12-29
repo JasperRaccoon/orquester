@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/liveness.ts
 //!
-//! Agent host: the background-liveness registry (spec §3.1, §6.4).
+//! Agent host: the background-liveness registry.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/orchestration/ThreadBackgroundLiveness.ts`.
 //!
@@ -21,7 +21,7 @@ use super::runtime_seams::{Clock, system_clock};
 use indexmap::IndexMap;
 use orq_agent_host_1::agent_host::services::{LiveBackgroundTask, LiveBackgroundTaskKind, LivenessRegistry, TaskLivenessProbe};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    BackgroundLiveness, INERT_TASK_TYPES, MONITOR_TASK_TYPES, RuntimeEvent, RuntimeEventBody, RuntimeTaskStatus, TaskAgentLinkage,
+    BackgroundLiveness, INERT_TASK_TYPES, MONITOR_TASK_TYPES, RuntimeEvent, RuntimeEventBody, RuntimeTaskStatus, TaskAgentLinkage, non_blank,
 };
 use rt::str16;
 use std::cell::RefCell;
@@ -281,10 +281,6 @@ impl LivenessRegistry for Registry {
         })?
     }
 
-    fn live_agent_count(&self, thread_id: &str) -> i64 {
-        self.read_state(thread_id, |state| state.agents.len() as i64).unwrap_or(0)
-    }
-
     fn live_tasks(&self, thread_id: &str) -> Vec<LiveBackgroundTask> {
         self.read_state(thread_id, |state| {
             let agents = state.agents.iter().map(|row| (LiveBackgroundTaskKind::Agent, row));
@@ -317,10 +313,6 @@ fn drop_if_empty(threads: &mut IndexMap<String, ThreadLivenessState>, thread_id:
     if threads.get(thread_id).is_some_and(|state| state.agents.is_empty() && state.monitors.is_empty()) {
         threads.shift_remove(thread_id);
     }
-}
-
-fn non_blank(value: Option<&str>) -> Option<&str> {
-    value.filter(|text| !str16::trim(text).is_empty())
 }
 
 #[cfg(test)]

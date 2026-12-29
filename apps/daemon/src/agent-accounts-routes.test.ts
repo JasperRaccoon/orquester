@@ -5,34 +5,23 @@
  */
 
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
+import { testServer } from "./server-testing.ts";
 
-import { createServer as createDaemonApp } from "./index.ts";
-
-type Args = Parameters<typeof createDaemonApp>;
-
-async function accountsRoute(live: Set<string>, removed: string[], extra: Record<string, unknown> = {}) {
+async function accountsRoute(live: Set<string>, removed: string[], extra: Record<string, unknown> = {}, unclaimed = new Set<string>()) {
   const appdir = await mkdtemp(join(tmpdir(), "orq-accounts-route-"));
-  const workspacesDir = join(appdir, "ws");
-  const app = createDaemonApp(
-    createDefaultDaemonConfig({ env: {} }),
-    {
-      daemonDir: join(appdir, "daemon"),
-      workspacesDir,
-      workspacesMetaFile: join(appdir, "daemon", "workspaces.json"),
-      fsRoot: workspacesDir
-    } as unknown as Args[1],
-    createDefaultClientConfig(join(appdir, "daemon.sock")),
-    createWriteStream("/dev/null"),
+  const app = testServer(
+    appdir,
     {
       sessions: {
         liveAccountIds: () => live,
+        unclaimedAccountIds: () => unclaimed,
+        // The one terminal that ran under it has ended since the last look.
+        releaseEndedPanes: async () => void unclaimed.delete("acc-ended"),
         list: () => [
           { id: "s1", title: "Fix the build", accountId: "acc-busy" },
           { id: "s2", title: "Other", accountId: "acc-other" }
@@ -44,8 +33,8 @@ async function accountsRoute(live: Set<string>, removed: string[], extra: Record
         }
       },
       ...extra
-    } as unknown as Args[4],
-    { authRequired: false, mode: "local" }
+    },
+    "local"
   );
   return { app, cleanup: () => rm(appdir, { recursive: true, force: true }) };
 }
@@ -62,6 +51,55 @@ test("an account a live session runs under is not deleted, and the tab is named"
     const ok = await app.inject({ method: "DELETE", url: "/api/agent-accounts/acc-idle" });
     assert.equal(ok.statusCode, 200);
     assert.deepEqual(removed, ["acc-idle"]);
+  } finally {
+    await app.close();
+    await cleanup();
+  }
+});
+
+test("an account a terminal without its tab may run under is not deleted until that terminal ends", async () => {
+  const removed: string[] = [];
+  const { app, cleanup } = await accountsRoute(new Set(), removed, {}, new Set(["acc-held", "acc-ended"]));
+  try {
+    const refused = await app.inject({ method: "DELETE", url: "/api/agent-accounts/acc-held" });
+    assert.equal(refused.statusCode, 409);
+    assert.match(refused.json().error, /lost its tab/);
+    assert.deepEqual(removed, []);
+
+    const ended = await app.inject({ method: "DELETE", url: "/api/agent-accounts/acc-ended" });
+    assert.equal(ended.statusCode, 200);
+    assert.deepEqual(removed, ["acc-ended"]);
+  } finally {
+    await app.close();
+    await cleanup();
+  }
+});
+
+test("the host's own grok login is imported whatever else the request carries", async () => {
+  const imported: { from: string; label?: string }[] = [];
+  const importAccount = async (input: { from: string; label?: string }) => (imported.push(input), { id: "acc-grok" });
+  const { app, cleanup } = await accountsRoute(new Set(), [], { agentAccounts: { importAccount } });
+  try {
+    const res = await app.inject({ method: "POST", url: "/api/agent-accounts", payload: { fromSystem: "grok", from: 5, label: 5 } });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(imported.length, 1);
+    assert.equal(basename(imported[0]!.from), "auth.json");
+    assert.equal(imported[0]!.label, undefined);
+  } finally {
+    await app.close();
+    await cleanup();
+  }
+});
+
+test("an import or a default account of the wrong type is a 400 that says so", async () => {
+  const { app, cleanup } = await accountsRoute(new Set(), [], { agentAccounts: {} });
+  try {
+    for (const name of ["from", "content", "label"]) {
+      const res = await app.inject({ method: "POST", url: "/api/agent-accounts", payload: { content: "{}", [name]: 5 } });
+      assert.deepEqual([res.statusCode, res.json()], [400, { error: `${name} must be a string.` }]);
+    }
+    const res = await app.inject({ method: "PUT", url: "/api/agent-accounts/defaults", headers: { "content-type": "application/json" }, payload: "5" });
+    assert.deepEqual([res.statusCode, res.json()], [400, { error: "The body must be an object." }]);
   } finally {
     await app.close();
     await cleanup();

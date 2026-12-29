@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { CircleArrowUp } from "lucide-react";
 import type { SelfUpdateStatusResponse } from "@orquester/api";
 import { useAppStore } from "../../store/app";
+import { browserStorage } from "../../lib/browser-storage";
 import { readDismissedUpdate, updateToastKey, writeDismissedUpdate } from "../../lib/self-update.logic";
 import { Toast, useLingering } from "./Toast";
 import { ACTION_TOAST_AUTO_DISMISS_MS, useAutoDismiss } from "./use-auto-dismiss";
@@ -9,18 +10,9 @@ import { ACTION_TOAST_AUTO_DISMISS_MS, useAutoDismiss } from "./use-auto-dismiss
 /** The daemon checks GitHub hourly; re-reading its answer as often keeps a long-open tab current. */
 const STATUS_REFRESH_MS = 60 * 60 * 1000;
 
-/** localStorage, or null where reading the global itself throws (storage disabled, sandboxed frame). */
-const browserStorage = (): Storage | null => {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-};
-
 /**
- * Toast for a server behind its branch on GitHub that can update itself (spec
- * 2026-11-13-self-update-design.md). Read on mount, on a connection switch or reconnect, and
+ * Toast for a server behind its branch on GitHub that can update itself.
+ * Read on mount, on a connection switch or reconnect, and
  * hourly; only while connected, so a signed-out or unreachable server is never asked. Dismissing
  * it (or opening Settings from it) hides it for that branch head on that server until a newer
  * commit lands; timing out hides it for this page only.

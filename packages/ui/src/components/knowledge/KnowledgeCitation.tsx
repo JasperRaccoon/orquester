@@ -5,6 +5,7 @@ import { KNOWLEDGE_GRAPH_PLUGIN_ID, type KnowledgeCollectionView } from "@orques
 
 import { useOptionalApi } from "../../context/orquester-context";
 import { Skeleton } from "../ui/skeleton";
+import { useHoverCard } from "../ui/use-hover-card";
 import { cn } from "../../lib/cn";
 import {
   checkKnowledgeCitation,
@@ -20,8 +21,8 @@ import { CollectionChip } from "./parts";
 import { entryByline, entryDate } from "./knowledge.logic";
 
 /**
- * A knowledge citation in an agent's answer (Knowledge Graph spec,
- * "Citations"): `[Title · @handle](orquester-knowledge:entry/<id>)` renders as
+ * A knowledge citation in an agent's answer:
+ * `[Title · @handle](orquester-knowledge:entry/<id>)` renders as
  * a small chip that opens the entry in the server-level Knowledge view.
  *
  * It is a `<button>`, never a link: there is no href to follow, so neither the
@@ -29,47 +30,14 @@ import { entryByline, entryDate } from "./knowledge.logic";
  * entry still exists is asked when the chip is hovered, focused or clicked
  * (`lib/knowledge/citations.ts`); a deleted one is struck through. Hover, or
  * keyboard focus, opens a card with the entry's title, byline, date,
- * collections and opening lines, from that same answer (retrieval spec,
- * "Entry panel and citations"); Escape or leaving closes it. While the plugin
+ * collections and opening lines, from that same answer;
+ * Escape or leaving closes it. While the plugin
  * is off it is the link's plain text.
  *
  * The app's chat host provides it (`ChatHost.KnowledgeCitation`), so the chat's
  * markdown renders it without importing the app; with no such host the
  * markdown renders the link's plain text, as here with the plugin off.
  */
-
-const OPEN_DELAY_MS = 350;
-const CLOSE_DELAY_MS = 150;
-const CARD_GAP = 6;
-const CARD_MARGIN = 8;
-const CARD_WIDTH = 320;
-
-interface CardPosition {
-  left: number;
-  top?: number;
-  bottom?: number;
-  maxWidth: number;
-}
-
-/** Below the chip when there is room (else above), kept inside the window. */
-function placeCard(anchor: HTMLElement): CardPosition {
-  // A chip that wraps has several boxes; the card hangs off the first.
-  const rect = anchor.getClientRects()[0] ?? anchor.getBoundingClientRect();
-  const maxWidth = Math.max(200, window.innerWidth - CARD_MARGIN * 2);
-  const width = Math.min(CARD_WIDTH, maxWidth);
-  const left = Math.min(Math.max(CARD_MARGIN, rect.left), Math.max(CARD_MARGIN, window.innerWidth - CARD_MARGIN - width));
-  const spaceBelow = window.innerHeight - rect.bottom;
-  const below = spaceBelow >= 200 || spaceBelow >= rect.top;
-  return below ? { left, top: rect.bottom + CARD_GAP, maxWidth } : { left, bottom: window.innerHeight - rect.top + CARD_GAP, maxWidth };
-}
-
-function isFocusVisible(element: HTMLElement): boolean {
-  try {
-    return element.matches(":focus-visible");
-  } catch {
-    return true;
-  }
-}
 
 function SummaryDetails({
   summary,
@@ -148,64 +116,12 @@ export function KnowledgeCitation({ entryId, children }: { entryId: string; chil
   const { answer, pending } = useKnowledgeCitation(entryId);
   const collections = useKnowledgeCollections()?.collections ?? null;
   const portalContainer = usePortalContainer();
-  const anchorRef = React.useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = React.useState(false);
-  const [position, setPosition] = React.useState<CardPosition | null>(null);
-  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cardId = React.useId();
-
-  const clearTimer = React.useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-  }, []);
-  React.useEffect(() => clearTimer, [clearTimer]);
-  const show = React.useCallback(
-    (delay: number) => {
-      clearTimer();
-      if (delay === 0) setOpen(true);
-      else timer.current = setTimeout(() => setOpen(true), delay);
-    },
-    [clearTimer]
-  );
-  const hide = React.useCallback(
-    (delay: number) => {
-      clearTimer();
-      if (delay === 0) setOpen(false);
-      else timer.current = setTimeout(() => setOpen(false), delay);
-    },
-    [clearTimer]
-  );
-  const reposition = React.useCallback(() => {
-    if (anchorRef.current) setPosition(placeCard(anchorRef.current));
-  }, []);
-
-  // A passive effect (the static renderer warns on a layout one): the card stays hidden until placed.
-  React.useEffect(() => {
-    if (open) reposition();
-    else setPosition(null);
-  }, [open, reposition]);
-
-  React.useEffect(() => {
-    if (!open) return;
-    // Escape closes the card without taking the key from the chat; window capture, so no other
-    // Escape handler can hide it from us.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") hide(0);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
-    };
-  }, [open, hide, reposition]);
+  const { open, close, anchorProps, cardProps } = useHoverCard<HTMLButtonElement>(200);
 
   // The plugin turning off while the card is open.
   React.useEffect(() => {
-    if (!on) hide(0);
-  }, [on, hide]);
+    if (!on) close();
+  }, [on, close]);
 
   if (!on) return <span data-knowledge-citation-text={entryId}>{children}</span>;
 
@@ -217,27 +133,21 @@ export function KnowledgeCitation({ entryId, children }: { entryId: string; chil
   return (
     <>
       <button
-        ref={anchorRef}
+        {...anchorProps}
         type="button"
         data-knowledge-citation={entryId}
         data-state={state}
-        aria-describedby={open ? cardId : undefined}
         onPointerEnter={(event) => {
           check();
-          // A tap opens the entry; a card would only stand in its way.
-          if (event.pointerType !== "touch") show(OPEN_DELAY_MS);
-        }}
-        onPointerLeave={(event) => {
-          if (event.pointerType !== "touch") hide(CLOSE_DELAY_MS);
+          anchorProps.onPointerEnter(event);
         }}
         onFocus={(event) => {
           check();
-          if (isFocusVisible(event.currentTarget)) show(0);
+          anchorProps.onFocus(event);
         }}
-        onBlur={() => hide(0)}
         onClick={(event) => {
           event.preventDefault();
-          hide(0);
+          close();
           check();
           useAppStore.getState().openKnowledgeEntry(entryId);
         }}
@@ -256,19 +166,8 @@ export function KnowledgeCitation({ entryId, children }: { entryId: string; chil
       {open && typeof document !== "undefined"
         ? createPortal(
             <div
-              id={cardId}
-              role="tooltip"
+              {...cardProps}
               data-knowledge-citation-card={entryId}
-              onPointerEnter={() => clearTimer()}
-              onPointerLeave={() => hide(CLOSE_DELAY_MS)}
-              style={{
-                position: "fixed",
-                left: position?.left ?? -9999,
-                top: position?.top,
-                bottom: position?.bottom,
-                maxWidth: position?.maxWidth,
-                visibility: position ? "visible" : "hidden"
-              }}
               className="z-[120] max-h-[min(24rem,calc(100dvh-1rem))] w-80 overflow-y-auto overscroll-contain rounded-lg border border-neutral-800 bg-neutral-900 p-3.5 text-left shadow-xl animate-fade-in motion-reduce:animate-none"
             >
               <p className="mb-1 flex items-center gap-1 text-micro text-neutral-500">

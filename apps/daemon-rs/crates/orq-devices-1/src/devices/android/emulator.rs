@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/android/emulator.ts: launching, finding and stopping Android emulators (spikes §2). Orquester
+//! Port of apps/daemon/src/devices/android/emulator.ts: launching, finding and stopping Android emulators. Orquester
 //! launches every emulator itself (the hub only streams them by serial): read-only instances of a profile's AVD booted from its
 //! golden snapshot, a console/adb port pair in 5554–5682, a gRPC port with a token, output to a per-device log file, detached in
 //! its own process group so a daemon restart keeps it. Everything runs through a [`DeviceExecutor`]: this machine by default, or
@@ -7,13 +7,14 @@ use super::exec::{ExecFn, ExecOptions};
 use super::executor::{DetachedSpawn, DeviceExecutor, is_local_port_free, local_executor};
 use super::procs::{ProcStat, delay, descendants_of};
 use indexmap::IndexSet;
+use orq_root_1::shell_quote::shell_word;
 use rt::abort::AbortSignal;
 use rt::process::{SIGKILL, SIGTERM, Signal};
 use rt::time::now_ms;
 use rt::{Env, Error, LocalBoxFuture, num, str16};
 use std::rc::Rc;
 
-/// The GPU mode every AVD is configured, snapshotted and booted with (spikes §2: fastest without a GPU).
+/// The GPU mode every AVD is configured, snapshotted and booted with (fastest without a GPU).
 pub const EMULATOR_GPU_MODE: &str = "swangle_indirect";
 
 /// Console ports: even, 5554–5682 (adb uses the odd port above each).
@@ -40,7 +41,7 @@ pub struct EmulatorLaunch {
     pub cold_boot: bool,
 }
 
-/// The emulator's arguments (spikes §2 flags).
+/// The emulator's arguments (flags).
 pub fn emulator_args(launch: &EmulatorLaunch) -> Vec<String> {
     let console_port = launch.console_port.to_string();
     let grpc_port = launch.grpc_port.to_string();
@@ -93,12 +94,6 @@ pub fn serial_of(console_port: i64) -> String {
     format!("emulator-{console_port}")
 }
 
-/// The console port a serial names; `None` for a real device's serial.
-pub fn console_port_of(serial: &str) -> Option<i64> {
-    let found = rt::re!(r"^emulator-(\d+)$").exec(serial)?;
-    Some(num::number(found.str(1)) as i64)
-}
-
 /// Console ports in the order they are tried: above adb's scan range first.
 pub fn console_port_candidates() -> Vec<i64> {
     (ADB_SCANNED_MAX + 2..=CONSOLE_PORT_MAX).step_by(2).chain((CONSOLE_PORT_MIN..=ADB_SCANNED_MAX).step_by(2)).collect()
@@ -142,18 +137,6 @@ rt::string_enum! {
     }
 }
 
-/// POSIX shell quoting for `sg kvm -c` (its only form; the arguments carry no secrets).
-pub fn shell_quote(args: &[impl AsRef<str>]) -> String {
-    let quoted: Vec<String> = args
-        .iter()
-        .map(|arg| {
-            let arg = arg.as_ref();
-            if rt::re!(r"^[A-Za-z0-9_./:=@%+-]+$").test(arg) { arg.to_owned() } else { format!("'{}'", arg.replace('\'', r"'\''")) }
-        })
-        .collect();
-    quoted.join(" ")
-}
-
 /// A program and its arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KvmCommand {
@@ -161,12 +144,12 @@ pub struct KvmCommand {
     pub args: Vec<String>,
 }
 
-/// The program and arguments that start `binary args…` with KVM access.
+/// The program and arguments that start `binary args…` with KVM access (`sg` takes only a command line; the arguments carry no secrets).
 pub fn kvm_command(mode: KvmMode, binary: &str, args: &[String]) -> KvmCommand {
     match mode {
         KvmMode::Sg => {
-            let words: Vec<&str> = std::iter::once(binary).chain(args.iter().map(String::as_str)).collect();
-            KvmCommand { command: "sg".into(), args: vec!["kvm".into(), "-c".into(), format!("exec {}", shell_quote(&words))] }
+            let words: Vec<String> = std::iter::once(binary).chain(args.iter().map(String::as_str)).map(shell_word).collect();
+            KvmCommand { command: "sg".into(), args: vec!["kvm".into(), "-c".into(), format!("exec {}", words.join(" "))] }
         }
         KvmMode::Direct => KvmCommand { command: binary.to_owned(), args: args.to_vec() },
     }
@@ -226,8 +209,6 @@ pub struct BootWaitDeps {
     pub failed: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, rt::Result<Option<String>>>>>,
     pub signal: AbortSignal,
     pub timeout_ms: i64,
-    /// 1000 when `None`.
-    pub poll_ms: Option<i64>,
 }
 
 /// Why an emulator whose QEMU keeps running will never boot, from its log; `None` when nothing says so. A renderer that does not
@@ -275,7 +256,7 @@ pub async fn wait_for_boot_completed(deps: BootWaitDeps) -> rt::Result<()> {
         if now_ms() > deadline {
             return Err(Error::new(format!("did not finish booting within {} s", num::round_i64(deps.timeout_ms as f64 / 1000.0))));
         }
-        delay(deps.poll_ms.unwrap_or(1_000), Some(&deps.signal)).await?;
+        delay(1_000, Some(&deps.signal)).await?;
     }
 }
 

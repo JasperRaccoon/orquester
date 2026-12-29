@@ -17,12 +17,14 @@ import type {
   WorkflowSummary,
   WorkflowWriteResponse
 } from "@orquester/api";
+import { type Deferred, deferred } from "../deferred.test-helpers.ts";
 
 import {
   applyWorkflowsEvent,
   createWorkflow,
   deleteWorkflow,
   dismissWorkflowsNotice,
+  loadWorkflowGates,
   loadWorkflowRun,
   loadWorkflowRuns,
   loadWorkflows,
@@ -91,19 +93,6 @@ function record(overrides: Partial<Workflow> & { id: string }): Workflow {
 
 function block(overrides: Partial<WorkflowBlockRun> & { nodeId: string }): WorkflowBlockRun {
   return { name: overrides.nodeId, type: "shell", status: "running", attempt: 1, ...overrides };
-}
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
 }
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -199,6 +188,10 @@ class FakeApi implements WorkflowsApi {
       ]
     };
   }
+  listWorkflowGates = async () => ({ gates: [] });
+  decideWorkflowGate = async () => {
+    throw new Error("unused");
+  };
   async setWorkflowSecret(): Promise<void> {}
   async deleteWorkflowSecret(): Promise<void> {}
 }
@@ -598,6 +591,51 @@ describe("runs", () => {
     assert.equal(state().runs.r3?.summary.status, "failed");
   });
 
+  it("a run whose load crossed a reconnect is asked again", async () => {
+    const api = new FakeApi();
+    const loaded = (overrides: Partial<WorkflowRunSummary>, blocks: Record<string, WorkflowBlockRun>) =>
+      ({
+        run: { ...run({ id: "r7", workflowId: "a", ...overrides }), definition: record({ id: "a" }), triggerPayload: null, blocks, takenEdges: [], deadEdges: [] }
+      }) as unknown as GetWorkflowRunResponse;
+    const answer = deferred<GetWorkflowRunResponse>();
+    api.nextRunDetail = answer;
+    const loading = loadWorkflowRun(api, "r7");
+    await settle();
+    // The daemon answered while the run went; its end was announced while the stream was down.
+    markWorkflowsStale();
+    api.runDetail = loaded({ status: "succeeded", endedAt: T0 }, { n1: block({ nodeId: "n1", status: "succeeded" }) });
+    answer.resolve(loaded({}, { n1: block({ nodeId: "n1", status: "running" }) }));
+    await loading;
+    await settle();
+    assert.equal(state().runs.r7?.summary.status, "succeeded");
+    assert.equal(state().runs.r7?.blocks.n1?.status, "succeeded");
+    assert.equal(state().runs.r7?.stale, false);
+  });
+
+  for (const [method, load] of [
+    ["listWorkflowRuns", (api: WorkflowsApi) => loadWorkflowRuns(api, "a")],
+    ["listWorkflowSecrets", (api: WorkflowsApi) => loadWorkflowSecrets(api, null)],
+    ["listWorkflowGates", (api: WorkflowsApi) => loadWorkflowGates(api)]
+  ] as const) {
+    it(`a ${method} answer that crossed a reconnect is asked again`, async () => {
+      const answer = deferred<{ runs: []; secrets: []; gates: []; before: null }>();
+      let calls = 0;
+      const api = Object.assign(new FakeApi(), {
+        [method]: () => {
+          calls += 1;
+          return answer.promise;
+        }
+      });
+      const loading = load(api);
+      await settle();
+      markWorkflowsStale();
+      answer.resolve({ runs: [], secrets: [], gates: [], before: null });
+      await loading;
+      await settle();
+      assert.equal(calls, 2);
+    });
+  }
+
   it("a loaded run carries its loop counters and its blocks' earlier passes", async () => {
     const api = new FakeApi();
     api.runDetail = {
@@ -655,6 +693,7 @@ describe("runs", () => {
     } };
     await assert.doesNotReject(loadWorkflowRun(api, "r2"));
     assert.equal(state().runs.r2, undefined);
+    assert.match(state().runErrors.r2 ?? "", /unexpected shape/);
   });
 });
 

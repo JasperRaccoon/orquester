@@ -1,11 +1,13 @@
 /**
- * Metadata filters (retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md,
- * "Search", "Entries list filters", "Facets"): validated once per request, then evaluated per entry
- * inside the same predicate as visibility, so filtering happens while ranking, never after it.
+ * Metadata filters: validated once per request, then evaluated
+ * per entry inside the same predicate as visibility, so
+ * filtering happens while ranking, never after it.
  */
 
 import { KNOWLEDGE_FILTER_MAX_VALUES, type KnowledgeEntryMeta, type KnowledgeSearchFilters } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { KnowledgeError } from "../store/errors.ts";
+import { oneLine } from "./text.ts";
 
 /** A validated, normalized filter set; `null` fields are not filtered on. */
 export interface KnowledgeEntryFilter {
@@ -19,7 +21,7 @@ export interface KnowledgeEntryFilter {
   savedBefore: string | null;
 }
 
-export const NO_FILTER: KnowledgeEntryFilter = Object.freeze({
+const NO_FILTER: KnowledgeEntryFilter = Object.freeze({
   kinds: null,
   authors: null,
   years: null,
@@ -32,20 +34,18 @@ export const NO_FILTER: KnowledgeEntryFilter = Object.freeze({
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 const YEAR = /^\d{4}$/;
 
-const normalizeKind = (value: string): string => value.replace(/\s+/g, " ").trim().toLowerCase();
+const normalizeKind = (value: string): string => oneLine(value).toLowerCase();
 /** An author display name or a handle, as compared: lowercase, whitespace collapsed, leading "@"s dropped. */
-export const normalizeAuthor = (value: string): string => value.replace(/\s+/g, " ").trim().replace(/^@+/, "").toLowerCase();
+export const normalizeAuthor = (value: string): string => oneLine(value).replace(/^@+/, "").toLowerCase();
 
 function list(values: readonly string[] | undefined, what: string, normalize: (value: string) => string, check?: (value: string) => boolean): ReadonlySet<string> | null {
   if (values === undefined) return null;
-  if (!Array.isArray(values)) throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} must be a list.`);
   if (values.length > KNOWLEDGE_FILTER_MAX_VALUES) throw new KnowledgeError("KNOWLEDGE_INVALID", `At most ${KNOWLEDGE_FILTER_MAX_VALUES} ${what}.`);
   const out = new Set<string>();
   for (const raw of values) {
-    if (typeof raw !== "string") throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} must be strings.`);
     const value = normalize(raw);
     if (value.length === 0) continue;
-    if (check && !check(value)) throw new KnowledgeError("KNOWLEDGE_INVALID", `"${raw.slice(0, 40)}" is not a valid ${what.replace(/s$/, "")}.`);
+    if (check && !check(value)) throw new KnowledgeError("KNOWLEDGE_INVALID", `"${headChars(raw, 40)}" is not a valid ${what.replace(/s$/, "")}.`);
     out.add(value);
   }
   return out.size > 0 ? out : null;
@@ -53,11 +53,10 @@ function list(values: readonly string[] | undefined, what: string, normalize: (v
 
 function bound(value: string | undefined, what: string): string | null {
   if (value === undefined) return null;
-  if (typeof value !== "string") throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} must be an ISO date.`);
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;
-  if (!ISO_DATE.test(trimmed) || Number.isNaN(Date.parse(trimmed.slice(0, 10)))) {
-    throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} is not an ISO date (YYYY-MM-DD or a date-time): "${trimmed.slice(0, 40)}".`);
+  if (!ISO_DATE.test(trimmed) || Number.isNaN(Date.parse(trimmed))) {
+    throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} is not an ISO date (YYYY-MM-DD or a date-time): "${headChars(trimmed, 40)}".`);
   }
   return trimmed;
 }
@@ -65,7 +64,7 @@ function bound(value: string | undefined, what: string): string | null {
 /** Validate and normalize request filters. Throws `KNOWLEDGE_INVALID` with a readable message. */
 export function parseKnowledgeFilters(filters: KnowledgeSearchFilters | undefined | null): KnowledgeEntryFilter {
   if (!filters) return NO_FILTER;
-  const parsed: KnowledgeEntryFilter = {
+  return {
     kinds: list(filters.kinds, "kinds", normalizeKind),
     authors: list(filters.authors, "authors", normalizeAuthor),
     years: list(filters.years, "years", (value) => value.trim(), (value) => YEAR.test(value)),
@@ -74,7 +73,6 @@ export function parseKnowledgeFilters(filters: KnowledgeSearchFilters | undefine
     savedAfter: bound(filters.savedAfter, "savedAfter"),
     savedBefore: bound(filters.savedBefore, "savedBefore")
   };
-  return isEmptyFilter(parsed) ? NO_FILTER : parsed;
 }
 
 /**
@@ -104,18 +102,6 @@ export function splitFilterList(value: string | undefined, what = "A filter list
   return out.length > 0 ? out : undefined;
 }
 
-export function isEmptyFilter(filter: KnowledgeEntryFilter): boolean {
-  return (
-    filter.kinds === null &&
-    filter.authors === null &&
-    filter.years === null &&
-    filter.postedAfter === null &&
-    filter.postedBefore === null &&
-    filter.savedAfter === null &&
-    filter.savedBefore === null
-  );
-}
-
 /**
  * Compare an entry's date with an inclusive bound: on the YYYY-MM-DD prefix when either side is a
  * bare date, else as full ISO strings. Negative = before, 0 = same, positive = after.
@@ -132,7 +118,6 @@ export function entryYear(meta: Pick<KnowledgeEntryMeta, "postedAt" | "savedAt">
 
 /** Whether an entry passes the filter (visibility is checked separately). */
 export function entryMatchesFilter(meta: Pick<KnowledgeEntryMeta, "kind" | "author" | "handle" | "postedAt" | "savedAt">, filter: KnowledgeEntryFilter): boolean {
-  if (filter === NO_FILTER) return true;
   if (filter.kinds && !filter.kinds.has(normalizeKind(meta.kind))) return false;
   if (filter.authors) {
     const author = meta.author ? normalizeAuthor(meta.author) : null;

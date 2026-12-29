@@ -2,10 +2,10 @@
 use crate::create_node::Creator;
 use crate::date;
 use crate::document::Document;
-use crate::fold::{FoldOptions, Mode, fold_flow_lines};
+use crate::fold::{FoldOptions, MIN_CONTENT_WIDTH, Mode, fold_flow_lines};
 use crate::js::{self, NL, PushStr, SP, TAB, U, UNDEF, at, index_of, is_lt, pad_newline_runs, slice, starts_with, substr, substring, u};
 use crate::node::{Collection, CollectionKind, Node, NodeBase, Pair, Scalar, ScalarType, truthy};
-use crate::options::{BlockQuote, CollectionStyle, Options};
+use crate::options::Options;
 use crate::tags::{self, FLOAT_TAG, Kind, STR_TAG, Tag};
 use crate::value::Value;
 use rt_core::{Error, Result};
@@ -13,6 +13,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// `doubleQuotedMinMultiLineLength`: a shorter double-quoted string keeps its `\n` escapes.
+const DOUBLE_QUOTED_MIN_MULTI_LINE_LENGTH: i64 = 40;
 
 /// The stringify context. Copied for a nested level, as `Object.assign({}, ctx)`; `anchors` is shared.
 #[derive(Clone)]
@@ -22,7 +25,7 @@ struct Ctx<'x> {
     options: &'x Options,
     indent: usize,
     indent_step: usize,
-    in_flow: Option<bool>,
+    in_flow: bool,
     all_null_values: bool,
     implicit_key: bool,
     /// The value is a string, not another type's text.
@@ -38,11 +41,7 @@ impl<'x> Ctx<'x> {
             options,
             indent: 0,
             indent_step: options.indent,
-            in_flow: match options.collection_style {
-                CollectionStyle::Any => None,
-                CollectionStyle::Block => Some(false),
-                CollectionStyle::Flow => Some(true),
-            },
+            in_flow: false,
             all_null_values: false,
             implicit_key: false,
             actual_string: false,
@@ -50,11 +49,8 @@ impl<'x> Ctx<'x> {
             indent_at_start: None,
         }
     }
-    fn flow(&self) -> bool {
-        self.in_flow == Some(true)
-    }
     fn fold(&self, indent_at_start: Option<i64>) -> FoldOptions {
-        FoldOptions { indent_at_start, line_width: self.options.line_width, min_content_width: self.options.min_content_width }
+        FoldOptions { indent_at_start, line_width: self.options.line_width }
     }
 }
 /// The `onComment` and `onChompKeep` callbacks: a flag to raise, or nothing to call.
@@ -146,15 +142,11 @@ fn add_comment_before(ctx: &Ctx<'_>, lines: &mut Vec<U>, comment: Option<&str>, 
 /// `stringifyDocument`
 pub fn stringify_document(doc: &Document, options: &Options) -> Result<String> {
     let mut lines: Vec<U> = Vec::new();
-    let mut has_directives = options.directives == Some(true);
-    if options.directives != Some(false) {
-        let dir = doc.directives.to_lines(&doc.contents);
-        if !dir.is_empty() {
-            lines.push(u(&dir));
-            has_directives = true;
-        } else if doc.directives.doc_start == Some(true) {
-            has_directives = true;
-        }
+    let mut has_directives = doc.directives.doc_start == Some(true);
+    let dir = doc.directives.to_lines(&doc.contents);
+    if !dir.is_empty() {
+        lines.push(u(&dir));
+        has_directives = true;
     }
     if has_directives {
         lines.push(u("---"));
@@ -235,7 +227,7 @@ pub fn stringify_document(doc: &Document, options: &Options) -> Result<String> {
 pub fn stringify_key(doc: &Document, options: &Options, anchors: HashSet<String>, key: &Node) -> Result<String> {
     let mut ctx = Ctx::new(doc, options);
     ctx.anchors = Rc::new(RefCell::new(anchors));
-    ctx.in_flow = Some(true);
+    ctx.in_flow = true;
     Ok(match key {
         Node::Scalar(s) => js::to_js_string(&s.value),
         Node::Alias(a) => js::s(&stringify_alias(&a.source, &ctx)?),
@@ -328,7 +320,7 @@ fn stringify_props(node: &Node, tag_obj: &Tag, ctx: &Ctx<'_>) -> Result<String> 
 }
 fn stringify_alias(source: &str, ctx: &Ctx<'_>) -> Result<U> {
     anchor_is_valid(source)?;
-    if ctx.options.verify_alias_order && !ctx.anchors.borrow().contains(source) {
+    if !ctx.anchors.borrow().contains(source) {
         return Err(Error::new(format!("Unresolved alias (the anchor must be set before the alias): {source}")));
     }
     Ok(u(&if ctx.implicit_key { format!("*{source} ") } else { format!("*{source}") }))
@@ -336,8 +328,7 @@ fn stringify_alias(source: &str, ctx: &Ctx<'_>) -> Result<U> {
 
 /// The node of a plain value standing in a node's place, with its tag (`doc.createNode(value)`).
 fn wrap(value: &Value, ctx: &Ctx<'_>) -> Result<(Node, Option<Arc<Tag>>)> {
-    let options = Options { sort_map_entries: ctx.doc.options.sort_map_entries.clone(), ..Options::default() };
-    Creator::new(&ctx.doc.schema, &ctx.doc.contents, &options).create_root(value, None)
+    Creator::new(&ctx.doc.schema, &ctx.doc.contents).create_root(value)
 }
 
 fn stringify(item: &Node, ctx: &mut Ctx<'_>, on_comment: Call<'_>, on_chomp_keep: Call<'_>) -> Result<U> {
@@ -368,9 +359,6 @@ fn stringify_inner(item: &Node, ctx: &mut Ctx<'_>, on_comment: Call<'_>, on_chom
         Node::Scalar(s) => stringify_scalar(s, tag_obj, ctx, on_comment, on_chomp_keep)?,
         // A collection with a scalar's tag: the tag's `stringify` reads the members of a scalar and finds none.
         Node::Collection(c) if tag_obj.collection().is_none() && (tag_obj.kind != Kind::Custom || tag_obj.stringify.is_some()) => {
-            if matches!(tag_obj.kind, Kind::JsonStr | Kind::JsonNull | Kind::JsonBool | Kind::JsonInt | Kind::JsonFloat) {
-                return Err(Error::type_error("Cannot read properties of undefined (reading '0')"));
-            }
             let bare = Scalar { value: Value::Undefined, base: c.base.clone(), ..Scalar::default() };
             stringify_scalar(&bare, tag_obj, ctx, on_comment, on_chomp_keep)?
         }
@@ -395,8 +383,7 @@ fn stringify_inner(item: &Node, ctx: &mut Ctx<'_>, on_comment: Call<'_>, on_chom
 fn stringify_scalar(s: &Scalar, tag: &Tag, ctx: &mut Ctx<'_>, on_comment: Call<'_>, on_chomp_keep: Call<'_>) -> Result<U> {
     use Kind::*;
     let source = s.source.as_deref().filter(|s| !s.is_empty());
-    let options = ctx.options;
-    let bool_str = |b: bool| if b { u(&options.true_str) } else { u(&options.false_str) };
+    let bool_str = |b: bool| u(if b { "true" } else { "false" });
     let non_negative_int = matches!(s.value, Value::Number(n) if n.fract() == 0.0 && n >= 0.0);
     let radix11 = |radix, prefix: &str| match s.value {
         Value::Number(n) if n.fract() == 0.0 => u(&format!("{}{prefix}{}", if n < 0.0 { "-" } else { "" }, js::to_radix(n.abs(), radix))),
@@ -413,7 +400,7 @@ fn stringify_scalar(s: &Scalar, tag: &Tag, ctx: &mut Ctx<'_>, on_comment: Call<'
         }
         Null => match &s.source {
             Some(source) if tags::is_null_source(source) => u(source),
-            _ => u(&options.null_str),
+            _ => u("null"),
         },
         Bool => match source.filter(|v| tags::is_bool_source(v)) {
             Some(v) if s.value == v.starts_with(['t', 'T']) => u(v),
@@ -437,7 +424,6 @@ fn stringify_scalar(s: &Scalar, tag: &Tag, ctx: &mut Ctx<'_>, on_comment: Call<'
         }
         IntOct | IntHex | Int | Int11 | FloatNaN | Float | Float11 => stringify_number(s),
         IntTime | FloatTime => stringify_sexagesimal(s),
-        JsonStr | JsonNull | JsonBool | JsonInt | JsonFloat => u(&js::json_stringify(&s.value)),
         Merge => u("<<"),
         Timestamp => match &s.value {
             v if v.is_nullish() => U::new(),
@@ -461,10 +447,7 @@ fn stringify_scalar(s: &Scalar, tag: &Tag, ctx: &mut Ctx<'_>, on_comment: Call<'
             let mut str = u(&rt_js::base64::encode(&***bytes));
             let ty = s.r#type.unwrap_or(ScalarType::BlockLiteral);
             if ty != ScalarType::QuoteDouble {
-                let width = (options.line_width - ctx.indent as i64).max(options.min_content_width).max(0) as usize;
-                if width == 0 {
-                    return Err(Error::range_error("Invalid array length"));
-                }
+                let width = (ctx.options.line_width - ctx.indent as i64).max(MIN_CONTENT_WIDTH) as usize;
                 let sep = if ty == ScalarType::BlockLiteral { NL } else { SP };
                 str = str.chunks(width).collect::<Vec<_>>().join(&sep);
             }
@@ -472,7 +455,7 @@ fn stringify_scalar(s: &Scalar, tag: &Tag, ctx: &mut Ctx<'_>, on_comment: Call<'
             stringify_string(&item, ctx, on_comment, on_chomp_keep)?
         }
         // Without a stringify of its own the value's text is written as a string.
-        JsonError | Map | Seq | OMap | Pairs | Set => stringify_string(&StrItem::scalar(s), ctx, on_comment, on_chomp_keep)?,
+        Map | Seq | OMap | Pairs | Set => stringify_string(&StrItem::scalar(s), ctx, on_comment, on_chomp_keep)?,
     })
 }
 fn stringify_number(s: &Scalar) -> U {
@@ -555,7 +538,7 @@ fn collection_to_string(c: &Collection, ctx: &Ctx<'_>, on_comment: Call<'_>, on_
     stringify_collection(c, &ctx, ctx.indent, on_comment, on_chomp_keep)
 }
 fn stringify_collection(c: &Collection, ctx: &Ctx<'_>, item_indent: usize, on_comment: Call<'_>, on_chomp_keep: Call<'_>) -> Result<U> {
-    if ctx.in_flow.or(c.flow) == Some(true) {
+    if ctx.in_flow || c.flow == Some(true) {
         stringify_flow_collection(c, ctx, item_indent)
     } else {
         stringify_block_collection(c, ctx, item_indent, on_comment, on_chomp_keep)
@@ -617,12 +600,11 @@ fn stringify_block_collection(c: &Collection, ctx: &Ctx<'_>, item_indent: usize,
 }
 fn stringify_flow_collection(c: &Collection, ctx: &Ctx<'_>, item_indent: usize) -> Result<U> {
     let item_indent = item_indent + ctx.indent_step;
-    let mut item_ctx = Ctx { indent: item_indent, in_flow: Some(true), ..ctx.clone() };
+    let mut item_ctx = Ctx { indent: item_indent, in_flow: true, ..ctx.clone() };
     let line_width = ctx.options.line_width;
     let mut req_newline = false;
     let mut lines_at_value = 0;
     let mut lines: Vec<U> = Vec::new();
-    let width = |lines: &[U]| lines.iter().map(|l| l.len() as i64 + 2).sum::<i64>() + 2;
     for (i, item) in c.items.iter().enumerate() {
         let mut comment = None;
         let before = |lines: &mut Vec<U>, base: &NodeBase| {
@@ -653,13 +635,6 @@ fn stringify_flow_collection(c: &Collection, ctx: &Ctx<'_>, item_indent: usize) 
         req_newline |= lines.len() > lines_at_value || str.contains(&NL);
         if i < c.items.len() - 1 {
             str.add(",");
-        } else if ctx.options.trailing_comma {
-            if line_width > 0 {
-                req_newline |= width(&lines) + str.len() as i64 + 2 > line_width;
-            }
-            if req_newline {
-                str.add(",");
-            }
         }
         if let Some(comment) = comment.filter(|_| !comment_done) {
             add_line_comment(&mut str, item_indent, comment);
@@ -671,7 +646,7 @@ fn stringify_flow_collection(c: &Collection, ctx: &Ctx<'_>, item_indent: usize) 
     let mut str = u(start);
     if !lines.is_empty() {
         if !req_newline {
-            req_newline = line_width > 0 && width(&lines) > line_width;
+            req_newline = line_width > 0 && lines.iter().map(|l| l.len() as i64 + 2).sum::<i64>() + 2 > line_width;
         }
         if req_newline {
             for line in &lines {
@@ -684,10 +659,9 @@ fn stringify_flow_collection(c: &Collection, ctx: &Ctx<'_>, item_indent: usize) 
             str.push(NL);
             str.spaces(ctx.indent);
         } else {
-            let padding = if ctx.options.flow_collection_padding { " " } else { "" };
-            str.add(padding);
+            str.push(SP);
             str.add_u(&lines.join(&SP));
-            str.add(padding);
+            str.push(SP);
         }
     }
     str.add(end);
@@ -696,40 +670,24 @@ fn stringify_flow_collection(c: &Collection, ctx: &Ctx<'_>, item_indent: usize) 
 
 fn stringify_pair(pair: &Pair, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chomp_keep: Call<'_>) -> Result<U> {
     let Pair { key, value } = pair;
-    let (all_null_values, indent, options) = (ctx.all_null_values, ctx.indent, ctx.options);
-    let simple_keys = options.simple_keys;
+    let (all_null_values, indent) = (ctx.all_null_values, ctx.indent);
     let mut key_comment = key.base().and_then(NodeBase::comment);
-    let key_is_object = |v: &Value| v.is_object_type() || v.is_null();
-    if simple_keys {
-        if key_comment.is_some() {
-            return Err(Error::new("With simple keys, key nodes cannot have comments"));
-        }
-        if matches!(key, Node::Collection(_)) || matches!(key, Node::Value(v) if key_is_object(v)) {
-            return Err(Error::new("With simple keys, collection cannot be used as a key value"));
-        }
-    }
     let null_value = value.is_nullish();
-    let mut explicit_key = !simple_keys
-        && match key {
-            Node::Value(v) => !v.is_truthy() || v.is_object_type(),
-            Node::Scalar(s) => matches!(s.r#type, Some(ScalarType::BlockFolded | ScalarType::BlockLiteral)),
-            Node::Collection(_) => true,
-            Node::Alias(_) | Node::Pair(_) => true,
-        }
-        || (!simple_keys && key_comment.is_some() && null_value && !ctx.flow());
+    let mut explicit_key = match key {
+        Node::Value(v) => !v.is_truthy() || v.is_object_type(),
+        Node::Scalar(s) => matches!(s.r#type, Some(ScalarType::BlockFolded | ScalarType::BlockLiteral)),
+        Node::Collection(_) | Node::Alias(_) | Node::Pair(_) => true,
+    } || (key_comment.is_some() && null_value && !ctx.in_flow);
     let mut ctx = Ctx {
         all_null_values: false,
-        implicit_key: !explicit_key && (simple_keys || !all_null_values),
+        implicit_key: !explicit_key && !all_null_values,
         indent: indent + ctx.indent_step,
         ..ctx.clone()
     };
     let mut key_comment_done = false;
     let mut chomp_keep = false;
     let mut str = stringify(key, &mut ctx, Some(&mut key_comment_done), Some(&mut chomp_keep))?;
-    if !explicit_key && !ctx.flow() && str.len() > 1024 {
-        if simple_keys {
-            return Err(Error::new("With simple keys, single line scalar must not span more than 1024 characters"));
-        }
+    if !explicit_key && !ctx.in_flow && str.len() > 1024 {
         explicit_key = true;
     }
     let prefixed = |str: &U| {
@@ -737,7 +695,7 @@ fn stringify_pair(pair: &Pair, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chomp_kee
         out.add_u(str);
         out
     };
-    if ctx.flow() {
+    if ctx.in_flow {
         if all_null_values || null_value {
             if key_comment_done {
                 call(on_comment);
@@ -750,7 +708,7 @@ fn stringify_pair(pair: &Pair, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chomp_kee
                 str
             });
         }
-    } else if (all_null_values && !simple_keys) || (null_value && explicit_key) {
+    } else if all_null_values || (null_value && explicit_key) {
         str = prefixed(&str);
         match key_comment.filter(|_| !key_comment_done) {
             Some(comment) => add_line_comment(&mut str, ctx.indent, comment),
@@ -795,19 +753,6 @@ fn stringify_pair(pair: &Pair, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chomp_kee
         ctx.indent_at_start = Some(str.len() as i64 + 1);
     }
     chomp_keep = false;
-    if !options.indent_seq
-        && ctx.indent_step >= 2
-        && !ctx.flow()
-        && !explicit_key
-        && let Node::Collection(c) = value
-        && c.is_seq()
-        && c.flow != Some(true)
-        && truthy(&c.base.tag).is_none()
-        && c.base.anchor().is_none()
-    {
-        // If indentSeq === false, consider '- ' as part of indentation where possible
-        ctx.indent -= 2;
-    }
     let mut value_comment_done = false;
     let value_str = stringify(value, &mut ctx, Some(&mut value_comment_done), Some(&mut chomp_keep))?;
     let mut ws = u(" ");
@@ -817,7 +762,7 @@ fn stringify_pair(pair: &Pair, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chomp_kee
             ws.push(NL);
             ws.add_u(&indent_comment(stringify_comment(vcb), ctx.indent));
         }
-        if value_str.is_empty() && !ctx.flow() {
+        if value_str.is_empty() && !ctx.in_flow {
             if ws == [NL] && value_comment.is_some() {
                 ws.push(NL);
             }
@@ -829,7 +774,7 @@ fn stringify_pair(pair: &Pair, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chomp_kee
         let vs0 = at(&value_str, 0);
         let nl0 = index_of(&value_str, NL, 0);
         let has_newline = nl0 != -1;
-        let flow = ctx.in_flow.or(c.flow).unwrap_or(c.items.is_empty());
+        let flow = ctx.in_flow || c.flow.unwrap_or(c.items.is_empty());
         if has_newline || !flow {
             let mut has_props_line = false;
             if has_newline && matches!(vs0, '&' | '!') {
@@ -851,7 +796,7 @@ fn stringify_pair(pair: &Pair, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chomp_kee
     }
     str.add_u(&ws);
     str.add_u(&value_str);
-    if ctx.flow() {
+    if ctx.in_flow {
         if value_comment_done {
             call(on_comment);
         }
@@ -922,9 +867,6 @@ fn text_indent(value: &[u16], ctx: &Ctx<'_>) -> usize {
 
 fn double_quoted_string(value: &[u16], ctx: &Ctx<'_>) -> U {
     let json = js::json_quote(value);
-    if ctx.options.double_quoted_as_json {
-        return json;
-    }
     let indent = text_indent(value, ctx);
     let len = json.len() as i64;
     let mut str = U::with_capacity(json.len());
@@ -962,7 +904,7 @@ fn double_quoted_string(value: &[u16], ctx: &Ctx<'_>) -> U {
                     start = i + 1;
                 }
                 'n' => {
-                    if ctx.implicit_key || at(&json, i + 2) == '"' || len < ctx.options.double_quoted_min_multi_line_length {
+                    if ctx.implicit_key || at(&json, i + 2) == '"' || len < DOUBLE_QUOTED_MIN_MULTI_LINE_LENGTH {
                         i += 1;
                     } else {
                         // folding will eat first newline
@@ -1000,7 +942,7 @@ fn is_blank(c: u16) -> bool {
 fn single_quoted_string(value: &[u16], ctx: &Ctx<'_>) -> U {
     // single quoted string can't have leading or trailing whitespace around newline
     let blank_at_newline = || value.windows(2).any(|w| (is_blank(w[0]) && w[1] == NL) || (w[0] == NL && is_blank(w[1])));
-    if ctx.options.single_quote == Some(false) || (ctx.implicit_key && value.contains(&NL)) || blank_at_newline() {
+    if (ctx.implicit_key && value.contains(&NL)) || blank_at_newline() {
         return double_quoted_string(value, ctx);
     }
     let indent = text_indent(value, ctx);
@@ -1017,15 +959,7 @@ fn single_quoted_string(value: &[u16], ctx: &Ctx<'_>) -> U {
 }
 fn quoted_string(value: &[u16], ctx: &Ctx<'_>) -> U {
     let has = |c: u8| value.contains(&u16::from(c));
-    let single = match ctx.options.single_quote {
-        Some(false) => false,
-        prefer => match (has(b'"'), has(b'\'')) {
-            (true, false) => true,
-            (false, true) => false,
-            _ => prefer == Some(true),
-        },
-    };
-    if single { single_quoted_string(value, ctx) } else { double_quoted_string(value, ctx) }
+    if has(b'"') && !has(b'\'') { single_quoted_string(value, ctx) } else { double_quoted_string(value, ctx) }
 }
 
 /// `value.replace(/\n+/g, "\n$&").replace(/(?:^|\n)([\t ].*)(?:([\n\t ]*)\n(?![\n\t ]))?/g, "$1$2").replace(/\n+/g, "$&" + indent)`:
@@ -1057,12 +991,11 @@ fn fold_value(value: &[u16], indent: usize) -> U {
     pad_newline_runs(&out, "", "", indent)
 }
 fn block_string(item: &StrItem<'_>, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chomp_keep: Call<'_>) -> U {
-    let options = ctx.options;
     let mut value = &item.value[..];
     // 1. Block can't end in whitespace unless the last line is non-empty.
     // 2. Strings consisting of only whitespace are best rendered explicitly.
     let trailing_blank = value.iter().rev().take_while(|&&c| is_blank(c)).count();
-    if options.block_quote == BlockQuote::False || (trailing_blank > 0 && trailing_blank < value.len() && value[value.len() - trailing_blank - 1] == NL) {
+    if trailing_blank > 0 && trailing_blank < value.len() && value[value.len() - trailing_blank - 1] == NL {
         return quoted_string(value, ctx);
     }
     let indent = if ctx.indent > 0 {
@@ -1072,14 +1005,10 @@ fn block_string(item: &StrItem<'_>, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chom
     } else {
         0
     };
-    let literal = match options.block_quote {
-        BlockQuote::Literal => true,
-        BlockQuote::Folded => false,
-        _ => match item.ty {
-            Some(ScalarType::BlockFolded) => false,
-            Some(ScalarType::BlockLiteral) => true,
-            _ => !line_length_over_limit(value, options.line_width, indent),
-        },
+    let literal = match item.ty {
+        Some(ScalarType::BlockFolded) => false,
+        Some(ScalarType::BlockLiteral) => true,
+        _ => !line_length_over_limit(value, ctx.options.line_width, indent),
     };
     if value.is_empty() {
         return u(if literal { "|\n" } else { ">\n" });
@@ -1152,8 +1081,7 @@ fn block_string(item: &StrItem<'_>, ctx: &Ctx<'_>, on_comment: Call<'_>, on_chom
         text.add_u(&fold_value(value, indent));
         text.add_u(&end_str);
         let (body, overflow) = fold_flow_lines(text, indent, Mode::Block, &ctx.fold(Some(ctx.indent as i64)));
-        let falls_back = options.block_quote != BlockQuote::Folded && item.ty != Some(ScalarType::BlockFolded);
-        if !(overflow && falls_back) {
+        if !overflow || item.ty == Some(ScalarType::BlockFolded) {
             return assemble(">", &[&body]);
         }
     }
@@ -1179,7 +1107,7 @@ fn needs_quotes(v: &[u16]) -> bool {
 fn plain_string(item: &StrItem<'_>, ctx: &mut Ctx<'_>, on_comment: Call<'_>, on_chomp_keep: Call<'_>) -> U {
     let value = &item.value[..];
     let has_newline = value.contains(&NL);
-    let (implicit_key, in_flow) = (ctx.implicit_key, ctx.flow());
+    let (implicit_key, in_flow) = (ctx.implicit_key, ctx.in_flow);
     if (implicit_key && has_newline) || (in_flow && value.iter().any(|&c| matches!(c, 0x5b | 0x5d | 0x7b | 0x7d | 0x2c))) {
         return quoted_string(value, ctx);
     }
@@ -1204,8 +1132,7 @@ fn plain_string(item: &StrItem<'_>, ctx: &mut Ctx<'_>, on_comment: Call<'_>, on_
     if ctx.actual_string {
         let text = js::s(&str);
         let test = |tag: &Arc<Tag>| tag.is_default() && tag.tag != STR_TAG && tag.tests(&text);
-        let schema = &ctx.doc.schema;
-        if schema.tags.iter().any(test) || schema.compat.iter().flatten().any(test) {
+        if ctx.doc.schema.tags.iter().any(test) {
             return quoted_string(value, ctx);
         }
     }
@@ -1220,7 +1147,7 @@ fn stringify_string(item: &StrItem<'_>, ctx: &mut Ctx<'_>, on_comment: Call<'_>,
     let ty = ty.unwrap_or_else(|| ctx.options.default_key_type.filter(|_| ctx.implicit_key).unwrap_or(ctx.options.default_string_type));
     Ok(match ty {
         ScalarType::BlockFolded | ScalarType::BlockLiteral => {
-            if ctx.implicit_key || ctx.flow() {
+            if ctx.implicit_key || ctx.in_flow {
                 quoted_string(&item.value, ctx) // blocks are not valid inside flow containers
             } else {
                 block_string(item, ctx, on_comment, on_chomp_keep)

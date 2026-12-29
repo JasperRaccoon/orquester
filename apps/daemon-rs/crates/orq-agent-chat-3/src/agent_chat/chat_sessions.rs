@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-chat/chat-sessions.ts
 //!
-//! Chat tabs as first-class sessions beside the PTY sessions (spec §5.2, §6.1).
+//! Chat tabs as first-class sessions beside the PTY sessions.
 //!
 //! A chat tab is a `SessionSummary` with `kind: "agent-chat"` that no PTY backs. It shares one per-project `order` space with the terminals (a
-//! user drags a chat tab and a bash tab into one strip) and it shares `sessions.json`, where the record carries the §5.2 `chat` block.
+//! user drags a chat tab and a bash tab into one strip) and it shares `sessions.json`, where the record carries the  `chat` block.
 //!
-//! `sessions.json` stays **tab metadata only**; the agent host is the source of truth for thread state (§5.2). Nothing here folds events or
+//! `sessions.json` stays **tab metadata only**; the agent host is the source of truth for thread state. Nothing here folds events or
 //! holds a timeline.
 use super::busy_switch::SwitchState;
 use indexmap::{IndexMap, IndexSet};
@@ -32,7 +32,7 @@ use std::rc::Rc;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatSessionError {
     pub message: String,
-    /// A code of the §6.2 list, or a daemon one (`SESSION_UNAVAILABLE`, `BOX_NOT_READY`, a profile refusal's).
+    /// A code of the list, or a daemon one (`SESSION_UNAVAILABLE`, `BOX_NOT_READY`, a profile refusal's).
     pub code: String,
     /// Set with `CONVERSATION_ALREADY_OPEN`: the tab that already owns the conversation.
     pub owner_session_id: Option<String>,
@@ -86,7 +86,7 @@ pub struct ChatSessionCreateInput {
     pub created_at: Option<String>,
     /// The workflow run or knowledge indexer run that started this tab, already validated by the route.
     pub owner: Option<SessionOwner>,
-    /// The thread this one was forked from or delegated by (spec 2026-10-14 §6), already checked.
+    /// The thread this one was forked from or delegated by, already checked.
     pub lineage: Option<ThreadLineage>,
     /// A keyed fork's requested fork point (`AgentChatService::fork_session`), persisted with the tab.
     pub fork_fingerprint: Option<String>,
@@ -103,7 +103,7 @@ pub struct ChatSessionCreateInput {
 /// One chat tab.
 struct ChatSession {
     summary: SessionSummary,
-    /// The §5.2 block persisted into `sessions.json`; its recovery, switch and scheduled-prompt records are kept whole, unknown fields
+    /// The block persisted into `sessions.json`; its recovery, switch and scheduled-prompt records are kept whole, unknown fields
     /// included.
     chat: SessionChatRecord,
 }
@@ -185,7 +185,7 @@ impl ChatSessionManager {
         rows.filter(|summary| project_path.is_none_or(|path| summary.project_path == path)).cloned().collect()
     }
 
-    /// A keyed fork tab's requested fork point, if it was opened as one (spec 2026-10-14 §6).
+    /// A keyed fork tab's requested fork point, if it was opened as one.
     pub fn fork_fingerprint(&self, id: &str) -> Option<String> {
         self.sessions.borrow().get(id)?.chat.fork_fingerprint.clone()
     }
@@ -198,20 +198,6 @@ impl ChatSessionManager {
     /// Plain chat tabs whose host create never answered (a daemon restart in between): to reconcile.
     pub fn unconfirmed_creates(&self) -> Vec<String> {
         self.ids_where(|chat| chat.create_unconfirmed == Some(true))
-    }
-
-    /// The last sequence this tab was rendered at, for a §6.3 reconnect; 0 for no such tab.
-    pub fn last_seq(&self, id: &str) -> i64 {
-        self.sessions.borrow().get(id).map_or(0, |session| session.chat.last_seq)
-    }
-
-    /// Monotonic: a stale frame can never rewind a tab's cursor.
-    pub fn note_seq(&self, id: &str, seq: i64) {
-        match self.sessions.borrow_mut().get_mut(id) {
-            Some(session) if seq > session.chat.last_seq => session.chat.last_seq = seq,
-            _ => return,
-        }
-        (self.options.request_persist)();
     }
 
     /// The account ids a live chat tab pins, for the idle-account refresher.
@@ -238,7 +224,7 @@ impl ChatSessionManager {
             rows: 0,
             // `status` is the TAB's liveness, not the thread's. It stays `running` for as long as the tab exists, including while the thread's
             // session is in `error`, which is a recoverable state the user retries into with `/session/stop` or a new turn. `exited` would make
-            // every client drop the tab. The thread's own state is `chat_session_status` (§6.4), and the ladder already surfaces an error as
+            // every client drop the tab. The thread's own state is `chat_session_status`, and the ladder already surfaces an error as
             // `activity`, which is what the tab strip and the Attention Center colour a chat row from.
             status: SessionStatus::Running,
             order: input.order,
@@ -276,12 +262,12 @@ impl ChatSessionManager {
         })
     }
 
-    /// Forget the tab; false when there is none. The host-side thread delete is the caller's job (§6.1), queued here first.
+    /// Forget the tab; false when there is none. The host-side thread delete is the caller's job, queued here first.
     pub fn close(&self, id: &str) -> bool {
         if self.sessions.borrow_mut().shift_remove(id).is_none() {
             return false;
         }
-        // Queue the cascade BEFORE the tab is forgotten is announced: if the host is down right now, §3.3's reconcile would otherwise find an
+        // Queue the cascade BEFORE the tab is forgotten is announced: if the host is down right now, the reconcile would otherwise find an
         // orphan with a cursor and a continuation marker and resume it: a provider child and tokens spent for a tab nobody is looking at.
         self.pending_deletes.borrow_mut().insert(id.to_owned());
         self.lifecycle.closed.emit(&SessionClosed { id: id.to_owned(), rolled_back: None });
@@ -317,7 +303,7 @@ impl ChatSessionManager {
         self.pending_deletes.borrow_mut().extend(ids.iter().filter(|id| !id.is_empty()).cloned());
     }
 
-    /// Re-point a tab at another managed account (§3.4's account switch); `account_id` "" is the system login.
+    /// Re-point a tab at another managed account (account switch); `account_id` "" is the system login.
     ///
     /// Both spellings move together on purpose: `summary.account_id` is what the tab badge and [`Self::live_account_ids`] read, and
     /// `chat.account_id`/`chat.home` are what `sessions.json` persists and what a daemon restart rebuilds the summary from. Writing one
@@ -462,7 +448,7 @@ impl ChatSessionManager {
         })
     }
 
-    /// Record the lineage the host resolved for a fork (spec 2026-10-14 §6): its fork point is only known once the host has cut the parent's
+    /// Record the lineage the host resolved for a fork: its fork point is only known once the host has cut the parent's
     /// conversation. `None` only for no such tab.
     pub fn set_lineage(&self, id: &str, lineage: &ThreadLineage) -> Option<SessionSummary> {
         self.update(id, true, |session| {
@@ -499,7 +485,7 @@ impl ChatSessionManager {
         Some(self.latest(summary))
     }
 
-    /// The merges a tab sent or is owed that the parent has not taken (spec 2026-10-14 §6), published by the lineage service. Derived, never
+    /// The merges a tab sent or is owed that the parent has not taken, published by the lineage service. Derived, never
     /// persisted.
     pub fn set_pending_merges(&self, id: &str, merges: &[PendingMergeBack]) -> Option<SessionSummary> {
         self.update(id, false, |session| {
@@ -519,12 +505,12 @@ impl ChatSessionManager {
         moved.is_some()
     }
 
-    /// Replace the §6.4 fields of a tab and publish "updated" only when something actually changed: the summary service runs off a live stream
+    /// Replace the fields of a tab and publish "updated" only when something actually changed: the summary service runs off a live stream
     /// and must not turn every heartbeat into a broadcast.
     pub fn apply_fields(&self, id: &str, fields: &AgentChatSessionSummaryFields) -> Option<SessionSummary> {
         self.update(id, false, |session| {
             // REPLACE, never merge: a `hello` frame from a restarted host carries the whole truth, and a merge would leave a stale
-            // `background_liveness` from an in-memory registry that no longer exists (§3.1, §6.4).
+            // `background_liveness` from an in-memory registry that no longer exists.
             let mut next = fields.clone();
             // Replaced like the rest; one the host stopped sending is cleared with an explicit null, since a client merges summaries field-wise.
             if next.delegate_view.is_none() {
@@ -538,7 +524,7 @@ impl ChatSessionManager {
         })
     }
 
-    /// Attach the live activity snapshot the ladder resolved (§6.4). Announces nothing.
+    /// Attach the live activity snapshot the ladder resolved. Announces nothing.
     pub fn set_activity(&self, id: &str, activity: Option<SessionActivity>) -> Option<SessionSummary> {
         let mut sessions = self.sessions.borrow_mut();
         let session = sessions.get_mut(id)?;
@@ -562,9 +548,9 @@ impl ChatSessionManager {
             cols: None,
             rows: None,
             chat: Some(chat.clone()),
-            // workflows §5.10: persisted so the Workflow chip and the tab sweeper survive a restart.
+            // Persisted so the Workflow chip and the tab sweeper survive a restart.
             owner: summary.owner.as_ref().and_then(mirrored),
-            // Spec 2026-10-14 §6: a parent's children are the tabs naming it here.
+            // A parent's children are the tabs naming it here.
             lineage: summary.lineage.as_ref().and_then(mirrored),
             box_id: None,
         });
@@ -572,8 +558,8 @@ impl ChatSessionManager {
     }
 
     /// Boot: adopt the `agent-chat` records read out of `sessions.json`. A record without the `chat` block is skipped here rather than
-    /// resurrected as a half-thread; the tolerant parse already dropped the malformed ones, so one bad chat record can never poison the index
-    /// (§5.2).
+    /// resurrected as a half-thread; the tolerant parse already dropped the
+    /// malformed ones, so one bad chat record can never poison the index.
     pub fn adopt(&self, records: &[SessionRecord]) {
         let mut sessions = self.sessions.borrow_mut();
         for record in records {
@@ -659,7 +645,7 @@ fn prompt_views(records: &[ScheduledPromptRecord]) -> Vec<ScheduledPromptView> {
     records.iter().filter_map(public_scheduled_prompt).map(|prompt| scheduled_prompt_view(&prompt)).collect()
 }
 
-/// Only the derived §6.4 fields are compared: never `activity`, which is derived from them.
+/// Only the derived fields are compared: never `activity`, which is derived from them.
 fn same_derived_fields(a: &AgentChatSessionSummaryFields, b: &AgentChatSessionSummaryFields) -> bool {
     a.has_pending_approvals.unwrap_or(false) == b.has_pending_approvals.unwrap_or(false)
         && a.has_pending_user_input.unwrap_or(false) == b.has_pending_user_input.unwrap_or(false)
@@ -667,7 +653,7 @@ fn same_derived_fields(a: &AgentChatSessionSummaryFields, b: &AgentChatSessionSu
         && a.background_liveness.flatten() == b.background_liveness.flatten()
         && a.chat_session_status == b.chat_session_status
         && a.latest_turn.as_ref().and_then(Option::as_ref) == b.latest_turn.as_ref().and_then(Option::as_ref)
-        // goals §4.7: every field of the goal summary is what a surface renders.
+        // Every field of the goal summary is what a surface renders.
         && a.goal.as_ref().and_then(Option::as_ref) == b.goal.as_ref().and_then(Option::as_ref)
         && same_delegate_view(a.delegate_view.as_ref().and_then(Option::as_ref), b.delegate_view.as_ref().and_then(Option::as_ref))
 }

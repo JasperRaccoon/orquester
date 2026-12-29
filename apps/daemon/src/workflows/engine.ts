@@ -1,5 +1,5 @@
-// Automated workflows — the run engine (docs/superpowers/specs/2026-09-28-automated-workflows-design.md
-// §3.4, §5.8–§5.11, §7.6).
+// Automated workflows — the run
+// engine.
 //
 // One engine per daemon. It owns the run queue (overlap policy per workflow, a global cap on
 // concurrent runs, FIFO), the graph walk (dead-path readiness from @orquester/api, independent
@@ -25,6 +25,7 @@ import {
   downstreamOf,
   executableNodes,
   hasWorkflowErrors,
+  isGateWaiting,
   isLoopEdge,
   isRunActive,
   isTriggerType,
@@ -53,7 +54,6 @@ import {
   type WorkflowBlockError,
   type WorkflowBlockRun,
   type WorkflowInputError,
-  type WorkflowGateState,
   type WorkflowNode,
   type WorkflowNodeType,
   type WorkflowRun,
@@ -72,6 +72,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import { WORKFLOW_GRAPH_ID_PATTERN } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import type {
   Clock,
@@ -95,12 +96,15 @@ import type {
   WorkflowStore
 } from "./contracts.ts";
 import {
+  addParentSecrets,
   blockTimeoutMs,
   DEFAULT_ENGINE_LIMITS,
   isFinishedBlockStatus,
   jsonText,
   maxTriesOf,
   outputPreview,
+  filteredSecretExpressions,
+  ownRedactSecrets,
   publicBlock,
   publicRun,
   retryDelayMs,
@@ -108,6 +112,7 @@ import {
   toRunSummary,
   ChildRunUnknownError,
   EngineStoppedError,
+  WaitNotSavedError,
   WorkflowEngineError
 } from "./run-context.ts";
 import { LOOP_LIMIT_ALLOW, LOOP_LIMIT_CHOICES, loopLimitDetails, loopLimitError, loopLimitQuestion } from "./loops/limit.ts";
@@ -125,11 +130,10 @@ import {
   storageAttempt
 } from "./loops/state.ts";
 import { createSlotPool, type SlotPool } from "./scheduler-queue.ts";
-// Gates, parked runs (spec 2026-11-10 §6): their logic lives in gates/*; the hooks here are marked "gates:".
-import { overlapSkipDetail } from "./gates/engine-hooks.ts";
+// Gates, parked runs: their logic lives in gates/*; the hooks here are marked "gates:".
 import { createGateHost, type GateHost, type GateRunAccess } from "./gates/host.ts";
 import { createParking } from "./gates/parking.ts";
-import { clipChars, isLoopLimitWait, isWaiting, PERSON_LABEL, personDeadline } from "./gates/state.ts";
+import { clipChars, isLoopLimitWait, PERSON_LABEL, personDeadline } from "./gates/state.ts";
 import { createRedactor, type SecretRedactor } from "./sandbox/redact.ts";
 
 /** The services an executor gets, minus what the engine provides itself. */
@@ -138,7 +142,7 @@ export type EngineServiceDeps = Omit<EngineServices, "runChild" | "awaitRun" | "
 export interface WorkflowEngineOptions {
   store: WorkflowStore;
   runStore: RunStore;
-  secrets: Pick<SecretStore, "resolve">;
+  secrets: SecretStore;
   executors: NodeExecutorRegistry;
   services: EngineServiceDeps;
   /** The WORKFLOWS_CHANNEL broadcaster. */
@@ -160,8 +164,8 @@ export interface WorkflowRuntimeEngine extends WorkflowEngine, TriggerHost {
   /** Ids of the runs this engine holds (queued or running). */
   activeRunIds(): string[];
   /**
-   * gates: the engine's gate records (spec 2026-11-10 §6). Engine-internal callers (a loop edge at its
-   * limit, §7.2) open a person-decided gate with `gates.openPersonGate(runId, spec)` and wait for its
+   * gates: the engine's gate records. Engine-internal callers (a loop edge at its
+   * limit) open a person-decided gate with `gates.openPersonGate(runId, spec)` and wait for its
    * decision with `gates.awaitGate(runId, gateId, signal)` (also after a restart: the deadline is
    * re-armed from the record).
    */
@@ -190,7 +194,7 @@ interface ActiveRun {
   outputs: Map<string, unknown>;
   /** The secrets this run's expressions read (its own workflow's). */
   secrets: Record<string, string>;
-  /** What it redacts: its own secrets plus every ancestor run's (a parent may hand one down). */
+  /** What it redacts: its own secrets and the texts its templates make of them, plus every ancestor run's (a parent may hand one down). */
   redactSecrets: Record<string, string>;
   redactor: SecretRedactor;
   /** Aborted when the run ends early (failure, cancel, stop, timeout): every block's signal follows. */
@@ -219,8 +223,9 @@ interface ActiveRun {
   lastPublishAt: number;
   publishTimer: { cancel(): void } | null;
   publishQueued: boolean;
-  saving: Promise<void> | null;
-  saveRequested: boolean;
+  saving: boolean;
+  /** The `save` calls the next write answers. */
+  saveWaiters: ((failed: string | null) => void)[];
   /** The workflow was deleted: its run directory is going away, never write it again. */
   noPersist: boolean;
   children: Set<string>;
@@ -288,7 +293,7 @@ function childRunIdFor(parentRunId: string, nodeId: string, attempt: number): st
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
 }
 
-/** `report_step_result` from any chat that is not a reporting step's (spec 2026-11-10 §5.2), in the spec's words. */
+/** `report_step_result` from any chat that is not a reporting step's. */
 const NOT_A_REPORTING_STEP = "This chat is not a workflow step that reports a result.";
 
 /**
@@ -298,11 +303,9 @@ const NOT_A_REPORTING_STEP = "This chat is not a workflow step that reports a re
 const NOT_RETRIED: ReadonlySet<WorkflowBlockError["kind"]> = new Set<WorkflowBlockError["kind"]>(["all_burnt", "limit_exceeded", "loop_limit", "gate_expired"]);
 
 function isRetryable(error: WorkflowBlockError): boolean {
-  if (isRecordLike(error.detail) && error.detail.childRunUnknown === true) return false;
+  if (isRecord(error.detail) && error.detail.childRunUnknown === true) return false;
   return !NOT_RETRIED.has(error.kind);
 }
-
-const isRecordLike = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /**
  * A WaitingOn that means the block is WAITING (not working): a timer (Wait, retry delay), or an
@@ -310,14 +313,14 @@ const isRecordLike = (value: unknown): value is Record<string, unknown> => value
  * A waiting block holds no global slot.
  */
 function isWaitState(waitingOn: WaitingOn): boolean {
-  // gates: a gate's wait (either phase, its reviewer agent included) holds no slot (spec 2026-11-10 §6.2).
+  // gates: a gate's wait (either phase, its reviewer agent included) holds no slot.
   return waitingOn.kind === "timer" || waitingOn.kind === "gate" || (waitingOn.kind === "agent" && waitingOn.phase === "waiting-reset");
 }
 
 const MAX_BLOCK_WARNINGS = 50;
 const DAY_MS = 24 * 60 * 60_000;
 
-/** INVALID_INPUT: every problem with a run's input against the declared inputs (spec 2026-11-10 §4.2). */
+/** INVALID_INPUT: every problem with a run's input against the declared inputs. */
 function invalidInput(lead: string, errors: WorkflowInputError[]): WorkflowEngineError {
   return new WorkflowEngineError(400, "INVALID_INPUT", `${lead}: ${workflowInputErrorsText(errors)}.`, undefined, errors);
 }
@@ -335,6 +338,26 @@ function slugify(name: string): string {
     .slice(0, 24)
     .replace(/-+$/g, "");
   return slug.length > 0 ? slug : "run";
+}
+
+/**
+ * The work behind a wait, as a restart must find it on disk before it starts; null for a wait that
+ * starts none, or whose work is found without it (a child run has the id bound to its attempt).
+ */
+function waitedWork(waitingOn: WaitingOn): string | null {
+  const agentWork = (wait: { sessionId: string; commandId: string; phase: string }): unknown[] => [wait.sessionId, wait.commandId, wait.phase === "creating"];
+  switch (waitingOn.kind) {
+    case "agent":
+      return JSON.stringify(["agent", ...agentWork(waitingOn)]);
+    case "process":
+      return JSON.stringify(["process", waitingOn.attemptDir]);
+    case "http":
+      return JSON.stringify(["http", waitingOn.startedAt]);
+    case "gate":
+      return JSON.stringify(["gate", waitingOn.gateId, waitingOn.launcher?.commandId ?? null, ...(waitingOn.agent ? agentWork(waitingOn.agent) : [])]);
+    default:
+      return null;
+  }
 }
 
 function isValidResult(value: unknown): value is NodeResult {
@@ -366,7 +389,6 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   const reserving = new Map<string, ActiveRun>();
   let stopped = false;
   let stopping = false;
-  let summarizing = false;
 
   const nowIso = (): string => clock.now().toISOString();
   const alive = (a: ActiveRun): boolean => !stopped && !a.finished;
@@ -401,24 +423,35 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   // Persistence (coalesced: one save in flight, the next one carries every change made meanwhile)
   // -------------------------------------------------------------------------
 
-  const save = (a: ActiveRun, force = false): Promise<void> => {
-    if ((stopped && !force) || a.noPersist) return Promise.resolve();
-    a.saveRequested = true;
-    if (a.saving === null) {
-      a.saving = (async () => {
-        while (a.saveRequested && !a.noPersist) {
-          a.saveRequested = false;
-          const snapshot = structuredClone(a.run);
-          try {
-            await runStore.save(snapshot);
-          } catch (error) {
-            logger.error("workflow run save failed", { runId: a.run.id, error: errorMessage(error) });
-          }
+  /** Resolves with null once a write holds this state, whatever the later ones do; else with why none did (logged). */
+  const save = (a: ActiveRun, force = false): Promise<string | null> => {
+    if ((stopped && !force) || a.noPersist) return Promise.resolve(null);
+    const written = new Promise<string | null>((resolve) => a.saveWaiters.push(resolve));
+    if (!a.saving) void writeRun(a);
+    return written;
+  };
+
+  const writeRun = async (a: ActiveRun): Promise<void> => {
+    a.saving = true;
+    // The first write also answers the calls made with this one.
+    await Promise.resolve();
+    while (a.saveWaiters.length > 0) {
+      const waiters = a.saveWaiters;
+      a.saveWaiters = [];
+      let failed: string | null = null;
+      if (!a.noPersist) {
+        try {
+          await runStore.save(structuredClone(a.run));
+        } catch (error) {
+          failed = errorMessage(error);
+          logger.error("workflow run save failed", { runId: a.run.id, error: failed });
         }
-        a.saving = null;
-      })();
+      }
+      // A failed write leaves its callers to the next one, which holds their changes too.
+      if (failed !== null && a.saveWaiters.length > 0) a.saveWaiters.unshift(...waiters);
+      else for (const settle of waiters) settle(failed);
     }
-    return a.saving;
+    a.saving = false;
   };
 
   const appendEvent = (a: ActiveRun, event: Record<string, unknown>): void => {
@@ -589,7 +622,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   };
 
   // -------------------------------------------------------------------------
-  // The run context an expression reads (§3.2)
+  // The run context an expression reads
   // -------------------------------------------------------------------------
 
   const handleOf = (block: PersistedBlockState): string | undefined =>
@@ -651,7 +684,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       },
       project: projectView,
       workflow: { id: a.def.id, name: a.def.name },
-      // Loops: `{{ loop.pass }}` / `{{ loop.feedback }}` of this block (§7.2).
+      // Loops: `{{ loop.pass }}` / `{{ loop.feedback }}` of this block.
       loop: loopNamespace(a.run.blocks[nodeId])
     };
   };
@@ -668,9 +701,8 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     }
   };
 
-  /** A test run's pinned output for `node`, and the handle it takes (an agent with outcomes: the pin's `outcome`, §7.5). */
   /**
-   * `report_step_result`'s step (spec 2026-11-10 §5.2): the running pass of an agent block that
+   * `report_step_result`'s step: the running pass of an agent block that
    * declares outcomes/outputs and whose recorded sessions — the agent block's persisted
    * `knownSessionIds`, failover sessions included — hold `sessionId`. Matched on the run's own
    * records, never on the session's `owner.nodeId` (a `continue` block reuses another block's chat).
@@ -696,6 +728,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     return best;
   };
 
+  /** A test run's pinned output for `node`, and the handle it takes (an agent with outcomes: the pin's `outcome`). */
   const pinFor = (a: ActiveRun, node: WorkflowNode): { value: unknown; handle: string } | null => {
     if (!a.run.usePinned || node.id === a.run.fromNodeId) return null;
     const pinned = a.def.pinned;
@@ -714,7 +747,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   };
 
   // -------------------------------------------------------------------------
-  // gates: the gate records and parked runs (spec 2026-11-10 §6; gates/host.ts, gates/parking.ts)
+  // gates: the gate records and parked runs (gates/host.ts, gates/parking.ts)
   // -------------------------------------------------------------------------
 
   const gateAccess = (a: ActiveRun): GateRunAccess => ({
@@ -777,7 +810,6 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   let pumpQueued = false;
   const parking = createParking({
     clock,
-    logger,
     maxConcurrentRuns: () => limits.maxConcurrentRuns,
     get: (runId) => active.get(runId),
     all: () => [...active.values()],
@@ -831,7 +863,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     resumeFrom: WaitingOn | undefined,
     project: ProjectContext,
     /** The block state this execution owns (loops: a pass a reset archived is no longer `a.run.blocks[id]`). */
-    block: PersistedBlockState = a.run.blocks[node.id]!
+    block: PersistedBlockState
   ): Promise<NodeResult | null> => {
     const executor = opts.executors[node.type] as { execute(ctx: NodeExecutionContext): Promise<NodeResult> } | undefined;
     if (!executor) {
@@ -850,6 +882,8 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       warn: (msg, meta) => logger.warn(msg, { runId: a.run.id, nodeId: node.id, ...meta }),
       error: (msg, meta) => logger.error(msg, { runId: a.run.id, nodeId: node.id, ...meta })
     };
+    /** The work a restart would find on disk (`waitedWork`). */
+    let recorded = resumeFrom !== undefined ? waitedWork(resumeFrom) : null;
     const ctx: NodeExecutionContext = {
       runId: a.run.id,
       workflow: a.def,
@@ -869,6 +903,11 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       },
       expressionContext: () => baseContext(a, node.id, attempt, branch),
       secrets: a.secrets,
+      redactSecrets: a.redactSecrets,
+      ownRedactSecrets: (template) => {
+        if (template !== undefined) redactTemplate(a, template);
+        return ownRedactSecrets(a.def, a.secrets, a.run.secretExpressions);
+      },
       setWaitingOn: async (waitingOn) => {
         // Stopped (or finalized): nothing more reaches disk, so the executor must not go on to a
         // side effect nobody recorded — the next engine resumes from what run.json last held.
@@ -898,9 +937,13 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         }
         markDirty(a, node.id);
         parking.refresh(a);
-        await save(a);
+        const failed = await save(a);
         // The engine stopped while this state was being written: it may not have landed.
         if (!alive(a)) throw new EngineStoppedError();
+        const work = waitingOn !== undefined ? waitedWork(waitingOn) : null;
+        if (failed === null) recorded = work;
+        // Not on disk: work a restart could not find is not started. (Aborted: only stopping is left.)
+        else if (work !== null && work !== recorded && !signal.aborted) throw new WaitNotSavedError(failed);
       },
       update(patch) {
         if (!alive(a) || isFinishedBlockStatus(block.status)) return;
@@ -933,9 +976,25 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       // The engine stopped while the block persisted its wait state: no result — the block keeps
       // what run.json last held and resumes after the restart (never recorded as failed).
       if (error instanceof EngineStoppedError) return null;
+      // An earlier step of this block may still be at work (an agent turn to interrupt).
+      if (error instanceof WaitNotSavedError && block.waitingOn !== undefined) {
+        if ((await stopWait(a, node, block.waitingOn, block)) === null) return null;
+      }
       if (signal.aborted) return { status: "cancelled" };
       return { status: "failed", error: { kind: "internal", message: errorMessage(error) } };
     }
+  };
+
+  /**
+   * Stop the work a recorded wait names (an agent turn, a process, a child run): its executor
+   * resumes the wait under an aborted signal, which stops it the way a cancel does. Null when the
+   * engine stopped meanwhile.
+   */
+  const stopWait = (a: ActiveRun, node: WorkflowNode, waitingOn: WaitingOn, block: PersistedBlockState): Promise<NodeResult | null> => {
+    const stop = new AbortController();
+    stop.abort();
+    const project = a.project ?? { path: a.run.projectPath ?? "", name: "", workspace: "", temp: false };
+    return runExecutor(a, node, block.attempt, stop.signal, waitingOn, project, block);
   };
 
   /** The attempts of one block; null when the engine stopped or the run was finalized meanwhile. */
@@ -944,7 +1003,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     node: WorkflowNode,
     signal: AbortSignal,
     resume: WaitingOn | undefined,
-    block: PersistedBlockState = a.run.blocks[node.id]!
+    block: PersistedBlockState
   ): Promise<NodeResult | null> => {
     let resumeFrom = resume;
     let attempt = block.attempt;
@@ -958,13 +1017,20 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       resumeFrom = undefined;
     }
 
+    /** Ended before its executor ran: what a resumed wait left at work is stopped first. */
+    const endedEarly = async (result: NodeResult): Promise<NodeResult | null> => {
+      if (resumeFrom !== undefined && (await stopWait(a, node, resumeFrom, block)) === null) return null;
+      return alive(a) ? result : null;
+    };
+    if (resumeFrom !== undefined && signal.aborted) return endedEarly({ status: "cancelled" });
+
     if (resumeFrom === undefined) {
       if (node.disabled || pinFor(a, node)) {
         block.startedAt = nowIso();
         block.attempt = Math.max(1, block.attempt);
       }
       if (node.disabled) {
-        // An agent block with outcomes passes through on its first outcome (spec 2026-11-10 §7.5).
+        // An agent block with outcomes passes through on its first outcome.
         return { status: "succeeded", output: isTriggerType(node.type) ? a.run.triggerPayload : inputOf(a, node.id), handle: passThroughHandle(node) };
       }
       const pin = pinFor(a, node);
@@ -979,7 +1045,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       const resolved = await opts.services.projects.resolveExisting(node.projectOverride).catch(() => null);
       if (!alive(a)) return null;
       if (!resolved) {
-        return { status: "failed", error: { kind: "project_missing", message: `The project "${node.projectOverride}" does not exist.` } };
+        return endedEarly({ status: "failed", error: { kind: "project_missing", message: `The project "${node.projectOverride}" does not exist.` } });
       }
       project = resolved;
     }
@@ -1004,7 +1070,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
           a.slots.set(node.id, release);
         } catch {
           if (!alive(a)) return null;
-          return { status: "cancelled" };
+          return endedEarly({ status: "cancelled" });
         }
       }
       // The engine is stopping: an attempt not marked running yet never starts — the block stays
@@ -1023,7 +1089,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         delete block.waitingOn;
         delete block.waitingUntil;
         delete block.handle;
-        // A new attempt reports afresh: an earlier attempt's report never finishes this one (§5.2).
+        // A new attempt reports afresh: an earlier attempt's report never finishes this one.
         delete block.report;
         appendEvent(a, { type: "block.started", nodeId: node.id, attempt });
       } else if (resumingAWait) {
@@ -1034,7 +1100,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       refreshCurrent(a);
       markDirty(a, node.id);
       void save(a);
-      if (signal.aborted) return { status: "cancelled" };
+      if (signal.aborted) return endedEarly({ status: "cancelled" });
 
       const result = await runExecutor(a, node, attempt, signal, resumeFrom, project, block);
       resumeFrom = undefined;
@@ -1073,7 +1139,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   };
 
   /**
-   * Loops (spec 2026-11-10 §7.2): the loop edge a just-finished block's handle carries. Under its
+   * Loops: the loop edge a just-finished block's handle carries. Under its
    * limit: counted, its reset set gets a new pass (`applyLoopReset`) and the blocks of the set still
    * running are stopped (after this state is saved: the caller saves synchronously). At its limit:
    * the block waits on a loop-limit gate (`WaitingOn {kind: "gate", loopLimit}` with a gate id minted
@@ -1146,7 +1212,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     a: ActiveRun,
     node: WorkflowNode,
     result: NodeResult,
-    block: PersistedBlockState = a.run.blocks[node.id]!
+    block: PersistedBlockState
   ): Promise<void> => {
     // Loops: a reset (before, or during an await below) replaced this block with its next pass —
     // this result belongs to the pass it archived, and changes nothing.
@@ -1221,7 +1287,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     }
     block.endedAt = nowIso();
     // Loops: the handle it finished on may carry a loop edge — taken (a new pass of the reset set)
-    // or at its limit (this pass fails). Synchronous with the save below: `run.json` never holds a
+    // or at its limit (the person is asked). Synchronous with the save below: `run.json` never holds a
     // source finished on a loop handle whose loop was not taken.
     const loop = takeLoopEdge(a, node, block);
     markDirty(a, node.id);
@@ -1237,7 +1303,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   };
 
   /**
-   * Loops (spec 2026-11-10 §7.2): a block whose loop edge was at its limit waits on a person-decided
+   * Loops: a block whose loop edge was at its limit waits on a person-decided
    * loop-limit gate (`takeLoopEdge` persisted the wait, gate id included, with the block's finish).
    * Opens the gate unless it exists (a restart in between), awaits it, then: `allow` raises the edge's
    * limit for this run by one and takes the loop; `stop` or expiry fails the pass with `loop_limit`.
@@ -1478,7 +1544,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     if (changed) void save(a);
   };
 
-  /** Mark the triggers that did not fire as skipped and force the entry blocks (idempotent). */
+  /** Mark the triggers that did not fire as skipped (idempotent). */
   const applyInitialForcing = (a: ActiveRun): void => {
     const now = nowIso();
     for (const id of a.order) {
@@ -1596,7 +1662,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     const path = projects.tempPathFor(target.workspace, name);
     a.run.tempProject = { path, deleted: false, pending: true };
     markDirty(a);
-    await save(a);
+    const unrecorded = await save(a);
     if (!alive(a)) return;
     const discard = async (createdPath: string): Promise<void> => {
       try {
@@ -1610,6 +1676,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     };
     let created: ProjectContext;
     try {
+      if (unrecorded !== null) throw new Error(`the run could not be saved: ${unrecorded}`);
       try {
         created = await projects.createTemp({ workspace: target.workspace, name, source });
       } catch (error) {
@@ -1641,9 +1708,6 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     markDirty(a);
     await save(a);
   };
-
-  /** gates: the run timeout, parked time excluded (gates/parking.ts arms and re-arms it). */
-  const armRunTimeout = (a: ActiveRun): void => parking.start(a);
 
   /**
    * Loops: a pass a reset stopped whose stopping the restart cut short (its `interruptedFrom` still
@@ -1677,12 +1741,9 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         waitingOn: structuredClone(waitingOn),
         passAttemptBase: 0
       };
-      const stop = new AbortController();
-      stop.abort();
       void (async () => {
         try {
-          const project = a.project!;
-          await runExecutor(a, node, detached.attempt, stop.signal, waitingOn, project, detached);
+          await stopWait(a, node, waitingOn, detached);
         } catch (error) {
           logger.warn("a loop's stopped pass could not be stopped after the restart", { runId: a.run.id, nodeId, error: errorMessage(error) });
         } finally {
@@ -1715,12 +1776,11 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       for (const pass of block.passes ?? []) if (pass.interruptedFrom?.kind === "gate") named.add(pass.interruptedFrom.gateId);
     }
     for (const gate of Object.values(gates)) {
-      if (gate.source === "gate" && isWaiting(gate) && !named.has(gate.gateId)) gateHost.cancel(a.run.id, gate.gateId);
+      if (gate.source === "gate" && isGateWaiting(gate) && !named.has(gate.gateId)) gateHost.cancel(a.run.id, gate.gateId);
     }
   };
 
   const resumeBlocks = (a: ActiveRun): void => {
-    const now = nowIso();
     for (const id of a.order) {
       const block = a.run.blocks[id];
       const node = a.nodes.get(id)!;
@@ -1741,12 +1801,21 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         void executeBlock(a, id);
         continue;
       }
-      block.status = "failed";
-      block.handle = "error";
-      block.error = { kind: "interrupted", message: "The daemon restarted while this block was running." };
-      block.endedAt = now;
-      markDirty(a, id);
-      if (!hasErrorEdge(a, id)) failRun(a, { status: "failed", error: `${node.name}: ${block.error.message}` });
+      interruptBlock(a, node, "The daemon restarted while this block was running.");
+    }
+  };
+
+  /**
+   * A resumed run that ended before its walk (its project is gone, it was cancelled): what its
+   * blocks wait on is stopped (`attemptLoop`, the run's signal being aborted), then it finalizes.
+   */
+  const stopResumed = (a: ActiveRun): void => {
+    resumeInterruptions(a);
+    for (const id of a.order) {
+      const block = a.run.blocks[id];
+      // A loop-limit gate has nothing at work: it is cancelled with the run's other gates.
+      if (!block || isFinishedBlockStatus(block.status) || block.waitingOn === undefined || isLoopLimitWait(block.waitingOn)) continue;
+      startBlock(a, id, block.waitingOn);
     }
   };
 
@@ -1761,10 +1830,12 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     a.phase = "walking";
     if (a.ending !== null || a.project === null) {
       if (a.ending === null) failRun(a, { status: "failed", error: "The project could not be prepared." });
+      if (resuming) stopResumed(a);
       step(a);
       return;
     }
-    armRunTimeout(a);
+    // gates: the run timeout, parked time excluded (gates/parking.ts arms and re-arms it).
+    parking.start(a);
     computeForced(a);
     applyInitialForcing(a);
     if (resuming) cancelOrphanGates(a);
@@ -1854,7 +1925,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     delete a.run.queuedFor;
     a.summaryDirty = true;
 
-    // Temporary project: gone on success; kept `keepFailedTempDays` otherwise (§5.10). A run of a
+    // Temporary project: gone on success; kept `keepFailedTempDays` otherwise. A run of a
     // workflow that was deleted keeps nothing: its run record goes with it, and with the record
     // the only thing that would ever sweep the project.
     const temp = a.run.tempProject;
@@ -1921,7 +1992,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     void startWalk(a, resuming);
   };
 
-  /** gates: a top-level run the global cap counts: started, not finished, not parked (spec 2026-11-10 §6.2). */
+  /** gates: a top-level run the global cap counts: started, not finished, not parked. */
   const countsTowardCap = (a: ActiveRun): boolean => a.run.depth === 0 && a.phase !== "queued" && !a.finished && a.run.parked !== true;
 
   const pump = (): void => {
@@ -1954,7 +2025,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     }
   };
 
-  const newActive = (run: PersistedRun, secrets: Record<string, string>, redactSecrets: Record<string, string> = secrets): ActiveRun => {
+  const newActive = (run: PersistedRun, secrets: Record<string, string>, redactSecrets: Record<string, string>): ActiveRun => {
     const def = run.definition;
     const order = topologicalOrder(def) ?? executableNodes(def).map((node) => node.id);
     return {
@@ -1984,8 +2055,8 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       lastPublishAt: Number.NEGATIVE_INFINITY,
       publishTimer: null,
       publishQueued: false,
-      saving: null,
-      saveRequested: false,
+      saving: false,
+      saveWaiters: [],
       noPersist: false,
       children: new Set(),
       graceArmed: false,
@@ -1995,9 +2066,8 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   };
 
   /**
-   * The secrets a run redacts: its own, plus every run's above it — a parent can render
-   * `{{secrets.X}}` into a child's input, and the child must redact that value too. A name two
-   * workflows share with different values keeps both (the ancestor's under a suffixed name).
+   * What a run redacts: its own (`ownRedactSecrets`), plus every run's above it — a parent can render
+   * `{{secrets.X}}` into a child's input, and the child must redact that value too.
    */
   const chainSecrets = (own: Record<string, string>, parentRunId: string | undefined): Record<string, string> => {
     const union: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, own);
@@ -2005,17 +2075,23 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     let cursor = parentRunId !== undefined ? active.get(parentRunId) : undefined;
     while (cursor && !seen.has(cursor.run.id)) {
       seen.add(cursor.run.id);
-      for (const [name, value] of Object.entries(cursor.redactSecrets)) {
-        if (!Object.hasOwn(union, name)) union[name] = value;
-        else if (union[name] !== value) {
-          let key = `${name} (parent)`;
-          for (let n = 2; Object.hasOwn(union, key) && union[key] !== value; n += 1) key = `${name} (parent ${n})`;
-          union[key] = value;
-        }
-      }
+      addParentSecrets(union, cursor.redactSecrets);
       cursor = cursor.run.parentRunId !== undefined ? active.get(cursor.run.parentRunId) : undefined;
     }
     return union;
+  };
+
+  /** Redacts what the filters of `template` make of the run's secrets too. The run's next save, before the text is sent, records it. */
+  const redactTemplate = (a: ActiveRun, template: string): void => {
+    const known = a.run.secretExpressions ?? [];
+    const added = [...new Set(filteredSecretExpressions(template))].filter((expression) => !known.includes(expression));
+    if (added.length === 0) return;
+    a.run.secretExpressions = [...known, ...added];
+    const union = ownRedactSecrets(a.def, a.secrets, a.run.secretExpressions);
+    addParentSecrets(union, a.redactSecrets);
+    a.redactSecrets = union;
+    a.redactor = createRedactor(union);
+    markDirty(a);
   };
 
   const baseRun = (workflow: Workflow, runId: string, spec: RunSpec, now: string, redactor: SecretRedactor): PersistedRun => {
@@ -2103,8 +2179,6 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       return seed;
     };
 
-    if (spec.freshRetry) return seeds;
-
     if (spec.retryOf !== undefined && spec.fromNodeId === undefined) {
       const source = await runStore.load(spec.retryOf);
       if (!source) return seeds;
@@ -2113,9 +2187,9 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         const block = source.blocks[id];
         const node = byId.get(id);
         if (!node || !block || block.status !== "succeeded" || block.type !== node.type) continue;
-        // gates: a retry asks every gate again (its decision is never reused, spec 2026-11-10 §7.5).
+        // gates: a retry asks every gate again (its decision is never reused).
         if (node.type === "gate") continue;
-        // Loops (§7.5): seeded from the latest pass, along forward edges only (the loop counters
+        // Loops: seeded from the latest pass, along forward edges only (the loop counters
         // start at 0) — and never a block that ended on a loop handle: its loop decides again.
         if (loopEdgeTaken(workflow, id, block.handle) !== undefined) continue;
         const preds = workflow.edges.filter((edge) => edge.target === id && byId.has(edge.source) && !isLoopEdge(edge)).map((edge) => edge.source);
@@ -2242,7 +2316,10 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     return frozen;
   };
 
-  const launch = async (workflow: Workflow, spec: RunSpec): Promise<{ response: RunWorkflowResponse; run?: ActiveRun }> => {
+  const workflowGone = (workflowId: string): WorkflowEngineError =>
+    new WorkflowEngineError(404, "WORKFLOW_NOT_FOUND", `No workflow with id "${workflowId}".`);
+
+  const launch = async (workflow: Workflow, spec: RunSpec): Promise<RunWorkflowResponse> => {
     if (stopped || stopping) throw new WorkflowEngineError(503, "ENGINE_UNAVAILABLE", "The workflow engine is stopping.");
     const runId = spec.runId ?? opts.mintId();
     // A given id (a child's, bound to its attempt) is never started twice.
@@ -2250,14 +2327,17 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       throw new ChildRunUnknownError(`A run with id "${runId}" is already being started.`);
     }
     const secrets = opts.secrets.resolve(workflow.id);
-    const redactSecrets = chainSecrets(secrets, spec.parentRunId);
+    const redactSecrets = chainSecrets(ownRedactSecrets(workflow, secrets), spec.parentRunId);
     const redactor = createRedactor(redactSecrets);
     const seeds =
       (spec.retryOf !== undefined || spec.fromNodeId !== undefined) && !spec.freshRetry
         ? await buildSeeds(workflow, spec, runId, redactor)
         : new Map<string, Seed>();
 
-    // From here to `active.set` nothing awaits: the overlap decision and the registration are atomic.
+    // The seeds were read across awaits: a workflow deleted meanwhile starts nothing.
+    if (!store.get(workflow.id)) throw workflowGone(workflow.id);
+
+    // From here to `reserving.set` nothing awaits: the overlap decision and the reservation are atomic.
     let queuedFor: "overlap" | undefined;
     let skipDetail: string | undefined;
     if (!spec.force && spec.depth === 0) {
@@ -2265,11 +2345,11 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       if (decision !== "start") {
         // gates: a run held back by one that waits on a gate says so (never a silent skip).
         const waiting = [...active.values()].filter((o) => !o.finished && o.run.workflowId === workflow.id).map((o) => gateHost.waitingGateOf(o.run.id)).find((gate) => gate !== undefined);
-        skipDetail = overlapSkipDetail(waiting);
+        if (waiting) skipDetail = `previous run is waiting on gate “${waiting.question}”`;
       }
       if (decision === "skip") {
         await recordStub(workflow, spec, "skipped", { skipReason: "overlap", ...(skipDetail !== undefined ? { skipDetail } : {}) }, runId);
-        return { response: { runId: null, skipped: "overlap", ...(skipDetail !== undefined ? { skipDetail } : {}) } };
+        return { runId: null, skipped: "overlap", ...(skipDetail !== undefined ? { skipDetail } : {}) };
       }
       if (decision === "queue") queuedFor = "overlap";
     }
@@ -2292,9 +2372,6 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       const seed = seeds.get(node.id);
       if (seed) {
         const { output: _output, outputTruncated: _truncated, outputFile: _file, whole, ...rest } = seed;
-        void _output;
-        void _truncated;
-        void _file;
         Object.assign(block, rest);
         applyOutput(a, block, seed);
         if (whole === undefined) a.outputs.delete(node.id);
@@ -2314,11 +2391,22 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     } finally {
       reserving.delete(runId);
     }
+    if (a.noPersist) {
+      // Its workflow was deleted while the record was being created: it never starts, here or
+      // after a restart (a record the deletion already took is not written again).
+      run.status = "cancelled";
+      run.endedAt = nowIso();
+      run.durationMs = 0;
+      run.error = "Cancelled.";
+      delete run.queuedFor;
+      await runStore.save(run).catch((error: unknown) => logger.error("workflow run save failed", { runId, error: errorMessage(error) }));
+      throw workflowGone(workflow.id);
+    }
     active.set(runId, a);
     emit("workflowRun.started", { run: toRunSummary(run) });
     emitUpserted(workflow.id);
     pump();
-    return { response: { runId, ...(run.skipDetail !== undefined ? { skipDetail: run.skipDetail } : {}) }, run: a };
+    return { runId, ...(run.skipDetail !== undefined ? { skipDetail: run.skipDetail } : {}) };
   };
 
   const validationErrors = (workflow: Workflow): ReturnType<typeof validateWorkflow>["problems"] | null => {
@@ -2395,7 +2483,8 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         }
       }
       if (held) {
-        // Still being recorded by a launch in flight: wait for it (awaitRun needs it active).
+        // Still being recorded by a launch in flight: awaitRun needs it active, so this attempt is
+        // refused (interrupted, never retried).
         if (!active.has(boundId) && reserving.has(boundId)) {
           throw new ChildRunUnknownError("This attempt's sub-workflow is still being started.");
         }
@@ -2422,13 +2511,19 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     if (problems) {
       throw new WorkflowEngineError(400, "INVALID_WORKFLOW", `The sub-workflow "${workflow.name}" has errors: ${problems[0]!.message}`, problems);
     }
-    // The child's declared inputs (spec 2026-11-10 §11): the value must fit them, defaults applied —
+    // The child's declared inputs: the value must fit them, defaults applied —
     // a test run's child, like a test run, does not need every required input.
     let childInput = input.input;
     const declared = workflowRunInputs(workflow);
     if (declared !== undefined) {
-      const check = validateWorkflowInput(declared, input.input, { requireAll: !(parent?.run.test ?? false) });
-      if (check.errors.length > 0) throw invalidInput(`The input does not fit the inputs of the sub-workflow "${workflow.name}"`, check.errors);
+      const requireAll = !(parent?.run.test ?? false);
+      const check = validateWorkflowInput(declared, input.input, { requireAll });
+      if (check.errors.length > 0) {
+        // A refusal quotes (escaped, cut) what it was given: that is the redacted input, unless it fits.
+        const redactor = createRedactor(chainSecrets({}, input.parentRunId));
+        const { errors } = validateWorkflowInput(declared, redactor.value(input.input), { requireAll });
+        throw invalidInput(`The input does not fit the inputs of the sub-workflow "${workflow.name}"`, errors.length > 0 ? errors : redactor.value(check.errors));
+      }
       childInput = check.value;
     }
     const launched = await launch(structuredClone(workflow), {
@@ -2444,13 +2539,13 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       force: true,
       depth,
       parentRunId: input.parentRunId,
-      // gates: a child asks its top-level run's launcher (spec 2026-11-10 §6.3).
+      // gates: a child asks its top-level run's launcher.
       ...(parent?.run.startedBy !== undefined ? { startedBy: parent.run.startedBy } : {}),
       ...(boundId !== undefined ? { runId: boundId, parentAttempt: input.attempt } : {}),
       // The child carries only its own subtree of the frozen map.
       ...(frozen !== undefined ? { subWorkflows: subtreeOf(input.workflowId, frozen) } : {})
     });
-    const runId = launched.response.runId!;
+    const runId = launched.runId!;
     parent?.children.add(runId);
     return { runId, wait: awaitRun(runId, input.signal) };
   };
@@ -2479,6 +2574,8 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   const unsubscribers: (() => void)[] = [];
   unsubscribers.push(
     store.onDeleted((workflowId) => {
+      // A run whose record is being created: `launch` sees the mark and never starts it.
+      for (const a of reserving.values()) if (a.run.workflowId === workflowId) a.noPersist = true;
       for (const a of [...active.values()]) {
         if (a.run.workflowId !== workflowId) continue;
         a.noPersist = true;
@@ -2559,7 +2656,8 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         const ids = [...run.definition.nodes.map((node) => node?.id), ...Object.keys(run.blocks)];
         if (ids.some((id) => typeof id !== "string" || !WORKFLOW_GRAPH_ID_PATTERN.test(id))) throw new Error("malformed block id");
         run.blocks = Object.assign(Object.create(null) as PersistedRun["blocks"], run.blocks);
-        a = newActive(run, opts.secrets.resolve(run.workflowId));
+        const secrets = opts.secrets.resolve(run.workflowId);
+        a = newActive(run, secrets, ownRedactSecrets(run.definition, secrets, run.secretExpressions));
       } catch (error) {
         logger.warn("workflow run cannot be resumed", { runId: run.id, error: errorMessage(error) });
         run.status = "interrupted";
@@ -2595,15 +2693,20 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         }
       }
       active.set(run.id, a);
-      if (run.status === "running") toWalk.push(a);
+      if (run.status === "running") {
+        // Started before the restart: never queued, so a cancel meanwhile leaves its ending to `startWalk`.
+        a.phase = "preparing";
+        toWalk.push(a);
+      }
     }
     // Parents know their children (a child names its parent), and a child redacts its ancestors'
     // secrets too — parents first, so a grandchild reads its parent's union.
     const depthOf = (a: ActiveRun): number => (typeof a.run.depth === "number" ? a.run.depth : 0);
     for (const a of [...active.values()].sort((x, y) => depthOf(x) - depthOf(y))) {
       if (a.run.parentRunId === undefined) continue;
-      active.get(a.run.parentRunId)?.children.add(a.run.id);
-      a.redactSecrets = chainSecrets(a.secrets, a.run.parentRunId);
+      const parent = active.get(a.run.parentRunId);
+      parent?.children.add(a.run.id);
+      a.redactSecrets = chainSecrets(a.redactSecrets, a.run.parentRunId);
       a.redactor = createRedactor(a.redactSecrets);
     }
     // (After the links: interrupting a block fails its run, which cancels the run's children.)
@@ -2645,7 +2748,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   const engine: WorkflowRuntimeEngine = {
     async run(workflowId: string, request: RunWorkflowRequest, caller?: RunCaller): Promise<RunWorkflowResponse> {
       const workflow = store.get(workflowId);
-      if (!workflow) throw new WorkflowEngineError(404, "WORKFLOW_NOT_FOUND", `No workflow with id "${workflowId}".`);
+      if (!workflow) throw workflowGone(workflowId);
       // The definition read here is the one the run freezes (`launch(workflow, …)`): checking its
       // revision now is atomic with what runs.
       if (request.expectedRevision !== undefined) {
@@ -2688,9 +2791,9 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       }
       const test = request.test === true || (fromNodeId !== undefined && request.retryOf === undefined);
       const kind: WorkflowTriggerKind = request.retryOf !== undefined ? "retry" : test ? "test" : "manual";
-      // Typed inputs (spec 2026-11-10 §4.2): the run stores the validated, defaulted input. A retry
+      // Typed inputs: the run stores the validated, defaulted input. A retry
       // reuses its source run's payload as it was, never re-checked against a later inputs change;
-      // a test run applies defaults but does not need every required input (§7.5).
+      // a test run applies defaults but does not need every required input.
       if (request.retryOf === undefined) {
         const declared = workflowRunInputs(workflow, triggerNodeId);
         if (declared !== undefined) {
@@ -2712,32 +2815,30 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       if (freshRetry) spec.freshRetry = true;
       if (fromNodeId !== undefined) spec.fromNodeId = fromNodeId;
       if (request.usePinned === true) spec.usePinned = true;
-      return (await launch(workflow, spec)).response;
+      return launch(workflow, spec);
     },
 
     async testNode(workflowId: string, nodeId: string): Promise<RunWorkflowResponse> {
       const workflow = store.get(workflowId);
-      if (!workflow) throw new WorkflowEngineError(404, "WORKFLOW_NOT_FOUND", `No workflow with id "${workflowId}".`);
+      if (!workflow) throw workflowGone(workflowId);
       const node = workflow.nodes.find((candidate) => candidate.id === nodeId);
       if (!node || node.type === "note") throw new WorkflowEngineError(404, "NODE_NOT_FOUND", `No block with id "${nodeId}".`);
       const problems = validationErrors(workflow);
       if (problems) throw new WorkflowEngineError(400, "INVALID_WORKFLOW", `The workflow has errors: ${problems[0]!.message}`, problems);
       const manual = workflow.nodes.find((candidate) => candidate.type === "trigger.manual" && !candidate.disabled)?.id;
-      // No input is given: the declared inputs' defaults, without requiring the rest (§7.5).
+      // No input is given: the declared inputs' defaults, without requiring the rest.
       const defaults = validateWorkflowInput(workflowRunInputs(workflow, manual), null, { requireAll: false });
-      return (
-        await launch(workflow, {
-          trigger: manual !== undefined ? { kind: "test", nodeId: manual } : { kind: "test" },
-          payload: { kind: "manual", input: defaults.errors.length === 0 ? (defaults.value ?? null) : null },
-          test: true,
-          force: true,
-          depth: 0,
-          fromNodeId: nodeId,
-          testNodeOnly: true,
-          usePinned: true,
-          startedBy: { kind: "human" }
-        })
-      ).response;
+      return launch(workflow, {
+        trigger: manual !== undefined ? { kind: "test", nodeId: manual } : { kind: "test" },
+        payload: { kind: "manual", input: defaults.errors.length === 0 ? (defaults.value ?? null) : null },
+        test: true,
+        force: true,
+        depth: 0,
+        fromNodeId: nodeId,
+        testNodeOnly: true,
+        usePinned: true,
+        startedBy: { kind: "human" }
+      });
     },
 
     cancel,
@@ -2805,8 +2906,11 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       block.report = report;
       markDirty(a, node.id);
       appendEvent(a, { type: "block.report", nodeId: node.id, attempt: block.attempt, ...(report.outcome !== undefined ? { outcome: report.outcome } : {}), replaced });
-      // Persisted before the tool answers (§5.2): the executor reads it from the run after a restart.
-      await save(a);
+      // Persisted before the tool answers: the executor reads it from the run after a restart.
+      const failed = await save(a);
+      if (failed !== null) {
+        throw new WorkflowEngineError(503, "WORKFLOWS_UNAVAILABLE", `The report could not be saved (${failed}); call report_step_result again.`);
+      }
       return { recorded: true, runId: a.run.id, workflowId: a.run.workflowId, nodeId: node.id, nodeName: node.name, replaced, report: structuredClone(report) };
     },
 
@@ -2816,16 +2920,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     },
 
     summarize(workflow: Workflow): WorkflowSummary {
-      if (summarizing) {
-        // `opts.summarize` must build the row itself (buildWorkflowSummary), never call back here.
-        throw new Error("WorkflowEngineOptions.summarize called engine.summarize: pass a builder, not a delegate.");
-      }
-      summarizing = true;
-      try {
-        return opts.summarize(workflow);
-      } finally {
-        summarizing = false;
-      }
+      return opts.summarize(workflow);
     },
 
     resume,
@@ -2866,7 +2961,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
 
     async fire(request: FireRequest): Promise<RunWorkflowResponse> {
       const workflow = store.get(request.workflowId);
-      if (!workflow) throw new WorkflowEngineError(404, "WORKFLOW_NOT_FOUND", `No workflow with id "${request.workflowId}".`);
+      if (!workflow) throw workflowGone(request.workflowId);
       const spec: RunSpec = {
         trigger: { kind: request.kind },
         payload: request.payload,
@@ -2882,7 +2977,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         const runId = await recordStub(workflow, spec, "failed", { error: `The workflow has errors: ${problems[0]!.message}` });
         return { runId };
       }
-      return (await launch(workflow, spec)).response;
+      return launch(workflow, spec);
     },
 
     async recordSkipped(request: FireRequest, reason: "missed" | "overlap"): Promise<void> {
@@ -2905,7 +3000,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
 
     activeRunIds: () => [...active.keys()],
 
-    // gates (spec 2026-11-10 §6.2, §8)
+    // gates
     decideGate: (runId: string, gateId: string, request, principal: CallerPrincipal) => gateHost.decideRequest(runId, gateId, request, principal),
     listGates: (query) => gateHost.list(query),
     gates: gateHost

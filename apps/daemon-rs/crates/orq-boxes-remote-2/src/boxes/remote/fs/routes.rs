@@ -14,7 +14,7 @@
 //! and must stay inside the project's folder (also realpath'd in the box); the folder itself must be inside the daemon's `fsRoot`
 //! (checked on the host, where its stub is). Every path in and out is a host path; Windows boxes map both ways (`paths.rs`), error
 //! messages included.
-use crate::boxes::remote::fs::archive::{archive_tool_of, list_box_archive_entries, spawn_box_dir_zip, zip_tool_of};
+use crate::boxes::remote::fs::archive::{list_box_archive_entries, spawn_box_dir_zip, zip_tool_of};
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_api_5::api_pkg::{
@@ -25,8 +25,8 @@ use orq_boxes_1::boxes::contracts::{BoxProcessExt, BoxRegistry};
 use orq_boxes_remote_1::boxes::remote::fs::errors::{BoxFsUnavailableError, errno_of, fs_error};
 use orq_boxes_remote_1::boxes::remote::fs::exec::box_tools;
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
-    BoxProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsLocation, ProjectFsMkdirOptions, ProjectFsReadOptions, ProjectFsRmOptions,
-    ProjectFsStat, ProjectFsStatOptions, ProjectFsWriteOptions, locate_project_fs,
+    BoxProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsLocation, ProjectFsMkdirOptions, ProjectFsReadOptions, ProjectFsRenameOptions,
+    ProjectFsRmOptions, ProjectFsStat, ProjectFsStatOptions, ProjectFsWriteOptions, locate_project_fs,
 };
 use orq_boxes_remote_1::boxes::remote::fs::search::{list_box_project_files, search_box_project_files};
 use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
@@ -35,15 +35,15 @@ use orq_root_2::search::{FsSearchError, ListProjectFilesOptions, SearchProjectFi
 use orq_root_5::fs_path_query::fs_path_from_query;
 use orq_root_5::parquet::{ParquetRequestError, ParquetSource, ParquetWindowOptions, read_parquet_window};
 use orq_root_5::upload_stream::{
-    UploadTooLargeError, capped_upload_body, declared_length_exceeds_cap, is_upload_too_large, refuse_upload, upload_temp_path,
+    MAX_UPLOAD_RENAME_ATTEMPTS, UploadTooLargeError, capped_upload_body, declared_length_exceeds_cap, is_upload_too_large, next_available_name,
+    refuse_upload, upload_temp_path,
 };
 use parquet_js::{AsyncBuffer, cached_async_buffer};
 use rt::abort::{AbortController, AbortSignal};
-use rt::http::HeaderValue;
 use rt::events::Subscription;
 use rt::path::posix;
 use rt::stream::Bytes;
-use rt::json::{self, Value};
+use rt::json;
 use rt::{Error, LocalBoxFuture, Regex, Result, buffer, num, regex, str16};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -185,30 +185,29 @@ impl BoxRoute {
     }
 
     /// The path that decides where the request goes; `None` = let the host handler answer (its 400).
-    fn target(self, request: &Request) -> Result<Option<Value>> {
+    fn target(self, request: &Request) -> Option<String> {
         let query = request.query();
-        let given = |name: &str| query.to_value().get(name).filter(|value| json::truthy(value)).cloned();
-        let body_path = || request.body_value()?.get("path").filter(|path| json::truthy(path)).cloned();
-        Ok(match self {
-            Self::Search => given("q").and_then(|_| target_path(request)),
+        let given = |name: &str| json::non_empty(query.get(name)).map(str::to_owned);
+        let body_path = || body_str(request, "path").filter(|path| !path.is_empty());
+        match self {
+            Self::Search => query.value("q").filter(|q| !q.to_string().is_empty()).and_then(|_| query_path(request)),
             Self::Write => body_path().filter(|_| body_str(request, "content").is_some()),
             Self::Create => body_path().filter(|_| matches!(body_str(request, "kind").as_deref(), Some("file" | "dir"))),
             Self::Rename => body_path().filter(|_| body_str(request, "newName").is_some_and(|name| !str16::trim(&name).is_empty())),
             // Routed on where the file lands, not on `destDir` alone: `destDir=<workspace>` with `relativePath=<box project>/a.txt`
             // writes into the box project, never its host stub.
             Self::Upload => {
-                let (Some(dest_dir), Some(relative_path)) = (given("destDir"), given("relativePath")) else { return Ok(None) };
-                let segments = path_segments(relative_path.as_str().ok_or_else(|| Error::type_error("relativePath.split is not a function"))?);
+                let (Some(dest_dir), Some(relative_path)) = (given("destDir"), given("relativePath")) else { return None };
+                let segments = path_segments(&relative_path);
                 // An invalid relativePath is refused by whichever handler answers (both refuse `..`).
                 if segments.iter().any(|segment| is_dots(segment)) {
-                    return Ok(Some(dest_dir));
+                    return Some(dest_dir);
                 }
-                let dest_dir = dest_dir.as_str().ok_or_else(|| json::not_a_string("path", Some(&dest_dir)))?;
-                Some(posix::join(&[&[dest_dir], segments.as_slice()].concat()).into())
+                Some(posix::join(&[&[dest_dir.as_str()], segments.as_slice()].concat()))
             }
             Self::Delete => given("path"),
-            _ => target_path(request),
-        })
+            _ => query_path(request),
+        }
     }
 
     async fn serve(self, cx: &RouteContext) -> Result<Payload> {
@@ -234,14 +233,6 @@ impl BoxRoute {
     }
 }
 
-/// [`query_path`]; a `path` given several times is a list, which no path is made of.
-fn target_path(request: &Request) -> Option<Value> {
-    let query = request.query();
-    match query.value("path") {
-        Some(HeaderValue::Many(paths)) if !query.has("p") => Some(paths.clone().into()),
-        _ => fs_path_from_query(&query).map(Value::from),
-    }
-}
 fn query_path(request: &Request) -> Option<String> {
     fs_path_from_query(&request.query())
 }
@@ -262,7 +253,8 @@ fn is_dots(name: &str) -> bool {
 fn host_message(fs: &BoxProjectFs, message: &str) -> String {
     let BoxPathMap::WindowsPrefix { prefix } = fs.connection.paths() else { return message.to_owned() };
     let prefix = regex::escape(prefix.trim_end_matches(['\\', '/']));
-    let Ok(box_paths) = Regex::new(&format!(r#"{prefix}(?:[\\/][^'"\s,]*)?"#), "gi") else { return message.to_owned() };
+    // A path may hold spaces, commas and apostrophes: it runs to a character no Windows path has, or to the next path.
+    let Ok(box_paths) = Regex::new(&format!(r#"{prefix}(?:[\\/](?:(?!{prefix})[^:"<>|?*\r\n])*)?"#), "gi") else { return message.to_owned() };
     box_paths.replace_with(message, |found| {
         let box_path = found.str(0);
         fs.paths.to_host(box_path).unwrap_or_else(|| box_path.to_owned())
@@ -297,28 +289,30 @@ async fn until_closed<F: Future<Output = Result<Payload>>>(cx: &RouteContext, ru
 }
 
 async fn list(cx: &RouteContext) -> Result<Payload> {
-    let safe = cx.contain_query().await?;
+    let path = posix::resolve(&[&query_path(&cx.request).unwrap_or_default()]);
+    let safe = cx.contain(&path).await?;
     let listed = cx.fs.readdir(&safe).await?;
+    // As on the host: a link to a directory inside the project is a folder, and paths are spelled under the request's own path.
     let entries = listed.into_iter().map(|entry| {
-        let (full, fs) = (posix::join(&[&safe, &entry.name]), cx.fs.clone());
+        let (listed, full) = (posix::join(&[&path, &entry.name]), posix::join(&[&safe, &entry.name]));
+        let (fs, project_root) = (cx.fs.clone(), cx.project_root.clone());
         async move {
-            let kind = if entry.kind == BoxFsKind::Dir { FsEntryKind::Dir } else { FsEntryKind::File };
-            let size = match entry.kind {
-                BoxFsKind::File => entry.size,
-                BoxFsKind::Dir => 0,
-                // The host stats (follows) each non-directory: a symlink shows its target's size.
-                BoxFsKind::Symlink | BoxFsKind::Other => {
-                    let stat = fs.stat(&full, ProjectFsStatOptions::default()).await;
-                    stat.ok().flatten().map_or(0, |stat| stat.size)
-                }
+            let (kind, size) = match entry.kind {
+                BoxFsKind::Dir => (FsEntryKind::Dir, 0),
+                BoxFsKind::File => (FsEntryKind::File, entry.size),
+                BoxFsKind::Symlink | BoxFsKind::Other => match fs.stat(&full, ProjectFsStatOptions::default()).await.ok().flatten() {
+                    Some(target) if target.kind == BoxFsKind::Dir && fs.assert_inside(&project_root, &full).await.is_ok() => (FsEntryKind::Dir, 0),
+                    target => (FsEntryKind::File, target.map_or(0, |target| target.size)),
+                },
             };
-            FsEntry { name: entry.name, path: full, kind, size }
+            let link = (entry.kind == BoxFsKind::Symlink).then_some(true);
+            FsEntry { name: entry.name, path: listed, kind, size, link }
         }
     });
     let mut entries = rt::promise::all_settled(entries).await;
     rt::sort::sort_by(&mut entries, |a, b| (a.kind != FsEntryKind::Dir).cmp(&(b.kind != FsEntryKind::Dir)).then_with(|| rt::intl::locale_compare(&a.name, &b.name)));
-    let parent = Some(posix::dirname(&safe)).filter(|parent| *parent != safe);
-    cx.reply.send_json(&FsListResponse { path: safe, parent, entries })
+    let parent = Some(posix::dirname(&path)).filter(|parent| *parent != path);
+    cx.reply.send_json(&FsListResponse { path, parent, entries })
 }
 
 async fn files(cx: &RouteContext, signal: AbortSignal) -> Result<Payload> {
@@ -438,7 +432,7 @@ async fn capabilities(cx: &RouteContext) -> Result<Payload> {
     cx.reply.send_json(&FsCapabilitiesResponse {
         folder_zip: zip.is_some(),
         zip_tool: zip.map(|zip| zip.bin),
-        archive_tool: Some(archive_tool_of(&tools).map(|tool| tool.bin)),
+        archive_tool: Some(tools.seven_zip.or(tools.bsdtar)),
         regex_search: Some(tools.rg),
     })
 }
@@ -473,6 +467,13 @@ async fn download(cx: &RouteContext) -> Result<Payload> {
             };
             let Some(child) = child else { return cx.refuse(501, "FS_UNSUPPORTED", "No zip tool (bsdtar/zip/7z) in the project's box.") };
             cx.reply.hijack();
+            // The client can hang up while the tool is looked up: its "close" then fired before the listener below.
+            if cx.request.raw().destroyed() {
+                // Nobody is left to tell; an error without a listener is reported as uncaught.
+                child.on_error(|_| {});
+                child.kill(None);
+                return Ok(Payload::Reply);
+            }
             let response = cx.reply.raw();
             response.write_head(
                 200,
@@ -484,7 +485,7 @@ async fn download(cx: &RouteContext) -> Result<Payload> {
                 ],
             )?;
             // As on the host: a failed or killed zip tool means a truncated zip, so the transfer must fail visibly.
-            child.stdout().pipe(response);
+            child.stdout().pipe_no_end(response);
             child.stderr().resume();
             // The process, until it ended.
             let running = Rc::new(RefCell::new(Some(child.clone())));
@@ -493,11 +494,16 @@ async fn download(cx: &RouteContext) -> Result<Payload> {
                 ended.take();
                 failed.destroy();
             });
-            let (failed, ended) = (response.clone(), running.clone());
+            let (answer, ended, stdout) = (response.clone(), running.clone(), child.stdout());
             child.on_exit(move |code, _| {
                 ended.take();
                 if code != Some(0) {
-                    failed.destroy();
+                    answer.destroy();
+                } else if stdout.readable_ended() {
+                    answer.end();
+                } else {
+                    let answer = answer.clone();
+                    stdout.once_end(move || answer.end());
                 }
             });
             response.on_close(move || {
@@ -530,11 +536,19 @@ async fn create(cx: &RouteContext) -> Result<Payload> {
         cx.mkdir_all(&safe).await?;
     } else {
         cx.mkdir_all(&posix::dirname(&safe)).await?;
-        // The box link has no exclusive create: check, then write (a race can only meet an empty file).
-        if cx.lstat(&safe).await?.is_some() {
+        // The box link has no exclusive create: an empty temp file takes the name.
+        let tmp = upload_temp_path(&posix::dirname(&safe));
+        let placed = async {
+            cx.fs.write_file(&tmp, "".into(), ProjectFsWriteOptions::default()).await?;
+            place_exclusive(cx, &tmp, &safe).await
+        };
+        let placed = placed.await;
+        if !matches!(placed, Ok(true)) {
+            cx.discard(&tmp).await;
+        }
+        if !placed? {
             return Err(fs_error("EEXIST", &format!("file already exists, open '{safe}'")));
         }
-        cx.fs.write_file(&safe, "".into(), ProjectFsWriteOptions::default()).await?;
     }
     cx.ok()
 }
@@ -562,17 +576,17 @@ async fn rename_to(cx: &RouteContext, new_name: &str) -> Result<Payload> {
         return Err(fs_error("ENOENT", &format!("no such file or directory, lstat '{source}'")));
     };
     if let Some(existing) = cx.lstat(&target).await? {
-        // Same entry (a case-only rename on a case-insensitive box): its identity, or on a box that reports none (Windows), the same
-        // name but for case.
-        let same_entry = match (&existing.identity, &source_stat.identity) {
+        // Same entry (a case-only rename on a case-insensitive box): its identity, or on a box that reports none (Windows), the same name
+        // but for case; and the folder doesn't list the new name too (another hard link, or another file in a case-sensitive folder).
+        let same_name = match (&existing.identity, &source_stat.identity) {
             (Some(existing), Some(source)) => existing == source,
             _ => cx.fs.connection.sys().os != BoxOs::Linux && new_name.to_lowercase() == posix::basename(&source).to_lowercase(),
         };
-        if !same_entry {
+        if !same_name || cx.fs.readdir(&parent).await?.iter().any(|entry| entry.name == new_name) {
             return cx.refuse(409, "FS_EXISTS", &format!("A file or folder named \"{new_name}\" already exists."));
         }
     }
-    cx.fs.rename(&source, &target).await?;
+    cx.fs.rename(&source, &target, Default::default()).await?;
     cx.ok()
 }
 
@@ -595,7 +609,7 @@ async fn upload(cx: &RouteContext) -> Result<Payload> {
         return refuse(400, "INVALID_REQUEST", "onConflict must be error, overwrite or rename.");
     };
     let dest_dir = query.get("destDir").unwrap_or_default();
-    if !is_inside_or_same(&cx.project_root, &posix::resolve(&[dest_dir])) {
+    if !posix::is_inside(&cx.project_root, &posix::resolve(&[dest_dir])) {
         // The file would land in a box project from outside it (a folder upload into its workspace).
         let message = "Upload into a box project from its own folder: destDir must be the project or a folder inside it.";
         return refuse(400, "INVALID_REQUEST", message);
@@ -662,71 +676,59 @@ async fn store_upload(cx: &RouteContext, upload: &Upload<'_>) -> Result<Payload>
 
     match upload.on_conflict {
         "error" => {
-            if let Some(existing) = cx.stat(&target).await? {
+            if !place_exclusive(cx, &tmp, &target).await? {
+                let is_dir = cx.stat(&target).await?.is_some_and(|existing| existing.kind == BoxFsKind::Dir);
                 cx.discard(&tmp).await;
-                return conflict(if existing.kind == BoxFsKind::Dir { FsUploadConflictKind::Dir } else { FsUploadConflictKind::File });
+                return conflict(if is_dir { FsUploadConflictKind::Dir } else { FsUploadConflictKind::File });
             }
-            cx.fs.rename(&tmp, &target).await?;
             stored(target, leaf.to_owned())
         }
         "rename" => {
-            let renamed = next_available_name(cx, &target).await?;
-            cx.fs.rename(&tmp, &renamed).await?;
-            let name = posix::basename(&renamed);
-            stored(renamed, name)
+            for _ in 0..MAX_UPLOAD_RENAME_ATTEMPTS {
+                let renamed = next_available_name(&target, async |path| Ok(cx.lstat(path).await?.is_none())).await?;
+                if place_exclusive(cx, &tmp, &renamed).await? {
+                    let name = posix::basename(&renamed);
+                    return stored(renamed, name);
+                }
+            }
+            Err(Error::new("No free name for the uploaded file."))
         }
         // "overwrite": the rename replaces a file; a directory there fails (FS_ERROR).
         _ => {
-            cx.fs.rename(&tmp, &target).await?;
+            cx.fs.rename(&tmp, &target, Default::default()).await?;
             stored(target, leaf.to_owned())
         }
     }
 }
 
+/// A symlink is deleted itself, never what it points to: only the parent is realpath'd, as in [`rename_to`].
 async fn delete(cx: &RouteContext) -> Result<Payload> {
     let path = cx.request.query_str("path").unwrap_or_default();
-    let safe = cx.contain(&path).await?;
-    if safe == cx.project_root {
+    let resolved_path = posix::resolve(&[&path]);
+    if resolved_path == cx.project_root {
         return cx.refuse(400, "FS_ERROR", "Delete the project to remove a box project's folder.");
     }
-    (cx.deps.close_under)(safe.clone(), posix::resolve(&[&path])).await?;
+    let safe = posix::join(&[&cx.contain(&posix::dirname(&resolved_path)).await?, &posix::basename(&resolved_path)]);
+    (cx.deps.close_under)(safe.clone(), resolved_path).await?;
     cx.fs.rm(&safe, ProjectFsRmOptions { recursive: true, force: false }).await?;
     cx.ok()
 }
 
-/// The next free `name (n).ext` beside `desired` in the box (the host route's keep-both rule).
-async fn next_available_name(cx: &RouteContext, desired: &str) -> Result<String> {
-    let (dir, base) = (posix::dirname(desired), posix::basename(desired));
-    let (stem, ext) = base.split_at(base.rfind('.').filter(|dot| *dot > 0).unwrap_or(base.len()));
-    let mut n = 1;
-    loop {
-        let candidate = posix::join(&[&dir, &format!("{stem} ({n}){ext}")]);
-        if cx.lstat(&candidate).await?.is_none() {
-            return Ok(candidate);
-        }
-        n += 1;
+/// Move the written `tmp` to `target` only while nothing is there. False when the name is taken (`tmp` is then left for the caller).
+async fn place_exclusive(cx: &RouteContext, tmp: &str, target: &str) -> Result<bool> {
+    // An older `orq-agent` ignores `no_replace`: the check keeps it from replacing what is already there.
+    if cx.lstat(target).await?.is_some() {
+        return Ok(false);
+    }
+    match cx.fs.rename(tmp, target, ProjectFsRenameOptions { no_replace: true }).await {
+        Err(error) if errno_of(&error) == Some("EEXIST") => Ok(false),
+        renamed => renamed.map(|()| true),
     }
 }
 
-fn is_inside_or_same(root: &str, path: &str) -> bool {
-    path.strip_prefix(root).is_some_and(|rest| rest.is_empty() || root.ends_with('/') || rest.starts_with('/'))
-}
-
-/// `path` with its deepest existing ancestor realpath'd ON THIS HOST (what the host handlers would touch). The desktop routes refuse
-/// a path that leads into a box project the same way.
+/// The path on THIS host the host handlers would touch for `path`; `path` itself when they would refuse it.
 pub async fn host_realpath(path: &str) -> String {
-    let mut ancestor = path.to_owned();
-    loop {
-        if let Ok(real) = rt::fs::realpath(&ancestor).await {
-            let tail = posix::relative(&ancestor, path);
-            return if tail.is_empty() { real } else { posix::join(&[&real, &tail]) };
-        }
-        let parent = posix::dirname(&ancestor);
-        if parent == ancestor {
-            return path.to_owned();
-        }
-        ancestor = parent;
-    }
+    assert_inside_fs_root("/", path).await.unwrap_or_else(|_| path.to_owned())
 }
 
 /// Route `/api/fs/*` requests for box-project paths to the box (see the module doc). Registered once per app; host paths fall through
@@ -743,13 +745,13 @@ async fn route_request(deps: BoxFsRoutingDeps, request: Request, reply: Reply) -
     let method = request.method();
     let method = if method == "HEAD" { "GET" } else { &method };
     let Some(route) = request.route_options().url.and_then(|url| BoxRoute::of(method, &url)) else { return Ok(Payload::Undefined) };
-    let Some(target) = route.target(&request)? else { return Ok(Payload::Undefined) };
+    let Some(target) = route.target(&request) else { return Ok(Payload::Undefined) };
     let Some(registry) = (deps.boxes)() else { return Ok(Payload::Undefined) };
     let refuse = |status: i64, code: &str, message: &str| match route {
         BoxRoute::Upload => refuse_upload(&reply, status, code, message),
         _ => reply.code(status).send(json!({ "code": code, "message": message })),
     };
-    let resolved = posix::resolve(&[target.as_str().ok_or_else(|| json::not_a_string("paths[0]", Some(&target)))?]);
+    let resolved = posix::resolve(&[&target]);
     // `None`: a host path that leads into a box project.
     let located = async {
         let location = locate_project_fs(Some(&*registry), &resolved)?;

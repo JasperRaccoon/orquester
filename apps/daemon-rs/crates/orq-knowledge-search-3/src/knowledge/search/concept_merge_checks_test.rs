@@ -83,6 +83,7 @@ fn rejection(id: &str, r#type: &str, concepts: &[&str]) -> KnowledgeConceptMerge
         id: id.into(),
         r#type: r#type.into(),
         concepts: strings(concepts),
+        names: None,
         rejected_at: "t".into(),
         extra: json::Map::new(),
     }
@@ -166,6 +167,14 @@ async fn the_person_rule_never_merges_different_people() {
     ];
     assert!(person_handle_pairs(&alexes).is_empty());
     assert!(merged(&alexes, Vec::new()).await.is_empty());
+    // Names in another script tell people apart too; names without words only as they are written.
+    let cyrillic = [person("person-ivan", "Иван Петров", Some("@shop")), person("person-maria", "Мария Орлова", Some("shop"))];
+    assert!(merged(&cyrillic, Vec::new()).await.is_empty());
+    let same = [person("person-ivan", "Иван Петров", Some("@shop")), person("person-ivan-2", "ИВАН ПЕТРОВ", Some("shop"))];
+    assert_eq!(merged(&same, Vec::new()).await, [group("person-ivan", &["person-ivan-2"])]);
+    let wordless = [person("person-fox", "🦊 🦊", Some("@pets")), person("person-bear", "🐻 🐻", Some("pets"))];
+    assert!(merged(&wordless, Vec::new()).await.is_empty());
+    assert!(merged(&cyrillic, vec![person_merge("cm_ivan", "person-ivan", &["person-maria"])]).await.is_empty());
     // A first name is not the handle of a longer name.
     let sams = [person("person-sam", "Sam", None), person("person-samantha", "Samantha Lee", Some("sam"))];
     assert!(merged(&sams, Vec::new()).await.is_empty());
@@ -297,6 +306,8 @@ async fn candidates_are_what_a_name_guard_refused() {
         concept("tactic-7d", "7-day trial", &["ke_4"]), // numbers on both sides: never
         concept("tactic-no", "Do not offer a free trial", &["ke_5"]),
         concept("tactic-yes", "Offer a free trial", &["ke_5"]), // one negates: never
+        concept("tactic-no-ads", "Do not offer a free trial on ads", &["ke_11"]),
+        concept("tactic-7d-free", "7-day free trial", &["ke_11"]), // one negates, the other alone has a number: never
         typed("aiservice-copilot", "Copilot", &["ke_6"], "AIService"),
         typed("aiservice-sd", "Stable Diffusion", &["ke_6"], "AIService"), // no word in common
         typed("person-a", "jason", &["ke_7"], "Person"),
@@ -305,6 +316,8 @@ async fn candidates_are_what_a_name_guard_refused() {
         concept("tactic-m2", "Warm up the TikTok account every day", &["ke_8"]), // merged already
         concept("tactic-r1", "Post daily on TikTok", &["ke_9"]),
         concept("tactic-r2", "Post on TikTok every single day", &["ke_9"]), // undone
+        concept("tactic-u1", "Pin the best comment", &["ke_12"]),
+        concept("tactic-u2", "Pin the best comment on top", &["ke_12"]), // undone under other ids
         concept("tactic-c1", "Use a landing page", &["ke_10"]),
         concept("tactic-c2", "Landing page for every ad", &["ke_10"]), // checked at these names
     ];
@@ -318,6 +331,8 @@ async fn candidates_are_what_a_name_guard_refused() {
         ("tactic-7d", vec(5, 0.99)),
         ("tactic-no", vec(7, 1.0)),
         ("tactic-yes", vec(7, 0.99)),
+        ("tactic-no-ads", vec(19, 1.0)),
+        ("tactic-7d-free", vec(19, 0.99)),
         ("aiservice-copilot", vec(9, 1.0)),
         ("aiservice-sd", vec(9, 0.99)),
         ("person-a", vec(11, 1.0)),
@@ -326,6 +341,8 @@ async fn candidates_are_what_a_name_guard_refused() {
         ("tactic-m2", vec(13, 0.99)),
         ("tactic-r1", vec(15, 1.0)),
         ("tactic-r2", vec(15, 0.99)),
+        ("tactic-u1", vec(21, 1.0)),
+        ("tactic-u2", vec(21, 0.99)),
         ("tactic-c1", vec(17, 1.0)),
         ("tactic-c2", vec(17, 0.99)),
     ];
@@ -343,7 +360,13 @@ async fn candidates_are_what_a_name_guard_refused() {
         ..Default::default()
     };
     let ask = Ask {
-        rejected: vec![rejection("cm_r", "Tactic", &["tactic-r1", "tactic-r2"])],
+        rejected: vec![
+            rejection("cm_r", "Tactic", &["tactic-r1", "tactic-r2"]),
+            KnowledgeConceptMergeRejection {
+                names: Some(strings(["Pin the best comment", "Pin the best comment on top"])),
+                ..rejection("cm_u", "Tactic", &["tactic-old-1", "tactic-old-2"])
+            },
+        ],
         checks: vec![check],
         folded: Some(("tactic-m2", "tactic-m1")),
         ..Ask::new(concepts, vectors)
@@ -353,6 +376,30 @@ async fn candidates_are_what_a_name_guard_refused() {
     let why: Vec<(bool, ConceptMergeRefusal)> = found.iter().map(|candidate| (candidate.shares_entry, candidate.refusal)).collect();
     assert_eq!(why, [(true, ConceptMergeRefusal::Lexical), (false, ConceptMergeRefusal::Lexical)]);
     assert_eq!(Ask { limit: 1, ..ask.clone() }.found().await.len(), 1, "the cap");
+    // The two under new ids, which put them the other way round: the answer still counts, unless it was "same" or of another type.
+    let new_id = |id: &str| match id {
+        "tactic-c1" => Some("tactic-z"),
+        "tactic-c2" => Some("tactic-y"),
+        _ => None,
+    };
+    let mut reissued = ask.clone();
+    for concept in &mut reissued.concepts {
+        if let Some(id) = new_id(concept.id()) {
+            concept.concept.concept_ref.id = id.into();
+        }
+    }
+    for (id, _) in &mut reissued.vectors {
+        *id = new_id(id).unwrap_or(id);
+    }
+    let check = ask.checks[0].clone();
+    for (check, asked) in [
+        (check.clone(), false),
+        (KnowledgeConceptMergeCheck { same: true, ..check.clone() }, true),
+        (KnowledgeConceptMergeCheck { r#type: "Product".into(), ..check }, true),
+    ] {
+        let found = Ask { checks: vec![check], ..reissued.clone() }.found().await;
+        assert_eq!(ids(&found).contains(&("tactic-y", "tactic-z")), asked);
+    }
     // A concept renamed since its check: asked again.
     let mut renamed = ask;
     renamed.concepts.last_mut().unwrap().concept.concept_ref.name = "Landing page per ad".into();
@@ -536,7 +583,7 @@ fn the_task_shows_both_concepts() {
     assert!(a.test(&input));
     let b = re!(r"CONCEPT B\n=+\nType: Tactic\nName: Warm up the account for 48 hours before posting\n\nAre A and B the same thing\?");
     assert!(b.test(&input));
-    assert!(re!(r#"\{"same": true \| false, "keep": "a" \| "b", "reason""#).test(CONCEPT_CHECK_SYSTEM));
+    assert!(CONCEPT_CHECK_SYSTEM.contains(r#"{"same": true | false, "keep": "a" | "b", "reason""#));
 
     let body = "Intro line about phones.\n\n7) Proxy risk check: run it on ipqualityscore and scamalytics, both must read low risk. Then continue.\n\n8) Warm up.";
     let text = "7) Proxy risk check: run it on ipqualityscore and scamalytics, both must read low risk. Then continue. 8) Warm up.";
@@ -544,6 +591,8 @@ fn the_task_shows_both_concepts() {
     let none = concept_excerpt(&"x ".repeat(400), "nothing", &[]);
     assert!(none.text.starts_with("x x") && none.text.ends_with("[…]"), "nothing names it: the opening");
     assert_eq!(none.score, 0.0);
+    let emoji = concept_excerpt(&format!("{}😀 and more", "x".repeat(359)), "nothing", &[]);
+    assert_eq!(emoji.text, format!("{} […]", "x".repeat(359)), "never half an emoji");
 }
 
 /// concept excerpts: the passage naming the concept (name or alias whole, else the largest share of one's words), not the opening
@@ -571,6 +620,11 @@ fn an_excerpt_is_the_passage_naming_the_concept() {
     // Punctuation and case do not hide a name ("GPT-4" in "(ChatGPT, GPT-4, Gemini)").
     let brands = "Use no brand names.\nDon't keyword-stuff with AI brand names (ChatGPT, GPT-4, Gemini, etc.).";
     assert_eq!(concept_excerpt(brands, "GPT-4", &[]).score, 2.0);
+    // Names in other scripts, one that writes no spaces between words too.
+    let whole = |text: &str| ConceptExcerpt { text: text.into(), score: 2.0 };
+    assert_eq!(concept_excerpt("Вступление.\nЗатем прогрев аккаунта.", "Прогрев аккаунта", &[]), whole("Затем прогрев аккаунта."));
+    assert_eq!(concept_excerpt("はじめに\n次に広告を出す", "広告", &[]), whole("次に広告を出す"));
+    assert_eq!(concept_excerpt("はじめに\n次にTikTokで広告を出す", "TikTok", &[]), whole("次にTikTokで広告を出す"));
 }
 
 /// concept excerpts across entries: the first entries are searched, the best naming one is shown, a tie keeps the earlier

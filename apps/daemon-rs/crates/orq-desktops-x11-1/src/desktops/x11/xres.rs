@@ -17,10 +17,9 @@ pub mod x_res_client_id_mask {
     pub const LOCAL_CLIENT_PID: u32 = 2;
 }
 
-/// QueryVersion; `client` is the version this client speaks, major and minor (default 1.2).
-pub fn encode_x_res_query_version(major_opcode: u8, client: Option<(u8, u8)>) -> Vec<u8> {
-    let (client_major, client_minor) = client.unwrap_or((1, 2));
-    extension_request(major_opcode, XRES_QUERY_VERSION, &[client_major, client_minor, 0, 0])
+/// QueryVersion; this client speaks version 1.2.
+pub fn encode_x_res_query_version(major_opcode: u8) -> Vec<u8> {
+    extension_request(major_opcode, XRES_QUERY_VERSION, &[1, 2, 0, 0])
 }
 
 /// The server's version, from a framed (at least 32-byte) reply.

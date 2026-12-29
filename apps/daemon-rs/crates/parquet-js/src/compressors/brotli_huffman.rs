@@ -1,5 +1,4 @@
 //! Brotli's bit reader and prefix codes (`brotli.bitreader.js`, `brotli.huffman.js`).
-use crate::reader::undefined_read;
 use rt_core::{Error, Result};
 
 const READ_SIZE: usize = 4096;
@@ -271,7 +270,7 @@ fn read_code_lengths(code_lengths: &[u8], lengths: &mut [u8], reader: &mut BitRe
 }
 
 pub(super) fn read_symbol(table: &[Code], at: usize, reader: &mut BitReader) -> Result<usize> {
-    let code = |at: usize| table.get(at).filter(|c| c.bits != u8::MAX).copied().ok_or_else(|| undefined_read("bits"));
+    let code = |at: usize| table.get(at).filter(|c| c.bits != u8::MAX).copied().ok_or_else(|| Error::undefined_read("bits"));
     reader.fill();
     let mut at = at + (reader.value >> reader.bit_pos & 0xff) as usize;
     let mut found = code(at)?;

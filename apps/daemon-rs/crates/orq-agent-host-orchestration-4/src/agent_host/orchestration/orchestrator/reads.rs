@@ -17,7 +17,6 @@ use orq_agent_host_index_1::agent_host::server::extra_routes::{
 use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::{project_snapshot_activities, slim_activity_event};
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::AgentChatCommandError;
 use orq_agent_host_orchestration_3::agent_host::orchestration::wire_window::{trim_to_wire_window, wire_window_cut};
-use orq_agent_host_store_1::agent_host::store::tool_output::{join_tool_output, tool_output_window};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AGENT_CHAT_REPLAY_MAX_EVENTS, AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES, AGENT_ROWS_FRAME_MAX_BYTES, AgentChatErrorCode, AgentChatGoalSummary,
@@ -31,10 +30,10 @@ use rt::str16;
 use std::borrow::Cow;
 
 impl Core {
-    /// The full snapshot (§5.6 slimming applied), with the bounds of the history below it.
+    /// The full snapshot (slimming applied), with the bounds of the history below it.
     pub(crate) fn snapshot_of(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Result<ThreadSnapshotPayload> {
         let payload = to_thread_snapshot(&runtime.state.borrow())?;
-        // §5.6's two snapshot-time drops are not applied on the write path, so the read applies them: a superseded `tool.updated` and a stale
+        // The two snapshot-time drops are not applied on the write path, so the read applies them: a superseded `tool.updated` and a stale
         // `context-window.updated` never reach a client that loads the thread cold. The full payload is persisted and slimmed on the way to the wire: this
         // is the snapshot half of the choke point (`stream.rs` is the live half); `GET …/items/:itemId` stays unslimmed and is what "load full output"
         // reads.
@@ -45,17 +44,20 @@ impl Core {
 
     /// Where the retained window begins, and whether anything older exists.
     pub(crate) fn history_bounds_of(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> ThreadHistoryBounds {
-        let Some(index) = self.index().filter(|index| index.available()) else {
-            return ThreadHistoryBounds { indexed: Some(false), ..Default::default() };
-        };
-        // TS answers the bounds of no index when a read throws: `ThreadIndex`'s methods never fail.
+        let unindexed = || ThreadHistoryBounds { indexed: Some(false), ..Default::default() };
+        let Some(index) = self.index().filter(|index| index.available()) else { return unindexed() };
+        let failures = index.read_failures();
         let total_turns = index.total_turns(&runtime.id);
         let boundary = window_boundary(&runtime.state.borrow(), &*index, &runtime.id);
         let anchored = boundary.and_then(|boundary| Some((boundary, anchor_turn_of(&*index, &runtime.id, boundary.end.seq)?)));
+        let has_older = anchored.as_ref().is_some_and(|(boundary, _)| index.has_items_before(&runtime.id, boundary.end.seq));
+        // Bounds off a failed read would say "nothing older" of a thread that may have it.
+        if index.read_failures() != failures {
+            return unindexed();
+        }
         let Some((boundary, anchor)) = anchored else {
             return ThreadHistoryBounds { indexed: Some(true), total_turns, ..Default::default() };
         };
-        let has_older = index.has_items_before(&runtime.id, boundary.end.seq);
         ThreadHistoryBounds {
             indexed: Some(true),
             has_older,
@@ -82,7 +84,10 @@ impl Core {
         if coverage != IndexCoverage::Complete || !snapshot.history.as_ref().is_some_and(|history| history.indexed == Some(true)) {
             return Ok(snapshot);
         }
-        if let Some((items, history)) = self.bounded_snapshot(runtime, &index, &snapshot) {
+        let failures = index.read_failures();
+        let bounded = self.bounded_snapshot(runtime, &index, &snapshot);
+        // A cut judged by a failed read could leave out rows no page serves.
+        if let Some((items, history)) = bounded.filter(|_| index.read_failures() == failures) {
             snapshot.items = items;
             snapshot.history = history.or(snapshot.history);
         }
@@ -151,8 +156,11 @@ impl Core {
             return ThreadSearchResponse { query: query_text, hits: Vec::new(), truncated: false, indexed: true };
         }
         let limit = query.limit.unwrap_or(THREAD_SEARCH_MAX_RESULTS).clamp(1, THREAD_SEARCH_MAX_RESULTS);
+        let failures = index.read_failures();
         let hits = index.search(SearchInput { q: query_text.clone(), limit: limit as f64, project_path: query.project_path });
-        ThreadSearchResponse { query: query_text, truncated: hits.len() as i64 >= limit, hits, indexed: true }
+        // A search that could not read is no "nothing found".
+        let indexed = index.read_failures() == failures;
+        ThreadSearchResponse { query: query_text, truncated: hits.len() as i64 >= limit, hits, indexed }
     }
 
     pub(crate) fn read_prompts(self: &Rc<Self>, thread_id: &str, query: ThreadPromptsQuery) -> Promise<Result<ThreadPromptsResponse>> {
@@ -279,9 +287,9 @@ impl Core {
                 };
                 thread_head_of(source, &query)
             };
-            // The live facts a busy account switch decides by (spec 2026-11-14 §3–§4), which no snapshot holds: a running compaction refuses it up front, and
+            // The live facts a busy account switch decides by, which no snapshot holds: a running compaction refuses it up front, and
             // on an adapter that continues goals by itself the Stop pauses an active goal the switch must resume.
-            read.compacting = runtime.compacting.get() || !runtime.queued_turns.borrow().is_empty();
+            read.compacting = runtime.compacting.borrow().is_some() || !runtime.queued_turns.borrow().is_empty();
             read.goal_continues_across_turns = core
                 .adapter(head.adapter)
                 .and_then(|adapter| adapter.capabilities().goals.as_ref().map(|goals| goals.continues_across_turns))
@@ -318,7 +326,7 @@ impl Core {
         let runtime = self.runtime(thread_id).filter(|runtime| !runtime.deleted.get())?;
         let state = runtime.state.borrow();
         state.head.as_ref()?;
-        // The snapshot's own projection of the window (§5.6), so the rows are exactly the ones a full snapshot at this sequence carries.
+        // The snapshot's own projection of the window, so the rows are exactly the ones a full snapshot at this sequence carries.
         Some(agent_rows_frame_of(AgentRowsFrameInput {
             items: &slim_items_for_read(&state.items),
             roster: &state.roster,
@@ -329,7 +337,7 @@ impl Core {
         }))
     }
 
-    /// Snapshot-or-replay is the SERVER's decision (§6.3): the slimmed events after `after_seq` when the range is within BOTH budgets, else `None` (a
+    /// Snapshot-or-replay is the SERVER's decision: the slimmed events after `after_seq` when the range is within BOTH budgets, else `None` (a
     /// snapshot). A range holding the thread's creation or a revert, or an `after_seq` above the head, forces a snapshot too.
     pub(crate) async fn measure_replay(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, after_seq: i64) -> Result<Option<Vec<Rc<DomainEvent>>>> {
         let seq = runtime.state.borrow().seq;
@@ -338,7 +346,7 @@ impl Core {
         }
         // Up to date (a reconnect after a blip with nothing new): nothing to read. Not for a thread whose log did not fold cleanly: its replay answers a
         // snapshot, as the read below would.
-        if after_seq == seq && runtime.parse_error.is_none() {
+        if after_seq == seq && runtime.parse_error.borrow().is_none() {
             return Ok(Some(Vec::new()));
         }
         // `seq` is per thread and increments by one per event, so the head minus the cursor IS the row count. Checking it before the read keeps an oversized
@@ -360,7 +368,7 @@ impl Core {
                 // A recreated thread, or a revert truncation below `after_seq`.
                 return Ok(None);
             }
-            // R5-1: a replay is a READ, so §5.6 slimming applies to it exactly as it does to the snapshot and the live stream. Without it a reconnect ships
+            // A replay is a READ, so slimming applies to it exactly as it does to the snapshot and the live stream. Without it a reconnect ships
             // the full persisted payload and arrives with `truncated` unset, so the client can never offer "load full output" for a row it received on this
             // path.
             let slimmed = slim_activity_event(event);
@@ -408,26 +416,14 @@ impl Core {
             core.require_head(&runtime)?;
             let in_fold = runtime.state.borrow().items.iter().find(|item| item.id() == item_id).cloned();
             // A message the resident fold still holds is answered from it: the fold merges a message's deltas exactly as the store's whole-log fold does (the
-            // snapshot's own invariant: snapshot + tail folds to the whole log), and it slims nothing, only a read's activities are slimmed (§5.6).
+            // snapshot's own invariant: snapshot + tail folds to the whole log), and it slims nothing, only a read's activities are slimmed.
             if let Some(ThreadItem::Message(_)) = &in_fold {
                 return Ok(in_fold);
             }
             // Retention drops the oldest 500 activities from the fold, and a `tool.updated` row is persisted already slimmed while its `tool.completed`
-            // carries the full payload, so the LOG, read backwards, is the authoritative answer, not the projection (§5.6). So is it for a message
+            // carries the full payload, so the LOG, read backwards, is the authoritative answer, not the projection. So is it for a message
             // retention dropped from the fold.
-            if let Some(reading) = core.store.read_item(&thread_id, &item_id) {
-                return reading.await;
-            }
-            if in_fold.is_some() {
-                return Ok(in_fold);
-            }
-            let log = core.store.read_all(&thread_id).await?;
-            Ok(log.events.iter().rev().find_map(|event| match &event.body {
-                DomainEventBody::ThreadActivityAppended(payload) if payload.activity.id == item_id => {
-                    Some(ThreadItem::Activity(payload.activity.clone()))
-                }
-                _ => None,
-            }))
+            core.store.read_item(&thread_id, &item_id).await
         })
     }
 
@@ -436,11 +432,8 @@ impl Core {
         self.when_ready(move || async move {
             let runtime = core.load_runtime(&thread_id).await?;
             core.require_head(&runtime)?;
-            // The LOG, as for `read_item`: a call's streamed chunks are the rows the per-agent windows evict first, and the wire caps each one (§5.6).
-            if let Some(reading) = core.store.read_tool_output(&thread_id, &item_id) {
-                return reading.await;
-            }
-            Ok(join_tool_output(&core.store.read_all(&thread_id).await?.events, &item_id))
+            // The LOG, as for `read_item`: a call's streamed chunks are the rows the per-agent windows evict first, and the wire caps each one.
+            core.store.read_tool_output(&thread_id, &item_id).await
         })
     }
 
@@ -454,12 +447,7 @@ impl Core {
         self.when_ready(move || async move {
             let runtime = core.load_runtime(&thread_id).await?;
             core.require_head(&runtime)?;
-            // The store's cache extends the join by the log's tail alone; a store without one windows the whole join, the same bytes either way.
-            if let Some(reading) = core.store.read_tool_output_window(&thread_id, &item_id, window) {
-                return reading.await;
-            }
-            let joined = join_tool_output(&core.store.read_all(&thread_id).await?.events, &item_id);
-            Ok(joined.map(|joined| tool_output_window(&joined, window)))
+            core.store.read_tool_output_window(&thread_id, &item_id, window).await
         })
     }
 
@@ -473,7 +461,7 @@ impl Core {
         self.when_ready(move || async move {
             let runtime = core.load_runtime(&thread_id).await?;
             let head = core.require_head(&runtime)?;
-            // A turn above the thread's highest checkpoint is a 404 rather than an empty result (§5.4).
+            // A turn above the thread's highest checkpoint is a 404 rather than an empty result.
             if turn_count > core.max_checkpoint_turn_count(&runtime) || turn_count < 0 {
                 return Ok(None);
             }
@@ -487,8 +475,8 @@ impl Core {
             };
             match core.checkpoints.read_turn_diff(input).await {
                 Ok(diff) => Ok(Some(TurnDiffResponse { from_turn_count, to_turn_count: turn_count, diff })),
-                // A range the checkpoints cannot serve is a 404, not a 500: the ref may have been pruned by a revert between the read and the request
-                // (§5.4).
+                // A range the checkpoints cannot serve is a 404, not a 500: the ref
+                // may have been pruned by a revert between the read and the request.
                 Err(error) if error.is::<CheckpointTurnRangeError>() || error.is::<CheckpointRefUnavailableError>() => Ok(None),
                 Err(error) => Err(error),
             }
@@ -504,7 +492,7 @@ impl Core {
         let state = runtime.state.borrow();
         let (pending, items, turns) = (&state.pending, state.items.as_slice(), state.turns.as_slice());
         let latest = turns.last();
-        // The ids and labels the daemon's `agentChat.pending` needs (§6.4): the booleans say that something is pending, not which.
+        // The ids and labels the daemon's `agentChat.pending` needs: the booleans say that something is pending, not which.
         let approvals = pending.approvals.iter().map(|approval| AgentHostPendingRequest {
             request_id: approval.request_id.clone(),
             kind: AgentHostPendingRequestKind::Approval,
@@ -541,7 +529,7 @@ impl Core {
                     })
                 }),
             },
-            // Forwarded so the daemon can carry it on `agentChat.turn` (§6.4) without a second read; absent until the fold stamps it.
+            // Forwarded so the daemon can carry it on `agentChat.turn` without a second read; absent until the fold stamps it.
             latest_turn_token_usage: latest.and_then(|latest| latest.token_usage.clone()),
             usage_limits: Some(usage_limits),
             // Usage-limit recovery: the limit the thread stopped on, if it still is.
@@ -551,7 +539,7 @@ impl Core {
         })
     }
 
-    /// goals §4.7: the goal the summary shows; `None` without an unfinished one.
+    /// The goal the summary shows; `None` without an unfinished one.
     pub(crate) fn goal_summary_of(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: &ThreadHead) -> Option<AgentChatGoalSummary> {
         // `continuing` says the provider will start the next turn by itself, which is what keeps a settled turn, and the gap across a deploy, from reading as
         // "finished" between two of those turns, for as long as that is still believable.
@@ -575,11 +563,11 @@ impl Core {
         if self.current_session(&runtime).active_turn_id.as_deref() != Some(turn_id) {
             return None;
         }
-        // A real checkpoint already covers this turn; §5.4 reuses its own count.
+        // A real checkpoint already covers this turn; its own count is reused.
         if runtime.state.borrow().checkpoints.iter().any(|checkpoint| checkpoint.turn_id.as_deref() == Some(turn_id)) {
             return None;
         }
-        // The running turn's own ordinal (§5.5): the count its completion checkpoint will take. The checkpoint-derived rule survives only for a turn the fold
+        // The running turn's own ordinal: the count its completion checkpoint will take. The checkpoint-derived rule survives only for a turn the fold
         // cannot place.
         let ordinal = self.turn_ordinal_of(&runtime, Some(turn_id));
         Some(PlaceholderCheckpoint { turn_count: ordinal.unwrap_or_else(|| self.max_checkpoint_turn_count(&runtime) + 1) })
@@ -594,18 +582,23 @@ impl Core {
     }
 
     pub(crate) fn launch_config_for_cwd(self: &Rc<Self>, cwd: &str) -> Option<Rc<ThreadLaunchConfig>> {
-        let mut best: Option<(Rc<ThreadLaunchConfig>, String)> = None;
+        let mut best: Option<(Rc<ThreadLaunchConfig>, bool, String)> = None;
         for runtime in self.all_runtimes() {
-            let Some(head) = self.head_of(&runtime).filter(|_| !runtime.deleted.get()) else { continue };
+            let Some(head) = self.head_of(&runtime) else { continue };
             let Some(launch) = runtime.launch.borrow().clone() else { continue };
             if head.cwd != cwd && head.project_path != cwd {
                 continue;
             }
-            if best.as_ref().is_none_or(|(_, updated_at)| str16::compare(&head.updated_at, updated_at).is_gt()) {
-                best = Some((launch, head.updated_at.clone()));
+            // A thread being deleted still says where its checkpoint refs are; any other thread wins.
+            let deleted = runtime.deleted.get();
+            let better = |(_, best_deleted, updated_at): &(_, bool, String)| {
+                if *best_deleted == deleted { str16::compare(&head.updated_at, updated_at).is_gt() } else { *best_deleted }
+            };
+            if best.as_ref().is_none_or(better) {
+                best = Some((launch, deleted, head.updated_at.clone()));
             }
         }
-        best.map(|(launch, _)| launch)
+        best.map(|(launch, ..)| launch)
     }
 
     pub(crate) fn adapter_for_thread(self: &Rc<Self>, thread_id: &str) -> Option<AgentAdapterId> {
@@ -655,7 +648,7 @@ impl Core {
             return;
         };
         // Two different facts arrive on this hook: a rate-limit window and an auth failure. `apply_usage_limits` ignores everything but the former, so the
-        // latter needs its own sink or it is dropped on the floor and §7.7's toast never fires.
+        // latter needs its own sink or it is dropped on the floor and the toast never fires.
         if self.record_live_usage_limits(event) {
             self.snapshots.apply_usage_limits(adapter_id, event);
         }
@@ -663,7 +656,7 @@ impl Core {
     }
 
     pub(crate) fn subscribe(self: &Rc<Self>, thread_id: &str, subscription: ThreadSubscription) -> Promise<Result<Subscription>> {
-        // Through the gate like every other entry point: a stream that loaded a runtime before the gate opened would race the §3.3 reconcile for it.
+        // Through the gate like every other entry point: a stream that loaded a runtime before the gate opened would race the reconcile for it.
         let (core, thread_id) = (self.clone(), thread_id.to_owned());
         self.when_ready(move || async move {
             let runtime = core.load_runtime(&thread_id).await?;
@@ -685,15 +678,8 @@ impl Core {
     ) -> Promise<Result<RefreshProviderResponse>> {
         let core = self.clone();
         rt::spawn(async move {
-            if let Some(refreshing) = core.snapshots.refresh_detailed(adapter_id, input.clone()) {
-                let DetailedRefresh { snapshot, changed } = refreshing.await?;
-                return Ok(RefreshProviderResponse { provider: ProviderSnapshot::clone(&snapshot), changed });
-            }
-            // An identical configuration short-circuits to the cached value, so a registry without the detailed call reports "changed" by identity.
-            let before = core.snapshots.get(adapter_id);
-            let provider = core.snapshots.refresh(adapter_id, input).await?;
-            let changed = before.is_none_or(|before| !Rc::ptr_eq(&before, &provider));
-            Ok(RefreshProviderResponse { provider: ProviderSnapshot::clone(&provider), changed })
+            let DetailedRefresh { snapshot, changed } = core.snapshots.refresh_detailed(adapter_id, input).await?;
+            Ok(RefreshProviderResponse { provider: ProviderSnapshot::clone(&snapshot), changed })
         })
     }
 
@@ -745,7 +731,7 @@ pub(crate) fn prompts_unreadable() -> AgentChatCommandError {
     AgentChatCommandError::new(AgentChatErrorCode::IndexUnavailable, "Prompt history is not available on this host right now.")
 }
 
-/// The window's rows as a read ships them (§5.6): activities projected and slimmed, messages as they are.
+/// The window's rows as a read ships them: activities projected and slimmed, messages as they are.
 pub(crate) fn slim_items_for_read(items: &[ThreadItem]) -> Vec<ThreadItem> {
     let activities: Vec<_> = items.iter().filter_map(ThreadItem::as_activity).cloned().collect();
     // A subsequence of `activities`, in order and already slimmed.

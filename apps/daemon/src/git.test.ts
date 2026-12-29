@@ -20,8 +20,8 @@ const exec = promisify(execFile);
 /** A throwaway directory (removed by the caller's finally) for real-fs cases. */
 const tempDir = () => mkdtemp(join(tmpdir(), "orq-git-test-"));
 
-/** A throwaway git repo with one commit; never the repo this code lives in. */
-const tempRepo = async (): Promise<string> => {
+/** A throwaway git repo with one commit (none with `empty`); never the repo this code lives in. */
+const tempRepo = async ({ empty = false } = {}): Promise<string> => {
   const dir = await tempDir();
   const git = (...args: string[]) =>
     exec("git", args, { cwd: dir, env: { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null" } });
@@ -29,6 +29,7 @@ const tempRepo = async (): Promise<string> => {
   await git("config", "user.email", "test@example.com");
   await git("config", "user.name", "Test");
   await git("config", "commit.gpgsign", "false");
+  if (empty) return dir;
   await writeFile(join(dir, "kept.txt"), "one\n");
   await git("add", "-A");
   await git("commit", "-qm", "root");
@@ -42,17 +43,14 @@ const withoutSafetyArgs = (argv: string[]): string[] => {
   return argv.slice(index);
 };
 
-/** A GitService whose git invocations are answered from a fixture map. */
-const fakeGit = (
-  reply: (args: string[]) => string | { stdout?: string; stderr?: string },
-  calls: string[][] = []
-) => {
+/** A GitService whose git invocations are answered by `reply` (their stdout). */
+const fakeGit = (reply: (args: string[]) => string) => {
+  const calls: string[][] = [];
   const git = new GitService({
     runner: async (_file, argv) => {
       const args = withoutSafetyArgs(argv);
       calls.push(args);
-      const out = reply(args);
-      return typeof out === "string" ? { stdout: out, stderr: "" } : { stdout: out.stdout ?? "", stderr: out.stderr ?? "" };
+      return { stdout: reply(args), stderr: "" };
     }
   });
   return { git, calls };
@@ -79,7 +77,7 @@ const deferred = (): Deferred => {
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test("status preserves porcelain branch metadata and paths", async () => {
-  const { git } = fakeGit((args) => args[0] === "rev-parse" ? "true\n" : nul(
+  const { git } = fakeGit(() => nul(
     "# branch.head main",
     "# branch.upstream origin/main",
     "# branch.ab +2 -1",
@@ -215,6 +213,88 @@ test("discard of a folder pathspec covers the entries beneath it", async () => {
   }
 });
 
+test("discard fails when git does, instead of reporting success", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "kept.txt"), "still changed\n");
+  await writeFile(join(dir, ".git", "index.lock"), ""); // another git is running
+  const git = new GitService();
+  await assert.rejects(git.discard(dir, ["kept.txt"]), (error: unknown) =>
+    error instanceof GitError && error.status === 500 && /index\.lock/.test(error.message));
+  await assert.rejects(git.discard(join(dir, ".git"), ["kept.txt"]), GitError, "the status read failed");
+});
+
+test("before the first commit, staged files can be unstaged and discarded", async (t) => {
+  const dir = await tempRepo({ empty: true });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const file of ["a.txt", "b.txt", "[ab].txt"]) await writeFile(join(dir, file), "one\n");
+  const git = new GitService();
+  const listed = async () => (await git.status(dir)).files.map(({ path, status }) => `${status} ${path}`).sort();
+
+  await git.stage(dir, []);
+  await git.unstage(dir, ["[ab].txt"]);
+  assert.deepEqual(await listed(), ["added a.txt", "added b.txt", "untracked [ab].txt"]);
+  await git.unstage(dir, []);
+  assert.deepEqual(await listed(), ["untracked [ab].txt", "untracked a.txt", "untracked b.txt"]);
+
+  await git.stage(dir, ["a.txt", "[ab].txt"]);
+  await writeFile(join(dir, "[ab].txt"), "two\n");
+  await git.discard(dir, ["[ab].txt", "b.txt"]);
+  assert.deepEqual(await listed(), ["added a.txt"]);
+  await assert.rejects(stat(join(dir, "[ab].txt")), { code: "ENOENT" });
+
+  // A submodule's own files are not the project's to throw away.
+  const module = join(dir, "module");
+  await exec("git", ["init", "-q", module]);
+  await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "root"], { cwd: module });
+  await writeFile(join(module, "mine.txt"), "one\n");
+  await writeFile(join(dir, ".gitmodules"), '[submodule "module"]\n\tpath = module\n\turl = ./module\n');
+  await git.stage(dir, []);
+  await git.discard(dir, ["module"]);
+  assert.deepEqual(await listed(), ["added .gitmodules", "added a.txt", "untracked module/"]);
+  await stat(join(module, "mine.txt"));
+});
+
+test("a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = async (...args: string[]) => (await exec("git", args, { cwd: dir })).stdout;
+  const site = join(dir, "site");
+  await mkdir(site);
+  // `[ab].txt` read as a glob would name a.txt too.
+  for (const file of ["kept.txt", "a.txt", "[ab].txt"]) await writeFile(join(site, file), "one\n");
+  await run("add", "-A");
+  await run("commit", "-qm", "site");
+  for (const file of ["kept.txt", "site/kept.txt", "site/a.txt", "site/[ab].txt"]) await writeFile(join(dir, file), "two\n");
+  await writeFile(join(site, "new.txt"), "untracked\n");
+  const git = new GitService();
+  const listed = (await git.status(site)).files.map((file) => file.path).sort();
+  assert.deepEqual(listed, ["kept.txt", "site/[ab].txt", "site/a.txt", "site/kept.txt", "site/new.txt"]);
+
+  const inProject = (await git.statusInProject(site)).files.map((file) => file.path).sort();
+  assert.deepEqual(inProject, ["../kept.txt", "[ab].txt", "a.txt", "kept.txt", "new.txt"]);
+  assert.deepEqual((await git.workingDiff(site, 1_000)).untracked, ["site/new.txt"]);
+  assert.deepEqual((await git.workingDiffInProject(site, 1_000)).untracked, ["new.txt"]);
+
+  assert.match((await git.diff(site, "kept.txt", {})).diff, /^diff --git a\/kept\.txt /);
+  assert.match((await git.diff(site, "site/kept.txt", {})).diff, /^diff --git a\/site\/kept\.txt /);
+  assert.match((await git.diff(site, "kept.txt", { relativeTo: "project" })).diff, /^diff --git a\/site\/kept\.txt /);
+  assert.match((await git.diff(site, "site/new.txt", {})).diff, /^\+untracked$/m);
+  assert.match((await git.diff(site, "new.txt", { relativeTo: "project" })).diff, /^\+untracked$/m);
+
+  await git.stage(site, ["site/[ab].txt", "site/new.txt"]);
+  assert.equal(await run("diff", "--cached", "--name-only"), "site/[ab].txt\nsite/new.txt\n");
+  await git.unstage(site, ["site/[ab].txt", "site/new.txt"]);
+  assert.equal(await run("diff", "--cached", "--name-only"), "");
+  await assert.rejects(git.stage(site, [""]), GitError, "an empty path is not the whole tree");
+
+  await git.discard(site, ["kept.txt", "site/[ab].txt", "site/new.txt"]);
+  assert.equal(await run("status", "--porcelain"), " M site/a.txt\n M site/kept.txt\n");
+
+  await symlink("/etc/hostname", join(dir, "link"));
+  assert.equal((await git.diff(site, "link", {})).diff, "", "an untracked entry outside the project is not read");
+});
+
 test("log carries parent hashes for the commit graph", async (t) => {
   const dir = await tempRepo();
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -278,6 +358,97 @@ test("commitDetail reports Unicode renames and binary changes", async (t) => {
   ]);
 });
 
+test("a merge commit's files and their diffs are its changes against the first parent", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = (...args: string[]) => exec("git", args, { cwd: dir });
+  await run("checkout", "-qb", "feature");
+  await writeFile(join(dir, "new.txt"), "new\n");
+  await run("rm", "-q", "kept.txt");
+  await run("add", "new.txt");
+  await run("commit", "-qm", "feature");
+  await run("checkout", "-q", "main");
+  await run("merge", "-q", "--no-ff", "feature", "-m", "merge");
+
+  const git = new GitService();
+  assert.deepEqual((await git.commitDetail(dir, "HEAD")).files, [
+    { path: "kept.txt", status: "deleted", additions: 0, deletions: 1, binary: false },
+    { path: "new.txt", status: "added", additions: 1, deletions: 0, binary: false }
+  ]);
+  assert.match((await git.diff(dir, "new.txt", { commit: "HEAD" })).diff, /^\+new$/m);
+});
+
+test("a renamed file's diff is against the file it was", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const site = join(dir, "site");
+  await mkdir(site);
+  await writeFile(join(site, "old [a].txt"), "1\n2\n3\n4\n");
+  await exec("git", ["add", "-A"], { cwd: dir });
+  await exec("git", ["commit", "-qm", "site"], { cwd: dir });
+  await exec("git", ["mv", "old [a].txt", "new.txt"], { cwd: site });
+  await writeFile(join(site, "new.txt"), "1\n2\n3\n4\n5\n");
+  await exec("git", ["add", "-A"], { cwd: dir });
+
+  const git = new GitService();
+  const renamed = async (file: string, opts: Parameters<GitService["diff"]>[2]) => {
+    const { diff } = await git.diff(site, file, opts);
+    assert.match(diff, /^rename from site\/old \[a\]\.txt$/m);
+    assert.deepEqual(diff.match(/^[+-](?![+-]).*$/gm), ["+5"]);
+  };
+  await renamed("site/new.txt", { staged: true });
+  await renamed("new.txt", { staged: true, relativeTo: "project" });
+  await exec("git", ["commit", "-qm", "rename"], { cwd: dir });
+  await renamed("site/new.txt", { commit: "HEAD" });
+});
+
+test("a copied file's diff is against the file it came from, and discarding it leaves that file's changes", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = (...args: string[]) => exec("git", args, { cwd: dir });
+  await run("config", "diff.renames", "copies");
+  await writeFile(join(dir, "source.txt"), "1\n2\n3\n4\n");
+  await run("add", "-A");
+  await run("commit", "-qm", "source");
+  await writeFile(join(dir, "copy.txt"), "1\n2\n3\n4\n5\n");
+  await writeFile(join(dir, "source.txt"), "1\n2\n3\n4\nsource\n");
+  await run("add", "-A");
+
+  const git = new GitService();
+  const copied = async (opts: Parameters<GitService["diff"]>[2]) => {
+    const { diff } = await git.diff(dir, "copy.txt", opts);
+    assert.match(diff, /^copy from source\.txt$/m);
+    assert.deepEqual(diff.match(/^[+-](?![+-]).*$/gm), ["+5"]);
+  };
+  await copied({ staged: true });
+  await run("commit", "-qm", "copy");
+  await copied({ commit: "HEAD" });
+
+  await run("reset", "-q", "--soft", "HEAD^");
+  await git.discard(dir, ["copy.txt"]);
+  assert.deepEqual((await git.status(dir)).files.map((file) => file.path), ["source.txt"]);
+});
+
+test("a commit's files and their diffs do not follow the user's diff.relative", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = (...args: string[]) => exec("git", args, { cwd: dir });
+  const site = join(dir, "site");
+  await mkdir(site);
+  await writeFile(join(site, "page.txt"), "one\n");
+  await writeFile(join(dir, "kept.txt"), "two\n");
+  await run("add", "-A");
+  await run("commit", "-qm", "site");
+  await run("config", "diff.relative", "true");
+
+  const git = new GitService();
+  assert.deepEqual((await git.commitDetail(site, "HEAD")).files, [
+    { path: "kept.txt", status: "modified", additions: 1, deletions: 1, binary: false },
+    { path: "site/page.txt", status: "added", additions: 1, deletions: 0, binary: false }
+  ]);
+  assert.match((await git.diff(site, "kept.txt", { commit: "HEAD" })).diff, /^\+two$/m);
+});
+
 test("stash list returns newest first with branch and named or default message", async (t) => {
   const dir = await tempRepo();
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -322,7 +493,7 @@ test("watcher polls only while subscribed, and only emits on a real change", asy
   let files: string[] = [];
   const status = () => ({ isRepo: true, files: files.map((path) => ({ path })) }) as unknown as GitStatusResponse;
   let reads = 0;
-  const git = { status: async () => { reads += 1; return status(); } } as unknown as GitService;
+  const git = { status: async () => { reads += 1; return status(); }, contentStamp: async () => "" } as unknown as GitService;
 
   const seen: string[][] = [];
   const watcher = new GitWatcher(git, (_path, s) => seen.push(s.files.map((f) => f.path)));
@@ -354,6 +525,113 @@ test("watcher polls only while subscribed, and only emits on a real change", asy
   watcher.stop();
 });
 
+test("watcher emits on recovery what changed while the status read failed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let files: string[] | null = ["a.txt"];
+  const git = {
+    status: async () => {
+      if (!files) throw new GitError(409, "box unreachable");
+      return { isRepo: true, files: files.map((path) => ({ path })) };
+    },
+    contentStamp: async () => ""
+  } as unknown as GitService;
+  const seen: string[][] = [];
+  const watcher = new GitWatcher(git, (_path, s) => seen.push(s.files.map((f) => f.path)));
+  t.after(() => watcher.stop());
+  const settle = async () => { t.mock.timers.tick(2_000); await nextTurn(); };
+
+  watcher.subscribe("/repo");
+  await settle();
+  files = null;
+  await settle();
+  files = ["a.txt"];
+  await settle();
+  assert.deepEqual(seen, [], "nothing changed meanwhile");
+  files = null;
+  await settle();
+  files = ["b.txt"];
+  await settle();
+  assert.deepEqual(seen, [["b.txt"]]);
+
+  files = null;
+  watcher.subscribe("/unread"); // its first read fails
+  await settle();
+  watcher.unsubscribe("/repo");
+  files = ["c.txt"];
+  await settle();
+  assert.deepEqual(seen, [["b.txt"], ["c.txt"]], "with no baseline, recovery emits");
+});
+
+test("watcher emits when a changed file is written again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const site = join(dir, "site");
+  await mkdir(site);
+  await writeFile(join(dir, "kept.txt"), "two\n");
+
+  const service = new GitService();
+  let stamps = 0;
+  let stamped!: () => void;
+  const settled = async (count: number) => {
+    while (stamps < count) await new Promise<void>((resolve) => { stamped = resolve; });
+    await nextTurn();
+  };
+  const seen: string[][] = [];
+  const watcher = new GitWatcher(
+    {
+      status: (cwd) => service.status(cwd),
+      contentStamp: async (cwd, files) => {
+        const stamp = await service.contentStamp(cwd, files);
+        stamps += 1;
+        stamped?.();
+        return stamp;
+      }
+    },
+    (_path, s) => seen.push(s.files.map((f) => f.path))
+  );
+  t.after(() => watcher.stop());
+
+  watcher.subscribe(site); // below the repo's top directory
+  await settled(1);
+  t.mock.timers.tick(2_000);
+  await settled(2);
+  assert.deepEqual(seen, [], "nothing was written");
+  await writeFile(join(dir, "kept.txt"), "three\n");
+  await utimes(join(dir, "kept.txt"), new Date(0), new Date(0));
+  t.mock.timers.tick(2_000);
+  await settled(3);
+  assert.deepEqual(seen, [["kept.txt"]]);
+});
+
+test("a project's content stamp follows it into its own repository", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const site = join(dir, "site");
+  await mkdir(site);
+  await writeFile(join(site, "a.txt"), "a\n");
+  const git = new GitService();
+  const stamp = async () => git.contentStamp(site, (await git.status(site)).files);
+  assert.notEqual(await stamp(), "");
+
+  await exec("git", ["init", "-q"], { cwd: site });
+  await stamp();
+  assert.notEqual(await stamp(), "", "read below the new top directory");
+});
+
+test("a content stamp covers every changed file, past the hundredth too", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const names = Array.from({ length: 101 }, (_, i) => `f${String(i).padStart(3, "0")}.txt`);
+  await Promise.all(names.map((name) => writeFile(join(dir, name), "")));
+  const git = new GitService();
+  const { files } = await git.status(dir);
+  assert.equal(files.at(-1)?.path, "f100.txt");
+  const before = await git.contentStamp(dir, files);
+  await utimes(join(dir, "f100.txt"), new Date(0), new Date(0));
+  assert.notEqual(await git.contentStamp(dir, files), before);
+});
+
 test("the /events filter routes by event TYPE, not by a substring of the payload", () => {
   const event = (type: string, payload: unknown) =>
     JSON.stringify({ id: "1", channel: "projects", type, createdAt: "now", payload });
@@ -364,7 +642,8 @@ test("the /events filter routes by event TYPE, not by a substring of the payload
   assert.equal(passesGitEventFilter(change, null), false, "an unscoped stream does not");
 
   // The regression: an UNRELATED event whose payload merely quotes the literal.
-  const echo = event("session.output", { data: 'grep \'"project.git.changed"\' index.ts' });
+  // As an object key it stays unescaped in the JSON, so the substring test alone would match.
+  const echo = event("session.output", { "project.git.changed": 1 });
   assert.equal(passesGitEventFilter(echo, null), true, "must not be swallowed on a plain stream");
   assert.equal(passesGitEventFilter(echo, "/ws/proj"), true, "…nor on a scoped one");
 
@@ -377,7 +656,8 @@ test("watcher ignores a lastFetched-only change (the background auto-fetch)", as
   let lastFetched = "2026-08-16T10:00:00.000Z";
   const git = {
     status: async () =>
-      ({ isRepo: true, files: [], lastFetched }) as unknown as GitStatusResponse
+      ({ isRepo: true, files: [], lastFetched }) as unknown as GitStatusResponse,
+    contentStamp: async () => ""
   } as unknown as GitService;
   const seen: number[] = [];
   const watcher = new GitWatcher(git, () => seen.push(1));
@@ -407,7 +687,7 @@ test("an untracked SYMLINK renders as its target string, never the target's byte
     assert.doesNotMatch(diff, /TOP-SECRET-HOST-CONTENT/, "the link must never be followed");
     assert.equal(binary, false);
     assert.match(diff, /new file mode 120000/, "a symlink is a 120000 blob, not a regular file");
-    assert.match(diff, new RegExp(`\\+${secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+    assert.ok(diff.endsWith(`\n@@ -0,0 +1 @@\n+${secret}\n\\ No newline at end of file\n`), diff);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

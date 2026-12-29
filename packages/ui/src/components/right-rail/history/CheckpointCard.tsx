@@ -10,7 +10,6 @@ import {
   type CheckpointOrigin
 } from "../../../lib/prompt-history/checkpoints.logic";
 import type { RewindOutcome, RewindPrompt } from "../../../lib/prompt-history/rewind.logic";
-import { rewindDroppedTurnCount } from "../../agent-chat/composer/RewindControl";
 import { Button } from "../../ui/button";
 import { RailUnfold } from "../primitives";
 import {
@@ -33,7 +32,7 @@ import {
   TimelineItem,
   useCardFeedback,
   useCardFocus,
-  useRewindPhase,
+  useCardRewind,
   type RewindView
 } from "./HistoryParts";
 
@@ -123,7 +122,7 @@ interface CheckpointCardViewProps {
 }
 
 /**
- * One checkpoint — a turn's captured working tree (§5.4). Collapsed: "Turn 12
+ * One checkpoint — a turn's captured working tree. Collapsed: "Turn 12
  * · 14:05", the files chip, and what started the turn. Open: the changed
  * files, View diff, and "Rewind to here" on the prompt that started it (the
  * conversation-only rewind: files stay as they are).
@@ -228,68 +227,19 @@ export const CheckpointCard = React.memo(function CheckpointCard(
 ): React.ReactElement {
   const { entry, expanded } = props;
   const [feedback, showFeedback] = useCardFeedback();
-  const rewindPhase = useRewindPhase();
-  // Set in the effect, not only at creation: StrictMode's rehearsal unmount
-  // would otherwise leave it false for the card's whole life.
-  const alive = React.useRef(false);
-  React.useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
   const { headerRef, noteToggle } = useCardFocus(expanded);
-
-  // A card opens clean — no feedback left from a rewind that answered while it
-  // was closed — and closes forgetting any open confirm.
-  const { reset: resetRewind } = rewindPhase;
-  React.useEffect(() => {
-    showFeedback(null);
-    if (!expanded) resetRewind();
-  }, [expanded, showFeedback, resetRewind]);
-
-  const opener = checkpointRewindPrompt(entry.origin);
-  const rewindTarget = props.rewindTarget;
-  const rewind: RewindView | null =
-    opener === null || rewindTarget === null
-      ? null
-      : {
-          droppedTurnCount: rewindDroppedTurnCount({
-            startedTurnCount: props.startedTurnCount,
-            targetTurnCount: rewindTarget
-          }),
-          buttonRef: rewindPhase.buttonRef,
-          busyReason: rewindPhase.phase === "running" ? null : props.rewindBusyReason,
-          phase: rewindPhase.phase,
-          onStart: () => {
-            showFeedback(null);
-            rewindPhase.confirm();
-          },
-          onCancel: rewindPhase.cancel,
-          onConfirm: () => {
-            rewindPhase.run();
-            props
-              .rewind(opener)
-              .then((outcome) => {
-                // A rewind that landed took the turn — and this card — out of
-                // the thread: the list and the sheet still hear.
-                if (outcome.ok) {
-                  // Should the card stay, the keyboard lands on its header.
-                  noteToggle();
-                  props.onRewound(opener.messageId);
-                  props.onLeave?.();
-                }
-                if (!alive.current) return;
-                if (outcome.ok) {
-                  rewindPhase.land();
-                } else {
-                  rewindPhase.fail();
-                  showFeedback({ tone: "error", text: outcome.reason });
-                }
-              })
-              .catch(() => undefined);
-          }
-        };
+  const { rewind } = useCardRewind({
+    prompt: checkpointRewindPrompt(entry.origin),
+    targetTurnCount: props.rewindTarget,
+    startedTurnCount: props.startedTurnCount,
+    busyReason: props.rewindBusyReason,
+    expanded,
+    showFeedback,
+    noteToggle,
+    rewind: props.rewind,
+    onRewound: props.onRewound,
+    onLeave: props.onLeave
+  });
 
   return (
     <CheckpointCardView

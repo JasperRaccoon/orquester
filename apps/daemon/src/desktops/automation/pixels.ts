@@ -1,4 +1,4 @@
-// A desktop capture's raw pixels and their conversion to RGB (spec 2026-11-10 §2.3). The engine
+// A desktop capture's raw pixels and their conversion to RGB. The engine
 // copies GetImage's 32-bit pixels as the server sent them; the conversion runs in the image
 // workers (`devices/image-worker.ts` imports this module), never on the event loop. Erasable
 // TypeScript only: Node's own type stripping loads it in a worker too.

@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/block-types.ts
 //!
-//! Automated workflows, the block catalogue: titles, descriptions, output shapes, default configs and default names (spec §4).
+//! Automated workflows, the block catalogue: titles, descriptions, output shapes, default configs and default names.
 //! Served to the editor palette and to the MCP's `list_workflow_block_types`; each type's runtime contract is in `guide`
 //! (`WORKFLOW_BLOCK_GUIDES`).
 use std::collections::HashSet;
@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use indexmap::IndexMap;
 use orq_api_workflows_2::api_pkg::workflows::guide::WORKFLOW_CODE_SIGNATURE;
-use orq_api_workflows_2::api_pkg::workflows::types::{WORKFLOW_NODE_CATEGORY, WorkflowNodeCategory, WorkflowNodeConfig, WorkflowNodeType};
+use orq_api_workflows_2::api_pkg::workflows::types::{WorkflowNodeConfig, WorkflowNodeType};
 use orq_config_3::config_pkg::{
     AccountPolicy, AgentBlockConfig, AgentChainEntry, AgentPrompt, AgentSessionMode, AgentWatchLoopsPolicy, AgentWhenAllBurnt,
     CodeBlockConfig, GateBlockConfig, GitRepoRef, GitTriggerEvent, HttpBlockConfig, HttpMethod, HttpSuccessStatuses, IfConfig, MergeConfig,
@@ -26,10 +26,8 @@ type Map = rt::json::Map<String, Value>;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowBlockCatalogEntry {
-    pub r#type: WorkflowNodeType,
     pub title: &'static str,
     pub description: &'static str,
-    pub category: WorkflowNodeCategory,
     /// What `nodes.<Name>.output` holds, in words.
     pub output: &'static str,
     /// A complete, valid `config` showing the block's typical use.
@@ -70,8 +68,7 @@ fn entry(
     output: &'static str,
     example: Value,
 ) -> (WorkflowNodeType, WorkflowBlockCatalogEntry) {
-    let category = WORKFLOW_NODE_CATEGORY[&r#type];
-    (r#type, WorkflowBlockCatalogEntry { r#type, title, description, category, output, example })
+    (r#type, WorkflowBlockCatalogEntry { title, description, output, example })
 }
 
 /// Every block type's entry, in declared order: `WORKFLOW_BLOCK_CATALOG[&type]`.

@@ -1,5 +1,5 @@
 /**
- * Agent host — retiring (spec 2026-11-01 P2.3 R18, R19, R21; P2.5 I1, I2, I4).
+ * Agent host — retiring.
  *
  * When the host's code changed, the daemon retires this host instead of stopping it: `POST
  * /retire` keeps only the threads with live work, releases every other one, and from then on
@@ -8,19 +8,19 @@
  * ({@link RetireSeams}) — what live work a thread has, how a continuing goal is held, and the
  * release itself.
  *
- * - **The owned set** (R18) is every loaded thread with live work (an active turn, live
+ * - **The owned set** is every loaded thread with live work (an active turn, live
  *   background work, a pending wake, a continuing goal not held yet) and every thread a request
  *   or an effect is in flight for. Every other loaded thread is released before `/retire`
  *   answers; an unloaded thread has nothing in memory, so it is foreign at once.
- * - **Release on idle** (R19): the end of a request, of an effect, and every event of a thread
+ * - **Release on idle**: the end of a request, of an effect, and every event of a thread
  *   look at it again ({@link Retirement.poke}); a backstop timer does too, for live work that ends
  *   with no event (a background task's liveness running out). A continuing goal is HELD first —
- *   paused between its turns, marked for the adopting host (goals §5.7) — and its thread then
+ *   paused between its turns, marked for the adopting host — and its thread then
  *   releases once its turn is over.
- * - **One writer** (I1, I4): a release runs with the thread marked `releasing`, so a request that
+ * - **One writer**: a release runs with the thread marked `releasing`, so a request that
  *   arrives meanwhile waits and then answers 409 `THREAD_NOT_OWNED`; the provider session is
  *   closed and the last rows written BEFORE the thread leaves the owned set, which is what the
- *   daemon's adoption waits for (I2).
+ *   daemon's adoption waits for.
  */
 
 import type { AdapterLogger } from "../adapter.ts";
@@ -56,18 +56,16 @@ export interface RetireSeams {
   release(threadId: string): Promise<boolean>;
   /** Told once a thread left the owned set: its open streams end (clients re-read elsewhere). */
   onReleased?(threadId: string): void;
-  /** The host stopped retiring: what a retirement held for the next host is let go of here. */
-  onUnretired?(): void;
 }
 
 export interface Retirement {
-  /** R18. Repeatable: a second call answers the current owned set. */
+  /** Repeatable: a second call answers the current owned set. */
   retire(): Promise<string[]>;
-  /** R21: the released threads are owned again. Answers nothing new to release. */
+  /** The released threads are owned again. Answers nothing new to release. */
   unretire(): void;
   /** Look at one thread again (an event, an effect's end). Cheap when not retiring. */
   poke(threadId: string): void;
-  /** Every release in flight, settled (§9: tests and the stop wait on this, never a timer). */
+  /** Every release in flight, settled (tests and the stop wait on this, never a timer). */
   drain(): Promise<void>;
   /**
    * Every owned thread looked at once more, then {@link drain}: the orchestrator's drain ends here,
@@ -157,7 +155,6 @@ export function createRetirement(seams: RetireSeams): Retirement {
       if (!ownership.retiring) return;
       ownership.unretire();
       logger.info("agent-host: no longer retiring; every thread is served here again");
-      seams.onUnretired?.();
     },
     poke,
     async drain() {

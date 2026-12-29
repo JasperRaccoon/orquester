@@ -6,7 +6,6 @@ use bytes::Bytes;
 use futures::Stream;
 use futures::stream::LocalBoxStream;
 use rt_core::{Error, Result};
-use rt_fs::stream::Readable;
 use rt_process::net::is_ip;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -28,27 +27,11 @@ impl From<&str> for DispatchBody {
         Self::Bytes(Bytes::copy_from_slice(v.as_bytes()))
     }
 }
-impl From<String> for DispatchBody {
-    fn from(v: String) -> Self {
-        Self::Bytes(v.into())
-    }
-}
 impl From<Vec<u8>> for DispatchBody {
     fn from(v: Vec<u8>) -> Self {
         Self::Bytes(v.into())
     }
 }
-impl From<Bytes> for DispatchBody {
-    fn from(v: Bytes) -> Self {
-        Self::Bytes(v)
-    }
-}
-impl From<&Readable> for DispatchBody {
-    fn from(v: &Readable) -> Self {
-        Self::stream(v.iter())
-    }
-}
-
 /// `Dispatcher.DispatchOptions`.
 #[derive(Default)]
 pub struct DispatchOptions {
@@ -59,18 +42,12 @@ pub struct DispatchOptions {
     pub method: String,
     pub headers: HeadersInit,
     pub body: Option<DispatchBody>,
-    /// `Upgrade: <this>`.
-    pub upgrade: Option<String>,
     /// Milliseconds to the answer's headers; 0 for ever. The client's by default (300000).
     pub headers_timeout: Option<i64>,
     /// Milliseconds between pieces of the body; 0 for ever. The client's by default (300000).
     pub body_timeout: Option<i64>,
     /// `reset`: `Connection: close` (true) or keep it whatever the method (false).
     pub reset: Option<bool>,
-    /// May be sent again or behind another one. By default GET and HEAD.
-    pub idempotent: Option<bool>,
-    /// The name TLS asks for; from the `host` header by default.
-    pub servername: Option<String>,
 }
 
 /// Ends a request with an error (`RequestAbortedError` by default). Nothing once it is over.
@@ -82,7 +59,6 @@ pub type Resume = Rc<dyn Fn()>;
 pub trait Handler {
     /// It is about to be sent.
     fn on_connect(&self, abort: Abort);
-    fn on_response_started(&self) {}
     /// A head came (informational ones too). `Ok(false)` waits for `resume`; an error aborts the request.
     fn on_headers(&self, status: u16, headers: &[String], resume: Resume, status_text: &str) -> Result<bool>;
     /// False waits for `resume`.
@@ -93,8 +69,6 @@ pub trait Handler {
     fn on_upgrade(&self, _status: u16, _headers: &[String], _socket: Socket) -> Result<()> {
         Err(invalid_argument("invalid onUpgrade method"))
     }
-    fn on_body_sent(&self, _chunk: &Bytes) {}
-    fn on_request_sent(&self) {}
 }
 
 pub(super) struct Request {
@@ -103,14 +77,15 @@ pub(super) struct Request {
     pub headers: Vec<(String, HeaderValue)>,
     pub body: RefCell<Option<DispatchBody>>,
     pub has_stream: bool,
-    pub upgrade: Option<String>,
     pub headers_timeout: Option<i64>,
     pub body_timeout: Option<i64>,
     pub reset: Option<bool>,
+    /// May be sent behind another one.
     pub idempotent: bool,
     pub blocking: bool,
     pub host: Option<String>,
     pub content_length: Option<u64>,
+    /// The name TLS asks for.
     pub servername: Option<String>,
     pub completed: Cell<bool>,
     pub aborted: Cell<bool>,
@@ -139,9 +114,6 @@ impl Request {
         if !is_http_token(&o.method) {
             return Err(invalid_argument("invalid request method"));
         }
-        if o.upgrade.as_deref().is_some_and(has_invalid_header_char) {
-            return Err(invalid_argument("invalid upgrade header"));
-        }
         if o.headers_timeout.is_some_and(|t| t < 0) {
             return Err(invalid_argument("invalid headersTimeout"));
         }
@@ -150,14 +122,13 @@ impl Request {
         }
         let body = o.body.filter(|b| !matches!(b, DispatchBody::Bytes(b) if b.is_empty()));
         let mut this = Self {
-            idempotent: o.idempotent.unwrap_or(o.method == "HEAD" || o.method == "GET"),
+            idempotent: o.method == "HEAD" || o.method == "GET",
             blocking: o.method != "HEAD",
             has_stream: matches!(body, Some(DispatchBody::Stream(_))),
             path: o.path,
             method: o.method,
             headers: vec![],
             body: RefCell::new(body),
-            upgrade: o.upgrade.filter(|u| !u.is_empty()),
             headers_timeout: o.headers_timeout,
             body_timeout: o.body_timeout,
             reset: o.reset,
@@ -172,7 +143,7 @@ impl Request {
         for (name, value) in o.headers.entries() {
             this.header(name, value)?;
         }
-        this.servername = o.servername.filter(|s| !s.is_empty()).or_else(|| server_name(this.host.as_deref()));
+        this.servername = server_name(this.host.as_deref());
         Ok(Rc::new(this))
     }
     /// `processHeader`.
@@ -226,15 +197,6 @@ impl Request {
     pub fn on_connect(&self, abort: &Abort) {
         *self.abort.borrow_mut() = Some(abort.clone());
         self.handler.on_connect(abort.clone());
-    }
-    pub fn on_body_sent(&self, chunk: &Bytes) {
-        self.handler.on_body_sent(chunk);
-    }
-    pub fn on_request_sent(&self) {
-        self.handler.on_request_sent();
-    }
-    pub fn on_response_started(&self) {
-        self.handler.on_response_started();
     }
     pub fn on_headers(&self, status: u16, headers: &[String], resume: Resume, text: &str) -> bool {
         self.handler.on_headers(status, headers, resume, text).unwrap_or_else(|e| {

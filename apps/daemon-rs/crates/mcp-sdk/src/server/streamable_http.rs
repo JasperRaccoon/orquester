@@ -1,8 +1,8 @@
 //! Port of `@modelcontextprotocol/sdk/server/streamableHttp.js`, and of `@hono/node-server`'s `getRequestListener` (1.19),
 //! which it stands on.
-use super::web_standard_streamable_http::{HandleRequestOptions, HttpRequest, ReadJson, StreamableHTTPServerTransportOptions, WebStandardStreamableHTTPServerTransport};
+use super::web_standard_streamable_http::{HttpRequest, ReadJson, StreamableHTTPServerTransportOptions, WebStandardStreamableHTTPServerTransport};
 use crate::shared::transport::{Callbacks, Transport, TransportSendOptions};
-use crate::types::{JSONRPCMessage, RequestId};
+use crate::types::JSONRPCMessage;
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::future::{Either, select};
@@ -30,10 +30,6 @@ impl StreamableHTTPServerTransport {
     /// is the body if it was read already; `Some(Value::Null)` is one that is `null`. Done when the answer is written, or when
     /// the transport was closed before there was one (the SDK never is, then); a failure is an answer without a body, 500.
     pub async fn handle_request(&self, req: &IncomingMessage, res: &ServerResponse, parsed_body: Option<Value>) {
-        self.handle_request_with(req, res, HandleRequestOptions { parsed_body, auth_info: None }).await;
-    }
-    /// [`Self::handle_request`], with what is `req.auth` in the SDK.
-    pub async fn handle_request_with(&self, req: &IncomingMessage, res: &ServerResponse, options: HandleRequestOptions) {
         let request = match new_request(req) {
             Ok(request) => {
                 clean_up_incoming(req, res);
@@ -42,19 +38,11 @@ impl StreamableHTTPServerTransport {
             // Before there is a `Request`, whatever is wrong is the client's.
             Err(_) => return respond(Response::new((), 400), res).await,
         };
-        match self.web.handle_request(request, options).await {
+        match self.web.handle_request(request, parsed_body).await {
             Ok(Some(response)) => respond(Ok(response), res).await,
             Ok(None) => {}
             Err(e) => respond(Response::new((), if e.name() == "TimeoutError" { 504 } else { 500 }), res).await,
         }
-    }
-    /// Ends the stream of a request, so that the client comes back for the rest (it polls).
-    pub fn close_sse_stream(&self, request_id: &RequestId) {
-        self.web.close_sse_stream(request_id);
-    }
-    /// The same for the stream of a GET.
-    pub fn close_standalone_sse_stream(&self) {
-        self.web.close_standalone_sse_stream();
     }
 }
 #[async_trait(?Send)]

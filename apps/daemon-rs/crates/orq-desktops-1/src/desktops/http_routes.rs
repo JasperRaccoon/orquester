@@ -47,7 +47,7 @@ pub trait DesktopRoutesService: DesktopAutomationRoutesService {
     async fn window_action(&self, id: &str, window_id: &str, action: DesktopWindowAction) -> Result<()>;
 }
 
-/// Automation, control and the action log (spec 2026-11-10 §2.4); each is [`DesktopManager`]'s method of that name.
+/// Automation, control and the action log; each is [`DesktopManager`]'s method of that name.
 #[async_trait(?Send)]
 pub trait DesktopAutomationRoutesService {
     /// `request`: a `DesktopActionRequest`, validated by the service (no body: `Null`).
@@ -375,7 +375,7 @@ fn project_path_of(request: &Request, argument: &str) -> Result<Option<String>> 
     }
 }
 
-/// The desktop REST routes (desktop spec §7.1), on both transports like the browser routes. `projectPath` and every `cwd` pass
+/// The desktop REST routes, on both transports like the browser routes. `projectPath` and every `cwd` pass
 /// `assert_inside_fs_root`, and the manager keeps the realpath next to the client's spelling (the UI's project key). The live view rides the
 /// WebSocket routes (ws_routes.rs).
 ///
@@ -570,7 +570,7 @@ async fn launch_app(deps: &DesktopRoutesDeps, request: &Request) -> Result<Paylo
     Ok(Payload::json(&deps.desktops.launch_app(id, input).await?))
 }
 
-/// Automation, control and the action log (spec 2026-11-10 §2.4, §3): one action per POST (the agent tools' `desktop_action`), the log, a
+/// Automation, control and the action log: one action per POST (the agent tools' `desktop_action`), the log, a
 /// kept screenshot's bytes (the store names them: no path input), and the user's take over / give back.
 fn register_desktop_automation_routes(app: &Fastify, desktops: Rc<dyn DesktopRoutesService>) {
     let service = desktops.clone();

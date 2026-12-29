@@ -1,4 +1,4 @@
-// Automated workflows — runs on disk (spec §5.8).
+// Automated workflows — runs on disk.
 //
 //   <runsDir>/<runId>/run.json                    the whole run (atomic rewrite, serialized per run)
 //   <runsDir>/<runId>/events.ndjson               the run's progress, appended
@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import {
   isRunActive,
   WORKFLOW_LIMITS,
@@ -27,6 +27,7 @@ import {
   type WorkflowRunSummary
 } from "@orquester/api";
 import { writeFileAtomic } from "../agent-hooks.ts";
+import { isInside } from "../path-probes.ts";
 import type { PersistedRun, RunStore } from "./contracts.ts";
 import { jsonBytes, subWorkflowRevisionsOf, toRunSummary } from "./run-context.ts";
 
@@ -58,12 +59,12 @@ function previewOutput(output: unknown): { output: unknown; truncated: boolean }
 
 /**
  * A persisted run as the wire serves it (`GET /api/workflow-runs/:runId` without the engine): the
- * store's own bookkeeping (`version`, `depth`, `seededOutputs`, `fromNodeId`, the frozen
+ * store's own bookkeeping (`version`, `depth`, `seededOutputs`, `fromNodeId`, `secretExpressions`, the frozen
  * `subWorkflows` — as their revisions only —, each block's
  * `waitingOn` and `outputFile`) is dropped and every block output is cut to the inline preview.
  */
 export function persistedRunToWire(run: PersistedRun): WorkflowRun {
-  const { version: _version, depth: _depth, seededOutputs: _seeded, fromNodeId: _from, subWorkflows: _frozen, parentAttempt: _attempt, gateNotices: _notices, blocks, ...rest } = run;
+  const { version: _version, depth: _depth, seededOutputs: _seeded, fromNodeId: _from, subWorkflows: _frozen, parentAttempt: _attempt, gateNotices: _notices, secretExpressions: _expressions, blocks, ...rest } = run;
   const wireBlocks: Record<string, WorkflowBlockRun> = {};
   const previewed = <T extends { output?: unknown; outputTruncated?: boolean }>(wire: T, outputFile: string | undefined): T => {
     if (wire.output !== undefined) {
@@ -280,8 +281,7 @@ export class FileRunStore implements RunStore {
 
   async readOutputFile(path: string): Promise<unknown> {
     const target = resolve(path);
-    const rel = relative(this.dir, target);
-    if (rel === "" || rel.startsWith(`..${sep}`) || rel === ".." || isAbsolute(rel)) {
+    if (target === this.dir || !isInside(this.dir, target)) {
       throw new Error("An output file lies inside the workflow runs directory");
     }
     return JSON.parse(await readFile(target, "utf8")) as unknown;
@@ -290,7 +290,6 @@ export class FileRunStore implements RunStore {
   async deleteForWorkflow(workflowId: string, options: { keep?: ReadonlySet<string> } = {}): Promise<void> {
     const list = (this.byWorkflow.get(workflowId) ?? []).filter((summary) => !options.keep?.has(summary.id));
     await Promise.all(list.map((summary) => this.deleteRun(summary.id)));
-    if ((this.byWorkflow.get(workflowId)?.length ?? 0) === 0) this.byWorkflow.delete(workflowId);
     void this.persistIndex();
   }
 

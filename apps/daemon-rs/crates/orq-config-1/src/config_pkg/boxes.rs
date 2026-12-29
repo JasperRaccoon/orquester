@@ -1,10 +1,14 @@
 //! Port of packages/config/src/boxes.ts
 //!
 //! Ephemeral AI VMs, the persisted stores:
-//! - `boxes.json` (`BOXES_STORE_SCHEMA`): box records and the plugin's non-secret settings. Tolerant: unknown fields,
-//!   unknown box states and records of other versions are kept on rewrite.
-//! - `box-secrets.json` (`BOX_SECRETS_SCHEMA`, mode 0600): provider and Tailscale credentials, Windows passwords. Never
-//!   sent to clients, never logged.
+//! - `boxes.json`: box records and the plugin's non-secret settings. Tolerant: unknown fields, unknown box states and
+//!   records of other versions are kept on rewrite. `installationId` (`BOX_INSTALLATION_ID_PATTERN`) is added at load to a
+//!   store without one. `orphanSweepPausedUntil` is set when a corrupt file was moved aside: until then the reconciler
+//!   destroys no instance of this installation that has no record at all (its record may be in the moved file).
+//! - `box-secrets.json` (mode 0600): provider credentials (provider id → field id → value), Tailscale credentials,
+//!   `windowsPasswords` (box id → the administrator password the provider returned at creation). Never sent to clients,
+//!   never logged.
+use super::records::{read_records, repo_key_string};
 use rt::json::{Map as JsonMap, Value};
 use rt::{Regex, re};
 use serde::{Deserialize, Serialize};
@@ -41,7 +45,7 @@ zod::schema! {
         ("remoteUrl", z::string().optional()),
         ("ref", z::string().optional()),
         ("repoId", z::string().optional()),
-        ("repoKey", z::string().optional()),
+        ("repoKey", repo_key_string().optional()),
         ("repoName", z::string().optional()),
         ("templateCommand", z::string().optional()),
         ("templateStartedAt", z::string().optional()),
@@ -128,58 +132,6 @@ zod::schema! {
         ("repo", z::string().optional()),
         ("workflowFile", z::string().optional()),
         ("testedAt", iso_string().optional()),
-    ])
-    .passthrough();
-
-    pub static BOX_PROVIDER_SETTINGS_SCHEMA = z::object([
-        ("status", z::string().optional()),
-        ("error", z::string().nullable().optional()),
-        ("checkedAt", iso_string().optional()),
-        (
-            "windowsImage",
-            z::object([
-                ("state", z::string()),
-                ("imageId", z::string().optional()),
-                ("region", z::string().optional()),
-                ("message", z::string().nullable().optional()),
-                ("updatedAt", iso_string().optional()),
-            ])
-            .passthrough()
-            .optional(),
-        ),
-    ])
-    .passthrough();
-
-    /// `boxes.json`. `installationId`: see `BOX_INSTALLATION_ID_PATTERN`, absent in stores written before it existed.
-    /// `orphanSweepPausedUntil`: set when a corrupt boxes.json was moved aside; until then the reconciler destroys no
-    /// instance of this installation that has no record at all.
-    pub static BOXES_STORE_SCHEMA = z::object([
-        ("version", z::number().int().optional()),
-        ("installationId", z::string().optional()),
-        ("orphanSweepPausedUntil", iso_string().optional()),
-        ("boxes", z::record_of(STORED_BOX_SCHEMA.clone()).default(json!({}))),
-        ("connection", BOX_CONNECTION_SETTINGS_SCHEMA.optional()),
-        ("blacksmith", BLACKSMITH_SETTINGS_SCHEMA.optional()),
-        ("providers", z::record_of(BOX_PROVIDER_SETTINGS_SCHEMA.clone()).optional()),
-    ])
-    .passthrough();
-
-    /// `box-secrets.json`. `providers`: provider id → credential field id → value. `windowsPasswords`: box id → the
-    /// administrator password the provider returned at creation.
-    pub static BOX_SECRETS_SCHEMA = z::object([
-        ("version", z::number().int().optional()),
-        ("providers", z::record_of(z::record_of(z::string())).default(json!({}))),
-        (
-            "tailscale",
-            z::object([
-                ("apiToken", z::string().optional()),
-                ("oauthClientId", z::string().optional()),
-                ("oauthClientSecret", z::string().optional()),
-            ])
-            .passthrough()
-            .optional(),
-        ),
-        ("windowsPasswords", z::record_of(z::string()).optional()),
     ])
     .passthrough();
 }
@@ -408,42 +360,6 @@ pub struct BlacksmithSettings {
     pub extra: Map,
 }
 
-/// Prepared Windows image (snapshot) for providers that need one.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoxProviderWindowsImage {
-    pub state: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub region: Option<String>,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
-    pub message: Option<Option<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<String>,
-    /// Keys this build does not know, kept on a rewrite.
-    #[serde(flatten)]
-    pub extra: Map,
-}
-
-/// `z.infer<typeof boxProviderSettingsSchema>` (the box store's `BoxProviderSettingsRecord`).
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoxProviderSettings {
-    /// Validation result of the stored credentials.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
-    pub error: Option<Option<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub checked_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub windows_image: Option<BoxProviderWindowsImage>,
-    /// Keys this build does not know, kept on a rewrite.
-    #[serde(flatten)]
-    pub extra: Map,
-}
-
 /// This appdir's installation id, written once. New boxes carry it in their `orquester-install` tag and their
 /// `orq-<installationId>-<boxId>` name, so the reconciler of one appdir never sweeps another's boxes on a shared provider
 /// account.
@@ -567,14 +483,8 @@ pub fn parse_box_config_changes_store(value: Option<&Value>) -> ParsedBoxConfigC
         return ParsedBoxConfigChangesStore { envelope, ..Default::default() };
     };
     let changes = rt::json::delete(&mut envelope, "changes");
-    let mut store = ParsedBoxConfigChangesStore { envelope, ..Default::default() };
-    for entry in changes.as_ref().and_then(Value::as_array).into_iter().flatten() {
-        match STORED_BOX_CONFIG_CHANGE_SET_SCHEMA.safe_parse_as(entry) {
-            Ok(set) => store.sets.push(set),
-            Err(_) => store.unreadable.push(entry.clone()),
-        }
-    }
-    store
+    let (sets, unreadable) = read_records(changes.as_ref(), &STORED_BOX_CONFIG_CHANGE_SET_SCHEMA, |_| true);
+    ParsedBoxConfigChangesStore { envelope, sets, unreadable }
 }
 
 /// `h`: SHA-256 of the file's synced view (equal on both sides then); `s`/`m`: the box file's size and mtime then (a box

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/decisions.ts
 //!
-//! Codex adapter: approval decisions (spec §4.3, the Codex column).
+//! Codex adapter: approval decisions.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/CodexSessionRuntime.ts:2107, 2165, 2287-2294`.
 //!
@@ -9,7 +9,7 @@
 //! - `availableDecisions` **exists** on `item/commandExecution/requestApproval` and is the provider's own button set. It is a
 //!   *presentation* hint, not a validation whitelist: `decline`, `cancel` and `acceptForSession` are honoured without being
 //!   advertised. So we render from it and never gate on it.
-//! - The structured `{acceptWithExecpolicyAmendment}` arm is the nearest thing Codex has to §4.3's `acceptAlways`, and the server
+//! - The structured `{acceptWithExecpolicyAmendment}` arm is the nearest thing Codex has to the `acceptAlways`, and the server
 //!   offers it paired with `proposedExecpolicyAmendment`: `acceptAlways` takes the amendment when one is proposed and only then
 //!   falls back to the documented downgrade to `acceptForSession`.
 //! - `item/fileChange/requestApproval` carries **no** `availableDecisions` and its enum has no amendment arms, so it always uses
@@ -24,7 +24,7 @@ use rt::json;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-/// The default set the UI shows when a provider advertises nothing (§4.3), in T3's order: Cancel, Decline, Always allow this
+/// The default set the UI shows when a provider advertises nothing, in T3's order: Cancel, Decline, Always allow this
 /// session, Approve.
 pub static DEFAULT_APPROVAL_OPTIONS: LazyLock<[ApprovalOption; 4]> = LazyLock::new(|| {
     [
@@ -78,7 +78,7 @@ pub fn to_elicitation_action(decision: ApprovalDecision) -> McpServerElicitation
 
 /// `item/permissions/requestApproval` answers `{permissions, scope}`: approving grants the requested profile, denying answers with
 /// an **empty** grant so the app-server treats the permission as withheld, and `scope: "session"` is sent only for
-/// `acceptForSession` and `acceptAlways` (§4.5).
+/// `acceptForSession` and `acceptAlways`.
 pub fn to_permissions_response(decision: ApprovalDecision, requested: &RequestPermissionProfile) -> PermissionsRequestApprovalResponse {
     let allow = matches!(decision, ApprovalDecision::Accept | ApprovalDecision::AcceptForSession | ApprovalDecision::AcceptAlways);
     let permissions = if allow {
@@ -105,7 +105,7 @@ fn command_decision_label(decision: ApprovalDecision) -> &'static str {
     }
 }
 
-/// Turn the provider's advertised decisions into §4.3's per-request `options`.
+/// Turn the provider's advertised decisions into the per-request `options`.
 ///
 /// Both structured arms are mapped: `acceptWithExecpolicyAmendment` is the permanent grant (our `acceptAlways`), and
 /// `applyNetworkPolicyAmendment` is the managed-network equivalent, surfaced as `acceptForSession` with a caution because it
@@ -156,7 +156,7 @@ fn available_decision_to_approval(entry: &CommandExecutionApprovalDecision) -> O
 }
 
 /// The arms of `availableDecisions` this build does not understand (an unknown string, or an object's keys joined by `,`): the
-/// caller emits a `runtime.warning` rather than dropping them silently (§10).
+/// caller emits a `runtime.warning` rather than dropping them silently.
 pub fn unknown_available_decisions(available: Option<&[CommandExecutionApprovalDecision]>) -> Vec<String> {
     let unknown = available.unwrap_or_default().iter().filter(|entry| available_decision_to_approval(entry).is_none());
     unknown

@@ -2,6 +2,7 @@
 //!
 //! Pair-check candidates over ~3,000 linked entries at the real model's 384 dimensions: every pair is compared once, but what is kept stays bounded (each
 //! entry's nearest few, the close pairs), and the event loop keeps turning when a deterministic clock says a work slice is due.
+use super::super::inbox_pages_test::View;
 use super::*;
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeVectorIndex;
 use orq_knowledge_search_1::knowledge::search::fake_vector_index::FakeVectorIndex;
@@ -41,22 +42,6 @@ fn prng(mut seed: u32) -> impl FnMut() -> f64 {
     move || {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         f64::from(seed) / 2f64.powi(32)
-    }
-}
-
-struct View {
-    index: Rc<FakeVectorIndex>,
-    concepts: HashMap<String, Rc<[KnowledgeConceptRef]>>,
-}
-impl KnowledgeLinkGraphView for View {
-    fn vectors(&self) -> Rc<dyn KnowledgeVectorIndex> {
-        self.index.clone()
-    }
-    fn concepts_of(&self, entry_id: &str) -> Rc<[KnowledgeConceptRef]> {
-        self.concepts.get(entry_id).cloned().unwrap_or_default()
-    }
-    fn contradicting(&self, _: &str) -> Vec<String> {
-        Vec::new()
     }
 }
 

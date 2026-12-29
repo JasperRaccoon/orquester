@@ -1,6 +1,6 @@
 /**
- * A fleet card's thumbnail (devices phase 2 §2.9, §2.11): about one small JPEG a second from the
- * daemon's lease thumbnail route (`deviceRoutes.thumbnail`: the hub's screenshot, downscaled), never video, and only while the card is on screen and the page is visible.
+ * A fleet card's thumbnail: about one small JPEG a second from the daemon's lease thumbnail route (`deviceRoutes.thumbnail`: the hub's screenshot, downscaled), never
+ * video, and only while the card is on screen and the page is visible.
  *
  * One request at a time: the next starts an interval after the previous one started (later when
  * the capture itself took longer). A failure keeps the last frame and retries with a growing
@@ -29,8 +29,6 @@ export interface ThumbnailSnapshot {
   src: string | null;
   /** Why the last request failed (status `error`); null otherwise. */
   error: string | null;
-  /** When the latest frame arrived (deps' clock), or null. */
-  frameAt: number | null;
 }
 
 export interface ThumbnailDeps {
@@ -74,7 +72,7 @@ function sameHeaders(a: Readonly<Record<string, string>>, b: Readonly<Record<str
   return keys.length === Object.keys(b).length && keys.every((key) => b[key] === a[key]);
 }
 
-export const OFF_SNAPSHOT: ThumbnailSnapshot = Object.freeze({ status: "off", src: null, error: null, frameAt: null });
+export const OFF_SNAPSHOT: ThumbnailSnapshot = Object.freeze({ status: "off", src: null, error: null });
 
 export class ThumbnailPoller {
   private url: string | null = null;
@@ -191,7 +189,7 @@ export class ThumbnailPoller {
         if (blob.size > 0) {
           const src = this.deps.createObjectURL(blob);
           this.revokeSrc(src);
-          this.emit({ status: "live", src, error: null, frameAt: this.deps.now() });
+          this.emit({ status: "live", src, error: null });
         } else {
           this.emit({ ...this.current, status: this.current.src ? "live" : "loading", error: null });
         }
@@ -216,7 +214,7 @@ export class ThumbnailPoller {
 
   private emit(next: ThumbnailSnapshot): void {
     const previous = this.current;
-    if (previous.status === next.status && previous.src === next.src && previous.error === next.error && previous.frameAt === next.frameAt) return;
+    if (previous.status === next.status && previous.src === next.src && previous.error === next.error) return;
     this.current = next;
     this.onChange(next);
   }

@@ -1,42 +1,22 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { FsEntry } from "@orquester/api";
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
-import { DOWNLOAD_MAX_BYTES } from "../../lib/file-kind";
+import { installDom } from "../../testing/dom";
 
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let FileBrowser: typeof import("./FileBrowser").FileBrowser;
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "Event", "MouseEvent", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react"));
   ({ createRoot } = await import("react-dom/client"));
   ({ FileBrowser } = await import("./FileBrowser"));
-});
-
-after(() => {
-  dom.window.close();
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const ROOT = "/workspace/project";
@@ -46,7 +26,8 @@ describe("file-tree refreshes", () => {
   let root: Root;
   let entries: FsEntry[];
   let requestedPaths: string[];
-  let readPaths: string[];
+  let downloaded: string[];
+  let uploaded: string[];
 
   const button = (name: string) => [...document.querySelectorAll("button")]
     .find((node) => node.textContent?.trim() === name);
@@ -66,7 +47,8 @@ describe("file-tree refreshes", () => {
   beforeEach(async () => {
     entries = [file("first.bin"), file("second.bin")];
     requestedPaths = [];
-    readPaths = [];
+    downloaded = [];
+    uploaded = [];
     document.body.innerHTML = "<div id='root'></div>";
     root = createRoot(document.getElementById("root")!);
     const api = {
@@ -75,9 +57,14 @@ describe("file-tree refreshes", () => {
         const listing = path === ROOT ? entries : [{ ...file("child.bin"), path: `${path}/child.bin` }];
         return { path, parent: "/workspace", entries: listing.map((entry) => ({ ...entry })) };
       },
-      readFileBytes: async (path: string) => {
-        readPaths.push(path);
+      buildDownloadUrl: () => null,
+      downloadBytes: async (path: string) => {
+        downloaded.push(path);
         throw new Error("Download unavailable in this fixture");
+      },
+      uploadFsEntry: async ({ relativePath }: { relativePath: string }) => {
+        uploaded.push(relativePath);
+        return { path: `${ROOT}/${relativePath}`, name: relativePath, size: 0 };
       },
       getFsCapabilities: async () => ({ folderZip: true })
     } as unknown as ApiClient;
@@ -107,26 +94,32 @@ describe("file-tree refreshes", () => {
     assert.deepEqual(rowNames(), []);
   });
 
-  it("opens the selected file, returns with Back and honors refreshed download size", async () => {
-    entries = [{ ...file("first.pdf"), size: 30 * 1024 * 1024 }];
+  it("opens the selected file, returns with Back and downloads one too large to preview", async () => {
+    entries = [{ ...file("first.pdf"), size: 300 * 1024 * 1024 }];
     await refresh();
     assert.ok(back() === null, "the element is absent");
     await openPreview();
     assert.ok(back());
     await act(async () => button("Download")!.click());
-    assert.deepEqual(readPaths, [`${ROOT}/first.pdf`]);
+    assert.deepEqual(downloaded, [`${ROOT}/first.pdf`]);
+    assert.ok(document.querySelector("[role=alert]"), "a failed download says so");
     await act(async () => back()!.click());
     assert.ok(back() === null, "the element is absent");
     await openPreview();
     assert.ok(back(), "the same file can be opened again after Back");
     await act(async () => back()!.click());
 
-    // The raw-file route's download ceiling must use the refreshed entry size.
-    entries = [{ ...file("first.pdf"), size: DOWNLOAD_MAX_BYTES + 10 * 1024 * 1024 }];
+    entries = [{ ...file("first.pdf"), size: 400 * 1024 * 1024 }];
     await refresh();
     await openPreview();
-    assert.ok(back());
-    assert.ok(button("Download") === undefined, "an oversized file cannot use the buffered download");
+    assert.match(document.body.textContent!, /400 MB/, "a refreshed size reaches the preview");
+  });
+
+  it("uploads empty files with the rest", async () => {
+    const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
+    Object.defineProperty(input, "files", { value: [new File([], "__init__.py"), new File(["x"], "main.py")] });
+    await act(async () => void input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+    assert.deepEqual(uploaded, ["__init__.py", "main.py"]);
   });
 
   it("refreshes a file replaced by a directory and opens its listing", async () => {

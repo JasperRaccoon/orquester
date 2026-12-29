@@ -121,32 +121,22 @@ test("tools/list and instructions preserve audience names, MCP annotations and c
   }
   assert.ok(total(external.tools) <= 81_920, `external tools/list: ${total(external.tools)} bytes`);
   const groups = new Map(catalogFor("chat").map((tool) => [tool.name, tool.toolset]));
-  const boxRows = chat.filter((tool) => groups.get(tool.name) === "boxes");
-  const knowledgeRows = chat.filter((tool) => groups.get(tool.name) === "knowledge");
-  const workerRows = knowledgeRows.filter((tool) => tool.name.startsWith("knowledge_worker_"));
-  const deviceRows = chat.filter((tool) => groups.get(tool.name) === "devices");
-  // GPT Image: advertised only while the plugin can make images, so outside the base budget.
-  const imageRows = chat.filter((tool) => groups.get(tool.name) === "images");
-  // Machines and tailnet previews (tailnet machines spec 2026-11-22 §4.1, §4.7.4): advertised only
-  // while a machine is visible to agents / Tailscale on the daemon host can serve HTTPS, so outside
-  // the base budget, each on its own allowance.
-  const machineRows = chat.filter((tool) => groups.get(tool.name) === "machines");
-  const tailnetRows = chat.filter((tool) => groups.get(tool.name) === "tailnet");
-  // Secrets management: advertised only while the plugin is on, on its own allowance.
-  const secretRows = chat.filter((tool) => groups.get(tool.name) === "secrets");
-  // report_step_result (workflow outcomes, spec 2026-11-10 §5.2): every chat gets it, on its own allowance.
+  const rowsOf = (toolset: string) => chat.filter((tool) => groups.get(tool.name) === toolset);
+  const workerRows = rowsOf("knowledge").filter((tool) => tool.name.startsWith("knowledge_worker_"));
+  // report_step_result (workflow outcomes): every chat gets it, on its own allowance.
   const reportRows = chat.filter((tool) => tool.name === "report_step_result");
-  const baseRows = chat.filter((tool) => !boxRows.includes(tool) && !knowledgeRows.includes(tool) && !deviceRows.includes(tool) && !imageRows.includes(tool) && !machineRows.includes(tool) && !tailnetRows.includes(tool) && !secretRows.includes(tool) && !reportRows.includes(tool));
+  // Advertised only while their plugin, machine or Tailscale is there, so outside the base budget.
+  const conditional = new Set(["boxes", "knowledge", "devices", "images", "machines", "tailnet", "secrets"]);
+  const baseRows = chat.filter((tool) => !conditional.has(groups.get(tool.name)!) && !reportRows.includes(tool));
   const added = (rows: readonly Tool[]) => rows.reduce((sum, row) => sum + total([row]) - 1, 0);
-  // 56 KiB, plus 4 KiB for the workflow gate and step-report tools (spec 2026-11-10 §8) and 3 KiB for
-  // desktop_action (desktop agents spec 2026-11-10 §2.5), which every chat sees.
+  // 56 KiB, plus 4 KiB for the workflow gate and step-report tools and 3 KiB for
+  // desktop_action, which every chat sees.
   assert.ok(total(baseRows) <= 64_512, `chat tools/list: ${total(baseRows)} bytes`);
-  assert.ok(added(boxRows) <= 7_937, `box tools: ${added(boxRows)} bytes`);
+  for (const [toolset, limit] of [["boxes", 7_937], ["images", 2_560], ["machines", 1_536], ["tailnet", 1_536], ["secrets", 4_608]] as const) {
+    const bytes = added(rowsOf(toolset));
+    assert.ok(bytes <= limit, `${toolset} tools: ${bytes} bytes`);
+  }
   assert.ok(total(workerRows) <= 1_280, `worker tools/list: ${total(workerRows)} bytes`);
-  assert.ok(added(imageRows) <= 2_560, `image tools: ${added(imageRows)} bytes`);
-  assert.ok(added(machineRows) <= 1_536, `machine tools: ${added(machineRows)} bytes`);
-  assert.ok(added(tailnetRows) <= 1_536, `tailnet tools: ${added(tailnetRows)} bytes`);
-  assert.ok(added(secretRows) <= 4_608, `secrets tools: ${added(secretRows)} bytes`);
   assert.equal(reportRows.length, 1);
   assert.ok(added(reportRows) <= 768, `report_step_result: ${added(reportRows)} bytes`);
 });

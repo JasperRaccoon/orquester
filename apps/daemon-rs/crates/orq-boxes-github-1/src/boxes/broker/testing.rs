@@ -44,6 +44,16 @@ impl FakeFiles {
     /// Another process (a host CLI, the refresher) rewrote the file.
     pub fn write(&self, path: &str, text: &str) {
         self.texts.borrow_mut().insert(path.to_owned(), text.to_owned());
+        self.notify(path);
+    }
+
+    /// The CLI is done with its refresh, or gave it up.
+    pub fn release_lock(&self, path: &str) {
+        self.lock_ages.borrow_mut().shift_remove(path);
+        self.notify(path);
+    }
+
+    fn notify(&self, path: &str) {
         let watchers = self.watchers.borrow().get(path).cloned();
         if let Some(watchers) = watchers {
             watchers.emit(&());

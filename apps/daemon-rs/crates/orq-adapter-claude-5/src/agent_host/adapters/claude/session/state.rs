@@ -1,6 +1,5 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 196-278, 363-370): the tails, the goal walks, the parked cards and the
 //! history prefetch a session holds.
-use super::super::async_queue::Deferred;
 use claude_sdk::PermissionUpdate;
 use indexmap::IndexMap;
 use orq_adapter_claude_4::agent_host::adapters::claude::rollback::ClaudeHistoryMessage;
@@ -8,12 +7,12 @@ use orq_agent_host_boxes_1::agent_host::adapter::ApprovalResponseOptions;
 use orq_agent_host_support_1::agent_host::support::tail_file::{FileTail, JsonlFileTail};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, CanonicalRequestType};
 use rt::time::Timer;
-use rt::{Promise, Result};
+use rt::{Deferred, Promise, Result};
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// One read of the transcript's new rows, walked chunk by chunk (goals §6.1.4). What the walk judges by is taken when it is asked for: the turn
+/// One read of the transcript's new rows, walked chunk by chunk. What the walk judges by is taken when it is asked for: the turn
 /// that ended, whether background work was live then, and the goal epoch.
 #[derive(Clone, Debug)]
 pub(super) struct TranscriptWalk {
@@ -41,22 +40,21 @@ pub(super) struct BackgroundShellTail {
 }
 
 /// One workflow agent attempt's transcript, tailed into its member's drill-in.
-#[derive(Clone)]
 pub(super) struct WorkflowAgentTail {
     pub member_task_id: String,
     pub tail: Rc<JsonlFileTail>,
+    /// Its directory was found to be inside the config dir's `projects`, on real paths too.
+    pub inside: Cell<bool>,
 }
 
 /// One run's transcripts, by path. Shared, as a read in flight goes on with the run it began on.
-pub(super) type WorkflowRunTails = Rc<RefCell<IndexMap<String, WorkflowAgentTail>>>;
+pub(super) type WorkflowRunTails = Rc<RefCell<IndexMap<String, Rc<WorkflowAgentTail>>>>;
 
 /// An approval card waiting for a person. Taken out of its map before it is settled, so it is settled once.
 #[derive(Clone)]
 pub(super) struct PendingApproval {
     pub request_id: String,
     pub request_type: CanonicalRequestType,
-    pub tool_name: String,
-    pub tool_input: Value,
     pub tool_use_id: Option<String>,
     pub suggestions: Option<Vec<PermissionUpdate>>,
     /// The decision, and with a decline the redirect or the user's own words for the subagent that asked. Every delivery of the request awaits it.
@@ -67,7 +65,6 @@ pub(super) struct PendingApproval {
 #[derive(Clone)]
 pub(super) struct PendingUserInput {
     pub request_id: String,
-    pub tool_input: Value,
     pub tool_use_id: Option<String>,
     pub answered: Deferred<Option<Map<String, Value>>>,
 }

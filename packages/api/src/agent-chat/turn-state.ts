@@ -1,5 +1,5 @@
 /**
- * Agent chat — the turn state machine (spec §5.1, §6.4).
+ * Agent chat — the turn state machine.
  *
  * Ported from T3 Code (MIT): `apps/server/src/orchestration/projector.ts:101-115`
  * (`settledTurnStateForSessionStatus`) and `:808-868` (the `thread.session-set`
@@ -23,7 +23,7 @@ export function isSettledTurnState(state: TurnState): boolean {
 }
 
 /**
- * A turn is settled **by session status**, not by `turn.completed` (§5.1):
+ * A turn is settled **by session status**, not by `turn.completed`:
  * leaving `running` for `idle`/`ready` settles it `completed`, for `stopped`
  * `interrupted`, for `error` `failed`. `starting` and `running` leave it
  * unsettled — that is what keeps a late checkpoint or diff from extending the
@@ -50,7 +50,7 @@ export function settledTurnStateForSessionStatus(status: ThreadSessionStatus): T
  * once. Returns `turn` unchanged (same reference) when nothing moved.
  *
  * Only an UNSETTLED turn moves. A settled turn is final: a late checkpoint,
- * diff or session bounce must never extend its recorded duration (§5.1).
+ * diff or session bounce must never extend its recorded duration.
  */
 export function applySessionStatusToTurn(
   turn: Turn,

@@ -3,11 +3,11 @@ use indexmap::{IndexMap, IndexSet};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ACTIVE_SUBAGENT_STATUSES, AgentPanelPhaseState, AttachmentRef, CALL_ROW_KINDS, CheckpointFile, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND,
     RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentKind, StartedTurn, ThreadActivityItem, ThreadActivityTone, ThreadItem, ThreadMessageKind,
-    ThreadMessageRole, ThreadSnapshotPayload, anchors_call, command_display_detail, compaction_marker_state, derive_agent_panel_model,
-    is_agent_owned_activity, is_compaction_activity, is_hidden_goal_change, is_plan_implementation_message, parse_goal_updated_payload,
-    re_emitted_assistant_copies, repairs_re_emitted_assistant_copies, started_turns,
+    ThreadMessageRole, ThreadSnapshotPayload, agent_call_owners_of, anchors_call, command_display_detail, compaction_marker_state,
+    derive_agent_panel_model, is_agent_owned_activity, is_compaction_activity, is_hidden_goal_change, is_plan_implementation_message, non_blank,
+    parse_goal_updated_payload, re_emitted_assistant_copies, repairs_re_emitted_assistant_copies, started_turns,
 };
-use orq_mcp_1::mcp::result::{cap_text, clip_text, result_bytes};
+use orq_mcp_1::mcp::result::{cap_text, clip_text, fit_json_bytes, json_bytes, result_bytes};
 use rt::json::{self, Map, Value};
 use rt::str16;
 use serde::ser::SerializeMap;
@@ -162,7 +162,7 @@ pub struct TranscriptEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<TranscriptTool>,
     /// On a tool row only: where more of the call's output is read, by read_tool_output as `itemId`. The id of the latest of the
-    /// call's rows whose payload the read cut (`payload.truncated`, §5.6) and the host stores whole (its completion or a denial, the
+    /// call's rows whose payload the read cut (`payload.truncated`) and the host stores whole (its completion or a denial, the
     /// row the GUI's "Load full output" reads); else, for a command that streamed output (`tool.output` rows of `command_output`,
     /// which only the host can join whole), its latest command row, or, for an entry built from its chunks alone in a drill-in, its
     /// latest chunk. Absent when the snapshot shows neither.
@@ -333,7 +333,7 @@ const SKIPPED_ACTIVITY: &[&str] = &[
     "task.updated",
 ];
 /// A line of its own in the GUI's timeline, read as its summary: an `info` entry. An account or profile switch, a model reroute, and
-/// every goal row the GUI shows (goals §8.4; [`is_hidden_goal_row`] is the one it does not): the provider's goal updates, set to
+/// every goal row the GUI shows ([`is_hidden_goal_row`] is the one it does not): the provider's goal updates, set to
 /// cleared, and a host `/goal`'s answer. One with the error tone (a goal that can't be met, a `/goal` command that failed) is an error
 /// row first, as the GUI draws it.
 const INFO_ACTIVITY: &[&str] = &[
@@ -345,9 +345,9 @@ const INFO_ACTIVITY: &[&str] = &[
     GOAL_COMMAND_FAILED_ACTIVITY_KIND,
 ];
 
-/// The goal row the GUI never shows, whatever else it shows (goals §8.4): a `progress` tick, the goal's heartbeat. Written under one
+/// The goal row the GUI never shows, whatever else it shows: a `progress` tick, the goal's heartbeat. Written under one
 /// stable id per thread (`goal-progress:<threadId>`) and replaced in place, it is the goal's latest state, not the conversation.
-/// Hidden only when its payload parses, as in the GUI: a goal row it cannot read is its generic row there, summary and all (goals §9),
+/// Hidden only when its payload parses, as in the GUI: a goal row it cannot read is its generic row there, summary and all,
 /// and an `info` entry here.
 fn is_hidden_goal_row(a: &ThreadActivityItem) -> bool {
     a.activity_kind == GOAL_ACTIVITY_KIND && parse_goal_updated_payload(&a.payload).is_some_and(|update| is_hidden_goal_change(update.change))
@@ -363,9 +363,6 @@ fn str_at<'a>(p: P<'a>, key: &str) -> Option<&'a str> {
 /// The number at `key`.
 fn number_at(p: P<'_>, key: &str) -> Option<f64> {
     p?.get(key).and_then(json::num)
-}
-fn non_blank(text: Option<&str>) -> Option<&str> {
-    text.filter(|text| !str16::trim(text).is_empty())
 }
 fn subagent_title(title: Option<&str>) -> Option<String> {
     title.map(|title| clip_text(title, SUBAGENT_TEXT_CHARS))
@@ -510,24 +507,6 @@ const fn code_point_bytes(c: char) -> i64 {
     }
 }
 
-/// A string's size inside a JSON result (escaped, UTF-8, quotes excluded), counted, never serialised.
-fn json_text_bytes(text: &str) -> i64 {
-    text.chars().map(code_point_bytes).sum()
-}
-
-/// The longest head of `text`, whole code points, whose JSON size is at most `budget` bytes; and that size.
-fn head_within(text: &str, budget: i64) -> (&str, i64) {
-    let mut bytes = 0;
-    for (end, c) in text.char_indices() {
-        let cost = code_point_bytes(c);
-        if bytes + cost > budget {
-            return (&text[..end], bytes);
-        }
-        bytes += cost;
-    }
-    (text, bytes)
-}
-
 /// [`cut_tail`]'s answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CutTail<'a> {
@@ -586,8 +565,8 @@ fn cut_text(value: &str, bytes: i64, want: i64) -> Option<(String, i64)> {
     if bytes <= ELLIPSIS_BYTES {
         return None; // the mark would cost what the cut saves
     }
-    let (head, kept) = head_within(value, (bytes - want - ELLIPSIS_BYTES).max(0));
-    Some((format!("{head}…"), bytes - kept - ELLIPSIS_BYTES))
+    let head = fit_json_bytes(value, (bytes - want - ELLIPSIS_BYTES).max(0)).text;
+    Some((format!("{head}…"), bytes - json_bytes(head) - ELLIPSIS_BYTES))
 }
 
 /// A list's JSON, brackets excluded.
@@ -664,18 +643,18 @@ fn cut_part(row: &mut TranscriptEntry, part: Part, bytes: i64, want: i64) -> i64
 fn cut_row(entry: &TranscriptEntry, need: i64) -> Option<(TranscriptEntry, i64)> {
     let mut parts: Vec<(i64, Part)> = Vec::new();
     if let Some(text) = &entry.text {
-        parts.push((json_text_bytes(text), Part::Text));
+        parts.push((json_bytes(text), Part::Text));
     }
     if let Some(tool) = &entry.tool {
-        parts.push((json_text_bytes(&tool.title), Part::ToolTitle));
-        parts.extend(tool.command.iter().map(|command| (json_text_bytes(command), Part::ToolCommand)));
-        parts.extend(tool.detail.iter().map(|detail| (json_text_bytes(detail), Part::ToolDetail)));
+        parts.push((json_bytes(&tool.title), Part::ToolTitle));
+        parts.extend(tool.command.iter().map(|command| (json_bytes(command), Part::ToolCommand)));
+        parts.extend(tool.detail.iter().map(|detail| (json_bytes(detail), Part::ToolDetail)));
         parts.extend(tool.changed_files.iter().filter(|changed| !changed.is_empty()).map(|changed| (list_bytes(changed), Part::ToolChangedFiles)));
     }
     if let Some(title) = entry.subagent.as_ref().and_then(|subagent| json::non_empty(subagent.title.as_deref())) {
-        parts.push((json_text_bytes(title), Part::SubagentTitle));
+        parts.push((json_bytes(title), Part::SubagentTitle));
     }
-    parts.extend(entry.questions.iter().flatten().enumerate().map(|(i, question)| (json_text_bytes(question), Part::Question(i))));
+    parts.extend(entry.questions.iter().flatten().enumerate().map(|(i, question)| (json_bytes(question), Part::Question(i))));
     parts.extend(entry.files.iter().filter(|files| !files.is_empty()).map(|files| (list_bytes(files), Part::Files)));
     parts.extend(entry.attachments.iter().filter(|list| !list.is_empty()).map(|list| (list_bytes(list), Part::Attachments)));
     parts.sort_by(|a, b| b.0.cmp(&a.0));
@@ -725,13 +704,6 @@ pub struct SizedRow<'a, T> {
     pub row: &'a T,
     pub bytes: i64,
 }
-
-impl<T> Clone for SizedRow<'_, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<T> Copy for SizedRow<'_, T> {}
 
 /// Each row, measured.
 pub fn sized<T: Serialize>(rows: &[T]) -> Vec<SizedRow<'_, T>> {
@@ -842,7 +814,7 @@ fn fit_entries(entries: &[SizedRow<'_, TranscriptEntry>], allowance: i64) -> (Ve
         if kept == detail {
             continue;
         }
-        let saved = json_text_bytes(detail) - json_text_bytes(&kept);
+        let saved = json_bytes(detail) - json_bytes(&kept);
         if let Some(tool) = &mut row.to_mut().tool {
             tool.detail = Some(kept);
         }
@@ -895,18 +867,7 @@ fn unstamped_chunk_owner<'a>(items: &'a [ThreadItem]) -> impl Fn(&ThreadItem) ->
     move |item| {
         let chunk = item.as_activity().filter(|a| a.activity_kind == "tool.output" && !is_agent_owned_activity(a))?;
         let call_id = str_at(chunk.payload.as_object(), "toolUseId")?;
-        let owners = owners.get_or_init(|| {
-            let mut owners = HashMap::new();
-            for row in items.iter().filter_map(ThreadItem::as_activity).filter(|row| TOOL_KINDS.contains(&row.activity_kind.as_str())) {
-                let p = row.payload.as_object();
-                let owner = non_blank(row.agent_id.as_deref()).or_else(|| non_blank(str_at(p, "agentId")));
-                if let (Some(call), Some(owner)) = (str_at(p, "toolUseId"), owner) {
-                    owners.insert(call, owner);
-                }
-            }
-            owners
-        });
-        owners.get(call_id).copied()
+        owners.get_or_init(|| agent_call_owners_of(items)).get(str16::trim(call_id)).copied()
     }
 }
 
@@ -961,7 +922,7 @@ pub fn transcript_entries(snap: &ThreadSnapshotPayload, opts: TranscriptOptions<
     let frame = |covered: Option<(i64, i64)>, older_turns: i64, truncated: bool, subagents_truncated: bool| {
         result_bytes(&shaped(Vec::new(), Vec::new(), covered, older_turns, truncated, subagents_truncated))
     };
-    let said = opts.unavailable.map(|unavailable| json_text_bytes(&unavailable.hint));
+    let said = opts.unavailable.map(|unavailable| json_bytes(&unavailable.hint));
     let budget = opts.max_chars - TRANSCRIPT_HINT_BYTES - said.map_or(0, |said| said + 1);
     let sized_entries = sized(&entries);
     let sized_agents = sized(&agents);
@@ -971,17 +932,15 @@ pub fn transcript_entries(snap: &ThreadSnapshotPayload, opts: TranscriptOptions<
     if frame(covered_of(&entries), range.start - 1, false, false) + entry_bytes + agent_bytes + whole_hint <= opts.max_chars {
         return result(entries, agents, false, false);
     }
-    // Over it (§7.6 and its fix-round rulings), in the widest frame (`covered_turns` and `older_turns` at their most digits, as neither
+    // Over it (the full-preview cap), in the widest frame (`covered_turns` and `older_turns` at their most digits, as neither
     // is known before the shed): the subagent list takes what the entries do not need and never less than ROSTER_SHARE of the room when
     // it needs it; the entries get exactly what it leaves.
     let widest = (turn_count > 0).then_some((turn_count, turn_count));
     let room = budget - frame(widest, turn_count, true, true);
-    let mut listed = fit_roster(&sized_agents, ((room as f64 * ROSTER_SHARE).floor() as i64).max(room - entry_bytes));
+    let mut listed = fit_roster(&sized_agents, (room as f64 * ROSTER_SHARE).floor() as i64);
     let (fitted, fitted_bytes) = fit_entries(&sized_entries, budget - frame(widest, turn_count, true, listed.trimmed) - listed.bytes);
     // What the entries leave unused goes back to the roster: one more pass over that room. It can only re-add rows, the last dropped
-    // first (live ones, newest first), since the entries never used more than the first pass left. The first pass's `room − E` term is
-    // kept as ruled but has been redundant since this pass: on a shed result it always trims the roster, so this pass still runs and
-    // finds the same rows. It spares nothing.
+    // first (live ones, newest first), since the entries never used more than the first pass left.
     if listed.trimmed {
         listed = fit_roster(&sized_agents, room - fitted_bytes);
     }
@@ -1037,14 +996,9 @@ fn build_entries(
         (Some(agent_id), owner) => owner == Some(agent_id),
         (None, owner) => owner.is_none() || is_agent_anchor(item),
     };
-    // A call whose rows in the view are all turnless, ownerless and unclosed is no entry, as the GUI's timeline shows it none. The
-    // Claude normaliser writes no such rows any more (a woken parent's first message is held for the turn that opens, and the tail of a
-    // message whose turn ended rides that message's turn), but a log written before 2026-09-28 holds them: a parent call that started
-    // while no turn was open (the tail of an interrupted message; before the hold, every woken call) sent its start and any early input
-    // update turnless, and the next turn to open adopted it with one update on that turn. A rewind of that turn removes it with the
-    // rest, leaving the turnless rows as all there is of the call, which the GUI hides (the start as superseded; an update still in
-    // progress as a neutral row): no running call, and a host's first load writes it no closer either. The calls a row of the view
-    // anchors, by its turn, its owner, or as the call's close (`anchors_call`, the one rule):
+    // A call whose rows in the view are all turnless, ownerless and unclosed is no entry, as in the GUI: logs written before 2026-09-28
+    // can hold such rows once the turn that adopted the call is rewound. The calls a row of the view anchors (`anchors_call`, the one
+    // rule):
     let mut anchored_calls: HashSet<&str> = HashSet::new();
     for item in &snap.items {
         let Some(a) = item.as_activity().filter(|a| CALL_ROW_KINDS.contains(&a.activity_kind.as_str())) else { continue };
@@ -1191,11 +1145,11 @@ fn build_entries(
             if let Some(changed) = p.and_then(|p| p.get("changedFiles")).and_then(Value::as_array) {
                 t.set_changed_files(changed.iter().filter_map(Value::as_str).map(str::to_owned).collect());
             }
-            // Where the whole of what the read cut lives (`truncated`, the slimmer's promise, §5.6): the latest cut row of those the host
+            // Where the whole of what the read cut lives (`truncated`, the slimmer's promise): the latest cut row of those the host
             // stores whole: the completion or a denial, the row the GUI's "Load full output" reads. Never the start, where the read cut
             // the call's input and no output, nor an update: ingestion stores a `tool.updated` already cut, so its item holds nothing its
             // row does not (the GUI's item read on a running call that streamed nothing reads that same preview back; one that streamed
-            // reads the call's join, GUI spec §6.3). The denial half is forward-compatible: a denial carries no `data` today and is never
+            // reads the call's join). The denial half is forward-compatible: a denial carries no `data` today and is never
             // cut on the wire, so it names no id until one carries more than the read can show.
             if p.and_then(|p| p.get("truncated")) == Some(&Value::Bool(true)) && matches!(kind, "tool.completed" | "tool.denied") {
                 e.output_item_id = Some(a.id.clone());
@@ -1363,7 +1317,7 @@ fn build_entries(
             entries[at].subagent = Some(roster_view(row, progress));
         }
     }
-    // Per-turn file changes from the checkpoints (§7.6 "changes").
+    // Per-turn file changes from the checkpoints.
     if agent_id.is_none() {
         for cp in snap.checkpoints.iter().filter(|cp| !cp.files.is_empty()) {
             let Some(turn_id) = json::non_empty(cp.turn_id.as_deref()).filter(|id| selected(id)) else { continue };

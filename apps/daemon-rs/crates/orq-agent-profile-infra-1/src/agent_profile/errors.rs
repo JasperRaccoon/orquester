@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/errors.ts
 //!
-//! The agent profile's one error type (spec §4.5): every refusal a route can answer, with its HTTP status and wire code. Routes send
+//! The agent profile's one error type: every refusal a route can answer, with its HTTP status and wire code. Routes send
 //! it as `{error: {code, message}}`; anything else is a 500 `AGENT_PROFILE_ERROR`.
 use orq_api_5::api_pkg::AgentProfileErrorCode;
 use rt::ErrorClass;

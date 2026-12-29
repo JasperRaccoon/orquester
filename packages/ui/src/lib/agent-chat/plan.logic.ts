@@ -1,5 +1,5 @@
 /**
- * Agent chat — plan checklist and plan proposals (spec §7.3, §7.4).
+ * Agent chat — plan checklist and plan proposals.
  *
  * Ported from T3 Code (MIT): `apps/web/src/proposedPlan.ts`,
  * `apps/web/src/session-logic.ts:324-350` (`deriveActivePlanState`) and
@@ -21,15 +21,11 @@ import type { ThreadActivityItem } from "@orquester/api/agent-chat";
 
 import type { ActivePlanState, AgentChatActions } from "./contracts";
 import type { ProposedPlanEntry } from "./entries.logic";
+import { asRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // The checklist
 // ---------------------------------------------------------------------------
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 function planStateFromActivity(activity: ThreadActivityItem): ActivePlanState | null {
   const payload = asRecord(activity.payload);
@@ -71,10 +67,8 @@ export function deriveActivePlanState(
   activities: readonly ThreadActivityItem[],
   latestTurnId: string | null | undefined
 ): ActivePlanState | null {
-  // One backwards scan with an early exit, no intermediate arrays: this runs
-  // once per streamed frame over up to `ACTIVITY_RETENTION_LIMIT` rows, and
-  // the filter-then-reverse-then-find version allocated three times per frame
-  // only to have `samePlan` throw the result away (fix-wave Q2-10).
+  // One backwards scan, no intermediate arrays: this runs once per streamed
+  // frame over up to `ACTIVITY_RETENTION_LIMIT` rows.
   let newestAnyTurn: ThreadActivityItem | null = null;
   for (let index = activities.length - 1; index >= 0; index -= 1) {
     const activity = activities[index]!;
@@ -106,7 +100,7 @@ export function proposedPlanTitle(planMarkdown: string): string | null {
  * What the plan card's Copy and Download hand over: always the WHOLE plan.
  *
  * An intact proposal is its own markdown, answered synchronously so a copy
- * stays inside the click. One the wire cut at 16 KiB (§5.6, the row's
+ * stays inside the click. One the wire cut at 16 KiB (the row's
  * `truncated`) is read back first through `readFull` — the store's
  * `readFullPlanMarkdown`, the read Implement makes — which rejects rather than
  * ever answer the cut text, so a failed read hands over nothing instead of a

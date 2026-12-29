@@ -117,6 +117,7 @@ pub fn head() -> ThreadHead {
         lineage: None,
         fork_strategy: None,
         profile_id: None,
+        box_id: None,
         created_at: stamp(0),
         updated_at: stamp(1),
         origin: rt::Origin::new(),
@@ -200,6 +201,24 @@ pub fn roster_agent(id: &str) -> RuntimeSubagent {
     }
 }
 
+/// Roster row `task-<i>` with its free texts filled; `text` supplies its title, progress and error.
+pub fn roster_row(i: i64, status: RuntimeSubagentStatus, text: impl Fn(&str) -> String) -> Rc<RuntimeSubagent> {
+    Rc::new(RuntimeSubagent {
+        title: text("Title"),
+        effort: Some("high".into()),
+        status,
+        progress: Some(text("Progress")),
+        last_tool_name: Some("Read".into()),
+        error: Some(text("Error")),
+        attempt: Some(1),
+        first_seen_at: stamp(i),
+        started_at: Some(stamp(i)),
+        completed_at: (status != RuntimeSubagentStatus::Running).then(|| stamp(i + 1)),
+        updated_at: stamp(i + 1),
+        ..roster_agent(&format!("task-{i}"))
+    })
+}
+
 /// The workflow run's coordinator task id in [`workflow_roster`].
 pub const WF: &str = "wf-7";
 
@@ -278,4 +297,89 @@ pub fn workflow_roster() -> Vec<Rc<RuntimeSubagent>> {
     ]
     .map(Rc::new)
     .into()
+}
+
+/// The fixtures as JSON, each with TS's `over` spread on it, and what the daemon's routes answer in the session tools' tests.
+pub mod json {
+    use super::{ThreadMessageRole, stamp};
+    use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadItem;
+    use orq_contracts_1::mcp::daemon_api_contract::DaemonResponse;
+    use rt::json;
+    use serde::Serialize;
+    use serde_json::{Value, json};
+
+    /// `{ ...base, ...over }`.
+    pub fn with(base: impl Serialize, over: Value) -> Value {
+        json::with(json::to_value(&base), over)
+    }
+
+    pub fn chat(over: Value) -> Value {
+        with(super::chat_summary(), over)
+    }
+
+    pub fn snapshot(over: Value) -> Value {
+        with(super::snapshot(), over)
+    }
+
+    pub fn head(over: Value) -> Value {
+        with(super::head(), over)
+    }
+
+    pub fn turn(over: Value) -> Value {
+        with(super::turn(), over)
+    }
+
+    pub fn message(role: ThreadMessageRole, text: &str, over: Value) -> Value {
+        with(ThreadItem::from(super::message(role, text)), over)
+    }
+
+    pub fn activity(kind: &str, payload: Value, over: Value) -> Value {
+        with(ThreadItem::from(super::activity(kind, payload)), over)
+    }
+
+    /// `GET /api/registry`: Claude, and Grok turned off.
+    pub fn registry() -> Value {
+        json!({ "shells": [], "ides": [], "fileExplorers": [], "browsers": [], "agents": [
+            { "id": "claude", "kind": "agent", "name": "Claude Code", "bin": ["claude"], "enabled": true, "installState": "idle", "chat": { "adapter": "claude" } },
+            { "id": "grok", "kind": "agent", "name": "Grok Build", "bin": ["grok"], "enabled": false, "installState": "idle", "chat": { "adapter": "grok" } }
+        ] })
+    }
+
+    /// `GET /api/agent/providers`: Claude, with three models.
+    pub fn providers() -> Value {
+        json!({ "hostInstanceId": "h", "providers": [{ "id": "claude", "refIds": ["claude"], "installed": true, "version": "2", "status": "ready",
+            "auth": { "status": "authenticated" }, "checkedAt": stamp(0), "slashCommands": [], "skills": [],
+            "capabilities": { "sessionModelSwitch": "in-session", "supportsConversationRollback": true, "showPlanModeToggle": true, "reportsContextWindow": true,
+                "compaction": { "type": "slash-command", "command": "/compact" } },
+            "models": [
+                { "slug": "default", "name": "Default", "isDefault": true, "capabilities": { "optionDescriptors": [
+                    { "id": "effort", "label": "Effort", "type": "select", "options": [{ "id": "medium", "label": "Medium", "isDefault": true }, { "id": "high", "label": "High" }] }
+                ] } },
+                { "slug": "haiku", "name": "Haiku", "capabilities": null },
+                // Not the default, and it takes options: an options-only change on it must keep it. (haiku takes none.)
+                { "slug": "opus", "name": "Opus", "capabilities": { "optionDescriptors": [
+                    { "id": "effort", "label": "Effort", "type": "select", "options": [{ "id": "low", "label": "Low" }, { "id": "medium", "label": "Medium", "isDefault": true }, { "id": "high", "label": "High" }] },
+                    { "id": "thinking", "label": "Thinking", "type": "boolean" }
+                ] } }
+            ] }] })
+    }
+
+    /// `GET /api/agent-accounts`: one of Claude and one of Codex, each its default.
+    pub fn accounts() -> Value {
+        json!({ "accounts": [
+            { "id": "acc-1", "agent": "claude", "label": "jasperclaude", "email": null, "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) },
+            { "id": "acc-2", "agent": "codex", "label": "e@x.io", "email": "e@x.io", "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) }
+        ], "defaults": { "claude": "acc-1", "codex": "acc-2", "grok": null } })
+    }
+
+    /// `session` (or a head) in the project at `project_path`.
+    pub fn place(project_path: &str, session: Value) -> Value {
+        with(session, json!({ "projectPath": project_path, "cwd": project_path }))
+    }
+
+    /// `GET …/thread` answering `snap`, its head in the project at `project_path`.
+    pub fn thread(project_path: &str, snap: Value) -> DaemonResponse {
+        let head = place(project_path, snap["head"].clone());
+        DaemonResponse { status: 200, body: json!({ "kind": "snapshot", "thread": with(snap, json!({ "head": head })) }) }
+    }
 }

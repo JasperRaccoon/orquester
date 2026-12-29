@@ -4,9 +4,8 @@ use super::super::modes::runtime_mode_to_thread_config;
 use super::super::profile::{CodexProfileLaunch, codex_profile_skill_disables, codex_profile_skills_config};
 use super::state::{object, parse_resume_cursor};
 use super::{CodexBoxLaunch, CodexSession};
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::SkillsListResponse;
-use orq_adapter_codex_3::agent_host::adapters::codex::protocol::describe_error;
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
 use orq_adapter_codex_4::agent_host::adapters::codex::session_tools::{
     CodexBridgedMcpServer, CodexSessionToolsLaunch, codex_box_mcp_overrides, codex_deny_config, codex_session_tools_config,
@@ -14,7 +13,7 @@ use orq_adapter_codex_4::agent_host::adapters::codex::session_tools::{
 };
 use orq_adapter_opencode_1::agent_host::adapters::codex::probe::skills_from_list;
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::{McpBridgeHttpTransport, McpBridgeTarget};
-use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpBridgedServer, McpServerTransport, toml_mcp_spec};
+use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpBridgedServer, McpServerSpec, McpServerTransport, toml_mcp_spec};
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeErrorClass, RuntimeErrorPayload, RuntimeEventBody};
 use rt::{Error, Result, fs, json, path::join, str16};
@@ -67,10 +66,10 @@ impl CodexSession {
 
     /// `logger.warn(message, { threadId, error })`.
     pub(super) fn log_warn(&self, message: &str, error: &Error) {
-        self.options.context.logger.warn(message, Some(json!({ "threadId": self.thread_id, "error": describe_error(error) }).into()));
+        self.options.context.logger.warn(message, Some(json!({ "threadId": self.thread_id, "error": error.message() }).into()));
     }
 
-    /// boxes (spec 2026-10-19 §7): `account/login/start` with `chatgptAuthTokens`: the broker's access token and the account's
+    /// boxes: `account/login/start` with `chatgptAuthTokens`: the broker's access token and the account's
     /// `chatgptAccountId` (`AgentTokenGrant::extra`). Codex keeps them in memory and asks `account/chatgptAuthTokens/refresh` when they stop
     /// working. A failure fails the start: an app-server without a login cannot run a turn.
     pub(super) async fn login_box(&self, box_: &CodexBoxLaunch) -> Result<()> {
@@ -98,7 +97,7 @@ impl CodexSession {
         Ok(BoxTokens { chatgpt_plan_type: extra("chatgptPlanType"), access_token: grant.access_token, chatgpt_account_id })
     }
 
-    /// boxes (spec 2026-10-19 §8.4): the thread's effective MCP servers (`config/read` with its cwd) planned for the box: every one that must
+    /// boxes: the thread's effective MCP servers (`config/read` with its cwd) planned for the box: every one that must
     /// run, or be reached, on the host is bridged. A read that fails leaves them as the box's config has them (logged), never the start failed.
     pub(super) async fn resolve_box_mcp_servers(&self, box_: &CodexBoxLaunch) -> Result<()> {
         let read = match self.request("config/read", json!({ "cwd": self.options.cwd }), AGENT_HOST_DEADLINES.session_open_ms).await {
@@ -112,18 +111,25 @@ impl CodexSession {
         // The NAMES are the box's effective set; each DEFINITION is the host's `config.toml` table when it has one (the box's copy is the sync's,
         // every secret blanked), else the box's own (a project's `.codex/config.toml`, which lives in the box).
         let host_servers = self.read_host_mcp_servers(box_).await;
+        // Variables are read where the server runs: the host's own definitions on the host, "Run in box" ones in the box. A box file never names a
+        // variable the box env leaves out (the host's credentials).
+        let mut in_box_specs: IndexMap<String, McpServerSpec> = IndexMap::new();
         let specs: Vec<_> = mcp_servers_of(&read)
             .into_iter()
             .flatten()
             .filter(|(name, entry)| ours.as_ref() != Some(name) && entry.get("enabled") != Some(&Value::Bool(false)))
             .filter_map(|(name, entry)| {
-                let definition = host_servers.get(name).filter(|definition| !definition.is_null()).unwrap_or(entry);
-                toml_mcp_spec(name, definition, &self.options.env)
+                let hosted = host_servers.get(name).filter(|definition| !definition.is_null());
+                let in_box = toml_mcp_spec(name, hosted.unwrap_or(entry), &self.options.env)?;
+                in_box_specs.insert(name.clone(), in_box.clone());
+                hosted.and_then(|definition| toml_mcp_spec(name, definition, &box_.host_env)).or(Some(in_box))
             })
             .collect();
         let plan = box_.launch.bridge_mcp_servers(&specs).await?;
         let bridged: Vec<CodexBridgedMcpServer> = plan.bridged.into_iter().map(bridged_server).collect();
-        self.box_mcp_overrides.replace(Some(codex_box_mcp_overrides(&bridged, &plan.in_box)));
+        let in_box: Vec<McpServerSpec> =
+            plan.in_box.into_iter().map(|server| in_box_specs.get(&server.name).cloned().unwrap_or(server)).collect();
+        self.box_mcp_overrides.replace(Some(codex_box_mcp_overrides(&bridged, &in_box)));
         Ok(())
     }
 
@@ -146,7 +152,7 @@ impl CodexSession {
                 servers.map(|(name, definition)| (name.clone(), plain_definition(definition))).collect()
             }
             Err(error) => {
-                self.log_warn("codex: this account's config.toml does not parse; the box's MCP server definitions are used", &error);
+                self.log_warn("codex: this account's config.toml does not parse; the box's MCP server definitions are used", &Error::new(toml_patch::error_text(&error)));
                 Map::new()
             }
         }
@@ -169,7 +175,7 @@ impl CodexSession {
     pub(super) async fn resolve_profile_skills(&self, profile: &CodexProfileLaunch) -> Result<()> {
         let listed = self.request("skills/list", json!({ "cwds": [self.options.cwd] }), AGENT_HOST_DEADLINES.session_open_ms).await;
         let mut listed: SkillsListResponse = listed.and_then(profile_skill_list).map_err(|error| {
-            let detail = describe_error(&error);
+            let detail = error.message().to_owned();
             Error::new(format!(
                 "This chat's Agent Profile could not be applied: Codex did not list its skills ({detail}), so the agent was not started."
             ))
@@ -231,9 +237,10 @@ impl CodexSession {
             return Err(Error::new("Cannot rewind without a saved Codex conversation."));
         }
 
+        let mut lost_conversation = None;
         if let Some(cursor) = cursor {
             // Every resume sends the thread's goal as a snapshot right after its reply (fixture 07), and it can be read off the wire before the
-            // reply itself is, so the tracker is told first (goals §6.2.2).
+            // reply itself is, so the tracker is told first.
             self.goals.expect_resume_snapshot();
             let mut params = self.thread_params([("threadId", cursor.into())]);
             // The documented path for paginated threads: full-history hydration is deprecated (fixtures README observation 17).
@@ -251,24 +258,21 @@ impl CodexSession {
             if self.options.require_resume {
                 return Err(error);
             }
-            // A resume that fails falls back to a FRESH thread rather than failing the session (§4.5). T3 decides this with an English-substring
-            // matcher over the error message; that matcher was never exercised on this CLI (fixtures README observation 17) and the brief forbids
-            // copying it, so the fallback is unconditional and the user is told. `runtime.error`, NOT a warning: a warning renders tone `info` and
-            // this row got buried among the host's bubblewrap notices while the user believed they had reopened their conversation (E2E E5/E19).
-            // Losing the conversation is the loudest thing this adapter can say short of refusing, and refusing is the host's call, since the usual
-            // cause is another LIVE session still holding that provider thread.
+            // A failed resume falls back to a FRESH thread whatever the error says: no message is known to mark it (fixtures README observation 17).
+            // `runtime.error`, not a warning, which would read as info. Usual cause: another LIVE session holds the thread. Told only once the new
+            // thread exists: a dead app-server fails the start instead.
             let mut payload = RuntimeErrorPayload::new(
                 "Could not resume this Codex conversation — a NEW, empty one was started instead. The old conversation may still be open in another tab.",
                 RuntimeErrorClass::ProviderError,
             );
-            payload.detail = Some(describe_error(&error).into());
-            self.emit(RuntimeEventDraft::new(RuntimeEventBody::RuntimeError(payload)));
+            payload.detail = Some(error.message().into());
+            lost_conversation = Some(RuntimeEventDraft::new(RuntimeEventBody::RuntimeError(payload)));
         }
 
         let started = self.request_on(&peer, "thread/start", self.thread_params([]).into(), AGENT_HOST_DEADLINES.session_open_ms).await;
         let started = started.map_err(|error| {
             // Codex names the server whose settings it refused (`… in \`mcp_servers.<name>\``): say what Orquester sent it for, and what to look at.
-            let detail = describe_error(&error);
+            let detail = error.message().to_owned();
             if !detail.contains("mcp_servers.") {
                 return error;
             }
@@ -277,9 +281,12 @@ impl CodexSession {
                 "Codex refused the MCP settings Orquester sent for this chat ({detail}). Orquester switches off, in its chats, MCP servers that point at Orquester; check that server's definition in your Codex config (or the project's .codex/config.toml), then send your message again."
             ))
         })?;
+        if let Some(lost) = lost_conversation {
+            self.emit(lost);
+        }
         self.adopt_thread(&started)?;
-        // A new thread has no goal and sends no snapshot, so whatever goal the fold still shows is gone, or, on an account switch, carried (goals
-        // §6.2.2).
+        // A new thread has no goal and sends no snapshot, so whatever goal
+        // the fold still shows is gone, or, on an account switch, carried.
         self.emit_goal(self.goals.fresh_thread());
         self.maybe_carry_goal();
         self.release_goal_waiters(false);

@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 rt.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 async-trait.workspace = true
 indexmap.workspace = true
 yaml-js.workspace = true

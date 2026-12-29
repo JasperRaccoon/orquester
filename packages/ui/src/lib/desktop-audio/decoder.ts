@@ -1,4 +1,4 @@
-// Opus → Float32 planar (spec §8.2, §8.3). WebCodecs `AudioDecoder` where it supports Opus;
+// Opus → Float32 planar. WebCodecs `AudioDecoder` where it supports Opus;
 // otherwise a WASM `opus-decoder` Worker, whose bundle is fetched only when this path is taken.
 import type { DecoderSink, DesktopAudioDecoder, DesktopAudioDecoderKind } from "./controller.ts";
 import { desktopAudioSupported } from "./context.ts";

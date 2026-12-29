@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/remote/fs/paths.ts
 //!
-//! Host path ⇄ box path for the file features of box projects (spec §8.6, §8.7).
+//! Host path ⇄ box path for the file features of box projects.
 //!
 //! Every path that enters or leaves a file route is a host path (POSIX, absolute): the UI, the session records and every path-keyed
 //! store know only those. A box on Linux or macOS uses the very same paths; a Windows box puts them under a drive prefix
@@ -31,6 +31,13 @@ impl BoxPathApi {
             Self::Win32 => win32::join(parts),
         }
     }
+    /// `path.dirname(path)`.
+    pub fn dirname(self, path: &str) -> String {
+        match self {
+            Self::Posix => posix::dirname(path),
+            Self::Win32 => win32::dirname(path),
+        }
+    }
     /// `path.relative(from, to)`.
     pub fn relative(self, from: &str, to: &str) -> String {
         match self {
@@ -43,13 +50,6 @@ impl BoxPathApi {
         match self {
             Self::Posix => posix::is_absolute(path),
             Self::Win32 => win32::is_absolute(path),
-        }
-    }
-    /// `path.dirname(path)`.
-    pub fn dirname(self, path: &str) -> String {
-        match self {
-            Self::Posix => posix::dirname(path),
-            Self::Win32 => win32::dirname(path),
         }
     }
     /// `path.basename(path)`.
@@ -111,11 +111,6 @@ impl BoxPaths {
         let mut parts = vec![box_dir];
         parts.extend(segments.iter().map(AsRef::as_ref));
         self.api.join(&parts)
-    }
-
-    /// The box directory holding `box_path`.
-    pub fn dirname(&self, box_path: &str) -> String {
-        self.api.dirname(box_path)
     }
 }
 

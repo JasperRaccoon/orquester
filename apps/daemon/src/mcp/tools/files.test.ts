@@ -8,6 +8,7 @@ import { boxPathMapFor, hostToBoxPath } from "@orquester/api";
 import { FsSandboxError } from "@orquester/config/fs";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { AnyOrquesterTool, CallContext, ThreadCaller } from "../catalog/contract.ts";
+import { externalContext, testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { DEFAULT_READ_BYTES,FsTools,MAX_READ_BYTES } from "../fs-tools.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -26,7 +27,7 @@ interface Ctx { api: FsApi; caller: CallContext["caller"] }
 
 /** `read_file` as the executor runs it: arguments parsed (defaults applied), then `run`. */
 async function call(ctx: Ctx, args: Record<string, unknown>): Promise<Record<string, any>> {
-  return (await readFile.run(z.object(readFile.input).strict().parse(args), { api: ctx.api, signal: new AbortController().signal, now: () => 0, caller: ctx.caller, turn: { interactionMode: "default", provenance: (_o, t) => t } })) as Record<string, any>;
+  return (await readFile.run(z.object(readFile.input).strict().parse(args), { ...externalContext(ctx), caller: ctx.caller })) as Record<string, any>;
 }
 
 async function harness(t: { after: (fn: () => Promise<void>) => void }) {
@@ -66,6 +67,16 @@ test("read_file on a directory lists it (list_files' successor) inside one resul
   assert.ok(entries.length > 0 && entries.length < names.length, `${entries.length} entries kept`);
   assert.deepEqual(entries.map((e) => e.name), names.slice(0, entries.length));
   assert.ok(bytes(r) <= 60_000, `${bytes(r)} bytes`);
+});
+
+test("read_file on a directory: the listing's other fields count against the one result too, whatever the length of the names", async (t) => {
+  const { ctx } = await harness(t);
+  for (let length = 85; length <= 130; length += 1) {
+    const entries = Array.from({ length: 500 }, () => ({ name: "n".repeat(length), kind: "file" as const, size: 0 }));
+    ctx.api.listDirectory = async (path) => ({ path, entries, truncated: false });
+    const r = await call(ctx, { path: "acme" });
+    assert.ok(bytes(r) <= 60_000 && bytes(r) > 59_000, `names of ${length}: ${bytes(r)} bytes`);
+  }
 });
 
 test("read_file shortens a default window that would not fit one result, and paging from nextOffset reads the file exactly", async (t) => {
@@ -113,12 +124,10 @@ test("read_file never splits a character: nextOffset is where the page's text en
   assert.deepEqual([small.text, small.nextOffset], ["語語語", 12]);
 });
 
-// ---- Unified MCP Task 9: chat callers read inside project directories only (§5.1 ruling S6) ----
+// ---- Unified MCP: chat callers read inside project directories only ----
 
-const chatCaller = (sandbox: string, over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-  kind: "thread", threadId: "me", title: "Me", projectPath: join(sandbox, "acme", "api"), workspace: "acme", cwd: join(sandbox, "acme", "api"), agentId: "claude", callId: "call-1",
-  runtimeMode: "auto", planning: false, workflowOwned: false, exchange: null, ...over
-});
+const chatCaller = (sandbox: string, over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ projectPath: join(sandbox, "acme", "api"), workspace: "acme", cwd: join(sandbox, "acme", "api"), runtimeMode: "auto", ...over });
 
 /** One read_file call through the executor (the gate, then run), files-git on, no approval port. */
 async function chatRead(api: FsApi, caller: ThreadCaller, args: Record<string, unknown>): Promise<CallToolResult> {
@@ -196,5 +205,5 @@ test("read_file for an external caller keeps the sandbox rule only: relative to 
   assert.equal((await call(ctx, { path: "root.txt" })).text, "at the sandbox root");
   await assert.rejects(call(ctx, { path: "../escape.txt" }), FsSandboxError);
   // Without the DaemonApi file reads (a bare double) the tool says so instead of reaching for the disk itself.
-  await assert.rejects(readFile.run({ path: "root.txt", offset: 0, maxBytes: 10 }, { api: new FakeDaemonApi(), signal: new AbortController().signal, now: () => 0, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_o, t2) => t2 } }), (e: { code: string }) => e.code === "UNAVAILABLE");
+  await assert.rejects(readFile.run({ path: "root.txt", offset: 0, maxBytes: 10 }, externalContext({ api: new FakeDaemonApi() })), (e: { code: string }) => e.code === "UNAVAILABLE");
 });

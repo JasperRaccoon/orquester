@@ -1,10 +1,11 @@
-import type { KnowledgeEntryMeta, KnowledgeEntrySource } from "@orquester/api";
+import { oneLine, type KnowledgeEntryMeta, type KnowledgeEntrySource } from "@orquester/api";
 import { KNOWLEDGE_ENTRY_FRONTMATTER_KEYS, knowledgeEntryFrontmatterSchema } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { parseDocument, stringify } from "yaml";
 
 /**
  * `entries/<entryId>.md`: `---`, the YAML frontmatter, `---`, then the verbatim body. The
- * frontmatter is a flat mapping (spec "Storage"); unknown keys are returned in `extra` and written
+ * frontmatter is a flat mapping; unknown keys are returned in `extra` and written
  * back after the known ones.
  */
 export interface ParsedEntryFile {
@@ -20,14 +21,10 @@ export interface ParsedEntryFile {
 
 const SAVED_BY: readonly string[] = ["agent", "user"] satisfies readonly KnowledgeEntrySource["by"][];
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** `meta.savedFrom` over the stored mapping (if kept in `extra`): its unknown keys and an unknown `by` survive. */
 function savedFromFrontmatter(source: KnowledgeEntrySource, stored: unknown): Record<string, unknown> {
   const known: Record<string, unknown> = source.sessionId ? { by: source.by, sessionId: source.sessionId } : { by: source.by };
-  if (!isPlainRecord(stored)) return known;
+  if (!isRecord(stored)) return known;
   const by = typeof stored.by === "string" && !SAVED_BY.includes(stored.by) ? stored.by : source.by;
   return { ...stored, ...known, by };
 }
@@ -71,7 +68,7 @@ export function parseEntryFile(text: string, expectedId: string): ParsedEntryFil
   const doc = parseDocument(yamlText, { uniqueKeys: true, prettyErrors: false });
   if (doc.errors.length > 0) throw new Error(`frontmatter is not valid YAML (${doc.errors[0]!.message.split("\n")[0]})`);
   const raw: unknown = doc.toJS();
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("frontmatter is not a mapping");
+  if (!isRecord(raw)) throw new Error("frontmatter is not a mapping");
   const parsed = knowledgeEntryFrontmatterSchema.safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -109,7 +106,7 @@ export function parseEntryFile(text: string, expectedId: string): ParsedEntryFil
   );
   const storedSavedFrom = (raw as Record<string, unknown>).savedFrom;
   if (
-    isPlainRecord(storedSavedFrom) &&
+    isRecord(storedSavedFrom) &&
     (by !== savedFrom.by || Object.keys(storedSavedFrom).some((key) => key !== "by" && key !== "sessionId"))
   ) {
     extra.savedFrom = storedSavedFrom;
@@ -128,7 +125,7 @@ export function renderMykgInput(meta: Pick<KnowledgeEntryMeta, "author" | "handl
   if (meta.kind.trim()) parts.push(meta.kind.trim());
   if (meta.postedAt?.trim()) parts.push(meta.postedAt.trim());
   const header = parts.join(" · ");
-  const title = meta.title.replace(/\s+/g, " ").trim();
+  const title = oneLine(meta.title);
   const sections = [header, title ? `# ${title}` : "", body.replace(/\s+$/, "")].filter((part) => part.length > 0);
   return `${sections.join("\n\n")}\n`;
 }

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/gates/parking.ts
 //!
-//! Parked runs (spec 2026-11-10 §6.2). A run is PARKED when every block it has in flight waits on a gate, a timer, or a child run that is
+//! Parked runs. A run is PARKED when every block it has in flight waits on a gate, a timer, or a child run that is
 //! itself parked (so it propagates up through sub-workflows). Gate and Wait blocks count as waiting for their whole life in flight (they
 //! do nothing else), so a run never flickers out of parked while one of them starts or ends.
 //!
@@ -14,13 +14,12 @@
 //!   the workflow).
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::WorkflowNodeType;
-use orq_workflows_1::workflows::contracts::{Clock, PersistedRun, WaitingOn, WorkflowLogger};
-use orq_workflows_2::workflows::run_context::sleep_until;
+use orq_workflows_1::workflows::contracts::{Clock, PersistedRun, WaitingOn};
+use orq_workflows_2::workflows::run_context::{root_run, sleep_until};
 use rt::abort::{AbortController, AbortSignal};
 use rt::date::{self, Date};
 use rt::{Deferred, Promise, num};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 
 /// One active run, as parking sees it (the engine's `ActiveRun` implements it). Two are the same run when `Rc::ptr_eq` says so.
@@ -37,7 +36,6 @@ pub trait ParkingRun {
 /// What parking needs of its engine, whose runs are `R`. The engine owns the parking: an implementation holds the engine weakly.
 pub trait ParkingDeps<R: ParkingRun> {
     fn clock(&self) -> Rc<dyn Clock>;
-    fn logger(&self) -> Rc<dyn WorkflowLogger>;
     fn max_concurrent_runs(&self) -> i64;
     fn get(&self, run_id: &str) -> Option<Rc<R>>;
     fn all(&self) -> Vec<Rc<R>>;
@@ -102,15 +100,7 @@ impl<R: ParkingRun + 'static> Parking<R> {
     }
 
     fn root_of(&self, r: &Rc<R>) -> Rc<R> {
-        let mut cursor = r.clone();
-        let mut seen = HashSet::from([id_of(r)]);
-        while let Some(parent) = self.parent_of(&cursor) {
-            if !seen.insert(id_of(&parent)) {
-                break;
-            }
-            cursor = parent;
-        }
-        cursor
+        root_run(r, id_of, |run| self.parent_of(run))
     }
 
     /// Whether the top-level runs that count toward the cap now, `root` left out, fill it.

@@ -55,7 +55,6 @@ fn harness_at(now: Option<Rc<dyn Fn() -> Date>>) -> Harness {
         }),
         control_changed: Rc::new(move |_| changed.control_changes.set(changed.control_changes.get() + 1)),
         action_logged: Rc::new(move |payload| logged.logged.borrow_mut().push(payload)),
-        idle_close_ms: None,
         now,
         logger: Some(rt::console::silent()),
     });
@@ -116,6 +115,9 @@ async fn an_action_is_checked_before_anything_runs() {
         json!({ "action": "key", "keys": "Return", "repeat": 21 }),
         // What only the engine knew: no such key, a C1 control character.
         json!({ "action": "key", "keys": "ctrl+bogus" }),
+        // Names every JavaScript object has are no keys either.
+        json!({ "action": "key", "keys": "constructor" }),
+        json!({ "action": "key", "keys": "toString" }),
         json!({ "action": "type", "text": "next\u{85}line" }),
         json!({ "action": "click", "actor": { "kind": "chat", "threadId": "t1", "label": "" } }),
     ] {

@@ -24,7 +24,7 @@ const rejects = (fn: () => unknown): void => {
   assert.fail("expected a rejection");
 };
 
-describe("command validation (§4.1 bounds)", () => {
+describe("command validation (bounds)", () => {
   it("requires a commandId", () => {
     rejects(() => requireCommandId({}));
     assert.equal(requireCommandId({ commandId: "abc" }), "abc");
@@ -81,7 +81,7 @@ describe("command validation (§4.1 bounds)", () => {
     );
   });
 
-  it("strips a client-supplied path: a command's ref is a reference and nothing else (§6.3)", () => {
+  it("strips a client-supplied path: a command's ref is a reference and nothing else", () => {
     const [file] = parseAttachments([
       { type: "file", id: "a", name: "q3.xlsx", sizeBytes: 10, path: "/etc/passwd" }
     ]);
@@ -100,7 +100,7 @@ describe("command validation (§4.1 bounds)", () => {
   });
 });
 
-describe("host-native slash commands (§4.6.5, §4.6.9)", () => {
+describe("host-native slash commands", () => {
   it("recognises exactly /compact with no attachments", () => {
     assert.equal(isHostNativeCompact({ text: "/compact" }), true);
     assert.equal(isHostNativeCompact({ text: "  /COMPACT  " }), true);
@@ -115,7 +115,7 @@ describe("host-native slash commands (§4.6.5, §4.6.9)", () => {
   });
 });
 
-describe("minimum CLI version gate (§3.2)", () => {
+describe("minimum CLI version gate", () => {
   it("enforces the minimum supported OpenCode CLI version", () => {
     assert.equal(checkMinimumVersion({ adapter: "opencode", version: "1.14.19" }).ok, true);
     assert.equal(checkMinimumVersion({ adapter: "opencode", version: "1.14.18" }).ok, false);
@@ -129,7 +129,7 @@ describe("minimum CLI version gate (§3.2)", () => {
   });
 });
 
-describe("create-time resume (§6.1)", () => {
+describe("create-time resume", () => {
   it("refuses a traversal-shaped or flag-shaped id", () => {
     assert.equal(isUsableConversationId("abc-123"), true);
     assert.equal(isUsableConversationId("a/b/c"), true);

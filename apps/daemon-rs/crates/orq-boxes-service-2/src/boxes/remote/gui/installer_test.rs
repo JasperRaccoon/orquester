@@ -109,13 +109,14 @@ impl BoxProcess for FakeProcess {
 #[derive(Clone)]
 struct Call {
     kind: Kind,
-    command: String,
     args: Vec<String>,
     proc: Rc<FakeProcess>,
 }
 
 struct State {
     desktop: bool,
+    /// Where the desktop is installed, voxl's x264 library is missing.
+    no_x264: bool,
     chrome: bool,
     /// CJK and emoji fonts are installed (most tests: yes, so their call lists stay short).
     fonts: bool,
@@ -166,19 +167,19 @@ impl FakeBox {
 
     fn exec(self: &Rc<Self>, options: BoxExecOptions) -> Rc<dyn BoxProcess> {
         let proc = FakeProcess::new();
-        let script = options.args.iter().position(|arg| arg == "-c").and_then(|at| options.args.get(at + 1)).cloned().unwrap_or_default();
-        let kind = if script.contains("os-id") {
+        let script = options.args.join("\n");
+        let kind = if script.contains("kv machine") {
             Kind::Probe
         } else if script.contains("google-chrome-stable") {
             Kind::BrowserInstall
         } else if script.contains("fonts-noto-cjk") {
             Kind::FontsInstall
-        } else if script.contains("tigervnc-standalone-server") {
+        } else if script.contains("Desktop packages are installed") {
             Kind::DesktopInstall
         } else {
             Kind::ChromeStart
         };
-        let call = Call { kind, command: options.command, args: options.args, proc: proc.clone() };
+        let call = Call { kind, args: options.args, proc: proc.clone() };
         self.calls.borrow_mut().push(call.clone());
         if let Some(signal) = options.signal {
             let proc = proc.clone();
@@ -237,9 +238,6 @@ impl State {
     fn probe(&self, script: &str) -> String {
         let flag = |on: bool| if on { 1 } else { 0 };
         let mut lines = vec![
-            "os-id=ubuntu".to_string(),
-            "os-like=debian".into(),
-            "os-version=24.04".into(),
             format!("machine={}", self.machine),
             format!("uid={}", self.uid),
             format!("sudo={}", flag(self.sudo)),
@@ -262,6 +260,7 @@ impl State {
                 format!("mesa={}", flag(self.desktop)),
                 "machine-id=1".into(),
                 format!("fonts={}", flag(self.desktop)),
+                format!("lib:libx264.so.164={}", flag(!self.no_x264)),
             ]);
             if self.desktop {
                 lines.extend(
@@ -299,6 +298,7 @@ fn fake_box(sys: BoxSysInfoOverrides) -> Rc<FakeBox> {
         link: local_box_connection(LocalBoxConnectionOptions { box_id: Some("box1".into()), sys, ..Default::default() }),
         state: RefCell::new(State {
             desktop: false,
+            no_x264: false,
             chrome: false,
             fonts: true,
             uid: 0,
@@ -350,7 +350,6 @@ fn rejects_gui<T: std::fmt::Debug>(result: Result<T>, pattern: &Regex) -> BoxGui
 fn chrome_runtime(no_sandbox: bool) -> BoxBrowserRuntime {
     BoxBrowserRuntime {
         chromium_path: "/opt/google/chrome/chrome".into(),
-        version: Some("Google Chrome 156.0.8078.47".into()),
         no_sandbox,
     }
 }
@@ -391,7 +390,7 @@ async fn ensure_desktop_installs_once_and_is_memoized() {
     assert_eq!(status.install_hint, None);
     assert_eq!(status.installs_on_open, None, "nothing left to install");
     assert_eq!(fake.count(Kind::DesktopInstall), 1);
-    assert_eq!(fake.find(Kind::DesktopInstall).command, "/bin/sh", "root runs the script directly");
+    assert_ne!(fake.find(Kind::DesktopInstall).args[1], sudo_runner_script(), "root runs the script directly");
     assert!(lines.borrow().iter().any(|line| line == "Desktop packages are installed."), "{:?}", lines.borrow());
     let calls_before_memo = fake.calls.borrow().len();
     fake.state.borrow_mut().desktop = false;
@@ -454,12 +453,11 @@ async fn a_sudoer_installs_through_sudo() {
     let installer = installer();
     installer.ensure_desktop(fake.connection(), Default::default()).await.unwrap();
     let install = fake.find(Kind::DesktopInstall);
-    assert_eq!(install.command, "sudo");
-    assert_eq!(install.args[..3], ["-n", "/bin/sh", "-c"]);
+    assert_eq!(install.args[1], sudo_runner_script());
     let runtime = installer.ensure_browser(fake.connection(), Default::default()).await.unwrap();
     assert_eq!(runtime, chrome_runtime(false));
     for call in fake.calls.borrow().iter().filter(|call| matches!(call.kind, Kind::Probe | Kind::ChromeStart)) {
-        assert_eq!(call.command, "/bin/sh");
+        assert_ne!(call.args[1], sudo_runner_script());
     }
     assert_eq!(fake.find(Kind::ChromeStart).args.last().unwrap(), "1", "a normal user tries the sandbox");
 }
@@ -614,6 +612,22 @@ async fn a_command_past_its_deadline_is_refused() {
     // The timer, and the fake's own exit: the install command keeps its documented 15 minute deadline.
     assert!((900_000.0..=900_010.0).contains(&waited), "{waited}");
     assert!(install.proc.killed(), "the deadline stops the running install");
+}
+
+/// a desktop that already works is not refused when adding optional packages fails or takes too long
+#[rt::test(paused)]
+async fn a_working_desktop_is_not_refused() {
+    let fake = root_box();
+    fake.state.borrow_mut().desktop = true;
+    fake.state.borrow_mut().no_x264 = true;
+    fake.answer_with(Kind::DesktopInstall, Answer { stdout: "E: Unable to fetch some archives\n", code: 100, hang: false });
+    fake.answer_with(Kind::DesktopInstall, HANG);
+    let installer = installer();
+    assert!(installer.ensure_desktop(fake.connection(), Default::default()).await.unwrap().available);
+
+    installer.forget("box1");
+    assert!(installer.ensure_desktop(fake.connection(), Default::default()).await.unwrap().available);
+    assert_eq!(fake.count(Kind::DesktopInstall), 2);
 }
 
 /// a disconnected box is refused before anything runs

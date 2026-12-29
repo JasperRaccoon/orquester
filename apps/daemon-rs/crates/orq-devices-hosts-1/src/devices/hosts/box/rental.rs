@@ -100,38 +100,17 @@ pub fn device_host_spend(records: &[Rc<StoredBox>], now: i64) -> DeviceHostSpend
     spend
 }
 
-/// The `spend` of [`rental_needs_approval`]: the USD already spent or committed. A [`DeviceHostSpend`] counts its month and what is
-/// committed.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct RentalSpent(pub f64);
-impl From<f64> for RentalSpent {
-    fn from(usd: f64) -> Self {
-        Self(usd)
-    }
-}
-impl From<DeviceHostSpend> for RentalSpent {
-    fn from(spend: DeviceHostSpend) -> Self {
-        Self(spend.month_usd + spend.committed_usd)
-    }
-}
-impl From<&DeviceHostSpend> for RentalSpent {
-    fn from(spend: &DeviceHostSpend) -> Self {
-        (*spend).into()
-    }
-}
-
 /// The owner's standing approval covers a rental when "Rent device hosts without asking" (`pool.rent_without_asking`) is on, the
 /// price is known, and this month's device-host spending, plus what running hosts are committed to, plus the new host's whole
 /// lifetime stays within `pool.monthly_cap_usd`. Otherwise the requesting chat needs a `spend` card. Reads `hourly_usd` and
 /// `lifetime_minutes` of `spec`.
-pub fn rental_needs_approval(settings: &DevicesSettings, spec: &DeviceHostRentalSpec, spend: impl Into<RentalSpent>) -> bool {
+pub fn rental_needs_approval(settings: &DevicesSettings, spec: &DeviceHostRentalSpec, spend: &DeviceHostSpend) -> bool {
     if !settings.pool.rent_without_asking {
         return true;
     }
     let Some(hourly_usd) = spec.hourly_usd else { return true };
-    let RentalSpent(spent) = spend.into();
     let worst_case = hourly_usd * spec.lifetime_minutes as f64 / 60.0;
-    spent + worst_case > settings.pool.monthly_cap_usd + 1e-9
+    spend.month_usd + spend.committed_usd + worst_case > settings.pool.monthly_cap_usd + 1e-9
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 /**
  * `<orquester-agent-chat>`: one agent-chat thread, rendered by Orquester's own
- * chat GUI from the frames a host hands it (design
- * `docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md` §5.4).
+ * chat GUI from the frames a host
+ * hands it.
  *
  * The class is built when `define` runs, never at import, so loading the
  * bundle touches no DOM global. Each element owns an open shadow root, its
@@ -16,6 +16,8 @@ import { createRoot, type Root } from "react-dom/client";
 import type { AgentChatStreamFrame } from "@orquester/api/agent-chat";
 
 import type { ChatHost } from "../../../../packages/ui/src/components/agent-chat/chat-host";
+import { CLIENT_BUILD } from "../../../../packages/ui/src/lib/connection/client-info";
+import { randomId } from "../../../../packages/ui/src/lib/random-id";
 
 import { EmbedChat, type EmbedCommandRequest } from "./EmbedChat";
 import { EmbedSettings, loadersOf, modeOf, schemeOf, type EmbedSettingsState } from "./settings";
@@ -30,12 +32,6 @@ import type {
   EmbedResyncDetail,
   EmbedStaleDetail
 } from "./types";
-
-declare const __ORQUESTER_BUILD__: string | undefined;
-
-/** The Orquester build this bundle was made from (`orquester-stale`'s `detail.build`). */
-export const EMBED_BUILD: string =
-  typeof __ORQUESTER_BUILD__ === "string" && __ORQUESTER_BUILD__ ? __ORQUESTER_BUILD__ : "unknown";
 
 /** The element's public surface, as a host types it. */
 export interface OrquesterAgentChatElement extends HTMLElement {
@@ -58,12 +54,6 @@ const HOST_CSS = `
 `;
 
 const OBSERVED = ["mode", "scheme", "workspace-root"] as const;
-
-function newCommandId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `cmd-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-}
 
 /** Every connected element of this bundle: who hears that a lazy chunk failed. */
 const connected = new Set<HTMLElement>();
@@ -94,7 +84,7 @@ function listenForStaleChunks(): void {
     const payload = (event as Event & { payload?: unknown }).payload;
     const message = payload instanceof Error ? payload.message : typeof payload === "string" ? payload : "";
     if (message.includes("://") && !message.includes(base)) return;
-    for (const element of connected) fire<EmbedStaleDetail>(element, "orquester-stale", { build: EMBED_BUILD });
+    for (const element of connected) fire<EmbedStaleDetail>(element, "orquester-stale", { build: CLIENT_BUILD });
   });
 }
 
@@ -243,7 +233,7 @@ export function createEmbedElementClass(): CustomElementConstructor {
     readonly #command = (request: EmbedCommandRequest): void => {
       const sessionId = this.#thread.getView().sessionId;
       if (sessionId === null) return;
-      const commandId = newCommandId();
+      const commandId = randomId("cmd");
       let detail: EmbedCommandDetail;
       switch (request.command) {
         case "answer":

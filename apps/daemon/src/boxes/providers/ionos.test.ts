@@ -269,3 +269,13 @@ test("listManaged: VDCs named orq-<boxId>, with their server's state; one withou
   ]);
   assert.equal(replay.pending().length, 0);
 });
+
+test("listManaged: a data center deleted during the listing is left out", async (t) => {
+  const replay = replayFetch([
+    { method: "GET", url: `${API}/datacenters?depth=1&offset=0&limit=100`, body: fixture("ionos", "datacenters") },
+    { method: "GET", url: `${API}/datacenters/${DC}/servers?depth=1&offset=0&limit=100`, body: fixture("ionos", "servers-in-datacenter") },
+    { method: "GET", url: `${API}/datacenters/${DC2}/servers?depth=1&offset=0&limit=100`, status: 404, body: fixture("ionos", "error-not-found") }
+  ]);
+  const managed = await ionosAdapter.listManaged(credentials, replayOptions(t, replay));
+  assert.deepEqual(managed.map((instance) => instance.ref.datacenterId), [DC]);
+});

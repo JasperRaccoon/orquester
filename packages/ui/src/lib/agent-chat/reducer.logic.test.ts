@@ -49,7 +49,7 @@ describe("applyFrame — snapshots", () => {
       "a new request recycling the id must still be answerable");
   });
 
-  it("adopts the snapshot's goal, validated, and reads a missing one as none (goals §4.4)", () => {
+  it("adopts the snapshot's goal, validated, and reads a missing one as none", () => {
     const goal = {
       objective: "Make CI green",
       status: "active" as const,

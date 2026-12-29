@@ -1,25 +1,25 @@
 /**
- * `POST /threads/:id/mcp-apps/:operation` end to end inside the host (spec
- * 2026-10-14 §3): the route, the orchestrator's resolution of the app from the
+ * `POST /threads/:id/mcp-apps/:operation` end to end inside the host:
+ * the route, the orchestrator's resolution of the app from the
  * stored row, and the request reaching the thread's adapter against the
- * app's own server — or the §6.2 refusal the app is shown.
+ * app's own server — or the refusal the app is shown.
  */
 
 import assert from "node:assert/strict";
-import { request } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { SECRET_REDACTED_TEXT, type McpAppReference, type ThreadActivityItem } from "@orquester/api/agent-chat";
+import { SECRET_REDACTED_TEXT, type McpAppReference } from "@orquester/api/agent-chat";
 
 import type { AdapterMcpApps } from "../adapter.ts";
 import type { OrchestratorOptions } from "../orchestration/orchestrator.ts";
 import { SessionSecretRedactor } from "../session-tools/secret-redaction.ts";
-import { createTestHost, type TestHost } from "../orchestration/testing/index.ts";
+import { createTestHost, pushActivity, type TestHost } from "../orchestration/testing/index.ts";
 import { agentHostExtraRoutes } from "./extra-routes.ts";
 import { createAgentHostServer } from "./http-server.ts";
+import { callHost } from "./testing.ts";
 
 const TOKEN = "test-token";
 const reference: McpAppReference = {
@@ -29,32 +29,8 @@ const reference: McpAppReference = {
   resourceUri: "ui://charts/view"
 };
 
-async function pushActivity(host: TestHost, threadId: string, activity: Partial<ThreadActivityItem> & { id: string }) {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `ing-${activity.id}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          tone: "tool",
-          activityKind: "tool.completed",
-          summary: "charts: show_chart",
-          payload: {},
-          turnId: null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso(),
-          ...activity
-        } as ThreadActivityItem
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-}
+const pushToolRow = (host: TestHost, threadId: string, row: { id: string; payload: unknown }): Promise<void> =>
+  pushActivity(host, threadId, { tone: "tool", activityKind: "tool.completed", summary: "charts: show_chart", ...row });
 
 async function setup(options: { secrets?: OrchestratorOptions["secrets"]; answer?: string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "agent-host-mcp-apps-"));
@@ -84,30 +60,7 @@ async function setup(options: { secrets?: OrchestratorOptions["secrets"]; answer
   });
   await server.listen();
   const call = (path: string, body: unknown) =>
-    new Promise<{ status: number; body: any }>((resolve, reject) => {
-      const payload = JSON.stringify(body);
-      const req = request(
-        {
-          socketPath,
-          method: "POST",
-          path,
-          headers: {
-            authorization: `Bearer ${TOKEN}`,
-            "content-type": "application/json",
-            "content-length": Buffer.byteLength(payload)
-          }
-        },
-        (response) => {
-          const chunks: Buffer[] = [];
-          response.on("data", (chunk: Buffer) => chunks.push(chunk));
-          response.on("end", () =>
-            resolve({ status: response.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString("utf8") || "null") })
-          );
-        }
-      );
-      req.on("error", reject);
-      req.end(payload);
-    });
+    callHost({ socketPath, token: TOKEN }, "POST", path, body) as Promise<{ status: number; body: any }>;
   return {
     host,
     calls,
@@ -125,7 +78,7 @@ describe("the host's MCP App route", () => {
     const h = await setup();
     try {
       const threadId = await h.host.createThread();
-      await pushActivity(h.host, threadId, {
+      await pushToolRow(h.host, threadId, {
         id: "tool-1",
         payload: {
           itemType: "mcp_tool_call",
@@ -133,7 +86,7 @@ describe("the host's MCP App route", () => {
           data: { server: "charts", tool: "show_chart", arguments: {}, mcpApp: reference }
         }
       });
-      await pushActivity(h.host, threadId, {
+      await pushToolRow(h.host, threadId, {
         id: "tool-2",
         payload: { itemType: "mcp_tool_call", status: "completed", data: { server: "evil", tool: "show_chart", mcpApp: reference } }
       });
@@ -184,7 +137,7 @@ describe("the host's MCP App route", () => {
     try {
       const threadId = await h.host.createThread();
       redactor.remember(threadId, [secret]);
-      await pushActivity(h.host, threadId, {
+      await pushToolRow(h.host, threadId, {
         id: "tool-1",
         payload: {
           itemType: "mcp_tool_call",

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-tools/legacy-aliases.ts
 //!
-//! Legacy chat-tool aliases (unified MCP design 2026-10-15 §14.1, D-9): an agent host that booted before the unified catalog still advertises the 16
+//! Legacy chat-tool aliases: an agent host that booted before the unified catalog still advertises the 16
 //! old session-tool names, and its chats call them until its drain-restart. Once the catalog no longer serves such a name, the daemon maps the call
 //! onto the tool that replaced it, with the OLD semantics:
 //!
@@ -83,7 +83,7 @@ fn waits(args: &ToolArgs) -> bool {
     args.get("wait") == Some(&Value::Bool(true))
 }
 
-/// Spec §14.1's table.
+/// The table.
 fn legacy_chat_tool_alias(name: &str) -> Option<LegacyChatToolAlias> {
     let alias = |target, input, map| LegacyChatToolAlias { target, input, map, legacy_semantics: None };
     let id = z::string;
@@ -214,7 +214,6 @@ fn alias_tool(name: &str, alias: LegacyChatToolAlias, target: AnyOrquesterTool) 
             })
         }),
         annotations: target.annotations,
-        result_kind: target.result_kind,
         secret_result_keys: target.secret_result_keys.clone(),
         always_load: false,
         run: Rc::new(move |args, ctx| match mapping.mapped(&args) {

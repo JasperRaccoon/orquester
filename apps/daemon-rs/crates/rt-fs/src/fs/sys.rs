@@ -2,7 +2,7 @@
 use super::types::{FileTime, Kind, StatFs, Stats};
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::mem::MaybeUninit;
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
@@ -65,19 +65,11 @@ pub fn write(fd: RawFd, buf: &[u8], position: Option<i64>) -> Sys<usize> {
 pub fn fsync(fd: RawFd) -> Sys<()> {
     check(unsafe { libc::fsync(fd) }).map(drop)
 }
-#[cfg(not(target_os = "macos"))]
-pub fn fdatasync(fd: RawFd) -> Sys<()> {
-    check(unsafe { libc::fdatasync(fd) }).map(drop)
-}
 /// macOS's own `fsync` leaves the data in the drive's cache.
 #[cfg(target_os = "macos")]
 pub fn fsync(fd: RawFd) -> Sys<()> {
     let full = |how| check(unsafe { libc::fcntl(fd, how) });
     full(libc::F_FULLFSYNC).or_else(|_| full(libc::F_BARRIERFSYNC)).or_else(|_| check(unsafe { libc::fsync(fd) })).map(drop)
-}
-#[cfg(target_os = "macos")]
-pub fn fdatasync(fd: RawFd) -> Sys<()> {
-    fsync(fd)
 }
 pub fn ftruncate(fd: RawFd, len: i64) -> Sys<()> {
     check(unsafe { libc::ftruncate(fd, len) }).map(drop)
@@ -85,7 +77,8 @@ pub fn ftruncate(fd: RawFd, len: i64) -> Sys<()> {
 pub fn fchmod(fd: RawFd, mode: i64) -> Sys<()> {
     check(unsafe { libc::fchmod(fd, mode as libc::mode_t) }).map(drop)
 }
-pub fn fchown(fd: RawFd, uid: i64, gid: i64) -> Sys<()> {
+#[cfg(target_os = "macos")]
+fn fchown(fd: RawFd, uid: i64, gid: i64) -> Sys<()> {
     check(unsafe { libc::fchown(fd, uid as libc::uid_t, gid as libc::gid_t) }).map(drop)
 }
 
@@ -168,10 +161,6 @@ pub fn statfs(path: &OsStr) -> Sys<StatFs> {
     Ok(StatFs {
         type_: s.f_type.into(),
         bsize: s.f_bsize.into(),
-        #[cfg(target_os = "linux")]
-        frsize: s.f_frsize,
-        #[cfg(target_os = "macos")]
-        frsize: s.f_bsize.into(),
         blocks: s.f_blocks as i64,
         bfree: s.f_bfree as i64,
         bavail: s.f_bavail as i64,
@@ -211,9 +200,6 @@ pub fn realpath(path: &OsStr) -> Sys<OsString> {
 pub fn chmod(path: &OsStr, mode: i64) -> Sys<()> {
     check(unsafe { libc::chmod(c(path)?.as_ptr(), mode as libc::mode_t) }).map(drop)
 }
-pub fn chown(path: &OsStr, uid: i64, gid: i64) -> Sys<()> {
-    check(unsafe { libc::chown(c(path)?.as_ptr(), uid as libc::uid_t, gid as libc::gid_t) }).map(drop)
-}
 pub fn lchown(path: &OsStr, uid: i64, gid: i64) -> Sys<()> {
     check(unsafe { libc::lchown(c(path)?.as_ptr(), uid as libc::uid_t, gid as libc::gid_t) }).map(drop)
 }
@@ -243,10 +229,9 @@ fn timespec(time: FileTime) -> libc::timespec {
     }
     libc::timespec { tv_sec: sec, tv_nsec: nsec }
 }
-pub fn utimes(path: &OsStr, atime: FileTime, mtime: FileTime, follow: bool) -> Sys<()> {
+pub fn utimes(path: &OsStr, atime: FileTime, mtime: FileTime) -> Sys<()> {
     let times = [timespec(atime), timespec(mtime)];
-    let flags = if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW };
-    check(unsafe { libc::utimensat(libc::AT_FDCWD, c(path)?.as_ptr(), times.as_ptr(), flags) }).map(drop)
+    check(unsafe { libc::utimensat(libc::AT_FDCWD, c(path)?.as_ptr(), times.as_ptr(), 0) }).map(drop)
 }
 pub fn futimes(fd: RawFd, atime: FileTime, mtime: FileTime) -> Sys<()> {
     let times = [timespec(atime), timespec(mtime)];
@@ -336,23 +321,19 @@ pub fn scandir(path: &OsStr) -> Sys<Vec<(OsString, Kind)>> {
 
 /// `uv_fs_copyfile`.
 pub fn copy_file(src: &OsStr, dest: &OsStr, flags: i64) -> Sys<()> {
-    struct Fd(RawFd);
-    impl Drop for Fd {
-        fn drop(&mut self) {
-            let _ = close(self.0);
-        }
-    }
-    let from = Fd(open(src, libc::O_RDONLY, 0)?);
-    let stats = fstat(from.0)?;
+    // SAFETY, for both: a new descriptor, owned here alone.
+    let from = unsafe { OwnedFd::from_raw_fd(open(src, libc::O_RDONLY, 0)?) };
+    let stats = fstat(from.as_raw_fd())?;
     let exclusive = flags & super::constants::COPYFILE_EXCL != 0;
-    let to = Fd(open(dest, libc::O_WRONLY | libc::O_CREAT | if exclusive { libc::O_EXCL } else { 0 }, stats.mode)?);
+    let create = libc::O_WRONLY | libc::O_CREAT | if exclusive { libc::O_EXCL } else { 0 };
+    let to = unsafe { OwnedFd::from_raw_fd(open(dest, create, stats.mode)?) };
     let copy = || -> Sys<()> {
         if !exclusive {
-            let old = fstat(to.0)?;
+            let old = fstat(to.as_raw_fd())?;
             if old.dev == stats.dev && old.ino == stats.ino {
                 return Ok(());
             }
-            match ftruncate(to.0, 0) {
+            match ftruncate(to.as_raw_fd(), 0) {
                 Err(e) if e != libc::EINVAL => return Err(e),
                 _ => {}
             }
@@ -361,10 +342,10 @@ pub fn copy_file(src: &OsStr, dest: &OsStr, flags: i64) -> Sys<()> {
         #[cfg(target_os = "macos")]
         {
             let time = |t: super::types::StatTime| libc::timespec { tv_sec: t.ns().div_euclid(1_000_000_000), tv_nsec: t.ns().rem_euclid(1_000_000_000) };
-            check(unsafe { libc::futimens(to.0, [time(stats.atime), time(stats.mtime)].as_ptr()) })?;
-            let _ = fchown(to.0, stats.uid, stats.gid);
+            check(unsafe { libc::futimens(to.as_raw_fd(), [time(stats.atime), time(stats.mtime)].as_ptr()) })?;
+            let _ = fchown(to.as_raw_fd(), stats.uid, stats.gid);
         }
-        fchmod(to.0, stats.mode)?;
+        fchmod(to.as_raw_fd(), stats.mode)?;
         // libuv knows no clone on macOS.
         #[cfg(target_os = "macos")]
         if flags & super::constants::COPYFILE_FICLONE_FORCE != 0 {
@@ -374,13 +355,13 @@ pub fn copy_file(src: &OsStr, dest: &OsStr, flags: i64) -> Sys<()> {
         let clone = super::constants::COPYFILE_FICLONE | super::constants::COPYFILE_FICLONE_FORCE;
         #[cfg(target_os = "linux")]
         if flags & clone != 0 {
-            match check(unsafe { libc::ioctl(to.0, libc::FICLONE, from.0) }) {
+            match check(unsafe { libc::ioctl(to.as_raw_fd(), libc::FICLONE, from.as_raw_fd()) }) {
                 Ok(_) => return Ok(()),
                 Err(e) if flags & super::constants::COPYFILE_FICLONE_FORCE != 0 => return Err(e),
                 Err(_) => {}
             }
         }
-        send(from.0, to.0, stats.size)
+        send(from.as_raw_fd(), to.as_raw_fd(), stats.size)
     };
     let result = copy();
     if result.is_err() {

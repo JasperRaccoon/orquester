@@ -1,4 +1,4 @@
-// Desktop audio (spec §8.1): one ffmpeg per desktop captures the desktop's
+// Desktop audio: one ffmpeg per desktop captures the desktop's
 // PulseAudio `orq.monitor`, encodes 10 ms Opus frames into Ogg on stdout, and
 // the hub splits the pages into packets and fans each one out, framed with a
 // per-desktop `seq`, to every subscribed audio socket.
@@ -55,7 +55,6 @@ export interface DesktopAudioEncoderExit {
  * ffmpeg in a VM. `close` comes after stdout has ended, like a child's.
  */
 export interface DesktopAudioEncoderProcess {
-  readonly pid?: number | null;
   readonly stdout: Readable | null;
   readonly stderr: Readable | null;
   kill(signal?: NodeJS.Signals): boolean;
@@ -98,7 +97,7 @@ function frameDesktopAudioPacket(seq: number, opus: Buffer): Buffer {
   return packet;
 }
 
-/** ffmpeg arguments for one desktop's encoder (spec §8.1; measured ~21 ms sink → packet). */
+/** ffmpeg arguments for one desktop's encoder (measured ~21 ms sink → packet). */
 function desktopAudioFfmpegArgs(pulseSocketPath: string): string[] {
   return [
     "-hide_banner",
@@ -290,9 +289,10 @@ export class DesktopAudioHub {
         }
       }
     });
-    child.stdout!.on("data", (chunk: Buffer) => splitter.push(chunk));
-    child.stderr!.setEncoding("utf8");
-    child.stderr!.on("data", (text: string) => {
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.on("data", (chunk: Buffer) => splitter.push(chunk));
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (text: string) => {
       stderrTail = (stderrTail + text).slice(-STDERR_TAIL_BYTES);
     });
 

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Loader2, RotateCcw, Square } from "lucide-react";
 import type { AgentHostRestartBlocker } from "@orquester/api/agent-chat";
 import { useApi } from "../../context/orquester-context";
+import { errorText } from "../../lib/error-text";
 import { Badge, Notice, SettingsSection } from "../settings/primitives";
 import { Button, ConfirmDialog, Skeleton } from "../ui";
 import {
@@ -18,16 +19,10 @@ import {
 import { formatDuration } from "./system-format";
 import { useAgentHostStatus } from "./use-system-status";
 
-function failureText(error: unknown): string {
-  const message = (error as { serverMessage?: string | null } | null)?.serverMessage;
-  if (typeof message === "string" && message) return message;
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * Settings → Host status: the agent host, and the restart a deploy left pending. A pending
  * restart waits until no chat has a turn running or background work live, for at most the update
- * grace on a host that resumes the chats it interrupts (spec 2026-11-01 P1.4 R12–R14), and
+ * grace on a host that resumes the chats it interrupts, and
  * without limit on one that cannot. This says what it waits on, per chat, with a Stop for each
  * task, when it goes ahead anyway, and restarts at once on request.
  */
@@ -53,7 +48,7 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
     try {
       await action();
     } catch (error) {
-      setFailure(failureText(error));
+      setFailure(errorText(error));
     } finally {
       setStopping((current) => {
         const next = new Set(current);

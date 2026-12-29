@@ -3,27 +3,16 @@ use rt::{Error, Result};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::rc::Rc;
 
-/// `trustProxy` as a function.
-pub type TrustFn = Rc<dyn Fn(&str, usize) -> bool>;
+/// `trustProxy` as a function: whether an address is believed.
+pub(crate) type TrustFn = Rc<dyn Fn(&str) -> bool>;
 /// `Fastify({ trustProxy })`.
 #[derive(Clone, Default)]
 pub enum TrustProxy {
     /// `false`: `request.ip` is the peer.
     #[default]
     None,
-    /// `true`: everyone is trusted, so `request.ip` is the leftmost address.
-    All,
     /// Addresses, subnets and `loopback`, `linklocal`, `uniquelocal`, separated by commas.
     Subnets(String),
-    /// How many hops.
-    Hops(usize),
-    /// `(address, hop) => boolean`.
-    Fn(TrustFn),
-}
-impl From<bool> for TrustProxy {
-    fn from(on: bool) -> Self {
-        if on { Self::All } else { Self::None }
-    }
 }
 impl From<&str> for TrustProxy {
     fn from(list: &str) -> Self {
@@ -35,16 +24,10 @@ impl TrustProxy {
     pub(crate) fn compile(&self) -> Result<Option<TrustFn>> {
         Ok(Some(match self {
             Self::None => return Ok(None),
-            Self::All => Rc::new(|_, _| true),
-            Self::Hops(n) => {
-                let n = *n;
-                Rc::new(move |_, i| i < n)
-            }
-            Self::Fn(f) => f.clone(),
             Self::Subnets(list) if list.is_empty() => return Ok(None),
             Self::Subnets(list) => {
                 let subnets = compile(&list.split(',').map(rt::str16::trim).collect::<Vec<_>>())?;
-                Rc::new(move |addr, _| parse_ip(addr).is_some_and(|ip| subnets.iter().any(|(net, bits)| matches(ip, *net, *bits))))
+                Rc::new(move |addr| parse_ip(addr).is_some_and(|ip| subnets.iter().any(|(net, bits)| matches(ip, *net, *bits))))
             }
         }))
     }
@@ -123,7 +106,7 @@ fn notation(note: &str) -> Result<(IpAddr, u32)> {
     let (address, range) = note.rsplit_once('/').map_or((note, None), |(a, r)| (a, Some(r)));
     let mut ip = parse_ip(address).ok_or_else(|| Error::type_error(format!("invalid IP address: {address}")))?;
     if let (None, IpAddr::V6(v6)) = (range, ip) {
-        ip = mapped(v6).map_or(ip, IpAddr::V4);
+        ip = v6.to_ipv4_mapped().map_or(ip, IpAddr::V4);
     }
     let max = if ip.is_ipv6() { 128 } else { 32 };
     let bits = match range {
@@ -140,14 +123,10 @@ fn notation(note: &str) -> Result<(IpAddr, u32)> {
     };
     bits.filter(|b| (1..=max).contains(b)).map(|b| (ip, b)).ok_or_else(|| Error::type_error(format!("invalid range on address: {note}")))
 }
-/// `ip.isIPv4MappedAddress() ? ip.toIPv4Address()`.
-fn mapped(ip: Ipv6Addr) -> Option<Ipv4Addr> {
-    ip.to_ipv4_mapped()
-}
 fn matches(ip: IpAddr, net: IpAddr, bits: u32) -> bool {
     match (ip, net) {
         (IpAddr::V4(a), IpAddr::V4(n)) => prefix(u32::from(a) as u128, u32::from(n) as u128, 32, bits),
-        (IpAddr::V6(a), IpAddr::V4(n)) => mapped(a).is_some_and(|a| prefix(u32::from(a) as u128, u32::from(n) as u128, 32, bits)),
+        (IpAddr::V6(a), IpAddr::V4(n)) => a.to_ipv4_mapped().is_some_and(|a| prefix(u32::from(a) as u128, u32::from(n) as u128, 32, bits)),
         (IpAddr::V6(a), IpAddr::V6(n)) => prefix(a.into(), n.into(), 128, bits),
         (IpAddr::V4(a), IpAddr::V6(n)) => prefix(a.to_ipv6_mapped().into(), n.into(), 128, bits),
     }
@@ -168,7 +147,7 @@ pub(crate) fn forwarded(peer: Option<String>, header: Option<&str>) -> Vec<Optio
 pub(crate) fn all(peer: Option<String>, header: Option<&str>, trust: &TrustFn) -> Vec<Option<String>> {
     let mut addrs = forwarded(peer, header);
     let last = addrs.len() - 1;
-    if let Some(i) = (0..last).find(|i| !trust(addrs[*i].as_deref().unwrap_or(""), *i)) {
+    if let Some(i) = (0..last).find(|i| !trust(addrs[*i].as_deref().unwrap_or(""))) {
         addrs.truncate(i + 1);
     }
     addrs

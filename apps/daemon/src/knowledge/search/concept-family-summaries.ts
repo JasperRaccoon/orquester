@@ -1,5 +1,5 @@
 /**
- * Family names and summaries (quality round 5, `KnowledgeConceptDetail.family`): a concept family
+ * Family names and summaries (`KnowledgeConceptDetail.family`): a concept family
  * (`concept-families.ts`) is asked about once per member set — the question its concepts answer
  * ("Warm-up length before the first post", 3–8 words), one or two neutral sentences, and each
  * entry's own answer across ALL its members' entries, in the shape of a concept summary
@@ -32,7 +32,6 @@
  */
 
 import { createHash } from "node:crypto";
-import { readFile, rename } from "node:fs/promises";
 import type { KnowledgeConceptFamily, KnowledgeConceptRef, KnowledgeConceptSummary, KnowledgeEntryMeta } from "@orquester/api";
 import {
   emptyKnowledgeConceptFamiliesFile,
@@ -41,16 +40,29 @@ import {
   type KnowledgeConceptFamiliesFile,
   type KnowledgeConceptFamilyRecord
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
-import type { KnowledgeLogger } from "../store/errors.ts";
-import { writeFileAtomic } from "../store/fs.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
+import { jsonOrUndefined, loadStoreFile, writeFileAtomic } from "../store/fs.ts";
 import type { ConceptAttribution } from "./concept-attribution.ts";
 import type { ConceptFamily } from "./concept-families.ts";
 import { conceptExcerpt } from "./concept-merge-checks.ts";
-import { ATTRIBUTED_NOTE, CONCEPT_SUMMARY_CLAIM_MAX, CONCEPT_SUMMARY_TEXT_MAX, attributedMembers, conceptMembersHash } from "./concept-summaries.ts";
+import {
+  ATTRIBUTED_NOTE,
+  CONCEPT_SUMMARY_CLAIM_MAX,
+  CONCEPT_SUMMARY_TEXT_MAX,
+  SECONDARY_KINDS,
+  attributedMembers,
+  bySourceOrder,
+  conceptMembersHash,
+  numbersOf,
+  validatePositions,
+  type RankedEntry
+} from "./concept-summaries.ts";
 import { isSurveyEntry } from "./contradictions.ts";
 import { relevantExcerpt } from "./excerpts.ts";
 import type { GraphConcept } from "./graph.ts";
+import { oneLine } from "./text.ts";
 
 export const FAMILY_SUMMARY_STEP = "family-summary";
 /** Families named per round at most. */
@@ -64,8 +76,6 @@ export const FAMILY_NAME_MAX_WORDS = 8;
 export const FAMILY_NAME_MAX = 80;
 /** The name a family goes by for a caller who may not read its written name (or before it is written). */
 export const FAMILY_FALLBACK_NAME = "Concepts answering the same question";
-/** Kinds of entries that write about other sources (a research note) rather than being one. */
-const SECONDARY_KINDS = /note|research|synthesis/i;
 
 export const FAMILY_SUMMARY_SYSTEM = [
   "You name and summarize a family of concepts from a knowledge base: concepts of one type that answer the same question in different ways, usually each one source's answer. Say which question they answer, neutrally, and what each source entry answers.",
@@ -91,8 +101,6 @@ export interface FamilySummaryEntry {
   text: string;
 }
 
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
-
 /** The task's user message. */
 export function familySummaryInput(family: { type: string; concepts: readonly string[] }, entries: readonly FamilySummaryEntry[]): string {
   const lines = ["FAMILY", "======", `Type: ${oneLine(family.type)}`, `Concepts (${family.concepts.length}), each one way of answering the question:`];
@@ -116,11 +124,6 @@ export function familySummaryInput(family: { type: string; concepts: readonly st
   return lines.join("\n");
 }
 
-/** The numbers of a text ("1–2 days" → 1, 2; "$5/mo" → 5; "4.3" → 4.3). */
-function numbersOf(text: string): Set<string> {
-  return new Set(text.match(/\d+(?:[.,]\d+)*/g) ?? []);
-}
-
 /** Numbers every member name has (the question's own: "Guideline 4.3"); any other is an entry's. */
 function sharedNumbers(names: readonly string[]): Set<string> {
   const [first, ...rest] = names.map(numbersOf);
@@ -132,7 +135,7 @@ function sharedNumbers(names: readonly string[]): Set<string> {
  * member names, else why not (the worker answers again).
  */
 export function validateFamilySummaryAnswer(value: unknown, entryIds: readonly string[], names: readonly string[] = []): string | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return 'The answer must be a JSON object {"name": …, "text": …, "positions": […]}.';
+  if (!isRecord(value)) return 'The answer must be a JSON object {"name": …, "text": …, "positions": […]}.';
   const record = value as Record<string, unknown>;
   const extra = Object.keys(record).filter((key) => key !== "name" && key !== "text" && key !== "positions");
   if (extra.length > 0) return `The answer has keys it must not have (${extra.slice(0, 3).join(", ")}): only "name", "text" and "positions".`;
@@ -149,20 +152,7 @@ export function validateFamilySummaryAnswer(value: unknown, entryIds: readonly s
   const foreign = [...numbersOf(text)].filter((n) => !allowed.has(n));
   if (foreign.length > 0) return `"text" must not carry an entry's numbers (${foreign.slice(0, 3).join(", ")}): put them in that entry's position.`;
   if (!Array.isArray(record.positions)) return '"positions" must be an array (empty when no entry answers the question).';
-  const known = new Set(entryIds);
-  const seen = new Set<string>();
-  for (const [i, item] of record.positions.entries()) {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) return `positions[${i}] must be an object {"entryId": …, "claim": …}.`;
-    const position = item as Record<string, unknown>;
-    const keys = Object.keys(position).filter((key) => key !== "entryId" && key !== "claim");
-    if (keys.length > 0) return `positions[${i}] has keys it must not have (${keys.slice(0, 3).join(", ")}): only "entryId" and "claim".`;
-    if (typeof position.entryId !== "string" || !known.has(position.entryId)) return `positions[${i}].entryId must be one of the entry ids given (${entryIds.join(", ")}).`;
-    if (seen.has(position.entryId)) return `positions has ${position.entryId} twice: one position per entry.`;
-    seen.add(position.entryId);
-    if (typeof position.claim !== "string" || position.claim.trim() === "") return `positions[${i}].claim must be a one-sentence string.`;
-    if (position.claim.trim().length > CONCEPT_SUMMARY_CLAIM_MAX) return `positions[${i}].claim must be at most ${CONCEPT_SUMMARY_CLAIM_MAX} characters.`;
-  }
-  return null;
+  return validatePositions(record.positions, entryIds);
 }
 
 /** A validated answer, trimmed, or null (bad JSON included). */
@@ -171,12 +161,7 @@ export function parseFamilySummaryAnswer(
   entryIds: readonly string[],
   names: readonly string[] = []
 ): { name: string; text: string; positions: { entryId: string; claim: string }[] } | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
+  const value = jsonOrUndefined(text);
   if (validateFamilySummaryAnswer(value, entryIds, names) !== null) return null;
   const record = value as { name: string; text: string; positions: { entryId: string; claim: string }[] };
   return { name: oneLine(record.name).replace(/[.]+$/, ""), text: oneLine(record.text), positions: record.positions.map((p) => ({ entryId: p.entryId, claim: oneLine(p.claim) })) };
@@ -290,25 +275,9 @@ export class KnowledgeConceptFamilySummaries implements KnowledgeConceptFamilySu
     this.logger = options.logger ?? console;
   }
 
-  /** Reads the file; one that does not parse is moved aside and the records start empty. Never rejects. */
+  /** Reads the file; one that does not parse is moved aside and the records start empty, one that cannot be read is left as it is. Never rejects. */
   async load(): Promise<void> {
-    let text: string | null = null;
-    try {
-      text = await readFile(this.options.path, "utf8");
-    } catch {
-      text = null;
-    }
-    let file = emptyKnowledgeConceptFamiliesFile();
-    if (text !== null) {
-      try {
-        file = readKnowledgeConceptFamiliesFile(JSON.parse(text));
-      } catch {
-        const aside = `${this.options.path}.unreadable-${this.now().getTime()}`;
-        await rename(this.options.path, aside).catch(() => undefined);
-        this.logger.warn(`knowledge: concept-families.json did not read; moved to ${aside}`);
-      }
-    }
-    this.setFile(file);
+    this.setFile(await loadStoreFile(this.options.path, readKnowledgeConceptFamiliesFile, this.now(), this.logger));
   }
 
   /** Called after a family was named. */
@@ -356,7 +325,7 @@ export class KnowledgeConceptFamilySummaries implements KnowledgeConceptFamilySu
     return { id: family.id, name: record.name, concepts: refs, ...(summary ? { summary } : {}) };
   }
 
-  /** Families due for a name now, most first (tests, the live evaluation). */
+  /** Families due for a name now, most first (tests). */
   due(): { familyId: string; concepts: string[]; entries: number }[] {
     return this.dueFamilies().map((due) => ({ familyId: due.family.id, concepts: due.family.concepts, entries: due.sources }));
   }
@@ -406,13 +375,7 @@ export class KnowledgeConceptFamilySummaries implements KnowledgeConceptFamilySu
     });
     this.chain = run.catch(() => undefined);
     await run.catch((error: unknown) => this.logger.warn(`knowledge: a family summary could not be saved (${String(error)})`));
-    for (const listener of [...this.changeListeners]) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a family summaries listener failed (${String(error)})`);
-      }
-    }
+    notifyListeners(this.changeListeners, [], (error) => this.logger.warn(`knowledge: a family summaries listener failed (${String(error)})`));
   }
 
   private setFile(file: KnowledgeConceptFamiliesFile): void {
@@ -450,7 +413,7 @@ export class KnowledgeConceptFamilySummaries implements KnowledgeConceptFamilySu
   /** The task for a family due; null when too few of its entries can be read. */
   private async task(due: Due): Promise<KnowledgeRoundTask | null> {
     const { attributedTo } = due;
-    type Read = { meta: KnowledgeEntryMeta; body: string; backs: GraphConcept[]; score: number; survey: boolean; note: boolean; attributed: boolean };
+    type Read = RankedEntry & { body: string; backs: GraphConcept[] };
     const read: Read[] = [];
     for (const id of new Set([...due.concepts.flatMap((concept) => concept.entryIds), ...due.attributed])) {
       const meta = this.options.meta(id);
@@ -461,14 +424,7 @@ export class KnowledgeConceptFamilySummaries implements KnowledgeConceptFamilySu
       read.push({ meta, body, backs, score, survey: isSurveyEntry(meta), note: SECONDARY_KINDS.test(meta.kind), attributed: due.attributed.includes(id) });
     }
     if (read.length < 2) return null;
-    const order = (x: Read, y: Read): number =>
-      Number(x.survey) - Number(y.survey) ||
-      Number(y.attributed) - Number(x.attributed) ||
-      y.score - x.score ||
-      Number(x.note) - Number(y.note) ||
-      (y.meta.postedAt ?? y.meta.savedAt).localeCompare(x.meta.postedAt ?? x.meta.savedAt) ||
-      (x.meta.id < y.meta.id ? -1 : 1);
-    read.sort(order);
+    read.sort(bySourceOrder);
     // Every member's answer first: its best entry, in the family's order; then the rest in order.
     const shown: Read[] = [];
     for (const concept of due.concepts) {
@@ -476,7 +432,7 @@ export class KnowledgeConceptFamilySummaries implements KnowledgeConceptFamilySu
       if (best && shown.length < FAMILY_SUMMARY_MAX_ENTRIES) shown.push(best);
     }
     for (const item of read) if (shown.length < FAMILY_SUMMARY_MAX_ENTRIES && !shown.includes(item)) shown.push(item);
-    shown.sort(order);
+    shown.sort(bySourceOrder);
     const names = due.concepts.map((concept) => concept.name);
     const query = { text: names.join("\n"), concepts: names.map((name) => ({ name, weight: 2 })), focus: names };
     const entries: FamilySummaryEntry[] = shown.map(({ meta, body, backs, attributed }) => ({

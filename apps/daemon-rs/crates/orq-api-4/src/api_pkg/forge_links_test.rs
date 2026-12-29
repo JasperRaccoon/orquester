@@ -156,6 +156,10 @@ fn reads_releases_and_actions_runs() {
         target("https://github.com/acme/app/actions/runs/1234567/job/89"),
         json!({ "kind": "actions-run", "runId": 1234567, "jobId": 89 })
     );
+    assert_eq!(
+        target("https://github.com/acme/app/actions/runs/17500000000/job/49700000000"),
+        json!({ "kind": "actions-run", "runId": 17_500_000_000_i64, "jobId": 49_700_000_000_i64 })
+    );
     assert_eq!(target("https://github.com/acme/app/actions"), Value::Null);
     assert_eq!(target("https://github.com/acme/app/actions/runs/x"), Value::Null);
 }
@@ -196,6 +200,7 @@ fn rejects_github_s_own_pages_and_invalid_names() {
         "https://github.com/acme",
         "https://github.com/settings/tokens",
         "https://github.com/orgs/acme/people",
+        "https://github.com/enterprises/acme",
         "https://github.com/marketplace/actions/checkout",
         "https://github.com/notifications/beta",
         "https://github.com/pulls/assigned",

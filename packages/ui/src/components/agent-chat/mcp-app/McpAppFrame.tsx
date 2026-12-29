@@ -1,7 +1,7 @@
 /**
- * An MCP App inline in the thread (spec 2026-10-14 §3): the document its
+ * An MCP App inline in the thread: the document its
  * adapter captured, framed from a signed URL on the agent-visuals route
- * (Task 3's infrastructure) in an opaque-origin frame, speaking the MCP Apps
+ * in an opaque-origin frame, speaking the MCP Apps
  * bridge (`lib/agent-chat/mcp-app-host.ts`). Its tool calls and resource
  * reads reach its own MCP server through the thread's live provider session;
  * calls to tools the server does not mark read-only, chat messages and
@@ -34,6 +34,7 @@ import {
 
 import { useApi } from "../../../context/orquester-context";
 import { cn } from "../../../lib/cn";
+import { downloadBlob } from "../../../lib/files";
 import { useAgentChatPending } from "../../../lib/agent-chat/hooks";
 import { peekThreadStore } from "../../../lib/agent-chat/store";
 import { mcpAppActions } from "../../../lib/agent-chat/mcp-app-actions";
@@ -69,19 +70,6 @@ function isDesktop(): boolean {
 
 function userActive(): boolean | undefined {
   return (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive;
-}
-
-/** Saves a file through the browser's own download. */
-function saveBlob(file: { name: string; mimeType: string; bytes: Uint8Array }): void {
-  // A copy backed by a plain ArrayBuffer, which Blob requires.
-  const url = URL.createObjectURL(new Blob([file.bytes.slice()], { type: file.mimeType }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = file.name;
-  link.click();
-  // Long after the browser has read it: some start the download a task or
-  // more after the click, and a revoked URL saves nothing.
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 let nextFrameId = 0;
@@ -201,7 +189,7 @@ export function McpAppFrame(props: {
   React.useEffect(() => {
     if (refused) return undefined;
     let cancelled = false;
-    apiRef.current.agentChatItem(sessionId, itemId).then(
+    apiRef.current.agentChat.readItem(sessionId, itemId).then(
       (response) => {
         if (!cancelled && response.item.kind === "activity") {
           setToolCall(mcpAppToolCallOfActivityPayload(response.item.payload));
@@ -340,7 +328,8 @@ export function McpAppFrame(props: {
         );
       },
       openLink: openVisualLink,
-      saveFile: saveBlob
+      // `slice` copies into a plain ArrayBuffer, which Blob requires.
+      saveFile: (file) => downloadBlob(file.name, new Blob([file.bytes.slice()], { type: file.mimeType }))
     });
     const host = makeMcpAppHost({
       app,

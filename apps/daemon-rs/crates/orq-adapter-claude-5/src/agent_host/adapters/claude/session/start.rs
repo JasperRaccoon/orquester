@@ -20,11 +20,11 @@ use orq_adapter_claude_4::agent_host::adapters::claude::config_dir::claude_confi
 use orq_adapter_claude_4::agent_host::adapters::claude::deps::CLAUDE_CONTEXT_USAGE_DEADLINE_MS;
 use orq_adapter_claude_4::agent_host::adapters::claude::goal_transcript::LocateClaudeTranscriptInput;
 use orq_adapter_claude_4::agent_host::adapters::claude::probe::parse_initialization_commands;
-use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
+use orq_agent_host_boxes_1::agent_host::adapter::LeftoversLogger;
 use orq_agent_host_session_tools_2::agent_host::session_tools::launch_home_key;
 use orq_agent_host_support_1::agent_host::support::stderr::StderrLineClass;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
-use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversLogger, ProviderLeftoversOptions};
+use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversOptions};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ProviderSession, ProviderSessionStatus, RuntimeErrorClass, RuntimeSessionExitKind, RuntimeSessionState, SessionExitedPayload,
 };
@@ -32,17 +32,6 @@ use orq_boxes_remote_1::boxes::remote::fs::project_fs::BoxProjectFs;
 use rt::{Error, Promise, Result, path, process};
 use serde_json::json;
 use std::rc::Rc;
-
-/// The adapter's logger, for the leftover sweep.
-struct LeftoversLogger(Rc<dyn AdapterLogger>);
-impl ProviderLeftoversLogger for LeftoversLogger {
-    fn debug(&self, line: &str) {
-        self.0.debug(line, None);
-    }
-    fn warn(&self, line: &str) {
-        self.0.warn(line, None);
-    }
-}
 
 impl ClaudeSession {
     /// The profile's launch files go: from the box for a box session. Never fails.
@@ -75,7 +64,7 @@ impl ClaudeSession {
             let messages = self.read_history_messages(&session_id);
             self.history_prefetch.replace(Some(HistoryPrefetch { session_id, messages }));
         }
-        // The thread's manifest (unified MCP §9.4): its tools, instruction block and MCP denials; a new list the daemon pushes later reaches
+        // The thread's manifest: its tools, instruction block and MCP denials; a new list the daemon pushes later reaches
         // this session in-session (`session_tools.rs`).
         let tools_launch = match options.context.session_tools.clone() {
             Some(session_tools) => {
@@ -170,14 +159,14 @@ impl ClaudeSession {
             }
         }
 
-        // Spec 2026-11-14 §2: a resumed session's subagents lose the `stoppedByUser` mark a per-task Stop left, before the CLI that would read
+        // A resumed session's subagents lose the `stoppedByUser` mark a per-task Stop left, before the CLI that would read
         // it starts. Not in a box (see `wants_restart`).
         let marker_problems = match &built.options.resume {
             Some(resume) if box_.is_none() => self.clear_stop_markers(resume).await,
             _ => Vec::new(),
         };
 
-        self.emit(vec![self.normalizer.session_started(options.resume_cursor.as_ref().map(cursor_value), None)]);
+        self.emit(vec![self.normalizer.session_started(options.resume_cursor.as_ref().map(cursor_value))]);
         // One row per meta file left as it was: that subagent may still refuse to resume.
         let warnings = marker_problems.iter().map(|problem| {
             let (name, reason) = (path::basename(&problem.path), &problem.reason);
@@ -195,10 +184,10 @@ impl ClaudeSession {
                 env: options.env.clone(),
                 label: "claude".to_owned(),
                 logger: Rc::new(LeftoversLogger(options.context.logger.clone())),
-                grace_ms: None,
             })));
         }
-        let query = match (options.deps.query)(QueryParams { prompt: Prompt::stream(self.prompt_queue.messages()), options: built.options }) {
+        let prompt = futures::stream::unfold(self.prompt_queue.clone(), |queue| async move { queue.next().await.map(|message| (message, queue)) });
+        let query = match (options.deps.query)(QueryParams { prompt: Prompt::stream(prompt), options: built.options }) {
             Ok(query) => query,
             Err(error) => {
                 self.update_record(|record| {
@@ -228,7 +217,7 @@ impl ClaudeSession {
         self.stream_done.replace(Some(rt::spawn(async move { this.run_stream().await })));
 
         let this = self.clone();
-        // An expired deadline kills the child rather than leaving the thread `starting` forever (§3.1).
+        // An expired deadline kills the child rather than leaving the thread `starting` forever.
         let deadline = DeadlineOptions::new("claude/handshake", AGENT_HOST_DEADLINES.handshake_ms).on_timeout(move || this.close_query());
         match with_deadline(query.initialization_result(), deadline).await {
             // The commands THIS session loaded (its own settings sources, plugins and skills): an Agent Profile chat's composer offers these,
@@ -241,10 +230,8 @@ impl ClaudeSession {
                     reason: format!("Claude did not finish starting: {}", error.message()),
                     status: ProviderSessionStatus::Error,
                     exit_kind: RuntimeSessionExitKind::Error,
-                    recoverable: true,
                     turn_state: None,
                     turn_error: None,
-                    emit_exit: None,
                 })
                 .await;
                 return Err(error);
@@ -253,11 +240,10 @@ impl ClaudeSession {
 
         self.update_record(|record| record.status = ProviderSessionStatus::Ready);
         self.current_cursor();
-        self.emit(self.normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"), None));
+        self.emit(self.normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started")));
         self.reconcile_goal_on_start();
-        // The meter's denominator used to arrive only with the FIRST `result` (`modelUsage[*].contextWindow`), so the opening turn of every
-        // session showed a bare token count and no percentage. Asking the CLI once the handshake is done fixes that, and it is never awaited:
-        // readiness must not wait on a display refresh.
+        // The stream names the window size only with the first `result` (`modelUsage[*].contextWindow`); asked for here, the opening turn shows a
+        // percentage too. Never awaited: readiness must not wait on a display refresh.
         self.refresh_context_usage(None);
         Ok(self.session())
     }
@@ -284,7 +270,7 @@ impl ClaudeSession {
         result.problems
     }
 
-    /// Ask the CLI for its own `/context` accounting and fold the answer into the meter (§7.6), in the background.
+    /// Ask the CLI for its own `/context` accounting and fold the answer into the meter, in the background.
     ///
     /// Deliberately best-effort in every direction: an older CLI rejects the control request, an SDK that predates it has no method at all, and a
     /// busy one may not answer inside the deadline. None of those is a turn failure and none of them earns a `runtime.warning` row: the meter

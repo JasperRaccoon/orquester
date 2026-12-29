@@ -43,11 +43,8 @@ function usePaneBox(): PaneBox | null {
 }
 
 /**
- * The one floating toast region. Each toast used to portal its own
- * `fixed inset-x-0 top-3` wrapper, so two of them showing at once stacked in
- * the same place and the lower one was unreadable (a refused resume plus a
- * reconnect is exactly the pairing that happens). They now render bare cards
- * into this single column.
+ * The one floating toast region: every toast renders a bare card into this column, so two at
+ * once never overlap.
  *
  * Order is by urgency: transport trouble first (it explains why the others may
  * be failing), then a refused resume, then the agent-auth failure (every turn

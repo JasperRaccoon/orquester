@@ -1,17 +1,18 @@
 //! What several tests of this crate share.
-use super::test_fakes::{FakeEmbedder, FakeStore, load_graph, node, silent_logger};
+pub(crate) use super::test_fakes::graph_over;
+use super::test_fakes::{FakeEmbedder, FakeStore, load_graph, node};
+pub(crate) use orq_knowledge_search_1::knowledge::search::fake_vector_index::{model_dir, pinned};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{KnowledgeEntrySummary, KnowledgeSearchHit, KnowledgeVisibility, knowledge_citation};
-use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL;
 use orq_knowledge_linking_1::knowledge::ports::{
     KnowledgePairCheck, KnowledgePairCheckVerdict, KnowledgePairChecksPort, KnowledgeVectorHit, KnowledgeVectorIndex, KnowledgeVectorThresholds,
 };
 use orq_knowledge_search_1::knowledge::search::concept_vectors::ConceptPause;
 use orq_knowledge_search_1::knowledge::search::fake_vector_index::FakeVectorIndex;
-use orq_knowledge_search_1::knowledge::search::graph::{KnowledgeGraph, KnowledgeGraphOptions};
+use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
 use orq_knowledge_search_1::knowledge::search::visibility::{KnowledgeScope, knowledge_scope, visible_collections};
 use orq_knowledge_search_2::knowledge::search::similarity::{KnowledgeSimilarity, KnowledgeSimilarityOptions};
-use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedKind, OnnxEmbedderOptions, OnnxSentenceEmbedder};
+use orq_knowledge_transfer_1::knowledge::search::embedder::KnowledgeEmbedKind;
 use rt::json::Value;
 use rt::events::Subscription;
 use rt::{Result, date};
@@ -49,11 +50,6 @@ pub(crate) fn no_pause() -> ConceptPause {
     Rc::new(|| Box::pin(async {}))
 }
 
-/// A graph over the store's entries.
-pub(crate) fn graph_over(store: &Rc<FakeStore>) -> Rc<KnowledgeGraph> {
-    KnowledgeGraph::new(KnowledgeGraphOptions { entries: store.lookup(), logger: Some(silent_logger()) })
-}
-
 /// Similarity over these, its summaries without a snippet or links.
 pub(crate) fn similarity_options(store: &Rc<FakeStore>, graph: &Rc<KnowledgeGraph>, index: Rc<dyn KnowledgeVectorIndex>) -> KnowledgeSimilarityOptions {
     let bodies = store.clone();
@@ -80,29 +76,6 @@ pub(crate) fn entry_id(hit: &KnowledgeSearchHit) -> Option<&str> {
         KnowledgeSearchHit::Entry(hit) => Some(&hit.entry.meta.id),
         KnowledgeSearchHit::Concept(_) => None,
     }
-}
-
-/// The directory of the pinned model's files (ORQUESTER_KG_MODEL_DIR, a transformers.js `localModelPath`); the test is skipped without one.
-pub(crate) fn model_dir() -> Option<String> {
-    let dir = std::env::var("ORQUESTER_KG_MODEL_DIR").ok().filter(|dir| !dir.is_empty());
-    if dir.is_none() {
-        eprintln!("skipped: set ORQUESTER_KG_MODEL_DIR to a dir holding {} to run", EMBEDDING_MODEL.id);
-    }
-    dir
-}
-
-/// The pinned model over the files in `model_dir`.
-pub(crate) fn pinned(model_dir: String) -> Rc<OnnxSentenceEmbedder> {
-    OnnxSentenceEmbedder::new(OnnxEmbedderOptions {
-        model_dir,
-        model_id: EMBEDDING_MODEL.id.clone(),
-        dimensions: EMBEDDING_MODEL.dimensions as usize,
-        max_tokens: Some(EMBEDDING_MODEL.max_tokens),
-        query_prefix: Some(EMBEDDING_MODEL.query_prefix.clone()),
-        passage_prefix: Some(EMBEDDING_MODEL.passage_prefix.clone()),
-        thresholds: Some(EMBEDDING_MODEL.thresholds),
-        ..Default::default()
-    })
 }
 
 /// `embedder.embed = …`, which sees the batch first and then lets the fake's own `embed` answer.

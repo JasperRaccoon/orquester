@@ -1,7 +1,7 @@
 // Small pieces the Knowledge view's views and panels share.
 
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Check, Copy } from "lucide-react";
+import { AlertTriangle, Check, Copy, RefreshCw } from "lucide-react";
 import type { KnowledgeColor, KnowledgeEntryMeta } from "@orquester/api";
 
 import { ActivityPulse } from "../ui/activity-pulse";
@@ -75,8 +75,8 @@ export const CollectionChip: React.FC<{
  */
 export const KNOWLEDGE_CONTAINER = "[container-type:inline-size]";
 
-/** A toolbar's segmented control (layer, view, sort): one line that never wraps its options or shrinks below them. */
-export const TOOLBAR_SEGMENTED = "shrink-0 flex-nowrap";
+/** A toolbar's segmented control (layer, view, sort): narrower pills under a finger, so two of them share a phone's line. */
+export const TOOLBAR_SEGMENTED = "coarse:[&>button]:px-2.5 coarse:[&>button]:text-xs";
 
 /**
  * A row of chips that scrolls sideways where the view is narrow instead of wrapping: no
@@ -113,6 +113,16 @@ export const Centered: React.FC<{ children: React.ReactNode; className?: string 
       {children}
     </div>
   </div>
+);
+
+/** What could not be read, in the middle of the place it would fill, with Retry. */
+export const LoadFailed: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => (
+  <Centered>
+    <ErrorLine className="text-ui">{message}</ErrorLine>
+    <Button size="sm" variant="secondary" onClick={onRetry}>
+      <RefreshCw size={13} /> Retry
+    </Button>
+  </Centered>
 );
 
 /** Something being read or worked out, in the middle of the place it will fill. */

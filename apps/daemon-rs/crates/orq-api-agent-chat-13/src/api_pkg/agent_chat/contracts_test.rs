@@ -2,9 +2,10 @@
 //!
 //! Public route encoding, output-window validation and provider task classification.
 use super::*;
+use rt::json::with;
 use serde_json::{Value, json};
 
-/// route builders produce the §6 paths and encode their segments
+/// route builders produce the paths and encode their segments
 #[test]
 fn route_builders_produce_the_paths_and_encode_their_segments() {
     use agent_chat_routes as routes;
@@ -31,11 +32,6 @@ fn route_builders_produce_the_paths_and_encode_their_segments() {
 #[test]
 fn is_thread_item_output_window_accepts_one_window_never_the_whole_join() {
     let window = json!({"toolUseId": "bgshell:task-1", "offset": 4, "text": "two\n", "totalBytes": 12, "nextOffset": 8, "complete": false, "truncated": false});
-    let with = |base: &Value, fields: Value| {
-        let mut next = base.clone();
-        rt::json::spread(next.as_object_mut().unwrap(), &fields);
-        next
-    };
     let without = |key: &str| {
         let mut next = window.clone();
         rt::json::delete(next.as_object_mut().unwrap(), key);
@@ -87,4 +83,11 @@ fn classify_task_agent_kind_is_a_denylist_and_nesting_flips_it() {
     assert_eq!(classify(Some("subagent"), Some("a1")), TaskAgentKind::Agent);
     assert_eq!(classify(None, Some("a1")), TaskAgentKind::Background);
     assert_eq!(classify(None, None), TaskAgentKind::Agent);
+}
+
+/// a scheduled prompt's preview is cut before an emoji, never through it
+#[test]
+fn a_scheduled_prompts_preview_is_cut_before_an_emoji() {
+    let prompt: ScheduledPrompt = serde_json::from_value(json!({ "id": "p", "input": format!("{}🙂 more text", "x".repeat(279)) })).unwrap();
+    assert_eq!(scheduled_prompt_view(&prompt).preview, "x".repeat(279));
 }

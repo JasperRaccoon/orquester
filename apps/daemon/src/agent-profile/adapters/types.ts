@@ -1,6 +1,6 @@
 /**
- * The seam between the agent profile service and each agent's adapter
- * (spec §4.1). An adapter holds ALL of one agent's format knowledge: nothing
+ * The seam between the agent profile service and each agent's adapter.
+ * An adapter holds ALL of one agent's format knowledge: nothing
  * else reads or writes that agent's files. The service owns the per-agent
  * mutation queue, revisions, installed/version detection, change detection and
  * events; it calls an adapter only from inside that agent's queue, so an
@@ -10,6 +10,8 @@
  * `revision` (a stale one throws `profileErrors.conflict()`), writes through
  * the realpath of the daemon user's own home (never through a managed account
  * home's symlink), and returns what it created/changed plus notes for the owner.
+ *
+ * An adapter's errors never carry a secret value: the service logs their messages.
  */
 
 import type {
@@ -24,7 +26,7 @@ import type {
   ProfileItemDraft
 } from "@orquester/api";
 
-/** The daemon user's own agent homes, resolved once at boot (spec §3: global only). */
+/** The daemon user's own agent homes, resolved once at boot (global only). */
 export interface AgentHomes {
   /** `$HOME` of the daemon user. */
   home: string;
@@ -55,7 +57,7 @@ export interface ProfileAdapterContext {
   /**
    * The managed account homes of this agent's family
    * (`<appdir>/daemon/agent-accounts/<family>/<id>/home`): Codex needs them to
-   * write `hooks.state` for every path a hook is seen from (spec §4.6).
+   * write `hooks.state` for every path a hook is seen from.
    */
   accountHomes: () => Promise<string[]>;
   logger: { info(message: string): void; warn(message: string): void };
@@ -76,7 +78,7 @@ export interface AdapterMutationResult {
 }
 
 /**
- * An item lifted out of one agent for another (spec §6): the daemon-internal
+ * An item lifted out of one agent for another: the daemon-internal
  * form a copy or an import travels in. It carries real secret values — it is
  * NEVER serialized to a client, a log or an event.
  */
@@ -138,6 +140,12 @@ export interface PluginSourceLocation {
   /** The marketplace's checkout (its commit is pinned on the card); null for a remote-only catalog. */
   marketplaceDir: string | null;
   version?: string;
+  /**
+   * What the marketplace's catalogue entry declares of the plugin itself: `plugin.json` fields, and
+   * its `strict` (Claude: `mergeEntryManifest`); `onlyListedSkills`: see `removeUnlistedSkills`.
+   * May hold secrets (an inline server's `env`).
+   */
+  entry?: Record<string, unknown>;
   source: { type: "local"; dir: string } | { type: "remote"; description: string; fetch?: PluginFetchSource };
 }
 
@@ -158,7 +166,7 @@ export interface ProfileAdapter {
 
   remove(id: string, revision: string): Promise<AdapterMutationResult>;
 
-  /** Codex hooks only (spec §4.6); other adapters leave it undefined. */
+  /** Codex hooks only; other adapters leave it undefined. */
   trust?(id: string, revision: string): Promise<AdapterMutationResult>;
 
   readInstructions(): Promise<{ text: string; info: ProfileInstructionsInfo }>;
@@ -173,8 +181,8 @@ export interface ProfileAdapter {
   listMarketplacePlugins?(marketplace: string): Promise<MarketplacePluginEntry[]>;
 
   /**
-   * Where a marketplace plugin's files are BEFORE it is installed (approval-card previews,
-   * unified MCP design §7.1): a directory inside the marketplace's checkout, or a source the CLI
+   * Where a marketplace plugin's files are BEFORE it is installed (approval-card previews):
+   * a directory inside the marketplace's checkout, or a source the CLI
    * fetches at install. Read-only; an adapter without it cannot show a plugin before installing.
    */
   pluginSource?(marketplace: string, plugin: string): Promise<PluginSourceLocation>;
@@ -195,8 +203,8 @@ export interface ProfileAdapter {
   importItem(item: PortableItem, options: { onConflict: ProfileConflictPolicy }): Promise<AdapterMutationResult>;
 
   /**
-   * Files and directories whose change means the snapshot may have moved
-   * (spec §4.7). The service resolves and watches their realpaths.
+   * Files and directories whose change means the snapshot may have moved.
+   * The service resolves and watches their realpaths.
    */
   watchPaths(): string[];
 

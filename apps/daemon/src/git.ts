@@ -13,12 +13,15 @@ import type {
   GitWorkingDiffResponse
 } from "@orquester/api";
 import { GIT_WORKING_DIFF_DEFAULT_MAX_BYTES, GIT_WORKING_DIFF_MAX_BYTES } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { execFile } from "node:child_process";
 import { lstat, open, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 
+import { mapBounded } from "./agent-conversations";
+import { KeyedQueue } from "./keyed-queue";
 import { stripUrlCredentials } from "./workflows/git-remote/remote-url";
 
 const run = promisify(execFile);
@@ -47,8 +50,8 @@ export class GitError extends Error {
   }
 }
 
-// boxes: where a repository's git runs when its project lives in a box (Ephemeral AI VMs
-// spec §8.7). A route runs git with the same argv, timeouts, buffer caps and error contract
+// boxes: where a repository's git runs when its project lives in a box.
+// A route runs git with the same argv, timeouts, buffer caps and error contract
 // as the host runner. The env it is handed carries only what the service adds — never the
 // host's — and the route supplies the box's own HOME and git auth.
 /** The file reads `diff` needs for an untracked file, on whichever machine holds the repo. */
@@ -96,12 +99,15 @@ export class GitService {
   /** Pinned HOME — the one `~` the daemon (and its terminals) use. */
   private readonly home = process.env.HOME ?? homedir();
   /**
-   * Tail promise for each repository's mutation queue. Git protects individual
+   * One mutation at a time per repository (canonical cwd). Git protects individual
    * files with lockfiles, but concurrent fetches can both read the same old ref
    * and then race its compare-and-swap update. Keeping this in the shared daemon
    * service serializes mutations across transports, browser tabs, and clients.
    */
-  private readonly mutationTails = new Map<string, Promise<void>>();
+  private readonly mutations = new KeyedQueue();
+
+  /** {@link pathToTop} of the watched projects, whose polls would otherwise each ask git for it. */
+  private readonly pathsToTop = new Map<string, string>();
 
   private readonly runner: GitRunner;
   // boxes: per-cwd routing to a box (absent = every repo is on this host).
@@ -129,11 +135,9 @@ export class GitService {
   // --- Core runner ---------------------------------------------------------
 
   /**
-   * Run `git` in `cwd` with HOME pinned. On a non-zero exit node-pty-style the
-   * error carries `.stdout`/`.stderr`/`.code`: with `allowFail` we resolve with
-   * those (needed for `git diff --no-index`, which exits 1 when a diff exists,
-   * and for `git log` in a repo with no commits); otherwise we throw a
-   * GitError(500) preferring `.stderr`.
+   * Run `git` in `cwd` with HOME pinned. On a non-zero exit, `allowFail`
+   * resolves with the error's stdout/stderr/code (e.g. `git log` in a repo with
+   * no commits); otherwise throw a GitError(500) preferring `.stderr`.
    *
    * `maxBuffer` makes a read CAPPED rather than fallible: once git has written
    * that much, node kills it and we resolve with what arrived and
@@ -169,26 +173,7 @@ export class GitService {
       if (opts?.allowFail) {
         return { stdout: e.stdout ?? "", stderr: e.stderr ?? "", code: e.code ?? 1 };
       }
-      throw new GitError(500, errText(error));
-    }
-  }
-
-  /** Queue one mutation behind earlier mutations for the same canonical cwd. */
-  private async mutate<T>(cwd: string, operation: () => Promise<T>): Promise<T> {
-    const previous = this.mutationTails.get(cwd) ?? Promise.resolve();
-    const result = previous.catch(() => undefined).then(operation);
-    const tail = result.then(
-      () => undefined,
-      () => undefined
-    );
-    this.mutationTails.set(cwd, tail);
-
-    try {
-      return await result;
-    } finally {
-      if (this.mutationTails.get(cwd) === tail) {
-        this.mutationTails.delete(cwd);
-      }
+      throw new GitError(500, errText(error, 500));
     }
   }
 
@@ -317,12 +302,25 @@ export class GitService {
     try {
       lastFetched = route
         ? await route.mtime(route.fs.join(route.fs.join(cwd, ".git"), "FETCH_HEAD"))
-        : (await stat(join(cwd, ".git", "FETCH_HEAD"))).mtime.toISOString();
+        : await hostMtime(join(cwd, ".git", "FETCH_HEAD"));
     } catch {
       /* never fetched (or .git is a file/worktree) — leave null */
     }
 
     return { isRepo: true, branch, detached, upstream, ahead, behind, lastFetched, files };
+  }
+
+  /** {@link status} with its paths relative to `cwd`, "../" for a file outside it. */
+  async statusInProject(cwd: string): Promise<GitStatusResponse> {
+    const status = await this.status(cwd);
+    if (status.files.length === 0) return status;
+    const prefix = await this.pathFromTop(cwd);
+    const files = status.files.map((file) => ({
+      ...file,
+      path: belowTop(prefix, file.path),
+      ...(file.oldPath ? { oldPath: belowTop(prefix, file.oldPath) } : {})
+    }));
+    return { ...status, files };
   }
 
   /**
@@ -354,44 +352,87 @@ export class GitService {
    * bytes, so the viewer shows every line as an addition exactly like a staged
    * add. (`git diff --no-index -- /dev/null <file>` produces something similar
    * but needs a platform-specific null device and mislabels the `a/` side.)
+   * `file` is relative to the repo's top directory, as `status` lists it, or
+   * with `relativeTo: "project"` to `cwd`. A renamed or copied file is compared
+   * with the file it came from: git pairs the two only when it is asked for both.
    */
   async diff(
     cwd: string,
     file: string,
-    opts: { staged?: boolean; commit?: string }
+    opts: { staged?: boolean; commit?: string; relativeTo?: "project" }
   ): Promise<GitDiffResponse> {
-    let diff: string;
-    if (opts.commit) {
-      const { stdout } = await this.exec(cwd, [
-        "show",
-        "--no-color",
-        "--format=",
-        opts.commit,
-        "--",
-        file
-      ]);
-      diff = stdout;
-    } else if (opts.staged) {
-      const { stdout } = await this.exec(cwd, ["diff", "--no-color", "--staged", "--", file]);
-      diff = stdout;
-    } else {
-      const { stdout } = await this.exec(cwd, ["diff", "--no-color", "--", file]);
-      diff = stdout;
-      // Empty is the only case that can be an untracked file, so the extra
-      // status read never runs for the common (modified) path.
-      if (!diff && (await this.isUntracked(cwd, file))) {
-        // boxes: the untracked file is read on the machine that holds the repo.
-        return untrackedDiff(cwd, file, (await this.routeFor(cwd))?.fs ?? HOST_UNTRACKED_FS);
+    const inProject = opts.relativeTo === "project";
+    const magic = inProject ? "literal" : "top,literal";
+    const spec = pathspec(file, magic);
+    const command = opts.commit
+      ? [...TOP_RELATIVE, "show", ...FIRST_PARENT, "--no-color", "--format=", opts.commit]
+      : [...TOP_RELATIVE, "diff", "--no-color", ...(opts.staged ? ["--staged"] : [])];
+    let { stdout: diff } = await this.exec(cwd, [...command, "--", spec]);
+    if (/^new file mode /m.test(diff)) {
+      const oldPath = await this.cameFrom(cwd, command, file, inProject);
+      if (oldPath) {
+        const { stdout: both } = await this.exec(cwd, [...command, "--", pathspec(oldPath, magic), spec]);
+        diff = pairedSection(both) ?? diff;
       }
+    }
+    // Empty is the only case that can be an untracked file, so the extra
+    // status read never runs for the common (modified) path.
+    if (!opts.commit && !opts.staged && !diff && (await this.isUntracked(cwd, spec))) {
+      const base = inProject ? "" : await this.pathToTop(cwd);
+      // boxes: the untracked file is read on the machine that holds the repo.
+      return untrackedDiff(cwd, base, file, (await this.routeFor(cwd))?.fs ?? HOST_UNTRACKED_FS);
     }
     return { diff, binary: isBinaryDiff(diff) };
   }
 
-  /** True when `file` is untracked ("??") according to a path-scoped status read. */
-  private async isUntracked(cwd: string, file: string): Promise<boolean> {
+  /** The path `file` was renamed or copied from in what the diff `command` compares, or null. */
+  private async cameFrom(cwd: string, command: string[], file: string, inProject: boolean): Promise<string | null> {
+    const { stdout } = await this.exec(cwd, [...command, "--name-status", "-z", ...(inProject ? ["--relative"] : [])]);
+    const entry = parseNameStatusZ(stdout).find(({ oldPath, path }) => oldPath && path === file);
+    return entry?.oldPath || null;
+  }
+
+  /**
+   * Text that changes when one of `files` (as `status` lists them) is written again, which its
+   * status alone does not tell: their modification times, in a box of the first
+   * {@link BOX_STAMPED_FILES_MAX}.
+   */
+  async contentStamp(cwd: string, files: readonly GitFileChange[]): Promise<string> {
+    if (files.length === 0) return "";
+    let toTop = this.pathsToTop.get(cwd);
+    if (toTop === undefined) {
+      toTop = await this.pathToTop(cwd);
+      this.pathsToTop.set(cwd, toTop);
+    }
+    const base = join(cwd, toTop);
+    const route = await this.routeFor(cwd);
+    const stamped = route ? files.slice(0, BOX_STAMPED_FILES_MAX) : files;
+    const times = await mapBounded(stamped, STAMP_CONCURRENCY, ({ path }) =>
+      // A deleted file has no time, and its status says so.
+      (route ? route.mtime(route.fs.join(base, path)) : hostMtime(join(base, path))).catch(() => "")
+    );
+    // None found: the top directory may be another one (`git init` in the project). Asked again next time.
+    if (times.every((time) => time === "")) this.pathsToTop.delete(cwd);
+    return times.join();
+  }
+
+  /** The way up from `cwd` to the repo's top directory ("../"), "" when `cwd` is that directory. */
+  private async pathToTop(cwd: string): Promise<string> {
+    const { stdout, code } = await this.exec(cwd, ["rev-parse", "--show-cdup"], { allowFail: true });
+    return code === 0 ? stdout.trim() : "";
+  }
+
+  /** The way down from the repo's top directory to `cwd` ("site/"), "" when `cwd` is that directory. */
+  private async pathFromTop(cwd: string): Promise<string> {
+    const { stdout } = await this.exec(cwd, ["rev-parse", "--show-prefix"]);
+    return stdout.replace(/\n$/, "");
+  }
+
+  /** True when the file `spec` names is untracked ("??") according to a path-scoped status read. */
+  private async isUntracked(cwd: string, spec: string): Promise<boolean> {
     const { stdout, code } = await this.exec(
       cwd,
-      ["status", "--porcelain=v1", "-z", "--", file],
+      ["status", "--porcelain=v1", "-z", "--", spec],
       { allowFail: true }
     );
     return code === 0 && nulRecords(stdout).some((record) => record.startsWith("??"));
@@ -453,6 +494,14 @@ export class GitService {
     return { isRepo: true, diff: text, truncated, untracked };
   }
 
+  /** {@link workingDiff} with its `untracked` paths relative to `cwd`; the patch names files from the repo's top directory. */
+  async workingDiffInProject(cwd: string, maxBytes: number): Promise<GitWorkingDiffResponse> {
+    const diff = await this.workingDiff(cwd, maxBytes);
+    if (diff.untracked.length === 0) return diff;
+    const prefix = await this.pathFromTop(cwd);
+    return { ...diff, untracked: diff.untracked.map((path) => belowTop(prefix, path)) };
+  }
+
   /**
    * The empty tree's id in this repo's object format (SHA-1 or SHA-256) — what
    * an unborn HEAD is diffed against. git resolves the empty tree without it
@@ -509,7 +558,8 @@ export class GitService {
    * additions/deletions (from --numstat) and status letters (from
    * --name-status), merged by path. The name-status pass is authoritative for
    * `path`/`oldPath`/`status` (its rename form is clean `R<score>\t<old>\t<new>`,
-   * whereas numstat renders renames as `old => new` / `a/{b => c}/d`).
+   * whereas numstat renders renames as `old => new` / `a/{b => c}/d`). A merge
+   * is read against its first parent ({@link FIRST_PARENT}).
    */
   async commitDetail(cwd: string, sha: string): Promise<GitCommitDetail> {
     if (!sha.trim()) {
@@ -529,7 +579,9 @@ export class GitService {
     // or spaces (`"new n\303\244me.txt"`), and that quoted string then fails as
     // the pathspec the UI sends back to /api/git/diff.
     const { stdout: nameOut } = await this.exec(cwd, [
+      ...TOP_RELATIVE,
       "show",
+      ...FIRST_PARENT,
       "--no-color",
       "--name-status",
       "-z",
@@ -553,7 +605,9 @@ export class GitService {
 
     // numstat: additions/deletions, matched onto the name-status entries.
     const { stdout: numOut } = await this.exec(cwd, [
+      ...TOP_RELATIVE,
       "show",
+      ...FIRST_PARENT,
       "--no-color",
       "--numstat",
       "-z",
@@ -665,21 +719,20 @@ export class GitService {
 
   // --- Mutations ---------------------------------------------------------
 
-  /** Stage files (or everything when `files` is empty). */
+  /** Stage files, named as `status` lists them (or everything when `files` is empty). */
   async stage(cwd: string, files: string[]): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
-      const args = files.length > 0 ? ["add", "--", ...files] : ["add", "-A"];
+    return this.mutations.run(cwd, async () => {
+      const args = files.length > 0 ? ["add", "--", ...pathspecs(files)] : ["add", "-A"];
       const { stdout, stderr } = await this.exec(cwd, args);
       return { ok: true, output: combine(stdout, stderr) };
     });
   }
 
-  /** Unstage files (or the whole index when `files` is empty). */
+  /** Unstage files, named as `status` lists them (or the whole index when `files` is empty). */
   async unstage(cwd: string, files: string[]): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
-      const args =
-        files.length > 0 ? ["restore", "--staged", "--", ...files] : ["reset", "-q", "HEAD", "--"];
-      const { stdout, stderr } = await this.exec(cwd, args);
+    return this.mutations.run(cwd, async () => {
+      // Naming no commit: HEAD does not resolve before the first one.
+      const { stdout, stderr } = await this.exec(cwd, ["reset", "-q", "--", ...pathspecs(files)]);
       return { ok: true, output: combine(stdout, stderr) };
     });
   }
@@ -694,7 +747,7 @@ export class GitService {
     if (!trimmed) {
       throw new GitError(400, "A commit summary is required.");
     }
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const args = ["commit", "-m", trimmed];
       if (description && description.trim()) {
         args.push("-m", description);
@@ -705,8 +758,8 @@ export class GitService {
   }
 
   /**
-   * Discard the given files back to HEAD. Destructive (gated by a client
-   * confirm).
+   * Discard the given files, named as `status` lists them, back to HEAD.
+   * Destructive (gated by a client confirm).
    *
    * The paths MUST be split by trackedness first: `git restore` refuses a
    * pathspec it doesn't know and aborts the ENTIRE invocation, so one untracked
@@ -714,8 +767,10 @@ export class GitService {
    * (while the follow-up `clean` still deleted the untracked one — "discard
    * worked for the new file but not for my edit"). Tracked paths go through
    * `restore --staged --worktree` (index AND worktree, so a staged add is
-   * unstaged and removed, matching GitHub Desktop), untracked paths through
-   * `clean -fd`. Either list may be empty; a path git doesn't report at all is
+   * unstaged and removed, matching GitHub Desktop), or before the first commit,
+   * where every one of them is a staged add, `reset` and `clean -fx`, which like
+   * `restore` leave a repository of its own (a submodule) on disk; untracked paths
+   * through `clean -fd`. Either list may be empty; a path git doesn't report at all is
    * already clean and is skipped.
    *
    * The status read is deliberately UNSCOPED and filtered here rather than run
@@ -723,16 +778,20 @@ export class GitService {
    * `status -- moved.txt` reports a plain `A moved.txt` and hides that
    * `kept.txt` is staged-deleted as its other half. Restoring only the new path
    * then leaves the original deleted — a discard that half-reverts. Reading the
-   * whole status keeps the `R` record (new path + original) intact.
+   * whole status keeps the `R` record (new path + original) intact. A copy's
+   * original is a file of its own, and keeps its changes.
+   *
+   * A git that fails (an `index.lock` held by another git) is an error: the files
+   * are still changed.
    */
   async discard(cwd: string, files: string[]): Promise<GitOpResult> {
     if (files.length === 0) {
       throw new GitError(400, "No files to discard.");
     }
-    return this.mutate(cwd, async () => {
-      const { stdout } = await this.exec(cwd, ["status", "--porcelain=v1", "-z"], {
-        allowFail: true
-      });
+    return this.mutations.run(cwd, async () => {
+      const { stdout } = await this.exec(cwd, ["status", "--porcelain=v1", "--branch", "-z"]);
+      // git's own word for it: a HEAD that merely failed to resolve must not lead to files being cleaned away.
+      const beforeFirstCommit = stdout.startsWith("## No commits yet on ");
       // A requested path matches an entry by equality or as its parent directory
       // (the UI sends file paths, but a pathspec may name a folder).
       const wanted = files.map((file) => file.replace(/\/+$/, ""));
@@ -742,28 +801,28 @@ export class GitService {
       const tracked = new Set<string>();
       const untracked: string[] = [];
       for (const entry of parseStatusZ(stdout)) {
+        if (entry.status === "##") continue; // the branch header
+        const renamedFrom = entry.status.includes("R") ? entry.oldPath : undefined;
         // Either half of a rename may be the one the caller named.
-        if (!requested(entry.path) && !(entry.oldPath && requested(entry.oldPath))) continue;
+        if (!requested(entry.path) && !(renamedFrom && requested(renamedFrom))) continue;
         if (entry.status.startsWith("?")) {
           untracked.push(entry.path);
           continue;
         }
         tracked.add(entry.path);
-        // A rename is TWO paths in one record: restoring only the new path
-        // leaves the original staged-deleted and missing from the worktree
-        // ("discard" that half-reverts). Both go into the pathspec.
-        if (entry.oldPath) tracked.add(entry.oldPath);
+        if (renamedFrom) tracked.add(renamedFrom);
       }
 
       const outputs: string[] = [];
       if (tracked.size > 0) {
-        const restore = await this.exec(cwd, ["restore", "--staged", "--worktree", "--", ...tracked], {
-          allowFail: true
-        });
-        outputs.push(restore.stdout, restore.stderr);
+        const commands = beforeFirstCommit ? [["reset", "-q"], ["clean", "-fx"]] : [["restore", "--staged", "--worktree"]];
+        for (const command of commands) {
+          const restored = await this.exec(cwd, [...command, "--", ...pathspecs(tracked)]);
+          outputs.push(restored.stdout, restored.stderr);
+        }
       }
       if (untracked.length > 0) {
-        const clean = await this.exec(cwd, ["clean", "-fd", "--", ...untracked], { allowFail: true });
+        const clean = await this.exec(cwd, ["clean", "-fd", "--", ...pathspecs(untracked)]);
         outputs.push(clean.stdout, clean.stderr);
       }
       return { ok: true, output: combine(...outputs) };
@@ -800,7 +859,7 @@ export class GitService {
     cwd: string,
     opts: { message?: string; includeUntracked?: boolean }
   ): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const args = ["stash", "push"];
       if (opts.includeUntracked) args.push("--include-untracked");
       const message = opts.message?.trim();
@@ -828,13 +887,13 @@ export class GitService {
     index: number,
     sha: string
   ): Promise<GitOpResult> {
-    if (!Number.isInteger(index) || index < 0) {
+    if (!Number.isSafeInteger(index) || index < 0) {
       throw new GitError(400, "A stash index is required.");
     }
     if (!sha?.trim()) {
       throw new GitError(400, "A stash sha is required.");
     }
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const ref = `stash@{${index}}`;
       const resolved = await this.exec(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
         allowFail: true
@@ -864,7 +923,7 @@ export class GitService {
 
   /** Fetch all remotes, pruning stale tracking refs. */
   async fetch(cwd: string): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const { stdout, stderr } = await this.fetchAll(cwd);
       return { ok: true, output: combine(stdout, stderr) };
     });
@@ -880,7 +939,7 @@ export class GitService {
    * error banner) and remains in the working tree to resolve and commit.
    */
   async pull(cwd: string): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const fetched = await this.fetchAll(cwd);
       const merged = await this.exec(cwd, ["merge", "--no-edit", "@{upstream}"]);
       return {
@@ -895,7 +954,7 @@ export class GitService {
    * helpful message; we surface that stderr rather than auto-setting upstream.
    */
   async push(cwd: string): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const { stdout, stderr } = await this.exec(cwd, ["push"], { remote: true, timeout: 60_000 });
       return { ok: true, output: combine(stdout, stderr) };
     });
@@ -906,12 +965,38 @@ export class GitService {
     if (!branch?.trim()) {
       throw new GitError(400, "A branch name is required.");
     }
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const { stdout, stderr } = await this.exec(cwd, ["checkout", branch]);
       return { ok: true, output: combine(stdout, stderr) };
     });
   }
 }
+
+/**
+ * `path` as a pathspec for exactly that file or folder: `[id].tsx` is a name, not a
+ * glob, and with `top` it starts at the repo's top directory (as `status` lists
+ * paths), whatever folder git runs in. "" stays "": git refuses it, while the magic
+ * alone would match the whole tree.
+ */
+function pathspec(path: string, magic: "literal" | "top,literal" = "top,literal"): string {
+  return path === "" ? "" : `:(${magic})${path}`;
+}
+
+/** {@link pathspec} of each path `status` listed. */
+function pathspecs(paths: Iterable<string>): string[] {
+  return Array.from(paths, (path) => pathspec(path));
+}
+
+/**
+ * What makes `git show` print a merge as its changes against the first parent. By
+ * default it prints only the files that differ from every parent (for a clean
+ * merge: none), and `--numstat` disagrees with `--name-status`. Other commits
+ * print the same either way.
+ */
+const FIRST_PARENT: readonly string[] = ["-m", "--first-parent"];
+
+/** Paths of a diff from the repo's top directory, as `status` lists them, whatever the user's `diff.relative` says. */
+const TOP_RELATIVE: readonly string[] = ["-c", "diff.relative=false"];
 
 /** The empty tree's SHA-1 id. */
 const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -931,8 +1016,7 @@ const WORKING_DIFF_CONFIG: readonly string[] = [
   "diff.noprefix=false",
   "-c",
   "diff.mnemonicPrefix=false",
-  "-c",
-  "diff.relative=false",
+  ...TOP_RELATIVE,
   "-c",
   "diff.srcPrefix=a/",
   "-c",
@@ -972,6 +1056,17 @@ function gitSafetyArgs(args: readonly string[], onHost: boolean): string[] {
   const hooked = HOOKED_COMMANDS.has(command) && !(command === "stash" && first === "list");
   if (onHost && !hooked) out.push("-c", "core.hooksPath=/dev/null");
   return out;
+}
+
+/** `path`, relative to the repo's top directory, as named from the directory `prefix` ("site/") below it. */
+function belowTop(prefix: string, path: string): string {
+  let shared = prefix;
+  let up = "";
+  while (!path.startsWith(shared)) {
+    shared = shared.slice(0, shared.lastIndexOf("/", shared.length - 2) + 1);
+    up += "../";
+  }
+  return up + path.slice(shared.length) || "./";
 }
 
 /** `workingDiff`'s `untracked` is capped here: a prompt wants a list, not an un-ignored build dir's inventory. */
@@ -1028,8 +1123,6 @@ function mapStatusLetter(letter: string): GitFileStatus {
       return "typechange";
     case "?":
       return "untracked";
-    case "M":
-      return "modified";
     default:
       return "modified";
   }
@@ -1168,6 +1261,9 @@ function parseStashSubject(subject: string): { branch: string; message: string }
  */
 const UNTRACKED_DIFF_CAP = 1024 * 1024;
 
+/** mtime (ISO) of a file on this host; rejects when it does not exist. */
+const hostMtime = async (path: string): Promise<string> => (await stat(path)).mtime.toISOString();
+
 // boxes: the host side of `UntrackedFs` (a box route brings its own).
 const HOST_UNTRACKED_FS: UntrackedFs = {
   sep,
@@ -1196,15 +1292,19 @@ const HOST_UNTRACKED_FS: UntrackedFs = {
  * process in between, so it must not follow links out of the repo. An untracked
  * SYMLINK is rendered from its TARGET STRING (what `git diff` shows for a
  * 120000-mode blob) and never opened — otherwise `ln -s /etc/shadow x` would
- * paste any daemon-readable host file into the patch. A regular file is
- * additionally realpath-checked to still be inside the repo, since a symlinked
- * PARENT directory would escape the same way.
+ * paste any daemon-readable host file into the patch. Nothing outside the
+ * project (`cwd`) is read; a regular file is additionally realpath-checked, since
+ * a symlinked PARENT directory would escape too. `file` is relative to `base`,
+ * itself relative to `cwd`.
  */
-async function untrackedDiff(cwd: string, file: string, fs: UntrackedFs = HOST_UNTRACKED_FS): Promise<GitDiffResponse> {
+async function untrackedDiff(cwd: string, base: string, file: string, fs: UntrackedFs): Promise<GitDiffResponse> {
   const placeholder = (reason: string) =>
     `diff --git a/${file} b/${file}\nnew file mode 100644\nBinary files /dev/null and b/${file} differ\n${reason}\n`;
 
-  const full = fs.join(cwd, file);
+  const full = fs.join(fs.join(cwd, base), file);
+  if (!full.startsWith(fs.join(cwd, "/"))) {
+    return { diff: "", binary: false };
+  }
   let info;
   try {
     info = await fs.lstat(full);
@@ -1269,10 +1369,18 @@ async function untrackedDiff(cwd: string, file: string, fs: UntrackedFs = HOST_U
  * True when a diff is git's "binary" placeholder rather than text hunks. Both
  * markers are matched as WHOLE LINES — an unanchored substring check
  * false-positives whenever the diffed file's own text contains the phrase
- * (e.g. this source file, or the design spec that documents this very check).
+ * (e.g. this source file).
  */
 function isBinaryDiff(diff: string): boolean {
   return /^Binary files .* differ$/m.test(diff) || /^GIT binary patch$/m.test(diff);
+}
+
+/**
+ * The one file's section of `diff` that git shows as a rename or a copy, or
+ * undefined. A copy's original has its own section when it changed too.
+ */
+function pairedSection(diff: string): string | undefined {
+  return diff.split(/(?<=\n)(?=diff --git )/).find((section) => /\n(?:rename|copy) to /.test(section));
 }
 
 /** Join command stdout/stderr fragments into one trimmed blob (empty → undefined). */
@@ -1281,11 +1389,12 @@ function combine(...parts: string[]): string | undefined {
   return text || undefined;
 }
 
-function errText(error: unknown): string {
+/** What a failed exec says: its stderr, cut at `max` characters, else the error's message. */
+export function errText(error: unknown, max = 200): string {
   if (error && typeof error === "object" && "stderr" in error && (error as { stderr?: string }).stderr) {
-    return String((error as { stderr?: string }).stderr).slice(0, 500);
+    return headChars(String((error as { stderr?: string }).stderr), max);
   }
-  return error instanceof Error ? error.message : "unknown git error";
+  return error instanceof Error ? error.message : "unknown error";
 }
 
 /**
@@ -1315,6 +1424,12 @@ export function passesGitEventFilter(data: string, watchedProject: string | null
 /** How often a WATCHED project's status is re-read. */
 const WATCH_INTERVAL_MS = 2000;
 
+/** How many modification times a content stamp reads at once. */
+const STAMP_CONCURRENCY = 100;
+
+/** How many of a box's changed files a content stamp covers: each modification time is a call to the box. */
+const BOX_STAMPED_FILES_MAX = 100;
+
 /**
  * Change-detection key for a status snapshot. `lastFetched` is deliberately
  * excluded: it is the mtime of .git/FETCH_HEAD, which the Git tab's own
@@ -1331,10 +1446,11 @@ function watchKey(status: GitStatusResponse): string {
  * Two properties make this cheap enough to run in the daemon: it polls ONLY
  * projects at least one `/events?project=…` client is currently looking at
  * (subscribe/unsubscribe are refcounted, so several clients on one project cost
- * one poll loop), and it emits only when the SERIALIZED status actually
- * differs, so an idle repo is silent. Polling rather than `fs.watch` is
- * deliberate: recursive watches are unportable and a busy repo (a build writing
- * into the tree) would fire thousands of times per second.
+ * one poll loop), and it emits only when the SERIALIZED status or a changed
+ * file's modification time actually differs, so an idle repo is silent. Polling
+ * rather than `fs.watch` is deliberate: recursive watches are unportable and a
+ * busy repo (a build writing into the tree) would fire thousands of times per
+ * second.
  *
  * Each loop is a self-rescheduling timeout, never an interval — a status read
  * that takes longer than the period must not stack up behind itself. The timer
@@ -1347,7 +1463,7 @@ export class GitWatcher {
   >();
 
   constructor(
-    private readonly git: GitService,
+    private readonly git: Pick<GitService, "status" | "contentStamp">,
     private readonly onChange: (path: string, status: GitStatusResponse) => void
   ) {}
 
@@ -1388,7 +1504,7 @@ export class GitWatcher {
     if (!entry || entry.stopped) return;
     try {
       const status = await this.git.status(path);
-      const serialized = watchKey(status);
+      const serialized = watchKey(status) + (await this.git.contentStamp(path, status.files));
       // The first read only seeds the baseline: a subscriber has just fetched
       // the status itself, so announcing it again would be pure noise.
       if (entry.previous !== null && entry.previous !== serialized) {
@@ -1396,8 +1512,9 @@ export class GitWatcher {
       }
       entry.previous = serialized;
     } catch {
-      // Repo vanished / git unavailable: forget the baseline so recovery emits.
-      entry.previous = null;
+      // Git unavailable: the baseline stays, so recovery emits what changed
+      // meanwhile. Without one, "" equals no status and recovery emits.
+      entry.previous ??= "";
     }
     if (entry.stopped || this.watched.get(path) !== entry) return;
     entry.timer = setTimeout(() => void this.poll(path), WATCH_INTERVAL_MS);

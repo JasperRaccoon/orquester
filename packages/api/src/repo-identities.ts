@@ -26,7 +26,6 @@ export const REPO_ICON_STORED_TYPES = [...REPO_ICON_UPLOAD_TYPES, "image/x-icon"
 export type RepoIconStoredType = (typeof REPO_ICON_STORED_TYPES)[number];
 /** UTF-16 units, after trimming. */
 export const REPO_LABEL_MAX = 80;
-export const REPO_KEY_MAX = 512;
 /** UTF-8 bytes of one emoji (ZWJ family sequences run long). */
 export const REPO_EMOJI_MAX_BYTES = 32;
 /** A typed website domain, before normalization. */
@@ -139,22 +138,7 @@ export type RepoIdentityChangedPayload = { identity: RepoIdentity } | { repoKey:
 // Validation shared by the daemon and the UI
 // ---------------------------------------------------------------------------
 
-/**
- * Why `repoKey` is not a repo key, or null when it is one: a lowercased `host/owner[/…]/repo`
- * of at most {@link REPO_KEY_MAX} chars — never a filesystem path, never `..`.
- */
-export function repoKeyProblem(repoKey: unknown): string | null {
-  if (typeof repoKey !== "string" || repoKey.length === 0) return "The repo key is empty.";
-  if (repoKey.length > REPO_KEY_MAX) return "The repo key is too long.";
-  if (/[\s\u0000-\u001f\u007f]/.test(repoKey)) return "The repo key may not contain whitespace or control characters.";
-  if (repoKey !== repoKey.toLowerCase()) return "The repo key must be lowercase.";
-  if (/^[/\\]|^[a-z]:/i.test(repoKey) || repoKey.includes("\\")) return "The repo key may not be a path.";
-  const segments = repoKey.split("/");
-  if (segments.length < 3 || segments.some((s) => s.length === 0 || s === "." || s === "..")) {
-    return "The repo key must look like host/owner/repo.";
-  }
-  return null;
-}
+export { REPO_KEY_MAX, repoKeyProblem } from "@orquester/config";
 
 /** The label as stored: trimmed; `null` when blank (clear it). Throws nothing; check {@link repoLabelProblem}. */
 export function normalizeRepoLabel(label: string | null | undefined): string | null {

@@ -1,5 +1,5 @@
 /**
- * Agent host — the session restart policy (spec §3.4).
+ * Agent host — the session restart policy.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/orchestration/Layers/ProviderCommandReactor.ts:752-779`
@@ -8,13 +8,12 @@
  *
  * This lives in orchestration, not in an adapter: a thread's session restarts,
  * carrying its resume cursor, when any of runtime mode, cwd, account, autocompact
- * limit or (Claude only) the whole model-selection object changed. A model change on an adapter
- * declaring `sessionModelSwitch: "in-session"` is applied live, and plan mode
- * is a per-turn field that never restarts anything.
+ * limit or (Claude only) the whole model-selection object changed. On the other adapters a model
+ * change is applied live, whatever `sessionModelSwitch` they declare, and plan
+ * mode is a per-turn field that never restarts anything.
  */
 
 import type {
-  AdapterCapabilities,
   AgentAdapterId,
   ModelSelection,
   ProviderSession,
@@ -33,7 +32,7 @@ export interface DesiredSessionShape {
    * The Agent Profile the thread launches with, as {@link profileKeyOf} spells it: `""` for
    * Global. Kept apart from `accountKey` on purpose — a profile change restarts the session
    * with reason `"profile"` and carries the cursor, and is never an account switch (transcripts
-   * and session stores are shared across profiles, spec 2026-10-18 §7 "Resume identity").
+   * and session stores are shared across profiles).
    */
   profileKey: string;
   /** The autocompact limits the session's CLI starts with, as {@link autoCompactKeyOf} spells them. */
@@ -41,14 +40,7 @@ export interface DesiredSessionShape {
 }
 
 /** What the live session was started with. */
-export interface BoundSessionShape {
-  adapter: AgentAdapterId;
-  runtimeMode: RuntimeMode;
-  cwd: string;
-  accountKey: string;
-  modelSelection: ModelSelection;
-  profileKey: string;
-  autoCompactKey: string;
+export interface BoundSessionShape extends DesiredSessionShape {
   session: ProviderSession;
   /**
    * The prepared profile dir the live provider session STARTED on (absent = Global). It outlives
@@ -94,21 +86,10 @@ interface RestartDecision {
   restart: boolean;
   /** Every trigger that fired, for the log and for the tests. */
   reasons: string[];
-  /**
-   * False when the model itself changed on an adapter that cannot switch in
-   * session — the cursor is dropped so the provider starts a clean thread.
-   * *T3: `ProviderCommandReactor.ts:781-784`.*
-   */
-  carryResumeCursor: boolean;
 }
 
 /** Deep structural equality over a `ModelSelection`, option order included. */
-export function modelSelectionEquals(
-  left: ModelSelection | undefined,
-  right: ModelSelection | undefined
-): boolean {
-  if (left === right) return true;
-  if (left === undefined || right === undefined) return false;
+export function modelSelectionEquals(left: ModelSelection, right: ModelSelection): boolean {
   if (left.model !== right.model) return false;
   if ((left.instanceId ?? null) !== (right.instanceId ?? null)) return false;
   const leftOptions = left.options ?? [];
@@ -123,15 +104,14 @@ export function modelSelectionEquals(
 }
 
 /**
- * §3.4. A restart is a no-op when nothing changed, so the common case costs one
+ * A restart is a no-op when nothing changed, so the common case costs one
  * comparison.
  */
 export function decideSessionRestart(input: {
   desired: DesiredSessionShape;
   bound: BoundSessionShape;
-  capabilities: AdapterCapabilities;
 }): RestartDecision {
-  const { desired, bound, capabilities } = input;
+  const { desired, bound } = input;
   const reasons: string[] = [];
 
   if (desired.adapter !== bound.adapter) reasons.push("adapter");
@@ -141,26 +121,21 @@ export function decideSessionRestart(input: {
   if (desired.profileKey !== bound.profileKey) reasons.push("profile");
   if (desired.autoCompactKey !== bound.autoCompactKey) reasons.push("autoCompact");
 
-  const modelChanged = desired.modelSelection.model !== bound.modelSelection.model;
-  const modelRestart = modelChanged && capabilities.sessionModelSwitch === "unsupported";
-  if (modelRestart) reasons.push("model");
-
   // Claude only, and compared by deep equality on the WHOLE selection object —
   // thinking level and fast mode are launch configuration there.
   const selectionRestart =
     desired.adapter === "claude" &&
     !modelSelectionEquals(desired.modelSelection, bound.modelSelection);
-  if (selectionRestart && !modelRestart) reasons.push("modelSelection");
+  if (selectionRestart) reasons.push("modelSelection");
 
   return {
     restart: reasons.length > 0,
-    reasons,
-    carryResumeCursor: !modelRestart
+    reasons
   };
 }
 
 // ---------------------------------------------------------------------------
-// §3.4 — switching the account of an EXISTING thread
+// Switching the account of an EXISTING thread
 // ---------------------------------------------------------------------------
 
 /**
@@ -187,8 +162,8 @@ export interface IdentitySwitchState {
   /** A background shell or task is still reporting. */
   backgroundLive: boolean;
   /**
-   * The thread's goal is CONTINUING, in the summary's sense (goals §4.7,
-   * §5.5): `active` on an adapter whose provider starts its next turn by
+   * The thread's goal is CONTINUING, in the summary's sense:
+   * `active` on an adapter whose provider starts its next turn by
    * itself (`goals.continuesAcrossTurns`, Codex), with a live session running
    * a turn or inside the continuation grace, or a restart's resume still owed.
    * Between its turns the thread only looks idle — a turn the provider starts
@@ -199,7 +174,7 @@ export interface IdentitySwitchState {
    */
   goalContinuing: boolean;
   /**
-   * The thread's goal is HELD for an Orquester update (goals §5.7): a
+   * The thread's goal is HELD for an Orquester update: a
    * deploy's drain paused it between two of its turns, and the next host —
    * or this one, once the lease runs out — sets it going again by itself. It
    * reads as continuing, but it is paused already, so "pause the goal" is the
@@ -228,7 +203,7 @@ export interface IdentitySwitchState {
 const GOAL_CONTINUING_SWITCH_REFUSAL = "Pause the goal before switching accounts.";
 
 /**
- * The refusal for a goal held for an Orquester update (goals §5.7) — the
+ * The refusal for a goal held for an Orquester update — the
  * composer mirror shows these very words. It says what waiting would bring
  * (the goal going again, which refuses the switch too) and what takes the
  * goal back.
@@ -238,8 +213,10 @@ const GOAL_HELD_SWITCH_REFUSAL =
 
 /**
  * The refusal message for an account switch, or `null` when the thread is idle
- * enough to take one. One expression, so the host's 409 and the composer's
- * disabled chip can never disagree about what "idle" means.
+ * enough to take one. The composer mirrors this by hand
+ * (`packages/ui/src/lib/agent-chat/account-switch.ts`: `canSwitchChatAccount`,
+ * `chatAccountSwitchGate`, `chatAccountSwitchRefusal`): change both together;
+ * the host's 409 is authoritative.
  *
  * `subject` names what is being switched in the words: an Agent Profile
  * switch restarts the session exactly as an account switch does, so it is
@@ -263,9 +240,9 @@ function identitySwitchRefusalWords(state: IdentitySwitchState): string | null {
   // comes, so waiting is the wrong advice — pausing the goal is the one that
   // works. Behind the compaction, which a goal command waits for too. A held
   // goal continues as well, but its pause is the deploy's: its own words say
-  // how to take it back (goals §5.7).
-  // A busy switch keeps a held goal held (it reads continuing, maybe still `active` while its
-  // pause's update trails); any other goal it may switch only once the stop paused it.
+  // how to take it back. A busy switch keeps a held goal held (it reads
+  // continuing, maybe still `active` while its pause's update trails);
+  // any other goal it may switch only once the stop paused it.
   const busyMaySwitchGoal = state.busySwitch === true && (state.goalHeldForUpdate || state.goalRunning !== true);
   if (state.goalHeldForUpdate && !busyMaySwitchGoal) {
     return GOAL_HELD_SWITCH_REFUSAL;

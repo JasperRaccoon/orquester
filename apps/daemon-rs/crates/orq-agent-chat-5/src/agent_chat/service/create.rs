@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/service.ts
 //!
-//! The create body and a plain chat's creation (§6.1).
+//! The create body and a plain chat's creation.
 use super::launch::{available, host_home_kind, lay_launch, resolve_home_kind};
 use super::lineage::{CreatedChildLink, created_child_lineage};
 use super::{AgentChatService, ChatSessionError, CreateAgentChatRequest, CreateBodyFields, as_chat_error};
@@ -31,7 +31,7 @@ pub(super) fn requested_profile_id(value: Option<&Value>, allow_null: bool) -> R
     }
 }
 
-/// §6.1: an id the adapter cannot use is refused at creation, never degraded. A conversation id may only ever be a real history-file name: the shape
+/// An id the adapter cannot use is refused at creation, never degraded. A conversation id may only ever be a real history-file name: the shape
 /// `resume_launch_args` enforces for a terminal launch, whose leading character excludes `-` so an id can never arrive at a provider as a flag.
 fn is_usable_conversation_id(value: Option<&Value>) -> bool {
     let id = str16::trim(value.and_then(Value::as_str).unwrap_or_default());
@@ -74,32 +74,24 @@ impl CreateAgentChatRequest {
                 owner: typed(fields.owner.as_ref()),
                 ..CreateSessionRequest::default()
             },
-            unattended: typed(fields.unattended.as_ref()),
-            model_selection: typed(fields.model_selection.as_ref()),
-            runtime_mode: typed(fields.runtime_mode.as_ref()),
-            resume: typed(fields.resume.as_ref()),
-            lineage: typed(fields.lineage.as_ref()),
             body: Some(fields),
         }
     }
 
-    /// What [`AgentChatService::create_session`] validates, from either spelling, nested first.
+    /// What [`AgentChatService::create_session`] validates: the body's, else `session`'s with its nested `chat` block.
     fn fields(&self) -> CreateBodyFields {
         if let Some(fields) = &self.body {
             return fields.clone();
         }
-        fn pick<T: serde::Serialize>(nested: Option<&T>, own: Option<&T>) -> Option<Value> {
-            nested.or(own).map(json::to_value)
-        }
         let chat = self.session.chat.as_ref();
         CreateBodyFields {
             owner: self.session.owner.as_ref().map(json::to_value),
-            profile_id: pick(self.session.profile_id.as_ref(), chat.and_then(|chat| chat.profile_id.as_ref())),
-            unattended: pick(chat.and_then(|chat| chat.unattended.as_ref()), self.unattended.as_ref()),
-            model_selection: pick(chat.and_then(|chat| chat.model_selection.as_ref()), self.model_selection.as_ref()),
-            runtime_mode: pick(chat.and_then(|chat| chat.runtime_mode.as_ref()), self.runtime_mode.as_ref()),
-            resume: pick(chat.and_then(|chat| chat.resume.as_ref()), self.resume.as_ref()),
-            lineage: pick(chat.and_then(|chat| chat.lineage.as_ref()), self.lineage.as_ref()),
+            profile_id: self.session.profile_id.as_ref().or_else(|| chat?.profile_id.as_ref()).map(json::to_value),
+            unattended: chat.and_then(|chat| chat.unattended.as_ref()).map(json::to_value),
+            model_selection: chat.and_then(|chat| chat.model_selection.as_ref()).map(json::to_value),
+            runtime_mode: chat.and_then(|chat| chat.runtime_mode.as_ref()).map(json::to_value),
+            resume: chat.and_then(|chat| chat.resume.as_ref()).map(json::to_value),
+            lineage: chat.and_then(|chat| chat.lineage.as_ref()).map(json::to_value),
         }
     }
 }
@@ -112,13 +104,13 @@ impl AgentChatService {
         let Some(entry) = available((self.opts.registry_entry)(&req.ref_id)) else {
             return Err(ChatSessionError::new(format!("Registry entry \"{}\" is not available.", req.ref_id)).into());
         };
-        // §5.3: an agent row without `chat` cannot open a chat tab.
+        // An agent row without `chat` cannot open a chat tab.
         let Some(adapter) = super::adapter_of(&entry) else {
             return Err(ChatSessionError::new(format!("\"{}\" has no chat adapter.", entry.name)).into());
         };
-        // workflows §5.10: the route already refused a bad owner; this keeps a direct caller honest.
+        // The route already refused a bad owner; this keeps a direct caller honest.
         let owner = parse_session_owner(fields.owner.as_ref()).map_err(|refusal| ChatSessionError::with_code(refusal.message, refusal.code))?;
-        // Spec 2026-10-14 §6, unified MCP design 2026-10-15 §4.1: a `delegate` (a task) or an `opened` chat names its parent, a chat tab of any
+        // A `delegate` (a task) or an `opened` chat names its parent, a chat tab of any
         // project. A fork carries the parent's conversation and is created by `fork_session`, never here.
         let mut lineage = None;
         if let Some(asked) = &fields.lineage {
@@ -154,7 +146,7 @@ impl AgentChatService {
             return Err(self.host_unavailable());
         }
 
-        // Agent Profiles (spec 2026-10-18 §5.5): carried at the top level like `accountId`; `chat.profileId` is the host-side spelling. Omitted =
+        // Agent Profiles: carried at the top level like `accountId`; `chat.profileId` is the host-side spelling. Omitted =
         // Global.
         let profile_id = requested_profile_id(fields.profile_id.as_ref(), false)?.flatten();
         let unattended = fields.unattended == Some(Value::Bool(true));
@@ -165,8 +157,13 @@ impl AgentChatService {
             return Err(ChatSessionError::with_code("Antigravity requires a Global chat and the CLI login on this host.", "INVALID_COMMAND").into());
         }
 
-        let launch = self.resolve_launch(&entry, requested_account).await?;
+        let launch = self.resolve_launch(&entry, requested_account.clone()).await?;
         let account_id = launch.as_ref().and_then(|launch| launch.account_id.clone()).unwrap_or_default();
+        // `resolve_launch_env` answers the system identity for an account that is gone or of another family: refused, so a chat never spends the
+        // System login's quota unasked.
+        if managed && requested_account.as_deref() != Some(account_id.as_str()) {
+            return Err(ChatSessionError::with_code(format!("That account cannot run \"{}\".", entry.name), "INVALID_COMMAND").into());
+        }
         let project_path = req.project_path.unwrap_or_default();
         let cwd = req.cwd.filter(|cwd| !cwd.is_empty()).or_else(|| Some(project_path.clone()).filter(|path| !path.is_empty()));
         let cwd = cwd.unwrap_or_else(rt::os::homedir);
@@ -175,7 +172,7 @@ impl AgentChatService {
         let mut launch_fields = Self::account_launch_fields(&entry, adapter, launch.as_ref());
         let mut profile = None;
         if let Some(profile_id) = profile_id {
-            let resolved = self.profile_launch(profile_id, adapter, &account_id, &project_path, launch_fields).await?;
+            let resolved = self.profile_launch(profile_id, adapter, &account_id, launch_fields).await?;
             launch_fields = resolved.fields;
             profile = Some(resolved.profile);
         }

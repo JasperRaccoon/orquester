@@ -9,7 +9,7 @@ use rt::abort::AbortController;
 use rt::fetch::{FetchOverrideGuard, fetch_fn, override_fetch};
 use rt::re;
 use rt::url::Url;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::cell::RefCell;
 
 const TOKEN: &str = "ghp_TESTTOKEN0123456789";
@@ -53,9 +53,6 @@ fn refused(message: &str, action_url: &str) -> BlacksmithCheck {
 fn mock_clock() {
     rt::time::mock_now(rt::date::parse_ms("2026-10-20T12:00:00Z").unwrap());
 }
-fn dispatch_inputs(content: &str) -> Value {
-    yaml_js::parse(content, &yaml_js::Options::default()).unwrap().to_json()["on"]["workflow_dispatch"]["inputs"].clone()
-}
 
 /// checkAccount needs a classic token with repo and workflow, and points at the tokens page
 #[rt::test]
@@ -91,6 +88,10 @@ async fn check_org_sends_each_problem_to_its_page() {
 
     let outsider = check(FakeGithubOptions { role: None, ..defaults() }).await;
     assert_eq!(outsider, refused("octo is not a member of Org.", "https://github.com/orgs/Org/people"));
+
+    let sso = "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization.";
+    let blocked = check(FakeGithubOptions { membership_refusal: Some(sso.into()), ..defaults() }).await;
+    assert_eq!(blocked, refused(&format!("GitHub refused to show octo's membership of Org: {sso}"), "https://github.com/settings/tokens"));
 
     let invited = check(FakeGithubOptions { membership_state: GithubMembershipState::Pending, ..defaults() }).await;
     assert_eq!(invited, refused("Accept the invitation to Org on GitHub first.", "https://github.com/orgs/Org/invitation"));
@@ -146,10 +147,9 @@ async fn ensure_control_repo_is_idempotent() {
     let result = w.driver.ensure_control_repo(TOKEN, "Org", control(None)).await.unwrap();
     assert_eq!(result, BlacksmithControlRepo { repo: REPO.into(), workflow_file: BLACKSMITH_WORKFLOW_FILE.into() });
     assert!(w.github.repos.borrow()[REPO].private);
-    let inputs = dispatch_inputs(&w.file(BLACKSMITH_WORKFLOW_PATH));
-    assert_eq!(inputs["os"]["options"], json!(["macos", "linux"]));
-    assert_eq!(inputs["prepare"]["options"], json!(["none", "devices"]));
-    assert!(dispatch_inputs(&w.file(BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH))["request_id"].is_object());
+    for path in [BLACKSMITH_WORKFLOW_PATH, BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH] {
+        assert!(w.github.repos.borrow()[REPO].files.contains_key(path), "{path}");
+    }
 
     let writes = w.writes();
     assert_eq!(w.driver.ensure_control_repo(TOKEN, "Org", control(None)).await.unwrap(), result);
@@ -187,7 +187,7 @@ async fn ensure_control_repo_over_the_tailnet() {
         "tailscaleAudience": "api.tailscale.com/kJ2x7CNTRL"
     });
     assert_eq!(rt::json::to_value(&credentials), expected);
-    let request = DeviceCacheWarmRequest { os: BlacksmithOs::Linux, size: None, image: None };
+    let request = DeviceCacheWarmRequest { os: BlacksmithOs::Linux };
     let run = w.driver.dispatch_device_cache_warm(&credentials, &request, signal()).await.unwrap();
     let id: i64 = run.run_id.parse().unwrap();
     assert_eq!(w.github.runs.borrow()[&id].borrow().workflow_file, "orquester-device-cache.yml");

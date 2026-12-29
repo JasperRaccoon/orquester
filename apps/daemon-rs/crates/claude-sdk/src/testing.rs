@@ -17,8 +17,6 @@ pub struct FakeCli {
     stdin: Writable,
     stdout: Readable,
     frames: RefCell<Vec<Value>>,
-    lines: RefCell<Vec<String>>,
-    kills: RefCell<Vec<Signal>>,
     killed: Cell<bool>,
     code: Cell<Option<i64>>,
     signal: Cell<Option<Signal>>,
@@ -49,7 +47,6 @@ impl FakeCli {
                         rest.replace(left.into());
                         for line in whole.lines() {
                             let frame = json::parse(line).unwrap_or_default();
-                            me.lines.borrow_mut().push(line.into());
                             me.frames.borrow_mut().push(frame.clone());
                             on_frame(&me, &frame);
                         }
@@ -67,8 +64,6 @@ impl FakeCli {
                 stdin,
                 stdout: Readable::manual(),
                 frames: RefCell::default(),
-                lines: RefCell::default(),
-                kills: RefCell::default(),
                 killed: Cell::new(false),
                 code: Cell::new(None),
                 signal: Cell::new(None),
@@ -103,14 +98,6 @@ impl FakeCli {
     pub fn frames(&self) -> Vec<Value> {
         self.frames.borrow().clone()
     }
-    /// The same, as written.
-    pub fn lines(&self) -> Vec<String> {
-        self.lines.borrow().clone()
-    }
-    /// The signals it was sent.
-    pub fn kills(&self) -> Vec<Signal> {
-        self.kills.borrow().clone()
-    }
     /// Says one line.
     pub fn send(&self, frame: &Value) {
         self.write(json::stringify(frame) + "\n");
@@ -122,10 +109,6 @@ impl FakeCli {
     /// Answers a `control_request`.
     pub fn answer(&self, request: &Value, response: Value) {
         self.send(&serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request["request_id"], "response": response } }));
-    }
-    /// Refuses a `control_request`.
-    pub fn refuse(&self, request: &Value, error: &str) {
-        self.send(&serde_json::json!({ "type": "control_response", "response": { "subtype": "error", "request_id": request["request_id"], "error": error } }));
     }
     /// Closes stdout.
     pub fn end_stdout(&self) {
@@ -176,9 +159,8 @@ impl SpawnedProcess for FakeCli {
     fn signal_code(&self) -> Option<Signal> {
         self.signal.get()
     }
-    /// Only records it: it does not end by itself.
+    /// Only tells `on_kill`: it does not end by itself.
     fn kill(&self, signal: Signal) -> bool {
-        self.kills.borrow_mut().push(signal);
         self.on_kill.emit(&signal);
         let running = self.code.get().is_none() && self.signal.get().is_none();
         if running {

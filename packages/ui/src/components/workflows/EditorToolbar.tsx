@@ -1,5 +1,5 @@
 /**
- * The editor tab's toolbar (workflows spec §7.2). On the left what this is:
+ * The editor tab's toolbar. On the left what this is:
  * the workflow's name (renamed in place) and whether it is saved. On the right
  * what to do with it, from the canvas outwards: undo/redo and Tidy up, the
  * Editor | Runs switch, Settings, the enabled switch (refused while it has
@@ -32,6 +32,7 @@ import { WORKFLOW_LIMITS } from "@orquester/api";
 
 import { useElementWidth } from "../../hooks/use-element-width";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import type { EditorSaveState } from "../../lib/workflows/editor-store";
 import { ActivityPulse } from "../ui/activity-pulse";
 import { Button } from "../ui/button";
@@ -150,17 +151,37 @@ const SaveState: React.FC<{ state: EditorSaveState; error: string | null; onRetr
   );
 };
 
-const NameInput: React.FC<{ name: string; onRename: (name: string) => void; readOnly: boolean }> = ({ name, onRename, readOnly }) => {
+/** The draft of a workflow's name: follows `name` while it is not being edited, renames on Enter or blur. */
+export function useWorkflowNameField(name: string, onRename: (name: string) => void) {
   const [text, setText] = useState(name);
   const focused = useRef(false);
   useEffect(() => {
     if (!focused.current) setText(name);
   }, [name]);
-  const commit = (): void => {
-    const next = text.trim();
-    if (next.length === 0) setText(name);
-    else if (next !== name) onRename(next.slice(0, WORKFLOW_LIMITS.maxNameLength));
+  const inputProps = {
+    value: text,
+    maxLength: WORKFLOW_LIMITS.maxNameLength,
+    onFocus: () => {
+      focused.current = true;
+    },
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => setText(event.target.value),
+    onBlur: () => {
+      focused.current = false;
+      const next = text.trim();
+      if (next.length === 0) setText(name);
+      else if (next !== name) onRename(next.slice(0, WORKFLOW_LIMITS.maxNameLength));
+    },
+    onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key !== "Enter" || isComposingKey(event)) return;
+      event.preventDefault();
+      event.currentTarget.blur();
+    }
   };
+  return { text, setText, inputProps };
+}
+
+const NameInput: React.FC<{ name: string; onRename: (name: string) => void; readOnly: boolean }> = ({ name, onRename, readOnly }) => {
+  const { text, setText, inputProps } = useWorkflowNameField(name, onRename);
   return (
     // One track that never outgrows the box (`minmax(0,1fr)`): a long name scrolls inside the field
     // instead of spilling over the switch beside it.
@@ -173,29 +194,19 @@ const NameInput: React.FC<{ name: string; onRename: (name: string) => void; read
         {text || " "}
       </span>
       <input
-        value={text}
+        {...inputProps}
         readOnly={readOnly}
         aria-label="Workflow name"
         // Its own width is the twin's, not the browser's twenty characters.
         size={1}
-        maxLength={WORKFLOW_LIMITS.maxNameLength}
-        onFocus={() => {
-          focused.current = true;
-        }}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={() => {
-          focused.current = false;
-          commit();
-        }}
         onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            (event.target as HTMLInputElement).blur();
-          } else if (event.key === "Escape") {
+          inputProps.onKeyDown(event);
+          if (event.key === "Escape" && !isComposingKey(event)) {
+            const input = event.currentTarget;
             event.preventDefault();
             event.stopPropagation();
             setText(name);
-            requestAnimationFrame(() => (event.target as HTMLInputElement).blur());
+            requestAnimationFrame(() => input.blur());
           }
         }}
         className={cn(

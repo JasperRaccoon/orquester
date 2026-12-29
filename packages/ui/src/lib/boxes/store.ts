@@ -66,7 +66,6 @@ import {
 } from "@orquester/api";
 
 import {
-  isRecord,
   sanitizeBlacksmithSetup,
   sanitizeBoxConfigChangeSet,
   sanitizeBoxConfigChangesResponse,
@@ -79,6 +78,7 @@ import {
   sanitizeBoxResponse,
   sanitizeByoPairingResponse
 } from "./validate";
+import { isRecord } from "../json-record";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface BoxesApi {
@@ -406,34 +406,47 @@ export async function loadBoxes(api: BoxesApi, signal?: AbortSignal): Promise<vo
 
 /**
  * A provider's sizes, regions and images for one kind, validated. Served from a
- * short cache (shared with reads in flight); `fresh` reads again.
+ * short cache, or from the read in flight: `signal` ends only this caller's
+ * wait, never the read others may share.
  */
 export async function loadBoxOffers(
   api: BoxesApi,
   provider: BoxProviderId,
   kind: BoxKind,
-  options: { fresh?: boolean; signal?: AbortSignal } = {}
+  options: { signal?: AbortSignal } = {}
 ): Promise<BoxOffersResponse> {
   bind(api);
   const key = offersKey(provider, kind);
   const cached = offersCache.get(key);
-  if (!options.fresh && cached && Date.now() - cached.at < OFFERS_MAX_AGE_MS) return cached.offers;
-  const inFlight = offersInFlight.get(key);
-  if (!options.fresh && inFlight) return inFlight;
+  if (cached && Date.now() - cached.at < OFFERS_MAX_AGE_MS) return cached.offers;
+  const read = offersInFlight.get(key) ?? readBoxOffers(api, provider, kind);
+  const { signal } = options;
+  if (!signal) return read;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    signal.addEventListener("abort", abort, { once: true });
+    read.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+/** Read one provider's offers from the daemon; in flight for everyone who asks meanwhile. */
+function readBoxOffers(api: BoxesApi, provider: BoxProviderId, kind: BoxKind): Promise<BoxOffersResponse> {
+  const key = offersKey(provider, kind);
   const gen = generation;
   const read = (async () => {
-    const raw: unknown = await api.getBoxOffers(provider, kind, options.signal);
+    const raw: unknown = await api.getBoxOffers(provider, kind);
     const offers = sanitizeBoxOffersResponse(raw, provider, kind);
     if (offers === null) throw new Error("The daemon answered the offers in an unexpected shape.");
     if (gen === generation) offersCache.set(key, { offers, at: Date.now() });
     return offers;
   })();
   offersInFlight.set(key, read);
-  try {
-    return await read;
-  } finally {
+  const settle = () => {
     if (offersInFlight.get(key) === read) offersInFlight.delete(key);
-  }
+  };
+  read.then(settle, settle);
+  return read;
 }
 
 // ---------------------------------------------------------------------------

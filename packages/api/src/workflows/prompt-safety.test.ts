@@ -212,6 +212,21 @@ describe("createPromptTrust", () => {
     assert.equal(trust({ workflow: wf, nodeId: "a2", trigger: plain })("trigger", ["input", "title"]), false);
   });
 
+  it("frames a sub-workflow's input read through its manual or schedule trigger block", () => {
+    const schedule = testNode("sch", "trigger.schedule", {}, { name: "Schedule" });
+    const marked = { kind: "subworkflow", input: { title: "x" }, parentRunId: "p", parentNodeId: "n", untrusted: true };
+    for (const block of [manual, schedule]) {
+      const wf = testWorkflow([block, agentB], [testEdge(block.id, "a2")]);
+      const t = trust({ workflow: wf, nodeId: "a2", trigger: marked, liveInputs: [{ nodeId: block.id, name: block.name }] });
+      assert.equal(t("input", ["input", "title"]), true, block.type);
+      assert.equal(t("nodes", [block.name, "output", "input", "title"]), true, block.type);
+      assert.equal(t("input", ["parentRunId"]), false, block.type);
+    }
+    const wf = testWorkflow([schedule, agentB], [testEdge("sch", "a2")]);
+    const fired = trust({ workflow: wf, nodeId: "a2", trigger: { kind: "schedule", firedAt: "x", scheduledFor: "y" }, liveInputs: [{ nodeId: "sch", name: "Schedule" }] });
+    assert.equal(fired("input", []), false);
+  });
+
   it("treats a loop's feedback as untrusted text, its pass number as trusted", () => {
     const wf = testWorkflow([manual, agentA, agentB], [testEdge("man", "a1"), testEdge("a1", "a2")]);
     const t = trust({ workflow: wf, nodeId: "a1" });

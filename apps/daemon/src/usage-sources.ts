@@ -35,6 +35,9 @@ export async function readUsagePrefs(appConfigFile: string): Promise<UsagePrefs>
   }
 }
 
+/** Agents and accounts are read one after the other: a hung request must not hold up the others' readings. */
+const USAGE_REQUEST_TIMEOUT_MS = 15_000;
+
 /** Backoff from a 429, honoring Retry-After (seconds) with a floor. */
 function retryAfterMs(res: Response, floorMs: number): number {
   const secs = Number(res.headers.get("retry-after"));
@@ -46,7 +49,7 @@ const CLAUDE_USAGE_MIN_INTERVAL_MS = 5 * 60_000;
 /** A live reading (off a model response) this recent makes a poll pointless. */
 const CLAUDE_LIVE_FRESH_MS = 5 * 60_000;
 /** A reading older than this is served greyed. */
-const CLAUDE_USAGE_STALE_AFTER_MS = 15 * 60_000;
+const USAGE_STALE_AFTER_MS = 15 * 60_000;
 /** A `Retry-After` longer than this is not believed. */
 const CLAUDE_MAX_RETRY_AFTER_MS = 24 * 60 * 60_000;
 
@@ -66,6 +69,21 @@ export interface ClaudeUsageRecord {
   liveAt: number;
   /** The last attempt failed with nothing newer since: the reading is served greyed. */
   failed: boolean;
+  /** The login the rest is about ({@link claudeLoginIdentity}); absent while unknown. */
+  account?: string;
+}
+
+const NO_CLAUDE_USAGE: ClaudeUsageRecord = { lastGood: null, lastFetchAt: 0, retryAt: 0, liveAt: 0, failed: false };
+
+/** The account and organization a `.claude.json` names as signed in, or null when it names none. */
+async function claudeLoginIdentity(configFile: string): Promise<string | null> {
+  try {
+    const login = JSON.parse(await readFile(configFile, "utf8"))?.oauthAccount;
+    if (typeof login?.accountUuid !== "string" || !login.accountUuid) return null;
+    return typeof login.organizationUuid === "string" ? `${login.accountUuid}/${login.organizationUuid}` : login.accountUuid;
+  } catch {
+    return null;
+  }
 }
 
 export interface ClaudeUsageStateStore {
@@ -117,16 +135,11 @@ export function createClaudeSource(opts: {
   /** Persisted state, under `key` (default: in memory only). */
   state?: { store: ClaudeUsageStateStore; key: string };
 }): ClaudeUsageSource {
-  const doFetch = fetch;
-  const claudeHome = opts.claudeHome || process.env.CLAUDE_CONFIG_DIR || join(opts.userhome, ".claude");
-  const credsFile = join(claudeHome, ".credentials.json");
-  let record: ClaudeUsageRecord = opts.state?.store.get(opts.state.key) ?? {
-    lastGood: null,
-    lastFetchAt: 0,
-    retryAt: 0,
-    liveAt: 0,
-    failed: false
-  };
+  const configDir = opts.claudeHome || process.env.CLAUDE_CONFIG_DIR;
+  const credsFile = join(configDir || join(opts.userhome, ".claude"), ".credentials.json");
+  // Beside `~/.claude`, not in it, unless a config dir is set.
+  const configFile = join(configDir || opts.userhome, ".claude.json");
+  let record: ClaudeUsageRecord = opts.state?.store.get(opts.state.key) ?? NO_CLAUDE_USAGE;
   const save = (next: ClaudeUsageRecord): void => {
     record = next;
     opts.state?.store.set(opts.state.key, next);
@@ -140,6 +153,11 @@ export function createClaudeSource(opts: {
       oauth = (parsed as { claudeAiOauth?: typeof oauth } | null)?.claudeAiOauth;
     } catch {
       // A login disappearing must not erase the last successful reading.
+    }
+    const account = await claudeLoginIdentity(configFile);
+    if (account !== null && account !== record.account) {
+      // Another login's numbers and endpoint timing say nothing about this one.
+      save({ ...(record.account === undefined ? record : NO_CLAUDE_USAGE), account });
     }
     if (!oauth?.accessToken && !record.lastGood) return null;
     const login = claudeLoginStatus(parsed);
@@ -158,7 +176,7 @@ export function createClaudeSource(opts: {
         return { id: "claude", available: true, stale: true, ...login, plan: claudePlanLabel(creds), session: null, weekly: null };
       }
       const asOfMs = good.asOf ? Date.parse(good.asOf) : Number.NaN;
-      const old = !Number.isFinite(asOfMs) || now - asOfMs > CLAUDE_USAGE_STALE_AFTER_MS;
+      const old = !Number.isFinite(asOfMs) || now - asOfMs > USAGE_STALE_AFTER_MS;
       const stale = record.failed || expired || old;
       return {
         ...good,
@@ -191,38 +209,42 @@ export function createClaudeSource(opts: {
     if (expired || !oauth?.accessToken) return serve();
 
     record = { ...record, lastFetchAt: now };
+    const asked = record.account;
+    // An answer that arrives after the home changed to another login is not about that one.
+    const settle = (answer: Partial<ClaudeUsageRecord>): void => {
+      if (asked === undefined || asked === record.account) save({ ...record, ...answer });
+    };
     try {
-      const res = await doFetch(CLAUDE_USAGE_URL, {
+      const res = await fetch(CLAUDE_USAGE_URL, {
         headers: {
           Authorization: `Bearer ${oauth.accessToken}`,
           "anthropic-beta": "oauth-2025-04-20",
           "User-Agent": "claude-code/2.1.0",
           Accept: "application/json"
         },
-        // A hung request must not hold up every other account's reading.
-        signal: AbortSignal.timeout(15_000)
+        signal: AbortSignal.timeout(USAGE_REQUEST_TIMEOUT_MS)
       });
       if (res.status === 429) {
         // Floor at the endpoint's own window, persisted: a restart must not re-ask.
         const wait = Math.min(retryAfterMs(res, CLAUDE_USAGE_MIN_INTERVAL_MS), CLAUDE_MAX_RETRY_AFTER_MS);
-        save({ ...record, retryAt: now + wait, failed: true });
+        settle({ retryAt: now + wait, failed: true });
         opts.logger?.warn?.("usage: claude usage endpoint rate-limited (429); backing off");
         return serve();
       }
       if (!res.ok) {
-        save({ ...record, retryAt: now + 60_000, failed: true }); // brief backoff on 5xx/other
+        settle({ retryAt: now + 60_000, failed: true }); // brief backoff on 5xx/other
         return serve();
       }
       const agent = parseClaudeUsage(await res.json(), creds, now);
       if (agent.available) {
-        save({ ...record, lastGood: { ...agent, asOf: new Date(now).toISOString() }, retryAt: 0, failed: false });
+        settle({ lastGood: { ...agent, asOf: new Date(now).toISOString() }, retryAt: 0, failed: false });
         return serve();
       }
-      save(record);
+      settle({});
       return serve(); // 200 but unparseable → still signed in, no number yet
     } catch (err) {
       opts.logger?.warn?.(`usage: claude fetch failed: ${String(err)}`);
-      save({ ...record, retryAt: now + 60_000, failed: true });
+      settle({ retryAt: now + 60_000, failed: true });
       return serve();
     }
   };
@@ -320,8 +342,8 @@ export function createGrokSource(opts: {
   now: () => number;
   logger?: Pick<Console, "warn">;
 }): () => Promise<AgentUsage | null> {
-  const doFetch = fetch;
-  let lastGood: AgentUsage | null = null;
+  /** The endpoint's last answer, and the login it was for. */
+  let lastGood: { reading: AgentUsage; email: string | null } | null = null;
   let backoffUntil = 0;
   // userId resolved from GET /user when the credential file lacks one; keyed by
   // token prefix so a rotated credential re-resolves.
@@ -345,9 +367,12 @@ export function createGrokSource(opts: {
     if (!cred) return null; // genuinely not linked/logged in
 
     const signedIn = (): AgentUsage =>
-      lastGood
-        ? { ...lastGood, stale: true, session: null, weekly: currentWindow(lastGood.weekly, opts.now()) }
-        : withGrokAccountLabel({ id: "grok", available: true, stale: true, session: null, weekly: null }, cred.email);
+      withGrokAccountLabel(
+        lastGood && lastGood.email === cred.email
+          ? { ...lastGood.reading, stale: true, session: null, weekly: currentWindow(lastGood.reading.weekly, opts.now()) }
+          : { id: "grok", available: true, stale: true, session: null, weekly: null },
+        cred.email
+      );
 
     const now = opts.now();
     if (now < backoffUntil) return signedIn();
@@ -362,7 +387,7 @@ export function createGrokSource(opts: {
         if (resolvedUser?.tokenKey === tokenKey) {
           userId = resolvedUser.userId;
         } else {
-          const ures = await doFetch(GROK_USER_URL, { headers: grokHeaders(cred, null) });
+          const ures = await fetch(GROK_USER_URL, { headers: grokHeaders(cred, null), signal: AbortSignal.timeout(USAGE_REQUEST_TIMEOUT_MS) });
           if (ures.ok) {
             const u = (await ures.json()) as { userId?: unknown };
             if (typeof u?.userId === "string" && u.userId) {
@@ -372,7 +397,7 @@ export function createGrokSource(opts: {
           }
         }
       }
-      const res = await doFetch(GROK_BILLING_URL, { headers: grokHeaders(cred, userId) });
+      const res = await fetch(GROK_BILLING_URL, { headers: grokHeaders(cred, userId), signal: AbortSignal.timeout(USAGE_REQUEST_TIMEOUT_MS) });
       if (res.status === 429) {
         backoffUntil = now + retryAfterMs(res, 5 * 60_000);
         opts.logger?.warn?.("usage: grok billing endpoint rate-limited (429); backing off");
@@ -384,8 +409,8 @@ export function createGrokSource(opts: {
       }
       const agent = parseGrokBilling(await res.json(), now);
       if (agent.available) {
-        lastGood = withGrokAccountLabel(agent, cred.email);
-        return lastGood;
+        lastGood = { reading: agent, email: cred.email };
+        return withGrokAccountLabel(agent, cred.email);
       }
       return signedIn(); // 200 but unparseable → still linked, no number yet
     } catch (err) {
@@ -418,13 +443,15 @@ async function rolloutsNewestFirst(sessionsDir: string): Promise<string[]> {
   return files.sort((a, b) => b.mtime - a.mtime).map((f) => f.full);
 }
 
-/** Read newest complete JSONL lines first, without loading a long rollout's history.
+/** The newest token count of a rollout, and when it was logged (the file's mtime when the line has no time).
+ * Read newest complete JSONL lines first, without loading a long rollout's history.
  * Keep an unfinished line as bytes until its start is found, so chunk boundaries
  * cannot split UTF-8 or turn part of a large JSON record into another record. */
-async function lastCodexRateLimits(path: string): Promise<unknown | null> {
+async function lastCodexRateLimits(path: string): Promise<{ rateLimits: unknown; at: number } | null> {
   const file = await open(path, "r");
   try {
-    let position = (await file.stat()).size;
+    const { size, mtimeMs } = await file.stat();
+    let position = size;
     // Pieces of the line crossing a chunk boundary, newest piece first. Join
     // once when complete; repeatedly prepending a giant line would be quadratic.
     const pending: Buffer[] = [];
@@ -447,8 +474,8 @@ async function lastCodexRateLimits(path: string): Promise<unknown | null> {
       const split = position > 0 ? newline + 1 : 0;
       const tail = chunk.subarray(split);
       const complete = pending.length > 0 ? Buffer.concat([tail, ...pending.reverse()]) : tail;
-      const limits = findLastCodexTokenCount(complete.toString("utf8").split("\n"));
-      if (limits) return limits;
+      const found = findLastCodexTokenCount(complete.toString("utf8").split("\n"));
+      if (found) return Number.isFinite(found.at) ? found : { ...found, at: mtimeMs };
       pending.length = 0;
       if (split > 0) pending.push(chunk.subarray(0, split));
     }
@@ -458,39 +485,26 @@ async function lastCodexRateLimits(path: string): Promise<unknown | null> {
   }
 }
 
-/** Fallback usage reader: scrape the newest Codex rollout log for a token_count. */
-function createCodexLogScrapeSource(opts: {
-  codexHome: string;
-  now: () => number;
-}): () => Promise<AgentUsage | null> {
-  const { codexHome } = opts;
-  return async () => {
-    let signedIn = false;
+/** The newest reading in a Codex home's rollout logs, dated when it was logged; null when there is none. */
+async function newestCodexLogReading(codexHome: string, now: number): Promise<AgentUsage | null> {
+  // A brand-new session writes its rollout file BEFORE the first token_count
+  // event, so the newest-by-mtime file may carry no usage yet. Scan recent files
+  // newest-first and use the first that has a real reading.
+  const files = await rolloutsNewestFirst(join(codexHome, "sessions"));
+  for (const file of files.slice(0, 8)) {
+    let logged: { rateLimits: unknown; at: number } | null;
     try {
-      const auth = JSON.parse(await readFile(join(codexHome, "auth.json"), "utf8"));
-      if (auth?.OPENAI_API_KEY || auth?.auth_mode === "apikey") return null; // no subscription quota
-      signedIn = !!auth; // chatgpt / oauth login
+      logged = await lastCodexRateLimits(file);
     } catch {
-      /* no auth.json — fall through and try the logs */
+      continue;
     }
-    // A brand-new session writes its rollout file BEFORE the first token_count
-    // event, so the newest-by-mtime file may carry no usage yet. Scan recent files
-    // newest-first and use the first that has a real reading.
-    const files = await rolloutsNewestFirst(join(codexHome, "sessions"));
-    for (const file of files.slice(0, 8)) {
-      let rateLimits: unknown;
-      try {
-        rateLimits = await lastCodexRateLimits(file);
-      } catch {
-        continue;
-      }
-      if (!rateLimits) continue;
-      const agent = parseCodexUsage(rateLimits, opts.now());
-      if (agent.available) return { ...agent, asOf: new Date(opts.now()).toISOString() };
-    }
-    // Signed in but no usable reading yet → present + updating (not "not logged in").
-    return signedIn ? { id: "codex", available: true, stale: true, session: null, weekly: null } : null;
-  };
+    if (!logged) continue;
+    const agent = parseCodexUsage(logged.rateLimits, now);
+    if (!agent.available) continue;
+    const at = Math.min(logged.at, now);
+    return { ...agent, stale: now - at > USAGE_STALE_AFTER_MS, asOf: new Date(at).toISOString() };
+  }
+  return null;
 }
 
 /**
@@ -567,34 +581,53 @@ export async function shouldHideSystemUsage(
   return false;
 }
 
+/** The usage source of a Codex home: the ChatGPT backend's endpoint, else the newest rollout log's last reading. */
 export function createCodexSource(opts: {
   userhome: string;
   now: () => number;
   codexHome?: string;
+  /**
+   * True while other accounts' sessions are logged in this home's `sessions/` too. A rollout does
+   * not say whose quota it reports, so none is read then.
+   */
+  sharedSessions?: () => boolean;
   logger?: Pick<Console, "warn">;
 }): () => Promise<AgentUsage | null> {
-  const doFetch = fetch;
   const codexHome = opts.codexHome || process.env.CODEX_HOME || join(opts.userhome, ".codex");
   const authFile = join(codexHome, "auth.json");
-  let lastGood: AgentUsage | null = null;
+  /** The endpoint's last answer, and the login it was for. */
+  let lastGood: { reading: AgentUsage; accountId?: string } | null = null;
   let backoffUntil = 0;
-  const scrapeFallback = createCodexLogScrapeSource({ codexHome, now: opts.now });
+  const updating = (): AgentUsage => ({ id: "codex", available: true, stale: true, session: null, weekly: null });
 
   return async () => {
-    let tokens: { access_token?: string; account_id?: string } | undefined;
+    const now = opts.now();
+    const fromLogs = async () => (opts.sharedSessions?.() ? null : newestCodexLogReading(codexHome, now));
+    let auth: { OPENAI_API_KEY?: unknown; auth_mode?: unknown; tokens?: { access_token?: string; account_id?: string } } | null;
     try {
-      tokens = JSON.parse(await readFile(authFile, "utf8"))?.tokens;
+      auth = JSON.parse(await readFile(authFile, "utf8"));
     } catch {
       // auth.json missing/unreadable → still try the rollout logs (a session may
       // have logged token_count events even without a usable oauth token here).
-      return scrapeFallback();
+      return fromLogs();
     }
-    if (!tokens?.access_token) return scrapeFallback();
+    const apiKey = Boolean(auth?.OPENAI_API_KEY || auth?.auth_mode === "apikey");
+    const tokens = auth?.tokens;
+    if (!tokens?.access_token) {
+      if (apiKey) return null; // no subscription quota
+      // Signed in but no usable reading yet → present + updating (not "not logged in").
+      return (await fromLogs()) ?? (auth ? updating() : null);
+    }
 
-    const signedIn = (): AgentUsage =>
-      lastGood ? { ...lastGood, stale: true } : { id: "codex", available: true, stale: true, session: null, weekly: null };
-    const now = opts.now();
-    if (now < backoffUntil) return (await scrapeFallback()) ?? signedIn();
+    // The newer of the logs' reading and the endpoint's last answer.
+    const lastKnown = async (): Promise<AgentUsage> => {
+      const logged = apiKey ? null : await fromLogs();
+      const good = lastGood && lastGood.accountId === tokens.account_id ? lastGood.reading : null;
+      if (logged && (logged.asOf ?? "") > (good?.asOf ?? "")) return logged;
+      if (!good) return updating();
+      return { ...good, stale: true, session: currentWindow(good.session, now), weekly: currentWindow(good.weekly, now) };
+    };
+    if (now < backoffUntil) return lastKnown();
 
     try {
       const headers: Record<string, string> = {
@@ -605,26 +638,26 @@ export function createCodexSource(opts: {
         Accept: "application/json"
       };
       if (tokens.account_id) headers["ChatGPT-Account-Id"] = tokens.account_id;
-      const res = await doFetch(CODEX_USAGE_URL, { headers });
+      const res = await fetch(CODEX_USAGE_URL, { headers, signal: AbortSignal.timeout(USAGE_REQUEST_TIMEOUT_MS) });
       if (res.status === 429) {
         backoffUntil = now + retryAfterMs(res, 5 * 60_000);
         opts.logger?.warn?.("usage: codex usage endpoint rate-limited (429); backing off");
-        return (await scrapeFallback()) ?? signedIn();
+        return await lastKnown();
       }
       if (!res.ok) {
         backoffUntil = now + 60_000;
-        return (await scrapeFallback()) ?? signedIn();
+        return await lastKnown();
       }
       const agent = parseCodexWhamUsage(await res.json(), now);
       if (agent.available) {
-        lastGood = agent;
-        return lastGood;
+        lastGood = { reading: agent, accountId: tokens.account_id };
+        return agent;
       }
-      return (await scrapeFallback()) ?? signedIn();
+      return await lastKnown();
     } catch (err) {
       opts.logger?.warn?.(`usage: codex fetch failed: ${String(err)}`);
       backoffUntil = now + 60_000;
-      return (await scrapeFallback()) ?? signedIn();
+      return lastKnown();
     }
   };
 }

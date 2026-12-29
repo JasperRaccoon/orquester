@@ -18,29 +18,20 @@ pub const AGENT_HOST_SUBCOMMAND: &str = "agent-host";
 /// Spawn→readiness poll interval. The gate can take a moment to open.
 const SPAWN_PROBE_INTERVAL_MS: i64 = 250;
 
-/// How long the daemon waits for a stopped host to actually EXIT before killing its tmux session. `/stop` returns once the
-/// continuation markers are written; the teardown that follows closes the socket first, then stops every provider child (each with a
-/// 2 s kill grace, adapters in sequence), and only then writes the last `session.exited`. The wait is on the process (the service
-/// session ends when its command does), never on the socket going quiet, which is the FIRST step of that teardown, not the last (owner
-/// incident 2026-09-23: the session was killed ~400 ms after `/stop`, one "Task stopped" row landed out of five, and the other
-/// threads got no notice at all). T3's `TERMINATE_GRACE_MS` is 5 s against a socket that stays up through its teardown; ours is
-/// generous because a wedged child costs the full grace.
+/// How long a stopped host may take to EXIT before its session is killed. `/stop` answers once the markers are written; the teardown
+/// then closes the socket FIRST, stops each provider child (2 s kill grace each, in sequence) and writes the last `session.exited`. So
+/// the wait is on the process, never on a quiet socket, and generous: a wedged child costs its full grace.
 pub(super) const HOST_EXIT_GRACE_MS: i64 = 30_000;
 const HOST_EXIT_POLL_MS: i64 = 100;
 
-/// I1/I4: how long a killed host has to be confirmed gone (its tmux session ended or its direct child exited, and its socket silent)
+/// How long a killed host has to be confirmed gone (its tmux session ended or its direct child exited, and its socket silent)
 /// before the kill is escalated (SIGKILL, the session killed again), and again after that before the kill counts as unconfirmed. A
 /// direct child's SIGTERM teardown is bounded at 3 s by the host itself.
 const HOST_KILL_GRACE_MS: i64 = 10_000;
 
 impl AgentHostSupervisor {
-    /// The token the primary's client authenticates with. `None` before the first adoption/spawn.
-    pub fn current_token(&self) -> Option<String> {
-        self.tokens.borrow().get(&self.primary_generation.get()).cloned()
-    }
-
-    /// Every live host's token: the primary's and each retiring one's. A host calls back on the daemon's socket with its own (design
-    /// 2026-10-14 §1.1), so each must be accepted. Never logged.
+    /// Every live host's token: the primary's and each retiring one's. A host calls back on the daemon's socket with its own,
+    /// so each must be accepted. Never logged.
     pub fn host_tokens(&self) -> Vec<String> {
         let mut live = IndexSet::from([self.primary_generation.get()]);
         live.extend(self.retiring.borrow().keys());
@@ -73,7 +64,7 @@ impl AgentHostSupervisor {
         self.client_for(self.primary_generation.get())
     }
 
-    /// Pids the `/api/system/processes/kill` guard must refuse (§3.1 "Kill guard"): every host. With tmux the host lives in the
+    /// Pids the `/api/system/processes/kill` guard must refuse: every host. With tmux the host lives in the
     /// `orqsvc-` service session the guard already excludes; without it the host is a plain daemon child and would otherwise be a
     /// legal target. **Provider children stay legal targets**: only the host itself is protected.
     pub fn protected_pids(&self) -> Vec<i64> {
@@ -92,7 +83,7 @@ impl AgentHostSupervisor {
 
     /// Whether a host's process still exists: its tmux service session (which ends with its command), or the direct child. A host
     /// adopted from outside our session reads as not alive, so it is restarted as before. A tmux that cannot tell reads as alive: a
-    /// death is never assumed (I1).
+    /// death is never assumed.
     pub(super) async fn host_process_alive(&self, generation: i64) -> bool {
         match &self.opts.adapters.tmux {
             Some(tmux) => tmux.has_service_session(&agent_host_service_session(generation)).await.unwrap_or(true),
@@ -126,16 +117,16 @@ impl AgentHostSupervisor {
     /// "Gone" is the process, not the listener: the host closes its socket FIRST and stops its provider children after, so a quiet
     /// socket still has a teardown running behind it. Under tmux the service session ends when its command exits; the direct child
     /// reports its own exit. The socket is checked as well, so a host running outside our session (a developer's hand-started one) is
-    /// never mistaken for an exited one. tmux itself failing to answer: not known to be gone (I1).
+    /// never mistaken for an exited one. tmux itself failing to answer: not known to be gone.
     async fn host_gone(&self, generation: i64) -> bool {
         !self.host_process_alive(generation).await && !self.probe(generation).await.is_ok()
     }
 
-    /// Regenerate the token (only ever after the previous host is gone: §3.1's "regenerated only when no host is alive"), spawn, and
+    /// Regenerate the token (only ever after the previous host is gone: "regenerated only when no host is alive"), spawn, and
     /// poll READINESS, not the socket.
     pub(super) async fn spawn_and_wait(&self, kill_first: bool) -> bool {
         if let Some(reason) = self.unstoppable_reason() {
-            // I1: the new host would own every chat that one may still be writing.
+            // The new host would own every chat that one may still be writing.
             self.set_state(AgentHostState::Error, Some(reason.clone()));
             self.error(&format!("{reason}; not starting an agent host until it is"));
             return false;
@@ -147,12 +138,12 @@ impl AgentHostSupervisor {
         // Neither may escape: the contract is "latch error and retry", never "exit".
         let primary = self.primary_generation.get();
         let spawned = async {
-            // I5 (spec 2026-11-01 P2.5): the registry names this host before it exists.
+            // The registry names this host before it exists.
             if !self.persist_registry().await {
                 return Err(Error::new("the agent host registry could not be written"));
             }
-            // The token is regenerated AFTER the kill, immediately before the new session: §3.1 says "regenerated only when no host is
-            // alive", and rewriting it while the old host still answers would leave the daemon unable to authenticate to the host it
+            // The token is regenerated AFTER the kill, immediately before the new session: the rule is "regenerated only when no host
+            // is alive", and rewriting it while the old host still answers would leave the daemon unable to authenticate to the host it
             // is waiting on.
             self.spawn(primary, kill_first).await
         };
@@ -179,8 +170,8 @@ impl AgentHostSupervisor {
         }
     }
 
-    /// Start host `generation`: its own tmux service session (or direct child), socket and token (spec 2026-11-01 P2.2), regenerating
-    /// the token after the kill. With hosts retiring, it boots with a foreign-threads file naming every thread they own (I3), so it
+    /// Start host `generation`: its own tmux service session (or direct child), socket and token, regenerating
+    /// the token after the kill. With hosts retiring, it boots with a foreign-threads file naming every thread they own, so it
     /// never touches one.
     pub(super) async fn spawn(&self, generation: i64, kill_first: bool) -> rt::Result<()> {
         let args = vec![AGENT_HOST_SUBCOMMAND.to_owned(), "--appdir".to_owned(), self.opts.appdir.clone()];
@@ -192,7 +183,7 @@ impl AgentHostSupervisor {
             }
             Some(_) => {}
             None => {
-                // No-tmux hosts (Windows, stock macOS dev): a direct child that dies with the daemon (§3.1). The §3.3 reconcile recovers
+                // No-tmux hosts (Windows, stock macOS dev): a direct child that dies with the daemon. The reconcile recovers
                 // on the next boot.
                 let previous = self.direct_handles.borrow_mut().shift_remove(&generation);
                 if let Some(previous) = previous {
@@ -212,7 +203,7 @@ impl AgentHostSupervisor {
         Ok(())
     }
 
-    /// The launch environment of host `generation` (§8, P2.3 R15): the daemon's explicit one, with this generation's socket, token
+    /// The launch environment of host `generation`: the daemon's explicit one, with this generation's socket, token
     /// file and number, and, while other hosts own threads, the foreign-threads file, written here. Generation 0 alone, as before
     /// generations, names none.
     async fn host_env(&self, generation: i64) -> rt::Result<IndexMap<String, String>> {
@@ -265,7 +256,7 @@ impl AgentHostSupervisor {
     }
 
     pub(super) fn adopt(&self, health: &AgentHostHealthResponse) {
-        // A moved revision means the host refreshed a provider snapshot on its own (§4.6.4). A host restart resets the counter, and the
+        // A moved revision means the host refreshed a provider snapshot on its own. A host restart resets the counter, and the
         // instance id changing is itself a "re-read everything" signal, so only compare within one instance.
         let previous_revision = {
             let previous = self.health.borrow();
@@ -292,7 +283,7 @@ impl AgentHostSupervisor {
         Some(str16::trim(&raw).to_owned()).filter(|token| !token.is_empty())
     }
 
-    /// 0600, written atomically. Only ever called when no host of `generation` is alive (§3.1).
+    /// 0600, written atomically. Only ever called when no host of `generation` is alive.
     async fn regenerate_token(&self, generation: i64) -> rt::Result<String> {
         let path = self.token_path_of(generation);
         let token = rt::base64::encode_url(rt::crypto::random_bytes(32));
@@ -317,7 +308,7 @@ impl AgentHostSupervisor {
         legacy.cloned().unwrap_or_else(|| agent_host_socket_path(&self.opts.appdir, self.platform(), generation))
     }
 
-    /// Kill host `generation` (its tmux service session, or its direct child) and wait until it is confirmed gone (I1/I4: nothing
+    /// Kill host `generation` (its tmux service session, or its direct child) and wait until it is confirmed gone (nothing
     /// moves its threads while it may still write them, and a direct child's SIGTERM teardown writes them). Not gone within
     /// [`HOST_KILL_GRACE_MS`]: SIGKILL, the session killed again, and as long again. False when its death still is not confirmed.
     pub(super) async fn kill_host(&self, generation: i64) -> bool {
@@ -347,7 +338,7 @@ impl AgentHostSupervisor {
         }
     }
 
-    /// R27: a gone host's socket, token and foreign file, and what the daemon held of it.
+    /// A gone host's socket, token and foreign file, and what the daemon held of it.
     pub(super) async fn remove_host_files(&self, generation: i64) {
         let mut paths = vec![self.token_path_of(generation), agent_host_foreign_threads_path(&self.opts.appdir, generation)];
         if self.platform() != "win32" {
@@ -363,7 +354,7 @@ impl AgentHostSupervisor {
     }
 }
 
-/// The explicit launch environment of §8: the host inherits `TMPDIR`, `NPM_CONFIG_PREFIX`, `PATH` and `HOME` **by explicit copy**,
+/// The explicit launch environment: the host inherits `TMPDIR`, `NPM_CONFIG_PREFIX`, `PATH` and `HOME` **by explicit copy**,
 /// never by spreading the daemon's own environment, which holds push and daemon secrets.
 ///
 /// `PATH` is the SESSION path: the host resolves provider binaries the user installed into `~/.local/bin`, `~/.npm-global/bin` and

@@ -104,10 +104,10 @@ fn writer_queues_behind_backpressure_and_flushes_in_order() {
     let writer = NdjsonWriter::new(sink.clone());
 
     sink.accepting.set(false);
-    writer.write(&json!({ "n": 1 })); // goes straight through, the sink then says full
+    writer.write_line(r#"{"n":1}"#); // goes straight through, the sink then says full
 
-    writer.write(&json!({ "n": 2 }));
-    writer.write(&json!({ "n": 3 }));
+    writer.write_line(r#"{"n":2}"#);
+    writer.write_line(r#"{"n":3}"#);
     assert_eq!(sink.written(), ["{\"n\":1}\n"]);
 
     sink.release();
@@ -122,38 +122,18 @@ fn writer_drops_rather_than_growing_past_the_queue_budget() {
     let writer = NdjsonWriter::new(sink.clone());
 
     sink.accepting.set(false);
-    writer.write(&json!({ "a": 1 }));
-    let big = json!({ "padding": "x".repeat(3 * 1024 * 1024) });
-    assert!(writer.write(&big));
-    assert!(!writer.write(&big), "second queued record drops");
+    writer.write_line(r#"{"a":1}"#);
+    let big = "x".repeat(3 * 1024 * 1024);
+    assert!(writer.write_line(&big));
+    assert!(!writer.write_line(&big), "second queued record drops");
 }
 
-/// "writer survives a non-serialisable record without taking the stream down" (a `Value` cannot be cyclic: the record here
-/// refuses to serialise)
+/// "writer appends the newline only when missing"
 #[test]
-fn writer_survives_a_non_serialisable_record() {
-    struct Cyclic;
-    impl Serialize for Cyclic {
-        fn serialize<S: serde::Serializer>(&self, _: S) -> std::result::Result<S::Ok, S::Error> {
-            Err(serde::ser::Error::custom("Converting circular structure to JSON"))
-        }
-    }
-    let sink = FakeSink::new();
-    let writer = NdjsonWriter::new(sink.clone());
-
-    assert!(!writer.write(&Cyclic));
-    assert!(writer.write(&json!({ "ok": true })));
-    assert_eq!(sink.written(), ["{\"ok\":true}\n"]);
-}
-
-/// "writer appends the newline only when missing, and stops after close"
-#[test]
-fn writer_appends_the_newline_only_when_missing_and_stops_after_close() {
+fn writer_appends_the_newline_only_when_missing() {
     let sink = FakeSink::new();
     let writer = NdjsonWriter::new(sink.clone());
     writer.write_line(r#"{"a":1}"#);
     writer.write_line("{\"b\":2}\n");
-    writer.close();
-    writer.write_line(r#"{"c":3}"#);
     assert_eq!(sink.written(), ["{\"a\":1}\n", "{\"b\":2}\n"]);
 }

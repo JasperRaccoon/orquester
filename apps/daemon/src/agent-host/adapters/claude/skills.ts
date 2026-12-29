@@ -1,14 +1,15 @@
 /**
- * Claude adapter — skill discovery (spec §4.6.2, §4.6.4, §4.6.8).
+ * Claude adapter — skill discovery.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Drivers/ClaudeSkills.ts`, translated from Effect
  * into plain TypeScript and with T3's `yaml` dependency replaced by a
- * line-scanner over the frontmatter keys this file actually reads (no new
- * dependency is allowed in this build).
+ * line-scanner over the frontmatter keys this file actually reads.
  *
  * Claude Code loads skills from `<CLAUDE_CONFIG_DIR>/skills` (user scope),
- * `<cwd>/.claude/skills` (project scope) and each enabled installed plugin
+ * `.claude/skills` of the cwd and of each ancestor up to its git checkout's
+ * root and below the user's home (project scope, nearest first; see
+ * {@link claudeProjectEntryDirs}) and each enabled installed plugin
  * (`plugin:skill`, see {@link discoverPluginSkillRoots}), one directory per
  * skill with a `SKILL.md` carrying YAML frontmatter. The user root wins on a
  * name collision, matching the CLI. `.agents/skills` is a Codex location and is
@@ -25,8 +26,18 @@ import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
 
 import type { Skill } from "@orquester/api/agent-chat";
+import { parse, type ParseError } from "jsonc-parser";
+import { isRecord } from "@orquester/config/json";
 
-import { claudePluginNameOf, claudePluginSkillName } from "../../../agent-isolation/claude-names.ts";
+import {
+  claudeMainCheckout,
+  claudePluginNameOf,
+  claudePluginSkillName,
+  claudeProjectEntryDirs,
+  readClaudePluginManifest,
+  readJsonObject
+} from "../../../agent-isolation/claude-names.ts";
+import { exists, isInside } from "../../../path-probes.ts";
 import { SKILL_MENTION_PATTERN } from "./skill-dispatch.ts";
 
 type ClaudeSkillScope = "user" | "project" | "plugin";
@@ -91,8 +102,30 @@ function unquote(value: string): string {
   return trimmed;
 }
 
+/** YAML line folding: a single line break is a space, blank lines and more-indented lines keep theirs. */
+function foldLines(text: string): string {
+  return text.replace(/^(\S.*)\n(\n*)(?=\S)/gm, (_match, line: string, breaks: string) => line + (breaks || " "));
+}
+
+/** The text of a scalar: what follows its key on the line, and the indented lines below. */
+function scalarText(inline: string, continuation: readonly string[]): string {
+  const block = /^([|>])[-+0-9]*(?:\s+#.*)?$/.exec(inline.trim());
+  if (block === null) {
+    const lines = [inline, ...continuation].map((line) => line.trim());
+    // Inside quotes a `#` is text; after the closing one it starts a comment.
+    const quoted = /^(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|'')*')(?=$|\s+#)/.exec(foldLines(lines.join("\n")).trim());
+    if (quoted !== null) return unquote(quoted[0]);
+    const plain = lines.filter((line, index) => index === 0 || !line.startsWith("#"));
+    return unquote(foldLines(plain.map((line) => line.replace(/(?:^|\s)#.*$/, "").trimEnd()).join("\n")));
+  }
+  const spaces = (line: string): number => line.length - line.replace(/^ +/, "").length;
+  const indent = spaces(continuation.find((line) => line.trim().length > 0) ?? "");
+  const text = continuation.map((line) => line.slice(Math.min(indent, spaces(line))).trimEnd()).join("\n");
+  return (block[1] === ">" ? foldLines(text) : text).trim();
+}
+
 /**
- * Read the three frontmatter keys this adapter uses. Only top-level
+ * Read the four frontmatter keys this adapter uses. Only top-level
  * `key: value` lines are considered — a nested block is skipped rather than
  * guessed at, and a frontmatter block whose opening fence never closes is
  * `missing`, exactly as an unparsable one is `malformed`.
@@ -110,7 +143,9 @@ function parseSkillFrontmatter(contents: string): SkillFrontmatter {
   let userInvocationOnly: boolean | undefined;
   let userInvocable: boolean | undefined;
 
-  for (const rawLine of body.split(/\r?\n/)) {
+  const lines = body.split(/\r?\n/);
+  for (let index = 0; index < lines.length; ) {
+    const rawLine = lines[index++]!;
     if (rawLine.trim().length === 0 || rawLine.trimStart().startsWith("#")) {
       continue;
     }
@@ -119,19 +154,28 @@ function parseSkillFrontmatter(contents: string): SkillFrontmatter {
     if (/^\s/.test(rawLine)) {
       continue;
     }
+    // A list may sit at its key's own indentation.
+    const isListItem = /^-(?:\s|$)/.test(rawLine);
+    if (isListItem && sawKey) {
+      continue;
+    }
     const separator = rawLine.indexOf(":");
-    if (separator < 0) {
+    if (isListItem || separator < 0) {
       // A frontmatter body that is not a key/value map at all is malformed —
       // the CLI would not load the skill either.
       return { kind: "malformed" };
     }
     sawKey = true;
     const key = rawLine.slice(0, separator).trim();
-    const value = unquote(rawLine.slice(separator + 1));
+    const continuation: string[] = [];
+    while (index < lines.length && /^(?:\s|$)/.test(lines[index]!)) {
+      continuation.push(lines[index++]!);
+    }
+    const value = scalarText(rawLine.slice(separator + 1), continuation);
     if (key === "name") {
-      name = value.trim().length > 0 ? value.trim() : undefined;
+      name = value.trim() || undefined;
     } else if (key === "description") {
-      description = value.trim().length > 0 ? value.trim() : undefined;
+      description = value.trim() || undefined;
     } else if (key === "disable-model-invocation") {
       userInvocationOnly = parseFrontmatterBoolean(value);
     } else if (key === "user-invocable") {
@@ -175,7 +219,8 @@ function claudeManagedSettingsPath(platform: NodeJS.Platform): string | undefine
  * policy, which wins outright.
  */
 function skillOverrideSettingsPaths(input: {
-  configDir: string;
+  /** Absent when the session loads no user settings. */
+  configDir?: string;
   cwd?: string;
   platform: NodeJS.Platform;
   repositoryRoot?: string;
@@ -185,7 +230,7 @@ function skillOverrideSettingsPaths(input: {
   const root =
     repositoryRoot !== undefined && repositoryRoot !== cwd ? repositoryRoot : undefined;
   return [
-    nodePath.join(configDir, "settings.json"),
+    ...(configDir !== undefined ? [nodePath.join(configDir, "settings.json")] : []),
     ...(cwd
       ? [
           nodePath.join(cwd, ".claude", "settings.json"),
@@ -203,22 +248,16 @@ function skillOverrideSettingsPaths(input: {
  * that file, so this does the same rather than applying the valid siblings the
  * CLI ignores.
  */
-const SKILL_OVERRIDE_VALUES = new Set(["on", "name-only", "user-invocable-only", "off"]);
+const SKILL_OVERRIDES: ReadonlyMap<string, SkillOverride> = new Map([
+  ["on", { enabled: true, userInvocationOnly: false }],
+  ["name-only", { enabled: true, userInvocationOnly: false }],
+  ["user-invocable-only", { enabled: true, userInvocationOnly: true }],
+  ["off", { enabled: false, userInvocationOnly: false }]
+]);
 
 interface SkillOverride {
   enabled: boolean;
   userInvocationOnly: boolean;
-}
-
-function parseSkillOverrideValue(value: string): SkillOverride {
-  switch (value) {
-    case "off":
-      return { enabled: false, userInvocationOnly: false };
-    case "user-invocable-only":
-      return { enabled: true, userInvocationOnly: true };
-    default:
-      return { enabled: true, userInvocationOnly: false };
-  }
 }
 
 /**
@@ -227,74 +266,26 @@ function parseSkillOverrideValue(value: string): SkillOverride {
  * those two ways and strict about everything else.
  */
 function parseLenientJson(contents: string): unknown {
-  const withoutComments = stripJsonComments(contents);
-  const withoutTrailingCommas = withoutComments.replace(/,(\s*[}\]])/g, "$1");
-  try {
-    return JSON.parse(withoutTrailingCommas);
-  } catch {
-    return undefined;
-  }
-}
-
-function stripJsonComments(input: string): string {
-  let out = "";
-  let inString = false;
-  let escaped = false;
-  let index = 0;
-  while (index < input.length) {
-    const ch = input[index]!;
-    if (inString) {
-      out += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      index += 1;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      index += 1;
-      continue;
-    }
-    if (ch === "/" && input[index + 1] === "/") {
-      const nl = input.indexOf("\n", index);
-      index = nl === -1 ? input.length : nl;
-      continue;
-    }
-    if (ch === "/" && input[index + 1] === "*") {
-      const end = input.indexOf("*/", index + 2);
-      index = end === -1 ? input.length : end + 2;
-      continue;
-    }
-    out += ch;
-    index += 1;
-  }
-  return out;
+  const errors: ParseError[] = [];
+  const value: unknown = parse(contents, errors, { allowTrailingComma: true });
+  return errors.length > 0 ? undefined : value;
 }
 
 export function readSkillOverridesFromSettings(
   contents: string
 ): ReadonlyMap<string, SkillOverride> | undefined {
   const parsed = parseLenientJson(contents);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return undefined;
-  }
-  const overrides = (parsed as { skillOverrides?: unknown }).skillOverrides;
-  if (overrides === null || typeof overrides !== "object" || Array.isArray(overrides)) {
-    return undefined;
-  }
+  if (!isRecord(parsed)) return undefined;
+  const overrides = parsed.skillOverrides;
+  if (!isRecord(overrides)) return undefined;
   const result = new Map<string, SkillOverride>();
-  for (const [name, value] of Object.entries(overrides as Record<string, unknown>)) {
-    if (typeof value !== "string" || !SKILL_OVERRIDE_VALUES.has(value)) {
+  for (const [name, value] of Object.entries(overrides)) {
+    const override = typeof value === "string" ? SKILL_OVERRIDES.get(value) : undefined;
+    if (override === undefined) {
       // One bad entry drops the whole file's overrides, as the CLI does.
       return undefined;
     }
-    result.set(name, parseSkillOverrideValue(value));
+    result.set(name, override);
   }
   return result;
 }
@@ -315,11 +306,8 @@ async function readFileOrUndefined(path: string): Promise<string | undefined> {
 async function findRepositoryRoot(cwd: string): Promise<string | undefined> {
   let current = nodePath.resolve(cwd);
   for (;;) {
-    try {
-      await fs.stat(nodePath.join(current, ".git"));
+    if (await exists(nodePath.join(current, ".git"))) {
       return current;
-    } catch {
-      // Not a repository root; keep walking.
     }
     const parent = nodePath.dirname(current);
     if (parent === current) {
@@ -339,15 +327,11 @@ export function readEnabledPluginsFromSettings(
   contents: string
 ): ReadonlyMap<string, boolean | null> | undefined {
   const parsed = parseLenientJson(contents);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return undefined;
-  }
-  const enabled = (parsed as { enabledPlugins?: unknown }).enabledPlugins;
-  if (enabled === null || typeof enabled !== "object" || Array.isArray(enabled)) {
-    return undefined;
-  }
+  if (!isRecord(parsed)) return undefined;
+  const enabled = parsed.enabledPlugins;
+  if (!isRecord(enabled)) return undefined;
   const result = new Map<string, boolean | null>();
-  for (const [key, value] of Object.entries(enabled as Record<string, unknown>)) {
+  for (const [key, value] of Object.entries(enabled)) {
     result.set(key, typeof value === "boolean" ? value : null);
   }
   return result;
@@ -359,12 +343,12 @@ interface SkillSettings {
   enabledPlugins: ReadonlyMap<string, boolean>;
 }
 
-async function readSkillSettings(input: { configDir: string; cwd?: string }): Promise<SkillSettings> {
+async function readSkillSettings(input: { configDir?: string; cwd?: string }): Promise<SkillSettings> {
   const repositoryRoot = input.cwd === undefined ? undefined : await findRepositoryRoot(input.cwd);
   const merged = new Map<string, SkillOverride>();
   const enabledPlugins = new Map<string, boolean>();
   const paths = skillOverrideSettingsPaths({
-    configDir: input.configDir,
+    ...(input.configDir !== undefined ? { configDir: input.configDir } : {}),
     ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
     platform: process.platform,
     ...(repositoryRoot !== undefined ? { repositoryRoot } : {})
@@ -388,15 +372,6 @@ async function readSkillSettings(input: { configDir: string; cwd?: string }): Pr
   return { overrides: merged, enabledPlugins };
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await fs.stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function realPathOrUndefined(path: string): Promise<string | undefined> {
   try {
     return await fs.realpath(path);
@@ -405,44 +380,20 @@ async function realPathOrUndefined(path: string): Promise<string | undefined> {
   }
 }
 
-function isInsideDirectory(directory: string, candidate: string): boolean {
-  const relative = nodePath.relative(directory, candidate);
-  return relative !== ".." && !relative.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(relative);
-}
-
 function expandHomePath(value: string): string {
   if (value === "~") return nodeOs.homedir();
   if (value.startsWith("~/")) return nodePath.join(nodeOs.homedir(), value.slice(2));
   return value;
 }
 
-// Adapted from T3 Code (MIT): apps/server/src/provider/Drivers/ClaudeSkills.ts
 /**
  * The repository a plugin install record of `cwd` belongs to. Claude shares
  * project-scoped plugin installs across linked worktrees, so a linked
- * worktree (a `.git` FILE pointing at `<common>/worktrees/<name>`, whose
- * `gitdir` backlink comes back to it) answers its common repository's root.
+ * worktree answers its main checkout.
  */
 async function findPluginRepositoryRoot(cwd: string): Promise<string | undefined> {
   const root = await findRepositoryRoot(cwd);
-  if (root === undefined) return undefined;
-  const gitFile = ((await readFileOrUndefined(nodePath.join(root, ".git"))) ?? "").trim();
-  if (!gitFile.startsWith("gitdir:")) return root;
-  const gitDirectory = nodePath.resolve(root, gitFile.slice("gitdir:".length).trim());
-  const commonFile = ((await readFileOrUndefined(nodePath.join(gitDirectory, "commondir"))) ?? "").trim();
-  const worktreeFile = ((await readFileOrUndefined(nodePath.join(gitDirectory, "gitdir"))) ?? "").trim();
-  if (!commonFile || !worktreeFile) return root;
-  const commonDirectory = nodePath.resolve(gitDirectory, commonFile);
-  const backlink = await realPathOrUndefined(nodePath.resolve(gitDirectory, worktreeFile));
-  const worktreeGit = await realPathOrUndefined(nodePath.join(root, ".git"));
-  if (
-    nodePath.dirname(gitDirectory) !== nodePath.join(commonDirectory, "worktrees") ||
-    backlink === undefined ||
-    backlink !== worktreeGit
-  ) {
-    return root;
-  }
-  return nodePath.basename(commonDirectory) === ".git" ? nodePath.dirname(commonDirectory) : commonDirectory;
+  return root === undefined ? undefined : claudeMainCheckout(root);
 }
 
 interface InstalledPlugin {
@@ -455,33 +406,24 @@ const INSTALL_SCOPES: ReadonlySet<string> = new Set(["user", "project", "local",
 
 /** One `installed_plugins.json` record, or null for one that does not read. */
 function installedPluginOf(value: unknown): InstalledPlugin | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (typeof record.scope !== "string" || !INSTALL_SCOPES.has(record.scope)) return null;
-  if (typeof record.installPath !== "string" || record.installPath.length === 0) return null;
+  if (!isRecord(value)) return null;
+  if (typeof value.scope !== "string" || !INSTALL_SCOPES.has(value.scope)) return null;
+  if (typeof value.installPath !== "string" || value.installPath.length === 0) return null;
   const projectPath =
-    typeof record.projectPath === "string" && record.projectPath.length > 0 ? record.projectPath : undefined;
+    typeof value.projectPath === "string" && value.projectPath.length > 0 ? value.projectPath : undefined;
   return {
-    scope: record.scope as InstalledPlugin["scope"],
-    installPath: record.installPath,
+    scope: value.scope as InstalledPlugin["scope"],
+    installPath: value.installPath,
     ...(projectPath !== undefined ? { projectPath } : {})
   };
 }
 
 /** `installed_plugins.json`'s `plugins` map, or undefined when the file is missing or malformed. */
 async function readInstalledPlugins(pluginsDir: string): Promise<Record<string, unknown[]> | undefined> {
-  const contents = await readFileOrUndefined(nodePath.join(pluginsDir, "installed_plugins.json"));
-  if (contents === undefined) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(contents);
-  } catch {
-    return undefined;
-  }
-  const plugins = (parsed as { plugins?: unknown } | null)?.plugins;
-  if (plugins === null || typeof plugins !== "object" || Array.isArray(plugins)) return undefined;
+  const plugins = (await readJsonObject(nodePath.join(pluginsDir, "installed_plugins.json")))?.plugins;
+  if (!isRecord(plugins)) return undefined;
   const result: Record<string, unknown[]> = {};
-  for (const [key, entries] of Object.entries(plugins as Record<string, unknown>)) {
+  for (const [key, entries] of Object.entries(plugins)) {
     if (Array.isArray(entries)) result[key] = entries;
   }
   return result;
@@ -495,17 +437,8 @@ async function readInstalledPlugins(pluginsDir: string): Promise<Record<string, 
  */
 async function readPluginManifest(
   installPath: string
-): Promise<{ doc?: Record<string, unknown>; skills?: string[] }> {
-  const contents = await readFileOrUndefined(nodePath.join(installPath, ".claude-plugin", "plugin.json"));
-  if (contents === undefined) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(contents);
-  } catch {
-    return {};
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-  const record = parsed as Record<string, unknown>;
+): Promise<{ doc: Record<string, unknown>; skills?: string[] }> {
+  const record = await readClaudePluginManifest(installPath);
   const skills =
     typeof record.skills === "string"
       ? [record.skills]
@@ -532,9 +465,9 @@ async function pluginSkillRoots(installPath: string, prefix: string, declared: s
   const canonicalInstallPath = await realPathOrUndefined(installPath);
   for (const relative of declared ?? []) {
     const directory = nodePath.resolve(installPath, relative);
-    if (canonicalInstallPath === undefined || !isInsideDirectory(installPath, directory)) continue;
+    if (canonicalInstallPath === undefined || !isInside(installPath, directory)) continue;
     const canonicalDirectory = await realPathOrUndefined(directory);
-    if (canonicalDirectory !== undefined && isInsideDirectory(canonicalInstallPath, canonicalDirectory)) {
+    if (canonicalDirectory !== undefined && isInside(canonicalInstallPath, canonicalDirectory)) {
       roots.push({ directory, scope: "plugin", prefix });
     }
   }
@@ -628,13 +561,14 @@ interface DiscoverClaudeSkillsInput {
    * The plugins whose skills are listed. Absent: the account's installed
    * plugins its settings enable (a Global chat). A list: exactly the plugins
    * at these directories — an Agent Profile chat loads its own plugins by
-   * path and switches every installed one off.
+   * path, switches every installed one off, and reads neither the user's
+   * skills nor the user's settings.
    */
   pluginDirs?: readonly string[];
 }
 
 /**
- * Enumerate Claude Code skills from the config dir, the workspace
+ * Enumerate Claude Code skills from the config dir, the project's
  * `.claude/skills` and the enabled plugins. Discovery is best-effort:
  * unreadable roots, malformed plugin registries or manifests and malformed
  * skill entries are skipped so a broken skill never degrades the snapshot.
@@ -647,12 +581,15 @@ interface DiscoverClaudeSkillsInput {
 export async function discoverClaudeSkills(
   input: DiscoverClaudeSkillsInput
 ): Promise<Skill[]> {
-  const settings = await readSkillSettings(input);
+  const loadsUserScope = input.pluginDirs === undefined;
+  const settings = await readSkillSettings({
+    ...(loadsUserScope ? { configDir: input.configDir } : {}),
+    ...(input.cwd !== undefined ? { cwd: input.cwd } : {})
+  });
+  const projectDirs = input.cwd ? await claudeProjectEntryDirs(input.cwd, nodeOs.homedir(), "skills") : [];
   const roots: ClaudeSkillRoot[] = [
-    { directory: nodePath.join(input.configDir, "skills"), scope: "user" },
-    ...(input.cwd
-      ? [{ directory: nodePath.join(input.cwd, ".claude", "skills"), scope: "project" as const }]
-      : []),
+    ...(loadsUserScope ? [{ directory: nodePath.join(input.configDir, "skills"), scope: "user" as const }] : []),
+    ...projectDirs.map((directory) => ({ directory, scope: "project" as const })),
     ...(input.pluginDirs !== undefined
       ? await pluginDirSkillRoots(input.pluginDirs)
       : await discoverPluginSkillRoots({
@@ -754,7 +691,7 @@ async function readFrontmatter(skillPath: string): Promise<SkillFrontmatter | un
 }
 
 /**
- * The set handed to the dispatcher (§4.6.4): disabled and agent-reserved
+ * The set handed to the dispatcher: disabled and agent-reserved
  * skills are excluded, so a rewritten `/name` can never be one the CLI would
  * answer with a notice.
  */

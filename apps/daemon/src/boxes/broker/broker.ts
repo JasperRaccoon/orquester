@@ -1,5 +1,5 @@
 /**
- * The agent token broker (spec 2026-10-19 boxes §7): a box CLI gets the current ACCESS token of the
+ * The agent token broker: a box CLI gets the current ACCESS token of the
  * managed account it was launched with — never a refresh token — and nothing but the existing
  * single refresher ever spends that account's refresh token.
  *
@@ -22,23 +22,23 @@
  *    token while it has over 5 minutes left and is not the rejected one, instead of a refusal.
  * 4. When a host-local session holds it, its CLI refreshes it too. Claude, Codex and Grok CLIs
  *    adopt a credential file another process rewrote, re-reading it before spending their own
- *    refresh token ({@link HOST_CLI_ADOPTS_DAEMON_REFRESH}), so the daemon refreshes directly while
+ *    refresh token (`selectHeldAccountsToRefresh`), so the daemon refreshes directly while
  *    the token has more than {@link HELD_REFRESH_FLOOR_MS} left: each CLI refreshes on its own only
  *    inside the last 5 minutes, so the two never post the same refresh token. Below the floor a
  *    token with over 5 minutes left that is not the rejected one is returned; with none, the daemon
  *    refreshes anyway (the box fails without a renewal, and a CLI racing it adopts the file it
  *    writes). A Claude CLI holding its refresh lock is renewing right now: no daemon refresh then,
  *    and with no usable token the request waits — the credential file is watched for the CLI's
- *    rewrite, the holder set for the session ending (then the daemon refreshes) — until the
- *    request's signal ends the wait.
+ *    rewrite; the lock for its release or going stale, and the holder set for the session ending,
+ *    after which the daemon refreshes — until the request's signal ends the wait.
  *
- * {@link AgentTokenBroker.getLentToken} is the same loop with its own step 1 (lending spec §7): the
+ * {@link AgentTokenBroker.getLentToken} is the same loop with its own step 1: the
  * account is lent to the box (`isAccountLent`) rather than used by a launch in it. Only the
  * host-side lend keeper calls it, and it takes no rejected token, so nothing on a box can get a lent
  * account's token or force its renewal: `token.get` stays on `getToken`'s authorization.
  *
- * Evidence for step 4 and the per-CLI facts: docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-spikes.md.
- * Nothing here logs a token; errors name codes and accounts only.
+ * The per-CLI facts were checked live. Nothing here
+ * logs a token; errors name codes and accounts only.
  */
 
 import { isBoxLendAgent, SYSTEM_ACCOUNT_ID } from "@orquester/api";
@@ -47,8 +47,7 @@ import type { StoredBox } from "@orquester/config";
 import {
   CLAUDE_REFRESH_LOCK_STALE_MS,
   claudeRefreshLockPaths,
-  HELD_REFRESH_FLOOR_MS,
-  HOST_CLI_ADOPTS_DAEMON_REFRESH
+  HELD_REFRESH_FLOOR_MS
 } from "../../agent-account-refresh.ts";
 import { AgentAccountError } from "../../agent-account-paths.ts";
 import type { AccountRefreshOutcome } from "../../agent-accounts.ts";
@@ -75,7 +74,6 @@ export const REFRESH_COOLDOWN_MS = 10 * 60_000;
 export const COOLDOWN_MIN_LIFE_MS = 5 * 60_000;
 /** Upper bound for `rejectedAccessToken`: access tokens (JWTs included) are a few KB. */
 export const MAX_REJECTED_TOKEN_LENGTH = 32 * 1024;
-export { HELD_REFRESH_FLOOR_MS, HOST_CLI_ADOPTS_DAEMON_REFRESH } from "../../agent-account-refresh.ts";
 
 const BOX_AGENTS: readonly BoxAgentId[] = ["claude", "codex", "grok"];
 export const GONE_STATES: ReadonlySet<string> = new Set(["destroying", "destroy-failed", "destroyed"]);
@@ -100,14 +98,7 @@ export class AgentTokenError extends Error {
   }
 }
 
-export interface AgentTokenRequest {
-  boxId: string;
-  agent: BoxAgentId;
-  accountId: string;
-  minValidSeconds?: number;
-  /** The token the CLI was refused with: while it is still the current one, it is renewed rather than handed out. */
-  rejectedAccessToken?: string;
-}
+type AgentTokenRequest = Parameters<AgentTokenBroker["getToken"]>[0];
 
 /** A request after {@link parseTokenRequest}: `minValidSeconds` defaulted. */
 export type ParsedTokenRequest = Required<Omit<AgentTokenRequest, "rejectedAccessToken">> & Pick<AgentTokenRequest, "rejectedAccessToken">;
@@ -286,20 +277,10 @@ export function createAgentTokenBroker(deps: AgentTokenBrokerDeps): AgentTokenBr
     return text === null ? null : grantFromCredentials(agent, text);
   }
 
-  /**
-   * Step 4's rule: may the daemon spend the refresh token while a host-local session holds the
-   * account? Only for a CLI that adopts a daemon refresh, never while a Claude CLI holds its
-   * refresh lock, and — while the box can still use the current token (`usable`) — only above
-   * the floor.
-   */
-  async function mayRefreshHeld(agent: BoxAgentId, home: string, grant: AgentTokenGrant | null, usable: boolean): Promise<boolean> {
-    if (!HOST_CLI_ADOPTS_DAEMON_REFRESH[agent]) return false;
-    if (usable && (grant === null || grant.expiresAt === null || grant.expiresAt - now() <= HELD_REFRESH_FLOOR_MS)) return false;
-    if (agent === "claude") {
-      const lockAge = await deps.files.ageOfNewest(claudeRefreshLockPaths(home));
-      if (lockAge !== null && lockAge < CLAUDE_REFRESH_LOCK_STALE_MS) return false; // the CLI is refreshing right now
-    }
-    return true;
+  /** Milliseconds until the refresh lock a Claude CLI holds goes stale; 0 when none is held. While it is held the CLI is refreshing. */
+  async function refreshLockLeft(lockPaths: string[]): Promise<number> {
+    const age = lockPaths.length === 0 ? null : await deps.files.ageOfNewest(lockPaths);
+    return age === null ? 0 : Math.max(0, Math.ceil(CLAUDE_REFRESH_LOCK_STALE_MS - age));
   }
 
   /** Steps 2 to 4, for a request already authorized. */
@@ -316,16 +297,17 @@ export function createAgentTokenBroker(deps: AgentTokenBrokerDeps): AgentTokenBr
       throw error;
     }
     const path = credentialPath(home, agent);
+    const lockPaths = agent === "claude" ? claudeRefreshLockPaths(home) : [];
     /** The fallback when no renewal can happen: a token the provider has not refused, with some life left. */
     const stillUsable = (grant: AgentTokenGrant | null): grant is AgentTokenGrant =>
       grant !== null &&
       grant.accessToken !== request.rejectedAccessToken &&
       (grant.expiresAt === null || grant.expiresAt - now() > COOLDOWN_MIN_LIFE_MS);
 
-    // Subscribed before the first read, so a rewrite or a session ending between a read and the
-    // wait still wakes it.
+    // Subscribed before the first read, so a rewrite, a released lock or a session ending between a
+    // read and the wait still wakes it.
     const change = new ChangeLatch();
-    const stopWatch = deps.files.watch(path, change.fire);
+    const stopWatches = [path, ...lockPaths].map((watched) => deps.files.watch(watched, change.fire));
     const stopSessions = deps.onSessionsChanged(change.fire);
     try {
       for (;;) {
@@ -341,7 +323,11 @@ export function createAgentTokenBroker(deps: AgentTokenBrokerDeps): AgentTokenBr
         }
         // Refreshed moments ago: that token is the answer, not another refresh.
         if (grant !== null && inCooldown(accountId, grant)) return grant;
-        if (!held || (await mayRefreshHeld(agent, home, grant, stillUsable(grant)))) {
+        // Step 4: while a host-local session holds the account and the box can still use the current
+        // token, only above the floor; and never while a Claude CLI holds its refresh lock.
+        const leftToHolder = held && stillUsable(grant) && (grant.expiresAt === null || grant.expiresAt - now() <= HELD_REFRESH_FLOOR_MS);
+        const lockLeft = held && !leftToHolder ? await refreshLockLeft(lockPaths) : 0;
+        if (!leftToHolder && lockLeft === 0) {
           const outcome = await refreshOnce(agent, accountId, held);
           if (outcome === "refreshed") {
             const fresh = await readGrant(agent, path);
@@ -369,12 +355,17 @@ export function createAgentTokenBroker(deps: AgentTokenBrokerDeps): AgentTokenBr
         // Below the floor the holder's CLI may be renewing: a token that still works beats a
         // wait the box gives up on. The box asks again when it is refused.
         if (stillUsable(grant)) return grant;
-        await change.wait(signal).catch(() => {
-          throw waitTimeout();
-        });
+        // A crashed CLI never releases its lock: the wait ends when the lock goes stale, too.
+        const stale = lockLeft > 0 ? setTimeout(change.fire, lockLeft) : undefined;
+        await change
+          .wait(signal)
+          .catch(() => {
+            throw waitTimeout();
+          })
+          .finally(() => clearTimeout(stale));
       }
     } finally {
-      stopWatch();
+      for (const stop of stopWatches) stop();
       stopSessions();
     }
   }

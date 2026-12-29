@@ -1,4 +1,4 @@
-//! OpenCode session-tool isolation on a SHARED server (design 2026-10-14 §1.2): thread A's model is never offered thread B's tools, and a
+//! OpenCode session-tool isolation on a SHARED server: thread A's model is never offered thread B's tools, and a
 //! subagent is offered none.
 //!
 //! The check below is OpenCode's own, transcribed from the 1.18.34 bundle (`opencode.exe`, the strings around `Permission.disabled`): a
@@ -112,7 +112,7 @@ fn thread_is_offered_its_own_tools_and_never_anothers() {
     }
 }
 
-/// every tool of a denied server is dropped, its own tools kept (§12.1)
+/// every tool of a denied server is dropped, its own tools kept
 #[test]
 fn every_tool_of_a_denied_server_is_dropped() {
     let own = open_code_session_tools_server_name("thread-a");
@@ -171,7 +171,6 @@ fn turn_naming_another_chat_gets_the_hint_while_search_sessions_is_advertised() 
         url: "u".into(),
         authorization: "Bearer x".into(),
         instructions: "## Orquester".into(),
-        deny: None,
         names: Some(IndexSet::from([name.to_owned()])),
         revoke: Rc::new(|| {}),
         bridge: None,

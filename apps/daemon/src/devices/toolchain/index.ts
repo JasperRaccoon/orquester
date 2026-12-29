@@ -1,5 +1,5 @@
 /**
- * The device toolchain on this host (devices spec §5): the pinned npm tools (`expo-device-hub`,
+ * The device toolchain on this host: the pinned npm tools (`expo-device-hub`,
  * `agent-device`, `../tool-versions.json`) under `devicesToolsDir`, and the Android SDK, system
  * image and AVDs under `androidSdkDir` / `androidAvdDir`, all run with the appdir's private
  * environment (`../android/env.ts`).
@@ -77,8 +77,6 @@ export interface DeviceToolchain {
   toolBin(name: DeviceToolName): string | null;
   /** The Android SDK's state. */
   androidStatus(profiles: readonly string[]): Promise<AndroidSdkStatus>;
-  /** Install the SDK packages and system image, create the AVDs (golden snapshots: the local host, lazily). */
-  ensureAndroid(profiles: readonly string[], signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<void>;
 }
 
 /** The full local toolchain the local Android host drives step by step. */
@@ -103,7 +101,6 @@ export interface LocalDeviceToolchain extends DeviceToolchain {
 export interface DeviceToolchainDeps {
   appDir: string;
   env: NodeJS.ProcessEnv;
-  logger: Pick<Console, "info" | "warn" | "error">;
   /** Tests: the program runner, the downloader and the node binary. */
   exec?: ExecFn;
   download?: DownloadFn;
@@ -258,17 +255,6 @@ export function createDeviceToolchain(deps: DeviceToolchainDeps): LocalDeviceToo
 
     emulatorRevision() {
       return packageRevision(layout.sdk, "emulator");
-    },
-
-    async ensureAndroid(profiles, signal, onProgress) {
-      await toolchain.ensureAndroidSdk(signal, onProgress);
-      await toolchain.ensureSystemImage(signal, onProgress);
-      for (const profile of profiles) {
-        const label = `Creating the ${deviceProfile(profile)?.label ?? profile} emulator`;
-        onProgress?.({ step: `avd:${profile}`, label, state: "running" });
-        await toolchain.ensureAvd(profile, signal);
-        onProgress?.({ step: `avd:${profile}`, label, state: "done" });
-      }
     }
   };
   return toolchain;

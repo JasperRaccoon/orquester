@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/ProviderRuntimeIngestion.ts:196-250
 /**
- * Where a buffered stream of markdown may be cut (spec §5.6).
+ * Where a buffered stream of markdown may be cut.
  *
  * A flush "never splits a code block", so the splitter reports both the last
  * safe boundary and whether the tail is sitting inside an open fence. The
@@ -94,7 +94,16 @@ export function hasRenderableText(value: string | undefined): boolean {
   return (value?.trim().length ?? 0) > 0;
 }
 
+/**
+ * The first `units` UTF-16 units of a longer text, one fewer when the cut would
+ * keep the high half of a surrogate pair, which is no character.
+ */
+export function headOfText(value: string, units: number): string {
+  const last = value.charCodeAt(units - 1);
+  return value.slice(0, last >= 0xd800 && last <= 0xdbff ? units - 1 : units);
+}
+
 /** T3's activity-detail cap, applied to every free-text field that reaches a row. */
 export function truncateDetail(value: string, limit = 180): string {
-  return value.length > limit ? `${value.slice(0, limit - 3)}...` : value;
+  return value.length > limit ? `${headOfText(value, limit - 3)}...` : value;
 }

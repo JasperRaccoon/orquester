@@ -4,10 +4,9 @@
  * resolution rules in packages/ui/src/lib/theme.ts (system -> matchMedia,
  * dynamic -> 07:00/19:00 bounds); any failure leaves the CSS default, dark.
  *
- * Byte-identical to apps/web/public/theme-boot.js (bar this note). It is a file
- * rather than an inline <script> there because the production Caddy CSP is
- * `script-src 'self'`; the desktop keeps the same shape so the two hosts boot
- * the theme the same way.
+ * Same theme rules as apps/web/public/theme-boot.js, without its browser-bar
+ * colour. A file, not an inline <script>, because the web CSP is
+ * `script-src 'self'`.
  */
 (function () {
   try {

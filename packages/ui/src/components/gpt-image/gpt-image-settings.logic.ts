@@ -1,5 +1,5 @@
 /**
- * Pure decisions behind Settings → Plugins → GPT Image (spec §5, §8): the account choices, the
+ * Pure decisions behind Settings → Plugins → GPT Image: the account choices, the
  * edited form and the partial update it saves, the folder check (UX only: the daemon enforces
  * containment), and whose quota the pane shows. No React import.
  */
@@ -14,13 +14,6 @@ import {
 } from "@orquester/api";
 
 export const GPT_IMAGE_AUTO_ACCOUNT = "auto";
-
-/** The daemon's error text for a failed request (`ApiError.serverMessage`), else the error's own, else `fallback`. */
-export function gptImageErrorText(err: unknown, fallback: string): string {
-  const server = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  if (typeof server === "string" && server) return server;
-  return err instanceof Error && err.message ? err.message : fallback;
-}
 
 /** One choice of the Account control. */
 export interface GptImageAccountOption {
@@ -39,29 +32,15 @@ export interface GptImageAccountOption {
   missing: boolean;
 }
 
-const PLAN_LABELS: Record<string, string> = {
-  free: "Free",
-  go: "Go",
-  plus: "Plus",
-  pro: "Pro",
-  team: "Team",
-  business: "Business",
-  enterprise: "Enterprise",
-  edu: "Edu"
-};
-
-/** `plus` → "Plus"; an unknown plan keeps its words, capitalised. */
+/** `plus` → "Plus": the plan's words, capitalised. */
 export function gptImagePlanLabel(plan: string | null): string | null {
   const key = plan?.trim().toLowerCase();
   if (!key) return null;
-  return (
-    PLAN_LABELS[key] ??
-    key
-      .split(/[\s_-]+/)
-      .filter(Boolean)
-      .map((word) => word[0]!.toUpperCase() + word.slice(1))
-      .join(" ")
-  );
+  return key
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join(" ");
 }
 
 /**

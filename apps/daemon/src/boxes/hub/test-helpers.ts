@@ -150,7 +150,6 @@ export class FakeBox {
   readonly socket: WebSocket;
   private readonly queue: BoxControlMessage[] = [];
   private waiters: ((message: BoxControlMessage) => void)[] = [];
-  closeCode: number | null = null;
   readonly closed: Promise<number>;
 
   private constructor(socket: WebSocket) {
@@ -167,12 +166,7 @@ export class FakeBox {
       if (waiter) waiter(message);
       else this.queue.push(message);
     });
-    this.closed = new Promise((resolve) => {
-      socket.once("close", (code: number) => {
-        this.closeCode = code;
-        resolve(code);
-      });
-    });
+    this.closed = new Promise((resolve) => socket.once("close", (code: number) => resolve(code)));
   }
 
   static async connect(baseUrl: string): Promise<FakeBox> {

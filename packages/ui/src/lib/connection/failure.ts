@@ -160,7 +160,7 @@ export interface ClassifyContext {
   at?: number;
 }
 
-/** Status of an ApiError-shaped error (`status` + `name`), without importing the client. */
+/** HTTP status of an error that carries one (ApiError), without importing the client. */
 function httpStatus(error: unknown): number | null {
   if (!error || typeof error !== "object") return null;
   const status = (error as { status?: unknown }).status;

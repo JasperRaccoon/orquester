@@ -22,20 +22,19 @@ import type {
   ProviderCallOptions,
   ProviderCreateResult,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { gpuSizeLabel, hourly, isNotFound, isoTime, num, pollUntil, requireCredential, str, throwIfAborted, validateWith } from "./gpu-common.ts";
+import { gpuSizeLabel, hourly, isoTime, num, pollUntil, refField, requireCredential, str, validateWith } from "./gpu-common.ts";
 import { tableHourlyUsd } from "./gpu-price-tables.ts";
-import { ProviderHttpError, boxIdFromInstanceName, providerRequest } from "./http.ts";
+import { ProviderHttpError, boxIdFromInstanceName, isNotFound, providerDelete, providerRequest } from "./http.ts";
+import { BOX_TAG_KEY, boxIdFromTags } from "./vm-common.ts";
 
 const PROVIDER = "Hyperstack";
 const API = "https://infrahub-api.nexgencloud.com/v1";
 const NAME_MAX = 50;
-const LABEL_PREFIX = "orquester-box=";
 /** How long destroy waits for a VM that is still being created before it can be deleted. */
 const DESTROY_WAIT_MS = 10 * 60_000;
 
@@ -124,15 +123,8 @@ function instanceState(status: string | undefined): ProviderInstanceState {
   }
 }
 
-function vmId(ref: ProviderInstanceRef): number {
-  const id = num(ref.vmId);
-  if (id === null) throw new Error(`${PROVIDER}: the box record has no VM id`);
-  return id;
-}
-
 function boxIdOf(instance: HsInstance): string | null {
-  const label = instance.labels?.find((candidate) => candidate.startsWith(LABEL_PREFIX));
-  return label ? label.slice(LABEL_PREFIX.length) : boxIdFromInstanceName(instance.name ?? "");
+  return boxIdFromTags(instance.labels) ?? boxIdFromInstanceName(instance.name ?? "");
 }
 
 async function pricebook(credentials: ProviderCredentials, options: ProviderCallOptions): Promise<Map<string, number>> {
@@ -191,11 +183,7 @@ async function keypairIdByName(credentials: ProviderCredentials, name: string, o
 }
 
 async function deleteKeypair(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/core/keypair/${id}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/core/keypair/${id}`, headers(credentials), options);
 }
 
 export const hyperstackAdapter: BoxProviderAdapter = {
@@ -262,7 +250,6 @@ export const hyperstackAdapter: BoxProviderAdapter = {
   },
 
   async create(credentials, request, options): Promise<ProviderCreateResult> {
-    const boxId = request.tags["orquester-box"] ?? request.boxId;
     const [flavorResponse, prices, imageResponse] = await Promise.all([
       providerRequest<{ data?: Array<{ flavors?: HsFlavor[] }> }>(
         PROVIDER,
@@ -285,7 +272,7 @@ export const hyperstackAdapter: BoxProviderAdapter = {
     if (!image) throw new Error(`${PROVIDER}: no Ubuntu CUDA image in ${request.region}`);
 
     const environment = await ensureEnvironment(credentials, request.region, options);
-    throwIfAborted(options.signal);
+    options.signal.throwIfAborted();
     const { status: keyStatus, data: keyData } = await providerRequest<{ keypair?: { id?: number; name?: string } }>(
       PROVIDER,
       {
@@ -321,7 +308,7 @@ export const hyperstackAdapter: BoxProviderAdapter = {
             assign_floating_ip: true,
             create_bootable_volume: false,
             user_data: request.bootstrap.cloudInit,
-            labels: [`${LABEL_PREFIX}${boxId}`]
+            labels: [`${BOX_TAG_KEY}=${request.boxId}`]
           },
           attempts: 1,
           timeoutMs: 90_000
@@ -329,15 +316,15 @@ export const hyperstackAdapter: BoxProviderAdapter = {
         options
       );
       vm = data?.instances?.[0];
+      if (!vm || num(vm.id) === null) throw new Error(`${PROVIDER}: the create response carried no VM id`);
     } catch (error) {
-      // Nothing billable was accepted with a 4xx: drop the key pair again. Other failures may have
-      // created the VM; the key pair stays with it for destroy/the reconciler to remove.
-      if (keypairId !== null && error instanceof ProviderHttpError && error.status >= 400 && error.status < 500) {
-        await deleteKeypair(credentials, keypairId, options).catch(() => undefined);
+      // Drop the key pair here: without a VM nothing else finds it. A create cut off by the daemon's
+      // stop may have made one, which the next daemon takes over with its key pair.
+      if (keypairId !== null && !options.signal.aborted) {
+        await deleteKeypair(credentials, keypairId, { signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
       }
       throw error;
     }
-    if (!vm || num(vm.id) === null) throw new Error(`${PROVIDER}: the create response carried no VM id`);
     return {
       ref: { vmId: vm.id, region: request.region, environment, keypairId, keyName },
       hourlyUsd: flavorPrice(flavor, prices).usd
@@ -345,19 +332,15 @@ export const hyperstackAdapter: BoxProviderAdapter = {
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {
-    const vm = await getVm(credentials, vmId(ref), options);
+    const vm = await getVm(credentials, refField(PROVIDER, num(ref.vmId), "VM id"), options);
     if (!vm) return { state: "gone", detail: "No longer exists in Hyperstack", publicIp: null, hourlyUsd: null };
     return { state: instanceState(vm.status), detail: str(vm.status), publicIp: str(vm.floating_ip), hourlyUsd: null };
   },
 
   async destroy(credentials, ref, options): Promise<void> {
-    const id = vmId(ref);
+    const id = refField(PROVIDER, num(ref.vmId), "VM id");
     const remove = (): Promise<unknown> =>
-      providerRequest(
-        PROVIDER,
-        { method: "DELETE", url: `${API}/core/virtual-machines/${id}`, headers: headers(credentials), okStatuses: [404] },
-        options
-      );
+      providerDelete(PROVIDER, `${API}/core/virtual-machines/${id}`, headers(credentials), options);
     try {
       await remove();
     } catch (error) {
@@ -386,7 +369,7 @@ export const hyperstackAdapter: BoxProviderAdapter = {
     const managed: ProviderManagedInstance[] = [];
     const pageSize = 100;
     for (let page = 1; ; page++) {
-      throwIfAborted(options.signal);
+      options.signal.throwIfAborted();
       const { data } = await providerRequest<{ instances?: HsInstance[]; count?: number }>(
         PROVIDER,
         { url: `${API}/core/virtual-machines?page=${page}&pageSize=${pageSize}`, headers: headers(credentials) },

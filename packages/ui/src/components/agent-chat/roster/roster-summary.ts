@@ -1,12 +1,9 @@
 /**
- * The roster's kind-aware counts and labels (spec §7.6).
+ * The roster's kind-aware counts and labels.
  *
- * A background shell is listed in the roster on purpose — the deliberate
- * difference from T3, which keeps shells in the work log — so the roster has
- * two kinds of row, and every number it prints must say which kind it
- * counted: "5 agents" for four subagents and one background command was a lie
- * about what the user had running (owner report, 2026-09-22). Pure, so the
- * folded summary, the section caption and the footer cannot drift apart.
+ * A background shell is a roster row on purpose (T3 keeps shells in the work
+ * log), so every number must say which kind it counted. Pure, so the folded
+ * summary, the section caption and the footer cannot drift apart.
  */
 
 import type { AgentPanelWorkflowGroup, RuntimeSubagent } from "@orquester/api/agent-chat";

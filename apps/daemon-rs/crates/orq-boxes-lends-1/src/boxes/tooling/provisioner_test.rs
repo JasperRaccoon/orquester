@@ -14,20 +14,20 @@ use orq_api_5::api_pkg::{
     BoxChannelKind, BoxForwardSpec, BoxFsDirEntry, BoxFsKind, BoxFsStat, BoxSummary, TS_RUST_PLUGIN_ID, TsCheckerEngine, box_path_map_for,
 };
 use orq_boxes_1::boxes::contracts::{
-    BoxChannelHandler, BoxExecOptions, BoxFileData, BoxForwardOutcome, BoxProcess, BoxProcessEvents, BoxRawRequestHandler, BoxSetForwardsOptions,
+    BoxChannelHandler, BoxExecOptions, BoxFileData, BoxForwardOutcome, BoxProcess, BoxRawRequestHandler, BoxSetForwardsOptions,
     BoxWaitConnectedOptions, ProjectLocation,
 };
-use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, ScriptedProcess, local_box_connection};
 use orq_boxes_remote_2::boxes::remote::exec::env::box_tooling_env;
 use orq_boxes_sync_1::boxes::tooling::install::TOOLING_INSTALL_MARKER;
 use orq_config_3::config_pkg::{BoxToolingArchiveKey, StoredBox, box_tooling_archive_path, box_tooling_cache_dir};
 use rt::events::Emitter;
 use rt::fetch::{FetchOverrideGuard, Response, ResponseInit, fetch_fn, override_fetch};
 use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions};
-use rt::process::{Signal, SpawnSyncOptions, SpawnSyncReturns, node_path, spawn_sync};
-use rt::stream::{PassThrough, Readable, Writable};
-use rt::testing::{TempDir, temp_dir};
-use rt::{json, re, uri};
+use rt::process::{SpawnSyncOptions, SpawnSyncReturns, node_path, spawn_sync};
+use rt::stream::Readable;
+use rt::testing::{TempDir, read_json, temp_dir};
+use rt::{Deferred, json, re, uri};
 use serde_json::{Value, json};
 
 const V1: &str = "0.16.0-ts7.1.0-dev.20260929";
@@ -126,11 +126,12 @@ fn off_with(tsrs: Option<&str>) -> TsRustToolingState {
 
 struct Hub {
     connection: Rc<LocalBoxConnection>,
+    others: RefCell<Vec<Rc<LocalBoxConnection>>>,
     changes: Emitter<bool>,
 }
 impl Hub {
     fn new(connection: &Rc<LocalBoxConnection>) -> Rc<Self> {
-        Rc::new(Self { connection: connection.clone(), changes: Emitter::new() })
+        Rc::new(Self { connection: connection.clone(), others: RefCell::default(), changes: Emitter::new() })
     }
     fn set_connected(&self, connected: bool) {
         self.connection.set_connected(connected);
@@ -140,7 +141,9 @@ impl Hub {
 #[async_trait(?Send)]
 impl BoxHub for Hub {
     fn get(&self, box_id: &str) -> Option<Rc<dyn BoxConnection>> {
-        (box_id == self.connection.box_id()).then(|| self.connection.clone() as Rc<dyn BoxConnection>)
+        let others = self.others.borrow();
+        let found = std::iter::once(&self.connection).chain(others.iter()).find(|connection| connection.box_id() == box_id)?;
+        Some(found.clone())
     }
     async fn wait_connected(&self, _: &str, _: BoxWaitConnectedOptions) -> Result<Rc<dyn BoxConnection>> {
         unreachable!()
@@ -210,6 +213,18 @@ async fn write_typescript_project(project: &str) {
     fs::write_file(&format!("{project}/other.js"), "process.stdout.write(\"other\\n\");\n").await.unwrap();
 }
 
+/// A Linux box in the local double.
+fn linux_box(box_id: &str, data_dir: &str) -> Rc<LocalBoxConnection> {
+    let sys = BoxSysInfoOverrides {
+        os: Some(BoxOs::Linux),
+        arch: Some(BoxArch::X64),
+        libc: Some(Some(BoxLibc::Glibc)),
+        data_dir: Some(data_dir.to_owned()),
+        ..Default::default()
+    };
+    local_box_connection(LocalBoxConnectionOptions { box_id: Some(box_id.to_owned()), sys, ..Default::default() })
+}
+
 struct Harness {
     root: TempDir,
     appdir: String,
@@ -229,14 +244,7 @@ impl Harness {
         let (appdir, workspaces, data_dir) = (root.join("appdir"), root.join("workspaces"), root.join("box/orq-agent"));
         let project = format!("{workspaces}/acme/app");
         write_typescript_project(&project).await;
-        let sys = BoxSysInfoOverrides {
-            os: Some(BoxOs::Linux),
-            arch: Some(BoxArch::X64),
-            libc: Some(Some(BoxLibc::Glibc)),
-            data_dir: Some(data_dir.clone()),
-            ..Default::default()
-        };
-        let connection = local_box_connection(LocalBoxConnectionOptions { box_id: Some("box-1".into()), sys, ..Default::default() });
+        let connection = linux_box("box-1", &data_dir);
         let hub = Hub::new(&connection);
         if !connected {
             hub.set_connected(false);
@@ -292,7 +300,7 @@ impl Harness {
         box_tooling_archive_path(&self.appdir, &key)
     }
     async fn state(&self) -> Value {
-        read_json(&self.tooling("ts-rust/state.json")).await
+        read_json(&self.tooling("ts-rust/state.json"))
     }
     fn status(&self) -> (PluginBoxToolingState, Option<String>) {
         let status = self.provisioner.tooling_status("box-1").remove(0);
@@ -300,9 +308,6 @@ impl Harness {
     }
 }
 
-async fn read_json(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
 async fn list_dir(path: &str) -> Vec<String> {
     let mut names = fs::readdir(path).await.unwrap_or_default();
     names.sort();
@@ -322,7 +327,7 @@ async fn provision_installs_the_release_and_the_preload_redirects_tsc() {
     let binary = format!("{}/tsrs", h.version_dir(V1));
     assert_ne!(fs::stat(&binary).await.unwrap().mode & 0o100, 0);
     assert!(fs::exists(&format!("{}/lib.d.ts", h.version_dir(V1))).await, "the whole package dir is the version dir");
-    let marker = read_json(&format!("{}/{TOOLING_INSTALL_MARKER}", h.version_dir(V1))).await;
+    let marker = read_json(&format!("{}/{TOOLING_INSTALL_MARKER}", h.version_dir(V1)));
     assert_eq!(marker["integrity"], h.registry.releases.borrow()[V1].tarball.integrity);
     assert_eq!(list_dir(&h.tooling("tsrs/.tmp")).await, Vec::<String>::new(), "no staging left");
     assert_eq!(h.state().await, json!({ "enabled": true, "engine": "tsrs", "version": V1 }));
@@ -421,6 +426,52 @@ async fn off_a_new_version_and_a_disconnected_box_follow_the_plugin() {
     h.provisioner.stop().await;
 }
 
+/// Hold the box's archive uploads: the first resolves once one has begun, the second lets them go.
+fn hold_upload(connection: &LocalBoxConnection) -> (Deferred<()>, Deferred<()>) {
+    let (begun, release) = (Deferred::new(), Deferred::new());
+    let (at, held, write) = (begun.clone(), release.promise(), connection.write_file.borrow().clone());
+    connection.write_file.replace(Rc::new(move |path, data, options| {
+        let (at, held, write) = (at.clone(), held.clone(), write.clone());
+        Box::pin(async move {
+            if path.ends_with("archive.tgz") {
+                at.resolve(());
+                held.await;
+            }
+            write(path, data, options).await
+        })
+    }));
+    (begun, release)
+}
+
+/// "a provision that ends keeps the archive another box is uploading"
+#[rt::test]
+async fn a_provision_that_ends_keeps_the_archive_another_box_is_uploading() {
+    let h = Harness::new(on_with(Some(V1)), true).await;
+    h.publish(V1).await;
+    h.publish(V2).await;
+    let other = linux_box("box-2", &h.root.join("box-2/orq-agent"));
+    h.hub.others.borrow_mut().push(other.clone());
+    let (first_begun, release_first) = hold_upload(&h.connection);
+    let (second_begun, release_second) = hold_upload(&other);
+
+    let provision = |box_id: &'static str| {
+        let provisioner = h.provisioner.clone();
+        rt::spawn(async move { provisioner.provision(box_id, AbortSignal::timeout(60_000)).await })
+    };
+    let first = provision("box-1");
+    first_begun.promise().await;
+    h.source.state.replace(on_with(Some(V2)));
+    let second = provision("box-2");
+    second_begun.promise().await;
+    release_first.resolve(());
+    first.await.unwrap();
+    release_second.resolve(());
+    second.await.unwrap();
+    assert_eq!(h.provisioner.tooling_status("box-2")[0].message, Some(format!("tsrs {V2}")));
+    assert_eq!(list_dir(&format!("{}/tsrs", box_tooling_cache_dir(&h.appdir))).await, [V1, V2]);
+    h.provisioner.stop().await;
+}
+
 /// "failures leave the box as it was and show as the box's status"
 #[rt::test]
 async fn failures_leave_the_box_as_it_was_and_show_as_its_status() {
@@ -487,47 +538,6 @@ async fn a_disconnected_box_is_refused_and_a_set_up_project_box_provisioned_on_c
 
 // A scripted Windows box
 
-/// A process that ends on its own with `code`.
-struct ScriptedProcess {
-    stdin: PassThrough,
-    stdout: PassThrough,
-    stderr: PassThrough,
-    events: BoxProcessEvents,
-}
-impl BoxProcess for ScriptedProcess {
-    fn stdin(&self) -> Writable {
-        self.stdin.clone().into()
-    }
-    fn stdout(&self) -> Readable {
-        self.stdout.clone().into()
-    }
-    fn stderr(&self) -> Readable {
-        self.stderr.clone().into()
-    }
-    fn pid(&self) -> Option<i64> {
-        Some(1)
-    }
-    fn proc_id(&self) -> Option<&str> {
-        None
-    }
-    fn exit_code(&self) -> Option<i64> {
-        None
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _signal: Option<Signal>) -> bool {
-        false
-    }
-    fn resize(&self, _cols: i64, _rows: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
-}
-
 /// A Windows box run from a script: an in-memory file system keyed by Windows paths, `tar.exe` that "extracts" the tsc-rs layout, and a `tsc.exe` that
 /// answers the smoke test. Every path the provisioner sends is recorded.
 #[derive(Default)]
@@ -576,7 +586,7 @@ impl WindowsBox {
                 let (files, dirs) = (self.files.borrow(), self.dirs.borrow());
                 let names: IndexSet<&str> =
                     files.keys().chain(dirs.iter()).filter_map(|key| key.strip_prefix(&format!("{path}\\"))?.split('\\').next()).collect();
-                let entry = |name: &str| BoxFsDirEntry { name: name.into(), kind: BoxFsKind::Dir, size: 0, mtime_ms: 0.0 };
+                let entry = |name: &str| BoxFsDirEntry { name: name.into(), kind: BoxFsKind::Dir, ..Default::default() };
                 Ok(json::to_value(&names.into_iter().map(entry).collect::<Vec<_>>()))
             }
             _ => Err(Error::new(format!("unexpected {method}"))),
@@ -584,7 +594,7 @@ impl WindowsBox {
     }
     fn exec(self: &Rc<Self>, options: BoxExecOptions) -> Rc<dyn BoxProcess> {
         self.execs.borrow_mut().push((options.command.clone(), options.cwd.clone()));
-        let made = Rc::new(ScriptedProcess { stdin: PassThrough::new(), stdout: PassThrough::new(), stderr: PassThrough::new(), events: BoxProcessEvents::new() });
+        let made = ScriptedProcess::new(Some(1), None);
         let (this, process) = (self.clone(), made.clone());
         rt::spawn(async move {
             rt::time::sleep(0).await;

@@ -116,17 +116,20 @@ fn own_https_routes_only_routes_to_the_live_daemon_or_our_recorded_one() {
     assert!(own(None, Some(record(10001, Some(OLD), true))).is_empty());
 }
 
-/// decidePreview: kept while listening, removed after two silent checks, forgotten when no longer ours
+/// decidePreview: kept while listening, removed after two silent checks or once nobody shares it, forgotten when no longer ours
 #[test]
-fn decide_preview_kept_while_listening_removed_after_two_silent_checks_forgotten_when_no_longer_ours() {
+fn decide_preview_kept_while_listening_removed_after_two_silent_checks_or_once_nobody_shares_it_forgotten_when_no_longer_ours() {
     let shared = "http://127.0.0.1:5173";
-    let decide = |routes: &[ServeRoute], listening: bool, misses: i64| {
-        decide_preview(&PreviewCheckInput { port: 5173, target: &target(shared), routes, listening, misses })
+    let check = |routes: &[ServeRoute], listening: bool, misses: i64, ending: bool| {
+        decide_preview(&PreviewCheckInput { port: 5173, target: &target(shared), routes, listening, misses, ending })
     };
+    let decide = |routes: &[ServeRoute], listening: bool, misses: i64| check(routes, listening, misses, false);
     let routes = [web(5173, Some(shared))];
     assert_eq!(decide(&routes, true, 1), PreviewDecision::Keep);
     assert_eq!(decide(&routes, false, 0), PreviewDecision::Miss { misses: 1 });
     assert_eq!(decide(&routes, false, 1), PreviewDecision::Remove);
+    assert_eq!(check(&routes, true, 0, true), PreviewDecision::Remove);
+    assert_eq!(check(&[], true, 0, true), PreviewDecision::Forget);
     assert_eq!(decide(&[], true, 0), PreviewDecision::Forget);
     assert_eq!(decide(&[web(5173, Some("http://127.0.0.1:9999"))], true, 0), PreviewDecision::Forget);
 }

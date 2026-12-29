@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/service.ts
 //!
-//! Knowledge Graph linking: the coalesced, single-flight run queue (implements `KnowledgeLinkingPort`; spec "Linking runs", "Schema growth").
+//! Knowledge Graph linking: the coalesced, single-flight run queue (implements `KnowledgeLinkingPort`).
 //!
 //! Queue:
 //! - `entries_changed`: `Relabelled` never links (collections are not in the graph). Anything else adds its entries to the pending set (persisted) and starts a
@@ -22,7 +22,7 @@
 //!   succeed (interrupted, failed, cancelled) first puts back the last good run's `file_manifest.json` (`mykg_files.rs` `guard_mykg_manifest`), else myKG would
 //!   never see that run's edits and deletes again.
 //!
-//! Schema growth policy (spec: thresholds are the builder's call). myKG's `detect-schema-drift` only reports schema entries the graph no longer uses (a prune
+//! Schema growth policy. myKG's `detect-schema-drift` only reports schema entries the graph no longer uses (a prune
 //! signal), not new topics, so growth is driven by volume: a run uses `--append-with-grow-schema` once the entries changed since the schema was last induced or grown
 //! reach `max(GROW_MIN_ENTRIES, GROW_RATIO × entries at that time)`: at least 20, and at least half as many as the schema was built from.
 //!
@@ -30,8 +30,7 @@
 //! (the pool waits, the myKG child keeps waiting on its inbox; its task timeout is 48 h), `error` (a failed run, retried later; also, with no retry, a `state.json` a
 //! newer Orquester wrote: nothing is linked or written over (`state.rs`) while the graph it built is still loaded).
 //!
-//! Phase 2 (docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, section L), all through `graph_view` (search and the concept graph, injected;
-//! `None`: none of it):
+//! Phase 2, all through `graph_view` (search and the concept graph, injected; `None`: none of it):
 //! - Neighbour context: a run's broker shows Pass 2 tasks with the concepts of the entry's nearest neighbours (`context.rs`); the entries whose task was shown a block
 //!   (`context_entry_ids`, persisted with the run) record `LINK_CONTEXT_VERSION` when the run links them (`KnowledgeStorePort::set_link_context`).
 //! - Automatic re-linking (`relink.rs`): with no save waiting, a run takes up to 25 entries with a vector linked with an older context version, queued by a link gap, or
@@ -284,14 +283,6 @@ pub struct KnowledgeLinkingSnapshot {
     pub relink: Option<Option<KnowledgeRelinkProgress>>,
 }
 
-/// [`KnowledgeLinkingService::rebuild`]'s answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KnowledgeRebuildRequested {
-    /// It waits (for the run in flight, or until linking may run).
-    pub queued: bool,
-    pub running: bool,
-}
-
 /// This graph in the turn the graphs share.
 struct TurnMember {
     graph_id: String,
@@ -321,7 +312,7 @@ impl KnowledgeLinkingTurnMember for TurnMember {
 /// got.
 pub struct KnowledgeLinkingService {
     pub events: KnowledgeLinkingEvents,
-    /// LLM pair checks of two entries (`KnowledgePairChecksPort`, phase 2 spec "Pair checks"): hand it to search/insights. Loaded by [`start`](Self::start).
+    /// LLM pair checks of two entries (`KnowledgePairChecksPort`): hand it to search/insights. Loaded by [`start`](Self::start).
     pub pair_checks: Rc<KnowledgePairChecks>,
     /// Itself, for the work it starts.
     this: Weak<Self>,
@@ -340,6 +331,8 @@ pub struct KnowledgeLinkingService {
     starting: Cell<bool>,
     /// `launch` is between its first await and `active` (so no second child is spawned beside it).
     launching: Cell<bool>,
+    /// `start` still reads the state's graph: nothing launches meanwhile (it may be putting `output/` back), and `start` launches or schedules at its end.
+    loading: Cell<bool>,
     stopped: Cell<bool>,
     /// Changes reported before `start` loaded the state.
     early: RefCell<Vec<KnowledgeEntryChange>>,
@@ -407,6 +400,7 @@ impl KnowledgeLinkingService {
             last_change_at: Cell::new(None),
             starting: Cell::new(false),
             launching: Cell::new(false),
+            loading: Cell::new(false),
             stopped: Cell::new(false),
             early: RefCell::default(),
             newer_notice: RefCell::default(),
@@ -433,7 +427,8 @@ impl KnowledgeLinkingService {
     }
     async fn start_now(self: &Rc<Self>) -> Result<()> {
         self.stopped.set(false);
-        let state = self.state_file.load().await;
+        self.loading.set(true);
+        let state = self.state_file.load().await?;
         self.state.replace(Some(state));
         self.newer_notice.replace(self.state_file.newer().map(|newer| KnowledgeLastError {
             message: format!(
@@ -445,6 +440,9 @@ impl KnowledgeLinkingService {
         }));
         for change in self.early.take() {
             self.changed(&change);
+        }
+        if !self.is_newer() {
+            self.queue_unrecorded();
         }
         // A pair-check round is never resumed: chats a crashed daemon left are closed, their tokens counted.
         if !self.is_newer() {
@@ -489,7 +487,7 @@ impl KnowledgeLinkingService {
             if let Err(error) = restore_good_graph(&paths).await {
                 self.warn("knowledge linking: the good graph could not be put back", &error);
             }
-            if exists(&paths.nodes).await {
+            if fs::exists(&paths.nodes).await {
                 match self.opts.graph.load(&paths.output).await {
                     Ok(_) if !self.is_newer() => self.after_graph_load().await,
                     Ok(_) => {}
@@ -497,12 +495,13 @@ impl KnowledgeLinkingService {
                 }
             }
         }
+        self.loading.set(false);
         let current = self.current_run();
         if self.is_newer() {
             // A newer build's run is not this build's to resume or stop.
         } else if let Some(current) = current {
             // A resumed run stops the previous daemon's child itself (`launch_now`); else it is stopped here.
-            if self.can_run() {
+            if self.can_run() && self.runs_held.get() == 0 {
                 self.launch(true).await?;
             } else {
                 self.stop_stale(&current).await;
@@ -515,6 +514,25 @@ impl KnowledgeLinkingService {
         }
         self.emit_status();
         Ok(())
+    }
+    /// Entries that wait for linking but are in no record of it (saved while linking could not start) are queued.
+    fn queue_unrecorded(&self) {
+        let metas = self.opts.store.list_meta();
+        let now = self.now_iso();
+        let queued = self.with_state(|state| {
+            let recorded: IndexSet<&String> = state.pending_entry_ids.iter().chain(state.current_run.iter().flat_map(|run| &run.entry_ids)).collect();
+            let missed: Vec<String> =
+                metas.iter().filter(|meta| meta.link_state == KnowledgeLinkState::Pending && !recorded.contains(&meta.id)).map(|meta| meta.id.clone()).collect();
+            if missed.is_empty() {
+                return false;
+            }
+            state.pending_entry_ids.extend(missed);
+            state.pending_since.get_or_insert(now);
+            true
+        });
+        if queued == Some(true) {
+            self.persist();
+        }
     }
     /// At a start (and after an embedder change) entry vectors are still loading: re-linking and pair checks see none and would wait for the next entry change. Look
     /// again once they have settled.
@@ -662,30 +680,40 @@ impl KnowledgeLinkingService {
 
     // Rebuild
 
-    /// Asks for a full re-extraction (spec "Rebuild graph"): now, or after the run in flight.
-    pub async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
+    /// Asks for a full re-extraction: now, or after the run in flight.
+    pub async fn rebuild(&self) -> Result<()> {
         let Some(this) = self.this.upgrade() else { return Err(not_started()) };
         rt::spawn(async move { this.rebuild_now().await }).await
     }
-    async fn rebuild_now(self: &Rc<Self>) -> Result<KnowledgeRebuildRequested> {
+    async fn rebuild_now(self: &Rc<Self>) -> Result<()> {
         self.require_state()?;
         if self.active.borrow().as_ref().is_some_and(|active| active.mode == KnowledgeRunRecordMode::Rebuild) {
-            return Ok(KnowledgeRebuildRequested { queued: false, running: true });
+            return Ok(());
         }
-        self.with_state(|state| {
+        let before = self.with_state(|state| {
+            let before = (state.rebuild_requested, state.pause.clone());
             state.rebuild_requested = true;
             state.pause.take_if(|pause| pause.reason == KnowledgePauseRecordReason::Error);
+            before
         });
-        self.save().await?;
+        if let Err(error) = self.save().await {
+            // The caller is told it failed: nothing stays queued for it.
+            if let Some((rebuild_requested, pause)) = before {
+                self.with_state(|state| {
+                    state.rebuild_requested = rebuild_requested;
+                    state.pause = state.pause.take().or(pause);
+                });
+            }
+            return Err(error);
+        }
         if self.active.borrow().is_some() || !self.can_run() {
             self.emit_status();
-            return Ok(KnowledgeRebuildRequested { queued: true, running: false });
+            return Ok(());
         }
         self.clear_timer();
-        self.maybe_start().await?;
-        Ok(KnowledgeRebuildRequested { queued: false, running: self.active.borrow().is_some() })
+        self.maybe_start().await
     }
-    /// Expected myKG tasks for a rebuild: an APPROXIMATION shown as information only (spec "Schema growth"); the rebuild induces its schema afresh, so its types, and
+    /// Expected myKG tasks for a rebuild: an APPROXIMATION shown as information only; the rebuild induces its schema afresh, so its types, and
     /// myKG's batching, may differ:
     /// - Pass 1: one call per ~16k-token batch of the corpus (at most 25), plus harmonize and review;
     /// - Pass 2: one call per ~16k tokens of each entry (one entry per call, `batch_per_file`);
@@ -775,7 +803,7 @@ impl KnowledgeLinkingService {
         }
         snapshot
     }
-    /// Entries queued for re-linking by link gaps (phase 2 spec, "Link gaps"), until a run re-links them: the insights' `queued` flag of a gap is "both of its entries are
+    /// Entries queued for re-linking by link gaps, until a run re-links them: the insights' `queued` flag of a gap is "both of its entries are
     /// in here".
     pub fn gap_queued(&self) -> IndexSet<String> {
         self.state.borrow().as_ref().map(|state| state.relink.gap_queue.iter().cloned().collect()).unwrap_or_default()
@@ -823,8 +851,8 @@ impl KnowledgeLinkingService {
             this.state_file.flush().await;
             let done = task().await;
             this.runs_held.set(this.runs_held.get() - 1);
-            // A run that came due meanwhile starts now.
-            if this.runs_held.get() == 0 && !this.stopped.get() && this.active.borrow().is_none() {
+            // A run that came due meanwhile starts now, a recorded one (loaded by `start` meanwhile) first.
+            if this.runs_held.get() == 0 && !this.stopped.get() && this.active.borrow().is_none() && !this.resume_recorded() {
                 this.schedule();
             }
             done
@@ -872,14 +900,21 @@ impl KnowledgeLinkingService {
             }
             return;
         }
-        if self.current_run().is_some() && self.can_run() {
-            self.launch_in_background("knowledge linking: resume failed");
+        if self.resume_recorded() {
             return;
         }
         self.schedule();
         // A new embedder backfills its vectors in the background: look again once they are in.
         self.look_again_once_vectors_settle();
         self.emit_status();
+    }
+    /// Resumes the recorded run in the background; false when there is none, or it cannot run.
+    fn resume_recorded(self: &Rc<Self>) -> bool {
+        let resumes = self.current_run().is_some() && self.can_run();
+        if resumes {
+            self.launch_in_background("knowledge linking: resume failed");
+        }
+        resumes
     }
     fn schedule(self: &Rc<Self>) {
         self.clear_timer();
@@ -933,7 +968,7 @@ impl KnowledgeLinkingService {
         self.timer.replace(Some(timer));
     }
     async fn maybe_start(self: &Rc<Self>) -> Result<()> {
-        let busy = self.active.borrow().is_some() || self.starting.get() || self.launching.get() || self.runs_held.get() > 0;
+        let busy = self.active.borrow().is_some() || self.starting.get() || self.launching.get() || self.loading.get() || self.runs_held.get() > 0;
         if self.state.borrow().is_none() || busy || !self.can_run() {
             return Ok(());
         }
@@ -1002,14 +1037,15 @@ impl KnowledgeLinkingService {
         });
         self.last_change_at.set(None);
         // Persisted BEFORE the child starts: a restart from here on re-runs this run.
-        self.save().await?;
-        let Err(error) = self.launch(false).await else { return Ok(()) };
+        let started = match self.save().await {
+            Ok(()) => self.launch(false).await,
+            unsaved => unsaved,
+        };
+        let Err(error) = started else { return Ok(()) };
         // Nothing ran: the entries wait for the retry.
         if self.active.borrow().as_ref().is_some_and(|active| active.run_id == id) {
             return Err(error);
         }
-        let at = self.now();
-        let message = format!("The linking run could not start: {}", error.message());
         self.with_state(|state| {
             let entry_ids = state.current_run.take().map(|record| record.entry_ids).unwrap_or_default();
             if mode == KnowledgeRunRecordMode::Rebuild {
@@ -1019,11 +1055,8 @@ impl KnowledgeLinkingService {
                 add_pending(state, entry_ids.into_iter().filter(|id| !relinked.contains(id)), true);
             }
             state.pending_since.get_or_insert(now);
-            fail_until_retry(state, message, at);
         });
-        self.save().await?;
-        self.schedule();
-        self.emit_status();
+        self.pause_for_error(format!("The linking run could not start: {}", error.message()));
         Ok(())
     }
     /// The mode of the next run, or `None` when there is nothing to do.
@@ -1031,7 +1064,12 @@ impl KnowledgeLinkingService {
         let entries = self.opts.store.list_meta().len();
         let (rebuild, no_session) = self.with_state(|state| (state.rebuild_requested, non_empty(state.session.as_deref()).is_none()))?;
         if rebuild {
-            return (entries > 0).then_some(KnowledgeRunRecordMode::Rebuild);
+            if entries > 0 {
+                return Some(KnowledgeRunRecordMode::Rebuild);
+            }
+            // Nothing to rebuild from; deletes that wait still go below.
+            self.with_state(|state| state.rebuild_requested = false);
+            self.persist();
         }
         if no_session {
             if entries > 0 {
@@ -1069,16 +1107,30 @@ impl KnowledgeLinkingService {
     }
     /// Starts the recorded run (`current_run`): the first time, or again (`resume`).
     async fn launch(self: &Rc<Self>, resume: bool) -> Result<()> {
-        if self.launching.get() {
+        if self.launching.get() || self.loading.get() {
             return Ok(());
         }
+        // The graph's files are being copied: the recorded run starts when the copy lets go (`without_runs`).
+        if self.runs_held.get() > 0 {
+            self.emit_status();
+            return Ok(());
+        }
+        // Tried again now, whoever asked for it: the wait for the error retry is over.
+        self.with_state(|state| state.pause.take_if(|pause| pause.reason == KnowledgePauseRecordReason::Error));
         // Another graph links now: the recorded run starts when the turn is free (`turn_free`).
         if !self.take_turn(KnowledgeLinkingTurnKind::Run) {
             self.emit_status();
             return Ok(());
         }
         self.launching.set(true);
-        let launched = self.launch_now(resume).await;
+        let launched = match self.launch_now(resume).await {
+            Err(error) if resume && !self.stopped.get() && self.active.borrow().is_none() => {
+                // The run stays recorded: the error retry resumes it.
+                self.pause_for_error(format!("The linking run could not be resumed: {}", error.message()));
+                Ok(())
+            }
+            launched => launched,
+        };
         self.launching.set(false);
         self.sync_turn();
         launched
@@ -1268,6 +1320,10 @@ impl KnowledgeLinkingService {
             let result = active.run.done.clone().await;
             if let Err(error) = this.finish(&active, result).await {
                 this.warn("knowledge linking: recording a run failed", &error);
+                // Still recorded as in flight: the error retry resumes it, which records its end again.
+                if !this.stopped.get() && this.current_run().is_some_and(|current| current.id == active.run_id) {
+                    this.pause_for_error(format!("The linking run's end could not be recorded: {}", error.message()));
+                }
             }
             if this.is_active(&active) {
                 this.active.replace(None);
@@ -1296,8 +1352,6 @@ impl KnowledgeLinkingService {
             concurrency,
             clock: self.opts.clock.clone(),
             on_event,
-            retry_ms: None,
-            max_consecutive_failures: None,
             logger: self.opts.logger.clone(),
         }
     }
@@ -1733,7 +1787,7 @@ impl KnowledgeLinkingService {
                 let port = &this.opts.workers;
                 port.interrupt(&session_id).await;
                 let tokens = port.usage(&session_id).await.unwrap_or_default();
-                port.stop(&session_id, false).await;
+                port.stop(&session_id).await;
                 if tokens.r#in > 0 || tokens.out > 0 {
                     let now = this.now();
                     this.with_state(|state| add_tokens(state, now, tokens));
@@ -2420,10 +2474,6 @@ fn week_tokens(state: &KnowledgeLinkingStateRecord, now: Date) -> KnowledgeToken
         week.out += day.out;
     }
     week
-}
-
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph plugin — the seams between its daemon modules (spec
- * docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md).
+ * Knowledge Graph plugin — the
+ * seams between its daemon modules.
  *
  * - `install/`    the runtime (uv, the pinned myKG venv with its prompt overlay,
  *                 the embedding model) and the plugin's settings.
@@ -19,9 +19,9 @@ import type {
   KnowledgeEntryMeta,
   KnowledgeLinkState,
   KnowledgeLinkingState,
-  KnowledgeSettings,
-  KnowledgeVisibility
+  KnowledgeSettings
 } from "@orquester/api";
+import type { KnowledgePairCheckRecord } from "@orquester/config";
 
 // ---------------------------------------------------------------------------
 // install/
@@ -98,8 +98,8 @@ export interface KnowledgeStorePort {
   readonly mykgInputDir: string;
   setLinkState(ids: readonly string[], state: KnowledgeLinkState): Promise<void>;
   /**
-   * The linking-context version an entry was last linked with (phase 2 spec, "Context version";
-   * frontmatter `linkContext`); null when none is recorded (linked before neighbour context).
+   * The linking-context version an entry was last linked with (frontmatter `linkContext`);
+   * null when none is recorded (linked before neighbour context).
    */
   linkContext(id: string): number | null;
   /** Records the linking-context version of linked entries (no change event: nothing to re-link). */
@@ -148,11 +148,11 @@ export interface KnowledgeVectorHit {
 }
 
 /**
- * Vector storage and nearest-neighbour search over entry chunks (retrieval spec docs/superpowers/
- * specs/2026-10-27-knowledge-retrieval-phase0-1-design.md, "The vector index port"). The
- * in-process implementation (`search/vector-index.ts`) is the only one today; a Qdrant-backed one
- * can implement the same port later. Every call is synchronous except embedding a query, so a
- * caller can scope with a predicate while ranking (spec goal: visibility inside search).
+ * Vector storage and nearest-neighbour search over entry chunks.
+ * The in-process implementation (`search/vector-index.ts`) is the only
+ * one today; a Qdrant-backed one can implement the same port later. Every
+ * call is synchronous except embedding a query, so a caller can scope
+ * with a predicate while ranking.
  */
 export interface KnowledgeVectorIndex {
   /** The model the current vectors come from; null while no embedder is usable. */
@@ -185,13 +185,13 @@ export interface KnowledgeLinkingPort {
 }
 
 /**
- * An LLM pair check of two entries (phase 2 spec, "Contradictions"): written by the linking side
+ * An LLM pair check of two entries: written by the linking side
  * (`linking/pair-checks.ts`), read by insights and similar entries. `a` < `b` (sorted ids).
  */
 export interface KnowledgePairCheck {
   a: string;
   b: string;
-  verdict: "contradicts" | "consistent" | "unrelated";
+  verdict: KnowledgePairCheckRecord["verdict"];
   /** One line from the checker: what they disagree on (or why not). */
   note: string | null;
   checkedAt: string;
@@ -246,16 +246,4 @@ export interface KnowledgeRoundTaskSource {
   record(payload: unknown, answer: string): Promise<void>;
   /** The source has new work: linking considers a round once it is idle. */
   onWork?(listener: () => void): () => void;
-}
-
-// ---------------------------------------------------------------------------
-// visibility
-// ---------------------------------------------------------------------------
-
-export interface KnowledgeVisibilityPort {
-  /**
-   * What the calling chat can see: `all` with no session (the user in the UI)
-   * or a session without a profile; else its profile's `knowledgeCollections`.
-   */
-  forSession(sessionId: string | undefined): Promise<KnowledgeVisibility>;
 }

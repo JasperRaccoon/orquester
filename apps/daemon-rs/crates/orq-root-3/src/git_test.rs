@@ -1,7 +1,8 @@
 use super::*;
-use rt::fs::{MkdirOptions, WriteFileOptions, read_file_to_string, stat, symlink};
+use rt::fs::{MkdirOptions, read_file_to_string, stat, symlink};
 use rt::json::to_value;
-use rt::promise::Deferred;
+use rt::process::SpawnSyncOptions;
+use rt::promise::{Deferred, Promise};
 use rt::testing::{TempDir, temp_dir};
 use rt::time::advance;
 use serde_json::json;
@@ -108,10 +109,7 @@ async fn working_diff(dir: &str) -> GitWorkingDiffResponse {
 /// status preserves porcelain branch metadata and paths
 #[rt::test]
 async fn status_of_porcelain_records() {
-    let (git, _) = fake_git(|args| {
-        if args[0] == "rev-parse" {
-            return "true\n".to_owned();
-        }
+    let (git, _) = fake_git(|_| {
         nul(&[
             "# branch.head main",
             "# branch.upstream origin/main",
@@ -222,6 +220,102 @@ async fn discard_a_folder() {
     assert_eq!(read(&dir, "kept.txt").await, "unrelated work\n");
 }
 
+/// discard fails when git does, instead of reporting success
+#[rt::test]
+async fn discard_reports_a_failed_git() {
+    let dir = temp_repo().await;
+    dir.write("kept.txt", "still changed\n");
+    dir.write(".git/index.lock", ""); // another git is running
+    let git = GitService::new();
+    let error = git.discard(&dir, &files(&["kept.txt"])).await.unwrap_err();
+    let error = error.downcast_ref::<GitError>().unwrap();
+    assert!(error.status == 500 && error.message.contains("index.lock"), "{}", error.message);
+    assert_eq!(git_status_of(git.discard(&dir.join(".git"), &files(&["kept.txt"])).await), 500, "the status read failed");
+}
+
+/// before the first commit, staged files can be unstaged and discarded
+#[rt::test]
+async fn staged_files_before_the_first_commit() {
+    let dir = init().await;
+    for file in ["a.txt", "b.txt", "[ab].txt"] {
+        dir.write(file, "one\n");
+    }
+    let git = GitService::new();
+    let listed = async || run(&dir, &["status", "--porcelain"]).await;
+
+    git.stage(&dir, &[]).await.unwrap();
+    git.unstage(&dir, &files(&["[ab].txt"])).await.unwrap();
+    assert_eq!(listed().await, "A  a.txt\nA  b.txt\n?? [ab].txt");
+    git.unstage(&dir, &[]).await.unwrap();
+    assert_eq!(listed().await, "?? [ab].txt\n?? a.txt\n?? b.txt");
+
+    git.stage(&dir, &files(&["a.txt", "[ab].txt"])).await.unwrap();
+    dir.write("[ab].txt", "two\n");
+    git.discard(&dir, &files(&["[ab].txt", "b.txt"])).await.unwrap();
+    assert_eq!(listed().await, "A  a.txt");
+    assert!(missing(&dir.join("[ab].txt")).await);
+
+    // A submodule's own files are not the project's to throw away.
+    let module = &dir.join("module");
+    run(&dir, &["init", "-q", module]).await;
+    run(module, &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "root"]).await;
+    dir.write("module/mine.txt", "one\n");
+    dir.write(".gitmodules", "[submodule \"module\"]\n\tpath = module\n\turl = ./module\n");
+    git.stage(&dir, &[]).await.unwrap();
+    git.discard(&dir, &files(&["module"])).await.unwrap();
+    assert_eq!(listed().await, "A  .gitmodules\nA  a.txt\n?? module/");
+    assert!(!missing(&dir.join("module/mine.txt")).await);
+}
+
+/// a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists
+#[rt::test]
+async fn a_project_below_the_top_directory() {
+    let dir = temp_repo().await;
+    // `[ab].txt` read as a glob would name a.txt too.
+    for file in ["site/kept.txt", "site/a.txt", "site/[ab].txt"] {
+        dir.write(file, "one\n");
+    }
+    run(&dir, &["add", "-A"]).await;
+    run(&dir, &["commit", "-qm", "site"]).await;
+    for file in ["kept.txt", "site/kept.txt", "site/a.txt", "site/[ab].txt"] {
+        dir.write(file, "two\n");
+    }
+    dir.write("site/new.txt", "untracked\n");
+    let (git, site) = (GitService::new(), &dir.join("site"));
+    let mut listed: Vec<String> = git.status(site).await.unwrap().files.into_iter().map(|file| file.path).collect();
+    listed.sort();
+    assert_eq!(listed, ["kept.txt", "site/[ab].txt", "site/a.txt", "site/kept.txt", "site/new.txt"]);
+    let mut listed: Vec<String> = git.status_in_project(site).await.unwrap().files.into_iter().map(|file| file.path).collect();
+    listed.sort();
+    assert_eq!(listed, ["../kept.txt", "[ab].txt", "a.txt", "kept.txt", "new.txt"]);
+    assert_eq!(git.working_diff(site, 1_000).await.unwrap().untracked, ["site/new.txt"]);
+    assert_eq!(git.working_diff_in_project(site, 1_000).await.unwrap().untracked, ["new.txt"]);
+
+    for (file, in_project, line) in [
+        ("kept.txt", false, "diff --git a/kept.txt b/kept.txt"),
+        ("site/kept.txt", false, "diff --git a/site/kept.txt b/site/kept.txt"),
+        ("kept.txt", true, "diff --git a/site/kept.txt b/site/kept.txt"),
+        ("site/new.txt", false, "+untracked"),
+        ("new.txt", true, "+untracked"),
+    ] {
+        let diff = git.diff(site, file, GitDiffOptions { in_project, ..Default::default() }).await.unwrap().diff;
+        assert!(has_line(&diff, line), "{file} {in_project}: {diff}");
+    }
+
+    git.stage(site, &files(&["site/[ab].txt", "site/new.txt"])).await.unwrap();
+    assert_eq!(run(&dir, &["diff", "--cached", "--name-only"]).await, "site/[ab].txt\nsite/new.txt");
+    git.unstage(site, &files(&["site/[ab].txt", "site/new.txt"])).await.unwrap();
+    assert_eq!(run(&dir, &["diff", "--cached", "--name-only"]).await, "");
+    assert_eq!(git_status_of(git.stage(site, &files(&[""])).await), 500, "an empty path is not the whole tree");
+
+    git.discard(site, &files(&["kept.txt", "site/[ab].txt", "site/new.txt"])).await.unwrap();
+    assert_eq!(run(&dir, &["status", "--porcelain"]).await, "M site/a.txt\n M site/kept.txt");
+
+    symlink("/etc/hostname", &dir.join("link")).await.unwrap();
+    let outside = git.diff(site, "link", GitDiffOptions::default()).await.unwrap().diff;
+    assert_eq!(outside, "", "an untracked entry outside the project is not read");
+}
+
 /// log carries parent hashes for the commit graph
 #[rt::test]
 async fn log_parents() {
@@ -296,6 +390,105 @@ async fn commit_detail_files() {
     );
 }
 
+/// a merge commit's files and their diffs are its changes against the first parent
+#[rt::test]
+async fn a_merge_commit_against_its_first_parent() {
+    let dir = temp_repo().await;
+    run(&dir, &["checkout", "-qb", "feature"]).await;
+    dir.write("new.txt", "new\n");
+    run(&dir, &["rm", "-q", "kept.txt"]).await;
+    run(&dir, &["add", "new.txt"]).await;
+    run(&dir, &["commit", "-qm", "feature"]).await;
+    run(&dir, &["checkout", "-q", "main"]).await;
+    run(&dir, &["merge", "-q", "--no-ff", "feature", "-m", "merge"]).await;
+
+    let git = GitService::new();
+    assert_eq!(
+        to_value(&git.commit_detail(&dir, "HEAD").await.unwrap().files),
+        json!([
+            { "path": "kept.txt", "status": "deleted", "additions": 0, "deletions": 1, "binary": false },
+            { "path": "new.txt", "status": "added", "additions": 1, "deletions": 0, "binary": false }
+        ])
+    );
+    let diff = git.diff(&dir, "new.txt", GitDiffOptions { commit: Some("HEAD".into()), ..Default::default() }).await.unwrap().diff;
+    assert!(has_line(&diff, "+new"), "{diff}");
+}
+
+/// a renamed file's diff is against the file it was
+#[rt::test]
+async fn a_renamed_files_diff() {
+    let dir = temp_repo().await;
+    dir.write("site/old [a].txt", "1\n2\n3\n4\n");
+    run(&dir, &["add", "-A"]).await;
+    run(&dir, &["commit", "-qm", "site"]).await;
+    run(&dir, &["mv", "site/old [a].txt", "site/new.txt"]).await;
+    dir.write("site/new.txt", "1\n2\n3\n4\n5\n");
+    run(&dir, &["add", "-A"]).await;
+
+    let git = GitService::new();
+    let site = &dir.join("site");
+    let renamed = async |file: &str, options: GitDiffOptions| {
+        let diff = git.diff(site, file, options).await.unwrap().diff;
+        assert!(has_line(&diff, "rename from site/old [a].txt"), "{diff}");
+        let changed: Vec<&str> = diff.lines().filter(|line| line.starts_with(['+', '-']) && !line.starts_with("+++") && !line.starts_with("---")).collect();
+        assert_eq!(changed, ["+5"]);
+    };
+    renamed("site/new.txt", GitDiffOptions { staged: true, ..Default::default() }).await;
+    renamed("new.txt", GitDiffOptions { staged: true, in_project: true, ..Default::default() }).await;
+    run(&dir, &["commit", "-qm", "rename"]).await;
+    renamed("site/new.txt", GitDiffOptions { commit: Some("HEAD".into()), ..Default::default() }).await;
+}
+
+/// a copied file's diff is against the file it came from, and discarding it leaves that file's changes
+#[rt::test]
+async fn a_copied_files_diff() {
+    let dir = temp_repo().await;
+    run(&dir, &["config", "diff.renames", "copies"]).await;
+    dir.write("source.txt", "1\n2\n3\n4\n");
+    run(&dir, &["add", "-A"]).await;
+    run(&dir, &["commit", "-qm", "source"]).await;
+    dir.write("copy.txt", "1\n2\n3\n4\n5\n");
+    dir.write("source.txt", "1\n2\n3\n4\nsource\n");
+    run(&dir, &["add", "-A"]).await;
+
+    let git = GitService::new();
+    let copied = async |options: GitDiffOptions| {
+        let diff = git.diff(&dir, "copy.txt", options).await.unwrap().diff;
+        assert!(has_line(&diff, "copy from source.txt"), "{diff}");
+        let changed: Vec<&str> = diff.lines().filter(|line| line.starts_with(['+', '-']) && !line.starts_with("+++") && !line.starts_with("---")).collect();
+        assert_eq!(changed, ["+5"]);
+    };
+    copied(GitDiffOptions { staged: true, ..Default::default() }).await;
+    run(&dir, &["commit", "-qm", "copy"]).await;
+    copied(GitDiffOptions { commit: Some("HEAD".into()), ..Default::default() }).await;
+
+    run(&dir, &["reset", "-q", "--soft", "HEAD^"]).await;
+    git.discard(&dir, &files(&["copy.txt"])).await.unwrap();
+    assert_eq!(run(&dir, &["status", "--porcelain"]).await, "M  source.txt");
+}
+
+/// a commit's files and their diffs do not follow the user's diff.relative
+#[rt::test]
+async fn a_commit_ignores_diff_relative() {
+    let dir = temp_repo().await;
+    dir.write("site/page.txt", "one\n");
+    dir.write("kept.txt", "two\n");
+    run(&dir, &["add", "-A"]).await;
+    run(&dir, &["commit", "-qm", "site"]).await;
+    run(&dir, &["config", "diff.relative", "true"]).await;
+
+    let (git, site) = (GitService::new(), &dir.join("site"));
+    assert_eq!(
+        to_value(&git.commit_detail(site, "HEAD").await.unwrap().files),
+        json!([
+            { "path": "kept.txt", "status": "modified", "additions": 1, "deletions": 1, "binary": false },
+            { "path": "site/page.txt", "status": "added", "additions": 1, "deletions": 0, "binary": false }
+        ])
+    );
+    let diff = git.diff(site, "kept.txt", GitDiffOptions { commit: Some("HEAD".into()), ..Default::default() }).await.unwrap().diff;
+    assert!(has_line(&diff, "+two"), "{diff}");
+}
+
 /// stash list returns newest first with branch and named or default message
 #[rt::test]
 async fn stash_list_newest_first() {
@@ -343,12 +536,22 @@ async fn stash_refuses_a_gone_index() {
 struct FakeStatus {
     status: RefCell<GitStatusResponse>,
     reads: Cell<usize>,
+    failing: Cell<bool>,
 }
 #[async_trait(?Send)]
 impl GitStatusReader for FakeStatus {
     async fn status(&self, _: &str) -> Result<GitStatusResponse> {
         self.reads.set(self.reads.get() + 1);
+        if self.failing.get() {
+            return Err(GitError::new(409, "box unreachable").into());
+        }
         Ok(self.status.borrow().clone())
+    }
+}
+#[async_trait(?Send)]
+impl WatchedGit for FakeStatus {
+    async fn content_stamp(&self, _: &str, _: &[GitFileChange]) -> Result<String> {
+        Ok(String::new())
     }
 }
 impl FakeStatus {
@@ -391,6 +594,112 @@ async fn watcher_polls_while_subscribed() {
     advance(2_000).await;
     assert_eq!(git.reads.get(), reads_at_stop, "the last unsubscribe stops polling entirely");
     assert_eq!(seen.borrow().len(), 2);
+}
+
+/// watcher emits on recovery what changed while the status read failed
+#[rt::test(paused)]
+async fn watcher_emits_on_recovery() {
+    let (git, watcher, seen) = watch();
+    git.set_files(&["a.txt"]);
+    watcher.subscribe("/repo");
+    advance(2_000).await;
+    git.failing.set(true);
+    advance(2_000).await;
+    git.failing.set(false);
+    advance(2_000).await;
+    assert_eq!(seen.borrow().len(), 0, "nothing changed meanwhile");
+    git.failing.set(true);
+    advance(2_000).await;
+    git.failing.set(false);
+    git.set_files(&["b.txt"]);
+    advance(2_000).await;
+    assert_eq!(*seen.borrow(), [["b.txt"]]);
+
+    git.failing.set(true);
+    watcher.subscribe("/unread"); // its first read fails
+    advance(2_000).await;
+    watcher.unsubscribe("/repo");
+    git.failing.set(false);
+    git.set_files(&["c.txt"]);
+    advance(2_000).await;
+    assert_eq!(*seen.borrow(), [["b.txt"], ["c.txt"]], "with no baseline, recovery emits");
+    watcher.stop();
+}
+
+/// Reads a real repository and changes it by the poll: `kept.txt` is written again after the second one.
+struct Rewritten {
+    git: Rc<GitService>,
+    polls: Cell<u32>,
+    file: String,
+}
+#[async_trait(?Send)]
+impl GitStatusReader for Rewritten {
+    async fn status(&self, cwd: &str) -> Result<GitStatusResponse> {
+        self.git.status(cwd).await
+    }
+}
+#[async_trait(?Send)]
+impl WatchedGit for Rewritten {
+    async fn content_stamp(&self, cwd: &str, files: &[GitFileChange]) -> Result<String> {
+        let stamp = self.git.content_stamp(cwd, files).await?;
+        self.polls.set(self.polls.get() + 1);
+        if self.polls.get() == 2 {
+            rt::fs::sync::write_file(&self.file, "three\n")?;
+        }
+        Ok(stamp)
+    }
+}
+
+/// watcher emits when a changed file is written again
+///
+/// (The poll interval passes for real: a paused clock would run out while git's processes work.)
+#[rt::test]
+async fn watcher_emits_when_a_changed_file_is_written_again() {
+    let dir = temp_repo().await;
+    let site = dir.join("site"); // below the repo's top directory
+    rt::fs::sync::mkdir(&site, MkdirOptions::default()).unwrap();
+    dir.write("kept.txt", "two\n");
+    let reader = Rc::new(Rewritten { git: GitService::new(), polls: Cell::default(), file: dir.join("kept.txt") });
+    let changed: Deferred<Vec<String>> = Deferred::new();
+    let (announced, polled) = (changed.clone(), reader.clone());
+    let on_change: GitStatusChanged = Rc::new(move |_, status| {
+        assert_eq!(polled.polls.get(), 3, "nothing was written before");
+        announced.resolve(status.files.iter().map(|file| file.path.clone()).collect());
+    });
+    let watcher = GitWatcher::new(reader, on_change);
+    watcher.subscribe(&site);
+    assert_eq!(changed.promise().await, ["kept.txt"]);
+    watcher.stop();
+}
+
+/// a project's content stamp follows it into its own repository
+#[rt::test]
+async fn a_content_stamp_follows_into_its_own_repository() {
+    let dir = temp_repo().await;
+    dir.write("site/a.txt", "a\n");
+    let site = &dir.join("site");
+    let git = GitService::new();
+    let stamp = async || git.content_stamp(site, &git.status(site).await.unwrap().files).await.unwrap();
+    assert_ne!(stamp().await, "");
+
+    run(&dir, &["-C", "site", "init", "-q"]).await;
+    stamp().await;
+    assert_ne!(stamp().await, "", "read below the new top directory");
+}
+
+/// a content stamp covers every changed file, past the hundredth too
+#[rt::test]
+async fn a_content_stamp_covers_every_file() {
+    let dir = temp_repo().await;
+    for i in 0..101 {
+        dir.write(&format!("f{i:03}.txt"), "");
+    }
+    let git = GitService::new();
+    let files = git.status(&dir).await.unwrap().files;
+    assert_eq!(files.last().unwrap().path, "f100.txt");
+    let before = git.content_stamp(&dir, &files).await.unwrap();
+    rt::fs::utimes(&dir.join("f100.txt"), 0, 0).await.unwrap();
+    assert_ne!(git.content_stamp(&dir, &files).await.unwrap(), before);
 }
 
 /// the /events filter routes by event TYPE, not by a substring of the payload
@@ -442,7 +751,7 @@ async fn an_untracked_symlink() {
     assert!(!diff.contains("TOP-SECRET-HOST-CONTENT"), "the link must never be followed");
     assert!(!binary);
     assert!(diff.contains("new file mode 120000"), "a symlink is a 120000 blob, not a regular file");
-    assert!(has_line(&diff, &format!("+{secret}")), "{diff}");
+    assert!(diff.ends_with(&format!("\n@@ -0,0 +1 @@\n+{secret}\n\\ No newline at end of file\n")), "{diff}");
 }
 
 /// an untracked file reached through a symlinked PARENT is refused
@@ -664,6 +973,13 @@ async fn working_diff_ignores_diff_config() {
     assert_eq!(result.untracked, ["site/新しい.txt"]);
 }
 
+/// Writes an executable through another process: one that forks here meanwhile never holds it open for writing (ETXTBSY).
+fn install(file: &str, script: &str) {
+    let options = SpawnSyncOptions { input: Some(script.as_bytes().to_vec()), ..SpawnSyncOptions::default() };
+    let written = rt::process::spawn_sync("/bin/sh", &["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh", file], options).unwrap();
+    assert_eq!(written.status, Some(0));
+}
+
 /// a repo's own fsmonitor command and post-index-change hook never run on the daemon's reads; commit hooks still do
 #[rt::test]
 async fn hooks_never_run_on_reads() {
@@ -672,8 +988,7 @@ async fn hooks_never_run_on_reads() {
     // What a hostile write into .git/ (config, hooks) would plant.
     for (path, name) in [(".git/fsmonitor.sh", "fsmonitor"), (".git/hooks/post-index-change", "post-index-change"), (".git/hooks/pre-commit", "pre-commit")] {
         rt::fs::mkdir(&dir.join(".git/hooks"), MkdirOptions::RECURSIVE).await.unwrap();
-        let script = format!("#!/bin/sh\ntouch '{}'\n", marker(name));
-        rt::fs::write_file_with(&dir.join(path), script, WriteFileOptions { mode: 0o755, ..WriteFileOptions::new() }).await.unwrap();
+        install(&dir.join(path), &format!("#!/bin/sh\ntouch '{}'\n", marker(name)));
     }
     run(&dir, &["config", "core.fsmonitor", &dir.join(".git/fsmonitor.sh")]).await;
     rt::fs::utimes(&dir.join("kept.txt"), 0, 0).await.unwrap();

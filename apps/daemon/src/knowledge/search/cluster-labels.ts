@@ -14,7 +14,8 @@
  *   `request(clusters)` queues the clusters the unscoped default draw has without one (new work
  *   only for a cluster never queued before). A label is never shown to a caller who cannot see
  *   every entry it was named from (similarity checks again whenever it serves a drawn graph).
- * - Answers: exactly `{label}`, ≤ {@link CLUSTER_LABEL_MAX_CHARS} characters, 2–5 words, no quotes,
+ * - Answers: exactly `{label}`, ≤ {@link CLUSTER_LABEL_MAX_CHARS} characters, 2–5 words (one is
+ *   enough in a script written without spaces), no quotes,
  *   not an author's name or handle, nor a product, tool or other brand name alone (the cluster's
  *   entity concepts; {@link validateClusterLabelAnswer}).
  * - Persisted in `cluster-labels.json` (`knowledgeClusterLabelsPath`, tolerant: `@orquester/config`
@@ -22,7 +23,6 @@
  */
 
 import { createHash } from "node:crypto";
-import { readFile, rename } from "node:fs/promises";
 import {
   emptyKnowledgeClusterLabelsFile,
   readKnowledgeClusterLabelsFile,
@@ -30,9 +30,11 @@ import {
   type KnowledgeClusterLabelRecord,
   type KnowledgeClusterLabelsFile
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
-import type { KnowledgeLogger } from "../store/errors.ts";
-import { writeFileAtomic } from "../store/fs.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
+import { jsonOrUndefined, loadStoreFile, writeFileAtomic } from "../store/fs.ts";
+import { foldAccents, isSpaceless, oneLine, scriptWords } from "./text.ts";
 
 export const CLUSTER_NAME_STEP = "cluster-name";
 /** Clusters smaller than this keep their concept label. */
@@ -84,19 +86,16 @@ export const CLUSTER_NAME_SYSTEM = [
 
 /** A name as compared: no case, accents, "@", possessive ("Candy Crush's" is "Candy Crush") or apostrophes. */
 const fold = (text: string): string =>
-  text
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/^@+/, "")
-    .replace(/['‘’]s\b/g, "")
-    .replace(/['‘’]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+  scriptWords(
+    foldAccents(text)
+      .replace(/^@+/, "")
+      .replace(/['‘’]s\b/g, "")
+      .replace(/['‘’]/g, "")
+  ).join(" ");
 
 /** `null` when `value` is a valid answer for a cluster whose label must not be any of `forbidden`, else why not. */
 export function validateClusterLabelAnswer(value: unknown, forbidden: readonly string[] = []): string | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return 'The answer must be a JSON object {"label": "<topic name>"}.';
+  if (!isRecord(value)) return 'The answer must be a JSON object {"label": "<topic name>"}.';
   const record = value as Record<string, unknown>;
   const extra = Object.keys(record).filter((key) => key !== "label");
   if (extra.length > 0) return `The answer has keys it must not have (${extra.slice(0, 3).join(", ")}): only "label".`;
@@ -109,7 +108,9 @@ export function validateClusterLabelAnswer(value: unknown, forbidden: readonly s
     return '"label" must have no quotes and be one line.';
   }
   const words = label.split(/\s+/).filter((w) => w.length > 0);
-  if (words.length < 2 || words.length > 5) return '"label" must be a topic name of 2 to 5 words.';
+  // A topic of several words is one run of letters in a script written without spaces ("広告戦略").
+  const spaceless = [...label].filter(isSpaceless).length >= 2;
+  if ((words.length < 2 && !spaceless) || words.length > 5) return '"label" must be a topic name of 2 to 5 words.';
   const key = fold(label);
   if (key.length === 0) return '"label" must name the topic in words.';
   if (forbidden.some((name) => fold(name) === key)) return '"label" must name the topic, not an author, a product, a tool or another brand alone.';
@@ -118,18 +119,12 @@ export function validateClusterLabelAnswer(value: unknown, forbidden: readonly s
 
 /** A validated label, or null (bad JSON included). */
 export function parseClusterLabelAnswer(text: string, forbidden: readonly string[] = []): string | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  return validateClusterLabelAnswer(value, forbidden) === null ? (value as { label: string }).label.trim().replace(/\s+/g, " ") : null;
+  const value = jsonOrUndefined(text);
+  return validateClusterLabelAnswer(value, forbidden) === null ? oneLine((value as { label: string }).label) : null;
 }
 
 /** The task's user message. */
 export function clusterNameInput(description: ClusterDescription): string {
-  const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
   return [
     `ENTRY TITLES (${description.titles.length})`,
     ...description.titles.map((title) => `- ${oneLine(title)}`),
@@ -200,24 +195,9 @@ export class KnowledgeClusterLabels implements KnowledgeClusterLabelsPort, Knowl
     this.logger = options.logger ?? console;
   }
 
-  /** Reads the file; one that does not parse is moved aside and the labels start empty. Never rejects. */
+  /** Reads the file; one that does not parse is moved aside and the labels start empty, one that cannot be read is left as it is. Never rejects. */
   async load(): Promise<void> {
-    let text: string | null = null;
-    try {
-      text = await readFile(this.options.path, "utf8");
-    } catch {
-      text = null;
-    }
-    let file = emptyKnowledgeClusterLabelsFile();
-    if (text !== null) {
-      try {
-        file = readKnowledgeClusterLabelsFile(JSON.parse(text));
-      } catch {
-        const aside = `${this.options.path}.unreadable-${this.now().getTime()}`;
-        await rename(this.options.path, aside).catch(() => undefined);
-        this.logger.warn(`knowledge: cluster-labels.json did not read; moved to ${aside}`);
-      }
-    }
+    const file = await loadStoreFile(this.options.path, readKnowledgeClusterLabelsFile, this.now(), this.logger);
     this.file = file;
     this.records = file.labels.map((record) => ({ record, members: new Set(record.members) }));
     this.rev += 1;
@@ -323,16 +303,10 @@ export class KnowledgeClusterLabels implements KnowledgeClusterLabelsPort, Knowl
     });
     this.chain = run.catch(() => undefined);
     await run.catch((error: unknown) => this.logger.warn(`knowledge: a cluster label could not be saved (${String(error)})`));
-    for (const listener of [...this.changeListeners]) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a cluster labels listener failed (${String(error)})`);
-      }
-    }
+    notifyListeners(this.changeListeners, [], (error) => this.logger.warn(`knowledge: a cluster labels listener failed (${String(error)})`));
   }
 
-  /** Clusters queued for a name (tests, the live evaluation). */
+  /** Clusters queued for a name (tests). */
   waiting(): string[][] {
     return [...this.pending.values()].map((item) => [...item.members]);
   }

@@ -21,9 +21,12 @@ import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promise
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { AccountError } from "./account-error";
-import { writeFileAtomic } from "./agent-hooks";
+import { readTextOrNull, writeFileAtomic } from "./agent-hooks";
+import { errText } from "./git";
 import { ensureKnownHosts } from "./known-hosts";
 import { providerFor } from "./providers";
 import {
@@ -44,6 +47,7 @@ import {
   type PullRequestInfo,
   type ReleaseInfo
 } from "./providers/types";
+import { shQuote } from "./shell-quote.ts";
 import {
   cloneArgs,
   cloneRefProblem,
@@ -58,10 +62,6 @@ import {
   redactUrlUserinfo,
   remoteUrlProblem
 } from "./workflows/git-remote";
-
-// Re-exported so existing importers (`index.ts`) keep working after the class
-// moved to its own module (breaking a provider↔accounts import cycle).
-export { AccountError };
 
 const run = promisify(execFile);
 
@@ -131,6 +131,9 @@ interface LsRemoteOptions {
 /** Default ceiling on one `git ls-remote`. */
 const LS_REMOTE_TIMEOUT_MS = 30_000;
 
+/** A remote advertising every PR ref runs to megabytes; never truncate the list. */
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
 /** True when a rejected exec was killed by its `timeout`. */
 function timedOut(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -196,13 +199,18 @@ function sshCommandFor(account: Account, knownHostsPath: string | null): string 
  * key upload is still pending: that key was never installed on the instance, so
  * SSH auth is guaranteed to fail (`Permission denied (publickey)`) even though
  * the instance keeps advertising an SSH clone URL. The token-backed HTTPS URL is
- * the transport that works until `confirmKey()` clears the flag.
+ * the transport that works until `confirmKey()` clears the flag. An empty URL is
+ * a choice too, and then there is none (502).
  */
 function pickCloneUrl(
   account: Pick<Account, "keyUploadPending">,
   urls: { ssh?: string; https?: string }
-): string | undefined {
-  return account.keyUploadPending ? (urls.https ?? urls.ssh) : (urls.ssh ?? urls.https);
+): string {
+  const url = account.keyUploadPending ? (urls.https ?? urls.ssh) : (urls.ssh ?? urls.https);
+  if (!url) {
+    throw new AccountError(502, "The repository exposes no clone URL (neither HTTP(S) nor SSH).");
+  }
+  return url;
 }
 
 /** Derive the repo name (the dir `git clone` would create) from a clone URL. */
@@ -228,11 +236,6 @@ function sshHostFromRepos(repos: RepoSummary[]): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** Single-quote a value for a `source`-able env file (`'` → `'\''`). */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 /**
@@ -519,8 +522,8 @@ export class AccountsService {
     let keygenArgs = ["-t", "ed25519", "-f", keyPath, "-N", "", "-C", `orquester:${label}`];
     if (providerId === "bitbucket-server") {
       try {
-        const props = await probeServer(baseUrl!, caCertPath);
-        if (!serverVersionSupportsEd25519(props.version)) {
+        const version = await probeServer(baseUrl!, caCertPath);
+        if (!serverVersionSupportsEd25519(version)) {
           // ed25519 needs Server ≥ 6.6 — older instances only accept RSA.
           keygenArgs = ["-t", "rsa", "-b", "4096", "-f", keyPath, "-N", "", "-C", `orquester:${label}`];
         }
@@ -646,6 +649,20 @@ export class AccountsService {
     await rm(join(this.keysDirPath, `${account.id}.ca.pem`), { force: true }).catch(() => undefined);
     const config = await this.read();
     config.accounts = config.accounts.filter((a) => a.id !== id);
+    const { token } = account;
+    if (account.provider === "github" && token && !config.accounts.some((a) => a.token === token)) {
+      try {
+        if (await this.forgetGhToken(token)) {
+          // gh is left without a github.com login: the newest other account that has one to give takes over.
+          const next = config.accounts.filter((a) => a.provider === "github" && a.token).at(-1);
+          if (next) {
+            await this.syncCliAuth(next);
+          }
+        }
+      } catch (error) {
+        console.warn(`Could not remove the gh login of git account ${id}: ${errText(error)}`);
+      }
+    }
     await this.write(config);
   }
 
@@ -783,6 +800,27 @@ export class AccountsService {
     opts: CloneOptions = {}
   ): Promise<{ name: string } & CloneResult> {
     const account = await this.ensureSshHost(await this.requireAccount(accountId));
+    const urls = await this.cloneUrlsOf(account, input);
+    // SSH first (the account's key is pinned for it); fall back to HTTPS when
+    // the transport is unavailable — a DC instance with SSH disabled, or an
+    // SSH-only one where the admin turned off HTTP(S) SCM hosting — or when the
+    // key upload is still pending (see `pickCloneUrl`). DC clone URLs are
+    // authoritative (never derived), so whatever the API reported is used.
+    const cloneUrl = pickCloneUrl(account, urls);
+    const name = destName ?? repoNameFrom(cloneUrl);
+    // The derived name lands in `join(cwd, name)`; a repo literally named "." or
+    // ".." would otherwise resolve outside the workspace dir.
+    if (!isValidName(name)) {
+      throw new AccountError(400, "The repository resolves to an invalid project name.");
+    }
+    if (existsSync(join(cwd, name))) {
+      throw new AccountError(409, "A project with this name already exists.");
+    }
+    return { name, ...(await this.cloneWithHttpsFallback(account, cloneUrl, urls.https, name, cwd, opts)) };
+  }
+
+  /** Parse `input` with the account's provider grammar and ask the provider for the repo's clone URLs. */
+  private async cloneUrlsOf(account: Account, input: string): Promise<{ ssh?: string; https?: string }> {
     const provider = providerFor(account.provider);
     const parsed = provider.parseRepoUrl(input, this.urlCtx(account));
     if (!parsed) {
@@ -796,26 +834,7 @@ export class AccountsService {
           : "Could not parse the repository URL for this account's provider."
       );
     }
-    const urls = await provider.cloneUrls(this.credsOf(account), parsed);
-    // SSH first (the account's key is pinned for it); fall back to HTTPS when
-    // the transport is unavailable — a DC instance with SSH disabled, or an
-    // SSH-only one where the admin turned off HTTP(S) SCM hosting — or when the
-    // key upload is still pending (see `pickCloneUrl`). DC clone URLs are
-    // authoritative (never derived), so whatever the API reported is used.
-    const cloneUrl = pickCloneUrl(account, urls);
-    if (!cloneUrl) {
-      throw new AccountError(502, "The repository exposes no clone URL (neither HTTP(S) nor SSH).");
-    }
-    const name = destName ?? repoNameFrom(cloneUrl);
-    // The derived name lands in `join(cwd, name)`; a repo literally named "." or
-    // ".." would otherwise resolve outside the workspace dir.
-    if (!isValidName(name)) {
-      throw new AccountError(400, "The repository resolves to an invalid project name.");
-    }
-    if (existsSync(join(cwd, name))) {
-      throw new AccountError(409, "A project with this name already exists.");
-    }
-    return { name, ...(await this.cloneWithHttpsFallback(account, cloneUrl, urls.https, name, cwd, opts)) };
+    return provider.cloneUrls(this.credsOf(account), parsed);
   }
 
   /**
@@ -832,9 +851,6 @@ export class AccountsService {
   ): Promise<CloneResult> {
     const account = await this.requireAccount(id);
     const cloneUrl = pickCloneUrl(account, { ssh: repo.sshUrl, https: repo.httpsUrl });
-    if (!cloneUrl) {
-      throw new AccountError(502, "The repository exposes no clone URL (neither HTTP(S) nor SSH).");
-    }
     return this.cloneWithHttpsFallback(account, cloneUrl, repo.httpsUrl, destName, cwd, {}, repo.private === false);
   }
 
@@ -885,47 +901,26 @@ export class AccountsService {
     }
   }
 
-  // boxes: Ephemeral AI VMs (spec 2026-10-19 §7, §11.2). A project box clones IN the box (through
+  // boxes: Ephemeral AI VMs. A project box clones IN the box (through
   // credentials the host answers per request), so it needs the URL a clone would use without the
   // clone; the Blacksmith setup calls GitHub's REST API with the account's token, host-side only.
 
   /** `cloneFromInput`'s parse and transport choice, without cloning: the URL and the default dir name. */
   async resolveCloneTarget(accountId: string, input: string): Promise<{ url: string; name: string }> {
     const account = await this.ensureSshHost(await this.requireAccount(accountId));
-    const provider = providerFor(account.provider);
-    const parsed = provider.parseRepoUrl(input, this.urlCtx(account));
-    if (!parsed) {
-      const other = PROVIDER_IDS.filter((providerId) => providerId !== account.provider).some(
-        (providerId) => providerFor(providerId).parseRepoUrl(input, {}) !== null
-      );
-      throw new AccountError(
-        400,
-        other
-          ? `That URL belongs to a different provider — this workspace is bound to a ${account.provider} account.`
-          : "Could not parse the repository URL for this account's provider."
-      );
-    }
-    const url = pickCloneUrl(account, await provider.cloneUrls(this.credsOf(account), parsed));
-    if (!url) {
-      throw new AccountError(502, "The repository exposes no clone URL (neither HTTP(S) nor SSH).");
-    }
+    const url = pickCloneUrl(account, await this.cloneUrlsOf(account, input));
     return { url, name: repoNameFrom(url) };
   }
 
   /** The URL `cloneCreatedRepo` would clone a just-created repo over. */
   async cloneUrlForRepo(id: string, repo: Pick<RepoSummary, "sshUrl" | "httpsUrl">): Promise<string> {
-    const url = pickCloneUrl(await this.requireAccount(id), { ssh: repo.sshUrl, https: repo.httpsUrl });
-    if (!url) {
-      throw new AccountError(502, "The repository exposes no clone URL (neither HTTP(S) nor SSH).");
-    }
-    return url;
+    return pickCloneUrl(await this.requireAccount(id), { ssh: repo.sshUrl, https: repo.httpsUrl });
   }
 
   /** The account's REST token, or null when it has none. Host-only: never returned by a route or logged. */
   async hostingToken(id: string): Promise<string | null> {
     return (await this.requireAccount(id)).token || null;
   }
-  // boxes: end
 
   /**
    * The `-c` config and env a remote git command runs with — exactly what a clone uses. SSH URLs
@@ -947,6 +942,9 @@ export class AccountsService {
     const batch = opts.batchSsh ? " -o BatchMode=yes" : "";
     if (/^https?:\/\//i.test(url)) {
       if (account) {
+        if (account.token) {
+          await this.writeCredentials(account);
+        }
         configArgs.push("-c", `credential.helper=store --file=${this.credentialsPath(account)}`);
         if (account.caCertPath) {
           configArgs.push("-c", `http.sslCAInfo=${account.caCertPath}`);
@@ -994,6 +992,7 @@ export class AccountsService {
       this.exec("git", [...configArgs, ...args], {
         cwd: at,
         env,
+        maxBuffer: GIT_MAX_BUFFER,
         ...(deadline === undefined ? {} : { timeout: remaining() })
       });
 
@@ -1110,8 +1109,7 @@ export class AccountsService {
         cwd: this.home,
         env,
         timeout: timeoutMs,
-        // A remote advertising every PR ref runs to megabytes; never truncate the list.
-        maxBuffer: 64 * 1024 * 1024
+        maxBuffer: GIT_MAX_BUFFER
       });
       return parseLsRemote(stdout);
     } catch (error) {
@@ -1253,6 +1251,19 @@ export class AccountsService {
   }
 
   /**
+   * Bring the HTTPS credential store in line with the account's token: git erases the line of a
+   * credential a server refused, and an account bound to no workspace has no store until its first use.
+   */
+  private async writeCredentials(account: Account): Promise<void> {
+    const path = this.credentialsPath(account);
+    const spec = providerFor(account.provider).credentialSpec(this.urlCtx(account));
+    const line = buildCredentialFileLine(spec, account.token ?? "");
+    if ((await readFile(path, "utf8").catch(() => null)) !== line) {
+      await writeFileAtomic(path, line, 0o600, false);
+    }
+  }
+
+  /**
    * Write/refresh the per-account include file: identity + sshCommand, and —
    * when a token is present — HTTPS credentials. This file is pulled into every
    * repo under a bound workspace via the `includeIf` rule, so everything set
@@ -1276,11 +1287,7 @@ export class AccountsService {
     const credsPath = this.credentialsPath(account);
     const credentialKey = `credential.https://${spec.host}.helper`;
     if (account.token) {
-      await writeFile(credsPath, buildCredentialFileLine(spec, account.token), {
-        encoding: "utf8",
-        mode: 0o600
-      });
-      await chmod(credsPath, 0o600).catch(() => undefined);
+      await this.writeCredentials(account);
       await this.git(["config", "--file", includePath, credentialKey, `store --file=${credsPath}`]);
     } else {
       await rm(credsPath, { force: true }).catch(() => undefined);
@@ -1308,43 +1315,109 @@ export class AccountsService {
    * `gh` CLI is authenticated as this account — repo creation, PRs, other API
    * calls from inside a session. `gh` itself must be installed on the host (it
    * is not an npm package); when absent this file simply sits unused. hosts.yml
-   * is keyed by host, so with multiple accounts the most-recently-synced wins.
+   * is keyed by host, so with multiple accounts the most-recently-synced wins;
+   * other hosts' logins and gh's own `users` list are kept.
    *
    * Bitbucket (both variants): no `gh` equivalent exists, so write a 0600
    * `<keys>/<id>.env` helper file agents can `source` on demand — it is never
    * injected into session env.
    *
-   * No-op without a token.
+   * No-op without a token. Best-effort: git and the account work without it, so a
+   * file that cannot be written is only logged.
    */
   private async syncCliAuth(account: Account): Promise<void> {
+    try {
+      await this.writeCliAuth(account);
+    } catch (error) {
+      console.warn(`Could not write the CLI login of git account ${account.id}: ${errText(error)}`);
+    }
+  }
+
+  private async writeCliAuth(account: Account): Promise<void> {
     if (!account.token) {
       return;
     }
     if (account.provider === "github") {
-      const ghDir = join(this.home, ".config", "gh");
-      await mkdir(ghDir, { recursive: true });
-      const hostsPath = join(ghDir, "hosts.yml");
-      const hosts =
-        "github.com:\n" +
-        `    oauth_token: ${account.token}\n` +
-        `    user: ${account.login}\n` +
-        "    git_protocol: ssh\n";
-      await writeFile(hostsPath, hosts, { encoding: "utf8", mode: 0o600 });
-      await chmod(hostsPath, 0o600).catch(() => undefined);
+      const hosts = await this.readGhHosts();
+      const entry = asRecord(hosts["github.com"]) ?? {};
+      const users = asRecord(entry.users);
+      const login = { oauth_token: account.token };
+      hosts["github.com"] = {
+        git_protocol: "ssh",
+        ...entry,
+        ...login,
+        user: account.login,
+        ...(users ? { users: { ...users, [account.login]: { ...asRecord(users[account.login]), ...login } } } : {})
+      };
+      await this.writeGhHosts(hosts);
       return;
     }
 
     const cloud = account.provider === "bitbucket-cloud";
     const envPath = this.cliEnvPath(account);
+    // Quoted, because a shell sources this file.
     const body =
-      `BITBUCKET_PROVIDER=${shellQuote(account.provider)}\n` +
-      `BITBUCKET_BASE_URL=${shellQuote(cloud ? "https://api.bitbucket.org/2.0" : account.baseUrl ?? "")}\n` +
-      `BITBUCKET_USER=${shellQuote(cloud ? account.email ?? "" : account.login)}\n` +
-      `BITBUCKET_TOKEN=${shellQuote(account.token)}\n` +
-      `BITBUCKET_AUTH=${shellQuote(cloud ? "basic" : "bearer")}\n`;
+      `BITBUCKET_PROVIDER=${shQuote(account.provider)}\n` +
+      `BITBUCKET_BASE_URL=${shQuote(cloud ? "https://api.bitbucket.org/2.0" : account.baseUrl ?? "")}\n` +
+      `BITBUCKET_USER=${shQuote(cloud ? account.email ?? "" : account.login)}\n` +
+      `BITBUCKET_TOKEN=${shQuote(account.token)}\n` +
+      `BITBUCKET_AUTH=${shQuote(cloud ? "basic" : "bearer")}\n`;
     await mkdir(this.keysDirPath, { recursive: true, mode: 0o700 }).catch(() => undefined);
     await writeFile(envPath, body, { encoding: "utf8", mode: 0o600 });
     await chmod(envPath, 0o600).catch(() => undefined);
+  }
+
+  private ghHostsPath(): string {
+    return join(this.home, ".config", "gh", "hosts.yml");
+  }
+
+  /** gh's logins by host. A file that is not one is an error (without its text: it holds tokens), never overwritten. */
+  private async readGhHosts(): Promise<Record<string, unknown>> {
+    const raw = await readTextOrNull(this.ghHostsPath());
+    if (raw === null) return {};
+    let hosts: Record<string, unknown> | undefined;
+    try {
+      hosts = asRecord(parseYaml(raw, { logLevel: "error" }) ?? {});
+    } catch {
+      /* reported below */
+    }
+    if (!hosts) {
+      throw new Error("gh's hosts.yml is unreadable; refusing to overwrite it.");
+    }
+    return hosts;
+  }
+
+  private async writeGhHosts(hosts: Record<string, unknown>): Promise<void> {
+    await writeFileAtomic(this.ghHostsPath(), stringifyYaml(hosts, { indent: 4, lineWidth: 0 }), 0o600, false);
+  }
+
+  /** Take `token` out of gh's hosts.yml; another login gh knows for github.com becomes the active one. Resolves true when none is left. */
+  private async forgetGhToken(token: string): Promise<boolean> {
+    const hosts = await this.readGhHosts();
+    const entry = asRecord(hosts["github.com"]);
+    if (!entry) {
+      return false;
+    }
+    const known = Object.entries(asRecord(entry.users) ?? {});
+    const users = known.filter(([, user]) => asRecord(user)?.oauth_token !== token);
+    const active = entry.oauth_token === token;
+    if (!active && users.length === known.length) {
+      return false;
+    }
+    if (known.length > 0) {
+      entry.users = Object.fromEntries(users);
+    }
+    if (active) {
+      const [next] = users;
+      if (next) {
+        entry.user = next[0];
+        entry.oauth_token = asRecord(next[1])?.oauth_token;
+      } else {
+        delete hosts["github.com"];
+      }
+    }
+    await this.writeGhHosts(hosts);
+    return !hosts["github.com"];
   }
 
   /**
@@ -1420,11 +1493,4 @@ export class AccountsService {
 /** A failed exec's whole stderr (`errText` keeps 200 characters, which can cut the line that matters). */
 function fullStderr(error: unknown): string {
   return error && typeof error === "object" && "stderr" in error ? String((error as { stderr?: unknown }).stderr ?? "") : "";
-}
-
-function errText(error: unknown): string {
-  if (error && typeof error === "object" && "stderr" in error && (error as { stderr?: string }).stderr) {
-    return String((error as { stderr?: string }).stderr).slice(0, 200);
-  }
-  return error instanceof Error ? error.message : "unknown error";
 }

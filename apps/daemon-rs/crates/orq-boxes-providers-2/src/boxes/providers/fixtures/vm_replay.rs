@@ -19,7 +19,7 @@ pub fn fixture(provider: &str, name: &str) -> Value {
     rt::json::parse(&text).unwrap_or_else(|error| panic!("{provider}/{name}: {error}"))
 }
 
-/// TS `string | RegExp` of a route: pass `"…".into()` or `rt::re!(…).clone().into()`.
+/// TS `string | RegExp` of a route: pass `"…".into()` or `rt::re!(…).into()`.
 #[derive(Clone)]
 pub enum RoutePattern {
     Text(String),
@@ -38,11 +38,6 @@ impl From<&str> for RoutePattern {
 impl From<String> for RoutePattern {
     fn from(text: String) -> Self {
         RoutePattern::Text(text)
-    }
-}
-impl From<Regex> for RoutePattern {
-    fn from(pattern: Regex) -> Self {
-        RoutePattern::Pattern(pattern)
     }
 }
 impl From<&Regex> for RoutePattern {

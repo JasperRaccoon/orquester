@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/devices/toolchain/npm-tools.test.ts.
 use super::super::download::download_pinned;
 use super::*;
+use crate::devices::android::exec::ExecResult;
 use rt::fetch::{Response, fetch_fn, override_fetch};
 use rt::json::Value;
 use rt::testing::temp_dir;

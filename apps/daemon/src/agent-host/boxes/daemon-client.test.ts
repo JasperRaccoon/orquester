@@ -130,3 +130,19 @@ test("a turn's start mark is bounded: an older daemon's 400 and a daemon that ne
     await fake.close();
   }
 });
+
+test("a call made with an already-aborted signal asks nothing and fails as aborted", async () => {
+  const fake = await daemon((_seen, response) => {
+    response.writeHead(204).end();
+  });
+  try {
+    const sync = createDaemonBoxSyncClient({ socketPath: () => fake.socketPath, token: "t" });
+    await assert.rejects(
+      sync.turnStarted("box-1", "t1", AbortSignal.abort()),
+      (error: unknown) => error instanceof BoxDaemonCallError && error.code === "ABORTED"
+    );
+  } finally {
+    await fake.close();
+  }
+  assert.deepEqual(fake.seen, []);
+});

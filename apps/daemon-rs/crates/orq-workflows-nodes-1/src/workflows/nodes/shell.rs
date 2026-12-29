@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/shell.ts
 //!
-//! The Shell block (spec §4, §5.6). The script is NEVER rendered: values reach it only through `env`, whose values are templates
+//! The Shell block. The script is NEVER rendered: values reach it only through `env`, whose values are templates
 //! (secrets allowed). Exit 0 = success. The output is `{stdout, stderr, exitCode}`: each stream's tail within half the output cap,
 //! redacted.
 use async_trait::async_trait;
@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use orq_api_5::api_pkg::{WORKFLOW_LIMITS, WorkflowBlockError, WorkflowBlockErrorKind, WorkflowNodeType};
 use orq_config_3::config_pkg::ShellBlockConfig;
 use orq_root_3::workflows::nodes::process::{ProcessOutcome, Spawnable, describe_duration, run_sandbox_attempt};
-use orq_root_3::workflows::sandbox::log_reader::{LogRedactor, ReadLogWindowOptions, read_log_window};
+use orq_root_3::workflows::sandbox::log_reader::{ReadLogWindowOptions, file_size, read_log_window};
 use orq_root_3::workflows::sandbox::redact::create_redactor;
 use orq_workflows_1::workflows::contracts::{NodeExecutionContext, NodeExecutor, NodeResult, SandboxKind, WaitingOn};
 use orq_workflows_2::workflows::run_context::tail_utf8;
@@ -18,15 +18,11 @@ use serde_json::json;
 use std::rc::Rc;
 
 const MAX_OUTPUT_BYTES: usize = WORKFLOW_LIMITS.max_output_bytes;
-/// Half the cap per stream, less room for the JSON around them (spec §3.2).
+/// Half the cap per stream, less room for the JSON around them.
 const TAIL_BYTES: usize = {
     let half = (MAX_OUTPUT_BYTES / 2).saturating_sub(4096);
     if half > 1024 { half } else { 1024 }
 };
-
-async fn file_size(path: &str) -> i64 {
-    rt::fs::stat(path).await.map_or(0, |stat| stat.size)
-}
 
 #[derive(Clone)]
 struct Tail {
@@ -40,7 +36,7 @@ async fn read_tail(path: String, max_bytes: i64, secrets: Rc<IndexMap<String, St
     if size == 0 {
         return Ok(Tail { text: String::new(), cut: false });
     }
-    let redactor = LogRedactor::from(create_redactor(&secrets));
+    let redactor = create_redactor(&secrets);
     let from = (size - max_bytes).max(0);
     let window = read_log_window(&path, from, Some(max_bytes), Some(&redactor), ReadLogWindowOptions::default()).await?;
     Ok(Tail { text: window.text, cut: from > 0 })
@@ -48,7 +44,7 @@ async fn read_tail(path: String, max_bytes: i64, secrets: Rc<IndexMap<String, St
 
 /// The block's output and its warnings.
 async fn collect(ctx: &NodeExecutionContext, attempt_dir: &str, exit_code: Option<i64>) -> Result<(Value, Vec<String>)> {
-    let tail = |log: &str| read_tail(path::join(&[attempt_dir, log]), TAIL_BYTES as i64, ctx.secrets.clone());
+    let tail = |log: &str| read_tail(path::join(&[attempt_dir, log]), TAIL_BYTES as i64, ctx.redact_secrets.clone());
     let mut tails = rt::promise::all([tail("stdout.log"), tail("stderr.log")]).await?.into_iter();
     let mut next = || tails.next().unwrap_or(Tail { text: String::new(), cut: false });
     let (mut stdout, mut stderr) = (next(), next());
@@ -60,7 +56,8 @@ async fn collect(ctx: &NodeExecutionContext, attempt_dir: &str, exit_code: Optio
             break;
         }
         for stream in [&mut stdout, &mut stderr] {
-            *stream = Tail { text: tail_utf8(&stream.text, budget / 2), cut: true };
+            let text = tail_utf8(&stream.text, budget / 2);
+            *stream = Tail { cut: stream.cut || text.len() < stream.text.len(), text };
         }
         budget /= 2;
     }

@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/boxes/github/oidc.ts
 //!
-//! GitHub Actions OIDC tokens (spec §5 "Authentication", §11.2): macOS runners prove which dispatch they belong to with a JWT GitHub
+//! GitHub Actions OIDC tokens: Blacksmith runners (macOS and Linux) prove which dispatch they belong to with a JWT GitHub
 //! signs for the job, so the control repo holds no secret.
 //!
 //! Where a runner sends it:
-//! - Downloading `orq-agent`: `GET <daemonUrl>/api/boxes/agent/darwin-arm64` with `Authorization: GitHubOIDC <jwt>` and
-//!   `X-Orq-Box-Id: <boxId>` ([`GITHUB_OIDC_AUTH_SCHEME`], [`BOX_ID_HEADER`], parsed by [`parse_github_oidc_authorization`]).
+//! - Downloading `orq-agent`: `GET <daemonUrl>/api/boxes/agent/<platform>` with `Authorization: GitHubOIDC <jwt>` and
+//!   `X-Orq-Box-Id: <boxId>` (the JWT names only the run), parsed by [`parse_github_oidc_authorization`].
 //! - Connecting: `orq-agent` with `ORQ_GITHUB_OIDC=1` requests its own JWT from the runner (`ACTIONS_ID_TOKEN_REQUEST_URL` +
 //!   `&audience=<daemon origin>`, bearer `ACTIONS_ID_TOKEN_REQUEST_TOKEN`) for every connect and sends it in `hello` as
 //!   `{ kind: "github-oidc", boxId, jwt }`.
@@ -14,6 +14,7 @@
 //! against the dispatch it recorded for the box (`StoredBox.provider_ref`).
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::{GithubOidcExpectation, OkOrMessage, VerifyGithubOidc, VerifyGithubOidcOptions};
+use orq_boxes_providers_1::boxes::providers::vm_common::read;
 use rt::abort::AbortSignal;
 use rt::crypto::KeyObject;
 use rt::fetch::RequestInit;
@@ -24,10 +25,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub const GITHUB_OIDC_ISSUER: &str = "https://token.actions.githubusercontent.com";
-/// `Authorization: GitHubOIDC <jwt>` on box-authenticated HTTP routes.
-pub const GITHUB_OIDC_AUTH_SCHEME: &str = "GitHubOIDC";
-/// Names the box a GitHub OIDC request is for (the JWT itself only names the run).
-pub const BOX_ID_HEADER: &str = "X-Orq-Box-Id";
 
 /// Clock skew tolerated on exp/nbf/iat.
 const CLOCK_SKEW_SECONDS: i64 = 60;
@@ -103,26 +100,18 @@ async fn fetch_json(url: &str, signal: &AbortSignal) -> Result<Value> {
     response.json().await
 }
 
-/// `value.key` of a value TS only cast: reading one off `null` throws.
-fn field<'v>(value: &'v Value, key: &str) -> Result<Option<&'v Value>> {
-    if value.is_null() {
-        return Err(Error::type_error(format!("Cannot read properties of null (reading '{key}')")));
-    }
-    Ok(value.get(key))
-}
-
-async fn load_keys(issuer: &str, signal: &AbortSignal) -> Result<Keys> {
-    let config = fetch_json(&format!("{issuer}/.well-known/openid-configuration"), signal).await?;
+async fn load_keys(signal: &AbortSignal) -> Result<Keys> {
+    let config = fetch_json(&format!("{GITHUB_OIDC_ISSUER}/.well-known/openid-configuration"), signal).await?;
     // The keys must come from the issuer's own host.
-    let jwks_uri = match field(&config, "jwks_uri")?.and_then(Value::as_str) {
-        Some(uri) if Url::parse(uri)?.origin() == Url::parse(issuer)?.origin() => uri,
+    let jwks_uri = match read(&config, &["jwks_uri"])?.and_then(Value::as_str) {
+        Some(uri) if Url::parse(uri)?.origin() == Url::parse(GITHUB_OIDC_ISSUER)?.origin() => uri,
         _ => return Err(Error::new("GitHub OIDC: the discovery document has no usable jwks_uri")),
     };
     let jwks = fetch_json(jwks_uri, signal).await?;
-    let Some(entries) = field(&jwks, "keys")?.and_then(Value::as_array) else { return Err(Error::new("GitHub OIDC: the JWKS has no keys")) };
+    let Some(entries) = read(&jwks, &["keys"])?.and_then(Value::as_array) else { return Err(Error::new("GitHub OIDC: the JWKS has no keys")) };
     let mut keys = IndexMap::new();
     for jwk in entries {
-        if field(jwk, "kty")?.and_then(Value::as_str) != Some("RSA") {
+        if read(jwk, &["kty"])?.and_then(Value::as_str) != Some("RSA") {
             continue;
         }
         let Some(kid) = json::get_str(jwk, &["kid"]) else { continue };
@@ -148,9 +137,9 @@ fn claim_string(payload: &Value, name: &str) -> Option<String> {
 }
 
 /// Why the claims are not the expected ones.
-fn check_claims(payload: &Value, expectation: &GithubOidcExpectation, issuer: &str, now_seconds: i64) -> Option<&'static str> {
+fn check_claims(payload: &Value, expectation: &GithubOidcExpectation, now_seconds: i64) -> Option<&'static str> {
     let (now, skew) = (now_seconds as f64, CLOCK_SKEW_SECONDS as f64);
-    if json::get_str(payload, &["iss"]) != Some(issuer) {
+    if json::get_str(payload, &["iss"]) != Some(GITHUB_OIDC_ISSUER) {
         return Some("the token was not issued by GitHub Actions");
     }
     let audiences = match payload.get("aud") {
@@ -179,28 +168,18 @@ fn check_claims(payload: &Value, expectation: &GithubOidcExpectation, issuer: &s
     None
 }
 
-/// Options of [`create_github_oidc_verifier`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GithubOidcVerifierOptions {
-    /// Default [`GITHUB_OIDC_ISSUER`].
-    pub issuer: Option<String>,
-}
-
 /// A [`VerifyGithubOidc`] with its own signing-key cache (discovery → JWKS, cached for an hour, refetched early when a token names an
 /// unknown key). Failure messages never quote the token. It fetches through the global `rt::fetch`; `Err` only once its signal aborted.
-pub fn create_github_oidc_verifier(options: GithubOidcVerifierOptions) -> VerifyGithubOidc {
-    let verifier = Rc::new(Verifier {
-        issuer: options.issuer.as_deref().unwrap_or(GITHUB_OIDC_ISSUER).trim_end_matches('/').to_owned(),
-        cache: KeyCache::default(),
-    });
+pub fn create_github_oidc_verifier() -> VerifyGithubOidc {
+    let verifier = Rc::new(Verifier::default());
     Rc::new(move |jwt, expectation, options| {
         let verifier = verifier.clone();
         Box::pin(async move { verifier.verify(&jwt, &expectation, options).await })
     })
 }
 
+#[derive(Default)]
 struct Verifier {
-    issuer: String,
     cache: KeyCache,
 }
 impl Verifier {
@@ -214,7 +193,7 @@ impl Verifier {
         self.cache.inflight.replace(Some(inflight.clone()));
         let this = self.clone();
         rt::spawn(async move {
-            let loaded = load_keys(&this.issuer, &signal).await;
+            let loaded = load_keys(&signal).await;
             if let Ok(keys) = &loaded {
                 this.cache.keys.replace(keys.clone());
                 this.cache.fetched_at.set(now);
@@ -251,7 +230,7 @@ impl Verifier {
         if !crypto::verify(Some("RSA-SHA256"), parts.signed_data.as_bytes(), &key, &parts.signature)? {
             return refuse("the token signature is invalid");
         }
-        Ok(match check_claims(&parts.payload, expectation, &self.issuer, now.div_euclid(1000)) {
+        Ok(match check_claims(&parts.payload, expectation, now.div_euclid(1000)) {
             None => Ok(()),
             Some(problem) => Err(problem.to_owned()),
         })
@@ -259,7 +238,7 @@ impl Verifier {
 }
 
 thread_local! {
-    static DAEMON_VERIFIER: VerifyGithubOidc = create_github_oidc_verifier(GithubOidcVerifierOptions::default());
+    static DAEMON_VERIFIER: VerifyGithubOidc = create_github_oidc_verifier();
 }
 
 /// The daemon-wide verifier (one key cache), TS's `verifyGithubOidc` constant.

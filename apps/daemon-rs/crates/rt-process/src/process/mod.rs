@@ -21,5 +21,5 @@ pub use info::*;
 pub use options::{ExecFileOptions, Shell, SpawnOptions, SpawnSyncOptions, Stdio, StdioOptions};
 pub use signal::*;
 pub use startup::startup;
-pub use sync::{SpawnSyncReturns, exec_file_sync, exec_file_sync_bytes, exec_sync, spawn_sync};
+pub use sync::{SpawnSyncReturns, exec_file_sync, exec_file_sync_bytes, spawn_sync};
 pub use sys::ExitStatus;

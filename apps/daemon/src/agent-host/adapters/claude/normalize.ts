@@ -1,5 +1,5 @@
 /**
- * Claude adapter — the SDK message demux (spec §4.2, §4.5 Claude).
+ * Claude adapter — the SDK message demux.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts` (`handleSdkMessage`,
@@ -12,8 +12,8 @@
  * the emitted `RuntimeEvent` sequence is asserted. Nothing here touches a
  * process, a socket or the clock beyond the injected {@link Clock}.
  *
- * **An unmapped provider message is surfaced, never dropped by a catch-all**
- * (§10): the top-level switch and the `system` subtype switch each end in
+ * **An unmapped provider message is surfaced, never dropped by a catch-all**:
+ * the top-level switch and the `system` subtype switch each end in
  * `satisfies never`, so a new SDK release fails the typecheck, and the runtime
  * fallback emits `runtime.warning` — which never ends an active turn.
  */
@@ -41,10 +41,14 @@ import type {
   TaskWorkflowPhase,
   UserInputQuestion
 } from "@orquester/api/agent-chat";
-import { isUnfinishedGoal } from "@orquester/api/agent-chat";
+import { headChars, isUnfinishedGoal, nonBlank } from "@orquester/api/agent-chat";
+import { isRecord, recordOrUndefined } from "@orquester/config/json";
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import type { Clock, IdGen } from "../../adapter.ts";
+import { describeFailure } from "../../orchestration/events.ts";
+import { scrubFrame } from "../../store/raw-log.ts";
+import { asReceived, shaped, shapedFrame, type FrameShape } from "../../support/frame-shape.ts";
 import {
   classifyToolItemType,
   cliDenialReason,
@@ -179,7 +183,7 @@ interface TaskAgentState {
    * `local_bash` (which is already the blocking tool call's own row), or an
    * `ambient`/`skip_transcript` housekeeping task. Distinct from "not surfaced
    * yet": a task first seen on `background_tasks_changed` is neither, so an
-   * orphan notification for it still reaches the roster (§4.5).
+   * orphan notification for it still reaches the roster.
    */
   suppressed?: boolean;
   /** Set while this shell's `command_execution` item is open. */
@@ -195,7 +199,6 @@ interface WorkflowMemberState {
   taskId: string;
   entry: WorkflowAgentEntry;
   fingerprint: string;
-  status: RuntimeTaskStatus;
   /** The attempt whose `task.started` went out. */
   startedAttempt: number | undefined;
   /** Terminal row written for the current attempt. */
@@ -223,7 +226,6 @@ interface StepListEntry {
 
 interface ClaudeTurnState {
   turnId: string;
-  startedAt: string;
   /**
    * True for turns auto-started by assistant output arriving without an active
    * turn (background agent output between user prompts). Synthetic turns are
@@ -232,13 +234,10 @@ interface ClaudeTurnState {
   synthetic: boolean;
   items: unknown[];
   /**
-   * Keyed by {@link textBlockKey}: the API message the block belongs to PLUS
-   * its content index. A Claude "turn" spans one API message per tool
-   * round-trip and every message restarts its indexes at 0, so an index-only
-   * key handed a later message's text block the FIRST message's item — the
-   * fold appends streamed text by item id, and a long turn's final summary
-   * ended up inside its opening bubble, far above where the user was looking
-   * (live thread 8b9a20c2, seq 710/862/873/882 share one item id).
+   * Keyed by {@link textBlockKey}: the API message plus its content index. A
+   * turn spans one API message per tool round-trip and each restarts its
+   * indexes at 0, so an index alone would append a later message's text to the
+   * first message's item.
    */
   assistantTextBlocks: Map<string, AssistantTextBlockState>;
   assistantTextBlockOrder: AssistantTextBlockState[];
@@ -246,13 +245,12 @@ interface ClaudeTurnState {
   latestAssistantUsage: unknown;
   compactedSinceLatestAssistantUsage: boolean;
   hasSubagents: boolean;
-  nextSyntheticAssistantBlockIndex: number;
   authenticationFailureMessage?: string;
   rejectedRateLimitTypes: Set<string>;
   /**
    * The reset time each rejected window named (ISO), keyed like
    * `rejectedRateLimitTypes`: a failed result's usage-limit error carries the
-   * latest of the windows still rejected (workflows §5.4).
+   * latest of the windows still rejected.
    */
   rejectedRateLimitResets: Map<string, string>;
   latestAssistantRateLimited: boolean;
@@ -266,25 +264,88 @@ function emptyRateLimitState(): RateLimitState {
   return { rejectedRateLimitTypes: new Set(), rejectedRateLimitResets: new Map(), announcedUsageLimitKeys: new Set() };
 }
 
+/** The fields of a `system` frame about one task that this adapter copies or keys by. */
+const TASK_FRAME = {
+  task_id: "text",
+  tool_use_id: "string",
+  description: "string",
+  task_type: "string",
+  workflow_name: "string",
+  subagent_type: "string",
+  summary: "string",
+  last_tool_name: "string",
+  output_file: "string"
+} as const satisfies FrameShape;
+
+/** One entry of `background_tasks_changed`; one that is no record fails the frame, as a listing without it would end its task. */
+const LISTED_TASK: FrameShape = { task_id: "text", description: "string", task_type: "string" };
+
+/** What each frame kind must hold, by `type` and, for `system`, by `subtype`. */
+const FRAME_SHAPES: Readonly<Record<string, FrameShape>> = {
+  stream_event: {
+    event: {
+      index: "number",
+      content_block: { id: "text", name: "string", input: {} },
+      delta: { text: "string", thinking: "string", partial_json: "string" }
+    }
+  },
+  tool_progress: {
+    tool_use_id: "text",
+    tool_name: "string",
+    elapsed_time_seconds: "number",
+    parent_tool_use_id: "string",
+    task_id: "string"
+  },
+  auth_status: { isAuthenticating: "boolean", output: ["string"], error: "string" },
+  "system/hook_started": { hook_id: "text", hook_name: "text", hook_event: "text" },
+  "system/hook_progress": { hook_id: "text", stdout: "string", stderr: "string" },
+  "system/hook_response": { hook_id: "text", stdout: "string", stderr: "string" },
+  "system/notification": { text: "text" },
+  "system/model_refusal_fallback": { original_model: "text", fallback_model: "text", content: "text" },
+  "system/model_refusal_no_fallback": { content: "text" },
+  "system/informational": { content: "text" },
+  "system/permission_denied": {
+    tool_name: "text",
+    tool_use_id: "string",
+    agent_id: "string",
+    decision_reason: "string",
+    message: "string"
+  },
+  "system/task_started": TASK_FRAME,
+  "system/task_progress": TASK_FRAME,
+  "system/task_updated": {
+    ...TASK_FRAME,
+    patch: { status: "string", description: "string", error: "string", end_time: "number", is_backgrounded: "boolean" }
+  },
+  "system/task_notification": TASK_FRAME
+};
+
+/** The frame as this adapter may read it (`support/frame-shape.ts`). */
+function readableFrame(received: SDKMessage): SDKMessage {
+  const frame = received as { type?: unknown; subtype?: unknown } | null;
+  const kind = frame?.type === "system" ? `system/${String(frame.subtype)}` : String(frame?.type);
+  return shapedFrame(received, FRAME_SHAPES[kind] ?? {}) as unknown as SDKMessage;
+}
+
 export interface NormalizerOptions {
   threadId: string;
   clock: Clock;
   ids: IdGen;
-  /** Called with every raw SDK frame, for `raw.ndjson` (§3.1). */
+  /** Called with every raw SDK frame, for `raw.ndjson`. */
   onRawFrame?: (frame: unknown) => void;
   /**
    * Called when a `rate_limit_event` arrives without a percentage, which on
    * this CLI is every one of them: the snapshot's cached windows are stale and
-   * only a fresh `get_usage` can refresh them (§4.1).
+   * only a fresh `get_usage` can refresh them.
    */
   onUsageLimitsStale?: () => void;
-  /** Called whenever the set of live task ids changes (§3.1 background liveness). */
+  /** Called whenever the set of live task ids changes (background liveness). */
   onLiveTasksChanged?: (liveTaskIds: ReadonlySet<string>) => void;
   /**
    * Called when a background shell starts writing to a file the session should
    * tail, and again when that tail must stop. The normaliser never touches the
    * filesystem: it reads the path out of the CLI's own tool_result text and
-   * hands it over (§4.5 "background shells").
+   * hands it over.
    */
   onBackgroundShell?: (change: BackgroundShellChange) => void;
   /**
@@ -295,24 +356,24 @@ export interface NormalizerOptions {
    */
   onWorkflowAgent?: (change: WorkflowAgentChange) => void;
   /**
-   * The goal the host's fold holds when this session starts (goals §5.3): the
-   * tracker is seeded from it, so a provider repeating it is no news (§6).
+   * The goal the host's fold holds when this session starts: the
+   * tracker is seeded from it, so a provider repeating it is no news.
    */
   knownGoal?: AgentGoal | null;
   /**
    * A goal was set, replaced or restored: rows the transcript already holds
    * belong to an earlier run, so the session moves its read position to the
-   * end (goals §6.1.4, "start at the set point").
+   * end.
    */
   onGoalSetPoint?: () => void;
   /**
    * `active_goal: null` — the goal is gone, and only the transcript says
-   * whether it was met, impossible or cleared (goals §6.1.6). The normaliser
+   * whether it was met, impossible or cleared. The normaliser
    * never touches the filesystem; the session reads it.
    */
   onGoalTranscriptCheck?: () => void;
   /**
-   * A `progress` update was throttled (goals §6): the session flushes it with
+   * A `progress` update was throttled: the session flushes it with
    * {@link ClaudeNormalizer.flushGoalProgress} at `dueAtMs`.
    */
   onGoalProgressDeferred?: (dueAtMs: number) => void;
@@ -436,8 +497,6 @@ export class ClaudeNormalizer {
 
   /** The CLI's own session id, once any message has carried one. */
   providerSessionId: string | undefined;
-  /** The uuid of the most recent parent assistant message — the resume anchor. */
-  lastAssistantUuid: string | undefined;
 
   turnState: ClaudeTurnState | undefined;
   /** The rate-limit bookkeeping of the gap between parent turns (`handleRateLimitEvent`). */
@@ -448,15 +507,10 @@ export class ClaudeNormalizer {
    * A turn the CLI starts by itself (a background task or subagent finished)
    * streams its first message BEFORE the complete `assistant` frame that
    * opens the synthetic turn, and `sendTurn` can land mid-message too.
-   * Dropping those frames lost the `message_start` join key: the text block
-   * streamed as `?:1` while its per-block frame looked for `msg_…:0`, a
-   * snapshot-only twin was minted and left open, and `completeTurn` flushed it
-   * at `result` — the opening paragraph printed again BELOW the final summary,
-   * where the timeline took it for the turn's answer and folded the real one
-   * away (live thread 19976137, seq 38664/38963; 160 turns across three
-   * threads). A text-first opening message had no twin but still surfaced only
-   * at `result`, after everything the turn said since, and every such turn
-   * lost its opening thinking.
+   * Without the held `message_start` the text block and its complete frame do
+   * not join: the opening paragraph is emitted twice, the second time below the
+   * final summary. A text-first opening message would surface only at `result`,
+   * and the turn would lose its opening thinking.
    */
   private preTurnStream: { frames: StreamEventMessage[] } | undefined;
   /**
@@ -537,7 +591,7 @@ export class ClaudeNormalizer {
   /**
    * True once `getContextUsage` has named `rawMaxTokens` — the window the CLI
    * itself measures against. From then on `result.modelUsage`'s nominal
-   * per-model window must not overwrite it (§7.6).
+   * per-model window must not overwrite it.
    */
   private contextWindowIsAuthoritative = false;
 
@@ -550,12 +604,12 @@ export class ClaudeNormalizer {
    * "nothing survived" — a rollback treats it as "no constraint".
    */
   preservedMessageUuids: string[] | undefined;
-  /** Scoped usage-window names the last probe saw (§4.1 stable window ids). */
+  /** Scoped usage-window names the last probe saw (stable window ids). */
   scopedLimitNames: ClaudeScopedLimitNames = {};
 
   private lastInitModel: string | undefined;
   private initSeen = false;
-  /** Completed turns, for `readThread`'s opaque `ThreadSnapshot` (§4.1). */
+  /** Completed turns, for `readThread`'s opaque `ThreadSnapshot`. */
   readonly turns: Array<{ id: string; items: unknown[] }> = [];
   /** One native message uuid per turn start, in order — the rollback anchors. */
   readonly turnStartMessageIds: Array<string | null> = [];
@@ -567,7 +621,7 @@ export class ClaudeNormalizer {
    */
   readonly turnBoundaries: ClaudeTurnBoundary[] = [];
 
-  /** The CLI's `/goal`, as this session has reported it (goals §6.1). */
+  /** The CLI's `/goal`, as this session has reported it. */
   readonly goals: ClaudeGoalTracker;
   /**
    * Bumped whenever a goal is set, replaced or restored. A transcript read is
@@ -632,8 +686,34 @@ export class ClaudeNormalizer {
       ...(extra?.requestId !== undefined ? { requestId: extra.requestId } : {}),
       ...(extra?.agentId !== undefined ? { agentId: extra.agentId } : {}),
       ...(Object.keys(providerRefs).length > 0 ? { providerRefs } : {}),
-      ...(extra?.raw !== undefined ? { raw: extra.raw } : {})
+      ...(extra?.raw !== undefined ? { raw: { ...extra.raw, payload: asReceived(extra.raw.payload) } } : {})
     };
+  }
+
+  /** The envelope of a call's own event: its turn (never the active one), its item and its owner. */
+  private toolBase(tool: ToolInFlight, raw?: RuntimeEventRaw) {
+    return this.base({
+      turnId: tool.turnId,
+      itemId: tool.itemId,
+      providerItemId: tool.itemId,
+      agentId: tool.agentId,
+      raw
+    });
+  }
+
+  /** The envelope of a card's event: the turn in flight, the request and the call it is about. */
+  private requestBase(
+    input: { requestId: string; toolUseId?: string },
+    method: string,
+    payload: unknown
+  ) {
+    return this.base({
+      turnId: this.activeTurnId,
+      requestId: input.requestId,
+      providerItemId: input.toolUseId,
+      providerRequestId: input.requestId,
+      raw: { source: RAW_SDK_PERMISSION, method, payload }
+    });
   }
 
   private get activeTurnId(): string | undefined {
@@ -644,7 +724,7 @@ export class ClaudeNormalizer {
   // Session / thread lifecycle events (called by the session, not the stream)
   // -------------------------------------------------------------------------
 
-  sessionStarted(resume: unknown, message?: string): RuntimeEvent {
+  sessionStarted(resume: unknown): RuntimeEvent {
     // A new provider session starts un-compacting: the phase belongs to the
     // CLI process that opened it.
     this.compacting = false;
@@ -652,7 +732,6 @@ export class ClaudeNormalizer {
       ...this.base(),
       type: "session.started",
       payload: {
-        ...(message !== undefined ? { message } : {}),
         ...(resume !== undefined ? { resume } : {})
       }
     };
@@ -664,11 +743,7 @@ export class ClaudeNormalizer {
    * observation 6); keying the dedupe on the reason too would put every one of
    * them on the bus as a "change" that changes nothing.
    */
-  sessionStateChanged(
-    state: RuntimeSessionState,
-    reason?: string,
-    detail?: unknown
-  ): RuntimeEvent[] {
+  sessionStateChanged(state: RuntimeSessionState, reason?: string): RuntimeEvent[] {
     if (this.lastSessionState === state) {
       return [];
     }
@@ -679,8 +754,7 @@ export class ClaudeNormalizer {
         type: "session.state.changed",
         payload: {
           state,
-          ...(reason !== undefined ? { reason } : {}),
-          ...(detail !== undefined ? { detail } : {})
+          ...(reason !== undefined ? { reason } : {})
         }
       }
     ];
@@ -708,7 +782,7 @@ export class ClaudeNormalizer {
       type: "runtime.warning",
       payload: {
         message,
-        ...(detail !== undefined ? { detail } : {}),
+        ...(detail !== undefined ? { detail: scrubFrame(asReceived(detail)) } : {}),
         ...failureFields(failure)
       }
     };
@@ -726,7 +800,7 @@ export class ClaudeNormalizer {
       payload: {
         message,
         class: errorClass,
-        ...(detail !== undefined ? { detail } : {}),
+        ...(detail !== undefined ? { detail: scrubFrame(asReceived(detail)) } : {}),
         ...failureFields(failure)
       }
     };
@@ -745,22 +819,15 @@ export class ClaudeNormalizer {
     appName?: string;
   }): RuntimeEvent {
     return {
-      ...this.base({
-        turnId: this.activeTurnId,
-        requestId: input.requestId,
-        ...(input.toolUseId !== undefined ? { providerItemId: input.toolUseId } : {}),
-        providerRequestId: input.requestId,
-        raw: {
-          source: RAW_SDK_PERMISSION,
-          method: "canUseTool/request",
-          payload: { toolName: input.toolName, input: input.toolInput }
-        }
+      ...this.requestBase(input, "canUseTool/request", {
+        toolName: input.toolName,
+        input: input.toolInput
       }),
       type: "request.opened",
       payload: {
         requestType: input.requestType,
         // Every native-callback approval blocks the provider until it is
-        // answered or cancelled, so none of them is dismissible (§4.2).
+        // answered or cancelled, so none of them is dismissible.
         dismissible: false,
         ...(input.detail !== undefined ? { detail: input.detail } : {}),
         ...(input.reason !== undefined ? { reason: input.reason } : {}),
@@ -788,17 +855,7 @@ export class ClaudeNormalizer {
     withdrawn?: true;
   }): RuntimeEvent {
     return {
-      ...this.base({
-        turnId: this.activeTurnId,
-        requestId: input.requestId,
-        ...(input.toolUseId !== undefined ? { providerItemId: input.toolUseId } : {}),
-        providerRequestId: input.requestId,
-        raw: {
-          source: RAW_SDK_PERMISSION,
-          method: "canUseTool/decision",
-          payload: { decision: input.decision }
-        }
-      }),
+      ...this.requestBase(input, "canUseTool/decision", { decision: input.decision }),
       type: "request.resolved",
       payload: {
         requestType: input.requestType,
@@ -815,22 +872,15 @@ export class ClaudeNormalizer {
     toolUseId?: string;
   }): RuntimeEvent {
     return {
-      ...this.base({
-        turnId: this.activeTurnId,
-        requestId: input.requestId,
-        ...(input.toolUseId !== undefined ? { providerItemId: input.toolUseId } : {}),
-        providerRequestId: input.requestId,
-        raw: {
-          source: RAW_SDK_PERMISSION,
-          method: "canUseTool/AskUserQuestion",
-          payload: { toolName: "AskUserQuestion", input: input.toolInput }
-        }
+      ...this.requestBase(input, "canUseTool/AskUserQuestion", {
+        toolName: "AskUserQuestion",
+        input: input.toolInput
       }),
       type: "user-input.requested",
       payload: {
         questions: input.questions,
         // The provider's own callback is blocked on the answer, so this is not
-        // a message-mode question and `/dismiss` does not apply (§4.2).
+        // a message-mode question and `/dismiss` does not apply.
         dismissible: false
       }
     };
@@ -844,25 +894,15 @@ export class ClaudeNormalizer {
     withdrawn?: true;
   }): RuntimeEvent {
     return {
-      ...this.base({
-        turnId: this.activeTurnId,
-        requestId: input.requestId,
-        ...(input.toolUseId !== undefined ? { providerItemId: input.toolUseId } : {}),
-        providerRequestId: input.requestId,
-        raw: {
-          source: RAW_SDK_PERMISSION,
-          method: "canUseTool/AskUserQuestion/resolved",
-          payload: { answers: input.answers }
-        }
-      }),
+      ...this.requestBase(input, "canUseTool/AskUserQuestion/resolved", { answers: input.answers }),
       type: "user-input.resolved",
       payload: { answers: input.answers, ...(input.withdrawn === true ? { withdrawn: true } : {}) }
     };
   }
 
   /**
-   * `ExitPlanMode` — the plan is a client-owned card, never the SDK's gate
-   * (§4.5). Deduped per turn on the plan body plus the tool-use id, because
+   * `ExitPlanMode` — the plan is a client-owned card, never the SDK's gate.
+   * Deduped per turn on the plan body plus the tool-use id, because
    * the same plan arrives twice: once on the assistant snapshot and once
    * through `canUseTool`.
    */
@@ -919,7 +959,6 @@ export class ClaudeNormalizer {
     const settled = this.turnState?.synthetic === true ? this.completeTurn("completed") : [];
     const turn: ClaudeTurnState = {
       turnId: input.turnId,
-      startedAt: this.clock.nowIso(),
       synthetic: input.synthetic === true,
       items: [],
       assistantTextBlocks: new Map(),
@@ -928,7 +967,6 @@ export class ClaudeNormalizer {
       latestAssistantUsage: undefined,
       compactedSinceLatestAssistantUsage: false,
       hasSubagents: false,
-      nextSyntheticAssistantBlockIndex: -1,
       // A window rejected while no turn was open is still rejected: a failed
       // result of this turn names it (`usageLimitFailure`).
       rejectedRateLimitTypes: new Set(this.betweenTurnsRateLimits.rejectedRateLimitTypes),
@@ -939,14 +977,9 @@ export class ClaudeNormalizer {
     this.betweenTurnsRateLimits = emptyRateLimitState();
     this.wakeSignalled = false;
     this.turnState = turn;
-    // A turn that opens takes no call already in flight. A woken parent (each
-    // background agent that finishes wakes it) streams before the complete
-    // frame that opens its synthetic turn, but that message is HELD and
-    // replayed below (`replayPreTurnStream`), so its calls start on the turn
-    // that opens — the synthetic one, or a user's turn sent in that window.
-    // A call the tail of an older message streamed after its turn ended is
-    // that message's turn's (`handleContentBlockStart`); a subagent's call is
-    // its own and never joins a parent turn.
+    // A turn that opens takes no call already in flight (see
+    // `ToolInFlight.turnId`): a woken parent's message is held and replayed
+    // below, so its calls start on this turn.
     const anchorUuid = input.anchorUuid ?? input.turnId;
     this.turnStartMessageIds.push(anchorUuid);
     this.turnBoundaries.push({ turnId: input.turnId, uuid: anchorUuid });
@@ -1004,14 +1037,10 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * The CLI started answering by itself (a background agent or shell finished and woke the
-   * parent): the session is working from this `message_start` on, though the turn it opens only
-   * exists once the message's first block is complete (`preTurnStream`). Said at once, as the
-   * session's state — `session.state.changed {running}` with no turn, a shape the fold already
-   * knows (the CLI's own `session_state_changed`, an `api_retry`), so no log reads differently —
-   * or the thread read idle and finished for as long as the first block streamed (a long thinking
-   * block: many seconds), and a workflow's done-detection took the woken reply for no reply at
-   * all.
+   * The CLI started answering by itself. The turn exists only once the message's first block is
+   * complete (`preTurnStream`), so say running now, with no turn (a shape the fold knows);
+   * otherwise the thread reads idle while a long thinking block streams, and a workflow's
+   * done-detection takes the woken reply for none.
    */
   private wakeStarted(): RuntimeEvent[] {
     const events = this.sessionStateChanged("running", "wake:streaming");
@@ -1033,12 +1062,12 @@ export class ClaudeNormalizer {
     if (held === undefined) {
       return [];
     }
-    return held.frames.flatMap((frame) => this.handleStreamEvent(frame));
+    return held.frames.flatMap((frame) => this.guarded(frame, () => this.handleStreamEvent(frame)));
   }
 
   /**
    * Settle the in-flight turn. Every open tool item and assistant text block
-   * is closed first, so a running state never outlives its turn (§4.1).
+   * is closed first, so a running state never outlives its turn.
    */
   completeTurn(
     status: RuntimeTurnState,
@@ -1058,7 +1087,7 @@ export class ClaudeNormalizer {
     if (resultContextWindow !== undefined && !this.contextWindowIsAuthoritative) {
       this.lastKnownContextWindow = resultContextWindow;
     }
-    // §7.6's "total processed across the thread" — `modelUsage` is cumulative
+    // the "total processed across the thread" — `modelUsage` is cumulative
     // across turns and counts subagents and compaction, while `result.usage`
     // is the per-turn main-loop rollup. `result.usage` stays only as the
     // fallback for a result that carries no `modelUsage` at all.
@@ -1077,7 +1106,7 @@ export class ClaudeNormalizer {
       // `num_turns: 0`), a late result for a turn already closed locally, or a
       // stream failure with no turn in flight. Keep the usage emission, drop
       // the lifecycle event — an untargeted `turn.completed` carries no turnId
-      // and the projection would flip a turn that never existed (§4.5).
+      // and the projection would flip a turn that never existed.
       // A message still held for a turn that never opened ends with it.
       this.preTurnStream = undefined;
       events.push(...this.wakeDropped());
@@ -1124,7 +1153,9 @@ export class ClaudeNormalizer {
       type: "turn.completed",
       payload: {
         state: status,
-        ...(result?.stop_reason !== undefined ? { stopReason: result.stop_reason } : {}),
+        ...(result?.stop_reason !== undefined
+          ? { stopReason: typeof result.stop_reason === "string" ? result.stop_reason : null }
+          : {}),
         ...(typeof result?.total_cost_usd === "number"
           ? { totalCostUsd: result.total_cost_usd }
           : {}),
@@ -1143,7 +1174,7 @@ export class ClaudeNormalizer {
     return events;
   }
 
-  /** Every live task closed `stopped`, for a session that is going away (§3.1). */
+  /** Every live task closed `stopped`, for a session that is going away. */
   closeLiveTasks(): RuntimeEvent[] {
     // Frames of a subagent that was never named have nowhere to go once the
     // turn is over; they must not outlive it. Nor may a parent message still
@@ -1169,7 +1200,7 @@ export class ClaudeNormalizer {
     // its task's row. A background agent's calls outlive the parent's turn,
     // and teardown runs this BEFORE `completeTurn` — with no turn to complete
     // at all between parent turns — so this is the one place sure to settle
-    // them (§3.1). The parent's own calls stay `completeTurn`'s.
+    // them. The parent's own calls stay `completeTurn`'s.
     for (const [index, tool] of [...this.inFlightTools.entries()]) {
       if (tool.agentId === undefined) {
         continue;
@@ -1185,7 +1216,7 @@ export class ClaudeNormalizer {
       this.liveTaskIds.delete(taskId);
       const agent = this.taskAgents.get(taskId);
       if (agent !== undefined) {
-        // A running state never outlives its process (§3.1): the shell's own
+        // A running state never outlives its process: the shell's own
         // item is closed first, exactly as on a real notification.
         events.push(
           ...this.closeBackgroundShellItem(agent, {
@@ -1240,8 +1271,8 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * Whether a user's stop of this task can leave the CLI's `stoppedByUser` mark on a subagent
-   * (spec 2026-11-14 §2): a subagent (`local_agent`), or a task this process never typed. A
+   * Whether a user's stop of this task can leave the CLI's `stoppedByUser` mark on a subagent:
+   * a subagent (`local_agent`), or a task this process never typed. A
    * shell's or monitor's mark means nothing, and a workflow's agents are not resumed one by one.
    */
   stopMayMarkSubagent(taskId: string): boolean {
@@ -1282,26 +1313,12 @@ export class ClaudeNormalizer {
   private forcedToolCompletion(
     tool: ToolInFlight,
     status: RuntimeItemStatus,
-    raw: RuntimeEventRaw
+    raw?: RuntimeEventRaw
   ): RuntimeEvent {
     return {
-      ...this.base({
-        turnId: tool.turnId,
-        itemId: tool.itemId,
-        providerItemId: tool.itemId,
-        ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-        raw
-      }),
+      ...this.toolBase(tool, raw),
       type: "item.completed",
-      payload: {
-        itemType: tool.itemType,
-        status,
-        title: tool.title,
-        ...(tool.detail !== undefined ? { detail: tool.detail } : {}),
-        ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-        ...(tool.parentToolUseId !== undefined ? { parentToolUseId: tool.parentToolUseId } : {}),
-        data: { toolName: tool.toolName, input: tool.input }
-      }
+      payload: toolItemPayload(tool, status)
     };
   }
 
@@ -1309,8 +1326,9 @@ export class ClaudeNormalizer {
   // The demux
   // -------------------------------------------------------------------------
 
-  handleMessage(message: SDKMessage): RuntimeEvent[] {
-    this.options.onRawFrame?.(message);
+  handleMessage(received: SDKMessage): RuntimeEvent[] {
+    this.options.onRawFrame?.(received);
+    const message = readableFrame(received);
 
     const events: RuntimeEvent[] = [];
     // A compaction boundary is held for exactly one frame, because the
@@ -1324,12 +1342,30 @@ export class ClaudeNormalizer {
       return events;
     }
     events.push(...this.releasePendingCompaction());
+    events.push(...this.guarded(message, () => this.frameEvents(message)));
+    return events;
+  }
 
+  /**
+   * What one frame means, or the error row for a frame whose shape the CLI
+   * changed under this adapter: a property read that throws ends neither the
+   * message loop nor the turn a held frame is replayed into.
+   */
+  private guarded(message: SDKMessage, read: () => RuntimeEvent[]): RuntimeEvent[] {
+    try {
+      return read();
+    } catch (error) {
+      return [this.error(`Failed to process a Claude frame: ${describeFailure(error)}`, "unknown", message)];
+    }
+  }
+
+  private frameEvents(message: SDKMessage): RuntimeEvent[] {
+    const events: RuntimeEvent[] = [];
     const rawType = (message as { type?: unknown }).type;
     if (rawType === "active_goal") {
       // Declared by the SDK (`SDKActiveGoalMessage`) but only in its stdout
       // union, never in `SDKMessage`, so it cannot be a switch case — and it
-      // is not bookkeeping to drop: it IS the goal (goals §6.1.6). It reached
+      // is not bookkeeping to drop: it IS the goal. It reached
       // the default arm's `runtime.warning` before.
       events.push(...this.handleActiveGoal(message));
       return events;
@@ -1381,7 +1417,7 @@ export class ClaudeNormalizer {
         events.push(...this.handleRateLimitEvent(message));
         return events;
       // Deliberately consumed: `tool.summary`, `prompt_suggestion` and a
-      // CLI-side conversation-id swap have no surface in the §4.2 union, and
+      // CLI-side conversation-id swap have no surface in the union, and
       // this adapter keeps its own thread identity and resume cursor.
       case "tool_use_summary":
       case "prompt_suggestion":
@@ -1389,7 +1425,7 @@ export class ClaudeNormalizer {
         return events;
       default: {
         // Exhaustiveness guard: a new SDK top-level message type fails the
-        // typecheck here instead of warning only at runtime (§10).
+        // typecheck here instead of warning only at runtime.
         message satisfies never;
         const unknown = message as { type?: unknown };
         events.push(
@@ -1411,7 +1447,7 @@ export class ClaudeNormalizer {
    * whatever it names — a foreground `local_bash` task, say — as an agent.
    * So `task_id` counts only for a surfaced subagent, and only when neither
    * the call nor the frame names an owner. A parent call's heartbeat has no
-   * owner, and ingestion persists only agent-owned ones (by design). It rides
+   * owner, and ingestion persists only agent-owned ones. It rides
    * the call's own turn, as every event of the call does.
    */
   private toolProgressEvent(
@@ -1520,7 +1556,7 @@ export class ClaudeNormalizer {
       return [];
     }
     // `system` messages with a `hook_*` subtype carry no durable session id
-    // and must not move the resume cursor (§4.5 "Traps").
+    // and must not move the resume cursor.
     const subtype = (message as { subtype?: unknown }).subtype;
     if (typeof subtype === "string" && subtype.startsWith("hook_")) {
       return [];
@@ -1653,11 +1689,8 @@ export class ClaudeNormalizer {
   }
 
   private handleContentBlockDelta(
-    message: Extract<SDKMessage, { type: "stream_event" }>,
-    event: Extract<
-      Extract<SDKMessage, { type: "stream_event" }>["event"],
-      { type: "content_block_delta" }
-    >
+    message: StreamEventMessage,
+    event: Extract<StreamEventMessage["event"], { type: "content_block_delta" }>
   ): RuntimeEvent[] {
     const events: RuntimeEvent[] = [];
     const delta = event.delta;
@@ -1745,37 +1778,22 @@ export class ClaudeNormalizer {
       this.inFlightTools.set(event.index, next);
 
       events.push({
-        ...this.base({
-          turnId: next.turnId,
-          itemId: next.itemId,
-          providerItemId: next.itemId,
-          ...(next.agentId !== undefined ? { agentId: next.agentId } : {}),
-          raw: {
-            source: RAW_SDK_MESSAGE,
-            method: "claude/stream_event/content_block_delta/input_json_delta",
-            payload: message
-          }
+        ...this.toolBase(next, {
+          source: RAW_SDK_MESSAGE,
+          method: "claude/stream_event/content_block_delta/input_json_delta",
+          payload: message
         }),
         type: "item.updated",
-        payload: {
-          itemType: next.itemType,
-          status: "inProgress",
-          title: next.title,
-          ...(next.detail !== undefined ? { detail: next.detail } : {}),
-          ...(next.agentId !== undefined ? { agentId: next.agentId } : {}),
-          ...(next.parentToolUseId !== undefined
-            ? { parentToolUseId: next.parentToolUseId }
-            : {}),
-          data: { toolName: next.toolName, input: next.input }
-        }
+        payload: toolItemPayload(next, "inProgress")
       });
 
       // The legacy `TodoWrite` shape, kept so an older CLI still produces a
       // plan. This CLI uses `TaskCreate`/`TaskUpdate`, folded from their tool
-      // RESULTS instead (fixtures README observation 3).
+      // RESULTS instead (fixtures README observation 3). An empty list goes out
+      // too: it takes the last plan off the screen.
       if (isTodoTool(next.toolName)) {
         const plan = extractPlanStepsFromTodoInput(next.input);
-        if (plan && plan.length > 0) {
+        if (plan) {
           events.push({
             ...this.base({ turnId: this.activeTurnId }),
             type: "turn.plan.updated",
@@ -1790,11 +1808,8 @@ export class ClaudeNormalizer {
   }
 
   private handleContentBlockStart(
-    message: Extract<SDKMessage, { type: "stream_event" }>,
-    event: Extract<
-      Extract<SDKMessage, { type: "stream_event" }>["event"],
-      { type: "content_block_start" }
-    >
+    message: StreamEventMessage,
+    event: Extract<StreamEventMessage["event"], { type: "content_block_start" }>
   ): RuntimeEvent[] {
     // Only the parent's own stream reaches here: `handleStreamEvent` drops
     // every frame carrying a `parent_tool_use_id`.
@@ -1823,13 +1838,8 @@ export class ClaudeNormalizer {
     }
 
     const toolName = block.name;
-    const toolInput =
-      block.input !== null && typeof block.input === "object"
-        ? (block.input as Record<string, unknown>)
-        : {};
+    const toolInput = recordOrUndefined(block.input) ?? {};
     const itemType = classifyToolItemType(toolName, toolInput);
-    const parentToolUseId = message.parent_tool_use_id ?? undefined;
-    const owningAgentId = this.agentIdForParentToolUse(parentToolUseId);
     // With no turn open, a call processed here is the tail of a message whose
     // turn ended while it still streamed (a message that begins with no turn
     // is held, `preTurnStream`): it is that message's turn's. When the CLI's
@@ -1852,8 +1862,6 @@ export class ClaudeNormalizer {
       ...(Object.keys(toolInput).length > 0
         ? { lastEmittedInputFingerprint: safeJson(toolInput) }
         : {}),
-      ...(owningAgentId !== undefined ? { agentId: owningAgentId } : {}),
-      ...(parentToolUseId !== undefined ? { parentToolUseId } : {}),
       ...(turnId !== undefined ? { turnId } : {})
     };
     const raw: RuntimeEventRaw = {
@@ -1866,27 +1874,7 @@ export class ClaudeNormalizer {
     }
 
     const started: RuntimeEvent[] = [
-      {
-        ...this.base({
-          turnId: tool.turnId,
-          itemId: tool.itemId,
-          providerItemId: tool.itemId,
-          ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-          raw
-        }),
-        type: "item.started",
-        payload: {
-          itemType: tool.itemType,
-          status: "inProgress",
-          title: tool.title,
-          ...(tool.detail !== undefined ? { detail: tool.detail } : {}),
-          ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-          ...(tool.parentToolUseId !== undefined
-            ? { parentToolUseId: tool.parentToolUseId }
-            : {}),
-          data: { toolName: tool.toolName, input: toolInput }
-        }
-      }
+      { ...this.toolBase(tool, raw), type: "item.started", payload: toolItemPayload(tool, "inProgress") }
     ];
     return runEnded ? [...started, this.forcedToolCompletion(tool, "failed", raw)] : started;
   }
@@ -2047,14 +2035,6 @@ export class ClaudeNormalizer {
       const text = extractTextContent(block.content);
       const isError = block.is_error === true;
 
-      // A `run_in_background` Bash answers with a placeholder naming the file
-      // the CLI writes the command's output to. It is the only frame that
-      // carries that path while the command is still running, so the tail
-      // starts from here (§4.5). The normaliser never opens the file itself.
-      if (!workflowAgent) {
-        this.noteBackgroundShellLaunch(text);
-      }
-
       const found = this.inFlightEntry(toolUseId);
       if (!found) {
         // The CLI can deny a tool the adapter never saw start (a gate that
@@ -2074,28 +2054,20 @@ export class ClaudeNormalizer {
         continue;
       }
       const [index, tool] = found;
-      const toolData = { toolName: tool.toolName, input: tool.input, result: block };
+      // A `run_in_background` Bash answers with a placeholder naming the file
+      // the CLI writes the command's output to. It is the only frame that
+      // carries that path while the command is still running, so the tail
+      // starts from here. The normaliser never opens the file itself.
+      if (!workflowAgent) {
+        this.noteBackgroundShellLaunch(tool, text, readToolUseResult(message));
+      }
+      const data = { toolName: tool.toolName, input: tool.input, result: block };
+      const raw: RuntimeEventRaw = { source: RAW_SDK_MESSAGE, method: "claude/user", payload: message };
 
       events.push({
-        ...this.base({
-          turnId: tool.turnId,
-          itemId: tool.itemId,
-          providerItemId: tool.itemId,
-          ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-          raw: { source: RAW_SDK_MESSAGE, method: "claude/user", payload: message }
-        }),
+        ...this.toolBase(tool, raw),
         type: "item.updated",
-        payload: {
-          itemType: tool.itemType,
-          status: isError ? "failed" : "inProgress",
-          title: tool.title,
-          ...(tool.detail !== undefined ? { detail: tool.detail } : {}),
-          ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-          ...(tool.parentToolUseId !== undefined
-            ? { parentToolUseId: tool.parentToolUseId }
-            : {}),
-          data: toolData
-        }
+        payload: { ...toolItemPayload(tool, isError ? "failed" : "inProgress"), data }
       });
 
       // The call's output: the CLI never streams a foreground call's, so this
@@ -2108,13 +2080,7 @@ export class ClaudeNormalizer {
       const streamKind = toolResultStreamKind(tool.itemType);
       if (streamKind !== undefined && text.length > 0) {
         events.push({
-          ...this.base({
-            turnId: tool.turnId,
-            itemId: tool.itemId,
-            providerItemId: tool.itemId,
-            ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-            raw: { source: RAW_SDK_MESSAGE, method: "claude/user", payload: message }
-          }),
+          ...this.toolBase(tool, raw),
           type: "content.delta",
           payload: { streamKind, delta: text }
         });
@@ -2133,25 +2099,9 @@ export class ClaudeNormalizer {
 
       const itemStatus: RuntimeItemStatus = declined ? "declined" : isError ? "failed" : "completed";
       events.push({
-        ...this.base({
-          turnId: tool.turnId,
-          itemId: tool.itemId,
-          providerItemId: tool.itemId,
-          ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-          raw: { source: RAW_SDK_MESSAGE, method: "claude/user", payload: message }
-        }),
+        ...this.toolBase(tool, raw),
         type: "item.completed",
-        payload: {
-          itemType: tool.itemType,
-          status: itemStatus,
-          title: tool.title,
-          ...(tool.detail !== undefined ? { detail: tool.detail } : {}),
-          ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-          ...(tool.parentToolUseId !== undefined
-            ? { parentToolUseId: tool.parentToolUseId }
-            : {}),
-          data: toolData
-        }
+        payload: { ...toolItemPayload(tool, itemStatus), data }
       });
 
       if (
@@ -2159,14 +2109,12 @@ export class ClaudeNormalizer {
         !workflowAgent &&
         this.applyStepListToolResult(tool, readToolUseResult(message))
       ) {
-        const plan = this.planStepsFromStepList();
-        if (plan.length > 0) {
-          events.push({
-            ...this.base({ turnId: this.activeTurnId }),
-            type: "turn.plan.updated",
-            payload: { plan }
-          });
-        }
+        // An empty plan goes out too: it takes the last one off the screen.
+        events.push({
+          ...this.base({ turnId: this.activeTurnId }),
+          type: "turn.plan.updated",
+          payload: { plan: this.planStepsFromStepList() }
+        });
       }
 
       this.inFlightTools.delete(index);
@@ -2177,14 +2125,29 @@ export class ClaudeNormalizer {
 
   /**
    * Remember (and hand over) the output file a background shell just named.
-   * Silent for every other tool_result.
+   * Silent for every other tool_result: a file, a page or a command's output
+   * can quote the CLI's sentence, and the path it names must not be read. The
+   * sentence is the CLI's own when the frame names the same task as moved to
+   * the background, or when the call asked for the background.
    */
-  private noteBackgroundShellLaunch(text: string): void {
-    if (text.length === 0) {
+  private noteBackgroundShellLaunch(
+    tool: ToolInFlight,
+    text: string,
+    toolUseResult: Record<string, unknown> | undefined
+  ): void {
+    if (tool.itemType !== "command_execution") {
       return;
     }
     const launch = parseBackgroundShellLaunch(text);
     if (launch === undefined) {
+      return;
+    }
+    const reportedTaskId = toolUseResult?.backgroundTaskId;
+    const isLaunch =
+      typeof reportedTaskId === "string"
+        ? reportedTaskId === launch.taskId
+        : tool.input.run_in_background === true;
+    if (!isLaunch) {
       return;
     }
     const agent = this.taskAgents.get(launch.taskId);
@@ -2235,16 +2198,16 @@ export class ClaudeNormalizer {
     };
   }
 
-  /**
-   * The in-flight call with this `tool_use_id`, and its key: a parent call is
-   * keyed by its stream content index, a subagent's by a negative synthetic
-   * key (`nestedToolSeq`), so the id is the only lookup that finds both.
-   */
   /** The subagent a tool call belongs to, while the call is in flight; `undefined` for the main agent's. */
   toolUseOwner(toolUseId: string): string | undefined {
     return this.inFlightEntry(toolUseId)?.[1].agentId;
   }
 
+  /**
+   * The in-flight call with this `tool_use_id`, and its key: a parent call is
+   * keyed by its stream content index, a subagent's by a negative synthetic
+   * key (`nestedToolSeq`), so the id is the only lookup that finds both.
+   */
   private inFlightEntry(toolUseId: string): [number, ToolInFlight] | undefined {
     for (const entry of this.inFlightTools) {
       if (entry[1].itemId === toolUseId) {
@@ -2281,19 +2244,14 @@ export class ClaudeNormalizer {
           this.rememberPendingTaskModel(parentToolUseId, snapshotModel);
         }
       }
-      this.lastAssistantUuid = message.uuid;
       if (owningTaskId === undefined) {
         this.bufferNested(parentToolUseId, message);
         return events;
       }
-      // The subagent's own activity. The CLI forwards a subagent's tool_use /
-      // tool_result blocks (and its final text) as COMPLETE `assistant` /
-      // `user` messages with `parent_tool_use_id` — never as stream events
-      // (a live 2.1.278 thread: 882 nested tool_use blocks, 0 nested
-      // stream_events). Only the stream path built tool items, so a drill-in
-      // read "This agent has not reported anything yet" while the roster
-      // counted its tools. Every block here is attributed to the owning task
-      // so it renders in that agent's drill-in and never in the parent's.
+      // The CLI forwards a subagent's blocks and final text as COMPLETE
+      // `assistant`/`user` messages with `parent_tool_use_id`, never as stream
+      // events. Each is attributed to the owning task, so it renders in that
+      // agent's drill-in and never in the parent's.
       events.push(...this.nestedAssistantEvents(message, parentToolUseId, owningTaskId));
       return events;
     }
@@ -2362,18 +2320,17 @@ export class ClaudeNormalizer {
       // "Goal set: …" above all), an API error it phrased — never streams and
       // never will, so it is complete the moment it arrives. Parked for the
       // `result` like a snapshot, it stayed invisible until the whole turn
-      // ended: for a `/goal`, until the whole goal run was over (goals §6.1.1).
+      // ended: for a `/goal`, until the whole goal run was over.
       events.push(
         ...this.backfillAssistantTextFromSnapshot(message, {
           complete: message.message?.model === SYNTHETIC_MODEL
         })
       );
       // After its text: the row says what the CLI printed, the goal row what
-      // it means (goals §6.1.2).
+      // it means.
       events.push(...this.goalCommandEvents(message));
     }
 
-    this.lastAssistantUuid = message.uuid;
     return events;
   }
 
@@ -2393,13 +2350,10 @@ export class ClaudeNormalizer {
       return [];
     }
     const events: RuntimeEvent[] = [];
-    // A per-block frame (`content: [one block]`, the CLI's streaming shape)
-    // names its block by the message's stream order, not by array position:
-    // a text block that streamed at index 1 behind a thinking block arrived
-    // here at index 0, matched nothing, and was created AGAIN — the same
-    // paragraph rendered twice, only on turns that opened with reasoning
-    // (owner report, 2026-09-22). A full snapshot (several blocks) still maps
-    // by array position, which IS the stream index there.
+    // A per-block frame (`content: [one block]`) names its block by the
+    // message's stream order, not by array position: text that streamed at
+    // index 1 behind thinking arrives here at index 0. A full snapshot maps by
+    // array position, which is the stream index.
     const messageId = (message.message as { id?: unknown } | undefined)?.id;
     const streamed =
       typeof messageId === "string" ? this.streamedBlocks.get(messageId) : undefined;
@@ -2525,7 +2479,7 @@ export class ClaudeNormalizer {
         // ~3 per turn (fixtures README observation 6). Deduped on the derived
         // state, so the bus does not carry one event per frame. Every status
         // maps to session `running` — `waiting` is derived from an unresolved
-        // request and is never emitted (§4.2) — but `compacting` ALSO opens a
+        // request and is never emitted — but `compacting` ALSO opens a
         // thread phase, because a `/compact` turn spends minutes with no
         // assistant output and a generic "Working" is a lie the user cannot
         // read (fixtures README observation 6).
@@ -2578,7 +2532,7 @@ export class ClaudeNormalizer {
         // `preserved_messages.all_uuids` names exactly the messages that
         // survived the compaction, which is what lets a rollback say "that
         // anchor is gone" precisely instead of failing a deep-equal scan later
-        // (§4.5 "or a compaction in between", fixtures README obs. 17).
+        // (fixtures README obs. 17).
         this.preservedMessageUuids = readPreservedUuids(
           (message as { compact_metadata?: unknown }).compact_metadata
         );
@@ -2652,7 +2606,7 @@ export class ClaudeNormalizer {
             type: "hook.completed",
             payload: {
               hookId: message.hook_id,
-              outcome: message.outcome,
+              outcome: message.outcome === "success" || message.outcome === "cancelled" ? message.outcome : "error",
               ...(message.stdout ? { stdout: message.stdout } : {}),
               ...(message.stderr ? { stderr: message.stderr } : {}),
               ...(typeof message.exit_code === "number" ? { exitCode: message.exit_code } : {})
@@ -2669,7 +2623,7 @@ export class ClaudeNormalizer {
       case "task_notification":
         return this.handleTaskNotification(message, raw);
       case "background_tasks_changed":
-        return this.handleBackgroundTasksChanged(message, raw);
+        return this.handleBackgroundTasksChanged(message);
 
       case "api_retry":
         // A transport-level retry heartbeat. Surfacing each attempt as a
@@ -2743,14 +2697,14 @@ export class ClaudeNormalizer {
 
       case "thinking_tokens":
         // Several per second during extended thinking (fixtures README
-        // observation 6). The §4.2 union has no thinking-progress event, and
+        // observation 6). The union has no thinking-progress event, and
         // one runtime event per frame would flood the bus for a shimmer the
         // reasoning deltas already drive. Consumed deliberately.
         return [];
 
-      // Inner protocol/UX detail with no §4.2 surface, consumed deliberately
+      // Inner protocol/UX detail with no surface, consumed deliberately
       // so none of them masquerades as an unknown-subtype warning.
-      // `files_persisted` is in T3's union but excluded from ours (§4.2).
+      // `files_persisted` is in T3's union but excluded from ours.
       case "local_command_output":
       case "plugin_install":
       case "commands_changed":
@@ -2862,7 +2816,7 @@ export class ClaudeNormalizer {
       typeof message.is_backgrounded === "boolean" ? message.is_backgrounded : undefined;
     // A `run_in_background: false` Bash is the blocking tool call's own row —
     // surfacing it flashed a roster row for EVERY foreground command, reading
-    // like a subagent (owner report, 2026-09-22). Housekeeping tasks are not
+    // like a subagent. Housekeeping tasks are not
     // activity at all and the SDK says so outright.
     const housekeeping = message.ambient === true || message.skip_transcript === true;
     const foregroundShell =
@@ -2871,7 +2825,7 @@ export class ClaudeNormalizer {
       isBackgroundTaskType(message.task_type);
     const suppressed = housekeeping || foregroundShell;
     // The prompt THIS launch was given, verbatim, for the top of the agent's
-    // drill-in (§7.6): the frame's own (fixture 07, line 38), else its
+    // drill-in: the frame's own (fixture 07, line 38), else its
     // launching call's input — the same text there (line 37) — for a frame
     // that leaves it out. A resume's frame and call are the resume's own, so a
     // relaunch never repeats the first launch's prompt. Never a shell's: its
@@ -2879,14 +2833,15 @@ export class ClaudeNormalizer {
     const prompt =
       message.task_type !== undefined && isBackgroundTaskType(message.task_type)
         ? undefined
-        : (verbatimPrompt(message.prompt) ?? verbatimPrompt(launchInput?.prompt));
+        : (nonBlank(message.prompt) ?? nonBlank(launchInput?.prompt));
 
-    // A `Workflow` call's result can beat its run's start edge: what it
-    // already said about the run is kept.
+    // A `Workflow` call's or a background Bash's result can beat the start
+    // edge: what it already said about the task is kept.
     const known = this.taskAgents.get(message.task_id);
     this.taskAgents.set(message.task_id, {
       ...(known?.runHandles !== undefined ? { runHandles: known.runHandles } : {}),
       ...(known?.phases !== undefined ? { phases: known.phases } : {}),
+      ...(known?.outputFile !== undefined ? { outputFile: known.outputFile } : {}),
       taskId: message.task_id,
       ...(message.tool_use_id !== undefined ? { toolUseId: message.tool_use_id } : {}),
       ...(message.description !== undefined
@@ -2910,11 +2865,10 @@ export class ClaudeNormalizer {
       ...(foregroundShell ? { suppressed: true } : {})
     });
 
-    const events = this.flushPendingNested();
-    if (suppressed) {
-      return events;
-    }
-    events.push(...this.surfaceTask(message.task_id, raw, prompt));
+    const events = suppressed ? [] : this.surfaceTask(message.task_id, raw, prompt);
+    // After the task is live: only a live task can own the frames that name it
+    // by its description.
+    events.push(...this.flushPendingNested());
     return events;
   }
 
@@ -3044,7 +2998,7 @@ export class ClaudeNormalizer {
    * One chunk of a background shell's output file, as an ordinary
    * `command_output` delta on the shell's own item. Built here, not in the
    * session, so the base envelope (item id, agent id, turn) stays in one
-   * place (§4.5).
+   * place.
    */
   backgroundShellOutput(taskId: string, delta: string): RuntimeEvent[] {
     if (delta.length === 0) {
@@ -3085,7 +3039,7 @@ export class ClaudeNormalizer {
     // A subagent's `usage.total_tokens` is ITS cumulative spend, and it is
     // roster data only: feeding it into the thread meter made the ring jump to
     // whichever subagent had run longest, alternating with the parent's real
-    // value. Only the main agent's own frames move the meter (§7.6).
+    // value. Only the main agent's own frames move the meter.
     const events: RuntimeEvent[] = [];
     const usage = normalizeTaskUsage(message.usage);
     const snapshot = parseWorkflowProgress(message);
@@ -3108,7 +3062,7 @@ export class ClaudeNormalizer {
       type: "task.progress",
       payload: {
         taskId: message.task_id,
-        description: message.description,
+        description: message.description ?? "",
         ...(workflow
           ? { summary: message.description }
           : message.summary !== undefined
@@ -3130,7 +3084,7 @@ export class ClaudeNormalizer {
   }
 
   // -------------------------------------------------------------------------
-  // Workflows (§4.2 task linkage, §7.6)
+  // Workflows (task linkage)
   // -------------------------------------------------------------------------
 
   /**
@@ -3180,7 +3134,7 @@ export class ClaudeNormalizer {
     return run;
   }
 
-  /** The linkage every row of one member repeats (§4.2). */
+  /** The linkage every row of one member repeats. */
   private workflowMemberLinkage(
     coordinatorTaskId: string,
     entry: WorkflowAgentEntry
@@ -3227,7 +3181,6 @@ export class ClaudeNormalizer {
           taskId: workflowMemberTaskId(coordinatorTaskId, entry.index),
           entry,
           fingerprint: "",
-          status,
           startedAttempt: undefined,
           settled: false,
           projected: new Set()
@@ -3238,10 +3191,11 @@ export class ClaudeNormalizer {
       }
       member.entry = entry;
       member.fingerprint = fingerprint;
-      member.status = status;
 
       const linkage = this.workflowMemberLinkage(coordinatorTaskId, entry);
-      const base = this.base({ turnId: this.activeTurnId, raw });
+      // Built per row: a row's event id is its key in the thread, so two rows
+      // that shared one would replace each other.
+      const base = () => this.base({ turnId: this.activeTurnId, raw });
       const attempt = entry.attempt ?? 1;
       // A new attempt — or a slot running again after it settled, from a CLI
       // that did not count the attempt — is a new launch.
@@ -3258,7 +3212,7 @@ export class ClaudeNormalizer {
           run.tailed.delete(entry.agentId);
         }
         events.push({
-          ...base,
+          ...base(),
           type: "task.started",
           payload: {
             taskId: member.taskId,
@@ -3292,7 +3246,7 @@ export class ClaudeNormalizer {
         events.push(...this.closeInFlightToolsOf(member.taskId, raw));
         const summary = status === "completed" ? entry.resultPreview : entry.error;
         events.push({
-          ...base,
+          ...base(),
           type: "task.completed",
           payload: {
             taskId: member.taskId,
@@ -3305,7 +3259,7 @@ export class ClaudeNormalizer {
         continue;
       }
       events.push({
-        ...base,
+        ...base(),
         type: "task.progress",
         payload: {
           taskId: member.taskId,
@@ -3477,6 +3431,17 @@ export class ClaudeNormalizer {
     return events;
   }
 
+  /**
+   * Close what an ended member's transcript left unanswered, once the session
+   * has read it up: records that come after the member's end open calls that
+   * its `task.completed` no longer closes.
+   */
+  closeWorkflowAgentCalls(memberTaskId: string): RuntimeEvent[] {
+    return this.workflowMemberOf(memberTaskId)?.member.settled === true
+      ? this.closeInFlightToolsOf(memberTaskId)
+      : [];
+  }
+
   private handleTaskUpdated(
     message: Extract<SDKMessage, { type: "system"; subtype: "task_updated" }>,
     raw: RuntimeEventRaw
@@ -3513,14 +3478,13 @@ export class ClaudeNormalizer {
         )
       );
     }
-    const endedAt =
-      typeof patch.end_time === "number" && Number.isFinite(patch.end_time)
-        ? new Date(patch.end_time).toISOString()
-        : undefined;
+    const end = typeof patch.end_time === "number" ? new Date(patch.end_time) : undefined;
+    // Past ±8.64e15 ms a Date is invalid and `toISOString()` throws: such a time is omitted.
+    const endedAt = end !== undefined && !Number.isNaN(end.getTime()) ? end.toISOString() : undefined;
     // The provider does NOT repeat the linkage on this row — it carries only
     // `{task_id, patch}` (fixtures README observation 4) — so the adapter
-    // carries the identity forward from its own map, which is what §4.2's
-    // "linkage repeated on every row" actually requires of us.
+    // carries the identity forward from its own map: every task
+    // row must carry it.
     const linkage = this.taskLinkageFor(message.task_id);
     events.push({
       ...this.base({
@@ -3600,7 +3564,8 @@ export class ClaudeNormalizer {
       type: "task.completed",
       payload: {
         taskId: message.task_id,
-        status: message.status,
+        // A status this build does not know still ended the task.
+        status: message.status === "completed" || message.status === "failed" ? message.status : "stopped",
         ...(message.summary !== undefined ? { summary: message.summary } : {}),
         ...(usage !== undefined ? { usage } : {}),
         ...(exitCode !== undefined ? { exitCode } : {}),
@@ -3612,29 +3577,24 @@ export class ClaudeNormalizer {
 
   /**
    * A **level** signal: the whole live background set, re-sent whenever
-   * membership changes. It is deliberately NOT correlated with the
-   * `task_started`/`task_notification` edges — the SDK says so outright
-   * ("Ordering relative to the bookends for the same transition is
-   * unspecified … the payload carries ids only, so do not correlate it with
-   * the edge stream", fixtures README observation 18), and the live capture
-   * proves it: the empty level for a finished shell arrives BEFORE its
-   * `task_updated`/`task_notification`. Closing the task here wrote a "Task
-   * stopped" row a moment before the real "Task completed", and the roster
-   * fold keeps the FIRST terminal status — so the shell read as interrupted
-   * forever (owner report, 2026-09-22). T3 ignores the level entirely
-   * (`ClaudeAdapter.ts:3945-3959`).
-   *
-   * What it is still good for: naming a task before its start edge (so the
-   * `task_started` that follows already has its linkage), and clearing
-   * liveness promptly so the "Monitoring" banner goes away. Neither is a
-   * roster event, so this returns nothing.
+   * membership changes, and NOT correlated with the
+   * `task_started`/`task_notification` edges (fixtures README observation 18):
+   * the empty level for a finished shell arrives before its bookends. Closing
+   * the task here would beat its real terminal row, and the roster keeps the
+   * first terminal status, so the shell would read as interrupted. The level
+   * names a task before its start edge and clears liveness; neither is a
+   * roster event. The only events it returns are the held nested frames of a
+   * subagent it names first.
    */
   private handleBackgroundTasksChanged(
-    message: Extract<SDKMessage, { type: "system"; subtype: "background_tasks_changed" }>,
-    _raw: RuntimeEventRaw
+    message: Extract<SDKMessage, { type: "system"; subtype: "background_tasks_changed" }>
   ): RuntimeEvent[] {
     const present = new Set<string>();
-    for (const task of message.tasks) {
+    if (!Array.isArray(message.tasks)) {
+      throw new TypeError("message.tasks is not iterable");
+    }
+    for (const listed of message.tasks) {
+      const task = shaped(listed, LISTED_TASK) as typeof listed;
       present.add(task.task_id);
       const existing = this.taskAgents.get(task.task_id);
       this.taskAgents.set(task.task_id, {
@@ -3662,7 +3622,7 @@ export class ClaudeNormalizer {
     if (changed) {
       this.options.onLiveTasksChanged?.(this.liveTaskIds);
     }
-    return [];
+    return this.flushPendingNested();
   }
 
   /**
@@ -3673,7 +3633,7 @@ export class ClaudeNormalizer {
    * agent has ended nothing else would ever settle one whose result never
    * came.
    */
-  private closeInFlightToolsOf(taskId: string, raw: RuntimeEventRaw): RuntimeEvent[] {
+  private closeInFlightToolsOf(taskId: string, raw?: RuntimeEventRaw): RuntimeEvent[] {
     const events: RuntimeEvent[] = [];
     for (const [index, tool] of [...this.inFlightTools.entries()]) {
       if (tool.agentId !== taskId) {
@@ -3725,7 +3685,7 @@ export class ClaudeNormalizer {
   private readonly nestedParentAliases = new Map<string, string>();
   /**
    * Nested frames whose owner is not known YET (the description arrives on a
-   * later `task_progress`), per parent id, in arrival order. Never released
+   * later `task_progress` or `background_tasks_changed`), per parent id, in arrival order. Never released
    * into the parent's timeline: an unattributed subagent frame reads as the
    * parent's own work, which is exactly the bug this exists for. Replayed the
    * moment the owner is known; dropped when the turn ends.
@@ -3806,10 +3766,7 @@ export class ClaudeNormalizer {
       const block = entry as Record<string, unknown>;
       if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
         const toolName = block.name;
-        const toolInput =
-          block.input !== null && typeof block.input === "object"
-            ? (block.input as Record<string, unknown>)
-            : {};
+        const toolInput = recordOrUndefined(block.input) ?? {};
         const itemType = classifyToolItemType(toolName, toolInput);
         const tool: ToolInFlight = {
           itemId: block.id,
@@ -3831,23 +3788,9 @@ export class ClaudeNormalizer {
         this.nestedToolSeq -= 1;
         this.inFlightTools.set(this.nestedToolSeq, tool);
         events.push({
-          ...this.base({
-            turnId: tool.turnId,
-            itemId: tool.itemId,
-            providerItemId: tool.itemId,
-            ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-            raw
-          }),
+          ...this.toolBase(tool, raw),
           type: "item.started",
-          payload: {
-            itemType: tool.itemType,
-            status: "inProgress",
-            title: tool.title,
-            ...(tool.detail !== undefined ? { detail: tool.detail } : {}),
-            ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
-            parentToolUseId,
-            data: { toolName: tool.toolName, input: toolInput }
-          }
+          payload: toolItemPayload(tool, "inProgress")
         });
       } else if (block.type === "text" && typeof block.text === "string" && block.text.trim().length > 0) {
         // The subagent's prose (its final answer, mostly): one settled message
@@ -3866,14 +3809,9 @@ export class ClaudeNormalizer {
         typeof block.thinking === "string" &&
         block.thinking.trim().length > 0
       ) {
-        // A subagent thinks on the parent's stream too, and its thinking is
-        // forwarded the same way its prose is — as a complete block on a
-        // nested `assistant` frame. Dropping it silently is how a drill-in
-        // came to show a roster row's tools with none of the reasoning that
-        // chose them (one live thread: 50 nested thinking blocks, 0
-        // persisted). Claude never returns the raw chain of thought, so this
-        // is the summary — the same stream kind the parent's `thinking_delta`
-        // uses, which is what makes it one reasoning row rather than two.
+        // Forwarded like its prose, as a complete block on a nested `assistant`
+        // frame. Claude never returns the raw chain of thought, so this is the
+        // summary: the stream kind the parent's `thinking_delta` uses.
         events.push(
           ...this.nestedMessageEvents({
             itemType: "reasoning",
@@ -3926,10 +3864,7 @@ export class ClaudeNormalizer {
     ];
   }
 
-  private agentIdForParentToolUse(parentToolUseId: string | undefined): string | undefined {
-    if (parentToolUseId === undefined) {
-      return undefined;
-    }
+  private agentIdForParentToolUse(parentToolUseId: string): string | undefined {
     for (const agent of this.taskAgents.values()) {
       if (agent.toolUseId === parentToolUseId) {
         return agent.taskId;
@@ -3964,9 +3899,10 @@ export class ClaudeNormalizer {
       if (!Array.isArray(rows)) {
         return false;
       }
+      const hadSteps = this.stepList.size > 0;
       this.stepList.clear();
       for (const entry of rows) {
-        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        if (!isRecord(entry)) {
           continue;
         }
         const row = entry as Record<string, unknown>;
@@ -3982,14 +3918,11 @@ export class ClaudeNormalizer {
           blockedBy: new Set(readStringArray(row.blockedBy))
         });
       }
-      return this.stepList.size > 0;
+      return hadSteps || this.stepList.size > 0;
     }
 
     if (tool.toolName === "TaskCreate") {
-      const task =
-        result?.task !== null && typeof result?.task === "object" && !Array.isArray(result.task)
-          ? (result.task as Record<string, unknown>)
-          : undefined;
+      const task = recordOrUndefined(result?.task);
       const id = trimmedString(task?.id) ?? trimmedString(result?.taskId);
       const subject = trimmedString(task?.subject) ?? trimmedString(tool.input.subject);
       if (id === undefined || subject === undefined) {
@@ -4012,6 +3945,13 @@ export class ClaudeNormalizer {
     const entry = this.stepList.get(taskId);
     if (!entry) {
       return false;
+    }
+    if (tool.input.status === "deleted") {
+      this.stepList.delete(taskId);
+      for (const other of this.stepList.values()) {
+        other.blockedBy.delete(taskId);
+      }
+      return true;
     }
     let changed = false;
     const subject = trimmedString(tool.input.subject);
@@ -4094,8 +4034,7 @@ export class ClaudeNormalizer {
     // limit is still THIS account's, and it stops that work as surely as a
     // turn's: the rejected windows are kept between turns (handed to the next
     // turn that opens, `beginTurn`) and the warning goes out with no turn id,
-    // so a workflow's failover sees it (workflows §5.4). Until 2026-09-28 a
-    // limit between turns raised nothing at all.
+    // so a workflow's failover sees it.
     const state = this.turnState ?? this.betweenTurnsRateLimits;
     const blocked = isRateLimitBlocking(info);
     const resetsAt = rateLimitResetsAtIso(info);
@@ -4139,13 +4078,13 @@ export class ClaudeNormalizer {
   }
 
   // -------------------------------------------------------------------------
-  // Goals (goals §6.1)
+  // Goals
   // -------------------------------------------------------------------------
 
   /**
-   * The `/goal` command's own output (goals §6.1.2): the `<synthetic>` frame
+   * The `/goal` command's own output: the `<synthetic>` frame
    * whose `local_command_run.command` is `goal`. Its text has already been
-   * rendered (§6.1.1); this is what it means for the goal. A refusal, and any
+   * rendered; this is what it means for the goal. A refusal, and any
    * other text, means nothing.
    */
   private goalCommandEvents(message: Extract<SDKMessage, { type: "assistant" }>): RuntimeEvent[] {
@@ -4245,7 +4184,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * The CLI's goal frames among the `user` messages (goals §6.1.3): a
+   * The CLI's goal frames among the `user` messages: a
    * main-thread, `isSynthetic`, plain-string body. `undefined` for anything
    * else — including another hook's Stop-hook feedback — which keeps the
    * ordinary handling. Neither frame is ever a conversation item: the
@@ -4309,7 +4248,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * `active_goal` (goals §6.1.6). Only a remote-mode CLI writes it, but it is
+   * `active_goal`. Only a remote-mode CLI writes it, but it is
    * the goal whenever it comes: a value moves the tracked goal (`checked` when
    * a new round brought a verdict), names a goal this session did not know
    * (`restored`), or — `null` — says the goal is gone, which only the
@@ -4365,7 +4304,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * What the CLI's transcript said after a turn ended (goals §6.1.4): a met,
+   * What the CLI's transcript said after a turn ended: a met,
    * impossible or error-cleared row of the running goal ends it, and — at a
    * turn end — a goal still running is `waiting-background` exactly while
    * background work was live when the turn ended, because the CLI skips the
@@ -4428,7 +4367,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * A resumed session's goal, against the fold's (goals §6.1.5). `--resume`
+   * A resumed session's goal, against the fold's. `--resume`
    * re-arms whatever the transcript's last `goal_status` row left running and
    * says nothing about it, so the comparison is the only news there will be:
    * a goal the CLI re-arms but the fold lacks is `restored`; the fold's goal
@@ -4502,7 +4441,7 @@ export class ClaudeNormalizer {
     }
   }
 
-  /** A throttled `progress`, once it is due (goals §6). */
+  /** A throttled `progress`, once it is due. */
   flushGoalProgress(): RuntimeEvent[] {
     return this.goalDecisionEvents(this.goals.flushProgress(), this.activeTurnId, {
       source: RAW_SDK_MESSAGE,
@@ -4512,7 +4451,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * The goal as this session ends (goals §6): the CLI's background work dies
+   * The goal as this session ends: the CLI's background work dies
    * with its process, so a `waiting-background` phase is dropped, and a
    * `progress` the throttle was holding goes out — both NOW, unthrottled,
    * because the flush timer goes with the session. The session's teardown
@@ -4569,10 +4508,6 @@ export class ClaudeNormalizer {
     if (input.source === "stdout") {
       const startsRun =
         input.change === "set" || input.change === "replaced" || input.change === "restored";
-      // Only real news moves the epoch: a frame that changed nothing (the
-      // same check-in again) must not void a read still owed — the turn-end
-      // re-read waiting for a verdict above all — and a progress the throttle
-      // holds back is not news until it goes out.
       if (startsRun || decision.kind === "emit") {
         this.goalEpochCount += 1;
       }
@@ -4610,7 +4545,7 @@ export class ClaudeNormalizer {
 
   /**
    * Fold an authoritative `Query.getContextUsage({detail:"summary"})` response
-   * into the meter (§7.6).
+   * into the meter.
    *
    * `turnId` is the turn the request was made FOR, captured at call time: the
    * control request is async, and attributing its answer to `activeTurnId`
@@ -4725,11 +4660,21 @@ export class ClaudeNormalizer {
 // Free functions
 // ---------------------------------------------------------------------------
 
+/** The payload of a call's `item.*` row: what the call is, its owner and its input. */
+function toolItemPayload(tool: ToolInFlight, status: RuntimeItemStatus) {
+  return {
+    itemType: tool.itemType,
+    status,
+    title: tool.title,
+    ...(tool.detail !== undefined ? { detail: tool.detail } : {}),
+    ...(tool.agentId !== undefined ? { agentId: tool.agentId } : {}),
+    ...(tool.parentToolUseId !== undefined ? { parentToolUseId: tool.parentToolUseId } : {}),
+    data: { toolName: tool.toolName, input: tool.input }
+  };
+}
+
 function readToolUseResult(message: SDKMessage): Record<string, unknown> | undefined {
-  const result = (message as { tool_use_result?: unknown }).tool_use_result;
-  return result !== null && typeof result === "object" && !Array.isArray(result)
-    ? (result as Record<string, unknown>)
-    : undefined;
+  return recordOrUndefined((message as { tool_use_result?: unknown }).tool_use_result);
 }
 
 /**
@@ -4797,7 +4742,7 @@ function extractPlanStepsFromTodoInput(
   input: Record<string, unknown>
 ): Array<{ step: string; status: "pending" | "inProgress" | "completed" }> | null {
   const todos = input.todos;
-  if (!Array.isArray(todos) || todos.length === 0) {
+  if (!Array.isArray(todos)) {
     return null;
   }
   return todos
@@ -4818,7 +4763,7 @@ function extractPlanStepsFromTodoInput(
 export function extractExitPlanModePlan(
   value: unknown
 ): { planMarkdown: string; planFilePath?: string } | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const record = value as Record<string, unknown>;
@@ -4857,8 +4802,8 @@ function mergeDeltaFrames(
     before.type !== "content_block_delta" ||
     after.type !== "content_block_delta" ||
     before.index !== after.index ||
-    before.delta === undefined ||
-    after.delta === undefined ||
+    !before.delta ||
+    !after.delta ||
     before.delta.type !== after.delta.type
   ) {
     return undefined;
@@ -4879,7 +4824,7 @@ function mergeDeltaFrames(
 const BACKGROUND_SHELL_TITLE = "Background shell";
 const BACKGROUND_SHELL_STOPPED_DETAIL = "stopped with the session";
 
-/** One line of the command, bounded — the row is fixed-height (§7.6). */
+/** One line of the command, bounded — the row is fixed-height. */
 function backgroundShellDetail(command: string | undefined): string | undefined {
   if (command === undefined) {
     return undefined;
@@ -4889,21 +4834,13 @@ function backgroundShellDetail(command: string | undefined): string | undefined 
     return undefined;
   }
   return firstLine.length > BACKGROUND_SHELL_DETAIL_MAX
-    ? `${firstLine.slice(0, BACKGROUND_SHELL_DETAIL_MAX - 1)}…`
+    ? `${headChars(firstLine, BACKGROUND_SHELL_DETAIL_MAX - 1)}…`
     : firstLine;
 }
 
 /** Task types that are watch loops or shells rather than agents. */
 function isBackgroundTaskType(taskType: string): boolean {
   return taskType === "local_bash" || taskType === "shell" || taskType.startsWith("monitor");
-}
-
-/**
- * A prompt as the provider wrote it — whitespace and all, never trimmed — or
- * `undefined` when it holds no text.
- */
-function verbatimPrompt(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
 function isAgentFlavoured(taskType: string | undefined, agentId: string | undefined): boolean {
@@ -4924,7 +4861,8 @@ const SDK_MESSAGE_NOISE_KEYS = new Set([
   "parent_tool_use_id"
 ]);
 
-function previewUnknownSdkContent(message: unknown): string | undefined {
+function previewUnknownSdkContent(received: unknown): string | undefined {
+  const message = asReceived(received);
   if (message === null || typeof message !== "object") {
     return undefined;
   }
@@ -4934,11 +4872,11 @@ function previewUnknownSdkContent(message: unknown): string | undefined {
   if (entries.length === 0) {
     return undefined;
   }
-  const preview = safeJson(Object.fromEntries(entries));
+  const preview = safeJson(scrubFrame(Object.fromEntries(entries)));
   if (preview === undefined) {
     return undefined;
   }
-  return preview.length > 200 ? `${preview.slice(0, 197)}...` : preview;
+  return preview.length > 200 ? `${headChars(preview, 197)}...` : preview;
 }
 
 function describeUnknownSdkMessage(kind: string, message: unknown): string {
@@ -4949,7 +4887,7 @@ function describeUnknownSdkMessage(kind: string, message: unknown): string {
 /**
  * The CLI reports repeated 529 overload failures as a **success**-subtype
  * result with `api_error_status: 529` and an empty error list; the status code
- * is the only structured failure signal (§4.5 "Traps").
+ * is the only structured failure signal.
  */
 function isOverloadedResult(result: SDKResultMessage): boolean {
   return result.subtype === "success" && result.api_error_status === 529;
@@ -4993,7 +4931,7 @@ function terminalResultError(reason: unknown, failureHint?: string): string | un
 /**
  * The CLI stamps user aborts explicitly. Interrupting mid-stream yields
  * `aborted_streaming` — which is what the interrupt capture actually recorded,
- * NOT the `aborted_tools` §4.5 predicts (fixtures README observation 13), so
+ * NOT the `aborted_tools` first expected (fixtures README observation 13), so
  * both are matched and neither alone is relied on.
  */
 function isInterruptedResult(result: SDKResultMessage): boolean {
@@ -5008,9 +4946,7 @@ function isInterruptedResult(result: SDKResultMessage): boolean {
   return (
     result.subtype === "error_during_execution" &&
     result.is_error === false &&
-    (errors.includes("request was aborted") ||
-      errors.includes("interrupted by user") ||
-      errors.includes("aborted"))
+    errors.includes("aborted")
   );
 }
 
@@ -5055,7 +4991,7 @@ function resultOutcome(
       : terminalError;
 
   // CLI diagnostic entries must never become the error banner: the interrupt
-  // result carries `[ede_diagnostic] …` and nothing else (§4.5).
+  // result carries `[ede_diagnostic] …` and nothing else.
   const listedErrors: unknown[] = Array.isArray((result as { errors?: unknown }).errors)
     ? ((result as { errors: unknown[] }).errors)
     : [];
@@ -5083,7 +5019,7 @@ function resultOutcome(
   };
 }
 
-/** The structured failure a warning or error carries (workflows §5.4). */
+/** The structured failure a warning or error carries. */
 interface ClaudeFailure {
   reason: RuntimeFailureReason;
   resetsAt?: string;
@@ -5103,7 +5039,7 @@ function failureFields(failure: ClaudeFailure | undefined): {
 }
 
 /**
- * Why a FAILED result failed, when it is an account's doing (workflows §5.4),
+ * Why a FAILED result failed, when it is an account's doing,
  * read off the same structured signals the failure hint is built from — never
  * off the message text. An auth failure wins: a refused login says nothing
  * about the account's limits. A usage limit is the turn's last assistant
@@ -5143,7 +5079,7 @@ function resultFailure(
   return undefined;
 }
 
-/** `class` decides retry vs surface vs re-auth (§4.2). */
+/** `class` decides retry vs surface vs re-auth. */
 function claudeErrorClass(result: SDKResultMessage): RuntimeErrorClass {
   const status = nonNegativeInt((result as { api_error_status?: unknown }).api_error_status);
   if (status === 401 || status === 403) {
@@ -5151,9 +5087,6 @@ function claudeErrorClass(result: SDKResultMessage): RuntimeErrorClass {
   }
   if (status === 400 || status === 404 || status === 422) {
     return "validation_error";
-  }
-  if (status !== undefined && status >= 500) {
-    return "provider_error";
   }
   return "provider_error";
 }

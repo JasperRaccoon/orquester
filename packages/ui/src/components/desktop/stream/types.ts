@@ -1,5 +1,5 @@
-// The seam between DesktopView and whatever renders a desktop's video and carries its input
-// (spec 2026-11-10 §4.1): `rfb-client.ts` (noVNC) and `voxl-client.ts` (voxl H.264) implement it.
+// The seam between DesktopView and whatever renders a desktop's video and carries its input:
+// `rfb-client.ts` (noVNC) and `voxl-client.ts` (voxl H.264) implement it.
 // Coordinates are display pixels; keys are X keysyms.
 
 import type { DesktopSize, DesktopVideoBackend } from "@orquester/api";
@@ -30,8 +30,6 @@ export type DesktopStreamState = "connecting" | "connected" | "disconnected";
 export interface DesktopStreamStats {
   /** Round-trip time of the last ping, in ms. */
   rttMs?: number;
-  fps?: number;
-  kbps?: number;
   /** The backend's current video quality level, when it adapts one (RFB: 0–9). */
   quality?: number;
 }
@@ -83,12 +81,6 @@ export interface DesktopStreamClient extends DesktopInputSink {
    */
   setNativeInput(enabled: boolean): void;
   focus(): void;
-  /** The element the video is drawn in (for coordinate mapping and overlays), once connected. */
-  surface(): HTMLElement | null;
-  /**
-   * Map a client (CSS) point inside the surface to display pixels, or `null` outside it. Overlays
-   * use {@link displayToClient} for the reverse.
-   */
-  clientToDisplay(clientX: number, clientY: number): { x: number; y: number } | null;
+  /** Map display pixels to a client (CSS) point as shown, local zoom included; null before there is a picture. */
   displayToClient(x: number, y: number): { x: number; y: number } | null;
 }

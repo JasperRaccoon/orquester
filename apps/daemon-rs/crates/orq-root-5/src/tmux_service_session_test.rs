@@ -14,7 +14,7 @@ async fn service_session_lives_outside_the_orq_namespace() {
     };
     tmux.new_service_session(sleeping("orqsvc-test", "60")).await.expect("a service session");
     assert!(tmux.has_service_session("orqsvc-test").await.expect("an answer"));
-    let sessions = tmux.list_sessions().await;
+    let sessions = tmux.list_sessions().await.expect("an answer");
     assert!(
         !sessions.iter().any(|session| session == "svc-test" || session.contains("orqsvc")),
         "list_sessions (the reaper's input) must not see the service session"

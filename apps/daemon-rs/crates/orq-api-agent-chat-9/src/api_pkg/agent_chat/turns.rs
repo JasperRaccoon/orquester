@@ -1,11 +1,11 @@
 //! Port of packages/api/src/agent-chat/turns.ts
 //!
-//! Turn order (spec §5.5).
+//! Turn order.
 //!
 //! A thread's turns are numbered by their POSITION among the turns that actually started: the fold's `turns` in order,
 //! skipping the rows that never got a provider turn id. That ordinal, not the checkpoint list, is the `turn_count` every
-//! rewind speaks in: `target_turn_count` is the number of turns kept, and a turn's own checkpoint is keyed by its ordinal
-//! (§5.4).
+//! rewind speaks in: `target_turn_count` is the number of turns
+//! kept, and a turn's own checkpoint is keyed by its ordinal.
 //!
 //! Both the host (the `/revert` command, the checkpoint numbering) and the client (the "rewind to here" affordance) derive it
 //! from here, so the two can never disagree on which turn a number names. The checkpoint list is sparse exactly where a rewind

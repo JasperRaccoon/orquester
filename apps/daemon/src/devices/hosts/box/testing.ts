@@ -5,14 +5,18 @@
  * call is logged in order. For tests only.
  */
 
+import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough, Readable, Writable } from "node:stream";
 
 import type { BoxDetachedProcInfo, BoxSysInfo } from "@orquester/api";
+import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 
 import type { BoxConnection, BoxExecOptions, BoxHostForward, BoxProcess } from "../../../boxes/contracts.ts";
 import { localSysInfo } from "../../../boxes/testing.ts";
 import { DEVICE_TOOL_VERSIONS, SIMSLIM_INSTALL_SCRIPT, SIMSLIM_RELEASE } from "../../../boxes/github/device-cache.ts";
+import type { DeviceToolchain } from "../../toolchain/index.ts";
+import { BoxDeviceHost, type BoxDeviceHostDeps } from "./host.ts";
 import { AGENT_DEVICE_START_SCRIPT, HUB_PROC_ID, INSTALL_TOOLS_SCRIPT, PROBE_SCRIPT } from "./remote.ts";
 import { FRAME_SIZE_SCRIPT } from "./simctl.ts";
 
@@ -65,7 +69,8 @@ export const FAKE_MAC_MEM_BYTES = 24 * 1024 ** 3;
 export const FAKE_SLIM_SIM_BYTES = 0.9 * 1024 ** 3;
 export const FAKE_STOCK_SIM_BYTES = 3.8 * 1024 ** 3;
 
-class FakeProcess extends EventEmitter implements BoxProcess {
+/** A box process of a fake box: it ends when told to ({@link FakeProcess.finish}) or when it is killed. */
+export class FakeProcess extends EventEmitter implements BoxProcess {
   readonly stdin = new Writable({ write: (_chunk, _encoding, done) => done() });
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
@@ -105,14 +110,10 @@ class FakeProcess extends EventEmitter implements BoxProcess {
 }
 
 export interface FakeMacBoxOptions {
-  boxId?: string;
-  home?: string;
   /** Tools already restored from the cache. */
   toolsInstalled?: boolean;
   vm?: boolean;
   nodeVersion?: string | null;
-  /** Successive screenshot sizes (bytes) `simctl io screenshot` answers; the last repeats. */
-  frames?: number[];
   /** simslim installs and runs (default: the Mac is "unsupported", simulators boot stock). */
   simslim?: boolean;
 }
@@ -146,7 +147,8 @@ export class FakeMacBox {
   /** Hold publication of the external hub state file for startup-wait scenarios. */
   hubStateReady: Promise<void> | null = null;
   connected = true;
-  frames: number[];
+  /** Successive screenshot sizes (bytes) `simctl io screenshot` answers; the last repeats. */
+  frames = [2_400_000];
   vm: boolean;
   nodeVersion: string | null;
   /** Make the next `simctl <verb>` (or `simslim <verb>`) fail. */
@@ -161,14 +163,17 @@ export class FakeMacBox {
   };
   /** Hold every `simslim on` until released (tests of preemption); null: answer at once. */
   holdSlim: Promise<void> | null = null;
+  /** Hold every `simctl bootstatus` until released; null: answer at once. */
+  holdBootStatus: Promise<void> | null = null;
+  /** Hold every signal to the hub process until released; null: it goes at once. */
+  holdHubSignal: Promise<void> | null = null;
   private readonly status = new EventEmitter();
   private nextPid = 5000;
   private nextUdid = 1;
   private readonly openForwards = new Set<number>();
 
   constructor(private readonly options: FakeMacBoxOptions = {}) {
-    this.sys = localSysInfo({ os: "darwin", arch: "arm64", home: options.home ?? "/Users/runner", user: "runner" });
-    this.frames = [...(options.frames ?? [2_400_000])];
+    this.sys = localSysInfo({ os: "darwin", arch: "arm64", home: "/Users/runner", user: "runner" });
     this.vm = options.vm ?? true;
     this.nodeVersion = options.nodeVersion === undefined ? "v22.11.0" : options.nodeVersion;
     if (options.toolsInstalled) this.installTools("/var/lib/orquester/devices/tools");
@@ -336,8 +341,12 @@ export class FakeMacBox {
       }
       if (options.command === "xcrun" && args[0] === "simctl") {
         box.log.push(`simctl ${args.slice(1).join(" ")}`);
-        const result = box.simctl(args.slice(1));
-        proc.finish(result.code, result.stdout ?? "", result.stderr ?? "");
+        const answer = () => {
+          const result = box.simctl(args.slice(1));
+          proc.finish(result.code, result.stdout ?? "", result.stderr ?? "");
+        };
+        if (args[1] === "bootstatus" && box.holdBootStatus) void box.holdBootStatus.then(() => (proc.killed ? undefined : answer()));
+        else answer();
         return proc;
       }
       if (args[0] === "-e" && args[1] === AGENT_DEVICE_START_SCRIPT) {
@@ -386,7 +395,7 @@ export class FakeMacBox {
         : [];
 
     const connection = {
-      boxId: box.options.boxId ?? "mac1",
+      boxId: "mac1",
       sys: box.sys,
       paths: { kind: "identity" as const },
       get connected() {
@@ -400,6 +409,7 @@ export class FakeMacBox {
           case "proc.list":
             return procs();
           case "proc.signal":
+            await box.holdHubSignal;
             box.log.push(`proc.signal ${String(params.signal)}`);
             if (box.hub?.running) box.hub.proc.kill(params.signal as NodeJS.Signals);
             return undefined;
@@ -498,4 +508,71 @@ export class FakeMacBox {
     }
     throw new TypeError("fetch failed: ECONNREFUSED");
   };
+}
+
+export function boxRecord(overrides: Partial<StoredBox> = {}): StoredBox {
+  return {
+    id: "mac1",
+    purpose: "device-host",
+    kind: "macos",
+    provider: "blacksmith",
+    region: "blacksmith",
+    size: "6vcpu",
+    sizeLabel: "6 vCPU M4 · 24 GB",
+    name: "orq-mac1",
+    hourlyUsd: 4.8,
+    createdAt: "2026-10-27T10:00:00.000Z",
+    readyAt: "2026-10-27T10:02:00.000Z",
+    deadlineAt: "2026-10-27T14:00:00.000Z",
+    state: "ready",
+    ...overrides
+  } as StoredBox;
+}
+
+/** A ready iPhone 17 Pro lease on the Mac `boxRecord` describes. */
+export function lease(id: string, deviceId: string | null): StoredDeviceLease {
+  return {
+    id,
+    threadId: "t1",
+    hostId: "box:mac1",
+    deviceId,
+    platform: "ios",
+    profile: "iphone-17-pro",
+    name: "iPhone 17 Pro",
+    osVersion: "iOS 27.0",
+    state: "ready",
+    controller: "agent",
+    openedBy: "agent",
+    createdAt: "2026-10-27T10:05:00.000Z",
+    lastUsedAt: "2026-10-27T10:05:00.000Z"
+  };
+}
+
+export async function until(check: () => boolean, what: string): Promise<void> {
+  for (let tries = 0; tries < 500; tries += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+/** A `BoxDeviceHost` of `box`; the agent-device CLI "installed" on this machine is `localCli`. */
+export function boxDeviceHost(
+  setup: { box: FakeMacBox; appDir: string; localCli: string } & Pick<BoxDeviceHostDeps, "settings" | "activeLeases">,
+  overrides: Partial<BoxDeviceHostDeps> = {}
+): BoxDeviceHost {
+  const { box, localCli, ...deps } = setup;
+  const connection = box.connection();
+  return new BoxDeviceHost({
+    boxId: "mac1",
+    kind: "box",
+    label: "Mac host (Blacksmith, 6 vCPU M4)",
+    toolchain: { toolBin: () => localCli } as unknown as DeviceToolchain,
+    record: () => boxRecord(),
+    connection: () => connection,
+    logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    fetch: box.fetch,
+    ...deps,
+    ...overrides
+  });
 }

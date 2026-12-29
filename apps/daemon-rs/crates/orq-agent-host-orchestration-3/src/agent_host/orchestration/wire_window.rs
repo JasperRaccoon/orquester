@@ -7,7 +7,7 @@
 //! on a long thread, which a lossy mobile link restarts from zero every time it drops. The window a client paints first needs only the latest turns;
 //! the rest is already reachable as history pages, which are blocks of the LOG ending below a cursor (`plan_history_block`). So the frame keeps the
 //! newest turns whole and drops, of the settled turns before them, exactly the rows a history page serves and nothing the client derives live state
-//! from. The fold, `state.json`, the fold snapshot and the log are untouched: this is a read-time projection, like the §5.6 slimming it runs after.
+//! from. The fold, `state.json`, the fold snapshot and the log are untouched: this is a read-time projection, like the slimming it runs after.
 //!
 //! Two halves, both pure:
 //! - [`wire_window_cut`] picks the oldest turn the frame keeps whole: the newest [`WIRE_WINDOW_MAX_TURNS`] started turns, fewer once their rows pass
@@ -25,7 +25,7 @@
 //!   - every row of a call or a background task still open (`open_work_of`);
 //!   - the newest parent row of each activity kind and the newest parent message of each role: whatever "latest of" reading a surface makes (the plan
 //!     checklist, the context meter) answers what it answered. Not where a row is only read beside another the trim may drop: request rows go by the
-//!     rule above, a plan's deltas only with their plan, and the newest plan proposal only while no later prompt implemented it (a kept plan whose
+//!     rule above, a plan's deltas like any row, and the newest plan proposal only while no later prompt implemented it (a kept plan whose
 //!     implementing prompt went would read as not implemented, and the composer would offer it again);
 //!   - a call is dropped whole or kept whole: one kept row keeps all of its.
 //!
@@ -34,7 +34,7 @@
 use indexmap::IndexSet;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     CALL_CLOSER_KINDS, CALL_OPENER_KINDS, REQUEST_ACTIVITY_KINDS, StartedTurn, ThreadActivityItem, ThreadItem, ThreadMessageRole, Turn,
-    is_agent_owned_activity, is_compaction_activity, is_plan_implementation_message, open_work_of, started_turns,
+    is_agent_owned_activity, is_compaction_activity, is_plan_implementation_message, non_blank, open_work_of, started_turns,
 };
 use rt::{json, str16};
 use std::collections::{HashMap, HashSet};
@@ -143,7 +143,7 @@ pub fn trim_to_wire_window(
     let resolved: HashSet<&str> =
         activities.iter().filter(|activity| activity.activity_kind.ends_with(".resolved")).filter_map(|activity| request_id_of(activity)).collect();
     // The newest parent row of each kind and the newest parent message of each role, but never a request row (the rule above decides those as a pair: a
-    // lone `*.requested` would reopen as pending on the client) nor a plan's streamed delta (it is read only with its plan, below).
+    // lone `*.requested` would reopen as pending on the client) nor a proposal still streaming (the client draws only a completed one).
     let mut newest: HashSet<RowId> = HashSet::new();
     let mut newest_plan = None;
     let (mut seen_kinds, mut seen_roles) = (HashSet::new(), HashSet::new());
@@ -169,9 +169,7 @@ pub fn trim_to_wire_window(
             newest.insert(row_id(item));
         }
     }
-    // The newest plan proposal is kept only while nothing implemented it: the client retires a plan by the first later prompt that implements it, which a
-    // trimmed turn takes with it, and a kept plan without it would offer "Implement" again. Implemented, it goes with its turn like any row; the composer
-    // then offers nothing, as it does for an implemented plan. A plan that streamed its text keeps its turn's deltas, which hold it.
+    // An implemented plan goes with its turn (module doc).
     if let Some(plan) = newest_plan {
         let implemented = items.iter().any(|other| {
             !owned_by_agent(other)
@@ -183,8 +181,6 @@ pub fn trim_to_wire_window(
         });
         if implemented {
             newest.remove(&activity_id(plan));
-        } else if json::get_str(&plan.payload, &["planMarkdown"]).is_none() {
-            newest.extend(activities.iter().filter(|delta| delta.activity_kind == PLAN_DELTA_KIND && delta.turn_id == plan.turn_id).map(activity_id));
         }
     }
     let is_protected = |item: &ThreadItem| {
@@ -245,7 +241,7 @@ fn activity_id(activity: &Rc<ThreadActivityItem>) -> RowId {
 }
 
 fn id_in<'a>(activity: &'a ThreadActivityItem, key: &str) -> Option<&'a str> {
-    json::get_str(&activity.payload, &[key]).filter(|id| !str16::trim(id).is_empty())
+    non_blank(json::get_str(&activity.payload, &[key]))
 }
 
 fn request_id_of(activity: &ThreadActivityItem) -> Option<&str> {

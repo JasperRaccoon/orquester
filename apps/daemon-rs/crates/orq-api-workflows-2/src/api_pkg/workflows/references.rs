@@ -63,7 +63,7 @@ pub fn saved_prompt_ids_of<'a>(nodes: impl IntoIterator<Item = &'a WorkflowNode>
     ids
 }
 
-/// THE rule for "a workflow uses an Agent Profile" (spec 2026-10-18 §5.5; one source for the reference index and the profile
+/// THE rule for "a workflow uses an Agent Profile" (one source for the reference index and the profile
 /// delete guard): an agent block (a disabled one too) whose `config.profileId` names one. The id, or `None` for any other block.
 pub fn session_profile_id_of_node(node: &WorkflowNode) -> Option<&str> {
     match &node.config {

@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/orchestration/goals.test.ts
 //!
-//! The host's side of provider-native goals (goals spec §4.7, §5):
+//! The host's side of provider-native goals:
 //!
-//! - Codex's `/goal …` is parsed by the host and run as a goal command: the user's message is committed and NO turn is started (§5.1);
-//! - every `start_session` carries the fold's goal, and an account switch carries the goal itself across homes (§5.3);
-//! - the host summary names the unfinished goal and whether the provider keeps starting turns for it (§4.7);
-//! - the turn watchdog waits an hour, not ten minutes, while a goal is active (§5.2).
+//! - Codex's `/goal …` is parsed by the host and run as a goal command: the user's message is committed and NO turn is started;
+//! - every `start_session` carries the fold's goal, and an account switch carries the goal itself across homes;
+//! - the host summary names the unfinished goal and whether the provider keeps starting turns for it;
+//! - the turn watchdog waits an hour, not ten minutes, while a goal is active.
 //!
 //! Fake adapters only: the Codex adapter's own `goal_command` is exercised against its mock app-server beside that adapter.
 use crate::common::*;
@@ -35,7 +35,7 @@ fn rows(host: &TestHost, kind: &str) -> Vec<Rc<ThreadActivityItem>> {
     activities(host, THREAD).into_iter().filter(|row| row.activity_kind == kind).collect()
 }
 fn turn_starts(host: &TestHost, thread_id: &str) -> usize {
-    log(host, thread_id).iter().filter(|event| event.type_name() == "thread.turn-start-requested").count()
+    host.store.log(thread_id).iter().filter(|event| event.type_name() == "thread.turn-start-requested").count()
 }
 /// A Codex thread on account acc1.
 fn on_acc1() -> TestThreadInput {
@@ -52,11 +52,11 @@ fn starts(host: &TestHost) -> usize {
     calls(host, ScriptedCallKind::StartSession).len()
 }
 
-// §5.1: Codex's `/goal` is a host command
+// Codex's `/goal` is a host command
 
 /// "never answers a pending message-mode question: the /goal passes the card, which stays pending"
 ///
-/// Merge ruling (2026-09-27): only text the provider receives can answer an async question; a host-run `/goal` reaches no provider turn, so the card it
+/// Only text the provider receives can answer an async question; a host-run `/goal` reaches no provider turn, so the card it
 /// was let past stays open for a later message.
 #[rt::test(paused)]
 async fn a_goal_command_never_answers_a_pending_message_mode_question() {
@@ -69,7 +69,7 @@ async fn a_goal_command_never_answers_a_pending_message_mode_question() {
             "questions": [{ "id": "branch", "header": "Branch", "question": "Which branch?", "options": [] }],
         },
     });
-    activity(&host, THREAD, question).await;
+    push_activity(&host, THREAD, question).await;
     let pending = async || snapshot(&host, THREAD).await.pending.user_inputs.iter().map(|entry| entry.request_id.clone()).collect::<Vec<_>>();
     assert_eq!(pending().await, ["async-1"], "the premise: an async question is open");
 
@@ -112,7 +112,7 @@ async fn ensures_the_provider_session_first_exactly_as_a_turn_does() {
     let order = call_order(&host.adapter, &[ScriptedCallKind::StartSession, ScriptedCallKind::GoalCommand]);
     assert_eq!(order, ["startSession", "goalCommand:pause"], "a thread with no live session gets one before the command");
 
-    // The child dies: the next goal command recovers it from the cursor, like lazy recovery on a turn (§4.1).
+    // The child dies: the next goal command recovers it from the cursor, like lazy recovery on a turn.
     say(&host, THREAD, "go").await;
     host.adapter.stop_session(THREAD, StopSessionOptions::default()).await.unwrap();
     say(&host, THREAD, "/goal resume").await;
@@ -194,12 +194,12 @@ async fn a_session_that_cannot_start_fails_the_goal_command_as_a_row_too() {
     host.stop().await.unwrap();
 }
 
-/// "a malformed goal command is refused BEFORE anything is committed (R2-7)"
+/// "a malformed goal command is refused BEFORE anything is committed "
 #[rt::test(paused)]
 async fn a_malformed_goal_command_is_refused_before_anything_is_committed() {
     let host = codex_host();
     host.create_thread(on("codex")).await.unwrap();
-    let before = log(&host, THREAD).len();
+    let before = host.store.log(THREAD).len();
     let invalid = |error: AgentChatCommandError| assert_eq!((error.code, error.status()), (AgentChatErrorCode::InvalidCommand, 400));
     let file = json!([{ "type": "file", "id": "att-1", "name": "notes.txt", "sizeBytes": 3 }]);
     for mut body in [
@@ -213,7 +213,7 @@ async fn a_malformed_goal_command_is_refused_before_anything_is_committed() {
         invalid(refusal(command(&host, THREAD, "turn", json!({ "commandId": body["commandId"], "input": "/goal" })).await));
     }
     host.settle().await.unwrap();
-    assert_eq!(log(&host, THREAD).len(), before, "no bubble for a command that never ran");
+    assert_eq!(host.store.log(THREAD).len(), before, "no bubble for a command that never ran");
     assert!(calls(&host, ScriptedCallKind::GoalCommand).is_empty());
     assert_eq!(starts(&host), 0);
     host.stop().await.unwrap();
@@ -221,7 +221,7 @@ async fn a_malformed_goal_command_is_refused_before_anything_is_committed() {
 
 /// "a provider-command adapter, or one with no goals, gets /goal as an ordinary turn"
 ///
-/// Claude and Grok parse `/goal` in their own CLI; OpenCode has no goal surface at all (goals §2). None of them is the host's to parse, not even text
+/// Claude and Grok parse `/goal` in their own CLI; OpenCode has no goal surface at all. None of them is the host's to parse, not even text
 /// the host parser would refuse.
 #[rt::test(paused)]
 async fn a_provider_command_adapter_or_one_with_no_goals_gets_goal_as_an_ordinary_turn() {
@@ -248,7 +248,7 @@ async fn an_adapter_that_advertises_host_goals_without_goal_command_fails_as_a_r
     host.stop().await.unwrap();
 }
 
-// §5.3: every session start carries the fold's goal
+// every session start carries the fold's goal
 
 /// "knownGoal is the fold's goal without its row stamp, on every start"
 #[rt::test(paused)]
@@ -263,7 +263,7 @@ async fn known_goal_is_the_folds_goal_without_its_row_stamp_on_every_start() {
     push_goal(&host, THREAD, json!({ "goal": goal, "change": "checked" })).await;
     // A permission-mode change is refused while the turn runs: end it first.
     complete_turn(&host, THREAD).await;
-    // A restart for another reason (§3.4): the goal is known, not carried.
+    // A restart for another reason: the goal is known, not carried.
     run(&host, THREAD, "mode", json!({ "runtimeMode": "full-access" })).await;
     assert_eq!(starts(&host), 2);
     assert_eq!(known_goal(&host), goal);
@@ -283,7 +283,7 @@ async fn a_finished_goal_is_still_handed_over_as_known() {
     host.stop().await.unwrap();
 }
 
-/// A Codex thread with an unfinished goal and an idle session. Paused: an ACTIVE goal continues by itself and blocks the switch (§5.5); a paused,
+/// A Codex thread with an unfinished goal and an idle session. Paused: an ACTIVE goal continues by itself and blocks the switch; a paused,
 /// blocked or limited one is exactly what a switch carries across.
 async fn idle_codex_thread_with_a_goal() -> TestHost {
     let host = codex_host();
@@ -303,7 +303,7 @@ async fn switch(host: &TestHost) {
 
 /// "an account-switch restart carries the goal into the new home"
 ///
-/// Codex keeps goals in the thread's CODEX_HOME, which a managed account home does not share: without the carry the goal is lost (goals §3.2).
+/// Codex keeps goals in the thread's CODEX_HOME, which a managed account home does not share: without the carry the goal is lost.
 #[rt::test(paused)]
 async fn an_account_switch_restart_carries_the_goal_into_the_new_home() {
     let host = idle_codex_thread_with_a_goal().await;
@@ -341,7 +341,7 @@ async fn a_lazy_restart_in_the_same_home_carries_nothing() {
     host.stop().await.unwrap();
 }
 
-// §4.7: the summary names the unfinished goal
+// the summary names the unfinished goal
 
 /// `summary.goal === null`: said, not left out.
 #[track_caller]
@@ -393,7 +393,7 @@ async fn without_a_live_session_it_is_not_continuing() {
     host.stop().await.unwrap();
 }
 
-/// "a continuing goal is never background work and never an active turn (§4.7)"
+/// "a continuing goal is never background work and never an active turn "
 ///
 /// A Codex goal survives a drain-restart (the resume continues it), so it must not hold a deploy's handover open.
 #[rt::test(paused)]
@@ -410,7 +410,7 @@ async fn a_continuing_goal_is_never_background_work_and_never_an_active_turn() {
     host.stop().await.unwrap();
 }
 
-// Fix round 1: review findings on the host paths
+// Watching a goal's turns, compaction and errors
 
 /// A runtime event as the adapter's stream delivers it. `fields` over the envelope.
 fn emitted(host: &TestHost, r#type: &str, fields: Value) -> RuntimeEvent {
@@ -439,7 +439,7 @@ fn interrupts(host: &TestHost) -> Vec<Value> {
     calls(host, ScriptedCallKind::InterruptTurn)
 }
 
-/// "finding 2: a turn Codex starts by itself for a host /goal is watched, and cancelled on silence"
+/// "a turn Codex starts by itself for a host /goal is watched, and cancelled on silence"
 ///
 /// No `/turn` ever ran here, so nothing armed the watchdog explicitly: the provider-initiated turn itself must.
 #[rt::test(paused)]
@@ -463,7 +463,7 @@ async fn a_turn_codex_starts_by_itself_for_a_host_goal_is_watched_and_cancelled_
     host.stop().await.unwrap();
 }
 
-/// "finding 2: a replayed turn.started never arms one"
+/// "a replayed turn.started never arms one"
 #[rt::test(paused)]
 async fn a_replayed_turn_started_never_arms_one() {
     let host = codex_host();
@@ -481,7 +481,7 @@ async fn a_replayed_turn_started_never_arms_one() {
     host.stop().await.unwrap();
 }
 
-/// "finding 3: a goal that ends mid-turn gives the silence the normal window, not the hour"
+/// "a goal that ends mid-turn gives the silence the normal window, not the hour"
 ///
 /// The goal row is folded AFTER the watchdog observed its event, so the timer that event armed read the goal as still active.
 #[rt::test(paused)]
@@ -506,7 +506,7 @@ async fn a_goal_that_ends_mid_turn_gives_the_silence_the_normal_window() {
     host.stop().await.unwrap();
 }
 
-/// "finding 5: a goal command waits for a compaction — refused before anything is committed"
+/// "a goal command waits for a compaction — refused before anything is committed"
 #[rt::test(paused)]
 async fn a_goal_command_waits_for_a_compaction() {
     let host = codex_host();
@@ -518,9 +518,9 @@ async fn a_goal_command_waits_for_a_compaction() {
     immediate().await;
 
     let refuse = async |input: &str| {
-        let before = log(&host, THREAD).len();
+        let before = host.store.log(THREAD).len();
         assert_eq!(refused(command(&host, THREAD, "turn", json!({ "input": input })).await), "INVALID_COMMAND");
-        assert_eq!(log(&host, THREAD).len(), before, "no bubble for a command that did not run");
+        assert_eq!(host.store.log(THREAD).len(), before, "no bubble for a command that did not run");
     };
     refuse("/goal pause").await;
 
@@ -543,7 +543,7 @@ async fn a_goal_command_waits_for_a_compaction() {
     host.stop().await.unwrap();
 }
 
-/// "finding 8: a live session whose head says error is not continuing"
+/// "a live session whose head says error is not continuing"
 #[rt::test(paused)]
 async fn a_live_session_whose_head_says_error_is_not_continuing() {
     let host = codex_host();
@@ -557,14 +557,14 @@ async fn a_live_session_whose_head_says_error_is_not_continuing() {
     host.stop().await.unwrap();
 }
 
-// Finding 9: Stop on a continuing goal pauses it before any card is cancelled
+// Stop on a continuing goal pauses it before any card is cancelled
 
 async fn running_goal_with_a_card(goal_command: Option<ScriptedGoalCommand>) -> TestHost {
     let host = codex_with(goal_command, TestHostOptions::default());
     host.create_thread(on("codex")).await.unwrap();
     say(&host, THREAD, "go").await;
     push_goal(&host, THREAD, goal_set("active", "set")).await;
-    open_approval(&host, THREAD, "req-1").await;
+    open_approval(&host, "req-1", THREAD).await;
     host
 }
 const AROUND_A_STOP: [ScriptedCallKind; 3] = [ScriptedCallKind::GoalCommand, ScriptedCallKind::RespondToApproval, ScriptedCallKind::InterruptTurn];
@@ -641,7 +641,7 @@ async fn no_pause_for_a_goal_that_is_not_continuing_or_an_adapter_without_goal_c
     other.stop().await.unwrap();
 }
 
-// §5.5: a continuing goal survives host restarts and account switches
+// a continuing goal survives host restarts and account switches
 
 /// A Codex thread between two of its goal turns: live session, cursor, active goal.
 async fn continuing_goal_thread(options: TestHostOptions) -> TestHost {
@@ -659,7 +659,7 @@ async fn mark(host: &TestHost) -> Vec<String> {
     host.orchestrator.mark_threads_for_continuation().await.unwrap()
 }
 fn marked(host: &TestHost) -> bool {
-    head(host, THREAD).resume_goal_after_restart
+    host.store.head(THREAD).resume_goal_after_restart
 }
 
 /// "goes ahead for an active goal whose session is stopped — nothing continues it, and the goal is carried"
@@ -671,7 +671,7 @@ async fn the_switch_goes_ahead_for_an_active_goal_whose_session_is_stopped() {
     let host = continuing_goal_thread(Default::default()).await;
     run(&host, THREAD, "session/stop", json!({})).await;
     switch(&host).await;
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     say(&host, THREAD, "again").await;
     assert_eq!(carry_goal(&host), Some(json!(true)));
     assert_eq!(known_goal(&host), known("active"));
@@ -680,14 +680,14 @@ async fn the_switch_goes_ahead_for_an_active_goal_whose_session_is_stopped() {
 
 /// "goes ahead for an active goal on an errored session"
 ///
-/// A stale login is exactly when the user wants another account, and the switch starts nothing, so §6.2's "409 for any command in error" carve-out
+/// A stale login is exactly when the user wants another account, and the switch starts nothing, so the "409 for any command in error" carve-out
 /// covers it the way `/session/stop` and `/revert` are covered.
 #[rt::test(paused)]
 async fn the_switch_goes_ahead_for_an_active_goal_on_an_errored_session() {
     let host = continuing_goal_thread(Default::default()).await;
     session_set(&host, THREAD, json!({ "status": "error", "activeTurnId": null, "lastError": "boom" })).await;
     set_identity(&host, THREAD, to_acc2()).await.unwrap();
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     host.stop().await.unwrap();
 }
 
@@ -700,7 +700,7 @@ async fn the_switch_is_never_refused_for_a_goal_the_provider_does_not_continue_b
     complete_turn(&host, THREAD).await;
     push_goal(&host, THREAD, goal_set("active", "set")).await;
     set_identity(&host, THREAD, to_acc2()).await.unwrap();
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     host.stop().await.unwrap();
 }
 
@@ -710,7 +710,7 @@ async fn the_handover_marks_a_continuing_goal_without_the_projects_continuation_
     let host = continuing_goal_thread(Default::default()).await;
     assert_eq!(mark(&host).await, [THREAD]);
     assert!(marked(&host));
-    assert!(head(&host, THREAD).continue_after_restart.is_none(), "no turn was running to continue");
+    assert!(host.store.head(THREAD).continue_after_restart.is_none(), "no turn was running to continue");
     host.stop().await.unwrap();
 }
 
@@ -721,7 +721,7 @@ async fn with_the_opt_in_and_a_turn_running_both_markers_are_written() {
     say(&host, THREAD, "more").await;
     assert_eq!(mark(&host).await, [THREAD]);
     assert!(marked(&host));
-    assert_eq!(to_value(&head(&host, THREAD))["continueAfterRestart"]["turnId"], "turn-2");
+    assert_eq!(to_value(&host.store.head(THREAD))["continueAfterRestart"]["turnId"], "turn-2");
     host.stop().await.unwrap();
 }
 
@@ -785,16 +785,12 @@ async fn handover(options: TestHostOptions) -> TestHost {
     first.stop().await.unwrap();
     next_on(&first, options)
 }
-async fn boot(host: &TestHost) {
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
-}
 
 /// "resumes the goal's session WITHOUT a turn, then clears the marker"
 #[rt::test(paused)]
 async fn the_next_boot_resumes_the_goals_session_without_a_turn_then_clears_the_marker() {
     let next = handover(Default::default()).await;
-    boot(&next).await;
+    next.boot().await;
     let starts = calls(&next, ScriptedCallKind::StartSession);
     assert_eq!(starts.len(), 1, "the session is back");
     assert_eq!(starts[0]["resumeCursor"], json!({ "cursor": "turn-1" }), "the same conversation");
@@ -810,7 +806,7 @@ async fn the_next_boot_resumes_the_goals_session_without_a_turn_then_clears_the_
 async fn a_resume_that_fails_clears_the_marker_and_stops_continuing() {
     let next = handover(Default::default()).await;
     next.adapter.fail_next(ScriptedFailure::StartSession, Error::new("codex is gone"));
-    boot(&next).await;
+    next.boot().await;
     next.settle().await.unwrap();
     assert_eq!(starts(&next), 1, "one attempt, no loop");
     assert!(!marked(&next));
@@ -822,7 +818,7 @@ async fn a_resume_that_fails_clears_the_marker_and_stops_continuing() {
 #[rt::test(paused)]
 async fn a_closed_tabs_goal_is_not_resumed() {
     let next = handover(TestHostOptions { is_thread_closed: Some(Rc::new(|_| true)), ..Default::default() }).await;
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(starts(&next), 0, "no provider child for a tab nobody has");
     assert!(!marked(&next));
     next.stop().await.unwrap();
@@ -834,7 +830,7 @@ async fn an_unmarked_boot_resumes_nothing() {
     let first = continuing_goal_thread(Default::default()).await;
     first.stop().await.unwrap();
     let next = next_on(&first, Default::default());
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(starts(&next), 0);
     snapshot(&next, THREAD).await;
     assert_eq!(continuing(&next, THREAD), Some(false));
@@ -846,13 +842,13 @@ async fn an_unmarked_boot_resumes_nothing() {
 async fn the_users_own_stop_before_the_resume_wins_over_the_marker() {
     let next = handover(Default::default()).await;
     run(&next, THREAD, "session/stop", json!({})).await;
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(starts(&next), 0);
     assert!(!marked(&next));
     next.stop().await.unwrap();
 }
 
-// Fix round 2: a Stop that arrives after its turn ended, on a continuing goal
+// a Stop that arrives after its turn ended, on a continuing goal
 
 async fn running_turn(host: &TestHost, turn_id: &str) {
     session_set(host, THREAD, json!({ "status": "running", "activeTurnId": turn_id })).await;
@@ -863,8 +859,8 @@ async fn ready(host: &TestHost) {
 async fn interrupt(host: &TestHost, turn_id: &str) {
     run(host, THREAD, "interrupt", json!({ "turnId": turn_id })).await;
 }
-/// The user's own turn ended, the goal continues: the Stop the client aimed at that turn arrives after it, so the staleness guard used to drop it, and
-/// Codex's next goal turn kept running.
+/// The user's own turn ended and the goal continues: a Stop the client aimed at that turn arrives late, but must still stop the goal and the turn Codex
+/// started for it.
 async fn continuing_after_user_turn(status: &str, change: &str) -> TestHost {
     let host = codex_host();
     host.create_thread(on("codex")).await.unwrap();
@@ -880,7 +876,7 @@ async fn a_late_stop_pauses_and_interrupts_a_provider_started_turn() {
     let host = continuing_after_user_turn("active", "set").await;
     // Codex started its next goal turn by itself: no user message behind it.
     running_turn(&host, "codex-goal-2").await;
-    open_approval(&host, THREAD, "req-1").await;
+    open_approval(&host, "req-1", THREAD).await;
     interrupt(&host, "turn-1").await;
     assert_eq!(stop_order(&host), ["goalCommand:pause", "respondToApproval", "interruptTurn:codex-goal-2"]);
     host.stop().await.unwrap();
@@ -891,7 +887,7 @@ async fn a_late_stop_pauses_and_interrupts_a_provider_started_turn() {
 async fn a_late_stop_only_pauses_under_a_turn_the_user_started() {
     let host = continuing_after_user_turn("active", "set").await;
     say(&host, THREAD, "and this").await;
-    open_approval(&host, THREAD, "req-1").await;
+    open_approval(&host, "req-1", THREAD).await;
     interrupt(&host, "turn-1").await;
     assert_eq!(stop_order(&host), ["goalCommand:pause"], "the user's new turn runs on");
     host.stop().await.unwrap();
@@ -924,7 +920,7 @@ async fn without_a_continuing_goal_a_late_stop_behaves_exactly_as_before() {
     idle.stop().await.unwrap();
 }
 
-// Fix round 2: the boot resume
+// the boot resume
 
 /// A Codex thread whose goal was continuing when the previous host handed over; the next host. `mid_turn`: a goal turn Codex started is running when the
 /// host is stopped.
@@ -938,7 +934,7 @@ async fn marked_handover(mid_turn: bool) -> TestHost {
     next_on(&first, Default::default())
 }
 
-/// "item 2: a stop that lands while the resume is starting keeps the mark and stops the new child"
+/// "a stop that lands while the resume is starting keeps the mark and stops the new child"
 #[rt::test(paused)]
 async fn a_stop_that_lands_while_the_resume_is_starting_keeps_the_mark_and_stops_the_new_child() {
     let next = marked_handover(false).await;
@@ -953,7 +949,7 @@ async fn a_stop_that_lands_while_the_resume_is_starting_keeps_the_mark_and_stops
     assert!(marked(&next), "the mark is kept for the host after this one");
 }
 
-/// "item 2: a handover that begins before the resume reaches the provider starts nothing, and keeps the mark"
+/// "a handover that begins before the resume reaches the provider starts nothing, and keeps the mark"
 #[rt::test(paused)]
 async fn a_handover_that_begins_before_the_resume_reaches_the_provider_starts_nothing() {
     let next = marked_handover(false).await;
@@ -967,7 +963,7 @@ async fn a_handover_that_begins_before_the_resume_reaches_the_provider_starts_no
     assert!(marked(&next), "and still after the stop");
 }
 
-/// "item 2: a handover that begins while the resume is still loading the thread starts nothing"
+/// "a handover that begins while the resume is still loading the thread starts nothing"
 #[rt::test(paused)]
 async fn a_handover_that_begins_while_the_resume_is_still_loading_the_thread_starts_nothing() {
     let next = marked_handover(false).await;
@@ -991,7 +987,7 @@ async fn a_handover_that_begins_while_the_resume_is_still_loading_the_thread_sta
     next.stop().await.unwrap();
 }
 
-/// "item 2: a start the stop tears down is not a failed resume — the mark is kept"
+/// "a start the stop tears down is not a failed resume — the mark is kept"
 #[rt::test(paused)]
 async fn a_start_the_stop_tears_down_is_not_a_failed_resume() {
     let next = marked_handover(false).await;
@@ -1012,19 +1008,19 @@ async fn a_start_the_stop_tears_down_is_not_a_failed_resume() {
     assert!(marked(&next));
 }
 
-/// "item 3: a thread that cannot be loaded has its disk mark cleared without starting a session"
+/// "a thread that cannot be loaded has its disk mark cleared without starting a session"
 #[rt::test(paused)]
 async fn a_thread_that_cannot_be_loaded_has_its_disk_mark_cleared() {
     let next = marked_handover(false).await;
     next.store.overrides.read_events_from.set(Rc::new(|_, _| Promise::resolved(Err(Error::new("the log is unreadable")))));
-    boot(&next).await;
+    next.boot().await;
     next.settle().await.unwrap();
     assert_eq!(starts(&next), 0);
     assert!(!marked(&next));
     next.stop().await.unwrap();
 }
 
-/// "item 4: a goal turn killed mid-flight keeps `continuing` through the error settle until the resume"
+/// "a goal turn killed mid-flight keeps `continuing` through the error settle until the resume"
 ///
 /// A manual stop mid-turn, no continuation opt-in: the reconcile settles the orphaned turn as an error, but the goal's resume is still owed.
 #[rt::test(paused)]
@@ -1046,31 +1042,31 @@ async fn a_goal_turn_killed_mid_flight_keeps_continuing_until_the_resume() {
     next.stop().await.unwrap();
 }
 
-/// "item 4: once the resume has failed, an error is an error again"
+/// "once the resume has failed, an error is an error again"
 #[rt::test(paused)]
 async fn once_the_resume_has_failed_an_error_is_an_error_again() {
     let next = marked_handover(true).await;
     next.adapter.fail_next(ScriptedFailure::StartSession, Error::new("codex is gone"));
-    boot(&next).await;
+    next.boot().await;
     let summary = summary(&next, THREAD);
     assert_eq!(summary["chatSessionStatus"], "error");
     assert_eq!(summary["goal"]["continuing"], false, "no pending mark: the goal masks nothing");
     next.stop().await.unwrap();
 }
 
-// Final fix wave: `continuing`, the switch, Stop at a boundary, the model, /compact
+// `continuing`, the switch, Stop at a boundary, the model, /compact
 
-/// "item 2: `continuing` lasts the grace past the last turn settling, and flips on read with no event"
+/// "`continuing` lasts the grace past the last turn settling, and flips on read with no event"
 #[rt::test(paused)]
 async fn continuing_lasts_the_grace_past_the_last_turn_settling_and_flips_on_read() {
     let host = continuing_goal_thread(Default::default()).await;
     assert_eq!(continuing(&host, THREAD), Some(true), "the turn just settled");
     host.clock.advance(60_000 - 1);
     assert_eq!(continuing(&host, THREAD), Some(true));
-    let events = log(&host, THREAD).len();
+    let events = host.store.log(THREAD).len();
     host.clock.advance(2);
     assert_eq!(continuing(&host, THREAD), Some(false), "a continuation that never started is not work");
-    assert_eq!(log(&host, THREAD).len(), events, "the summary is recomputed on read: no event");
+    assert_eq!(host.store.log(THREAD).len(), events, "the summary is recomputed on read: no event");
 
     // A turn running is continuing whatever the clock says…
     running_turn(&host, "codex-goal-2").await;
@@ -1084,7 +1080,7 @@ async fn continuing_lasts_the_grace_past_the_last_turn_settling_and_flips_on_rea
     host.stop().await.unwrap();
 }
 
-/// "item 2: a freshly started session is the goal's idle point too"
+/// "a freshly started session is the goal's idle point too"
 ///
 /// Codex continues an active goal right after a resume, so a session the host just (re)started opens the grace; the last turn's end may be long past.
 #[rt::test(paused)]
@@ -1101,7 +1097,7 @@ async fn a_freshly_started_session_is_the_goals_idle_point_too() {
     host.stop().await.unwrap();
 }
 
-/// "item 2: a pending resume mark keeps the goal continuing whatever the clock says"
+/// "a pending resume mark keeps the goal continuing whatever the clock says"
 #[rt::test(paused)]
 async fn a_pending_resume_mark_keeps_the_goal_continuing_whatever_the_clock_says() {
     let next = handover(Default::default()).await;
@@ -1111,7 +1107,7 @@ async fn a_pending_resume_mark_keeps_the_goal_continuing_whatever_the_clock_says
     next.stop().await.unwrap();
 }
 
-/// "item 1: the switch is refused only while the goal is continuing — a stale grace lets it through"
+/// "the switch is refused only while the goal is continuing — a stale grace lets it through"
 #[rt::test(paused)]
 async fn the_switch_is_refused_only_while_the_goal_is_continuing() {
     let host = continuing_goal_thread(Default::default()).await;
@@ -1120,7 +1116,7 @@ async fn the_switch_is_refused_only_while_the_goal_is_continuing() {
     host.clock.advance(60_000 + 1);
     assert_eq!(continuing(&host, THREAD), Some(false));
     set_identity(&host, THREAD, to_acc2()).await.unwrap();
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     host.stop().await.unwrap();
 }
 
@@ -1145,7 +1141,7 @@ async fn goal_moving_during_its_pause(next_turn: Option<&'static str>) -> TestHo
     host
 }
 
-/// "item 3: a Stop whose turn ends during the pause interrupts the provider's next turn instead"
+/// "a Stop whose turn ends during the pause interrupts the provider's next turn instead"
 ///
 /// The fold still names the user's turn when the Stop is decided; while the pause is asked, the provider ends it and starts its next goal turn.
 #[rt::test(paused)]
@@ -1158,7 +1154,7 @@ async fn a_stop_whose_turn_ends_during_the_pause_interrupts_the_providers_next_t
     host.stop().await.unwrap();
 }
 
-/// "item 3: a Stop whose turn ends during the pause, with nothing after it, interrupts nothing"
+/// "a Stop whose turn ends during the pause, with nothing after it, interrupts nothing"
 #[rt::test(paused)]
 async fn a_stop_whose_turn_ends_during_the_pause_with_nothing_after_it_interrupts_nothing() {
     let host = goal_moving_during_its_pause(None).await;
@@ -1173,7 +1169,7 @@ fn goal_models(host: &TestHost) -> Vec<Value> {
     host.adapter.goal_command_options.borrow().iter().map(|options| to_value(&options.model_selection)).collect()
 }
 
-/// "item 4: the model picked with a goal command reaches the provider, only when it changed"
+/// "the model picked with a goal command reaches the provider, only when it changed"
 #[rt::test(paused)]
 async fn the_model_picked_with_a_goal_command_reaches_the_provider_only_when_it_changed() {
     let host = continuing_goal_thread(Default::default()).await;
@@ -1208,7 +1204,7 @@ async fn the_hosts_own_pause_never_carries_a_model() {
     host.stop().await.unwrap();
 }
 
-/// "item 5: /compact under a continuing goal says to pause the goal"
+/// "/compact under a continuing goal says to pause the goal"
 #[rt::test(paused)]
 async fn compact_under_a_continuing_goal_says_to_pause_the_goal() {
     let host = continuing_goal_thread(Default::default()).await;

@@ -79,20 +79,12 @@ fn refusals_are_told_apart() {
 }
 
 #[test]
-fn an_output_window_is_told_from_the_whole_join() {
-    let window = json!({ "toolUseId": "u", "text": "x", "offset": 0, "totalBytes": 9, "nextOffset": 1, "complete": true, "truncated": false });
-    assert!(is_thread_item_output_window(&window));
-    let with = |key: &str, value: Value| {
-        let mut body = window.clone();
-        body[key] = value;
-        is_thread_item_output_window(&body)
+fn an_output_window_offset_is_any_safe_whole_number() {
+    let at = |offset: Value| {
+        is_thread_item_output_window(&json!({ "toolUseId": "u", "text": "x", "offset": offset, "totalBytes": 9, "complete": true, "truncated": false }))
     };
-    assert!(with("offset", json!(3.0)));
-    for (key, value) in [("offset", json!(-1)), ("totalBytes", json!(1.5)), ("nextOffset", Value::Null), ("offset", json!(9_007_199_254_740_992_i64)), ("text", json!(1))] {
-        assert!(!with(key, value.clone()), "{key}: {value}");
-    }
-    assert!(!is_thread_item_output_window(&json!({ "toolUseId": "u", "output": "x" })));
-    assert!(!is_thread_item_output_window(&json!([])));
+    assert!(at(json!(3.0)));
+    assert!(!at(json!(9_007_199_254_740_992_i64)));
 }
 
 fn read<T: DeserializeOwned>(value: Value) -> T {

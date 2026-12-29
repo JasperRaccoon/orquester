@@ -1,6 +1,6 @@
-// Catalog family module `search` (Search: search_sessions) — owned by plan Task 7 (unified MCP, Wave 3; design
-// 2026-10-15 §4 row 9, §5.1, §13 b): a content read. A chat caller searches its own project by default; a named other
-// project follows the §5.2 matrix (a card where required); `project: "all"` is never carded — below Full access it is
+// Catalog family module `search` (Search: search_sessions) (unified MCP):
+// a content read. A chat caller searches its own project by default; a named other
+// project follows the matrix (a card where required); `project: "all"` is never carded — below Full access it is
 // narrowed to the projects the caller may read without one (`auto`: its workspace; below: its own project).
 import { z } from "zod";
 import type { SessionSummary } from "@orquester/api";
@@ -28,10 +28,10 @@ const SEARCH_SNIPPET_CHARS = 300;
 const DEFAULT_LIMIT = 20;
 
 /**
- * `indexed: false`: the host could not load or open its thread index, or it is stopping or being replaced (an older
+ * `indexed: false`: the host could not load, open or read its thread index, or it is stopping or being replaced (an older
  * host has no search at all). A rebuilt index is not this case: it answers while it catches up, with what it has.
  */
-const UNAVAILABLE_HINT = "Search is unavailable on this host right now: the agent host has no usable thread index (it could not load or open one, or it is restarting). Try again later; read_transcript still reads each session.";
+const UNAVAILABLE_HINT = "Search is unavailable on this host right now: the agent host has no usable thread index (it could not load, open or read one, or it is restarting). Try again later; read_transcript still reads each session.";
 
 interface SearchHitView {
   sessionId: string;
@@ -97,7 +97,7 @@ interface ChatSearchScope {
 }
 
 /**
- * A chat caller's search scope (§5.1, §13 b): a named project (the gate judged it), its own project by default, or
+ * A chat caller's search scope: a named project (the gate judged it), its own project by default, or
  * "all" — every project under Full access, else narrowed to its workspace (`auto`) or its own project (below), with the
  * other projects of open chats counted.
  */
@@ -114,7 +114,7 @@ async function chatSearchScope(api: DaemonApi, caller: ThreadCaller, project: st
   const ownPath = sessions.find((s) => s.id === caller.threadId)?.projectPath || caller.projectPath;
   if (project === undefined) return { searched: "own-project", projectPath: ownPath, allows: own };
   if (caller.runtimeMode === "full-access") return { searched: "all", allows: () => true };
-  // Below Full access: another project of the workspace is readable without a card from `auto` (§5.2).
+  // Below Full access: another project of the workspace is readable without a card from `auto`.
   const workspace = caller.projectPath !== "" && caller.workspace !== "" && caller.runtimeMode === "auto";
   const allows = workspace ? (s: SessionSummary) => own(s) || (caller.projectPath !== "" && projectOf(s)?.workspace === caller.workspace) : own;
   // Counted: the projects with chat tabs left out (search reads chats only).
@@ -140,7 +140,7 @@ const searchSessions = defineTool({
   async scope(args, ctx) {
     const claim: ScopeClaim = { projects: [], sessions: [], reads: "content", writes: false, causesTurnIn: [] };
     const { caller } = ctx;
-    // "all" is narrowed in run, never carded (§13 b).
+    // "all" is narrowed in run, never carded.
     if (caller.kind !== "thread" || args.project === "all") return claim;
     if (args.project === undefined) {
       if (!caller.projectPath) throw new ToolError("INVALID_ARGUMENT", "This chat belongs to no project: pass project, or \"all\".");
@@ -150,7 +150,6 @@ const searchSessions = defineTool({
   },
   approval: (args, ctx) => projectCard(ctx, args.project ?? "", "search the chats of", [{ label: "Query", value: args.query }]),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const query = args.query.trim();
     if (!query) throw new ToolError("INVALID_ARGUMENT", "The query is empty: pass the words to search for.");

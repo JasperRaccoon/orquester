@@ -532,7 +532,8 @@ async fn fs_requests() {
     let mut names: Vec<_> = entries.iter().map(|entry| format!("{}:{}", entry.name, entry.kind)).collect();
     names.sort_unstable();
     assert_eq!(names, ["b:dir", "f.txt:file"]);
-    connection.request(box_methods::FsRename, BoxFsRenameParams { from: at("a/f.txt"), to: at("a/g.txt") }, defaults()).await.unwrap();
+    let rename = BoxFsRenameParams { from: at("a/f.txt"), to: at("a/g.txt"), ..Default::default() };
+    connection.request(box_methods::FsRename, rename, defaults()).await.unwrap();
     connection.request(box_methods::FsChmod, BoxFsChmodParams { path: at("a/g.txt"), mode: 0o600 }, defaults()).await.unwrap();
     assert_eq!(permissions(&at("a/g.txt")).await, 0o600);
     connection.request(box_methods::FsSymlink, BoxFsSymlinkParams { target: "g.txt".into(), path: at("a/link") }, defaults()).await.unwrap();
@@ -568,14 +569,17 @@ fn changes_of(connection: &dyn BoxConnection, watch_id: &'static str, target: &s
     (arrived.promise(), seen)
 }
 
-/// Starts `watch` and returns once it reports. orq-agent answers before its native watch is in place, and a file written until then is never
-/// reported: `probe` is written again until the watch reports it. Slower than the agent's debounce, which each change restarts.
-async fn watch_in_place(connection: &dyn BoxConnection, watch_id: &'static str, watch: BoxFsWatchParams, probe: &str) {
+/// Resolves once the watch `watch_id` reports a change of `probe`. orq-agent answers `fs.watch` before its native watch is in place, and
+/// a file written until then, or while the link is down, is never reported: `probe` is written again until it is. Slower than the
+/// agent's debounce, which each change restarts. Fails when the link drops for good.
+async fn until_watching(connection: &dyn BoxConnection, watch_id: &'static str, probe: &str) {
     let (watching, _) = changes_of(connection, watch_id, probe);
-    connection.request(box_methods::FsWatch, watch, defaults()).await.unwrap();
     while !watching.is_settled() {
         rt::fs::write_file(probe, "probe").await.unwrap();
         rt::time::sleep(200).await;
+        if !connection.connected() {
+            connection.request_raw("proc.list", json!({}), defaults()).await.unwrap();
+        }
     }
 }
 
@@ -588,12 +592,12 @@ async fn fs_watch_emits_changes() {
     mkdir(&at("sub")).await;
     mkdir(&at("node_modules")).await;
     let target = at("sub/f.txt");
-    let (arrived, seen) = changes_of(&*world.connection, "w1", &target);
+    let (_, seen) = changes_of(&*world.connection, "w1", &target);
     let watch = BoxFsWatchParams { watch_id: "w1".into(), path: dir.clone(), recursive: true, ignore: Some(vec!["node_modules".into()]) };
-    watch_in_place(&*world.connection, "w1", watch, &at("sub/probe")).await;
+    world.connection.request(box_methods::FsWatch, watch, defaults()).await.unwrap();
+    until_watching(&*world.connection, "w1", &at("sub/probe")).await;
     rt::fs::write_file(&at("node_modules/x.js"), "ignored").await.unwrap();
-    rt::fs::write_file(&target, "hello").await.unwrap();
-    arrived.await;
+    until_watching(&*world.connection, "w1", &target).await;
     let wrote = |change: &BoxFsChange| change.path == target && matches!(change.r#type, BoxFsChangeType::Create | BoxFsChangeType::Update);
     assert!(seen.borrow().iter().any(wrote), "{:?}", seen.borrow());
     assert!(!seen.borrow().iter().any(|change| change.path.contains("node_modules")));
@@ -890,13 +894,10 @@ async fn the_relay_gives_the_same_connection() {
 
     let dir = world.in_work("relay-watch");
     mkdir(&dir).await;
-    let target = rt::path::join(&[&dir, "x"]);
-    let (event, _) = changes_of(&*relay, "rw", &target);
-    let probe = rt::path::join(&[&dir, "probe"]);
+    let probe = rt::path::join(&[&dir, "x"]);
     let watch = BoxFsWatchParams { watch_id: "rw".into(), path: dir, recursive: true, ignore: None };
-    watch_in_place(&*relay, "rw", watch, &probe).await;
-    rt::fs::write_file(&target, "x").await.unwrap();
-    event.await;
+    relay.request(box_methods::FsWatch, watch, defaults()).await.unwrap();
+    until_watching(&*relay, "rw", &probe).await;
 
     // A dropped box link shows on the relay, and requests wait for the reconnect.
     let (down, up) = (wait_status(&*relay, false), wait_status(&*relay, true));

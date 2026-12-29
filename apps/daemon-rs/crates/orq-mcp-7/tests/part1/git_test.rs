@@ -51,7 +51,8 @@ async fn status_caps_its_file_list() {
         (0..325).map(|i| json!({ "path": format!("src/f{i}.ts"), "status": "modified", "staged": false, "unstaged": true })).collect();
     let (project, all) = (r.project.clone(), files.clone());
     r.api.serve_fn("GET", "/api/git/status", move |call| {
-        let files = if query(call, "path").as_ref() == Some(&project) { all.clone() } else { vec![] };
+        let in_project = query(call, "relativeTo").as_deref() == Some("project");
+        let files = if in_project && query(call, "path").as_ref() == Some(&project) { all.clone() } else { vec![] };
         let status = json!({
             "isRepo": true, "branch": "main", "detached": false, "upstream": "origin/main", "ahead": 1, "behind": 0, "lastFetched": null, "files": files,
         });
@@ -114,7 +115,7 @@ async fn branches_and_log() {
     assert_eq!((len(&short, "commits"), short.get("truncated")), (20, None));
 }
 
-/// get_git_state diff: the working diff cut to one result with untracked files capped; one file's diff by repo-relative path, staged or not
+/// get_git_state diff: the working diff cut to one result with untracked files capped; one file's diff by project-relative path, staged or not
 #[rt::test]
 async fn diffs() {
     let r = Rig::new();
@@ -135,6 +136,7 @@ async fn diffs() {
 
     r.api.serve_fn("GET", "/api/git/diff", |call| {
         let part = |key| query(call, key).unwrap_or_else(|| "undefined".into());
+        assert_eq!(part("relativeTo"), "project", "the route reads the path from the project, not from the repo's top directory");
         reply(200, json!({ "diff": format!("diff of {} staged={}", part("file"), part("staged")), "binary": false }))
     });
     let one = r.run(json!({ "project": "acme/api", "view": "diff", "path": "src/a.ts", "staged": true })).await;
@@ -151,6 +153,41 @@ async fn diffs() {
     }
     let ignored = r.try_run(json!({ "project": "acme/api", "view": "status", "path": "src/a.ts" })).await;
     assert_eq!(error_code(ignored), "INVALID_ARGUMENT");
+}
+
+/// get_git_state: long paths and names are cut to one result, with how many were left out
+#[rt::test]
+async fn long_paths_are_cut_to_one_result() {
+    let r = Rig::new();
+    let long = |i: usize| format!("packages/feature/{i:03}-{}", "d".repeat(180));
+    let names: Vec<String> = (0..200).map(long).collect();
+    let file = |i| json!({ "path": format!("new/{}", long(i)), "oldPath": format!("old/{}", long(i)), "status": "renamed", "staged": true, "unstaged": false });
+    let files: Vec<Value> = (0..300).map(file).collect();
+    r.api.serve("GET", "/api/git/status", 200, json!({ "isRepo": true, "branch": "main", "files": files }));
+    let status = r.run(json!({ "project": "acme/api", "view": "status" })).await;
+    assert!((59_001..=60_000).contains(&bytes(&status)), "{} bytes", bytes(&status));
+    let kept = len(&status, "files");
+    assert_eq!((&status["branch"], &status["filesTruncated"], &status["omittedFiles"]), (&json!("main"), &json!(true), &json!(300 - kept)));
+    assert_eq!(status["files"], json!(files[..kept]));
+
+    let branch = |name: &String| json!({ "name": name, "upstream": format!("origin/{name}"), "current": false, "ahead": 0, "behind": 0 });
+    let local: Vec<Value> = names.iter().map(branch).collect();
+    r.api.serve("GET", "/api/git/branches", 200, json!({ "current": "main", "local": local, "remote": names }));
+    let branches = r.run(json!({ "project": "acme/api", "view": "branches" })).await;
+    assert!(bytes(&branches) <= 60_000, "{} bytes", bytes(&branches));
+    let kept = len(&branches, "local");
+    assert!(kept > 0);
+    assert_eq!((&branches["omittedLocal"], &branches["omittedRemote"]), (&json!(200 - kept), &json!(200 - len(&branches, "remote"))));
+
+    let untracked: Vec<String> = names.iter().map(|name| name.repeat(2)).collect();
+    let working = json!({ "isRepo": true, "diff": "+".repeat(200_000), "truncated": false, "untracked": untracked });
+    r.api.serve("GET", "/api/git/working-diff", 200, working);
+    let working = r.run(json!({ "project": "acme/api", "view": "diff" })).await;
+    assert!(bytes(&working) <= 60_000, "{} bytes", bytes(&working));
+    let kept = len(&working, "untracked");
+    assert!(kept > 0);
+    assert_eq!(working["omittedUntracked"], json!(200 - kept));
+    assert!(working["diff"].as_str().unwrap().len() > 29_000, "the diff keeps half of the result");
 }
 
 /// get_git_state defaults to the chat project, requires an external project, and rejects ignored arguments before approval

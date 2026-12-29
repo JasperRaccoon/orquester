@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import {
   continuationBudgetBytes,
   cutHandoffText,
+  describeHandoffSummary,
   escapeForkHandoffTags,
   FORK_HANDOFF_CLOSE_TAG,
   FORK_HANDOFF_OPEN_TAG,
@@ -92,12 +93,6 @@ describe("handoffMessagesOf", () => {
       { role: "assistant", text: "third answer", turn: 3 }
     ]);
   });
-
-  it("leaves out turns past the cut", () => {
-    const { turns, items } = thread();
-    const messages = handoffMessagesOf(items, startedTurns(turns).slice(0, 1));
-    assert.deepEqual(messages.map((m) => m.text), ["first question", "first answer"]);
-  });
 });
 
 describe("retainedTurnsForFork (fork at a message)", () => {
@@ -122,6 +117,17 @@ describe("retainedTurnsForFork (fork at a message)", () => {
     const selection = selectHandoffMessages(handoffMessagesOf(state.items, retained));
     assert.deepEqual(selection.messages.map((m) => m.text), ["first question", "first answer", "second question", "second answer"]);
     assert.equal(selection.omitted, 0);
+  });
+});
+
+describe("describeHandoffSummary", () => {
+  it("never calls a fork a fresh start while older history is only not loaded", () => {
+    const unloaded = { carried: 0, total: 0, bytes: 0 };
+    assert.equal(
+      describeHandoffSummary(unloaded, { moreOlder: true }),
+      "Carries the older messages that fit (not loaded here, so not counted); the rest stays readable."
+    );
+    assert.equal(describeHandoffSummary(unloaded), "Nothing to carry over yet: the new chat starts fresh.");
   });
 });
 

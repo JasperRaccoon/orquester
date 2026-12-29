@@ -29,10 +29,12 @@ export type ExecFn = (command: string, args: readonly string[], options?: ExecOp
 
 /** Kept output per stream; the tail wins. */
 const OUTPUT_CAP = 1024 * 1024;
-const KILL_GRACE_MS = 5_000;
+/** Between the SIGTERM and the SIGKILL of a program that must end. */
+export const KILL_GRACE_MS = 5_000;
 const SIGNAL_NUMBERS: Record<string, number> = { SIGHUP: 1, SIGINT: 2, SIGKILL: 9, SIGTERM: 15 };
 
-function cap(text: string): string {
+/** The end of `text`, at most {@link OUTPUT_CAP}. */
+export function cap(text: string): string {
   return text.length > OUTPUT_CAP ? text.slice(text.length - OUTPUT_CAP) : text;
 }
 

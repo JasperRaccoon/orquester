@@ -1,4 +1,4 @@
-// Parked runs (spec 2026-11-10 §6.2): a run whose every active block waits on a gate, a timer or a
+// Parked runs: a run whose every active block waits on a gate, a timer or a
 // parked child frees the global run cap (and is held when it would come back over it), its parked
 // time does not count toward `runTimeoutMinutes` (also across a restart), and it still counts for
 // its own workflow's overlap policy — whose skip or queue then says why.
@@ -8,22 +8,14 @@ import { describe, test } from "node:test";
 
 import type { Workflow } from "@orquester/api";
 
-import type { NodeExecutorRegistry } from "./contracts.ts";
 import {
   controlledExecutor,
   edge,
-  FakeProjects,
-  FakeSandbox,
   flush,
-  InMemoryRunStore,
-  InMemorySecretStore,
-  InMemoryWorkflowStore,
-  ManualClock,
   node,
-  sequentialIds,
   workflow
 } from "./testing/fakes.ts";
-import { createHarness, scripted, type Harness } from "./testing/harness.ts";
+import { restartable, scripted, type Harness } from "./testing/harness.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
 const MIN = 60_000;
@@ -33,19 +25,6 @@ const gated = (id: string, settings: Record<string, unknown> = {}): Workflow =>
   workflow(id, [T(), node("G", "gate", { question: `Ship ${id}?` }), node("After", "code")], [edge("T", "G"), edge("G", "After", "choice:approve")], { settings });
 const working = (id: string): Workflow => workflow(id, [T(), node("Work", "code")], [edge("T", "Work")]);
 
-function boot(workflows: Workflow[], executors: NodeExecutorRegistry = {}) {
-  const shared = {
-    clock: new ManualClock(),
-    runStore: new InMemoryRunStore(),
-    store: new InMemoryWorkflowStore(workflows),
-    secrets: new InMemorySecretStore(),
-    projects: new FakeProjects(),
-    sandbox: new FakeSandbox(),
-    mintId: sequentialIds("id")
-  };
-  return { shared, start: (more: NodeExecutorRegistry = executors): Harness => createHarness({ ...shared, executors: more }) };
-}
-
 async function gateIdOf(h: Harness, runId: string): Promise<string> {
   const run = await h.engine.getRun(runId);
   return Object.keys(run!.gates!)[0]!;
@@ -54,9 +33,9 @@ async function gateIdOf(h: Harness, runId: string): Promise<string> {
 describe("parked runs", () => {
   test("runs waiting on gates (and timers) do not count toward the run cap", async () => {
     const waiting = workflow("wt", [T(), node("W", "wait", { kind: "duration", minutes: 60 }), node("After", "code")], [edge("T", "W"), edge("W", "After")]);
-    const env = boot([gated("g1"), gated("g2"), gated("g3"), waiting, working("c1")]);
+    const env = restartable([gated("g1"), gated("g2"), gated("g3"), waiting, working("c1")]);
     const code = controlledExecutor("code");
-    const h = env.start({ code });
+    const h = env.boot({ code });
     const runs = [];
     for (const id of ["g1", "g2", "g3", "wt"]) runs.push((await h.engine.run(id, {})).runId!);
     await flush();
@@ -69,9 +48,9 @@ describe("parked runs", () => {
   });
 
   test("a parked run that would come back over the cap is held — still parked — until a run ends", async () => {
-    const env = boot([gated("g1"), working("c1"), working("c2"), working("c3"), working("c4")]);
+    const env = restartable([gated("g1"), working("c1"), working("c2"), working("c3"), working("c4")]);
     const code = controlledExecutor("code");
-    const h = env.start({ code });
+    const h = env.boot({ code });
     const parkedRun = (await h.engine.run("g1", {})).runId!;
     await flush();
     const busy = [];
@@ -97,9 +76,9 @@ describe("parked runs", () => {
   });
 
   test("parked time is excluded from the run timeout", async () => {
-    const env = boot([gated("g1", { runTimeoutMinutes: 10 })]);
+    const env = restartable([gated("g1", { runTimeoutMinutes: 10 })]);
     const code = controlledExecutor("code");
-    const h = env.start({ code });
+    const h = env.boot({ code });
     const { runId } = await h.engine.run("g1", {});
     await flush();
     await env.shared.clock.advance(30 * MIN);
@@ -118,8 +97,8 @@ describe("parked runs", () => {
   });
 
   test("a restart while parked carries the parked stretch on (the run timeout re-armed with it)", async () => {
-    const env = boot([gated("g1", { runTimeoutMinutes: 10 })]);
-    const first = env.start({ code: controlledExecutor("code") });
+    const env = restartable([gated("g1", { runTimeoutMinutes: 10 })]);
+    const first = env.boot({ code: controlledExecutor("code") });
     const { runId } = await first.engine.run("g1", {});
     await flush();
     const parkedSince = (await env.shared.runStore.load(runId!))!.parkedSince;
@@ -129,7 +108,7 @@ describe("parked runs", () => {
     env.shared.clock.jump(60 * MIN);
 
     const code = controlledExecutor("code");
-    const second = env.start({ code });
+    const second = env.boot({ code });
     await second.engine.resume();
     await flush();
     assert.equal((await second.engine.getRun(runId!))!.parked, true);
@@ -143,8 +122,8 @@ describe("parked runs", () => {
   });
 
   test("a parked run still counts for its workflow's overlap: the skip says it waits on a gate", async () => {
-    const env = boot([gated("g1")]);
-    const h = env.start({ code: scripted("code") });
+    const env = restartable([gated("g1")]);
+    const h = env.boot({ code: scripted("code") });
     const { runId } = await h.engine.run("g1", {});
     await flush();
     const skipped = await h.engine.run("g1", {});
@@ -155,8 +134,8 @@ describe("parked runs", () => {
   });
 
   test("a run queued behind a parked one carries the reason until it starts", async () => {
-    const env = boot([gated("g1", { overlap: "queue" })]);
-    const h = env.start({ code: scripted("code") });
+    const env = restartable([gated("g1", { overlap: "queue" })]);
+    const h = env.boot({ code: scripted("code") });
     const { runId } = await h.engine.run("g1", {});
     await flush();
     const queued = await h.engine.run("g1", {});
@@ -173,8 +152,8 @@ describe("parked runs", () => {
   });
 
   test("parallel runs: a parked run counts toward maxConcurrent", async () => {
-    const env = boot([gated("g1", { overlap: "parallel", maxConcurrent: 1 })]);
-    const h = env.start({ code: scripted("code") });
+    const env = restartable([gated("g1", { overlap: "parallel", maxConcurrent: 1 })]);
+    const h = env.boot({ code: scripted("code") });
     const { runId } = await h.engine.run("g1", {});
     await flush();
     const second = await h.engine.run("g1", {});

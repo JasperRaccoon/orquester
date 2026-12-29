@@ -1,7 +1,7 @@
 /**
  * Archive content listing for the file browser's preview. Shells out to a host
- * archive tool (7-Zip preferred, libarchive's bsdtar as a fallback) to list
- * entries WITHOUT extracting. No tool / unreadable format -> { supported: false }.
+ * archive tool (7-Zip, libarchive's bsdtar or GNU tar, see {@link pickArchiveTool})
+ * to list entries WITHOUT extracting. No tool / unreadable format -> { supported: false }.
  *
  * The tool is spawned with an argument array (no shell), and the archive path is
  * already sandbox-validated by the caller (assertInsideFsRoot), so there is no
@@ -20,8 +20,22 @@ export const MAX_ENTRIES = 5000;
 /** Backstop so an encrypted/corrupt archive that prompts can't hang the daemon. */
 export const TOOL_TIMEOUT_MS = 15_000;
 
-type Tool = { bin: string; kind: "7z" | "bsdtar" };
-let resolvedTool: Tool | null | undefined;
+/** An archive tool that can list entries, and the arguments and output format it has. `tar`: GNU tar. */
+export interface ArchiveTool {
+  bin: string;
+  kind: "7z" | "bsdtar" | "tar";
+}
+
+/** The listing tools a host or box has. */
+export interface ArchiveTools {
+  /** `7z`, `7zz` or `7za`, or null. */
+  sevenZip: string | null;
+  bsdtar: string | null;
+  /** GNU tar, as `tar`. */
+  gnuTar: boolean;
+}
+
+let resolvedTools: ArchiveTools | undefined;
 
 export function onPath(bin: string): boolean {
   const dirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
@@ -39,18 +53,48 @@ export function onPath(bin: string): boolean {
   return false;
 }
 
-/** First available archive tool on PATH, resolved once and cached. */
-function resolveTool(): Tool | null {
-  if (resolvedTool !== undefined) return resolvedTool;
-  for (const bin of ["7z", "7zz", "7za"]) {
-    if (onPath(bin)) return (resolvedTool = { bin, kind: "7z" });
-  }
-  if (onPath("bsdtar")) return (resolvedTool = { bin: "bsdtar", kind: "bsdtar" });
-  return (resolvedTool = null);
+/** The host's archive tools, looked up on PATH once and cached. */
+function hostTools(): ArchiveTools {
+  return (resolvedTools ??= {
+    sevenZip: ["7z", "7zz", "7za"].find((bin) => onPath(bin)) ?? null,
+    bsdtar: onPath("bsdtar") ? "bsdtar" : null,
+    gnuTar: process.platform === "linux" && onPath("tar")
+  });
+}
+
+/**
+ * The tool that lists the archive at `path`: 7-Zip, then bsdtar. 7-Zip sees only the inner `.tar` of
+ * a compressed tar, so there it comes last, after bsdtar and GNU tar.
+ */
+export function pickArchiveTool(path: string, tools: ArchiveTools): ArchiveTool | null {
+  const sevenZip: ArchiveTool | null = tools.sevenZip ? { bin: tools.sevenZip, kind: "7z" } : null;
+  const bsdtar: ArchiveTool | null = tools.bsdtar ? { bin: tools.bsdtar, kind: "bsdtar" } : null;
+  if (/\.(?:tgz|tar\.(?:gz|bz2|xz))$/i.test(path)) return bsdtar ?? (tools.gnuTar ? { bin: "tar", kind: "tar" } : sevenZip);
+  return sevenZip ?? bsdtar;
+}
+
+/** The arguments that make a tool of `kind` list the archive at `path`. */
+export function archiveListArgs(kind: ArchiveTool["kind"], path: string): string[] {
+  // -slt: technical listing; -p: empty password (don't prompt); --: end switches.
+  if (kind === "7z") return ["l", "-slt", "-p", "--", path];
+  return kind === "tar" ? ["--quoting-style=literal", "-tvf", path] : ["-tvf", path];
+}
+
+/** The variables that give the tool a UTF-8 locale: without one bsdtar fails on an archive with non-ASCII UTF-8 names. */
+export function archiveListEnv(macos: boolean): Record<string, string> {
+  // (LC_ALL, when set, would win over LC_CTYPE.)
+  return { LC_ALL: "", LC_CTYPE: macos ? "en_US.UTF-8" : "C.UTF-8" };
+}
+
+/** The entries in what a tool of `kind` printed for {@link archiveListArgs}. */
+export function parseArchiveListing(kind: ArchiveTool["kind"], stdout: string): ArchiveEntry[] {
+  if (kind === "7z") return parse7z(stdout);
+  if (kind === "tar") return parseTarListing(stdout, GNU_TAR_LINE);
+  return parseTarListing(stdout, BSDTAR_LINE).map((entry) => ({ ...entry, name: unescapeBsdtar(entry.name) }));
 }
 
 /** Parse `7z l -slt` technical listing (blocks of "Key = Value" lines). */
-export function parse7z(stdout: string): ArchiveEntry[] {
+function parse7z(stdout: string): ArchiveEntry[] {
   const entries: ArchiveEntry[] = [];
   for (const block of stdout.split(/\r?\n\r?\n/)) {
     const path = /^Path = (.+)$/m.exec(block)?.[1];
@@ -67,12 +111,16 @@ export function parse7z(stdout: string): ArchiveEntry[] {
   return entries;
 }
 
-/** Parse `bsdtar -tvf` verbose listing. */
-export function parseBsdtar(stdout: string): ArchiveEntry[] {
+/** e.g. "drwxr-xr-x  0 user group   0 Jun 24 12:00 dir/name/" */
+const BSDTAR_LINE = /^([\w-]{10})\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\S+\s+(.+)$/;
+/** e.g. "drwxr-xr-x user/group   0 2026-06-24 12:00 dir/name/" */
+const GNU_TAR_LINE = /^([\w-]{10})\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(.+)$/;
+
+/** Parse a verbose tar listing whose lines match `format` (permissions, size, name). */
+function parseTarListing(stdout: string, format: RegExp): ArchiveEntry[] {
   const entries: ArchiveEntry[] = [];
   for (const line of stdout.split(/\r?\n/)) {
-    // e.g. "drwxr-xr-x  0 user group   0 Jun 24 12:00 dir/name/"
-    const m = /^([\w-]{10})\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\S+\s+(.+)$/.exec(line);
+    const m = format.exec(line);
     if (!m) continue;
     const [, perms, sizeStr, name] = m;
     entries.push({ name, size: Number(sizeStr), dir: perms.startsWith("d") || name.endsWith("/") });
@@ -80,22 +128,26 @@ export function parseBsdtar(stdout: string): ArchiveEntry[] {
   return entries;
 }
 
+const BSDTAR_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, "\\": 92 };
+
+/** A name as stored: bsdtar prints backslashes, and the bytes its locale cannot print, as C escapes (`\303\251` for é). */
+function unescapeBsdtar(name: string): string {
+  return name.replace(/(?:\\(?:[0-3][0-7]{2}|[abtnvfr\\]))+/g, (run) => {
+    const bytes = [...run.matchAll(/\\([0-7]{3}|.)/g)].map(([, code]) => BSDTAR_ESCAPES[code!] ?? parseInt(code!, 8));
+    return Buffer.from(bytes).toString("utf8");
+  });
+}
+
 export async function listArchiveEntries(absPath: string): Promise<FsArchiveResponse> {
-  const tool = resolveTool();
+  const tool = pickArchiveTool(absPath, hostTools());
   if (!tool) {
     return { supported: false, entries: [], truncated: false, reason: "No archive tool (7z/bsdtar) on PATH." };
   }
   try {
-    const opts = { maxBuffer: 32 * 1024 * 1024, timeout: TOOL_TIMEOUT_MS };
-    let entries: ArchiveEntry[];
-    if (tool.kind === "7z") {
-      // -slt: technical listing; -p: empty password (don't prompt); --: end switches.
-      const { stdout } = await run(tool.bin, ["l", "-slt", "-p", "--", absPath], opts);
-      entries = parse7z(stdout);
-    } else {
-      const { stdout } = await run(tool.bin, ["-tvf", absPath], opts);
-      entries = parseBsdtar(stdout);
-    }
+    const env = { ...process.env, ...archiveListEnv(process.platform === "darwin") };
+    const opts = { maxBuffer: 32 * 1024 * 1024, timeout: TOOL_TIMEOUT_MS, env };
+    const { stdout } = await run(tool.bin, archiveListArgs(tool.kind, absPath), opts);
+    const entries = parseArchiveListing(tool.kind, stdout);
     const truncated = entries.length > MAX_ENTRIES;
     return {
       supported: true,

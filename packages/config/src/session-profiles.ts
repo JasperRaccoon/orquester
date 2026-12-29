@@ -1,5 +1,5 @@
-// Agent Profiles — the persisted shapes of one profile's source directory
-// (docs/superpowers/specs/2026-10-18-agent-profiles-design.md §4.4).
+// Agent Profiles — the persisted shapes
+// of one profile's source directory.
 //
 //   <appdir>/daemon/session-profiles/profiles/<profileId>/   (`sessionProfileDir`, index.ts)
 //     profile.json   the manifest: fields, settings, revision, items (MCP servers, hooks, plugin
@@ -34,7 +34,6 @@ export const sessionProfileIdSchema = z
 
 /** `"all"` or a non-empty list of agent ids. Unknown ids are kept (a newer build's agent) and ignored on use. */
 export const sessionProfileScopeRecordSchema = z.union([z.literal("all"), z.array(z.string().min(1)).min(1)]);
-export type SessionProfileScopeRecord = z.infer<typeof sessionProfileScopeRecordSchema>;
 
 const itemBase = {
   id: sessionProfileIdSchema,
@@ -69,7 +68,7 @@ export const sessionProfileMcpRecordSchema = z
         headerKeys: z.array(z.string()).optional(),
         advanced: z.record(z.unknown()).optional(),
         /**
-         * boxes (spec 2026-10-19 §8.4): run this server INSIDE a box chat's box instead of on the
+         * boxes: run this server INSIDE a box chat's box instead of on the
          * host behind `orq-agent mcp-bridge`. Its secrets then reach the box, in process env only.
          * Absent/false: the host runs it.
          */
@@ -150,7 +149,7 @@ export const sessionProfileItemRecordSchema = z.discriminatedUnion("kind", [
 export type SessionProfileItemRecord = z.infer<typeof sessionProfileItemRecordSchema>;
 
 /**
- * Spec §4.3. Values are kept RAW: absent — or a value this build cannot read, kept as it is for
+ * Values are kept RAW: absent — or a value this build cannot read, kept as it is for
  * the rewrite — means the default (`SESSION_PROFILE_DEFAULT_SETTINGS` in `@orquester/api`),
  * applied where the settings are used. `hideBuiltinSkills` is normally an object of agent →
  * boolean; `claudeWorkflowTool` a boolean; `knowledgeCollections` (Knowledge Graph plugin) an

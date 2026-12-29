@@ -1,6 +1,6 @@
 /**
  * Agent host — the refresh of a profile thread's launch before every provider-session start
- * (spec 2026-10-18 §5.6, §6.5; `daemonRoutesForHost.threadLaunchProfile`).
+ * (`daemonRoutesForHost.threadLaunchProfile`).
  *
  * The daemon answers the profile's CURRENT prepared version and the launch fields its agent's
  * contribution derives from it, so an edited profile applies at the next start (resume, crash
@@ -14,14 +14,14 @@
  * version does not apply to this start) — never Global.
  */
 
-import { request as httpRequest } from "node:http";
-
+import { isRecord } from "@orquester/config/json";
 import {
-  agentHostAuthValue,
   daemonRoutesForHost,
   type ThreadLaunchProfileRequest,
   type ThreadLaunchProfileResponse
 } from "../host-protocol.ts";
+import { postToDaemon } from "../daemon-request.ts";
+import { headOfText } from "../ingestion/text-boundary.ts";
 import { launchConfigFromRequest, parseHostThreadProfile } from "./launch-config.ts";
 
 export type LaunchProfileAnswer =
@@ -44,10 +44,6 @@ export const LAUNCH_PROFILE_TIMEOUT_MS = 120_000;
 
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** The daemon's 200 answer, field-wise; null when it is not one. */
 export function parseLaunchProfileResponse(value: unknown): ThreadLaunchProfileResponse | null {
   if (!isRecord(value)) return null;
@@ -69,17 +65,17 @@ export function parseLaunchProfileResponse(value: unknown): ThreadLaunchProfileR
     typeof value.fallback.previousProfileId === "string" &&
     typeof value.fallback.notice === "string" &&
     value.fallback.notice.length > 0
-    ? { previousProfileId: value.fallback.previousProfileId, notice: value.fallback.notice.slice(0, 500) }
+    ? { previousProfileId: value.fallback.previousProfileId, notice: headOfText(value.fallback.notice, 500) }
     : undefined;
-  return {
-    profile,
-    ...(fields.launchEnv ? { launchEnv: fields.launchEnv } : {}),
-    ...(fields.unsetEnv ? { unsetEnv: fields.unsetEnv } : {}),
-    ...(fields.homePath ? { homePath: fields.homePath } : {}),
-    ...(fields.serverPool ? { serverPool: fields.serverPool } : {}),
-    ...(fallback ? { fallback } : {})
-  };
+  return { ...fields, profile, ...(fallback ? { fallback } : {}) };
 }
+
+const UNANSWERED = {
+  "too-large": "the daemon's answer was too large",
+  "cut-off": "the daemon's answer was cut off",
+  timeout: "the daemon did not answer in time",
+  aborted: "the call was given up"
+};
 
 /** `POST daemonRoutesForHost.threadLaunchProfile` with the host's bearer. Never throws. */
 export function createDaemonLaunchProfileClient(options: {
@@ -87,76 +83,30 @@ export function createDaemonLaunchProfileClient(options: {
   token: string;
   timeoutMs?: number;
 }): FetchLaunchProfile {
-  return (threadId, profileId, context) =>
-    new Promise<LaunchProfileAnswer>((resolve) => {
-      const payload = JSON.stringify({
+  return async (threadId, profileId, context) => {
+    const answer = await postToDaemon({
+      socketPath: options.socketPath(),
+      token: options.token,
+      path: daemonRoutesForHost.threadLaunchProfile,
+      payload: {
         threadId,
         profileId,
         ...(context !== undefined ? { accountId: context.accountId } : {})
-      } satisfies ThreadLaunchProfileRequest);
-      let settled = false;
-      const settle = (answer: LaunchProfileAnswer): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(answer);
-      };
-      const req = httpRequest(
-        {
-          socketPath: options.socketPath(),
-          agent: false,
-          path: daemonRoutesForHost.threadLaunchProfile,
-          method: "POST",
-          headers: {
-            host: "daemon.localhost",
-            authorization: agentHostAuthValue(options.token),
-            "content-type": "application/json",
-            "content-length": String(Buffer.byteLength(payload))
-          }
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          let received = 0;
-          res.on("data", (chunk: Buffer) => {
-            received += chunk.length;
-            if (received > MAX_RESPONSE_BYTES) {
-              res.destroy();
-              settle({ kind: "unavailable", reason: "the daemon's answer was too large" });
-              return;
-            }
-            chunks.push(chunk);
-          });
-          res.on("error", () => settle({ kind: "unavailable", reason: "the daemon's answer was cut off" }));
-          res.on("end", () => {
-            let body: unknown = null;
-            try {
-              body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-            } catch {
-              body = null;
-            }
-            const status = res.statusCode ?? 502;
-            const code = isRecord(body) && typeof body.code === "string" ? body.code : undefined;
-            const message = isRecord(body) && typeof body.message === "string" ? body.message : undefined;
-            if (status === 200) {
-              const launch = parseLaunchProfileResponse(body);
-              settle(launch ? { kind: "launch", launch } : { kind: "unavailable", reason: "the daemon's answer did not read" });
-              return;
-            }
-            // A refusal names its code; a 404 without one is a daemon that predates the route.
-            if (status >= 400 && status < 500 && code !== undefined && message !== undefined && status !== 401) {
-              settle({ kind: "refused", code, message });
-              return;
-            }
-            settle({ kind: "unavailable", reason: `the daemon answered ${status}` });
-          });
-        }
-      );
-      const timer = setTimeout(() => {
-        req.destroy();
-        settle({ kind: "unavailable", reason: "the daemon did not answer in time" });
-      }, options.timeoutMs ?? LAUNCH_PROFILE_TIMEOUT_MS);
-      timer.unref();
-      req.on("error", (error) => settle({ kind: "unavailable", reason: error.message }));
-      req.end(payload);
+      } satisfies ThreadLaunchProfileRequest,
+      maxBytes: MAX_RESPONSE_BYTES,
+      timeoutMs: options.timeoutMs ?? LAUNCH_PROFILE_TIMEOUT_MS
     });
+    if (answer.kind === "unreachable") return { kind: "unavailable", reason: answer.message };
+    if (answer.kind !== "answer") return { kind: "unavailable", reason: UNANSWERED[answer.kind] };
+    const { status, body } = answer;
+    if (status === 200) {
+      const launch = parseLaunchProfileResponse(body);
+      return launch ? { kind: "launch", launch } : { kind: "unavailable", reason: "the daemon's answer did not read" };
+    }
+    // A refusal names its code; a 404 without one is a daemon that predates the route.
+    if (status >= 400 && status < 500 && status !== 401 && isRecord(body) && typeof body.code === "string" && typeof body.message === "string") {
+      return { kind: "refused", code: body.code, message: body.message };
+    }
+    return { kind: "unavailable", reason: `the daemon answered ${status}` };
+  };
 }

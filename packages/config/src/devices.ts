@@ -1,6 +1,6 @@
 /**
- * Devices ("Device simulators" plugin) — persisted stores
- * (docs/superpowers/specs/2026-10-27-devices-phase-1-core.md §11, phase 2 §4).
+ * Devices ("Device simulators"
+ * plugin) — persisted stores.
  *
  * - `devices.json` ({@link parseDevicesSettingsFile}): the owner's Settings → Devices choices.
  *   Tolerant: a field this build cannot read falls back to its default on its own, and every key
@@ -15,6 +15,8 @@
  */
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
+import { readRecords, readRecordStore } from "./records.ts";
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -27,14 +29,14 @@ export const DEFAULT_ANDROID_DEVICE_PROFILE_IDS: readonly string[] = ["pixel-9",
 /** iOS profiles a fresh install offers. */
 export const DEFAULT_IOS_DEVICE_PROFILE_IDS: readonly string[] = ["iphone-17-pro", "iphone-17-pro-max", "ipad-pro-13", "iphone-duo"];
 
-/** Where new leases go (phase 2 §2.4): the host first, the pool only, or the host only. */
+/** Where new leases go: the host first, the pool only, or the host only. */
 export type DevicePlacementMode = "local-only" | "prefer-local" | "pool-only";
 export const DEVICE_PLACEMENT_MODES: readonly DevicePlacementMode[] = ["local-only", "prefer-local", "pool-only"];
 
 export interface DevicesAndroidSettings {
   /** Android emulators on this host (Settings → Devices). */
   enabled: boolean;
-  /** The cap the host's own capacity formula is clamped to (spec §6.2). */
+  /** The cap the host's own capacity formula is clamped to. */
   maxLocalDevices: number;
   /** The profiles AVDs are prepared for, in display order. */
   profiles: string[];
@@ -71,11 +73,11 @@ export interface DevicesIosSettings {
 export interface DevicesAgentSettings {
   /** "Let agents use devices": the `devices` toolset is advertised. */
   enabled: boolean;
-  /** "Show the device when an agent opens one" (spec §10.2). */
+  /** "Show the device when an agent opens one". */
   followAgentDevices: boolean;
 }
 
-/** Device pools on rented boxes (phase 2 §2.3–2.5). */
+/** Device pools on rented boxes. */
 export interface DevicePoolSettings {
   placement: DevicePlacementMode;
   /** The box provider pool hosts are rented from; null: none chosen. */
@@ -115,7 +117,7 @@ export interface DevicePoolSettings {
 }
 
 /**
- * One bring-your-own Mac's "Virtual iPhones (research)" switch (phase 3 §2.3): vphone-cli research
+ * One bring-your-own Mac's "Virtual iPhones (research)" switch: vphone-cli research
  * VMs on that machine. Keyed by box id in {@link DevicesResearchSettings.vphoneHosts}.
  */
 export interface DevicesVphoneHostSettings {
@@ -160,9 +162,9 @@ export interface DevicesSettings {
   android: DevicesAndroidSettings;
   ios: DevicesIosSettings;
   agents: DevicesAgentSettings;
-  /** A lease with no agent or viewer activity for this long is released (spec §7). */
+  /** A lease with no agent or viewer activity for this long is released. */
   leaseIdleMinutes: number;
-  /** Leases one chat may hold at once (spec §2 goal 6). */
+  /** Leases one chat may hold at once. */
   maxLeasesPerChat: number;
   pool: DevicePoolSettings;
   /** Phase 3 research hosts (vphone-cli). */
@@ -216,11 +218,6 @@ export const DEFAULT_DEVICES_SETTINGS: DevicesSettings = Object.freeze({
   },
   research: { vphoneHosts: {} }
 }) as DevicesSettings;
-
-/** A fresh, mutable copy of the defaults. */
-function defaultDevicesSettings(): DevicesSettings {
-  return structuredClone(DEFAULT_DEVICES_SETTINGS);
-}
 
 type Limit = { readonly min: number; readonly max: number };
 
@@ -305,8 +302,6 @@ const poolSchema = z
   })
   .passthrough();
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-
 const vphoneSource = z.string().trim().refine(isVphoneSource).nullable().catch(null);
 const vphoneHostSchema = z
   .object({
@@ -324,9 +319,9 @@ const vphoneHostSchema = z
 function splitVphoneHosts(value: unknown): { kept: [string, Record<string, unknown>][]; dropped: Record<string, unknown> } {
   const kept: [string, Record<string, unknown>][] = [];
   const dropped: Record<string, unknown> = {};
-  if (!isPlainObject(value)) return { kept, dropped };
+  if (!isRecord(value)) return { kept, dropped };
   for (const [key, entry] of Object.entries(value)) {
-    if (kept.length < DEVICES_VPHONE_HOSTS_MAX && DEVICES_VPHONE_HOST_KEY.test(key) && isPlainObject(entry)) kept.push([key, entry]);
+    if (kept.length < DEVICES_VPHONE_HOSTS_MAX && DEVICES_VPHONE_HOST_KEY.test(key) && isRecord(entry)) kept.push([key, entry]);
     else dropped[key] = entry;
   }
   return { kept, dropped };
@@ -343,7 +338,7 @@ const researchSchema = z.object({ vphoneHosts: vphoneHostsSchema }).passthrough(
 
 // A missing or non-object section reads as `{}`, so each of its fields takes its own default.
 const section = <T extends z.ZodTypeAny>(schema: T) =>
-  z.preprocess((value) => (isPlainObject(value) ? value : {}), schema);
+  z.preprocess((value) => (isRecord(value) ? value : {}), schema);
 
 export const devicesSettingsSchema = z
   .object({
@@ -364,9 +359,9 @@ export const devicesSettingsSchema = z
  * stays the Linux hosts' limit.
  */
 function adoptLegacyRentSwitch(record: Record<string, unknown>): Record<string, unknown> {
-  const ios = isPlainObject(record.ios) ? record.ios : null;
+  const ios = isRecord(record.ios) ? record.ios : null;
   if (!ios) return record;
-  const pool = isPlainObject(record.pool) ? { ...record.pool } : {};
+  const pool = isRecord(record.pool) ? { ...record.pool } : {};
   let changed = false;
   if (typeof pool.rentWithoutAsking !== "boolean" && ios.rentWithoutAsking === true) {
     pool.rentWithoutAsking = true;
@@ -389,7 +384,7 @@ function adoptLegacyRentSwitch(record: Record<string, unknown>): Record<string, 
 
 /** Any value → valid settings, field by field (unknown keys kept). Never throws. */
 export function readDevicesSettings(value: unknown): DevicesSettings {
-  const record = isPlainObject(value) ? adoptLegacyRentSwitch(value) : {};
+  const record = isRecord(value) ? adoptLegacyRentSwitch(value) : {};
   return devicesSettingsSchema.parse(record) as DevicesSettings;
 }
 
@@ -404,7 +399,7 @@ export interface DevicesSettingsFile {
 }
 
 export function createDefaultDevicesSettingsFile(): DevicesSettingsFile {
-  return { version: DEVICES_SETTINGS_VERSION, settings: defaultDevicesSettings(), extra: {} };
+  return { version: DEVICES_SETTINGS_VERSION, settings: structuredClone(DEFAULT_DEVICES_SETTINGS), extra: {} };
 }
 
 /**
@@ -413,19 +408,18 @@ export function createDefaultDevicesSettingsFile(): DevicesSettingsFile {
  * instead of writing defaults over it.
  */
 export function parseDevicesSettingsFile(raw: unknown): DevicesSettingsFile {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     throw new Error("Not a devices settings file (the file is not a JSON object)");
   }
-  const record = raw as Record<string, unknown>;
-  if (record.version !== undefined && record.version !== DEVICES_SETTINGS_VERSION) {
-    throw new Error(`Not a version-${DEVICES_SETTINGS_VERSION} devices settings file (version ${JSON.stringify(record.version)})`);
+  if (raw.version !== undefined && raw.version !== DEVICES_SETTINGS_VERSION) {
+    throw new Error(`Not a version-${DEVICES_SETTINGS_VERSION} devices settings file (version ${JSON.stringify(raw.version)})`);
   }
-  const extra = Object.fromEntries(Object.entries(record).filter(([key]) => key !== "version" && key !== "settings"));
-  const research = isPlainObject(record.settings) && isPlainObject(record.settings.research) ? record.settings.research : null;
+  const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "version" && key !== "settings"));
+  const research = isRecord(raw.settings) && isRecord(raw.settings.research) ? raw.settings.research : null;
   const dropped = splitVphoneHosts(research?.vphoneHosts).dropped;
   return {
     version: DEVICES_SETTINGS_VERSION,
-    settings: readDevicesSettings(record.settings),
+    settings: readDevicesSettings(raw.settings),
     extra,
     ...(Object.keys(dropped).length > 0 ? { droppedVphoneHosts: dropped } : {})
   };
@@ -477,7 +471,7 @@ function mergeObject(target: Record<string, unknown>, patch: Record<string, unkn
   const next = { ...target };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    next[key] = isPlainObject(value) ? mergeObject(isPlainObject(next[key]) ? next[key] : {}, value) : value;
+    next[key] = isRecord(value) ? mergeObject(isRecord(next[key]) ? next[key] : {}, value) : value;
   }
   return next;
 }
@@ -489,7 +483,7 @@ function mergeObject(target: Record<string, unknown>, patch: Record<string, unkn
 export const DEVICE_LEASES_VERSION = 1;
 
 /**
- * One live lease (spec §7). `platform`, `state`, `controller` and `openedBy` stay plain strings so
+ * One live lease. `platform`, `state`, `controller` and `openedBy` stay plain strings so
  * a newer build's values survive; `deviceId` is null while the host has not assigned one yet
  * (an iOS simulator being created, an emulator still being placed).
  */
@@ -543,31 +537,7 @@ export function createDefaultDeviceLeasesFile(): DeviceLeasesFile {
  * other than 1): the daemon then moves the file aside and keeps its leases read-only until restart.
  */
 export function parseDeviceLeasesFile(raw: unknown): DeviceLeasesFile {
-  const outer = z
-    .object({
-      version: z.literal(DEVICE_LEASES_VERSION).default(DEVICE_LEASES_VERSION),
-      leases: z.array(z.unknown()).default([])
-    })
-    .passthrough()
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-${DEVICE_LEASES_VERSION} device leases file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const leases: StoredDeviceLease[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  for (const entry of outer.data.leases) {
-    const parsed = storedDeviceLeaseSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      leases.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  const extra = Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "leases"));
+  const { records: leases, rejected, extra } = readRecordStore(raw, "device leases", "leases", storedDeviceLeaseSchema, ({ id }) => id);
   return { version: DEVICE_LEASES_VERSION, leases, rejected, extra };
 }
 
@@ -577,7 +547,7 @@ export function serializeDeviceLeasesFile(file: DeviceLeasesFile): Record<string
 }
 
 // ---------------------------------------------------------------------------
-// The device pool's own record (`device-pool.json`, phase 2 §4)
+// The device pool's own record (`device-pool.json`)
 // ---------------------------------------------------------------------------
 
 export const DEVICE_POOL_STATE_VERSION = 1;
@@ -620,7 +590,9 @@ export const devicePoolCacheSchema = z
     /** The last dispatched run's id; with no `lastConclusion` yet it is in flight (polled again after a restart). */
     lastRunId: z.string().nullable().default(null),
     /** `success`, `failure`, … once the last run completed; null while unknown. */
-    lastConclusion: z.string().nullable().default(null)
+    lastConclusion: z.string().nullable().default(null),
+    /** When the last run that succeeded before this one was dispatched; null: none known. */
+    lastSuccessAt: z.string().nullable().default(null)
   })
   .passthrough();
 export type DevicePoolCacheState = z.infer<typeof devicePoolCacheSchema>;
@@ -655,29 +627,17 @@ export function createDefaultDevicePoolStateFile(): DevicePoolStateFile {
   };
 }
 
-function entries<T>(value: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>): { ok: T[]; rejected: unknown[] } {
-  const ok: T[] = [];
-  const rejected: unknown[] = [];
-  for (const entry of Array.isArray(value) ? value : []) {
-    const parsed = schema.safeParse(entry);
-    if (parsed.success) ok.push(parsed.data);
-    else rejected.push(entry);
-  }
-  return { ok, rejected };
-}
-
 const POOL_KEYS = ["version", "rentals", "learnedCapacity", "drainingHostIds", "cache"];
 
 /** Tolerant read of `device-pool.json`; the OUTER shape throws (not an object, another version), like the other device stores. */
 export function parseDevicePoolStateFile(raw: unknown): DevicePoolStateFile {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Not a device pool file (the file is not a JSON object)");
-  const record = raw as Record<string, unknown>;
-  if (record.version !== undefined && record.version !== DEVICE_POOL_STATE_VERSION) {
-    throw new Error(`Not a version-${DEVICE_POOL_STATE_VERSION} device pool file (version ${JSON.stringify(record.version)})`);
+  if (!isRecord(raw)) throw new Error("Not a device pool file (the file is not a JSON object)");
+  if (raw.version !== undefined && raw.version !== DEVICE_POOL_STATE_VERSION) {
+    throw new Error(`Not a version-${DEVICE_POOL_STATE_VERSION} device pool file (version ${JSON.stringify(raw.version)})`);
   }
-  const rentals = entries(record.rentals, devicePoolRentalSchema);
-  const learned = entries(record.learnedCapacity, deviceLearnedCapacitySchema);
-  const cacheRaw = record.cache !== null && typeof record.cache === "object" && !Array.isArray(record.cache) ? (record.cache as Record<string, unknown>) : {};
+  const rentals = readRecords(raw.rentals, devicePoolRentalSchema);
+  const learned = readRecords(raw.learnedCapacity, deviceLearnedCapacitySchema);
+  const cacheRaw = isRecord(raw.cache) ? raw.cache : {};
   const cache: DevicePoolState["cache"] = { ...cacheRaw };
   const unreadableCache: Record<string, unknown> = {};
   for (const os of ["linux", "macos"] as const) {
@@ -689,17 +649,17 @@ export function parseDevicePoolStateFile(raw: unknown): DevicePoolStateFile {
       delete cache[os];
     }
   }
-  const draining = Array.isArray(record.drainingHostIds) ? record.drainingHostIds.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
+  const draining = Array.isArray(raw.drainingHostIds) ? raw.drainingHostIds.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
   return {
     version: DEVICE_POOL_STATE_VERSION,
     state: {
-      rentals: rentals.ok,
-      learnedCapacity: learned.ok,
+      rentals: rentals.good,
+      learnedCapacity: learned.good,
       drainingHostIds: [...new Set(draining)],
       cache
     },
-    rejected: { rentals: rentals.rejected, learnedCapacity: learned.rejected, ...(Object.keys(unreadableCache).length > 0 ? { cache: unreadableCache } : {}) },
-    extra: Object.fromEntries(Object.entries(record).filter(([key]) => !POOL_KEYS.includes(key)))
+    rejected: { rentals: rentals.bad, learnedCapacity: learned.bad, ...(Object.keys(unreadableCache).length > 0 ? { cache: unreadableCache } : {}) },
+    extra: Object.fromEntries(Object.entries(raw).filter(([key]) => !POOL_KEYS.includes(key)))
   };
 }
 

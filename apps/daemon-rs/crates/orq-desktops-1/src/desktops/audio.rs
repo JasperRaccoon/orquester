@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/audio.ts
 //!
-//! Desktop audio (spec §8.1): one ffmpeg per desktop captures the desktop's PulseAudio `orq.monitor`, encodes 10 ms Opus frames into Ogg on
+//! Desktop audio: one ffmpeg per desktop captures the desktop's PulseAudio `orq.monitor`, encodes 10 ms Opus frames into Ogg on
 //! stdout, and the hub splits the pages into packets and fans each one out, framed with a per-desktop `seq`, to every subscribed audio
 //! socket.
 //!
@@ -42,7 +42,7 @@ pub struct DesktopAudioEncoderExit {
     pub expected: bool,
 }
 
-/// The encoder process as the hub uses it (`pid`, `stdout`, `stderr`, `kill`, `error` and `close`): a host ffmpeg child, or (boxes) an
+/// The encoder process as the hub uses it (`stdout`, `stderr`, `kill`, `error` and `close`): a host ffmpeg child, or (boxes) an
 /// ffmpeg in a VM, made with [`ChildProcess::from_parts`]. `close` comes after stdout has ended, like a child's.
 pub type DesktopAudioEncoderProcess = ChildProcess;
 
@@ -97,7 +97,7 @@ fn frame_desktop_audio_packet(seq: u32, opus: &[u8]) -> Bytes {
     packet.into()
 }
 
-/// ffmpeg arguments for one desktop's encoder (spec §8.1; measured ~21 ms sink → packet).
+/// ffmpeg arguments for one desktop's encoder (measured ~21 ms sink → packet).
 fn desktop_audio_ffmpeg_args(pulse_socket_path: &str) -> Vec<String> {
     let server = format!("unix:{pulse_socket_path}");
     #[rustfmt::skip]

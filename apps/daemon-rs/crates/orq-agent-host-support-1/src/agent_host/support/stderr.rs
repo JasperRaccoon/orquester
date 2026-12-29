@@ -1,10 +1,11 @@
 //! Port of apps/daemon/src/agent-host/support/stderr.ts
 //!
-//! Provider stderr capture, classification and redaction (spec §3.1 "stderr is captured, not discarded"). Ported from T3 Code
+//! Provider stderr capture, classification and redaction. Ported from T3 Code
 //! (MIT): `apps/server/src/provider/acp/AcpStderr.ts` (the 4 KiB ring tail and the redaction) and
 //! `apps/server/src/provider/Layers/CodexSessionRuntime.ts:670-688` (`classifyCodexStderrLine`).
 //!
 //! The excerpt is redacted **before it leaves the host**: it is shown to the user and written to `events.ndjson`.
+use rt::buffer::TextDecoder;
 use rt::{Regex, str16};
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -99,8 +100,13 @@ pub fn redact_stderr(value: &str, options: RedactOptions<'_>) -> String {
 
     // A device-pairing URL is a bearer credential: anyone who opens it completes the sign-in.
     out = rt::re!(r"https?:\/\/[^\s]*\/pair#[^\s]*", "gi").replace(&out, "[pairing-url]");
-    // The whole header value, spaces included, without consuming the next line.
-    out = rt::re!(r"\b(authorization|x-api-key|proxy-authorization)\b(\s*[:=]\s*)\S.*$", "gim").replace(&out, "$1$2[redacted]");
+    // The whole header value, spaces included, without consuming the next line. In JSON, also escaped inside a string, only the
+    // quoted value goes: the line's message may follow it.
+    out = rt::re!(
+        r#"\b(authorization|x-api-key|proxy-authorization)\b(?:(\\*["'])(\s*:\s*)\2.*?(?<!\\)\2|(\\*["']?\s*[:=]\s*)\S.*$)"#,
+        "gim"
+    )
+    .replace(&out, "$1$2$3$4[redacted]");
     out = rt::re!(r"\bBearer\s+[A-Za-z0-9._~+/-]+=*", "gi").replace(&out, "Bearer [redacted]");
     // The length floors keep a bare `sk-` or a prose "ghp_" from being masked.
     out = rt::re!(r"\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[abprs]-[A-Za-z0-9-]{8,})", "g").replace(&out, "[redacted]");
@@ -113,7 +119,7 @@ pub fn redact_stderr(value: &str, options: RedactOptions<'_>) -> String {
 
 /// Routine noise every provider prints, dropped outright: surfacing it would train the user to ignore the warning row. Matched
 /// case-insensitively against the stripped line.
-const DEFAULT_BENIGN_SNIPPETS: [&str; 6] = [
+const BENIGN_SNIPPETS: [&str; 6] = [
     "state db missing rollout path for thread",
     "record_discrepancy",
     "falling_back",
@@ -124,7 +130,7 @@ const DEFAULT_BENIGN_SNIPPETS: [&str; 6] = [
 
 /// A line matching one of these is a `runtime.error {class: "provider_error"}`: the child is not going to recover on its own and
 /// the user must act.
-const DEFAULT_FATAL_SNIPPETS: [&str; 11] = [
+const FATAL_SNIPPETS: [&str; 11] = [
     "command not found",
     "no such file or directory",
     "permission denied",
@@ -138,14 +144,6 @@ const DEFAULT_FATAL_SNIPPETS: [&str; 11] = [
     "fatal error",
 ];
 
-/// Whether `line` holds one of `snippets`, or of `defaults` when there are none.
-fn names_one(line: &str, snippets: Option<&[String]>, defaults: &[&str]) -> bool {
-    match snippets {
-        Some(snippets) => snippets.iter().any(|snippet| line.contains(snippet.as_str())),
-        None => defaults.iter().any(|snippet| line.contains(snippet)),
-    }
-}
-
 /// Options of [`classify_stderr_line`] and [`StderrCapture`].
 #[derive(Clone, Debug, Default)]
 pub struct ClassifyOptions {
@@ -153,10 +151,6 @@ pub struct ClassifyOptions {
     pub home_dirs: Vec<String>,
     /// See [`RedactOptions::literals`].
     pub literals: Vec<String>,
-    /// Lower-case snippets of lines to drop; the default list when `None`.
-    pub benign_snippets: Option<Vec<String>>,
-    /// Lower-case snippets of lines that are errors; the default list when `None`.
-    pub fatal_snippets: Option<Vec<String>>,
 }
 
 impl ClassifyOptions {
@@ -176,7 +170,7 @@ pub fn classify_stderr_line(raw: &str, options: &ClassifyOptions) -> ClassifiedS
     }
 
     let lower = text.to_lowercase();
-    if names_one(&lower, options.benign_snippets.as_deref(), &DEFAULT_BENIGN_SNIPPETS) {
+    if BENIGN_SNIPPETS.iter().any(|snippet| lower.contains(snippet)) {
         return ClassifiedStderrLine { text, class: StderrLineClass::Drop };
     }
 
@@ -184,7 +178,7 @@ pub fn classify_stderr_line(raw: &str, options: &ClassifyOptions) -> ClassifiedS
     // failed tool call as `ERROR codex_core::tools::router: … No such file or directory` and carries on with the turn.
     let leveled = rt::re!(r"\b(?:TRACE|DEBUG|INFO|NOTICE|VERBOSE|WARN|WARNING|ERROR)\b").test(&text)
         && !rt::re!(r"\b(?:FATAL|CRITICAL)\b").test(&text);
-    if !leveled && names_one(&lower, options.fatal_snippets.as_deref(), &DEFAULT_FATAL_SNIPPETS) {
+    if !leveled && FATAL_SNIPPETS.iter().any(|snippet| lower.contains(snippet)) {
         return ClassifiedStderrLine { text, class: StderrLineClass::Error };
     }
 
@@ -204,6 +198,7 @@ pub fn classify_stderr_line(raw: &str, options: &ClassifyOptions) -> ClassifiedS
 pub struct StderrCapture {
     remainder: RefCell<String>,
     tail: RefCell<String>,
+    decoder: RefCell<TextDecoder>,
     options: ClassifyOptions,
 }
 
@@ -217,7 +212,8 @@ impl StderrCapture {
         let mut pending = self.remainder.take();
         // What was left over holds no newline.
         let mut from = pending.len();
-        pending.push_str(&String::from_utf8_lossy(chunk.as_ref()));
+        // A character's bytes may arrive in two chunks.
+        pending.push_str(&self.decoder.borrow_mut().decode_stream(chunk.as_ref()).unwrap_or_default());
 
         let mut out = Vec::new();
         let mut start = 0;
@@ -234,7 +230,8 @@ impl StderrCapture {
 
     /// Classify whatever is left when the stream ends.
     pub fn flush(&self) -> Vec<ClassifiedStderrLine> {
-        let line = self.remainder.take();
+        let mut line = self.remainder.take();
+        line.push_str(&self.decoder.borrow_mut().decode(&[]).unwrap_or_default());
         if str16::trim(&line).is_empty() { Vec::new() } else { vec![self.take(&line)] }
     }
 

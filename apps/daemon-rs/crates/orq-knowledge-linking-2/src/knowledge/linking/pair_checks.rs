@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/pair-checks.ts
 //!
-//! Knowledge Graph linking: pair checks, contradictions an LLM confirms (phase 2 spec, "Pair checks"). Implements `KnowledgePairChecksPort` (read by insights
+//! Knowledge Graph linking: pair checks, contradictions an LLM confirms. Implements `KnowledgePairChecksPort` (read by insights
 //! and similar entries).
 //!
 //! Candidates ([`pair_check_candidates`]), taken tier by tier ([`PAIR_CHECK_REASONS`]); within a tier saved posts by different authors first, one author's own
@@ -34,30 +34,30 @@
 //! pair, with both content hashes: a check of an entry edited since is stale (`all`/`get` leave it out) until the pair is checked again.
 //!
 //! The task shows each entry's title and body; a body longer than [`PAIR_CHECK_BODY_CHARS`] as its opening and the passages most relevant to the other entry
-//! ([`pair_check_excerpt`], `search/excerpts.rs`), the pair's focus concepts' first. A check records its input version ([`PAIR_CHECK_INPUT_VERSION`]). A
-//! `contradicts` one asked before version 5 (before 4 its note calls the sides "A" and "B"; before 3 its prompt counted claims an entry only quotes or reports;
-//! before 5 its note could bundle a difference of choice with the conflict) is asked again once, whichever tier finds the pair, or none
-//! ([`KnowledgePairChecks::recheck_pairs`]); a `consistent` or `unrelated` one asked on version 1 (each body's opening only) of a body that version cut, or before
-//! version 4 of a pair the numbers tier finds (that prompt let a different number for one step pass as agreement), is a candidate again, once
-//! ([`pair_check_needs_recheck`]).
+//! ([`pair_check_excerpt`], `search/excerpts.rs`), the pair's focus concepts' first. A check records its input version ([`PAIR_CHECK_INPUT_VERSION`],
+//! which lists what each changed); one whose version no longer counts is asked again once ([`pair_check_needs_recheck`],
+//! [`KnowledgePairChecks::recheck_pairs`]).
 use super::state::write_after;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{KnowledgeConceptRef, KnowledgeEntry};
 use orq_config_3::config_pkg::{KnowledgePairCheckRecord, KnowledgePairChecksFile, KnowledgeRoundAttemptRecord, empty_knowledge_pair_checks_file, read_knowledge_pair_checks_file, serialize_knowledge_pair_checks_file};
 use orq_knowledge_linking_1::knowledge::linking::context::KnowledgeLinkGraphView;
-use orq_knowledge_linking_1::knowledge::linking::inbox::{INBOX_DIR, InboxTaskEnvelope, KnowledgeLinkingLogger, OUTBOX_DIR, read_envelope};
+use orq_knowledge_linking_1::knowledge::linking::inbox::{INBOX_DIR, KnowledgeLinkingLogger, OUTBOX_DIR, read_envelope};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, KnowledgeRoundTaskSource};
+use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_search_1::knowledge::search::concept_merges::part_number_word;
+use orq_knowledge_search_1::knowledge::search::concept_vectors::dot;
 use orq_knowledge_search_1::knowledge::search::contradictions::{ContradictionSide, is_survey_entry, note_uses_side_letters, side_names, strip_non_conflict_sentences};
 use orq_knowledge_search_1::knowledge::search::filters::normalize_author;
 use orq_knowledge_search_3::knowledge::search::excerpts::{Excerpt, ExcerptConcept, ExcerptQuery, relevant_excerpt};
+use orq_knowledge_transfer_1::knowledge::search::text::{fold_accents, is_short_word, one_line, script_words};
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
-use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions};
+use rt::fs::{MkdirOptions, RmOptions};
 use rt::{LocalBoxFuture, Promise, Result, crypto, fs, intl, json, path, re, sort, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -138,7 +138,7 @@ pub fn validate_pair_check_answer(value: &Value) -> Option<String> {
         let shown = extra[..extra.len().min(3)].join(", ");
         return Some(format!(r#"The answer has keys it must not have ({shown}): only "verdict" and "note"."#));
     }
-    if record.get("verdict").and_then(Value::as_str).and_then(PairCheckVerdict::parse).is_none() {
+    if record.get("verdict").and_then(Value::as_str).and_then(PairCheckVerdict::from_name).is_none() {
         return Some(r#""verdict" must be one of "contradicts", "consistent", "unrelated"."#.to_owned());
     }
     let Some(note) = record.get("note").and_then(Value::as_str).filter(|note| !str16::trim(note).is_empty()) else {
@@ -166,7 +166,7 @@ pub fn parse_pair_check_answer(text: &str) -> Option<PairCheckAnswer> {
     if validate_pair_check_answer(&value).is_some() {
         return None;
     }
-    let verdict = PairCheckVerdict::parse(value.get("verdict")?.as_str()?)?;
+    let verdict = PairCheckVerdict::from_name(value.get("verdict")?.as_str()?)?;
     let note = value.get("note")?.as_str()?;
     // A disagreement's note keeps only what conflicts: its padding about mere differences of choice goes.
     let note = if verdict == PairCheckVerdict::Contradicts { strip_non_conflict_sentences(note) } else { str16::trim(note).to_owned() };
@@ -253,12 +253,13 @@ impl KnowledgePairChecks {
             chain: RefCell::new(Promise::resolved(())),
         })
     }
-    /// Reads the file; one that does not parse is moved aside (`.unreadable-<time>`) and the checks start empty. Never fails.
+    /// Reads the file; one that does not parse is moved aside (`.unreadable-<time>`) and the checks start empty. One that is there but cannot be read stays
+    /// as it is: nothing is written over it. Never fails.
     pub async fn load(&self) {
         let path = &self.options.path;
         let mut file = empty_knowledge_pair_checks_file();
-        if let Ok(text) = fs::read_file_to_string(path).await {
-            match json::parse(&text) {
+        match fs::read_file_to_string(path).await {
+            Ok(text) => match json::parse(&text) {
                 Ok(value) => file = read_knowledge_pair_checks_file(&value),
                 Err(_) => {
                     let time = re!(r"[:.]", "g").replace(&self.now(), "-");
@@ -266,6 +267,12 @@ impl KnowledgePairChecks {
                     let _ = fs::rename(path, &aside).await;
                     self.warn("knowledge pair checks: pair-checks.json did not read; moved aside", json!({ "aside": aside }));
                 }
+            },
+            Err(error) if error.code() == Some("ENOENT") => {}
+            Err(error) => {
+                file.read_only = true;
+                let meta = json!({ "error": error.to_string() });
+                self.warn("knowledge pair checks: pair-checks.json could not be read, so no check is saved", meta);
             }
         }
         let by_key = file.checks.iter().map(|record| (pair_key(&record.a, &record.b), Rc::new(record.clone()))).collect();
@@ -501,10 +508,8 @@ rt::string_enum! {
         Shared = "shared",
     }
 }
-/// Candidates are taken tier by tier: the concept graph already says they disagree (`contradicts` edge: a check confirms or drops it; a `contradicts` verdict to
-/// ask again ranks with them), then signs of opposite advice (a concept and its negation; two saved posts that speak of the same tool with opposite polarity;
-/// different values for the same decision), then different numbers for one claim, then the close pairs sharing a claim. Within a tier, saved posts by different
-/// authors go first, then other pairs by different authors (a note or research note on one side), then one author's own entries; closest first within those.
+/// The tiers, in the order candidates are taken (see the module header); a `contradicts` verdict to ask again ranks with the first. Within a tier:
+/// [`pair_check_priority`], then closest first.
 pub const PAIR_CHECK_REASONS: &[PairCandidateReason] = &[
     PairCandidateReason::Contradicts,
     PairCandidateReason::Negation,
@@ -524,7 +529,7 @@ pub struct PairCandidate {
     pub similarity: Option<f64>,
     pub reason: PairCandidateReason,
     /// The concepts the pair was found through, for `Contradicts`, `Negation`, `Opposed`, `Alternatives` and `Numbers` (the two ends of the edge, the concept and its
-    /// negation, the two values, the two numbers): their passages are shown first ([`pair_check_input`]). Empty for `Shared`.
+    /// negation, the Tools both name, the two values, the two numbers): their passages are shown first ([`pair_check_input`]). Empty for `Shared`.
     pub focus: Vec<KnowledgeConceptRef>,
 }
 impl Deref for PairCandidate {
@@ -591,32 +596,22 @@ static GLUE_WORDS: Words = words![
 
 /// A concept name's words: lower case, no accents, plurals folded ("proxies" → "proxy").
 fn name_words(name: &str) -> Vec<String> {
-    let name = if name.is_ascii() { Cow::Borrowed(name) } else { Cow::Owned(str16::nfkd(name)) };
-    let mut out = Vec::new();
-    let mut word = String::new();
-    // The accents and apostrophes go; whatever else is no letter or digit ends a word.
-    for c in name.chars().filter(|c| !matches!(c, '\u{300}'..='\u{36f}' | '\'' | '’')).chain([' ']) {
-        if c.is_ascii_alphanumeric() {
-            word.push(c.to_ascii_lowercase());
-        } else if !word.is_empty() {
-            out.push(singular(std::mem::take(&mut word)));
-        }
-    }
-    out
+    script_words(&fold_accents(name).replace(['\'', '’'], "")).map(|word| singular(word.to_owned())).collect()
 }
 fn singular(mut word: String) -> String {
-    if word.len() > 4 && word.ends_with("ies") {
+    let length = str16::len(&word);
+    if length > 4 && word.ends_with("ies") {
         word.truncate(word.len() - 3);
         word.push('y');
-    } else if word.len() > 3 && word.ends_with('s') && !word.ends_with("ss") {
+    } else if length > 3 && word.ends_with('s') && !word.ends_with("ss") {
         word.pop();
     }
     word
 }
 
-/// Words that say what a name is about: no glue words, numbers or words under 3 letters.
+/// Words that say what a name is about: no glue words, numbers or short words ([`is_short_word`]).
 fn content_words(name: &str) -> IndexSet<String> {
-    let says = |word: &String| word.len() >= 3 && !GLUE_WORDS.contains(&**word) && !NEGATION_WORDS.contains(&**word) && !word.bytes().all(|b| b.is_ascii_digit());
+    let says = |word: &String| !is_short_word(word) && !GLUE_WORDS.contains(&**word) && !NEGATION_WORDS.contains(&**word) && !word.bytes().all(|b| b.is_ascii_digit());
     name_words(name).into_iter().filter(says).collect()
 }
 
@@ -635,25 +630,6 @@ static UNIT_WORDS: Words = words![
     "every" "first" "only"
 ];
 
-/// Words for small numbers, read as the numbers they are ("One new device for each account" → 1).
-fn number_word(word: &str) -> Option<&'static str> {
-    Some(match word {
-        "one" | "single" | "once" => "1",
-        "two" | "twice" => "2",
-        "three" => "3",
-        "four" => "4",
-        "five" => "5",
-        "six" => "6",
-        "seven" => "7",
-        "eight" => "8",
-        "nine" => "9",
-        "ten" => "10",
-        // TS looks the word up in an object literal, whose prototype has this one: a number of its own there too.
-        "constructor" => "constructor",
-        _ => return None,
-    })
-}
-
 /// [`claim_numbers`]' answer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClaimNumbers {
@@ -669,15 +645,16 @@ pub fn claim_numbers(name: &str) -> ClaimNumbers {
         if word.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
-        if let Some(number) = number_word(&word) {
+        // "single" counts here only: in a part of a compound claim it stays a word.
+        if let Some(number) = if word == "single" { Some("1") } else { part_number_word(&word) } {
             numbers.insert(number.to_owned());
             continue;
         }
-        if GLUE_WORDS.contains(&*word) || UNIT_WORDS.contains(&*word) || word.len() < 2 {
+        if GLUE_WORDS.contains(&*word) || UNIT_WORDS.contains(&*word) || str16::len(&word) < 2 {
             continue;
         }
         // "warming" / "warm", "posting" / "post", "hosted" / "host".
-        let stem = match word.len() {
+        let stem = match str16::len(&word) {
             6.. if word.ends_with("ing") => &word[..word.len() - 3],
             5.. if word.ends_with("ed") => &word[..word.len() - 2],
             _ => &word,
@@ -793,9 +770,9 @@ fn stances(title: &str, body: &str) -> HashMap<String, u8> {
     out
 }
 
-/// The word two entries (their concepts and [`stances`]) give opposite advice about: a content word of a Tool of either (not a word of their platforms, companies
-/// or people: [`ENTITY_TYPES`]) that both name, one negatively and the other as something to use ("do not use NordVPN" / "I use NordVPN"; "TikTok knows you're
-/// using a VPN" / "host your own VPN"). The first such word of the Tools in order.
+/// The word two entries (their concepts and [`stances`]) give opposite advice about: a content word in the Tool names of both (not a word of their platforms,
+/// companies or people: [`ENTITY_TYPES`]) that one names negatively and the other as something to use ("do not use NordVPN" / "I use NordVPN"; "TikTok knows
+/// you're using a VPN" / "host your own VPN"). The first such word of the Tools in order.
 fn opposed_subject(a: (&[KnowledgeConceptRef], &HashMap<String, u8>), b: (&[KnowledgeConceptRef], &HashMap<String, u8>)) -> Option<String> {
     let entity: HashSet<String> =
         a.0.iter().chain(b.0).filter(|concept| ENTITY_TYPES.contains(&&*concept.r#type)).flat_map(|concept| name_words(&concept.name)).collect();
@@ -822,14 +799,6 @@ fn pair_check_priority(a: Option<&PairCheckEntryInfo>, b: Option<&PairCheckEntry
 /// The index in [`PAIR_CHECK_REASONS`].
 fn tier_of(reason: PairCandidateReason) -> usize {
     PAIR_CHECK_REASONS.iter().position(|known| *known == reason).unwrap_or(PAIR_CHECK_REASONS.len())
-}
-
-fn dot(x: &[f32], y: &[f32]) -> f64 {
-    let mut sum = 0.0;
-    for (a, b) in x.iter().zip(y) {
-        sum += f64::from(*a) * f64::from(*b);
-    }
-    sum
 }
 
 /// A slice of work: a turn of the event loop once [`YIELD_EVERY_MS`] is used up.
@@ -1022,7 +991,7 @@ pub async fn pair_check_candidates(options: PairCheckCandidatesOptions<'_>) -> V
         }
         slice.breathe().await;
     }
-    // A verdict to ask again (a `contradicts` one whose note calls the sides "A" and "B"), whichever tier finds it.
+    // A `contradicts` verdict asked before the current input version, whichever tier finds it.
     for pair in options.recheck {
         if entries.contains_key(&*pair.a) && entries.contains_key(&*pair.b) {
             found.consider(&pair.a, &pair.b, similarity(&pair.a, &pair.b), PairCandidateReason::Contradicts, &[]);
@@ -1191,14 +1160,6 @@ pub async fn pair_check_candidates(options: PairCheckCandidatesOptions<'_>) -> V
 
 // The pair checks' inbox
 
-/// A pair-check task file: myKG's envelope plus the pair it checks.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PairCheckEnvelope {
-    #[serde(flatten)]
-    pub envelope: InboxTaskEnvelope,
-    pub pair: PairKey,
-}
-
 /// One side of a pair check: the entry and the concepts it is linked to (empty: none known).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PairCheckSide<'a> {
@@ -1228,10 +1189,6 @@ impl PairCheckSide<'_> {
         ContradictionSide { title: self.title, author: self.author, handle: self.handle }
     }
 }
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
-}
-
 /// What a check shows of one entry's body: whole up to [`PAIR_CHECK_BODY_CHARS`], else its opening and the passages most relevant to the other entry
 /// (`search/excerpts.rs`): the other's words, its concept names (those both are linked to count double), and first the `focus` concepts.
 pub fn pair_check_excerpt(this: &PairCheckSide<'_>, other: &PairCheckSide<'_>, focus: &[KnowledgeConceptRef]) -> Excerpt {
@@ -1296,14 +1253,6 @@ pub async fn write_pair_check_task(inbox_dir: &str, pair: &PairKey, entries: Pai
     write_inbox_task(inbox_dir, PAIR_CHECK_STEP, [&label, PAIR_CHECK_SYSTEM, &user], extra, now).await
 }
 
-/// A [`KnowledgeRoundTaskSource`]'s task file: myKG's envelope plus the source's payload.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RoundTaskEnvelope {
-    #[serde(flatten)]
-    pub envelope: InboxTaskEnvelope,
-    pub payload: Value,
-}
-
 /// Writes one task of a round task source into the pair checks' inbox; answers its id.
 pub async fn write_round_task(inbox_dir: &str, step: &str, task: &KnowledgeRoundTask, now: Date) -> Result<String> {
     write_inbox_task(inbox_dir, step, [&task.label, &task.system, &task.user], [("payload", task.payload.clone())], now).await
@@ -1335,10 +1284,7 @@ async fn write_inbox_task(inbox_dir: &str, step: &str, task: [&str; 3], extra: i
     let private = MkdirOptions { mode: 0o700, ..MkdirOptions::RECURSIVE };
     fs::mkdir(&inbox, private.clone()).await?;
     fs::mkdir(&path::join(&[inbox_dir, OUTBOX_DIR]), private).await?;
-    let file = path::join(&[&inbox, &format!("{id}.task.json")]);
-    let tmp = format!("{file}.{}.tmp", crypto::random_uuid());
-    fs::write_file_with(&tmp, json::stringify_pretty(&envelope, 2), WriteFileOptions::new().mode(0o600)).await?;
-    fs::rename(&tmp, &file).await?;
+    write_file_atomic(&path::join(&[&inbox, &format!("{id}.task.json")]), json::stringify_pretty(&envelope, 2)).await?;
     Ok(id)
 }
 

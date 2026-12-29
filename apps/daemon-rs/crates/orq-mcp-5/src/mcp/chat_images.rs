@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/chat-images.ts
 //!
-//! Images in chats (design 2026-11-10 §6.1, §9.3): the one resolver every image-taking tool uses (`show_image`,
+//! Images in chats: the one resolver every image-taking tool uses (`show_image`,
 //! `generate_image`), and the store that puts an image in the calling chat.
 //!
 //! An input names an image by `path` or by `ref`, and is read only from:
@@ -18,27 +18,25 @@
 //!
 //! Reachable from the catalog, which the agent host loads: it reaches the daemon only through [`DaemonApi`].
 use indexmap::{IndexMap, IndexSet};
+use orq_agent_profile_infra_1::agent_profile::infra::tree::is_missing;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ChatImageMimeType, ChatImageSource, MAX_TURN_IMAGE_BYTES, THREAD_HISTORY_MAX_TURNS, ThreadItem, ThreadMessageRole, agent_chat_routes,
-    image_tool_reference_of_activity_payload, parse_chat_image_source,
+    ChatImageMimeType, ChatImageSource, MAX_TURN_IMAGE_BYTES, THREAD_HISTORY_MAX_TURNS, ThreadHistoryBounds, ThreadItem, ThreadMessageRole,
+    agent_chat_routes, chat_image_extension, image_tool_reference_of_activity_payload, parse_chat_image_source, sniff_chat_image, started_turns,
 };
 use orq_config_3::config_pkg::{agent_chat_pending_attachments_dir, agent_chat_threads_dir};
 use orq_contracts_1::mcp::daemon_api_contract::{
-    ChatImageRoots, DaemonApi, DaemonBoxCallOptions, DaemonMethod, DaemonRequestOptions, DaemonResponse, UploadAttachmentMeta,
+    ChatImageRoots, DaemonApi, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, DaemonResponse, UploadAttachmentMeta,
 };
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_4::mcp::reads::read_thread;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ThreadCaller, ToolCaller};
 use rt::fs::constants::{O_NOFOLLOW, O_NONBLOCK, O_RDONLY};
-use rt::path::{basename, basename_ext, extname, is_absolute, relative, resolve};
+use rt::path::{basename, basename_ext, extname, is_inside, resolve};
 use rt::stream::{Bytes, Readable};
 use rt::{Error, Result, console, fs, json, promise, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-/// The image type by its magic bytes and its pixel size (shared with the Codex adapter's `image_generation` items).
-pub use orq_api_agent_chat_13::api_pkg::agent_chat::sniff_chat_image as sniff_image;
 
 /// One image a caller names: exactly one of the two.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,19 +77,6 @@ pub struct ResolvedChatImage {
 const RECENT_HISTORY_PAGES: usize = 5;
 const CAP_MIB: i64 = MAX_TURN_IMAGE_BYTES / (1024 * 1024);
 
-fn extension(mime_type: ChatImageMimeType) -> &'static str {
-    match mime_type {
-        ChatImageMimeType::Png => "png",
-        ChatImageMimeType::Jpeg => "jpg",
-        ChatImageMimeType::Webp => "webp",
-        ChatImageMimeType::Gif => "gif",
-    }
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
-}
-
 fn not_allowed() -> Error {
     ToolError::new("PATH_NOT_ALLOWED", "path is not allowed: only the workspaces, this chat's attachments and the temp folders.").into()
 }
@@ -109,16 +94,6 @@ fn chat_thread(caller: &ToolCaller) -> Result<&ThreadCaller> {
     caller.thread().ok_or_else(|| ToolError::new("PERMISSION_DENIED", "Chat images belong to an agent chat.").into())
 }
 
-fn is_missing(error: &Error) -> bool {
-    matches!(error.code(), Some("ENOENT" | "ENOTDIR"))
-}
-
-/// `child` is `parent` or inside it (both absolute and normalized).
-fn inside(parent: &str, child: &str) -> bool {
-    let rel = relative(parent, child);
-    rel.is_empty() || (!rel.starts_with("..") && !is_absolute(&rel))
-}
-
 /// What a resolved image says of where it came from.
 #[derive(Default)]
 struct Origin {
@@ -128,13 +103,13 @@ struct Origin {
 
 /// `bytes` as an image named after `name` with its real type's extension, or the refusal.
 fn as_image(bytes: Bytes, name: &str, origin: Origin) -> Result<ResolvedChatImage> {
-    let Some(sniffed) = sniff_image(&bytes) else { return Err(invalid("not a PNG, JPEG, WebP or GIF image.")) };
+    let Some(sniffed) = sniff_chat_image(&bytes) else { return Err(invalid("not a PNG, JPEG, WebP or GIF image.")) };
     let stem = rt::re!(r"[\u0000-\u001f\u007f/\\]+", "g").replace(&basename_ext(name, &extname(name)), " ");
-    let stem = str16::slice(str16::trim(&stem), 0, 100);
-    let stem = if stem.is_empty() { "image" } else { &*stem };
+    let stem = str16::trim(&stem);
+    let stem = if stem.is_empty() { "image" } else { &stem[..str16::byte_index(stem, 100)] };
     Ok(ResolvedChatImage {
         bytes,
-        name: format!("{stem}.{}", extension(sniffed.mime_type)),
+        name: format!("{stem}.{}", chat_image_extension(sniffed.mime_type)),
         mime_type: sniffed.mime_type,
         width: sniffed.width,
         height: sniffed.height,
@@ -225,20 +200,20 @@ async fn read_host_path(api: &dyn DaemonApi, caller: &ThreadCaller, raw: &str) -
     let real = match fs::realpath(&target).await {
         Ok(real) => real,
         // Missing: "not found" only where a file could be shown from, so no other path is probed.
-        Err(_) if !roots.lexical.iter().chain(allowed).any(|root| inside(&resolve(&[root]), &target)) => return Err(not_allowed()),
+        Err(_) if !roots.lexical.iter().chain(allowed).any(|root| is_inside(&resolve(&[root]), &target)) => return Err(not_allowed()),
         Err(error) if is_missing(&error) => return Err(not_found()),
         Err(_) => return Err(invalid("file could not be read.")),
     };
-    if !allowed.iter().any(|root| inside(root, &real)) {
+    if !allowed.iter().any(|root| is_inside(root, &real)) {
         return Err(not_allowed());
     }
     // Another thread's attachments and the pending uploads never, wherever they sit (a temp directory set above the appdir, an appdir
     // inside the workspaces), whether or not this chat has an attachments directory yet.
-    let own = roots.attachments.as_deref().is_some_and(|dir| inside(dir, &real));
-    if !own && roots.guarded.iter().any(|dir| inside(dir, &real)) {
+    let own = roots.attachments.as_deref().is_some_and(|dir| is_inside(dir, &real));
+    if !own && roots.guarded.iter().any(|dir| is_inside(dir, &real)) {
         return Err(not_allowed());
     }
-    let in_sandbox = roots.sandbox.as_deref().is_some_and(|dir| inside(dir, &real));
+    let in_sandbox = roots.sandbox.as_deref().is_some_and(|dir| is_inside(dir, &real));
     read_image_file(&real, &basename(&real), Origin { path: in_sandbox.then(|| real.clone()), ..Default::default() }).await
 }
 
@@ -246,7 +221,7 @@ async fn read_box_path(api: &dyn DaemonApi, raw: &str) -> Result<ResolvedChatIma
     let Some(box_read_chat_file) = api.optional().box_read_chat_file else {
         return Err(ToolError::new("UNAVAILABLE", "This chat runs in a box, and its files cannot be read here.").into());
     };
-    match box_read_chat_file(raw.to_owned(), MAX_TURN_IMAGE_BYTES, DaemonBoxCallOptions::default()).await? {
+    match box_read_chat_file(raw.to_owned(), MAX_TURN_IMAGE_BYTES, DaemonOperationOptions::default()).await? {
         Ok(file) => as_image(file.bytes, raw.rsplit(['\\', '/']).next().unwrap_or("image"), Origin::default()),
         Err(refusal) => Err(match refusal.code.as_str() {
             "TOO_LARGE" => too_large(None),
@@ -266,7 +241,7 @@ async fn read_attachment(api: &dyn DaemonApi, thread_id: &str, attachment_id: &s
     let path = path.ok_or_else(missing)?;
     let roots = host_roots(api, thread_id).await;
     let real = fs::realpath(&path).await.map_err(|_| missing())?;
-    if !roots.attachments.is_some_and(|dir| inside(&dir, &real)) {
+    if !roots.attachments.is_some_and(|dir| is_inside(&dir, &real)) {
         return Err(missing());
     }
     read_image_file(&real, name.unwrap_or("image"), Origin { attachment_id: Some(attachment_id.to_owned()), ..Default::default() }).await
@@ -296,17 +271,39 @@ fn images_of_item(item: &ThreadItem) -> Vec<ChatImageAt> {
     }
 }
 
-/// The newest `n` images of the rows taken, newest first, each row and each image once.
+/// Why older images may exist that a walk did not find.
+#[derive(Clone, Copy)]
+enum Unread {
+    /// The host's index could not serve the history.
+    Unavailable,
+    /// [`RECENT_HISTORY_PAGES`] ran out.
+    Limit,
+}
+
+/// [`recent_images`]' answer.
 struct RecentImages {
+    /// Newest first.
+    images: Vec<ChatImageAt>,
+    /// `None`: `images` is all there is, or all asked for.
+    unread: Option<Unread>,
+}
+
+/// The newest `n` images of the rows taken, newest first, each row and each image once.
+struct RecentWalk {
     n: usize,
     found: Vec<ChatImageAt>,
     seen_images: IndexSet<String>,
     seen_rows: IndexSet<String>,
 }
 
-impl RecentImages {
+impl RecentWalk {
     fn full(&self) -> bool {
         self.found.len() >= self.n
+    }
+
+    /// The walk's answer; `unread` counts only while it found fewer than asked.
+    fn ended(self, unread: Option<Unread>) -> RecentImages {
+        RecentImages { unread: unread.filter(|_| !self.full()), images: self.found }
     }
 
     fn take(&mut self, items: &[ThreadItem]) {
@@ -331,29 +328,62 @@ impl RecentImages {
 
 /// The calling thread's newest `n` images, newest first: its retained window, then pages of older history while the window holds fewer
 /// (each row once: a page may repeat a few window rows). A subagent's rows are not the chat's.
-async fn recent_images(api: &dyn DaemonApi, thread_id: &str, n: usize) -> Result<Vec<ChatImageAt>> {
-    let mut recent = RecentImages { n, found: Vec::new(), seen_images: IndexSet::new(), seen_rows: IndexSet::new() };
+async fn recent_images(api: &dyn DaemonApi, thread_id: &str, n: usize) -> Result<RecentImages> {
+    let mut recent = RecentWalk { n, found: Vec::new(), seen_images: IndexSet::new(), seen_rows: IndexSet::new() };
     let snapshot = read_thread(api, thread_id).await?;
     recent.take(&snapshot.items);
+    // Without an index, or with one that has not caught up with this thread, `has_older: false` means "unknown".
+    let behind = |bounds: &ThreadHistoryBounds| !bounds.has_older && bounds.total_turns < started_turns(&snapshot.turns).len() as i64;
+    if snapshot.history.as_ref().is_some_and(|bounds| bounds.indexed == Some(false) || (bounds.indexed == Some(true) && behind(bounds))) {
+        return Ok(recent.ended(Some(Unread::Unavailable)));
+    }
     let mut more = snapshot.history.as_ref().is_some_and(|bounds| bounds.indexed == Some(true) && bounds.has_older);
     let mut cursor = snapshot.history.and_then(|bounds| bounds.before_cursor);
     let mut pages = 0;
-    while more && !recent.full() && pages < RECENT_HISTORY_PAGES {
+    while more && !recent.full() {
+        if pages == RECENT_HISTORY_PAGES {
+            return Ok(recent.ended(Some(Unread::Limit)));
+        }
         let mut query = IndexMap::from([("turns".to_owned(), THREAD_HISTORY_MAX_TURNS.to_string())]);
         if let Some(before) = cursor.take() {
             query.insert("before".to_owned(), before);
         }
         let opts = DaemonRequestOptions { query: Some(query), ..Default::default() };
         let res = api.request(DaemonMethod::Get, &agent_chat_routes::history(thread_id), opts).await.ok().filter(|res| res.status < 400);
-        let Some(page) = res.map(|res| res.body) else { break };
-        let Some(items) = json::get_array(&page, &["items"]) else { break };
+        let Some(page) = res.map(|res| res.body) else { return Ok(recent.ended(Some(Unread::Unavailable))) };
+        let Some(items) = json::get_array(&page, &["items"]) else { return Ok(recent.ended(Some(Unread::Unavailable))) };
+        let empty = items.is_empty();
         let items: Vec<ThreadItem> = items.iter().filter_map(|item| json::from_ref(item).ok()).collect();
         recent.take(&items);
         cursor = json::get_str(&page, &["page", "beforeCursor"]).map(str::to_owned);
         more = cursor.is_some();
+        // An empty page with no cursor is a block the host could not read back, never the thread's start.
+        if !more && empty {
+            return Ok(recent.ended(Some(Unread::Unavailable)));
+        }
         pages += 1;
     }
-    Ok(recent.found)
+    Ok(recent.ended(None))
+}
+
+/// The refusal of a `recent:N` past the images found: a count of the chat's images only when all of it was read.
+fn no_such_recent(recent: &RecentImages) -> Error {
+    let count = match recent.images.len() {
+        0 => "no images".to_owned(),
+        1 => "1 image".to_owned(),
+        count => format!("{count} images"),
+    };
+    match recent.unread {
+        Some(Unread::Unavailable) => {
+            let message = format!("found {count} in this chat's latest messages, and its older history cannot be read right now. Try again shortly.");
+            ToolError::new("INDEX_UNAVAILABLE", message).into()
+        }
+        Some(Unread::Limit) => {
+            invalid(format!("found {count} in the part of this chat that was searched; older messages were not. Name an older image by attachment:<id>."))
+        }
+        None if recent.images.is_empty() => invalid("this chat has no images yet."),
+        None => invalid(format!("this chat has only {count}.")),
+    }
 }
 
 // The two entry points
@@ -362,7 +392,7 @@ async fn recent_images(api: &dyn DaemonApi, thread_id: &str, n: usize) -> Result
 /// `<label>[i]: ` (TS's default label is `"images"`).
 pub async fn resolve_chat_images(api: &dyn DaemonApi, caller: &ToolCaller, inputs: &[ChatImageInput], label: &str) -> Result<Vec<ResolvedChatImage>> {
     let thread = chat_thread(caller)?;
-    let mut recent: Option<(usize, Vec<ChatImageAt>)> = None;
+    let mut recent: Option<RecentImages> = None;
     let mut out = Vec::new();
     for (index, input) in inputs.iter().enumerate() {
         match resolve_input(api, thread, inputs, input, &mut recent).await {
@@ -381,13 +411,13 @@ pub async fn resolve_chat_images(api: &dyn DaemonApi, caller: &ToolCaller, input
     Ok(out)
 }
 
-/// One input of the call. `recent` is the call's one walk of the thread's images, and how deep it went.
+/// One input of the call. `recent` is the call's one walk of the thread's images.
 async fn resolve_input(
     api: &dyn DaemonApi,
     thread: &ThreadCaller,
     inputs: &[ChatImageInput],
     input: &ChatImageInput,
-    recent: &mut Option<(usize, Vec<ChatImageAt>)>,
+    recent: &mut Option<RecentImages>,
 ) -> Result<ResolvedChatImage> {
     let path = input.path.as_deref().filter(|path| !str16::trim(path).is_empty());
     let r#ref = input.r#ref.as_deref().filter(|r#ref| !str16::trim(r#ref).is_empty());
@@ -408,16 +438,11 @@ async fn resolve_input(
         _ => None,
     };
     let deepest = inputs.iter().filter_map(depth).max().unwrap_or(0);
-    let images = match recent {
-        Some((walked, images)) if *walked >= deepest => images,
-        _ => &mut recent.insert((deepest, recent_images(api, &thread.thread_id, deepest).await?)).1,
+    let recent = match recent {
+        Some(recent) => recent,
+        None => recent.insert(recent_images(api, &thread.thread_id, deepest).await?),
     };
-    let Some(image) = images.get(n - 1) else {
-        return Err(invalid(match images.len() {
-            0 => "this chat has no images yet.".to_owned(),
-            count => format!("this chat has only {count} image{}.", if count == 1 { "" } else { "s" }),
-        }));
-    };
+    let Some(image) = recent.images.get(n - 1) else { return Err(no_such_recent(recent)) };
     read_attachment(api, &thread.thread_id, &image.attachment_id, image.name.as_deref()).await
 }
 

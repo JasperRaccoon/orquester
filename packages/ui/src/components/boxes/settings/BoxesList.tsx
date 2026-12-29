@@ -4,7 +4,7 @@ import type { BoxSetupStepState, BoxSummary } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { useNow } from "../../../lib/boxes/hooks";
 import { destroyBox, useBoxes, useBoxesLoaded, useBoxesTotals } from "../../../lib/boxes/store";
 import { ActivityPulse, Button, ConfirmDialog, Modal, ModalCloseButton, Skeleton } from "../../ui";
@@ -12,12 +12,14 @@ import { EmptyState, RowsSkeleton, SettingsSection } from "../../settings/primit
 import { LentAccountsSection } from "../surfaces/LentAccountsSection";
 import { StateBadge } from "./bits";
 import {
+  RELEASE_MACHINE_CONFIRM,
   boxCostLine,
   boxCountdown,
   boxOwner,
   boxStateView,
   boxTitle,
   canDestroyBox,
+  deadlineTitle,
   destroyBoxLabel,
   listedBoxes,
   setupProgress
@@ -55,7 +57,7 @@ export const BoxesList: React.FC<{ runningOnly?: boolean }> = ({ runningOnly = f
     try {
       await destroyBox(api, box.id);
     } catch (err) {
-      setError({ boxId: box.id, message: boxesErrorText(err, "Could not destroy the box.") });
+      setError({ boxId: box.id, message: errorText(err, "Could not destroy the box.") });
     } finally {
       setDestroying(null);
     }
@@ -93,10 +95,10 @@ export const BoxesList: React.FC<{ runningOnly?: boolean }> = ({ runningOnly = f
 
       <ConfirmDialog
         open={confirmDestroy !== null}
-        title={confirmDestroy?.provider === "byo" ? "Give this machine back?" : "Destroy this box?"}
+        title={confirmDestroy?.provider === "byo" ? RELEASE_MACHINE_CONFIRM.title : "Destroy this box?"}
         message={
           confirmDestroy?.provider === "byo"
-            ? "The agent chat can't use your machine any more and its background jobs stop. Nothing on the machine is deleted."
+            ? RELEASE_MACHINE_CONFIRM.message
             : "The box is deleted at the provider with everything on it. The agent that made it can't use it any more."
         }
         confirmLabel={confirmDestroy ? destroyBoxLabel(confirmDestroy) : "Destroy"}
@@ -149,7 +151,7 @@ const BoxRow: React.FC<{
             {countdown && (
               <span
                 className={cn("max-sm:ml-1.5 sm:block", /[hd] /.test(countdown) ? "text-neutral-500" : "text-warn")}
-                title="Destroyed automatically when its time limit ends"
+                title={deadlineTitle(box)}
               >
                 {countdown}
               </span>
@@ -259,7 +261,7 @@ const SetupLogDialog: React.FC<{ box: BoxSummary; onClose: () => void }> = ({ bo
       .boxSetupLog(box.id, controller.signal)
       .then(setLog)
       .catch((err: unknown) => {
-        if (!controller.signal.aborted) setError(boxesErrorText(err, "Could not read the setup log."));
+        if (!controller.signal.aborted) setError(errorText(err, "Could not read the setup log."));
       });
     return () => controller.abort();
   }, [api, box.id]);

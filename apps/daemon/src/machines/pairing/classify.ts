@@ -1,5 +1,5 @@
 /**
- * SSH failures as {@link MachineProblem}s (tailnet machines spec §4.10): `ssh` exits 255 for its own
+ * SSH failures as {@link MachineProblem}s: `ssh` exits 255 for its own
  * errors, and its stderr names which one. The problem names the machine and the fix; raw stderr is
  * never kept, returned or logged (a banner or a remote line may carry keys or `tskey-` values).
  */
@@ -40,8 +40,15 @@ function where(context: SshFailureContext): string {
   return context.destination === context.machineName && !port ? context.machineName : `${context.machineName} (${context.destination}${port})`;
 }
 
+/** A user a shell would split or unescape (`CORP\bob`) can only come from `~/.ssh/config`, which applies it without being named. */
 function login(context: SshFailureContext): string {
-  return context.user ? `${context.user}@${context.destination}` : context.destination;
+  return context.user && /^[\w.@$-]+$/.test(context.user) ? `${context.user}@${context.destination}` : context.destination;
+}
+
+/** {@link login} for a command to paste: a shell would expand the `$@` of `svc$@host`. */
+function pastedLogin(context: SshFailureContext): string {
+  const name = login(context);
+  return name.includes("$") ? `'${name}'` : name;
 }
 
 /**
@@ -76,7 +83,7 @@ export function classifySshFailure(result: SshRunResult, context: SshFailureCont
       return problem(
         "ssh-auth-refused",
         `SSH from the Orquester server to ${machineName} must log in without a password, and ${login(context)} refused its key.`,
-        `Add the Orquester server's key (${pub}) to ${context.user ? `${context.user}'s` : "the user's"} ~/.ssh/authorized_keys on ${machineName} (for example \`ssh-copy-id -i ${pub} ${login(context)}\` from the Orquester server), or set the right user or identity file, then pair again.`
+        `Add the Orquester server's key (${pub}) to ${context.user ? `${context.user}'s` : "the user's"} ~/.ssh/authorized_keys on ${machineName} (for example \`ssh-copy-id -i ${pub} ${pastedLogin(context)}\` from the Orquester server), or set the right user or identity file, then pair again.`
       );
     case "refused":
       return problem(
@@ -94,11 +101,11 @@ export function classifySshFailure(result: SshRunResult, context: SshFailureCont
       return problem(
         "ssh-unreachable",
         `The jump host or ProxyCommand that ~/.ssh/config uses to reach ${where(context)} couldn't connect to it.`,
-        `Check that ${machineName} is on and that \`ssh ${login(context)} true\` works on the Orquester server, then pair again.`
+        `Check that ${machineName} is on and that \`ssh ${pastedLogin(context)} true\` works on the Orquester server, then pair again.`
       );
     case "dropped":
       return problem("ssh-unreachable", `The SSH connection to ${where(context)} closed before login.`, `Check that SSH on ${machineName} accepts connections from the Orquester server (firewall, MaxStartups, a ProxyJump in ~/.ssh/config), then pair again.`);
     default:
-      return problem("ssh-unreachable", `SSH from the Orquester server to ${where(context)} failed.`, `Run \`ssh ${login(context)} true\` on the Orquester server to see why, fix it, then pair again.`);
+      return problem("ssh-unreachable", `SSH from the Orquester server to ${where(context)} failed.`, `Run \`ssh ${pastedLogin(context)} true\` on the Orquester server to see why, fix it, then pair again.`);
   }
 }

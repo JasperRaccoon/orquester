@@ -1,5 +1,5 @@
 /**
- * Agent chat — layer 1 of 3: thread items → timeline entries (spec §7.2).
+ * Agent chat — layer 1 of 3: thread items → timeline entries.
  *
  * Ported from T3 Code (MIT): `apps/web/src/session-logic.ts`
  * (`WorkLogEntry`, `deriveWorkLogEntries`, `collapseDerivedWorkLogEntries`,
@@ -7,14 +7,14 @@
  *
  * Three rules carry the weight here:
  *
- * 1. **Items stamped with an `agentId` never render in the parent timeline**
- *    (§7.2). A subagent's own tool calls and progress ticks are re-homed to the
+ * 1. **Items stamped with an `agentId` never render in the parent timeline**.
+ *    A subagent's own tool calls and progress ticks are re-homed to the
  *    roster; the parent keeps its narrative plus at most one row per spawned
  *    agent. Without this a single `Agent` call floods the thread.
  * 2. **An answered question folds out of the message list** and re-renders as
- *    an activity row whose expansion shows the question-and-answer history
- *    (§7.3). Leaving the answer in place duplicates it.
- * 3. **Identity preservation is the performance story** (§7.2, React 18, no
+ *    an activity row whose expansion shows the question-and-answer history.
+ *    Leaving the answer in place duplicates it.
+ * 3. **Identity preservation is the performance story** (React 18, no
  *    compiler): one streamed token must change one entry object and leave every
  *    other one `===`.
  *
@@ -38,6 +38,7 @@ import {
   isAgentOwnedActivity,
   isCompactionActivity,
   isPlanImplementationMessage,
+  nonBlank,
   reEmittedAssistantCopies,
   sessionToolNameOfData,
   secretRequestRecordOf,
@@ -53,12 +54,13 @@ import { desktopRowLinkOfActivityData } from "../desktops/chat-rows.logic";
 import type { WorkLogEntry, WorkLogToolLifecycleStatus } from "./contracts";
 import { goalMarkerOf, goalUpdateOf, isHiddenGoalActivity } from "./goal.logic";
 import { normalizeCompactToolLabel } from "./presentation.logic";
+import { asRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Shapes
 // ---------------------------------------------------------------------------
 
-/** A plan proposal, folded from `turn.proposed.*` activities (§7.3). */
+/** A plan proposal, from a `turn.proposed.completed` activity. */
 export interface ProposedPlanEntry {
   id: string;
   createdAt: string;
@@ -66,7 +68,7 @@ export interface ProposedPlanEntry {
   turnId: string | null;
   planMarkdown: string;
   /**
-   * Set once a later user message carries the §7.3 implementation prefix. The
+   * Set once a later user message carries the implementation prefix. The
    * proposal is retired **by the turn that implements it**, not by the click.
    *
    * *differs from T3:* T3 persists `implementedAt` on a server-side
@@ -75,7 +77,7 @@ export interface ProposedPlanEntry {
    */
   implementedAt: string | null;
   /**
-   * The wire cut `planMarkdown` at 16 KiB (§5.6); `GET …/items/:id` holds the
+   * The wire cut `planMarkdown` at 16 KiB; `GET …/items/:id` holds the
    * whole plan, and Implement must send that one.
    */
   truncated?: true;
@@ -94,13 +96,8 @@ export interface TimelineEntriesProjection {
 }
 
 // ---------------------------------------------------------------------------
-// Payload readers (the §5.6 allow-list, and nothing else)
+// Payload readers (allow-list, and nothing else)
 // ---------------------------------------------------------------------------
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 const asTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== "string") {
@@ -210,7 +207,7 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
     turnId: activity.turnId,
     label: taskLabel ?? activity.summary,
     // `task.progress` ticks read as thinking; an approval is informational,
-    // never a red row — the decision lives in the docked banner (§7.3).
+    // never a red row — the decision lives in the docked banner.
     tone:
       activity.activityKind === "task.progress"
         ? "thinking"
@@ -272,13 +269,13 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
       if (threadLink) {
         entry.threadLink = threadLink;
       }
-      // Devices §10.3: the device the call opened or drove ("Show device", a
+      // The device the call opened or drove ("Show device", a
       // screenshot's thumbnail), with the action's words a live row still has.
       const deviceLink = deviceToolReferenceOfActivityData(data);
       if (deviceLink && data) {
         entry.deviceLink = completeDeviceReference(deviceLink, data);
       }
-      // Desktops R2.6: the desktop the call drove ("Show desktop", a kept
+      // Desktops: the desktop the call drove ("Show desktop", a kept
       // screenshot's thumbnail).
       const desktopLink = desktopRowLinkOfActivityData(data);
       if (desktopLink) {
@@ -295,7 +292,7 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
     entry.requestKind = requestKind as WorkLogEntry["requestKind"];
   }
   // `toolUseId` is stable across the in-progress and completed updates of ONE
-  // call (§7.2); task rows use `taskId` instead and must never share the key.
+  // call; task rows use `taskId` instead and must never share the key.
   const toolUseId = isTaskActivity ? undefined : asTrimmedString(payload?.toolUseId);
   if (toolUseId) {
     entry.toolCallId = toolUseId;
@@ -314,15 +311,8 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
   ) {
     entry.streamedOutput = true;
   }
-  // Promoted by §5.1 so the presentation layer can nest a hook run or a
-  // CLI-side denial under the call that triggered it (fix-wave R7-10).
-  if (activity.parentToolUseId) {
-    entry.parentToolUseId = activity.parentToolUseId;
-  }
-  if (activity.activityKind === "mcp_tool_call" || entry.itemType === "mcp_tool_call") {
-    if (data) {
-      entry.toolData = data.item ?? data;
-    }
+  if (entry.itemType === "mcp_tool_call" && data) {
+    entry.toolData = data.item ?? data;
   }
 
   let toolLifecycleStatus =
@@ -355,10 +345,6 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
     if (taskId) {
       entry.taskId = taskId;
     }
-    const role = asTrimmedString(payload.role);
-    if (role) {
-      entry.agentRole = role;
-    }
     if (payload.taskType === "local_workflow" || asTrimmedString(payload.workflowName)) {
       entry.isWorkflowCoordinator = true;
     }
@@ -367,13 +353,13 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
     }
   }
 
-  // Gates the row's ITEM read ("Load full output" where §5.6 cut the payload):
-  // the rest is behind `GET …/items/:itemId` (§5.6, §6.3). Never a start's:
+  // Gates the row's ITEM read ("Load full output" where cut the payload):
+  // the rest is behind `GET …/items/:itemId`. Never a start's:
   // what the read cut there is the call's input, not its output — the MCP
   // names no start as a call's `outputItemId` for a cut payload either. A
   // start of a command whose output streamed does offer "Load full output",
   // through `streamedOutput`: it reads the call's join, never the start's item
-  // (the GUI spec's §6.3 note on `GET …/items/:itemId/output`). Nor a task
+  // (see the note on `GET …/items/:itemId/output`). Nor a task
   // row's: a launch's cut is its prompt, which the drill-in's prompt row reads
   // whole ("Show full prompt", in a viewer titled "Prompt"), and no task row
   // is a tool's output — the spawn row it merges into would have offered its
@@ -403,31 +389,31 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
     };
   }
 
-  // Goals §8.4: a goal update is a marker, read through the shared parser. A
+  // A goal update is a marker, read through the shared parser. A
   // row that does not parse gets no `goal` and stays the generic row, with the
-  // summary the host wrote (goals §9).
+  // summary the host wrote.
   const goalUpdate = goalUpdateOf(activity);
   if (goalUpdate !== null) {
     entry.goal = goalMarkerOf(goalUpdate);
   }
 
-  // Agent visuals (spec 2026-10-14 §2.5): a completed session-tool
-  // `html_render` call (the ingestion's `sessionTool` marker) is its page,
-  // read through the shared reader — every provider's layout, the slimmed
-  // row included. A failed or still-running call stays an ordinary tool row.
+  // Agent visuals: a completed session-tool `html_render` call (the
+  // ingestion's `sessionTool` marker) is its page, read through the shared
+  // reader — every provider's layout, the slimmed row included. A failed or
+  // still-running call stays an ordinary tool row.
   if (activity.activityKind === "tool.completed" && entry.toolLifecycleStatus === "completed") {
     const visual = htmlRenderReferenceOfActivityPayload(activity.payload);
     if (visual !== undefined) {
       entry.visual = visual;
     }
-    // Images in the chat (design 2026-11-10 §9): a completed `show_image` /
+    // Images in the chat: a completed `show_image` /
     // `generate_image` session-tool call, or a Codex `image_generation` item,
     // is its images — read by the shared reader, the slimmed row included.
     const image = imageToolReferenceOfActivityPayload(activity.payload);
     if (image !== undefined) {
       entry.image = image;
     }
-    // MCP Apps (spec 2026-10-14 §3): the app the adapter captured for this
+    // MCP Apps: the app the adapter captured for this
     // call, only when it names the call's own server and tool.
     const mcpApp = mcpAppReferenceOfActivityPayload(activity.payload);
     if (mcpApp !== undefined) {
@@ -435,15 +421,11 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
     }
   }
 
-  // §3.4's account switch: ids only, the label resolves at render time.
+  // The account switch: ids only, the label resolves at render time.
   if (activity.activityKind === IDENTITY_CHANGED_ACTIVITY_KIND) {
     const identity = asRecord(activity.payload);
     if (identity && typeof identity.accountId === "string") {
-      const previousAccountId = asTrimmedString(identity.previousAccountId);
-      entry.accountSwitch = {
-        accountId: identity.accountId,
-        ...(previousAccountId ? { previousAccountId } : {})
-      };
+      entry.accountSwitch = { accountId: identity.accountId };
     }
   }
 
@@ -453,20 +435,16 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
     if (cause) entry.stopCascade = cause;
   }
 
-  // Agent profiles §5.3: the profile switch, ids only (null = Global); the name resolves at render.
+  // The profile switch, ids only (null = Global); the name resolves at render.
   if (activity.activityKind === PROFILE_CHANGED_ACTIVITY_KIND) {
     const change = asRecord(activity.payload);
     const profileId = change?.profileId;
     if (typeof profileId === "string" || profileId === null) {
-      const previous = change?.previousProfileId;
-      entry.profileSwitch = {
-        profileId,
-        ...(typeof previous === "string" || previous === null ? { previousProfileId: previous } : {})
-      };
+      entry.profileSwitch = { profileId };
     }
   }
 
-  // Thread lineage §6: a chat continued in another agent says where it came from.
+  // A chat continued in another agent says where it came from.
   if (activity.activityKind === "thread.forked") {
     const forked = asRecord(activity.payload);
     const continuation = asRecord(forked?.continuation);
@@ -490,20 +468,9 @@ function derivedWorkLogEntry(activity: ThreadActivityItem): DerivedWorkLogEntry 
 }
 
 /**
- * A lifecycle row's detail. Claude names a call's tool with its input echoed
- * — `summarizeToolRequest(name, input)` — and its start frame does so before
- * any of that input has streamed: "Write: {}". The call's first update comes
- * only once the input parses whole, seconds later for a `Write` or a
- * subagent's prompt, and never for a tool that takes no arguments: its start
- * is its only row until its result, and its completion echoes the same empty
- * input. The empty input names nothing, so a lifecycle row of the call
- * (start, update, completion) keeps the tool's name alone — "Write", "Agent",
- * "mcp__x__list": a start reads it meanwhile, and a no-argument call's label
- * never gains ": {}" as it completes. Only an echo of the row's OWN tool, the
- * `data.toolName` Claude writes on every row of a call: another provider's
- * detail can be the tool's own output — OpenCode's completion is — and an
- * output that reads "config: {}" is kept whole. A nested (subagent) frame
- * carries its whole input from the start.
+ * Claude's detail echoes the call's input, `Write: {}` while it is empty: keep
+ * the name alone. Only when it is the row's own `data.toolName` (Claude writes
+ * it): another provider's detail may be real output reading `config: {}`.
  */
 function callRowDetail(detail: string | undefined, toolName: string | undefined): string | undefined {
   const echo = detail === undefined ? null : /^([^\s:]+): \{\}$/.exec(detail);
@@ -527,7 +494,7 @@ function deriveToolLifecycleCollapseKey(entry: DerivedWorkLogEntry): string | un
 }
 
 // ---------------------------------------------------------------------------
-// The quiet-timeline guarantee (§7.2)
+// The quiet-timeline guarantee
 // ---------------------------------------------------------------------------
 
 function isAgentTaskStartedActivity(activity: ThreadActivityItem): boolean {
@@ -588,10 +555,6 @@ export function isAgentInternalActivity(activity: ThreadActivityItem): boolean {
  */
 const CALL_LIFECYCLE_KINDS: ReadonlySet<string> = new Set([...CALL_OPENER_KINDS, ...CALL_CLOSER_KINDS]);
 
-/** A non-blank agent id as written: views compare ids verbatim (`ownedByAgent`). */
-const nonBlankId = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0 ? value : undefined;
-
 /** `toolUseId` → the agent that owns the call, read off its lifecycle rows. */
 function callOwnersOf(items: readonly ThreadItem[]): Map<string, string> {
   const owners = new Map<string, string>();
@@ -626,36 +589,10 @@ function inheritedChunkOwner(
 // ---------------------------------------------------------------------------
 
 /**
- * A call's `tool.started` is its row while the derivation input holds no other
- * lifecycle row of the call (`tool.updated`, `tool.completed`, `tool.denied`):
- * each of those says at least what the start says, and supersedes it. T3 drops
- * every start ("always followed by an update"), which holds for none of
- * Codex's commands — a start, output chunks, then the completion — nor for a
- * Claude tool whose input is empty, so a running command showed no title, only
- * the text of its latest chunk. The fold keeps a running call's opening row
- * whatever its age, within a cap (`open-work.ts`), and the rows of one call
- * are derived together wherever they lie — the history's pages and bridge are
- * one input, and a window row of a call the history began joins it, its
- * denial included (`splitLiveItems`) — so the row that closes a call is in
- * its start's input whenever both are loaded. The fold's own limit aside: a
- * close written in another owner's window can age out before the opening row
- * it closes (`open-work.ts`), and the call then reads as running again.
- *
- * Still dropped: an unkeyed start, which nothing ties to its call; and a start
- * with neither a turn nor an owner. The Claude normaliser writes none any
- * more, but a log written before 2026-09-28 holds them: a PARENT call
- * registered while no turn was open outside a held message — the tail of an
- * interrupted message, and every woken call before the held opening message —
- * emitted its start and any early input update turnless, and the turn that
- * opened adopted it with one update on it (the since-removed
- * `adoptedToolEvent`), the running call's live row. A rewind of that
- * turn leaves the turnless rows as all there is of the call, and none reads
- * as running: the start is dropped here (superseded by the update, else as
- * turnless and ownerless — a start that does not anchor its call,
- * `anchorsCall` in `@orquester/api`), and a turnless update still in
- * progress is a neutral row a group hides (`workEntryIsVisibleInGroup`). The
- * MCP's transcript builds no entry from them either, and a host's first load
- * writes them no closer, which would bring the call back as a failed row.
+ * A start is its call's row until another lifecycle row supersedes it: Codex
+ * commands and Claude tools without input may have nothing else. Dropped: an
+ * unkeyed start, and a turnless, ownerless one (`anchorsCall`), which logs from
+ * before 2026-09-28 hold: a rewind can leave it alone, reading as running.
  */
 function startIsCallRow(start: ActivityFacts, supersededCalls: ReadonlySet<string>): boolean {
   if (start.callId === undefined || supersededCalls.has(start.callId)) {
@@ -832,14 +769,7 @@ function isPlanBoundaryToolActivity(activity: ThreadActivityItem): boolean {
   return typeof detail === "string" && (detail === "ExitPlanMode" || detail.startsWith("ExitPlanMode:"));
 }
 
-/**
- * The compaction marker's activity kind, and which of its three states a row
- * is (§7.3). One rule in `@orquester/api` (`compaction.ts`), shared with the
- * host's thread index and the MCP; re-exported for this module's importers.
- */
-export { compactionMarkerState, isCompactionActivity };
-
-/** Before/after token counts, carried on the event and formatted client-side (§7.3). */
+/** Before/after token counts, carried on the event and formatted client-side. */
 function compactionTokens(activity: ThreadActivityItem): {
   beforeTokens?: number;
   afterTokens?: number;
@@ -853,15 +783,9 @@ function compactionTokens(activity: ThreadActivityItem): {
   };
 }
 
-/**
- * Activities → work-log rows, with the quiet-timeline guarantee and the
- * lifecycle / spawn collapses.
- *
- * *T3: `session-logic.ts:453-513`.*
- */
 export interface DeriveWorkLogOptions {
   /**
-   * The drill-in's own agent (§7.6): its rows are agent-internal to the
+   * The drill-in's own agent: its rows are agent-internal to the
    * PARENT timeline and must stay out of it, but inside the agent's own view
    * they are the whole point. Without this the drill-in applied the parent's
    * quiet-timeline filter a second time and showed nothing. Its own task rows
@@ -953,7 +877,7 @@ function activityFacts(activity: ThreadActivityItem): ActivityFacts {
       kind === "hook.progress" ||
       (kind === "hook.completed" && payload?.outcome === "success") ||
       DROPPED_ACTIVITY_KINDS.has(kind) ||
-      // Goals §8.4: `progress` is the goal's heartbeat — it keeps the chip
+      // `progress` is the goal's heartbeat — it keeps the chip
       // current and is not narrative.
       isHiddenGoalActivity(activity) ||
       (kind === "task.started" && !isAgentTaskStartedActivity(activity)) ||
@@ -962,13 +886,19 @@ function activityFacts(activity: ThreadActivityItem): ActivityFacts {
     anchorsCall: kind === "tool.started" && anchorsCall(activity),
     agentInternal: isAgentInternalActivity(activity),
     unstampedChunk: isUnstampedOutputChunk(activity),
-    callOwner: lifecycle ? (nonBlankId(activity.agentId) ?? nonBlankId(payload?.agentId)) : undefined,
+    callOwner: lifecycle ? (nonBlank(activity.agentId) ?? nonBlank(payload?.agentId)) : undefined,
     notFileChange: payload?.itemType !== "file_change"
   };
   factsByActivity.set(activity, facts);
   return facts;
 }
 
+/**
+ * Activities → work-log rows, with the quiet-timeline guarantee and the
+ * lifecycle / spawn collapses.
+ *
+ * *T3: `session-logic.ts:453-513`.*
+ */
 export function deriveWorkLogEntries(
   activities: readonly ThreadActivityItem[],
   options?: DeriveWorkLogOptions
@@ -1026,7 +956,7 @@ export function deriveWorkLogEntries(
     // A drill-in never lists its own agent as a spawn row. Codex, OpenCode
     // and Grok stamp an agent's own task rows with its id, so they are the
     // agent's rows too — but they describe the agent itself, which the
-    // drill-in's header and the roster already say (R8).
+    // drill-in's header and the roster already say.
     if (isOwnTaskRow(activity, ownerAgentId)) {
       continue;
     }
@@ -1070,7 +1000,9 @@ export function deriveWorkLogEntries(
  *
  * *T3: `session-logic.ts:894-906`.*
  */
-function agentSpawnGroupKey(entry: DerivedWorkLogEntry): string {
+export function agentSpawnGroupKey(
+  entry: Pick<DerivedWorkLogEntry, "taskId" | "turnId" | "isWorkflowCoordinator">
+): string {
   const taskId = entry.taskId ?? "";
   const workflowSlot = taskId.indexOf(":wf:");
   if (workflowSlot !== -1) {
@@ -1129,29 +1061,7 @@ function mergeDerived(
   next: DerivedWorkLogEntry
 ): DerivedWorkLogEntry {
   const changedFiles = [...new Set([...(previous.changedFiles ?? []), ...(next.changedFiles ?? [])])];
-  const detail = next.detail ?? previous.detail;
-  const command = next.command ?? previous.command;
-  const toolTitle = next.toolTitle ?? previous.toolTitle;
-  const itemType = next.itemType ?? previous.itemType;
-  const requestKind = next.requestKind ?? previous.requestKind;
-  const collapseKey = next.collapseKey ?? previous.collapseKey;
-  const toolCallId = next.toolCallId ?? previous.toolCallId;
-  const toolLifecycleStatus = next.toolLifecycleStatus ?? previous.toolLifecycleStatus;
-  const toolData = next.toolData ?? previous.toolData;
-  return {
-    ...previous,
-    ...next,
-    ...(detail ? { detail } : {}),
-    ...(command ? { command } : {}),
-    ...(changedFiles.length > 0 ? { changedFiles } : {}),
-    ...(toolTitle ? { toolTitle } : {}),
-    ...(itemType ? { itemType } : {}),
-    ...(requestKind ? { requestKind } : {}),
-    ...(collapseKey ? { collapseKey } : {}),
-    ...(toolCallId ? { toolCallId } : {}),
-    ...(toolLifecycleStatus !== undefined ? { toolLifecycleStatus } : {}),
-    ...(toolData !== undefined ? { toolData } : {})
-  };
+  return { ...previous, ...next, ...(changedFiles.length > 0 ? { changedFiles } : {}) };
 }
 
 /**
@@ -1248,14 +1158,7 @@ function collapseDerivedWorkLogEntries(
   const lifecycleRowIndex = new Map<string, number>();
 
   for (const entry of entries) {
-    const isTaskRow =
-      entry.taskId !== undefined &&
-      !entry.isBackgroundTask &&
-      (entry.sourceActivityKind === "task.started" ||
-        entry.sourceActivityKind === "task.progress" ||
-        entry.sourceActivityKind === "task.completed");
-
-    if (isTaskRow && entry.taskId !== undefined) {
+    if (entry.taskId !== undefined && !entry.isBackgroundTask) {
       const remembered = groupKeyByTaskId.get(entry.taskId);
       const groupKey = remembered ?? agentSpawnGroupKey(entry);
       if (remembered === undefined) {
@@ -1332,7 +1235,7 @@ export interface SplitThreadItemsOptions {
  * Split the fold's items into the three source arrays the timeline merges.
  *
  * A message stamped with an `agentId` belongs to that subagent, not to the
- * thread, so the parent's view drops it (§7.2) — but its own drill-in is the
+ * thread, so the parent's view drops it — but its own drill-in is the
  * one place it must appear, exactly as `deriveWorkLogEntries`'
  * `ownerAgentId` does for activity rows. Dropping it there too is how a
  * drill-in showed an agent's tool calls with none of the words that chose
@@ -1347,7 +1250,6 @@ function splitThreadItems(
   const messages: ThreadMessageItem[] = [];
   const activities: ThreadActivityItem[] = [];
   const plansById = new Map<string, ProposedPlanEntry>();
-  const planBuffers = new Map<string, string>();
   const reEmitted =
     options?.dropRepeatedAssistantMessages === true ? reEmittedAssistantCopies(items, ownerAgentId) : null;
 
@@ -1363,18 +1265,9 @@ function splitThreadItems(
       messages.push(item);
       continue;
     }
-    if (item.activityKind === "turn.proposed.delta") {
-      const delta = asTrimmedString(asRecord(item.payload)?.delta);
-      if (delta) {
-        const key = item.turnId ?? item.id;
-        planBuffers.set(key, `${planBuffers.get(key) ?? ""}${delta}`);
-      }
-      continue;
-    }
     if (item.activityKind === "turn.proposed.completed") {
       const payload = asRecord(item.payload);
-      const sent = asTrimmedString(payload?.planMarkdown);
-      const planMarkdown = sent ?? planBuffers.get(item.turnId ?? item.id);
+      const planMarkdown = asTrimmedString(payload?.planMarkdown);
       if (planMarkdown) {
         plansById.set(item.id, {
           id: item.id,
@@ -1383,7 +1276,7 @@ function splitThreadItems(
           turnId: item.turnId,
           planMarkdown,
           implementedAt: null,
-          ...(sent !== undefined && payload?.truncated === true ? { truncated: true as const } : {})
+          ...(payload?.truncated === true ? { truncated: true as const } : {})
         });
       }
       continue;
@@ -1391,7 +1284,7 @@ function splitThreadItems(
     activities.push(item);
   }
 
-  // A plan is retired by the turn that implements it (§7.3): the first user
+  // A plan is retired by the turn that implements it: the first user
   // message after it carrying the implementation prefix.
   const proposedPlans = [...plansById.values()].map((plan) => {
     const implementing = messages.find(
@@ -1430,12 +1323,17 @@ export function agentItemFilter(items: readonly ThreadItem[], agentId: string): 
 }
 
 /**
- * The per-agent drill-in view: that agent's own items, in order (§7.6) — and
+ * The per-agent drill-in view: that agent's own items, in order — and
  * an older log's unstamped output chunks of this agent's calls, which are its
  * own too (see `callOwnersOf`).
  */
 export function itemsForAgent(items: readonly ThreadItem[], agentId: string): ThreadItem[] {
   return items.filter(agentItemFilter(items, agentId));
+}
+
+/** Whether both lists hold the same item objects in the same order. */
+export function sameItems(left: readonly ThreadItem[], right: readonly ThreadItem[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1505,17 +1403,7 @@ function mergeSuffix(
     return [...previous];
   }
   const previousLast = previous.at(-1);
-  let suffixIsOrdered = true;
-  for (let index = 1; index < suffix.length; index += 1) {
-    if (compareByCreatedAt(suffix[index - 1]!, suffix[index]!) > 0) {
-      suffixIsOrdered = false;
-      break;
-    }
-  }
-  if (
-    suffixIsOrdered &&
-    (previousLast === undefined || shouldTakePrevious(previousLast, suffix[0]!))
-  ) {
+  if (previousLast === undefined || shouldTakePrevious(previousLast, suffix[0]!)) {
     return [...previous, ...suffix];
   }
   const merged: TimelineEntry[] = [];
@@ -1615,7 +1503,7 @@ function deriveTimelineEntriesWithState(
     }
   }
 
-  // An answered question folds out of the message list (§7.3).
+  // An answered question folds out of the message list.
   const foldedAnswerMessageIds = new Set(
     workEntries.flatMap((entry) =>
       entry.questionAnswer ? [`async-answer:${entry.questionAnswer.requestId}`] : []
@@ -1663,21 +1551,6 @@ export interface ThreadTimelineProjection extends TimelineEntriesProjection {
   readonly ownerAgentId?: string;
   /** Set when re-emitted copies were dropped; part of the memo key. */
   readonly dropsRepeatedAssistantMessages?: boolean;
-}
-
-function sameByIdentity<T>(left: readonly T[], right: readonly T[]): boolean {
-  if (left === right) {
-    return true;
-  }
-  if (left.length !== right.length) {
-    return false;
-  }
-  for (let index = 0; index < left.length; index += 1) {
-    if (left[index] !== right[index]) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function samePlans(left: readonly ProposedPlanEntry[], right: readonly ProposedPlanEntry[]): boolean {
@@ -1744,8 +1617,8 @@ function streamedMessagesOf(
  * An appended activity is one more activity and nothing else to the split:
  * the messages, and so the re-emitted copies (`reEmittedAssistantCopies`
  * reads messages alone), are the previous ones, and so are the plans unless
- * the activity is a plan's own (`turn.proposed.*`), which this leaves to the
- * full split. The work rows are still derived from the whole list.
+ * the activity is a proposed plan (`turn.proposed.completed`), which this
+ * leaves to the full split. The work rows are still derived from the whole list.
  */
 function appendedSplitOf(
   items: readonly ThreadItem[],
@@ -1757,18 +1630,12 @@ function appendedSplitOf(
   }
   for (let index = previousItems.length; index < items.length; index += 1) {
     const item = items[index]!;
-    if (
-      item.kind !== "activity" ||
-      item.activityKind === "turn.proposed.delta" ||
-      item.activityKind === "turn.proposed.completed"
-    ) {
+    if (item.kind !== "activity" || item.activityKind === "turn.proposed.completed") {
       return null;
     }
   }
-  for (let index = 0; index < previousItems.length; index += 1) {
-    if (items[index] !== previousItems[index]) {
-      return null;
-    }
+  if (!hasExactArrayPrefix(previousItems, items)) {
+    return null;
   }
   return {
     messages: [...previous.messages],
@@ -1784,7 +1651,7 @@ function appendedSplitOf(
  * source arrays are compared against the previous projection **element-wise**
  * and reused when nothing moved. That is what keeps a streamed assistant token
  * — which changes one message object and nothing else — from rebuilding every
- * work-log row and defeating layer 2's `===` fast path (§7.2).
+ * work-log row and defeating layer 2's `===` fast path.
  */
 export function deriveTimelineEntriesFromItems(
   items: readonly ThreadItem[],
@@ -1793,38 +1660,33 @@ export function deriveTimelineEntriesFromItems(
 ): ThreadTimelineProjection {
   const ownerAgentId = options?.ownerAgentId;
   const dropsRepeats = options?.dropRepeatedAssistantMessages === true;
-  if (
-    previous !== null &&
-    previous.items === items &&
-    previous.ownerAgentId === ownerAgentId &&
-    (previous.dropsRepeatedAssistantMessages === true) === dropsRepeats
-  ) {
-    return previous;
-  }
-  if (
+  const held =
     previous !== null &&
     previous.ownerAgentId === ownerAgentId &&
     (previous.dropsRepeatedAssistantMessages === true) === dropsRepeats
-  ) {
-    const messages = streamedMessagesOf(items, previous);
+      ? previous
+      : null;
+  if (held !== null) {
+    if (held.items === items) {
+      return held;
+    }
+    const messages = streamedMessagesOf(items, held);
     if (messages !== null) {
       return {
-        ...deriveTimelineEntriesWithState(messages, previous.proposedPlans, previous.workEntries, previous),
+        ...deriveTimelineEntriesWithState(messages, held.proposedPlans, held.workEntries, held),
         items,
-        activities: previous.activities,
+        activities: held.activities,
         ...(ownerAgentId !== undefined ? { ownerAgentId } : {}),
         ...(dropsRepeats ? { dropsRepeatedAssistantMessages: true } : {})
       };
     }
   }
   const split =
-    (previous !== null &&
-    previous.ownerAgentId === ownerAgentId &&
-    (previous.dropsRepeatedAssistantMessages === true) === dropsRepeats
-      ? appendedSplitOf(items, previous)
-      : null) ?? splitThreadItems(items, ownerAgentId, options);
+    (held !== null ? appendedSplitOf(items, held) : null) ?? splitThreadItems(items, ownerAgentId, options);
   const activities =
-    previous !== null && sameByIdentity(previous.activities, split.activities)
+    previous !== null &&
+    previous.activities.length === split.activities.length &&
+    hasExactArrayPrefix(previous.activities, split.activities)
       ? previous.activities
       : split.activities;
   const workEntries =

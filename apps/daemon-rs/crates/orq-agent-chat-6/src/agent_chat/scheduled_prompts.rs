@@ -25,15 +25,16 @@ use orq_api_5::api_pkg::SessionSummary;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentChatCommandName, AgentChatErrorCode, InteractionMode, MAX_SCHEDULE_AHEAD_MS, MAX_SCHEDULED_PROMPTS_PER_CHAT, MAX_TURN_ATTACHMENTS,
     MAX_TURN_INPUT_CHARS, ScheduledPrompt, ScheduledPromptCancelResponse, ScheduledPromptState, ScheduledPromptTurn, ScheduledPromptsResponse,
-    ThreadSessionStatus, TurnState, agent_chat_command_path, agent_chat_routes, scheduled_prompt_view,
+    ThreadHeadQuery, ThreadSessionStatus, TurnState, agent_chat_command_path, scheduled_prompt_view,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::expect_ok;
+use orq_mcp_4::mcp::reads::read_thread_head_value;
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_6::sessions::SessionLifecycle;
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
 use rt::console::{Logger, inspect_fields};
 use rt::events::Subscription;
-use rt::promise::{Deferred, Promise};
+use rt::promise::Promise;
 use rt::{ErrorClass, Result, date, json, str16};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -48,7 +49,7 @@ const MAX_CONTEXT_CHIPS: usize = 50;
 const MAX_MODEL_SELECTION_JSON: usize = 8_000;
 const MAX_REFS_JSON: usize = 64_000;
 
-/// A refusal the routes map onto the §6.2 envelope.
+/// A refusal the routes map onto the envelope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduledPromptError {
     pub message: String,
@@ -155,8 +156,8 @@ pub struct ChatScheduledPrompts {
     /// One timer per prompt, keyed `<sessionId>\n<promptId>`, told apart by their number (TS compares the timer objects).
     timers: RefCell<IndexMap<String, (u64, ClockTimer)>>,
     next_timer: Cell<u64>,
-    /// One lane per chat, by its tail.
-    lanes: RefCell<IndexMap<String, Promise<()>>>,
+    /// One lane per chat.
+    lanes: KeyedQueue,
     /// Per chat, whether its last summary read busy: a prompt waits for the busy → idle edge.
     busy: RefCell<IndexMap<String, bool>>,
     started: Cell<bool>,
@@ -172,7 +173,7 @@ impl ChatScheduledPrompts {
             api: RefCell::default(),
             timers: RefCell::default(),
             next_timer: Cell::default(),
-            lanes: RefCell::default(),
+            lanes: KeyedQueue::default(),
             busy: RefCell::default(),
             started: Cell::default(),
             stopped: Cell::default(),
@@ -259,45 +260,7 @@ impl ChatScheduledPrompts {
 
     /// Resolves once every decision queued so far has run (tests, shutdown).
     pub async fn idle(&self) {
-        loop {
-            let lanes: Vec<Promise<()>> = self.lanes.borrow().values().cloned().collect();
-            if lanes.is_empty() {
-                return;
-            }
-            for lane in lanes {
-                lane.await;
-            }
-            // The lane that just ended leaves the list before the next look.
-            rt::promise::after_microtasks(1).await;
-        }
-    }
-
-    /// Run `task` in the chat's lane, once every step before it there has settled; never before the caller goes on. It runs to its end,
-    /// awaited or not.
-    fn lane<T: Clone + 'static>(self: &Rc<Self>, id: &str, task: impl Future<Output = T> + 'static) -> Promise<T> {
-        let tail = Deferred::new();
-        let before = self.lanes.borrow_mut().insert(id.to_owned(), tail.promise());
-        let (this, id) = (self.clone(), id.to_owned());
-        rt::spawn(async move {
-            if let Some(before) = before {
-                before.await;
-            }
-            rt::promise::after_microtasks(1).await;
-            let result = task.await;
-            rt::spawn(async move {
-                // The caller hears the result first, then the lane is free.
-                rt::promise::after_microtasks(1).await;
-                {
-                    let mut lanes = this.lanes.borrow_mut();
-                    if lanes.get(&id).is_some_and(|last| last.ptr_eq(&tail.promise())) {
-                        lanes.shift_remove(&id);
-                    }
-                }
-                tail.resolve(());
-            })
-            .detach();
-            result
-        })
+        self.lanes.idle().await;
     }
 
     fn forget_chat(&self, session_id: &str) {
@@ -333,27 +296,49 @@ impl ChatScheduledPrompts {
         }
     }
 
-    /// The prompt's timer, at `at` (at once when that passed, or does not read).
+    /// The prompt's timer, at `at` (at once when that passed, or does not read). One that fires before `at` (clamped by the platform, or
+    /// early) waits on.
     fn arm(self: &Rc<Self>, session_id: &str, prompt_id: &str, at: Option<i64>) {
         self.forget(session_id, prompt_id);
         if self.stopped.get() {
             return;
         }
-        let key = timer_key(session_id, prompt_id);
         let delay = at.map_or(0, |at| (at - self.now_ms()).max(0));
+        let (this, own_session, own_prompt) = (self.clone(), session_id.to_owned(), prompt_id.to_owned());
+        self.set_timer(session_id, prompt_id, delay, move || {
+            if at.is_some_and(|at| at > this.now_ms()) {
+                this.arm(&own_session, &own_prompt, at);
+            } else {
+                this.wake(&own_session);
+            }
+        });
+    }
+
+    /// Wake the chat for a `waiting` prompt after the retry step, whatever the wall clock does meanwhile.
+    fn retry_later(self: &Rc<Self>, session_id: &str, prompt_id: &str) {
+        self.forget(session_id, prompt_id);
+        if self.stopped.get() {
+            return;
+        }
+        let (this, own_session) = (self.clone(), session_id.to_owned());
+        self.set_timer(session_id, prompt_id, self.retry_ms(), move || this.wake(&own_session));
+    }
+
+    fn set_timer(self: &Rc<Self>, session_id: &str, prompt_id: &str, delay: i64, fire: impl FnOnce() + 'static) {
+        let key = timer_key(session_id, prompt_id);
         let number = self.next_timer.get();
         self.next_timer.set(number + 1);
-        let (this, own_key, session_id) = (self.clone(), key.clone(), session_id.to_owned());
-        let fire = move || {
+        let (this, own_key) = (self.clone(), key.clone());
+        let fired = move || {
             {
                 let mut timers = this.timers.borrow_mut();
                 if timers.get(&own_key).is_some_and(|(armed, _)| *armed == number) {
                     timers.shift_remove(&own_key);
                 }
             }
-            this.wake(&session_id);
+            fire();
         };
-        let timer = self.opts.clock.set_timeout(Box::new(fire), delay);
+        let timer = self.opts.clock.set_timeout(Box::new(fired), delay);
         self.timers.borrow_mut().insert(key, (number, timer));
     }
 
@@ -363,7 +348,7 @@ impl ChatScheduledPrompts {
             return;
         }
         let (this, id) = (self.clone(), session_id.to_owned());
-        self.lane(session_id, async move { this.send_due(&id).await }).detach();
+        self.lanes.run(session_id, async move { this.send_due(&id).await }).detach();
     }
 
     // Sending
@@ -380,12 +365,6 @@ impl ChatScheduledPrompts {
             });
             sort_by_time(&mut due);
             let Some(due) = due.into_iter().next() else { return };
-            // A timer clamped by the platform (or fired a little early) waits on. As in TS, the filter above already left such a prompt out.
-            let at = date::parse_ms(&due.send_at);
-            if due.state == ScheduledPromptState::Scheduled && at.is_some_and(|at| at - now > 1_000) {
-                self.arm(session_id, &due.id, at);
-                return;
-            }
             if !self.send(session_id, &due).await {
                 return;
             }
@@ -401,7 +380,6 @@ impl ChatScheduledPrompts {
             return false;
         };
         self.forget(session_id, &prompt.id);
-        let retry_at = || Some(self.now_ms() + self.retry_ms());
         match self.post(&*api, session_id, prompt).await {
             PostOutcome::Sent => {
                 self.remove(session_id, &prompt.id);
@@ -414,13 +392,14 @@ impl ChatScheduledPrompts {
                     self.busy.borrow_mut().insert(session_id.to_owned(), true);
                 } else {
                     // Busy only by the thread's own head, which the summary may never mark: look again shortly.
-                    self.arm(session_id, &prompt.id, retry_at());
+                    self.retry_later(session_id, &prompt.id);
                 }
                 false
             }
             PostOutcome::Unavailable => {
-                self.set_state(session_id, &prompt.id, ScheduledPromptState::Scheduled);
-                self.arm(session_id, &prompt.id, retry_at());
+                // Due whatever its `send_at`: as `scheduled`, the retry would leave it for a time still ahead.
+                self.set_state(session_id, &prompt.id, ScheduledPromptState::Waiting);
+                self.retry_later(session_id, &prompt.id);
                 false
             }
             PostOutcome::Refused(message) => {
@@ -524,7 +503,7 @@ impl ChatScheduledPrompts {
     /// Schedule a prompt; `body` is the raw request body. A repeat of the same id answers the list as it is (a retried request).
     pub fn create(self: &Rc<Self>, session_id: &str, body: &Value) -> Promise<Result<ScheduledPromptsResponse>> {
         let (this, id, body) = (self.clone(), session_id.to_owned(), body.clone());
-        self.lane(session_id, async move { this.create_now(&id, &body) })
+        self.lanes.run(session_id, async move { this.create_now(&id, &body) })
     }
 
     fn create_now(self: &Rc<Self>, session_id: &str, body: &Value) -> Result<ScheduledPromptsResponse> {
@@ -554,10 +533,12 @@ impl ChatScheduledPrompts {
     /// Cancel a prompt that has not gone out; answers it whole, so the composer can take it back.
     pub fn cancel(self: &Rc<Self>, session_id: &str, prompt_id: &str) -> Promise<Result<ScheduledPromptCancelResponse>> {
         let (this, id, prompt_id) = (self.clone(), session_id.to_owned(), prompt_id.to_owned());
-        self.lane(session_id, async move {
+        self.lanes.run(session_id, async move {
             let cancelled = this.require_prompt(&id, &prompt_id)?;
             // In the lane, a prompt is never mid-post here: `sending` is only a restart's leftover.
             this.remove(&id, &prompt_id);
+            // Those due behind it have no timer of their own any more.
+            this.arm_chat(&id);
             Ok(ScheduledPromptCancelResponse { scheduled_prompts: this.view(&id).scheduled_prompts, cancelled })
         })
     }
@@ -565,13 +546,16 @@ impl ChatScheduledPrompts {
     /// Send a prompt now, whatever its time: also the retry of a failed one. A busy chat gets it once idle.
     pub fn send_now(self: &Rc<Self>, session_id: &str, prompt_id: &str) -> Promise<Result<ScheduledPromptsResponse>> {
         let (this, id, prompt_id) = (self.clone(), session_id.to_owned(), prompt_id.to_owned());
-        self.lane(session_id, async move {
+        self.lanes.run(session_id, async move {
             if this.api.borrow().is_none() {
                 return Err(ScheduledPromptError::new("The daemon is still starting. Try again in a moment.", AgentChatErrorCode::HostUnavailable).into());
             }
             let ready = ScheduledPrompt { state: ScheduledPromptState::Waiting, error: None, ..this.require_prompt(&id, &prompt_id)? };
             this.update(&id, &prompt_id, |prompt| *prompt = ready.clone());
-            this.send(&id, &ready).await;
+            if this.send(&id, &ready).await {
+                // Those due behind it have no timer of their own any more.
+                this.arm_chat(&id);
+            }
             Ok(this.view(&id))
         })
     }
@@ -580,8 +564,8 @@ impl ChatScheduledPrompts {
 /// Whether the chat takes a message now, by its summary and the thread's head. The head is read as it came: a part of it this build cannot
 /// read must not hold a prompt back.
 async fn takes_message(api: &dyn DaemonApi, session_id: &str, tab: &SessionSummary) -> Result<bool> {
-    let res = api.request(DaemonMethod::Get, &agent_chat_routes::thread_head(session_id), DaemonRequestOptions::default()).await?;
-    Ok(ReceiverGate::read(&expect_ok::<Value>(res)?)?.accepts(tab, false))
+    let head = read_thread_head_value(api, session_id, &ThreadHeadQuery::default()).await?;
+    Ok(ReceiverGate::read(&head)?.accepts(tab, false))
 }
 
 /// A create body, checked; the turn's own parts are the host's to judge when it is posted. Its `created_at` is the caller's to set.

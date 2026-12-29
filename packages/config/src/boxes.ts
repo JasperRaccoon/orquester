@@ -1,17 +1,21 @@
 /**
- * Ephemeral AI VMs — persisted stores (spec 2026-10-19-ephemeral-ai-vms-design.md §12).
+ * Ephemeral AI VMs — persisted stores.
  *
- * - `boxes.json` ({@link boxesStoreSchema}): box records and the plugin's
- *   non-secret settings. Tolerant: unknown fields, unknown box states and
- *   records written by other versions are kept on rewrite.
- * - `box-secrets.json` ({@link boxSecretsSchema}, mode 0600): provider
- *   credentials, Tailscale credentials, provider-returned Windows passwords.
- *   Never sent to clients, never logged.
+ * - `boxes.json`: box records and the plugin's non-secret settings. Tolerant:
+ *   unknown fields, unknown box states and records written by other versions are
+ *   kept on rewrite. `installationId` ({@link BOX_INSTALLATION_ID_PATTERN}) is added
+ *   at load to a store without one. `orphanSweepPausedUntil` is set when a corrupt
+ *   file was moved aside: until then the reconciler destroys no instance of this
+ *   installation that has no record at all (its record may be in the moved file).
+ * - `box-secrets.json` (mode 0600): provider credentials (provider id → field id →
+ *   value), Tailscale credentials, `windowsPasswords` (box id → the administrator
+ *   password the provider returned at creation). Never sent to clients, never logged.
  *
  * Path helpers live in `index.ts` (`boxesStorePath`, `boxSecretsPath`, …).
  */
 
 import { z } from "zod";
+import { canonicalRepoKey, readRecords } from "./records.ts";
 
 export const BOXES_STORE_VERSION = 1;
 export const BOX_SECRETS_VERSION = 1;
@@ -41,7 +45,7 @@ export const storedBoxProjectSchema = z
     remoteUrl: z.string().optional(),
     ref: z.string().optional(),
     repoId: z.string().optional(),
-    repoKey: z.string().optional(),
+    repoKey: z.string().transform(canonicalRepoKey).optional(),
     repoName: z.string().optional(),
     /** Template tab: the command typed into the box's first terminal. */
     templateCommand: z.string().optional(),
@@ -51,12 +55,7 @@ export const storedBoxProjectSchema = z
   .passthrough();
 
 /**
- * One box. `state`, `kind`, `provider` and `purpose` are kept as plain strings so a
- * record from a newer build (a state or provider this build does not know) is never
- * dropped; readers narrow them with the `isBox*` guards from `@orquester/api`.
- */
-/**
- * An account lent to a box (lending spec 2026-11-03): names and times only, never a token. `endedAt`
+ * An account lent to a box: names and times only, never a token. `endedAt`
  * set: ended, and its files on the box are still to be removed once the box is connected.
  */
 export const storedAccountLendSchema = z
@@ -80,13 +79,15 @@ export type StoredAccountLend = z.infer<typeof storedAccountLendSchema>;
  * one malformed lend must not lose its box, and a rewrite keeps an entry this build cannot read.
  */
 export function parseStoredAccountLends(raw: unknown): StoredAccountLend[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry) => {
-    const parsed = storedAccountLendSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  });
+  return readRecords(raw, storedAccountLendSchema).good;
 }
 
+/**
+ * One box. `state`, `kind`, `provider` and `purpose` are kept as plain strings so a
+ * record from a newer build (a state or provider this build does not know) is never
+ * dropped; readers narrow them with the `isBox*` guards from `@orquester/api`
+ * and `state` with the daemon's `isBoxState`.
+ */
 export const storedBoxSchema = z
   .object({
     id: z.string().min(1),
@@ -169,26 +170,6 @@ export const blacksmithSettingsSchema = z
   })
   .passthrough();
 
-export const boxProviderSettingsSchema = z
-  .object({
-    /** Validation result of the stored credentials. */
-    status: z.string().optional(),
-    error: z.string().nullable().optional(),
-    checkedAt: isoString.optional(),
-    /** Prepared Windows image (snapshot) for providers that need one. */
-    windowsImage: z
-      .object({
-        state: z.string(),
-        imageId: z.string().optional(),
-        region: z.string().optional(),
-        message: z.string().nullable().optional(),
-        updatedAt: isoString.optional()
-      })
-      .passthrough()
-      .optional()
-  })
-  .passthrough();
-
 /**
  * This appdir's installation id: {@link BOX_INSTALLATION_ID_PATTERN}, written once. New boxes carry
  * it in their `orquester-install` tag and their `orq-<installationId>-<boxId>` name, so the
@@ -196,43 +177,8 @@ export const boxProviderSettingsSchema = z
  */
 export const BOX_INSTALLATION_ID_PATTERN = /^[0-9a-f]{8}$/;
 
-export const boxesStoreSchema = z
-  .object({
-    version: z.number().int().optional(),
-    /** See {@link BOX_INSTALLATION_ID_PATTERN}. Absent in stores written before it existed (added at load). */
-    installationId: z.string().optional(),
-    /**
-     * Set when a corrupt boxes.json was moved aside: until then the reconciler destroys no
-     * instance of this installation that has no record at all (its record may be in the moved file).
-     */
-    orphanSweepPausedUntil: isoString.optional(),
-    boxes: z.record(storedBoxSchema).default({}),
-    connection: boxConnectionSettingsSchema.optional(),
-    blacksmith: blacksmithSettingsSchema.optional(),
-    providers: z.record(boxProviderSettingsSchema).optional()
-  })
-  .passthrough();
-
-export const boxSecretsSchema = z
-  .object({
-    version: z.number().int().optional(),
-    /** provider id → credential field id → value. */
-    providers: z.record(z.record(z.string())).default({}),
-    tailscale: z
-      .object({
-        apiToken: z.string().optional(),
-        oauthClientId: z.string().optional(),
-        oauthClientSecret: z.string().optional()
-      })
-      .passthrough()
-      .optional(),
-    /** box id → Windows administrator password the provider returned at creation. */
-    windowsPasswords: z.record(z.string()).optional()
-  })
-  .passthrough();
-
 // ---------------------------------------------------------------------------
-// boxes (sync): box → host config changes waiting for approval (spec §8.3), and the per-box
+// boxes (sync): box → host config changes waiting for approval, and the per-box
 // sync baseline. Path helpers: `boxConfigChangesPath`, `boxSyncBaselinePath`.
 // ---------------------------------------------------------------------------
 
@@ -302,13 +248,7 @@ export function parseBoxConfigChangesStore(value: unknown): ParsedBoxConfigChang
     return { envelope: { version: BOX_CONFIG_CHANGES_VERSION }, sets: [], unreadable: [] };
   }
   const { changes, ...envelope } = parsed.data;
-  const sets: StoredBoxConfigChangeSet[] = [];
-  const unreadable: unknown[] = [];
-  for (const entry of changes) {
-    const set = storedBoxConfigChangeSetSchema.safeParse(entry);
-    if (set.success) sets.push(set.data);
-    else unreadable.push(entry);
-  }
+  const { good: sets, bad: unreadable } = readRecords(changes, storedBoxConfigChangeSetSchema);
   return { envelope, sets, unreadable };
 }
 

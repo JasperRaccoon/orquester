@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 
 import { MAX_SERVER_MESSAGE_BYTES, X11Connection, X11ConnectionClosedError, X11Error, X11MessageTooLargeError, X11SetupError } from "./connection.ts";
 import { encodeSelectInput, Opcode, type XEvent } from "./protocol.ts";
+import { replyFixture } from "./testing.ts";
 
 /** An in-memory X server end: records the client's requests and lets the test answer. */
 class FakeServer {
@@ -51,17 +52,6 @@ function setupSuccess(root = 0x1e5): Buffer {
   return Buffer.concat([head, body]);
 }
 
-function reply(sequence: number, fields: Buffer = Buffer.alloc(24), byte1 = 0, extra: Buffer = Buffer.alloc(0)): Buffer {
-  const buf = Buffer.alloc(32 + extra.length);
-  buf.writeUInt8(1, 0);
-  buf.writeUInt8(byte1, 1);
-  buf.writeUInt16LE(sequence & 0xffff, 2);
-  buf.writeUInt32LE(extra.length / 4, 4);
-  fields.copy(buf, 8);
-  extra.copy(buf, 32);
-  return buf;
-}
-
 function xerror(sequence: number, code: number, badValue: number, major: number): Buffer {
   const buf = Buffer.alloc(32);
   buf.writeUInt8(code, 1);
@@ -74,7 +64,7 @@ function xerror(sequence: number, code: number, badValue: number, major: number)
 function atomReply(sequence: number, atom: number): Buffer {
   const fields = Buffer.alloc(24);
   fields.writeUInt32LE(atom, 0);
-  return reply(sequence, fields);
+  return replyFixture(sequence, 0, fields);
 }
 
 async function connected(): Promise<{ server: FakeServer; conn: X11Connection }> {
@@ -139,7 +129,7 @@ describe("X11Connection", () => {
     const { server, conn } = await connected();
     // Answer whichever query the client uses to synchronize with the server.
     server.onRequest = (request, sequence) => queueMicrotask(() => {
-      if (request[0] !== Opcode.ChangeWindowAttributes) server.push(reply(sequence));
+      if (request[0] !== Opcode.ChangeWindowAttributes) server.push(replyFixture(sequence));
       else if (request.readUInt32LE(4) === 0x400002) server.push(xerror(sequence, 3, 0x400002, Opcode.ChangeWindowAttributes));
     });
     await conn.selectInput(0x400001, 0x400000);
@@ -175,7 +165,7 @@ describe("X11Connection", () => {
       fields.writeUInt32LE(0x150, 0);
       fields.writeUInt32LE(after, 4);
       fields.writeUInt32LE(length, 8);
-      return reply(sequence, fields, 8, value.subarray(offset, offset + length));
+      return replyFixture(sequence, 8, fields, value.subarray(offset, offset + length));
     };
     server.push(chunk(1, 0, 16_384 * 4, 12));
     await server.untilRequests(2);
@@ -191,7 +181,7 @@ describe("X11Connection", () => {
     const { server, conn } = await connected();
     const property = conn.getProperty(0x1e5, 0x150);
     await server.untilRequests(1);
-    server.push(reply(1));
+    server.push(replyFixture(1));
     assert.equal(await property, null);
   });
 
@@ -201,7 +191,7 @@ describe("X11Connection", () => {
     for (let i = 0; i < pixels.length; i += 4096) pixels[i] = (i / 4096) & 0xff;
     const fields = Buffer.alloc(24);
     fields.writeUInt32LE(0x21, 0);
-    const image = reply(1, fields, 24, pixels);
+    const image = replyFixture(1, 24, fields, pixels);
     const pending = conn.getImage(0x1e5, { x: 0, y: 0, width: 1024, height: 768 });
     await server.untilRequests(1);
     assert.equal(server.requests[0]![0], Opcode.GetImage);
@@ -217,7 +207,7 @@ describe("X11Connection", () => {
   test("post() settles at the next sync and rejects only with its own error", async () => {
     const { server, conn } = await connected();
     server.onRequest = (request, sequence) => queueMicrotask(() => {
-      if (request[0] === Opcode.GetInputFocus) server.push(reply(sequence));
+      if (request[0] === Opcode.GetInputFocus) server.push(replyFixture(sequence));
       else if (request.readUInt32LE(4) === 0x400002) server.push(xerror(sequence, 2, 0x400002, request[0]!));
     });
     let settled = 0;
@@ -273,7 +263,7 @@ describe("X11Connection", () => {
     const pending = assert.rejects(conn.internAtom("A"), X11ConnectionClosedError);
     const closed = once(conn, "close") as Promise<[Error | null]>;
     // A reply header whose length field says ~16 GiB follows.
-    const huge = reply(1);
+    const huge = replyFixture(1);
     huge.writeUInt32LE(0xffffffff, 4);
     server.push(huge);
     await new Promise((resolve) => setImmediate(resolve)); // drain the stream's error and close

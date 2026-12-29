@@ -1,20 +1,19 @@
 /**
- * Agent chat — status labels, sidebar receding and context-window activity
- * selection (spec §6.4, §7.6, §7.7).
+ * Agent chat — the status label, sidebar receding, the compaction phase,
+ * context-window activity selection and the gone-thread watch. The activity
+ * ladder is the daemon's (`activity-ladder.ts`).
  *
- * Ported from T3 Code (MIT): `packages/shared/src/agentAwareness.ts:76-113`
- * (the ladder and both race fallbacks), `apps/web/src/lib/contextWindow.ts`
+ * Ported in part from T3 Code (MIT): `apps/web/src/lib/contextWindow.ts`
  * (`deriveLatestContextWindowSnapshot`) and
- * `apps/web/src/components/Sidebar.logic.ts` (unread, recede).
- *
- * The ladder lives here **once**: §6.4 says this ladder, and no per-surface
- * variant of it. Every ambient surface reads it off `SessionSummary`.
+ * `apps/web/src/components/Sidebar.logic.ts` (recede).
  *
  * No React import.
  */
 
 import {
   SETTLED_TURN_STATES,
+  compactionMarkerState,
+  isCompactionActivity,
   promptCacheExpiryOf,
   type BackgroundLiveness,
   type ThreadActivityItem,
@@ -23,10 +22,8 @@ import {
   type TurnState
 } from "@orquester/api/agent-chat";
 
-import { compactionMarkerState, isCompactionActivity } from "./entries.logic";
-
 // ---------------------------------------------------------------------------
-// Recede (§7.7)
+// Recede
 // ---------------------------------------------------------------------------
 
 /**
@@ -87,7 +84,7 @@ export function shouldRecedeSidebarThread(input: {
 }
 
 // ---------------------------------------------------------------------------
-// The compaction phase (§7.3, §7.6)
+// The compaction phase
 // ---------------------------------------------------------------------------
 
 /**
@@ -151,13 +148,13 @@ function latestCompactionIsInFlight(activities: readonly ThreadActivityItem[]): 
 }
 
 // ---------------------------------------------------------------------------
-// The activity label (§7.6)
+// The activity label
 // ---------------------------------------------------------------------------
 
 /**
  * The status line's current-activity label. Deliberately short and derived
  * from state the store already holds — anything that changes every second is a
- * self-ticking leaf, never a prop pushed down the row tree (§7.6).
+ * self-ticking leaf, never a prop pushed down the row tree.
  */
 export function resolveActivityLabel(input: {
   connection: "idle" | "connecting" | "synchronized" | "reconnecting" | "error" | "gone";
@@ -167,7 +164,7 @@ export function resolveActivityLabel(input: {
   liveToolLabel?: string | null;
   pendingApprovals: number;
   pendingQuestions: number;
-  /** {@link isCompactingThread}; replaces the generic working label (§7.6). */
+  /** {@link isCompactingThread}; replaces the generic working label. */
   isCompacting?: boolean;
 }): string | null {
   if (input.connection === "reconnecting") {
@@ -209,7 +206,7 @@ export function resolveActivityLabel(input: {
 }
 
 // ---------------------------------------------------------------------------
-// Context window (§7.6)
+// Context window
 // ---------------------------------------------------------------------------
 
 /** The latest `context-window.updated` activity, newest first. *T3: `contextWindow.ts:28-42`.* */

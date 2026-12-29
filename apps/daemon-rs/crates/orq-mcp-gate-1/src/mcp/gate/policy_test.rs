@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/gate/policy.test.ts
-use super::{GateCard, GateDecision, GateDenyCode, GateFacts, GateInput, GateTarget, GateWorkspaceTarget, TargetClass, gate, gate_in_mode};
+use super::{GateCard, GateDecision, GateDenyCode, GateFacts, GateInput, GateTarget, GateWorkspaceTarget, TargetClass, gate};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RUNTIME_MODES, RuntimeMode};
-use orq_config_3::config_pkg::AgentAdapterId;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AdminFamily, ApprovalKind, ScopeClaim, ScopeReads, ScopeSelf, ThreadCaller, Tier};
 
 const FULL: RuntimeMode = RuntimeMode::FullAccess;
@@ -25,20 +25,12 @@ fn all_targets() -> [(&'static str, Vec<GateTarget>); 4] {
 
 fn caller() -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
-        title: "Me".into(),
         project_path: "/w/acme/api".into(),
         workspace: "acme".into(),
         cwd: "/w/acme/api".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
         call_id: "c".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 fn in_mode(runtime_mode: RuntimeMode) -> ThreadCaller {
@@ -124,7 +116,7 @@ const CARD_XWS_READ: &str = "card:boundary:cross-workspace-read";
 const CARD_XP_READ: &str = "card:boundary:cross-project-read";
 const CARD_XP_ACT: &str = "card:boundary:cross-project";
 
-/// The §5.2 matrix, written out per mode ([approval-required, auto-accept-edits, auto, full-access]); its rows are in the order of
+/// The matrix, written out per mode ([approval-required, auto-accept-edits, auto, full-access]); its rows are in the order of
 /// `all_targets`.
 const MATRIX: [(&str, [[&str; 4]; 4]); 3] = [
     ("metadata", [[ALLOW; 4], [ALLOW; 4], [ALLOW; 4], [CARD_XWS_READ, CARD_XWS_READ, CARD_XWS_READ, ALLOW]]),
@@ -135,7 +127,7 @@ const MATRIX: [(&str, [[&str; 4]; 4]); 3] = [
     ("act", [[ALLOW; 4], [ALLOW; 4], [CARD_XP_ACT, CARD_XP_ACT, CARD_XP_ACT, ALLOW], [CARD_XP_ACT; 4]]),
 ];
 
-/// "the §5.2 matrix: reads and acts by target class and permission mode"
+/// "the matrix: reads and acts by target class and permission mode"
 #[test]
 fn the_matrix() {
     assert_eq!(RUNTIME_MODES.iter().map(|mode| mode.as_str()).collect::<Vec<_>>(), ["approval-required", "auto-accept-edits", "auto", "full-access"]);
@@ -238,16 +230,14 @@ fn cards_name_the_wider_boundary_and_the_one_grantable_target() {
 }
 
 /// "an unknown permission mode is the narrowest: every boundary cards"
-///
-/// A `ThreadCaller` cannot hold such a mode, so this names it to the whole gate as text.
 #[test]
 fn an_unknown_permission_mode_is_the_narrowest() {
-    let odd = |input: GateInput| short(&gate_in_mode(&input, "brand-new-mode"));
-    assert_eq!(odd(read(in_mode(FULL), reads(ScopeReads::Content), to([same()]))), CARD_XP_READ);
-    assert_eq!(odd(act(in_mode(FULL), ScopeClaim::default(), to([same()]))), CARD_XP_ACT);
+    let odd = || in_mode(RuntimeMode::from("brand-new-mode"));
+    check(&read(odd(), reads(ScopeReads::Content), to([same()])), CARD_XP_READ, "read");
+    check(&act(odd(), ScopeClaim::default(), to([same()])), CARD_XP_ACT, "act");
 }
 
-/// "workspace-level targets (S13): own workspace = own row; another workspace = the other-workspace row (cards below Full access,
+/// "workspace-level targets: own workspace = own row; another workspace = the other-workspace row (cards below Full access,
 /// Act always a card, never grantable)"
 #[test]
 fn workspace_level_targets_use_the_own_or_the_other_workspace_row() {

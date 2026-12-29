@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
-import { readFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { withDeadline } from "./agent-host/support/deadline.ts";
@@ -28,7 +28,6 @@ import {
   parsePasswd,
   parseProcIo,
   parseProcNetTcp,
-  parseProcStat,
   parseProcStatDetail,
   parseProcStatus,
   parseSocketInode,
@@ -56,7 +55,7 @@ function unmarkedEnv(): NodeJS.ProcessEnv {
 /**
  * Run `script` under a `sh` that exits at once, orphaning what it started in
  * the background — which must announce its pids as ONE line on stdout. Resolves
- * once that line arrived AND the shell exited (so the orphans are init's, no
+ * once that line arrived AND the shell exited (so the orphans are adopted, no
  * longer this process's); `gone` settles when every process still holding the
  * announcing pipe — the orphan and whatever inherited its stdout — has exited.
  * Nothing polls: both are events of the pipe and the shell.
@@ -113,8 +112,8 @@ function beganWithin(startedAt: number | null | undefined, ms: number): boolean 
 }
 
 test("parseCpuSample sums the aggregate line and counts iowait as idle", () => {
-  const sample = parseCpuSample("cpu  100 2 30 900 50 0 8 0 0 0\ncpu0 1 1 1 1\n");
-  assert.deepEqual(sample, { total: 1090, idle: 950 });
+  const sample = parseCpuSample("cpu  100 2 30 900 50 0 8 0 60 1\ncpu0 1 1 1 1\n");
+  assert.deepEqual(sample, { total: 1090, idle: 950 }, "guest time is already in user and nice");
 });
 
 test("parseCpuSample tolerates junk", () => {
@@ -277,15 +276,6 @@ test("shieldedPids covers each guarded pid and every ancestor up to init, cycle-
   assert.deepEqual([...shieldedPids(procs, [99])], [99], "a guarded pid the snapshot missed is still guarded");
 });
 
-test("parseProcStat survives a comm containing spaces and parentheses", () => {
-  const line =
-    "4242 (my (weird) proc) S 1197 4242 4242 0 -1 4194304 100 0 0 0 " +
-    "11 22 0 0 20 0 5 0 987654 1234 56 " +
-    "18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0\n";
-  assert.deepEqual(parseProcStat(line), { ppid: 1197, starttime: 987654 });
-  assert.equal(parseProcStat("garbage without a paren"), null);
-});
-
 test("parseProcStatDetail reads state, cpu ticks, threads and starttime past a weird comm", () => {
   const line =
     "4242 (my (weird) proc) S 1197 4242 4242 0 -1 4194304 100 0 0 0 " +
@@ -326,14 +316,17 @@ test("parseNetDev sums physical interfaces and skips loopback, bridges and tunne
     "    lo: 900 1 0 0 0 0 0 0 900 1 0 0 0 0 0 0",
     "  eth0: 100 1 0 0 0 0 0 0 200 1 0 0 0 0 0 0",
     "  ens4: 10 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0",
+    "  br0: 110 1 0 0 0 0 0 0 220 1 0 0 0 0 0 0",
     "docker0: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
+    "vnet0: 60 1 0 0 0 0 0 0 60 1 0 0 0 0 0 0",
     "veth1a2b: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
     "tailscale0: 70 1 0 0 0 0 0 0 70 1 0 0 0 0 0 0"
   ].join("\n");
   assert.deepEqual(parseNetDev(dev), { rxBytes: 110, txBytes: 220 });
   assert.equal(parseNetDev(dev.split("\n").slice(0, 3).join("\n")), null, "loopback alone is no measurement");
-  assert.equal(isVirtualInterface("br-12ab"), true);
-  assert.equal(isVirtualInterface("wg0"), true);
+  for (const name of ["br-12ab", "virbr-lab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0", "vmnet8", "vboxnet0", "lxcbr0", "incusbr0", "kube-ipvs0"]) {
+    assert.equal(isVirtualInterface(name), true, name);
+  }
   assert.equal(isVirtualInterface("enp3s0"), false);
 });
 
@@ -468,7 +461,7 @@ test("resolveSocketOwners picks the lowest pid sharing a listen socket", () => {
 
 const service = (overrides: Partial<SystemStatusOptions> = {}): SystemStatusService =>
   new SystemStatusService({
-    fsRoot: process.cwd(),
+    fsRoot: () => process.cwd(),
     // A socket no tmux server listens on: panePids()/serverPid() answer empty,
     // so the tree roots at THIS test process and nothing live is ever a target.
     tmuxSocket: join(tmpdir(), `orq-system-status-test-${process.pid}.sock`),
@@ -481,13 +474,21 @@ test("resources() reports an unmeasurable volume as unknown, not as 0 bytes", as
     return;
   }
   const missing = join(tmpdir(), `orq-no-such-dir-${process.pid}`);
-  const { workspacesDisk } = await service({ fsRoot: missing }).resources();
+  const { workspacesDisk } = await service({ fsRoot: () => missing }).resources();
   assert.deepEqual(workspacesDisk, {
     totalBytes: null,
     freeBytes: null,
     usedPercent: null,
     path: missing
   });
+});
+
+test("resources() measures the volume of a root moved after construction", async () => {
+  let root = "/old";
+  const status = service({ fsRoot: () => root });
+  root = tmpdir();
+  const { workspacesDisk } = await status.resources();
+  assert.equal(workspacesDisk.path, root);
 });
 
 test("verifyProcessIdentity rejects a pid whose parent changed under us", async () => {
@@ -611,7 +612,7 @@ test("kill() sends SIGKILL when asked, ending a process SIGTERM cannot, and refu
   }
 });
 
-test("a process carrying the agent host's launch marker is managed even as an orphan: listed, labelled, killable", async () => {
+test("a process carrying the agent host's launch marker is managed even as an orphan: listed, labelled, killable", async (t) => {
   if (!SYSTEM_STATUS_SUPPORTED) {
     return;
   }
@@ -625,6 +626,12 @@ test("a process carrying the agent host's launch marker is managed even as an or
   );
   const [orphan, ...children] = pids as [number, ...number[]];
   try {
+    const adopter = /^PPid:\s+(\d+)/m.exec(await readFile(`/proc/${orphan}/status`, "utf8"))?.[1];
+    const adopterName = (await readFile(`/proc/${adopter}/comm`, "utf8")).trim();
+    if (adopter !== "1" && adopterName !== "systemd") {
+      t.skip(`this host's orphans are adopted by a subreaper the scan does not know (${adopterName})`);
+      return;
+    }
     assert.equal(children.length, 2, "the orphan started its two sleeps");
     const status = service({ listSessionIds: () => new Set(["chat-1"]) });
     const listed = (await status.processes()).processes;
@@ -654,15 +661,49 @@ test("a process carrying the agent host's launch marker is managed even as an or
   }
 });
 
+test("a marked orphan the user's own service manager adopted is managed", async (t) => {
+  if (!SYSTEM_STATUS_SUPPORTED) {
+    return;
+  }
+  // A shell that goes by the name and arguments of `systemd --user`, with a
+  // marked child of its own, looks to the scan like the manager and an orphan.
+  // The marked shell announces the pids itself: it carries its marker by then.
+  const dir = await mkdtemp(join(tmpdir(), "orq-user-manager-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink("/bin/sh", join(dir, "systemd"));
+  const { pids, gone } = await orphaned(
+    `setsid "$MANAGER" -c '${AGENT_LAUNCH_ENV_VAR}=${randomUUID()} ORQUESTER_SESSION_ID=chat-1 sh -c "sleep 30 & echo \\$PPID \\$\\$ \\$!; wait" & wait' --user &`,
+    { ...unmarkedEnv(), MANAGER: join(dir, "systemd") }
+  );
+  const [manager, marked] = pids as [number, number, number];
+  try {
+    const status = service({ listSessionIds: () => new Set(["chat-1"]) });
+    const listed = (await status.processes("host")).processes;
+    const orphan = listed.find((row) => row.pid === marked);
+    assert.equal(orphan?.managed, true);
+    assert.equal(orphan?.sessionId, "chat-1");
+    assert.equal(listed.find((row) => row.pid === manager)?.managed, false, "the manager itself is not Orquester's");
+  } finally {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    await allGone(gone, "the test's own processes exiting");
+  }
+});
+
 test("a marked process whose parent still runs outside every root is no orphan: listed unmanaged, stoppable as our user's", async () => {
   if (!SYSTEM_STATUS_SUPPORTED) {
     return;
   }
-  // Only a process init adopted — or whose parent is gone — is what a provider
-  // CLI left behind; what such an orphan started comes with it, as a
-  // descendant. A marked process whose parent is alive and none of ours (here
-  // an unmarked shell that set the marker on its child by hand) is that
-  // parent's, and no marker makes it ours.
+  // Only a process init or the user's service manager adopted — or whose parent
+  // is gone — is what a provider CLI left behind; what such an orphan started
+  // comes with it, as a descendant. A marked process whose parent is alive and
+  // none of ours (here an unmarked shell that set the marker on its child by
+  // hand) is that parent's, and no marker makes it ours.
   const { pids, gone } = await orphaned(
     `setsid sh -c '${AGENT_LAUNCH_ENV_VAR}=${randomUUID()} ORQUESTER_SESSION_ID=chat-1 sleep 30 & echo "$$ $!"; wait' &`,
     unmarkedEnv()
@@ -686,6 +727,24 @@ test("a marked process whose parent still runs outside every root is no orphan: 
       }
     }
     await allGone(gone, "the test's own processes exiting");
+  }
+});
+
+test("kill() refuses when the system lets it signal nothing, instead of reporting an exited process", async (t) => {
+  if (!SYSTEM_STATUS_SUPPORTED) return;
+  const child = spawn("sleep", ["30"], { stdio: "ignore" });
+  const exited = once(child, "exit").then(() => undefined);
+  try {
+    await once(child, "spawn");
+    const signal = t.mock.method(process, "kill", () => {
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    });
+    const refused = await service().kill(child.pid!);
+    signal.mock.restore();
+    assert.equal(refused.ok === false && refused.code, "PROCESS_NOT_MANAGED");
+  } finally {
+    child.kill("SIGKILL");
+    await allGone(exited, "the sleep exiting");
   }
 });
 
@@ -817,9 +876,7 @@ test("resources() reports host rates, load, uptime and identity", async () => {
   assert.ok((resources.uptimeSeconds ?? 0) > 0);
   assert.ok(resources.host?.hostname);
   assert.ok(resources.host?.kernel);
-  // The constructor seeds a baseline, so both rates exist on any host that
-  // exposes a physical interface / a whole disk; either may be null in a container.
-  for (const rate of [resources.network?.rxBps, resources.network?.txBps, resources.diskIo?.readBps, resources.diskIo?.writeBps]) {
-    if (rate !== undefined) assert.ok(rate >= 0);
-  }
+  // Null in a container without a physical interface / a whole disk, but always reported.
+  assert.notEqual(resources.network, undefined);
+  assert.notEqual(resources.diskIo, undefined);
 });

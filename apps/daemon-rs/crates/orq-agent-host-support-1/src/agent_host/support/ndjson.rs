@@ -1,11 +1,10 @@
 //! Port of apps/daemon/src/agent-host/support/ndjson.ts
 //!
-//! NDJSON line framing (spec §3.1, §4.5 Codex transport, §9). Both directions live here so a replay test reads exactly what
+//! NDJSON line framing (Codex transport). Both directions live here so a replay test reads exactly what
 //! the transport writes.
 use rt::buffer::TextDecoder;
 use rt::stream::Writable;
 use rt::{Result, json, str16};
-use serde::Serialize;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -125,14 +124,13 @@ impl NdjsonSink for Writable {
 
 /// A backpressure-aware NDJSON writer.
 ///
-/// `write()` never waits, but it honours `drain`: once the sink says it is full, later records queue in memory. Past the
+/// `write_line()` never waits, but it honours `drain`: once the sink says it is full, later records queue in memory. Past the
 /// 4 MiB queued-byte budget, records are **dropped**: an unbounded queue lets a slow consumer exhaust host memory.
 pub struct NdjsonWriter {
     sink: Rc<dyn NdjsonSink>,
     queue: RefCell<VecDeque<String>>,
     queued_bytes: Cell<usize>,
     draining: Cell<bool>,
-    closed: Cell<bool>,
 }
 
 impl NdjsonWriter {
@@ -142,26 +140,11 @@ impl NdjsonWriter {
             queue: RefCell::default(),
             queued_bytes: Cell::new(0),
             draining: Cell::new(false),
-            closed: Cell::new(false),
         })
     }
 
-    /// Serialise and enqueue one record. False when it was dropped: closed, over the budget, or not serialisable.
-    pub fn write<T: Serialize + ?Sized>(self: &Rc<Self>, record: &T) -> bool {
-        if self.closed.get() {
-            return false;
-        }
-        // A non-serialisable payload must not take the writer down.
-        let Ok(mut line) = json::try_stringify(record, "") else { return false };
-        line.push('\n');
-        self.write_line(&line)
-    }
-
-    /// Enqueue an already-serialised line (a `\n` is appended when missing).
+    /// Enqueue an already-serialised line (a `\n` is appended when missing). False when it was dropped.
     pub fn write_line(self: &Rc<Self>, line: &str) -> bool {
-        if self.closed.get() {
-            return false;
-        }
         let payload = if line.ends_with('\n') { Cow::Borrowed(line) } else { Cow::Owned(format!("{line}\n")) };
         if self.draining.get() {
             let queued = self.queued_bytes.get() + payload.len();
@@ -195,13 +178,6 @@ impl NdjsonWriter {
                 return;
             }
         }
-        self.queued_bytes.set(0);
-    }
-
-    /// Stop accepting records and forget the queue.
-    pub fn close(&self) {
-        self.closed.set(true);
-        self.queue.borrow_mut().clear();
         self.queued_bytes.set(0);
     }
 }

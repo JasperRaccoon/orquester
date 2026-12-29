@@ -1,5 +1,5 @@
 /**
- * The box tools (Ephemeral AI VMs spec §13) through the executor: chat-only schemas and their
+ * The box tools through the executor: chat-only schemas and their
  * validation; `create_box`'s spend card (every permission mode, workflow-owned chats included, never
  * a grant, refused while planning) with the plan it shows pinned into the create; approve, deny,
  * timeout and abort with the real approval-card registry; readiness failures and cancellation
@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   accountLendRoutes,
   boxPathMapFor,
@@ -28,17 +27,19 @@ import {
   type BoxSummary,
   type LendAccountsPreviewResponse
 } from "@orquester/api";
-import type { AgentChatToolApprovalEventPayload, CallerPrincipal } from "@orquester/api/agent-chat";
+import type { CallerPrincipal } from "@orquester/api/agent-chat";
 
 import { ToolApprovalRegistry } from "../../agent-chat/tool-approvals.ts";
+import { OpenedCards } from "../../agent-tools/testing.ts";
 import { boxSummary, ManualClock } from "../../boxes/temporary/testing.ts";
 import type { BoxExecRequest } from "../../boxes/temporary/contract.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
-import type { ApprovalPort, ApprovalRequest, ThreadCaller } from "../catalog/contract.ts";
-import type { DaemonBoxCallOptions, DaemonOutcome } from "../daemon-api.ts";
-import { audienceSchema, executeToolCall } from "../executor.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
+import type { ApprovalPort, ApprovalRequest, ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import type { DaemonOperationOptions, DaemonOutcome } from "../daemon-api.ts";
+import { audienceSchema } from "../executor.ts";
 import { gate } from "../gate/policy.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 import { boxesFamily } from "./boxes.ts";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mcp-boxes-")));
@@ -124,13 +125,13 @@ function fakeApi(): { api: FakeDaemonApi; ops: BoxCall[]; created: unknown[]; de
       deleted.push({ path, ...(query ? { query } : {}) });
       return { status: 200, body: { box: boxSummary({ id: "tmp-1", state: "destroyed", destroyedReason: "agent" }) } };
     });
-  const record = (op: string, args: unknown[], opts: DaemonBoxCallOptions | undefined) => ops.push({ op, args, principal: opts?.principal });
+  const record = (op: string, args: unknown[], opts: DaemonOperationOptions | undefined) => ops.push({ op, args, principal: opts?.principal });
   Object.assign(api, {
-    boxWaitReady: async (boxId: string, timeoutMs: number, opts?: DaemonBoxCallOptions) => {
+    boxWaitReady: async (boxId: string, timeoutMs: number, opts?: DaemonOperationOptions) => {
       record("waitReady", [boxId, timeoutMs], opts);
       return ready.outcome ?? { ok: true, value: boxSummary({ id: boxId, os: "linux", arch: "arm64", hourlyUsd: 0.006 }) };
     },
-    boxExec: async (boxId: string, request: BoxExecRequest, opts?: DaemonBoxCallOptions) => {
+    boxExec: async (boxId: string, request: BoxExecRequest, opts?: DaemonOperationOptions) => {
       record("exec", [boxId, request], opts);
       if (request.background) return { ok: true, value: { background: true, shell: "bash", jobId: "job-1", startedAt: "2026-10-20T00:00:00.000Z" } };
       return {
@@ -148,19 +149,19 @@ function fakeApi(): { api: FakeDaemonApi; ops: BoxCall[]; created: unknown[]; de
         }
       };
     },
-    boxJobOutput: async (boxId: string, jobId: string, waitMs: number, opts?: DaemonBoxCallOptions) => {
+    boxJobOutput: async (boxId: string, jobId: string, waitMs: number, opts?: DaemonOperationOptions) => {
       record("jobOutput", [boxId, jobId, waitMs], opts);
       return { ok: true, value: { jobId, running: false, exitCode: 0, signal: null, output: { text: "done\n", bytes: 5, truncated: false }, startedAt: null, finishedAt: null, lost: null } };
     },
-    boxUpload: async (boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonBoxCallOptions) => {
+    boxUpload: async (boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonOperationOptions) => {
       record("upload", [boxId, request], opts);
       return { ok: true, value: { kind: "file", bytes: 3, localPath: request.localPath, remotePath: `/root/${request.remotePath}` } };
     },
-    boxDownload: async (boxId: string, request: { remotePath: string; localPath: string }, opts?: DaemonBoxCallOptions) => {
+    boxDownload: async (boxId: string, request: { remotePath: string; localPath: string }, opts?: DaemonOperationOptions) => {
       record("download", [boxId, request], opts);
       return { ok: false, code: "ALREADY_EXISTS", message: "local_path already exists" };
     },
-    boxForwardPort: async (boxId: string, port: number, opts?: DaemonBoxCallOptions) => {
+    boxForwardPort: async (boxId: string, port: number, opts?: DaemonOperationOptions) => {
       record("forward", [boxId, port], opts);
       return { ok: true, value: { url: "http://127.0.0.1:41234/", hostPort: 41234, boxPort: port } };
     }
@@ -168,23 +169,11 @@ function fakeApi(): { api: FakeDaemonApi; ops: BoxCall[]; created: unknown[]; de
   return { api, ops, created, deleted, ready };
 }
 
-function chat(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Game", projectPath: PROJECT, workspace: "acme", cwd: join(PROJECT, "sub"), agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ title: "Game", projectPath: PROJECT, workspace: "acme", cwd: join(PROJECT, "sub"), runtimeMode: "full-access", ...over });
 
-type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
-
-async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, opts: { caller?: ThreadCaller | { kind: "external" }; port?: ApprovalPort; signal?: AbortSignal } = {}): Promise<Outcome> {
-  const result: CallToolResult = await executeToolCall(
-    { approvals: opts.port ?? new FakeApprovalPort() },
-    { name, arguments: args },
-    { caller: opts.caller ?? chat(), api, signal: opts.signal ?? new AbortController().signal }
-  );
-  const content = result.structuredContent as Record<string, unknown>;
-  return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content };
+function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, opts: { caller?: ToolCaller; port?: ApprovalPort; signal?: AbortSignal } = {}): Promise<ToolOutcome> {
+  return callTool(api, name, args, { ...opts, caller: opts.caller ?? chat(), port: opts.port ?? new FakeApprovalPort() });
 }
 
 const createArgs = { kind: "linux", purpose: "build the engine on Linux" };
@@ -298,6 +287,29 @@ test("create_box: a chosen provider, size, region and time limit are checked aga
   assert.ok(!overMax.ok && overMax.code === "INVALID_ARGUMENT" && overMax.message.includes("at most 240 with Vultr"));
 });
 
+test("create_box: a time limit past a day keeps its minutes on the card", async () => {
+  const { api, created } = fakeApi();
+  const port = new FakeApprovalPort();
+  const done = await call(api, "create_box", { ...createArgs, lifetime_minutes: 1499 }, { port });
+  assert.ok(done.ok, done.ok ? "" : done.message);
+  const fields = port.cards[0]!.sections.find((section) => section.kind === "fields");
+  assert.ok(fields && fields.kind === "fields");
+  const rows = Object.fromEntries(fields.rows.map((row) => [row.label, row.value]));
+  assert.equal(rows["Time limit"], "1 d 59 min");
+  assert.match(rows["Worst case"]!, /if it runs the whole 1 d 59 min$/);
+  assert.equal((created[0] as { lifetimeMinutes: number }).lifetimeMinutes, 1499);
+});
+
+test("create_box: a region whose label names its country already shows it once on the card", async () => {
+  const { api } = fakeApi();
+  const port = new FakeApprovalPort();
+  api.on("GET", boxRoutes.offers("hetzner", "linux"), { status: 200, body: { ...OFFERS, regions: [{ id: "nbg1", label: "us-east-nc-nr-1 (USA)", country: "USA" }] } });
+  assert.ok((await call(api, "create_box", createArgs, { port })).ok);
+  const fields = port.cards[0]!.sections.find((section) => section.kind === "fields");
+  assert.ok(fields && fields.kind === "fields");
+  assert.equal(fields.rows.find((row) => row.label === "Region")?.value, "us-east-nc-nr-1 (USA)");
+});
+
 test("create_box with no provider for the kind: a clear refusal naming what to set up, and no card", async () => {
   const { api } = fakeApi();
   const port = new FakeApprovalPort();
@@ -355,16 +367,10 @@ test("create_box: a box that does not become ready is destroyed (provisioning-fa
 
 function registryHarness() {
   const clock = new ManualClock();
-  const opened: string[] = [];
-  const waiters: ((id: string) => void)[] = [];
-  const events: AgentChatToolApprovalEventPayload[] = [];
+  const cards = new OpenedCards();
   const registry = new ToolApprovalRegistry({
     publish: (event) => {
-      events.push(event);
-      if (!event.opened) return;
-      const waiter = waiters.shift();
-      if (waiter) waiter(event.opened.approvalId);
-      else opened.push(event.opened.approvalId);
+      if (event.opened) cards.push(event.opened.approvalId);
     },
     log: () => {},
     clock
@@ -378,8 +384,7 @@ function registryHarness() {
       ),
     recordWorkflowInGrant: async () => {}
   };
-  const nextCard = (): Promise<string> => (opened.length > 0 ? Promise.resolve(opened.shift()!) : new Promise((resolve) => waiters.push(resolve)));
-  return { registry, port, clock, nextCard, events };
+  return { registry, port, clock, nextCard: () => cards.next() };
 }
 
 test("the card in the registry: approve rents, deny refuses with the owner's words, expiry times out, abort cancels", async () => {
@@ -524,7 +529,7 @@ test("box_upload / box_download claim local_path: outside every project refused,
   mkdirSync(join(ROOT, "acme", "other"), { recursive: true });
   for (const tool of ["box_download", "box_upload"] as const) {
     const { api, ops } = fakeApi();
-    Object.assign(api, { boxDownload: async (boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonBoxCallOptions) => {
+    Object.assign(api, { boxDownload: async (boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonOperationOptions) => {
       ops.push({ op: "download", args: [boxId, request], principal: opts?.principal });
       return { ok: true, value: { kind: "file", bytes: 3, ...request } };
     } });
@@ -653,10 +658,18 @@ test("create_box with provider byo when none of the owner's machines is free: a 
   const refused = await call(api, "create_box", { ...createArgs, provider: "byo" }, { port });
   assert.equal(port.cards.length, 0);
   assert.ok(!refused.ok && refused.code === "BOX_NOT_READY");
+
+  const machine = (name: string, os: string, createBoxBlock?: string) => ({ id: name, name, os, state: "ready", createBoxBlock });
+  const machines = [machine("jasper", "linux", "kept for device simulators"), machine("minipc", "linux", "in use by a chat or a project"), machine("studio", "macos", "not connected")];
+  api.on("GET", machineRoutes.list, { status: 200, body: { machines, problems: [] } })
+    .on("GET", boxRoutes.kinds, { status: 200, body: { kinds: [{ kind: "linux", providers: [], fromHourlyUsd: null, maxLifetimeMinutes: null, unavailableReason: null }] } });
+  const named = await call(api, "create_box", { ...createArgs, provider: "byo" }, { port });
+  assert.ok(!named.ok && named.code === "BOX_NOT_READY");
+  assert.match(named.message, /jasper is kept for device simulators; minipc is in use by a chat or a project\. Ask the owner\.$/);
 });
 
 // ---------------------------------------------------------------------------
-// Lending accounts (spec 2026-11-03-lend-accounts-to-boxes-design.md §8, §9)
+// Lending accounts
 // ---------------------------------------------------------------------------
 
 const lendArgs = { claude: ["ada"], codex: ["bob"], purpose: "run the paid eval" };

@@ -1,7 +1,7 @@
 /**
  * Machines — every tailnet machine and paired bring-your-own machine in one list, with the
- * owner's per-machine policy (spec docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md
- * §4.1, §4.2, §4.8, §4.10).
+ * owner's per-machine
+ * policy.
  *
  * - A **machine** is a tailnet peer read from the daemon host's Tailscale LocalAPI, a paired BYO box
  *   (`boxes.ts`, `provider: "byo"`), or both once matched (by tailnet IP or node key). Its id is
@@ -41,9 +41,6 @@ export const BOX_MACHINE_ID_PREFIX = "box:";
 /** The characters a StableID or box id may hold in a machine id. */
 const MACHINE_ID_PART = /^[A-Za-z0-9._-]{1,128}$/;
 
-/** What a machine id names. */
-export type MachineIdParts = { kind: "tailnet"; stableId: string } | { kind: "box"; boxId: string };
-
 /**
  * A tailnet peer's id. A paired machine matched to a peer takes this id; its `machines.json`
  * record moves from the `box:` key to it on first match (the record's `byoBoxId` keeps the link).
@@ -57,19 +54,6 @@ export function tailnetMachineId(stableId: string): string {
 export function boxMachineId(boxId: string): string {
   if (!MACHINE_ID_PART.test(boxId)) throw new Error(`Not a box id: ${JSON.stringify(boxId)}`);
   return `${BOX_MACHINE_ID_PREFIX}${boxId}`;
-}
-
-/** Parse a machine id; null for anything else (callers answer `MACHINE_NOT_FOUND`). */
-export function parseMachineId(id: string): MachineIdParts | null {
-  if (id.startsWith(TAILNET_MACHINE_ID_PREFIX)) {
-    const stableId = id.slice(TAILNET_MACHINE_ID_PREFIX.length);
-    return MACHINE_ID_PART.test(stableId) ? { kind: "tailnet", stableId } : null;
-  }
-  if (id.startsWith(BOX_MACHINE_ID_PREFIX)) {
-    const boxId = id.slice(BOX_MACHINE_ID_PREFIX.length);
-    return MACHINE_ID_PART.test(boxId) ? { kind: "box", boxId } : null;
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,7 +90,7 @@ export function byoKindOfMachineOs(os: MachineOs): ByoMachineKind | null {
 }
 
 /**
- * One state per machine (spec §4.1.1):
+ * One state per machine:
  * - `not-paired` — a tailnet peer with no `orq-agent` pairing;
  * - `pairing` — a pairing (by command or over SSH) is under way;
  * - `ready` — paired and `orq-agent` is connected;
@@ -116,7 +100,7 @@ export function byoKindOfMachineOs(os: MachineOs): ByoMachineKind | null {
 export type MachineState = "not-paired" | "pairing" | "ready" | "offline" | "asleep";
 export const MACHINE_STATES: readonly MachineState[] = ["not-paired", "pairing", "ready", "offline", "asleep"];
 
-/** Whether and how a machine can be woken (spec §4.8). */
+/** Whether and how a machine can be woken. */
 export interface MachineWakeInfo {
   /** A magic packet can be sent: WoL details are known and a sender is on its subnet. */
   canWake: boolean;
@@ -124,7 +108,7 @@ export interface MachineWakeInfo {
   via?: string;
 }
 
-/** What the probes know about elevation on a paired machine (spec §7.4). */
+/** What the probes know about elevation on a paired machine. */
 export interface MachineSudoInfo {
   /** Passwordless sudo (Administrator on Windows): a chat with SSH there is effectively root. Absent: unknown. */
   passwordless?: boolean;
@@ -154,8 +138,15 @@ export interface MachineSummary {
   boxId: string | null;
   /** The daemon's own machine (Tailscale `Self`): listed, never pairable or removable. */
   self?: boolean;
-  /** The `orq-<name>` alias the caller may `ssh` to right now; absent when none (spec §4.3.7). */
+  /** The `orq-<name>` alias the caller may `ssh` to right now; absent when none. */
   sshAlias?: string;
+  /**
+   * The command that opens a shell with {@link sshAlias} where the caller runs, `-F <its config>`
+   * included while `~/.ssh/config` does not read it. Present exactly when `sshAlias` is.
+   */
+  sshCommand?: string;
+  /** Why `create_box` cannot take the machine now, as it follows "<name> is …"; absent when it can. */
+  createBoxBlock?: string;
   /** The owner's saved "Pair over SSH" settings (owner only; absent when none are saved). */
   sshOverrides?: MachineSshOverrides;
   wake: MachineWakeInfo;
@@ -165,11 +156,11 @@ export interface MachineSummary {
 }
 
 // ---------------------------------------------------------------------------
-// Problems: errors that name the fix (spec §4.10)
+// Problems: errors that name the fix
 // ---------------------------------------------------------------------------
 
 /**
- * Stable classification of every failure in the spec. The member doc says what it means; the
+ * Stable classification of every machine failure. The member doc says what it means; the
  * {@link MachineProblem} carrying it names the machine and the exact fix.
  */
 export type MachineProblemCode =
@@ -205,7 +196,7 @@ export type MachineProblemCode =
   | "no-desktop-session"
   /** Windows: Windows Hypervisor Platform is off or unusable (`emulator -accel-check`). */
   | "whpx-off"
-  /** Linux: `tailscaled`, `sshd` or `orq-agent` lacks its `OOMScoreAdjust` drop-in (spec §4.9). */
+  /** Linux: `tailscaled`, `sshd` or `orq-agent` lacks its `OOMScoreAdjust` drop-in. */
   | "oom-protection-missing"
   /** The `tailscale serve` port Orquester wants is owned by another live app (never taken over). */
   | "serve-port-taken"
@@ -216,7 +207,9 @@ export type MachineProblemCode =
   /** The restart command on a paired machine failed; the message carries its last line. */
   | "restart-failed"
   /** A `tailscale serve` change on the daemon host failed for another reason; the message carries Tailscale's line. */
-  | "tailscale-serve-failed";
+  | "tailscale-serve-failed"
+  /** A machine was removed, but the reset of its settings is not in `machines.json`; the message says why. */
+  | "settings-not-saved";
 
 export const MACHINE_PROBLEM_CODES: readonly MachineProblemCode[] = [
   "tailscale-unavailable",
@@ -240,7 +233,8 @@ export const MACHINE_PROBLEM_CODES: readonly MachineProblemCode[] = [
   "wake-unavailable",
   "pair-bootstrap-failed",
   "restart-failed",
-  "tailscale-serve-failed"
+  "tailscale-serve-failed",
+  "settings-not-saved"
 ];
 
 export function isMachineProblemCode(value: unknown): value is MachineProblemCode {
@@ -292,7 +286,7 @@ export interface UpdateMachineRequest {
 }
 
 /**
- * `POST machineRoutes.pairSsh(id)` (owner only, spec §4.2.1–4.2.4). The first call omits
+ * `POST machineRoutes.pairSsh(id)` (owner only). The first call omits
  * `acceptHostKeyFingerprint`. An unknown host key reached straight over the tailnet is trusted
  * (Tailscale authenticated the peer); one reached any other way answers `confirm-host-key`, and the
  * owner's second call passes the shown fingerprint. The overrides given here replace the saved
@@ -333,20 +327,15 @@ export type PairMachineOverSshResponse =
   | { status: "failed"; problem: MachineProblem };
 
 /**
- * `DELETE machineRoutes.machine(id)` (owner only, spec §4.2.7): a paired machine's `orq-agent`
+ * `DELETE machineRoutes.machine(id)` (owner only): a paired machine's `orq-agent`
  * uninstalls, its credential is revoked and every key or alias Orquester added for it is removed;
  * an unpaired peer's policy resets to `NEW_TAILNET_PEER_POLICY`.
  */
 export interface RemoveMachineResponse {
   /** False when the machine was not connected: `orq-agent uninstall-service` must be run on it by hand. */
   uninstalled: boolean;
-  /** Cleanup that could not be done (e.g. an `authorized_keys` line on an offline machine). */
+  /** Cleanup that could not be done: files that need sudo to delete, a settings reset that was not saved. */
   problems: MachineProblem[];
-}
-
-/** `wake_machine`'s input (the route takes the id in its path). */
-export interface WakeMachineRequest {
-  machineId: string;
 }
 
 /**

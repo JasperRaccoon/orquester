@@ -1,16 +1,16 @@
 //! Port of apps/daemon/src/mcp/chat-images.test.ts
 //!
-//! The chat image resolver (design 2026-11-10 §6.1, §9.3): where an image may be read from, what counts as an image, and which image
+//! The chat image resolver: where an image may be read from, what counts as an image, and which image
 //! `recent:N` names. `show_image` itself is tested through the executor in `tools/visuals_test.rs`.
-use super::{ChatImageInput, ResolvedChatImage, resolve_chat_images, sniff_image};
+use super::{ChatImageInput, ResolvedChatImage, resolve_chat_images};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ChatImageMimeType, MAX_TURN_IMAGE_BYTES, RuntimeMode, SniffedChatImage, agent_chat_routes, bound_session_tool_data,
-    session_tool_marked_data,
+    session_tool_marked_data, sniff_chat_image,
 };
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{BoxChatFile, ChatImageRoots, DaemonMethod, DaemonRefusal, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ThreadCaller, ToolCaller};
 use rt::fs::{MkdirOptions, sync};
 use rt::path::join;
@@ -80,36 +80,26 @@ fn gif(width: u16, height: u16) -> Vec<u8> {
     bytes
 }
 
-/// sniffImage tells the four types and their pixel sizes by content alone
+/// sniffChatImage tells the four types and their pixel sizes by content alone
 #[test]
-fn sniff_image_tells_the_four_types_and_their_sizes() {
+fn sniff_chat_image_tells_the_four_types_and_their_sizes() {
     let sniffed = |mime_type, width, height| Some(SniffedChatImage { mime_type, width: Some(width), height: Some(height) });
-    assert_eq!(sniff_image(&png(640, 480)), sniffed(ChatImageMimeType::Png, 640, 480));
-    assert_eq!(sniff_image(&jpeg(1920, 1080)), sniffed(ChatImageMimeType::Jpeg, 1920, 1080));
-    assert_eq!(sniff_image(&webp("VP8 ", 300, 200)), sniffed(ChatImageMimeType::Webp, 300, 200));
-    assert_eq!(sniff_image(&webp("VP8L", 1024, 768)), sniffed(ChatImageMimeType::Webp, 1024, 768));
-    assert_eq!(sniff_image(&webp("VP8X", 5000, 4000)), sniffed(ChatImageMimeType::Webp, 5000, 4000));
-    assert_eq!(sniff_image(&gif(16, 32)), sniffed(ChatImageMimeType::Gif, 16, 32));
-    assert_eq!(sniff_image(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
-    assert_eq!(sniff_image(b"%PDF-1.7"), None);
+    assert_eq!(sniff_chat_image(&png(640, 480)), sniffed(ChatImageMimeType::Png, 640, 480));
+    assert_eq!(sniff_chat_image(&jpeg(1920, 1080)), sniffed(ChatImageMimeType::Jpeg, 1920, 1080));
+    assert_eq!(sniff_chat_image(&webp("VP8 ", 300, 200)), sniffed(ChatImageMimeType::Webp, 300, 200));
+    assert_eq!(sniff_chat_image(&webp("VP8L", 1024, 768)), sniffed(ChatImageMimeType::Webp, 1024, 768));
+    assert_eq!(sniff_chat_image(&webp("VP8X", 5000, 4000)), sniffed(ChatImageMimeType::Webp, 5000, 4000));
+    assert_eq!(sniff_chat_image(&gif(16, 32)), sniffed(ChatImageMimeType::Gif, 16, 32));
+    assert_eq!(sniff_chat_image(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
+    assert_eq!(sniff_chat_image(b"%PDF-1.7"), None);
 }
 
 fn chat_caller() -> ThreadCaller {
     ThreadCaller {
         thread_id: THREAD.into(),
         title: "Chat".into(),
-        project_path: String::new(),
-        workspace: String::new(),
-        cwd: "/".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
-        call_id: "call-1".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 
@@ -356,6 +346,50 @@ async fn recent_counts_this_chats_images_newest_first() {
     refused(resolve(&["recent:5"]).await, "INVALID_ARGUMENT", r"^images\[0\]: this chat has only 4 images", "past the oldest");
 }
 
+/// recent:N never counts the images of a chat whose older history was not all read
+#[rt::test]
+async fn recent_never_counts_images_of_a_chat_not_read_whole() {
+    let s = layout();
+    let path = write(&s.own, "t1-new.png", png(2, 2));
+    s.attachments.borrow_mut().insert("t1-new-png".into(), path);
+    let turn = |id: &str| {
+        let turn = &rt::json::to_value(&orq_mcp_3::mcp::fixtures::snapshot())["turns"][0];
+        let mut turn = turn.clone();
+        turn["turnId"] = id.into();
+        turn
+    };
+    let chat = |indexed: bool, before: Option<&str>, total_turns: i64| {
+        let mut thread = rt::json::to_value(&orq_mcp_3::mcp::fixtures::snapshot());
+        thread["items"] = json!([message("m9", &[("t1-new-png", "image")])]);
+        thread["turns"] = json!([turn("a"), turn("b")]);
+        thread["history"] = json!({ "indexed": indexed, "hasOlder": before.is_some(), "beforeCursor": before, "oldestRetainedOrdinal": null, "totalTurns": total_turns });
+        let body = json!({ "kind": "snapshot", "thread": thread });
+        s.api.on(DaemonMethod::Get, &agent_chat_routes::thread(THREAD), DaemonResponse { status: 200, body });
+    };
+    let pages = |status: i64, body: Value| s.api.on(DaemonMethod::Get, &agent_chat_routes::history(THREAD), DaemonResponse { status, body });
+    let unavailable = async |what: &str| {
+        refused(resolve_ref(&s.api, "recent:2").await, "INDEX_UNAVAILABLE", r"^images\[0\]: found 1 image in this chat's latest messages", what);
+    };
+
+    // The host's index cannot serve a page, or a block of it.
+    chat(true, Some("cursor"), 2);
+    pages(503, json!({ "error": { "code": "INDEX_UNAVAILABLE", "message": "rebuilding" } }));
+    unavailable("a 503").await;
+    assert_eq!(resolve_ref(&s.api, "recent:1").await.unwrap()[0].attachment_id.as_deref(), Some("t1-new-png"));
+    pages(200, json!({ "items": [], "page": { "beforeCursor": null } }));
+    unavailable("an empty page").await;
+    // No index at all, then one that has not caught up with this chat.
+    chat(false, None, 0);
+    unavailable("no index").await;
+    chat(true, None, 1);
+    unavailable("an index behind").await;
+    // More pages than one call reads.
+    chat(true, Some("cursor"), 2);
+    pages(200, json!({ "items": [message("m1", &[])], "page": { "beforeCursor": "older" } }));
+    let searched = r"^images\[0\]: found 1 image in the part of this chat that was searched";
+    refused(resolve_ref(&s.api, "recent:2").await, "INVALID_ARGUMENT", searched, "the page limit");
+}
+
 /// Not in the TS suite: TS tells an attachment by its `type` alone, so a row an older host wrote without a size still counts.
 #[rt::test]
 async fn recent_counts_an_image_attachment_that_misses_a_field() {
@@ -383,6 +417,7 @@ async fn in_a_box_chat_a_path_is_the_boxs() {
         let bytes = match path.as_str() {
             "/tmp/shot.png" => Ok(png(5, 6)),
             "/tmp/notes.png" => Ok(b"text".to_vec()),
+            long if long.starts_with("/tmp/a") => Ok(png(5, 6)),
             _ => Err(DaemonRefusal::new("NOT_FOUND", "file not found.")),
         };
         Box::pin(async move { Ok(bytes.map(|bytes| BoxChatFile { bytes: bytes.into() })) })
@@ -390,9 +425,11 @@ async fn in_a_box_chat_a_path_is_the_boxs() {
     let caller = ThreadCaller { project_box_id: Some("box-1".into()), ..chat_caller() };
     let images = resolve_path(&api, caller.clone(), "/tmp/shot.png").await.unwrap();
     assert_eq!((images[0].name.as_str(), images[0].width, images[0].path.as_deref()), ("shot.png", Some(5), None));
+    let long = resolve_path(&api, caller.clone(), &format!("/tmp/a{}.png", "😀".repeat(60))).await.unwrap();
+    assert_eq!(long[0].name, format!("a{}.png", "😀".repeat(49)), "a long name is cut between characters");
     refused(resolve_path(&api, caller.clone(), "/tmp/notes.png").await, "INVALID_ARGUMENT", "not a PNG", "text");
     refused(resolve_path(&api, caller, "/tmp/gone.png").await, "INVALID_ARGUMENT", "file not found", "gone");
-    assert_eq!(*asked.borrow(), [MAX_TURN_IMAGE_BYTES; 3]);
+    assert_eq!(*asked.borrow(), [MAX_TURN_IMAGE_BYTES; 4]);
 }
 
 /// an input names exactly one image source, and a ref is recent:N or attachment:<id>

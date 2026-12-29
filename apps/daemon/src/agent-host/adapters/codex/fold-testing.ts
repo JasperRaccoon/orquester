@@ -21,11 +21,21 @@ import {
   FakeClock,
   RecordingLiveness,
   RecordingSink,
+  appendedLog,
   counterIdGen
 } from "../../ingestion/test-harness.ts";
-import type { RuntimeEventDraft } from "./normalise.ts";
+import { CodexNormaliser, type RuntimeEventDraft } from "./normalise.ts";
+import { CodexUsageTracker } from "./usage.ts";
 
 const FOLD_TESTING_THREAD_ID = "thread-1";
+
+/** The parent's provider thread in the collab-child tests. */
+export const PARENT = "parent-thread";
+
+/** A normaliser whose own thread is {@link PARENT}. */
+export function parentNormaliser(): CodexNormaliser {
+  return new CodexNormaliser({ usage: new CodexUsageTracker(), ownThreadId: () => PARENT });
+}
 
 /**
  * Ingest `steps` in order, as the session emits them, and answer the log they
@@ -59,29 +69,7 @@ export async function ingestCodexDrafts(
     await ingestion.drain();
   }
   await ingestion.drain();
-
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: FOLD_TESTING_THREAD_ID,
-    occurredAt: "2026-09-21T09:59:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "codex",
-      refId: "codex",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "gpt-5.5" },
-      runtimeMode: "approval-required"
-    }
-  };
-  return [created, ...sink.events().map((event, index) => ({ ...event, seq: index + 2 }) as DomainEvent)];
+  return appendedLog(sink.events());
 }
 
 /** The thread the log folds to, by the real fold. */

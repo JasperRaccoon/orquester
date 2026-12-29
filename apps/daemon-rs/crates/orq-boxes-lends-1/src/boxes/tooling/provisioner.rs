@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/tooling/provisioner.ts
 //!
-//! `BoxToolingProvisioner` (spec §10): puts every per-session tooling plugin
+//! `BoxToolingProvisioner`: puts every per-session tooling plugin
 //! (today Better TS Typecheck) into a box, and tells new sessions in that box
 //! what to load — in the box's own paths, so a host path never reaches it.
 //!
@@ -34,9 +34,10 @@ use orq_api_5::api_pkg::{
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxHub, BoxRegistry, BoxToolingProvisioner, BoxWriteFileOptions, SessionToolingContribution, ToolTarget,
 };
+use orq_boxes_remote_1::boxes::remote::fs::paths::BoxPathApi;
 use orq_boxes_sync_1::boxes::tooling::install::{InstallArtifactOptions, install_artifact_in_box, prune_box_versions};
 use orq_boxes_sync_1::boxes::tooling::types::{
-    ToolArtifact, ToolingPathRules, ToolingPlan, ToolingPlugin, ToolingStep, ToolingStepError, ToolingTargetContext,
+    ToolArtifact, ToolingPlan, ToolingPlugin, ToolingStep, ToolingStepError, ToolingTargetContext,
 };
 use orq_config_3::config_pkg::{ToolingOs, box_tool_dir, box_tool_version_dir, box_tooling_plugin_dir, tooling_join_path};
 use rt::abort::{AbortController, AbortSignal};
@@ -99,7 +100,6 @@ impl From<&BoxSysInfo> for ToolingTargetSys {
 /// The argument of [`tooling_target_context`].
 #[derive(Clone, Debug)]
 pub struct ToolingTargetInput {
-    pub box_id: String,
     pub sys: ToolingTargetSys,
     pub paths: BoxPathMap,
     pub plugin_id: String,
@@ -112,9 +112,9 @@ pub struct ToolingTargetInput {
 pub fn tooling_target_context(input: ToolingTargetInput) -> Result<ToolingTargetContext> {
     let ToolingTargetSys { os, arch, libc, data_dir } = input.sys;
     let (rules, tooling_os) = match os {
-        BoxOs::Win32 => (ToolingPathRules::Win32, ToolingOs::Win32),
-        BoxOs::Darwin => (ToolingPathRules::Posix, ToolingOs::Darwin),
-        BoxOs::Linux => (ToolingPathRules::Posix, ToolingOs::Linux),
+        BoxOs::Win32 => (BoxPathApi::Win32, ToolingOs::Win32),
+        BoxOs::Darwin => (BoxPathApi::Posix, ToolingOs::Darwin),
+        BoxOs::Linux => (BoxPathApi::Posix, ToolingOs::Linux),
     };
     if !rules.is_absolute(&data_dir) {
         return Err(ToolingStepError::new(ToolingStep::Resolve, format!("the box reports no absolute data dir ({data_dir})")).into());
@@ -129,7 +129,6 @@ pub fn tooling_target_context(input: ToolingTargetInput) -> Result<ToolingTarget
     let plugin_dir = box_tooling_plugin_dir(tooling_os, &data_dir, &input.plugin_id);
     let versions_data_dir = data_dir.clone();
     Ok(ToolingTargetContext {
-        box_id: input.box_id,
         target: ToolTarget { os, arch, libc },
         path: rules,
         plugin_dir,
@@ -155,6 +154,8 @@ struct BoxEntry {
     contributions: RefCell<IndexMap<String, SessionToolingContribution>>,
     /// Archives the last good plan of each plugin uses (kept in the host cache).
     artifacts: RefCell<IndexMap<String, Vec<ToolArtifact>>>,
+    /// Archives the running provision needs: a box can be uploading one while another box's provision ends.
+    installing: RefCell<Vec<ToolArtifact>>,
     /// `forget` ran: a provision still running for it changes nothing any more.
     forgotten: Cell<bool>,
 }
@@ -168,6 +169,7 @@ impl BoxEntry {
             statuses: RefCell::default(),
             contributions: RefCell::default(),
             artifacts: RefCell::default(),
+            installing: RefCell::default(),
             forgotten: Cell::default(),
         })
     }
@@ -180,6 +182,11 @@ impl BoxEntry {
             None => _ = contributions.shift_remove(plugin_id),
             Some(contribution) => _ = contributions.insert(plugin_id.to_owned(), contribution),
         }
+    }
+    /// Whether the last good plan or the running provision uses this archive.
+    fn uses(&self, tool: &str, version: &str) -> bool {
+        let is_it = |artifact: &ToolArtifact| artifact.tool == tool && artifact.version == version;
+        self.installing.borrow().iter().any(is_it) || self.artifacts.borrow().values().flatten().any(is_it)
     }
 }
 
@@ -296,7 +303,6 @@ impl BoxToolingProvisionerHandle {
         let configured = path::resolve(&[&(self.deps.workspaces_dir)()]);
         let real = fs::realpath(&configured).await.unwrap_or_else(|_| configured.clone());
         tooling_target_context(ToolingTargetInput {
-            box_id: connection.box_id().to_owned(),
             sys: ToolingTargetSys::from(&*connection.sys()),
             paths: connection.paths(),
             plugin_id: plugin.id().to_owned(),
@@ -316,7 +322,9 @@ impl BoxToolingProvisionerHandle {
         let id = plugin.id();
         self.set_status(box_id, entry, id, PluginBoxToolingState::Installing, None);
         let step = Cell::new(ToolingStep::Resolve);
-        let error = self.apply_plan(box_id, entry, connection, plugin, signal, &step).await.err()?;
+        let applied = self.apply_plan(box_id, entry, connection, plugin, signal, &step).await;
+        entry.installing.take();
+        let error = applied.err()?;
         let failed = error.downcast_ref::<ToolingStepError>().cloned();
         let failed = failed.unwrap_or_else(|| ToolingStepError::new(step.get(), error.message()));
         let message = format!("{}: {}", failed.step, failed.message);
@@ -349,6 +357,7 @@ impl BoxToolingProvisionerHandle {
             }
             ToolingPlan::Off { files } => (files, None),
             ToolingPlan::Install { artifacts, files, contribution, summary } => {
+                entry.installing.replace(artifacts.clone());
                 for artifact in &artifacts {
                     step.set(ToolingStep::Download);
                     let archive_path = self.cache.ensure(artifact, &context.target, signal).await?;
@@ -361,7 +370,7 @@ impl BoxToolingProvisionerHandle {
         };
         step.set(ToolingStep::Files);
         for file in files {
-            let options = BoxWriteFileOptions { mode: Some(file.mode.unwrap_or(0o644)), mkdirs: Some(true) };
+            let options = BoxWriteFileOptions { mode: Some(0o644), mkdirs: Some(true) };
             connection.write_file(&file.path, file.content.into(), options).await?;
         }
         let Some((artifacts, contribution, summary)) = install else {
@@ -378,16 +387,11 @@ impl BoxToolingProvisionerHandle {
         Ok(())
     }
 
-    /// Drop cached archives of the tools just installed that no box's last good plan uses.
+    /// Drop cached archives of the tools just installed that no box's last good plan or running provision uses.
     async fn prune_cache(&self, tools: IndexSet<String>) {
         for tool in tools {
-            let mut keep = IndexSet::new();
-            for entry in self.boxes.borrow().values() {
-                for artifact in entry.artifacts.borrow().values().flatten().filter(|artifact| artifact.tool == tool) {
-                    keep.insert(artifact.version.clone());
-                }
-            }
-            if let Err(error) = self.cache.prune(&tool, &keep).await {
+            let in_use = |version: &str| self.boxes.borrow().values().any(|entry| entry.uses(&tool, version));
+            if let Err(error) = self.cache.prune(&tool, in_use).await {
                 self.logger.warn(&format!("Failed to prune cached {tool} archives {error:?}"));
             }
         }

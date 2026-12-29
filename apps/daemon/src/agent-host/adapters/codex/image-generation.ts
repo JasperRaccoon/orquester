@@ -1,6 +1,6 @@
 /**
- * Codex adapter — Codex's own built-in image tool (design
- * `2026-11-10-gpt-image-plugin-design.md` §9.4).
+ * Codex adapter — Codex's
+ * own built-in image tool.
  *
  * The app-server reports a generated image as an `imageGeneration` item whose
  * completion carries the picture whole: `result` (base64), and on newer CLIs
@@ -15,11 +15,11 @@
  */
 
 import {
+  CHAT_IMAGE_EXTENSIONS,
   IMAGE_GENERATION_ITEM_TYPE,
   MAX_TURN_IMAGE_BYTES,
   readImageToolReference,
   sniffChatImage,
-  type ChatImageMimeType,
   type ImageToolReference
 } from "@orquester/api/agent-chat";
 
@@ -95,7 +95,7 @@ export async function storeCodexImage(input: StoreCodexImageInput): Promise<Code
         if (sniffed === null) return { failure: "Codex image generation returned something that is not an image" };
         if (input.signal.aborted) return notSaved;
         const attachmentId = await store(input.threadId, {
-          name: `codex-image.${MIME_EXTENSIONS[sniffed.mimeType]}`,
+          name: `codex-image.${CHAT_IMAGE_EXTENSIONS[sniffed.mimeType]}`,
           mimeType: sniffed.mimeType,
           bytes: bytes.toString("base64"),
           encoding: "base64"
@@ -191,14 +191,3 @@ export function withImageOutcome(
     };
   };
 }
-
-// ---------------------------------------------------------------------------
-// Magic bytes
-// ---------------------------------------------------------------------------
-
-const MIME_EXTENSIONS: Record<ChatImageMimeType, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif"
-};

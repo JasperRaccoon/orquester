@@ -1,5 +1,5 @@
 /**
- * The device service (devices spec §6–§9): one per daemon while the "Device simulators" plugin is
+ * The device service: one per daemon while the "Device simulators" plugin is
  * on (`wiring.ts` builds and disposes it). It owns
  *
  * - the hosts, through the factories `wiring.ts` hands it ({@link DeviceHostRegistry});
@@ -10,9 +10,9 @@
  * - the live-device reconcile: each host's `listDevices` on its changes and every
  *   {@link DEVICE_SWEEP_MS}; a ready lease whose device vanished is lost;
  * - the agent tools' operations ({@link DeviceToolsPort}, reached through `DaemonApi`);
- * - port forwards from leased devices to their chat's project, Metro automatically (`forwards.ts`,
- *   tailnet machines spec §4.6), closed with the lease;
- * - visibility (tailnet machines spec §4.4.5): with the machines registry's port, a host on a Hidden
+ * - port forwards from leased devices to their chat's project, Metro automatically (`forwards.ts`),
+ * closed with the lease;
+ * - visibility: with the machines registry's port, a host on a Hidden
  *   machine or one with "Device simulators" off is in no summary, no placement and no tool answer,
  *   and naming it reads like an unknown host (its factory drops it too: `hosts/box-host.ts`).
  *
@@ -24,7 +24,7 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute } from "node:path";
 
 import {
   DEFAULT_DEVICE_PROFILE,
@@ -43,6 +43,7 @@ import {
   DEVICE_STREAM_TICKET_TTL_MS,
   deviceProfile,
   deviceRoutes,
+  headChars,
   isDevicePlatform,
   validateDeviceActionInput,
   type DeviceActionEntry,
@@ -72,9 +73,11 @@ import {
 } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
+import { errorText } from "../error-text.ts";
+import { isInside } from "../path-probes.ts";
 import { DeviceActionLog, type DeviceActionDraft } from "./action-log.ts";
 import type { DeviceActionExecutor, DeviceActionResult } from "./actions.ts";
-import { DeviceError, isDeviceError } from "./errors.ts";
+import { DeviceError, isDeviceError, releasedWhileBooting } from "./errors.ts";
 import {
   DeviceHostRegistry,
   deviceHostSummary,
@@ -123,7 +126,7 @@ import type {
 } from "./tools-port.ts";
 import { runUserAction } from "./user-actions.ts";
 
-/** How long `open_device` waits for a device before answering `starting` (spec §9: 9 min). */
+/** How long `open_device` waits for a device before answering `starting` (9 min). */
 const OPEN_DEVICE_WAIT_MS = 9 * 60_000;
 /** The idle sweep's period. */
 const IDLE_SWEEP_MS = 60_000;
@@ -133,7 +136,6 @@ const DEVICE_SWEEP_MS = 5 * 60_000;
 const HOST_WAIT_MS = 10 * 60_000;
 /** Placement rounds before giving up (wait, setup and provision each take one). */
 const PLACEMENT_ROUNDS = 6;
-export { DEVICE_SCREENSHOT_MAX_BASE64_CHARS } from "./screenshot-image.ts";
 
 export interface DeviceServiceDeps {
   settingsStore: DeviceSettingsStore;
@@ -175,7 +177,7 @@ interface SetupRun {
   abort: AbortController;
 }
 
-/** What `openLease` is asked for. */
+/** What `beginOpen` is asked for. */
 interface OpenLeaseRequest {
   threadId: string;
   platform: DevicePlatform;
@@ -245,7 +247,12 @@ export class DeviceService implements DeviceToolsPort {
     this.logger = deps.logger ?? console;
     this.actionLog = new DeviceActionLog({ now: () => new Date(this.nowMs()) });
     this.thumbnails = new DeviceThumbnails({ now: () => this.nowMs(), ...(deps.thumbnailFetch ? { fetch: deps.thumbnailFetch } : {}) });
-    this.forwards = new DeviceForwards({ link: deps.forwardLink ?? null, logger: this.logger, changed: (leaseId, forwards) => this.saveForwards(leaseId, forwards) });
+    this.forwards = new DeviceForwards({
+      link: deps.forwardLink ?? null,
+      live: (leaseId) => this.leases.some((lease) => lease.id === leaseId && isLiveLease(lease)),
+      logger: this.logger,
+      changed: (leaseId, forwards) => this.saveForwards(leaseId, forwards)
+    });
     this.pool = new DevicePool({
       store: deps.poolStore ?? new DevicePoolStore({ file: null, logger: this.logger }),
       hosts: this.hosts,
@@ -283,8 +290,7 @@ export class DeviceService implements DeviceToolsPort {
       settings: () => this.settings(),
       activeLeases: (hostId) => this.leases.filter((lease) => lease.hostId === hostId && isLiveLease(lease)),
       addHost: (host) => this.hosts.add(host),
-      removeHost: (hostId) => this.hosts.remove(hostId),
-      logger: this.logger
+      removeHost: (hostId) => this.hosts.remove(hostId)
     };
     for (const factory of this.deps.factories) {
       await factory.start(ctx).catch((error) => this.logger.error(`[devices] the ${factory.kind} host factory failed to start`, errorText(error)));
@@ -316,8 +322,7 @@ export class DeviceService implements DeviceToolsPort {
     this.events.emit("tools");
   }
 
-  /** Stop: cancel setups and opens, stop the factories (devices keep running), flush the stores. */
-  /** `teardown`: the plugin was turned off (factories stop what their hosts run); absent: shutdown (devices keep running). */
+  /** Stop: cancel setups and opens, stop the factories (devices keep running, except with `teardown`: the plugin was turned off), flush the stores. */
   async stop(options: { teardown?: boolean } = {}): Promise<void> {
     this.stopping = true;
     this.running = false;
@@ -350,7 +355,7 @@ export class DeviceService implements DeviceToolsPort {
     let changed = false;
     for (const lease of [...this.leases]) {
       if (this.deps.threadExists && !this.deps.threadExists(lease.threadId)) {
-        await this.releaseLease(lease.id, "chat-closed", { shutdown: true });
+        await this.releaseThread(lease.threadId);
         continue;
       }
       if (!isLiveLease(lease)) continue;
@@ -366,6 +371,8 @@ export class DeviceService implements DeviceToolsPort {
       }
     }
     if (changed) void this.deps.leaseStore.persist();
+    // A chat with no lease left is only known by its screenshots.
+    if (this.deps.threadExists) await this.deps.screenshots.forgetMissingThreads(this.deps.threadExists);
   }
 
   // -------------------------------------------------------------------------
@@ -556,7 +563,7 @@ export class DeviceService implements DeviceToolsPort {
       step.state = progress.state;
       if (progress.detail !== undefined) step.detail = progress.detail;
       if (progress.percent !== undefined) job.percent = Math.max(0, Math.min(100, progress.percent));
-      if (progress.logLine !== undefined) job.logLine = progress.logLine.slice(0, 500);
+      if (progress.logLine !== undefined) job.logLine = headChars(progress.logLine, 500);
       publish();
     };
     const done = (async () => {
@@ -662,12 +669,6 @@ export class DeviceService implements DeviceToolsPort {
     return { lease: this.summary(lease)!, done };
   }
 
-  /** {@link beginOpen} and wait for the boot. */
-  async openLease(request: OpenLeaseRequest, signal: AbortSignal): Promise<DeviceLeaseSummary> {
-    const opening = await this.beginOpen(request, signal);
-    return opening.done;
-  }
-
   /**
    * The panel's Open: answers once the lease exists — or, as soon as placement has to wait (the
    * pool's queue, a host being rented or started, a setup), at once with a stand-in lease
@@ -755,17 +756,19 @@ export class DeviceService implements DeviceToolsPort {
       // Read before the release below: releasing aborts this very signal.
       const cancelled = signal.aborted;
       const current = this.leases.find((entry) => entry.id === lease.id);
+      if (current && !isLiveLease(current)) throw lostWhileBooting(current);
       if (current) await this.releaseLease(lease.id, "failed", { shutdown: true });
-      if (cancelled) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      if (cancelled) throw releasedWhileBooting();
       if (isDeviceError(error)) throw error;
       this.logger.error(`[devices] booting ${profile.id} on ${host.id} failed`, errorText(error));
       throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try again, or ask the owner to check Settings → Devices.`);
     }
     const current = this.leases.find((entry) => entry.id === lease.id);
-    if (!current || signal.aborted) {
-      // Released (or the chat closed) while it booted: hand the device back.
+    if (!current || signal.aborted || !isLiveLease(current)) {
+      // Released (or the chat closed, or its host went away) while it booted: hand the device back.
       await host.release({ ...lease, deviceId: booted.deviceId }, { shutdown: true }).catch(() => undefined);
-      throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      if (current && !isLiveLease(current)) throw lostWhileBooting(current);
+      throw releasedWhileBooting();
     }
     this.progress.delete(lease.id);
     const ready = leaseBooted(current, booted, this.iso());
@@ -982,7 +985,8 @@ export class DeviceService implements DeviceToolsPort {
     const lease = this.leases.find((entry) => entry.id === leaseId);
     if (!lease) return null;
     this.leases = this.leases.filter((entry) => entry.id !== leaseId);
-    this.opening.get(leaseId)?.abort();
+    const opening = this.opening.get(leaseId);
+    opening?.abort();
     this.progress.delete(leaseId);
     this.launchNotes.delete(leaseId);
     this.thumbnails.forget(leaseId);
@@ -997,9 +1001,11 @@ export class DeviceService implements DeviceToolsPort {
     const host = this.hosts.get(lease.hostId);
     // Its port forwards close (and their `adb reverse` rules go while the device is still there).
     await this.forwards.close(lease.id, host && lease.deviceId !== null ? this.forwardTarget(lease, host) : null);
-    if (host && lease.deviceId !== null) {
-      // Its agent-device session ends first (Android gets its own keyboard back).
-      await this.deps.actions.end?.({ host, lease }).catch(() => undefined);
+    // Its agent-device session ends first (Android gets its own keyboard back).
+    if (host && lease.deviceId !== null) await this.deps.actions.end?.({ host, lease }).catch(() => undefined);
+    // Without a device id either its boot here still runs, and hands back what came up, or an earlier
+    // daemon died in it and only the host knows what it left.
+    if (host && (lease.deviceId !== null || !opening)) {
       await host.release(lease, { shutdown: options.shutdown === true }).catch((error) => this.logger.warn(`[devices] releasing ${describeLease(lease)} failed`, errorText(error)));
     }
     return summary;
@@ -1142,12 +1148,12 @@ export class DeviceService implements DeviceToolsPort {
   }
 
   /** A chat closed: every lease it holds ends, and its kept screenshots go. */
-  async releaseThread(threadId: string, reason: DeviceLeaseCloseReason = "chat-closed"): Promise<void> {
+  async releaseThread(threadId: string): Promise<void> {
     for (const waiting of [...this.waitingOpens.values()].filter((entry) => entry.lease.threadId === threadId)) {
-      await this.releaseLease(waiting.lease.id, reason);
+      await this.releaseLease(waiting.lease.id, "chat-closed");
     }
     for (const lease of this.leases.filter((entry) => entry.threadId === threadId)) {
-      await this.releaseLease(lease.id, reason, { shutdown: true });
+      await this.releaseLease(lease.id, "chat-closed", { shutdown: true });
     }
     await this.deps.screenshots.forgetThread(threadId);
   }
@@ -1214,7 +1220,7 @@ export class DeviceService implements DeviceToolsPort {
     return lease ? this.summary(lease) : null;
   }
 
-  /** Whether a host has a live lease (viewing its hub needs one, spec §8). */
+  /** Whether a host has a live lease (viewing its hub needs one). */
   hostHasLease(hostId: string): boolean {
     return this.leases.some((lease) => lease.hostId === hostId && isLiveLease(lease));
   }
@@ -1230,7 +1236,7 @@ export class DeviceService implements DeviceToolsPort {
   }
 
   /**
-   * The owner's viewer asks how to stream a leased device (tailnet machines spec §4.5): the routes
+   * The owner's viewer asks how to stream a leased device: the routes
    * best first and, when the host's machine offers direct ones, a ticket for that device only
    * (`DEVICE_STREAM_TICKET_TTL_MS`), bound to the asking page's `origin`. The hub token stays here.
    */
@@ -1265,7 +1271,7 @@ export class DeviceService implements DeviceToolsPort {
     }
   }
 
-  /** Release every idle lease (spec §7: `leaseIdleMinutes` with no agent or viewer activity). */
+  /** Release every idle lease (`leaseIdleMinutes` with no agent or viewer activity). */
   async sweepIdle(): Promise<void> {
     for (const lease of idleLeases(this.leases, this.nowMs(), this.settings().leaseIdleMinutes)) {
       await this.releaseLease(lease.id, "idle", { shutdown: true });
@@ -1276,10 +1282,13 @@ export class DeviceService implements DeviceToolsPort {
   recordAction(leaseId: string, draft: DeviceActionDraft): DeviceActionEntry {
     const entry = this.actionLog.append(leaseId, draft);
     const lease = this.leases.find((item) => item.id === leaseId);
-    if (lease) {
-      this.replace(touchLease(lease, entry.at));
-      this.deps.publish(DEVICES_ACTION_EVENT, { leaseId, threadId: lease.threadId, entry });
+    if (!lease) {
+      // Released while the action ran: a released lease keeps no log.
+      this.actionLog.forget(leaseId);
+      return entry;
     }
+    this.replace(touchLease(lease, entry.at));
+    this.deps.publish(DEVICES_ACTION_EVENT, { leaseId, threadId: lease.threadId, entry });
     return entry;
   }
 
@@ -1413,14 +1422,16 @@ export class DeviceService implements DeviceToolsPort {
     let screenshotId: string | undefined;
     let image: DeviceToolActionResult["image"];
     if (result.image) {
-      screenshotId = (await this.deps.screenshots.save(threadId, lease.id, { mimeType: result.image.mimeType, data: result.image.data })) ?? undefined;
+      // A chat that closed meanwhile keeps nothing: its screenshots were already deleted.
+      const chatOpen = this.deps.threadExists?.(threadId) ?? true;
+      if (chatOpen) screenshotId = (await this.deps.screenshots.save(threadId, lease.id, { mimeType: result.image.mimeType, data: result.image.data })) ?? undefined;
       const base64 = result.image.data.toString("base64");
       if (base64.length <= DEVICE_SCREENSHOT_MAX_BASE64_CHARS) {
         image = { mimeType: result.image.mimeType, base64, width: result.image.width, height: result.image.height };
       }
     }
     return {
-      lease: this.lease(lease.id)!,
+      lease: this.leaseNow(lease),
       entry,
       ...(result.text !== undefined ? { text: result.text } : {}),
       ...(image ? { image } : {}),
@@ -1437,7 +1448,7 @@ export class DeviceService implements DeviceToolsPort {
     const localPath = await this.projectPath(threadId, input.path);
     const result = await this.deps.actions.install({ host, lease }, localPath, signal);
     this.recordAction(lease.id, { actor: "agent", kind: "open_app", summary: `Installed ${result.appId ?? input.path.split("/").pop() ?? "a build"}`, ok: true });
-    return { lease: this.lease(lease.id)!, appId: result.appId, summary: result.summary };
+    return { lease: this.leaseNow(lease), appId: result.appId, summary: result.summary };
   }
 
   /** `device_forward_port`: list, add or remove one of this chat's device's port forwards. */
@@ -1532,8 +1543,7 @@ export class DeviceService implements DeviceToolsPort {
     } catch {
       throw new DeviceError("INVALID_ARGUMENT", `${path} does not exist.`);
     }
-    const rel = relative(root, real);
-    if (rel.startsWith("..") || isAbsolute(rel)) throw new DeviceError("INVALID_ARGUMENT", "`path` must be inside this chat's project.");
+    if (!isInside(root, real)) throw new DeviceError("INVALID_ARGUMENT", "`path` must be inside this chat's project.");
     return real;
   }
 
@@ -1575,6 +1585,11 @@ export class DeviceService implements DeviceToolsPort {
     const lease = this.leases.find((entry) => entry.id === leaseId);
     if (!lease) throw new DeviceError(DEVICE_ERROR_CODES.DEVICE_NOT_LEASED, "There is no such lease.");
     return lease;
+  }
+
+  /** A tool's lease as it is after the call: one released meanwhile reads as it was. */
+  private leaseNow(lease: StoredDeviceLease): DeviceLeaseSummary {
+    return this.lease(lease.id) ?? this.summary(lease)!;
   }
 
   private assertRunning(): void {
@@ -1669,7 +1684,10 @@ export class DeviceService implements DeviceToolsPort {
     const status = host?.state().status;
     const change = !host ? "lost" : status === "unreachable" ? "suspended" : status === "ready" ? "ready" : null;
     if (change) {
-      for (const lease of hostLeasesChanged(this.leases, hostId, change, "Its host is gone.")) this.commit(lease);
+      for (const lease of hostLeasesChanged(this.leases, hostId, change, "Its host is gone.")) {
+        this.commit(lease);
+        if (change === "lost") this.opening.get(lease.id)?.abort();
+      }
     }
     if (this.running && change === "ready") this.ensureForwards(hostId);
     this.publishHosts();
@@ -1704,6 +1722,7 @@ function waitProgress(platform: DevicePlatform, reason: DevicePoolWaitReason, ho
   }
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+/** The answer to an open whose lease was lost (its host went away) before the device was ready. */
+function lostWhileBooting(lease: StoredDeviceLease): DeviceError {
+  return new DeviceError(DEVICE_ERROR_CODES.DEVICE_LOST, `${lease.name} was lost before it finished starting: ${lease.error ?? "Its host is gone."}`);
 }

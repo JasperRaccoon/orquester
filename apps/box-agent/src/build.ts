@@ -37,10 +37,6 @@ function goTargetFor(platform: string): GoTarget {
   return { goos, goarch, exe: goos === "windows" ? "orq-agent.exe" : "orq-agent" };
 }
 
-export function executableName(platform: string): string {
-  return goTargetFor(platform).exe;
-}
-
 /** `<package version>+<git short sha>` (`+unknown` outside a git checkout). */
 export async function boxAgentVersion(): Promise<string> {
   const pkg = JSON.parse(await readFile(join(BOX_AGENT_SOURCE_DIR, "package.json"), "utf8")) as { version: string };

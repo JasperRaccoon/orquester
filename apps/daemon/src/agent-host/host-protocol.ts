@@ -1,5 +1,5 @@
 /**
- * Agent host — the daemon ↔ host protocol (spec §3.1, §6, §8).
+ * Agent host — the daemon ↔ host protocol.
  *
  * The host serves a small HTTP-over-unix-socket API at
  * `<appdir>/daemon/agent-host.sock`. The daemon proxies every `/api/sessions/:id/*`
@@ -21,7 +21,7 @@ import type {
 } from "@orquester/api/agent-chat";
 // boxes: type-only, so neither side loads a box module through this file.
 import type { BoxPathMap, BoxSysInfo } from "@orquester/api";
-import type { SessionToolingContribution } from "../boxes/contracts.ts";
+import type { BoxTranscriptRequest, SessionToolingContribution } from "../boxes/contracts.ts";
 
 /**
  * Re-exported so the daemon and the host resolve the socket and the token from
@@ -32,7 +32,7 @@ export { agentHostSocketPath, agentHostTokenPath };
 /**
  * Bumped whenever the daemon ↔ host wire changes.
  *
- * Boot sequence in `startDaemon`, after `sessions.reattach()` (§3.1):
+ * Boot sequence in `startDaemon`, after `sessions.reattach()`:
  * 1. probe the socket with the token;
  * 2. healthy and the same version — adopt;
  * 3. healthy but a version mismatch (after a deploy) — adopt, then restart the
@@ -43,11 +43,11 @@ export { agentHostSocketPath, agentHostTokenPath };
  */
 export const AGENT_HOST_PROTOCOL_VERSION = 1;
 
-/** The tmux service session the host runs in, like the other `orqsvc-*` service sessions (§3.1). */
+/** The tmux service session the host runs in, like the other `orqsvc-*` service sessions. */
 export const AGENT_HOST_SERVICE_SESSION = "orqsvc-agent-host";
 
 /**
- * Host updates (spec 2026-11-01 P2.2): the tmux service session of host `generation`. Generation
+ * Host updates: the tmux service session of host `generation`. Generation
  * 0 is {@link AGENT_HOST_SERVICE_SESSION}, so a host started before generations existed stays
  * adoptable.
  */
@@ -56,7 +56,7 @@ export function agentHostServiceSession(generation: number): string {
 }
 
 /**
- * Host updates (spec 2026-11-01 P2.3 R15): the environment a host boots with. Without the
+ * Host updates: the environment a host boots with. Without the
  * generation variables a host is generation 0 with no foreign threads, as before generations.
  */
 export const AGENT_HOST_ENV = {
@@ -73,13 +73,13 @@ export const AGENT_HOST_ENV = {
   foreignThreads: "ORQUESTER_AGENT_HOST_FOREIGN_THREADS"
 } as const;
 
-/** Phase 1 (spec 2026-11-01 P1.4 R12): the longest a pending update waits for a busy host to drain. */
+/** Phase 1: the longest a pending update waits for a busy host to drain. */
 export const AGENT_HOST_UPDATE_GRACE_MS = 10 * 60_000;
 
-/** Phase 2 (P2.4 R30): the longest a host may retire before its remaining threads are moved. */
+/** Phase 2: the longest a host may retire before its remaining threads are moved. */
 export const AGENT_HOST_RETIRE_MAX_MS = 12 * 60 * 60_000;
 
-/** Phase 2 (P2.2): at most this many retiring hosts at once besides the primary. */
+/** Phase 2: at most this many retiring hosts at once besides the primary. */
 export const MAX_RETIRING_HOSTS = 3;
 
 /** Bearer token header. The token file is 0600 and regenerated only when no host is alive. */
@@ -92,18 +92,18 @@ export function agentHostAuthValue(token: string): string {
 /** The `Host:` value used on unix-socket requests (the authority is meaningless). */
 export const AGENT_HOST_HTTP_HOST = "agent-host.localhost";
 
-/** 15 s unref'd health interval with bounded backoff (§3.1). */
+/** 15 s unref'd health interval with bounded backoff. */
 export const AGENT_HOST_HEALTH_INTERVAL_MS = 15_000;
 
 /**
  * The daemon holds this deadline on a replacement host reaching readiness; on
  * failure the old host is left running and the deploy is reported as **not
- * switched** rather than silently half-applied (§8).
+ * switched** rather than silently half-applied.
  */
 export const AGENT_HOST_PREPARED_TIMEOUT_MS = 120_000;
 
 /**
- * A restarted host is not a reconnect (§8). The instance id changes on every
+ * A restarted host is not a reconnect. The instance id changes on every
  * start, is returned on `GET /api/agent/providers` and is stamped on the
  * `synchronized` stream frame. A client that reconnects to a different
  * instance id **re-reads the thread** instead of resuming by sequence.
@@ -119,24 +119,28 @@ export function newHostInstanceId(): string {
 const thread = (threadId: string): string => `/threads/${encodeURIComponent(threadId)}`;
 
 /**
- * Every route the host serves. The per-thread ones mirror §6.2 and §6.3
+ * Every route the host serves. The per-thread ones mirror the public ones
  * one-for-one — the daemon is a proxy, not a translator, so a command body
  * crosses unchanged.
+ *
+ * Where a doc says "additive": a host that predates the route answers its generic route-miss 404
+ * `THREAD_NOT_FOUND` ("No route for …") until its drain-restart, and
+ * {@link AGENT_HOST_PROTOCOL_VERSION} did not move for it.
  */
 export const agentHostRoutes = {
   /**
-   * Readiness. Answered **only after the command gate opens** (§3.1), so "the
+   * Readiness. Answered **only after the command gate opens**, so "the
    * socket answers" and "the host can take work" are the same fact.
    */
   health: "/health",
 
-  /** Create the thread after the daemon has written the tab record (§6.1). */
+  /** Create the thread after the daemon has written the tab record. */
   createThread: "/threads",
   deleteThread: (threadId: string): string => thread(threadId),
-  /** The §6.1 rename; appends `thread.meta-updated`. */
+  /** The rename; appends `thread.meta-updated`. */
   updateThread: (threadId: string): string => thread(threadId),
   /**
-   * §3.4's account switch. Not a §6.2 command route: the daemon owns the
+   * The account switch. Not a command route: the daemon owns the
    * client-facing `POST /api/sessions/:id/account`, validates the account,
    * recomposes the launch environment and prepares the home, and only then
    * calls this — so the host is handed a resolved identity, never an id it
@@ -145,25 +149,20 @@ export const agentHostRoutes = {
   setThreadIdentity: (threadId: string): string => `${thread(threadId)}/identity`,
   /**
    * `POST` {@link AppendThreadNoticeRequest} → `{seq}`: the daemon appends a `runtime.warning`
-   * row to the thread's timeline — a busy account switch that failed after stopping the work
-   * (spec 2026-11-14 §3). Receipt-tracked by `commandId`. Daemon-only: the host socket serves
-   * only the daemon, and no client route forwards here. Additive: a host that predates it
-   * answers its generic route-miss 404 until its drain-restart (the daemon then only logs);
-   * `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * row to the thread's timeline — a busy account switch that failed after stopping the work.
+   * Receipt-tracked by `commandId`. Daemon-only: the host socket serves
+   * only the daemon, and no client route forwards here. Additive: the daemon then only logs.
    */
   notice: (threadId: string): string => `${thread(threadId)}/notice`,
   /**
-   * Thread lineage (spec 2026-10-14 §6): `POST` {@link ForkHostThreadRequest}
+   * Thread lineage: `POST` {@link ForkHostThreadRequest}
    * on the PARENT → {@link ForkHostThreadResponse}. Creates the child thread
    * as `createThread` does, its conversation the parent's up to the fork
-   * point. Additive: a host that predates it answers its generic route-miss
-   * 404 `THREAD_NOT_FOUND` ("No route for …") until its drain-restart, which
-   * the daemon reports as "needs the host update" — `AGENT_HOST_PROTOCOL_VERSION`
-   * did not move for it.
+   * point. Additive: the daemon reports the 404 as "needs the host update".
    */
   forkThread: (parentThreadId: string): string => `${thread(parentThreadId)}/fork`,
 
-  // §6.2 commands, one route per command.
+  // Commands, one route per command.
   turn: (threadId: string): string => `${thread(threadId)}/turn`,
   interrupt: (threadId: string): string => `${thread(threadId)}/interrupt`,
   approval: (threadId: string): string => `${thread(threadId)}/approval`,
@@ -173,23 +172,20 @@ export const agentHostRoutes = {
   compact: (threadId: string): string => `${thread(threadId)}/compact`,
   background: (threadId: string): string => `${thread(threadId)}/background`,
   /**
-   * Stop one live task (`TaskStopCommandBody`). Additive: a host that predates
-   * it answers its generic route-miss 404 `THREAD_NOT_FOUND` until its
-   * drain-restart — and reports no `supportsTaskStop`, so no client offers it
-   * there. `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * Stop one live task (`TaskStopCommandBody`). Additive: an older host also
+   * reports no `supportsTaskStop`, so no client offers it there.
    */
   taskStop: (threadId: string): string => `${thread(threadId)}/task/stop`,
   mode: (threadId: string): string => `${thread(threadId)}/mode`,
   sessionStop: (threadId: string): string => `${thread(threadId)}/session/stop`,
 
-  // §6.3 reads.
+  // reads.
   read: (threadId: string): string => `${thread(threadId)}/thread`,
   /**
    * `GET ?replyChars=` → `ThreadHeadResponse`: the thread's head (`threadHeadOf` over the in-memory
-   * fold, no log read beyond a cold thread's ordinary load). Additive: a host that predates it
-   * answers its generic route-miss 404 `THREAD_NOT_FOUND` ("No route for …"); the daemon then reads
+   * fold, no log read beyond a cold thread's ordinary load). Additive: the daemon then reads
    * {@link agentHostRoutes.read} and derives the same head itself, and asks that host instance no
-   * more — `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * more.
    */
   head: (threadId: string): string => `${thread(threadId)}/head`,
   events: (threadId: string): string => `${thread(threadId)}/events`,
@@ -198,9 +194,8 @@ export const agentHostRoutes = {
    * agents' on-demand rows, at the fold's sequence — into the open `/events` stream the body's
    * `streamId` names (one opened with `?agentRows=on-demand`, which announces the id on its
    * `synchronized`), in order with its live events. 404 `STREAM_NOT_FOUND` when no such stream
-   * of the thread is open. Additive: a host that predates it answers its generic route-miss 404
-   * `THREAD_NOT_FOUND` ("No route for …") — and ignores the opt-in, so it never omitted a row —
-   * so `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * of the thread is open. Additive: an older host also ignores the opt-in, so it never omitted a
+   * row.
    */
   agentRows: (threadId: string): string => `${thread(threadId)}/agent-rows`,
   turnDiff: (threadId: string, turnCount: number): string =>
@@ -211,11 +206,8 @@ export const agentHostRoutes = {
    * `GET` → `ThreadItemOutputResponse`: the streamed output of the tool call
    * the item belongs to, joined from the log; with `?offset=&maxBytes=`,
    * `ThreadItemOutputWindowResponse`, one window of it from the store's cache.
-   * 404 `ITEM_NOT_FOUND` when the item names no call. A host that predates the
-   * route answers its generic route-miss 404 `THREAD_NOT_FOUND` until its
-   * drain-restart, and one that predates windows ignores the query and answers
-   * the whole join — additive both ways, so `AGENT_HOST_PROTOCOL_VERSION` did
-   * not move for it.
+   * 404 `ITEM_NOT_FOUND` when the item names no call. Additive: a host that
+   * predates windows ignores the query and answers the whole join.
    */
   itemOutput: (threadId: string, itemId: string): string =>
     `${thread(threadId)}/items/${encodeURIComponent(itemId)}/output`,
@@ -224,7 +216,7 @@ export const agentHostRoutes = {
   providerRefresh: (adapterId: string): string =>
     `/providers/${encodeURIComponent(adapterId)}/refresh`,
 
-  // Indexed history and search (design 2026-09-23 "thread index and lazy boot").
+  // Indexed history and search.
   /** `GET ?before=<cursor>&turns=<n>` → `ThreadHistoryPage`, or 503 `INDEX_UNAVAILABLE`. */
   history: (threadId: string): string => `${thread(threadId)}/history`,
   /** `GET ?q=&limit=&projectPath=` → `ThreadSearchResponse`. */
@@ -234,8 +226,7 @@ export const agentHostRoutes = {
    * own prompts, newest first (the right rail's History) — 200 `indexed:
    * false` (+ `catchingUp` while the index catches up with the thread) when
    * the index cannot list it whole, 503 `INDEX_UNAVAILABLE` when a read
-   * failed. A host that predates the route answers its generic route-miss 404
-   * `THREAD_NOT_FOUND` until its drain-restart.
+   * failed. Additive.
    */
   prompts: (threadId: string): string => `${thread(threadId)}/prompts`,
   /**
@@ -248,15 +239,14 @@ export const agentHostRoutes = {
   /**
    * `GET` → {@link HostThreadCatalogResponse}: the commands and skills the thread's LIVE provider
    * session loaded (`AgentAdapter.sessionCatalog`) — what an Agent Profile chat's composer offers.
-   * Additive: a host that predates it answers its generic route-miss 404 `THREAD_NOT_FOUND`, which
-   * the daemon reads as "no live report" — `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * Additive: the daemon reads the 404 as "no live report".
    */
   catalog: (threadId: string): string => `${thread(threadId)}/catalog`,
 
 
   /**
-   * The intentional stop of §3.3: write every continuation marker — a running
-   * turn, and (spec 2026-11-01 R2) a revival for an idle thread whose subagents
+   * The intentional stop: write every continuation marker — a running
+   * turn, and a revival for an idle thread whose subagents
    * or background commands the stop kills — for an opted-in thread with a
    * usable cursor, then drain and stop. If the stop is aborted, every marker
    * written for it is cleared, so a cancelled restart does not inject a
@@ -265,72 +255,70 @@ export const agentHostRoutes = {
   stop: "/stop",
 
   /**
-   * Agent goals §5.7: `POST` → {@link AgentHostHoldGoalsResponse}. A deploy's
+   * `POST` → {@link AgentHostHoldGoalsResponse}. A deploy's
    * drain is waiting, so hold every continuing goal between its turns once
    * goals are all that is left in the way — a lease, extended by every request
-   * to `GOAL_HOLD_LEASE_MS`, after which the host resumes what it held. A host
-   * that predates the route answers its generic route-miss 404, which the
-   * daemon ignores.
+   * to `GOAL_HOLD_LEASE_MS`, after which the host resumes what it held.
+   * Additive: the daemon ignores the 404.
    */
   holdGoals: "/goals/hold",
 
   /**
-   * Agent goals §5.7, a legacy handover's other half: `POST`
+   * A legacy handover's other half: `POST`
    * {@link AgentHostResumeGoalSessionsRequest} →
    * {@link AgentHostResumeGoalSessionsResponse}. A host from before the goal
    * hold cannot pause a goal, so the daemon stopped these Codex threads'
    * sessions at a turn boundary to let the deploy go ahead; their goals are
    * still active in Codex's own store. This host resumes each session WITHOUT
-   * a turn, as for a §5.5 handover mark, and Codex continues the goal by
+   * a turn, as for a handover mark, and Codex continues the goal by
    * itself.
    */
   resumeGoalSessions: "/goals/resume-sessions",
 
   /**
-   * Agent profile §4.8: `POST` → {@link AgentHostRecycleOpenCodeResponse}.
+   * `POST` → {@link AgentHostRecycleOpenCodeResponse}.
    * `opencode serve` caches its global config for its whole life, so after the
    * agent profile writes OpenCode config the daemon asks the host to stop
    * every OpenCode server with nothing running (the next turn starts a fresh
-   * one) and to recycle each busy one once it goes idle. Additive: a host that
-   * predates the route answers its generic route-miss 404, which the daemon
-   * ignores — `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * one) and to recycle each busy one once it goes idle. Additive: the
+   * daemon ignores the 404.
    */
   recycleIdleOpenCode: "/opencode/recycle-idle",
 
   /**
-   * Agent Profiles (spec 2026-10-18 §6.5): `GET` → {@link AgentHostProfileLeasesResponse}, the
+   * Agent Profiles: `GET` → {@link AgentHostProfileLeasesResponse}, the
    * prepared directories this host's live provider sessions (and the session starts in flight)
    * launched from. The daemon's preparation lifecycle never deletes a prepared version named here
-   * (`PreparedDirLeases.inUse()`, `session-profiles/lifecycle.ts`). Additive: a host that predates
-   * it answers its generic route-miss 404, and the daemon then treats every lease as unknown.
+   * (`PreparedDirLeases.inUse()`, `session-profiles/lifecycle.ts`). Additive: on the 404
+   * the daemon treats every lease as unknown.
    */
   profileLeases: "/profiles/leases",
 
   /**
-   * Unified MCP design 2026-10-15 §9.3/§9.4: `POST` {@link SessionToolsRefreshRequest} →
-   * {@link SessionToolsRefreshResponse}. The daemon hands the thread's NEW manifest (its denials
-   * became known, or the tool list changed): a provider that re-lists on `notifications/tools/list_changed` (Claude, probed) gets
-   * the new list at once; any other live session is restarted with resume at its next idle point
-   * (the next turn's send — never under a running turn); a thread with no live session takes it at
-   * its next start. Additive: a host that predates it answers its generic route-miss 404, and the
-   * change then applies whenever the thread's session next starts.
+   * `POST` {@link SessionToolsRefreshRequest} → {@link SessionToolsRefreshResponse}. The
+   * daemon hands the thread's NEW manifest (its denials became known, or the tool list
+   * changed): a provider that re-lists on `notifications/tools/list_changed` (Claude, probed)
+   * gets the new list at once; any other live session is restarted with resume at its next
+   * idle point (the next turn's send — never under a running turn); a thread with no live
+   * session takes it at its next start. Additive: the change then applies whenever the
+   * thread's session next starts.
    */
   sessionToolsRefresh: (threadId: string): string => `${thread(threadId)}/session-tools/refresh`,
   /**
-   * Host updates (spec 2026-11-01 P2.3 R18): `POST` (no body) → {@link RetireHostResponse}. The
+   * Host updates: `POST` (no body) → {@link RetireHostResponse}. The
    * host keeps only threads with live work (or a command in flight), releases every other one,
    * refuses new threads with 409 `HOST_RETIRING`, and stops writing shared caches. Repeatable:
    * a second call answers the current owned set. Capability `retire`.
    */
   retire: "/retire",
   /**
-   * Host updates (P2.3 R21): `POST` (no body) → {@link RetireHostResponse}. Undoes a retire when
+   * Host updates: `POST` (no body) → {@link RetireHostResponse}. Undoes a retire when
    * the replacement host failed to start; the daemon calls it only before any other host adopted
    * one of the released threads. Capability `retire`.
    */
   unretire: "/unretire",
   /**
-   * Host updates (P2.3 R17): `POST` (no body) → {@link AdoptThreadResponse}. Takes a thread
+   * Host updates: `POST` (no body) → {@link AdoptThreadResponse}. Takes a thread
    * another host released (or a dead host owned) in exactly as boot takes in a thread from a
    * stopped host — orphan settle, continuation/revival markers, pending wake, held goal, index
    * catch-up. Idempotent; a thread that is not foreign answers `{ adopted: false }`.
@@ -365,16 +353,16 @@ export const daemonRoutesForHost = {
    */
   sessionToolCall: "/api/agent-host/session-tools/call",
   /**
-   * Unified MCP design 2026-10-15 §9.4: `POST` {@link SessionToolsManifestRequest} → 200
-   * {@link SessionToolsManifest}, the chat tools, instruction block and MCP-server denials ONE
-   * provider session of the thread launches with; 401 without the host's bearer; 404
-   * `THREAD_NOT_FOUND` for a thread with no chat tab. A daemon that predates the route answers its
-   * generic 404 too — the host then advertises the frozen legacy definitions
-   * (`session-tools/legacy-definitions.ts`) its old handlers match (spec §14.1).
+   * `POST` {@link SessionToolsManifestRequest} → 200 {@link SessionToolsManifest},
+   * the chat tools, instruction block and MCP-server denials ONE provider session
+   * of the thread launches with; 401 without the host's bearer; 404
+   * `THREAD_NOT_FOUND` for a thread with no chat tab. A daemon that predates the
+   * route answers its generic 404 too — the host then advertises the frozen legacy
+   * definitions (`session-tools/legacy-definitions.ts`) its old handlers match.
    */
   sessionToolsManifest: "/api/agent-host/session-tools/manifest",
   /**
-   * Agent Profiles (spec 2026-10-18 §5.6, §6.5): `POST` {@link ThreadLaunchProfileRequest} → 200
+   * Agent Profiles: `POST` {@link ThreadLaunchProfileRequest} → 200
    * {@link ThreadLaunchProfileResponse}. Asked before EVERY provider-session start of a thread
    * that names a profile (create's first start, resume, crash restart, a host restart's
    * rehydrate, a switch), so the start launches from the profile's CURRENT prepared version and
@@ -388,7 +376,7 @@ export const daemonRoutesForHost = {
    */
   threadLaunchProfile: "/api/agent-host/threads/launch-profile",
   /**
-   * boxes: Ephemeral AI VMs (spec 2026-10-19 §7). `POST` {@link BoxTokenRequest} → 200
+   * boxes: Ephemeral AI VMs. `POST` {@link BoxTokenRequest} → 200
    * `AgentTokenGrant` (`boxes/contracts.ts`): a short-lived ACCESS token for one box launch —
    * never a refresh token. The token broker's socket-only route, sent with the host's bearer.
    * Asked at a box CLI's spawn and on a Codex `account/chatgptAuthTokens/refresh`. A daemon
@@ -396,12 +384,12 @@ export const daemonRoutesForHost = {
    */
   boxToken: "/api/boxes/internal/token",
   /**
-   * boxes: `POST` {@link BoxSyncRequest} → 204 (spec 2026-10-19 §8.3, §8.5): the daemon's
+   * boxes: `POST` {@link BoxSyncRequest} → 204: the daemon's
    * `BoxConfigSync` / `BoxTranscriptSync` for a box launch — the config sync before every CLI
    * start, the transcript push before a resume, the transcript mirror and the config-change set
    * after every turn. Socket-only, the host's bearer besides (`agent-chat/box-host-routes.ts`).
    * A failure answers `{code, message}`; a daemon without the route answers 404.
-   * boxes: `turnStarted` marks a live turn's start (§8.3), so the box changes it makes wait for
+   * boxes: `turnStarted` marks a live turn's start, so the box changes it makes wait for
    * its `turnEnded`; a daemon that predates the op answers 400 `INVALID_ARGUMENT`, which the host
    * logs and goes on without (changes are then grouped by the idle debounce, as before).
    */
@@ -420,12 +408,7 @@ export interface BoxTokenRequest {
 }
 
 /** boxes: one transcript to push or mirror (`BoxTranscriptSync`'s request; host paths). */
-export interface BoxTranscriptRef {
-  agent: "claude" | "codex" | "grok" | "opencode";
-  configRoot: string;
-  cwd: string;
-  sessionRef: string | null;
-}
+export type BoxTranscriptRef = BoxTranscriptRequest;
 
 /** boxes: the body of `daemonRoutesForHost.boxSync`. Every path is a HOST path. */
 export type BoxSyncRequest =
@@ -487,7 +470,7 @@ export interface SessionToolsManifestRequest {
 }
 
 /**
- * What one provider session of a thread is given (spec §9.4). Provider-neutral: each adapter turns
+ * What one provider session of a thread is given. Provider-neutral: each adapter turns
  * `deny` into its own denial (Claude `disallowedTools` + `deniedMcpServers`, Codex
  * `mcp_servers.<name>.enabled = false`, Grok a same-named inert ACP entry, OpenCode `<name>_*`
  * deny rules).
@@ -496,21 +479,16 @@ export interface SessionToolsManifest {
   /** The chat tools to advertise, by bare name (the host filters its static catalog by them). */
   tools: string[];
   /**
-   * The "Orquester" instruction block for this thread (spec §10, ≤ 2 048 bytes; ≤ 2 304 when it
+   * The "Orquester" instruction block for this thread (≤ 2 048 bytes; ≤ 2 304 when it
    * ends with the Knowledge Graph plugin's knowledge line). The host passes it on as it came.
    */
   instructions: string;
   /**
    * MCP server names, as the thread's CLI config names them, to deny in this chat: every server of
    * the thread's agent, in the thread's account home or its project's config, that points at this
-   * daemon's full-trust `/mcp` (spec §12.1). Empty when none is known.
+   * daemon's full-trust `/mcp`. Empty when none is known.
    */
   deny: string[];
-  /**
-   * LEGACY: older daemons sent the thread's resolved toolsets (their own bookkeeping); the host
-   * ignores it, and this daemon no longer sends it. Kept so either side of a handover still reads.
-   */
-  toolsets?: string[];
   /**
    * Monotonic per daemon and increasing across daemon restarts (milliseconds-based): the host
    * ignores a refresh older than the last manifest it applied or launched with for the thread
@@ -553,7 +531,7 @@ export interface SessionToolsRefreshResponse {
   applied: "live" | "next-idle" | "next-start" | "unchanged" | "superseded";
 }
 
-/** Body of `POST /api/agent-host/session-tools/call` (design 2026-10-14 §1.1). */
+/** Body of `POST /api/agent-host/session-tools/call`. */
 export interface SessionToolCallRequest {
   /**
    * The calling thread, as the HOST resolved it — from the credential the
@@ -576,7 +554,7 @@ export interface AgentHostProfileLeasesResponse {
 }
 
 /**
- * Body of `POST /opencode/recycle-idle` (agent profile §4.8). Empty recycles
+ * Body of `POST /opencode/recycle-idle`. Empty recycles
  * every OpenCode server; `poolKey` only the servers of that
  * {@link HostThreadServerPool} key. Additive: an older host ignores the body
  * and recycles every server, which is a safe superset.
@@ -585,7 +563,7 @@ export interface AgentHostRecycleOpenCodeRequest {
   poolKey?: string;
 }
 
-/** `POST /opencode/recycle-idle` (agent profile §4.8). */
+/** `POST /opencode/recycle-idle`. */
 export interface AgentHostRecycleOpenCodeResponse {
   /** OpenCode servers stopped by this request. */
   recycled: number;
@@ -593,18 +571,18 @@ export interface AgentHostRecycleOpenCodeResponse {
   deferred: number;
 }
 
-/** `POST /goals/hold` (agent goals §5.7). */
+/** `POST /goals/hold`. */
 export interface AgentHostHoldGoalsResponse {
   /** Every thread the host holds after this request, the ones held before it included. */
   heldThreadIds: string[];
 }
 
-/** `POST /goals/resume-sessions` (agent goals §5.7). */
+/** `POST /goals/resume-sessions`. */
 export interface AgentHostResumeGoalSessionsRequest {
   threadIds: string[];
 }
 
-/** `POST /goals/resume-sessions` (agent goals §5.7). */
+/** `POST /goals/resume-sessions`. */
 export interface AgentHostResumeGoalSessionsResponse {
   /** The threads this host took: known, not deleted. Their resume runs after the answer. */
   threadIds: string[];
@@ -643,12 +621,12 @@ export interface AgentHostHealthResponse {
   hostInstanceId: string;
   /** Threads the host currently holds a live session for. */
   liveThreadIds: string[];
-  /** Threads with an active turn — the drain-restart of §3.1 waits on this. */
+  /** Threads with an active turn — the drain-restart waits on this. */
   activeTurnThreadIds: string[];
   /**
    * Threads with live BACKGROUND work — a subagent fleet or a background shell
    * that keeps running inside the provider process after the turn that
-   * launched it settled (the §3.1 liveness registry). The drain-restart waits
+   * launched it settled (liveness registry). The drain-restart waits
    * on these exactly as on `activeTurnThreadIds`: a restart kills the provider
    * children, and the CLI then reports every one of them as "didn't finish
    * before the previous session ended" on the next message. Optional: an
@@ -660,7 +638,7 @@ export interface AgentHostHealthResponse {
    * the thread's last turn settled, and the provider is about to start a turn by itself to hand
    * the agent its result (Claude a second or so later, Grok, OpenCode). The drain waits on these
    * too — a restart in that gap lost the result, and the chat sat waiting until the user typed
-   * "continue" (2026-10-23, thread bbd7145a) — but only for so long: `since` lets the daemon stop
+   * "continue" — but only for so long: `since` lets the daemon stop
    * waiting on one the provider never acts on (`SupervisorOptions.pendingWakeCapMs`). Optional:
    * an older host omits it, and the daemon then waits a grace window after background work ends
    * instead.
@@ -676,13 +654,13 @@ export interface AgentHostHealthResponse {
   /**
    * The identity of the code the host runs (`support/code-stamp.ts`: its static import graph,
    * the lockfile and the Node major), so a
-   * code-only deploy is a §3.1 case-3 drain-restart, not just a protocol bump.
+   * code-only deploy is a case-3 drain-restart, not just a protocol bump.
    * Optional: an older host omits it, and `null` means "could not read".
    */
   codeStamp?: string | null;
   /**
    * Monotonic counter the host bumps whenever a provider snapshot actually
-   * changes (§4.6.4: the host's OWN session-start / turn-reuse refresh must
+   * changes (the host's OWN session-start / turn-reuse refresh must
    * broadcast `agent.providers.changed` too, not just the explicit refresh
    * route). The daemon already polls `/health` every
    * {@link AGENT_HOST_HEALTH_INTERVAL_MS}, so a moving number is enough for a
@@ -696,23 +674,23 @@ export interface AgentHostHealthResponse {
    * it through {@link agentHostSupports}, never as `capabilities.x !== undefined`.
    */
   capabilities?: AgentHostCapabilities;
-  /** Host updates (P2.3 R20): this host's generation. Optional: an older host omits it (= 0). */
+  /** Host updates: this host's generation. Optional: an older host omits it (= 0). */
   generation?: number;
-  /** Host updates (P2.3 R20): true once `/retire` was accepted (and not undone). */
+  /** Host updates: true once `/retire` was accepted (and not undone). */
   retiring?: boolean;
   /**
-   * Host updates (P2.3 R20): while {@link retiring}, the threads this host still owns. A thread
-   * missing from it was released and must be adopted by the primary (P2.4 R26).
+   * Host updates: while {@link retiring}, the threads this host still owns. A thread
+   * missing from it was released and must be adopted by the primary.
    */
   ownedThreadIds?: string[];
 }
 
-/** Host updates (P2.3 R18, R21): the owned set after `/retire` or `/unretire`. */
+/** Host updates: the owned set after `/retire` or `/unretire`. */
 export interface RetireHostResponse {
   ownedThreadIds: string[];
 }
 
-/** Host updates (P2.3 R17). */
+/** Host updates. */
 export interface AdoptThreadResponse {
   /** False when the thread was not foreign (already owned): nothing was done. */
   adopted: boolean;
@@ -724,7 +702,7 @@ export interface AdoptThreadResponse {
  */
 export interface AgentHostCapabilities {
   /**
-   * Agent Profiles (spec 2026-10-18): `1` = the host persists `profile` in the thread's
+   * Agent Profiles: `1` = the host persists `profile` in the thread's
    * `launch.json`, records `profileId` in the log, hands `StartSessionInput.profile` to every
    * session start (create, resume, crash restart, a host restart's rehydrate, an identity switch,
    * a fork's child) and takes a profile switch on `setThreadIdentity`; it asks the daemon's
@@ -733,7 +711,7 @@ export interface AgentHostCapabilities {
    */
   sessionProfiles?: number;
   /**
-   * boxes: Ephemeral AI VMs (spec 2026-10-19 §8.5): `1` = the host runs a thread whose launch
+   * boxes: Ephemeral AI VMs: `1` = the host runs a thread whose launch
    * names `box` ({@link HostThreadBox}) with its CLI IN that box — remote spawn, mapped paths,
    * brokered tokens, bridged MCP servers, checkpoints in the box. A host without it would run the
    * CLI on this machine in the project's empty stub directory, so the daemon must not send it a
@@ -749,15 +727,15 @@ export interface AgentHostCapabilities {
    */
   crossAgentFork?: number;
   /**
-   * Host updates Phase 1 (spec 2026-11-01 P1.2, P1.4 R13): `1` = `/stop` writes the continuation
-   * markers of R2 (a cut turn, AND an idle thread whose subagents or background work the stop
-   * kills — a revival) and R5 (a turn cut while it waited on the user), and the next host sends
-   * the revival prompt. Only such a host may be restarted while busy (the update grace, "Restart
-   * now"): an older one would leave the chats it cut stopped.
+   * Host updates Phase 1: `1` = `/stop` writes the continuation
+   * markers of a restart (a cut turn, AND an idle thread whose subagents or background work the
+   * stop kills — a revival) and of a waiting turn (a turn cut while it waited on the user), and
+   * the next host sends the revival prompt. Only such a host may be restarted while busy (the
+   * update grace, "Restart now"): an older one would leave the chats it cut stopped.
    */
   continuationRevival?: number;
   /**
-   * Host updates Phase 2 (spec 2026-11-01 P2.3): `1` = the host serves `/retire`, `/unretire`,
+   * Host updates Phase 2: `1` = the host serves `/retire`, `/unretire`,
    * `/threads/:id/adopt`, honours {@link AGENT_HOST_ENV} generation and foreign threads, and
    * reports `generation`/`retiring`/`ownedThreadIds` on `/health`.
    */
@@ -768,7 +746,6 @@ export interface AgentHostCapabilities {
 export const AGENT_HOST_CAPABILITIES: Readonly<Required<AgentHostCapabilities>> = Object.freeze({
   sessionProfiles: 1,
   crossAgentFork: 1,
-  // Host updates (spec 2026-11-01): each flips to 1 in the change that implements it.
   continuationRevival: 1,
   retire: 1,
   // boxes:
@@ -791,7 +768,7 @@ export function agentHostSupports(
 /**
  * Which long-lived provider server a thread runs on, for an adapter that
  * shares one server between threads (OpenCode: one `opencode serve` per
- * project, spec §3.2). Without it the thread uses the project's GLOBAL server,
+ * project). Without it the thread uses the project's GLOBAL server,
  * started with the launcher env alone — exactly as before this field existed.
  *
  * - `key` — opaque, non-empty, never `"global"` (reserved). Threads of one
@@ -834,10 +811,10 @@ export interface CreateHostThreadRequest {
   home: "system" | "account";
   modelSelection: unknown;
   runtimeMode: unknown;
-  /** §6.1: refused with `RESUME_UNAVAILABLE` when the adapter cannot use it. */
+  /** Refused with `RESUME_UNAVAILABLE` when the adapter cannot use it. */
   resume?: { home: "system" | "account"; conversationId: string };
   /**
-   * The launcher-specific environment §3.1 requires a chat thread to get —
+   * The launcher-specific environment a chat thread must get —
    * **exactly** what a terminal launch of the same registry entry gets today.
    *
    * The daemon composes it, because only the daemon has the sources: the
@@ -852,14 +829,14 @@ export interface CreateHostThreadRequest {
    * expands `~` or `$VAR` for a spawned child.
    */
   launchEnv?: Record<string, string>;
-  /** Ambient vars to remove for this launch (the `unset` half of §3.1). */
+  /** Ambient vars to remove for this launch (the `unset` half). */
   unsetEnv?: string[];
   /** Absolute home dir for `home`, resolved daemon-side. Never on a client wire. */
   homePath?: string;
   /** The thread's keyed provider server ({@link HostThreadServerPool}); omitted for the global one. */
   serverPool?: HostThreadServerPool;
   /**
-   * The thread's parent (spec 2026-10-14 §6), recorded on `thread.created`.
+   * The thread's parent, recorded on `thread.created`.
    * Additive: an older host ignores it, and the daemon's tab record still
    * carries the lineage.
    */
@@ -882,7 +859,7 @@ export interface CreateHostThreadRequest {
    */
   profile?: HostThreadProfile;
   /**
-   * boxes: the project lives in a box (spec 2026-10-19 §8.5) — the thread's CLI runs there.
+   * boxes: the project lives in a box — the thread's CLI runs there.
    * Persisted in `launch.json` beside the launch env and handed to every session start as
    * `StartSessionInput.box`. Absent: the CLI runs on this machine, exactly as before. Additive:
    * an older host ignores it, so the daemon checks {@link AgentHostCapabilities.boxes} first.
@@ -891,7 +868,7 @@ export interface CreateHostThreadRequest {
 }
 
 /**
- * boxes: where a box thread's CLI runs (spec 2026-10-19 §8.5), resolved daemon-side from the
+ * boxes: where a box thread's CLI runs, resolved daemon-side from the
  * project's box record. `socketPath` is the box's local relay socket (`boxSocketPath`), which the
  * host opens with `connectBoxRelay`; `sys` and `paths` are what `orq-agent` reported (the live
  * connection's own values win when they differ); `tooling` is the per-session env the box's
@@ -911,7 +888,7 @@ export interface HostThreadBox {
  * A profile thread's prepared directory, resolved daemon-side (never on a client wire). The
  * host's adapters read `<preparedDir>/manifest.json` (`session-profiles/manifest.ts`,
  * `readPreparedManifest`) and launch from it; `profileId` and `revision` must match the
- * manifest's, else the launch fails — never falls back to Global (spec §2 anti-goals).
+ * manifest's, else the launch fails — never falls back to Global.
  */
 export interface HostThreadProfile {
   profileId: string;
@@ -920,7 +897,7 @@ export interface HostThreadProfile {
 }
 
 /**
- * Body of `POST /threads/:parentId/fork` (spec 2026-10-14 §6). The create
+ * Body of `POST /threads/:parentId/fork`. The create
  * fields are the child's; `modelSelection` / `runtimeMode` left out are the
  * parent's (a fork runs "with the same agent/model/options"), and
  * `projectPath`, `cwd`, the account and the launch environment are the
@@ -940,7 +917,7 @@ export interface ForkHostThreadRequest extends Omit<CreateHostThreadRequest, "pr
   profileId?: string | null;
   /**
    * With `profile: null` only: the child is Global because the parent's profile was deleted (an
-   * interactive fork — spec §5.6). The host appends `notice` to the child as the same
+   * interactive fork). The host appends `notice` to the child as the same
    * `runtime.warning` row a session start's fallback writes. Additive: an older host ignores it
    * (the child is Global all the same, without the row).
    */
@@ -986,7 +963,7 @@ export interface ForkHostThreadResponse {
 }
 
 /**
- * Body of `POST /threads/:id/identity` — §3.4's account switch, applied on the
+ * Body of `POST /threads/:id/identity` — the account switch, applied on the
  * thread's next message.
  *
  * The launch fields (`launchEnv`, `unsetEnv`, `homePath`, `serverPool`) are the
@@ -999,7 +976,7 @@ export interface ForkHostThreadResponse {
  * picks the new identity up with no further plumbing.
  */
 export interface SetThreadIdentityRequest {
-  /** The client-minted idempotency key, exactly as a §6.2 command's. */
+  /** The client-minted idempotency key, exactly as a command's. */
   commandId: string;
   /** The managed account id, or `""` for the system identity. */
   accountId: string;
@@ -1022,7 +999,7 @@ export interface SetThreadIdentityRequest {
    */
   box?: HostThreadBox;
   /**
-   * The Agent Profile switch (spec 2026-10-18 §5.3, "switching in a running chat"):
+   * The Agent Profile switch:
    *
    * - absent — the thread keeps the profile it has (an account-only switch);
    * - `null` — the thread switches to Global;
@@ -1040,7 +1017,7 @@ export interface SetThreadIdentityRequest {
   profileId?: string | null;
   /**
    * Daemon-only, never taken from a client: the switch is the `switching` step of a busy account
-   * switch (spec 2026-11-14 §3–§4). The daemon has stopped the work (which paused a continuing
+   * switch. The daemon has stopped the work (which paused a continuing
    * goal) or found a goal held for an update, so the host skips ONLY its two goal refusals
    * (continuing, held); every other refusal — compaction, a running turn, an open request,
    * queued turns, live background work — stands. Additive: an older host ignores it and refuses
@@ -1072,14 +1049,14 @@ export interface SetThreadIdentityResponse {
 }
 
 /**
- * The continuation prompt's core sentence, and the whole prompt hosts sent before spec
- * 2026-11-01 (§3.3 step 3) — old logs and provider transcripts hold it. Every continue prompt is
+ * The continuation prompt's core sentence, and the whole prompt hosts sent before revivals
+ * existed — old logs and provider transcripts hold it. Every continue prompt is
  * now built by `orchestration/continuation-prompt.ts` around it, and recognised there too.
  */
 export const CONTINUATION_PROMPT = "Continue where you left off.";
 
 /**
- * Host updates (spec 2026-11-01 P1.2 R4): a thread the hosts continued on their own this many
+ * Host updates: a thread the hosts continued on their own this many
  * times in a row, within {@link AUTO_CONTINUE_LOOP_WINDOW_MS} and with no message of the user's in
  * between — restarts and unexpected stops alike — is not continued again
  * ({@link AUTO_CONTINUE_LOOP_MESSAGE}).
@@ -1089,12 +1066,12 @@ export const AUTO_CONTINUE_LOOP_MAX = 3;
 /** The window {@link AUTO_CONTINUE_LOOP_MAX} counts in. */
 export const AUTO_CONTINUE_LOOP_WINDOW_MS = 10 * 60_000;
 
-/** The settle of a thread the loop cap stopped continuing (R4). */
+/** The settle of a thread the loop cap stopped continuing. */
 export const AUTO_CONTINUE_LOOP_MESSAGE =
   "The agent host restarted several times in a row while this chat was working, so it was not resumed again. Send a message to continue.";
 
 /**
- * §3.3 — the ORPHAN settle: a running thread the restart found with nothing
+ * The ORPHAN settle: a running thread the restart found with nothing
  * behind it and no way to continue it (no cursor, a closed tab, a project that
  * opted out, a marker from another turn).
  *
@@ -1104,7 +1081,7 @@ export const CONTINUATION_FAILED_MESSAGE =
   "The agent did not survive a restart. Send a new message to continue.";
 
 /**
- * §3.3 step 4 — a continuation that WAS attempted and failed. Distinct from
+ * A continuation that WAS attempted and failed. Distinct from
  * {@link CONTINUATION_FAILED_MESSAGE} on purpose: the user is told the thread
  * could not be picked up, not that it was never eligible.
  *
@@ -1115,7 +1092,7 @@ export const CONTINUATION_SEND_FAILED_MESSAGE =
   "Could not continue this thread after the server restart. Send a new message to continue.";
 
 /**
- * Crash-safe resume (§3.3): the `runtime.warning` row a host writes before it resumes, on its
+ * Crash-safe resume: the `runtime.warning` row a host writes before it resumes, on its
  * own, a turn the previous host was running when it stopped unexpectedly (a crash, an OOM kill,
  * its tmux session killed) — never for a deploy's handover, which the user expects.
  */
@@ -1127,7 +1104,7 @@ export function crashResumeDetail(attempt: number, maxAttempts: number): string 
 }
 
 /**
- * Host updates (spec 2026-11-01 R3): the detail of {@link CRASH_RESUME_SUMMARY}'s row when no
+ * Host updates: the detail of {@link CRASH_RESUME_SUMMARY}'s row when no
  * turn was running — the host died while subagents or background commands still ran.
  */
 export function crashRevivalDetail(attempt: number, maxAttempts: number): string {
@@ -1135,12 +1112,12 @@ export function crashRevivalDetail(attempt: number, maxAttempts: number): string
 }
 
 /**
- * Crash-safe resume (§3.3): the settle of a turn whose automatic resumes after unexpected host
+ * Crash-safe resume: the settle of a turn whose automatic resumes after unexpected host
  * stops ran out — the host died again each time, so resuming once more could loop.
  */
 export const CRASH_RESUME_LIMIT_MESSAGE =
   "The agent host stopped unexpectedly again while resuming this turn, so it was not resumed again. Send a new message to continue.";
 
-/** §3.4 — a queued message whose compaction failed is never silently dropped. */
+/** A queued message whose compaction failed is never silently dropped. */
 export const COMPACTION_FAILED_MESSAGE =
   "Context compaction failed. Send this message again to continue.";

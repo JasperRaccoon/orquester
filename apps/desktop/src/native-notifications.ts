@@ -5,17 +5,7 @@
 // so it is untrusted here and validated before it reaches a Notification, the
 // dock badge or the taskbar overlay.
 
-/** What a clicked notification opens; handed back to the renderer unchanged. */
-export type NotificationTarget =
-  | { kind: "session"; sessionId: string }
-  | { kind: "workflow"; workflowId: string; runId: string | null; gateId?: string };
-
-interface NotificationRequest {
-  title: string;
-  body: string;
-  tag: string;
-  target: NotificationTarget | null;
-}
+import type { DesktopNotificationRequest, DesktopNotificationTarget } from "@orquester/ui";
 
 const TITLE_MAX = 200;
 const BODY_MAX = 500;
@@ -29,7 +19,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const idOf = (value: unknown): string | null => (typeof value === "string" && ID.test(value) ? value : null);
 
-function parseTarget(raw: unknown): NotificationTarget | null | undefined {
+function parseTarget(raw: unknown): DesktopNotificationTarget | null | undefined {
   if (raw === null || raw === undefined) return null;
   if (!isRecord(raw)) return undefined;
   if (raw.kind === "session") {
@@ -40,7 +30,7 @@ function parseTarget(raw: unknown): NotificationTarget | null | undefined {
     const workflowId = idOf(raw.workflowId);
     if (!workflowId) return undefined;
     const runId = raw.runId === null || raw.runId === undefined ? null : idOf(raw.runId);
-    // A gate's notification (spec 2026-11-10 §6.4) names the gate of its run.
+    // A gate's notification names the gate of its run.
     const gateId = runId ? idOf(raw.gateId) : null;
     return gateId ? { kind: "workflow", workflowId, runId, gateId } : { kind: "workflow", workflowId, runId };
   }
@@ -48,7 +38,7 @@ function parseTarget(raw: unknown): NotificationTarget | null | undefined {
 }
 
 /** `orquester:notify`'s payload, or null when any field is not what the renderer sends. */
-export function parseNotificationRequest(payload: unknown): NotificationRequest | null {
+export function parseNotificationRequest(payload: unknown): DesktopNotificationRequest | null {
   if (!isRecord(payload)) return null;
   const { title, body, tag } = payload;
   if (typeof title !== "string" || title.trim() === "") return null;

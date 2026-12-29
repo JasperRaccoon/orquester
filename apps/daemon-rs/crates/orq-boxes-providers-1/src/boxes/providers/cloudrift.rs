@@ -15,10 +15,11 @@
 //! one YAML-safe line). The marker is the instance name `orq-<boxId>` plus the tag
 //! `orquester-box=<boxId>`. Prices (`cost_per_hour`) are cents.
 use super::gpu_common::{
-    GpuSizeLabelExtras, checked_iso_time, detached_start_command, entries, gone, gpu_size_label, hourly, list, no_offers, num, object, present, require_credential,
-    sort_by_price, str, text, text_or_null, validate_with,
+    GpuSizeLabelExtras, detached_start_command, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, present, ref_field,
+    require_credential, shown, sort_by_price, str, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
+use super::vm_common::{BOX_TAG_KEY, box_id_from_tags};
 use async_trait::async_trait;
 use futures::FutureExt;
 use indexmap::IndexMap;
@@ -38,7 +39,6 @@ const API: &str = "https://api.cloudrift.ai/api/v1";
 /// The protocol date this adapter speaks (rent needs ≥ v062, list/terminate ≥ v061).
 const CLOUDRIFT_PROTOCOL: &str = "2026-10-12";
 const CLOUDRIFT_ANY_REGION: &str = "any";
-const TAG_PREFIX: &str = "orquester-box=";
 const GIB: f64 = 1_073_741_824.0;
 const LIVE_STATUSES: [&str; 4] = ["Initializing", "Active", "Deactivating", "Failed"];
 
@@ -81,7 +81,7 @@ fn pick_cloudrift_image(recipes: &[Value], support: Option<&str>) -> Option<Stri
     let image_url = |recipe: &Value| json::get(recipe, &["details", "VirtualMachine", "image_url"]).filter(|url| json::truthy(url)).map(json::string);
     let proprietary = |recipe: &Value| tagged(recipe, "nvidia-driver-proprietary");
     let score = |recipe: &Value| {
-        let name = text(recipe.get("name"));
+        let name = shown(recipe.get("name"));
         let version = |found: Option<rt::regex::Match>| {
             found.map_or(0.0, |found| rt::num::number(found.str(1)) * 100.0 + rt::num::number(found.str(2)))
         };
@@ -109,13 +109,8 @@ fn instance_state(instance: &Value) -> ProviderInstanceState {
     }
 }
 
-fn instance_id(ref_: &ProviderInstanceRef) -> Result<&str> {
-    str(ref_.get("instanceId")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no instance id")))
-}
-
 fn box_id_of(instance: &Value) -> Option<String> {
-    let tags = json::get_array(instance, &["tags"]).into_iter().flatten();
-    match tags.filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(TAG_PREFIX)) {
+    match box_id_from_tags(instance.get("tags"), '=') {
         Some(box_id) => Some(box_id.to_owned()),
         None => box_id_from_instance_name(json::get_str(instance, &["instance_name"]).unwrap_or("")),
     }
@@ -218,14 +213,14 @@ impl BoxProviderAdapter for CloudriftAdapter {
                 }
                 let gib = |value: Option<f64>| value.filter(|bytes| *bytes != 0.0).map(|bytes| rt::num::round(bytes / GIB));
                 let gpu = BoxGpuInfo {
-                    model: text(present(type_.get("brand_short")).or_else(|| type_.get("name"))),
+                    model: shown(present(type_.get("brand_short")).or_else(|| type_.get("name"))),
                     count: count as i64,
                     vram_gb: gib(num(variant.get("vram"))),
                 };
                 let vcpu = num(variant.get("logical_cpu_count")).or_else(|| num(variant.get("cpu_count"))).unwrap_or(0.0);
                 let ram_gb = rt::num::round(num(variant.get("dram")).unwrap_or(0.0) / GIB);
                 sizes.push(BoxSizeOffer {
-                    id: text(variant.get("name")),
+                    id: shown(variant.get("name")),
                     label: gpu_size_label(&gpu, GpuSizeLabelExtras { vcpu: Some(vcpu), ram_gb: Some(ram_gb), note: None }),
                     vcpu,
                     ram_gb,
@@ -286,11 +281,10 @@ impl BoxProviderAdapter for CloudriftAdapter {
         }
         let image_url = request.image.clone().or_else(|| pick_cloudrift_image(&recipes, json::get_str(type_, &["nvidia_kernel_module_support"])));
         let Some(image_url) = image_url.filter(|url| !url.is_empty()) else {
-            return Err(Error::new(format!("{PROVIDER}: no NVIDIA Ubuntu image fits {}", text(type_.get("name")))));
+            return Err(Error::new(format!("{PROVIDER}: no NVIDIA Ubuntu image fits {}", shown(type_.get("name")))));
         };
         // A public IP where every candidate DC has one; outbound works either way.
         let public_ip = datacenters.iter().all(|dc| json::get_bool(variant, &["ip_availability_per_dc", dc, "public_ips"]) == Some(true));
-        let box_id = request.tags.get("orquester-box").unwrap_or(&request.box_id);
 
         // One attempt: rent has no idempotency key, a retry could rent twice.
         let data = call(
@@ -307,7 +301,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
                 },
                 "with_public_ip": public_ip,
                 "name": request.name,
-                "tags": [format!("{TAG_PREFIX}{box_id}")],
+                "tags": [format!("{BOX_TAG_KEY}={}", request.box_id)],
             })),
             options,
             Extra { attempts: Some(1), timeout_ms: Some(90_000) },
@@ -329,7 +323,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
         ref_: &ProviderInstanceRef,
         options: &ProviderCallOptions,
     ) -> Result<ProviderInstanceStatus> {
-        let Some(instance) = find_instance(credentials, instance_id(ref_)?, options).await? else {
+        let Some(instance) = find_instance(credentials, ref_field(PROVIDER, str(ref_.get("instanceId")), "instance id")?, options).await? else {
             return Ok(gone("No longer exists in CloudRift"));
         };
         Ok(ProviderInstanceStatus {
@@ -341,7 +335,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
-        let id = instance_id(ref_)?;
+        let id = ref_field(PROVIDER, str(ref_.get("instanceId")), "instance id")?;
         let data = call(credentials, "/instances/terminate", Some(json!({ "selector": { "ById": [id] } })), options, Extra::default()).await?;
         if list(json::get(&data, &["data", "terminated"]), "terminated")?.iter().any(|instance| instance["id"] == id) {
             return Ok(());
@@ -376,7 +370,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
                 ref_: object([("instanceId", instance.get("id").cloned()), ("instanceType", Some(instance["resource_info"]["instance_type"].clone()))]),
                 name: name.to_owned(),
                 box_id,
-                created_at: checked_iso_time(instance.get("created_at"))?,
+                created_at: iso_time(instance.get("created_at"))?,
                 state: instance_state(instance),
             });
         }

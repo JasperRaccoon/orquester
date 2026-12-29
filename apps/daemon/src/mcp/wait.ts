@@ -13,17 +13,57 @@ import { listSessions, readThreadHead } from "./reads.ts";
 import { fitJsonBytes } from "./result.ts";
 import { replyWithin } from "./views.ts";
 
-interface WatchState { sessions: ReadonlyMap<string, SessionSummary>; closed: ReadonlySet<string> }
 /**
  * What a watch holds: ONE session — whose close, or absence from the first read, rejects the watch with
  * SESSION_NOT_FOUND at once rather than running it to the timeout — or every session `select` admits. Never both,
  * so the two cannot disagree.
  */
 export type WatchScope = { sessionId: string; select?: never } | { select: (s: SessionSummary) => boolean; sessionId?: never };
-type WatchOptions<T> = WatchScope & { api: DaemonApi; evaluate: (state: WatchState) => T | null; timeoutMs: number; signal: AbortSignal; now: () => number; settleMs?: number };
+type WatchOptions<T> = WatchScope & { api: DaemonApi; evaluate: (sessions: ReadonlyMap<string, SessionSummary>) => T | null; timeoutMs: number; signal: AbortSignal; now: () => number; settleMs?: number };
 
 const DEFAULT_SETTLE_MS = 300;
 const DEFAULT_REREAD_MS = 10_000;
+
+/**
+ * `timeoutMs` less the elapsed time, which is the larger of the caller's clock and the monotonic one: the timers are
+ * real, and a frozen `now` (the tools' test contexts) must never stop a timeout.
+ */
+export function remainingFrom(timeoutMs: number, now: () => number): () => number {
+  const startedAt = now();
+  const startedMono = performance.now();
+  return () => timeoutMs - Math.max(now() - startedAt, performance.now() - startedMono);
+}
+
+/** What the bus says about the sessions `ids` while a wait on them goes on, until `off`. */
+export class SessionEvents {
+  /** Events so far: read before the reads a wait decides by, and given to `next`. */
+  count = 0;
+  /** One of them was closed. */
+  closed = false;
+  readonly off: () => void;
+  private wake: (() => void) | null = null;
+
+  constructor(api: DaemonApi, ids: readonly string[]) {
+    const watched = new Set<unknown>(ids);
+    this.off = api.subscribe((event) => {
+      if (event.channel !== "sessions" || !watched.has((event.payload as { id?: unknown } | null)?.id)) return;
+      this.count += 1;
+      if (event.type === "session.closed") this.closed = true;
+      this.wake?.();
+    });
+  }
+
+  /** Until the next event, `ms` or an abort; at once when one came after `seen` was read. */
+  async next(seen: number, ms: number, signal: AbortSignal): Promise<void> {
+    if (this.count !== seen) return;
+    await new Promise<void>((resolve) => {
+      const resume = () => { clearTimeout(timer); signal.removeEventListener("abort", resume); this.wake = null; resolve(); };
+      const timer = setTimeout(resume, ms);
+      signal.addEventListener("abort", resume, { once: true });
+      this.wake = resume;
+    });
+  }
+}
 
 /** An activity's attention stamp as an instant; none sorts first. */
 function attentionStamp(activity: SessionActivity | undefined): number {
@@ -33,7 +73,7 @@ function attentionStamp(activity: SessionActivity | undefined): number {
 
 /**
  * Watch the daemon bus for the selected sessions and resolve the first non-null
- * evaluation (spec §4.3, §9). Subscribes BEFORE the initial read, so an event
+ * evaluation. Subscribes BEFORE the initial read, so an event
  * published during it is still evaluated, and evaluates after EVERY event about a
  * watched session, latching the first hit (or throw): a burst of events would
  * otherwise be judged only by its last state, and a turn that settles and is at
@@ -58,14 +98,14 @@ async function watchSessions<T>(opts: WatchOptions<T>): Promise<T | null> {
   const notify = () => { const w = wake; wake = null; w?.(); };
   let latched: { hit: T } | { error: unknown } | null = null;
   // A single-session watch ends on that session's close, whatever the caller's evaluate would make of it.
-  const evaluate = (state: WatchState): T | null => {
-    if (only !== undefined && state.closed.has(only)) throw new ToolError("SESSION_NOT_FOUND", `Session "${only}" was closed while waiting.`);
-    return opts.evaluate(state);
+  const evaluate = (): T | null => {
+    if (only !== undefined && closed.has(only)) throw new ToolError("SESSION_NOT_FOUND", `Session "${only}" was closed while waiting.`);
+    return opts.evaluate(sessions);
   };
   const check = (): { hit: T } | { error: unknown } | null => {
     if (latched !== null) return latched;
     try {
-      const hit = evaluate({ sessions, closed });
+      const hit = evaluate();
       if (hit !== null) latched = { hit };
     } catch (error) {
       latched = { error };
@@ -130,13 +170,9 @@ async function watchSessions<T>(opts: WatchOptions<T>): Promise<T | null> {
     const onAbort = () => { clearTimeout(timer); resolve(); };
     opts.signal.addEventListener("abort", onAbort, { once: true });
   });
-  // Elapsed time is the larger of the caller's clock and the monotonic one: the timers
-  // below are real, and a frozen `now` (the tools' test contexts) must never stop a timeout.
-  const startedAt = opts.now();
-  const startedMono = performance.now();
-  const remaining = () => opts.timeoutMs - Math.max(opts.now() - startedAt, performance.now() - startedMono);
+  const remaining = remainingFrom(opts.timeoutMs, opts.now);
   // The safety net keeps its own schedule: an event waking the loop must not postpone it.
-  let nextRereadAt = startedMono + rereadMs;
+  let nextRereadAt = performance.now() + rereadMs;
   try {
     const first = await reload();
     // Missing from the first read, it closed before the watch could hear it: the same end as a close heard.
@@ -150,7 +186,7 @@ async function watchSessions<T>(opts: WatchOptions<T>): Promise<T | null> {
           await sleep(settleMs);
           if (opts.signal.aborted) return null;
           await reload();
-          const settled = evaluate({ sessions, closed });
+          const settled = evaluate();
           if (settled !== null) return settled;
           latched = null;
           continue;
@@ -188,7 +224,7 @@ export type TurnOutcome = "completed" | "needs-input" | "plan-ready" | "interrup
 function turnOutcome(s: SessionSummary, baseline: TurnBaseline): TurnOutcome | null {
   if (s.hasPendingApprovals || s.hasPendingUserInput) return "needs-input";
   const rung = resolveChatActivity(s).rung;
-  // Goals §4.7: a goal the provider continues by itself (Codex) starts its next turn within milliseconds of the last
+  // A goal the provider continues by itself (Codex) starts its next turn within milliseconds of the last
   // one settling, and the host reports it continuing through the 60 s grace after that, and through a restart's owed
   // resume, where the session may read `error`. A host poll in that gap shows a new settled turn, or an error, while
   // the work goes on: the ladder says working and holds its error rung back, so the wait goes on as well — until the
@@ -212,13 +248,13 @@ function turnOutcome(s: SessionSummary, baseline: TurnBaseline): TurnOutcome | n
   return "interrupted";
 }
 
-/** §9.1's wait on one session's turn. Rejects with SESSION_NOT_FOUND when the session closes, or is gone by the first read. */
+/** The wait on one session's turn. Rejects with SESSION_NOT_FOUND when the session closes, or is gone by the first read. */
 export async function waitForTurn(api: DaemonApi, sessionId: string, baseline: TurnBaseline, opts: { timeoutMs: number; signal: AbortSignal; now: () => number }): Promise<{ outcome: TurnOutcome; summary: SessionSummary | null }> {
   let last: SessionSummary | null = null;
   const hit = await watchSessions<{ outcome: TurnOutcome; summary: SessionSummary }>({
     api, sessionId, timeoutMs: opts.timeoutMs, signal: opts.signal, now: opts.now, settleMs: 0,
-    evaluate: (state) => {
-      const s = state.sessions.get(sessionId);
+    evaluate: (sessions) => {
+      const s = sessions.get(sessionId);
       if (!s) return null;
       last = s;
       const outcome = turnOutcome(s, baseline);
@@ -235,14 +271,14 @@ function attentionQualifies(s: SessionSummary, after: string): boolean {
 }
 
 /**
- * §9.2's wait. Scoped by `sessionId`, the session closing, or being gone by the first read, rejects with
+ * The wait. Scoped by `sessionId`, the session closing, or being gone by the first read, rejects with
  * SESSION_NOT_FOUND; a `select` scope — a project, or every session — just stops watching a closed session.
  */
 export async function waitForAttention(api: DaemonApi, opts: WatchScope & { after: string; timeoutMs: number; signal: AbortSignal; now: () => number }): Promise<{ sessions: SessionSummary[]; cursor: string; timedOut: boolean }> {
   const scope: WatchScope = opts.sessionId === undefined ? { select: opts.select } : { sessionId: opts.sessionId };
   const hit = await watchSessions<SessionSummary[]>({
     ...scope, api, timeoutMs: opts.timeoutMs, signal: opts.signal, now: opts.now,
-    evaluate: (state) => { const q = [...state.sessions.values()].filter((s) => attentionQualifies(s, opts.after)); return q.length ? q : null; }
+    evaluate: (sessions) => { const q = [...sessions.values()].filter((s) => attentionQualifies(s, opts.after)); return q.length ? q : null; }
   });
   if (!hit) return { sessions: [], cursor: opts.after, timedOut: true };
   // The latest instant, spelled as the daemon wrote it.
@@ -254,8 +290,8 @@ export async function waitForAttention(api: DaemonApi, opts: WatchScope & { afte
 }
 
 // ---------------------------------------------------------------------------
-// Conversation waits (unified MCP design 2026-10-15 §8; plan Task 8): a chat's work state and final
-// reply, waiting while chats work, and the reply-subscription wait with its release on cancel.
+// Conversation waits: a chat's work state and final reply, waiting while chats work, and the
+// reply-subscription wait with its release on cancel.
 // ---------------------------------------------------------------------------
 
 /** A chat's state as the conversation tools report it. */
@@ -271,10 +307,10 @@ export interface WorkReport {
   turnCount: number;
   /** The latest finished turn: its number, id and how it ended. */
   lastTurn?: { turn: number; turnId: string; state: string };
-  /** That turn's final reply (another chat's words: content, §5.2). */
+  /** That turn's final reply (another chat's words: content). */
   reply?: string;
   replyTruncated?: true;
-  /** §13 d: the turn completed without a written reply; `hint` points at read_transcript. */
+  /** The turn completed without a written reply; `hint` points at read_transcript. */
   emptyReply?: true;
   hint?: string;
   /** Why the session or its latest turn failed. */
@@ -379,30 +415,12 @@ export async function waitWhileWorking(
   }
 ): Promise<{ reports: Map<string, WorkReport | null>; timedOut: boolean; cancelled: boolean }> {
   const until = opts.until ?? ((state: WorkState) => state !== "working");
-  const watched = new Set(ids);
-  const startedAt = opts.now();
-  const startedMono = performance.now();
-  const remaining = () => opts.timeoutMs - Math.max(opts.now() - startedAt, performance.now() - startedMono);
-  let events = 0;
-  let wake: (() => void) | null = null;
-  const off = api.subscribe((event) => {
-    if (event.channel !== "sessions" || !watched.has((event.payload as { id?: string } | null)?.id ?? "")) return;
-    events += 1;
-    const w = wake;
-    wake = null;
-    w?.();
-  });
-  const pause = (left: number) =>
-    new Promise<void>((resolve) => {
-      const resume = () => { clearTimeout(timer); opts.signal.removeEventListener("abort", resume); wake = null; resolve(); };
-      const timer = setTimeout(resume, Math.min(left, WORK_RECHECK_MS));
-      opts.signal.addEventListener("abort", resume, { once: true });
-      wake = resume;
-    });
+  const remaining = remainingFrom(opts.timeoutMs, opts.now);
+  const events = new SessionEvents(api, ids);
   try {
-    if (opts.afterNextEvent && !opts.signal.aborted && remaining() > 0) await pause(remaining());
+    if (opts.afterNextEvent && !opts.signal.aborted && remaining() > 0) await events.next(events.count, Math.min(remaining(), WORK_RECHECK_MS), opts.signal);
     for (;;) {
-      const seen = events;
+      const seen = events.count;
       const sessions = await listSessions(api);
       // A summary that says busy (no open request) is working whatever the thread says: no thread read.
       const plainlyWorking = (id: string): boolean => {
@@ -423,16 +441,16 @@ export async function waitWhileWorking(
         for (const id of ids) if (!reports.has(id)) reports.set(id, await readWorkReport(api, id, sessions));
         return { reports, timedOut: !ended && !opts.signal.aborted, cancelled: !ended && opts.signal.aborted };
       }
-      if (events === seen) await pause(left);
+      await events.next(seen, Math.min(left, WORK_RECHECK_MS), opts.signal);
     }
   } finally {
-    off();
+    events.off();
   }
 }
 
 /**
  * Attach the caller's waiter to one reply subscription (socket-only route) until the bound turn's
- * reply, `timeoutSeconds`, or that turn asking its user something (§8.1, §8.3). `DaemonApi.request`
+ * reply, `timeoutSeconds`, or that turn asking its user something. `DaemonApi.request`
  * cannot abort its in-process inject, so when `signal` aborts (the provider cancelled the call, the
  * turn was stopped) the waiter is RELEASED through its own route. The router keeps a release
  * tombstone: a release that lands before the waiter attached still turns the subscription into

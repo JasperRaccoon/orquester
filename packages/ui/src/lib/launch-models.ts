@@ -1,66 +1,28 @@
-import type { ProviderModel, ProviderSnapshot } from "@orquester/api/agent-chat";
+import { resolveSelectedModel, type ProviderModel, type ProviderSnapshot } from "@orquester/api/agent-chat";
 
 /**
- * Picking a model at launch (agent chat spec §6.1).
- *
- * Two problems this solves, both found end to end:
- *
- * 1. **A launch must always name a model.** The host validates
- *    `modelSelection.model` as a non-empty string at thread creation, so the
- *    shell's old `{ model: "" }` "let the provider decide" placeholder was
- *    rejected — every one-click launcher on the project overview died with
- *    *"modelSelection.model is required"*. The client has the catalogue; it
- *    resolves the default itself.
- * 2. **A catalogue is not a picker.** OpenCode reports 378 models; rendering
- *    them as inline chips makes the "+" menu a multi-screen wall that every
- *    open pays for. The menu shows a short, stable subset and a search over
- *    the rest.
- *
- * Pure, so both rules are testable without a renderer or a live daemon.
+ * Picking a model at launch. A launch must name a model: the host refuses an empty
+ * `modelSelection.model`. A catalogue can hold hundreds of models, so the menu shows a short
+ * subset plus search. Pure.
  */
 
 /** How many model chips the launcher shows before the rest go behind search. */
-export const LAUNCH_MODEL_CHIP_LIMIT = 6;
-
-/** How many rows a search may return, so a one-character query stays cheap. */
-export const LAUNCH_MODEL_SEARCH_LIMIT = 40;
+const LAUNCH_MODEL_CHIP_LIMIT = 6;
 
 /**
- * The model a launch should use.
+ * The model a launch should use: the user's remembered pick while the catalogue still serves it
+ * (a dropped one would fail at the provider), else the catalogue's default as
+ * {@link resolveSelectedModel} picks it, never a legacy model while there is another. `null` only
+ * without a catalogue: the caller then says so instead of posting a launch that would be refused.
  *
- * In order: the user's remembered pick when the catalogue still serves it, the
- * catalogue's own default, then its first entry. `null` only when there is no
- * catalogue at all — the caller must not post a launch it knows will be
- * refused, and says so instead.
- *
- * **A PENDING snapshot is an ordinary snapshot here** (host §3.2 layer one:
- * `status:"unknown"`, `auth:{status:"unknown"}`, the adapter's bundled
- * catalogue). It resolves like any other, and it must: the whole point of the
- * pending seed is that a cold host is launchable the instant a client loads,
- * and the host validates `modelSelection.model` against the live catalogue at
- * thread creation anyway. Nothing here branches on `status` — "Still loading
- * this agent's models" is reserved for a genuinely empty catalogue, which is
- * the one case this function answers `null` for.
- *
- * A remembered pick the catalogue no longer lists is **not** honoured: the
- * launch would fail at the provider rather than at the chip.
- *
- * Ties on `isDefault` resolve to catalogue order, deterministically: OpenCode
- * really does flag two models default, and "the default" must not depend on
- * iteration luck.
+ * A pending snapshot (`status: "unknown"`, the bundled catalogue) resolves like any other, so a
+ * cold host is launchable at once; the host checks the model again at thread creation.
  */
 export function resolveLaunchModel(input: {
   snapshot: Pick<ProviderSnapshot, "models"> | null;
   preferred?: string | undefined;
 }): string | null {
-  const models = input.snapshot?.models ?? [];
-  if (models.length === 0) {
-    return null;
-  }
-  if (input.preferred && models.some((model) => model.slug === input.preferred)) {
-    return input.preferred;
-  }
-  return models.find((model) => model.isDefault)?.slug ?? models[0]?.slug ?? null;
+  return resolveSelectedModel(input.snapshot?.models ?? [], input.preferred ? { model: input.preferred } : null)?.slug ?? null;
 }
 
 /**
@@ -144,7 +106,7 @@ export function launchModelList(input: {
       )
     : all;
 
-  const cap = query ? Math.min(LAUNCH_MODEL_SEARCH_LIMIT, limit * 4) : limit;
+  const cap = query ? limit * 4 : limit;
   const shown: LaunchModelChoice[] = [];
   const taken = new Set<string>();
 
@@ -173,6 +135,5 @@ export function launchModelList(input: {
     }
   }
 
-  const eligible = query ? matches.length : all.length;
-  return { shown, hidden: Math.max(0, eligible - shown.length), searchable };
+  return { shown, hidden: matches.filter((choice) => !taken.has(choice.slug)).length, searchable };
 }

@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-host/orchestration/continuation-prompt.ts
 //!
-//! The text of every continue prompt the host sends on its own (spec 2026-11-01 P1.3 R8): the continuation of a turn a restart cut
-//! short, the revival of a thread whose subagents a restart stopped after its turn had ended (R2b), the resume after an unexpected stop
-//! (R3), and the closing of a pending wake's delivery (`pending_wake.rs`).
+//! The text of every continue prompt the host sends on its own: the continuation of a turn a restart cut
+//! short, the revival of a thread whose subagents a restart stopped after its turn had ended, the resume after an unexpected stop,
+//! and the closing of a pending wake's delivery (`pending_wake.rs`).
 //!
 //! The agent is told what was cut and what was stopped, by name, so it can relaunch the subagents and background commands whose results
 //! it still needs: a restart kills them, and they never report back.
@@ -23,13 +23,13 @@ pub const CONTINUATION_PROMPT_MAX_LISTED: usize = 12;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContinuationPromptInput<'a> {
     pub cause: ContinuationCause,
-    /// R2b: no turn was cut: the turn had ended, but subagents or background commands it started were still running. Ignored for a wake.
+    /// No turn was cut: the turn had ended, but subagents or background commands it started were still running. Ignored for a wake.
     pub revival: bool,
     /// What the restart stopped, in order. Past [`CONTINUATION_PROMPT_MAX_LISTED`] it is counted.
     pub stopped: &'a [ContinuationStoppedWork],
     /// Stopped items not listed in `stopped` at all (a capped record): counted with the rest.
     pub more_stopped: i64,
-    /// R5: the cut turn was waiting on an approval or a question, which the restart cancelled.
+    /// The cut turn was waiting on an approval or a question, which the restart cancelled.
     pub request_cancelled: bool,
 }
 impl<'a> ContinuationPromptInput<'a> {
@@ -99,7 +99,7 @@ pub fn continuation_prompt(input: ContinuationPromptInput<'_>) -> String {
 }
 
 /// Whether `text` is a continue prompt the host sent after a restart: this build's [`continuation_prompt`] of a restart or a crash, or
-/// the literal an older host sent (`CONTINUATION_PROMPT`), which old logs and provider transcripts hold (R10). Never a message the user
+/// the literal an older host sent (`CONTINUATION_PROMPT`), which old logs and provider transcripts hold. Never a message the user
 /// wrote around it.
 pub fn is_continuation_prompt(text: &str) -> bool {
     let trimmed = rt::str16::trim(text);

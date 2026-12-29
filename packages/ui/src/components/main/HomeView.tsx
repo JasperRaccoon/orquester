@@ -6,10 +6,11 @@ import { getRegistryIcon } from "../../icons";
 import { useApi } from "../../context/orquester-context";
 import { useIsDesktop, useMediaQuery } from "../../hooks";
 import { cn } from "../../lib/cn";
+import { noticeOnFailure } from "../../lib/launch-notice";
 import { ensureProjectIndex, refreshProjectIndex, useProjectIndex } from "../../lib/project-index";
 import { hasUnseenCompletion } from "../../lib/thread-visits";
 import { useGateAttention } from "../../lib/workflows/gate-hooks";
-import { formatAgo } from "../../lib/workflows/format";
+import { relativeTime } from "../../lib/relative-time";
 import { shortcutKeys } from "../agent-chat/primitives/shortcut";
 import { focusAgentSession, useAgentSessions, verifiedAgentSessions, type AgentSessionEntry } from "../attention";
 import { openCommandPalette } from "../command-palette";
@@ -145,7 +146,7 @@ const RecentProjectRow: React.FC<{
   working: number;
 }> = ({ project, now, waiting, working }) => {
   const openRecentProject = useAppStore((s) => s.openRecentProject);
-  const ago = formatAgo(project.lastInteractedAt, now);
+  const ago = relativeTime(project.lastInteractedAt, now);
   return (
     <MainRow
       onClick={() => void openRecentProject(project)}
@@ -304,7 +305,7 @@ export const HomeView: React.FC = () => {
                     {item.place}
                   </>
                 }
-                aside={formatAgo(item.at, now)}
+                aside={relativeTime(item.at, now)}
               />
             ))}
             <ShowMore count={allWaiting ? 0 : waiting.length - NOW_LIMIT} onClick={() => setAllWaiting(true)} />
@@ -314,7 +315,7 @@ export const HomeView: React.FC = () => {
         {agents.working.length > 0 ? (
           <Section title="Working now" rows>
             {agents.working.slice(0, allWorking ? undefined : NOW_LIMIT).map((entry) => {
-              const started = formatAgo(entry.session.latestTurn?.startedAt, now);
+              const started = relativeTime(entry.session.latestTurn?.startedAt, now);
               return (
                 <MainRow
                   key={entry.session.id}
@@ -379,7 +380,7 @@ const WorkspaceTodos: React.FC<{ workspace: string }> = ({ workspace }) => {
     <Section
       title={`To-do lists in ${workspace}`}
       action={
-        <Button variant="ghost" size="sm" className="-mr-2.5 coarse:-mr-3.5 text-neutral-400" onClick={() => void createTodo("workspace", workspace)}>
+        <Button variant="ghost" size="sm" className="-mr-2.5 coarse:-mr-3.5 text-neutral-400" onClick={() => void noticeOnFailure(createTodo("workspace", workspace), "Could not create the to-do list")}>
           <Plus size={13} aria-hidden />
           New list
         </Button>

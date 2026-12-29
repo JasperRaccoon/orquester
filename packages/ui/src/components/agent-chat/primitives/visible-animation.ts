@@ -40,7 +40,6 @@ function apply(entry: Observed): void {
   const running =
     entry.intersecting && document.visibilityState === "visible" && reducedMotion?.matches !== true;
   entry.element.style.setProperty("--ac-anim-state", running ? "running" : "paused");
-  entry.element.style.setProperty("--ac-anim-will-change", running ? "transform" : "auto");
 }
 
 function applyAll(): void {
@@ -84,7 +83,6 @@ export function observeVisibleAnimation(
     observed.delete(element);
     observer?.unobserve(element);
     element.style.removeProperty("--ac-anim-state");
-    element.style.removeProperty("--ac-anim-will-change");
     if (observed.size === 0) {
       observer?.disconnect();
       observer = null;

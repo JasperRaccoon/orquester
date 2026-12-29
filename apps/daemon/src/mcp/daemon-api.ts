@@ -13,10 +13,10 @@ import { FsTools, type ListFilesResult, type ReadFileWindowResult } from "./fs-t
 import type { BoxRegistry } from "../boxes/contracts.ts";
 import { boxUsesAccount, GONE_STATES, type TokenBrokerSession } from "../boxes/broker/broker.ts";
 import { mintPrincipalToken } from "./principal.ts";
-// boxes: the temporary-box operations (Ephemeral AI VMs spec §13), types only.
+// boxes: the temporary-box operations, types only.
 import type { BoxExecRequest, BoxExecResult, BoxForwardResult, BoxJobOutput, BoxTransferResult } from "../boxes/temporary/contract.ts";
 import type { TemporaryBoxTools } from "../boxes/temporary/tools.ts";
-// Devices: the device tools' operations (devices spec §9), types and the outcome adapter.
+// Devices: the device tools' operations, types and the outcome adapter.
 import {
   runDeviceTool,
   type DeviceCallOptions,
@@ -32,29 +32,26 @@ import {
   type DeviceToolOpenResult,
   type DeviceToolsPort
 } from "../devices/tools-port.ts";
-// Desktops: desktop_action's operation (desktop agents spec 2026-11-10 §2.5) and its refusals.
+// Desktops: desktop_action's operation and its refusals.
 import { DesktopError } from "../desktops/errors.ts";
-// GPT Image: generate_image's operation (GPT Image design 2026-11-10 §6), types and the outcome adapter.
+// GPT Image: generate_image's operation, types and the outcome adapter.
 import { runGptImageTool, type GptImageCallOptions, type GptImageToolInput, type GptImageToolPort, type GptImageToolResult } from "../gpt-image/tool-port.ts";
-
-export type { DeviceCallOptions };
-export type { GptImageCallOptions };
 
 export type DaemonMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export interface DaemonResponse { status: number; body: unknown }
 
 /**
- * One request's options. `principal` (unified MCP design 2026-10-15, `@orquester/api`
- * `agent-chat/principal.ts`): who the request acts for — the in-process client mints a single-use
- * nonce for it (`./principal.ts`), sends it in the principal header, and releases it once the
- * request settled; the route reads `request.principal`. Absent: the request is the user's.
+ * One request's options. `principal` (`@orquester/api` `agent-chat/principal.ts`): who the
+ * request acts for — the in-process client mints a single-use nonce for it (`./principal.ts`),
+ * sends it in the principal header, and releases it once the request settled; the route reads
+ * `request.principal`. Absent: the request is the user's.
  */
 export interface DaemonRequestOptions { query?: Record<string, string>; body?: unknown; principal?: CallerPrincipal }
 
 /** An answer or a refusal whose message is written for the agent; never a throw. */
 export type DaemonOutcome<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
-/** `html_render` (design 2026-10-14 §2.1): a page for the calling thread. */
+/** `html_render`: a page for the calling thread. */
 export interface HtmlRenderPublishRequest {
   threadId: string;
   html: string;
@@ -63,7 +60,7 @@ export interface HtmlRenderPublishRequest {
   signal?: AbortSignal;
 }
 
-/** `html_preview` (design 2026-10-14 §2.1). */
+/** `html_preview`. */
 export interface HtmlPreviewRequest {
   threadId: string;
   html: string;
@@ -74,19 +71,12 @@ export interface HtmlPreviewRequest {
 
 export type { HtmlPreview };
 
-// boxes: begin
 /**
- * One temporary-box operation's options: who acts (`withPrincipal` forces the caller's, as for
- * `request`) and the call's abort. The daemon enforces ownership with that principal: an agent
- * reaches only its own chat's boxes.
+ * The options of a box, desktop or secret-run operation: who acts (`withPrincipal` forces the caller's, as for
+ * `request`) and the call's abort. The daemon enforces ownership with that principal: an agent reaches only its own
+ * chat's boxes and secret runs.
  */
-export interface DaemonBoxCallOptions {
-  principal?: CallerPrincipal;
-  signal?: AbortSignal;
-}
-
-/** `desktop_action`'s options: who acts (forced by `withPrincipal`, as for `request`) and the call's abort. */
-export interface DaemonDesktopCallOptions {
+export interface DaemonOperationOptions {
   principal?: CallerPrincipal;
   signal?: AbortSignal;
 }
@@ -112,12 +102,6 @@ export interface SecretRunsToolPort {
   cancel(runId: string, threadId: string): Promise<DaemonOutcome<SecretRunSummary>>;
 }
 
-/** The secret-run operations' options: who acts (forced by `withPrincipal`) and the call's signal. */
-export interface DaemonSecretRunOptions {
-  principal?: CallerPrincipal;
-  signal?: AbortSignal;
-}
-
 /** What `desktopAction` runs an action on (the desktop manager). */
 export interface DesktopActionPort {
   runAction(desktopId: string, request: unknown, signal?: AbortSignal): Promise<DesktopActionResponse>;
@@ -130,13 +114,7 @@ export interface DaemonChatBox {
   label: string;
   usesAccount(accountId: string): boolean;
 }
-// boxes: end
 
-/**
- * The one seam between the MCP tools and the daemon (spec §4.2). Production
- * runs the daemon's own routes in-process with the caller's bearer, so every
- * gate, validation and error code is the GUI's by construction.
- */
 /** Where `show_image` / `generate_image` may read a host image from besides the sandbox (`DaemonApi.chatImageRoots`). */
 export interface ChatImageRoots {
   attachmentsDir: string;
@@ -145,9 +123,14 @@ export interface ChatImageRoots {
   appDir?: string;
 }
 
+/**
+ * The one seam between the MCP tools and the daemon. Production
+ * runs the daemon's own routes in-process with the caller's bearer, so every
+ * gate, validation and error code is the GUI's by construction.
+ */
 export interface DaemonApi {
   request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse>;
-  /** Owns `bytes`: reads it or destroys it. InjectDaemonApi never throws here — a failed upload is an answer (§4.5 codes), as over HTTP. */
+  /** Owns `bytes`: reads it or destroys it. InjectDaemonApi never throws here — a failed upload is an answer (codes), as over HTTP. */
   uploadAttachment(sessionId: string, meta: { name: string; type?: string }, bytes: Readable): Promise<{ status: number; value: unknown }>;
   subscribe(listener: (event: EventMessage) => void): () => void;
   /** Publish a visual page into `threadId` (its project's images inlined, heights measured). */
@@ -155,14 +138,14 @@ export interface DaemonApi {
   /** Screenshot a page in headless Chromium, as `threadId`'s reader would see it. */
   previewHtmlRender(request: HtmlPreviewRequest): Promise<DaemonOutcome<HtmlPreview>>;
   /**
-   * A directory listing inside the sandbox (`FsTools.listFiles`, D-19): a relative path is taken from `fsRoot`. Throws
+   * A directory listing inside the sandbox (`FsTools.listFiles`): a relative path is taken from `fsRoot`. Throws
    * `ToolError`s written for the agent. Optional so the many test doubles of this seam need not grow it; `read_file`
    * answers UNAVAILABLE without it.
    */
   listDirectory?(path: string): Promise<ListFilesResult>;
   /** A text file's byte window inside the sandbox (`FsTools.readFileWindow`); a directory throws `FsDirectoryError`. */
   readFileRange?(path: string, opts: { offset?: number; maxBytes?: number }): Promise<ReadFileWindowResult>;
-  // Images in chats (design 2026-11-10 §9.3): what `show_image` may read besides the sandbox. The thread is always the
+  // Images in chats: what `show_image` may read besides the sandbox. The thread is always the
   // CALLER's (`ToolCaller.threadId`), never an argument. Optional so the many test doubles of this seam need not grow
   // them; without them only sandbox paths resolve.
   /**
@@ -172,28 +155,26 @@ export interface DaemonApi {
   chatImageRoots?(threadId: string): ChatImageRoots;
   /** One stored attachment of `threadId`, as its host path; null when that thread has none by that id. */
   chatAttachmentPath?(threadId: string, attachmentId: string): Promise<string | null>;
-  // boxes: begin
-  // The temporary-box operations (Ephemeral AI VMs spec §13): streamed or abortable, so not routes
+  // The temporary-box operations: streamed or abortable, so not routes
   // (the box records are: `temporaryBoxRoutes`). Optional so the many test doubles of this seam
   // need not grow them; the box tools answer BOXES_DISABLED without them.
   /** Until the box is ready (event-driven), it fails, `timeoutMs` passes or the call aborts. */
-  boxWaitReady?(boxId: string, timeoutMs: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxSummary>>;
+  boxWaitReady?(boxId: string, timeoutMs: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxSummary>>;
   /** Run a command in the box: foreground (output tails) or a background job. */
-  boxExec?(boxId: string, request: BoxExecRequest, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxExecResult>>;
+  boxExec?(boxId: string, request: BoxExecRequest, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxExecResult>>;
   /** A background job's state and output tail; `waitMs` > 0 waits for its exit (bounded). */
-  boxJobOutput?(boxId: string, jobId: string, waitMs: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxJobOutput>>;
+  boxJobOutput?(boxId: string, jobId: string, waitMs: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxJobOutput>>;
   /** A file or directory from the calling chat's project into the box, streamed. */
-  boxUpload?(boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxTransferResult>>;
+  boxUpload?(boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxTransferResult>>;
   /** A file or directory from the box into the calling chat's project, streamed. */
-  boxDownload?(boxId: string, request: { remotePath: string; localPath: string }, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxTransferResult>>;
+  boxDownload?(boxId: string, request: { remotePath: string; localPath: string }, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxTransferResult>>;
   /** One regular file of the calling box chat's OWN project box, as the agent there names it, read whole up to `maxBytes`. */
-  boxReadChatFile?(remotePath: string, maxBytes: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<{ bytes: Buffer }>>;
+  boxReadChatFile?(remotePath: string, maxBytes: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<{ bytes: Buffer }>>;
   /** A box port on a host loopback port, until the box is destroyed. */
-  boxForwardPort?(boxId: string, port: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxForwardResult>>;
+  boxForwardPort?(boxId: string, port: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxForwardResult>>;
   /** The boxes a chat's account reaches: its project's box, and any temporary box that chat owns (`threadId`). None on the host. */
   boxesOfChat?(target: { projectPath: string; threadId?: string }): DaemonChatBox[];
-  // boxes: end
-  // Devices (devices spec §9): the calling chat's devices, for an agent principal only (the chat is
+  // Devices: the calling chat's devices, for an agent principal only (the chat is
   // the principal's, never an argument). Optional like the box operations; the device tools answer
   // DEVICES_DISABLED without them, and they answer it themselves while the plugin is off.
   /** `list_devices`: hosts, profiles, this chat's leases, other chats' devices as busy. */
@@ -211,18 +192,18 @@ export interface DaemonApi {
   /** List, add or remove a port forward from one of the chat's devices to its project. */
   deviceForward?(input: DeviceToolForwardInput, opts?: DeviceCallOptions): Promise<DaemonOutcome<DeviceToolForwardResult>>;
 
-  // Desktops (desktop agents spec 2026-11-10 §2.5): one desktop_action, answered as its route
-  // (`desktopRoutes.actions`) answers, but abortable: the call going away ends a wait and stops a
-  // long type or drag. Optional so the many test doubles of this seam need not grow it; the tool
-  // posts to the route (not abortable) without it.
-  desktopAction?(desktopId: string, request: DesktopActionRequest, opts?: DaemonDesktopCallOptions): Promise<DaemonResponse>;
+  // Desktops: one desktop_action, answered as its route (`desktopRoutes.actions`)
+  // answers, but abortable: the call going away ends a wait and stops a long type
+  // or drag. Optional so the many test doubles of this seam need not grow it; the
+  // tool posts to the route (not abortable) without it.
+  desktopAction?(desktopId: string, request: DesktopActionRequest, opts?: DaemonOperationOptions): Promise<DaemonResponse>;
 
-  // GPT Image (GPT Image design 2026-11-10 §6): one generation for an agent principal's chat.
+  // GPT Image: one generation for an agent principal's chat.
   // Optional like the device operations; generate_image answers GPT_IMAGE_DISABLED without it.
   /** Generate or edit one image with the plugin's ChatGPT account; writes the project copy when asked. */
   generateImage?(input: GptImageToolInput, opts?: GptImageCallOptions): Promise<DaemonOutcome<GptImageToolResult>>;
 
-  // Machines (tailnet machines spec §4.8): `wake_machine`'s wake of an Ask-first machine after the
+  // Machines: `wake_machine`'s wake of an Ask-first machine after the
   // owner approved its card. In-process only (the machines route refuses an agent's wake of an
   // Ask-first machine), for an agent principal's chat. Optional like the device operations;
   // wake_machine answers MACHINES_UNAVAILABLE without it.
@@ -230,9 +211,9 @@ export interface DaemonApi {
   // Secrets: runs of commands with secrets, for an agent principal's own chat only. No route reaches
   // them; `approved` is set only by run_with_secrets after the owner's card. Optional like the
   // device operations: the tools answer SECRETS_UNAVAILABLE without them.
-  secretRunStart?(request: { body: unknown; approved?: { remember: boolean } }, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>>;
-  secretRunRead?(runId: string, waitMs: number, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>>;
-  secretRunCancel?(runId: string, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>>;
+  secretRunStart?(request: { body: unknown; approved?: { remember: boolean } }, opts?: DaemonOperationOptions): Promise<DaemonOutcome<SecretRunSummary>>;
+  secretRunRead?(runId: string, waitMs: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<SecretRunSummary>>;
+  secretRunCancel?(runId: string, opts?: DaemonOperationOptions): Promise<DaemonOutcome<SecretRunSummary>>;
   readonly fsRoot: string;
   readonly workspacesDir: string;
 }
@@ -410,32 +391,31 @@ export class InjectDaemonApi implements DaemonApi {
     }
   }
 
-  // boxes: begin
-  async boxWaitReady(boxId: string, timeoutMs: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxSummary>> {
+  async boxWaitReady(boxId: string, timeoutMs: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxSummary>> {
     return this.opts.boxes ? this.opts.boxes.waitReady(boxId, timeoutMs, opts) : BOXES_UNWIRED;
   }
 
-  async boxExec(boxId: string, request: BoxExecRequest, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxExecResult>> {
+  async boxExec(boxId: string, request: BoxExecRequest, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxExecResult>> {
     return this.opts.boxes ? this.opts.boxes.exec(boxId, request, opts) : BOXES_UNWIRED;
   }
 
-  async boxJobOutput(boxId: string, jobId: string, waitMs: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxJobOutput>> {
+  async boxJobOutput(boxId: string, jobId: string, waitMs: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxJobOutput>> {
     return this.opts.boxes ? this.opts.boxes.jobOutput(boxId, jobId, waitMs, opts) : BOXES_UNWIRED;
   }
 
-  async boxUpload(boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxTransferResult>> {
+  async boxUpload(boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxTransferResult>> {
     return this.opts.boxes ? this.opts.boxes.upload(boxId, request, opts) : BOXES_UNWIRED;
   }
 
-  async boxDownload(boxId: string, request: { remotePath: string; localPath: string }, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxTransferResult>> {
+  async boxDownload(boxId: string, request: { remotePath: string; localPath: string }, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxTransferResult>> {
     return this.opts.boxes ? this.opts.boxes.download(boxId, request, opts) : BOXES_UNWIRED;
   }
 
-  async boxReadChatFile(remotePath: string, maxBytes: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<{ bytes: Buffer }>> {
+  async boxReadChatFile(remotePath: string, maxBytes: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<{ bytes: Buffer }>> {
     return this.opts.boxes ? this.opts.boxes.readChatFile(remotePath, maxBytes, opts) : BOXES_UNWIRED;
   }
 
-  async boxForwardPort(boxId: string, port: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxForwardResult>> {
+  async boxForwardPort(boxId: string, port: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<BoxForwardResult>> {
     return this.opts.boxes ? this.opts.boxes.forwardPort(boxId, port, opts) : BOXES_UNWIRED;
   }
 
@@ -457,7 +437,6 @@ export class InjectDaemonApi implements DaemonApi {
       };
     });
   }
-  // boxes: end
 
   // Devices: each operation acts for the principal's chat (`runDeviceTool`).
   private devices(): DeviceToolsPort | null {
@@ -497,7 +476,7 @@ export class InjectDaemonApi implements DaemonApi {
    * validates the body) with the call's signal, its refusals as that route sends them. Through the
    * route when no manager is wired here.
    */
-  async desktopAction(desktopId: string, request: DesktopActionRequest, opts?: DaemonDesktopCallOptions): Promise<DaemonResponse> {
+  async desktopAction(desktopId: string, request: DesktopActionRequest, opts?: DaemonOperationOptions): Promise<DaemonResponse> {
     const desktops = this.opts.desktops?.();
     if (!desktops) return this.request("POST", desktopRoutes.actions(desktopId), { body: request, ...(opts?.principal ? { principal: opts.principal } : {}) });
     try {
@@ -514,7 +493,7 @@ export class InjectDaemonApi implements DaemonApi {
   }
 
   // Secrets: only for an agent principal's own chat.
-  private secretRunsFor(opts: DaemonSecretRunOptions | undefined): { port: SecretRunsToolPort; threadId: string; projectPath: string } | DaemonOutcome<never> {
+  private secretRunsFor(opts: DaemonOperationOptions | undefined): { port: SecretRunsToolPort; threadId: string; projectPath: string } | DaemonOutcome<never> {
     const port = this.opts.secretRuns?.() ?? null;
     if (!port) return { ok: false, code: "SECRETS_UNAVAILABLE", message: "Secrets management is off or not available here. The owner turns it on in Settings → Plugins." };
     const principal = opts?.principal;
@@ -522,19 +501,19 @@ export class InjectDaemonApi implements DaemonApi {
     return { port, threadId: principal.threadId, projectPath: principal.projectPath };
   }
 
-  async secretRunStart(request: { body: unknown; approved?: { remember: boolean } }, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>> {
+  async secretRunStart(request: { body: unknown; approved?: { remember: boolean } }, opts?: DaemonOperationOptions): Promise<DaemonOutcome<SecretRunSummary>> {
     const bound = this.secretRunsFor(opts);
     if ("ok" in bound) return bound;
     return bound.port.start({ threadId: bound.threadId, projectPath: bound.projectPath, body: request.body, ...(request.approved ? { approved: { remember: request.approved.remember } } : {}) });
   }
 
-  async secretRunRead(runId: string, waitMs: number, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>> {
+  async secretRunRead(runId: string, waitMs: number, opts?: DaemonOperationOptions): Promise<DaemonOutcome<SecretRunSummary>> {
     const bound = this.secretRunsFor(opts);
     if ("ok" in bound) return bound;
     return bound.port.read(runId, bound.threadId, waitMs, opts?.signal);
   }
 
-  async secretRunCancel(runId: string, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>> {
+  async secretRunCancel(runId: string, opts?: DaemonOperationOptions): Promise<DaemonOutcome<SecretRunSummary>> {
     const bound = this.secretRunsFor(opts);
     if ("ok" in bound) return bound;
     return bound.port.cancel(runId, bound.threadId);
@@ -579,16 +558,16 @@ export function withPrincipal(api: DaemonApi, principal: CallerPrincipal): Daemo
     ...(api.chatImageRoots ? { chatImageRoots: (threadId: string) => api.chatImageRoots!(threadId) } : {}),
     ...(api.chatAttachmentPath ? { chatAttachmentPath: (threadId: string, attachmentId: string) => api.chatAttachmentPath!(threadId, attachmentId) } : {}),
     // boxes: each box operation acts for the bound principal too (a tool cannot choose another).
-    ...(api.boxWaitReady ? { boxWaitReady: (boxId: string, timeoutMs: number, opts?: DaemonBoxCallOptions) => api.boxWaitReady!(boxId, timeoutMs, { ...opts, principal }) } : {}),
-    ...(api.boxExec ? { boxExec: (boxId: string, request: BoxExecRequest, opts?: DaemonBoxCallOptions) => api.boxExec!(boxId, request, { ...opts, principal }) } : {}),
-    ...(api.boxJobOutput ? { boxJobOutput: (boxId: string, jobId: string, waitMs: number, opts?: DaemonBoxCallOptions) => api.boxJobOutput!(boxId, jobId, waitMs, { ...opts, principal }) } : {}),
-    ...(api.boxUpload ? { boxUpload: (boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonBoxCallOptions) => api.boxUpload!(boxId, request, { ...opts, principal }) } : {}),
-    ...(api.boxDownload ? { boxDownload: (boxId: string, request: { remotePath: string; localPath: string }, opts?: DaemonBoxCallOptions) => api.boxDownload!(boxId, request, { ...opts, principal }) } : {}),
+    ...(api.boxWaitReady ? { boxWaitReady: (boxId: string, timeoutMs: number, opts?: DaemonOperationOptions) => api.boxWaitReady!(boxId, timeoutMs, { ...opts, principal }) } : {}),
+    ...(api.boxExec ? { boxExec: (boxId: string, request: BoxExecRequest, opts?: DaemonOperationOptions) => api.boxExec!(boxId, request, { ...opts, principal }) } : {}),
+    ...(api.boxJobOutput ? { boxJobOutput: (boxId: string, jobId: string, waitMs: number, opts?: DaemonOperationOptions) => api.boxJobOutput!(boxId, jobId, waitMs, { ...opts, principal }) } : {}),
+    ...(api.boxUpload ? { boxUpload: (boxId: string, request: { localPath: string; remotePath: string }, opts?: DaemonOperationOptions) => api.boxUpload!(boxId, request, { ...opts, principal }) } : {}),
+    ...(api.boxDownload ? { boxDownload: (boxId: string, request: { remotePath: string; localPath: string }, opts?: DaemonOperationOptions) => api.boxDownload!(boxId, request, { ...opts, principal }) } : {}),
     ...(api.boxReadChatFile
-      ? { boxReadChatFile: (remotePath: string, maxBytes: number, opts?: DaemonBoxCallOptions) => api.boxReadChatFile!(remotePath, maxBytes, { ...opts, principal }) }
+      ? { boxReadChatFile: (remotePath: string, maxBytes: number, opts?: DaemonOperationOptions) => api.boxReadChatFile!(remotePath, maxBytes, { ...opts, principal }) }
       : {}),
     ...(api.boxesOfChat ? { boxesOfChat: (target: { projectPath: string; threadId?: string }) => api.boxesOfChat!(target) } : {}),
-    ...(api.boxForwardPort ? { boxForwardPort: (boxId: string, port: number, opts?: DaemonBoxCallOptions) => api.boxForwardPort!(boxId, port, { ...opts, principal }) } : {}),
+    ...(api.boxForwardPort ? { boxForwardPort: (boxId: string, port: number, opts?: DaemonOperationOptions) => api.boxForwardPort!(boxId, port, { ...opts, principal }) } : {}),
     // Devices: each device operation acts for the bound principal's chat too.
     ...(api.devicesList ? { devicesList: (opts?: DeviceCallOptions) => api.devicesList!({ ...opts, principal }) } : {}),
     ...(api.devicesPlanOpen ? { devicesPlanOpen: (platform: DevicePlatform, opts?: DeviceCallOptions) => api.devicesPlanOpen!(platform, { ...opts, principal }) } : {}),
@@ -601,16 +580,16 @@ export function withPrincipal(api: DaemonApi, principal: CallerPrincipal): Daemo
     ...(api.deviceForward ? { deviceForward: (input: DeviceToolForwardInput, opts?: DeviceCallOptions) => api.deviceForward!(input, { ...opts, principal }) } : {}),
     // Desktops: the action acts for the bound principal too.
     ...(api.desktopAction
-      ? { desktopAction: (desktopId: string, request: DesktopActionRequest, opts?: DaemonDesktopCallOptions) => api.desktopAction!(desktopId, request, { ...opts, principal }) }
+      ? { desktopAction: (desktopId: string, request: DesktopActionRequest, opts?: DaemonOperationOptions) => api.desktopAction!(desktopId, request, { ...opts, principal }) }
       : {}),
     // GPT Image: the generation acts for the bound principal's chat too.
     ...(api.generateImage ? { generateImage: (input: GptImageToolInput, opts?: GptImageCallOptions) => api.generateImage!(input, { ...opts, principal }) } : {}),
     // Machines: the approved wake acts for the bound principal's chat too.
     ...(api.machineWakeApproved ? { machineWakeApproved: (machineId: string, opts?: DaemonMachineCallOptions) => api.machineWakeApproved!(machineId, { ...opts, principal }) } : {}),
     // Secrets: the runs act for the bound principal's chat too.
-    ...(api.secretRunStart ? { secretRunStart: (request: { body: unknown; approved?: { remember: boolean } }, opts?: DaemonSecretRunOptions) => api.secretRunStart!(request, { ...opts, principal }) } : {}),
-    ...(api.secretRunRead ? { secretRunRead: (runId: string, waitMs: number, opts?: DaemonSecretRunOptions) => api.secretRunRead!(runId, waitMs, { ...opts, principal }) } : {}),
-    ...(api.secretRunCancel ? { secretRunCancel: (runId: string, opts?: DaemonSecretRunOptions) => api.secretRunCancel!(runId, { ...opts, principal }) } : {}),
+    ...(api.secretRunStart ? { secretRunStart: (request: { body: unknown; approved?: { remember: boolean } }, opts?: DaemonOperationOptions) => api.secretRunStart!(request, { ...opts, principal }) } : {}),
+    ...(api.secretRunRead ? { secretRunRead: (runId: string, waitMs: number, opts?: DaemonOperationOptions) => api.secretRunRead!(runId, waitMs, { ...opts, principal }) } : {}),
+    ...(api.secretRunCancel ? { secretRunCancel: (runId: string, opts?: DaemonOperationOptions) => api.secretRunCancel!(runId, { ...opts, principal }) } : {}),
     get fsRoot() { return api.fsRoot; },
     get workspacesDir() { return api.workspacesDir; }
   };

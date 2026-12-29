@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 
+import { mapStorage } from "../../lib/agent-chat/test-helpers.ts";
 import { resetRightRailWidth, rightRailState, setRightRailOpen, setRightRailWidth, subscribeRightRail, toggleRightRailPanel } from "./right-rail-state.ts";
 
 const key = "orquester:right-rail";
@@ -11,10 +12,7 @@ beforeEach(() => {
   stored = new Map();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (name: string) => stored.get(name) ?? null,
-      setItem: (name: string, value: string) => stored.set(name, value)
-    }
+    value: mapStorage(() => stored)
   });
   setRightRailOpen(null);
   resetRightRailWidth();
@@ -135,7 +133,7 @@ test("the Device panel persists, validates and resets its preference separately"
   assert.equal(rail.rightRailWidthOf(rail.rightRailState(), "device"), 700);
   assert.equal(rail.rightRailWidthOf(rail.rightRailState(), "history"), 300);
   assert.deepEqual(JSON.parse(stored.get(key)!), { v: 1, open: "device", width: 300, deviceWidth: 700 });
-  // The Device panel's documented configuration range (devices spec §10.1).
+  // The Device panel's documented configuration range.
   assert.equal(rail.clampRightRailWidth(2000, null, "device"), 900);
   assert.equal(rail.clampRightRailWidth(100, null, "device"), 320);
   assert.partialDeepStrictEqual(await loadStoredRail('{"v":1,"open":"device","width":300,"deviceWidth":5000}'), {

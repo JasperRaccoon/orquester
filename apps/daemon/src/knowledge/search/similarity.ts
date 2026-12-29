@@ -1,12 +1,12 @@
 /**
- * Entry-to-entry similarity (retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md):
+ * Entry-to-entry similarity:
  *
- * - "Similar entries and possible duplicates (R5)" — {@link KnowledgeSimilarity.forEntry};
- * - "Near-duplicates on save (R6)" — {@link KnowledgeSimilarity.similarForSaved};
- * - "Similarity graph (R7)" — {@link KnowledgeSimilarity.graph}.
+ * - "Similar entries and possible duplicates " — {@link KnowledgeSimilarity.forEntry};
+ * - "Near-duplicates on save " — {@link KnowledgeSimilarity.similarForSaved};
+ * - "Similarity graph " — {@link KnowledgeSimilarity.graph}.
  *
- * Crossed with the concept graph (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md,
- * "Cross-graph derivations"): distinctive shared concepts, contradictions, cluster concepts and novelty.
+ * Crossed with the concept graph: distinctive shared
+ * concepts, contradictions, cluster concepts and novelty.
  *
  * Vectors are read only through the {@link KnowledgeVectorIndex} port (entry vectors are
  * L2-normalized means, so a dot product is the cosine). Every result is scoped: only entries the
@@ -40,7 +40,7 @@ import type { KnowledgeClusterLabelsPort } from "./cluster-labels.ts";
 import type { KnowledgeGraph } from "./graph.ts";
 import { NEAR_COPY_MIN_RESEMBLANCE, resemblance, shingles } from "./near-copy.ts";
 import { answeredElsewhereTest, conceptsByType, namesTopic } from "./same-question.ts";
-import { tokenize } from "./text.ts";
+import { oneLine, tokenize } from "./text.ts";
 import { type KnowledgeScope, entryInScope, visibleCollections } from "./visibility.ts";
 
 /** `similar` on an entry (all reasons together). */
@@ -55,7 +55,7 @@ const SHARED_CONCEPTS_NAMED = 3;
 const KNOWLEDGE_SAVE_SIMILAR_MAX = 3;
 /** Neighbours per node the spanning forest chooses from (at least `k`). */
 const TREE_CANDIDATES = 8;
-/** Work between two yields to the event loop while drawing the graph (spec: at most every 50 ms). */
+/** Work between two yields to the event loop while drawing the graph (at most every 50 ms). */
 const YIELD_EVERY_MS = 40;
 /** Similarity graphs kept (per scope, k, limit, index generation, graph revision and node set). */
 const GRAPH_CACHE_SIZE = 8;
@@ -69,11 +69,6 @@ const LATEST_SIZE = 32;
 const BACKGROUND_REDRAW_MS = 5 * 60_000;
 /** Background draws remembered for {@link BACKGROUND_REDRAW_MS} (the least recent go first). */
 const BACKGROUND_DRAWS_MAX = 256;
-/**
- * How the graph's clusters and labels are made; part of the cache key, so a daemon never serves a
- * graph drawn by an older rule. Bump it whenever clustering or labelling changes.
- */
-const GRAPH_ALGORITHM = "communities-v3";
 /**
  * The exponent on a cluster edge's rescaled similarity ({@link clusterWeight}): squaring widens
  * the gap between a close neighbour and a loose one, which the narrow cone of e5-style models
@@ -89,15 +84,10 @@ const CLUSTER_WEIGHT_POWER = 2;
 const CLUSTER_NEIGHBOURS = 4;
 /**
  * A community of more than max(`CLUSTER_SPLIT_MIN`, `CLUSTER_SPLIT_SHARE` of the drawn entries) is
- * found again over its own links, and split when less than `CLUSTER_SPLIT_MAX_ACROSS` of its link
- * weight runs between the parts found. Surveys (a synthesis, a map or audit note:
- * {@link isSurveyEntry}) are left out of the links and join a cluster after: close to every topic
- * they survey, they glued the topics together. Without them modularity still merges the research
- * notes, which share a style, into one community (126 real entries: teardowns, Instagram, SEO
- * content and landing pages as one of 39 with its surveys): its resolution limit, which a pass over
- * the community alone does not have. Its parts share 35% of its link weight (teardowns 9, SEO
- * content 9, growth 9 and 5 more); the 34 App Store rule notes' parts share 49%, one topic kept
- * whole. A global resolution above 1 split both, and the small groups of a small base too.
+ * found again over its own links (on the whole graph modularity's resolution limit merges topics),
+ * and split when less than `CLUSTER_SPLIT_MAX_ACROSS` of its link weight runs between the parts
+ * found. Measured on 126 real entries: the parts of merged topics share 35% of it, those of one
+ * topic 49%; a global resolution above 1 split both, and small groups too.
  */
 const CLUSTER_SPLIT_MIN = 12;
 const CLUSTER_SPLIT_SHARE = 0.2;
@@ -108,7 +98,7 @@ export const NON_TOPIC_CONCEPT_TYPES: ReadonlySet<string> = new Set(["person", "
 export const CLAIM_CONCEPT_TYPES: ReadonlySet<string> = new Set(["tactic", "rule", "guideline", "result", "metric"]);
 /**
  * A concept is distinctive when it is linked to at most max(`DISTINCTIVE_MIN_ENTRIES`,
- * `DISTINCTIVE_SHARE` of the visible entries) of them (phase 2 spec, "Hybrid similarity"): 126
+ * `DISTINCTIVE_SHARE` of the visible entries) of them: 126
  * entries → at most 3, 2,000 → at most 60. Two entries sharing one say more than two sharing "SEO".
  */
 const DISTINCTIVE_SHARE = 0.03;
@@ -160,7 +150,7 @@ function clusterWeight(similarity: number, minimum: number): number {
 }
 
 /** A label compared without case or spacing ("App Store" as a Channel and as a Platform are one). */
-const labelKey = (name: string): string => name.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+const labelKey = (name: string): string => oneLine(name.normalize("NFC").toLowerCase());
 
 export type KnowledgeSavedSimilar = NonNullable<KnowledgeSaveResult["similar"]>[number];
 /** A similarity cluster as entries name it (`KnowledgeNovelty.cluster`, `KnowledgeSaveResult.cluster`). */
@@ -250,7 +240,7 @@ export function dot(a: Float32Array, b: Float32Array): number {
 export const round = (value: number): number => Math.round(value * 1e4) / 1e4;
 
 /** The best `size` similarities offered, and their mean (an entry's usual closeness: the `r` of CSLS). */
-class TopSimilarities {
+export class TopSimilarities {
   private readonly best: number[] = [];
   constructor(private readonly size: number) {}
 
@@ -418,11 +408,11 @@ export class KnowledgeSimilarity {
   }
 
   // -------------------------------------------------------------------------
-  // R5: similar entries and possible duplicates
+  // Similar entries and possible duplicates
   // -------------------------------------------------------------------------
 
   /**
-   * The entry's `similar` and `possibleDuplicates` (spec R5): the union of its nearest entries by
+   * The entry's `similar` and `possibleDuplicates`: the union of its nearest entries by
    * meaning (cosine ≥ `good`, up to 8), the entries sharing concepts with it, the 2 most recent
    * by the same author or handle, and up to 3 entries that contradict it ({@link findContradictions},
    * always kept among the 8, even below `good`); one close in meaning alone, sharing no concept
@@ -491,7 +481,7 @@ export class KnowledgeSimilarity {
       for (const other of this.store.listMeta()) {
         if (other.id === id || !entryInScope(other, scope)) continue;
         if (handle && other.handle && normalizeAuthor(other.handle) === handle) same.push({ meta: other, value: other.handle.trim().replace(/^@+/, "") });
-        else if (author && other.author && normalizeAuthor(other.author) === author) same.push({ meta: other, value: other.author.replace(/\s+/g, " ").trim() });
+        else if (author && other.author && normalizeAuthor(other.author) === author) same.push({ meta: other, value: oneLine(other.author) });
       }
       same.sort((a, b) => newestFirst(a.meta, b.meta));
       for (const { meta: otherMeta, value } of same.slice(0, SAME_AUTHOR_MAX)) candidate(otherMeta).author = value;
@@ -600,7 +590,8 @@ export class KnowledgeSimilarity {
       possibleDuplicates: neighbours
         .filter((n) => n.similarity >= duplicate && this.nearCopy(id, n.meta.id))
         .slice(0, KNOWLEDGE_DUPLICATES_MAX)
-        .map((n) => toWire(candidates.get(n.meta.id)!)),
+        // Past the 8 nearest and no candidate otherwise: shown for its meaning.
+        .map((n) => toWire(candidates.get(n.meta.id) ?? { meta: n.meta, similarity: n.similarity, concepts: null, author: null, contradiction: null })),
       disagreements: disagreeing.slice(0, DISAGREEMENTS_MAX).map(({ found, meta: other, similarity }) => ({
         entry: this.summary(other, scope),
         similarity: Number.isFinite(similarity) ? round(similarity) : null,
@@ -657,7 +648,7 @@ export class KnowledgeSimilarity {
   }
 
   // -------------------------------------------------------------------------
-  // Novelty (phase 2 spec, "Novelty")
+  // Novelty
   // -------------------------------------------------------------------------
 
   /**
@@ -831,7 +822,7 @@ export class KnowledgeSimilarity {
   }
 
   // -------------------------------------------------------------------------
-  // R6: near-duplicates on save
+  // near-duplicates on save
   // -------------------------------------------------------------------------
 
   /**
@@ -875,11 +866,11 @@ export class KnowledgeSimilarity {
   }
 
   // -------------------------------------------------------------------------
-  // R7: the similarity graph
+  // The similarity graph
   // -------------------------------------------------------------------------
 
   /**
-   * The similarity layer (spec R7) over the entries `scope` lets through: the most recent `limit`
+   * The similarity layer over the entries `scope` lets through: the most recent `limit`
    * embedded ones as nodes; each node's top-`k` neighbours (cosine ≥ `minimum`) as edges, plus a
    * maximum spanning forest over each node's top-max(k, 8) neighbours (`tree: true`); clusters =
    * modularity communities ({@link communities}) over each non-survey node's top-4 non-survey
@@ -888,7 +879,7 @@ export class KnowledgeSimilarity {
    * first, labelled and given their concepts by {@link clusterLabels}.
    * Every edge carries the concepts its two entries share; two drawn entries that contradict each
    * other ({@link findContradictions}) are joined by an edge marked `contradicts` (added, not part
-   * of the forest, when they were not neighbours). Cached per algorithm, scope, k, index
+   * of the forest, when they were not neighbours). Cached per scope, k, index
    * generation, graph revision, pair checks and drawn entries (which `limit` decides); yields to the
    * event loop while it computes.
    */
@@ -905,7 +896,6 @@ export class KnowledgeSimilarity {
     const fingerprint = createHash("sha256");
     for (const meta of kept) fingerprint.update(`${meta.id}\u0000${meta.updatedAt}\u0000${meta.title}\u0001`);
     const key = JSON.stringify([
-      GRAPH_ALGORITHM,
       scopeKey(scope),
       k,
       vectors.index.modelId(),
@@ -1284,7 +1274,7 @@ function clusterLabels(
       if (!key) continue;
       const seen = names.get(key);
       if (seen) seen.refs.push(concept);
-      else names.set(key, { name: concept.name.replace(/\s+/g, " ").trim(), refs: [concept] });
+      else names.set(key, { name: oneLine(concept.name), refs: [concept] });
     }
     return names;
   });

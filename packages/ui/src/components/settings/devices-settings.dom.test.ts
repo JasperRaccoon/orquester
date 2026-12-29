@@ -5,13 +5,13 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import {
   DEFAULT_DEVICES_SETTINGS,
   DEVICES_PLUGIN_ID,
+  EPHEMERAL_VMS_PLUGIN_ID,
   MACHINES_CHANGED_EVENT,
   VPHONE_RESEARCH_LABEL,
   VPHONE_RESEARCH_NOTICE,
@@ -22,7 +22,10 @@ import {
   type MachineSummary,
   type PluginInfo
 } from "@orquester/api";
+import { offers, provider } from "../../lib/boxes/fixtures.test-helpers";
+import { fixtureHost } from "../devices-fleet/fixtures.test-helpers";
 import { applyMachinesEvent, resetMachines, type MachinesApi } from "../../lib/machines/store";
+import { buttonNamed, click, installDom, settle, typeInto } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -33,37 +36,19 @@ let resetDevices: typeof import("../../lib/devices/store").resetDevices;
 let devicesStore: typeof import("../../lib/devices/store").devicesStore;
 let useAppStore: typeof import("../../store/app").useAppStore;
 let takeBoxesSettingsFocus: typeof import("../../lib/boxes/hooks").takeBoxesSettingsFocus;
+let boxesStore: typeof import("../../lib/boxes/store").boxesStore;
+let resetBoxes: typeof import("../../lib/boxes/store").resetBoxes;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "FocusEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ DevicesSettings } = await import("./DevicesSettings"));
   ({ loadDevices, resetDevices, devicesStore } = await import("../../lib/devices/store"));
   ({ useAppStore } = await import("../../store/app"));
   ({ takeBoxesSettingsFocus } = await import("../../lib/boxes/hooks"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+  ({ boxesStore, resetBoxes } = await import("../../lib/boxes/store"));
 });
 
 const devicesPlugin = {
@@ -73,13 +58,8 @@ const devicesPlugin = {
   enabled: true
 } as unknown as PluginInfo;
 
-const localHost: DeviceHostSummary = {
-  id: "local",
-  kind: "local",
-  label: "This machine",
-  platforms: ["android"],
+const localHost = fixtureHost({
   status: "needs-setup",
-  statusDetail: null,
   readiness: {
     ready: false,
     checkedAt: "2026-10-27T10:00:00.000Z",
@@ -88,9 +68,8 @@ const localHost: DeviceHostSummary = {
       { id: "android-sdk", label: "Android SDK", state: "missing", detail: null, fixActionId: "install-sdk" },
       { id: "tool:agent-device", label: "agent-device", state: "ok", detail: "0.21.31" }
     ]
-  },
-  capacity: { used: 0, total: 4 }
-};
+  }
+});
 
 function settings(): DevicesSettingsValue {
   const value = structuredClone(DEFAULT_DEVICES_SETTINGS) as DevicesSettingsValue;
@@ -118,16 +97,17 @@ describe("DevicesSettings", () => {
     act(() => root.unmount());
     useAppStore.setState(initial, true);
     takeBoxesSettingsFocus();
+    resetBoxes();
     resetDevices();
     resetMachines();
   });
 
-  const show = async (hosts: DeviceHostSummary[] = [localHost], current: DevicesSettingsValue = settings(), machines: Partial<MachinesApi> = {}) => {
+  const show = async (hosts: DeviceHostSummary[] = [localHost], current: DevicesSettingsValue = settings(), extra: Partial<MachinesApi> & Record<string, unknown> = {}) => {
     const state: DevicesStateResponse = { enabled: true, hosts, leases: [], profiles: [], settings: current, setupJobs: [] };
     const api = {
       connection: { id: "test" },
       listMachines: async () => ({ machines: [], problems: [] }),
-      ...machines,
+      ...extra,
       devicesState: async () => state,
       updateDevicesSettings: async (patch: unknown) => {
         calls.push(["settings", patch]);
@@ -144,21 +124,10 @@ describe("DevicesSettings", () => {
   };
 
   const doc = () => dom.window.document;
-  const button = (text: string) => [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
   const type = async (input: HTMLInputElement, value: string) => {
-    await act(async () => {
-      input.focus();
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-    await act(async () => {
-      input.blur();
-    });
+    act(() => input.focus());
+    typeInto(input, value);
+    await act(async () => input.blur());
   };
 
   const mini: MachineSummary = {
@@ -213,10 +182,10 @@ describe("DevicesSettings", () => {
 
   it("starts scoped Android setup and renders progress, failure and completion", async () => {
     await show();
-    const all = button("Install all");
+    const all = buttonNamed("Install all");
     assert.ok(all, "Install all shows while something is missing");
     await click(all);
-    await click(button("Install")!);
+    await click(buttonNamed("Install"));
     assert.deepEqual(calls, [
       ["setup", ["android", {}]],
       ["setup", ["android", { actions: ["install-sdk"] }]]
@@ -256,10 +225,50 @@ describe("DevicesSettings", () => {
 
   it("without the box provider the Mac host controls point to Plugins", async () => {
     await show();
-    await click(button("Set up in Plugins")!);
+    await click(buttonNamed("Set up in Plugins"));
     assert.equal(useAppStore.getState().settingsSection, "plugins");
     const lifetime = doc().querySelector<HTMLInputElement>('input[aria-label="Lifetime in minutes"]')!;
     assert.equal(lifetime.disabled, true);
+  });
+
+  it("a cleared Mac host size shows the size that stays in force", async () => {
+    await show();
+    // A connected provider whose size list does not load.
+    await act(async () => {
+      boxesStore.setState({ providers: [{ id: "blacksmith", label: "Blacksmith", status: "connected" }] } as never);
+      useAppStore.setState({ plugins: [devicesPlugin, { ...devicesPlugin, id: EPHEMERAL_VMS_PLUGIN_ID }] });
+    });
+    const size = doc().querySelector<HTMLInputElement>('input[aria-label="Mac host size"]')!;
+    const stored = size.value;
+    assert.notEqual(stored, "");
+    await type(size, "");
+    assert.equal(size.value, stored);
+    assert.deepEqual(calls, []);
+  });
+
+  it("keeps the Mac host sizes when an offers read left behind ends after them", async () => {
+    const on = (id: string) => {
+      const value = settings();
+      value.ios.provider = id;
+      return value;
+    };
+    await show([localHost], on("blacksmith"), {
+      getBoxOffers: async (id: string) => {
+        if (id !== "blacksmith") await new Promise(() => undefined);
+        return offers({ provider: "blacksmith", kind: "macos", sizes: [{ ...offers().sizes[0]!, id: settings().ios.size, hourlyUsd: 4.8 }] });
+      }
+    });
+    await act(async () => {
+      boxesStore.setState({ providers: [provider({ id: "blacksmith", status: "connected" }), provider({ id: "vultr", status: "connected" })] });
+      useAppStore.setState({ plugins: [devicesPlugin, { ...devicesPlugin, id: EPHEMERAL_VMS_PLUGIN_ID }] });
+    });
+    await settle();
+    assert.match(doc().body.textContent ?? "", /\$4\.80/);
+    await act(async () => devicesStore.setState({ settings: on("vultr") }));
+    // Answered from the cache, before the abandoned read rejects.
+    await act(async () => devicesStore.setState({ settings: on("blacksmith") }));
+    await settle();
+    assert.match(doc().body.textContent ?? "", /\$4\.80/);
   });
 
   const ownMac: DeviceHostSummary = {
@@ -303,7 +312,7 @@ describe("DevicesSettings", () => {
     await show();
     const toggle = [...doc().querySelectorAll("button")].find((b) => b.textContent?.includes("Fleet (preview)"))!;
     await click(toggle);
-    await click(button("Pool only")!);
+    await click(buttonNamed("Pool only"));
     assert.deepEqual(calls, [["settings", { pool: { placement: "pool-only" } }]]);
     // The Android (Linux) hosts' own time limit, apart from the Mac hosts' Lifetime.
     const lifetime = doc().querySelector<HTMLInputElement>('input[aria-label="Android host lifetime in minutes"]')!;

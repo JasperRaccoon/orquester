@@ -1,4 +1,4 @@
-// Automated workflows — the git trigger poller (spec §6.2).
+// Automated workflows — the git trigger poller.
 //
 // ONE poller per repo key (`repoKeyOf(url)` + account), shared by every trigger watching that repo.
 // A poller runs up to three channels, each only while a trigger needs it:
@@ -18,10 +18,11 @@
 // A failed poll fires nothing: the channel backs off exponentially (to 15 min, or longer when the
 // provider said `retryAfterMs`), and every affected cursor shows `lastError` + `failures`.
 
+import { headChars, repoDisplayName } from "@orquester/api";
 import type { GitTriggerCursor, GitTriggerEvent, WorkflowStateFile } from "@orquester/config";
 import type { Clock, FireRequest, TriggerHost, WorkflowLogger } from "../contracts.ts";
 import type { WorkflowStateStore } from "../state-store.ts";
-import { isFullSha, parseRemoteUrl, redactUrlUserinfo, repoDisplayName, repoKeyOf, stripUrlCredentials, type LsRemoteResult } from "../git-remote/index.ts";
+import { isFullSha, parseRemoteUrl, redactUrlUserinfo, repoKeyOf, stripUrlCredentials, type LsRemoteResult } from "../git-remote/index.ts";
 import type { ConditionalListOptions, ConditionalPage, PullRequestInfo, ReleaseInfo } from "../../providers/types.ts";
 import { MAX_RETRY_AFTER_MS } from "../../providers/types.ts";
 import {
@@ -34,6 +35,7 @@ import {
   eventKeyOf,
   MAX_FIRES_PER_POLL,
   pushFired,
+  rebaselinedSeen,
   type RepoInfo,
   sameSha
 } from "./git-events.ts";
@@ -73,7 +75,6 @@ export interface GitPollerDeps {
 }
 
 export interface GitTriggerState {
-  repo: RepoInfo | null;
   baselined: boolean;
   lastPollAt: string | null;
   lastError: string | null;
@@ -170,7 +171,7 @@ function describePollError(error: unknown): string {
       return "timed out";
     default: {
       const flat = redactUrlUserinfo(message).replace(/\s+/g, " ").trim();
-      return flat.length > 300 ? `${flat.slice(0, 299)}…` : flat || "poll failed";
+      return flat.length > 300 ? `${headChars(flat, 299)}…` : flat || "poll failed";
     }
   }
 }
@@ -180,7 +181,7 @@ function freshCursor(pollerKey: string, eventKey: string, previous?: GitTriggerC
     repoKey: pollerKey,
     eventKey,
     baselined: false,
-    seen: {},
+    seen: rebaselinedSeen(previous?.seen ?? {}),
     // Dedup keys outlive a re-baseline: a key already fired is never fired again.
     fired: previous?.fired ?? [],
     lastPollAt: null,
@@ -195,8 +196,6 @@ export function createGitPoller(deps: GitPollerDeps): GitPoller {
   const pollers = new Map<string, RepoPoller>();
   /** Trigger key → why its repository could not be resolved. */
   const unresolved = new Map<string, string>();
-  /** Trigger key → the repo it watches (for triggerState). */
-  const repoOfTrigger = new Map<string, RepoInfo>();
   /** Read-only view of the state (the store's own object, set in every update made here). */
   let view: WorkflowStateFile = state.get();
   let chain: Promise<void> = Promise.resolve();
@@ -248,7 +247,6 @@ export function createGitPoller(deps: GitPollerDeps): GitPoller {
     const entries: TriggerEntry[] = [];
     const wanted = new Map<string, { url: string; accountId: string | null; entries: TriggerEntry[] }>();
     unresolved.clear();
-    repoOfTrigger.clear();
     live.forEach(({ workflow, node }, index) => {
       const key = gitCursorKey(workflow.id, node.id);
       liveKeys.add(key);
@@ -280,7 +278,6 @@ export function createGitPoller(deps: GitPollerDeps): GitPoller {
         channel: channelOf(event)
       };
       entries.push(entry);
-      repoOfTrigger.set(key, { url, name: repoDisplayName(url) });
       const group = wanted.get(pollerKey) ?? { url, accountId: target.accountId, entries: [] };
       group.entries.push(entry);
       wanted.set(pollerKey, group);
@@ -664,7 +661,6 @@ export function createGitPoller(deps: GitPollerDeps): GitPoller {
       const problem = unresolved.get(key);
       if (!cursor && problem === undefined) return null;
       return {
-        repo: repoOfTrigger.get(key) ?? null,
         baselined: cursor?.baselined ?? false,
         lastPollAt: cursor?.lastPollAt ?? null,
         lastError: problem ?? cursor?.lastError ?? null,

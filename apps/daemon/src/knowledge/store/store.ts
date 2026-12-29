@@ -8,6 +8,7 @@ import {
   KNOWLEDGE_SAVE_MAX_ENTRIES,
   knowledgeCitation,
   knowledgeMergeKeep,
+  oneLine,
   type CreateKnowledgeCollectionRequest,
   type KnowledgeCollection,
   type KnowledgeColor,
@@ -21,10 +22,10 @@ import {
   type UpdateKnowledgeCollectionRequest,
   type UpdateKnowledgeEntryRequest
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   type KnowledgeCollectionsFile,
   isKnowledgeColorKey,
-  isKnowledgeEntryId,
   knowledgeCollectionsPath,
   knowledgeEntriesDir,
   knowledgeMykgInputDir,
@@ -33,10 +34,11 @@ import {
   serializeKnowledgeCollectionsFile,
   KNOWLEDGE_ENTRY_LINK_CONTEXT_KEY
 } from "@orquester/config";
+import { asRecord } from "@orquester/config/json";
 import type { KnowledgeEntryChange, KnowledgeStorePort } from "../ports.ts";
 import { parseEntryFile, renderMykgInput, serializeEntryFile } from "./entry-file.ts";
-import { KnowledgeError, type KnowledgeLogger } from "./errors.ts";
-import { isTempName, readTextOrNull, removeIfExists, writeFileAtomic } from "./fs.ts";
+import { KnowledgeError, type KnowledgeLogger, notifyListeners } from "./errors.ts";
+import { isTempName, jsonOrUndefined, readTextOrNull, removeIfExists, writeFileAtomic } from "./fs.ts";
 import { newKnowledgeCollectionId, newKnowledgeEntryId } from "./ids.ts";
 import {
   NEAR_DUPLICATE_JACCARD,
@@ -115,17 +117,12 @@ function frozenMeta(meta: KnowledgeEntryMeta): KnowledgeEntryMeta {
   return Object.freeze({ ...meta, savedFrom: Object.freeze({ ...meta.savedFrom }), collections: Object.freeze([...meta.collections]) as string[] });
 }
 
-/** A copy without `key` (`fromEntries`: a key such as `__proto__` stays an own key). */
-function withoutKey(record: Record<string, unknown>, key: string): Record<string, unknown> {
-  return Object.prototype.hasOwnProperty.call(record, key) ? Object.fromEntries(Object.entries(record).filter(([k]) => k !== key)) : record;
-}
-
 function sha(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
 /**
- * The knowledge base's durable record (spec "Storage"): `entries/<id>.md` (frontmatter + verbatim
+ * The knowledge base's durable record: `entries/<id>.md` (frontmatter + verbatim
  * body), `collections.json`, and the generated myKG input mirror `mykg/input/<id>.md`.
  *
  * - Every mutation runs on one serialized chain and validates everything before writing anything.
@@ -190,18 +187,11 @@ export class KnowledgeStore implements KnowledgeStorePort {
   }
 
   async getEntry(id: string): Promise<KnowledgeEntry | null> {
-    const stored = this.entries.get(id);
-    if (!stored) return null;
-    const text = await readTextOrNull(this.entryPath(id));
-    if (text === null) return null;
-    try {
-      const parsed = parseEntryFile(text, id);
-      // Memory is the truth for metadata (it changes only after a write landed).
-      return { ...this.entries.get(id)!.meta, body: parsed.body };
-    } catch (error) {
-      this.logger.warn(`knowledge: entry ${id} became unreadable (${(error as Error).message})`);
-      return null;
-    }
+    if (!this.entries.has(id)) return null;
+    const body = await this.readBody(id);
+    // Memory is the truth for metadata (it changes only after a write landed).
+    const meta = this.getMeta(id);
+    return body !== null && meta ? { ...meta, body } : null;
   }
 
   async setLinkState(ids: readonly string[], state: KnowledgeLinkState): Promise<void> {
@@ -222,13 +212,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
       });
     } finally {
       if (changed.length > 0) {
-        for (const listener of this.linkStateListeners) {
-          try {
-            listener(changed);
-          } catch (error) {
-            this.logger.error(`knowledge: a link-state listener failed (${(error as Error).message})`);
-          }
-        }
+        notifyListeners(this.linkStateListeners, [changed], (error) => this.logger.error(`knowledge: a link-state listener failed (${(error as Error).message})`));
       }
     }
   }
@@ -239,7 +223,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
   }
 
   /**
-   * The frontmatter's `linkContext` (phase 2 spec, "Context version"), kept with the entry's extra
+   * The frontmatter's `linkContext`, kept with the entry's extra
    * keys so every later rewrite carries it. No change event: nothing needs re-linking or re-indexing.
    */
   async setLinkContext(ids: readonly string[], version: number): Promise<void> {
@@ -292,7 +276,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
   resolveCollection(ref: string): KnowledgeCollection | null {
     const byId = this.getCollection(ref.trim());
     if (byId) return byId;
-    const key = ref.replace(/\s+/g, " ").trim().toLowerCase();
+    const key = oneLine(ref).toLowerCase();
     const record = this.collectionsFile.collections.find((c) => c.name.toLowerCase() === key);
     return record ? toCollection(record) : null;
   }
@@ -412,7 +396,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
         created.push(toCollection(record));
       }
       const resolve = (ref: string): string | null => {
-        const key = ref.replace(/\s+/g, " ").trim();
+        const key = oneLine(ref);
         const record =
           plannedRecords.find((c) => c.id === key) ?? plannedRecords.find((c) => c.name.toLowerCase() === key.toLowerCase());
         return record?.id ?? null;
@@ -437,7 +421,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
           if (!id) {
             throw new KnowledgeError(
               "KNOWLEDGE_UNKNOWN_COLLECTION",
-              `${where}: no collection "${ref.slice(0, 80)}". ${this.validNamesHint(plannedRecords)} To make a new one, pass it in newCollections with a description.`
+              `${where}: no collection "${headChars(ref, 80)}". ${this.validNamesHint(plannedRecords)} To make a new one, pass it in newCollections with a description.`
             );
           }
           if (!collections.includes(id)) collections.push(id);
@@ -600,7 +584,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
         if (!collection) {
           throw new KnowledgeError(
             "KNOWLEDGE_UNKNOWN_COLLECTION",
-            `No collection "${ref.slice(0, 80)}". ${this.validNamesHint(this.collectionsFile.collections)}`
+            `No collection "${headChars(ref, 80)}". ${this.validNamesHint(this.collectionsFile.collections)}`
           );
         }
         if (!collections.includes(collection.id)) collections.push(collection.id);
@@ -637,15 +621,22 @@ export class KnowledgeStore implements KnowledgeStorePort {
     });
     // An edit is linked again: the linking-context version it was linked with no longer holds (the
     // run that links it records its own, `setLinkContext`).
-    const extra = edited ? withoutKey(stored.extra, KNOWLEDGE_ENTRY_LINK_CONTEXT_KEY) : stored.extra;
-    await writeFileAtomic(this.entryPath(id), serializeEntryFile(meta, extra, body));
+    const { [KNOWLEDGE_ENTRY_LINK_CONTEXT_KEY]: _linkContext, ...unlinked } = stored.extra;
+    const extra = edited ? unlinked : stored.extra;
+    // The mirror first: when either write fails the entry is as it was, and the same edit can be sent again.
+    if (edited) await this.writeMirror(meta, body);
+    try {
+      await writeFileAtomic(this.entryPath(id), serializeEntryFile(meta, extra, body));
+    } catch (error) {
+      if (edited) await this.writeMirror(before, currentBody).catch(() => undefined);
+      throw error;
+    }
     const shingles = body === currentBody ? null : knowledgeShingles(body);
     const urlKey = meta.url ? normalizeKnowledgeUrl(meta.url) : null;
     this.unindex(id, before.contentHash, stored.urlKey);
     this.entries.set(id, { meta, extra, signature: shingles ? knowledgeTextSignature(shingles) : stored.signature, urlKey });
     this.index(id, meta.contentHash, urlKey);
     this.metaCache = null;
-    if (edited) await this.writeMirror(meta, body);
     this.emit({ kind: edited ? "edited" : "relabelled", entryIds: [id] });
     return { ...meta, body };
   }
@@ -658,9 +649,16 @@ export class KnowledgeStore implements KnowledgeStorePort {
   private async removeEntry(id: string): Promise<void> {
     const stored = this.entries.get(id);
     if (!stored) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such entry.");
-    await removeIfExists(this.entryPath(id));
+    // The mirror first: when either file stays the entry is as it was, and the same delete can be sent again.
     await removeIfExists(this.mirrorPath(id));
     this.mirrorDigest.delete(id);
+    try {
+      await removeIfExists(this.entryPath(id));
+    } catch (error) {
+      const body = await this.readBody(id).catch(() => null);
+      if (body !== null) await this.writeMirror(stored.meta, body).catch(() => undefined);
+      throw error;
+    }
     this.unindex(id, stored.meta.contentHash, stored.urlKey);
     this.entries.delete(id);
     this.metaCache = null;
@@ -681,11 +679,11 @@ export class KnowledgeStore implements KnowledgeStorePort {
         throw new KnowledgeError("KNOWLEDGE_INVALID", `A merge takes 2 to ${KNOWLEDGE_MERGE_MAX_ENTRIES} entry ids.`);
       }
       const repeated = ids.find((id, i) => ids.indexOf(id) !== i);
-      if (repeated !== undefined) throw new KnowledgeError("KNOWLEDGE_INVALID", `Entry ${repeated.slice(0, 80)} is named twice.`);
+      if (repeated !== undefined) throw new KnowledgeError("KNOWLEDGE_INVALID", `Entry ${headChars(repeated, 80)} is named twice.`);
       if (request.keep !== undefined && !ids.includes(request.keep)) throw new KnowledgeError("KNOWLEDGE_INVALID", "keep must be one of the ids merged.");
       const metas = ids.map((id) => {
         const meta = this.entries.get(id)?.meta;
-        if (!meta) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No such entry: ${id.slice(0, 80)}.`);
+        if (!meta) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No such entry: ${headChars(id, 80)}.`);
         return meta;
       });
       const kept = request.keep !== undefined ? metas[ids.indexOf(request.keep)]! : knowledgeMergeKeep(metas)!;
@@ -755,13 +753,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
   }
 
   private emit(change: KnowledgeEntryChange): void {
-    for (const listener of this.listeners) {
-      try {
-        listener(change);
-      } catch (error) {
-        this.logger.error(`knowledge: a store listener failed (${(error as Error).message})`);
-      }
-    }
+    notifyListeners(this.listeners, [change], (error) => this.logger.error(`knowledge: a store listener failed (${(error as Error).message})`));
   }
 
   private entryPath(id: string): string {
@@ -888,7 +880,6 @@ export class KnowledgeStore implements KnowledgeStorePort {
       const match = MIRROR_FILE.exec(name);
       if (!match) continue;
       const id = match[1]!;
-      if (!isKnowledgeEntryId(id)) continue;
       let text: string;
       try {
         text = await readFile(join(this.entriesDir, name), "utf8");
@@ -927,27 +918,16 @@ export class KnowledgeStore implements KnowledgeStorePort {
   }
 
   private async reconcileMirror(meta: KnowledgeEntryMeta, body: string): Promise<void> {
-    const content = renderMykgInput(meta, body);
-    const digest = sha(content);
     const existing = await readTextOrNull(this.mirrorPath(meta.id));
-    if (existing === content) {
-      this.mirrorDigest.set(meta.id, digest);
-      return;
-    }
-    await writeFileAtomic(this.mirrorPath(meta.id), content, 0o644);
-    this.mirrorDigest.set(meta.id, digest);
+    if (existing !== null) this.mirrorDigest.set(meta.id, sha(existing));
+    await this.writeMirror(meta, body);
   }
 
   private async loadCollections(): Promise<void> {
     const text = await readTextOrNull(this.collectionsPath);
     if (text === null) return;
-    let raw: unknown;
-    try {
-      raw = JSON.parse(text);
-    } catch {
-      raw = undefined;
-    }
-    const version = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as { version?: unknown }).version : undefined;
+    const raw = jsonOrUndefined(text);
+    const version = asRecord(raw)?.version;
     if (typeof version === "number" && version > 1) {
       // Not damage: a newer build's format. Moving it aside would let the next write replace it.
       this.collectionsReadOnly = `collections.json was written by a newer version of Orquester (version ${version}); collections can't be changed until Orquester is updated.`;

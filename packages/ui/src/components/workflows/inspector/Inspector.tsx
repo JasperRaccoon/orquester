@@ -1,5 +1,5 @@
 /**
- * The block inspector (workflows spec §7.2): the selected block's name (a
+ * The block inspector: the selected block's name (a
  * rename rewrites every `{{nodes.Old…}}` reference) and what it is — its
  * type, a one-line summary of its settings, and (behind the (i)) the full
  * description, its output and how to reference it —, its problems in a
@@ -24,6 +24,7 @@ import {
 
 import { useMediaQuery } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
+import { isComposingKey } from "../../../lib/ime";
 import { blockAgent, blockTitle, nodeSummary, type NodeSummaryContext } from "../../../lib/workflows/catalog-ui";
 import type { WorkflowEditor } from "../../../lib/workflows/editor-store";
 import { completionScopeFor } from "../../../lib/workflows/inspector-autocomplete";
@@ -330,16 +331,18 @@ const NameField: React.FC<{ editor: WorkflowEditor; node: WorkflowNode; workflow
           commit();
         }}
         onKeyDown={(event) => {
+          if (isComposingKey(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
-            commit();
+            // Leaving the field commits.
             (event.target as HTMLInputElement).blur();
           } else if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
             setText(node.name);
             setError(null);
-            (event.target as HTMLInputElement).blur();
+            // Leaving the field commits its text: only once the old name is drawn.
+            requestAnimationFrame(() => (event.target as HTMLInputElement).blur());
           }
         }}
         className={cn(

@@ -1,6 +1,6 @@
 /**
  * Agent host — replaying an OpenCode conversation that this host never saw
- * (E6, `AgentAdapter.projectHistory`).
+ * (`AgentAdapter.projectHistory`).
  *
  * A thread adopted from a `ses_…` the daemon did not drive has no
  * `events.ndjson` behind it: the transcript lives only in OpenCode's own
@@ -10,8 +10,7 @@
  * through one path.
  *
  * **Pure and synchronous.** No HTTP, no clock, no ids beyond the ones the
- * caller supplies, which is what lets `history.test.ts` drive it straight from
- * the committed capture.
+ * caller supplies.
  *
  * Three things it deliberately does NOT do:
  * - **No usage.** Every replayed turn carries
@@ -30,28 +29,17 @@ import type {
   CanonicalItemType,
   RuntimeEvent,
   RuntimeEventBase,
-  RuntimeEventRawSource,
   RuntimeItemStatus,
   ThreadSnapshot,
   TurnTokenUsage
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { stripAttachmentPathLines } from "../attachment-lines.ts";
 import { stripForkHandoff } from "../../orchestration/fork.ts";
 import { isHostRestartPrompt } from "../../orchestration/pending-wake.ts";
-import { toToolLifecycleItemType } from "./normalize.ts";
-import { isRecord, type OpenCodeMessageInfo, type OpenCodePart } from "./protocol.ts";
-
-/**
- * The `raw.source` every replayed event carries, so a consumer can tell a
- * reconstructed row from one this host actually observed.
- *
- * Taken from the shared `HISTORICAL_RAW_SOURCE` (§4.2) rather than spelled
- * again here: the host tests that literal to decide what must not raise
- * attention, fire a push or move a live turn, so a second spelling would
- * silently make every replayed row look live.
- */
-const OPENCODE_HISTORY_SOURCE: RuntimeEventRawSource = HISTORICAL_RAW_SOURCE;
+import { isoFromEpochMs, toToolLifecycleItemType } from "./normalize.ts";
+import { readablePart, type OpenCodeMessageInfo, type OpenCodePart } from "./protocol.ts";
 
 /** Replayed turns produce no usable per-turn usage — see the module header. */
 const UNAVAILABLE_USAGE: TurnTokenUsage = {
@@ -80,14 +68,6 @@ function isPart(value: unknown): value is OpenCodePart {
   );
 }
 
-function isoFromEpochMs(value: unknown): string | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return undefined;
-  }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-}
-
 /** The best timestamp a message carries: when it completed, else when created. */
 function messageTime(info: OpenCodeMessageInfo): string | undefined {
   return isoFromEpochMs(info.time?.completed) ?? isoFromEpochMs(info.time?.created);
@@ -109,7 +89,7 @@ function partTime(part: OpenCodePart): string | undefined {
 /**
  * `ThreadSnapshot` → the events a live turn would have produced.
  *
- * `items` is `unknown[]` by contract (§4.1, "opaque provider items"), so this
+ * `items` is `unknown[]` by contract, so this
  * is the only place that knows the snapshot's OpenCode shape:
  * `[userInfo?, assistantInfo, ...parts]`, which is what `readThread` packs.
  */
@@ -147,9 +127,9 @@ export function projectOpenCodeHistory(
       threadId: snapshot.threadId,
       createdAt: input.createdAt ?? startedAt,
       turnId: turn.id,
-      ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
+      ...(typeof input.itemId === "string" ? { itemId: input.itemId } : {}),
       providerRefs: { providerTurnId: turn.id },
-      raw: { source: OPENCODE_HISTORY_SOURCE, payload: input.payload }
+      raw: { source: HISTORICAL_RAW_SOURCE, payload: input.payload }
     });
 
     events.push({
@@ -255,13 +235,14 @@ function projectPart(
   }
 
   if (part.type === "tool") {
-    const tool = part as Extract<OpenCodePart, { type: "tool" }>;
+    const sent = part as Extract<OpenCodePart, { type: "tool" }>;
+    const tool = readablePart({ ...sent }) as Extract<OpenCodePart, { type: "tool" }>;
     const itemType = toToolLifecycleItemType(tool.tool);
     const status: RuntimeItemStatus = tool.state?.status === "error" ? "failed" : "completed";
     const detail = tool.state?.status === "error" ? tool.state.error : tool.state?.output;
     const command = tool.state?.input?.command;
     return {
-      ...base({ itemId: tool.callID, createdAt: partTime(part), payload: part }),
+      ...base({ itemId: sent.callID, createdAt: partTime(part), payload: part }),
       type: "item.completed",
       payload: {
         itemType,
@@ -270,11 +251,11 @@ function projectPart(
         ...(typeof detail === "string" && detail.length > 0 ? { detail } : {}),
         data: {
           tool: tool.tool,
-          // The stable handle across a call's lifecycle (§5.1).
-          toolUseId: tool.callID,
-          state: tool.state,
+          // The stable handle across a call's lifecycle.
+          ...(typeof sent.callID === "string" ? { toolUseId: sent.callID } : {}),
+          state: sent.state,
           ...(typeof command === "string" ? { command } : {}),
-          ...(itemType === "file_change" ? { input: tool.state?.input } : {})
+          ...(itemType === "file_change" ? { input: sent.state?.input } : {})
         }
       }
     };

@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/workflows/gates/state.ts
 //!
-//! Gates (spec 2026-11-10 §6): the pure rules. A gate's record (`WorkflowGateState`, kept in `PersistedRun.gates`) is the authority for
+//! Gates: the pure rules. A gate's record (`WorkflowGateState`, kept in `PersistedRun.gates`) is the authority for
 //! its phase, deadlines, escalation and decision; the gate block's [`GateWait`] mirrors the phase fields and carries the executor's own
 //! resume state (the reviewer agent's, the launcher message's).
 //!
-//! Phases (§6.1): an agent or launcher decider has an AGENT phase bounded by `decider.maxMinutes`; the PERSON phase (decider human, or
+//! Phases: an agent or launcher decider has an AGENT phase bounded by `decider.maxMinutes`; the PERSON phase (decider human, or
 //! after escalation) is bounded by `timeout.minutes` counted from its start, else by the 7-day maximum. `timeout` never applies to the
 //! agent phase.
 use indexmap::IndexMap;
@@ -104,14 +104,14 @@ pub fn extras_of(waiting_on: Option<&WaitingOn>) -> GateExtras {
     }
 }
 
-/// A loop-limit gate's wait (§7.2) and its `loopLimit`: the engine's own, never a block executor's. `None` for any other wait (TS's
+/// A loop-limit gate's wait and its `loopLimit`: the engine's own, never a block executor's. `None` for any other wait (TS's
 /// type guard).
 pub fn is_loop_limit_wait(waiting_on: Option<&WaitingOn>) -> Option<(&GateWaitingOn, &GateWaitLoopLimit)> {
     let wait = waiting_on?.as_gate()?;
     Some((wait, wait.loop_limit.as_ref()?))
 }
 
-/// The gate's output (§6.2). Call it only on a decided gate.
+/// The gate's output. Call it only on a decided gate.
 pub fn gate_output(gate: &WorkflowGateState) -> WorkflowGateOutput {
     WorkflowGateOutput { decision: gate.decision.clone().unwrap_or_default(), escalated: gate.escalated }
 }
@@ -127,7 +127,7 @@ pub struct GateCounts {
 /// Counts the waiting gates of a run (`run.gates.as_ref()`).
 pub fn own_gate_counts(gates: Option<&IndexMap<String, WorkflowGateState>>) -> GateCounts {
     let mut counts = GateCounts::default();
-    for gate in gates.into_iter().flat_map(IndexMap::values).filter(|gate| is_waiting(gate)) {
+    for gate in gates.into_iter().flat_map(IndexMap::values).filter(|gate| is_gate_waiting(gate)) {
         counts.pending += 1;
         if gate.phase == WorkflowGatePhase::Person && gate.test != Some(true) {
             counts.person += 1;
@@ -136,18 +136,13 @@ pub fn own_gate_counts(gates: Option<&IndexMap<String, WorkflowGateState>>) -> G
     counts
 }
 
-/// Neither decided, cancelled nor expired.
-pub fn is_waiting(gate: &WorkflowGateState) -> bool {
-    is_gate_waiting(gate)
-}
-
 // Deciding (the route and the MCP)
 
 /// A refusal of a decide call: the route maps it onto its wire code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GateRefusal {
     pub status_code: i64,
-    /// `GateNotFound`, `GateNotDecider`, `InvalidRequest`, `RunNotActive` or `EngineUnavailable`.
+    /// `GateNotFound`, `GateNotDecider`, `InvalidRequest`, `RunNotActive`, `EngineUnavailable` or `WorkflowsUnavailable`.
     pub code: WorkflowErrorCode,
     pub message: String,
 }
@@ -193,7 +188,7 @@ impl GateActor {
     }
 }
 
-/// The principal's standing on this gate (§6.3): an in-chat agent is the assigned decider only when the gate's record names its chat (the
+/// The principal's standing on this gate: an in-chat agent is the assigned decider only when the gate's record names its chat (the
 /// reviewer agent's session, or the launcher's thread) and the gate is still in its agent phase; every other agent is refused
 /// ([`GateRefusal`]). The person (the GUI, a direct REST client, an external MCP client) may always decide.
 pub fn actor_for(gate: &WorkflowGateState, principal: &CallerPrincipal) -> Result<GateActor> {
@@ -215,7 +210,7 @@ pub fn actor_for(gate: &WorkflowGateState, principal: &CallerPrincipal) -> Resul
     if gate.decider.session_id.as_ref() != Some(&agent.thread_id) {
         return refuse(GATE_NOT_DECIDER_MESSAGE);
     }
-    if gate.phase != WorkflowGatePhase::Agent && is_waiting(gate) {
+    if gate.phase != WorkflowGatePhase::Agent && is_gate_waiting(gate) {
         return refuse("This gate was handed to the person (escalated): only they may decide it now. End your turn.");
     }
     let session_id = Some(agent.thread_id.clone());

@@ -16,14 +16,7 @@ const MOBILE_DEFAULT = 11;
 
 /** Round to an integer px and clamp into [MIN, MAX]. */
 export function clampTerminalFontSize(size: number): number {
-  const rounded = Math.round(size);
-  if (rounded < TERMINAL_FONT_MIN) {
-    return TERMINAL_FONT_MIN;
-  }
-  if (rounded > TERMINAL_FONT_MAX) {
-    return TERMINAL_FONT_MAX;
-  }
-  return rounded;
+  return Math.min(TERMINAL_FONT_MAX, Math.max(TERMINAL_FONT_MIN, Math.round(size)));
 }
 
 /**

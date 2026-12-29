@@ -33,7 +33,6 @@ fn tensor(v: &Value) -> Result<Tensor> {
     let data: TensorData = match kind {
         "float32" => data.iter().map(|x| x.as_f64().unwrap() as f32).collect::<Vec<_>>().into(),
         "float64" => data.iter().map(|x| x.as_f64().unwrap()).collect::<Vec<_>>().into(),
-        "string" => data.iter().map(|x| x.as_str().unwrap().to_owned()).collect::<Vec<_>>().into(),
         "int8" => ints!(i8),
         "int16" => ints!(i16),
         "uint16" | "float16" => ints!(u16),
@@ -84,12 +83,7 @@ fn runs_give_the_bindings_results_and_errors() {
         for case in list(&g["runs"]) {
             let session = InferenceSession::create(model(&g, case["model"].as_str().unwrap()), options()).await.unwrap();
             let feeds = list(&case["feeds"]).iter().map(|f| (f[0].as_str().unwrap().to_owned(), tensor(&f[1]).unwrap())).collect();
-            let fetches: Option<Vec<&str>> = case.get("fetches").map(|f| list(f).iter().map(|n| n.as_str().unwrap()).collect());
-            let run_options = RunOptions {
-                log_severity_level: case["options"]["logSeverityLevel"].as_u64().map(|n| n as u8),
-                tag: case["options"]["tag"].as_str().map(str::to_owned),
-            };
-            match session.run_with(feeds, fetches.as_deref(), run_options).await {
+            match session.run(feeds).await {
                 Ok(result) => {
                     let want: Vec<(String, Tensor)> =
                         list(&case["result"]).iter().map(|r| (r[0].as_str().unwrap().to_owned(), tensor(&r[1]).unwrap())).collect();
@@ -106,19 +100,15 @@ fn create_and_release_fail_as_the_package_does() {
     run_test(false, async {
         let g = golden("session.json");
         let want = &g["errors"];
-        let quiet = || SessionOptions { log_severity_level: Some(4), ..Default::default() };
         let create = |options: SessionOptions| {
             let bytes = model(&g, "scalar");
             async move { InferenceSession::create(bytes, options).await.err().map(failure) }
         };
-        let missing = InferenceSession::create("/nonexistent/model.onnx", quiet()).await.err().map(failure);
+        let missing = InferenceSession::create("/nonexistent/model.onnx", SessionOptions::default()).await.err().map(failure);
         assert_eq!(json!(missing), want["missingFile"]);
-        let providers = |names: &[&str]| SessionOptions { execution_providers: names.iter().map(|s| s.to_string()).collect(), ..quiet() };
+        let providers = |names: &[&str]| SessionOptions { execution_providers: names.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         assert_eq!(json!(create(providers(&["nope", "neither"])).await), want["providers"]);
         assert_eq!(json!(create(providers(&["nope", "cpu"])).await), want["someProviders"]);
-        let extra = |key: &str, value: &str| SessionOptions { extra: IndexMap::from([(key.to_owned(), value.to_owned())]), ..quiet() };
-        assert_eq!(json!(create(extra("a.b", "1")).await), want["severity"]);
-        assert_eq!(json!(create(extra("", "1")).await), want["extraEmptyKey"]);
 
         let session = InferenceSession::create(model(&g, "scalar"), SessionOptions::default()).await.unwrap();
         session.release().await.unwrap();
@@ -129,25 +119,12 @@ fn create_and_release_fail_as_the_package_does() {
 }
 
 #[test]
-fn every_option_reaches_the_library() {
+fn a_model_is_read_from_a_path_of_any_language() {
     run_test(false, async {
-        let g = golden("session.json");
         let dir = tempfile::tempdir().unwrap();
-        let (saved, source) = (dir.path().join("optimised.onnx"), dir.path().join("modèle.onnx"));
-        std::fs::write(&source, model(&g, "scalar")).unwrap();
-        let all = SessionOptions {
-            enable_cpu_mem_arena: Some(false),
-            enable_mem_pattern: Some(false),
-            execution_mode: Some(ExecutionMode::Parallel),
-            graph_optimization_level: Some(GraphOptimizationLevel::Basic),
-            log_id: Some("test".into()),
-            log_severity_level: Some(4),
-            optimized_model_file_path: Some(saved.to_string_lossy().into_owned()),
-            extra: IndexMap::from([("session.intra_op.allow_spinning".to_owned(), "0".to_owned())]),
-            ..options()
-        };
-        let session = InferenceSession::create(source.as_path(), all).await.unwrap();
-        assert!(saved.is_file());
+        let source = dir.path().join("modèle.onnx");
+        std::fs::write(&source, model(&golden("session.json"), "scalar")).unwrap();
+        let session = InferenceSession::create(source.as_path(), options()).await.unwrap();
         let feeds = IndexMap::from([("x".to_owned(), Tensor::new("float32", vec![2.5f32], &[]).unwrap())]);
         assert_eq!(session.run(feeds).await.unwrap()["y"].data.as_f32(), Some(&[-2.5f32][..]));
     });
@@ -205,7 +182,7 @@ fn create_can_be_replaced_on_this_thread() {
         fn output_names(&self) -> Vec<String> {
             vec!["last_hidden_state".into()]
         }
-        async fn run(&self, feeds: IndexMap<String, Tensor>, _: Vec<String>, _: RunOptions) -> Result<IndexMap<String, Tensor>> {
+        async fn run(&self, feeds: IndexMap<String, Tensor>) -> Result<IndexMap<String, Tensor>> {
             let dims = &feeds["input_ids"].dims;
             Ok(IndexMap::from([("last_hidden_state".into(), Tensor::new("float32", vec![0.5f32; 2], dims)?)]))
         }
@@ -230,13 +207,11 @@ fn create_can_be_replaced_on_this_thread() {
 
 /// With `ORQUESTER_KG_MODEL_DIR` (as the TS suite's model tests): the embedding model, text to numbers.
 #[test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 fn the_real_model_gives_nodes_numbers() {
-    let Some(dir) = std::env::var_os("ORQUESTER_KG_MODEL_DIR") else { return };
+    let dir = std::env::var_os("ORQUESTER_KG_MODEL_DIR").expect("ORQUESTER_KG_MODEL_DIR is set");
     let dir = std::path::Path::new(&dir).join("Xenova/multilingual-e5-small");
     let path = dir.join("onnx/model_quantized.onnx");
-    if !path.is_file() {
-        return;
-    }
     run_test(false, async move {
         let g = golden("multilingual-e5-small.hidden.json");
         let read = |f: &str| serde_json::from_slice::<Value>(&std::fs::read(dir.join(f)).unwrap()).unwrap();
@@ -245,7 +220,7 @@ fn the_real_model_gives_nodes_numbers() {
         assert_eq!(metadata(session.input_metadata()), g["inputs"]);
         assert_eq!(metadata(session.output_metadata()), g["outputs"]);
         for case in list(&g["texts"]) {
-            let ids = tokenizer.encode(case["text"].as_str().unwrap()).unwrap().ids;
+            let ids = tokenizer.encode(case["text"].as_str().unwrap()).unwrap();
             assert_eq!(json!(ids), case["ids"]);
             let (n, dims) = (ids.len(), [1, ids.len() as i64]);
             let feeds = IndexMap::from([

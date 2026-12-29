@@ -1,10 +1,8 @@
 //! Port of apps/daemon/src/agent-host/store/store.snapshot.test.ts
 //!
-//! The fold snapshot, `threads/<id>/state.json` (thread-index spec, A2): a cache of the folded state as of one `seq`, so a cold load folds only
+//! The fold snapshot, `threads/<id>/state.json`: a cache of the folded state as of one `seq`, so a cold load folds only
 //! the log's tail. A cache, never an authority: anything wrong with the file loads as `None` and the caller folds the log from the top.
-use super::store_testing::{
-    append, assert_fails, created, event, hours_from_now, open, options_at, read_json, say, thread_dir, with_files,
-};
+use super::store_testing::{append, assert_fails, created, event, hours_from_now, open, options_at, say, thread_dir, with_files};
 use super::{AgentThreadStore, create_thread_store};
 use orq_agent_host_1::agent_host::services::{
     AppendResult, AttachmentPutInput, EventCursor, PruneAttachmentsInput, SaveFoldSnapshotInput,
@@ -16,7 +14,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use orq_config_3::config_pkg::{agent_chat_dir, agent_chat_thread_state_path};
 use rt::fs::sync;
 use rt::json::{self, Value};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use serde_json::json;
 use std::rc::Rc;
 

@@ -10,8 +10,7 @@
  *   the host wins where the two sides differ, and that box-only files become pending.
  */
 
-import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import {
@@ -26,26 +25,15 @@ import {
   type StoredBoxConfigChangeSet
 } from "@orquester/config";
 
+import { readTextOrNull, writeFileAtomic } from "../../agent-hooks.ts";
+
 export const DECIDED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_DECIDED_SETS = 500;
 const DECIDED_STATES: ReadonlySet<string> = new Set(["approved", "denied", "stale"]);
 
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    const handle = await open(tmp, "w", 0o600);
-    try {
-      await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf8");
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await rename(tmp, path);
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`, 0o600, false, { durable: true });
 }
 
 /** The parsed file; undefined when it is missing or not JSON (an empty store; the next write replaces it). */
@@ -69,19 +57,17 @@ export class BoxConfigChangeStore {
     this.path = boxConfigChangesPath(appdir);
   }
 
-  /** Read the file once (concurrent callers share the read). */
+  /** Read the file once (concurrent callers share the read, and its failure; the next call after a failure reads again). */
   load(): Promise<void> {
-    this.loading ??= this.read();
+    this.loading ??= this.read().catch((error: unknown) => {
+      this.loading = null;
+      throw error;
+    });
     return this.loading;
   }
 
   private async read(): Promise<void> {
-    let text: string | null = null;
-    try {
-      text = await readFile(this.path, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+    const text = await readTextOrNull(this.path);
     let value: unknown = {};
     if (text !== null) {
       try {

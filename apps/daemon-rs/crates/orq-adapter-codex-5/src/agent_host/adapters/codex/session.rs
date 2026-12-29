@@ -1,15 +1,15 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/session.ts
 //!
-//! Codex adapter: one `codex app-server` child per thread (spec §3.1, §3.2, §4.1, §4.5 Codex).
+//! Codex adapter: one `codex app-server` child per thread.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/CodexSessionRuntime.ts`, reimplemented without Effect and with the deadlines T3
-//! lacks (§3.1: T3's `initialize` is an unbounded await, which turns a provider that starts but never answers into a permanently `starting`
+//! lacks (T3's `initialize` is an unbounded await, which turns a provider that starts but never answers into a permanently `starting`
 //! thread).
 //!
 //! The invariants this module exists to hold:
 //!
 //! - **A running state never outlives its process.** The exit settles the in-flight turn, closes every live task `stopped`, fails every parked
-//!   request and only then emits `session.exited` (§3.1).
+//!   request and only then emits `session.exited`.
 //! - **Settle before interrupt.** Every pending approval and user-input request is cancelled and emitted as resolved BEFORE `turn/interrupt`
 //!   reaches the provider. On this CLI the interrupt itself needs no settling, but it abandons open requests and `inProgress` items: no
 //!   `item/completed` ever comes for them, and no `serverRequest/resolved` before the turn's end (fixtures README observation 5; whether the one
@@ -21,7 +21,7 @@
 //!   thread's close, or a `serverRequest/resolved` naming it settles it as a Stop would, once, on the stamps it was opened with, and answers
 //!   nothing on the wire, which is safe whether or not the server still holds the request (`requests.rs`; fixtures README observation 20).
 //! - **Plan mode is sticky**, so `collaborationMode` is sent on every turn including `{mode:"default"}` (fixtures README observation 9).
-//! - **Every interrupt through the adapter pauses an active goal first** (goals §6.2.4): `turn/interrupt` alone leaves the goal active and Codex
+//! - **Every interrupt through the adapter pauses an active goal first**: `turn/interrupt` alone leaves the goal active and Codex
 //!   starts its next continuation turn at once. That is the user's Stop AND the host's turn watchdog, whose stall interrupt goes through the same
 //!   [`CodexSession::interrupt_turn`]: one owner for a goal's turns, so a goal whose turn stalls is interrupted and paused, never interrupted and
 //!   continued. A session stop (a deploy's drain-restart) never pauses: Codex continues the goal on resume.
@@ -55,7 +55,7 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::ThreadHistoryMode;
 use orq_adapter_codex_3::agent_host::adapters::codex::goal::{CodexGoalTracker, CodexGoalTrackerOptions};
-use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{CodexPeer, describe_error};
+use orq_adapter_codex_3::agent_host::adapters::codex::protocol::CodexPeer;
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::CodexUsageTracker;
 use orq_adapter_codex_4::agent_host::adapters::codex::image_generation::CodexImageOutcome;
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::{CodexNormaliser, CodexNormaliserOptions, RuntimeEventDraft};
@@ -102,7 +102,7 @@ pub struct CodexSessionOptions {
     pub context: AdapterContext,
     pub thread_id: String,
     pub cwd: String,
-    /// Absolute, already expanded: nothing shell-expands an env value (§3.1).
+    /// Absolute, already expanded: nothing shell-expands an env value.
     pub codex_home: Option<String>,
     pub bin: String,
     pub env: Env,
@@ -110,37 +110,37 @@ pub struct CodexSessionOptions {
     pub model_selection: ModelSelection,
     /// The context the user gave the chat's model.
     pub auto_compact: Option<CodexAutoCompact>,
-    /// A cursor that fails its shape check means "no resume", **never** an error (§4.1). `Some(Value::Null)` is an explicit null.
+    /// A cursor that fails its shape check means "no resume", **never** an error. `Some(Value::Null)` is an explicit null.
     pub resume_cursor: Option<Value>,
     /// Fail the start rather than fall back to a fresh thread.
     pub require_resume: bool,
-    /// The fold's goal for this thread (goals §4.6), so only a real change becomes a `thread.goal.updated`: a resume that finds the goal the
+    /// The fold's goal for this thread, so only a real change becomes a `thread.goal.updated`: a resume that finds the goal the
     /// thread already shows is no news.
     pub known_goal: Option<AgentGoal>,
-    /// This start restarts the session for an account switch (goals §4.6). A goal lives in `goals_1.sqlite` under the thread's `CODEX_HOME`,
-    /// which managed homes do not share, so the new home may not know it: it is re-created rather than reported cleared (goals §6.2.2).
+    /// This start restarts the session for an account switch. A goal lives in `goals_1.sqlite` under the thread's `CODEX_HOME`,
+    /// which managed homes do not share, so the new home may not know it: it is re-created rather than reported cleared.
     pub carry_goal: bool,
     pub emit: Rc<dyn Fn(RuntimeEventDraft)>,
     /// The session has settled for good, so the adapter can forget it. Handed the session, for the adapter to tell it from a later one of the
     /// thread (TS compares the closure's own `session`).
     pub on_closed: Rc<dyn Fn(&Rc<CodexSession>)>,
-    /// The thread's `orquester` session-tool server (design 2026-10-14 §1.2), present only when a toolkit is registered. Its credential is
+    /// The thread's `orquester` session-tool server, present only when a toolkit is registered. Its credential is
     /// already in `env`.
     pub session_tools: Option<CodexSessionToolsGrant>,
-    /// MCP servers to switch off when the thread has NO session-tool grant (its denials never fail open, unified MCP §12.1); with a grant they
+    /// MCP servers to switch off when the thread has NO session-tool grant (its denials never fail open); with a grant they
     /// ride `session_tools.launch.deny`.
     pub denied_mcp_servers: Vec<String>,
-    /// What the thread's MCP Apps told the agent (`ui/update-model-context`, spec 2026-10-14 §3), keyed by app, read at every `turn/start`:
+    /// What the thread's MCP Apps told the agent (`ui/update-model-context`), keyed by app, read at every `turn/start`:
     /// each rides as UNTRUSTED `additionalContext`, text an MCP server wrote, which Codex renders as quoted user-side input, never as
     /// instructions. Codex resends an entry only when it changed.
     pub app_context: Option<Rc<dyn Fn() -> IndexMap<String, String>>>,
     /// The adapter's stored MCP App snapshots, so an unchanged document is stored once per thread.
     pub mcp_app_snapshots: Option<Rc<McpAppSnapshotStore>>,
-    /// An Agent Profile thread (spec 2026-10-18 §6.2, `profile.rs`): `codex_home` is its prepared home. The child MUST report that home on
+    /// An Agent Profile thread (`profile.rs`): `codex_home` is its prepared home. The child MUST report that home on
     /// `initialize` (else the start fails, never a Global launch), and every `thread/start`/`thread/resume` switches off the skills that are not
     /// the profile's, from a fresh `skills/list`.
     pub profile: Option<CodexProfileLaunch>,
-    /// boxes (spec 2026-10-19 §7, §8.4, §8.5): `codex app-server` runs in this box. `cwd`, `codex_home` and `bin` above are then the BOX's;
+    /// boxes: `codex app-server` runs in this box. `cwd`, `codex_home` and `bin` above are then the BOX's;
     /// `env` is the box env. The session logs in with `chatgptAuthTokens` (a brokered access token, never a refresh token), answers
     /// `account/chatgptAuthTokens/refresh` through the broker, and moves the thread's own MCP servers to the host behind `orq-agent mcp-bridge`.
     pub box_: Option<CodexBoxLaunch>,
@@ -176,6 +176,8 @@ pub struct CodexBoxLaunch {
     pub launch: Rc<dyn CodexBoxHost>,
     /// Removed from `orq-agent`'s own environment.
     pub env_unset: Vec<String>,
+    /// The host's environment for this launch: what a server that runs on the host reads its variables from.
+    pub host_env: Env,
     /// HOST path of the CODEX_HOME the box's is a synced copy of (the account home, or a profile's prepared home): its `config.toml` holds the
     /// MCP server definitions with their secrets, which the box's copy has blanked.
     pub host_codex_home: Option<String>,
@@ -187,7 +189,7 @@ pub struct CodexSession {
     me: Weak<CodexSession>,
     options: CodexSessionOptions,
     usage: Rc<CodexUsageTracker>,
-    /// The thread's goal as this session knows it (goals §6): seeded from the fold, fed by the normaliser's goal arms and by the replies to this
+    /// The thread's goal as this session knows it: seeded from the fold, fed by the normaliser's goal arms and by the replies to this
     /// session's own goal requests, and read by Stop.
     goals: Rc<CodexGoalTracker>,
     /// `/goal` commands waiting for [`CodexGoalTracker::settled`]; one whose wait ran out is settled, and dropped at the next release.
@@ -203,23 +205,23 @@ pub struct CodexSession {
     profile_skills_config: RefCell<CodexThreadConfig>,
     /// A profile thread's skills as its last start listed them, minus the switched-off ones.
     profile_skills: RefCell<Option<Vec<Skill>>>,
-    /// §3.1 requires the excerpt to be redacted before it leaves the host: home paths collapsed to `~` as well as token masking. The redaction
-    /// only collapses the dirs it is handed, so the account home and the daemon HOME are both passed, or every Codex warning leaks
+    /// The account home and the daemon HOME, collapsed to `~` in what leaves the host: without both every Codex warning leaks
     /// `/var/lib/orquester/daemon/agent-accounts/codex/<accountId>/home/...` (which also discloses the account id) into `events.ndjson`.
+    home_dirs: Vec<String>,
     stderr: StderrCapture,
     pending_approvals: RefCell<IndexMap<String, ParkedRequest<ApprovalDecision>>>,
     pending_user_inputs: RefCell<IndexMap<String, ParkedRequest<Map<String, Value>>>>,
     /// By task id.
     live_tasks: RefCell<IndexMap<String, LiveTask>>,
     /// Item ids the user was actually asked about. An item that completes `declined` WITHOUT one of these was refused by the CLI's own policy,
-    /// not by the user, and §4.2 wants that as `tool.denied`. This thread's own items; a collab child's are in `child_requests`.
+    /// not by the user, and that is recorded as `tool.denied`. This thread's own items; a collab child's are in `child_requests`.
     asked_item_ids: RefCell<IndexSet<String>>,
     /// `fileChange` item id → the `FileUpdateChange`s it declared.
     ///
     /// `item/fileChange/requestApproval` is a MUCH thinner shape than the command one: it carries no `availableDecisions`, no path and **no diff
     /// at all**. The diff lives on the `item/started` `fileChange` item that precedes it, so "an approval card must be rendered by joining on
     /// `itemId`, not from the request alone" (fixtures README obs. 2). The card cannot do that join (it never sees the item payload), so the
-    /// adapter does it here (E2E E7). This thread's own items; a collab child's are in `child_requests`.
+    /// adapter does it here. This thread's own items; a collab child's are in `child_requests`.
     file_changes_by_item: RefCell<IndexMap<String, Vec<Value>>>,
     /// The same two bookkeeping sets for each collab child, by child thread id, under the child's namespaced item ids (`child_item_id`, as its
     /// rows carry them). Kept apart because a child works on past the parent's turn: its card can stay open while the parent's `wait` returns
@@ -237,6 +239,8 @@ pub struct CodexSession {
     status: Cell<ProviderSessionStatus>,
     last_error: RefCell<Option<String>>,
     active_turn_id: RefCell<Option<String>>,
+    /// The compaction asked for whose turn has not started; `true` once a Stop found no turn of it to interrupt.
+    pending_compaction: RefCell<Option<Rc<Cell<bool>>>>,
     model_selection: RefCell<ModelSelection>,
     host_initiated_close: Cell<bool>,
     exit_handled: Cell<bool>,
@@ -245,7 +249,7 @@ pub struct CodexSession {
     /// boxes: the access token the box's app-server holds: the login's, then each refresh answer's. A refresh request means the provider refused
     /// it, so it goes to the broker as the rejected one (renewed rather than handed out again).
     box_access_token: RefCell<Option<String>>,
-    /// Unique per PROVIDER SESSION (E2E round 2, R2-1).
+    /// Unique per PROVIDER SESSION.
     ///
     /// A request id must be unique for the lifetime of the THREAD, not of the connection: a thread outlives its provider sessions (a host
     /// restart, then `thread/resume`), while the counter restarts at 1 with every new session. Without this epoch the first approval of session
@@ -256,16 +260,16 @@ pub struct CodexSession {
     /// `Date.now()` of the last activity.
     last_activity_at: Cell<i64>,
     /// True once any MCP server has reported startup on this connection: the cheap live signal that MCP is configured at all, which gates the
-    /// before-turn `config/mcpServer/reload` (§4.5 "Turn"; R3 finding 10).
+    /// before-turn `config/mcpServer/reload`.
     saw_mcp_server: Cell<bool>,
-    /// MCP Apps (spec 2026-10-14 §3): while an app's resource is read for a completed call, every later frame waits here, so the call's row, with
+    /// MCP Apps: while an app's resource is read for a completed call, every later frame waits here, so the call's row, with
     /// its app, keeps its place ahead of the reply and the turn's end.
     frames: Rc<McpAppFrameHold>,
     /// An app's snapshot by server + URI, reused for a while without pausing the stream again.
     app_reads: McpAppSessionCache<McpAppReference>,
     /// A server's tools for an app's requests; dropped when an MCP server restarts.
     app_tools: McpAppSessionCache<Vec<AdapterMcpTool>>,
-    /// Codex's own images (design 2026-11-10 §9.4) this session already stored, by provider thread + item: a completion seen again reuses the
+    /// Codex's own images this session already stored, by provider thread + item: a completion seen again reuses the
     /// outcome rather than storing the picture twice.
     stored_images: RefCell<IndexMap<String, CodexImageOutcome>>,
     created_at: String,
@@ -283,7 +287,7 @@ impl CodexSession {
                 let logger = options.context.logger.clone();
                 let thread_id = options.thread_id.clone();
                 McpAppFrameHold::new(move |error| {
-                    logger.error("codex: a held frame failed", Some(json!({ "threadId": thread_id, "error": describe_error(&error) }).into()));
+                    logger.error("codex: a held frame failed", Some(json!({ "threadId": thread_id, "error": error.message() }).into()));
                 })
             };
             let usage = Rc::new(CodexUsageTracker::new());
@@ -304,10 +308,9 @@ impl CodexSession {
                 },
                 goals: Some(goals.clone()),
             }));
-            let stderr = StderrCapture::new(ClassifyOptions {
-                home_dirs: [options.codex_home.as_ref(), options.env.get("HOME")].into_iter().flatten().filter(|dir| !dir.is_empty()).cloned().collect(),
-                ..Default::default()
-            });
+            let home_dirs: Vec<String> =
+                [options.codex_home.as_ref(), options.env.get("HOME")].into_iter().flatten().filter(|dir| !dir.is_empty()).cloned().collect();
+            let stderr = StderrCapture::new(ClassifyOptions { home_dirs: home_dirs.clone(), ..Default::default() });
             Self {
                 thread_id: options.thread_id.clone(),
                 me: me.clone(),
@@ -320,6 +323,7 @@ impl CodexSession {
                 box_mcp_overrides: RefCell::default(),
                 profile_skills_config: RefCell::default(),
                 profile_skills: RefCell::default(),
+                home_dirs,
                 stderr,
                 pending_approvals: RefCell::default(),
                 pending_user_inputs: RefCell::default(),
@@ -336,6 +340,7 @@ impl CodexSession {
                 status: Cell::new(ProviderSessionStatus::Starting),
                 last_error: RefCell::default(),
                 active_turn_id: RefCell::default(),
+                pending_compaction: RefCell::default(),
                 model_selection: RefCell::new(options.model_selection.clone()),
                 host_initiated_close: Cell::default(),
                 exit_handled: Cell::default(),

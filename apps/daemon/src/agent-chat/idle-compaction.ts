@@ -40,17 +40,17 @@ import {
 } from "@orquester/api/agent-chat";
 import { resolveIdleCompaction, type AgentPrefs } from "@orquester/config";
 
+import { KeyedQueue } from "../keyed-queue.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import type { Clock } from "../workflows/contracts.ts";
 import { limitCommandId } from "./limit-recovery.ts";
 
 /** A post the host could not take (restarting, daemon API not bound yet) is tried again after this. */
-const DEFAULT_RETRY_MS = 15_000;
+const RETRY_MS = 15_000;
 
 /** The tab records the service reads (`ChatSessionManager`). */
 export interface IdleCompactionChat {
   get(id: string): SessionSummary | undefined;
-  list(): SessionSummary[];
   readonly lifecycle: Pick<EventEmitter, "on" | "off">;
 }
 
@@ -64,7 +64,6 @@ export interface IdleCompactionOptions {
   adapterOf(refId: string): AgentAdapterId | null;
   clock: Clock;
   logger?: { info?: (...args: unknown[]) => void; warn?: (...args: unknown[]) => void; error?: (...args: unknown[]) => void };
-  retryMs?: number;
 }
 
 /** The command id of a chat's idle compaction after `turnId`: one per turn, whoever sends it. */
@@ -99,16 +98,12 @@ export class ChatIdleCompaction {
   /** Idle compactions this process posted and the host took: never posted twice. */
   private readonly sent = new Set<string>();
   /** One lane per chat: every decision about a chat runs in it, one after another. */
-  private readonly lanes = new Map<string, Promise<unknown>>();
+  private readonly lanes = new KeyedQueue();
   private started = false;
   private stopped = false;
   private readonly onClosed = ({ id }: { id: string }): void => this.forget(id);
 
   constructor(private readonly opts: IdleCompactionOptions) {}
-
-  private get retryMs(): number {
-    return this.opts.retryMs ?? DEFAULT_RETRY_MS;
-  }
 
   start(): void {
     if (this.started || this.stopped) return;
@@ -131,7 +126,7 @@ export class ChatIdleCompaction {
 
   /** Resolves once every decision queued so far has run (tests, shutdown). */
   async idle(): Promise<void> {
-    while (this.lanes.size > 0) await Promise.allSettled([...this.lanes.values()]);
+    await this.lanes.idle();
   }
 
   /** The tab closed: nothing more is sent to it. */
@@ -168,20 +163,9 @@ export class ChatIdleCompaction {
   }
 
   private decide(id: string): void {
-    void this.lane(id, () => this.evaluate(id)).catch((error: unknown) =>
+    void this.lanes.run(id, () => this.evaluate(id)).catch((error: unknown) =>
       this.opts.logger?.error?.("[idle-compaction] a chat could not be scheduled", { sessionId: id, error: String(error) })
     );
-  }
-
-  private lane<T>(id: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.lanes.get(id) ?? Promise.resolve();
-    const run = previous.catch(() => undefined).then(task);
-    const tail = run.catch(() => undefined);
-    this.lanes.set(id, tail);
-    void tail.then(() => {
-      if (this.lanes.get(id) === tail) this.lanes.delete(id);
-    });
-    return run;
   }
 
   private cancel(id: string): void {
@@ -227,7 +211,7 @@ export class ChatIdleCompaction {
     }
     if (!this.api) {
       // Bound later: `attachApi` decides again; this wake covers a window that would close first.
-      this.wakeAt(id, Math.min(now + this.retryMs, window.endMs));
+      this.wakeAt(id, Math.min(now + RETRY_MS, window.endMs));
       return;
     }
     const outcome = await this.post(this.api, id, commandId, window.turnId);
@@ -239,8 +223,8 @@ export class ChatIdleCompaction {
       });
       return;
     }
-    if (outcome === "unavailable" && now + this.retryMs < window.endMs) {
-      this.wakeAt(id, now + this.retryMs);
+    if (outcome === "unavailable" && now + RETRY_MS < window.endMs) {
+      this.wakeAt(id, now + RETRY_MS);
     }
     // Refused: the chat moved on or is busy. The poll's next change decides again.
   }

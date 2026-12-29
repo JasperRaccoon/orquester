@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { claudeRefreshLockPaths } from "../../agent-account-refresh.ts";
 import { writeFileAtomic } from "../../agent-hooks.ts";
-import { boxLoginFile, claudeBoxCredentials, claudeRefreshLockPaths, grantFromCredentials, isOwnBoxLogin, nodeCredentialFiles } from "./credentials.ts";
+import { boxLoginFile, claudeBoxCredentials, grantFromCredentials, isOwnBoxLogin, nodeCredentialFiles } from "./credentials.ts";
 import { claudeCreds, codexAuth, grokAuth, jwt, NOW } from "./testing.ts";
 
 test("grants are built field by field: no refresh token, id token or other secret survives", () => {

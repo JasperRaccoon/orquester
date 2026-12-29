@@ -5,41 +5,17 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { AgentHostStatusResponse } from "@orquester/api/agent-chat";
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import { AgentHostRestart } from "./AgentHostRestart";
+import { buttonNamed, click, installDom } from "../../testing/dom";
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-before(() => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
+const dom = installDom();
 
 const pending: AgentHostStatusResponse = {
   state: "healthy",
@@ -109,13 +85,6 @@ describe("AgentHostRestart", () => {
   };
 
   const text = () => dom.window.document.body.textContent ?? "";
-  const button = (label: string) =>
-    [...dom.window.document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
-  const click = async (element: HTMLElement) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
 
   it("shows what the pending restart waits on, and stops one shell alone", async () => {
     await show(pending);
@@ -123,7 +92,7 @@ describe("AgentHostRestart", () => {
     assert.ok(text().includes("Auth fixes"));
     assert.ok(text().includes("Background shell"));
     assert.ok(text().includes("pnpm test > /tmp/x.log"));
-    const stop = button("Stop it");
+    const stop = buttonNamed("Stop it");
     assert.ok(stop, "a Stop for the shell");
     await click(stop);
     assert.deepEqual(calls, ["stop-task t1 b1"]);
@@ -131,10 +100,10 @@ describe("AgentHostRestart", () => {
 
   it("restarts now only after a confirmation that lists what it stops", async () => {
     await show(pending);
-    await click(button("Restart agent host now")!);
+    await click(buttonNamed("Restart agent host now"));
     assert.deepEqual(calls, [], "nothing is sent before the confirmation");
     assert.ok(text().includes("Auth fixes: Background shell — Run the suite"), text());
-    await click(button("Restart now")!);
+    await click(buttonNamed("Restart now"));
     assert.deepEqual(calls, ["restart"]);
   });
 
@@ -161,13 +130,13 @@ describe("AgentHostRestart", () => {
     assert.equal(text().includes("A restart is pending"), false, "the update is applied, nothing waits");
     assert.ok(text().includes("Previous version, finishing 2 chats"), text());
     assert.ok(text().includes("Docs pass"), "a chat with nothing itemised is listed too");
-    await click(button("Stop it")!);
+    await click(buttonNamed("Stop it"));
     assert.deepEqual(calls, ["stop-task t1 b1"]);
   });
 
   it("no pending restart: no blocker list, the restart button still there", async () => {
     await show({ ...pending, pendingRestart: null });
     assert.equal(text().includes("A restart is pending"), false);
-    assert.ok(button("Restart agent host now"));
+    assert.ok(buttonNamed("Restart agent host now"));
   });
 });

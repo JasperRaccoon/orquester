@@ -1,11 +1,11 @@
 /**
- * The daemon end of every `orq-<name>` alias's ProxyCommand (spec 2026-11-22 §4.3): a Unix socket
+ * The daemon end of every `orq-<name>` alias's ProxyCommand: a Unix socket
  * (`sshProxySocketPath`, 0600) where `ssh-proxy-helper.mjs` writes one {@link SshProxyRequest}
  * line, reads one {@link SshProxyResponse} line, and then carries raw SSH bytes. The decision and
  * the upstream (an `ssh` channel to orq-agent's built-in server, or `openTcp(22)` to the box's
  * sshd) are the caller's (`open`); this module only frames, answers and pipes.
  *
- * Like the box relay sockets, it is unauthenticated local control (spec §7.3): mode 0600 in the
+ * Like the box relay sockets, it is unauthenticated local control: mode 0600 in the
  * appdir, so only the daemon's user reaches it. A stale socket file from a crash is replaced.
  */
 
@@ -15,6 +15,7 @@ import { dirname } from "node:path";
 import type { Duplex } from "node:stream";
 
 import { SSH_PROXY_PROTOCOL_VERSION, type SshProxyErrorCode, type SshProxyRequest, type SshProxyResponse } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 /** Longest first line accepted (a request is well under 300 bytes). */
 const MAX_REQUEST_BYTES = 4096;
@@ -43,7 +44,7 @@ export function parseSshProxyRequest(line: string): SshProxyRequest | null {
   } catch {
     return null;
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   const record = value as Record<string, unknown>;
   if (record.v !== SSH_PROXY_PROTOCOL_VERSION || typeof record.alias !== "string" || !ALIAS.test(record.alias)) return null;
   if (record.threadId !== undefined && (typeof record.threadId !== "string" || !THREAD.test(record.threadId))) return null;

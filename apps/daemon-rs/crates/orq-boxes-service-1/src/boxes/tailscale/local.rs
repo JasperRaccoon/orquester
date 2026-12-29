@@ -357,21 +357,6 @@ fn daemon_ports_of(routes: &[ServeRoute], daemon: &DaemonHttpAddress) -> Vec<u16
     routes.iter().filter(serves).map(|route| route.port).collect()
 }
 
-/// What [`parse_serve_status`] reads.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ParsedServe {
-    /// HTTPS ports of this machine's name that proxy `/` to the daemon.
-    pub daemon_ports: Vec<u16>,
-    /// Ports that serve something (anything) already.
-    pub used_ports: Vec<u16>,
-}
-
-/// `tailscale serve status --json` (also its `Foreground` sessions): which ports serve the daemon.
-pub fn parse_serve_status(json: &str, dns_name: Option<&str>, daemon: &DaemonHttpAddress) -> ParsedServe {
-    let parsed = parse_serve_routes(json, dns_name);
-    ParsedServe { daemon_ports: daemon_ports_of(&parsed.routes, daemon), used_ports: parsed.used_ports }
-}
-
 /// The `https://` address of a served port.
 pub fn tailnet_url(dns_name: &str, port: u16) -> String {
     if port == 443 { format!("https://{dns_name}") } else { format!("https://{dns_name}:{port}") }
@@ -391,21 +376,26 @@ pub fn is_permission_error(text: &str) -> bool {
     rt::re!(r"access denied|must be root|operator|permission denied|not permitted", "i").test(text)
 }
 
+/// What a failed command said, without the command line its error message begins with.
 fn output_of(error: &Error) -> String {
     let prop = |key: &str| error.prop(key).and_then(Value::as_str);
-    let parts = [prop("stderr"), prop("stdout"), Some(error.message())];
+    let message = rt::re!(r"^Command failed:.*").replace(error.message(), "");
+    // Killed by its timeout, which `exec_file` tells only in this field.
+    let timed_out = (error.prop("killed") == Some(&Value::Bool(true))).then_some("timed out");
+    let parts = [prop("stderr"), prop("stdout"), Some(message.as_ref()), timed_out];
     parts.into_iter().flatten().filter(|part| !str16::trim(part).is_empty()).collect::<Vec<_>>().join("\n")
 }
 
-/// The first line of Tailscale's answer, and the page it points at (e.g. "enable Serve on your tailnet").
+/// The first line of Tailscale's answer (sudo's warning about this machine's name aside), and the page it points at (e.g. "enable Serve on your tailnet").
 fn failure_line(text: &str, fallback: &str) -> String {
-    let mut lines = text.split('\n').map(str16::trim);
-    let mut line = lines.find(|line| !line.is_empty() && !line.starts_with("Command failed:")).unwrap_or(fallback).to_owned();
-    if rt::re!(r"timed out|ETIMEDOUT|SIGTERM").test(text) && !text.contains("https://") {
+    let lines: Vec<&str> = text.split('\n').map(str16::trim).filter(|line| !line.is_empty()).collect();
+    let said = lines.iter().find(|line| !rt::re!(r"^sudo: unable to resolve host\b").test(line)).or(lines.first());
+    let mut line = said.map_or(fallback, |line| *line).to_owned();
+    if rt::re!(r"timed out|ETIMEDOUT").test(text) && !text.contains("https://") {
         line = format!("{fallback}: Tailscale did not answer in time");
     }
     if str16::len(&line) > 300 {
-        line = format!("{}…", str16::slice(&line, 0, 297));
+        line = format!("{}…", &line[..str16::byte_index(&line, 297)]);
     }
     match rt::re!(r"https:\/\/login\.tailscale\.com\/\S+").exec(text).map(|link| link.text()) {
         Some(link) if !line.contains(link) => format!("{line} {link}"),
@@ -461,9 +451,13 @@ impl CliTailscale {
     fn exclusive<T: Clone + 'static>(&self, task: impl Future<Output = T> + 'static) -> Promise<T> {
         let done = Deferred::new();
         let before = self.changes.replace(done.promise());
+        let this = self.rc();
         rt::spawn(async move {
             before.await;
             let result = task.await;
+            // Neither the last read nor one still running is known to have seen this change.
+            this.cache.take();
+            this.inflight.take();
             done.resolve(());
             result
         })
@@ -541,12 +535,15 @@ impl CliTailscale {
         let done = Deferred::new();
         let inflight = done.promise();
         self.inflight.replace(Some(inflight.clone()));
-        let this = self.rc();
+        let (this, reading) = (self.rc(), inflight.clone());
         rt::spawn(async move {
             let value = this.read().await;
-            let at = (this.now)();
-            this.cache.replace(Some((at, value.clone())));
-            this.inflight.take();
+            // A change made meanwhile dropped this read: its value goes to those who asked before, not to the cache.
+            if this.inflight.borrow().as_ref().is_some_and(|inflight| inflight.ptr_eq(&reading)) {
+                let at = (this.now)();
+                this.cache.replace(Some((at, value.clone())));
+                this.inflight.take();
+            }
             done.resolve(value);
         })
         .detach();
@@ -566,6 +563,8 @@ impl CliTailscale {
             None
         }
         .unwrap_or(DEFAULT_TAILSCALE_SERVE_PORT);
+        // Without the served ports, `serve_port` may be another app's: no address or command is offered.
+        let port_known = !snap.running || snap.serve_known;
         BoxLocalTailscale {
             installed: snap.installed,
             running: snap.running,
@@ -573,8 +572,8 @@ impl CliTailscale {
             tailnet_ip: snap.tailnet_ip.clone(),
             serve_port,
             serving,
-            suggested_url: snap.dns_name.as_ref().map(|name| tailnet_url(name, serve_port)),
-            serve_command: snap.installed.then(|| serve_command(serve_port, &daemon)),
+            suggested_url: snap.dns_name.as_ref().filter(|_| port_known).map(|name| tailnet_url(name, serve_port)),
+            serve_command: (snap.installed && port_known).then(|| serve_command(serve_port, &daemon)),
             operator_ok: snap.operator_ok.filter(|_| snap.running),
         }
     }
@@ -585,7 +584,6 @@ impl CliTailscale {
         self.exclusive(async move {
             let command = format!("sudo tailscale {}", args.join(" "));
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            this.cache.take();
             match this.exec("tailscale", &args, timeout_ms).await {
                 Ok(_) => {
                     this.changed_without_sudo.set(Some(true));
@@ -665,7 +663,6 @@ impl LocalTailscale for CliTailscale {
             if !rt::re!(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$").test(&name) {
                 return failed(format!("This server's user name ({}) can't be passed to Tailscale.", json::quote(&name)), command);
             }
-            this.cache.take();
             let operator = format!("--operator={name}");
             let ran = if (this.is_root)() {
                 this.exec("tailscale", &["set", &operator], RUN_TIMEOUT_MS).await
@@ -677,7 +674,7 @@ impl LocalTailscale for CliTailscale {
                 return Ok(Changed { sudo: !(this.is_root)() });
             };
             let output = output_of(&error);
-            if rt::re!(r"password is required|a terminal is required|not in the sudoers|may not run sudo|sudo:", "i").test(&output) || is_permission_error(&output) {
+            if rt::re!(r"password is required|a terminal is required|not in the sudoers|may not run sudo|no tty present", "i").test(&output) || is_permission_error(&output) {
                 let message = format!("This server's user ({name}) can't run sudo without a password, so Orquester can't make it Tailscale's operator.");
                 return Err(ChangeRefusal { reason: ChangeRefusalReason::Permission, message, command });
             }

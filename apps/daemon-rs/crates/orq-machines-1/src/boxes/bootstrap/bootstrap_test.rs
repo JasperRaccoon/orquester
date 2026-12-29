@@ -680,7 +680,7 @@ fn the_windows_pairing_script_is_one_ascii_statement() {
     refused(byo_windows_pairing_command("https://orq.example.com/x';Stop-Computer;'"), "characters");
 }
 
-// Pairing over SSH: probes, fixes and OOM protection (tailnet machines spec §4.2.5, §4.9)
+// Pairing over SSH: probes, fixes and OOM protection
 
 /// Root on a sandboxed machine: `sudo` runs only the commands the fixes use, with `/etc` and `/proc` paths moved under `<dir>/root`, and refuses
 /// everything when `allow` is false. `systemctl` and `loginctl` answer as Ubuntu 24.04 with systemd 255 would (user manager pid 4444 at 100,
@@ -699,6 +699,7 @@ case "$cmd" in
   tee) t=$(r "$1"); mkdir -p "$(dirname "$t")"; exec tee "$t" ;;
   rm) [ "$1" = -f ] && shift; exec rm -f "$(r "$1")" ;;
   rmdir) exec rmdir "$(r "$1")" ;;
+  chmod) exec chmod "$1" "$(r "$2")" ;;
   test) exec test "$1" "$(r "$2")" ;;
   systemctl | loginctl) exec "$cmd" "$@" ;;
   usermod | gpasswd | ln) exit 0 ;;
@@ -754,6 +755,12 @@ async fn unattended_pairing_with_sudo_protects_the_machine() {
     let daemon = start_fake_daemon().await;
     let sandbox = sandbox(None).await;
     let root = machine_shims(&sandbox, true).await;
+    // Left by an earlier pairing under a narrow umask.
+    let left = format!("{root}/etc/systemd/user.conf.d");
+    make_dir(&left).await;
+    write(&format!("{left}/orquester-oom.conf"), "").await;
+    fs::chmod(&format!("{left}/orquester-oom.conf"), 0o600).await.unwrap();
+    fs::chmod(&left, 0o700).await.unwrap();
     let (code, output) = pair_unattended(&sandbox, &daemon).await;
     assert_eq!(code, Some(0), "{output}");
     assert_eq!(read_result(&sandbox).await["cmd"], "install-service");
@@ -784,6 +791,11 @@ async fn unattended_pairing_with_sudo_protects_the_machine() {
     assert!(re!(r"^\[Manager\]\nDefaultOOMScoreAdjust=200$", "m").test(&user_conf), "{user_conf}");
     // `indexOf` is -1 for what was never logged.
     assert!(log.find("user.conf.d/orquester-oom.conf") < log.find("/proc/4444/oom_score_adj"));
+    // Readable without root, though the script runs under umask 077 and this sudo keeps it.
+    for dir in ["user.conf.d", "system/tailscaled.service.d", "system/user@1000.service.d"] {
+        assert_eq!(mode_of(&format!("{root}/etc/systemd/{dir}")).await, 0o755, "{dir}");
+        assert_eq!(mode_of(&format!("{root}/etc/systemd/{dir}/orquester-oom.conf")).await, 0o644, "{dir}");
+    }
     // orq-agent's own user unit drop-in, in place before install-service restarts the unit.
     let own = read(&format!("{}/.config/systemd/user/orq-agent.service.d/orquester-oom.conf", sandbox.home)).await;
     assert_eq!(own, oom_dropin());

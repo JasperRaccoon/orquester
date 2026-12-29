@@ -7,7 +7,7 @@
 // cluster's top concept opens in the Concepts layer, and a concept's entries are marked in the
 // Similarity layer (asked for from the concept panel, which a phone shows over the graph).
 
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Settings, Sparkles, Waypoints } from "lucide-react";
 import type {
   KnowledgeCollectionView,
@@ -23,16 +23,15 @@ import type {
   KnowledgeStatus
 } from "@orquester/api";
 
-import { Button } from "../ui";
+import { Button, Segmented } from "../ui";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
-import { SegmentedControl } from "../settings/primitives";
-import { knowledgeStore } from "../../lib/knowledge/store";
+import { isMissingRoute } from "../../lib/knowledge/store";
 import { useAppStore } from "../../store/app";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { ActivityPulse } from "../ui/activity-pulse";
 import { EmptyState } from "../main/EmptyState";
-import { CollectionChip, Centered, ErrorLine, FirstEntry, PHONE_CHIP, MIDDLE_CHIP_ROW, PHONE_CHIP_ROW, TEXT_ACTION, TOOLBAR_SEGMENTED, Waiting } from "./parts";
+import { CollectionChip, FirstEntry, LoadFailed, PHONE_CHIP, MIDDLE_CHIP_ROW, PHONE_CHIP_ROW, TEXT_ACTION, TOOLBAR_SEGMENTED, Waiting } from "./parts";
 import {
   canvasNodes,
   collectionLegend,
@@ -42,7 +41,6 @@ import {
   focusFor,
   graphQueryOf,
   graphScopeKey,
-  isMissingRoute,
   legendMemberIds,
   searchSummary,
   similarityCanvasEdges,
@@ -61,7 +59,8 @@ import {
 } from "./graph.logic";
 import { graphSearchRequest, searchIsNarrowed } from "./graph-search.logic";
 import { knowledgeErrorCode, knowledgeErrorText, plural } from "./knowledge.logic";
-import { EMPTY_KNOWLEDGE_QUERY, type KnowledgeQuery } from "./query-state";
+import type { KnowledgeQuery } from "./query-state";
+import { useLayerLoad, useRevisionTick, useRouteSupport } from "./knowledge-reads";
 import { GraphSearchBox, type GraphSearchState } from "./GraphSearchBox";
 import { SimilarityLegend } from "./SimilarityLegend";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
@@ -88,87 +87,10 @@ let sessionColorBy: SimilarityColorBy = "cluster";
 /** Per client: whether its daemon serves the similarity graph (one that predates it answers 404). */
 const similaritySupport = new WeakMap<object, boolean>();
 
-type Load<G> = { status: "loading"; graph: G | null } | { status: "ready"; graph: G } | { status: "error"; message: string; graph: G | null };
-
-/**
- * Reads one layer's graph while `enabled`: again when `read` (memoized on what it asks for) or
- * `tick` moves. Coming back to the layer reads again only when one of them moved meanwhile.
- * `onRefused` may take a refusal over (true: no error is shown).
- */
-function useLayerLoad<G>(
-  enabled: boolean,
-  read: ((signal: AbortSignal) => Promise<G>) | null,
-  tick: number,
-  onRefused: (error: unknown) => boolean
-): Load<G> {
-  const [load, setLoad] = useState<Load<G>>({ status: "loading", graph: null });
-  const onRefusedRef = useRef(onRefused);
-  onRefusedRef.current = onRefused;
-  const fetched = useRef<{ read: unknown; tick: number } | null>(null);
-  useEffect(() => {
-    if (!enabled || !read || (fetched.current?.read === read && fetched.current.tick === tick)) return;
-    const controller = new AbortController();
-    setLoad((l) => ({ status: "loading", graph: l.graph }));
-    read(controller.signal)
-      .then((graph) => {
-        if (controller.signal.aborted) return;
-        fetched.current = { read, tick };
-        setLoad({ status: "ready", graph });
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted || onRefusedRef.current(error)) return;
-        setLoad((l) => ({ status: "error", message: knowledgeErrorText(error), graph: l.graph }));
-      });
-    return () => controller.abort();
-  }, [enabled, read, tick]);
-  return load;
-}
-
-/** Bumped by `knowledge.changed` (through the store's revisions): `graph` for the graph, `entries` too for entries. */
-function useRevisionTick(entriesToo: boolean): [number, () => void] {
-  const [tick, setTick] = useState(0);
-  useEffect(
-    () =>
-      knowledgeStore.subscribe((state, previous) => {
-        if (state.graphRevision !== previous.graphRevision || (entriesToo && state.entriesRevision !== previous.entriesRevision)) setTick((t) => t + 1);
-      }),
-    [entriesToo]
-  );
-  return [tick, useCallback(() => setTick((t) => t + 1), [])];
-}
-
-/** Whether the daemon serves the similarity graph: null until known. A one-entry read asks, unless the layer's own read will. */
-function useSimilaritySupport(api: KnowledgeGraphApi | null, layerReads: boolean): [boolean | null, (supported: boolean) => void] {
-  const [known, setKnown] = useState<boolean | null>(() => (api ? (api.getKnowledgeSimilarityGraph ? (similaritySupport.get(api) ?? null) : false) : null));
-  const record = useCallback(
-    (supported: boolean) => {
-      if (api) similaritySupport.set(api, supported);
-      setKnown(supported);
-    },
-    [api]
-  );
-  useEffect(() => {
-    const cached = api ? similaritySupport.get(api) : undefined;
-    if (!api || !api.getKnowledgeSimilarityGraph || cached !== undefined) {
-      setKnown(api ? (api.getKnowledgeSimilarityGraph ? (cached ?? null) : false) : null);
-      return;
-    }
-    setKnown(null);
-    if (layerReads) return;
-    const controller = new AbortController();
-    api
-      .getKnowledgeSimilarityGraph({ limit: 1, k: 1 }, controller.signal)
-      .then(() => {
-        if (!controller.signal.aborted) record(true);
-      })
-      .catch((error: unknown) => {
-        // Any answer but "no such route" means the daemon has it (a refusal shows when it is used).
-        if (!controller.signal.aborted) record(!isMissingRoute(error));
-      });
-    return () => controller.abort();
-  }, [api, layerReads, record]);
-  return [known, record];
-}
+const similarityProbe = (api: KnowledgeGraphApi) => {
+  const read = api.getKnowledgeSimilarityGraph;
+  return read && ((signal: AbortSignal) => read.call(api, { limit: 1, k: 1 }, signal));
+};
 
 function useSearch(api: KnowledgeGraphApi | null, req: KnowledgeSearchRequest | null): GraphSearchState {
   const [state, setState] = useState<GraphSearchState>({ status: "idle" });
@@ -218,9 +140,9 @@ export interface KnowledgeGraphViewProps {
   toolbarEnd: React.ReactNode;
   /** What leads the toolbar (the Knowledge view's graph selector). */
   toolbarStart?: React.ReactNode;
-  /** The Knowledge view's shared query (the search box edits its words); absent: the view keeps its own. */
-  query?: KnowledgeQuery;
-  onQueryChange?: (query: KnowledgeQuery) => void;
+  /** The Knowledge view's shared query (the search box edits its words). */
+  query: KnowledgeQuery;
+  onQueryChange: (query: KnowledgeQuery) => void;
   /** "Show all N results": the List view with the same query (the line is hidden without it). */
   onOpenInList?: () => void;
   /**
@@ -269,7 +191,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   Canvas,
   toolbarEnd,
   toolbarStart,
-  query: sharedQuery,
+  query,
   onQueryChange,
   onOpenInList,
   conceptMarks: marksRequest = null,
@@ -286,7 +208,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
   // The layer, remembered for the session; Similarity only where the daemon serves it.
   const [layerChoice, setLayerChoice] = useState<GraphLayer>(sessionLayer);
-  const [supported, recordSupport] = useSimilaritySupport(api, layerChoice === "similarity");
+  const [supported, recordSupport] = useRouteSupport(api, similaritySupport, similarityProbe, layerChoice === "similarity");
   const layer: GraphLayer = layerChoice === "similarity" && supported !== false ? "similarity" : "concepts";
   useEffect(() => {
     if (supported === false && sessionLayer === "similarity") sessionLayer = "concepts";
@@ -311,7 +233,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     setPicked(null);
     setConceptMarks(null);
   };
-  // Cross navigation (phase 2 spec): a cluster's concept opens in the Concepts layer, through the
+  // Cross navigation: a cluster's concept opens in the Concepts layer, through the
   // selection (the panel opens it; the canvas moves to its neighbourhood when it is not shown)…
   const openConcept = (concept: KnowledgeConceptRef) => {
     chooseLayer("concepts");
@@ -329,7 +251,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const readConcepts = useMemo(
     () => (api ? (signal: AbortSignal) => api.getKnowledgeGraph(graphQueryOf({ collections: filter, focus }), signal) : null),
     // `scopeKey` stands for `filter` and `focus`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [api, scopeKey]
   );
   const load = useLayerLoad<KnowledgeGraphResponse>(layer === "concepts", readConcepts, conceptTick, (error) => {
@@ -340,35 +261,31 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     }
     return false;
   });
-  const graph = load.graph;
+  const graph = load.answer;
 
   // --- Similarity layer ---
   const [similarityTick, retrySimilarity] = useRevisionTick(true);
   const filterKey = [...filter].sort().join(",");
   const readSimilarity = useMemo(() => {
     const read = api?.getKnowledgeSimilarityGraph;
-    return api && read ? (signal: AbortSignal) => read.call(api, similarityQueryOf(filter), signal) : null;
+    if (!api || !read) return null;
+    return async (signal: AbortSignal) => {
+      const answer = await read.call(api, similarityQueryOf(filter), signal);
+      // Recorded here, where the answer is known to be this client's.
+      if (!signal.aborted) recordSupport(true);
+      return answer;
+    };
     // `filterKey` stands for `filter`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, filterKey]);
+  }, [api, filterKey, recordSupport]);
   const similarityLoad = useLayerLoad<KnowledgeSimilarityGraphResponse>(layer === "similarity", readSimilarity, similarityTick, (error) => {
     if (!isMissingRoute(error)) return false;
     recordSupport(false);
     return true;
   });
-  const similarity = similarityLoad.graph;
-  useEffect(() => {
-    if (similarityLoad.status === "ready") recordSupport(true);
-  }, [similarityLoad.status, recordSupport]);
+  const similarity = similarityLoad.answer;
 
   // --- The search (the shared query's words) ---
-  const [ownQuery, setOwnQuery] = useState<KnowledgeQuery>(EMPTY_KNOWLEDGE_QUERY);
-  const query = sharedQuery ?? ownQuery;
-  const setText = (text: string) => {
-    const next = { ...query, text };
-    if (sharedQuery === undefined) setOwnQuery(next);
-    onQueryChange?.(next);
-  };
+  const setText = (text: string) => onQueryChange({ ...query, text });
   const [resultsOpen, setResultsOpen] = useState(false);
   const searchRequest = useMemo(() => graphSearchRequest(query, filter, SEARCH_LIMIT), [query, filter]);
   const search = useSearch(api, searchRequest);
@@ -391,7 +308,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     }
     placeLater.current = false;
     setFocus((current) => focusFor(selection, graphRef.current, current));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectionKey]);
   useEffect(() => {
     if (!graph || !placeLater.current) return;
@@ -415,7 +331,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     chooseLayer("similarity");
     setConceptMarks(marksRequest.marks);
     onMarksShownRef.current?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [marksNonce]);
 
   const colorOf = useMemo(() => new Map<string, KnowledgeColor>(collections.map((c) => [c.id, c.color])), [collections]);
@@ -482,7 +397,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
   // The counts read 0 also while the knowledge base cannot be opened: a refused graph read shows
   // its error instead of the empty state.
-  const noEntries = status.entries === 0 && !(current.status === "error" && !current.graph);
+  const noEntries = status.entries === 0 && !(current.status === "error" && !current.answer);
   const unlinked = layer === "concepts" && graph !== null && graph.nodes.length === 0 && filter.length === 0 && focus === null;
   const empty = layer === "similarity" && similarity ? similarityEmptyState(similarity, status.embeddingModelReady) : null;
   const note = layer === "concepts" ? (graph ? truncationNote(graph, focus !== null) : null) : similarity && !empty ? similarityNote(similarity) : null;
@@ -498,12 +413,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   if (!ready(layer)) {
     overlay =
       current.status === "error" ? (
-        <Centered>
-          <ErrorLine className="text-ui">{current.message}</ErrorLine>
-          <Button size="sm" variant="secondary" onClick={retry}>
-            <RefreshCw size={13} /> Retry
-          </Button>
-        </Centered>
+        <LoadFailed message={current.message} onRetry={retry} />
       ) : (
         <Waiting>{layer === "concepts" ? "Loading the graph…" : "Loading the similarity graph…"}</Waiting>
       );
@@ -626,7 +536,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         <span aria-hidden className="order-5 h-0 basis-full [@container(width<40rem)]:hidden" />
         <span aria-hidden className="order-4 hidden h-0 basis-full [@container(width<40rem)]:block" />
         {showLayerSwitch && (
-          <SegmentedControl value={layer} options={LAYER_OPTIONS} onChange={chooseLayer} size="xs" ariaLabel="Layer" className={cn("order-6 self-start", TOOLBAR_SEGMENTED)} />
+          <Segmented value={layer} options={LAYER_OPTIONS} onChange={chooseLayer} size="sm" label="Layer" className={cn("order-6 self-start", TOOLBAR_SEGMENTED)} />
         )}
         {/* Never narrower than its widest chip (a flex-1 group may otherwise share a line squeezed
             to nothing, its chips spilling under the controls after it). Where narrow: its own last

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/sweepers.ts
 //!
-//! The hourly sweepers (spec §5.8, §5.10):
+//! The hourly sweepers:
 //!
 //! - run retention (`RunStore::sweep`: the newest 100 runs per workflow, nothing past 30 days, never an active run);
 //! - temporary projects a failed run kept, once past their `delete_after`: deleted, and the run's `temp_project.deleted` set;

@@ -1,5 +1,5 @@
 /**
- * The "Secret files" plugin for box projects (spec §8.7): a vault's files are
+ * The "Secret files" plugin for box projects: a vault's files are
  * the clone's runtime config, so for a clone that lives in a box they are read,
  * written and watched IN THE BOX — through `ProjectFs`, git run in the box, and
  * `fs.watch` events — with the same safety rules as on the host (`files.ts`):
@@ -10,8 +10,8 @@
  *   between the checks and the read (the identity is compared after the read);
  * - writes land in a temp file beside the target, whose realpath must be the
  *   path asked for (a parent swapped for a symlink is caught), then are renamed
- *   into place; `createOnly` never replaces anything (a hard link `ln` in a
- *   POSIX box; elsewhere a last check right before the rename);
+ *   into place; `createOnly` never replaces anything (a hard link in a
+ *   POSIX box; elsewhere a rename that refuses a taken name);
  * - a clone root whose realpath leaves the workspaces root is never written.
  *
  * {@link boxAwareSecretFileIo} hands the service one set of file operations that
@@ -22,13 +22,14 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { posix } from "node:path";
 
-import { SECRET_FILE_MAX_BYTES, secretFilePathProblem, type BoxFsChangeEvent } from "@orquester/api";
+import { SECRET_FILE_MAX_BYTES, type BoxFsChangeEvent } from "@orquester/api";
 
 import {
   CloneFileError,
   EXISTS_MESSAGE,
   REFUSAL_MESSAGES,
-  UNREADABLE_CODES,
+  assertPath,
+  classifyPathError as classifyHostPathError,
   defaultGitRunner,
   readCloneFile,
   scanCandidates,
@@ -46,6 +47,7 @@ import {
   type SecretFilesFileOps,
   type SecretFilesWatchFn
 } from "../../../secret-files/service.ts";
+import { isInside } from "../../../path-probes.ts";
 import type { BoxRegistry } from "../../contracts.ts";
 import { BoxFsUnavailableError, errnoOf } from "./errors.ts";
 import { runBoxCommand } from "./exec.ts";
@@ -55,38 +57,24 @@ const READ_ATTEMPTS = 3;
 
 type Inspected =
   | { kind: "file"; abs: string; parentAbs: string; rootReal: string; stats: ProjectFsStat }
-  | { kind: "missing"; parentExists: boolean; abs: string; parentAbs: string; rootReal: string }
+  | { kind: "missing"; parentExists: false }
+  | { kind: "missing"; parentExists: true; abs: string; parentAbs: string; rootReal: string }
   | { kind: "refused"; refusal: CloneFileRefusal };
 
 /** As `files.ts`: an fs error met while resolving a path, as a result; anything else rethrows. */
 function classifyPathError(error: unknown): "missing" | CloneFileRefusal {
-  if (error instanceof BoxFsUnavailableError) return "unreadable";
-  const code = errnoOf(error);
-  if (code === "ENOENT" || code === "ENOTDIR") return "missing";
-  if (code === "ELOOP") return "symlink";
-  if (code && UNREADABLE_CODES.has(code)) return "unreadable";
-  throw error;
-}
-
-function isInside(rootReal: string, candidate: string): boolean {
-  return candidate.startsWith(rootReal.endsWith("/") ? rootReal : `${rootReal}/`);
-}
-
-function segmentsOf(relPath: string): string[] {
-  const problem = secretFilePathProblem(relPath);
-  if (problem) throw new Error(`Invalid secret file path: ${problem}`);
-  return relPath.split("/");
+  return error instanceof BoxFsUnavailableError ? "unreadable" : classifyHostPathError(error);
 }
 
 /** `files.ts`'s `inspect`, in the box (host-form paths throughout; the box realpaths). */
 async function inspect(fs: BoxProjectFs, cloneRoot: string, relPath: string): Promise<Inspected> {
-  const segments = segmentsOf(relPath);
+  const segments = assertPath(relPath);
   let rootReal: string;
   try {
     rootReal = await fs.realpath(cloneRoot);
   } catch (error) {
     const result = classifyPathError(error);
-    if (result === "missing") return { kind: "missing", parentExists: false, abs: "", parentAbs: "", rootReal: "" };
+    if (result === "missing") return { kind: "missing", parentExists: false };
     return { kind: "refused", refusal: result };
   }
   let parentAbs = rootReal;
@@ -101,11 +89,11 @@ async function inspect(fs: BoxProjectFs, cloneRoot: string, relPath: string): Pr
       stats = null;
     }
     if (stats === null) {
-      return { kind: "missing", parentExists: false, abs: posix.join(rootReal, ...segments), parentAbs: next, rootReal };
+      return { kind: "missing", parentExists: false };
     }
     if (stats.kind === "symlink") return { kind: "refused", refusal: "symlink" };
     if (stats.kind !== "dir") {
-      return { kind: "missing", parentExists: false, abs: posix.join(rootReal, ...segments), parentAbs: next, rootReal };
+      return { kind: "missing", parentExists: false };
     }
     // Another repository's ground (a nested repo, submodule or linked worktree).
     try {
@@ -201,7 +189,7 @@ export async function writeBoxCloneFile(
     // Compared realpath to realpath in the box, so a box whose paths realpath elsewhere (macOS
     // `/var` → `/private/var`) is judged on the same spelling.
     const rootOf = await fs.realpath(options.containedIn).catch(() => null);
-    if (rootOf === null || !(found.rootReal === rootOf || isInside(rootOf, found.rootReal))) {
+    if (rootOf === null || !isInside(rootOf, found.rootReal)) {
       throw new CloneFileError(REFUSAL_MESSAGES.outside, { refusal: "outside" });
     }
   }
@@ -247,17 +235,29 @@ export async function writeBoxCloneFile(
 
 /**
  * Create `abs` from the written temp file without replacing anything. A POSIX
- * box has `ln` (link(2): fails when anything is at the path). Without hard
- * links (a Windows box, a file system that refuses them) the last check runs
- * right before the rename instead.
+ * box has `link` (link(2): fails when anything is at the path; `ln` would link
+ * into a directory there). Without it or hard links (a Windows box, a file
+ * system that refuses them) the rename itself refuses a taken name; the check
+ * before it is for an older `orq-agent`, which ignores `noReplace`.
  */
 async function createFrom(fs: BoxProjectFs, tmp: string, abs: string): Promise<void> {
   if (fs.connection.sys.os !== "win32") {
-    const run = await runBoxCommand(fs, { command: "ln", args: ["--", fs.toBox(tmp), fs.toBox(abs)], timeoutMs: 30_000, maxStdoutBytes: 64 * 1024 });
-    if (run.code === 0) return;
+    const linked = await runBoxCommand(fs, { command: "link", args: [fs.toBox(tmp), fs.toBox(abs)], timeoutMs: 30_000, maxStdoutBytes: 64 * 1024 }).then(
+      (run) => run.code === 0,
+      (error: unknown) => {
+        // A box without the command.
+        if (errnoOf(error) === "ENOENT") return false;
+        throw error;
+      }
+    );
+    if (linked) return;
   }
   if ((await fs.stat(abs, { followSymlinks: false })) !== null) throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
-  await fs.rename(tmp, abs);
+  try {
+    await fs.rename(tmp, abs, { noReplace: true });
+  } catch (error) {
+    throw errnoOf(error) === "EEXIST" ? new CloneFileError(EXISTS_MESSAGE, { exists: true }) : error;
+  }
 }
 
 /** `git` run in the box, with the host runner's environment and bounds. Rejects on a non-zero exit or abort. */
@@ -317,10 +317,10 @@ export function watchBoxDir(fs: BoxProjectFs, dir: string, onChange: (filename: 
       closed = true;
       stopEvents();
       stopStatus();
-      if (fs.connection.connected) void fs.connection.request("fs.unwatch", { watchId }).catch(() => undefined);
+      // Asked also while the link is down: a connection that replays watches on the next link forgets this one at once.
+      void fs.connection.request("fs.unwatch", { watchId }).catch(() => undefined);
     }
   };
-  if (!fs.connection.connected) throw fs.notConnected();
   void fs.connection.request("fs.watch", { watchId, path: fs.toBox(dir), recursive: false }).catch((error: unknown) =>
     fail(error instanceof Error ? error : new Error("The box could not watch the folder."))
   );

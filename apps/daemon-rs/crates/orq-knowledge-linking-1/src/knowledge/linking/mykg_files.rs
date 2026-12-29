@@ -7,8 +7,9 @@
 //! `intermediate/pipeline_state.json` holds a status per step (`pending | running | waiting | done | failed`) and the failed steps' `errors`; its
 //! top-level `status` is ALWAYS "running", so it is never read. `intermediate/pass2_progress.json` (`total_batches`, `completed`, `failed`) is advisory
 //! and only exists in Pass 2.
+use crate::knowledge::store::fs::write_file_atomic;
 use indexmap::IndexSet;
-use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
+use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value};
 use rt::{Result, crypto, date, path, re};
 use serde_json::Map;
@@ -52,10 +53,6 @@ pub const COMMITTED_MANIFEST_FILE: &str = "orquester-committed-manifest.json";
 /// The daemon's copy of `output/` as of the last run that succeeded (in the session root, beside myKG's dirs).
 pub const GOOD_GRAPH_DIR: &str = "orquester-good-graph";
 
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
-}
-
 async fn copy_atomic(from: &str, to: &str) -> Result<()> {
     let tmp = format!("{to}.{}.tmp", crypto::random_uuid());
     fs::copy_file(from, &tmp, 0).await?;
@@ -82,9 +79,9 @@ async fn read_record(path: &str) -> Option<Map<String, Value>> {
 pub async fn guard_mykg_manifest(paths: &MykgSessionPaths) -> Result<()> {
     let manifest = path::join(&[&paths.intermediate, MYKG_MANIFEST_FILE]);
     let committed = path::join(&[&paths.root, COMMITTED_MANIFEST_FILE]);
-    if exists(&committed).await {
+    if fs::exists(&committed).await {
         copy_atomic(&committed, &manifest).await
-    } else if exists(&manifest).await {
+    } else if fs::exists(&manifest).await {
         copy_atomic(&manifest, &committed).await
     } else {
         Ok(())
@@ -105,7 +102,7 @@ pub async fn save_good_graph(paths: &MykgSessionPaths) -> Result<()> {
                 fs::copy_file(&path::join(&[&paths.output, &entry.name]), &path::join(&[&fresh, &entry.name]), 0).await?;
             }
         }
-        let had_one = exists(&target).await;
+        let had_one = fs::exists(&target).await;
         if had_one {
             fs::rename(&target, &old).await?;
         }
@@ -126,11 +123,11 @@ pub async fn save_good_graph(paths: &MykgSessionPaths) -> Result<()> {
 /// at a start that finds it so. Only while no myKG process runs on the session (the caller's). Answers whether it restored one. A later `--update` deletes
 /// `output/` again when it starts and writes its own.
 pub async fn restore_good_graph(paths: &MykgSessionPaths) -> Result<bool> {
-    if exists(&paths.nodes).await && exists(&paths.edges).await {
+    if fs::exists(&paths.nodes).await && fs::exists(&paths.edges).await {
         return Ok(false);
     }
     let source = path::join(&[&paths.root, GOOD_GRAPH_DIR]);
-    if !exists(&path::join(&[&source, "nodes.jsonl"])).await || !exists(&path::join(&[&source, "edges.jsonl"])).await {
+    if !fs::exists(&path::join(&[&source, "nodes.jsonl"])).await || !fs::exists(&path::join(&[&source, "edges.jsonl"])).await {
         return Ok(false);
     }
     fs::mkdir(&paths.output, MkdirOptions::RECURSIVE).await?;
@@ -147,7 +144,7 @@ pub async fn commit_mykg_manifest(paths: &MykgSessionPaths) -> Result<()> {
     fs::rm(&path::join(&[&paths.root, COMMITTED_MANIFEST_FILE]), RmOptions::FORCE).await
 }
 
-/// Drops entries from myKG's manifest AND the daemon's committed copy (phase 2 spec, "Automatic re-linking"): myKG's next `--update` then sees them as new
+/// Drops entries from myKG's manifest AND the daemon's committed copy: myKG's next `--update` then sees them as new
 /// files, evicts their shards (per-file and `pass2_raw_batches`) and extracts them again. Both, because [`guard_mykg_manifest`] puts the committed copy back
 /// before every update after a run that did not succeed. Run after it and before the child is spawned; idempotent. Answers how many keys went.
 pub async fn drop_manifest_entries(paths: &MykgSessionPaths, entry_ids: &[String]) -> Result<i64> {
@@ -161,9 +158,7 @@ pub async fn drop_manifest_entries(paths: &MykgSessionPaths, entry_ids: &[String
         if removed == 0 {
             continue;
         }
-        let tmp = format!("{file}.{}.tmp", crypto::random_uuid());
-        fs::write_file_with(&tmp, json::stringify_pretty(&manifest, 2), WriteFileOptions::new().mode(0o600)).await?;
-        fs::rename(&tmp, &file).await?;
+        write_file_atomic(&file, json::stringify_pretty(&manifest, 2)).await?;
         dropped += removed as i64;
     }
     Ok(dropped)

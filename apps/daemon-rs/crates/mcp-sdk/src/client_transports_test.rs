@@ -99,10 +99,6 @@ async fn run(program: &Value) -> Value {
     transport.callbacks().set_onmessage(move |m, _| a.borrow_mut().push(json!(["message", m])));
     transport.callbacks().set_onerror(move |e| b.borrow_mut().push(json!(["onerror", error_json(&e)])));
     transport.callbacks().set_onclose(move || c.borrow_mut().push(json!(["onclose"])));
-    let tokens = || {
-        let log = log.clone();
-        Some(Rc::new(move |t: &str| log.borrow_mut().push(json!(["token", t]))) as Rc<dyn Fn(&str)>)
-    };
     for s in program["steps"].as_array().unwrap() {
         let call = s["fetch"].as_u64().map(|n| calls.borrow()[n as usize].clone());
         let controller = || call.as_ref().unwrap().controller.borrow().clone().unwrap();
@@ -110,13 +106,8 @@ async fn run(program: &Value) -> Value {
         match s["op"].as_str().unwrap() {
             "start" => track(&log, "start", async move { t.start().await }),
             "send" => {
-                let options = TransportSendOptions {
-                    resumption_token: s["options"]["resumptionToken"].as_str().map(str::to_string),
-                    onresumptiontoken: if s["tokens"] == true { tokens() } else { None },
-                    ..TransportSendOptions::default()
-                };
                 let message = s["message"].clone();
-                track(&log, s["id"].as_str().unwrap(), async move { t.send(message, options).await });
+                track(&log, s["id"].as_str().unwrap(), async move { t.send(message, TransportSendOptions::default()).await });
             }
             "answer" => {
                 let call = call.unwrap();
@@ -162,10 +153,6 @@ async fn run(program: &Value) -> Value {
             "advance" => rt::time::advance(s["ms"].as_u64().unwrap()).await,
             "close" => track(&log, "close", async move { t.close().await }),
             "terminate" => track(&log, "terminate", async move { h.unwrap().terminate_session().await }),
-            "resume" => {
-                let (token, told) = (s["token"].as_str().unwrap().to_string(), tokens());
-                track(&log, "resume", async move { h.unwrap().resume_stream(&token, told).await });
-            }
             "version" => transport.set_protocol_version(s["version"].as_str().unwrap()),
             "info" => log.borrow_mut().push(json!(["info", transport.session_id(), h.unwrap().protocol_version()])),
             other => panic!("{other}"),

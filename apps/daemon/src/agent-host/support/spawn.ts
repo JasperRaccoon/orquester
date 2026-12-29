@@ -1,34 +1,34 @@
 /**
- * Agent host — provider child processes (spec §3.1 "Supervision of provider
- * children").
+ * Agent host — provider child
+ * processes.
  *
  * Every child is spawned with an EXPLICIT env (see `env.ts` — never a spread
  * of `process.env`), its exit code is watched, and killing is SIGTERM then
  * SIGKILL after a grace deadline. Where the child spawns its own server the
- * whole process **group** is signalled, not just the direct child (§4.5
- * OpenCode).
+ * whole process **group** is signalled,
+ * not just the direct child.
  *
- * There is **no restart backoff, by construction** (§3.1): a child that exits
+ * There is **no restart backoff, by construction**: a child that exits
  * is not respawned. The thread's session becomes `stopped`/`error` and the
  * next `sendTurn` starts a fresh one from the persisted cursor. A retry loop
  * would burn an account's rate limit against a problem — a missing binary, a
  * stale login — that only a user action fixes.
  */
 
-import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn as nodeSpawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
+import { Readable, Writable } from "node:stream";
 
 import { lifelineLaunch, releaseLifeline } from "./lifeline.ts";
 
-/** SIGTERM, then SIGKILL after this long (§3.1 "a short grace"). */
+/** SIGTERM, then SIGKILL after this long. */
 export const DEFAULT_KILL_GRACE_MS = 2_000;
 
 /**
  * The nice value every provider child runs at, and so every build, test run
  * and tool command it starts. The host and the daemon stay at the default, so
- * they keep answering while agent workloads saturate the box (owner incident
- * 2026-10-07: a load of ~180 on 12 CPUs starved the host past its health
- * probes and it was restarted under every live turn).
+ * they keep answering while agent workloads saturate the box: a host
+ * starved past its health probes is restarted under every live turn.
  */
 const PROVIDER_CHILD_NICENESS = 10;
 
@@ -55,10 +55,7 @@ function isExecutable(command: string): boolean {
  * `spawn-error` rather than `nice` exiting 126/127.
  */
 function launchCommand(command: string, args: readonly string[]): { command: string; args: string[] } {
-  if (NICE_BIN === null) return { command, args: [...args] };
-  try {
-    accessSync(command, constants.X_OK);
-  } catch {
+  if (NICE_BIN === null || !isExecutable(command)) {
     return { command, args: [...args] };
   }
   return { command: NICE_BIN, args: ["-n", String(PROVIDER_CHILD_NICENESS), command, ...args] };
@@ -90,18 +87,16 @@ export interface ProviderChild {
   readonly stdin: ChildProcessWithoutNullStreams["stdin"];
   readonly stdout: ChildProcessWithoutNullStreams["stdout"];
   readonly stderr: ChildProcessWithoutNullStreams["stderr"];
-  /** The underlying handle, for callers that need `once`/`ref`; `null` for a box child. */
-  readonly process: ChildProcessWithoutNullStreams | null;
   /**
-   * boxes: set when the child runs in a box (`agent-host/boxes/remote-child.ts`, spec 2026-10-19
-   * §8.5): `kill()` goes to `orq-agent`, and the leftover-process sweep, the nice wrapper and
+   * boxes: set when the child runs in a box (`agent-host/boxes/remote-child.ts`):
+   * `kill()` goes to `orq-agent`, and the leftover-process sweep, the nice wrapper and
    * every `/proc` read skip it.
    */
   readonly box?: { readonly boxId: string; readonly procId: string };
   /**
    * Resolves exactly once with how the child ended. Never rejects — a spawn
    * failure is an outcome, not an exception, because the caller has to settle
-   * the turn either way (§3.1 "A dead child never leaves a running turn").
+   * the turn either way.
    */
   readonly exited: Promise<ChildExitReason>;
   /** True once {@link exited} has resolved. */
@@ -117,8 +112,20 @@ export interface ProviderChild {
 }
 
 /**
+ * The three pipes of a child spawned with them. One that could not start for want of file
+ * descriptors has none, only its `error`: it gets a stdin that takes everything and outputs that end.
+ */
+export function childPipes(child: ChildProcess): Pick<ChildProcessWithoutNullStreams, "stdin" | "stdout" | "stderr"> {
+  return {
+    stdin: child.stdin ?? new Writable({ write: (_chunk, _encoding, done) => done() }),
+    stdout: child.stdout ?? Readable.from([]),
+    stderr: child.stderr ?? Readable.from([])
+  };
+}
+
+/**
  * Spawn a provider child. `stdio` is always `pipe` on all three streams:
- * stderr is **captured, not discarded** (§3.1), and a stdio pipe for stdin is
+ * stderr is **captured, not discarded**, and a stdio pipe for stdin is
  * what every one of the four protocols needs.
  */
 export function spawnProviderChild(options: SpawnProviderChildOptions): ProviderChild {
@@ -138,7 +145,8 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
     // the binary verbatim, and there is nothing here that needs a shell.
     shell: false,
     windowsHide: true
-  }) as ChildProcessWithoutNullStreams;
+  });
+  const { stdin, stdout, stderr } = childPipes(child);
 
   const pid = child.pid;
   let reason: ChildExitReason | null = null;
@@ -158,6 +166,9 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
   child.once("error", (error: Error) => {
     finish({ kind: "spawn-error", code: null, signal: null, error });
   });
+  // A child that is gone breaks the pipe under a write still in flight; without a listener that
+  // EPIPE would end the host. The exit is reported through `exited`.
+  stdin.on("error", () => undefined);
   // Ended while the host lives: its watcher goes without signalling anything.
   child.once("exit", () => releaseLifeline(child.stdio[3]));
   child.once("close", (code: number | null, signal: NodeJS.Signals | null) => {
@@ -168,7 +179,7 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
     }
   });
   // Deliberately NOT unref'd: the exit watcher above is what settles the
-  // in-flight turn and closes every live task (§3.1), so the host must stay
+  // in-flight turn and closes every live task, so the host must stay
   // awake long enough to observe the exit. Every child is owned by a session
   // scope, and stopping the host closes every scope — there is no path by
   // which a forgotten child keeps the process alive.
@@ -182,7 +193,7 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
     try {
       if (process.platform !== "win32") {
         // Negative pid = the whole process group, which is what catches a
-        // child that spawned its own server (§4.5 OpenCode).
+        // child that spawned its own server.
         process.kill(-pid, signal);
         return;
       }
@@ -215,10 +226,9 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
 
   return {
     pid,
-    stdin: child.stdin,
-    stdout: child.stdout,
-    stderr: child.stderr,
-    process: child,
+    stdin,
+    stdout,
+    stderr,
     exited,
     hasExited: () => reason !== null,
     exitReason: () => reason,
@@ -227,7 +237,7 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
 }
 
 /**
- * The §3.1 exit rule, in one place: a non-zero exit puts the session in
+ * The exit rule, in one place: a non-zero exit puts the session in
  * `error` and a zero exit in `stopped`; a host-initiated close is `graceful`
  * whatever the code.
  */

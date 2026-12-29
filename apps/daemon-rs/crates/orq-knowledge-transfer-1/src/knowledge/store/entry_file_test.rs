@@ -30,7 +30,6 @@ fn unknown_frontmatter_is_written_back_as_a_js_object_holds_it() {
     assert_eq!(rewritten("__proto__:\n  a: 1\nz: 2\n"), written("", "  by: user\n", "z: 2\n"));
     let saved_from = rewritten("savedFrom:\n  9: x\n  by: flow\n  __proto__: 4\n");
     assert_eq!(saved_from, written("", "  \"9\": x\n  by: flow\n  __proto__: 4\n", ""));
-    assert_eq!(rewritten("savedFrom: sess\n"), written("", "  by: agent\n  sessionId: sess\n", ""), "the older form, a bare session id");
 }
 
 #[test]

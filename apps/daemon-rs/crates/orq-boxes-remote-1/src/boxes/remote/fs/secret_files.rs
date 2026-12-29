@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/remote/fs/secret-files.ts
 //!
-//! The "Secret files" plugin for box projects (spec §8.7): a vault's files are the clone's runtime config, so for a clone that lives
+//! The "Secret files" plugin for box projects: a vault's files are the clone's runtime config, so for a clone that lives
 //! in a box they are read, written and watched IN THE BOX (through [`BoxProjectFs`], git run in the box, and `fs.watch` events) with
 //! the same safety rules as on the host (`files.rs`):
 //!
@@ -9,8 +9,8 @@
 //! - reads capped at SECRET_FILE_MAX_BYTES, retried when the file is swapped between the checks and the read (the identity is
 //!   compared after the read);
 //! - writes land in a temp file beside the target, whose realpath must be the path asked for (a parent swapped for a symlink is
-//!   caught), then are renamed into place; `create_only` never replaces anything (a hard link `ln` in a POSIX box; elsewhere a last
-//!   check right before the rename);
+//!   caught), then are renamed into place; `create_only` never replaces anything (a hard link in a POSIX box; elsewhere a rename
+//!   that refuses a taken name);
 //! - a clone root whose realpath leaves the workspaces root is never written.
 //!
 //! [`box_aware_secret_file_io`] hands the service one set of file operations that picks the host helpers or these per clone path,
@@ -18,16 +18,16 @@
 use super::errors::{BoxFsUnavailableError, errno_of};
 use super::exec::{BoxCommandOptions, run_box_command};
 use super::project_fs::{
-    BoxProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsEntryKind, ProjectFsLocation, ProjectFsRmOptions, ProjectFsStat, ProjectFsStatOptions,
-    ProjectFsWriteOptions, locate_project_fs,
+    BoxProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsEntryKind, ProjectFsLocation, ProjectFsRenameOptions, ProjectFsRmOptions, ProjectFsStat,
+    ProjectFsStatOptions, ProjectFsWriteOptions, locate_project_fs,
 };
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{BoxFsUnwatchParams, BoxFsWatchParams, BoxOs, SECRET_FILE_MAX_BYTES, box_methods, secret_file_path_problem};
+use orq_api_5::api_pkg::{BoxFsUnwatchParams, BoxFsWatchParams, BoxOs, SECRET_FILE_MAX_BYTES, box_methods};
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxRegistry};
 use orq_secret_files_1::secret_files::files::{
-    CloneFileError, CloneFileRead, CloneFileRefusal, EXISTS_MESSAGE, GitRunner, REFUSAL_MESSAGES, UNREADABLE_CODES, WriteCloneFileOptions,
-    default_git_runner, read_clone_file, scan_candidates, tracked_paths, write_clone_file,
+    CloneFileError, CloneFileRead, CloneFileRefusal, EXISTS_MESSAGE, GitRunner, PathProblem, REFUSAL_MESSAGES, WriteCloneFileOptions,
+    assert_path, classify_path_error as classify_host_path_error, default_git_runner, read_clone_file, scan_candidates, tracked_paths, write_clone_file,
 };
 use orq_secret_files_2::secret_files::service::{
     SecretFilesDirIdentityFn, SecretFilesFileOps, SecretFilesWatchChange, SecretFilesWatchFailure, SecretFilesWatchFn, SecretFilesWatchHandle,
@@ -45,37 +45,15 @@ const READ_ATTEMPTS: usize = 3;
 
 enum Inspected {
     File { abs: String, parent_abs: String, root_real: String, stats: ProjectFsStat },
-    Missing { parent_exists: bool, abs: String, parent_abs: String, root_real: String },
-    Refused(CloneFileRefusal),
-}
-
-enum PathProblem {
-    Missing,
+    /// No file, and no directory for it.
+    NoParent,
+    Missing { abs: String, parent_abs: String, root_real: String },
     Refused(CloneFileRefusal),
 }
 
 /// As `files.rs`: an fs error met while resolving a path, as a result; anything else is an `Err`.
 fn classify_path_error(error: Error) -> Result<PathProblem> {
-    if error.is::<BoxFsUnavailableError>() {
-        return Ok(PathProblem::Refused(CloneFileRefusal::Unreadable));
-    }
-    match errno_of(&error) {
-        Some("ENOENT" | "ENOTDIR") => Ok(PathProblem::Missing),
-        Some("ELOOP") => Ok(PathProblem::Refused(CloneFileRefusal::Symlink)),
-        Some(code) if UNREADABLE_CODES.contains(&code) => Ok(PathProblem::Refused(CloneFileRefusal::Unreadable)),
-        _ => Err(error),
-    }
-}
-
-fn is_inside(root_real: &str, candidate: &str) -> bool {
-    candidate.strip_prefix(root_real).is_some_and(|rest| root_real.ends_with('/') || rest.starts_with('/'))
-}
-
-fn segments_of(rel_path: &str) -> Result<Vec<&str>> {
-    if let Some(problem) = secret_file_path_problem(rel_path) {
-        return Err(Error::new(format!("Invalid secret file path: {problem}")));
-    }
-    Ok(rel_path.split('/').collect())
+    if error.is::<BoxFsUnavailableError>() { Ok(PathProblem::Refused(CloneFileRefusal::Unreadable)) } else { classify_host_path_error(error) }
 }
 
 /// An lstat whose "nothing there" errors read as `None`, and whose other path errors are the refusal.
@@ -91,14 +69,12 @@ async fn lstat(fs: &BoxProjectFs, path: &str) -> Result<std::result::Result<Opti
 
 /// `files.rs`'s `inspect`, in the box (host-form paths throughout; the box realpaths).
 async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<Inspected> {
-    let segments = segments_of(rel_path)?;
+    let segments = assert_path(rel_path)?;
     let root_real = match fs.realpath(clone_root).await {
         Ok(real) => real,
         Err(error) => {
             return Ok(match classify_path_error(error)? {
-                PathProblem::Missing => {
-                    Inspected::Missing { parent_exists: false, abs: String::new(), parent_abs: String::new(), root_real: String::new() }
-                }
+                PathProblem::Missing => Inspected::NoParent,
                 PathProblem::Refused(refusal) => Inspected::Refused(refusal),
             });
         }
@@ -114,10 +90,7 @@ async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<
         match stats.map(|stats| stats.kind) {
             Some(ProjectFsEntryKind::Symlink) => return Ok(Inspected::Refused(CloneFileRefusal::Symlink)),
             Some(ProjectFsEntryKind::Dir) => {}
-            _ => {
-                let abs = posix::join(&[&root_real, rel_path]);
-                return Ok(Inspected::Missing { parent_exists: false, abs, parent_abs: next, root_real });
-            }
+            _ => return Ok(Inspected::NoParent),
         }
         // Another repository's ground (a nested repo, submodule or linked worktree).
         match lstat(fs, &posix::join(&[&next, ".git"])).await? {
@@ -130,7 +103,7 @@ async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<
     let abs = posix::join(&[&parent_abs, name]);
     let stats = match lstat(fs, &abs).await? {
         Ok(Some(stats)) => stats,
-        Ok(None) => return Ok(Inspected::Missing { parent_exists: true, abs, parent_abs, root_real }),
+        Ok(None) => return Ok(Inspected::Missing { abs, parent_abs, root_real }),
         Err(refusal) => return Ok(Inspected::Refused(refusal)),
     };
     if stats.kind == ProjectFsEntryKind::Symlink {
@@ -143,12 +116,12 @@ async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<
         Ok(real) => real,
         Err(error) => {
             return Ok(match classify_path_error(error)? {
-                PathProblem::Missing => Inspected::Missing { parent_exists: true, abs, parent_abs, root_real },
+                PathProblem::Missing => Inspected::Missing { abs, parent_abs, root_real },
                 PathProblem::Refused(refusal) => Inspected::Refused(refusal),
             });
         }
     };
-    if !is_inside(&root_real, &real) {
+    if !posix::is_inside(&root_real, &real) {
         return Ok(Inspected::Refused(CloneFileRefusal::Outside));
     }
     if stats.size > SECRET_FILE_MAX_BYTES as i64 {
@@ -171,7 +144,8 @@ fn same_file(now: Option<&ProjectFsStat>, expected: &ProjectFsStat) -> bool {
 pub async fn read_box_clone_file(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<CloneFileRead> {
     for _ in 0..READ_ATTEMPTS {
         let (abs, stats) = match inspect(fs, clone_root, rel_path).await? {
-            Inspected::Missing { parent_exists, .. } => return Ok(CloneFileRead::Missing { parent_exists }),
+            Inspected::NoParent => return Ok(CloneFileRead::Missing { parent_exists: false }),
+            Inspected::Missing { .. } => return Ok(CloneFileRead::Missing { parent_exists: true }),
             Inspected::Refused(refusal) => return Ok(CloneFileRead::Refused { refusal }),
             Inspected::File { abs, stats, .. } => (abs, stats),
         };
@@ -223,15 +197,15 @@ pub async fn write_box_clone_file(
     }
     let (is_file, abs, parent_abs, root_real) = match inspect(fs, clone_root, rel_path).await? {
         Inspected::Refused(refusal) => return Err(refused(refusal)),
-        Inspected::Missing { parent_exists: false, .. } => return Err(parent_missing()),
-        Inspected::Missing { abs, parent_abs, root_real, .. } => (false, abs, parent_abs, root_real),
+        Inspected::NoParent => return Err(parent_missing()),
+        Inspected::Missing { abs, parent_abs, root_real } => (false, abs, parent_abs, root_real),
         Inspected::File { abs, parent_abs, root_real, .. } => (true, abs, parent_abs, root_real),
     };
     if let Some(contained_in) = &options.contained_in {
         // Compared realpath to realpath in the box, so a box whose paths realpath elsewhere (macOS `/var` → `/private/var`) is
         // judged on the same spelling.
         let root_of = fs.realpath(contained_in).await.ok();
-        if !root_of.is_some_and(|root_of| root_real == root_of || is_inside(&root_of, &root_real)) {
+        if !root_of.is_some_and(|root_of| posix::is_inside(&root_of, &root_real)) {
             return Err(refused(CloneFileRefusal::Outside));
         }
     }
@@ -249,7 +223,7 @@ pub async fn write_box_clone_file(
         fs.chmod(&tmp, file_mode).await?;
         // A parent swapped for a symlink after the walk would have put the temp file elsewhere.
         let tmp_real = fs.realpath(&tmp).await?;
-        if tmp_real != tmp || !is_inside(&root_real, &tmp_real) {
+        if tmp_real != tmp || !posix::is_inside(&root_real, &tmp_real) {
             return Err(refused(CloneFileRefusal::Symlink));
         }
         if options.create_only {
@@ -264,7 +238,7 @@ pub async fn write_box_clone_file(
             Some(kind) if kind != ProjectFsEntryKind::File => return Err(refused(CloneFileRefusal::NotAFile)),
             _ => {}
         }
-        fs.rename(&tmp, &abs).await?;
+        fs.rename(&tmp, &abs, Default::default()).await?;
         created.set(false);
         Ok(())
     };
@@ -282,25 +256,32 @@ pub async fn write_box_clone_file(
     })
 }
 
-/// Create `abs` from the written temp file without replacing anything. A POSIX box has `ln` (link(2): fails when anything is at the
-/// path). Without hard links (a Windows box, a file system that refuses them) the last check runs right before the rename instead.
+/// Create `abs` from the written temp file without replacing anything. A POSIX box has `link` (link(2): fails when anything is at the
+/// path; `ln` would link into a directory there). Without it or hard links (a Windows box, a file system that refuses them) the
+/// rename itself refuses a taken name; the check before it is for an older `orq-agent`, which ignores `no_replace`.
 async fn create_from(fs: &BoxProjectFs, tmp: &str, abs: &str) -> Result<()> {
     if fs.connection.sys().os != BoxOs::Win32 {
         let options = BoxCommandOptions {
-            command: "ln".into(),
-            args: vec!["--".into(), fs.to_box(tmp)?, fs.to_box(abs)?],
+            command: "link".into(),
+            args: vec![fs.to_box(tmp)?, fs.to_box(abs)?],
             timeout_ms: Some(30_000),
             max_stdout_bytes: Some(64 * 1024),
             ..Default::default()
         };
-        if run_box_command(fs, options).await?.code == Some(0) {
-            return Ok(());
+        match run_box_command(fs, options).await {
+            Ok(run) if run.code == Some(0) => return Ok(()),
+            // A box without the command.
+            Err(error) if errno_of(&error) != Some("ENOENT") => return Err(error),
+            _ => {}
         }
     }
     if fs.stat(abs, ProjectFsStatOptions::LSTAT).await?.is_some() {
         return Err(CloneFileError::exists(EXISTS_MESSAGE).into());
     }
-    fs.rename(tmp, abs).await
+    match fs.rename(tmp, abs, ProjectFsRenameOptions { no_replace: true }).await {
+        Err(error) if errno_of(&error) == Some("EEXIST") => Err(CloneFileError::exists(EXISTS_MESSAGE).into()),
+        renamed => renamed,
+    }
 }
 
 /// `git` run in the box, with the host runner's environment and bounds. Fails on a non-zero exit or abort.
@@ -318,7 +299,6 @@ pub fn box_git_runner(fs: &BoxProjectFs) -> GitRunner {
                 signal: signal.clone(),
                 timeout_ms: Some(30_000),
                 max_stdout_bytes: Some(32 * 1024 * 1024),
-                stdin: None,
             };
             let run = run_box_command(&fs, options).await?;
             if let Some(signal) = signal.filter(AbortSignal::aborted) {
@@ -367,18 +347,17 @@ impl SecretFilesWatchHandle for BoxDirWatch {
             return;
         }
         self.stop_listening();
-        if self.connection.connected() {
-            let (connection, watch_id) = (self.connection.clone(), self.watch_id.clone());
-            rt::spawn(async move {
-                let _ = connection.request(box_methods::FsUnwatch, BoxFsUnwatchParams { watch_id }, Default::default()).await;
-            })
-            .detach();
-        }
+        // Asked also while the link is down: a connection that replays watches on the next link forgets this one at once.
+        let (connection, watch_id) = (self.connection.clone(), self.watch_id.clone());
+        rt::spawn(async move {
+            let _ = connection.request(box_methods::FsUnwatch, BoxFsUnwatchParams { watch_id }, Default::default()).await;
+        })
+        .detach();
     }
 }
 
 /// Watch one directory of a box clone (non-recursive) through `fs.watch`. The box's watch dies with the link, so a link drop or
-/// return reports a change (the service's check runs and re-arms) and then the watch as failed. Fails while the link is down.
+/// return reports a change (the service's check runs and re-arms) and then the watch as failed.
 pub fn watch_box_dir(
     fs: &BoxProjectFs,
     dir: &str,
@@ -418,9 +397,6 @@ pub fn watch_box_dir(
         this.fail(&Error::new("The box link changed; the watch is re-armed by the next check."));
     }));
     watch.listening.borrow_mut().extend([events, status]);
-    if !fs.connection.connected() {
-        return Err(fs.not_connected().into());
-    }
     let params = BoxFsWatchParams { watch_id: watch.watch_id.clone(), path: fs.to_box(dir)?, recursive: false, ignore: None };
     let this = watch.clone();
     rt::spawn(async move {

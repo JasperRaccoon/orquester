@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
-
+import { setImmediate as immediate } from "node:timers/promises";
 import type { MachinesResponse } from "@orquester/api";
+
 import { machinesStorePath, type StoredBox } from "@orquester/config";
 
 import { boxRecord } from "../boxes/remote/exec/testing.ts";
@@ -42,9 +43,6 @@ class Boxes implements MachineBoxSource {
   connection(boxId: string): MachineBoxConnection | null {
     return this.links.get(boxId) ?? null;
   }
-  summary(): undefined {
-    return undefined;
-  }
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
@@ -64,8 +62,9 @@ class Boxes implements MachineBoxSource {
 interface Harness {
   dir: string;
   boxes: Boxes;
-  status: { BackendState: string; Self: unknown; Peer: Record<string, Record<string, unknown>> };
+  /** The payloads of `machines.changed`. */
   published: MachinesResponse[];
+  status: { BackendState: string; Self: unknown; Peer: Record<string, Record<string, unknown>> };
   open(): Promise<{ registry: MachineRegistry; store: MachinePolicyStore }>;
 }
 
@@ -82,15 +81,15 @@ async function harness(t: test.TestContext): Promise<Harness> {
   return {
     dir,
     boxes,
-    status,
     published,
+    status,
     async open() {
-      const store = new MachinePolicyStore({ path: machinesStorePath(dir), logger: { error: () => undefined } });
+      const store = new MachinePolicyStore({ path: machinesStorePath(dir), logger: { warn: () => undefined, error: () => undefined } });
       const registry = new MachineRegistry({
         store,
         boxes,
         readTailnet: createTailnetReader({ localApi: async () => JSON.stringify(status), cli: () => Promise.reject(new Error("unused")) }),
-        publish: (payload) => published.push(payload),
+        publish: (payload) => void published.push(payload),
         pollMs: 3_600_000,
         logger: { warn: () => undefined }
       });
@@ -100,8 +99,6 @@ async function harness(t: test.TestContext): Promise<Harness> {
     }
   };
 }
-
-const machineNamed = (response: MachinesResponse, name: string) => response.machines.find((machine) => machine.name === name);
 
 test("machines paired before policies migrate to Ask first with their device switch carried over; a new tailnet peer is Hidden with everything off", async (t) => {
   const h = await harness(t);
@@ -187,12 +184,84 @@ test("states: ready while orq-agent is connected, offline with the peer online, 
   assert.equal(asleep?.boxId, "byo-jasper", "a machine linked once stays linked while orq-agent is away");
 });
 
+test("a policy change keeps the capability keys a newer version stored", async (t) => {
+  const h = await harness(t);
+  const capabilities = { devices: false, commands: true, chats: false, screens: true };
+  await mkdir(dirname(machinesStorePath(h.dir)), { recursive: true });
+  await writeFile(machinesStorePath(h.dir), JSON.stringify({ version: 1, machines: { [MAC]: { visibility: "free", capabilities } } }));
+  const { registry } = await h.open();
+  await registry.updatePolicy(MAC, { visibility: "ask" });
+  const file = JSON.parse(await readFile(machinesStorePath(h.dir), "utf8"));
+  assert.deepEqual([file.machines[MAC].visibility, file.machines[MAC].capabilities], ["ask", capabilities]);
+});
+
+test("a paired machine whose record has an unreadable field keeps the owner's policy and record", async (t) => {
+  const h = await harness(t);
+  h.boxes.add("byo-studio", { machineName: "Studio" });
+  const record = { visibility: "hidden", capabilities: { devices: "yes" }, ssh: { user: "jasper", port: "22" }, byoBoxId: "byo-studio" };
+  await mkdir(dirname(machinesStorePath(h.dir)), { recursive: true });
+  await writeFile(machinesStorePath(h.dir), JSON.stringify({ version: 1, machines: { "box:byo-studio": record } }));
+  const { registry } = await h.open();
+  assert.equal(registry.get("box:byo-studio")?.visibility, "hidden");
+  assert.equal(registry.allowsBox("byo-studio", "commands"), false);
+  // The box connects: its record moves to the peer's id.
+  h.boxes.links.set("byo-studio", { connected: true, hostname: "jasper", os: "linux", elevated: false });
+  h.boxes.emit();
+  await Promise.resolve();
+  await registry.updatePolicy(JASPER, { capabilities: { chats: true } });
+  const file = JSON.parse(await readFile(machinesStorePath(h.dir), "utf8"));
+  assert.deepEqual([file.machines[JASPER].visibility, file.machines[JASPER].ssh], ["hidden", record.ssh]);
+  assert.deepEqual(file.machines[JASPER].capabilities, { devices: false, commands: false, chats: true });
+  // Removed: nothing of the old policy comes back from the unreadable fields.
+  h.boxes.records.delete("byo-studio");
+  await registry.resetMachine(JASPER);
+  assert.deepEqual(JSON.parse(await readFile(machinesStorePath(h.dir), "utf8")).machines[JASPER], { ssh: record.ssh });
+});
+
+test("Hidden chosen for a machine whose stored visibility is unreadable is stored as hidden", async (t) => {
+  const h = await harness(t);
+  await mkdir(dirname(machinesStorePath(h.dir)), { recursive: true });
+  await writeFile(machinesStorePath(h.dir), JSON.stringify({ version: 1, machines: { [MAC]: { visibility: ["free"] } } }));
+  const { registry } = await h.open();
+  const stored = async () => JSON.parse(await readFile(machinesStorePath(h.dir), "utf8")).machines[MAC].visibility;
+  await registry.updatePolicy(MAC, { capabilities: { chats: true } });
+  assert.deepEqual(await stored(), ["free"], "another change keeps the value a newer version may read");
+  await registry.updatePolicy(MAC, { visibility: "hidden" });
+  assert.equal(await stored(), "hidden");
+});
+
+test("a machine create_box cannot take says why, though it is ready", async (t) => {
+  const h = await harness(t);
+  h.boxes.add("byo-jasper", { machineName: "jasper" }, { hostname: "jasper", os: "linux" });
+  const { registry } = await h.open();
+  const shown = () => {
+    const machine = registry.get(JASPER);
+    return [machine?.state, machine?.createBoxBlock];
+  };
+  assert.deepEqual(shown(), ["ready", undefined]);
+  await registry.updatePolicy(JASPER, { capabilities: { devices: true } });
+  assert.deepEqual(shown(), ["ready", "kept for device simulators"]);
+  Object.assign(h.boxes.records.get("byo-jasper")!, { purpose: "temporary", threadId: "chat-1" });
+  assert.deepEqual(shown(), ["ready", "in use by a chat or a project"]);
+  assert.equal(registry.get(MINIPC)?.createBoxBlock, "not paired with Orquester");
+});
+
 test("policy effects: the device switch reaches the box, Hidden refuses the box but never a rental and takes it back from its chat, Free use with SSH gets the machine alias", async (t) => {
   const h = await harness(t);
   h.boxes.add("byo-jasper", { machineName: "jasper", purpose: "temporary", threadId: "chat-1" }, { hostname: "jasper", os: "linux" });
   const { registry } = await h.open();
   const synced: MachineSshAccessEntry[][] = [];
-  registry.setSshAccess({ sync: async (entries) => void synced.push([...entries]) });
+  let ready = false;
+  let aliasChanged!: () => void;
+  registry.setSshAccess({
+    sync: async (entries) => void synced.push([...entries]),
+    machineAlias: (boxId) => (ready ? { alias: "orq-jasper", command: `ssh -F ${boxId}.conf orq-jasper` } : null),
+    chatAlias: (threadId, boxId) => ({ alias: "orq-lent", command: `ssh -F ${threadId}-${boxId}.conf orq-lent` }),
+    onChange: (listener) => {
+      aliasChanged = listener;
+      return () => undefined;
+    }
+  });
   let notified = 0;
   registry.onChange(() => (notified += 1));
 
@@ -202,6 +271,8 @@ test("policy effects: the device switch reaches the box, Hidden refuses the box 
   assert.equal(registry.allowsBox("byo-jasper", "commands"), true, "Ask first still lets a chat use it (after its card)");
   assert.deepEqual(h.boxes.released, []);
   assert.equal(registry.get(JASPER)?.sshAlias, undefined, "no machine alias while Ask first");
+  assert.equal(registry.get(JASPER, { kind: "agent", threadId: "chat-1" })?.sshCommand, "ssh -F chat-1-byo-jasper.conf orq-lent", "the chat it is lent to has its own");
+  assert.equal(registry.get(JASPER, { kind: "agent", threadId: "chat-2" })?.sshAlias, undefined);
 
   await registry.updatePolicy(JASPER, { visibility: "hidden" });
   assert.equal(registry.allowsBox("byo-jasper", "commands"), false);
@@ -214,7 +285,12 @@ test("policy effects: the device switch reaches the box, Hidden refuses the box 
   assert.ok(notified >= 2);
 
   await registry.updatePolicy(JASPER, { visibility: "free", capabilities: { commands: true } });
-  assert.equal(registry.get(JASPER)?.sshAlias, "orq-jasper");
+  assert.equal(registry.get(JASPER)?.sshAlias, undefined, "no alias before it works");
+  ready = true;
+  aliasChanged();
+  await immediate();
+  const { sshAlias, sshCommand } = h.published.at(-1)!.machines.find((machine) => machine.id === JASPER)!;
+  assert.deepEqual([sshAlias, sshCommand], ["orq-jasper", "ssh -F byo-jasper.conf orq-jasper"]);
   assert.deepEqual(synced.at(-1), [{ machineId: JASPER, boxId: "byo-jasper", alias: "jasper" }]);
   await registry.updatePolicy(JASPER, { capabilities: { commands: false } });
   assert.deepEqual(synced.at(-1), [], "turning SSH off revokes the alias");

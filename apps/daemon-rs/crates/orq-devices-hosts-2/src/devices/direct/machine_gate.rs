@@ -1,6 +1,6 @@
-//! Port of apps/daemon/src/devices/direct/machine-gate.ts: the daemon's side of an owner's machine's stream gate (tailnet machines
-//! spec §4.5; the gate itself is `gate.mjs`, an asset Node runs there). One per own-machine device host (`hosts/box_host.rs` makes
-//! it; the iOS and Android box hosts call it after their hub is up). Over the machine's box link it:
+//! Port of apps/daemon/src/devices/direct/machine-gate.ts: the daemon's side of an owner's machine's stream gate (the gate itself
+//! is `gate.mjs`, an asset Node runs there). One per own-machine device host (`hosts/box_host.rs` makes it; the iOS and Android
+//! box hosts call it after their hub is up). Over the machine's box link it:
 //!
 //! 1. uploads `gate.mjs` and `hub-paths.mjs` into `<devices root>/gate/` and writes the gate's 0600 `config.json` (host id, machine
 //!    id, the per-host secret, the hub's state dir, the port it had before): the secret is made here once and read back after a daemon
@@ -20,10 +20,11 @@ use super::serve::{
     serialize_gate_serve_record,
 };
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{BoxDetachSpec, BoxFsMkdirParams, BoxFsRmParams, BoxProcReleaseParams, MachineProblem, box_methods};
+use orq_api_5::api_pkg::{BoxDetachSpec, BoxFsMkdirParams, BoxFsRmParams, BoxNoParams, BoxProcReleaseParams, BoxProcSignalParams, MachineProblem, box_methods};
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxExecOptions, BoxHostForward, BoxProcessExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions,
 };
+use orq_boxes_client_1::boxes::client::mux::BOX_DISCONNECTED;
 use orq_boxes_service_1::boxes::tailscale::local::{
     ChangeRefusalReason, LocalTailscale, LocalTailscaleReadOptions, ProxyTarget, parse_proxy_target, tailnet_url,
 };
@@ -70,10 +71,11 @@ pub const SERVE_CHECK_MS: i64 = 120_000;
 const STATUS_TIMEOUT_MS: i64 = 5_000;
 /// The gate answers a long poll within 25 s.
 const EVENTS_TIMEOUT_MS: i64 = 40_000;
-// The defaults of `DirectStreamGateTiming`.
 const START_MS: i64 = 20_000;
 const POLL_MS: i64 = 250;
 const RETRY_MS: i64 = 2_000;
+/// How long the gate's process may take to end after each signal.
+const STOP_MS: i64 = 5_000;
 
 // What `gate.mjs` exports that the daemon runs too
 
@@ -158,15 +160,6 @@ pub trait DirectStreamActivity {
     fn input(&self, host_id: &str, device: &str);
 }
 
-/// [`DirectStreamGateDeps::timing`]; absent ones keep their default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DirectStreamGateTiming {
-    pub start_ms: Option<i64>,
-    pub poll_ms: Option<i64>,
-    pub retry_ms: Option<i64>,
-    pub serve_check_ms: Option<i64>,
-}
-
 /// What [`DirectStreamGate::new`] needs.
 #[derive(Clone)]
 pub struct DirectStreamGateDeps {
@@ -176,18 +169,18 @@ pub struct DirectStreamGateDeps {
     /// The machine's registry id now (`ts:` once matched); the gate's identity answers it.
     pub machine_id: Rc<dyn Fn() -> Option<String>>,
     pub connection: Rc<dyn Fn() -> Option<Rc<dyn BoxConnection>>>,
+    /// The device root on the machine, from its home (`~/.orquester/devices`): the gate lives in `<root>/gate/`.
+    pub root: Rc<dyn Fn(&str) -> String>,
     pub activity: Option<Rc<dyn DirectStreamActivity>>,
     pub logger: Rc<dyn Logger>,
-    /// Tests: shorter waits.
-    pub timing: DirectStreamGateTiming,
+    /// Tests: a shorter wait between two looks at the gate's process (`None`: [`POLL_MS`]).
+    pub poll_ms: Option<i64>,
 }
 
-/// Where the gate runs on the machine.
+/// What the gate runs with on the machine.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GatePlace {
     pub node_path: String,
-    /// The machine's device root (`~/.orquester/devices`): the gate lives in `<root>/gate/`.
-    pub root: String,
     /// The hub's `EXPO_DEVICE_HUB_STATE_DIR`.
     pub hub_state_dir: String,
     /// The probed PATH env.
@@ -202,8 +195,8 @@ struct GateFiles {
     serve: String,
 }
 impl GateFiles {
-    fn of(place: &GatePlace) -> Self {
-        let dir = posix::join(&[&place.root, "gate"]);
+    fn of(root: &str) -> Self {
+        let dir = posix::join(&[root, "gate"]);
         let file = |name: &str| posix::join(&[&dir, name]);
         Self { config: file("config.json"), state: file("state.json"), serve: file("serve.json"), dir }
     }
@@ -211,9 +204,16 @@ impl GateFiles {
 
 const PRIVATE_FILE: BoxWriteFileOptions = BoxWriteFileOptions { mode: Some(0o600), mkdirs: Some(true) };
 
-async fn read_text(link: &dyn BoxConnection, path: &str) -> Option<String> {
+/// A small file, or `None` when it cannot be read; fails when the machine could not be reached.
+async fn read_text(link: &dyn BoxConnection, path: &str) -> rt::Result<Option<String>> {
     let options = BoxReadFileOptions { length: Some(512 * 1024), ..Default::default() };
-    link.read_file(path, options).await.ok()?.collect_text().await.ok()
+    let read = async { link.read_file(path, options).await?.collect_text().await };
+    match read.await {
+        Ok(text) => Ok(Some(text)),
+        // The link may be back already: its loss is no answer about the file.
+        Err(error) if error.code() == Some(BOX_DISCONNECTED) || !link.connected() => Err(error),
+        Err(_) => Ok(None),
+    }
 }
 
 fn parse_object(text: Option<&str>) -> Option<Map<String, Value>> {
@@ -252,13 +252,6 @@ struct Running {
     port: u16,
 }
 
-/// Where the gate is served on the machine's tailnet name.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct TailnetPlace {
-    url: String,
-    port: u16,
-}
-
 /// One device host's stream gate.
 pub struct DirectStreamGate {
     this: Weak<Self>,
@@ -272,7 +265,7 @@ pub struct DirectStreamGate {
     poll: RefCell<Option<AbortController>>,
     serve_timer: RefCell<Option<Timer>>,
     located: RefCell<Option<MachineTailscaleCli>>,
-    tailnet: RefCell<Option<TailnetPlace>>,
+    tailnet_url: RefCell<Option<String>>,
     serve_problem: RefCell<Option<MachineProblem>>,
     lan: RefCell<Vec<String>>,
     boot: RefCell<Option<String>>,
@@ -294,7 +287,7 @@ impl DirectStreamGate {
             poll: RefCell::default(),
             serve_timer: RefCell::default(),
             located: RefCell::default(),
-            tailnet: RefCell::default(),
+            tailnet_url: RefCell::default(),
             serve_problem: RefCell::default(),
             lan: RefCell::default(),
             boot: RefCell::default(),
@@ -310,7 +303,7 @@ impl DirectStreamGate {
         let port = self.running.borrow().as_ref()?.port;
         let host_id = self.deps.host_id.clone();
         Some(DeviceDirectStream {
-            tailnet_url: self.tailnet.borrow().as_ref().map(|tailnet| tailnet.url.clone()),
+            tailnet_url: self.tailnet_url.borrow().clone(),
             lan_urls: self.lan.borrow().iter().map(|ip| format!("http://{ip}:{port}")).collect(),
             issue_ticket: Rc::new(move |DeviceTicketInput { device, expires_at, origin }| {
                 sign_stream_ticket(&secret, &StreamTicketClaims { host_id: host_id.clone(), device, expires_at, origin })
@@ -349,7 +342,7 @@ impl DirectStreamGate {
         ensuring
     }
 
-    /// The machine stops being used (idle, teardown): stop the gate and remove Orquester's serve route there.
+    /// The machine stops being used (idle, teardown): stop the gate and remove Orquester's serve route there, an earlier daemon run's too.
     pub async fn stop(&self) {
         let ensuring = self.ensuring.borrow().clone();
         if let Some(ensuring) = ensuring {
@@ -358,20 +351,19 @@ impl DirectStreamGate {
         self.closed.set(true);
         self.stop_timers();
         let link = (self.deps.connection)().filter(|link| link.connected());
-        let place = self.place.borrow().clone();
         let running = self.running.borrow().clone();
-        if let (Some(link), Some(place)) = (link, place) {
-            if let Err(error) = self.unserve(&link, &place).await {
+        if let Some(link) = link {
+            if let Err(error) = self.unserve(&link).await {
                 self.warn("removing the serve route on", "failed", &error);
             }
             // Best effort: the gate may be gone already.
             if let Some(running) = running {
                 let _ = self.request(&running, "stop", GateRequest { method: "POST", ..Default::default() }).await;
             }
-            let _ = self.release(&*link).await;
+            self.stop_process(&*link).await;
         }
         self.forget().await;
-        *self.tailnet.borrow_mut() = None;
+        *self.tailnet_url.borrow_mut() = None;
         *self.serve_problem.borrow_mut() = None;
         self.emit_change();
     }
@@ -389,7 +381,7 @@ impl DirectStreamGate {
 
     async fn run_ensure(self: &Rc<Self>, place: &GatePlace) -> rt::Result<()> {
         let Some(link) = (self.deps.connection)().filter(|link| link.connected()) else { return Ok(()) };
-        let files = GateFiles::of(place);
+        let files = self.files(&*link);
         let running = self.running.borrow().clone();
         let alive = match running {
             Some(running) => self.alive(&running).await,
@@ -400,13 +392,14 @@ impl DirectStreamGate {
             self.start(&*link, place, &files).await?;
         }
         if self.closed.get() {
+            // Disposed meanwhile, when there was no forward to close yet.
+            self.forget().await;
             return Ok(());
         }
         self.watch_events();
         if self.serve_timer.borrow().is_none() {
             let this = self.this.clone();
-            let every = self.deps.timing.serve_check_ms.unwrap_or(SERVE_CHECK_MS);
-            let timer = set_interval(every, move || {
+            let timer = set_interval(SERVE_CHECK_MS, move || {
                 if let Some(this) = this.upgrade() {
                     rt::spawn(async move { this.tick().await }).detach();
                 }
@@ -420,10 +413,25 @@ impl DirectStreamGate {
         Ok(())
     }
 
-    /// Forget the gate's process on the machine.
-    async fn release(&self, link: &dyn BoxConnection) -> rt::Result<()> {
-        let params = BoxProcReleaseParams { proc_id: gate_proc_id(&self.deps.host_id) };
-        link.request(box_methods::ProcRelease, params, BoxRequestOptions::default()).await
+    /// End the gate's process on the machine and forget it: while one with its id runs, no other starts.
+    async fn stop_process(&self, link: &dyn BoxConnection) {
+        let proc_id = gate_proc_id(&self.deps.host_id);
+        let runs = async || {
+            let procs = link.request(box_methods::ProcList, BoxNoParams::default(), BoxRequestOptions::default()).await;
+            procs.unwrap_or_default().iter().any(|proc| proc.proc_id == proc_id && proc.running)
+        };
+        for signal in ["SIGTERM", "SIGKILL"] {
+            if !runs().await {
+                break;
+            }
+            let params = BoxProcSignalParams { proc_id: proc_id.clone(), signal: signal.to_owned() };
+            let _ = link.request(box_methods::ProcSignal, params, BoxRequestOptions::default()).await;
+            let deadline = now_ms() + STOP_MS;
+            while now_ms() < deadline && runs().await {
+                sleep(self.deps.poll_ms.unwrap_or(POLL_MS)).await;
+            }
+        }
+        let _ = link.request(box_methods::ProcRelease, BoxProcReleaseParams { proc_id }, BoxRequestOptions::default()).await;
     }
 
     /// Reuse the gate the state file names (same host and version), else start one.
@@ -432,17 +440,17 @@ impl DirectStreamGate {
         link.request(box_methods::FsMkdir, mkdir, BoxRequestOptions::default()).await?;
         for (name, source) in &*GATE_SOURCES {
             let path = posix::join(&[&files.dir, name]);
-            if read_text(link, &path).await.as_ref() != Some(source) {
+            if read_text(link, &path).await?.as_ref() != Some(source) {
                 link.write_file(&path, source.as_str().into(), PRIVATE_FILE).await?;
             }
         }
-        let config = parse_object(read_text(link, &files.config).await.as_deref());
+        let config = parse_object(read_text(link, &files.config).await?.as_deref());
         let stored = config.filter(|config| text_is(config, "hostId", &self.deps.host_id));
         let stored = stored.and_then(|config| Some(base64::decode(config.get("secret")?.as_str()?))).filter(|secret| secret.len() >= 32);
         let secret: Rc<[u8]> = stored.unwrap_or_else(|| crypto::random_bytes(32)).into();
         *self.secret.borrow_mut() = Some(secret.clone());
 
-        let state_port = parse_object(read_text(link, &files.state).await.as_deref()).as_ref().and_then(port_of);
+        let state_port = parse_object(read_text(link, &files.state).await?.as_deref()).as_ref().and_then(port_of);
         if let Some(port) = state_port
             && let Some(found) = self.connect(link, port).await
         {
@@ -451,7 +459,7 @@ impl DirectStreamGate {
                 *self.running.borrow_mut() = Some(found);
                 return Ok(());
             }
-            // Another version (or a gate this secret does not open): it stops before the new one starts.
+            // Another version: it is asked to stop; one that does not answer is stopped by its process below.
             if status.is_some() {
                 let _ = self.request(&found, "stop", GateRequest { method: "POST", ..Default::default() }).await;
             }
@@ -471,7 +479,7 @@ impl DirectStreamGate {
         link.write_file(&files.config, format!("{}\n", json::stringify(&config)).into(), PRIVATE_FILE).await?;
         let rm = BoxFsRmParams { path: files.state.clone(), force: Some(true), ..Default::default() };
         let _ = link.request(box_methods::FsRm, rm, BoxRequestOptions::default()).await;
-        let _ = self.release(link).await;
+        self.stop_process(link).await;
         let proc = link.exec(BoxExecOptions {
             command: place.node_path.clone(),
             args: vec![posix::join(&[&files.dir, "gate.mjs"]), files.config.clone()],
@@ -484,8 +492,8 @@ impl DirectStreamGate {
         let stderr: Rc<RefCell<String>> = Rc::default();
         proc.stdout().resume();
         let tail = stderr.clone();
-        proc.stderr().on_data(move |chunk| {
-            let text = format!("{}{}", tail.borrow(), String::from_utf8_lossy(chunk));
+        proc.stderr().on_text(move |text| {
+            let text = format!("{}{text}", tail.borrow());
             *tail.borrow_mut() = str16::slice_from(&text, -2000).into_owned();
         });
         let ended = exited.clone();
@@ -495,15 +503,15 @@ impl DirectStreamGate {
         });
         let failed = exited.clone();
         proc.once_error(move |error| *failed.borrow_mut() = Some(error.message().to_owned()));
-        let start_ms = self.deps.timing.start_ms.unwrap_or(START_MS);
-        let deadline = now_ms() + start_ms;
+        let deadline = now_ms() + START_MS;
         loop {
             if let Some(exited) = &*exited.borrow() {
                 let stderr = stderr.borrow();
                 let last = str16::trim(&stderr).rsplit('\n').next().unwrap_or_default();
                 return Err(Error::new(format!("the gate exited at start ({exited}): {last}")));
             }
-            let started = parse_object(read_text(link, &files.state).await.as_deref()).filter(|state| text_is(state, "version", &GATE_VERSION));
+            // The gate starts on without the link, which may come back before the deadline.
+            let started = parse_object(read_text(link, &files.state).await.ok().flatten().as_deref()).filter(|state| text_is(state, "version", &GATE_VERSION));
             if let Some(port) = started.as_ref().and_then(port_of)
                 && let Some(found) = self.connect(link, port).await
             {
@@ -515,10 +523,10 @@ impl DirectStreamGate {
                 let _ = found.forward.close().await;
             }
             if now_ms() > deadline {
-                return Err(Error::new(format!("the gate did not start within {} s", num::round(start_ms as f64 / 1000.0))));
+                return Err(Error::new(format!("the gate did not start within {} s", START_MS / 1000)));
             }
             // The gate signals readiness only through its state file: look again shortly.
-            sleep(self.deps.timing.poll_ms.unwrap_or(POLL_MS)).await;
+            sleep(self.deps.poll_ms.unwrap_or(POLL_MS)).await;
         }
     }
 
@@ -602,7 +610,7 @@ impl DirectStreamGate {
                 self.emit_change();
                 return;
             }
-            let _ = delay(self.deps.timing.retry_ms.unwrap_or(RETRY_MS), Some(signal)).await;
+            let _ = delay(RETRY_MS, Some(signal)).await;
         }
     }
 
@@ -645,47 +653,51 @@ impl DirectStreamGate {
             self.ensure(place).await;
             return;
         }
-        if let Err(error) = self.check_serve(&link, &place, &GateFiles::of(&place)).await {
+        if let Err(error) = self.check_serve(&link, &place, &self.files(&*link)).await {
             self.warn("checking tailscale serve on", "failed", &error);
         }
+    }
+
+    fn files(&self, link: &dyn BoxConnection) -> GateFiles {
+        GateFiles::of(&(self.deps.root)(&link.sys().home))
     }
 
     fn live_target(&self) -> Option<ProxyTarget> {
         parse_proxy_target(&format!("http://127.0.0.1:{}", self.running.borrow().as_ref()?.port))
     }
 
-    async fn tailscale(&self, link: &Rc<dyn BoxConnection>, place: &GatePlace) -> rt::Result<(MachineTailscaleCli, Rc<dyn LocalTailscale>)> {
+    async fn tailscale(&self, link: &Rc<dyn BoxConnection>, env: &Env) -> rt::Result<(MachineTailscaleCli, Rc<dyn LocalTailscale>)> {
         // Located again while missing: Tailscale may have been installed since.
         let known = self.located.borrow().clone().filter(|located| located.cli.is_some());
         let located = match known {
             Some(located) => located,
             None => {
                 let args = vec!["-c".to_owned(), TAILSCALE_LOCATE_SCRIPT.to_owned()];
-                let spec = BoxExecOptions { command: "/bin/sh".to_owned(), args, env: Some(place.env.clone()), ..Default::default() };
+                let spec = BoxExecOptions { command: "/bin/sh".to_owned(), args, env: Some(env.clone()), ..Default::default() };
                 let result = exec_remote(&**link, spec, ExecRemoteOptions { timeout_ms: Some(15_000), ..Default::default() }).await?;
                 let located = parse_tailscale_locate(&result.stdout);
                 *self.located.borrow_mut() = Some(located.clone());
                 located
             }
         };
-        let cli = machine_tailscale(link.clone(), located.clone(), place.env.clone());
+        let cli = machine_tailscale(link.clone(), located.clone(), env.clone());
         Ok((located, cli))
     }
 
     async fn check_serve(&self, link: &Rc<dyn BoxConnection>, place: &GatePlace, files: &GateFiles) -> rt::Result<()> {
         let Some(live) = self.live_target() else { return Ok(()) };
-        let (located, cli) = self.tailscale(link, place).await?;
+        let (located, cli) = self.tailscale(link, &place.env).await?;
         let snapshot = cli.snapshot(LocalTailscaleReadOptions { fresh: true }).await;
-        let record = parse_gate_serve_record(read_text(&**link, &files.serve).await.as_deref());
+        let record = parse_gate_serve_record(read_text(&**link, &files.serve).await?.as_deref());
         let record_target_alive = match &record {
             Some(record) if record.target.port != live.port => Some(self.listening(&**link, record.target.port).await),
             _ => None,
         };
         let decision = decide_gate_serve(&GateServeInput { snapshot: &snapshot, live: &live, record: record.as_ref(), record_target_alive });
         let machine = (self.deps.machine_name)();
-        let before = (self.tailnet.borrow().clone(), self.serve_problem.borrow().clone());
+        let before = (self.tailnet_url.borrow().clone(), self.serve_problem.borrow().clone());
         // `decide_gate_serve` serves only a machine with a name.
-        let place_on = |port: u16| TailnetPlace { url: tailnet_url(snapshot.dns_name.as_deref().unwrap_or_default(), port), port };
+        let place_on = |port: u16| tailnet_url(snapshot.dns_name.as_deref().unwrap_or_default(), port);
         let save = async |port: u16| {
             let text = serialize_gate_serve_record(&GateServeRecord { port, target: live.clone() });
             link.write_file(&files.serve, text.into(), PRIVATE_FILE).await
@@ -718,7 +730,7 @@ impl DirectStreamGate {
             },
         };
         let after = (tailnet, problem);
-        *self.tailnet.borrow_mut() = after.0.clone();
+        *self.tailnet_url.borrow_mut() = after.0.clone();
         *self.serve_problem.borrow_mut() = after.1.clone();
         if after != before {
             self.emit_change();
@@ -726,27 +738,32 @@ impl DirectStreamGate {
         Ok(())
     }
 
-    /// Remove Orquester's own serve route(s) on the machine and its record.
-    async fn unserve(&self, link: &Rc<dyn BoxConnection>, place: &GatePlace) -> rt::Result<()> {
-        let files = GateFiles::of(place);
-        let record = parse_gate_serve_record(read_text(&**link, &files.serve).await.as_deref());
+    /// Remove Orquester's own serve route(s) on the machine, then its record: the record stays while a route may.
+    async fn unserve(&self, link: &Rc<dyn BoxConnection>) -> rt::Result<()> {
+        let files = self.files(&**link);
+        let record = parse_gate_serve_record(read_text(&**link, &files.serve).await?.as_deref());
         let live = self.live_target();
         if record.is_none() && live.is_none() {
             return Ok(());
         }
-        let (_, cli) = self.tailscale(link, place).await?;
+        let env = self.place.borrow().as_ref().map(|place| place.env.clone()).unwrap_or_default();
+        let (_, cli) = self.tailscale(link, &env).await?;
         let snapshot = cli.snapshot(LocalTailscaleReadOptions { fresh: true }).await;
-        if snapshot.serve_known {
-            let ports = own_gate_serve_ports(&OwnGateServePortsInput { live: live.as_ref(), record: record.as_ref(), routes: &snapshot.routes });
-            for port in ports {
-                if let Err(refusal) = cli.unserve(port).await {
-                    let host_id = &self.deps.host_id;
-                    self.deps.logger.warn(&format!("[devices] tailscale serve --https={port} off on {host_id} failed: {}", refusal.message));
-                }
+        if !snapshot.serve_known {
+            return Err(Error::new("its Tailscale Serve configuration could not be read"));
+        }
+        let mut removed = true;
+        for port in own_gate_serve_ports(&OwnGateServePortsInput { live: live.as_ref(), record: record.as_ref(), routes: &snapshot.routes }) {
+            if let Err(refusal) = cli.unserve(port).await {
+                removed = false;
+                let host_id = &self.deps.host_id;
+                self.deps.logger.warn(&format!("[devices] tailscale serve --https={port} off on {host_id} failed: {}", refusal.message));
             }
         }
-        let rm = BoxFsRmParams { path: files.serve, force: Some(true), ..Default::default() };
-        let _ = link.request(box_methods::FsRm, rm, BoxRequestOptions::default()).await;
+        if removed {
+            let rm = BoxFsRmParams { path: files.serve, force: Some(true), ..Default::default() };
+            let _ = link.request(box_methods::FsRm, rm, BoxRequestOptions::default()).await;
+        }
         Ok(())
     }
 

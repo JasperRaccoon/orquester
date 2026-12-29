@@ -7,7 +7,7 @@ import { Chat, forChats, providerReady } from "../lib/chat.mjs";
 import { seedProject } from "../lib/seed.mjs";
 import { distinct, until } from "../lib/side.mjs";
 
-const WORLD = { fakes: ["grok", "voxl"], tools: ["Xvnc", "openbox", "dbus-daemon", "mkfifo", "nice", "xterm", "xprop"] };
+const WORLD = { fakes: ["grok", "voxl"], tools: ["Xvnc", "openbox", "dbus-daemon", "mkfifo", "nice", "xterm"] };
 
 /** Width and height of a PNG or JPEG are in the answer; of the picture itself only its kind counts. */
 const picture = (base64) => `<${Buffer.from(base64, "base64").subarray(1, 4).toString("latin1") === "PNG" ? "a PNG" : "another picture"}>`;
@@ -38,8 +38,7 @@ async function desktop(d) {
   await d.get("/api/desktops/host");
   // What the first program reads from the keyboard ends up in a file.
   const typed = join(dir, "typed.txt");
-  // The desktop is ready a moment before its window manager runs, which misses a window opened in between.
-  const program = { command: "until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q '#'; do sleep 0.1; done; xterm -T Notes -geometry 60x12+20+30 -e sh -c 'while read line; do echo \"$line $WHO\" >> typed.txt; done'", env: { WHO: "typed" } };
+  const program = { command: "xterm -T Notes -geometry 60x12+20+30 -e sh -c 'while read line; do echo \"$line $WHO\" >> typed.txt; done'", env: { WHO: "typed" } };
   // Its first program may have started by the time of the answer.
   const { json: made } = await d.post("/api/desktops", { projectPath: dir, title: "Work", size: { width: 800, height: 600 }, renderThreads: 2, video: "rfb", app: program }, { pick: (value) => plain({ ...value, apps: value.apps?.map((app) => ({ ...app, status: "<starting or running>" })) }) });
   const at = `/api/desktops/${made?.id}`;

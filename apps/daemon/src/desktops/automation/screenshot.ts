@@ -1,17 +1,12 @@
 /**
- * A desktop capture as the image an agent gets (spec 2026-11-10 R1.8): the raw pixels from
+ * A desktop capture as the image an agent gets: the raw pixels from
  * `DesktopAutomation.capture()` are converted to RGB (`./pixels.ts`; their buffer is transferred
  * to the worker, so the capture's `pixels` is empty afterwards), scaled down (area average) so its
  * long edge is at most `maxSize`, then sent as PNG when its base64 fits the MCP image cap
  * ({@link DEVICE_SCREENSHOT_MAX_BASE64_CHARS}), else as a JPEG halved until it does. The work runs
  * in the daemon's image workers (`devices/image-pool.ts`), never on the event loop.
  *
- * For the routes:
- *
- *     const capture = await automation.capture(region);
- *     const shot = await encodeDesktopScreenshot(capture, maxSize ?? DESKTOP_SCREENSHOT_DEFAULT_MAX);
- *     // shot.data: the image bytes (base64 them for the response); shot.width × shot.height its size;
- *     // a point (px, py) in it is display (capture.origin.x + px * shot.scale, capture.origin.y + py * shot.scale).
+ * A point (px, py) of the image is display (capture.origin.x + px * scale, capture.origin.y + py * scale).
  *
  * It rejects with `ImagePoolBusyError` when the workers' queue is full, and with a `RangeError`
  * for a `maxSize` that is not a positive integer (the routes validate 320–3840 first).

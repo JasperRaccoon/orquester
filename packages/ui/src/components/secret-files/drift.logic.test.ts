@@ -1,5 +1,5 @@
 /**
- * Where secret-file drift shows (spec §7), as pure rules: the project-row
+ * Where secret-file drift shows, as pure rules: the project-row
  * badge, the repo-header count, the project bar's model, message, confirms and
  * dismissal key, and the compare summaries.
  */
@@ -23,7 +23,8 @@ import {
   projectBarModel,
   projectSecretBadge,
   repoSecretCount,
-  type BarDismissal
+  type BarDismissal,
+  secretFilesErrorText
 } from "./drift.logic";
 
 const file = (path: string, state: SecretFileCloneState["state"], extra: Partial<SecretFileCloneState> = {}) => ({
@@ -287,5 +288,16 @@ describe("bar dismissal", () => {
       [{ key: "k", tokens: "t", boot: "b1" }, d("k3")]
     );
     assert.deepEqual(addBarDismissal([d("a"), d("b")], { key: "a", tokens: "t", boot: "b1" }), [d("b"), { key: "a", tokens: "t", boot: "b1" }]);
+  });
+});
+
+describe("secretFilesErrorText", () => {
+  it("shows the daemon's message first, then the code's text, then the status", () => {
+    assert.equal(secretFilesErrorText({ serverMessage: "Nope.", body: { code: "NOTHING_TO_PUSH" } }), "Nope.");
+    assert.match(secretFilesErrorText({ serverMessage: null, body: { code: "NOTHING_TO_PUSH" }, status: 409 }), /Nothing/);
+    assert.match(secretFilesErrorText({ status: 404 }), /doesn't support/);
+    assert.equal(secretFilesErrorText({ status: 500, body: { code: "ELSE" } }), "The daemon refused the request (500).");
+    assert.equal(secretFilesErrorText(new Error("plain")), "plain");
+    assert.equal(secretFilesErrorText(undefined), "Something went wrong.");
   });
 });

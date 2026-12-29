@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/launch.test.ts
 //!
-//! The §4.4 permission-mode table (Claude's column, every row), the §4.3 decision mapping (every row), and the model/version gate of §3.2 and
-//! §10.
+//! The permission-mode table (Claude's column, every row), the
+//! decision mapping (every row), and the model/version gate.
 use super::*;
 use claude_sdk::{
     CanUseTool, EffortLevel, HookCallbackOptions, HookEvent, McpSdkServerConfigWithInstance, Options, PermissionMode, SdkMcpInstance,
@@ -113,7 +113,7 @@ fn doc(value: Value) -> serde_json::Map<String, Value> {
     value.as_object().unwrap().clone()
 }
 
-// --- claude launch — §4.4 permission modes ---
+// --- claude launch — permission modes ---
 
 /// approval-required leaves permissionMode undefined so canUseTool is the gate
 #[test]
@@ -150,9 +150,9 @@ fn full_access_maps_to_bypass_permissions_plus_the_dangerous_flag() {
     assert_eq!(options.allow_dangerously_skip_permissions, Some(true));
 }
 
-// --- claude launch — the options object (§4.5) ---
+// --- claude launch — the options object ---
 
-/// sets exactly what §4.5 prescribes
+/// sets exactly the agreed launch options
 #[test]
 fn sets_exactly_what_4_5_prescribes() {
     let selected = json!({ "model": "sonnet", "options": [{ "id": "effort", "value": "xhigh" }] });
@@ -233,7 +233,6 @@ fn the_probes_options_never_run_a_hook_and_never_open_an_mcp_server() {
         env: env_of(&[("PATH", "/usr/bin")]),
         cwd: None,
         abort_controller: abort.clone(),
-        stderr: None,
     });
     let seen = shown(&options);
     assert_eq!(seen["persistSession"], false);
@@ -253,7 +252,7 @@ fn the_probes_options_never_run_a_hook_and_never_open_an_mcp_server() {
     assert!(own.aborted());
 }
 
-// --- claude decisions — §4.3, every row of the Claude column ---
+// --- claude decisions — every row of the Claude column ---
 
 fn tool_input() -> Value {
     json!({ "command": "rm -f scratch.txt" })
@@ -442,7 +441,7 @@ fn keeps_the_clis_resolved_id_beside_the_launch_alias() {
 }
 
 // ---------------------------------------------------------------------------
-// Agent Profiles (spec 2026-10-18 §6.0, §6.1)
+// Agent Profiles
 // ---------------------------------------------------------------------------
 
 /// The `{} as never` instance: nothing here connects to it.
@@ -624,7 +623,7 @@ fn a_profile_chat_overrides_the_carried_user_value_in_its_settings_file() {
     assert_eq!(file_settings(&kept)["env"], json!({ "ENABLE_TOOL_SEARCH": "false" }));
 }
 
-// --- claude launch — Agent Profile chats (spec 2026-10-18 §6.1) ---
+// --- claude launch — Agent Profile chats ---
 
 fn thinking_on_default() -> Option<Value> {
     Some(json!({ "model": "default", "options": [{ "id": "thinking", "value": true }] }))
@@ -654,7 +653,7 @@ fn a_global_chat_is_untouched() {
     assert!(appended(&options).ends_with("ORQUESTER BLOCK"));
 }
 
-/// a profile chat gets the §6.1 recipe
+/// a profile chat gets the recipe
 #[test]
 fn a_profile_chat_gets_the_6_1_recipe() {
     let options = shown(&build_with(Some(profile_launch()), None).options);

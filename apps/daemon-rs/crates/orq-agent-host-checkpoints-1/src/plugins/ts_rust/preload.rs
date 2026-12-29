@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/plugins/ts-rust/preload.ts
 //!
-//! The "Better TS Typecheck" preload (spec §3.2): a dependency-free CommonJS file every Orquester session loads into each Node process through
+//! The "Better TS Typecheck" preload: a dependency-free CommonJS file every Orquester session loads into each Node process through
 //! `NODE_OPTIONS=--require`. While the plugin is on, in a process running TypeScript's `tsc` inside a workspace, it runs the active engine's
 //! installed binary (tsrs or tsc-rs) with the same arguments and leaves with its status; everywhere else it returns at once and the process
 //! runs unchanged.
@@ -9,7 +9,7 @@
 //! outside a redirect, and does no file I/O unless `argv[1]` looks like tsc.
 //!
 //! Two renderings: the host's (`render_ts_rust_preload`), which reads plugins.json and the daemon's own install dirs, and a box's
-//! ([`render_ts_rust_box_preload`], Ephemeral AI VMs spec §10), which bakes in only box paths, in the box's path syntax, and reads the small
+//! ([`render_ts_rust_box_preload`]), which bakes in only box paths, in the box's path syntax, and reads the small
 //! state file the daemon pushes to the box.
 use super::installer::PerEngine;
 use orq_api_5::api_pkg::{BoxOs, TS_RUST_PLUGIN_ID, TsCheckerEngine};

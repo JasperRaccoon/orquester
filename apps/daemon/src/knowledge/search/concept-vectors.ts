@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { KnowledgeLogger } from "../store/errors.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import type { KnowledgeEmbedder, KnowledgeEmbedderSource } from "./embedder.ts";
 import { VectorCache } from "./vector-cache.ts";
 
@@ -8,7 +8,7 @@ export const CONCEPT_VECTORS_CHUNKER = "concept-1";
 /** `VectorCache` `input`: what {@link conceptEmbeddingText} builds (bump when it changes). */
 export const CONCEPT_EMBEDDING_INPUT_VERSION = "concept-text-1";
 /**
- * Concept texts per model call (phase 2 spec, "Performance": ≤ 16). The embedder runs one call at
+ * Concept texts per model call (≤ 16). The embedder runs one call at
  * a time and is shared with query embedding, so a search waits behind at most one such call.
  */
 export const CONCEPT_EMBED_BATCH = 16;
@@ -48,10 +48,20 @@ export interface ConceptVectorsOptions {
   pause?: () => Promise<void>;
 }
 
-const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/** One turn of the event loop: the pause of the concept modules where none is injected. */
+export const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/** Rows of concept comparisons between two pauses. */
+export const PAUSE_EVERY_ROWS = 16;
+
+/** The dot product of two vectors: the cosine, both being L2-normalized. NaN when `b` is the shorter one. */
+export function dot(a: Float32Array, b: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 1) sum += a[i]! * b[i]!;
+  return sum;
+}
 
 /**
- * Concept vectors (phase 2 spec, "Concept vectors"): every concept of the graph embedded with the
+ * Concept vectors: every concept of the graph embedded with the
  * active embedder, in the background — small batches with a turn of the event loop between them,
  * never awaited by a load or a search — and cached on disk by text hash, so a graph reload only
  * embeds new or changed concepts. A newer graph or another model restarts the computation; a set
@@ -157,32 +167,24 @@ export class ConceptVectors {
     if (!embedder || !concepts) return;
     const cache = await this.cacheFor(embedder);
     const vectors = new Map<string, Float32Array>();
-    const missing: { id: string; key: string; text: string }[] = [];
+    // By key: concepts sharing a text are embedded once.
+    const missing = new Map<string, { text: string; ids: string[] }>();
     const live = new Set<string>();
     for (const concept of concepts) {
       const text = conceptEmbeddingText(concept);
       const key = conceptVectorKey(text);
       live.add(key);
       const cached = cache.get(key);
+      const known = missing.get(key);
       if (cached && cached.length === embedder.dimensions) vectors.set(concept.id, cached);
-      else missing.push({ id: concept.id, key, text });
+      else if (known) known.ids.push(concept.id);
+      else missing.set(key, { text, ids: [concept.id] });
     }
-    let complete = true;
     try {
-      // Concepts sharing a text are embedded once.
-      const byKey = new Map<string, { text: string; ids: string[] }>();
-      for (const item of missing) {
-        const known = byKey.get(item.key);
-        if (known) known.ids.push(item.id);
-        else byKey.set(item.key, { text: item.text, ids: [item.id] });
-      }
-      const todo = [...byKey];
+      const todo = [...missing];
       for (let start = 0; start < todo.length; start += CONCEPT_EMBED_BATCH) {
         // A newer graph, another model or a stop: this computation is moot (the cache keeps its progress).
-        if (this.stopped || this.dirty || this.embedders.current() !== embedder) {
-          complete = false;
-          return;
-        }
+        if (this.stopped || this.dirty || this.embedders.current() !== embedder) return;
         if (start > 0) await this.pause();
         const batch = todo.slice(start, start + CONCEPT_EMBED_BATCH);
         const out = await embedder.embed(
@@ -197,21 +199,12 @@ export class ConceptVectors {
           for (const id of item.ids) vectors.set(id, vector);
         }
       }
-    } catch (error) {
-      complete = false;
-      throw error;
     } finally {
       await cache.flush().catch(() => undefined);
     }
-    if (!complete || this.stopped || this.embedders.current() !== embedder) return;
+    if (this.stopped || this.embedders.current() !== embedder) return;
     await cache.retain(live).catch(() => undefined);
     this.set = { modelId: embedder.modelId, vectors };
-    for (const listener of this.listeners) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a concept vectors listener failed (${(error as Error).message})`);
-      }
-    }
+    notifyListeners(this.listeners, [], (error) => this.logger.warn(`knowledge: a concept vectors listener failed (${(error as Error).message})`));
   }
 }

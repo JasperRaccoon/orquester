@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/engine.outcomes.test.ts
 //!
-//! Typed outcomes in the engine (spec 2026-11-10 §5, §7.5): `report_step_result` finds the reporting pass from the calling chat and the pass's
+//! Typed outcomes in the engine: `report_step_result` finds the reporting pass from the calling chat and the pass's
 //! recorded sessions (never the session's owner), validates, persists before answering and lets a later call replace an earlier one; the outcome
 //! handle routes the walk and the other outcomes' edges die; a disabled agent with outcomes passes through on its first outcome; a pin picks its
 //! handle with `outcome`.
@@ -11,8 +11,8 @@ use orq_api_5::api_pkg::WorkflowNodeType::*;
 use orq_api_5::api_pkg::{ReportWorkflowStepResponse, StepReportArgs, Workflow, WorkflowBlockErrorKind as Kind, WorkflowNode};
 use orq_workflows_1::workflows::contracts::{NodeExecutionContext, WorkflowEngine};
 use orq_workflows_2::workflows::run_context::WorkflowEngineError;
-use rt::Result;
 use rt::json::Value;
+use rt::{Error, Result};
 use serde_json::json;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -71,7 +71,7 @@ async fn refused(h: &Harness, session_id: &str, args: Value) -> (String, String)
     (error.code.as_str().to_owned(), error.message.clone())
 }
 
-// engine: report_step_result (spec 2026-11-10 §5.2)
+// engine: report_step_result
 
 /// records on the running pass, refuses others, validates precisely, replaces until settle; the outcome routes the walk
 #[rt::test]
@@ -129,6 +129,24 @@ async fn records_on_the_running_pass() {
     assert!(has(&run["deadEdges"], "Review-outcome:changes_requested-Fix"));
     // A settled block takes no more reports.
     assert_eq!(refused(&h, "s-2", json!({ "outcome": "approved", "summary": "late" })).await.0, "NOT_A_WORKFLOW_STEP");
+}
+
+/// a report that cannot be saved is refused, and recorded once it can
+#[rt::test]
+async fn a_report_that_cannot_be_saved_is_refused() {
+    let agents = controlled_executor(Agent);
+    let graph = review_graph(json!({ "outcomes": outcomes() }), json!({}), json!({}));
+    let h = harness(vec![graph], execs![agents, scripted(Code, [])]);
+    let run_id = h.begin("w1", json!({})).await;
+    wait_for(|| agents.count() == 1).await;
+    hold_session(&agents.call(0).ctx, "s-1", &["s-1"]).await;
+    let args = json!({ "outcome": "approved", "summary": "x" });
+    h.run_store.on_save.set(|_| async { Err(Error::new("ENOSPC: no space left on device")) });
+    let message = "The report could not be saved (ENOSPC: no space left on device); call report_step_result again.";
+    assert_eq!(refused(&h, "s-1", args.clone()).await, ("WORKFLOWS_UNAVAILABLE".to_owned(), message.to_owned()));
+    h.run_store.on_save.clear();
+    assert!(report(&h, "s-1", args).await.unwrap().recorded);
+    assert_eq!(h.stored(&run_id).await["blocks"]["Review"]["report"]["outcome"], "approved");
 }
 
 /// matches the pass's recorded sessions, not the session owner: a continue block reports through the chat it reuses
@@ -222,7 +240,7 @@ async fn a_new_attempt_reports_afresh() {
     assert_eq!(run["blocks"]["Review"].get("report"), None);
 }
 
-// engine: disabled and pinned agent blocks with outcomes (spec 2026-11-10 §7.5)
+// engine: disabled and pinned agent blocks with outcomes
 
 /// a disabled agent with outcomes passes its input through on its first outcome
 #[rt::test]

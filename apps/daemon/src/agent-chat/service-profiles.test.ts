@@ -1,20 +1,15 @@
 /**
- * Agent Profiles' launch plumbing on the daemon side (spec 2026-10-18 §5.3, §5.5, §5.6, §6.5,
- * §7): create, fork, its reconcile, the account switch and the profile switch all resolve the
- * profile (a fake lifecycle + contributor), apply the contribution over the account's launch,
- * send `profile` to the host and persist `profileId` on the tab; the refresh the host asks before
- * every session start; the leases read; the capability refusal; the unattended fail-fast.
+ * Agent Profiles' launch plumbing on the daemon side: create, fork, its reconcile, the account
+ * switch and the profile switch all resolve the profile (a fake lifecycle + contributor), apply
+ * the contribution over the account's launch, send `profile` to the host and persist `profileId`
+ * on the tab; the refresh the host asks before every session start; the leases read; the
+ * capability refusal; the unattended fail-fast.
  */
 
 import { strict as assert } from "node:assert";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import Fastify from "fastify";
 import type { RegistryEntry, SessionSummary } from "@orquester/api";
-import { agentHostSocketPath, agentHostTokenPath } from "@orquester/config";
 
 import {
   daemonRoutesForHost,
@@ -32,6 +27,7 @@ import { ChatSessionError } from "./chat-sessions.ts";
 import { AgentHostSupervisor, type AgentHostStatus } from "./supervisor.ts";
 import { registerThreadLaunchProfileRoute } from "./profile-launch-route.ts";
 import { AgentChatService, type ChatLaunchEnv } from "./service.ts";
+import { baseServiceOptions, startFakeHost } from "./service.testing.ts";
 
 const CODEX: RegistryEntry = {
   id: "codex",
@@ -74,10 +70,6 @@ const contributionFor = (profileId: string): ProfileLaunchContribution => ({
 });
 
 async function makeFixture(options: { capability?: boolean; profiles?: false } = {}): Promise<Fixture> {
-  const appdir = await mkdtemp(join(tmpdir(), "orq-chat-profiles-"));
-  const socketPath = agentHostSocketPath(appdir, "linux");
-  await mkdir(join(appdir, "daemon"), { recursive: true });
-  await writeFile(agentHostTokenPath(appdir), "test-token\n", { mode: 0o600 });
   const state: Fixture = {
     service: null as unknown as AgentChatService,
     created: [],
@@ -92,78 +84,39 @@ async function makeFixture(options: { capability?: boolean; profiles?: false } =
     identityProfileId: undefined,
     cleanup: async () => {
       await state.service.stop();
-      host.closeAllConnections();
-      await new Promise<void>((resolve) => host.close(() => resolve()));
-      await rm(appdir, { recursive: true, force: true });
+      await host.close();
     }
   };
-  const send = (res: ServerResponse, status: number, body: unknown): void => {
-    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-  };
-  const host = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      const body = Buffer.concat(chunks).toString("utf8");
-      const url = req.url ?? "/";
-      if (url === "/health") {
-        return send(res, 200, {
-          ok: true,
-          protocolVersion: 1,
-          hostInstanceId: state.hostInstanceId,
-          liveThreadIds: [],
-          activeTurnThreadIds: [],
-          pid: 111,
-          startedAt: "2026-10-18T00:00:00.000Z",
-          ...(options.capability === false ? {} : { capabilities: { sessionProfiles: 1 } })
-        });
-      }
-      if (url === "/threads" && req.method === "POST") {
+  const host = await startFakeHost(
+    () => ({ hostInstanceId: state.hostInstanceId, ...(options.capability === false ? {} : { capabilities: { sessionProfiles: 1 } }) }),
+    ({ method, url, body }) => {
+      if (url === "/threads" && method === "POST") {
         state.created.push(JSON.parse(body) as CreateHostThreadRequest);
-        return send(res, 200, {});
+        return undefined;
       }
       const fork = /^\/threads\/([^/]+)\/fork$/.exec(url);
-      if (fork && req.method === "POST") {
+      if (fork && method === "POST") {
         const request = JSON.parse(body) as ForkHostThreadRequest;
         state.forks.push({ parentId: decodeURIComponent(fork[1]!), body: request });
         if (state.dropForkAnswer) {
           state.dropForkAnswer = false;
-          req.socket.destroy();
-          return;
+          return "drop";
         }
         const lineage = { parentThreadId: decodeURIComponent(fork[1]!), relation: "fork", forkedFrom: { turnId: "t1" }, createdAt: "2026-10-18T00:00:00.000Z" };
-        return send(res, 200, { head: { id: request.threadId, lineage }, strategy: "native", lineage });
+        return { status: 200, body: { head: { id: request.threadId, lineage }, strategy: "native", lineage } };
       }
       const identity = /^\/threads\/([^/]+)\/identity$/.exec(url);
-      if (identity && req.method === "POST") {
+      if (identity && method === "POST") {
         state.identities.push({ threadId: decodeURIComponent(identity[1]!), body: JSON.parse(body) as SetThreadIdentityRequest });
-        if (state.refuseIdentity) return send(res, state.refuseIdentity.status, state.refuseIdentity.body);
-        return send(res, 200, { seq: 42, ...(state.identityProfileId !== undefined ? { profileId: state.identityProfileId } : {}) });
+        if (state.refuseIdentity) return state.refuseIdentity;
+        return { status: 200, body: { seq: 42, ...(state.identityProfileId !== undefined ? { profileId: state.identityProfileId } : {}) } };
       }
-      if (url === "/profiles/leases" && req.method === "GET") {
-        return send(res, state.leasesAnswer.status, state.leasesAnswer.body);
-      }
-      return send(res, 200, {});
-    });
-  });
-  host.keepAliveTimeout = 0;
-  host.headersTimeout = 0;
-  host.requestTimeout = 0;
-  await new Promise<void>((resolve) => host.listen(socketPath, resolve));
+      if (url === "/profiles/leases" && method === "GET") return state.leasesAnswer;
+      return undefined;
+    }
+  );
   state.service = new AgentChatService({
-    baseDir: appdir,
-    daemonDir: join(appdir, "daemon"),
-    platform: "linux",
-    cwd: appdir,
-    sessionPath: "/usr/bin",
-    env: {},
-    tmux: {
-      hasServiceSession: async () => false,
-      killServiceSession: async () => { throw new Error("the fixture must never kill a host"); },
-      newServiceSession: async () => { throw new Error("the fixture must adopt the fake host"); }
-    },
-    broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined },
+    ...baseServiceOptions(host.appdir),
     registryEntry: (refId) => (refId === CODEX.id ? CODEX : undefined),
     resolveLaunchEnv: async (_entry, ctx): Promise<ChatLaunchEnv | null> => {
       const accountId = ctx.accountId === "system" ? undefined : (ctx.accountId ?? "acc-1");
@@ -174,9 +127,6 @@ async function makeFixture(options: { capability?: boolean; profiles?: false } =
     listManagedAccounts: () => ({
       accounts: ["acc-1", "acc-2"].map((id) => ({ id, agent: "codex", label: id }) as never)
     }),
-    systemClaudeConfigFile: () => join(appdir, ".claude.json"),
-    resolveTrustedProjectDir: async () => null,
-    sendAttachment: async (reply) => reply,
     ...(options.profiles === false
       ? {}
       : {
@@ -211,7 +161,7 @@ const create = (f: Fixture, extra: Record<string, unknown> = {}): Promise<Sessio
 test("a create with a profile applies its contribution, sends it to the host and records it on the tab", async () => {
   const f = await makeFixture();
   const summary = await create(f, { profileId: "p1" });
-  assert.deepEqual(f.resolves.map((r) => [r.profileId, r.agent, r.accountId, r.projectPath]), [["p1", "codex", "acc-1", "/w/p"]]);
+  assert.deepEqual(f.resolves.map((r) => [r.profileId, r.agent, r.accountId]), [["p1", "codex", "acc-1"]]);
   const body = f.created[0]!;
   assert.deepEqual(body.profile, { profileId: "p1", revision: "3", preparedDir: "/prepared/p1/codex/acc-1" });
   assert.equal(body.profileId, "p1");
@@ -249,15 +199,15 @@ test("a create without one is Global: no profile on the wire, null on the summar
   await f.cleanup();
 });
 
+const refused = (code: string, message = /(?:)/) => (e: unknown) =>
+  e instanceof ChatSessionError && e.code === code && message.test(e.message);
+
 test("a create naming a profile that is gone or not ready fails with the profile's code, and opens no tab", async () => {
   const f = await makeFixture();
   f.profiles.set("p3", "not-ready");
-  await assert.rejects(create(f, { profileId: "gone" }), (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_FOUND");
-  await assert.rejects(
-    create(f, { profileId: "p3" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_READY" && /no login/.test(e.message)
-  );
-  await assert.rejects(create(f, { profileId: "" }), (e: unknown) => e instanceof ChatSessionError && e.code === "INVALID_COMMAND");
+  await assert.rejects(create(f, { profileId: "gone" }), refused("PROFILE_NOT_FOUND"));
+  await assert.rejects(create(f, { profileId: "p3" }), refused("PROFILE_NOT_READY", /no login/));
+  await assert.rejects(create(f, { profileId: "" }), refused("INVALID_COMMAND"));
   assert.equal(f.created.length, 0);
   assert.equal(f.service.chat.list().length, 0);
   await f.cleanup();
@@ -265,17 +215,14 @@ test("a create naming a profile that is gone or not ready fails with the profile
 
 test("a profile is refused while the host does not run profile threads, or before profiles are wired", async () => {
   const older = await makeFixture({ capability: false });
-  await assert.rejects(create(older, { profileId: "p1" }), (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_REJECTED" && /updated agent host/.test(e.message));
+  await assert.rejects(create(older, { profileId: "p1" }), refused("COMMAND_REJECTED", /updated agent host/));
   assert.equal(older.created.length, 0);
   const global = await create(older);
-  await assert.rejects(
-    older.service.switchProfile(global.id, { commandId: "c1", profileId: "p1" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_REJECTED"
-  );
+  await assert.rejects(older.service.switchProfile(global.id, { commandId: "c1", profileId: "p1" }), refused("COMMAND_REJECTED"));
   assert.equal(older.identities.length, 0);
   await older.cleanup();
   const unwired = await makeFixture({ profiles: false });
-  await assert.rejects(create(unwired, { profileId: "p1" }), (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_REJECTED");
+  await assert.rejects(create(unwired, { profileId: "p1" }), refused("COMMAND_REJECTED"));
   await unwired.cleanup();
 });
 
@@ -323,13 +270,10 @@ test("a fork of a chat whose profile was deleted goes ahead interactively as Glo
   assert.deepEqual(body.profileFallback, { previousProfileId: "doomed", notice: "This chat's Agent Profile was deleted; it now uses Global." });
   assert.equal(body.launchEnv?.CODEX_HOME, "/homes/acc-1");
   assert.equal(child.session.profileId, null, "the tab mirrors Global");
-  await assert.rejects(
-    f.service.forkSession(parent.id, { unattended: true }, 2),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_FOUND"
-  );
+  await assert.rejects(f.service.forkSession(parent.id, { unattended: true }, 2), refused("PROFILE_NOT_FOUND"));
   await assert.rejects(
     f.service.forkSession(parent.id, { profileId: "doomed" }, 3),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_FOUND",
+    refused("PROFILE_NOT_FOUND"),
     "a profile the request names must apply"
   );
   assert.equal(f.forks.length, 1);
@@ -361,10 +305,7 @@ test("an account switch sends the profile prepared for the NEW account; a delete
   assert.equal(body.homePath, "/prepared/p1/home");
 
   f.profiles.set("p1", "not-ready");
-  await assert.rejects(
-    f.service.switchAccount(summary.id, { commandId: "c2", accountId: "acc-1" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_READY"
-  );
+  await assert.rejects(f.service.switchAccount(summary.id, { commandId: "c2", accountId: "acc-1" }), refused("PROFILE_NOT_READY"));
   assert.equal(f.service.chat.get(summary.id)?.accountId, "acc-2", "a refused switch moves nothing");
 
   f.profiles.set("p1", "deleted");
@@ -400,6 +341,31 @@ test("a profile switch resolves the profile, switches the host with it, THEN rec
   await f.cleanup();
 });
 
+test("an account switch and a profile switch asked together run in turn: neither undoes the other", async (t) => {
+  const f = await makeFixture();
+  t.after(() => f.cleanup());
+  const tab = await create(f);
+  await Promise.all([
+    f.service.switchAccount(tab.id, { commandId: "c1", accountId: "acc-2" }),
+    f.service.switchProfile(tab.id, { commandId: "c2", profileId: "p1" })
+  ]);
+  await Promise.all([
+    f.service.switchProfile(tab.id, { commandId: "c3", profileId: "p2" }),
+    f.service.switchAccount(tab.id, { commandId: "c4", accountId: "acc-1" })
+  ]);
+  assert.deepEqual(
+    f.identities.map(({ body }) => [body.accountId, body.profile?.preparedDir]),
+    [
+      ["acc-2", undefined],
+      ["acc-2", "/prepared/p1/codex/acc-2"],
+      ["acc-2", "/prepared/p2/codex/acc-2"],
+      ["acc-1", "/prepared/p2/codex/acc-1"]
+    ],
+    "each is composed from what the one before left"
+  );
+  assert.deepEqual([f.service.chat.get(tab.id)?.accountId, f.service.chat.get(tab.id)?.profileId], ["acc-1", "p2"]);
+});
+
 test("while a busy account switch stands on the tab, a profile switch is refused before it reaches the host", async () => {
   const f = await makeFixture();
   const summary = await create(f);
@@ -413,10 +379,7 @@ test("while a busy account switch stands on the tab, a profile switch is refused
   });
   await assert.rejects(
     f.service.switchProfile(summary.id, { commandId: "c1", profileId: "p2" }),
-    (e: unknown) =>
-      e instanceof ChatSessionError &&
-      e.code === "COMMAND_REJECTED" &&
-      e.message === "This chat is moving to another account. Switch the profile once the switch is done."
+    refused("COMMAND_REJECTED", /^This chat is moving to another account\. Switch the profile once the switch is done\.$/)
   );
   assert.equal(f.identities.length, 0);
   await f.cleanup();
@@ -432,34 +395,19 @@ test("a profile switch is idempotent by commandId; a reused id with another prof
   assert.deepEqual(a, b);
   assert.deepEqual(await f.service.switchProfile(summary.id, { commandId: "c1", profileId: "p1" }), a);
   assert.equal(f.identities.length, 1, "one host call for every repeat");
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c1", profileId: "p2" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_ID_CONFLICT"
-  );
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c1", profileId: "p2" }), refused("COMMAND_ID_CONFLICT"));
 
   f.refuseIdentity = { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "Wait for the turn to finish." } } };
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c2", profileId: "p2" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_REJECTED"
-  );
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c2", profileId: "p2" }), refused("COMMAND_REJECTED"));
   assert.equal(f.service.chat.get(summary.id)?.profileId, "p1", "the tab keeps what the host has");
   f.refuseIdentity = null;
   await f.service.switchProfile(summary.id, { commandId: "c2", profileId: "p2" });
   assert.equal(f.service.chat.get(summary.id)?.profileId, "p2", "a refused commandId may be retried");
 
   f.profiles.set("p3", "not-ready");
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c3", profileId: "p3" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_READY"
-  );
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c4", profileId: 5 as never }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "INVALID_COMMAND"
-  );
-  await assert.rejects(
-    f.service.switchProfile("nope", { commandId: "c5", profileId: "p1" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "THREAD_NOT_FOUND"
-  );
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c3", profileId: "p3" }), refused("PROFILE_NOT_READY"));
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c4", profileId: 5 as never }), refused("INVALID_COMMAND"));
+  await assert.rejects(f.service.switchProfile("nope", { commandId: "c5", profileId: "p1" }), refused("THREAD_NOT_FOUND"));
   await f.cleanup();
 });
 
@@ -470,10 +418,7 @@ test("a reused commandId the host answers with another profile (a receipt this d
   // As after a daemon restart: the host replays an earlier receipt of this commandId, whose
   // command left the thread on p1 — not the p2 asked now.
   f.identityProfileId = "p1";
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c-old", profileId: "p2" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_ID_CONFLICT"
-  );
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c-old", profileId: "p2" }), refused("COMMAND_ID_CONFLICT"));
   assert.equal(f.service.chat.get(summary.id)?.profileId, "p1", "never a profile the host did not apply");
   // An answer that matches records it; an older host's answer (no profileId) records the request.
   f.identityProfileId = "p2";
@@ -510,20 +455,11 @@ test("the refresh never falls back for an unattended chat, and passes every othe
   const f = await makeFixture();
   const summary = await create(f, { profileId: "p1", unattended: true });
   f.profiles.set("p1", "deleted");
-  await assert.rejects(
-    f.service.threadLaunchProfile(summary.id, "p1"),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_FOUND" && /unattended/.test(e.message)
-  );
+  await assert.rejects(f.service.threadLaunchProfile(summary.id, "p1"), refused("PROFILE_NOT_FOUND", /unattended/));
   assert.equal(f.service.chat.get(summary.id)?.profileId, "p1");
   f.profiles.set("p1", "not-ready");
-  await assert.rejects(
-    f.service.threadLaunchProfile(summary.id, "p1"),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_READY"
-  );
-  await assert.rejects(
-    f.service.threadLaunchProfile("nope", "p1"),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "THREAD_NOT_FOUND"
-  );
+  await assert.rejects(f.service.threadLaunchProfile(summary.id, "p1"), refused("PROFILE_NOT_READY"));
+  await assert.rejects(f.service.threadLaunchProfile("nope", "p1"), refused("THREAD_NOT_FOUND"));
   await f.cleanup();
 });
 
@@ -564,7 +500,7 @@ test("onHostHealthy fires when a host becomes healthy (the leases are knowable a
   });
   const emit = (hostInstanceId: string) => {
     const status: AgentHostStatus = {
-      state: "healthy", hostInstanceId, protocolVersion: 1,
+      state: "healthy", hostInstanceId,
       pendingVersionRestart: false, pid: 111, reason: null
     };
     for (const listener of listeners) listener(status);

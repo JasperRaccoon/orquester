@@ -19,10 +19,6 @@ import { tmuxVersionOutputOk } from "../../../tmux.ts";
 export type BoxPackageManager = "apt" | "dnf" | "yum";
 
 export interface BoxGuiFacts {
-  /** `/etc/os-release` ID, ID_LIKE (split) and VERSION_ID; empty when unknown. */
-  osId: string;
-  osLike: string[];
-  osVersion: string;
   /** `uname -m`: "x86_64", "aarch64"… */
   machine: string;
   /** Effective uid in the box; null when unreadable. */
@@ -44,6 +40,8 @@ export interface BoxGuiFacts {
   fonts: boolean;
   /** Desktop part only: whether each of voxl's runtime libraries ({@link VOXL_LIBRARIES}) is installed, by soname; absent = not probed. */
   libraries: Record<string, boolean>;
+  /** Desktop part only: optional packages an install cannot add: already installed, or not in the box's package lists. */
+  uninstallable: string[];
   /** Browser part only: a font with CJK glyphs is installed (else Chinese, Japanese and Korean pages show boxes). */
   cjkFonts: boolean;
   /** Browser part only: a color emoji font is installed. */
@@ -55,7 +53,7 @@ export interface BoxGuiFacts {
 }
 
 /**
- * voxl's runtime libraries (spec 2026-11-10 §5: the host's voxl binary runs in the VM when they are
+ * voxl's runtime libraries (the host's voxl binary runs in the VM when they are
  * there; its direct `NEEDED` entries beside libc), with their packages. Optional like sound: a VM
  * without them streams with RFB.
  */
@@ -87,11 +85,6 @@ export function guiProbeScript(parts: { desktop: boolean; browser: boolean }): s
     "LC_ALL=C",
     "export PATH LC_ALL",
     "kv() { printf '%s=%s\\n' \"$1\" \"$2\"; }",
-    "if [ -r /etc/os-release ]; then",
-    "  kv os-id \"$(. /etc/os-release && printf '%s' \"${ID:-}\")\"",
-    "  kv os-like \"$(. /etc/os-release && printf '%s' \"${ID_LIKE:-}\")\"",
-    "  kv os-version \"$(. /etc/os-release && printf '%s' \"${VERSION_ID:-}\")\"",
-    "fi",
     'kv machine "$(uname -m)"',
     'kv uid "$(id -u)"',
     'if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then kv sudo 1; else kv sudo 0; fi',
@@ -117,6 +110,28 @@ export function guiProbeScript(parts: { desktop: boolean; browser: boolean }): s
       `for l in ${VOXL_LIBRARIES.map((lib) => lib.soname).join(" ")}; do`,
       '  f=0; for d in /usr/lib /usr/lib64 /usr/lib/*-linux-gnu /lib /lib64 /lib/*-linux-gnu; do if [ -e "$d/$l" ]; then f=1; break; fi; done',
       '  kv "lib:$l" "$f"',
+      "done",
+      // The package lists are trusted only when they have openbox, which every supported distro
+      // ships beside the optional packages: a fresh box often has no lists, or only part of them.
+      // dnf and yum name an installed openbox without any list, under "Installed Packages"; with
+      // --showduplicates the lists offer the installed version too.
+      "names=; known=",
+      "case $pm in",
+      `  apt-get) names='${optionalPackageNames("apt")}'`,
+      "    known=$(apt-cache madison openbox $names 2>/dev/null | awk '{ print $1 }') ;;",
+      `  dnf | yum) names='${optionalPackageNames("dnf")}'`,
+      '    as_root=; [ "$(id -u)" = 0 ] || as_root="sudo -n"',
+      '    if list=$($as_root "$pm" -C -q list --showduplicates openbox $names 2>/dev/null </dev/null); then',
+      "      known=$(printf '%s\\n' \"$list\" | awk '/^[A-Z][a-z]+ [Pp]ackages$/ { skip = $1 == \"Installed\"; next } !skip { sub(/\\.[^.]*$/, \"\", $1); print $1 }')",
+      "    fi ;;",
+      "esac",
+      'known=" $(echo $known) "',
+      "installed() {",
+      "  if [ \"$pm\" = apt-get ]; then dpkg-query -W -f='${db:Status-Status}\\n' \"$1\" 2>/dev/null | grep -qx installed; else rpm -q \"$1\" >/dev/null 2>&1; fi",
+      "}",
+      "for p in $names; do",
+      '  if installed "$p"; then kv uninstallable "$p"; continue; fi',
+      '  case $known in *" $p "*) ;; *" openbox "*) kv uninstallable "$p" ;; esac',
       "done"
     );
   }
@@ -159,9 +174,6 @@ export function canInstall(facts: Pick<BoxGuiFacts, "uid" | "sudo">): boolean {
 
 export function parseGuiProbe(stdout: string): BoxGuiFacts {
   const facts: BoxGuiFacts = {
-    osId: "",
-    osLike: [],
-    osVersion: "",
     machine: "",
     uid: null,
     sudo: false,
@@ -176,6 +188,7 @@ export function parseGuiProbe(stdout: string): BoxGuiFacts {
     machineId: false,
     fonts: false,
     libraries: {},
+    uninstallable: [],
     cjkFonts: false,
     emojiFont: false,
     chrome: null,
@@ -211,15 +224,6 @@ export function parseGuiProbe(stdout: string): BoxGuiFacts {
       continue;
     }
     switch (key) {
-      case "os-id":
-        facts.osId = value.toLowerCase();
-        break;
-      case "os-like":
-        facts.osLike = value.toLowerCase().split(/\s+/).filter(Boolean);
-        break;
-      case "os-version":
-        facts.osVersion = value;
-        break;
       case "machine":
         facts.machine = value;
         break;
@@ -255,6 +259,9 @@ export function parseGuiProbe(stdout: string): BoxGuiFacts {
         break;
       case "emoji-font":
         facts.emojiFont = value === "1";
+        break;
+      case "uninstallable":
+        facts.uninstallable.push(value);
         break;
       case "chrome":
         chromePath = value.startsWith("/") ? value : null;
@@ -302,6 +309,16 @@ export const DESKTOP_PACKAGES: readonly DesktopPackage[] = [
   ...VOXL_LIBRARIES.map((lib) => ({ apt: lib.apt, rpm: lib.rpm, required: false }))
 ];
 
+function packageNames(pkg: Pick<DesktopPackage, "apt" | "rpm">, manager: BoxPackageManager): PackageChoice {
+  return manager === "apt" ? [pkg.apt] : pkg.rpm;
+}
+
+function optionalPackageNames(manager: BoxPackageManager): string {
+  return DESKTOP_PACKAGES.filter((pkg) => !pkg.required)
+    .flatMap((pkg) => packageNames(pkg, manager))
+    .join(" ");
+}
+
 /** Fonts the in-box browser adds so CJK and emoji text renders (best effort; Ubuntu names first). */
 export const BROWSER_FONT_PACKAGES: readonly { apt: string; rpm: readonly string[]; for: "cjkFonts" | "emojiFont" }[] = [
   { apt: "fonts-noto-cjk", rpm: ["google-noto-sans-cjk-fonts", "google-noto-sans-cjk-ttc-fonts"], for: "cjkFonts" },
@@ -310,14 +327,14 @@ export const BROWSER_FONT_PACKAGES: readonly { apt: string; rpm: readonly string
 
 /** The browser fonts this box lacks, in the package manager's names. */
 export function browserFontChoices(facts: Pick<BoxGuiFacts, "cjkFonts" | "emojiFont">, manager: BoxPackageManager): PackageChoice[] {
-  return BROWSER_FONT_PACKAGES.filter((pkg) => !facts[pkg.for]).map((pkg) => (manager === "apt" ? [pkg.apt] : pkg.rpm));
+  return BROWSER_FONT_PACKAGES.filter((pkg) => !facts[pkg.for]).map((pkg) => packageNames(pkg, manager));
 }
 
 /** A package to install: its alternatives in the box's package manager naming, first preferred. */
 export type PackageChoice = readonly string[];
 
 export interface DesktopInstallPlan {
-  /** Ubuntu names of everything missing (the status' rules plus the terminal and fonts). */
+  /** Ubuntu names of everything missing (the status' rules plus the terminal and fonts) that can be installed. */
   missing: string[];
   required: PackageChoice[];
   optional: PackageChoice[];
@@ -352,8 +369,10 @@ export function desktopInstallPlan(facts: BoxGuiFacts, missingPackages: readonly
   const plan: DesktopInstallPlan = { missing: [], required: [], optional: [] };
   for (const pkg of DESKTOP_PACKAGES) {
     if (!missing.has(pkg.apt)) continue;
+    const names = packageNames(pkg, manager);
+    const choice = pkg.required ? names : names.filter((name) => !facts.uninstallable.includes(name));
+    if (choice.length === 0) continue;
     plan.missing.push(pkg.apt);
-    const choice = manager === "apt" ? [pkg.apt] : pkg.rpm;
     (pkg.required ? plan.required : plan.optional).push(choice);
   }
   return plan;
@@ -406,9 +425,7 @@ export function nonLinuxDesktopStatus(): DesktopHostStatus {
 export const NON_LINUX_DESKTOP = "Desktops run only in Linux VMs.";
 export const NON_LINUX_BROWSER = "The in-box browser runs only in Linux VMs.";
 
-/** Chrome's Linux builds (Google's deb/rpm repositories): x86-64 and arm64. */
-export function chromeArch(machine: string): "amd64" | "arm64" | null {
-  if (machine === "x86_64" || machine === "amd64") return "amd64";
-  if (machine === "aarch64" || machine === "arm64") return "arm64";
-  return null;
+/** Whether Google's deb/rpm repositories have a Chrome for this `uname -m` (x86-64 and arm64). */
+export function chromeSupports(machine: string): boolean {
+  return ["x86_64", "amd64", "aarch64", "arm64"].includes(machine);
 }

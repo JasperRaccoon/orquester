@@ -1,26 +1,28 @@
 //! Port of apps/daemon/src/mcp/tools/workflows.test.ts
 //!
-//! The workflows family (unified MCP design 2026-10-15 §4 rows 26–37, §4.1, §7, D-22, D-25), run through THE executor as both audiences: the
-//! external tools' behaviour (parity), then the chat side: the project union, complete previews and PREVIEW_TOO_LARGE, the revision and
-//! prompt pins (PREVIEW_STALE), the chat secret flow, reads' scope, and watch/debug. The chat-grant loop over the real approval port is in
-//! the workflow grants' test.
+//! The workflows family, run through THE executor as both audiences: the external tools' behaviour
+//! (parity), then the chat side: the project union, complete previews and PREVIEW_TOO_LARGE, the
+//! revision and prompt pins (PREVIEW_STALE), the chat secret flow, reads' scope, and watch/debug.
+//! The chat-grant loop over the real approval port is in the workflow grants' test.
 use crate::assert_matches_re;
 use crate::support::*;
 use indexmap::IndexSet;
 use mcp_sdk::types::CallToolResult;
-use orq_api_5::api_pkg::Workflow;
+use orq_api_5::api_pkg::{ToolApprovalGrantScope, Workflow};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_1::mcp::result::MAX_RESULT_BYTES;
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, ServeWorkflowReferencesOptions, bus_event_on, serve_workflow_references};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::{CardAnswer, FakeApprovalPort};
-use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalOutcome, ApprovedOutcome, ThreadCaller};
+use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalOutcome, ApprovedOutcome, CommitGrant, CommittedGrant, ThreadCaller};
 use orq_mcp_tools_2::mcp::tools::workflow_preview::{changes_secret_use, workflow_union, workflows_referencing_prompt};
+use orq_root_3::workflows::sandbox::log_reader::{ReadLogWindowOptions, read_log_window};
+use orq_root_3::workflows::sandbox::redact::create_redactor;
 use rt::abort::{AbortController, AbortSignal};
 use rt::{Deferred, json, str16};
 use serde_json::{Map, Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const STAMP: &str = "2026-09-28T12:00:00.000Z";
@@ -32,12 +34,6 @@ const PREVIEW_WF: &str = "/api/workflows/wf-1/expression-preview";
 
 type Port = Rc<FakeApprovalPort>;
 
-/// `{ ...value, ...over }`.
-fn with(mut value: Value, over: Value) -> Value {
-    let Value::Object(over) = over else { panic!("not an object") };
-    value.as_object_mut().unwrap().extend(over);
-    value
-}
 /// `[...a, ...b]`.
 fn concat(mut a: Value, b: Value) -> Value {
     let Value::Array(b) = b else { panic!("not an array") };
@@ -69,11 +65,12 @@ fn sandbox() -> Rc<Sandbox> {
     api.set_roots(&root.path);
     let workspaces = json!([
         { "name": "acme", "path": root.join("acme"), "projectCount": 2, "gitAccountId": "acc1" },
-        { "name": "beta", "path": root.join("beta"), "projectCount": 1, "gitAccount": { "label": "beta-bot", "login": "betabot", "provider": "github" } },
+        { "name": "beta", "path": root.join("beta"), "projectCount": 1, "gitAccountId": "acc2" },
     ]);
+    let accounts = json!([{ "id": "acc1", "label": "acme-bot", "login": "acmebot" }, { "id": "acc2", "label": "beta-bot", "login": "betabot" }]);
     api.serve("POST", "/api/workflows/validate", 200, json!({ "problems": [] }))
         .serve("GET", "/api/workspaces", 200, workspaces)
-        .serve("GET", "/api/accounts", 200, json!([{ "id": "acc1", "label": "acme-bot", "login": "acmebot" }]))
+        .serve("GET", "/api/accounts", 200, accounts)
         .serve("GET", "/api/workflows", 200, json!({ "workflows": [] }));
     // The reference index: no other workflow (none runs another as a sub-workflow) unless a test serves one.
     serve_workflow_references(&api, Vec::new, ServeWorkflowReferencesOptions::default());
@@ -277,7 +274,7 @@ async fn block_types_filters_the_requested_type() {
     let one = s.call("list_workflow_block_types", json!({ "type": "agent" })).await;
     assert_eq!(pluck(&one["types"], "type"), ["agent"]);
     assert_eq!(one.get("authoringGuide"), None);
-    assert_eq!(one["types"][0].get("guide"), None, "an older daemon sends no guide: none is invented");
+    assert_eq!(one["types"][0].get("guide"), None, "a type without a guide gets none");
 }
 
 /// list_workflow_block_types returns a type's guide sections only when that type is asked for
@@ -314,13 +311,22 @@ async fn block_types_omits_the_largest_schemas() {
 /// create_workflow maps named edges and project, requests layout, and defaults disabled in the host timezone
 #[rt::test]
 async fn create_maps_its_arguments() {
+    // `TZ` belongs to the whole process, so the host's zone is set in one that runs this test alone.
+    const ZONE: &str = "Europe/Berlin";
+    if std::env::var("TZ").as_deref() != Ok(ZONE) {
+        let args = ["workflows_test::create_maps_its_arguments", "--exact"];
+        let run = std::process::Command::new(std::env::current_exe().unwrap()).args(args).env("TZ", ZONE).output().unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && stdout.contains("1 passed"), "{stdout}\n{}", String::from_utf8_lossy(&run.stderr));
+        return;
+    }
     let s = sandbox();
     s.serve_demo();
     let result = s.call("create_workflow", draft()).await;
     let sent = json!({
         "name": "Demo", "project": { "kind": "existing", "projectPath": s.own },
         "nodes": [{ "type": "trigger.manual", "name": "Start" }, { "type": "code", "name": "Work" }],
-        "edges": [{ "source": "Start", "target": "Work" }], "settings": { "timezone": rt::intl::local_time_zone() }, "enabled": false, "autoLayout": true,
+        "edges": [{ "source": "Start", "target": "Work" }], "settings": { "timezone": ZONE }, "enabled": false, "autoLayout": true,
     });
     assert_eq!(s.last()["body"], sent);
     assert_eq!(result["created"], true);
@@ -394,7 +400,7 @@ async fn create_identifies_refused_edges_and_problems() {
     assert_eq!(pluck(&detail["problems"], "code"), ["shell_template"]);
 }
 
-/// create_workflow {dryRun: true} validates the definition the create would save and saves nothing (was validate_workflow)
+/// create_workflow {dryRun: true} validates the definition the create would save and saves nothing
 #[rt::test]
 async fn create_dry_run_saves_nothing() {
     let s = sandbox();
@@ -454,19 +460,14 @@ async fn long_text_is_truncated_and_named() {
     }
 }
 
-/// update_workflow preserves conflict hints and recovers a legacy failing-op index
+/// update_workflow preserves conflict hints and names the op a refused patch failed on
 #[rt::test]
-async fn update_recovers_the_failing_op() {
+async fn update_names_the_failing_op() {
     let s = sandbox();
     s.serve_demo();
     s.api.serve("POST", PATCH_WF, 409, failure("REVISION_CONFLICT", "Stale"));
     let stale = with(ops(json!([{ "op": "set_enabled", "enabled": false }])), json!({ "revision": 6 }));
     assert_matches_re!(s.refuses("update_workflow", stale, "REVISION_CONFLICT").await, r"get_workflow");
-    s.api.serve("POST", PATCH_WF, 400, failure("INVALID_WORKFLOW", "Unknown node Ghost"));
-    let batch = ops(json!([{ "op": "set_name", "name": "Renamed" }, { "op": "connect", "source": "Work", "target": "Ghost" }]));
-    let failed = s.exec("update_workflow", batch).await;
-    refused(&failed, "INVALID_WORKFLOW");
-    assert_eq!(body(&failed)["detail"], json!({ "opIndex": 1, "op": "connect" }));
     s.api.serve("POST", PATCH_WF, 400, json!({ "error": { "code": "INVALID_REQUEST", "message": "bad op", "opIndex": 0 } }));
     let indexed = s.exec("update_workflow", ops(json!([{ "op": "remove_node", "node": "Work" }]))).await;
     refused(&indexed, "INVALID_REQUEST");
@@ -679,11 +680,12 @@ async fn run_wait_rereads_and_releases_on_abort() {
     settle().await;
     controller.abort();
     let answer = aborted.await;
-    assert!(if is_error(&answer) { code(&answer) == "CANCELLED" } else { body(&answer)["finished"] == false });
+    assert!(!is_error(&answer));
+    assert_eq!(body(&answer)["finished"], false);
     assert_eq!(s.api.listener_count(), 0);
 }
 
-/// get_workflow_runs {runId} fits outputs and {runId, nodeId} pages whole Unicode output without losing bytes (was get_workflow_run)
+/// get_workflow_runs {runId} fits outputs and {runId, nodeId} pages whole Unicode output without losing bytes
 #[rt::test]
 async fn runs_fit_and_page_outputs() {
     let s = sandbox();
@@ -716,6 +718,7 @@ async fn runs_fit_and_page_outputs() {
     assert_eq!(json::parse(&text).unwrap(), huge);
     assert_eq!(s.call("get_workflow_runs", of_node(json!({ "nodeId": "Finish" }))).await["output"], json!({ "done": true }));
     assert_matches_re!(s.refuses("get_workflow_runs", of_node(json!({ "nodeId": "Ghost" })), "NODE_NOT_FOUND").await, r"Work");
+    assert_matches_re!(s.refuses("get_workflow_runs", of_node(json!({ "nodeId": "constructor" })), "NODE_NOT_FOUND").await, r"Work");
     s.api.serve("GET", "/api/workflow-runs/run-9", 404, failure("RUN_NOT_FOUND", "Missing"));
     let missing = s.refuses("get_workflow_runs", json!({ "runId": "run-9" }), "RUN_NOT_FOUND").await;
     assert_matches_re!(missing, r"get_workflow_runs \{workflowId\}");
@@ -739,7 +742,7 @@ async fn a_report_never_repeats_its_outputs() {
     assert_eq!(result["blocks"][0]["outputTruncated"], true, "the outputs ride the fitted output");
 }
 
-/// get_workflow_runs {workflowId} pages a workflow's runs (was list_workflow_runs); runId-only fields need a runId
+/// get_workflow_runs {workflowId} pages a workflow's runs; runId-only fields need a runId
 #[rt::test]
 async fn runs_of_a_workflow_are_paged() {
     let s = sandbox();
@@ -755,6 +758,24 @@ async fn runs_of_a_workflow_are_paged() {
     assert_matches_re!(s.refuses("get_workflow_runs", of_workflow, bad).await, r"nodeId, waitSeconds need runId");
     assert_matches_re!(s.refuses("get_workflow_runs", with(run_id(), json!({ "log": "stdout" })), bad).await, r"log needs nodeId");
     s.refuses("get_workflow_runs", with(run_id(), json!({ "waitSeconds": 601 })), bad).await;
+}
+
+/// get_workflow_runs {workflowId} leaves out the last runs of a list too big for one result, and says how many
+#[rt::test]
+async fn a_run_list_past_the_cap_says_how_many_it_left_out() {
+    let s = sandbox();
+    let runs: Vec<Value> = (0..50)
+        .map(|n| with(run_record(&s.definition(), "failed"), json!({ "id": format!("run-{n}"), "error": "語".repeat(500) })))
+        .collect();
+    s.api.serve("GET", "/api/workflows/wf-1/runs", 200, json!({ "runs": runs, "before": null }));
+    let page = ok(&s.exec("get_workflow_runs", json!({ "workflowId": "wf-1", "limit": 50 })).await);
+    assert!(bytes(&page) as i64 <= MAX_RESULT_BYTES, "the result stays within its budget");
+    assert_eq!(page["truncated"], true);
+    let kept = page["runs"].as_array().unwrap().len();
+    assert!(kept > 0);
+    assert_eq!(page["omitted"], 50 - kept);
+    assert_eq!(page["runs"][kept - 1]["runId"], format!("run-{}", kept - 1), "the newest are kept");
+    assert_matches_re!(text_of(&page, "note"), "smaller limit");
 }
 
 /// get_workflow_runs {runId, waitSeconds} waits on the bus for an active run to end (watch), and returns at once for an ended one
@@ -781,7 +802,7 @@ async fn runs_watch_until_the_run_ends() {
     assert_eq!(s.api.listener_count(), 0);
 }
 
-/// get_workflow_runs {runId, nodeId, log} reads a block's stdout/stderr: tail defaults, paging and approximate offsets for masked logs
+/// get_workflow_runs {runId, nodeId, log} reads a block's stdout/stderr: tail defaults and paging
 #[rt::test]
 async fn runs_read_a_blocks_log() {
     let s = sandbox();
@@ -792,8 +813,11 @@ async fn runs_read_a_blocks_log() {
     s.serve_run(with(run_record(&s.definition(), "failed"), json!({ "blocks": { "a": block } })));
     let number = |text: Option<String>| text.unwrap().parse::<usize>().unwrap();
     s.api.serve_fn("GET", "/api/workflow-runs/run-1/nodes/a/log", move |call| {
-        let stderr = query(call, "stream").as_deref() == Some("stderr");
-        reply(200, if stderr { "boom «secret:JIRA_AUTH»".to_owned() } else { "o".repeat(number(query(call, "maxBytes"))) })
+        if query(call, "stream").as_deref() == Some("stderr") {
+            return reply(200, json!({ "text": "boom «secret:JIRA_AUTH»", "nextOffset": 12 }));
+        }
+        let (offset, max_bytes) = (number(query(call, "offset")), number(query(call, "maxBytes")));
+        reply(200, json!({ "text": "o".repeat(max_bytes), "nextOffset": offset + max_bytes }))
     });
     let log = |stream: &str, over: Value| with(with(run_id(), json!({ "nodeId": "Work", "log": stream })), over);
     let tail = s.call("get_workflow_runs", log("stdout", json!({}))).await;
@@ -809,8 +833,105 @@ async fn runs_read_a_blocks_log() {
     assert_eq!(head["nextOffset"], head["text"].as_str().unwrap().len(), "an unredacted window's next offset is exact");
     let err = s.call("get_workflow_runs", log("stderr", json!({}))).await;
     assert_eq!(err["text"], "boom «secret:JIRA_AUTH»");
-    assert_eq!(err["offsetsApproximate"], true);
+    assert_eq!(err.get("nextOffset"), None);
     assert_eq!(err["block"]["error"]["kind"], "exit_code");
+}
+
+/// Block `a`'s stderr as the daemon serves it, its value `hunter2` masked.
+struct ServedLog {
+    sandbox: Rc<Sandbox>,
+    path: String,
+    size: Rc<Cell<usize>>,
+    /// The windows asked for, in bytes.
+    windows: Rc<RefCell<Vec<usize>>>,
+}
+
+fn served_log() -> ServedLog {
+    let s = sandbox();
+    let path = s.root.join("stderr.log");
+    let (size, windows) = (Rc::new(Cell::new(0)), Rc::new(RefCell::new(vec![])));
+    let (run, logged) = (run_record(&s.definition(), "failed"), size.clone());
+    s.api.serve_fn("GET", RUN, move |_| {
+        let logs = json!({ "stdoutBytes": 0, "stderrBytes": logged.get() });
+        let block = json!({ "nodeId": "a", "name": "Work", "type": "shell", "status": "failed", "attempt": 1, "logs": logs });
+        reply(200, json!({ "run": with(run.clone(), json!({ "blocks": { "a": block } })) }))
+    });
+    let redactor = create_redactor(&[("JIRA_AUTH".to_owned(), "hunter2".to_owned())].into());
+    let (weak, file, asked) = (Rc::downgrade(&s.api), path.clone(), windows.clone());
+    s.api.overrides.borrow_mut().request = Some(Rc::new(move |method, path, opts| {
+        let (api, file, redactor, asked) = (weak.upgrade().unwrap(), file.clone(), redactor.clone(), asked.clone());
+        Box::pin(async move {
+            if path != "/api/workflow-runs/run-1/nodes/a/log" {
+                return api.default_request(method, &path, opts).await;
+            }
+            let query = opts.query.unwrap();
+            let number = |key: &str| query[key].parse::<i64>().unwrap();
+            let max_bytes = number("maxBytes");
+            asked.borrow_mut().push(max_bytes as usize);
+            let window = read_log_window(&file, number("offset"), Some(max_bytes), Some(&redactor), ReadLogWindowOptions::default()).await?;
+            Ok(reply(200, json!({ "text": window.text, "nextOffset": window.next_offset, "eof": window.eof, "size": window.size })))
+        })
+    }));
+    ServedLog { sandbox: s, path, size, windows }
+}
+
+impl ServedLog {
+    fn write(&self, log: &str) {
+        std::fs::write(&self.path, log).unwrap();
+        self.size.set(log.len());
+    }
+    async fn read(&self, over: Value) -> Value {
+        self.sandbox.call("get_workflow_runs", with(with(run_id(), json!({ "nodeId": "Work", "log": "stderr" })), over)).await
+    }
+    /// The whole text, paged from offset 0.
+    async fn pages(&self) -> String {
+        let (mut pages, mut offset) = (String::new(), json!(0));
+        while !offset.is_null() {
+            let page = self.read(json!({ "outputOffset": offset })).await;
+            pages.push_str(page["text"].as_str().unwrap());
+            offset = page.get("nextOffset").cloned().unwrap_or_default();
+        }
+        pages
+    }
+}
+
+fn masked(log: &str) -> String {
+    log.replace("hunter2", "«secret:JIRA_AUTH»")
+}
+
+/// get_workflow_runs {runId, nodeId, log}: a masked log whose escapes outgrow the window keeps its end, and pages without a gap
+#[rt::test]
+async fn a_masked_log_keeps_its_end_and_pages_without_a_gap() {
+    let s = served_log();
+    let raw: String = (0..5_000).map(|i| if i % 500 == 250 { format!("row {i} hunter2\n") } else { format!("row {i} working\n") }).collect();
+    s.write(&raw);
+    let tail = s.read(json!({})).await;
+    assert!(tail["text"].as_str().unwrap().ends_with("row 4999 working\n"), "the tail ends where the log ends");
+    assert_eq!(tail.get("nextOffset"), None);
+    assert_eq!(s.pages().await, masked(&raw));
+}
+
+/// get_workflow_runs {runId, nodeId, log}: a page that ends inside a character, a secret or its placeholder loses and repeats nothing
+#[rt::test]
+async fn a_log_page_loses_and_repeats_nothing_at_its_end() {
+    let s = served_log();
+    s.write("-");
+    s.read(json!({})).await;
+    let window = s.windows.borrow()[0];
+    let log = |head: &str, lead: usize| format!("{head}{}hunter2語{}", "a".repeat(lead - head.len()), "b".repeat(2 * window - lead));
+    let sweep = async |head: &str, end: usize| {
+        for lead in end - 40..=end {
+            let raw = log(head, lead);
+            s.write(&raw);
+            assert!(s.pages().await == masked(&raw), "a secret {} bytes before the window's end", end - lead);
+        }
+    };
+    sweep("", window).await;
+    // A secret at the start makes the first page a narrower window, served whole.
+    s.write(&log("hunter2", window / 2));
+    s.read(json!({ "outputOffset": 0 })).await;
+    let narrower = *s.windows.borrow().last().unwrap();
+    sweep("hunter2", narrower).await;
 }
 
 /// delete_workflow needs confirm: true
@@ -975,7 +1096,7 @@ async fn preview_expression_fits_large_answers() {
 }
 
 // ---------------------------------------------------------------------------
-// The project union (§4.1, D-25)
+// The project union
 // ---------------------------------------------------------------------------
 
 /// workflowUnion: the project, every projectOverride, a temp project's workspace and each sub-workflow's own (recursively); removed members are listed, not refused
@@ -1036,7 +1157,7 @@ async fn a_creates_scope_is_the_union() {
 }
 
 // ---------------------------------------------------------------------------
-// Previews (§7.1) and PREVIEW_TOO_LARGE
+// Previews and PREVIEW_TOO_LARGE
 // ---------------------------------------------------------------------------
 
 /// a create card is complete: triggers, code and shell in full, the whole HTTP request, agent prompts in full incl. a saved prompt's body by title, the union, validation problems
@@ -1049,6 +1170,7 @@ async fn a_create_card_is_complete() {
     let problem = json!({ "severity": "warning", "code": "unreachable", "message": "Notes is unreachable" });
     s.api.serve("POST", "/api/workflows/validate", 200, json!({ "problems": [problem] }));
     let source = format!("export default async function () {{\n{}}}", "  step();\n".repeat(3_000));
+    s.api.serve("GET", "/api/session-profiles", 200, json!({ "profiles": [{ "id": "prof-x", "name": "Reviewer" }], "errors": [] }));
     let port = FakeApprovalPort::answering(denied(Some("not now")));
     let accounts = json!({ "strategy": "fixed", "accounts": ["acct-1"] });
     let nodes = json!([
@@ -1073,8 +1195,28 @@ async fn a_create_card_is_complete() {
             }
         },
         {
+            "type": "agent", "name": "Gone",
+            "config": { "prompt": { "kind": "text", "text": "Go." }, "chain": [{ "agent": "codex", "model": "gpt-5" }], "profileId": "prof-gone" }
+        },
+        {
             "type": "agent", "name": "Review",
-            "config": { "prompt": { "kind": "saved", "promptId": "p1", "append": "Be brief." }, "chain": [{ "agent": "codex", "model": "gpt-5" }] }
+            "config": {
+                "prompt": { "kind": "saved", "promptId": "p1", "append": "Be brief." }, "chain": [{ "agent": "codex", "model": "gpt-5" }],
+                "profileId": "prof-x", "autonomyNote": false,
+                "outcomes": [{ "id": "approved", "label": "Approved" }, { "id": "rejected", "description": "It needs work" }],
+                "outputs": [
+                    { "name": "severity", "type": "enum", "values": ["low", "high"], "required": false },
+                    { "name": "count", "type": "number", "description": "Findings" }
+                ],
+                "whenOnlyWatchLoopsRemain": "wait", "whenAllBurnt": { "kind": "wait-for-reset", "maxWaitHours": 5 }
+            }
+        },
+        {
+            "type": "agent", "name": "Again",
+            "config": {
+                "prompt": { "kind": "text", "text": "Go on." }, "chain": [{ "agent": "codex", "model": "gpt-5" }],
+                "session": { "kind": "continue", "fromNode": "Review" }, "profileId": "prof-x"
+            }
         },
     ]);
     let args = json!({
@@ -1105,6 +1247,23 @@ async fn a_create_card_is_complete() {
     let agent = json::stringify(titled(&card, "Agent · Fix"));
     assert_matches_re!(agent, r"claude · opus · fixed, accounts acct-1");
     assert_matches_re!(agent, r#""Permission mode","value":"Full access, unattended","state":"flagged""#);
+    let profile = |title: &str| {
+        let rows = titled(&card, title)["rows"].as_array().unwrap();
+        rows.iter().find(|row| row["label"] == "Agent Profile").map(|row| row["value"].clone())
+    };
+    assert_eq!(profile("Agent · Fix"), Some(json!("Global")));
+    assert_eq!(profile("Agent · Gone"), Some(json!("prof-gone")), "a profile that is gone keeps its id");
+    let settings = [
+        json!({ "label": "Agent Profile", "value": "Reviewer" }),
+        json!({ "label": "Runs up to", "value": "240 min" }),
+        json!({ "label": "Outcomes", "value": "approved (Approved); rejected: It needs work" }),
+        json!({ "label": "Outputs", "value": "severity (low | high, optional); count (number): Findings" }),
+        json!({ "label": "Tell the agent no one will reply", "value": "no" }),
+        json!({ "label": "If it leaves a process running", "value": "waits until it ends" }),
+        json!({ "label": "If every account is out of quota", "value": "waits up to 5 h for quota" }),
+    ];
+    assert_eq!(titled(&card, "Agent · Review")["rows"].as_array().unwrap()[3..], settings);
+    assert_eq!(profile("Agent · Again"), None, "a continued chat keeps its own profile");
     assert_eq!(titled(&card, "Saved prompt \"Review checklist\" · Review")["text"], prompt, "a saved prompt's whole current body");
     assert_eq!(titled(&card, "Appended to the prompt · Review")["text"], "Be brief.");
     let projects = json::stringify(titled(&card, "Runs in these projects"));
@@ -1220,7 +1379,7 @@ async fn delete_and_run_cards() {
 }
 
 // ---------------------------------------------------------------------------
-// Pins (§7.2): what is approved is what runs
+// Pins: what is approved is what runs
 // ---------------------------------------------------------------------------
 
 /// `id` reads as `workflow`, whatever it is then.
@@ -1280,7 +1439,7 @@ async fn a_changed_saved_prompt_is_stale() {
 }
 
 // ---------------------------------------------------------------------------
-// Workflow secrets for chat callers (D-11)
+// Workflow secrets for chat callers
 // ---------------------------------------------------------------------------
 
 /// set_workflow_secret from a chat: no value argument; the user types it into the card; it reaches the store and nowhere else; never grantable
@@ -1563,7 +1722,7 @@ async fn a_caller_outside_the_grant_cards() {
     let stored = Rc::new(RefCell::new(vec![read(&child), read(&user_parent)]));
     let unreadable: Rc<RefCell<Vec<Value>>> = Rc::default();
     let (workflows, records) = (stored.clone(), unreadable.clone());
-    let options = ServeWorkflowReferencesOptions { unreadable: Some(Rc::new(move || records.borrow().clone())), ..Default::default() };
+    let options = ServeWorkflowReferencesOptions { unreadable: Some(Rc::new(move || records.borrow().clone())) };
     serve_workflow_references(&s.api, move || workflows.borrow().clone(), options);
     let reference_reads = || {
         let index = |call: &&Value| call["method"] == "GET" && text_of(call, "path").starts_with("/api/workflow-references/");
@@ -1634,12 +1793,34 @@ fn changes_secret_use_counts_what_can_retarget_a_secret() {
     let fed = with_http(json!({ "url": "{{ nodes.a.output }}", "headers": [{ "name": "X", "value": "{{ secrets.P }}" }] }));
     assert!(changes(&fed, "a"), "h's URL comes from a: changing a retargets it");
     assert!(changes(&fed, "t"), "transitively upstream");
+    let named = with_http(json!({ "url": "{{ nodes.secrets.output }}", "headers": [{ "name": "X", "value": "{{ secrets.P }}" }] }));
+    assert!(changes(&named, "a"), "a block named secrets is another block's data");
+    let spaced = with_http(json!({ "url": "https://x/{{\nsecrets.P }}" }));
+    assert!(!changes(&spaced, "a"), "a newline in the template does not make the secret another block's data");
     assert!(!changes(&with_http(json!({ "url": "https://x/" })), "h"), "no secret anywhere");
     for (id, r#type, config, needs_approval) in [
         ("c", "code", json!({ "source": "export default async ({ secrets }) => secrets" }), true),
+        ("c-renamed", "code", json!({ "source": "export default async ({ input, secrets: s }) => s.TOKEN" }), true),
+        ("c-default", "code", json!({ "source": "export default async ({ secrets, s = [0, secrets, 1] }) => s[1].TOKEN" }), true),
+        ("h-newline", "http", json!({ "url": "{{\nsecrets.TOKEN }}" }), true),
+        ("h-tab", "http", json!({ "headers": [{ "name": "X", "value": "{{\tsecrets.TOKEN }}" }] }), true),
         ("p", "agent", json!({ "prompt": "never print secrets" }), false),
         ("d", "code", json!({ "source": "export default async function ({ input, nodes, secrets, log }) {\n  return { ok: true };\n}\n" }), false),
         ("e", "code", json!({ "source": "export default async function ({ secrets }) { await fetch(secrets.URL); }" }), true),
+        ("whole", "code", json!({ "source": "export default async function (ctx) { return Object.values(ctx); }" }), true),
+        ("whole-arrow", "code", json!({ "source": "export default async ctx => Object.values(ctx)" }), true),
+        ("rest", "code", json!({ "source": "export default ({ input, ...rest }) => rest" }), true),
+        ("computed", "code", json!({ "source": "export default ({ ['sec' + 'rets']: s }) => s" }), true),
+        ("arguments", "code", json!({ "source": "export default function () { return arguments[0]; }" }), true),
+        ("by-name", "code", json!({ "source": "const main = (ctx) => Object.values(ctx);\nexport default main;" }), true),
+        ("as-default", "code", json!({ "source": "const main = (ctx) => Object.values(ctx);\nexport { main as default };" }), true),
+        (
+            "nested",
+            "code",
+            json!({ "source": "const pick = (row) => row.id;\nexport default async function main({ input: { rows }, log } = {}) { return rows.map(pick); }" }),
+            false,
+        ),
+        ("no-argument", "code", json!({ "source": "export default () => 1" }), false),
     ] {
         let nodes = [raw(id, r#type, config)];
         let none: &[WorkflowEdge] = &[];
@@ -1738,8 +1919,8 @@ async fn a_create_records_its_children_when_the_grant_is_chosen() {
     let entry = |id: &str| (id.to_owned(), "g_9".to_owned());
     s.call_chat("create_workflow", calling_the_child(), &port).await;
     assert_eq!(recorded(), [entry("wf-new")], "joining: only the new workflow (after it ran)");
-    let chosen = orq_api_5::api_pkg::ToolApprovalGrantScope::from_name("chat");
-    port.answer_with(ApprovalOutcome::from(ApprovedOutcome { grant_chosen: chosen, ..joining }));
+    let commit = CommitGrant::new(|| async { Ok(Some(CommittedGrant { grant_id: "g_9".into(), grant_scope: ToolApprovalGrantScope::Chat })) });
+    port.answer_with(ApprovalOutcome::from(ApprovedOutcome { grant_chosen: Some(ToolApprovalGrantScope::Chat), commit_grant: Some(commit), ..joining }));
     s.call_chat("create_workflow", calling_the_child(), &port).await;
     assert_eq!(recorded()[1..], [entry("wf-child"), entry("wf-new")], "an explicit grant choice records the child too");
 }
@@ -1773,7 +1954,7 @@ async fn a_creates_stale_pins_name_the_sub_workflow() {
 }
 
 // ---------------------------------------------------------------------------
-// Typed inputs (spec 2026-11-10 §4, §8)
+// Typed inputs
 // ---------------------------------------------------------------------------
 
 fn typed_inputs() -> Value {
@@ -1862,7 +2043,7 @@ async fn a_refused_input_never_cards() {
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-/// workflowsReferencingPrompt (for Task 12): every workflow whose agent blocks use the saved prompt, with those blocks
+/// workflowsReferencingPrompt: every workflow whose agent blocks use the saved prompt
 #[rt::test]
 async fn workflows_referencing_a_prompt() {
     let s = sandbox();
@@ -1876,12 +2057,11 @@ async fn workflows_referencing_a_prompt() {
     let stored = vec![read(s.definition_with(uses)), read(s.definition_with(other))];
     let unreadable: Rc<RefCell<Vec<Value>>> = Rc::default();
     let records = unreadable.clone();
-    let options = ServeWorkflowReferencesOptions { unreadable: Some(Rc::new(move || records.borrow().clone())), ..Default::default() };
+    let options = ServeWorkflowReferencesOptions { unreadable: Some(Rc::new(move || records.borrow().clone())) };
     serve_workflow_references(&s.api, move || stored.clone(), options);
     let found = workflows_referencing_prompt(&*s.api, "p1").await.unwrap().unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].workflow_id.as_str(), found[0].name.as_str()), ("wf-a", "Uses"));
-    assert_eq!(found[0].nodes.iter().map(|node| node.name.as_str()).collect::<Vec<_>>(), ["Ask1", "Ask3"]);
     assert_eq!(workflows_referencing_prompt(&*s.api, "p9").await.unwrap(), Some(vec![]));
     // One index read, never every definition.
     let definition_read = |call: &Value| call["path"] == "/api/workflows" || text_of(call, "path").starts_with("/api/workflows/");

@@ -51,7 +51,7 @@ RestartSec=2
 KillMode=process
 # The tmux server, the agent host and every agent process live in this unit's cgroup. With the
 # default OOMPolicy=stop, the kernel OOM-killing ONE agent process stops the whole unit; continue
-# lets the rest run (the agent host recovers its own crashed turns, §3.3).
+# lets the rest run (the agent host recovers its own crashed turns).
 OOMPolicy=continue
 # Sessions run package managers via scoped sudo (/etc/sudoers.d/orquester-pkg, installed by
 # deploy/provision-devtools.sh). NoNewPrivileges would block setuid elevation for the daemon's

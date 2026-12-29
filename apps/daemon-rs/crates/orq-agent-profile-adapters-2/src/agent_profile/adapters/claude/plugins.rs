@@ -4,10 +4,10 @@
 //! manifest and what it ships. Installing, uninstalling and marketplace changes go through the `claude plugin` CLI (the adapter), never
 //! through these files.
 use super::settings::parse_json_text;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{PluginFetchSource, PluginSource};
 use orq_agent_profile_infra_2::agent_profile::infra::read_text_if_exists;
-use orq_api_5::api_pkg::{MarketplaceSource, PluginProvidesKind};
+use orq_api_5::api_pkg::{MarketplaceSource, PluginProvidesKind, ProfileItem};
 use rt::intl::locale_compare;
 use rt::json::{self, Map, Value};
 use rt::sort::sort_by;
@@ -40,8 +40,6 @@ pub struct InstalledPlugin {
     pub install_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// The raw record (display and revision).
-    pub record: Map<String, Value>,
 }
 
 /// The user-scope plugins of an `installed_plugins.json` text, sorted by id (global only: project/local records are another scope).
@@ -63,7 +61,6 @@ pub fn parse_installed_plugins(text: &str) -> rt::Result<Vec<InstalledPlugin>> {
             marketplace: marketplace.to_owned(),
             install_path,
             version: text_of(record, "version"),
-            record: record.clone(),
         });
     }
     sort_by(&mut out, |a, b| locale_compare(&a.id, &b.id));
@@ -212,23 +209,183 @@ pub async fn plugin_provides(install_path: &str, scanned: ScannedPluginCounts) -
     counts.into_iter().filter(|(_, count)| *count != 0).collect()
 }
 
+/// `superpowers@claude-plugins-official` → `superpowers` (Claude lists plugins by id).
+pub fn plugin_name(item: &ProfileItem) -> &str {
+    let marketplace = item.meta.as_ref().and_then(|meta| meta.get("marketplace")).filter(|marketplace| !marketplace.is_empty());
+    marketplace.and_then(|marketplace| item.name.strip_suffix(marketplace.as_str())?.strip_suffix('@')).unwrap_or(&item.name)
+}
+
+/// The `plugin.json` fields of a catalogue entry that change what the plugin does.
+const ENTRY_FIELDS: [&str; 10] = ["commands", "agents", "skills", "hooks", "mcpServers", "lspServers", "outputStyles", "workflows", "userConfig", "channels"];
+
+/// Whether only the skills a catalogue entry lists load, and not the plugin's other `skills/`: so it is for a plugin that is the
+/// marketplace's root, whose `skills/` several entries share.
+fn lists_its_skills(entry: &Map<String, Value>) -> bool {
+    let source = entry.get("source").and_then(Value::as_str);
+    let skills: Vec<String> = paths_of(entry.get("skills")).iter().map(|skill| path::normalize(&format!("{skill}/"))).collect();
+    source.is_some_and(|source| source.split(['/', '\\']).all(|part| part.is_empty() || part == "."))
+        && !skills.is_empty()
+        && !skills.iter().any(|skill| skill == "./" || skill == "skills/")
+}
+
+/// [`ENTRY_FIELDS`] of a catalogue entry with its `strict` and [`lists_its_skills`]; `None` when it declares none.
+fn entry_manifest(entry: &Map<String, Value>) -> Option<Map<String, Value>> {
+    let field = |field: &str| Some((field.to_owned(), entry.get(field).filter(|value| !value.is_null())?.clone()));
+    let mut declared: Map<String, Value> = ENTRY_FIELDS.into_iter().filter_map(field).collect();
+    if declared.is_empty() {
+        return None;
+    }
+    declared.extend(field("strict").filter(|(_, strict)| strict.is_boolean()));
+    if lists_its_skills(entry) {
+        declared.insert("onlyListedSkills".to_owned(), true.into());
+    }
+    Some(declared)
+}
+
+/// What Claude loads for a path field its manifest leaves out, as that field would name it (`skills/` is always scanned).
+async fn default_paths(dir: &str, field: &str) -> Vec<Value> {
+    let folder = if field == "outputStyles" { "output-styles" } else { field };
+    let mut names = if field == "skills" { Vec::new() } else { fs::readdir(&path::join(&[dir, folder])).await.unwrap_or_default() };
+    if field == "agents" {
+        // Files only.
+        names.retain(|name| name.ends_with(".md"));
+        rt::sort::sort(&mut names);
+        return names.iter().map(|name| format!("./agents/{name}").into()).collect();
+    }
+    if names.is_empty() { Vec::new() } else { vec![format!("./{folder}/").into()] }
+}
+
+fn list_of(value: &Value) -> Vec<Value> {
+    value.as_array().cloned().unwrap_or_else(|| vec![value.clone()])
+}
+fn paths_of(value: Option<&Value>) -> Vec<String> {
+    value.map(list_of).unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+/// `hooks` (by event) without the events of `replaced`.
+fn without_events(hooks: &Map<String, Value>, replaced: &Map<String, Value>) -> Map<String, Value> {
+    hooks.iter().filter(|(event, _)| !replaced.contains_key(*event)).map(|(event, groups)| (event.clone(), groups.clone())).collect()
+}
+
+/// The manifest of the plugin in `dir` with its catalogue `entry`, as Claude combines them: the entry is the manifest when the plugin has
+/// none; else its paths are added to the manifest's and its hooks replace the manifest's of the same event. `None` when the plugin's own
+/// `manifest` stands: the entry declares nothing Claude adds, or is `strict: false` (Claude refuses the two together).
+pub async fn merge_entry_manifest(dir: &str, manifest: Option<&Map<String, Value>>, entry: Option<&Map<String, Value>>) -> Option<Map<String, Value>> {
+    let mut fields = entry.cloned().unwrap_or_default();
+    let strict = fields.shift_remove("strict");
+    let only_listed = fields.shift_remove("onlyListedSkills").is_some();
+    let Some(manifest) = manifest else { return Some(fields) };
+    if strict == Some(Value::Bool(false)) {
+        return None;
+    }
+    let mut merged = manifest.clone();
+    for field in ["commands", "agents", "skills", "outputStyles"] {
+        let Some(added) = fields.get(field) else { continue };
+        let own = manifest.get(field).filter(|_| field != "skills" || !only_listed);
+        if let (Some(Value::Object(own)), Value::Object(added)) = (own, added) {
+            let both = own.iter().chain(added).map(|(name, command)| (name.clone(), command.clone()));
+            merged.insert(field.to_owned(), Value::Object(both.collect()));
+            continue;
+        }
+        let mut kept = match own {
+            Some(own) => list_of(own),
+            None => default_paths(dir, field).await,
+        };
+        // A map of commands cannot stand in a list with paths: the plugin's own stay.
+        if kept.is_empty() {
+            merged.insert(field.to_owned(), added.clone());
+        } else if !own.is_some_and(Value::is_object) && !added.is_object() {
+            for path in list_of(added) {
+                if !kept.contains(&path) {
+                    kept.push(path);
+                }
+            }
+            merged.insert(field.to_owned(), kept.into());
+        }
+    }
+    let entry_hooks = fields.get("hooks").and_then(Value::as_object);
+    if let Some(hooks) = entry_hooks {
+        let hooks = match manifest.get("hooks") {
+            None => Value::Object(hooks.clone()),
+            Some(Value::Object(own)) => {
+                let both = own.iter().chain(hooks).map(|(event, groups)| (event.clone(), groups.clone()));
+                Value::Object(both.collect())
+            }
+            Some(own) => {
+                let kept = list_of(own).into_iter().map(|part| match part {
+                    Value::Object(part) => Value::Object(without_events(&part, hooks)),
+                    part => part,
+                });
+                kept.chain([Value::Object(hooks.clone())]).collect()
+            }
+        };
+        merged.insert("hooks".to_owned(), hooks);
+    }
+    (only_listed || entry_hooks.is_some() || merged != *manifest).then_some(merged)
+}
+
+/// Takes the skills an `onlyListedSkills` entry does not list out of `skills/` in `dir`, a copy of its plugin: Claude always scans that
+/// folder of a plugin directory. The skills' other files stay, as a listed skill may use them. With no listed path that exists, Claude
+/// loads the folder as it is.
+pub async fn remove_unlisted_skills(dir: &str, entry: Option<&Map<String, Value>>) -> rt::Result<()> {
+    let Some(entry) = entry.filter(|entry| entry.contains_key("onlyListedSkills")) else { return Ok(()) };
+    let listed: Vec<String> = paths_of(entry.get("skills")).iter().map(|skill| path::resolve(&[dir, skill])).collect();
+    let mut found = false;
+    for skill in &listed {
+        found |= fs::exists(skill).await;
+    }
+    if !found {
+        return Ok(());
+    }
+    for name in fs::readdir(&path::join(&[dir, "skills"])).await.unwrap_or_default() {
+        let skill = path::resolve(&[dir, "skills", &name]);
+        let file = path::join(&[&skill, "SKILL.md"]);
+        if !listed.contains(&skill) && fs::exists(&file).await {
+            fs::rm(&file, fs::RmOptions::default()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Takes the events a catalogue `entry` declares hooks for out of the hook files of `dir`, a copy of its plugin: `hooks/hooks.json` and
+/// those the plugin's own `manifest` names. Claude runs only the entry's for them. Without a `manifest` the entry is the manifest, and
+/// Claude runs both.
+pub async fn remove_replaced_hooks(dir: &str, manifest: Option<&Map<String, Value>>, entry: Option<&Map<String, Value>>) -> rt::Result<()> {
+    let (Some(manifest), Some(replaced)) = (manifest, entry.and_then(|entry| entry.get("hooks")?.as_object())) else { return Ok(()) };
+    let named = paths_of(manifest.get("hooks"));
+    let files: IndexSet<String> = ["hooks/hooks.json"].into_iter().chain(named.iter().map(String::as_str)).map(|file| path::resolve(&[dir, file])).collect();
+    for file in files.iter().filter(|file| path::is_inside(&path::resolve(&[dir]), file)) {
+        // Claude loads no hooks from a file that is missing or does not parse.
+        let Some(mut doc) = read_json(file).await else { continue };
+        let Some(own) = doc.get("hooks").and_then(Value::as_object) else { continue };
+        let hooks = without_events(own, replaced);
+        if hooks.len() == own.len() {
+            continue;
+        }
+        doc["hooks"] = Value::Object(hooks);
+        fs::write_file(file, format!("{}\n", json::stringify_pretty(&doc, 2))).await?;
+    }
+    Ok(())
+}
+
 /// [`claude_plugin_source`]'s answer: a `PluginSourceLocation` without the marketplace's checkout.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClaudePluginSource {
     pub version: Option<String>,
+    pub entry: Option<Map<String, Value>>,
     pub source: PluginSource,
 }
 
 /// Where `plugin` of a known marketplace lives before it is installed (approval-card previews): the catalogue entry's `source`, a path
 /// inside the checkout (`./plugins/x`, or a bare name under `metadata.pluginRoot`), else a source the CLI fetches at install (`github`,
-/// `url`, `git-subdir`, …). `catalog_file` defaults to `.claude-plugin/marketplace.json`. Fails when the catalogue cannot be read or does
-/// not list it, or when a path leaves the checkout.
+/// `url`, `git-subdir`, …), with what the entry declares of the plugin itself. `catalog_file` defaults to
+/// `.claude-plugin/marketplace.json`. Fails when the catalogue cannot be read or does not list it, or when a path leaves the checkout.
 pub async fn claude_plugin_source(install_location: &str, plugin: &str, catalog_file: Option<&str>) -> rt::Result<ClaudePluginSource> {
     let doc = json::parse(&fs::read_file_to_string(&path::join(&[install_location, catalog_file.unwrap_or(CATALOG_FILES[0])])).await?)?;
     let plugins = json::get_array(&doc, &["plugins"]).ok_or_else(no_plugins_list)?;
     let entry = plugins.iter().find(|candidate| json::get_str(candidate, &["name"]) == Some(plugin)).and_then(Value::as_object);
     let entry = entry.ok_or_else(|| rt::Error::new(format!("the marketplace does not list {plugin}")))?;
-    let version = text_of(entry, "version");
+    let (version, declared) = (text_of(entry, "version"), entry_manifest(entry));
     match entry.get("source") {
         Some(Value::String(source)) => {
             let plugin_root = json::get_str(&doc, &["metadata", "pluginRoot"]).unwrap_or_default();
@@ -239,17 +396,18 @@ pub async fn claude_plugin_source(install_location: &str, plugin: &str, catalog_
             };
             let root = path::resolve(&[install_location]);
             let dir = path::resolve(&[&root, &relative]);
-            if dir != root && !dir.starts_with(&format!("{root}{}", path::SEP)) {
+            if !path::is_inside(&root, &dir) {
                 return Err(rt::Error::new("the plugin's source lies outside the marketplace"));
             }
-            Ok(ClaudePluginSource { version, source: PluginSource::Local { dir } })
+            Ok(ClaudePluginSource { version, entry: declared, source: PluginSource::Local { dir } })
         }
         Some(Value::Object(source)) => {
             let kind = text_of(source, "source").unwrap_or_else(|| "unknown".to_owned());
             let place: Vec<String> = ["repo", "url", "path", "ref"].iter().filter_map(|field| text_of(source, field)).collect();
             let place = place.join(" ");
             let description = if place.is_empty() { kind } else { format!("{kind} {place}") };
-            Ok(ClaudePluginSource { version, source: PluginSource::Remote { description, fetch: claude_plugin_fetch(source) } })
+            let source = PluginSource::Remote { description, fetch: claude_plugin_fetch(source) };
+            Ok(ClaudePluginSource { version, entry: declared, source })
         }
         _ => Err(rt::Error::new("the plugin has no source")),
     }

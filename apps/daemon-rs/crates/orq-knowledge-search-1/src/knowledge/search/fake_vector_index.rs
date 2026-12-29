@@ -5,7 +5,9 @@
 use super::concept_vectors::dot;
 use async_trait::async_trait;
 use indexmap::IndexMap;
+use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL;
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeChunkScore, KnowledgeVectorHit, KnowledgeVectorIndex, KnowledgeVectorSpan, KnowledgeVectorThresholds};
+use orq_knowledge_transfer_1::knowledge::search::embedder::{OnnxEmbedderOptions, OnnxSentenceEmbedder};
 use rt::{Result, sort, str16};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -38,6 +40,25 @@ pub fn around(dims: usize, base: usize, side: usize, cos: f64) -> Vec<f32> {
     v[base] = cos as f32;
     v[side] = (1.0 - cos * cos).max(0.0).sqrt() as f32;
     v
+}
+
+/// The directory of the pinned model's files (ORQUESTER_KG_MODEL_DIR, a transformers.js `localModelPath`), which the ignored real-model tests need.
+pub fn model_dir() -> String {
+    std::env::var("ORQUESTER_KG_MODEL_DIR").expect("ORQUESTER_KG_MODEL_DIR is set")
+}
+
+/// The pinned model over the files in `model_dir`.
+pub fn pinned(model_dir: String) -> Rc<OnnxSentenceEmbedder> {
+    OnnxSentenceEmbedder::new(OnnxEmbedderOptions {
+        model_dir,
+        model_id: EMBEDDING_MODEL.id.clone(),
+        dimensions: EMBEDDING_MODEL.dimensions as usize,
+        max_tokens: Some(EMBEDDING_MODEL.max_tokens),
+        query_prefix: Some(EMBEDDING_MODEL.query_prefix.clone()),
+        passage_prefix: Some(EMBEDDING_MODEL.passage_prefix.clone()),
+        thresholds: Some(EMBEDDING_MODEL.thresholds),
+        ..Default::default()
+    })
 }
 
 pub struct FakeVectorIndex {
@@ -74,12 +95,6 @@ impl FakeVectorIndex {
         self.means.borrow_mut().swap_remove(entry_id);
         self.changes.set(self.changes.get() + 1);
         self
-    }
-    pub fn remove(&self, entry_id: &str) {
-        if self.chunks.borrow_mut().shift_remove(entry_id).is_some() {
-            self.means.borrow_mut().swap_remove(entry_id);
-            self.changes.set(self.changes.get() + 1);
-        }
     }
 }
 #[async_trait(?Send)]

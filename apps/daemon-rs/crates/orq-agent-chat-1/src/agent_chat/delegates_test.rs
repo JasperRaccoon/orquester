@@ -333,9 +333,11 @@ async fn does_nothing_before_the_daemons_api_is_bound_or_once_stopped() {
     assert_eq!(w.count(), 0);
     let bound = world(tree());
     let unbound = DelegateStopCascade::new(DelegateStopCascadeOptions::new(bound.daemon.clone()));
+    let router = Rc::new(Router { daemon: bound.daemon.clone(), heard: RefCell::default(), log: RefCell::default(), fails: false });
+    unbound.set_listener(router.clone());
     unbound.command_accepted("root", DelegateStopCommand::Interrupt, &json!({ "commandId": "x" }));
     unbound.when_idle().await;
-    assert_eq!(bound.count(), 0);
+    assert!(router.heard.borrow().is_empty());
 }
 
 // What TS leaves uncovered: the log lines, and that a refused interrupt is tried again by the next stop.

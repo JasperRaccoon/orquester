@@ -6,10 +6,9 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement, useState } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type {
   KnowledgeGraphQuery,
   KnowledgeGraphResponse,
@@ -20,11 +19,12 @@ import type {
 } from "@orquester/api";
 
 import { collection, node, status, summary } from "../../lib/knowledge/fixtures.test-helpers";
-import type { KnowledgeQuery } from "./query-state";
+import { EMPTY_KNOWLEDGE_QUERY, type KnowledgeQuery } from "./query-state";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
 import type { KnowledgeSelection } from "./KnowledgePanel";
-import type { ConceptMarksRequest } from "./KnowledgeGraphView";
+import type { ConceptMarksRequest, KnowledgeGraphViewProps } from "./KnowledgeGraphView";
 import type { ConceptMarks } from "./graph.logic";
+import { buttonNamed, click, installDom, settle, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -32,31 +32,14 @@ let useAppStore: typeof import("../../store/app").useAppStore;
 let knowledgeStore: typeof import("../../lib/knowledge/store").knowledgeStore;
 let KnowledgeGraphView: typeof import("./KnowledgeGraphView").KnowledgeGraphView;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "Node", "navigator", "KeyboardEvent", "MouseEvent", "FocusEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ useAppStore } = await import("../../store/app"));
   ({ knowledgeStore } = await import("../../lib/knowledge/store"));
   ({ KnowledgeGraphView } = await import("./KnowledgeGraphView"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const GRAPH: KnowledgeGraphResponse = {
@@ -143,10 +126,10 @@ describe("the Graph view", () => {
     useAppStore.setState(initial, true);
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
+  /** Holds the query as the Knowledge view does, unless the test passes its own. */
+  const QueryHost = (props: Omit<KnowledgeGraphViewProps, "query" | "onQueryChange"> & Partial<KnowledgeGraphViewProps>) => {
+    const [query, setQuery] = useState(EMPTY_KNOWLEDGE_QUERY);
+    return createElement(KnowledgeGraphView, { query, onQueryChange: setQuery, ...props });
   };
 
   const show = async (
@@ -177,7 +160,7 @@ describe("the Graph view", () => {
       ...(opts.onQueryChange ? { onQueryChange: opts.onQueryChange } : {}),
       ...(opts.onOpenInList ? { onOpenInList: opts.onOpenInList } : {})
     };
-    await act(async () => root.render(createElement(KnowledgeGraphView, props)));
+    await act(async () => root.render(createElement(QueryHost, props)));
     await settle();
     return props;
   };
@@ -186,21 +169,8 @@ describe("the Graph view", () => {
   const text = () => doc().body.textContent ?? "";
   const layerRadio = (label: string) =>
     ([...doc().querySelectorAll('[role="radiogroup"][aria-label="Layer"] button')].find((b) => b.textContent === label) as HTMLButtonElement | undefined) ?? null;
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
-  };
   const lastCanvas = () => canvasProps[canvasProps.length - 1]!;
   const input = () => doc().querySelector('input[aria-label="Search the knowledge"]') as HTMLInputElement;
-  const type = async (value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input(), value);
-      input().dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
   /** Press `name` in the search box; true when the handler kept the browser's own default. */
   const key = async (name: string) => {
     let kept = true;
@@ -327,6 +297,22 @@ describe("the Graph view", () => {
     assert.doesNotMatch(text(), /not found/);
   });
 
+  it("does not take the old client's similarity answer for a new client's support", async () => {
+    await show();
+    await click(layerRadio("Similarity")!);
+    // The new client's daemon lacks the route; its answer to the layer's own read is still on its way.
+    await show({
+      api: {
+        getKnowledgeSimilarityGraph: async (query: KnowledgeSimilarityGraphQuery = {}) => {
+          if (query.k !== 1) await new Promise(() => undefined);
+          throw missingRoute();
+        }
+      }
+    });
+    await click(layerRadio("Concepts")!);
+    assert.equal(layerRadio("Similarity") === null, true);
+  });
+
   describe("the search dropdown", () => {
     const hit = (id: string, title: string, match?: unknown) => ({ kind: "entry" as const, score: 1, entry: summary({ id, title, snippet: `About ${title}` }), ...(match ? { match } : {}) });
     const answer = {
@@ -343,7 +329,7 @@ describe("the Graph view", () => {
       mock.timers.enable({ apis: ["setTimeout"] });
       try {
         await show({ ...opts, api: { searchKnowledge: async (req: KnowledgeSearchRequest) => (searches.push(req), answer), ...opts.api } });
-        if (!opts.query) await type("paywall");
+        if (!opts.query) await type(input(), "paywall");
         await act(async () => mock.timers.tick(300));
         await settle();
       } finally {
@@ -434,8 +420,8 @@ describe("the Graph view", () => {
       const query: KnowledgeQuery = { text: "ads", similarTo: [], unlike: [], filters: { kinds: ["thread"] }, sort: null };
       await searchWith({ query, onQueryChange: (q) => changes.push(q) });
       assert.equal(input().value, "ads");
-      assert.deepEqual(searches.at(-1), { query: "ads", limit: 12, filters: { kinds: ["thread"] } });
-      await type("ads tips");
+      assert.deepEqual(searches.at(-1), { query: "ads", limit: 12, filters: { kinds: ["thread"] }, sort: "relevance" });
+      await type(input(), "ads tips");
       assert.deepEqual(changes, [{ ...query, text: "ads tips" }]);
       assert.equal(input().value, "ads", "the parent owns the words");
     });
@@ -445,7 +431,7 @@ describe("the Graph view", () => {
       try {
         await show({ api: { searchKnowledge: async () => ({ hits: [hit("ke_a", "Entry ke_a")], searched: [] }) } });
         await click(layerRadio("Similarity")!);
-        await type("entry");
+        await type(input(), "entry");
         await act(async () => mock.timers.tick(300));
         await settle();
       } finally {
@@ -497,7 +483,7 @@ describe("the Graph view", () => {
           await act(async () => setRequest({ marks, nonce: ++nonce }));
           await settle();
         };
-        return createElement(KnowledgeGraphView, {
+        return createElement(QueryHost, {
           api: client as never,
           status: status(),
           collections: [collection()],
@@ -558,7 +544,7 @@ describe("the Graph view", () => {
       await click(doc().querySelector('[data-cluster-concept="tactic-far"]')!);
       assert.deepEqual(graphReads, ["", "tactic-far"]);
       // Back to the overview, where it is not drawn; it stays selected.
-      await click([...doc().querySelectorAll("button")].find((b) => b.textContent === "Back to the overview")!);
+      await click(buttonNamed("Back to the overview"));
       assert.deepEqual(graphReads, ["", "tactic-far", ""]);
       assert.deepEqual(selections.at(-1), { kind: "concept", id: "tactic-far" });
 
@@ -568,7 +554,7 @@ describe("the Graph view", () => {
       assert.deepEqual(graphReads, ["", "tactic-far", "", "tactic-far"], "its neighbourhood, though the selection did not move");
 
       // One that is drawn leaves the overview as it is.
-      await click([...doc().querySelectorAll("button")].find((b) => b.textContent === "Back to the overview")!);
+      await click(buttonNamed("Back to the overview"));
       await click(layerRadio("Similarity")!);
       await click(doc().querySelector('[data-cluster-concept="tactic-b"]')!);
       await click(layerRadio("Similarity")!);
@@ -592,7 +578,7 @@ describe("the Graph view", () => {
       assert.deepEqual([...lastCanvas().highlightIds].sort(), ["ke_a", "ke_c"], "the concept's entries ∩ the drawn nodes");
       assert.match(text(), /Marked 2 of the 3 entries behind “Alternatives pages” \(the rest are not drawn\)\./);
 
-      await click([...doc().querySelectorAll("button")].find((b) => b.textContent === "Clear")!);
+      await click(buttonNamed("Clear"));
       assert.equal(lastCanvas().highlightIds.size, 0);
 
       // Marked again (also from the Concepts layer), then let go when the user switches layers.

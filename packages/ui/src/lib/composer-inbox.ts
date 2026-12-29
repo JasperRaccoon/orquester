@@ -3,28 +3,12 @@ import type { AttachmentRef } from "@orquester/api";
 import { attachmentPathOf } from "./agent-chat/composer.logic";
 
 /**
- * Deliveries into a chat tab's composer **draft** (spec §7.4, §7.7).
+ * Deliveries into a chat tab's composer **draft**: text plus structured
+ * attachments; the user still decides when to send.
  *
- * Two existing surfaces write *into* a session from outside it: the browser
- * element picker (`PickComposeSheet`) and a file drop/paste/attach. On a
- * terminal both of them type bytes into the PTY — a bracketed paste of the
- * uploaded paths, or a formatted design-feedback block plus `\r`. A chat tab
- * has no PTY, and a chat message is not a keystroke, so those payloads land in
- * the composer's draft as text plus structured attachments and the user still
- * decides when to send.
- * *T3: `apps/web/src/components/chat/ChatComposer.tsx:5925-5955` and
- * `apps/web/src/composerDraftStore.ts:3739-3777` — terminal selections and
- * element-picker annotations are inserted into the draft at the caret, never
- * into a pane.*
- *
- * A module-level queue rather than a prop chain, for one reason: the delivering
- * surface (a bottom sheet over the browser tab, a drop handler on the shell)
- * and the receiving composer are in different subtrees, and the composer may
- * not be mounted yet when the delivery is made — activating a chat tab takes a
- * render. Queued deliveries therefore survive until something takes them.
- *
- * In-memory only, and deliberately so: a delivery is a live intent, the same
- * rule §7.4 states for queued messages. It does not outlive a reload.
+ * The sender and the composer sit in different subtrees and the composer may
+ * not be mounted yet, so deliveries queue per session until taken. In memory
+ * only: a delivery does not outlive a reload.
  */
 
 export interface ComposerDelivery {
@@ -102,7 +86,7 @@ export function clearComposerInbox(sessionId: string): void {
  *
  * Attachments the composer could not stage are appended one per line as their
  * **absolute host path** when the upload answered one (`AttachmentRef.path`,
- * §7.4 — the same contract the terminal path had, minus the bracketed-paste
+ * the same contract the terminal path had, minus the bracketed-paste
  * escape a textarea has no use for), else as their id. An older host's reply
  * carried only the id, which is all the fallback can write then; a current
  * host's carries the path the adapters read.

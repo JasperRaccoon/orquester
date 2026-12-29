@@ -18,8 +18,6 @@ use std::time::Duration;
 pub struct ServerOptions {
     /// Connections stay writable once the peer ended.
     pub allow_half_open: bool,
-    /// Connections read nothing until `resume()`.
-    pub pause_on_connect: bool,
     pub no_delay: bool,
     pub keep_alive: bool,
     /// Milliseconds.
@@ -38,7 +36,6 @@ pub struct ListenOptions {
     pub host: Option<String>,
     /// 511 when `None`.
     pub backlog: Option<u32>,
-    pub ipv6_only: bool,
 }
 impl From<&str> for ListenOptions {
     fn from(path: &str) -> Self {
@@ -103,7 +100,7 @@ impl Server {
         }
         let turn = self.0.turn.get() + 1;
         self.0.turn.set(turn);
-        let bind = Bind { path: options.path, address: options.host.filter(|h| !h.is_empty()), port: options.port, backlog: options.backlog, ipv6_only: options.ipv6_only };
+        let bind = Bind { path: options.path, address: options.host.filter(|h| !h.is_empty()), port: options.port, backlog: options.backlog };
         let named = bind.path.is_none() && bind.address.as_deref().is_some_and(|h| is_ip(h) == 0);
         let done = Deferred::new();
         let promise = done.promise();
@@ -184,7 +181,7 @@ impl Server {
         if o.keep_alive {
             stream.set_keep_alive(true, o.keep_alive_initial_delay);
         }
-        let socket = Socket::from_stream(stream, SocketOptions { allow_half_open: o.allow_half_open, pause_on_create: o.pause_on_connect, high_water_mark: o.high_water_mark, ..Default::default() });
+        let socket = Socket::from_stream(stream, SocketOptions { allow_half_open: o.allow_half_open, high_water_mark: o.high_water_mark, ..Default::default() });
         self.0.connections.set(self.0.connections.get() + 1);
         let this = self.clone();
         socket.once_close(move || {
@@ -264,8 +261,4 @@ impl Server {
     pub fn on_error(&self, f: impl Fn(&Error) + 'static) -> Subscription {
         self.0.error.on(f)
     }
-    /// `ref()`: nothing to do here (the process exits explicitly).
-    pub fn ref_(&self) {}
-    /// `unref()`: nothing to do here (the process exits explicitly).
-    pub fn unref(&self) {}
 }

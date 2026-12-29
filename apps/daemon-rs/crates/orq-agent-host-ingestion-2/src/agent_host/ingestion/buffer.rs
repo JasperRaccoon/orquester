@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/buffer.ts
 //!
-//! The write-side delta buffer (spec §5.6).
+//! The write-side delta buffer.
 //!
 //! Assistant, reasoning and plan deltas buffer per message and flush every **250 ms or 8 KB, whichever first**, preferring a paragraph or
 //! closed-fence boundary so a flush never splits a code block. Command and file-change output deltas use the same buffer keyed by item id.
@@ -9,19 +9,19 @@
 //! events per second per message. The timer is a real one rather than flush-on-next-delta, so a model that stops mid-paragraph still
 //! delivers within one window.
 use indexmap::IndexMap;
-use orq_agent_host_ingestion_1::agent_host::ingestion::text_boundary::split_buffered_text;
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::{has_renderable_text, split_buffered_text};
 use rt::str16;
 use rt::time::{Timer, set_timeout};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// §5.6: flush every 250 ms …
+/// Flush every 250 ms …
 const BATCH_INTERVAL_MS: i64 = 250;
 /// … or 8 KB, whichever first. Measured in UTF-16 code units, the cheap bound.
 const BATCH_MAX_CHARS: usize = 8 * 1024;
 
-/// What a buffer's timer delivers.
+/// What a buffer delivers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BufferFlush {
     pub key: String,
@@ -45,6 +45,11 @@ struct BufferEntry {
     text: String,
     opened_at: String,
     timer: Option<Timer>,
+}
+impl BufferEntry {
+    fn into_flush(self, key: &str) -> BufferFlush {
+        BufferFlush { key: key.to_owned(), text: self.text, opened_at: self.opened_at }
+    }
 }
 
 #[derive(Default)]
@@ -80,23 +85,17 @@ impl DeltaBufferSet {
     pub fn new(options: DeltaBufferSetOptions) -> Self {
         Self { shared: Rc::new(Shared { options, buffers: RefCell::default() }) }
     }
-    /// Whether anything is buffered under `key`.
-    pub fn has(&self, key: &str) -> bool {
-        self.shared.buffers.borrow().entries.contains_key(key)
+    /// Whether anything but blank text is buffered under `key`.
+    pub fn has_text(&self, key: &str) -> bool {
+        has_renderable_text(self.shared.buffers.borrow().entries.get(key).map(|entry| entry.text.as_str()))
     }
     /// Every buffered key, oldest first.
     pub fn keys(&self) -> Vec<String> {
         self.shared.buffers.borrow().entries.keys().cloned().collect()
     }
-    /// The stamp the buffer's first delta carried, or `fallback`.
-    pub fn opened_at(&self, key: &str, fallback: &str) -> String {
-        let buffers = self.shared.buffers.borrow();
-        let opened_at = buffers.entries.get(key).map(|entry| entry.opened_at.as_str()).filter(|opened_at| !opened_at.is_empty());
-        opened_at.unwrap_or(fallback).to_owned()
-    }
-    /// Append a delta. Returns the text to deliver now, or `""` when it stays buffered. Delivers early on a paragraph/fence boundary once the
+    /// Append a delta. Returns what to deliver now, or `None` when it stays buffered. Delivers early on a paragraph/fence boundary once the
     /// 250 ms pacing window has passed, and unconditionally once the buffer passes 8 KB.
-    pub fn append(&self, key: &str, delta: &str, created_at: &str) -> String {
+    pub fn append(&self, key: &str, delta: &str, created_at: &str) -> Option<BufferFlush> {
         let now_ms = (self.shared.options.now)();
         {
             let mut buffers = self.shared.buffers.borrow_mut();
@@ -112,34 +111,38 @@ impl DeltaBufferSet {
             let paced = last_delivered_at_ms.get(key).is_none_or(|last| now_ms - last >= BATCH_INTERVAL_MS);
             if paced && !str16::trim(split.ready).is_empty() && str16::len(split.rest) <= BATCH_MAX_CHARS {
                 let (ready, rest) = (split.ready.to_owned(), split.rest.to_owned());
+                let flush = BufferFlush { key: key.to_owned(), text: ready, opened_at: entry.opened_at.clone() };
                 last_delivered_at_ms.insert(key.to_owned(), now_ms);
                 if rest.is_empty() {
                     buffers.dispose(key);
-                    return ready;
+                    return Some(flush);
                 }
                 entry.text = rest;
                 drop(buffers);
                 Shared::arm(&self.shared, key);
-                return ready;
+                return Some(flush);
             }
 
             if str16::len(&entry.text) > BATCH_MAX_CHARS {
                 // Safety valve: the 8 KB bound is memory, so it wins over the fence rule.
                 last_delivered_at_ms.insert(key.to_owned(), now_ms);
-                return buffers.dispose(key).map(|entry| entry.text).unwrap_or_default();
+                return buffers.dispose(key).map(|entry| entry.into_flush(key));
             }
         }
         Shared::arm(&self.shared, key);
-        String::new()
+        None
     }
     /// Take everything buffered for a key and forget it, its pacing stamp included: the next stream under this key is a new block.
-    pub fn take(&self, key: &str) -> String {
+    /// `None` when nothing is buffered.
+    pub fn take(&self, key: &str) -> Option<BufferFlush> {
         let mut buffers = self.shared.buffers.borrow_mut();
-        let Some(entry) = buffers.dispose(key) else {
-            return String::new();
-        };
+        let entry = buffers.dispose(key)?;
         buffers.last_delivered_at_ms.remove(key);
-        entry.text
+        Some(entry.into_flush(key))
+    }
+    /// [`Self::take`], but blank text stays buffered and answers `None`.
+    pub fn take_text(&self, key: &str) -> Option<BufferFlush> {
+        if self.has_text(key) { self.take(key) } else { None }
     }
     /// Drop a key's buffer without delivering it.
     pub fn discard(&self, key: &str) {
@@ -148,7 +151,7 @@ impl DeltaBufferSet {
         buffers.last_delivered_at_ms.remove(key);
     }
     /// Every pending timer, cancelled, and every key forgotten, the pacing stamps included, which are otherwise kept for a key that never
-    /// gets a `take`/`discard` (Q1 #51).
+    /// gets a `take`/`discard`.
     pub fn clear(&self) {
         let mut buffers = self.shared.buffers.borrow_mut();
         for (_, entry) in buffers.entries.drain(..) {
@@ -190,14 +193,14 @@ impl Shared {
             BufferFlush { key, text: ready, opened_at }
         } else if split.open_fence || str16::trim(&current.text).is_empty() {
             // "a flush never splits a code block": hold the block one more window. The 8 KB valve in `append` still bounds the buffer, and
-            // the timer is NOT re-armed: a provider that stops mid-fence would otherwise keep a 250 ms timer alive for the life of the host
-            // (Q1 #51). The next `append` re-arms it, which is the only thing that can change the buffer anyway.
+            // the timer is NOT re-armed: a provider that stops mid-fence would otherwise keep a 250 ms timer alive for the life of the host.
+            // The next `append` re-arms it, which is the only thing that can change the buffer anyway.
             return;
         } else {
-            let Some(BufferEntry { text, opened_at, .. }) = buffers.dispose(&key) else {
+            let Some(entry) = buffers.dispose(&key) else {
                 return;
             };
-            BufferFlush { key, text, opened_at }
+            entry.into_flush(&key)
         };
         buffers.last_delivered_at_ms.insert(flush.key.clone(), now_ms);
         drop(buffers);

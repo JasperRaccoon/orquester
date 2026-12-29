@@ -43,48 +43,47 @@ pub(crate) const HISTORY_IMPORT_CHUNK: usize = 500;
 /// Provider history events between two `history-import` progress frames.
 pub(crate) const HISTORY_IMPORT_PROGRESS_STEP: usize = 100;
 
-/// Inside a long turn a fold snapshot is written once at least this many events AND [`FOLD_SNAPSHOT_MIN_INTERVAL_MS`] have passed since the last one
-/// (design 2026-09-23, A2); every session transition writes one anyway.
+/// Inside a long turn a fold snapshot is written once at least this many events AND [`FOLD_SNAPSHOT_MIN_INTERVAL_MS`] have passed since the last one;
+/// every session transition writes one anyway.
 pub(crate) const FOLD_SNAPSHOT_EVENT_INTERVAL: i64 = 200;
 
 /// The time half of the in-turn gate. Serializing a big thread's state blocks the loop for ~160 ms (a 22 MiB `state.json`, measured on real logs), so a
 /// subagent-heavy turn appending hundreds of events a minute must not write one every 200 events.
 pub(crate) const FOLD_SNAPSHOT_MIN_INTERVAL_MS: i64 = 30_000;
 
-/// §3.4's "bounded grace window" on a queued turn start. A `pending` turn older than this on a host that is only now starting belongs to a send that
+/// "bounded grace window" on a queued turn start. A `pending` turn older than this on a host that is only now starting belongs to a send that
 /// never happened; anything shorter would settle a turn that is merely slow to reach the provider.
 pub(crate) const PENDING_TURN_GRACE_MS: i64 = 5 * 60_000;
 
-/// Crash-safe resume (§3.3): how many automatic resumes in a row one piece of work gets after unexpected host stops. A host that dies again while it
+/// Crash-safe resume: how many automatic resumes in a row one piece of work gets after unexpected host stops. A host that dies again while it
 /// resumes, or during the resumed turn, counts on; past this the turn is settled instead, so a turn that keeps taking the host down never loops.
 pub(crate) const MAX_CRASH_RESUME_ATTEMPTS: i64 = 2;
 
 /// The runtime events that move the liveness registry (`liveness`'s `transition_for`).
 pub(crate) const LIVENESS_EVENT_TYPES: [&str; 5] = ["task.started", "task.progress", "task.updated", "task.completed", "session.exited"];
 
-/// Goals §5.7: the row a goal held for a deploy leaves on its timeline, the one word the user gets for why a working goal stopped between two turns. It
+/// The row a goal held for a deploy leaves on its timeline, the one word the user gets for why a working goal stopped between two turns. It
 /// is a `goal.status` row, like a `/goal status` answer, so it carries the payload flag [`GOAL_HELD_FOR_UPDATE_KEY`] for a reader to tell the two
 /// apart by.
 pub(crate) const GOAL_HELD_FOR_UPDATE_SUMMARY: &str = "Goal paused for an Orquester update. It resumes by itself once the agent host has restarted.";
 
-/// Goals §5.7: the payload key every `goal.status` row a deploy's hold writes sets to `true`: [`GOAL_HELD_FOR_UPDATE_SUMMARY`] and
+/// The payload key every `goal.status` row a deploy's hold writes sets to `true`: [`GOAL_HELD_FOR_UPDATE_SUMMARY`] and
 /// [`GOAL_RESUME_FAILED_SUMMARY`] alike, and the provider's own words when it refuses the hold's resume. None of them answers a `/goal` the user sent,
 /// which is what the MCP's wait for a `/goal` answer must not mistake them for.
 pub(crate) const GOAL_HELD_FOR_UPDATE_KEY: &str = "heldForUpdate";
 
-/// Goals §5.7: the row that takes back the hold's promise when the resume it promised did not happen (the provider failed or ran out of time, or the
+/// The row that takes back the hold's promise when the resume it promised did not happen (the provider failed or ran out of time, or the
 /// held session could not be started again) and the goal stays paused.
 pub(crate) const GOAL_RESUME_FAILED_SUMMARY: &str = "The goal could not be resumed after the update. Send /goal resume to continue it.";
 
 /// Events that change `meta.json`'s own fields, so the head is rewritten.
-pub(crate) const HEAD_WRITING_EVENTS: [&str; 7] = [
+pub(crate) const HEAD_WRITING_EVENTS: [&str; 6] = [
     "thread.created",
     "thread.meta-updated",
     "thread.runtime-mode-set",
     "thread.session-set",
     "thread.turn-diff-completed",
     "thread.reverted",
-    "thread.deleted",
 ];
 
 /// Provider work for a thread's effect queue ([`Core::run_effect`]).
@@ -105,6 +104,21 @@ pub(crate) struct QueuedTurn {
     pub model_selection: Option<ModelSelection>,
 }
 
+/// What a Stop needs of the compaction it ends ([`Core::enqueue_stop`]).
+pub(crate) struct RunningCompaction {
+    /// Settles once the provider was asked to compact, or will not be.
+    pub asked: rt::Deferred<()>,
+    /// The Stops running beside the compaction's effect, which ends after them.
+    pub stops: SerialQueue,
+    pub stopped: Cell<bool>,
+}
+
+impl RunningCompaction {
+    pub fn new() -> Self {
+        RunningCompaction { asked: rt::Deferred::new(), stops: create_serial_queue(), stopped: Cell::new(false) }
+    }
+}
+
 /// [`ThreadRuntime::log_derived`]: the two derivations a fold snapshot carries in `extras`. The default is TS's `EMPTY_LOG_DERIVED`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LogDerived {
@@ -116,36 +130,36 @@ pub(crate) struct LogDerived {
 /// projected head ([`Core::with_head_only_state`]); a `Cell<bool>` among them is TS's `true | undefined`.
 pub(crate) struct ThreadRuntime {
     pub id: String,
-    /// Decide + append + receipt, one at a time (§6.2 "Ordering").
+    /// Decide + append + receipt, one at a time.
     pub commands: SerialQueue,
-    /// Provider work, one at a time (§3.1 "one command at a time").
+    /// Provider work, one at a time.
     pub effects: SerialQueue,
-    /// Checkpoint capture, on its own queue: git work must never sit in front of an interrupt, and a capture or diff failure never fails the turn
-    /// (§5.4).
+    /// Checkpoint capture, on its own queue: git work must never sit in front
+    /// of an interrupt, and a capture or diff failure never fails the turn.
     pub captures: SerialQueue,
     /// Its collections are `Rc`s, so a clone is cheap to read from across a wait, but one still alive at the next commit makes the fold copy them.
     /// `commit` takes the state out, folds and puts it back with no wait in between.
     pub state: RefCell<ThreadFoldState>,
     /// Head-only state: no domain event carries it, so it lives in `meta.json` and is merged back onto every projected head.
     pub continue_after_restart: RefCell<Option<ContinueAfterRestart>>,
-    /// Crash-safe resume (§3.3), head-only: the running continuation this host started after the previous host stopped unexpectedly, and how many such
+    /// Crash-safe resume, head-only: the running continuation this host started after the previous host stopped unexpectedly, and how many such
     /// resumes in a row it is, so a turn that keeps taking the host down is resumed a bounded number of times.
     pub crash_resumed_turn: RefCell<Option<CrashResumedTurn>>,
     /// Head-only: a background task finished after the last turn settled and the provider has not started the turn it wakes the agent with yet
     /// (`pending_wake`), or, read off `meta.json`, one the previous host left undelivered.
     pub pending_wake: RefCell<Option<PendingWake>>,
-    /// Host updates (spec 2026-11-01 R3), head-only: the liveness registry holds a subagent or background command of this thread; on `meta.json`, so a
+    /// Host updates, head-only: the liveness registry holds a subagent or background command of this thread; on `meta.json`, so a
     /// host that dies with it running leaves the next boot a reason to fold the thread and revive it.
     pub background_work_live: Cell<bool>,
-    /// Host updates (R4), head-only: the automatic continues in a row (`continuation_policy`).
+    /// Host updates, head-only: the automatic continues in a row (`continuation_policy`).
     pub auto_continues: RefCell<Option<Vec<AutoContinue>>>,
-    /// Host updates (R4), in memory: the turn the user's Stop asked to interrupt. A `/stop` that finds that turn still running does not mark it: the
+    /// Host updates, in memory: the turn the user's Stop asked to interrupt. A `/stop` that finds that turn still running does not mark it: the
     /// user's Stop is not undone by a restart.
     pub user_interrupted_turn_id: RefCell<Option<String>>,
-    /// Goals §5.5, head-only: the handover found this thread's goal continuing, so this host resumes its provider session after the gate opens, and the
+    /// head-only: the handover found this thread's goal continuing, so this host resumes its provider session after the gate opens, and the
     /// summary keeps the goal `continuing` until then.
     pub resume_goal_after_restart: Cell<bool>,
-    /// Goals §5.7, head-only: this thread's continuing goal is HELD for a deploy (paused between two of its turns) and owed a resume. Set by this host's
+    /// head-only: this thread's continuing goal is HELD for a deploy (paused between two of its turns) and owed a resume. Set by this host's
     /// hold BEFORE its pause is sent, and cleared again when the pause does not land (the thread joins [`Core::goals_held`] once it has); or read off
     /// `meta.json` for a hold the previous host handed over. The goal reads `continuing` while it is set.
     pub goal_held_for_handover: Cell<bool>,
@@ -154,16 +168,18 @@ pub(crate) struct ThreadRuntime {
     /// When this host last started a provider session for the thread (epoch ms). A (re)started session is an idle point a provider continues its goal
     /// from (Codex, right after a resume), so it opens the `GOAL_CONTINUATION_GRACE_MS` window as a settled turn does.
     pub session_started_at: Cell<Option<i64>>,
-    /// Goals §5.7: when this host last set a paused goal going again (epoch ms): a HELD goal it released or handed over, or the user's own `/goal
-    /// resume`. A set that leaves a goal active is an idle point the provider continues from (Codex, §3.2), exactly as a session start is, so it opens
+    /// When this host last set a paused goal going again (epoch ms): a HELD goal it released or handed over, or the user's own `/goal
+    /// resume`. A set that leaves a goal active is an idle point the provider continues from (Codex), exactly as a session start is, so it opens
     /// the same grace, and through that grace the goal reads continuing even while the fold still says `paused`, the provider's own update being on its
     /// way ([`Core::goal_just_resumed`]); a Stop in that moment still pauses it. The user's own goal action or Stop clears it.
     pub goal_resumed_at: Cell<Option<i64>>,
-    /// `binding.json`: the durable provider-session binding (§3.3, §4.1) and the AUTHORITY for the resume cursor. `None` until the thread has one; the
-    /// head's cursor is the fallback for a thread written before bindings existed (§8).
+    /// `binding.json`: the durable provider-session binding and the AUTHORITY for the resume cursor. `None` until the thread has one; the
+    /// head's cursor is the fallback for a thread written before bindings existed.
     pub binding: RefCell<Option<ProviderSessionBinding>>,
+    /// `binding.json` could not be read: the thread's next touch reads it again.
+    pub binding_unread: Cell<bool>,
     pub events_since_head_save: Cell<i64>,
-    /// Events committed since the last fold snapshot (`state.json`) was written (design 2026-09-23, A2), or folded at load on top of the one read back.
+    /// Events committed since the last fold snapshot (`state.json`) was written, or folded at load on top of the one read back.
     pub events_since_snapshot: Cell<i64>,
     /// When this runtime last wrote `state.json` (epoch ms); 0 until it has.
     pub last_snapshot_at: Cell<i64>,
@@ -173,24 +189,22 @@ pub(crate) struct ThreadRuntime {
     /// carry the old value and a restart would lose the manual title or the late-capture guard. A reload from snapshot + tail must equal a reload from
     /// the whole log, and this is the value the whole log gives.
     pub log_derived: Cell<LogDerived>,
-    pub compacting: Cell<bool>,
+    /// The compaction in flight, from its command until its effect has ended.
+    pub compacting: RefCell<Option<Rc<RunningCompaction>>>,
     pub queued_turns: RefCell<Vec<QueuedTurn>>,
-    /// The interaction mode of the last `/turn` (§6.2: client-local, re-sent with every turn). A message-mode answer starts or steers a turn without a
-    /// body of its own, so it inherits this rather than inventing a mode.
-    pub last_interaction_mode: Cell<InteractionMode>,
     pub bound: RefCell<Option<BoundSessionShape>>,
     pub watchdog: RefCell<Option<Rc<TurnWatchdog>>>,
     /// In subscription order; one is removed by `Rc::ptr_eq`. Copied out before they are told.
     pub subscribers: RefCell<Vec<Rc<ThreadSubscription>>>,
-    /// §5.1: a thread directory that fails to parse marks **that thread** `error` with the parse message; it never affects another thread or host
+    /// A thread directory that fails to parse marks **that thread** `error` with the parse message; it never affects another thread or host
     /// startup.
-    pub parse_error: Option<String>,
-    /// §5.1: a manual rename is NEVER overwritten by a provider retitle. A client `PUT` carries a `command_id`; a provider retitle is appended by
+    pub parse_error: RefCell<Option<String>>,
+    /// A manual rename is NEVER overwritten by a provider retitle. A client `PUT` carries a `command_id`; a provider retitle is appended by
     /// ingestion without one, which is the discriminator.
     pub title_manual: Cell<bool>,
-    /// The §6.1 launcher env, loaded once with the thread.
+    /// The launcher env, loaded once with the thread.
     pub launch: RefCell<Option<Rc<ThreadLaunchConfig>>>,
-    /// E6: this thread resumes a conversation and has nothing of its own yet, so the provider's history is still owed.
+    /// This thread resumes a conversation and has nothing of its own yet, so the provider's history is still owed.
     ///
     /// Decided when the thread is loaded or created, NOT at session start: by then the `/turn` that triggered the start has already appended its user
     /// message, and an items-based test would never fire.
@@ -207,18 +221,18 @@ pub(crate) struct ThreadRuntime {
     /// visibly undoing the rewind and leaving a checkpoint row with no turn. It cannot be derived from the fold: after the revert the head's count and
     /// the highest surviving checkpoint are equal again.
     ///
-    /// The guard compares COUNTS, so it must end where the next genuine turn begins: that turn is numbered `target + 1` (§5.5, turns count by order) and
+    /// The guard compares COUNTS, so it must end where the next genuine turn begins: that turn is numbered `target + 1` (turns count by order) and
     /// would otherwise be dropped, and with it every turn after it, for the life of the thread. A `turn.started` clears it (`consume`), and a host
     /// restart re-derives it the same way (`advance_log_derived`).
     pub reverted_to: Cell<Option<i64>>,
-    /// Set once `capture_baseline` answers `None`: a non-git project skips checkpoints silently (§5.4), and no placeholder may be written for it.
+    /// Set once `capture_baseline` answers `None`: a non-git project skips checkpoints silently, and no placeholder may be written for it.
     pub checkpoints_unavailable: Cell<bool>,
     pub deleted: Cell<bool>,
     /// The requests the HOST closed itself while the adapter may still hold them (a Stop's cancel, `settle_pending_requests`; a turn end's dismissal of a
     /// stranded question, `settle_stranded_questions`), so the adapter's own report of that closure is not written as a second row
     /// (`repeats_host_closure`). Insertion-ordered, capped at [`HOST_CLOSED_REQUESTS_LIMIT`].
     pub host_closed_requests: RefCell<IndexSet<String>>,
-    /// A transcript-handoff fork's conversation (spec 2026-10-14 §6), as `fork-handoff.json` holds it: `None` until read for this runtime, `Some(None)`
+    /// A transcript-handoff fork's conversation, as `fork-handoff.json` holds it: `None` until read for this runtime, `Some(None)`
     /// when there is none. Delivered once its `delivered_turn_id` is set.
     pub fork_handoff: RefCell<Option<Option<ForkHandoffRecord>>>,
 }
@@ -236,7 +250,7 @@ pub(crate) struct Decision {
     pub events: Vec<AppendableDomainEvent>,
     /// Provider work, run on the thread's effect queue after the receipt lands.
     pub effect: Option<EffectTask>,
-    /// Runs **synchronously** right after the commit, still inside the command queue. The compaction queue of §3.4 needs this: whether a `/turn` is
+    /// Runs **synchronously** right after the commit, still inside the command queue. The compaction queue needs this: whether a `/turn` is
     /// queued or dispatched is decided at command time, while the compaction is genuinely in flight, not later when the effect queue reaches it.
     pub schedule: Option<Box<dyn FnOnce()>>,
 }
@@ -280,22 +294,22 @@ pub(crate) struct Core {
     pub liveness: Rc<dyn LivenessRegistry>,
     pub snapshots: Rc<dyn HostProviderSnapshotRegistry>,
     pub logger: Rc<dyn AdapterLogger>,
-    /// Host updates (P2.3, P2.5 I1): no write of a thread this host does not own reaches the disk.
+    /// Host updates: no write of a thread this host does not own reaches the disk.
     pub ownership: Rc<ThreadOwnership>,
     pub store: Rc<dyn HostThreadStore>,
     pub launch_configs: Rc<dyn LaunchConfigStore>,
     pub fork_handoffs: Rc<dyn ForkHandoffStore>,
 
     pub runtimes: RefCell<IndexMap<String, Rc<ThreadRuntime>>>,
-    /// §6.1 / E5: which thread owns a provider conversation: provider thread id → thread id.
+    /// Which thread owns a provider conversation: provider thread id → thread id.
     ///
-    /// Two tabs resuming one provider thread would advance one cursor from two processes, the invariant §3.1 spends a whole paragraph on. The
+    /// Two tabs resuming one provider thread would advance one cursor from two processes, an invariant to keep. The
     /// provider's own id is only knowable once a session announces it (`thread.started`), so the map is fed from there and cleared when the thread
     /// stops or is deleted. In memory only: after a host restart nothing is live, which is correct.
     pub provider_thread_owners: RefCell<IndexMap<String, String>>,
     /// In-flight `load_runtime` calls, memoised so two never build two runtimes.
     pub loading_runtimes: RefCell<IndexMap<String, Promise<Result<Rc<ThreadRuntime>>>>>,
-    /// The lazy boot (design 2026-09-23, A1): threads the §3.3 reconcile judged NOT orphaned from `meta.json` alone, and therefore did not fold. The
+    /// The lazy boot: threads the reconcile judged NOT orphaned from `meta.json` alone, and therefore did not fold. The
     /// stale-pending-turn settle the reconcile used to run on every one of them at boot runs instead on the thread's first load, before anyone can see
     /// it (`load_runtime`).
     pub boot_settle_pending: RefCell<IndexSet<String>>,
@@ -319,18 +333,17 @@ pub(crate) struct Core {
 
     /// By thread id: when an undelivered wake stops counting.
     pub pending_wake_timers: RefCell<IndexMap<String, Timer>>,
-    /// When `begin_teardown` ran (ISO).
+    /// When this host's teardown began, before any adapter is torn down (`begin_teardown`, or the intentional stop's marking pass; ISO); `None` while it
+    /// serves, and again when that stop is aborted (`clear_continuation_markers`).
     pub teardown_started_at: RefCell<Option<String>>,
-    /// R6: the continuations waiting to try their start again, by thread id.
+    /// The continuations waiting to try their start again, by thread id.
     pub continuation_retry_timers: RefCell<IndexMap<String, Timer>>,
 
-    /// Goals §5.5: the threads whose provider session is to be resumed after the gate.
+    /// The threads whose provider session is to be resumed after the gate.
     pub goal_resume_pending: RefCell<IndexSet<String>>,
     /// The goal resumes under way, chained.
     pub goal_resumes: RefCell<Promise<()>>,
-    /// True once `mark_threads_for_continuation` ran and its markers still stand: this host is going away.
-    pub handover_started: Cell<bool>,
-    /// Goals §5.7: when the hold lease runs out (epoch ms); `None` while nobody asks for a hold.
+    /// When the hold lease runs out (epoch ms); `None` while nobody asks for a hold.
     pub goal_hold_until: Cell<Option<i64>>,
     pub goal_hold_timer: RefCell<Option<Timer>>,
     /// The threads whose goal this host holds paused.
@@ -391,7 +404,6 @@ impl Core {
                 continuation_retry_timers: RefCell::default(),
                 goal_resume_pending: RefCell::default(),
                 goal_resumes: RefCell::new(Promise::resolved(())),
-                handover_started: Cell::new(false),
                 goal_hold_until: Cell::new(None),
                 goal_hold_timer: RefCell::default(),
                 goals_held: RefCell::default(),
@@ -407,7 +419,7 @@ impl Core {
                 options,
             }
         });
-        // §3.1: a background task is live until its work ends, and only the adapter that runs it can tell (`AgentAdapter::background_task_live`).
+        // A background task is live until its work ends, and only the adapter that runs it can tell (`AgentAdapter::background_task_live`).
         let this = core.this.clone();
         core.liveness.set_probe(Some(Rc::new(move |thread_id, task_id| {
             let core = this.upgrade()?;
@@ -462,7 +474,6 @@ impl Core {
                     logger.warn("agent-host: a thread-released listener failed", Some((&error).into()));
                 }
             })),
-            on_unretired: None,
         }
     }
 

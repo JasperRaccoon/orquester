@@ -15,12 +15,12 @@ import type { DesktopRowLink } from "../../lib/desktops/chat-rows.logic";
  * needs, injected instead of imported.
  *
  * Why: the render path must run with no app around it — the embeddable chat
- * (`apps/web/src/embed/`, design `docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md`)
- * mounts it in a host page's shadow root with no `store/app`, no API client,
- * no thread store and no composer. So no module on that path may import
- * `store/app`, `context/orquester-context`, `lib/agent-chat/store`,
- * `lib/session-profiles/store`, `lib/agent-tools/store` or `composer/`; the
- * embed build fails when one ends up in its bundle.
+ * (`apps/web/src/embed/`) mounts it in a host page's shadow root
+ * with no `store/app`, no API client, no thread store and no
+ * composer. So no module on that path may import `store/app`,
+ * `context/orquester-context`, `lib/agent-chat/store`,
+ * `lib/session-profiles/store`, `lib/agent-tools/store` or
+ * `composer/`; the embed build fails when one ends up in its bundle.
  *
  * The app provides {@link ChatHostProvider} once, at its root
  * (`chat-host-app.tsx`), filled from its stores and API client, so the app
@@ -52,7 +52,6 @@ export interface ChatHost {
   readFileBytes?: (path: string, signal?: AbortSignal) => Promise<ArrayBuffer>;
 
   // ── Timeline, rows and markdown affordances (app-only, optional) ──────────
-  // (added by the timeline decoupling; keep this section's fields together)
 
   /**
    * The thread a timeline renders, by session id, read at call time and never
@@ -128,7 +127,6 @@ export interface ChatHost {
   KnowledgeCitation?: React.ComponentType<{ entryId: string; children?: React.ReactNode }>;
 
   // ── Images, visuals and banner-card affordances (app-only, optional) ──────
-  // (added by the images/visuals/banners decoupling; keep this section's fields together)
   /** Tell the user how an action went (a copy that failed, an image saved). Absent: no notice is shown. */
   notify?: (notice: { title: string; message: string }) => void;
   /**

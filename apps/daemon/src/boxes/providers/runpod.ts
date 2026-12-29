@@ -22,14 +22,13 @@ import type {
   ProviderCreateRequest,
   ProviderCreateResult,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { gpuSizeLabel, hourly, isNotFound, isoTime, num, requireCredential, str, throwIfAborted, validateWith } from "./gpu-common.ts";
-import { boxIdFromInstanceName, providerRequest } from "./http.ts";
+import { bearer, gpuSizeLabel, hourly, isoTime, num, refField, str, validateWith } from "./gpu-common.ts";
+import { boxIdFromInstanceName, isNotFound, providerDelete, providerRequest } from "./http.ts";
 
 const PROVIDER = "RunPod";
 const API = "https://api.runpod.io/v2";
@@ -94,10 +93,6 @@ const REGION_LABELS: Record<string, string> = {
   OCEANIA: "Oceania"
 };
 
-function headers(credentials: ProviderCredentials): Record<string, string> {
-  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", PROVIDER)}` };
-}
-
 /** `community:<gpu id>` → its parts; throws on anything else. */
 export function parseRunpodSize(size: string): { cloud: Cloud; gpuId: string } {
   const match = /^(community|secure):(.+)$/.exec(size);
@@ -124,12 +119,6 @@ function podIp(pod: RunpodPod): string | null {
   return pod.runtime?.ports?.find((port) => typeof port.ip === "string" && port.ip.length > 0)?.ip ?? null;
 }
 
-function podId(ref: ProviderInstanceRef): string {
-  const id = ref.podId;
-  if (typeof id !== "string" || id.length === 0) throw new Error(`${PROVIDER}: the box record has no pod id`);
-  return id;
-}
-
 /** A DC's two-letter country from its id (`EU-RO-1` → RO, `US-KS-2` → US, `EUR-IS-1` → IS). */
 function dataCenterCountry(id: string): string | null {
   const parts = id.split("-");
@@ -139,7 +128,7 @@ function dataCenterCountry(id: string): string | null {
 
 async function listGpuTypes(credentials: ProviderCredentials, cloud: Cloud, options: ProviderCallOptions): Promise<RunpodGpuType[]> {
   const url = `${API}/catalog/gpus?include=AVAILABILITY&product=POD&count=1&cloud=${cloud}`;
-  const { data } = await providerRequest<{ gpus?: RunpodGpuType[] }>(PROVIDER, { url, headers: headers(credentials) }, options);
+  const { data } = await providerRequest<{ gpus?: RunpodGpuType[] }>(PROVIDER, { url, headers: bearer(credentials, PROVIDER) }, options);
   return data?.gpus ?? [];
 }
 
@@ -191,7 +180,7 @@ export const runpodAdapter: BoxProviderAdapter = {
 
   validate(credentials, options) {
     return validateWith(PROVIDER, options.signal, () =>
-      providerRequest(PROVIDER, { url: `${API}/pods?limit=1`, headers: headers(credentials) }, options)
+      providerRequest(PROVIDER, { url: `${API}/pods?limit=1`, headers: bearer(credentials, PROVIDER) }, options)
     );
   },
 
@@ -202,7 +191,7 @@ export const runpodAdapter: BoxProviderAdapter = {
       listGpuTypes(credentials, "SECURE", options),
       providerRequest<{ dataCenters?: RunpodDataCenter[] }>(
         PROVIDER,
-        { url: `${API}/catalog/datacenters`, headers: headers(credentials) },
+        { url: `${API}/catalog/datacenters`, headers: bearer(credentials, PROVIDER) },
         options
       )
     ]);
@@ -223,7 +212,6 @@ export const runpodAdapter: BoxProviderAdapter = {
     const { cloud, gpuId } = parseRunpodSize(request.size);
     const image = request.image ?? RUNPOD_DEFAULT_IMAGE;
     const minCudaVersion = RUNPOD_IMAGES.find((candidate) => candidate.id === image)?.minCudaVersion ?? null;
-    const boxId = request.tags["orquester-box"] ?? request.boxId;
     const body = {
       name: request.name,
       image,
@@ -234,7 +222,7 @@ export const runpodAdapter: BoxProviderAdapter = {
       // Exec form: the image's own start script (sshd, Jupyter) is replaced by the bootstrap.
       entrypoint: request.bootstrap.containerCommand,
       cmd: [],
-      env: { ...request.bootstrap.env, ORQUESTER_BOX_ID: boxId },
+      env: { ...request.bootstrap.env, ORQUESTER_BOX_ID: request.boxId },
       ports: [],
       startSsh: false,
       startJupyter: false
@@ -242,7 +230,7 @@ export const runpodAdapter: BoxProviderAdapter = {
     // One attempt: a retried create could rent a second pod.
     const { data } = await providerRequest<RunpodPod>(
       PROVIDER,
-      { method: "POST", url: `${API}/pods`, headers: headers(credentials), body, attempts: 1, timeoutMs: 60_000 },
+      { method: "POST", url: `${API}/pods`, headers: bearer(credentials, PROVIDER), body, attempts: 1, timeoutMs: 60_000 },
       options
     );
     if (!data || typeof data.id !== "string") throw new Error(`${PROVIDER}: the create response carried no pod id`);
@@ -256,7 +244,7 @@ export const runpodAdapter: BoxProviderAdapter = {
     try {
       const { data } = await providerRequest<RunpodPod>(
         PROVIDER,
-        { url: `${API}/pods/${encodeURIComponent(podId(ref))}`, headers: headers(credentials) },
+        { url: `${API}/pods/${encodeURIComponent(refField(PROVIDER, str(ref.podId), "pod id"))}`, headers: bearer(credentials, PROVIDER) },
         options
       );
       const state = podState(data.status);
@@ -274,20 +262,17 @@ export const runpodAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     // DELETE terminates the pod and its container disk; no volumes are attached. 404 = already gone.
-    await providerRequest(
-      PROVIDER,
-      { method: "DELETE", url: `${API}/pods/${encodeURIComponent(podId(ref))}`, headers: headers(credentials), okStatuses: [404] },
-      options
-    );
+    const id = refField(PROVIDER, str(ref.podId), "pod id");
+    await providerDelete(PROVIDER, `${API}/pods/${encodeURIComponent(id)}`, bearer(credentials, PROVIDER), options);
   },
 
   async listManaged(credentials, options): Promise<ProviderManagedInstance[]> {
     const managed: ProviderManagedInstance[] = [];
     let cursor: string | null = null;
     do {
-      throwIfAborted(options.signal);
+      options.signal.throwIfAborted();
       const url: string = `${API}/pods?limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-      const response = await providerRequest<RunpodPodList>(PROVIDER, { url, headers: headers(credentials) }, options);
+      const response = await providerRequest<RunpodPodList>(PROVIDER, { url, headers: bearer(credentials, PROVIDER) }, options);
       const data: RunpodPodList = response.data;
       for (const pod of data?.pods ?? []) {
         if (typeof pod.name !== "string" || !pod.name.startsWith("orq-")) continue;

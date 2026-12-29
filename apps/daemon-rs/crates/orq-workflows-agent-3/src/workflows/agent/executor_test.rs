@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/workflows/agent/executor.test.ts
 use super::*;
-use crate::workflows::agent::testing::fake_context::{FakePromptsOptions, account, agent_node, fake_prompts, test_workflow};
-use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun};
-use orq_api_5::api_pkg::{AgentAccount, AgentAccountAgent::Claude, AgentAccountsResponse, BackgroundLiveness};
+use crate::workflows::agent::testing::fake_context::{CrashAt, FakePromptsOptions, SimulatedCrash, account, agent_node, fake_prompts, test_workflow};
+use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun, error_of, output_of, run_one};
+use orq_api_5::api_pkg::{AgentAccount, AgentAccountAgent, AgentAccountAgent::Claude, AgentAccountsResponse, BackgroundLiveness};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadMessageKind, TurnState, UserInputResponseMode};
-use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRefusal};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRefusal, DaemonRequestOptions};
 use orq_workflows_1::workflows::contracts::SavedPromptBody;
 use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{BackgroundStep, FakeChatHost, FakeTurnInfo, ProviderStep};
 
@@ -21,22 +21,6 @@ fn quiet_scenario() -> Scenario {
 }
 fn text_prompt(text: &str) -> Value {
     json!({ "kind": "text", "text": text })
-}
-/// Runs a workflow of the one block `n1`.
-async fn run_one(sc: &Scenario, config: Value, extra: RunOptions) -> ScenarioRun {
-    sc.run(&test_workflow(vec![agent_node("n1", config, None)], Value::Null), "n1", extra).await.unwrap()
-}
-fn output_of(result: &NodeResult) -> AgentBlockOutput {
-    match result {
-        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
-        other => panic!("{other:?}"),
-    }
-}
-fn error_of(result: &NodeResult) -> &WorkflowBlockError {
-    match result {
-        NodeResult::Failed { error, .. } => error,
-        other => panic!("{other:?}"),
-    }
 }
 /// The bodies of the session creates, in order.
 fn creates(host: &FakeChatHost) -> Vec<Value> {
@@ -320,6 +304,59 @@ async fn a_quiet_window_catches_a_wake() {
     assert_eq!(out.text, "woken");
 }
 
+/// What the user posts to the block's chat.
+async fn user_posts(host: Rc<FakeChatHost>, name: &str, mut body: Value) {
+    let id = host.sessions_owned_by("n1")[0].borrow().id.clone();
+    body["commandId"] = json!(format!("user-{name}"));
+    let opts = DaemonRequestOptions { body: Some(body), ..Default::default() };
+    let res = host.request(DaemonMethod::Post, &format!("/api/sessions/{id}/{name}"), opts).await.unwrap();
+    assert_eq!(res.status, 200, "{}", res.body);
+}
+
+/// a limit is put on the account it hit: after a user switched the chat's account the new one, before it the old one
+#[rt::test]
+async fn a_limit_is_put_on_the_account_it_hit() {
+    let hops = |out: &AgentBlockOutput| out.hops.iter().map(|h| (h.account_id.clone(), h.via, h.reason)).collect::<Vec<_>>();
+    let cooled = |sc: &Scenario| sc.cooldowns.entries.borrow().keys().cloned().collect::<Vec<_>>();
+    let limit_on = |limited: &'static str| {
+        scenario(move |turn| {
+            let limit = turn.account_id == limited;
+            vec![if limit { ProviderStep::limit() } else { ProviderStep::say(format!("from {}", turn.account_id)) }]
+        })
+    };
+    let wf = test_workflow(vec![agent_node("n1", Value::Null, None)], Value::Null);
+    let limited = Some(AgentFailureReason::UsageLimit);
+
+    let after = limit_on("a2");
+    // The turn is over and the block's quiet window runs when the user moves the chat and writes on.
+    let host = after.host.clone();
+    let moves = move || {
+        rt::spawn(async move {
+            user_posts(host.clone(), "account", json!({ "accountId": "a2" })).await;
+            user_posts(host, "turn", json!({ "input": "go on" })).await;
+        });
+    };
+    after.clock.set_timeout(Box::new(moves), 2_000);
+    let moved = output_of(&after.run(&wf, "n1", RunOptions::default()).await.unwrap().result);
+    assert_eq!(cooled(&after), ["claude:a2"], "a1 hit nothing");
+    let expected = [("a1", AgentHopVia::Initial, None), ("a2", AgentHopVia::Switched, limited), ("a1", AgentHopVia::Switched, None)];
+    assert_eq!(hops(&moved), expected.map(|(id, via, reason)| (id.to_owned(), via, reason)));
+
+    // The limit and the switch both came before the block looked again.
+    let before = limit_on("a1");
+    let first = before.context(&wf, "n1", RunOptions { crash_at: Some(CrashAt::phase("watching")), ..Default::default() });
+    let (executor, ctx) = (before.executor(), first.ctx.clone());
+    let error = before.clock.drive(async move { executor.execute(ctx).await }).await.unwrap_err();
+    assert!(error.downcast_ref::<SimulatedCrash>().is_some(), "{}", error.message());
+    user_posts(before.host.clone(), "account", json!({ "accountId": "a2" })).await;
+    let resume_from = first.persisted.borrow().last().unwrap().clone();
+    let resumed = output_of(&before.run(&wf, "n1", RunOptions { resume_from, ..Default::default() }).await.unwrap().result);
+    assert_eq!(resumed.account_id, "a2");
+    assert_eq!(cooled(&before), ["claude:a1"]);
+    let expected = [("a1", AgentHopVia::Initial, limited), ("a2", AgentHopVia::Switched, None)];
+    assert_eq!(hops(&resumed), expected.map(|(id, via, reason)| (id.to_owned(), via, reason)));
+}
+
 /// maxMinutes interrupts the agent and fails the block with timeout
 #[rt::test]
 async fn max_minutes_interrupts_the_agent() {
@@ -425,7 +462,7 @@ async fn an_agent_this_host_does_not_offer_is_passed_over() {
     assert!(skipped.iter().any(|s| s.agent == "claudex" && s.why == AccountSkipReason::Catalog));
 }
 
-/// Agent Profiles §5.5: a block's profileId rides the create as an unattended launch
+/// a block's profileId rides the create as an unattended launch
 #[rt::test]
 async fn a_profile_rides_the_create() {
     let sc = quiet_scenario();
@@ -440,7 +477,7 @@ fn refuse_profiles(sc: &Scenario, code: &'static str, message: &'static str) {
     *sc.host.profile_refusal.borrow_mut() = Some(Rc::new(move |_, _| Some(DaemonRefusal::new(code, message))));
 }
 
-/// Agent Profiles §5.5: a missing profile fails the run at once with a clear error (no other account or agent is tried, never Global)
+/// a missing profile fails the run at once with a clear error (no other account or agent is tried, never Global)
 #[rt::test]
 async fn a_missing_profile_fails_the_run() {
     let sc = quiet_scenario();
@@ -454,7 +491,7 @@ async fn a_missing_profile_fails_the_run() {
     assert_eq!(sc.host.sessions.borrow().len(), 0);
 }
 
-/// Agent Profiles §5.5: a profile that failed to prepare fails the run with the preparation's reason
+/// a profile that failed to prepare fails the run with the preparation's reason
 #[rt::test]
 async fn a_profile_that_failed_to_prepare_fails_the_run() {
     let sc = quiet_scenario();
@@ -467,4 +504,30 @@ async fn a_profile_that_failed_to_prepare_fails_the_run() {
         "The Agent Profile this block launches with could not be used: The MCP server \"slack\" has no command."
     );
     assert_eq!(sc.host.sessions.borrow().len(), 0);
+}
+
+/// a block continuing a chat hands off to a chat with that chat's Agent Profile, not its own
+#[rt::test]
+async fn a_continued_chats_profile_survives_a_handoff() {
+    let chain = json!([
+        { "agent": "claude", "model": "opus", "accounts": {} },
+        { "agent": "codex", "model": "gpt-5", "accounts": {} },
+    ]);
+    for profile_id in [json!("prof-1"), Value::Null] {
+        let accounts = vec![account(Claude, "a1", "alpha"), account(AgentAccountAgent::Codex, "c1", "cx-one")];
+        let sc = Scenario::new(ScenarioOptions { accounts: Some(accounts), ..Default::default() });
+        let mut writer = json!({ "chain": chain });
+        if !profile_id.is_null() {
+            writer["profileId"] = profile_id.clone();
+        }
+        let tester = json!({ "session": { "kind": "continue", "fromNode": "Writer" }, "profileId": "prof-stale" });
+        let wf = test_workflow(vec![agent_node("n1", writer, "Writer"), agent_node("n2", tester, "Tester")], Value::Null);
+        let first = output_of(&sc.run(&wf, "n1", RunOptions::default()).await.unwrap().result);
+        sc.host.set_behaviour(|t| vec![if t.account_id == "a1" { ProviderStep::limit() } else { ProviderStep::say("codex done") }]);
+        let upstream = RunOptions { upstream: [("Writer".to_owned(), json::to_value(&first))].into(), ..Default::default() };
+        let out = output_of(&sc.run(&wf, "n2", upstream).await.unwrap().result);
+        assert_eq!(out.agent, "codex");
+        let launched: Vec<Value> = creates(&sc.host).into_iter().map(|body| body["profileId"].clone()).collect();
+        assert_eq!(launched, [profile_id.clone(), profile_id]);
+    }
 }

@@ -23,8 +23,10 @@ import type {
 } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
 import { useIsDesktop } from "../../../hooks";
+import { useNow } from "../../../lib/boxes/hooks";
 import { cn } from "../../../lib/cn";
 import { copyText } from "../../../lib/clipboard";
+import { errorStatus, errorText } from "../../../lib/error-text";
 import { downloadBlob, downloadUrl } from "../../../lib/files";
 import type { ApiClient } from "../../../lib/api-client";
 import { useAppStore } from "../../../store/app";
@@ -37,8 +39,6 @@ import { StorageList } from "./StorageList";
 import { StorageTreemap } from "./StorageTreemap";
 import { parseStorageStatus, subscribeStorageStatus } from "./storage-status";
 import {
-  errorStatus,
-  errorText,
   isInside,
   parentWithin,
   rebase,
@@ -228,7 +228,6 @@ export const StorageView: React.FC = () => {
   const [menu, setMenu] = useState<{ node: StorageNode; x: number; y: number } | null>(null);
   const [deleting, setDeleting] = useState<StorageNode | null>(null);
   const [renaming, setRenaming] = useState<StorageNode | null>(null);
-  const [now, setNow] = useState(() => Date.now());
 
   /**
    * Take a status (route answer or event). A volume whose saved scan changed —
@@ -286,12 +285,7 @@ export const StorageView: React.FC = () => {
   const scanning = status?.scan.state === "scanning" ? status.scan : null;
   // The local clock behind "Scanned 6h ago" and the progress bar (never a
   // daemon read): every second while a scan runs, else once a minute.
-  const ticking = scanning !== null;
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), ticking ? 1000 : 60_000);
-    return () => clearInterval(timer);
-  }, [ticking]);
+  const now = useNow(scanning ? 1000 : 60_000);
 
   const volumes = status?.volumes ?? [];
   const volume = volumes.find((v) => v.id === volumeId) ?? defaultVolume(volumes);
@@ -332,7 +326,6 @@ export const StorageView: React.FC = () => {
     );
     return () => controller.abort();
     // `volume` is read through its id; a new status object for the same volume must not refetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, volume?.id, path, shownScan, revision]);
 
   const navigate = (target: string) => {

@@ -1,8 +1,8 @@
 // Host storage — a WizTree-style map of what fills each local filesystem, scanned
 // by the pinned `gdu` binary in the background (nightly, or on demand) and acted
 // on (delete / rename / download) behind a server-side guard that is separate
-// from the /api/fs sandbox. See
-// docs/superpowers/specs/2026-11-13-host-storage-treemap-design.md.
+// from the /api/fs
+// sandbox.
 //
 // Linux-only like the other /api/system routes: off Linux the status answers
 // `supported: false` and every other route 501s.

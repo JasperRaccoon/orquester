@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/storage/scan-service.ts
 use super::errors::{format_bytes, storage_errors};
 use super::export_parser::{ParsedScan, PruneOptions, parse_gdu_export};
-use super::gdu::{GduExportRun, GduProbe, GduProbeOptions, GduScanner, ScanCancelledError, kill_leftover_scan, run_gdu_export};
+use super::gdu::{GduExportRun, GduProbe, GduScanner, ScanCancelledError, kill_leftover_scan, run_gdu_export};
 use super::store::{EXPORT_SUFFIX, SCAN_PID_FILE, load_saved_scans, write_saved_scan};
 use super::tree::{SavedScan, ScanNodeRef, SubtreeQuery, child_path, find_node, remove_from_scan, rename_in_scan, segments_below, subtree};
 use super::types::{PathExists, StorageTreeMutations};
@@ -19,7 +19,7 @@ use rt::date::Date;
 use rt::fs::{self, MkdirOptions, ReadStreamOptions, RmOptions, create_read_stream};
 use rt::json::Value;
 use rt::path::join;
-use rt::promise::{Deferred, tick};
+use rt::promise::{Deferred, enqueue_on, tick};
 use rt::time::{Timer, now_ms};
 use rt::{LocalBoxFuture, Promise, Result};
 use std::cell::{Cell, RefCell};
@@ -59,8 +59,6 @@ pub struct StorageScanServiceOptions {
     pub publish: Option<Rc<dyn Fn(&str, &str, Value)>>,
     /// Only `warn` is used.
     pub logger: Option<Rc<dyn Logger>>,
-    /// Sessions' PATH for finding gdu (default: tmux's `session_path()`).
-    pub path: Option<Rc<dyn Fn() -> String>>,
     // Seams for tests; the defaults are the real host.
     pub supported: Option<bool>,
     pub list_volumes: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, Result<Vec<VolumeInfo>>>>>,
@@ -110,13 +108,12 @@ pub async fn run_gdu_scan(run: ScannerRun) -> Result<ParsedScan> {
             out_file: out_file.clone(),
             cwd: run.work_dir.clone(),
             signal: Some(run.signal.clone()),
-            cores: None,
             pid_file: Some(join(&[&run.work_dir, SCAN_PID_FILE])),
         })
         .await?;
         // Small chunks: parsing runs on the daemon's event loop, a few milliseconds per chunk.
         let export = create_read_stream(&out_file, ReadStreamOptions { high_water_mark: Some(256 * 1024), ..ReadStreamOptions::default() });
-        let options = PruneOptions { min_keep_bytes: run.min_keep_bytes, max_unreadable_kept: None, signal: Some(run.signal.clone()) };
+        let options = PruneOptions { min_keep_bytes: run.min_keep_bytes, signal: Some(run.signal.clone()) };
         parse_gdu_export((*export).clone(), options).await
     }
     .await;
@@ -156,7 +153,7 @@ impl StorageScanService {
             this: this.clone(),
             dir: storage_scans_dir(&options.base_dir),
             supported: options.supported.unwrap_or(cfg!(target_os = "linux")),
-            probe: Rc::new(GduProbe::new(GduProbeOptions { base_dir: options.base_dir.clone(), path: options.path.clone() })),
+            probe: Rc::new(GduProbe::new(options.base_dir.clone())),
             options,
             scans: RefCell::default(),
             running: RefCell::default(),
@@ -242,8 +239,8 @@ impl StorageScanService {
         })
     }
 
-    /// Start a scan of `volume` (`trigger` is manual by default); resolves once it is running, with the status.
-    pub async fn start_scan(&self, volume: &str, trigger: Option<StorageScanTrigger>) -> Result<StorageStatusResponse> {
+    /// Start a manual scan of `volume`; resolves once it is running, with the status.
+    pub async fn start_scan(&self, volume: &str) -> Result<StorageStatusResponse> {
         if !self.supported {
             return Err(storage_errors::unsupported().into());
         }
@@ -260,7 +257,7 @@ impl StorageScanService {
         if self.disposed.get() {
             return Err(storage_errors::os("The daemon is shutting down.").into());
         }
-        self.begin(vec![target], trigger.unwrap_or(StorageScanTrigger::Manual), scanner);
+        self.begin(vec![target], StorageScanTrigger::Manual, scanner);
         self.status().await
     }
 
@@ -525,15 +522,10 @@ impl StorageScanService {
 
     /// Runs `task` after the writes before it, whether or not anyone awaits it.
     fn write<T: Clone + 'static>(&self, task: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-        let previous = self.writes.borrow().clone();
-        let result = rt::spawn(async move {
-            previous.await;
+        enqueue_on(&self.writes, async move {
             tick().await;
             task.await
-        });
-        let written = result.clone();
-        self.writes.replace(rt::spawn(async move { _ = written.await }));
-        result
+        })
     }
 
     // Nightly schedule

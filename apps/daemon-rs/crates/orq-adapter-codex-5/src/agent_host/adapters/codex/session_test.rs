@@ -1,31 +1,17 @@
-//! What the TS suite does not hold, on a child whose streams are in memory; the session's lifecycle tests (`index.test.ts` and the others that
-//! drive the scripted mock) are in `orq-adapter-codex-7`.
+//! The session on a child whose streams are in memory, mostly what the TS suite does not hold; the lifecycle tests that drive the scripted mock
+//! (`session.test.ts` and others) are in `orq-adapter-codex-7`.
 use super::*;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock, IdGen, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter::IdGen;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::ChildExitReason;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeEventBody;
 use rt::abort::AbortSignal;
-use rt::date::Date;
 use rt::json;
 use rt::stream::{PassThrough, Writable};
 use rt::testing::temp_dir;
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
+/// Ids a test can name: an approval's request id is made of the `uuid`.
 struct Fixed;
-impl Clock for Fixed {
-    fn now(&self) -> Date {
-        Date::from_ms(0)
-    }
-    fn now_iso(&self) -> String {
-        "1970-01-01T00:00:00.000Z".to_owned()
-    }
-}
 impl IdGen for Fixed {
     fn event_id(&self) -> String {
         "ev".to_owned()
@@ -93,7 +79,6 @@ impl Server {
             stdin,
             stdout: self.stdout.clone().into(),
             stderr: PassThrough::new().into(),
-            process: None,
             box_: None,
             exited: self.exited.promise(),
             has_exited: Rc::new(move || gone.is_settled()),
@@ -148,26 +133,13 @@ fn world(server: &Rc<Server>, change: impl FnOnce(&mut CodexSessionOptions)) -> 
     let (events, raw_frames): (Rc<RefCell<Vec<_>>>, Rc<RefCell<Vec<_>>>) = Default::default();
     let (emitted, logged) = (events.clone(), raw_frames.clone());
     let context = AdapterContext {
-        logger: Rc::new(Quiet),
-        clock: Rc::new(Fixed),
         ids: Rc::new(Fixed),
         resolve_attachment_path: Rc::new(|_, id| {
             let path = format!("/attachments/{id}");
             Box::pin(async move { Ok(path) })
         }),
-        attachments_dir: Rc::new(|_| "/attachments".to_owned()),
-        store_attachment: None,
         log_raw_frame: Rc::new(move |_, frame| logged.borrow_mut().push(frame.clone())),
-        build_env: Rc::new(|_| Ok(Env::new())),
-        resolve_bin: Rc::new(|_| Box::pin(async { Ok(None) })),
-        session_path: Rc::new(String::new),
-        tmp_dir: Rc::new(String::new),
-        leftover_work_path: None,
-        signal: AbortSignal::never(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context("", None, Env::new(), AbortSignal::never())
     };
     let mut options = CodexSessionOptions {
         context,
@@ -190,7 +162,7 @@ fn world(server: &Rc<Server>, change: impl FnOnce(&mut CodexSessionOptions)) -> 
         app_context: None,
         mcp_app_snapshots: None,
         profile: None,
-        box_: Some(CodexBoxLaunch { launch: server.clone(), env_unset: Vec::new(), host_codex_home: None }),
+        box_: Some(CodexBoxLaunch { launch: server.clone(), env_unset: Vec::new(), host_env: Env::new(), host_codex_home: None }),
     };
     change(&mut options);
     World { session: CodexSession::new(options), events, raw_frames }
@@ -286,6 +258,28 @@ async fn proposed_amendment_goes_back_as_it_came() {
     assert!(matches!(world.events.borrow().last(), Some(RuntimeEventBody::SessionExited(_))));
 }
 
+/// a cut line and an answer nobody waits for are warned about without the secrets they hold
+#[rt::test]
+async fn unread_lines_are_warned_about_without_their_secrets() {
+    let server = Server::new(|method, _| Some(usual(method)));
+    let world = world(&server, |_| {});
+    world.session.start().await.unwrap();
+    world.events.borrow_mut().clear();
+    let answer = |key: &str| json!({ "id": 99, "result": { "config": { "mcp_servers": { "docs": { "command": "docs", "env": { "API_KEY": key } } } } } });
+    server.deliver(answer("a-secret"));
+    server.stdout.write("{\"env\":{\"API_KEY\":\"a-secr\n");
+    rt::promise::after_microtasks(20).await;
+    let warnings: Vec<_> = world.events.borrow().iter().filter_map(|event| match event {
+        RuntimeEventBody::RuntimeWarning(warning) => Some((warning.message.clone(), warning.detail.clone().unwrap())),
+        _ => None,
+    }).collect();
+    assert_eq!(warnings, [
+        ("codex: response for unknown request id 99".to_owned(), answer("[redacted]")),
+        ("codex: unparseable line".to_owned(), json!("<string len=25>")),
+    ]);
+    world.session.stop().await;
+}
+
 /// The host's definition of a box's MCP server is used even when it has a field JSON cannot hold.
 #[rt::test]
 async fn host_mcp_definition_with_a_huge_integer_is_used() {
@@ -294,7 +288,7 @@ async fn host_mcp_definition_with_a_huge_integer_is_used() {
     let read = json!({ "config": { "mcp_servers": { "docs": { "command": "docs", "env": { "KEY": "" } } } } });
     let server = Server::new(move |method, _| Some(if method == "config/read" { read.clone() } else { usual(method) }));
     let host_codex_home = Some(home.path().to_owned());
-    let launch = CodexBoxLaunch { launch: server.clone(), env_unset: Vec::new(), host_codex_home };
+    let launch = CodexBoxLaunch { launch: server.clone(), env_unset: Vec::new(), host_env: Env::new(), host_codex_home };
     let world = world(&server, |options| options.box_ = Some(launch));
     world.session.start().await.unwrap();
     let env: IndexMap<String, String> = [("KEY".to_owned(), "secret".to_owned())].into_iter().collect();

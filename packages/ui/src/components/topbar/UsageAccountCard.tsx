@@ -5,7 +5,8 @@ import type { AgentUsage } from "@orquester/api";
 import type { UsageResetFormat } from "../../lib/usage-display";
 import { LoginExpiryWarning } from "../auth/LoginExpiryWarning";
 import type { LoginStatus } from "../../lib/login-expiry";
-import { formatAgo, formatReset, formatUsageCapacity, normalizeUsageWindows, type NormalizedUsageWindow } from "./usage-format";
+import { relativeTime } from "../../lib/relative-time";
+import { formatReset, formatUsageCapacity, normalizeUsageWindows, type NormalizedUsageWindow } from "./usage-format";
 import { usagePace, type UsagePaceStatus } from "./usage-pace";
 import { UsageMeter } from "./UsageMeter";
 
@@ -127,7 +128,7 @@ export const UsageAccountCard: React.FC<{
     {login && <LoginExpiryWarning login={login} now={now} className="mb-2" />}
     {lastKnown && windows.length > 0 && (
       <p className="mb-2 text-xs text-warn" title={asOf ? new Date(asOf).toLocaleString() : undefined}>
-        Last known usage{asOf ? ` · ${formatAgo(asOf, now)}` : ""}
+        Last known usage{asOf ? ` · ${relativeTime(asOf, now)}` : ""}
       </p>
     )}
     {windows.length > 0 ? (

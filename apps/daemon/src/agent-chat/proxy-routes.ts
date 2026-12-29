@@ -1,12 +1,12 @@
 /**
- * The daemon half of §6.2 and §6.3: every chat route, proxied onto the agent
+ * The daemon half: every chat route, proxied onto the agent
  * host's unix socket.
  *
  * The daemon is a **proxy, not a translator** — a command body crosses
  * unchanged and the host's error envelope is passed through verbatim, so there
  * is exactly one place that decides what `COMMAND_REJECTED` means.
  *
- * Registered on BOTH transports, inheriting their auth unchanged (§6): bearer
+ * Registered on BOTH transports, inheriting their auth unchanged: bearer
  * on HTTP, none on the unix socket. The chat stream does **not** get the
  * `?token=` carve-out `/ws` and `/api/fs/download` have — nothing here is
  * fetched by a bare browser navigation.
@@ -18,8 +18,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AgentAccount, SessionSummary } from "@orquester/api";
 import { overlayManagedAccountAuth } from "./provider-auth-overlay.ts";
 import {
+  AGENT_CHAT_DAEMON_HEARTBEAT_MS,
   AGENT_CHAT_COMMAND_NAMES,
-  AGENT_CHAT_ERROR_CODES,
   MCP_APP_OPERATIONS,
   THREAD_SEARCH_MAX_QUERY_CHARS,
   agentChatCommandPath,
@@ -33,8 +33,6 @@ import {
   threadHeadQueryProblem,
   type AgentChatCommandName,
   type AgentHostStatusResponse,
-  type AgentChatErrorCode,
-  type AgentChatErrorEnvelope,
   type McpAppOperation,
   type Skill,
   type SlashCommand,
@@ -42,18 +40,19 @@ import {
   type ThreadSearchResponse,
   type ThreadSnapshotPayload
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import { agentHostRoutes, type HostThreadCatalogResponse } from "../agent-host/host-protocol.ts";
 import { agentHostExtraRoutes } from "../agent-host/server/extra-routes.ts";
 import { HostUnavailableError, type HostClient, type HostJsonResponse, type HostStream } from "./host-client.ts";
 import {
-  DAEMON_STREAM_HEARTBEAT_MS,
   NdjsonForwarder,
   acceptsGzip,
   createStreamingGzip
 } from "./ndjson-forward.ts";
+import { chatError, chatErrorCode, pattern, refuseChat } from "./route-support.ts";
 import { VISUAL_PAGE_HEADERS, type VisualUrlSigner } from "./visual-urls.ts";
 
-/** Maps a §6.2 command name onto the host's route for the same command. */
+/** Maps a command name onto the host's route for the same command. */
 const HOST_COMMAND_ROUTE: Record<AgentChatCommandName, (threadId: string) => string> = {
   turn: agentHostRoutes.turn,
   interrupt: agentHostRoutes.interrupt,
@@ -81,15 +80,13 @@ export interface AgentChatRouteDeps {
    * handover brings another id, and the host is asked afresh. Absent: nothing is remembered.
    */
   hostInstanceId?(): string | null;
-  /** Remember the sequence a client has been served to (§5.2 `lastSeq`). */
-  noteSeq(id: string, seq: number): void;
   /**
    * boxes: why a command that runs the agent CLI (a turn, a compaction) cannot run in this chat
    * now — its project's box was destroyed — or null. Optional: route tests build partial deps.
    */
   agentRunRefusal?(id: string): string | null;
   /**
-   * §3.4's account switch. **Not** a proxied command: the body is not forwarded
+   * The account switch. **Not** a proxied command: the body is not forwarded
    * verbatim — the daemon resolves the account, recomposes the launch
    * environment, prepares the home and only then calls the host, which is why
    * this route exists here rather than in {@link AGENT_CHAT_COMMAND_NAMES}.
@@ -104,7 +101,7 @@ export interface AgentChatRouteDeps {
    */
   commandRefusal?(id: string, name: AgentChatCommandName, body: unknown): { code: "TURN_NOT_IDLE" | "COMMAND_REJECTED"; message: string } | null;
   /**
-   * The Agent Profile switch (spec 2026-10-18 §5.3), daemon-owned like {@link switchAccount}:
+   * The Agent Profile switch, daemon-owned like {@link switchAccount}:
    * only the daemon resolves the profile's prepared directory and recomposes the launch.
    * `profileId: null` is Global. Optional: route tests build partial deps (the route then 404s).
    */
@@ -116,11 +113,11 @@ export interface AgentChatRouteDeps {
    */
   profileCatalog?(summary: SessionSummary): Promise<{ slashCommands: SlashCommand[]; skills: Skill[] } | null>;
   /**
-   * §6.3 `POST /api/agent-host/stop`: the host writes every continuation
+   * `POST /api/agent-host/stop`: the host writes every continuation
    * marker for a running thread with a usable cursor, then drains and stops,
    * and the supervisor brings a replacement up. Answers the threads that were
    * marked, and the new instance id (null when the replacement never became
-   * ready — §8's "reported as not switched").
+   * ready — "reported as not switched").
    */
   restartHost(): Promise<{ hostInstanceId: string | null; markedThreadIds: string[] }>;
   /**
@@ -130,22 +127,22 @@ export interface AgentChatRouteDeps {
    */
   hostStatus?(): AgentHostStatusResponse;
   /**
-   * §6.3/§6.4: a refresh that actually changed something raises the coarse
+   * A refresh that actually changed something raises the coarse
    * `agent.providers.changed` and the client re-reads. Only `changed: true`
    * broadcasts — a no-op refresh must not wake every client.
    */
   onProvidersChanged(adapterId: string): void;
   /**
-   * The managed accounts, for the §7.7 auth overlay on every provider snapshot
+   * The managed accounts, for the auth overlay on every provider snapshot
    * that leaves the daemon: a probe run under the host identity must not
    * report "sign in again" while a managed account of that family is valid.
    */
   managedAccounts?(): { accounts: AgentAccount[]; defaults?: Partial<Record<AgentAccount["agent"], string | null>> };
-  /** §6.3 read-back: the host resolves an attachment id to an absolute path. */
+  /** read-back: the host resolves an attachment id to an absolute path. */
   attachmentPath(sessionId: string, attachmentId: string): Promise<string | null>;
   /** Stream that file to the client (`index.ts` owns the download headers). */
   sendAttachment(reply: FastifyReply, path: string): Promise<unknown>;
-  /** Mints and checks the signed URLs agent pages are framed from (spec 2026-10-14 §2.2). */
+  /** Mints and checks the signed URLs agent pages are framed from. */
   visualUrls: VisualUrlSigner;
   /**
    * The host accepted an `interrupt` or a `session/stop` for this chat (any caller): the delegate
@@ -169,61 +166,12 @@ export interface AgentChatRouteDeps {
  */
 const MCP_APP_PROXY_TIMEOUT_MS = 130_000;
 
-/** The §6.2 envelope, built in one place so no route invents a shape. */
-function chatError(code: AgentChatErrorCode, message: string): AgentChatErrorEnvelope {
-  return { error: { code, message } };
-}
-
 const HOST_UNAVAILABLE = chatError(
   "HOST_UNAVAILABLE",
   "The agent host is restarting. Retry the same commandId."
 );
 
-/**
- * The §6.2 status of every code. Total by construction: a code added to
- * {@link AgentChatErrorCode} without a status here is a typecheck error, never
- * a silent 409.
- */
-const CHAT_ERROR_STATUS: Record<AgentChatErrorCode, number> = {
-  INVALID_COMMAND: 400,
-  THREAD_NOT_FOUND: 404,
-  COMMAND_ID_CONFLICT: 409,
-  COMMAND_REJECTED: 409,
-  COMPACTION_UNAVAILABLE: 409,
-  HOST_UNAVAILABLE: 503,
-  INDEX_UNAVAILABLE: 503,
-  ITEM_NOT_FOUND: 404,
-  PROMPT_NOT_FOUND: 404,
-  TURN_NOT_IDLE: 409,
-  STREAM_NOT_FOUND: 404,
-  THREAD_NOT_OWNED: 409,
-  HOST_RETIRING: 409
-};
-
-/**
- * Map a `ChatSessionError`/host envelope code onto the closed §6.2 list. A
- * daemon-side refusal that names no code is a 409 `COMMAND_REJECTED`, the same
- * shape the client's command-rejection banner already understands.
- */
-function accountSwitchErrorCode(error: unknown): AgentChatErrorCode {
-  const code = (error as { code?: unknown })?.code;
-  return typeof code === "string" &&
-    (AGENT_CHAT_ERROR_CODES as readonly string[]).includes(code)
-    ? (code as AgentChatErrorCode)
-    : "COMMAND_REJECTED";
-}
-
 const THREAD_NOT_FOUND = chatError("THREAD_NOT_FOUND", "No chat session with that id.");
-
-/**
- * Build a Fastify path pattern from the shared route builders, so the daemon
- * and the client can never drift on a path. The builders percent-encode their
- * arguments (correct for a real id), which turns `:id` into `%3Aid` — decode it
- * back so Fastify sees a parameter.
- */
-function pattern(path: string): string {
-  return decodeURIComponent(path);
-}
 
 /**
  * `agentChatRoutes.turnDiff` takes a number, so the pattern is built from a
@@ -251,11 +199,11 @@ function refuseVisual(reply: FastifyReply, status: number, message: string): Fas
 }
 
 /**
- * Register every §6.2/§6.3 route on both transports. Chat commands do not
+ * Register every route on both transports. Chat commands do not
  * change daemon security settings, unlike `PUT /api/config/daemon`.
  */
 export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRouteDeps): void {
-  // --- §6.2 commands -------------------------------------------------------
+  // --- Commands -------------------------------------------------------
   for (const name of AGENT_CHAT_COMMAND_NAMES) {
     const path = agentChatCommandPath(":id", name);
     app.post<{ Params: { id: string } }>(
@@ -268,15 +216,15 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
         if (!deps.isHostHealthy()) {
           return reply.code(503).send(HOST_UNAVAILABLE);
         }
-        // Spec 2026-11-14 §3: a busy account switch in flight takes no other agent work.
+        // A busy account switch in flight takes no other agent work.
         const fenced = deps.commandRefusal?.(id, name, request.body ?? {}) ?? null;
         if (fenced !== null) {
-          return reply.code(CHAT_ERROR_STATUS[fenced.code]).send(chatError(fenced.code, fenced.message));
+          return refuseChat(reply, fenced.code, fenced.message);
         }
         // boxes: a turn in a chat whose box is gone would wait for a CLI that can never start.
         const refusal = name === "turn" || name === "compact" ? (deps.agentRunRefusal?.(id) ?? null) : null;
         if (refusal !== null) {
-          return reply.code(CHAT_ERROR_STATUS.COMMAND_REJECTED).send(chatError("COMMAND_REJECTED", refusal));
+          return refuseChat(reply, "COMMAND_REJECTED", refusal);
         }
         const stop = name === "interrupt" || name === "session/stop" ? name : null;
         let stopDone: (() => void) | undefined;
@@ -311,7 +259,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     );
   }
 
-  // --- §3.4 the account switch (daemon-owned, not a proxied command) -------
+  // --- The account switch (daemon-owned, not a proxied command) -------
   app.post<{ Params: { id: string }; Body: { commandId?: unknown; accountId?: unknown; whileBusy?: unknown } }>(
     pattern(agentChatRoutes.account(":id")),
     async (request, reply) => {
@@ -331,15 +279,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
           ...(body.whileBusy === true ? { whileBusy: true } : {})
         });
       } catch (error) {
-        const code = accountSwitchErrorCode(error);
-        return reply
-          .code(CHAT_ERROR_STATUS[code])
-          .send(
-            chatError(
-              code,
-              error instanceof Error ? error.message : "Could not switch the account."
-            )
-          );
+        return refuseChat(reply, chatErrorCode(error), error instanceof Error ? error.message : "Could not switch the account.");
       }
     }
   );
@@ -366,16 +306,13 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
           });
         } catch (error) {
           // A profile refusal (PROFILE_NOT_READY, …) is a COMMAND_REJECTED with its reason.
-          const code = accountSwitchErrorCode(error);
-          return reply
-            .code(CHAT_ERROR_STATUS[code])
-            .send(chatError(code, error instanceof Error ? error.message : "Could not switch the profile."));
+          return refuseChat(reply, chatErrorCode(error), error instanceof Error ? error.message : "Could not switch the profile.");
         }
       }
     );
   }
 
-  // --- §6.3 reads ----------------------------------------------------------
+  // --- reads ----------------------------------------------------------
 
   // `?agentRows=on-demand` (`AGENT_ROWS_QUERY_PARAM`) passes through to the host on both
   // reads, beside `window`: a host that knows it leaves the settled agents' on-demand rows out of
@@ -386,7 +323,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
       const { id } = request.params;
       if (!deps.chatSession(id)) return reply.code(404).send(THREAD_NOT_FOUND);
       if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
-      const value = await forwardJson(
+      return forwardJson(
         deps,
         reply,
         "GET",
@@ -397,8 +334,6 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
           [AGENT_ROWS_QUERY_PARAM]: agentRowsModeOf(request.query.agentRows)
         })
       );
-      noteSeqFrom(deps, id, value);
-      return value;
     }
   );
 
@@ -417,7 +352,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
       if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
       const query = threadHeadQueryOf(request.query);
       const problem = threadHeadQueryProblem(query);
-      if (problem !== null) return reply.code(400).send(chatError("INVALID_COMMAND", problem));
+      if (problem !== null) return refuseChat(reply, "INVALID_COMMAND", problem);
       // Read BEFORE the request, and again after a route miss (below).
       const instance = deps.hostInstanceId?.() ?? null;
       if (instance === null || headRouteMissingOn !== instance) {
@@ -435,7 +370,6 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
           if (response.value === null) {
             return reply.code(502).send(chatError("HOST_UNAVAILABLE", "The agent host returned an unreadable response."));
           }
-          if (response.status < 400) noteHeadSeq(deps, id, response.value);
           return reply.code(response.status).send(response.value);
         }
         // Kept only when the same instance was adopted before and after the answer: a host swapped
@@ -443,7 +377,6 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
         if (instance !== null && (deps.hostInstanceId?.() ?? null) === instance) headRouteMissingOn = instance;
       }
       const value = await forwardJson(deps, reply, "GET", agentHostRoutes.read(id));
-      noteSeqFrom(deps, id, value);
       if (isRecord(value) && value.kind === "snapshot" && isRecord(value.thread)) {
         return threadHeadOf(value.thread as unknown as ThreadSnapshotPayload, query);
       }
@@ -461,19 +394,10 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     }
   );
 
-  // The streamed output of the tool call an item belongs to, joined by the
-  // host from the log — one window of it when `?offset=`/`?maxBytes=` ask for
-  // one, forwarded verbatim and never interpreted: the host owns their rules
-  // (`parseItemOutputWindow`), so an empty or a repeated value crosses as it
-  // came and gets the host's own answer (a 400 for `?offset=`) — dropping it
-  // here turned `?offset=` into the whole join and `?offset=1&offset=2` into
-  // a window from 0. Passed through verbatim, 404s included: the host's own
-  // is `ITEM_NOT_FOUND`, and a surviving older host's route miss is its generic
-  // `THREAD_NOT_FOUND`, so a caller can tell them apart (the MCP's
-  // `read_tool_output` takes either as "no streamed output" and answers the
-  // item's own text). Unlike `/search`, nothing is synthesised here: no answer
-  // of this route could stand for an older host's — and a host that predates
-  // windows answers the whole join, which the reader tells apart itself.
+  // A tool call's streamed output, whole or one window. The query crosses as
+  // sent (`withQuery` would drop an empty value): the host owns its rules
+  // (`parseItemOutputWindow`). Both 404s pass through: `ITEM_NOT_FOUND`, and an
+  // older host's `THREAD_NOT_FOUND` route miss.
   app.get<{ Params: { id: string; itemId: string }; Querystring: Record<string, unknown> }>(
     pattern(agentChatRoutes.itemOutput(":id", ":itemId")),
     async (request, reply) => {
@@ -498,7 +422,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
     const turnCount = Number(request.params.turnCount);
     if (!Number.isInteger(turnCount) || turnCount < 0) {
-      return reply.code(400).send(chatError("INVALID_COMMAND", "turn count must be a non-negative integer."));
+      return refuseChat(reply, "INVALID_COMMAND", "turn count must be a non-negative integer.");
     }
     return forwardJson(
       deps,
@@ -510,13 +434,10 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     );
   });
 
-  // A page of turns older than the client's window (design 2026-09-23 "thread
-  // index and lazy boot"). Forwarded, never interpreted: the host owns the
+  // A page of turns older than the client's window.
+  // Forwarded, never interpreted: the host owns the
   // cursor format and the `turns` clamp, and a host without a usable index
-  // answers 503 `INDEX_UNAVAILABLE` itself. The page's `seq` is deliberately
-  // NOT noted — it names the thread's current sequence while the page carries
-  // only old turns, so moving the tab's reconnect cursor to it would let a
-  // §6.3 reconnect skip live events the client was never sent.
+  // answers 503 `INDEX_UNAVAILABLE` itself.
   app.get<{ Params: { id: string }; Querystring: { before?: string; turns?: string; windowCut?: string } }>(
     pattern(agentChatRoutes.history(":id")),
     async (request, reply) => {
@@ -612,7 +533,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     } satisfies ThreadCatalogResponse;
   });
 
-  // The long-lived §6.3 subscription. Hijacked so Fastify's serializer never
+  // The long-lived subscription. Hijacked so Fastify's serializer never
   // sees it: the response is raw chunked NDJSON, piped from the host with
   // backpressure, and the upstream is cancelled the moment the client goes.
   app.get<{ Params: { id: string }; Querystring: { after?: string; window?: string; agentRows?: string } }>(
@@ -654,7 +575,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     }
   );
 
-  // --- §6.3 host-level -----------------------------------------------------
+  // --- host-level -----------------------------------------------------
 
   app.get(agentChatRoutes.providers, async (_request, reply) => {
     if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
@@ -665,8 +586,8 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     return value;
   });
 
-  // Full-text search across every thread the host has indexed (design
-  // 2026-09-23). Host-level like `providers`, so no tab gate. `q` crosses
+  // Full-text search across every thread the host has indexed.
+  // Host-level like `providers`, so no tab gate. `q` crosses
   // untouched: quoting it for the FTS parser and clamping `q`/`limit` happen
   // once, on the host. "No index" is never an error on this route: a current
   // host without a usable one answers 200 `indexed:false` itself, passed
@@ -717,11 +638,10 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     }
   );
 
-  // §6.3 attachment read-back. `/api/fs/download` cannot serve these — it is
+  // Attachment read-back. `/api/fs/download` cannot serve these — it is
   // confined to `fsRoot` and the thread's attachments live under the appdir's
   // `daemon/agent/threads/<id>/attachments`. The host resolves the id (it owns
-  // the namespace and its traversal guard) and the daemon streams the file,
-  // carrying the same `?token=` carve-out a native `<a download>` needs.
+  // the namespace and its traversal guard) and the daemon streams the file.
   app.get<{ Params: { id: string; attachmentId: string } }>(
     pattern(agentChatRoutes.attachment(":id", ":attachmentId")),
     async (request, reply) => {
@@ -739,13 +659,13 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
         return reply.code(503).send(HOST_UNAVAILABLE);
       }
       if (!path) {
-        return reply.code(404).send(chatError("THREAD_NOT_FOUND", "No such attachment."));
+        return refuseChat(reply, "THREAD_NOT_FOUND", "No such attachment.");
       }
       return deps.sendAttachment(reply, path);
     }
   );
 
-  // Agent pages (spec 2026-10-14 §2.2). The mint is an ordinary authenticated
+  // Agent pages. The mint is an ordinary authenticated
   // chat route; it checks the id names a published page and nothing else —
   // the host's resolve on the signed read is what binds the id to its thread.
   app.post<{ Params: { id: string; attachmentId: string } }>(
@@ -754,7 +674,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
       const { id, attachmentId } = request.params;
       if (!deps.chatSession(id)) return reply.code(404).send(THREAD_NOT_FOUND);
       if (!isHtmlRenderAttachmentId(attachmentId)) {
-        return reply.code(404).send(chatError("THREAD_NOT_FOUND", "No such page."));
+        return refuseChat(reply, "THREAD_NOT_FOUND", "No such page.");
       }
       return deps.visualUrls.mint(id, attachmentId);
     }
@@ -795,7 +715,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     }
   );
 
-  // MCP Apps (spec 2026-10-14 §3): one request of the app a completed tool row
+  // MCP Apps: one request of the app a completed tool row
   // carries. Forwarded with the row's id in the body; the host resolves the
   // app from the stored row and runs the request through the thread's live
   // provider session — the daemon never reaches the MCP server itself. A tool
@@ -807,12 +727,10 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
       const { id, itemId, operation } = request.params;
       if (!deps.chatSession(id)) return reply.code(404).send(THREAD_NOT_FOUND);
       if (!(MCP_APP_OPERATIONS as readonly string[]).includes(operation)) {
-        return reply.code(404).send(chatError("ITEM_NOT_FOUND", "No such MCP app request."));
+        return refuseChat(reply, "ITEM_NOT_FOUND", "No such MCP app request.");
       }
       if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
-      const body = request.body !== null && typeof request.body === "object" && !Array.isArray(request.body)
-        ? (request.body as Record<string, unknown>)
-        : {};
+      const body = isRecord(request.body) ? request.body : {};
       return forwardJson(
         deps,
         reply,
@@ -824,9 +742,6 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     }
   );
 
-  // The intentional host stop of §3.3/§6.3: the host writes every continuation
-  // marker for a running thread with a usable cursor, then drains and stops.
-  // The supervisor then brings a replacement up and holds §8's deadline on it.
   // What a deploy's pending restart waits on — Settings → System shows it, with
   // a Stop for each task and the restart-now below. Read-only and cheap: it
   // answers from the supervisor's last fresh probe.
@@ -835,6 +750,9 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     return deps.hostStatus();
   });
 
+  // The intentional host stop: the host writes every continuation
+  // marker for a running thread with a usable cursor, then drains and stops.
+  // The supervisor then brings a replacement up and holds the deadline on it.
   app.post(agentChatRoutes.hostStop, async (_request, reply) => {
     if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
     try {
@@ -893,16 +811,7 @@ function withQuery(path: string, query: Record<string, string | undefined>): str
   return suffix ? `${path}?${suffix}` : path;
 }
 
-/**
- * One bounded hop. The host's status and body are passed through verbatim —
- * including its error envelope — so the client sees exactly one description of
- * a failure, whichever layer produced it (§6.2).
- */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** The §7.7 overlay, applied only to a value shaped like a provider snapshot. */
+/** The overlay, applied only to a value shaped like a provider snapshot. */
 function overlayAuth(deps: AgentChatRouteDeps, provider: unknown): unknown {
   if (!deps.managedAccounts || !isRecord(provider)) return provider;
   const auth = provider.auth;
@@ -918,6 +827,11 @@ function overlayAuth(deps: AgentChatRouteDeps, provider: unknown): unknown {
   );
 }
 
+/**
+ * One bounded hop. The host's status and body are passed through verbatim —
+ * including its error envelope — so the client sees exactly one description of
+ * a failure, whichever layer produced it.
+ */
 async function forwardJson(
   deps: AgentChatRouteDeps,
   reply: FastifyReply,
@@ -971,25 +885,6 @@ function isHostRouteMiss(response: HostJsonResponse<unknown>): boolean {
   if (response.status !== 404 || !isRecord(response.value) || !isRecord(response.value.error)) return false;
   const { code, message } = response.value.error;
   return code === "THREAD_NOT_FOUND" && typeof message === "string" && message.startsWith("No route for");
-}
-
-/** A head names the thread's sequence as a snapshot does: noted alike ({@link noteSeqFrom}). */
-function noteHeadSeq(deps: AgentChatRouteDeps, id: string, value: unknown): void {
-  if (isRecord(value) && typeof value.seq === "number") deps.noteSeq(id, value.seq);
-}
-
-/** Remember the sequence a §6.3 read served, so a reconnect resumes from it. */
-function noteSeqFrom(deps: AgentChatRouteDeps, id: string, value: unknown): void {
-  if (!value || typeof value !== "object") return;
-  const row = value as Record<string, unknown>;
-  if (row.kind === "snapshot" && row.thread && typeof row.thread === "object") {
-    const seq = (row.thread as Record<string, unknown>).seq;
-    if (typeof seq === "number") deps.noteSeq(id, seq);
-    return;
-  }
-  if (row.kind === "events" && typeof row.seq === "number") {
-    deps.noteSeq(id, row.seq);
-  }
 }
 
 /**
@@ -1064,8 +959,8 @@ async function pipeStream(
   });
   const forwarder = new NdjsonForwarder();
   const heartbeat = setInterval(() => {
-    forwarder.heartbeatIfIdle(DAEMON_STREAM_HEARTBEAT_MS / 2);
-  }, DAEMON_STREAM_HEARTBEAT_MS);
+    forwarder.heartbeatIfIdle(AGENT_CHAT_DAEMON_HEARTBEAT_MS / 2);
+  }, AGENT_CHAT_DAEMON_HEARTBEAT_MS);
   let finished = false;
   const teardown = (): void => {
     clearInterval(heartbeat);

@@ -1,6 +1,6 @@
 // Devices — iOS simulators and Android emulators beside agent chats, the "Device simulators"
-// built-in plugin (docs/superpowers/specs/2026-10-27-devices-phase-1-core.md; phase 2 pools:
-// `…-phase-2-fleet.md`; phase 3 bring-your-own hosts and vphone: `…-phase-3-byo-research.md`).
+// built-in plugin (phase 2 pools: `…-phase-2-fleet.md`; phase 3 bring-your-own hosts and
+// vphone: `…-phase-3-byo-research.md`).
 //
 // - Device hosts run devices: `local` (this host, Android), `box:<boxId>` (a rented box; `kind`
 //   `box`, or `byo` for an owner's own paired machine, phase 3).
@@ -23,6 +23,7 @@ import {
   type DevicesSettingsPatch,
   type DevicesVphoneHostSettings
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { sessionToolNameOfData, sessionToolReferences } from "./agent-chat/session-tools.ts";
 import type { MachineProblem } from "./machines.ts";
@@ -209,7 +210,7 @@ export interface DeviceCapacity {
   used: number;
   /** How many it may run at once (the host's formula, clamped by Settings). */
   total: number;
-  /** What the last probe measured `total` from (tailnet machines spec 2026-11-22 §4.4.4). Absent: a fixed formula. */
+  /** What the last probe measured `total` from. Absent: a fixed formula. */
   basis?: DeviceCapacityBasis;
 }
 
@@ -300,7 +301,7 @@ export interface DeviceHostSummary {
 /** How a vphone research host's id starts: `vphone:<boxId>`. */
 export const VPHONE_HOST_PREFIX = "vphone:";
 
-/** The per-machine switch's label in Settings (phase 3 §2.3). */
+/** The per-machine switch's label in Settings. */
 export const VPHONE_RESEARCH_LABEL = "Virtual iPhones (research)";
 /** Shown with every vphone research host, in Settings and in the device picker. */
 export const VPHONE_RESEARCH_NOTICE = "Research — real iOS in a VM; not for App Store apps; Apple's licence terms may not allow this use";
@@ -352,7 +353,7 @@ export function isDeviceLeaseState(value: unknown): value is DeviceLeaseState {
   return typeof value === "string" && (DEVICE_LEASE_STATES as readonly string[]).includes(value);
 }
 
-/** Who may drive a leased device right now (spec §7). */
+/** Who may drive a leased device right now. */
 export type DeviceController = "agent" | "user";
 
 export function isDeviceController(value: unknown): value is DeviceController {
@@ -556,7 +557,7 @@ export function validateDeviceActionInput(input: DeviceActionInput): string | nu
 export type DeviceActor = "agent" | "user";
 
 /**
- * One action-log row (spec §9): the panel lists it and draws taps and swipes from `point` /
+ * One action-log row: the panel lists it and draws taps and swipes from `point` /
  * `from`–`to` (points, in the device's orientation at the time). The daemon keeps the last
  * {@link DEVICE_ACTION_LOG_LIMIT} per lease in memory.
  */
@@ -722,7 +723,7 @@ export interface DevicePoolSummary {
 }
 
 // ---------------------------------------------------------------------------
-// Direct stream routes (tailnet machines spec 2026-11-22 §4.5)
+// Direct stream routes
 // ---------------------------------------------------------------------------
 
 /**
@@ -785,7 +786,7 @@ export interface DeviceHostIdentity {
 }
 
 // ---------------------------------------------------------------------------
-// Port forwards to a device's machine (tailnet machines spec 2026-11-22 §4.6)
+// Port forwards to a device's machine
 // ---------------------------------------------------------------------------
 
 /** Metro's port: forwarded automatically when a device opens for a chat whose project runs Metro. */
@@ -890,8 +891,8 @@ export const deviceRoutes = {
    */
   hostDrain: (hostId: string): string => `${HOSTS}/${enc(hostId)}/drain`,
   /**
-   * POST {@link DeviceCacheWarmRequest} → {@link DeviceCacheWarmResponse} (phase 2 §2.6, "Warm
-   * caches"): dispatch the run that builds and saves a platform's device-host caches.
+   * POST {@link DeviceCacheWarmRequest} → {@link DeviceCacheWarmResponse}:
+   * dispatch the run that builds and saves a platform's device-host caches.
    */
   cacheWarm: "/api/devices/pool/caches/warm",
   /** GET → {@link DevicesListResponse}: every device of every ready host. */
@@ -1121,10 +1122,6 @@ export interface DeviceSetupEventPayload {
 // ---------------------------------------------------------------------------
 
 export type DeviceParseResult<T> = { ok: true; value: T } | { ok: false; message: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/;
 const APP_ID_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$/;
@@ -1416,10 +1413,10 @@ export function readDeviceToolReference(value: unknown): DeviceToolReference | u
   const out: DeviceToolReference = { device };
   if (typeof leaseId === "string" && REF_PART.test(leaseId)) out.leaseId = leaseId;
   if (typeof screenshotId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(screenshotId)) out.screenshotId = screenshotId;
-  const name = oneLine(value.name, DEVICE_REF_NAME_MAX);
+  const name = relayedLine(value.name, DEVICE_REF_NAME_MAX);
   if (name !== undefined) out.name = name;
   if (isDeviceActionKind(value.action)) out.action = value.action;
-  const summary = oneLine(value.summary, DEVICE_REF_SUMMARY_MAX);
+  const summary = relayedLine(value.summary, DEVICE_REF_SUMMARY_MAX);
   if (summary !== undefined) out.summary = summary;
   return out;
 }
@@ -1428,7 +1425,7 @@ const DEVICE_REF_NAME_MAX = 120;
 const DEVICE_REF_SUMMARY_MAX = 200;
 
 /** A short one-line text a provider relayed, or undefined (control characters or line breaks: refused). */
-function oneLine(value: unknown, max: number): string | undefined {
+export function relayedLine(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
   if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(value)) return undefined;
   const text = value.trim();

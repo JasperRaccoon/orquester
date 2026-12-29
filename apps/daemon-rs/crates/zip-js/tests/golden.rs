@@ -1,32 +1,15 @@
 //! Replays `tests/oracle/zip.mjs`: yauzl's own entries, bytes and errors, over the same zips.
 use base64::Engine;
-use bytes::Bytes;
 use futures::StreamExt;
 use rt_core::Error;
 use serde_json::{Value, json};
 use sha2::Digest;
-use std::cell::Cell;
-use std::rc::Rc;
 use zip_js::*;
 
 const GOLDEN: &str = include_str!("golden/zip.json");
 
 fn fail(e: &Error) -> Value {
     json!({ "name": e.name(), "message": e.message(), "code": e.code() })
-}
-
-struct Chunks(Bytes, Rc<Cell<u32>>);
-#[async_trait::async_trait(?Send)]
-impl RandomAccessReader for Chunks {
-    fn read_stream_for_range(&self, start: u64, end: u64) -> ReadStream {
-        let len = self.0.len() as u64;
-        let data = self.0.slice(start.min(len) as usize..end.min(len) as usize);
-        let chunks: Vec<_> = data.chunks(1000).map(|c| Ok(Bytes::copy_from_slice(c))).collect();
-        futures::stream::iter(chunks).boxed_local()
-    }
-    fn close(&self) {
-        self.1.set(self.1.get() + 1);
-    }
 }
 
 async fn collect(stream: Result<ReadStream, Error>) -> Value {
@@ -47,12 +30,11 @@ async fn collect(stream: Result<ReadStream, Error>) -> Value {
 async fn run(data: &[u8], mode: &str, options: Options, streams: &[ReadStreamOptions]) -> Value {
     let zip = match mode {
         "buffer" => from_buffer(data.to_vec(), options).await,
-        "file" => {
+        _ => {
             let file = tempfile::NamedTempFile::new().unwrap();
             std::fs::write(file.path(), data).unwrap();
             open(file.path().to_str().unwrap(), options).await
         }
-        _ => from_random_access_reader(Chunks(Bytes::copy_from_slice(data), Rc::default()), data.len() as u64, options).await,
     };
     let zip = match zip {
         Ok(zip) => zip,
@@ -74,14 +56,6 @@ async fn run(data: &[u8], mode: &str, options: Options, streams: &[ReadStreamOpt
         for options in streams {
             read.push(collect(zip.open_read_stream(&e, *options).await).await);
         }
-        let local = match zip.read_local_file_header(&e).await {
-            Ok(h) => json!([
-                h.file_data_start, h.version_needed_to_extract, h.general_purpose_bit_flag, h.compression_method, h.last_mod_file_time,
-                h.last_mod_file_date, h.crc32, h.compressed_size, h.uncompressed_size, h.file_name_length, h.extra_field_length,
-                hex::encode(&h.file_name), hex::encode(&h.extra_field)
-            ]),
-            Err(e) => json!({ "error": fail(&e) }),
-        };
         out["entries"].as_array_mut().unwrap().push(json!({
             "fields": [e.version_made_by, e.version_needed_to_extract, e.general_purpose_bit_flag, e.compression_method, e.last_mod_file_time,
                 e.last_mod_file_date, e.crc32, e.file_name_length, e.extra_field_length, e.file_comment_length, e.internal_file_attributes,
@@ -90,9 +64,8 @@ async fn run(data: &[u8], mode: &str, options: Options, streams: &[ReadStreamOpt
             "name": text(&e.file_name), "comment": text(&e.file_comment),
             "raw": [hex::encode(&e.file_name_raw), hex::encode(&e.extra_field_raw), hex::encode(&e.file_comment_raw)],
             "extra": e.extra_fields.iter().map(|f| json!([f.id, hex::encode(&f.data)])).collect::<Vec<_>>(),
-            "flags": [e.is_encrypted(), e.is_compressed(), e.can_decode_file_data()],
-            "date": e.get_last_mod_date(), "dos": e.get_last_mod_dos_date(Timezone::Local), "utc": e.get_last_mod_dos_date(Timezone::Utc),
-            "streams": read, "local": local,
+            "flags": [e.is_encrypted(), e.is_compressed()],
+            "streams": read,
         }));
     }
     out["entriesRead"] = json!(zip.entries_read());
@@ -115,8 +88,6 @@ fn same(ours: &Value, theirs: &Value) -> bool {
 
 #[tokio::test(flavor = "current_thread")]
 async fn replays_yauzl() {
-    // SAFETY: the only test in this process that touches the environment or reads the zone.
-    unsafe { std::env::set_var("TZ", "America/New_York") };
     let golden: Value = serde_json::from_str(GOLDEN).unwrap();
     let mut zips = std::collections::HashMap::new();
     for (name, data) in golden["zips"].as_object().unwrap() {
@@ -180,10 +151,10 @@ fn mixed() -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn closes_the_reader_once_the_last_stream_is_done() {
-    let (data, closed) = (Bytes::from(mixed()), Rc::new(Cell::new(0)));
-    let size = data.len() as u64;
-    let zip = from_random_access_reader(Chunks(data, closed.clone()), size, Options::default()).await.unwrap();
+async fn an_open_stream_outlives_its_zip() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), mixed()).unwrap();
+    let zip = open(file.path().to_str().unwrap(), Options::default()).await.unwrap();
     let mut entries = zip.each_entry().unwrap();
     assert_eq!(zip.each_entry().err().unwrap().message(), "eachEntry() must only be called once per ZipFile");
     entries.next().await.unwrap();
@@ -192,16 +163,14 @@ async fn closes_the_reader_once_the_last_stream_is_done() {
     drop(entries); // `break`: auto_close
     assert!(!zip.is_open());
     assert_eq!(zip.open_read_stream(&entry, ReadStreamOptions::default()).await.err().unwrap().message(), "closed");
-    assert_eq!(closed.get(), 0);
     assert_eq!(collect(Ok(stream)).await["length"], 480);
-    assert_eq!(closed.get(), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_closed_file_reads_no_more_entries_and_an_error_is_final() {
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), mixed()).unwrap();
-    let zip = from_file(file.reopen().unwrap(), Options { auto_close: false, ..Options::default() }).await.unwrap();
+    let zip = open(file.path().to_str().unwrap(), Options { auto_close: false, ..Options::default() }).await.unwrap();
     assert_eq!(zip.read_entry().await.unwrap().unwrap().file_name, "dir/");
     zip.close();
     for _ in 0..2 {

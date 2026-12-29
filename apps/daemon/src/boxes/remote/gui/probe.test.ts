@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
   browserFontChoices,
-  chromeArch,
+  chromeSupports,
   desktopInstallPlan,
   evaluateBoxDesktop,
   guiProbeScript,
@@ -15,10 +18,7 @@ import {
 } from "./probe.ts";
 
 // What the probe printed on a fresh Hetzner Ubuntu 24.04 box with the desktop packages installed (trimmed).
-const INSTALLED = `os-id=ubuntu
-os-like=debian
-os-version=24.04
-machine=x86_64
+const INSTALLED = `machine=x86_64
 uid=0
 sudo=0
 pm=apt-get
@@ -54,10 +54,7 @@ chrome-version=Google Chrome 156.0.8078.47
 `;
 
 // The same box before anything was installed (Ubuntu's cloud image has tmux and dbus).
-const FRESH = `os-id=ubuntu
-os-like=debian
-os-version=24.04
-machine=aarch64
+const FRESH = `machine=aarch64
 uid=1000
 sudo=1
 pm=apt-get
@@ -85,9 +82,6 @@ function facts(text: string, overrides: Partial<BoxGuiFacts> = {}): BoxGuiFacts 
 
 test("parses the probe's key=value lines and ffmpeg sections", () => {
   const parsed = parseGuiProbe(INSTALLED);
-  assert.equal(parsed.osId, "ubuntu");
-  assert.deepEqual(parsed.osLike, ["debian"]);
-  assert.equal(parsed.osVersion, "24.04");
   assert.equal(parsed.machine, "x86_64");
   assert.equal(parsed.uid, 0);
   assert.equal(parsed.packageCommand, "apt-get");
@@ -168,15 +162,54 @@ test("voxl's missing runtime libraries join the optional packages; an older prob
   assert.deepEqual(desktopInstallPlan(facts(INSTALLED), [], "apt").missing, []);
 });
 
+test("the probe names the optional packages the box's lists lack or that are installed already; the plan leaves them out", async (t) => {
+  const bin = await mkdtemp(join(tmpdir(), "orq-gui-probe-"));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const stub = (name: string, text: string) => writeFile(join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  await stub("apt-get", "exit 1");
+  await stub("sudo", "exit 1");
+  await stub("ffmpeg", "exit 0");
+  await stub("dpkg-query", 'for p in "$@"; do :; done; if [ "$p" = xterm ]; then echo installed; else exit 1; fi');
+  await stub("apt-cache", 'shift; for p in "$@"; do case " $LISTED " in *" $p "*) echo "  $p | 1.0 | http://archive.ubuntu.com/ubuntu jammy/universe amd64 Packages" ;; esac; done');
+  const optional = (listed: string): string[] => {
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, LISTED: listed };
+    const probed = parseGuiProbe(execFileSync("/bin/sh", ["-c", guiProbeScript({ desktop: true, browser: false })], { env, encoding: "utf8" }));
+    const box = { ...probed, tools: { ...probed.tools, xterm: null }, fonts: true, libraries: { "libx264.so.164": false, "libyuv.so.0": false } };
+    return desktopInstallPlan(box, ["openbox", "pulseaudio"], "apt").missing;
+  };
+  assert.deepEqual(optional("openbox pulseaudio libyuv0"), ["openbox", "pulseaudio", "libyuv0"]);
+  assert.deepEqual(optional("pulseaudio"), ["openbox", "pulseaudio", "libx264-164", "libyuv0"], "incomplete lists prove nothing");
+});
+
+test("dnf's lists count only when they offer openbox: an installed one is listed without them", async (t) => {
+  const bin = await mkdtemp(join(tmpdir(), "orq-gui-probe-"));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const stub = (name: string, text: string) => writeFile(join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  await stub("sudo", 'shift; exec "$@"');
+  await stub("ffmpeg", "exit 0");
+  await stub("rpm", "exit 1");
+  // Without --showduplicates dnf leaves out the installed version.
+  await stub("dnf", `printf 'Installed Packages\\nopenbox.x86_64 3.6.1-26.fc41 @fedora\\n'; case " $* " in *" --showduplicates "*) printf "$OFFERED" ;; esac`);
+  // This machine may have apt-get too.
+  const script = guiProbeScript({ desktop: true, browser: false }).replace("in apt-get dnf", "in dnf");
+  const uninstallable = (offered: string) => {
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, OFFERED: offered };
+    return parseGuiProbe(execFileSync("/bin/sh", ["-c", script], { env, encoding: "utf8" })).uninstallable;
+  };
+  assert.deepEqual(uninstallable(""), []);
+  const offered = uninstallable("Available Packages\\nopenbox.x86_64 3.6.1-26.fc41 fedora\\nxterm.x86_64 390-1.fc41 fedora\\n");
+  assert.ok(offered.includes("pulseaudio") && !offered.includes("xterm"), offered.join(" "));
+});
+
 test("package managers and Chrome architectures", () => {
   assert.equal(packageManagerOf({ packageCommand: "apt-get" }), "apt");
   assert.equal(packageManagerOf({ packageCommand: "dnf" }), "dnf");
   assert.equal(packageManagerOf({ packageCommand: "yum" }), "yum");
   assert.equal(packageManagerOf({ packageCommand: "apk" }), null);
   assert.equal(packageManagerOf({ packageCommand: null }), null);
-  assert.equal(chromeArch("x86_64"), "amd64");
-  assert.equal(chromeArch("aarch64"), "arm64");
-  assert.equal(chromeArch("armv7l"), null);
+  assert.equal(chromeSupports("x86_64"), true);
+  assert.equal(chromeSupports("aarch64"), true);
+  assert.equal(chromeSupports("armv7l"), false);
 });
 
 test("every probe variant is valid POSIX sh", () => {
@@ -190,7 +223,7 @@ test("every probe variant is valid POSIX sh", () => {
 });
 
 test("the browser probe reads the CJK and emoji fonts; only missing ones are installed, per package manager", () => {
-  const facts = parseGuiProbe("os-id=ubuntu\nuid=0\npm=apt-get\ncjk-fonts=0\nemoji-font=1\n");
+  const facts = parseGuiProbe("uid=0\npm=apt-get\ncjk-fonts=0\nemoji-font=1\n");
   assert.equal(facts.cjkFonts, false);
   assert.equal(facts.emojiFont, true);
   assert.deepEqual(browserFontChoices(facts, "apt"), [["fonts-noto-cjk"]]);

@@ -1,10 +1,8 @@
 //! `path.win32`: Windows paths, computed anywhere.
-use super::{IsSep, Parsed, base_in, cwd, dir_end, ext_in, format_with, name_in, normalize_string, parse_name, units};
+use super::{IsSep, base_in, cwd, dir_end, normalize_string, units};
 
 /// `path.win32.sep`.
 pub const SEP: char = '\\';
-/// `path.win32.delimiter`.
-pub const DELIMITER: char = ';';
 
 const RESERVED: [&str; 28] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4",
@@ -266,24 +264,6 @@ pub fn relative(from: &str, to: &str) -> String {
     }
     text(to_start, to_end)
 }
-/// `path.win32.toNamespacedPath(p)`: `C:\x` as `\\?\C:\x`.
-pub fn to_namespaced_path(path: &str) -> String {
-    if path.is_empty() {
-        return String::new();
-    }
-    let resolved = resolve(&[path]);
-    if units(&resolved) <= 2 {
-        return path.to_owned();
-    }
-    if let Some(rest) = resolved.strip_prefix("\\\\") {
-        if !rest.starts_with(['?', '.']) {
-            return format!("\\\\?\\UNC\\{rest}");
-        }
-    } else if has_drive(&resolved) && resolved[2..].starts_with('\\') {
-        return format!("\\\\?\\{resolved}");
-    }
-    resolved
-}
 /// `path.win32.dirname(p)`.
 pub fn dirname(path: &str) -> String {
     if units(path) < 2 {
@@ -313,31 +293,4 @@ pub fn basename(path: &str) -> String {
 /// `path.win32.basename(p, suffix)`.
 pub fn basename_ext(path: &str, suffix: &str) -> String {
     base_in(path, if has_drive(path) { 2 } else { 0 }, suffix, SEPS)
-}
-/// `path.win32.extname(p)`.
-pub fn extname(path: &str) -> String {
-    ext_in(path, if has_drive(path) { 2 } else { 0 }, SEPS)
-}
-/// `path.win32.parse(p)`.
-pub fn parse(path: &str) -> Parsed {
-    let mut out = Parsed::default();
-    let mut root_end = 0;
-    if is_sep_at(path, 0) {
-        root_end = match unc(path) {
-            Some((_, _, end)) if end == path.len() => end,
-            Some((_, _, end)) => end + 1,
-            None => 1,
-        };
-    } else if has_drive(path) {
-        root_end = if is_sep_at(path, 2) { 3 } else { 2 };
-    }
-    out.root = path[..root_end].to_owned();
-    let n = name_in(path, root_end, root_end, SEPS);
-    parse_name(path, &n, &mut out);
-    out.dir = if n.start > 0 && n.start != root_end { path[..n.start - 1].to_owned() } else { out.root.clone() };
-    out
-}
-/// `path.win32.format(parsed)`.
-pub fn format(parsed: &Parsed) -> String {
-    format_with('\\', parsed)
 }

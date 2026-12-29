@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/types.ts
 //!
-//! Automated workflows: the wire contracts (docs/superpowers/specs/2026-09-28-automated-workflows-design.md).
+//! Automated workflows: the wire contracts.
 //!
 //! The on-disk definition shapes are schemas in `@orquester/config`; this module re-exports their types and adds everything
 //! that crosses the wire: the run model, events, REST bodies, limits and error codes. Types and constants only.
@@ -14,14 +14,13 @@
 //! - The write bodies ([`WorkflowPatchOp`], [`WorkflowPatchNodeInput`], [`CreateWorkflowRequest`], [`ReplaceWorkflowRequest`],
 //!   [`PatchWorkflowRequest`], …) are what a CLIENT sends. The daemon answers a bad one with a message naming the odd field,
 //!   so its handlers read the body as a `Value`, never through these types.
-use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
 use rt::json::{Map as JsonMap, Value};
 use rt::{Regex, re, string_enum};
-use rt::serde_ext::{AsRead, lenient, lenient_vec};
+use rt::serde_ext::{AsRead, lenient, lenient_map_opt, lenient_vec};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -38,11 +37,6 @@ use super::guide::WorkflowGuideSection;
 
 type Map = JsonMap<String, Value>;
 
-/// `lenient` for a map: entries of the wrong shape are dropped, anything that is no object is absent.
-fn lenient_map_opt<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<IndexMap<String, T>>, D::Error> {
-    let Value::Object(entries) = Value::deserialize(from)? else { return Ok(None) };
-    Ok(Some(entries.into_iter().filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?))).collect()))
-}
 /// [`lenient_map_opt`] for a required map.
 fn lenient_map<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<IndexMap<String, T>, D::Error> {
     Ok(lenient_map_opt(from)?.unwrap_or_default())
@@ -173,29 +167,28 @@ pub struct WorkflowLimits {
     pub max_agent_hops: usize,
     pub runs_per_workflow: usize,
     pub run_retention_days: i64,
-    pub missed_run_grace_minutes: i64,
     /// A run summary's inline output preview; the whole output is `…/nodes/:nodeId/output`.
     pub inline_output_preview_bytes: usize,
     /// Agent handoff: previous agent's last messages / git status.
     pub handoff_messages_bytes: usize,
     pub handoff_git_status_bytes: usize,
     pub workflow_tab_retention_days: i64,
-    // Typed inputs, outcomes, gates and loops (spec 2026-11-10). Enforced by `validate_workflow` / the daemon.
-    /// Manual-trigger `inputs` (§4.1).
+    // Typed inputs, outcomes, gates and loops. Enforced by `validate_workflow` / the daemon.
+    /// Manual-trigger `inputs`.
     pub max_inputs: usize,
     /// An enum input's or output's `values`.
     pub enum_values: WorkflowLimitRange<usize>,
     /// An input's `description`, in characters.
     pub input_description_chars: usize,
-    /// An agent block's `outcomes` (§5.1).
+    /// An agent block's `outcomes`.
     pub outcomes: WorkflowLimitRange<usize>,
-    /// An agent block's `outputs` (§5.1).
+    /// An agent block's `outputs`.
     pub max_outputs: usize,
-    /// `report_step_result`'s `summary`, in characters (§5.2).
+    /// `report_step_result`'s `summary`, in characters.
     pub report_summary_chars: usize,
     /// `report_step_result`'s `outputs`, as UTF-8 JSON bytes (after coercion).
     pub report_outputs_bytes: usize,
-    /// A gate's `choices` (§6.1).
+    /// A gate's `choices`.
     pub gate_choices: WorkflowLimitRange<usize>,
     /// An outcome's or a gate choice's `label`, in characters (prompts clip an older, longer one).
     pub label_chars: usize,
@@ -207,9 +200,9 @@ pub struct WorkflowLimits {
     pub gate_agent_phase_default_minutes: i64,
     /// The person phase's longest length (also `timeout.minutes`' maximum): the existing maximum wait.
     pub gate_person_phase_max_minutes: i64,
-    /// A loop edge's `maxLoops` (§7.1).
+    /// A loop edge's `maxLoops`.
     pub loops: WorkflowLimitRange<i64>,
-    /// What a new loop edge drawn in the editor gets (§7.4).
+    /// What a new loop edge drawn in the editor gets.
     pub default_loop: WorkflowDefaultLoop,
 }
 
@@ -238,7 +231,6 @@ pub const WORKFLOW_LIMITS: WorkflowLimits = WorkflowLimits {
     max_agent_hops: 12,
     runs_per_workflow: 100,
     run_retention_days: 30,
-    missed_run_grace_minutes: 15,
     inline_output_preview_bytes: 64 * 1024,
     handoff_messages_bytes: 32 * 1024,
     handoff_git_status_bytes: 8 * 1024,
@@ -307,7 +299,7 @@ pub fn is_trigger_type(r#type: WorkflowNodeType) -> bool {
     matches!(r#type, WorkflowNodeType::TriggerManual | WorkflowNodeType::TriggerSchedule | WorkflowNodeType::TriggerGit)
 }
 
-// Sessions a workflow starts (§5.10)
+// Sessions a workflow starts
 
 /// Rides `CreateSessionRequest.owner` / `SessionSummary.owner`. TS's `kind: "workflow"` is the tag of the `SessionOwner` enum.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -321,7 +313,7 @@ pub struct WorkflowSessionOwner {
     pub node_id: String,
 }
 
-// Validation (§7.2)
+// Validation
 
 string_enum! {
     /// How bad a problem is: an enabled workflow has no `error`.
@@ -355,7 +347,7 @@ impl WorkflowProblem {
     }
 }
 
-// Triggers (§6)
+// Triggers
 
 string_enum! {
     /// What started a run.
@@ -557,12 +549,12 @@ pub struct WorkflowTriggerSummary {
     pub last_poll_at: Option<Option<String>>,
     #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub last_error: Option<Option<String>>,
-    /// A manual trigger's declared inputs (§4.1, §8: `get_workflow` / `list_workflows`).
+    /// A manual trigger's declared inputs (`get_workflow` / `list_workflows`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<WorkflowInputDecl>>,
 }
 
-// Runs (§3.4, §5)
+// Runs
 
 string_enum! {
     /// Where a run is.
@@ -628,11 +620,11 @@ string_enum! {
         LimitExceeded = "limit_exceeded",
         #[default]
         Internal = "internal",
-        /// An agent block with declared outcomes/outputs settled twice (turn + one reminder) with no report (§5.3). Retryable.
+        /// An agent block with declared outcomes/outputs settled twice (turn + one reminder) with no report. Retryable.
         NoReport = "no_report",
-        /// A loop edge reached its limit and the person chose "Stop" (§7.2). Never retried.
+        /// A loop edge reached its limit and the person chose "Stop". Never retried.
         LoopLimit = "loop_limit",
-        /// A gate's person phase passed with `timeout.then: fail`, or the 7-day maximum (§6.1). Never retried.
+        /// A gate's person phase passed with `timeout.then: fail`, or the 7-day maximum. Never retried.
         GateExpired = "gate_expired",
         ..Other
     }
@@ -827,11 +819,11 @@ pub struct WorkflowBlockRun {
     /// 1-based; 0 before the first attempt.
     #[serde(default, deserialize_with = "lenient")]
     pub attempt: i64,
-    // loops (§7)
+    // loops
     /// 1-based pass number of this block in the run; absent = 1 (no loop has run it again).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pass: Option<i64>,
-    /// The feedback the loop edge carried into this pass (`{{ loop.feedback }}`, §7.2).
+    /// The feedback the loop edge carried into this pass (`{{ loop.feedback }}`).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub loop_feedback: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -844,7 +836,7 @@ pub struct WorkflowBlockRun {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub selection: Option<AccountSelectionDecision>,
     /// Set when a loop's `session: "continue"` could not continue this block's previous session and it started a new chat,
-    /// e.g. "new chat: previous session unavailable (archived)" (§7.3).
+    /// e.g. "new chat: previous session unavailable (archived)".
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub session_note: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -857,7 +849,7 @@ pub struct WorkflowBlockRun {
     // wait / wait-for-reset
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub waiting_until: Option<String>,
-    // gates (§6), also a loop-limit gate opened on a loop edge's source block (§7.2)
+    // gates, also a loop-limit gate opened on a loop edge's source block
     /// The gate this block waits on (a key of `WorkflowRun.gates`).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub gate_id: Option<String>,
@@ -876,7 +868,7 @@ pub struct WorkflowBlockRun {
     pub output: Option<Value>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub output_truncated: Option<bool>,
-    // agent blocks with declared outcomes/outputs (spec 2026-11-10 §5)
+    // agent blocks with declared outcomes/outputs
     /// The pass's latest valid `report_step_result` (replaced by a later valid call until the block settles).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub report: Option<WorkflowStepReport>,
@@ -935,7 +927,7 @@ impl WorkflowBlockRun {
     }
 }
 
-/// One earlier pass of a block (§7.2): what it ended with, kept when a loop ran the block again. The fields are
+/// One earlier pass of a block: what it ended with, kept when a loop ran the block again. The fields are
 /// [`WorkflowBlockRun`]'s, without `nodeId`, `name`, `type` and `passes`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
@@ -997,7 +989,7 @@ pub struct WorkflowBlockPass {
 }
 rt::as_read!(WorkflowBlockPass);
 
-/// A valid `report_step_result` call, as stored on the pass (§5.2).
+/// A valid `report_step_result` call, as stored on the pass.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowStepReport {
@@ -1020,34 +1012,7 @@ pub struct WorkflowStepReport {
 }
 rt::as_read!(WorkflowStepReport);
 
-/// An agent block's output (`nodes.<Name>.output`). `outcome` / `summary` / `outputs` are set when the block declared outcomes
-/// or outputs and the agent reported (§5.4).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowAgentBlockOutput {
-    #[serde(default, deserialize_with = "lenient")]
-    pub text: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub session_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub agent: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub model: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub account_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub duration_ms: i64,
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub hops: Vec<AgentHop>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub outputs: Option<Map>,
-}
-
-// Gates (spec 2026-11-10 §6)
+// Gates
 
 string_enum! {
     /// `WorkflowGateDecider["kind"]`.
@@ -1111,7 +1076,7 @@ pub struct WorkflowGateDecision {
 }
 rt::as_read!(WorkflowGateDecision);
 
-/// A gate block's output (`nodes.<Name>.output`, §6.2).
+/// A gate block's output (`nodes.<Name>.output`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkflowGateOutput {
@@ -1179,7 +1144,7 @@ pub struct WorkflowGateDeciderView {
 rt::as_read!(WorkflowGateDeciderView);
 
 /// One gate of a run, as the run detail, the gate list and the decision card read it. `source: "loop_limit"` is the person-only
-/// gate a loop edge opens on its source block at its limit (§7.2; choices "Allow one more loop" / "Stop").
+/// gate a loop edge opens on its source block at its limit (choices "Allow one more loop" / "Stop").
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowGateState {
@@ -1243,7 +1208,7 @@ pub struct WorkflowGateState {
     /// `gate_expired`. The gate no longer waits.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub expired: Option<bool>,
-    /// A test run's gate: answered in the editor's run view only, with no push, attention row or agent decider (§7.5).
+    /// A test run's gate: answered in the editor's run view only, with no push, attention row or agent decider.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub test: Option<bool>,
     /// Rides list rows ([`ListWorkflowGatesResponse`]); the run detail already names it.
@@ -1261,7 +1226,7 @@ pub struct WorkflowGateState {
 }
 rt::as_read!(WorkflowGateState);
 
-/// The one refusal a chat gets for a gate it is not assigned to (spec 2026-11-10 §6.3): the same whether that gate, its block or
+/// The one refusal a chat gets for a gate it is not assigned to: the same whether that gate, its block or
 /// its run exists, and never naming its decider (another chat's title).
 pub const GATE_NOT_DECIDER_MESSAGE: &str =
     "This chat is not assigned to decide this gate. Only the chat the gate asks may decide it; the person decides in Orquester.";
@@ -1276,7 +1241,7 @@ pub fn is_gate_waiting_for_person(gate: &WorkflowGateState) -> bool {
     is_gate_waiting(gate) && gate.phase == WorkflowGatePhase::Person
 }
 
-// Typed inputs (spec 2026-11-10 §4.2)
+// Typed inputs
 
 /// One problem with a run's input against the manual trigger's declared `inputs`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1289,7 +1254,7 @@ pub struct WorkflowInputError {
     pub message: String,
 }
 
-/// Who started a run (§6.3). A child run carries its top-level run's.
+/// Who started a run. A child run carries its top-level run's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", rename_all_fields = "camelCase")]
 pub enum WorkflowRunStartedBy {
@@ -1405,16 +1370,16 @@ pub struct WorkflowRunSummary {
     pub parent_run_id: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub retry_of: Option<String>,
-    /// Gates of this run (and of its child runs) waiting on a decision (§6.4 badges). Absent = 0.
+    /// Gates of this run (and of its child runs) waiting on a decision (badges). Absent = 0.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pending_gates: Option<i64>,
     /// Of those, the ones waiting for the person (attention rows, warn dot). Absent = 0.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pending_person_gates: Option<i64>,
-    /// Every active block waits on a gate, a timer or a parked child run (§6.2).
+    /// Every active block waits on a gate, a timer or a parked child run.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub parked: Option<bool>,
-    /// Why a skipped or queued run did not start, in words, e.g. "previous run is waiting on gate “Deploy?”" (§6.2: never a
+    /// Why a skipped or queued run did not start, in words, e.g. "previous run is waiting on gate “Deploy?”" (never a
     /// silent skip).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub skip_detail: Option<String>,
@@ -1446,19 +1411,19 @@ pub struct WorkflowRun {
     /// `unknown`: a present `null` is `Some(Value::Null)`.
     #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub final_output: Option<Value>,
-    /// Who started the run (§6.3); absent on runs recorded by an older build.
+    /// Who started the run; absent on runs recorded by an older build.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub started_by: Option<WorkflowRunStartedBy>,
-    /// This run's gates, by gate id, opened order (§6). Decided ones stay as the record.
+    /// This run's gates, by gate id, opened order. Decided ones stay as the record.
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub gates: Option<IndexMap<String, WorkflowGateState>>,
-    /// Parked time so far, excluded from `runTimeoutMinutes` (§6.2).
+    /// Parked time so far, excluded from `runTimeoutMinutes`.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub parked_ms: Option<i64>,
     /// When the current parked stretch began; absent while not parked.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub parked_since: Option<String>,
-    /// How many times each loop edge was taken in this run, by edge id (§7.2); absent = 0.
+    /// How many times each loop edge was taken in this run, by edge id; absent = 0.
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub loop_counters: Option<IndexMap<String, i64>>,
     /// A loop edge's limit raised for this run by "Allow one more loop", by edge id (replaces `loop.maxLoops`).
@@ -1473,17 +1438,7 @@ pub struct WorkflowRun {
     pub as_read: Option<Rc<AsRead>>,
 }
 cast_as_read!(WorkflowRun);
-impl Deref for WorkflowRun {
-    type Target = WorkflowRunSummary;
-    fn deref(&self) -> &WorkflowRunSummary {
-        &self.summary
-    }
-}
-impl DerefMut for WorkflowRun {
-    fn deref_mut(&mut self) -> &mut WorkflowRunSummary {
-        &mut self.summary
-    }
-}
+rt::extends!(WorkflowRun.summary: WorkflowRunSummary);
 
 /// Queued or running.
 pub fn is_run_active(status: WorkflowRunStatus) -> bool {
@@ -1535,7 +1490,7 @@ pub struct WorkflowSummary {
     pub last_run: Option<WorkflowRunSummary>,
 }
 
-// Events on channel "workflows" (§8.1)
+// Events on channel "workflows"
 
 string_enum! {
     /// The channel's event types.
@@ -1604,7 +1559,7 @@ pub struct WorkflowSecretsChangedPayload {
     pub workflow_id: Option<String>,
 }
 
-// Secrets (§5.7)
+// Secrets
 
 string_enum! {
     /// Where a secret applies.
@@ -1627,7 +1582,7 @@ pub struct WorkflowSecretName {
     pub short: bool,
 }
 
-// Patch operations (§8.2)
+// Patch operations
 
 /// A node reference: its id, or its (unique) name.
 pub type WorkflowNodeRef = String;
@@ -1704,7 +1659,7 @@ pub enum WorkflowPatchOp {
         node: WorkflowNodeRef,
         to: String,
     },
-    /// `loop`: make it a loop edge (§7.1; `session` defaults to "continue").
+    /// `loop`: make it a loop edge (`session` defaults to "continue").
     Connect {
         source: WorkflowNodeRef,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1744,7 +1699,7 @@ pub enum WorkflowPatchOp {
         node: WorkflowNodeRef,
         output: Value,
     },
-    /// An existing connection's loop settings (§7.1): `loop` makes it a loop edge or changes its settings; null makes it an
+    /// An existing connection's loop settings: `loop` makes it a loop edge or changes its settings; null makes it an
     /// ordinary edge again. The edge keeps its id.
     SetLoop {
         edge_id: String,
@@ -1752,7 +1707,7 @@ pub enum WorkflowPatchOp {
     },
 }
 
-// REST (§8.1)
+// REST
 
 /// TS `workflowRoutes`.
 pub mod workflow_routes {
@@ -1829,13 +1784,13 @@ pub mod workflow_routes {
     pub fn profile_references(profile_id: &str) -> String {
         format!("/api/workflow-references/profiles/{}", enc(profile_id))
     }
-    /// GET: gates across projects (`ListWorkflowGatesQuery`), waiting ones by default (spec 2026-11-10 §8).
+    /// GET: gates across projects (`ListWorkflowGatesQuery`), waiting ones by default.
     pub const GATES: &str = "/api/workflow-gates";
     /// POST: decide (or escalate) one gate of a run (`DecideWorkflowGateRequest`).
     pub fn gate_decide(run_id: &str, gate_id: &str) -> String {
         format!("/api/workflow-runs/{}/gates/{}/decide", enc(run_id), enc(gate_id))
     }
-    /// POST: an in-chat agent's `report_step_result` (`ReportWorkflowStepRequest`, spec 2026-11-10 §5.2). The step is found from
+    /// POST: an in-chat agent's `report_step_result` (`ReportWorkflowStepRequest`). The step is found from
     /// the request's agent principal (the calling chat), never a body field.
     pub const STEP_REPORT: &str = "/api/workflow-step-report";
 }
@@ -1855,12 +1810,12 @@ string_enum! {
         RunNotActive = "RUN_NOT_ACTIVE",
         EngineUnavailable = "ENGINE_UNAVAILABLE",
         CallersChanged = "CALLERS_CHANGED",
-        /// The run's input does not fit the manual trigger's declared inputs; `inputErrors` lists every problem (§4.2).
+        /// The run's input does not fit the manual trigger's declared inputs; `inputErrors` lists every problem.
         InvalidInput = "INVALID_INPUT",
         GateNotFound = "GATE_NOT_FOUND",
-        /// An in-chat caller that is not the gate's assigned decider (§6.3).
+        /// An in-chat caller that is not the gate's assigned decider.
         GateNotDecider = "GATE_NOT_DECIDER",
-        /// `report_step_result` from a chat that is not the current session of a running reporting step (§5.2).
+        /// `report_step_result` from a chat that is not the current session of a running reporting step.
         NotAWorkflowStep = "NOT_A_WORKFLOW_STEP",
         /// A `report_step_result` call that does not fit the step's declared outcomes/outputs; the message lists every problem.
         InvalidReport = "INVALID_REPORT",
@@ -1996,7 +1951,7 @@ pub struct RunWorkflowRequest {
     pub input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test: Option<bool>,
-    /// Test/retry: start at this node, taking upstream outputs from pinned data or `sourceRunId`.
+    /// Test/retry: start at this node, taking upstream outputs from the `retryOf` run when set, else from pinned data or recent runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_node_id: Option<String>,
     /// Retry: re-run this run's failed blocks, reusing its succeeded outputs.
@@ -2009,7 +1964,7 @@ pub struct RunWorkflowRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub force: Option<bool>,
     /// Refuse with 409 `REVISION_CONFLICT`, before any block starts, unless the workflow is at this revision: the run then
-    /// executes exactly that definition (the MCP's `run_workflow {revision}`; unified MCP design 2026-10-15 §4.1, §7.2). Absent:
+    /// executes exactly that definition (the MCP's `run_workflow {revision}`). Absent:
     /// whatever revision is current.
     #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
@@ -2073,7 +2028,7 @@ pub struct ListWorkflowGatesResponse {
     pub gates: Vec<WorkflowGateState>,
 }
 
-/// POST /api/workflow-step-report (spec 2026-11-10 §5.2).
+/// POST /api/workflow-step-report.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReportWorkflowStepRequest {
@@ -2366,7 +2321,7 @@ pub struct WorkflowExpressionContextOutline {
     pub workflow: WorkflowExpressionWorkflowOutline,
     /// Secret names (`{{ secrets.NAME }}`); values are never shown.
     pub secrets: Vec<String>,
-    /// `{{ loop.pass }}` and the shape of `{{ loop.feedback }}` from the block's point of view (spec 2026-11-10 §7.2).
+    /// `{{ loop.pass }}` and the shape of `{{ loop.feedback }}` from the block's point of view.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub r#loop: Option<WorkflowExpressionLoopOutline>,
 }

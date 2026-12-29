@@ -3,17 +3,14 @@ use super::ClaudeSession;
 use orq_adapter_claude_2::agent_host::adapters::claude::workflow_history::{
     ReadWorkflowHistoryRunInput, WorkflowLaunchCall, read_workflow_history_run, workflow_launches_in,
 };
-use orq_adapter_claude_3::agent_host::adapters::claude::cursor::{BuildClaudeResumeCursorInput, ClaudeResumeCursor, build_claude_resume_cursor};
+use orq_adapter_claude_3::agent_host::adapters::claude::cursor::ClaudeResumeCursor;
 use orq_adapter_claude_4::agent_host::adapters::claude::config_dir::claude_config_dir;
 use orq_adapter_claude_4::agent_host::adapters::claude::fork::{ClaudeForkRequest, claude_rewind_cursor, fork_claude_at_turn};
 use orq_adapter_claude_4::agent_host::adapters::claude::goal_transcript::{LocateClaudeTranscriptInput, locate_claude_transcript};
 use orq_adapter_claude_4::agent_host::adapters::claude::history::{
-    ClaudeHistoryForkInput, ClaudeHistoryReadInput, ClaudeHistoryReader, ClaudeHistoryReaderOptions, create_claude_history_reader,
+    ClaudeHistoryReadInput, ClaudeHistoryReader, ClaudeHistoryReaderOptions, create_claude_history_reader,
 };
-use orq_adapter_claude_4::agent_host::adapters::claude::rollback::{
-    AnchorReachableInput, ClaudeHistoryMessage, PlanClaudeRollbackInput, ROLLBACK_COMPACTED, ROLLBACK_FORK_MISALIGNED, ROLLBACK_SESSION_UNAVAILABLE,
-    group_claude_history_turns, is_anchor_reachable_after_compaction, plan_claude_rollback, remap_claude_fork_turn_boundaries,
-};
+use orq_adapter_claude_4::agent_host::adapters::claude::rollback::{ClaudeHistoryMessage, ROLLBACK_SESSION_UNAVAILABLE, group_claude_history_turns};
 use orq_agent_host_boxes_1::agent_host::adapter::RollbackTarget;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ProviderThreadTurnSnapshot, ThreadSnapshot};
 use rt::{Error, Promise, Result, json, path};
@@ -31,7 +28,7 @@ pub struct ClaudeSessionRollback {
 }
 
 impl ClaudeSession {
-    /// The thread as the PROVIDER holds it (§4.1).
+    /// The thread as the PROVIDER holds it.
     ///
     /// A live session has its turns in memory. A **resumed** one does not: a resume replays nothing onto the message stream, so the in-memory turns
     /// are empty while the CLI holds the whole conversation. That case reads the native transcript out-of-band and groups it into turns, which is
@@ -43,21 +40,11 @@ impl ClaudeSession {
         rt::spawn(async move { ThreadSnapshot { thread_id: this.thread_id.clone(), turns: this.read_turns().await } })
     }
 
-    /// Compute the fork for a rollback of `num_turns` and answer the cursor the restarted session must use. Fails with the §4.5 refusal when the
-    /// boundary cannot be established: refuse rather than guess.
-    ///
-    /// With a `target` the cut is resolved from its turn ID and `num_turns` is only compared against it; without one (a caller that predates
-    /// `RollbackTarget`) the count decides.
-    pub fn plan_rollback(self: &Rc<Self>, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<ClaudeSessionRollback>> {
+    /// Compute the fork for a rewind to before `target`'s first removed turn and answer the cursor the restarted session must use. Fails with the
+    /// refusal when the boundary cannot be established: refuse rather than guess.
+    pub fn plan_rollback(self: &Rc<Self>, num_turns: i64, target: RollbackTarget) -> Promise<Result<ClaudeSessionRollback>> {
         let this = self.clone();
-        rt::spawn(async move {
-            let session_id = this.resume_session_id.borrow().clone();
-            let session_id = session_id.ok_or_else(|| Error::new(ROLLBACK_SESSION_UNAVAILABLE))?;
-            match target {
-                Some(target) => this.plan_rollback_by_id(session_id, num_turns, target).await,
-                None => this.plan_rollback_by_count(session_id, num_turns).await,
-            }
-        })
+        rt::spawn(async move { this.plan_rewind(num_turns, target).await })
     }
 
     /// Seed a restarted session with the turns a rollback kept.
@@ -126,60 +113,17 @@ impl ClaudeSession {
         }
     }
 
-    async fn plan_rollback_by_count(&self, session_id: String, num_turns: i64) -> Result<ClaudeSessionRollback> {
-        let boundaries = self.normalizer.turn_start_message_ids.borrow().clone();
-        // Rolling back EVERY turn short-circuits to a fresh session rather than a fork (§4.5).
-        if !boundaries.is_empty() && boundaries.iter().all(Option::is_some) && num_turns >= boundaries.len() as i64 {
-            return Ok(ClaudeSessionRollback { cursor: None, retained_turns: Vec::new() });
-        }
-
-        let history = self.history_reader();
-        let messages = history.read_messages(self.history_read(&session_id)).await?;
-        let plan = plan_claude_rollback(PlanClaudeRollbackInput { messages: &messages, boundaries: &boundaries, num_turns })?;
-        // Cut by the plan's OWN retained count, not by `turns.len() - num_turns`: `begin_turn` pushes a boundary while only `complete_turn` pushes a
-        // turn, so during a live turn there is one boundary more than there are turns and the two disagreed by one: the restarted session was
-        // seeded with one turn fewer than its cursor claimed, and every later rewind then targeted the wrong boundary.
-        let retained_turns: Vec<_> = self.normalizer.turns.borrow().iter().take(plan.retained_count).cloned().collect();
-
-        let Some(rollback_at) = plan.rollback_at else { return Ok(ClaudeSessionRollback { cursor: None, retained_turns }) };
-
-        // A compaction between the anchor and now makes the anchor unreachable. Checked BEFORE the fork, so a doomed rewind says why instead of
-        // creating an orphan fork session on disk and then failing the deep-equal scan with a misleading "did not preserve the retained turn
-        // boundaries" (§4.5 "or a compaction in between", fixtures README obs. 17).
-        let preserved_uuids = self.normalizer.preserved_message_uuids();
-        let anchor =
-            AnchorReachableInput { anchor_uuid: &rollback_at, preserved_uuids: preserved_uuids.as_deref(), messages: Some(&messages) };
-        if !is_anchor_reachable_after_compaction(anchor) {
-            return Err(Error::new(ROLLBACK_COMPACTED));
-        }
-
-        let cwd = Some(self.options.cwd.clone());
-        let fork = history.fork(ClaudeHistoryForkInput { session_id, up_to_message_id: rollback_at, cwd }).await?;
-        let fork_messages = history.read_messages(self.history_read(&fork.session_id)).await?;
-        let remapped = plan
-            .first_removed
-            .and_then(|first_removed| remap_claude_fork_turn_boundaries(&messages, &fork_messages, first_removed, &plan.retained_boundaries))
-            .ok_or_else(|| Error::new(ROLLBACK_FORK_MISALIGNED))?;
-
-        let cursor = build_claude_resume_cursor(BuildClaudeResumeCursorInput {
-            thread_id: &self.thread_id,
-            session_id: &fork.session_id,
-            resume_session_at: None,
-            turn_start_message_ids: &remapped,
-            turn_boundaries: None,
-        });
-        Ok(ClaudeSessionRollback { cursor: Some(cursor), retained_turns })
-    }
-
-    /// The id path (§5.5, `RollbackTarget`). The host's `num_turns` is counted over its own fold, and that is not the list this session's boundaries
+    /// The host's `num_turns` is counted over its own fold, and that is not the list this session's boundaries
     /// count: a transcript resumed from the CLI has history turns no cursor recorded, and a compaction writes rows shaped like turn starts that the
-    /// host never counted. A count-based cut then lands on the wrong turn WITHOUT refusing, so the id decides and a disagreeing count is only
+    /// host never counted. A count-based cut would land on the wrong turn WITHOUT refusing, so the id decides and a disagreeing count is only
     /// logged.
     ///
     /// The ids are the fold's turn ids, which for Claude are transcript uuids (a live turn's is the user message's uuid `send_turn` stamps, a
     /// history turn's is its human row's uuid) until a fork rewrites them; the recorded pairs (`ClaudeNormalizer::turn_boundaries`) are what still
     /// resolve them then, and every fork re-pairs the turns it keeps (`remap_claude_fork_turn_boundaries`).
-    async fn plan_rollback_by_id(&self, session_id: String, num_turns: i64, target: RollbackTarget) -> Result<ClaudeSessionRollback> {
+    async fn plan_rewind(&self, num_turns: i64, target: RollbackTarget) -> Result<ClaudeSessionRollback> {
+        let session_id = self.resume_session_id.borrow().clone();
+        let session_id = session_id.ok_or_else(|| Error::new(ROLLBACK_SESSION_UNAVAILABLE))?;
         let request = ClaudeForkRequest {
             session_id,
             cwd: self.options.cwd.clone(),
@@ -206,7 +150,7 @@ impl ClaudeSession {
         })
     }
 
-    /// The native-history reader, under this thread's own config dir (§4.5).
+    /// The native-history reader, under this thread's own config dir.
     fn history_reader(&self) -> Rc<dyn ClaudeHistoryReader> {
         let deps = &self.options.deps;
         create_claude_history_reader(ClaudeHistoryReaderOptions {

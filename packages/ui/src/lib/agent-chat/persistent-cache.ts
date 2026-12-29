@@ -68,6 +68,8 @@ import {
 import type { AgentChatHistoryState, AgentChatThreadSlice } from "./contracts";
 import { historyBoundsFromSnapshot } from "./history.logic";
 import { omittedAgentIdsOf, type AgentChatReducerState } from "./reducer.logic";
+import { isRecord } from "../json-record";
+import { randomId } from "../random-id";
 
 // ---------------------------------------------------------------------------
 // Bounds and cadence
@@ -316,17 +318,11 @@ function indexedDbThreadCacheBackend(): ThreadCacheBackend | null {
 
 /** A validated saved thread. */
 export interface PersistedThread {
-  scope: string;
-  sessionId: string;
   seq: number;
   hostInstanceId: string;
-  savedAt: number;
   /** Exactly what a `snapshot` frame carries. */
   snapshot: ThreadSnapshotPayload;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isSequence = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -441,11 +437,8 @@ function parsePersistedThread(
   // A whole record that names omitted rows is not one this format writes.
   if ((meta.v === THREAD_CACHE_PARTIAL_VERSION) !== (snapshot.omittedAgentIds !== undefined)) return null;
   return {
-    scope,
-    sessionId,
     seq: meta.seq,
     hostInstanceId: meta.hostInstanceId,
-    savedAt: meta.savedAt,
     snapshot
   };
 }
@@ -474,7 +467,7 @@ function boundsOfWindow(
 }
 
 /**
- * The snapshot of a store's state as it would be saved: the fold's own §6.3
+ * The snapshot of a store's state as it would be saved: the fold's own
  * read shape (`toThreadSnapshot`) plus the window's bounds. `null` for a
  * state there is nothing to keep of — headless, deleted, or never folded.
  */
@@ -508,13 +501,13 @@ function persistableSnapshotOf(state: PersistableThreadState): ThreadSnapshotPay
  * is valid only while that generation still stands — so a clear holds even
  * when its deletes never ran (a stuck database, a page closed right after the
  * sign-out), and a write decided before it, in this tab or another, is
- * refused at the moment it would land.
+ * refused at the moment it would land. A missing token is minted before
+ * anything is written under it, so removing one is a clear too: that is how a
+ * clear is recorded when the storage is full.
  */
 const CLEARED_KEY_PREFIX = "orquester:agent-chat-device-cache-cleared:";
 const CLEARED_ALL_KEY = `${CLEARED_KEY_PREFIX}*`;
 const CLEARED_TOKEN = /^[A-Za-z0-9-]{1,64}$/;
-/** The generation of a scope nothing ever cleared. */
-const NEVER_CLEARED = "0";
 
 function durableStorage(): Storage | null {
   try {
@@ -525,19 +518,13 @@ function durableStorage(): Storage | null {
   }
 }
 
-function mintToken(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  return cryptoRef?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-}
-
-/** One marker, validated; a corrupt one is replaced by a fresh clear. `null`: unreadable storage. */
+/** One marker, validated; a missing or corrupt one is replaced by a fresh clear. `null`: storage that keeps none. */
 function readMarker(storage: Storage, key: string): string | null {
   try {
     const raw = storage.getItem(key);
-    if (raw === null) return NEVER_CLEARED;
-    if (CLEARED_TOKEN.test(raw)) return raw;
+    if (raw !== null && CLEARED_TOKEN.test(raw)) return raw;
     // Doubt about a clear is a clear: whatever was written under it is invalid.
-    const token = mintToken();
+    const token = randomId();
     storage.setItem(key, token);
     return token;
   } catch {
@@ -559,10 +546,17 @@ function clearGenerationOf(scope: string): string | null {
 }
 
 function markCleared(scope: string | undefined): void {
+  const storage = durableStorage();
+  const key = scope === undefined ? CLEARED_ALL_KEY : `${CLEARED_KEY_PREFIX}${scope}`;
   try {
-    durableStorage()?.setItem(scope === undefined ? CLEARED_ALL_KEY : `${CLEARED_KEY_PREFIX}${scope}`, mintToken());
+    storage?.setItem(key, randomId());
   } catch {
-    /* storage refused the write: every later read fails `clearGenerationOf` the same way */
+    try {
+      // A full storage still removes: the next reader mints another token.
+      storage?.removeItem(key);
+    } catch {
+      /* unusable storage: `clearGenerationOf` answers `null`, so nothing saved is read */
+    }
   }
 }
 
@@ -600,9 +594,6 @@ function warnOnce(error: unknown): void {
  * since: further opens do not wait on the device at all.
  */
 let storageUnresponsive = false;
-
-/** Epoch ms; replaceable in tests through `mock.timers`' `Date`. */
-const now = (): number => Date.now();
 
 /** The stored meta of `key`, validated, as it stands now. */
 async function currentMeta(backend: ThreadCacheBackend, key: string): Promise<ThreadCacheMeta | null> {
@@ -648,7 +639,7 @@ async function loadPersistedThread(
   void enqueue(async () => {
     const current = await currentMeta(backend, key);
     if (current === null || current.savedAt !== meta!.savedAt || !writtenUnderCurrentGeneration(current)) return;
-    await backend.write({ put: [{ meta: { ...current, usedAt: now() } }] });
+    await backend.write({ put: [{ meta: { ...current, usedAt: Date.now() } }] });
   });
   return record;
 }
@@ -669,7 +660,7 @@ function saveSerializedThread(
   const first = !waitingWrites.has(key);
   waitingWrites.set(key, async () => {
     if (clearGenerationOf(input.scope) !== generation) return;
-    const stamp = now();
+    const stamp = Date.now();
     const v = input.partial ? THREAD_CACHE_PARTIAL_VERSION : THREAD_CACHE_VERSION;
     const meta: ThreadCacheMeta = {
       key,
@@ -964,7 +955,7 @@ export function linkThreadCache(
     }
     const snapshot = persistableSnapshotOf(state)!;
     const json = JSON.stringify(snapshot);
-    lastWriteAt = now();
+    lastWriteAt = Date.now();
     if (json.length > THREAD_CACHE_MAX_ENTRY_CHARS) {
       saved = null;
       void dropPersistedThread(scope, sessionId);
@@ -982,7 +973,7 @@ export function linkThreadCache(
     const delay =
       lastWriteAt === null
         ? THREAD_CACHE_FIRST_SAVE_DELAY_MS
-        : Math.max(THREAD_CACHE_FIRST_SAVE_DELAY_MS, lastWriteAt + THREAD_CACHE_SAVE_INTERVAL_MS - now());
+        : Math.max(THREAD_CACHE_FIRST_SAVE_DELAY_MS, lastWriteAt + THREAD_CACHE_SAVE_INTERVAL_MS - Date.now());
     timer = setTimeout(() => {
       timer = null;
       // Serializing a big thread is the one long task here: out of the way

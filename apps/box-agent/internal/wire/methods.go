@@ -158,6 +158,8 @@ type FsDirEntry struct {
 	Kind    string  `json:"kind"`
 	Size    int64   `json:"size"`
 	MtimeMs float64 `json:"mtimeMs"`
+	// The agent could not stat it: Size and MtimeMs are 0 and say nothing.
+	Closed bool `json:"closed,omitempty"`
 }
 
 type ListeningPort struct {
@@ -202,8 +204,9 @@ type MkdirParams struct {
 }
 
 type RenameParams struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	NoReplace *bool  `json:"noReplace,omitempty"`
 }
 
 type RmParams struct {

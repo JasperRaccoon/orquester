@@ -1,10 +1,10 @@
 /**
- * Which Codex account GPT Image uses, and its login (design
- * `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §5).
+ * Which Codex account GPT Image
+ * uses, and its login.
  *
  * - **Eligible:** a Codex account that is not `needsReauth` and whose plan is not Free. The plan comes
  *   from the access token's claims (`parseCodexPlan`), else the account record; unknown counts as
- *   eligible (the upstream refusal then says so, §11).
+ *   eligible (the upstream refusal then says so).
  * - **`auto`:** the eligible accounts in Settings order; the caller fails over once on an exhausted
  *   limit. **A pinned account** is the only candidate and never fails over.
  * - **The login** is read through `AgentAccountsService.codexLogin` and renewed only through
@@ -70,7 +70,7 @@ export function accountInfo(account: CodexAccountView): GptImageAccountInfo {
 }
 
 /**
- * The accounts one call may use, in order, and whether the setting pinned one. Throws the §11
+ * The accounts one call may use, in order, and whether the setting pinned one. Throws the
  * refusal when none can: a pinned account that is gone, needs signing in or is on Free; no eligible
  * account for `auto`.
  */
@@ -108,7 +108,7 @@ export const TOKEN_REFRESH_MARGIN_MS = REFRESH_MARGIN_MS;
 const STALE_TOKEN_FLOOR_MS = 2 * 60_000;
 
 /** The account's login is gone: flag it (`needsReauth`) and refuse. */
-async function needsSignIn(port: GptImageAccountsPort, account: CodexAccountView): Promise<never> {
+export async function needsSignIn(port: GptImageAccountsPort, account: CodexAccountView): Promise<never> {
   await port.markNeedsReauth(account.id, true).catch(() => undefined);
   throw new GptImageError("GPT_IMAGE_NEEDS_SIGN_IN", needsSignInMessage(account.label));
 }

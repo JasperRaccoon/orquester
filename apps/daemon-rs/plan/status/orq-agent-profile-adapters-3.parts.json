@@ -1,1 +1,0 @@
-[{"title":"orq-agent-profile-adapters-3 bodies: the Codex config client, hooks and re-keying, MCP entries, the Codex profile adapter, with codex_config_client_test and hooks_test","modules":["src/agent_profile/adapters/codex/codex_config_client.rs","src/agent_profile/adapters/codex/hooks.rs","src/agent_profile/adapters/codex/mcp.rs","src/agent_profile/adapters/codex/mod.rs"]}]

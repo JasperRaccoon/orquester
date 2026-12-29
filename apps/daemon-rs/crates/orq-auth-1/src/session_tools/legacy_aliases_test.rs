@@ -3,13 +3,12 @@
 use super::*;
 use mcp_sdk::types::CallToolResult;
 use orq_agent_host_session_tools_1::agent_host::session_tools::legacy_definitions::LEGACY_SESSION_TOOL_DEFINITIONS;
-use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, MUTATING, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolResultKind,
-    ToolSpec, ToolsetId, define_tool,
+    AnyOrquesterTool, Audience, MUTATING, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolSpec, ToolsetId,
+    define_tool,
 };
 use rt::abort::AbortSignal;
 use serde_json::{Value, json};
@@ -20,20 +19,10 @@ use zod::{Schema, ZodRawShape, z};
 
 fn caller() -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
         title: "Old host chat".into(),
-        project_path: String::new(),
-        workspace: String::new(),
         cwd: "/tmp".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
         call_id: "c1".into(),
-        runtime_mode: RuntimeMode::FullAccess,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 
@@ -54,7 +43,7 @@ fn no_claim() -> ScopeClaim {
     ScopeClaim { reads: ScopeReads::None, ..ScopeClaim::default() }
 }
 
-/// Stand-ins for the replacing catalog tools (their spec §4 input sketches); each records its call.
+/// Stand-ins for the replacing catalog tools (input sketches); each records its call.
 fn targets() -> Targets {
     let runs: Rc<RefCell<Vec<Run>>> = Rc::default();
     let target = |name: &str, input: ZodRawShape, tier: Tier| {
@@ -69,7 +58,6 @@ fn targets() -> Targets {
             toolset: ToolsetId::Core,
             tier: tier.into(),
             annotations: if tier == Tier::Read { READ_ONLY } else { MUTATING },
-            result_kind: ToolResultKind::Json,
         };
         define_tool(OrquesterTool::new(
             spec,
@@ -211,7 +199,6 @@ async fn the_catalogs_own_tool_comes_first() {
             toolset: ToolsetId::Core,
             tier: Tier::Act.into(),
             annotations: MUTATING,
-            result_kind: ToolResultKind::Json,
         },
         |_: ToolArgs, _| async { Ok(no_claim()) },
         |_: ToolArgs, _| async { Ok(ToolArgs::new()) },

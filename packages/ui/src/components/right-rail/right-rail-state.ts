@@ -7,8 +7,7 @@
  * never synced through the daemon — the same mold as `lib/panel-sizes.ts` and
  * `lib/view-mode.ts`: SSR-safe, every storage error swallowed, and the payload
  * validated FIELD BY FIELD on load, with a fallback per field. A payload an
- * older or newer bundle wrote outlives every deploy (AGENTS.md, "Adapter/
- * localStorage loads must go through a schema…"), so one bad field costs only
+ * older or newer bundle wrote outlives every deploy, so one bad field costs only
  * itself and nothing here can throw on what it reads.
  *
  * Stored under `orquester:right-rail` as
@@ -28,7 +27,9 @@
 
 import React from "react";
 
+import { asRecord } from "../../lib/json-record";
 import type { DockPanelId } from "./types";
+import { listenerSet } from "../../lib/listeners";
 
 const RIGHT_RAIL_STORAGE_KEY = "orquester:right-rail";
 const RIGHT_RAIL_STATE_VERSION = 1;
@@ -37,7 +38,7 @@ const RIGHT_RAIL_STATE_VERSION = 1;
 export const RIGHT_RAIL_WIDTH_DEFAULT = 320;
 export const RIGHT_RAIL_WIDTH_MIN = 260;
 export const RIGHT_RAIL_WIDTH_MAX = 560;
-/** The Device panel's own width (px): a phone frame and its toolbar need more room (devices spec §10.1). */
+/** The Device panel's own width (px): a phone frame and its toolbar need more room. */
 export const RIGHT_RAIL_DEVICE_WIDTH_DEFAULT = 420;
 export const RIGHT_RAIL_DEVICE_WIDTH_MIN = 320;
 export const RIGHT_RAIL_DEVICE_WIDTH_MAX = 900;
@@ -152,7 +153,7 @@ export function clampRightRailWidth(px: number, rowWidth?: number | null, panel:
   return Math.min(max, Math.max(range.min, rounded));
 }
 
-/* ── Parse / serialize ──────────────────────────────────────────────────── */
+/* ── Storage ────────────────────────────────────────────────────────────── */
 
 /**
  * Any parsed value → a valid state, field by field. Only a finite positive
@@ -160,63 +161,17 @@ export function clampRightRailWidth(px: number, rowWidth?: number | null, panel:
  * `open`, an explicit `null` — is a panel.
  */
 function sanitizeRightRailState(value: unknown): RightRailState {
-  const record =
-    typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
+  const record = asRecord(value) ?? {};
   const open = isDockPanelId(record.open) ? record.open : RIGHT_RAIL_DEFAULT_STATE.open;
   const widthOf = (raw: unknown, panel: DockPanelId): number =>
     typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? clampRightRailWidth(raw, null, panel) : RIGHT_RAIL_WIDTH_RANGES[panel].default;
   return { open, width: widthOf(record.width, "prompts"), deviceWidth: widthOf(record.deviceWidth, "device") };
 }
 
-/** The stored string → a valid state. Nothing stored, or anything unparsable, is the defaults. */
-function parseRightRailState(raw: string | null | undefined): RightRailState {
-  if (typeof raw !== "string" || raw.length === 0) {
-    return RIGHT_RAIL_DEFAULT_STATE;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return RIGHT_RAIL_DEFAULT_STATE;
-  }
-  return sanitizeRightRailState(parsed);
-}
-
-function serializeRightRailState(state: RightRailState): string {
-  return JSON.stringify({
-    v: RIGHT_RAIL_STATE_VERSION,
-    open: state.open,
-    width: state.width,
-    deviceWidth: state.deviceWidth
-  });
-}
-
-/* ── Storage ────────────────────────────────────────────────────────────── */
-
-/** The two browser storage methods this module uses. */
-interface RightRailStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-/**
- * The browser's `localStorage`, or `null` where there is none (SSR, node) —
- * or where merely touching it throws (a locked-down profile).
- */
-function defaultStorage(): RightRailStorage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
-/** Load the persisted state; the defaults on any failure. */
+/** Load the persisted state; the defaults when nothing is stored, on malformed JSON, or without a usable storage. */
 function loadRightRailState(): RightRailState {
   try {
-    return parseRightRailState(defaultStorage()?.getItem(RIGHT_RAIL_STORAGE_KEY));
+    return sanitizeRightRailState(JSON.parse(localStorage.getItem(RIGHT_RAIL_STORAGE_KEY) ?? "null"));
   } catch {
     return RIGHT_RAIL_DEFAULT_STATE;
   }
@@ -225,9 +180,9 @@ function loadRightRailState(): RightRailState {
 /** Persist the state; a storage failure is non-fatal (it stays in memory). */
 function saveRightRailState(state: RightRailState): void {
   try {
-    defaultStorage()?.setItem(RIGHT_RAIL_STORAGE_KEY, serializeRightRailState(state));
+    localStorage.setItem(RIGHT_RAIL_STORAGE_KEY, JSON.stringify({ v: RIGHT_RAIL_STATE_VERSION, ...state }));
   } catch {
-    /* ignore quota/availability errors — the state stays in memory only */
+    /* quota or availability: the state stays in memory only */
   }
 }
 
@@ -235,7 +190,7 @@ function saveRightRailState(state: RightRailState): void {
 
 /** Loaded on first read, so importing this module never touches storage. */
 let current: RightRailState | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 /** The current state — a stable object until something changes (the `useSyncExternalStore` snapshot). */
 export function rightRailState(): RightRailState {
@@ -245,12 +200,7 @@ export function rightRailState(): RightRailState {
   return current;
 }
 
-export function subscribeRightRail(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeRightRail = listeners.subscribe;
 
 /** The right rail's state, re-rendering on every change. */
 export function useRightRailState(): RightRailState {
@@ -273,9 +223,7 @@ function update(patch: Partial<RightRailState>, persist: boolean): void {
     saveRightRailState(changed ? next : previous);
   }
   if (changed) {
-    for (const listener of [...listeners]) {
-      listener();
-    }
+    listeners.emit();
   }
 }
 

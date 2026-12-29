@@ -92,8 +92,7 @@ export function createDaemonSecrets(deps: DaemonSecretsDeps): DaemonSecrets {
         return { ok: false, status: 409, code: "MACHINE_UNAVAILABLE", message: `${machine.name} is not connected right now (state ${machine.state}). wake_machine can turn it on when it is asleep.` };
       }
       return { ok: true, name: machine.name, connection };
-    },
-    name: (machineId) => deps.machines()?.registry.get(machineId)?.name
+    }
   };
   const runs = new SecretRuns({
     secrets: service,
@@ -116,8 +115,7 @@ export function createDaemonSecrets(deps: DaemonSecretsDeps): DaemonSecrets {
           if (connection) listener(connection);
         });
       }
-    },
-    logger
+    }
   });
 
   const toolPort: SecretRunsToolPort = {

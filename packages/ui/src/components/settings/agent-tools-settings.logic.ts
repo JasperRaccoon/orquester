@@ -1,5 +1,5 @@
 /**
- * Settings › Agent tools (unified MCP §7.6) — the pure half: how a grant reads (shared with the
+ * Settings › Agent tools — the pure half: how a grant reads (shared with the
  * chat's Tools chip).
  *
  * No React import. Tested by `agent-tools-settings.logic.test.ts`.
@@ -15,12 +15,12 @@ const GRANT_FAMILY_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** A project path's last two segments: `workspace/project`. */
-export function shortProjectPath(path: string): string {
+function shortProjectPath(path: string): string {
   const segments = path.split(/[/\\]/).filter(Boolean);
   return segments.length <= 2 ? segments.join("/") || path : segments.slice(-2).join("/");
 }
 
-export interface GrantLine {
+interface GrantLine {
   id: string;
   /** "Workflow changes" — a newer daemon's family reads as itself. */
   what: string;
@@ -28,7 +28,6 @@ export interface GrantLine {
   where: string;
   /** "3 workflows", "in acme/api" — or null. */
   detail: string | null;
-  scope: string;
 }
 
 /**
@@ -55,5 +54,5 @@ export function describeGrant(
     parts.push(`${grant.workflowIds.length} workflow${grant.workflowIds.length === 1 ? "" : "s"}`);
   }
   if (grant.targetProjectPath) parts.push(`in ${shortProjectPath(grant.targetProjectPath)}`);
-  return { id: grant.id, what, where, detail: parts.length > 0 ? parts.join(" · ") : null, scope: grant.scope };
+  return { id: grant.id, what, where, detail: parts.length > 0 ? parts.join(" · ") : null };
 }

@@ -12,7 +12,7 @@ import type { BoxDetachedProcInfo, BoxSummary, BoxSysInfo } from "@orquester/api
 import type { StoredBox } from "@orquester/config";
 
 import type { BoxConnection, BoxExecOptions, BoxHub, BoxProcess, BoxRegistry, ProjectLocation } from "../../contracts.ts";
-import { localBoxConnection, type LocalBoxConnection } from "../../testing.ts";
+import { localBoxConnection, type LocalBoxConnection, ScriptedProcess } from "../../testing.ts";
 
 export function boxRecord(id: string, overrides: Partial<StoredBox> = {}): StoredBox {
   return {
@@ -159,6 +159,8 @@ class FakeHandle extends EventEmitter implements BoxProcess {
   signalCode: NodeJS.Signals | null = null;
   killed = false;
   ended = false;
+  /** False: the box has not answered its open, so it has no pid and emitted no `spawn`. */
+  confirmed = true;
 
   constructor(
     private readonly proc: FakeProc,
@@ -173,7 +175,7 @@ class FakeHandle extends EventEmitter implements BoxProcess {
   }
 
   get pid(): number | null {
-    return this.proc.pid;
+    return this.confirmed ? this.proc.pid : null;
   }
   get procId(): string {
     return this.proc.procId;
@@ -213,6 +215,10 @@ export interface FakeAgentConnection extends LocalBoxConnection {
   /** Drop the link: detached handles emit "detached", others end with SIGHUP. */
   dropLink(): void;
   restoreLink(): void;
+  /** The box does not confirm the next `count` opens of a detached process (exec or attach); it runs all the same. */
+  withholdOpens(count: number): void;
+  /** The box confirms, late, the opens it withheld. */
+  confirmOpens(): void;
   /**
    * An orq-agent restart. `"forget"` (default): every process is gone without a trace. `"lose"`:
    * as an orq-agent that records them (`procstate.go`) — each running one is listed ended and
@@ -233,7 +239,7 @@ export interface FakeAgentConnection extends LocalBoxConnection {
  * scripted by `behavior`; other commands go to `run` or run on this machine.
  */
 export function fakeAgentConnection(
-  options: { boxId?: string; sys?: Partial<BoxSysInfo>; behavior?: FakeProcBehavior; run?: FakeRunHandler; bufferBytes?: number } = {}
+  options: { boxId?: string; sys?: Partial<BoxSysInfo>; behavior?: FakeProcBehavior; run?: FakeRunHandler } = {}
 ): FakeAgentConnection {
   const base = localBoxConnection({ boxId: options.boxId ?? "box-1", sys: options.sys });
   const localExec = base.exec.bind(base);
@@ -243,22 +249,14 @@ export function fakeAgentConnection(
   const execs: BoxExecOptions[] = [];
   const waiters = new EventEmitter();
   let nextPid = 4000;
-  const cap = options.bufferBytes ?? 1024 * 1024;
+  let withheld = 0;
+  const unconfirmed = new Set<FakeHandle>();
 
   const notConnected = (): Error => Object.assign(new Error("Box is not connected"), { code: "BOX_NOT_CONNECTED" });
 
   const emitOutput = (proc: FakeProc, data: Buffer, stream: 1 | 2): void => {
     proc.outputBytes += data.length;
     proc.buffer.push({ stream, data });
-    let kept = proc.buffer.reduce((sum, segment) => sum + segment.data.length, 0);
-    while (kept > cap && proc.buffer.length > 0) {
-      const first = proc.buffer[0]!;
-      const drop = Math.min(first.data.length, kept - cap);
-      if (drop === first.data.length) proc.buffer.shift();
-      else first.data = first.data.subarray(drop);
-      proc.bufferStart += drop;
-      kept -= drop;
-    }
     for (const handle of proc.handles) (stream === 2 ? handle.stderr : handle.stdout).write(data);
   };
 
@@ -271,6 +269,11 @@ export function fakeAgentConnection(
   const newHandle = (proc: FakeProc): FakeHandle => {
     const handle = new FakeHandle(proc, (signal) => signalProc(proc, signal));
     proc.handles.add(handle);
+    if (withheld > 0) {
+      withheld -= 1;
+      handle.confirmed = false;
+      unconfirmed.add(handle);
+    }
     return handle;
   };
 
@@ -414,6 +417,16 @@ export function fakeAgentConnection(
     restoreLink(): void {
       base.setConnected(true);
     },
+    withholdOpens(count: number): void {
+      withheld = count;
+    },
+    confirmOpens(): void {
+      for (const handle of unconfirmed) {
+        handle.confirmed = true;
+        handle.emit("spawn");
+      }
+      unconfirmed.clear();
+    },
     restartAgent(mode = "forget"): void {
       if (mode === "forget") {
         procs.clear();
@@ -442,4 +455,18 @@ export function fakeAgentConnection(
     }
   });
   return connection;
+}
+
+/** A process as the link reports one that is over at once: `spawn`, its output and `exit` in one read, with no turn between. */
+export function shortProcess(output: string, code: number): BoxProcess {
+  const proc = new ScriptedProcess();
+  setImmediate(() => {
+    proc.pid = 4321;
+    proc.emit("spawn");
+    proc.stdout.end(output);
+    proc.stderr.end();
+    proc.exitCode = code;
+    proc.emit("exit", code, null);
+  });
+  return proc;
 }

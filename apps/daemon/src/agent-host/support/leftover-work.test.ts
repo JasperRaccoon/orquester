@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
@@ -104,6 +104,20 @@ test("a record never recreates a thread directory that is gone — no ghost thre
   await recordLeftoverWork(path, { launchId: "late", recordedAt: "t", sessions: [{ sid: 9, leaderStarttime: 1 }] });
   assert.equal(existsSync(threadDir), false, "the store deleted the thread: a late record writes nothing");
   assert.deepEqual(await readLeftoverWork(path), []);
+});
+
+test("a record whose write fails leaves no temp file behind", async (t) => {
+  const path = await scratch();
+  const handle = await open(dirname(path), "r");
+  t.mock.method(Object.getPrototypeOf(handle) as typeof handle, "sync", async () => {
+    throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+  });
+  await handle.close();
+  await assert.rejects(
+    recordLeftoverWork(path, { launchId: "l", recordedAt: "t", sessions: [{ sid: 9, leaderStarttime: 1 }] }),
+    { code: "ENOSPC" }
+  );
+  assert.deepEqual(await readdir(dirname(path)), []);
 });
 
 test("concurrent records of one thread are serialised: none is lost", async () => {

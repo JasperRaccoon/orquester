@@ -1,12 +1,12 @@
 /**
- * Grok adapter — approvals (spec §4.3, §4.4).
+ * Grok adapter — approvals.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/Layers/GrokAdapter.ts`
  * (`:289-313` `selectGrokPermissionOptionId`, `:1152-1166` the approval hash
- * key) and `packages/shared/src/relaySigning.ts:5-17` (`stableStringify`).
+ * key).
  *
- * **Reality correction to the spec and to T3** (fixtures observation 8): §4.3
- * says Grok "advertises no options" and T3 carries the comment *"Grok 4.6
+ * **Reality correction to T3** (fixtures observation 8): Grok
+ * "advertises no options" and T3 carries the comment *"Grok 4.6
  * often omits allow_always"*. CLI 1.0.34 advertises **all three**, and
  * `allow_always` is **`options[0]`**:
  *
@@ -23,7 +23,9 @@
  */
 
 import type { ApprovalDecision, CanonicalRequestType } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
+import { stableStringify } from "../../../agent-profile/infra/hash.ts";
 import type { PermissionOption, RequestPermissionRequest } from "./acp/_generated/schema.ts";
 import { extractToolCommand, normalizeToolKind, requestTypeFromToolKind } from "./tool-output.ts";
 import { xaiToolMeta } from "./xai-meta.ts";
@@ -43,7 +45,7 @@ import { xaiToolMeta } from "./xai-meta.ts";
  * | `cancel` | never calls this | — |
  *
  * `acceptAlways` falls through to `reject_once` exactly as T3 does: there is
- * no permanent grant on this surface, and §4.3's four buttons never offer it.
+ * no permanent grant on this surface, and the four buttons never offer it.
  */
 export function selectPermissionOptionId(
   options: ReadonlyArray<PermissionOption>,
@@ -77,28 +79,8 @@ export function selectPermissionOptionId(
 }
 
 // ---------------------------------------------------------------------------
-// The session-scoped grant key (§4.3)
+// The session-scoped grant key
 // ---------------------------------------------------------------------------
-
-/**
- * Key order-independent, `undefined` values dropped, array order **kept**
- * (so `locations` ordering is part of the identity).
- *
- * *T3: `packages/shared/src/relaySigning.ts:5-17`.*
- */
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`;
-  }
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, entry]) => entry !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`);
-    return `{${entries.join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
 
 /**
  * The key a "Always allow this session" grant is remembered under — the
@@ -126,7 +108,7 @@ export function approvalGrantKey(toolCall: RequestPermissionRequest["toolCall"])
   const command = extractToolCommand(rawInput, title);
 
   let operationInput = rawInput;
-  if (rawInput !== null && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+  if (isRecord(rawInput)) {
     const record = rawInput as Record<string, unknown>;
     if (record["variant"] === "Bash") {
       const { description: _description, ...shellInput } = record;
@@ -139,7 +121,7 @@ export function approvalGrantKey(toolCall: RequestPermissionRequest["toolCall"])
     rawInput !== null &&
     typeof rawInput === "object" &&
     !Array.isArray(rawInput) &&
-    Object.keys(rawInput as Record<string, unknown>).length > 0;
+    Object.keys(rawInput).length > 0;
   if (command === undefined && !hasInput) {
     return undefined;
   }

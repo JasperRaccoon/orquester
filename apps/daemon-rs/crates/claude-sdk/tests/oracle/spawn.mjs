@@ -13,7 +13,7 @@ mkdirSync(join(dir, "folder"));
 
 const init = `read l; id=$(echo "$l" | sed 's/.*"request_id":"\\([^"]*\\)".*/\\1/'); echo '{"type":"control_response","response":{"subtype":"success","request_id":"'$id'","response":{"commands":[]}}}'; `;
 const cases = [
-  { path: "nope" }, { path: "plain" }, { path: "folder" }, { path: "cli/x" }, { path: "cli", cwd: "nowhere" }, { path: "cli", cwd: "plain" }, { path: "nope.mjs", executable: "no-such-runtime" },
+  { path: "nope" }, { path: "plain" }, { path: "folder" }, { path: "cli/x" }, { path: "cli", cwd: "nowhere" }, { path: "cli", cwd: "plain" }, { path: "nope.mjs", searchPath: "/nowhere" },
   { path: "cli", script: "pwd >&2; exit 0", cwd: "folder" },
   { path: "cli", script: "exit 6" }, { path: "cli", script: "echo '{\"type\":\"a\"}'; echo oops >&2; exit 5" }, { path: "cli", script: "printf 'a\\n\\n\\n' >&2; exit 1" }, { path: "cli", script: "echo fine >&2; exit 0" },
   { path: "cli", script: "i=0; while [ $i -lt 400 ]; do echo \"line $i é😀\" >&2; i=$((i+1)); done; exit 1" }, { path: "cli", script: "head -c 9000 /dev/zero | tr '\\0' x >&2; exit 1" },
@@ -29,13 +29,13 @@ const cases = [
 ];
 const plain = (value) => JSON.parse(JSON.stringify(value).replaceAll(dir, "$DIR"));
 
-const run = async ({ path, script = "", cwd, executable, prompt, then }) => {
+const run = async ({ path, script = "", cwd, searchPath = "/usr/bin:/bin", prompt, then }) => {
   const got = { messages: [], stderr: "" };
   const abortController = new AbortController();
-  const env = { PATH: "/usr/bin:/bin", SCRIPT: script };
+  const env = { PATH: searchPath, SCRIPT: script };
   const input = typeof prompt === "string" ? prompt : prompt ? (async function* () { yield prompt; })() : never();
   try {
-    const q = sdk.query({ prompt: input, options: { abortController, pathToClaudeCodeExecutable: join(dir, path), env, executable, ...(cwd && { cwd: join(dir, cwd) }), stderr: (text) => (got.stderr += text) } });
+    const q = sdk.query({ prompt: input, options: { abortController, pathToClaudeCodeExecutable: join(dir, path), env, ...(cwd && { cwd: join(dir, cwd) }), stderr: (text) => (got.stderr += text) } });
     q.initializationResult().catch(() => {});
     try {
       for await (const m of q) {

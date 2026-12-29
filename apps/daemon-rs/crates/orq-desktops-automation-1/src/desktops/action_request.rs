@@ -12,7 +12,7 @@ use rt::re;
 use serde_json::{Map, Value};
 use zod::{Schema, Val, z};
 
-pub const DESKTOP_INVALID_ARGUMENT_CODE: &str = "INVALID_ARGUMENT";
+const DESKTOP_INVALID_ARGUMENT_CODE: &str = "INVALID_ARGUMENT";
 
 const MAX_LABEL_CHARS: i64 = 80;
 const MAX_KEYS_CHARS: i64 = 200;
@@ -92,7 +92,7 @@ fn action_fields(kind: DesktopActionKind) -> ActionFields {
     ActionFields { required, allowed }
 }
 
-fn invalid(message: impl Into<String>) -> rt::Error {
+pub(super) fn invalid(message: impl Into<String>) -> rt::Error {
     DesktopError::new(400, DESKTOP_INVALID_ARGUMENT_CODE, message).into()
 }
 

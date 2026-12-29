@@ -34,14 +34,17 @@ export interface LeaseCardProps {
   /** How many leases share the host's cost now. */
   sharers: number;
   chat: ChatRef;
-  lastAction: DeviceActionEntry | null;
+  /** The newest action; null: none yet, undefined: the log is not loaded. */
+  lastAction: DeviceActionEntry | null | undefined;
+  /** The action log's load failed. */
+  actionsFailed?: boolean;
   /** The thumbnail's URL and auth headers, or null (nothing to show, or a transport without them). */
   thumbnail: DeviceThumbnailRequest | null;
   /** Why there is no thumbnail URL although the lease is live (a unix-socket connection). */
   thumbnailUnavailable?: string | null;
   now: number;
-  /** The card came on screen: load its action log once. */
-  onVisible?: (leaseId: string) => void;
+  /** Load the action log (the card came on screen, or the user asks again after a failure). */
+  loadActions?: (leaseId: string) => void;
   /** Tests and the dev harness: the poller's clock and fetch. */
   thumbnailDeps?: ThumbnailDeps;
 }
@@ -58,12 +61,8 @@ const Thumbnail: React.FC<{
   const url = request?.url ?? null;
   const note = leaseStateNote(lease);
   const formFactor = leaseFormFactor(lease);
-  const visibleRef = React.useRef(false);
   React.useEffect(() => {
-    if (thumb.onScreen && !visibleRef.current) {
-      visibleRef.current = true;
-      onVisible?.(lease.id);
-    }
+    if (thumb.onScreen) onVisible?.(lease.id);
   }, [thumb.onScreen, onVisible, lease.id]);
 
   const live = note === null;
@@ -94,7 +93,7 @@ const Thumbnail: React.FC<{
   );
 };
 
-export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat, lastAction, thumbnail, thumbnailUnavailable = null, now, onVisible, thumbnailDeps }) => {
+export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat, lastAction, actionsFailed = false, thumbnail, thumbnailUnavailable = null, now, loadActions, thumbnailDeps }) => {
   const [element, setElement] = React.useState<HTMLLIElement | null>(null);
   const cost = leaseCostShare(lease, host, sharers, now);
   const name = lease.name || lease.profile || "Device";
@@ -120,7 +119,7 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
           open ? "cursor-pointer" : "cursor-default"
         )}
       >
-        <Thumbnail lease={lease} request={thumbnail} unavailable={thumbnailUnavailable} container={element} onVisible={onVisible} deps={thumbnailDeps} />
+        <Thumbnail lease={lease} request={thumbnail} unavailable={thumbnailUnavailable} container={element} onVisible={loadActions} deps={thumbnailDeps} />
       </button>
 
       <div className="flex min-w-0 flex-1 flex-col py-1">
@@ -174,8 +173,16 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
               <span className={cn("min-w-0 truncate", lastAction.ok ? "text-neutral-300" : "text-danger")}>{lastAction.summary}</span>
               <span className="shrink-0 text-micro tabular-nums text-neutral-500">{formatAgo(lastAction.at, now)}</span>
             </p>
+          ) : actionsFailed ? (
+            <button
+              type="button"
+              onClick={() => loadActions?.(lease.id)}
+              className="rounded text-xs text-neutral-400 underline underline-offset-2 can-hover:hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              Couldn't load its actions. Try again
+            </button>
           ) : (
-            <p className="text-xs text-neutral-500">No actions yet</p>
+            <p className="text-xs text-neutral-500">{lastAction === null ? "No actions yet" : "Loading its actions…"}</p>
           )}
           <p className="truncate text-micro tabular-nums text-neutral-500" title={cost ? `Its share of the host: ${formatHourlyRate(cost.hourlyUsd)}` : undefined}>
             Open {formatUptime(msSince(lease.createdAt, now))}

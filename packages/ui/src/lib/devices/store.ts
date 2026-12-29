@@ -11,7 +11,8 @@
  *
  * Every write is validated first (`validate.ts`): a malformed payload is ignored, never applied
  * half-way. Each slot carries a revision every event and mutation bumps; a load whose slot moved
- * while it was in flight drops that slot's answer. While the plugin is off the store is empty.
+ * while it was in flight drops that slot's answer. Events and mutations carry one lease or setup
+ * job, so of those a load drops only the entries that moved. While the plugin is off the store is empty.
  * `resetDevices()` runs on a connection switch (the app store), and a call through a client of
  * another connection resets first.
  */
@@ -123,6 +124,8 @@ let generation = 0;
 let pluginOff = false;
 let boundConnectionId: string | null = null;
 const revisions: Record<Slot, number> = { hosts: 0, leases: 0, settings: 0, setup: 0, pool: 0 };
+/** The slot's revision at the last write of each lease (by id) and setup job (by platform). */
+const entryRevisions = { leases: new Map<string, number>(), setup: new Map<string, number>() };
 
 function bind(api: DevicesApi): void {
   const id = api.connection?.id;
@@ -137,6 +140,11 @@ function write(slot: Slot, patch: Partial<DevicesState>): void {
   devicesStore.setState(patch);
 }
 
+function writeEntry(slot: "leases" | "setup", key: string, patch: Partial<DevicesState>): void {
+  write(slot, patch);
+  entryRevisions[slot].set(key, revisions[slot]);
+}
+
 /**
  * A connection switch: forget everything — the store, each chat's selected device and the panel's
  * own action rows (lease ids of another daemon mean nothing here); answers still in flight are dropped.
@@ -145,6 +153,8 @@ export function resetDevices(): void {
   generation += 1;
   boundConnectionId = null;
   for (const slot of Object.keys(revisions) as Slot[]) revisions[slot] = 0;
+  entryRevisions.leases.clear();
+  entryRevisions.setup.clear();
   devicesStore.setState(INITIAL, true);
   resetDevicePanelFocus();
   resetLocalDeviceActions();
@@ -175,13 +185,13 @@ function upsertLease(lease: DeviceLeaseSummary): void {
     return;
   }
   const at = list.findIndex((entry) => entry.id === lease.id);
-  write("leases", { leases: sortLeases(at === -1 ? [...list, lease] : list.map((entry, index) => (index === at ? lease : entry))) });
+  writeEntry("leases", lease.id, { leases: sortLeases(at === -1 ? [...list, lease] : list.map((entry, index) => (index === at ? lease : entry))) });
 }
 
 function removeLease(leaseId: string): void {
   const { leases, actions } = devicesStore.getState();
   const { [leaseId]: _gone, ...rest } = actions;
-  write("leases", { leases: (leases ?? []).filter((entry) => entry.id !== leaseId), actions: rest });
+  writeEntry("leases", leaseId, { leases: (leases ?? []).filter((entry) => entry.id !== leaseId), actions: rest });
 }
 
 function appendAction(leaseId: string, entry: DeviceActionEntry): void {
@@ -194,20 +204,25 @@ function appendAction(leaseId: string, entry: DeviceActionEntry): void {
 }
 
 function applySetupJob(job: DeviceSetupJob): void {
-  write("setup", { setupJobs: { ...devicesStore.getState().setupJobs, [job.platform]: job } });
+  writeEntry("setup", job.platform, { setupJobs: { ...devicesStore.getState().setupJobs, [job.platform]: job } });
 }
 
 function applyState(state: DevicesStateResponse, taken: Record<Slot, number>): void {
   if (pluginOff) return;
   const patch: Partial<DevicesState> = { enabled: state.enabled, profiles: state.profiles, localStreams: state.localStreams === true };
   if (revisions.hosts === taken.hosts) patch.hosts = state.hosts;
-  if (revisions.leases === taken.leases) patch.leases = sortLeases(state.leases);
   if (revisions.settings === taken.settings) patch.settings = state.settings;
-  if (revisions.setup === taken.setup) {
-    const jobs: Partial<Record<DevicePlatform, DeviceSetupJob>> = {};
-    for (const job of state.setupJobs) jobs[job.platform] = job;
-    patch.setupJobs = jobs;
-  }
+  const held = devicesStore.getState();
+  const moved = (slot: "leases" | "setup", key: string) => (entryRevisions[slot].get(key) ?? 0) > taken[slot];
+  patch.leases = sortLeases([
+    ...state.leases.filter((lease) => !moved("leases", lease.id)),
+    ...(held.leases ?? []).filter((lease) => moved("leases", lease.id))
+  ]);
+  const jobs = [
+    ...state.setupJobs.filter((job) => !moved("setup", job.platform)),
+    ...Object.values(held.setupJobs).filter((job) => moved("setup", job.platform))
+  ];
+  patch.setupJobs = Object.fromEntries(jobs.map((job) => [job.platform, job]));
   if (revisions.pool === taken.pool) patch.pool = state.pool ?? null;
   devicesStore.setState(patch);
 }

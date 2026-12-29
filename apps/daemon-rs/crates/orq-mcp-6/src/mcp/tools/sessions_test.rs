@@ -1,10 +1,11 @@
 //! Port of apps/daemon/src/mcp/tools/sessions.test.ts
-use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadItem, ThreadMessageRole};
+use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadMessageRole;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::result_bytes;
-use orq_mcp_3::mcp::fixtures::{self, chat_summary, shell_summary, stamp};
-use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
+use orq_mcp_3::mcp::fixtures::json::{activity, chat, head, message, place, providers, registry, snapshot, thread, turn, with};
+use orq_mcp_3::mcp::fixtures::{shell_summary, stamp};
+use orq_mcp_3::mcp::testing::{FakeDaemonApi, Root, SessionHarness, bus_event, session_harness};
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, CallContext, CallTurn, NowFn, ScopeContext, ToolCaller};
 use orq_mcp_tools_3::mcp::tools::sessions::sessions_family;
 use orq_mcp_tools_4::mcp::tools::catalog::catalog_family;
@@ -12,9 +13,7 @@ use orq_mcp_tools_5::mcp::tools::messages::create_session_tool;
 use rt::abort::{AbortController, AbortSignal};
 use rt::json::{self, Map, Value};
 use rt::promise::{Deferred, after_microtasks};
-use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Promise, Result, date, fs, time};
-use serde::Serialize;
 use serde_json::json;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -26,40 +25,8 @@ const PROFILES: &str = "/api/session-profiles";
 const CONVERSATIONS: &str = "/api/agents/conversations";
 const DIFF: &str = "/api/sessions/c1/turns/2/diff";
 
-// --- Fixtures as JSON, each with TS's `over` spread on it ---
-
-fn with(base: impl Serialize, over: Value) -> Value {
-    let mut base = json::to_value(&base);
-    json::spread(base.as_object_mut().unwrap(), &over);
-    base
-}
-
-fn chat(over: Value) -> Value {
-    with(chat_summary(), over)
-}
-
 fn shell() -> Value {
     json::to_value(&shell_summary())
-}
-
-fn snapshot(over: Value) -> Value {
-    with(fixtures::snapshot(), over)
-}
-
-fn head(over: Value) -> Value {
-    with(fixtures::head(), over)
-}
-
-fn turn(over: Value) -> Value {
-    with(fixtures::turn(), over)
-}
-
-fn message(role: ThreadMessageRole, text: &str, over: Value) -> Value {
-    with(ThreadItem::from(fixtures::message(role, text)), over)
-}
-
-fn activity(kind: &str, payload: Value, over: Value) -> Value {
-    with(ThreadItem::from(fixtures::activity(kind, payload)), over)
 }
 
 /// The summary of a chat in turn `id`.
@@ -68,38 +35,6 @@ fn running(id: &str, started: i64) -> Value {
 }
 
 // --- The fake routes every test shares ---
-
-fn registry() -> Value {
-    json!({ "shells": [], "ides": [], "fileExplorers": [], "browsers": [], "agents": [
-        { "id": "claude", "kind": "agent", "name": "Claude Code", "bin": ["claude"], "enabled": true, "installState": "idle", "chat": { "adapter": "claude" } },
-        { "id": "grok", "kind": "agent", "name": "Grok Build", "bin": ["grok"], "enabled": false, "installState": "idle", "chat": { "adapter": "grok" } }
-    ] })
-}
-
-fn providers() -> Value {
-    json!({ "hostInstanceId": "h", "providers": [{ "id": "claude", "refIds": ["claude"], "installed": true, "version": "2", "status": "ready",
-        "auth": { "status": "authenticated" }, "checkedAt": stamp(0), "slashCommands": [], "skills": [],
-        "capabilities": { "sessionModelSwitch": "in-session", "supportsConversationRollback": true, "showPlanModeToggle": true, "reportsContextWindow": true,
-            "compaction": { "type": "slash-command", "command": "/compact" } },
-        "models": [
-            { "slug": "default", "name": "Default", "isDefault": true, "capabilities": { "optionDescriptors": [
-                { "id": "effort", "label": "Effort", "type": "select", "options": [{ "id": "medium", "label": "Medium", "isDefault": true }, { "id": "high", "label": "High" }] }
-            ] } },
-            { "slug": "haiku", "name": "Haiku", "capabilities": null },
-            // Not the default, and it takes options: an options-only change on it must keep it. (haiku takes none.)
-            { "slug": "opus", "name": "Opus", "capabilities": { "optionDescriptors": [
-                { "id": "effort", "label": "Effort", "type": "select", "options": [{ "id": "low", "label": "Low" }, { "id": "medium", "label": "Medium", "isDefault": true }, { "id": "high", "label": "High" }] },
-                { "id": "thinking", "label": "Thinking", "type": "boolean" }
-            ] } }
-        ] }] })
-}
-
-fn accounts() -> Value {
-    json!({ "accounts": [
-        { "id": "acc-1", "agent": "claude", "label": "jasperclaude", "email": null, "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) },
-        { "id": "acc-2", "agent": "codex", "label": "e@x.io", "email": "e@x.io", "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) }
-    ], "defaults": { "claude": "acc-1", "codex": "acc-2", "grok": null } })
-}
 
 /// `GET /api/session-profiles`: two profiles, one ready for Claude, one whose Claude preparation failed.
 fn profiles() -> Value {
@@ -152,28 +87,14 @@ impl ToolContext {
 }
 
 struct Harness {
-    _root: TempDir,
+    _root: Root,
     api: Rc<FakeDaemonApi>,
     ctx: ToolContext,
     project_path: String,
 }
 
 async fn harness(sessions: Vec<Value>, snap: Value) -> Harness {
-    let root = temp_dir("mcp-sess-");
-    let project_path = root.join("acme/api");
-    fs::mkdir(&project_path, fs::MkdirOptions::RECURSIVE).await.unwrap();
-    let api = FakeDaemonApi::new();
-    api.set_roots(root.path());
-    api.on(DaemonMethod::Get, SESSIONS, ok(sessions.into_iter().map(|session| place(&project_path, session)).collect()))
-        .on(DaemonMethod::Get, THREAD, thread(&project_path, snap))
-        .on(DaemonMethod::Get, "/api/registry", ok(registry()))
-        .on(DaemonMethod::Get, "/api/agent/providers", ok(providers()))
-        .on(DaemonMethod::Get, "/api/agent-accounts", ok(accounts()))
-        .on(
-            DaemonMethod::Get,
-            "/api/sessions/c1/lineage",
-            ok(json!({ "sessionId": "c1", "lineage": null, "parent": null, "children": [], "pendingMerges": [] })),
-        );
+    let SessionHarness { api, project_path, root } = session_harness(sessions, snap);
     let now = date::parse_ms("2026-09-22T12:00:00.000Z").unwrap();
     let ctx = ToolContext { api: api.clone(), signal: AbortController::new().signal(), now: Rc::new(move || now) };
     Harness { _root: root, api, ctx, project_path }
@@ -181,15 +102,6 @@ async fn harness(sessions: Vec<Value>, snap: Value) -> Harness {
 
 async fn plain() -> Harness {
     harness(vec![chat(json!({})), shell()], snapshot(json!({}))).await
-}
-
-fn place(project_path: &str, session: Value) -> Value {
-    with(session, json!({ "projectPath": project_path, "cwd": project_path }))
-}
-
-fn thread(project_path: &str, snap: Value) -> DaemonResponse {
-    let head = place(project_path, snap["head"].clone());
-    ok(json!({ "kind": "snapshot", "thread": with(snap, json!({ "head": head })) }))
 }
 
 impl Harness {
@@ -280,7 +192,7 @@ impl Harness {
         run_tool(tool, args, self.ctx.external())
     }
 
-    /// Spec §11: the six session controls are control_session actions now, called here by the action.
+    /// the six session controls are control_session actions now, called here by the action.
     fn control(&self, action: &str, id: &str) -> Promise<Result<Answer>> {
         run("control_session", json!({ "action": action, "sessionId": id }), &self.ctx)
     }
@@ -303,7 +215,7 @@ impl Harness {
 type Answer = Map<String, Value>;
 
 fn tool(name: &str) -> AnyOrquesterTool {
-    // create_session is the conversation family's (messages.rs); its external path is the pre-catalog tool's, ported.
+    // create_session is the conversation family's (messages.rs).
     if name == "create_session" {
         return create_session_tool();
     }
@@ -410,7 +322,7 @@ async fn create_session_posts_the_guis_body() {
     assert_eq!(resumed["chat"]["resume"], json!({ "home": "account", "conversationId": "conv-1" }));
 }
 
-/// create_session profile (Agent Profiles §5.5): by id or case-insensitive name, sent as profileId on an unattended launch; omitted = Global
+/// create_session profile: by id or case-insensitive name, sent as profileId on an unattended launch; omitted = Global
 #[rt::test]
 async fn create_session_profile_by_id_or_name_omitted_is_global() {
     let h = plain().await;
@@ -706,7 +618,7 @@ async fn a_stale_continuing_summary_loses_to_the_thread_just_read() {
 /// update_session: a goal an Orquester update holds refuses the switch before anything is written
 #[rt::test]
 async fn a_goal_an_update_holds_refuses_the_switch() {
-    // Goals §5.7: the host reports a held goal `paused` and continuing, and refuses the switch itself.
+    // Goals: the host reports a held goal `paused` and continuing, and refuses the switch itself.
     let held = harness(vec![chat(summary_goal("paused", true))], snapshot(thread_goal("paused"))).await;
     on_writes(&held, "Renamed");
     for args in [json!({ "accountId": "acc-1" }), json!({ "title": "Renamed", "accountId": "acc-1" })] {
@@ -1223,7 +1135,7 @@ async fn get_turn_diff_bounds_a_huge_file_list_too() {
     assert!(!r["diff"].as_str().unwrap().is_empty());
 }
 
-/// spec §11: get_session_lineage is get_session's lineage and pending deliveries
+/// get_session_lineage is get_session's lineage and pending deliveries
 #[rt::test]
 async fn get_session_carries_the_lineage_and_the_pending_deliveries() {
     let lineage = json!({ "parentThreadId": "p1", "relation": "fork", "createdAt": stamp(0) });

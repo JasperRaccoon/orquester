@@ -39,6 +39,7 @@ test("each CLI's config shape reads into one spec; disabled and in-process entri
     args: ["--stdio"],
     env: { T: "x" }
   });
+  assert.equal(openCodeMcpSpec("off", { type: "local", command: ["x"], disabled: true }), null);
 });
 
 test("the plan: stdio, loopback and secret-header servers are bridged; internet ones go direct; Run in box stays", () => {

@@ -29,18 +29,12 @@
  *
  * **The list is all it reads**, so a finished call reads open again once its
  * closer has left the window while a later opener-kind row of the same call is
- * still in it — and the trim then keeps that row, within its cap. Two ways
- * that happens. An opener can follow a completion: Grok's adapter never
- * reopens a call it saw finish, but remembers only the last 1 024 of them
- * (`FINISHED_CALLS_REMEMBERED`, `adapters/grok/tool-calls.ts`), so a
- * status-less update of one that finished longer ago still comes out as a
- * fresh `item.started`, a `tool.started` row behind the completion — and a log
- * an older host wrote, whose adapter forgot every call at its terminal update,
- * can hold such rows. And a closer written in another window than its opener —
- * stamped with another owner — can age out of its own window first. A rewind
- * that removes the turn holding a call's closer but not the one holding its
- * opener reopens the call as well; that one is deterministic, a function of the
- * list like everything here, which is all the fold needs.
+ * still in it, and the trim then keeps that row, within its cap. An opener can
+ * follow a completion (Grok's adapter remembers only the last 1 024 finished
+ * calls, `FINISHED_CALLS_REMEMBERED`; an older host's log can hold such rows),
+ * a closer stamped with another owner can age out of its own window first, and
+ * a rewind can remove only the turn holding the closer. All deterministic, a
+ * function of the list, which is all the fold needs.
  *
  * **What this decides, retention keeps** (`fold.ts`, `activitiesToDrop`):
  * changing a definition here changes what the fold produces from the same log,
@@ -52,6 +46,7 @@
  * `@orquester/api` is shared with the browser.
  */
 
+import { asRecord } from "@orquester/config/json";
 import type { ThreadActivityItem } from "./thread.ts";
 
 /** The lifecycle kinds that open a call: the first one in list order is its opening row. */
@@ -103,12 +98,6 @@ interface TaskFacts {
   startIndex: number;
   lastActive: number;
   closed: boolean;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 /** `payload[key]` when it is a string with something in it, else null. */

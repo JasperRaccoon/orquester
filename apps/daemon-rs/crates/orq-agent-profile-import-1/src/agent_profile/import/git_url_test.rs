@@ -2,6 +2,7 @@
 use super::*;
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
 
+/// git URLs: accepted forms and what they clone
 #[test]
 fn accepted_forms_and_what_they_clone() {
     let cases = [
@@ -52,6 +53,7 @@ fn accepted_forms_and_what_they_clone() {
     }
 }
 
+/// git URLs: refused forms
 #[test]
 fn refused_forms_and_why() {
     let empty = "Enter the Git URL to import from.";

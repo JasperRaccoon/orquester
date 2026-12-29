@@ -3,7 +3,7 @@
 //! A tool call's streamed output, joined from its thread's log: the answer of `GET …/items/:itemId/output` ([`ThreadItemOutputResponse`]), or
 //! one window of it ([`ThreadItemOutputWindowResponse`]).
 //!
-//! Some output exists only as `tool.output` chunks: ingestion's §5.6 command-output buffer writes a row per flush, `payload.delta` carrying
+//! Some output exists only as `tool.output` chunks: ingestion's command-output buffer writes a row per flush, `payload.delta` carrying
 //! the text and `payload.toolUseId` the call's item id. The snapshot cannot give them back whole (per-agent windows evict chunks, the wire
 //! caps every string, history pages are slimmed), so the log is read.
 //!
@@ -16,8 +16,8 @@
 //! `command_output` are, and the reader decides what the text is.
 use orq_agent_host_1::agent_host::services::EventPosition;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    DomainEvent, DomainEventBody, THREAD_ITEM_OUTPUT_MAX_BYTES, THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES, THREAD_ITEM_OUTPUT_WINDOW_MAX_BYTES,
-    ThreadItemOutputResponse, ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, utf8_sequence_length,
+    DomainEvent, DomainEventBody, THREAD_ITEM_OUTPUT_MAX_BYTES, THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES, ThreadItemOutputResponse,
+    ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, utf8_head, utf8_sequence_length,
 };
 use serde_json::Value;
 use std::rc::Rc;
@@ -69,15 +69,10 @@ pub fn next_item_write(write: ItemWrite, event: &DomainEvent, item_id: &str, pos
     }
 }
 
-/// The longest head of `text` whose UTF-8 fits `budget` bytes, in whole code points.
-fn utf8_head(text: &str, budget: usize) -> &str {
-    &text[..text.floor_char_boundary(budget)]
-}
-
-/// One event's part in the join of `tool_use_id`: the text it appends, cut on a character boundary when it crosses `max_bytes`, or `None`. A
-/// completion sets `complete`; nothing is appended once the join is `truncated`, but the scan goes on so a completion after the cut is still
-/// reported.
-fn join_step<'a>(counters: &mut JoinCounters, event: &'a DomainEvent, tool_use_id: &str, max_bytes: usize) -> Option<&'a str> {
+/// One event's part in the join of `tool_use_id`: the text it appends, cut on a character boundary when it crosses
+/// `THREAD_ITEM_OUTPUT_MAX_BYTES`, or `None`. A completion sets `complete`; nothing is appended once the join is `truncated`, but the
+/// scan goes on so a completion after the cut is still reported.
+fn join_step<'a>(counters: &mut JoinCounters, event: &'a DomainEvent, tool_use_id: &str) -> Option<&'a str> {
     let DomainEventBody::ThreadActivityAppended(appended) = &event.body else { return None };
     let activity = &appended.activity;
     let payload = activity.payload.as_object()?;
@@ -92,12 +87,12 @@ fn join_step<'a>(counters: &mut JoinCounters, event: &'a DomainEvent, tool_use_i
         return None;
     }
     let delta = payload.get("delta")?.as_str()?;
-    if counters.bytes + delta.len() <= max_bytes {
+    if counters.bytes + delta.len() <= THREAD_ITEM_OUTPUT_MAX_BYTES {
         counters.bytes += delta.len();
         return Some(delta);
     }
     counters.truncated = true;
-    Some(utf8_head(delta, max_bytes - counters.bytes))
+    Some(utf8_head(delta, (THREAD_ITEM_OUTPUT_MAX_BYTES - counters.bytes) as i64))
 }
 
 /// The streamed output of the call `item_id` belongs to: the `payload.delta` of every `tool.output` row with that `toolUseId`, joined verbatim
@@ -108,7 +103,7 @@ pub fn join_tool_output(events: &[Rc<DomainEvent>], item_id: &str) -> Option<Thr
     let mut counters = JoinCounters::default();
     let mut output = String::new();
     for event in events {
-        if let Some(piece) = join_step(&mut counters, event, tool_use_id, THREAD_ITEM_OUTPUT_MAX_BYTES) {
+        if let Some(piece) = join_step(&mut counters, event, tool_use_id) {
             output.push_str(piece);
         }
     }
@@ -141,36 +136,6 @@ fn utf8_window(bytes: &[u8], offset: usize, max_bytes: usize) -> (usize, usize) 
         end += size;
     }
     (start, end)
-}
-
-/// The window of a join's `bytes` a query asks for: `offset` from 0 (the start when absent), `maxBytes` clamped to
-/// `[1, THREAD_ITEM_OUTPUT_WINDOW_MAX_BYTES]` (the default when absent).
-fn window_of(
-    bytes: &[u8],
-    query: ThreadItemOutputWindowQuery,
-    tool_use_id: &str,
-    complete: bool,
-    truncated: bool,
-) -> ThreadItemOutputWindowResponse {
-    let offset = usize::try_from(query.offset.unwrap_or(0).max(0)).unwrap_or(usize::MAX);
-    let max_bytes = query.max_bytes.map_or(THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES, |max| {
-        usize::try_from(max.max(1)).unwrap_or(usize::MAX).min(THREAD_ITEM_OUTPUT_WINDOW_MAX_BYTES)
-    });
-    let (start, end) = utf8_window(bytes, offset, max_bytes);
-    ThreadItemOutputWindowResponse {
-        tool_use_id: tool_use_id.to_owned(),
-        offset: start as i64,
-        text: rt::buffer::to_utf8_range(bytes, start, end),
-        total_bytes: bytes.len() as i64,
-        next_offset: (end < bytes.len()).then_some(end as i64),
-        complete,
-        truncated,
-    }
-}
-
-/// One window of a whole join: the answer of a store that keeps no cache (the orchestrator's fallback).
-pub fn tool_output_window(joined: &ThreadItemOutputResponse, query: ThreadItemOutputWindowQuery) -> ThreadItemOutputWindowResponse {
-    window_of(joined.output.as_bytes(), query, &joined.tool_use_id, joined.complete, joined.truncated)
 }
 
 /// A join's running counts: `bytes` is the counter the cap is decided on.
@@ -207,7 +172,7 @@ impl ToolOutputJoin {
     }
     /// One more event of the log.
     pub fn push(&mut self, event: &DomainEvent) {
-        if let Some(piece) = join_step(&mut self.counters, event, &self.tool_use_id, THREAD_ITEM_OUTPUT_MAX_BYTES) {
+        if let Some(piece) = join_step(&mut self.counters, event, &self.tool_use_id) {
             let needed = self.buffer.len() + piece.len();
             reserve(&mut self.buffer, needed);
             self.buffer.extend_from_slice(piece.as_bytes());
@@ -225,9 +190,20 @@ impl ToolOutputJoin {
     pub fn capacity(&self) -> usize {
         self.buffer.capacity()
     }
-    /// The window of the join a query asks for.
+    /// The window of the join a query asks for: from the start and of the default size when absent. The route clamps both.
     pub fn window(&self, query: ThreadItemOutputWindowQuery) -> ThreadItemOutputWindowResponse {
-        window_of(&self.buffer, query, &self.tool_use_id, self.counters.complete, self.counters.truncated)
+        let offset = query.offset.map_or(0, |offset| offset as usize);
+        let max_bytes = query.max_bytes.map_or(THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES, |max| max as usize);
+        let (start, end) = utf8_window(&self.buffer, offset, max_bytes);
+        ThreadItemOutputWindowResponse {
+            tool_use_id: self.tool_use_id.clone(),
+            offset: start as i64,
+            text: rt::buffer::to_utf8_range(&self.buffer, start, end),
+            total_bytes: self.buffer.len() as i64,
+            next_offset: (end < self.buffer.len()).then_some(end as i64),
+            complete: self.complete(),
+            truncated: self.truncated(),
+        }
     }
 }
 

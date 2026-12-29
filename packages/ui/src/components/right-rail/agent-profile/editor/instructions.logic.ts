@@ -1,5 +1,5 @@
 /**
- * The instruction file editor's rules (agent profile spec §7.4): save against
+ * The instruction file editor's rules: save against
  * the revision it read; on a 409 the owner picks Reload (take the disk's text)
  * or Overwrite (re-read for the fresh revision, then write theirs).
  */

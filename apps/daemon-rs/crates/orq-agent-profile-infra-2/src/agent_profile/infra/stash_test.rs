@@ -191,7 +191,7 @@ async fn list_is_sorted_per_agent_and_skips_broken_entries_with_a_warning() {
         json!({ "version": 1, "agent": agent, "kind": "command", "id": name, "name": name, "stashedAt": "x", "original": { "type": "path", "path": "/x" } })
     };
     mkdir(&commands("bad-json")).await;
-    put(&commands("bad-json/manifest.json"), "{nope").await;
+    put(&commands("bad-json/manifest.json"), r#"{"original":{"env":{"TOKEN":sekret}}}"#).await;
     mkdir(&commands("foreign")).await;
     put(&commands("foreign/manifest.json"), json::stringify(&manifest("claude", "c"))).await;
     put(&commands("foreign/payload"), "another agent's command").await;
@@ -205,6 +205,7 @@ async fn list_is_sorted_per_agent_and_skips_broken_entries_with_a_warning() {
     assert_eq!(names, ["command:alpha", "command:zeta", "hook:stop"]);
     let warnings = s.warnings.0.borrow().clone();
     assert_eq!(warnings.len(), 4, "{}", warnings.join("\n"));
+    assert!(!warnings.join("\n").contains("sekret"));
     assert_eq!(s.stash.list("opencode").await.unwrap(), []);
 }
 

@@ -1,10 +1,10 @@
 # Ephemeral AI VMs ("boxes") — daemon module map
 
-Spec: `docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md`.
-Contracts: `packages/api/src/boxes.ts` (HTTP/UI), `packages/api/src/box-protocol.ts`
-(daemon ↔ `orq-agent` wire), `packages/config/src/boxes.ts` (stores), and
-`contracts.ts` here (seams between the modules below). Test doubles: `testing.ts`
-(`localBoxConnection()` runs "box" operations on this machine).
+Contracts: `packages/api/src/boxes.ts` (HTTP/UI),
+`packages/api/src/box-protocol.ts` (daemon ↔ `orq-agent` wire),
+`packages/config/src/boxes.ts` (stores), and `contracts.ts` here (seams between the
+modules below). Test doubles: `testing.ts` (`localBoxConnection()` runs "box"
+operations on this machine).
 
 | Module | Owns |
 |---|---|
@@ -16,15 +16,15 @@ Contracts: `packages/api/src/boxes.ts` (HTTP/UI), `packages/api/src/box-protocol
 | `boxes/tailscale/` | `TailscaleKeys` over the Tailscale API (API token or OAuth client); `LocalTailscale` (`local.ts`): this machine's `tailscale` CLI — status, serve routes, the operator grant, serve changes with the `sudo -n` fallback, and the Connection's "Set up for me". One instance is made in `startDaemon` and shared with the daemon-level `src/tailnet/` service (Settings → Server's tailnet address, its 30 s repair, shared previews). |
 | `boxes/github/` | GitHub Actions OIDC verification, the Blacksmith control repo (create, workflow commit — re-committed at box create when a template changed —, dispatch, cancel), the workflow templates (`orquester-box.yml` for macOS and Linux boxes, `orquester-device-cache.yml`), and `device-cache.ts`: device-host box paths, cache keys and the cache-building scripts the device service shares. |
 | `boxes/service/` | Box records (`boxes.json`, `box-secrets.json`), `BoxRegistry`, the lifecycle and provisioning pipeline, reconciler, costs, project integration (create/list/delete), the plugin's HTTP routes and events. `byo.ts`: bring-your-own machines — pairing codes (the hub's `pair` route serves their script), pairing over SSH (`addForSsh`, driven by `machines/pairing/`), removal, lending a machine to a project or chat. |
-| `boxes/broker/` | `AgentTokenBroker` and the refresh-scheduling rules (spec §7), `getLentToken` for lends, and the refresh-token-free login files a box gets (`credentials.ts`). |
-| `boxes/lends/` | Lending managed accounts to a box (spec `2026-11-03-lend-accounts-to-boxes-design.md`): `service.ts` (records on `StoredBox.accountLends`, resolving names, preview, all-or-nothing install, every way a lend ends, cleanup on the box), `keeper.ts` (one lend's login kept current from the host), `routes.ts` (`accountLendRoutes`, both transports). |
+| `boxes/broker/` | `AgentTokenBroker` and the refresh-scheduling rules, `getLentToken` for lends, and the refresh-token-free login files a box gets (`credentials.ts`). |
+| `boxes/lends/` | Lending managed accounts to a box: `service.ts` (records on `StoredBox.accountLends`, resolving names, preview, all-or-nothing install, every way a lend ends, cleanup on the box), `keeper.ts` (one lend's login kept current from the host), `routes.ts` (`accountLendRoutes`, both transports). |
 | `boxes/sync/` | `BoxConfigSync`, `BoxTranscriptSync`, the box → host approval queue and its routes. |
 | `boxes/tooling/` | `BoxToolingProvisioner`: per-target plugin tooling (Better TS Typecheck in boxes). |
 | `boxes/remote/` | Routing host features to a box: files, search, uploads/downloads, git runner, terminals, workflows, port forwards, secret files. Also what a box asks the host for: git over the restricted SSH agent (`git-auth.ts`) and the GitHub CLI's API requests, forwarded with the account's token (`gh-api.ts`). |
 | `agent-host/boxes/` | Agent CLIs in boxes: remote spawn, path mapping, auth wiring per CLI, MCP bridge. |
 | `mcp/tools/boxes.ts` | Temporary-box MCP tools and their approval card. |
 | `boxes/temporary/` | The box tools' daemon side: the `TemporaryBoxes` seam the service implements (`connect`ed in the daemon wiring), ownership per chat, exec and background jobs, streamed transfers, port forwards (for a box project's chat, listeners in its own box: `project-forwards.ts`, the hub's one `host-tcp` handler and owner of every box's forward list), the temporary-box routes, chat-close cleanup. |
-| `boxes/agent-ssh/` | Direct SSH for agents (spec `2026-11-22-tailnet-machines-and-agent-ssh-design.md` §4.3): `orq-<name>` aliases per chat and box (and machine-level ones for Free-use machines, `MachineSshAccessPort`), their keys, `~/.ssh/orquester/<name>.conf` and pinned `known_hosts`, the Phase 1 `authorized_keys` lines and the Phase 2 `ssh.keys` push, the proxy socket (`sshProxySocketPath`) behind every alias's ProxyCommand (`ssh-proxy-helper.mjs`, plain Node), the copies in a box project's own box, revocation, and the opt-in `Include` line in `~/.ssh/config`. |
+| `boxes/agent-ssh/` | Direct SSH for agents: `orq-<name>` aliases per chat and box (and machine-level ones for Free-use machines, `MachineSshAccessPort`), their keys, `~/.ssh/orquester/<name>.conf` and pinned `known_hosts`, the Phase 1 `authorized_keys` lines and the Phase 2 `ssh.keys` push, the proxy socket (`sshProxySocketPath`) behind every alias's ProxyCommand (`ssh-proxy-helper.mjs`, plain Node), the copies in a box project's own box, revocation, and the opt-in `Include` line in `~/.ssh/config`. |
 | `boxes/wiring.ts` | Every module above put together over the daemon's services for `startDaemon` (build order, the plugin switch gating the hub and the box tools, routes per transport, shutdown), the Template command runner, and the "Run in box" route's wiring. |
 
 Rules every module follows:
@@ -81,8 +81,8 @@ Known behaviour and provider limits:
   plugin's own files, so in a box chat they run inside the box, with the box's network, tools and
   environment.
 - **Thunder Compute cannot rent boxes.** Its create call takes no startup script, user data,
-  env or name, so `orq-agent` cannot start unattended (`kinds` is empty). The provider can still
-  be connected, priced and cleaned up.
+  env or name, so `orq-agent` cannot start unattended (`kinds` is empty). The provider is
+  not listed and has no offers.
 - **TensorDock is Linux + GPU only.** Its Windows image runs no first-boot script and there is
   no snapshot API for a prepared image.
 - **Scaleway and UpCloud offer no Windows boxes.** Their Windows images run no cloud-init or

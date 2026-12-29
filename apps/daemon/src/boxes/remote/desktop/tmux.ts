@@ -7,24 +7,16 @@
  */
 
 import type { DesktopTmux } from "../../../desktops/manager.ts";
-import { TMUX_NO_SERVER } from "../../../tmux.ts";
+import { assertServiceName, TMUX_NO_SERVER } from "../../../tmux.ts";
 import type { BoxConnection } from "../../contracts.ts";
 import { BoxRunError, runInBox } from "../exec/run.ts";
 
 /** The private tmux server VM desktops run on. */
 export const BOX_DESKTOP_TMUX_SERVER = "orquester-desktops";
 
-const SERVICE_SESSION_PREFIX = "orqsvc-";
 const TMUX_TIMEOUT_MS = 15_000;
 /** A listing's output is the box's to say: never more than this. */
 const TMUX_OUTPUT_BYTES = 1024 * 1024;
-
-/** Throws unless `name` is in the service namespace, as the host's `Tmux` does. */
-function assertServiceName(name: string): void {
-  if (!name.startsWith(SERVICE_SESSION_PREFIX)) {
-    throw new Error(`service session name must start with "${SERVICE_SESSION_PREFIX}" (got "${name}")`);
-  }
-}
 
 function envArgs(env: Record<string, string>): string[] {
   return Object.entries(env)
@@ -137,7 +129,7 @@ export class BoxDesktopTmux implements DesktopTmux {
     return windows;
   }
 
-  /** Kill a session by its exact name; a gone one (or a link that dropped) is no error, as on the host. */
+  /** Kill a session by its exact name; a gone one, or a link that drops during the command, is no error; a link already down throws. */
   async killServiceSession(name: string): Promise<void> {
     await this.run(["kill-session", "-t", `=${name}`]).catch(() => undefined);
   }

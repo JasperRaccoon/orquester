@@ -21,12 +21,11 @@
 
 import { randomBytes } from "node:crypto";
 
-import type { BoxGpuInfo, BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxGpuInfo, type BoxImageOffer, type BoxKind, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
 
 import type {
   BoxProviderAdapter,
   ProviderCallOptions,
-  ProviderCreateRequest,
   ProviderCreateResult,
   ProviderCredentials,
   ProviderInstanceRef,
@@ -35,17 +34,18 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { providerRequest, ProviderHttpError, type ProviderRequest, type ProviderResponse } from "./http.ts";
+import { isoTime } from "./gpu-common.ts";
+import { isNotFound, providerRequest, ProviderHttpError, type ProviderRequest, type ProviderResponse } from "./http.ts";
 import { roundUsd } from "./price-tables.ts";
 import {
   assertKind,
   base64,
   BOX_TAG_KEY,
+  boxTags,
   baseSizeId,
+  boxIdFromTags,
   isGpuKind,
   isManagedName,
-  isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   refString,
@@ -132,7 +132,7 @@ function errorReasons(body: unknown): string | null {
       typeof entry?.reason === "string" ? (typeof entry.field === "string" && entry.field ? `${entry.field}: ${entry.reason}` : entry.reason) : null
     )
     .filter((reason): reason is string => reason !== null);
-  return reasons.length > 0 ? reasons.join("; ").slice(0, 300) : null;
+  return reasons.length > 0 ? headChars(reasons.join("; "), 300) : null;
 }
 
 /** {@link providerRequest} with Linode's error reasons as the message. */
@@ -157,9 +157,8 @@ async function listAll<T>(
 ): Promise<T[]> {
   const items: T[] = [];
   for (let page = 1; ; page++) {
-    const separator = path.includes("?") ? "&" : "?";
     const { data } = await linodeRequest<LinodePage>(
-      { url: `${API}${path}${separator}page=${page}&page_size=${PAGE_SIZE}`, headers: { ...headers(credentials), ...extraHeaders } },
+      { url: `${API}${path}?page=${page}&page_size=${PAGE_SIZE}`, headers: { ...headers(credentials), ...extraHeaders } },
       options
     );
     items.push(...((data.data as T[] | undefined) ?? []));
@@ -234,17 +233,7 @@ function eligibleRegion(region: LinodeRegion): boolean {
 /** Linode timestamps are UTC without a zone suffix (`2026-10-19T23:00:37`). */
 function createdAt(value: string | undefined): string | null {
   if (!value) return null;
-  return isoOrNull(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
-}
-
-function boxIdFromTags(tags: string[] | undefined): string | null {
-  const prefix = `${BOX_TAG_KEY}=`;
-  const tag = tags?.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
-}
-
-function tagsFor(request: ProviderCreateRequest): string[] {
-  return [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}=${value}`)];
+  return isoTime(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
 }
 
 /** Required by the API when deploying an image; nobody logs in with it, so it is never stored. */
@@ -341,7 +330,7 @@ export const linodeAdapter: BoxProviderAdapter = {
           image: request.image ?? DEFAULT_IMAGE,
           root_pass: throwawayRootPassword(),
           authorized_keys: [request.sshPublicKey],
-          tags: tagsFor(request),
+          tags: boxTags(request.tags),
           metadata: { user_data: base64(request.bootstrap.cloudInit) },
           booted: true,
           backups_enabled: false

@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { agentSshAliasName, agentSshKeyComment, parseAgentSshKeyComment } from "./agent-ssh.ts";
-import { boxMachineId, parseMachineId, tailnetMachineId } from "./machines.ts";
+import { boxMachineId, tailnetMachineId } from "./machines.ts";
 
-test("machine ids round-trip and anything else parses as no machine", () => {
-  assert.deepEqual(parseMachineId(tailnetMachineId("nX1abcCNTRL")), { kind: "tailnet", stableId: "nX1abcCNTRL" });
-  assert.deepEqual(parseMachineId(boxMachineId("0a1b2c3d4e5f")), { kind: "box", boxId: "0a1b2c3d4e5f" });
-  for (const id of ["", "ts:", "box:", "local", "ts:a/b", "box:../x", "vphone:abc"]) assert.equal(parseMachineId(id), null, id);
+test("machine ids are the prefixed StableID or box id, and a part that cannot be one throws", () => {
+  assert.equal(tailnetMachineId("nX1abcCNTRL"), "ts:nX1abcCNTRL");
+  assert.equal(boxMachineId("0a1b2c3d4e5f"), "box:0a1b2c3d4e5f");
   assert.throws(() => tailnetMachineId("a b"));
 });
 

@@ -1,24 +1,17 @@
 {
  "plugins load in turn": [
   "declared",
-  "registering /one /one",
   "one starts",
   "one ends",
-  "registering /deep /one/deep",
   "deep /one/deep",
   "route GET /one/deep/x /x /one/deep",
   "route HEAD /one/deep/x /x /one/deep",
-  "after deep fine",
   "shared true",
-  "after shared",
-  "registering - /",
   "two /",
   "route GET / / -",
   "route HEAD / / -",
   "fine",
-  "fine",
-  "true",
-  "false"
+  "fine"
  ],
  "an awaited plugin loads now": [
   "zero",
@@ -35,12 +28,6 @@
   "Error E_DB no database",
   "onClose",
   "fine"
- ],
- "a plugin that fails, forgiven": [
-  "after Error - no database",
-  "goes on",
-  "fine",
-  "404"
  ],
  "an awaited plugin that fails": [
   "Error - no database",
@@ -82,10 +69,8 @@
   "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot call \"addHook\"!",
   "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot call \"setErrorHandler\"!",
   "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot call \"setNotFoundHandler\"!",
-  "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot call \"setReplySerializer\"!",
   "FastifyError FST_ERR_DEC_AFTER_START The decorator 'late' has been added after start!",
   "FastifyError FST_ERR_CTP_INSTANCE_ALREADY_STARTED Cannot call \"addContentTypeParser\" when fastify instance is already started!",
-  "FastifyError FST_ERR_CTP_INSTANCE_ALREADY_STARTED Cannot call \"removeContentTypeParser\" when fastify instance is already started!",
   "FastifyError FST_ERR_CTP_INSTANCE_ALREADY_STARTED Cannot call \"removeAllContentTypeParsers\" when fastify instance is already started!",
   "FastifyError AVV_ERR_ROOT_PLG_BOOTED Root plugin has already booted"
  ],
@@ -95,10 +80,6 @@
   "a onReady",
   "b onReady",
   "listening",
-  "root onListen",
-  "shared onListen",
-  "a onListen",
-  "b onListen",
   "listen answered",
   "root preClose",
   "shared preClose",
@@ -114,11 +95,6 @@
   "fine",
   "fine"
  ],
- "a listen hook that fails": [
-  "one",
-  "log 50 listened badly {}",
-  "two"
- ],
  "close hooks that fail": [
   "third",
   "second",
@@ -132,7 +108,6 @@
   "fine",
   "fine",
   "FastifyError FST_ERR_REOPENED_CLOSE_SERVER Fastify has already been closed and cannot be reopened",
-  "root onListen",
   "fine"
  ],
  "listening twice": [
@@ -145,7 +120,6 @@
  ],
  "a unix socket": [
   "log 30 Server listening at /s {}",
-  "/s",
   "/s",
   "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 22\r\nDate: now\r\nConnection: close\r\n\r\n{\"ip\":null,\"host\":\"a\"}",
   "false"
@@ -172,11 +146,9 @@
  "inject says who asks": [
   "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":null}",
   "{\"method\":\"GET\",\"url\":\"/x?a=1&b=2+3&c=%C3%B1%26\",\"query\":{\"a\":\"1\",\"b\":\"2 3\",\"c\":\"ñ&\"},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":null}",
-  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"cookie\":\"z=0; a=1; b=a%20b%3B\",\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":null}",
-  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\",\"cookie\":\"a=1\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":null}",
   "{\"method\":\"GET\",\"url\":\"/x?q=1\",\"query\":{\"q\":\"1\"},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"example.com:8080\"},\"ip\":\"127.0.0.1\",\"host\":\"example.com:8080\",\"body\":null}",
   "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"example.com:80\"},\"ip\":\"127.0.0.1\",\"host\":\"example.com:80\",\"body\":null}",
-  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"me.example\"},\"ip\":\"10.1.2.3\",\"host\":\"me.example\",\"body\":null}",
+  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\"},\"ip\":\"10.1.2.3\",\"host\":\"localhost:80\",\"body\":null}",
   "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"host\":\"mine\",\"user-agent\":\"test\",\"x-number\":\"3\"},\"ip\":\"127.0.0.1\",\"host\":\"mine\",\"body\":null}",
   "{\"method\":\"POST\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\",\"content-type\":\"application/json\",\"content-length\":\"10\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":{\"a\":\"ñ\"}}",
   "{\"method\":\"POST\",\"url\":\"/x\",\"query\":{},\"headers\":{\"content-type\":\"text/x\",\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\",\"content-length\":\"5\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":\"plain\"}",
@@ -186,11 +158,7 @@
  ],
  "a client that leaves": [
   "request /up",
-  "aborted /up"
- ],
- "a connection that stays silent": [
-  "timeout /never",
-  ""
+  "closed, aborted true"
  ],
  "a reply taken over": [
   "sent true",

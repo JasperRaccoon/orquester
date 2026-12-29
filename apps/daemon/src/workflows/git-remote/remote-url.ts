@@ -1,6 +1,5 @@
-// Pure helpers over git remote URLs: the repo key one git-trigger poller is shared under, the
-// display name a trigger card shows, and the shape check every URL passes before it reaches
-// `git ls-remote` / `git clone` (spec 2026-09-28-automated-workflows-design.md §6.2, §5.10).
+// Pure helpers over git remote URLs: the repo key one git-trigger poller is shared under, and
+// the shape check every URL passes before it reaches `git ls-remote` / `git clone`.
 
 /** A remote URL split into its host (lowercased, no port, no userinfo) and its path segments. */
 export interface ParsedRemote {
@@ -15,11 +14,15 @@ const HOST_ALIASES: Record<string, string> = {
   "www.github.com": "github.com",
   "ssh.bitbucket.org": "bitbucket.org",
   "www.bitbucket.org": "bitbucket.org",
-  "altssh.bitbucket.org": "bitbucket.org"
+  "altssh.bitbucket.org": "bitbucket.org",
+  "altssh.gitlab.com": "gitlab.com"
 };
 
 /** Forges whose repo path is always exactly `owner/repo` (anything after is a browse suffix). */
 const TWO_SEGMENT_HOSTS = new Set(["github.com", "bitbucket.org"]);
+
+/** Hosts that are no Bitbucket Server: there `scm`, `projects` and `repos` are ordinary names. */
+const NOT_BITBUCKET_SERVER = new Set([...TWO_SEGMENT_HOSTS, "gitlab.com"]);
 
 /** Any whitespace or control character — never legitimate in a remote URL. */
 const UNSAFE_CHARS = /[\s\u0000-\u001f\u007f]/;
@@ -85,7 +88,9 @@ export function parseRemoteUrl(input: string): ParsedRemote | null {
   if (segments.length > 0) {
     segments[segments.length - 1] = segments[segments.length - 1].replace(/\.git$/i, "");
   }
-  segments = dcSegments(segments) ?? segments;
+  if (!NOT_BITBUCKET_SERVER.has(host)) {
+    segments = dcSegments(segments) ?? segments;
+  }
   if (TWO_SEGMENT_HOSTS.has(host)) {
     segments = segments.slice(0, 2).map((segment) => segment.replace(/\.git$/i, ""));
   }
@@ -125,15 +130,6 @@ function dcSegments(segments: string[]): string[] | null {
 export function repoKeyOf(url: string): string | null {
   const parsed = parseRemoteUrl(url);
   return parsed ? `${parsed.host}/${parsed.segments.join("/")}`.toLowerCase() : null;
-}
-
-/**
- * "owner/repo" as the trigger card shows it (original case; DC `PROJECT/repo`, a GitLab
- * subgroup `group/sub/repo`). Falls back to the trimmed input when it cannot be parsed.
- */
-export function repoDisplayName(url: string): string {
-  const parsed = parseRemoteUrl(url);
-  return parsed ? parsed.segments.join("/") : url.trim();
 }
 
 /**

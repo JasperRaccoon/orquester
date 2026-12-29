@@ -1,5 +1,5 @@
 /**
- * The plugin's settings (spec §6, §11.2, §11.3): provider credentials and their offers, the
+ * The plugin's settings: provider credentials and their offers, the
  * "Runs on" kinds, the connection route boxes dial, and the Blacksmith
  * macOS setup. Secret values go into box-secrets.json and never come back out: responses carry a
  * `keyHint` (last four characters) at most.
@@ -26,6 +26,7 @@ import {
   type SetBoxConnectionRequest,
   type SetBoxProviderCredentialsRequest
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { StoredBox } from "@orquester/config";
 
 import type { BoxProviderAdapter, BoxProviderRegistry, ProviderCredentials, TailscaleKeys } from "../contracts.ts";
@@ -214,7 +215,7 @@ export class BoxSettings implements BoxConnectivity {
 
   adapter(id: string): BoxProviderAdapter {
     const adapter = this.deps.providers.get(id as BoxProviderId);
-    if (!adapter) throw new BoxError(404, "BOX_INVALID_REQUEST", `No box provider "${id.slice(0, 64)}".`);
+    if (!adapter) throw new BoxError(404, "BOX_INVALID_REQUEST", `No box provider "${headChars(id, 64)}".`);
     return adapter;
   }
 
@@ -224,10 +225,9 @@ export class BoxSettings implements BoxConnectivity {
   }
 
   providerInfo(adapter: BoxProviderAdapter): BoxProviderInfo {
-    const settings = this.deps.store.providerSettings(adapter.id);
     const credentials = this.deps.store.providerCredentials(adapter.id);
     let status: BoxProviderInfo["status"];
-    let error = settings.error ?? null;
+    let error: string | null = null;
     let hint: string | null = null;
     if (adapter.id === "byo") {
       // Nothing to connect: the owner's machines are there whenever the plugin is on.
@@ -242,7 +242,7 @@ export class BoxSettings implements BoxConnectivity {
     } else if (!credentials) {
       status = "not-configured";
     } else {
-      status = settings.status === "error" ? "error" : "connected";
+      status = "connected";
       const secret = adapter.credentialFields.find((field) => field.secret) ?? adapter.credentialFields[0];
       hint = secret ? keyHint(credentials[secret.id]) : null;
     }
@@ -296,12 +296,6 @@ export class BoxSettings implements BoxConnectivity {
     if (!result.ok) throw new BoxError(400, "BOX_PROVIDER_ERROR", `${adapter.label} refused the credentials: ${result.message}`);
     await this.assertSeesLiveBoxes(adapter, credentials);
     await this.deps.store.setProviderCredentials(adapter.id, credentials);
-    const at = new Date(this.deps.clock.now()).toISOString();
-    await this.deps.store.updateProviderSettings(adapter.id, (settings) => {
-      settings.status = "connected";
-      settings.error = null;
-      settings.checkedAt = at;
-    });
     this.invalidateOffers(adapter.id);
     this.deps.providersChanged();
     return this.providerInfo(adapter);
@@ -356,7 +350,6 @@ export class BoxSettings implements BoxConnectivity {
     } else {
       await this.deps.store.setProviderCredentials(adapter.id, null);
     }
-    await this.deps.store.updateProviderSettings(adapter.id, () => null);
     this.invalidateOffers(adapter.id);
     this.deps.providersChanged();
     return this.providerInfo(adapter);
@@ -366,7 +359,7 @@ export class BoxSettings implements BoxConnectivity {
   configured(id: BoxProviderId): boolean {
     if (id === "byo") return true;
     if (id === "blacksmith") return this.blacksmithReady();
-    return this.deps.store.providerCredentials(id) !== null && this.deps.store.providerSettings(id).status !== "error";
+    return this.deps.store.providerCredentials(id) !== null;
   }
 
   async credentials(provider: BoxProviderId): Promise<ProviderCredentials | null> {
@@ -390,7 +383,7 @@ export class BoxSettings implements BoxConnectivity {
   /**
    * A provider's offers for a kind, cached {@link OFFERS_TTL_MS} (a failed fetch is not cached).
    * `machineAllowed` (an agent's request): only the owner's machines it may use are offered
-   * (tailnet machines spec §4.1: a Hidden machine, or one with Commands and SSH off, is unknown to it).
+   * (a Hidden machine, or one with Commands and SSH off, is unknown to it).
    */
   async offers(id: string, kind: unknown, machineAllowed?: (boxId: string) => boolean): Promise<BoxOffersResponse> {
     const adapter = this.adapter(id);
@@ -522,12 +515,11 @@ export class BoxSettings implements BoxConnectivity {
     return origin ? normalizeOrigin(origin) : null;
   }
 
-  /** The settings with Tailscale on this machine as last read (see {@link loadConnectionSettings}). */
-  connectionSettings(): BoxConnectionSettings {
+  /** The settings, with Tailscale on this machine as last read unless given (see {@link loadConnectionSettings}). */
+  connectionSettings(local = this.deps.localTailscale?.cached() ?? null): BoxConnectionSettings {
     const stored = this.deps.store.connection();
     const secrets = this.deps.store.tailscale();
     const daemonUrl = stored.tailscaleDaemonUrl ?? null;
-    const local = this.deps.localTailscale?.cached() ?? null;
     return {
       mode: this.mode(),
       publicUrl: this.publicUrl(),
@@ -549,9 +541,9 @@ export class BoxSettings implements BoxConnectivity {
   }
 
   /** {@link connectionSettings} after reading Tailscale on this machine (cached briefly). */
-  async loadConnectionSettings(options: { fresh?: boolean } = {}): Promise<BoxConnectionSettings> {
-    await this.deps.localTailscale?.state(options);
-    return this.connectionSettings();
+  async loadConnectionSettings(): Promise<BoxConnectionSettings> {
+    // Not from the cache: a serve change made meanwhile empties it.
+    return this.connectionSettings(await this.deps.localTailscale?.state());
   }
 
   async setConnection(body: SetBoxConnectionRequest | undefined): Promise<BoxConnectionSettings> {
@@ -626,10 +618,15 @@ export class BoxSettings implements BoxConnectivity {
     return this.loadConnectionSettings();
   }
 
+  /** The route a Check tries. */
+  private checkedRoute(): { mode: BoxConnectionMode; url: string | null } {
+    const mode = this.mode();
+    return { mode, url: mode === "tailscale" ? (this.deps.store.connection().tailscaleDaemonUrl ?? null) : this.publicUrl() };
+  }
+
   /** Fetch `<url>/api/boxes/agent/linux-x64` without credentials: Orquester's own route answers 401. */
   async testConnection(): Promise<BoxConnectionSettings> {
-    const mode = this.mode();
-    const url = mode === "tailscale" ? (this.deps.store.connection().tailscaleDaemonUrl ?? null) : this.publicUrl();
+    const { mode, url } = this.checkedRoute();
     let ok = false;
     let message: string;
     // The remedy depends on what Tailscale serves right now.
@@ -653,7 +650,9 @@ export class BoxSettings implements BoxConnectivity {
     }
     const at = new Date(this.deps.clock.now()).toISOString();
     await this.deps.store.updateConnection((settings) => {
-      settings.lastCheck = { at, ok, message };
+      // A route saved while this Check waited was not the one it tried.
+      const current = this.checkedRoute();
+      if (current.mode === mode && current.url === url) settings.lastCheck = { at, ok, message };
     });
     if (ok) this.rerunBlacksmithChecks();
     return this.loadConnectionSettings();
@@ -685,6 +684,9 @@ export class BoxSettings implements BoxConnectivity {
     }
     let port = local.servePort;
     if (!local.serving) {
+      if (!local.serveCommand) {
+        throw new BoxError(409, "BOX_CONNECTION_NOT_CONFIGURED", "Tailscale didn't answer `tailscale serve status` on this machine, so a free port can't be told: check that tailscaled is running (`tailscale status`), then try again.");
+      }
       const result = await localTailscale.serve(port);
       if (!result.ok) {
         if (result.reason === "permission") throw new BoxError(409, "BOX_TAILSCALE_NEEDS_PERMISSION", result.message, result.commands);
@@ -766,11 +768,10 @@ export class BoxSettings implements BoxConnectivity {
   // ---- Blacksmith ---------------------------------------------------------------------------------
 
   /**
-   * Start the Blacksmith device-cache workflow (Devices phase 2 §2 goal 6): builds and saves the
+   * Start the Blacksmith device-cache workflow: builds and saves the
    * device caches of `request.os` that are missing. Resolves the run id for {@link deviceCacheWarmStatus}.
    */
   async dispatchDeviceCacheWarm(request: DeviceCacheWarmRequest): Promise<DeviceCacheWarmRun> {
-    if (request?.os !== "macos" && request?.os !== "linux") throw new BoxError(400, "BOX_INVALID_REQUEST", '`os` must be "macos" or "linux".');
     const { driver, credentials } = await this.blacksmithCalls();
     try {
       return await driver.dispatchDeviceCacheWarm(credentials, request, AbortSignal.timeout(DEVICE_CACHE_CALL_TIMEOUT_MS));
@@ -843,6 +844,14 @@ export class BoxSettings implements BoxConnectivity {
     this.deps.providersChanged();
   }
 
+  /** At start no step is running: one stored so was cut off by the daemon's end. Failed, it can be run again. */
+  async failInterruptedBlacksmithSteps(): Promise<void> {
+    for (const step of this.blacksmithSteps()) {
+      if (step.state !== "running") continue;
+      await this.setBlacksmithStep(step.id, { state: "failed", message: "The daemon stopped before this step finished. Run it again.", actionUrl: null });
+    }
+  }
+
   /** Save the account and org, then run the automatic steps in order, stopping at the first that needs the owner. */
   async setBlacksmith(body: SetBlacksmithSetupRequest | undefined): Promise<BlacksmithSetupResponse> {
     const request = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
@@ -911,6 +920,7 @@ export class BoxSettings implements BoxConnectivity {
     const driver = this.deps.blacksmith;
     const signal = AbortSignal.timeout(5 * 60_000);
     const steps: Partial<Record<BlacksmithSetupStepId, StoredStep>> = {};
+    let controlRepo: { repo: string; workflowFile: string } | null = null;
     const stop = (id: BlacksmithSetupStepId, state: BlacksmithSetupStepState, message: string, actionUrl: string | null = null) => {
       steps[id] = { state, message, actionUrl };
     };
@@ -948,16 +958,16 @@ export class BoxSettings implements BoxConnectivity {
       }
       try {
         const { repo, workflowFile } = await driver.ensureControlRepo(token, org, { daemonUrl: route.daemonUrl, tailscale: route.join, signal });
-        await this.deps.store.updateBlacksmith((settings) => {
-          settings.repo = repo;
-          settings.workflowFile = workflowFile;
-        });
+        controlRepo = { repo, workflowFile };
         steps.repo = { state: "ok", message: repo, actionUrl: null };
       } catch (error) {
         stop("repo", "failed", errorLine(error));
       }
-    })();
+    })().catch((error) => stop("account", "failed", errorLine(error)));
     await this.deps.store.updateBlacksmith((settings) => {
+      // Another account or org picked meanwhile (or the setup removed): its own check is queued, and nothing found here holds for it.
+      if (settings.gitAccountId !== setup.gitAccountId || settings.org !== setup.org) return;
+      Object.assign(settings, controlRepo);
       const previous = typeof settings.steps === "object" && settings.steps !== null ? (settings.steps as Record<string, unknown>) : {};
       // The test step keeps its last result; every other step is what this run found (or todo).
       settings.steps = { ...(previous.test ? { test: previous.test } : {}), ...steps };

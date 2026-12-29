@@ -50,6 +50,14 @@ fn redaction_collapses_a_percent_encoded_home_in_either_hex_case() {
 fn redaction_masks_auth_headers_bearer_values_and_token_shapes() {
     assert_eq!(redact("Authorization: Bearer abc.def-ghi"), "Authorization: [redacted]");
     assert_eq!(redact("x-api-key=supersecretvalue"), "x-api-key=[redacted]");
+    assert_eq!(
+        redact(r#"{"authorization":"Digest name=\"u\", nonce=\"n\"","msg":"invalid api key"}"#),
+        r#"{"authorization":[redacted],"msg":"invalid api key"}"#
+    );
+    assert_eq!(redact(r#"{\"x-api-key\": \"0123456789abcdef\"}"#), r#"{\"x-api-key\": [redacted]}"#);
+    // No closing quote, or no string: the rest of the line goes.
+    assert_eq!(redact(r#"{"authorization":"Basic dXNl"#), r#"{"authorization":[redacted]"#);
+    assert_eq!(redact(r#"{"authorization":["Basic dXNl"]}"#), r#"{"authorization":[redacted]"#);
     assert_eq!(redact("used sk-abcdefghijklmnop and ghp_ABCDEFGHIJKLMNOPQR"), "used [redacted] and [redacted]");
     assert_eq!(redact("token xoxb-1234567890ab"), "token [redacted]");
     // A bare prefix in prose is not a credential and must survive.
@@ -113,6 +121,18 @@ fn capture_splits_lines_with_a_remainder_and_flushes_the_tail() {
     assert!(capture.push("trailing").is_empty());
     assert_eq!(texts(capture.flush()), ["trailing"]);
     assert!(capture.flush().is_empty());
+}
+
+/// "capture decodes a multi-byte character split across chunks"
+#[test]
+fn capture_decodes_a_multi_byte_character_split_across_chunks() {
+    let capture = StderrCapture::new(ClassifyOptions { home_dirs: vec!["/home/josé".to_owned()], ..Default::default() });
+    let bytes = "odd /home/josé/creds\né".as_bytes();
+    let split = bytes.iter().position(|byte| *byte == 0xa9).unwrap();
+    assert!(capture.push(&bytes[..split]).is_empty());
+    assert_eq!(texts(capture.push(&bytes[split..bytes.len() - 1])), ["odd ~/creds"]);
+    // The stream ended inside a character.
+    assert_eq!(texts(capture.flush()), ["\u{FFFD}"]);
 }
 
 /// "capture keeps a redacted, bounded tail"

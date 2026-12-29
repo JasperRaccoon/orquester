@@ -13,6 +13,7 @@ import {
   tsRustPluginDir,
   tsrsEngineDir
 } from "@orquester/config";
+import { isFile } from "../../path-probes.ts";
 import { TS_CHECKER_ENGINE_CATALOG, tsCheckerEngineEntry } from "../catalog.ts";
 import { PluginsError } from "../errors.ts";
 import type { PluginUpdateTarget, PluginUpdater } from "../updater.ts";
@@ -29,7 +30,6 @@ import {
   resolveTsRustRelease,
   tsRustBinaryPath
 } from "./installer.ts";
-import { stat } from "node:fs/promises";
 
 export interface TsRustUpdaterOptions {
   baseDir: string;
@@ -157,11 +157,4 @@ function engineVersionsIn(state: PluginState, engine: TsCheckerEngine): PluginEn
   if (engine !== "tsrs") return state;
   state.tsrs ??= {};
   return state.tsrs;
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (info) => info.isFile(),
-    () => false
-  );
 }

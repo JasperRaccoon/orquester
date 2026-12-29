@@ -1,5 +1,5 @@
 /**
- * Agent chat — the per-thread scroll/disclosure LRU (spec §7.2).
+ * Agent chat — the per-thread scroll/disclosure LRU.
  *
  * Ported from T3 Code (MIT):
  * `apps/web/src/components/chat/timelineScrollAnchoring.ts:110-141` — the
@@ -197,27 +197,12 @@ export function timelinePositionStore(): TimelinePositionStore {
 // Disclosure helpers
 // ---------------------------------------------------------------------------
 
-export function setToolOutputOffset(
-  state: DisclosureState,
-  rowId: string,
-  offset: number
-): DisclosureState {
-  if (state.toolOutputOffsets[rowId] === offset) {
-    return state;
-  }
-  return { ...state, toolOutputOffsets: { ...state.toolOutputOffsets, [rowId]: offset } };
-}
-
 export function disclosureSets(state: DisclosureState): {
   expandedTurnIds: ReadonlySet<string>;
   expandedGroupIds: ReadonlySet<string>;
-  expandedAgentIds: ReadonlySet<string>;
-  expandedReasoningIds: ReadonlySet<string>;
 } {
   return {
     expandedTurnIds: new Set(state.expandedTurnIds),
-    expandedGroupIds: new Set(state.expandedGroupIds),
-    expandedAgentIds: new Set(state.expandedAgentIds),
-    expandedReasoningIds: new Set(state.expandedReasoningIds)
+    expandedGroupIds: new Set(state.expandedGroupIds)
   };
 }

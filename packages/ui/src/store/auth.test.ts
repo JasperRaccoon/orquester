@@ -10,6 +10,7 @@ import { beforeEach, describe, it, mock } from "node:test";
 
 import type { AuthLoginRequest, AuthSecondFactorChallenge, AuthSecondFactorLoginRequest } from "@orquester/api";
 
+import { mapStorage } from "../lib/agent-chat/test-helpers.ts";
 import { fakeIndexedDb } from "../lib/agent-chat/testing/indexed-db.ts";
 import { ApiError, type ApiClient } from "../lib/api-client.ts";
 import type { UiConnection } from "../types";
@@ -18,11 +19,7 @@ import { useAppStore } from "./app.ts";
 const database = fakeIndexedDb();
 globalThis.indexedDB = database.factory;
 const storage = new Map<string, string>();
-(globalThis as { localStorage?: unknown }).localStorage = {
-  getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => void storage.set(key, value),
-  removeItem: (key: string) => void storage.delete(key)
-};
+(globalThis as { localStorage?: unknown }).localStorage = mapStorage(() => storage);
 // Rebuilding a client opens the shared terminal WebSocket: keep it inert here.
 (globalThis as { WebSocket?: unknown }).WebSocket = class {
   static OPEN = 1;
@@ -341,5 +338,57 @@ describe("the remote list on a client whose home is the remote (web)", () => {
     await store().loadRemotes();
     assert.equal(storage.has(`orquester.session:${ENDPOINT}`), false);
     assert.deepEqual(store().authPrompt, { connectionId: CONNECTION.id });
+  });
+
+  /** The web client on another server: `saved` gets each list its home daemon is sent, `status` is its answer. */
+  async function onAnotherServer(saved: unknown[], status = 200) {
+    useAppStore.setState({ connect: async () => undefined, connectionStatus: "disconnected" });
+    const httpClient = {
+      send: async (req: { url: string; method: string; headers?: Record<string, string>; body?: unknown }) => {
+        assert.equal(`${req.method} ${req.url}`, `PUT ${ENDPOINT}/api/config/remotes`);
+        assert.equal(req.headers?.Authorization, `Bearer ${TOKEN}`);
+        saved.push(JSON.parse(String(req.body)).map((remote: { id: string }) => remote.id));
+        return { status, ok: status === 200, headers: { "content-type": "application/json" }, text: async () => "[]" };
+      }
+    };
+    await store().initConnections({ localConnection: CONNECTION, httpClient: httpClient as never, defaultUseTitlebar: false });
+    storage.set(`orquester.session:${ENDPOINT}`, TOKEN);
+    const other = { ...CONNECTION, id: "other", endpoint: "https://other.example" };
+    useAppStore.setState({
+      api: { ...fakeApi(), connection: other } as unknown as ApiClient,
+      activeConnectionId: "other",
+      connections: [CONNECTION, other]
+    });
+  }
+
+  it("is saved from another server too, without the home itself", async () => {
+    const saved: unknown[] = [];
+    await onAnotherServer(saved);
+    const added = await store().addRemote({ name: "New", baseUrl: "https://new.example" });
+    await store().removeRemote("other");
+    assert.deepEqual(saved, [["other", added], [added]]);
+    assert.equal(store().activeConnectionId, CONNECTION.id);
+  });
+
+  it("keeps the home itself when it is asked to remove it", async () => {
+    const saved: unknown[] = [];
+    await onAnotherServer(saved);
+    await store().removeRemote(CONNECTION.id);
+    assert.deepEqual(store().connections.map((c) => c.id), [CONNECTION.id, "other"]);
+    assert.deepEqual(saved, []);
+  });
+
+  it("stays as it was, with a notice, when it cannot be saved", async () => {
+    await onAnotherServer([], 500);
+    assert.equal(await store().addRemote({ name: "New", baseUrl: "https://new.example" }), null);
+    await store().removeRemote("other");
+    assert.deepEqual(store().connections.map((c) => c.id), [CONNECTION.id, "other"]);
+    assert.ok(store().notice);
+  });
+
+  it("names the home once when an older build saved it in the list", async () => {
+    await signedInHome(async () => [{ id: CONNECTION.id, name: "Remote", kind: "remote", baseUrl: ENDPOINT }, ...REMOTES]);
+    await store().loadRemotes();
+    assert.deepEqual(store().connections.map((c) => c.id), [CONNECTION.id, "other"]);
   });
 });

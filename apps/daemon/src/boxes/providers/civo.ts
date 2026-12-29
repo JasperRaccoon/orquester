@@ -21,7 +21,7 @@
  * - Errors come as `{ code, reason, details? }`; the reason is the message.
  */
 
-import type { BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxImageOffer, type BoxKind, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
 
 import type {
   BoxProviderAdapter,
@@ -35,13 +35,15 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { providerRequest, ProviderHttpError, type ProviderRequest, type ProviderResponse } from "./http.ts";
 import { CIVO_INSTANCE_HOURLY_USD, roundUsd, type CivoInstanceFamily } from "./price-tables.ts";
 import {
   assertKind,
   BOX_TAG_KEY,
+  boxTags,
+  boxIdFromTags,
   isManagedName,
-  isoOrNull,
   managedBoxId,
   ProviderInputError,
   refString,
@@ -121,7 +123,7 @@ function errorReason(body: unknown): string | null {
   const record = body as Record<string, unknown>;
   if (typeof record.reason === "string" && record.reason.length > 0) {
     const details = typeof record.details === "string" && record.details.length > 0 ? `, ${record.details}` : "";
-    return `${record.reason}${details}`.slice(0, 300);
+    return headChars(`${record.reason}${details}`, 300);
   }
   return typeof record.result === "string" && record.result.length > 0 ? record.result.replace(/_/g, " ") : null;
 }
@@ -251,16 +253,6 @@ async function defaultNetworkId(credentials: ProviderCredentials, region: string
   return network.id;
 }
 
-function tagsFor(request: ProviderCreateRequest): string {
-  return [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}=${value}`)].join(" ");
-}
-
-function boxIdFromTags(tags: string[] | null | undefined): string | null {
-  const prefix = `${BOX_TAG_KEY}=`;
-  const tag = tags?.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
-}
-
 async function listInstances(credentials: ProviderCredentials, region: string, options: ProviderCallOptions): Promise<CivoInstance[]> {
   const items: CivoInstance[] = [];
   for (let page = 1; ; page++) {
@@ -357,7 +349,7 @@ export const civoAdapter: BoxProviderAdapter = {
           public_ip: "create",
           initial_user: INITIAL_USER,
           script: request.bootstrap.posixScript,
-          tags: tagsFor(request)
+          tags: boxTags(request.tags).join(" ")
         }
       },
       options
@@ -413,7 +405,7 @@ export const civoAdapter: BoxProviderAdapter = {
           ref: { instanceId: instance.id, region: region.code },
           name: instance.hostname,
           boxId: managedBoxId(boxIdFromTags(instance.tags), instance.hostname),
-          createdAt: isoOrNull(instance.created_at),
+          createdAt: isoTime(instance.created_at),
           state: mapState(instance.status)
         });
       }

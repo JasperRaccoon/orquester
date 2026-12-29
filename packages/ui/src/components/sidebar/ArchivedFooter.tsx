@@ -8,6 +8,7 @@ import {
   DropdownLabel,
   PasswordVerify
 } from "../ui";
+import { noticeOnFailure } from "../../lib/launch-notice";
 import { useAppStore } from "../../store/app";
 import { Count, ROW_ICON } from "./parts";
 // boxes:
@@ -20,7 +21,7 @@ export type ArchivedScope = "workspaces" | "projects";
  * Muted sidebar entry for archived items: the archived workspaces (under the
  * workspace list), or the open workspace's archived projects (inside its
  * expanded row). Hidden entirely when nothing is archived in that scope.
- * Rows are inert except Unarchive — no navigation into archived items (spec). With "Protect archived data" on, the panel body demands the
+ * Rows are inert except Unarchive — no navigation into archived items. With "Protect archived data" on, the panel body demands the
  * password on every open: the dropdown/sheet unmounts its children on close,
  * so the `verified` state below cannot outlive one open.
  */
@@ -63,7 +64,7 @@ const ArchivedPanel: React.FC<{ scope: ArchivedScope }> = ({ scope }) => {
   const protectArchived = useAppStore((s) => s.protectArchived);
   const protectArchivedLoaded = useAppStore((s) => s.protectArchivedLoaded);
   const loadProtectArchived = useAppStore((s) => s.loadProtectArchived);
-  // Fresh mount per open ⇒ the gate re-asks every time (spec decision #5).
+  // Fresh mount per open ⇒ the gate re-asks every time.
   // "Not yet known" counts as protected: connect() races this fetch against the
   // workspace load, so the footer can be clickable before the flag lands, and a
   // failed fetch leaves it unknown for the rest of the session. Failing open in
@@ -111,9 +112,9 @@ const ArchivedList: React.FC<{ scope: ArchivedScope }> = ({ scope }) => {
           .map((p) => ({
             key: p.path,
             name: p.name,
-            // boxes: an archived box project's VM keeps running (§8.11).
+            // boxes: an archived box project's VM keeps running.
             note: p.box ? <ArchivedBoxNote projectPath={p.path} listed={p.box} /> : null,
-            unarchive: () => void setProjectArchived(p, false)
+            unarchive: () => void noticeOnFailure(setProjectArchived(p, false), `Could not unarchive ${p.name}`)
           }))
       : workspaces
           .filter((w) => w.isArchived)
@@ -121,7 +122,7 @@ const ArchivedList: React.FC<{ scope: ArchivedScope }> = ({ scope }) => {
             key: w.path,
             name: w.name,
             note: null,
-            unarchive: () => void setWorkspaceArchived(w.name, false)
+            unarchive: () => void noticeOnFailure(setWorkspaceArchived(w.name, false), `Could not unarchive ${w.name}`)
           }));
 
   return (

@@ -20,9 +20,9 @@ import {
   type SecretEntryDraft,
   type SecretEntryView
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "../../errors.ts";
 import type { PortableMcpServer } from "../types.ts";
-import { isRecord } from "./settings.ts";
 
 /** The wire transport of a definition; `null` for a type the editor cannot represent (`ws`, `sdk`, …). */
 export function mcpTransportOf(def: Record<string, unknown>): McpTransport | null {
@@ -99,7 +99,7 @@ function resolveSecretEntries(
       throw profileErrors.invalidItem(`Every ${field} entry needs a key.`);
     }
     if ("keep" in entry && entry.keep === true) {
-      if (!(entry.key in existing)) {
+      if (!Object.hasOwn(existing, entry.key)) {
         throw profileErrors.invalidItem(`${field} "${entry.key}" has no saved value to keep; enter one.`);
       }
       out[entry.key] = existing[entry.key]!;

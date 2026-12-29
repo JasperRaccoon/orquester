@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-account-refresh.ts
 use indexmap::{IndexMap, IndexSet};
-use orq_config_3::config_pkg::{AgentAccountAgent, AgentAccountRecord};
+use orq_config_3::config_pkg::AgentAccountRecord;
 use rt::fetch::{RequestInit, Response};
 use rt::url::UrlSearchParams;
 use rt::{Error, Result, date::Date, json, num};
@@ -8,36 +8,6 @@ use serde_json::{Map, Value, json};
 
 pub const REFRESH_INTERVAL_MS: i64 = 60 * 60_000;
 pub const REFRESH_MARGIN_MS: i64 = 15 * 60_000;
-
-/// The type of [`HOST_CLI_ADOPTS_DAEMON_REFRESH`]: `HOST_CLI_ADOPTS_DAEMON_REFRESH.get(agent)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HostCliAdoptsDaemonRefresh {
-    pub claude: bool,
-    pub codex: bool,
-    pub grok: bool,
-}
-impl HostCliAdoptsDaemonRefresh {
-    /// `record[agent]`.
-    pub const fn get(&self, agent: AgentAccountAgent) -> bool {
-        match agent {
-            AgentAccountAgent::Claude => self.claude,
-            AgentAccountAgent::Codex => self.codex,
-            AgentAccountAgent::Grok => self.grok,
-        }
-    }
-}
-
-/// Per CLI: whether a RUNNING host CLI adopts a credential file the daemon refreshed before it spends its own copy of the
-/// refresh token. Only then may the daemon refresh an account a host-local session holds.
-///
-/// - Claude (2.1.285, docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-spikes.md): re-reads the file, the second time under
-///   its refresh lock ([`claude_refresh_lock_paths`]).
-/// - Codex (0.163 `codex-rs/login/src/auth/manager.rs`): `refresh_token()` (its proactive refresh) and `UnauthorizedRecovery`
-///   (after a 401) both reload `auth.json` first and use a changed file instead of refreshing; the reload keeps the account id,
-///   as [`merge_codex_refreshed_tokens`] does.
-/// - Grok (1.0.67, its own log lines): refreshes under `auth.json.lock`, "disk has valid AT, adopting instead of consuming RT";
-///   after a 401 "disk has a different token, accepting".
-pub const HOST_CLI_ADOPTS_DAEMON_REFRESH: HostCliAdoptsDaemonRefresh = HostCliAdoptsDaemonRefresh { claude: true, codex: true, grok: true };
 
 /// A held account whose token still works is refreshed by the daemon only while it has more than this left. Each CLI refreshes
 /// on its own only inside the last 5 minutes (Claude 2.1.285 `now + 300000 >= expiresAt`, Codex
@@ -91,8 +61,18 @@ pub fn select_accounts_to_refresh(
     accounts.iter().filter(due).cloned().collect()
 }
 
-/// The HELD accounts the refresher renews ahead of their holder's CLI: one whose CLI adopts a daemon refresh, with a known expiry
-/// inside [`HELD_REFRESH_MARGIN_MS`] and above [`HELD_REFRESH_FLOOR_MS`]. An unknown expiry is left to the holder.
+/// The HELD accounts the refresher renews ahead of their holder's CLI: a known expiry inside [`HELD_REFRESH_MARGIN_MS`] and above
+/// [`HELD_REFRESH_FLOOR_MS`]. An unknown expiry is left to the holder.
+///
+/// The daemon may refresh an account a host-local session holds because every running host CLI adopts a credential file the daemon
+/// refreshed before it spends its own copy of the refresh token:
+///
+/// - Claude (2.1.285): re-reads the file, the second time under its refresh lock ([`claude_refresh_lock_paths`]).
+/// - Codex (0.163 `codex-rs/login/src/auth/manager.rs`): `refresh_token()` (its proactive refresh) and `UnauthorizedRecovery`
+///   (after a 401) both reload `auth.json` first and use a changed file instead of refreshing; the reload keeps the account id,
+///   as [`merge_codex_refreshed_tokens`] does.
+/// - Grok (1.0.67, its own log lines): refreshes under `auth.json.lock`, "disk has valid AT, adopting instead of consuming RT";
+///   after a 401 "disk has a different token, accepting".
 pub fn select_held_accounts_to_refresh(
     accounts: &[AgentAccountRecord],
     held: &IndexSet<String>,
@@ -100,7 +80,7 @@ pub fn select_held_accounts_to_refresh(
     now: i64,
 ) -> Vec<AgentAccountRecord> {
     let due = |a: &&AgentAccountRecord| {
-        if !held.contains(&a.id) || !HOST_CLI_ADOPTS_DAEMON_REFRESH.get(a.agent) {
+        if !held.contains(&a.id) {
             return false;
         }
         expiries.get(&a.id).copied().flatten().is_some_and(|exp| exp.saturating_sub(now) > HELD_REFRESH_FLOOR_MS && exp <= now + HELD_REFRESH_MARGIN_MS)
@@ -207,6 +187,7 @@ pub fn merge_codex_refreshed_tokens(existing: &Value, refreshed: &CodexRefreshed
     let mut tokens = spread_of(existing.get("tokens"));
     tokens.insert("access_token".into(), json!(refreshed.access_token));
     tokens.insert("refresh_token".into(), json!(refreshed.refresh_token));
+    // An answer without a usable id token keeps the stored one: the account's email is read from it.
     if let Some(id_token) = &refreshed.id_token {
         tokens.insert("id_token".into(), json!(id_token));
     }

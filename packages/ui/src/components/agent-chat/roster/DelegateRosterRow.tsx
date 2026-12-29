@@ -1,5 +1,5 @@
 /**
- * A delegated chat's roster row (§7.6): a task this chat gave another chat (`create_session` with
+ * A delegated chat's roster row: a task this chat gave another chat (`create_session` with
  * `delegate: true`), listed beside the provider's own subagents in the same row (`RosterRow.tsx`):
  * its title, its latest word, agent · model · account, with the same state mark.
  * It is a chat tab, not a task of this thread: the row opens that tab instead of a drill-in.

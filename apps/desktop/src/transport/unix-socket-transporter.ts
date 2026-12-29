@@ -7,7 +7,8 @@ import {
   type TransportRequest,
   type TransportResponse
 } from "@orquester/ui";
-import { endBridgeStream } from "./stream-status";
+import { withRequestAbort } from "./request-abort";
+import { openBridgeStream } from "./stream-status";
 
 /**
  * Bytes for a request body crossing the IPC bridge. JSON rides as a string; an
@@ -97,28 +98,19 @@ export class UnixSocketTransporter implements Transporter {
 
   constructor(private readonly bridge: DesktopBridge) {}
 
-  async request<T = unknown>(req: TransportRequest): Promise<TransportResponse<T>> {
-    // Reject an already-aborted request the way the web `fetch` path does
-    // (throws signal.reason, a DOMException "AbortError" by default) before
-    // minting a requestId or hitting IPC.
-    req.signal?.throwIfAborted();
+  request<T = unknown>(req: TransportRequest): Promise<TransportResponse<T>> {
+    return withRequestAbort(req.signal, this.bridge.requestAbort, async (requestId) => {
+      const headers: Record<string, string> = { ...req.headers };
+      let body: DesktopBridgeBody | undefined;
 
-    const headers: Record<string, string> = { ...req.headers };
-    let body: DesktopBridgeBody | undefined;
+      if (req.binaryBody !== undefined) {
+        headers["Content-Type"] = "application/octet-stream";
+        body = await binaryBodyToArrayBuffer(req.binaryBody);
+      } else if (req.body !== undefined) {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify(req.body);
+      }
 
-    if (req.binaryBody !== undefined) {
-      headers["Content-Type"] = "application/octet-stream";
-      body = await binaryBodyToArrayBuffer(req.binaryBody);
-    } else if (req.body !== undefined) {
-      headers["Content-Type"] = "application/json";
-      body = JSON.stringify(req.body);
-    }
-
-    const requestId = req.signal ? crypto.randomUUID() : undefined;
-    const onAbort = requestId ? () => this.bridge.requestAbort(requestId) : undefined;
-    if (req.signal && onAbort) req.signal.addEventListener("abort", onAbort, { once: true });
-
-    try {
       const response = await this.bridge.request({
         method: req.method,
         path: `${req.path}${buildQueryString(req.query)}`,
@@ -135,19 +127,11 @@ export class UnixSocketTransporter implements Transporter {
         data,
         headers: response.headers
       };
-    } finally {
-      if (req.signal && onAbort) req.signal.removeEventListener("abort", onAbort);
-    }
+    });
   }
 
-  async requestBytes(req: TransportRequest): Promise<TransportResponse<ArrayBuffer>> {
-    req.signal?.throwIfAborted();
-
-    const requestId = req.signal ? crypto.randomUUID() : undefined;
-    const onAbort = requestId ? () => this.bridge.requestAbort(requestId) : undefined;
-    if (req.signal && onAbort) req.signal.addEventListener("abort", onAbort, { once: true });
-
-    try {
+  requestBytes(req: TransportRequest): Promise<TransportResponse<ArrayBuffer>> {
+    return withRequestAbort(req.signal, this.bridge.requestAbort, async (requestId) => {
       const response = await this.bridge.requestBytes({
         method: req.method,
         path: `${req.path}${buildQueryString(req.query)}`,
@@ -155,41 +139,18 @@ export class UnixSocketTransporter implements Transporter {
         requestId
       });
       return { status: response.status, ok: response.ok, data: response.body, headers: response.headers };
-    } finally {
-      if (req.signal && onAbort) req.signal.removeEventListener("abort", onAbort);
-    }
+    });
   }
 
   openStream(path: string, handlers: StreamHandlers): StreamHandle {
-    const streamId = crypto.randomUUID();
-    let closed = false;
-
-    const offData = this.bridge.onStreamData(({ streamId: id, chunk }) => {
-      if (id === streamId) {
-        handlers.onData(chunk);
-      }
-    });
-    const offEnd = this.bridge.onStreamEnd(({ streamId: id, status }) => {
-      if (id === streamId && !closed) {
-        closed = true;
-        offData();
-        offEnd();
-        endBridgeStream(status, handlers);
-      }
-    });
-
-    this.bridge.streamOpen(streamId, path);
-
-    return {
-      close: () => {
-        if (closed) {
-          return;
-        }
-        closed = true;
-        offData();
-        offEnd();
-        this.bridge.streamClose(streamId);
-      }
-    };
+    return openBridgeStream(
+      {
+        onData: this.bridge.onStreamData,
+        onEnd: this.bridge.onStreamEnd,
+        open: (streamId) => this.bridge.streamOpen(streamId, path),
+        close: this.bridge.streamClose
+      },
+      handlers
+    );
   }
 }

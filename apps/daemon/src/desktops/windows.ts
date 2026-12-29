@@ -1,5 +1,5 @@
-// Per-desktop window tracker (spec §6.2): an in-daemon X11 client that follows the EWMH client
-// list, titles, WM_CLASS, maximized state, on-screen bounds (desktop agents spec R1.6) and the
+// Per-desktop window tracker: an in-daemon X11 client that follows the EWMH client
+// list, titles, WM_CLASS, maximized state, on-screen bounds and the
 // active window, maps each window to the app that owns it, and performs activate / maximize /
 // close through EWMH ClientMessages.
 
@@ -11,10 +11,12 @@ import type { DesktopRect, DesktopSize, DesktopWindow, DesktopWindowAction } fro
 import { X11Connection, X11ConnectionClosedError, X11Error, X11MessageTooLargeError, x11SocketPath } from "./x11/connection.ts";
 import {
   encodeClientMessage,
+  encodeCreateWindow,
   EventMask,
   PredefinedAtom,
   propertyStrings,
   propertyUint32s,
+  WindowClass,
   type XEvent
 } from "./x11/protocol.ts";
 import { findMitCookie, parseXauthority, readXauthCookie } from "./x11/xauth.ts";
@@ -151,6 +153,8 @@ const CLIENT_MESSAGE_MASK = EventMask.SubstructureRedirect | EventMask.Substruct
 const SOURCE_PAGER = 2;
 const NET_WM_STATE_TOGGLE = 2;
 const CHANGE_DEBOUNCE_MS = 16;
+/** The window manager is asked again whether it is there, until it answers. */
+const ASK_AGAIN_MS = 25;
 /** Titles longer than this are cut off. */
 const MAX_TITLE_BYTES = 4096;
 
@@ -283,6 +287,54 @@ export class DesktopWindowTracker extends EventEmitter<DesktopWindowTrackerEvent
         throw new Error(`Unknown window action ${String(action)}`);
     }
     await conn.sendEvent(false, conn.root, CLIENT_MESSAGE_MASK, message);
+  }
+
+  /**
+   * Resolves once the window manager answers, the connection closes or `signal` aborts (the caller's bound).
+   *
+   * `_NET_SUPPORTING_WM_CHECK` on the root says too little: Openbox sets it before it listens, and a
+   * window mapped in the milliseconds between is not managed until some other event wakes Openbox. It
+   * drops a question asked too early the same way and tells nothing of its own when it begins, so this
+   * asks again until there is an answer: `_NET_REQUEST_FRAME_EXTENTS`, for a window that is never mapped.
+   */
+  async windowManager(signal: AbortSignal): Promise<void> {
+    const conn = this.session?.conn;
+    if (!conn) return;
+    const [ask, extents] = await Promise.all([conn.internAtom("_NET_REQUEST_FRAME_EXTENTS"), conn.internAtom("_NET_FRAME_EXTENTS")]);
+    const window = conn.allocateId();
+    let done = signal.aborted;
+    let wake = (): void => {};
+    const finish = (): void => {
+      done = true;
+      wake();
+    };
+    const onEvent = (event: XEvent): void => {
+      if (event.type === "PropertyNotify" && event.window === window && event.atom === extents) finish();
+    };
+    conn.on("event", onEvent);
+    conn.on("close", finish);
+    signal.addEventListener("abort", finish);
+    try {
+      await conn.requestVoid(
+        encodeCreateWindow(window, conn.root, { x: -1, y: -1, width: 1, height: 1 }, WindowClass.InputOnly, { eventMask: EventMask.PropertyChange })
+      );
+      const question = encodeClientMessage(window, ask, []);
+      while (!done && !conn.isClosed) {
+        await conn.sendEvent(false, conn.root, CLIENT_MESSAGE_MASK, question);
+        if (done) break;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, ASK_AGAIN_MS);
+          wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      }
+    } finally {
+      conn.off("event", onEvent);
+      conn.off("close", finish);
+      signal.removeEventListener("abort", finish);
+    }
   }
 
   /** Open the X connection. Overridable so tests can reach the raw connection. */

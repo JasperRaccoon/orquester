@@ -1,25 +1,17 @@
 /**
- * The conversation's compaction marker (spec §7.3, §5.5) — one rule for every
- * reader.
+ * The conversation's compaction marker: one rule for every reader.
  *
  * The provider holds nothing from before the LAST settled compaction of the
- * conversation, so "rewind to here" stops there: a rewind across it is one
- * the adapter can only refuse. Three readers ask where that marker is — the
- * UI's window gate, the MCP's `revert_session` and the host's thread index,
- * whose `markers` rows a history page's `rewindable` reads — and they used to
- * disagree: the MCP missed a subagent named on the payload, and the index
- * missed the legacy spelling and counted a subagent's own compaction. This is
- * the one answer. The MCP and the index call it
- * ({@link isSettledConversationCompaction},
- * {@link isConversationCompactionActivity}); the UI's gates compose the same
- * parts — {@link isCompactionActivity} and {@link compactionMarkerState} over
- * the parent timeline, whose quiet-timeline filter has already dropped every
- * row {@link isAgentOwnedActivity} names (`rows.logic.ts`
- * `isCompactedMarkerEntry`, where `buildRevertTurnCountByUserMessageId` stops,
- * and `history.logic.ts` `hasSettledCompaction`). That filter also drops
- * `timelineBypass` rows, which this rule does not read, and a change to the
- * rule must be mirrored in those two GUI gates. A row is the conversation's
- * settled compaction marker when
+ * conversation, so "rewind to here" stops there. The MCP's `revert_session`
+ * and the host's thread index (whose `markers` rows a history page's
+ * `rewindable` reads) call {@link isSettledConversationCompaction} and
+ * {@link isConversationCompactionActivity}. The UI's gates (`rows.logic.ts`
+ * `isCompactedMarkerEntry`, `history.logic.ts` `hasSettledCompaction`) compose
+ * the same parts, {@link isCompactionActivity} and
+ * {@link compactionMarkerState}, over the parent timeline, whose filter drops
+ * every row {@link isAgentOwnedActivity} names; they must mirror a change to
+ * the rule. That filter also drops `timelineBypass` rows, which this rule does
+ * not read. A row is the conversation's settled compaction marker when
  *
  * - it is a compaction marker at all ({@link isCompactionActivity}): a
  *   `context-compaction` activity, or the legacy `thread.state.changed
@@ -28,7 +20,7 @@
  *   compaction still running, or one that failed, dropped nothing;
  * - it is the conversation's own ({@link isAgentOwnedActivity} is false): a
  *   subagent compacting its context leaves the parent's untouched, and its
- *   row never reaches the parent timeline (§7.2).
+ *   row never reaches the parent timeline.
  *
  * The host's index stores rows derived by this rule, so changing it means
  * bumping `INDEX_SCHEMA_VERSION` (`apps/daemon/src/agent-host/index/schema.ts`)
@@ -39,6 +31,7 @@
  * by the old rule is otherwise trusted too.
  */
 
+import { asRecord } from "@orquester/config/json";
 import type { ThreadActivityItem, ThreadItem } from "./thread.ts";
 
 /**
@@ -50,12 +43,6 @@ import type { ThreadActivityItem, ThreadItem } from "./thread.ts";
  * rather than as a divider claiming a compaction that has not happened yet.
  */
 export type CompactionMarkerState = "compacting" | "compacted" | "compaction-failed";
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function isNonBlankString(value: unknown): boolean {
   return typeof value === "string" && value.trim().length > 0;
@@ -73,7 +60,7 @@ export function isCompactionActivity(activity: ThreadActivityItem): boolean {
 }
 
 /**
- * Which of the three markers this activity is (§7.3).
+ * Which of the three markers this activity is.
  *
  * **Anything unreadable is `compacted`.** An old log only ever recorded the
  * settled marker — a `context-compaction` activity with no `state`, or the
@@ -88,8 +75,8 @@ export function compactionMarkerState(activity: ThreadActivityItem): CompactionM
 
 /**
  * A row a subagent owns: a non-blank `agentId` on the row or on its payload.
- * The ownership half of the UI's quiet-timeline rule (`isAgentInternalActivity`,
- * §7.2) — such a row renders only in its agent's drill-in, never in the parent
+ * The ownership half of the UI's quiet-timeline rule (`isAgentInternalActivity`)
+ * — such a row renders only in its agent's drill-in, never in the parent
  * timeline.
  */
 export function isAgentOwnedActivity(activity: ThreadActivityItem): boolean {
@@ -109,7 +96,7 @@ export function isConversationCompactionActivity(activity: ThreadActivityItem): 
 
 /**
  * The conversation's settled compaction marker: the provider no longer holds
- * anything from before it, so no rewind may cut across it (§5.5).
+ * anything from before it, so no rewind may cut across it.
  */
 export function isSettledConversationCompaction(item: ThreadItem): boolean {
   return (

@@ -1,15 +1,10 @@
 /**
- * Lazy language resolution for chat code blocks (spec §7.3).
+ * Lazy language resolution for chat code blocks.
  *
  * `@codemirror/language-data` is a catalog of `LanguageDescription`s whose
  * `load()` dynamic-imports the grammar package. Nothing is pulled into the
  * first paint: a thread with no fenced code never loads a parser, and a thread
  * full of TypeScript loads exactly one.
- *
- * (The "no lazy dynamic `import()`" rule in COORDINATION.md §1.10 is about the
- * **agent host**, whose surviving process must never load changed source after
- * a deploy. It does not apply to the browser bundle, where this is the whole
- * point of `language-data`.)
  *
  * The browser half lives here so `highlight-core.ts` stays importable from
  * plain node. The catalog itself (`language-catalog.ts`) reaches
@@ -47,7 +42,7 @@ const inFlight = new Map<string, Promise<Parser | null>>();
  * Resolves a fence info string to a parser, loading the grammar on first use.
  *
  * Resolves to `null` for an unknown fence name **and** for a grammar that
- * fails to load — an unhighlighted block is a supported outcome (§7.3), and a
+ * fails to load — an unhighlighted block is a supported outcome, and a
  * chunk that 404s after a deploy must not take the message down with it.
  */
 export async function loadLanguageParser(info: string | undefined): Promise<Parser | null> {

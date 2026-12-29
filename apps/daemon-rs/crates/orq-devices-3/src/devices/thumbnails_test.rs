@@ -2,7 +2,7 @@
 use super::super::testing::solid_png;
 use super::*;
 use orq_devices_2::devices::screenshot_image::thumbnail_jpeg;
-use rt::fetch::Response;
+use rt::fetch::{BodyInit, ReadableStream, Response, UnderlyingSource};
 use rt::http::HeadersInit;
 use std::cell::Cell;
 
@@ -74,23 +74,30 @@ async fn captures_go_to_the_hub_once_per_lease_per_second() {
 /// a hub that fails or answers no image is a ThumbnailError, and is not cached
 #[rt::test]
 async fn a_failed_capture_is_an_error_and_not_cached() {
-    let answer: Rc<RefCell<(Bytes, u16)>> = Rc::new(RefCell::new(("busy".into(), 503)));
+    let answer: Rc<RefCell<Rc<dyn Fn() -> (BodyInit, u16)>>> = Rc::new(RefCell::new(Rc::new(|| ("busy".into(), 503))));
     let count = Rc::new(Cell::new(0));
     let (answering, counting) = (answer.clone(), count.clone());
     let thumbnails = DeviceThumbnails::new(DeviceThumbnailsDeps {
         now: Rc::new(|| 0),
         fetch: Some(Rc::new(move |_, _| {
             counting.set(counting.get() + 1);
-            let (body, status) = answering.borrow().clone();
+            let (body, status) = answering.borrow()();
             Box::pin(async move { Response::new(body, status) })
         })),
     });
     let get = || thumbnails.get("l1", source(DeviceStreamKind::ServeSim), 320);
     let error = get().await.unwrap_err();
     assert!(error.is::<ThumbnailError>() && error.message().contains("503"), "{error}");
-    answer.replace(("not an image".into(), 200));
+    answer.replace(Rc::new(|| ("not an image".into(), 200)));
     assert!(get().await.unwrap_err().is::<ThumbnailError>());
-    answer.replace((solid_png(8, 8), 200));
+    // The connection drops after the headers.
+    answer.replace(Rc::new(|| {
+        let source = UnderlyingSource::new().start(|controller| controller.error(rt::Error::new("socket hang up")));
+        (ReadableStream::new(source).into(), 200)
+    }));
+    let error = get().await.unwrap_err();
+    assert!(error.is::<ThumbnailError>() && error.message().contains("could not be reached (socket hang up)"), "{error}");
+    answer.replace(Rc::new(|| (solid_png(8, 8).into(), 200)));
     get().await.unwrap();
-    assert_eq!(count.get(), 3);
+    assert_eq!(count.get(), 4);
 }

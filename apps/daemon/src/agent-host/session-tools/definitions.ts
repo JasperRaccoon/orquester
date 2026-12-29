@@ -1,6 +1,6 @@
 /**
- * Agent host — the static chat catalog as the in-chat `orquester` server lists it (unified MCP
- * design 2026-10-15 §9.4): every `catalogFor("chat")` tool serialised ONCE through the MCP SDK's own
+ * Agent host — the static chat catalog as the in-chat `orquester` server lists it:
+ * every `catalogFor("chat")` tool serialised ONCE through the MCP SDK's own
  * `tools/list` (a real client over an in-memory transport — exactly what a provider receives, and
  * what `mcp/catalog/registry.test.ts` measures the byte budgets on), keyed by name. A thread's
  * provider session advertises the subset its manifest names; a name the catalog no longer serves
@@ -16,8 +16,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
-import type { AnyOrquesterTool } from "../../mcp/catalog/contract.ts";
+import { audienceDescription, audienceShape, type AnyOrquesterTool } from "../../mcp/catalog/contract.ts";
 import { catalogFor } from "../../mcp/catalog/index.ts";
 import { LEGACY_SECRET_RESULT_KEYS, LEGACY_SESSION_TOOL_DEFINITIONS } from "./legacy-definitions.ts";
 
@@ -30,27 +31,16 @@ export interface AdvertisedTool {
   readonly secretResultKeys?: readonly string[];
 }
 
-/** The chat input shape (the executor's `audienceShape`: external-only keys stripped). */
-function chatShape(tool: AnyOrquesterTool): z.ZodRawShape {
-  const stripped = new Set((tool.externalOnlyInput ?? []) as readonly string[]);
-  return Object.fromEntries(Object.entries(tool.input as z.ZodRawShape).filter(([key]) => !stripped.has(key)));
-}
-
-/** The chat description (the executor's `audienceDescription`). */
-function chatDescription(tool: AnyOrquesterTool): string {
-  return tool.chatNote ? `${tool.description} ${tool.chatNote}` : tool.description;
-}
-
 /** `tools/list` of `tools` through a real client, in order. */
 export async function serializeChatTools(tools: readonly AnyOrquesterTool[]): Promise<Tool[]> {
   const server = new McpServer({ name: SESSION_TOOLS_SERVER_NAME, version: "catalog" });
   for (const tool of tools) {
-    const shape = chatShape(tool);
+    const shape = audienceShape(tool, "chat");
     server.registerTool(
       tool.name,
       {
         title: tool.title,
-        description: chatDescription(tool),
+        description: audienceDescription(tool, "chat"),
         inputSchema: Object.keys(shape).length > 0 ? shape : z.object({}).strict(),
         annotations: tool.annotations,
         ...(tool.alwaysLoad === true ? { _meta: { [ALWAYS_LOAD_META]: true } } : {})
@@ -99,7 +89,7 @@ function compactSchema(value: unknown, names = false): unknown {
 }
 
 function isEmptyObject(value: unknown): boolean {
-  return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0;
+  return isRecord(value) && Object.keys(value).length === 0;
 }
 
 /** Every tool the host can advertise: the catalog's chat tools, then the legacy names it lacks. */

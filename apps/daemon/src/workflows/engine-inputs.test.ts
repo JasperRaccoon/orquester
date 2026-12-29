@@ -1,4 +1,4 @@
-// Typed manual-trigger inputs at run creation (spec 2026-11-10 §4.2, §7.5, §11): validated and
+// Typed manual-trigger inputs at run creation: validated and
 // defaulted for a run, lenient for a test run and "Test one block", never re-checked for a retry,
 // and checked against a sub-workflow's own declared inputs.
 

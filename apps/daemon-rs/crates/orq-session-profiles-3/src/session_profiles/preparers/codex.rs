@@ -1,16 +1,16 @@
 //! Port of apps/daemon/src/session-profiles/preparers/codex.ts
 //!
-//! Agent Profiles, Codex's preparer (spec §6.0, §6.2): one prepared `CODEX_HOME` per (account, profile), built in the staging dir and published
+//! Agent Profiles, Codex's preparer: one prepared `CODEX_HOME` per (account, profile), built in the staging dir and published
 //! as an immutable version (`../lifecycle.rs`).
 //!
 //! Layout of the prepared home (the version dir `ctx.prepared_dir`):
 //!
 //! ```text
 //! auth.json      → SYMLINK to the account home's auth.json (System: the system CODEX_HOME's). Never copied; Codex's own token refresh writes
-//!                  THROUGH it (verified, §6.2).
+//!                  THROUGH it (verified).
 //! sessions       → SYMLINK to the account's sessions/ (which links to the shared one): history, usage scans and resume see every profile's
 //!                  rollouts. Placed only after the state DB was seeded against an EMPTY real sessions/ (seed_codex_home).
-//! config.toml    the Global config.toml minus its item keys (codex_runtime_config, §6.0) plus the recipe: [features] apps = false,
+//! config.toml    the Global config.toml minus its item keys (codex_runtime_config) plus the recipe: [features] apps = false,
 //!                remote_plugin = false (+ plugins = false without a Codex plugin item), [skills.bundled] enabled = false when built-ins are
 //!                hidden, the profile's [mcp_servers], [plugins."<name>@<marketplace>"] enabled = true, and [hooks.state] trust for every hook
 //!                keyed by THIS home's hooks.json (ctx.prepared_dir, the path Codex opens it from). 0600: MCP secrets.
@@ -29,7 +29,7 @@
 //!
 //! Per thread (not here): the adapter switches off every skill Codex reads from `$HOME/.agents/skills` (`skills.config`, re-sent at every
 //! `thread/resume`), see `agent_host/adapters/codex/profile.rs`.
-use super::{DIR_MODE, exists};
+use super::DIR_MODE;
 use crate::session_profiles::manifest::PreparedSections;
 use crate::session_profiles::preparer::{SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePreparer};
 use async_trait::async_trait;
@@ -72,7 +72,7 @@ fn is_segment(segment: &str) -> bool {
     rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$").test(segment) && segment != ".."
 }
 
-/// The Global `config.toml` every prepared home carries over from (§6.0); `inputs()` names it.
+/// The Global `config.toml` every prepared home carries over from; `inputs()` names it.
 fn codex_global_config_path(homes: &AgentHomes) -> String {
     join(&[&homes.codex_home, "config.toml"])
 }
@@ -112,7 +112,7 @@ async fn prepare_codex_home(ctx: &SessionProfilePrepareContext) -> rt::Result<Co
         let _ = fs::copy_file(&join(&[&ctx.system_homes.codex_home, marker]), &join(&[home, marker]), 0).await;
     }
 
-    // Seed the state DB against an empty real `sessions/`, then link it (spec §6.2 "Index seeding").
+    // Seed the state DB against an empty real `sessions/`, then link it.
     seed_codex_home(SeedCodexHomeOptions {
         codex_home: home.clone(),
         sessions_target: sessions_target(ctx, account_home).await?,
@@ -124,10 +124,6 @@ async fn prepare_codex_home(ctx: &SessionProfilePrepareContext) -> rt::Result<Co
     // Only now the login: preparation never ran Codex with it.
     fs::symlink(&join(&[account_home, "auth.json"]), &join(&[home, "auth.json"])).await?;
 
-    for skipped in &resolved.skipped {
-        let item = skipped.name.as_deref().or(skipped.item_id.as_deref()).unwrap_or("an item");
-        ctx.logger.info(&format!("Agent Profiles: profile {} leaves {item} out for Codex: {}", resolved.profile_id, skipped.reason));
-    }
     Ok(CodexPreparedSection {
         state_db_file: Some(CODEX_STATE_DB_FILE.to_owned()),
         hide_builtin_skills: Some(resolved.settings.hide_builtin_skills),
@@ -150,14 +146,14 @@ async fn read_global_config(ctx: &SessionProfilePrepareContext) -> rt::Result<To
             return Err(Error::new(format!("The Global Codex config.toml could not be read ({}).", error.code().unwrap_or("error"))));
         }
     };
-    parse_toml(&text).map_err(|error| Error::new(format!("The Global Codex config.toml does not parse: {}", error.message())))
+    parse_toml(&text).map_err(|error| Error::new(format!("The Global Codex config.toml does not parse: {}", toml_patch::error_text(&error))))
 }
 
 fn table(entries: impl IntoIterator<Item = (&'static str, TomlValue)>) -> TomlTable {
     entries.into_iter().collect()
 }
 
-/// The runtime settings of Global (§6.0) with the recipe's keys over them: the recipe wins.
+/// The runtime settings of Global with the recipe's keys over them: the recipe wins.
 async fn build_config(
     ctx: &SessionProfilePrepareContext,
     mcp_servers: TomlTable,
@@ -166,8 +162,8 @@ async fn build_config(
 ) -> rt::Result<TomlTable> {
     let mut config = codex_runtime_config(&read_global_config(ctx).await?);
     let mut features = config.get("features").and_then(TomlValue::as_table).cloned().unwrap_or_default();
-    // Without these the account's remote plugins (skills and a 106-tool MCP server) and its ChatGPT apps download into the profile home
-    // (spec §6.2).
+    // Without these the account's remote plugins (skills and a 106-tool
+    // MCP server) and its ChatGPT apps download into the profile home.
     features.insert("apps", false);
     features.insert("remote_plugin", false);
     if plugins.is_empty() {
@@ -343,7 +339,7 @@ fn profile_hook_group(hook: &ResolvedHook) -> CodexHookGroup {
 async fn sessions_target(ctx: &SessionProfilePrepareContext, account_home: &str) -> rt::Result<String> {
     for home in [account_home, &ctx.system_homes.codex_home] {
         let sessions = join(&[home, "sessions"]);
-        if exists(&sessions).await {
+        if fs::lexists(&sessions).await {
             return Ok(sessions);
         }
     }

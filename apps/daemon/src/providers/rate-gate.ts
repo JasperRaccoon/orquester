@@ -33,13 +33,11 @@ export const DEFAULT_RATE_PAUSE_MS = 60_000;
 interface HostRateGateOptions {
   /** Concurrent requests; `Infinity` leaves concurrency alone and keeps only the pause. */
   slots?: number;
-  defaultPauseMs?: number;
   now?: () => number;
 }
 
 export class HostRateGate {
   readonly #slots: number;
-  readonly #defaultPauseMs: number;
   readonly #now: () => number;
   readonly #waiters: Array<() => void> = [];
   #active = 0;
@@ -51,7 +49,6 @@ export class HostRateGate {
     options: HostRateGateOptions = {}
   ) {
     this.#slots = Math.max(1, options.slots ?? RATE_GATE_SLOTS);
-    this.#defaultPauseMs = options.defaultPauseMs ?? DEFAULT_RATE_PAUSE_MS;
     this.#now = options.now ?? Date.now;
   }
 
@@ -62,7 +59,7 @@ export class HostRateGate {
 
   /** Start (or extend — never shorten) the host-wide pause, at most `MAX_RETRY_AFTER_MS` from now. */
   pause(ms?: number): number {
-    const asked = ms !== undefined && Number.isFinite(ms) && ms > 0 ? ms : this.#defaultPauseMs;
+    const asked = ms !== undefined && Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_RATE_PAUSE_MS;
     const length = Math.min(asked, MAX_RETRY_AFTER_MS);
     this.#pausedUntil = Math.max(this.#pausedUntil, this.#now() + length);
     return this.pausedForMs();

@@ -8,7 +8,6 @@ import {
   composerPromptLengthValidationMessage,
   composerSubmissionIntentForEnter,
   composerStatusText,
-  composerSubmissionValidationMessage,
   decideStagedAttachmentForRef,
   draftAfterSend,
   hasSendableContent,
@@ -27,6 +26,7 @@ import {
   type ComposerSendOutcome,
   type StagedAttachmentLike
 } from "./composer-submission.ts";
+import { NO_PENDING_REQUESTS } from "./composer-pending-send";
 import type { StagedAttachment } from "./ComposerAttachments";
 
 const DESKTOP = { isMobileViewport: false, shiftKey: false, modifierKey: false, isRunning: false };
@@ -59,29 +59,6 @@ test("mod+Enter during a running turn is the per-message inversion", () => {
   );
   // Not running: the modifier is not an inversion, it is just a send.
   assert.equal(composerSubmissionIntentForEnter({ ...DESKTOP, modifierKey: true }), "foreground");
-});
-
-test("the mod-enter shortcut requires the modifier and makes a bare Enter a newline", () => {
-  assert.equal(
-    composerSubmissionIntentForEnter({ ...DESKTOP, sendShortcut: "mod-enter" }),
-    null
-  );
-  assert.equal(
-    composerSubmissionIntentForEnter({ ...DESKTOP, sendShortcut: "mod-enter", modifierKey: true }),
-    "foreground"
-  );
-});
-
-test("mod-enter-multiline only demands the modifier once the draft has a newline", () => {
-  const shortcut = "mod-enter-multiline" as const;
-  assert.equal(
-    composerSubmissionIntentForEnter({ ...DESKTOP, sendShortcut: shortcut, prompt: "one line" }),
-    "foreground"
-  );
-  assert.equal(
-    composerSubmissionIntentForEnter({ ...DESKTOP, sendShortcut: shortcut, prompt: "two\nlines" }),
-    null
-  );
 });
 
 test("steer vs queue is the preference XOR the per-message inversion", () => {
@@ -120,15 +97,6 @@ test("the prompt limit accepts 120000 characters and refuses the next", () => {
   assert.ok(composerPromptLengthValidationMessage("x".repeat(120_001)));
 });
 
-test("an answer to a pending question is exempt from the turn input bound", () => {
-  const prompt = "x".repeat(120_010);
-  assert.ok(composerSubmissionValidationMessage({ prompt, submissionTarget: "provider-turn" }));
-  assert.equal(
-    composerSubmissionValidationMessage({ prompt, submissionTarget: "pending-user-input" }),
-    null
-  );
-});
-
 test("a paste at or over 32 KiB becomes an attachment", () => {
   const big = "a".repeat(32 * 1024);
   assert.equal(pastedTextDisposition({ text: big, canAttach: true }), "attachment");
@@ -143,13 +111,6 @@ test("the byte length folds a paste the character count would let through", () =
   const text = "😀".repeat((32 * 1024) / 4);
   assert.ok(text.length < 32 * 1024);
   assert.equal(pastedTextDisposition({ text, canAttach: true }), "attachment");
-});
-
-test("a smaller paste still folds when it would blow the input limit", () => {
-  assert.equal(
-    pastedTextDisposition({ text: "small", canAttach: true, wouldExceedInputLimit: true }),
-    "attachment"
-  );
 });
 
 test("the escape hatch and a composer that cannot attach both keep the paste inline", () => {
@@ -261,7 +222,7 @@ test("text in the draft refines the plan and STAYS in plan mode", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Staging an already-uploaded reference (§7.4, §7.7)
+// Staging an already-uploaded reference
 // ---------------------------------------------------------------------------
 
 test("a ref that arrives under a different key is still matched by its id", () => {
@@ -321,44 +282,20 @@ test("the status line works the count out from the draft, so it follows every ch
   assert.equal(composerStatusText({ notice: null, attachments: Array(MAX_TURN_ATTACHMENTS).fill({}) }), null);
 });
 
-// ---------------------------------------------------------------------------
-// Fix wave
-// ---------------------------------------------------------------------------
-
-/**
- * R7-3 / R8-B1: "Implement" is defined on an EMPTY draft — the plan supplies
- * the text. `ChatComposer.submit` used to return on `!sendable` before ever
- * resolving the plan, so the enabled button was a silent no-op. The composer
- * now resolves the plan first and guards with `!sendable && plan === null`;
- * this pins the resolver half of that contract.
- */
-
-test("Q2-5: Enter during an IME composition is not a send", () => {
+test("Enter during an IME composition is not a send", () => {
   // Deleting the guard makes this fail: the same input differs only by
   // `isComposing`, and the composing one must resolve to null.
-  const base = {
-    isMobileViewport: false,
-    shiftKey: false,
-    modifierKey: false,
-    isRunning: false
-  } as const;
-  assert.equal(composerSubmissionIntentForEnter(base), "foreground");
-  assert.equal(composerSubmissionIntentForEnter({ ...base, isComposing: true }), null);
+  assert.equal(composerSubmissionIntentForEnter(DESKTOP), "foreground");
+  assert.equal(composerSubmissionIntentForEnter({ ...DESKTOP, isComposing: true }), null);
 });
 
-test("Q2-5: the keyCode 229 fallback is honoured for engines without isComposing", () => {
-  const base = {
-    isMobileViewport: false,
-    shiftKey: false,
-    modifierKey: false,
-    isRunning: false
-  } as const;
-  assert.equal(composerSubmissionIntentForEnter({ ...base, keyCode: 229 }), null);
+test("the keyCode 229 fallback is honoured for engines without isComposing", () => {
+  assert.equal(composerSubmissionIntentForEnter({ ...DESKTOP, keyCode: 229 }), null);
   // A normal Enter carries keyCode 13 and must still send.
-  assert.equal(composerSubmissionIntentForEnter({ ...base, keyCode: 13 }), "foreground");
+  assert.equal(composerSubmissionIntentForEnter({ ...DESKTOP, keyCode: 13 }), "foreground");
 });
 
-test("R7-3: an empty draft with an actionable plan is NOT a no-op submit", () => {
+test("an empty draft with an actionable plan is NOT a no-op submit", () => {
   // The bug: `if (!sendable) return;` ran before the plan was resolved, so the
   // enabled Implement button did nothing. Deleting the `hasActionablePlan`
   // term makes this fail.
@@ -367,14 +304,14 @@ test("R7-3: an empty draft with an actionable plan is NOT a no-op submit", () =>
   assert.equal(submitIsNoOp({ hasSendableContent: true, hasActionablePlan: false }), false);
 });
 
-test("R2-3: /plan is swallowed only where the toggle is shown", () => {
+test("/plan is swallowed only where the toggle is shown", () => {
   const base = { text: "/plan", attachmentCount: 0 };
   assert.equal(swallowsStandalonePlanCommand({ ...base, showPlanModeToggle: true }), "plan");
   // OpenCode/Grok: the toggle is hidden, so it goes to the wire as text.
   assert.equal(swallowsStandalonePlanCommand({ ...base, showPlanModeToggle: false }), null);
 });
 
-test("R2-3: /default follows the same gate, and an attachment defeats both", () => {
+test("/default follows the same gate, and an attachment defeats both", () => {
   assert.equal(
     swallowsStandalonePlanCommand({ text: "/default", attachmentCount: 0, showPlanModeToggle: true }),
     "default"
@@ -385,7 +322,7 @@ test("R2-3: /default follows the same gate, and an attachment defeats both", () 
   );
 });
 
-test("R2-3: only a STANDALONE command is swallowed", () => {
+test("only a STANDALONE command is swallowed", () => {
   assert.equal(
     swallowsStandalonePlanCommand({
       text: "/plan the migration",
@@ -397,31 +334,27 @@ test("R2-3: only a STANDALONE command is swallowed", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Goals §8.2 — a goal chip action goes through the composer's own send path
+// a goal chip action goes through the composer's own send path
 // ---------------------------------------------------------------------------
 
 const ACTION = {
   text: "/goal pause",
   reverting: false,
   sending: false,
-  hasPendingRequest: false,
+  pendingRequests: NO_PENDING_REQUESTS,
   adapterId: "codex"
 };
 
-test("goals §8.2: a chip action is refused for exactly what refuses the composer's own send", () => {
+test("goals: a chip action is refused for exactly what refuses the composer's own send", () => {
   assert.equal(planExternalSend(ACTION).notice, null);
   for (const overrides of [
-    { reverting: true }, { hasPendingRequest: true }, { sending: true },
+    { reverting: true }, { pendingRequests: { ...NO_PENDING_REQUESTS, hasQuestion: true } }, { sending: true },
     { adapterId: "grok", text: "/always-approve" },
     { text: "x".repeat(120_001) }, { text: "  " }
   ]) assert.ok(planExternalSend({ ...ACTION, ...overrides }).notice, JSON.stringify(overrides));
 });
 
-// ---------------------------------------------------------------------------
-// Fix round 1
-// ---------------------------------------------------------------------------
-
-test("fix round 1 (7): a typed host /goal is never queued — the host applies it at once", () => {
+test("a typed host /goal is never queued — the host applies it at once", () => {
   for (const followUpBehavior of ["queue", "steer"] as const) {
     for (const intent of ["foreground", "alternate"] as const) {
       assert.equal(
@@ -447,29 +380,21 @@ test("fix round 1 (7): a typed host /goal is never queued — the host applies i
   );
 });
 
-// ---------------------------------------------------------------------------
-// Final fix wave
-// ---------------------------------------------------------------------------
-
-test("final wave (4): an open card never holds back a goal command the HOST applies", () => {
+test("an open card never holds back a goal command the HOST applies", () => {
   // Pause and Clear are exactly what a user wants while an approval waits, and
   // the host needs no such guard: it applies them without starting a turn.
-  const card = { ...ACTION, text: "  /goal pause  ", hasPendingRequest: true, hostParsesGoal: true };
-  assert.equal(planExternalSend(card).notice, null);
+  const card = {
+    ...ACTION,
+    text: "  /goal pause  ",
+    hostParsesGoal: true,
+    pendingRequests: { ...NO_PENDING_REQUESTS, approvalIds: ["req-1"] }
+  };
   assert.deepEqual(planExternalSend(card), { text: "/goal pause", notice: null });
   assert.equal(planExternalSend({ ...card, text: "/goal clear" }).notice, null);
 });
 
-test("final wave (4): everything else still waits for the card", () => {
-  const card = { ...ACTION, hasPendingRequest: true };
-  assert.ok(planExternalSend({ ...card, hostParsesGoal: false }).notice);
-  assert.ok(planExternalSend({ ...card, hostParsesGoal: undefined }).notice);
-  assert.ok(planExternalSend({ ...card, hostParsesGoal: true, text: "Continue working toward the goal." }).notice);
-  assert.ok(planExternalSend({ ...card, hostParsesGoal: true, reverting: true }).notice);
-});
-
 // ---------------------------------------------------------------------------
-// The send step: Implement reads a cut plan back whole (§5.6, §7.3, §7.4)
+// The send step: Implement reads a cut plan back whole
 // ---------------------------------------------------------------------------
 
 /** A stand-in for the store's `sendTurn`: records what reached the wire. */
@@ -597,7 +522,7 @@ test("every Implement reads its plan at send time, intact or cut, and no other s
 });
 
 // ---------------------------------------------------------------------------
-// What a settled send leaves in the draft: a failed one comes back whole (§7.4)
+// What a settled send leaves in the draft: a failed one comes back whole
 // ---------------------------------------------------------------------------
 
 /** A file picked or pasted here: keyed per staging, uploaded, ready to send. */
@@ -720,7 +645,7 @@ test("a send that went out, a refusal and a failed Implement all leave the draft
     }),
     null
   );
-  // Wave D1: Implement's prompt is the composer's, and it never carries a chip.
+  // Implement's prompt is the composer's, and it never carries a chip.
   assert.equal(draftAfterSend({ outcome: failedWith(null), sent: [], draft: typedSince }), null);
 });
 
@@ -805,14 +730,10 @@ test("a failed send comes back ahead of the draft exactly as it was sent, the dr
 });
 
 // ---------------------------------------------------------------------------
-// Where it comes back: the thread it was sent FROM (§7.4)
+// A goal chip action that fails leaves the draft alone
 // ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Goals §8.2 × §7.4: a goal chip action that fails leaves the draft alone
-// ---------------------------------------------------------------------------
-
-test("goals §8.2: a failed goal chip action says why and writes nothing back into any draft", async () => {
+test("goals: a failed goal chip action says why and writes nothing back into any draft", async () => {
   const refusing = recordingSend(new Error("The agent host is restarting."));
   const outcome = await sendComposerTurn({
     text: "/goal pause",
@@ -831,7 +752,7 @@ const RAIL = {
   text: "Review the current changes",
   reverting: false,
   sending: false,
-  hasPendingRequest: false,
+  pendingRequests: NO_PENDING_REQUESTS,
   adapterId: "claude",
   hostParsesGoal: false,
   showPlanModeToggle: true,

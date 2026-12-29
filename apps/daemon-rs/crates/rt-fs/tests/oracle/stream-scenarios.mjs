@@ -1,5 +1,5 @@
 // Iterators, Readable.from, abort signals and StringDecoder on real Node, for the cases of the same name in stream_test.rs.
-import { finished, pipeline } from "node:stream/promises";
+import { pipeline } from "node:stream/promises";
 import { Duplex, PassThrough, Readable, Transform, Writable, duplexPair } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { writeFileSync } from "node:fs";
@@ -75,14 +75,6 @@ const cases = {
     const [a, b] = [manual(), new PassThrough()];
     watch(a, log); b.on("error", (e) => log.push(`b ${err(e)}`));
     await pipeline(a, b, { signal: AbortSignal.abort(new Error("stop")) }).catch((e) => log.push(`threw ${err(e)} ${err(e.cause)}`));
-  },
-  async finished_abort(log) {
-    const ac = new AbortController();
-    const r = manual();
-    const p = finished(r, { signal: ac.signal });
-    ac.abort(new Error("stop"));
-    await p.catch((e) => log.push(`threw ${err(e)} ${err(e.cause)}`));
-    log.push(state(r));
   },
   async option_signal(log) {
     const ac = new AbortController();

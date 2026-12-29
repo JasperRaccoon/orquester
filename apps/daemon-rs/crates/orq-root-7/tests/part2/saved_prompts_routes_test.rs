@@ -259,6 +259,30 @@ async fn deleting_a_project_then_its_workspace_deletes_their_folder_prompts() {
     h.close().await;
 }
 
+/// a workspace or project that is a symlink is not deleted, nor is what it points to
+#[rt::test]
+async fn a_workspace_or_project_that_is_a_symlink_is_not_deleted_nor_is_what_it_points_to() {
+    let h = Harness::new().await;
+    let site = h.project("acme/site");
+    let workspaces = h.root.join("workspaces");
+    sync::symlink(&format!("{workspaces}/acme"), &format!("{workspaces}/linked")).unwrap();
+    sync::symlink(&site, &format!("{workspaces}/acme/linked")).unwrap();
+
+    for url in ["/api/workspaces/linked", "/api/workspaces/linked/projects/site", "/api/workspaces/acme/projects/linked"] {
+        h.deletes(url, 404).await;
+    }
+    assert!(sync::exists(&site));
+    assert!(h.todos.0.borrow().is_empty());
+
+    // A workspaces root that is a link itself still works.
+    let root = h.root.join("linked-root");
+    sync::symlink(&workspaces, &root).unwrap();
+    *h.resolved.workspaces_dir.borrow_mut() = root;
+    h.deletes("/api/workspaces/acme/projects/site", 204).await;
+    assert!(!sync::exists(&site));
+    h.close().await;
+}
+
 /// a delete whose rm fails leaves the project's prompts and to-dos alone
 #[rt::test]
 async fn a_delete_whose_rm_fails_leaves_the_projects_prompts_and_to_dos_alone() {

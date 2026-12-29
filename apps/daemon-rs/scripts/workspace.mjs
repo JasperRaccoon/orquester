@@ -16,7 +16,8 @@ await_holding_refcell_ref = "deny"
 await_holding_lock = "deny"
 
 [workspace.lints.rust]
-unused = "allow"
+unused = { level = "allow", priority = -1 }
+unused_must_use = "deny"
 async_fn_in_trait = "allow"
 
 [profile.dev]

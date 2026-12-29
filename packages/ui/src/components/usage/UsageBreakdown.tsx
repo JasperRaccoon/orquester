@@ -3,7 +3,7 @@ import React from "react";
 import { getRegistryIcon } from "../../icons/registry-icons";
 import { cn } from "../../lib/cn";
 import { agentColor, formatCount, formatPercent, formatPeriodLong, formatTokens, formatUsd } from "../../lib/usage-history-format";
-import { SegmentedControl } from "../settings/primitives";
+import { Segmented } from "../ui";
 import { labelForAgent } from "../topbar/usage-format";
 import type { UsageBreakdownMode, UsageMetric } from "./types";
 import type { UsageView } from "./usage-view.logic";
@@ -53,9 +53,10 @@ export const UsageBreakdown: React.FC<{
   <section className="min-w-0">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <h2 className="text-sm font-medium text-neutral-100">Breakdown</h2>
-      <SegmentedControl<UsageBreakdownMode>
-        size="xs"
-        ariaLabel="Usage breakdown"
+      <Segmented<UsageBreakdownMode>
+        size="sm"
+        wrap
+        label="Usage breakdown"
         value={mode}
         onChange={onModeChange}
         options={[

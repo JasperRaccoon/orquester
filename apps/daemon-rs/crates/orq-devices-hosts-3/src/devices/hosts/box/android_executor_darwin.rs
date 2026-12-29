@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/devices/hosts/box/android-executor-darwin.ts: the [`DeviceExecutor`] of an Apple Silicon Mac running Android
-//! emulators (tailnet machines spec §4.4 item 2). The Linux box executor (`android_executor.rs`) for programs, files and signals, with
+//! emulators. The Linux box executor (`android_executor.rs`) for programs, files and signals, with
 //! what macOS lacks replaced: there is no `/proc`, no `setsid` and no `sha256sum` before macOS 26.
 //!
 //! - `spawn_detached` starts the program through Node (`detached: true` makes it lead its own session, as `setsid` does), output
@@ -174,12 +174,12 @@ struct DarwinBoxExecutor {
     link: BoxLinkFn,
 }
 impl DarwinBoxExecutor {
-    /// A small read-only command whose failure to run (the Mac unreachable) is an error.
+    /// A small read-only command whose failure to run (the Mac unreachable) is an error; so is an end by a signal: a link lost while it runs reads as SIGHUP.
     async fn read(&self, command: &str, args: &[&str], env: Option<Env>) -> rt::Result<ExecResult> {
         require_connected(&self.link)?;
         let options = ExecOptions { timeout_ms: Some(PROC_READ_MS), env, ..Default::default() };
         let result = self.base.exec()(command.to_owned(), strings(args), options).await?;
-        if result.exit_code == -1 || result.timed_out {
+        if result.exit_code == -1 || result.exit_code >= 128 || result.timed_out {
             return Err(Error::new(format!("reading the Mac failed: {}", or(str16::trim(&result.stderr), "no answer"))));
         }
         Ok(result)

@@ -1,12 +1,12 @@
 /**
- * Grok adapter — the provider snapshot probe (spec §4.1, §4.6.2, §4.6.4).
+ * Grok adapter — the provider snapshot probe.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/GrokProvider.ts` and
  * `apps/server/src/provider/Drivers/GrokSkills.ts`.
  *
  * Three steps, **none of which authenticate and none of which open a real
- * session** (§4.1, §6.3):
+ * session**:
  *
  * 1. `grok --version` (4 s) — the only step whose failure is fatal.
  * 2. `grok models` (10 s) — its text carries BOTH the model list and the login
@@ -34,6 +34,7 @@ import type {
 
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
 import { spawnProviderChild } from "../../support/spawn.ts";
+import { redactStderr, stripAnsi } from "../../support/stderr.ts";
 import { AcpConnection } from "./acp/connection.ts";
 import type { InitializeResponse } from "./acp/_generated/schema.ts";
 import {
@@ -45,8 +46,8 @@ import {
 } from "./launch.ts";
 import { modelStateOf } from "./xai-meta.ts";
 
-/** Provider commands the host removes from the catalog (§4.6.2). */
-const FILTERED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+/** Provider commands the host removes from the catalog. */
+export const FILTERED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   // Permission mode is a host chip; a provider-side change desynchronises it,
   // and `/always-approve off` is additionally a no-op on this CLI.
   "always-approve",
@@ -55,14 +56,14 @@ const FILTERED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   "context"
 ]);
 
-/** Synthesised by the host on every provider that can serve it (§4.6.3). */
+/** Synthesised by the host on every provider that can serve it. */
 export const COMPACT_SLASH_COMMAND: SlashCommand = {
   name: "compact",
   description: "Summarize the conversation and reduce context usage"
 };
 
 /**
- * The bundled fallback catalog for the §3.2 pending snapshot, so a
+ * The bundled fallback catalog for the pending snapshot, so a
  * never-probed Grok row is still launchable: the catalogue the newest captured
  * CLI advertised in its `initialize` (grok 1.0.34 on 2026-09-25, fixtures
  * 15–23 — `pending.test.ts` holds the two equal), default included. An older
@@ -74,8 +75,6 @@ export const COMPACT_SLASH_COMMAND: SlashCommand = {
  *
  * *T3: `apps/server/src/provider/Layers/ClaudeProvider.ts:595-640` — a pending
  * provider carries its bundled catalog, not an empty list.*
- *
- * The live probe replaces this list wholesale.
  */
 export const FALLBACK_GROK_MODELS: readonly ProviderModel[] = [
   { slug: "grok-4.7", name: "Grok 4.7", isDefault: true, capabilities: null },
@@ -94,11 +93,11 @@ interface ProbeResult {
   slashCommands: SlashCommand[];
   skills: Skill[];
   /**
-   * Which catalogues this run could not read (§4.5: "typed probe errors so a
+   * Which catalogues this run could not read ("typed probe errors so a
    * failure never caches an empty catalogue"). A caller MUST keep its previous
    * non-empty list for every entry named here — one timed-out
    * `grok inspect --json` otherwise blanks the Settings card and the composer
-   * skill menu until a later refresh happens to succeed (R4 #5).
+   * skill menu until a later refresh happens to succeed.
    */
   unavailable: { models: boolean; skills: boolean; slashCommands: boolean };
 }
@@ -109,7 +108,6 @@ interface ProbeDeps {
   env: Record<string, string>;
   cwd: string;
   clientInfo: { name: string; version: string };
-  homeDirs?: readonly string[];
   logger?: { warn(message: string, detail?: unknown): void };
 }
 
@@ -132,14 +130,14 @@ async function runCommand(
   const child = spawnProviderChild({ command, args, env, cwd });
   let stdout = "";
   let stderr = "";
-  child.stdout.on("data", (chunk: Buffer) => {
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
     if (stdout.length < 1_000_000) {
-      stdout += chunk.toString("utf8");
+      stdout += chunk;
     }
   });
-  child.stderr.on("data", (chunk: Buffer) => {
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
     if (stderr.length < 100_000) {
-      stderr += chunk.toString("utf8");
+      stderr += chunk;
     }
   });
 
@@ -332,7 +330,7 @@ function effortDescriptors(meta: unknown): ProviderOptionDescriptor | null {
   };
 }
 
-/** `_meta.availableCommands` → the machine-level catalog, filtered (§4.6.2). */
+/** `_meta.availableCommands` → the machine-level catalog, filtered. */
 function slashCommandsFromInitialize(initialize: InitializeResponse): SlashCommand[] {
   const meta = initialize._meta as Record<string, unknown> | undefined | null;
   const entries = meta?.["availableCommands"];
@@ -490,7 +488,7 @@ export async function probeGrok(deps: ProbeDeps): Promise<ProbeResult> {
     });
   }
 
-  const probedSkills = await probeSkills(deps.command, env, deps.cwd);
+  const probedSkills = await probeSkills(deps.command, env, deps.cwd, deps.logger);
   const skills = probedSkills ?? [];
 
   const auth: ProviderAuth =
@@ -555,7 +553,6 @@ async function probeInitialize(
     env,
     cwd: deps.cwd,
     clientInfo: deps.clientInfo,
-    homeDirs: deps.homeDirs,
     handshakeTimeoutMs: 8_000,
     onWarning: (message, detail) => deps.logger?.warn(message, detail)
   });
@@ -569,19 +566,48 @@ async function probeInitialize(
 }
 
 /**
- * Per-cwd when a cwd is given — only SKILLS are re-scoped for Grok (§4.6.4).
+ * Per-cwd when a cwd is given — only SKILLS are re-scoped for Grok.
  *
  * `null` means **the catalogue could not be read**, which is a different thing
- * from "this directory has no skills"; the caller keeps whatever it had.
+ * from "this directory has no skills"; the caller keeps whatever it had, and
+ * why is logged here.
  */
 export async function probeSkills(
   command: string,
   env: Record<string, string>,
-  cwd: string
+  cwd: string,
+  logger: ProbeDeps["logger"]
 ): Promise<Skill[] | null> {
   const output = await runCommand(command, ["inspect", "--json"], env, cwd, AGENT_HOST_DEADLINES.probeMs);
-  if (output.failed || output.timedOut || output.code !== 0) {
-    return null;
+  const clean = !output.failed && !output.timedOut && output.code === 0;
+  const skills = clean ? parseGrokInspectSkills(output.stdout) : null;
+  if (skills === null) {
+    logger?.warn(SKILLS_UNREADABLE_MESSAGE, { error: grokInspectFailure(output) });
   }
-  return parseGrokInspectSkills(output.stdout);
+  return skills;
+}
+
+/** The log line of a skill list that could not be read; its detail says why. */
+export const SKILLS_UNREADABLE_MESSAGE = "grok: could not list the skills";
+
+/**
+ * Why a `grok inspect --json` gave nothing to read: how it ended, with the last lines of its
+ * stderr, redacted. `where`: " in the box", or nothing for this machine.
+ */
+export function grokInspectFailure(
+  result: { code: number | null; signal?: string | null; stderr: string; failed?: boolean; timedOut?: boolean },
+  where = ""
+): string {
+  const tail = redactStderr(stripAnsi(result.stderr)).trim().split("\n").slice(-3).join("\n");
+  const how =
+    result.failed === true
+      ? "could not be started"
+      : result.timedOut === true
+        ? "timed out"
+        : result.code === 0
+          ? "printed no report that reads"
+          : result.code !== null
+            ? `exited with code ${result.code}`
+            : `was stopped by ${result.signal ?? "a signal"}`;
+  return `grok inspect --json${where} ${how}${tail ? `: ${tail}` : ""}`;
 }

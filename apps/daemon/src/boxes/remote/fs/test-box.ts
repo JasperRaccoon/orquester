@@ -107,7 +107,6 @@ export function fakeBoxRegistry(options: {
   projectPath: string;
   connection: BoxConnection | undefined;
   boxId?: string;
-  state?: string;
 }): BoxRegistry & { record: StoredBox } {
   const boxId = options.boxId ?? options.connection?.boxId ?? "box-1";
   const record: StoredBox = {
@@ -119,7 +118,7 @@ export function fakeBoxRegistry(options: {
     size: "cx22",
     name: `orq-${boxId}`,
     createdAt: new Date(0).toISOString(),
-    state: options.state ?? "ready",
+    state: "ready",
     project: { workspace: "acme", name: posix.basename(options.projectPath), path: options.projectPath }
   };
   const inside = (path: string): boolean => path === options.projectPath || path.startsWith(`${options.projectPath}/`);

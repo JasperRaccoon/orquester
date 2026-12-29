@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/index.ts
 //!
-//! Agent host: the Codex adapter (spec §4, §4.5 Codex).
+//! Agent host: the Codex adapter.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/{CodexAdapter,CodexSessionRuntime,CodexProvider}.ts`,
 //! `packages/effect-codex-app-server/src/{protocol,client}.ts`.
@@ -10,17 +10,15 @@
 //! `orq-adapter-opencode-1`); this file is the [`AgentAdapter`] surface and the per-thread bookkeeping around it.
 pub mod box_launch;
 pub mod context_windows;
-pub mod event_queue;
 pub mod fork;
 
-/// §3.2 layer one: the pending seed the snapshot registry reads at construction.
+/// Layer one: the pending seed the snapshot registry reads at construction.
 pub use orq_adapter_opencode_1::agent_host::adapters::codex::probe::pending_codex_snapshot;
 
 use self::box_launch::{CodexBoxGrant, CodexBoxSessionPieces, CodexBoxSessionPiecesInput, codex_box_session_pieces, launch_codex_in_box};
 use self::context_windows::{
     CodexContextWindows, ReadCodexContextWindowsInput, codex_auto_compact_config, read_codex_context_windows, with_codex_auto_compact,
 };
-use self::event_queue::{AsyncEventQueue, EventQueueOptions};
 use self::fork::{CODEX_FORK_NO_THREAD, ForkCodexThreadInput, codex_thread_id_of, fork_codex_thread};
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -35,9 +33,8 @@ use orq_adapter_codex_5::agent_host::adapters::codex::session::{
     CodexBoxLaunch, CodexInterruptOptions, CodexSendTurnInput, CodexSession, CodexSessionOptions, CodexSessionToolsGrant,
 };
 use orq_adapter_opencode_1::agent_host::adapters::codex::capabilities::CODEX_ADAPTER_CAPABILITIES;
-use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{
-    CodexProbeInput, MINIMUM_CODEX_VERSION, meets_minimum_version, probe_codex, uninstalled_codex_snapshot,
-};
+use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{CodexProbeInput, MINIMUM_CODEX_VERSION, probe_codex, uninstalled_codex_snapshot};
+use orq_adapters_1::agent_host::adapters::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_adapters_1::agent_host::adapters::mcp_app_capture::McpAppSnapshotStore;
 use orq_adapters_1::agent_host::adapters::profile_manifest::load_profile_manifest;
 use orq_agent_host_boxes_1::agent_host::adapter::{
@@ -51,6 +48,8 @@ use orq_agent_host_session_tools_1::agent_host::support::spawn::{SpawnProviderCh
 use orq_agent_host_session_tools_2::agent_host::session_tools::{SessionToolsLaunch, issue_session_tools_grant, launch_home_key};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
+use orq_agent_host_support_2::agent_host::support::minimum_version::meets_minimum_version;
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::{MAX_WORKSPACE_SNAPSHOTS, keep_non_empty};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AdapterCapabilities, AgentAdapterId, ApprovalDecision, McpAppCallToolResult, ProviderSession, ProviderSnapshot,
     ProviderSnapshotStatus, RuntimeEvent, ThreadSnapshot, WorkspaceSnapshot,
@@ -64,12 +63,10 @@ use std::rc::{Rc, Weak};
 
 /// The registry id whose resolved bin this adapter launches.
 const CODEX_REF_ID: &str = "codex";
-/// Provider snapshots are re-probed in the background on this cadence (§3.2).
+/// Provider snapshots are re-probed in the background on this cadence.
 const SNAPSHOT_TTL_MS: i64 = 5 * 60_000;
 /// The apps whose model context one thread keeps for its next turn.
 const MAX_APP_CONTEXTS_PER_THREAD: usize = 16;
-/// §4.6.4: at most this many cwds per provider, oldest evicted. *T3: `apps/server/src/provider/Layers/ProviderRegistry.ts:80-100`.*
-const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
 
 /// The handlers of a short-lived `codex app-server`, a probe's or a fork's: they answer no server request and ignore everything else.
 struct ThrowawayPeerHandlers {
@@ -84,7 +81,7 @@ impl CodexPeerHandlers for ThrowawayPeerHandlers {
         Ok(())
     }
     fn on_unknown_frame(&self, _frame: &Value, _reason: &str) {}
-    fn on_malformed_line(&self, _line: &str, _error: &Error) {}
+    fn on_malformed_line(&self, _line: &str) {}
 }
 
 /// [`CodexAdapter::get_snapshot`]'s options.
@@ -116,7 +113,7 @@ struct CodexAdapter {
     probed_cwds: RefCell<Vec<String>>,
     /// Each model's context windows, off the last catalogue that could be read (`context_windows.rs`).
     context_windows: RefCell<Rc<CodexContextWindows>>,
-    /// MCP Apps' model context (spec 2026-10-14 §3), per thread and app, in this host's memory: what each app last told the agent, sent with
+    /// MCP Apps' model context, per thread and app, in this host's memory: what each app last told the agent, sent with
     /// every turn of the thread (Codex resends an entry only when it changed). A revert drops the thread's: the app it came from may be gone with
     /// the turns. A host restart forgets it; an app sends it again when it next updates.
     app_contexts: RefCell<IndexMap<String, IndexMap<String, String>>>,
@@ -145,7 +142,7 @@ pub async fn create_codex_adapter(context: AdapterContext) -> Result<Rc<dyn Agen
         app_contexts: RefCell::default(),
         mcp_app_snapshots: Rc::new(McpAppSnapshotStore::new()),
     });
-    // Honour host shutdown: every child is owned by its session's scope, and stopping the host closes every scope (§3.1).
+    // Honour host shutdown: every child is owned by its session's scope, and stopping the host closes every scope.
     let me = adapter.me.clone();
     adapter.context.signal.on_abort(move |_| {
         if let Some(adapter) = me.upgrade() {
@@ -201,14 +198,21 @@ impl CodexAdapter {
         })
     }
 
-    /// §3.2's minimum-version gate. **Refuses rather than degrades** (§10): an out-of-range CLI is refused with the required version in the
-    /// message rather than started and allowed to fail on the first unrecognised frame. A version that cannot be read counts as unsupported.
+    /// The minimum-version gate. **Refuses rather than degrades**: an out-of-range CLI is refused with the required version in the
+    /// message rather than started and allowed to fail on the first unrecognised frame. A version the CLI answers
+    /// unreadably counts as unsupported. After a failed probe the installed version is unknown, and the refusal is the probe's error.
     async fn assert_version_supported(self: &Rc<Self>) -> Result<()> {
         let snapshot = self.get_snapshot(SnapshotOptions::default()).await?;
         if !snapshot.installed {
             return Err(Error::new(snapshot.message.unwrap_or_else(|| "codex is not installed on this host.".to_owned())));
         }
         if !meets_minimum_version(snapshot.version.as_deref(), MINIMUM_CODEX_VERSION) {
+            if probe_failed(&snapshot) {
+                return Err(Error::new(format!(
+                    "codex could not be checked on this host: {}",
+                    snapshot.message.as_deref().unwrap_or("the probe failed")
+                )));
+            }
             return Err(Error::new(format!(
                 "codex {} is below the required {MINIMUM_CODEX_VERSION}. Update it from Settings → Agents.",
                 snapshot.version.as_deref().unwrap_or("(version unreadable)")
@@ -219,7 +223,7 @@ impl CodexAdapter {
 
     /// Run one short-lived `codex app-server` for a probe.
     ///
-    /// Probes NEVER authenticate and NEVER open a real session (§4.1): the child is handshaken, read from, and killed.
+    /// Probes NEVER authenticate and NEVER open a real session: the child is handshaken, read from, and killed.
     async fn run_probe(self: &Rc<Self>, cwd: Option<String>, home: Option<AccountHome>) -> Result<ProviderSnapshot> {
         let now_iso = self.context.clock.now_iso();
         let Some(bin) = self.context.resolve_bin(CODEX_REF_ID).await? else {
@@ -315,7 +319,7 @@ impl CodexAdapter {
     }
 
     /// Refreshes are serialised by a single in-flight promise so two clients opening Settings cannot run two probes, and an identical
-    /// configuration short-circuits to the cache (§3.2).
+    /// configuration short-circuits to the cache.
     fn get_snapshot(self: &Rc<Self>, options: SnapshotOptions) -> Promise<Result<ProviderSnapshot>> {
         let cached = self.cached_snapshot.borrow().clone();
         let fresh = rt::time::now_ms() - self.cached_snapshot_at.get() < SNAPSHOT_TTL_MS && !options.force;
@@ -326,7 +330,7 @@ impl CodexAdapter {
             return Promise::resolved(Ok(cached));
         }
         // Coalesce by the PROBE KEY, not globally: a Settings-wide probe and a per-project one issued together must not hand one caller the
-        // other's snapshot, or the §4.6.4 per-cwd overlay is silently absent for that call (Q1 finding 35). `force` is part of the key so an
+        // other's snapshot, or the per-cwd overlay is silently absent for that call. `force` is part of the key so an
         // explicit refresh is never served by a passive probe already in flight.
         let key = format!(
             "{}\0{}\0{}",
@@ -340,10 +344,12 @@ impl CodexAdapter {
         let (adapter, probe_key) = (self.clone(), key.clone());
         let probe = rt::spawn(async move {
             let next = adapter.run_probe(options.cwd, options.home).await.map(|next| {
+                // A failed probe is never fresh: the next caller that needs an answer probes again.
+                let probed_at = if probe_failed(&next) { 0 } else { rt::time::now_ms() };
                 let previous = adapter.cached_snapshot.take();
                 let merged = merge_snapshot(previous.as_ref(), next, &mut adapter.probed_cwds.borrow_mut());
                 adapter.cached_snapshot.replace(Some(merged.clone()));
-                adapter.cached_snapshot_at.set(rt::time::now_ms());
+                adapter.cached_snapshot_at.set(probed_at);
                 merged
             });
             adapter.in_flight_snapshots.borrow_mut().shift_remove(&probe_key);
@@ -364,7 +370,7 @@ impl CodexAdapter {
         self.session(thread_id).ok_or_else(|| Error::new(format!("codex: no live session for thread {thread_id}")))
     }
 
-    /// Lazy recovery (§4.1): a crashed, OOM-killed or restarted session is indistinguishable from a fresh one, so a thread with no live session
+    /// Lazy recovery: a crashed, OOM-killed or restarted session is indistinguishable from a fresh one, so a thread with no live session
     /// is not an error the host sees here: the host's ensure-session step starts one from the persisted cursor BEFORE calling, and a session
     /// that died mid-flight is reported rather than silently restarted without one.
     fn require_live_session(&self, thread_id: &str) -> Result<Rc<CodexSession>> {
@@ -375,13 +381,13 @@ impl CodexAdapter {
 
     /// A thread's live session for an app's request; never started here.
     fn app_session(&self, thread_id: &str) -> Result<Rc<CodexSession>> {
-        self.session(thread_id).filter(|session| session.is_live()).ok_or_else(|| McpAppSessionUnavailableError::default().into())
+        self.session(thread_id).filter(|session| session.is_live()).ok_or_else(|| McpAppSessionUnavailableError.into())
     }
 
     async fn start(self: &Rc<Self>, input: StartSessionInput) -> Result<ProviderSession> {
         let context = &self.context;
         // One live session per thread: stop whatever the thread still holds before starting, so a resume cursor is never advanced by two
-        // processes (§3.1).
+        // processes.
         if let Some(existing) = self.session(&input.thread_id) {
             self.track(existing.stop()).await;
             self.sessions.borrow_mut().shift_remove(&input.thread_id);
@@ -391,17 +397,17 @@ impl CodexAdapter {
             self.assert_version_supported().await?;
         }
 
-        // An Agent Profile thread (spec 2026-10-18 §6.2) runs in its prepared home, whatever home the launch names; a manifest that does not
+        // An Agent Profile thread runs in its prepared home, whatever home the launch names; a manifest that does not
         // read fails the start (`ProfileLaunchError`).
         let profile_section = load_profile_manifest::<CodexPreparedSection>(input.profile.as_ref()).await?;
         let profile_home = prepared_home(profile_section.as_ref(), input.profile.as_ref());
         let codex_home = profile_home.clone().or_else(|| resolve_codex_home(&input.home.path));
-        // boxes (spec 2026-10-19 §8.5): sync, then the box's codex, before any credential is issued.
+        // boxes: sync, then the box's codex, before any credential is issued.
         let box_launch = match &input.box_ {
             Some(box_) => Some(launch_codex_in_box(context, &input, box_, codex_home.as_deref()).await?),
             None => None,
         };
-        // Design 2026-10-14 §1.2: a fresh credential per `codex app-server` launch, in the child's env only (`session_tools.rs`); this issue
+        // A fresh credential per `codex app-server` launch, in the child's env only (`session_tools.rs`); this issue
         // revokes the thread's previous one, and the session revokes this one when its child exits.
         let bin = match &box_launch {
             Some(launch) => launch.bin.clone(),
@@ -446,6 +452,7 @@ impl CodexAdapter {
         let mut pieces = CodexBoxSessionPieces {
             env,
             env_unset: Vec::new(),
+            host_env: Env::new(),
             cwd: input.cwd.clone(),
             codex_home: codex_home.clone(),
             profile,
@@ -476,8 +483,13 @@ impl CodexAdapter {
             bin,
             env: pieces.env,
             profile: pieces.profile,
-            box_: box_launch.clone().map(|launch| CodexBoxLaunch { launch, env_unset: pieces.env_unset, host_codex_home: codex_home }),
-            // No grant: no tools, but the thread's MCP denials still apply (§12.1).
+            box_: box_launch.clone().map(|launch| CodexBoxLaunch {
+                launch,
+                env_unset: pieces.env_unset,
+                host_env: pieces.host_env,
+                host_codex_home: codex_home,
+            }),
+            // No grant: no tools, but the thread's MCP denials still apply.
             denied_mcp_servers: match &grant {
                 Some(_) => Vec::new(),
                 None => tools.prepared.as_ref().map(|prepared| prepared.deny.clone()).unwrap_or_default(),
@@ -498,7 +510,7 @@ impl CodexAdapter {
             model_selection: input.model_selection.clone(),
             resume_cursor: input.resume_cursor.clone(),
             require_resume: input.require_resume == Some(true),
-            // Goals §4.6, §6.2.2: the fold's goal, so only a real change is a row, and whether this start is an account switch that must carry
+            // The fold's goal, so only a real change is a row, and whether this start is an account switch that must carry
             // it.
             known_goal: input.known_goal.clone().flatten(),
             carry_goal: input.carry_goal == Some(true),
@@ -527,7 +539,7 @@ impl CodexAdapter {
         self.sessions.borrow_mut().insert(input.thread_id.clone(), session.clone());
         match session.start().await {
             Ok(summary) => {
-                // §4.6.4: refresh the per-cwd overlay off the session start, forked so it never delays the turn.
+                // Refresh the per-cwd overlay off the session start, forked so it never delays the turn.
                 if box_launch.is_none() {
                     self.get_snapshot(SnapshotOptions { cwd: Some(input.cwd), ..Default::default() }).detach();
                 }
@@ -557,7 +569,7 @@ impl CodexAdapter {
         let (Some(source_codex_thread_id), Some(last_turn_id)) = (source, input.cut.retained_turn_ids.last().cloned()) else {
             return Err(Error::new(CODEX_FORK_NO_THREAD));
         };
-        // A profile child is forked in its prepared home, where it will run (spec 2026-10-18 §6.2); the shared `sessions/` lets that home read
+        // A profile child is forked in its prepared home, where it will run; the shared `sessions/` lets that home read
         // the source's rollout.
         let section = load_profile_manifest::<CodexPreparedSection>(input.profile.as_ref()).await?;
         let profile_home = prepared_home(section.as_ref(), input.profile.as_ref());
@@ -637,13 +649,12 @@ impl AgentAdapter for CodexAdapter {
                 attachments: input.attachments,
                 model_selection: input.model_selection,
                 interaction_mode: input.interaction_mode,
-                continuation: input.continuation,
             }),
             Err(error) => rejected(error),
         }
     }
     /// The user's Stop (and the host's watchdog): an active goal is paused first, or Codex starts its next continuation the moment this turn
-    /// settles (goals §6.2.4).
+    /// settles.
     fn interrupt_turn(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
         match self.session(thread_id) {
             Some(session) => session.interrupt_turn(turn_id, CodexInterruptOptions { pause_goal: true }),
@@ -670,7 +681,7 @@ impl AgentAdapter for CodexAdapter {
     fn session_catalog(&self, thread_id: &str) -> Promise<Result<Option<SessionCatalog>>> {
         Promise::resolved(Ok(self.session(thread_id).and_then(|session| session.catalog())))
     }
-    /// A host-parsed `/goal …` (goals §4.6, §6.2.3). The session is required exactly as `send_turn` requires it: the host's ensure-session step
+    /// A host-parsed `/goal …`. The session is required exactly as `send_turn` requires it: the host's ensure-session step
     /// runs first, and a thread with none is refused, never started here.
     fn goal_command(&self, thread_id: &str, command: HostGoalCommand, options: GoalCommandOptions) -> Promise<Result<GoalCommandResult>> {
         self.require_live_session(thread_id).map_or_else(rejected, |session| session.goal_command(command, options))
@@ -678,16 +689,16 @@ impl AgentAdapter for CodexAdapter {
     fn read_thread(&self, thread_id: &str) -> Promise<Result<ThreadSnapshot>> {
         self.require_session(thread_id).map_or_else(rejected, |session| session.read_thread())
     }
-    /// §7.3's timeline for a resumed thread (E2E finding E6). Stamped here, as every other event is, so the ids and clock come from the one seam a
+    /// The timeline for a resumed thread. Stamped here, as every other event is, so the ids and clock come from the one seam a
     /// test can make deterministic.
     fn project_history(&self, snapshot: &ThreadSnapshot) -> Result<Vec<RuntimeEvent>> {
         Ok(project_codex_history(snapshot).into_iter().map(|draft| stamp(&self.context, &snapshot.thread_id, draft)).collect())
     }
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    fn rollback_thread(&self, thread_id: &str, _num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         self.app_contexts.borrow_mut().shift_remove(thread_id);
-        self.require_session(thread_id).map_or_else(rejected, |session| session.rollback_thread(num_turns, target))
+        self.require_session(thread_id).map_or_else(rejected, |session| session.rollback_thread(target))
     }
-    /// Thread lineage (spec 2026-10-14 §6): `thread/fork` through the last kept turn, inclusive, on a short-lived app-server under the source's
+    /// Thread lineage: `thread/fork` through the last kept turn, inclusive, on a short-lived app-server under the source's
     /// `CODEX_HOME` (`fork.rs`). A live source session is only read (its provider thread wins over the persisted cursor), never stopped.
     fn fork_conversation(&self, input: ForkConversationInput) -> Promise<Result<ForkConversationResult>> {
         self.run(|adapter| async move { adapter.fork(input).await })
@@ -725,9 +736,6 @@ impl AgentAdapter for CodexAdapter {
     /// `home` is the account the snapshot describes; without it the probe reads the host's own login.
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> {
         self.run(|adapter| adapter.get_snapshot(SnapshotOptions { cwd: input.cwd, home: input.home, force: true }))
-    }
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        pending_codex_snapshot(checked_at)
     }
     fn mcp_apps(&self) -> Option<Rc<dyn AdapterMcpApps>> {
         self.me.upgrade().map(|adapter| adapter as Rc<dyn AdapterMcpApps>)
@@ -779,7 +787,7 @@ fn home_at(home: &AccountHome, codex_home: Option<&str>) -> AccountHome {
     AccountHome { path: codex_home.unwrap_or(&home.path).to_owned(), ..home.clone() }
 }
 
-/// `CODEX_HOME` is **tilde-expanded here** (§4.5): spawning does not shell-expand env values, so `CODEX_HOME=~/.codex_work` reaches codex
+/// `CODEX_HOME` is **tilde-expanded here**: spawning does not shell-expand env values, so `CODEX_HOME=~/.codex_work` reaches codex
 /// verbatim and it errors that the path does not exist.
 fn resolve_codex_home(home: &str) -> Option<String> {
     if home.is_empty() {
@@ -799,29 +807,28 @@ fn probe_home() -> AccountHome {
     AccountHome { kind: AccountHomeKind::System, account_id: None, path: path::join(&[&os::homedir(), ".codex"]) }
 }
 
-/// §4.6.4: a probe that comes back empty NEVER blanks a non-empty cached list, and at most 16 cwds are retained per provider, oldest evicted.
+/// An installed CLI whose probe ended before it answered: its version was never read.
+fn probe_failed(snapshot: &ProviderSnapshot) -> bool {
+    snapshot.installed && snapshot.status == ProviderSnapshotStatus::Error
+}
+
+/// A probe that comes back empty NEVER blanks a non-empty cached list, a failed one keeps the version the last good one read, and at most 16
+/// cwds are retained per provider, oldest evicted.
 fn merge_snapshot(previous: Option<&ProviderSnapshot>, mut next: ProviderSnapshot, probed_cwds: &mut Vec<String>) -> ProviderSnapshot {
     let mut overlays: IndexMap<String, WorkspaceSnapshot> = IndexMap::new();
     if let Some(previous) = previous {
-        if next.models.is_empty() {
-            next.models = previous.models.clone();
+        if probe_failed(&next) {
+            next.version = previous.version.clone();
         }
-        if next.slash_commands.is_empty() {
-            next.slash_commands = previous.slash_commands.clone();
-        }
-        if next.skills.is_empty() {
-            next.skills = previous.skills.clone();
-        }
+        next.models = keep_non_empty(next.models, Some(&previous.models));
+        next.slash_commands = keep_non_empty(next.slash_commands, Some(&previous.slash_commands));
+        next.skills = keep_non_empty(next.skills, Some(&previous.skills));
         overlays.extend(previous.workspace_snapshots.iter().flatten().map(|entry| (entry.cwd.clone(), entry.clone())));
     }
     for mut entry in next.workspace_snapshots.iter().flatten().cloned() {
         if let Some(existing) = overlays.get(&entry.cwd) {
-            if entry.skills.is_empty() {
-                entry.skills = existing.skills.clone();
-            }
-            if entry.slash_commands.is_empty() {
-                entry.slash_commands = existing.slash_commands.clone();
-            }
+            entry.skills = keep_non_empty(entry.skills, Some(&existing.skills));
+            entry.slash_commands = keep_non_empty(entry.slash_commands, Some(&existing.slash_commands));
         }
         probed_cwds.retain(|cwd| *cwd != entry.cwd);
         probed_cwds.push(entry.cwd.clone());

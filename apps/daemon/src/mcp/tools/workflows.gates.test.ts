@@ -1,5 +1,5 @@
 /**
- * The gate tools and run_workflow's launcher return (spec 2026-11-10 §6.3, §8), through THE executor:
+ * The gate tools and run_workflow's launcher return, through THE executor:
  * `run_workflow {wait: true}` returns at once when a gate of its run tree (a sub-workflow's too) asks
  * the calling chat; `decide_workflow_gate` resolves a gate by block name, maps each answer to a
  * compact next step, and is Act with no card; `list_workflow_gates` keeps a chat to its project plus
@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Workflow, WorkflowGateState, WorkflowRun } from "@orquester/api";
 
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { executeToolCall } from "../executor.ts";
 import { busEvent, FakeDaemonApi, serveWorkflowReferences } from "../testing.ts";
@@ -66,10 +66,7 @@ function runRecord(workflow: Workflow, over: Partial<WorkflowRun> = {}): Workflo
 }
 
 function chat(projectPath: string, over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Lead", projectPath, workspace: "acme", cwd: projectPath, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
+  return testCaller({ title: "Lead", projectPath, workspace: "acme", cwd: projectPath, runtimeMode: "full-access", ...over });
 }
 
 async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, who: ThreadCaller | { kind: "external" } = { kind: "external" }, port: FakeApprovalPort | null = null): Promise<{ isError: boolean; result: Result }> {
@@ -158,10 +155,10 @@ test("decide_workflow_gate: a block name finds its waiting gate; decided, escala
   assert.equal(intruder.result.code, "GATE_NOT_DECIDER");
   assert.match(String(intruder.result.message), /Do not retry/);
   // A planning turn is refused before anything is sent.
-  const sent = posts.length;
+  const sent = api.calls.filter((c) => c.method === "POST").length;
   const planning = await call(api, "decide_workflow_gate", { runId: "run-1", gateId: "gate-1", choice: "approve", comment: "x" }, chat(own, { planning: true }), null);
   assert.equal(planning.result.code, "PERMISSION_DENIED");
-  assert.equal(posts.length, sent);
+  assert.equal(api.calls.filter((c) => c.method === "POST").length, sent);
 });
 
 test("decide_workflow_gate by nodeName from a chat finds only a gate assigned to it: any other answer is one refusal, nothing sent", async (t) => {

@@ -2,7 +2,7 @@
 // of the fields that changed. Nothing is applied before the daemon answers;
 // the panel then reads the entry again.
 
-import React, { useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { KnowledgeCollectionView, KnowledgeEntry } from "@orquester/api";
 
@@ -26,15 +26,25 @@ export const KnowledgeEntryEditor: React.FC<{
   collections: readonly KnowledgeCollectionView[];
   onDone: () => void;
 }> = ({ api, entry, collections, onDone }) => {
-  const [form, setForm] = useState<EntryForm>(() => entryFormOf(entry));
+  // The entry as the form opened with it: the panel may read a newer one meanwhile, whose changes a save must not undo.
+  const [original] = useState(entry);
+  const [form, setForm] = useState<EntryForm>(() => entryFormOf(original));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** False once left: a save finishing then must not close the editor opened next. */
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const id = useId();
   const set = <K extends keyof EntryForm>(key: K, value: EntryForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   const toggle = (collectionId: string) =>
     set("collections", form.collections.includes(collectionId) ? form.collections.filter((c) => c !== collectionId) : [...form.collections, collectionId]);
 
-  const result = entryFormPatch(entry, form);
+  const result = entryFormPatch(original, form);
   const patch = "patch" in result ? result.patch : null;
   const changed = patch !== null && Object.keys(patch).length > 0;
 
@@ -44,7 +54,7 @@ export const KnowledgeEntryEditor: React.FC<{
     setError(null);
     try {
       await updateKnowledgeEntry(api, entry.id, patch);
-      onDone();
+      if (shown.current) onDone();
     } catch (err) {
       setError(knowledgeErrorText(err));
       setSaving(false);

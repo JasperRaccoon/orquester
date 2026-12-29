@@ -19,14 +19,15 @@ import { AlertCircle, AlertTriangle, Clock, Copy, GitBranch, Hand, Loader2, More
 import type { WorkflowRunSummary, WorkflowSummary, WorkflowTriggerSummary } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
+import { relativeTime } from "../../../lib/relative-time";
 import {
-  formatAgo,
   formatDuration,
   liveRunOf,
   runElapsedMs,
   runProgress,
   runStatusLabel,
-  triggerLine
+  triggerLine,
+  triggerWords
 } from "../../../lib/workflows/format";
 import { runStatusView } from "../../../lib/workflows/run-view";
 import type { WorkflowRunsList } from "../../../lib/workflows/store";
@@ -35,9 +36,10 @@ import { Button } from "../../ui/button";
 import { DropdownItem, DropdownSeparator } from "../../ui/dropdown";
 import { IconButton } from "../../ui/icon-button";
 import { SkeletonRows } from "../../ui/skeleton";
+import { Switch } from "../../ui/switch";
 import { startedByText, StatusGlyph } from "../../workflows/runs/shared";
 import { Popover } from "../../workflows/ui/Popover";
-import { RailNotice, RailSectionLabel, RailSwitch, RailUnfold, railCardClass } from "../primitives";
+import { RailNotice, RailSectionLabel, RailUnfold, railCardClass } from "../primitives";
 
 export interface WorkflowCardProps {
   workflow: WorkflowSummary;
@@ -59,7 +61,7 @@ export interface WorkflowCardProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onRetryRuns: () => void;
-  /** Its runs' decisions waiting on the user (spec 2026-11-10 §6.4), under the row. */
+  /** Its runs' decisions waiting on the user, under the row. */
   gates?: React.ReactNode;
 }
 
@@ -71,11 +73,6 @@ const RUNS_SHOWN = 6;
 function TriggerIcon({ trigger }: { trigger: WorkflowTriggerSummary }): React.ReactElement {
   const Icon = trigger.type === "trigger.schedule" ? Clock : trigger.type === "trigger.git" ? GitBranch : Hand;
   return <Icon size={12} aria-hidden className="mt-1 shrink-0 text-neutral-500" />;
-}
-
-/** The trigger's own words; the daemon may end them with its next firing, which the row says its own way. */
-function triggerWords(trigger: WorkflowTriggerSummary, now: number): string {
-  return triggerLine({ ...trigger, nextRunAt: null }, now).replace(/ · next .*$/, "");
 }
 
 /** "in 12m", "in 21h", "in 3d": how far off the next run is. */
@@ -119,7 +116,7 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
   const status = last ? runStatusView(last) : live ? runStatusView(live) : null;
   const failure = last && (last.status === "failed" || last.status === "interrupted") ? last : null;
   const triggerError = workflow.triggers.find((trigger) => trigger.lastError)?.lastError ?? null;
-  const ago = last ? formatAgo(last.endedAt ?? last.startedAt ?? last.queuedAt, now) : "";
+  const ago = last ? relativeTime(last.endedAt ?? last.startedAt ?? last.queuedAt, now) : "";
   const liveMs = live ? runElapsedMs(live, now) : null;
 
   // The trigger that fires first stands for them all on the row.
@@ -129,7 +126,7 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
   const lead = next ?? workflow.triggers[0];
   const until = next ? untilText(next.nextRunAt, now) : "";
   const more = workflow.triggers.length - 1;
-  const schedule = lead && lead.type !== "trigger.manual" ? triggerWords(lead, now) : "When you press Run";
+  const schedule = lead && lead.type !== "trigger.manual" ? triggerWords(lead) : "When you press Run";
 
   // Open from the start (the panel came back): no unfolding.
   const openAtMount = React.useRef(expanded);
@@ -182,13 +179,12 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
                 {runIcon}
               </IconButton>
             ) : null}
-            <RailSwitch
+            <Switch
               checked={workflow.enabled}
-              sheet={sheet}
               label={`Enable ${workflow.name}`}
               title={workflow.enabled ? "On: its triggers start it" : "Off: it runs only from Run now, or when another workflow calls it"}
               onChange={props.onToggleEnabled}
-              className={cn("relative z-10 -mr-1", sheet ? "-my-2.5" : "-my-1 coarse:-my-2.5")}
+              className="z-10"
             />
           </div>
 
@@ -295,7 +291,7 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
                         <li key={trigger.nodeId} className="flex min-w-0 items-start gap-1.5" title={triggerLine(trigger, now)}>
                           <TriggerIcon trigger={trigger} />
                           <span className="min-w-0 tabular-nums [overflow-wrap:anywhere]">
-                            {triggerWords(trigger, now)}
+                            {triggerWords(trigger)}
                             {nextIn ? <span className="text-neutral-300"> · {nextIn}</span> : null}
                           </span>
                         </li>
@@ -406,8 +402,7 @@ const ProblemsChip: React.FC<{
   sheet: boolean;
   editDisabledReason: string | null;
   onEdit: () => void;
-  className?: string;
-}> = ({ workflow, sheet, editDisabledReason, onEdit, className }) => {
+}> = ({ workflow, sheet, editDisabledReason, onEdit }) => {
   const [open, setOpen] = React.useState(false);
   const chipRef = React.useRef<HTMLButtonElement | null>(null);
   const editRef = React.useRef<HTMLButtonElement | null>(null);
@@ -452,8 +447,7 @@ const ProblemsChip: React.FC<{
           "relative z-10 -ml-1 inline-flex max-w-full items-center gap-1.5 truncate rounded-md px-1 text-xs leading-5 text-danger",
           "transition-colors duration-150 can-hover:hover:bg-danger-soft/40",
           FOCUS_RING,
-          sheet ? "-my-1.5 min-h-10" : "coarse:-my-1.5 coarse:min-h-10",
-          className
+          sheet ? "-my-1.5 min-h-10" : "coarse:-my-1.5 coarse:min-h-10"
         )}
       >
         <AlertCircle size={12} aria-hidden className="shrink-0" />
@@ -592,7 +586,7 @@ const RecentRun: React.FC<{ run: WorkflowRunSummary; now: number; sheet: boolean
           {asks ? "Needs you" : startedByText(run)}
           {run.test ? <span className="text-neutral-500"> · test</span> : null}
         </span>
-        <span className="shrink-0 tabular-nums text-neutral-400">{formatAgo(run.startedAt ?? run.queuedAt, now)}</span>
+        <span className="shrink-0 tabular-nums text-neutral-400">{relativeTime(run.startedAt ?? run.queuedAt, now)}</span>
         <span className="w-12 shrink-0 text-right tabular-nums text-neutral-500">{elapsed === null ? "" : formatDuration(elapsed)}</span>
       </button>
     </li>

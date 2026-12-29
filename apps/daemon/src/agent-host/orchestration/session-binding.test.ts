@@ -1,12 +1,12 @@
 /**
- * The resume cursor is structurally unloseable (spec §3.3, §4.1).
+ * The resume cursor is structurally unloseable.
  *
  * The regression these guard: a `thread.session-set` carrying
  * `{status:"ready", activeTurnId:null}` replaced the head's session block whole
  * and took the cursor with it. After the next drain-restart the orchestrator
- * started a FRESH provider session and the conversation's context was gone
- * (2026-09-22, thread c8979f6a). The fold now carries the cursor forward, but
- * these tests deliberately defeat that carry-forward — they strip the cursor
+ * started a FRESH provider session and the conversation's context was gone.
+ * The fold carries the cursor forward, but these tests deliberately defeat
+ * that carry-forward — they strip the cursor
  * from the head AND from every event in the log — so that what is asserted is
  * the binding alone.
  */
@@ -14,18 +14,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { DomainEvent, ThreadHead } from "@orquester/api/agent-chat";
+import type { DomainEvent } from "@orquester/api/agent-chat";
 
-import { createTestHost, type FakeThreadStore, type TestHost } from "./testing/index.ts";
+import { createTestHost, headOf, type FakeThreadStore, type TestHost } from "./testing/index.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `sb-${(commandSeq += 1)}`;
-
-const headOf = (store: FakeThreadStore, threadId: string): ThreadHead => {
-  const head = store.heads.get(threadId);
-  assert.ok(head, "the head was persisted");
-  return head;
-};
 
 /**
  * Rewrite the thread exactly as a bundle without the fold's carry-forward left
@@ -72,14 +66,14 @@ async function threadWithACursor(
   return { store: first.store, threadId, first };
 }
 
-describe("the provider session binding (§3.3, §4.1)", () => {
+describe("the provider session binding", () => {
   it("a session-set that dropped the cursor still resumes — the binding carries it", async () => {
     const { store, threadId, first } = await threadWithACursor();
     await first.stop();
     stripCursorFromEventSourcedState(store, threadId);
     assert.equal(headOf(store, threadId).session.resumeCursor, undefined);
 
-    // A new host on the same store: lazy recovery (§4.1) starts the session.
+    // A new host on the same store: lazy recovery starts the session.
     const next = createTestHost({ store });
     await next.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "again" });
     await next.settle();
@@ -92,7 +86,7 @@ describe("the provider session binding (§3.3, §4.1)", () => {
     await next.stop();
   });
 
-  it("falls back to the head's cursor for a thread written before bindings existed (§8)", async () => {
+  it("falls back to the head's cursor for a thread written before bindings existed", async () => {
     const { store, threadId, first } = await threadWithACursor();
     await first.stop();
     // The head keeps its cursor; the binding file is what a rollback removes.
@@ -108,7 +102,7 @@ describe("the provider session binding (§3.3, §4.1)", () => {
 
   it("a settle that names no cursor never rewrites the binding's", async () => {
     const { store, threadId, first } = await threadWithACursor();
-    // Exactly the event that caused the incident: ready, no active turn, no cursor.
+    // The event that can drop the cursor: ready, no active turn, no cursor.
     await first.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
     await first.settle();
     assert.deepEqual(store.bindings.get(threadId)?.resumeCursor, { cursor: "turn-1" });

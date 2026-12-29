@@ -2,7 +2,7 @@
 // apps/web/src/components/chat/ContextWindowMeter.logic.ts:100-110
 
 /**
- * The context-window meter's arithmetic (spec §7.6).
+ * The context-window meter's arithmetic.
  *
  * The rule the whole file exists to enforce: **without `maxTokens` there is no
  * ring and no percentage, only a bare total.** An adapter with
@@ -15,8 +15,8 @@
  * *(All four adapters do report a window today; the degraded path is what a
  * model the catalogue does not describe, or an older provider, still takes.)*
  *
- * *T3: `lib/contextWindow.ts:28-75` — the percentage and the remaining tokens
- * are `null` exactly when `maxTokens` is.*
+ * *T3: `lib/contextWindow.ts:28-75` — the percentage is `null` exactly when
+ * `maxTokens` is.*
  */
 
 export interface ContextMeterInput {
@@ -40,13 +40,10 @@ export interface ContextMeterModel {
   /** `null` ⇒ the degraded readout: a token count and no ring. */
   maxTokens: number | null;
   usedPercentage: number | null;
-  remainingTokens: number | null;
   autoCompactAtTokens: number | null;
   totalProcessedTokens: number | null;
   /** `undefined` ⇒ the provider never said; see {@link ContextMeterInput}. */
   compactsAutomatically?: boolean;
-  /** True when there is no window to measure against. */
-  degraded: boolean;
 }
 
 function finite(value: number | null | undefined): number | null {
@@ -69,7 +66,6 @@ export function deriveContextMeter(input: ContextMeterInput): ContextMeterModel 
     input.reportsContextWindow && reportedMax !== null && reportedMax > 0 ? reportedMax : null;
 
   const usedPercentage = maxTokens === null ? null : Math.min(100, (usedTokens / maxTokens) * 100);
-  const remainingTokens = maxTokens === null ? null : Math.max(0, Math.round(maxTokens - usedTokens));
 
   const autoCompactAtTokens = finite(input.autoCompactAtTokens);
   const totalProcessedTokens = finite(input.totalProcessedTokens);
@@ -78,14 +74,12 @@ export function deriveContextMeter(input: ContextMeterInput): ContextMeterModel 
     usedTokens,
     maxTokens,
     usedPercentage,
-    remainingTokens,
     autoCompactAtTokens: autoCompactAtTokens !== null && autoCompactAtTokens > 0 ? autoCompactAtTokens : null,
     totalProcessedTokens:
       totalProcessedTokens !== null && totalProcessedTokens > 0 ? totalProcessedTokens : null,
     ...(typeof input.compactsAutomatically === "boolean"
       ? { compactsAutomatically: input.compactsAutomatically }
-      : {}),
-    degraded: maxTokens === null
+      : {})
   };
 }
 
@@ -103,7 +97,8 @@ export function formatContextTokens(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "0";
   if (value < 1_000) return `${Math.round(value)}`;
   if (value < 10_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
-  if (value < 1_000_000) return `${Math.round(value / 1_000)}k`;
+  // From here up the thousands round to 1000: that is a million.
+  if (value < 999_500) return `${Math.round(value / 1_000)}k`;
   return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
 }
 

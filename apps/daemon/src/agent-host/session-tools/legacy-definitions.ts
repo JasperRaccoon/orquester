@@ -1,15 +1,15 @@
 /**
- * Agent host — the FROZEN legacy definitions of the in-chat `orquester` server (unified MCP design
- * 2026-10-15 §14.1): the 16 session tools a daemon from before the unified catalog runs handlers
+ * Agent host — the FROZEN legacy definitions of the in-chat `orquester` server:
+ * the 16 session tools a daemon from before the unified catalog runs handlers
  * for, exactly as that server listed them (`tools/list`: names, titles, descriptions, JSON input
  * schemas, annotations), and its instruction block. No handlers: a NEW host advertises these when
  * the daemon has no manifest route (an OLD daemon answers its route-miss 404), so the old daemon's
  * own handlers match every name and argument the provider sends.
  *
- * Generated once from the pre-catalog toolkits (`session-tools/{html,secrets,threads}`, deleted in
- * plan Task 14) through a real MCP client; `legacy-definitions.test.ts` pins it by hash. Never edit
- * by hand. Removed with the daemon's aliases (`session-tools/legacy-aliases.ts`) by the criterion
- * in `session-tools/README.md` ("Legacy names and definitions").
+ * Generated once from the pre-catalog toolkits (`session-tools/{html,secrets,threads}`, since
+ * deleted) through a real MCP client; `legacy-definitions.test.ts` pins it by hash. Never edit by
+ * hand. Removed with the daemon's aliases (`session-tools/legacy-aliases.ts`) by the criterion in
+ * `session-tools/README.md` ("Legacy names and definitions").
  */
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";

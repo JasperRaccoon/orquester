@@ -1,11 +1,11 @@
-// The Knowledge view's Insights view (phase 2 spec, "Insights"): what crossing the concept graph
+// The Knowledge view's Insights view: what crossing the concept graph
 // with the similarity graph shows — entries that disagree, entries that bridge clusters, claims one
 // entry alone backs, and entries close in meaning that share no concept. Each finding is said first
 // and its evidence (the entries and concepts behind it, each opening in the side panel) follows; the
 // collection chips narrow it like the other views. A daemon that predates the route answers 404, and
 // the Knowledge view then does not offer this view.
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { RefreshCw } from "lucide-react";
 import type {
   KnowledgeBridge,
@@ -23,12 +23,12 @@ import { Button } from "../ui";
 import { ActivityPulse } from "../ui/activity-pulse";
 import { EmptyState } from "../main/EmptyState";
 import { cn } from "../../lib/cn";
-import { knowledgeStore } from "../../lib/knowledge/store";
-import { CollectionChip, Centered, ConceptTag, ErrorLine, KNOWLEDGE_CONTAINER, MIDDLE_CHIP_ROW, PHONE_CHIP, PHONE_CHIP_ROW, Waiting } from "./parts";
-import { isMissingRoute } from "./graph.logic";
-import { entryByline, knowledgeErrorText } from "./knowledge.logic";
+import { isMissingRoute } from "../../lib/knowledge/store";
+import { CollectionChip, ConceptTag, ErrorLine, KNOWLEDGE_CONTAINER, LoadFailed, MIDDLE_CHIP_ROW, PHONE_CHIP, PHONE_CHIP_ROW, Waiting } from "./parts";
+import { entryByline } from "./knowledge.logic";
 import { clusterText, contradictionSourceText, similarityPercent } from "./panel.logic";
-import { INSIGHTS_SECTIONS, alsoRows, insightsAreEmpty, insightsCountText, insightsQueryOf, type InsightsSectionKey } from "./insights.logic";
+import { INSIGHTS_SECTIONS, alsoRows, insightsAreEmpty, insightsCountText, insightsQueryOf } from "./insights.logic";
+import { useLayerLoad, useRevisionTick, useRouteSupport } from "./knowledge-reads";
 import type { KnowledgeSelection } from "./KnowledgePanel";
 
 export interface KnowledgeInsightsApi {
@@ -39,44 +39,14 @@ export interface KnowledgeInsightsApi {
 /** Per client: whether its daemon serves insights (one that predates them answers 404). */
 const insightsSupport = new WeakMap<object, boolean>();
 
-/**
- * Whether the daemon serves insights: null until known. While `enabled`, a one-item read asks,
- * unless the view's own read will (`viewReads`); the answer is remembered per client.
- */
-export function useInsightsSupport(api: KnowledgeInsightsApi | null, enabled: boolean, viewReads: boolean): [boolean | null, (supported: boolean) => void] {
-  const known = (): boolean | null => (api ? (api.getKnowledgeInsights ? (insightsSupport.get(api) ?? null) : false) : null);
-  const [supported, setSupported] = useState<boolean | null>(known);
-  const record = useCallback(
-    (value: boolean) => {
-      if (api) insightsSupport.set(api, value);
-      setSupported(value);
-    },
-    [api]
-  );
-  useEffect(() => {
-    setSupported(known());
-    if (!api || !api.getKnowledgeInsights || insightsSupport.has(api) || !enabled || viewReads) return;
-    const controller = new AbortController();
-    api
-      .getKnowledgeInsights({ limit: 1 }, controller.signal)
-      .then(() => {
-        if (!controller.signal.aborted) record(true);
-      })
-      .catch((error: unknown) => {
-        // Any answer but "no such route" means the daemon has it (a refusal shows when it is used).
-        if (!controller.signal.aborted) record(!isMissingRoute(error));
-      });
-    return () => controller.abort();
-    // `known` reads `api`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, enabled, viewReads, record]);
-  return [supported, record];
-}
+const insightsProbe = (api: KnowledgeInsightsApi) => {
+  const read = api.getKnowledgeInsights;
+  return read && ((signal: AbortSignal) => read.call(api, { limit: 1 }, signal));
+};
 
-type Load =
-  | { status: "loading"; insights: KnowledgeInsightsResponse | null }
-  | { status: "ready"; insights: KnowledgeInsightsResponse }
-  | { status: "error"; message: string; insights: KnowledgeInsightsResponse | null };
+/** Whether the daemon serves insights: null until known. While `enabled`, a one-item read asks, unless the view's own read will (`viewReads`). */
+export const useInsightsSupport = (api: KnowledgeInsightsApi | null, enabled: boolean, viewReads: boolean) =>
+  useRouteSupport(api, insightsSupport, insightsProbe, !enabled || viewReads);
 
 export interface KnowledgeInsightsViewProps {
   api: KnowledgeInsightsApi | null;
@@ -107,59 +77,36 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
   toolbarEnd,
   toolbarStart
 }) => {
-  const [load, setLoad] = useState<Load>({ status: "loading", insights: null });
-  const [tick, setTick] = useState(0);
-  const retry = useCallback(() => setTick((t) => t + 1), []);
   // `knowledge.changed` (through the store's revisions): entries or the graph moved.
-  useEffect(
-    () =>
-      knowledgeStore.subscribe((state, previous) => {
-        if (state.graphRevision !== previous.graphRevision || state.entriesRevision !== previous.entriesRevision) setTick((t) => t + 1);
-      }),
-    []
-  );
-  const callbacks = useRef({ onUnsupported, onSupported });
-  callbacks.current = { onUnsupported, onSupported };
+  const [tick, retry] = useRevisionTick(true);
   const filterKey = [...filter].sort().join(",");
-  useEffect(() => {
+  const readInsights = useMemo(() => {
     const read = api?.getKnowledgeInsights;
-    if (!api || !read) return;
-    const controller = new AbortController();
-    setLoad((l) => ({ status: "loading", insights: l.insights }));
-    read
-      .call(api, insightsQueryOf(filterKey === "" ? [] : filterKey.split(",")), controller.signal)
-      .then((insights) => {
-        if (controller.signal.aborted) return;
-        setLoad({ status: "ready", insights });
-        callbacks.current.onSupported?.();
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        if (isMissingRoute(error)) {
-          callbacks.current.onUnsupported();
-          return;
-        }
-        setLoad((l) => ({ status: "error", message: knowledgeErrorText(error), insights: l.insights }));
-      });
-    return () => controller.abort();
-  }, [api, filterKey, tick]);
+    return api && read ? (signal: AbortSignal) => read.call(api, insightsQueryOf(filter), signal) : null;
+    // `filterKey` stands for `filter`.
+  }, [api, filterKey]);
+  const load = useLayerLoad<KnowledgeInsightsResponse>(true, readInsights, tick, (error) => {
+    if (!isMissingRoute(error)) return false;
+    onUnsupported();
+    return true;
+  });
+  const onSupportedRef = useRef(onSupported);
+  onSupportedRef.current = onSupported;
+  useEffect(() => {
+    if (load.status === "ready") onSupportedRef.current?.();
+  }, [load]);
 
   const toggleFilter = (id: string) => onFilter(filter.includes(id) ? filter.filter((f) => f !== id) : [...filter, id]);
   const openEntry = (id: string) => onSelect({ kind: "entry", id });
   const openConcept = (id: string) => onSelect({ kind: "concept", id });
   const selected = selection ? `${selection.kind}:${selection.id}` : null;
-  const insights = load.insights;
+  const insights = load.answer;
 
   let body: React.ReactNode;
   if (!insights) {
     body =
       load.status === "error" ? (
-        <Centered>
-          <ErrorLine className="text-ui">{load.message}</ErrorLine>
-          <Button size="sm" variant="secondary" onClick={retry}>
-            <RefreshCw size={13} /> Retry
-          </Button>
-        </Centered>
+        <LoadFailed message={load.message} onRetry={retry} />
       ) : (
         <Waiting>Looking for insights…</Waiting>
       );
@@ -187,7 +134,7 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
             </div>
           )}
           {INSIGHTS_SECTIONS.map((section) => {
-            const items = itemsOf(insights, section.key);
+            const items = insights[section.key];
             const none = items.length === 0;
             return (
               // What it is on the left (it stays while its findings scroll by), the findings on the right.
@@ -261,10 +208,6 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
     </div>
   );
 };
-
-function itemsOf(insights: KnowledgeInsightsResponse, key: InsightsSectionKey): readonly unknown[] {
-  return key === "contradictions" ? insights.contradictions : key === "bridges" ? insights.bridges : key === "singleSource" ? insights.singleSource : insights.gaps;
-}
 
 // ---------------------------------------------------------------------------
 // Items (daemon text is rendered as text, never as HTML)

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { agentThreadHeadSchema, continueThreadsForProject, parseAppConfig } from "./index.ts";
 
-describe("continuing chats after an agent host restart (spec 2026-11-01 R1, R2)", () => {
+describe("continuing chats after an agent host restart", () => {
   it("is on by default; a stored false stays off; the project's own choice wins over either", () => {
     const fresh = parseAppConfig({}).agents;
     assert.equal(continueThreadsForProject(fresh, "/w/p"), true);

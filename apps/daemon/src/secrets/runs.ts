@@ -18,17 +18,16 @@
 //   same), or `lost` when it cannot be followed. On the host a run is its own process group, and the
 //   whole group is stopped when the run ends, however it ends — nothing it started keeps the
 //   secrets. On a machine it is detached there: it survives a dropped link and is followed again from
-//   the last byte seen; a stop sent while the link is down is sent again when it is back, and every
-//   connect stops runs of an earlier daemon life (`srun_*` processes nobody follows).
-// - **What this module does NOT decide.** Whether a command may run: the caller asks
-//   `SecretsService.allows` (an agent's own run) or comes from an approved card (`approved`).
+//   the last byte seen. Every connect stops the `srun_*` processes there that nobody follows: the
+//   ones a stop could not reach, and the ones of an earlier daemon life.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 
 import {
+  headChars,
   secretCommandProblem,
   secretRunEnvNameProblem,
   SECRET_MIN_MASKED_LENGTH,
@@ -45,8 +44,10 @@ import {
   type SecretRunStatus,
   type SecretRunSummary
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import type { BoxConnection, BoxProcess } from "../boxes/contracts.ts";
+import { isInside } from "../path-probes.ts";
 import { SecretsError, type SecretsService } from "./service.ts";
 
 /** How long a stopped run's processes get between SIGTERM and SIGKILL. */
@@ -94,8 +95,6 @@ export type SecretRunMachineLookup =
 export interface SecretRunMachinesPort {
   /** The machine as `threadId`'s agent may use it for commands (visible, Commands on, paired and connected). */
   forRun(machineId: string, threadId: string | null): SecretRunMachineLookup;
-  /** A machine's name for display (any machine the owner has), or undefined. */
-  name(machineId: string): string | undefined;
 }
 
 /** The box links, for stopping machine processes no run follows any more. */
@@ -112,11 +111,7 @@ export interface SecretRunsDeps {
   links?: SecretRunLinks;
   /** The environment a host run starts from (default: the daemon's, minus Orquester's own variables). */
   hostEnv?: () => NodeJS.ProcessEnv;
-  /** The host shell (default `bash --noprofile --norc` when it exists, else `sh`). */
-  hostShell?: () => Promise<{ command: string; args: (command: string) => string[] }>;
   clock?: SecretRunsClock;
-  newId?: () => string;
-  logger?: { warn(message: string): void };
 }
 
 /** A start, as an agent's tool asks it. */
@@ -196,23 +191,7 @@ export function createMasker(values: Readonly<Record<string, string>>): Masker {
   needles.sort((a, b) => b.bytes.length - a.bytes.length);
   const maxBytes = needles.reduce((max, needle) => Math.max(max, needle.bytes.length), 0);
   return {
-    mask(input, running, cut) {
-      let bytes = input;
-      // A cut tail may begin inside a value: drop what could be the end of one.
-      if (cut && maxBytes > 1) bytes = bytes.subarray(Math.min(bytes.length, maxBytes - 1));
-      // A running run's last bytes may be the start of a value whose rest has not arrived.
-      if (running) {
-        let hold = 0;
-        for (const needle of needles) {
-          for (let size = Math.min(needle.bytes.length - 1, bytes.length); size > hold; size -= 1) {
-            if (bytes.subarray(bytes.length - size).equals(needle.bytes.subarray(0, size))) {
-              hold = size;
-              break;
-            }
-          }
-        }
-        if (hold > 0) bytes = bytes.subarray(0, bytes.length - hold);
-      }
+    mask(bytes, running, cut) {
       const found: { start: number; end: number; name: string }[] = [];
       for (const needle of needles) {
         for (let at = bytes.indexOf(needle.bytes); at !== -1; at = bytes.indexOf(needle.bytes, at + 1)) {
@@ -227,13 +206,30 @@ export function createMasker(values: Readonly<Record<string, string>>): Masker {
         if (last && match.start < last.end) last.end = Math.max(last.end, match.end);
         else spans.push({ ...match });
       }
+      // A cut tail may begin inside a value: what could be the end of one is not shown.
+      const from = cut ? Math.min(bytes.length, Math.max(0, maxBytes - 1)) : 0;
+      // A running run's last bytes may be the start of a value whose rest has not arrived.
+      let hold = 0;
+      if (running) {
+        for (const needle of needles) {
+          for (let size = Math.min(needle.bytes.length - 1, bytes.length); size > hold; size -= 1) {
+            if (bytes.subarray(bytes.length - size).equals(needle.bytes.subarray(0, size))) {
+              hold = size;
+              break;
+            }
+          }
+        }
+      }
+      const to = Math.max(from, bytes.length - hold);
+      // Only `from..to` is shown; a complete value reaching over either limit is masked whole, never cut.
       const parts: Buffer[] = [];
-      let at = 0;
+      let at = from;
       for (const span of spans) {
-        parts.push(bytes.subarray(at, span.start), Buffer.from(`«secret:${span.name}»`, "utf8"));
+        if (span.end <= from || span.start >= to) continue;
+        parts.push(bytes.subarray(at, Math.max(at, span.start)), Buffer.from(`«secret:${span.name}»`, "utf8"));
         at = span.end;
       }
-      parts.push(bytes.subarray(at));
+      parts.push(bytes.subarray(at, Math.max(at, to)));
       let joined = Buffer.concat(parts);
       // A cut start may also be inside a UTF-8 character.
       if (cut) {
@@ -264,7 +260,7 @@ function invalid(message: string): SecretsError {
 }
 
 export function checkStart(body: unknown): CheckedStart {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid("The request body must be a JSON object.");
+  if (!isRecord(body)) throw invalid("The request body must be a JSON object.");
   const fields = body as Record<string, unknown>;
   const secrets = fields.secrets;
   if (!Array.isArray(secrets) || secrets.length === 0) throw invalid("Name at least one secret.");
@@ -304,11 +300,6 @@ export function checkStart(body: unknown): CheckedStart {
   return { names, command: fields.command, machineId: machineId as string | null, cwd: cwd as string | null, env, timeoutMinutes: timeout };
 }
 
-function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || !(rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel));
-}
-
 /** The daemon's environment without Orquester's own variables (tokens, paths of its appdir). */
 function defaultHostEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -319,7 +310,7 @@ function defaultHostEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-async function defaultHostShell(): Promise<{ command: string; args: (command: string) => string[] }> {
+async function hostShell(): Promise<{ command: string; args: (command: string) => string[] }> {
   for (const bash of ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"]) {
     try {
       // No profile or rc file: what runs is the command, not whatever a dotfile says (agents can write those).
@@ -371,8 +362,6 @@ export class SecretRuns {
   private readonly starting = new Map<string, number>();
   /** Host process groups that may still hold secrets: stopped for good at Orquester's stop. */
   private readonly hostGroups = new Set<number>();
-  /** Per box: machine processes to stop (SIGKILL, then release) when its link is back. */
-  private readonly pendingKills = new Map<string, Set<string>>();
   /** Machine runs being started (their process exists before the run is listed): the sweep leaves them alone. */
   private readonly startingRuns = new Set<string>();
   /** Chats that closed: a start that finishes after its chat closed is stopped at once. */
@@ -419,7 +408,7 @@ export class SecretRuns {
     }
     let run: Run;
     try {
-      const runId = this.deps.newId?.() ?? `${RUN_ID_PREFIX}${randomBytes(12).toString("base64url")}`;
+      const runId = `${RUN_ID_PREFIX}${randomBytes(12).toString("base64url")}`;
       const startedMs = this.clock.now();
       const env = { ...checked.env, ...resolved.values };
       if (checked.machineId !== null) this.startingRuns.add(runId);
@@ -566,7 +555,6 @@ export class SecretRuns {
       run.chunks = [tail];
       run.held = tail.length;
     }
-    this.wake(run);
   }
 
   /** The run ended (exit) or is ended (cancel, time limit, lost). Idempotent: the first end wins. */
@@ -644,7 +632,7 @@ export class SecretRuns {
       if (!(await stat(real)).isDirectory()) throw new SecretsError(400, "INVALID_REQUEST", "cwd is not a directory.");
       cwd = real;
     }
-    const shell = await (this.deps.hostShell ?? defaultHostShell)();
+    const shell = await hostShell();
     const run = this.newRun(runId, input, checked, HOST_TARGET_NAME, cwd, startedMs);
     let child: ChildProcess;
     try {
@@ -656,13 +644,13 @@ export class SecretRuns {
         detached: true
       });
     } catch (error) {
-      throw new SecretsError(502, "RUN_FAILED", `The command could not be started: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
+      throw new SecretsError(502, "RUN_FAILED", `The command could not be started: ${error instanceof Error ? headChars(error.message, 200) : "unknown error"}`);
     }
     const started = await new Promise<Error | null>((resolveStart) => {
       child.once("spawn", () => resolveStart(null));
       child.once("error", (error) => resolveStart(error));
     });
-    if (started || child.pid === undefined) throw new SecretsError(502, "RUN_FAILED", `The command could not be started: ${(started?.message ?? "no process").slice(0, 200)}`);
+    if (started || child.pid === undefined) throw new SecretsError(502, "RUN_FAILED", `The command could not be started: ${headChars(started?.message ?? "no process", 200)}`);
     const pgid = child.pid;
     this.hostGroups.add(pgid);
     const onData = (chunk: Buffer): void => this.push(run, chunk);
@@ -733,19 +721,9 @@ export class SecretRuns {
 
   // ---- A machine --------------------------------------------------------------
 
-  /** Send `signal` to a machine process; one that cannot be reached now is stopped when its link is back. */
+  /** Send `signal` to a machine process; one that cannot be reached now is stopped by the next connect's sweep. */
   private signalMachine(connection: BoxConnection, procId: string, signal: NodeJS.Signals): void {
-    if (!connection.connected) {
-      this.killLater(connection.boxId, procId);
-      return;
-    }
-    connection.request("proc.signal", { procId, signal }).catch(() => this.killLater(connection.boxId, procId));
-  }
-
-  private killLater(boxId: string, procId: string): void {
-    const pending = this.pendingKills.get(boxId) ?? new Set<string>();
-    pending.add(procId);
-    this.pendingKills.set(boxId, pending);
+    if (connection.connected) connection.request("proc.signal", { procId, signal }).catch(() => undefined);
   }
 
   /**
@@ -760,13 +738,8 @@ export class SecretRuns {
       return;
     }
     proc.on("error", () => undefined);
+    // When the link drops first, the next connect's sweep stops and releases it.
     proc.once("exit", release);
-    // The link dropped first: the next connect's sweep stops and releases it.
-    const onDetached = (): void => {
-      proc.off("detached", onDetached);
-      this.killLater(connection.boxId, procId);
-    };
-    proc.on("detached", onDetached);
   }
 
   /**
@@ -775,13 +748,10 @@ export class SecretRuns {
    */
   private async sweep(connection: BoxConnection): Promise<void> {
     if (this.stopped) return;
-    const pending = this.pendingKills.get(connection.boxId);
-    this.pendingKills.delete(connection.boxId);
     let listed: { procId: string; running: boolean; outputBytes: number }[];
     try {
       listed = await connection.request("proc.list", {});
     } catch {
-      for (const procId of pending ?? []) this.killLater(connection.boxId, procId);
       return;
     }
     for (const proc of listed) {
@@ -795,10 +765,10 @@ export class SecretRuns {
         // Followed from its end (no output wanted): its exit says when the buffer can go.
         handle = connection.attach(proc.procId, proc.outputBytes);
       } catch {
-        this.killLater(connection.boxId, proc.procId);
+        // It is stopped all the same.
       }
       if (handle) this.releaseWhenExited(connection, proc.procId, handle);
-      await connection.request("proc.signal", { procId: proc.procId, signal: "SIGKILL" }).catch(() => this.killLater(connection.boxId, proc.procId));
+      await connection.request("proc.signal", { procId: proc.procId, signal: "SIGKILL" }).catch(() => undefined);
     }
   }
 
@@ -814,7 +784,7 @@ export class SecretRuns {
     try {
       spawned = connection.exec({ command: argv.command, args: argv.args, ...(checked.cwd !== null ? { cwd: checked.cwd } : {}), env, detach: { procId: runId } });
     } catch (error) {
-      throw new SecretsError(502, "RUN_FAILED", `The command could not be started on ${lookup.name}: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
+      throw new SecretsError(502, "RUN_FAILED", `The command could not be started on ${lookup.name}: ${error instanceof Error ? headChars(error.message, 200) : "unknown error"}`);
     }
     let received = 0;
     let current: BoxProcess = spawned;
@@ -852,7 +822,7 @@ export class SecretRuns {
       };
       const onError = (error: Error): void => {
         cleanup();
-        this.end(run, "lost", `The run failed on ${lookup.name}: ${error.message.slice(0, 200)}`);
+        this.end(run, "lost", `The run failed on ${lookup.name}: ${headChars(error.message, 200)}`);
       };
       const onDetached = (): void => {
         cleanup();
@@ -864,7 +834,7 @@ export class SecretRuns {
           try {
             follow(connection.attach(runId, received));
           } catch (error) {
-            this.end(run, "lost", `${lookup.name} reconnected, but the run could not be followed again: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
+            this.end(run, "lost", `${lookup.name} reconnected, but the run could not be followed again: ${error instanceof Error ? headChars(error.message, 200) : "unknown error"}`);
           }
         });
         const timer = this.clock.setTimer(() => {
@@ -907,7 +877,7 @@ export class SecretRuns {
     });
     if (failure) {
       unfollow();
-      throw new SecretsError(502, "RUN_FAILED", `The command could not be started on ${lookup.name}: ${failure.message.slice(0, 200)}`);
+      throw new SecretsError(502, "RUN_FAILED", `The command could not be started on ${lookup.name}: ${headChars(failure.message, 200)}`);
     }
     run.dispose = () => {
       unfollow();

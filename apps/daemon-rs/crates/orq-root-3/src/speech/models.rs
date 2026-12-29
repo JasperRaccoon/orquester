@@ -91,7 +91,7 @@ struct Download<'a> {
 }
 impl Download<'_> {
     fn options(&self) -> PipelineOptions {
-        PipelineOptions { signal: Some(self.signal.clone()), ..PipelineOptions::default() }
+        PipelineOptions { signal: Some(self.signal.clone()) }
     }
     async fn ensure(&self, file: &'static ModelFile) -> Result<String> {
         let path = path::join(&[self.dir, file.filename]);

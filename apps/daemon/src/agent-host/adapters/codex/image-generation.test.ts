@@ -1,5 +1,5 @@
 /**
- * Codex adapter — Codex's own image tool (design 2026-11-10 §9.4), against
+ * Codex adapter — Codex's own image tool, against
  * the scripted mock peer: a completed `imageGeneration` item's picture is
  * stored as a thread attachment and its row carries only the reference; a
  * failed item is a failed row that says why.
@@ -10,14 +10,12 @@
  */
 
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
 import { afterEach, describe, it } from "node:test";
 
 import { imageToolReferenceOfActivityPayload, type RuntimeEvent } from "@orquester/api/agent-chat";
 
-import { AsyncEventQueue } from "./event-queue.ts";
-import { CodexSession } from "./session.ts";
-import { EventCollector, createFakeContext, writeMockCodexServer } from "./testing.ts";
+import { codexSessionRig } from "./session-testing.ts";
+import { agentMessageItem } from "./testing.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -28,46 +26,7 @@ const STORED_ID = "thread_1-0f8fad5b-d9cb-469f-a165-70867728950e-png";
 /** A valid 1×1 PNG. */
 const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
-function rig() {
-  const server = writeMockCodexServer({ turns: [] });
-  cleanups.push(() => rmSync(server.dir, { recursive: true, force: true }));
-  const stored: Array<{ threadId: string; name: string; mimeType: string; bytes: string; encoding?: string }> = [];
-  const { context } = createFakeContext({
-    storeAttachment: async (threadId, input) => {
-      stored.push({ threadId, ...input });
-      return STORED_ID;
-    }
-  });
-  const queue = new AsyncEventQueue<RuntimeEvent>();
-  const events = new EventCollector(queue);
-  let seq = 0;
-  const session = new CodexSession({
-    context,
-    threadId: "thread-1",
-    cwd: process.cwd(),
-    bin: server.bin,
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "/tmp" },
-    runtimeMode: "approval-required",
-    modelSelection: { model: "gpt-5.5" },
-    emit: (draft) => {
-      queue.push({ ...draft, eventId: `ev-${++seq}`, threadId: "thread-1", createdAt: "2026-11-10T00:00:00.000Z" } as RuntimeEvent);
-    },
-    onClosed: () => undefined
-  });
-  cleanups.push(async () => {
-    await session.stop();
-    queue.close();
-  });
-  return {
-    session,
-    events,
-    stored,
-    notify: async (method: string, params: unknown) => {
-      server.notify(method, params);
-      await session.readThread();
-    }
-  };
-}
+const rig = () => codexSessionRig(cleanups, { turns: [] }, {}, STORED_ID);
 
 const imageItem = (overrides: Record<string, unknown> = {}) => ({
   type: "imageGeneration",
@@ -77,16 +36,6 @@ const imageItem = (overrides: Record<string, unknown> = {}) => ({
   result: PNG_BASE64,
   failure: null,
   ...overrides
-});
-
-const agentMessage = (id: string) => ({
-  type: "agentMessage",
-  id,
-  text: "here it is",
-  phase: null,
-  memoryCitation: null,
-  delivery: null,
-  questions: null
 });
 
 type ItemEvent = Extract<RuntimeEvent, { type: "item.started" | "item.completed" }>;
@@ -100,7 +49,7 @@ describe("codex — its own image tool", () => {
     const threadId = (r.session.summary().resumeCursor as { threadId: string }).threadId;
     await r.notify("item/started", { item: imageItem({ status: "in_progress", result: "" }), threadId, turnId: "t", startedAtMs: 1 });
     await r.notify("item/completed", { item: imageItem(), threadId, turnId: "t", completedAtMs: 2 });
-    await r.notify("item/completed", { item: agentMessage("msg-after"), threadId, turnId: "t", completedAtMs: 3 });
+    await r.notify("item/completed", { item: agentMessageItem("msg-after", "here it is"), threadId, turnId: "t", completedAtMs: 3 });
     await r.events.waitFor((event) => event.type === "item.completed" && event.itemId === "msg-after", "the later message");
     const events = r.events.events;
 

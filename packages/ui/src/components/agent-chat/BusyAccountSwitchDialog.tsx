@@ -1,5 +1,5 @@
 /**
- * The warning before an account switch on a busy chat (spec 2026-11-14 §3–§4).
+ * The warning before an account switch on a busy chat.
  *
  * Shown by the account chip's pick while the chat works (`chatAccountSwitchGate`
  * → `busy`), before anything is sent. It says what runs, that it will be

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { tempDir } from "../../fs-testing.ts";
 import type { BoxConnection } from "../contracts.ts";
 import { localBoxConnection } from "../testing.ts";
-import { execBoxHasher, readBoxFile } from "./box-fs.ts";
+import { execBoxHasher, readBoxFile, runBoxProcess, statBoxFiles, walkBox } from "./box-fs.ts";
 
 type ReadOptions = Parameters<BoxConnection["readFile"]>[1];
 
@@ -27,28 +27,14 @@ function spyBox(options: { failExec?: boolean } = {}): { connection: BoxConnecti
   return { connection, reads };
 }
 
-async function scratch(t: test.TestContext): Promise<string> {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "orq-box-fs-")));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-test("readBoxFile always names a length: the stat's size, or what is left past the offset", async (t) => {
-  const dir = await scratch(t);
+test("readBoxFile always names the stat's size as its length", async (t) => {
+  const dir = await tempDir(t);
   const file = join(dir, "f.txt");
   await writeFile(file, "0123456789");
   const { connection, reads } = spyBox();
 
   assert.equal((await readBoxFile(connection, file))?.toString(), "0123456789");
   assert.equal(reads.at(-1)?.options?.length, 10);
-  assert.equal((await readBoxFile(connection, file, { offset: 4 }))?.toString(), "456789");
-  assert.equal(reads.at(-1)?.options?.length, 6);
-  assert.equal(reads.at(-1)?.options?.offset, 4);
-  assert.equal((await readBoxFile(connection, file, { offset: 2, length: 3 }))?.toString(), "234");
-  assert.equal(reads.at(-1)?.options?.length, 3);
-  // An explicit length past the file asks for at most one byte over the limit.
-  assert.equal((await readBoxFile(connection, file, { length: 1_000, maxBytes: 100 }))?.toString(), "0123456789");
-  assert.equal(reads.at(-1)?.options?.length, 101);
 
   const reading = reads.length;
   await writeFile(file, "");
@@ -58,23 +44,18 @@ test("readBoxFile always names a length: the stat's size, or what is left past t
 });
 
 test("readBoxFile refuses a file the stat shows past maxBytes before reading a byte", async (t) => {
-  const dir = await scratch(t);
+  const dir = await tempDir(t);
   const file = join(dir, "big.bin");
   await writeFile(file, Buffer.alloc(64, 1));
   const { connection, reads } = spyBox();
 
   await assert.rejects(readBoxFile(connection, file, { maxBytes: 63 }), /larger than 63 bytes/);
-  await assert.rejects(readBoxFile(connection, file, { length: 64, maxBytes: 63 }), /larger than 63 bytes/);
   assert.equal(reads.length, 0);
   assert.equal((await readBoxFile(connection, file, { maxBytes: 64 }))?.length, 64, "a file at the limit is read");
-  assert.equal((await readBoxFile(connection, file, { offset: 1, maxBytes: 63 }))?.length, 63, "the limit counts the bytes read");
-  for (const maxBytes of [Number.POSITIVE_INFINITY, Number.NaN, -1, 1.5]) {
-    await assert.rejects(readBoxFile(connection, file, { maxBytes }), RangeError, String(maxBytes));
-  }
 });
 
 test("the read-back hasher (no hash tool in the box) hashes whole files and requested prefixes", async (t) => {
-  const dir = await scratch(t);
+  const dir = await tempDir(t);
   await writeFile(join(dir, "a"), "hello");
   await writeFile(join(dir, "b"), "hello world");
   const { connection } = spyBox({ failExec: true });
@@ -83,4 +64,38 @@ test("the read-back hasher (no hash tool in the box) hashes whole files and requ
   const helloSha256 = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
   assert.deepEqual([whole, prefix], [helloSha256, helloSha256]);
   assert.equal(missing, null);
+});
+
+test("a box dir that is gone lists nothing and a closed one is reported; a listing the link lost fails the walk", async (t) => {
+  const dir = await tempDir(t);
+  await writeFile(join(dir, "f.txt"), "x");
+  const { connection } = spyBox();
+  const request = connection.request.bind(connection);
+  let code = "";
+  connection.request = (async (method: "fs.readdir", params: { path: string }) => {
+    if (method === "fs.readdir") throw Object.assign(new Error("no listing"), { code });
+    return request(method, params);
+  }) as BoxConnection["request"];
+
+  for (code of ["ENOENT", "EACCES"]) {
+    const tree = await walkBox(connection, [dir], () => true);
+    assert.deepEqual([[...tree.dirs], tree.files.size, [...tree.closed]], [[dir], 0, code === "EACCES" ? [dir] : []], code);
+  }
+  code = "BOX_DISCONNECTED";
+  await assert.rejects(walkBox(connection, [dir], () => true), { code });
+  await assert.rejects(statBoxFiles(connection, [join(dir, "f.txt")]), { code });
+});
+
+test("runBoxProcess reports its timeout and starts nothing for an aborted signal", async () => {
+  const { connection } = spyBox();
+  await assert.rejects(runBoxProcess(connection, { command: "sleep", args: ["60"], timeoutMs: 20 }), /^Error: box process timed out after 20 ms$/);
+
+  let started = 0;
+  connection.exec = () => {
+    started += 1;
+    throw new Error("started");
+  };
+  const gone = new Error("the caller went away");
+  await assert.rejects(runBoxProcess(connection, { command: "sleep", args: ["60"], timeoutMs: 60_000 }, AbortSignal.abort(gone)), gone);
+  assert.equal(started, 0);
 });

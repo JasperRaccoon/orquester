@@ -1,7 +1,7 @@
-// The Knowledge tab's graph selector (multiple graphs spec, "Knowledge tab"): the
-// graph shown, a menu of every graph with what it holds, "New graph…" / "Edit …",
-// and a graph's file: "Import graph…" and "Export …" (export/import spec). Shown
-// with one graph too, so a second one can be made.
+// The Knowledge tab's graph selector: the graph shown, a
+// menu of every graph with what it holds, "New graph…" /
+// "Edit …", and a graph's file: "Import graph…" and "Export
+// …". Shown with one graph too, so a second one can be made.
 
 import React from "react";
 import { Check, ChevronDown, Download, Lock, Pencil, Plus, Upload, Waypoints } from "lucide-react";

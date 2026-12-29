@@ -10,7 +10,7 @@ async function loadPage(): Promise<void> {
 beforeEach(loadPage);
 afterEach(async () => { await page.dispose(); });
 /**
- * The §6.5/§7.2 retained-snapshot behaviour of the thread store.
+ * The retained-snapshot behaviour of the thread store.
  *
  * `store.test.ts` owns the slice's own rules; this file owns the *split*: a
  * value-only retained snapshot with a 5-minute idle TTL beside a live
@@ -26,7 +26,7 @@ import type { AgentChatThreadState, ThreadStore } from "./store";
 let createThreadStore: typeof import("./store")["createThreadStore"];
 import type { AgentChatStreamOptions, AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
-import { head, message, resetBuilders, snapshot, stamp } from "./test-helpers";
+import { head, inertTransport, message, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 type Destroyable = ThreadStore & { destroy?: () => void };
 
@@ -38,57 +38,27 @@ function fakeTransport(): {
 } {
   const opened: AgentChatStreamOptions[] = [];
   const counters = { reads: 0 };
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
 
   const transport: AgentChatTransport = {
+    ...inertTransport,
     stream(_sessionId, options, handlers) {
       opened.push(options);
-      onFrame = handlers.onFrame;
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      onFrames = handlers.onFrames;
+      return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
     },
     async command() {
       return { seq: 1 };
     },
-    // §3.4's account switch rides its own daemon-owned route.
-    async switchAccount() {
-      return { seq: 0 };
-    },
-    async switchProfile() {
-      return { seq: 0 };
-    },
     async read() {
       counters.reads += 1;
       return { kind: "snapshot", thread: snapshot() };
-    },
-    async readItem() {
-      throw new Error("unused");
-    },
-    async readHistory() {
-      throw new Error("unused");
-    },
-    async search() {
-      throw new Error("unused");
-    },
-    async turnDiff() {
-      throw new Error("unused");
-    },
-    async providers() {
-      return { providers: [], hostInstanceId: "h1" };
-    },
-    async refreshProvider() {
-      throw new Error("unused");
-    },
-    async upload() {
-      return { type: "file", id: "/a/b", name: "b", sizeBytes: 1 };
-    },
-    async fetchAttachment() {
-      return new ArrayBuffer(0);
     }
   };
 
   return {
     transport,
-    push: (frame) => onFrame?.(frame),
+    push: (frame) => onFrames?.([frame]),
     opened,
     get reads() {
       return counters.reads;

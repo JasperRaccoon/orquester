@@ -302,6 +302,21 @@ test("a session active on several days counts once; projects come from the cwd u
   assert.deepEqual(answer.projectBuckets.map((p) => [p.project, p.agent, p.requests]), [["", "claude", 2], ["ws/api", "codex", 1], ["ws/app", "claude", 2]]);
 });
 
+test("a day whose midnight a DST change skips starts at the change", async (t) => {
+  let now = 0;
+  const { make } = await world(t, { now: () => now });
+  const bounds = (timeZone: string, at: string) => {
+    now = Date.parse(at);
+    const { since, until } = make().query({ range: range("1d"), timeZone, scanning: false });
+    return [since, until];
+  };
+  // 00:00 jumps to 01:00 on 2026-09-06.
+  assert.deepEqual(bounds("America/Santiago", "2026-09-06T15:00:00Z"), ["2026-09-06T04:00:00.000Z", "2026-09-07T03:00:00.000Z"]);
+  assert.deepEqual(bounds("America/Santiago", "2026-09-05T15:00:00Z"), ["2026-09-05T04:00:00.000Z", "2026-09-06T04:00:00.000Z"]);
+  // The same change east of UTC, on 2026-04-24.
+  assert.deepEqual(bounds("Africa/Cairo", "2026-04-24T12:00:00Z"), ["2026-04-23T22:00:00.000Z", "2026-04-24T21:00:00.000Z"]);
+});
+
 test("a new workspaces root moves the projects of all history, and the same usage merged again is not counted twice", async (t) => {
   let root = "/srv/old-root";
   const { path } = await world(t);

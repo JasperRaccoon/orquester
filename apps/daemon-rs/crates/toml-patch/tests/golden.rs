@@ -53,7 +53,7 @@ fn daemon_edits() {
 /// Any other vectors: `TOML_PATCH_VECTORS=<files, comma separated>` with what generate.mjs or record.mjs wrote for
 /// more seeds.
 #[test]
-#[ignore]
+#[ignore = "needs TOML_PATCH_VECTORS"]
 fn more_vectors() {
     let files = std::env::var("TOML_PATCH_VECTORS").unwrap();
     files.split(',').for_each(check);

@@ -1,5 +1,5 @@
 /**
- * The inspector's template autocompletion (workflows spec §3.3, §7.2): what a
+ * The inspector's template autocompletion: what a
  * `{{ … }}` can read at the caret, and the saved-prompt `{variables}` an agent
  * prompt takes.
  *
@@ -9,14 +9,11 @@
  * The scope — the blocks upstream of the one being edited, the triggers, the
  * secret names, whether a loop runs it again — comes from `completionScopeFor`.
  *
- * `loop.pass` / `loop.feedback` (spec 2026-11-10 §7.2) are offered inside a
- * loop's body once `loop` is an expression root of this build (until then the
- * validator would refuse them, so they are not suggested).
+ * `loop.pass` / `loop.feedback` are offered inside a loop's body only.
  */
 
 import {
   EXPRESSION_FILTERS,
-  EXPRESSION_ROOTS,
   isLoopEdge,
   isTriggerType,
   PROMPT_VARIABLES,
@@ -77,7 +74,7 @@ function inputOptions(scope: CompletionScope): CompletionOption[] {
   return (scope.inputs ?? []).map((decl) => prop(decl.name, decl.required ? `${decl.type}, required` : decl.type, decl.description));
 }
 
-/** What a block's `output` is known to hold (spec §3.2). */
+/** What a block's `output` is known to hold. */
 export const KNOWN_OUTPUT_FIELDS: Partial<Record<WorkflowNodeType, readonly string[]>> = {
   "trigger.manual": ["kind", "input"],
   "trigger.schedule": ["kind", "firedAt", "scheduledFor"],
@@ -116,23 +113,15 @@ const ROOTS: { label: ExpressionRoot; detail: string }[] = [
 
 const SECRET_INFO = pathInfo("secrets.<NAME>");
 
-/** `loop` is an expression root of this build (the daemon reads `{{ loop.* }}`). */
-export const LOOP_ROOT_AVAILABLE = (EXPRESSION_ROOTS as readonly string[]).includes("loop");
-
 const LOOP_ROOT: CompletionOption = {
   label: "loop",
   detail: "pass, feedback",
-  info: pathInfo("loop") ?? "The loop running this block again: `loop.pass` and `loop.feedback`.",
+  info: "The loop running this block again: `loop.pass` and `loop.feedback`.",
   type: "variable"
 };
 const LOOP_FIELDS: CompletionOption[] = [
-  prop("pass", "1, 2, 3…", pathInfo("loop.pass") ?? "This block's pass in the run: 1 the first time, 2 once a loop ran it again, and so on."),
-  prop(
-    "feedback",
-    "why it loops",
-    pathInfo("loop.feedback") ??
-      "What the loop brought back: the reviewer's report summary, or the gate's choice and comment. Empty on the first pass."
-  )
+  prop("pass", "1, 2, 3…", pathInfo("loop.pass")),
+  prop("feedback", "why it loops", pathInfo("loop.feedback"))
 ];
 
 const RUN_FIELDS = ["id", "startedAt", "workflowId", "workflowName", "attempt"];
@@ -296,7 +285,7 @@ export function templateCompletions(text: string, pos: number, scope: Completion
 export function completionScopeFor(
   workflow: Pick<Workflow, "nodes" | "edges">,
   nodeId: string,
-  options: { secretNames?: readonly string[]; promptVariables?: boolean; loopRoot?: boolean } = {}
+  options: { secretNames?: readonly string[]; promptVariables?: boolean } = {}
 ): CompletionScope {
   // What runs before it: the forward graph (a loop edge brings feedback, not outputs).
   const upstreamIds = upstreamOf(withoutLoopEdges(workflow), nodeId);
@@ -317,6 +306,6 @@ export function completionScopeFor(
     inputFields,
     secretNames: options.secretNames ?? [],
     promptVariables: options.promptVariables ?? false,
-    loop: (options.loopRoot ?? LOOP_ROOT_AVAILABLE) && inLoopBody(workflow, nodeId)
+    loop: inLoopBody(workflow, nodeId)
   };
 }

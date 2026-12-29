@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/history.test.ts
 //!
-//! History projection, replayed from the REAL resume capture (E2E finding E6; §4.5 `readThread`, §7.3).
+//! History projection, replayed from the REAL resume capture (`readThread`).
 //!
 //! `07-thread-resume-new-process.ndjson` is the capture where a second process resumes a thread and hydrates it with `thread/turns/list`. Its
 //! payload is exactly what `readThread` returns, so the test feeds the recorded bytes through the projection.
-use super::super::test_support::{payload, read_fixture, type_of};
+use super::super::test_support::{agent_message_item, payload, read_fixture, type_of};
 use super::*;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot};
 use std::collections::HashMap;
@@ -194,9 +194,7 @@ fn preserves_a_declined_status() {
 fn skips_an_empty_message() {
     let types = item_types(vec![
         json!({ "type": "userMessage", "id": "u1", "clientId": null, "content": [] }),
-        json!({
-            "type": "agentMessage", "id": "a1", "text": "   ", "phase": null, "memoryCitation": null, "delivery": null, "questions": null,
-        }),
+        agent_message_item("a1", "   ", None),
     ]);
     assert!(types.is_empty());
 }
@@ -240,6 +238,18 @@ fn drops_the_attached_files_block() {
 #[test]
 fn tolerates_a_malformed_item() {
     assert!(item_types(vec![json!(null), json!("nonsense"), json!(42), json!({}), json!({ "type": "userMessage" })]).is_empty());
+}
+
+/// "an item that lacks a field costs its own row at most, never the history"
+#[test]
+fn an_item_that_lacks_a_field_costs_its_own_row() {
+    let items = vec![
+        json!({ "type": "userMessage", "id": "u1" }),
+        json!({ "type": "agentMessage", "id": "a1", "text": null }),
+        json!({ "type": "commandExecution", "id": "c1", "command": "ls", "status": "completed" }),
+        json!({ "type": "userMessage", "id": "u2", "content": [null, { "type": "text" }, { "type": "text", "text": "hello" }] }),
+    ];
+    assert_eq!(item_types(items), ["command_execution", "user_message"]);
 }
 
 /// "keeps turns in order across several of them"

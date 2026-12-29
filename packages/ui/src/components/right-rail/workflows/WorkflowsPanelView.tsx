@@ -64,15 +64,15 @@ export interface WorkflowsPanelViewProps {
   onSecrets: () => void;
   onTemplate: (id: WorkflowTemplateId) => void;
   /** The starter being created, if any. */
-  creatingTemplate: WorkflowTemplateId | "blank" | null;
-  /** A card's decisions waiting on the user (spec 2026-11-10 §6.4), drawn by the container. */
+  creatingTemplate: WorkflowTemplateId | null;
+  /** A card's decisions waiting on the user, drawn by the container. */
   renderGates?: (workflow: WorkflowSummary) => React.ReactNode;
 }
 
 const TEMPLATE_ICONS: Record<WorkflowTemplateId, typeof Bot> = {
-  "nightly-agent-task": Bot,
-  "jira-ticket-fixer": Ticket,
-  "release-tag-reviewer": Tag
+  "nightly-agent": Bot,
+  "jira-fixer": Ticket,
+  "release-reviewer": Tag
 };
 
 export const WorkflowsPanelView: React.FC<WorkflowsPanelViewProps> = (props) => {
@@ -264,7 +264,7 @@ const SAMPLE_STEPS = [
 const StarterEmptyState: React.FC<{
   sheet: boolean;
   projectAvailable: boolean;
-  creating: WorkflowTemplateId | "blank" | null;
+  creating: WorkflowTemplateId | null;
   onBlank: () => void;
   onTemplate: (id: WorkflowTemplateId) => void;
 }> = ({ sheet, projectAvailable, creating, onBlank, onTemplate }) => (

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/http.ts
 //!
-//! Automated workflows, the HTTP block (spec §4, §5.9). Global `fetch`; method, URL, query, headers and body are templates (secrets
+//! Automated workflows, the HTTP block. Global `fetch`; method, URL, query, headers and body are templates (secrets
 //! allowed). The response body is read as a stream and refused past `maxHttpBodyBytes`; JSON responses are parsed. A status outside
 //! `successStatuses` fails the block with `http_status` and the response still attached (the failure edge can read it). After a
 //! restart a GET/HEAD is re-issued; any other method fails `interrupted` (retryable by policy).
@@ -90,8 +90,8 @@ fn build_request(ctx: &NodeExecutionContext) -> Result<std::result::Result<Built
     let raw_url = str16::trim(&rendered_url);
     let Ok(mut url) = Url::parse(raw_url) else {
         // Redacted BEFORE the cut: a cut secret no longer matches the engine's whole-value redactor.
-        let shown = create_redactor(&ctx.secrets).text(raw_url);
-        return fail(Validation, format!("\"{}\" is not a valid URL.", str16::slice(&shown, 0, 200)));
+        let shown = create_redactor(&ctx.redact_secrets).text(raw_url);
+        return fail(Validation, format!("\"{}\" is not a valid URL.", &shown[..str16::byte_index(&shown, 200)]));
     };
     if url.protocol() != "http:" && url.protocol() != "https:" {
         return fail(Validation, "Only http:// and https:// URLs are supported.".to_owned());
@@ -176,8 +176,6 @@ fn build_request(ctx: &NodeExecutionContext) -> Result<std::result::Result<Built
 /// The `try` block of `execute`.
 async fn request(ctx: &NodeExecutionContext, built: BuiltRequest, controller: &AbortController) -> Result<NodeResult> {
     let config = ctx.config::<HttpBlockConfig>()?;
-    let started_at = ctx.services.clock.now().to_iso_string()?;
-    ctx.set_waiting_on(Some(WaitingOn::Http(HttpWait { method: config.method.to_string(), started_at, extra: Map::new() }))).await?;
     let response = rt::fetch(built.url, RequestInit { signal: Some(controller.signal()), ..built.init }).await?;
     let mut headers = Map::new();
     for (name, value) in response.headers().iter() {
@@ -268,16 +266,22 @@ impl NodeExecutor for HttpExecutor {
             };
             ctx.services.clock.set_timeout(Box::new(expire), ctx.timeout_ms as i64)
         });
-        let result = match request(&ctx, built, &controller).await {
-            Ok(result) => result,
-            Err(error) => network_failure(&ctx, &error, timed_out.get()),
+        let started_at = ctx.services.clock.now().to_iso_string()?;
+        let wait = WaitingOn::Http(HttpWait { method: method.to_string(), started_at, extra: Map::new() });
+        let result = match ctx.set_waiting_on(Some(wait)).await {
+            // Nothing was sent: the engine reports it.
+            Err(error) => Err(error),
+            Ok(()) => Ok(match request(&ctx, built, &controller).await {
+                Ok(result) => result,
+                Err(error) => network_failure(&ctx, &error, timed_out.get()),
+            }),
         };
         if let Some(timer) = timer {
             timer.cancel();
         }
         ctx.signal.off(on_abort);
         ctx.set_waiting_on(None).await?;
-        Ok(result)
+        result
     }
 }
 

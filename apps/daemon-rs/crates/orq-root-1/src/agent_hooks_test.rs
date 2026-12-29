@@ -4,7 +4,7 @@ use rt::console::silent;
 use rt::fs::sync;
 use rt::json::deep_equal;
 use rt::process::{ExecFileOptions, exec_file};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 
 const RECORD_ARGUMENTS: &str = "#!/bin/sh\nprintf \"%s\\n\" \"$@\"\n";
 
@@ -24,10 +24,6 @@ fn launch_env(env: &[(&str, &str)]) -> Env {
 #[track_caller]
 fn text(path: &str) -> String {
     sync::read_file_to_string(path).unwrap()
-}
-#[track_caller]
-fn read_json(path: &str) -> Value {
-    json::parse(&text(path)).unwrap()
 }
 #[track_caller]
 fn mode(path: &str) -> i64 {
@@ -261,9 +257,11 @@ async fn opencode_installs_into_the_global_config_dir() {
     assert!(sync::stat(&plugin("extra")).is_err());
 }
 
-/// Not in TS: hashes `codexTrustHash` gives there. Codex drops a hook whose hash differs.
+/// codex trust hash covers the event, the handler and the matcher, which a stop event drops
+///
+/// Codex silently drops a hook whose recorded hash differs from its own.
 #[test]
-fn codex_trust_hash_is_the_ts_one() {
+fn codex_trust_hash_covers_the_event_the_handler_and_the_matcher() {
     let cases = [
         ("stop", "'/a b' codex Stop", None, "c3cdd4d0829db46f714bad19c4f8317c4db2acf6409f1eae28325862d9bcc8b2"),
         ("stop", "c", Some("*"), "47cbc81c0d5a0bacdb88beea9795f099a57773094ba310378cae9e26631c9400"),

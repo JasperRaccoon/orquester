@@ -1,3 +1,5 @@
+//! Port of apps/daemon/src/agent-chat/testing.ts
+//!
 //! What the three service tests share: the manual clock, and the daemon's own chat routes, faked.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatSessionSummaryFields, LatestTurnSummary, ThreadHeadQuery, ThreadSessionStatus, TurnState, thread_head_of};
 use orq_agent_chat_3::agent_chat::chat_sessions::{ChatSessionCreateInput, ChatSessionManager};

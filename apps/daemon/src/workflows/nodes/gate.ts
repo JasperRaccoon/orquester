@@ -1,4 +1,4 @@
-// Automated workflows — the Gate block (spec 2026-11-10 §6). It pauses the run for a decision
+// Automated workflows — the Gate block. It pauses the run for a decision
 // between named choices; each choice is an output handle `choice:<id>`.
 //
 // Opening renders the question and details, stores the gate's record (`PersistedRun.gates`, through
@@ -10,9 +10,10 @@
 // host persists it before this block finishes). Cancelling the run cancels the gate and interrupts
 // its reviewer agent. A gate wait holds no slot and is exempt from the 5-minute default timeout.
 
-import { choiceHandle, WORKFLOW_LIMITS, type GateBlockConfig, type WorkflowGateState } from "@orquester/api";
+import { choiceHandle, isGateWaiting, WORKFLOW_LIMITS, type GateBlockConfig, type WorkflowGateState } from "@orquester/api";
 
 import { listSessions } from "../../chat-client/index.ts";
+import { errorText } from "../../error-text.ts";
 import type { NodeExecutionContext, NodeExecutor, NodeResult } from "../contracts.ts";
 import { runReviewer, GateSettledError, type ReviewerDecider } from "../gates/decider-agent.ts";
 import { deliverToLauncher, type LauncherDelivery } from "../gates/launcher.ts";
@@ -24,7 +25,6 @@ import {
   clipChars,
   extrasOf,
   gateOutput,
-  isWaiting,
   PERSON_LABEL,
   personDeadline,
   waitingOnFor,
@@ -53,10 +53,6 @@ type RoundOutcome = { kind: "change"; byDecider: boolean } | { kind: "deadline" 
 
 function reviewerLabel(decider: ReviewerDecider): string {
   return `Reviewer agent (${decider.chain[0]?.agent ?? "agent"})`;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function minutesText(ms: number): string {
@@ -156,7 +152,7 @@ class GateRun {
     let who: WorkflowGateState["decider"];
     let phase: WorkflowGateState["phase"] = "person";
     if (test) {
-      // A test run's gate is the editor's to answer (§7.5): no agent, no launcher, no push.
+      // A test run's gate is the editor's to answer: no agent, no launcher, no push.
       who = { kind: decider.kind, label: PERSON_LABEL };
       if (decider.kind !== "human") warnings.push("A test run's gate is answered in the editor: its agent decider is not asked.");
     } else if (decider.kind === "agent") {
@@ -184,7 +180,7 @@ class GateRun {
       workflowId: ctx.workflow.id,
       nodeId: ctx.node.id,
       nodeName: ctx.node.name,
-      // A loop's later pass asks again with a gate of its own (spec 2026-11-10 §7.2).
+      // A loop's later pass asks again with a gate of its own.
       ...(ctx.loop !== undefined ? { pass: ctx.loop.pass } : {}),
       source: "gate",
       question: question.text,
@@ -260,7 +256,7 @@ class GateRun {
       const change = this.changeOf(round.controller.signal);
       await host.notifyPerson(ctx.runId, this.gateId);
       const now = host.get(ctx.runId, this.gateId);
-      if (!now || !isWaiting(now) || now.phase !== "person") return;
+      if (!now || !isGateWaiting(now) || now.phase !== "person") return;
       const outcome = await this.race(gate, round.controller.signal, null, change);
       if (outcome.kind === "deadline") await host.expire(ctx.runId, this.gateId, this.config.timeout?.then ?? { kind: "fail" });
     } finally {
@@ -326,7 +322,7 @@ class GateRun {
     }
     // The gate may have been decided while the work was finishing.
     const now = host.get(ctx.runId, this.gateId);
-    if (!now || !isWaiting(now) || now.phase !== "agent") return;
+    if (!now || !isGateWaiting(now) || now.phase !== "agent") return;
     if (outcome.kind === "launcher") {
       switch (outcome.delivery.kind) {
         case "delivered":
@@ -348,7 +344,7 @@ class GateRun {
     const result = outcome.result;
     if (result.status === "succeeded") {
       if ((this.extras.reminders ?? 0) < 1) {
-        // One reminder in the same chat (§6.3), persisted before it is sent.
+        // One reminder in the same chat, persisted before it is sent.
         const { agent: _agent, turnEnded: _ended, ...rest } = this.extras;
         this.extras = { ...rest, reminders: 1 };
         await this.persistExtras();
@@ -493,7 +489,7 @@ class GateRun {
       },
       onSession: (id) => {
         const current = host.get(ctx.runId, this.gateId);
-        if (!current || !isWaiting(current) || current.decider.sessionId === id) return;
+        if (!current || !isGateWaiting(current) || current.decider.sessionId === id) return;
         // The chat that may decide is the reviewer's current one (a failover moves it).
         current.decider.sessionId = id;
         host.put(ctx.runId, current);

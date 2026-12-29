@@ -16,9 +16,9 @@ fn normalize_step_status(value: Option<&Value>) -> RuntimePlanStepStatus {
     }
 }
 
-/// The plan in a `TodoWrite` input; `None` when it lists nothing.
+/// The plan in a `TodoWrite` input; `None` when it carries no list.
 pub(super) fn extract_plan_steps_from_todo_input(input: &Map<String, Value>) -> Option<Vec<RuntimePlanStep>> {
-    let todos = input.get("todos")?.as_array().filter(|todos| !todos.is_empty())?;
+    let todos = input.get("todos")?.as_array()?;
     let step = |todo: &Value| RuntimePlanStep {
         step: trimmed_string(todo.get("content")).unwrap_or_else(|| "Task".to_owned()),
         status: normalize_step_status(todo.get("status")),
@@ -38,6 +38,7 @@ impl ClaudeNormalizer {
             let Some(rows) = result.and_then(|result| result.get("tasks")).and_then(Value::as_array) else {
                 return false;
             };
+            let had_steps = !list.is_empty();
             list.clear();
             for row in rows.iter().filter_map(Value::as_object) {
                 let (Some(id), Some(subject)) = (trimmed_string(row.get("id")), trimmed_string(row.get("subject"))) else {
@@ -47,7 +48,7 @@ impl ClaudeNormalizer {
                 let blocked_by = read_string_array(row.get("blockedBy")).into_iter().collect();
                 list.insert(id.clone(), StepListEntry { id, subject, status, blocked_by });
             }
-            return !list.is_empty();
+            return had_steps || !list.is_empty();
         }
 
         let result_id = || trimmed_string(result.and_then(|result| result.get("taskId")));
@@ -66,9 +67,19 @@ impl ClaudeNormalizer {
         }
 
         // TaskUpdate
-        let Some(entry) = trimmed_string(input.get("taskId")).or_else(result_id).and_then(|task_id| list.get_mut(&task_id)) else {
+        let Some(task_id) = trimmed_string(input.get("taskId")).or_else(result_id) else {
             return false;
         };
+        let Some(entry) = list.get_mut(&task_id) else {
+            return false;
+        };
+        if input.get("status").and_then(Value::as_str) == Some("deleted") {
+            list.shift_remove(&task_id);
+            for other in list.values_mut() {
+                other.blocked_by.shift_remove(&task_id);
+            }
+            return true;
+        }
         let mut changed = false;
         if let Some(subject) = trimmed_string(input.get("subject")).filter(|subject| *subject != entry.subject) {
             entry.subject = subject;

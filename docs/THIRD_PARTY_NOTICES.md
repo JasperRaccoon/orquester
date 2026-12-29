@@ -10,8 +10,7 @@ carry an obligation worth stating.
 
 ## T3 Code — MIT
 
-The agent chat GUI (`docs/superpowers/specs/2026-09-21-agent-chat-gui-design.md`)
-is modelled on [T3 Code](https://github.com/pingdotgg/t3code), pinned at commit
+The agent chat GUI is modelled on [T3 Code](https://github.com/pingdotgg/t3code), pinned at commit
 `adcd908` during design and implementation. Its adapter boundary, its normalised
 runtime-event union, its orchestration event vocabulary and several pure
 reducers were ported into this codebase and reimplemented in its idiom (plain
@@ -118,8 +117,7 @@ that notice.
 
 ## noVNC 1.7.0 — MPL-2.0
 
-The Desktop tab (`docs/superpowers/specs/2026-09-30-desktop-tab-design.md`)
-renders the remote display with [noVNC](https://github.com/novnc/noVNC)'s RFB
+The Desktop tab renders the remote display with [noVNC](https://github.com/novnc/noVNC)'s RFB
 client, installed from npm as `@novnc/novnc@1.7.0` and bundled **unmodified**
 into the web and desktop clients by `packages/ui`. noVNC is Copyright (C) The
 noVNC authors; its core library is licensed under the Mozilla Public License
@@ -138,8 +136,7 @@ file must be published under MPL-2.0**.
 ## voxl — MIT
 
 Desktop tabs can stream through [voxl](https://github.com/tembo/voxl) (H.264 over
-WebCodecs, `docs/superpowers/specs/2026-11-10-desktop-agents-touch-voxl-design.md`
-§5). Its browser client at 0.3.4 (commit `b00f3b8`: `web/src/protocol.ts`, `web/src/worker.ts` and
+WebCodecs). Its browser client at 0.3.4 (commit `b00f3b8`: `web/src/protocol.ts`, `web/src/worker.ts` and
 `web/src/client/{main,video,cursor,keyboard,pointer,clipboard,resize}.ts`) was
 ported into `packages/ui/src/components/desktop/stream/voxl-client.ts` and
 `packages/ui/src/components/desktop/stream/voxl/**` and reimplemented behind the

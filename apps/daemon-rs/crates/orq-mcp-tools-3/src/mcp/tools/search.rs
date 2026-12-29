@@ -1,26 +1,25 @@
 //! Port of apps/daemon/src/mcp/tools/search.ts
 //!
-//! Catalog family module `search` (Search: `search_sessions`; unified MCP design 2026-10-15 §4 row 9, §5.1, §13 b): a content read.
-//! A chat caller searches its own project by default; a named other project follows the §5.2 matrix (a card where required);
+//! Catalog family module `search` (Search: `search_sessions`): a content read.
+//! A chat caller searches its own project by default; a named other project follows the matrix (a card where required);
 //! `project: "all"` is never carded: below Full access it is narrowed to the projects the caller may read without one (`auto`: its
 //! workspace; below: its own project).
 use super::session_access::{canonical_projects, project_card};
-use super::{row, set, spread};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{RegistryKind, SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeMode, THREAD_SEARCH_MAX_QUERY_CHARS, THREAD_SEARCH_MAX_RESULTS, UNTRUSTED_NOTICE, agent_chat_routes,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
+use orq_mcp_1::mcp::errors::{expect_ok, invalid};
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, cap_text, clip_text, result_bytes};
 use orq_mcp_2::mcp::addressing::{canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::list_sessions;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::row;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier, ToolResultKind, ToolSpec,
-    define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier, ToolSpec, define_tool,
 };
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set};
 use rt::{Result, str16};
 use serde::Deserialize;
 use std::rc::Rc;
@@ -35,9 +34,9 @@ const SEARCH_SNIPPET_CHARS: i64 = 300;
 /// The palette's own count per search (`CONVERSATION_SEARCH_LIMIT`).
 const DEFAULT_LIMIT: i64 = 20;
 
-/// `indexed: false`: the host could not load or open its thread index, or it is stopping or being replaced (an older host has no
+/// `indexed: false`: the host could not load, open or read its thread index, or it is stopping or being replaced (an older host has no
 /// search at all). A rebuilt index is not this case: it answers while it catches up, with what it has.
-const UNAVAILABLE_HINT: &str = "Search is unavailable on this host right now: the agent host has no usable thread index (it could not load or open one, or it is restarting). Try again later; read_transcript still reads each session.";
+const UNAVAILABLE_HINT: &str = "Search is unavailable on this host right now: the agent host has no usable thread index (it could not load, open or read one, or it is restarting). Try again later; read_transcript still reads each session.";
 
 /// The chat sessions open now, by id: the only sessions a hit may name. Every tool addresses a hit by its sessionId, and a terminal
 /// tab's id or a closed tab's is not one a chat tool takes (the GUI's palette lists only a tab it has, too).
@@ -88,7 +87,7 @@ fn fit_hits(query: &str, views: &[Map<String, Value>], more_matches: bool, frame
             set(&mut answer, "omittedHits", omitted);
         }
         set(&mut answer, "indexed", true);
-        spread(&mut answer, frame.after.clone());
+        answer.extend(frame.after.clone());
         answer
     };
     let mut used = 0;
@@ -123,7 +122,7 @@ struct ChatSearchScope {
     excluded_projects: Option<usize>,
 }
 
-/// A chat caller's search scope (§5.1, §13 b): a named project (the gate judged it), its own project by default, or "all": every project
+/// A chat caller's search scope: a named project (the gate judged it), its own project by default, or "all": every project
 /// under Full access, else narrowed to its workspace (`auto`) or its own project (below), with the other projects of open chats counted.
 async fn chat_search_scope(api: &dyn DaemonApi, caller: &ThreadCaller, project: Option<&str>, sessions: &[SessionSummary]) -> Result<ChatSearchScope> {
     let projects = Rc::new(canonical_projects(api, sessions).await);
@@ -147,7 +146,7 @@ async fn chat_search_scope(api: &dyn DaemonApi, caller: &ThreadCaller, project: 
     if caller.runtime_mode == RuntimeMode::FullAccess {
         return Ok(ChatSearchScope { searched: Searched::All, project_path: None, allows: Rc::new(|_| true), excluded_projects: None });
     }
-    // Below Full access: another project of the workspace is readable without a card from `auto` (§5.2).
+    // Below Full access: another project of the workspace is readable without a card from `auto`.
     let workspace = !caller.project_path.is_empty() && !caller.workspace.is_empty() && caller.runtime_mode == RuntimeMode::Auto;
     let allows: Allows = if workspace {
         let (name, of) = (caller.workspace.clone(), project_of.clone());
@@ -176,12 +175,12 @@ struct SearchArgs {
 
 async fn scope_search_sessions(args: SearchArgs, ctx: ScopeContext) -> Result<ScopeClaim> {
     let claim = ScopeClaim { reads: ScopeReads::Content, ..Default::default() };
-    // "all" is narrowed in run, never carded (§13 b).
+    // "all" is narrowed in run, never carded.
     let Some(caller) = ctx.caller.thread().filter(|_| args.project.as_deref() != Some("all")) else { return Ok(claim) };
     let project = match &args.project {
         Some(project) => resolve_project(&*ctx.api, project, Some(caller)).await?.path,
         None if caller.project_path.is_empty() => {
-            return Err(ToolError::new("INVALID_ARGUMENT", "This chat belongs to no project: pass project, or \"all\".").into());
+            return Err(invalid("This chat belongs to no project: pass project, or \"all\"."));
         }
         None => caller.project_path.clone(),
     };
@@ -192,14 +191,14 @@ async fn run_search_sessions(args: SearchArgs, ctx: CallContext) -> Result<Map<S
     let api = &*ctx.api;
     let query = str16::trim(&args.query);
     if query.is_empty() {
-        return Err(ToolError::new("INVALID_ARGUMENT", "The query is empty: pass the words to search for.").into());
+        return Err(invalid("The query is empty: pass the words to search for."));
     }
     // Refused, never clipped: the host would cut a longer query silently and answer for words the caller did not send. Counted in code
     // points, as the host and the daemon clamp it: an emoji is one character, not two. `cap_text` walks no further than one code point
     // past the limit, so a query of megabytes (the schema sets no maximum, and a /mcp body may reach 16 MiB) is refused without being
     // walked or copied whole.
     if cap_text(query, THREAD_SEARCH_MAX_QUERY_CHARS as i64).truncated {
-        return Err(ToolError::new("INVALID_ARGUMENT", format!("The query is longer than the {THREAD_SEARCH_MAX_QUERY_CHARS}-character limit.")).into());
+        return Err(invalid(format!("The query is longer than the {THREAD_SEARCH_MAX_QUERY_CHARS}-character limit.")));
     }
     let caller = ctx.caller.thread();
     let mut project_path = None;
@@ -237,7 +236,7 @@ async fn run_search_sessions(args: SearchArgs, ctx: CallContext) -> Result<Map<S
         set(&mut answer, "truncated", false);
         set(&mut answer, "indexed", false);
         set(&mut answer, "hint", UNAVAILABLE_HINT);
-        spread(&mut answer, frame.after);
+        answer.extend(frame.after);
         return Ok(answer);
     }
     let found = json::get_array(&body, &["hits"]).map(Vec::as_slice).unwrap_or_default();
@@ -277,7 +276,6 @@ fn search_sessions() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_search_sessions, run_search_sessions)

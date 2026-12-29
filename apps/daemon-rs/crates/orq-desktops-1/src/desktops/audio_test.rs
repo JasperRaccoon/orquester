@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/desktops/audio.test.ts
-use super::super::host_status::{parse_ffmpeg_opus_encoder, parse_ffmpeg_pulse_input};
+use super::super::host_status::{parse_ffmpeg_opus_encoder, parse_ffmpeg_pulse_input, resolve_tool};
 use super::*;
-use rt::fs::{MkdirOptions, constants, sync};
+use rt::fs::{MkdirOptions, sync};
 use rt::process::{SIGTERM, SpawnSyncOptions, spawn_sync};
 use rt::stream::PassThrough;
 use rt::testing::temp_dir;
@@ -240,6 +240,29 @@ async fn an_encoder_that_keeps_failing_restarts_with_backoff_then_reports_unavai
     assert!(late.closed.get());
 }
 
+/// "an encoder that starts without its streams (no free file descriptors) is retried like one that failed"
+#[rt::test(paused)]
+async fn an_encoder_that_starts_without_its_streams_is_retried() {
+    let children = Rc::<RefCell<Vec<DesktopAudioEncoderProcess>>>::default();
+    let spawned = children.clone();
+    let spawn: DesktopAudioSpawn = Rc::new(move |_| {
+        let child = ChildProcess::from_parts(ChildParts::default());
+        spawned.borrow_mut().push(child.clone());
+        child
+    });
+    let audio = hub(DesktopAudioHubOptions { restart_backoff_ms: Some(vec![5]), ..Default::default() });
+    let sink = sink();
+    audio.subscribe("d1", "/run/d1/pulse/native", sink.clone(), Some(spawn));
+    for attempt in 1..=3 {
+        assert_eq!(children.borrow().len(), attempt);
+        let child = children.borrow()[attempt - 1].clone();
+        child.emit_error(Error::new("spawn ffmpeg EMFILE"));
+        advance(5).await;
+    }
+    assert_eq!(sink.audio(), [AVAILABLE, UNAVAILABLE]);
+    assert!(sink.reason(1).contains("EMFILE"));
+}
+
 /// "stopDesktop and shutdown kill encoders now; shutdown refuses new subscribers"
 #[rt::test]
 async fn stop_desktop_and_shutdown_kill_encoders_now() {
@@ -272,9 +295,7 @@ fn path_var() -> String {
     rt::env::get("PATH").unwrap_or_else(|| "/usr/bin:/bin".to_owned())
 }
 fn on_path(name: &str) -> Option<String> {
-    let path = rt::env::get("PATH").unwrap_or_default();
-    let mut candidates = path.split(':').filter(|dir| !dir.is_empty()).map(|dir| path::join(&[dir, name]));
-    candidates.find(|candidate| sync::access(candidate, constants::X_OK).is_ok())
+    resolve_tool(name, Some(&rt::env::get("PATH").unwrap_or_default()))
 }
 
 fn ffmpeg_has_pulse_and_opus(ffmpeg: &str) -> bool {

@@ -1,23 +1,16 @@
 //! Runs this crate's tools directly, without the executor.
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
+pub(super) use orq_mcp_3::mcp::fixtures::json::with;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, CallContext, CallTurn, ScopeContext, ToolCaller};
 use rt::abort::AbortController;
 use rt::{Result, json};
-use serde::Serialize;
 use serde_json::Value;
 use std::rc::Rc;
 
 pub(super) fn tool(family: Rc<[AnyOrquesterTool]>, name: &str) -> AnyOrquesterTool {
     family.iter().find(|tool| tool.name == name).unwrap().clone()
-}
-
-/// `{ ...base, ...over }`.
-pub(super) fn with(base: impl Serialize, over: Value) -> Value {
-    let mut out = super::object_of(&base);
-    super::spread(&mut out, super::object(over));
-    out.into()
 }
 
 pub(super) fn reply(status: i64, body: Value) -> DaemonResponse {

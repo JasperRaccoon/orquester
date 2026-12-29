@@ -62,8 +62,8 @@ pub struct ClientOptions {
     pub max_buffered_chunks: Option<usize>,
     /// Frames of one message; 131 072 by default, 0 for no limit.
     pub max_fragments: Option<usize>,
-    /// What the handshake's request takes besides: `agent`, `lookup`, `family`, `local_address`, `tls` (`ca`,
-    /// `servername`…), `create_connection`, `signal`, `auth`. The rest of it is set here.
+    /// What the handshake's request takes besides: `agent`, `tls` (`ca`, `servername`…), `create_connection`,
+    /// `signal`, `auth`. The rest of it is set here.
     pub request: RequestOptions,
     /// `generateMask`.
     #[doc(hidden)]
@@ -528,7 +528,7 @@ impl WebSocket {
     pub(crate) fn receiver_ping(&self, data: Bytes) {
         if self.0.options.auto_pong.unwrap_or(true) {
             // Too long a ping never gets here.
-            let _ = self.control(10, data.clone(), None);
+            let _ = self.control(10, data.clone());
         }
         self.0.on_ping.emit(&data);
     }
@@ -724,23 +724,15 @@ impl WebSocket {
     }
     /// `ping(data)`. Fails while connecting, or with more than 125 bytes.
     pub fn ping(&self, data: impl IntoChunk) -> Result<()> {
-        self.control(9, data.into_chunk(), None)
-    }
-    /// `ping(data, undefined, callback)`.
-    pub fn ping_cb(&self, data: impl IntoChunk, f: impl FnOnce(Result<()>) + 'static) -> Result<()> {
-        self.control(9, data.into_chunk(), Some(Box::new(f)))
+        self.control(9, data.into_chunk())
     }
     /// `pong(data)`: only for `auto_pong: false`, or unasked.
     pub fn pong(&self, data: impl IntoChunk) -> Result<()> {
-        self.control(10, data.into_chunk(), None)
+        self.control(10, data.into_chunk())
     }
-    /// `pong(data, undefined, callback)`.
-    pub fn pong_cb(&self, data: impl IntoChunk, f: impl FnOnce(Result<()>) + 'static) -> Result<()> {
-        self.control(10, data.into_chunk(), Some(Box::new(f)))
-    }
-    fn control(&self, opcode: u8, data: Bytes, done: Option<SendCallback>) -> Result<()> {
-        match self.sendable(data, done)? {
-            Some((sender, data, done)) => sender.control(opcode, data, !self.0.is_server, done),
+    fn control(&self, opcode: u8, data: Bytes) -> Result<()> {
+        match self.sendable(data, None)? {
+            Some((sender, data, _)) => sender.control(opcode, data, !self.0.is_server),
             None => Ok(()),
         }
     }

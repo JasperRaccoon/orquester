@@ -9,11 +9,13 @@ import { after, test } from "node:test";
 import { deviceProfile, type DevicesVphoneHostSettings } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
+import { exists } from "../../../path-probes.ts";
 import { isDeviceError } from "../../errors.ts";
 import { deviceHostSummary, type DeviceHostProgress } from "../../host.ts";
+import { testLease } from "../../testing.ts";
 import { VphoneDeviceHost } from "./host.ts";
 import { VphoneGuestClient } from "./guest-client.ts";
-import { FakeMacLink, FIXTURE_JPEG, startFakeVphoned, VPHONE_CLI_PATH, type FakeMacOptions } from "./testing.ts";
+import { FakeMacLink, startFakeVphoned, VPHONE_CLI_PATH, type FakeMacOptions } from "./testing.ts";
 
 const dirs: string[] = [];
 const cleanups: (() => Promise<void>)[] = [];
@@ -25,28 +27,13 @@ after(async () => {
 const RPC = {
   "device.screen": { width: 1206, height: 2622, scale: 3 },
   "ui.tree": { count: 1, elements: [{ label: "About", identifier: "", role: "button", value: "", enabled: true, clickable: true, frame: { x: 20, y: 380, width: 390, height: 52 } }] },
-  "screen.screenshot": { mime_type: "image/jpeg", width: 1290, height: 2796, data: FIXTURE_JPEG.toString("base64") },
   "apps.install": (params: Record<string, unknown>) => ({ bundle_id: "com.example.app", path: params.path, msg: "Installed com.example.app as a User app." }),
+  "apps.foreground": { bundle_id: "com.example.app", name: "Example", pid: 7, verified: true, source: "runningboard" },
   "input.tap": {}
 };
 
-function lease(id: string, deviceId: string | null): StoredDeviceLease {
-  return {
-    id,
-    threadId: "t1",
-    hostId: "vphone:mac1",
-    deviceId,
-    platform: "ios",
-    profile: "iphone-17-pro",
-    name: "Research iPhone",
-    osVersion: "iOS 26.1",
-    state: "ready",
-    controller: "agent",
-    openedBy: "agent",
-    createdAt: "2026-10-27T10:00:00.000Z",
-    lastUsedAt: "2026-10-27T10:00:00.000Z"
-  };
-}
+const lease = (id: string, deviceId: string | null) =>
+  testLease({ id, threadId: "t1", hostId: "vphone:mac1", deviceId, platform: "ios", profile: "iphone-17-pro", name: "Research iPhone", osVersion: "iOS 26.1" });
 
 async function setup(options: FakeMacOptions = {}, settings: Partial<DevicesVphoneHostSettings> = {}, leases: StoredDeviceLease[] = [], existingDir?: string, probe = true) {
   const dir = existingDir ?? (await mkdtemp(join(tmpdir(), "orq-vphone-")));
@@ -162,6 +149,7 @@ test("agent actions and installs go to the VM's vphoned; release stops and delet
   assert.deepEqual(vphoned.calls.at(-1), { method: "input.tap", params: { x: 215, y: 406 }, via: "http" });
   await assert.rejects(host.performAction(active, { action: "rotate", orientation: "landscape" }, signal), (error) => isDeviceError(error) && error.code === "INVALID_ARGUMENT");
   await assert.rejects(host.performAction(active, { action: "close_app", app: "x" }, signal), (error) => isDeviceError(error) && /refused apps\.terminate/.test(error.message));
+  assert.equal(await host.frontApp(active, signal), "com.example.app");
   await assert.rejects(host.performAction(lease("other", "orq-nope"), { action: "snapshot" }, signal), (error) => isDeviceError(error) && error.code === "DEVICE_LOST");
 
   const ipa = Buffer.from("PK\u0003\u0004 fake ipa bytes");
@@ -237,10 +225,62 @@ test("released while the Mac is offline, or a delete that failed: a tombstone (n
   assert.deepEqual(JSON.parse(await readFile(record, "utf8")), { name: "orq-lease8", procId: "vphone-orq-lease8", released: true });
 
   // The next check deletes it, and the tombstone goes.
-  const deleted = until(host, async () => !(await stat(record).then(() => true, () => false)));
+  const deleted = until(host, async () => !(await exists(record)));
   deleteWorks = true;
   await host.refreshReadiness();
   await deleted;
+});
+
+test("a boot cancelled while it clones deletes the clone", async () => {
+  const released = new AbortController();
+  const { host, mac } = await setup({
+    answer: (command, args) => {
+      if (command !== VPHONE_CLI_PATH || args[1] !== "create") return undefined;
+      setImmediate(() => released.abort());
+      return { hangs: true };
+    }
+  });
+  const before = mac.execs.length;
+  await assert.rejects(host.boot({ leaseId: "lease5", profile: deviceProfile("iphone-17-pro")!, fresh: true }, released.signal), (error) => isDeviceError(error) && error.code === "CANCELLED");
+  assert.ok(cliCalls(mac, before).includes("vm delete orq-lease5 --force"));
+});
+
+test("a daemon that died during a boot deletes its VM after the restart", async () => {
+  const { host: died, mac: before, dir } = await setup({ vphoned: { unhealthyFirst: Number.MAX_SAFE_INTEGER } });
+  const boot = new AbortController();
+  let waiting = () => undefined as void;
+  const launched = new Promise<void>((resolve) => { waiting = resolve; });
+  const booting = died.boot({ leaseId: "lease6", profile: deviceProfile("iphone-17-pro")!, fresh: true }, boot.signal, (step) => { if (step.step === "boot") waiting(); });
+  await Promise.race([launched, booting]);
+  await died.refreshReadiness();
+  assert.ok(!cliCalls(before).includes("vm delete orq-lease6 --force"), "a boot still running is left alone");
+
+  const record = join(dir, "state", "orq-lease6.json");
+  assert.equal((await stat(record)).mode & 0o777, 0o600);
+  // The restarted daemon has its own copy of what the dead one left.
+  const copy = await mkdtemp(join(tmpdir(), "orq-vphone-"));
+  await mkdir(join(copy, "state"));
+  const left = join(copy, "state", "orq-lease6.json");
+  await writeFile(left, await readFile(record));
+  const { host, mac } = await setup({}, {}, [], copy);
+  await until(host, async () => !(await exists(left)));
+  assert.ok(cliCalls(mac).includes("vm delete orq-lease6 --force"));
+  boot.abort();
+  await assert.rejects(booting);
+});
+
+test("a state file that is not JSON does not keep the released clones after it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-vphone-"));
+  await mkdir(join(dir, "state"), { recursive: true });
+  const secret = "s".repeat(64);
+  const bad = join(dir, "state", "orq-a.json");
+  await writeFile(bad, `{"name":"orq-a","token":"${secret}`);
+  const released = ["orq-b", "orq-c", "orq-d"].map((name) => join(dir, "state", `${name}.json`));
+  for (const path of released) await writeFile(path, JSON.stringify({ released: true }));
+  const { host, logs } = await setup({}, {}, [], dir);
+  await until(host, async () => (await Promise.all(released.map(exists))).every((there) => !there));
+  await stat(bad);
+  assert.ok(!logs.join("\n").includes("ssss"), "the log does not quote the file");
 });
 
 test("a failed clone is deleted and reports the CLI reason", async () => {
@@ -335,16 +375,44 @@ test("after a restart the host reattaches to a running VM from its record", asyn
   await writeFile(join(dir, "state", "orq-lease9.json"), JSON.stringify({ name: "orq-lease9", leaseId: "lease9", boxPort: vphoned.port, token, procId: "vphone-orq-lease9", osVersion: "iOS 26.1" }));
   const active = lease("lease9", "orq-lease9");
   const { host, mac } = await setup({}, {}, [active], dir);
-  const attached = new Promise<void>((resolve) => {
-    const check = async () => {
-      if ((await host.listDevices()).some((device) => device.id === "orq-lease9" && device.booted)) resolve();
-    };
-    host.onChange(() => void check());
-    void check();
-  });
-  await attached;
+  await until(host, async () => (await host.listDevices()).some((device) => device.id === "orq-lease9" && device.booted));
   const snapshot = await host.performAction(active, { action: "snapshot" }, new AbortController().signal);
   assert.ok(snapshot.text?.includes("About"));
   assert.ok(snapshot.refs?.e1);
   assert.ok(!mac.execs.some((exec) => exec.args[1] === "launch"));
+});
+
+test("a VM that does not answer after a restart keeps neither the others nor a cancelled list waiting", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-vphone-"));
+  const token = "a".repeat(64);
+  let answer = () => undefined as void;
+  const silent = await startFakeVphoned({ token, rpc: RPC, healthAfter: new Promise<void>((resolve) => { answer = resolve; }) });
+  const live = await startFakeVphoned({ token, rpc: RPC });
+  cleanups.push(() => silent.close(), () => live.close());
+  await mkdir(join(dir, "state"), { recursive: true });
+  for (const [id, vphoned] of [["lease11", silent], ["lease12", live]] as const) {
+    await writeFile(join(dir, "state", `orq-${id}.json`), JSON.stringify({ name: `orq-${id}`, leaseId: id, boxPort: vphoned.port, token, procId: `vphone-orq-${id}`, osVersion: "iOS 26.1" }));
+  }
+  const { host, logs } = await setup({}, {}, [lease("lease11", "orq-lease11"), lease("lease12", "orq-lease12")], dir);
+  await live.waitForCall("device.screen");
+  assert.ok(!logs.some((line) => line.includes("did not answer after a restart")), "the silent VM was still being tried");
+  const caller = new AbortController();
+  const listing = host.listDevices(caller.signal);
+  caller.abort(new Error("gone"));
+  await assert.rejects(listing, /gone/);
+  answer();
+  assert.deepEqual((await host.listDevices()).map((device) => device.id).sort(), ["orq-lease11", "orq-lease12"]);
+});
+
+test("a VM that did not answer once after a restart is attached the next time the devices are listed", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-vphone-"));
+  const token = "a".repeat(64);
+  const vphoned = await startFakeVphoned({ token, rpc: RPC, unhealthyFirst: 1 });
+  cleanups.push(() => vphoned.close());
+  await mkdir(join(dir, "state"), { recursive: true });
+  await writeFile(join(dir, "state", "orq-lease10.json"), JSON.stringify({ name: "orq-lease10", leaseId: "lease10", boxPort: vphoned.port, token, procId: "vphone-orq-lease10", osVersion: "iOS 26.1" }));
+  const { host, logs } = await setup({}, {}, [lease("lease10", "orq-lease10")], dir);
+  await host.listDevices(); // the first attempt may still be running: this joins it
+  assert.deepEqual((await host.listDevices()).map((device) => [device.id, device.booted]), [["orq-lease10", true]]);
+  assert.ok(logs.some((line) => line.includes("did not answer after a restart")));
 });

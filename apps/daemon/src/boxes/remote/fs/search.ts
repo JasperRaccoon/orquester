@@ -45,6 +45,7 @@ import {
   type CandidatePaths,
   type NodeFileEntry,
   type NodeSearchSource,
+  type SearchProjectFilesOptions,
   type SearchSpawn
 } from "../../../search.ts";
 import { boxSearchSpawn, boxTools } from "./exec.ts";
@@ -217,40 +218,19 @@ export async function listBoxProjectFiles(
     candidates = preferred && !includeIgnored ? preferred : await walkCandidates(dirs, maxFiles, checkAbort);
   }
 
-  let preferredSet: Set<string> | null = null;
-  if (preferred && includeIgnored) {
-    preferredSet = new Set(preferred.paths);
-    if (candidates.truncated) {
-      const gathered = new Set(candidates.paths);
-      const missing = preferred.paths.filter((path) => !gathered.has(path));
-      if (missing.length > 0) candidates = { paths: candidates.paths.concat(missing), truncated: true };
-    }
-  }
-  const selected = selectListing(candidates.paths, maxFiles, preferredSet);
-  const files = await sizeListed(dirs, selected, checkAbort);
+  const selected = selectListing(candidates, maxFiles, includeIgnored ? preferred : null);
+  const files = await sizeListed(dirs, selected.paths, checkAbort);
   checkAbort();
   files.sort((a, b) => a.path.localeCompare(b.path));
-  return { root, files, truncated: candidates.truncated || candidates.paths.length > maxFiles };
+  return { root, files, truncated: selected.truncated };
 }
 
 // ---------------------------------------------------------------------------
 // Content search
 // ---------------------------------------------------------------------------
 
-export interface BoxSearchOptions {
-  query: string;
-  caseSensitive?: boolean;
-  wholeWord?: boolean;
-  regex?: boolean;
-  include?: string;
-  exclude?: string;
-  maxResults?: number | string;
-  includeIgnored?: boolean;
-  signal?: AbortSignal;
-}
-
 /** `searchProjectFiles` for a box project; `root` is the contained host path of the searched directory. */
-export async function searchBoxProjectFiles(fs: BoxProjectFs, root: string, options: BoxSearchOptions): Promise<FsSearchResponse> {
+export async function searchBoxProjectFiles(fs: BoxProjectFs, root: string, options: SearchProjectFilesOptions): Promise<FsSearchResponse> {
   if (!options.query) throw new FsSearchError(400, "INVALID_REQUEST", "q required.", "query");
   if (options.query.length > SEARCH_QUERY_LIMIT) {
     throw new FsSearchError(400, "INVALID_REQUEST", `q must be ${SEARCH_QUERY_LIMIT} characters or fewer.`, "query");
@@ -319,17 +299,7 @@ async function searchWithBoxRipgrep(
   dirs: DirListings,
   opts: Parameters<typeof runRipgrep>[1]
 ): Promise<FsSearchResponse> {
-  // Same rule as the host engine: an include glob while ignored files are hidden needs the
-  // visible-file set (or matches the includes in Node when that set is unavailable).
-  let visible: Set<string> | null = null;
-  let includesInNode = false;
-  if (!opts.includeIgnored && opts.globs && opts.globs.include.length > 0) {
-    const listing = await listWithRipgrep(root, false, opts.signal, spawn).catch(() => null);
-    if (opts.signal.aborted) throw opts.makeAbortError();
-    if (listing && !listing.truncated) visible = new Set(listing.paths);
-    else includesInNode = true;
-  }
-  const collected = await runRipgrep(root, opts, visible, includesInNode, spawn);
+  const collected = await runRipgrep(root, opts, spawn);
   const throwIfAborted = (): void => {
     if (opts.signal.aborted) throw opts.makeAbortError();
   };
@@ -360,7 +330,6 @@ function boxNodeSource(
 ): NodeSearchSource {
   return {
     async entries(checkAbort) {
-      // eslint-disable-next-line no-control-regex
       const asciiOnly = /^[\x00-\x7f]*$/.test(prefilter.query);
       if (prefilter.git && (prefilter.caseSensitive || asciiOnly)) {
         const args = ["grep", "-l", "-z", "-I", "--untracked", "--no-color", "-F"];

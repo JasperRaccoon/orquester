@@ -12,14 +12,14 @@ use serde::Serialize;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::rc::{Rc, Weak};
-use zod::mcp::{normalize_object_schema, object_from_shape, to_json_schema_compat, tool_input_schema};
-use zod::{PipeStrategy, Schema, ZodRawShape};
+use std::rc::Rc;
+use zod::mcp::{normalize_object_schema, to_json_schema_compat, tool_input_schema};
+use zod::{PipeStrategy, Schema};
 
 /// What a tool does: the arguments as its schema gives them (`null` when it has none), and the request.
-pub type ToolCallback = Rc<dyn Fn(Value, RequestHandlerExtra) -> LocalBoxFuture<'static, Result<Value>>>;
+type ToolCallback = Rc<dyn Fn(Value, RequestHandlerExtra) -> LocalBoxFuture<'static, Result<Value>>>;
 /// `async (args, extra) => …` as a [`ToolCallback`]; the result is any object that serialises, a [`CallToolResult`] or another.
-pub fn tool_callback<R, F>(f: impl Fn(Value, RequestHandlerExtra) -> F + 'static) -> ToolCallback
+fn tool_callback<R, F>(f: impl Fn(Value, RequestHandlerExtra) -> F + 'static) -> ToolCallback
 where
     R: Serialize,
     F: Future<Output = Result<R>> + 'static,
@@ -73,7 +73,10 @@ impl McpServer {
     }
     /// Tells the client its tools are others now, if there is one.
     pub fn send_tool_list_changed(&self) {
-        send_tool_list_changed(&self.server);
+        if self.is_connected() {
+            let server = self.server.clone();
+            spawn(async move { server.send_tool_list_changed().await }).detach();
+        }
     }
     /// As [`Server::send_logging_message`].
     pub async fn send_logging_message(&self, params: LoggingMessageNotificationParams, session_id: Option<&str>) -> Result<()> {
@@ -82,7 +85,7 @@ impl McpServer {
 
     /// Adds a tool. The first one adds the `tools` capability and the handlers of `tools/list` and `tools/call`, so it fails
     /// once connected unless there was one before; it also fails when the name is taken.
-    pub fn register_tool<R, F>(&self, name: &str, config: ToolConfig, cb: impl Fn(Value, RequestHandlerExtra) -> F + 'static) -> Result<Rc<RegisteredTool>>
+    pub fn register_tool<R, F>(&self, name: &str, config: ToolConfig, cb: impl Fn(Value, RequestHandlerExtra) -> F + 'static) -> Result<()>
     where
         R: Serialize,
         F: Future<Output = Result<R>> + 'static,
@@ -91,19 +94,10 @@ impl McpServer {
             return Err(Error::new(format!("Tool {name} is already registered")));
         }
         validate_and_warn_tool_name(name);
-        let tool = Rc::new_cyclic(|this| RegisteredTool {
-            this: this.clone(),
-            name: name.into(),
-            tools: Rc::downgrade(&self.tools),
-            server: Rc::downgrade(&self.server),
-            state: RefCell::new(config),
-            handler: RefCell::new(tool_callback(cb)),
-            enabled: Cell::new(true),
-        });
-        self.tools.borrow_mut().insert(name.into(), tool.clone());
+        self.tools.borrow_mut().insert(name.into(), Rc::new(RegisteredTool { config, handler: tool_callback(cb) }));
         self.set_tool_request_handlers()?;
         self.send_tool_list_changed();
-        Ok(tool)
+        Ok(())
     }
     fn set_tool_request_handlers(&self) -> Result<()> {
         if self.listed.get() {
@@ -114,7 +108,7 @@ impl McpServer {
         self.server.register_capabilities(json!({ "tools": { "listChanged": true } }))?;
         let tools = self.tools.clone();
         self.server.set_request_handler(ListToolsRequestSchema, move |_, _| {
-            let mut list = Map::from_iter(tools.borrow().iter().filter(|(_, t)| t.enabled()).map(|(name, t)| (name.clone(), t.definition(name))));
+            let mut list = Map::from_iter(tools.borrow().iter().map(|(name, t)| (name.clone(), t.definition(name))));
             json::order_keys(&mut list);
             let list: Vec<Value> = list.into_iter().map(|(_, tool)| tool).collect();
             async move { Ok(json!({ "tools": list })) }
@@ -134,21 +128,11 @@ impl McpServer {
         Ok(())
     }
 }
-fn send_tool_list_changed(server: &Rc<Server>) {
-    if server.transport().is_some() {
-        let server = server.clone();
-        spawn(async move { server.send_tool_list_changed().await }).detach();
-    }
-}
 async fn call(tool: Option<Rc<RegisteredTool>>, params: CallToolRequestParams, extra: RequestHandlerExtra) -> Result<Value> {
     let name = params.name;
     let refuse = |text: String| -> Error { McpError::new(ErrorCode::InvalidParams, text).into() };
     let tool = tool.ok_or_else(|| refuse(format!("Tool {name} not found")))?;
-    if !tool.enabled() {
-        return Err(refuse(format!("Tool {name} disabled")));
-    }
-    let input = tool.state.borrow().input_schema.clone();
-    let args = match input {
+    let args = match &tool.config.input_schema {
         None => Value::Null,
         Some(schema) => {
             let arguments = params.arguments.map(Value::Object);
@@ -159,10 +143,8 @@ async fn call(tool: Option<Rc<RegisteredTool>>, params: CallToolRequestParams, e
     };
     // The promises of the validation: whatever needs none is answered first.
     after_microtasks(4).await;
-    let handler = tool.handler.borrow().clone();
-    let result = handler(args, extra).await?;
-    let output = tool.state.borrow().output_schema.clone();
-    let (Some(schema), None, Some(_)) = (output, &params.task, result.get("content")) else { return Ok(result) };
+    let result = (tool.handler)(args, extra).await?;
+    let (Some(schema), None, Some(_)) = (&tool.config.output_schema, &params.task, result.get("content")) else { return Ok(result) };
     if truthy_opt(result.get("isError")) {
         return Ok(result);
     }
@@ -175,86 +157,15 @@ async fn call(tool: Option<Rc<RegisteredTool>>, params: CallToolRequestParams, e
     Ok(result)
 }
 
-/// A tool as it is registered; each change tells the client that the list is another.
-pub struct RegisteredTool {
-    this: Weak<Self>,
-    /// The first one it had: the only one a new name replaces.
-    name: String,
-    tools: Weak<RefCell<IndexMap<String, Rc<RegisteredTool>>>>,
-    server: Weak<Server>,
-    state: RefCell<ToolConfig>,
-    handler: RefCell<ToolCallback>,
-    enabled: Cell<bool>,
-}
-/// What `registeredTool.update` changes: the fields that are there.
-#[derive(Clone, Default)]
-pub struct ToolUpdates {
-    /// Another name; `Some(None)` takes the tool away.
-    pub name: Option<Option<String>>,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub params_schema: Option<ZodRawShape>,
-    pub output_schema: Option<ZodRawShape>,
-    pub annotations: Option<ToolAnnotations>,
-    pub _meta: Option<Meta>,
-    /// Made with [`tool_callback`].
-    pub callback: Option<ToolCallback>,
-    pub enabled: Option<bool>,
+/// A tool as it is registered.
+struct RegisteredTool {
+    config: ToolConfig,
+    handler: ToolCallback,
 }
 impl RegisteredTool {
-    /// What it was registered with, as it is now.
-    pub fn config(&self) -> ToolConfig {
-        self.state.borrow().clone()
-    }
-    pub fn enabled(&self) -> bool {
-        self.enabled.get()
-    }
-    /// It is listed and can be called again.
-    pub fn enable(&self) {
-        self.update(ToolUpdates { enabled: Some(true), ..ToolUpdates::default() });
-    }
-    /// It is not listed, and refuses to be called.
-    pub fn disable(&self) {
-        self.update(ToolUpdates { enabled: Some(false), ..ToolUpdates::default() });
-    }
-    pub fn remove(&self) {
-        self.update(ToolUpdates { name: Some(None), ..ToolUpdates::default() });
-    }
-    pub fn update(&self, updates: ToolUpdates) {
-        if let Some(name) = updates.name.filter(|n| n.as_ref() != Some(&self.name)) {
-            if let Some(name) = &name {
-                validate_and_warn_tool_name(name);
-            }
-            if let Some(tools) = self.tools.upgrade() {
-                let mut tools = tools.borrow_mut();
-                tools.shift_remove(&self.name);
-                if let (Some(name), Some(this)) = (name.filter(|n| !n.is_empty()), self.this.upgrade()) {
-                    tools.insert(name, this);
-                }
-            }
-        }
-        {
-            let mut state = self.state.borrow_mut();
-            state.title = updates.title.or(state.title.take());
-            state.description = updates.description.or(state.description.take());
-            state.input_schema = updates.params_schema.map(|s| object_from_shape(&s)).or(state.input_schema.take());
-            state.output_schema = updates.output_schema.map(|s| object_from_shape(&s)).or(state.output_schema.take());
-            state.annotations = updates.annotations.or(state.annotations.take());
-            state._meta = updates._meta.or(state._meta.take());
-        }
-        if let Some(callback) = updates.callback {
-            *self.handler.borrow_mut() = callback;
-        }
-        if let Some(enabled) = updates.enabled {
-            self.enabled.set(enabled);
-        }
-        if let Some(server) = self.server.upgrade() {
-            send_tool_list_changed(&server);
-        }
-    }
     /// Its entry in `tools/list`, in the order the SDK writes it.
     fn definition(&self, name: &str) -> Value {
-        let tool = self.state.borrow();
+        let tool = &self.config;
         let mut out = Map::new();
         let mut put = |key: &str, value: Option<Value>| out.extend(value.map(|v| (key.to_string(), v)));
         put("name", Some(name.into()));

@@ -1,7 +1,8 @@
-//! `validate_workflow`'s gate rules (spec 2026-11-10 §6.1, §7.5).
+//! `validate_workflow`'s gate rules.
+use rt::json::with;
 use serde_json::json;
 
-use super::super::test_support::{edge, edge_from, named, node, spread, workflow, workflow_with};
+use super::super::test_support::{edge, edge_from, named, node, workflow, workflow_with};
 use super::*;
 
 fn problems_with(input: &Value, opts: &ValidateWorkflowOptions) -> Vec<WorkflowProblem> {
@@ -24,8 +25,8 @@ fn manual() -> Value {
     named("t", "trigger.manual", "Manual", Value::Null)
 }
 fn gate(config: Value, extra: Value) -> Value {
-    let config = spread(&json!({ "question": "Deploy {{ trigger.input.env }}?" }), config);
-    node("g", "gate", config, spread(&json!({ "name": "Gate" }), extra))
+    let config = with(&json!({ "question": "Deploy {{ trigger.input.env }}?" }), config);
+    node("g", "gate", config, with(&json!({ "name": "Gate" }), extra))
 }
 fn ok() -> Value {
     named("ok", "code", "Ok", Value::Null)

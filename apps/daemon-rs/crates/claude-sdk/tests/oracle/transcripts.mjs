@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import { mulberry } from "../../../rt-js/tests/oracle/lib.mjs";
 import { sdk, writeGolden } from "./fake.mjs";
 
 const S = "11111111-1111-4111-8111-111111111111";
@@ -93,13 +94,7 @@ await want("parallel tools, answered twice", [u("u1", null), calls("c1", "u1", "
 
 // ---- fuzz
 const [count = 150, seed = 7, output] = process.argv.slice(2);
-let state = Number(seed);
-const rnd = () => {
-  state = (state + 0x6d2b79f5) | 0;
-  let t = Math.imul(state ^ (state >>> 15), 1 | state);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
+const rnd = mulberry(Number(seed));
 const chance = (p) => rnd() < p;
 const pick = (list) => list[Math.floor(rnd() * list.length)];
 const fuzz = [];
@@ -249,7 +244,7 @@ const scene = async (name, { dirs = [], links = [], git = [], files = [], home =
         return op === "title" ? out[0][2].at(-2).customTitle : out;
       }
       const batches = [];
-      await sdk.importSessionToStore(id, { append: async (key, entries) => void batches.push([key, op === "sizes" ? entries.length : entries]), load: async () => null }, o);
+      await sdk.importSessionToStore(id, { append: async (key, entries) => void batches.push([key, op === "sizes" ? entries.length : entries]), load: async () => null }, { ...o, includeSubagents: false });
       return batches;
     });
     got.push([op, options, ...(id !== S ? [id] : [S]), await shown(result)]);
@@ -307,10 +302,7 @@ for (const [name, entries, end = "\n"] of [
   ["a user's", [...kept, u("t", "u2", { subtype: "compact_boundary" }), u("u4", "a1")]], ["spaced", [...kept, ' {"type": "system", "subtype": "compact_boundary"}', u("u4", "a1")]], ["broken", [...kept, '{"type":"system","subtype":"compact_boundary"', u("u4", "a1")]], ["the last line, unended", [...kept, cb("b", {})], ""], ["the last line", [...kept, cb("b", {})]],
   ["late", [...kept, { type: "system", uuid: "b", z: "q".repeat(210), subtype: "compact_boundary" }, u("u4", "a1")]], ["too late", [...kept, { type: "system", uuid: "b", z: "q".repeat(211), subtype: "compact_boundary" }, u("u4", "a1")]], ["late in bytes", [...kept, { type: "system", uuid: "b", z: "é".repeat(106), subtype: "compact_boundary" }, u("u4", "a1")]]
 ]) await scene(`big, ${name}`, { dirs: [w], files: [[at(w), { repeat: " ", times: MiB5 }, "\n", lines(entries).slice(0, -1) + end]] }, [["read", { dir: w }], ...(name === "null" ? [["fork", { dir: w, title: "t" }]] : [])]);
-await scene("subagents", {
-  dirs: [w], files: [[at(w), lines([u("u1", null)])], [`projects/$KEY(${w})/${S}/subagents/agent-x.jsonl`, lines([u("x", null)])], [`projects/$KEY(${w})/${S}/subagents/agent-x.meta.json`, '{"agentType":"q","type":"z"}'], [`projects/$KEY(${w})/${S}/subagents/agent-z.jsonl`, lines([u("z", null)])], [`projects/$KEY(${w})/${S}/subagents/agent-z.meta.json`, "[1"], [`projects/$KEY(${w})/${S}/subagents/w/r/agent-y.jsonl`, lines([u("y", null)])], [`projects/$KEY(${w})/${S}/subagents/notes.txt`, "x"], [`projects/$KEY(${w})/${S}/tool-results/a.jsonl`, "{}\n"]]
-}, [["import", { dir: w }], ["import", { dir: w, includeSubagents: false }]]);
-await scene("batches", { dirs: [w], files: [[at(w), ...[{ repeat: '{"type":"user"}\n', times: 1100 }]]] }, [undefined, 1000, 0, -1, 1.5].map((batchSize) => ["sizes", { dir: w, batchSize }]));
+await scene("batches", { dirs: [w], files: [[at(w), ...[{ repeat: '{"type":"user"}\n', times: 1100 }]]] }, [["sizes", { dir: w }]]);
 await scene("batches by size", { dirs: [w], files: [[at(w), ...Array.from({ length: 20 }, (_, i) => [`{"type":"user","uuid":"${i}","x":"`, { repeat: "é", times: 100000 }, '"}\n']).flat()]] }, [["sizes", { dir: w }]]);
 await scene("lines", { dirs: [w], files: [[at(w), lines(["bad{", "[1]", "5", "", "  ", ' {"type":"a"} \r', '{"type":"b","x":"\u2028"}', "null"])]] }, [["import", { dir: w }]]);
 

@@ -1,5 +1,5 @@
 /**
- * Claude adapter — `AskUserQuestion` (spec §4.2 Questions, §4.5 Claude).
+ * Claude adapter — `AskUserQuestion`.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts` `handleAskUserQuestion`.
@@ -87,7 +87,7 @@ export function parseAskUserQuestionInput(input: Record<string, unknown>): AskUs
       header: typeof record.header === "string" ? record.header : `Question ${index + 1}`,
       question,
       options: optionsOf(record.options),
-      // `multiSelect` is present on the wire, so §4.2's "defaults to false" is
+      // `multiSelect` is present on the wire, so the default (false) is
       // a fallback rather than the norm.
       ...(typeof record.multiSelect === "boolean" ? { multiSelect: record.multiSelect } : {}),
       ...(typeof record.allowCustomAnswer === "boolean"

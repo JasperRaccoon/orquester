@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/import.ts
 //!
-//! Agent profile: importing skills and commands from a Git URL or an upload (spec §6). A scan fetches the source into its own directory
+//! Agent profile: importing skills and commands from a Git URL or an upload. A scan fetches the source into its own directory
 //! under `agent_profile_imports_dir(appdir)` (`<dir>/<import_id>/`), lists what it found, and keeps the tree until the owner's picks are
 //! taken, or until it expires ([`IMPORT_TTL_MS`], swept lazily on every call).
 //!
@@ -16,9 +16,9 @@
 //!
 //! ## `take` answers items converted for the agent
 //! Frontmatter is mapped to the agent's fields as a copy would be (`map_frontmatter`; dropped keys become notes). A skill item's `dir` lies
-//! INSIDE the import directory (its `SKILL.md` rewritten in place when the mapping changed it): the caller must not delete or move it, only
-//! copy from it, and then call `release()`, which removes the whole import. An import is single-use: once taken it cannot be taken again,
-//! and `release()` (idempotent) ends it. The sweep leaves a taken import alone for one more TTL, then removes it anyway.
+//! INSIDE the import directory (its `SKILL.md` always rewritten in place with the mapped frontmatter): the caller must not delete or move
+//! it, only copy from it, and then call `release()`, which removes the whole import. An import is single-use: once taken it cannot be taken
+//! again, and `release()` (idempotent) ends it. The sweep leaves a taken import alone for one more TTL, then removes it anyway.
 //!
 //! ## The `portable` target (Agent Profiles)
 //! A scan for an Agent Profile targets no agent: its candidates are what was found (commands stay commands, names keep their one folder
@@ -27,7 +27,7 @@
 use crate::agent_profile::convert::{
     CODEX_COMMAND_NOTE, command_name_for, command_skill_name, command_to_skill_document, dropped_keys_note, map_frontmatter, with_name,
 };
-use crate::agent_profile::preview_reads::{read_git_commit, read_preview_tree};
+use crate::agent_profile::preview_reads::read_preview_tree;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::{GitCloneFn, GitCloneOptions, default_git_clone};
@@ -44,6 +44,7 @@ use orq_api_5::api_pkg::agent_profile::{
     AgentProfileAgentId, ProfileDocumentKind, ProfileImportCandidate, ProfileImportDetailCandidate, ProfileImportDetailResponse,
     ProfileImportScanResponse, ProfileImportSource, ProfilePreviewTree,
 };
+use orq_root_5::build_info::read_git_commit;
 use rt::date::Date;
 use rt::fs::{MkdirOptions, RmOptions, Stats, WriteFileOptions, lstat, mkdir, mkdtemp, read_file_to_string, readdir, readdir_types, rm};
 use rt::fs::{write_file, write_file_with};
@@ -134,13 +135,6 @@ impl ImportTarget {
             Self::Portable => "portable",
         }
     }
-    /// The agent, unless the target is `portable`.
-    pub const fn agent(self) -> Option<AgentProfileAgentId> {
-        match self {
-            Self::Agent(agent) => Some(agent),
-            Self::Portable => None,
-        }
-    }
 }
 impl From<AgentProfileAgentId> for ImportTarget {
     fn from(agent: AgentProfileAgentId) -> Self {
@@ -153,7 +147,7 @@ impl fmt::Display for ImportTarget {
     }
 }
 
-/// The seam the service calls (spec §6), as an `Rc<dyn ProfileImports>`.
+/// The seam the service calls, as an `Rc<dyn ProfileImports>`.
 #[async_trait(?Send)]
 pub trait ProfileImports {
     /// Clones `url` and lists what it holds for `agent`.
@@ -310,7 +304,7 @@ impl ProfileImportStore {
             if !lstat_or_null(&tree).await.is_some_and(|st| st.is_directory()) {
                 return Err(profile_errors::import_failed(format!("Cloning {clone_url} produced no checkout.")).into());
             }
-            let commit = read_git_commit(&tree).await;
+            let commit = read_git_commit(&tree);
             rm(&join(&[&tree, ".git"]), RmOptions::RECURSIVE_FORCE).await?;
             self.assert_checkout_size(&tree).await?;
             let scan_root = sub_folder(&tree, source.sub_path.as_deref()).await?;
@@ -491,7 +485,7 @@ impl ProfileImportStore {
                     (ProfileDocumentKind::Skill, command_skill_name(&found.name))
                 }
                 (ProfileDocumentKind::Command, ImportTarget::Agent(agent)) => (found.kind, command_name_for(&found.name, agent)),
-                // For `portable`, kept as found: the profile stores commands as commands (spec §4.1).
+                // For `portable`, kept as found: the profile stores commands as commands.
                 _ => (found.kind, found.name.clone()),
             };
             candidates.insert(found.r#ref.clone(), StoredCandidate { kind, name, description: found.description.clone(), found });
@@ -552,23 +546,19 @@ impl ProfileImportStore {
         if found_skill {
             let file = join(&[&path, SKILL_FILE]);
             let document = read_document(&file).await?;
-            let mapped = map_frontmatter(&document.frontmatter, ProfileDocumentKind::Skill, agent);
-            write_file(&file, serialize_document(&with_name(mapped.frontmatter, &name), &document.body)?).await?;
-            return Ok(BuiltItem { item: PortableItem::Skill { name, dir: path }, notes: dropped_keys_note(&mapped.dropped, agent) });
+            let (frontmatter, notes) = converted_frontmatter(agent, candidate, &document.frontmatter);
+            write_file(&file, serialize_document(&frontmatter, &document.body)?).await?;
+            return Ok(BuiltItem { item: PortableItem::Skill { name, dir: path }, notes });
         }
         let document = read_document(&path).await?;
+        let (frontmatter, notes) = converted_frontmatter(agent, candidate, &document.frontmatter);
         if candidate.kind == ProfileDocumentKind::Skill {
-            let skill = command_to_skill_document(&candidate.found.name, &document.frontmatter);
             mkdir(&join(&[&record.root, "converted"]), PRIVATE_DIR).await?;
-            let dir = mkdtemp(&join(&[&record.root, "converted", &format!("{}-", skill.skill_name)])).await?;
-            write_file_with(&join(&[&dir, SKILL_FILE]), serialize_document(&skill.frontmatter, &document.body)?, item_file()).await?;
-            let mut notes = vec![CODEX_COMMAND_NOTE.to_owned()];
-            notes.extend(dropped_keys_note(&skill.dropped, agent));
-            return Ok(BuiltItem { item: PortableItem::Skill { name: skill.skill_name, dir }, notes });
+            let dir = mkdtemp(&join(&[&record.root, "converted", &format!("{name}-")])).await?;
+            write_file_with(&join(&[&dir, SKILL_FILE]), serialize_document(&frontmatter, &document.body)?, item_file()).await?;
+            return Ok(BuiltItem { item: PortableItem::Skill { name, dir }, notes });
         }
-        let mapped = map_frontmatter(&document.frontmatter, ProfileDocumentKind::Command, agent);
-        let item = PortableItem::Command { name, frontmatter: mapped.frontmatter, body: document.body };
-        Ok(BuiltItem { item, notes: dropped_keys_note(&mapped.dropped, agent) })
+        Ok(BuiltItem { item: PortableItem::Command { name, frontmatter, body: document.body }, notes })
     }
 
     /// Removes expired imports (a taken one gets one more TTL), and any directory under `dir` the store does not know (an import or a
@@ -662,6 +652,18 @@ fn serialize_document(frontmatter: &Frontmatter, body: &str) -> rt::Result<Strin
     serialize_markdown_document(frontmatter, body, FrontmatterYamlOptions::default())
 }
 
+/// The frontmatter `candidate`'s document gets for `agent`, and the owner-facing notes on what the mapping changed.
+fn converted_frontmatter(agent: AgentProfileAgentId, candidate: &StoredCandidate, frontmatter: &Frontmatter) -> (Frontmatter, Vec<String>) {
+    if candidate.found.kind == ProfileDocumentKind::Command && candidate.kind == ProfileDocumentKind::Skill {
+        let skill = command_to_skill_document(&candidate.found.name, frontmatter);
+        let notes = std::iter::once(CODEX_COMMAND_NOTE.to_owned()).chain(dropped_keys_note(&skill.dropped, agent)).collect();
+        return (skill.frontmatter, notes);
+    }
+    let mapped = map_frontmatter(frontmatter, candidate.kind, agent);
+    let frontmatter = if candidate.kind == ProfileDocumentKind::Skill { with_name(mapped.frontmatter, &candidate.name) } else { mapped.frontmatter };
+    (frontmatter, dropped_keys_note(&mapped.dropped, agent))
+}
+
 /// A candidate's tree as [`ProfileImportStore::take`] will hand it over: its main document (`SKILL.md`, or the command file) with the
 /// frontmatter mapped for `agent` exactly as `build_item` maps it (the `name` key, dropped keys, a Codex command made a skill), so the card
 /// shows what is written. Nothing is written here. Also answers the notes on dropped keys.
@@ -673,34 +675,19 @@ async fn as_imported(
 ) -> rt::Result<(ProfilePreviewTree, Vec<String>)> {
     let ImportTarget::Agent(agent) = agent else { return Ok((tree, Vec::new())) };
     let path = assert_inside(&record.root, &candidate.found.path).await?;
-    let (main, text, renamed, notes);
-    if candidate.found.kind == ProfileDocumentKind::Skill {
-        main = SKILL_FILE.to_owned();
-        let document = read_document(&join(&[&path, SKILL_FILE])).await?;
-        let mapped = map_frontmatter(&document.frontmatter, ProfileDocumentKind::Skill, agent);
-        text = serialize_document(&with_name(mapped.frontmatter, &candidate.name), &document.body)?;
-        renamed = None;
-        notes = dropped_keys_note(&mapped.dropped, agent);
-    } else {
-        main = tree.files.first().map_or_else(|| basename(&path), |file| file.path.clone());
-        let document = read_document(&path).await?;
-        if candidate.kind == ProfileDocumentKind::Skill {
-            let skill = command_to_skill_document(&candidate.found.name, &document.frontmatter);
-            text = serialize_document(&skill.frontmatter, &document.body)?;
-            renamed = Some(SKILL_FILE.to_owned());
-            notes = std::iter::once(CODEX_COMMAND_NOTE.to_owned()).chain(dropped_keys_note(&skill.dropped, agent)).collect();
-        } else {
-            let mapped = map_frontmatter(&document.frontmatter, ProfileDocumentKind::Command, agent);
-            text = serialize_document(&mapped.frontmatter, &document.body)?;
-            // Shown as the command it becomes (`git/pr` for Claude, `git-pr` for Grok), not the source path.
-            renamed = Some(format!("{}.md", candidate.name));
-            notes = dropped_keys_note(&mapped.dropped, agent);
-        }
-    }
+    let found_skill = candidate.found.kind == ProfileDocumentKind::Skill;
+    let main = match tree.files.first() {
+        _ if found_skill => SKILL_FILE.to_owned(),
+        Some(file) => file.path.clone(),
+        None => basename(&path),
+    };
+    // Shown as the command it becomes (`git/pr` for Claude, `git-pr` for Grok), not the source path.
+    let shown = if candidate.kind == ProfileDocumentKind::Skill { SKILL_FILE.to_owned() } else { format!("{}.md", candidate.name) };
+    let document = read_document(&if found_skill { join(&[&path, SKILL_FILE]) } else { path }).await?;
+    let (frontmatter, notes) = converted_frontmatter(agent, candidate, &document.frontmatter);
+    let text = serialize_document(&frontmatter, &document.body)?;
     for file in tree.files.iter_mut().filter(|file| file.path == main) {
-        if let Some(renamed) = &renamed {
-            file.path.clone_from(renamed);
-        }
+        file.path.clone_from(&shown);
         file.size = text.len() as i64;
         file.sha256 = rt::crypto::sha256_hex(&text);
         file.text = Some(text.clone());

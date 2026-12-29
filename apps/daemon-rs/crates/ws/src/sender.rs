@@ -76,12 +76,12 @@ impl Sender {
         self.dispatch_or_queue(data, false, Frame { opcode: 8, fin: true, rsv1: false, mask }, Some(done));
         Ok(())
     }
-    /// `ping(data, mask, cb)` (opcode 9) and `pong` (10).
-    pub fn control(self: &Rc<Self>, opcode: u8, data: Bytes, mask: bool, done: Option<SendCallback>) -> Result<()> {
+    /// `ping(data, mask)` (opcode 9) and `pong` (10).
+    pub fn control(self: &Rc<Self>, opcode: u8, data: Bytes, mask: bool) -> Result<()> {
         if data.len() > 125 {
             return Err(Error::range_error("The data size must not be greater than 125 bytes"));
         }
-        self.dispatch_or_queue(data, false, Frame { opcode, fin: true, rsv1: false, mask }, done);
+        self.dispatch_or_queue(data, false, Frame { opcode, fin: true, rsv1: false, mask }, None);
         Ok(())
     }
     /// `send(data, options, cb)`.

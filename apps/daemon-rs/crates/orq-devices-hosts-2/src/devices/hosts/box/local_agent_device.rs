@@ -2,19 +2,19 @@
 //! layer runs it here, with the host's 0600 `--config` pointing it at the box's agent-device daemon through the forwarded port.
 //!
 //! The device toolchain owns pinned installs (`toolchain/`): its `tool_bin` and `ensure_tool` are used when it has them. Until it can
-//! install, the same layout is installed here (devices spec §5: `<devicesToolsDir>/agent-device@<version>`, npm into a staging dir
+//! install, the same layout is installed here (`<devicesToolsDir>/agent-device@<version>`, npm into a staging dir
 //! with this daemon's Node, `.install-complete` sentinel, renamed into place; `npm ci --ignore-scripts` from the shipped lockfile), so
 //! the toolchain finds it later.
 use indexmap::IndexMap;
 use orq_config_3::config_pkg::devices_tools_dir;
 use orq_devices_1::devices::toolchain::npm_tools::{NPM_CI_ARGS, tool_lock};
 use orq_devices_2::devices::toolchain::{DEVICE_TOOL_VERSIONS, DeviceToolName, DeviceToolchain};
-use rt::abort::AbortSignal;
+use rt::abort::{AbortController, AbortSignal};
 use rt::fs::{self, MkdirOptions, RmOptions, sync};
 use rt::path::{DELIMITER, dirname, join};
 use rt::process::{ExecException, ExecFileOptions, exec_file, node_path};
-use rt::{Error, Promise, str16};
-use std::cell::RefCell;
+use rt::{Deferred, Error, Promise, str16};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -22,9 +22,18 @@ static VERSION: LazyLock<String> = LazyLock::new(|| DEVICE_TOOL_VERSIONS[&Device
 
 const INSTALL_TIMEOUT_MS: i64 = 10 * 60_000;
 
+/// An install its callers wait for together.
+#[derive(Default)]
+struct SharedInstall {
+    done: Deferred<rt::Result<String>>,
+    /// Aborted once no caller waits any more.
+    abort: AbortController,
+    waiting: Cell<usize>,
+}
+
 thread_local! {
     /// The installs running now, per appdir.
-    static INSTALLS: RefCell<IndexMap<String, Promise<rt::Result<String>>>> = RefCell::default();
+    static INSTALLS: RefCell<IndexMap<String, Rc<SharedInstall>>> = RefCell::default();
 }
 
 fn local_agent_device_dir(app_dir: &str) -> String {
@@ -56,24 +65,60 @@ pub struct EnsureLocalAgentDeviceInput {
     pub signal: AbortSignal,
 }
 
-/// Install the pinned CLI when missing (one install per appdir at a time, joined by later callers); answers its entry script.
+/// Install the pinned CLI when missing (one install per appdir at a time); answers its entry script. An abort ends only its own
+/// caller's wait; the install stops when its last caller is gone.
 pub fn ensure_local_agent_device(input: EnsureLocalAgentDeviceInput) -> Promise<rt::Result<String>> {
     if let Some(ready) = local_agent_device_entry(&input.app_dir, input.toolchain.as_deref()) {
         return Promise::resolved(Ok(ready));
     }
-    if let Some(running) = INSTALLS.with_borrow(|installs| installs.get(&input.app_dir).cloned()) {
-        return running;
+    let signal = input.signal.clone();
+    if let Some(reason) = signal.reason() {
+        return Promise::resolved(Err(reason));
     }
     let app_dir = input.app_dir.clone();
-    let run = rt::spawn(async move {
-        let entry = install(&input).await;
-        INSTALLS.with_borrow_mut(|installs| installs.shift_remove(&input.app_dir));
-        entry
+    let running = INSTALLS.with_borrow(|installs| installs.get(&app_dir).cloned());
+    let shared = running.unwrap_or_else(|| start_install(input));
+    shared.waiting.set(shared.waiting.get() + 1);
+    let answer = Deferred::new();
+    let (cancelled, install) = (answer.clone(), shared.clone());
+    let id = signal.on_abort(move |reason| {
+        cancelled.resolve(Err(reason.clone()));
+        install.waiting.set(install.waiting.get() - 1);
+        if install.waiting.get() == 0 {
+            forget(&app_dir, &install);
+            install.abort.abort_with(reason.clone());
+        }
     });
-    if !run.is_settled() {
-        INSTALLS.with_borrow_mut(|installs| installs.insert(app_dir, run.clone()));
-    }
-    run
+    let promise = answer.promise();
+    rt::spawn(async move {
+        answer.resolve(shared.done.promise().await);
+        signal.off(id);
+    })
+    .detach();
+    promise
+}
+
+fn start_install(input: EnsureLocalAgentDeviceInput) -> Rc<SharedInstall> {
+    let shared = Rc::new(SharedInstall::default());
+    INSTALLS.with_borrow_mut(|installs| installs.insert(input.app_dir.clone(), shared.clone()));
+    let input = EnsureLocalAgentDeviceInput { signal: shared.abort.signal(), ..input };
+    let run = shared.clone();
+    rt::spawn(async move {
+        let entry = install(&input).await;
+        forget(&input.app_dir, &run);
+        run.done.resolve(entry);
+    })
+    .detach();
+    shared
+}
+
+/// `install` takes no more callers (a later one may have taken its place already).
+fn forget(app_dir: &str, install: &Rc<SharedInstall>) {
+    INSTALLS.with_borrow_mut(|installs| {
+        if installs.get(app_dir).is_some_and(|running| Rc::ptr_eq(running, install)) {
+            installs.shift_remove(app_dir);
+        }
+    });
 }
 
 async fn install(input: &EnsureLocalAgentDeviceInput) -> rt::Result<String> {
@@ -84,6 +129,7 @@ async fn install(input: &EnsureLocalAgentDeviceInput) -> rt::Result<String> {
     {
         return Ok(entry);
     }
+    input.signal.throw_if_aborted()?;
     let dir = local_agent_device_dir(&input.app_dir);
     let parent = dirname(&dir);
     fs::mkdir(&parent, MkdirOptions::RECURSIVE.mode(0o700)).await?;

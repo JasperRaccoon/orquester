@@ -4,7 +4,7 @@ use crate::workflows::triggers::test_support::{FakeHost, MemoryState, advance, f
 use orq_api_5::api_pkg::{GitTriggerPayload, GitTriggerRelease, Workflow, WorkflowNode};
 use orq_providers_1::providers::types::{GitRemoteError, GitRemoteErrorKind, PullRequestState};
 use orq_root_3::workflows::git_remote::LsRemoteTag;
-use orq_workflows_testing_1::workflows::testing::manual_trigger_clock::ManualClock;
+use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use rt::Deferred;
 use rt::json;
 
@@ -184,7 +184,7 @@ struct Opts {
 }
 
 fn setup_with(workflows: Vec<Rc<Workflow>>, opts: Opts) -> Setup {
-    let clock = opts.clock.unwrap_or_else(|| ManualClock::new("2026-09-28T10:00:00.000Z"));
+    let clock = opts.clock.unwrap_or_else(|| ManualClock::starting_at("2026-09-28T10:00:00.000Z"));
     let host = fake_host(workflows);
     let state = opts.state.unwrap_or_else(|| Rc::new(memory_state()));
     let remote = opts.remote.unwrap_or_else(FakeRemote::new);
@@ -255,7 +255,6 @@ async fn push_baselines_then_fires_once() {
     s.run(60 * S).await;
     assert_eq!(s.fired(), 1, "an unchanged head fires nothing");
     let expected = GitTriggerState {
-        repo: Some(RepoInfo { url: URL.into(), name: "acme/app".into(), ..Default::default() }),
         baselined: true,
         last_poll_at: Some("2026-09-28T10:02:05.000Z".into()),
         last_error: None,
@@ -287,7 +286,31 @@ async fn push_branch_globs() {
     s.remote.heads.borrow_mut().shift_remove("release/2.0");
     s.run(60 * S).await;
     assert_eq!(s.fired(), 2, "a deletion fires nothing");
-    assert_eq!(s.cursor().seen.keys().collect::<Vec<_>>(), ["refs/heads/release/1.0"]);
+    let seen = [("@moves".to_owned(), "2".to_owned()), ("refs/heads/release/1.0".to_owned(), sha("2"))];
+    assert_eq!(s.cursor().seen, IndexMap::from(seen));
+    s.poller.stop();
+}
+
+/// push: a move made before fires again, also after a changed filter
+#[rt::test]
+async fn a_push_made_before_fires_again() {
+    let s = setup(wf(push(&["main"])));
+    let fired = || s.payloads().into_iter().map(|p| (p.previous_sha.unwrap(), p.sha)).collect::<Vec<_>>();
+    s.poller.start().await;
+    s.run(5 * S).await;
+    for head in ["b", "a", "b", "a"] {
+        s.remote.push("main", head);
+        s.run(60 * S).await;
+    }
+    let mut moves = [("a", "b"), ("b", "a"), ("a", "b"), ("b", "a")].map(|(from, to)| (sha(from), sha(to))).to_vec();
+    assert_eq!(fired(), moves);
+
+    s.host.put(wf(push(&["main", "dev"])).remove(0));
+    s.run(10 * S).await;
+    s.remote.push("main", "b");
+    s.run(60 * S).await;
+    moves.push((sha("a"), sha("b")));
+    assert_eq!(fired(), moves);
     s.poller.stop();
 }
 
@@ -709,7 +732,7 @@ async fn stop_mid_poll_commits_nothing() {
     s.remote.push("main", "b");
     let gate = Deferred::new();
     s.remote.gate.replace(Some(gate.promise()));
-    s.clock.advance(60 * S);
+    s.clock.advance_sync(60 * S);
     s.poller.stop();
     gate.resolve(());
     s.poller.idle().await;

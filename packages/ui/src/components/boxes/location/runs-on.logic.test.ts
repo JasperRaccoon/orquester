@@ -163,22 +163,21 @@ test("the lifetime is clamped to the provider maximum and offered in steps", () 
 test("the summary states the price, the monthly cost and what the box does", () => {
   const linux = run({ type: "kind", availability: kind() }, { type: "offers-loaded", offers: offers() });
   assert.deepEqual(runsOnSummary(linux), {
-    tone: "info",
-    text: "≈ $0.0119/h, ~$8.69 a month. The box runs until you delete this project. Setup clones the repo and installs its toolchain."
+    price: "≈ $0.0119/h, ~$8.69 a month.",
+    rest: "The box runs until you delete this project. Setup clones the repo and installs its toolchain."
   });
   const mac = run({ type: "kind", availability: MACOS }, { type: "offers-loaded", offers: MAC_OFFERS });
   assert.deepEqual(runsOnSummary(mac), {
-    tone: "warn",
-    text:
-      "$4.80/h, about $115 a day. macOS boxes are destroyed automatically after at most 5 days (≈ $576 if left running). The project row shows a countdown."
+    price: "$4.80/h, about $115 a day.",
+    rest: "macOS boxes are destroyed automatically after at most 5 days (≈ $576 if left running). The project row shows a countdown."
   });
   const shorter = runsOnReducer(mac, { type: "lifetime", minutes: 1440 });
-  assert.match(runsOnSummary(shorter)!.text, /after at most 1 day \(≈ \$115 if left running\)/);
+  assert.match(runsOnSummary(shorter)!.rest, /after at most 1 day \(≈ \$115 if left running\)/);
   const unpriced = run(
     { type: "kind", availability: kind() },
     { type: "offers-loaded", offers: offers({ sizes: [{ ...offers().sizes[1], hourlyUsd: null }] }) }
   );
-  assert.match(runsOnSummary(unpriced)!.text, /^The price for this size is unknown\./);
+  assert.equal(runsOnSummary(unpriced)!.price, "The price for this size is unknown.");
 });
 
 test("a kind that goes away sends the choice back to this host; a removed provider to the next", () => {

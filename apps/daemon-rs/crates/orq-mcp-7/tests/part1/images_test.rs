@@ -1,22 +1,20 @@
 //! Port of apps/daemon/src/mcp/tools/images.test.ts
 //!
-//! `generate_image` (GPT Image design 2026-11-10 §6) through the catalog executor and the real chat-images module: references resolved in the
+//! `generate_image` through the catalog executor and the real chat-images module: references resolved in the
 //! calling chat and sent as bytes, the made image stored in that chat and answered as the image itself plus its image row's reference; a
 //! refused reference sends nothing upstream.
 use crate::assert_matches_re;
 use crate::support::*;
 use mcp_sdk::types::{CallToolResult, ContentBlock};
 use orq_api_5::api_pkg::ChatImageMimeType;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    RuntimeMode, bound_session_tool_data, image_tool_reference_of_activity_payload, session_tool_marked_data,
-};
+use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_contracts_1::mcp::daemon_api_contract::{
     ChatImageRoots, GptImageToolImage, GptImageToolInput, GptImageToolResult, UploadAttachmentResponse,
 };
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::contract::ThreadCaller;
 use rt::stream::Bytes;
-use rt::{json, str16};
+use rt::str16;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -40,19 +38,6 @@ fn caller() -> ThreadCaller {
         runtime_mode: RuntimeMode::ApprovalRequired,
         ..chat_of("")
     }
-}
-
-/// The attachments an image row a chat shows for a completed call names: its result as a Claude row, marked and slimmed as ingestion does.
-fn image_row_attachments(tool: &str, result: &CallToolResult) -> Option<Vec<String>> {
-    let row = json!({
-        "toolName": format!("mcp__orquester__{tool}"),
-        "result": { "type": "tool_result", "content": [{ "type": "text", "text": json::stringify(&body(result)) }] },
-    });
-    let registered = [tool.to_owned()].into();
-    let data = session_tool_marked_data(&row, &registered);
-    let payload = json!({ "itemType": "mcp_tool_call", "status": "completed", "data": *bound_session_tool_data(&data) });
-    let reference = image_tool_reference_of_activity_payload(&payload)?;
-    Some(reference.images.into_iter().map(|image| image.attachment_id).collect())
 }
 
 struct Setup {
@@ -139,6 +124,14 @@ async fn edits_the_chats_image() {
     assert_eq!(answer["account"], "Work Plus");
 }
 
+/// a long prompt's caption is cut between characters, never inside one
+#[rt::test]
+async fn a_long_caption_is_cut_between_characters() {
+    let s = Setup::new(made());
+    let answer = ok(&s.call(json!({ "prompt": "😀".repeat(200) })).await);
+    assert_eq!(answer["imageRef"]["images"][0]["caption"], format!("{}…", "😀".repeat(149)));
+}
+
 /// a reference image in another project needs no approval card, in a workflow's chat too
 #[rt::test]
 async fn a_reference_in_another_project_needs_no_card() {
@@ -165,7 +158,8 @@ async fn long_texts_still_make_an_image_row() {
     let s = Setup::new(made);
     let result = s.call(json!({ "prompt": "リキッドグラス風のアイコン".repeat(100) })).await;
     ok(&result);
-    assert_eq!(image_row_attachments("generate_image", &result), Some(vec![format!("{THREAD}-att-1")]));
+    let row = image_row_ref("generate_image", &result).expect("an image row");
+    assert_eq!(row.images.iter().map(|image| image.attachment_id.as_str()).collect::<Vec<_>>(), [format!("{THREAD}-att-1")]);
 }
 
 /// an image saved in the project that the chat could not store says where it is, so a retry does not make another

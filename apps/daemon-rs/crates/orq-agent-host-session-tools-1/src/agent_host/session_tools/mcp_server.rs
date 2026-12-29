@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/session-tools/mcp-server.ts
 //!
-//! The `orquester` MCP server a thread's provider talks to (design 2026-10-14 §1.1; unified MCP design 2026-10-15 §9.4). Its
-//! `tools/list` is the THREAD's current list (the manifest's names over the static catalog, `definitions.rs`), read on every
-//! request, so a list that changes reaches the provider as soon as it re-lists: [`SessionToolsMcpServer::tools_changed`] sends
-//! `notifications/tools/list_changed` (Claude's in-process server; the loopback endpoint builds one server per request and
-//! pushes nothing).
+//! The `orquester` MCP server a thread's provider talks to. Its `tools/list` is the THREAD's
+//! current list (the manifest's names over the static catalog, `definitions.rs`), read on
+//! every request, so a list that changes reaches the provider as soon as it re-lists:
+//! [`SessionToolsMcpServer::tools_changed`] sends `notifications/tools/list_changed` (Claude's
+//! in-process server; the loopback endpoint builds one server per request and pushes nothing).
 //!
 //! The host advertises and forwards; it never runs a handler. Arguments are forwarded RAW and validated by the daemon,
 //! strictly, so every provider meets the same refusal text.
@@ -107,7 +107,7 @@ fn wire(server: &McpServer, source: Rc<dyn SessionToolsListSource>, invoke: Invo
         async move {
             let params = request.params;
             if !source.accepts(&params.name) {
-                return Err(McpError::new(ErrorCode::InvalidParams, format!("Tool {} not found", str16::slice(&params.name, 0, 100))).into());
+                return Err(McpError::new(ErrorCode::InvalidParams, format!("Tool {} not found", str16::head(&params.name, 100))).into());
             }
             let call_id = call_id_from_meta(params._meta.as_ref());
             invoke(SessionToolInvocation {

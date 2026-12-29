@@ -1,5 +1,5 @@
 //! Who is asking: RFC 8292.
-use crate::{ContentEncoding, warn};
+use crate::warn;
 use rt::crypto::{self, DsaEncoding, EcdhP256};
 use rt::http::HttpHeaders;
 use rt::url::Url;
@@ -85,9 +85,9 @@ fn check(subject: &str, public_key: &str, private_key: &str) -> Result<()> {
 
 const DAY: i64 = 24 * 60 * 60;
 
-/// `getVapidHeaders(audience, subject, publicKey, privateKey, contentEncoding, expiration)`: `Authorization`, and
-/// `Crypto-Key` for `aesgcm`. `expiration` is in seconds since 1970; `None` or 0 is twelve hours from now.
-pub fn get_vapid_headers(audience: &str, subject: &str, public_key: &str, private_key: &str, encoding: ContentEncoding, expiration: Option<i64>) -> Result<HttpHeaders> {
+/// `getVapidHeaders(audience, subject, publicKey, privateKey, "aes128gcm", expiration)`: `Authorization`.
+/// `expiration` is in seconds since 1970; `None` or 0 is twelve hours from now.
+pub fn get_vapid_headers(audience: &str, subject: &str, public_key: &str, private_key: &str, expiration: Option<i64>) -> Result<HttpHeaders> {
     if audience.is_empty() {
         return Err(Error::new("No audience could be generated for VAPID."));
     }
@@ -107,14 +107,7 @@ pub fn get_vapid_headers(audience: &str, subject: &str, public_key: &str, privat
     let token = format!("{claims}.{}", base64::encode_url(sign(claims.as_bytes(), base64::decode(private_key))?));
 
     let mut headers = HttpHeaders::new();
-    match encoding {
-        ContentEncoding::Aes128Gcm => {
-            headers.set("Authorization", format!("vapid t={token}, k={public_key}"));
-        }
-        ContentEncoding::AesGcm => {
-            headers.set("Authorization", format!("WebPush {token}")).set("Crypto-Key", format!("p256ecdsa={public_key}"));
-        }
-    }
+    headers.set("Authorization", format!("vapid t={token}, k={public_key}"));
     Ok(headers)
 }
 

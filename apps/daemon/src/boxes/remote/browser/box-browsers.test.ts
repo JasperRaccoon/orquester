@@ -279,9 +279,8 @@ test("a box that (re)connects has the Chromiums this daemon does not own stopped
   r.connection.exec({ command: "sleep", detach: { procId: "agent-claude-1" } });
   r.connection.dropLink();
   r.connection.restoreLink(); // the hub announces the link back
-  await r.vm.sweepConnected(); // queued behind the reconnect's sweep
-  assert.equal(r.connection.proc(`${BOX_BROWSER_PROC_PREFIX}${HASH}-a`), undefined);
-  assert.equal(r.connection.proc(`${BOX_BROWSER_PROC_PREFIX}0123456789abcdef-b`), undefined);
+  const leftovers = [`${BOX_BROWSER_PROC_PREFIX}${HASH}-a`, `${BOX_BROWSER_PROC_PREFIX}0123456789abcdef-b`];
+  while (leftovers.some((procId) => r.connection.proc(procId))) await r.connection.nextCall("proc.release");
   assert.ok(r.connection.proc("agent-claude-1"), "other detached processes are left alone");
   assert.deepEqual(r.warnings, []);
 });
@@ -379,10 +378,25 @@ test("closing the last tab while Chromium starts ends that Chromium before the c
   const sink = { onFrame: () => undefined, onState: () => undefined, onPicked: () => undefined, onEnd: () => undefined };
   const subscribed = r.manager.subscribe(tab.id, sink);
   const spec = await started;
+  // Nothing asked that Chromium to exit: a wait for its exit, which only a deadline would end, never ends here.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   await r.manager.close(tab.id);
   assert.equal(r.connection.proc(spec.detach!.procId), undefined, "killed and released");
   (await subscribed)();
   assert.deepEqual(r.vm.list(), []);
+});
+
+test("a shutdown waits for the end of a Chromium that is still starting", async (t) => {
+  const r = await rig(t, {
+    behavior: (control) => ({ onSignal: () => setImmediate(() => control.exit(null, "SIGKILL")) })
+  });
+  const tab = await r.manager.create(PROJECT);
+  const started = r.connection.nextExec((spec) => spec.detach?.procId.startsWith(BOX_BROWSER_PROC_PREFIX) ?? false);
+  const state = firstState(r.manager, tab.id);
+  const spec = await started;
+  await r.vm.stop();
+  assert.equal(r.connection.proc(spec.detach!.procId), undefined, "killed and released while the link is still up");
+  await state;
 });
 
 test("the CDP socket to a box closes on a message over the cap", async () => {

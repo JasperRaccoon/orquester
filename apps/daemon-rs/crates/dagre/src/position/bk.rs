@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 type Conflicts = HashMap<Name, HashSet<Name>>;
 type Positions = HashMap<Name, f64>;
 
-pub fn position_x(graph: &Graph, core_path: Option<&[String]>) -> Result<Positions> {
+pub fn position_x(graph: &Graph) -> Result<Positions> {
     let layering = build_layer_matrix(graph);
     let mut conflicts = find_type1_conflicts(graph, &layering);
     // `Object.assign`: a node with both kinds keeps the second only.
@@ -30,7 +30,7 @@ pub fn position_x(graph: &Graph, core_path: Option<&[String]>) -> Result<Positio
                 let found = if up { graph.predecessors(v) } else { graph.successors(v) };
                 found.unwrap_or_default()
             };
-            let root = vertical_alignment(graph, &adjusted, &conflicts, neighbors, core_path);
+            let root = vertical_alignment(&adjusted, &conflicts, neighbors);
             let mut xs = horizontal_compaction(graph, &adjusted, &root, !left);
             if !left {
                 xs.values_mut().for_each(|x| *x = -*x);
@@ -121,7 +121,7 @@ fn has_conflict(conflicts: &Conflicts, v: &Name, w: &Name) -> bool {
 }
 
 /// Aligns each node with a median neighbour where nothing is in the way. Returns the topmost node of each node's block.
-fn vertical_alignment(graph: &Graph, layering: &[Layer], conflicts: &Conflicts, neighbors: impl Fn(&str) -> Vec<Name>, core_path: Option<&[String]>) -> HashMap<Name, Name> {
+fn vertical_alignment(layering: &[Layer], conflicts: &Conflicts, neighbors: impl Fn(&str) -> Vec<Name>) -> HashMap<Name, Name> {
     let mut root: HashMap<Name, Name> = HashMap::new();
     let mut align: HashMap<Name, Name> = HashMap::new();
     let mut position: HashMap<Name, f64> = HashMap::new();
@@ -134,22 +134,10 @@ fn vertical_alignment(graph: &Graph, layering: &[Layer], conflicts: &Conflicts, 
             }
         }
     }
-    let on_core_path = |v: &str| core_path.is_some_and(|path| path.iter().any(|p| **p == *v));
     for layer in layering {
         let mut previous = -1.0;
-        let mut already_aligned = -1.0;
-        let mut nodes: Vec<&Name> = layer.iter().flatten().collect();
-        let core = nodes.iter().position(|v| on_core_path(v) || is_in_core_path(v, graph, core_path));
-        // Holes count: the JS shifts when the index in the layer is not 0.
-        let mut has_shifted = core.is_some() && layer.first().and_then(Option::as_ref) != core.map(|i| nodes[i]);
-        if let Some(core) = core {
-            nodes[..=core].rotate_right(1);
-        }
-        for v in nodes {
+        for v in layer.iter().flatten() {
             let mut ws = neighbors(v);
-            if on_core_path(v) && !ws.is_empty() {
-                ws.retain(|w| is_in_core_path(w, graph, core_path));
-            }
             let at = |v: &Name| position.get(v).copied().unwrap_or(0.0);
             sort_by(&mut ws, |a, b| at(a) - at(b));
             if ws.is_empty() {
@@ -158,17 +146,11 @@ fn vertical_alignment(graph: &Graph, layering: &[Layer], conflicts: &Conflicts, 
             for i in (ws.len() - 1) / 2..=ws.len() / 2 {
                 let w = &ws[i];
                 let (Some(position), Some(root_w)) = (position.get(w).copied(), root.get(w).cloned()) else { continue };
-                if align.get(v) == Some(v) && previous < position && position != already_aligned && !has_conflict(conflicts, v, w) {
+                if align.get(v) == Some(v) && previous < position && !has_conflict(conflicts, v, w) {
                     align.insert(w.clone(), v.clone());
                     align.insert(v.clone(), root_w.clone());
                     root.insert(v.clone(), root_w);
                     previous = position;
-                    if has_shifted {
-                        // The core node came first: the others start over, but not onto the same neighbour.
-                        previous = -1.0;
-                        already_aligned = position;
-                        has_shifted = false;
-                    }
                 }
             }
         }
@@ -300,22 +282,4 @@ fn balance(xss: &[Positions], align: Option<&str>) -> Positions {
         (xs.get(1).copied().unwrap_or(0.0) + xs.get(2).copied().unwrap_or(0.0)) / 2.0
     };
     first.keys().map(|v| (v.clone(), x(v))).collect()
-}
-
-/// A dummy of an edge between two neighbours on the core path.
-fn is_in_core_path(v: &str, graph: &Graph, core_path: Option<&[String]>) -> bool {
-    let Some(path) = core_path else { return false };
-    let label = node(graph, v);
-    let label = label.get();
-    let Some(edge) = &label.edge_obj else { return false };
-    if label.edge_label.as_ref().is_some_and(|edge| edge.get().reversed) {
-        return false;
-    }
-    let find = |v: &str| path.iter().position(|p| **p == *v).map_or(-1, |i| i as i64);
-    let (source, target, length) = (find(&edge.v), find(&edge.w), path.len() as i64);
-    if length == 0 {
-        return false;
-    }
-    // As the JS reads: (both on it, and source after target) or source before target.
-    (source != -1 && target != -1 && source == (target + 1) % length) || source == (target - 1) % length
 }

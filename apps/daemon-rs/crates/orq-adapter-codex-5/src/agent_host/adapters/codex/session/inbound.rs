@@ -104,7 +104,7 @@ impl CodexSession {
         Ok(())
     }
 
-    /// Codex's own image (design 2026-11-10 §9.4): store the picture as a thread attachment behind the frame hold (every later frame waits, so the row
+    /// Codex's own image: store the picture as a thread attachment behind the frame hold (every later frame waits, so the row
     /// keeps its place ahead of the reply and the turn's end), then write the completion with the reference (`data.imageRef`), or `failed` with the
     /// reason. The bytes never reach the event.
     fn receive_generated_image(self: &Rc<Self>, method: &str, params: Rc<Value>, image: GeneratedImage) -> Result<()> {
@@ -149,7 +149,7 @@ impl CodexSession {
 
     /// The app a notification's completed call names, when it is one to capture: this thread's own (a collab child's calls are rows of the child's), the
     /// call succeeded, and its tool names a `ui://` resource, on `appContext.resourceUri` or the deprecated `mcpAppResourceUri`. A session-tools server's
-    /// call (Orquester's own `orquester`, design 2026-10-14 §1) is never one: its pages are `visual` rows, not apps.
+    /// call (Orquester's own `orquester`) is never one: its pages are `visual` rows, not apps.
     fn app_call_of(&self, method: &str, params: &Value) -> Option<AppCall> {
         if method != "item/completed" || !self.frames.can_capture() || self.options.context.store_attachment.is_none() {
             return None;
@@ -188,12 +188,12 @@ impl CodexSession {
     }
 
     fn handle_notification(self: &Rc<Self>, method: &str, params: &Value, patch: Option<DraftPatch>) -> Result<()> {
-        // Any observable progress refreshes the liveness window (§3.1).
+        // Any observable progress refreshes the liveness window. A frame that ends the wait on a card resumes the paused watchdog below, from now and
+        // not from when the card opened.
         self.note_activity();
 
         // The SESSION's own stateful branches below must be gated on the thread too, not just the normaliser's: a collab child's `turn/started` would
-        // otherwise overwrite the active turn and flip the session to `running` even though the child's events never reach the parent's timeline (R3
-        // finding 2: this is the half that hides behind the normaliser fix).
+        // otherwise overwrite the active turn and flip the session to `running` even though the child's events never reach the parent's timeline.
         let about = notification_thread_id(method, params);
         // A collab child's: never while this thread's own id is unknown.
         let child = about.filter(|about| self.provider_thread_id.borrow().as_deref().is_some_and(|own| own != *about));
@@ -240,27 +240,34 @@ impl CodexSession {
 
         match (method, child) {
             ("turn/started", None) => {
-                self.active_turn_id.replace(Some(required_str(params, &["turn", "id"])?.to_owned()));
+                let turn_id = required_str(params, &["turn", "id"])?;
+                self.active_turn_id.replace(Some(turn_id.to_owned()));
+                // An error belongs to the turn it came in: a later crash is not its doing.
+                self.last_error.take();
                 self.set_status(ProviderSessionStatus::Running);
                 self.arm_liveness_watchdog();
                 // The resume's goal snapshot goes out before any turn (the server sends it ahead of its own idle continuation), so a snapshot that has
-                // not come by now is not coming (goals §6.2.2).
+                // not come by now is not coming.
                 self.goals.cancel_resume_snapshot();
+                if self.pending_compaction.take().is_some_and(|compaction| compaction.get()) {
+                    self.stop_started_compaction(turn_id);
+                }
             }
             ("turn/completed", None) => {
                 let ended = required_str(params, &["turn", "id"])?;
                 let ends_active = self.active_turn_id.borrow().as_deref() == Some(ended);
                 if ends_active {
                     self.active_turn_id.take();
+                    self.last_error.take();
                     self.set_status(ProviderSessionStatus::Ready);
                     self.disarm_liveness_watchdog();
                     // A settled turn's per-item bookkeeping is dead weight: the asked ids are otherwise pruned only when an item completes `declined`, so
-                    // every APPROVED command left a permanent entry (Q1 finding 19). This thread's own only: a collab child's card can outlive this turn.
+                    // every APPROVED command left a permanent entry. This thread's own only: a collab child's card can outlive this turn.
                     self.asked_item_ids.take();
                     self.file_changes_by_item.take();
                 }
                 // The wait on this turn's own cards ended with it. After the turn's end is written, so the host's own dismissal of a stranded question on
-                // it (§6.2) is that question's one row (the host writes no second) and an approval gets its "Request cancelled".
+                // it is that question's one row (the host writes no second) and an approval gets its "Request cancelled".
                 self.withdraw_requests("the turn ended", |card| card.child_thread_id.is_none() && card.provider_turn_id.as_deref() == Some(ended));
             }
             // A closed thread takes no answer: every card of its own still parked.
@@ -276,7 +283,7 @@ impl CodexSession {
             }
             ("mcpServer/startupStatus/updated", _) => {
                 // Pure noise on the timeline (190 across the captures), but it is the one live signal that MCP is configured, which gates the before-turn
-                // reload (R3 finding 10). The thread's own `orquester` server is not the user's config and needs no reload (a reload keeps it, verified on
+                // reload. The thread's own `orquester` server is not the user's config and needs no reload (a reload keeps it, verified on
                 // 0.159.0, but it would cost every turn a round trip for nothing).
                 let ours = self.options.session_tools.is_some() && {
                     let name = self.session_tools_server_name.borrow();
@@ -292,15 +299,15 @@ impl CodexSession {
             _ => {}
         }
 
-        // A resume snapshot read after the thread opened may have asked for a carry (goals §6.2.2); a goal that stopped being active hands a running turn
-        // back to the watchdog; and a `/goal` waiting for this home's goal to settle may go now (fix round 1).
+        // A resume snapshot read after the thread opened may have asked for a carry; a goal that stopped being active hands a running turn
+        // back to the watchdog; and a `/goal` waiting for this home's goal to settle may go now.
         self.maybe_carry_goal();
         self.refresh_liveness_watchdog();
         self.release_goal_waiters(false);
         Ok(())
     }
 
-    /// A policy/hook deny with no user approval behind it (§4.2 `tool.denied`).
+    /// A policy/hook deny with no user approval behind it (`tool.denied`).
     ///
     /// Codex has no dedicated signal for one: a command or patch the CLI refuses on its own completes as an ordinary item with `status: "declined"`,
     /// exactly like one the user declined. The only thing that tells them apart is whether we ever opened a request for that item id, so the timeline can
@@ -331,7 +338,7 @@ impl CodexSession {
         })
     }
 
-    /// Remember a `fileChange` item's declared changes so the approval that follows can be joined to them by `itemId` (E2E E7).
+    /// Remember a `fileChange` item's declared changes so the approval that follows can be joined to them by `itemId`.
     ///
     /// Bounded by construction: an entry is dropped the moment its approval is answered or its item completes (an approval always comes before the end it
     /// decides, fixture `04-…`) and the whole map goes when its turn ends: this thread's own settling turn for its items; for a collab child's, which sit

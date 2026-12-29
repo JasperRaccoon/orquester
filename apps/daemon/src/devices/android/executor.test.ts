@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat, watch } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
 
 import { LOCAL_EXECUTOR } from "./executor.ts";
 import { processMatches, waitForExit } from "./procs.ts";
@@ -52,4 +53,11 @@ test("local executor: a detached process leads its own group and logs to its fil
   assert.equal(await waitForExit(pid, 5_000, 50, LOCAL_EXECUTOR), true);
   assert.match(await readFile(log, "utf8"), /started/);
   assert.equal(await LOCAL_EXECUTOR.isPortFree(await LOCAL_EXECUTOR.pickFreePort()), true);
+});
+
+test("local executor: a detached program that cannot start rejects, with no error left unhandled", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-exec-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await assert.rejects(LOCAL_EXECUTOR.spawnDetached(join(dir, "missing"), [], { env: {}, cwd: dir, logPath: join(dir, "out.log") }), /did not start/);
+  await turn(); // the child's `error` event has fired: unhandled, it fails this test
 });

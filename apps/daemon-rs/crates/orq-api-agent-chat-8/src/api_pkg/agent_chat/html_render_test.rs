@@ -1,10 +1,11 @@
-//! Port of packages/api/src/agent-chat/html-render.test.ts (spec 2026-10-14 §2): the reference, sizing, the per-provider
+//! Port of packages/api/src/agent-chat/html-render.test.ts: the reference, sizing, the per-provider
 //! tool-row reader, the bridge parsers, theme tokens and the bootstrap. Here rather than beside `html_render.rs` because the
 //! row reader is also checked on slimmed rows. Sizing and bootstrap cases derived from T3 Code (MIT):
 //! `packages/shared/src/htmlRender.test.ts`.
 use super::*;
 use orq_api_1::api_pkg::agent_chat::session_tools::{bound_session_tool_data, session_tool_marked_data};
 use orq_api_agent_chat_6::api_pkg::agent_chat::html_render::*;
+use rt::json::with;
 use serde_json::json;
 
 const ID: &str = "thread-1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
@@ -14,12 +15,6 @@ fn reference() -> Value {
 }
 fn result_json() -> String {
     rt::json::stringify(&json!({ "htmlRender": reference(), "message": "Shown to the reader above your reply." }))
-}
-/// `{ ...value, ...changes }`.
-fn with(value: &Value, changes: Value) -> Value {
-    let mut out = value.clone();
-    rt::json::spread(out.as_object_mut().unwrap(), &changes);
-    out
 }
 /// The reader over the reference with `changes`.
 fn read(changes: Value) -> Option<HtmlRenderReference> {
@@ -48,15 +43,6 @@ fn measured_heights_are_sorted_clamped_and_all_or_nothing() {
     assert_eq!(heights(json!([[728, 300], [320, 9000]])), Some(vec![(320, 2000), (728, 300)]));
     assert_eq!(heights(json!([[728, 300], ["x", 1]])), None);
     assert_eq!(heights(json!([])), None);
-}
-
-/// references compare by page and sizes
-#[test]
-fn references_compare_by_page_and_sizes() {
-    let a = read(json!({ "heights": [[320, 500]] })).unwrap();
-    assert!(html_render_references_equal(&a, &HtmlRenderReference { heights: Some(vec![(320, 500)]), ..a.clone() }));
-    assert!(!html_render_references_equal(&a, &HtmlRenderReference { heights: Some(vec![(320, 501)]), ..a.clone() }));
-    assert!(!html_render_references_equal(&a, &HtmlRenderReference { title: "Other".to_owned(), ..a.clone() }));
 }
 
 fn sized(height: i64, heights: Option<Vec<(i64, i64)>>) -> HtmlRenderReference {
@@ -169,7 +155,7 @@ fn provider_rows() -> Vec<(&'static str, Value)> {
         ),
         // Grok calls an MCP tool through its `use_tool` meta-tool; the end carries no ACP content, only `OkayOutput`: the
         // result's text blocks and its structuredContent as JSON, one per line (fixture
-        // `apps/daemon/test/fixtures/grok/32-mcp-use-tool-call.ndjson`). A session tool's `jsonResult` is a JSON text block
+        // `apps/daemon/test/fixtures/grok/32-mcp-use-tool-call.ndjson`). A session tool's JSON answer is a JSON text block
         // and the same structuredContent.
         (
             "grok",
@@ -283,7 +269,7 @@ fn theme_variables_are_sanitised() {
 /// the stock theme gives every token, colours as hex
 #[test]
 fn the_stock_theme_gives_every_token() {
-    // Public theme-token names from agent visuals §2.3, independent of the exporter's list.
+    // Public theme-token names, independent of the exporter's list.
     let required_tokens = "--background --foreground --muted --muted-foreground --card --card-foreground --popover \
         --popover-foreground --secondary --secondary-foreground --border --input --ring --primary \
         --primary-foreground --accent --accent-foreground --accent-surface --accent-surface-foreground \

@@ -1,5 +1,5 @@
 /**
- * Temporary boxes for agent chats (Ephemeral AI VMs spec §13) — the seam to the box service and
+ * Temporary boxes for agent chats — the seam to the box service and
  * the shapes of the streaming `DaemonApi` box operations.
  *
  * {@link TemporaryBoxes} is implemented by the box service (`boxes/service`) and handed to
@@ -51,7 +51,7 @@ export interface TemporaryBoxes {
 }
 
 /**
- * Agent SSH (spec 2026-11-22 §4.3, `boxes/agent-ssh/`): a chat's `orq-<name>` alias of a box and
+ * Agent SSH (`boxes/agent-ssh/`): a chat's `orq-<name>` alias of a box and
  * the exact command that opens a shell with it where the chat runs. Null while it has none (not
  * ready yet, no SSH server on the box, revoked).
  */

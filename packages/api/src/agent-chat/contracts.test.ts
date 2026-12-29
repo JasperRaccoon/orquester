@@ -1,9 +1,9 @@
 /** Public route encoding, output-window validation and provider task classification. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentChatCommandPath, agentChatRoutes, classifyTaskAgentKind, isThreadItemOutputWindow } from "./index.ts";
+import { agentChatCommandPath, agentChatRoutes, classifyTaskAgentKind, isThreadItemOutputWindow, scheduledPromptView } from "./index.ts";
 
-test("route builders produce the §6 paths and encode their segments", () => {
+test("route builders produce the paths and encode their segments", () => {
   assert.equal(agentChatRoutes.turn("s1"), "/api/sessions/s1/turn");
   assert.equal(agentChatRoutes.account("a/b"), "/api/sessions/a%2Fb/account");
   assert.equal(agentChatRoutes.profile("a/b"), "/api/sessions/a%2Fb/profile");
@@ -65,4 +65,9 @@ test("classifyTaskAgentKind is a denylist, and nesting flips it", () => {
   assert.equal(classifyTaskAgentKind({ taskType: "subagent", agentId: "a1" }), "agent");
   assert.equal(classifyTaskAgentKind({ agentId: "a1" }), "background");
   assert.equal(classifyTaskAgentKind({}), "agent");
+});
+
+test("a scheduled prompt's preview is cut before an emoji, never through it", () => {
+  const view = scheduledPromptView({ id: "p", createdAt: "c", sendAt: "s", input: `${"x".repeat(279)}🙂 more text`, state: "scheduled", attempts: 0 });
+  assert.equal(view.preview, "x".repeat(279));
 });

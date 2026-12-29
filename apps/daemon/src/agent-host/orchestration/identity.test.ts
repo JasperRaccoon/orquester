@@ -1,5 +1,5 @@
 /**
- * Switching a thread's managed account (spec §3.4 "account changed").
+ * Switching a thread's managed account.
  *
  * The rule the whole feature rests on: the switch writes `launch.json` and the
  * head, and starts NOTHING. The provider child is replaced by the ordinary
@@ -10,7 +10,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import {
+  activities,
+  completeTurn,
+  createScriptedAdapter,
+  createTestHost,
+  openApproval,
+  type TestHost
+} from "./testing/index.ts";
 import {
   identitySwitchRefusal,
   type IdentitySwitchState
@@ -23,30 +30,7 @@ const startCalls = (host: TestHost): number =>
   host.adapter.calls.filter((call) => call.kind === "startSession").length;
 
 const activityKinds = (host: TestHost, threadId = "thread-1"): string[] =>
-  (host.store.logs.get(threadId) ?? [])
-    .filter((event) => event.type === "thread.activity-appended")
-    .map((event) => (event.payload as { activity: { activityKind: string } }).activity.activityKind);
-
-/**
- * Settle the thread's turn the way ingestion does when the provider finishes:
- * a `thread.session-set` leaving `running` settles every unsettled turn. The
- * provider child stays live, which is the state a switch has to handle.
- */
-async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `turn-end-${threadId}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status: "ready", activeTurnId: null } },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-  await host.settle();
-}
+  activities(host, threadId).map((activity) => activity.activityKind);
 
 /** A thread that ran and finished one turn, so it has a cursor and is idle. */
 async function idleThreadWithACursor(): Promise<{ host: TestHost; threadId: string }> {
@@ -71,7 +55,7 @@ const switchToAcc2 = {
   launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" }
 };
 
-describe("switching a thread's account (§3.4)", () => {
+describe("switching a thread's account", () => {
   it("records the new identity, rewrites launch.json and starts NOTHING", async () => {
     const { host, threadId } = await idleThreadWithACursor();
     const before = startCalls(host);
@@ -199,6 +183,25 @@ describe("switching a thread's account (§3.4)", () => {
     await host.stop();
   });
 
+  it("a switch the log refuses leaves no launch.json on a thread that had none", async () => {
+    const { host: first, threadId } = await idleThreadWithACursor();
+    await first.stop();
+    first.launchConfigs.entries.delete(threadId);
+    const host = createTestHost({ store: first.store, launchConfigs: first.launchConfigs });
+    await host.orchestrator.readThread(threadId);
+    const append = host.store.append;
+    host.store.append = async () => {
+      throw new Error("disk is full");
+    };
+    await assert.rejects(host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...switchToAcc2 }), /disk is full/);
+    host.store.append = append;
+
+    assert.equal(host.launchConfigs.entries.has(threadId), false, "the next host would launch under it");
+    assert.equal(host.orchestrator.launchConfig(threadId), null);
+    assert.equal(host.store.heads.get(threadId)?.accountId, "acc1");
+    await host.stop();
+  });
+
   it("refuses while a turn is running, and the thread keeps its account", async () => {
     const host = createTestHost();
     void host.orchestrator.consume(host.adapter);
@@ -217,30 +220,7 @@ describe("switching a thread's account (§3.4)", () => {
 
   it("refuses while a request is parked", async () => {
     const { host, threadId } = await idleThreadWithACursor();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ingest-approval",
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "approval:a1",
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId: "a1", requestKind: "command" },
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await openApproval(host, "a1", threadId);
     await host.settle();
 
     await assert.rejects(
@@ -282,25 +262,22 @@ describe("switching a thread's account (§3.4)", () => {
   });
 });
 
-describe("the daemon's timeline notice (spec 2026-11-14 §3)", () => {
+describe("the daemon's timeline notice", () => {
   it("appends one runtime.warning row, once per commandId", async () => {
     const { host, threadId } = await idleThreadWithACursor();
     const notice = { commandId: cmd(), summary: "Account switch failed after stopping the work", detail: "The host refused it." };
     const first = await host.orchestrator.appendNotice(threadId, notice);
     const again = await host.orchestrator.appendNotice(threadId, notice);
     assert.equal(again.seq, first.seq);
-    const rows = (host.store.logs.get(threadId) ?? [])
-      .filter((event) => event.type === "thread.activity-appended")
-      .map((event) => (event.payload as { activity: { activityKind: string; summary: string; payload: { detail?: string } } }).activity)
-      .filter((activity) => activity.activityKind === "runtime.warning");
+    const rows = activities(host, threadId).filter((activity) => activity.activityKind === "runtime.warning");
     assert.equal(rows.length, 1);
     assert.equal(rows[0]?.summary, notice.summary);
-    assert.equal(rows[0]?.payload.detail, notice.detail);
+    assert.equal((rows[0]?.payload as { detail?: string } | undefined)?.detail, notice.detail);
     await host.stop();
   });
 });
 
-describe("the identity gate (§3.4, mirrored by the composer chip §7.4)", () => {
+describe("the identity gate (mirrored by the composer chip)", () => {
   const idle: IdentitySwitchState = {
     status: "idle",
     activeTurnId: null,

@@ -1,6 +1,6 @@
 /**
- * Claude adapter — the `Workflow` tool's run, read off the wire (spec §4.2
- * task linkage, §7.6 roster).
+ * Claude adapter — the `Workflow` tool's run, read off the wire
+ * (task linkage, roster).
  *
  * A workflow is ONE background task on the SDK channel (`task_type:
  * "local_workflow"`): the CLI runs the script's agents itself and never
@@ -20,7 +20,8 @@
  * *T3: `ClaudeAdapter.ts:1378-1484` parses the same array.*
  */
 
-import type { RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase } from "@orquester/api/agent-chat";
+import { nonBlank, type RuntimeTaskStatus, type TaskRunHandles, type TaskWorkflowPhase } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 /** The coordinator's SDK task type. */
 export const WORKFLOW_TASK_TYPE = "local_workflow";
@@ -51,7 +52,6 @@ export interface WorkflowAgentEntry {
   resultPreview?: string;
   error?: string;
   skipped?: boolean;
-  blocked?: boolean;
 }
 
 interface WorkflowProgressSnapshot {
@@ -59,16 +59,11 @@ interface WorkflowProgressSnapshot {
   agents: WorkflowAgentEntry[];
 }
 
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
-const asText = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0 ? value : undefined;
-
-const asCount = (value: unknown): number | undefined =>
+export const asCount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+
+/** An attempt's id becomes a file name: nothing but the CLI's own id alphabet. */
+export const isSafeId = (id: string): boolean => /^[A-Za-z0-9_-]+$/.test(id);
 
 const asFinite = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -91,11 +86,11 @@ export function parseWorkflowProgress(message: unknown): WorkflowProgressSnapsho
   for (const value of raw) {
     const entry = asRecord(value);
     const index = asCount(entry?.index);
-    if (entry === undefined || index === undefined) {
+    if (entry === null || index === undefined) {
       continue;
     }
     if (entry.type === "workflow_phase") {
-      const title = asText(entry.title);
+      const title = nonBlank(entry.title);
       if (title !== undefined && (phases.has(index) || phases.size < MAX_WORKFLOW_PHASES)) {
         phases.set(index, { index, title });
       }
@@ -109,27 +104,26 @@ export function parseWorkflowProgress(message: unknown): WorkflowProgressSnapsho
     }
     const parsed: WorkflowAgentEntry = {
       index,
-      label: asText(entry.label) ?? `agent ${index}`,
+      label: nonBlank(entry.label) ?? `agent ${index}`,
       state: typeof entry.state === "string" ? entry.state : ""
     };
     const phaseIndex = asCount(entry.phaseIndex);
     if (phaseIndex !== undefined) parsed.phaseIndex = phaseIndex;
-    const phaseTitle = asText(entry.phaseTitle);
+    const phaseTitle = nonBlank(entry.phaseTitle);
     if (phaseTitle !== undefined) parsed.phaseTitle = phaseTitle;
-    const agentId = asText(entry.agentId);
-    // It becomes a file name: nothing but the CLI's own id alphabet.
-    if (agentId !== undefined && /^[A-Za-z0-9_-]+$/.test(agentId)) parsed.agentId = agentId;
-    const model = asText(entry.model);
+    const agentId = nonBlank(entry.agentId);
+    if (agentId !== undefined && isSafeId(agentId)) parsed.agentId = agentId;
+    const model = nonBlank(entry.model);
     if (model !== undefined) parsed.model = model;
     const attempt = asCount(entry.attempt);
     if (attempt !== undefined) parsed.attempt = attempt;
     const startedAt = asFinite(entry.startedAt);
     if (startedAt !== undefined) parsed.startedAt = startedAt;
-    const lastToolName = asText(entry.lastToolName);
+    const lastToolName = nonBlank(entry.lastToolName);
     if (lastToolName !== undefined) parsed.lastToolName = lastToolName;
-    const lastToolSummary = asText(entry.lastToolSummary);
+    const lastToolSummary = nonBlank(entry.lastToolSummary);
     if (lastToolSummary !== undefined) parsed.lastToolSummary = lastToolSummary;
-    const promptPreview = asText(entry.promptPreview);
+    const promptPreview = nonBlank(entry.promptPreview);
     if (promptPreview !== undefined) parsed.promptPreview = promptPreview;
     const tokens = asCount(entry.tokens);
     if (tokens !== undefined) parsed.tokens = tokens;
@@ -137,12 +131,11 @@ export function parseWorkflowProgress(message: unknown): WorkflowProgressSnapsho
     if (toolCalls !== undefined) parsed.toolCalls = toolCalls;
     const durationMs = asCount(entry.durationMs);
     if (durationMs !== undefined) parsed.durationMs = durationMs;
-    const resultPreview = asText(entry.resultPreview);
+    const resultPreview = nonBlank(entry.resultPreview);
     if (resultPreview !== undefined) parsed.resultPreview = resultPreview;
-    const error = asText(entry.error);
+    const error = nonBlank(entry.error);
     if (error !== undefined) parsed.error = error;
     if (entry.skipped === true) parsed.skipped = true;
-    if (entry.blocked === true) parsed.blocked = true;
     agents.set(index, parsed);
   }
   return {
@@ -218,18 +211,18 @@ export function parseWorkflowLaunch(result: Record<string, unknown> | undefined)
   if (result === undefined) {
     return undefined;
   }
-  const taskId = asText(result.taskId);
+  const taskId = nonBlank(result.taskId);
   if (taskId === undefined) {
     return undefined;
   }
   const runHandles: TaskRunHandles = {};
-  const runId = asText(result.runId);
+  const runId = nonBlank(result.runId);
   if (runId !== undefined) runHandles.runId = runId;
-  const scriptPath = asText(result.scriptPath);
+  const scriptPath = nonBlank(result.scriptPath);
   if (scriptPath !== undefined) runHandles.scriptPath = scriptPath;
-  const transcriptDir = asText(result.transcriptDir);
+  const transcriptDir = nonBlank(result.transcriptDir);
   if (transcriptDir !== undefined) runHandles.transcriptDir = transcriptDir;
-  const sessionUrl = asText(result.sessionUrl);
+  const sessionUrl = nonBlank(result.sessionUrl);
   if (sessionUrl !== undefined && /^https?:\/\//i.test(sessionUrl)) runHandles.sessionUrl = sessionUrl;
   return { taskId, runHandles };
 }
@@ -257,7 +250,7 @@ export function workflowAgentPromptOf(record: unknown): string | undefined {
     typeof content === "string"
       ? content
       : Array.isArray(content) && content.length === 1 && asRecord(content[0])?.type === "text"
-        ? asText(asRecord(content[0])?.text)
+        ? nonBlank(asRecord(content[0])?.text)
         : undefined;
   if (text === undefined || !text.startsWith(WORKFLOW_HARNESS_PREFIX)) {
     return undefined;

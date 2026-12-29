@@ -193,8 +193,8 @@ pub struct UploadInlineAttachmentsOptions<'a> {
     pub caller: Option<&'a ThreadCaller>,
 }
 
-/// Validate every attachment, then upload them in order; nothing is uploaded unless all validate (spec §8). A path attachment is
-/// opened while validating and streamed from that handle when sent (§8.3); every handle is closed on the way out, whether the call
+/// Validate every attachment, then upload them in order; nothing is uploaded unless all validate. A path attachment is
+/// opened while validating and streamed from that handle when sent; every handle is closed on the way out, whether the call
 /// succeeds, fails validation or is refused by the host. Every refusal is a `ToolError` that starts with `attachments[<i>]` (a
 /// send-phase one too), so a caller batching several lists (`answer_question`) can point back.
 pub async fn upload_inline_attachments(

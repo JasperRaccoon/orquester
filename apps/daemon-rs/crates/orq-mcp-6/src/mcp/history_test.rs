@@ -8,7 +8,9 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::fixtures;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_3::mcp::transcript::TranscriptRange;
-use orq_mcp_tools_1::mcp::history::{HistoryUnavailable, HistoryUnavailableReason, OlderHistory, ReadOlderHistoryOptions, read_older_history};
+use orq_mcp_tools_1::mcp::history::{
+    HistoryUnavailable, HistoryUnavailableReason, OlderHistory, ReadOlderHistoryOptions, read_older_history, unavailable_hint,
+};
 use rt::{Error, json};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -283,8 +285,6 @@ async fn a_failed_page_read_is_never_an_error() {
 
 /// a page's rows without the fields the transcript reads are dropped, never read into a failed call; bounds that are not the host's read
 /// nothing
-///
-/// Not `indexed: "yes"` (NOT_PORTED.md).
 #[rt::test]
 async fn unreadable_rows_are_dropped() {
     let t = thread(10);
@@ -306,7 +306,7 @@ async fn unreadable_rows_are_dropped() {
     assert_eq!(ids_of(&whole.snapshot.items), ids_of(&t.rows_of(5, 10)), "the well-formed rows, in log order");
     assert_eq!((&whole.snapshot.checkpoints, whole.unavailable), (&vec![], None));
 
-    for over in [json!({ "hasOlder": 1 }), json!({ "oldestRetainedOrdinal": "8" })] {
+    for over in [json!({ "indexed": "yes" }), json!({ "hasOlder": 1 }), json!({ "oldestRetainedOrdinal": "8" })] {
         let quiet = host(vec![]);
         let mut bounds = json::to_value(&t.bounds(8));
         json::spread(bounds.as_object_mut().unwrap(), &over);
@@ -622,10 +622,14 @@ async fn a_drill_ins_page_limit_starts_at_its_launch() {
     let back = || host([10, 9, 8, 7, 6].map(|k| page(&t.rows_of(k, k), t.cursor_at(k, k as i64 * 10))).to_vec());
     assert_eq!(left(&back(), &launched_in(4), 2, 12, None).await, limit(2, 6), "the parent view");
     assert_eq!(left(&back(), &launched_in(4), 2, 12, Some("a1")).await, limit(4, 6), "a1 has no rows before turn 4");
+    let hint = unavailable_hint(&limit(4, 6).unwrap(), 12);
+    assert!(hint.starts_with("Turns 4–6 ") && hint.ends_with(" Read them with beforeTurn: 7, turns: 3."), "{hint}");
     assert_eq!(left(&back(), &launched_in(7), 2, 12, Some("a1")).await, None, "launched after every turn the walk left");
     // The limit inside the range's last turn: turn 9 alone outlasts five pages.
     let inside = || host([90, 80, 70, 60, 50].map(|seq| page(&[], t.cursor_at(9, seq))).to_vec());
     assert_eq!(left(&inside(), &launched_in(8), 6, 9, Some("a1")).await, limit(8, 9));
+    let hint = unavailable_hint(&limit(8, 9).unwrap(), 9);
+    assert!(hint.starts_with("Turn 9 is larger ") && hint.ends_with(" Read turn 8 with beforeTurn: 9, turns: 1."), "{hint}");
     assert_eq!(left(&inside(), &launched_in(9), 6, 9, Some("a1")).await, limit(9, 9));
 }
 

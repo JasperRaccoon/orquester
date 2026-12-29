@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, readlink, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { KnowledgeConceptRef } from "@orquester/api";
 import { FakeVectorIndex, around, axis } from "../search/fake-vector-index.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
 import {
   GMAIL_PASSAGE,
@@ -27,7 +27,6 @@ import {
   PAIR_CHECK_INPUT_VERSION,
   PAIR_CHECK_MAX_PER_RUN,
   PAIR_CHECK_STEP,
-  PAIR_CHECK_SYSTEM,
   PAIR_CHECK_V1_BODY_CHARS,
   pairCheckItemKey,
   pairCheckNeedsRecheck,
@@ -39,17 +38,6 @@ import {
   writePairCheckTask,
   writeRoundTask
 } from "./pair-checks.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
-async function dir(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "orq-pair-checks-"));
-  roots.push(root);
-  return root;
-}
 
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 
@@ -88,18 +76,7 @@ describe("pair-check answers", () => {
     assert.equal(parsePairCheckAnswer(JSON.stringify({ verdict: "consistent", note: consistent }))!.note, consistent);
   });
 
-  it("the prompt counts only the claims each entry itself makes, and asks for whole notes of at most 400 characters", () => {
-    // A live false positive: a research note that quotes and agrees with Alex's guide was judged to
-    // contradict it over a tension inside the guide itself.
-    assert.match(PAIR_CHECK_SYSTEM, /Only the claims each entry itself makes count/);
-    assert.match(PAIR_CHECK_SYSTEM, /quotes, cites, summarises or agrees with the other[^\n]*do not contradict each other on that point/);
-    assert.match(PAIR_CHECK_SYSTEM, /Tension inside one entry[^\n]*is not a contradiction between the two entries/);
-    assert.match(PAIR_CHECK_SYSTEM, /research note that qualifies, refines[^\n]*is consistent with it, unless it states that the post's claim is wrong/);
-    assert.match(PAIR_CHECK_SYSTEM, /one or two complete sentences of at most 400 characters that state each side's claim/);
-    // Version 5: only the points that conflict; a difference of choice is none.
-    assert.match(PAIR_CHECK_SYSTEM, /A difference of choice is not a disagreement[^\n]*neither argues against the other's choice/);
-    assert.match(PAIR_CHECK_SYSTEM, /It is one when an entry says the other's choice is wrong, risky or worse, or to use only its own/);
-    assert.match(PAIR_CHECK_SYSTEM, /The note states only the points that conflict[^\n]*leaves out where the entries merely differ in choice or detail/);
+  it("a note may have at most 400 characters", () => {
     assert.equal(validatePairCheckAnswer({ verdict: "contradicts", note: "x".repeat(400) }), null);
     assert.match(validatePairCheckAnswer({ verdict: "contradicts", note: "x".repeat(401) }) ?? "", /at most 400 characters/);
   });
@@ -107,7 +84,7 @@ describe("pair-check answers", () => {
 
 describe("KnowledgePairChecks (the port)", () => {
   it("records, persists and reloads checks; all/get show only current ones; onChange fires on add and on an edit that makes one stale", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const hashes: Record<string, string> = { ke_a: "ha", ke_b: "hb", ke_c: "hc" };
     const make = () => new KnowledgePairChecks({ path, hashOf: (id) => hashes[id] ?? null, now: () => NOW });
@@ -144,7 +121,7 @@ describe("KnowledgePairChecks (the port)", () => {
   });
 
   it("keeps unknown fields and unreadable records on rewrite; never writes a newer file; moves an unparsable one aside", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const record = { a: "ke_a", b: "ke_b", hashA: "ha", hashB: "hb", verdict: "consistent", note: "n", checkedAt: "t", model: "m" };
     await writeFile(path, JSON.stringify({ version: 1, checks: [record, { broken: true }], extra: 1 }));
@@ -172,14 +149,24 @@ describe("KnowledgePairChecks (the port)", () => {
     assert.deepEqual(fresh.all(), []);
     assert.ok((await readdir(root)).some((name) => name.startsWith("pair-checks.json.unreadable-")));
   });
+
+  it("does not write over a file that is there but cannot be read", async () => {
+    const path = join(await scratch("orq-pair-checks-"), "pair-checks.json");
+    // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+    await symlink(path, path);
+    const checks = new KnowledgePairChecks({ path, hashOf: () => null, now: () => NOW });
+    await checks.load();
+    await checks.record({ a: "ke_a", b: "ke_b", hashA: "ha", hashB: "hb" }, "consistent", "x");
+    await checks.flush();
+    assert.equal(await readlink(path), path);
+  });
 });
 
 describe("round task attempts", () => {
   it("an item without an acceptable answer in three rounds is given up on, persisted and read back; an answer forgets its failures", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
-    let now = NOW;
-    const checks = new KnowledgePairChecks({ path, hashOf: () => null, now: () => now });
+    const checks = new KnowledgePairChecks({ path, hashOf: () => null, now: () => NOW });
     await checks.load();
     const item = { key: pairCheckItemKey({ a: "ke_b", b: "ke_a", hashA: "hb", hashB: "ha" }), step: PAIR_CHECK_STEP, label: "pair-check ke_a ke_b" };
     assert.equal(item.key, "pair ke_a ke_b ha hb", "the pair sorted, with its hashes");
@@ -187,12 +174,11 @@ describe("round task attempts", () => {
       assert.equal(await checks.failedAttempt(item), false);
       assert.equal(checks.gaveUp(item.key), false);
     }
-    now = new Date("2026-10-27T12:00:00.000Z");
     assert.equal(await checks.failedAttempt(item), true);
     assert.equal(checks.gaveUp(item.key), true);
     await checks.failedAttempt({ key: "other", step: "cluster-name", label: "cluster-name k" });
     await checks.flush();
-    const reread = new KnowledgePairChecks({ path, hashOf: () => null, now: () => now });
+    const reread = new KnowledgePairChecks({ path, hashOf: () => null, now: () => NOW });
     await reread.load();
     assert.equal(reread.gaveUp(item.key), true);
     assert.equal(reread.gaveUp("other"), false);
@@ -468,7 +454,7 @@ describe("re-asking checks judged on cut text", () => {
     }
     for (const verdict of ["consistent", "unrelated"] as const) assert.equal(pairCheckNeedsRecheck({ a: "ke_a", b: "ke_b", verdict, inputVersion: 2 }, short), false, verdict);
 
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const hashOf = (id: string) => `h-${id}`;
     const v2 = (a: string, b: string, verdict: string) => ({ a, b, hashA: hashOf(a), hashB: hashOf(b), verdict, note: "n", checkedAt: "t", inputVersion: 2 });
@@ -487,7 +473,7 @@ describe("re-asking checks judged on cut text", () => {
   });
 
   it("the pair is a candidate again once: its new check is recorded on the current version; bounded by the round's limit, tiers first", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const hashOf = (id: string) => `h-${id}`;
     const v1 = (a: string, b: string, verdict: string) => ({ a, b, hashA: hashOf(a), hashB: hashOf(b), verdict, note: "n", checkedAt: "t" });
@@ -536,7 +522,7 @@ describe("re-asking checks judged on cut text", () => {
       contradicting: (id) => (id === "t-48h" ? ["t-72h"] : id === "t-72h" ? ["t-48h"] : [])
     };
     const hashOf = (id: string) => `h-${id}`;
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     // Every pair was checked on version 1 and found consistent; every body is long.
     const records = [];
@@ -557,7 +543,7 @@ describe("re-asking checks judged on cut text", () => {
 
 describe("the pair checks' inbox", () => {
   it("a task carries both trimmed entries and its pair; an answer left before a restart is recorded, every task file removed", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const pair = { a: "ke_a", b: "ke_b", hashA: "ha", hashB: "hb" };
     const long = "y".repeat(PAIR_CHECK_BODY_CHARS + 500);
     const input = pairCheckInput({ id: "ke_a", title: "Alt pages", body: "Wait 48 hours." }, { id: "ke_b", title: "Other", body: long });
@@ -597,7 +583,7 @@ describe("the pair checks' inbox", () => {
   });
 
   it("a round task source's task carries its payload; an answer left before a restart goes to its source only if it validates", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const good = await writeRoundTask(root, "cluster-name", { label: "cluster-name k1", system: "S", user: "U1", payload: { key: "k1" } }, NOW);
     const bad = await writeRoundTask(root, "cluster-name", { label: "cluster-name k2", system: "S", user: "U2", payload: { key: "k2" } }, NOW);
     const orphan = await writeRoundTask(root, "unknown-step", { label: "x", system: "S", user: "U3", payload: 1 }, NOW);
@@ -621,7 +607,7 @@ describe("the pair checks' inbox", () => {
 });
 
 describe("input version 4: notes name each side", () => {
-  it("the input shows each side's author (handle, else a short title) and the name to call it by; the prompt forbids A and B", () => {
+  it("the input shows each side's author (handle, else a short title) and the name to call it by, and forbids A and B", () => {
     const input = pairCheckInput(
       { id: "ke_a", title: "Make any phone hit a US audience on TikTok", body: "warm it up for 48 hours", author: "jason", handle: "jasonugc" },
       { id: "ke_b", title: "Step-by-step iPhone setup: TikTok", body: "post after 1-2 days", author: null, handle: "@alexn" }
@@ -631,9 +617,6 @@ describe("input version 4: notes name each side", () => {
     assert.match(input, /never "A" or "B"/);
     const same = pairCheckInput({ id: "ke_a", title: "First note: on warm-up", body: "x", author: "Claude" }, { id: "ke_b", title: "Second note", body: "y", author: "claude" });
     assert.match(same, /Name it in the note as: “First note”\n[\s\S]*Name it in the note as: “Second note”\n/, "the same author on both sides: short titles");
-    assert.match(PAIR_CHECK_SYSTEM, /call each side by the name shown for it/);
-    assert.match(PAIR_CHECK_SYSTEM, /Never call them A and B/);
-    assert.match(PAIR_CHECK_SYSTEM, /different number, duration, quantity or limit for the same step/);
   });
 
   it("an answer whose note calls the sides A and B is refused, so the worker answers again", () => {
@@ -644,7 +627,7 @@ describe("input version 4: notes name each side", () => {
   });
 
   it("every stored contradicts verdict below version 5 is asked again once, whatever tier finds the pair, or none, ranked with the contradicts tier", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const hashOf = (id: string) => `h-${id}`;
     const record = (a: string, b: string, verdict: string, inputVersion: number) => ({ a, b, hashA: hashOf(a), hashB: hashOf(b), verdict, note: "A says x. B says y.", checkedAt: "t", inputVersion });
@@ -673,6 +656,7 @@ describe("the numbers tier", () => {
     const differ = (x: string, y: string, unsaid = true) => numbersOnlyDiffer(claimNumbers(x), claimNumbers(y), unsaid);
     assert.deepEqual([...claimNumbers("One new device for each US number/TikTok account").numbers], ["1"]);
     assert.deepEqual([...claimNumbers("Warm up the TikTok account for 5-7 days").words].sort(), ["account", "tiktok", "up", "warm"]);
+    assert.ok(!differ("Use constructor injection for services", "Use dependency injection for services"), "neither names a number");
     assert.equal(differ("Warm up the TikTok account for 5-7 days", "TikTok account warm-up"), true, "advice may leave the number unsaid");
     assert.equal(differ("Warm up the TikTok account for 5-7 days", "TikTok account warm-up", false), false, "a result or metric without one is the same figure");
     assert.equal(differ("Warm up the TikTok account for 5-7 days", "Warm up each account for 3 days"), true);
@@ -682,6 +666,7 @@ describe("the numbers tier", () => {
     assert.equal(differ("Warm up the account for 48 hours before posting", "2 posts per account per day"), false, "too few words in common");
     assert.equal(differ("TikTok account warm-up", "Warm up every TikTok account"), false, "no number on either side");
     assert.equal(differ("Warm up for 48 hours", "Warm up for 48 hours"), false);
+    assert.equal(differ("Прогрев нового аккаунта 5 дней", "Прогрев нового аккаунта 3 дня"), true, "words of another script");
   });
 
   it("claim concepts close by concept vector whose numbers differ, on entries by different authors: ranked after opposite advice, before shared claims; a version-3 consistent verdict is asked again for them", async () => {

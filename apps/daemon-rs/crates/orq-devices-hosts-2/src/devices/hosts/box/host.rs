@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/hosts/box/host.ts: one box device host (devices spec §6.3), a rented Mac (`kind: "box"`, box purpose
+//! Port of apps/daemon/src/devices/hosts/box/host.ts: one box device host, a rented Mac (`kind: "box"`, box purpose
 //! `device-host`) or an owner's own Mac flagged for devices (`kind: "byo"`), running iOS simulators. Everything in the box happens over
 //! its `BoxConnection` (exec, files, `forward_to_host`).
 //!
@@ -21,6 +21,7 @@
 //! stops the hub's capture of it, shuts it down and deletes it. Without simslim (an Intel Mac, a runtime before iOS 18.5, a failed
 //! install) simulators boot stock. `capacity` comes from host RAM and `simslim top` (`simslim_capacity.rs`).
 use super::agent_device_config::{AgentDeviceEndpoint, box_agent_device_config_path, remove_agent_device_config, write_agent_device_config};
+use super::host_status::{Phase, box_info, box_state, near_deadline, phase_state};
 use super::local_agent_device::{EnsureLocalAgentDeviceInput, ensure_local_agent_device, local_agent_device_entry};
 use super::problems::{MacEnvironment, UnreachableOs, mac_problems, unreachable_problem};
 use super::shared_load::{MachineDeviceLoad, NO_LOAD};
@@ -50,7 +51,7 @@ use orq_boxes_1::boxes::contracts::{
 use orq_boxes_github_1::boxes::github::device_cache::{DEVICE_TOOL_VERSIONS, SIMSLIM_INSTALL_SCRIPT, SIMSLIM_RELEASE};
 use orq_config_3::config_pkg::{StoredBox, StoredDeviceLease};
 use orq_devices_1::devices::android::procs::delay;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, is_device_error};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, invalid, is_device_error, not_ready, unavailable};
 use orq_devices_1::devices::host::{
     AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceDirectStream, DeviceHost, DeviceHostProgress,
     DeviceHostProgressState, DeviceHostState, DeviceHostTool, DeviceReleaseOptions, DeviceRunOptions, DeviceUploadedFile, ProgressFn,
@@ -61,7 +62,8 @@ use orq_devices_hosts_1::devices::hosts::r#box::remote::{
     IOS_VM_STREAM_FLAGS, PROBE_SCRIPT, RemoteLayout, RemoteProbe, RemoteResult, agent_device_env, archive_listing_problem, exec_remote, hub_command,
     installed_tool_version, output_tail, parse_agent_device_start, parse_hub_state, parse_probe, remote_env, remote_layout, write_box_tool_locks,
 };
-use rt::abort::{AbortSignal, node_abort_error};
+use orq_root_1::abortable::abortable;
+use rt::abort::{AbortController, AbortSignal, node_abort_error};
 use rt::console::Logger;
 use rt::crypto::random_uuid;
 use rt::events::{Emitter, Subscription};
@@ -113,9 +115,6 @@ const TIMING: BoxHostTiming = BoxHostTiming {
 /// agent-device's iOS simulator runner build under the box user's home (the runner cache restores it).
 const APPLE_RUNNER_BUILD_DIR: &str = ".agent-device/apple-runner/derived/ios-simulator";
 
-/// A host whose box's time limit ends within this takes no new lease.
-pub const DEADLINE_MARGIN_MS: i64 = 20 * 60_000;
-
 /// What [`BoxDeviceHost::new`] needs.
 #[derive(Clone)]
 pub struct BoxDeviceHostDeps {
@@ -141,22 +140,14 @@ pub struct BoxDeviceHostDeps {
     /// What the machine's other device host holds now (an Apple Silicon Mac's Android emulators, `shared_load.rs`); absent: nothing
     /// else runs there.
     pub sibling_load: Option<Rc<dyn Fn() -> MachineDeviceLoad>>,
-    /// An own Mac: the stream gate for the viewer's direct routes (tailnet machines spec §4.5).
+    /// An own Mac: the stream gate for the viewer's direct routes.
     pub direct_gate: Option<Rc<DirectStreamGate>>,
+    /// What the previous host with this id still stops on its machine: this one prepares after it.
+    pub predecessor: Option<Promise<rt::Result<()>>>,
 }
 
 /// Pool simulators per profile on a rented host.
 const DEFAULT_SIM_POOL_SIZE: usize = 2;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    Pending,
-    Preparing,
-    Ready,
-    NeedsSetup,
-    Failed,
-    Stopped,
-}
 
 #[derive(Clone)]
 struct Forwarded {
@@ -207,6 +198,8 @@ pub struct BoxDeviceHost {
     local_cli: RefCell<Option<String>>,
     checked_at: RefCell<Option<String>>,
     preparing: RefCell<Option<Promise<rt::Result<()>>>>,
+    /// Aborts the prepare in progress and the runner warm-up ([`Self::stop_preparing`]).
+    prepare_abort: RefCell<AbortController>,
     progress_listeners: RefCell<Vec<ProgressFn>>,
     warming: RefCell<Option<Promise<()>>>,
     warmed: Cell<bool>,
@@ -252,6 +245,7 @@ impl BoxDeviceHost {
             local_cli: RefCell::default(),
             checked_at: RefCell::default(),
             preparing: RefCell::default(),
+            prepare_abort: RefCell::default(),
             progress_listeners: RefCell::default(),
             warming: RefCell::default(),
             warmed: Cell::new(false),
@@ -300,8 +294,7 @@ impl BoxDeviceHost {
 
     /// Whether its box's time limit is near: no new lease is placed on it.
     pub fn draining(&self) -> bool {
-        let deadline = (self.deps.record)().and_then(|record| record.deadline_at.clone().flatten()).filter(|deadline| !deadline.is_empty());
-        deadline.and_then(|deadline| rt::date::parse_ms(&deadline)).is_some_and(|at| at - now_ms() < DEADLINE_MARGIN_MS)
+        near_deadline((self.deps.record)().as_deref())
     }
 
     /// The agent-device CLI runs on this machine (this daemon's Node and the pinned install under `devices_tools_dir`) and reaches the
@@ -326,6 +319,9 @@ impl BoxDeviceHost {
     /// Install and start what is missing (joins a run in progress). It runs whether or not the answer is awaited. Fails with a
     /// `DeviceError` for the owner; the host is then `needs-setup` (a fix action can retry) or `failed`.
     pub fn prepare(&self, link: Rc<dyn BoxConnection>, signal: &AbortSignal, on_progress: Option<ProgressFn>) -> Promise<rt::Result<()>> {
+        if self.disposed.get() {
+            return Promise::resolved(Err(unavailable(format!("{} is no longer a device host.", self.deps.label))));
+        }
         if let Some(listener) = on_progress {
             let mut listeners = self.progress_listeners.borrow_mut();
             if !listeners.iter().any(|known| Rc::ptr_eq(known, &listener)) {
@@ -335,7 +331,7 @@ impl BoxDeviceHost {
         if let Some(preparing) = &*self.preparing.borrow() {
             return preparing.clone();
         }
-        let (this, signal) = (self.rc(), signal.clone());
+        let (this, signal) = (self.rc(), AbortSignal::any(&[signal.clone(), self.prepare_abort.borrow().signal()]));
         let preparing = rt::spawn(async move {
             let prepared = this.run_prepare(&link, &signal).await;
             *this.preparing.borrow_mut() = None;
@@ -348,6 +344,18 @@ impl BoxDeviceHost {
         preparing
     }
 
+    /// End the runner warm-up and the prepare in progress (it fails with `CANCELLED`), and wait for the prepare: what it started is
+    /// then known, and can be stopped.
+    async fn stop_preparing(&self) {
+        let message = format!("{} was stopped while it was being prepared.", self.deps.label);
+        let abort = self.prepare_abort.take();
+        abort.abort_with(DeviceError::new(DeviceErrorCodeOrGeneric::Cancelled, message).into());
+        let preparing = self.preparing.borrow().clone();
+        if let Some(preparing) = preparing {
+            let _ = preparing.await;
+        }
+    }
+
     // Lifecycle (the factory calls these)
 
     /// The box's link came back or dropped, or its record changed.
@@ -358,9 +366,15 @@ impl BoxDeviceHost {
     /// Stop the hub and the agent-device daemon in the box (an idle own machine: never destroyed, its helpers stop). The next
     /// `ensure_ready` starts them again.
     pub async fn stop_helpers(&self) -> rt::Result<()> {
+        self.stop_preparing().await;
         let link = (self.deps.connection)();
         let probe = self.probe.borrow().clone();
         self.with_pool(|pool| pool.stop());
+        // Its commands would start the agent-device daemon again.
+        let warming = self.warming.borrow().clone();
+        if let Some(warming) = warming {
+            warming.await;
+        }
         if let Some(gate) = &self.deps.direct_gate {
             gate.stop().await;
         }
@@ -402,33 +416,13 @@ impl DeviceHost for BoxDeviceHost {
         &[DevicePlatform::Ios]
     }
     fn state(&self) -> DeviceHostState {
-        let state = |status, detail: String| DeviceHostState { status, detail: Some(detail) };
         if !self.platform_enabled() {
-            return state(DeviceHostStatus::Disabled, format!("{} is off in Settings → Devices.", DEVICE_PLATFORM_LABELS.ios));
+            return DeviceHostState { status: DeviceHostStatus::Disabled, detail: Some(format!("{} is off in Settings → Devices.", DEVICE_PLATFORM_LABELS.ios)) };
         }
-        let Some(record) = (self.deps.record)().filter(|record| !matches!(record.state.as_str(), "destroyed" | "destroying" | "destroy-failed")) else {
-            return state(DeviceHostStatus::Stopping, "The host is being torn down.".to_owned());
-        };
-        if record.state == "pairing" {
-            return state(DeviceHostStatus::NeedsSetup, "Pair this machine first (Settings → Ephemeral AI VMs).".to_owned());
-        }
+        let connected = (self.deps.connection)().is_some_and(|link| link.connected());
         let phase = self.phase.get();
-        if record.state == "provisioning" && phase != Phase::Preparing {
-            return state(DeviceHostStatus::Starting, provisioning_detail(&record));
-        }
-        if !(self.deps.connection)().is_some_and(|link| link.connected()) {
-            let offline = if self.is_byo() { "Your machine is offline (its orq-agent is not connected)." } else { "Reconnecting to the host…" };
-            return state(DeviceHostStatus::Unreachable, offline.to_owned());
-        }
-        let detail = self.detail.borrow().clone();
-        match phase {
-            Phase::Pending => state(DeviceHostStatus::Starting, "Connecting to the host…".to_owned()),
-            Phase::Preparing => state(DeviceHostStatus::Starting, detail.unwrap_or_else(|| "Preparing the host…".to_owned())),
-            Phase::Ready => DeviceHostState { status: DeviceHostStatus::Ready, detail: None },
-            Phase::NeedsSetup => DeviceHostState { status: DeviceHostStatus::NeedsSetup, detail },
-            Phase::Stopped => state(DeviceHostStatus::NeedsSetup, "Idle: its device helpers start again when a device is opened.".to_owned()),
-            Phase::Failed => DeviceHostState { status: DeviceHostStatus::Failed, detail },
-        }
+        box_state((self.deps.record)().as_deref(), connected, self.deps.kind, phase)
+            .unwrap_or_else(|| phase_state(phase, self.detail.borrow().clone(), "host", None))
     }
     fn readiness(&self) -> DeviceHostReadiness {
         let checks = self.checks();
@@ -465,14 +459,7 @@ impl DeviceHost for BoxDeviceHost {
         DeviceCapacity { used, total, basis }
     }
     fn box_info(&self) -> Option<DeviceHostBoxInfo> {
-        let record = (self.deps.record)()?;
-        Some(DeviceHostBoxInfo {
-            box_id: record.id.clone(),
-            provider: record.provider.clone(),
-            hourly_usd: if record.provider == "byo" { Some(0.0) } else { record.hourly_usd.flatten() },
-            started_at: record.ready_at.clone().flatten().unwrap_or_else(|| record.created_at.clone()),
-            deadline_at: record.deadline_at.clone().flatten(),
-        })
+        box_info((self.deps.record)().as_deref())
     }
     /// Near its time limit a rented host drains: no new lease is placed on it (no Resume undoes it).
     fn pool(&self) -> Option<DeviceHostPoolInfo> {
@@ -660,6 +647,7 @@ impl DeviceHost for BoxDeviceHost {
     /// Stop watching: the hub and simulators keep running in the box (a restart reattaches).
     async fn dispose(&self) -> rt::Result<()> {
         self.disposed.set(true);
+        self.stop_preparing().await;
         self.with_pool(|pool| pool.stop());
         if let Some(gate) = &self.deps.direct_gate {
             gate.dispose().await;
@@ -679,9 +667,9 @@ impl BoxDeviceHost {
         let Err(error) = self.prepare_steps(link, signal).await else { return Ok(()) };
         let failed_check = self.working.take();
         *self.checked_at.borrow_mut() = Some(rt::date::iso(now_ms()));
-        if signal.aborted() {
+        if let Some(reason) = signal.reason() {
             self.set_phase(Phase::NeedsSetup, Some("Preparing the host was cancelled."));
-            return Err(error);
+            return Err(if is_device_error(&reason) { reason } else { error });
         }
         let known = is_device_error(&error);
         let message = if known { error.message().to_owned() } else { format!("Preparing {} failed: {}", self.deps.label, error.message()) };
@@ -698,6 +686,9 @@ impl BoxDeviceHost {
     async fn prepare_steps(&self, link: &Rc<dyn BoxConnection>, signal: &AbortSignal) -> rt::Result<()> {
         use DeviceHostProgressState::{Done, Running, Skipped};
         let label = &self.deps.label;
+        if let Some(predecessor) = &self.deps.predecessor {
+            abortable(predecessor.clone(), signal, |reason| reason).await?;
+        }
         self.step("node", "Checking the host", Running, 5, None);
         let probe = self.probe_box(link, Some(signal)).await?;
         let node = self.require_basics(&probe)?;
@@ -742,7 +733,6 @@ impl BoxDeviceHost {
         if let Some(gate) = &self.deps.direct_gate {
             let place = GatePlace {
                 node_path: node.to_owned(),
-                root: layout.root.clone(),
                 hub_state_dir: layout.hub_state.clone(),
                 env: remote_env(&probe),
             };
@@ -778,6 +768,7 @@ impl BoxDeviceHost {
         if let Err(error) = self.remove_leftovers(&**link, signal).await {
             self.warn(format!("cleaning {}'s leftover simulators failed", self.id), error.message());
         }
+        signal.throw_if_aborted()?;
         *self.checked_at.borrow_mut() = Some(rt::date::iso(now_ms()));
         self.set_phase(Phase::Ready, None);
         self.step("ready", "Ready", Done, 100, None);
@@ -893,9 +884,9 @@ impl BoxDeviceHost {
         let exited: Rc<RefCell<Option<String>>> = Rc::default();
         proc.stdout().resume();
         let tail = stderr.clone();
-        proc.stderr().on_data(move |chunk| {
+        proc.stderr().on_text(move |text| {
             let mut tail = tail.borrow_mut();
-            let text = format!("{tail}{}", String::from_utf8_lossy(chunk));
+            let text = format!("{tail}{text}");
             *tail = str16::slice_from(&text, -4000).into_owned();
         });
         // The link reports the pid after the exec: it is read when it is needed.
@@ -1052,9 +1043,9 @@ impl BoxDeviceHost {
         if self.warmed.get() || self.warming.borrow().is_some() {
             return;
         }
-        let (this, link) = (self.rc(), link.clone());
+        let (this, link, stopped) = (self.rc(), link.clone(), self.prepare_abort.borrow().signal());
         let warming = rt::spawn(async move {
-            match this.warm_runner(&*link).await {
+            match this.warm_runner(&*link, &stopped).await {
                 Ok(()) => this.warmed.set(true),
                 Err(error) => this.warn(format!("warming agent-device on {} failed", this.id), error.message()),
             }
@@ -1066,7 +1057,7 @@ impl BoxDeviceHost {
         }
     }
 
-    async fn warm_runner(&self, link: &dyn BoxConnection) -> rt::Result<()> {
+    async fn warm_runner(&self, link: &dyn BoxConnection, stopped: &AbortSignal) -> rt::Result<()> {
         let probe = self.probe.borrow().clone();
         let Some((probe, node)) = probe.as_ref().and_then(|probe| Some((probe, probe.node_path.as_deref()?))) else { return Ok(()) };
         let layout = self.layout(link);
@@ -1086,17 +1077,19 @@ impl BoxDeviceHost {
             restored = stat.ok().flatten().is_some_and(|stat| stat.kind == BoxFsKind::Dir);
         }
         if !restored {
-            self.build_runner(link, probe, node, &layout).await?;
+            self.build_runner(link, probe, node, &layout, stopped).await?;
         }
         link.write_file(&marker, format!("{built}\n").into(), BoxWriteFileOptions { mode: Some(0o600), mkdirs: None }).await
     }
 
-    async fn build_runner(&self, link: &dyn BoxConnection, probe: &RemoteProbe, node: &str, layout: &RemoteLayout) -> rt::Result<()> {
-        let signal = AbortSignal::timeout(TIMING.warm_ms);
+    async fn build_runner(&self, link: &dyn BoxConnection, probe: &RemoteProbe, node: &str, layout: &RemoteLayout, stopped: &AbortSignal) -> rt::Result<()> {
+        let signal = AbortSignal::any(&[AbortSignal::timeout(TIMING.warm_ms), stopped.clone()]);
         let catalog = self.sim_catalog(link, &signal).await?;
         let target = newest_iphone_target(&catalog).ok_or_else(|| Error::new("no iOS runtime with an iPhone simulator"))?;
         let create = ["create", WARM_SIM_NAME, &target.device_type_id, &target.runtime_id];
-        let created = self.simctl(link, &create, Some(&signal), TIMING.command_ms).await?;
+        signal.throw_if_aborted()?;
+        // Not aborted: only its answer names the simulator to delete.
+        let created = self.simctl(link, &create, None, TIMING.command_ms).await?;
         let udid = str16::trim(&created.stdout);
         let warmed = self.open_settings(link, probe, node, layout, udid, &signal).await;
         let _ = self.delete_simulator(link, udid, &AbortSignal::timeout(TIMING.command_ms)).await;
@@ -1484,20 +1477,11 @@ impl BoxDeviceHost {
             on_queued();
         }
         self.boots_running.set(self.boots_running.get() + 1);
-        // A signal aborted before this does not end the wait: the first command does.
-        let turn: Deferred<rt::Result<()>> = Deferred::new();
-        let cancelled = turn.clone();
-        let abort = signal.on_abort(move |reason| {
-            cancelled.resolve(Err(reason.clone()));
-        });
-        let came = turn.clone();
-        rt::spawn(async move {
+        let came = rt::spawn(async move {
             previous.await;
-            came.resolve(Ok(()));
-        })
-        .detach();
-        let turn = turn.promise().await;
-        signal.off(abort);
+            Ok(())
+        });
+        let turn = abortable(came, signal, |reason| reason).await;
         let done = match turn {
             Ok(()) => run.await,
             Err(reason) => Err(reason),
@@ -1530,7 +1514,7 @@ impl BoxDeviceHost {
         }
     }
 
-    /// Stop the hub's capture of the device (before `simctl shutdown`: spike), then shut it down.
+    /// Stop the hub's capture of the device (before `simctl shutdown`), then shut it down.
     async fn stop_device(&self, link: &dyn BoxConnection, udid: &str, signal: &AbortSignal) -> rt::Result<()> {
         if self.hub.borrow().is_some() {
             let _ = self.hub_post("/vendor/serve-sim/grid/api/shutdown", udid, signal, TIMING.command_ms).await;
@@ -1716,7 +1700,7 @@ impl BoxDeviceHost {
         // Not JSON: judged by the status alone.
         let parsed = json::parse(&response.text().await?).unwrap_or(Value::Null);
         if !response.ok() || parsed.get("ok") == Some(&Value::Bool(false)) {
-            let error = parsed.get("error").and_then(Value::as_str).map(|error| format!(": {}", str16::slice(error, 0, 300)));
+            let error = parsed.get("error").and_then(Value::as_str).map(|error| format!(": {}", str16::head(error, 300)));
             let (action, status, error) = (posix::basename(path), response.status(), error.unwrap_or_default());
             return Err(unavailable(format!("The device hub refused {action} (HTTP {status}{error}).")));
         }
@@ -1779,7 +1763,7 @@ impl BoxDeviceHost {
         }
     }
 
-    /// A new detail line while preparing (the host summary shows it; no change event for each line).
+    /// A new detail line while preparing (the host summary shows it).
     fn set_detail(&self, detail: &str) {
         *self.detail.borrow_mut() = Some(detail.to_owned());
         self.emit_change();
@@ -1795,23 +1779,6 @@ impl BoxDeviceHost {
         for listener in listeners {
             listener(progress.clone());
         }
-    }
-}
-
-/// What a box being set up is doing now (its running setup step).
-fn provisioning_detail(record: &StoredBox) -> String {
-    let running = record.setup.iter().flatten().find(|step| step.state == "running");
-    match running.map(|step| step.id.as_str()) {
-        Some("create") => {
-            let kind = if record.kind == "macos" { "Mac" } else { "Linux" };
-            format!("Renting a {kind} host ({})…", record.size_label.as_ref().unwrap_or(&record.size))
-        }
-        Some("connect") => "Waiting for the host to start…".to_owned(),
-        Some("devices") => {
-            let message = running.and_then(|step| step.message.as_ref()?.as_deref()).filter(|message| !message.is_empty());
-            message.map_or_else(|| "Preparing the host…".to_owned(), |message| format!("Preparing: {message}"))
-        }
-        _ => "Setting up the host…".to_owned(),
     }
 }
 
@@ -1854,7 +1821,8 @@ async fn read_small_file(link: &dyn BoxConnection, path: &str) -> Option<String>
     link.read_file(path, options).await.ok()?.collect_text().await.ok()
 }
 
-fn box_port(port: i64) -> rt::Result<u16> {
+/// A port a box reported.
+pub fn box_port(port: i64) -> rt::Result<u16> {
     u16::try_from(port).map_err(|_| Error::new(format!("{port} is not a port")))
 }
 
@@ -1877,24 +1845,13 @@ fn output_of(result: &RemoteResult) -> &str {
     if result.stderr.is_empty() { &result.stdout } else { &result.stderr }
 }
 
-fn or_exit(tail: String, exit_code: i64) -> String {
+/// What a failed command said, else its exit code.
+pub fn or_exit(tail: String, exit_code: i64) -> String {
     if tail.is_empty() { format!("exit {exit_code}") } else { tail }
 }
 
 fn failure_of(result: &RemoteResult) -> String {
     or_exit(output_tail(output_of(result), None), result.exit_code)
-}
-
-fn unavailable(message: String) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into()
-}
-
-fn not_ready(message: String) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::PlatformNotReady, message).into()
-}
-
-fn invalid(message: String) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, message).into()
 }
 
 #[cfg(test)]

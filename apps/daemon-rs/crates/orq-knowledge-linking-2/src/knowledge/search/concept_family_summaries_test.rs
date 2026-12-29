@@ -8,16 +8,16 @@ use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRou
 use orq_knowledge_search_1::knowledge::search::concept_families::{
     ConceptFamily, KnowledgeConceptFamiliesPort, KnowledgeConceptFamilyLookup, concept_family_id,
 };
-use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
+use orq_knowledge_search_1::knowledge::search::graph::{GraphConcept, KnowledgeGraph};
 use orq_knowledge_search_2::knowledge::search::similarity::KnowledgeSimilarityStore;
 use orq_knowledge_search_3::knowledge::search::concept_family_summaries::{
-    FAMILY_FALLBACK_NAME, FAMILY_SUMMARY_MAX_ENTRIES, FAMILY_SUMMARY_STEP, FAMILY_SUMMARY_SYSTEM, FamilySummaryEntry, KnowledgeConceptFamilySummaries,
+    FAMILY_FALLBACK_NAME, FAMILY_SUMMARY_STEP, FAMILY_SUMMARY_SYSTEM, FamilySummaryEntry, KnowledgeConceptFamilySummaries,
     KnowledgeConceptFamilySummariesOptions, family_summary_input, parse_family_summary_answer, validate_family_summary_answer,
 };
 use orq_knowledge_search_3::knowledge::search::concept_summaries::ATTRIBUTED_NOTE;
 use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeStore, load_graph, silent_logger};
-use rt::testing::{TempDir, temp_dir};
-use rt::{fs, json, str16};
+use rt::testing::{TempDir, read_json, temp_dir};
+use rt::{fs, json, re, str16};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -201,12 +201,30 @@ async fn the_task_shows_the_members_and_their_entries() {
     // The long guide: excerpted.
     let guide = str16::len(entry_shown(&task, JASON));
     assert!(guide < 2_000, "excerpted ({guide} chars)");
-    // At most twelve entries.
-    let entry = |i| FamilySummaryEntry { id: format!("ke_{i}"), text: "x".into(), ..Default::default() };
-    let entries: Vec<_> = (0..FAMILY_SUMMARY_MAX_ENTRIES).map(entry).collect();
-    let many = family_summary_input("Tactic", &["a b c".to_owned(), "d e f".to_owned()], &entries);
-    assert!(many.contains("ENTRIES (12)"));
-    assert!(many.contains("Title: (untitled)\nBy: unknown\nKind: note\nText:"));
+    let entry = FamilySummaryEntry { id: "ke_0".into(), text: "x".into(), ..Default::default() };
+    let bare = family_summary_input("Tactic", &["a b c".to_owned(), "d e f".to_owned()], &[entry]);
+    assert!(bare.contains("Title: (untitled)\nBy: unknown\nKind: note\nText:"));
+    // Fourteen entries behind the family: twelve are shown, each member's own among them.
+    let extra: Vec<String> = (0..8).map(|i| format!("ke_extraextra{i}a")).collect();
+    for id in &extra {
+        f.store.put(id, "TikTok account warm-up: scroll first.", &[TIKTOK], by(Some("Another guide"), Some("Someone"), None, "post"), true);
+    }
+    let backed = |concept: &Rc<GraphConcept>| {
+        let mut concept = GraphConcept::clone(concept);
+        if concept.id() == "tactic-tiktok-warmup" {
+            concept.entry_ids.extend(extra.iter().cloned());
+        }
+        Rc::new(concept)
+    };
+    let concepts: Rc<[Rc<GraphConcept>]> = f.graph.current_concepts().iter().map(backed).collect();
+    let options = KnowledgeConceptFamilySummariesOptions { concepts: Rc::new(move || concepts.clone()), ..f.options() };
+    let many = tasks(&*KnowledgeConceptFamilySummaries::new(options)).await.remove(0);
+    let inputs = listed(&many, "inputs");
+    assert_eq!(inputs.len(), 12);
+    assert!(many.user.contains("ENTRIES (12)"));
+    for id in [JASON, YANME, EVGENIY, EMA] {
+        assert!(inputs.iter().any(|input| input == id), "{id}");
+    }
 }
 
 /// the task reads an author's own entry attributed to a member, saying so
@@ -275,7 +293,7 @@ async fn a_family_is_asked_again_when_it_changes() {
     summaries.record(&task.payload, &warmup_answer(&task)).await.unwrap();
     summaries.record(&task.payload, "not json").await.unwrap(); // ignored
     summaries.record(&json!({ "nonsense": true }), &warmup_answer(&task)).await.unwrap(); // ignored
-    let file = read_file(&f.path).await;
+    let file = read_json(&f.path);
     assert_eq!(file["version"], KNOWLEDGE_CONCEPT_FAMILIES_VERSION);
     let kept = file["families"].as_array().unwrap();
     assert_eq!(kept.len(), 1);
@@ -301,7 +319,7 @@ async fn a_family_is_asked_again_when_it_changes() {
     let other = tasks(&again).await.remove(0);
     let answer = json!({ "name": "Daily scrolling during the warm-up", "text": "How much to scroll.", "positions": [] });
     again.record(&other.payload, &json::stringify(&answer)).await.unwrap();
-    let after = read_file(&f.path).await;
+    let after = read_json(&f.path);
     let concepts: Vec<_> = after["families"].as_array().unwrap().iter().map(|family| family["concepts"].clone()).collect();
     assert_eq!(concepts, [json!(["tactic-warm-swipe", "tactic-warm-3"])]);
 
@@ -315,17 +333,42 @@ async fn a_family_is_asked_again_when_it_changes() {
 #[rt::test]
 async fn a_newer_file_is_never_written_and_a_given_up_family_is_skipped() {
     let f = fixture().await;
-    let newer = json!({ "version": KNOWLEDGE_CONCEPT_FAMILIES_VERSION + 1, "families": [] });
-    fs::write_file(&f.path, json::stringify(&newer)).await.unwrap();
-    assert_eq!(tasks(&*f.loaded().await).await.len(), 0);
+    let task = tasks(&*f.loaded().await).await.remove(0);
+    let written = json::stringify(&json!({ "version": KNOWLEDGE_CONCEPT_FAMILIES_VERSION + 1, "families": [] }));
+    fs::write_file(&f.path, &written).await.unwrap();
+    let newer = f.loaded().await;
+    assert_eq!(tasks(&newer).await.len(), 0);
+    newer.record(&task.payload, &warmup_answer(&task)).await.unwrap();
+    assert_eq!(fs::read_file_to_string(&f.path).await.unwrap(), written);
     fs::rm(&f.path, fs::RmOptions::default()).await.unwrap();
-    f.families.set(&[&MEMBERS, &["tactic-warm-swipe", "tactic-zzz-missing"]]);
+    let both = [&MEMBERS[..3], &MEMBERS[3..]];
+    f.families.set(&both);
     let summaries = KnowledgeConceptFamilySummaries::new(KnowledgeConceptFamilySummariesOptions { limit: Some(1), ..f.options() });
     summaries.load().await;
     let first = tasks(&summaries).await.remove(0).label;
-    // The other family has one concept left in the graph: never due. So nothing after the first.
-    let next = summaries.tasks(KnowledgeRoundTaskOptions { skip: Some(Rc::new(move |task| task.label == first)) }).await.unwrap();
-    assert_eq!(next.len(), 0);
+    let given_up = first.clone();
+    let skip = KnowledgeRoundTaskOptions { skip: Some(Rc::new(move |task| task.label == given_up)) };
+    let next = summaries.tasks(skip).await.unwrap().remove(0).label;
+    let named = both.map(|concepts| format!("{FAMILY_SUMMARY_STEP} {}", family_id(concepts)));
+    assert_eq!(sorted([&*first, &*next]), sorted([&*named[0], &*named[1]]));
+}
+
+/// a file that is there but cannot be read is not written over
+#[rt::test]
+async fn a_file_that_cannot_be_read_is_not_written_over() {
+    let f = fixture().await;
+    let task = tasks(&*f.loaded().await).await.remove(0);
+    // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+    fs::symlink(&f.path, &f.path).await.unwrap();
+    let logger = silent_logger();
+    let summaries = KnowledgeConceptFamilySummaries::new(KnowledgeConceptFamilySummariesOptions { logger: Some(logger.clone()), ..f.options() });
+    summaries.load().await;
+    let lines = logger.lines.borrow().clone();
+    assert_eq!(lines.len(), 1);
+    assert!(re!(r"concept-families\.json could not be read.*ELOOP").test(&lines[0]), "{lines:?}");
+    assert!(tasks(&summaries).await.is_empty(), "nothing asked");
+    summaries.record(&task.payload, &warmup_answer(&task)).await.unwrap();
+    assert_eq!(fs::sync::readlink(&f.path).unwrap(), f.path);
 }
 
 /// visibility: the family on every member's detail; its name and summary only for a caller who can see every entry, members only those it can see; never a

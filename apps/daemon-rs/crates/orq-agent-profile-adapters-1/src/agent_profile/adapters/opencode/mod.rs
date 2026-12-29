@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/opencode/index.ts
 //!
-//! OpenCode 1.18's global profile (spec §3, §4.6): everything under `~/.config/opencode` plus the skills it inherits from `~/.claude/skills` and
+//! OpenCode 1.18's global profile: everything under `~/.config/opencode` plus the skills it inherits from `~/.claude/skills` and
 //! `~/.agents/skills`.
 //!
 //! | Kind | Where | Off |
@@ -13,7 +13,7 @@
 //!
 //! Config edits go through `jsonc.rs` into the file OpenCode itself writes (`config.rs`), comments kept. `plugin/orquester-status.js` is
 //! Orquester's own and locked. `opencode serve` caches its config for good, so every mutation notes that servers restart when idle (the service
-//! asks the agent host to recycle them, spec §4.8).
+//! asks the agent host to recycle them).
 pub mod config;
 pub mod jsonc;
 pub mod mcp;
@@ -24,28 +24,29 @@ use async_trait::async_trait;
 use config::{CONFIG_FILE_NAMES, ConfigFile, ConfigState, agents_overriding_skill, merged_with_target, permission_config, read_config_state, skill_allowed};
 use indexmap::{IndexMap, IndexSet};
 use jsonc::{
-    BOM, JSONPath, JsonObject, Segment, assert_jsonc_object, has_key, insert_jsonc_array_item, insert_jsonc_member, jsonc_value_text,
+    BOM, JSONPath, JsonObject, Segment, assert_jsonc_object, insert_jsonc_array_item, insert_jsonc_member, jsonc_value_text,
     parse_jsonc_object, replace_jsonc_object, set_jsonc,
 };
 use mcp::{mcp_entry_from_draft, mcp_entry_from_portable, mcp_entry_type, mcp_meta, mcp_portable, mcp_view};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterFuture, AdapterMutationResult, AdapterSnapshot, KeepBothRequest, KeepBothTaken, PortableItem, ProfileAdapter, ProfileAdapterContext,
+    item_source, open_file_warning, user_source, warning,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     CopyTreeOptions, Frontmatter, FrontmatterYaml, FrontmatterYamlOptions, MarkdownItemDraft, MarkdownWriteOptions, ProfileBackups, ProfileStash,
     ProfileWriteOptions, SKILL_FILE, SecretDigester, StashEntry, StashOriginal, assert_command_name, assert_mcp_server_name, assert_skill_name,
     content_hash, copy_tree, frontmatter_from_json, frontmatter_to_json, is_valid_command_name, is_valid_mcp_server_name, is_valid_skill_name,
-    item_id, keep_both_taken_sets, merge_frontmatter, path_kind, read_skill_files, read_text_if_exists, remove_profile_path, write_command,
-    write_profile_file, write_profile_file_verified, write_skill,
+    item_id, keep_both_taken_sets, line_count, merge_frontmatter, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists,
+    remove_profile_path, serialize_markdown_document, write_command, write_profile_file, write_profile_file_verified, write_skill,
 };
 use orq_api_5::api_pkg::{
-    AGENT_PROFILE_KINDS, AgentProfileAgentId, MarkdownDocumentDraft, MarkdownDocumentView, McpServerDraft, PluginInstallDraft, PluginView,
+    AgentProfileAgentId, MarkdownDocumentDraft, MarkdownDocumentView, McpServerDraft, PluginInstallDraft, PluginView,
     ProfileConflictPolicy, ProfileCopyableKind, ProfileInstructionsInfo, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail,
-    ProfileItemDraft, ProfileItemKind, ProfileItemSource, ProfileItemSourceType, ProfileItemWarning, ProfileItemWarningAction,
+    ProfileItemDraft, ProfileItemKind, ProfileItemSource, ProfileItemSourceType,
 };
 use orq_config_3::config_pkg::agent_profile_imports_dir;
-use rt::fs::{self, MkdirOptions};
+use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Map, Value};
 use rt::{date, path, str16};
 use scan::{FoundCommand, FoundSkill, OPENCODE_YAML, find_commands, find_plugin_files, find_skills, parse_open_code_document};
@@ -64,11 +65,13 @@ const OPENCODE_RECYCLE_NOTE: &str = "OpenCode servers restart when idle to pick 
 /// Orquester's own status plugin (`agent-hooks` rewrites it): listed, never touched.
 const ORQUESTER_PLUGIN_REL: &str = "plugin/orquester-status.js";
 
-const SKILL_DESCRIPTION_MAX: usize = 1024;
+/// Warns that other folders hold a skill of the same name.
+const SKILL_DUPLICATE: &str = "opencode-skill-duplicate";
 
-fn user_source() -> ProfileItemSource {
-    ProfileItemSource { r#type: ProfileItemSourceType::User, label: "User".to_owned(), ..Default::default() }
-}
+/// Ends the item id of a turned-off copy whose live twin has the plain id; no name ends like this.
+const STASHED_TWIN_SUFFIX: &str = "//off";
+
+const SKILL_DESCRIPTION_MAX: usize = 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SkillOrigin {
@@ -83,7 +86,7 @@ impl SkillOrigin {
             Self::Claude => ("From Claude", Some(AgentProfileAgentId::Claude)),
             Self::Agents => ("Shared · ~/.agents", None),
         };
-        ProfileItemSource { r#type: ProfileItemSourceType::Inherited, label: label.to_owned(), owner_agent, ..Default::default() }
+        ProfileItemSource { owner_agent, ..item_source(ProfileItemSourceType::Inherited, label) }
     }
 }
 
@@ -139,6 +142,25 @@ impl Model {
         self.entries.contains_key(&item_id(kind, name))
     }
 
+    /// Whether a command file's frontmatter `name` is `name`: that file owns it in OpenCode. The command file `except` is not looked at.
+    fn named_by_frontmatter(&self, name: &str, except: Option<&str>) -> bool {
+        let owns = |entry: &Entry| match &entry.data {
+            EntryData::CommandFile(CommandFile { command, .. }) => {
+                command.invoked_as.as_deref() == Some(name) && except != Some(command.file.as_str())
+            }
+            _ => false,
+        };
+        self.entries.values().any(owns)
+    }
+
+    /// Refuses a rename onto a command that exists, or onto the frontmatter `name` of another file (than `renaming`).
+    fn refuse_taken_command(&self, name: &str, renaming: Option<&str>) -> rt::Result<()> {
+        if self.has(ProfileItemKind::Command, name) || self.named_by_frontmatter(name, renaming) {
+            return Err(profile_errors::exists(name).into());
+        }
+        Ok(())
+    }
+
     fn find(&self, id: &str) -> rt::Result<&Entry> {
         self.entries.get(id).ok_or_else(|| profile_errors::not_found(id).into())
     }
@@ -161,14 +183,6 @@ impl Model {
     }
 }
 
-fn warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
-    ProfileItemWarning { code: code.to_owned(), message: message.into(), action: None }
-}
-/// A warning whose fix is opening the file.
-fn open_file_warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
-    ProfileItemWarning { action: Some(ProfileItemWarningAction::OpenFile), ..warning(code, message) }
-}
-
 fn mutation(item_id: String) -> AdapterMutationResult {
     mutation_with(item_id, Vec::new())
 }
@@ -179,11 +193,6 @@ fn mutation_with(item_id: String, mut notes: Vec<String>) -> AdapterMutationResu
 /// `{ itemIds: [id], notes: [] }`: nothing OpenCode loads changed.
 fn quiet(id: &str) -> AdapterMutationResult {
     AdapterMutationResult { item_ids: vec![id.to_owned()], notes: Vec::new() }
-}
-
-fn line_count(text: &str) -> i64 {
-    let breaks = text.matches('\n').count() as i64;
-    if text.is_empty() || text.ends_with('\n') { breaks } else { breaks + 1 }
 }
 
 fn spec_of(raw: &Value) -> Option<&str> {
@@ -258,8 +267,8 @@ fn check_skill_description(frontmatter: &Frontmatter) -> rt::Result<()> {
     Ok(())
 }
 
-fn skill_notes(config: &ConfigState, name: &str) -> Vec<String> {
-    if skill_allowed(&config.merged, name) {
+fn skill_notes(merged: &JsonObject, name: &str) -> Vec<String> {
+    if skill_allowed(merged, name) {
         return Vec::new();
     }
     vec![format!("\"{name}\" is turned off by a permission rule; turn it on here to use it.")]
@@ -269,7 +278,7 @@ fn load_mcp(config: &ConfigState, secrets: &SecretDigester, entries: &mut Entrie
     let target_mcp = object_at(config.target_value.as_ref(), "mcp");
     for (name, effective) in object_at(Some(&config.merged), "mcp").into_iter().flatten() {
         let Value::Object(effective) = effective else { continue };
-        let files: Vec<_> = config.files.iter().filter(|file| section(file, "mcp").is_some_and(|mcp| has_key(mcp, name))).collect();
+        let files: Vec<_> = config.files.iter().filter(|file| section(file, "mcp").is_some_and(|mcp| mcp.contains_key(name))).collect();
         let defines = |file: &ConfigFile| object_at(section(file, "mcp"), name).and_then(mcp_entry_type).is_some();
         let defined_in = files.iter().rfind(|file| defines(file)).or(files.last());
         let elsewhere: Vec<_> = files.iter().copied().filter(|file| file.path != config.target_path).collect();
@@ -395,7 +404,7 @@ fn load_config_commands(config: &ConfigState, entries: &mut Entries) {
             existing.item.warnings.push(warning("opencode-command-duplicate", message));
             continue;
         }
-        let sets = |file: &ConfigFile| section(file, "command").is_some_and(|commands| has_key(commands, name));
+        let sets = |file: &ConfigFile| section(file, "command").is_some_and(|commands| commands.contains_key(name));
         let elsewhere: Vec<_> = config.files.iter().filter(|file| file.path != config.target_path && sets(file)).collect();
         let mut warnings = Vec::new();
         if !elsewhere.is_empty() {
@@ -426,14 +435,16 @@ fn load_config_commands(config: &ConfigState, entries: &mut Entries) {
 
 fn add_stashed(kind: ProfileItemKind, stashed: &[StashEntry], entries: &mut Entries) {
     for entry in stashed.iter().filter(|entry| entry.kind == kind) {
-        if let Some(live) = entries.get_mut(&entry.id) {
+        // Beside a live twin it is listed under an id of its own, so it can be deleted.
+        let mut id = entry.id.clone();
+        if let Some(live) = entries.get_mut(&id) {
             let message = "A turned-off copy is also kept aside; delete that copy before turning this one off.";
             live.item.warnings.push(warning("opencode-stashed-copy", message));
-            continue;
+            id.push_str(STASHED_TWIN_SUFFIX);
         }
         let source = if matches!(entry.original, StashOriginal::Path { .. }) { "file" } else { "config" };
         let item = ProfileItem {
-            id: entry.id.clone(),
+            id,
             kind,
             name: entry.name.clone(),
             description: entry.meta.as_ref().and_then(|meta| text_at(meta, "description")).map(str::to_owned),
@@ -575,6 +586,48 @@ fn skill_permission_edit(text: &str, name: &str, action: Option<&str>, inherited
     Ok(next)
 }
 
+/// The action string that stands for every skill (`permission.skill`, or the legacy `tools.skill`), if any.
+fn blanket_skill_rule(config: &ConfigState) -> Option<String> {
+    text_at(&permission_config(&config.merged), "skill").map(str::to_owned)
+}
+
+/// The target's `permission.skill.<name>`.
+fn own_skill_rule<'a>(config: &'a ConfigState, name: &str) -> Option<&'a Value> {
+    object_at(object_at(config.target_value.as_ref(), "permission"), "skill")?.get(name)
+}
+
+/// `text` without the permission rule of the skill `name`, which stays while another skill of that name needs it.
+fn drop_skill_rule(config: &ConfigState, text: &str, item: &ProfileItem, name: &str) -> rt::Result<String> {
+    let shared = item.warnings.iter().any(|warning| warning.code == SKILL_DUPLICATE);
+    if shared || own_skill_rule(config, name).is_none() { Ok(text.to_owned()) } else { skill_permission_edit(text, name, None, None) }
+}
+
+/// `text` with the skill `name` turned off; refused when a later rule lets it through anyway.
+fn deny_skill(config: &ConfigState, text: &str, name: &str) -> rt::Result<String> {
+    let next = skill_permission_edit(text, name, Some("deny"), blanket_skill_rule(config).as_deref())?;
+    if skill_allowed(&merged_with_target(config, &next)?, name) {
+        let message = format!(
+            "A later permission rule in the config lets \"{name}\" through anyway; OpenCode applies the last matching rule. Move the skill rules after it by hand."
+        );
+        return Err(profile_errors::invalid_item(message).into());
+    }
+    Ok(next)
+}
+
+/// The target's text after `skill` is renamed to `name`: its own permission rule moves along, and a skill that is off stays off.
+fn renamed_skill_rules(config: &ConfigState, item: &ProfileItem, skill: &FoundSkill, name: &str) -> rt::Result<String> {
+    let mut text = config.target_text.clone();
+    let rule = own_skill_rule(config, &skill.name);
+    if !item.enabled {
+        if skill.named && skill_allowed(&config.merged, name) {
+            text = deny_skill(config, &text, name)?;
+        }
+    } else if let Some(action) = rule.and_then(Value::as_str).filter(|action| *action != "deny") {
+        text = skill_permission_edit(&text, name, Some(action), blanket_skill_rule(config).as_deref())?;
+    }
+    drop_skill_rule(config, &text, item, &skill.name)
+}
+
 /// What every adapter shares: one backups ring and one stash.
 #[derive(Clone)]
 pub struct OpenCodeProfileAdapterDeps {
@@ -702,7 +755,7 @@ impl OpenCodeProfileAdapter {
                     format!("{} other skills are named \"{}\" ({}); OpenCode loads only one of them.", dirs.len(), item.name, dirs.join(", "))
                 }
             };
-            item.warnings.push(warning("opencode-skill-duplicate", message));
+            item.warnings.push(warning(SKILL_DUPLICATE, message));
         }
     }
 
@@ -734,8 +787,7 @@ impl OpenCodeProfileAdapter {
                 }
                 let locked = rel == ORQUESTER_PLUGIN_REL;
                 let text = fs::read_file_to_string(&found.file).await.unwrap_or_default();
-                let orquester =
-                    || ProfileItemSource { r#type: ProfileItemSourceType::Orquester, label: "Orquester".to_owned(), ..Default::default() };
+                let orquester = || item_source(ProfileItemSourceType::Orquester, "Orquester");
                 let item = ProfileItem {
                     id,
                     kind: ProfileItemKind::Plugin,
@@ -862,7 +914,7 @@ impl OpenCodeProfileAdapter {
         let name = self.claim_skill_name(&model, &document.name, policy, &IndexSet::new()).await?;
         let draft = MarkdownItemDraft { name: name.clone(), frontmatter, body: document.body };
         write_skill(&self.skills_root(), draft, &self.markdown_options()).await?;
-        Ok(mutation_with(item_id(ProfileItemKind::Skill, &name), skill_notes(&model.config, &name)))
+        Ok(mutation_with(item_id(ProfileItemKind::Skill, &name), skill_notes(&model.config.merged, &name)))
     }
 
     fn claim_command_name(
@@ -873,16 +925,8 @@ impl OpenCodeProfileAdapter {
         also_taken: &IndexSet<String>,
     ) -> rt::Result<String> {
         assert_command_name(name)?;
-        // A file whose frontmatter `name` is this one already owns it in OpenCode.
-        let renamed_to = |candidate: &str| {
-            let invoked_as = |entry: &Entry| match &entry.data {
-                EntryData::CommandFile(CommandFile { command, .. }) => command.invoked_as.as_deref() == Some(candidate),
-                _ => false,
-            };
-            model.entries.values().any(invoked_as)
-        };
         let taken =
-            |candidate: &str| model.has(ProfileItemKind::Command, candidate) || renamed_to(candidate) || also_taken.contains(candidate);
+            |candidate: &str| model.has(ProfileItemKind::Command, candidate) || model.named_by_frontmatter(candidate, None) || also_taken.contains(candidate);
         if !taken(name) {
             return Ok(name.to_owned());
         }
@@ -892,7 +936,7 @@ impl OpenCodeProfileAdapter {
             ProfileConflictPolicy::Replace => {
                 let existing = model.entries.get(&item_id(ProfileItemKind::Command, name)).filter(|entry| entry.item.editable);
                 let own = |entry: &Entry| matches!(&entry.data, EntryData::CommandFile(file) if file.root == self.commands_root());
-                if renamed_to(name) || !existing.is_some_and(own) {
+                if model.named_by_frontmatter(name, None) || !existing.is_some_and(own) {
                     let message = format!("\"{name}\" cannot be replaced from here: turn it on or delete it first.");
                     return Err(profile_errors::invalid_item(message).into());
                 }
@@ -961,7 +1005,6 @@ impl OpenCodeProfileAdapter {
 
     async fn update_mcp(&self, model: &Model, entry: &McpEntry, draft: &McpServerDraft) -> rt::Result<AdapterMutationResult> {
         let config = &model.config;
-        require_config(config)?;
         let next = mcp_entry_from_draft(draft, entry.target_entry.as_ref())?;
         let text = if draft.name != entry.name {
             assert_mcp_server_name(&draft.name)?;
@@ -980,7 +1023,7 @@ impl OpenCodeProfileAdapter {
     async fn update_skill(
         &self,
         model: &Model,
-        id: &str,
+        item: &ProfileItem,
         skill: &FoundSkill,
         document: MarkdownDocumentDraft,
     ) -> rt::Result<AdapterMutationResult> {
@@ -991,22 +1034,36 @@ impl OpenCodeProfileAdapter {
         if name == skill.name {
             // The merged frontmatter is the file's as OpenCode reads it (its colon fallback included).
             write_skill(&root, MarkdownItemDraft { name, frontmatter, body }, &self.markdown_options()).await?;
-            return Ok(mutation(id.to_owned()));
+            return Ok(mutation(item.id.clone()));
         }
         assert_skill_name(&name)?;
         let new_dir = path::join(&[&root, &name]);
         if model.has(ProfileItemKind::Skill, &name) || path_kind(&new_dir).await?.is_some() {
             return Err(profile_errors::exists(&name).into());
         }
+        // A config that does not parse hides the rules that must move along.
+        require_config(&model.config)?;
+        let text = renamed_skill_rules(&model.config, item, skill, &name)?;
         let copied = copy_tree(&skill.dir, &new_dir, CopyTreeOptions { refuse_symlinks: false }).await?;
         frontmatter.insert("name".to_owned(), (&name).into());
-        write_skill(&root, MarkdownItemDraft { name: name.clone(), frontmatter, body }, &self.markdown_options()).await?;
+        let write = async {
+            write_skill(&root, MarkdownItemDraft { name: name.clone(), frontmatter, body }, &self.markdown_options()).await?;
+            if text != model.config.target_text {
+                self.write_config(&model.config, &text).await?;
+            }
+            rt::Result::Ok(())
+        };
+        if let Err(error) = write.await {
+            // The old skill and its rule are untouched: only the copy goes.
+            fs::rm(&new_dir, RmOptions::RECURSIVE_FORCE).await?;
+            return Err(error);
+        }
         remove_profile_path(&skill.dir, &self.write_options()).await?;
         let mut notes = Vec::new();
         if !copied.skipped.is_empty() {
             notes.push(format!("Left out while renaming (symlinks): {}.", copied.skipped.join(", ")));
         }
-        notes.extend(skill_notes(&model.config, &name));
+        notes.extend(skill_notes(&merged_with_target(&model.config, &text)?, &name));
         Ok(mutation_with(item_id(ProfileItemKind::Skill, &name), notes))
     }
 
@@ -1024,9 +1081,7 @@ impl OpenCodeProfileAdapter {
         let renamed = name != entry.command.name;
         if renamed {
             assert_command_name(&name)?;
-            if model.has(ProfileItemKind::Command, &name) {
-                return Err(profile_errors::exists(&name).into());
-            }
+            model.refuse_taken_command(&name, Some(&entry.command.file))?;
         }
         let new_id = item_id(ProfileItemKind::Command, &name);
         write_command(&entry.root, MarkdownItemDraft { name, frontmatter, body }, &self.markdown_options()).await?;
@@ -1044,7 +1099,6 @@ impl OpenCodeProfileAdapter {
         document: MarkdownDocumentDraft,
     ) -> rt::Result<AdapterMutationResult> {
         let config = &model.config;
-        require_config(config)?;
         let MarkdownItemDraft { name, frontmatter, body } = document.into();
         check_command_draft_frontmatter(&frontmatter)?;
         let (current, _) = config_command_document(Some(entry.target_entry.as_ref().unwrap_or(&entry.entry)));
@@ -1054,9 +1108,7 @@ impl OpenCodeProfileAdapter {
         json::order_keys(&mut next);
         let text = if name != entry.name {
             assert_command_name(&name)?;
-            if model.has(ProfileItemKind::Command, &name) {
-                return Err(profile_errors::exists(&name).into());
-            }
+            model.refuse_taken_command(&name, None)?;
             let removed = set_jsonc(&config.target_text, &at("command", &entry.name), None)?;
             set_jsonc(&removed, &at("command", &name), Some(&Value::Object(next)))?
         } else {
@@ -1068,7 +1120,6 @@ impl OpenCodeProfileAdapter {
 
     async fn toggle_mcp(&self, model: &Model, id: &str, entry: &McpEntry, enabled: bool) -> rt::Result<AdapterMutationResult> {
         let config = &model.config;
-        require_config(config)?;
         let path = at("mcp", &entry.name);
         let key_path = |key: &str| [path.as_slice(), &[key.into()]].concat();
         let effective_enabled = |text: &str| -> rt::Result<Option<bool>> {
@@ -1110,23 +1161,14 @@ impl OpenCodeProfileAdapter {
 
     async fn toggle_skill(&self, model: &Model, id: &str, name: &str, enabled: bool) -> rt::Result<AdapterMutationResult> {
         let config = &model.config;
-        require_config(config)?;
         let allowed_in = |text: &str| -> rt::Result<bool> { Ok(skill_allowed(&merged_with_target(config, text)?, name)) };
-        let permission = permission_config(&config.merged);
-        let inherited = text_at(&permission, "skill");
         let mut text;
         if !enabled {
-            text = skill_permission_edit(&config.target_text, name, Some("deny"), inherited)?;
-            if allowed_in(&text)? {
-                let message = format!(
-                    "A later permission rule in the config lets \"{name}\" through anyway; OpenCode applies the last matching rule. Move the skill rules after it by hand."
-                );
-                return Err(profile_errors::invalid_item(message).into());
-            }
+            text = deny_skill(config, &config.target_text, name)?;
         } else {
             text = skill_permission_edit(&config.target_text, name, None, None)?;
             if !allowed_in(&text)? {
-                text = skill_permission_edit(&text, name, Some("allow"), inherited)?;
+                text = skill_permission_edit(&text, name, Some("allow"), blanket_skill_rule(config).as_deref())?;
             }
             if !allowed_in(&text)? {
                 let message = format!(
@@ -1166,7 +1208,6 @@ impl OpenCodeProfileAdapter {
             return Ok(mutation(id.clone()));
         }
         let config = &model.config;
-        require_config(config)?;
         // The fragment: the entry, the key (or package) it followed (`null`: it was first), and its text as it was written (comments, layout),
         // put back when it still reads the same.
         let (path, mut data) = match &entry.data {
@@ -1199,8 +1240,8 @@ impl OpenCodeProfileAdapter {
     async fn restore_stashed(&self, model: &Model, item: &ProfileItem, stash: &StashEntry) -> rt::Result<AdapterMutationResult> {
         let agent = AGENT.as_str();
         let StashOriginal::Fragment { data } = &stash.original else {
-            self.stash.restore_path(agent, item.kind, &item.id).await?;
-            return Ok(mutation(item.id.clone()));
+            self.stash.restore_path(agent, item.kind, &stash.id).await?;
+            return Ok(mutation(stash.id.clone()));
         };
         let config = &model.config;
         require_config(config)?;
@@ -1214,7 +1255,7 @@ impl OpenCodeProfileAdapter {
                 return Err(unreadable_stash(item));
             };
             let commands = object_at(config.target_value.as_ref(), "command");
-            if commands.is_some_and(|commands| has_key(commands, name)) {
+            if commands.is_some_and(|commands| commands.contains_key(name)) {
                 return Err(profile_errors::stash_conflict(&format!("command.{name} in {}", config.target_path)).into());
             }
             let keys = commands.map(json::keys).unwrap_or_default();
@@ -1241,8 +1282,8 @@ impl OpenCodeProfileAdapter {
             insert_jsonc_array_item(&config.target_text, &["plugin".into()], index, entry, raw)?
         };
         self.write_config(config, &text).await?;
-        self.stash.remove(agent, item.kind, &item.id).await?;
-        Ok(mutation(item.id.clone()))
+        self.stash.remove(agent, item.kind, &stash.id).await?;
+        Ok(mutation(stash.id.clone()))
     }
 
     async fn import_skill(&self, requested: &str, source: &str, policy: ProfileConflictPolicy) -> rt::Result<AdapterMutationResult> {
@@ -1264,7 +1305,7 @@ impl OpenCodeProfileAdapter {
         if !copied.skipped.is_empty() {
             notes.push(format!("Left out (symlinks and special files): {}.", copied.skipped.join(", ")));
         }
-        notes.extend(skill_notes(&model.config, &name));
+        notes.extend(skill_notes(&model.config.merged, &name));
         Ok(mutation_with(item_id(ProfileItemKind::Skill, &name), notes))
     }
 }
@@ -1311,9 +1352,6 @@ impl ProfileAdapter for OpenCodeProfileAdapter {
 
     async fn create(&self, draft: ProfileItemDraft, on_conflict: ProfileConflictPolicy) -> rt::Result<AdapterMutationResult> {
         let kind = draft.kind();
-        if !AGENT_PROFILE_KINDS.opencode.contains(&kind) {
-            return Err(profile_errors::kind_not_supported(LABEL, kind.as_str()).into());
-        }
         match draft {
             ProfileItemDraft::Mcp { mcp } => self.create_mcp(mcp, None, on_conflict).await,
             ProfileItemDraft::Skill { document } => self.create_skill(document, on_conflict).await,
@@ -1334,7 +1372,7 @@ impl ProfileAdapter for OpenCodeProfileAdapter {
         }
         match (data, draft) {
             (EntryData::Mcp(entry), ProfileItemDraft::Mcp { mcp }) => self.update_mcp(&model, entry, &mcp).await,
-            (EntryData::Skill(skill), ProfileItemDraft::Skill { document }) => self.update_skill(&model, id, skill, document).await,
+            (EntryData::Skill(skill), ProfileItemDraft::Skill { document }) => self.update_skill(&model, item, skill, document).await,
             (EntryData::CommandFile(entry), ProfileItemDraft::Command { document }) => {
                 self.update_command_file(&model, id, entry, document).await
             }
@@ -1373,15 +1411,16 @@ impl ProfileAdapter for OpenCodeProfileAdapter {
             EntryData::Skill(skill) => {
                 remove_profile_path(&skill.dir, &self.write_options()).await?;
                 // A stale `deny` would silently turn off a later skill of the same name.
-                let rules = object_at(object_at(config.target_value.as_ref(), "permission"), "skill");
-                if !config.broken && rules.is_some_and(|rules| rules.contains_key(&skill.name)) {
-                    let text = skill_permission_edit(&config.target_text, &skill.name, None, None)?;
-                    self.write_config(config, &text).await?;
+                if !config.broken {
+                    let text = drop_skill_rule(config, &config.target_text, item, &skill.name)?;
+                    if text != config.target_text {
+                        self.write_config(config, &text).await?;
+                    }
                 }
                 return Ok(mutation(id.to_owned()));
             }
-            EntryData::Stash(_) => {
-                self.stash.remove(AGENT.as_str(), item.kind, id).await?;
+            EntryData::Stash(stash) => {
+                self.stash.remove(AGENT.as_str(), item.kind, &stash.id).await?;
                 return Ok(quiet(id));
             }
             EntryData::CommandFile(CommandFile { command: FoundCommand { file, .. }, .. }) | EntryData::PluginFile { file } => {
@@ -1392,7 +1431,6 @@ impl ProfileAdapter for OpenCodeProfileAdapter {
             EntryData::CommandConfig(CommandConfig { name, .. }) => at("command", name),
             EntryData::PluginConfig(PluginConfig { index, .. }) => at("plugin", *index),
         };
-        require_config(config)?;
         self.write_config(config, &set_jsonc(&config.target_text, &config_path, None)?).await?;
         Ok(mutation(id.to_owned()))
     }
@@ -1458,6 +1496,12 @@ impl ProfileAdapter for OpenCodeProfileAdapter {
                 // The copy itself is the temp entry: the caller deletes `dir` and nothing is left behind.
                 let dir = path::join(&[&parent, &format!("export-opencode-{}", rt::crypto::random_uuid())]);
                 copy_tree(&skill.dir, &dir, CopyTreeOptions { refuse_symlinks: false }).await?;
+                if parse_markdown_document(&skill.text, FrontmatterYamlOptions::default()).is_err() {
+                    // It loads only through OpenCode's own retry: the copy gets frontmatter every agent can read.
+                    let file = path::join(&[&dir, SKILL_FILE]);
+                    fs::rm(&file, RmOptions { force: true, ..Default::default() }).await?;
+                    fs::write_file(&file, serialize_markdown_document(&skill.frontmatter, &skill.body, FrontmatterYamlOptions::default())?).await?;
+                }
                 Ok(PortableItem::Skill { name: skill.name.clone(), dir })
             }
             data if item.kind == ProfileItemKind::Command => {

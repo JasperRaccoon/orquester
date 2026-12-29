@@ -1,6 +1,6 @@
 /**
- * OpenCode session-tool isolation on a SHARED server (design 2026-10-14
- * §1.2): thread A's model is never offered thread B's tools, and a subagent
+ * OpenCode session-tool isolation on a SHARED server:
+ * thread A's model is never offered thread B's tools, and a subagent
  * is offered none.
  *
  * The check below is OpenCode's own, transcribed from the 1.18.34 bundle
@@ -99,7 +99,7 @@ for (const mode of ["approval-required", "full-access"] as const) {
   });
 }
 
-test("every tool of a denied server is dropped, its own tools kept (§12.1)", () => {
+test("every tool of a denied server is dropped, its own tools kept", () => {
   const own = openCodeSessionToolsServerName("thread-a");
   const session = withSessionToolRules(buildOpenCodePermissionRules("full-access"), { isolate: true, own: { serverName: own }, deny: ["orquester", "remote.api"] });
   const tools = [toolId(own, "echo"), toolId("orquester", "send_message"), toolId("remote_api", "list"), toolId("github", "issue"), "bash"];

@@ -51,6 +51,16 @@ test("mcp-json blanks secrets in the box copy and restores them on approval, kee
   assert.equal(codec.executableKeysChanged(codec.hostView(host, identity), replaced, keys), true);
 });
 
+test("a config that repeats a key keeps none of its secrets in the box copy, and an approval edits the value readers see", () => {
+  const codec = syncCodec("mcp-json");
+  const host = buf('{"env":{"API_TOKEN":"old1"},"env":{"GITHUB_TOKEN":"old2","GITHUB_TOKEN":"live"},"theme":"dark"}');
+  const copy = codec.toBox(host, null, identity)!;
+  assert.deepEqual(JSON.parse(copy.toString("utf8")), { env: { GITHUB_TOKEN: "" }, theme: "dark" });
+  assert.doesNotMatch(copy.toString("utf8"), /old1|old2|live/);
+  const edited = buf('{"env":{"GITHUB_TOKEN":"","GITHUB_TOKEN":""},"theme":"light"}');
+  assert.deepEqual(JSON.parse(codec.toHost(edited, host, identity).toString("utf8")), { env: { GITHUB_TOKEN: "live" }, theme: "light" });
+});
+
 test("an unparseable config is never synced", () => {
   assert.equal(syncCodec("mcp-json").hostView(buf("{ broken"), identity), null);
   assert.equal(syncCodec("mcp-toml").toBox(buf("a = = 1"), null, identity), null);
@@ -169,7 +179,7 @@ test("claude-json maps project keys to Windows box paths and back", () => {
   assert.deepEqual(approved.projects["/w/p"], { hasTrustDialogAccepted: true, allowedTools: ["Bash"] });
 });
 
-test("S4: a blanked secret is never restored next to a target the box changed", () => {
+test("a blanked secret is never restored next to a target the box changed", () => {
   const codec = syncCodec("mcp-json");
   const host = buf(
     JSON.stringify(
@@ -225,7 +235,7 @@ test("S4: a blanked secret is never restored next to a target the box changed", 
   assert.equal(parseToml(toml.toHost(buf(tomlBox), tomlHost, identity).toString("utf8")).model_providers.p.experimental_bearer_token, "");
 });
 
-test("S6: nested process-starting and credential-routing keys make a change executable", () => {
+test("nested process-starting and credential-routing keys make a change executable", () => {
   const json = syncCodec("mcp-json");
   const changed = (codec: ReturnType<typeof syncCodec>, agent: Parameters<typeof executableConfigKeys>[0], rel: string, host: object, box: object): boolean =>
     codec.executableKeysChanged(codec.hostView(buf(JSON.stringify(host)), identity), codec.boxView(buf(JSON.stringify(box)), null, identity), executableConfigKeys(agent, rel));

@@ -1,7 +1,7 @@
 /**
  * Environment problems of the owner's own device hosts that are not their probe's Linux findings
  * (`android-remote.ts` `androidProbeProblems`): a machine that is asleep or offline, and a Mac's
- * Xcode path and developer mode (tailnet machines spec §4.4.8, §4.10). Each names the machine and
+ * Xcode path and developer mode. Each names the machine and
  * the exact fix; never raw command output.
  */
 

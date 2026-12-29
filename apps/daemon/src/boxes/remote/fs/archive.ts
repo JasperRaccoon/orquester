@@ -10,18 +10,11 @@ import { posix } from "node:path";
 
 import type { FsArchiveResponse } from "@orquester/api";
 
-import { MAX_ENTRIES, TOOL_TIMEOUT_MS, parse7z, parseBsdtar } from "../../../archive.ts";
+import { MAX_ENTRIES, TOOL_TIMEOUT_MS, archiveListArgs, archiveListEnv, parseArchiveListing, pickArchiveTool } from "../../../archive.ts";
 import { zipArgv, type ZipTool } from "../../../zip.ts";
 import type { BoxProcess } from "../../contracts.ts";
 import { boxTools, runBoxCommand, type BoxTools } from "./exec.ts";
 import type { BoxProjectFs } from "./project-fs.ts";
-
-/** The archive tool a box has, in the host's order of preference (7-Zip, then bsdtar). */
-export function archiveToolOf(tools: BoxTools): { bin: string; kind: "7z" | "bsdtar" } | null {
-  if (tools.sevenZip) return { bin: tools.sevenZip, kind: "7z" };
-  if (tools.bsdtar) return { bin: tools.bsdtar, kind: "bsdtar" };
-  return null;
-}
 
 /** The zip-writing tool a box has, in the host's order of preference (bsdtar, zip, 7-Zip). */
 export function zipToolOf(tools: BoxTools): ZipTool | null {
@@ -33,14 +26,19 @@ export function zipToolOf(tools: BoxTools): ZipTool | null {
 
 /** `listArchiveEntries` for a file in a box project (`path`: its contained host path). */
 export async function listBoxArchiveEntries(fs: BoxProjectFs, path: string): Promise<FsArchiveResponse> {
-  const tool = archiveToolOf(await boxTools(fs));
+  const tool = pickArchiveTool(path, await boxTools(fs));
   if (!tool) {
     return { supported: false, entries: [], truncated: false, reason: "No archive tool (7z/bsdtar) in the project's box." };
   }
   const boxPath = fs.toBox(path);
-  const args = tool.kind === "7z" ? ["l", "-slt", "-p", "--", boxPath] : ["-tvf", boxPath];
   try {
-    const run = await runBoxCommand(fs, { command: tool.bin, args, timeoutMs: TOOL_TIMEOUT_MS, maxStdoutBytes: 32 * 1024 * 1024 });
+    const run = await runBoxCommand(fs, {
+      command: tool.bin,
+      args: archiveListArgs(tool.kind, boxPath),
+      env: archiveListEnv(fs.connection.sys.os === "darwin"),
+      timeoutMs: TOOL_TIMEOUT_MS,
+      maxStdoutBytes: 32 * 1024 * 1024
+    });
     if (run.code !== 0) {
       const reason = run.timedOut
         ? `${tool.bin} timed out.`
@@ -49,8 +47,7 @@ export async function listBoxArchiveEntries(fs: BoxProjectFs, path: string): Pro
           : run.stderr.trim().split(/\r?\n/)[0] || `${tool.bin} exited with code ${run.code}.`;
       return { supported: false, entries: [], truncated: false, tool: tool.bin, reason };
     }
-    const stdout = run.stdout.toString("utf8");
-    const entries = tool.kind === "7z" ? parse7z(stdout) : parseBsdtar(stdout);
+    const entries = parseArchiveListing(tool.kind, run.stdout.toString("utf8"));
     const truncated = entries.length > MAX_ENTRIES;
     return { supported: true, entries: truncated ? entries.slice(0, MAX_ENTRIES) : entries, truncated, tool: tool.bin };
   } catch (error) {

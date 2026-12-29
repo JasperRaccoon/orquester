@@ -10,10 +10,11 @@ use orq_config_3::config_pkg::{
     parse_knowledge_linking_state, serialize_knowledge_linking_state,
 };
 use rt::date::Date;
-use rt::fs::{MkdirOptions, WriteFileOptions, mkdir, read_file_to_string, readdir, readdir_types, stat, write_file_with};
+use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file_to_string, readdir, readdir_types, rm, stat, write_file_with};
 use rt::json::{self, Value};
 use rt::path::{dirname, join};
 use rt::testing::{TempDir, temp_dir};
+use rt::Result;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 
@@ -115,6 +116,9 @@ struct Fixture {
 }
 impl Fixture {
     async fn build(&self, mode: KnowledgeGraphUpdateMode) -> BuiltUpdatedGraph {
+        self.try_build(mode).await.unwrap()
+    }
+    async fn try_build(&self, mode: KnowledgeGraphUpdateMode) -> Result<BuiltUpdatedGraph> {
         let options = BuildUpdatedGraphOptions {
             appdir: self.appdir.clone(),
             copy_dir: self.copy_dir.clone(),
@@ -123,7 +127,7 @@ impl Fixture {
             mode,
             now: Date::parse(NOW),
         };
-        build_updated_graph(options).await.unwrap()
+        build_updated_graph(options).await
     }
 }
 
@@ -203,7 +207,6 @@ async fn fixture() -> Fixture {
     let plan = KnowledgeGraphUpdatePlan {
         file_entry_ids: strings(&[FILE_A, FILE_B]),
         own_entry_ids: strings(&[OWN_B, OWN_A, VANISHED]),
-        removed_entry_ids: strings(&[REMOVED]),
         here_collection_ids: strings(&[HERE_NOTES, HERE_MINE]),
         removed_collection_ids: strings(&[REMOVED_KEPT, REMOVED_GONE]),
         collections: [(SOURCE_CONTRACTS, CONTRACTS), (SOURCE_NOTES, FILE_NOTES)].map(|(source, local)| (source.to_owned(), local.to_owned())).into(),
@@ -309,6 +312,71 @@ async fn keep_own_merges_undone_in_the_copy_stay_undone_and_the_files_merges_the
     assert_eq!(merges.unreadable.rejected, [json!("unreadable")]);
 }
 
+/// keep-own: a merge undone in the copy stays undone when the file's concepts have other ids
+#[rt::test]
+async fn keep_own_a_merge_undone_in_the_copy_stays_undone_when_the_files_concepts_have_other_ids() {
+    let f = fixture().await;
+    let state = KnowledgeLinkingStateRecord { session: Some(SESSION.into()), ..empty_knowledge_linking_state() };
+    put(join(&[&f.copy_dir, "state.json"]), serialize_knowledge_linking_state(&state, None)).await;
+    let undone = json!({
+        "id": "cm_undone2", "type": "Party", "concepts": ["party-globex", "party-globexltd"], "names": ["Globex", "Globex Ltd."], "rejectedAt": ""
+    });
+    // Undone by a build that stored no names: one is in the copy's graph, the other only in a check.
+    let mut unnamed = json!({ "id": "cm_undone3", "type": "Party", "concepts": ["party-initech", "party-initechinc"], "rejectedAt": "" });
+    let check = json!({
+        "a": "party-initechinc", "b": "party-other", "type": "Party", "nameA": "Initech Inc.", "nameB": "Other", "same": false, "keep": null,
+        "reason": "", "similarity": 0.9, "checkedAt": ""
+    });
+    let merges = json!({ "version": 1, "merges": [], "rejected": [undone, unnamed], "checks": [check] });
+    put(join(&[&f.copy_dir, "concept-merges.json"]), json::stringify(&merges)).await;
+    let in_copy = [("party-initech", "Party", "Initech")];
+    let in_file = [
+        ("party-1", "Party", "GLOBEX"),
+        ("party-2", "Party", "Globex Ltd"),
+        ("party-3", "Party", "Globex Group"),
+        ("brand-1", "Brand", "Globex Ltd"),
+        ("party-4", "Party", "Initech"),
+        ("party-5", "Party", "Initech Inc"),
+    ];
+    for (graph_dir, nodes) in [(&f.copy_dir, &in_copy[..]), (&f.dir, &in_file[..])] {
+        let node = |(id, r#type, name): &(&str, &str, &str)| {
+            json::stringify(&json!({ "id": id, "type": r#type, "attributes": { "name": { "value": name, "confidence": 1 } } }))
+        };
+        let nodes: Vec<String> = nodes.iter().map(node).collect();
+        put(join(&[graph_dir, "mykg", "mykg_sessions", SESSION, "output", "nodes.jsonl"]), nodes.join("\n")).await;
+    }
+    let merge = |id: &str, into: &str, merged: &[&str]| json!({ "id": id, "type": "Party", "into": into, "merged": merged, "similarity": 0.9, "createdAt": "" });
+    let merges = [
+        merge("cm_again", "party-2", &["party-3", "party-1"]),
+        merge("cm_again_unnamed", "party-4", &["party-5"]),
+        merge("cm_fine", "party-1", &["party-3", "brand-1"]),
+    ];
+    put(join(&[&f.dir, "concept-merges.json"]), json::stringify(&json!({ "version": 1, "merges": merges }))).await;
+
+    f.build(KnowledgeGraphUpdateMode::KeepOwn).await;
+
+    let file = parse_knowledge_concept_merges_file(&read_json(&f.dir, "concept-merges.json").await).unwrap();
+    assert_eq!(file.merges.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["cm_fine"]);
+    unnamed["names"] = json!(["Initech", "Initech Inc."]);
+    assert_eq!(json::to_value(&file.rejected), json!([undone, unnamed]));
+}
+
+/// keep-own: a merge undone in the copy that the file lists without its concepts' names gets the copy's names
+#[rt::test]
+async fn keep_own_an_undone_merge_the_file_lists_without_names_gets_the_copys_names() {
+    let f = fixture().await;
+    let undone = json!({
+        "id": "cm_shared", "type": "Party", "concepts": ["party-x", "party-y"], "names": ["X", "Y"], "rejectedAt": "2026-11-05T00:00:00.000Z"
+    });
+    let merges = json!({ "version": 1, "merges": [], "rejected": [undone] });
+    put(join(&[&f.copy_dir, "concept-merges.json"]), json::stringify(&merges)).await;
+
+    f.build(KnowledgeGraphUpdateMode::KeepOwn).await;
+
+    let file = parse_knowledge_concept_merges_file(&read_json(&f.dir, "concept-merges.json").await).unwrap();
+    assert_eq!(json::to_value(&file.rejected), json!([undone]));
+}
+
 #[rt::test]
 async fn both_choices_write_a_baseline_of_exactly_the_files_entries_as_the_file_has_them_over_the_sources_collections() {
     for mode in [KnowledgeGraphUpdateMode::KeepOwn, KnowledgeGraphUpdateMode::Mirror] {
@@ -324,6 +392,20 @@ async fn both_choices_write_a_baseline_of_exactly_the_files_entries_as_the_file_
         assert_eq!(Some(baseline.exported_at), f.plan.exported_at, "{mode:?}");
         assert_eq!(baseline.received_at, NOW, "{mode:?}");
         assert_eq!(mode_of(&join(&[&f.dir, "origin.json"])).await, 0o600, "{mode:?}");
+    }
+}
+
+#[rt::test]
+async fn keep_own_something_of_the_copy_that_cannot_be_read_refuses_the_update_instead_of_losing_it() {
+    for unreadable in [format!("entries/{OWN_A}.md"), format!("entries/{FILE_A}.md"), "collections.json".to_owned(), "concept-merges.json".to_owned()] {
+        let f = fixture().await;
+        // A directory in the file's place: it is there, and reading it fails.
+        let path = join(&[&f.copy_dir, &unreadable]);
+        rm(&path, RmOptions::default()).await.unwrap();
+        mkdir(&path, MkdirOptions::RECURSIVE).await.unwrap();
+
+        let refused = f.try_build(KnowledgeGraphUpdateMode::KeepOwn).await.expect_err(&unreadable);
+        assert_eq!(refused.code(), Some("EISDIR"), "{unreadable}");
     }
 }
 

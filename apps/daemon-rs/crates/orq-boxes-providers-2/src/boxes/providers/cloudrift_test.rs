@@ -36,7 +36,7 @@ fn list_route(name: &str) -> Route {
     route("POST", "/api/v1/instances/list", [ok(f(name))])
 }
 fn request(size: &str, region: &str) -> ProviderCreateRequest {
-    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request(None) }
+    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request() }
 }
 
 /// cloudrift: validate posts /auth/me with X-API-Key; a bad key never leaks into the message

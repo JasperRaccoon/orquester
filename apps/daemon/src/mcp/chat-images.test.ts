@@ -1,5 +1,5 @@
 /**
- * The chat image resolver (design 2026-11-10 §6.1, §9.3): where an image may be read from, what counts as an image,
+ * The chat image resolver: where an image may be read from, what counts as an image,
  * and which image `recent:N` names. `show_image` itself is tested through the executor in `tools/visuals.test.ts`.
  */
 
@@ -9,10 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { agentChatRoutes, boundSessionToolData, MAX_TURN_IMAGE_BYTES, sessionToolMarkedData } from "@orquester/api/agent-chat";
+import { agentChatRoutes, boundSessionToolData, MAX_TURN_IMAGE_BYTES, sessionToolMarkedData, sniffChatImage } from "@orquester/api/agent-chat";
 
 import type { ThreadCaller } from "./catalog/contract.ts";
-import { resolveChatImages, sniffImage, type ChatImageInput } from "./chat-images.ts";
+import { testCaller } from "./catalog/approval-double.ts";
+import { resolveChatImages, type ChatImageInput } from "./chat-images.ts";
 import type { ToolError } from "./errors.ts";
 import { FakeDaemonApi } from "./testing.ts";
 
@@ -68,23 +69,19 @@ function gif(width: number, height: number): Buffer {
   return bytes;
 }
 
-test("sniffImage tells the four types and their pixel sizes by content alone", () => {
-  assert.deepEqual(sniffImage(png(640, 480)), { mimeType: "image/png", width: 640, height: 480 });
-  assert.deepEqual(sniffImage(jpeg(1920, 1080)), { mimeType: "image/jpeg", width: 1920, height: 1080 });
-  assert.deepEqual(sniffImage(webp("VP8 ", 300, 200)), { mimeType: "image/webp", width: 300, height: 200 });
-  assert.deepEqual(sniffImage(webp("VP8L", 1024, 768)), { mimeType: "image/webp", width: 1024, height: 768 });
-  assert.deepEqual(sniffImage(webp("VP8X", 5000, 4000)), { mimeType: "image/webp", width: 5000, height: 4000 });
-  assert.deepEqual(sniffImage(gif(16, 32)), { mimeType: "image/gif", width: 16, height: 32 });
-  assert.equal(sniffImage(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>")), null);
-  assert.equal(sniffImage(Buffer.from("%PDF-1.7")), null);
+test("sniffChatImage tells the four types and their pixel sizes by content alone", () => {
+  assert.deepEqual(sniffChatImage(png(640, 480)), { mimeType: "image/png", width: 640, height: 480 });
+  assert.deepEqual(sniffChatImage(jpeg(1920, 1080)), { mimeType: "image/jpeg", width: 1920, height: 1080 });
+  assert.deepEqual(sniffChatImage(webp("VP8 ", 300, 200)), { mimeType: "image/webp", width: 300, height: 200 });
+  assert.deepEqual(sniffChatImage(webp("VP8L", 1024, 768)), { mimeType: "image/webp", width: 1024, height: 768 });
+  assert.deepEqual(sniffChatImage(webp("VP8X", 5000, 4000)), { mimeType: "image/webp", width: 5000, height: 4000 });
+  assert.deepEqual(sniffChatImage(gif(16, 32)), { mimeType: "image/gif", width: 16, height: 32 });
+  assert.equal(sniffChatImage(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>")), null);
+  assert.equal(sniffChatImage(Buffer.from("%PDF-1.7")), null);
 });
 
-function chatCaller(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: THREAD, title: "Chat", projectPath: "", workspace: "", cwd: "/", agentId: "claude", callId: "call-1",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chatCaller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: THREAD, title: "Chat", runtimeMode: "approval-required", ...over });
 
 /** An appdir-like layout: workspaces, the agent threads' attachments, a temp folder, and somewhere else. */
 async function layout() {
@@ -252,10 +249,44 @@ test("recent:N counts this chat's images newest first: pasted ones, shown ones, 
   await assert.rejects(widths(["recent:5"]), refusal("INVALID_ARGUMENT", /^images\[0\]: this chat has only 4 images/));
 });
 
+test("recent:N never counts the images of a chat whose older history was not all read", async (t) => {
+  const s = await layout();
+  t.after(() => rm(s.root, { recursive: true, force: true }));
+  await writeFile(join(s.own, "t1-new.png"), png(2, 2));
+  s.attachments.set("t1-new-png", join(s.own, "t1-new.png"));
+  const chat = (history: Record<string, unknown>): void => {
+    s.api.on("GET", agentChatRoutes.thread(THREAD), {
+      status: 200,
+      body: { kind: "snapshot", thread: { items: [message("m9", [{ id: "t1-new-png", type: "image" }])], turns: [{ turnId: "a" }, { turnId: "b" }], history } }
+    });
+  };
+  const ask = (n: number) => resolveChatImages(s.api, chatCaller(), [{ ref: `recent:${n}` }]);
+  const older = { indexed: true, hasOlder: true, beforeCursor: "cursor", oldestRetainedOrdinal: 2, totalTurns: 2 };
+  const unavailable = refusal("INDEX_UNAVAILABLE", /^images\[0\]: found 1 image in this chat's latest messages/);
+
+  // The host's index cannot serve a page, or a block of it.
+  chat(older);
+  s.api.on("GET", agentChatRoutes.history(THREAD), { status: 503, body: { error: { code: "INDEX_UNAVAILABLE", message: "rebuilding" } } });
+  await assert.rejects(ask(2), unavailable);
+  assert.equal((await ask(1))[0]!.attachmentId, "t1-new-png");
+  s.api.on("GET", agentChatRoutes.history(THREAD), { status: 200, body: { items: [], page: { beforeCursor: null } } });
+  await assert.rejects(ask(2), unavailable);
+  // No index at all, then one that has not caught up with this chat.
+  chat({ indexed: false, hasOlder: false, beforeCursor: null, oldestRetainedOrdinal: null, totalTurns: 0 });
+  await assert.rejects(ask(2), unavailable);
+  chat({ ...older, hasOlder: false, beforeCursor: null, totalTurns: 1 });
+  await assert.rejects(ask(2), unavailable);
+  // More pages than one call reads.
+  chat(older);
+  s.api.on("GET", agentChatRoutes.history(THREAD), { status: 200, body: { items: [message("m1", [])], page: { beforeCursor: "older" } } });
+  await assert.rejects(ask(2), refusal("INVALID_ARGUMENT", /^images\[0\]: found 1 image in the part of this chat that was searched/));
+});
+
 test("in a box chat a path is the box's, read there under the same image checks", async () => {
   const api = new FakeDaemonApi();
   const asked: Array<[string, number]> = [];
-  const files: Record<string, Buffer> = { "/tmp/shot.png": png(5, 6), "/tmp/notes.png": Buffer.from("text") };
+  const longName = `a${"😀".repeat(60)}`;
+  const files: Record<string, Buffer> = { "/tmp/shot.png": png(5, 6), [`/tmp/${longName}.png`]: png(5, 6), "/tmp/notes.png": Buffer.from("text") };
   Object.assign(api, {
     boxReadChatFile: async (path: string, maxBytes: number) => {
       asked.push([path, maxBytes]);
@@ -265,9 +296,11 @@ test("in a box chat a path is the box's, read there under the same image checks"
   const caller = chatCaller({ projectBoxId: "box-1" });
   const [image] = await resolveChatImages(api, caller, [{ path: "/tmp/shot.png" }]);
   assert.deepEqual({ name: image!.name, width: image!.width, path: image!.path }, { name: "shot.png", width: 5, path: undefined });
+  const [long] = await resolveChatImages(api, caller, [{ path: `/tmp/${longName}.png` }]);
+  assert.equal(long!.name, `a${"😀".repeat(49)}.png`, "a long name is cut between characters");
   await assert.rejects(resolveChatImages(api, caller, [{ path: "/tmp/notes.png" }]), refusal("INVALID_ARGUMENT", /not a PNG/));
   await assert.rejects(resolveChatImages(api, caller, [{ path: "/tmp/gone.png" }]), refusal("INVALID_ARGUMENT", /file not found/));
-  assert.deepEqual(asked.map(([, max]) => max), [MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES]);
+  assert.deepEqual(asked.map(([, max]) => max), [MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES]);
 });
 
 test("an input names exactly one image source, and a ref is recent:N or attachment:<id>", async (t) => {

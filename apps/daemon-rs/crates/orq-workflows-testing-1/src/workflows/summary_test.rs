@@ -21,7 +21,7 @@ fn triggers_of(workflow: &Rc<Workflow>) -> Vec<Value> {
     js(&build_workflow_summary(workflow, &WorkflowSummaryDeps::new(Rc::new(NoRuns))).triggers).as_array().unwrap().clone()
 }
 
-/// a manual trigger's declared inputs are on its trigger summary (spec 2026-11-10 §8)
+/// a manual trigger's declared inputs are on its trigger summary
 #[rt::test]
 async fn a_manual_triggers_declared_inputs_are_on_its_summary() {
     let inputs = json!([{ "name": "env", "type": "enum", "values": ["stg", "prd"], "required": true }]);

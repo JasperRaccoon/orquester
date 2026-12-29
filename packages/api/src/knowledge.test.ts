@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { knowledgeMergeKeep, knowledgeWorkerTextSize } from "./knowledge.ts";
+import { knowledgeCitation, knowledgeMergeKeep, knowledgeWorkerTextSize } from "./knowledge.ts";
 
 test("knowledgeWorkerTextSize: a text's UTF-8 bytes once JSON-escaped, without the quotes, so sizes add up", () => {
   const samples = ["", "plain ascii", 'quote " and \\ backslash', "lines\n\r\ttabs\b\f", "\u0001\u001f controls", "é · ≤ — 中文", "emoji 😀 and 𝄞", "lone \ud800 high", "lone \udc00 low", "\udc00\ud800 reversed"];
@@ -25,4 +25,10 @@ test("knowledgeMergeKeep: the oldest by savedAt instant; the same instant keeps 
   const undated = { id: "ke_zzzzzzzzzzzz", savedAt: "" };
   assert.equal(knowledgeMergeKeep([a, undated])?.id, "ke_zzzzzzzzzzzz");
   assert.equal(knowledgeMergeKeep([]), null);
+});
+
+test("knowledgeCitation: a long title is cut before an emoji, never through it", () => {
+  const cited = (title: string) => knowledgeCitation({ id: "ke_abcdefghijkl", title, author: null, handle: null });
+  assert.equal(cited(`${"x".repeat(78)}😀 more`), `[${"x".repeat(78)}…](orquester-knowledge:entry/ke_abcdefghijkl)`);
+  assert.equal(cited(`${"x".repeat(77)}😀 more`), `[${"x".repeat(77)}😀…](orquester-knowledge:entry/ke_abcdefghijkl)`);
 });

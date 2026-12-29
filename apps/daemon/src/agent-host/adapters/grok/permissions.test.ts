@@ -1,5 +1,5 @@
 /**
- * The §4.3 decision-mapping table (Grok column) and the §4.4 permission-mode
+ * The decision-mapping table (Grok column) and the permission-mode
  * table (Grok column), every row.
  */
 
@@ -23,7 +23,7 @@ const REAL_OPTIONS: PermissionOption[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// §4.3 decision mapping — the Grok column
+// decision mapping — the Grok column
 // ---------------------------------------------------------------------------
 
 test("accept -> the allow_once option id", () => {
@@ -31,8 +31,8 @@ test("accept -> the allow_once option id", () => {
 });
 
 test("acceptForSession -> allow_always when advertised", () => {
-  // §4.3 says Grok advertises no options and T3 comments that `allow_always`
-  // is "often omitted". 1.0.34 offers it, first.
+  // Grok was thought to advertise no options and T3 comments that
+  // `allow_always` is "often omitted". 1.0.34 offers it, first.
   assert.equal(selectPermissionOptionId(REAL_OPTIONS, "acceptForSession"), "allow-edits-session");
 });
 
@@ -51,7 +51,7 @@ test("a blank option id counts as absent", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §4.4 permission modes — the Grok column
+// permission modes — the Grok column
 // ---------------------------------------------------------------------------
 
 test("the argv per runtime mode, including the flag that moves", () => {

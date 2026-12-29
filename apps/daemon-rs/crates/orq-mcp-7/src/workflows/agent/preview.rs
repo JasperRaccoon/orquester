@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/preview.ts
 //!
-//! Automated workflows, the editor's "Who would run now?" (spec §5.2, `POST /api/workflows/account-preview`).
+//! Automated workflows, the editor's "Who would run now?" (`POST /api/workflows/account-preview`).
 //!
 //! The very selection the agent block makes: `pick_candidate` over the same live readers (the in-memory usage snapshot, the managed accounts
 //! and the shared cooldowns) with the same catalogue check (`AgentCatalog::check`, `create.rs`), so the preview and the next run cannot
@@ -67,6 +67,7 @@ fn selection_only(deps: &AccountPreviewDeps, chain: &[AgentChainEntry]) -> Accou
         cooldowns: &deps.cooldowns.list(),
         now: deps.clock.now(),
         exclude: None,
+        unusable: None,
         only_chain_index: None,
     })
 }

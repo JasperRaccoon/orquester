@@ -1,5 +1,5 @@
 /**
- * The agent-page frame's pure rules (spec 2026-10-14 §2.2, §2.4).
+ * The agent-page frame's pure rules.
  */
 
 import assert from "node:assert/strict";

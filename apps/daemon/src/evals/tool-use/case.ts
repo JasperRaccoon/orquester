@@ -5,7 +5,7 @@
  */
 
 import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { z } from "zod";
 
 /**
@@ -84,9 +84,6 @@ const Expect = z
     /** These tools' first calls happen in this order. */
     order: z.array(z.string()).default([]),
     maxCalls: z.record(z.number().int().min(0)).default({}),
-    minCalls: z.record(z.number().int().min(1)).default({}),
-    /** This tool is called, and is the last tool call of the turn. */
-    endsTurnAfter: z.string().optional(),
     /** Regexes no Bash command may match. */
     shellMustNot: z.array(z.string()).default([]),
     /** Regexes (case-insensitive) the final reply must / must not match. */
@@ -116,13 +113,19 @@ export const ToolUseCase = z
   .strict();
 export type ToolUseCase = z.infer<typeof ToolUseCase>;
 
-/** Every case under `dir` (`*.ndjson`), each validated; a bad line names its file and line. */
+/** Every case under `dir` (`*.ndjson`). */
 export async function loadCases(dir: string): Promise<ToolUseCase[]> {
   const files = (await readdir(dir)).filter((name) => name.endsWith(".ndjson")).sort();
+  return loadCaseFiles(files.map((name) => join(dir, name)));
+}
+
+/** The cases of these files, each validated; a bad line or a repeated id names its file and line. */
+export async function loadCaseFiles(paths: readonly string[]): Promise<ToolUseCase[]> {
   const cases: ToolUseCase[] = [];
   const seen = new Set<string>();
-  for (const file of files) {
-    const lines = (await readFile(join(dir, file), "utf8")).split("\n");
+  for (const path of paths) {
+    const file = basename(path);
+    const lines = (await readFile(path, "utf8")).split("\n");
     lines.forEach((line, index) => {
       if (line.trim().length === 0) return;
       const parsed = ToolUseCase.safeParse(JSON.parse(line));

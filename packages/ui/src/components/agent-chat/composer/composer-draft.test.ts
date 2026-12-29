@@ -43,7 +43,7 @@ const staged = (id: string, overrides: Partial<StagedAttachment> = {}): StagedAt
 
 describe("what of a live composer belongs in the persisted draft", () => {
 
-  it("builds the persisted shape from text, uploaded refs and the carried context", () => {
+  it("builds the persisted shape from text and uploaded refs", () => {
     const draft = composerDraftToPersist({
       text: "half a thought",
       attachments: [
@@ -51,13 +51,11 @@ describe("what of a live composer belongs in the persisted draft", () => {
         { ...staged("a2"), status: "uploading", ref: undefined },
         { ...staged("a3"), status: "failed", ref: undefined },
         { ...staged("a4"), ref: undefined }
-      ],
-      context: [{ kind: "file", label: "src/index.ts" }]
+      ]
     });
     assert.deepEqual(draft, {
       text: "half a thought",
-      attachments: [ref("a1")],
-      context: [{ kind: "file", label: "src/index.ts" }]
+      attachments: [ref("a1")]
     });
   });
 
@@ -67,14 +65,12 @@ describe("loading a persisted draft back into the composer", () => {
   it("re-stages every uploaded attachment as a ready chip and keeps the text verbatim", () => {
     const loaded = loadComposerDraft({
       text: "look at [Image #1]",
-      attachments: [imageRef("i1")],
-      context: [{ kind: "file", label: "src/a.ts" }]
+      attachments: [imageRef("i1")]
     });
     // Verbatim: the placeholder is already in the text, so staging must not
     // insert a second one — that is why the load does not go through
     // `stageAttachment`.
     assert.equal(loaded.text, "look at [Image #1]");
-    assert.deepEqual(loaded.context, [{ kind: "file", label: "src/a.ts" }]);
     assert.equal(loaded.attachments.length, 1);
     const chip = loaded.attachments[0]!;
     assert.equal(chip.status, "ready");
@@ -89,8 +85,7 @@ describe("loading a persisted draft back into the composer", () => {
     const many = Array.from({ length: MAX_TURN_ATTACHMENTS + 2 }, (_, index) => ref(`a${index}`));
     const loaded = loadComposerDraft({
       text: "",
-      attachments: [...many, ref("a0")],
-      context: []
+      attachments: [...many, ref("a0")]
     });
     assert.deepEqual(
       loaded.attachments.map((entry) => entry.ref?.id),
@@ -101,7 +96,7 @@ describe("loading a persisted draft back into the composer", () => {
 
 });
 
-describe("a message coming back behind the draft (§7.4)", () => {
+describe("a message coming back behind the draft", () => {
   const withPath = (id: string, sizeBytes = 12): AttachmentRef => ({
     type: "file",
     id,
@@ -139,25 +134,19 @@ describe("a message coming back behind the draft (§7.4)", () => {
   });
 });
 
-describe("a message coming back to a draft no composer shows (§7.4)", () => {
-  it("merges behind the persisted draft, keeping every file and its context", () => {
+describe("a message coming back to a draft no composer shows", () => {
+  it("merges behind the persisted draft, keeping every file", () => {
     const persisted: ComposerDraft = {
       text: "[Image #1] typed since",
-      attachments: [imageRef("mine"), ...["m2", "m3", "m4", "m5", "m6", "m7", "m8"].map(ref)],
-      context: [{ kind: "file", label: "src/a.ts" }]
+      attachments: [imageRef("mine"), ...["m2", "m3", "m4", "m5", "m6", "m7", "m8"].map(ref)]
     };
     const message: ComposerDraft = {
       text: "the queued one, see [Image #1]",
-      attachments: [imageRef("q1"), ...["q2", "q3", "q4", "q5", "q6", "q7", "q8"].map(ref)],
-      context: [{ kind: "file", label: "src/b.ts" }]
+      attachments: [imageRef("q1"), ...["q2", "q3", "q4", "q5", "q6", "q7", "q8"].map(ref)]
     };
     const next = persistedDraftAfterReturn({ persisted, message });
     assert.equal(next.text, "[Image #1] typed since\n\nthe queued one, see [Image #2]");
     assert.equal(next.attachments.length, 16);
-    assert.deepEqual(next.context, [
-      { kind: "file", label: "src/a.ts" },
-      { kind: "file", label: "src/b.ts" }
-    ]);
     assert.equal(loadComposerDraft(next).attachments.length, 16, "and the next mount loads all of them");
   });
 
@@ -173,8 +162,8 @@ describe("a message coming back to a draft no composer shows (§7.4)", () => {
       path: "/w/p/.att/diagram.svg"
     };
     const next = persistedDraftAfterReturn({
-      persisted: { text: "typed since", attachments: [ref("mine")], context: [] },
-      message: { text: "the diagram [Image #1] and the notes", attachments: [vector, ref("notes")], context: [] }
+      persisted: { text: "typed since", attachments: [ref("mine")] },
+      message: { text: "the diagram [Image #1] and the notes", attachments: [vector, ref("notes")] }
     });
     assert.deepEqual(next.attachments.map((entry) => entry.id), ["mine", "notes"]);
     assert.equal(next.text, "typed since\n\nthe diagram and the notes /w/p/.att/diagram.svg");
@@ -193,41 +182,39 @@ describe("the draft's quotes", () => {
     const withQuotes = composerDraftToPersist({
       text: "why?",
       attachments: [],
-      context: [],
       quotes: [quote("q1"), quote("q2")]
     });
     assert.deepEqual(withQuotes, {
       text: "why?",
       attachments: [],
-      context: [],
       quotes: [quote("q1"), quote("q2")]
     });
-    const without = composerDraftToPersist({ text: "why?", attachments: [], context: [], quotes: [] });
+    const without = composerDraftToPersist({ text: "why?", attachments: [], quotes: [] });
     assert.equal("quotes" in without, false, "the shape an older bundle wrote");
   });
 
   it("tells a draft whose quotes changed from one that did not", () => {
-    const base: ComposerDraft = { text: "t", attachments: [], context: [], quotes: [quote("q1")] };
+    const base: ComposerDraft = { text: "t", attachments: [], quotes: [quote("q1")] };
     assert.equal(persistedDraftsEqual(base, { ...base, quotes: [quote("q1")] }), true);
     assert.equal(persistedDraftsEqual(base, { ...base, quotes: [] }), false);
     assert.equal(persistedDraftsEqual(base, { ...base, quotes: [quote("q1", "edited")] }), false);
     assert.equal(
-      persistedDraftsEqual({ text: "t", attachments: [], context: [] }, { text: "t", attachments: [], context: [], quotes: [] }),
+      persistedDraftsEqual({ text: "t", attachments: [] }, { text: "t", attachments: [], quotes: [] }),
       true,
       "absent and empty are the same draft"
     );
   });
 
   it("loads them back with the text", () => {
-    const loaded = loadComposerDraft({ text: "", attachments: [], context: [], quotes: [quote("q1")] });
+    const loaded = loadComposerDraft({ text: "", attachments: [], quotes: [quote("q1")] });
     assert.deepEqual(loaded.quotes, [quote("q1")]);
-    assert.deepEqual(loadComposerDraft({ text: "", attachments: [], context: [] }).quotes, []);
+    assert.deepEqual(loadComposerDraft({ text: "", attachments: [] }).quotes, []);
   });
 
   it("keeps the persisted quotes when a message comes back behind the draft", () => {
     const next = persistedDraftAfterReturn({
-      persisted: { text: "draft", attachments: [], context: [], quotes: [quote("kept")] },
-      message: { text: "returned", attachments: [], context: [] }
+      persisted: { text: "draft", attachments: [], quotes: [quote("kept")] },
+      message: { text: "returned", attachments: [] }
     });
     assert.deepEqual(next.quotes, [quote("kept")]);
     assert.equal(next.text, "draft\n\nreturned");
@@ -235,8 +222,8 @@ describe("the draft's quotes", () => {
 
   it("takes a returned quoted message's quotes back out, after the draft's", () => {
     const next = persistedDraftAfterReturn({
-      persisted: { text: "draft", attachments: [], context: [], quotes: [quote("kept")] },
-      message: { text: "> the passage\n\nabout [Image #1]", attachments: [imageRef("i1")], context: [] }
+      persisted: { text: "draft", attachments: [], quotes: [quote("kept")] },
+      message: { text: "> the passage\n\nabout [Image #1]", attachments: [imageRef("i1")] }
     });
     assert.deepEqual(next.quotes?.map((entry) => entry.text), ["passage kept", "the passage"]);
     assert.equal(next.text, "draft\n\nabout [Image #1]", "its image keeps its placeholder");
@@ -256,7 +243,7 @@ describe("when the persisted draft is written", () => {
     return { writes, api: createDraftPersistScheduler((draft) => writes.push(draft)) };
   }
 
-  const draft = (text: string): ComposerDraft => ({ text, attachments: [], context: [] });
+  const draft = (text: string): ComposerDraft => ({ text, attachments: [] });
 
   it("flushes synchronously, so an unmount or a reload keeps the tail", (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });

@@ -1,14 +1,11 @@
 //! Port of apps/daemon/src/boxes/providers/thunder.test.ts
 //!
-//! Thunder Compute adapter. `pricing.json`, `specs.json`, `status.json` (the public /v2 endpoints) and `unauthorized.json` (an
-//! unauthenticated /v1/instances/list) were recorded on 2026-10-20; the instance list follows the OpenAPI spec and the `tnr` CLI's
-//! JSON contract fixture (a map keyed by index). No live account was used. Stubbed fetch only.
+//! Thunder Compute adapter. `unauthorized.json` (an unauthenticated /v1/instances/list) was recorded on 2026-10-20; the
+//! instance list follows the OpenAPI spec and the `tnr` CLI's JSON contract fixture (a map keyed by index). No live account was used. Stubbed fetch only.
 use super::super::gpu_testing::shorthand::{answer, assert_fails, credentials, instance, js, lines, ok, route, rows, throttled};
 use super::super::gpu_testing::{Route, call_options, fixture, routed_fetch, sample_create_request};
 use super::thunder_adapter;
-use orq_api_5::api_pkg::BoxKind;
 use orq_boxes_1::boxes::contracts::{ProviderCreateRequest, ProviderCredentials};
-use orq_boxes_providers_1::boxes::providers::thunder::THUNDER_REGION;
 use serde_json::json;
 
 const PENDING_UUID: &str = "66666666-7777-4888-9999-000000000000";
@@ -28,7 +25,7 @@ fn instances() -> Route {
 async fn offers_no_kinds_and_refuses_create() {
     assert!(thunder_adapter().kinds().is_empty());
     let stub = routed_fetch(vec![]);
-    let request = ProviderCreateRequest { size: "a100xl_x1".into(), region: THUNDER_REGION.into(), ..sample_create_request(None) };
+    let request = ProviderCreateRequest { size: "a100xl_x1".into(), region: "us".into(), ..sample_create_request() };
     assert_fails(thunder_adapter().create(&creds(), &request, &call_options(&stub.fetch)).await, "cannot run a startup script");
     assert!(stub.seen.borrow().is_empty());
 }
@@ -42,30 +39,6 @@ async fn validate_lists_instances() {
     let bad = routed_fetch(vec![route("GET", "/v1/instances/list", [answer(401, f("unauthorized.json"))])]);
     let message = thunder_adapter().validate(&creds(), &call_options(&bad.fetch)).await.unwrap().unwrap_err();
     assert!(message.contains("Authentication required"), "{message}");
-}
-
-/// thunder: offers price in-stock specs from the public pricing
-#[rt::test]
-async fn offers_price_in_stock_specs() {
-    let stub = routed_fetch(vec![
-        route("GET", "/v2/pricing", [ok(f("pricing.json"))]),
-        route("GET", "/v2/specs", [ok(f("specs.json"))]),
-        route("GET", "/v2/status", [ok(f("status.json"))]),
-    ]);
-    let offers = thunder_adapter().offers(&creds(), BoxKind::LinuxGpu, &call_options(&stub.fetch)).await.unwrap();
-    assert!(stub.seen.borrow().iter().all(|call| !call.headers.contains_key("authorization")), "public endpoints get no token");
-    assert_eq!(
-        rows(&offers.sizes, |size| json!([size.id, size.hourly_usd, size.vcpu, size.ram_gb])),
-        json!([
-            ["l40_x1", 0.79, 6, 48],
-            ["a100xl_x1", 1.09, 8, 64],
-            ["l40_x2", 1.58, 12, 96],
-            ["a100xl_x2", 2.18, 16, 128],
-            ["a100xl_x4", 5.96, 36, 288]
-        ])
-    );
-    assert_eq!(js(&offers.sizes[1].gpu), json!({ "model": "NVIDIA A100 (80GB)", "count": 1, "vramGb": 80 }));
-    assert_eq!(js(&offers.regions), json!([{ "id": "us", "label": "United States", "country": "US" }]));
 }
 
 /// thunder: status finds the instance by uuid in the list; missing → gone

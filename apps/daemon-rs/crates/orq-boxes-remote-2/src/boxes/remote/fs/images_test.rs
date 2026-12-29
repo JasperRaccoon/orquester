@@ -62,6 +62,18 @@ async fn box_images_inside_the_project_are_inlined() {
     assert_eq!(error.downcast_ref::<HtmlRenderPublishError>().unwrap().code, HtmlRenderPublishErrorCode::ImagesOutsideProject);
 }
 
+/// "a project entry whose name starts with two dots is inside the project"
+#[rt::test]
+async fn a_project_entry_whose_name_starts_with_two_dots_is_inside_the_project() {
+    let f = Fixture::new(false);
+    let image = format!("{PROJECT}/..assets/logo.png");
+    sync::mkdir(&f.local(&format!("{PROJECT}/..assets")), MkdirOptions::RECURSIVE).unwrap();
+    sync::write_file(&f.local(&image), PNG).unwrap();
+    let reader = box_image_reader(Some(&*f.registry), PROJECT).unwrap().unwrap();
+    let result = inline_local_images(&format!("<img src=\"{image}\">"), Some(PROJECT), Some(&*reader)).await.unwrap();
+    assert!(result.missing.is_empty() && result.outside.is_empty());
+}
+
 /// "a Windows box's agent names images by box paths; they map to the project"
 #[rt::test]
 async fn a_windows_boxs_agent_names_images_by_box_paths() {

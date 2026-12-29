@@ -1,6 +1,10 @@
 package agent
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"orquester/box-agent/internal/wire"
@@ -58,6 +62,35 @@ func TestConnectURL(t *testing.T) {
 	}
 	if _, err := connectURL("ftp://x"); err == nil {
 		t.Error("ftp must be refused")
+	}
+}
+
+func TestWatchFollowsARootThatIsALinkToADirectory(t *testing.T) {
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "sub", "f"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	w := &watch{root: link, ctx: context.Background(), params: wire.WatchParams{Recursive: true}}
+	sub := filepath.Join(link, "sub")
+	var dirs []string
+	if err := w.walkDirs(link, func(dir string) error { dirs = append(dirs, dir); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{link, sub}; !slices.Equal(dirs, want) {
+		t.Errorf("walkDirs = %q; want %q", dirs, want)
+	}
+	seen := w.scan().entries
+	for _, path := range []string{link, sub, filepath.Join(sub, "f")} {
+		if _, ok := seen[path]; !ok {
+			t.Errorf("scan misses %s", path)
+		}
 	}
 }
 

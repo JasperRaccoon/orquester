@@ -1,5 +1,5 @@
 /**
- * The pre-slimmed simulator pool of one Mac device host (devices phase 2 §2 goal 7): up to `size`
+ * The pre-slimmed simulator pool of one Mac device host: up to `size`
  * shut-down, slimmed, booted-once simulators per profile, so a lease's boot starts from one (a
  * renamed `orq-pool-*` simulator boots in a fraction of a fresh one's time: its first-boot data
  * migration and the slimming are done).
@@ -94,17 +94,6 @@ export class SimPool {
     if (at < 0) return null;
     const [sim] = list.splice(at, 1);
     return sim ?? null;
-  }
-
-  /** Ready simulators the pool no longer wants (a runtime that is not the newest any more, a profile turned off). */
-  surplus(keep: (sim: PoolSim) => boolean): PoolSim[] {
-    const out: PoolSim[] = [];
-    for (const [profile, list] of this.ready) {
-      const kept = list.filter((sim) => keep(sim));
-      out.push(...list.filter((sim) => !kept.includes(sim)));
-      this.ready.set(profile, kept);
-    }
-    return out;
   }
 
   /** A lease boot is coming: abort a refill in progress so the boot slot frees now. */

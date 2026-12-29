@@ -19,6 +19,9 @@
  *   the adapter computes on/off from `config.toml` itself.
  */
 
+import { nonNegativeNumber } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
+
 interface InspectMcpServer {
   name: string;
   transport?: string;
@@ -37,7 +40,6 @@ interface InspectSkill {
 
 interface InspectPlugin {
   name: string;
-  scope?: string;
   path?: string;
   provides?: { skills?: number; agents?: number; hooks?: boolean; mcpServers?: number };
 }
@@ -48,20 +50,12 @@ export interface GrokInspect {
   plugins: InspectPlugin[];
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 function source(entry: Record<string, unknown>): { sourceType: string; sourcePath?: string; pluginName?: string } {
-  const src = record(entry.source);
+  const src = asRecord(entry.source);
   const sourcePath = text(src?.path);
   const pluginName = text(src?.plugin_name);
   return {
@@ -79,13 +73,13 @@ export function parseGrokInspect(stdout: string): GrokInspect | null {
   } catch {
     return null;
   }
-  const root = record(parsed);
+  const root = asRecord(parsed);
   if (root === null || !Array.isArray(root.mcpServers) || !Array.isArray(root.skills)) {
     return null;
   }
   const mcpServers: InspectMcpServer[] = [];
   for (const raw of root.mcpServers) {
-    const entry = record(raw);
+    const entry = asRecord(raw);
     const name = text(entry?.name);
     if (entry === null || name === undefined) continue;
     const transport = text(entry.transport);
@@ -93,7 +87,7 @@ export function parseGrokInspect(stdout: string): GrokInspect | null {
   }
   const skills: InspectSkill[] = [];
   for (const raw of root.skills) {
-    const entry = record(raw);
+    const entry = asRecord(raw);
     const name = text(entry?.name);
     if (entry === null || name === undefined) continue;
     const { sourceType, sourcePath, pluginName } = source(entry);
@@ -108,23 +102,21 @@ export function parseGrokInspect(stdout: string): GrokInspect | null {
   }
   const plugins: InspectPlugin[] = [];
   for (const raw of Array.isArray(root.plugins) ? root.plugins : []) {
-    const entry = record(raw);
+    const entry = asRecord(raw);
     const name = text(entry?.name);
     if (entry === null || name === undefined) continue;
-    const provides = record(entry.provides);
-    const scope = text(entry.scope);
+    const provides = asRecord(entry.provides);
     const path = text(entry.path);
     plugins.push({
       name,
-      ...(scope !== undefined ? { scope } : {}),
       ...(path !== undefined ? { path } : {}),
       ...(provides !== null
         ? {
             provides: {
-              skills: count(provides.skills),
-              agents: count(provides.agents),
+              skills: nonNegativeNumber(provides.skills),
+              agents: nonNegativeNumber(provides.agents),
               hooks: provides.hooks === true,
-              mcpServers: count(provides.mcpServers)
+              mcpServers: nonNegativeNumber(provides.mcpServers)
             }
           }
         : {})

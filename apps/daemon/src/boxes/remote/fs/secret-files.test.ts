@@ -15,11 +15,11 @@ import { boxDiskConnection, fakeBoxRegistry, type BoxDiskConnection } from "./te
 
 const CLONE = "/ws/acme/engine";
 
-async function setup(t: test.TestContext): Promise<{ fs: BoxProjectFs; connection: BoxDiskConnection; local: (rel?: string) => string; disk: string }> {
+async function setup(t: test.TestContext, argRoots = ["/ws"]): Promise<{ fs: BoxProjectFs; connection: BoxDiskConnection; local: (rel?: string) => string; disk: string }> {
   const disk = await realpath(await mkdtemp(join(tmpdir(), "orq-box-secrets-")));
   t.after(() => rm(disk, { recursive: true, force: true }));
-  // `ln` names the temp file and the target by their box paths.
-  const connection = boxDiskConnection({ disk, argRoots: ["/ws"] });
+  // `link` names the temp file and the target by their box paths.
+  const connection = boxDiskConnection({ disk, argRoots });
   const fs = new BoxProjectFs(connection);
   const root = connection.local(fs.toBox(CLONE));
   await mkdir(root, { recursive: true });
@@ -84,6 +84,44 @@ test("writeBoxCloneFile writes atomically with the mode, never creates folders, 
   assert.deepEqual((await readdir(local())).filter((name) => name.includes("orq-tmp")), [], "no temp left");
 });
 
+test("without hard links, createOnly never replaces a file that appeared meanwhile", async (t) => {
+  // No argument is mapped into the box's disk, so `link` fails.
+  const { fs, local, connection } = await setup(t, []);
+  const request = connection.request.bind(connection);
+  connection.request = (async (method: string, params: unknown, options?: unknown) => {
+    if (method === "fs.rename") await writeFile(local(".env"), "RIVAL=1\n");
+    return (request as (m: string, p: unknown, o?: unknown) => Promise<unknown>)(method, params, options);
+  }) as typeof connection.request;
+  await assert.rejects(
+    writeBoxCloneFile(fs, CLONE, ".env", new TextEncoder().encode("A=1\n"), undefined, { createOnly: true }),
+    (error: unknown) => error instanceof CloneFileError && error.exists === true
+  );
+  assert.equal(await readFile(local(".env"), "utf8"), "RIVAL=1\n");
+  assert.deepEqual(await readdir(local()), [".env"], "no temp left");
+});
+
+test("createOnly never writes into a directory that appeared at the target meanwhile", async (t) => {
+  for (const appear of [
+    (target: string, folder: string) => symlink(folder, target),
+    (target: string) => mkdir(target)
+  ]) {
+    const { fs, local, connection } = await setup(t);
+    const folder = connection.local("/etc");
+    await mkdir(folder);
+    const request = connection.request.bind(connection);
+    connection.request = (async (method: string, params: unknown, options?: unknown) => {
+      if (method === "fs.chmod") await appear(local(".env"), folder);
+      return (request as (m: string, p: unknown, o?: unknown) => Promise<unknown>)(method, params, options);
+    }) as typeof connection.request;
+    await assert.rejects(
+      writeBoxCloneFile(fs, CLONE, ".env", new TextEncoder().encode("A=1\n"), undefined, { createOnly: true }),
+      (error: unknown) => error instanceof CloneFileError && error.exists === true
+    );
+    assert.deepEqual(await readdir(local(".env")), [], "no copy of the secret in the directory");
+    assert.deepEqual(await readdir(local()), [".env"], "no temp left");
+  }
+});
+
 test("writeBoxCloneFile refuses a symlink at the target and never writes through it", async (t) => {
   const { fs, local, connection } = await setup(t);
   await mkdir(connection.local("/etc"), { recursive: true });
@@ -132,11 +170,13 @@ test("watchBoxDir filters events, invalidates on a link drop, and unsubscribes o
   connection.setConnected(false);
   assert.deepEqual(changes, [".env", ".env.local", null], "a link drop asks for a check");
   assert.equal(errors.length, 1, "and reports the watch dead (the check re-arms it)");
-  connection.setConnected(true);
+  // Closed while the link is down: the unwatch is asked all the same, so a connection that replays watches forgets this one.
+  const asked: unknown[] = [];
+  connection.request = (async (method: string, params: unknown) => void asked.push([method, params])) as typeof connection.request;
   handle.close();
   connection.emitEvent("fs.change", { watchId, changes: [{ path: `${CLONE}/config/.env`, type: "update" }] });
   assert.equal(changes.length, 3, "nothing after close");
-  assert.ok(connection.calls.some((call) => call.method === "fs.unwatch" && (call.params as { watchId: string }).watchId === watchId));
+  assert.deepEqual(asked, [["fs.unwatch", { watchId }]]);
 });
 
 test("boxAwareSecretFileIo routes host clones to the host helpers and box clones to the box", async (t) => {

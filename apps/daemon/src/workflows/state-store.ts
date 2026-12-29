@@ -1,5 +1,5 @@
 // Automated workflows — `<appdir>/daemon/workflow-state.json`: the runtime state that changes without
-// an edit (schedule cursors, git trigger cursors, account cooldowns, REST ETags). Spec §3, §5.4, §6.
+// an edit (schedule cursors, git trigger cursors, account cooldowns, REST ETags).
 //
 // The state is a CACHE of progress, never an authority: a bad entry is dropped by the tolerant parse
 // (`parseWorkflowStateFile`), and a file that cannot be read or parsed starts the daemon with an

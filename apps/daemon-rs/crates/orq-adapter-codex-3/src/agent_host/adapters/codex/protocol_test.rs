@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/protocol.test.ts
 //!
-//! Codex adapter: the NDJSON peer (spec §4.5 "Transport", §3.1), driven over in-memory streams: the framing, the two independent id
+//! Codex adapter: the NDJSON peer, driven over in-memory streams: the framing, the two independent id
 //! spaces, the 32 in-flight cap and the terminate-once rule are the units under test.
 use super::*;
 use crate::agent_host::adapters::codex::generated::client_request::{Initialize, ThreadCompactStart, ThreadTurnsList, TurnInterrupt};
@@ -37,7 +37,7 @@ impl CodexPeerHandlers for Seen {
     fn on_unknown_frame(&self, _frame: &Value, reason: &str) {
         self.unknown.borrow_mut().push(reason.to_owned());
     }
-    fn on_malformed_line(&self, line: &str, _error: &Error) {
+    fn on_malformed_line(&self, line: &str) {
         self.malformed.borrow_mut().push(line.to_owned());
     }
 }
@@ -141,7 +141,7 @@ async fn resolves_a_response_and_rejects_an_error_with_the_method_named() {
 
 /// isNoActiveTurnError separates the benign race from a real failure
 ///
-/// Both arrive as `-32600` from the SAME method, so a code-only test would call a malformed request of ours a successful Stop (V1).
+/// Both arrive as `-32600` from the SAME method, so a code-only test would call a malformed request of ours a successful Stop.
 #[rt::test]
 async fn is_no_active_turn_error_separates_the_benign_race_from_a_real_failure() {
     let h = harness();
@@ -366,10 +366,9 @@ async fn a_ready_answer_is_written_after_the_rest_of_its_chunk_was_read() {
 /// TS only casts what the server sends: an odd member costs itself, not the object that carries it.
 #[test]
 fn an_odd_member_of_a_wire_object_costs_only_itself() {
-    use crate::agent_host::adapters::codex::generated::protocol::{ServerNotification, v2::RemoteControlEnableResponse};
-    let reply = json!({ "status": null, "serverName": "host", "installationId": 7, "environmentId": "env" });
-    let reply: RemoteControlEnableResponse = json::from_value(reply).unwrap();
-    assert_eq!((reply.server_name.as_str(), reply.installation_id.as_str(), reply.environment_id.as_deref()), ("host", "", Some("env")));
-    let notification: ServerNotification = json::from_value(json!({ "method": "warning", "params": null })).unwrap();
-    assert!(matches!(notification, ServerNotification::Warning { .. }), "{notification:?}");
+    use crate::agent_host::adapters::codex::generated::protocol::v2::{McpServerStartupState, McpServerStatusUpdatedNotification};
+    let status = json!({ "threadId": "t", "name": 7, "status": null, "error": "refused" });
+    let status: McpServerStatusUpdatedNotification = json::from_value(status).unwrap();
+    assert_eq!((status.thread_id.as_deref(), status.name.as_str(), status.error.as_deref()), (Some("t"), "", Some("refused")));
+    assert_eq!(status.status, McpServerStartupState::default());
 }

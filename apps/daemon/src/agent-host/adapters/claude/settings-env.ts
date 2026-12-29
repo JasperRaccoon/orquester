@@ -20,15 +20,14 @@
  * Box chats read the project's files in the box (`projectFs`). The ownership and home checks of the
  * local file's root are the CLI's own process facts, which only this machine can answer; in a box
  * the root is kept when it has a `.git`.
- *
- * Static imports only (AGENTS.md: no dynamic `import()` under `agent-host`).
  */
 
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { isRecord } from "@orquester/config/json";
 
-import { isPlainObject, readJsonObject, type ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
+import { readJsonObject, type ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
 import { HostProjectFs } from "../../../boxes/remote/fs/project-fs.ts";
 import { claudeConfigDir } from "./config-dir.ts";
 
@@ -82,7 +81,7 @@ export async function claudeSettingsEnvs(input: {
   if (input.sources === "global") files.push({ path: user, fs: HOST_FS });
   else files.unshift({ path: user, fs: HOST_FS });
   const docs = await Promise.all(files.map((file) => readJsonObject(file.path, file.fs)));
-  return docs.flatMap((doc) => (isPlainObject(doc?.env) ? [doc.env] : []));
+  return docs.flatMap((doc) => (isRecord(doc?.env) ? [doc.env] : []));
 }
 
 /** The `NODE_OPTIONS` the CLI would take from its settings files: the highest string one. */
@@ -136,6 +135,7 @@ async function gitCheckoutOf(cwd: string, fs: ClaudeNamesFs): Promise<string | n
  * `commondir` leads back to `<main>/.git` and whose `gitdir` points back at the worktree. Anything
  * that does not line up keeps the checkout itself. A bare repository's worktree resolves to the bare
  * repository when it has no `.git` of its own (whose local file then never qualifies: no `.git`).
+ * A box's pointers are host paths here: only a Windows box maps paths, and its local file is the cwd's.
  */
 async function canonicalGitRoot(checkout: string, fs: ClaudeNamesFs): Promise<string> {
   const pointer = await readPointer(join(checkout, ".git"), fs);

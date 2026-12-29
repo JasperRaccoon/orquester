@@ -1,6 +1,6 @@
 /**
- * What the Knowledge Graph runtime installs, pinned (spec "Install and
- * updates"). Moving a pin means re-checking it here: the uv release's
+ * What the Knowledge Graph runtime installs, pinned.
+ * Moving a pin means re-checking it here: the uv release's
  * published sha256 files, the myKG prompts against `../mykg-prompts/<line>/`,
  * the lock under `./locks/`, the tiktoken encodings, and the model files' hashes.
  */
@@ -119,7 +119,7 @@ export function tiktokenCacheKey(url: string): string {
 // ---- the embedding model ---------------------------------------------------------------------
 
 /**
- * multilingual-e5-small (retrieval spec P0.1): 384-d like the all-MiniLM-L6-v2 it replaces, but
+ * multilingual-e5-small: 384-d like the all-MiniLM-L6-v2 it replaces, but
  * multilingual (the knowledge base mixes English and Spanish), asymmetric ("query: " / "passage: ")
  * and trained on 512 tokens. Xenova's repo is intfloat/multilingual-e5-small exported to ONNX,
  * with an XLM-R tokenizer (`<s>`, `</s>`, `<pad>`).

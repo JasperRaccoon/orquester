@@ -15,7 +15,7 @@ export interface PasswordVerifyProps {
 }
 
 /**
- * Retype-the-password gate for "Protect archived data" (spec decision #4/#6).
+ * Retype-the-password gate for "Protect archived data".
  * The daemon checks the typed password (`authRoutes.verifyPassword`, throttled
  * like a login), so the client holds nothing that could stand in for it.
  * Anti-autofill: `autoComplete="new-password"` (the reliable opt-out — `off` is

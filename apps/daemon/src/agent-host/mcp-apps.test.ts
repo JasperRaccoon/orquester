@@ -1,5 +1,5 @@
 /**
- * The host's MCP App requests (spec 2026-10-14 §3): the app resolved from its
+ * The host's MCP App requests: the app resolved from its
  * stored row (own server+tool only), every request run against THAT server
  * through the adapter's live session, the visibility rule, the bounds, and
  * the model context.

@@ -5,8 +5,8 @@ use super::super::totp::generate_totp_secret;
 use super::*;
 use rt::console::silent;
 use rt::fs::RmOptions;
-use serde_json::{Value, json};
-use rt::testing::{TempDir, temp_dir};
+use serde_json::json;
+use rt::testing::{TempDir, read_json, temp_dir};
 
 fn temp_file() -> (TempDir, String) {
     let dir = temp_dir("orquester-second-factor-");
@@ -65,10 +65,6 @@ async fn enabled() -> Enabled {
     let secret = generate_totp_secret();
     let codes = codes_of(store.enable(&secret, &authenticator_code(&secret, time.now())).await.unwrap());
     Enabled { _dir: dir, file, time, store, secret, codes }
-}
-
-async fn read_json(file: &str) -> Value {
-    json::parse(&fs::read_file_to_string(file).await.unwrap()).unwrap()
 }
 
 /// no file is off; enabling persists the secret and only digests of the recovery codes, at 0600
@@ -205,14 +201,14 @@ async fn a_failed_write_changes_nothing() {
 async fn unknown_fields_survive() {
     let on = enabled().await;
     let file = &on.file;
-    let mut raw = read_json(file).await;
+    let mut raw = read_json(file);
     raw["futureKey"] = json!([1]);
     raw["totp"]["futureField"] = json!("kept");
     fs::write_file(file, json::stringify(&raw)).await.unwrap();
     let reloaded = open(file, None).await;
     reloaded.record_failed_challenge("203.0.113.9").await.unwrap();
     assert_eq!(reloaded.status().last_failed_challenge.unwrap().ip, "203.0.113.9");
-    let written = read_json(file).await;
+    let written = read_json(file);
     assert_eq!(written["futureKey"], json!([1]));
     assert_eq!(written["totp"]["futureField"], "kept");
 
@@ -220,7 +216,7 @@ async fn unknown_fields_survive() {
     assert_eq!(reloaded.status().last_failed_challenge, None);
     assert!(reloaded.disable().await.unwrap());
     assert!(!reloaded.disable().await.unwrap());
-    let written = read_json(file).await;
+    let written = read_json(file);
     assert_eq!(written.get("totp"), None);
     assert_eq!(written["recoveryCodes"], json!([]));
     assert_eq!(written["futureKey"], json!([1]));
@@ -247,7 +243,6 @@ async fn an_unparsable_file_fails_closed() {
         store.dismiss_alert().await.unwrap_err(),
     ];
     assert!(refusals.iter().all(|error| error.is::<SecondFactorUnavailableError>()));
-    store.flush().await;
     assert_eq!(fs::read_file_to_string(&file).await.unwrap(), garbage);
 }
 
@@ -263,7 +258,7 @@ impl Logger for Lines {
     }
 }
 
-/// The log says why the factor is unusable, in the words of `second-factor.ts`.
+/// an unreadable file is logged without quoting it
 #[rt::test]
 async fn an_unusable_file_is_logged() {
     let (_dir, file) = temp_file();
@@ -272,7 +267,7 @@ async fn an_unusable_file_is_logged() {
     fs::mkdir(&file, fs::MkdirOptions::default()).await.unwrap();
     at(file.clone()).load().await;
     fs::rmdir(&file).await.unwrap();
-    for text in ["{ not json", "[]", r#"{"version":2}"#, r#"{"version":1,"recoveryCodes":["x"]}"#] {
+    for text in [r#"{"version":1,"totp":{"secret":JBSWY3DPEHPK3PXP}}"#, "[]", r#"{"version":2}"#, r#"{"version":1,"recoveryCodes":["x"]}"#] {
         fs::write_file(&file, text).await.unwrap();
         at(file.clone()).load().await;
     }
@@ -284,7 +279,7 @@ async fn an_unusable_file_is_logged() {
     };
     let expected = [
         unusable("could not be read (EISDIR)"),
-        unusable("does not parse (Expected property name or '}' in JSON at position 2 (line 1 column 3))"),
+        unusable("does not parse (not JSON)"),
         unusable("does not parse (Not a second-factor file (not an object))"),
         unusable("does not parse (Not a version-1 second-factor file (version 2))"),
         "warn auth-second-factor.json: 1 recovery code record(s) this build cannot read are never accepted; they stay in the file.".to_owned(),

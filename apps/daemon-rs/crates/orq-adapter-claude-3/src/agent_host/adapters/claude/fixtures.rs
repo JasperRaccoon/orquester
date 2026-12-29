@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/fixtures.ts
 //!
-//! Claude adapter: the fixture replay harness (spec §9).
+//! Claude adapter: the fixture replay harness.
 //!
 //! `apps/daemon/test/fixtures/claude/*.ndjson` is real traffic captured from the CLI. This module replays one of those files through
 //! [`ClaudeNormalizer`] exactly as the live session would drive it, so a replay test asserts the normalised `RuntimeEvent` sequence
-//! against reality rather than against the design's guesses. Shared by the adapter replay and lifecycle tests; it panics on a bad fixture.
+//! against reality rather than against guesses. Shared by the adapter replay and lifecycle tests; it panics on a bad fixture.
 use super::normalize::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
 use claude_sdk::SDKMessage;
 use orq_agent_host_boxes_1::agent_host::adapter::{Clock, IdGen};
@@ -66,7 +66,7 @@ impl Clock for FixedClock {
     }
 }
 
-/// A clock that never moves, so a replay is byte-stable (§9). `None` is `2026-09-21T00:00:00.000Z`.
+/// A clock that never moves, so a replay is byte-stable. `None` is `2026-09-21T00:00:00.000Z`.
 pub fn fixed_clock(iso: Option<&str>) -> Rc<dyn Clock> {
     Rc::new(FixedClock { iso: iso.unwrap_or("2026-09-21T00:00:00.000Z").to_owned() })
 }
@@ -93,7 +93,7 @@ impl IdGen for CountingIds {
     }
 }
 
-/// Counting id generators (`ev-1`, `<prefix>-1`, `uuid-1`), one counter per kind, so a replay is byte-stable (§9).
+/// Counting id generators (`ev-1`, `<prefix>-1`, `uuid-1`), one counter per kind, so a replay is byte-stable.
 pub fn counting_ids() -> Rc<dyn IdGen> {
     Rc::new(CountingIds::default())
 }

@@ -1,5 +1,5 @@
 /**
- * Pending approvals and questions (§5.1). Cases ported from T3 Code (MIT):
+ * Pending approvals and questions. Cases ported from T3 Code (MIT):
  * `packages/client-runtime/src/pendingRequests.test.ts`.
  */
 
@@ -64,7 +64,7 @@ test("an approval names the subagent that asked, and none for the main agent", (
 test("a REPLAY of a resolved request cannot reopen it", () => {
   // A replay is the same row delivered twice, so it carries the SAME stamp as
   // the original — which is how it is told apart from a provider recycling the
-  // id for a genuinely new request (E2E R2-1).
+  // id for a genuinely new request.
   resetActivityIds();
   const requested = activity(
     "approval.requested",
@@ -219,7 +219,7 @@ test("only async questions are dismissible", () => {
 });
 
 test("`responseMode` is promoted onto the pending entry, with the turn that asked", () => {
-  // §6.2: four behaviours branch on it — dismiss legality, the terminal-turn
+  // four behaviours branch on it — dismiss legality, the terminal-turn
   // cleanup, settle eligibility and the turn-pause gate — so it is a contract
   // field rather than something each consumer re-derives from the raw payload.
   // *T3: `providerRuntime.ts:496`.*
@@ -358,10 +358,10 @@ test("rows with no requestId, and non-request kinds, are ignored", () => {
   assert.deepEqual(pending, { approvals: [], userInputs: [] });
 });
 
-// --- R2-1: a recycled requestId must not be swallowed by an old tombstone ---
+// --- a recycled requestId must not be swallowed by an old tombstone ---
 
 test("a request that arrives AFTER a resolution with the same id opens fresh", () => {
-  // E2E round 2, R2-1 (blocker): Codex mints `codex-<threadId>-<n>` with a
+  // Codex mints `codex-<threadId>-<n>` with a
   // per-provider-session counter, but a THREAD outlives its provider sessions.
   // After a daemon restart + thread/resume the counter restarted at 1, so a
   // brand-new file-change approval reused the id of an approval resolved
@@ -406,8 +406,8 @@ test("a recycled question id opens fresh too", () => {
 });
 
 test("a seeded tombstone closes only requests at or before its stamp", () => {
-  // The R5 #4 guarantee (an aged-out resolution keeps its request closed) has
-  // to survive R2-1's fix, so the seed carries WHEN the resolution happened.
+  // The guarantee (an aged-out resolution keeps its request closed) has
+  // to survive id reuse too, so the seed carries WHEN the resolution happened.
   resetActivityIds();
   const older = derivePendingRequests(
     [
@@ -443,8 +443,8 @@ test("a seeded tombstone closes only requests at or before its stamp", () => {
 
 test("a seed with no stamps stays conservative", () => {
   // A state built by a constructor that predates the stamp map: without
-  // ordering information the tombstone still closes, which is the R5 #4
-  // behaviour and never resurrects a dead card.
+  // ordering information the tombstone still closes, and
+  // never resurrects a dead card.
   resetActivityIds();
   const pending = derivePendingRequests(
     [activity("approval.requested", { requestId: "r1", requestType: "permission_approval" })],

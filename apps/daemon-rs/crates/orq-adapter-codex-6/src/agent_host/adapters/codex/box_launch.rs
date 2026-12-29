@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/box-launch.ts
 //!
-//! Codex adapter: `codex app-server` in a box (spec 2026-10-19 §7, §8.4, §8.5).
+//! Codex adapter: `codex app-server` in a box.
 //!
 //! - The launch (`boxes/mod.rs`): the System account refused, the config (the account home, or a profile's prepared home) synced, the thread's
 //!   rollout pushed for a resume, and the box's `codex` resolved (installed with `npm i -g @openai/codex` when the box has none) and
@@ -12,12 +12,12 @@
 use indexmap::IndexMap;
 use orq_adapter_codex_4::agent_host::adapters::codex::session_tools::CODEX_SESSION_TOOLS_TOKEN_ENV;
 use orq_adapter_codex_5::agent_host::adapters::codex::profile::CodexProfileLaunch;
-use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{MINIMUM_CODEX_VERSION, meets_minimum_version};
+use orq_adapter_opencode_1::agent_host::adapters::codex::probe::MINIMUM_CODEX_VERSION;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, StartSessionInput};
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, require_boxes};
-use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchError, BoxLaunchErrorCode};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::McpBridgeArgv;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
+use orq_agent_host_support_2::agent_host::support::minimum_version::meets_minimum_version;
 use orq_api_1::api_pkg::box_protocol::{BoxPathParams, box_methods};
 use orq_boxes_1::boxes::contracts::{BoxConnectionExt, BoxRequestOptions};
 use rt::{Env, Result, json, re};
@@ -52,13 +52,10 @@ pub async fn launch_codex_in_box(context: &AdapterContext, input: &StartSessionI
     if !meets_minimum_version(version.as_deref(), MINIMUM_CODEX_VERSION) {
         launch.close().await;
         let version = version.as_deref().unwrap_or("(version unreadable)");
-        return Err(BoxLaunchError::new(
-            BoxLaunchErrorCode::BoxCliVersion,
-            format!(
-                "In the box: codex {version} is below the required {MINIMUM_CODEX_VERSION}. Update it in the box's terminal (npm update -g @openai/codex), then send the message again."
-            ),
-        )
-        .into());
+        let message = format!(
+            "In the box: codex {version} is below the required {MINIMUM_CODEX_VERSION}. Update it in the box's terminal (npm update -g @openai/codex), then send the message again."
+        );
+        return Err(launch.version_refused(message).into());
     }
     Ok(launch)
 }
@@ -86,6 +83,8 @@ pub struct CodexBoxSessionPiecesInput {
 pub struct CodexBoxSessionPieces {
     pub env: Env,
     pub env_unset: Vec<String>,
+    /// The input's `host_env` without the session-tool bearer.
+    pub host_env: Env,
     pub cwd: String,
     pub codex_home: Option<String>,
     pub profile: Option<CodexProfileLaunch>,
@@ -124,5 +123,5 @@ pub async fn codex_box_session_pieces(input: CodexBoxSessionPiecesInput) -> Resu
             Some(launch.bridge_http("orquester", &grant.url, headers).await?)
         }
     };
-    Ok(CodexBoxSessionPieces { env: box_env.env, env_unset: box_env.unset, cwd: launch.to_box(&cwd), codex_home, profile, bridge })
+    Ok(CodexBoxSessionPieces { env: box_env.env, env_unset: box_env.unset, host_env, cwd: launch.to_box(&cwd), codex_home, profile, bridge })
 }

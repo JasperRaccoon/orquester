@@ -5,18 +5,18 @@ use orq_agent_host_store_1::agent_host::orchestration::resume::is_usable_convers
 use rt::Error;
 use serde_json::{Value, json};
 
-/// What a resumed session persists. Codex's cursor is just `{threadId}` (§4.1), which means the **minimal create-time cursor the host builds from
-/// the resume picker is identical to the full one**: `resume_cursor_for` in `orchestration/resume.rs` returns exactly this shape, so §6.1 resume
+/// What a resumed session persists. Codex's cursor is just `{threadId}`, which means the **minimal create-time cursor the host builds from
+/// the resume picker is identical to the full one**: `resume_cursor_for` in `orchestration/resume.rs` returns exactly this shape, so resume
 /// needs no widening here, only the guarantee (and the test) that it round-trips.
 pub(super) fn resume_cursor(provider_thread_id: &str) -> Value {
     json!({ "threadId": provider_thread_id })
 }
 
-/// The thread a persisted cursor names. One that fails its own shape check means "no resume", **never** an error (§4.1).
+/// The thread a persisted cursor names. One that fails its own shape check means "no resume", **never** an error.
 ///
 /// The id is shape-checked with the host's own rule rather than a local one, so a cursor the host would have refused to build cannot sneak in
 /// through `meta.json` written by an older bundle. It is not a security boundary (the id rides `thread/resume {threadId}` as a JSON string, never
-/// argv), but a `..`-shaped or flag-shaped id is a corrupt cursor, and §4.1 says a corrupt cursor means no resume.
+/// argv), but a `..`-shaped or flag-shaped id is a corrupt cursor, and a corrupt cursor means no resume.
 pub(super) fn parse_resume_cursor(value: Option<&Value>) -> Option<&str> {
     value?.get("threadId")?.as_str().filter(|thread_id| is_usable_conversation_id(thread_id))
 }
@@ -26,7 +26,7 @@ pub(super) enum Settlement<T> {
     /// The user's own answer, a `cancel` among them.
     Answered(T),
     /// The session's own teardown cancels it (an interrupt, a Stop): a `withdrawn` row, nobody answered, and the handler answers the server's
-    /// request as a cancel (`cancel`, or no answers), which a transport that answers inline needs before the interrupt reaches it (§4.1).
+    /// request as a cancel (`cancel`, or no answers), which a transport that answers inline needs before the interrupt reaches it.
     Cancelled,
     /// Nobody's answer, once the wait on it has ended: a `withdrawn` row, and the handler ends writing nothing (`CodexRequestWithdrawn` with this
     /// reason).
@@ -54,7 +54,7 @@ pub(super) struct ParkedRequest<T> {
     pub settle: Box<dyn FnOnce(Settlement<T>)>,
 }
 
-/// Live tasks, so a dead child can close every one with `status:"stopped"` (§3.1).
+/// Live tasks, so a dead child can close every one with `status:"stopped"`.
 #[derive(Clone, Debug)]
 pub(super) struct LiveTask {
     pub task_id: String,

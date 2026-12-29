@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/todos.ts
 use indexmap::IndexMap;
-use orq_config_3::config_pkg::{TodoRecord, TodoScope, TodosConfig, parse_todos_config};
+use orq_config_3::config_pkg::{TodoRecord, TodoScope, parse_todos_config};
 use rt::console::{Logger, console};
 use rt::events::Emitter;
 use rt::fs::{self, MkdirOptions};
 use rt::json::{Map, Value};
 use rt::{ErrorClass, Promise, Result, date, path, str16};
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// A refusal the routes answer with `status`.
@@ -63,6 +63,12 @@ pub struct TodoListManager {
     index_path: String,
     logger: Rc<dyn Logger>,
     todos: RefCell<IndexMap<String, SharedRecord>>,
+    /// The file's `todos` entries this build cannot use, written back verbatim after the lists.
+    rejected: RefCell<Vec<Value>>,
+    /// The file's unknown top-level keys, written back verbatim.
+    extra: RefCell<Map<String, Value>>,
+    /// True when the file may hold lists and could not be read or moved aside: changes are refused this run.
+    blocked: Cell<bool>,
     /// The write in flight (or the last one): every persist runs after it, never beside it, and reads the map when it starts, so two
     /// writes never share the tmp file and the last write on disk holds the newest state.
     writing: RefCell<Promise<()>>,
@@ -75,22 +81,56 @@ impl TodoListManager {
             index_path: index_path.into(),
             logger: logger.unwrap_or_else(console),
             todos: RefCell::default(),
+            rejected: RefCell::default(),
+            extra: RefCell::default(),
+            blocked: Cell::new(false),
             writing: RefCell::new(Promise::resolved(())),
         })
     }
 
-    /// Reads the index. A corrupt or unreadable one is logged and leaves the map as it was, and the file untouched.
+    /// Reads the index. A missing file is the first run, a record this build cannot read stays in the file, a file that does not parse is
+    /// moved aside, and one that cannot be read or moved makes the lists read-only for this run.
     pub async fn load(&self) {
-        let read = async { parse_todos_config(&rt::json::parse(&fs::read_file_to_string(&self.index_path).await?)?) };
-        match read.await {
-            Ok(parsed) => {
-                let records = parsed.todos.into_iter().map(|record| (record.id.clone(), Rc::new(RefCell::new(record))));
-                *self.todos.borrow_mut() = records.collect();
+        let text = match fs::read_file_to_string(&self.index_path).await {
+            Ok(text) => text,
+            Err(error) if error.code() == Some("ENOENT") => return,
+            Err(error) => {
+                self.blocked.set(true);
+                return self.logger.warn(&format!("Failed to read todos index; to-do lists are read-only until the next start: {error}"));
             }
-            // Corrupt/unreadable: keep the map empty but DON'T overwrite the file.
-            Err(error) if error.code() != Some("ENOENT") => self.logger.warn(&format!("Failed to read todos index: {error}")),
-            Err(_) => {}
+        };
+        let parsed = match rt::json::parse(&text).and_then(|value| parse_todos_config(&value)) {
+            Ok(parsed) => parsed,
+            Err(error) => return self.quarantine(error.message()).await,
+        };
+        let records = parsed.todos.into_iter().map(|record| (record.id.clone(), Rc::new(RefCell::new(record))));
+        *self.todos.borrow_mut() = records.collect();
+        let unread = parsed.rejected.len();
+        *self.rejected.borrow_mut() = parsed.rejected;
+        *self.extra.borrow_mut() = parsed.extra;
+        if unread > 0 {
+            self.logger.warn(&format!("todos.json: {unread} list(s) this build cannot read are not listed; they stay in the file untouched."));
         }
+    }
+
+    async fn quarantine(&self, detail: &str) {
+        let aside = format!("{}.corrupt-{}", self.index_path, date::now_iso().replace([':', '.'], "-"));
+        if fs::rename(&self.index_path, &aside).await.is_ok() {
+            self.logger.warn(&format!("todos.json did not parse ({detail}); it was moved to {aside}, and the lists start empty."));
+        } else {
+            self.blocked.set(true);
+            self.logger.warn(&format!(
+                "todos.json did not parse ({detail}) and could not be moved aside; to-do lists are read-only until the next start."
+            ));
+        }
+    }
+
+    /// 503 [`TodoError`] when the lists are read-only in this run.
+    pub fn require_writable(&self) -> Result<()> {
+        if self.blocked.get() {
+            return Err(TodoError::new(503, "The to-do lists file could not be read, so nothing can be changed until the daemon restarts.").into());
+        }
+        Ok(())
     }
 
     /// Write the index. Serialized: overlapping changes (an agent's toggles, a UI edit) each queue one write behind the previous, which
@@ -111,7 +151,10 @@ impl TodoListManager {
     async fn write_index(&self) -> Result<()> {
         let tmp_path = format!("{}.tmp", self.index_path);
         fs::mkdir(&path::dirname(&self.index_path), MkdirOptions::RECURSIVE).await?;
-        let data = TodosConfig { version: 1, todos: self.todos.borrow().values().map(|record| record.borrow().clone()).collect() };
+        let mut todos: Vec<Value> = self.todos.borrow().values().map(|record| rt::json::to_value(&*record.borrow())).collect();
+        todos.extend(self.rejected.borrow().iter().cloned());
+        let mut data = Map::from_iter([("version".to_owned(), 1.into()), ("todos".to_owned(), todos.into())]);
+        data.extend(self.extra.borrow().clone());
         fs::write_file(&tmp_path, format!("{}\n", rt::json::stringify_pretty(&data, 2))).await?;
         fs::rename(&tmp_path, &self.index_path).await
     }
@@ -141,8 +184,10 @@ impl TodoListManager {
         self.todos.borrow().get(id).map(|record| record.borrow().clone())
     }
 
-    /// A new, empty list; "Untitled" without a name. 400 [`TodoError`] on an unknown scope or an empty `ref_key`.
+    /// A new, empty list; "Untitled" without a name. 400 [`TodoError`] on an unknown scope or an empty `ref_key`; 503 when the lists are
+    /// read-only, like every change.
     pub async fn create(self: &Rc<Self>, scope: &str, ref_key: &str, name: Option<&str>) -> Result<TodoRecord> {
+        self.require_writable()?;
         let scope = TodoScope::from_name(scope).ok_or_else(|| TodoError::new(400, "invalid scope"))?;
         if ref_key.is_empty() {
             return Err(TodoError::new(400, "refKey required").into());
@@ -156,6 +201,7 @@ impl TodoListManager {
             body: String::new(),
             created_at: now.clone(),
             updated_at: now,
+            extra: Map::new(),
         };
         let id = record.id.clone();
         let record = Rc::new(RefCell::new(record));
@@ -167,6 +213,7 @@ impl TodoListManager {
 
     /// Changes a list. 404 [`TodoError`] when there is none.
     pub async fn update(self: &Rc<Self>, id: &str, patch: TodoPatch) -> Result<TodoRecord> {
+        self.require_writable()?;
         let record = self.todos.borrow().get(id).cloned().ok_or_else(|| TodoError::new(404, "todo not found"))?;
         {
             let mut record = record.borrow_mut();
@@ -185,6 +232,7 @@ impl TodoListManager {
 
     /// Removes a list. 404 [`TodoError`] when there is none.
     pub async fn delete(self: &Rc<Self>, id: &str) -> Result<()> {
+        self.require_writable()?;
         let record = self.todos.borrow_mut().shift_remove(id).ok_or_else(|| TodoError::new(404, "todo not found"))?;
         self.persist_and_emit(&self.lifecycle.deleted, vec![record]).await;
         Ok(())

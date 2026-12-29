@@ -50,7 +50,6 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     let _ = app.register_static(StaticOptions {
         // Tried in order: a file missing from the live build is looked up in the fallback next.
         root: [live_root.clone()].into_iter().chain(fallback_root).collect(),
-        wildcard: true,
         allowed_path: Some(Rc::new(move |pathname, root, _| match &allowed_fallback {
             Some(fallback) if root == fallback => fallback_asset_allowed(fallback, pathname),
             _ => true,
@@ -63,7 +62,6 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
             let Some(name) = rel.strip_prefix("embed/") else { return };
             reply.header("cache-control", if EMBED_UNHASHED_FILES.contains(&name) { "no-cache" } else { "public, max-age=31536000, immutable" });
         })),
-        ..StaticOptions::default()
     });
 
     app.set_not_found_handler(|request, reply| async move {

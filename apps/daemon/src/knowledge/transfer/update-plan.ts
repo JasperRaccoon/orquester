@@ -1,11 +1,9 @@
 /**
- * Knowledge Graph plugin — updating a copy from a newer graph file (spec
- * docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md): the plan a preview
- * computes (`update-preview.ts`) and an update applies (`update-build.ts`). Both read the same
- * unpacked file and the same copy, so what the preview says is what the update does.
+ * Knowledge Graph plugin — updating a copy from a newer graph file:
+ * the plan a preview computes (`update-preview.ts`) and an update
+ * applies (`update-build.ts`). Both read the same unpacked file and
+ * the same copy, so what the preview says is what the update does.
  */
-
-import type { KnowledgeGraphBaselineRecord } from "@orquester/config";
 
 export interface KnowledgeGraphUpdatePlan {
   /** Every entry the file has (all of them land in the copy, as the file has them). */
@@ -15,8 +13,6 @@ export interface KnowledgeGraphUpdatePlan {
    * baseline: every entry of the copy the file does not have). Kept under keep-own, gone under mirror.
    */
   ownEntryIds: string[];
-  /** The copy's entries the file removed: in the baseline, not in the file. Gone under both choices. */
-  removedEntryIds: string[];
   /** Collections created here (the copy's ids): kept, with every membership in them, under keep-own. */
   hereCollectionIds: string[];
   /**
@@ -39,7 +35,5 @@ export interface HeldKnowledgeGraphUpdate {
   /** The unpacked file (a `graphs/.transfer-…` directory), already with the copy's collection ids. */
   dir: string;
   plan: KnowledgeGraphUpdatePlan;
-  /** The copy's baseline when the preview was made (null: none). */
-  baseline: KnowledgeGraphBaselineRecord | null;
   expiresAt: number;
 }

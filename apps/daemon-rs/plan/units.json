@@ -1,13 +1,11 @@
 [
  {
   "name": "orq-config-1",
-  "level": 0,
-  "loc": 2383,
-  "testLoc": 401,
   "files": [
    "packages/config/src/agent-tools.ts",
    "packages/config/src/boxes.ts",
    "packages/config/src/glob.ts",
+   "packages/config/src/records.ts",
    "packages/config/src/secret-files.ts",
    "packages/config/src/session-profiles.ts",
    "packages/config/src/workflows.ts"
@@ -15,28 +13,20 @@
   "tests": [
    "apps/daemon/src/glob.test.ts",
    "packages/config/src/workflows-config.test.ts"
-  ],
-  "deps": []
+  ]
  },
  {
   "name": "orq-config-2",
-  "level": 0,
-  "loc": 1140,
-  "testLoc": 192,
   "files": [
    "packages/config/src/devices.ts",
    "packages/config/src/knowledge-linking.ts"
   ],
   "tests": [
    "packages/config/src/knowledge-linking.test.ts"
-  ],
-  "deps": []
+  ]
  },
  {
   "name": "orq-api-agent-chat-1",
-  "level": 0,
-  "loc": 432,
-  "testLoc": 55,
   "files": [
    "packages/api/src/agent-chat/goal.ts",
    "packages/api/src/agent-chat/plan.ts",
@@ -45,27 +35,19 @@
   "tests": [
    "packages/api/src/agent-chat/plan.test.ts",
    "packages/api/src/agent-chat/prompts.test.ts"
-  ],
-  "deps": []
+  ]
  },
  {
   "name": "orq-api-1",
-  "level": 0,
-  "loc": 2082,
-  "testLoc": 0,
   "files": [
    "packages/api/src/agent-chat/session-tools.ts",
    "packages/api/src/box-protocol.ts",
    "packages/api/src/boxes.ts"
   ],
-  "tests": [],
-  "deps": []
+  "tests": []
  },
  {
   "name": "orq-adapter-codex-1",
-  "level": 0,
-  "loc": 5482,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/AbsolutePathBuf.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/AgentMessageInputContent.ts",
@@ -73,13 +55,9 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ApplyPatchApprovalParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/AutoCompactTokenLimitScope.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ClientInfo.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/CodexResponseHandoffMode.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/CollaborationMode.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ConfigurationReasoning.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ContentItem.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ConversationGitInfo.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ConversationSummary.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ConversationTextRole.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ExecCommandApprovalParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FileChange.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ForcedLoginMethod.ts",
@@ -87,8 +65,6 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FunctionCallOutputContentItem.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchMatchType.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchResult.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/GitDiffToRemoteResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/GitSha.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ImageDetail.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ImageGenerationFailure.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ImageGenerationItem.ts",
@@ -96,7 +72,6 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/InitializeParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/InputModality.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/InternalChatMessageMetadataPassthrough.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/InternalSessionSource.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/LegacyAppPathString.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/LocalShellAction.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/LocalShellExecAction.ts",
@@ -106,13 +81,9 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ModeKind.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/MultiAgentMode.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ParsedCommand.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/PathUri.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/Personality.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/PlanType.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/RealtimeConversationVersion.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/RealtimeOutputModality.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/RealtimeVoice.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/RealtimeVoicesList.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ReasoningEffort.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ReasoningItemContent.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ReasoningItemReasoningSummary.ts",
@@ -122,13 +93,10 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ResourceTemplate.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ResponseItem.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ResponseItemId.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ServerRequest.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/SessionSource.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/Settings.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/SleepItem.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/SubAgentSource.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ThreadId.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ThreadMemoryMode.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/Tool.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/Verbosity.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/WebSearchAction.ts",
@@ -140,11 +108,7 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/serde_json/JsonValue.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/Account.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AccountLoginCompletedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AccountTokenUsageDailyBucket.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AccountTokenUsageSummary.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ActivePermissionProfile.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AddCreditsNudgeCreditType.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AddCreditsNudgeEmailStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AdditionalContextEntry.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AdditionalContextKind.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AdditionalFileSystemPermissions.ts",
@@ -159,14 +123,8 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppMetadata.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppReview.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppScreenshot.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppSummary.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppTemplateSummary.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppTemplateUnavailableReason.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppToolApproval.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppToolSummary.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppToolsConfig.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ApplicationNetworkRequirements.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ApplicationRequirements.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ApprovalsReviewer.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppsConfig.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppsDefaultConfig.ts",
@@ -174,23 +132,12 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AsyncUserInputQuestion.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AttestationGenerateParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AutoReviewDecisionSource.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AutoReviewRequirements.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AwsCredentialType.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BedrockAwsProfile.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BedrockDiscoverResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BedrockEnvironmentCredential.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BrowserUseAccessApprovalLifetime.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BrowserUseConfig.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BrowserUseOriginPolicy.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BrowserUseOriginPolicyConfig.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BrowserUseRequirements.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ByteRange.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CancelLoginAccountResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CancelLoginAccountStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CapabilityRootLocation.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ChatgptAuthTokensRefreshParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ChatgptAuthTokensRefreshReason.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CliAuthCredentialsStoreMode.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CodexErrorInfo.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CollabAgentState.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CollabAgentStatus.ts",
@@ -199,36 +146,20 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandAction.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecOutputDeltaNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecOutputStream.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecTerminalSize.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecutionApprovalDecision.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecutionApprovalKind.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecutionRequestApprovalParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecutionSource.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecutionStatus.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandMigration.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ComputerUseConfig.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ComputerUseMacosConfig.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ComputerUseMacosRequirements.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ComputerUseRequirements.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ComputerUseWindowsConfig.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ComputerUseWindowsExeConfig.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ComputerUseWindowsExeRequirement.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ComputerUseWindowsRequirements.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/Config.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigEdit.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigLayer.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigLayerMetadata.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigLayerSource.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigRequirements.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigValueWriteParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigWarningNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigWriteResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfiguredHookHandler.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfiguredHookMatcherGroup.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConnectorMetadata.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConsumeAccountRateLimitResetCreditOutcome.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConsumeAccountRateLimitResetCreditResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CreditsSnapshot.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CurrentTimeReadParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CyberAccessProgram.ts",
@@ -240,24 +171,10 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/DynamicToolNamespaceSpec.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/DynamicToolNamespaceTool.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/DynamicToolSpec.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/EnvironmentStatusKind.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/EnvironmentStatusResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExecPolicyAmendment.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExperimentalFeature.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExperimentalFeatureStage.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportHistory.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportHistoryRecordParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportHistoryRecordSuccessParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportHistoryRecordTypeResultParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportItemTypeFailure.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportItemTypeSuccess.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigMigrationItem.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigMigrationItemType.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentDetectedConnectorCandidate.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentDetectedConnectorSource.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentImportedConnectorCandidate.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentImportedConnectorSource.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FeedbackRequirements.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FileChangeApprovalDecision.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FileChangeRequestApprovalParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FileChangeRequestApprovalResponse.ts",
@@ -267,7 +184,6 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FileSystemSpecialPath.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FileUpdateChange.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ForcedChatgptWorkspaceIds.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GetAccountTokenUsageResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GitInfo.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GrantedPermissionProfile.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GuardianApprovalReview.ts",
@@ -276,12 +192,9 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GuardianCommandSource.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GuardianRiskLevel.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GuardianUserAuthorization.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookErrorInfo.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookEventName.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookExecutionMode.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookHandlerType.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookMetadata.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookMigration.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookOutputEntry.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookOutputEntryKind.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookPromptFragment.ts",
@@ -289,18 +202,10 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookRunSummary.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookScope.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookSource.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookTrustStatus.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HooksListEntry.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/InAppBrowserRequirements.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ItemGuardianApprovalReviewCompletedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ListMcpServerStatusParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/LoginAccountParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/LoginAppBrand.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ManagedHooksRequirements.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MarketplaceInterface.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MarketplaceLoadErrorInfo.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MarketplaceUpgradeErrorInfo.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MarketplaceUpgradeResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpAuthStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpElicitationArrayType.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpElicitationBooleanSchema.ts",
@@ -329,9 +234,6 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerElicitationRequestParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerElicitationRequestResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerEventNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerMigration.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerOauthClientRegistration.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerOauthLoginParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerStartupFailureReason.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerStartupState.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerStatus.ts",
@@ -343,8 +245,6 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpToolCallStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MemoryCitation.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MemoryCitationEntry.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MergeStrategy.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MigrationDetails.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MisalignmentErrorDetails.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MisalignmentSteer.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/Model.ts",
@@ -355,61 +255,22 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ModelUpgradeInfo.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ModelVerification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ModelVerificationNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ModelsRequirements.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MultiAgentVersion.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NetworkAccess.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NetworkApprovalContext.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NetworkApprovalProtocol.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NetworkDomainPermission.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NetworkPolicyAmendment.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NetworkPolicyRuleAction.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NetworkRequirements.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NetworkUnixSocketPermission.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NewThreadModelDefaults.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/NonSteerableTurnKind.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/OverriddenMetadata.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PatchApplyStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PatchChangeKind.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PermissionGrantScope.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PermissionsRequestApprovalParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PermissionsRequestApprovalResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginAuthPolicy.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginAvailability.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginDetail.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginDisabledReason.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginHookSummary.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginInstallPolicy.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginInstallPolicySource.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginInterface.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginListMarketplaceKind.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginMarketplaceEntry.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginReconcileChangedPlugin.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginReconcileResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSearchParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSearchScope.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareContext.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareDiscoverability.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSharePrincipal.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSharePrincipalRole.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSharePrincipalType.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareTarget.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareTargetRole.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareUpdateDiscoverability.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareUpdateTargetsParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSource.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSummary.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginsMigration.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessOutputDeltaNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessOutputStream.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessSpawnParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessTerminalSize.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectChangeType.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectChangedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectRoot.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectSortKey.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/QueuedSubmission.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RateLimitReachedType.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RateLimitResetCredit.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RateLimitResetCreditStatus.ts",
@@ -419,49 +280,30 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RateLimitWindow.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RawResponseCompletedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ReasoningEffortOption.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlClient.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlClientsListResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlConnectionStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlStatusChangedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RequestPermissionProfile.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ResidencyRequirement.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ResponseUsageMetadata.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ReviewDelivery.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ReviewStartParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ReviewTarget.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SandboxMode.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SandboxPolicy.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SandboxWorkspaceWrite.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ScheduledTaskSchedule.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ScheduledTaskSummary.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ScheduledTaskWeekday.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SelectedCapabilityRoot.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SendAddCreditsNudgeEmailParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SendAddCreditsNudgeEmailResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ServerDiagnosticsGauge.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ServerDiagnosticsProcess.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ServerDiagnosticsResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SessionMigration.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SessionSource.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillDependencies.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillErrorInfo.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillInterface.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillMetadata.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillMigration.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillScope.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillSummary.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillToolDependency.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillsListEntry.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SortDirection.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SpendControlLimitSnapshot.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SubAgentActivityKind.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SubagentMigration.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TextElement.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TextPosition.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TextRange.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/Thread.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadActiveFlag.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadBackgroundTerminal.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadEnvironment.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadExtra.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadForkParams.ts",
@@ -470,43 +312,23 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadGoalStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadHistoryMode.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadItem.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadItemEntry.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadMemoryModeSetParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadMetadataGitInfoUpdateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadMetadataUpdateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeAppendAudioParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeAppendTextParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeAudioChunk.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeBemItemPresentation.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeInitialItem.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeItem.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeSessionOutcome.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeStartParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeStartTransport.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeTranscriptRole.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadResumeInitialTurnsPageParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadResumeParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadResumeResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSearchOccurrence.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSearchParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSearchResult.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSearchSortKey.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSearchTextRange.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSection.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionAppearance.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionUpdateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSortKey.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSource.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSourceKind.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadStartParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadStartSource.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadTokenUsage.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadUnsubscribeResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadUnsubscribeStatus.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadUsage.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadUsageBreakdownGroup.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TokenUsageBreakdown.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ToolRequestUserInputAnswer.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ToolRequestUserInputOption.ts",
@@ -520,34 +342,18 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnItemsView.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnPlanStep.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnPlanStepStatus.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnSettingsUpdateResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnSettingsUpdateStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnStartParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnStatus.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnToolOutput.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnsPage.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserInput.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationCancellationReason.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationErrorDetails.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationFailureReason.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationInvalidRequestReason.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationUnavailableReason.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WebSearchAction.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WindowsSandboxReadiness.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WindowsSandboxReadinessResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WindowsSandboxSetupMode.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WorkspaceMessage.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WorkspaceMessageType.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WriteStatus.ts"
+   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WindowsSandboxSetupMode.ts"
   ],
-  "tests": [],
-  "deps": []
+  "tests": []
  },
  {
   "name": "orq-config-3",
-  "level": 1,
-  "loc": 5491,
-  "testLoc": 3340,
   "files": [
    "packages/config/src/auth-second-factor.ts",
    "packages/config/src/auth-sessions.ts",
@@ -600,51 +406,25 @@
    "packages/config/src/usage-history.test.ts",
    "packages/config/src/usage-prefs-migrate.test.ts",
    "packages/config/src/usage-pricing.test.ts"
-  ],
-  "deps": [
-   "orq-config-1",
-   "orq-config-2"
   ]
  },
  {
   "name": "orq-api-agent-chat-2",
-  "level": 1,
-  "loc": 1156,
-  "testLoc": 0,
   "files": [
    "packages/api/src/agent-chat/runtime-events.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-agent-chat-1"
-  ]
+  "tests": []
  },
  {
   "name": "orq-adapter-codex-2",
-  "level": 1,
-  "loc": 5491,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/_generated/meta.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ApplyPatchApprovalResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/AuthMode.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ExecCommandApprovalResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ExecPolicyAmendment.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchSessionCompletedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchSessionStartParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchSessionStartResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchSessionStopParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchSessionStopResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchSessionUpdateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchSessionUpdateResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/FuzzyFileSearchSessionUpdatedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/GetAuthStatusParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/GetAuthStatusResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/GetConversationSummaryParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/GetConversationSummaryResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/GitDiffToRemoteParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/InitializeResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/NetworkPolicyAmendment.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/NetworkPolicyRuleAction.ts",
@@ -654,222 +434,64 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AccountUpdatedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AgentMessageDeltaNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppListUpdatedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppsInstalledParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppsInstalledResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppsListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppsListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppsReadParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AppsReadResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AttestationGenerateResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/AuthRecoveryNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BedrockDiscoverParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BedrockSetupParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/BedrockSetupResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CancelLoginAccountParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ChatgptAuthTokensRefreshResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CollaborationModeListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CollaborationModeListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CollaborationModeMask.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecResizeParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecResizeResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecTerminateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecTerminateResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecWriteParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecWriteResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecutionOutputDeltaNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CommandExecutionRequestApprovalResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigBatchWriteParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigReadParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigReadResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConfigRequirementsReadResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ConsumeAccountRateLimitResetCreditParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ContextCompactedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/CurrentTimeReadResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/DeprecationNoticeNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/DynamicToolCallResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/EnvironmentAddParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/EnvironmentAddResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/EnvironmentConnectionNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/EnvironmentInfoParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/EnvironmentInfoResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/EnvironmentShellInfo.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/EnvironmentStatusParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ErrorNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExperimentalFeatureEnablementSetParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExperimentalFeatureEnablementSetResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExperimentalFeatureListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExperimentalFeatureListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigDetectParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigDetectResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportCompletedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportHistoriesReadResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportHistoryRecordResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportProgressNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ExternalAgentConfigImportTypeResult.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FeedbackUploadParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FeedbackUploadResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FileChangeOutputDeltaNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FileChangePatchUpdatedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsChangedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsCopyParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsCopyResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsCreateDirectoryParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsCreateDirectoryResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsGetMetadataParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsGetMetadataResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsReadDirectoryEntry.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsReadDirectoryParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsReadDirectoryResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsReadFileParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsReadFileResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsRemoveParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsRemoveResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsUnwatchParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsUnwatchResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsWatchParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsWatchResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsWriteFileParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FsWriteFileResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GetAccountParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GetAccountRateLimitsParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GetAccountRateLimitsResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GetAccountResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GetAccountTokenUsageParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GetWorkspaceMessagesResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/GuardianWarningNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookCompletedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HookStartedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HooksListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/HooksListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/InstalledApp.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ItemCompletedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ItemGuardianApprovalReviewStartedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ItemStartedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ListMcpServerStatusResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/LoginAccountResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/LogoutAccountResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MarketplaceAddParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MarketplaceAddResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MarketplaceRemoveParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MarketplaceRemoveResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MarketplaceUpgradeParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpResourceReadParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpResourceReadResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerEventStreamNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerEventStreamStartParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerEventStreamStartResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerEventStreamStopParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerEventStreamStopResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerOauthLoginCompletedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerOauthLoginResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerRefreshResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerToolCallParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpServerToolCallResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/McpToolCallProgressNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MemoryResetResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MockExperimentalMethodParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/MockExperimentalMethodResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ModelListParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ModelListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ModelProviderCapabilitiesReadParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ModelProviderCapabilitiesReadResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ModelSafetyBufferingUpdatedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PermissionProfileListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PermissionProfileListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PermissionProfileSummary.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PlanDeltaNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginInstallParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginInstallResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginInstalledParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginInstalledResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginReadParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginReadResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginReconcileParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSearchResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSearchResult.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareCheckoutParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareCheckoutResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareDeleteParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareDeleteResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareListItem.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareSaveParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareSaveResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginShareUpdateTargetsResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSkillReadParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginSkillReadResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginUninstallParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/PluginUninstallResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessExitedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessKillParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessKillResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessResizePtyParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessResizePtyResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessSpawnResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessWriteStdinParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProcessWriteStdinResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/Project.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectCreateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectCreateResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectDeleteParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectDeleteResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectImportParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectImportResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectMoveParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectMoveResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectReadParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectReadResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectUpdateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ProjectUpdateResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RawResponseItemCompletedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ReasoningSummaryPartAddedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ReasoningSummaryTextDeltaNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ReasoningTextDeltaNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlClientsListOrder.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlClientsListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlClientsRevokeParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlClientsRevokeResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlPairingStartParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlPairingStartResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlPairingStatusParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlPairingStatusResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlStatusReadResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ReviewStartResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ServerDiagnosticsParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ServerRequestResolvedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillsChangedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillsConfigWriteParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillsConfigWriteResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillsExtraRootsSetParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillsExtraRootsSetResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillsListParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/SkillsListResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/StrictReviewRequiredNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TerminalInteractionNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadApproveGuardianDeniedActionParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadApproveGuardianDeniedActionResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadArchiveParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadArchiveResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadArchivedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadBackgroundTerminalsCleanParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadBackgroundTerminalsCleanResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadBackgroundTerminalsListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadBackgroundTerminalsListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadBackgroundTerminalsTerminateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadBackgroundTerminalsTerminateResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadClosedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadCompactStartParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadCompactStartResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadDecrementElicitationParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadDecrementElicitationResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadDeleteParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadDeleteResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadDeletedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadForkResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadGoalClearParams.ts",
@@ -879,90 +501,33 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadGoalGetResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadGoalSetResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadGoalUpdatedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadIncrementElicitationParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadIncrementElicitationResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadInjectItemsParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadInjectItemsResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadItemsListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadItemsListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadLoadedListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadLoadedListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadMemoryModeSetResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadMetadataUpdateResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadNameUpdatedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadProjectUpdatedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueAddParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueAddResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueChangedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueDeleteParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueDeleteResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueReorderParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueReorderResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueStartParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueStartResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueUpdateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadQueueUpdateResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadReadParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadReadResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeAppendAudioResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeAppendSpeechParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeAppendSpeechResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeAppendTextResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeClosedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeErrorNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeItemAddedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeItemCompletedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeItemStartedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeItemTranscriptDeltaNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeListVoicesParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeListVoicesResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeOutputAudioDeltaNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeSdpNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeStartResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeStartedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeStopParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeStopResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeTranscriptDeltaNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRealtimeTranscriptDoneNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRevertParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRevertResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRevertedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRollbackParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadRollbackResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSearchOccurrencesParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSearchOccurrencesResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSearchResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionCreateParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionCreateResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionDeleteParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionDeleteResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionMoveParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionMoveResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSectionUpdateResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSetNameParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSetNameResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSettings.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSettingsUpdateParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSettingsUpdateResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadSettingsUpdatedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadShellCommandParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadShellCommandResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadStartResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadStartedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadStatusChangedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadTimelineEntry.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadTimelineListParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadTimelineListResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadTokenUsageUpdatedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadTurnsListParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadTurnsListResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadUnarchiveParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadUnarchiveResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadUnarchivedNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/ThreadUnsubscribeParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnCompletedNotification.ts",
@@ -971,36 +536,16 @@
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnInterruptResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnModerationMetadataNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnPlanUpdatedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnSettingsUpdateParams.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnStartResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnStartedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnSteerParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnSteerResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationDeleteParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationDeleteResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationEnrollParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationEnrollResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationProof.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationStatusParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationStatusResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationVerifyParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationVerifyResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WarningNotification.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WindowsSandboxSetupCompletedNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WindowsSandboxSetupStartParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WindowsSandboxSetupStartResponse.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/WindowsWorldWritableWarningNotification.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-adapter-codex-1"
-  ]
+  "tests": []
  },
  {
   "name": "orq-api-agent-chat-3",
-  "level": 2,
-  "loc": 881,
-  "testLoc": 422,
   "files": [
    "packages/api/src/agent-chat/adapter-types.ts",
    "packages/api/src/agent-chat/model-selection.ts",
@@ -1009,30 +554,17 @@
   "tests": [
    "packages/api/src/agent-chat/goal.test.ts",
    "packages/api/src/agent-chat/model-selection.test.ts"
-  ],
-  "deps": [
-   "orq-api-agent-chat-2"
   ]
  },
  {
   "name": "orq-api-2",
-  "level": 2,
-  "loc": 422,
-  "testLoc": 0,
   "files": [
    "packages/api/src/machines.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-1",
-   "orq-config-3"
-  ]
+  "tests": []
  },
  {
   "name": "orq-api-workflows-1",
-  "level": 2,
-  "loc": 1172,
-  "testLoc": 500,
   "files": [
    "packages/api/src/workflows/expressions.ts",
    "packages/api/src/workflows/rules.ts"
@@ -1040,16 +572,10 @@
   "tests": [
    "packages/api/src/workflows/expressions.test.ts",
    "packages/api/src/workflows/rules.test.ts"
-  ],
-  "deps": [
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-api-agent-chat-4",
-  "level": 3,
-  "loc": 1735,
-  "testLoc": 442,
   "files": [
    "packages/api/src/agent-chat/compaction.ts",
    "packages/api/src/agent-chat/failure-reason.ts",
@@ -1063,18 +589,10 @@
    "packages/api/src/agent-chat/failure-reason.test.ts",
    "packages/api/src/agent-chat/interaction-mode.test.ts",
    "packages/api/src/agent-chat/re-emitted.test.ts"
-  ],
-  "deps": [
-   "orq-api-agent-chat-1",
-   "orq-api-agent-chat-2",
-   "orq-api-agent-chat-3"
   ]
  },
  {
   "name": "orq-api-3",
-  "level": 3,
-  "loc": 3175,
-  "testLoc": 136,
   "files": [
    "packages/api/src/auth.ts",
    "packages/api/src/devices.ts",
@@ -1088,18 +606,10 @@
    "packages/api/src/repo-identities.test.ts",
    "packages/api/src/saved-prompts.test.ts",
    "packages/api/src/secrets.test.ts"
-  ],
-  "deps": [
-   "orq-api-1",
-   "orq-api-2",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-api-agent-chat-5",
-  "level": 4,
-  "loc": 1027,
-  "testLoc": 72,
   "files": [
    "packages/api/src/agent-chat/call-anchor.ts",
    "packages/api/src/agent-chat/domain-events.ts",
@@ -1108,53 +618,29 @@
   ],
   "tests": [
    "packages/api/src/agent-chat/open-work.test.ts"
-  ],
-  "deps": [
-   "orq-api-1",
-   "orq-api-agent-chat-2",
-   "orq-api-agent-chat-3",
-   "orq-api-agent-chat-4"
   ]
  },
  {
   "name": "orq-api-agent-chat-6",
-  "level": 4,
-  "loc": 1112,
-  "testLoc": 455,
   "files": [
    "packages/api/src/agent-chat/html-render.ts",
    "packages/api/src/agent-chat/pending.ts"
   ],
   "tests": [
    "packages/api/src/agent-chat/pending.test.ts"
-  ],
-  "deps": [
-   "orq-api-1",
-   "orq-api-agent-chat-2",
-   "orq-api-agent-chat-4"
   ]
  },
  {
   "name": "orq-api-agent-chat-7",
-  "level": 4,
-  "loc": 1283,
-  "testLoc": 833,
   "files": [
    "packages/api/src/agent-chat/roster.ts"
   ],
   "tests": [
    "packages/api/src/agent-chat/roster.test.ts"
-  ],
-  "deps": [
-   "orq-api-agent-chat-2",
-   "orq-api-agent-chat-4"
   ]
  },
  {
   "name": "orq-api-workflows-2",
-  "level": 4,
-  "loc": 3075,
-  "testLoc": 208,
   "files": [
    "packages/api/src/workflows/expression-preview.ts",
    "packages/api/src/workflows/fields.ts",
@@ -1162,24 +648,15 @@
    "packages/api/src/workflows/references.ts",
    "packages/api/src/workflows/schedule.ts",
    "packages/api/src/workflows/summary-errors.ts",
-   "packages/api/src/workflows/templates.ts",
    "packages/api/src/workflows/types.ts"
   ],
   "tests": [
    "packages/api/src/workflows/expression-preview.test.ts",
    "packages/api/src/workflows/schedule.test.ts"
-  ],
-  "deps": [
-   "orq-api-3",
-   "orq-api-workflows-1",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-api-agent-chat-8",
-  "level": 5,
-  "loc": 1530,
-  "testLoc": 1516,
   "files": [
    "packages/api/src/agent-chat/chat-images.ts",
    "packages/api/src/agent-chat/mcp-app.ts",
@@ -1191,63 +668,38 @@
    "packages/api/src/agent-chat/mcp-app.test.ts",
    "packages/api/src/agent-chat/session-tools.test.ts",
    "packages/api/src/agent-chat/slim.test.ts"
-  ],
-  "deps": [
-   "orq-api-1",
-   "orq-api-agent-chat-6"
   ]
  },
  {
   "name": "orq-api-agent-chat-9",
-  "level": 5,
-  "loc": 2390,
-  "testLoc": 1617,
   "files": [
    "packages/api/src/agent-chat/fold.ts",
-   "packages/api/src/agent-chat/message-liveness.ts",
    "packages/api/src/agent-chat/turn-state.ts",
-   "packages/api/src/agent-chat/turns.ts"
+   "packages/api/src/agent-chat/turns.ts",
+   "packages/api/src/agent-chat/test-helpers.ts"
   ],
   "tests": [
    "packages/api/src/agent-chat/fold.goal.test.ts",
    "packages/api/src/agent-chat/fold.test.ts",
-   "packages/api/src/agent-chat/message-liveness.test.ts",
    "packages/api/src/agent-chat/turn-state.test.ts",
    "packages/api/src/agent-chat/turns.test.ts"
-  ],
-  "deps": [
-   "orq-api-agent-chat-1",
-   "orq-api-agent-chat-4",
-   "orq-api-agent-chat-5",
-   "orq-api-agent-chat-6",
-   "orq-api-agent-chat-7"
   ]
  },
  {
   "name": "orq-api-workflows-3",
-  "level": 5,
-  "loc": 1060,
-  "testLoc": 724,
   "files": [
    "packages/api/src/workflows/block-types.ts",
    "packages/api/src/workflows/graph.ts",
-   "packages/api/src/workflows/inputs.ts"
+   "packages/api/src/workflows/inputs.ts",
+   "packages/api/src/workflows/testing.ts"
   ],
   "tests": [
    "packages/api/src/workflows/graph.test.ts",
    "packages/api/src/workflows/inputs.test.ts"
-  ],
-  "deps": [
-   "orq-api-workflows-1",
-   "orq-api-workflows-2",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-api-agent-chat-10",
-  "level": 6,
-  "loc": 1273,
-  "testLoc": 142,
   "files": [
    "packages/api/src/agent-chat/secret-requests.ts",
    "packages/api/src/agent-chat/thread-head.ts",
@@ -1255,20 +707,10 @@
   ],
   "tests": [
    "packages/api/src/agent-chat/thread-head.test.ts"
-  ],
-  "deps": [
-   "orq-api-1",
-   "orq-api-agent-chat-1",
-   "orq-api-agent-chat-3",
-   "orq-api-agent-chat-4",
-   "orq-api-agent-chat-9"
   ]
  },
  {
   "name": "orq-api-workflows-4",
-  "level": 6,
-  "loc": 1458,
-  "testLoc": 1136,
   "files": [
    "packages/api/src/workflows/agent-catalog.ts",
    "packages/api/src/workflows/outcomes.ts",
@@ -1279,19 +721,10 @@
    "packages/api/src/workflows/outcomes.test.ts",
    "packages/api/src/workflows/validate.gates.test.ts",
    "packages/api/src/workflows/validate.test.ts"
-  ],
-  "deps": [
-   "orq-api-workflows-1",
-   "orq-api-workflows-2",
-   "orq-api-workflows-3",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-api-agent-chat-11",
-  "level": 7,
-  "loc": 2557,
-  "testLoc": 1156,
   "files": [
    "packages/api/src/agent-chat/delegation.ts",
    "packages/api/src/agent-chat/idle-compaction.ts",
@@ -1305,22 +738,10 @@
    "packages/api/src/agent-chat/thread-tools.test.ts",
    "packages/api/src/agent-chat/tool-approvals.test.ts",
    "packages/api/src/agent-chat/usage-limit.test.ts"
-  ],
-  "deps": [
-   "orq-api-agent-chat-1",
-   "orq-api-agent-chat-10",
-   "orq-api-agent-chat-2",
-   "orq-api-agent-chat-3",
-   "orq-api-agent-chat-4",
-   "orq-api-agent-chat-5",
-   "orq-api-agent-chat-8"
   ]
  },
  {
   "name": "orq-api-4",
-  "level": 7,
-  "loc": 4445,
-  "testLoc": 2400,
   "files": [
    "packages/api/src/agent-chat/fold-snapshot.ts",
    "packages/api/src/agent-chat/handoff.ts",
@@ -1340,71 +761,36 @@
    "packages/api/src/agent-tools.test.ts",
    "packages/api/src/forge-links.test.ts",
    "packages/api/src/knowledge.test.ts"
-  ],
-  "deps": [
-   "orq-api-3",
-   "orq-api-agent-chat-1",
-   "orq-api-agent-chat-10",
-   "orq-api-agent-chat-2",
-   "orq-api-agent-chat-3",
-   "orq-api-agent-chat-4",
-   "orq-api-agent-chat-9",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-api-workflows-5",
-  "level": 7,
-  "loc": 1362,
-  "testLoc": 904,
   "files": [
    "packages/api/src/workflows/index.ts",
    "packages/api/src/workflows/layout.ts",
-   "packages/api/src/workflows/outline.ts",
    "packages/api/src/workflows/patch.ts",
    "packages/api/src/workflows/prompt-safety.ts",
    "packages/api/src/workflows/triggers-text.ts"
   ],
   "tests": [
    "packages/api/src/workflows/guide.test.ts",
-   "packages/api/src/workflows/outline.test.ts",
    "packages/api/src/workflows/patch.test.ts",
    "packages/api/src/workflows/prompt-safety.test.ts",
    "packages/api/src/workflows/templates.test.ts",
    "packages/api/src/workflows/triggers-text.test.ts"
-  ],
-  "deps": [
-   "orq-api-3",
-   "orq-api-workflows-1",
-   "orq-api-workflows-2",
-   "orq-api-workflows-3",
-   "orq-api-workflows-4",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-api-agent-chat-12",
-  "level": 8,
-  "loc": 385,
-  "testLoc": 337,
   "files": [
    "packages/api/src/agent-chat/agent-rows.ts"
   ],
   "tests": [
    "packages/api/src/agent-chat/agent-rows.test.ts"
-  ],
-  "deps": [
-   "orq-api-agent-chat-11",
-   "orq-api-agent-chat-4",
-   "orq-api-agent-chat-5",
-   "orq-api-agent-chat-9"
   ]
  },
  {
   "name": "orq-api-agent-chat-13",
-  "level": 9,
-  "loc": 604,
-  "testLoc": 593,
   "files": [
    "packages/api/src/agent-chat/busy-switch.ts",
    "packages/api/src/agent-chat/command-output.ts",
@@ -1418,29 +804,10 @@
    "packages/api/src/agent-chat/contracts.test.ts",
    "packages/api/src/agent-chat/history-cursor.test.ts",
    "packages/api/src/devices.test.ts"
-  ],
-  "deps": [
-   "orq-api-1",
-   "orq-api-4",
-   "orq-api-agent-chat-1",
-   "orq-api-agent-chat-10",
-   "orq-api-agent-chat-11",
-   "orq-api-agent-chat-12",
-   "orq-api-agent-chat-2",
-   "orq-api-agent-chat-3",
-   "orq-api-agent-chat-4",
-   "orq-api-agent-chat-5",
-   "orq-api-agent-chat-6",
-   "orq-api-agent-chat-7",
-   "orq-api-agent-chat-8",
-   "orq-api-agent-chat-9"
   ]
  },
  {
   "name": "orq-api-5",
-  "level": 10,
-  "loc": 5360,
-  "testLoc": 723,
   "files": [
    "packages/api/src/agent-profile.ts",
    "packages/api/src/agent-ssh.ts",
@@ -1460,94 +827,67 @@
    "apps/daemon/src/devices/direct/gate.test.ts",
    "packages/api/src/changed-file-kind.test.ts",
    "packages/api/src/machines.test.ts",
-   "packages/api/src/prompt-variable-values.test.ts",
    "packages/api/src/prompt-variables.test.ts",
    "packages/api/src/self-update.test.ts",
    "packages/api/src/session-profiles.test.ts",
    "packages/api/src/tailnet-address.test.ts"
-  ],
-  "deps": [
-   "orq-api-1",
-   "orq-api-2",
-   "orq-api-3",
-   "orq-api-4",
-   "orq-api-agent-chat-13",
-   "orq-api-workflows-2",
-   "orq-api-workflows-5",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-boxes-1",
-  "level": 11,
-  "loc": 491,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/boxes/contracts.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3"
-  ]
+  "tests": []
  },
  {
   "name": "orq-agent-profile-infra-1",
-  "level": 11,
-  "loc": 1525,
-  "testLoc": 505,
   "files": [
    "apps/daemon/src/agent-profile/adapters/types.ts",
    "apps/daemon/src/agent-profile/errors.ts",
+   "apps/daemon/src/agent-profile/homes.ts",
    "apps/daemon/src/agent-profile/infra/backups.ts",
    "apps/daemon/src/agent-profile/infra/frontmatter.ts",
    "apps/daemon/src/agent-profile/infra/fs-write.ts",
    "apps/daemon/src/agent-profile/infra/markdown-items.ts",
    "apps/daemon/src/agent-profile/infra/names.ts",
    "apps/daemon/src/agent-profile/infra/tree.ts",
+   "apps/daemon/src/agent-profile/request-fields.ts",
    "apps/daemon/src/agent-profile/testing.ts"
   ],
   "tests": [
+   "apps/daemon/src/agent-profile/homes.test.ts",
    "apps/daemon/src/agent-profile/infra/backups.test.ts",
    "apps/daemon/src/agent-profile/infra/frontmatter.test.ts",
    "apps/daemon/src/agent-profile/infra/fs-write.test.ts",
    "apps/daemon/src/agent-profile/infra/markdown-items.test.ts",
    "apps/daemon/src/agent-profile/infra/names.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-root-1",
-  "level": 11,
-  "loc": 1519,
-  "testLoc": 726,
   "files": [
+   "apps/daemon/src/abortable.ts",
    "apps/daemon/src/agent-hooks.ts",
    "apps/daemon/src/daemon-config.ts",
+   "apps/daemon/src/keyed-queue.ts",
+   "apps/daemon/src/shell-quote.ts",
    "apps/daemon/src/subagent-cache-ttl.ts",
+   "apps/daemon/src/tolerant-json-store.ts",
    "apps/daemon/src/usage-pricing-store.ts",
    "apps/daemon/src/usage-pricing.ts"
   ],
   "tests": [
+   "apps/daemon/src/abortable.test.ts",
    "apps/daemon/src/agent-hooks.test.ts",
    "apps/daemon/src/daemon-config.test.ts",
    "apps/daemon/src/subagent-cache-ttl.test.ts",
    "apps/daemon/src/usage-pricing-store.test.ts",
    "apps/daemon/src/usage-pricing.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-desktops-x11-1",
-  "level": 11,
-  "loc": 2414,
-  "testLoc": 1457,
   "files": [
    "apps/daemon/src/desktops/automation/pixels.ts",
    "apps/daemon/src/desktops/suggestions.ts",
@@ -1555,6 +895,7 @@
    "apps/daemon/src/desktops/x11/connection.ts",
    "apps/daemon/src/desktops/x11/damage.ts",
    "apps/daemon/src/desktops/x11/protocol.ts",
+   "apps/daemon/src/desktops/x11/testing.ts",
    "apps/daemon/src/desktops/x11/xauth.ts",
    "apps/daemon/src/desktops/x11/xres.ts",
    "apps/daemon/src/desktops/x11/xtest.ts"
@@ -1566,17 +907,12 @@
    "apps/daemon/src/desktops/x11/connection.test.ts",
    "apps/daemon/src/desktops/x11/protocol.test.ts",
    "apps/daemon/src/desktops/x11/xauth.test.ts"
-  ],
-  "deps": [
-   "orq-api-5"
   ]
  },
  {
   "name": "orq-agent-host-support-1",
-  "level": 12,
-  "loc": 3025,
-  "testLoc": 1112,
   "files": [
+   "apps/daemon/src/agent-host/daemon-request.ts",
    "apps/daemon/src/agent-host/host-protocol.ts",
    "apps/daemon/src/agent-host/store/files.ts",
    "apps/daemon/src/agent-host/store/raw-log.ts",
@@ -1593,35 +929,15 @@
    "apps/daemon/src/agent-host/support/stderr.test.ts",
    "apps/daemon/src/agent-host/support/tail-file.test.ts",
    "apps/daemon/src/agent-host/two-hosts.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-contracts-1",
-  "level": 12,
-  "loc": 300,
-  "testLoc": 0,
-  "files": [
-   "CONTRACTS/daemon-api"
-  ],
-  "tests": [],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-config-3"
-  ]
+  "files": [],
+  "tests": []
  },
  {
   "name": "orq-boxes-client-1",
-  "level": 12,
-  "loc": 2075,
-  "testLoc": 390,
   "files": [
    "apps/daemon/src/boxes/client/connection.ts",
    "apps/daemon/src/boxes/client/index.ts",
@@ -1632,17 +948,10 @@
   "tests": [
    "apps/daemon/src/boxes/client/connection.test.ts",
    "apps/daemon/src/boxes/client/mux.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-1"
   ]
  },
  {
   "name": "orq-devices-1",
-  "level": 12,
-  "loc": 5219,
-  "testLoc": 1355,
   "files": [
    "apps/daemon/src/devices/android/agent-device-daemon.ts",
    "apps/daemon/src/devices/android/avd-config.ts",
@@ -1682,20 +991,12 @@
    "apps/daemon/src/devices/leases.test.ts",
    "apps/daemon/src/devices/pool.test.ts",
    "apps/daemon/src/devices/store.test.ts",
-   "apps/daemon/src/devices/toolchain/lock.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-root-1"
+   "apps/daemon/src/devices/toolchain/lock.test.ts",
+   "apps/daemon/src/devices/toolchain/npm-tools.test.ts"
   ]
  },
  {
   "name": "orq-root-2",
-  "level": 12,
-  "loc": 4680,
-  "testLoc": 2062,
   "files": [
    "apps/daemon/src/archive.ts",
    "apps/daemon/src/browser-pick.ts",
@@ -1710,26 +1011,22 @@
    "apps/daemon/src/zip.ts"
   ],
   "tests": [
+   "apps/daemon/src/archive.test.ts",
+   "apps/daemon/src/browser-pick.test.ts",
    "apps/daemon/src/browsers-close-for-project.test.ts",
+   "apps/daemon/src/browsers-index.test.ts",
    "apps/daemon/src/browsers-subscribe.test.ts",
    "apps/daemon/src/devtools.test.ts",
+   "apps/daemon/src/download.test.ts",
    "apps/daemon/src/search.test.ts",
    "apps/daemon/src/usage-chat-threads.test.ts",
    "apps/daemon/src/usage-history.test.ts",
-   "apps/daemon/src/usage-tokens.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-1",
-   "orq-config-3",
-   "orq-root-1"
+   "apps/daemon/src/usage-tokens.test.ts",
+   "apps/daemon/src/zip.test.ts"
   ]
  },
  {
   "name": "orq-secret-files-1",
-  "level": 12,
-  "loc": 1380,
-  "testLoc": 1175,
   "files": [
    "apps/daemon/src/secret-files/files.ts",
    "apps/daemon/src/secret-files/vault-store.ts"
@@ -1737,38 +1034,23 @@
   "tests": [
    "apps/daemon/src/secret-files/files.test.ts",
    "apps/daemon/src/secret-files/vault-store.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-root-1"
   ]
  },
  {
   "name": "orq-agent-chat-1",
-  "level": 13,
-  "loc": 1790,
-  "testLoc": 268,
   "files": [
    "apps/daemon/src/agent-chat/delegates.ts",
    "apps/daemon/src/agent-chat/html-render-publish.ts",
    "apps/daemon/src/agent-chat/lineage.ts"
   ],
   "tests": [
-   "apps/daemon/src/agent-chat/html-render-publish.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1"
+   "apps/daemon/src/agent-chat/delegates.test.ts",
+   "apps/daemon/src/agent-chat/html-render-publish.test.ts",
+   "apps/daemon/src/agent-chat/lineage.test.ts"
   ]
  },
  {
   "name": "orq-mcp-1",
-  "level": 13,
-  "loc": 395,
-  "testLoc": 54,
   "files": [
    "apps/daemon/src/mcp/errors.ts",
    "apps/daemon/src/mcp/result.ts",
@@ -1776,19 +1058,10 @@
   ],
   "tests": [
    "apps/daemon/src/mcp/errors.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1"
   ]
  },
  {
   "name": "orq-secret-files-2",
-  "level": 13,
-  "loc": 2386,
-  "testLoc": 1399,
   "files": [
    "apps/daemon/src/secret-files/routes.ts",
    "apps/daemon/src/secret-files/service.ts",
@@ -1797,33 +1070,18 @@
   "tests": [
    "apps/daemon/src/secret-files/service.integration.test.ts",
    "apps/daemon/src/secret-files/service.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-secret-files-1"
   ]
  },
  {
   "name": "orq-session-tools-1",
-  "level": 14,
-  "loc": 115,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/session-tools/contract.ts",
    "apps/daemon/src/session-tools/results.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-mcp-1"
-  ]
+  "tests": []
  },
  {
   "name": "orq-boxes-remote-1",
-  "level": 14,
-  "loc": 2936,
-  "testLoc": 806,
   "files": [
    "apps/daemon/src/boxes/remote/browser/box-browsers.ts",
    "apps/daemon/src/boxes/remote/desktop/suggestions.ts",
@@ -1839,40 +1097,19 @@
   "tests": [
    "apps/daemon/src/boxes/remote/browser/box-browsers.integration.test.ts",
    "apps/daemon/src/boxes/remote/browser/box-browsers.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-1",
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-config-3",
-   "orq-desktops-x11-1",
-   "orq-root-2",
-   "orq-secret-files-1",
-   "orq-secret-files-2"
   ]
  },
  {
   "name": "orq-agent-isolation-1",
-  "level": 15,
-  "loc": 292,
-  "testLoc": 141,
   "files": [
    "apps/daemon/src/agent-isolation/claude-names.ts"
   ],
   "tests": [
    "apps/daemon/src/agent-isolation/claude-names.test.ts"
-  ],
-  "deps": [
-   "orq-agent-profile-infra-1",
-   "orq-boxes-remote-1"
   ]
  },
  {
   "name": "orq-boxes-temporary-1",
-  "level": 15,
-  "loc": 3809,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/boxes/bootstrap/bootstrap.ts",
    "apps/daemon/src/boxes/temporary/contract.ts",
@@ -1880,60 +1117,28 @@
    "apps/daemon/src/boxes/temporary/testing.ts",
    "apps/daemon/src/boxes/temporary/tools.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-boxes-remote-1",
-   "orq-config-3"
-  ]
+  "tests": []
  },
  {
   "name": "orq-mcp-catalog-1",
-  "level": 15,
-  "loc": 476,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/mcp/catalog/approval-double.ts",
    "apps/daemon/src/mcp/catalog/contract.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-session-tools-1"
-  ]
+  "tests": []
  },
  {
   "name": "orq-mcp-2",
-  "level": 16,
-  "loc": 316,
-  "testLoc": 70,
   "files": [
    "apps/daemon/src/mcp/addressing.ts",
    "apps/daemon/src/mcp/attachments.ts"
   ],
   "tests": [
    "apps/daemon/src/mcp/addressing.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-catalog-1"
   ]
  },
  {
   "name": "orq-adapter-claude-1",
-  "level": 16,
-  "loc": 2200,
-  "testLoc": 131,
   "files": [
    "apps/daemon/src/agent-host/adapters/claude/classify.ts",
    "apps/daemon/src/agent-host/adapters/claude/local-process.ts",
@@ -1943,19 +1148,12 @@
   ],
   "tests": [
    "apps/daemon/src/agent-host/adapters/claude/classify.test.ts",
-   "apps/daemon/src/agent-host/adapters/claude/local-process.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-support-1",
-   "orq-agent-isolation-1",
-   "orq-api-agent-chat-13"
+   "apps/daemon/src/agent-host/adapters/claude/local-process.test.ts",
+   "apps/daemon/src/agent-host/adapters/claude/usage.test.ts"
   ]
  },
  {
   "name": "orq-agent-chat-2",
-  "level": 16,
-  "loc": 4969,
-  "testLoc": 3687,
   "files": [
    "apps/daemon/src/agent-chat/activity-ladder.ts",
    "apps/daemon/src/agent-chat/box-host-routes.ts",
@@ -1963,8 +1161,10 @@
    "apps/daemon/src/agent-chat/host-directory.ts",
    "apps/daemon/src/agent-chat/host-registry.ts",
    "apps/daemon/src/agent-chat/profile-launch-route.ts",
+   "apps/daemon/src/agent-chat/route-support.ts",
    "apps/daemon/src/agent-chat/secret-requests.ts",
    "apps/daemon/src/agent-chat/supervisor.ts",
+   "apps/daemon/src/agent-chat/tool-approvals.testing.ts",
    "apps/daemon/src/agent-chat/tool-approvals.ts",
    "apps/daemon/src/agent-chat/waits.ts"
   ],
@@ -1976,24 +1176,10 @@
    "apps/daemon/src/agent-chat/supervisor.test.ts",
    "apps/daemon/src/agent-chat/tool-approvals.test.ts",
    "apps/daemon/src/agent-chat/waits.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-support-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-config-3",
-   "orq-mcp-1",
-   "orq-mcp-catalog-1",
-   "orq-root-1",
-   "orq-session-tools-1"
   ]
  },
  {
   "name": "orq-agent-host-session-tools-1",
-  "level": 17,
-  "loc": 1438,
-  "testLoc": 222,
   "files": [
    "apps/daemon/src/agent-host/session-tools/credentials.ts",
    "apps/daemon/src/agent-host/session-tools/endpoint.ts",
@@ -2007,18 +1193,10 @@
    "apps/daemon/src/agent-host/session-tools/legacy-definitions.test.ts",
    "apps/daemon/src/agent-host/support/spawn-group.test.ts",
    "apps/daemon/src/agent-host/support/spawn.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-claude-1",
-   "orq-agent-host-support-1",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-boxes-providers-1",
-  "level": 17,
-  "loc": 5341,
-  "testLoc": 162,
   "files": [
    "apps/daemon/src/boxes/providers/civo.ts",
    "apps/daemon/src/boxes/providers/cloudrift.ts",
@@ -2044,41 +1222,24 @@
   "tests": [
    "apps/daemon/src/boxes/providers/gpu-common.test.ts",
    "apps/daemon/src/boxes/temporary/routes.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-2",
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-temporary-1"
   ]
  },
  {
   "name": "orq-workflows-1",
-  "level": 17,
-  "loc": 1159,
-  "testLoc": 0,
   "files": [
+   "apps/daemon/src/workflows/clock.ts",
    "apps/daemon/src/workflows/contracts.ts",
    "apps/daemon/src/workflows/notifier.ts",
    "apps/daemon/src/workflows/projects.ts",
    "apps/daemon/src/workflows/prompt-renderer.ts",
    "apps/daemon/src/workflows/reference-index.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2"
+  "tests": [
+   "apps/daemon/src/workflows/notifier.test.ts"
   ]
  },
  {
   "name": "orq-mcp-3",
-  "level": 18,
-  "loc": 1925,
-  "testLoc": 1568,
   "files": [
    "apps/daemon/src/mcp/agents.ts",
    "apps/daemon/src/mcp/fixtures.ts",
@@ -2093,31 +1254,19 @@
    "apps/daemon/src/mcp/fs-tools.test.ts",
    "apps/daemon/src/mcp/transcript.test.ts",
    "apps/daemon/src/mcp/usage-view.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-remote-1",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-root-1",
-   "orq-workflows-1"
   ]
  },
  {
   "name": "orq-agent-host-support-2",
-  "level": 18,
-  "loc": 1553,
-  "testLoc": 1179,
   "files": [
    "apps/daemon/src/agent-host/support/deadline.ts",
    "apps/daemon/src/agent-host/support/env.ts",
    "apps/daemon/src/agent-host/support/leftover-processes.testing.ts",
    "apps/daemon/src/agent-host/support/leftover-processes.ts",
    "apps/daemon/src/agent-host/support/leftover-work.ts",
-   "apps/daemon/src/agent-host/support/provider-leftovers.ts"
+   "apps/daemon/src/agent-host/support/minimum-version.ts",
+   "apps/daemon/src/agent-host/support/provider-leftovers.ts",
+   "apps/daemon/src/agent-host/support/workspace-snapshots.ts"
   ],
   "tests": [
    "apps/daemon/src/agent-host/support/deadline.test.ts",
@@ -2127,20 +1276,10 @@
    "apps/daemon/src/agent-host/support/lifeline.test.ts",
    "apps/daemon/src/agent-host/support/process-still-running.test.ts",
    "apps/daemon/src/agent-host/support/provider-leftovers.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-support-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-root-3",
-  "level": 18,
-  "loc": 4899,
-  "testLoc": 2931,
   "files": [
    "apps/daemon/src/broadcaster.ts",
    "apps/daemon/src/git.ts",
@@ -2162,7 +1301,8 @@
    "apps/daemon/src/workflows/nodes/http.ts",
    "apps/daemon/src/workflows/nodes/process.ts",
    "apps/daemon/src/workflows/sandbox/log-reader.ts",
-   "apps/daemon/src/workflows/sandbox/redact.ts"
+   "apps/daemon/src/workflows/sandbox/redact.ts",
+   "apps/daemon/src/zip-records.ts"
   ],
   "tests": [
    "apps/daemon/src/git-remote-url.test.ts",
@@ -2171,26 +1311,17 @@
    "apps/daemon/src/saved-prompts.test.ts",
    "apps/daemon/src/session-profiles/resolve.test.ts",
    "apps/daemon/src/speech/audio.test.ts",
+   "apps/daemon/src/speech/engine.test.ts",
    "apps/daemon/src/speech/models.test.ts",
    "apps/daemon/src/workflows/git-remote/clone-ref.test.ts",
    "apps/daemon/src/workflows/git-remote/ls-remote.test.ts",
    "apps/daemon/src/workflows/git-remote/remote-url.test.ts",
    "apps/daemon/src/workflows/sandbox/log-reader.test.ts",
    "apps/daemon/src/workflows/sandbox/redact.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-root-1",
-   "orq-workflows-1"
   ]
  },
  {
   "name": "orq-workflows-2",
-  "level": 19,
-  "loc": 4047,
-  "testLoc": 1482,
   "files": [
    "apps/daemon/src/workflows/errors.ts",
    "apps/daemon/src/workflows/expression-preview.ts",
@@ -2215,21 +1346,10 @@
    "apps/daemon/src/workflows/service.test.ts",
    "apps/daemon/src/workflows/state-store.test.ts",
    "apps/daemon/src/workflows/storage-fixes.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-root-1",
-   "orq-root-3",
-   "orq-workflows-1"
   ]
  },
  {
   "name": "orq-root-4",
-  "level": 19,
-  "loc": 5099,
-  "testLoc": 2946,
   "files": [
    "apps/daemon/src/agent-account-identity.ts",
    "apps/daemon/src/agent-account-paths.ts",
@@ -2247,6 +1367,7 @@
    "apps/daemon/src/device-link.ts",
    "apps/daemon/src/grok-device-auth.ts",
    "apps/daemon/src/model-proxy-retirement.ts",
+   "apps/daemon/src/usage-claude.testing.ts",
    "apps/daemon/src/usage-parse.ts",
    "apps/daemon/src/usage-sources.ts",
    "apps/daemon/src/usage-state.ts"
@@ -2268,21 +1389,10 @@
    "apps/daemon/src/usage-sources.check.ts",
    "apps/daemon/src/usage-sources.test.ts",
    "apps/daemon/src/usage-system-visibility.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-claude-1",
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-config-3",
-   "orq-root-1",
-   "orq-root-3"
   ]
  },
  {
   "name": "orq-mcp-4",
-  "level": 19,
-  "loc": 621,
-  "testLoc": 463,
   "files": [
    "apps/daemon/src/mcp/profiles.ts",
    "apps/daemon/src/mcp/reads.ts",
@@ -2291,58 +1401,23 @@
   "tests": [
    "apps/daemon/src/mcp/reads.test.ts",
    "apps/daemon/src/mcp/views.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-3"
   ]
  },
  {
   "name": "orq-mcp-tools-1",
-  "level": 19,
-  "loc": 3361,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/mcp/history.ts",
    "apps/daemon/src/mcp/tools/agent-profile-preview.ts",
    "apps/daemon/src/mcp/tools/agent-profile.ts",
    "apps/daemon/src/mcp/tools/boxes.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-agent-profile-infra-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-temporary-1",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-3",
-   "orq-mcp-catalog-1"
-  ]
+  "tests": []
  },
  {
   "name": "orq-adapter-codex-3",
-  "level": 19,
-  "loc": 5911,
-  "testLoc": 785,
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/_generated/index.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ClientNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ClientRequest.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ServerNotification.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/ServerNotificationEnvelope.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/index.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlDisableParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlDisableResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlEnableParams.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/RemoteControlEnableResponse.ts",
-   "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/UserVerificationRpcError.ts",
    "apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/index.ts",
    "apps/daemon/src/agent-host/adapters/codex/decisions.ts",
    "apps/daemon/src/agent-host/adapters/codex/goal.ts",
@@ -2352,6 +1427,7 @@
    "apps/daemon/src/agent-host/adapters/opencode/state.ts",
    "apps/daemon/src/agent-host/adapters/opencode/testing/woken.ts",
    "apps/daemon/src/agent-isolation/claude-plugin.ts",
+   "apps/daemon/src/agent-isolation/cli-output.ts",
    "apps/daemon/src/agent-isolation/codex-seed.ts",
    "apps/daemon/src/agent-isolation/grok.ts",
    "apps/daemon/src/agent-isolation/index.ts",
@@ -2365,28 +1441,12 @@
    "apps/daemon/src/agent-isolation/codex-seed.test.ts",
    "apps/daemon/src/agent-isolation/opencode-home.test.ts",
    "apps/daemon/src/agent-isolation/xdg-shadow.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-1",
-   "orq-adapter-codex-2",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-agent-isolation-1",
-   "orq-agent-profile-infra-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-adapter-grok-1",
-  "level": 19,
-  "loc": 5076,
-  "testLoc": 710,
   "files": [
-   "apps/daemon/src/agent-host/adapters/grok/acp/_generated/index.ts",
    "apps/daemon/src/agent-host/adapters/grok/acp/_generated/meta.ts",
-   "apps/daemon/src/agent-host/adapters/grok/acp/_generated/methods.ts",
    "apps/daemon/src/agent-host/adapters/grok/acp/_generated/schema.ts",
    "apps/daemon/src/agent-host/adapters/grok/acp/_generated/xai.ts",
    "apps/daemon/src/agent-host/adapters/grok/acp/errors.ts",
@@ -2402,17 +1462,10 @@
    "apps/daemon/src/agent-host/adapters/grok/acp/peer.test.ts",
    "apps/daemon/src/agent-host/adapters/grok/plan.test.ts",
    "apps/daemon/src/agent-host/adapters/grok/tool-output.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-root-5",
-  "level": 19,
-  "loc": 5130,
-  "testLoc": 1955,
   "files": [
    "apps/daemon/src/account-error.ts",
    "apps/daemon/src/agent-account-removal.ts",
@@ -2423,6 +1476,7 @@
    "apps/daemon/src/parquet.ts",
    "apps/daemon/src/push.ts",
    "apps/daemon/src/repo-id.ts",
+   "apps/daemon/src/repo-identities/safe-fetch.ts",
    "apps/daemon/src/system-status.ts",
    "apps/daemon/src/tmux.ts",
    "apps/daemon/src/todo-items.ts",
@@ -2439,7 +1493,9 @@
    "apps/daemon/src/build-info.test.ts",
    "apps/daemon/src/daily-log.test.ts",
    "apps/daemon/src/mcp/result.test.ts",
+   "apps/daemon/src/parquet.test.ts",
    "apps/daemon/src/repo-id.test.ts",
+   "apps/daemon/src/repo-identities/safe-fetch.test.ts",
    "apps/daemon/src/system-status.test.ts",
    "apps/daemon/src/tmux-history-limit.test.ts",
    "apps/daemon/src/tmux-service-session.test.ts",
@@ -2449,21 +1505,10 @@
    "apps/daemon/src/ts-worker.test.ts",
    "apps/daemon/src/usage-first-reading.test.ts",
    "apps/daemon/src/usage.check.ts"
-  ],
-  "deps": [
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-mcp-1",
-   "orq-root-3"
   ]
  },
  {
   "name": "orq-providers-1",
-  "level": 20,
-  "loc": 2184,
-  "testLoc": 1029,
   "files": [
    "apps/daemon/src/providers/bitbucket-cloud.ts",
    "apps/daemon/src/providers/bitbucket-server.ts",
@@ -2481,17 +1526,10 @@
    "apps/daemon/src/providers/polling.test.ts",
    "apps/daemon/src/providers/rate-gate.test.ts",
    "apps/daemon/src/providers/ttl-cache.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-mcp-tools-2",
-  "level": 20,
-  "loc": 3008,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/mcp/tools/desktop-preview.ts",
    "apps/daemon/src/mcp/tools/desktops.ts",
@@ -2500,23 +1538,10 @@
    "apps/daemon/src/mcp/tools/step-report.ts",
    "apps/daemon/src/mcp/tools/workflow-preview.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-4",
-   "orq-mcp-catalog-1",
-   "orq-session-tools-1"
-  ]
+  "tests": []
  },
  {
   "name": "orq-mcp-5",
-  "level": 20,
-  "loc": 790,
-  "testLoc": 574,
   "files": [
    "apps/daemon/src/mcp/chat-images.ts",
    "apps/daemon/src/mcp/wait.ts"
@@ -2524,24 +1549,10 @@
   "tests": [
    "apps/daemon/src/mcp/chat-images.test.ts",
    "apps/daemon/src/mcp/wait.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-4",
-   "orq-mcp-catalog-1"
   ]
  },
  {
   "name": "orq-agent-host-orchestration-1",
-  "level": 20,
-  "loc": 4036,
-  "testLoc": 528,
   "files": [
    "apps/daemon/src/agent-host/boxes/box-tools.ts",
    "apps/daemon/src/agent-host/boxes/errors.ts",
@@ -2551,6 +1562,7 @@
    "apps/daemon/src/agent-host/boxes/remote-child.ts",
    "apps/daemon/src/agent-host/checkpoints/box-git.ts",
    "apps/daemon/src/agent-host/checkpoints/git.ts",
+   "apps/daemon/src/agent-host/ingestion/text-boundary.ts",
    "apps/daemon/src/agent-host/orchestration/continuation-prompt.ts",
    "apps/daemon/src/agent-host/orchestration/errors.ts",
    "apps/daemon/src/agent-host/orchestration/fork.ts",
@@ -2562,26 +1574,13 @@
   ],
   "tests": [
    "apps/daemon/src/agent-host/checkpoints/git.test.ts",
+   "apps/daemon/src/agent-host/ingestion/text-boundary.test.ts",
    "apps/daemon/src/agent-host/orchestration/continuation-prompt.test.ts",
    "apps/daemon/src/agent-host/orchestration/launch-config.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-config-3",
-   "orq-root-4"
   ]
  },
  {
   "name": "orq-agent-profile-infra-2",
-  "level": 20,
-  "loc": 861,
-  "testLoc": 462,
   "files": [
    "apps/daemon/src/agent-profile/infra/cli-runner.ts",
    "apps/daemon/src/agent-profile/infra/hash.ts",
@@ -2594,20 +1593,10 @@
    "apps/daemon/src/agent-profile/infra/hash.test.ts",
    "apps/daemon/src/agent-profile/infra/secret-digest.test.ts",
    "apps/daemon/src/agent-profile/infra/stash.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-support-1",
-   "orq-agent-profile-infra-1",
-   "orq-api-5",
-   "orq-root-3",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-mcp-gate-1",
-  "level": 20,
-  "loc": 518,
-  "testLoc": 421,
   "files": [
    "apps/daemon/src/mcp/gate/policy.ts",
    "apps/daemon/src/mcp/gate/scope.ts",
@@ -2617,22 +1606,10 @@
    "apps/daemon/src/mcp/gate/policy.test.ts",
    "apps/daemon/src/mcp/gate/scope.test.ts",
    "apps/daemon/src/mcp/gate/turn-policy.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-4",
-   "orq-mcp-catalog-1"
   ]
  },
  {
   "name": "orq-workflows-agent-1",
-  "level": 20,
-  "loc": 2021,
-  "testLoc": 450,
   "files": [
    "apps/daemon/src/workflows/agent/cooldowns.ts",
    "apps/daemon/src/workflows/agent/failover.ts",
@@ -2645,48 +1622,24 @@
   "tests": [
    "apps/daemon/src/workflows/agent/cooldowns.test.ts",
    "apps/daemon/src/workflows/agent/select.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-root-4",
-   "orq-workflows-1",
-   "orq-workflows-2"
   ]
  },
  {
   "name": "orq-repo-identities-1",
-  "level": 20,
-  "loc": 1583,
-  "testLoc": 979,
   "files": [
    "apps/daemon/src/repo-identities/favicon.ts",
    "apps/daemon/src/repo-identities/image-sniff.ts",
    "apps/daemon/src/repo-identities/routes.ts",
-   "apps/daemon/src/repo-identities/safe-fetch.ts",
    "apps/daemon/src/repo-identities/service.ts"
   ],
   "tests": [
    "apps/daemon/src/repo-identities/favicon.test.ts",
    "apps/daemon/src/repo-identities/image-sniff.test.ts",
-   "apps/daemon/src/repo-identities/safe-fetch.test.ts",
    "apps/daemon/src/repo-identities/service.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-root-1",
-   "orq-root-3",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-devices-2",
-  "level": 20,
-  "loc": 2739,
-  "testLoc": 448,
   "files": [
    "apps/daemon/src/devices/actions.ts",
    "apps/daemon/src/devices/agent-device.ts",
@@ -2700,22 +1653,11 @@
   "tests": [
    "apps/daemon/src/devices/screenshot-image.test.ts",
    "apps/daemon/src/devices/toolchain/android-sdk.test.ts",
-   "apps/daemon/src/devices/toolchain/index.test.ts",
-   "apps/daemon/src/devices/toolchain/npm-tools.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-desktops-x11-1",
-   "orq-devices-1",
-   "orq-root-5"
+   "apps/daemon/src/devices/toolchain/index.test.ts"
   ]
  },
  {
   "name": "orq-mcp-tools-3",
-  "level": 21,
-  "loc": 1699,
-  "testLoc": 174,
   "files": [
    "apps/daemon/src/mcp/tools/output.ts",
    "apps/daemon/src/mcp/tools/search.ts",
@@ -2725,27 +1667,10 @@
   ],
   "tests": [
    "apps/daemon/src/mcp/tools/search.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-3",
-   "orq-mcp-4",
-   "orq-mcp-5",
-   "orq-mcp-catalog-1",
-   "orq-mcp-gate-1",
-   "orq-mcp-tools-1"
   ]
  },
  {
   "name": "orq-boxes-github-1",
-  "level": 21,
-  "loc": 2944,
-  "testLoc": 1298,
   "files": [
    "apps/daemon/src/boxes/broker/broker.ts",
    "apps/daemon/src/boxes/broker/credentials.ts",
@@ -2763,22 +1688,10 @@
    "apps/daemon/src/boxes/github/control-repo.test.ts",
    "apps/daemon/src/boxes/github/device-cache.test.ts",
    "apps/daemon/src/boxes/github/workflow-template.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-providers-1",
-   "orq-config-3",
-   "orq-devices-1",
-   "orq-devices-2",
-   "orq-root-4"
   ]
  },
  {
   "name": "orq-agent-profile-adapters-1",
-  "level": 21,
-  "loc": 2939,
-  "testLoc": 1106,
   "files": [
    "apps/daemon/src/agent-profile/adapters/opencode/config.ts",
    "apps/daemon/src/agent-profile/adapters/opencode/index.ts",
@@ -2790,19 +1703,10 @@
   "tests": [
    "apps/daemon/src/agent-profile/adapters/opencode/index.test.ts",
    "apps/daemon/src/agent-profile/adapters/opencode/jsonc.test.ts"
-  ],
-  "deps": [
-   "orq-agent-profile-infra-1",
-   "orq-agent-profile-infra-2",
-   "orq-api-5",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-agent-profile-adapters-2",
-  "level": 21,
-  "loc": 2581,
-  "testLoc": 1378,
   "files": [
    "apps/daemon/src/agent-profile/adapters/claude/claude-json.ts",
    "apps/daemon/src/agent-profile/adapters/claude/index.ts",
@@ -2813,37 +1717,20 @@
   "tests": [
    "apps/daemon/src/agent-profile/adapters/claude/claude-json.test.ts",
    "apps/daemon/src/agent-profile/adapters/claude/index.test.ts"
-  ],
-  "deps": [
-   "orq-agent-profile-infra-1",
-   "orq-agent-profile-infra-2",
-   "orq-api-5",
-   "orq-config-3",
-   "orq-root-1"
   ]
  },
  {
   "name": "orq-agent-profile-import-1",
-  "level": 21,
-  "loc": 598,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/agent-profile/import/git-clone.ts",
    "apps/daemon/src/agent-profile/import/git-url.ts",
    "apps/daemon/src/agent-profile/import/scan.ts",
    "apps/daemon/src/agent-profile/import/zip.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-agent-profile-infra-1",
-   "orq-agent-profile-infra-2"
-  ]
+  "tests": []
  },
  {
   "name": "orq-desktops-automation-1",
-  "level": 21,
-  "loc": 2850,
-  "testLoc": 1515,
   "files": [
    "apps/daemon/src/desktops/action-log.ts",
    "apps/daemon/src/desktops/action-request.ts",
@@ -2864,19 +1751,10 @@
    "apps/daemon/src/desktops/automation/screenshot.test.ts",
    "apps/daemon/src/desktops/control.test.ts",
    "apps/daemon/src/desktops/screenshots.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-desktops-x11-1",
-   "orq-devices-2"
   ]
  },
  {
   "name": "orq-agent-profile-adapters-3",
-  "level": 21,
-  "loc": 3007,
-  "testLoc": 345,
   "files": [
    "apps/daemon/src/agent-profile/adapters/codex/codex-config-client.ts",
    "apps/daemon/src/agent-profile/adapters/codex/hooks.ts",
@@ -2886,23 +1764,10 @@
   "tests": [
    "apps/daemon/src/agent-profile/adapters/codex/codex-config-client.test.ts",
    "apps/daemon/src/agent-profile/adapters/codex/hooks.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-3",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-support-2",
-   "orq-agent-profile-infra-1",
-   "orq-agent-profile-infra-2",
-   "orq-api-5",
-   "orq-config-3",
-   "orq-root-1"
   ]
  },
  {
   "name": "orq-mcp-tools-4",
-  "level": 22,
-  "loc": 5027,
-  "testLoc": 580,
   "files": [
    "apps/daemon/src/mcp/tools/catalog.ts",
    "apps/daemon/src/mcp/tools/devices.ts",
@@ -2924,58 +1789,19 @@
   "tests": [
    "apps/daemon/src/mcp/tools/requests.test.ts",
    "apps/daemon/src/mcp/tools/usage.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-devices-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-3",
-   "orq-mcp-4",
-   "orq-mcp-5",
-   "orq-mcp-catalog-1",
-   "orq-mcp-gate-1",
-   "orq-mcp-tools-2",
-   "orq-mcp-tools-3",
-   "orq-session-tools-1"
   ]
  },
  {
   "name": "orq-mcp-tools-5",
-  "level": 22,
-  "loc": 1164,
-  "testLoc": 865,
   "files": [
    "apps/daemon/src/mcp/tools/messages.ts"
   ],
   "tests": [
    "apps/daemon/src/mcp/tools/messages.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-3",
-   "orq-mcp-4",
-   "orq-mcp-5",
-   "orq-mcp-catalog-1",
-   "orq-mcp-gate-1",
-   "orq-mcp-tools-1",
-   "orq-mcp-tools-3"
   ]
  },
  {
   "name": "orq-session-profiles-1",
-  "level": 22,
-  "loc": 2242,
-  "testLoc": 35,
   "files": [
    "apps/daemon/src/session-profiles/contributions/grok.ts",
    "apps/daemon/src/session-profiles/export.ts",
@@ -2988,21 +1814,10 @@
   ],
   "tests": [
    "apps/daemon/src/session-profiles/contributions/grok.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-3",
-   "orq-agent-profile-import-1",
-   "orq-agent-profile-infra-1",
-   "orq-api-5",
-   "orq-config-3",
-   "orq-root-3"
   ]
  },
  {
   "name": "orq-agent-profile-adapters-4",
-  "level": 22,
-  "loc": 2922,
-  "testLoc": 1409,
   "files": [
    "apps/daemon/src/agent-profile/adapters/grok/hooks.ts",
    "apps/daemon/src/agent-profile/adapters/grok/index.ts",
@@ -3016,22 +1831,10 @@
    "apps/daemon/src/agent-profile/adapters/grok/index.test.ts",
    "apps/daemon/src/agent-profile/adapters/grok/inspect.test.ts",
    "apps/daemon/src/agent-profile/adapters/grok/toml-patch.test.ts"
-  ],
-  "deps": [
-   "orq-agent-profile-adapters-1",
-   "orq-agent-profile-adapters-2",
-   "orq-agent-profile-adapters-3",
-   "orq-agent-profile-infra-1",
-   "orq-agent-profile-infra-2",
-   "orq-api-5",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-agent-profile-1",
-  "level": 22,
-  "loc": 1337,
-  "testLoc": 944,
   "files": [
    "apps/daemon/src/agent-profile/convert.ts",
    "apps/daemon/src/agent-profile/import.ts",
@@ -3040,19 +1843,10 @@
   "tests": [
    "apps/daemon/src/agent-profile/convert.test.ts",
    "apps/daemon/src/agent-profile/import.test.ts"
-  ],
-  "deps": [
-   "orq-agent-profile-import-1",
-   "orq-agent-profile-infra-1",
-   "orq-agent-profile-infra-2",
-   "orq-api-5"
   ]
  },
  {
   "name": "orq-boxes-providers-2",
-  "level": 22,
-  "loc": 5469,
-  "testLoc": 5708,
   "files": [
    "apps/daemon/src/boxes/providers/blacksmith.ts",
    "apps/daemon/src/boxes/providers/byo.ts",
@@ -3095,27 +1889,17 @@
    "apps/daemon/src/boxes/providers/upcloud.test.ts",
    "apps/daemon/src/boxes/providers/vastai.test.ts",
    "apps/daemon/src/boxes/providers/vultr.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-github-1",
-   "orq-boxes-providers-1",
-   "orq-boxes-temporary-1",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-devices-hosts-1",
-  "level": 22,
-  "loc": 2450,
-  "testLoc": 735,
   "files": [
    "apps/daemon/src/devices/hosts/box/android-remote.ts",
    "apps/daemon/src/devices/hosts/box/android-testing.ts",
    "apps/daemon/src/devices/hosts/box/local-namespace.ts",
    "apps/daemon/src/devices/hosts/box/remote.ts",
    "apps/daemon/src/devices/hosts/box/rental.ts",
+   "apps/daemon/src/devices/hosts/android-common.ts",
    "apps/daemon/src/devices/hosts/local-android.ts"
   ],
   "tests": [
@@ -3123,98 +1907,41 @@
    "apps/daemon/src/devices/hosts/box/remote.test.ts",
    "apps/daemon/src/devices/hosts/box/rental.test.ts",
    "apps/daemon/src/devices/hosts/local-android.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-boxes-github-1",
-   "orq-config-3",
-   "orq-devices-1",
-   "orq-devices-2",
-   "orq-root-4"
   ]
  },
  {
   "name": "orq-mcp-tools-6",
-  "level": 23,
-  "loc": 1800,
-  "testLoc": 249,
   "files": [
    "apps/daemon/src/mcp/tools/knowledge.ts",
    "apps/daemon/src/mcp/tools/lineage.ts"
   ],
   "tests": [
    "apps/daemon/src/mcp/tools/lineage.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-3",
-   "orq-mcp-4",
-   "orq-mcp-catalog-1",
-   "orq-mcp-tools-1",
-   "orq-mcp-tools-3",
-   "orq-mcp-tools-5"
   ]
  },
  {
   "name": "orq-session-profiles-2",
-  "level": 23,
-  "loc": 723,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/session-profiles/imports.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-agent-profile-1",
-   "orq-agent-profile-adapters-2",
-   "orq-agent-profile-import-1",
-   "orq-agent-profile-infra-1",
-   "orq-api-5",
-   "orq-config-3",
-   "orq-root-3",
-   "orq-session-profiles-1"
-  ]
+  "tests": []
  },
  {
   "name": "orq-agent-profile-2",
-  "level": 23,
-  "loc": 2564,
-  "testLoc": 1893,
   "files": [
    "apps/daemon/src/agent-profile/daemon-mcp.ts",
-   "apps/daemon/src/agent-profile/homes.ts",
    "apps/daemon/src/agent-profile/routes.ts",
    "apps/daemon/src/agent-profile/service.ts"
   ],
   "tests": [
    "apps/daemon/src/agent-profile/daemon-mcp.test.ts",
-   "apps/daemon/src/agent-profile/homes.test.ts",
    "apps/daemon/src/agent-profile/preview-reads.test.ts",
    "apps/daemon/src/agent-profile/routes.test.ts",
    "apps/daemon/src/agent-profile/service.test.ts"
-  ],
-  "deps": [
-   "orq-agent-profile-1",
-   "orq-agent-profile-adapters-1",
-   "orq-agent-profile-adapters-4",
-   "orq-agent-profile-infra-1",
-   "orq-agent-profile-infra-2",
-   "orq-api-5",
-   "orq-root-3",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-boxes-sync-1",
-  "level": 23,
-  "loc": 5425,
-  "testLoc": 2415,
   "files": [
    "apps/daemon/src/boxes/sync/box-fs.ts",
    "apps/daemon/src/boxes/sync/codecs.ts",
@@ -3242,43 +1969,17 @@
    "apps/daemon/src/boxes/sync/transcripts.test.ts",
    "apps/daemon/src/boxes/sync/watches.test.ts",
    "apps/daemon/src/boxes/tooling/install.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-2",
-   "orq-agent-profile-adapters-4",
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-config-3",
-   "orq-mcp-tools-1",
-   "orq-root-1",
-   "orq-root-3"
   ]
  },
  {
   "name": "orq-mcp-catalog-2",
-  "level": 24,
-  "loc": 130,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/mcp/catalog/index.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-mcp-catalog-1",
-   "orq-mcp-tools-1",
-   "orq-mcp-tools-2",
-   "orq-mcp-tools-3",
-   "orq-mcp-tools-4",
-   "orq-mcp-tools-5",
-   "orq-mcp-tools-6"
-  ]
+  "tests": []
  },
  {
   "name": "orq-session-profiles-3",
-  "level": 24,
-  "loc": 3367,
-  "testLoc": 2433,
   "files": [
    "apps/daemon/src/session-profiles/contributions/codex.ts",
    "apps/daemon/src/session-profiles/launch.ts",
@@ -3289,6 +1990,7 @@
    "apps/daemon/src/session-profiles/preparers/codex.ts",
    "apps/daemon/src/session-profiles/preparers/grok.ts",
    "apps/daemon/src/session-profiles/preparers/opencode.ts",
+   "apps/daemon/src/session-profiles/preparers/shared.ts",
    "apps/daemon/src/session-profiles/service.ts"
   ],
   "tests": [
@@ -3299,33 +2001,10 @@
    "apps/daemon/src/session-profiles/preparers/codex.test.ts",
    "apps/daemon/src/session-profiles/preparers/opencode-isolation.live.test.ts",
    "apps/daemon/src/session-profiles/store.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-claude-1",
-   "orq-adapter-codex-3",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-agent-isolation-1",
-   "orq-agent-profile-1",
-   "orq-agent-profile-adapters-1",
-   "orq-agent-profile-adapters-3",
-   "orq-agent-profile-adapters-4",
-   "orq-agent-profile-infra-1",
-   "orq-agent-profile-infra-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-root-1",
-   "orq-root-3",
-   "orq-session-profiles-1",
-   "orq-session-profiles-2"
   ]
  },
  {
   "name": "orq-agent-host-session-tools-2",
-  "level": 25,
-  "loc": 1272,
-  "testLoc": 114,
   "files": [
    "apps/daemon/src/agent-host/session-tools/definitions.ts",
    "apps/daemon/src/agent-host/session-tools/forwarder.ts",
@@ -3335,21 +2014,10 @@
   "tests": [
    "apps/daemon/src/agent-host/session-tools/manifest-client.test.ts",
    "apps/daemon/src/agent-host/session-tools/mention-hint.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-support-1",
-   "orq-api-agent-chat-13",
-   "orq-mcp-catalog-1",
-   "orq-mcp-catalog-2",
-   "orq-session-tools-1"
   ]
  },
  {
   "name": "orq-agent-host-boxes-1",
-  "level": 26,
-  "loc": 2493,
-  "testLoc": 262,
   "files": [
    "apps/daemon/src/agent-host/adapter.ts",
    "apps/daemon/src/agent-host/boxes/box-env.ts",
@@ -3362,28 +2030,13 @@
   "tests": [
    "apps/daemon/src/agent-host/boxes/daemon-client.test.ts",
    "apps/daemon/src/agent-host/boxes/launch-info.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-boxes-github-1",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-adapters-1",
-  "level": 27,
-  "loc": 591,
-  "testLoc": 545,
   "files": [
    "apps/daemon/src/agent-host/adapters/attachment-lines.ts",
+   "apps/daemon/src/agent-host/adapters/event-queue.ts",
    "apps/daemon/src/agent-host/adapters/mcp-app-capture.ts",
    "apps/daemon/src/agent-host/adapters/pending.ts",
    "apps/daemon/src/agent-host/adapters/profile-manifest.ts"
@@ -3392,39 +2045,20 @@
    "apps/daemon/src/agent-host/adapters/attachment-lines.test.ts",
    "apps/daemon/src/agent-host/adapters/mcp-app-capture.test.ts",
    "apps/daemon/src/agent-host/adapters/profile-manifest.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-session-profiles-3"
   ]
  },
  {
   "name": "orq-agent-host-1",
-  "level": 27,
-  "loc": 790,
-  "testLoc": 219,
   "files": [
    "apps/daemon/src/agent-host/mcp-apps.ts",
    "apps/daemon/src/agent-host/services.ts"
   ],
   "tests": [
    "apps/daemon/src/agent-host/mcp-apps.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-orchestration-1",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-adapter-claude-2",
-  "level": 28,
-  "loc": 2703,
-  "testLoc": 1056,
   "files": [
    "apps/daemon/src/agent-host/adapters/claude/goal.ts",
    "apps/daemon/src/agent-host/adapters/claude/launch.ts",
@@ -3438,24 +2072,10 @@
   "tests": [
    "apps/daemon/src/agent-host/adapters/claude/goal.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/skills.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-3",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-support-1",
-   "orq-agent-isolation-1",
-   "orq-api-agent-chat-13",
-   "orq-session-profiles-1"
   ]
  },
  {
   "name": "orq-adapter-opencode-1",
-  "level": 28,
-  "loc": 4546,
-  "testLoc": 147,
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/capabilities.ts",
    "apps/daemon/src/agent-host/adapters/codex/probe.ts",
@@ -3468,22 +2088,10 @@
   ],
   "tests": [
    "apps/daemon/src/agent-host/adapters/opencode/session-tools.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-3",
-   "orq-adapters-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13",
-   "orq-session-tools-1"
   ]
  },
  {
   "name": "orq-adapter-grok-2",
-  "level": 28,
-  "loc": 5372,
-  "testLoc": 1031,
   "files": [
    "apps/daemon/src/agent-host/adapters/grok/background-tasks.ts",
    "apps/daemon/src/agent-host/adapters/grok/history.ts",
@@ -3497,19 +2105,10 @@
   ],
   "tests": [
    "apps/daemon/src/agent-host/adapters/grok/goal.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-grok-1",
-   "orq-adapters-1",
-   "orq-agent-host-orchestration-1",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-agent-host-checkpoints-1",
-  "level": 28,
-  "loc": 2900,
-  "testLoc": 1941,
   "files": [
    "apps/daemon/src/agent-host/checkpoints/capture.ts",
    "apps/daemon/src/agent-host/checkpoints/index.ts",
@@ -3519,6 +2118,7 @@
    "apps/daemon/src/agent-host/checkpoints/test-support.ts",
    "apps/daemon/src/plugins/catalog.ts",
    "apps/daemon/src/plugins/errors.ts",
+   "apps/daemon/src/plugins/install-step.ts",
    "apps/daemon/src/plugins/testing.ts",
    "apps/daemon/src/plugins/ts-rust/box-tooling.ts",
    "apps/daemon/src/plugins/ts-rust/installer.ts",
@@ -3532,43 +2132,23 @@
    "apps/daemon/src/agent-host/checkpoints/service.test.ts",
    "apps/daemon/src/plugins/ts-rust/installer.test.ts",
    "apps/daemon/src/plugins/ts-rust/preload.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-support-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-sync-1",
-   "orq-config-3",
-   "orq-root-1"
   ]
  },
  {
   "name": "orq-agent-host-orchestration-2",
-  "level": 28,
-  "loc": 798,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/agent-host/orchestration/events.ts",
    "apps/daemon/src/agent-host/orchestration/liveness.ts",
    "apps/daemon/src/agent-host/orchestration/runtime-seams.ts",
    "apps/daemon/src/agent-host/orchestration/turn-watchdog.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-agent-host-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13"
+  "tests": [
+   "apps/daemon/src/agent-host/orchestration/liveness.test.ts",
+   "apps/daemon/src/agent-host/orchestration/turn-watchdog.test.ts"
   ]
  },
  {
   "name": "orq-adapter-claude-3",
-  "level": 29,
-  "loc": 5468,
-  "testLoc": 4630,
   "files": [
    "apps/daemon/src/agent-host/adapters/claude/cursor.ts",
    "apps/daemon/src/agent-host/adapters/claude/fixtures.ts",
@@ -3577,21 +2157,11 @@
   "tests": [
    "apps/daemon/src/agent-host/adapters/claude/normalize.goal.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/normalize.test.ts",
-   "apps/daemon/src/agent-host/adapters/claude/prompt-cache.test.ts",
-   "apps/daemon/src/agent-host/adapters/claude/usage.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-claude-1",
-   "orq-adapter-claude-2",
-   "orq-agent-host-boxes-1",
-   "orq-api-agent-chat-13"
+   "apps/daemon/src/agent-host/adapters/claude/prompt-cache.test.ts"
   ]
  },
  {
   "name": "orq-adapter-grok-3",
-  "level": 29,
-  "loc": 5301,
-  "testLoc": 728,
   "files": [
    "apps/daemon/src/agent-host/adapters/grok/acp/connection.ts",
    "apps/daemon/src/agent-host/adapters/grok/acp/redact.ts",
@@ -3613,48 +2183,22 @@
    "apps/daemon/src/agent-host/adapters/grok/permissions.test.ts",
    "apps/daemon/src/agent-host/adapters/grok/probe.test.ts",
    "apps/daemon/src/agent-host/adapters/grok/questions.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-3",
-   "orq-adapter-grok-1",
-   "orq-adapter-grok-2",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-session-profiles-1"
   ]
  },
  {
   "name": "orq-agent-host-ingestion-1",
-  "level": 29,
-  "loc": 1737,
-  "testLoc": 136,
   "files": [
    "apps/daemon/src/agent-host/ingestion/activities.ts",
    "apps/daemon/src/agent-host/ingestion/coalesce.ts",
    "apps/daemon/src/agent-host/ingestion/message-ids.ts",
-   "apps/daemon/src/agent-host/ingestion/session-status.ts",
-   "apps/daemon/src/agent-host/ingestion/text-boundary.ts"
+   "apps/daemon/src/agent-host/ingestion/session-status.ts"
   ],
   "tests": [
-   "apps/daemon/src/agent-host/ingestion/coalesce.test.ts",
-   "apps/daemon/src/agent-host/ingestion/text-boundary.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-orchestration-2",
-   "orq-api-agent-chat-13"
+   "apps/daemon/src/agent-host/ingestion/coalesce.test.ts"
   ]
  },
  {
   "name": "orq-adapter-opencode-2",
-  "level": 29,
-  "loc": 857,
-  "testLoc": 204,
   "files": [
    "apps/daemon/src/agent-host/adapters/opencode/semver.ts",
    "apps/daemon/src/agent-host/adapters/opencode/snapshot.ts",
@@ -3663,19 +2207,10 @@
   "tests": [
    "apps/daemon/src/agent-host/adapters/opencode/ruleset.test.ts",
    "apps/daemon/src/agent-host/adapters/opencode/snapshot.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-opencode-1",
-   "orq-adapters-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-knowledge-linking-1",
-  "level": 29,
-  "loc": 5413,
-  "testLoc": 2402,
   "files": [
    "apps/daemon/src/knowledge/install/installer.ts",
    "apps/daemon/src/knowledge/install/overlay.ts",
@@ -3693,6 +2228,7 @@
    "apps/daemon/src/knowledge/ports.ts",
    "apps/daemon/src/knowledge/routes-graphs.ts",
    "apps/daemon/src/knowledge/store/errors.ts",
+   "apps/daemon/src/knowledge/store/fs.ts",
    "apps/daemon/src/knowledge/store/validate.ts"
   ],
   "tests": [
@@ -3704,23 +2240,10 @@
    "apps/daemon/src/knowledge/linking/mykg-files.test.ts",
    "apps/daemon/src/knowledge/linking/runner.test.ts",
    "apps/daemon/src/knowledge/linking/workers.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-checkpoints-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-root-2",
-   "orq-root-5",
-   "orq-workflows-1",
-   "orq-workflows-agent-1"
   ]
  },
  {
   "name": "orq-adapter-claude-4",
-  "level": 30,
-  "loc": 1771,
-  "testLoc": 694,
   "files": [
    "apps/daemon/src/agent-host/adapters/claude/config-dir.ts",
    "apps/daemon/src/agent-host/adapters/claude/deps.ts",
@@ -3731,26 +2254,13 @@
    "apps/daemon/src/agent-host/adapters/claude/rollback.ts"
   ],
   "tests": [
-   "apps/daemon/src/agent-host/adapters/claude/config-dir.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/fork.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/goal-transcript.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/history.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-claude-1",
-   "orq-adapter-claude-2",
-   "orq-adapter-claude-3",
-   "orq-adapters-1",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-agent-host-ingestion-2",
-  "level": 30,
-  "loc": 2436,
-  "testLoc": 2772,
   "files": [
    "apps/daemon/src/agent-host/ingestion/buffer.ts",
    "apps/daemon/src/agent-host/ingestion/index.ts",
@@ -3761,20 +2271,10 @@
    "apps/daemon/src/agent-host/ingestion/history.test.ts",
    "apps/daemon/src/agent-host/ingestion/index.test.ts",
    "apps/daemon/src/agent-host/ingestion/session-status.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-ingestion-1",
-   "orq-agent-host-orchestration-2",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-agent-host-store-1",
-  "level": 30,
-  "loc": 4427,
-  "testLoc": 4399,
   "files": [
    "apps/daemon/src/agent-host/orchestration/leftover-work.ts",
    "apps/daemon/src/agent-host/orchestration/ownership.ts",
@@ -3783,9 +2283,9 @@
    "apps/daemon/src/agent-host/orchestration/version-gate.ts",
    "apps/daemon/src/agent-host/store/attachments.ts",
    "apps/daemon/src/agent-host/store/binding.ts",
-   "apps/daemon/src/agent-host/store/head.ts",
    "apps/daemon/src/agent-host/store/index.ts",
    "apps/daemon/src/agent-host/store/replay-cursors.ts",
+   "apps/daemon/src/agent-host/store/testing.ts",
    "apps/daemon/src/agent-host/store/tool-output-cache.ts",
    "apps/daemon/src/agent-host/store/tool-output.ts"
   ],
@@ -3798,27 +2298,15 @@
    "apps/daemon/src/agent-host/store/store.snapshot.test.ts",
    "apps/daemon/src/agent-host/store/store.test.ts",
    "apps/daemon/src/mcp/tools/output.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-ingestion-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-orchestration-2",
-   "orq-agent-host-support-1",
-   "orq-api-agent-chat-13",
-   "orq-config-3"
   ]
  },
  {
   "name": "orq-html-preview-1",
-  "level": 30,
-  "loc": 5618,
-  "testLoc": 4610,
   "files": [
    "apps/daemon/src/agent-host/adapters/grok/fixtures.ts",
    "apps/daemon/src/agent-host/adapters/grok/index.ts",
    "apps/daemon/src/agent-host/adapters/grok/testing/capture-driver.ts",
+   "apps/daemon/src/agent-host/adapters/grok/testing/spawn-frames.ts",
    "apps/daemon/src/gpt-image/accounts.ts",
    "apps/daemon/src/gpt-image/errors.ts",
    "apps/daemon/src/gpt-image/routes.ts",
@@ -3833,6 +2321,7 @@
    "apps/daemon/src/plugins/routes.ts",
    "apps/daemon/src/plugins/session-env.ts",
    "apps/daemon/src/plugins/ts-rust/updater.ts",
+   "apps/daemon/src/slot-gate.ts",
    "apps/daemon/src/workflows/sandbox/env.ts",
    "apps/daemon/src/workflows/sandbox/proc.ts",
    "apps/daemon/src/workflows/sandbox/sandbox.ts"
@@ -3851,35 +2340,10 @@
    "apps/daemon/src/plugins/plugins-service.test.ts",
    "apps/daemon/src/plugins/session-env.test.ts",
    "apps/daemon/src/workflows/sandbox/env.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-grok-1",
-   "orq-adapter-grok-2",
-   "orq-adapter-grok-3",
-   "orq-adapters-1",
-   "orq-agent-chat-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-checkpoints-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-knowledge-linking-1",
-   "orq-mcp-5",
-   "orq-root-2",
-   "orq-root-3",
-   "orq-root-4",
-   "orq-root-5",
-   "orq-workflows-1"
   ]
  },
  {
   "name": "orq-github-links-1",
-  "level": 30,
-  "loc": 1077,
-  "testLoc": 706,
   "files": [
    "apps/daemon/src/agent-host/adapters/opencode/cli-inventory.ts",
    "apps/daemon/src/agent-host/adapters/opencode/util.ts",
@@ -3889,29 +2353,16 @@
   "tests": [
    "apps/daemon/src/agent-host/adapters/opencode/cli-inventory.test.ts",
    "apps/daemon/src/github-links/service.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-opencode-1",
-   "orq-adapter-opencode-2",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-providers-1"
   ]
  },
  {
   "name": "orq-knowledge-transfer-1",
-  "level": 30,
-  "loc": 4837,
-  "testLoc": 2278,
   "files": [
    "apps/daemon/src/knowledge/search/embedder.ts",
    "apps/daemon/src/knowledge/search/text.ts",
    "apps/daemon/src/knowledge/search/vector-cache.ts",
    "apps/daemon/src/knowledge/search/vector-index.ts",
    "apps/daemon/src/knowledge/store/entry-file.ts",
-   "apps/daemon/src/knowledge/store/fs.ts",
    "apps/daemon/src/knowledge/store/ids.ts",
    "apps/daemon/src/knowledge/store/normalize.ts",
    "apps/daemon/src/knowledge/store/store.ts",
@@ -3934,21 +2385,10 @@
    "apps/daemon/src/knowledge/transfer/update-build.test.ts",
    "apps/daemon/src/knowledge/transfer/update-preview.test.ts",
    "apps/daemon/src/knowledge/transfer/zip-writer.test.ts"
-  ],
-  "deps": [
-   "orq-agent-profile-import-1",
-   "orq-agent-profile-infra-1",
-   "orq-api-5",
-   "orq-config-3",
-   "orq-knowledge-linking-1",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-root-6",
-  "level": 31,
-  "loc": 4838,
-  "testLoc": 2242,
   "files": [
    "apps/daemon/src/accounts.ts",
    "apps/daemon/src/agent-status.ts",
@@ -3974,28 +2414,13 @@
    "apps/daemon/src/session-stream.test.ts",
    "apps/daemon/src/sessions-activity.test.ts",
    "apps/daemon/src/terminal-history.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-orchestration-1",
-   "orq-api-5",
-   "orq-config-3",
-   "orq-html-preview-1",
-   "orq-providers-1",
-   "orq-root-1",
-   "orq-root-3",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-adapter-claude-5",
-  "level": 31,
-  "loc": 3916,
-  "testLoc": 925,
   "files": [
-   "apps/daemon/src/agent-host/adapters/claude/async-queue.ts",
    "apps/daemon/src/agent-host/adapters/claude/box-launch.ts",
    "apps/daemon/src/agent-host/adapters/claude/decisions.ts",
-   "apps/daemon/src/agent-host/adapters/claude/prompt-queue.ts",
    "apps/daemon/src/agent-host/adapters/claude/session.ts",
    "apps/daemon/src/agent-host/adapters/claude/settings-env.ts",
    "apps/daemon/src/agent-host/adapters/claude/stopped-subagents.ts"
@@ -4003,29 +2428,10 @@
   "tests": [
    "apps/daemon/src/agent-host/adapters/claude/launch.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/settings-env.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-claude-1",
-   "orq-adapter-claude-2",
-   "orq-adapter-claude-3",
-   "orq-adapter-claude-4",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-agent-isolation-1",
-   "orq-api-agent-chat-13",
-   "orq-boxes-github-1",
-   "orq-boxes-remote-1"
   ]
  },
  {
   "name": "orq-adapter-codex-4",
-  "level": 31,
-  "loc": 3565,
-  "testLoc": 3443,
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/child-routing.ts",
    "apps/daemon/src/agent-host/adapters/codex/fold-testing.ts",
@@ -4044,24 +2450,10 @@
    "apps/daemon/src/agent-host/adapters/codex/history.test.ts",
    "apps/daemon/src/agent-host/adapters/codex/replay.test.ts",
    "apps/daemon/src/agent-host/ingestion/assistant-phase.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-3",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-ingestion-2",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13",
-   "orq-session-tools-1"
   ]
  },
  {
   "name": "orq-adapter-opencode-3",
-  "level": 31,
-  "loc": 1065,
-  "testLoc": 1219,
   "files": [
    "apps/daemon/src/agent-host/adapters/opencode/box-launch.ts",
    "apps/daemon/src/agent-host/adapters/opencode/context-limits.ts",
@@ -4071,25 +2463,10 @@
    "apps/daemon/src/agent-host/adapters/opencode/context-limits.test.ts",
    "apps/daemon/src/agent-host/adapters/opencode/server.test.ts",
    "apps/daemon/src/session-profiles/preparers/opencode.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-opencode-1",
-   "orq-adapter-opencode-2",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-store-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-boxes-1",
-   "orq-github-links-1"
   ]
  },
  {
   "name": "orq-agent-host-index-1",
-  "level": 31,
-  "loc": 5489,
-  "testLoc": 4345,
   "files": [
    "apps/daemon/src/agent-host/boxes/testing.ts",
    "apps/daemon/src/agent-host/index/index.ts",
@@ -4112,23 +2489,10 @@
    "apps/daemon/src/agent-host/index/queries.test.ts",
    "apps/daemon/src/agent-host/index/sqlite.test.ts",
    "apps/daemon/src/agent-host/server/stream.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-ingestion-2",
-   "orq-agent-host-orchestration-2",
-   "orq-agent-host-support-1",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-client-1"
   ]
  },
  {
   "name": "orq-knowledge-search-1",
-  "level": 31,
-  "loc": 5278,
-  "testLoc": 1137,
   "files": [
    "apps/daemon/src/knowledge/search/bm25.ts",
    "apps/daemon/src/knowledge/search/concept-attribution.ts",
@@ -4152,19 +2516,10 @@
    "apps/daemon/src/knowledge/search/concept-merges.model.test.ts",
    "apps/daemon/src/knowledge/search/contradictions.test.ts",
    "apps/daemon/src/knowledge/search/filters.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-knowledge-linking-1",
-   "orq-knowledge-transfer-1"
   ]
  },
  {
   "name": "orq-adapter-claude-6",
-  "level": 32,
-  "loc": 1303,
-  "testLoc": 1190,
   "files": [
    "apps/daemon/src/agent-host/adapters/claude/index.ts",
    "apps/daemon/src/agent-host/adapters/claude/project-history.ts"
@@ -4172,24 +2527,10 @@
   "tests": [
    "apps/daemon/src/agent-host/adapters/claude/project-history.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/workflow.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-claude-1",
-   "orq-adapter-claude-2",
-   "orq-adapter-claude-3",
-   "orq-adapter-claude-4",
-   "orq-adapter-claude-5",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-orchestration-1",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-adapter-codex-5",
-  "level": 32,
-  "loc": 3947,
-  "testLoc": 956,
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/modes.ts",
    "apps/daemon/src/agent-host/adapters/codex/profile.ts",
@@ -4199,27 +2540,10 @@
    "apps/daemon/src/agent-host/adapters/codex/mapping.test.ts",
    "apps/daemon/src/agent-host/adapters/opencode/prompt-closed-text.replay.test.ts",
    "apps/daemon/src/agent-host/store/tool-output.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-3",
-   "orq-adapter-codex-4",
-   "orq-adapter-opencode-1",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-store-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13",
-   "orq-session-profiles-1"
   ]
  },
  {
   "name": "orq-adapter-opencode-4",
-  "level": 32,
-  "loc": 3110,
-  "testLoc": 7538,
   "files": [
    "apps/daemon/src/agent-host/adapters/opencode/session.ts",
    "apps/daemon/src/agent-host/adapters/opencode/sse.ts",
@@ -4230,24 +2554,10 @@
    "apps/daemon/src/agent-host/adapters/opencode/normalize.replay.test.ts",
    "apps/daemon/src/agent-host/adapters/opencode/session.test.ts",
    "apps/daemon/src/agent-host/adapters/opencode/sse.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-3",
-   "orq-adapter-opencode-1",
-   "orq-adapter-opencode-3",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-ingestion-2",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13",
-   "orq-github-links-1"
   ]
  },
  {
   "name": "orq-agent-chat-3",
-  "level": 32,
-  "loc": 4418,
-  "testLoc": 5816,
   "files": [
    "apps/daemon/src/agent-chat/busy-switch.ts",
    "apps/daemon/src/agent-chat/chat-sessions.ts",
@@ -4271,27 +2581,10 @@
    "apps/daemon/src/agent-host/adapters/grok/normalize.test.ts",
    "apps/daemon/src/agent-host/adapters/grok/xai-updates.test.ts",
    "apps/daemon/src/boxes/broker/refresh-scheduling.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-1",
-   "orq-agent-chat-2",
-   "orq-agent-host-index-1",
-   "orq-agent-host-support-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-mcp-4",
-   "orq-root-6",
-   "orq-workflows-1",
-   "orq-workflows-agent-1"
   ]
  },
  {
   "name": "orq-boxes-remote-2",
-  "level": 32,
-  "loc": 4668,
-  "testLoc": 4390,
   "files": [
    "apps/daemon/src/boxes/remote/exec/dev-forwards.ts",
    "apps/daemon/src/boxes/remote/exec/env.ts",
@@ -4322,29 +2615,10 @@
    "apps/daemon/src/boxes/remote/git-auth.test.ts",
    "apps/daemon/src/boxes/remote/mcp-bridge.test.ts",
    "apps/daemon/src/boxes/temporary/tools.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-boxes-remote-1",
-   "orq-config-3",
-   "orq-html-preview-1",
-   "orq-providers-1",
-   "orq-root-2",
-   "orq-root-3",
-   "orq-root-5",
-   "orq-root-6",
-   "orq-workflows-1"
   ]
  },
  {
   "name": "orq-knowledge-search-2",
-  "level": 32,
-  "loc": 2011,
-  "testLoc": 96,
   "files": [
    "apps/daemon/src/knowledge/search/cluster-labels.ts",
    "apps/daemon/src/knowledge/search/communities.ts",
@@ -4353,48 +2627,20 @@
   ],
   "tests": [
    "apps/daemon/src/knowledge/search/communities.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-knowledge-linking-1",
-   "orq-knowledge-search-1",
-   "orq-knowledge-transfer-1"
   ]
  },
  {
   "name": "orq-adapter-codex-6",
-  "level": 33,
-  "loc": 1254,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/box-launch.ts",
    "apps/daemon/src/agent-host/adapters/codex/context-windows.ts",
-   "apps/daemon/src/agent-host/adapters/codex/event-queue.ts",
    "apps/daemon/src/agent-host/adapters/codex/fork.ts",
    "apps/daemon/src/agent-host/adapters/codex/index.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-adapter-codex-3",
-   "orq-adapter-codex-4",
-   "orq-adapter-codex-5",
-   "orq-adapter-opencode-1",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-store-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13"
-  ]
+  "tests": []
  },
  {
   "name": "orq-adapter-opencode-5",
-  "level": 33,
-  "loc": 1379,
-  "testLoc": 1092,
   "files": [
    "apps/daemon/src/agent-host/adapters/opencode/fork.ts",
    "apps/daemon/src/agent-host/adapters/opencode/index.ts"
@@ -4404,29 +2650,10 @@
    "apps/daemon/src/agent-host/adapters/opencode/project-key.test.ts",
    "apps/daemon/src/agent-host/adapters/opencode/recycle.test.ts",
    "apps/daemon/src/agent-host/adapters/opencode/snapshot-budget.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-opencode-1",
-   "orq-adapter-opencode-2",
-   "orq-adapter-opencode-3",
-   "orq-adapter-opencode-4",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-session-tools-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13",
-   "orq-github-links-1",
-   "orq-session-profiles-1"
   ]
  },
  {
   "name": "orq-boxes-service-1",
-  "level": 33,
-  "loc": 5284,
-  "testLoc": 1261,
   "files": [
    "apps/daemon/src/boxes/github/blacksmith-setup.ts",
    "apps/daemon/src/boxes/github/oidc.ts",
@@ -4451,32 +2678,18 @@
    "apps/daemon/src/boxes/service/toolchain.test.ts",
    "apps/daemon/src/boxes/tailscale/keys.test.ts",
    "apps/daemon/src/boxes/tailscale/local.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-boxes-github-1",
-   "orq-boxes-providers-1",
-   "orq-boxes-providers-2",
-   "orq-boxes-remote-2",
-   "orq-config-3",
-   "orq-root-3",
-   "orq-root-4",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-desktops-1",
-  "level": 33,
-  "loc": 5245,
-  "testLoc": 3472,
   "files": [
    "apps/daemon/src/desktops/audio.ts",
    "apps/daemon/src/desktops/desktop-host.ts",
    "apps/daemon/src/desktops/host-env.ts",
    "apps/daemon/src/desktops/host-status.ts",
    "apps/daemon/src/desktops/http-routes.ts",
+   "apps/daemon/src/desktops/integration-testing.ts",
+   "apps/daemon/src/desktops/manager-testing.ts",
    "apps/daemon/src/desktops/manager.ts",
    "apps/daemon/src/desktops/ogg-opus.ts",
    "apps/daemon/src/desktops/reconcile.ts",
@@ -4501,25 +2714,10 @@
    "apps/daemon/src/desktops/voxl.test.ts",
    "apps/daemon/src/desktops/ws-routes.test.ts",
    "apps/daemon/src/desktops/ws-routes.voxl.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-remote-1",
-   "orq-boxes-remote-2",
-   "orq-config-3",
-   "orq-desktops-automation-1",
-   "orq-desktops-x11-1",
-   "orq-html-preview-1",
-   "orq-root-1",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-knowledge-search-3",
-  "level": 33,
-  "loc": 4326,
-  "testLoc": 6620,
   "files": [
    "apps/daemon/src/knowledge/search/concept-family-summaries.ts",
    "apps/daemon/src/knowledge/search/concept-summaries.ts",
@@ -4529,6 +2727,7 @@
    "apps/daemon/src/knowledge/search/gaps.ts",
    "apps/daemon/src/knowledge/search/insights.ts",
    "apps/daemon/src/knowledge/search/mentions.ts",
+   "apps/daemon/src/knowledge/search/perf-cpu.ts",
    "apps/daemon/src/knowledge/search/search.ts",
    "apps/daemon/src/knowledge/search/test-fakes.ts"
   ],
@@ -4554,21 +2753,10 @@
    "apps/daemon/src/knowledge/search/similarity.test.ts",
    "apps/daemon/src/knowledge/search/vector-cache.test.ts",
    "apps/daemon/src/knowledge/search/vector-index.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-knowledge-linking-1",
-   "orq-knowledge-search-1",
-   "orq-knowledge-search-2",
-   "orq-knowledge-transfer-1"
   ]
  },
  {
   "name": "orq-adapter-antigravity-1",
-  "level": 34,
-  "loc": 820,
-  "testLoc": 110,
   "files": [
    "apps/daemon/src/agent-host/adapters/antigravity/config.ts",
    "apps/daemon/src/agent-host/adapters/antigravity/events.ts",
@@ -4577,25 +2765,10 @@
   ],
   "tests": [
    "apps/daemon/src/agent-host/boxes/mcp-plan.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-6",
-   "orq-adapter-grok-1",
-   "orq-adapter-grok-3",
-   "orq-adapters-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-store-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-boxes-service-2",
-  "level": 34,
-  "loc": 5978,
-  "testLoc": 5701,
   "files": [
    "apps/daemon/src/boxes/hub/index.ts",
    "apps/daemon/src/boxes/hub/routes.ts",
@@ -4644,35 +2817,10 @@
    "apps/daemon/src/self-update/service.test.ts",
    "apps/daemon/src/session-tools/instructions.test.ts",
    "apps/daemon/src/session-tools/manifest.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-support-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-boxes-providers-2",
-   "orq-boxes-remote-1",
-   "orq-boxes-remote-2",
-   "orq-boxes-service-1",
-   "orq-boxes-temporary-1",
-   "orq-config-3",
-   "orq-desktops-1",
-   "orq-desktops-x11-1",
-   "orq-html-preview-1",
-   "orq-mcp-catalog-1",
-   "orq-root-3",
-   "orq-root-4",
-   "orq-root-5",
-   "orq-root-6"
   ]
  },
  {
   "name": "orq-storage-1",
-  "level": 34,
-  "loc": 2788,
-  "testLoc": 1617,
   "files": [
    "apps/daemon/src/storage/action-routes.ts",
    "apps/daemon/src/storage/errors.ts",
@@ -4695,27 +2843,17 @@
    "apps/daemon/src/storage/scan-service.test.ts",
    "apps/daemon/src/storage/tree.test.ts",
    "apps/daemon/src/storage/volumes.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-desktops-1",
-   "orq-root-1",
-   "orq-root-2",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-devices-hosts-2",
-  "level": 34,
-  "loc": 4905,
-  "testLoc": 1810,
   "files": [
    "apps/daemon/src/devices/direct/machine-gate.ts",
    "apps/daemon/src/devices/direct/routes.ts",
    "apps/daemon/src/devices/direct/serve.ts",
    "apps/daemon/src/devices/hosts/box/agent-device-config.ts",
    "apps/daemon/src/devices/hosts/box/android-darwin.ts",
+   "apps/daemon/src/devices/hosts/box/host-status.ts",
    "apps/daemon/src/devices/hosts/box/host.ts",
    "apps/daemon/src/devices/hosts/box/local-agent-device.ts",
    "apps/daemon/src/devices/hosts/box/problems.ts",
@@ -4725,7 +2863,6 @@
    "apps/daemon/src/devices/hosts/box/simslim-capacity.ts",
    "apps/daemon/src/devices/hosts/box/simslim.ts",
    "apps/daemon/src/devices/hosts/box/testing.ts",
-   "apps/daemon/src/devices/hosts/placeholder.ts",
    "apps/daemon/src/tailnet/address-users.ts",
    "apps/daemon/src/tailnet/decide.ts",
    "apps/daemon/src/tailnet/routes.ts",
@@ -4745,24 +2882,10 @@
    "apps/daemon/src/tailnet/address-users.test.ts",
    "apps/daemon/src/tailnet/decide.test.ts",
    "apps/daemon/src/tailnet/service.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-boxes-github-1",
-   "orq-boxes-service-1",
-   "orq-config-3",
-   "orq-devices-1",
-   "orq-devices-2",
-   "orq-devices-hosts-1"
   ]
  },
  {
   "name": "orq-adapters-2",
-  "level": 35,
-  "loc": 82,
-  "testLoc": 1616,
   "files": [
    "apps/daemon/src/agent-host/adapters/index.ts"
   ],
@@ -4771,23 +2894,10 @@
    "apps/daemon/src/agent-host/adapters/claude/rollback.test.ts",
    "apps/daemon/src/agent-host/adapters/pending.test.ts",
    "apps/daemon/src/agent-host/ingestion/fold-integration.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-antigravity-1",
-   "orq-adapter-claude-6",
-   "orq-adapter-codex-6",
-   "orq-adapter-opencode-5",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13",
-   "orq-html-preview-1"
   ]
  },
  {
   "name": "orq-agent-host-orchestration-3",
-  "level": 36,
-  "loc": 2032,
-  "testLoc": 626,
   "files": [
    "apps/daemon/src/agent-host/orchestration/continuation-policy.ts",
    "apps/daemon/src/agent-host/orchestration/fold-ops.ts",
@@ -4801,93 +2911,34 @@
    "apps/daemon/src/agent-host/orchestration/slash.test.ts",
    "apps/daemon/src/agent-host/orchestration/validate.test.ts",
    "apps/daemon/src/agent-host/orchestration/wire-window.test.ts"
-  ],
-  "deps": [
-   "orq-adapters-1",
-   "orq-adapters-2",
-   "orq-agent-host-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-orchestration-2",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13",
-   "orq-html-preview-1"
   ]
  },
  {
   "name": "orq-agent-host-orchestration-4",
-  "level": 37,
-  "loc": 10679,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/agent-host/orchestration/orchestrator.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-adapters-1",
-   "orq-agent-host-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-checkpoints-1",
-   "orq-agent-host-index-1",
-   "orq-agent-host-ingestion-1",
-   "orq-agent-host-ingestion-2",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-orchestration-2",
-   "orq-agent-host-orchestration-3",
-   "orq-agent-host-store-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3"
-  ]
+  "tests": []
  },
  {
   "name": "orq-agent-host-server-1",
-  "level": 38,
-  "loc": 1234,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/agent-host/server/http-server.ts",
    "apps/daemon/src/agent-host/server/index.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-adapters-2",
-   "orq-agent-host-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-index-1",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-orchestration-4",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-agent-chat-13"
-  ]
+  "tests": []
  },
  {
   "name": "orq-agent-chat-4",
-  "level": 39,
-  "loc": 866,
-  "testLoc": 959,
   "files": [
    "apps/daemon/src/agent-chat/summary.ts"
   ],
   "tests": [
    "apps/daemon/src/agent-chat/summary.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-2",
-   "orq-agent-chat-3",
-   "orq-agent-host-server-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13"
   ]
  },
  {
   "name": "orq-agent-chat-5",
-  "level": 40,
-  "loc": 3077,
-  "testLoc": 1018,
   "files": [
    "apps/daemon/src/agent-chat/home-prep.ts",
    "apps/daemon/src/agent-chat/owner.ts",
@@ -4897,33 +2948,10 @@
    "apps/daemon/src/agent-chat/home-prep.test.ts",
    "apps/daemon/src/agent-chat/service-boxes.test.ts",
    "apps/daemon/src/agent-chat/service-profiles.test.ts"
-  ],
-  "deps": [
-   "orq-adapters-2",
-   "orq-agent-chat-1",
-   "orq-agent-chat-2",
-   "orq-agent-chat-3",
-   "orq-agent-chat-4",
-   "orq-agent-host-index-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-config-3",
-   "orq-html-preview-1",
-   "orq-root-1",
-   "orq-root-3",
-   "orq-root-5",
-   "orq-root-6",
-   "orq-session-profiles-3"
   ]
  },
  {
   "name": "orq-agent-chat-6",
-  "level": 40,
-  "loc": 3169,
-  "testLoc": 243,
   "files": [
    "apps/daemon/src/agent-chat/lineage-routes.ts",
    "apps/daemon/src/agent-chat/replies.ts",
@@ -4932,63 +2960,28 @@
   ],
   "tests": [
    "apps/daemon/src/agent-chat/lineage-routes.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-1",
-   "orq-agent-chat-2",
-   "orq-agent-chat-4",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-4",
-   "orq-workflows-1"
   ]
  },
  {
   "name": "orq-mcp-6",
-  "level": 41,
-  "loc": 757,
-  "testLoc": 5107,
   "files": [
+   "apps/daemon/src/agent-chat/testing.ts",
    "apps/daemon/src/mcp/daemon-api.ts",
    "apps/daemon/src/mcp/principal.ts"
   ],
   "tests": [
    "apps/daemon/src/agent-chat/busy-switch.test.ts",
-   "apps/daemon/src/agent-chat/delegates.test.ts",
    "apps/daemon/src/agent-chat/idle-compaction.test.ts",
    "apps/daemon/src/agent-chat/limit-recovery.test.ts",
-   "apps/daemon/src/agent-chat/lineage.test.ts",
    "apps/daemon/src/mcp/daemon-api.test.ts",
    "apps/daemon/src/mcp/history.test.ts",
    "apps/daemon/src/mcp/tools/sessions.test.ts",
    "apps/daemon/src/push.test.ts",
    "apps/daemon/src/workflows/routes.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-1",
-   "orq-agent-chat-5",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-github-1",
-   "orq-boxes-temporary-1",
-   "orq-config-3",
-   "orq-desktops-automation-1",
-   "orq-devices-1",
-   "orq-html-preview-1",
-   "orq-mcp-3",
-   "orq-root-3",
-   "orq-root-5"
   ]
  },
  {
   "name": "orq-boxes-lends-1",
-  "level": 41,
-  "loc": 4256,
-  "testLoc": 3260,
   "files": [
    "apps/daemon/src/boxes/agent-ssh/authorized-keys.ts",
    "apps/daemon/src/boxes/agent-ssh/index.ts",
@@ -5014,63 +3007,17 @@
    "apps/daemon/src/boxes/tooling/provisioner.test.ts",
    "apps/daemon/src/plugins/ts-rust/box-tooling.test.ts",
    "apps/daemon/src/session-profiles/imports.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-2",
-   "orq-agent-chat-5",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-checkpoints-1",
-   "orq-agent-profile-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-boxes-github-1",
-   "orq-boxes-providers-2",
-   "orq-boxes-remote-1",
-   "orq-boxes-remote-2",
-   "orq-boxes-service-1",
-   "orq-boxes-service-2",
-   "orq-boxes-sync-1",
-   "orq-boxes-temporary-1",
-   "orq-config-3",
-   "orq-html-preview-1",
-   "orq-root-2",
-   "orq-root-3",
-   "orq-root-4",
-   "orq-root-6"
   ]
  },
  {
   "name": "orq-chat-client-1",
-  "level": 42,
-  "loc": 86,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/chat-client/index.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-agent-chat-2",
-   "orq-agent-chat-5",
-   "orq-boxes-1",
-   "orq-boxes-github-1",
-   "orq-boxes-temporary-1",
-   "orq-devices-1",
-   "orq-html-preview-1",
-   "orq-mcp-1",
-   "orq-mcp-3",
-   "orq-mcp-4",
-   "orq-mcp-5",
-   "orq-mcp-6",
-   "orq-root-3"
-  ]
+  "tests": []
  },
  {
   "name": "orq-devices-3",
-  "level": 42,
-  "loc": 2877,
-  "testLoc": 2164,
   "files": [
    "apps/daemon/src/devices/action-log.ts",
    "apps/daemon/src/devices/forwards.ts",
@@ -5092,22 +3039,10 @@
    "apps/daemon/src/devices/service.test.ts",
    "apps/daemon/src/devices/thumbnails.test.ts",
    "apps/daemon/src/devices/user-actions.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-lends-1",
-   "orq-boxes-service-2",
-   "orq-config-3",
-   "orq-devices-1",
-   "orq-devices-2",
-   "orq-devices-hosts-2"
   ]
  },
  {
   "name": "orq-machines-1",
-  "level": 42,
-  "loc": 2521,
-  "testLoc": 1480,
   "files": [
    "apps/daemon/src/machines/pairing/classify.ts",
    "apps/daemon/src/machines/pairing/host-keys.ts",
@@ -5127,48 +3062,22 @@
    "apps/daemon/src/machines/pairing/index.test.ts",
    "apps/daemon/src/machines/registry.test.ts",
    "apps/daemon/src/machines/restart.test.ts",
-   "apps/daemon/src/machines/tailscale-peers.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-boxes-lends-1",
-   "orq-boxes-service-1",
-   "orq-boxes-service-2",
-   "orq-boxes-temporary-1",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-root-1",
-   "orq-root-3",
-   "orq-root-4"
+   "apps/daemon/src/machines/tailscale-peers.test.ts",
+   "apps/daemon/src/machines/wiring.test.ts"
   ]
  },
  {
   "name": "orq-workflows-agent-2",
-  "level": 43,
-  "loc": 554,
-  "testLoc": 71,
   "files": [
    "apps/daemon/src/workflows/agent/classify.ts",
    "apps/daemon/src/workflows/agent/watch.ts"
   ],
   "tests": [
    "apps/daemon/src/workflows/agent/watch.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-chat-client-1",
-   "orq-workflows-1",
-   "orq-workflows-agent-1"
   ]
  },
  {
   "name": "orq-secrets-1",
-  "level": 43,
-  "loc": 1881,
-  "testLoc": 478,
   "files": [
    "apps/daemon/src/secrets/routes.ts",
    "apps/daemon/src/secrets/runs.ts",
@@ -5178,28 +3087,15 @@
   "tests": [
    "apps/daemon/src/secrets/runs.test.ts",
    "apps/daemon/src/secrets/service.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-1",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-html-preview-1",
-   "orq-machines-1",
-   "orq-root-1",
-   "orq-root-3"
   ]
  },
  {
   "name": "orq-devices-hosts-3",
-  "level": 43,
-  "loc": 5087,
-  "testLoc": 1327,
   "files": [
    "apps/daemon/src/devices/hosts/box-host.ts",
    "apps/daemon/src/devices/hosts/box/android-executor-darwin.ts",
    "apps/daemon/src/devices/hosts/box/android-executor.ts",
+   "apps/daemon/src/devices/hosts/box/android-host-base.ts",
    "apps/daemon/src/devices/hosts/box/android-host.ts",
    "apps/daemon/src/devices/hosts/box/win32-android-host.ts",
    "apps/daemon/src/devices/hosts/box/win32-executor.ts",
@@ -5212,25 +3108,10 @@
    "apps/daemon/src/devices/hosts/box/win32-android-host.test.ts",
    "apps/daemon/src/devices/hosts/box/win32-executor.test.ts",
    "apps/daemon/src/devices/hosts/box/win32-remote.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-github-1",
-   "orq-boxes-lends-1",
-   "orq-config-3",
-   "orq-devices-1",
-   "orq-devices-2",
-   "orq-devices-3",
-   "orq-devices-hosts-1",
-   "orq-devices-hosts-2"
   ]
  },
  {
   "name": "orq-mcp-7",
-  "level": 43,
-  "loc": 2615,
-  "testLoc": 9247,
   "files": [
    "apps/daemon/src/mcp/executor.ts",
    "apps/daemon/src/mcp/server.ts",
@@ -5271,56 +3152,21 @@
    "apps/daemon/src/session-profiles/preparers/grok.test.ts",
    "apps/daemon/src/session-profiles/routes.test.ts",
    "apps/daemon/src/workflows/triggers/git-events.test.ts"
-  ],
-  "deps": [
-   "orq-agent-profile-infra-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-chat-client-1",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-4",
-   "orq-mcp-6",
-   "orq-mcp-catalog-1",
-   "orq-mcp-catalog-2",
-   "orq-mcp-gate-1",
-   "orq-providers-1",
-   "orq-root-3",
-   "orq-root-5",
-   "orq-session-profiles-3",
-   "orq-session-tools-1",
-   "orq-workflows-1",
-   "orq-workflows-agent-1"
   ]
  },
  {
   "name": "orq-workflows-gates-1",
-  "level": 44,
-  "loc": 836,
-  "testLoc": 0,
   "files": [
-   "apps/daemon/src/workflows/gates/engine-hooks.ts",
    "apps/daemon/src/workflows/gates/host.ts",
    "apps/daemon/src/workflows/gates/launcher.ts",
    "apps/daemon/src/workflows/gates/parking.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-chat-client-1",
-   "orq-workflows-1",
-   "orq-workflows-2",
-   "orq-workflows-agent-2"
+  "tests": [
+   "apps/daemon/src/workflows/gates/host.test.ts"
   ]
  },
  {
   "name": "orq-knowledge-linking-2",
-  "level": 44,
-  "loc": 4114,
-  "testLoc": 5986,
   "files": [
    "apps/daemon/src/knowledge/linking/daemon-workers.ts",
    "apps/daemon/src/knowledge/linking/fixtures/tiktok-guides.ts",
@@ -5341,31 +3187,16 @@
    "apps/daemon/src/knowledge/linking/prompts.test.ts",
    "apps/daemon/src/knowledge/linking/relink.test.ts",
    "apps/daemon/src/knowledge/linking/service.test.ts",
+   "apps/daemon/src/knowledge/linking/state.test.ts",
    "apps/daemon/src/knowledge/linking/turn.test.ts",
    "apps/daemon/src/knowledge/search/concept-family-summaries.test.ts",
    "apps/daemon/src/knowledge/search/concept-summaries.test.ts",
    "apps/daemon/src/knowledge/search/excerpts.test.ts",
    "apps/daemon/src/mcp/tools/knowledge.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-chat-client-1",
-   "orq-config-3",
-   "orq-knowledge-linking-1",
-   "orq-knowledge-search-1",
-   "orq-knowledge-search-3",
-   "orq-mcp-7",
-   "orq-session-profiles-1",
-   "orq-workflows-1",
-   "orq-workflows-agent-1",
-   "orq-workflows-agent-2"
   ]
  },
  {
   "name": "orq-devices-hosts-4",
-  "level": 44,
-  "loc": 4246,
-  "testLoc": 1934,
   "files": [
    "apps/daemon/src/devices/hosts/vphone/agent-actions.ts",
    "apps/daemon/src/devices/hosts/vphone/bridge.ts",
@@ -5387,6 +3218,7 @@
    "apps/daemon/src/devices/direct/routes.test.ts",
    "apps/daemon/src/devices/hosts/vphone/agent-actions.test.ts",
    "apps/daemon/src/devices/hosts/vphone/bridge.test.ts",
+   "apps/daemon/src/devices/hosts/vphone/cli.test.ts",
    "apps/daemon/src/devices/hosts/vphone/factory.test.ts",
    "apps/daemon/src/devices/hosts/vphone/host.test.ts",
    "apps/daemon/src/devices/hosts/vphone/readiness.test.ts",
@@ -5396,27 +3228,10 @@
    "apps/daemon/src/devices/mjpeg-still-frame.test.ts",
    "apps/daemon/src/devices/wiring.test.ts",
    "apps/daemon/src/devices/ws-routes.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-boxes-1",
-   "orq-boxes-client-1",
-   "orq-boxes-lends-1",
-   "orq-config-3",
-   "orq-devices-1",
-   "orq-devices-2",
-   "orq-devices-3",
-   "orq-devices-hosts-1",
-   "orq-devices-hosts-3",
-   "orq-html-preview-1",
-   "orq-root-3"
   ]
  },
  {
   "name": "orq-workflows-agent-3",
-  "level": 44,
-  "loc": 1946,
-  "testLoc": 1534,
   "files": [
    "apps/daemon/src/workflows/agent/executor.ts",
    "apps/daemon/src/workflows/agent/loop-turn.ts",
@@ -5434,25 +3249,10 @@
    "apps/daemon/src/workflows/agent/resume.test.ts",
    "apps/daemon/src/workflows/agent/step-report.test.ts",
    "apps/daemon/src/workflows/agent/validation-catalog.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-chat-client-1",
-   "orq-config-3",
-   "orq-mcp-7",
-   "orq-root-3",
-   "orq-workflows-1",
-   "orq-workflows-2",
-   "orq-workflows-agent-1",
-   "orq-workflows-agent-2"
   ]
  },
  {
   "name": "orq-workflows-nodes-1",
-  "level": 45,
-  "loc": 1113,
-  "testLoc": 26,
   "files": [
    "apps/daemon/src/workflows/nodes/code.ts",
    "apps/daemon/src/workflows/nodes/flow.ts",
@@ -5465,21 +3265,10 @@
   ],
   "tests": [
    "apps/daemon/src/workflows/nodes/regex-worker.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-chat-client-1",
-   "orq-root-3",
-   "orq-workflows-1",
-   "orq-workflows-2",
-   "orq-workflows-gates-1"
   ]
  },
  {
   "name": "orq-knowledge-1",
-  "level": 45,
-  "loc": 4107,
-  "testLoc": 3572,
   "files": [
    "apps/daemon/src/knowledge/graphs.ts",
    "apps/daemon/src/knowledge/routes-data.ts",
@@ -5503,31 +3292,15 @@
    "apps/daemon/src/knowledge/settings.test.ts",
    "apps/daemon/src/knowledge/visibility.test.ts",
    "apps/daemon/src/mcp/catalog/registry.test.ts"
-  ],
-  "deps": [
-   "orq-agent-host-checkpoints-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-service-2",
-   "orq-config-3",
-   "orq-knowledge-linking-1",
-   "orq-knowledge-linking-2",
-   "orq-knowledge-search-1",
-   "orq-knowledge-search-2",
-   "orq-knowledge-search-3",
-   "orq-knowledge-transfer-1",
-   "orq-session-profiles-1"
   ]
  },
  {
   "name": "orq-auth-1",
-  "level": 46,
-  "loc": 3496,
-  "testLoc": 4612,
   "files": [
    "apps/daemon/src/agent-tools/approval-port.ts",
    "apps/daemon/src/agent-tools/routes.ts",
    "apps/daemon/src/agent-tools/service.ts",
+   "apps/daemon/src/agent-tools/testing.ts",
    "apps/daemon/src/auth/routes.ts",
    "apps/daemon/src/auth/second-factor.ts",
    "apps/daemon/src/auth/sessions.ts",
@@ -5553,68 +3326,27 @@
    "apps/daemon/src/session-tools/legacy-aliases.test.ts",
    "apps/daemon/src/session-tools/route.test.ts",
    "apps/daemon/src/session-tools/session-tools-refresh.test.ts"
-  ],
-  "deps": [
-   "orq-adapters-2",
-   "orq-agent-chat-2",
-   "orq-agent-host-support-1",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-service-2",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-knowledge-1",
-   "orq-mcp-1",
-   "orq-mcp-2",
-   "orq-mcp-4",
-   "orq-mcp-7",
-   "orq-mcp-catalog-1",
-   "orq-mcp-catalog-2",
-   "orq-mcp-gate-1",
-   "orq-root-1",
-   "orq-session-tools-1"
   ]
  },
  {
   "name": "orq-workflows-3",
-  "level": 46,
-  "loc": 3366,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/workflows/engine.ts",
    "apps/daemon/src/workflows/factory.ts",
    "apps/daemon/src/workflows/scheduler-queue.ts",
    "apps/daemon/src/workflows/sweepers.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-boxes-remote-2",
-   "orq-chat-client-1",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-html-preview-1",
-   "orq-mcp-7",
-   "orq-root-3",
-   "orq-workflows-1",
-   "orq-workflows-2",
-   "orq-workflows-agent-3",
-   "orq-workflows-gates-1",
-   "orq-workflows-nodes-1"
-  ]
+  "tests": []
  },
  {
   "name": "orq-agent-host-2",
-  "level": 47,
-  "loc": 3268,
-  "testLoc": 32450,
   "files": [
    "apps/daemon/src/agent-host/main.ts",
    "apps/daemon/src/agent-host/orchestration/testing/fakes.ts",
    "apps/daemon/src/agent-host/orchestration/testing/harness.ts",
    "apps/daemon/src/agent-host/orchestration/testing/index.ts",
    "apps/daemon/src/agent-host/orchestration/testing/scripted-adapter.ts",
+   "apps/daemon/src/agent-host/orchestration/testing/thread-events.ts",
    "apps/daemon/src/agent-host/session-tools/secret-redaction.ts",
    "apps/daemon/src/agent-host/session-tools/testing.ts",
    "apps/daemon/src/agent-host/two-hosts.fixture.ts"
@@ -5642,7 +3374,6 @@
    "apps/daemon/src/agent-host/orchestration/identity.test.ts",
    "apps/daemon/src/agent-host/orchestration/idle-compaction.test.ts",
    "apps/daemon/src/agent-host/orchestration/item-reads.test.ts",
-   "apps/daemon/src/agent-host/orchestration/liveness.test.ts",
    "apps/daemon/src/agent-host/orchestration/orchestrator.caused-by.test.ts",
    "apps/daemon/src/agent-host/orchestration/orchestrator.replay.test.ts",
    "apps/daemon/src/agent-host/orchestration/orchestrator.test.ts",
@@ -5654,7 +3385,6 @@
    "apps/daemon/src/agent-host/orchestration/resume-history.test.ts",
    "apps/daemon/src/agent-host/orchestration/retire.test.ts",
    "apps/daemon/src/agent-host/orchestration/session-binding.test.ts",
-   "apps/daemon/src/agent-host/orchestration/turn-watchdog.test.ts",
    "apps/daemon/src/agent-host/orchestration/v1-residual.test.ts",
    "apps/daemon/src/agent-host/server/http-server.test.ts",
    "apps/daemon/src/agent-host/server/mcp-apps-route.test.ts",
@@ -5664,40 +3394,13 @@
    "apps/daemon/src/mcp/history.integration.test.ts",
    "apps/daemon/src/mcp/tools/output.integration.test.ts",
    "apps/daemon/src/session-profiles/integration.test.ts"
-  ],
-  "deps": [
-   "orq-adapters-2",
-   "orq-agent-host-1",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-checkpoints-1",
-   "orq-agent-host-index-1",
-   "orq-agent-host-ingestion-2",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-orchestration-2",
-   "orq-agent-host-orchestration-3",
-   "orq-agent-host-orchestration-4",
-   "orq-agent-host-server-1",
-   "orq-agent-host-session-tools-2",
-   "orq-agent-host-store-1",
-   "orq-agent-host-support-1",
-   "orq-agent-host-support-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-auth-1",
-   "orq-boxes-client-1",
-   "orq-config-3",
-   "orq-mcp-catalog-1"
   ]
  },
  {
   "name": "orq-workflows-testing-1",
-  "level": 47,
-  "loc": 705,
-  "testLoc": 5314,
   "files": [
    "apps/daemon/src/workflows/testing/fakes.ts",
-   "apps/daemon/src/workflows/testing/harness.ts",
-   "apps/daemon/src/workflows/testing/manual-trigger-clock.ts"
+   "apps/daemon/src/workflows/testing/harness.ts"
   ],
   "tests": [
    "apps/daemon/src/workflows/engine-fixes.test.ts",
@@ -5711,25 +3414,12 @@
    "apps/daemon/src/workflows/expression-preview.test.ts",
    "apps/daemon/src/workflows/loops/state.test.ts",
    "apps/daemon/src/workflows/nodes/nodes.test.ts",
-   "apps/daemon/src/workflows/notifier.test.ts",
    "apps/daemon/src/workflows/services.test.ts",
    "apps/daemon/src/workflows/summary.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-contracts-1",
-   "orq-workflows-1",
-   "orq-workflows-2",
-   "orq-workflows-3",
-   "orq-workflows-nodes-1"
   ]
  },
  {
   "name": "orq-workflows-triggers-1",
-  "level": 48,
-  "loc": 1160,
-  "testLoc": 919,
   "files": [
    "apps/daemon/src/workflows/triggers/clock.ts",
    "apps/daemon/src/workflows/triggers/git-poller.ts",
@@ -5741,46 +3431,20 @@
    "apps/daemon/src/workflows/triggers/git-poller.test.ts",
    "apps/daemon/src/workflows/triggers/repo-resolve.test.ts",
    "apps/daemon/src/workflows/triggers/scheduler.test.ts"
-  ],
-  "deps": [
-   "orq-api-5",
-   "orq-config-3",
-   "orq-mcp-7",
-   "orq-providers-1",
-   "orq-root-3",
-   "orq-workflows-1",
-   "orq-workflows-2",
-   "orq-workflows-testing-1"
   ]
  },
  {
   "name": "orq-workflows-4",
-  "level": 49,
-  "loc": 308,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/workflows/daemon-wiring.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-api-5",
-   "orq-contracts-1",
-   "orq-root-3",
-   "orq-workflows-1",
-   "orq-workflows-2",
-   "orq-workflows-3",
-   "orq-workflows-agent-1",
-   "orq-workflows-agent-3",
-   "orq-workflows-triggers-1"
-  ]
+  "tests": []
  },
  {
   "name": "orq-adapter-codex-7",
-  "level": 50,
-  "loc": 2180,
-  "testLoc": 14500,
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/seam-testing.ts",
+   "apps/daemon/src/agent-host/adapters/codex/session-testing.ts",
    "apps/daemon/src/agent-host/adapters/codex/testing.ts",
    "apps/daemon/src/mcp/testing/scenario-world.ts",
    "apps/daemon/src/workflows/testing/daemon-harness.ts"
@@ -5817,49 +3481,10 @@
    "apps/daemon/src/workflows/e2e.test.ts",
    "apps/daemon/src/workflows/integration.test.ts",
    "apps/daemon/src/workflows/sandbox/sandbox.test.ts"
-  ],
-  "deps": [
-   "orq-adapter-codex-6",
-   "orq-agent-chat-1",
-   "orq-agent-chat-5",
-   "orq-agent-chat-6",
-   "orq-agent-host-1",
-   "orq-agent-host-2",
-   "orq-agent-host-boxes-1",
-   "orq-agent-host-ingestion-2",
-   "orq-agent-host-orchestration-2",
-   "orq-agent-host-orchestration-4",
-   "orq-agent-host-support-1",
-   "orq-agent-profile-1",
-   "orq-agent-profile-2",
-   "orq-agent-profile-adapters-2",
-   "orq-agent-profile-infra-1",
-   "orq-agent-profile-infra-2",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-auth-1",
-   "orq-config-3",
-   "orq-mcp-6",
-   "orq-mcp-7",
-   "orq-mcp-catalog-2",
-   "orq-providers-1",
-   "orq-root-2",
-   "orq-root-3",
-   "orq-session-profiles-1",
-   "orq-session-profiles-3",
-   "orq-workflows-1",
-   "orq-workflows-2",
-   "orq-workflows-4",
-   "orq-workflows-agent-3",
-   "orq-workflows-testing-1",
-   "orq-workflows-triggers-1"
   ]
  },
  {
   "name": "orq-root-7",
-  "level": 50,
-  "loc": 6551,
-  "testLoc": 12109,
   "files": [
    "apps/daemon/src/index.ts"
   ],
@@ -5872,6 +3497,7 @@
    "apps/daemon/src/auth/routes.test.ts",
    "apps/daemon/src/boxes/remote/fs/routes.test.ts",
    "apps/daemon/src/boxes/service/routes.test.ts",
+   "apps/daemon/src/config-routes.test.ts",
    "apps/daemon/src/desktops/http-routes.automation.test.ts",
    "apps/daemon/src/desktops/http-routes.test.ts",
    "apps/daemon/src/devtools-routes.test.ts",
@@ -5901,75 +3527,69 @@
    "apps/daemon/src/usage-history-route.test.ts",
    "apps/daemon/src/usage-scoped.test.ts",
    "apps/daemon/src/websocket-plugin.test.ts"
-  ],
-  "deps": [
-   "orq-agent-chat-1",
-   "orq-agent-chat-2",
-   "orq-agent-chat-3",
-   "orq-agent-chat-5",
-   "orq-agent-chat-6",
-   "orq-agent-host-orchestration-1",
-   "orq-agent-host-support-1",
-   "orq-agent-profile-1",
-   "orq-agent-profile-2",
-   "orq-agent-profile-adapters-4",
-   "orq-api-5",
-   "orq-api-agent-chat-13",
-   "orq-auth-1",
-   "orq-boxes-1",
-   "orq-boxes-lends-1",
-   "orq-boxes-providers-1",
-   "orq-boxes-remote-1",
-   "orq-boxes-remote-2",
-   "orq-boxes-service-1",
-   "orq-boxes-service-2",
-   "orq-chat-client-1",
-   "orq-config-3",
-   "orq-desktops-1",
-   "orq-desktops-automation-1",
-   "orq-devices-hosts-2",
-   "orq-devices-hosts-4",
-   "orq-github-links-1",
-   "orq-html-preview-1",
-   "orq-knowledge-1",
-   "orq-knowledge-linking-2",
-   "orq-machines-1",
-   "orq-mcp-6",
-   "orq-mcp-7",
-   "orq-mcp-catalog-2",
-   "orq-repo-identities-1",
-   "orq-root-1",
-   "orq-root-2",
-   "orq-root-3",
-   "orq-root-4",
-   "orq-root-5",
-   "orq-root-6",
-   "orq-secret-files-1",
-   "orq-secret-files-2",
-   "orq-secrets-1",
-   "orq-session-profiles-1",
-   "orq-session-profiles-2",
-   "orq-session-profiles-3",
-   "orq-storage-1",
-   "orq-workflows-1",
-   "orq-workflows-2",
-   "orq-workflows-3",
-   "orq-workflows-4",
-   "orq-workflows-agent-1",
-   "orq-workflows-agent-3"
   ]
  },
  {
   "name": "orq-root-8",
-  "level": 51,
-  "loc": 36,
-  "testLoc": 0,
   "files": [
    "apps/daemon/src/cli.ts"
   ],
-  "tests": [],
-  "deps": [
-   "orq-root-7"
-  ]
+  "tests": []
+ },
+ {
+  "name": "typescript-only",
+  "files": [
+   "apps/daemon/src/agent-chat/service.testing.ts",
+   "apps/daemon/src/agent-host/adapters/codex/frames.ts",
+   "apps/daemon/src/agent-host/adapters/fixture-redaction.test.ts",
+   "apps/daemon/src/agent-host/adapters/grok/frames.ts",
+   "apps/daemon/src/agent-host/adapters/opencode/testing/fixtures.ts",
+   "apps/daemon/src/agent-host/index/history.bench.ts",
+   "apps/daemon/src/agent-host/index/queries.bench.ts",
+   "apps/daemon/src/agent-host/server/testing.ts",
+   "apps/daemon/src/agent-host/support/frame-shape.ts",
+   "apps/daemon/src/devices/android/integration.it.ts",
+   "apps/daemon/src/devices/android/it-support.ts",
+   "apps/daemon/src/devices/hosts/box/android-integration.it.ts",
+   "apps/daemon/src/devices/hosts/box/simslim.it.ts",
+   "apps/daemon/src/devices/hosts/box/stream-integration.it.ts",
+   "apps/daemon/src/error-text.test.ts",
+   "apps/daemon/src/error-text.ts",
+   "apps/daemon/src/evals/tool-use/accounts.ts",
+   "apps/daemon/src/evals/tool-use/case.ts",
+   "apps/daemon/src/evals/tool-use/grade.test.ts",
+   "apps/daemon/src/evals/tool-use/grade.ts",
+   "apps/daemon/src/evals/tool-use/history.ts",
+   "apps/daemon/src/evals/tool-use/policy.ts",
+   "apps/daemon/src/evals/tool-use/run.ts",
+   "apps/daemon/src/evals/tool-use/runtime.test.ts",
+   "apps/daemon/src/evals/tool-use/shell-sim.ts",
+   "apps/daemon/src/evals/tool-use/stub.ts",
+   "apps/daemon/src/fs-testing.ts",
+   "apps/daemon/src/git.bench.ts",
+   "apps/daemon/src/jwt-testing.ts",
+   "apps/daemon/src/knowledge/routes-data.testing.ts",
+   "apps/daemon/src/knowledge/search/search.bench.ts",
+   "apps/daemon/src/local-time-zone.test.ts",
+   "apps/daemon/src/local-time-zone.ts",
+   "apps/daemon/src/mcp/testing/call-tool.ts",
+   "apps/daemon/src/path-probes.test.ts",
+   "apps/daemon/src/path-probes.ts",
+   "apps/daemon/src/server-testing.ts",
+   "apps/daemon/src/tmux.testing.ts",
+   "apps/daemon/src/usage-sources.bench.ts",
+   "apps/daemon/src/usage-tokens.bench.ts",
+   "apps/daemon/src/workflows/testing/rejects.ts",
+   "apps/daemon/src/workflows/testing/scratch.ts",
+   "apps/daemon/src/ws-data.ts",
+   "apps/daemon/src/ws-testing.ts",
+   "packages/api/src/agent-chat/message-liveness.test.ts",
+   "packages/api/src/agent-chat/message-liveness.ts",
+   "packages/api/src/workflows/outline.test.ts",
+   "packages/api/src/workflows/outline.ts",
+   "packages/api/src/workflows/templates.ts",
+   "packages/config/src/json.ts"
+  ],
+  "tests": []
  }
 ]

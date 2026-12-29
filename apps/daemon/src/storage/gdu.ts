@@ -1,12 +1,12 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { accessSync, constants, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { appBinDir } from "@orquester/config";
 
 import { resolveTool } from "../desktops/host-status.ts";
-import { sessionPath } from "../tmux.ts";
+import { executable } from "../desktops/voxl.ts";
 
 /**
  * The pinned gdu binary (deploy/install-gdu.sh) and one export run of it.
@@ -34,20 +34,11 @@ const STDERR_TAIL = 2_000;
 /** gdu's default `-i` list, which any explicit `-i` replaces. */
 export const KERNEL_TREES = ["/proc", "/dev", "/sys", "/run"];
 
-function executable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
 /** `<appdir>/bin/gdu`, then the sessions' PATH, then `/usr/local/bin/gdu` — as voxl is found. */
-export function resolveGduBinary(options: { baseDir: string; path?: string }): string | null {
+export function resolveGduBinary(options: { baseDir: string }): string | null {
   const inAppdir = join(appBinDir(options.baseDir), "gdu");
   if (executable(inAppdir)) return inAppdir;
-  const onPath = resolveTool("gdu", options.path ?? sessionPath());
+  const onPath = resolveTool("gdu");
   if (onPath && executable(onPath)) return onPath;
   return executable(DEPLOY_LINK) ? DEPLOY_LINK : null;
 }
@@ -79,10 +70,10 @@ export interface GduScanner {
 export class GduProbe {
   private cached: { key: string; version: Promise<string | null> } | null = null;
 
-  constructor(private readonly options: { baseDir: string; path?: () => string }) {}
+  constructor(private readonly options: { baseDir: string }) {}
 
   async locate(): Promise<GduScanner | null> {
-    const path = resolveGduBinary({ baseDir: this.options.baseDir, path: this.options.path?.() });
+    const path = resolveGduBinary(this.options);
     if (!path) return null;
     let mtime = 0;
     try {
@@ -118,8 +109,6 @@ export interface GduExportRun {
   /** Working directory for gdu (must exist). */
   cwd: string;
   signal?: AbortSignal;
-  /** Defaults to half the cores. */
-  cores?: number;
   /** Written while gdu runs (see {@link killLeftoverScan}), removed when it exits. */
   pidFile?: string;
 }
@@ -146,10 +135,9 @@ function setprivWithPdeathsig(): string | null {
   return setprivProbe.path;
 }
 
-/** The command line for a run (exported for the scan service's log line). */
-export function gduExportCommand(run: GduExportRun): { command: string; args: string[] } {
+function gduExportCommand(run: GduExportRun): { command: string; args: string[] } {
   const ignore = [...new Set([...KERNEL_TREES, ...run.ignore])];
-  const cores = run.cores ?? Math.max(1, Math.floor(availableParallelism() / 2));
+  const cores = Math.max(1, Math.floor(availableParallelism() / 2));
   const gduArgs = [
     "--config-file",
     "/dev/null",
@@ -282,9 +270,10 @@ export function runGduExport(run: GduExportRun): Promise<void> {
       }
     };
     let stderr = "";
-    child.stdout.resume();
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (text: string) => {
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.resume();
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (text: string) => {
       stderr = (stderr + text).slice(-STDERR_TAIL);
     });
     let killTimer: NodeJS.Timeout | null = null;

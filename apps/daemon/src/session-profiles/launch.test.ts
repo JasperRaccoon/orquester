@@ -80,7 +80,7 @@ describe("createProfileLaunchResolver", () => {
       lifecycle,
       accountHome: (agent, accountId) => (accountId === null ? `/system/${agent}` : null)
     });
-    const resolved = await resolve({ profileId: "p1", agent: "grok", accountId: "", projectPath: "", base: { launchEnv: {} } });
+    const resolved = await resolve({ profileId: "p1", agent: "grok", accountId: "", base: { launchEnv: {} } });
     assert.equal(resolved.fields.launchEnv.GROK_AUTH_PATH, "/system/grok/auth.json");
     assert.equal(resolved.fields.homePath, dir);
   });
@@ -93,7 +93,7 @@ describe("createProfileLaunchResolver", () => {
       sessionProfileErrors.unsupportedAgent("Codex")
     ]) {
       const resolve = createProfileLaunchResolver({ lifecycle: fakeLifecycle(() => error) });
-      await assert.rejects(resolve({ profileId: "p1", agent: "codex", accountId: "a", projectPath: "", base }), error);
+      await assert.rejects(resolve({ profileId: "p1", agent: "codex", accountId: "a", base }), error);
     }
     const missing = await mkdtemp(join(tmpdir(), "orq-launch-"));
     roots.push(missing);
@@ -101,7 +101,7 @@ describe("createProfileLaunchResolver", () => {
       lifecycle: fakeLifecycle(() => ({ profileId: "p1", agent: "codex", accountKey: "a", revision: "7", preparedDir: missing }))
     });
     await assert.rejects(
-      noManifest({ profileId: "p1", agent: "codex", accountId: "a", projectPath: "", base }),
+      noManifest({ profileId: "p1", agent: "codex", accountId: "a", base }),
       (error: unknown) => error instanceof SessionProfileError && error.code === "PROFILE_NOT_READY" && /manifest is missing/.test(error.message)
     );
     const dir = await preparedDir("grok");
@@ -109,12 +109,12 @@ describe("createProfileLaunchResolver", () => {
       lifecycle: fakeLifecycle(() => ({ profileId: "p1", agent: "grok", accountKey: "a", revision: "7", preparedDir: dir }))
     });
     await assert.rejects(
-      throwing({ profileId: "p1", agent: "grok", accountId: "a", projectPath: "", base }),
+      throwing({ profileId: "p1", agent: "grok", accountId: "a", base }),
       (error: unknown) => error instanceof SessionProfileError && error.code === "PROFILE_NOT_READY" && /account's home is not known/.test(error.message)
     );
     const unknownAgent = createProfileLaunchResolver({ lifecycle: fakeLifecycle(() => new Error("never asked")) });
     await assert.rejects(
-      unknownAgent({ profileId: "p1", agent: "pi", accountId: "", projectPath: "", base }),
+      unknownAgent({ profileId: "p1", agent: "pi", accountId: "", base }),
       (error: unknown) => error instanceof SessionProfileError && error.code === "PROFILE_UNSUPPORTED_AGENT"
     );
   });

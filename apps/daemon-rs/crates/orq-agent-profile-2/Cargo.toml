@@ -12,17 +12,18 @@ fastify.workspace = true
 indexmap.workspace = true
 orq-agent-profile-1.workspace = true
 orq-agent-profile-adapters-1.workspace = true
+orq-agent-profile-adapters-2.workspace = true
 orq-agent-profile-adapters-4.workspace = true
 orq-agent-profile-infra-1.workspace = true
 orq-agent-profile-infra-2.workspace = true
 orq-api-5.workspace = true
+orq-root-1.workspace = true
 orq-root-3.workspace = true
 orq-root-5.workspace = true
 # The impl of its `SessionProfileGlobalConfig` for `AgentProfileService`; it does not reach this crate.
 orq-session-profiles-2.workspace = true
 
 [dev-dependencies]
-orq-agent-profile-adapters-2.workspace = true
 orq-agent-profile-adapters-3.workspace = true
 
 [lints]

@@ -106,7 +106,7 @@ fn loop_events(h: &Harness, run_id: &str) -> Vec<(String, Value)> {
     events.filter(|(r#type, _)| r#type.starts_with("loop.")).collect()
 }
 
-// engine: loop edges (spec 2026-11-10 §7.2)
+// engine: loop edges
 
 /// under its limit a loop edge runs its reset set again as new passes; the latest pass is what reads
 #[rt::test]
@@ -592,16 +592,26 @@ async fn a_retry_never_seeds_a_block_that_ended_on_a_loop_handle() {
 /// a run that ends as a source finishes on its loop handle takes no loop
 #[rt::test]
 async fn a_run_that_ends_as_a_source_finishes_takes_no_loop() {
-    let agent = controlled_executor(Agent);
+    // Its answer is ready as the run is cancelled.
+    let rev = answers_async(|ctx| async move {
+        let ended = Deferred::new();
+        let aborted = ended.clone();
+        ctx.signal.on_abort(move |_| {
+            aborted.resolve(());
+        });
+        ended.promise().await;
+        Ok(ok_on(json!({ "text": "again" }), "outcome:changes"))
+    });
+    let agent = scripted(Agent, [("Rev", rev)]);
     let h = harness(vec![fix_review(2)], execs![agent]);
     let run_id = h.begin("w1", json!({})).await;
     flush().await;
-    agent.call(0).resolve(ok(json!({ "text": "fixed" })));
-    flush().await;
+    assert_eq!(agent.seen(), ["Fix", "Rev"]);
     h.cancel(&run_id).await;
     h.ended(&run_id).await;
     let cancelled = h.seen(&run_id).await;
     assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(cancelled["blocks"]["Rev"]["handle"], "outcome:changes");
     assert_eq!(cancelled.get("loopCounters"), None);
     assert_eq!(cancelled["blocks"]["Fix"].get("pass"), None);
 }
@@ -1059,7 +1069,7 @@ async fn mid_reset_a_reviewer_gates_stopped_pass_interrupts_its_reviewer() {
     second.cancel(&run_id).await;
 }
 
-// Gates inside loops (spec 2026-11-10 §6, §7.2, §7.3)
+// Gates inside loops
 
 /// Fix → G (a gate); G.reject ↺ Fix; G.approve → Done.
 fn fix_gate(decider: Option<Value>, session: WorkflowLoopSessionMode) -> Rc<Workflow> {

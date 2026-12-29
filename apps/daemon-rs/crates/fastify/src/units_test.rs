@@ -1,6 +1,6 @@
 //! The router and the parsers against what `tests/oracle/units.mjs` recorded of the npm packages.
 use crate::find_my_way::{Found, Router, RouterOptions};
-use crate::{Params, Query, TrustProxy, parse_content_type, proxy_addr, secure_json_parse, static_files};
+use crate::{Params, Query, TrustProxy, parse_content_type, proxy_addr, secure_json_parse};
 use serde_json::{Value, json};
 
 fn golden(part: &str) -> Vec<Value> {
@@ -27,14 +27,10 @@ fn entries(query: Value) -> Value {
 fn router() {
     let mut out = vec![];
     for case in golden("routers") {
-        let on = |name: &str| case["options"][name].as_bool();
         let defaults = RouterOptions::default();
         let mut router = Router::new(RouterOptions {
-            ignore_trailing_slash: on("ignoreTrailingSlash").unwrap_or(false),
-            ignore_duplicate_slashes: on("ignoreDuplicateSlashes").unwrap_or(false),
-            case_sensitive: on("caseSensitive").unwrap_or(true),
             // find-my-way's own default, not fastify's.
-            use_semicolon_delimiter: on("useSemicolonDelimiter").unwrap_or(true),
+            use_semicolon_delimiter: case["options"]["useSemicolonDelimiter"].as_bool().unwrap_or(true),
             max_param_length: case["options"]["maxParamLength"].as_u64().map_or(defaults.max_param_length, |n| n as usize),
         });
         let routes = case["routes"].as_array().unwrap();
@@ -112,12 +108,5 @@ fn addresses() {
             std::net::IpAddr::V6(ip) => ip.octets().to_vec(),
         }))
     };
-    check(all.iter().filter_map(|c| differs(&c[0], ours(c[0].as_str().unwrap()), &c[1])).collect());
-}
-
-#[test]
-fn accepted_encodings() {
-    let all = golden("accepts");
-    let ours = |text: &str| json!(static_files::negotiate(text, &["br", "gzip", "deflate"]));
     check(all.iter().filter_map(|c| differs(&c[0], ours(c[0].as_str().unwrap()), &c[1])).collect());
 }

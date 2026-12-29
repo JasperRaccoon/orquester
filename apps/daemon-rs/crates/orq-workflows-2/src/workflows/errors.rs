@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/errors.ts
 //!
-//! The one error type every workflow route answers with (spec §8.1). A [`WorkflowError`] carries its HTTP status, a stable machine
+//! The one error type every workflow route answers with. A [`WorkflowError`] carries its HTTP status, a stable machine
 //! code and a message for people; `INVALID_WORKFLOW` also carries the validation problems. Anything else a route fails with is a 500
 //! with a generic message, never the error's text, which could quote a value the daemon holds (a secret, a path outside the sandbox).
 use orq_api_5::api_pkg::{WorkflowErrorBody, WorkflowErrorCode, WorkflowErrorDetail, WorkflowProblem};
@@ -63,29 +63,19 @@ impl ErrorClass for WorkflowError {
     }
 }
 
-/// A user-supplied string quoted in an error message, bounded to 120 UTF-16 units.
-pub fn excerpt(value: &str) -> String {
-    excerpt_max(value, 120)
-}
-
-/// `excerpt(value, max)`.
-pub fn excerpt_max(value: &str, max: usize) -> String {
-    if str16::len(value) > max { format!("{}…", str16::slice(value, 0, max as i64)) } else { value.to_owned() }
-}
-
 /// 404 `WORKFLOW_NOT_FOUND`.
 pub fn workflow_not_found(id: &str) -> WorkflowError {
-    WorkflowError::new(404, WorkflowErrorCode::WorkflowNotFound, format!("No workflow with id {}.", excerpt(id)))
+    WorkflowError::new(404, WorkflowErrorCode::WorkflowNotFound, format!("No workflow with id {}.", str16::excerpt(id, 120)))
 }
 
 /// 404 `RUN_NOT_FOUND`.
 pub fn run_not_found(run_id: &str) -> WorkflowError {
-    WorkflowError::new(404, WorkflowErrorCode::RunNotFound, format!("No workflow run with id {}.", excerpt(run_id)))
+    WorkflowError::new(404, WorkflowErrorCode::RunNotFound, format!("No workflow run with id {}.", str16::excerpt(run_id, 120)))
 }
 
 /// 404 `NODE_NOT_FOUND`.
 pub fn node_not_found(node_id: &str) -> WorkflowError {
-    WorkflowError::new(404, WorkflowErrorCode::NodeNotFound, format!("No block with id {}.", excerpt(node_id)))
+    WorkflowError::new(404, WorkflowErrorCode::NodeNotFound, format!("No block with id {}.", str16::excerpt(node_id, 120)))
 }
 
 /// 400 `INVALID_REQUEST`.

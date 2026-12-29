@@ -1,5 +1,5 @@
 /**
- * Thread lineage — the host's fork (spec 2026-10-14 §6): the cut a message
+ * Thread lineage — the host's fork: the cut a message
  * names, the native path (a create-time resume of the provider's fork), the
  * transcript handoff (Grok, and any native refusal), and that the parent is
  * never touched.
@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 
 import {
   HANDOFF_GIT_STATUS_BYTES,
@@ -22,7 +22,6 @@ import {
   sessionToolMarkedData,
   type DomainEvent,
   type RuntimeEvent,
-  type ThreadActivityItem,
   type ThreadItem,
   type Turn
 } from "@orquester/api/agent-chat";
@@ -33,6 +32,7 @@ import { isAgentChatCommandError } from "./errors.ts";
 import {
   buildContinuationTranscript,
   buildForkTranscript,
+  continuationDetail,
   parseForkContinuation,
   createFileForkHandoffStore,
   FORK_TRANSCRIPT_MAX_BYTES,
@@ -42,7 +42,7 @@ import {
   withForkHandoff,
   type ForkHandoffStore
 } from "./fork.ts";
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { activities, createScriptedAdapter, createTestHost, logOf, pushActivity, sessionSet, type TestHost } from "./testing/index.ts";
 import type { ScriptedAdapter } from "./testing/scripted-adapter.ts";
 
 let seq = 0;
@@ -349,32 +349,16 @@ async function snapshotOf(host: TestHost, threadId: string) {
   return (read as Extract<typeof read, { kind: "snapshot" }>).thread;
 }
 
-function logOf(host: TestHost, threadId: string): DomainEvent[] {
-  return host.store.logs.get(threadId) ?? [];
-}
+/** A completed item of a history replay ({@link replayOf}). */
+const replayedItem = (itemId: string, payload: object) => ({ eventId: `h-${itemId}`, itemId, type: "item.completed", payload });
 
-function activitiesOf(host: TestHost, threadId: string): ThreadActivityItem[] {
-  return logOf(host, threadId)
-    .filter(
-      (event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-        event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
-
-/** A history replay of one turn, as `projectHistory` produces (§4.1). */
-function replayOf(threadId: string): RuntimeEvent[] {
+/** A history replay into `child` of one turn holding `items`, as `projectHistory` produces. */
+function replayOf(items: object[]): RuntimeEvent[] {
   const raw = { source: HISTORICAL_RAW_SOURCE, payload: null };
-  const base = { threadId, createdAt: "1970-01-01T00:00:00.000Z", turnId: "turn-1", raw };
+  const base = { threadId: "child", createdAt: "1970-01-01T00:00:00.000Z", turnId: "turn-1", raw };
   return [
     { ...base, eventId: "h-start", type: "turn.started", payload: {} },
-    {
-      ...base,
-      eventId: "h-user",
-      itemId: "h-user",
-      type: "item.completed",
-      payload: { itemType: "user_message", status: "completed", title: "first", detail: "first" }
-    },
+    ...items.map((item) => ({ ...base, ...item })),
     {
       ...base,
       eventId: "h-end",
@@ -384,18 +368,39 @@ function replayOf(threadId: string): RuntimeEvent[] {
   ] as unknown as RuntimeEvent[];
 }
 
+const theFirstPrompt = [
+  replayedItem("h-user", { itemType: "user_message", status: "completed", title: "first", detail: "first" })
+];
+
+/** Claude's cursor of a fork: it names the child. */
+const forkedSession = (input: ForkConversationInput) => ({ threadId: input.threadId, resume: "forked-session" });
+
+/** An adapter whose own fork works and is recorded; with `history`, the child's resume replays those items. */
+function forkingAdapter(
+  id: "claude" | "codex" | "opencode",
+  options: { cursor?: (input: ForkConversationInput) => object; history?: object[] } = {}
+): { adapter: ScriptedAdapter; forks: ForkConversationInput[] } {
+  const { cursor = forkedSession, history } = options;
+  const forks: ForkConversationInput[] = [];
+  const adapter = createScriptedAdapter({
+    id,
+    forkConversation: async (input) => {
+      forks.push(input);
+      return { resumeCursor: cursor(input) };
+    },
+    ...(history !== undefined
+      ? {
+          history: { threadId: "child", turns: [{ id: "turn-1", items: [] }] },
+          projectHistory: () => replayOf(history)
+        }
+      : {})
+  });
+  return { adapter, forks };
+}
+
 describe("forkThread", () => {
   it("native: forks through the message's turn and resumes the provider's fork in the child", async () => {
-    const forks: ForkConversationInput[] = [];
-    const claude = createScriptedAdapter({
-      id: "claude",
-      forkConversation: async (input) => {
-        forks.push(input);
-        return { resumeCursor: { threadId: input.threadId, resume: "forked-session" } };
-      },
-      history: { threadId: "child", turns: [{ id: "turn-1", items: [] }] },
-      projectHistory: () => replayOf("child")
-    });
+    const { adapter: claude, forks } = forkingAdapter("claude", { history: theFirstPrompt });
     const host = createTestHost({ adapters: { claude } });
     const parentId = await host.createThread({ threadId: "parent" });
     const first = await runTurn(host, claude, parentId, "first", "one");
@@ -442,16 +447,7 @@ describe("forkThread", () => {
   });
 
   it("native: the CHILD's keyed server travels with the fork and reaches the child's session start", async () => {
-    const forks: ForkConversationInput[] = [];
-    const opencode = createScriptedAdapter({
-      id: "opencode",
-      forkConversation: async (input) => {
-        forks.push(input);
-        return { resumeCursor: { schemaVersion: 1, sessionId: "ses_fork" } };
-      },
-      history: { threadId: "child", turns: [{ id: "turn-1", items: [] }] },
-      projectHistory: () => replayOf("child")
-    });
+    const { adapter: opencode, forks } = forkingAdapter("opencode", { cursor: () => ({ schemaVersion: 1, sessionId: "ses_fork" }), history: theFirstPrompt });
     const host = createTestHost({ adapters: { opencode } });
     const parentId = await host.createThread({ threadId: "parent", refId: "opencode", home: "system" });
     const first = await runTurn(host, opencode, parentId, "first", "one");
@@ -476,16 +472,7 @@ describe("forkThread", () => {
   it("the child inherits the parent's Agent Profile unless the request names one (null = Global)", async () => {
     const parentProfile = { profileId: "p1", revision: "3", preparedDir: "/prepared/p1/claude/shared" };
     const otherProfile = { profileId: "p2", revision: "1", preparedDir: "/prepared/p2/claude/shared" };
-    const forks: ForkConversationInput[] = [];
-    const claude = createScriptedAdapter({
-      id: "claude",
-      forkConversation: async (input) => {
-        forks.push(input);
-        return { resumeCursor: { threadId: input.threadId, resume: "forked-session" } };
-      },
-      history: { threadId: "child", turns: [{ id: "turn-1", items: [] }] },
-      projectHistory: () => replayOf("child")
-    });
+    const { adapter: claude, forks } = forkingAdapter("claude", { history: theFirstPrompt });
     const host = createTestHost({ adapters: { claude } });
     const parentId = await host.createThread({ threadId: "parent", refId: "claude", profile: parentProfile });
     const first = await runTurn(host, claude, parentId, "first", "one");
@@ -543,7 +530,7 @@ describe("forkThread", () => {
     });
     await host.settle();
     assert.equal(child.head.profileId, undefined, "Global");
-    const row = activitiesOf(host, "child").find((activity) => activity.activityKind === "runtime.warning");
+    const row = activities(host, "child").find((activity) => activity.activityKind === "runtime.warning");
     assert.equal(row?.summary, notice);
     assert.deepEqual(
       { profileId: (row?.payload as Record<string, unknown>).profileId, previousProfileId: (row?.payload as Record<string, unknown>).previousProfileId },
@@ -556,7 +543,7 @@ describe("forkThread", () => {
       profileFallback: { previousProfileId: "p1", notice }
     });
     await host.settle();
-    assert.equal(activitiesOf(host, "child-2").some((activity) => activity.activityKind === "runtime.warning"), false);
+    assert.equal(activities(host, "child-2").some((activity) => activity.activityKind === "runtime.warning"), false);
     await host.stop();
   });
 
@@ -573,12 +560,7 @@ describe("forkThread", () => {
       },
       maskValue: (_threadId: string, value: unknown) => value
     };
-    const claude = createScriptedAdapter({
-      id: "claude",
-      forkConversation: async (input) => ({ resumeCursor: { threadId: input.threadId, resume: "forked-session" } }),
-      history: { threadId: "child", turns: [{ id: "turn-1", items: [] }] },
-      projectHistory: () => replayOf("child")
-    });
+    const { adapter: claude } = forkingAdapter("claude", { history: theFirstPrompt });
     const grok = createScriptedAdapter({ id: "grok" });
     host = createTestHost({ adapters: { claude, grok }, secrets }) as TestHost;
     const parentId = await host.createThread({ threadId: "parent" });
@@ -613,7 +595,7 @@ describe("forkThread", () => {
     );
     await host.settle();
     assert.equal(result.strategy, "transcript");
-    const note = activitiesOf(host, "child").find((row) => row.activityKind === "thread.forked");
+    const note = activities(host, "child").find((row) => row.activityKind === "thread.forked");
     assert.ok(note, "the child says it was forked, and how");
     assert.match(JSON.stringify(note?.payload), /no fork of its own/);
 
@@ -649,11 +631,7 @@ describe("forkThread", () => {
     await host.settle();
 
     const settle = async (status: "error" | "ready") => {
-      await host.orchestrator.ingestionSink("child", [
-        domainEvent("child", host, "thread.session-set", {
-          session: { status, activeTurnId: null, ...(status === "error" ? { lastError: "provider error" } : {}) }
-        })
-      ]);
+      await sessionSet(host, { status, activeTurnId: null, ...(status === "error" ? { lastError: "provider error" } : {}) }, "child");
       await host.settle();
     };
     await host.orchestrator.command("child", "turn", { commandId: cmd(), input: "continue" });
@@ -688,21 +666,11 @@ describe("forkThread", () => {
         // The reviewer's window: the delivery mark is written before the turn is adopted,
         // and an ingestion batch lands right there (a cold child's first message).
         if (record.deliveredTurnId !== undefined && (marks += 1) === 1) {
-          await host!.orchestrator.ingestionSink(threadId, [
-            domainEvent(threadId, host!, "thread.activity-appended", {
-              activity: {
-                id: "between",
-                kind: "activity",
-                tone: "info",
-                activityKind: "runtime.warning",
-                summary: "a frame between the send and the adoption",
-                payload: null,
-                turnId: null,
-                createdAt: host!.clock.nowIso(),
-                updatedAt: host!.clock.nowIso()
-              }
-            })
-          ]);
+          await pushActivity(host!, threadId, {
+            id: "between",
+            activityKind: "runtime.warning",
+            summary: "a frame between the send and the adoption"
+          });
         }
       }
     };
@@ -733,9 +701,7 @@ describe("forkThread", () => {
     const carrier = claude.turnIds.at(-1)!;
     assert.equal((await onDisk()).deliveredTurnId, carrier);
     assert.deepEqual((await onDisk()).fromNewerBuild, { kept: true }, "an unknown field survives the delivery mark");
-    await host.orchestrator.ingestionSink("child", [
-      domainEvent("child", host, "thread.session-set", { session: { status: "error", activeTurnId: null, lastError: "boom" } })
-    ]);
+    await sessionSet(host, { status: "error", activeTurnId: null, lastError: "boom" }, "child");
     await host.settle();
 
     // The retry carries it again, and completes.
@@ -775,7 +741,7 @@ describe("forkThread", () => {
     );
     await host.settle();
     assert.equal(result.strategy, "transcript");
-    const note = activitiesOf(host, "child").find((row) => row.activityKind === "thread.forked");
+    const note = activities(host, "child").find((row) => row.activityKind === "thread.forked");
     assert.match(JSON.stringify(note?.payload), /compacted after that turn/);
     assert.equal(
       claude.calls.some((call) => call.kind === "startSession" && call.threadId === "child"),
@@ -836,7 +802,7 @@ describe("forkThread", () => {
     const lost = await host.orchestrator.forkThread(wordless, forkRequest("child-2", "grok", {}));
     await host.settle();
     assert.equal(lost.strategy, "unavailable");
-    const row = activitiesOf(host, "child-2").find((activity) => activity.activityKind === "thread.forked");
+    const row = activities(host, "child-2").find((activity) => activity.activityKind === "thread.forked");
     assert.match(JSON.stringify(row?.payload), /could not be carried over/);
     assert.doesNotMatch(JSON.stringify(row?.payload), /before the first message/);
     await host.stop();
@@ -910,6 +876,34 @@ describe("forkThread", () => {
       logOf(host, "child").some((event) => event.type === "thread.message-sent" && JSON.stringify(event.payload).includes("child's own words")),
       false
     );
+    await host.stop();
+  });
+
+  it("a delete that arrives while the provider is still forking waits for the child and takes it down", async () => {
+    let entered!: () => void;
+    const forking = new Promise<void>((resolve) => { entered = resolve; });
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const claude = createScriptedAdapter({
+      id: "claude",
+      forkConversation: async (input) => {
+        entered();
+        await held;
+        return { resumeCursor: { threadId: input.threadId, resume: "forked-session" } };
+      }
+    });
+    const host = createTestHost({ adapters: { claude } });
+    const parentId = await host.createThread({ threadId: "parent" });
+    const first = await runTurn(host, claude, parentId, "first", "one");
+    const forked = host.orchestrator.forkThread(parentId, forkRequest("child", "claude", { messageId: first.replyId }));
+    await forking;
+    const deleted = host.orchestrator.deleteThread("child");
+    // The delete runs as far as it gets while the provider still holds its answer.
+    await new Promise((resolve) => setImmediate(resolve));
+    answer();
+    await Promise.all([forked, deleted]);
+    await host.settle();
+    assert.deepEqual(logOf(host, "child"), [], "no thread is left behind without a tab");
     await host.stop();
   });
 
@@ -1020,6 +1014,39 @@ describe("the continuation handoff", () => {
     assert.match(built.transcript, /\[… 1 message omitted \(turn 1\) …\]/);
   });
 
+  it("says which exchanges the window lost, and calls neither the rest the whole conversation nor its oldest prompt the original request", () => {
+    const continued = (retainedTurns: Turn[], from = items, budgetBytes?: number) => {
+      const { transcript, summary } = buildContinuationTranscript({
+        items: from,
+        retained: retainedTurns as never,
+        parentThreadId: "parent-1",
+        parentTitle: "Login bug",
+        sourceLabel: "Claude",
+        targetLabel: "Codex",
+        ...(budgetBytes !== undefined ? { budgetBytes } : {})
+      })!;
+      return { transcript, summary, detail: continuationDetail("transcript", summary, "Codex") };
+    };
+    const evicted = [turn("t-1", "completed", "u-1"), turn("t0", "completed", "u0"), ...(retained as Turn[])];
+
+    const all = continued(evicted);
+    assert.deepEqual([all.summary.carried, all.summary.total, all.summary.lostTurns], [4, 4, 2]);
+    // Paged back from the newest exchange that is missing.
+    assert.match(all.transcript, /"beforeTurn":3,/);
+    // Less than fits: the oldest prompt still held is an anchor, not the original request.
+    const long = items.map((item) => (item.id === "a1" ? { ...item, text: "first answer ".repeat(40) } : item)) as ThreadItem[];
+    const some = continued(evicted, long, 3 * (48 + 15) + 64);
+    assert.deepEqual([some.summary.carried, some.summary.total], [3, 4]);
+    for (const text of [all.transcript, all.detail, some.transcript, some.detail]) {
+      assert.match(text, /2 earlier exchanges are no longer available in full/);
+      assert.doesNotMatch(text, /whole conversation|original request/);
+    }
+
+    // A turn whose prompt is gone but whose reply is still held.
+    const half = continued([turn("t1", "completed", "gone"), turn("t2", "completed", "u2")]);
+    assert.match(half.detail, /1 earlier exchange is no longer available in full/);
+  });
+
   it("is null when the kept turns hold no message", () => {
     assert.equal(
       buildContinuationTranscript({ items: [], retained, parentThreadId: "p", parentTitle: "t", sourceLabel: "Claude", targetLabel: "Codex" }),
@@ -1034,20 +1061,18 @@ describe("the continuation handoff", () => {
     assert.deepEqual(parseForkContinuation({ gitStatus: 3 }), {});
     assert.deepEqual(parseForkContinuation({ gitStatus: "?? a" }), { gitStatus: "?? a" });
   });
+
+  it("a cut text never ends in half an emoji", () => {
+    const text = "x".repeat(64 * 1024 - 1);
+    assert.deepEqual(parseForkContinuation({ gitStatus: `${text}😀` }), { gitStatus: text });
+  });
 });
 
 describe("forkThread: continue in another agent", () => {
   const codexSelection = { model: "gpt-5-codex", options: [{ id: "effort", value: "high" }] };
 
   it("hands a claude conversation to codex as a budgeted transcript, never natively", async () => {
-    const forks: ForkConversationInput[] = [];
-    const claude = createScriptedAdapter({
-      id: "claude",
-      forkConversation: async (input) => {
-        forks.push(input);
-        return { resumeCursor: { threadId: input.threadId, resume: "forked" } };
-      }
-    });
+    const { adapter: claude, forks } = forkingAdapter("claude");
     const codex = createScriptedAdapter({ id: "codex" });
     const host = createTestHost({ adapters: { claude, codex } });
     const parentProfile = { profileId: "p1", revision: "3", preparedDir: "/prepared/p1/claude/shared" };
@@ -1078,7 +1103,7 @@ describe("forkThread: continue in another agent", () => {
     assert.deepEqual(result.lineage.forkedFrom, { messageId: second.replyId, turnId: second.turnId });
     assert.deepEqual([result.handoff?.carried, result.handoff?.total], [4, 4]);
 
-    const row = activitiesOf(host, "child").find((activity) => activity.activityKind === "thread.forked");
+    const row = activities(host, "child").find((activity) => activity.activityKind === "thread.forked");
     assert.match(row?.summary ?? "", /^Continued from "Test thread" \(Claude · test-model\)$/);
     assert.match((row?.payload as { detail?: string } | undefined)?.detail ?? "", /handed to Codex with your first message/);
     const continuation = (row?.payload as { continuation?: Record<string, unknown> }).continuation;
@@ -1166,14 +1191,7 @@ describe("forkThread: continue in another agent", () => {
   });
 
   it("the same agent under another account is a continuation too: no native fork into the wrong home", async () => {
-    const forks: ForkConversationInput[] = [];
-    const claude = createScriptedAdapter({
-      id: "claude",
-      forkConversation: async (input) => {
-        forks.push(input);
-        return { resumeCursor: { threadId: input.threadId, resume: "forked" } };
-      }
-    });
+    const { adapter: claude, forks } = forkingAdapter("claude");
     const host = createTestHost({ adapters: { claude } });
     const parentId = await host.createThread({ threadId: "parent", refId: "claude" });
     const said = await runTurn(host, claude, parentId, "hello", "hi");
@@ -1204,14 +1222,14 @@ describe("forkThread: continue in another agent", () => {
     await host.settle();
     assert.equal(result.strategy, "empty");
     assert.equal(result.handoff, undefined);
-    const row = activitiesOf(host, "child").find((activity) => activity.activityKind === "thread.forked");
+    const row = activities(host, "child").find((activity) => activity.activityKind === "thread.forked");
     assert.match((row?.payload as { detail?: string } | undefined)?.detail ?? "", /Codex starts fresh/);
     await host.stop();
   });
 });
 
 // ---------------------------------------------------------------------------
-// A fork's child and the parent's published pages (spec 2026-10-14 §2.2, §3, §6)
+// A fork's child and the parent's published pages
 // ---------------------------------------------------------------------------
 
 /** An `html_render` row as each native-forking provider records it, marked as ingestion marks it. */
@@ -1246,48 +1264,47 @@ async function pushPageRow(
   data: unknown,
   itemType = "mcp_tool_call"
 ): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    domainEvent(threadId, host as unknown as TestHost, "thread.activity-appended", {
-      activity: {
-        id,
-        kind: "activity",
-        tone: "tool",
-        activityKind: "tool.completed",
-        summary: "orquester: html_render",
-        payload: { itemType, toolUseId: id, status: "completed", data },
-        turnId,
-        createdAt: host.clock.nowIso(),
-        updatedAt: host.clock.nowIso()
-      }
-    })
-  ]);
+  await pushActivity(host as unknown as TestHost, threadId, {
+    id,
+    tone: "tool",
+    activityKind: "tool.completed",
+    summary: "orquester: html_render",
+    payload: { itemType, toolUseId: id, status: "completed", data },
+    turnId
+  });
   await host.settle();
+}
+
+/** A host over a real store in a throwaway directory, with a parent thread on `adapter`. */
+async function onDisk(t: TestContext, adapter: ScriptedAdapter) {
+  const root = await mkdtemp(join(tmpdir(), "orq-fork-pages-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createThreadStore({ rootDir: join(root, "threads") });
+  t.after(() => store.close());
+  const host = createTestHost({ adapters: { [adapter.id]: adapter }, store });
+  t.after(() => host.stop());
+  const parentId = await host.createThread({ threadId: "parent", refId: adapter.id });
+  /** A file published into the parent; answers its attachment id. */
+  const putFile = async (name: string, mimeType: string, contents: string): Promise<string> => {
+    const sourcePath = join(root, name);
+    await writeFile(sourcePath, contents);
+    return (await store.putAttachment({ threadId: parentId, name, mimeType, sourcePath })).id;
+  };
+  return { store, host, asFake: host as unknown as TestHost, parentId, putFile };
 }
 
 describe("a fork's child and its parent's pages", () => {
   for (const provider of ["claude", "codex", "opencode"] as const) {
     it(`${provider} (native): the retained turns' pages load in the child, survive the parent and the child's sweep`, async (t) => {
-      const root = await mkdtemp(join(tmpdir(), "orq-fork-pages-"));
-      t.after(() => rm(root, { recursive: true, force: true }));
-      const store = createThreadStore({ rootDir: join(root, "threads") });
-      t.after(() => store.close());
-      const adapter = createScriptedAdapter({
-        id: provider,
-        forkConversation: async (input) => ({ resumeCursor: { threadId: input.threadId, resume: "forked" } })
-      });
-      const host = createTestHost({ adapters: { [provider]: adapter }, store });
-      t.after(() => host.stop());
-      const parentId = await host.createThread({ threadId: "parent", refId: provider });
-      const asFake = host as unknown as TestHost;
+      const { adapter } = forkingAdapter(provider);
+      const { store, host, asFake, parentId, putFile } = await onDisk(t, adapter);
       const first = await runTurn(asFake, adapter, parentId, "chart it", "here");
       const second = await runTurn(asFake, adapter, parentId, "another", "there");
 
       const publish = async (title: string) => {
-        const source = join(root, `${title}.html`);
-        await writeFile(source, `<p>${title}</p>`);
-        const ref = await store.putAttachment({ threadId: parentId, name: `${title}.html`, mimeType: "text/html", sourcePath: source });
-        assert.ok(isHtmlRenderAttachmentId(ref.id), ref.id);
-        return { attachmentId: ref.id, title, height: 300 };
+        const attachmentId = await putFile(`${title}.html`, "text/html", `<p>${title}</p>`);
+        assert.ok(isHtmlRenderAttachmentId(attachmentId), attachmentId);
+        return { attachmentId, title, height: 300 };
       };
       const kept = await publish("Kept");
       const dropped = await publish("Dropped");
@@ -1325,26 +1342,11 @@ describe("a fork's child and its parent's pages", () => {
   }
 
   it("claude (native): a retained turn's image row loads its image in the child; another turn's and a pasted image stay behind", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "orq-fork-images-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const store = createThreadStore({ rootDir: join(root, "threads") });
-    t.after(() => store.close());
-    const adapter = createScriptedAdapter({
-      id: "claude",
-      forkConversation: async (input) => ({ resumeCursor: { threadId: input.threadId, resume: "forked" } })
-    });
-    const host = createTestHost({ adapters: { claude: adapter }, store });
-    t.after(() => host.stop());
-    const parentId = await host.createThread({ threadId: "parent", refId: "claude" });
-    const asFake = host as unknown as TestHost;
+    const { adapter } = forkingAdapter("claude");
+    const { store, host, asFake, parentId, putFile } = await onDisk(t, adapter);
     const first = await runTurn(asFake, adapter, parentId, "show it", "here");
     const second = await runTurn(asFake, adapter, parentId, "another", "there");
 
-    const putImage = async (name: string) => {
-      const source = join(root, name);
-      await writeFile(source, name);
-      return (await store.putAttachment({ threadId: parentId, name, mimeType: "image/png", sourcePath: source })).id;
-    };
     const imageRow = (attachmentId: string) =>
       sessionToolMarkedData(
         {
@@ -1354,9 +1356,9 @@ describe("a fork's child and its parent's pages", () => {
         },
         new Set(["show_image"])
       );
-    const kept = await putImage("kept.png");
-    const dropped = await putImage("dropped.png");
-    const pasted = await putImage("pasted.png");
+    const kept = await putFile("kept.png", "image/png", "kept.png");
+    const dropped = await putFile("dropped.png", "image/png", "dropped.png");
+    const pasted = await putFile("pasted.png", "image/png", "pasted.png");
     await pushPageRow(host, parentId, first.turnId, "row-kept", imageRow(kept));
     await pushPageRow(host, parentId, second.turnId, "row-dropped", imageRow(dropped));
 
@@ -1373,27 +1375,12 @@ describe("a fork's child and its parent's pages", () => {
   });
 
   it("claude (native): an image row the parent's window dropped still loads in the child; a pasted image still stays behind", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "orq-fork-images-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const store = createThreadStore({ rootDir: join(root, "threads") });
-    t.after(() => store.close());
-    const adapter = createScriptedAdapter({
-      id: "claude",
-      forkConversation: async (input) => ({ resumeCursor: { threadId: input.threadId, resume: "forked" } })
-    });
-    const host = createTestHost({ adapters: { claude: adapter }, store });
-    t.after(() => host.stop());
-    const parentId = await host.createThread({ threadId: "parent", refId: "claude" });
-    const asFake = host as unknown as TestHost;
+    const { adapter } = forkingAdapter("claude");
+    const { store, host, asFake, parentId, putFile } = await onDisk(t, adapter);
     const first = await runTurn(asFake, adapter, parentId, "show it", "here");
 
-    const putImage = async (name: string) => {
-      const source = join(root, name);
-      await writeFile(source, name);
-      return (await store.putAttachment({ threadId: parentId, name, mimeType: "image/png", sourcePath: source })).id;
-    };
-    const old = await putImage("old.png");
-    const pasted = await putImage("pasted.png");
+    const old = await putFile("old.png", "image/png", "old.png");
+    const pasted = await putFile("pasted.png", "image/png", "pasted.png");
     await pushPageRow(
       host,
       parentId,
@@ -1431,40 +1418,20 @@ describe("a fork's child and its parent's pages", () => {
   });
 
   it("codex (native): a replayed image_generation item gets its parent row's image, which loads in the child", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "orq-fork-codex-images-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const store = createThreadStore({ rootDir: join(root, "threads") });
-    t.after(() => store.close());
     // The provider's history names the item, never the stored image (the adapter's projection says it was not imported).
-    const replayed = (threadId: string): RuntimeEvent[] => {
-      const raw = { source: HISTORICAL_RAW_SOURCE, payload: null };
-      const base = { threadId, createdAt: "1970-01-01T00:00:00.000Z", turnId: "turn-1", raw };
-      return [
-        { ...base, eventId: "h-start", type: "turn.started", payload: {} },
-        {
-          ...base,
-          eventId: "h-image",
-          itemId: "ig-1",
-          type: "item.completed",
-          payload: { itemType: "image_generation", status: "completed", detail: "The image was not imported with the chat's Codex history" }
-        },
-        { ...base, eventId: "h-end", type: "turn.completed", payload: { state: "completed", tokenUsage: { usageStatus: "unavailable" } } }
-      ] as unknown as RuntimeEvent[];
-    };
-    const codex = createScriptedAdapter({
-      id: "codex",
-      forkConversation: async (input) => ({ resumeCursor: { threadId: input.threadId, resume: "forked" } }),
-      history: { threadId: "child", turns: [{ id: "turn-1", items: [] }] },
-      projectHistory: () => replayed("child")
+    const { adapter: codex } = forkingAdapter("codex", {
+      history: [
+        replayedItem("ig-1", {
+          itemType: "image_generation",
+          status: "completed",
+          detail: "The image was not imported with the chat's Codex history"
+        })
+      ]
     });
-    const host = createTestHost({ adapters: { codex }, store });
-    t.after(() => host.stop());
-    const parentId = await host.createThread({ threadId: "parent", refId: "codex" });
-    const first = await runTurn(host as unknown as TestHost, codex, parentId, "draw a dog", "here");
-    const source = join(root, "dog.png");
-    await writeFile(source, "dog");
-    const stored = await store.putAttachment({ threadId: parentId, name: "dog.png", mimeType: "image/png", sourcePath: source });
-    const imageRef = { images: [{ attachmentId: stored.id, mimeType: "image/png", caption: "a dog" }] };
+    const { store, host, asFake, parentId, putFile } = await onDisk(t, codex);
+    const first = await runTurn(asFake, codex, parentId, "draw a dog", "here");
+    const stored = await putFile("dog.png", "image/png", "dog");
+    const imageRef = { images: [{ attachmentId: stored, mimeType: "image/png", caption: "a dog" }] };
     await pushPageRow(host, parentId, first.turnId, "ig-1", { imageRef }, "image_generation");
 
     const result = await host.orchestrator.forkThread(parentId, forkRequest("child", "codex", { messageId: first.replyId }));
@@ -1474,46 +1441,22 @@ describe("a fork's child and its parent's pages", () => {
     const replay = host.ingestion.ingested.find((event) => event.threadId === "child" && event.type === "item.completed" && event.itemId === "ig-1");
     assert.deepEqual(imageToolReferenceOfActivityPayload(replay?.payload), imageRef);
     assert.equal((replay?.payload as { detail?: unknown } | undefined)?.detail, undefined, "no 'not imported' note on a row showing its image");
-    assert.equal(await readFile(await store.resolveAttachment("child", stored.id), "utf8"), "dog");
+    assert.equal(await readFile(await store.resolveAttachment("child", stored), "utf8"), "dog");
   });
 
   it("codex (native): a replayed MCP App call gets its parent row's app, naming the child's own snapshot, which its sweep keeps", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "orq-fork-apps-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const store = createThreadStore({ rootDir: join(root, "threads") });
-    t.after(() => store.close());
     // The provider's history names the call, never its app (Codex `thread/read`'s `mcpToolCall`).
     const call = { server: "apps", tool: "show_widget", arguments: {}, result: { content: [{ type: "text", text: "ok" }] } };
-    const replayed = (threadId: string): RuntimeEvent[] => {
-      const raw = { source: HISTORICAL_RAW_SOURCE, payload: null };
-      const base = { threadId, createdAt: "1970-01-01T00:00:00.000Z", turnId: "turn-1", raw };
-      return [
-        { ...base, eventId: "h-start", type: "turn.started", payload: {} },
-        {
-          ...base,
-          eventId: "h-app",
-          itemId: "call-app",
-          type: "item.completed",
-          payload: { itemType: "mcp_tool_call", status: "completed", title: "apps: show_widget", data: call }
-        },
-        { ...base, eventId: "h-other", itemId: "call-other", type: "item.completed", payload: { itemType: "mcp_tool_call", status: "completed", data: call } },
-        { ...base, eventId: "h-end", type: "turn.completed", payload: { state: "completed", tokenUsage: { usageStatus: "unavailable" } } }
-      ] as unknown as RuntimeEvent[];
-    };
-    const codex = createScriptedAdapter({
-      id: "codex",
-      forkConversation: async (input) => ({ resumeCursor: { threadId: input.threadId, resume: "forked" } }),
-      history: { threadId: "child", turns: [{ id: "turn-1", items: [] }] },
-      projectHistory: () => replayed("child")
+    const { adapter: codex } = forkingAdapter("codex", {
+      history: [
+        replayedItem("call-app", { itemType: "mcp_tool_call", status: "completed", title: "apps: show_widget", data: call }),
+        replayedItem("call-other", { itemType: "mcp_tool_call", status: "completed", data: call })
+      ]
     });
-    const host = createTestHost({ adapters: { codex }, store });
-    t.after(() => host.stop());
-    const parentId = await host.createThread({ threadId: "parent", refId: "codex" });
-    const first = await runTurn(host as unknown as TestHost, codex, parentId, "show it", "here");
-    const source = join(root, "widget.html");
-    await writeFile(source, "<h1>widget</h1>");
-    const snapshot = await store.putAttachment({ threadId: parentId, name: "show_widget.html", mimeType: "text/html", sourcePath: source });
-    const app = { attachmentId: snapshot.id, server: "apps", tool: "show_widget", resourceUri: "ui://apps/widget.html" };
+    const { store, host, asFake, parentId, putFile } = await onDisk(t, codex);
+    const first = await runTurn(asFake, codex, parentId, "show it", "here");
+    const snapshot = await putFile("show_widget.html", "text/html", "<h1>widget</h1>");
+    const app = { attachmentId: snapshot, server: "apps", tool: "show_widget", resourceUri: "ui://apps/widget.html" };
     await pushPageRow(host, parentId, first.turnId, "call-app", { ...call, mcpApp: app });
 
     const result = await host.orchestrator.forkThread(parentId, forkRequest("child", "codex", { messageId: first.replyId }));
@@ -1530,29 +1473,21 @@ describe("a fork's child and its parent's pages", () => {
     // The row ingestion writes from it (the fake ingestion writes none).
     await pushPageRow(host, "child", "child-turn-1", "call-app", (appCall!.payload as { data: unknown }).data);
 
-    const path = await store.resolveAttachment("child", snapshot.id);
+    const path = await store.resolveAttachment("child", snapshot);
     assert.ok(path.includes(join("child", "attachments")), path);
     await store.deleteThread(parentId);
     await store.pruneAttachments({ threadId: "child", now: new Date(Date.now() + 365 * 24 * 3600_000) });
-    assert.equal(await readFile(await store.resolveAttachment("child", snapshot.id), "utf8"), "<h1>widget</h1>");
+    assert.equal(await readFile(await store.resolveAttachment("child", snapshot), "utf8"), "<h1>widget</h1>");
   });
 
   it("grok (transcript): no row of the parent is replayed, so no page is copied", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "orq-fork-pages-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const store = createThreadStore({ rootDir: join(root, "threads") });
-    t.after(() => store.close());
     const grok = createScriptedAdapter({ id: "grok" });
-    const host = createTestHost({ adapters: { grok }, store });
-    t.after(() => host.stop());
-    const parentId = await host.createThread({ threadId: "parent", refId: "grok" });
-    const said = await runTurn(host as unknown as TestHost, grok, parentId, "chart it", "here");
-    const source = join(root, "p.html");
-    await writeFile(source, "<p>p</p>");
-    const ref = await store.putAttachment({ threadId: parentId, name: "p.html", mimeType: "text/html", sourcePath: source });
+    const { store, host, asFake, parentId, putFile } = await onDisk(t, grok);
+    const said = await runTurn(asFake, grok, parentId, "chart it", "here");
+    const page = await putFile("p.html", "text/html", "<p>p</p>");
     const result = await host.orchestrator.forkThread(parentId, forkRequest("child", "grok", { messageId: said.replyId }));
     await host.settle();
     assert.equal(result.strategy, "transcript");
-    await assert.rejects(store.resolveAttachment("child", ref.id), /not found/);
+    await assert.rejects(store.resolveAttachment("child", page), /not found/);
   });
 });

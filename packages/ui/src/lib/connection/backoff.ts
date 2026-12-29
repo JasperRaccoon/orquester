@@ -12,6 +12,8 @@
  * throttled or frozen while the page was hidden.
  */
 
+import { listenerSet } from "../listeners";
+
 export interface BackoffPolicy {
   /** Ceiling of the first retry's delay. */
   baseMs: number;
@@ -46,16 +48,14 @@ export function backoffDelayMs(
 // Wakes
 // ---------------------------------------------------------------------------
 
-const wakeListeners = new Set<() => void>();
+const wakeListeners = listenerSet();
 
 /**
  * Fire every pending {@link scheduleRetry} now. The app calls it when the
  * device comes back online or the page becomes visible again.
  */
 export function wakeReconnects(): void {
-  for (const listener of [...wakeListeners]) {
-    listener();
-  }
+  wakeListeners.emit();
 }
 
 /**
@@ -63,12 +63,7 @@ export function wakeReconnects(): void {
  * stream checks whether its connection outlived the freeze. Returns the
  * unsubscribe.
  */
-export function onWake(listener: () => void): () => void {
-  wakeListeners.add(listener);
-  return () => {
-    wakeListeners.delete(listener);
-  };
-}
+export const onWake = wakeListeners.subscribe;
 
 /** A retry waiting for its delay or a wake. */
 export interface PendingRetry {
@@ -88,15 +83,14 @@ export function scheduleRetry(delayMs: number, retry: (woken: boolean) => void):
     }
     settled = true;
     clearTimeout(timer);
-    wakeListeners.delete(onWake);
+    stopListening();
     return true;
-  };
-  const onWake = (): void => {
-    if (settle()) retry(true);
   };
   const timer = setTimeout(() => {
     if (settle()) retry(false);
   }, delayMs);
-  wakeListeners.add(onWake);
+  const stopListening = onWake(() => {
+    if (settle()) retry(true);
+  });
   return { cancel: () => void settle() };
 }

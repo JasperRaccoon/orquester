@@ -1,6 +1,6 @@
 /**
  * Agent profile — a short-lived `codex app-server` for Codex's own config API
- * (spec §4.1 `codex-config-client.ts`, §4.6 Codex).
+ * (`codex-config-client.ts`).
  *
  * The chat adapter's transport is reused as it is: `spawnProviderChild` (own
  * process group, SIGTERM then SIGKILL), `CodexPeer` (NDJSON, no `jsonrpc`
@@ -23,13 +23,13 @@
  * the redacted stderr tail. Nothing the server writes is logged verbatim.
  *
  * The request and result types below are the subset of the app-server's v2
- * protocol this module calls, typed from the generated 0.154 bindings
- * (`agent-host/adapters/codex/_generated/protocol/v2/`) and checked against
- * the installed 0.155.1 binary on a temp `CODEX_HOME` (where they disagree the
- * binary wins). They are kept here, not regenerated into `_generated`, so the
- * chat adapter's bindings are not touched by this feature.
+ * protocol this module calls, typed from the output of `codex app-server
+ * generate-ts` 0.154 and checked against the installed 0.155.1 binary on a temp
+ * `CODEX_HOME` (where they disagree the binary wins). They are kept here: the
+ * chat adapter's `_generated` bindings hold only what the chat adapter sends.
  */
 
+import { headChars } from "@orquester/api";
 import { withDeadline, DeadlineExceededError } from "../../../agent-host/support/deadline.ts";
 import { spawnProviderChild, type ProviderChild } from "../../../agent-host/support/spawn.ts";
 import { CodexPeer, CodexRequestRefusal, CodexRpcError } from "../../../agent-host/adapters/codex/protocol.ts";
@@ -341,9 +341,9 @@ export class CodexAppServerClient implements CodexConfigClient {
     });
     const stderr: string[] = [];
     let stderrBytes = 0;
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr.push(chunk.toString("utf8"));
-      stderrBytes += chunk.length;
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr.push(chunk);
+      stderrBytes += Buffer.byteLength(chunk);
       while (stderrBytes > STDERR_TAIL_BYTES && stderr.length > 1) {
         stderrBytes -= Buffer.byteLength(stderr.shift()!);
       }
@@ -432,7 +432,7 @@ export class CodexAppServerClient implements CodexConfigClient {
     const detail = redactCliOutput(tail.length > 0 ? `${base}: ${tail}` : base, {
       homeDirs: [this.options.home]
     });
-    return profileErrors.cliFailed(`codex app-server ${method}`, detail.trim().slice(0, 2000));
+    return profileErrors.cliFailed(`codex app-server ${method}`, headChars(detail.trim(), 2000));
   }
 }
 
@@ -462,7 +462,7 @@ export function toProfileError(
   if (code === "configValidationError") {
     return profileErrors.invalidItem(`Codex refused the change: ${message}`);
   }
-  return profileErrors.cliFailed(`codex app-server ${method}`, message.slice(0, 2000));
+  return profileErrors.cliFailed(`codex app-server ${method}`, headChars(message, 2000));
 }
 
 /** `error.data.config_write_error_code` of a `config/*` write refusal, when there is one. */

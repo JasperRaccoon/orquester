@@ -44,9 +44,9 @@ const UPSTREAM_TTL_MS: i64 = 30_000;
 const RATE_LIMIT_MIN_MS: i64 = 30_000;
 const RATE_LIMIT_DEFAULT_MS: i64 = 60_000;
 const RATE_LIMIT_MAX_MS: i64 = 15 * 60_000;
-const DEFAULT_TIMEOUT_MS: i64 = 8_000;
+const TIMEOUT_MS: i64 = 8_000;
 const DEFAULT_MAX_CONCURRENT: usize = 4;
-const DEFAULT_MAX_ENTRIES: usize = 500;
+const MAX_ENTRIES: usize = 500;
 
 /// A stored token to read with. Lives only inside the daemon. Not `Debug`: it holds a token.
 #[derive(Clone, PartialEq, Eq)]
@@ -118,12 +118,8 @@ pub type ResolveGitHubCredential = Rc<dyn Fn(ResolveGitHubCredentialInput) -> Lo
 pub struct GitHubLinkPreviewServiceOptions {
     /// Picks the stored token for `owner`, preferring the account bound to `project_path`'s workspace.
     pub resolve_credential: ResolveGitHubCredential,
-    /// 8 s when `None`.
-    pub timeout_ms: Option<i64>,
     /// 4 when `None`, at least 1.
     pub max_concurrent: Option<usize>,
-    /// 500 when `None`, at least 1.
-    pub max_entries: Option<usize>,
     /// `console` when `None`; only `warn` is used.
     pub logger: Option<Rc<dyn Logger>>,
 }
@@ -131,7 +127,7 @@ pub struct GitHubLinkPreviewServiceOptions {
 impl GitHubLinkPreviewServiceOptions {
     /// Only `resolve_credential` given.
     pub fn new(resolve_credential: ResolveGitHubCredential) -> Self {
-        Self { resolve_credential, timeout_ms: None, max_concurrent: None, max_entries: None, logger: None }
+        Self { resolve_credential, max_concurrent: None, logger: None }
     }
 }
 
@@ -174,18 +170,6 @@ impl ErrorClass for RefusalError {
         }
         .into()
     }
-    fn props(&self) -> Map<String, Value> {
-        let mut refusal = Map::from_iter([("kind".to_owned(), self.message().into())]);
-        match self.0 {
-            Refusal::RateLimited { wait_ms: Some(wait_ms) } => _ = refusal.insert("waitMs".into(), json::number(wait_ms)),
-            Refusal::Upstream { status: Some(status) } => _ = refusal.insert("status".into(), status.into()),
-            _ => {}
-        }
-        Map::from_iter([("refusal".to_owned(), refusal.into())])
-    }
-    fn class_name(&self) -> Cow<'static, str> {
-        "RefusalError".into()
-    }
 }
 
 /// `text()` of what is at `path`.
@@ -207,7 +191,7 @@ fn count(json: &Value, path: &[&str]) -> i64 {
 
 /// `max` in UTF-16 units.
 fn cap(value: &str, max: usize) -> String {
-    if str16::len(value) > max { format!("{}…", str16::slice(value, 0, max as i64 - 1)) } else { value.into() }
+    if str16::len(value) > max { format!("{}…", &value[..str16::byte_index(value, max - 1)]) } else { value.into() }
 }
 
 /// Only a URL on github.com may come back as an item's `url`; anything else is rebuilt.
@@ -369,8 +353,6 @@ impl Limiter {
 /// Shared with the reads in flight, which go on when the asker's future is dropped.
 struct State {
     resolve_credential: ResolveGitHubCredential,
-    timeout_ms: i64,
-    max_entries: usize,
     logger: Rc<dyn Logger>,
     limiter: Limiter,
     /// Oldest first.
@@ -394,7 +376,7 @@ impl State {
         let mut cache = self.cache.borrow_mut();
         cache.shift_remove(key);
         cache.insert(key.into(), CacheEntry { expires_at: now + ttl, outcome: outcome.clone() });
-        while cache.len() > self.max_entries {
+        while cache.len() > MAX_ENTRIES {
             cache.shift_remove_index(0);
         }
     }
@@ -519,7 +501,7 @@ impl State {
         let init = RequestInit {
             method: Some("GET".into()),
             headers: headers.into(),
-            signal: Some(AbortSignal::timeout(self.timeout_ms)),
+            signal: Some(AbortSignal::timeout(TIMEOUT_MS)),
             ..Default::default()
         };
         let Ok(response) = rt::fetch(format!("{GITHUB_API}{path}"), init).await else {
@@ -556,12 +538,10 @@ pub struct GitHubLinkPreviewService {
 impl GitHubLinkPreviewService {
     /// An empty cache; nothing is read until [`Self::preview`].
     pub fn new(options: GitHubLinkPreviewServiceOptions) -> Rc<Self> {
-        let GitHubLinkPreviewServiceOptions { resolve_credential, timeout_ms, max_concurrent, max_entries, logger } = options;
+        let GitHubLinkPreviewServiceOptions { resolve_credential, max_concurrent, logger } = options;
         Rc::new(Self {
             state: Rc::new(State {
                 resolve_credential,
-                timeout_ms: timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
-                max_entries: max_entries.unwrap_or(DEFAULT_MAX_ENTRIES).max(1),
                 logger: logger.unwrap_or_else(console),
                 limiter: Limiter {
                     limit: max_concurrent.unwrap_or(DEFAULT_MAX_CONCURRENT).max(1),
@@ -587,8 +567,13 @@ impl GitHubLinkPreviewService {
 
         let cached = state.cache.borrow().get(&key).cloned();
         if let Some(cached) = cached {
-            if cached.expires_at > now_ms() {
-                return Ok(cached.outcome?);
+            let left = cached.expires_at - now_ms();
+            if left > 0 {
+                return Ok(cached.outcome.map_err(|error| match error.code {
+                    // A kept rate limit ends with its entry, so that is the wait left.
+                    GitHubLinkPreviewErrorCode::RateLimited => GitHubLinkPreviewError { retry_after_ms: Some(left), ..error },
+                    _ => error,
+                })?);
             }
             state.cache.borrow_mut().shift_remove(&key);
         }

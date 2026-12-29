@@ -8,7 +8,7 @@
 //! | `Options` | [`Options`], a plain struct with a `Default` |
 //! | `SDKMessage`, `SDKUserMessage` | [`SDKMessage`]: the CLI's JSON with accessors |
 //! | `canUseTool`, `PermissionResult`, `PermissionUpdate`, `PermissionMode` | [`CanUseTool`] (made by [`can_use_tool`]), … |
-//! | `hooks`, `onUserDialog`, `onElicitation` | [`HookCallbackMatcher`] of [`hook_callback`]s, [`on_user_dialog`], [`on_elicitation`] |
+//! | `hooks`, `onUserDialog` | [`HookCallbackMatcher`] of [`hook_callback`]s, [`on_user_dialog`] |
 //! | `mcpServers`, `{ type: "sdk", instance }` | [`McpServerConfig`], [`McpSdkServerConfigWithInstance`] with an `mcp_sdk` `McpServer` |
 //! | `spawnClaudeCodeProcess`, `SpawnedProcess`, `SpawnOptions` | [`SpawnClaudeCodeProcess`], [`SpawnedProcess`], [`SpawnOptions`] |
 //! | `AbortError` | [`AbortError`], by `error.is::<AbortError>()` |
@@ -62,7 +62,7 @@ pub use messages::{SDKMessage, SDKUserMessage};
 pub use options::*;
 pub use permissions::*;
 pub use process::{OnExit, SpawnClaudeCodeProcess, SpawnOptions, SpawnedProcess};
-pub use query::{InterruptReceipt, Prompt, Query, QueryParams, ReadFileOptions, query};
+pub use query::{InterruptReceipt, Prompt, Query, QueryParams, query};
 pub use sessions::*;
 
 #[cfg(test)]

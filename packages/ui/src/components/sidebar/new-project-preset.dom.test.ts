@@ -1,53 +1,32 @@
 /**
- * The new-project modal opened by a repo group's "+" (spec 2026-10-18 §4): the
+ * The new-project modal opened by a repo group's "+": the
  * repo is fixed, only a fresh, unused name is asked for, and the submit goes
  * through the existing server-side clone or typed `git clone` paths. Without
  * a preset it opens as it always did.
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { CreateProjectRequest } from "@orquester/api";
 
 import { ApiError } from "../../lib/api-client";
 import { useAppStore, type CreateProjectWithCommandOptions } from "../../store/app";
 import type { NewProjectPreset } from "./NewProjectModal";
+import { buttonNamed, installDom, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let NewProjectModal: typeof import("./NewProjectModal").NewProjectModal;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ NewProjectModal } = await import("./NewProjectModal"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const URL_ = "https://github.com/JasperRaccoon/JasperEngine.git";
@@ -128,22 +107,13 @@ describe("the new-project modal with a clone preset", () => {
     });
   };
 
-  const buttonNamed = (text: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
   const nameInput = () => document.querySelector<HTMLInputElement>("#new-clone-name");
-  const typeName = async (value: string) => {
-    const input = nameInput()!;
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  };
+  const typeName = (value: string) => type(nameInput(), value);
 
   it("fixes the repo: titled after it, no mode tabs, URL or picker, the name empty and focused", async () => {
     await open(true, PRESET);
     assert.ok(document.body.textContent?.includes("New clone of JasperRaccoon/JasperEngine"));
-    assert.equal((buttonNamed("Empty")) === undefined, true);
+    assert.equal(buttonNamed("Empty") === undefined, true);
     assert.equal(document.querySelectorAll("input").length, 1);
     assert.equal(nameInput()?.value, "");
     assert.equal(document.activeElement, nameInput());
@@ -191,7 +161,7 @@ describe("the new-project modal with a clone preset", () => {
     assert.match(text(), /Repository not found/);
     await act(async () => buttonNamed("Clone in a terminal instead")!.click());
     assert.ok(text().includes(`git clone '${URL_}' .`), "straight to the typed clone's review");
-    assert.equal((buttonNamed("Clone in a terminal instead")) === undefined, true);
+    assert.equal(buttonNamed("Clone in a terminal instead") === undefined, true);
     await act(async () => mock.timers.tick(400));
     await act(async () => buttonNamed("Create & run")!.click());
     assert.deepEqual(typed, [
@@ -206,7 +176,7 @@ describe("the new-project modal with a clone preset", () => {
     await typeName("Multiplayer");
     await act(async () => buttonNamed("Clone")!.click());
     assert.match(text(), /Folder exists/);
-    assert.equal((buttonNamed("Clone in a terminal instead")) === undefined, true);
+    assert.equal(buttonNamed("Clone in a terminal instead") === undefined, true);
   });
 
   it("types any daemon-supplied URL form, the scp form without a user included", async () => {
@@ -230,7 +200,7 @@ describe("the new-project modal with a clone preset", () => {
       await typeName("Multiplayer");
       await act(async () => buttonNamed("Review")!.click());
       assert.match(text(), /cannot be typed into a terminal safely/);
-      assert.equal((buttonNamed("Create & run")) === undefined, true, "no review");
+      assert.equal(buttonNamed("Create & run") === undefined, true, "no review");
       assert.deepEqual(typed, []);
     });
   }
@@ -238,7 +208,22 @@ describe("the new-project modal with a clone preset", () => {
   it("opens as before without a preset", async () => {
     await open(true, null);
     assert.ok(document.body.textContent?.includes("New project"));
-    assert.equal(buttonNamed("Empty")?.getAttribute("aria-pressed"), "true");
+    assert.equal(buttonNamed("Empty")?.getAttribute("aria-checked"), "true");
     assert.equal((nameInput()) === null, true);
+  });
+
+  it("keeps the chosen flow when a reconnect replaces the accounts", async () => {
+    await open(true, null);
+    await act(async () => buttonNamed("New repo")!.click());
+    await act(async () => useAppStore.setState({ accounts: [{ ...ACCOUNT }] } as never));
+    assert.equal(buttonNamed("New repo")?.getAttribute("aria-checked"), "true");
+  });
+
+  it("says why no owner can be picked when the owners did not load", async () => {
+    await open(true, null);
+    const listOwners = () => Promise.reject(new Error("The token has expired."));
+    await act(async () => useAppStore.setState({ listOwners } as never));
+    await act(async () => buttonNamed("New repo")!.click());
+    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /The token has expired/);
   });
 });

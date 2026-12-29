@@ -1,5 +1,5 @@
 /**
- * The Device panel's port forwards (tailnet machines spec §4.6): which of the chat's project ports
+ * The Device panel's port forwards: which of the chat's project ports
  * the device reaches on its own `localhost` (Metro is added by the daemon when the device runs on
  * another machine), with Remove and an Add form. Read when the device is ready and after each change;
  * the daemon checks every port.
@@ -10,6 +10,7 @@ import { Loader2, Plus, X } from "lucide-react";
 
 import { DEVICE_METRO_PORT, type DeviceLeaseSummary, type DevicePortForward } from "@orquester/api";
 
+import { errorText } from "../../lib/error-text";
 import { addDeviceForward, loadDeviceForwards, removeDeviceForward, type DeviceForwardsApi } from "../../lib/devices/store";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -40,14 +41,19 @@ export function DevicePortForwards(props: {
   const [saving, setSaving] = React.useState<number | "add" | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const ready = lease.state === "ready";
+  const notice = React.useRef(onNotice);
+  notice.current = onNotice;
 
   React.useEffect(() => {
     if (!api || !ready) return undefined;
     const abort = new AbortController();
     loadDeviceForwards(api, lease.id, abort.signal).then(
       (list) => setForwards(list),
-      () => {
-        if (!abort.signal.aborted) setForwards([]);
+      (err) => {
+        if (abort.signal.aborted) return;
+        // The section stays, so a port can still be added.
+        setForwards([]);
+        notice.current(errorText(err), "danger");
       }
     );
     return () => abort.abort();
@@ -59,7 +65,7 @@ export function DevicePortForwards(props: {
     setSaving(port);
     removeDeviceForward(api, lease.id, port)
       .then((list) => setForwards(list))
-      .catch((err) => onNotice(err instanceof Error ? err.message : String(err), "danger"))
+      .catch((err) => onNotice(errorText(err), "danger"))
       .finally(() => setSaving(null));
   };
 
@@ -79,7 +85,7 @@ export function DevicePortForwards(props: {
         setTargetPort("");
         onNotice(`The device reaches the project's port ${target} at localhost:${device}`);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .catch((err) => setError(errorText(err)))
       .finally(() => setSaving(null));
   };
 

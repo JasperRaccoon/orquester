@@ -6,7 +6,7 @@ use crate::errors::{coded, io_exception};
 use rt_core::abort::AbortSignal;
 use rt_core::events::{Emitter, Subscription};
 use rt_core::promise::{Deferred, Promise, after_microtasks};
-use rt_core::time::{Timer, set_timeout};
+use rt_core::time::{Timer, monotonic_ms, set_timeout};
 use rt_core::{Error, Result, next_tick};
 use rt_fs::stream::{AnyStream, Bytes, Callback, Duplex, DuplexOptions, IntoChunk};
 use std::collections::VecDeque;
@@ -92,8 +92,6 @@ pub struct SocketOptions {
     pub no_readable: bool,
     /// `writable: false`.
     pub no_writable: bool,
-    /// `pauseOnCreate`: reads nothing until `resume()`.
-    pub pause_on_create: bool,
     pub high_water_mark: Option<usize>,
     pub signal: Option<AbortSignal>,
 }
@@ -265,9 +263,7 @@ impl Socket {
         socket.duplex.close_with_handle();
         if let Some(stream) = stream {
             socket.inner.adopt(stream);
-            if options.pause_on_create {
-                socket.duplex.pause();
-            } else if !options.no_readable {
+            if !options.no_readable {
                 socket.duplex.read_n(0);
             }
         }
@@ -289,7 +285,9 @@ impl Socket {
         } else if !self.duplex.is_paused() {
             self.duplex.read_n(0);
         }
-        for w in std::mem::take(&mut *inner.waiting.borrow_mut()) {
+        // A write that fails now destroys the socket, which takes what waits too.
+        let waiting = inner.waiting.take();
+        for w in waiting {
             match w {
                 Waiting::Write(chunk, cb) => inner.write(chunk, cb),
                 Waiting::Final(cb) => inner.finish(cb),
@@ -358,22 +356,6 @@ impl Socket {
     pub fn set_keep_alive(&self, on: bool, initial_delay_ms: i64) {
         if let Some(s) = &*self.inner.stream.borrow() {
             s.set_keep_alive(on, initial_delay_ms);
-        }
-    }
-    /// `destroySoon()`: destroys it once everything written was flushed.
-    pub fn destroy_soon(&self) {
-        if self.duplex.writable() {
-            self.duplex.end();
-        }
-        if self.duplex.writable_finished() {
-            self.duplex.destroy();
-        } else {
-            let d = self.duplex.downgrade();
-            self.duplex.once_finish(move || {
-                if let Some(d) = d.upgrade() {
-                    d.destroy();
-                }
-            });
         }
     }
     /// `resetAndDestroy()`: closes a TCP connection with RST.
@@ -450,7 +432,7 @@ fn arm(inner: &Rc<Inner>, ms: i64) {
     let timer = set_timeout(ms, move || {
         let Some(inner) = weak.upgrade() else { return };
         let limit = inner.timeout_ms.get();
-        let idle = clock() - inner.active_at.get();
+        let idle = monotonic_ms() - inner.active_at.get();
         if limit <= 0 {
             return;
         }
@@ -463,12 +445,6 @@ fn arm(inner: &Rc<Inner>, ms: i64) {
     });
     *inner.timer.borrow_mut() = Some(timer);
 }
-/// Milliseconds on the clock timers follow (tokio's, paused in tests).
-fn clock() -> f64 {
-    thread_local!(static START: tokio::time::Instant = tokio::time::Instant::now());
-    START.with(|s| tokio::time::Instant::now().saturating_duration_since(*s).as_secs_f64() * 1000.0)
-}
-
 impl Inner {
     fn gone(&self) -> Promise<()> {
         self.gone.borrow().as_ref().map_or_else(|| Promise::resolved(()), Deferred::promise)
@@ -485,7 +461,7 @@ impl Inner {
     /// `_unrefTimer()`: something moved.
     fn touch(&self) {
         if self.timeout_ms.get() > 0 {
-            self.active_at.set(clock());
+            self.active_at.set(monotonic_ms());
         }
     }
     fn read(self: &Rc<Self>, this: &Duplex) {
@@ -634,7 +610,8 @@ impl Inner {
         if let Some(g) = gone {
             g.resolve(());
         }
-        for w in std::mem::take(&mut *self.waiting.borrow_mut()) {
+        let waiting = self.waiting.take();
+        for w in waiting {
             match w {
                 Waiting::Write(_, cb) if waited => cb.err(coded("Error", "ERR_SOCKET_CLOSED_BEFORE_CONNECTION", "Socket closed before the connection was established")),
                 Waiting::Write(_, cb) | Waiting::Final(cb) => cb.ok(),

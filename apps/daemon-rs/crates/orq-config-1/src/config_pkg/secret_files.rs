@@ -4,9 +4,10 @@
 //! managed file's versions (newest first), the excluded candidates, and per clone the version it last received or pushed.
 //! Content lives beside it as blobs named by their sha256. Host-only: nothing here is sent to a client as is.
 //!
-//! The repo-key and managed-path rules are MIRRORED from `repoKeyProblem` and `secretFilePathProblem` of `@orquester/api`;
-//! keep them in step. A vault this build cannot read is kept VERBATIM in `rejected`; a bad outer shape is an error, so the
-//! daemon moves the file aside. Any change to an existing field's TYPE or MEANING must bump the file `version`.
+//! `@orquester/api` re-exports the repo-key and managed-path rules for the rest of the daemon. A vault this build cannot
+//! read is kept VERBATIM in `rejected`; a bad outer shape is an error, so the daemon moves the file aside. Any change to an
+//! existing field's TYPE or MEANING must bump the file `version`.
+use super::records::{iso_datetime, read_record_store, with_canonical_repo_keys, with_unread};
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
 use rt::{Error, Regex, re, str16};
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, IssueData, NEVER, Schema, Val, z};
+use zod::{IssueData, NEVER, Schema, Val, z};
 
 type Map = JsonMap<String, Value>;
 
@@ -33,11 +34,14 @@ pub fn is_secret_blob_sha256(value: &str) -> bool {
     SECRET_BLOB_SHA256_PATTERN.test(value)
 }
 
-// Mirrors of @orquester/api (see the header).
-const REPO_KEY_MAX: usize = 512;
-const SECRET_FILE_PATH_MAX: usize = 512;
+pub const REPO_KEY_MAX: usize = 512;
+/// A managed path, in UTF-16 units.
+pub const SECRET_FILE_PATH_MAX: usize = 512;
 
-fn repo_key_problem(repo_key: &str) -> Option<&'static str> {
+/// Why `repo_key` is not a repo key, or `None` when it is one: a lowercased `host/owner[/…]/repo` of at most
+/// [`REPO_KEY_MAX`] chars, never a filesystem path, never `..`. (TS takes `unknown`: pass `""` for a non-string, it answers
+/// the same.)
+pub fn repo_key_problem(repo_key: &str) -> Option<&'static str> {
     if repo_key.is_empty() {
         return Some("The repo key is empty.");
     }
@@ -60,7 +64,11 @@ fn repo_key_problem(repo_key: &str) -> Option<&'static str> {
     None
 }
 
-fn secret_file_path_problem(path: &str) -> Option<&'static str> {
+/// Why `path` is not a managed-file path, or `None` when it is one: relative to the clone root, `/`-separated, no empty /
+/// `.` / `..` segments, no backslash, no control characters, no `.git` segment (any case), at most
+/// [`SECRET_FILE_PATH_MAX`]. (Symlinks and containment are checked on disk by the daemon. TS takes `unknown`: pass `""` for a
+/// non-string, it answers the same.)
+pub fn secret_file_path_problem(path: &str) -> Option<&'static str> {
     if path.is_empty() {
         return Some("The path is empty.");
     }
@@ -132,9 +140,6 @@ fn managed_path() -> Schema {
 fn version_id() -> Schema {
     z::string().regex(&SECRET_VAULT_VERSION_ID_PATTERN).message("not a vault version id")
 }
-fn timestamp() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
-}
 /// Whether no two items have the same string at `key`.
 fn distinct(items: &Val, key: &str) -> bool {
     let mut seen = HashSet::new();
@@ -155,7 +160,7 @@ zod::schema! {
     pub static SECRET_VAULT_FILE_VERSION_SCHEMA = z::object([
         ("id", version_id()),
         ("sha256", z::string().regex(&SECRET_BLOB_SHA256_PATTERN).message("not a sha256")),
-        ("updatedAt", timestamp()),
+        ("updatedAt", iso_datetime()),
         ("updatedBy", SECRET_VAULT_UPDATED_BY_SCHEMA.clone()),
     ])
     .passthrough();
@@ -173,7 +178,7 @@ zod::schema! {
 
     pub static SECRET_VAULT_CLONE_SCHEMA = z::object([
         ("baselines", string_map(version_id(), secret_file_path_problem)),
-        ("unlistedAt", timestamp().optional()),
+        ("unlistedAt", iso_datetime().optional()),
     ])
     .passthrough();
 
@@ -192,15 +197,10 @@ zod::schema! {
                 .optional()
                 .transform(|clones| Val(clones.0.or_else(|| Some(json!({}))))),
         ),
-        ("createdAt", timestamp()),
-        ("updatedAt", timestamp()),
+        ("createdAt", iso_datetime()),
+        ("updatedAt", iso_datetime()),
     ])
     .passthrough();
-}
-
-zod::schema! {
-    static SECRET_VAULTS_OUTER_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("vaults", z::array(z::unknown()).default(json!([])))]);
 }
 
 rt::string_enum! {
@@ -305,31 +305,18 @@ pub struct SecretVaultsFile {
 
 /// Entry-wise tolerant; a bad outer shape (a `version` other than 1 included) is an error.
 pub fn parse_secret_vaults_config(raw: &Value) -> rt::Result<SecretVaultsFile> {
-    let mut outer = SECRET_VAULTS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| {
-        let issue = error.first();
-        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(|| "the file".into(), |issue| issue.path_join("."));
-        let message = issue.map_or("invalid", |issue| &issue.message);
-        Error::new(format!("Not a version-1 secret vaults file ({place}: {message})"))
-    })?;
-    let mut vaults = vec![];
-    let mut rejected = vec![];
+    let raw = with_canonical_repo_keys(raw, "vaults", &["workspace"]);
     let mut keys = HashSet::new();
-    for entry in outer["vaults"].as_array_mut().map(std::mem::take).unwrap_or_default() {
-        match SECRET_VAULT_RECORD_SCHEMA.safe_parse_as::<SecretVaultRecordConfig>(&entry) {
-            Ok(vault) if keys.insert(secret_vault_key(&vault.workspace, &vault.repo_key)) => vaults.push(vault),
-            _ => rejected.push(entry),
-        }
-    }
-    let known = |key: &str| matches!(key, "version" | "vaults");
-    let entries = raw.as_object().into_iter().flatten();
-    let extra = entries.filter(|(key, _)| !known(key)).map(|(key, value)| (key.clone(), value.clone())).collect();
+    let (vaults, rejected, extra) =
+        read_record_store(&raw, "secret vaults", "vaults", &SECRET_VAULT_RECORD_SCHEMA, |vault: &SecretVaultRecordConfig| {
+            keys.insert(secret_vault_key(&vault.workspace, &vault.repo_key))
+        })?;
     Ok(SecretVaultsFile { version: 1, vaults, rejected, extra })
 }
 
 /// The file as written: the vaults, then the entries this build could not read and the unknown keys, verbatim.
 pub fn serialize_secret_vaults_file(file: &SecretVaultsFile) -> Map {
-    let vaults = file.vaults.iter().map(json::to_value).chain(file.rejected.iter().cloned());
-    let mut out = Map::from_iter([("version".to_string(), 1.into()), ("vaults".to_string(), Value::Array(vaults.collect()))]);
+    let mut out = Map::from_iter([("version".to_string(), 1.into()), ("vaults".to_string(), with_unread(&file.vaults, &file.rejected))]);
     out.extend(file.extra.clone());
     json::order_keys(&mut out);
     out

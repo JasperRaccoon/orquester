@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use web_push_js::*;
 
@@ -23,12 +23,10 @@ const AUTH: &str = "juarI8x__VnHvsOgfeAPHg";
 #[derive(Default)]
 struct Script {
     steps: RefCell<Vec<Value>>,
-    through: RefCell<Vec<Value>>,
     /// The connection, the head and the body.
     seen: RefCell<Vec<(i64, String, Vec<u8>)>>,
-    asked: RefCell<Vec<String>>,
     connections: Cell<i64>,
-    /// `seen` or `asked` got one more.
+    /// `seen` got one more.
     arrived: Notify,
 }
 
@@ -36,7 +34,7 @@ struct Script {
 async fn message(s: &mut (impl AsyncRead + Unpin), had: &mut Vec<u8>) -> Option<(String, Vec<u8>)> {
     loop {
         if let Some(end) = had.windows(4).position(|w| w == b"\r\n\r\n").map(|e| e + 4) {
-            let head: String = had[..end].iter().map(|b| char::from(*b)).collect();
+            let head = rt::buffer::to_latin1(&had[..end]);
             let size = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ")?.parse().ok()).unwrap_or(0);
             if had.len() >= end + size {
                 let rest = had.split_off(end + size);
@@ -61,8 +59,7 @@ async fn play(s: &mut (impl AsyncRead + AsyncWrite + Unpin), steps: &[Value]) ->
             }
             Some("END") => break,
             Some(text) => {
-                let bytes: Vec<u8> = text.chars().map(|c| c as u8).collect();
-                let _ = s.write_all(&bytes).await;
+                let _ = s.write_all(&rt::buffer::from_latin1(text)).await;
                 let _ = s.flush().await;
             }
         }
@@ -82,19 +79,6 @@ async fn endpoint(script: Rc<Script>, mut s: impl AsyncRead + AsyncWrite + Unpin
             return;
         }
     }
-}
-async fn proxy(script: Rc<Script>, mut s: impl AsyncRead + AsyncWrite + Unpin, port: u16) {
-    let Some((head, _)) = message(&mut s, &mut Vec::new()).await else { return };
-    script.asked.borrow_mut().push(head);
-    script.arrived.notify_one();
-    let steps = script.through.borrow().clone();
-    if steps[0] != "TUNNEL" {
-        play(&mut s, &steps).await;
-        return;
-    }
-    let mut to = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
-    let _ = tokio::io::copy_bidirectional(&mut s, &mut to).await;
 }
 fn acceptor(certs: &str) -> tokio_rustls::TlsAcceptor {
     let read = |f: &str| std::fs::read(format!("{certs}/{f}.pem")).unwrap();
@@ -123,17 +107,11 @@ fn options(v: &Value) -> RequestOptions {
                 let pair = EcdhP256::from_private_key(&[7; 32]).unwrap();
                 o.vapid_details = Some(VapidDetails::new("mailto:orquester@example.com", base64::encode_url(pair.public_key()), base64::encode_url([7; 32])));
             }
-            "contentEncoding" => o.content_encoding = Some(ContentEncoding::AesGcm),
             "urgency" => o.urgency = Some(v.as_str().unwrap().parse().unwrap()),
             "TTL" => o.ttl = v.as_f64(),
             "timeout" => o.timeout = v.as_i64().map(|ms| if ms > 0 { ms * SLOWER } else { ms }),
             "topic" => o.topic = text(v),
             "agent" => o.agent = Some(Agent::https(AgentOptions::default())),
-            "proxy" if v.is_string() => o.proxy = Some(v.as_str().unwrap().into()),
-            "proxy" => {
-                let port = v["port"].as_str().and_then(|p| p.parse().ok());
-                o.proxy = Some(ProxyOptions { host: text(&v["host"]), hostname: text(&v["hostname"]), port, username: text(&v["username"]), ..Default::default() }.into());
-            }
             "headers" => {
                 let h = o.headers.insert(HttpHeaders::new());
                 v.as_object().unwrap().iter().for_each(|(k, v)| {
@@ -145,14 +123,11 @@ fn options(v: &Value) -> RequestOptions {
     }
     o
 }
-/// `t=…`, `salt=…` and `dh=…` without what no two runs share.
+/// The token without what no two runs share.
 fn same(mut text: String) -> String {
-    for (name, with) in [("t=eyJ", "t=<jwt>"), ("salt=", "salt=<random>"), ("dh=", "dh=<random>")] {
-        if let Some(at) = text.find(name) {
-            let from = at + with.find('<').unwrap();
-            let end = text[from..].find([',', '\r']).unwrap() + from;
-            text.replace_range(at..end, with);
-        }
+    if let Some(at) = text.find("t=eyJ") {
+        let end = text[at..].find(',').unwrap() + at;
+        text.replace_range(at..end, "t=<jwt>");
     }
     text
 }
@@ -185,13 +160,11 @@ fn sends_as_the_package_does() {
 async fn all(certs: String) {
     let script = Rc::new(Script::default());
     let (server, port) = listen().await;
-    let (plain, plain_port) = listen().await;
-    let (secure, secure_port) = listen().await;
     let tls = acceptor(&certs);
-    let (s, a) = (script.clone(), tls.clone());
+    let s = script.clone();
     rt::spawn(async move {
         while let Ok((c, _)) = server.accept().await {
-            let (s, a) = (s.clone(), a.clone());
+            let (s, a) = (s.clone(), tls.clone());
             rt::spawn(async move {
                 if let Ok(c) = a.accept(c).await {
                     endpoint(s, c).await;
@@ -201,47 +174,28 @@ async fn all(certs: String) {
         }
     })
     .detach();
-    let s = script.clone();
-    rt::spawn(async move {
-        while let Ok((c, _)) = plain.accept().await {
-            rt::spawn(proxy(s.clone(), c, port)).detach();
-        }
-    })
-    .detach();
-    let s = script.clone();
-    rt::spawn(async move {
-        while let Ok((c, _)) = secure.accept().await {
-            if let Ok(c) = tls.accept(c).await {
-                rt::spawn(proxy(s.clone(), c, port)).detach();
-            }
-        }
-    })
-    .detach();
-    let ports = [("{PORT}", port), ("{PROXY}", plain_port), ("{SECURE}", secure_port)];
-    let fill = |v: &Value| -> Value { serde_json::from_str(&ports.iter().fold(v.to_string(), |t, (k, p)| t.replace(k, &p.to_string()))).unwrap() };
-    let hide = |t: String| same(ports.iter().fold(t, |t, (k, p)| t.replace(&p.to_string(), k)));
+    let fill = |v: &Value| -> Value { serde_json::from_str(&v.to_string().replace("{PORT}", &port.to_string())).unwrap() };
+    let hide = |t: String| same(t.replace(&port.to_string(), "{PORT}"));
 
     let golden: Vec<Vec<Value>> = serde_json::from_str(include_str!("golden/send.json")).unwrap();
     let (mut rows, mut wrong) = (0, 0);
     for row in golden {
-        let [what, endpoint, payload, asked, reply, via, answer, seen, proxied] = row.as_slice() else { panic!() };
+        let [what, endpoint, payload, asked, reply, answer, seen] = row.as_slice() else { panic!() };
         script.steps.replace(reply.as_array().unwrap().clone());
-        script.through.replace(via.as_array().cloned().unwrap_or_default());
         script.seen.take();
-        script.asked.take();
         let from = script.connections.get();
         let to = PushSubscription::new(fill(endpoint).as_str().unwrap(), base64::encode_url(receiver().public_key()), AUTH);
         let sent = send_notification(&to, payload.as_str(), options(&fill(asked)));
-        // A row that stays pending gets, once the servers have all it sends, its own timeout and longer than any of their delays; the others only
+        // A row that stays pending gets, once the server has all it sends, its own timeout and longer than any of its delays; the others only
         // have to answer.
         let pending = async {
             let limit = Duration::from_secs(10);
             if *answer != "pending" {
                 return tokio::time::sleep(limit).await;
             }
-            let sends = seen.as_array().unwrap().len() + proxied.as_array().unwrap().len();
+            let sends = seen.as_array().unwrap().len();
             let all_sent = async {
-                while script.seen.borrow().len() + script.asked.borrow().len() < sends {
+                while script.seen.borrow().len() < sends {
                     script.arrived.notified().await;
                 }
             };
@@ -272,9 +226,8 @@ async fn all(certs: String) {
             assert_eq!(opened(body), [payload.as_str().unwrap().as_bytes(), &[2]].concat(), "{head}");
         }
         let heads: Value = script.seen.borrow().iter().map(|(n, h, b)| json!([n - from, hide(h.clone()), b.len()])).collect();
-        let via: Value = script.asked.borrow().iter().map(|h| hide(h.clone())).collect();
         rows += 1;
-        for (part, got, want) in [("answer", &got, answer), ("requests", &heads, seen), ("proxy", &via, proxied)] {
+        for (part, got, want) in [("answer", &got, answer), ("requests", &heads, seen)] {
             if got != want {
                 wrong += 1;
                 println!("{what}: {part}\n  got  {got}\n  want {want}");

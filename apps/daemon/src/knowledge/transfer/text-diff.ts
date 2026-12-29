@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph plugin — a document body's diff for an update preview (update-from-file spec,
- * "The comparison"): paragraphs removed and added between the copy's text and the file's, the
+ * Knowledge Graph plugin — a document body's diff for an update preview:
+ * paragraphs removed and added between the copy's text and the file's, the
  * unchanged ones collapsed to a count. Paragraphs are separated by blank lines; within a changed
  * stretch, runs of removed and added text are kept in order. Cut at `maxChars` of removed and added
  * text (`truncated`).
@@ -11,6 +11,7 @@
  */
 
 import { KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS, type KnowledgeTextDiff, type KnowledgeTextDiffPart } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 /** The most paragraph edits looked for (the search keeps one row per edit: memory grows with its square). */
 const MAX_EDITS = 2_000;
@@ -176,6 +177,5 @@ function headOf(text: string, max: number): string {
   const head = text.slice(0, max + 1);
   const space = Math.max(head.lastIndexOf(" "), head.lastIndexOf("\n"), head.lastIndexOf("\t"));
   if (space > 0) return head.slice(0, space).trimEnd();
-  const code = text.charCodeAt(max - 1);
-  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
+  return headChars(text, max);
 }

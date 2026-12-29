@@ -1,5 +1,5 @@
 /**
- * The skill catalogue a thread's messages are read against (§4.6.4, §4.6.7):
+ * The skill catalogue a thread's messages are read against:
  * the composer offers its cwd's overlay where the overlay lists skills, else
  * the provider's machine-level catalogue — and the timeline re-chips a sent
  * `$mention` against the same names, in the thread's view and a drill-in.

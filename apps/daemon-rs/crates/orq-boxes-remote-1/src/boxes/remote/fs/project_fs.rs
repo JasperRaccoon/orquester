@@ -1,15 +1,14 @@
 //! Port of apps/daemon/src/boxes/remote/fs/project-fs.ts
 //!
-//! [`ProjectFs`]: the file operations every file feature needs, against the place a project's files live (spec §8.7).
-//! [`HostProjectFs`] is `rt::fs` on this machine; [`BoxProjectFs`] is the same operations over a [`BoxConnection`] (`fs.*` requests
+//! [`ProjectFs`]: the file operations every file feature needs, against the place a project's files live.
+//! [`HostProjectFs`] is its reads with `rt::fs` on this machine; [`BoxProjectFs`] is all of it over a [`BoxConnection`] (`fs.*` requests
 //! and the file-read / file-write channels). [`locate_project_fs`] picks one per path through [`BoxRegistry::locate`].
 //!
 //! Paths in and out are always HOST paths; `BoxProjectFs` maps them to box paths (`paths.rs`) on the way in and back on the way
 //! out, so callers never see a Windows box path.
 //!
-//! The daemon's existing host file code (the `/api/fs/*` handlers, `search.rs`, `FsTools`, the secret-files helpers) keeps its own
-//! fs paths for host projects; the code written for box projects is written against this trait, and `HostProjectFs` lets it run
-//! (and be compared) on the host.
+//! Host projects keep their own fs code (`/api/fs/*`, `search.rs`, `FsTools`); box code takes [`BoxProjectFs`]. [`HostProjectFs`]
+//! serves the readers shared by both (`claude_names.rs`).
 use super::errors::{BoxFsUnavailableCode, BoxFsUnavailableError, errno_of, link_down_error};
 use super::paths::{BoxPaths, host_join};
 use async_trait::async_trait;
@@ -19,11 +18,11 @@ use orq_api_5::api_pkg::{
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxExecOptions, BoxFileData, BoxProcess, BoxReadFileOptions, BoxRegistry, BoxWriteFileOptions, ProjectLocation,
 };
-use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
+use orq_config_3::config_pkg::fs::FsSandboxError;
 use rt::abort::AbortSignal;
-use rt::fs::{self, MkdirOptions, ReadStreamOptions, RmOptions, WriteStreamOptions};
+use rt::fs::{self, ReadStreamOptions};
 use rt::path::posix;
-use rt::stream::{Bytes, Readable, pipeline};
+use rt::stream::{Bytes, Readable};
 use rt::{Deferred, Error, Result};
 use std::future::Future;
 use std::rc::Rc;
@@ -112,6 +111,13 @@ pub struct ProjectFsMkdirOptions {
     pub recursive: bool,
 }
 
+/// Options of [`ProjectFs::rename`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProjectFsRenameOptions {
+    /// Fail with `EEXIST` on anything at the target (files only); an older `orq-agent` ignores it.
+    pub no_replace: bool,
+}
+
 /// Options of [`ProjectFs::rm`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProjectFsRmOptions {
@@ -119,16 +125,9 @@ pub struct ProjectFsRmOptions {
     pub force: bool,
 }
 
-rt::string_enum! {
-    /// [`ProjectFs::location`].
-    pub enum ProjectFsPlace { Host = "host", Box = "box" }
-}
-
 /// The file operations of a project, by absolute host path.
 #[async_trait(?Send)]
 pub trait ProjectFs {
-    /// Where the files live.
-    fn location(&self) -> ProjectFsPlace;
     /// The sandbox check of the file routes: `target` (lexically resolved) with its deepest existing ancestor realpath'd where the
     /// files live, which must be `root` or inside it (also realpath'd there). Answers the checked path in host form; an
     /// [`FsSandboxError`] when it escapes (`..`, a symlink out).
@@ -148,8 +147,8 @@ pub trait ProjectFs {
     async fn write_file(&self, path: &str, data: ProjectFsData, options: ProjectFsWriteOptions) -> Result<()>;
     /// Make a directory.
     async fn mkdir(&self, path: &str, options: ProjectFsMkdirOptions) -> Result<()>;
-    /// Move `from` to `to`.
-    async fn rename(&self, from: &str, to: &str) -> Result<()>;
+    /// Move `from` to `to`, replacing a file there.
+    async fn rename(&self, from: &str, to: &str, options: ProjectFsRenameOptions) -> Result<()>;
     /// Remove a path.
     async fn rm(&self, path: &str, options: ProjectFsRmOptions) -> Result<()>;
 }
@@ -177,8 +176,13 @@ fn assert_read_length(length: i64) -> Result<()> {
 }
 
 /// The stream's bytes; more than `length` (a box ignoring the range it was asked for) fails.
-async fn collect(stream: Readable, length: i64) -> Result<Bytes> {
+pub async fn collect(stream: Readable, length: i64) -> Result<Bytes> {
     let mut bytes = Vec::new();
+    collect_into(&mut bytes, stream, length).await?;
+    Ok(bytes.into())
+}
+/// [`collect`] into `bytes` (empty), which holds what has arrived meanwhile, for a caller that gives up on the rest.
+pub async fn collect_into(bytes: &mut Vec<u8>, stream: Readable, length: i64) -> Result<()> {
     let mut chunks = stream.iter();
     while let Some(chunk) = chunks.next().await {
         bytes.extend_from_slice(&chunk?);
@@ -187,22 +191,16 @@ async fn collect(stream: Readable, length: i64) -> Result<Bytes> {
             return Err(Error::range_error(format!("Read more than the {length} bytes asked for")));
         }
     }
-    Ok(bytes.into())
+    Ok(())
 }
 
-/// [`ProjectFs`] on this machine.
+/// The reads of [`ProjectFs`] on this machine.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HostProjectFs;
 
-#[async_trait(?Send)]
-impl ProjectFs for HostProjectFs {
-    fn location(&self) -> ProjectFsPlace {
-        ProjectFsPlace::Host
-    }
-    async fn assert_inside(&self, root: &str, target: &str) -> Result<String> {
-        assert_inside_fs_root(root, target).await
-    }
-    async fn stat(&self, path: &str, options: ProjectFsStatOptions) -> Result<Option<ProjectFsStat>> {
+impl HostProjectFs {
+    /// [`ProjectFs::stat`].
+    pub async fn stat(&self, path: &str, options: ProjectFsStatOptions) -> Result<Option<ProjectFsStat>> {
         let found = if options.follow_symlinks { fs::stat(path).await } else { fs::lstat(path).await };
         match found {
             Ok(s) => Ok(Some(ProjectFsStat {
@@ -216,7 +214,8 @@ impl ProjectFs for HostProjectFs {
             Err(error) => Err(error),
         }
     }
-    async fn readdir(&self, path: &str) -> Result<Vec<ProjectFsDirEntry>> {
+    /// [`ProjectFs::readdir`].
+    pub async fn readdir(&self, path: &str) -> Result<Vec<ProjectFsDirEntry>> {
         let dirents = fs::readdir_types(path).await?;
         let entries = dirents.into_iter().map(|dirent| {
             let full = posix::join(&[path, &dirent.name]);
@@ -231,9 +230,6 @@ impl ProjectFs for HostProjectFs {
             }
         });
         Ok(rt::promise::all_settled(entries).await)
-    }
-    async fn realpath(&self, path: &str) -> Result<String> {
-        fs::realpath(path).await
     }
     async fn read_stream(&self, path: &str, options: ProjectFsReadOptions) -> Result<Readable> {
         let start = options.offset.unwrap_or(0);
@@ -254,41 +250,11 @@ impl ProjectFs for HostProjectFs {
         opened.promise().await?;
         Ok(stream.into())
     }
-    async fn read(&self, path: &str, options: ProjectFsBoundedReadOptions) -> Result<Bytes> {
+    /// [`ProjectFs::read`].
+    pub async fn read(&self, path: &str, options: ProjectFsBoundedReadOptions) -> Result<Bytes> {
         assert_read_length(options.length)?;
         let length = options.length;
         collect(self.read_stream(path, options.into()).await?, length).await
-    }
-    async fn write_file(&self, path: &str, data: ProjectFsData, options: ProjectFsWriteOptions) -> Result<()> {
-        if options.mkdirs {
-            fs::mkdir(&posix::dirname(path), MkdirOptions::RECURSIVE).await?;
-        }
-        let tmp = format!("{path}.orq-tmp-{}-{}", rt::process::pid(), rt::time::now_ms());
-        let source = match data {
-            ProjectFsData::Stream(stream) => stream,
-            ProjectFsData::Bytes(bytes) => Readable::from_chunks([bytes]),
-            ProjectFsData::Text(text) => Readable::from_chunks([Bytes::from(text)]),
-        };
-        let write = async {
-            let target = fs::create_write_stream(&tmp, WriteStreamOptions { flags: Some("wx"), mode: options.mode, ..Default::default() });
-            pipeline(&[&source, &target]).await?;
-            fs::rename(&tmp, path).await
-        };
-        if let Err(error) = write.await {
-            let _ = fs::rm(&tmp, RmOptions::new().force(true)).await;
-            return Err(error);
-        }
-        Ok(())
-    }
-    async fn mkdir(&self, path: &str, options: ProjectFsMkdirOptions) -> Result<()> {
-        fs::mkdir(path, MkdirOptions::new().recursive(options.recursive)).await?;
-        Ok(())
-    }
-    async fn rename(&self, from: &str, to: &str) -> Result<()> {
-        fs::rename(from, to).await
-    }
-    async fn rm(&self, path: &str, options: ProjectFsRmOptions) -> Result<()> {
-        fs::rm(path, RmOptions::new().recursive(options.recursive).force(options.force)).await
     }
 }
 
@@ -319,6 +285,14 @@ impl BoxProjectFs {
     /// Host path of a box path the box answered with; an [`FsSandboxError`] when the box answered a path outside the mapping.
     pub fn to_host(&self, box_path: &str) -> Result<String> {
         self.paths.to_host(box_path).ok_or_else(|| FsSandboxError::new(format!("Path is outside the sandbox: {box_path}")).into())
+    }
+
+    /// Host path of what a box file in the host directory `dir` calls `path`; `None` when it is outside the mapping.
+    pub fn resolve_pointer(&self, dir: &str, path: &str) -> Option<String> {
+        if self.paths.api.is_absolute(path) {
+            return self.paths.to_host(path);
+        }
+        self.paths.to_host(&self.paths.join(&self.to_box(dir).ok()?, &[path]))
     }
 
     /// realpath of a BOX path, answered as a box path.
@@ -362,9 +336,6 @@ impl BoxProjectFs {
 
 #[async_trait(?Send)]
 impl ProjectFs for BoxProjectFs {
-    fn location(&self) -> ProjectFsPlace {
-        ProjectFsPlace::Box
-    }
     async fn assert_inside(&self, root: &str, target: &str) -> Result<String> {
         let resolved_root = posix::resolve(&[root]);
         let resolved = posix::resolve(&[target]);
@@ -445,9 +416,9 @@ impl ProjectFs for BoxProjectFs {
         })
         .await
     }
-    async fn rename(&self, from: &str, to: &str) -> Result<()> {
+    async fn rename(&self, from: &str, to: &str, options: ProjectFsRenameOptions) -> Result<()> {
         self.call(async {
-            let params = BoxFsRenameParams { from: self.to_box(from)?, to: self.to_box(to)? };
+            let params = BoxFsRenameParams { from: self.to_box(from)?, to: self.to_box(to)?, no_replace: options.no_replace.then_some(true) };
             self.connection.request(box_methods::FsRename, params, Default::default()).await
         })
         .await

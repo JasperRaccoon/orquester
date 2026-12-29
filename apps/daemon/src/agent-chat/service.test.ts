@@ -1,23 +1,15 @@
 import { strict as assert } from "node:assert";
 import { EventEmitter, once } from "node:events";
-import { createWriteStream } from "node:fs";
-import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import Fastify, { type FastifyInstance } from "fastify";
 import { MAX_UPLOAD_BYTES, type AgentAccount, type RegistryEntry } from "@orquester/api";
-import {
-  agentHostSocketPath,
-  agentHostTokenPath,
-  createDefaultClientConfig,
-  createDefaultDaemonConfig,
-  parseSessionsConfig
-} from "@orquester/config";
+import { parseSessionsConfig } from "@orquester/config";
 import { Broadcaster } from "../broadcaster.ts";
-import { createServer as createDaemonApp } from "../index.ts";
 import { InjectDaemonApi } from "../mcp/daemon-api.ts";
 import {
   AGENT_HOST_PROTOCOL_VERSION,
@@ -25,7 +17,9 @@ import {
   type ForkHostThreadRequest,
   type SetThreadIdentityRequest
 } from "../agent-host/host-protocol.ts";
+import { testServer } from "../server-testing.ts";
 import { AgentChatService, FORK_CONFIRM_MAX_BACKOFF_MS, FORK_CONFIRM_MAX_REFUSALS, type ChatLaunchEnv } from "./service.ts";
+import { baseServiceOptions, HOST_HEALTH, listenAsHost } from "./service.testing.ts";
 import { ChatSessionError, ChatSessionManager } from "./chat-sessions.ts";
 import { HostUnavailableError } from "./host-client.ts";
 import { UploadTooLargeError } from "../upload-stream.ts";
@@ -38,14 +32,18 @@ import {
 } from "@orquester/api/agent-chat";
 import { HtmlPreviewError, type HtmlPageRenderer } from "../html-preview/index.ts";
 
-// §6.1 thread creation: the tab record first, then the host thread, and the
+// thread creation: the tab record first, then the host thread, and the
 // launch environment a chat thread gets must be EXACTLY what a terminal launch
-// of the same registry entry gets today (§3.1 "Launch environment").
+// of the same registry entry gets today.
+
+/** An `assert.rejects` check: a `ChatSessionError` of `code`, its message matching `pattern` when given. */
+const refused = (code: string, pattern?: RegExp) => (error: unknown) =>
+  error instanceof ChatSessionError && error.code === code && (pattern?.test(error.message) ?? true);
 
 interface Fixture {
   service: AgentChatService;
   created: CreateHostThreadRequest[];
-  /** §3.4 account switches that reached the fake host, in order. */
+  /** account switches that reached the fake host, in order. */
   identities: Array<{ threadId: string; body: SetThreadIdentityRequest }>;
   /** Set to make the fake host refuse the thread. */
   refuse: { status: number; body: unknown } | null;
@@ -84,18 +82,18 @@ interface Fixture {
   refreshes: string[];
   /** Merged into the fake host's `/health` answer (`makeFixture`'s `health` option). */
   health: Record<string, unknown>;
-  /** Agent goals §5.7: every `POST /goals/hold` the fake host received. */
+  /** Agent goals: every `POST /goals/hold` the fake host received. */
   holdRequests: Array<{ body: string; headers: IncomingMessage["headers"] }>;
   /** What the fake host answers `POST /goals/hold`. */
   holdAnswer: { status: number; body: unknown };
-  /** Agent goals §5.7 legacy handover: the snapshot the fake host answers per thread (`GET /threads/:id/thread`). */
+  /** legacy handover: the snapshot the fake host answers per thread (`GET /threads/:id/thread`). */
   snapshots: Record<string, { status: number; body: unknown }>;
   /** Every `POST /threads/:id/session/stop` the fake host received. */
   sessionStops: Array<{ threadId: string; body: string }>;
   /** Every `POST /goals/resume-sessions` the fake host received, and its answer. */
   resumeRequests: string[];
   resumeAnswer: { status: number; body: unknown };
-  /** Agent profile §4.8: how many `POST /opencode/recycle-idle` reached the fake host. */
+  /** how many `POST /opencode/recycle-idle` reached the fake host. */
   recycleRequests: number;
   /** Their bodies, parsed. */
   recycleBodies: unknown[];
@@ -118,7 +116,6 @@ interface Fixture {
   broadcasts: EventEmitter;
   /** Resolves once the service has logged a line holding `text`, before this call or after it. */
   logged(text: string): Promise<void>;
-  cleanup(): Promise<void>;
 }
 
 const CLAUDE: RegistryEntry = {
@@ -150,7 +147,9 @@ const OPENCODE: RegistryEntry = {
   chat: { adapter: "opencode" }
 };
 
+/** A service over a fake host, both stopped and removed when `t` ends. */
 async function makeFixture(
+  t: TestContext,
   entry: RegistryEntry,
   launch: ChatLaunchEnv | null,
   options: {
@@ -158,7 +157,7 @@ async function makeFixture(
     /** Set before boot adoption, which is the first thing to read `/health`. */
     health?: Record<string, unknown>;
     holdAnswer?: { status: number; body: unknown };
-    /** The agent pages' browser (design 2026-10-14 §2.1); none by default. */
+    /** The agent pages' browser; none by default. */
     htmlPreview?: HtmlPageRenderer;
     /** More registry entries beside `entry` (a continuation in another agent). */
     extraEntries?: RegistryEntry[];
@@ -168,13 +167,6 @@ async function makeFixture(
     now?: () => number;
   } = {}
 ): Promise<Fixture> {
-  const appdir = await mkdtemp(join(tmpdir(), "orq-chat-service-"));
-  // The REAL paths, so boot adoption probes the fake host rather than deciding
-  // nothing is listening and spawning one. No host process is ever started
-  // here: the tmux boundary below refuses any attempt to start one.
-  const socketPath = agentHostSocketPath(appdir, "linux");
-  await mkdir(join(appdir, "daemon"), { recursive: true });
-  await writeFile(agentHostTokenPath(appdir), "test-token\n", { mode: 0o600 });
   const lines: string[] = [];
   const log = new EventEmitter();
   const state: Fixture = {
@@ -186,7 +178,7 @@ async function makeFixture(
     refuseUpload: null,
     refuseUploadAfterBody: null,
     onUpload: null,
-    appdir,
+    appdir: "",
     launchFor: () => launch,
     accounts: [],
     refreshes: [],
@@ -212,23 +204,16 @@ async function makeFixture(
     logged: async (text) => {
       while (!lines.some((line) => line.includes(text))) await once(log, "line");
     },
-    service: null as unknown as AgentChatService,
-    cleanup: async () => {
-      await state.service.stop();
-      // An upload a test left open would otherwise hold `close` forever.
-      host.closeAllConnections();
-      await new Promise<void>((resolve) => host.close(() => resolve()));
-      await rm(appdir, { recursive: true, force: true });
-    }
+    service: null as unknown as AgentChatService
   };
-  const host = createServer((req: IncomingMessage, res: ServerResponse) => {
+  const host = await listenAsHost((req, res) => {
+    const reply = (answer: { status: number; body: unknown }) =>
+      res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
     res.on("finish", () => state.requests.emit(req.url ?? "/"));
     const upload = req.method === "POST" && /^\/threads\/[^/]+\/attachments(?:\?|$)/.test(req.url ?? "");
     if (upload) state.onUpload?.(req);
     if (upload && state.refuseUpload) {
-      res
-        .writeHead(state.refuseUpload.status, { "content-type": "application/json" })
-        .end(JSON.stringify(state.refuseUpload.body));
+      reply(state.refuseUpload);
       return;
     }
     const chunks: Buffer[] = [];
@@ -236,45 +221,31 @@ async function makeFixture(
     req.on("end", () => {
       const body = Buffer.concat(chunks).toString("utf8");
       if (upload && state.refuseUploadAfterBody) {
-        res
-          .writeHead(state.refuseUploadAfterBody.status, { "content-type": "application/json" })
-          .end(JSON.stringify(state.refuseUploadAfterBody.body));
+        reply(state.refuseUploadAfterBody);
         return;
       }
       if (req.url === "/health") {
-        res.writeHead(200, { "content-type": "application/json" }).end(
-          JSON.stringify({
-            ok: true,
-            protocolVersion: 1,
-            hostInstanceId: "host-1",
-            liveThreadIds: [],
-            activeTurnThreadIds: [],
-            pid: 111,
-            startedAt: "2026-09-21T00:00:00.000Z",
-            ...state.health
-          })
-        );
+        reply({
+          status: 200,
+          body: { ...HOST_HEALTH, ...state.health }
+        });
         return;
       }
       if (req.url === "/goals/hold" && req.method === "POST") {
         state.holdRequests.push({ body, headers: req.headers });
-        res
-          .writeHead(state.holdAnswer.status, { "content-type": "application/json" })
-          .end(JSON.stringify(state.holdAnswer.body));
+        reply(state.holdAnswer);
         return;
       }
       const snapshot = /^\/threads\/([^/]+)\/thread$/.exec(req.url ?? "");
       if (snapshot && req.method === "GET" && state.snapshots[decodeURIComponent(snapshot[1]!)]) {
         const answer = state.snapshots[decodeURIComponent(snapshot[1]!)]!;
-        res
-          .writeHead(answer.status, { "content-type": "application/json" })
-          .end(JSON.stringify(answer.body));
+        reply(answer);
         return;
       }
       const sessionStop = /^\/threads\/([^/]+)\/session\/stop$/.exec(req.url ?? "");
       if (sessionStop && req.method === "POST") {
         state.sessionStops.push({ threadId: decodeURIComponent(sessionStop[1]!), body });
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ seq: 7 }));
+        reply({ status: 200, body: { seq: 7 } });
         return;
       }
       if (req.url === "/opencode/recycle-idle" && req.method === "POST") {
@@ -285,24 +256,18 @@ async function makeFixture(
           req.socket.destroy();
           return;
         }
-        res
-          .writeHead(answer.status, { "content-type": "application/json" })
-          .end(JSON.stringify(answer.body));
+        reply(answer);
         return;
       }
       if (req.url === "/goals/resume-sessions" && req.method === "POST") {
         state.resumeRequests.push(body);
-        res
-          .writeHead(state.resumeAnswer.status, { "content-type": "application/json" })
-          .end(JSON.stringify(state.resumeAnswer.body));
+        reply(state.resumeAnswer);
         return;
       }
       const refresh = /^\/providers\/([^/]+)\/refresh$/.exec(req.url ?? "");
       if (refresh && req.method === "POST") {
         state.refreshes.push(decodeURIComponent(refresh[1] ?? ""));
-        res
-          .writeHead(200, { "content-type": "application/json" })
-          .end(JSON.stringify({ changed: true }));
+        reply({ status: 200, body: { changed: true } });
         return;
       }
       if (req.url === "/threads" && req.method === "POST") {
@@ -312,12 +277,10 @@ async function makeFixture(
           return;
         }
         if (state.refuse) {
-          res
-            .writeHead(state.refuse.status, { "content-type": "application/json" })
-            .end(JSON.stringify(state.refuse.body));
+          reply(state.refuse);
           return;
         }
-        res.writeHead(200, { "content-type": "application/json" }).end("{}");
+        reply({ status: 200, body: {} });
         return;
       }
       const fork = /^\/threads\/([^/]+)\/fork$/.exec(req.url ?? "");
@@ -334,7 +297,7 @@ async function makeFixture(
           const confirmed = state.confirmAnswer ?? (held
             ? { status: 200, body: { head: { id: request.threadId, lineage: held }, strategy: "native", lineage: held } }
             : { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: `Thread '${request.threadId}' was not found.` } } });
-          res.writeHead(confirmed.status, { "content-type": "application/json" }).end(JSON.stringify(confirmed.body));
+          reply(confirmed);
           return;
         }
         const lineage = held ?? {
@@ -355,7 +318,7 @@ async function makeFixture(
           req.socket.destroy();
           return;
         }
-        res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
+        reply(answer);
         return;
       }
       const identity = /^\/threads\/([^/]+)\/identity$/.exec(req.url ?? "");
@@ -365,54 +328,32 @@ async function makeFixture(
           body: JSON.parse(body) as SetThreadIdentityRequest
         });
         if (state.refuseIdentity) {
-          res
-            .writeHead(state.refuseIdentity.status, { "content-type": "application/json" })
-            .end(JSON.stringify(state.refuseIdentity.body));
+          reply(state.refuseIdentity);
           return;
         }
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ seq: 42 }));
+        reply({ status: 200, body: { seq: 42 } });
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" }).end("{}");
+      reply({ status: 200, body: {} });
     });
   });
-  // The real host's timeouts (`agent-host/server/http-server.ts`): none. A
-  // connection closes only when one end tears it down. With Node's defaults
-  // the fake host closed an idle connection itself after 5 s, so a test that
-  // waited on that close passed whether or not the daemon tore anything down.
-  host.keepAliveTimeout = 0;
-  host.headersTimeout = 0;
-  host.requestTimeout = 0;
-  await new Promise<void>((resolve) => host.listen(socketPath, resolve));
+  state.appdir = host.appdir;
 
   const createService = () => new AgentChatService({
     ...(options.now !== undefined ? { now: options.now } : {}),
-    baseDir: appdir,
-    daemonDir: join(appdir, "daemon"),
-    platform: "linux",
-    cwd: appdir,
-    sessionPath: "/usr/bin",
-    env: {},
-    tmux: {
-      hasServiceSession: async () => false,
-      killServiceSession: async () => { throw new Error("the fixture must never kill a host"); },
-      newServiceSession: async () => { throw new Error("the fixture must adopt the fake host"); }
-    },
+    ...baseServiceOptions(host.appdir),
     broadcaster: { publish: (_topic, kind) => { state.broadcasts.emit(kind); } },
-    push: { notifyStructural: async () => undefined },
     registryEntry: (refId) => (refId === entry.id ? entry : options.extraEntries?.find((extra) => extra.id === refId)),
     ...(options.gitStatusShort ? { gitStatusShort: options.gitStatusShort } : {}),
     resolveLaunchEnv: async (_entry, ctx) => state.launchFor(ctx),
     listManagedAccounts: () => ({ accounts: state.accounts }),
-    systemClaudeConfigFile: () => join(appdir, ".claude.json"),
     // The real confinement lives in `index.ts` (realpath + assertInsideFsRoot);
     // here the sandbox is `<appdir>/ws`, so a path outside it answers null.
     resolveTrustedProjectDir: async (projectPath) => {
-      const root = join(appdir, "ws");
+      const root = join(host.appdir, "ws");
       const resolvedPath = resolve(projectPath);
       return resolvedPath === root || resolvedPath.startsWith(root + sep) ? resolvedPath : null;
     },
-    sendAttachment: async (reply) => reply,
     logger: {
       log: (line) => {
         lines.push(String(line));
@@ -422,6 +363,10 @@ async function makeFixture(
     ...(options.htmlPreview ? { htmlPreview: options.htmlPreview } : {})
   });
   state.service = createService();
+  t.after(async () => {
+    await state.service.stop();
+    await host.close();
+  });
   state.restart = async () => {
     const records = parseSessionsConfig(JSON.parse(JSON.stringify({ version: 1, sessions: state.service.chat.records() }))).sessions;
     const deletes = state.service.chat.pendingThreadDeletes();
@@ -438,8 +383,8 @@ async function makeFixture(
   return state;
 }
 
-test("the launch env is the registry entry's env UNDER the resolveExtraEnv contributors", async () => {
-  const f = await makeFixture(CLAUDE, {
+test("the launch env is the registry entry's env UNDER the resolveExtraEnv contributors", async (t) => {
+  const f = await makeFixture(t, CLAUDE, {
     // The account + timeout contributors, exactly as they run for a terminal.
     env: {
       CLAUDE_CONFIG_DIR: "/var/lib/orquester/daemon/agent-accounts/claude/acc-1/home",
@@ -466,15 +411,13 @@ test("the launch env is the registry entry's env UNDER the resolveExtraEnv contr
   assert.equal(body.home, "account");
   assert.equal(body.accountId, "acc-1");
   assert.equal(body.homePath, "/var/lib/orquester/daemon/agent-accounts/claude/acc-1/home");
-  await f.cleanup();
 });
 
-test("Antigravity only uses the host CLI login and excludes Google credentials from persisted launches", async t => {
-  const f = await makeFixture({
+test("Antigravity only uses the host CLI login and excludes Google credentials from persisted launches", async (t) => {
+  const f = await makeFixture(t, {
     ...OPENCODE, id: "agy", name: "Antigravity", chat: { adapter: "antigravity" },
     env: { GEMINI_HOME: "/alternate", GEMINI_API_KEY: "ambient", LANG: "es" }
   }, { env: { GOOGLE_APPLICATION_CREDENTIALS: "/alternate/key.json" } });
-  t.after(() => f.cleanup());
   const request = { kind: "agent-chat" as const, refId: "agy", projectPath: "/w/p" };
   await assert.rejects(f.service.createSession({ ...request, accountId: "another" }, 0), /CLI login/);
   await f.service.createSession(request, 0);
@@ -484,8 +427,8 @@ test("Antigravity only uses the host CLI login and excludes Google credentials f
   assert.deepEqual(f.created[0].launchEnv, { LANG: "es" });
 });
 
-test("an OpenCode thread carries its per-launcher env file and the PROJECT ROOT", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("an OpenCode thread carries its per-launcher env file and the PROJECT ROOT", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   await f.service.createSession(
     { kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p" },
     0
@@ -497,12 +440,11 @@ test("an OpenCode thread carries its per-launcher env file and the PROJECT ROOT"
   assert.equal(body.home, "system");
   assert.equal(body.homePath, undefined);
   assert.equal("serverPool" in body, false, "no keyed server named: the project's global one");
-  await f.cleanup();
 });
 
-test("a keyed OpenCode server named by the launch env reaches the host on create, fork and a fork's reconcile", async () => {
+test("a keyed OpenCode server named by the launch env reaches the host on create, fork and a fork's reconcile", async (t) => {
   const serverPool = { key: "profile-a", env: { XDG_CONFIG_HOME: "/profiles/a/xdg" }, unsetEnv: ["X"] };
-  const f = await makeFixture(OPENCODE, { env: {}, serverPool });
+  const f = await makeFixture(t, OPENCODE, { env: {}, serverPool });
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "opencode", projectPath: "/w/p" }, 0);
   assert.deepEqual(f.created[0]?.serverPool, serverPool);
   assert.equal(f.created[0]?.launchEnv?.XDG_CONFIG_HOME, undefined, "the server's env, never the launcher env");
@@ -514,10 +456,9 @@ test("a keyed OpenCode server named by the launch env reaches the host on create
   const confirm = f.forks.at(-1)!.body;
   assert.equal(confirm.confirmOnly, true);
   assert.deepEqual(confirm.serverPool, serverPool);
-  await f.cleanup();
 });
 
-test("trust is granted for the validated projectPath, NEVER the request's cwd", async () => {
+test("trust is granted for the validated projectPath, NEVER the request's cwd", async (t) => {
   // Claude's trust dialog is a security control: an untrusted directory's hooks
   // (arbitrary shell as the daemon user, which holds scoped passwordless sudo)
   // are ignored until it is accepted. A client naming any `cwd` on the box must
@@ -525,6 +466,7 @@ test("trust is granted for the validated projectPath, NEVER the request's cwd", 
   // grant also applies to every future terminal `claude` tab on that path.
   const dir = await mkdtemp(join(tmpdir(), "orq-claude-home-"));
   const f = await makeFixture(
+    t,
     CLAUDE,
     { env: { CLAUDE_CONFIG_DIR: dir }, accountId: "acc-1" }
   );
@@ -538,12 +480,12 @@ test("trust is granted for the validated projectPath, NEVER the request's cwd", 
   assert.equal(projects["/some/other/repo"], undefined, "an arbitrary cwd is never trusted");
   assert.deepEqual(Object.keys(projects), [projectPath]);
   await rm(dir, { recursive: true, force: true });
-  await f.cleanup();
 });
 
-test("a projectPath outside the sandbox grants NO trust, and the launch still works", async () => {
+test("a projectPath outside the sandbox grants NO trust, and the launch still works", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "orq-claude-home-"));
   const f = await makeFixture(
+    t,
     CLAUDE,
     { env: { CLAUDE_CONFIG_DIR: dir }, accountId: "acc-1" }
   );
@@ -554,10 +496,9 @@ test("a projectPath outside the sandbox grants NO trust, and the launch still wo
   await assert.rejects(() => readFile(join(dir, ".claude.json"), "utf8"), /ENOENT/);
   assert.equal(f.created.length, 1, "home prep never blocks a launch");
   await rm(dir, { recursive: true, force: true });
-  await f.cleanup();
 });
 
-test("a Grok thread no longer touches any home config file", async () => {
+test("a Grok thread no longer touches any home config file", async (t) => {
   // Regression: the daemon used to write `[features] support_permission` and
   // `auto_update` into `<grokHome>/config.toml`, which on a managed account
   // home is a SYMLINK to the daemon user's own `~/.grok/config.toml`.
@@ -567,6 +508,7 @@ test("a Grok thread no longer touches any home config file", async () => {
   await writeFile(shared, "[compat.claude]\nhooks = false\n", "utf8");
   await symlink(shared, link);
   const f = await makeFixture(
+    t,
     { ...OPENCODE, id: "grok", name: "Grok", env: {}, chat: { adapter: "grok" } },
     { env: { GROK_HOME: grokHome }, accountId: "acc-1" }
   );
@@ -582,11 +524,10 @@ test("a Grok thread no longer touches any home config file", async () => {
   );
   assert.equal(f.created.length, 1);
   await rm(grokHome, { recursive: true, force: true });
-  await f.cleanup();
 });
 
-test("the tab record is written FIRST and rolled back when the host refuses", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("the tab record is written FIRST and rolled back when the host refuses", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   f.refuse = {
     status: 400,
     body: { error: { code: "RESUME_UNAVAILABLE", message: "no resume path for that home" } }
@@ -597,15 +538,14 @@ test("the tab record is written FIRST and rolled back when the host refuses", as
         { kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p" },
         0
       ),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "RESUME_UNAVAILABLE"
+    refused("RESUME_UNAVAILABLE")
   );
   assert.equal(f.created.length, 1, "the host was asked");
   assert.deepEqual(f.service.chat.list(), [], "a tab pointing at no thread is worse than none");
-  await f.cleanup();
 });
 
-test("a host that stops answering a create reads as not responding, not as not running", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("a host that stops answering a create reads as not responding, not as not running", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   // Adopted and still healthy to the supervisor, but the request gets no answer.
   f.dropCreate = true;
   await assert.rejects(
@@ -620,11 +560,10 @@ test("a host that stops answering a create reads as not responding, not as not r
       error.message === "The agent host is not responding. Try again in a moment."
   );
   assert.deepEqual(f.service.chat.list(), [], "the tab is rolled back");
-  await f.cleanup();
 });
 
-test("a conversation already open elsewhere is refused with the owning tab's id", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("a conversation already open elsewhere is refused with the owning tab's id", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   f.refuse = {
     status: 409,
     body: {
@@ -653,25 +592,23 @@ test("a conversation already open elsewhere is refused with the owning tab's id"
       error.ownerSessionId === "owner-tab"
   );
   assert.deepEqual(f.service.chat.list(), [], "the refused tab is rolled back");
-  await f.cleanup();
 });
 
-test("an agent row with no chat adapter cannot open a chat tab", async () => {
-  const f = await makeFixture({ ...OPENCODE, chat: undefined }, null);
+test("an agent row with no chat adapter cannot open a chat tab", async (t) => {
+  const f = await makeFixture(t, { ...OPENCODE, chat: undefined }, null);
   await assert.rejects(
     () =>
       f.service.createSession(
         { kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p" },
         0
       ),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "SESSION_UNAVAILABLE"
+    refused("SESSION_UNAVAILABLE")
   );
   assert.equal(f.created.length, 0);
-  await f.cleanup();
 });
 
-test("a resume id the adapter cannot use is refused at creation, never degraded", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("a resume id the adapter cannot use is refused at creation, never degraded", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   for (const conversationId of ["../escape", "-rf", "", "a/../b", 42 as unknown as string]) {
     await assert.rejects(
       () =>
@@ -685,16 +622,15 @@ test("a resume id the adapter cannot use is refused at creation, never degraded"
           },
           0
         ),
-      (error: unknown) => error instanceof ChatSessionError && error.code === "RESUME_UNAVAILABLE",
+      refused("RESUME_UNAVAILABLE"),
       String(conversationId)
     );
   }
   assert.equal(f.created.length, 0, "an unusable resume never reaches the host");
-  await f.cleanup();
 });
 
-test("§6.1's fields ride the nested `chat` block the client sends", async () => {
-  const f = await makeFixture(CLAUDE, {
+test("the fields ride the nested `chat` block the client sends", async (t) => {
+  const f = await makeFixture(t, CLAUDE, {
     env: { CLAUDE_CONFIG_DIR: "/homes/acc-1" },
     accountId: "acc-1"
   });
@@ -718,11 +654,10 @@ test("§6.1's fields ride the nested `chat` block the client sends", async () =>
   assert.deepEqual(body.modelSelection, { model: "" });
   assert.equal(body.runtimeMode, "auto-accept-edits");
   assert.deepEqual(body.resume, { home: "account", conversationId: "0199-abc.def/history" });
-  await f.cleanup();
 });
 
-test("a bad resume in the nested block is refused just as the flat one is", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("a bad resume in the nested block is refused just as the flat one is", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   await assert.rejects(
     () =>
       f.service.createSession(
@@ -735,23 +670,22 @@ test("a bad resume in the nested block is refused just as the flat one is", asyn
         },
         0
       ),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "RESUME_UNAVAILABLE"
+    refused("RESUME_UNAVAILABLE")
   );
   assert.equal(f.created.length, 0);
-  await f.cleanup();
 });
 
-// --- workflows §5.10: the session owner ----------------------------------
+// --- workflows: the session owner ----------------------------------
 
-test("a workflow owner rides create → summary → sessions.json → re-adoption after a restart", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("a workflow owner rides create → summary → sessions.json → re-adoption after a restart", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   const owner = { kind: "workflow" as const, workflowId: "wf-1", runId: "run-1", nodeId: "node-1" };
   const summary = await f.service.createSession(
     { kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p", owner },
     0
   );
   assert.deepEqual(summary.owner, owner);
-  // A §6.4 field update replaces the derived fields, never the owner.
+  // A field update replaces the derived fields, never the owner.
   const updated = f.service.chat.applyFields(summary.id, {
     hasPendingApprovals: true,
     hasPendingUserInput: false,
@@ -771,11 +705,10 @@ test("a workflow owner rides create → summary → sessions.json → re-adoptio
   reloaded.adopt(parseSessionsConfig(onDisk).sessions);
   assert.deepEqual(reloaded.get(summary.id)?.owner, owner);
   assert.deepEqual(reloaded.records()[0]?.owner, owner, "a re-write keeps it");
-  await f.cleanup();
 });
 
-test("the service refuses a malformed owner before the tab or the thread exists", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("the service refuses a malformed owner before the tab or the thread exists", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   await assert.rejects(
     () =>
       f.service.createSession(
@@ -788,18 +721,17 @@ test("the service refuses a malformed owner before the tab or the thread exists"
         },
         0
       ),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_OWNER"
+    refused("INVALID_OWNER")
   );
   assert.equal(f.created.length, 0);
   assert.deepEqual(f.service.chat.list(), []);
-  await f.cleanup();
 });
 
-// --- §3.4 switching an existing thread's account ---------------------------
+// --- switching an existing thread's account ---------------------------
 
 /** A `claude` chat tab on `acc-1`, plus a second account it can move to. */
-async function switchableFixture(): Promise<Fixture & { sessionId: string }> {
-  const f = await makeFixture(CLAUDE, {
+async function switchableFixture(t: TestContext): Promise<Fixture & { sessionId: string }> {
+  const f = await makeFixture(t, CLAUDE, {
     env: { CLAUDE_CONFIG_DIR: "/homes/acc-1" },
     accountId: "acc-1"
   });
@@ -820,8 +752,8 @@ async function switchableFixture(): Promise<Fixture & { sessionId: string }> {
   return Object.assign(f, { sessionId: summary.id });
 }
 
-test("a switch recomputes the launch env, calls the host, THEN moves the tab record", async () => {
-  const f = await switchableFixture();
+test("a switch recomputes the launch env, calls the host, THEN moves the tab record", async (t) => {
+  const f = await switchableFixture(t);
   const before = f.service.chat.get(f.sessionId)?.accountId;
   assert.equal(before, "acc-1");
 
@@ -843,11 +775,10 @@ test("a switch recomputes the launch env, calls the host, THEN moves the tab rec
     "the per-launcher env file is recomposed too, exactly as at create"
   );
   assert.equal(f.service.chat.get(f.sessionId)?.accountId, "acc-2");
-  await f.cleanup();
 });
 
-test("a switch carries the recomposed serverPool: the host replaces launch.json's with it", async () => {
-  const f = await switchableFixture();
+test("a switch carries the recomposed serverPool: the host replaces launch.json's with it", async (t) => {
+  const f = await switchableFixture(t);
   f.launchFor = (ctx) => ({
     env: { CLAUDE_CONFIG_DIR: `/homes/${ctx.accountId}` },
     accountId: ctx.accountId!,
@@ -855,33 +786,30 @@ test("a switch carries the recomposed serverPool: the host replaces launch.json'
   });
   await f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" });
   assert.deepEqual(f.identities[0]!.body.serverPool, { key: "keyed", env: { A: "1" } });
-  await f.cleanup();
 });
 
-test("switching to System clears the account and never falls back to the family default", async () => {
-  const f = await switchableFixture();
+test("switching to System clears the account and never falls back to the family default", async (t) => {
+  const f = await switchableFixture(t);
   await f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "system" });
   const body = f.identities[0]!.body;
   assert.equal(body.accountId, "");
   assert.equal(body.home, "system");
   assert.equal(body.homePath, undefined);
   assert.equal(f.service.chat.get(f.sessionId)?.accountId, undefined);
-  await f.cleanup();
 });
 
-test("a busy switch's own step asks the host to lift its goal refusals; the ordinary switch never does", async () => {
-  const f = await switchableFixture();
+test("a busy switch's own step asks the host to lift its goal refusals; the ordinary switch never does", async (t) => {
+  const f = await switchableFixture(t);
   await f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" });
   await f.service.switchAccountNow(f.sessionId, { commandId: "c2", accountId: "acc-1", busySwitch: true });
   assert.deepEqual(
     f.identities.map((identity) => identity.body.busySwitch),
     [undefined, true]
   );
-  await f.cleanup();
 });
 
-test("while a busy switch stands on the tab, another account switch is refused before it reaches the host", async () => {
-  const f = await switchableFixture();
+test("while a busy switch stands on the tab, another account switch is refused before it reaches the host", async (t) => {
+  const f = await switchableFixture(t);
   f.service.chat.setAccountSwitch(f.sessionId, {
     commandId: "sw-1",
     fromAccountId: "acc-1",
@@ -890,87 +818,63 @@ test("while a busy switch stands on the tab, another account switch is refused b
     step: "settling",
     goal: null
   });
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED"
-  );
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }), refused("COMMAND_REJECTED"));
   assert.equal(f.identities.length, 0);
-  await f.cleanup();
 });
 
-test("an account of another family is refused rather than silently degraded to System", async () => {
+test("an account of another family is refused rather than silently degraded to System", async (t) => {
   // `AgentAccountsService.resolveLaunchEnv` answers null for a wrong-family id,
   // which would launch the SYSTEM identity while the tab claimed the account.
-  const f = await switchableFixture();
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "cod-1" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_COMMAND"
-  );
+  const f = await switchableFixture(t);
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "cod-1" }), refused("INVALID_COMMAND"));
   assert.equal(f.identities.length, 0, "nothing reached the host");
   assert.equal(f.service.chat.get(f.sessionId)?.accountId, "acc-1");
-  await f.cleanup();
 });
 
-test("an OpenCode thread cannot switch accounts", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("a create naming an account that is gone or of another family is refused, never run as the System login", async (t) => {
+  const f = await switchableFixture(t);
+  // What `AgentAccountsService.resolveLaunchEnv` answers for either.
+  f.launchFor = () => null;
+  for (const accountId of ["gone", "cod-1"]) {
+    await assert.rejects(
+      f.service.createSession({ kind: "agent-chat", refId: "claude", accountId, projectPath: "/w/p" }, 1),
+      (error: unknown) =>
+        error instanceof ChatSessionError && error.code === "INVALID_COMMAND" && error.message === 'That account cannot run "Claude Code".'
+    );
+  }
+  assert.equal(f.created.length, 1, "only the fixture's own chat reached the host");
+  assert.equal(f.service.chat.list().length, 1, "no tab is left");
+});
+
+test("an OpenCode thread cannot switch accounts", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   const summary = await f.service.createSession(
     { kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p" },
     0
   );
-  await assert.rejects(
-    () => f.service.switchAccount(summary.id, { commandId: "c1", accountId: "system" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_COMMAND"
-  );
+  await assert.rejects(() => f.service.switchAccount(summary.id, { commandId: "c1", accountId: "system" }), refused("INVALID_COMMAND"));
   assert.equal(f.identities.length, 0);
-  await f.cleanup();
 });
 
-test("a host refusal leaves the tab record exactly as it was", async () => {
-  const f = await switchableFixture();
+test("a host refusal leaves the tab record exactly as it was", async (t) => {
+  const f = await switchableFixture(t);
   f.refuseIdentity = {
     status: 409,
     body: { error: { code: "COMMAND_REJECTED", message: "Wait for the turn to finish." } }
   };
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED"
-  );
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }), refused("COMMAND_REJECTED"));
   assert.equal(f.service.chat.get(f.sessionId)?.accountId, "acc-1");
-  await f.cleanup();
 });
 
-test("an older host with no identity route reads as HOST_UNAVAILABLE, not a refusal", async () => {
-  // A host that survived a deploy runs the code it started from (§8): it 404s
-  // this route until the drain-restart replaces it, and that is a retry.
-  const f = await switchableFixture();
-  f.refuseIdentity = { status: 404, body: {} };
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "HOST_UNAVAILABLE"
-  );
-  assert.equal(f.service.chat.get(f.sessionId)?.accountId, "acc-1");
-  await f.cleanup();
-});
-
-test("a switch on an unknown tab is THREAD_NOT_FOUND and a blank commandId is invalid", async () => {
-  const f = await switchableFixture();
-  await assert.rejects(
-    () => f.service.switchAccount("nope", { commandId: "c1", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "THREAD_NOT_FOUND"
-  );
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "  ", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_COMMAND"
-  );
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_COMMAND"
-  );
+test("a switch on an unknown tab is THREAD_NOT_FOUND and a blank commandId is invalid", async (t) => {
+  const f = await switchableFixture(t);
+  await assert.rejects(() => f.service.switchAccount("nope", { commandId: "c1", accountId: "acc-2" }), refused("THREAD_NOT_FOUND"));
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "  ", accountId: "acc-2" }), refused("INVALID_COMMAND"));
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "" }), refused("INVALID_COMMAND"));
   assert.equal(f.identities.length, 0);
-  await f.cleanup();
 });
 
-// §3.2 — the daemon is the one process that knows an install just happened.
+// the daemon is the one process that knows an install just happened.
 //
 // The incident: `claude` was updated from Settings → Agents (2.1.278 → 2.1.280,
 // which resolves the `opus` alias to a different model) and a chat opened
@@ -978,8 +882,7 @@ test("a switch on an unknown tab is THREAD_NOT_FOUND and a blank commandId is in
 // one probed under the old binary and nothing told it the CLI had changed.
 
 test("an install/update asks the host to re-probe the provider that entry maps to", async (t) => {
-  const f = await makeFixture(CLAUDE, null);
-  t.after(() => f.cleanup());
+  const f = await makeFixture(t, CLAUDE, null);
   const changed = once(f.broadcasts, "agent.providers.changed");
   f.service.onRegistryEntryChanged({ ...CLAUDE, installState: "installing" });
   f.service.onRegistryEntryChanged({ ...CLAUDE, installState: "idle" });
@@ -988,8 +891,7 @@ test("an install/update asks the host to re-probe the provider that entry maps t
 });
 
 test("a CLI version change asks the host to refresh its provider catalog", async (t) => {
-  const f = await makeFixture(CLAUDE, null);
-  t.after(() => f.cleanup());
+  const f = await makeFixture(t, CLAUDE, null);
   f.service.onRegistryEntryChanged({ ...CLAUDE, version: "2.1.278" });
   const changed = once(f.broadcasts, "agent.providers.changed");
   f.service.onRegistryEntryChanged({ ...CLAUDE, version: "2.1.280" });
@@ -997,7 +899,7 @@ test("a CLI version change asks the host to refresh its provider catalog", async
   assert.deepEqual(f.refreshes, ["claude"]);
 });
 
-// Agent goals §5.7: a deploy's drain blocked by a continuing goal asks the host
+// Agent goals: a deploy's drain blocked by a continuing goal asks the host
 // to hold it between two turns. The supervisor decides WHEN — every blocked
 // evaluation; the service owns the hop: route, body, deadline, and reading
 // another process's answer field-wise.
@@ -1009,105 +911,92 @@ const STALE_BUSY_HOST = {
   backgroundWorkThreadIds: []
 };
 
-test("agent goals §5.7: a blocked deploy drain posts the goal hold, with authentication", async (t) => {
-  const f = await makeFixture(CLAUDE, null, { health: STALE_BUSY_HOST });
-  t.after(() => f.cleanup());
+test("agent goals: a blocked deploy drain posts the goal hold, with authentication", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null, { health: STALE_BUSY_HOST });
   if (f.holdRequests.length === 0) await once(f.requests, "/goals/hold");
   assert.equal(f.holdRequests[0]!.body, "{}");
   assert.equal(f.holdRequests[0]!.headers["content-type"], "application/json");
   assert.equal(f.holdRequests[0]!.headers.authorization, "Bearer test-token");
 });
 
-test("agent goals §5.7, a host from before the hold: the snapshot read, the session stop and the hand-over reach the host as sent", async (t) => {
+test("a host from before the hold: the snapshot read, the session stop and the hand-over reach the host as sent", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const f = await makeFixture(CLAUDE, null, {
+  const f = await makeFixture(t, CLAUDE, null, {
     health: STALE_BUSY_HOST,
     holdAnswer: { status: 404, body: { error: { code: "THREAD_NOT_FOUND" } } }
   });
-  try {
-    // The daemon has read the 404: only then does a health tick fall back to the legacy handover.
-    await f.logged("predates the goal hold;");
-    // A Codex goal loop whose next turn has just begun, as the host answers
-    // `GET /threads/:id/thread` — another version's snapshot, read field-wise.
-    const at = (ms: number): string => new Date(Date.now() - ms).toISOString();
-    f.snapshots["thread-G"] = {
-      status: 200,
-      body: {
-        kind: "snapshot",
-        thread: {
-          head: { adapter: "codex", session: { status: "running", activeTurnId: "t2" } },
-          turns: [
-            { turnId: "t1", state: "completed", startedAt: at(60_000), completedAt: at(1_050) },
-            { turnId: "t2", state: "running", startedAt: at(1_000) }
-          ],
-          pending: { approvals: [], userInputs: [] }
-        }
+  // The daemon has read the 404: only then does a health tick fall back to the legacy handover.
+  await f.logged("predates the goal hold;");
+  // A Codex goal loop whose next turn has just begun, as the host answers
+  // `GET /threads/:id/thread` — another version's snapshot, read field-wise.
+  const at = (ms: number): string => new Date(Date.now() - ms).toISOString();
+  f.snapshots["thread-G"] = {
+    status: 200,
+    body: {
+      kind: "snapshot",
+      thread: {
+        head: { adapter: "codex", session: { status: "running", activeTurnId: "t2" } },
+        turns: [
+          { turnId: "t1", state: "completed", startedAt: at(60_000), completedAt: at(1_050) },
+          { turnId: "t2", state: "running", startedAt: at(1_000) }
+        ],
+        pending: { approvals: [], userInputs: [] }
       }
-    };
-    const stopped = once(f.requests, "/threads/thread-G/session/stop");
-    t.mock.timers.tick(15_000);
-    await stopped;
-    assert.equal(f.sessionStops.length, 1, "the goal's session was stopped");
-    assert.equal(f.sessionStops[0]!.threadId, "thread-G");
-    const commandId = (JSON.parse(f.sessionStops[0]!.body) as { commandId: string }).commandId;
-    assert.equal(typeof commandId, "string");
-    assert.ok(commandId.length > 0);
-    // The replacement answers on the socket (the same fake, now current):
-    // adopted, it is handed the stopped session.
-    f.health = { protocolVersion: AGENT_HOST_PROTOCOL_VERSION, hostInstanceId: "host-2", activeTurnThreadIds: [], backgroundWorkThreadIds: [] };
-    f.resumeAnswer = { status: 200, body: { threadIds: ["thread-G", 7] } };
-    await f.logged("stopped Codex goal thread-G's session");
-    const resumed = once(f.requests, "/goals/resume-sessions");
-    t.mock.timers.tick(15_000);
-    await resumed;
-    assert.deepEqual(f.resumeRequests.map((body) => JSON.parse(body) as unknown), [{ threadIds: ["thread-G"] }]);
-  } finally {
-    await f.cleanup();
-  }
+    }
+  };
+  const stopped = once(f.requests, "/threads/thread-G/session/stop");
+  t.mock.timers.tick(15_000);
+  await stopped;
+  assert.equal(f.sessionStops.length, 1, "the goal's session was stopped");
+  assert.equal(f.sessionStops[0]!.threadId, "thread-G");
+  const commandId = (JSON.parse(f.sessionStops[0]!.body) as { commandId: string }).commandId;
+  assert.equal(typeof commandId, "string");
+  assert.ok(commandId.length > 0);
+  // The replacement answers on the socket (the same fake, now current):
+  // adopted, it is handed the stopped session.
+  f.health = { protocolVersion: AGENT_HOST_PROTOCOL_VERSION, hostInstanceId: "host-2", activeTurnThreadIds: [], backgroundWorkThreadIds: [] };
+  f.resumeAnswer = { status: 200, body: { threadIds: ["thread-G", 7] } };
+  await f.logged("stopped Codex goal thread-G's session");
+  const resumed = once(f.requests, "/goals/resume-sessions");
+  t.mock.timers.tick(15_000);
+  await resumed;
+  assert.deepEqual(f.resumeRequests.map((body) => JSON.parse(body) as unknown), [{ threadIds: ["thread-G"] }]);
 });
 
-// Agent profile §4.8: after an OpenCode config write the daemon asks the host to
+// after an OpenCode config write the daemon asks the host to
 // recycle OpenCode's idle servers. Fire-and-forget: whatever the host answers —
 // counts, the route-miss 404 of a host from before the route, a refusal, a torn
 // connection — the call settles without throwing, and a daemon with no host
 // sends nothing.
 
-test("agent profile §4.8: the OpenCode recycle reaches the host, and no answer makes it throw", async () => {
-  const f = await makeFixture(OPENCODE, null);
-  try {
-    const answers: Array<Fixture["recycleAnswer"]> = [
-      { status: 200, body: { recycled: 2, deferred: 1 } },
-      // The generic route-miss 404 of a host that predates the route.
-      { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: "No route for POST /opencode/recycle-idle." } } },
-      { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "stopping" } } },
-      { status: 200, body: "not an object" },
-      "drop"
-    ];
-    for (const [index, answer] of answers.entries()) {
-      f.recycleAnswer = answer;
-      await f.service.recycleIdleOpenCodeServers();
-      assert.equal(f.recycleRequests, index + 1);
-    }
-    // Narrowed to one keyed pool, or not: the body says which.
-    f.recycleAnswer = { status: 200, body: { recycled: 1, deferred: 0 } };
-    await f.service.recycleIdleOpenCodeServers("profile-a");
-    assert.deepEqual(f.recycleBodies.at(-1), { poolKey: "profile-a" });
-    assert.deepEqual(f.recycleBodies[0], {});
-  } finally {
-    await f.cleanup();
+test("server recycling: the OpenCode recycle reaches the host, and no answer makes it throw", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
+  const answers: Array<Fixture["recycleAnswer"]> = [
+    { status: 200, body: { recycled: 2, deferred: 1 } },
+    // The generic route-miss 404 of a host that predates the route.
+    { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: "No route for POST /opencode/recycle-idle." } } },
+    { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "stopping" } } },
+    { status: 200, body: "not an object" },
+    "drop"
+  ];
+  for (const [index, answer] of answers.entries()) {
+    f.recycleAnswer = answer;
+    await f.service.recycleIdleOpenCodeServers();
+    assert.equal(f.recycleRequests, index + 1);
   }
+  // Narrowed to one keyed pool, or not: the body says which.
+  f.recycleAnswer = { status: 200, body: { recycled: 1, deferred: 0 } };
+  await f.service.recycleIdleOpenCodeServers("profile-a");
+  assert.deepEqual(f.recycleBodies.at(-1), { poolKey: "profile-a" });
+  assert.deepEqual(f.recycleBodies[0], {});
 
   // No host adopted: nothing is sent, and nothing throws.
-  const down = await makeFixture(OPENCODE, null, { adopt: false });
-  try {
-    await down.service.recycleIdleOpenCodeServers();
-    assert.equal(down.recycleRequests, 0);
-  } finally {
-    await down.cleanup();
-  }
+  const down = await makeFixture(t, OPENCODE, null, { adopt: false });
+  await down.service.recycleIdleOpenCodeServers();
+  assert.equal(down.recycleRequests, 0);
 });
 
-// §6.3 chat attachment uploads. An `'error'` event nobody listens for is thrown
+// chat attachment uploads. An `'error'` event nobody listens for is thrown
 // on the event loop, and in the daemon that ends the process — so "this is not
 // a crash" is asserted by watching for one, never by hoping.
 
@@ -1138,48 +1027,40 @@ async function watchingForCrashes<T>(
 /** One full turn of the loop: every tick a `destroy` scheduled has been emitted. */
 const turnOfTheLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
-test("a body that fails mid-upload fails the upload, never the daemon", async () => {
-  const f = await makeFixture(CLAUDE, { env: {} });
-  try {
-    // What the MCP hands over for a `{path}` attachment is a file stream, and a
-    // file read can fail partway: EIO, a file truncated or unlinked under it.
-    const source = new Readable({ read() {} });
-    source.push(Buffer.from("the first bytes are on their way"));
-    const { result, uncaught } = await watchingForCrashes(async (crashed) => {
-      const upload = f.service.uploadAttachment("thread-1", { name: "notes.txt", type: "text/plain" }, source);
-      source.once("data", () =>
-        source.destroy(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" }))
-      );
-      return Promise.race([upload.then(() => "resolved", (error: unknown) => error), crashed]);
-    });
-    assert.deepEqual(uncaught, [], "the read error never reaches the event loop");
-    assert.ok(result instanceof HostUnavailableError, `the upload is refused, got ${String(result)}`);
-    assert.match(result.message, /EIO/);
-  } finally {
-    await f.cleanup();
-  }
+test("a body that fails mid-upload fails the upload, never the daemon", async (t) => {
+  const f = await makeFixture(t, CLAUDE, { env: {} });
+  // What the MCP hands over for a `{path}` attachment is a file stream, and a
+  // file read can fail partway: EIO, a file truncated or unlinked under it.
+  const source = new Readable({ read() {} });
+  source.push(Buffer.from("the first bytes are on their way"));
+  const { result, uncaught } = await watchingForCrashes(async (crashed) => {
+    const upload = f.service.uploadAttachment("thread-1", { name: "notes.txt", type: "text/plain" }, source);
+    source.once("data", () =>
+      source.destroy(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" }))
+    );
+    return Promise.race([upload.then(() => "resolved", (error: unknown) => error), crashed]);
+  });
+  assert.deepEqual(uncaught, [], "the read error never reaches the event loop");
+  assert.ok(result instanceof HostUnavailableError, `the upload is refused, got ${String(result)}`);
+  assert.match(result.message, /EIO/);
 });
 
-test("an upload refused before it was sent leaves a failing body nothing to crash on", async () => {
+test("an upload refused before it was sent leaves a failing body nothing to crash on", async (t) => {
   // No host adopted yet: the host client refuses without ever reading the body.
-  const f = await makeFixture(CLAUDE, { env: {} }, { adopt: false });
-  try {
-    const source = new Readable({ read() {} });
-    source.push(Buffer.from("bytes"));
-    const { uncaught } = await watchingForCrashes(async (crashed) => {
-      await assert.rejects(
-        f.service.uploadAttachment("thread-1", { name: "notes.txt" }, source),
-        HostUnavailableError
-      );
-      // The route has answered 503 and the client goes away: the request it
-      // streamed from fails after the fact.
-      source.destroy(new Error("aborted"));
-      await Promise.race([turnOfTheLoop(), crashed]);
-    });
-    assert.deepEqual(uncaught, []);
-  } finally {
-    await f.cleanup();
-  }
+  const f = await makeFixture(t, CLAUDE, { env: {} }, { adopt: false });
+  const source = new Readable({ read() {} });
+  source.push(Buffer.from("bytes"));
+  const { uncaught } = await watchingForCrashes(async (crashed) => {
+    await assert.rejects(
+      f.service.uploadAttachment("thread-1", { name: "notes.txt" }, source),
+      HostUnavailableError
+    );
+    // The route has answered 503 and the client goes away: the request it
+    // streamed from fails after the fact.
+    source.destroy(new Error("aborted"));
+    await Promise.race([turnOfTheLoop(), crashed]);
+  });
+  assert.deepEqual(uncaught, []);
 });
 
 // The daemon's cap is the one upload failure that is the CALLER's, not the
@@ -1195,28 +1076,17 @@ function oversizedUpload(): Readable {
 }
 
 /**
- * The daemon's own upload route over a partial `services`, with the inject-only
- * harness of `project-create-routes.test.ts`: nothing listens. `thread-1` is
- * the one chat tab it knows.
+ * The daemon's own upload route over a partial `services`: nothing listens.
+ * `thread-1` is the one chat tab it knows.
  */
 function chatUploadRoute(appdir: string, agentChat: unknown): FastifyInstance {
-  type Args = Parameters<typeof createDaemonApp>;
-  const workspacesDir = join(appdir, "ws");
-  return createDaemonApp(
-    createDefaultDaemonConfig({ env: {} }),
-    {
-      daemonDir: join(appdir, "daemon"),
-      workspacesDir,
-      workspacesMetaFile: join(appdir, "daemon", "workspaces.json"),
-      fsRoot: workspacesDir
-    } as unknown as Args[1],
-    createDefaultClientConfig(join(appdir, "daemon.sock")),
-    createWriteStream("/dev/null"),
+  return testServer(
+    appdir,
     {
       sessions: { get: (id: string) => (id === "thread-1" ? { id, kind: "agent-chat" } : undefined) },
       agentChat
-    } as unknown as Args[4],
-    { authRequired: false, mode: "local" }
+    },
+    "local"
   );
 }
 
@@ -1252,9 +1122,8 @@ test("the upload route answers a cap refusal the host client wrapped 413 too, an
 });
 
 // The route relays the host's own answer to a chat upload. The host may refuse
-// before it has read the whole body, and then the rest of it is still on the
-// wire: AGENTS.md ("Uploads are raw binary streams") wants every refusal that
-// leaves the body unread to close the socket, so Node does not drain it.
+// before it has read the whole body; the rest is still on the wire, so the
+// relayed refusal must close the socket or Node drains it (see `refuseUpload`).
 
 /** A small chat upload for `thread-1`, well under every cap. */
 const CHAT_UPLOAD = {
@@ -1264,8 +1133,8 @@ const CHAT_UPLOAD = {
   payload: Buffer.from("bytes")
 } as const;
 
-test("a host that refuses an upload before reading it is relayed as is, and the connection closes", async () => {
-  const f = await makeFixture(CLAUDE, { env: {} });
+test("a host that refuses an upload before reading it is relayed as is, and the connection closes", async (t) => {
+  const f = await makeFixture(t, CLAUDE, { env: {} });
   const refusal = { error: { code: "INVALID_COMMAND", message: "`name` is required." } };
   f.refuseUpload = { status: 400, body: refusal };
   const app = chatUploadRoute(f.appdir, f.service);
@@ -1278,12 +1147,11 @@ test("a host that refuses an upload before reading it is relayed as is, and the 
     assert.equal(res.headers.connection, "close", "a refusal that may leave the body on the wire closes the socket");
   } finally {
     await app.close();
-    await f.cleanup();
   }
 });
 
-test("an upload the host takes is relayed without closing the connection", async () => {
-  const f = await makeFixture(CLAUDE, { env: {} });
+test("an upload the host takes is relayed without closing the connection", async (t) => {
+  const f = await makeFixture(t, CLAUDE, { env: {} });
   const app = chatUploadRoute(f.appdir, f.service);
   try {
     const res = await app.inject({ ...CHAT_UPLOAD, headers: { ...CHAT_UPLOAD.headers } });
@@ -1291,7 +1159,6 @@ test("an upload the host takes is relayed without closing the connection", async
     assert.notEqual(res.headers.connection, "close", "the host read the whole body before answering 2xx");
   } finally {
     await app.close();
-    await f.cleanup();
   }
 });
 
@@ -1349,8 +1216,7 @@ test("a host refusal keeps the client connection open once all upload bytes are 
 // socket pair until the host restarts.
 
 test("a host that refuses while the upload is still arriving has the daemon's request to it torn down", async (t) => {
-  const f = await makeFixture(CLAUDE, { env: {} });
-  t.after(() => f.cleanup());
+  const f = await makeFixture(t, CLAUDE, { env: {} });
   // The real host's answer to an upload with no `name`, before it reads a byte.
   const refusal = { error: { code: "INVALID_COMMAND", message: "`name` is required." } };
   f.refuseUpload = { status: 400, body: refusal };
@@ -1382,8 +1248,7 @@ test("a fully consumed upload preserves the host answer and all body bytes", asy
     { status: 200, value: {} },
     { status: 500, value: refusal }
   ]) {
-    const f = await makeFixture(CLAUDE, { env: {} });
-    t.after(() => f.cleanup());
+    const f = await makeFixture(t, CLAUDE, { env: {} });
     if (expected.status >= 400) {
       f.refuseUploadAfterBody = { status: expected.status, body: expected.value };
     }
@@ -1404,8 +1269,8 @@ test("a fully consumed upload preserves the host answer and all body bytes", asy
   }
 });
 
-test("an over-cap chat upload answers 413 UPLOAD_TOO_LARGE through the MCP seam too, and ends its owned stream", async () => {
-  const f = await makeFixture(CLAUDE, { env: {} });
+test("an over-cap chat upload answers 413 UPLOAD_TOO_LARGE through the MCP seam too, and ends its owned stream", async (t) => {
+  const f = await makeFixture(t, CLAUDE, { env: {} });
   const app = Fastify();
   try {
     const seam = new InjectDaemonApi({
@@ -1423,13 +1288,11 @@ test("an over-cap chat upload answers 413 UPLOAD_TOO_LARGE through the MCP seam 
     assert.equal(bytes.destroyed, true, "the seam still ends the stream it owns");
   } finally {
     await app.close();
-    await f.cleanup();
   }
 });
 
 test("publishHtmlRender stores the prepared page through the host's upload and answers its reference", async (t) => {
-  const f = await makeFixture(CLAUDE, { env: {} });
-  t.after(() => f.cleanup());
+  const f = await makeFixture(t, CLAUDE, { env: {} });
   const id = "thread-1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
   // The real host answers an upload with the stored `AttachmentRef`.
   f.refuseUploadAfterBody = { status: 200, body: { type: "file", id, name: "Chart.html", sizeBytes: 1 } };
@@ -1464,11 +1327,11 @@ test("publishHtmlRender stores the prepared page through the host's upload and a
   );
 });
 
-// --- Thread lineage (spec 2026-10-14 §6) -----------------------------------
+// --- Thread lineage -----------------------------------
 
-test("a fork opens in the parent's project under the parent's account, pinned", async () => {
+test("a fork opens in the parent's project under the parent's account, pinned", async (t) => {
   const seen: Array<{ accountId?: string }> = [];
-  const f = await makeFixture(CLAUDE, {
+  const f = await makeFixture(t, CLAUDE, {
     env: { CLAUDE_CONFIG_DIR: "/homes/acc-1" },
     unset: ["ANTHROPIC_API_KEY"],
     accountId: "acc-1"
@@ -1497,12 +1360,11 @@ test("a fork opens in the parent's project under the parent's account, pinned", 
   assert.equal(result.strategy, "native");
   assert.deepEqual(result.session.lineage?.forkedFrom, { messageId: "msg-7", turnId: "t1" });
   assert.deepEqual(f.service.chat.get(result.session.id)?.lineage, result.lineage);
-  await f.cleanup();
 });
 
-test("a system-identity parent's fork stays on the system identity", async () => {
+test("a system-identity parent's fork stays on the system identity", async (t) => {
   const seen: Array<{ accountId?: string }> = [];
-  const f = await makeFixture(CLAUDE, null);
+  const f = await makeFixture(t, CLAUDE, null);
   f.launchFor = (ctx) => {
     seen.push(ctx);
     return null;
@@ -1512,11 +1374,10 @@ test("a system-identity parent's fork stays on the system identity", async () =>
   await f.service.forkSession(parent.id, {}, 1);
   assert.deepEqual(seen, [{ accountId: "system" }]);
   assert.equal(f.forks[0]!.body.home, "system");
-  await f.cleanup();
 });
 
-test("a fork refuses a parent whose account is gone, and rolls its tab back on a host refusal", async () => {
-  const f = await makeFixture(CLAUDE, { env: { CLAUDE_CONFIG_DIR: "/homes/acc-1" }, accountId: "acc-1" });
+test("a fork refuses a parent whose account is gone, and rolls its tab back on a host refusal", async (t) => {
+  const f = await makeFixture(t, CLAUDE, { env: { CLAUDE_CONFIG_DIR: "/homes/acc-1" }, accountId: "acc-1" });
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.launchFor = () => null;
   await assert.rejects(f.service.forkSession(parent.id, {}, 1), /no longer available/);
@@ -1527,17 +1388,13 @@ test("a fork refuses a parent whose account is gone, and rolls its tab back on a
     status: 409,
     body: { error: { code: "COMMAND_REJECTED", message: "That reply is still being written." } }
   };
-  await assert.rejects(
-    f.service.forkSession(parent.id, { messageId: "m" }, 1),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED"
-  );
+  await assert.rejects(f.service.forkSession(parent.id, { messageId: "m" }, 1), refused("COMMAND_REJECTED"));
   assert.equal(f.service.chat.list("/w/p").length, 1, "the fork's tab is rolled back");
 
   f.forkAnswer = { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: "No route for POST /threads/x/fork." } } };
   await assert.rejects(f.service.forkSession(parent.id, {}, 1), /updated agent host/);
   await assert.rejects(f.service.forkSession(parent.id, { role: "system" } as never, 1), /role must be/);
   await assert.rejects(f.service.forkSession("nope", {}, 1), /No chat session/);
-  await f.cleanup();
 });
 
 // --- "Continue in another agent" ----------------------------------------------
@@ -1556,9 +1413,10 @@ const CODEX: RegistryEntry = {
 
 const CROSS_AGENT_HOST = { capabilities: { sessionProfiles: 1, crossAgentFork: 1 } };
 
-async function continuationFixture(health: Record<string, unknown> = CROSS_AGENT_HOST) {
+async function continuationFixture(t: TestContext, health: Record<string, unknown> = CROSS_AGENT_HOST) {
   const gitReads: string[] = [];
   const f = await makeFixture(
+    t,
     CLAUDE,
     { env: { CLAUDE_CONFIG_DIR: "/homes/acc-1" }, accountId: "acc-1" },
     {
@@ -1591,8 +1449,8 @@ async function continuationFixture(health: Record<string, unknown> = CROSS_AGENT
 
 const CODEX_MODEL = { model: "gpt-5-codex", options: [{ id: "effort", value: "high" }] };
 
-test("a fork continued in another agent runs on that agent, account and model, with a transcript handoff", async () => {
-  const f = await continuationFixture();
+test("a fork continued in another agent runs on that agent, account and model, with a transcript handoff", async (t) => {
+  const f = await continuationFixture(t);
   const handoff = { carried: 23, total: 41, bytes: 59_000 };
   f.forkAnswer = {
     status: 200,
@@ -1629,11 +1487,10 @@ test("a fork continued in another agent runs on that agent, account and model, w
   const byDefault = await f.service.forkSession(f.parent.id, { refId: "codex", modelSelection: CODEX_MODEL }, 4);
   assert.equal(f.forks[1]!.body.accountId, "cod-default");
   assert.equal(byDefault.session.accountId, "cod-default");
-  await f.cleanup();
 });
 
-test("the same agent under another account continues by transcript; same agent and account stays an ordinary fork", async () => {
-  const f = await continuationFixture();
+test("the same agent under another account continues by transcript; same agent and account stays an ordinary fork", async (t) => {
+  const f = await continuationFixture(t);
   await f.service.forkSession(f.parent.id, { accountId: "acc-2" }, 1);
   assert.equal(f.forks[0]!.body.refId, "claude");
   assert.equal(f.forks[0]!.body.accountId, "acc-2");
@@ -1648,13 +1505,10 @@ test("the same agent under another account continues by transcript; same agent a
   assert.deepEqual(f.forks[2]!.body.modelSelection, { model: "claude-sonnet" });
   assert.equal(f.forks[2]!.body.accountId, "acc-1");
   assert.equal(f.gitReads.length, 1, "only a continuation reads the working tree");
-  await f.cleanup();
 });
 
-test("a continuation is validated before anything is created", async () => {
-  const f = await continuationFixture();
-  const refused = (code: string, pattern: RegExp) => (error: unknown) =>
-    error instanceof ChatSessionError && error.code === code && pattern.test(error.message);
+test("a continuation is validated before anything is created", async (t) => {
+  const f = await continuationFixture(t);
   await assert.rejects(f.service.forkSession(f.parent.id, { refId: "codex" }, 1), refused("INVALID_COMMAND", /modelSelection is required/));
   await assert.rejects(
     f.service.forkSession(f.parent.id, { refId: "nope", modelSelection: CODEX_MODEL }, 1),
@@ -1679,36 +1533,30 @@ test("a continuation is validated before anything is created", async () => {
   );
   assert.equal(f.forks.length, 0, "the host was never asked");
   assert.equal(f.service.chat.list("/w/p").length, 1, "no tab was left behind");
-  await f.cleanup();
 });
 
-test("a host without cross-agent forks refuses a continuation, never forks it natively", async () => {
-  const f = await continuationFixture({ capabilities: { sessionProfiles: 1 } });
+test("a host without cross-agent forks refuses a continuation, never forks it natively", async (t) => {
+  const f = await continuationFixture(t, { capabilities: { sessionProfiles: 1 } });
   await assert.rejects(
     f.service.forkSession(f.parent.id, { refId: "codex", modelSelection: CODEX_MODEL }, 1),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED" && /updated agent host/.test(error.message)
+    refused("COMMAND_REJECTED", /updated agent host/)
   );
   await assert.rejects(f.service.forkSession(f.parent.id, { accountId: "acc-2" }, 1), /updated agent host/);
   assert.equal(f.forks.length, 0);
   // An ordinary fork still goes.
   assert.equal((await f.service.forkSession(f.parent.id, {}, 1)).strategy, "native");
-  await f.cleanup();
 });
 
-test("a fork key aimed at another agent is another fork: COMMAND_ID_CONFLICT", async () => {
-  const f = await continuationFixture();
+test("a fork key aimed at another agent is another fork: COMMAND_ID_CONFLICT", async (t) => {
+  const f = await continuationFixture(t);
   const first = await f.service.forkSession(f.parent.id, { commandId: "k", messageId: "m", refId: "codex", modelSelection: CODEX_MODEL }, 1);
   const again = await f.service.forkSession(f.parent.id, { commandId: "k", messageId: "m", refId: "codex", modelSelection: CODEX_MODEL }, 1);
   assert.equal(again.session.id, first.session.id, "a repeat is the same fork");
-  await assert.rejects(
-    f.service.forkSession(f.parent.id, { commandId: "k", messageId: "m" }, 2),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_ID_CONFLICT"
-  );
-  await f.cleanup();
+  await assert.rejects(f.service.forkSession(f.parent.id, { commandId: "k", messageId: "m" }, 2), refused("COMMAND_ID_CONFLICT"));
 });
 
-test("a delegate or opened chat names a parent in any project; any other relation is refused", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a delegate or opened chat names a parent in any project; any other relation is refused", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   const child = await f.service.createSession(
     {
@@ -1722,7 +1570,7 @@ test("a delegate or opened chat names a parent in any project; any other relatio
   assert.equal(child.lineage?.parentThreadId, parent.id);
   assert.equal(child.lineage?.relation, "delegate");
   assert.equal(f.created.at(-1)?.lineage?.relation, "delegate", "the host records it too");
-  // Unified MCP design 2026-10-15 §4.1: create_session opens chats in any project.
+  // Unified MCP: create_session opens chats in any project.
   const elsewhere = await f.service.createSession(
     {
       kind: "agent-chat",
@@ -1746,11 +1594,10 @@ test("a delegate or opened chat names a parent in any project; any other relatio
     ),
     /relation "delegate"/
   );
-  await f.cleanup();
 });
 
-test("a fork's commandId makes it idempotent: a double submit, or a repeat after a restart, is one tab", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a fork's commandId makes it idempotent: a double submit, or a repeat after a restart, is one tab", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   const [one, two] = await Promise.all([
     f.service.forkSession(parent.id, { commandId: "click-1" }, 1),
@@ -1766,11 +1613,10 @@ test("a fork's commandId makes it idempotent: a double submit, or a repeat after
   // Another key is another fork.
   const other = await f.service.forkSession(parent.id, { commandId: "click-2" }, 3);
   assert.notEqual(other.session.id, one.session.id);
-  await f.cleanup();
 });
 
-test("a delegate's lineage records its delegation depth, a fork carries its parent's, and closing the middle keeps it", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a delegate's lineage records its delegation depth, a fork carries its parent's, and closing the middle keeps it", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const top = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   const delegate = (parentId: string, order: number) =>
     f.service.createSession(
@@ -1793,11 +1639,10 @@ test("a delegate's lineage records its delegation depth, a fork carries its pare
   assert.equal(f.service.delegationDepthOf({ lineage: d2.lineage! }), 2);
   const d3 = await delegate(d2.id, 5);
   assert.equal(d3.lineage?.delegationDepth, 3);
-  await f.cleanup();
 });
 
-test("opened and delegate links: agentCreated is stamped as given, and only agent-made links deepen delegationDepth (§13 c)", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("opened and delegate links: agentCreated is stamped as given, and only agent-made links deepen delegationDepth", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const top = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   const open = (parentId: string, relation: "opened" | "delegate", agentCreated: boolean, order: number) =>
     f.service.createSession(
@@ -1826,11 +1671,10 @@ test("opened and delegate links: agentCreated is stamped as given, and only agen
   assert.equal(f.service.delegationDepthOf({ lineage: { parentThreadId: "gone", relation: "opened", createdAt: "" } }), 0);
   assert.equal(f.service.delegationDepthOf({ lineage: { parentThreadId: "gone", relation: "opened", createdAt: "", agentCreated: true } }), 1);
   assert.equal(f.service.delegationDepthOf({ lineage: { parentThreadId: "gone", relation: "delegate", createdAt: "" } }), 1);
-  await f.cleanup();
 });
 
-test("a fork records agentCreated only when the (gated) request carries it, and keeps it on a keyed repeat", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a fork records agentCreated only when the (gated) request carries it, and keeps it on a keyed repeat", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   const byAgent = await f.service.forkSession(parent.id, { commandId: "a", agentCreated: true }, 1);
   assert.equal(byAgent.lineage.agentCreated, true);
@@ -1840,11 +1684,10 @@ test("a fork records agentCreated only when the (gated) request carries it, and 
   assert.equal(repeat.lineage.agentCreated, true, "the first answer's record stands");
   const byUser = await f.service.forkSession(parent.id, {}, 2);
   assert.equal(byUser.lineage.agentCreated, undefined, "a GUI fork is nobody's child");
-  await f.cleanup();
 });
 
-test("workflowOwned is stamped at creation from a workflow-owned creator (or a marked one), through delegate, opened and fork, and survives the creator closing (§5.4)", async () => {
-  const f = await makeFixture(OPENCODE, null);
+test("workflowOwned is stamped at creation from a workflow-owned creator (or a marked one), through delegate, opened and fork, and survives the creator closing", async (t) => {
+  const f = await makeFixture(t, OPENCODE, null);
   const owner = { kind: "workflow" as const, workflowId: "wf-1", runId: "run-1", nodeId: "node-1" };
   const owned = await f.service.createSession({ kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p", owner }, 0);
   const free = await f.service.createSession({ kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p" }, 1);
@@ -1872,11 +1715,10 @@ test("workflowOwned is stamped at creation from a workflow-owned creator (or a m
   reloaded.adopt(parseSessionsConfig({ version: 1, sessions: f.service.chat.records() }).sessions);
   assert.equal(reloaded.get(grandchild.id)?.lineage?.workflowOwned, true);
   assert.equal(reloaded.get(fork.session.id)?.lineage?.workflowOwned, true);
-  await f.cleanup();
 });
 
-test("a delegate's project is compared resolved, and the child groups under the parent's spelling", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a delegate's project is compared resolved, and the child groups under the parent's spelling", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const projectPath = join(f.appdir, "ws", "proj");
   await mkdir(projectPath, { recursive: true });
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath }, 0);
@@ -1891,32 +1733,29 @@ test("a delegate's project is compared resolved, and the child groups under the 
   );
   assert.equal(child.projectPath, parent.projectPath);
   assert.equal(child.lineage?.relation, "delegate");
-  await f.cleanup();
 });
 
-test("a reused fork commandId with another fork point, or after its fork was closed, is COMMAND_ID_CONFLICT", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a reused fork commandId with another fork point, or after its fork was closed, is COMMAND_ID_CONFLICT", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   const first = await f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-1" }, 1);
-  const conflict = (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_ID_CONFLICT";
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-2" }, 2), conflict);
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k" }, 2), conflict);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-2" }, 2), refused("COMMAND_ID_CONFLICT"));
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k" }, 2), refused("COMMAND_ID_CONFLICT"));
   assert.equal(f.forks.length, 1, "nothing reached the host");
 
   // After a restart forgot the key, the tab's own fork point still tells them apart.
   await f.restart();
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-2" }, 2), conflict);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-2" }, 2), refused("COMMAND_ID_CONFLICT"));
   assert.equal((await f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-1" }, 2)).session.id, first.session.id);
 
   // The user closes the fork: its key never brings it (or a stand-in) back.
   f.service.chat.close(first.session.id);
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-1" }, 2), conflict);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-1" }, 2), refused("COMMAND_ID_CONFLICT"));
   assert.equal(f.service.chat.has(first.session.id), false);
-  await f.cleanup();
 });
 
-test("a fork the host refused rolls its tab back without a host delete, so the same key forks again", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a fork the host refused rolls its tab back without a host delete, so the same key forks again", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.forkAnswer = { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "That reply is still being written." } } };
   await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1), /still being written/);
@@ -1927,17 +1766,13 @@ test("a fork the host refused rolls its tab back without a host delete, so the s
   f.forkAnswer = null;
   const forked = await f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1);
   assert.equal(forked.session.id, id);
-  await f.cleanup();
 });
 
-test("a fork whose answer was lost keeps its tab, and the same key's retry converges on it", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a fork whose answer was lost keeps its tab, and the same key's retry converges on it", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkAnswer = true;
-  await assert.rejects(
-    f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "HOST_UNAVAILABLE"
-  );
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1), refused("HOST_UNAVAILABLE"));
   const id = f.forks[0]!.body.threadId;
   assert.equal(f.service.chat.has(id), true, "the host may hold the child: the tab stays");
   assert.equal(f.service.chat.pendingThreadDeletes().includes(id), false, "no delete that could kill it later");
@@ -1953,30 +1788,27 @@ test("a fork whose answer was lost keeps its tab, and the same key's retry conve
   const unkeyed = f.forks.at(-1)!.body.threadId;
   assert.equal(f.service.chat.has(unkeyed), false);
   assert.equal(f.service.chat.pendingThreadDeletes().includes(unkeyed), true);
-  await f.cleanup();
 });
 
-test("a 200 fork answer without the child's head is an unknown outcome, never a refusal", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a 200 fork answer without the child's head is an unknown outcome, never a refusal", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.forkAnswer = { status: 200, body: {} };
-  const unavailable = (error: unknown) => error instanceof ChatSessionError && error.code === "HOST_UNAVAILABLE";
   // Keyed: the host may hold the child, so the tab stays for the retry to converge on.
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1), unavailable);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1), refused("HOST_UNAVAILABLE"));
   const keyed = f.forks[0]!.body.threadId;
   assert.equal(f.service.chat.has(keyed), true);
   assert.equal(f.service.chat.pendingThreadDeletes().includes(keyed), false);
   assert.deepEqual(f.service.chat.unconfirmedForks(), [keyed]);
   // Unkeyed: nothing can retry, so the tab goes and the host's child is deleted with it.
-  await assert.rejects(f.service.forkSession(parent.id, { messageId: "m" }, 2), unavailable);
+  await assert.rejects(f.service.forkSession(parent.id, { messageId: "m" }, 2), refused("HOST_UNAVAILABLE"));
   const unkeyed = f.forks.at(-1)!.body.threadId;
   assert.equal(f.service.chat.has(unkeyed), false);
   assert.equal(f.service.chat.pendingThreadDeletes().includes(unkeyed), true, "no orphan left on the host");
-  await f.cleanup();
 });
 
-test("a fork tab whose answer was lost is confirmed once the host answers, its fork point set", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a fork tab whose answer was lost is confirmed once the host answers, its fork point set", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkAnswer = true;
   await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-4" }, 1));
@@ -1991,11 +1823,10 @@ test("a fork tab whose answer was lost is confirmed once the host answers, its f
   // Confirmed for good: it survives sessions.json without the mark.
   const reread = parseSessionsConfig({ version: 1, sessions: f.service.chat.records() });
   assert.equal(reread.sessions.find((record) => record.id === id)?.chat?.forkUnconfirmed, undefined);
-  await f.cleanup();
 });
 
-test("a fork tab the host never created is taken back by the reconcile, and its key forks again", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a fork tab the host never created is taken back by the reconcile, and its key forks again", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkUncreated = true;
   await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1));
@@ -2014,12 +1845,10 @@ test("a fork tab the host never created is taken back by the reconcile, and its 
   const again = await f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1);
   assert.equal(again.session.id, id);
   assert.deepEqual(again.session.lineage?.forkedFrom, { messageId: "m", turnId: "t1" });
-  await f.cleanup();
 });
 
 test("the reconcile never deletes a child the host did create, and leaves a fork in flight alone", async (t) => {
-  const f = await makeFixture(CLAUDE, null);
-  t.after(() => f.cleanup());
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkUncreated = true;
   await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1));
@@ -2054,8 +1883,52 @@ test("the reconcile never deletes a child the host did create, and leaves a fork
   assert.equal(f.service.chat.pendingThreadDeletes().includes(id), false);
 });
 
-test("a new chat is announced as pending until the host has its thread, then confirmed with an update", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a fork whose tab is closed while the host forks is refused, and the child the host made is deleted", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
+  const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
+  const client = f.service.routeDeps().client;
+  const send = client.json.bind(client);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const deletes: string[] = [];
+  t.mock.method(client, "json", async (...args: Parameters<typeof client.json>) => {
+    if (args[0] === "DELETE") deletes.push(args[1]);
+    if (args[0] === "POST" && args[1] === `/threads/${parent.id}/fork`) {
+      entered();
+      await held;
+    }
+    return send(...args);
+  });
+  const forked = f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1);
+  await started;
+  const id = f.service.chat.list("/w/p").find((tab) => tab.id !== parent.id)!.id;
+  f.service.chat.close(id);
+  // A host that has no such thread yet answers the delete at once: nothing is queued any more.
+  await f.service.replayPendingThreadDeletes();
+  assert.deepEqual(f.service.chat.pendingThreadDeletes(), []);
+  release();
+  await assert.rejects(forked, refused("COMMAND_REJECTED"));
+  assert.deepEqual(deletes, [`/threads/${id}`, `/threads/${id}`]);
+  await assert.rejects(
+    f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1),
+    refused("COMMAND_ID_CONFLICT"),
+    "the key of a closed fork never forks again"
+  );
+});
+
+test("the boot replays a queued delete without waiting for its answer", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null, { adopt: false });
+  f.service.chat.adoptPendingDeletes(["closed"]);
+  const asked = once(f.requests, "/threads/closed");
+  await f.service.init();
+  assert.deepEqual(f.service.chat.pendingThreadDeletes(), ["closed"]);
+  await asked;
+});
+
+test("a new chat is announced as pending until the host has its thread, then confirmed with an update", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const events: Array<[string, boolean | undefined]> = [];
   f.service.chat.lifecycle.on("created", (s: { chatPending?: boolean }) => events.push(["created", s.chatPending]));
   f.service.chat.lifecycle.on("updated", (s: { chatPending?: boolean }) => events.push(["updated", s.chatPending]));
@@ -2069,11 +1942,10 @@ test("a new chat is announced as pending until the host has its thread, then con
   const fork = await f.service.forkSession(created.id, { messageId: "m" }, 1);
   assert.deepEqual(events, [["created", true], ["updated", false]]);
   assert.equal(fork.session.chatPending, false);
-  await f.cleanup();
 });
 
-test("a fork whose answer was lost stays pending, also across a restart, until the reconcile confirms it", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a fork whose answer was lost stays pending, also across a restart, until the reconcile confirms it", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkAnswer = true;
   await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-4" }, 1));
@@ -2084,11 +1956,10 @@ test("a fork whose answer was lost stays pending, also across a restart, until t
   assert.equal(reloaded.get(id)?.chatPending, true, "a restarted daemon still says it is pending");
   await f.service.reconcileForks();
   assert.equal(f.service.chat.get(id)?.chatPending, false);
-  await f.cleanup();
 });
 
-test("a plain create a daemon restart interrupted stays pending, then is confirmed or taken back (D-T2)", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a plain create a daemon restart interrupted stays pending, then is confirmed or taken back", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const made = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   // While its create is in flight the record says so, persisted; once confirmed it does not.
   assert.equal(f.service.chat.records().find((record) => record.id === made.id)?.chat?.createUnconfirmed, undefined);
@@ -2105,11 +1976,10 @@ test("a plain create a daemon restart interrupted stays pending, then is confirm
   assert.equal(f.service.chat.get("held-1")?.chatPending, false, "confirmed");
   assert.equal(f.service.chat.records().find((record) => record.id === "held-1")?.chat?.createUnconfirmed, undefined);
   assert.equal(f.service.chat.has("lost-1"), false, "taken back");
-  await f.cleanup();
 });
 
-test("the reconcile re-sends the lost fork's whole request — cut and launch environment — with confirmOnly", async () => {
-  const f = await makeFixture(CLAUDE, { env: { CLAUDE_CONFIG_DIR: "/homes/acc-1" }, unset: ["ANTHROPIC_API_KEY"], accountId: "acc-1" });
+test("the reconcile re-sends the lost fork's whole request — cut and launch environment — with confirmOnly", async (t) => {
+  const f = await makeFixture(t, CLAUDE, { env: { CLAUDE_CONFIG_DIR: "/homes/acc-1" }, unset: ["ANTHROPIC_API_KEY"], accountId: "acc-1" });
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkAnswer = true;
   // Unkeyed and keyed alike record their cut.
@@ -2123,12 +1993,11 @@ test("the reconcile re-sends the lost fork's whole request — cut and launch en
   assert.deepEqual(confirm.unsetEnv, original.unsetEnv);
   assert.equal(confirm.homePath, "/homes/acc-1");
   assert.equal(confirm.accountId, "acc-1");
-  await f.cleanup();
 });
 
-test("only the host's 'no such thread' takes a stray fork tab back; any other refusal keeps it for later", async () => {
+test("only the host's 'no such thread' takes a stray fork tab back; any other refusal keeps it for later", async (t) => {
   let now = 1_000_000;
-  const f = await makeFixture(CLAUDE, null, { now: () => now });
+  const f = await makeFixture(t, CLAUDE, null, { now: () => now });
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkUncreated = true;
   await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1));
@@ -2150,12 +2019,11 @@ test("only the host's 'no such thread' takes a stray fork tab back; any other re
   f.confirmAnswer = { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: "No route for POST /threads/x/fork." } } };
   await f.service.reconcileForks();
   assert.equal(f.service.chat.has(id), false);
-  await f.cleanup();
 });
 
-test("a fork the host keeps refusing to confirm is asked with a doubling backoff, then taken back (D-T2)", async () => {
+test("a fork the host keeps refusing to confirm is asked with a doubling backoff, then taken back", async (t) => {
   let now = 1_000_000;
-  const f = await makeFixture(CLAUDE, null, { now: () => now });
+  const f = await makeFixture(t, CLAUDE, null, { now: () => now });
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkUncreated = true;
   await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1));
@@ -2164,25 +2032,25 @@ test("a fork the host keeps refusing to confirm is asked with a doubling backoff
   const asked = () => f.forks.filter((fork) => fork.body.confirmOnly === true).length;
   await f.service.reconcileForks();
   assert.equal(asked(), 1);
-  // The next tick is too soon: not asked.
-  now += 5_000;
-  await f.service.reconcileForks();
-  assert.equal(asked(), 1, "backed off");
-  // Past each doubling backoff it is asked again, until it gives up.
-  for (let refusal = 2; refusal <= FORK_CONFIRM_MAX_REFUSALS; refusal += 1) {
-    now += FORK_CONFIRM_MAX_BACKOFF_MS;
+  // Asked again once each backoff passed and not a moment sooner, until it gives up.
+  const waits = [15_000, 30_000, 60_000, 120_000, 240_000, 480_000, FORK_CONFIRM_MAX_BACKOFF_MS];
+  assert.equal(waits.length, FORK_CONFIRM_MAX_REFUSALS - 1);
+  for (const [index, wait] of waits.entries()) {
+    now += wait - 1;
     await f.service.reconcileForks();
-    assert.equal(asked(), refusal);
+    assert.equal(asked(), index + 1, `backed off ${wait} ms`);
+    now += 1;
+    await f.service.reconcileForks();
+    assert.equal(asked(), index + 2, `asked after ${wait} ms`);
   }
   assert.equal(f.service.chat.has(id), false, "taken back");
   assert.deepEqual(f.service.chat.unconfirmedForks(), []);
   // Deliberately no host delete: a child the host may hold is left on the host, tabless.
   assert.equal(f.service.chat.pendingThreadDeletes().includes(id), false);
-  await f.cleanup();
 });
 
-test("a stopped service reconciles nothing", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("a stopped service reconciles nothing", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkUncreated = true;
   await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1));
@@ -2191,13 +2059,11 @@ test("a stopped service reconciles nothing", async () => {
   await f.service.reconcileForks();
   assert.equal(f.forks.length, asked, "no host request after stop()");
   assert.equal(f.service.chat.has(f.forks[0]!.body.threadId), true);
-  await f.cleanup();
 });
 
-test("after a restart, a keyed fork's recorded request tells a repeat from a reuse exactly", async () => {
-  const f = await makeFixture(CLAUDE, null);
+test("after a restart, a keyed fork's recorded request tells a repeat from a reuse exactly", async (t) => {
+  const f = await makeFixture(t, CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
-  const conflict = (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_ID_CONFLICT";
   // The fake host resolves no fork point for a turn-only request: only the recorded request can tell.
   f.forkAnswer = {
     status: 200,
@@ -2206,17 +2072,16 @@ test("after a restart, a keyed fork's recorded request tells a repeat from a reu
   const turnFork = await f.service.forkSession(parent.id, { commandId: "t", turnId: "t1", role: "assistant" }, 1);
   await f.service.forkSession(parent.id, { commandId: "latest" }, 2);
   await f.restart();
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t", turnId: "t1", role: "user" }, 3), conflict, "another role");
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t", turnId: "t2", role: "assistant" }, 3), conflict, "another turn");
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t" }, 3), conflict, "latest is another point");
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "latest", turnId: "t1" }, 3), conflict);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t", turnId: "t1", role: "user" }, 3), refused("COMMAND_ID_CONFLICT"), "another role");
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t", turnId: "t2", role: "assistant" }, 3), refused("COMMAND_ID_CONFLICT"), "another turn");
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t" }, 3), refused("COMMAND_ID_CONFLICT"), "latest is another point");
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "latest", turnId: "t1" }, 3), refused("COMMAND_ID_CONFLICT"));
   await f.service.forkSession(parent.id, { commandId: "t", turnId: "t1", role: "assistant" }, 3);
   await f.service.forkSession(parent.id, { commandId: "latest" }, 3);
   // It survives the record's round trip through sessions.json.
   const reread = parseSessionsConfig({ version: 1, sessions: f.service.chat.records() });
   const tab = reread.sessions.find((record) => record.id === turnFork.session.id);
   assert.equal(typeof tab?.chat?.forkFingerprint, "string");
-  await f.cleanup();
 });
 
 const SHOT = { data: "iVBORw0KGgo=", mimeType: "image/png" as const, width: 728, height: 120 };
@@ -2245,8 +2110,7 @@ function fakeRenderer(answers: { heights?: Array<[number, number]> } = {}) {
 
 test("publishHtmlRender measures the PREPARED page at every client width and publishes the heights", async (t) => {
   const { renderer, calls } = fakeRenderer({ heights: [[1144, 200], [320, 480]] });
-  const f = await makeFixture(CLAUDE, { env: {} }, { htmlPreview: renderer });
-  t.after(() => f.cleanup());
+  const f = await makeFixture(t, CLAUDE, { env: {} }, { htmlPreview: renderer });
   const id = "thread-1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
   f.refuseUploadAfterBody = { status: 200, body: { type: "file", id, name: "Chart.html", sizeBytes: 1 } };
   const controller = new AbortController();
@@ -2269,8 +2133,7 @@ test("publishHtmlRender measures the PREPARED page at every client width and pub
 
 test("publishHtmlRender publishes without heights when nothing could measure", async (t) => {
   const { renderer } = fakeRenderer({});
-  const f = await makeFixture(CLAUDE, { env: {} }, { htmlPreview: renderer });
-  t.after(() => f.cleanup());
+  const f = await makeFixture(t, CLAUDE, { env: {} }, { htmlPreview: renderer });
   const id = "thread-1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
   f.refuseUploadAfterBody = { status: 200, body: { type: "file", id, name: "Chart.html", sizeBytes: 1 } };
   const reference = await f.service.publishHtmlRender({ threadId: "thread-1", html: "<p>x</p>", title: "Chart", height: 300 });
@@ -2279,8 +2142,7 @@ test("publishHtmlRender publishes without heights when nothing could measure", a
 
 test("previewHtmlRender screenshots the bootstrapped page with the stock theme of the appearance asked", async (t) => {
   const { renderer, calls } = fakeRenderer();
-  const f = await makeFixture(CLAUDE, { env: {} }, { htmlPreview: renderer });
-  t.after(() => f.cleanup());
+  const f = await makeFixture(t, CLAUDE, { env: {} }, { htmlPreview: renderer });
   const preview = await f.service.previewHtmlRender({ threadId: "thread-1", html: "<p>x</p>", appearance: "light" });
   assert.deepEqual(preview, {
     screenshot: SHOT,
@@ -2296,8 +2158,7 @@ test("previewHtmlRender screenshots the bootstrapped page with the stock theme o
 });
 
 test("previewHtmlRender without a page browser says so", async (t) => {
-  const f = await makeFixture(CLAUDE, { env: {} });
-  t.after(() => f.cleanup());
+  const f = await makeFixture(t, CLAUDE, { env: {} });
   await assert.rejects(
     f.service.previewHtmlRender({ threadId: "thread-1", html: "<p>x</p>" }),
     (error: unknown) => error instanceof HtmlPreviewError && error.code === "browser-unavailable"

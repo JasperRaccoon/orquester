@@ -1,29 +1,18 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 
+import { mapStorage } from "./agent-chat/test-helpers.ts";
 import {
   clearDesktopPrefs,
   readDesktopPrefs,
   writeDesktopPrefs
 } from "./desktop-prefs.ts";
 
-class MemoryStorage {
-  private map = new Map<string, string>();
-  getItem(key: string): string | null {
-    return this.map.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    this.map.set(key, value);
-  }
-  removeItem(key: string): void {
-    this.map.delete(key);
-  }
-}
-
 const g = globalThis as Record<string, unknown>;
 
-function install(coarse: boolean): MemoryStorage {
-  const storage = new MemoryStorage();
+function install(coarse: boolean): Storage {
+  const stored = new Map<string, string>();
+  const storage = mapStorage(() => stored);
   g.localStorage = storage;
   g.matchMedia = (query: string) => ({ matches: query === "(pointer: coarse)" && coarse });
   return storage;

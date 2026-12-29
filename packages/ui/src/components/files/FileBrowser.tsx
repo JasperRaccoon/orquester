@@ -36,8 +36,8 @@ import { SearchPanel } from "./SearchPanel";
 import { useApi } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
 import { usePollWhileActive, useIsDesktop, noteFileRenamed } from "../../hooks";
-import { useAppStore, type FileReveal } from "../../store/app";
-import { PANE_DEFAULTS, PANE_FLEX_RESERVE, clampPaneWidth } from "../../lib/panel-sizes";
+import { paneSeam, useAppStore, type FileReveal } from "../../store/app";
+import { PANE_DEFAULTS, PANE_FLEX_RESERVE } from "../../lib/panel-sizes";
 import { gatherFromDataTransfer, gatherFromInput } from "../../lib/files";
 import { downloadPath } from "../../lib/download";
 import { copyText } from "../../lib/clipboard";
@@ -47,6 +47,8 @@ import { useFileUpload } from "./use-file-upload";
 import { FilePaneContext } from "./FileHeader";
 import { FileTree, type MenuTarget } from "./FileTree";
 import { useGitMarks } from "./use-git-marks";
+import { viewerOf } from "./viewer-of";
+import { baseName } from "./viewers/text-viewer";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { UploadConflictModal } from "./UploadConflictModal";
 import { EmptyState } from "../main/EmptyState";
@@ -56,7 +58,6 @@ const FilePreview = lazyNamed(() => import("./FilePreview"), "FilePreview");
 
 const parentOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/"))) || p;
 const joinPath = (dir: string, name: string) => `${dir.replace(/\/$/, "")}/${name}`;
-const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 // Path of `path` relative to the explorer's project root `root` (e.g. "apps/daemon/src/index.ts").
 // Falls back to the absolute path when there is no root or `path` sits outside it. The trailing
@@ -115,8 +116,6 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
     [measureRow]
   );
   const treeWidth = useAppStore((s) => s.paneSizesByProject[rootPath]?.fileTree) ?? PANE_DEFAULTS.fileTree;
-  const setPaneSize = useAppStore((s) => s.setPaneSize);
-  const resetPaneSize = useAppStore((s) => s.resetPaneSize);
   const [childrenByPath, setChildrenByPath] = useState<Record<string, FsEntry[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -138,7 +137,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<{ path: string; name: string; kind: "dir" | "file" } | null>(null);
+  const [deleting, setDeleting] = useState<MenuTarget | null>(null);
   const [renaming, setRenaming] = useState<MenuTarget | null>(null);
   // Conflict message shown under the inline rename input (the input stays open).
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -384,8 +383,6 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
     };
   }, [api, rootPath, revealPath, revealNonce, revealLine, revealColumn, openFromSearch, loadDir]);
 
-  const onSearchActiveChange = useCallback((value: boolean) => setSearchActive(value), []);
-
   const startCreate = (dir: string, kind: "file" | "dir") => {
     setActiveDir(dir);
     setCreating({ dir, kind });
@@ -418,6 +415,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
     setMenu({ x, y, dir, target });
   };
 
+  const deletingNoun = deleting?.link ? "link" : deleting?.kind === "dir" ? "folder" : "file";
   const confirmDelete = async () => {
     if (!deleting) {
       return;
@@ -484,6 +482,16 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
     // cancel, even for a name with leading/trailing whitespace on disk.
     if (rawName === target.name || !newName || newName === target.name) {
       cancelRename();
+      return;
+    }
+    // Another kind of file opens in another view, which reads it from disk.
+    if (
+      unsavedRef.current &&
+      selectedFile === target.path &&
+      viewerOf(newName, whiteboardsOn).viewer !== viewerOf(target.name, whiteboardsOn).viewer
+    ) {
+      cancelRename();
+      setError(`Save “${target.name}” before renaming it to “${newName}”: its unsaved edits would be lost.`);
       return;
     }
     setError(null);
@@ -689,7 +697,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
               actions={treeActions}
               inputRef={searchFieldRef}
               onOpenFile={openFromSearch}
-              onActiveChange={onSearchActiveChange}
+              onActiveChange={setSearchActive}
             />
           </div>
 
@@ -798,11 +806,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
           // Disabled when stacked (the handle is display:none there but stays
           // mounted) and when there is no project to key the size by.
           disabled={!split || !rootPath}
-          getCurrent={() => useAppStore.getState().paneSizesByProject[rootPath]?.fileTree ?? PANE_DEFAULTS.fileTree}
-          clamp={(px) => clampPaneWidth(px, rowRef.current)}
-          onResize={(px) => setPaneSize(rootPath, "fileTree", px, false)}
-          onCommit={(px) => setPaneSize(rootPath, "fileTree", px)}
-          onReset={() => resetPaneSize(rootPath, "fileTree")}
+          {...paneSeam(rootPath, "fileTree", rowRef)}
         />
 
         {/* Content pane (full width when stacked and a file is selected) */}
@@ -861,13 +865,13 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
         />
         <ConfirmDialog
           open={deleting !== null}
-          title={deleting?.kind === "dir" ? "Delete folder?" : "Delete file?"}
-          confirmLabel={deleting?.kind === "dir" ? "Delete folder" : "Delete file"}
+          title={`Delete ${deletingNoun}?`}
+          confirmLabel={`Delete ${deletingNoun}`}
           message={
             deleting && (
               <>
                 <code className="text-neutral-200">{deleting.name}</code>
-                {deleting.kind === "dir" ? " and everything inside it" : ""} will be deleted from the project. This can&apos;t be undone.
+                {deleting.link ? " (only the link, not what it points to)" : deleting.kind === "dir" ? " and everything inside it" : ""} will be deleted from the project. This can&apos;t be undone.
               </>
             )
           }

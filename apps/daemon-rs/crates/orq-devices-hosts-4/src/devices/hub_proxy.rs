@@ -2,7 +2,7 @@
 //!
 //! Allowlists adapted from T3 Code (MIT, Copyright 2026 T3 Tools Inc.): apps/server/src/device/DeviceHubProxy.ts
 //!
-//! The authenticated proxy to a device host's hub (devices spec §8): HTTP under `/api/devices/hosts/:hostId/hub/*`, WebSockets under
+//! The authenticated proxy to a device host's hub: HTTP under `/api/devices/hosts/:hostId/hub/*`, WebSockets under
 //! `/ws-device/:hostId/*`. The routes (`http_routes.rs`, `ws_routes.rs`) authenticate, find the host, its loopback hub origin and token,
 //! and hand the request here with the hub path. This module owns:
 //!
@@ -15,9 +15,9 @@
 //! - the MJPEG still-frame repeat (`mjpeg_still_frame.rs`);
 //! - WebSocket relaying with 8 MiB back-pressure each way (as `desktops/ws_routes.rs`);
 //! - control: an input frame (serve-sim helper messages, serve-emu gestures; not serve-emu's `reset-video`) or a fold is the user's
-//!   input: control switches to the user at once (`DeviceService::user_input`, spec §7); watching never changes control;
+//!   input: control switches to the user at once (`DeviceService::user_input`); watching never changes control;
 //! - viewer activity: an open stream restarts the lease's idle clock and the host learns how many streams of a device are open (it may
-//!   recycle a capture session nobody watches), the streams its stream gate reports open on a direct route (tailnet machines spec §4.5)
+//!   recycle a capture session nobody watches), the streams its stream gate reports open on a direct route
 //!   counted too, and the gate's input reports switch control like proxied input.
 use super::direct::hub_paths::{
     FORWARDED_REQUEST_HEADERS, FORWARDED_RESPONSE_HEADERS, HubDeviceWhere, HubWsControl, HubWsRoute, hub_device_of, is_reset_video_text,
@@ -73,7 +73,7 @@ pub trait HubProxy {
 pub struct HubProxyDeps {
     /// The id of the live lease on a device (its id or stream `device` parameter) of the host, or `None`.
     pub lease_on_device: Rc<dyn Fn(&str, &str) -> Option<String>>,
-    /// The panel's input on a device: the user takes control at once (spec §7).
+    /// The panel's input on a device: the user takes control at once.
     pub user_input: Rc<dyn Fn(&str, &str)>,
     /// `(lease_id)`: a stream of the lease's device is being watched, so its idle clock restarts.
     pub viewer_active: Rc<dyn Fn(&str)>,
@@ -243,7 +243,8 @@ impl HubProxy for RealHubProxy {
         let response = match answered.await {
             Ok(response) => response,
             Err(error) => {
-                if reply.sent() || request.raw().destroyed() {
+                // The client went away (`request.raw()` is no sign of it: a request whose body was read is destroyed too).
+                if reply.sent() || reply.raw().destroyed() {
                     return Ok(Payload::Pending);
                 }
                 self.deps.logger.warn(&format!("[devices] hub {} did not answer {} {}", target.host_id, target.hub_path, error.message()));
@@ -399,7 +400,7 @@ impl HubRelay {
         }
         let watching = self.route.control == Some(HubWsControl::ResetVideo) && !binary && is_reset_video_text(&String::from_utf8_lossy(data));
         if !watching {
-            // Input: the panel touched or typed, so the user takes control (spec §7).
+            // Input: the panel touched or typed, so the user takes control.
             if (self.deps.lease_on_device)(&self.host_id, &self.device).is_none() {
                 self.close_both(1008, "device not leased");
                 return;
@@ -456,8 +457,8 @@ impl HubRelay {
                 return relay.close_both(1011, "device hub unreachable");
             }
             let reason = String::from_utf8_lossy(reason);
-            let reason = str16::slice(&reason, 0, 120);
-            relay.close_both(close_code_for(code), if reason.is_empty() { "device stream closed" } else { &reason });
+            let reason = str16::head(&reason, 120);
+            relay.close_both(close_code_for(code), if reason.is_empty() { "device stream closed" } else { reason });
         });
         let relay = self.clone();
         upstream.on_unexpected_response(move |_, response| {

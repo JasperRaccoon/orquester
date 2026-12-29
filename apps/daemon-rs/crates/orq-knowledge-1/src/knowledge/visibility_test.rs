@@ -1,12 +1,11 @@
 //! Port of apps/daemon/src/knowledge/visibility.test.ts
 //!
-//! What a calling chat sees (spec goal 2, "Collections and profiles"; multiple graphs spec, "Who sees what"): no session and Global chats see everything of an open
-//! graph, a profile chat exactly what it selects, a worker nothing, an unknown session or an unreadable profile nothing (fail closed), read fresh on every call, and
-//! the manifest's knowledge view built from it. A private graph does not exist for a chat that selects nothing in it.
+//! What a calling chat sees: no session and Global chats see everything of an open graph, a profile chat exactly what it
+//! selects, a worker nothing, an unknown session or an unreadable profile nothing (fail closed), read fresh on every call,
+//! and the manifest's knowledge view built from it. A private graph does not exist for a chat that selects nothing in it.
 use super::*;
 use orq_boxes_service_2::session_tools::instructions::KnowledgeGraphNames;
 use rt::console::Logger;
-use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -109,51 +108,49 @@ fn sees(collections: &[&str]) -> KnowledgeVisibility {
     KnowledgeVisibility::Collections { ids: ids(collections) }
 }
 
-/// for_session, which never fails.
-async fn seen(visibility: &KnowledgeSessionVisibility, session: Option<&str>) -> KnowledgeVisibility {
-    visibility.for_session(session).await.unwrap()
+fn ticks(collections: &[&str]) -> KnowledgeChatAccess {
+    KnowledgeChatAccess::Profile { collections: ids(collections), graphs: vec![] }
 }
 
-/// forSession: no session and Global chats see all; a profile chat its ticked ids; a worker, an unknown session and an unreadable profile nothing
+/// access: no session is the user, a chat without a profile Global, a profile chat its ticked ids; an unknown session and an unreadable profile select nothing
 #[rt::test]
-async fn for_session_sees_all_its_ticked_ids_or_nothing() {
+async fn access_tells_who_the_session_is() {
     let (world, visibility) = world();
-    for id in [None, Some(""), Some("global"), Some("global-null"), Some("workflow")] {
-        assert_eq!(seen(&visibility, id).await, KnowledgeVisibility::All, "{id:?}");
+    for id in [None, Some("")] {
+        assert_eq!(visibility.access(id).await, KnowledgeChatAccess::User, "{id:?}");
     }
-    assert_eq!(seen(&visibility, Some("saas")).await, sees(&["kc_seo", "kc_saas"]));
+    for id in ["global", "global-null", "workflow"] {
+        assert_eq!(visibility.access(Some(id)).await, KnowledgeChatAccess::Global, "{id}");
+    }
+    assert_eq!(visibility.access(Some("worker")).await, KnowledgeChatAccess::Worker);
+    assert_eq!(visibility.access(Some("saas")).await, ticks(&["kc_seo", "kc_saas"]));
     // A chat whose profile was deleted still runs that profile's kit until its next start re-homes it as Global (the daemon then records no profile), and an
     // unattended one never does: it sees nothing meanwhile, never everything.
-    for id in ["blind", "orphan", "worker", "nobody", "throws", "broken"] {
-        assert_eq!(seen(&visibility, Some(id)).await, sees(&[]), "{id}");
+    for id in ["blind", "orphan", "nobody", "throws", "broken"] {
+        assert_eq!(visibility.access(Some(id)).await, ticks(&[]), "{id}");
     }
     assert_eq!(world.warnings.0.borrow().len(), 2, "an unreadable session and an unreadable profile are warned");
 }
 
-/// forSession is fresh: a profile edit or a profile switch shows on the next call
+/// access is fresh: a profile edit or a profile switch shows on the next call
 #[rt::test]
-async fn for_session_is_fresh() {
+async fn access_is_fresh() {
     let (world, visibility) = world();
-    assert_eq!(seen(&visibility, Some("saas")).await, sees(&["kc_seo", "kc_saas"]));
+    assert_eq!(visibility.access(Some("saas")).await, ticks(&["kc_seo", "kc_saas"]));
     world.profiles.borrow_mut().insert("p-saas".to_owned(), selection(&["kc_ads"], &[]));
-    assert_eq!(seen(&visibility, Some("saas")).await, sees(&["kc_ads"]));
+    assert_eq!(visibility.access(Some("saas")).await, ticks(&["kc_ads"]));
     world.sessions.borrow_mut().insert("saas".to_owned(), session(None, None));
-    assert_eq!(seen(&visibility, Some("saas")).await, KnowledgeVisibility::All);
+    assert_eq!(visibility.access(Some("saas")).await, KnowledgeChatAccess::Global);
     assert_eq!(*world.reads.borrow(), ["p-saas", "p-saas"]);
 }
 
 /// isWorker and ownerKindOf read the owner's kind whatever the owner union holds
 #[rt::test]
-async fn is_worker_and_owner_kind_of() {
+async fn is_worker_reads_the_owners_kind() {
     let (_, visibility) = world();
     assert!(visibility.is_worker("worker").await);
     for id in ["global", "workflow", "saas", "nobody", "throws"] {
         assert!(!visibility.is_worker(id).await, "{id}");
-    }
-    assert_eq!(owner_kind_of(&json!({ "kind": "knowledge-indexer", "runId": "r1" })).as_deref(), Some("knowledge-indexer"));
-    assert_eq!(owner_kind_of(&json!({ "kind": "workflow", "workflowId": "w", "runId": "r" })).as_deref(), Some("workflow"));
-    for owner in [json!(null), json!("workflow"), json!({ "kind": 3 }), json!({})] {
-        assert_eq!(owner_kind_of(&owner), None);
     }
 }
 

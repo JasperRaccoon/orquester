@@ -1,18 +1,18 @@
 /**
- * The Insights view in a DOM (phase 2 spec, "Insights view"): the four sections with their
+ * The Insights view in a DOM: the four sections with their
  * counts, each item opening its entry or concept, the collection chips narrowing it, a refetch on
  * `knowledge.changed`, and its loading, empty, error and older-daemon states.
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { KnowledgeInsightsQuery, KnowledgeInsightsResponse } from "@orquester/api";
 
 import { collection, summary } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeSelection } from "./KnowledgePanel";
+import { buttonNamed, click, installDom, settle } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -20,30 +20,13 @@ let knowledgeStore: typeof import("../../lib/knowledge/store").knowledgeStore;
 let resetKnowledge: typeof import("../../lib/knowledge/store").resetKnowledge;
 let KnowledgeInsightsView: typeof import("./KnowledgeInsightsView").KnowledgeInsightsView;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator", "KeyboardEvent", "MouseEvent", "FocusEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ knowledgeStore, resetKnowledge } = await import("../../lib/knowledge/store"));
   ({ KnowledgeInsightsView } = await import("./KnowledgeInsightsView"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const A = summary({ id: "ke_aaaaaaaaaaaa", title: "Trials should be 7 days", author: "Om", handle: "om" });
@@ -105,12 +88,6 @@ describe("the Insights view", () => {
     resetKnowledge();
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
-
   const api = {
     getKnowledgeInsights: (query: KnowledgeInsightsQuery = {}) => {
       reads.push(query);
@@ -142,12 +119,6 @@ describe("the Insights view", () => {
     const found = doc().querySelector(`section[aria-label="${label}"]`);
     assert.ok(found, `a section "${label}"`);
     return found;
-  };
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
   };
 
   it("shows the four sections in order, each counted from its total", async () => {
@@ -217,11 +188,11 @@ describe("the Insights view", () => {
   it("narrows by the collection chips, and reads again for them", async () => {
     await show();
     const chips = doc().querySelector('[role="group"][aria-label="Filter by collection"]')!;
-    await click([...chips.querySelectorAll("button")].find((b) => b.textContent === "Ads")!);
+    await click(buttonNamed("Ads", chips));
     assert.deepEqual(filters, [["kc_ads"]]);
     await show({ filter: ["kc_seo", "kc_ads"] });
     assert.deepEqual(reads.at(-1), { collections: "kc_ads,kc_seo" });
-    assert.equal([...chips.querySelectorAll("button")].find((b) => b.textContent === "All")?.getAttribute("aria-pressed"), "false");
+    assert.equal(buttonNamed("All", chips)?.getAttribute("aria-pressed"), "false");
   });
 
   it("reads again when the knowledge changes", async () => {
@@ -259,7 +230,7 @@ describe("the Insights view", () => {
     await show();
     assert.equal(doc().querySelector('[role="alert"]')?.textContent, "The index is being rebuilt.");
     answer = async () => INSIGHTS;
-    await click([...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry")!);
+    await click(buttonNamed("Retry"));
     assert.equal(doc().querySelector('[role="alert"]'), null);
     assert.ok(section("Contradictions"));
 

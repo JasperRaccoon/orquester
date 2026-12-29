@@ -1,10 +1,12 @@
 /**
- * "Open the run with the gate selected" (spec 2026-11-10 §6.4): a gate's push
+ * "Open the run with the gate selected": a gate's push
  * notification, a "Needs you" row and a rail card's "Open run" ask for it;
  * the run view showing that run takes the request once it knows the gate's
  * block, selects it, and the request is gone. One per run: the newest wins.
  * Memory only, no React.
  */
+
+import { listenerSet } from "../listeners";
 
 export interface GateFocusRequest {
   runId: string;
@@ -12,17 +14,13 @@ export interface GateFocusRequest {
 }
 
 const pending = new Map<string, string>();
-const listeners = new Set<() => void>();
-
-function tell(): void {
-  for (const listener of [...listeners]) listener();
-}
+const listeners = listenerSet();
 
 /** Ask the run view of `runId` to select the block of gate `gateId`. */
 export function requestGateFocus(request: GateFocusRequest): void {
   if (!request.runId || !request.gateId) return;
   pending.set(request.runId, request.gateId);
-  tell();
+  listeners.emit();
 }
 
 /** The gate asked for in `runId`, if any (not taken). */
@@ -35,21 +33,16 @@ export function takeGateFocus(runId: string): string | null {
   const gateId = pending.get(runId) ?? null;
   if (gateId !== null) {
     pending.delete(runId);
-    tell();
+    listeners.emit();
   }
   return gateId;
 }
 
-export function subscribeGateFocus(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeGateFocus = listeners.subscribe;
 
 /** A connection switch or a sign-out. */
 export function resetGateFocus(): void {
   if (pending.size === 0) return;
   pending.clear();
-  tell();
+  listeners.emit();
 }

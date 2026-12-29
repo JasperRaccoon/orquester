@@ -160,11 +160,11 @@ async fn captures_the_console_levels_uncaught_exceptions_with_page_html_stacks_b
         assert!(!rt::re!(r"orquester-page\.localhost|orq-theme").test(&message.text), "{}", message.text);
     }
 
-    let noisy = r#"<script>for (let i = 0; i < 30; i++) console.log(i === 0 ? "x".repeat(2000) : "line " + i)</script>"#;
-    let noisy = browser.capture(page(noisy, 320)).await.unwrap().console_messages;
+    let before = MAX_CONSOLE_TEXT_CHARS - 1;
+    let noisy = format!(r#"<script>for (let i = 0; i < 30; i++) console.log(i === 0 ? "x".repeat({before}) + "\u{{1F600}}" : "line " + i)</script>"#);
+    let noisy = browser.capture(page(noisy.as_str(), 320)).await.unwrap().console_messages;
     assert_eq!(noisy.len(), MAX_CONSOLE_MESSAGES + 1);
-    assert_eq!(str16::len(&noisy[0].text), MAX_CONSOLE_TEXT_CHARS + 1);
-    assert!(noisy[0].text.ends_with('…'));
+    assert_eq!(noisy[0].text, format!("{}…", "x".repeat(before)), "cut before the character on the limit");
     assert_eq!(noisy.last(), Some(&message(Warning, "10 more console messages were omitted.")));
 }
 
@@ -290,18 +290,6 @@ async fn gives_up_at_the_deadline_killing_the_browser_and_removing_its_profile()
     // Only the deadline ran out: it alone ended the call, its browser killed and gone.
     let fired: Vec<_> = timers.all().into_iter().filter(|timer| timer.fired.get()).collect();
     assert!(fired.len() == 1 && Rc::ptr_eq(&fired[0], &deadline));
-    nothing_in(&scratch);
-}
-
-/// stops when the call is cancelled
-#[rt::test]
-async fn stops_when_the_call_is_cancelled() {
-    let Some((scratch, browser)) = real_browser() else { return };
-    let controller = AbortController::new();
-    let html = r#"<script>console.log("started"); while (true) {}</script>"#;
-    let pending = browser.capture(HtmlCaptureInput { signal: Some(controller.signal()), ..page(html, 320) });
-    controller.abort();
-    refused(pending.await, HtmlPreviewErrorCode::Cancelled);
     nothing_in(&scratch);
 }
 
@@ -610,7 +598,7 @@ async fn a_cancel_kills_a_launch_that_hangs_at_once_and_frees_its_slot() {
     nothing_in(&scratch);
 }
 
-/// launches Chromium with every connection through the proxy, loopback and QUIC included (S-M3)
+/// launches Chromium with every connection through the proxy, loopback and QUIC included
 #[rt::test]
 async fn launches_chromium_with_every_connection_through_the_proxy_loopback_and_quic_included() {
     let dir = temp_dir("orq-args-chromium-");
@@ -674,7 +662,54 @@ async fn names_a_browser_binary_that_cannot_be_started_and_never_takes_it_for_a_
     assert!(!args.contains(&"--no-sandbox"), "{args:?}");
 }
 
-/// the daemon's stop kills a preview in flight, removes its profile, and refuses any after it (D-M4)
+/// names a browser that got no file descriptors as one that could not be started
+#[rt::test]
+async fn names_a_browser_that_got_no_file_descriptors_as_one_that_could_not_be_started() {
+    // Every test of a process shares its open files: this one runs once more, alone and with a low limit.
+    const INNER: &str = "ORQ_HTML_PREVIEW_TEST_INNER";
+    if std::env::var_os(INNER).is_none() {
+        let name = "html_preview::browser::browser_test::names_a_browser_that_got_no_file_descriptors_as_one_that_could_not_be_started";
+        let exe = std::env::current_exe().unwrap();
+        let run = std::process::Command::new("sh").args(["-c", "ulimit -n 128 && exec \"$0\" \"$@\""]).arg(exe).args([name, "--exact"]).env(INNER, "1").output().unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+        assert!(run.status.success() && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+        return;
+    }
+    let own = temp_dir("orq-html-preview-emfile-");
+    let browser = HtmlPreviewBrowser::new(options("/usr/bin/chromium", &own));
+    let taken = Rc::<RefCell<Vec<std::fs::File>>>::default();
+    let files = taken.clone();
+    // Three are left: enough for the proxy, too few for Chromium's two pipes.
+    let html = HtmlSource::Make(Box::new(move || {
+        let mut files = files.borrow_mut();
+        files.extend(std::iter::from_fn(|| std::fs::File::open("/dev/null").ok()));
+        let left = files.len() - 3;
+        files.truncate(left);
+        Box::pin(async { Ok(fixed(1)) })
+    }));
+    let error = preview_error(browser.capture(page(html, 320)).await);
+    taken.borrow_mut().clear();
+    assert_eq!(error.code, HtmlPreviewErrorCode::BrowserUnavailable, "{}", error.message);
+    assert!(error.message.contains("could not start the Chromium-family browser at /usr/bin/chromium (EMFILE)"), "{}", error.message);
+    nothing_in(&own);
+}
+
+/// tries the sandbox first at every launch: a Chromium that died as it started turns it off for no later page
+#[rt::test]
+async fn tries_the_sandbox_first_at_every_launch() {
+    // Dies as it starts, noting how it was launched.
+    let script = |marks: &str| format!("#!/bin/sh\ncase \" $* \" in *\" --no-sandbox \"*) echo bare ;; *) echo sandboxed ;; esac >> \"{marks}/../launches\"\n");
+    let fake = fake_chromium(script).await;
+    let scratch = temp_dir("orq-html-preview-test-");
+    let browser = HtmlPreviewBrowser::new(options(&fake.executable, &scratch));
+    for _page in 0..2 {
+        refused(browser.capture(page(fixed(1), 320)).await, HtmlPreviewErrorCode::BrowserFailed);
+    }
+    let launches = rt::fs::sync::read_file_to_string(&fake.dir.join("launches")).unwrap();
+    assert_eq!(launches.lines().collect::<Vec<_>>(), ["sandboxed", "bare", "sandboxed", "bare"]);
+}
+
+/// the daemon's stop kills a preview in flight, removes its profile, and refuses any after it
 #[rt::test]
 async fn the_daemons_stop_kills_a_preview_in_flight_removes_its_profile_and_refuses_any_after_it() {
     let fake = hanging_chromium().await;
@@ -689,7 +724,7 @@ async fn the_daemons_stop_kills_a_preview_in_flight_removes_its_profile_and_refu
     refused(browser.capture(page(fixed(1), 320)).await, HtmlPreviewErrorCode::Cancelled);
 }
 
-/// at boot, sweeps the stale preview profiles a dead daemon left, never a young one or another name (D-M4)
+/// at boot, sweeps the stale preview profiles a dead daemon left, never a young one or another name
 #[rt::test]
 async fn at_boot_sweeps_the_stale_preview_profiles_a_dead_daemon_left_never_a_young_one_or_another_name() {
     let own = temp_dir("orq-html-preview-sweep-");
@@ -808,21 +843,4 @@ async fn the_deadline_ends_a_call_even_where_puppeteer_would_wait_forever() {
     next.abort();
     refused(after.await, HtmlPreviewErrorCode::Cancelled);
     nothing_in(&own);
-}
-
-// the Windows tree kill
-
-/// runs taskkill /T /F on the pid, bounded by a timeout, and says whether it worked
-#[rt::test]
-async fn runs_taskkill_on_the_pid_bounded_by_a_timeout_and_says_whether_it_worked() {
-    let calls = Rc::<RefCell<Vec<(String, Vec<String>, i64)>>>::default();
-    let c = calls.clone();
-    let run: SpawnSyncFn = Rc::new(move |command, args, options| {
-        c.borrow_mut().push((command.to_owned(), args.iter().map(|arg| (*arg).to_owned()).collect(), options.timeout));
-        let status = if c.borrow().len() == 1 { 0 } else { 1 };
-        Ok(SpawnSyncReturns { status: Some(status), pid: 1, ..Default::default() })
-    });
-    assert!(kill_windows_tree(4242, Some(run.clone())));
-    assert_eq!(calls.borrow()[0], ("taskkill".into(), ["/pid", "4242", "/T", "/F"].map(str::to_owned).into(), TASKKILL_TIMEOUT_MS));
-    assert!(!kill_windows_tree(4242, Some(run)), "a failed taskkill: the caller kills the process itself");
 }

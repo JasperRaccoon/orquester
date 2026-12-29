@@ -1,9 +1,10 @@
 // repo-identities.json — a user-chosen label and icon per git repository (`RepoIdentity` in
-// @orquester/api `repo-identities.ts`, spec 2026-10-18 §2), owned by the daemon so every client
+// @orquester/api `repo-identities.ts`), owned by the daemon so every client
 // shares one identity per repo. Image icons are files in `repoIconsDir` (index.ts), named by
 // the record's `file`.
 //
-// This module imports only zod: the path helpers live in index.ts, which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helpers live in
+// index.ts, which re-exports this file.
 //
 // Tolerance (AGENTS.md), the `parseSavedPromptsConfig` pattern: every object is `passthrough`, so
 // a field a newer build added survives this build's rewrite; a record this build cannot read (a
@@ -14,6 +15,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { readRecordStore, withCanonicalRepoKeys } from "./records.ts";
 
 /**
  * An icon file's name: a generated id plus an extension, never derived from the repo key. Strict
@@ -83,29 +85,12 @@ export interface RepoIdentitiesFile {
 
 /** Entry-wise tolerant; the outer shape (a `version` other than 1 included) throws. */
 export function parseRepoIdentitiesConfig(raw: unknown): RepoIdentitiesFile {
-  const outer = z
-    .object({ version: z.literal(1).default(1), identities: z.array(z.unknown()).default([]) })
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 repo identities file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const identities: RepoIdentityRecord[] = [];
-  const rejected: unknown[] = [];
-  const keys = new Set<string>();
-  for (const entry of outer.data.identities) {
-    const parsed = repoIdentityRecordSchema.safeParse(entry);
-    if (parsed.success && !keys.has(parsed.data.repoKey)) {
-      keys.add(parsed.data.repoKey);
-      identities.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
-  const extra = Object.fromEntries(
-    Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "identities")
+  const { records: identities, rejected, extra } = readRecordStore(
+    withCanonicalRepoKeys(raw, "identities"),
+    "repo identities",
+    "identities",
+    repoIdentityRecordSchema,
+    ({ repoKey }) => repoKey
   );
   return { version: 1, identities, rejected, extra };
 }

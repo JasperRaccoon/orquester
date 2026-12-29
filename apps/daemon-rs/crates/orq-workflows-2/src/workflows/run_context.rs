@@ -1,11 +1,12 @@
 //! Port of apps/daemon/src/workflows/run-context.ts
 //!
-//! The engine's pure helpers: limits, per-type timeouts, output capping, the run views that cross the wire, the live inputs of a block, and a
-//! resumable wall-clock sleep (spec §3.2, §5.8, §5.9).
+//! The engine's pure helpers: limits, per-type timeouts, output capping, the run views that cross the wire, and a resumable wall-clock
+//! sleep.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    WORKFLOW_LIMITS, WorkflowBlockRun, WorkflowBlockStatus, WorkflowErrorCode, WorkflowInputError, WorkflowNode, WorkflowProblem, WorkflowRun,
-    WorkflowRunSummary,
+    ExpressionContext, ExpressionPathKey, ExpressionRoot, TemplateSegment, WORKFLOW_LIMITS, Workflow, WorkflowBlockRun, WorkflowBlockStatus,
+    WorkflowErrorCode, WorkflowInputError, WorkflowNode, WorkflowProblem, WorkflowRun, WorkflowRunSummary, evaluate_expression,
+    node_template_fields, parse_template,
 };
 use orq_config_3::config_pkg::WorkflowNodeConfig;
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer, PersistedBlockState, PersistedRun};
@@ -15,6 +16,7 @@ use rt::json::{self, Map, Value};
 use rt::{Deferred, ErrorClass, Promise};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 // Errors the engine answers its callers with (routes, MCP)
@@ -74,6 +76,21 @@ impl ErrorClass for EngineStoppedError {
     }
 }
 
+/// `set_waiting_on`'s error when `run.json` could not be written: the executor must NOT go on to its side effect, which a restart would not find.
+/// The block fails, and may be retried. The gate host answers with it too, for a gate's change it undid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitNotSavedError {
+    pub detail: String,
+}
+impl ErrorClass for WaitNotSavedError {
+    fn name(&self) -> Cow<'static, str> {
+        "WaitNotSavedError".into()
+    }
+    fn message(&self) -> String {
+        format!("The block's progress could not be saved: {}", self.detail)
+    }
+}
+
 /// `run_child` cannot tell whether this attempt's child run exists (its record unreadable, or one still being started): the block fails
 /// `interrupted` and is never retried; a child is never started twice.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,7 +144,7 @@ pub const DEFAULT_ENGINE_LIMITS: EngineLimits = EngineLimits {
 
 const MINUTE: f64 = 60_000.0;
 
-/// A block's timeout in ms, its type's default and maximum applied (§5.9); infinite for none.
+/// A block's timeout in ms, its type's default and maximum applied; infinite for none.
 pub fn block_timeout_ms(node: &WorkflowNode) -> f64 {
     let node_minutes = node.timeout_minutes.filter(|minutes| *minutes > 0.0);
     let process = |own: Option<f64>| {
@@ -147,7 +164,7 @@ pub fn block_timeout_ms(node: &WorkflowNode) -> f64 {
         }
         WorkflowNodeConfig::Wait(_) => WORKFLOW_LIMITS.wait_max_minutes as f64 * MINUTE,
         WorkflowNodeConfig::Workflow(_) => node_minutes.map_or(f64::INFINITY, |minutes| minutes * MINUTE),
-        // Exempt from the 5-minute default (spec 2026-11-10 §6.1): its phases carry their own deadlines.
+        // Exempt from the 5-minute default: its phases carry their own deadlines.
         WorkflowNodeConfig::Gate(_) => f64::INFINITY,
         _ => node_minutes.unwrap_or(5.0) * MINUTE,
     }
@@ -251,6 +268,70 @@ pub fn output_preview(value: &Value, max_bytes: usize) -> String {
     format!("{}\n… (truncated — the whole output is available separately)", truncate_utf8(&text, max_bytes.saturating_sub(64)))
 }
 
+// Secrets
+
+/// Adds the secrets of a run above to those `union` redacts. A name both hold with different values keeps both (the ancestor's under a
+/// suffixed name).
+pub fn add_parent_secrets(union: &mut IndexMap<String, String>, above: &IndexMap<String, String>) {
+    for (name, value) in above {
+        let mut key = name.clone();
+        let mut n = 1;
+        while union.get(&key).is_some_and(|held| held != value) {
+            key = if n == 1 { format!("{name} (parent)") } else { format!("{name} (parent {n})") };
+            n += 1;
+        }
+        union.insert(key, value.clone());
+    }
+}
+
+/// The texts `template`'s filters make of a secret (`{{ secrets.X | upper }}`), each filter's own, by `X | upper`: a redactor of the raw
+/// values finds none of them. A text that `default` gives in place of an empty one is not a secret's.
+fn filtered_secret_texts(template: &str, secrets: &IndexMap<String, String>) -> IndexMap<String, String> {
+    let mut texts = IndexMap::new();
+    let context = ExpressionContext { secrets: secrets.clone(), ..Default::default() };
+    for mut expr in parse_template(template).segments.into_iter().filter_map(|segment| match segment {
+        TemplateSegment::Expr(expr) if expr.root == ExpressionRoot::Secrets => Some(expr),
+        _ => None,
+    }) {
+        let [ExpressionPathKey::Key(name)] = expr.path.as_slice() else { continue };
+        let mut name = name.clone();
+        let filters = std::mem::take(&mut expr.filters);
+        let mut value = evaluate_expression(&expr, &context).value;
+        for filter in filters {
+            if json::non_empty(value.as_ref().and_then(Value::as_str)).is_none() {
+                break;
+            }
+            let arg = filter.args.first().map(|arg| format!("({})", json::stringify(arg))).unwrap_or_default();
+            name.push_str(&format!(" | {}{arg}", filter.name));
+            expr.filters.push(filter);
+            value = evaluate_expression(&expr, &context).value;
+            if let Some(Value::String(text)) = &value {
+                texts.insert(name.clone(), text.clone());
+            }
+        }
+    }
+    texts
+}
+
+/// The expressions of `template` that filter a secret (`secrets.X | upper`), as written.
+pub fn filtered_secret_expressions(template: &str) -> Vec<String> {
+    let expressions = parse_template(template).segments.into_iter().filter_map(|segment| match segment {
+        TemplateSegment::Expr(expr) if expr.root == ExpressionRoot::Secrets && !expr.filters.is_empty() => Some(expr.source),
+        _ => None,
+    });
+    expressions.collect()
+}
+
+/// What a run of `workflow` redacts of its own: its secrets, and the texts its blocks' templates and `expressions`
+/// ([`PersistedRun::secret_expressions`]) make of them. Reads a damaged definition as far as it can.
+pub fn own_redact_secrets(workflow: &Workflow, secrets: &IndexMap<String, String>, expressions: Option<&[String]>) -> IndexMap<String, String> {
+    let fields = workflow.nodes.iter().flat_map(node_template_fields).map(|field| field.value);
+    let saved = expressions.unwrap_or_default().iter().map(|expression| format!("{{{{ {expression} }}}}"));
+    let mut own: IndexMap<_, _> = fields.chain(saved).flat_map(|template| filtered_secret_texts(&template, secrets)).collect();
+    own.extend(secrets.clone());
+    own
+}
+
 // Views
 
 /// Summary fields shared by the engine's events and the persisted run index: this build's fields only, never the record's unknown keys.
@@ -274,7 +355,7 @@ pub fn to_run_summary(run: &PersistedRun) -> WorkflowRunSummary {
         temp_project: run.temp_project.clone(),
         parent_run_id: run.parent_run_id.clone(),
         retry_of: run.retry_of.clone(),
-        // gates (spec 2026-11-10 §6.2, §6.4)
+        // gates
         pending_gates: run.pending_gates.filter(|count| *count > 0),
         pending_person_gates: run.pending_person_gates.filter(|count| *count > 0),
         parked: run.parked.filter(|parked| *parked),
@@ -301,7 +382,7 @@ pub fn public_run(run: &PersistedRun) -> WorkflowRun {
         taken_edges: run.taken_edges.clone(),
         dead_edges: run.dead_edges.clone(),
         final_output: run.final_output.clone(),
-        // gates (spec 2026-11-10 §6)
+        // gates
         started_by: run.started_by.clone(),
         gates: run.gates.clone(),
         loop_counters: run.loop_counters.clone(),
@@ -362,6 +443,16 @@ pub fn sub_workflow_revisions_of(run: &PersistedRun) -> Option<IndexMap<String, 
     let frozen = run.sub_workflows.iter().flatten().filter(|(id, _)| numbered(id));
     let revisions: IndexMap<_, _> = frozen.map(|(id, workflow)| (id.clone(), workflow.revision)).collect();
     (!revisions.is_empty()).then_some(revisions)
+}
+
+/// The top of a run's parent chain; a cycle ends at its last new run.
+pub fn root_run<R: ?Sized>(run: &Rc<R>, id_of: impl Fn(&Rc<R>) -> String, parent_of: impl Fn(&Rc<R>) -> Option<Rc<R>>) -> Rc<R> {
+    let mut root = run.clone();
+    let mut seen = HashSet::from([id_of(run)]);
+    while let Some(parent) = parent_of(&root).filter(|parent| seen.insert(id_of(parent))) {
+        root = parent;
+    }
+    root
 }
 
 /// Succeeded, failed, skipped or cancelled.

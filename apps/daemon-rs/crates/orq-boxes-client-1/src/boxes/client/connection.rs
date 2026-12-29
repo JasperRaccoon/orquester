@@ -5,7 +5,7 @@
 //! a relay socket). Requests made while disconnected wait for the next link until their timeout.
 use super::mux::{BOX_DISCONNECTED, BoxError, BoxMux, MuxChannel, MuxRequestOptions, disconnected_error};
 use async_trait::async_trait;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     BOX_NICS_EVENT, BOX_STREAM_FROM_BOX, BOX_STREAM_STDERR, BOX_STREAM_TO_BOX, BoxAgentCapability, BoxChannelSpec, BoxDetachedProcInfo, BoxExecSpec, BoxNic,
     BoxPathMap, BoxRpcError, BoxSysInfo, parse_box_nics,
@@ -16,7 +16,7 @@ use orq_boxes_1::boxes::contracts::{
 };
 use rt::abort::AbortSignal;
 use rt::events::{Emitter, Subscription};
-use rt::net::{ServerOptions, Socket, create_server};
+use rt::net::{Server, ServerOptions, Socket, create_server};
 use rt::process::{SIGTERM, Signal};
 use rt::promise::{Deferred, Promise};
 use rt::stream::{Bytes, Callback, Duplex, DuplexOptions, PassThrough, Readable, ReadableOptions, Writable, WritableOptions};
@@ -29,6 +29,9 @@ use std::rc::{Rc, Weak};
 pub const DEFAULT_REQUEST_TIMEOUT_MS: i64 = 30_000;
 /// How long exec/attach/open wait for a link before failing.
 pub const CHANNEL_OPEN_TIMEOUT_MS: i64 = 30_000;
+/// The pause before a watch the box did not restore is asked for again; doubles up to the maximum.
+const WATCH_RETRY_MIN_MS: i64 = 1_000;
+const WATCH_RETRY_MAX_MS: i64 = 60_000;
 
 /// What the latest hello said.
 #[derive(Clone, Debug)]
@@ -94,6 +97,30 @@ fn send_then(channel: Rc<MuxChannel>, chunk: Bytes, done: Callback) {
         rt::next_tick(move || done.ok());
     })
     .detach();
+}
+
+/// Listens on `port` of 127.0.0.1 and of [::1], which `localhost` reaches first; 0 picks a port free on both.
+/// Half-open sockets: a client's FIN travels to the box as eof, and the box's answer can still come back.
+async fn listen_on_loopback(port: u16, on_client: Rc<dyn Fn(&Socket)>) -> Result<Vec<Server>> {
+    let create = || {
+        let on_client = on_client.clone();
+        create_server(ServerOptions { allow_half_open: true, ..Default::default() }, move |client| on_client(client))
+    };
+    loop {
+        let (v4, v6) = (create(), create());
+        v4.listen((port, "127.0.0.1")).await?;
+        match v6.listen((v4.port(), "::1")).await {
+            Ok(()) => return Ok(vec![v4, v6]),
+            Err(error) if error.code() == Some("EADDRINUSE") => {
+                v4.close().await?;
+                if port != 0 {
+                    return Err(error);
+                }
+            }
+            // A host without IPv6.
+            Err(_) => return Ok(vec![v4]),
+        }
+    }
 }
 
 /// A Writable that sends stream 0 of a channel (eof on end).
@@ -206,7 +233,9 @@ pub struct RemoteBoxProcess {
     spawned: Cell<bool>,
     pending_size: Cell<Option<(i64, i64)>>,
     pending_signals: RefCell<Vec<String>>,
-    /// The abort listener to take off at `exit`.
+    /// The abort was reported as `error`.
+    aborted: Cell<bool>,
+    /// The abort listener to take off when the process ends.
     abort: RefCell<Option<(AbortSignal, u64)>>,
 }
 impl RemoteBoxProcess {
@@ -267,17 +296,18 @@ impl RemoteBoxProcess {
                 spawned: Cell::new(false),
                 pending_size: Cell::new(None),
                 pending_signals: RefCell::default(),
+                aborted: Cell::new(false),
                 abort: RefCell::default(),
             }
         });
         if let Some(signal) = signal {
-            // The signal outlives the process: it holds the emitter, not the process.
-            let (this, events) = (Rc::downgrade(&process), process.events.clone());
+            // The signal outlives the process, which the link holds until it ended.
+            let this = Rc::downgrade(&process);
             let on_abort = move || {
-                if let Some(process) = this.upgrade() {
-                    process.kill(Some(SIGTERM));
-                }
-                events.emit_error(&rt::abort::node_abort_error(None));
+                let Some(process) = this.upgrade().filter(|process| !process.done.get()) else { return };
+                process.aborted.set(true);
+                process.kill(Some(SIGTERM));
+                process.events.emit_error(&rt::abort::node_abort_error(None));
             };
             if signal.aborted() {
                 rt::next_tick(on_abort);
@@ -319,8 +349,8 @@ impl RemoteBoxProcess {
             }
         }
     }
-    /// Reports the open once. JS does it between two reads of the link; the read loop here does not wait for that, so the
-    /// frames after `opened` call it too: a short process is not said to end before it started.
+    /// Reports the open once. Frames that came in the same chunk as `opened` are handled before `channel.opened` calls
+    /// back, so they call it too: a short process spawns before it exits.
     fn report_open(&self) {
         let Some(channel) = self.channel().filter(|_| !self.spawned.get()) else { return };
         let Some(Ok(info)) = channel.opened.peek() else { return };
@@ -346,8 +376,7 @@ impl RemoteBoxProcess {
         if self.done.get() {
             return;
         }
-        self.end_streams();
-        self.done.set(true);
+        self.end();
         self.events.emit_detached();
     }
     fn wire(self: &Rc<Self>, channel: &Rc<MuxChannel>) {
@@ -393,37 +422,38 @@ impl RemoteBoxProcess {
             if this.proc_id.is_some() {
                 return this.detach();
             }
-            this.end_streams();
-            this.done.set(true);
+            this.end();
             this.signal_code.replace(Some("SIGHUP".into()));
-            this.emit_exit(None, Some("SIGHUP"));
+            this.events.emit_exit(None, Some("SIGHUP"));
         })));
     }
-    fn end_streams(&self) {
+    /// Nothing more comes from the box: no abort is reported from here on.
+    fn end(&self) {
+        self.done.set(true);
+        if let Some((abort, listener)) = self.abort.take() {
+            abort.off(listener);
+        }
         self.stdout.finish();
         self.stderr.finish();
     }
     fn finish_with(&self, code: Option<i64>, signal: Option<&str>) {
-        if self.done.replace(true) {
+        if self.done.get() {
             return;
         }
         self.exit_code.set(code);
         self.signal_code.replace(signal.map(str::to_owned));
-        self.end_streams();
-        self.emit_exit(code, signal);
-    }
-    fn emit_exit(&self, code: Option<i64>, signal: Option<&str>) {
-        if let Some((abort, listener)) = self.abort.take() {
-            abort.off(listener);
-        }
+        self.end();
         self.events.emit_exit(code, signal);
     }
     fn fail(&self, error: Error) {
-        if self.done.replace(true) {
+        if self.done.get() {
             return;
         }
-        self.end_streams();
-        self.events.emit_error(&error);
+        self.end();
+        // An aborted process already said why it ends; a listener taken with `once` is gone.
+        if !self.aborted.get() {
+            self.events.emit_error(&error);
+        }
     }
 }
 impl BoxProcess for RemoteBoxProcess {
@@ -497,11 +527,16 @@ impl Waiter {
     }
 }
 
+/// Told of a watch by its id, and why the box did not restore it.
+pub type OnWatchLost = Rc<dyn Fn(&str, &Error)>;
+
 /// Options of [`LinkedBoxConnection::new`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct LinkedBoxConnectionOptions {
-    /// Re-issue active `fs.watch` / `forward.listen` requests on every new link (default false).
+    /// Re-issue active `fs.watch` requests on every new link (default false).
     pub replay: Option<bool>,
+    /// A new link's box failed to restore this watch, which is asked for again until it does. Told once per link.
+    pub on_watch_lost: Option<OnWatchLost>,
 }
 
 /// The connection to one box, whatever its link is right now.
@@ -518,9 +553,12 @@ pub struct LinkedBoxConnection {
     any_event: Emitter<(String, Value)>,
     /// Active `fs.watch` params by `watchId`.
     watches: RefCell<IndexMap<String, Value>>,
-    /// Active `forward.listen` specs by box port (`None`: `NaN`).
-    forwards: RefCell<IndexMap<Option<i64>, Value>>,
+    /// Those of `watches` the box may not have, from a new link until it answered for them.
+    unrestored: RefCell<IndexSet<String>>,
+    /// Counts the links attached: a watch is restored for the latest one only, also when a relay socket's one mux is attached again.
+    attachments: Cell<u64>,
     replay: bool,
+    on_watch_lost: Option<OnWatchLost>,
 }
 impl LinkedBoxConnection {
     /// A connection without a link yet.
@@ -536,8 +574,10 @@ impl LinkedBoxConnection {
             status: Emitter::new(),
             any_event: Emitter::new(),
             watches: RefCell::default(),
-            forwards: RefCell::default(),
+            unrestored: RefCell::default(),
+            attachments: Cell::new(0),
             replay: options.replay.unwrap_or(false),
+            on_watch_lost: options.on_watch_lost,
         })
     }
 
@@ -549,7 +589,7 @@ impl LinkedBoxConnection {
     pub fn current_mux(&self) -> Option<Rc<BoxMux>> {
         self.mux.borrow().clone().filter(|mux| !mux.is_shut_down())
     }
-    /// A link is up. `replay` re-issues active watches/forwards on it (`None`: as [`LinkedBoxConnectionOptions`] said).
+    /// A link is up. `replay` re-issues active watches on it (`None`: as [`LinkedBoxConnectionOptions`] said).
     pub fn attach_link(&self, mux: &Rc<BoxMux>, info: LinkInfo, replay: Option<bool>) {
         self.mux.replace(Some(mux.clone()));
         self.info.replace(info);
@@ -559,7 +599,11 @@ impl LinkedBoxConnection {
         }
         self.status.emit(&true);
         if replay.unwrap_or(self.replay) {
-            self.replay_state(mux);
+            self.unrestored.borrow_mut().extend(self.watches.borrow().keys().cloned());
+        }
+        let unrestored = self.unrestored.borrow().clone();
+        for watch_id in unrestored {
+            self.restore_watch(mux, watch_id);
         }
     }
     /// Update what the latest hello said without a reconnect.
@@ -578,16 +622,40 @@ impl LinkedBoxConnection {
         self.status.emit(&false);
     }
 
-    fn replay_state(&self, mux: &Rc<BoxMux>) {
-        let options = MuxRequestOptions { timeout_ms: DEFAULT_REQUEST_TIMEOUT_MS, signal: None };
-        let watches: Vec<_> = self.watches.borrow().values().cloned().collect();
-        for params in watches {
-            mux.request("fs.watch", params, options.clone()).detach();
-        }
-        let forwards: Vec<_> = self.forwards.borrow().values().cloned().collect();
-        for spec in forwards {
-            mux.request("forward.listen", spec, options.clone()).detach();
-        }
+    /// The watch's params while the link of `attachment` is the live one and the box may not have the watch.
+    fn wanted_watch(&self, attachment: u64, watch_id: &str) -> Option<Value> {
+        let live = self.current_mux().is_some() && self.attachments.get() == attachment;
+        let wanted = live && self.unrestored.borrow().contains(watch_id);
+        self.watches.borrow().get(watch_id).filter(|_| wanted).cloned()
+    }
+    /// Ask for the watch until the box has it, the link is gone or nobody wants it. The first request is sent from this call.
+    fn restore_watch(&self, mux: &Rc<BoxMux>, watch_id: String) {
+        let ask = |mux: &Rc<BoxMux>, params| mux.request("fs.watch", params, MuxRequestOptions { timeout_ms: DEFAULT_REQUEST_TIMEOUT_MS, signal: None });
+        let attachment = self.attachments.get();
+        let Some(params) = self.wanted_watch(attachment, &watch_id) else { return };
+        let (this, mux, mut asked) = (self.this.clone(), mux.clone(), ask(mux, params));
+        rt::spawn(async move {
+            let mut pause = WATCH_RETRY_MIN_MS;
+            loop {
+                let answer = asked.await;
+                let Some(connection) = this.upgrade().filter(|this| this.wanted_watch(attachment, &watch_id).is_some()) else { return };
+                let Err(error) = answer else {
+                    connection.unrestored.borrow_mut().shift_remove(&watch_id);
+                    return;
+                };
+                if pause == WATCH_RETRY_MIN_MS
+                    && let Some(on_watch_lost) = &connection.on_watch_lost
+                {
+                    on_watch_lost(&watch_id, &error);
+                }
+                drop(connection);
+                rt::time::sleep(pause).await;
+                pause = (pause * 2).min(WATCH_RETRY_MAX_MS);
+                let Some(params) = this.upgrade().and_then(|this| this.wanted_watch(attachment, &watch_id)) else { return };
+                asked = ask(&mux, params);
+            }
+        })
+        .detach();
     }
 
     /// Feed a box event (from the mux's `on_event`).
@@ -658,14 +726,12 @@ impl LinkedBoxConnection {
 
     fn track(&self, method: &str, params: &Value) {
         let watch_id = || params.get("watchId").map_or_else(|| "undefined".to_owned(), rt::json::string);
-        let box_port = || params.get("boxPort").and_then(|port| rt::num::safe_int(rt::num::number_value(port)));
         match method {
             "fs.watch" => drop(self.watches.borrow_mut().insert(watch_id(), params.clone())),
             "fs.unwatch" => drop(self.watches.borrow_mut().shift_remove(&watch_id())),
-            "forward.listen" => drop(self.forwards.borrow_mut().insert(box_port(), params.clone())),
-            "forward.unlisten" => drop(self.forwards.borrow_mut().shift_remove(&box_port())),
-            _ => {}
+            _ => return,
         }
+        self.unrestored.borrow_mut().shift_remove(&watch_id());
     }
 
     /// A download channel (file-read, tar-read): stream 1 as a Readable; errors on a failed close. A `file-read` with a
@@ -753,7 +819,7 @@ impl LinkedBoxConnection {
         let failing = staged.clone();
         source.once_error(move |error| failing.destroy_with(error.clone()));
         source.pipe(&staged);
-        // A source that fails before the channel opened is told below; in TS nobody listens yet and the process ends.
+        // A source that fails before the channel opened is told below.
         let quiet = staged.on_error(|_| {});
         let give_up = |error: Error| {
             source.destroy();
@@ -807,7 +873,7 @@ impl LinkedBoxConnection {
 
 /// What [`LinkedBoxConnection::forward_to_host`] listens with.
 struct HostForward {
-    server: rt::net::Server,
+    servers: Vec<Server>,
     host_port: u16,
     box_port: u16,
     sockets: Rc<RefCell<Vec<Socket>>>,
@@ -825,7 +891,11 @@ impl BoxHostForward for HostForward {
         for socket in sockets {
             socket.destroy();
         }
-        let _ = self.server.close().await;
+        // Both stop listening at once: a client let in later would keep its server open.
+        let closing: Vec<_> = self.servers.iter().map(Server::close).collect();
+        for closed in closing {
+            let _ = closed.await;
+        }
         Ok(())
     }
 }
@@ -897,9 +967,8 @@ impl BoxConnection for LinkedBoxConnection {
     async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
         let Some(connection) = self.this.upgrade() else { return Err(disconnected_error().into()) };
         let sockets: Rc<RefCell<Vec<Socket>>> = Rc::default();
-        // Half-open sockets: a client's FIN travels to the box as eof, and the box's answer can still come back.
         let open = sockets.clone();
-        let server = create_server(ServerOptions { allow_half_open: true, ..Default::default() }, move |client| {
+        let on_client = move |client: &Socket| {
             open.borrow_mut().push(client.clone());
             let (all, weak) = (open.clone(), client.downgrade());
             client.once_close(move || {
@@ -907,24 +976,27 @@ impl BoxConnection for LinkedBoxConnection {
                     all.borrow_mut().retain(|socket| !socket.ptr_eq(&client));
                 }
             });
+            // A reset, also before the channel opened: `close` follows and does the rest.
+            client.on_error(|_| {});
             client.pause();
             let (connection, client) = (connection.clone(), client.clone());
             rt::spawn(async move {
                 let Ok(upstream) = connection.open_tcp(box_port, None).await else { return client.destroy() };
+                if client.destroyed() {
+                    return upstream.destroy();
+                }
                 client.pipe(&upstream).pipe(&client);
                 client.resume();
                 let peer = client.clone();
                 upstream.on_error(move |_| peer.destroy());
                 let peer = upstream.clone();
-                client.on_error(move |_| peer.destroy());
-                let peer = upstream.clone();
                 client.once_close(move || peer.destroy());
                 upstream.once_close(move || client.end());
             })
             .detach();
-        });
-        server.listen((options.host_port.unwrap_or(0), "127.0.0.1")).await?;
-        Ok(Rc::new(HostForward { host_port: server.port(), box_port, server, sockets }))
+        };
+        let servers = listen_on_loopback(options.host_port.unwrap_or(0), Rc::new(on_client)).await?;
+        Ok(Rc::new(HostForward { host_port: servers[0].port(), box_port, servers, sockets }))
     }
     async fn open_channel(&self, spec: BoxChannelSpec) -> Result<Duplex> {
         let channel = self.open_mux_channel(spec, CHANNEL_OPEN_TIMEOUT_MS).await?;

@@ -193,8 +193,62 @@ impl BoxProcess for LocalBoxProcess {
     }
 }
 
-/// A handler of [`LocalBoxConnectionOptions::raw_handlers`].
-pub type LocalRawHandler = Rc<dyn Fn(Value) -> LocalBoxFuture<'static, Result<Value>>>;
+/// A process without a program: a test writes its output, sets its pid and exit code and emits its events. `kill` does nothing.
+pub struct ScriptedProcess {
+    pub pid: Cell<Option<i64>>,
+    pub exit_code: Cell<Option<i64>>,
+    pub stdin: PassThrough,
+    pub stdout: PassThrough,
+    pub stderr: PassThrough,
+    pub events: BoxProcessEvents,
+    proc_id: Option<String>,
+}
+impl ScriptedProcess {
+    pub fn new(pid: Option<i64>, proc_id: Option<&str>) -> Rc<Self> {
+        Rc::new(Self {
+            pid: Cell::new(pid),
+            exit_code: Cell::default(),
+            stdin: PassThrough::new(),
+            stdout: PassThrough::new(),
+            stderr: PassThrough::new(),
+            events: BoxProcessEvents::new(),
+            proc_id: proc_id.map(str::to_owned),
+        })
+    }
+}
+impl BoxProcess for ScriptedProcess {
+    fn stdin(&self) -> Writable {
+        self.stdin.clone().into()
+    }
+    fn stdout(&self) -> Readable {
+        self.stdout.clone().into()
+    }
+    fn stderr(&self) -> Readable {
+        self.stderr.clone().into()
+    }
+    fn pid(&self) -> Option<i64> {
+        self.pid.get()
+    }
+    fn proc_id(&self) -> Option<&str> {
+        self.proc_id.as_deref()
+    }
+    fn exit_code(&self) -> Option<i64> {
+        self.exit_code.get()
+    }
+    fn signal_code(&self) -> Option<String> {
+        None
+    }
+    fn killed(&self) -> bool {
+        false
+    }
+    fn kill(&self, _signal: Option<Signal>) -> bool {
+        false
+    }
+    fn resize(&self, _cols: i64, _rows: i64) {}
+    fn events(&self) -> &BoxProcessEvents {
+        &self.events
+    }
+}
 
 /// Options of [`local_box_connection`].
 #[derive(Clone, Default)]
@@ -204,8 +258,6 @@ pub struct LocalBoxConnectionOptions {
     pub sys: BoxSysInfoOverrides,
     /// Default [`BoxPathMap::Identity`].
     pub paths: Option<BoxPathMap>,
-    /// Extra handlers for feature-namespace requests (`sync.*`, `tooling.*`).
-    pub raw_handlers: IndexMap<String, LocalRawHandler>,
     /// `fs.watch` watches for real and emits `fs.change` events, as `orq-agent` does; `set_connected(false)` ends every
     /// watch, as a dropped link does. Off by default: `fs.watch` is then a no-op.
     pub watch: bool,
@@ -313,6 +365,7 @@ impl LocalBoxState {
                         name: entry.name,
                         size: stats.map_or(0, |s| s.size),
                         mtime_ms: stats.map_or(0.0, |s| s.mtime_ms()),
+                        closed: false,
                     });
                 }
                 Ok(to_value(&out))
@@ -327,8 +380,13 @@ impl LocalBoxState {
                 Ok(Value::Null)
             }
             "fs.rename" => {
-                let BoxFsRenameParams { from, to } = from_value(params)?;
-                rt::fs::rename(&from, &to).await?;
+                let BoxFsRenameParams { from, to, no_replace } = from_value(params)?;
+                if no_replace == Some(true) {
+                    rt::fs::link(&from, &to).await?;
+                    rt::fs::unlink(&from).await?;
+                } else {
+                    rt::fs::rename(&from, &to).await?;
+                }
                 Ok(Value::Null)
             }
             "fs.rm" => {
@@ -598,14 +656,12 @@ pub fn local_box_connection(options: LocalBoxConnectionOptions) -> Rc<LocalBoxCo
             handling.await
         })
     });
-    let (recorded, raw) = (record(&calls, &state), state.clone());
+    let recorded = record(&calls, &state);
     let request_raw: LocalRequest = Rc::new(move |method, params, _| {
         let allowed: Result<()> = recorded(&method, &params);
-        let handler = raw.options.raw_handlers.get(&method).cloned();
         Box::pin(async move {
             allowed?;
-            let Some(handler) = handler else { return Err(Error::new(format!("UNKNOWN_METHOD {method}"))) };
-            handler(params).await
+            Err(Error::new(format!("UNKNOWN_METHOD {method}")))
         })
     });
     let link = state.clone();
@@ -808,6 +864,88 @@ impl BoxConnection for LocalBoxConnection {
     fn on_status(&self, listener: Rc<dyn Fn(bool)>) -> Subscription {
         self.state.status.on(move |connected| listener(*connected))
     }
+}
+
+/// TS's `Object.assign(Object.create(base), { … })`: a [`BoxConnection`] that is `self.base` but for the three methods given, or all of it.
+/// The types its signatures name are the caller's imports.
+#[macro_export]
+macro_rules! box_connection_over_base {
+    ($name:ty) => {
+        $crate::box_connection_over_base!($name {
+            async fn request_value(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
+                BoxConnection::request_value(&*self.base, method, params, options).await
+            }
+            async fn read_file(&self, path: &str, options: BoxReadFileOptions) -> Result<Readable> {
+                BoxConnection::read_file(&*self.base, path, options).await
+            }
+            async fn write_file(&self, path: &str, data: BoxFileData, options: BoxWriteFileOptions) -> Result<()> {
+                BoxConnection::write_file(&*self.base, path, data, options).await
+            }
+        });
+    };
+    ($name:ty { $($methods:tt)* }) => {
+        #[async_trait(?Send)]
+        impl BoxConnection for $name {
+            fn box_id(&self) -> &str {
+                BoxConnection::box_id(&*self.base)
+            }
+            fn sys(&self) -> Rc<BoxSysInfo> {
+                BoxConnection::sys(&*self.base)
+            }
+            fn paths(&self) -> BoxPathMap {
+                BoxConnection::paths(&*self.base)
+            }
+            fn connected(&self) -> bool {
+                BoxConnection::connected(&*self.base)
+            }
+            fn agent_version(&self) -> String {
+                BoxConnection::agent_version(&*self.base)
+            }
+            fn capabilities(&self) -> Vec<BoxAgentCapability> {
+                BoxConnection::capabilities(&*self.base)
+            }
+            fn ssh_host_key(&self) -> Option<String> {
+                BoxConnection::ssh_host_key(&*self.base)
+            }
+            fn nics(&self) -> Option<Vec<BoxNic>> {
+                BoxConnection::nics(&*self.base)
+            }
+            fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
+                BoxConnection::detached_procs(&*self.base)
+            }
+            async fn request_raw(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
+                BoxConnection::request_raw(&*self.base, method, params, options).await
+            }
+            fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>> {
+                BoxConnection::exec(&*self.base, options)
+            }
+            fn attach(&self, proc_id: &str, from_offset: i64) -> Result<Rc<dyn BoxProcess>> {
+                BoxConnection::attach(&*self.base, proc_id, from_offset)
+            }
+            async fn open_tcp(&self, port: u16, host: Option<&str>) -> Result<Duplex> {
+                BoxConnection::open_tcp(&*self.base, port, host).await
+            }
+            async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
+                BoxConnection::forward_to_host(&*self.base, box_port, options).await
+            }
+            async fn open_channel(&self, spec: BoxChannelSpec) -> Result<Duplex> {
+                BoxConnection::open_channel(&*self.base, spec).await
+            }
+            async fn read_tar(&self, path: &str, options: BoxReadTarOptions) -> Result<Readable> {
+                BoxConnection::read_tar(&*self.base, path, options).await
+            }
+            async fn write_tar(&self, path: &str, tar: Readable, options: BoxWriteTarOptions) -> Result<()> {
+                BoxConnection::write_tar(&*self.base, path, tar, options).await
+            }
+            fn on_event(&self, name: &str, listener: Rc<dyn Fn(&Value)>) -> Subscription {
+                BoxConnection::on_event(&*self.base, name, listener)
+            }
+            fn on_status(&self, listener: Rc<dyn Fn(bool)>) -> Subscription {
+                BoxConnection::on_status(&*self.base, listener)
+            }
+            $($methods)*
+        }
+    };
 }
 
 #[cfg(test)]

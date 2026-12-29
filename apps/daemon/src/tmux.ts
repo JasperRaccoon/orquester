@@ -15,7 +15,8 @@ export const TMUX_NO_SERVER = /no server running|error connecting to .*\((No suc
 const SERVICE_SESSION_PREFIX = "orqsvc-";
 
 /** Throws unless `name` is inside the service namespace (see SERVICE_SESSION_PREFIX). */
-function assertServiceName(name: string): void {
+// boxes: exported so desktops in a box guard their service session names the same way.
+export function assertServiceName(name: string): void {
   if (!name.startsWith(SERVICE_SESSION_PREFIX)) {
     throw new Error(`service session name must start with "${SERVICE_SESSION_PREFIX}" (got "${name}")`);
   }
@@ -39,19 +40,10 @@ export function historyLimitArgs(): string[] {
   return ["set-option", "-g", "history-limit", String(TERMINAL_SCROLLBACK_LINES), ";"];
 }
 
-/** Build the `capture-pane` argv. Pure (testable without tmux). `name` is the full orq-<id>. */
+/** Build the `capture-pane` argv: colors, full history. Pure (testable without tmux). `name` is the full orq-<id>. */
 // boxes: exported so box terminals capture their in-box panes with the same argv.
-export function captureArgs(
-  name: string,
-  opts: { escapes?: boolean; lines?: number | "all" } = {}
-): string[] {
-  const { escapes = true, lines = "all" } = opts;
-  const start = lines === "all" ? "-" : String(-Math.max(0, lines)); // "-" | "0" | "-N"
-  const args = ["capture-pane", "-p", "-J", "-S", start, "-t", name];
-  if (escapes) {
-    args.splice(2, 0, "-e"); // colors only when asked
-  }
-  return args;
+export function captureArgs(name: string): string[] {
+  return ["capture-pane", "-p", "-e", "-J", "-S", "-", "-t", name];
 }
 
 /**
@@ -328,16 +320,10 @@ export class Tmux {
   }
 
   /**
-   * Visible + scrollback text of a session's pane (empty if gone). Defaults
-   * preserve the xterm replay path: colors (-e) + full history (-S -), with
-   * alt-screen-aware framing for full-screen TUIs. For agent reads pass
-   * { escapes:false } (plain text) and { lines } to bound the range: lines:0 ⇒
-   * current screen (-S 0), lines:N ⇒ last N rows (-S -N).
+   * Visible + scrollback text of a session's pane for the xterm replay (empty if
+   * gone): colors and full history, with alt-screen-aware framing for full-screen TUIs.
    */
-  async capturePane(
-    id: string,
-    opts: { escapes?: boolean; lines?: number | "all" } = {}
-  ): Promise<string> {
+  async capturePane(id: string): Promise<string> {
     // A full-screen TUI (e.g. an agent like Claude Code) runs in the terminal's
     // ALTERNATE screen. capture-pane records the cells but NOT the DEC private mode
     // that put the pane there — so replaying it verbatim drops the captured TUI into
@@ -348,44 +334,51 @@ export class Tmux {
     // For an alt-screen pane, prefix the enter-alt-screen sequence so the browser is
     // in the SAME buffer, and capture the visible grid faithfully: no -J (it would
     // merge full-width TUI rows) and no -S (the alt screen has no scrollback).
-    // This replay framing emits escape sequences, so it applies only to the colored
-    // default path; agent reads ({ escapes:false }) want plain, alt-mode-agnostic
-    // text and fall through to the bounded capture below.
-    if (opts.escapes !== false) {
-      const alt =
-        (await this.run(["display-message", "-p", "-t", tmuxName(id), "#{alternate_on}"])).stdout.trim() === "1";
-      if (alt) {
-        const result = await this.run(["capture-pane", "-p", "-e", "-t", tmuxName(id)]);
-        // \x1b[?1049h enters the alt screen (and clears it); \x1b[H homes the cursor
-        // so the captured grid lands top-aligned. Always emit the mode switch (even if
-        // the capture is empty) so the live redraws that follow land in the right buffer.
-        return `\x1b[?1049h\x1b[H${result.code === 0 ? result.stdout : ""}`;
-      }
+    const alt =
+      (await this.run(["display-message", "-p", "-t", tmuxName(id), "#{alternate_on}"])).stdout.trim() === "1";
+    if (alt) {
+      const result = await this.run(["capture-pane", "-p", "-e", "-t", tmuxName(id)]);
+      // \x1b[?1049h enters the alt screen (and clears it); \x1b[H homes the cursor
+      // so the captured grid lands top-aligned. Always emit the mode switch (even if
+      // the capture is empty) so the live redraws that follow land in the right buffer.
+      return `\x1b[?1049h\x1b[H${result.code === 0 ? result.stdout : ""}`;
     }
-    // Normal buffer / bounded read: argv from captureArgs (default = -p -e -J -S -,
-    // the exact back-compatible replay capture; agent reads drop -e and bound -S).
-    const result = await this.run(captureArgs(tmuxName(id), opts));
+    const result = await this.run(captureArgs(tmuxName(id)));
     return result.code === 0 ? result.stdout : "";
   }
 
-  /** True if a live session named orq-<id> exists on this server. */
-  async hasSession(id: string): Promise<boolean> {
-    const result = await this.run(["has-session", "-t", tmuxName(id)]);
-    return result.code === 0;
+  /** True if a live session named orq-<id> exists on this server, false when it or the server is gone; any other failure throws. */
+  hasSession(id: string): Promise<boolean> {
+    return this.sessionExists(tmuxName(id));
   }
 
-  /** Ids (the `<id>` part of `orq-<id>`) of every live orquester session. */
+  /** A tmux that failed must not read as an ended session. A server that exits while it is asked took its sessions with it. */
+  private async sessionExists(target: string): Promise<boolean> {
+    const result = await this.run(["has-session", "-t", target]);
+    if (result.code === 0) return true;
+    if (TMUX_NO_SERVER.test(result.stderr) || /can't find session|session not found|server exited|lost server/i.test(result.stderr)) return false;
+    throw new Error(`tmux has-session failed (${result.code}): ${result.stderr.trim()}`);
+  }
+
+  /** Ids (the `<id>` part of `orq-<id>`) of every live orquester session; throws when tmux cannot tell. */
   async listSessions(): Promise<string[]> {
+    return (await this.sessionNames(TMUX_SESSION_PREFIX)).map((name) => name.slice(TMUX_SESSION_PREFIX.length));
+  }
+
+  /**
+   * Names of the live sessions that start with `prefix`: none when no server runs. Any other
+   * failure throws: a caller that acts on "absent" must never read a broken tmux as an empty one.
+   */
+  private async sessionNames(prefix: string): Promise<string[]> {
     const result = await this.run(["list-sessions", "-F", "#{session_name}"]);
     if (result.code !== 0) {
-      // No server running yet (nothing to reattach) → empty list.
-      return [];
+      if (TMUX_NO_SERVER.test(result.stderr)) return [];
+      throw new Error(`tmux list-sessions failed (${result.code}): ${result.stderr.trim()}`);
     }
     return result.stdout
       .split("\n")
       .map((line) => line.trim())
-      .filter((name) => name.startsWith(TMUX_SESSION_PREFIX))
-      .map((name) => name.slice(TMUX_SESSION_PREFIX.length));
+      .filter((name) => name.startsWith(prefix));
   }
 
   /**
@@ -489,7 +482,7 @@ export class Tmux {
    * never inherit the leaked credentials even though the server outlived the
    * daemon that leaked them. Idempotent: a server already started clean has none.
    */
-  async scrubGlobalSecrets(prefix = "ORQUESTER_"): Promise<void> {
+  async scrubGlobalSecrets(): Promise<void> {
     const result = await this.run(["show-environment", "-g"]);
     if (result.code !== 0) {
       return;
@@ -498,7 +491,7 @@ export class Tmux {
       .split("\n")
       // show-environment prints `VAR=value`, or `-VAR` for an already-unset var.
       .map((line) => line.split("=", 1)[0].replace(/^-/, ""))
-      .filter((key) => key.startsWith(prefix));
+      .filter((key) => key.startsWith("ORQUESTER_"));
     for (const key of keys) {
       await this.run(["set-environment", "-g", "-u", key]);
     }
@@ -520,6 +513,20 @@ export class Tmux {
     // `KEY=value`, or `-KEY` for a variable marked unset.
     const line = result.stdout.replace(/\n$/, "");
     return line.startsWith(`${key}=`) ? line.slice(key.length + 1) : undefined;
+  }
+
+  /** The environment session orq-<id> was created with (its `-e` vars), or null when it cannot be read. */
+  async sessionEnv(id: string): Promise<Map<string, string> | null> {
+    const result = await this.run(["show-environment", "-t", tmuxName(id)]);
+    if (result.code !== 0) {
+      return null;
+    }
+    // `KEY=value`, or `-KEY` for a variable marked unset.
+    const pairs = result.stdout.split("\n").flatMap((line): Array<[string, string]> => {
+      const at = line.indexOf("=");
+      return at > 0 ? [[line.slice(0, at), line.slice(at + 1)]] : [];
+    });
+    return new Map(pairs);
   }
 
   /** Kill a session (used to reap orphans / forget on close). */
@@ -580,17 +587,7 @@ export class Tmux {
    */
   async listServiceSessions(prefix: string): Promise<string[]> {
     assertServiceName(prefix);
-    const result = await this.run(["list-sessions", "-F", "#{session_name}"]);
-    if (result.code !== 0) {
-      // No server running → no sessions. Any other failure throws: a caller that
-      // reaps on "absent" must never read a broken tmux as an empty one.
-      if (TMUX_NO_SERVER.test(result.stderr)) return [];
-      throw new Error(`tmux list-sessions failed (${result.code}): ${result.stderr.trim()}`);
-    }
-    return result.stdout
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((name) => name.startsWith(prefix));
+    return this.sessionNames(prefix);
   }
 
   /**
@@ -633,11 +630,7 @@ export class Tmux {
     }
   }
 
-  /**
-   * Every window of a service session: its name and its (active) pane's pid.
-   * Empty when the session does not exist.
-   */
-  /** Windows of a service session; [] when the session (or server) is gone, throws on any other failure. */
+  /** Windows of a service session, with their active pane's pid; [] when the session (or server) is gone, throws on any other failure. */
   async listServiceWindows(session: string): Promise<Array<{ name: string; panePid: number }>> {
     assertServiceName(session);
     // Pid first: a window name may contain spaces (and tmux rewrites a tab in
@@ -665,11 +658,8 @@ export class Tmux {
    * or the server, does not. Any other failure throws: a caller that acts on "gone" (the agent
    * host supervisor moves a host's chats elsewhere) must never read a broken tmux as an absent one.
    */
-  async hasServiceSession(name: string): Promise<boolean> {
-    const result = await this.run(["has-session", "-t", `=${name}`]);
-    if (result.code === 0) return true;
-    if (TMUX_NO_SERVER.test(result.stderr) || /can't find session|session not found/i.test(result.stderr)) return false;
-    throw new Error(`tmux has-session failed (${result.code}): ${result.stderr.trim()}`);
+  hasServiceSession(name: string): Promise<boolean> {
+    return this.sessionExists(`=${name}`);
   }
 
   /** Kill a service session by its exact name. */

@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-host/support/deadline.ts
 //!
-//! Bounded waits (spec §3.1 "Every step that waits on a child has a deadline").
+//! Bounded waits.
 //!
-//! The one place the design deliberately departs from T3, whose Codex handshake is an unbounded await: a provider that starts
+//! The one place the agent host deliberately departs from T3, whose Codex handshake is an unbounded await: a provider that starts
 //! but never answers would leave a thread `starting` for good. Every spawn-to-handshake window, resume/load call, cancel and
 //! interrupt in this host goes through [`with_deadline`].
 use rt::abort::AbortSignal;
@@ -161,10 +161,10 @@ pub struct AgentHostDeadlines {
     pub interrupt_child_ms: i64,
     /// The whole fleet interrupt, however many children there are.
     pub interrupt_all_ms: i64,
-    /// Pausing a continuing goal before a Stop reaches the provider (goals §5.5, §6.2.4). Short on purpose: a courtesy in front
+    /// Pausing a continuing goal before a Stop reaches the provider. Short on purpose: a courtesy in front
     /// of the interrupt, which must never wait on it.
     pub goal_pause_ms: i64,
-    /// The host's own `goalCommand {kind:"resume"}` of a goal it held for a deploy (goals §5.7). Longer than the pause: right
+    /// The host's own `goalCommand {kind:"resume"}` of a goal it held for a deploy. Longer than the pause: right
     /// after a session (re)start Codex first waits for its resume snapshot to settle (up to 2 s), then reads and sets the goal,
     /// all inside its own 10 s command window, which this outlasts so that the adapter's more precise refusal is what is logged.
     pub goal_resume_ms: i64,
@@ -174,13 +174,13 @@ pub struct AgentHostDeadlines {
     pub probe_ms: i64,
     /// An auth probe, which may touch disk or the network.
     pub auth_probe_ms: i64,
-    /// The ceiling for a provider snapshot that may have to start a server before it can read anything (E9): OpenCode's first
+    /// The ceiling for a provider snapshot that may have to start a server before it can read anything: OpenCode's first
     /// snapshot is spawn to readiness ([`Self::handshake_ms`] + [`Self::health_ms`]), then the catalogue reads (each bounded, the
     /// longest [`Self::auth_probe_ms`]). A ceiling, not a target: each inner phase keeps its own tighter deadline.
     pub cold_snapshot_ms: i64,
 }
 
-/// The windows §3.1 and §4.5 state. Every adapter reads its deadlines from here, so a change is one edit.
+/// The windows of every bounded wait. Every adapter reads its deadlines from here, so a change is one edit.
 pub const AGENT_HOST_DEADLINES: AgentHostDeadlines = AgentHostDeadlines {
     handshake_ms: 30_000,
     health_ms: 5_000,
@@ -201,28 +201,28 @@ pub const AGENT_HOST_DEADLINES: AgentHostDeadlines = AgentHostDeadlines {
 pub struct TurnLivenessWindows {
     pub idle_ms: i64,
     pub active_tool_ms: i64,
-    /// The window while the thread's goal is `active` (goals §5.2): Grok runs a whole goal inside one prompt turn, and its
+    /// The window while the thread's goal is `active`: Grok runs a whole goal inside one prompt turn, and its
     /// verifier rounds go quiet for 10 to 20 minutes. It never SHORTENS the other two; the watchdog takes the longer window.
     pub goal_ms: i64,
 }
 
-/// Turn liveness watchdog windows (§3.1), stated here and nowhere else. The deadline does not start until the protocol has
+/// Turn liveness watchdog windows, stated here and nowhere else. The deadline does not start until the protocol has
 /// produced observable progress, and is paused entirely while an approval or user-input request is pending: a turn waiting on a
 /// human is not a stalled turn.
 pub const TURN_LIVENESS_WINDOWS: TurnLivenessWindows = TurnLivenessWindows { idle_ms: 10 * 60_000, active_tool_ms: 30 * 60_000, goal_ms: 60 * 60_000 };
 
-/// Goals §5.7: how long a `POST /goals/hold` keeps continuing goals held. The daemon renews it on every drain re-evaluation
+/// How long a `POST /goals/hold` keeps continuing goals held. The daemon renews it on every drain re-evaluation
 /// (each settled turn, each 15 s health tick) while a deploy waits, so eight missed ticks mean it has stopped asking, and the
 /// host resumes what it held.
 pub const GOAL_HOLD_LEASE_MS: i64 = 120_000;
 
-/// Goals §5.7: how long a held goal may sit idle, its own turn over and paused, while OTHER work still keeps the deploy's drain
+/// How long a held goal may sit idle, its own turn over and paused, while OTHER work still keeps the deploy's drain
 /// waiting; then it is resumed, and may be held again when goals are once more all that is left. The daemon renews the lease
 /// whatever blocks the drain, so without this bound such a goal would stay paused for hours. Three minutes: short other work
 /// must not cause a pause/resume churn of rows, and long work must not leave the goal idle for its whole length.
 pub const GOAL_HOLD_IDLE_MS: i64 = 3 * 60_000;
 
-/// Goals §4.7, §5.5: how long a goal the provider continues by itself (Codex) still reads as CONTINUING with no turn running,
+/// How long a goal the provider continues by itself (Codex) still reads as CONTINUING with no turn running,
 /// after its last turn settled or its session (re)started. Codex starts the next goal turn at once, so a continuation that has
 /// not started within this is not work. The summary is recomputed on every read, so it flips without an event.
 pub const GOAL_CONTINUATION_GRACE_MS: i64 = 60_000;

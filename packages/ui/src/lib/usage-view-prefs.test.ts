@@ -1,27 +1,14 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 
+import { mapStorage } from "./agent-chat/test-helpers.ts";
 import { readUsageViewPrefs, writeUsageViewPrefs } from "./usage-view-prefs.ts";
-
-class MemoryStorage {
-  map = new Map<string, string>();
-  failWrites = false;
-  getItem(key: string): string | null {
-    return this.map.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    if (this.failWrites) throw new Error("QuotaExceededError");
-    this.map.set(key, value);
-  }
-  removeItem(key: string): void {
-    this.map.delete(key);
-  }
-}
 
 const g = globalThis as Record<string, unknown>;
 
-function install(): MemoryStorage {
-  const storage = new MemoryStorage();
+function install(): Storage {
+  const stored = new Map<string, string>();
+  const storage = mapStorage(() => stored);
   g.localStorage = storage;
   return storage;
 }
@@ -63,7 +50,9 @@ describe("usage view prefs", () => {
 
   it("a failing write does not throw", () => {
     const storage = install();
-    storage.failWrites = true;
+    storage.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
     assert.doesNotThrow(() => writeUsageViewPrefs({ ...DEFAULTS, tab: "tokens" } as never));
   });
 });

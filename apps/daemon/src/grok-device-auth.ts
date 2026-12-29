@@ -1,5 +1,6 @@
 import { GROK_OIDC_ISSUER, GROK_OIDC_CLIENT_ID } from "./agent-account-refresh.ts";
 import { decodeJwtPayload } from "./agent-account-identity.ts";
+import { post } from "./codex-device-auth.ts";
 import type { DeviceAuth } from "./device-link.ts";
 
 /**
@@ -24,7 +25,7 @@ const TOKEN_URL = `${GROK_OIDC_ISSUER}/oauth2/token`;
 const DEVICE_SCOPE =
   "openid profile email offline_access grok-cli:access api:access " +
   "conversations:read conversations:write workspaces:read workspaces:write";
-const REQUEST_TIMEOUT_MS = 10_000;
+const FORM = "application/x-www-form-urlencoded";
 
 export interface GrokDeviceTokens {
   access_token: string;
@@ -33,29 +34,11 @@ export interface GrokDeviceTokens {
   id_token?: string;
 }
 
-async function form(
-  url: string,
-  fields: Record<string, string>
-): Promise<{ status: number; body: Record<string, unknown> } | { error: string }> {
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(fields).toString(),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    });
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    return { status: res.status, body };
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
 /** The RFC 8628 authorization and token-polling protocol; the polling handle
  *  is the device code. */
 export const httpGrokDeviceAuth: DeviceAuth<string, GrokDeviceTokens> = {
   async start() {
-    const res = await form(DEVICE_CODE_URL, { client_id: GROK_OIDC_CLIENT_ID, scope: DEVICE_SCOPE });
+    const res = await post(DEVICE_CODE_URL, new URLSearchParams({ client_id: GROK_OIDC_CLIENT_ID, scope: DEVICE_SCOPE }).toString(), FORM);
     if ("error" in res) return { ok: false, error: res.error };
     const b = res.body;
     const deviceCode = typeof b.device_code === "string" ? b.device_code : "";
@@ -83,13 +66,20 @@ export const httpGrokDeviceAuth: DeviceAuth<string, GrokDeviceTokens> = {
   },
 
   async poll(deviceCode) {
-    const res = await form(TOKEN_URL, {
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      device_code: deviceCode,
-      client_id: GROK_OIDC_CLIENT_ID
-    });
+    const res = await post(
+      TOKEN_URL,
+      new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        device_code: deviceCode,
+        client_id: GROK_OIDC_CLIENT_ID
+      }).toString(),
+      FORM
+    );
     // A transient network failure is not a verdict — keep waiting.
     if ("error" in res) return { status: "wait" };
+    // Nor is a server that is overloaded or down.
+    if (res.status === 429) return { status: "wait", slowDown: true };
+    if (res.status >= 500) return { status: "wait" };
     const b = res.body;
     if (res.status >= 200 && res.status < 300) {
       const accessToken = typeof b.access_token === "string" ? b.access_token : "";

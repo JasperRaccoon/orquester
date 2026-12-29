@@ -46,6 +46,7 @@ import { relativeTime } from "../../../lib/relative-time";
 import { useChatHost } from "../chat-host";
 import { useTimelineRowContext } from "../timeline/context";
 import { Skeleton } from "../../ui/skeleton";
+import { useHoverCard } from "../../ui/use-hover-card";
 
 /**
  * A forge link as a compact pill (T3: `ChatMarkdown.tsx` link handling and
@@ -150,7 +151,7 @@ function storeFor(fetcher: LinkPreviewFetcher): LinkPreviewStore {
 const IDLE: LinkPreviewState = { status: "idle" };
 const NO_SUBSCRIPTION = (): (() => void) => () => undefined;
 
-function useLinkPreview(target: GitHubPreviewTarget | null, url: string, projectPath: string | null, wanted: boolean): LinkPreviewState {
+function useLinkPreview(target: GitHubPreviewTarget | null, url: string, projectPath: string | null, seen: boolean, open: boolean): LinkPreviewState {
   const fetcher = useChatHost().fetchForgeLinkPreview;
   const store = fetcher ? storeFor(fetcher) : null;
   const key = store && target ? store.keyOf(target, projectPath) : null;
@@ -161,8 +162,12 @@ function useLinkPreview(target: GitHubPreviewTarget | null, url: string, project
   const snapshot = React.useCallback(() => (store && key ? store.get(key) : IDLE), [store, key]);
   const state = React.useSyncExternalStore(subscribe, snapshot, () => IDLE);
   React.useEffect(() => {
-    if (wanted && store && key) store.request(key, url, projectPath);
-  }, [wanted, store, key, url, projectPath]);
+    if (seen && store && key) store.request(key, url, projectPath);
+  }, [seen, store, key, url, projectPath]);
+  // Every opening asks again: the store alone knows whether a read is stale or a failure is due its retry.
+  React.useEffect(() => {
+    if (open && store && key) store.request(key, url, projectPath);
+  }, [open, store, key, url, projectPath]);
   return state;
 }
 
@@ -195,39 +200,6 @@ function observeSeen(element: Element, onSeen: () => void): () => void {
 // ---------------------------------------------------------------------------
 // The hover card
 // ---------------------------------------------------------------------------
-
-const OPEN_DELAY_MS = 350;
-const CLOSE_DELAY_MS = 150;
-const CARD_GAP = 6;
-const CARD_MARGIN = 8;
-
-interface CardPosition {
-  left: number;
-  top?: number;
-  bottom?: number;
-  maxWidth: number;
-}
-
-function placeCard(anchor: HTMLElement, cardWidth: number): CardPosition {
-  // A pill that wraps has several boxes; the card hangs off the first.
-  const rect = anchor.getClientRects()[0] ?? anchor.getBoundingClientRect();
-  const maxWidth = Math.max(200, window.innerWidth - CARD_MARGIN * 2);
-  const width = Math.min(cardWidth, maxWidth);
-  const left = Math.min(Math.max(CARD_MARGIN, rect.left), Math.max(CARD_MARGIN, window.innerWidth - CARD_MARGIN - width));
-  const spaceBelow = window.innerHeight - rect.bottom;
-  const below = spaceBelow >= 220 || spaceBelow >= rect.top;
-  return below
-    ? { left, top: rect.bottom + CARD_GAP, maxWidth }
-    : { left, bottom: window.innerHeight - rect.top + CARD_GAP, maxWidth };
-}
-
-function isFocusVisible(element: HTMLElement): boolean {
-  try {
-    return element.matches(":focus-visible");
-  } catch {
-    return true;
-  }
-}
 
 function TimeAgo({ at }: { at: string | null }): React.ReactElement | null {
   if (!at) return null;
@@ -318,11 +290,13 @@ function CardBody({
       ? preview.sha.slice(0, 7)
       : preview
         ? `#${preview.number}`
-        : link.forge !== "github" || link.kind === "pull" || link.kind === "issue" || link.kind === "discussion"
-          ? `#${link.number}`
-          : link.kind === "commit"
-            ? link.sha.slice(0, 7)
-            : null;
+        : link.forge === "gitlab"
+          ? `!${link.number}`
+          : link.forge === "bitbucket" || link.kind === "pull" || link.kind === "issue" || link.kind === "discussion"
+            ? `#${link.number}`
+            : link.kind === "commit"
+              ? link.sha.slice(0, 7)
+              : null;
   return (
     <>
       <div className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-400">
@@ -386,16 +360,11 @@ const PILL_BASE =
 export function ForgeLinkPill({ link, children, projectPath, variant = "inline", className }: ForgeLinkPillProps): React.ReactElement {
   const scope = useForgeLinkScope(projectPath);
   const target = React.useMemo(() => githubPreviewTarget(link), [link]);
-  const anchorRef = React.useRef<HTMLAnchorElement>(null);
-  const cardRef = React.useRef<HTMLDivElement | null>(null);
+  const { open, close, anchorRef, anchorProps, cardProps } = useHoverCard<HTMLAnchorElement>(220);
   const [seen, setSeen] = React.useState(false);
-  const [open, setOpen] = React.useState(false);
-  const [position, setPosition] = React.useState<CardPosition | null>(null);
-  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cardId = React.useId();
   const portalContainer = usePortalContainer();
 
-  const state = useLinkPreview(target, link.url, scope.projectPath, seen || open);
+  const state = useLinkPreview(target, link.url, scope.projectPath, seen, open);
   // A host that reads no previews: the card says what the link is, never "Loading details…".
   const readsPreviews = useChatHost().fetchForgeLinkPreview !== undefined;
   const fetchable = target !== null && readsPreviews;
@@ -409,59 +378,7 @@ export function ForgeLinkPill({ link, children, projectPath, variant = "inline",
     if (!element || !target || seen) return;
     if (typeof IntersectionObserver === "undefined") return;
     return observeSeen(element, () => setSeen(true));
-  }, [target, seen]);
-
-  const clearTimer = React.useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-  }, []);
-  React.useEffect(() => clearTimer, [clearTimer]);
-
-  const show = React.useCallback(
-    (delay: number) => {
-      clearTimer();
-      if (delay === 0) setOpen(true);
-      else timer.current = setTimeout(() => setOpen(true), delay);
-    },
-    [clearTimer]
-  );
-  const hide = React.useCallback(
-    (delay: number) => {
-      clearTimer();
-      if (delay === 0) setOpen(false);
-      else timer.current = setTimeout(() => setOpen(false), delay);
-    },
-    [clearTimer]
-  );
-
-  const reposition = React.useCallback(() => {
-    const anchor = anchorRef.current;
-    if (!anchor) return;
-    setPosition(placeCard(anchor, cardRef.current?.getBoundingClientRect().width ?? 320));
-  }, []);
-
-  // A passive effect (the static renderer warns on a layout one): the card stays hidden until placed.
-  React.useEffect(() => {
-    if (open) reposition();
-    else setPosition(null);
-  }, [open, reposition]);
-
-  React.useEffect(() => {
-    if (!open) return;
-    // Escape dismisses the card without taking the key from the chat (it still stops a turn).
-    // Window capture, beside the chat's own Escape handlers, so none of them can hide it from us.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") hide(0);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
-    };
-  }, [open, hide, reposition]);
+  }, [target, seen, anchorRef]);
 
   const custom = children !== undefined && children !== null;
   const chip = variant === "chip";
@@ -470,25 +387,13 @@ export function ForgeLinkPill({ link, children, projectPath, variant = "inline",
 
   const anchor = (
     <a
-      ref={anchorRef}
+      {...anchorProps}
       href={link.url}
       target="_blank"
       rel="noopener noreferrer"
       data-forge-link={link.forge === "github" ? link.kind : link.forge}
       data-forge-state={presentation.tone}
-      aria-describedby={open ? cardId : undefined}
-      onPointerEnter={(event) => {
-        // A tap opens the link; a card would only stand in its way.
-        if (event.pointerType !== "touch") show(OPEN_DELAY_MS);
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType !== "touch") hide(CLOSE_DELAY_MS);
-      }}
-      onFocus={(event) => {
-        if (isFocusVisible(event.currentTarget)) show(0);
-      }}
-      onBlur={() => hide(0)}
-      onClick={() => hide(0)}
+      onClick={close}
       className={cn(
         PILL_BASE,
         chip
@@ -524,20 +429,8 @@ export function ForgeLinkPill({ link, children, projectPath, variant = "inline",
       {open && typeof document !== "undefined"
         ? createPortal(
             <div
-              ref={cardRef}
-              id={cardId}
-              role="tooltip"
+              {...cardProps}
               data-forge-link-card="true"
-              onPointerEnter={() => clearTimer()}
-              onPointerLeave={() => hide(CLOSE_DELAY_MS)}
-              style={{
-                position: "fixed",
-                left: position?.left ?? -9999,
-                top: position?.top,
-                bottom: position?.bottom,
-                maxWidth: position?.maxWidth,
-                visibility: position ? "visible" : "hidden"
-              }}
               className={cn(
                 "z-[120] w-80 animate-fade-in rounded-lg border border-neutral-800 bg-neutral-900 p-3.5 text-left motion-reduce:animate-none",
                 "shadow-xl"
@@ -550,7 +443,7 @@ export function ForgeLinkPill({ link, children, projectPath, variant = "inline",
                 rel="noopener noreferrer"
                 // The pill itself is the keyboard's way there; this is the pointer's.
                 tabIndex={-1}
-                onClick={() => hide(0)}
+                onClick={close}
                 className="mt-2 inline-flex items-center gap-1 rounded text-xs font-medium text-accent hover:underline hover:underline-offset-[3px]"
               >
                 Open on {link.forge === "github" ? "GitHub" : link.forge === "gitlab" ? "GitLab" : "Bitbucket"}

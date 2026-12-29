@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/toolchain/macos.ts: what an Apple Silicon Mac's Android host installs for itself beside the SDK
-//! (tailnet machines spec §4.4 item 2), pinned and checksummed, under its device dir: no sudo, no Homebrew needed.
+//! Port of apps/daemon/src/devices/toolchain/macos.ts: what an Apple Silicon Mac's Android host installs for itself beside the SDK,
+//! pinned and checksummed, under its device dir: no sudo, no Homebrew needed.
 //!
 //! - Java for the SDK tools (sdkmanager, avdmanager need 17 or newer): Eclipse Temurin's 17 JRE for macOS aarch64, used only when
 //!   the Mac has no Java 17+ of its own (`/usr/libexec/java_home`).
@@ -7,8 +7,7 @@
 //!   ad-hoc signed), used only when no ffmpeg with libx264 is on the Mac's PATH (Homebrew's is in `/opt/homebrew/bin`).
 //!
 //! Both arrive with `curl`, so macOS sets no quarantine on them.
-use super::android_sdk::failure;
-use orq_devices_1::devices::android::exec::{ExecOptions, ExecResult};
+use orq_devices_1::devices::android::exec::{ExecOptions, ExecResult, failure};
 use orq_devices_1::devices::android::executor::DeviceExecutor;
 use orq_devices_1::devices::toolchain::download::{DownloadOptions, PinnedDownload};
 use rt::abort::AbortSignal;

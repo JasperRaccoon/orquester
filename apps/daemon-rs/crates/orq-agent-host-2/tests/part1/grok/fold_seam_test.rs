@@ -9,13 +9,12 @@ use orq_adapter_grok_2::agent_host::adapters::grok::history::{ProjectHistoryDeps
 use orq_adapter_grok_2::agent_host::adapters::grok::normalize::{GrokEventStamp, GrokNormalizer, GrokNormalizerDeps, GrokStopNotes, GrokTurnOutcome};
 use orq_agent_host_1::agent_host::services::{Ingestion, IngestionDrainOptions, LivenessRegistry};
 use orq_agent_host_2::agent_host::orchestration::testing::{TestClock, create_test_clock};
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingSink, counter_id_gen};
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingSink, counter_id_gen, fold_appended};
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    BackgroundLiveness, DomainEvent, RuntimeEvent, RuntimeEventBody, ThreadFoldState, ThreadSnapshot, apply_domain_event, create_empty_thread_state,
-};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{BackgroundLiveness, RuntimeEvent, RuntimeEventBody, ThreadFoldState, ThreadSnapshot};
 use orq_html_preview_1::agent_host::adapters::grok::fixtures::{agent_frames, read_capture};
+use orq_html_preview_1::agent_host::adapters::grok::testing::spawn_frames::{SUB_A, SUB_B, completion, spawn_end, spawn_start, text_answer};
 use rt::json;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -122,36 +121,9 @@ impl Seam {
     fn live(&self) -> Option<BackgroundLiveness> {
         self.liveness.liveness(THREAD)
     }
-    /// The fold of what the sink holds, `seq` stamped as the store does; `thread.created` is the host's.
+    /// The fold of what the sink holds.
     fn state(&self) -> ThreadFoldState {
-        let created = json!({
-            "seq": 1,
-            "eventId": "created",
-            "threadId": THREAD,
-            "occurredAt": "2026-09-24T09:59:00.000Z",
-            "commandId": null,
-            "causationEventId": null,
-            "metadata": {},
-            "type": "thread.created",
-            "payload": {
-                "projectPath": "/w/p",
-                "cwd": "/w/p",
-                "title": "New thread",
-                "adapter": "grok",
-                "refId": "grok",
-                "accountId": "acc1",
-                "home": "system",
-                "modelSelection": { "model": "grok-4.6" },
-                "runtimeMode": "approval-required",
-            },
-        });
-        let mut state = apply_domain_event(create_empty_thread_state(), &json::from_value::<DomainEvent>(created).unwrap());
-        for (index, event) in self.sink.events().iter().enumerate() {
-            let mut event = json::to_value(event);
-            event["seq"] = json!(index + 2);
-            state = apply_domain_event(state, &json::from_value::<DomainEvent>(event).unwrap());
-        }
-        state
+        fold_appended(&self.sink.events())
     }
     /// The timeline's activities, as JSON.
     fn activities(&self) -> Vec<Value> {
@@ -234,54 +206,12 @@ async fn a_late_update_of_a_finished_call_leaves_one_completed_call() {
 
 // spawn_subagent through ingestion, the fold and the liveness registry
 
-const SUB_A: &str = "01a0c1a9-7b2e-7c3d-8e4f-0123456789ab";
-const SUB_B: &str = "01a0c1aa-1111-7222-8333-444455556666";
-
-/// The captured tool-call shape; `spawn_subagent` itself is not captured (see `normalize_test.rs`).
-fn spawn_start(call_id: &str, input: Value) -> Value {
-    json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": call_id,
-        "title": "spawn_subagent",
-        "rawInput": input,
-        "_meta": {
-            "x.ai/tool": {
-                "version": 1,
-                "name": "spawn_subagent",
-                "kind": "other",
-                "namespace": "grok_build",
-                "label": "Spawn Subagent",
-                "read_only": false,
-            },
-        },
-    })
-}
-
-fn spawn_end(call_id: &str, status: &str, text: &str, raw_output: Value) -> Value {
-    json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": call_id,
-        "status": status,
-        "content": [{ "type": "content", "content": { "type": "text", "text": text } }],
-        "rawOutput": raw_output,
-    })
-}
-
-/// The foreground completion tag (see `normalize_test.rs`).
-fn completion(subagent_id: &str) -> Value {
-    json!({ "type": "SubagentCompleted", "subagent_id": subagent_id })
-}
-/// A spawn's text answer.
-fn text_answer(subagent_id: &str) -> Value {
-    json!({ "type": "Text", "text": format!("Subagent started.\nsubagent_id: {subagent_id}\ntype: general-purpose\ndescription: run tests") })
-}
-
 /// A background agent `call-bg`, launched as `SUB_B` on `turn-1`.
 async fn background_agent(clock: &Rc<TestClock>) -> Seam {
     let s = seam(Some(clock.clone()));
     s.start_turn("turn-1").await;
     s.update(spawn_start("call-bg", json!({ "prompt": "Run the suite.", "description": "run tests", "background": true }))).await;
-    s.update(spawn_end("call-bg", "completed", "Subagent started.", text_answer(SUB_B))).await;
+    s.update(spawn_end("call-bg", "completed", "Subagent started.", text_answer(SUB_B, "Subagent started."))).await;
     s
 }
 
@@ -394,7 +324,7 @@ async fn a_loop_a_later_launch_reports_again_reopens_its_row() {
     assert!(!s.roster().iter().any(|row| row["id"] == goal_row.as_str()));
 }
 
-// A resumed run's words are its own; a monitor through its wakes; more captures through the fold
+// A resumed run's words are its own; a subagent's own shell once the subagent ends
 
 /// "a resume in a later turn keeps each run's words and thinking apart, each on its own turn"
 #[rt::test(paused)]
@@ -427,7 +357,7 @@ async fn a_resume_keeps_each_runs_words_and_thinking_apart() {
     child(RUN_1, "agent_message_chunk", "first-run").await;
     s.notify(RUN_1, turn_end.clone()).await;
     s.notify(SESSION, finished(RUN_1, "first-run")).await;
-    s.update(spawn_end("call-s1", "completed", "first-run", completion(RUN_1))).await;
+    s.update(spawn_end("call-s1", "completed", "first-run", completion(Some(RUN_1)))).await;
     s.end_turn("turn-1").await;
 
     s.start_turn("turn-2").await;
@@ -548,7 +478,7 @@ async fn a_revived_shell_counts_on_its_own_once_the_subagent_ends() {
     assert_eq!(s.agent(SHELL)["status"], "interrupted", "the roster keeps the end the adapter wrote, never reopened");
 }
 
-// A resumed conversation's history through ingestion and the fold (E6)
+// A resumed conversation's history through ingestion and the fold
 
 /// "a session/load replay projects to the conversation: its messages, and one completed row per call"
 #[rt::test(paused)]

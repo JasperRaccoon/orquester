@@ -1,4 +1,4 @@
-// Automated workflows — the agent block (spec §5.1–§5.5, §5.8).
+// Automated workflows — the agent block.
 //
 // One block = one resumable state machine. Every phase that has a side effect persists its
 // `WaitingOn {kind:"agent", …}` FIRST — the command id minted and written before its POST — so a
@@ -6,14 +6,14 @@
 // dedupe a re-posted command) and the same baseline.
 //
 // Phases (`WaitingOn.phase`, `AgentPhase`):
-//   selecting     choose the first candidate (§5.2) and render the prompt; no side effect yet
+//   selecting     choose the first candidate and render the prompt; no side effect yet
 //   creating      POST /api/sessions for `next` (idempotent through the session's `owner`)
 //   sending       POST …/turn {commandId, input, interactionMode:"default"} (baseline persisted with it)
-//   watching      the unattended watcher (§5.5) from the persisted baseline
+//   watching      the unattended watcher from the persisted baseline
 //   answering     POST …/answer | …/approval for an open request, then back to watching
 //   interrupting  POST …/interrupt {commandId} (no turnId), for a failover or a timeout
 //   waiting-idle  until the session is idle (no turn, request, queued turn or background work)
-//   failing-over  pick the next candidate (§5.4): same entry → switching; else handing-off
+//   failing-over pick the next candidate: same entry → switching; else handing-off
 //   switching     POST …/account {commandId, accountId}, then the continue message
 //   handing-off   build the handoff prompt (last messages + git status), then creating
 //   waiting-reset every candidate is burnt and `whenAllBurnt` waits: until the earliest reset
@@ -22,11 +22,12 @@
 //                 none, ONE reminder turn goes back through `sending` (`reminderSent` persisted with
 //                 it), and a second report-less settle fails the block `no_report`
 //
-// The invariant (§5.4): a usage limit or an auth failure never fails the block while an eligible
+// The invariant: a usage limit or an auth failure never fails the block while an eligible
 // candidate remains in its chain.
 
 import { randomBytes } from "node:crypto";
 import {
+  reportRequired,
   WORKFLOW_LIMITS,
   type SessionSummary,
   type AccountSelectionDecision,
@@ -37,6 +38,7 @@ import {
   type WorkflowSessionOwner
 } from "@orquester/api";
 import {
+  assistantTextForTurn,
   buildPlanImplementationPrompt,
   failureReasonOfActivity,
   latestContextWindowTokens,
@@ -46,9 +48,8 @@ import {
   type ActivityFailureReason,
   type ThreadSnapshotPayload
 } from "@orquester/api/agent-chat";
-import type { AccountPolicy } from "@orquester/config";
+import { accountPolicySchema, type AccountPolicy } from "@orquester/config";
 import {
-  assistantTextForTurn,
   listSessions,
   readThread,
   sendCommand,
@@ -65,8 +66,7 @@ import type {
   NodeResult,
   PromptRenderer,
   UsageReader,
-  WaitingOn,
-  WorkflowLogger
+  WaitingOn
 } from "../contracts.ts";
 import { parseBaseline, takeBaseline, type AgentBaseline } from "./classify.ts";
 import { AgentCatalog, buildCreateBody, createSession, findOwnedSession, profileRefusalMessage, renderSessionTitle, sessionTitle } from "./create.ts";
@@ -95,17 +95,18 @@ import {
   renderVariables,
   withAutonomyNote
 } from "./prompt.ts";
+import { sleepUntil } from "../run-context.ts";
 import { chooseLoopSession, loopTemplate, newChatNote, type LoopTurnMode } from "./loop-turn.ts";
-import { protectSecrets, revealSecrets } from "./secret-text.ts";
-import { blockReports, noReportMessage, reminderMessage, reportHandle, reportOutputFields, withStepProtocol } from "./step-report.ts";
+import { protectSecrets, revealSecrets, secretExpressionMarker } from "./secret-text.ts";
+import { noReportMessage, reminderMessage, reportHandle, reportOutputFields, withStepProtocol } from "./step-report.ts";
 import { describeSkips } from "./select.ts";
-import { autonomousAnswers, autonomousDecision, observe, waitForIdle, watchAgent } from "./watch.ts";
+import { autonomousAnswers, autonomousDecision, observe, waitForIdle, watchAgent, type GoalResumeWait } from "./watch.ts";
 
 // ---------------------------------------------------------------------------
 // Public surface
 // ---------------------------------------------------------------------------
 
-/** The agent block's output (spec §3.2). */
+/** The agent block's output. */
 export interface AgentBlockOutput {
   /** The parent's final assistant text of the latest settled turn, ≤ `WORKFLOW_LIMITS.maxAgentTextBytes`. */
   text: string;
@@ -117,7 +118,7 @@ export interface AgentBlockOutput {
   hops: AgentHop[];
   /** Set only when `text` was cut at the cap. */
   textTruncated?: true;
-  /** The reported outcome id (a block with `outcomes`, spec 2026-11-10 §5.4). */
+  /** The reported outcome id (a block with `outcomes`). */
   outcome?: string;
   /** The report's summary (a block with `outcomes` / `outputs`). */
   summary?: string;
@@ -159,10 +160,9 @@ export interface AgentExecutorDeps {
   prompts: PromptRenderer;
   clock: Clock;
   mintId: MintId;
-  logger: WorkflowLogger;
 }
 
-/** Everything the block persists in `WaitingOn.state` (§5.8). */
+/** Everything the block persists in `WaitingOn.state`. */
 export interface AgentBlockState {
   v: 1;
   phase: AgentPhase;
@@ -172,7 +172,7 @@ export interface AgentBlockState {
   /**
    * The prompt after `{{…}}` (before `{variables}`). Like `prompt`, `pendingInput` and
    * `commandBody.input`, it never holds a secret's value: each is kept with the secret's marker
-   * (`protectSecrets`) and revealed only in the body POSTed (§5.7 — this state lands in `run.json`).
+   * (`protectSecrets`) and revealed only in the body POSTed (this state lands in `run.json`).
    */
   template?: string;
   /** The original rendered prompt, without the autonomy note (secrets as markers). */
@@ -180,6 +180,8 @@ export interface AgentBlockState {
   warnings: string[];
   /** The chain failover walks: the block's own, or — continuing a session — the creating block's. */
   chain: AgentChainEntry[];
+  /** The Agent Profile of the chat this block continues (null: Global): a handoff's new chat keeps it. Absent: the block's own. */
+  continuedProfileId?: string | null;
   current?: AgentCandidate;
   next?: AgentCandidate;
   hopVia?: AgentHop["via"];
@@ -194,6 +196,8 @@ export interface AgentBlockState {
   commandBody?: Record<string, unknown>;
   baseline?: AgentBaseline;
   answered: string[];
+  /** The goal a busy account switch paused, while the block waits for it to go on. */
+  goalResume?: GoalResumeWait;
   plansImplemented: number;
   memory: FailoverMemory;
   hops: AgentHop[];
@@ -207,10 +211,10 @@ export interface AgentBlockState {
   firstWaitAt?: string;
   waitStartedAt?: string;
   waitUntil?: string;
-  /** The one reminder to call `report_step_result` was sent (spec 2026-11-10 §5.3). Absent = false. */
+  /** The one reminder to call `report_step_result` was sent. Absent = false. */
   reminderSent?: boolean;
   /**
-   * A later loop pass (spec 2026-11-10 §7.3, `ctx.loop`): how it talks to its agent, chosen once
+   * A later loop pass (`ctx.loop`): how it talks to its agent, chosen once
    * before anything is sent — `continue` in its previous chat, or `new`.
    */
   loopMode?: LoopTurnMode;
@@ -294,13 +298,7 @@ function randomFrameId(): string {
 }
 class DeadlinePassed extends Error {}
 
-const DEFAULT_POLICY: AccountPolicy = {
-  strategy: "least-used",
-  includeSystem: false,
-  soonestResetWindow: "weekly",
-  leastUsedMetric: "max",
-  unknownUsage: "last"
-};
+const DEFAULT_POLICY: AccountPolicy = accountPolicySchema.parse({});
 
 // ---------------------------------------------------------------------------
 // The run
@@ -396,6 +394,13 @@ class AgentBlockRun {
     }
   }
 
+  /** Persists the new phase and goes on with it. */
+  private async enter(phase: AgentPhase): Promise<null> {
+    this.st.phase = phase;
+    await this.persist();
+    return null;
+  }
+
   // --- phases -------------------------------------------------------------------
 
   private async selecting(): Promise<NodeResult | null> {
@@ -415,23 +420,26 @@ class AgentBlockRun {
     this.recordSelection(pick.decision);
     if (pick.kind === "none") return this.exhausted(pick.decision);
     const c = pick.candidate;
-    if (this.st.prompt === undefined) {
-      const labels = await this.catalog.labels(c.agent, c.model);
-      const vars = await renderVariables(this.st.template!, {
-        prompts: this.deps.prompts,
-        projectPath: this.ctx.project.path,
-        timeZone: this.ctx.workflow.settings.timezone,
-        ...labels
-      });
-      if (!vars.ok) return this.fail("expression", `The prompt's variables could not be rendered: ${vars.message}`);
-      this.st.prompt = this.protect(vars.text);
-    }
+    const unrendered = await this.renderPrompt(c.agent, c.model);
+    if (unrendered !== null) return this.fail("expression", unrendered);
     this.st.next = c;
-    this.st.pendingInput = this.protect(this.firstMessage(this.st.prompt));
+    this.st.pendingInput = this.protect(this.firstMessage(this.st.prompt!));
     this.st.hopVia = "initial";
     this.st.creatingSince = this.now().toISOString();
-    this.st.phase = "creating";
-    await this.persist();
+    return this.enter("creating");
+  }
+
+  /** The original prompt, its `{variables}` rendered once per block; the message the block fails with, or null. */
+  private async renderPrompt(agent: string, model: string): Promise<string | null> {
+    if (this.st.prompt !== undefined) return null;
+    const vars = await renderVariables(this.st.template!, {
+      prompts: this.deps.prompts,
+      projectPath: this.ctx.project.path,
+      timeZone: this.ctx.workflow.settings.timezone,
+      ...(await this.catalog.labels(agent, model))
+    });
+    if (!vars.ok) return `The prompt's variables could not be rendered: ${vars.message}`;
+    this.st.prompt = this.protect(vars.text);
     return null;
   }
 
@@ -451,7 +459,7 @@ class AgentBlockRun {
   }
 
   /**
-   * A later loop pass with `session: "continue"` (§7.3): a follow-up turn in its previous pass's
+   * A later loop pass with `session: "continue"`: a follow-up turn in its previous pass's
    * chat — or "new" (recording why, when it could not continue) for a new chat.
    */
   private async startLoopContinue(): Promise<NodeResult | null | "new"> {
@@ -482,28 +490,31 @@ class AgentBlockRun {
   }
 
   /** The candidate a chat runs as, and the chain failover walks from it (the chat's agent first when the chain lacks it). */
-  private sessionCandidate(summary: SessionSummary, chain: AgentChainEntry[], accountId: string, model?: string, options: AgentCandidate["options"] = []): { current: AgentCandidate; chain: AgentChainEntry[] } {
+  private sessionCandidate(summary: SessionSummary, chain: AgentChainEntry[], accountId: string, model: string, options: AgentCandidate["options"]): { current: AgentCandidate; chain: AgentChainEntry[] } {
     const agent = summary.refId;
-    const modelId = model ?? chain.find((e) => e.agent === agent)?.model ?? "";
-    let chainIndex = chain.findIndex((e) => e.agent === agent && e.model === modelId);
+    let chainIndex = chain.findIndex((e) => e.agent === agent && e.model === model);
     if (chainIndex === -1) chainIndex = chain.findIndex((e) => e.agent === agent);
     if (chainIndex === -1) {
-      chain = [{ agent, model: modelId, options, accounts: DEFAULT_POLICY }, ...chain];
+      chain = [{ agent, model, options, accounts: DEFAULT_POLICY }, ...chain];
       chainIndex = 0;
     }
+    return { current: this.candidateOn({ chainIndex, agent, model, options }, accountId), chain };
+  }
+
+  /** The candidate that runs this entry's agent and model on `accountId`. */
+  private candidateOn({ chainIndex, agent, model, options }: Pick<AgentCandidate, "chainIndex" | "agent" | "model" | "options">, accountId: string): AgentCandidate {
     const label = this.deps.accounts.list().accounts.find((a) => a.id === accountId)?.label;
-    const subject = cooldownSubject(agent, modelId, accountId);
-    const current: AgentCandidate = {
+    const subject = cooldownSubject(agent, model, accountId);
+    return {
       chainIndex,
       agent,
-      model: modelId,
+      model,
       options,
       accountId,
       ...(label ? { accountLabel: label } : accountId === "system" ? { accountLabel: "System" } : {}),
       family: subject.family,
       cooldownAccount: subject.account
     };
-    return { current, chain };
   }
 
   /** A follow-up turn into an existing chat (`continue` from an upstream block, or a loop's previous pass). */
@@ -516,14 +527,11 @@ class AgentBlockRun {
     const accountId = summary.accountId || snap.head.accountId || "system";
     const { current, chain } = this.sessionCandidate(summary, ownerChain, accountId, model, options);
     this.st.chain = chain;
+    this.st.continuedProfileId = summary.profileId ?? null;
     const refused = this.renderTemplate();
     if (refused) return this.fail("validation", refused);
-    if (this.st.prompt === undefined) {
-      const labels = await this.catalog.labels(agent, model);
-      const vars = await renderVariables(this.st.template!, { prompts: this.deps.prompts, projectPath: this.ctx.project.path, timeZone: this.ctx.workflow.settings.timezone, ...labels });
-      if (!vars.ok) return this.fail("expression", `The prompt's variables could not be rendered: ${vars.message}`);
-      this.st.prompt = this.protect(vars.text);
-    }
+    const unrendered = await this.renderPrompt(agent, model);
+    if (unrendered !== null) return this.fail("expression", unrendered);
     this.st.current = current;
     this.st.sessionId = sessionId;
     if (!this.st.knownSessionIds.includes(sessionId)) this.st.knownSessionIds.push(sessionId);
@@ -535,7 +543,7 @@ class AgentBlockRun {
     });
     this.pushHop(current, sessionId, "initial");
     this.ctx.update({ sessionId, hops: this.hopsCopy() });
-    return this.enterSending(this.firstMessage(this.st.prompt));
+    return this.enterSending(this.firstMessage(this.st.prompt!));
   }
 
   private async creating(): Promise<NodeResult | null> {
@@ -544,7 +552,7 @@ class AgentBlockRun {
     const owner: WorkflowSessionOwner = { kind: "workflow", workflowId: this.ctx.workflow.id, runId: this.ctx.runId, nodeId: this.ctx.node.id };
     const since = this.st.creatingSince ?? this.st.startedAt;
     const title = sessionTitle(this.ctx.workflow.name, this.ctx.node.name, this.config.session.kind === "new" ? renderSessionTitle(this.config.session.title, this.ctx) : undefined);
-    const profileId = this.config.profileId;
+    const profileId = this.st.continuedProfileId === undefined ? this.config.profileId : (this.st.continuedProfileId ?? undefined);
     const body = buildCreateBody({ candidate: c, projectPath: this.ctx.project.path, title, owner, ...(profileId !== undefined ? { profileId } : {}) });
     let summary: SessionSummary | null = null;
     while (!summary) {
@@ -566,9 +574,7 @@ class AgentBlockRun {
         this.st.memory.unusable.push(candidateKey(c));
         this.st.memory.extraSkips.push({ agent: c.agent, accountId: c.accountId, ...(c.accountLabel ? { label: c.accountLabel } : {}), why: "unavailable", detail: `the session could not be created: ${error.message}` });
         this.st.next = undefined;
-        this.st.phase = this.st.current ? "failing-over" : "selecting";
-        await this.persist();
-        return null;
+        return this.enter(this.st.current ? "failing-over" : "selecting");
       }
     }
     const sessionId = summary.id;
@@ -592,14 +598,18 @@ class AgentBlockRun {
     const obs = await this.readSession(sessionId);
     if (!obs) return this.fail("agent_error", "The agent's session was closed.");
     this.st.baseline = takeBaseline(obs.summary, obs.snapshot, this.now());
+    this.st.goalResume = undefined;
     const kept = this.protect(input);
     this.st.pendingInput = kept;
-    this.st.command = "turn";
+    this.mintCommand("turn", { input: kept, interactionMode: "default" });
+    return this.enter("sending");
+  }
+
+  /** The command the next phase posts: persisted, with its id, before it is sent. */
+  private mintCommand(command: NonNullable<AgentBlockState["command"]>, body: Record<string, unknown>): void {
+    this.st.command = command;
     this.st.commandId = this.deps.mintId();
-    this.st.commandBody = { input: kept, interactionMode: "default" };
-    this.st.phase = "sending";
-    await this.persist();
-    return null;
+    this.st.commandBody = body;
   }
 
   private async sending(): Promise<NodeResult | null> {
@@ -609,13 +619,12 @@ class AgentBlockRun {
       if (!(error instanceof ToolError)) throw error;
       return this.fail("agent_error", `The message could not be sent: ${error.message}`);
     }
-    this.st.phase = "watching";
-    await this.persist();
-    return null;
+    return this.enter("watching");
   }
 
   private async watching(): Promise<NodeResult | null> {
     const sessionId = this.st.sessionId!;
+    const current = this.st.current;
     const outcome = await watchAgent({
       api: this.api,
       sessionId,
@@ -625,36 +634,33 @@ class AgentBlockRun {
       deadlineAt: new Date(this.st.deadlineAt),
       whenOnlyWatchLoopsRemain: this.config.whenOnlyWatchLoopsRemain,
       handled: new Set(this.st.answered),
+      ...(current && isAccountful(current) ? { accountId: current.accountId } : {}),
+      ...(this.st.goalResume ? { goalResume: this.st.goalResume } : {}),
       onActivity: (activity) => this.ctx.update({ activity }),
       logger: this.ctx.log
     });
     switch (outcome.kind) {
       case "done":
-        this.st.phase = "output";
-        await this.persist();
-        return null;
+        return this.enter("output");
+      case "account":
+        // A user moved the chat: what happens from here on is the new account's.
+        this.st.current = this.candidateOn(current!, outcome.accountId);
+        this.pushHop(this.st.current, sessionId, "switched");
+        this.ctx.update({ hops: this.hopsCopy() });
+        return this.enter("watching");
+      case "goal-resume":
+        this.st.goalResume = outcome.wait ?? undefined;
+        return this.enter("watching");
       case "failure":
         return this.onAccountFailure(outcome.failure);
       case "question":
-        this.st.command = "answer";
-        this.st.commandId = this.deps.mintId();
-        this.st.commandBody = { requestId: outcome.request.requestId, answers: autonomousAnswers(outcome.request) };
-        this.st.phase = "answering";
-        await this.persist();
-        return null;
+        this.mintCommand("answer", { requestId: outcome.request.requestId, answers: autonomousAnswers(outcome.request) });
+        return this.enter("answering");
       case "approval":
-        this.st.command = "approval";
-        this.st.commandId = this.deps.mintId();
-        this.st.commandBody = { requestId: outcome.request.requestId, decision: autonomousDecision(outcome.request) };
-        this.st.phase = "answering";
-        await this.persist();
-        return null;
+        this.mintCommand("approval", { requestId: outcome.request.requestId, decision: autonomousDecision(outcome.request) });
+        return this.enter("answering");
       case "plan":
-        if (this.st.plansImplemented >= MAX_PLAN_IMPLEMENTATIONS) {
-          this.st.phase = "output";
-          await this.persist();
-          return null;
-        }
+        if (this.st.plansImplemented >= MAX_PLAN_IMPLEMENTATIONS) return this.enter("output");
         this.st.plansImplemented += 1;
         return this.enterSending(withAutonomyNote(buildPlanImplementationPrompt(outcome.markdown), this.config.autonomyNote));
       case "failed":
@@ -680,12 +686,10 @@ class AgentBlockRun {
       this.ctx.log.debug("agent block: answer refused", { requestId, code: error.code, message: error.message });
     }
     if (requestId && !this.st.answered.includes(requestId)) this.st.answered.push(requestId);
-    this.st.phase = "watching";
-    await this.persist();
-    return null;
+    return this.enter("watching");
   }
 
-  /** §5.4 step 1: cool the account down, close its hop, and stop its work (persisted first). */
+  /** Cool the account down, close its hop, and stop its work (persisted first). */
   private async onAccountFailure(failure: ActivityFailureReason): Promise<NodeResult | null> {
     const current = this.st.current!;
     await coolDown(this.failoverDeps, this.st.memory, current, {
@@ -707,9 +711,7 @@ class AgentBlockRun {
 
   private enterInterrupting(reason: "failover" | "timeout"): void {
     this.st.interruptFor = reason;
-    this.st.command = "interrupt";
-    this.st.commandId = this.deps.mintId();
-    this.st.commandBody = {};
+    this.mintCommand("interrupt", {});
     this.st.phase = "interrupting";
   }
 
@@ -730,9 +732,7 @@ class AgentBlockRun {
       this.ctx.log.debug("agent block: interrupt refused", { code: error.code, message: error.message });
     }
     this.st.idleSince = this.now().toISOString();
-    this.st.phase = "waiting-idle";
-    await this.persist();
-    return null;
+    return this.enter("waiting-idle");
   }
 
   private async waitingIdle(): Promise<NodeResult | null> {
@@ -761,6 +761,11 @@ class AgentBlockRun {
 
   private async failingOver(): Promise<NodeResult | null> {
     const current = this.st.current!;
+    const chosen = await this.userAccount(current);
+    if (chosen !== null) {
+      this.st.next = undefined;
+      return this.continueOn(this.candidateOn(current, chosen), "switched");
+    }
     if (hopCapReached(this.st.hops)) {
       return this.fail("limit_exceeded", `Gave up after ${WORKFLOW_LIMITS.maxAgentHops} account hops: ${describeHops(this.st.hops)}.`, { hops: this.hopsCopy() });
     }
@@ -786,27 +791,17 @@ class AgentBlockRun {
     }
     if (sameEntry && !this.st.switchRefused && isAccountful(c)) {
       this.st.next = c;
-      this.st.command = "account";
-      this.st.commandId = this.deps.mintId();
-      this.st.commandBody = { accountId: c.accountId };
-      this.st.phase = "switching";
-      await this.persist();
-      return null;
+      this.mintCommand("account", { accountId: c.accountId });
+      return this.enter("switching");
     }
     this.st.next = c;
     this.st.hopVia = this.st.afterReset ? "resumed" : "handoff";
-    this.st.phase = "handing-off";
-    await this.persist();
-    return null;
+    return this.enter("handing-off");
   }
 
   private async switching(): Promise<NodeResult | null> {
     const next = this.st.next;
-    if (!next) {
-      this.st.phase = "failing-over";
-      await this.persist();
-      return null;
-    }
+    if (!next) return this.enter("failing-over");
     try {
       await this.post("account");
     } catch (error) {
@@ -830,13 +825,25 @@ class AgentBlockRun {
       this.st.memory.unusable.push(candidateKey(next));
       this.st.memory.extraSkips.push({ agent: next.agent, accountId: next.accountId, ...(next.accountLabel ? { label: next.accountLabel } : {}), why: "unavailable", detail: `the account switch was refused: ${error.message}` });
       this.st.next = undefined;
-      this.st.phase = "failing-over";
-      await this.persist();
-      return null;
+      return this.enter("failing-over");
     }
-    this.st.current = next;
     this.st.next = undefined;
-    this.pushHop(next, this.st.sessionId!, this.st.afterReset ? "resumed" : "switched");
+    return this.continueOn(next, this.st.afterReset ? "resumed" : "switched");
+  }
+
+  /** The account a user moved the chat to since the block last looked, unless the block is leaving the chat; null when none did. */
+  private async userAccount(current: AgentCandidate): Promise<string | null> {
+    if (this.st.sessionId === undefined || this.st.switchRefused || !isAccountful(current)) return null;
+    const obs = await this.readSession(this.st.sessionId);
+    if (!obs) return null;
+    const accountId = obs.snapshot.head.accountId || "system";
+    return accountId === current.accountId ? null : accountId;
+  }
+
+  /** The same chat goes on, on the account it was moved to. */
+  private async continueOn(moved: AgentCandidate, via: AgentHop["via"]): Promise<NodeResult | null> {
+    this.st.current = moved;
+    this.pushHop(moved, this.st.sessionId!, via);
     this.st.switchRetries = 0;
     this.st.afterReset = false;
     this.ctx.update({ hops: this.hopsCopy() });
@@ -876,7 +883,7 @@ class AgentBlockRun {
     }
     const originalPrompt = this.st.prompt ?? "";
     this.st.pendingInput = this.protect(buildHandoffPrompt({
-      // A new session: it learns the reporting protocol again (spec 2026-11-10 §5.3).
+      // A new session: it learns the reporting protocol again.
       originalPrompt: withStepProtocol(originalPrompt, this.config),
       previousAgent: previous.agent,
       previousReason: this.lastHopReason(),
@@ -886,9 +893,7 @@ class AgentBlockRun {
       messagesBudgetBytes: handoffMessagesBudget({ contextWindow, originalPrompt, gitStatus })
     }));
     this.st.creatingSince = this.now().toISOString();
-    this.st.phase = "creating";
-    await this.persist();
-    return null;
+    return this.enter("creating");
   }
 
   private async waitingReset(): Promise<NodeResult | null> {
@@ -909,10 +914,10 @@ class AgentBlockRun {
   }
 
   private async output(): Promise<NodeResult | null> {
-    const reports = blockReports(this.config);
+    const reports = reportRequired(this.config);
     const report = reports ? this.ctx.stepReport?.() : undefined;
     if (reports && !report) {
-      // §5.3: one reminder turn in the same session (persisted with `sending`, before the post).
+      // One reminder turn in the same session (persisted with `sending`, before the post).
       if (!this.st.reminderSent) {
         this.st.reminderSent = true;
         this.ctx.update({ activity: "No report yet — reminding the agent" });
@@ -958,7 +963,8 @@ class AgentBlockRun {
     if (this.st.template !== undefined) return null;
     const source = promptSource(this.config, this.deps.prompts);
     if (!source.ok) return source.message;
-    const rendered = renderExpressions(source.template, this.ctx);
+    this.ctx.ownRedactSecrets(source.template);
+    const rendered = renderExpressions(source.template, this.ctx, secretExpressionMarker);
     // A later loop pass: the loop's header, feedback and (a new chat) the previous pass, around it.
     this.st.template = this.protect(loopTemplate(this.ctx.loop, this.st.loopMode ?? "new", rendered.text, randomFrameId()));
     this.st.warnings.push(...rendered.warnings.map((w) => this.protect(w)));
@@ -966,7 +972,7 @@ class AgentBlockRun {
     return null;
   }
 
-  /** Every candidate is burnt (§5.4 step 5). */
+  /** Every candidate is burnt. */
   private async exhausted(decision: AccountSelectionDecision): Promise<NodeResult | null> {
     const detail = { hops: this.hopsCopy(), skipped: decision.skipped, reason: decision.reason };
     const skips = describeSkips(decision.skipped);
@@ -980,9 +986,7 @@ class AgentBlockRun {
     this.st.firstWaitAt ??= now.toISOString();
     this.st.waitStartedAt = now.toISOString();
     this.st.waitUntil = until.toISOString();
-    this.st.phase = "waiting-reset";
-    await this.persist();
-    return null;
+    return this.enter("waiting-reset");
   }
 
   private pushHop(c: AgentCandidate, sessionId: string, via: AgentHop["via"]): void {
@@ -1065,25 +1069,13 @@ class AgentBlockRun {
     await this.sleepUntil(this.now().getTime() + DEFAULT_AGENT_TIMINGS.retryMs);
   }
 
-  private sleepUntil(at: number): Promise<void> {
-    const signal = this.ctx.signal;
-    if (signal.aborted) return Promise.reject(new Cancelled());
-    return new Promise<void>((resolve, reject) => {
-      const onAbort = () => {
-        timer.cancel();
-        reject(new Cancelled());
-      };
-      const timer = this.deps.clock.setTimeout(() => {
-        signal.removeEventListener("abort", onAbort);
-        resolve();
-      }, Math.max(0, at - this.now().getTime()));
-      signal.addEventListener("abort", onAbort, { once: true });
-    });
+  private async sleepUntil(at: number): Promise<void> {
+    if (!(await sleepUntil(this.deps.clock, new Date(at), this.ctx.signal))) throw new Cancelled();
   }
 
   /** A text as the state may keep it: every secret value as its marker. */
   private protect(text: string): string {
-    return protectSecrets(text, this.ctx.secrets);
+    return protectSecrets(text, this.ctx.secrets, this.ctx.ownRedactSecrets());
   }
 
   private async persist(): Promise<void> {
@@ -1137,7 +1129,7 @@ class AgentBlockRun {
 // ---------------------------------------------------------------------------
 
 /**
- * §5.1 step 5: the parent's final assistant text of the latest settled turn — re-emitted Claude
+ * The parent's final assistant text of the latest settled turn — re-emitted Claude
  * copies dropped (the MCP's rule), commentary only when it is all there is — uncapped by the MCP's
  * view cap and cut at `maxAgentTextBytes`. A settled turn with no text (a woken turn that only ran
  * tools) falls back to the newest earlier one this block owns; never to a turn from before the block.
@@ -1154,13 +1146,13 @@ function finalText(snap: ThreadSnapshotPayload, sessionStartTurnId: string | nul
   return { text: "", truncated: false };
 }
 
-/** The parent's assistant messages since the block began in this session, oldest first — for a handoff. */
 /** Two candidates on the same agent, model and options (their accounts aside). */
 function sameModel(a: AgentCandidate, b: AgentCandidate): boolean {
   const options = (c: AgentCandidate) => JSON.stringify([...c.options].sort((x, y) => x.id.localeCompare(y.id)).map((o) => [o.id, o.value]));
   return a.agent === b.agent && a.model === b.model && options(a) === options(b);
 }
 
+/** The parent's assistant messages since the block began in this session, oldest first — for a handoff. */
 function parentAssistantText(snap: ThreadSnapshotPayload, sessionStartTurnId: string | null): string {
   let startAt = 0;
   if (sessionStartTurnId !== null) {

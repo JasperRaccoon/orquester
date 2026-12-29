@@ -10,8 +10,7 @@ import test from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { machineRoutes, type MachineSummary, type MachineVisibility } from "@orquester/api";
 
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
-import type { ThreadCaller } from "../catalog/contract.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -26,10 +25,7 @@ function summary(id: string, name: string, visibility: MachineVisibility, state:
   };
 }
 
-const chat: ThreadCaller = {
-  kind: "thread", threadId: "me", title: "Lab", projectPath: "/w/acme/lab", workspace: "acme", cwd: "/w/acme/lab", agentId: "claude", callId: "c1",
-  runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-};
+const chat = testCaller({ title: "Lab", projectPath: "/w/acme/lab", workspace: "acme", cwd: "/w/acme/lab", runtimeMode: "full-access" });
 
 /** The daemon as this chat sees it: `visibility` null = the studio is Hidden (404, like an unknown id). */
 function daemon(visibility: MachineVisibility | null): FakeDaemonApi {
@@ -55,6 +51,19 @@ async function wake(api: FakeDaemonApi, port: FakeApprovalPort) {
 }
 
 const wakes = (api: FakeDaemonApi) => api.calls.filter((call) => call.method === "POST" && (call.path === machineRoutes.wake(STUDIO) || call.path === `internal:approved-wake:${STUDIO}`)).length;
+
+test("list_machines gives the command that reaches a machine, and why create_box cannot take one", async () => {
+  const api = new FakeDaemonApi();
+  const free = { ...summary(STUDIO, "studio", "free", "ready"), sshAlias: "orq-studio", sshCommand: "ssh -F /h/studio.conf orq-studio" };
+  const kept = { ...summary(MINIPC, "minipc", "free", "ready"), createBoxBlock: "kept for device simulators" };
+  api.on("GET", machineRoutes.list, { status: 200, body: { machines: [free, kept], problems: [] } });
+  const result: CallToolResult = await executeToolCall({ approvals: null }, { name: "list_machines", arguments: {} }, { caller: chat, api, signal: new AbortController().signal });
+  const { machines } = result.structuredContent as { machines: Record<string, unknown>[] };
+  assert.deepEqual(machines.map((machine) => [machine.can_create_box, machine.create_box_block, machine.ssh_command]), [
+    [true, undefined, "ssh -F /h/studio.conf orq-studio"],
+    [false, "kept for device simulators", undefined]
+  ]);
+});
 
 test("wake_machine: a Hidden machine (the daemon answers it as unknown) is refused with no card and no wake", async () => {
   const api = daemon(null);

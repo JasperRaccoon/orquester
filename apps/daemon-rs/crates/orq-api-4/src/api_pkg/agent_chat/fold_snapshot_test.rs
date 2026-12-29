@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/fold-snapshot.test.ts
 //!
-//! The fold snapshot (`state.json`, design 2026-09-23 "thread index and lazy boot", A2): a cached fold as of one `seq`, which a cold
+//! The fold snapshot (`state.json`): a cached fold as of one `seq`, which a cold
 //! load folds the log's tail on top of. These cases cover persisted-data fidelity, malformed cache rejection and explicit outcomes when
 //! events follow a JSON restore.
 use super::*;
@@ -29,7 +29,7 @@ fn row(kind: &str, payload: Value, overrides: Value) -> DomainEvent {
 
 /// Two turns of a thread with every part of the fold populated: a prompt with attachments and chips, streamed reasoning and answer text,
 /// a tool row updated in place, a subagent with its own rows and message, a background shell, a resolved approval (the tombstone), an
-/// open approval, an async question, a compaction marker, a provider goal (goals §4.4), a settled turn with usage, a checkpoint, and a
+/// open approval, an async question, a compaction marker, a provider goal, a settled turn with usage, a checkpoint, and a
 /// second turn still streaming.
 fn rich_log() -> Vec<DomainEvent> {
     reset();
@@ -593,9 +593,7 @@ fn a_snapshot_file_of_another_version_another_thread_or_a_bad_shape_is_rejected(
     let state = fold_thread(rich_log());
     let good = on_disk(&snapshot_file(&state));
     let rejects = [
-        set("version 2 lost legacy compaction markers", "/version", json!(2)),
-        set("version 3 lost running-call openings", "/version", json!(3)),
-        set("version 4 has incompatible goal/open-work folds", "/version", json!(4)),
+        set("an older version", "/version", json!(FOLD_SNAPSHOT_VERSION - 1)),
         set("a newer version", "/version", json!(FOLD_SNAPSHOT_VERSION + 1)),
         set("a version spelled as a string", "/version", json!(FOLD_SNAPSHOT_VERSION.to_string())),
         unset("no version", "/version"),
@@ -630,10 +628,10 @@ fn a_snapshot_of_an_empty_headless_fold_is_a_valid_file() {
     assert_eq!(restore_fold_state(&parsed.state), Some(empty));
 }
 
-// --- the goal (goals §4.4) -------------------------------------------------------
+// --- the goal -------------------------------------------------------
 //
 // The goal is the provider's state, derived by the fold; a stored goal the fold could not have written is doubt, and doubt is a cache miss:
-// the host refolds from `events.ndjson` (AGENTS.md, "the fold snapshot and the thread index are caches, never authorities").
+// the host refolds from `events.ndjson`.
 
 /// goal: null is a thread with no goal — accepted, and written for every state that has none
 #[test]
@@ -684,7 +682,7 @@ fn a_stored_goal_that_is_neither_null_nor_a_valid_thread_goal_rejects_the_snapsh
     }
 }
 
-/// a user message's own interaction mode is folded and survives the snapshot (T6-M2)
+/// a user message's own interaction mode is folded and survives the snapshot
 #[test]
 fn a_user_message_s_own_interaction_mode_is_folded_and_survives_the_snapshot_t6_m2() {
     reset();

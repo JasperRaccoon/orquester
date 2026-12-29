@@ -15,14 +15,12 @@
  */
 
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { test } from "node:test";
 import { agentProfileRoutes, sessionProfileRoutes } from "@orquester/api";
 import { agentChatRoutes } from "@orquester/api/agent-chat";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { createVisualUrlSigner } from "./agent-chat/visual-urls.ts";
 import { SecretRequestRegistry } from "./agent-chat/secret-requests.ts";
-import { createServer } from "./index.ts";
+import { testServer } from "./server-testing.ts";
 import { testAuthSessions } from "./auth/testing.ts";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,25 +31,10 @@ import { FAKE_RUNTIME } from "./knowledge/linking/testing.ts";
 import { silentLogger } from "./knowledge/search/test-fakes.ts";
 import { FakeKnowledgePlugins, FakeRuntime, fakeEmbedders } from "./knowledge/test-fakes.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 
 function remoteApp(services: Record<string, unknown>, mode: "local" | "remote" = "remote", serveWeb?: string, webFallback?: string) {
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const root = "/nonexistent-orquester-auth-path-test";
-  const resolved = { daemonDir: root, baseDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root } as unknown as CreateServerArgs[1];
-  return createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(`${root}/daemon.sock`),
-    createWriteStream("/dev/null"),
-    { authSessions: AUTH_SESSIONS, ...services } as unknown as CreateServerArgs[4],
-    { authRequired: mode === "remote", mode, serveWeb, webFallback }
-  );
+  return testServer("/nonexistent-orquester-auth-path-test", { authSessions: AUTH_SESSIONS, ...services }, mode, { serveWeb, webFallback });
 }
 
 test("the bearer hook refuses percent-encoded spellings of a gated path", async () => {
@@ -214,15 +197,8 @@ test("the session-tool call route is socket-only, and the socket still requires 
     await remote.close();
   }
   // The unix socket: mounted, but only the host's own token passes.
-  const config = createDefaultDaemonConfig({ env: {} });
-  const root = "/nonexistent-orquester-auth-path-test";
-  const resolved = { daemonDir: root, baseDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root } as unknown as CreateServerArgs[1];
   const seen: Array<string | undefined> = [];
-  const local = createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(`${root}/daemon.sock`),
-    createWriteStream("/dev/null"),
+  const local = remoteApp(
     {
       agentChat: {
         authorizeHostRequest: (authorization: string | undefined) => {
@@ -234,8 +210,8 @@ test("the session-tool call route is socket-only, and the socket still requires 
         routeDeps: () => undefined,
         protectedPids: () => []
       }
-    } as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
+    },
+    "local"
   );
   try {
     const anonymous = await local.inject({ method: "POST", url: route, payload: body });

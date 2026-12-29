@@ -15,6 +15,7 @@ orq-agent-profile-import-1.workspace = true
 orq-agent-profile-infra-1.workspace = true
 orq-api-5.workspace = true
 orq-config-3.workspace = true
+orq-root-1.workspace = true
 orq-root-3.workspace = true
 
 [dev-dependencies]

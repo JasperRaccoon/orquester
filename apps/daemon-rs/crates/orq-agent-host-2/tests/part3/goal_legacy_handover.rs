@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/goal-legacy-handover.test.ts
 //!
-//! Goals §5.7, the other half of a legacy handover. A host from before the goal hold cannot pause a goal, so the daemon stopped a Codex goal thread's
+//! the other half of a legacy handover. A host from before the goal hold cannot pause a goal, so the daemon stopped a Codex goal thread's
 //! session at a turn boundary to let the deploy go ahead, the goal still active in Codex's own store. The next host takes those threads
 //! (`POST /goals/resume-sessions`) and resumes each session WITHOUT a turn, after its gate: Codex continues the goal by itself.
 //!
@@ -52,7 +52,7 @@ async fn resumes_each_session_without_a_turn_after_the_gate_and_clears_the_mark(
     let first = stopped_goal_thread().await;
     let next = codex_host(Some(&first), Some(false));
     assert_eq!(take(&next, &[THREAD]).await, [THREAD]);
-    assert!(head(&next, THREAD).resume_goal_after_restart, "marked for the resume");
+    assert!(next.store.head(THREAD).resume_goal_after_restart, "marked for the resume");
     next.settle().await.unwrap();
     assert!(provider_calls(&next).is_empty(), "nothing before the gate");
 
@@ -61,7 +61,7 @@ async fn resumes_each_session_without_a_turn_after_the_gate_and_clears_the_mark(
     assert_eq!(provider_calls(&next), ["startSession"], "the session comes back, and never a turn");
     assert_eq!(next.adapter.last_start().unwrap().resume_cursor, Some(json!({ "cursor": "turn-1" })), "the same conversation");
     assert!(next.adapter.has_session(THREAD));
-    assert!(!head(&next, THREAD).resume_goal_after_restart, "the mark is spent");
+    assert!(!next.store.head(THREAD).resume_goal_after_restart, "the mark is spent");
     next.stop().await.unwrap();
 }
 

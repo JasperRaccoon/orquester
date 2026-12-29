@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/ingestion/test-harness.ts
 //!
-//! Deterministic seams for the ingestion tests (§9: wait on events, never on sleeps). Nothing here is used at runtime: it exists so every
+//! Deterministic seams for the ingestion tests (wait on events, never on sleeps). Nothing here is used at runtime: it exists so every
 //! batching threshold, every coalescing window and every flush point is asserted against controlled timestamps and a paused clock.
-use super::IngestionSink;
-use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, LiveBackgroundTask, LivenessRegistry, TaskLivenessProbe};
+use super::{IngestionOptions, IngestionSink, create_ingestion};
+use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, IngestionDrainOptions, LiveBackgroundTask, LivenessRegistry, TaskLivenessProbe};
 use orq_agent_host_boxes_1::agent_host::adapter::{Clock, IdGen};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     BackgroundLiveness, DomainEvent, DomainEventBase, DomainEventOf, ProviderRefs, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeEventRaw,
-    ThreadActivityAppendedPayload, ThreadMessageSentPayload,
+    ThreadActivityAppendedPayload, ThreadFoldState, ThreadMessageSentPayload, apply_domain_event, create_empty_thread_state,
 };
 use rt::date::Date;
 use std::cell::{Cell, RefCell};
@@ -143,9 +143,6 @@ impl LivenessRegistry for RecordingLiveness {
     fn liveness(&self, _thread_id: &str) -> Option<BackgroundLiveness> {
         None
     }
-    fn live_agent_count(&self, _thread_id: &str) -> i64 {
-        0
-    }
     fn live_tasks(&self, _thread_id: &str) -> Vec<LiveBackgroundTask> {
         Vec::new()
     }
@@ -192,6 +189,53 @@ pub fn runtime_event(body: RuntimeEventBody, overrides: RuntimeEventOverrides) -
 pub fn runtime_event_json(r#type: &str, payload: serde_json::Value, overrides: RuntimeEventOverrides) -> Rc<RuntimeEvent> {
     let body = serde_json::from_value(serde_json::json!({ "type": r#type, "payload": payload }));
     runtime_event(body.unwrap_or_else(|error| panic!("{type}: {error}")), overrides)
+}
+
+/// An `item.*` payload of an `agentMessage` whose phase is as Codex's live normaliser reports it: in `detail` AND in `data.phase`.
+pub fn codex_phase(phase: &str) -> serde_json::Value {
+    let data = serde_json::json!({ "phase": phase, "delivery": null, "questions": null });
+    serde_json::json!({ "itemType": "assistant_message", "detail": phase, "data": data })
+}
+
+/// What a fresh ingestion appends for `events`, once drained.
+pub async fn ingested(events: impl IntoIterator<Item = Rc<RuntimeEvent>>) -> Vec<AppendableDomainEvent> {
+    let sink = RecordingSink::new();
+    let ingestion = create_ingestion(IngestionOptions {
+        clock: Some(FakeClock::new(None)),
+        id_gen: Some(counter_id_gen(None)),
+        ..IngestionOptions::new(sink.sink(), Rc::new(RecordingLiveness))
+    });
+    for event in events {
+        ingestion.ingest(event).await.expect("ingest");
+    }
+    ingestion.drain(IngestionDrainOptions::default()).await.expect("drain");
+    sink.events()
+}
+
+/// The log these appended events make, sequenced the way the store does. `thread.created` is the host's, not ingestion's, so it is prepended
+/// here: ingestion only ever runs on a thread that already exists.
+pub fn appended_log(events: &[AppendableDomainEvent]) -> Vec<DomainEvent> {
+    let thread_id = events.first().map_or("t1", |event| event.thread_id.as_str());
+    let created: DomainEvent = serde_json::from_value(serde_json::json!({
+        "seq": 1, "eventId": "created", "threadId": thread_id, "occurredAt": "2026-09-21T09:59:00.000Z", "commandId": null,
+        "causationEventId": null, "metadata": {}, "type": "thread.created",
+        "payload": {
+            "projectPath": "/w/p", "cwd": "/w/p", "title": "New thread", "adapter": "claude", "refId": "claude", "accountId": "acc1",
+            "home": "system", "modelSelection": { "model": "sonnet" }, "runtimeMode": "approval-required",
+        },
+    }))
+    .expect("thread.created");
+    let mut log = vec![created];
+    for (mut event, seq) in events.iter().cloned().zip(2..) {
+        event.seq = seq;
+        log.push(event);
+    }
+    log
+}
+
+/// The thread [`appended_log`] folds to, by the real fold.
+pub fn fold_appended(events: &[AppendableDomainEvent]) -> ThreadFoldState {
+    appended_log(events).iter().fold(create_empty_thread_state(), apply_domain_event)
 }
 
 /// The next [`runtime_event`] is `re1` again.

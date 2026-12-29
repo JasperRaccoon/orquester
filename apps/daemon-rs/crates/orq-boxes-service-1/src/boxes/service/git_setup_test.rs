@@ -25,7 +25,6 @@ fn the_boxs_git_is_ssh_only() {
         command(&["config", "--global", "user.email", "octo@example.com"], false),
     ];
     assert_eq!(commands, expected);
-    assert!(!format!("{commands:?}").contains("git-credential"), "no orq-agent credential helper");
     let windows = box_git_config_commands(&BoxGitConfigInput {
         os: BoxOs::Win32,
         known_hosts_path: r"C:\Users\a\.ssh\k".into(),

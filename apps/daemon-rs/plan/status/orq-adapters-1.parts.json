@@ -1,1 +1,0 @@
-[{"title":"orq-adapters-1: attachment path lines, MCP App capture and frame hold, pending snapshots, profile manifest loading, and their tests","modules":["src/agent_host/adapters/attachment_lines.rs","src/agent_host/adapters/mcp_app_capture.rs","src/agent_host/adapters/pending.rs","src/agent_host/adapters/profile_manifest.rs"]}]

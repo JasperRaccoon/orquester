@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/knowledge/search/text.chunk.test.ts
 //!
-//! The chunker (retrieval spec P0.3): word windows with overlap, capped by an estimate of multilingual-e5-small tokens so token-dense text is
+//! The chunker: word windows with overlap, capped by an estimate of multilingual-e5-small tokens so token-dense text is
 //! never truncated by the model; spans are body offsets that cover the whole body. (The real tokenizer's counts are checked in
 //! embedder.model.test.ts when the model is installed.)
-use super::{EmbeddingHeaderFields, TextSpan, chunk_body, embedding_header};
+use super::{EmbeddingHeaderFields, TextSpan, best_snippet, chunk_body, embedding_header};
 use rt::{json, str16};
 use serde_json::{Value, json};
 
@@ -112,4 +112,9 @@ fn context_headers_retain_title_byline_and_kind_without_splitting_unicode() {
     let emoji = header(&"🚀".repeat(400), None, None, "note");
     assert!(emoji.starts_with('🚀') && emoji.contains("note"));
     assert!(!emoji.contains('\u{fffd}'), "a half of a surrogate pair");
+}
+
+#[test]
+fn a_long_snippet_is_never_cut_inside_an_emoji() {
+    assert_eq!(best_snippet(&"🚀".repeat(200), &[], None, None), format!("{}…", "🚀".repeat(119)));
 }

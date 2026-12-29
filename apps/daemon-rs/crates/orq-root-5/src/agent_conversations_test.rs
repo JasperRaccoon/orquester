@@ -28,8 +28,8 @@ fn ids(rows: &[AgentConversationSummary]) -> Vec<&str> {
 fn owner(row: &AgentConversationSummary) -> (Option<&str>, Option<&str>) {
     (row.home.map(AgentConversationHome::as_str), row.account_id.as_deref())
 }
-fn under(daemon_dir: &str) -> AgentConversationOptions {
-    AgentConversationOptions { daemon_dir: Some(daemon_dir.into()), account_ids: None }
+fn options(root: &TempDir, account_ids: &[&str]) -> AgentConversationOptions {
+    AgentConversationOptions { daemon_dir: root.join("daemon"), account_ids: account_ids.iter().map(|id| (*id).to_owned()).collect() }
 }
 
 /// "claude history is read from the dir the CLI names after the project path"
@@ -47,9 +47,18 @@ async fn claude_history_is_read_from_the_dir_the_cli_names() {
     }
 
     for (id, project_path, _) in cases {
-        let rows = list_agent_conversations(project_path, Default::default()).await;
+        let rows = list_agent_conversations(project_path, options(&root, &[])).await;
         assert_eq!(ids(&rows), [id], "{project_path}");
     }
+}
+
+/// "a transcript line that holds U+2028 or U+2029 is one line"
+#[rt::test]
+async fn a_transcript_line_that_holds_a_line_separator_is_one_line() {
+    let root = scratch();
+    write_claude_transcript(&root, "system-claude", "/w/p", "mine", "first\u{2028}second\u{2029}third", &dir_name("/w/p"));
+    let rows = list_agent_conversations("/w/p", options(&root, &[])).await;
+    assert_eq!(rows.iter().map(|row| row.title.as_str()).collect::<Vec<_>>(), ["first second third"]);
 }
 
 /// "a claude dir name over 200 chars is matched by its prefix and the transcript's cwd"
@@ -63,9 +72,15 @@ async fn a_long_claude_dir_name_is_matched_by_its_prefix_and_cwd() {
     let prefix = format!("-var-lib-orquester-workspaces-acme-{}", "x".repeat(165));
     write_claude_transcript(&root, "system-claude", &project_path, "mine", "hola", &format!("{prefix}-1dz4k7q"));
     write_claude_transcript(&root, "system-claude", &other_path, "theirs", "hola", &format!("{prefix}-9w0e2rb"));
+    // Mirrored from a box, whose CLI recorded its own spelling of the path.
+    let windows_path = format!("C:\\orq{}", project_path.replace('/', "\\"));
+    write_claude_transcript(&root, "system-claude", &windows_path, "windows", "hola", &format!("{prefix}-4c8m1zt"));
+    write_claude_transcript(&root, "system-claude", &format!("/private{project_path}"), "macos", "hola", &format!("{prefix}-6h3v9sa"));
 
-    let rows = list_agent_conversations(&project_path, Default::default()).await;
-    assert_eq!(ids(&rows), ["mine"]);
+    let rows = list_agent_conversations(&project_path, options(&root, &[])).await;
+    let mut listed = ids(&rows);
+    listed.sort_unstable();
+    assert_eq!(listed, ["macos", "mine", "windows"]);
 }
 
 /// "every conversation is attributed to the home it was read from"
@@ -79,7 +94,7 @@ async fn every_conversation_is_attributed_to_the_home_it_was_read_from() {
     write_claude_transcript(&root, "system-claude", &project_path, "sys-1", "from the system home", &dir);
     write_claude_transcript(&root, "daemon/agent-accounts/claude/acc1f2e3/home", &project_path, "acct-1", "from a managed account", &dir);
 
-    let rows = list_agent_conversations(&project_path, under(&root.join("daemon"))).await;
+    let rows = list_agent_conversations(&project_path, options(&root, &["acc1f2e3"])).await;
     let mut by_id: Vec<_> = rows.iter().map(|row| (row.id.as_str(), owner(row))).collect();
     by_id.sort_unstable();
     // The daemon's own HOME: nothing to relaunch under, so no account id. A managed home carries the account id a relaunch needs.
@@ -96,7 +111,7 @@ async fn a_codex_account_home_is_attributed_and_unrelated_projects_are_ignored()
     root.write(&format!("{day}/rollout-2026-01-02T03-04-05-mine.jsonl"), meta(&project_path, "codex-mine"));
     root.write(&format!("{day}/rollout-2026-01-02T03-04-06-other.jsonl"), meta(&other_path, "codex-other"));
 
-    let rows = list_agent_conversations(&project_path, under(&root.join("daemon"))).await;
+    let rows = list_agent_conversations(&project_path, options(&root, &["accbeef"])).await;
     let seen: Vec<_> = rows.iter().map(|row| (row.id.as_str(), row.agent_ref_id.as_str(), owner(row))).collect();
     assert_eq!(seen, [("codex-mine", "codex", (Some("account"), Some("accbeef")))]);
 }
@@ -110,8 +125,7 @@ async fn a_home_left_behind_by_a_deleted_account_is_not_scanned() {
     write_claude_transcript(&root, "daemon/agent-accounts/claude/acclive/home", &project_path, "live-1", "from a registered account", &dir);
     write_claude_transcript(&root, "daemon/agent-accounts/claude/accgone/home", &project_path, "gone-1", "from an account that was deleted", &dir);
 
-    let opts = AgentConversationOptions { account_ids: Some(IndexSet::from(["acclive".to_owned()])), ..under(&root.join("daemon")) };
-    let rows = list_agent_conversations(&project_path, opts).await;
+    let rows = list_agent_conversations(&project_path, options(&root, &["acclive"])).await;
     assert_eq!(ids(&rows), ["live-1"]);
 }
 
@@ -131,7 +145,7 @@ async fn grok_rows_reached_through_a_sessions_symlink_are_listed_once() {
     sync::mkdir(&account_home, rt::fs::MkdirOptions::RECURSIVE).unwrap();
     sync::symlink(&root.join("system-grok/sessions"), &join(&[&account_home, "sessions"])).unwrap();
 
-    let rows = list_agent_conversations(&project_path, under(&root.join("daemon"))).await;
+    let rows = list_agent_conversations(&project_path, options(&root, &["accg1"])).await;
     let seen: Vec<_> = rows.iter().map(|row| (row.id.as_str(), row.agent_ref_id.as_str(), row.title.as_str(), owner(row))).collect();
     assert_eq!(seen, [(ID, "grok", "Review docs for bugs", (Some("system"), None))]);
 }
@@ -156,7 +170,7 @@ async fn codex_rows_of_an_agent_profile_home_are_listed_once() {
     let day = "daemon/session-profiles/prepared/editor/codex/acc1/v-1/sessions/2026/10/18";
     root.write(&format!("{day}/rollout-2026-10-18T03-04-05-profile.jsonl"), format!("{meta}\n"));
 
-    let rows = list_agent_conversations(&project_path, under(&root.join("daemon"))).await;
+    let rows = list_agent_conversations(&project_path, options(&root, &["acc1"])).await;
     let seen: Vec<_> = rows.iter().map(|row| (row.id.as_str(), row.agent_ref_id.as_str(), owner(row))).collect();
     assert_eq!(seen, [("codex-profile", "codex", (Some("system"), None))]);
 }

@@ -1,6 +1,6 @@
 package agent
 
-// The desktop-session helper (tailnet machines spec 2026-11-22 §4.2.6). On Windows orq-agent runs
+// The desktop-session helper. On Windows orq-agent runs
 // as a LocalSystem service in session 0, which has no desktop: programs it starts cannot open
 // windows the user sees or use the GPU through the user's display driver (the Android emulator's
 // `-gpu host`). `orq-agent desktop-helper` runs in the interactive user's session instead (started
@@ -42,7 +42,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"sort"
 	"sync"
 	"time"
 
@@ -409,14 +408,6 @@ func decodeCredit(payload []byte) (byte, int, bool) {
 	return payload[0], int(binary.BigEndian.Uint32(payload[1:])), true
 }
 
-func rpcErrorOf(err error) *wire.RPCError {
-	var rpc *wire.RPCError
-	if errors.As(err, &rpc) {
-		return rpc
-	}
-	return rpcErr("SPAWN_FAILED", err.Error())
-}
-
 // ---------------------------------------------------------------------------
 // Service side
 // ---------------------------------------------------------------------------
@@ -426,10 +417,6 @@ func rpcErrorOf(err error) *wire.RPCError {
 type desktopHub struct {
 	log     *log.Logger
 	version string
-	// installed: the helper's logon task is registered on this machine (desktop-helper.json), so
-	// the `desktop-session` capability is advertised even while no helper is connected (see
-	// Agent.hello).
-	installed bool
 	// wait: how long an exec waits for a helper (desktopHelperWait; tests shorten it).
 	wait time.Duration
 	// verify checks who dialled (Windows: the client process is this orq-agent.exe in an
@@ -443,17 +430,13 @@ type desktopHub struct {
 	changed chan struct{}
 }
 
-func newDesktopHub(logger *log.Logger, version string, installed bool) *desktopHub {
-	return &desktopHub{log: logger, version: version, installed: installed, wait: desktopHelperWait, changed: make(chan struct{})}
+func newDesktopHub(logger *log.Logger, version string) *desktopHub {
+	return &desktopHub{log: logger, version: version, wait: desktopHelperWait, changed: make(chan struct{})}
 }
 
-// advertised: whether hello lists CapabilityDesktopSession.
-func (h *desktopHub) advertised() bool {
-	if h == nil {
-		return false
-	}
-	return h.installed || h.connected() != nil
-}
+// advertised: whether hello lists CapabilityDesktopSession. A hub exists only where the helper's
+// logon task is registered (desktop-helper.json); no helper needs to be connected.
+func (h *desktopHub) advertised() bool { return h != nil }
 
 func (h *desktopHub) connected() *deskSession {
 	h.mu.Lock()
@@ -540,8 +523,8 @@ func (h *desktopHub) serveConn(conn net.Conn) {
 }
 
 // await returns the connected helper, waiting up to h.wait for one (and asking the OS to start
-// it); nil when none came. `cancel` ends the wait early (the channel closed).
-func (h *desktopHub) await(cancel <-chan struct{}) *deskSession {
+// it); nil when none came.
+func (h *desktopHub) await() *deskSession {
 	timer := time.NewTimer(h.wait)
 	defer timer.Stop()
 	kicked := false
@@ -559,8 +542,6 @@ func (h *desktopHub) await(cancel <-chan struct{}) *deskSession {
 		select {
 		case <-changed:
 		case <-timer.C:
-			return nil
-		case <-cancel:
 			return nil
 		}
 	}
@@ -1011,7 +992,7 @@ func (h *deskHelper) run(id uint32, hp *helperProc, msg deskStartMsg) {
 		proc, err = h.start(spec)
 	}
 	if err != nil {
-		_ = h.conn.sendJSON(deskFrameStarted, id, deskStartedMsg{Error: rpcErrorOf(err)})
+		_ = h.conn.sendJSON(deskFrameStarted, id, deskStartedMsg{Error: toRPCError(err)})
 		return
 	}
 	h.mu.Lock()
@@ -1060,23 +1041,6 @@ func helperStartSpec(msg deskStartMsg, base []string) (*startSpec, error) {
 	for _, key := range secretEnv {
 		env.del(key)
 	}
-	if msg.Pty != nil {
-		term := msg.Pty.Term
-		if term == "" {
-			term = "xterm-256color"
-		}
-		env.set("TERM", term)
-	}
-	for _, key := range msg.EnvUnset {
-		env.del(key)
-	}
-	keys := make([]string, 0, len(msg.Env))
-	for key := range msg.Env {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		env.set(key, msg.Env[key])
-	}
+	env.applyRequest(msg.Env, msg.EnvUnset, msg.Pty)
 	return resolveStart(msg.Command, msg.Args, msg.Shell, msg.Cwd, env.list(), msg.Pty, nil)
 }

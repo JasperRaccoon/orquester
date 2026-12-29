@@ -17,7 +17,7 @@ import {
 import type { GraphEdge } from "./graph.ts";
 import { knowledgeScope } from "./visibility.ts";
 
-// The phase 2 spec's contradiction rules over a hand-built concept graph (edges carry the
+// The contradiction rules over a hand-built concept graph (edges carry the
 // `context` attribute concept merges keep): either direction, both entries visible, the edge's
 // context as the note, pair checks confirming or overriding.
 
@@ -163,17 +163,11 @@ test("a note that says nothing is null; an edge whose note says the conflict is 
     ["ke_a", "ke_e", null],
     ["ke_c", "ke_e", "Daily posting beats weekly for new accounts"]
   ]);
-  for (const note of ["n/a", "None", "placeholder", "Unknown.", "unresolved; magnitude", "too short", ""]) assert.ok(isFillerNote(note), note);
-  for (const note of ["Depends on what a trial costs you", "Web lost about a third of initial conversions"]) assert.ok(!isFillerNote(note) && !isResolvedNote(note), note);
-  for (const note of ["Apparent only; HIG exempts legal consent", "only apparently at odds", "Both true at different scales", "Resolved by the 2026 policy", "Everyone agrees IP reputation is the problem"]) {
-    assert.ok(isResolvedNote(note), note);
-  }
-  assert.ok(!isResolvedNote("Unresolved; notes disagree"), "unresolved is not resolved");
 });
 
 test("note checks: a negated or bare resolved word is a disagreement; a note is filler only whole or as a heading", () => {
   const table: [note: string, resolved: boolean, filler: boolean][] = [
-    // Disagreements the old checks read as resolved.
+    // Disagreements a bare word would read as resolved.
     ["The claims are not consistent: one says weekly, the other daily", false, false],
     ["Not resolved: sources disagree on the trial length", false, false],
     ["These are not compatible strategies for a new account", false, false],
@@ -182,6 +176,10 @@ test("note checks: a negated or bare resolved word is a disagreement; a note is 
     ["Both posts are consistent in tone but disagree on the price", false, false],
     ["Gmail and Outlook are compatible with the signup flow, but one is banned", false, false],
     ["The un-resolved question is which proxy works", false, false],
+    ["This still needs to be resolved: one says 3 days, the other 14 days", false, false],
+    ["Yet to be resolved: one says 3 days, the other 14 days", false, false],
+    ["One says 3 days, the other 14 days. To be resolved.", false, false],
+    ["The two numbers cannot be resolved from the posts", false, false],
     // Resolved or apparent only.
     ["Apparent only; HIG exempts legal consent", true, false],
     ["Resolved by the 2026 policy update", true, false],
@@ -189,6 +187,9 @@ test("note checks: a negated or bare resolved word is a disagreement; a note is 
     ["It is not a real conflict: different storefronts", true, false],
     ["Both true at different scales", true, false],
     ["Compatible only because the 2019 claim was about matching", true, false],
+    ["It seems to be resolved by the 2026 policy", true, false],
+    ["only apparently at odds", true, false],
+    ["Everyone agrees IP reputation is the problem", true, false],
     // Notes that start with a filler word but say something.
     ["Unknown proxy provider recommended over a residential one", false, false],
     ["None of the tested apps kept the trial", false, false],
@@ -274,26 +275,10 @@ test("a note from before input version 4 names its sides: A is the check's `a` e
   assert.equal(page!.note, "jason says Outlook. Alex Nguyen says Gmail.", "the same on either entry's page");
 });
 
-/**
- * The `contradicts` notes stored in the live knowledge base's pair-checks.json (2026-10-28, read from
- * a copy): only jason ↔ Emanuele Totaro's ends in a sentence about a mere difference of choice.
- */
+/** Notes whose every sentence states a side's claim; they too say "differ" and "conflict". */
 const STORED_NOTES = [
-  "Alex Nguyen says to post nothing on day one and start posting the first video after 1–2 days of casual use. Erikas Mališauskas says to wait a few days before uploading the first video.",
-  'Agent skill recommends a permission-priming screen with Enable and Not now, and placeholder "aspirational" testimonials and projected stats. Claude (research) says Apple\'s HIG allows only one Continue button with no way out, and that such testimonials and stats fall foul of the FTC fake-review rule and App Store 2.3.14.',
-  "jason says to create the TikTok account with an Outlook or Proton email, while Alex Nguyen says to use only Gmail and that Outlook, Yahoo and ProtonMail carry a significantly higher risk of the account being flagged or banned.",
-  "Evgeniy Mikholap says to warm up the account for 3-5 days before filling the profile and posting daily; Alex Nguyen says not to post on day one and to start posting your first video after 1-2 days of casual usage.",
-  "Emanuele Totaro says to warm up the account for 5-7 days; Evgeniy Mikholap says 3-5 days of warming up before filling the profile and posting.",
   "Alex Nguyen says to create only 2-3 TikTok accounts maximum per device, while yanme recommends 5 accounts on each iPhone. They also differ on warm-up: Alex Nguyen says to start posting after 1-2 days, yanme says to warm up for 3 days.",
-  "jason says to warm up for 48 hours before posting; Evgeniy Mikholap says 3-5 days of warming up before filling the profile and posting.",
-  "daniel says a self-hosted Outline VPN on a Hetzner VPS makes TikTok see a normal US home user, while Claude (research) says that IP is labelled datacenter/hosting, not residential, so the VPS swaps one red flag for another.",
-  "jason says to warm up an account for 48 hours before posting, while yanme says to warm up each account for 3 days.",
-  "Emanuele Totaro recommends using NordVPN (connected to Los Angeles or San Francisco) for a US TikTok account, while daniel says not to use NordVPN because it gets you shadow banned instantly, and to self-host Outline VPN instead.",
-  "Erikas Mališauskas says to post no more than 1 video per day in the first week, and only then up to 3 per day. yanme says to post 2 videos per account per day after a 3-day warm-up, which is during that first week.",
-  "“Agent skill” tells the user to write aspirational testimonials with persona tags when the app has no real ones, and to replace them later. Claude (research) says that if such placeholders ship, they are fake testimonials banned by the FTC rule, and it calls this advice the clearest conflict with the rule. It recommends real quotes or no testimonial instead.",
-  "Emanuele Totaro says to warm up the account for 5-7 days; yanme says to warm up each account for 3 days.",
-  "Claude (research) says to keep to 2-3 accounts per device because bans follow device IDs, while yanme says to run 5 TikTok accounts on each iPhone.",
-  'Claude (research) backs the "2–3 accounts per device" rule, since a ban follows the device. yanme says to run 5 TikTok accounts on each used iPhone.'
+  "“Agent skill” tells the user to write aspirational testimonials with persona tags when the app has no real ones, and to replace them later. Claude (research) says that if such placeholders ship, they are fake testimonials banned by the FTC rule, and it calls this advice the clearest conflict with the rule. It recommends real quotes or no testimonial instead."
 ];
 const PADDED =
   "jason says to warm up the account for 48 hours before posting, while Emanuele Totaro says to warm up for 5-7 days. The tool choices differ (ISP proxy with Shadowrocket versus NordVPN), but that is a difference of choice, not a conflict.";

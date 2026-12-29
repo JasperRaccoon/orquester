@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Bot, FolderCog, KeyRound, Receipt, RefreshCw } from "lucide-react";
+import { Bot, FolderCog, KeyRound, Receipt } from "lucide-react";
 
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { loadBlacksmithSetup, loadBoxConnection, loadBoxes, loadBoxesList, useActiveBoxes, useBoxes } from "../../../lib/boxes/store";
 import { useNow } from "../../../lib/boxes/hooks";
-import { Button } from "../../ui";
-import { Notice, SettingsSection } from "../../settings/primitives";
+import { LoadErrorNotice, Notice, SettingsSection } from "../../settings/primitives";
 import { BoxesList } from "./BoxesList";
 import { listedBoxes } from "./boxes-list.logic";
 import { ByoMachinesCard } from "./ByoMachinesCard";
@@ -21,8 +20,8 @@ const HOW_IT_WORKS = [
 ];
 
 /**
- * The Ephemeral AI VMs plugin's part of its detail panel (spec §2 goal 1, §6,
- * §8.10, §11.3): what it does and, while it is on, the providers (Blacksmith's
+ * The Ephemeral AI VMs plugin's part of its detail panel:
+ * what it does and, while it is on, the providers (Blacksmith's
  * macOS checklist among them), how boxes reach this server, and every box.
  * While it is off, it still lists the boxes that are running (they bill until
  * destroyed), so the temporary ones can be destroyed from here.
@@ -38,7 +37,7 @@ export const BoxesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) 
     if (!api) return;
     setLoadError(null);
     Promise.all([loadBoxes(api), loadBoxConnection(api), loadBlacksmithSetup(api)]).catch((err: unknown) =>
-      setLoadError(boxesErrorText(err, "Could not load the plugin's state."))
+      setLoadError(errorText(err, "Could not load the plugin's state."))
     );
   }, [api]);
 
@@ -63,17 +62,9 @@ export const BoxesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) 
       {enabled ? (
         <>
           {loadError && (
-            <Notice
-              tone="danger"
-              title="Could not load everything"
-              action={
-                <Button size="sm" variant="secondary" onClick={load}>
-                  <RefreshCw size={13} /> Retry
-                </Button>
-              }
-            >
+            <LoadErrorNotice title="Could not load everything" onRetry={load}>
               {loadError}
-            </Notice>
+            </LoadErrorNotice>
           )}
           {hasBoxes && <BoxesList />}
           <ProvidersCard />

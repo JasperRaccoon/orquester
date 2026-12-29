@@ -1,5 +1,5 @@
 /**
- * Agent host — the box a thread's CLI runs in (spec 2026-10-19 §8.5): the
+ * Agent host — the box a thread's CLI runs in: the
  * field-wise validation of {@link HostThreadBox} as it arrives on a create,
  * fork or identity request and as `launch.json` keeps it, plus the path
  * mapping every box launch goes through.
@@ -9,19 +9,16 @@
  */
 
 import { BOX_WINDOWS_PATH_PREFIX, hostToBoxPath, type BoxPathMap, type BoxSysInfo } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import type { SessionToolingContribution } from "../../boxes/contracts.ts";
 import type { HostThreadBox } from "../host-protocol.ts";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function stringList(value: unknown): string[] {
+export function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0) : [];
 }
 
-function stringRecord(value: unknown): Record<string, string> {
+export function stringRecord(value: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!isRecord(value)) return out;
   for (const [key, entry] of Object.entries(value)) {

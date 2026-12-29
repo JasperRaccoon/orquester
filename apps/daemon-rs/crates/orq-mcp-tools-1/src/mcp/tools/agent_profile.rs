@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/tools/agent-profile.ts
 //!
-//! Catalog family module `agent-profile` (unified MCP design 2026-10-15 §4 rows 38–39, §4.1, §7, §12.1): each agent CLI's own global
-//! configuration: MCP servers, skills, plugins, plugin marketplaces, hooks, slash commands and the global instruction file
-//! (docs/superpowers/specs/2026-09-28-agent-profile-design.md).
+//! Catalog family module `agent-profile`: each agent CLI's own global
+//! configuration: MCP servers, skills, plugins, plugin marketplaces,
+//! hooks, slash commands and the global instruction file.
 //!
 //! - `get_agent_profile` (Read, `reads`): every CLI's summary; one CLI's items; one item; the instruction file (paged); a
 //!   marketplace's plugins.
@@ -15,10 +15,9 @@
 //! the daemon sent. Chat callers may leave a value to the user (`{ask: true}`): it is typed in the card and goes from the card's answer
 //! to the write, never through the agent. Every result is bounded below the 60 000-byte cap and says what it cut.
 use super::agent_profile_preview::{
-    Agent, CLI_LABELS, McpChange, PROFILE_ACTIONS, ProfileAction, ProfileChange, ProfileClient, SecretInput, change_kind, edit_preview, profile_client, redact_url_credentials,
+    Agent, CLI_LABELS, McpChange, PROFILE_ACTIONS, ProfileAction, ProfileChange, ProfileClient, SecretInput, change_kind, edit_preview, profile_client, redact_url_credentials, same_transport_side, update_transport_refusal,
     validate_changes, verify_pins,
 };
-use super::{set, set_text};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_AGENTS, AGENT_PROFILE_CREATABLE_KINDS, AGENT_PROFILE_KINDS, AdminFamily, CreateProfileItemRequest, HookDraft, MCP_ADVANCED_FIELDS, MCP_TRANSPORTS,
@@ -27,15 +26,15 @@ use orq_api_5::api_pkg::{
     ProfileImportPicks, ProfileInstructionsInfo, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind, ProfileMutationResponse, SecretEntryDraft,
     SecretEntryView, ToolsetId,
 };
-use orq_mcp_1::mcp::errors::ToolError;
-use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes};
+use orq_mcp_1::mcp::errors::{ToolError, invalid};
+use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, fit_rows, result_bytes};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolResultKind, ToolSpec,
+    AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolSpec,
     define_tool,
 };
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set, set_text};
 use rt::{Result, str16};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use zod::{Schema, z};
@@ -53,13 +52,9 @@ const MAX_TEXT_CHARS: usize = 4 * 1024 * 1024;
 /// Changes one edit_agent_profile call may carry (one card).
 pub const MAX_PROFILE_CHANGES: usize = 10;
 
-/// Agent profiles are global: no project, no session (§5.2 "Global" row).
+/// Agent profiles are global: no project, no session.
 fn global_scope(writes: bool) -> ScopeClaim {
     ScopeClaim { reads: if writes { ScopeReads::None } else { ScopeReads::Metadata }, writes, ..Default::default() }
-}
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 // Views
@@ -129,7 +124,7 @@ fn instructions_view(info: &ProfileInstructionsInfo) -> Map<String, Value> {
 
 /// A secret list as a result shows it: the keys, never a value, rebuilt from the key alone whatever arrived.
 fn secret_keys(entries: &[SecretEntryView]) -> Vec<SecretEntryView> {
-    entries.iter().map(|entry| SecretEntryView { key: entry.key.clone(), set: true }).collect()
+    entries.iter().map(|entry| SecretEntryView::new(entry.key.clone())).collect()
 }
 
 fn mcp_view(mcp: &McpServerView) -> Map<String, Value> {
@@ -160,32 +155,6 @@ fn mcp_view(mcp: &McpServerView) -> Map<String, Value> {
     view
 }
 
-/// Keep the longest prefix of `rows` under the budget; names what it left out.
-fn fit_rows(mut result: Map<String, Value>, key: &str, rows: Vec<Value>, note: &str, budget: i64) -> Map<String, Value> {
-    set(&mut result, key, &rows);
-    if result_bytes(&result) <= budget {
-        return result;
-    }
-    let mut place = |n: usize| {
-        set(&mut result, key, &rows[..n]);
-        set(&mut result, "truncated", true);
-        set(&mut result, "omitted", rows.len() - n);
-        set(&mut result, "note", note);
-        result_bytes(&result)
-    };
-    let (mut lo, mut hi) = (0, rows.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if place(mid) <= budget {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    place(lo);
-    result
-}
-
 /// The daemon's notes on a write, each cut to its cap.
 fn notes_view(notes: &[String]) -> Vec<String> {
     notes.iter().map(|note| clip_text(note, MAX_NOTE_TEXT)).collect()
@@ -203,7 +172,7 @@ fn mutation_result(res: &ProfileMutationResponse, head: Map<String, Value>, budg
     if !absent_ids.is_empty() {
         set(&mut result, "absentIds", absent_ids);
     }
-    fit_rows(result, "items", items, "Changed items past the size cap were left out of `items`: itemIds names them all; get_agent_profile shows them.", budget)
+    fit_rows(result, "items", &items, Some("Changed items past the size cap were left out of `items`: itemIds names them all; get_agent_profile shows them."), budget)
 }
 
 /// What an author needs to know about one agent: kinds, MCP transports and extras, hook events, frontmatter fields.
@@ -313,7 +282,7 @@ async fn profile_items(client: &ProfileClient<'_>, agent: Agent, kind: Option<Pr
     set(&mut result, "authoring", authoring_view(agent));
     set(&mut result, "matched", matching.len());
     set(&mut result, "truncated", false);
-    Ok(fit_rows(result, "items", matching, "Items past the result size cap were left out: narrow the list with kind or query.", PROFILE_RESULT_BUDGET))
+    Ok(fit_rows(result, "items", &matching, Some("Items past the result size cap were left out: narrow the list with kind or query."), PROFILE_RESULT_BUDGET))
 }
 
 async fn profile_item(client: &ProfileClient<'_>, agent: Agent, id: &str) -> Result<Map<String, Value>> {
@@ -399,7 +368,7 @@ async fn profile_instructions(client: &ProfileClient<'_>, agent: Agent, offset: 
 
 async fn marketplace_plugins(client: &ProfileClient<'_>, agent: Agent, marketplace: &str) -> Result<Map<String, Value>> {
     let body = client.marketplace_plugins(agent, marketplace).await?;
-    let plugins = body
+    let plugins: Vec<_> = body
         .plugins
         .iter()
         .map(|plugin| {
@@ -416,7 +385,7 @@ async fn marketplace_plugins(client: &ProfileClient<'_>, agent: Agent, marketpla
     let mut result = Map::new();
     set(&mut result, "agent", agent);
     set(&mut result, "marketplace", marketplace);
-    Ok(fit_rows(result, "plugins", plugins, "Plugins past the result size cap were left out.", PROFILE_RESULT_BUDGET))
+    Ok(fit_rows(result, "plugins", &plugins, Some("Plugins past the result size cap were left out."), PROFILE_RESULT_BUDGET))
 }
 
 #[derive(Deserialize)]
@@ -455,7 +424,6 @@ fn get_agent_profile() -> AnyOrquesterTool {
         toolset: ToolsetId::Reads,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let run = async |args: GetArgs, ctx: CallContext| {
         let client = profile_client(&*ctx.api);
@@ -677,24 +645,21 @@ fn merge_record(current: Option<&Map<String, Value>>, patch: Option<&Map<String,
 
 /// The whole draft an MCP update sends: the current definition with the patch applied (secrets by key only).
 fn mcp_update_draft(current: &McpServerView, patch: &McpChange, env: Option<&SecretPatch>, headers: Option<&SecretPatch>) -> Result<McpServerDraft> {
+    if let Some(refusal) = update_transport_refusal(patch, current.transport) {
+        return Err(invalid(refusal));
+    }
     let transport = patch.transport.unwrap_or(current.transport);
     let stdio = transport == McpTransport::Stdio;
     // What the server already holds, when it stays on the same side (stdio or remote).
-    let carried = (stdio == (current.transport == McpTransport::Stdio)).then_some(current);
+    let carried = same_transport_side(transport, current.transport).then_some(current);
     let mut draft = McpServerDraft { name: patch.name.as_ref().unwrap_or(&current.name).clone(), transport, ..Default::default() };
     if stdio {
-        let Some(command) = patch.command.as_ref().or(carried.and_then(|current| current.command.as_ref())) else {
-            return Err(invalid("mcp.command is required when switching the server to stdio."));
-        };
-        draft.command = Some(command.clone());
+        draft.command = patch.command.as_ref().or(carried.and_then(|current| current.command.as_ref())).cloned();
         draft.args = patch.args.as_ref().or(carried.and_then(|current| current.args.as_ref())).cloned();
         draft.cwd = patch.cwd.clone().unwrap_or_else(|| carried?.cwd.clone());
         draft.env = Some(merge_secret_entries(carried.and_then(|current| current.env.as_ref()), env));
     } else {
-        let Some(url) = patch.url.as_ref().or(carried.and_then(|current| current.url.as_ref())) else {
-            return Err(invalid(format!("mcp.url is required when switching the server to {transport}.")));
-        };
-        draft.url = Some(url.clone());
+        draft.url = patch.url.as_ref().or(carried.and_then(|current| current.url.as_ref())).cloned();
         draft.headers = Some(merge_secret_entries(carried.and_then(|current| current.headers.as_ref()), headers));
     }
     let advanced = merge_record(current.advanced.as_ref(), patch.advanced.as_ref());
@@ -952,7 +917,7 @@ async fn apply_change(agent: Agent, change: &ProfileChange, index: usize, ctx: &
                     "Import with edit_agent_profile {agent, changes: [{action: \"import_pick\", importId, picks: [refs]}]} within 15 minutes; one with exists: true needs onConflict replace or keep-both."
                 },
             );
-            Ok(fit_rows(head, "candidates", candidates, "Candidates past the result size cap were left out.", budget))
+            Ok(fit_rows(head, "candidates", &candidates, Some("Candidates past the result size cap were left out."), budget))
         }
         ProfileAction::ImportPick => {
             let import = ProfileImportPicks { import_id: change.import_id.clone().unwrap_or_default(), picks: change.picks.clone().unwrap_or_default() };
@@ -1002,7 +967,6 @@ fn edit_agent_profile() -> AnyOrquesterTool {
         tier: Tier::Admin.into(),
         // The most dangerous action deletes; a create (keep-both) is not idempotent.
         annotations: ToolAnnotations { idempotent_hint: Some(false), ..DESTRUCTIVE },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: EditArgs, ctx: ScopeContext| {
         // Batch validation before any card (and before anything is read).

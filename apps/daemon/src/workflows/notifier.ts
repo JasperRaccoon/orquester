@@ -1,9 +1,9 @@
-// Automated workflows — the Web Push for a finished run (spec §5.11), per `settings.notify`: on
+// Automated workflows — the Web Push for a finished run, per `settings.notify`: on
 // failure by default, on success when asked. Debounced per workflow and kind, so a schedule failing
 // every minute pushes once a window. The toast and the Attention Center entry are client-side,
 // driven by `workflowRun.finished`.
 
-import type { Workflow, WorkflowGateState, WorkflowRunSummary } from "@orquester/api";
+import { headChars, type Workflow, type WorkflowGateState, type WorkflowRunSummary } from "@orquester/api";
 
 import type { Clock, WorkflowLogger, WorkflowNotifier } from "./contracts.ts";
 
@@ -17,9 +17,8 @@ export interface WorkflowPushPayload {
 }
 
 /**
- * A gate waiting for the person (spec 2026-11-10 §6.4): the push deep-links to the run with the gate
- * selected. `workflowId`/`runId` are the gate's own run (a sub-workflow's child run for a gate inside
- * one); `rootRunId` names the top-level run then.
+ * A gate waiting for the person: the push deep-links to the run with the gate
+ * selected. `workflowId`/`runId` are the gate's own run (a sub-workflow's child run for a gate inside one).
  */
 export interface WorkflowGatePushPayload extends WorkflowPushPayload {
   gateId: string;
@@ -71,7 +70,7 @@ export function createWorkflowNotifier(deps: WorkflowNotifierDeps): WorkflowNoti
       const body = failure ? (run.error ?? "The run failed.") : duration ? `Finished in ${duration}.` : "Finished.";
       const payload: WorkflowPushPayload = {
         title: `${failure ? "Workflow failed" : "Workflow finished"}: ${workflow.name}`,
-        body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY - 1)}…` : body,
+        body: body.length > MAX_BODY ? `${headChars(body, MAX_BODY - 1)}…` : body,
         tag: `workflow-${workflow.id}`,
         workflowId: workflow.id,
         runId: run.id
@@ -90,7 +89,7 @@ export function createWorkflowNotifier(deps: WorkflowNotifierDeps): WorkflowNoti
       const body = gate.escalated ? `${gate.question} — ${gate.decider.label} handed it to you.` : gate.question;
       const payload: WorkflowGatePushPayload = {
         title: `Needs you: ${workflow.name}`,
-        body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY - 1)}…` : body,
+        body: body.length > MAX_BODY ? `${headChars(body, MAX_BODY - 1)}…` : body,
         tag: `workflow-gate-${gate.runId}-${gate.gateId}`,
         workflowId: gate.workflowId,
         runId: gate.runId,

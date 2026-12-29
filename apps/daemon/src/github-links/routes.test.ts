@@ -3,16 +3,14 @@
 // listens, nothing reaches GitHub.
 
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import Fastify from "fastify";
 import { githubLinkRoutes, type GitHubLinkPreview, type GitHubPreviewTarget } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { registerGitHubLinkRoutes } from "./routes.ts";
 import { GitHubLinkPreviewError } from "./service.ts";
 import { testAuthSessions } from "../auth/testing.ts";
@@ -110,24 +108,11 @@ test("maps refusals to statuses with { code, message } and Retry-After on a 429"
 
 test("the remote transport requires the bearer; the local one does not", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "orquester-github-link-routes-"));
-  type Args = Parameters<typeof createServer>;
-  const passwordHash = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
   const { authSessions, bearer } = await testAuthSessions();
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = "admin";
-  config.transports.http.passwordHash = passwordHash;
   const githubLinks = { preview: async () => PREVIEW };
-  const build = (options: Args[5]) =>
-    createServer(
-      config,
-      { daemonDir: root, workspacesDir: root, fsRoot: root } as unknown as Args[1],
-      createDefaultClientConfig(join(root, "daemon.sock")),
-      createWriteStream("/dev/null"),
-      { githubLinks, authSessions, repoIdentities: { list: () => [] } } as unknown as Args[4],
-      options
-    );
-  const local = build({ authRequired: false, mode: "local" });
-  const remote = build({ authRequired: true, mode: "remote" });
+  const services = { githubLinks, authSessions, repoIdentities: { list: () => [] } };
+  const local = testServer(root, services, "local");
+  const remote = testServer(root, services, "remote");
   t.after(async () => {
     await local.close();
     await remote.close();

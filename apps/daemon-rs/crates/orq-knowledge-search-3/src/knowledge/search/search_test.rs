@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/search.test.ts
 use super::*;
 use crate::knowledge::search::test_fakes::{FakeEmbedder, FakeEmbedderOptions, FakeEmbedderSource, FakeStore, edge, load_graph, node, silent_logger};
-use crate::knowledge::search::test_kit::{files, graph_over, only, sorted, strings};
+use crate::knowledge::search::test_kit::{files, graph_over, only, record_id, sorted, strings};
 use orq_api_5::api_pkg::{KnowledgeConceptRef, KnowledgeFacetCount, KnowledgeRelatedReason};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgePairCheck, KnowledgePairCheckVerdict};
 use orq_knowledge_search_1::knowledge::search::graph::ConceptMergeOverlay;
@@ -320,7 +320,7 @@ async fn semantic_candidates_within_the_live_scope() {
     store.collection(SEO, "SEO");
     store.collection(SAAS, "SaaS");
     // More than CANDIDATES hidden entries beat the visible entry by vector similarity. The visible multi-chunk match must still be returned.
-    let hidden: Vec<String> = (0..128).map(|i| format!("ke_{:0>12}", num::to_string_radix(f64::from(i), 32))).collect();
+    let hidden: Vec<String> = (0..128).map(|i| record_id("ke_", i, 12)).collect();
     for id in &hidden {
         store.put(id, "ranking chatgpt", &[SAAS], |_| {}, true);
     }
@@ -428,12 +428,12 @@ async fn read_views_respect_visibility() {
     assert_eq!(f.search.item("tool-stripe", &seo).await.unwrap(), None);
     assert!(matches!(f.search.item(ALT, &ALL).await.unwrap().unwrap().item, KnowledgeItem::Entry { .. }));
 
-    let saas = KnowledgeGraphQuery { collections: Some(SAAS.into()), ..Default::default() };
-    let graph = f.search.graph_view(&saas, &ALL).unwrap();
+    let saas = [SAAS.to_owned()];
+    let graph = f.search.graph_view(Default::default(), &f.search.scope(&ALL, Some(&saas))).unwrap();
     assert_eq!(sorted(graph.nodes.iter().map(|node| &node.concept_ref.id)), ["tactic-comparison-tables", "tool-stripe"]);
-    assert_eq!(refusal(f.search.graph_view(&saas, &seo)).0, UnknownCollection);
-    let stripe = KnowledgeGraphQuery { focus: Some("tool-stripe".into()), ..Default::default() };
-    assert_eq!(refusal(f.search.graph_view(&stripe, &seo)).0, NotFound);
+    assert_eq!(refusal(f.search.resolve_visible(&saas, &seo, true)).0, UnknownCollection);
+    let stripe = KnowledgeGraphWalkOptions { focus: Some("tool-stripe".into()), ..Default::default() };
+    assert_eq!(refusal(f.search.graph_view(stripe, &f.search.scope(&seo, None))).0, NotFound);
     f.search.stop().await;
 }
 
@@ -490,7 +490,7 @@ async fn a_save_returns_within_its_bounded_wait() {
     f.search.stop().await;
 }
 
-// Retrieval spec: docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md
+// Retrieval
 
 /// Id, title, body and vector.
 type Placed = (&'static str, &'static str, &'static str, Vec<f32>);
@@ -619,7 +619,7 @@ async fn a_concept_merged_into_a_hidden_one_is_shown_as_itself() {
     assert_eq!(concept.concept.concept_ref.id, "tool-tables");
     assert_no_leak(format!("{concept:?}"));
     assert_eq!(f.search.concept_detail("tool-stripe", &seo).await, None);
-    assert_no_leak(format!("{:?}", f.search.graph_view(&Default::default(), &seo).unwrap()));
+    assert_no_leak(format!("{:?}", f.search.graph_view(Default::default(), &f.search.scope(&seo, None)).unwrap()));
     // The user sees the merge as it is.
     assert_eq!(f.concept("tool-tables", &ALL).await.concept.concept_ref.id, "tool-stripe");
     f.search.stop().await;

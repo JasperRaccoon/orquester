@@ -34,8 +34,6 @@ test("enables actionable setup repairs from readiness state", () => {
   const summary = readinessSummary([{ state: "ok" }, { state: "missing" }, { state: "error" }]);
   assert.equal(summary.canInstall, true);
   assert.equal(summary.canRepair, true);
-  assert.equal(summary.working, false);
-  assert.equal(readinessSummary([{ state: "working" }]).working, true);
   const complete = readinessSummary([{ state: "ok" }]);
   assert.equal(complete.canInstall, false);
   assert.equal(complete.canRepair, false);
@@ -61,9 +59,7 @@ test("selects rented Mac hosts and derives cost from actual uptime", () => {
   const mac = host({ box: { boxId: "b1", provider: "blacksmith", hourlyUsd: 4.8, startedAt: "2026-10-27T10:00:00.000Z", deadlineAt: "2026-10-27T14:00:00.000Z" } });
   assert.deepEqual(macHosts([local, mac]).map((item) => item.id), ["box:b1"]);
   const view = macHostView(mac, Date.parse("2026-10-27T12:05:00.000Z"));
-  assert.equal(view.rate, "$4.80/h");
-  assert.equal(view.uptime, "2h 05m");
-  assert.equal(view.costSoFar, "$10.00");
+  assert.equal(view.line, "$4.80/h · up 2h 05m · ~$10.00 so far");
   assert.equal(view.countdown, "1h 55m left");
 });
 

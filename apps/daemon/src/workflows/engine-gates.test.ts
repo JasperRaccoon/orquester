@@ -1,4 +1,4 @@
-// The Gate block through the engine (spec 2026-11-10 §6, §7.5): opening (record + WaitingOn in one
+// The Gate block through the engine: opening (record + WaitingOn in one
 // save, before the push), the person's decision (first wins, comment rules), both phase deadlines,
 // restarts in each phase, escalation, the launcher (queued message, idempotent post, authorization)
 // and the reviewer agent (on a scripted agent executor: decide, reminder, failure, interruption,
@@ -19,17 +19,13 @@ import {
   controlledExecutor,
   edge,
   FakeProjects,
-  FakeSandbox,
   flush,
-  InMemoryRunStore,
-  InMemorySecretStore,
-  InMemoryWorkflowStore,
-  ManualClock,
+  HeldRunStore,
   node,
   sequentialIds,
   workflow
 } from "./testing/fakes.ts";
-import { createHarness, scripted, type Harness, type HarnessOptions } from "./testing/harness.ts";
+import { createHarness, restartable, scripted, type Harness } from "./testing/harness.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
 const USER: CallerPrincipal = { kind: "user" };
@@ -49,31 +45,15 @@ function gateFlow(config: Record<string, unknown> = {}, extra: Partial<Omit<Work
   );
 }
 
-interface Env {
-  shared: Required<Pick<HarnessOptions, "clock" | "runStore" | "store" | "secrets" | "projects" | "sandbox" | "mintId">>;
-  pushed: WorkflowGateState[];
-  boot(opts?: { executors?: NodeExecutorRegistry; chatApi?: FakeDaemonApi }): Harness;
-}
-
-/** Engines over the same "disk": stop one, boot the next (a restart). Pushes are collected. */
-function env(workflows: Workflow[]): Env {
-  const shared = {
-    clock: new ManualClock(),
-    runStore: new InMemoryRunStore(),
-    store: new InMemoryWorkflowStore(workflows),
-    secrets: new InMemorySecretStore(),
-    projects: new FakeProjects(),
-    sandbox: new FakeSandbox(),
-    mintId: sequentialIds("id")
-  };
+/** Engines over the same "disk" (a restart), with the pushes collected. */
+function env(workflows: Workflow[]) {
+  const { shared, boot } = restartable(workflows);
   const pushed: WorkflowGateState[] = [];
   const notifier: WorkflowNotifier = { runFinished: () => undefined, gateWaiting: (gate) => pushed.push(structuredClone(gate)) };
   return {
     shared,
     pushed,
-    boot(opts = {}) {
-      return createHarness({ ...shared, notifier, executors: { code: scripted("code"), ...(opts.executors ?? {}) }, ...(opts.chatApi ? { chatApi: opts.chatApi } : {}) });
-    }
+    boot: ({ executors, chatApi }: { executors?: NodeExecutorRegistry; chatApi?: FakeDaemonApi } = {}) => boot({ code: scripted("code"), ...executors }, { notifier, chatApi })
   };
 }
 
@@ -277,23 +257,7 @@ describe("gate: the person decides", () => {
   });
 
   test("a decision made while the push is being recorded is never missed", async () => {
-    // A store whose writes can be held: the push's save waits while the person decides.
-    class HeldRunStore extends InMemoryRunStore {
-      held: Promise<void> | null = null;
-      release: () => void = () => undefined;
-      hold(): void {
-        this.held = new Promise((resolve) => {
-          this.release = () => {
-            this.held = null;
-            resolve();
-          };
-        });
-      }
-      override async save(run: Parameters<InMemoryRunStore["save"]>[0]): Promise<void> {
-        if (this.held) await this.held;
-        return super.save(run);
-      }
-    }
+    // The push's save waits while the person decides.
     const runStore = new HeldRunStore();
     const notifier: WorkflowNotifier = { runFinished: () => undefined, gateWaiting: () => runStore.hold() };
     const h = createHarness({ workflows: [gateFlow()], runStore, notifier, executors: { code: scripted("code") }, mintId: sequentialIds("id") });
@@ -306,6 +270,98 @@ describe("gate: the person decides", () => {
     runStore.release();
     await deciding;
     assert.equal((await h.engine.waitForRun(runId!)).status, "succeeded");
+  });
+
+  test("a decision that cannot be saved is refused, and the gate waits on until one is", async () => {
+    const e = env([gateFlow()]);
+    const h = e.boot();
+    const { runId } = await h.engine.run("w1", { input: { v: "1" } });
+    await flush();
+    const { gateId } = await onlyGate(h, runId!);
+    const { runStore } = e.shared;
+    const save = runStore.save.bind(runStore);
+    runStore.save = async () => {
+      throw new Error("ENOSPC: no space left on device");
+    };
+    const decisions = ["approve", "reject"].map((choice) =>
+      refusal(h.engine.decideGate!(runId!, gateId, { choice }, USER), "WORKFLOWS_UNAVAILABLE", /^The decision could not be saved \(ENOSPC: no space left on device\); send it again\.$/)
+    );
+    await Promise.all(decisions);
+    assert.equal((await onlyGate(h, runId!)).decision, undefined);
+    assert.equal((await h.engine.getRun(runId!))!.pendingGates, 1);
+    runStore.save = save;
+    assert.equal((await h.engine.decideGate!(runId!, gateId, { choice: "reject" }, USER)).alreadyDecided, false);
+    assert.equal((await h.engine.waitForRun(runId!)).status, "succeeded");
+    assert.equal((await runStore.load(runId!))!.blocks.No!.status, "succeeded");
+  });
+
+  test("a decision that was saved stands when the run's next save fails", async () => {
+    const flow = gateFlow();
+    const e = env([{ ...flow, nodes: [...flow.nodes, node("Busy", "code")], edges: [...flow.edges, edge("T", "Busy")] }]);
+    const busy = controlledExecutor("code");
+    const h = e.boot({ executors: { code: busy } });
+    const { runId } = await h.engine.run("w1", { input: { v: "1" } });
+    await flush();
+    const { gateId } = await onlyGate(h, runId!);
+    const { runStore } = e.shared;
+    const save = runStore.save.bind(runStore);
+    let written!: () => void;
+    const held = new Promise<void>((resolve) => (written = resolve));
+    let saves = 0;
+    runStore.save = async (run) => {
+      saves += 1;
+      if (saves === 2) throw new Error("ENOSPC: no space left on device");
+      if (saves === 1) await held;
+      return save(run);
+    };
+    const deciding = h.engine.decideGate!(runId!, gateId, { choice: "reject" }, USER);
+    await flush();
+    // Another block's progress, while the decision is being written: the next save's.
+    busy.calls[0]!.ctx.update({ activity: "working" });
+    written();
+    assert.equal((await deciding).alreadyDecided, false);
+    assert.equal((await onlyGate(h, runId!)).decision!.choice, "reject");
+  });
+
+  test("a secret a filter changed is redacted in the run that renders it, after a restart too", async () => {
+    const env2 = env([workflow(
+      "w1",
+      [T(), node("S", "shell", { env: [{ name: "K", value: "{{ secrets.KEY | lower }}" }] }), node("G", "gate", { question: "Use {{ secrets.KEY | upper }}?" }), node("Yes", "code"), node("No", "code")],
+      [edge("T", "S"), edge("S", "G"), edge("G", "Yes", "choice:approve"), edge("G", "No", "choice:reject")]
+    )]);
+    await env2.shared.secrets.set("KEY", "S3cret-Key");
+    const shell = scripted("shell", { S: (ctx) => ({ status: "succeeded", output: { stdout: ctx.render(ctx.node.config.env[0]!.value).text } }) });
+    const first = env2.boot({ executors: { shell } });
+    const { runId } = await first.engine.run("w1", {});
+    await flush();
+    const { gateId, question } = await onlyGate(first, runId!);
+    assert.equal(question, "Use «secret:KEY | upper»?");
+    assert.deepEqual((await env2.shared.runStore.load(runId!))!.blocks.S!.output, { stdout: "«secret:KEY | lower»" });
+    await first.engine.stop();
+    const second = env2.boot();
+    await second.engine.resume();
+    await second.engine.decideGate!(runId!, gateId, { choice: "reject", comment: "S3CRET-KEY is old" }, USER);
+    await second.engine.waitForRun(runId!);
+    assert.equal((await onlyGate(second, runId!)).decision!.comment, "«secret:KEY | upper» is old");
+  });
+
+  test("a deadline whose choice cannot be saved fails the block", async () => {
+    const e = env([gateFlow({ timeout: { minutes: 30, then: { kind: "choice", choice: "approve" } } })]);
+    const h = e.boot();
+    const { runId } = await h.engine.run("w1", { input: { v: "1" } });
+    await flush();
+    const { runStore } = e.shared;
+    const save = runStore.save.bind(runStore);
+    runStore.save = async (run) => {
+      if (Object.values(run.gates ?? {}).some((gate) => gate.decision !== undefined)) throw new Error("ENOSPC");
+      return save(run);
+    };
+    await e.shared.clock.advance(30 * MIN);
+    assert.equal((await h.engine.waitForRun(runId!)).status, "failed");
+    const run = (await runStore.load(runId!))!;
+    assert.equal(run.blocks.G!.error!.message, "The block's progress could not be saved: ENOSPC");
+    const [gate] = Object.values(run.gates!);
+    assert.deepEqual([gate!.cancelled, gate!.decision, run.pendingGates], [true, undefined, undefined]);
   });
 
   test("cancelling the run cancels the gate", async () => {
@@ -338,21 +394,10 @@ function orphanGates(run: PersistedRun): string[] {
 
 describe("gate: the record and its wait reach disk together", () => {
   /** Every snapshot the engine writes. */
-  class RecordingRunStore extends InMemoryRunStore {
+  class RecordingRunStore extends HeldRunStore {
     readonly saves: PersistedRun[] = [];
-    held: Promise<void> | null = null;
-    release: () => void = () => undefined;
-    hold(): void {
-      this.held = new Promise((resolve) => {
-        this.release = () => {
-          this.held = null;
-          resolve();
-        };
-      });
-    }
     override async save(run: PersistedRun): Promise<void> {
       this.saves.push(structuredClone(run));
-      if (this.held) await this.held;
       return super.save(run);
     }
   }
@@ -464,7 +509,7 @@ describe("gate: the record and its wait reach disk together", () => {
   });
 });
 
-describe("gate: disabled, pinned, retried and test runs (§7.5)", () => {
+describe("gate: disabled, pinned, retried and test runs", () => {
   test("a disabled gate asks nobody and takes its first choice", async () => {
     const e = env([gateFlow({}, { disabled: true })]);
     const code = scripted("code");
@@ -655,6 +700,13 @@ describe("gate: the launching chat decides", () => {
     await flush();
     const gate = await onlyGate(h, runId!);
     await refusal(h.engine.decideGate!(runId!, gate.gateId, { escalate: true }, agentPrincipal("chat-1")), "INVALID_REQUEST", /why/);
+    const save = h.runStore.save.bind(h.runStore);
+    h.runStore.save = async () => {
+      throw new Error("ENOSPC");
+    };
+    await refusal(h.engine.decideGate!(runId!, gate.gateId, { escalate: true, comment: "needs a human" }, agentPrincipal("chat-1")), "WORKFLOWS_UNAVAILABLE", /^The escalation could not be saved \(ENOSPC\)/);
+    h.runStore.save = save;
+    assert.equal((await onlyGate(h, runId!)).phase, "agent", "an escalation that was not saved is undone");
     const escalated = await h.engine.decideGate!(runId!, gate.gateId, { escalate: true, comment: "needs a human" }, agentPrincipal("chat-1"));
     assert.equal(escalated.alreadyDecided, false);
     assert.equal(escalated.decision, undefined);
@@ -929,7 +981,7 @@ describe("gate: a reviewer agent decides", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The engine-internal person gate (what a loop edge at its limit opens, §7.2)
+// The engine-internal person gate (what a loop edge at its limit opens)
 // ---------------------------------------------------------------------------
 
 describe("gate: the engine-internal person gate API", () => {

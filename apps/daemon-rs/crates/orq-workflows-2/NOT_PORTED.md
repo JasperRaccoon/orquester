@@ -1,5 +1,4 @@
-Every test is here but these, and `scripts/parity.mjs` counts 52 `test()` calls for 51 Rust tests (49 of them ported; two more in
-`run_store_test.rs` say "Not in the TS suite"):
+Every test is here but these (the Rust tests without a TS counterpart say "Not in the TS suite"):
 
 - `reference-index.test.ts`: its three "index …" tests use the index alone and are beside it, in `orq-workflows-1`
   (`src/workflows/reference_index_test.rs`).

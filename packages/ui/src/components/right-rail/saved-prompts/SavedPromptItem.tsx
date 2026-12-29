@@ -40,8 +40,6 @@ import { RailChip, railCardClass, RailUnfold } from "../primitives";
 import type { SavedPromptDeliveryAction } from "./deliver";
 import { useIsomorphicLayoutEffect } from "./layout-effect";
 
-export type { SavedPromptDeliveryAction };
-
 const CREATOR_AGENT_LABELS: Readonly<Record<string, string>> = {
   claude: "Claude",
   codex: "Codex",
@@ -50,7 +48,7 @@ const CREATOR_AGENT_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The "by <agent>" badge of a prompt an agent created (unified MCP D-16), or null for the user's
+ * The "by <agent>" badge of a prompt an agent created (unified MCP), or null for the user's
  * own. Only `kind: "agent"` is an agent's; the label is the agent's name, the title says which chat.
  */
 function promptCreatorBadge(prompt: Pick<SavedPrompt, "createdBy">): { label: string; title: string } | null {
@@ -127,43 +125,6 @@ const SHEET_ACTION = "h-auto min-h-10 w-full justify-start whitespace-normal px-
 
 const DANGER_ACTION =
   "text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger";
-
-/**
- * Which menu item a key moves focus to — ArrowDown / ArrowUp wrap around,
- * Home / End jump — or `null` for a key the menu leaves alone. `at` is the
- * focused item's index, -1 when none is (focus on the panel itself).
- */
-export function menuFocusIndex(key: string, count: number, at: number): number | null {
-  if (count === 0) return null;
-  const last = count - 1;
-  switch (key) {
-    case "Home":
-      return 0;
-    case "End":
-      return last;
-    case "ArrowDown":
-      return at < 0 || at >= last ? 0 : at + 1;
-    case "ArrowUp":
-      return at <= 0 || at > last ? last : at - 1;
-    default:
-      return null;
-  }
-}
-
-/**
- * Arrow keys, Home and End move between the actions menu's items — the
- * dropdown focuses its first item when it opens (`focusOnOpen`), and a menu
- * promises the arrow keys.
- */
-function moveMenuFocus(event: React.KeyboardEvent<HTMLElement>): void {
-  const items = Array.from(
-    event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')
-  );
-  const next = menuFocusIndex(event.key, items.length, items.indexOf(document.activeElement as HTMLElement));
-  if (next === null) return;
-  event.preventDefault();
-  items[next]?.focus();
-}
 
 export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
   const { prompt, expanded, variant } = props;
@@ -251,7 +212,7 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
           {expanded ? (
             <>
               {/* One label, "Pin"; whether it is pinned is `aria-pressed` (and the filled star).
-                  An agent's prompt has no one-click pin (unified MCP D-16): pinning puts it first
+                  An agent's prompt has no one-click pin (unified MCP): pinning puts it first
                   everywhere, so it is done deliberately, from Edit, after reading it. An already
                   pinned one can still be unpinned here. */}
               <button
@@ -450,31 +411,29 @@ const MoreMenu: React.FC<SavedPromptItemProps> = (props) => {
         </span>
       }
     >
-      <div role="none" onKeyDown={moveMenuFocus}>
-        <DropdownItem icon={<Pencil size={14} />} onClick={props.onEdit}>
-          Edit
+      <DropdownItem icon={<Pencil size={14} />} onClick={props.onEdit}>
+        Edit
+      </DropdownItem>
+      <DropdownItem icon={<Copy size={14} />} onClick={props.onDuplicate}>
+        Duplicate
+      </DropdownItem>
+      {prompt.projectPath === null ? (
+        <DropdownItem
+          icon={<FolderInput size={14} />}
+          disabled={!props.canMoveToProject}
+          onClick={() => props.onMove("project")}
+        >
+          Move to this project
         </DropdownItem>
-        <DropdownItem icon={<Copy size={14} />} onClick={props.onDuplicate}>
-          Duplicate
+      ) : (
+        <DropdownItem icon={<Globe size={14} />} onClick={() => props.onMove("global")}>
+          Move to Global
         </DropdownItem>
-        {prompt.projectPath === null ? (
-          <DropdownItem
-            icon={<FolderInput size={14} />}
-            disabled={!props.canMoveToProject}
-            onClick={() => props.onMove("project")}
-          >
-            Move to this project
-          </DropdownItem>
-        ) : (
-          <DropdownItem icon={<Globe size={14} />} onClick={() => props.onMove("global")}>
-            Move to Global
-          </DropdownItem>
-        )}
-        <DropdownSeparator />
-        <DropdownItem icon={<Trash2 size={14} />} onClick={props.onDelete} className={DANGER_ACTION}>
-          Delete
-        </DropdownItem>
-      </div>
+      )}
+      <DropdownSeparator />
+      <DropdownItem icon={<Trash2 size={14} />} onClick={props.onDelete} className={DANGER_ACTION}>
+        Delete
+      </DropdownItem>
     </AdaptiveMenu>
   );
 };

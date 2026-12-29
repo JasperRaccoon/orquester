@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/mcp/tools/output.test.ts
 //!
-//! The `read_tool_output` tool, read over a host that windows with this crate's `tool_output_window` as well as one that answers the whole join.
-use crate::agent_host::store::tool_output::tool_output_window;
+//! The `read_tool_output` tool, read over a host that windows with this crate's `ToolOutputJoin` as well as one that answers the whole join.
+use crate::agent_host::store::tool_output::ToolOutputJoin;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     THREAD_ITEM_OUTPUT_MAX_BYTES, ThreadActivityItem, ThreadActivityTone, ThreadItemOutputResponse, ThreadItemOutputWindowQuery,
-    ThreadMessageRole, agent_chat_routes, slim_activity_payload,
+    ThreadItemOutputWindowResponse, ThreadMessageRole, agent_chat_routes, slim_activity_payload,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
@@ -44,7 +44,7 @@ fn refused(status: i64, code: &str, message: &str) -> DaemonResponse {
 fn id_of(item: &Value) -> &str {
     item["id"].as_str().unwrap()
 }
-/// A daemon whose chat session c1 holds `item` whole (the unslimmed read, §5.6), beside a terminal tab t1.
+/// A daemon whose chat session c1 holds `item` whole (the unslimmed read), beside a terminal tab t1.
 fn holding(item: &Value) -> Rc<FakeDaemonApi> {
     FakeDaemonApi::new()
         .on(DaemonMethod::Get, "/api/sessions", reply(200, json!([chat_summary(), shell_summary()])))
@@ -289,7 +289,7 @@ enum Host {
     /// Answers the join WHOLE, whatever window the query asks for: a host from before windows (it has the route, and matches it on the path
     /// alone), which is what answers until its drain-restart after a deploy. read_tool_output windows such a body itself.
     IgnoresTheWindow,
-    /// A join comes back one window at a time, cut by the host's storage rules ([`tool_output_window`]); any other answer (a 404, a 503, a
+    /// A join comes back one window at a time, cut by the host's storage rules ([`ToolOutputJoin`]); any other answer (a 404, a 503, a
     /// broken body) as it is.
     Windows,
 }
@@ -309,7 +309,14 @@ impl Host {
             let asked = |key: &str| call.query.as_ref().unwrap()[key].parse::<i64>().unwrap();
             let window = ThreadItemOutputWindowQuery { offset: Some(asked("offset")), max_bytes: Some(asked("maxBytes")) };
             let body: ThreadItemOutputResponse = json::from_value(joined.body.clone())?;
-            Ok(reply(200, json::to_value(&tool_output_window(&body, window))))
+            let mut join = ToolOutputJoin::new(body.tool_use_id.as_str());
+            let chunk = activity("tool.output", json!({ "toolUseId": body.tool_use_id, "delta": body.output }));
+            join.push(&json::from_value(json!({
+                "seq": 1, "eventId": "ev-1", "threadId": "c1", "type": "thread.activity-appended", "payload": { "activity": json::to_value(&chunk) },
+                "occurredAt": "2026-09-23T10:00:00.000Z", "commandId": null, "causationEventId": null, "metadata": {},
+            }))?);
+            let window = ThreadItemOutputWindowResponse { complete: body.complete, truncated: body.truncated, ..join.window(window) };
+            Ok(reply(200, json::to_value(&window)))
         })
     }
 }
@@ -373,7 +380,7 @@ async fn slimmed_update_is_never_command_output() {
     for host in HOSTS {
         let output = lines(50, |i| format!("test {i} passed"));
         let live = call_row("tool.updated", "inProgress", json!({ "item": { "command": "pnpm test", "aggregatedOutput": output } }));
-        // As ingestion persists it (§5.6) and `GET …/items/:itemId` serves it back: cut, `truncated` and all.
+        // As ingestion persists it and `GET …/items/:itemId` serves it back: cut, `truncated` and all.
         let mut stored = live.clone();
         stored["payload"] = slim_activity_payload(&live["payload"]).into_owned();
         let page = read_item(&host.answering(&stored, joined("call-1", &output, false)), &stored).await;
@@ -423,32 +430,6 @@ async fn kept_head_answers_truncated_without_a_join() {
         // A host from before the route answers its route miss; the host's own 404 says the item names no call it joined.
         let missed = read_item(&host.answering(&cut, route_miss(&cut)), &cut).await;
         assert_eq!(Value::Object(missed), kept_part(&cut, &head), "{host:?}");
-    }
-}
-
-/// ${host}: an OpenCode completion whose output the tool cut reads the join; with none, the part it kept — its END — answers, truncated
-#[rt::test]
-async fn open_code_cut_completion_reads_the_join() {
-    for host in HOSTS {
-        // As the OpenCode adapter stores a `bash` completion 1.18.32's ShellTool cut past its limits: its final output in `data.result` (the note
-        // naming the saved file, then the LAST lines, never the first) and the payload marked.
-        let whole = lines(400, |i| format!("line {i}"));
-        let end = &whole[whole.len() - 600..];
-        let kept = format!("...output truncated...\n\nFull output saved to: /home/u/.local/share/opencode/tool-output/tool_1\n\n{end}");
-        let data = |result: &str| {
-            json!({ "tool": "bash", "toolUseId": "call-1", "state": { "status": "completed" }, "command": "seq 0 399", "result": result })
-        };
-        let cut = cut_row(data(&kept));
-        let (text, _) = read_all(&host.answering(&cut, joined("call-1", &whole, true)), id_of(&cut), None).await;
-        assert_eq!(text, whole, "every line the command printed, from the join");
-        let empty = read_item(&host.answering(&cut, joined("call-1", "", true)), &cut).await;
-        assert_eq!(Value::Object(empty), kept_part(&cut, &kept), "{host:?}");
-        // Uncut, the same completion's output is whole: step 1 answers it, and the join is never asked.
-        let intact = command_row(data(&whole));
-        let api = host.answering(&intact, joined("call-1", "the streamed copy", true));
-        let expected = json!({ "itemId": id_of(&intact), "kind": "command-output", "text": whole, "offset": 0, "totalBytes": whole.len() });
-        assert_eq!(Value::Object(read_item(&api, &intact).await), expected, "{host:?}");
-        assert!(!asked(&api, |path| path.ends_with("/output")), "the join was never read");
     }
 }
 

@@ -182,7 +182,7 @@ async fn a_sweep_deletes_temp_projects_and_closes_old_tabs() {
 #[rt::test]
 async fn the_sweepers_run_hourly_and_stop_cleanly() {
     const MIN: i64 = 60_000;
-    let clock = ManualClock::new();
+    let clock = ManualClock::starting_at("2026-09-28T10:00:00.000Z");
     let run_store = InMemoryRunStore::new();
     let projects = FakeProjects::new();
     let due_now = |path: &str| {

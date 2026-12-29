@@ -1,6 +1,6 @@
 /**
- * Agent Profiles — Claude isolation against the REAL CLI, with no model call (spec 2026-10-18
- * §6.1, §8). OPT-IN: runs only with `ORQUESTER_CLAUDE_LIVE=1` (it spawns the installed `claude`;
+ * Agent Profiles — Claude isolation against the REAL CLI, with no model call.
+ * OPT-IN: runs only with `ORQUESTER_CLAUDE_LIVE=1` (it spawns the installed `claude`;
  * `ORQUESTER_CLAUDE_BIN` overrides the binary, else `claude` on PATH). Nothing else in the suite
  * runs the real CLI.
  *
@@ -29,7 +29,7 @@ import { claudePreparer } from "../../../session-profiles/preparers/claude.ts";
 import { makeClaudeProfileFixture } from "../../../session-profiles/preparers/claude.testing.ts";
 import type { ResolvedAgentProfile } from "../../../session-profiles/resolve.ts";
 import { buildSessionToolsMcpServer } from "../../session-tools/mcp-server.ts";
-import { createDeferred } from "./async-queue.ts";
+import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import { buildClaudeQueryOptions } from "./launch.ts";
 import { claudeProfileLaunchFiles, loadClaudeProfileLaunch, writeClaudeProfileLaunchFiles } from "./profile-launch.ts";
 import type { ClaudeSessionToolsLaunch } from "./session-tools.ts";

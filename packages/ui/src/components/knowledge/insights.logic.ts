@@ -1,4 +1,4 @@
-// The Insights view's pure parts (phase 2 spec, "Insights"): the request, the section heads and
+// The Insights view's pure parts: the request, the section heads and
 // their counts, and the empty state. No React.
 
 import type { KnowledgeContradiction, KnowledgeEntrySummary, KnowledgeInsightsQuery, KnowledgeInsightsResponse } from "@orquester/api";

@@ -1,5 +1,5 @@
 /**
- * The agent ↔ user handoff in a desktop tab (spec 2026-11-10 §3, R2.2–R2.4):
+ * The agent ↔ user handoff in a desktop tab:
  *
  * - {@link useDesktopHandoff}: the desktop's control state and recent actions, the handoff calls,
  *   and the **implicit takeover** — the user's first pointer or key input in the view while an
@@ -18,8 +18,9 @@
 import React from "react";
 import { Hand, ListTree, Lock } from "lucide-react";
 
-import type { DesktopActor, DesktopControl, DesktopController, DesktopSize, DesktopSummary } from "@orquester/api";
+import type { DesktopActor, DesktopControl, DesktopController, DesktopSummary } from "@orquester/api";
 
+import { errorText } from "../../../lib/error-text";
 import { cn } from "../../../lib/cn";
 import { parseDesktopSummary } from "../../../lib/desktop-state";
 import { desktopActionsStore, loadDesktopActionLog } from "../../../lib/desktops/actions-store";
@@ -42,17 +43,11 @@ import { ControlPill } from "../ControlPill";
 import { ToolbarTrigger } from "../DesktopToolbar";
 import { DesktopActionLogPanel } from "./DesktopActionLog";
 import { DesktopAgentOverlay } from "./DesktopAgentOverlay";
-import { canvasShowsWholeDisplay, clientToBox, mapDisplayPoint, unionRect, type Rect, type ViewPoint } from "./overlay.logic";
+import { clientToBox, type Rect, type ViewPoint } from "./overlay.logic";
 
 /** Elements whose input is not desktop input (the toolbar, this UI's own controls, local-only controls). */
 const NOT_DESKTOP_INPUT = "[data-desktop-toolbar], [data-desktop-handoff]";
 const TOAST_MS = 6000;
-
-function errorText(err: unknown): string {
-  const server = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  if (typeof server === "string" && server) return server;
-  return err instanceof Error && err.message ? err.message : "The request failed.";
-}
 
 /** A desktop's recent actions (oldest first) and unseen count, as the store has them. */
 export function useDesktopActionRing(desktopId: string): DesktopActionRing {
@@ -301,26 +296,6 @@ function rectOf(element: Element): Rect {
   return { left, top, width, height };
 }
 
-/**
- * A display point in `container`'s pixels, from the stream's on-screen surface inside `streamRoot`:
- * an element marked `data-desktop-surface`, else the canvases and videos there (a striped video is
- * their union). Null while it cannot be placed — no surface, or noVNC clipping the display.
- */
-export function mapStreamPoint(streamRoot: Element | null, container: Element | null, display: DesktopSize, point: ViewPoint): ViewPoint | null {
-  if (!streamRoot || !container) return null;
-  const marked = streamRoot.querySelector("[data-desktop-surface]");
-  let surface: Rect | null;
-  if (marked) {
-    surface = rectOf(marked);
-  } else {
-    const media = [...streamRoot.querySelectorAll("canvas, video")];
-    const only = media.length === 1 ? media[0] : null;
-    if (only instanceof HTMLCanvasElement && !canvasShowsWholeDisplay({ width: only.width, height: only.height }, display)) return null;
-    surface = unionRect(media.map(rectOf));
-  }
-  return surface ? mapDisplayPoint(point, display, surface, rectOf(container)) : null;
-}
-
 function TakeoverToast({ handoff }: { handoff: DesktopHandoff }) {
   const { toast } = handoff;
   if (!toast) return null;
@@ -348,33 +323,20 @@ function TakeoverToast({ handoff }: { handoff: DesktopHandoff }) {
 /**
  * Over the stream (a sibling of its element, covering the same box): the agent's marks and the
  * takeover toast. Marks are placed with `displayToClient` (the stream client's, which knows its
- * pan and includes the local zoom); while it cannot place a point, from the surface rendered in
- * `streamRoot`. `display` is the display's size as the stream reports it.
+ * pan and includes the local zoom).
  */
 export function DesktopHandoffLayer({
   handoff,
-  streamRoot,
-  display,
   displayToClient
 }: {
   handoff: DesktopHandoff;
-  streamRoot: React.RefObject<HTMLElement | null>;
-  display: DesktopSize;
   displayToClient: (x: number, y: number) => ViewPoint | null;
 }): React.ReactElement {
   const box = React.useRef<HTMLDivElement | null>(null);
-  const latest = React.useRef({ display, displayToClient });
-  latest.current = { display, displayToClient };
-  const mapPoint = React.useCallback(
-    (x: number, y: number) => {
-      const container = box.current;
-      if (!container) return null;
-      const onScreen = latest.current.displayToClient(x, y);
-      if (onScreen) return clientToBox(onScreen, rectOf(container));
-      return mapStreamPoint(streamRoot.current, container, latest.current.display, { x, y });
-    },
-    [streamRoot]
-  );
+  const mapPoint = (x: number, y: number) => {
+    const onScreen = displayToClient(x, y);
+    return box.current && onScreen ? clientToBox(onScreen, rectOf(box.current)) : null;
+  };
   // History the log load brings never animates: only what arrived as events.
   const live = React.useMemo(() => liveDesktopActions(handoff.ring), [handoff.ring]);
   return (

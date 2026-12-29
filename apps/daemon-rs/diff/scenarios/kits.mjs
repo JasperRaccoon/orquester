@@ -55,6 +55,14 @@ function zipped(d, name, files) {
 }
 const upload = (d, path, body, step) => d.call("POST", path, { body, headers: { "content-type": "application/octet-stream" }, step });
 
+/** An answer without the state of its preparation, which runs behind every change; `prepared` waits for the end of it. */
+export const settled = (value) => {
+  if (Array.isArray(value)) return value.map(settled);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "preparation" ? item.map((entry) => entry.agent) : settled(item)]));
+};
+export const prepared = (d, what) => until(what, async () => !(await d.get("/api/session-profiles", { quiet: true })).json.profiles.some((item) => item.preparation.some((agent) => agent.state === "preparing")));
+
 export default [
   {
     name: "secrets",
@@ -208,17 +216,10 @@ export default [
       writeFiles(d.world.home, GLOBAL_CONFIG);
       await d.start();
       await d.events();
-      // Preparation runs behind every change: only its settled state (recorded below) is a promise.
-      const settled = (value) => {
-        if (Array.isArray(value)) return value.map(settled);
-        if (!value || typeof value !== "object") return value;
-        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "preparation" ? item.map((entry) => entry.agent) : settled(item)]));
-      };
       d.pick = settled;
       const list = "/api/session-profiles";
       await d.all([["GET", list], ["POST", list, {}], ["POST", list, { name: "" }], ["POST", list, { name: "x".repeat(81) }]]);
-      let profile = (await d.post(list, { name: "Revisión", icon: "🔎", description: "Looks at diffs" })).json;
-      profile = profile?.profile ?? profile;
+      const profile = (await d.post(list, { name: "Revisión", icon: "🔎", description: "Looks at diffs" })).json;
       const at = `${list}/${profile.id}`;
       let revision = profile.revision;
       const change = async (method, path, body, step) => {
@@ -258,12 +259,11 @@ export default [
       await d.put(`${at}/instructions`, { revision: text?.revision ?? "", text: "Be kind. ñ\n" });
       await d.put(`${at}/instructions`, { revision: "old", text: "x" });
       revision = (await d.get(at, { step: "the profile with everything" })).json?.revision ?? revision;
-      if (typeof revision !== "string") revision = (await d.get(at, { quiet: true })).json.profile.revision;
 
       for (const agent of ["claude", "codex", "grok", "opencode", "none"]) await d.get(`${at}/imports/global?agent=${agent}`);
       const global = (await d.get(`${at}/imports/global?agent=claude`, { quiet: true })).json;
       await change("POST", "/imports/global", { agent: "claude", itemIds: (global?.items ?? []).filter((item) => !item.unavailable).map((item) => item.id), instructions: "append", onConflict: "keep-both" }, "import the global Claude setup");
-      await change("POST", "/imports/global", { agent: "claude", itemIds: (global?.items ?? []).filter((item) => !item.unavailable && !/roto/.test(JSON.stringify(item))).map((item) => item.id), instructions: "append", onConflict: "keepBoth" }, "import what can be read");
+      await change("POST", "/imports/global", { agent: "claude", itemIds: (global?.items ?? []).filter((item) => !item.unavailable && !/roto/.test(JSON.stringify(item))).map((item) => item.id), instructions: "append", onConflict: "keep-both" }, "import what can be read");
       await change("POST", "/imports/global", { agent: "claude", itemIds: ["none"] }, "import an unknown global item");
       const bundle = zipped(d, "skills", { "pack/alpha/SKILL.md": "---\nname: alpha\ndescription: A\n---\nAlpha\n", "pack/alpha/run.sh": { text: "#!/bin/sh\necho a\n", mode: 0o755 }, "pack/beta/SKILL.md": "---\nname: beta\ndescription: B\n---\nBeta\n", "readme.md": "x\n" });
       const scan = (await upload(d, `${at}/imports/upload?name=skills.zip`, bundle, "upload a zip of skills")).json;
@@ -287,12 +287,11 @@ export default [
       await upload(d, `${list}/import?name=x.zip`, "nothing", "import what is no export");
       const twin = (await d.post(`${at}/duplicate`, { name: "Gemela" })).json;
       await d.post(`${at}/duplicate`, {});
-      const twinProfile = twin?.profile ?? twin;
       const items = (await d.get(at, { quiet: true })).json;
       const copyProfile = copy?.profile ?? copy;
-      await d.post(`${list}/${copyProfile?.id}/copy-from`, { revision: copyProfile?.revision, fromProfileId: profile.id, itemIds: (items.items ?? items.profile?.items ?? []).slice(0, 2).map((item) => item.id), onConflict: "skip" }, { step: "copy items between profiles" });
+      await d.post(`${list}/${copyProfile?.id}/copy-from`, { revision: copyProfile?.revision, fromProfileId: profile.id, itemIds: (items.items ?? []).slice(0, 2).map((item) => item.id), onConflict: "skip" }, { step: "copy items between profiles" });
       await d.post(`${list}/${copyProfile?.id}/copy-from`, {}, { step: "copy nothing" });
-      await until("every profile is prepared", async () => !(await d.get(list, { quiet: true })).json.profiles.some((item) => item.preparation.some((agent) => agent.state === "preparing")));
+      await prepared(d, "every profile is prepared");
       d.pick = null;
       await d.get(`${at}/prepare-status`);
       await d.get(`${list}/none/prepare-status`);
@@ -301,12 +300,12 @@ export default [
       await d.delete(`${at}/items/${skillId}?revision=${revision}`);
       await d.delete(`${at}/items/${skillId}?revision=old`, { step: "delete an item with an old revision" });
       await d.delete(at, { step: "delete without a revision" });
-      await d.delete(`${list}/${twinProfile?.id}?revision=${twinProfile?.revision}`);
-      await d.delete(`${list}/${twinProfile?.id}?revision=${twinProfile?.revision}`, { step: "delete a profile again" });
+      await d.delete(`${list}/${twin?.id}?revision=${twin?.revision}`);
+      await d.delete(`${list}/${twin?.id}?revision=${twin?.revision}`, { step: "delete a profile again" });
       await d.restart();
       d.pick = settled;
       await d.get(at, { step: "the profile after a restart" });
-      await until("the profiles are prepared again", async () => !(await d.get(list, { quiet: true })).json.profiles.some((item) => item.preparation.some((agent) => agent.state === "preparing")));
+      await prepared(d, "the profiles are prepared again");
       await d.stop();
       d.recordAppdir();
       d.recordLogs();
@@ -331,7 +330,7 @@ export default [
         const snapshot = (await d.get(at)).json;
         await d.get(`${at}/instructions`);
         const instructions = (await d.get(`${at}/instructions`, { quiet: true })).json;
-        await d.put(`${at}/instructions`, { text: "New rules ñ\n", revision: instructions?.revision ?? "x" });
+        await d.put(`${at}/instructions`, { text: "New rules ñ\n", revision: instructions?.info?.revision ?? "x" });
         await d.put(`${at}/instructions`, { text: "Old", revision: "old" }, { step: `${agent}: instructions with an old revision` });
         await d.post(`${at}/instructions/migrate-legacy`, { revision: "x" });
         for (const item of snapshot?.items ?? []) {
@@ -347,22 +346,21 @@ export default [
         await add({ kind: "hook", hook: { event: "Stop", command: "echo bye" } }, "a hook");
         await add({ kind: "nonsense" }, "an unknown kind");
         const now = (await d.get(at, { step: `${agent}: after the additions` })).json;
-        const named = (kind, name) => (now?.items ?? []).find((item) => item.kind === kind && item.name === name);
-        const server = named("mcp", "added");
-        const revision = now?.revision ?? "x";
+        const server = (now?.items ?? []).find((item) => item.kind === "mcp" && item.name === "added");
+        // An edit carries back the revision of its item, not the snapshot's.
+        const fresh = async ({ id }) => (await d.get(at, { quiet: true })).json.items.find((item) => item.id === id)?.revision;
         if (server) {
           const id = q(server.id);
-          await d.put(`${at}/items/${id}`, { revision, draft: { kind: "mcp", mcp: { name: "added", transport: "stdio", command: "node", args: ["b.js"], env: [{ key: "K", keep: true }] } } }, { step: `${agent}: change the server` });
+          await d.put(`${at}/items/${id}`, { revision: server.revision, draft: { kind: "mcp", mcp: { name: "added", transport: "stdio", command: "node", args: ["b.js"], env: [{ key: "K", keep: true }] } } }, { step: `${agent}: change the server` });
           await d.put(`${at}/items/${id}`, { revision: "old", draft: { kind: "mcp", mcp: { name: "added", transport: "stdio", command: "x" } } }, { step: `${agent}: change with an old revision` });
-          const fresh = async () => (await d.get(at, { quiet: true })).json.revision;
-          await d.post(`${at}/items/${id}/enabled`, { revision: await fresh(), enabled: false }, { step: `${agent}: switch the server off` });
+          await d.post(`${at}/items/${id}/enabled`, { revision: await fresh(server), enabled: false }, { step: `${agent}: switch the server off` });
           const target = agent === "codex" ? "claude" : "codex";
           await d.get(`${at}/items/${id}/copy-preview?toAgent=${target}`, { step: `${agent}: preview a copy` });
           await d.post(`${at}/items/${id}/copy`, { toAgent: target, onConflict: "keep-both" }, { step: `${agent}: copy the server` });
-          await d.delete(`${at}/items/${id}?revision=${await fresh()}`, { step: `${agent}: delete the server` });
+          await d.delete(`${at}/items/${id}?revision=${q(await fresh(server))}`, { step: `${agent}: delete the server` });
         }
         const hook = (now?.items ?? []).find((item) => item.kind === "hook");
-        if (hook) await d.post(`${at}/items/${q(hook.id)}/trust`, { revision: (await d.get(at, { quiet: true })).json.revision }, { step: `${agent}: trust a hook` });
+        if (hook) await d.post(`${at}/items/${q(hook.id)}/trust`, { revision: await fresh(hook) }, { step: `${agent}: trust a hook` });
         await d.get(`${at}/names/keep-both?kind=mcp&name=demo`);
         await d.get(`${at}/names/keep-both`);
         await d.get(`${at}/marketplaces/none/plugins`);

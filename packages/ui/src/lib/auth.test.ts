@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { mapStorage } from "./agent-chat/test-helpers.ts";
 import { asSessionToken, clearStoredToken, loadStoredToken, storeToken } from "./auth.ts";
 import { toRemoteConfig, toUiConnection } from "./connections.ts";
 
@@ -14,11 +15,7 @@ function withStorage(seed: Record<string, string>, body: () => void): Map<string
   const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => void store.set(key, value),
-      removeItem: (key: string) => void store.delete(key)
-    }
+    value: mapStorage(() => store)
   });
   try {
     body();

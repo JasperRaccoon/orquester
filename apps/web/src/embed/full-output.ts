@@ -11,14 +11,7 @@
  * reads a row ends up needing is known only once the first has answered.
  */
 
-import {
-  isThreadItemOutputWindow,
-  THREAD_ITEM_OUTPUT_MAX_BYTES,
-  THREAD_ITEM_OUTPUT_WINDOW_MAX_BYTES,
-  type ThreadItemOutputResponse,
-  type ThreadItemOutputWindowResponse,
-  type ThreadItemResponse
-} from "@orquester/api/agent-chat";
+import type { ThreadItemOutputResponse, ThreadItemResponse } from "@orquester/api/agent-chat";
 
 import {
   fullOutputNotes,
@@ -27,6 +20,7 @@ import {
   readFullOutput,
   type FullOutputSource
 } from "../../../../packages/ui/src/lib/agent-chat/full-output";
+import { joinItemOutputWindows } from "../../../../packages/ui/src/lib/agent-chat/item-output.logic";
 
 import type { EmbedLoaders } from "./types";
 
@@ -48,64 +42,18 @@ const isItemResponse = (body: unknown): body is ThreadItemResponse => {
   return kind === "message" || kind === "activity";
 };
 
-const isWholeOutput = (body: unknown): body is ThreadItemOutputResponse =>
-  typeof body === "object" &&
-  body !== null &&
-  typeof (body as Record<string, unknown>).toolUseId === "string" &&
-  typeof (body as Record<string, unknown>).output === "string" &&
-  typeof (body as Record<string, unknown>).complete === "boolean" &&
-  typeof (body as Record<string, unknown>).truncated === "boolean";
-
-const utf8 = new TextEncoder();
-
-/**
- * Where the window after `window` starts, `undefined` at the join's end. A
- * window that does not meet the last one end to end throws: stitching it
- * would show text the call never printed (the transport's `nextWindowOffset`).
- */
-function nextWindowOffset(window: ThreadItemOutputWindowResponse, offset: number, call: string | null): number | undefined {
-  const bytes = utf8.encode(window.text).length;
-  const end = window.offset + bytes;
-  const sane =
-    window.offset === offset &&
-    (call === null || window.toolUseId === call) &&
-    window.totalBytes <= THREAD_ITEM_OUTPUT_MAX_BYTES &&
-    bytes <= THREAD_ITEM_OUTPUT_WINDOW_MAX_BYTES &&
-    end <= window.totalBytes &&
-    (window.nextOffset === undefined ? end === window.totalBytes : bytes > 0 && window.nextOffset === end);
-  if (!sane) throw new Error("Expected the next window of a tool call's streamed output.");
-  return window.nextOffset;
-}
-
-/**
- * The call's whole streamed output, joined from the loader's windows, or
- * `null` where the loader says the route has none (its 404).
- */
-async function readStreamedOutput(
+/** The call's streamed output through the host's loader; its `null` is an answer only to the first window. */
+const readStreamedOutput = (
   loader: ItemOutputLoader,
   sessionId: string,
   itemId: string,
   signal: AbortSignal
-): Promise<ThreadItemOutputResponse | null> {
-  const texts: string[] = [];
-  let offset = 0;
-  let call: string | null = null;
-  for (;;) {
-    const body: unknown = await loader({ sessionId, itemId, offset, maxBytes: THREAD_ITEM_OUTPUT_WINDOW_MAX_BYTES }, signal);
-    if (body === null && offset === 0) return null;
-    if (!isThreadItemOutputWindow(body)) {
-      if (isWholeOutput(body)) return body;
-      throw new Error("Expected a tool call's streamed output.");
-    }
-    const next = nextWindowOffset(body, offset, call);
-    call = body.toolUseId;
-    texts.push(body.text);
-    if (next === undefined) {
-      return { toolUseId: body.toolUseId, output: texts.join(""), complete: body.complete, truncated: body.truncated };
-    }
-    offset = next;
-  }
-}
+): Promise<ThreadItemOutputResponse | null> =>
+  joinItemOutputWindows(async (offset, maxBytes) => {
+    const body = await loader({ sessionId, itemId, offset, maxBytes }, signal);
+    if (body === null && offset > 0) throw new Error("Expected a tool call's streamed output.");
+    return body;
+  });
 
 /** Read one row's whole output for the viewer, as the app's viewer does; never rejects. */
 export async function loadFullOutput(

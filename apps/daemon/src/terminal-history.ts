@@ -36,11 +36,6 @@ export class TerminalOutputRing {
 
   constructor(private readonly maxChars = TERMINAL_REPLAY_MAX_CHARS) {}
 
-  /** Retained length in UTF-16 code units. */
-  get length(): number {
-    return this.size;
-  }
-
   append(data: string): void {
     const sanitized = sanitizeTerminalReplayChunk(this.pending, data);
     let visible = sanitized.visibleText;
@@ -227,7 +222,7 @@ function findEscapeSequenceEndIndex(input: string, start: number): number | null
   return isEscapeFinalByte(input.charCodeAt(cursor)) ? cursor + 1 : start + 1;
 }
 
-// eslint-disable-next-line no-control-regex -- Terminal sequence introducers must reach the parser.
+// Terminal sequence introducers must reach the parser.
 const HISTORY_SEQUENCE_START = /[\u001b\u0090\u009b\u009d\u009e\u009f]/;
 const NEXT_HISTORY_SEQUENCE_START = new RegExp(HISTORY_SEQUENCE_START.source, "g");
 

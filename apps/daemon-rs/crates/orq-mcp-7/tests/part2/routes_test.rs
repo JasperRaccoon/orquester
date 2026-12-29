@@ -102,7 +102,7 @@ fn rebuild(index: &WorkflowReferenceIndex, workflows: &[Rc<Workflow>]) {
     index.rebuild(ReferenceIndexSource { workflows, ..Default::default() });
 }
 
-// session profile delete guard (spec §5.5, the saved-prompt expectWorkflowUses pattern)
+// session profile delete guard (the saved-prompt expectWorkflowUses pattern)
 
 struct Guarded {
     h: Harness,
@@ -276,6 +276,22 @@ async fn answers_refusals_in_the_error_shape() {
         ("not JSON", Inject::post(routes::LIST).payload("{nope").header("content-type", "application/json"), 400, "INVALID_REQUEST"),
     ];
     refusals(&h, cases).await;
+}
+
+/// a JSON body over the route limit is 413 naming that limit
+#[rt::test]
+async fn a_body_over_the_limit_is_413_naming_that_limit() {
+    let h = Harness::new().await;
+    let text = "x".repeat(1024 * 1024);
+    for (url, payload, limit) in [
+        (routes::profile("p"), json!({"revision": "1", "description": text}), 1),
+        (routes::instructions("p"), json!({"revision": "1", "text": text.repeat(4)}), 4),
+    ] {
+        let res = h.send(Inject::put(url).payload(payload)).await;
+        assert_eq!(res.status_code, 413, "{}", res.body());
+        let message = format!("The request body is larger than {limit} MiB.");
+        assert_eq!(res.json().unwrap(), json!({"error": {"code": "INVALID_REQUEST", "message": message}}));
+    }
 }
 
 /// keeps an MCP server's Run in box switch (boxes)

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/agent-ssh/ssh-proxy-helper.mjs
 //!
-//! The ProxyCommand of every Orquester `orq-<name>` ssh alias (spec 2026-11-22 §4.3; protocol in `api_pkg/agent_ssh.rs`): connect to the daemon's
+//! The ProxyCommand of every Orquester `orq-<name>` ssh alias (protocol in `api_pkg/agent_ssh.rs`): connect to the daemon's
 //! proxy socket, send one request line, read one answer line, then pipe stdin/stdout raw. On a refusal, print one line to stderr and exit 255 as ssh
 //! does.
 //!

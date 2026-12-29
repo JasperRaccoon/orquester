@@ -37,7 +37,6 @@ pub enum Family {
 #[derive(Clone, Copy, Debug)]
 enum Rule {
     Address(IpAddr),
-    Range(IpAddr, IpAddr),
     Subnet(IpAddr, u8),
 }
 
@@ -56,15 +55,6 @@ impl BlockList {
     pub fn add_address(&self, address: &str, family: Family) -> Result<()> {
         let a = parse(address, family)?;
         self.rules.borrow_mut().push(Rule::Address(a));
-        Ok(())
-    }
-    /// `addRange(start, end, family)`, both ends included.
-    pub fn add_range(&self, start: &str, end: &str, family: Family) -> Result<()> {
-        let (a, b) = (parse(start, family)?, parse(end, family)?);
-        if number(a) > number(b) {
-            return Err(coded("TypeError", "ERR_INVALID_ARG_VALUE", format!("The argument 'start' must come before end. Received '{start}'")));
-        }
-        self.rules.borrow_mut().push(Rule::Range(a, b));
         Ok(())
     }
     /// `addSubnet(network, prefix, family)`.
@@ -86,7 +76,6 @@ impl BlockList {
         let at = number(address);
         self.rules.borrow().iter().rev().any(|rule| match rule {
             Rule::Address(a) => number(*a) == at,
-            Rule::Range(a, b) => (number(*a)..=number(*b)).contains(&at),
             // An IPv4 network of /n is the mapped network of /(96+n).
             Rule::Subnet(net, prefix) => {
                 let bits = if net.is_ipv4() { 96 + *prefix as u32 } else { *prefix as u32 };

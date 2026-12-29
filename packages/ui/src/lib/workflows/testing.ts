@@ -1,6 +1,6 @@
 // Test helpers for the workflow editor's modules (not exported from the package).
 
-import { defaultNodeConfig, type Workflow, type WorkflowEdgeLoop, type WorkflowNode, type WorkflowNodeType } from "@orquester/api";
+import { defaultNodeConfig, type Workflow, type WorkflowEdgeLoop, type WorkflowGateState, type WorkflowNode, type WorkflowNodeType } from "@orquester/api";
 import { workflowRecordSchema } from "@orquester/config";
 
 export const T0 = "2026-09-28T10:00:00.000Z";
@@ -32,7 +32,7 @@ export function edge(source: string, target: string, sourceHandle = "success", i
   };
 }
 
-/** A loop edge (spec 2026-11-10 §7.1); id `<source>-<handle>-loop-<target>`. */
+/** A loop edge; id `<source>-<handle>-loop-<target>`. */
 export function loopEdge(
   source: string,
   target: string,
@@ -65,6 +65,28 @@ export function workflow(
     updatedAt: T0,
     ...overrides
   });
+}
+
+/** A gate block's decision that waits for a person, opened at `T0`. */
+export function gate(overrides: Partial<WorkflowGateState> = {}): WorkflowGateState {
+  return {
+    gateId: "g1",
+    runId: "r1",
+    workflowId: "wf-1",
+    nodeId: "Gate",
+    nodeName: "Gate",
+    source: "gate",
+    question: "Deploy v2?",
+    choices: [
+      { id: "approve", label: "Approve", color: "primary", comment: "none" },
+      { id: "reject", label: "Reject", color: "danger", comment: "optional" }
+    ],
+    decider: { kind: "human", label: "you" },
+    phase: "person",
+    openedAt: T0,
+    escalated: false,
+    ...overrides
+  };
 }
 
 /** Sequential ids: "id-1", "id-2", … */

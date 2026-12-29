@@ -54,13 +54,7 @@ impl fmt::Debug for WatchScope {
     }
 }
 
-/// What a watch holds now. Shared maps: a copy is taken only when an event changes one an evaluation still reads.
-struct WatchState {
-    sessions: Rc<IndexMap<String, SessionSummary>>,
-    closed: Rc<IndexSet<String>>,
-}
-
-type Evaluate<T> = Box<dyn Fn(&WatchState) -> Option<T>>;
+type Evaluate<T> = Box<dyn Fn(&IndexMap<String, SessionSummary>) -> Option<T>>;
 
 struct WatchOptions<T> {
     scope: WatchScope,
@@ -99,7 +93,7 @@ fn read_activity(activity: &Value) -> SessionActivity {
 }
 
 /// Ends the subscription with the wait, however it ends (`finally { off(); }`).
-pub struct Off(pub Subscription);
+struct Off(Subscription);
 impl Drop for Off {
     fn drop(&mut self) {
         self.0.off();
@@ -108,7 +102,7 @@ impl Drop for Off {
 
 /// Until `wake` settles, `ms` (cut to whole milliseconds, as Node's timers do) passes, or `signal` aborts from now on. Its timer and
 /// its abort listener end with it.
-pub async fn pause(ms: f64, signal: &AbortSignal, wake: Deferred<()>) {
+async fn pause(ms: f64, signal: &AbortSignal, wake: Deferred<()>) {
     struct End<'a>(&'a AbortSignal, u64, Timer);
     impl Drop for End<'_> {
         fn drop(&mut self) {
@@ -127,7 +121,7 @@ pub async fn pause(ms: f64, signal: &AbortSignal, wake: Deferred<()>) {
     wake.promise().await
 }
 
-/// `opts.timeoutMs` less the elapsed time, which is the larger of the caller's clock and the monotonic one: the timers are real, and
+/// `timeout_ms` less the elapsed time, which is the larger of the caller's clock and the monotonic one: the timers are real, and
 /// a frozen `now` (the tools' test contexts) must never stop a timeout.
 pub fn remaining_from(timeout_ms: f64, now: &NowFn) -> impl Fn() -> f64 + use<> {
     let now = now.clone();
@@ -136,13 +130,73 @@ pub fn remaining_from(timeout_ms: f64, now: &NowFn) -> impl Fn() -> f64 + use<> 
     move || timeout_ms - ((now() - started_at) as f64).max(monotonic_ms() - started_mono)
 }
 
+/// What a [`SessionEvents`] and its bus listener share.
+#[derive(Default)]
+struct Heard {
+    count: Cell<u64>,
+    closed: Cell<bool>,
+    wake: RefCell<Option<Deferred<()>>>,
+}
+
+/// What the bus says about some sessions while a wait on them goes on, until it drops.
+pub struct SessionEvents {
+    heard: Rc<Heard>,
+    _off: Off,
+}
+
+impl SessionEvents {
+    /// Listens to the sessions `ids`.
+    pub fn new(api: &dyn DaemonApi, ids: impl IntoIterator<Item: Into<String>>) -> Self {
+        let watched: IndexSet<String> = ids.into_iter().map(Into::into).collect();
+        let heard = Rc::new(Heard::default());
+        let listener = heard.clone();
+        let off = Off(api.subscribe(Rc::new(move |event| {
+            if event.channel != "sessions" || !json::get_str(&event.payload, &["id"]).is_some_and(|id| watched.contains(id)) {
+                return Ok(());
+            }
+            listener.count.set(listener.count.get() + 1);
+            if event.r#type == "session.closed" {
+                listener.closed.set(true);
+            }
+            let wake = listener.wake.take();
+            if let Some(wake) = wake {
+                wake.resolve(());
+            }
+            Ok(())
+        })));
+        Self { heard, _off: off }
+    }
+
+    /// Events so far: read before the reads a wait decides by, and given to [`Self::next`].
+    pub fn count(&self) -> u64 {
+        self.heard.count.get()
+    }
+
+    /// One of them was closed.
+    pub fn closed(&self) -> bool {
+        self.heard.closed.get()
+    }
+
+    /// Until the next event, `ms` or an abort; at once when one came after `seen` was read.
+    pub async fn next(&self, seen: u64, ms: f64, signal: &AbortSignal) {
+        if self.count() != seen {
+            return;
+        }
+        let wake = Deferred::new();
+        self.heard.wake.replace(Some(wake.clone()));
+        pause(ms, signal, wake).await;
+        self.heard.wake.replace(None);
+    }
+}
+
 struct Watch<T> {
     /// The one session of a [`WatchScope::Session`].
     only: Option<String>,
     select: Rc<dyn Fn(&SessionSummary) -> bool>,
     evaluate: Evaluate<T>,
+    /// Shared: copied only when an event changes the map an evaluation still reads.
     sessions: RefCell<Rc<IndexMap<String, SessionSummary>>>,
-    closed: RefCell<Rc<IndexSet<String>>>,
+    closed: RefCell<IndexSet<String>>,
     /// Activity published while a list read is in flight, which that read may predate; `None` between reads.
     heard: RefCell<Option<IndexMap<String, Option<SessionActivity>>>>,
     wake: RefCell<Option<Deferred<()>>>,
@@ -162,7 +216,7 @@ impl<T: Clone + 'static> Watch<T> {
     }
 
     fn close(&self, id: &str) {
-        Rc::make_mut(&mut *self.closed.borrow_mut()).insert(id.to_owned());
+        self.closed.borrow_mut().insert(id.to_owned());
     }
 
     fn set(&self, session: SessionSummary) {
@@ -179,8 +233,8 @@ impl<T: Clone + 'static> Watch<T> {
         if let Some(only) = self.only.as_deref().filter(|only| self.is_closed(only)) {
             return Err(ToolError::new("SESSION_NOT_FOUND", format!("Session \"{only}\" was closed while waiting.")).into());
         }
-        let state = WatchState { sessions: self.sessions.borrow().clone(), closed: self.closed.borrow().clone() };
-        Ok((self.evaluate)(&state))
+        let sessions = self.sessions.borrow().clone();
+        Ok((self.evaluate)(&sessions))
     }
 
     /// The latched hit or failure, else what the state is now, latched when it ends the watch.
@@ -273,7 +327,7 @@ impl<T: Clone + 'static> Watch<T> {
     }
 }
 
-/// Watch the daemon bus for the selected sessions and resolve the first hit of `evaluate` (spec §4.3, §9). Subscribes BEFORE the
+/// Watch the daemon bus for the selected sessions and resolve the first hit of `evaluate`. Subscribes BEFORE the
 /// initial read, so an event published during it is still evaluated, and evaluates after EVERY event about a watched session, latching
 /// the first hit (or failure): a burst of events would otherwise be judged only by its last state, and a turn that settles and is at
 /// once followed by the next would never be seen settled. Events about other sessions are ignored. Re-reads the list every
@@ -393,7 +447,7 @@ fn turn_outcome(s: &SessionSummary, baseline: &TurnBaseline) -> Option<TurnOutco
         return Some(TurnOutcome::NeedsInput);
     }
     let rung = resolve_chat_activity(s).rung;
-    // Goals §4.7: a goal the provider continues by itself (Codex) starts its next turn within milliseconds of the last one settling, and
+    // A goal the provider continues by itself (Codex) starts its next turn within milliseconds of the last one settling, and
     // the host reports it continuing through the 60 s grace after that, and through a restart's owed resume, where the session may read
     // `error`. A host poll in that gap shows a new settled turn, or an error, while the work goes on: the ladder says working and holds
     // its error rung back, so the wait goes on as well, until the goal stops (paused, blocked, achieved…) or the timeout.
@@ -445,7 +499,7 @@ pub struct TurnWaitResult {
     pub summary: Option<SessionSummary>,
 }
 
-/// §9.1's wait on one session's turn. Fails with SESSION_NOT_FOUND when the session closes, or is gone by the first read. An abort
+/// The wait on one session's turn. Fails with SESSION_NOT_FOUND when the session closes, or is gone by the first read. An abort
 /// ends it as `Timeout`.
 pub async fn wait_for_turn(api: &dyn DaemonApi, session_id: &str, baseline: &TurnBaseline, opts: WaitForTurnOptions) -> Result<TurnWaitResult> {
     let last: Rc<RefCell<Option<SessionSummary>>> = Rc::default();
@@ -454,8 +508,8 @@ pub async fn wait_for_turn(api: &dyn DaemonApi, session_id: &str, baseline: &Tur
         api,
         WatchOptions {
             scope: WatchScope::Session(session_id.to_owned()),
-            evaluate: Box::new(move |state| {
-                let s = state.sessions.get(&id)?;
+            evaluate: Box::new(move |sessions| {
+                let s = sessions.get(&id)?;
                 seen.replace(Some(s.clone()));
                 let outcome = turn_outcome(s, &baseline)?;
                 Some(TurnWaitResult { outcome, summary: Some(s.clone()) })
@@ -496,7 +550,7 @@ pub struct AttentionWaitResult {
     pub timed_out: bool,
 }
 
-/// §9.2's wait. Scoped to one session, the session closing, or being gone by the first read, fails with SESSION_NOT_FOUND; a
+/// The wait. Scoped to one session, the session closing, or being gone by the first read, fails with SESSION_NOT_FOUND; a
 /// `Select` scope (a project, or every session) just stops watching a closed session.
 pub async fn wait_for_attention(api: &dyn DaemonApi, opts: WaitForAttentionOptions) -> Result<AttentionWaitResult> {
     let after = opts.after.clone();
@@ -504,8 +558,8 @@ pub async fn wait_for_attention(api: &dyn DaemonApi, opts: WaitForAttentionOptio
         api,
         WatchOptions {
             scope: opts.scope,
-            evaluate: Box::new(move |state| {
-                let q: Vec<_> = state.sessions.values().filter(|s| attention_qualifies(s, &after)).cloned().collect();
+            evaluate: Box::new(move |sessions| {
+                let q: Vec<_> = sessions.values().filter(|s| attention_qualifies(s, &after)).cloned().collect();
                 (!q.is_empty()).then_some(q)
             }),
             timeout_ms: opts.timeout_ms,
@@ -527,7 +581,7 @@ pub async fn wait_for_attention(api: &dyn DaemonApi, opts: WaitForAttentionOptio
     Ok(AttentionWaitResult { sessions, cursor, timed_out: false })
 }
 
-// Conversation waits (unified MCP design 2026-10-15 §8): a chat's work state and final reply, waiting while chats work, and the
+// Conversation waits: a chat's work state and final reply, waiting while chats work, and the
 // reply-subscription wait with its release on cancel.
 
 rt::string_enum! {
@@ -561,11 +615,11 @@ pub struct WorkReport {
     /// Turns started so far (read_transcript's numbers).
     pub turn_count: i64,
     pub last_turn: Option<WorkReportTurn>,
-    /// That turn's final reply (another chat's words: content, §5.2).
+    /// That turn's final reply (another chat's words: content).
     pub reply: Option<String>,
     /// `true` or absent.
     pub reply_truncated: bool,
-    /// §13 d: the turn completed without a written reply; `hint` points at read_transcript. `true` or absent.
+    /// The turn completed without a written reply; `hint` points at read_transcript. `true` or absent.
     pub empty_reply: bool,
     pub hint: Option<String>,
     /// Why the session or its latest turn failed.
@@ -675,7 +729,7 @@ pub fn work_report(s: &SessionSummary, thread: &ThreadHeadResponse) -> WorkRepor
             report.turn_error = true;
         }
     }
-    let reply = reply_within(thread.last_reply.as_ref().and_then(Option::as_ref), Some(WORK_REPLY_MAX_CHARS));
+    let reply = reply_within(thread.last_reply.as_ref().and_then(Option::as_ref), WORK_REPLY_MAX_CHARS);
     if let Some(reply) = reply.filter(|reply| !str16::trim(&reply.text).is_empty()) {
         let fitted = fit_json_bytes(&reply.text, WORK_REPLY_MAX_BYTES);
         report.reply = Some(fitted.text.to_owned());
@@ -755,33 +809,13 @@ pub struct WaitWhileWorkingResult {
 pub async fn wait_while_working(api: &dyn DaemonApi, ids: &[String], opts: WaitWhileWorkingOptions) -> Result<WaitWhileWorkingResult> {
     let WaitWhileWorkingOptions { timeout_ms, signal, now, until, after_next_event } = opts;
     let until = until.unwrap_or_else(|| Rc::new(|state| state != WorkState::Working));
-    let watched: IndexSet<String> = ids.iter().cloned().collect();
     let remaining = remaining_from(timeout_ms, &now);
-    let events = Rc::new(Cell::new(0_u64));
-    let wake: Rc<RefCell<Option<Deferred<()>>>> = Rc::default();
-    let (counted, woken) = (events.clone(), wake.clone());
-    let _off = Off(api.subscribe(Rc::new(move |event| {
-        if event.channel != "sessions" || !json::get_str(&event.payload, &["id"]).is_some_and(|id| watched.contains(id)) {
-            return Ok(());
-        }
-        counted.set(counted.get() + 1);
-        let wake = woken.take();
-        if let Some(wake) = wake {
-            wake.resolve(());
-        }
-        Ok(())
-    })));
-    let until_event = async |left: f64| {
-        let resume = Deferred::new();
-        wake.replace(Some(resume.clone()));
-        pause(left.min(WORK_RECHECK_MS), &signal, resume).await;
-        wake.replace(None);
-    };
+    let events = SessionEvents::new(api, ids);
     if after_next_event && !signal.aborted() && remaining() > 0.0 {
-        until_event(remaining()).await;
+        events.next(events.count(), remaining().min(WORK_RECHECK_MS), &signal).await;
     }
     loop {
-        let seen = events.get();
+        let seen = events.count();
         let sessions = list_sessions(api, None).await?;
         // A summary that says busy (no open request) is working whatever the thread says: no thread read.
         let plainly_working = |id: &str| {
@@ -815,14 +849,12 @@ pub async fn wait_while_working(api: &dyn DaemonApi, ids: &[String], opts: WaitW
             }
             return Ok(WaitWhileWorkingResult { reports, timed_out: !ended && !signal.aborted(), cancelled: !ended && signal.aborted() });
         }
-        if events.get() == seen {
-            until_event(left).await;
-        }
+        events.next(seen, left.min(WORK_RECHECK_MS), &signal).await;
     }
 }
 
 /// Attach the caller's waiter to one reply subscription (socket-only route) until the bound turn's reply, `timeout_seconds`, or
-/// that turn asking its user something (§8.1, §8.3). `DaemonApi::request` cannot abort its in-process inject, so when `signal`
+/// that turn asking its user something. `DaemonApi::request` cannot abort its in-process inject, so when `signal`
 /// aborts (the provider cancelled the call, the turn was stopped) the waiter is RELEASED through its own route. The router keeps a
 /// release tombstone: a release that lands before the waiter attached still turns the subscription into `notify` (the late wait
 /// answers at once), and a reply a waiter already took is re-delivered as a message, as is one whose tool result never reached the

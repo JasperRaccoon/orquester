@@ -1,5 +1,5 @@
 /**
- * The inspector's Data tab (workflows spec §7.2, §7.6): what a block received
+ * The inspector's Data tab: what a block received
  * and produced in a run. A run records each block's output; its input is what
  * the engine hands it — the output of its single live upstream block, or, with
  * several, `{ [blockName]: output }` of every one that took the edge.
@@ -35,7 +35,7 @@ export function blockInputOf(
   const taken = takenEdges && takenEdges.length > 0 ? new Set(takenEdges) : null;
   const live = new Map<string, unknown>();
   for (const edge of workflow.edges) {
-    // A loop edge carries feedback into its target's next pass, not input (spec 2026-11-10 §7.2).
+    // A loop edge carries feedback into its target's next pass, not input.
     if (edge.target !== nodeId || isLoopEdge(edge)) continue;
     const source = blocks[edge.source];
     if (!source || (source.status !== "succeeded" && source.status !== "failed")) continue;
@@ -69,7 +69,7 @@ export function parsePinnedText(
   if (bytes > WORKFLOW_LIMITS.maxPinnedBytes) {
     return { ok: false, error: `Too big to pin: pinned data is limited to ${WORKFLOW_LIMITS.maxPinnedBytes / 1024} KiB of JSON.` };
   }
-  // An agent block with outcomes: the pin picks the output it leaves by (spec 2026-11-10 §7.5).
+  // An agent block with outcomes: the pin picks the output it leaves by.
   const outcome = node ? pinnedOutcomeProblem(node, value) : null;
   if (outcome !== null) return { ok: false, error: `The ${outcome.replace(/^pinned data/, "pin")}.` };
   return { ok: true, value };

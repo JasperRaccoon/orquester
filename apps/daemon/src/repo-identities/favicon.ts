@@ -1,10 +1,11 @@
 import { isIPv4, isIPv6 } from "node:net";
 import { REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, type RepoIconStoredType } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { sniffRepoIcon } from "./image-sniff";
 import { checkRequestUrl, guardedGet, hostnameProblem, SafeFetchError, type GuardedGetOptions, type LookupAll } from "./safe-fetch";
 
 /**
- * Fetching a website's favicon for a repo icon (spec 2026-10-18 §3b): the homepage over HTTPS,
+ * Fetching a website's favicon for a repo icon: the homepage over HTTPS,
  * a tolerant `<link>` scan, then up to four candidate fetches — every hop behind the SSRF guard
  * in `safe-fetch.ts`, every image capped and sniffed like an upload.
  */
@@ -49,7 +50,7 @@ const IMAGE_ACCEPT = "image/svg+xml,image/png,image/webp,image/jpeg,image/x-icon
 export function normalizeFaviconDomain(input: string): string {
   const trimmed = typeof input === "string" ? input.trim() : "";
   const refuse = (why: string): never => {
-    const shown = trimmed.length > 60 ? `${trimmed.slice(0, 57)}...` : trimmed;
+    const shown = trimmed.length > 60 ? `${headChars(trimmed, 57)}...` : trimmed;
     throw new FaviconError("FAVICON_BAD_DOMAIN", shown ? `Can't use "${shown}": ${why}.` : `Enter a website domain, like example.com.`);
   };
   if (trimmed.length === 0) return refuse("enter a website domain, like example.com");
@@ -214,7 +215,8 @@ const FETCHABLE_TYPES = new Set([
  * comments, scripts and styles are skipped; unquoted and single-quoted attributes are read.
  */
 export function scanIconLinks(html: string, pageUrl: string): IconLink[] {
-  const text = html.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ");
+  // One pattern, in document order: a `<!--` inside a script opens no comment, nor a `<script` inside a comment a script.
+  const text = html.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ");
   let baseUrl = pageUrl;
   const baseTag = tagsNamed(text, "base").next();
   const baseHref = baseTag.done ? undefined : readAttributes(baseTag.value).get("href");
@@ -344,7 +346,7 @@ function readAttributes(source: string): Map<string, string> {
   return attributes;
 }
 
-const NAMED_ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
+const NAMED_ENTITIES = new Map(Object.entries({ amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " }));
 
 function decodeEntities(value: string): string {
   return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, body: string) => {
@@ -352,7 +354,7 @@ function decodeEntities(value: string): string {
       const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
     }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? entity;
+    return NAMED_ENTITIES.get(body.toLowerCase()) ?? entity;
   });
 }
 

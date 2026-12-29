@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 async-trait.workspace = true
 indexmap.workspace = true
@@ -19,6 +18,7 @@ orq-workflows-agent-2.workspace = true
 
 [dev-dependencies]
 orq-contracts-1.workspace = true
+orq-mcp-3.workspace = true
 orq-workflows-agent-1.workspace = true
 
 [lints]

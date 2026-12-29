@@ -91,29 +91,18 @@ export function outcome(fn, warnings) {
   }
 }
 
-/**
- * A table below a date (`x = 1979-05-27` and `[x.y]`) is accepted once and becomes a member of the node's own Date, where
- * reading the same document again finds it. See NOT_PORTED.md.
- */
-function readTwice(text) {
-  let doc;
-  try {
-    doc = new lib.TomlDocument(text);
-    void doc.toJsObject;
-  } catch {
-    return;
-  }
-  try {
-    void doc.toJsObject;
-  } catch {
-    throw new Unsupported('table below a date');
-  }
+/** A format without `updateOrder`, an option the port leaves out: calls that turn it on are not recorded. */
+function withoutUpdateOrder(format) {
+  if (format?.updateOrder) throw new Unsupported('updateOrder');
+  delete format?.updateOrder;
+  return format;
 }
 
 /** Fills in the expected results of a recorded input. */
 export function evaluate(vector) {
   const [kind, ...args] = vector.call;
   if (/(?<!\\)(?:\\\\)*\\ud[89a-f]/.test(JSON.stringify(vector.call))) throw new Unsupported('surrogate');
+  if (kind === 'stringify' || kind === 'patch') withoutUpdateOrder(args.at(-1)?.$full ?? args.at(-1));
   const warnings = [];
   const { parse, stringify, patch, TomlDocument, TomlFormat } = lib;
   const format = (f) => (f && f.$full ? Object.assign(TomlFormat.default(), f.$full) : (f ?? undefined));
@@ -126,22 +115,9 @@ export function evaluate(vector) {
       case 'patch':
         return patch(args[0], decode(args[1]), format(args[2]));
       case 'detect':
-        return { ...TomlFormat.autoDetectFormat(args[0]) };
-      case 'document': {
-        [args[0], ...args[2].flatMap(([method, text]) => (method === 'patch' ? [] : [text]))].forEach(readTwice);
-        const doc = new TomlDocument(args[0], args[1] ?? undefined);
-        const state = () => [doc.toTomlString, encode(doc.toJsObject), dump(doc.cst)];
-        const states = [state()];
-        for (const [method, value, f] of args[2]) {
-          const step = outcome(() => {
-            doc[method](method === 'patch' ? decode(value) : value, format(f));
-            return state();
-          }, warnings);
-          states.push(step);
-          if (step.err) break;
-        }
-        return states;
-      }
+        return withoutUpdateOrder({ ...TomlFormat.autoDetectFormat(args[0]) });
+      case 'document':
+        return dump(new TomlDocument(args[0]).cst);
     }
   }, warnings);
   return { ...vector, ...result, ...(warnings.length ? { warnings } : {}) };

@@ -1,17 +1,13 @@
 /**
  * Bundled GPU prices (USD per GPU-hour, on demand) for when a provider's live
  * price source has no entry for a GPU or cannot be read. Offers priced from
- * these say `priceSource: "table"`. Refresh them from each `source` page when
- * providers change list prices; the live paths stay authoritative.
+ * these say `priceSource: "table"`. Refresh them from the page above each table
+ * when providers change list prices; the live paths stay authoritative.
  */
 
 import type { BoxProviderId } from "@orquester/api";
 
 export interface GpuPriceTable {
-  /** When the figures were copied (ISO date). */
-  refreshedAt: string;
-  /** The public page they come from. */
-  source: string;
   /** Provider GPU key (as its API names the GPU) → USD per GPU-hour. */
   perGpuHourlyUsd: Readonly<Record<string, number>>;
   /** Flat USD per hour added to every box (e.g. a public IP). */
@@ -20,9 +16,8 @@ export interface GpuPriceTable {
 
 export const GPU_PRICE_TABLES: Readonly<Partial<Record<BoxProviderId, GpuPriceTable>>> = {
   // Keys are Hyperstack flavor `gpu` names (they double as `/pricebook` entry names).
+  // https://www.hyperstack.cloud/gpu-pricing (checked 2026-10-20)
   hyperstack: {
-    refreshedAt: "2026-10-20",
-    source: "https://www.hyperstack.cloud/gpu-pricing",
     perGpuHourlyUsd: {
       "RTX-A4000": 0.15,
       "RTX-A6000": 0.5,
@@ -42,9 +37,8 @@ export const GPU_PRICE_TABLES: Readonly<Partial<Record<BoxProviderId, GpuPriceTa
     perBoxHourlyUsd: 0.00672
   },
   // Keys are Jarvislabs `gpu_type` values (`/misc/server_meta`).
+  // https://jarvislabs.ai/pricing (checked 2026-10-20)
   jarvislabs: {
-    refreshedAt: "2026-10-20",
-    source: "https://jarvislabs.ai/pricing",
     perGpuHourlyUsd: {
       A30: 0.41,
       L4: 0.44,

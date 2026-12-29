@@ -1,26 +1,19 @@
-// Writes the generated vectors: config-shaped documents with comments and random changes (corpus-patch.json), documents
-// edited step by step (corpus-document.json), malformed and unusual texts (corpus-parse.json), random values and
+// Writes the generated vectors: config-shaped documents with comments and random changes (corpus-patch.json), the syntax
+// trees of such documents (corpus-document.json), malformed and unusual texts (corpus-parse.json), random values and
 // formats (corpus-stringify.json), detected formats (corpus-detect.json) and the daemon's own edits
 // (daemon-edits.json).
 //   node generate.mjs [output directory] [seeds] [first seed]
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decode, encode, evaluate, lib } from './encode.mjs';
+import { mulberry } from '../../../rt-js/tests/oracle/lib.mjs';
+import { encode, evaluate, lib } from './encode.mjs';
 
 const [out = fileURLToPath(new URL('../golden', import.meta.url)), seeds = '1', first = '1'] = process.argv.slice(2);
 const { parse, LocalDate, LocalTime, LocalDateTime, OffsetDateTime } = lib;
 
-function mulberry(seed) {
-  let a = (seed * 2654435761) >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-let random = mulberry(1);
+const randomOf = (seed) => mulberry((seed * 2654435761) >>> 0);
+let random = randomOf(1);
 const int = (n) => Math.floor(random() * n);
 const pick = (list) => list[int(list.length)];
 const chance = (p) => random() < p;
@@ -270,7 +263,6 @@ function format() {
   maybe('indentWidth', [1, 2, 4]);
   maybe('minimumDecimals', [0, 1, 3]);
   maybe('minimumTimeDecimals', [0, 2, 3, 6]);
-  maybe('updateOrder', [true], 0.35);
   maybe('multilineTable', [true, false, 0, 1, 2, 'auto', 'parent']);
   maybe('multilineArray', [true, false, 0, 1, 2, 'auto', 'parent']);
   maybe('escapeSequenceUpperCase', [true, false]);
@@ -282,7 +274,7 @@ function format() {
 const collect = (name, count, build) => {
   const vectors = [];
   for (let i = 0; i < count; i++) {
-    random = mulberry(+first * 100003 + i);
+    random = randomOf(+first * 100003 + i);
     try {
       vectors.push(JSON.stringify(evaluate({ call: build(i) })));
     } catch (error) {
@@ -302,28 +294,7 @@ collect('corpus-patch.json', 700 * scale, () => {
   const text = validDocument();
   return ['patch', text, changed(text, 3), format()];
 });
-collect('corpus-document.json', 60 * scale, () => {
-  const initial = validDocument();
-  const steps = [];
-  const doc = new lib.TomlDocument(initial);
-  for (let n = 1 + int(3); n > 0; n--) {
-    const step = [pick(['patch', 'patch', 'update', 'overwrite'])];
-    if (step[0] === 'patch') step.push(changed(doc.toTomlString, 2), chance(0.8) ? null : format());
-    else if (chance(0.3)) step.push(validDocument(), null);
-    else {
-      const next = doc.toTomlString;
-      const at = int(next.length);
-      step.push(next.slice(0, at) + pick(['\n', '1', '# c\n', '']) + next.slice(at + int(2)), null);
-    }
-    steps.push(step);
-    try {
-      doc[step[0]](step[0] === 'patch' ? decode(step[1]) : step[1]);
-    } catch {
-      break;
-    }
-  }
-  return ['document', initial, chance(0.8) ? null : { integersAsBigInt: pick([true, false]) }, steps];
-});
+collect('corpus-document.json', 60 * scale, () => ['document', validDocument()]);
 const ODD = ['"', "'", '\\', '\n', '\r', '\t', '=', '.', ',', '[', ']', '{', '}', '#', '0', '_', '-', '+', 'e', 'x', ' ', '\u0000', '\u007f', 'é', '🚀', '"""', "'''", '\ufeff', '\\u12', '\\x41', '\\e', ':', 'T', 'Z', 'nan', 'true'];
 const LITERALS = [
   '0', '-0', '+0', '00', '01', '+01', '1_', '_1', '1__0', '0x', '0xG', '0x_1', '0o8', '0b2', '0X1', '+0x1', '1.', '.1', '1._0', '1_.0', '1e', '1e+', '1e_1', '1.e1', '1.0e01', '9223372036854775807', '99999999999999999999', '0xffffffffffffffffff',
@@ -404,7 +375,7 @@ const EDITS = [
 ];
 collect('daemon-edits.json', 2 * EDITS.length, (i) => {
   const [text, edit] = EDITS[i >> 1];
-  if (i % 2) return ['document', text, null, []];
+  if (i % 2) return ['document', text];
   const config = parse(text, { integersAsBigInt: false });
   edit(config);
   return ['patch', text, encode(config), null];

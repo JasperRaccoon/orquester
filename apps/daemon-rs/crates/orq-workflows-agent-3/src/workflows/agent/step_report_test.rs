@@ -1,13 +1,12 @@
 //! Port of apps/daemon/src/workflows/agent/step-report.test.ts
 //!
-//! The agent block's reporting protocol (spec 2026-11-10 §5.3, §5.4): the protocol block, the one reminder turn, `no_report`, the output's report
+//! The agent block's reporting protocol: the protocol block, the one reminder turn, `no_report`, the output's report
 //! fields and handle — and a daemon restart at every step of the reminder, which resumes with the same command ids and never sends a second
 //! reminder.
 use super::*;
-use crate::workflows::agent::executor::AgentBlockOutput;
 use crate::workflows::agent::testing::fake_context::{CrashAt, ReportHolder, account, agent_node, test_workflow};
 use crate::workflows::agent::testing::scenario::{
-    PickResume, RestartOptions, RestartedRun, RunOptions, Scenario, ScenarioOptions, ScenarioRun,
+    PickResume, RestartOptions, RestartedRun, RunOptions, Scenario, ScenarioOptions, ScenarioRun, error_of, output_of,
 };
 use orq_api_5::api_pkg::{AgentAccountAgent, WorkflowBlockError, WorkflowBlockErrorKind};
 use orq_config_3::config_pkg::{WorkflowOutcomeDecl, WorkflowOutputDecl};
@@ -52,15 +51,6 @@ async fn run_one(sc: &Scenario, config: Value, name: &str, report: ReportHolder)
 fn succeeded(result: &NodeResult) -> (Value, Option<&str>) {
     match result {
         NodeResult::Succeeded { output: Some(output), handle, .. } => (json::to_value(output), handle.as_deref()),
-        other => panic!("{other:?}"),
-    }
-}
-fn output_of(result: &NodeResult) -> AgentBlockOutput {
-    json::from_value(succeeded(result).0).unwrap()
-}
-fn error_of(result: &NodeResult) -> &WorkflowBlockError {
-    match result {
-        NodeResult::Failed { error, .. } => error,
         other => panic!("{other:?}"),
     }
 }

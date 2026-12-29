@@ -1,12 +1,11 @@
 //! Port of apps/daemon/src/agent-host/boxes/claude-process.test.ts
-use super::testing::{RestartAgentMode, reattachable_box_connection};
+use super::testing::{RestartAgentMode, reattachable_box_connection, write_executable};
 use claude_sdk::{Options, Prompt, QueryParams, SDKMessage, SpawnClaudeCodeProcess, SpawnOptions, SpawnedProcess, query};
 use futures::StreamExt;
 use orq_agent_host_boxes_1::agent_host::boxes::claude_process::{BoxClaudeSpawnOptions, box_claude_spawner};
 use orq_boxes_1::boxes::contracts::BoxConnection;
 use orq_boxes_client_1::boxes::testing::{LocalBoxConnectionOptions, local_box_connection};
 use rt::abort::{AbortController, AbortSignal};
-use rt::fs::sync;
 use rt::process::{SIGKILL, SIGTERM, Signal, node_path};
 use rt::testing::{TempDir, fixture, temp_dir};
 use rt::{Deferred, Error, Promise, json};
@@ -158,8 +157,9 @@ fn write_replay_claude() -> (TempDir, String) {
     let replies: Vec<&Value> =
         lines.iter().filter(|line| line["kind"] == "sdk-message" && line["data"]["type"] != "command_lifecycle").map(|line| &line["data"]).collect();
     dir.write("replay.json", json::stringify(&json!({ "init": init, "replies": replies })));
-    let bin = dir.write(
-        "claude",
+    let bin = dir.join("claude");
+    write_executable(
+        &bin,
         r#"#!/usr/bin/env node
 import { readFileSync } from "node:fs";
 const { init, replies } = JSON.parse(readFileSync(new URL("./replay.json", import.meta.url), "utf8"));
@@ -184,7 +184,6 @@ process.stdin.on("data", (chunk) => {
 process.stdin.on("end", () => process.exit(0));
 "#,
     );
-    sync::chmod(&bin, 0o755).unwrap();
     (dir, bin)
 }
 

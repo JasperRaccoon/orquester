@@ -3,14 +3,36 @@
 //! A test double of the [`ApprovalPort`]: records every card and grant query, answers cards with a scripted outcome, and honours
 //! grants by the config package's real `find_grant` rules over an in-memory `agent-tools.json`. For the executor's tests and
 //! every tool family's.
-use super::contract::{ApprovalOutcome, ApprovalPort, ApprovalRequest, Grant, GrantQuery, WorkflowInGrant};
+use super::contract::{ApprovalOutcome, ApprovalPort, ApprovalRequest, Grant, GrantQuery, ThreadCaller, WorkflowInGrant};
 use async_trait::async_trait;
+use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
+use orq_config_3::config_pkg::AgentAdapterId;
 use orq_config_3::config_pkg::agent_tools::{AgentToolsFile, create_default_agent_tools_file, find_grant};
 use rt::abort::AbortSignal;
 use rt::{LocalBoxFuture, Result};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
+
+/// The chat `me` of the tool tests: Claude on the host in full access, in no project, its call neither planned, workflow-owned nor caused by an exchange.
+pub fn test_caller() -> ThreadCaller {
+    ThreadCaller {
+        thread_id: "me".into(),
+        title: "Me".into(),
+        project_path: String::new(),
+        workspace: String::new(),
+        cwd: "/".into(),
+        box_paths: None,
+        project_box_id: None,
+        agent_id: AgentAdapterId::Claude,
+        call_id: "call-1".into(),
+        runtime_mode: RuntimeMode::FullAccess,
+        planning: false,
+        workflow_owned: false,
+        exchange: None,
+        delivered: None,
+    }
+}
 
 /// [`CardAnswer::Answer`]'s function.
 pub type CardAnswerFn = Rc<dyn Fn(ApprovalRequest, AbortSignal) -> LocalBoxFuture<'static, Result<ApprovalOutcome>>>;

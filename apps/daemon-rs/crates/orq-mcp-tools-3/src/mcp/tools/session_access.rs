@@ -1,25 +1,25 @@
 //! Port of apps/daemon/src/mcp/tools/session-access.ts
 //!
-//! The session-addressed families' shared helpers (unified MCP design 2026-10-15 §4.3, §5.1, §5.2, §7.1, §13 a): the scope claim of
-//! a call naming one session, content rights, the chat result frame (`notice`, `threadRef`), the boundary cards of a session- or
-//! project-addressed call, and the Attention Center order. A module of its own, below every family that uses it (`sessions.rs`,
-//! `output.rs`, `requests.rs`, `search.rs`, `messages.rs`, `lineage.rs`, `watch.rs`), so none of them imports another for these.
-use super::{row, set};
+//! The session-addressed families' shared helpers: the scope claim of a call naming one session, content rights, the chat result
+//! frame (`notice`, `threadRef`), the boundary cards of a session- or project-addressed call, and the Attention Center order. A
+//! module of its own, below every family that uses it (`sessions.rs`, `output.rs`, `requests.rs`, `search.rs`, `messages.rs`,
+//! `lineage.rs`, `watch.rs`), so none of them imports another for these.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{ApprovalPreviewSection, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ApprovalPreviewFieldRow, RUNTIME_MODES, RuntimeMode, THREAD_TOOL_REFERENCE_KEY, ThreadLineageRelation, ThreadToolRelation, UNTRUSTED_NOTICE,
+    ApprovalPreviewFieldRow, RuntimeMode, THREAD_TOOL_REFERENCE_KEY, ThreadLineageRelation, ThreadToolRelation, UNTRUSTED_NOTICE,
     thread_tool_reference,
 };
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, result_bytes};
 use orq_mcp_2::mcp::addressing::{CanonicalProject, canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::{find_session, list_sessions};
-use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller};
-use rt::json::{Map, Value};
-use rt::{Result, date, re, str16};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row, titled_text};
+use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller, agent_label};
+use orq_mcp_gate_1::mcp::gate::turn_policy::breadth;
+use rt::json::{Map, Value, set};
+use rt::{Result, date, str16};
 use std::cmp::Ordering;
 
 // --- The caller ---
@@ -29,27 +29,9 @@ pub fn thread_caller(caller: &ToolCaller) -> Option<&ThreadCaller> {
     caller.thread()
 }
 
-/// The caller as a card's title names it ("An agent" for an external caller).
-pub fn agent_label(caller: &ToolCaller) -> String {
-    let Some(caller) = caller.thread() else { return "An agent".to_owned() };
-    match caller.agent_id {
-        AgentAdapterId::Claude => "Claude",
-        AgentAdapterId::Codex => "Codex",
-        AgentAdapterId::Grok => "Grok",
-        AgentAdapterId::Opencode => "OpenCode",
-        other => other.as_str(),
-    }
-    .to_owned()
-}
+// --- Content rights and the scope claim ---
 
-// --- Content rights and the scope claim (§5.1, §5.2, §13 a) ---
-
-/// A permission mode's breadth; an unknown one is the narrowest (fail closed).
-fn breadth(mode: RuntimeMode) -> Option<usize> {
-    RUNTIME_MODES.iter().position(|known| *known == mode)
-}
-
-/// Whether a chat caller may read the CONTENT of a target project without a card (§5.2, §13 a): its own project always; another
+/// Whether a chat caller may read the CONTENT of a target project without a card: its own project always; another
 /// project of its workspace from `auto`; any other project (and every project when the caller has none) only in `full-access`. A
 /// target in no project never is. The caller itself (`is_self`, false by default in TS) always is.
 pub fn has_content_rights(caller: &ThreadCaller, project: Option<&CanonicalProject>, is_self: bool) -> bool {
@@ -93,7 +75,7 @@ pub async fn session_among_tabs(api: &dyn DaemonApi, session_id: &str) -> Result
     }
 }
 
-/// The scope claim of a call naming one session (§5.1): the session and, for a chat caller, its canonical project, which the gate
+/// The scope claim of a call naming one session: the session and, for a chat caller, its canonical project, which the gate
 /// classifies (the caller itself is its own project: no project claimed). A session in no project is refused to chat callers (it
 /// lies in no project they could be allowed into). External callers claim the session only: they are full trust, and the tool
 /// validates the address itself. `claim` is the rest of the claim (`ScopeClaim { reads, writes, …, ..Default::default() }`): its
@@ -111,7 +93,7 @@ pub async fn session_claim(ctx: &ScopeContext, session_id: &str, claim: ScopeCla
     Ok(ScopeClaim { projects: vec![project.canonical], ..base })
 }
 
-// --- The chat result frame (§4.3) ---
+// --- The chat result frame ---
 
 /// `{ notice }`: a chat caller reading another chat's words is told they are data, first thing in the result. Empty when there is
 /// nothing to say. An object to spread into a result, as TS does.
@@ -165,12 +147,12 @@ pub fn chat_frame(caller: &ToolCaller, sessions: &[SessionSummary], target: &Ses
     let after = chat_thread_ref(caller, sessions, target, None);
     // The keys and a comma each beside the data they join: the measured object's braces cover the commas.
     let mut both = before.clone();
-    super::spread(&mut both, after.clone());
+    both.extend(after.clone());
     let bytes = if both.is_empty() { 0 } else { result_bytes(&both) };
     ChatFrame { before, after, bytes }
 }
 
-// --- Boundary cards (§7.1): composed from structured arguments, never the raw arguments ---
+// --- Boundary cards: composed from structured arguments, never the raw arguments ---
 
 /// `workspace/project`, or a phrase when the path is no project.
 async fn project_label(api: &dyn DaemonApi, project_path: &str) -> String {
@@ -198,12 +180,12 @@ pub async fn session_card(ctx: &ScopeContext, session_id: &str, action: &str, ro
         None => "another project".to_owned(),
     };
     let name = summary.as_ref().map_or(session_id, |summary| &summary.title);
-    let title = clip_text(str16::trim(&re!(r"\s+", "g").replace(name, " ")), 80);
+    let title = clip_text(&str16::one_line(name), 80);
     let mut request = vec![row("Action", action), row("Session", format!("{name} · {session_id}")), row("Project", &place)];
     request.extend(rows);
-    let mut sections = vec![ApprovalPreviewSection::Fields { title: Some("Request".to_owned()), rows: request }];
+    let mut sections = vec![fields("Request", request)];
     if let Some(text) = more.text {
-        sections.push(ApprovalPreviewSection::Text { title: Some("Message".to_owned()), text, partial: None });
+        sections.push(titled_text("Message", text));
     }
     sections.extend(more.sections);
     Ok(ApprovalPreview {
@@ -223,7 +205,7 @@ pub async fn project_card(ctx: &ScopeContext, project: &str, action: &str, rows:
     Ok(ApprovalPreview {
         title: format!("{} wants to {action} {place}", agent_label(&ctx.caller)),
         scope_label: format!("Project {place}"),
-        sections: vec![ApprovalPreviewSection::Fields { title: Some("Request".to_owned()), rows: request }],
+        sections: vec![fields("Request", request)],
         ..Default::default()
     })
 }

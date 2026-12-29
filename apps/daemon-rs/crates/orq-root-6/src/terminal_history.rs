@@ -54,10 +54,6 @@ impl TerminalOutputRing {
     pub fn with_max_chars(max_chars: usize) -> Self {
         Self { max_chars, chunks: VecDeque::new(), size: 0, pending: String::new(), cached: None }
     }
-    /// `length`: retained length in UTF-16 code units.
-    pub fn length(&self) -> usize {
-        self.size
-    }
     /// Store output, without its terminal queries.
     pub fn append(&mut self, data: &str) {
         let sanitized = sanitize_terminal_replay_chunk(&self.pending, data);

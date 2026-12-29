@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/boxes/contracts.ts
 //!
-//! Ephemeral AI VMs: the daemon-side seams between the box modules (spec
-//! docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md). Every module under `boxes/` codes against these
-//! traits, not against each other's structs, so they can be built and tested independently (fakes in
-//! `boxes/testing.rs`).
+//! Ephemeral AI VMs: the daemon-side seams between the box modules.
+//! Every module under `boxes/` codes against these traits,
+//! not against each other's structs, so they can be built
+//! and tested independently (fakes in `boxes/testing.rs`).
 //!
 //! Conventions: a TS `() => void` unsubscribe is a [`Subscription`] (`off()`; dropping it keeps the listener). TS
 //! overloads and generics that a trait object cannot carry are in the `…Ext` traits, implemented for every implementer
@@ -273,7 +273,7 @@ pub trait BoxConnection {
 
     fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>>;
     fn attach(&self, proc_id: &str, from_offset: i64) -> Result<Rc<dyn BoxProcess>>;
-    /// A TCP stream to `host:port` as seen from the box (default host 127.0.0.1).
+    /// A TCP stream to `host:port` as seen from the box (default: loopback, 127.0.0.1 then ::1).
     async fn open_tcp(&self, port: u16, host: Option<&str>) -> Result<Duplex>;
     /// Listen on a host loopback port and pipe each connection to the box port (dev servers, OpenCode).
     async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>>;
@@ -584,7 +584,7 @@ pub trait TailscaleKeys {
     async fn remove_node(&self, options: TailscaleRemoveNodeOptions) -> Result<()>;
 }
 
-/// Claims the daemon checks on a GitHub Actions OIDC token (spec §11.2).
+/// Claims the daemon checks on a GitHub Actions OIDC token.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GithubOidcExpectation {
     /// `owner/name` of the control repo.
@@ -651,7 +651,7 @@ pub struct AgentTokenGrant {
     pub extra: Option<IndexMap<String, String>>,
 }
 
-/// What [`AgentTokenBroker::get_token`] is asked. TS declares it in `boxes/broker/broker.ts` too, which re-exports it.
+/// What [`AgentTokenBroker::get_token`] is asked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTokenRequest {
@@ -676,11 +676,11 @@ pub struct LentTokenRequest {
     pub min_valid_seconds: Option<f64>,
 }
 
-/// Spec §7: hands out access tokens; never a refresh token; never a second refresher.
+/// Hands out access tokens; never a refresh token; never a second refresher.
 #[async_trait(?Send)]
 pub trait AgentTokenBroker {
     async fn get_token(&self, request: AgentTokenRequest, signal: AbortSignal) -> Result<AgentTokenGrant>;
-    /// For the host-side lend keeper only (lending spec §7): never reachable from a box. An account lent to this box needs
+    /// For the host-side lend keeper only: never reachable from a box. An account lent to this box needs
     /// no session in it, and no token can be named as refused, so nothing on the box can force a renewal.
     async fn get_lent_token(&self, request: LentTokenRequest, signal: AbortSignal) -> Result<AgentTokenGrant>;
 }
@@ -751,8 +751,11 @@ pub trait BoxConfigSync {
 #[serde(rename_all = "camelCase")]
 pub struct BoxTranscriptRequest {
     pub agent: BoxSyncAgent,
+    /// The config root the CLI ran with (host path): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`.
     pub config_root: String,
+    /// The session's cwd (host path).
     pub cwd: String,
+    /// The provider session id; `None` = a session whose id is not known yet (pull every changed file).
     pub session_ref: Option<String>,
 }
 
@@ -765,7 +768,7 @@ pub trait BoxTranscriptSync {
     async fn pull_after_turn(&self, box_id: &str, request: &BoxTranscriptRequest, signal: AbortSignal) -> Result<()>;
 }
 
-/// The target a session runs on, for plugins that contribute per-session tooling (spec §10).
+/// The target a session runs on, for plugins that contribute per-session tooling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolTarget {

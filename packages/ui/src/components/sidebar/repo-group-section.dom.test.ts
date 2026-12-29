@@ -1,5 +1,5 @@
 /**
- * A repo group's header in a DOM (spec 2026-10-18 §1, §3): it toggles its
+ * A repo group's header in a DOM: it toggles its
  * saved collapse, its "+" starts a fresh clone, and its ⋯ menu renames the
  * label inline — a blank name resets it, a bad one stays open with the reason.
  */
@@ -8,19 +8,20 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import {
+  SECRET_FILES_CHANGED,
   SECRET_FILES_PLUGIN_ID,
-  type PluginInfo,
   type SecretVaultDetail,
   type SetRepoLabelRequest
 } from "@orquester/api";
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
+import { pluginInfo } from "../../lib/plugins.test-helpers";
 import type { RepoProjectGroup } from "../../lib/repo-groups";
 import { applyRepoIdentityEvent, resetRepoIdentities } from "../../lib/repo-identities/store";
-import { applySecretVault, resetSecretFiles } from "../../lib/secret-files/store";
+import { applySecretFilesEvent, resetSecretFiles } from "../../lib/secret-files/store";
+import { installDom, typeInto } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -28,34 +29,17 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let RepoGroupSection: typeof import("./RepoGroupSection").RepoGroupSection;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+/** Apply a vault the way the daemon's event carries it. */
+const applyVault = (vault: SecretVaultDetail) =>
+  applySecretFilesEvent({ type: SECRET_FILES_CHANGED, payload: { vault } });
+
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ RepoGroupSection } = await import("./RepoGroupSection"));
   ({ useAppStore } = await import("../../store/app"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const KEY = "github.com/jasperraccoon/jasperengine";
@@ -125,11 +109,7 @@ describe("a repo group header", () => {
   };
   const type = async (value: string, key = "Enter") => {
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Repo label"]')!;
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    typeInto(input, value);
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     });
@@ -200,6 +180,21 @@ describe("a repo group header", () => {
     assert.deepEqual(labels.at(-1), { repoKey: KEY, label: null });
   });
 
+  it("leaves the keys of an input-method candidate to the input method", async () => {
+    await render(group());
+    await openMenu();
+    await pick("Rename label…");
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Repo label"]')!;
+    typeInto(input, "にほん");
+    for (const key of ["Enter", "Escape"]) {
+      for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+        await act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...composing })));
+      }
+    }
+    assert.deepEqual(labels, []);
+    assert.ok(input.isConnected, "the field stays open");
+  });
+
   it("keeps a bad label open with the reason, and Escape leaves it unsaved", async () => {
     await render(group());
     await openMenu();
@@ -227,24 +222,7 @@ describe("a repo group header", () => {
       useAppStore.setState(initialApp, true);
     });
 
-    const secretFilesPlugin = (enabled: boolean): PluginInfo => ({
-      id: SECRET_FILES_PLUGIN_ID,
-      name: "Secret files",
-      description: "Keep each repo's secret files in one vault.",
-      source: { label: "Orquester", url: "https://example.invalid" },
-      provider: "Orquester",
-      scope: "global",
-      updates: false,
-      platform: "supported",
-      enabled,
-      enabledWorkspaces: [],
-      current: null,
-      previous: null,
-      skippedVersion: null,
-      lastCheckAt: null,
-      lastError: null,
-      job: "idle"
-    });
+    const secretFilesPlugin = (enabled: boolean) => pluginInfo({ id: SECRET_FILES_PLUGIN_ID, name: "Secret files", updates: false, enabled });
     const vault = (overrides: Partial<SecretVaultDetail> = {}): SecretVaultDetail => ({
       workspace: "ws",
       repoKey: KEY,
@@ -262,7 +240,7 @@ describe("a repo group header", () => {
 
     it("hides its menu item and count while the plugin is off", async () => {
       useAppStore.setState({ plugins: [secretFilesPlugin(false)] });
-      applySecretVault("ws", KEY, vault({ clonesNeedingAttention: 2 }));
+      applyVault(vault({ clonesNeedingAttention: 2 }));
       await render(group());
       assert.equal(pill(), null);
       await openMenu();
@@ -293,16 +271,16 @@ describe("a repo group header", () => {
 
     it("counts clones needing attention plus new candidates, for this workspace's vault only", async () => {
       useAppStore.setState({ plugins: [secretFilesPlugin(true)] });
-      applySecretVault("other", KEY, vault({ workspace: "other", clonesNeedingAttention: 5 }));
+      applyVault(vault({ workspace: "other", clonesNeedingAttention: 5 }));
       await render(group());
       assert.equal(pill(), null);
 
-      await act(async () => applySecretVault("ws", KEY, vault({ clonesNeedingAttention: 1, newCandidates: 2 })));
+      await act(async () => applyVault(vault({ clonesNeedingAttention: 1, newCandidates: 2 })));
       const shown = pill();
       assert.ok(shown, "a key count");
       assert.equal(shown.textContent?.trim(), "3");
 
-      await act(async () => applySecretVault("ws", KEY, vault()));
+      await act(async () => applyVault(vault()));
       assert.equal(pill(), null);
     });
   });

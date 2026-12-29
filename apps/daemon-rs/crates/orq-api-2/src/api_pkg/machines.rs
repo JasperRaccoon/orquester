@@ -34,14 +34,6 @@ fn is_machine_id_part(part: &str) -> bool {
     rt::re!(r"^[A-Za-z0-9._-]{1,128}$").test(part)
 }
 
-/// What a machine id names.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum MachineIdParts {
-    Tailnet { stable_id: String },
-    Box { box_id: String },
-}
-
 /// A tailnet peer's id; an error for anything that is no StableID. A paired machine matched to a peer takes this id; its
 /// `machines.json` record moves from the `box:` key to it on first match (the record's `byoBoxId` keeps the link).
 pub fn tailnet_machine_id(stable_id: &str) -> rt::Result<String> {
@@ -58,17 +50,6 @@ pub fn box_machine_id(box_id: &str) -> rt::Result<String> {
         return Err(rt::Error::new(format!("Not a box id: {}", rt::json::stringify(box_id))));
     }
     Ok(format!("{BOX_MACHINE_ID_PREFIX}{box_id}"))
-}
-
-/// Parse a machine id; `None` for anything else (callers answer `MACHINE_NOT_FOUND`).
-pub fn parse_machine_id(id: &str) -> Option<MachineIdParts> {
-    if let Some(stable_id) = id.strip_prefix(TAILNET_MACHINE_ID_PREFIX) {
-        return is_machine_id_part(stable_id).then(|| MachineIdParts::Tailnet { stable_id: stable_id.to_string() });
-    }
-    if let Some(box_id) = id.strip_prefix(BOX_MACHINE_ID_PREFIX) {
-        return is_machine_id_part(box_id).then(|| MachineIdParts::Box { box_id: box_id.to_string() });
-    }
-    None
 }
 
 // Facts and states
@@ -176,12 +157,9 @@ pub struct MachineSudoInfo {
     pub passwordless: Option<bool>,
 }
 
-fn hidden() -> MachineVisibility {
-    MachineVisibility::Hidden
-}
-/// An unreadable visibility is `Hidden`: never more open than the owner chose.
-fn visibility_or_hidden<'de, D: Deserializer<'de>>(d: D) -> Result<MachineVisibility, D::Error> {
-    Ok(rt::serde_ext::lenient::<D, Option<MachineVisibility>>(d)?.unwrap_or_else(hidden))
+rt::lenient_enum! {
+    /// Of an unreadable visibility too: never more open than the owner chose.
+    hidden, visibility_or_hidden: MachineVisibility::Hidden
 }
 /// A capability that is missing or no boolean is off; the others are kept.
 fn capabilities_or_off<'de, D: Deserializer<'de>>(d: D) -> Result<MachineCapabilities, D::Error> {
@@ -236,6 +214,13 @@ pub struct MachineSummary {
     /// The `orq-<name>` alias the caller may `ssh` to right now; absent when none.
     #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub ssh_alias: Option<String>,
+    /// The command that opens a shell with `ssh_alias` where the caller runs, `-F <its config>` included while `~/.ssh/config` does not
+    /// read it. Present exactly when `ssh_alias` is.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    pub ssh_command: Option<String>,
+    /// Why `create_box` cannot take the machine now, as it follows "<name> is …"; absent when it can.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    pub create_box_block: Option<String>,
     /// The owner's saved "Pair over SSH" settings (owner only; absent when none are saved).
     #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub ssh_overrides: Option<MachineSshOverrides>,
@@ -297,6 +282,8 @@ string_enum! {
         RestartFailed = "restart-failed",
         /// A `tailscale serve` change on the daemon host failed for another reason; the message carries Tailscale's line.
         TailscaleServeFailed = "tailscale-serve-failed",
+        /// A machine was removed, but the reset of its settings is not in `machines.json`; the message says why.
+        SettingsNotSaved = "settings-not-saved",
     }
 }
 pub const MACHINE_PROBLEM_CODES: &[MachineProblemCode] = MachineProblemCode::ALL;
@@ -464,13 +451,6 @@ pub struct RemoveMachineResponse {
     /// Cleanup that could not be done (e.g. an `authorized_keys` line on an offline machine).
     #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub problems: Vec<MachineProblem>,
-}
-
-/// `wake_machine`'s input (the route takes the id in its path).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WakeMachineRequest {
-    pub machine_id: String,
 }
 
 /// `POST machine_routes::wake(id)`: the magic packet was handed to a sender. The machine's state then follows its tailnet

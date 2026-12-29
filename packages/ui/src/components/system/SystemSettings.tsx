@@ -379,29 +379,3 @@ export const HostStatusView: React.FC<{ status: HostStatus }> = ({ status }) => 
     </>
   );
 };
-
-/**
- * Standalone host-status view (header + sections), kept for the package's
- * public export. Settings → Host status composes {@link useHostStatus} and
- * {@link HostStatusView} into its own page instead.
- */
-export const SystemSettings: React.FC = () => {
-  const status = useHostStatus();
-  return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-title font-semibold text-neutral-50">Host status</p>
-          <p className="text-xs text-neutral-500">
-            Read live from the active daemon, refreshed every {Math.round(SYSTEM_POLL_MS / 1000)}s while this section is
-            open.
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <HostStatusControls status={status} />
-        </div>
-      </div>
-      <HostStatusView status={status} />
-    </div>
-  );
-};

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/server/stream.ts
 //!
-//! Agent host: the §6.3 thread event stream.
+//! Agent host: the thread event stream.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/ws.ts:2150-2300` (`subscribeThread`: attach the live tail **before** reading,
 //! snapshot-or-replay decided server-side, the `synchronized` marker offered into the same buffer),
@@ -11,7 +11,7 @@
 //! Differs from T3 in its carrier only: one chunked NDJSON HTTP response per open thread instead of an Effect-RPC WebSocket, so the
 //! budget's charge is released on the socket's **drain** rather than on an RPC ACK.
 use indexmap::IndexSet;
-use orq_agent_host_ingestion_2::agent_host::ingestion::slim_activity_event;
+use orq_agent_host_ingestion_2::agent_host::ingestion::{COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, slim_activity_event, stable_tool_call_id};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AGENT_CHAT_HEARTBEAT_LINE, AGENT_CHAT_HEARTBEAT_MS, AGENT_CHAT_STREAM_BUFFER_LIMIT_BYTES, AGENT_ROWS_FRAME_MAX_BYTES, AgentChatErrorCode,
     AgentChatStreamErrorLine, AgentChatStreamFrame, AgentRowsFrame, DomainEvent, DomainEventBody, HistoryImportFrame, HistoryImportPhase,
@@ -20,23 +20,19 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::events::Subscription;
 use rt::http::ServerResponse;
 use rt::time::{Timer, set_timeout};
-use rt::{LocalBoxFuture, Result, json, str16};
+use rt::{LocalBoxFuture, Result, json};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// The budget overflow of §6.3, written immediately before the close. Not an [`AgentChatStreamFrame`]: a client that does not know this
+/// The budget overflow, written immediately before the close. Not an [`AgentChatStreamFrame`]: a client that does not know this
 /// shape must skip it rather than fail to decode. It is the last line before the close, and the close itself is the signal.
 const STREAM_OVERFLOW_MESSAGE: &str = "The live event buffer is full. Resume from the last received sequence.";
 
 /// The most agents one stream holds asked-for but unwritten (`request_agent_rows`); a roster lists 100.
 const AGENT_ROWS_QUEUE_LIMIT: usize = 1_024;
-
-/// *T3: `ThreadLiveEventCoalescer.ts:18-19`.*
-const COALESCE_WINDOW_MS: i64 = 50;
-const MAX_PENDING_UPDATES: usize = 512;
 
 /// What the coalescing reads of an activity row.
 struct ActivityView<'a> {
@@ -72,15 +68,6 @@ fn is_tool_updated(event: &DomainEvent) -> bool {
     activity_of(event).is_some_and(|activity| activity.kind == "tool.updated")
 }
 
-/// A tool call's stable id. Anonymous calls pass through: labels are not unique when tools execute in parallel.
-fn stable_tool_call_identity(payload: &Value) -> Option<&str> {
-    let id_at = |path: &[&str]| json::non_empty(json::get_str(payload, path).map(str16::trim));
-    id_at(&["toolUseId"])
-        .or_else(|| id_at(&["toolCallId"]))
-        .or_else(|| id_at(&["data", "toolUseId"]))
-        .or_else(|| id_at(&["data", "toolCallId"]))
-}
-
 /// Retain only the latest in-flight update per stable tool-call id in one run. Survivors keep sequence order.
 ///
 /// *T3: `ThreadLiveEventCoalescer.ts:56-94`.*
@@ -90,7 +77,7 @@ fn coalesce_tool_updates(events: Vec<Rc<DomainEvent>>) -> Vec<Rc<DomainEvent>> {
         let mut latest = Vec::new();
         for event in pending.drain(..).rev() {
             let key = activity_of(&event)
-                .and_then(|activity| Some((activity.turn_id.to_owned(), stable_tool_call_identity(activity.payload)?.to_owned())));
+                .and_then(|activity| Some((activity.turn_id.to_owned(), stable_tool_call_id(activity.payload)?.to_owned())));
             if key.is_none_or(|key| seen.insert(key)) {
                 latest.push(event);
             }
@@ -121,6 +108,8 @@ pub trait ThreadStreamResponse {
     /// False: the chunk waits in the buffer, and `drain` will come.
     fn write(&self, chunk: &str) -> bool;
     fn end(&self);
+    /// The client is gone, and `close` has been said.
+    fn destroyed(&self) -> bool;
     /// `on("close")`.
     fn on_close(&self, listener: Rc<dyn Fn()>) -> Subscription;
     /// `once("drain")`.
@@ -141,6 +130,9 @@ impl ThreadStreamResponse for ServerResponse {
     }
     fn end(&self) {
         (**self).end();
+    }
+    fn destroyed(&self) -> bool {
+        (**self).destroyed()
     }
     fn on_close(&self, listener: Rc<dyn Fn()>) -> Subscription {
         (**self).on_close(move || listener())
@@ -193,7 +185,7 @@ pub struct ThreadStreamOptions {
     pub response: Rc<dyn ThreadStreamResponse>,
     pub host_instance_id: String,
     pub subscribe: ThreadStreamSubscribe,
-    /// Runs **after** the live tail is attached: attaching afterwards loses every event published while the read is in flight (§6.3).
+    /// Runs **after** the live tail is attached: attaching afterwards loses every event published while the read is in flight.
     pub read: ThreadStreamRead,
     pub on_close: Option<Rc<dyn Fn(ThreadStreamCloseReason)>>,
     /// `None`: the stream announces no id and takes no request.
@@ -222,7 +214,7 @@ pub struct ThreadStream {
     pending_updates: RefCell<Vec<Rc<DomainEvent>>>,
     window: RefCell<Option<Timer>>,
     heartbeat: RefCell<Option<Timer>>,
-    /// Bytes handed to the socket that have not drained yet (§6.3).
+    /// Bytes handed to the socket that have not drained yet.
     charged_bytes: Cell<i64>,
     /// Bytes written since the last `drain`. One listener is armed for the whole backlog rather than one per write: a slow client would
     /// otherwise collect a listener per un-flushed frame.
@@ -258,6 +250,11 @@ impl ThreadStream {
     /// Attach the live tail, then read, then go live. Resolves when live (or closed). Fails when the subscription does.
     pub async fn start(self: &Rc<Self>) -> Result<()> {
         let response = &self.options.response;
+        if response.destroyed() {
+            // The client left before the stream started: the response's `close` is past, and no listener added here would hear it.
+            self.close(ThreadStreamCloseReason::Client);
+            return Ok(());
+        }
         response.set_status_code(200);
         response.set_header("content-type", "application/x-ndjson; charset=utf-8")?;
         response.set_header("cache-control", "no-store")?;
@@ -287,7 +284,7 @@ impl ThreadStream {
         let frames = match (self.options.read)().await {
             Ok(frames) => frames,
             Err(error) => {
-                // The failure's §6.2 code rides along: THREAD_NOT_FOUND tells a client to stop reconnecting to a thread this host does not
+                // The failure's code rides along: THREAD_NOT_FOUND tells a client to stop reconnecting to a thread this host does not
                 // hold.
                 let line = AgentChatStreamErrorLine {
                     code: error.code().and_then(AgentChatErrorCode::from_name),
@@ -306,8 +303,7 @@ impl ThreadStream {
             self.write_frame(frame, false);
         }
 
-        // The heartbeat starts as soon as the headers are out: a very large snapshot can take longer than a proxy's idle timeout to write,
-        // and the stream would be cut before it ever reached `synchronized`.
+        // Armed only once the read's frames are written; while the read runs, the daemon's own `:hb` keeps the client's connection alive.
         self.arm_heartbeat();
 
         // Everything buffered during the read, then the marker, through the same path, so the client is never told it is caught up early.
@@ -317,8 +313,8 @@ impl ThreadStream {
             AgentChatStreamFrame::Snapshot { thread } => max.max(thread.seq),
             _ => max,
         });
-        // Events at or below what the read already carried are dropped here as well as on the client, so the overlapping windows of §6.6
-        // are safe.
+        // Events at or below what the read already carried are dropped here as well as on the client, so the overlapping windows are
+        // safe.
         buffered.retain(|event| event.seq > highest);
         self.emit_events(coalesce_tool_updates(buffered));
         self.write_frame(
@@ -381,9 +377,8 @@ impl ThreadStream {
         self.pump_agent_rows()
     }
 
-    /// `charge: false` is for the read's own frames (the snapshot or the replay): written whole and never counted. They are bounded by the
-    /// thread itself, and one can be past the budget on its own (a subagent fleet's single turn); charging it closed the stream before its
-    /// first row on every attempt, so the chat never loaded. The budget bounds the live backlog behind them.
+    /// `charge: false`: the read's own frames, written whole and uncounted. The thread itself bounds them, and one alone can exceed the budget,
+    /// which bounds only the live backlog behind them.
     fn write_line(self: &Rc<Self>, line: &str, charge: bool) {
         if self.closed.get() {
             return;
@@ -433,10 +428,8 @@ impl ThreadStream {
 
     fn emit_events(self: &Rc<Self>, events: Vec<Rc<DomainEvent>>) {
         for event in events {
-            // §5.6: the full payload is persisted, and slimming runs before anything goes on the wire. It happens HERE, before the line is
-            // measured, so the per-stream byte budget is charged the wire size rather than the multi-MB persisted one; otherwise ordinary
-            // tool output cuts a client on a slow link with "the live event buffer is full", and `payload.truncated` never reaches the UI,
-            // so "load full output" can never appear (R5 #1). `read_item` stays unslimmed: it IS that fetch.
+            // Persisted whole, slimmed here, before the line is measured, so the budget is charged the wire size and `payload.truncated` reaches the
+            // UI. `read_item` stays unslimmed: it is the "load full output" fetch.
             let slimmed = match slim_activity_event(&event) {
                 Cow::Borrowed(_) => None,
                 Cow::Owned(slimmed) => Some(Rc::new(slimmed)),

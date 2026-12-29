@@ -29,7 +29,8 @@ export function formatSubagentModelLabel(
 export function formatSubagentTokenCount(totalTokens: number | null | undefined): string {
   const value = typeof totalTokens === "number" && Number.isFinite(totalTokens) ? totalTokens : 0;
   if (value < 1000) return `${Math.max(0, Math.round(value))}`;
-  if (value < 1_000_000) {
+  // From here up the thousands round to 1000: that is a million.
+  if (value < 999_500) {
     const thousands = value / 1000;
     return `${thousands >= 100 ? Math.round(thousands) : thousands.toFixed(1)}k`;
   }

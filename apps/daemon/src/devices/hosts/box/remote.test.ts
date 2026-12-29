@@ -239,9 +239,13 @@ describe("uploaded archives (bsdtar listings)", () => {
       { entries: [...APP, { name: "/etc/evil" }], problem: /points outside/ },
       { entries: [...APP, { name: "Payload/Demo.app/ssh", type: "symlink", data: "/Users/runner/.ssh" }], problem: /link .* points outside/ },
       { entries: [...APP, { name: "Payload/Demo.app/up", type: "symlink", data: "../../../Library" }], problem: /link .* points outside/ },
+      // `x/y/l` leads to the root, so the file system takes `x/y/l/../..` two levels above it.
+      { entries: [{ name: "x/y/l", type: "symlink", data: "../.." }, { name: "m", type: "symlink", data: "x/y/l/../.." }], problem: /link "m" points outside/ },
+      { entries: [{ name: "x/y/l", type: "symlink", data: "../.." }, { name: "x/y/L/m", type: "symlink", data: "../.." }], problem: /entry "x\/y\/L\/m" is inside a link/ },
       { entries: [...APP, { name: "Payload/a b -> c.txt" }], problem: null },
       { entries: [...APP, { name: "Payload/hard", type: "hardlink", data: "Payload/Demo.app/Info.plist" }], problem: null, tarOnly: true },
-      { entries: [...APP, { name: "Payload/hard", type: "hardlink", data: "../outside" }], problem: /link .* points outside/, tarOnly: true }
+      { entries: [...APP, { name: "Payload/hard", type: "hardlink", data: "../outside" }], problem: /link .* points outside/, tarOnly: true },
+      { entries: [{ name: "x/y/l", type: "symlink", data: "../.." }, { name: "h", type: "hardlink", data: "x/y/l" }], problem: /link "h" points outside/, tarOnly: true }
     ];
     for (const { entries, problem, tarOnly } of cases) {
       const archives = tarOnly ? [["x.tar", craftTar(entries)] as const] : ([["x.ipa", craftZip(entries)], ["x.tar", craftTar(entries)]] as const);

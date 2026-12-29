@@ -8,7 +8,7 @@ import { BannerCard } from "../primitives";
 import { CARD_DECISION, CARD_WELL, CARD_WELL_HEIGHT } from "./card-parts";
 
 /**
- * An MCP App's request waiting on the user (spec 2026-10-14 §3): a tool its
+ * An MCP App's request waiting on the user: a tool its
  * server does not mark read-only, a message sent as the user, a file to save.
  * The approval card's shape — the detail verbatim in a scrollable, focusable
  * block, Allow / Decline under it — because it is the same decision:

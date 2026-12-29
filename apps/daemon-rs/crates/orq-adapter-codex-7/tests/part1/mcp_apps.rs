@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/mcp-apps.test.ts
 //!
-//! MCP Apps (spec 2026-10-14 §3), against the scripted mock peer: the extension declared at `initialize`, a completed call's `ui://` resource
+//! MCP Apps, against the scripted mock peer: the extension declared at `initialize`, a completed call's `ui://` resource
 //! captured through `mcpServer/resource/read` and written on the call's row, the frames after it held in order, a capture that fails or is cut
 //! short by the exit, the app's own requests and the model context.
 //!
@@ -181,7 +181,7 @@ async fn a_session_tools_call_is_never_an_app() {
     assert!(r.stored.borrow().is_empty());
     let data = data_of(&r.seen(), "session-tool");
     assert_eq!(data.get("mcpApp"), None);
-    // Task 1's rule stands: the session tool's result carries its reference.
+    // A session tool's result is kept: it carries the reference its row renders from.
     assert_eq!(data["result"]["structuredContent"], reference);
     cleanups.run().await;
 }

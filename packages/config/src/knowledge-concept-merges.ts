@@ -1,12 +1,12 @@
-// concept-merges.json — the Knowledge Graph plugin's automatic concept merges (phase 2 spec
-// docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "Concept merges"):
-// a daemon-side overlay re-applied over myKG's graph at every load, since myKG rewrites its own
-// output on every run. `merges` are the merges made (in effect while their concepts exist);
-// `rejected` are merges a user undid, so the same concepts are never merged again; `checks` are
-// the LLM's answers on pairs the name guards refused (a merge with `source: "checked"` when they
-// are the same, remembered either way so the same names are never asked again).
+// concept-merges.json — the Knowledge Graph plugin's automatic concept merges:
+// a daemon-side overlay re-applied over myKG's graph at every load, since myKG
+// rewrites its own output on every run. `merges` are the merges made (in effect
+// while their concepts exist); `rejected` are merges a user undid, so the same
+// concepts are never merged again; `checks` are the LLM's answers on pairs the
+// name guards refused (a merge with `source: "checked"` when they are the same,
+// remembered either way so the same names are never asked again).
 //
-// This module imports only zod: the path helper (`knowledgeConceptMergesPath`) lives in index.ts,
+// This module imports only zod and `records.ts`: the path helper (`knowledgeConceptMergesPath`) lives in index.ts,
 // which re-exports this file.
 //
 // Tolerance (AGENTS.md), the `parseKnowledgeCollectionsConfig` pattern: every record is
@@ -18,6 +18,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { firstProblem, readRecords } from "./records.ts";
 
 export const KNOWLEDGE_CONCEPT_MERGES_VERSION = 1;
 
@@ -51,6 +52,8 @@ export const knowledgeConceptMergeRejectionSchema = z
     type: z.string().min(1),
     /** Every concept of the undone merge (its `into` first). */
     concepts: z.array(z.string().min(1)).min(2),
+    /** The names of `concepts`, in their order (`""`: not known): finds a concept again when its id changed. */
+    names: z.array(z.string()).optional().catch(undefined),
     rejectedAt: z.string().catch("")
   })
   .passthrough();
@@ -105,39 +108,26 @@ export function parseKnowledgeConceptMergesFile(raw: unknown): KnowledgeConceptM
       checks: z.array(z.unknown()).catch([]).default([])
     })
     .safeParse(raw);
-  if (!outer.success || raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    const issue = outer.success ? undefined : outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-${KNOWLEDGE_CONCEPT_MERGES_VERSION} knowledge concept merges file (${where}: ${issue?.message ?? "invalid"})`);
+  if (!outer.success) {
+    throw new Error(`Not a version-${KNOWLEDGE_CONCEPT_MERGES_VERSION} knowledge concept merges file (${firstProblem(outer.error)})`);
   }
-  const file = emptyKnowledgeConceptMergesFile();
-  const ids = new Set<string>();
-  for (const item of outer.data.merges) {
-    const parsed = knowledgeConceptMergeRecordSchema.safeParse(item);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      file.merges.push(parsed.data);
-    } else {
-      file.unreadable.merges.push(item);
-    }
-  }
-  for (const item of outer.data.rejected) {
-    const parsed = knowledgeConceptMergeRejectionSchema.safeParse(item);
-    if (parsed.success) file.rejected.push(parsed.data);
-    else file.unreadable.rejected.push(item);
-  }
-  for (const item of outer.data.checks) {
-    const parsed = knowledgeConceptMergeCheckSchema.safeParse(item);
-    if (parsed.success) file.checks.push(parsed.data);
-    else file.unreadable.checks.push(item);
-  }
+  const merges = readRecords(outer.data.merges, knowledgeConceptMergeRecordSchema, ({ id }) => id);
+  const rejected = readRecords(outer.data.rejected, knowledgeConceptMergeRejectionSchema);
+  const checks = readRecords(outer.data.checks, knowledgeConceptMergeCheckSchema);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key. A `checks` that is
   // not a list is kept as it was (an unknown key's value).
   const checksIsList = Array.isArray((raw as Record<string, unknown>).checks);
-  file.extra = Object.fromEntries(
-    Object.entries(raw).filter(([key]) => key !== "version" && key !== "merges" && key !== "rejected" && !(key === "checks" && checksIsList))
+  const extra = Object.fromEntries(
+    Object.entries(raw as object).filter(([key]) => key !== "version" && key !== "merges" && key !== "rejected" && !(key === "checks" && checksIsList))
   );
-  return file;
+  return {
+    version: 1,
+    merges: merges.good,
+    rejected: rejected.good,
+    checks: checks.good,
+    unreadable: { merges: merges.bad, rejected: rejected.bad, checks: checks.bad },
+    extra
+  };
 }
 
 /** The file as written: what this build read, then what it could not read and the unknown keys, verbatim. */

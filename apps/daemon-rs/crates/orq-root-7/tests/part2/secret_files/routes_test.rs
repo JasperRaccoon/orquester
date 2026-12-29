@@ -10,7 +10,7 @@ use orq_auth_1::auth::testing::{TestAuthSessions, test_auth_sessions};
 use orq_mcp_6::mcp::principal::mint_principal_token;
 use orq_root_7::daemon_index::{CreateServerOptions, Services};
 use orq_secret_files_2::secret_files::routes::{SecretFilesRoutesDeps, register_secret_files_routes};
-use orq_secret_files_2::secret_files::test_fakes::{FakePutOptions, Harness, HarnessCloneOptions, HarnessOptions, REPO, WS, make_harness, root_in};
+use orq_secret_files_2::secret_files::test_fakes::{FakePutOptions, Harness, HarnessCloneOptions, HarnessOptions, REPO, WS, make_harness, of_vault, root_in};
 use rt::Error;
 use rt::console::Logger;
 use rt::json::{Value, stringify, to_value};
@@ -75,10 +75,6 @@ fn query(url: &str, params: &[(&str, &str)]) -> String {
 fn in_vault<'a>(more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     [&VAULT, more].concat()
 }
-/// `{ workspace, repoKey, …fields }`.
-fn of_vault(fields: Value) -> Value {
-    with(json!({ "workspace": WS, "repoKey": REPO }), fields)
-}
 /// The setup of `.env`, its first version from `project`.
 fn setup_env(project: &str) -> Value {
     of_vault(json!({ "files": [{ "path": ".env", "source": { "projectPath": project } }], "excluded": [] }))
@@ -117,6 +113,7 @@ async fn setup_read_push_reset_compare_and_delete_answer_the_contracts_shapes() 
 
     let vault = vault_of(&app.send("POST", routes::SETUP, setup_env(&a)).await);
     assert_eq!(vault["workspace"], WS);
+    assert_eq!(vault["files"][0]["updatedBy"], json!({ "kind": "user", "projectName": "a" }));
     let copy = list(&vault["clones"]).iter().find(|clone| clone["projectPath"] == b).expect("b's copy")["files"][0].clone();
     assert_eq!(copy["state"], "modified");
 

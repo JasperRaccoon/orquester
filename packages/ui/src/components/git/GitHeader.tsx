@@ -17,7 +17,7 @@ import { cn } from "../../lib/cn";
 import { PANE_BAR } from "../files/pane-bar";
 import { relativeTime } from "../../lib/relative-time";
 import { AdaptiveMenu, Button, DropdownEmpty, DropdownItem, DropdownLabel, DropdownSeparator, Input } from "../ui";
-import { countOf, nextSync, type SyncOp } from "./sync";
+import { countOf, nextSync, SYNC_NAME, type SyncOp } from "./sync";
 
 /** Branches shown before the menu offers a filter. */
 const FILTER_FROM = 8;
@@ -43,7 +43,6 @@ const SYNC_ICON: Record<SyncOp, React.ReactNode> = {
   pull: <ArrowDown size={14} aria-hidden />,
   push: <ArrowUp size={14} aria-hidden />
 };
-const SYNC_NAME: Record<SyncOp, string> = { fetch: "Fetch", pull: "Pull", push: "Push" };
 const SYNC_BUSY: Record<SyncOp, string> = { fetch: "Fetching…", pull: "Pulling…", push: "Pushing…" };
 
 const fetchedLabel = (iso: string | null): string => {

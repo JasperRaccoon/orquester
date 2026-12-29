@@ -1,8 +1,9 @@
-// Agent Profiles as the catalog tools see them (spec 2026-10-18 §5.5): `create_session` and
+// Agent Profiles as the catalog tools see them: `create_session` and
 // `fork_session` name one by id or name, `list_agents` lists them, and the session views report a
 // chat's. Everything through the daemon's own `sessionProfileRoutes.list` (DaemonApi), field-wise:
 // an older daemon without the route, or a body that does not read, is "no profiles known".
 import { sessionProfileRoutes, type SessionProfilePrepareState } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import type { DaemonApi } from "./daemon-api.ts";
 import { daemonError, ToolError } from "./errors.ts";
 import { clipText, MAX_ECHO_CHARS } from "./result.ts";
@@ -24,9 +25,6 @@ const PREPARE_STATES: ReadonlySet<string> = new Set(["preparing", "ready", "fail
 const DESCRIPTION_CHARS = 200;
 /** The longest preparation reason `list_agents` lists. */
 const REASON_CHARS = 300;
-
-type Raw = Record<string, unknown>;
-const isRecord = (v: unknown): v is Raw => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /** The rows of a list body, each re-built from checked fields; a row that does not read is left out. */
 function profileRows(body: unknown): ProfileRow[] {
@@ -61,7 +59,7 @@ async function requireProfiles(api: DaemonApi): Promise<ProfileRow[]> {
 /**
  * The profile a launch names: by id, else by name (case-insensitive — names are unique), else, for
  * `"global"`, Global (`null`). Unknown: PROFILE_NOT_FOUND naming the ones that exist — a launch
- * never falls back to Global (§5.5).
+ * never falls back to Global.
  */
 export async function resolveProfileArg(api: DaemonApi, ref: string): Promise<{ id: string; name: string } | null> {
   const profiles = await requireProfiles(api);

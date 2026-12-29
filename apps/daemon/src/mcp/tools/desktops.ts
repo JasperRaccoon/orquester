@@ -1,19 +1,19 @@
-// Catalog family module `desktops` (get_desktops, control_desktop, desktop_action) — unified MCP design
-// 2026-10-15 §4 rows 40–41, §4.1 (ruling S4), plan Task 12; desktop_action: desktop agents spec
-// 2026-11-10 §2.5. Both audiences, toolset `desktops`.
+// Catalog family module `desktops` (get_desktops,
+// control_desktop, desktop_action). Both
+// audiences, toolset `desktops`.
 //
 // A desktop is a virtual X display on the daemon's host that GUI apps run in, shown to the user as
-// a tab (docs/superpowers/specs/2026-09-30-desktop-tab-design.md §7.4). Every call is an in-process
-// client of the daemon's desktop routes (`desktopRoutes`) through DaemonApi only, so a desktop an
-// agent opens appears in every client as the GUI's own would (`desktop.created`).
+// a tab. Every call is an in-process client of the daemon's desktop routes
+// (`desktopRoutes`) through DaemonApi only, so a desktop an agent opens
+// appears in every client as the GUI's own would (`desktop.created`).
 //
 // Chat tiers: `open` and `launch_app` start processes on the host — Admin (`desktops`), with a card
 // naming the command, the working directory and every env value in full (`./desktop-preview.ts`);
-// `stop_app`, `close_window` and `close` only stop things — Act. A desktop's project is its target
-// (§5.2); a chat caller's `cwd` must lie inside a project (ruling S6). `desktop_action` (screen,
+// `stop_app`, `close_window` and `close` only stop things — Act. A desktop's project is its target;
+// a chat caller's `cwd` must lie inside a project. `desktop_action` (screen,
 // pointer, keys, clipboard) raises no card: Read for screenshot / wait / clipboard_get, Act otherwise.
 
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
 import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DESKTOP_MAX_HEIGHT, DESKTOP_MAX_WIDTH, DESKTOP_MIN_HEIGHT, DESKTOP_MIN_WIDTH } from "@orquester/config";
@@ -46,7 +46,7 @@ import {
   type DesktopToolReference,
   type LaunchAppRequest
 } from "@orquester/api";
-import { callerHostPath, projectNamesFor, resolveProject } from "../addressing.ts";
+import { callerHostPath, ownProjectName, projectNamesFor, resolveProject } from "../addressing.ts";
 import type { DaemonApi, DaemonResponse } from "../daemon-api.ts";
 import { daemonError, ToolError } from "../errors.ts";
 import { clipText, jsonBytes, MAX_ECHO_CHARS } from "../result.ts";
@@ -155,11 +155,8 @@ async function findDesktop(api: DaemonApi, desktopId: string): Promise<DesktopSu
 
 /** `project` resolved to the path desktops are keyed by; a chat caller naming none means its own (null: none). */
 async function projectOf(project: string | undefined, ctx: ScopeContext): Promise<string | null> {
-  let ref = project;
-  if (ref === undefined && ctx.caller.kind === "thread" && ctx.caller.projectPath && ctx.caller.workspace) {
-    ref = `${ctx.caller.workspace}/${basename(ctx.caller.projectPath)}`;
-  }
-  return ref === undefined ? null : (await resolveProject(ctx.api, ref, ctx.caller)).path;
+  const ref = project ?? ownProjectName(ctx.caller);
+  return ref === null ? null : (await resolveProject(ctx.api, ref, ctx.caller)).path;
 }
 
 /** `ws/p` of a project path, for cards (the path itself when it names no project). */
@@ -198,7 +195,7 @@ const getDesktops = defineTool({
     const claim: ScopeClaim = { projects: [], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] };
     if (args.desktopId !== undefined) {
       const desktop = await findDesktop(ctx.api, args.desktopId);
-      // An app's output is content (§5.2), like a tool's output.
+      // An app's output is content, like a tool's output.
       return { ...claim, projects: [desktop.projectPath], reads: args.appId !== undefined ? "content" : "metadata" };
     }
     const projectPath = await projectOf(args.project, ctx);
@@ -208,7 +205,6 @@ const getDesktops = defineTool({
     return { ...claim, projects: projectPath ? [projectPath] : [] };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     // boxes: with a project (or a desktop), the status is that project's machine's (its VM for a box project).
@@ -341,33 +337,23 @@ const controlDesktop = defineTool({
       reads: "none",
       writes: true,
       causesTurnIn: [],
-      // Ruling S6: a chat caller's working directory must lie inside a project.
+      // A chat caller's working directory must lie inside a project.
       ...(args.cwd !== undefined ? { paths: [cwdIn(ctx.caller, projectPath, args.cwd)] } : {})
     };
   },
   async approval(args, ctx) {
     const { projectPath, desktop } = await targetOf(args, ctx);
     return desktopPreview({
-      action: args.action,
+      ...args,
       agentId: ctx.caller.kind === "thread" ? ctx.caller.agentId : undefined,
       projectLabel: labelOf(ctx.api, projectPath),
-      ...(desktop ? { desktop } : {}),
-      ...(args.title !== undefined ? { title: args.title } : {}),
-      ...(args.size !== undefined ? { size: args.size } : {}),
-      ...(args.renderThreads !== undefined ? { renderThreads: args.renderThreads } : {}),
-      ...(args.command !== undefined ? { command: args.command } : {}),
-      ...(args.cwd !== undefined ? { cwd: cwdIn(ctx.caller, projectPath, args.cwd) } : {}),
-      ...(args.env !== undefined ? { env: args.env } : {}),
-      ...(args.appId !== undefined ? { appId: args.appId } : {}),
-      ...(args.windowId !== undefined ? { windowId: args.windowId } : {}),
-      ...(args.force !== undefined ? { force: args.force } : {})
+      desktop,
+      cwd: args.cwd === undefined ? undefined : cwdIn(ctx.caller, projectPath, args.cwd)
     });
   },
   // Launching an app runs anything, so no closed world; stop and close destroy unsaved work.
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
-  resultKind: "json",
   async run(args, ctx) {
-    checkAction(args, ctx.caller.kind === "external");
     const { api } = ctx;
     // A Windows box chat's cwd (`C:\orq\…`, `sub\dir`) goes as the host path its scope claimed; any other caller's as given.
     const cwd = args.cwd !== undefined && ctx.caller.kind === "thread" && ctx.caller.boxPaths ? cwdIn(ctx.caller, (await targetOf(args, ctx)).projectPath, args.cwd) : args.cwd;
@@ -413,7 +399,7 @@ const pixel = () => z.number().int().min(0);
 
 const desktopActionInput = {
   desktopId: desktopIdArg,
-  action: z.enum(DESKTOP_ACTION_KINDS as unknown as [DesktopActionKind, ...DesktopActionKind[]]),
+  action: z.enum(DESKTOP_ACTION_KINDS),
   x: coordinate().optional().describe("Pixels of screenshot_id's image, else of the display. Default: the pointer."),
   y: coordinate().optional(),
   screenshot_id: z.string().min(1).max(64).optional(),
@@ -523,9 +509,7 @@ const REF_SUMMARY_MAX = 200;
 
 /** The result's `desktopRef` (kept through slimming): the desktop, a kept screenshot, and the row's words. */
 function desktopRef(desktop: DesktopSummary, result: DesktopActionResponse): DesktopToolReference {
-  const line = result.summary.replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim();
-  const chars = [...line];
-  const summary = chars.length <= REF_SUMMARY_MAX ? line : `${chars.slice(0, REF_SUMMARY_MAX - 1).join("")}…`;
+  const summary = clipText(result.summary.replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim(), REF_SUMMARY_MAX);
   return {
     desktopId: desktop.id,
     projectPath: desktop.projectPath,
@@ -554,9 +538,7 @@ const desktopAction = defineTool({
   },
   // Input can do anything an app lets a person do.
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
-  resultKind: "image",
   async run(args, ctx): Promise<Record<string, unknown> | CallToolResult> {
-    checkDesktopAction(args);
     const { api } = ctx;
     const desktop = await findDesktop(api, args.desktopId);
     const request = actionRequest(args, actorOf(ctx.caller));

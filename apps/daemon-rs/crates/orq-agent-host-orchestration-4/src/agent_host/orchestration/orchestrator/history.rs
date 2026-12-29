@@ -1,4 +1,4 @@
-//! History pages (design 2026-09-23, C): turns older than the retained window, planned over the index and folded from exactly the log bytes they span
+//! History pages: turns older than the retained window, planned over the index and folded from exactly the log bytes they span
 //! (orchestrator.ts 6022–6318, 9922–10519).
 use super::reads::{index_unavailable, slim_items_for_read};
 use super::state::*;
@@ -47,7 +47,7 @@ pub(crate) struct HistoryBlock {
     pub end_seq: i64,
     /// The turns whose ranges meet the block, in ordinal order.
     pub turns: Vec<IndexedTurn>,
-    /// The first turn's opening seq: what lies before it is the thread's preamble, not a revert's cut.
+    /// What of the block lies before it is the thread's preamble, not a revert's cut ([`first_turn_seq_of`]).
     pub first_turn_seq: Option<i64>,
     pub before_cursor: Option<String>,
 }
@@ -108,22 +108,25 @@ impl Core {
                 page: ThreadHistoryPageBounds::default(),
                 seq,
             };
-            // TS answers 503 when an index read throws here: `ThreadIndex`'s methods never fail.
-            let Some(end) = core.history_block_end(&runtime, &index, &query) else {
-                return Ok(empty);
+            let failures = index.read_failures();
+            // A failed read, or an index closed meanwhile, answers like "nothing there": never a page.
+            let assert_read = || {
+                if index.available() && index.read_failures() == failures { Ok(()) } else { Err(index_unavailable()) }
             };
-            let Some(plan) = plan_history_block(&*index, &thread_id, end, query.turns, HISTORY_PAGE_ACTIVITIES) else {
-                return Ok(empty);
-            };
+            let planned = core
+                .history_block_end(&runtime, &index, &query)
+                .and_then(|end| Some((end, plan_history_block(&*index, &thread_id, end, query.turns, HISTORY_PAGE_ACTIVITIES)?)));
+            assert_read()?;
+            let Some((end, plan)) = planned else { return Ok(empty) };
             let range = core.store.read_event_range(&thread_id, EventByteRange { from_byte: plan.from_byte, to_byte: plan.to_byte }).await?;
             if range.truncated {
-                // Positions the log no longer honours: an index behind a rewritten log, or a line that does not decode. Nothing is served rather than a
-                // block with a hole in it; the catch-up re-derives the positions.
+                // Positions the log no longer honours: an index behind a rewritten log, or a line that does not decode. Refused rather than served with a
+                // hole in it, or as an empty page, which reads as the end of the history; the catch-up re-derives the positions.
                 core.logger.warn(
-                    "agent-host: a history block does not read back whole; serving none",
+                    "agent-host: a history block does not read back whole",
                     Some(json!({ "threadId": thread_id, "fromByte": plan.from_byte, "toByte": plan.to_byte }).into()),
                 );
-                return Ok(empty);
+                return Err(index_unavailable().into());
             }
             let rules = GapRules {
                 latest_revert_seq: index.latest_revert_seq(&thread_id),
@@ -160,7 +163,7 @@ impl Core {
                 state = apply_events_chunked(create_empty_thread_state(), &whole.in_range).await;
             }
             let turns = with_gap_turns(served.turns.clone(), gap_turns);
-            Ok(ThreadHistoryPage {
+            let page = ThreadHistoryPage {
                 turns: turns.iter().map(|turn| history_turn_of(&*index, &thread_id, turn)).collect(),
                 items: slim_items_for_read(&state.items),
                 checkpoints: state.checkpoints.to_vec(),
@@ -170,7 +173,9 @@ impl Core {
                 },
                 thread_id: thread_id.clone(),
                 seq,
-            })
+            };
+            assert_read()?;
+            Ok(page)
         })
     }
 
@@ -253,13 +258,14 @@ pub(crate) fn plan_history_block(index: &dyn ThreadIndex, thread_id: &str, end: 
 
     let anchor = if older { anchor_turn_of(index, thread_id, start_seq) } else { None };
     let from_seq = if older { start_seq } else { 0 };
+    let turns = index.turns_in_seq_range(thread_id, SeqRange { from_seq, to_seq: end.seq });
     Some(HistoryBlock {
         from_byte,
         to_byte: end.byte_offset,
         start_seq: from_seq,
         end_seq: end.seq,
-        turns: index.turns_in_seq_range(thread_id, SeqRange { from_seq, to_seq: end.seq }),
-        first_turn_seq: index.turn_by_ordinal(thread_id, 1).map(|turn| turn.first_seq),
+        first_turn_seq: first_turn_seq_of(index, thread_id, &turns, from_seq, end.seq),
+        turns,
         before_cursor: anchor.map(|anchor| encode_history_cursor(&block_cursor(thread_id, &anchor, start_seq))),
     })
 }
@@ -282,7 +288,8 @@ pub(crate) fn history_turn_of(index: &dyn ThreadIndex, thread_id: &str, turn: &I
 /// Not simply the oldest activity the fold holds: retention keeps a few rows out of age order and evicts per class (the parent timeline's 500 rows, each
 /// agent's own 200, 2 000 across agents). So each FULL class's window is found where retention would find it (its last `limit` rows) and the boundary is
 /// the newest of their first rows: everything evicted lies below it. Only once the fold has evicted an activity at all (`state.evicted`); with nothing
-/// evicted, the oldest activity the index knows is the boundary.
+/// evicted, the oldest activity the index knows is the boundary. A class may hold up to its slack past its limit, so the first page may repeat a few of
+/// the window's oldest rows, which the client renders once.
 ///
 /// A rewind breaks both rules, so once a thread has been rewound and retention has dropped an activity, the boundary never lies before the first line past
 /// the latest revert ([`past_latest_revert`]).
@@ -353,6 +360,15 @@ pub(crate) fn past_latest_revert(index: &dyn ThreadIndex, thread_id: &str) -> Op
     Some(BlockEnd { seq: cursor.last_seq + 1, byte_offset: cursor.last_byte })
 }
 
+/// Where the thread's turns begin in the LOG, as far as a block of `[start_seq, end_seq)` holding `turns` can tell: the start of a turn that began by
+/// `start_seq`, else of the block's own earliest, else the block's end. Ordinal 1 is not it: a resumed thread's first live turn is numbered before the
+/// turns its history replayed, and lies after them. `None` for a thread with no turn.
+fn first_turn_seq_of(index: &dyn ThreadIndex, thread_id: &str, turns: &[IndexedTurn], start_seq: i64, end_seq: i64) -> Option<i64> {
+    index.turn_by_ordinal(thread_id, 1)?;
+    let begun = index.turn_of_seq(thread_id, start_seq);
+    Some(begun.map_or_else(|| turns.iter().map(|turn| turn.first_seq).fold(end_seq, i64::min), |turn| turn.first_seq))
+}
+
 /// The turn a block boundary is named after in a cursor: the one whose range holds `seq`, or the first turn for a row older than every turn.
 pub(crate) fn anchor_turn_of(index: &dyn ThreadIndex, thread_id: &str, seq: i64) -> Option<IndexedTurn> {
     index.turn_of_seq(thread_id, seq).or_else(|| index.turn_by_ordinal(thread_id, 1))
@@ -419,9 +435,9 @@ pub(crate) fn cap_turn_of(index: &dyn ThreadIndex, thread_id: &str, end_seq: i64
 }
 
 /// What a history block folds. The index's turn ranges tile the log except where a revert removed turns. Every event inside some turn's range, or before
-/// the first turn, is folded; out of a gap, exactly the rows the fold keeps ([`kept_out_of_gap`]). A turn-less user message written before the latest
+/// the first turn, is folded, but a row before it naming a turn a revert removed; out of a gap, exactly the rows the fold keeps ([`kept_out_of_gap`]). A turn-less user message written before the latest
 /// revert is judged by that revert's own rule wherever it lies ([`dropped_by_revert`]). A line lies in exactly one block, so each gap row is on one page.
-/// `turns` are the block's own, in ordinal order.
+/// `turns` are the block's own, in any order: ordinals are not log order in a resumed thread, whose first live turn precedes the replayed ones.
 pub(crate) fn history_block_events(
     events: &[Rc<DomainEvent>],
     turns: &[IndexedTurn],
@@ -444,12 +460,21 @@ pub(crate) fn history_block_events(
     let reverts_after: Option<&dyn Fn(i64) -> Vec<RevertLine>> = if holds_latest { Some(&after) } else { None };
     let mut block = HistoryBlockEvents::default();
     let mut gap_turns: IndexMap<String, IndexedTurn> = IndexMap::new();
-    let mut turns = turns.iter().peekable();
+    let mut turns: Vec<&IndexedTurn> = turns.iter().collect();
+    turns.sort_by_key(|turn| turn.first_seq);
+    let mut turns = turns.into_iter().peekable();
     for event in events {
         if dropped_by_revert(event, rules) {
             continue;
         }
         let mut inside = event.seq < first_turn_seq;
+        // A resumed thread's kept turns can all begin after the replayed ones a revert removed.
+        if inside
+            && event.seq < rules.latest_revert_seq
+            && referenced_turn_id(event).is_some_and(|turn_id| (rules.turn_of)(turn_id).is_none())
+        {
+            continue;
+        }
         if !inside {
             while turns.next_if(|turn| event.seq > turn.last_seq).is_some() {}
             inside = turns.peek().is_some_and(|turn| event.seq >= turn.first_seq);

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/devices.ts
 //!
-//! Catalog family `devices` (devices spec §9): iOS simulators and Android emulators an agent chat leases and drives —
+//! Catalog family `devices`: iOS simulators and Android emulators an agent chat leases and drives —
 //! `list_devices`, `open_device`, `device_action`, `device_install`, `device_forward_port`, `close_device`. Chat-only (like the box
 //! tools); the daemon advertises them only while the "Device simulators" plugin is on, agents may use devices and a platform is
 //! enabled.
@@ -21,8 +21,8 @@
 //!   chat row shows the device, its words ("Tapped “Search”") and a screenshot thumbnail after a reload, without the image in the
 //!   transcript.
 //!
-//! Everything goes through `DaemonApi` (D-1): this module uses types and pure contracts only.
-use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, spread, tool_error, unwrap};
+//! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
+use super::{chat_caller, object, own_chat_claim, unwrap};
 use orq_api_5::api_pkg::{
     DEVICE_ACTION_KINDS, DEVICE_DIRECTIONS, DEVICE_LOGS_MAX_SECONDS, DEVICE_METRO_PORT, DEVICE_PRESS_KEYS, DEVICE_PROFILES, DEVICE_TEXT_MAX_CHARS,
     DEVICE_WAIT_MAX_MS, DeviceActionInput, DeviceActionKind, DeviceAppearance, DeviceCapacity, DeviceController, DeviceDirection, DeviceHostKind,
@@ -32,13 +32,16 @@ use orq_api_5::api_pkg::{
 use orq_contracts_1::mcp::daemon_api_contract::{
     DeviceCallOptions, DeviceToolCloseInput, DeviceToolForwardAction, DeviceToolForwardInput, DeviceToolInstallInput, DeviceToolList, DeviceToolOpenInput,
 };
-use orq_mcp_2::mcp::addressing::caller_host_path;
+use orq_mcp_1::mcp::errors::tool_error;
+use orq_mcp_1::mcp::result::clip_text;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeResolution,
-    ThreadCaller, Tier, ToolAnnotations, ToolArgs, ToolResultKind, ToolRunResult, ToolSpec, define_tool,
+    Tier, ToolAnnotations, ToolArgs, ToolRunResult, ToolSpec, define_tool,
 };
+use orq_mcp_tools_1::mcp::tools::boxes::{host_path, money};
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set};
 use rt::{Result, num, str16};
 use serde::Deserialize;
 use serde_json::json;
@@ -47,8 +50,8 @@ use zod::{Schema, z};
 
 const DISABLED: &str = "Device simulators are not available right now. Ask the owner to turn the plugin on in Settings → Plugins.";
 /// `read_device_tool_reference`'s caps on the row's words (longer ones would be dropped, not cut).
-const REF_NAME_MAX: usize = 120;
-const REF_SUMMARY_MAX: usize = 200;
+const REF_NAME_MAX: i64 = 120;
+const REF_SUMMARY_MAX: i64 = 200;
 const GB: f64 = 1_073_741_824.0;
 
 /// The method, or a refusal when this transport has no device backend.
@@ -90,13 +93,9 @@ fn lease_view(lease: &DeviceLeaseSummary) -> Map<String, Value> {
 }
 
 /// One line of at most `max` characters: control characters and line breaks become spaces.
-fn ref_text(text: &str, max: usize) -> Option<String> {
+fn ref_text(text: &str, max: i64) -> Option<String> {
     let line = rt::re!(r"[\u0000-\u001f\u007f\u2028\u2029\s]+", "g").replace(text, " ");
-    let line = json::non_empty(Some(str16::trim(&line)))?;
-    if line.chars().count() <= max {
-        return Some(line.to_owned());
-    }
-    Some(format!("{}…", line.chars().take(max - 1).collect::<String>()))
+    json::non_empty(Some(str16::trim(&line))).map(|line| clip_text(line, max))
 }
 
 /// The result's `deviceRef` (kept through slimming): the device, its lease, a kept screenshot, and the words a reloaded chat row reads
@@ -112,8 +111,8 @@ fn device_ref(lease: &DeviceLeaseSummary, screenshot_id: Option<&str>, action: O
     }
 }
 
-/// Sent back with every opened device (≤ 6 lines): the rest of the guidance the instruction line leaves out, per platform (devices
-/// spikes: iOS needs an app session before a snapshot, and its first call warms agent-device's runner; `open` re-issues refs).
+/// Sent back with every opened device (≤ 6 lines): the rest of the guidance the instruction line leaves out, per platform (iOS
+/// needs an app session before a snapshot, and its first call warms agent-device's runner; `open` re-issues refs).
 fn device_quick_start(platform: DevicePlatform, research: bool) -> String {
     let ios = platform == DevicePlatform::Ios;
     [
@@ -258,7 +257,6 @@ fn list_devices() -> AnyOrquesterTool {
             open_world_hint: Some(false),
             ..Default::default()
         },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: ToolArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Metadata, false));
     define_tool(OrquesterTool::new(spec, scope, run_list).with_chat_note("Call it before open_device, and to check on a device that was still starting."))
@@ -268,10 +266,6 @@ fn list_devices() -> AnyOrquesterTool {
 
 fn app_id() -> Schema {
     z::string().trim().regex(rt::re!(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$")).message("a bundle id or package name")
-}
-
-fn money(usd: f64) -> String {
-    format!("${}", num::to_fixed(usd, if usd < 1.0 { 3 } else { 2 }))
 }
 
 #[derive(Deserialize)]
@@ -285,7 +279,7 @@ struct OpenArgs {
 
 async fn open_scope(args: OpenArgs, ctx: ScopeContext) -> Result<ScopeClaim> {
     let claim = own_chat_claim(&ctx, ScopeReads::None, true);
-    // A named research host is the owner's own machine: nothing to rent.
+    // A named host already exists: nothing to rent.
     let Some(plan_open) = ctx.api.optional().devices_plan_open.filter(|_| ctx.caller.thread().is_some() && args.host.is_none()) else {
         return Ok(claim);
     };
@@ -398,7 +392,6 @@ fn open_device() -> AnyOrquesterTool {
         toolset: ToolsetId::Devices,
         tier: Tier::Act.into(),
         annotations: hints(false, true),
-        result_kind: ToolResultKind::Json,
     };
     // Only a call that must rent a host the owner did not pre-approve spends (looked up by `scope`).
     let spend_family = PerCall::by(|_args: &OpenArgs, scope: &ScopeClaim| scope.resolved.as_ref().and_then(|resolved| resolved.spend_family));
@@ -485,7 +478,7 @@ async fn run_action(mut args: ActionArgs, ctx: CallContext) -> Result<ToolRunRes
     if let Some(text) = &result.text {
         set(&mut value, "result", text);
     }
-    spread(&mut value, result.details.unwrap_or_default());
+    value.extend(result.details.unwrap_or_default());
     if let Some(image) = &result.image {
         set(&mut value, "screenshot", json!({ "width": image.width, "height": image.height, "mime_type": image.mime_type }));
     }
@@ -534,7 +527,6 @@ fn device_action() -> AnyOrquesterTool {
         // Snapshots, screenshots, logs and waits change nothing.
         tier: PerCall::by(|args: &ActionArgs, _scope: &ScopeClaim| if is_read_only_device_action(args.action) { Tier::Read } else { Tier::Act }),
         annotations: hints(false, false),
-        result_kind: ToolResultKind::Image,
     };
     let scope = async |args: ActionArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Content, !is_read_only_device_action(args.action)));
     define_tool(OrquesterTool::new(spec, scope, run_action).with_chat_note("Every action shows in the user's Device panel."))
@@ -599,7 +591,6 @@ fn device_forward_port() -> AnyOrquesterTool {
         toolset: ToolsetId::Devices,
         tier: PerCall::by(|args: &ForwardArgs, _scope: &ScopeClaim| if args.action == DeviceToolForwardAction::List { Tier::Read } else { Tier::Act }),
         annotations: hints(true, false),
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ForwardArgs, ctx: ScopeContext| {
         Ok(own_chat_claim(&ctx, ScopeReads::Metadata, args.action != DeviceToolForwardAction::List))
@@ -609,13 +600,7 @@ fn device_forward_port() -> AnyOrquesterTool {
 
 // device_install / close_device
 
-/// A host path the agent gave (`caller_host_path`): relative ones are taken from its cwd (else its project root).
-fn host_path(caller: &ThreadCaller, path: &str) -> Result<String> {
-    if caller.project_path.is_empty() {
-        return Err(tool_error("NO_PROJECT", "This chat has no project, so there is no build to install."));
-    }
-    caller_host_path(Some(caller), path, if caller.cwd.is_empty() { &caller.project_path } else { &caller.cwd })
-}
+const NO_BUILD: &str = "This chat has no project, so there is no build to install.";
 
 #[derive(Deserialize)]
 struct InstallArgs {
@@ -626,7 +611,7 @@ struct InstallArgs {
 async fn run_install(args: InstallArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     let caller = chat_caller(&ctx.caller, "device_install")?;
     let install = method(ctx.api.optional().device_install)?;
-    let input = DeviceToolInstallInput { device: args.device, path: host_path(caller, &args.path)? };
+    let input = DeviceToolInstallInput { device: args.device, path: host_path(caller, &args.path, NO_BUILD)? };
     let installed = unwrap(install(input, with_signal(&ctx)).await?)?;
     Ok(object(json!({
         "device": handle(&installed.lease),
@@ -649,10 +634,9 @@ fn device_install() -> AnyOrquesterTool {
         toolset: ToolsetId::Devices,
         tier: Tier::Act.into(),
         annotations: hints(true, false),
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: InstallArgs, ctx: ScopeContext| {
-        let paths = ctx.caller.thread().map(|caller| host_path(caller, &args.path)).transpose()?;
+        let paths = ctx.caller.thread().map(|caller| host_path(caller, &args.path, NO_BUILD)).transpose()?;
         Ok(ScopeClaim { paths: paths.map(|path| vec![path]), ..own_chat_claim(&ctx, ScopeReads::Content, true) })
     };
     let note = "Build for the simulator/emulator first (an iOS device build will not install).";
@@ -677,7 +661,7 @@ fn close_device() -> AnyOrquesterTool {
     let spec = ToolSpec {
         name: "close_device".into(),
         title: "Close a device".into(),
-        description: "Release one of this chat's devices so other chats can use it (it also goes when this chat closes or sits idle for an hour). shutdown: true also turns it off.".into(),
+        description: "Release one of this chat's devices so other chats can use it (it also goes when this chat closes, or once unused for the owner's idle limit). shutdown: true also turns it off.".into(),
         input: z::shape([
             ("device", device_handle()),
             ("shutdown", z::boolean().optional().describe("Also turn the device off. Default false.")),
@@ -686,7 +670,6 @@ fn close_device() -> AnyOrquesterTool {
         toolset: ToolsetId::Devices,
         tier: Tier::Act.into(),
         annotations: ToolAnnotations { open_world_hint: Some(false), ..DESTRUCTIVE },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: CloseArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     // Releasing frees a host (and its spend) and is never refused while planning.

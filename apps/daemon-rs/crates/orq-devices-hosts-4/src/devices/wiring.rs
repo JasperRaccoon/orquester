@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/wiring.ts: devices in the running daemon (devices spec §2 goal 1). The device service exists only while
+//! Port of apps/daemon/src/devices/wiring.ts: devices in the running daemon. The device service exists only while
 //! the "Device simulators" plugin is on. This module follows the plugin switch, building the service (its stores, the host factories, the
 //! action executor) when it turns on, and when it turns off releasing every lease (nothing of the plugin keeps running) and dropping the
 //! service, and gives the daemon's entry what it wires:
@@ -6,7 +6,7 @@
 //! 1. [`create_daemon_devices`], once the plugins, the box wiring and the agent chat exist.
 //! 2. `start()`, after `plugins.start()`: follows the plugin from then on.
 //! 3. Routes, per transport: `register_routes(app)` and `register_ws_routes(instance, …)`.
-//! 4. `chat_closed(id)`: a chat tab closed, so its leases end.
+//! 4. `chat_closed(id)`: a chat tab closed, so its leases end and its kept screenshots go (also while the plugin is off).
 //! 5. `tools_available()` / `on_tools_change`: the session-tools manifest advertises the `devices` toolset while it is true.
 //! 6. `stop()` at shutdown: the service stops (devices keep running; a restart reattaches).
 use super::hosts::vphone::factory::{VphoneHostBoxes, VphoneHostFactoryDeps, create_vphone_host_factory};
@@ -144,7 +144,7 @@ impl DeviceCacheWarmer for BoxCacheWarmer {
             DeviceCacheOs::Linux => BlacksmithOs::Linux,
             DeviceCacheOs::Macos => BlacksmithOs::Macos,
         };
-        let run = self.0.dispatch_device_cache_warm(&DeviceCacheWarmRequest { os, size: None, image: None }).await?;
+        let run = self.0.dispatch_device_cache_warm(&DeviceCacheWarmRequest { os }).await?;
         Ok(DeviceCacheDispatched { run_id: run.run_id, html_url: run.html_url })
     }
     async fn status(&self, run_id: &str) -> rt::Result<DeviceCacheRunStatus> {
@@ -173,7 +173,7 @@ impl DirectStreamActivity for HubDirectActivity {
 /// Devices for this daemon. Nothing runs before `start`.
 pub fn create_daemon_devices(deps: DaemonDevicesDeps) -> Rc<dyn DaemonDevices> {
     let logger = deps.logger.clone();
-    let toolchain = create_device_toolchain(DeviceToolchainDeps::new(deps.base_dir.clone(), deps.env.clone(), logger.clone()));
+    let toolchain = create_device_toolchain(DeviceToolchainDeps::new(deps.base_dir.clone(), deps.env.clone()));
     let agent_device = create_agent_device_client(AgentDeviceDeps { toolchain: toolchain.clone(), env: deps.env.clone() });
     let actions = deps
         .actions
@@ -204,6 +204,7 @@ pub fn create_daemon_devices(deps: DaemonDevicesDeps) -> Rc<dyn DaemonDevices> {
             })),
             logger,
         });
+        let screenshots = DeviceScreenshots::new(device_screenshots_dir(&deps.base_dir), Some(deps.logger.clone()));
         RealDaemonDevices {
             this: this.clone(),
             deps,
@@ -211,6 +212,7 @@ pub fn create_daemon_devices(deps: DaemonDevicesDeps) -> Rc<dyn DaemonDevices> {
             actions,
             hub_proxy,
             tools: Emitter::new(),
+            screenshots,
             service: RefCell::default(),
             tools_listener: RefCell::default(),
             stopped: Cell::new(false),
@@ -227,6 +229,8 @@ struct RealDaemonDevices {
     actions: Rc<dyn DeviceActionExecutor>,
     hub_proxy: Rc<dyn HubProxy>,
     tools: Emitter<()>,
+    /// Shared by every service built here, and there while the plugin is off: a chat may close then.
+    screenshots: Rc<DeviceScreenshots>,
     service: RefCell<Option<Rc<DeviceService>>>,
     /// The service's `events` listener.
     tools_listener: RefCell<Option<Subscription>>,
@@ -285,7 +289,7 @@ impl RealDaemonDevices {
             DeviceLeaseStore::new(store(device_leases_path(&deps.base_dir))),
             self.factories(machine_access.as_ref()),
             self.actions.clone(),
-            DeviceScreenshots::new(device_screenshots_dir(&deps.base_dir), Some(deps.logger.clone())),
+            self.screenshots.clone(),
             Rc::new(move |r#type: DevicesEventType, payload| broadcaster.publish(DEVICES_CHANNEL, r#type.as_str(), payload)),
         );
         service.pool_store = Some(DevicePoolStore::new(DevicePoolStoreOptions {
@@ -411,9 +415,14 @@ impl DaemonDevices for RealDaemonDevices {
         }
     }
     fn chat_closed(&self, thread_id: &str) {
-        let Some(current) = self.service() else { return };
-        let thread_id = thread_id.to_owned();
-        rt::spawn(async move { current.release_thread(&thread_id, DeviceLeaseCloseReason::ChatClosed).await }).detach();
+        let (current, screenshots, thread_id) = (self.service(), self.screenshots.clone(), thread_id.to_owned());
+        rt::spawn(async move {
+            match current {
+                Some(current) => current.release_thread(&thread_id).await,
+                None => screenshots.forget_thread(&thread_id).await,
+            }
+        })
+        .detach();
     }
     fn tools_available(&self) -> bool {
         self.service().is_some_and(|service| service.tools_available())

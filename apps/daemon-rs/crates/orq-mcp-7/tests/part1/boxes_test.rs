@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/boxes.test.ts
 //!
-//! The box tools (Ephemeral AI VMs spec §13) through the executor: chat-only schemas and their validation; `create_box`'s spend card (every
+//! The box tools through the executor: chat-only schemas and their validation; `create_box`'s spend card (every
 //! permission mode, workflow-owned chats included, never a grant, refused while planning) with the plan it shows pinned into the create;
 //! approve, deny, timeout and abort with the real approval-card registry; readiness failures and cancellation destroying the box; the "set
 //! up a provider" refusal; and the operation tools' mapping over `DaemonApi` with the caller's principal forced.
@@ -19,7 +19,7 @@ use orq_boxes_temporary_1::boxes::temporary::testing::{ManualClock, box_summary}
 use orq_boxes_temporary_1::boxes::temporary::tools::TemporaryBoxClock;
 use orq_contracts_1::mcp::daemon_api_contract::{
     BoxBackgroundResult, BoxExecResult, BoxForegroundResult, BoxForwardResult, BoxJobOutput, BoxOutputTail, BoxShell, BoxTransferKind, BoxTransferResult,
-    DaemonApi, DaemonBoxCallOptions, DaemonOutcome, DaemonRefusal,
+    DaemonApi, DaemonOperationOptions, DaemonOutcome, DaemonRefusal,
 };
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, audience_schema, execute_tool_call};
@@ -101,7 +101,7 @@ struct BoxCall {
     principal: Option<CallerPrincipal>,
 }
 type Ops = Rc<RefCell<Vec<BoxCall>>>;
-fn record(ops: &Ops, op: &'static str, args: Value, opts: DaemonBoxCallOptions) {
+fn record(ops: &Ops, op: &'static str, args: Value, opts: DaemonOperationOptions) {
     ops.borrow_mut().push(BoxCall { op, args, principal: opts.principal });
 }
 
@@ -415,6 +415,29 @@ async fn create_box_checks_the_choice() {
     w.api.serve("GET", &box_routes::offers("vultr", BoxKind::Linux), 200, with(offers(), json!({ "provider": "vultr" })));
     let over_max = denied(create(json!({ "provider": "vultr", "lifetime_minutes": 300 })).await, "INVALID_ARGUMENT");
     assert!(over_max.contains("at most 240 with Vultr"), "{over_max}");
+}
+
+/// create_box: a time limit past a day keeps its minutes on the card
+#[rt::test]
+async fn create_box_card_keeps_the_minutes_past_a_day() {
+    let w = World::new();
+    let port = FakeApprovalPort::new();
+    w.call_with(w.chat(), &port, "create_box", create_args(json!({ "lifetime_minutes": 1499 }))).await.unwrap();
+    let shown = card(&port, 0);
+    assert_eq!(row(&shown, "Time limit"), "1 d 59 min");
+    assert_matches_re!(row(&shown, "Worst case"), r"if it runs the whole 1 d 59 min$");
+    assert_eq!(w.created()[0]["lifetimeMinutes"], 1499);
+}
+
+/// create_box: a region whose label names its country already shows it once on the card
+#[rt::test]
+async fn create_box_names_the_regions_country_once() {
+    let w = World::new();
+    let port = FakeApprovalPort::new();
+    let regions = json!([{ "id": "nbg1", "label": "us-east-nc-nr-1 (USA)", "country": "USA" }]);
+    w.api.serve("GET", &box_routes::offers("hetzner", BoxKind::Linux), 200, with(offers(), json!({ "regions": regions })));
+    w.call_with(w.chat(), &port, "create_box", create_args(json!({}))).await.unwrap();
+    assert_eq!(row(&card(&port, 0), "Region"), "us-east-nc-nr-1 (USA)");
 }
 
 /// create_box with no provider for the kind: a clear refusal naming what to set up, and no card
@@ -816,9 +839,22 @@ async fn create_box_with_no_free_machine() {
     let outcome = w.call_with(w.chat(), &port, "create_box", create_args(json!({ "provider": "byo" }))).await;
     assert_eq!(card_count(&port), 0);
     denied(outcome, "BOX_NOT_READY");
+
+    let machine = |name: &str, os: &str, block: &str| json!({ "id": name, "name": name, "os": os, "state": "ready", "createBoxBlock": block });
+    let machines = [
+        machine("jasper", "linux", "kept for device simulators"),
+        machine("minipc", "linux", "in use by a chat or a project"),
+        machine("studio", "macos", "not connected"),
+    ];
+    w.api.serve("GET", machine_routes::LIST, 200, json!({ "machines": machines, "problems": [] }));
+    let none = json!({ "kind": "linux", "providers": [], "fromHourlyUsd": null, "maxLifetimeMinutes": null, "unavailableReason": null });
+    w.api.serve("GET", box_routes::KINDS, 200, json!({ "kinds": [none] }));
+    let named = w.call_with(w.chat(), &port, "create_box", create_args(json!({ "provider": "byo" }))).await;
+    let message = denied(named, "BOX_NOT_READY");
+    assert_matches_re!(message, r"jasper is kept for device simulators; minipc is in use by a chat or a project\. Ask the owner\.$");
 }
 
-// Lending accounts (spec 2026-11-03-lend-accounts-to-boxes-design.md §8, §9)
+// Lending accounts
 
 const LEND: &str = "box_lend_accounts";
 fn lend_args() -> Value {

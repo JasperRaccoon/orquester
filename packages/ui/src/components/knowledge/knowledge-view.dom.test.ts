@@ -7,9 +7,8 @@
 
 import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
-import { createElement } from "react";
+import { createElement, StrictMode } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type {
   KnowledgeConceptDetail,
   KnowledgeEntriesQuery,
@@ -30,6 +29,7 @@ import type {
 import type { KnowledgeFocus } from "../../store/app";
 import { collection, collections, entry, graph, graphs, knowledgePlugin, legalGraph, node, status, summary, updatePreview } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
+import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (a text field's `onChange` needs the `input` event).
@@ -38,49 +38,19 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let useAppStore: typeof import("../../store/app").useAppStore;
 let knowledgeStore: typeof import("../../lib/knowledge/store").knowledgeStore;
 let resetKnowledge: typeof import("../../lib/knowledge/store").resetKnowledge;
+let loadKnowledge: typeof import("../../lib/knowledge/store").loadKnowledge;
 let KnowledgeView: typeof import("./KnowledgeView").KnowledgeView;
+let KnowledgeGraphUpdateDialog: typeof import("./KnowledgeGraphUpdateDialog").KnowledgeGraphUpdateDialog;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "HTMLInputElement",
-  "HTMLTextAreaElement",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "FocusEvent",
-  "Event"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ useAppStore } = await import("../../store/app"));
-  ({ knowledgeStore, resetKnowledge } = await import("../../lib/knowledge/store"));
+  ({ knowledgeStore, loadKnowledge, resetKnowledge } = await import("../../lib/knowledge/store"));
   ({ KnowledgeView } = await import("./KnowledgeView"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+  ({ KnowledgeGraphUpdateDialog } = await import("./KnowledgeGraphUpdateDialog"));
 });
 
 /** The canvas stand-in: a button per node, marking the selected and the highlighted ones. */
@@ -164,12 +134,6 @@ describe("the Knowledge view", () => {
     resetKnowledge();
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
-
   const show = async (opts: { on?: boolean; entries?: number; focus?: KnowledgeFocus | null; api?: Record<string, unknown> } = {}) => {
     useAppStore.setState({ api: api(opts.entries ?? 2, opts.api) as never, plugins: [knowledgePlugin(opts.on ?? true)] });
     if (opts.on !== false) knowledgeStore.setState({ status: status({ entries: opts.entries ?? 2 }) });
@@ -179,25 +143,6 @@ describe("the Knowledge view", () => {
 
   const doc = () => dom.window.document;
   const text = () => doc().body.textContent ?? "";
-  const buttonNamed = (name: string) => {
-    const found = [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name);
-    assert.ok(found, `a button "${name}"`);
-    return found as HTMLButtonElement;
-  };
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
-  };
-  const type = async (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-    const proto = input instanceof dom.window.HTMLTextAreaElement ? dom.window.HTMLTextAreaElement.prototype : dom.window.HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
   const inputLabelled = (label: string) => {
     const element = [...doc().querySelectorAll("label")].find((l) => l.textContent?.trim().replace(/ \(optional\)$/, "") === label);
     assert.ok(element, `a field "${label}"`);
@@ -363,6 +308,70 @@ describe("the Knowledge view", () => {
     assert.equal((doc().querySelector('form[aria-label="Edit entry"]')) === null, true);
   });
 
+  it("saving an entry sends nothing the user left alone, though it changed while the editor was open", async () => {
+    let served = entry();
+    await show({
+      focus: { kind: "entry", id: served.id, nonce: 1 },
+      api: { getKnowledgeItem: async () => ({ ...ENTRY, entry: { ...(ENTRY as { entry: KnowledgeEntryDetail }).entry, entry: served } }) }
+    });
+    await click(buttonNamed("Edit"));
+    served = { ...served, body: "Rewritten by an agent." };
+    await act(async () => knowledgeStore.setState((s) => ({ entriesRevision: s.entriesRevision + 1, changedEntryIds: [served.id] })));
+    await settle();
+    await type(inputLabelled("Title"), "Alternatives pages, revisited");
+    await click(buttonNamed("Save"));
+    assert.deepEqual(patches, [[served.id, { title: "Alternatives pages, revisited" }]]);
+  });
+
+  it("an entry saved after another was opened leaves that one's editor open", async () => {
+    let saved: ((value: unknown) => void) | null = null;
+    const serve = {
+      getKnowledgeItem: async (id: string) => ({ ...ENTRY, entry: { ...(ENTRY as { entry: KnowledgeEntryDetail }).entry, entry: entry({ id }) } }),
+      updateKnowledgeEntry: () => new Promise((resolve) => (saved = resolve))
+    };
+    await show({ focus: { kind: "entry", id: "ke_aaaaaaaaaaaa", nonce: 1 }, api: serve });
+    await click(buttonNamed("Edit"));
+    await type(inputLabelled("Title"), "First");
+    await click(buttonNamed("Save"));
+    await show({ focus: { kind: "entry", id: "ke_bbbbbbbbbbbb", nonce: 2 }, api: serve });
+    await click(buttonNamed("Edit"));
+    await type(inputLabelled("Title"), "Second");
+    await act(async () => saved!({}));
+    await settle();
+    assert.equal(inputLabelled("Title").value, "Second", "still open, with what was typed");
+  });
+
+  it("a collection saved after its dialog was dismissed leaves the dialog opened next alone", async () => {
+    const pending: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }> = [];
+    await show({ api: { createKnowledgeCollection: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) } });
+    await click([...doc().querySelectorAll('[role="radiogroup"][aria-label="View"] button')].find((b) => b.textContent === "List")!);
+    const createThenReopen = async () => {
+      await click(buttonNamed("New collection"));
+      await type(inputLabelled("Name"), "First");
+      await click(buttonNamed("Create"));
+      await act(async () => {
+        doc().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      await settle();
+      assert.equal(doc().querySelector('form[aria-label="New collection"]'), null, "dismissed while it saves");
+      await click(buttonNamed("New collection"));
+      await type(inputLabelled("Name"), "Second");
+    };
+
+    await createThenReopen();
+    await act(async () => pending[0]!.resolve({}));
+    await settle();
+    assert.equal(inputLabelled("Name").value, "Second", "still open, with what was typed");
+    await click(buttonNamed("Cancel"));
+
+    await createThenReopen();
+    await act(async () => pending[1]!.reject(Object.assign(new Error("409"), { status: 409, body: { code: "KNOWLEDGE_ERROR", message: "The first could not be saved." } })));
+    await settle();
+    assert.equal(inputLabelled("Name").value, "Second");
+    assert.doesNotMatch(text(), /The first could not be saved/);
+    assert.equal(buttonNamed("Create")?.disabled, false);
+  });
+
   it("a concept asked for by a merged-away id becomes the kept concept it resolves to, without a Back to the old id", async () => {
     // The daemon answers a merged-away id with the concept it was merged into.
     await show({
@@ -373,7 +382,7 @@ describe("the Knowledge view", () => {
     assert.ok(aside, "the panel shows the kept concept");
     assert.equal(doc().querySelector('[data-node="tactic-alternatives"]')?.getAttribute("data-selected"), "true", "the canvas selects the kept concept");
     assert.ok(calls.includes("item:tactic-alternatives"), "the selection moved to the kept id");
-    assert.equal(([...doc().querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Back")) === undefined, true, "the old id is not a place to go back to");
+    assert.equal(buttonNamed("Back") === undefined, true, "the old id is not a place to go back to");
   });
 
   describe("the concept panel's Show its entries in Similarity", () => {
@@ -405,7 +414,7 @@ describe("the Knowledge view", () => {
     const setDesktop = (desktop: boolean | null) => {
       const target = dom.window as unknown as { matchMedia?: unknown };
       if (desktop === null) delete target.matchMedia;
-      else target.matchMedia = () => ({ matches: desktop, addEventListener: () => undefined, removeEventListener: () => undefined });
+      else target.matchMedia = matchMediaStub(() => desktop);
     };
     afterEach(() => setDesktop(null));
 
@@ -459,6 +468,23 @@ describe("the Knowledge view", () => {
     await click(confirm);
     assert.ok(calls.includes("delete-entry:ke_aaaaaaaaaaaa"));
     assert.equal((doc().querySelector("aside")) === null, true);
+  });
+
+  it("a delete that finishes after another item was opened leaves that item's panel open", async () => {
+    for (const closedFirst of [false, true]) {
+      let finish: (() => void) | null = null;
+      await show({
+        focus: { kind: "entry", id: "ke_aaaaaaaaaaaa", nonce: closedFirst ? 2 : 1 },
+        api: { deleteKnowledgeEntry: () => new Promise((resolve) => (finish = () => resolve({}))) }
+      });
+      await click(buttonNamed("Delete"));
+      await click([...doc().querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Delete").pop()!);
+      if (closedFirst) await click(buttonNamed("Close panel"));
+      await click(doc().querySelector('[data-node="tactic-alternatives"]')!);
+      await act(async () => finish!());
+      await settle();
+      assert.equal(doc().querySelector("aside")?.getAttribute("aria-label"), "Concept details", closedFirst ? "opened after closing the entry" : "opened from the entry");
+    }
   });
 
   it("the panel's More like this opens the List view searching for entries like that one", async () => {
@@ -666,28 +692,6 @@ describe("the Knowledge view", () => {
     assert.equal((bar().querySelector("[data-knowledge-relink]")) === null, true, "nothing left");
   });
 
-  it("fits the status bar on a phone while re-linking: the linking progress bar steps aside and the re-linking text truncates", async () => {
-    await show();
-    const bar = () => doc().querySelector('[role="status"][aria-label="Knowledge status"]')!;
-    const classes = (element: Element | null) => new Set((element?.getAttribute("class") ?? "").split(/\s+/));
-    const running = { state: "running" as const, runId: "r1", mode: "update" as const, step: "pass2", progress: { done: 3, total: 10 }, pendingEntries: 0 };
-    await act(async () => knowledgeStore.setState({ status: status({ entries: 2, linking: running }) }));
-    assert.ok(!classes(bar().querySelector('[role="progressbar"]')).has("[@container(width<40rem)]:hidden"), "shown on a phone without re-linking");
-
-    await act(async () => knowledgeStore.setState({ status: status({ entries: 2, linking: running, relink: { pending: 89, done: 37, total: 126 } }) }));
-    assert.ok(classes(bar().querySelector('[role="progressbar"]')).has("[@container(width<40rem)]:hidden"), "in a narrow view, the progress bar steps aside for the re-linking");
-    assert.ok(!classes(bar().querySelector('[role="progressbar"]')).has("hidden"), "still shown on a desktop");
-    const relink = bar().querySelector("[data-knowledge-relink]");
-    assert.ok(classes(relink).has("min-w-0") && !classes(relink).has("shrink-0"), "the re-linking may shrink");
-    const label = [...(relink?.querySelectorAll("span") ?? [])].find((s) => s.textContent === "Re-linking 37/126");
-    assert.ok(label && classes(label).has("truncate") && classes(label).has("min-w-0"), "and its text truncates");
-    // Every item but the icons can shrink: nothing in the bar keeps a fixed width on a phone.
-    for (const child of bar().children) {
-      if (child.getAttribute("role") === "progressbar") continue;
-      assert.ok(!classes(child).has("shrink-0"), `${child.textContent} shrinks`);
-    }
-  });
-
   describe("the Insights view (phase 2)", () => {
     const INSIGHTS: KnowledgeInsightsResponse = {
       contradictions: [{ a: summary(), b: summary({ id: "ke_bbbbbbbbbbbb", title: "Other" }), similarity: 0.8, source: "graph", pairs: [], note: "They disagree." }],
@@ -742,7 +746,7 @@ describe("the Knowledge view", () => {
       assert.ok(calls.includes("item:ke_bbbbbbbbbbbb"));
 
       const chips = doc().querySelector('[role="group"][aria-label="Filter by collection"]')!;
-      await click([...chips.querySelectorAll("button")].find((b) => b.textContent === "SEO")!);
+      await click(buttonNamed("SEO", chips));
       assert.equal(calls.filter((c) => c.startsWith("insights:")).at(-1), 'insights:{"collections":"kc_seo"}');
       // The same chips narrow the graph.
       await click(viewRadio("Graph")!);
@@ -813,6 +817,14 @@ describe("the Knowledge view", () => {
       assert.ok(found, `a menu item "${start}"`);
       return found;
     };
+    const pick = async (file: File) => {
+      const input = doc().querySelector('input[type="file"][aria-label="Graph file to import"]') as HTMLInputElement;
+      Object.defineProperty(input, "files", { value: [file], configurable: true });
+      await act(async () => {
+        input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      });
+      await settle();
+    };
     const panel = () => doc().querySelector('aside[aria-label="Concept details"], aside[aria-label="Entry details"]');
 
     it("shows one graph, lists them all in its selector, and picking another shows that one: read through its own calls, with nothing of the first left selected", async () => {
@@ -861,6 +873,25 @@ describe("the Knowledge view", () => {
       assert.equal(calls.filter((call) => call.startsWith("create-graph")).length, sent);
     });
 
+    it("a graph created after its dialog was dismissed leaves the dialog opened next alone", async () => {
+      let created: ((value: unknown) => void) | null = null;
+      await showGraphs({ api: { createKnowledgeGraph: () => new Promise((resolve) => (created = resolve)) } });
+      await click(trigger());
+      await click(menuItem("New graph"));
+      await type(inputLabelled("Name"), "First");
+      await click(buttonNamed("Create"));
+      await act(async () => {
+        doc().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      await settle();
+      await click(trigger());
+      await click(menuItem("New graph"));
+      await type(inputLabelled("Name"), "Second");
+      await act(async () => created!(graph({ id: "kg_new0000000", name: "First" })));
+      await settle();
+      assert.equal(inputLabelled("Name").value, "Second", "still open, with what was typed");
+    });
+
     it("a cited entry of another graph opens in its own graph", async () => {
       await showGraphs({ focus: { kind: "entry", id: LEGAL_ENTRY, nonce: 1 } });
       assert.ok(calls.includes(`item:${LEGAL_ENTRY}@none`), "asked with no graph: the daemon says which graph holds it");
@@ -893,6 +924,8 @@ describe("the Knowledge view", () => {
       });
       const urls = mock.method(URL, "createObjectURL", () => "blob:x");
       const revoke = mock.method(URL, "revokeObjectURL", () => undefined);
+      // The download revokes its URL on a long timer, which would hold the test run open.
+      mock.timers.enable({ apis: ["setTimeout"] });
       let linking = false;
       let gone = false;
       let oldDaemon = false;
@@ -942,6 +975,7 @@ describe("the Knowledge view", () => {
         anchorClick.mock.restore();
         urls.mock.restore();
         revoke.mock.restore();
+        mock.timers.reset();
       }
     });
 
@@ -949,6 +983,8 @@ describe("the Knowledge view", () => {
       const anchorClick = mock.method(dom.window.HTMLAnchorElement.prototype, "click", () => undefined);
       const urls = mock.method(URL, "createObjectURL", () => "blob:x");
       const revoke = mock.method(URL, "revokeObjectURL", () => undefined);
+      // As above: the download's long timer.
+      mock.timers.enable({ apis: ["setTimeout"] });
       let report: ((received: number, total: number | null) => void) | undefined;
       let finish: (() => void) | undefined;
       try {
@@ -979,6 +1015,7 @@ describe("the Knowledge view", () => {
         anchorClick.mock.restore();
         urls.mock.restore();
         revoke.mock.restore();
+        mock.timers.reset();
       }
     });
 
@@ -997,14 +1034,6 @@ describe("the Knowledge view", () => {
           }
         }
       });
-      const pick = async (file: File) => {
-        const input = doc().querySelector('input[type="file"][aria-label="Graph file to import"]') as HTMLInputElement;
-        Object.defineProperty(input, "files", { value: [file], configurable: true });
-        await act(async () => {
-          input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-        });
-        await settle();
-      };
       await click(trigger());
       assert.ok(menuItem("Import graph…"));
 
@@ -1035,14 +1064,6 @@ describe("the Knowledge view", () => {
     describe("a graph file whose graph is a copy here", () => {
       const COPY = "kg_imp0000000";
       const copy = updatePreview().graph;
-      const pick = async () => {
-        const input = doc().querySelector('input[type="file"][aria-label="Graph file to import"]') as HTMLInputElement;
-        Object.defineProperty(input, "files", { value: [new dom.window.File(["zip bytes"], "Main.orquester-graph.zip")], configurable: true });
-        await act(async () => {
-          input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-        });
-        await settle();
-      };
       /** The graphs (the copy among them), an import answered with `preview`'s offer, and the update calls recorded. */
       const offering = (preview: KnowledgeGraphUpdatePreview = updatePreview(), apply?: (req: ApplyKnowledgeGraphUpdateRequest) => Promise<unknown>) => ({
         listKnowledgeGraphs: async () => graphs([graph(), legalGraph(), copy]),
@@ -1060,7 +1081,7 @@ describe("the Knowledge view", () => {
       });
       const showOffer = async (preview?: KnowledgeGraphUpdatePreview, apply?: (req: ApplyKnowledgeGraphUpdateRequest) => Promise<unknown>) => {
         await showGraphs({ api: offering(preview, apply) });
-        await pick();
+        await pick(new dom.window.File(["zip bytes"], "Main.orquester-graph.zip") as unknown as File);
       };
       const dialog = () => doc().querySelector('[role="dialog"]');
       const updateDialog = () => {
@@ -1203,12 +1224,40 @@ describe("the Knowledge view", () => {
         assert.deepEqual(calls.filter((c) => c.startsWith("cancel")), [`cancel:${COPY}:kgu_preview01`]);
       });
 
+      it("keeps the preview while StrictMode rehearses the dialog's effects", async () => {
+        await act(async () =>
+          root.render(createElement(StrictMode, null, createElement(KnowledgeGraphUpdateDialog, { api: graphsApi(offering()) as never, offer: { preview: updatePreview(), fileName: "Main.orquester-graph.zip" }, onClose: () => undefined, onApplied: () => undefined })))
+        );
+        await settle();
+        assert.ok(updateDialog());
+        assert.deepEqual(calls.filter((c) => c.startsWith("cancel")), []);
+      });
+
       it("says when the file is older, when there is nothing to update, and when the copy predates updates", async () => {
         await showOffer(updatePreview({ older: true, nothingToUpdate: true, exact: false, lastReceived: null }));
         assert.deepEqual([...updateDialog().querySelectorAll("[data-notice]")].map((n) => n.getAttribute("data-notice")), ["older", "nothing", "inexact"]);
         assert.doesNotMatch(updateDialog().textContent!, /Last updated from it/);
         await click(buttonNamed("Cancel"));
       });
+    });
+
+    it("says when the graphs could not be read, and Retry brings their selector", async () => {
+      let refused = true;
+      const api = graphsApi({
+        listKnowledgeGraphs: async () => {
+          if (refused) throw Object.assign(new Error("500"), { status: 500, body: { code: "KNOWLEDGE_ERROR", message: "The graphs file is busy." } });
+          return graphs();
+        }
+      });
+      useAppStore.setState({ api: api as never, plugins: [knowledgePlugin(true)] });
+      await loadKnowledge(api as never).catch(() => undefined);
+      await act(async () => root.render(createElement(KnowledgeView, { focus: null, active: true, Canvas: StubCanvas })));
+      await settle();
+      assert.match(text(), /Could not read the list of graphs: The graphs file is busy\./);
+      refused = false;
+      await click(buttonNamed("Retry"));
+      assert.doesNotMatch(text(), /Could not read/);
+      assert.match(trigger().textContent!, /Main/);
     });
 
     it("a daemon without graphs has no selector", async () => {

@@ -20,7 +20,7 @@
  *   shape the shared helper does not read, so this adapter lifts the message.
  */
 
-import type { BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxImageOffer, type BoxKind, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
 
 import type {
   BoxProviderAdapter,
@@ -33,7 +33,8 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { ProviderHttpError, providerRequest, type ProviderRequest, type ProviderResponse } from "./http.ts";
+import { isoTime } from "./gpu-common.ts";
+import { abortableDelay, ProviderHttpError, isNotFound, providerRequest, type ProviderRequest, type ProviderResponse } from "./http.ts";
 import {
   eurToUsd,
   IONOS_BALANCED_EUR_PER_GB_30_DAYS,
@@ -42,13 +43,10 @@ import {
   roundUsd
 } from "./price-tables.ts";
 import {
-  abortableDelay,
   assertKind,
   base64,
   BOX_TAG_KEY,
   isManagedName,
-  isNotFound,
-  isoOrNull,
   managedBoxId,
   ProviderInputError,
   refString,
@@ -131,7 +129,7 @@ function headers(credentials: ProviderCredentials): Record<string, string> {
 function ionosMessage(body: unknown): string | null {
   const messages = (body as { messages?: Array<{ message?: unknown }> } | null)?.messages;
   const message = Array.isArray(messages) ? messages[0]?.message : undefined;
-  return typeof message === "string" && message.trim().length > 0 ? message.trim().slice(0, 300) : null;
+  return typeof message === "string" && message.trim().length > 0 ? headChars(message.trim(), 300) : null;
 }
 
 /** `providerRequest` with the token attached and IONOS's error message lifted into the error. */
@@ -454,9 +452,16 @@ export const ionosAdapter: BoxProviderAdapter = {
     const managed = datacenters.filter(
       (dc) => isManagedName(dc.properties.name) || boxIdFromDescription(dc.properties.description) !== null
     );
-    return Promise.all(
-      managed.map(async (dc): Promise<ProviderManagedInstance> => {
-        const servers = await listAll<IonosServer>(credentials, `/datacenters/${encodeURIComponent(dc.id)}/servers?depth=1`, options);
+    const instances = await Promise.all(
+      managed.map(async (dc): Promise<ProviderManagedInstance | null> => {
+        let servers: IonosServer[];
+        try {
+          servers = await listAll<IonosServer>(credentials, `/datacenters/${encodeURIComponent(dc.id)}/servers?depth=1`, options);
+        } catch (error) {
+          // A deleted data center can go between the two reads.
+          if (isNotFound(error)) return null;
+          throw error;
+        }
         const server = servers[0];
         return {
           // A data center whose server never got created still has to be destroyed; destroy needs only its id.
@@ -465,10 +470,11 @@ export const ionosAdapter: BoxProviderAdapter = {
             : { datacenterId: dc.id, location: dc.properties.location },
           name: dc.properties.name,
           boxId: managedBoxId(boxIdFromDescription(dc.properties.description), dc.properties.name),
-          createdAt: isoOrNull(dc.metadata?.createdDate),
+          createdAt: isoTime(dc.metadata?.createdDate),
           state: server ? mapState(server) : "error"
         };
       })
     );
+    return instances.filter((instance) => instance !== null);
   }
 };

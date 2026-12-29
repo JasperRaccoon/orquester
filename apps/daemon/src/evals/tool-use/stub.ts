@@ -11,6 +11,10 @@ import { catalogFor, toolByName } from "../../mcp/catalog/index.ts";
 import { ToolError } from "../../mcp/errors.ts";
 import { audienceSchema } from "../../mcp/executor.ts";
 import { argumentProblems, ok, toSafeToolError } from "../../mcp/result.ts";
+import { BOX_READY_NOTE, LEND_NEXT } from "../../mcp/tools/boxes.ts";
+import { NOTIFY_HINT } from "../../mcp/tools/messages.ts";
+import { SECRET_REQUEST_NOTES } from "../../mcp/tools/secrets.ts";
+import { HTML_RENDER_SHOWN_MESSAGE, IMAGE_SHOWN_MESSAGE } from "../../mcp/tools/visuals.ts";
 import { buildChatToolDefinitions } from "../../agent-host/session-tools/definitions.ts";
 import { buildSessionToolsMcpServer, type SessionToolsMcpServer } from "../../agent-host/session-tools/mcp-server.ts";
 import { buildSessionToolsManifest } from "../../session-tools/manifest.ts";
@@ -29,8 +33,6 @@ export interface StubServer {
   server: SessionToolsMcpServer;
   /** The thread's "Orquester" block, as the daemon would compose it. */
   instructions: string;
-  /** The advertised tools, as the model gets them. */
-  tools: readonly Tool[];
   names: ReadonlySet<string>;
 }
 
@@ -70,7 +72,7 @@ export async function buildStubServer(testCase: ToolUseCase, home: string, cwd: 
   const server = buildSessionToolsMcpServer({ list: () => tools, accepts: (name) => names.has(name) }, async ({ name, arguments: args }) =>
     answer(testCase, name, (args ?? {}) as Record<string, unknown>, state)
   );
-  return { server, instructions, tools, names };
+  return { server, instructions, names };
 }
 
 /** One call's result: the daemon's argument refusal, else the case's mock, else the default. */
@@ -96,14 +98,6 @@ function mockResult(mock: Mock): CallToolResult {
     ? { content: [{ type: "text", text }], structuredContent: mock.result as Record<string, unknown> }
     : { content: [{ type: "text", text }] };
 }
-
-// Result wording, verbatim from `mcp/tools/messages.ts`, `visuals.ts`, `secrets.ts` and `boxes.ts`.
-const NOTIFY_HINT = "Its final reply will be delivered to you as a new message; end your turn or go on with other work.";
-const HTML_RENDER_MESSAGE = "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.";
-const SECRET_PROVIDED_NOTE =
-  "The user provided the value. Use it only where it is needed (an env var for one command, the config file the user asked for); never print, echo, log or commit it, and never repeat it in chat.";
-const BOX_READY_NOTE = "Ready and empty: Orquester copied nothing into it. It bills until destroy_box, its deadline, or this chat closing.";
-const LEND_NEXT = "Pass this appdir to the eval (--appdir or ORQUESTER_APPDIR). Logins renew by themselves until lent_until. Call box_return_accounts when the run ends.";
 
 function replyFields(reply: unknown): Record<string, unknown> {
   if (reply === "notify") return { delivery: "posted", subscriptionId: "sub-3001", willNotify: true, hint: NOTIFY_HINT };
@@ -170,13 +164,13 @@ export function defaultResult(name: string, args: Record<string, unknown>, state
     case "html_preview":
       return { width: args.width ?? 728, contentHeight: 640, capturedHeight: 640, consoleMessages: [] };
     case "html_render":
-      return { htmlRender: { title: args.title ?? "Page", height: args.height ?? 640 }, message: HTML_RENDER_MESSAGE };
+      return { htmlRender: { title: args.title ?? "Page", height: args.height ?? 640 }, message: HTML_RENDER_SHOWN_MESSAGE };
     case "show_image": {
       const images = (Array.isArray(args.images) ? args.images : []).map((_, i) => ({ attachmentId: `eval-image-${i + 1}-png`, markdown: `![image](attachment:eval-image-${i + 1}-png)` }));
-      return { imageRef: { images: images.map(({ attachmentId }) => ({ attachmentId, mimeType: "image/png" })) }, images, shown: images.length, message: "Shown to the user above your reply: don't describe what they can now see." };
+      return { imageRef: { images: images.map(({ attachmentId }) => ({ attachmentId, mimeType: "image/png" })) }, images, shown: images.length, message: IMAGE_SHOWN_MESSAGE };
     }
     case "request_secret":
-      return { secretRequest: { name: args.name ?? "SECRET", outcome: "provided" }, value: "sk_test_eval_00000000", note: SECRET_PROVIDED_NOTE };
+      return { secretRequest: { name: args.name ?? "SECRET", outcome: "provided" }, value: "sk_test_eval_00000000", note: SECRET_REQUEST_NOTES.provided };
     case "create_box":
       return {
         box_id: "box-5001",

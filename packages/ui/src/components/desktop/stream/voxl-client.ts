@@ -1,17 +1,18 @@
-// The voxl stream client: H.264 stripes over the daemon's voxl relay (`/ws-desktop-voxl/:id`, spec
-// 2026-11-10 R4.4–R4.5), decoded with WebCodecs, behind `DesktopStreamClient`.
+// The voxl stream client: H.264 stripes over the daemon's voxl relay (`/ws-desktop-voxl/:id`),
+// decoded with WebCodecs, behind `DesktopStreamClient`.
 //
 // Portions derived from voxl (https://github.com/tembo/voxl), MIT License, Copyright (c) 2026 Tembo
-// (web/src/client/{main,video,cursor,keyboard,pointer,clipboard,resize}.ts).
+// (web/src/client/{main,video,cursor,pointer,clipboard,resize}.ts).
 
 import type { DesktopSize } from "@orquester/api";
 import { exitPoint } from "../desktop-pointer";
-import { isModifierCode, keysymForKeyEvent } from "../desktop-keys";
+import { APPLE_PLATFORM, WINDOWS_PLATFORM } from "../desktop-keys";
+import { blockTouches } from "./block-touches";
 import type { DesktopPointerButton, DesktopStreamClient, DesktopStreamEvents, DesktopViewMode } from "./types";
 import { openVoxlConnection, type VoxlConnectionEvent, type VoxlConnectionHandle } from "./voxl/connection";
+import { VoxlKeyboard } from "./voxl/keyboard";
 import {
   actualSizeBox,
-  clientToDisplayPoint,
   containBox,
   cursorScale,
   displayToClientPoint,
@@ -33,7 +34,7 @@ import VoxlWorker from "./voxl/voxl.worker.ts?worker";
  * - **Layout:** the canvas is the display's size in pixels, laid out by CSS: contained and centered
  *   for Fit and fixed-scale, 1:1 and drag-to-pan for fixed-pan. Sizes come from the container's
  *   layout size (a `ResizeObserver`), never its client rect, which the view's zoom transforms.
- * - **Size:** Fit with `driveSize` asks for the container's size in device pixels (`sz`), debounced;
+ * - **Size:** Fit with `driveSize` asks for the container's size in CSS pixels (`sz`), debounced;
  *   `requestSize` sends `sz` until a `hello` reports the size. Only when the server resizes.
  * - **Input:** mouse (and pen and touch while native input is on) on the canvas, keys while it has
  *   focus, the sink for the gesture layer and key bar; all as voxl commands.
@@ -49,8 +50,6 @@ const SIZE_ATTEMPTS = 5;
 const SIZE_RETRY_MS = 1500;
 /** A left-button drag of more than this many CSS px pans the actual-size view instead of clicking. */
 const PAN_THRESHOLD_PX = 3;
-/** noVNC's Mac/iOS test, as the view's: Cmd maps to Alt_L there. */
-const APPLE_PLATFORM = typeof navigator !== "undefined" && /mac|ipad|iphone|ipod/i.test(navigator.platform);
 
 /** `MouseEvent.buttons` bits → X buttons (DOM swaps middle and right). */
 const DOM_BUTTON_BITS: readonly [bit: number, xButton: number][] = [
@@ -100,8 +99,10 @@ export class VoxlStreamClient implements DesktopStreamClient {
   /** Fixed-pan: a left-button press that pans when it moves, or clicks when it does not. */
   private pan: { x: number; y: number; left: number; top: number; moved: boolean } | null = null;
   private lastMove = "";
-  /** Keys pressed by the hardware keyboard: `code` → the keysym sent, so a release matches. */
-  private readonly heldKeys = new Map<string, number>();
+  /** The hardware keyboard. */
+  private readonly keyboard = new VoxlKeyboard(APPLE_PLATFORM ? "apple" : WINDOWS_PLATFORM ? "windows" : "other", (keysym, down) =>
+    this.send(voxlCmd.key(keysym, down))
+  );
   private scrollQueue = { x: 0, y: 0, frame: 0 };
 
   private cursorMessage: ArrayBuffer | null = null;
@@ -129,7 +130,6 @@ export class VoxlStreamClient implements DesktopStreamClient {
     const root = document.createElement("div");
     root.style.cssText = `position:absolute;inset:0;overflow:hidden;background:${DISPLAY_BACKGROUND}`;
     const canvas = document.createElement("canvas");
-    canvas.dataset.desktopSurface = "";
     canvas.tabIndex = -1;
     canvas.style.cssText = "position:absolute;display:block;outline:none;touch-action:none;user-select:none";
     canvas.width = 0;
@@ -156,6 +156,7 @@ export class VoxlStreamClient implements DesktopStreamClient {
     if (this.fitTimer !== null) clearTimeout(this.fitTimer);
     this.fitTimer = null;
     this.clearSizeRequest();
+    this.keyboard.reset();
     if (this.scrollQueue.frame !== 0) cancelAnimationFrame(this.scrollQueue.frame);
     this.scrollQueue = { x: 0, y: 0, frame: 0 };
     this.transport?.close();
@@ -205,18 +206,6 @@ export class VoxlStreamClient implements DesktopStreamClient {
     this.canvas?.focus({ preventScroll: true });
   }
 
-  surface(): HTMLElement | null {
-    return this.hello ? this.canvas : null;
-  }
-
-  clientToDisplay(clientX: number, clientY: number): { x: number; y: number } | null {
-    const { canvas, hello, root } = this;
-    if (!canvas || !hello || !root) return null;
-    // Rendered rects: they include the view's zoom transform. Panned at actual size, the canvas
-    // reaches past what the root shows.
-    return clientToDisplayPoint(canvas.getBoundingClientRect(), { width: hello.w, height: hello.h }, clientX, clientY, root.getBoundingClientRect());
-  }
-
   displayToClient(x: number, y: number): { x: number; y: number } | null {
     const { canvas, hello } = this;
     if (!canvas || !hello) return null;
@@ -244,7 +233,7 @@ export class VoxlStreamClient implements DesktopStreamClient {
   }
 
   releaseAll(): void {
-    this.heldKeys.clear();
+    this.keyboard.reset();
     this.nativeButtons.clear();
     this.pan = null;
     if (this.scrollQueue.frame !== 0) cancelAnimationFrame(this.scrollQueue.frame);
@@ -327,8 +316,6 @@ export class VoxlStreamClient implements DesktopStreamClient {
   private onConnectionEvent(event: VoxlConnectionEvent): void {
     if (this.disposed || this.ended) return;
     switch (event.t) {
-      case "open":
-        return;
       case "hello":
         this.onHello(event.hello);
         return;
@@ -339,9 +326,6 @@ export class VoxlStreamClient implements DesktopStreamClient {
         this.cursorMessage = event.buf;
         this.cursorKey = "";
         this.applyCursor();
-        return;
-      case "stats":
-        this.events?.stats({ fps: Math.round(event.fps), kbps: Math.round(event.kbps) });
         return;
       case "log":
         console.warn("[voxl]", event.s);
@@ -410,7 +394,7 @@ export class VoxlStreamClient implements DesktopStreamClient {
     if (this.mode.kind !== "fit" || !this.mode.driveSize) return;
     // CSS pixels, as the RFB client's Fit sizes the display: text looks the same size on both
     // backends, and the touch text-size presets are what trade size for space on dense screens.
-    const size = fitRequestSize({ width: container.clientWidth, height: container.clientHeight }, 1);
+    const size = fitRequestSize({ width: container.clientWidth, height: container.clientHeight });
     if (!size) return;
     const key = `${size.width}x${size.height}`;
     if (key === this.lastFitSize) return;
@@ -546,10 +530,10 @@ export class VoxlStreamClient implements DesktopStreamClient {
     on(canvas, "pointerleave", (e) => this.parkPointer(e));
     on(canvas, "contextmenu", (e) => e.preventDefault());
     on(canvas, "wheel", (e) => this.onWheel(e), { passive: false });
-    on(canvas, "keydown", (e) => this.onKeyDown(e));
-    on(canvas, "keyup", (e) => this.onKeyUp(e));
-    on(canvas, "blur", () => this.releaseKeys());
-    const onWindowBlur = () => this.releaseKeys();
+    on(canvas, "keydown", (e) => this.keyboard.down(e));
+    on(canvas, "keyup", (e) => this.keyboard.up(e));
+    on(canvas, "blur", () => this.keyboard.release());
+    const onWindowBlur = () => this.keyboard.release();
     window.addEventListener("blur", onWindowBlur);
     this.cleanups.push(() => window.removeEventListener("blur", onWindowBlur));
   }
@@ -570,6 +554,7 @@ export class VoxlStreamClient implements DesktopStreamClient {
     if (kind === "down" && e.defaultPrevented) return;
     const canvas = this.canvas;
     if (kind === "down") {
+      this.keyboard.flush();
       e.preventDefault();
       canvas?.focus({ preventScroll: true });
       try {
@@ -662,6 +647,7 @@ export class VoxlStreamClient implements DesktopStreamClient {
     const hello = this.hello;
     const canvas = this.canvas;
     if (!hello || !canvas) return;
+    this.keyboard.flush();
     const at = this.toDisplay(e.clientX, e.clientY);
     if (at) this.sendMove(at.x, at.y);
     const rect = canvas.getBoundingClientRect();
@@ -686,43 +672,6 @@ export class VoxlStreamClient implements DesktopStreamClient {
     });
   }
 
-  // ---- Keyboard ----------------------------------------------------------------
-
-  private onKeyDown(e: KeyboardEvent): void {
-    if (e.isComposing || e.keyCode === 229) return;
-    const keysym = keysymForKeyEvent(e, APPLE_PLATFORM);
-    if (keysym === null) return;
-    e.preventDefault();
-    const id = e.code || `key:${e.key}`;
-    const held = this.heldKeys.get(id);
-    // The desktop repeats a held key itself (spec R3.7).
-    if (e.repeat && held !== undefined) return;
-    // macOS sends no keyup for keys released while Cmd is down: tap them (as noVNC does).
-    if (APPLE_PLATFORM && e.metaKey && !isModifierCode(e.code)) {
-      this.send(voxlCmd.key(keysym, true));
-      this.send(voxlCmd.key(keysym, false));
-      return;
-    }
-    // A key already down keeps the keysym it went down with.
-    const sent = held ?? keysym;
-    this.heldKeys.set(id, sent);
-    this.send(voxlCmd.key(sent, true));
-  }
-
-  private onKeyUp(e: KeyboardEvent): void {
-    const id = e.code || `key:${e.key}`;
-    const keysym = this.heldKeys.get(id);
-    if (keysym === undefined) return;
-    e.preventDefault();
-    this.heldKeys.delete(id);
-    this.send(voxlCmd.key(keysym, false));
-  }
-
-  private releaseKeys(): void {
-    for (const keysym of this.heldKeys.values()) this.send(voxlCmd.key(keysym, false));
-    this.heldKeys.clear();
-  }
-
   /** Off: touches in the container never reach the canvas nor make compatibility mouse events. */
   private applyNativeInput(): void {
     const container = this.container;
@@ -733,14 +682,6 @@ export class VoxlStreamClient implements DesktopStreamClient {
       return;
     }
     if (this.removeTouchBlock) return;
-    const block = (e: TouchEvent) => {
-      e.stopPropagation();
-      if (e.cancelable) e.preventDefault();
-    };
-    const types = ["touchstart", "touchmove", "touchend", "touchcancel"] as const;
-    for (const type of types) container.addEventListener(type, block, { capture: true, passive: false });
-    this.removeTouchBlock = () => {
-      for (const type of types) container.removeEventListener(type, block, { capture: true });
-    };
+    this.removeTouchBlock = blockTouches(container);
   }
 }

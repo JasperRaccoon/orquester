@@ -2,11 +2,8 @@
 // sub-workflow", "a workflow uses a saved prompt" and "a workflow uses an Agent Profile". One source for the daemon's reference index
 // (`apps/daemon/src/workflows/reference-index.ts`), the MCP's previews and the saved-prompt rows.
 
+import { isRecord } from "@orquester/config/json";
 import type { WorkflowNode, WorkflowProject } from "./types.ts";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** What one definition names: its project, its blocks' overrides, its sub-workflows. */
 export interface WorkflowMembers {
@@ -54,7 +51,7 @@ export function savedPromptIdsOf(workflow: { nodes?: readonly { type: string; co
 }
 
 /**
- * THE rule for "a workflow uses an Agent Profile" (spec 2026-10-18 §5.5; one source for the
+ * THE rule for "a workflow uses an Agent Profile" (one source for the
  * reference index and the profile delete guard): an agent block — a disabled one too — whose
  * `config.profileId` names one. The id, or null for any other block.
  */

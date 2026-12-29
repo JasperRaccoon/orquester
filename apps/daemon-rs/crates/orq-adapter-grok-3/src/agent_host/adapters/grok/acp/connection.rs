@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/connection.ts
 //!
-//! ACP client: a peer bound to a real child process (spec §3.1, §4.5 Grok). Ported from T3 Code (MIT):
+//! ACP client: a peer bound to a real child process. Ported from T3 Code (MIT):
 //! `apps/server/src/provider/acp/AcpSessionRuntime.ts` (the spawn/handshake half) and `AcpStderr.ts`.
 //!
 //! Everything process-shaped lives here so [`AcpPeer`] stays transport-free and testable: spawning through `support/spawn.rs`, NDJSON line
 //! framing, stderr capture/classification/redaction, the bounded handshake, and the "a dead child fails every parked request **before**
-//! anything else" rule of §3.1.
+//! anything else" rule.
 use indexmap::IndexSet;
 use super::redact::{RedactAcpOptions, redact_acp_frame};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::meta::ACP_PROTOCOL_VERSION;
@@ -20,7 +20,7 @@ use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINE
 use rt::time::set_timeout;
 use rt::{Env, Result, json};
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Grok declares **no client capabilities**: the agent then never calls `fs/*` or `terminal/*` back, which is why those five client methods
@@ -42,7 +42,7 @@ pub type AcpSpawnChild = Rc<dyn Fn(SpawnProviderChildOptions) -> Result<Rc<Provi
 /// What [`AcpConnection::spawn`] starts, and who hears of it. The callbacks may call back into the connection. The connection keeps them
 /// until the child's exit was reported.
 pub struct AcpConnectionOptions {
-    /// Absolute path to the resolved binary. Never a bare name (§10).
+    /// Absolute path to the resolved binary. Never a bare name.
     pub command: String,
     pub args: Vec<String>,
     pub env: Env,
@@ -54,15 +54,16 @@ pub struct AcpConnectionOptions {
     pub on_raw_frame: Option<Rc<dyn Fn(AcpFrameDirection, &Value)>>,
     /// One classified stderr line; the `drop` ones are not reported.
     pub on_stderr_line: Option<Rc<dyn Fn(&ClassifiedStderrLine)>>,
+    /// The detail is ALREADY REDACTED, as a raw frame is.
     pub on_warning: Option<Rc<dyn Fn(&str, Option<&Value>)>>,
     /// The child is gone: how it ended, and the redacted stderr tail. Called exactly once, AFTER every parked request has been failed, so a
-    /// handler can settle the turn knowing nothing is still waiting (§3.1).
+    /// handler can settle the turn knowing nothing is still waiting.
     pub on_exit: Option<Box<dyn FnOnce(&ChildExitReason, &str)>>,
     /// Overrides `AGENT_HOST_DEADLINES.handshake_ms`.
     pub handshake_timeout_ms: Option<i64>,
     /// Passed to the peer: see `AcpPeerOptions::agent_own_reply_ids`.
     pub agent_own_reply_ids: Option<IndexSet<String>>,
-    /// boxes (spec 2026-10-19 §8.5): start the child elsewhere, in a box through `orq-agent` (`boxes/remote_child.rs`), with the same
+    /// boxes: start the child elsewhere, in a box through `orq-agent` (`boxes/remote_child.rs`), with the same
     /// `ProviderChild` shape. Absent: `spawn_provider_child`.
     pub spawn_child: Option<AcpSpawnChild>,
 }
@@ -109,7 +110,6 @@ pub struct AcpConnection {
     on_stderr_line: RefCell<Option<Rc<dyn Fn(&ClassifiedStderrLine)>>>,
     /// Taken when the exit is reported.
     on_exit: RefCell<Option<Box<dyn FnOnce(&ChildExitReason, &str)>>>,
-    exit_seen: Cell<bool>,
 }
 
 impl AcpConnection {
@@ -124,14 +124,20 @@ impl AcpConnection {
 
         let stderr = Rc::new(StderrCapture::new(ClassifyOptions { home_dirs: options.home_dirs.clone(), ..Default::default() }));
         // `NdjsonWriter` exists for exactly this: a wedged agent that stops reading stdin would otherwise buffer every outbound frame, prompt
-        // bodies and permission replies included, with no ceiling (Q1 #31).
+        // bodies and permission replies included, with no ceiling.
         let writer = NdjsonWriter::new(Rc::new(child.stdin.clone()));
-        let home_dirs = options.home_dirs;
+        let home_dirs: Rc<[String]> = options.home_dirs.into();
+        let warned_home_dirs = home_dirs.clone();
         let peer = AcpPeer::new(AcpPeerOptions {
             on_frame: options.on_raw_frame.map(|on_raw_frame| -> Rc<dyn Fn(AcpFrameDirection, &Value)> {
                 Rc::new(move |direction, frame| on_raw_frame(direction, &redact_acp_frame(frame, RedactAcpOptions { home_dirs: &home_dirs })))
             }),
-            on_warning: options.on_warning,
+            on_warning: options.on_warning.map(|on_warning| -> Rc<dyn Fn(&str, Option<&Value>)> {
+                Rc::new(move |message, detail| {
+                    let detail = detail.map(|detail| redact_acp_frame(detail, RedactAcpOptions { home_dirs: &warned_home_dirs }));
+                    on_warning(message, detail.as_ref());
+                })
+            }),
             agent_own_reply_ids: options.agent_own_reply_ids,
             ..AcpPeerOptions::new(move |line| {
                 writer.write_line(line);
@@ -147,7 +153,6 @@ impl AcpConnection {
             handshake_timeout_ms: options.handshake_timeout_ms,
             on_stderr_line: RefCell::new(options.on_stderr_line),
             on_exit: RefCell::new(options.on_exit),
-            exit_seen: Cell::new(false),
         });
         connection.attach();
         Ok(connection)
@@ -168,11 +173,10 @@ impl AcpConnection {
         self.stderr.excerpt()
     }
 
-    /// `initialize`, then **unconditionally** `authenticate`: the agent's own `authMethods` are not consulted for *whether* to call it, because
-    /// `13-errors-and-rpcs.ndjson` shows `authenticate` accepting an unadvertised id with `{}`, so it can never be used to probe support.
-    /// Which id is sent DOES come from the handshake: `_meta.defaultAuthMethodId` is the field that actually tracks the login state
-    /// (`"cached_token"` with a bound account home, `null` without one). An interactive sign-in is never selected by itself: no usable id
-    /// means no `authenticate`.
+    /// `initialize`, then `authenticate` with the caller's id or the one [`resolve_auth_method_id`] picks; with neither, or with
+    /// `skip_authenticate`, none is sent. `authenticate` cannot probe support: `13-errors-and-rpcs.ndjson` shows it accepting an unadvertised
+    /// id with `{}`. `_meta.defaultAuthMethodId` tracks the login state (`"cached_token"` with a bound account home, `null` without one). An
+    /// interactive sign-in is never selected by itself.
     pub async fn handshake(&self, input: AcpHandshakeInput) -> Result<InitializeResponse> {
         let timeout_ms = self.handshake_timeout_ms.unwrap_or(AGENT_HOST_DEADLINES.handshake_ms);
         let params = json!({
@@ -216,9 +220,9 @@ impl AcpConnection {
             for line in reader.flush() {
                 this.peer.handle_line(&line);
             }
-            // A child that closes stdout but stays alive would leave the deadline-less `session/prompt` parked forever (R4 #16). Give the exit
+            // A child that closes stdout but stays alive would leave the deadline-less `session/prompt` parked forever. Give the exit
             // watcher the kill grace to settle it properly; if the process really is still there after that, close the peer so every in-flight
-            // request fails exactly once, as §3.1 requires.
+            // request fails exactly once.
             let _ = set_timeout(DEFAULT_KILL_GRACE_MS, move || {
                 if !this.child.has_exited() {
                     this.peer.close("grok: the agent closed its stdout while still running", None);
@@ -243,12 +247,9 @@ impl AcpConnection {
                 rt::promise::after_microtasks(1).await;
             }
             let reason = exited.await;
-            if this.exit_seen.replace(true) {
-                return;
-            }
             this.report_stderr(this.stderr.flush());
             this.on_stderr_line.take();
-            // ORDER IS THE CONTRACT (§3.1): every parked request is failed first, so an `on_exit` handler settling the turn cannot race a caller
+            // ORDER IS THE CONTRACT: every parked request is failed first, so an `on_exit` handler settling the turn cannot race a caller
             // still awaiting a reply that can never arrive.
             this.peer.close(&format!("grok: child {}", describe_exit(&reason)), Some(&this.stderr.excerpt()));
             let on_exit = this.on_exit.take();
@@ -274,7 +275,7 @@ impl AcpConnection {
 ///
 /// README observation 2: with a bound logged-in home the agent advertises `cached_token` and names it as `_meta.defaultAuthMethodId`; **without**
 /// one the list collapses to `[{"id":"grok.com","description":"Sign in with Grok"}]` and `defaultAuthMethodId` is `null`. A "first advertised
-/// method" fallback is precisely a rule for picking the sign-in on exactly the home where it must not be picked (R4 #2).
+/// method" fallback is precisely a rule for picking the sign-in on exactly the home where it must not be picked.
 const INTERACTIVE_AUTH_METHOD_IDS: [&str; 3] = ["grok.com", "x.ai", "browser"];
 
 /// Non-interactive ids, in preference order, when the agent names no default.

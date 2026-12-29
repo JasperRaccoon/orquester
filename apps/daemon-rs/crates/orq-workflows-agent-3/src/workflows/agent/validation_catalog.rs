@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/validation-catalog.ts
 //!
-//! The agent catalogue validation checks chains against (`unknown_agent` / `unknown_model`, spec §7.2).
+//! The agent catalogue validation checks chains against (`unknown_agent` / `unknown_model`).
 //!
 //! Validation is synchronous (the store validates on every write and every summary), the catalogue is not: it is the registry's chat agents plus
 //! the provider snapshots' models, read through the daemon's own REST (`load_agents`, the very read an agent block's run-time check makes). So it
@@ -97,7 +97,12 @@ impl CachedCatalog {
                     }
                 }
             }
-            let _read = me.in_flight.take();
+            if mine == me.generation.get() {
+                let _read = me.in_flight.take();
+            } else if me.stale() {
+                // `expire()` overtook this read: whoever waits on it gets the newer one.
+                me.refresh().await;
+            }
         });
         // A read that ended without waiting has already cleared `in_flight`.
         if !read.is_settled() {

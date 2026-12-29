@@ -35,12 +35,8 @@ export const StatusMark: React.FC<{ status: GitFileStatus; size?: number; classN
 };
 
 /** Lines added and removed. Nothing for a side with none. */
-export const LineCounts: React.FC<{ additions: number; deletions: number; className?: string }> = ({
-  additions,
-  deletions,
-  className
-}) => (
-  <span className={cn("inline-flex shrink-0 gap-1.5 text-micro font-medium tabular-nums", className)}>
+export const LineCounts: React.FC<{ additions: number; deletions: number }> = ({ additions, deletions }) => (
+  <span className="inline-flex shrink-0 gap-1.5 text-micro font-medium tabular-nums">
     {additions > 0 && <span className="text-[color:var(--git-added)]">+{additions.toLocaleString()}</span>}
     {deletions > 0 && <span className="text-[color:var(--git-deleted)]">−{deletions.toLocaleString()}</span>}
   </span>

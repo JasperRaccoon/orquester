@@ -1,10 +1,10 @@
 //! The `z` namespace: one constructor per schema kind, and the names TS reads off `z`.
 use crate::schema::{ArrayDef, DiscriminatedDef, Effect, Kind, Limit, ObjectDef, UnknownKeys, ordered};
-use rt::json::{Map, Value};
+use rt::json::Value;
 use std::rc::Rc;
 
-pub use crate::error::{IssueData, PathSegment, ZodError, ZodIssue, ZodIssueCode, default_error_map, set_error_map};
-pub use crate::schema::{DatetimeOptions, IpVersion, ParseParams, RefinementCtx, Schema, ZodParams, ZodRawShape, ZodTypeAny};
+pub use crate::error::{IssueData, PathSegment, ZodError, ZodIssue, ZodIssueCode};
+pub use crate::schema::{DatetimeOptions, ParseParams, RefinementCtx, Schema, ZodParams, ZodRawShape, ZodTypeAny};
 pub use crate::val::{NEVER, UNDEFINED, Val};
 
 /// `z.string()`.
@@ -50,12 +50,6 @@ pub fn literal(value: impl Into<Value>) -> Schema {
 /// `z.enum([...])`.
 pub fn enum_<S: AsRef<str>>(values: impl IntoIterator<Item = S>) -> Schema {
     Kind::Enum(values.into_iter().map(|v| v.as_ref().to_string()).collect()).into()
-}
-/// `z.nativeEnum(values)`: the TS enum object, reverse mappings included.
-pub fn native_enum<K: AsRef<str>>(values: impl IntoIterator<Item = (K, Value)>) -> Schema {
-    let mut values: Map<String, Value> = values.into_iter().map(|(k, v)| (k.as_ref().to_string(), v)).collect();
-    rt::json::order_keys(&mut values);
-    Kind::NativeEnum(Rc::new(values)).into()
 }
 /// `z.array(item)`.
 pub fn array(item: Schema) -> Schema {
@@ -104,17 +98,12 @@ fn discriminators(schema: &Schema) -> Vec<Option<Value>> {
         Kind::Effects(s, _) | Kind::Default(s, _) | Kind::Catch(s, _) | Kind::Branded(s) | Kind::Readonly(s) => discriminators(s),
         Kind::Literal(value) => vec![value.clone()],
         Kind::Enum(values) => values.iter().map(|v| Some(v.as_str().into())).collect(),
-        Kind::NativeEnum(values) => values.values().cloned().map(Some).collect(),
         Kind::Undefined => vec![None],
         Kind::Null => vec![Some(Value::Null)],
         Kind::Optional(s) => after(None, s),
         Kind::Nullable(s) => after(Some(Value::Null), s),
         _ => vec![],
     }
-}
-/// `z.intersection(a, b)`: both parse the value, the results are merged.
-pub fn intersection(left: Schema, right: Schema) -> Schema {
-    Kind::Intersection(left, right).into()
 }
 /// `z.tuple([a, b])`; `.rest(schema)` allows more items.
 pub fn tuple(items: impl IntoIterator<Item = Schema>) -> Schema {
@@ -139,10 +128,6 @@ pub fn optional(schema: Schema) -> Schema {
 /// `z.nullable(schema)`: like `.nullable()`, but does not take the description along.
 pub fn nullable(schema: Schema) -> Schema {
     Kind::Nullable(schema).into()
-}
-/// `z.pipeline(a, b)`.
-pub fn pipeline(from: Schema, to: Schema) -> Schema {
-    from.pipe(to)
 }
 /// `z.preprocess((value) => …, schema)`: `value` is raw input, `undefined` included.
 pub fn preprocess<R: Into<Val>>(f: impl Fn(Val) -> R + 'static, schema: Schema) -> Schema {

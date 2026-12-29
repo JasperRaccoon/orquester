@@ -3,7 +3,8 @@
  *
  * Cache strategy:
  *   - navigations: network-first, falling back to cached /index.html when
- *     offline or when the network has not answered in 3.5 s (a bad link)
+ *     offline or when the network has not answered in 3.5 s (a bad link); a
+ *     navigation to another file is that file's own request, not the app's
  *   - /assets/* (content-hashed): cache-first, trimmed to ~200 entries, never
  *     evicting the assets the cached shell (/index.html) loads itself
  *   - root static files (icons, manifest, theme-boot.js): network-first with
@@ -90,6 +91,13 @@ function isBypassed(url) {
     }
   }
   return false;
+}
+
+// Whether a navigation asks for the app. The daemon answers a path that names
+// no file with /index.html; one that names a file (/embed/LICENSES.txt, an
+// icon) is that file opened in a tab.
+function isShellPath(pathname) {
+  return pathname === "/index.html" || pathname.slice(pathname.lastIndexOf("/") + 1).indexOf(".") === -1;
 }
 
 // The /assets/ paths a shell document loads itself: its entry script, its
@@ -253,8 +261,8 @@ self.addEventListener("fetch", function (event) {
   // Never intercept auth/streaming/websocket/health/mcp surfaces.
   if (isBypassed(url)) return;
 
-  if (request.mode === "navigate") {
-    // Cache every successful navigation under the offline shell's lookup key.
+  if (request.mode === "navigate" && isShellPath(url.pathname)) {
+    // Cache every successful app navigation under the offline shell's lookup key.
     event.respondWith(networkFirstWithTimeout(event, "/index.html"));
     return;
   }
@@ -264,7 +272,7 @@ self.addEventListener("fetch", function (event) {
     return;
   }
 
-  // Root static files (icons, manifest, favicons): network-first, cache on ok.
+  // Root static files (icons, manifest, favicons) and /embed: network-first, cache on ok.
   event.respondWith(networkFirstWithTimeout(event, request));
 });
 
@@ -289,7 +297,7 @@ self.addEventListener("push", function (event) {
       // A session's notification names the session (its tap opens that tab).
       sessionId: typeof payload.sessionId === "string" ? payload.sessionId : undefined,
       // A workflow run's notification names its run (daemon push.ts, notifyWorkflowRun);
-      // a gate's (spec 2026-11-10 §6.4) names the gate of that run too.
+      // a gate's names the gate of that run too.
       workflowId: typeof payload.workflowId === "string" ? payload.workflowId : undefined,
       runId: typeof payload.runId === "string" ? payload.runId : undefined,
       gateId: typeof payload.gateId === "string" ? payload.gateId : undefined

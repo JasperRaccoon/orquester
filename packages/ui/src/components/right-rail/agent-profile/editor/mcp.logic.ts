@@ -1,11 +1,12 @@
 /**
- * The MCP server editor's rules (agent profile spec §7.4, §8): the form it
+ * The MCP server editor's rules: the form it
  * edits, the draft it sends, and what makes a form unsaveable.
  *
  * Secrets. An env or header entry already on disk arrives as `{key, set}` —
  * never its value — and stays `{key, keep: true}` until the owner replaces
  * it (`{key, value}`) or removes it (absent from the draft). A value is never
- * prefilled, and nothing here logs one.
+ * prefilled, and nothing here logs one. An entry whose value the server no
+ * longer has (`missing`) takes a new value or is removed.
  */
 
 import {
@@ -36,6 +37,7 @@ import { profileError } from "./errors";
  * One env or header row.
  * - `existing` — set on disk, untouched: sent as `keep`.
  * - `replace` — set on disk, a new value typed: sent as `{key, value}`.
+ * - `missing` — its value is gone from disk: a new one is required, sent as `{key, value}`.
  * - `new` — added here: sent as `{key, value}`.
  * A removed row is simply gone from the list, and so absent from the draft.
  */
@@ -44,7 +46,7 @@ export interface SecretRow {
   id: string;
   key: string;
   value: string;
-  state: "existing" | "replace" | "new";
+  state: "existing" | "missing" | "replace" | "new";
 }
 
 let rowSeq = 0;
@@ -54,7 +56,7 @@ function nextRowId(): string {
 }
 
 function secretRowsFromView(entries: readonly SecretEntryView[] | undefined): SecretRow[] {
-  return (entries ?? []).map((entry) => ({ id: nextRowId(), key: entry.key, value: "", state: "existing" }));
+  return (entries ?? []).map((entry) => ({ id: nextRowId(), key: entry.key, value: "", state: entry.missing ? "missing" : "existing" }));
 }
 
 export function newSecretRow(key = "", value = ""): SecretRow {
@@ -99,6 +101,8 @@ function validateSecretRows(kind: SecretRowsKind, rows: readonly SecretRow[]): R
       errors[row.id] = `${key} is listed twice`;
     } else if (row.state === "replace" && row.value === "") {
       errors[row.id] = "Type the new value, or keep the current one";
+    } else if (row.state === "missing" && row.value === "") {
+      errors[row.id] = "Its value is missing: type it, or remove the row";
     }
     seen.add(identity);
   }
@@ -203,11 +207,24 @@ export function parsePastedCommandLine(text: string): ParsedCommandLine | null {
 /** An advanced field's value as edited: text for number/string/string-list (one per line), or a switch. */
 type AdvancedValue = string | boolean;
 
+/**
+ * One argument. `emptyKept` marks one that was empty on disk or in a pasted
+ * line: it is sent even while empty, unlike the blank row "Add argument" leaves.
+ */
+export interface ArgRow {
+  value: string;
+  emptyKept: boolean;
+}
+
+export function argRows(args: readonly string[]): ArgRow[] {
+  return args.map((value) => ({ value, emptyKept: value === "" }));
+}
+
 export interface McpForm {
   name: string;
   transport: McpTransport;
   command: string;
-  args: string[];
+  args: ArgRow[];
   cwd: string;
   url: string;
   env: SecretRow[];
@@ -217,9 +234,7 @@ export interface McpForm {
 
 /** What the form started from, for the draft's merge rules. */
 interface McpFormOrigin {
-  /** The server's name on disk (edit), else `null`. */
-  name: string | null;
-  /** Its advanced values on disk, including keys the editor does not show (kept as they are). */
+  /** The server's advanced values on disk, including keys the editor does not show (kept as they are). */
   advanced: Record<string, unknown>;
 }
 
@@ -256,7 +271,7 @@ export function initialMcpForm(agent: AgentProfileAgentId, view?: McpServerView)
     name: view?.name ?? "",
     transport,
     command: view?.command ?? "",
-    args: [...(view?.args ?? [])],
+    args: argRows(view?.args ?? []),
     cwd: view?.cwd ?? "",
     url: view?.url ?? "",
     env: secretRowsFromView(view?.env),
@@ -266,7 +281,7 @@ export function initialMcpForm(agent: AgentProfileAgentId, view?: McpServerView)
 }
 
 export function mcpFormOrigin(view?: McpServerView): McpFormOrigin {
-  return { name: view?.name ?? null, advanced: { ...(view?.advanced ?? {}) } };
+  return { advanced: { ...(view?.advanced ?? {}) } };
 }
 
 /** The advanced fields worth opening the disclosure for: any with a value. */
@@ -293,13 +308,15 @@ function parseNumber(text: string): number | null {
 
 /**
  * The advanced part of the draft: every key on disk the editor does not show,
- * as it is; each shown field coerced to its type — a blank one left out, a
- * switch sent when on or when it was on disk.
+ * as it is; each shown field coerced to its type — a blank one left out (or
+ * `null` when it was on disk and `nullCleared`), a switch sent when on or when
+ * it was on disk.
  */
 function advancedDraft(
   agent: AgentProfileAgentId,
   values: Record<string, AdvancedValue>,
-  origin: McpFormOrigin
+  origin: McpFormOrigin,
+  nullCleared: boolean
 ): Record<string, unknown> {
   const specs = mcpAdvancedFields(agent);
   const shown = new Set(specs.map((spec) => spec.key));
@@ -315,24 +332,35 @@ function advancedDraft(
       continue;
     }
     const text = typeof value === "string" ? value : "";
+    let next: unknown = null;
     if (spec.type === "number") {
-      const parsed = parseNumber(text);
-      if (parsed !== null) out[spec.key] = parsed;
+      next = parseNumber(text);
     } else if (spec.type === "string-list") {
       const list = splitListText(text);
-      if (list.length > 0) out[spec.key] = list;
+      if (list.length > 0) next = list;
     } else if (text.trim() !== "") {
-      out[spec.key] = text.trim();
+      next = text.trim();
     }
+    if (next !== null || (nullCleared && spec.key in origin.advanced)) out[spec.key] = next;
   }
   return out;
 }
 
-export function mcpDraftFromForm(agent: AgentProfileAgentId, form: McpForm, origin: McpFormOrigin): McpServerDraft {
+/**
+ * `nullCleared`: say `null` for an advanced field that was on disk and is now
+ * blank. An agent's own config keeps the keys an update leaves out (Grok); a
+ * session profile replaces the whole set, so it needs none.
+ */
+export function mcpDraftFromForm(
+  agent: AgentProfileAgentId,
+  form: McpForm,
+  origin: McpFormOrigin,
+  { nullCleared = false }: { nullCleared?: boolean } = {}
+): McpServerDraft {
   const draft: McpServerDraft = { name: form.name.trim(), transport: form.transport };
   if (form.transport === "stdio") {
     draft.command = form.command.trim();
-    const args = form.args.filter((arg) => arg !== "");
+    const args = form.args.filter((arg) => arg.value !== "" || arg.emptyKept).map((arg) => arg.value);
     if (args.length > 0) draft.args = args;
     if (form.cwd.trim() !== "") draft.cwd = form.cwd.trim();
     const env = secretDrafts(form.env);
@@ -342,7 +370,7 @@ export function mcpDraftFromForm(agent: AgentProfileAgentId, form: McpForm, orig
     const headers = secretDrafts(form.headers);
     if (headers.length > 0) draft.headers = headers;
   }
-  const advanced = advancedDraft(agent, form.advanced, origin);
+  const advanced = advancedDraft(agent, form.advanced, origin, nullCleared);
   if (Object.keys(advanced).length > 0) draft.advanced = advanced;
   return draft;
 }

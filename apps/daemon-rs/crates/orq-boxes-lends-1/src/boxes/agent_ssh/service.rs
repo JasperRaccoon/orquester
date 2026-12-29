@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/boxes/agent-ssh/service.ts
 //!
-//! Direct SSH for agents (spec docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.3):
-//! `ssh orq-<name>` (and scp, rsync, git, `docker -H ssh://`) from an agent's bash reaches a
-//! box its chat owns, or a Free-use machine, through the daemon's `BoxConnection` to `orq-agent`. No
-//! public IP, no inbound port, and no SSH from the daemon to anything.
+//! Direct SSH for agents: `ssh orq-<name>` (and scp, rsync, git,
+//! `docker -H ssh://`) from an agent's bash reaches a box its chat owns, or
+//! a Free-use machine, through the daemon's `BoxConnection` to `orq-agent`.
+//! No public IP, no inbound port, and no SSH from the daemon to anything.
 //!
 //! - **Aliases follow the box records.** A chat gets `orq-<name>` for each temporary box it owns
 //!   (a rented box, or the owner's machine lent to it) once that box is ready, until the box is
@@ -40,7 +40,7 @@
 //!   counts as open until [`AgentSsh::chats_loaded`] says the chat list is loaded; then the
 //!   aliases of chats that closed (or vanished) while the daemon was down go, like a chat close.
 //!
-//! Security (spec §7.3): agents run as the daemon's user and can read the appdir; the per-chat
+//! Security: agents run as the daemon's user and can read the appdir; the per-chat
 //! scoping is bookkeeping and cleanup, not isolation. No key, config body or host key is logged.
 use super::authorized_keys::{authorized_key_line, rewrite_authorized_keys};
 use super::proxy_server::{SshProxyOutcome, SshProxyServer, SshProxyServerOptions};
@@ -52,25 +52,27 @@ use super::ssh_proxy_helper::SSH_PROXY_HELPER_COMMAND;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    AGENT_SSH_ALIAS_PREFIX, AgentSshKeyTag, BoxAgentCapability, BoxChannelSpec, BoxFsDirEntry, BoxFsKind, BoxFsMkdirParams, BoxFsRmParams, BoxFsStat,
-    BoxFsStatParams, BoxOs, BoxPathParams, BoxSshAuthorizedKey, BoxSshKeysParams, SSH_PROXY_PROTOCOL_VERSION, SshProxyErrorCode, SshProxyRefusal,
-    SshProxyRequest, SshProxyVia, agent_ssh_alias, agent_ssh_alias_name, agent_ssh_key_comment, box_methods,
+    AgentSshKeyTag, BoxAgentCapability, BoxChannelSpec, BoxFsDirEntry, BoxFsKind, BoxFsMkdirParams, BoxFsRmParams, BoxFsStat, BoxFsStatParams, BoxOs,
+    BoxPathParams, BoxSshAuthorizedKey, BoxSshKeysParams, SSH_PROXY_PROTOCOL_VERSION, SshProxyErrorCode, SshProxyRefusal, SshProxyRequest, SshProxyVia,
+    agent_ssh_alias, agent_ssh_alias_name, agent_ssh_key_comment, box_methods,
 };
-use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxHub, BoxReadFileOptions, BoxRegistry, BoxRequestOptions, BoxWriteFileOptions, ProjectLocation};
-use orq_boxes_service_2::machines::ports::{MachineSshAccessEntry, MachineSshAccessPort};
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxHub, BoxRegistry, BoxRequestOptions, BoxWriteFileOptions, ProjectLocation};
+use orq_boxes_service_2::machines::ports::{MachineSshAccessEntry, MachineSshAccessPort, MachineSshAlias};
+use orq_boxes_sync_1::boxes::tooling::install::read_box_text;
 use orq_boxes_temporary_1::boxes::temporary::contract::{TemporaryBoxSsh, TemporaryBoxSshAlias};
 use orq_boxes_temporary_1::boxes::temporary::project_forwards::{ProjectBoxForward, ProjectBoxForwardOpener, ProjectBoxForwardOptions, ProjectBoxUpstream};
 use orq_config_3::config_pkg::{
     StoredBox, agent_chat_thread_ssh_dir, agent_chat_thread_ssh_key_path, machine_ssh_key_path, managed_ssh_config_dir, managed_ssh_config_path,
     managed_ssh_known_hosts_path, ssh_proxy_socket_path,
 };
+use orq_root_1::shell_quote::shell_word;
 use rt::crypto::random_hex;
-use rt::events::Subscription;
+use rt::events::{Emitter, Subscription};
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::process::{ExecException, ExecFileOptions, exec_file};
 use rt::promise::tick;
 use rt::time::{Timer, set_timeout};
-use rt::{Error, LocalBoxFuture, Promise, Result, date, path, re, stream};
+use rt::{Error, LocalBoxFuture, Promise, Result, date, path};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -125,10 +127,6 @@ pub struct AgentSshDeps {
     pub include_setting: Rc<dyn Fn() -> LocalBoxFuture<'static, Result<bool>>>,
     /// The program that runs the ProxyCommand helper (TS `nodePath`). Default: this process's own executable.
     pub helper_program: Option<String>,
-    /// That program's first argument (TS `helperPath`). Default [`SSH_PROXY_HELPER_COMMAND`](super::ssh_proxy_helper::SSH_PROXY_HELPER_COMMAND).
-    pub helper_command: Option<String>,
-    /// Default `ssh-keygen` (from PATH).
-    pub ssh_keygen: Option<String>,
     /// Tests: where Phase 1 reads the sshd host keys in the box.
     pub sshd_host_key_files: Option<Vec<String>>,
     /// Epoch ms (default: the clock).
@@ -154,8 +152,6 @@ impl AgentSshDeps {
             project_forwards: None,
             include_setting,
             helper_program: None,
-            helper_command: None,
-            ssh_keygen: None,
             sshd_host_key_files: None,
             now: None,
             logger: None,
@@ -202,17 +198,14 @@ struct Placement {
     home: String,
     /// What was written, to skip a rewrite that changes nothing.
     written: String,
+    /// The box's known_hosts holds its pins: offered to the chat only then.
+    pinned: Cell<bool>,
 }
 /// Alias name → its copy.
 type Placements = Rc<RefCell<IndexMap<String, Rc<Placement>>>>;
 
 fn key_of(box_id: &str, thread_id: Option<&str>) -> String {
     format!("{box_id}/{}", thread_id.unwrap_or("*"))
-}
-
-/// One POSIX shell word, for the commands shown to agents.
-fn shell_word(value: &str) -> String {
-    if re!(r"^[A-Za-z0-9_./:@%+=-]+$").test(value) { value.to_owned() } else { format!("'{}'", value.replace('\'', r"'\''")) }
 }
 
 fn within() -> BoxRequestOptions {
@@ -226,23 +219,11 @@ async fn box_stat(connection: &dyn BoxConnection, path: &str) -> Result<Option<B
     connection.request(box_methods::FsStat, BoxFsStatParams { path: path.to_owned(), ..Default::default() }, within()).await
 }
 
-async fn read_box_text(connection: &dyn BoxConnection, path: &str) -> Result<Option<String>> {
-    if box_stat(connection, path).await?.is_none_or(|info| info.kind != BoxFsKind::File) {
-        return Ok(None);
-    }
-    let stream = connection.read_file(path, BoxReadFileOptions { length: Some(MAX_BOX_FILE_BYTES), ..Default::default() }).await?;
-    Ok(Some(stream::text(&stream.collect_bytes().await?).into_owned()))
-}
-
 async fn ensure_box_dir(connection: &dyn BoxConnection, path: &str) -> Result<()> {
     if box_stat(connection, path).await?.is_some_and(|info| info.kind == BoxFsKind::Dir) {
         return Ok(());
     }
     connection.request(box_methods::FsMkdir, BoxFsMkdirParams { path: path.to_owned(), recursive: Some(true), mode: Some(0o700) }, within()).await
-}
-
-async fn is_file(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|info| info.is_file())
 }
 
 async fn remove(path: &str) -> Result<()> {
@@ -322,7 +303,10 @@ pub struct AgentSsh {
     /// The chat list is loaded: `chats.is_open` is believed (before, every chat counts as open).
     chats_known: Cell<bool>,
     unsubscribers: RefCell<Vec<Subscription>>,
+    changes: Emitter<()>,
     files: RefCell<Promise<()>>,
+    /// Aliases are issued one at a time over all boxes, so that no two of them choose the same name.
+    issuing: RefCell<Promise<()>>,
     /// The Include line is in `~/.ssh/config` (the setting is on and writing it worked).
     include_active: Cell<bool>,
     proxy: RefCell<Option<Rc<SshProxyServer>>>,
@@ -348,7 +332,9 @@ impl AgentSsh {
             machines_synced: Cell::default(),
             chats_known: Cell::default(),
             unsubscribers: RefCell::default(),
+            changes: Emitter::new(),
             files: RefCell::new(Promise::resolved(())),
+            issuing: RefCell::new(Promise::resolved(())),
             include_active: Cell::default(),
             proxy: RefCell::default(),
             deadline_timer: RefCell::default(),
@@ -383,6 +369,9 @@ impl AgentSsh {
             Err(error) => self.warn("agent SSH: the Include setting could not be read; leaving ~/.ssh/config alone", &error, json!({})),
         }
         self.recover().await?;
+        if !self.aliases.borrow().is_empty() {
+            self.changes.emit(&());
+        }
         let this = self.this.clone();
         let proxy = SshProxyServer::new(SshProxyServerOptions {
             socket_path: ssh_proxy_socket_path(&self.deps.base_dir),
@@ -450,7 +439,7 @@ impl AgentSsh {
     /// The chat's live alias for a box, as the chat must type it; `None` when it has none (yet).
     pub fn alias_for(&self, thread_id: &str, box_id: &str) -> Option<AgentSshAliasInfo> {
         let alias = self.alias(&key_of(box_id, Some(thread_id))).filter(|alias| alias.ready.get())?;
-        if let Some(placed) = self.placement_of(thread_id, &alias.name) {
+        if let Some(placed) = self.placement_of(thread_id, &alias.name).filter(|placed| placed.pinned.get()) {
             let conf = shell_word(&format!("{}/.ssh/orquester/{}.conf", placed.home, alias.name));
             return Some(AgentSshAliasInfo { command: format!("ssh -F {conf} {}", alias.alias), alias: alias.alias.clone() });
         }
@@ -460,9 +449,13 @@ impl AgentSsh {
         }
         Some(AgentSshAliasInfo { alias: alias.alias.clone(), command: self.host_command(&alias) })
     }
-    /// A machine-level alias of a box (for `list_machines`), as any chat on the host types it.
-    pub fn machine_alias(&self, box_id: &str) -> Option<AgentSshAliasInfo> {
+    /// The box's live machine-level alias, for `thread_id`'s chat (`None`: anyone on this host); `None` when it has none (yet).
+    pub fn machine_alias_for(&self, box_id: &str, thread_id: Option<&str>) -> Option<AgentSshAliasInfo> {
         let alias = self.alias(&key_of(box_id, None)).filter(|alias| alias.ready.get())?;
+        // Machine-level aliases have no copy in a project's box, where a box project's chat runs ssh.
+        if thread_id.is_some_and(|thread_id| self.chat_project_box(thread_id).is_some()) {
+            return None;
+        }
         Some(AgentSshAliasInfo { alias: alias.alias.clone(), command: self.host_command(&alias) })
     }
     /// [`Self::alias_for`] once the box's alias work in flight is done (bounded): `create_box` answers with it.
@@ -553,6 +546,11 @@ impl AgentSsh {
     pub async fn set_include_enabled(&self, enabled: bool) {
         let this = self.rc();
         rt::spawn(async move { this.apply_include(enabled).await }).await;
+    }
+
+    /// An alias started or stopped working, or the command that opens it changed.
+    pub fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
+        self.changes.on(move |()| listener())
     }
 
     // The proxy (socket and project-box forwards)
@@ -656,14 +654,20 @@ impl AgentSsh {
         for alias in &revoked {
             self.revoke_on_host(alias).await?;
         }
-        for want in &wanted {
+        for want in wanted {
             if let Some(existing) = self.alias(&key_of(box_id, want.thread_id.as_deref())) {
                 existing.expires_at.set(want.expires_at);
                 continue;
             }
-            if let Err(error) = self.issue_on_host(box_id, want).await {
-                self.warn("agent SSH: an alias could not be issued", &error, json!({ "boxId": box_id }));
-            }
+            let (this, id, before) = (self.rc(), box_id.to_owned(), self.issuing.borrow().clone());
+            let issued = rt::spawn(async move {
+                before.await;
+                if let Err(error) = this.issue_on_host(&id, &want).await {
+                    this.warn("agent SSH: an alias could not be issued", &error, json!({ "boxId": id }));
+                }
+            });
+            self.issuing.replace(issued.clone());
+            issued.await;
         }
         self.sync_box(box_id, fresh).await?;
         self.write_known_hosts().await;
@@ -765,7 +769,7 @@ impl AgentSsh {
         let tag = AgentSshKeyTag { thread_id: want.thread_id.clone(), box_id: box_id.to_owned() };
         let key_path = self.key_path(want.thread_id.as_deref(), &alias);
         let public_path = format!("{key_path}.pub");
-        if !is_file(&key_path).await || !is_file(&public_path).await {
+        if !fs::is_file(&key_path).await || !fs::is_file(&public_path).await {
             self.generate_key(&key_path, &agent_ssh_key_comment(&tag)?).await?;
         }
         let record = Rc::new(Alias {
@@ -790,6 +794,9 @@ impl AgentSsh {
     /// Forget an alias on this host: its config, key and pin. The box side follows in [`Self::sync_box`].
     async fn revoke_on_host(&self, alias: &Rc<Alias>) -> Result<()> {
         self.aliases.borrow_mut().shift_remove(&alias.key);
+        if alias.ready.get() {
+            self.changes.emit(&());
+        }
         let files = [managed_ssh_config_path(&self.deps.home, &alias.name), alias.key_path.clone(), format!("{}.pub", alias.key_path)];
         self.serial_files(async move {
             for file in &files {
@@ -831,7 +838,9 @@ impl AgentSsh {
                 Vec::new()
             }
         };
+        let mut changed = false;
         for alias in &aliases {
+            let was_ready = alias.ready.get();
             alias.user.replace(Some(connection.sys().user.clone()));
             alias.host_keys.replace(host_keys.clone());
             alias.via.set(via);
@@ -840,6 +849,10 @@ impl AgentSsh {
                 alias.ready.set(false);
                 self.warn("agent SSH: an alias config could not be written", &error, json!({ "boxId": box_id }));
             }
+            changed |= alias.ready.get() != was_ready;
+        }
+        if changed {
+            self.changes.emit(&());
         }
         Ok(())
     }
@@ -893,7 +906,15 @@ impl AgentSsh {
         let mut content = String::new();
         if exists {
             path = connection.request(box_methods::FsRealpath, BoxPathParams { path }, within()).await?;
-            content = read_box_text(connection, &path).await?.unwrap_or_default();
+            let Some(read) = read_box_text(connection, &path, Some(MAX_BOX_FILE_BYTES)).await? else {
+                // Written back from what was read, a file not read whole would lose the owner's keys.
+                if !aliases.is_empty() {
+                    return Err(Error::new("authorized_keys is not a regular file of at most 1 MiB; it is left as it is."));
+                }
+                self.log_warn("agent SSH: authorized_keys is not a regular file of at most 1 MiB; lines Orquester left there stay", json!({ "boxId": box_id }));
+                return Ok(());
+            };
+            content = read;
         }
         let mut lines = Vec::new();
         for alias in aliases {
@@ -916,7 +937,7 @@ impl AgentSsh {
         let files = self.deps.sshd_host_key_files.clone();
         let mut keys = Vec::new();
         for path in files.unwrap_or_else(|| SSHD_HOST_KEY_FILES.iter().map(|path| (*path).to_owned()).collect()) {
-            let text = read_box_text(connection, &path).await.ok().flatten();
+            let text = read_box_text(connection, &path, Some(MAX_BOX_FILE_BYTES)).await.ok().flatten();
             keys.extend(text.and_then(|text| normalize_host_key(&text)));
         }
         keys
@@ -960,6 +981,8 @@ impl AgentSsh {
             && let Err(error) = self.place(&*connection, &**forwards, project_box_id, &wanted, &current, fresh, changed).await
         {
             self.warn("agent SSH: a box project's ssh files could not be written", &error, json!({ "boxId": project_box_id }));
+            // The next reconcile writes and sweeps everything again.
+            self.fresh.borrow_mut().insert(project_box_id.to_owned());
         }
         if current.borrow().is_empty() {
             self.placements.borrow_mut().shift_remove(project_box_id);
@@ -1014,13 +1037,14 @@ impl AgentSsh {
             })?;
             // Its pins too: the box's known_hosts is rewritten when the target's host key changed.
             let written = format!("{conf}\0{}\0{}", alias.key_path, alias.host_keys.borrow().join(","));
-            let same = existing.is_some_and(|existing| existing.written == written && Rc::ptr_eq(&existing.forward, &forward));
+            let same = existing.as_ref().is_some_and(|existing| existing.written == written && Rc::ptr_eq(&existing.forward, &forward));
             if fresh || !same {
                 connection.write_file(&key_file, fs::read_file(&alias.key_path).await?.into(), private()).await?;
                 connection.write_file(&format!("{dir}/{}.conf", alias.name), conf.into(), private()).await?;
                 changed = true;
             }
-            let placement = Placement { thread_id, alias: alias.alias.clone(), forward, home: home.clone(), written };
+            let pinned = Cell::new(existing.is_some_and(|existing| existing.written == written && existing.pinned.get()));
+            let placement = Placement { thread_id, alias: alias.alias.clone(), forward, home: home.clone(), written, pinned };
             current.borrow_mut().insert(alias.name.clone(), Rc::new(placement));
         }
         if changed {
@@ -1029,6 +1053,9 @@ impl AgentSsh {
                 pins.insert(alias.alias.clone(), alias.host_keys.borrow().clone());
             }
             connection.write_file(&format!("{dir}/known_hosts"), render_known_hosts(&pins).into(), private()).await?;
+            for placement in current.borrow().values() {
+                placement.pinned.set(true);
+            }
             self.sweep_box_dir(connection, &dir, current).await?;
         }
         Ok(())
@@ -1089,7 +1116,7 @@ impl AgentSsh {
         };
         let mut command = vec![
             self.deps.helper_program.clone().unwrap_or_else(rt::process::exec_path),
-            self.deps.helper_command.clone().unwrap_or_else(|| SSH_PROXY_HELPER_COMMAND.to_owned()),
+            SSH_PROXY_HELPER_COMMAND.to_owned(),
             ssh_proxy_socket_path(&self.deps.base_dir),
             alias.alias.clone(),
         ];
@@ -1141,9 +1168,8 @@ impl AgentSsh {
         let tmp = format!("{key_path}.tmp-{}", random_hex(4));
         let tmp_public = format!("{tmp}.pub");
         let made = async {
-            let keygen = self.deps.ssh_keygen.as_deref().unwrap_or("ssh-keygen");
             let args = ["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", &tmp];
-            let running = exec_file(keygen, &args, ExecFileOptions { timeout: 30_000, ..Default::default() });
+            let running = exec_file("ssh-keygen", &args, ExecFileOptions { timeout: 30_000, ..Default::default() });
             // Only a child that never started for its arguments fails as it is.
             let Some(child) = running.child.clone() else { return running.await.map(|_| ()) };
             child.stdin().end();
@@ -1171,13 +1197,13 @@ impl AgentSsh {
             let Some(name) = file.strip_suffix(".conf") else { continue };
             let path = path::join(&[&self.config_dir, &file]);
             let parsed = parse_managed_config(&fs::read_file_to_string(&path).await.unwrap_or_default());
-            let ours = parsed.filter(|parsed| parsed.alias == agent_ssh_alias(name) && parsed.alias.starts_with(AGENT_SSH_ALIAS_PREFIX));
+            let ours = parsed.filter(|parsed| parsed.alias == agent_ssh_alias(name));
             let Some(parsed) = ours else { continue };
             let AgentSshKeyTag { thread_id, box_id } = parsed.tag;
             let key_path = self.key_path(thread_id.as_deref(), &parsed.alias);
             let public_key = normalize_host_key(&fs::read_file_to_string(&format!("{key_path}.pub")).await.unwrap_or_default());
             let key = key_of(&box_id, thread_id.as_deref());
-            if self.aliases.borrow().contains_key(&key) || public_key.is_none() || !is_file(&key_path).await {
+            if self.aliases.borrow().contains_key(&key) || public_key.is_none() || !fs::is_file(&key_path).await {
                 // A config without its key (or a second one for the same chat and box) is of no use.
                 remove(&path).await?;
                 continue;
@@ -1224,6 +1250,7 @@ impl AgentSsh {
                 self.warn(&format!("agent SSH: the Include line could not be {change} ~/.ssh/config"), &error, json!({}));
             }
         }
+        self.changes.emit(&());
     }
 
     /// Host file work, one at a time in the order asked.
@@ -1311,5 +1338,14 @@ impl MachineSshAccessPort for MachineSshAccess {
     async fn sync(&self, entries: Vec<MachineSshAccessEntry>) -> Result<()> {
         self.0.sync_machines(entries).await;
         Ok(())
+    }
+    fn machine_alias(&self, box_id: &str, thread_id: Option<&str>) -> Option<MachineSshAlias> {
+        self.0.machine_alias_for(box_id, thread_id).map(|AgentSshAliasInfo { alias, command }| MachineSshAlias { alias, command })
+    }
+    fn chat_alias(&self, thread_id: &str, box_id: &str) -> Option<MachineSshAlias> {
+        self.0.alias_for(thread_id, box_id).map(|AgentSshAliasInfo { alias, command }| MachineSshAlias { alias, command })
+    }
+    fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
+        self.0.on_change(listener)
     }
 }

@@ -1,7 +1,7 @@
 /**
  * Knowledge Graph linking — a graph other than the root graph is indexed with subject-neutral
- * prompts and its own subject (multiple graphs spec, "Indexing prompts"): the overlaid prompt a
- * myKG task starts with is swapped, what myKG appended is kept, anything else is left alone.
+ * prompts and its own subject: the overlaid prompt a myKG task starts with is swapped, what
+ * myKG appended is kept, anything else is left alone.
  */
 
 import assert from "node:assert/strict";

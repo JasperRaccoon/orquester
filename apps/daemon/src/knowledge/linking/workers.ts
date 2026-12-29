@@ -1,13 +1,13 @@
 /**
- * Knowledge Graph linking — the worker chats that answer myKG's inbox (spec "Indexing on the
- * subscription").
+ * Knowledge Graph linking — the worker
+ * chats that answer myKG's inbox.
  *
  * Every LLM call myKG needs is answered inside an ordinary Orquester agent chat running the real
  * Claude Code CLI on one of the user's accounts — never a proxy, a gateway or a raw completion.
  * The pool runs up to `concurrency` of them for one linking run:
  *
  * - it starts a chat only when the inbox has a task no running chat will pick up
- *   (`InboxBroker.demand`), so an empty inbox costs nothing;
+ *   (`InboxBroker.counts`), so an empty inbox costs nothing;
  * - each chat loops through the two worker tools inside ONE turn and ends it when the broker says
  *   `done` (its budget, or the run ended); the pool then closes it and starts a fresh one while
  *   tasks remain — the cost per task stays flat;
@@ -32,7 +32,6 @@ import type { InboxBroker } from "./inbox.ts";
 /** The account (and model) one worker chat runs on. Opaque to the pool. */
 export interface WorkerCandidate {
   accountId: string;
-  accountLabel?: string;
   model: string;
 }
 
@@ -71,8 +70,8 @@ export interface WorkerSessionPort<C extends WorkerCandidate = WorkerCandidate> 
   start(input: { candidate: C; runId: string; memory: FailoverMemory }): Promise<{ sessionId: string }>;
   /** Until the chat's work ends (or `signal` aborts: `cancelled`). */
   watch(sessionId: string, signal: AbortSignal): Promise<WorkerOutcome>;
-  /** Cools the candidate's account down after a limit (shared with the workflows). */
-  coolDown(candidate: C, memory: FailoverMemory, outcome: Extract<WorkerOutcome, { kind: "limit" }>): Promise<void>;
+  /** Cools the account down after a limit (shared with the workflows). */
+  coolDown(accountId: string, memory: FailoverMemory, outcome: Extract<WorkerOutcome, { kind: "limit" }>): Promise<void>;
   /**
    * Tokens the chat's turns used (provider-reported; 0 when unknown). Read it BEFORE `stop`: closing
    * the tab deletes the chat and its usage; and AFTER `interrupt`: a running turn reports its usage
@@ -84,9 +83,9 @@ export interface WorkerSessionPort<C extends WorkerCandidate = WorkerCandidate> 
    * fixed wait; bounded), so its usage is recorded. Never throws.
    */
   interrupt(sessionId: string): Promise<void>;
-  /** Ends the chat: interrupts its turn when asked, then closes (deletes) the tab. Never throws. */
-  stop(sessionId: string, options: { interrupt: boolean }): Promise<void>;
-  /** A chat from before a restart still has a turn running (it may ask for work again). */
+  /** Ends the chat: closes (deletes) its tab, without waiting for a running turn. Never throws. */
+  stop(sessionId: string): Promise<void>;
+  /** A chat from before a restart still has a turn running (it may ask for work again). Throws when that cannot be read. */
   isRunning(sessionId: string): Promise<boolean>;
 }
 
@@ -97,31 +96,29 @@ export type WorkerPoolEvent =
   | { kind: "resumed" }
   | { kind: "error"; message: string };
 
-export interface WorkerPoolOptions<C extends WorkerCandidate = WorkerCandidate> {
-  port: WorkerSessionPort<C>;
+export interface WorkerPoolOptions {
+  port: WorkerSessionPort;
   broker: InboxBroker;
   runId: string;
   concurrency: number;
   clock: Clock;
   onEvent: (event: WorkerPoolEvent) => void;
-  /** Wait before trying again after a start failed, or with no account and no known reset (5 min). */
-  retryMs?: number;
-  /** Chats in a row that ended or failed without answering a task before the pool gives up (3). */
-  maxConsecutiveFailures?: number;
   logger?: { warn(message: string, meta?: Record<string, unknown>): void };
 }
 
-interface Worker<C> {
+interface Worker {
   record: KnowledgeWorkerRecord;
-  candidate: C | null;
   abort: AbortController;
 }
 
+/** Wait before trying again with no account and no known reset. */
 const DEFAULT_RETRY_MS = 5 * 60_000;
 const START_RETRY_MS = 5_000;
+/** Chats in a row that ended or failed without answering a task before the pool gives up. */
+const MAX_CONSECUTIVE_FAILURES = 3;
 
-export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
-  private readonly workers = new Map<string, Worker<C>>();
+export class WorkerPool {
+  private readonly workers = new Map<string, Worker>();
   private readonly memory: FailoverMemory = emptyMemory();
   private starting = 0;
   /** Chats picked and not yet started, by account id (they count as busy for the next pick). */
@@ -136,7 +133,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
   private readonly idleWaiters = new Set<() => void>();
   private readonly offBroker: () => void;
 
-  constructor(private readonly options: WorkerPoolOptions<C>) {
+  constructor(private readonly options: WorkerPoolOptions) {
     this.concurrency = options.concurrency;
     const onChange = (): void => this.reconcile();
     // Any accepted answer proves the setup works: the streak of chats that ended without one restarts.
@@ -155,7 +152,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
    * Picks one chat's account at a time, each reserving it before the next pick looks, so a burst
    * of starts spreads over the accounts instead of every pick seeing the same load.
    */
-  private pickInTurn(): Promise<WorkerPick<C>> {
+  private pickInTurn(): Promise<WorkerPick> {
     const pick = this.pickTurn.then(async () => {
       const picked = await this.options.port.pick(this.memory, this.busyAccounts());
       if (picked.kind === "chosen") this.reserve(picked.candidate.accountId, 1);
@@ -199,11 +196,12 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
   async adopt(records: readonly KnowledgeWorkerRecord[]): Promise<void> {
     for (const record of records) {
       if (record.runId !== this.options.runId || record.state !== "running" || this.workers.has(record.sessionId)) continue;
-      let running = false;
+      let running: boolean;
       try {
         running = await this.options.port.isRunning(record.sessionId);
       } catch {
-        running = false;
+        // Unknown is not ended: the watch tells once the chat can be read again.
+        running = true;
       }
       if (!running || this.stopped) {
         // Its tokens were never counted (the previous daemon left it running): read them before the tab goes.
@@ -213,7 +211,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
         continue;
       }
       this.options.broker.register(record.sessionId);
-      const worker: Worker<C> = { record: { ...record }, candidate: null, abort: new AbortController() };
+      const worker: Worker = { record: { ...record }, abort: new AbortController() };
       this.workers.set(record.sessionId, worker);
       void this.watchWorker(worker);
     }
@@ -303,14 +301,14 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
   private async endChat(sessionId: string, options: { interrupt: boolean }): Promise<{ in: number; out: number }> {
     if (options.interrupt) await this.options.port.interrupt(sessionId).catch(() => undefined);
     const tokens = await this.readUsage(sessionId);
-    await this.options.port.stop(sessionId, { interrupt: false });
+    await this.options.port.stop(sessionId);
     return tokens;
   }
 
   private async startOne(): Promise<void> {
     this.starting += 1;
     let sessionId: string | null = null;
-    let candidate: C | null = null;
+    let candidate: WorkerCandidate | null = null;
     try {
       const pick = await this.pickInTurn();
       if (pick.kind === "none") {
@@ -332,24 +330,25 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
         return;
       }
       this.failures += 1;
-      if (this.failures >= this.maxFailures()) {
+      if (this.failures >= MAX_CONSECUTIVE_FAILURES) {
         this.fail(`Worker chats could not be started: ${message}`);
         return;
       }
       this.scheduleRetry(START_RETRY_MS);
       return;
     } finally {
-      this.starting -= 1;
-      if (sessionId === null) this.checkIdle();
+      if (sessionId === null) this.startEnded();
     }
     if (this.stopped) {
+      // Counted as starting until it is closed: `settle` waits for it.
       this.emitTokens(sessionId, await this.endChat(sessionId, { interrupt: true }));
+      this.startEnded();
       return;
     }
+    this.starting -= 1;
     this.options.broker.register(sessionId);
-    const worker: Worker<C> = {
+    const worker: Worker = {
       record: { sessionId, accountId: candidate.accountId, runId: this.options.runId, state: "running", tasks: 0, startedAt: this.now(), finishedAt: null },
-      candidate,
       abort: new AbortController()
     };
     this.workers.set(sessionId, worker);
@@ -357,7 +356,13 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
     void this.watchWorker(worker);
   }
 
-  private async watchWorker(worker: Worker<C>): Promise<void> {
+  /** A start that left no chat to watch is over. */
+  private startEnded(): void {
+    this.starting -= 1;
+    this.checkIdle();
+  }
+
+  private async watchWorker(worker: Worker): Promise<void> {
     const { port, broker } = this.options;
     const sessionId = worker.record.sessionId;
     let outcome: WorkerOutcome;
@@ -370,11 +375,8 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
     // A usage limit is the account's doing, not the task's.
     broker.release(sessionId, { blame: outcome.kind !== "limit" });
     const answered = broker.tasksOf(sessionId) > 0;
-    // A usage limit is the account's doing (failover handles it), not the task's.
     const gaveUp = outcome.kind !== "limit" && broker.gaveUp(sessionId);
-    if (outcome.kind === "limit" && worker.candidate) await port.coolDown(worker.candidate, this.memory, outcome).catch(() => undefined);
-    // Usage before `port.stop` (it deletes the chat, and its turns' usage with it: every run recorded
-    // 0 tokens), and after the turn ended (a turn still running reports its usage when it ends).
+    if (outcome.kind === "limit") await port.coolDown(worker.record.accountId, this.memory, outcome).catch(() => undefined);
     const tokens = await this.endChat(sessionId, { interrupt: outcome.kind !== "done" });
     // A chat that answered something proves the setup works; one that failed without doing so, or
     // gave up on its task, counts.
@@ -382,7 +384,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
     else if (answered) this.failures = 0;
     else if (outcome.kind === "failed" || outcome.kind === "closed") this.failures += 1;
     await this.finishWorker(worker, outcome.kind === "done" || outcome.kind === "limit" ? "done" : "failed", tokens);
-    if (this.failures >= this.maxFailures()) {
+    if (this.failures >= MAX_CONSECUTIVE_FAILURES) {
       this.fail(
         outcome.kind === "failed"
           ? `Worker chats keep failing: ${outcome.message}`
@@ -395,11 +397,8 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
     this.reconcile();
   }
 
-  /**
-   * The chat's tokens, read BEFORE `port.stop` (which deletes the chat). `tokens` is that reading;
-   * a chat another path already finished is not counted twice.
-   */
-  private async finishWorker(worker: Worker<C>, state: "done" | "failed", tokens: { in: number; out: number }): Promise<void> {
+  /** A chat another path already finished is not counted twice. */
+  private async finishWorker(worker: Worker, state: "done" | "failed", tokens: { in: number; out: number }): Promise<void> {
     const sessionId = worker.record.sessionId;
     if (!this.workers.delete(sessionId)) return;
     this.emitTokens(sessionId, tokens);
@@ -422,7 +421,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
   private pause(pick: Extract<WorkerPick, { kind: "none" }>): void {
     if (this.paused || this.stopped) return;
     const resumesMs = pick.resumesAt ? Date.parse(pick.resumesAt) : Number.NaN;
-    const wait = Number.isFinite(resumesMs) ? Math.max(1_000, resumesMs - this.options.clock.now().getTime()) : this.options.retryMs ?? DEFAULT_RETRY_MS;
+    const wait = Number.isFinite(resumesMs) ? Math.max(1_000, resumesMs - this.options.clock.now().getTime()) : DEFAULT_RETRY_MS;
     const until = this.options.clock.setTimeout(() => {
       this.paused = null;
       this.options.onEvent({ kind: "resumed" });
@@ -444,10 +443,6 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
     if (this.failed) return;
     this.failed = true;
     this.options.onEvent({ kind: "error", message });
-  }
-
-  private maxFailures(): number {
-    return this.options.maxConsecutiveFailures ?? 3;
   }
 
   private checkIdle(): void {

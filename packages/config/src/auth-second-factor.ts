@@ -2,7 +2,8 @@
 //
 //   <appdir>/daemon/auth-second-factor.json   (`authSecondFactorPath`, index.ts)
 //
-// This module imports only zod: the path helper lives in index.ts, which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper lives in
+// index.ts, which re-exports this file.
 //
 // `totp` present → the factor is on. `totp.secret` is the RFC 4648 base32 authenticator secret
 // (the one value in the file that authenticates; the file is 0600), `lastUsedStep` the latest
@@ -21,6 +22,8 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const authTotpRecordSchema = z
   .object({
@@ -66,10 +69,6 @@ export function createDefaultAuthSecondFactorFile(): AuthSecondFactorFile {
 
 const KNOWN_KEYS = new Set(["version", "totp", "recoveryCodes", "lastFailedChallenge"]);
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /**
  * Read `auth-second-factor.json`. THROWS on anything that is not a version-1 file (not an object,
  * another `version`, a `totp` that does not read, `recoveryCodes` not a list): the caller must then
@@ -77,7 +76,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * a notice, not a credential).
  */
 export function parseAuthSecondFactorFile(raw: unknown): AuthSecondFactorFile {
-  if (!isPlainRecord(raw)) throw new Error("Not a second-factor file (not an object)");
+  if (!isRecord(raw)) throw new Error("Not a second-factor file (not an object)");
   if (raw.version !== 1) {
     throw new Error(`Not a version-1 second-factor file (version ${JSON.stringify(raw.version)})`);
   }
@@ -90,18 +89,7 @@ export function parseAuthSecondFactorFile(raw: unknown): AuthSecondFactorFile {
   if (raw.recoveryCodes !== undefined && !Array.isArray(raw.recoveryCodes)) {
     throw new Error("Not a second-factor file (recoveryCodes is not a list)");
   }
-  const recoveryCodes: AuthRecoveryCodeRecord[] = [];
-  const unreadableRecoveryCodes: unknown[] = [];
-  const digests = new Set<string>();
-  for (const entry of (raw.recoveryCodes as unknown[] | undefined) ?? []) {
-    const parsed = authRecoveryCodeRecordSchema.safeParse(entry);
-    if (parsed.success && !digests.has(parsed.data.digest)) {
-      digests.add(parsed.data.digest);
-      recoveryCodes.push(parsed.data);
-    } else {
-      unreadableRecoveryCodes.push(entry);
-    }
-  }
+  const { good: recoveryCodes, bad: unreadableRecoveryCodes } = readRecords(raw.recoveryCodes, authRecoveryCodeRecordSchema, ({ digest }) => digest);
   const failed = authFailedChallengeRecordSchema.safeParse(raw.lastFailedChallenge);
   const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => !KNOWN_KEYS.has(key)));
   return {

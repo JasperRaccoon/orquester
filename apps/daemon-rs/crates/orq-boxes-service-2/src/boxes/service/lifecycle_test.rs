@@ -1,22 +1,25 @@
 //! Port of apps/daemon/src/boxes/service/lifecycle.test.ts
 use super::testing::{
-    FakeAdapter, FakeAdapterOptions, FakeHub, FakeInstance, TestService, TestServiceOptions, connect_provider, isolated_box_connection, test_box_service, test_clock,
+    FakeAdapter, FakeAdapterOptions, FakeHub, FakeInstance, TestService, TestServiceOptions, connect_provider, isolated_box_connection, test_box_service, test_clock, until,
 };
+use super::reconciler::DESTROY_RETRY_MS;
 use super::{BoxError, BoxService, BoxServiceDeps, CreateDeviceHostBoxRequest, CreateTemporaryBoxRequest, ManagedAgentHome};
 use async_trait::async_trait;
-use orq_api_5::api_pkg::{BoxDestroyedReason, BoxErrorCode, BoxKind, BoxProviderId, BoxSummary, ProjectSummary};
+use orq_api_5::api_pkg::{AccountSummary, BoxDestroyedReason, BoxErrorCode, BoxKind, BoxProviderId, BoxSummary, ProjectSummary, RepoVisibility};
 use orq_boxes_1::boxes::contracts::{
     BoxAgentId, BoxConfigSync, BoxConnection, BoxEnsureSyncedOptions, BoxExecOptions, BoxProviderAdapter, BoxRegistry, BoxSyncProgress, BoxSyncScope, ProviderInstanceState,
 };
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
-use orq_boxes_service_1::boxes::service::lifecycle::{BoxAgentCliEnsured, BoxAgentClis};
+use orq_boxes_service_1::boxes::service::lifecycle::{BoxAgentCliEnsured, BoxAgentClis, BoxClock};
 use orq_boxes_service_1::boxes::service::projects::CreateBoxProjectInput;
+use orq_boxes_service_1::boxes::service::settings::{BoxHostingAccounts, CreateBoxRepoOptions, ResolvedBoxClone};
 use orq_config_3::config_pkg::{StoredBox, StoredBoxSetupStep, boxes_store_path};
 use orq_root_4::boxes::service::errors::BoxServiceErrorCode;
 use rt::abort::AbortSignal;
 use rt::events::Subscription;
 use rt::fs::MkdirOptions;
 use rt::process::{SpawnSyncOptions, exec_file_sync};
+use rt::stream::{FromOptions, Readable};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, Error, Result, re};
 use serde_json::{Value, json};
@@ -80,7 +83,7 @@ impl Setup {
         self.hub().auto_connect.replace(Some(Rc::new(connect)));
     }
     async fn temporary(&self, thread_id: &str, lifetime_minutes: i64) -> Result<BoxSummary> {
-        self.service().create_temporary_box(temporary(thread_id, lifetime_minutes, "x"), None).await
+        self.service().create_temporary_box(temporary(thread_id, lifetime_minutes, "x")).await
     }
     fn record(&self, id: &str) -> Rc<StoredBox> {
         self.service().registry.get(id).unwrap()
@@ -170,21 +173,6 @@ fn refused<T>(result: Result<T>) -> (BoxServiceErrorCode, i64, String) {
     (refusal.code, refusal.status, refusal.message.clone())
 }
 
-/// Resolves once `done` holds, checked now and on every record change.
-async fn until(service: &Rc<BoxService>, done: impl Fn() -> bool + 'static) {
-    let reached = Deferred::new();
-    let resolved = reached.clone();
-    let check = move || {
-        if done() {
-            resolved.resolve(());
-        }
-    };
-    check();
-    let changes = service.registry.on_change(Rc::new(move |_| check()));
-    reached.promise().await;
-    changes.off();
-}
-
 type EnsureSynced = Rc<dyn Fn(BoxSyncScope, BoxEnsureSyncedOptions) -> rt::LocalBoxFuture<'static, Result<()>>>;
 /// A config sync whose only behaviour is `ensure_synced`.
 struct FakeSync(EnsureSynced);
@@ -212,7 +200,7 @@ async fn a_temporary_box_is_recorded_then_created_and_connected() {
         assert_eq!(service.registry.get(&request.box_id).map(|record| record.state.clone()).as_deref(), Some("provisioning"));
         saw.set(true);
     })));
-    let made = setup.service().create_temporary_box(temporary("thread-1", 60, "build the engine"), None).await.unwrap();
+    let made = setup.service().create_temporary_box(temporary("thread-1", 60, "build the engine")).await.unwrap();
     setup.adapter.on_create.replace(None);
     assert!(seen.get());
     let shown = rt::json::to_value(&made);
@@ -444,6 +432,43 @@ async fn a_failed_node_install_fails_only_the_toolchain_step() {
     setup.stop().await;
 }
 
+/// the toolchain step reads a version file that arrives in chunks splitting a character
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn the_toolchain_step_reads_a_version_file_whose_chunks_split_a_character() {
+    let box_home = temp_dir("orq-box-home-");
+    let setup = Setup::new(|_| {}).await;
+    let version_file = setup.base.join("workspaces/acme/one/.python-version");
+    let connect = isolated(&box_home);
+    setup.auto_connect(move |id| {
+        let connection = connect(id);
+        let exec = connection.exec.borrow().clone();
+        connection.exec.replace(Rc::new(move |options: BoxExecOptions| {
+            if options.command.contains("mise") { exec(BoxExecOptions { command: "true".into(), ..options }) } else { exec(options) }
+        }));
+        let request = connection.request.borrow().clone();
+        let version_file = version_file.clone();
+        connection.request.replace(Rc::new(move |method, params, options| {
+            if method != "fs.stat" || params["path"] != version_file.as_str() {
+                return request(method, params, options);
+            }
+            let stat = json!({ "path": version_file, "kind": "file", "size": 7, "mtimeMs": 0, "mode": 0o644 });
+            Box::pin(async move { Ok(stat) })
+        }));
+        // The no-break space after the version, which the planner trims, is C2 A0.
+        connection.read_file.replace(Rc::new(|_, _| {
+            let chunks = [b"3.12\xc2".to_vec(), b"\xa0\n".to_vec()];
+            Box::pin(async move { Ok(Readable::from_chunks_with(chunks, FromOptions { bytes: true, ..Default::default() })) })
+        }));
+        connection
+    });
+    let project = setup.project(None, json!({ "source": "empty", "name": "one", "location": location() })).await;
+    setup.service().settled().await;
+    let toolchain = step(&setup.record(&box_id(&project)), "toolchain");
+    assert_eq!(text(&toolchain.message), "install mise; mise use -g python@3.12");
+    setup.stop().await;
+}
+
 /// the config step says which account it syncs and how many files are sent, at most once a second
 #[rt::test]
 async fn the_config_step_reports_its_progress_once_a_second() {
@@ -555,7 +580,7 @@ async fn store_boxes(base: &TempDir, store: Value) {
     rt::fs::write_file(&file, rt::json::stringify(&store)).await.unwrap();
 }
 
-/// after a restart, a provisioning record is resumed from where it stopped
+/// a temporary box left provisioning by a restart is torn down and its found instance destroyed
 #[rt::test]
 async fn a_temporary_box_left_provisioning_is_torn_down() {
     let (base, adapter) = (temp_dir("orq-box-life-"), FakeAdapter::new(FakeAdapterOptions::default()));
@@ -634,6 +659,174 @@ async fn a_project_box_left_provisioning_finishes_its_setup() {
     assert_eq!(record.state, "ready", "{:?}", record.state_reason);
     assert!(setup.adapter.creates.borrow().is_empty(), "nothing was created twice");
     assert!(text(&step(&record, "clone").message).contains("empty project"));
+    setup.stop().await;
+}
+
+/// A Linux project box of boxes.json at the fake cloud, with `fields`.
+fn project_box(id: &str, fields: Value) -> Value {
+    let mut record = json!({
+        "id": id,
+        "purpose": "project",
+        "kind": "linux",
+        "provider": "hetzner",
+        "region": "fsn1",
+        "size": "small",
+        "name": format!("orq-{id}"),
+        "createdAt": rt::date::now_iso(),
+    });
+    record.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    record
+}
+
+/// a box whose orq-agent does not come back after a restart says that, not what its finished connect step said
+#[rt::test]
+async fn a_box_that_does_not_come_back_after_a_restart_says_so() {
+    let (base, adapter) = (temp_dir("orq-box-life-"), FakeAdapter::new(FakeAdapterOptions::default()));
+    left_over(&adapter, "i-7", "0123456789ab");
+    let fields = json!({
+        "state": "provisioning",
+        "providerRef": { "id": "i-7" },
+        "project": { "workspace": "acme", "name": "app", "path": base.join("workspaces/acme/app"), "source": "empty" },
+        "setup": [
+            { "id": "create", "label": "Create", "state": "done" },
+            { "id": "connect", "label": "Connect", "state": "done", "message": "Ubuntu 24.04, x64, orq-agent 1.2" },
+            { "id": "paths", "label": "Paths", "state": "running" }
+        ]
+    });
+    store_boxes(&base, json!({ "boxes": { "0123456789ab": project_box("0123456789ab", fields) } })).await;
+    let test = test_box_service(TestServiceOptions { adapters: vec![adapter.clone()], ..TestServiceOptions::new(base.path()) });
+    test.hub.refuse_connect.replace(Some(Error::new("timed out")));
+    test.service.start().await;
+    connect_provider(&test.service, &adapter).await.unwrap();
+    test.service.reconcile_now().await.unwrap();
+    test.service.settled().await;
+    let record = test.service.registry.get("0123456789ab").unwrap();
+    assert_eq!(text(&record.destroyed_reason), "provisioning-failed");
+    let reason = text(&record.state_reason);
+    assert!(re!(r"failed: orq-agent did not connect within \d+ min \(timed out\)\.$").test(&reason), "{reason}");
+    assert_eq!(step(&record, "connect").state, "failed");
+    assert!(test.service.setup_log(&record.id).await.unwrap().contains("[connect] Failed: orq-agent did not connect"));
+    test.service.stop().await;
+}
+
+/// a destroy tried again keeps the message of the one that failed, unless it has another reason
+#[rt::test]
+async fn a_retried_destroy_keeps_its_message() {
+    let now = Rc::new(Cell::new(rt::time::now_ms()));
+    let clock = now.clone();
+    let setup = Setup::new(move |deps| deps.clock = Some(test_clock(Some(Rc::new(move || clock.get()))))).await;
+    setup.hub().refuse_connect.replace(Some(Error::new("timed out")));
+    setup.adapter.fail_destroy.replace(Some(Error::new("503 from the API")));
+    let mut failed = vec![];
+    for thread_id in ["t1", "t2"] {
+        assert!(setup.temporary(thread_id, 600).await.is_err());
+        let records = setup.service().registry.list();
+        let record = records.iter().find(|record| text(&record.thread_id) == thread_id).unwrap();
+        assert_eq!(record.state, "destroy-failed");
+        failed.push(record.id.clone());
+    }
+    let (retried, asked) = (&failed[0], &failed[1]);
+    assert!(setup.service().destroy_box(asked, BoxDestroyedReason::Agent, None).await.is_err());
+
+    setup.service().reconcile_now().await.unwrap();
+    setup.adapter.fail_destroy.replace(None);
+    now.set(now.get() + DESTROY_RETRY_MS[0]);
+    setup.service().reconcile_now().await.unwrap();
+    setup.service().settled().await;
+    assert_eq!(text(&setup.record(retried).destroyed_reason), "provisioning-failed");
+    let reason = text(&setup.record(retried).state_reason);
+    assert!(reason.contains("did not connect"), "{reason}");
+    assert_eq!(text(&setup.record(asked).state_reason), "Destroyed by the agent.");
+    setup.stop().await;
+}
+
+/// deleting a box project destroys and lets go of every box that names its path
+#[rt::test]
+async fn deleting_a_project_lets_go_of_every_box_of_its_path() {
+    let (base, adapter) = (temp_dir("orq-box-life-"), FakeAdapter::new(FakeAdapterOptions::default()));
+    let path = base.join("workspaces/acme/app");
+    let project = json!({ "workspace": "acme", "name": "app", "path": path, "source": "empty" });
+    let [first, second, third] = ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"];
+    left_over(&adapter, second, second);
+    left_over(&adapter, third, third);
+    let live = |id: &str, created_at: &str| {
+        project_box(id, json!({ "state": "ready", "createdAt": created_at, "providerRef": { "id": id }, "project": project }))
+    };
+    let boxes = json!({
+        first: project_box(first, json!({ "state": "destroyed", "createdAt": "2026-10-01T00:00:00.000Z", "project": project })),
+        second: live(second, "2026-10-02T00:00:00.000Z"),
+        third: live(third, "2026-10-03T00:00:00.000Z"),
+    });
+    store_boxes(&base, json!({ "boxes": boxes })).await;
+    let setup = Setup::at(base, adapter, |_| {}).await;
+    setup.service().projects.before_delete(&path).await.unwrap();
+    let mut destroyed = setup.adapter.destroyed.borrow().clone();
+    destroyed.sort();
+    assert_eq!(destroyed, [second, third]);
+    setup.service().projects.after_delete(&path).await.unwrap();
+    assert!(setup.service().registry.project_record(&path).is_none());
+    setup.stop().await;
+}
+
+/// two creates of one box project at once make one box; the other is refused
+#[rt::test]
+async fn two_creates_at_once_make_one_box() {
+    let setup = Setup::new(|_| {}).await;
+    setup.hub().refuse_connect.replace(Some(Error::new("timed out")));
+    let create = || {
+        let (service, workspace_dir) = (setup.service().clone(), setup.base.join("workspaces/acme"));
+        async move {
+            let body = json!({ "name": "app", "location": location() });
+            service.projects.create(CreateBoxProjectInput { workspace: "acme".into(), workspace_dir, body, git_account_id: None }).await
+        }
+    };
+    let results = rt::promise::all_settled([create(), create()]).await;
+    let refusals: Vec<_> = results.into_iter().filter(Result::is_err).map(refused).collect();
+    assert_eq!(refusals, [(BoxErrorCode::BoxInvalidRequest.into(), 409, "\"app\" is already being created.".to_owned())]);
+    assert_eq!(setup.service().registry.list().len(), 1);
+    setup.service().settled().await;
+    create().await.unwrap();
+    assert_eq!(setup.service().registry.list().len(), 2, "a finished create no longer holds the name");
+    setup.service().settled().await;
+    setup.stop().await;
+}
+
+/// Hosting accounts that refuse every new repository, keeping the visibility asked for.
+#[derive(Default)]
+struct NoMoreRepos {
+    asked: RefCell<Vec<RepoVisibility>>,
+}
+#[async_trait(?Send)]
+impl BoxHostingAccounts for NoMoreRepos {
+    async fn list(&self) -> Result<Vec<AccountSummary>> {
+        Ok(vec![])
+    }
+    async fn token(&self, _account_id: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+    async fn resolve_clone(&self, _account_id: &str, input: &str) -> Result<ResolvedBoxClone> {
+        Ok(ResolvedBoxClone { url: input.into(), name: "app".into() })
+    }
+    async fn create_repo(&self, _account_id: &str, options: CreateBoxRepoOptions) -> Result<String> {
+        self.asked.borrow_mut().push(options.visibility);
+        Err(Error::new("no more repositories"))
+    }
+}
+
+/// a new repo of a box project is public only when asked
+#[rt::test]
+async fn a_new_repo_is_public_only_when_asked() {
+    let accounts = Rc::new(NoMoreRepos::default());
+    let given = accounts.clone();
+    let setup = Setup::new(move |deps| deps.accounts = given).await;
+    for visibility in [json!("public"), json!("private"), json!("internal"), Value::Null] {
+        let body = json!({ "source": "create", "owner": "octo", "name": "app", "visibility": visibility, "location": location() });
+        let workspace_dir = setup.base.join("workspaces/acme");
+        let input = CreateBoxProjectInput { workspace: "acme".into(), workspace_dir, body, git_account_id: Some("acct".into()) };
+        assert!(setup.service().projects.create(input).await.err().unwrap().message().contains("no more repositories"));
+    }
+    use RepoVisibility::{Private, Public};
+    assert_eq!(*accounts.asked.borrow(), [Public, Private, Private, Private]);
     setup.stop().await;
 }
 
@@ -768,6 +961,69 @@ async fn a_failed_status_poll_is_retried() {
     setup.stop().await;
 }
 
+/// an instance deleted at the provider: the box is destroyed, and the adapter's destroy cleans up what was made with it
+#[rt::test]
+async fn an_instance_deleted_at_the_provider_is_cleaned_up_after() {
+    let setup = Setup::new(|_| {}).await;
+    setup.auto_connect(local);
+    let made = setup.temporary("t", 30).await.unwrap();
+    let id = setup.adapter.instances.borrow().keys().next().unwrap().clone();
+    setup.adapter.instances.borrow_mut().clear();
+    setup.service().reconcile_now().await.unwrap();
+    setup.service().settled().await;
+    assert_eq!(text(&setup.record(&made.id).destroyed_reason), "provider-gone");
+    assert_eq!(*setup.adapter.destroyed.borrow(), [id]);
+    setup.stop().await;
+}
+
+/// A clock whose first `wait` lets the provider's destroys succeed again; every wait resolves at once.
+struct RecoveringClock {
+    adapter: Rc<FakeAdapter>,
+    waits: Cell<i64>,
+}
+#[async_trait(?Send)]
+impl BoxClock for RecoveringClock {
+    fn now(&self) -> i64 {
+        rt::time::now_ms()
+    }
+    async fn wait(&self, _ms: i64, _signal: AbortSignal) -> Result<()> {
+        if self.waits.replace(self.waits.get() + 1) == 0 {
+            self.adapter.fail_destroy.replace(None);
+        }
+        Ok(())
+    }
+}
+
+/// a clean-up that fails after an instance vanished is tried again, also by the next start
+#[rt::test]
+async fn a_failed_clean_up_after_a_vanished_instance_is_tried_again() {
+    let adapter = FakeAdapter::new(FakeAdapterOptions::default());
+    let clock = Rc::new(RecoveringClock { adapter: adapter.clone(), waits: Cell::new(0) });
+    let setup = Setup::at(temp_dir("orq-box-life-"), adapter.clone(), move |deps| deps.clock = Some(clock)).await;
+    setup.auto_connect(local);
+    let vanish = async || {
+        setup.temporary("t", 30).await.unwrap();
+        let id = adapter.instances.borrow().keys().next().unwrap().clone();
+        adapter.instances.borrow_mut().clear();
+        adapter.fail_destroy.replace(Some(Error::new("503 from the API")));
+        setup.service().reconcile_now().await.unwrap();
+        setup.service().settled().await;
+        id
+    };
+    let first = vanish().await;
+    assert_eq!(*adapter.destroyed.borrow(), [first.clone()]);
+
+    // The provider keeps failing until the daemon stops.
+    let second = vanish().await;
+    assert_eq!(*adapter.destroyed.borrow(), [first.clone()]);
+    setup.stop().await;
+    adapter.fail_destroy.replace(None);
+    let restarted = Setup::at(setup.base, adapter.clone(), |_| {}).await;
+    restarted.service().settled().await;
+    assert_eq!(*adapter.destroyed.borrow(), [first, second]);
+    restarted.stop().await;
+}
+
 /// with the plugin off, live boxes stay managed: the reconciler still enforces their time limit
 #[rt::test]
 async fn with_the_plugin_off_time_limits_still_hold() {
@@ -859,7 +1115,7 @@ async fn a_kind_caps_lifetimes_only_when_every_provider_does() {
 
     // The capped provider's own boxes keep their deadline.
     let request = CreateTemporaryBoxRequest { provider: Some(BoxProviderId::Vultr), ..temporary("thread-1", 7200, "x") };
-    let made = service.create_temporary_box(request, None).await.unwrap();
+    let made = service.create_temporary_box(request).await.unwrap();
     assert_eq!(made.provider, BoxProviderId::Vultr);
     assert!(made.deadline_at.is_some());
     service.stop().await;

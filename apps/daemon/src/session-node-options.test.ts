@@ -1,4 +1,4 @@
-// The plugins' NODE_OPTIONS preload in shell sessions (plugins spec §3.3), on
+// The plugins' NODE_OPTIONS preload in shell sessions, on
 // both backends and for real: each session's command writes the NODE_OPTIONS
 // it got to a file and exits. The tmux cases run on a throwaway `-S` server.
 

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/supervisor.ts
 //!
-//! Supervision of the agent host process (spec §3.1 "Spawn and adoption", "Readiness is a gate", "No-tmux hosts", "Kill guard";
-//! §8).
+//! Supervision of the agent host
+//! process.
 //!
 //! The host is a tmux *service* session (`orqsvc-agent-host`) so `KillMode=process` leaves it running across a deploy. Boot
 //! adoption is an **authenticated probe first** (so "the socket answers" and "the host can take work" are the same fact: the host
@@ -48,31 +48,31 @@ pub const PENDING_WAKE_DRAIN_CAP_MS: i64 = 2 * 60_000;
 /// ended, unless a turn of that thread settled since, which was the wake.
 pub const BACKGROUND_END_GRACE_MS: i64 = 60_000;
 
-/// Host updates (spec 2026-11-01 P2.3 R20, P2.4 R26): how often each retiring host's `/health` is read (the summary cadence), so a
+/// Host updates: how often each retiring host's `/health` is read (the summary cadence), so a
 /// thread it released is adopted within about one poll.
 pub const RETIRING_HOST_POLL_MS: i64 = 1_500;
 
-/// Host updates (spec 2026-11-01 P2.4): a previous-version host that keeps the threads that were working when it retired, until
+/// Host updates: a previous-version host that keeps the threads that were working when it retired, until
 /// each is idle.
 struct RetiringHost {
     generation: i64,
     health: RefCell<Option<AgentHostHealthResponse>>,
     /// What it owns, as last seen: only ever shrinks; what the primary adopts if it is gone.
     owned: RefCell<IndexSet<String>>,
-    /// When it began retiring (epoch ms): the cap (R30) counts from here.
+    /// When it began retiring (epoch ms): the cap counts from here.
     retiring_since: i64,
     /// Start of its current unanswered-probe streak.
     first_miss_at: Cell<Option<i64>>,
     /// Being ended (drained, capped, dead): never ended twice.
     ending: Cell<bool>,
-    /// I1: since when the daemon has been ending it without being able to confirm its process is gone. Until it is confirmed, its
+    /// Since when the daemon has been ending it without being able to confirm its process is gone. Until it is confirmed, its
     /// threads stay its own; it is killed again on the poll, at most every `HOST_KILL_RETRY_MS`.
     kill_unconfirmed_since: Cell<Option<i64>>,
     /// When the next kill attempt is due (adapter clock), while `kill_unconfirmed_since` is set.
     next_kill_at: Cell<i64>,
 }
 
-/// I1: a host the daemon tried to kill without being able to confirm it is gone, and that may own threads no other host's foreign
+/// A host the daemon tried to kill without being able to confirm it is gone, and that may own threads no other host's foreign
 /// file lists: an update's failed replacement, or a recorded host that did not answer at boot. While any exists, no host that
 /// would own every thread is spawned.
 struct UnstoppableHost {
@@ -82,7 +82,7 @@ struct UnstoppableHost {
     on_gone: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, ()>>>,
 }
 
-/// P2.4 R26: a thread whose adoption keeps failing.
+/// A thread whose adoption keeps failing.
 #[derive(Clone)]
 struct AdoptionFailure {
     attempts: i64,
@@ -100,11 +100,11 @@ struct SwitchKeeps {
     starting: i64,
 }
 
-/// Agent goals §5.7 bookkeeping for the host a pending version restart waits on, so each fact is logged once rather than per
+/// Bookkeeping for the host a pending version restart waits on, so each fact is logged once rather than per
 /// evaluation. Scoped to ONE host instance (compare with `Rc::ptr_eq`): what another instance answered says nothing about this one.
 struct GoalHoldState {
     host_instance_id: String,
-    /// The host answered its route-miss 404: it predates §5.7 and is not asked again.
+    /// The host answered its route-miss 404: it predates the goal hold and is not asked again.
     unsupported: Cell<bool>,
     /// The held set last logged, sorted and space-joined; "" while nothing is held.
     held: RefCell<String>,
@@ -121,7 +121,7 @@ pub struct AgentHostSupervisor {
     reason: RefCell<Option<String>>,
     /// The primary's last fresh health.
     health: RefCell<Option<AgentHostHealthResponse>>,
-    /// Host updates (spec 2026-11-01 P2.2): the primary's generation. Every field that is not per generation describes this host.
+    /// Host updates: the primary's generation. Every field that is not per generation describes this host.
     /// 0 until a registry or an update says else.
     primary_generation: Cell<i64>,
     /// Each generation's token, read or regenerated (only while no host of it is alive). Shared with the clients, which read it
@@ -131,10 +131,10 @@ pub struct AgentHostSupervisor {
     direct_handles: RefCell<IndexMap<i64, Rc<dyn DirectHostHandle>>>,
     /// Each generation's plain client, built once.
     clients: RefCell<IndexMap<i64, Rc<AgentHostClient>>>,
-    /// P2.4: the retiring hosts, by generation. At most `MAX_RETIRING_HOSTS`.
+    /// The retiring hosts, by generation. At most `MAX_RETIRING_HOSTS`.
     retiring: RefCell<IndexMap<i64, Rc<RetiringHost>>>,
     /// True once the registry is in play: it existed at boot, or an update retired a host. Until then nothing writes it, so a
-    /// daemon that never updates keeps the single-host layout (R29).
+    /// daemon that never updates keeps the single-host layout.
     registry_in_use: Cell<bool>,
     /// What the registry held that this daemon does not manage: written back as it was.
     registry_kept: RefCell<HostRegistryFile>,
@@ -142,32 +142,32 @@ pub struct AgentHostSupervisor {
     highest_generation: Cell<i64>,
     /// Registry writes, one after another (each writes the state at its turn).
     registry_writes: RefCell<Promise<()>>,
-    /// P2.4 R23: set while the primary retires and its replacement starts; settles when done.
+    /// Set while the primary retires and its replacement starts; settles when done.
     switching: RefCell<Option<Deferred<()>>>,
     switch_keeps: RefCell<Option<SwitchKeeps>>,
     /// Settles once the switching primary's `/retire` answered (or the switch ended): a request waiting on the switch for a thread
     /// the old host keeps goes there then, not after the spawn. `None` once it has.
     retire_answer: RefCell<Option<Deferred<()>>>,
-    /// I1: hosts whose kill could not be confirmed and that may own unlisted threads, by generation.
+    /// Hosts whose kill could not be confirmed and that may own unlisted threads, by generation.
     unstoppable: RefCell<IndexMap<i64, Rc<UnstoppableHost>>>,
     /// The registry was unreadable, or named hosts this daemon cannot parse, and a live host could not be accounted for: why.
     /// Nothing is spawned or adopted until the boot is tried again and accounts for every live host.
     boot_blocked: RefCell<Option<String>>,
     /// One endpoint per generation and role (`"<generation>:<role>"`).
     endpoints: RefCell<IndexMap<String, HostEndpoint>>,
-    /// P2.4 R26: each thread being adopted by the primary, until it is.
+    /// Each thread being adopted by the primary, until it is.
     adoptions: RefCell<IndexMap<String, Promise<()>>>,
     /// Which run of each thread's adoption is current (`cancel_adoption` supersedes one).
     adoption_tokens: RefCell<IndexMap<String, u64>>,
     next_adoption_token: Cell<u64>,
-    /// I5: every thread whose adoption has not completed, persisted as the registry's `pendingAdoptions`: removed only once the
+    /// Every thread whose adoption has not completed, persisted as the registry's `pendingAdoptions`: removed only once the
     /// primary adopted it, so a daemon that dies in between adopts it at boot.
     pending_adoption_ids: RefCell<IndexSet<String>>,
-    /// P2.4 R26: the adoptions that failed, by thread, until they land.
+    /// The adoptions that failed, by thread, until they land.
     adopt_failures: RefCell<IndexMap<String, AdoptionFailure>>,
-    /// The `POST …/adopt` requests on the wire, by adoption token: a `/retire` waits for them (I2).
+    /// The `POST …/adopt` requests on the wire, by adoption token: a `/retire` waits for them.
     adopt_requests: RefCell<IndexMap<u64, Promise<rt::Result<AdoptOutcome>>>>,
-    /// The host instance whose retire or replacement failed: Phase 1 for it (P2.6).
+    /// The host instance whose retire or replacement failed: Phase 1 for it.
     phase2_refused_instance: RefCell<Option<String>>,
     /// Cancels the next retiring-host poll.
     cancel_retiring_poll: RefCell<Option<CancelTimer>>,
@@ -186,18 +186,18 @@ pub struct AgentHostSupervisor {
     pending_restart_since: Cell<Option<i64>>,
     /// When the long-pending warning was last given.
     last_pending_warn_at: Cell<Option<i64>>,
-    /// Cancels the timer that re-evaluates the drain when the update grace runs out (R12).
+    /// Cancels the timer that re-evaluates the drain when the update grace runs out.
     cancel_grace_timer: RefCell<Option<CancelTimer>>,
-    /// What the host a deploy waits on answered to its §5.7 goal hold.
+    /// What the host a deploy waits on answered to its goal hold.
     goal_hold: RefCell<Option<Rc<GoalHoldState>>>,
-    /// The §5.7 hold request still waits for its answer: one at a time.
+    /// The hold request still waits for its answer: one at a time.
     goal_hold_in_flight: Cell<bool>,
     /// For a host from before `pendingWakes`: when each thread's background work was last seen ending (adapter clock), until a
     /// turn of it settles or the grace runs out ([`BACKGROUND_END_GRACE_MS`]).
     background_ended_at: RefCell<IndexMap<String, i64>>,
     /// The threads with background work at the last fresh probe, to see an end between two.
     last_background_threads: RefCell<IndexSet<String>>,
-    /// Agent goals §5.7, a host from before the goal hold: the Codex threads whose session this daemon stopped at a turn boundary
+    /// A host from before the goal hold: the Codex threads whose session this daemon stopped at a turn boundary
     /// so the deploy could go ahead, their goals still active in Codex's own store: each owed a session resume on the next host.
     /// In memory: a daemon restarted before the handover forgets them, and those goals then wait for the user's next message.
     legacy_goal_resumes: RefCell<IndexSet<String>>,
@@ -274,7 +274,6 @@ impl AgentHostSupervisor {
         AgentHostStatus {
             state: self.state.get(),
             host_instance_id: health.as_ref().map(|health| health.host_instance_id.clone()),
-            protocol_version: health.as_ref().map(|health| health.protocol_version),
             pending_version_restart: self.pending_version_restart.get(),
             pid: self.host_pid(),
             reason: self.reason.borrow().clone(),
@@ -293,7 +292,7 @@ impl AgentHostSupervisor {
         self.is_healthy() && agent_host_supports(self.health.borrow().as_ref(), capability, level)
     }
 
-    /// Fires on every state change, including a `host_instance_id` change (§8), until `off()`.
+    /// Fires on every state change, including a `host_instance_id` change, until `off()`.
     pub fn on_change(&self, listener: impl Fn(&AgentHostStatus) + 'static) -> Subscription {
         self.listeners.on(listener)
     }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -114,4 +114,20 @@ test("a changed logs directory takes effect at the next rollover", async () => {
   await log.close();
   assert.equal(await readFile(join(dir, "2026-10-21.log"), "utf8"), "one\n");
   assert.equal(await readFile(join(dir, "moved", "2026-10-22.log"), "utf8"), "two\n");
+});
+
+test("a file that failed is opened again after a while, without waiting for midnight", async () => {
+  const file = join(dir, "2026-10-22.log");
+  await mkdir(file); // cannot be opened for writing
+  const clock = new FakeClock(local(2026, 10, 22, 12));
+  let onError = (_error: unknown): void => undefined;
+  const failed = new Promise((resolve) => (onError = resolve));
+  const log = new DailyLogStream({ logsDir: () => dir, clock, onError });
+  await failed;
+  await rm(file, { recursive: true });
+  log.write("dropped\n"); // too soon for another open
+  clock.ms += 30_000;
+  log.write("back\n");
+  await log.close();
+  assert.equal(await readFile(file, "utf8"), "back\n");
 });

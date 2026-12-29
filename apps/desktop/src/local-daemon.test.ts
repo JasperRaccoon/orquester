@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -38,6 +40,25 @@ test("a daemon that cannot start is an error with what it said", async () => {
   await assert.rejects(
     startLocalDaemon({ command: path.join(root, "missing"), args: [], cwd: root, env: {}, socketPath, onExit: () => {} }),
     /did not start: .*ENOENT/
+  );
+});
+
+test("a daemon that accepts the connection and never answers is an error at the deadline", async (t) => {
+  const hung = net.createServer().listen(socketPath);
+  await once(hung, "listening");
+  t.after(() => hung.close());
+  await assert.rejects(daemonAnswers(socketPath, AbortSignal.timeout(20)), /does not answer on its socket/);
+  await assert.rejects(
+    startLocalDaemon({
+      command: process.execPath,
+      args: ["-e", "process.stdin.resume()"],
+      cwd: root,
+      env: process.env,
+      socketPath,
+      onExit: () => {},
+      startTimeoutMs: 20
+    }),
+    /did not start: it does not answer on its socket/
   );
 });
 

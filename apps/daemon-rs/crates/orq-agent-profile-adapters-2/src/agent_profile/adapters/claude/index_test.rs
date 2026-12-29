@@ -5,6 +5,7 @@ use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     ProfileLogger,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     FrontmatterYamlOptions, MarkdownDocument, ProfileBackups, ProfileBackupsOptions, ProfileStash, ProfileStashOptions, frontmatter_to_json,
     parse_markdown_document,
@@ -17,9 +18,9 @@ use orq_config_3::config_pkg::{agent_profile_backups_dir, agent_profile_stash_di
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value};
-use rt::path::{dirname, join};
+use rt::path::join;
 use rt::process::exec_file;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write as write_text};
 use serde_json::json;
 use std::collections::HashSet;
 use std::fmt::Debug;
@@ -52,15 +53,8 @@ struct Fixture {
 async fn read(path: &str) -> String {
     fs::read_file_to_string(path).await.unwrap()
 }
-async fn read_json(path: &str) -> Value {
-    json::parse(&read(path).await).unwrap()
-}
-async fn write_text(path: &str, text: &str) {
-    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    fs::write_file(path, text).await.unwrap();
-}
 async fn write_json(path: &str, value: &Value) {
-    write_text(path, &format!("{}\n", json::stringify_pretty(value, 2))).await;
+    write_text(path, &format!("{}\n", json::stringify_pretty(value, 2)));
 }
 async fn write_json_0600(path: &str, value: &Value) {
     write_json(path, value).await;
@@ -178,20 +172,20 @@ async fn fixture() -> Fixture {
     });
     write_json_0600(&settings_path, &settings).await;
 
-    write_text(&join(&[&claude_dir, "CLAUDE.md"]), "# Global rules\n\nBe brief.\n").await;
+    write_text(&join(&[&claude_dir, "CLAUDE.md"]), "# Global rules\n\nBe brief.\n");
 
     // Skills: a plain one, a symlinked one, and Claude's own synced/ directory.
     let handoff = "---\nname: handoff\ndescription: Creates a handoff document\n---\nWrite the handoff.\n";
-    write_text(&join(&[&claude_dir, "skills/handoff/SKILL.md"]), handoff).await;
+    write_text(&join(&[&claude_dir, "skills/handoff/SKILL.md"]), handoff);
     let shared_skill = join(&[&root, "skill-sources", "chdb-sql"]);
-    write_text(&join(&[&shared_skill, "SKILL.md"]), "---\nname: chdb-sql\ndescription: SQL on files\n---\nUse chDB.\n").await;
-    write_text(&join(&[&shared_skill, "references/functions.md"]), "fns\n").await;
+    write_text(&join(&[&shared_skill, "SKILL.md"]), "---\nname: chdb-sql\ndescription: SQL on files\n---\nUse chDB.\n");
+    write_text(&join(&[&shared_skill, "references/functions.md"]), "fns\n");
     fs::symlink(&shared_skill, &join(&[&claude_dir, "skills/chdb-sql"])).await.unwrap();
-    write_text(&join(&[&claude_dir, "skills/synced/.bucket-0c8117d0"]), "").await;
+    write_text(&join(&[&claude_dir, "skills/synced/.bucket-0c8117d0"]), "");
 
     // Commands.
-    write_text(&join(&[&claude_dir, "commands/review.md"]), "---\ndescription: Review the diff\n---\nReview $ARGUMENTS\n").await;
-    write_text(&join(&[&claude_dir, "commands/git/pr.md"]), "Open a PR.\n").await;
+    write_text(&join(&[&claude_dir, "commands/review.md"]), "---\ndescription: Review the diff\n---\nReview $ARGUMENTS\n");
+    write_text(&join(&[&claude_dir, "commands/git/pr.md"]), "Open a PR.\n");
 
     // Plugins: installed, enabled by default, explicitly off, and one whose cache is gone.
     let plugins_dir = join(&[&claude_dir, "plugins"]);
@@ -200,14 +194,14 @@ async fn fixture() -> Fixture {
     let manifest = json!({ "name": "superpowers", "description": "Core skills library", "version": "6.4.1" });
     write_json(&join(&[&superpowers, ".claude-plugin/plugin.json"]), &manifest).await;
     let brainstorming = "---\nname: brainstorming\ndescription: Explore intent first\n---\nBody\n";
-    write_text(&join(&[&superpowers, "skills/brainstorming/SKILL.md"]), brainstorming).await;
+    write_text(&join(&[&superpowers, "skills/brainstorming/SKILL.md"]), brainstorming);
     let start = json!({ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/start" });
     let hooks = json!({ "hooks": { "SessionStart": [{ "matcher": "startup", "hooks": [start] }] } });
     write_json(&join(&[&superpowers, "hooks/hooks.json"]), &hooks).await;
     let hookify = cache("hookify", "fbe07fb6ce7d");
     write_json(&join(&[&hookify, ".claude-plugin/plugin.json"]), &json!({ "name": "hookify", "description": "Hook rules" })).await;
-    write_text(&join(&[&hookify, "commands/hookify.md"]), "---\ndescription: Create a rule\n---\nBody\n").await;
-    write_text(&join(&[&hookify, "agents/analyzer.md"]), "agent\n").await;
+    write_text(&join(&[&hookify, "commands/hookify.md"]), "---\ndescription: Create a rule\n---\nBody\n");
+    write_text(&join(&[&hookify, "agents/analyzer.md"]), "agent\n");
     let rules = json!({ "mcpServers": { "rules": { "command": "node", "args": ["server.js"], "env": { "RULES_KEY": "k" } } } });
     write_json(&join(&[&hookify, ".mcp.json"]), &rules).await;
     let rust = cache("rust-analyzer-lsp", "1.0.0");
@@ -256,7 +250,7 @@ async fn fixture() -> Fixture {
     // The fake CLI. Another process writes the executable: a child forked by a parallel test would briefly hold our own write descriptor
     // (ETXTBSY).
     let (source, bin) = (join(&[&root, "bin/source"]), join(&[&root, "bin/claude"]));
-    write_text(&source, FAKE_CLAUDE_SCRIPT).await;
+    write_text(&source, FAKE_CLAUDE_SCRIPT);
     exec_file("install", &["-m", "755", &source, &bin], Default::default()).await.unwrap();
 
     let adapter = make_adapter(&home, &claude_dir, &appdir, Some(&bin));
@@ -265,15 +259,7 @@ async fn fixture() -> Fixture {
 
 fn make_adapter(home: &str, claude_dir: &str, appdir: &str, bin: Option<&str>) -> ClaudeProfileAdapter {
     let ctx = ProfileAdapterContext {
-        homes: AgentHomes {
-            home: home.to_owned(),
-            claude_dir: claude_dir.to_owned(),
-            claude_json: join(&[home, ".claude.json"]),
-            codex_home: join(&[home, ".codex"]),
-            grok_home: join(&[home, ".grok"]),
-            opencode_dir: join(&[home, ".config", "opencode"]),
-            agents_skills_dir: join(&[home, ".agents", "skills"]),
-        },
+        homes: AgentHomes { claude_dir: claude_dir.to_owned(), ..resolve_agent_homes(&rt::Env::new(), Some(home)) },
         appdir: appdir.to_owned(),
         bin: bin.map(str::to_owned),
         account_homes: Rc::new(|| Box::pin(async { Ok(Vec::new()) })),
@@ -309,10 +295,10 @@ impl Fixture {
         self.snapshot().await.items.iter().any(|item| item.id == id)
     }
     async fn settings(&self) -> Value {
-        read_json(&self.settings_path).await
+        read_json(&self.settings_path)
     }
     async fn live(&self) -> Value {
-        read_json(&self.claude_json).await
+        read_json(&self.claude_json)
     }
     async fn try_create(&self, value: Value, on_conflict: ProfileConflictPolicy) -> rt::Result<AdapterMutationResult> {
         self.adapter.create(draft(value), on_conflict).await
@@ -807,7 +793,7 @@ async fn commands_create_edit_rename_off_on_by_stash_restore_conflict_delete() {
     // Restore conflict: something new took the path while it was off.
     f.turn("command:rebase", false).await;
     let stashed = f.item("command:rebase").await;
-    write_text(&moved, "someone else's command\n").await;
+    write_text(&moved, "someone else's command\n");
     assert_eq!(warning_codes(&f.item("command:rebase").await), ["stashed-copy"]);
     refused(f.try_set(&stashed, true).await, "STASH_CONFLICT");
     assert_eq!(read(&moved).await, "someone else's command\n", "the newcomer is untouched");
@@ -972,6 +958,14 @@ async fn a_settings_json_that_does_not_parse_the_snapshot_is_partial_its_writes_
     assert!(!snapshot.items.iter().any(|item| item.kind == ProfileItemKind::Hook), "no hooks read from a broken file");
     refused(f.try_set(&by_id(&snapshot, "mcp:centur"), false).await, "CONFIG_UNREADABLE");
     refused(f.try_create(hook(json!({ "event": "Stop", "command": "x" })), Fail).await, "CONFIG_UNREADABLE");
+    // Whether the name is off is unknown: a rename could turn it on.
+    let claude_json = read(&f.claude_json).await;
+    let renamed = json!({ "kind": "mcp", "mcp": { "name": "renamed", "transport": "stdio", "command": "x" } });
+    refused(f.try_update(&by_id(&snapshot, "mcp:centur"), renamed).await, "CONFIG_UNREADABLE");
+    assert_eq!(read(&f.claude_json).await, claude_json);
+    let renamed = json!({ "kind": "skill", "document": { "name": "renamed", "frontmatter": {}, "body": "" } });
+    refused(f.try_update(&by_id(&snapshot, "skill:handoff"), renamed).await, "CONFIG_UNREADABLE");
+    f.item("skill:handoff").await;
     assert_eq!(read(&f.settings_path).await, broken);
     // .claude.json is its own file: MCP definitions can still be created.
     f.create(sse("ok"), Fail).await;
@@ -1202,17 +1196,18 @@ async fn keep_both_names_the_names_claudes_own_writes_would_collide_with() {
     assert_eq!(f.create(command("deploy", json!({}), "y\n"), KeepBoth).await.item_ids, ["command:deploy-2"]);
 }
 
-/// Not in the TS suite: `name in servers` holds for what every JS object inherits, and so does `key in existing` for a kept value.
+/// a server named like an Object.prototype member is new, and a kept env entry named like one needs a saved value
 #[rt::test]
-async fn a_server_named_like_something_every_js_object_inherits_reads_as_taken() {
+async fn a_server_named_like_an_object_prototype_member_is_new() {
     let f = fixture().await;
     let server = |name: &str, env: Value| json!({ "kind": "mcp", "mcp": { "name": name, "transport": "stdio", "command": "x", "env": env } });
-    refused(f.try_create(server("constructor", json!([])), Fail).await, "ITEM_EXISTS");
-    assert_eq!(f.keep_both(&[(ProfileCopyableKind::Mcp, "valueOf")], None).await.unwrap(), ["valueOf-2"]);
-    assert_eq!(f.create(server("constructor", json!([])), KeepBoth).await.item_ids, ["mcp:constructor-2"]);
-    refused(f.try_update(&f.item("mcp:constructor-2").await, server("toString", json!([]))).await, "ITEM_EXISTS");
-    // "replace" finds no definition to replace, and creates it.
-    let env = json!([{ "key": "toString", "keep": true }, { "key": "__proto__", "value": "x" }, { "key": "A", "value": "1" }]);
-    assert_eq!(f.create(server("constructor", env), Replace).await.item_ids, ["mcp:constructor"]);
-    assert_eq!(f.live().await["mcpServers"]["constructor"], json!({ "type": "stdio", "command": "x", "args": [], "env": { "A": "1" } }));
+    let kept = json!([{ "key": "toString", "keep": true }]);
+    refused(f.try_create(server("constructor", kept), Fail).await, "INVALID_ITEM");
+    assert_eq!(f.keep_both(&[(ProfileCopyableKind::Mcp, "valueOf")], None).await.unwrap(), ["valueOf"]);
+    assert_eq!(f.create(server("constructor", json!([])), Fail).await.item_ids, ["mcp:constructor"]);
+    let env = json!([{ "key": "__proto__", "value": "x" }, { "key": "A", "value": "1" }]);
+    f.try_update(&f.item("mcp:constructor").await, server("toString", env)).await.unwrap();
+    let live = f.live().await;
+    assert_eq!(json::keys(live["mcpServers"].as_object().unwrap()), ["centur", "jira-cloud", "remote", "toString"]);
+    assert_eq!(live["mcpServers"]["toString"], json!({ "type": "stdio", "command": "x", "args": [], "env": { "A": "1" } }));
 }

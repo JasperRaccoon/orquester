@@ -23,6 +23,7 @@ import {
   type LucideIcon
 } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { Glide, Input, Kbd, Modal, ModalCloseButton } from "../ui";
 import { useIsDesktop } from "../../hooks";
 import { useAppStore } from "../../store/app";
@@ -200,7 +201,7 @@ const SECTIONS: SectionDef[] = [
     render: () => <AgentAccountsSettings />
   },
   {
-    // Agent profiles spec §5.4: the per-agent global config editor, moved here from the rail.
+    // The per-agent global config editor, moved here from the rail.
     id: "agent-config",
     group: "agents",
     label: "Agent config",
@@ -214,7 +215,7 @@ const SECTIONS: SectionDef[] = [
     render: () => <AgentConfigSettings />
   },
   {
-    // Unified MCP §7.6.
+    // Unified MCP: per-tool rules.
     id: "agent-tools",
     group: "agents",
     label: "Agent tools",
@@ -296,7 +297,7 @@ const SECTIONS: SectionDef[] = [
     render: () => <SecuritySettings />
   },
   {
-    // Tailnet machines (spec 2026-11-22 §4.1, §6): a core section — discovery needs no plugin.
+    // Tailnet machines: a core section — discovery needs no plugin.
     id: "machines",
     group: "server",
     label: "Machines",
@@ -306,7 +307,7 @@ const SECTIONS: SectionDef[] = [
     render: () => <MachinesSettings />
   },
   {
-    // Device simulators plugin (devices spec §10.5).
+    // Device simulators plugin.
     id: "devices",
     group: "server",
     label: "Devices",
@@ -333,23 +334,7 @@ const SECTIONS: SectionDef[] = [
   }
 ];
 
-/**
- * Old section ids other code (or an older bookmark of the store) may still ask
- * for, mapped onto their new home. The agent profile (the per-agent global
- * config editor) was a rail panel before it became Agent config.
- */
-const SECTION_ALIASES: Record<string, SectionId> = {
-  app: "general",
-  daemon: "server",
-  profile: "agent-config",
-  "agent-profile": "agent-config"
-};
-
-const findSection = (id: string | null | undefined): SectionDef | undefined => {
-  if (!id) return undefined;
-  const resolved = SECTION_ALIASES[id] ?? id;
-  return SECTIONS.find((s) => s.id === resolved);
-};
+const findSection = (id: string | null | undefined): SectionDef | undefined => SECTIONS.find((s) => s.id === id);
 
 // ---------------------------------------------------------------------------
 // Search
@@ -473,6 +458,7 @@ const SearchBox: React.FC<{
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
+        if (isComposingKey(e)) return;
         if (e.key === "Enter") onSubmit();
         // Clear first; a second Escape falls through to the modal and closes it.
         if (e.key === "Escape" && value) {
@@ -583,11 +569,6 @@ export const SettingsModal: React.FC = () => {
   // Mobile resets to the category list each time it closes; the desktop keeps
   // the last page so reopening lands where the user left off. Managed accounts
   // are refreshed on open in case another client changed them.
-  //
-  // A caller may deep-link a section — the agent-auth toast opens Accounts
-  // (§7.7) — so an opening modal honours the request. The name is validated
-  // against the real list: it arrives as a plain string so the store stays
-  // free of this module's union.
   useEffect(() => {
     if (!open) {
       setQuery("");
@@ -599,7 +580,9 @@ export const SettingsModal: React.FC = () => {
   }, [open, loadAgentAccounts, isDesktop]);
 
   // Taken once: a later request for the same section, after the user moved on
-  // inside the open modal, must still change the page.
+  // inside the open modal, must still change the page. The section arrives as a
+  // plain string (the store stays free of this module's union), so it is checked
+  // against the list.
   useEffect(() => {
     if (!open || requestedSection === null) return;
     const requested = findSection(requestedSection);

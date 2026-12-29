@@ -139,21 +139,6 @@ pub struct ResolverOptions {
     pub tries: Option<u32>,
 }
 
-/// An MX record.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MxRecord {
-    pub exchange: String,
-    pub priority: u16,
-}
-/// An SRV record.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SrvRecord {
-    pub name: String,
-    pub port: u16,
-    pub priority: u16,
-    pub weight: u16,
-}
-
 /// `dns.promises.Resolver`: asks the DNS servers itself, reads no hosts file, and can be cancelled.
 /// Errors read `queryA ENOTFOUND host`, with codes `ENOTFOUND ENODATA ETIMEOUT ESERVFAIL ECONNREFUSED ECANCELLED EBADNAME …`.
 #[derive(Clone)]
@@ -171,13 +156,8 @@ impl Default for Resolver {
 }
 
 const A: u16 = 1;
-const NS: u16 = 2;
 const CNAME: u16 = 5;
-const PTR: u16 = 12;
-const MX: u16 = 15;
-const TXT: u16 = 16;
 const AAAA: u16 = 28;
-const SRV: u16 = 33;
 
 impl Resolver {
     /// `new Resolver(options)`, with the servers of `/etc/resolv.conf` (`127.0.0.1` when it names none).
@@ -212,60 +192,12 @@ impl Resolver {
     pub async fn resolve6(&self, host: &str) -> Result<Vec<String>> {
         self.query(host, AAAA, "queryAaaa", |m, at, _| Some(Ipv6Addr::from(<[u8; 16]>::try_from(m.get(at..at + 16)?).ok()?).to_string())).await
     }
-    /// `resolveCname(host)`.
-    pub async fn resolve_cname(&self, host: &str) -> Result<Vec<String>> {
-        self.query(host, CNAME, "queryCname", |m, at, _| name_at(m, at).map(|n| n.0)).await
-    }
-    /// `resolveNs(host)`.
-    pub async fn resolve_ns(&self, host: &str) -> Result<Vec<String>> {
-        self.query(host, NS, "queryNs", |m, at, _| name_at(m, at).map(|n| n.0)).await
-    }
-    /// `resolvePtr(host)`.
-    pub async fn resolve_ptr(&self, host: &str) -> Result<Vec<String>> {
-        self.query(host, PTR, "queryPtr", |m, at, _| name_at(m, at).map(|n| n.0)).await
-    }
-    /// `resolveTxt(host)`: each record is its list of strings, one character per byte (latin1), as Node gives them.
-    pub async fn resolve_txt(&self, host: &str) -> Result<Vec<Vec<String>>> {
-        self.query(host, TXT, "queryTxt", |m, at, len| {
-            let (mut at, end) = (at, at + len);
-            let mut parts = vec![];
-            while at < end {
-                let n = *m.get(at)? as usize;
-                parts.push(m.get(at + 1..at + 1 + n)?.iter().map(|b| *b as char).collect());
-                at += 1 + n;
-            }
-            Some(parts)
-        })
-        .await
-    }
-    /// `resolveMx(host)`.
-    pub async fn resolve_mx(&self, host: &str) -> Result<Vec<MxRecord>> {
-        self.query(host, MX, "queryMx", |m, at, _| Some(MxRecord { priority: u16_at(m, at)?, exchange: name_at(m, at + 2)?.0 })).await
-    }
-    /// `resolveSrv(host)`.
-    pub async fn resolve_srv(&self, host: &str) -> Result<Vec<SrvRecord>> {
-        self.query(host, SRV, "querySrv", |m, at, _| Some(SrvRecord { priority: u16_at(m, at)?, weight: u16_at(m, at + 2)?, port: u16_at(m, at + 4)?, name: name_at(m, at + 6)?.0 })).await
-    }
-    /// `reverse(ip)`: its PTR names.
-    pub async fn reverse(&self, ip: &str) -> Result<Vec<String>> {
-        let name = match ip.parse::<IpAddr>() {
-            Ok(IpAddr::V4(a)) => {
-                let [a, b, c, d] = a.octets();
-                format!("{d}.{c}.{b}.{a}.in-addr.arpa")
-            }
-            Ok(IpAddr::V6(a)) => a.octets().iter().rev().map(|b| format!("{:x}.{:x}.", b & 15, b >> 4)).collect::<String>() + "ip6.arpa",
-            Err(_) => return Err(query_error("EINVAL", "getHostByAddr", ip)),
-        };
-        self.query(&name, PTR, "getHostByAddr", |m, at, _| name_at(m, at).map(|n| n.0)).await.map_err(|e| query_error(e.code().unwrap_or("EFORMERR"), "getHostByAddr", ip))
-    }
 
     async fn query<T>(&self, host: &str, kind: u16, syscall: &str, read: impl Fn(&[u8], usize, usize) -> Option<T>) -> Result<Vec<T>> {
         let cancelled = self.0.cancelled.borrow().promise();
         let fail = |code: &str| query_error(code, syscall, host);
-        let mut id = [0u8; 2];
         let packet = question(&to_ascii(host), kind).ok_or_else(|| fail("EBADNAME"))?;
-        random(&mut id);
-        let packet = [&id[..], &packet[2..]].concat();
+        let packet = [&rt_js::crypto::random_bytes(2)[..], &packet[2..]].concat();
         let message = tokio::select! {
             biased;
             _ = cancelled => return Err(fail("ECANCELLED")),
@@ -407,13 +339,6 @@ fn answers(m: &[u8], kind: u16) -> Option<Vec<(usize, usize)>> {
         at = start + 10 + len;
     }
     Some(out)
-}
-fn random(buf: &mut [u8]) {
-    let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| io::Read::read_exact(&mut f, buf));
-    if ok.is_err() {
-        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        buf.iter_mut().zip(n.to_le_bytes()).for_each(|(b, r)| *b = r);
-    }
 }
 fn system_servers() -> Vec<SocketAddr> {
     let conf = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();

@@ -21,6 +21,27 @@ beforeEach(() => {
   });
 });
 
+/** A plain-http page has no `crypto.randomUUID`. */
+function withoutRandomUUID(run: () => void): void {
+  Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true });
+  try {
+    run();
+  } finally {
+    delete (globalThis.crypto as { randomUUID?: unknown }).randomUUID;
+  }
+}
+
+it("opens Files and Git tabs on a plain-http page", () => {
+  useAppStore.setState({ gitTabsByProject: {} });
+  withoutRandomUUID(() => {
+    store().openFileBrowser();
+    store().openFileBrowser();
+    store().openGit();
+  });
+  const ids = [...store().fileTabsByProject[P], ...store().gitTabsByProject[P]].map((tab) => tab.id);
+  assert.equal(new Set(ids).size, 3);
+});
+
 describe("revealInFileBrowser", () => {
   it("opens a Files tab on the file when the project has none", () => {
     store().revealInFileBrowser(`${P}/src/a.ts`);

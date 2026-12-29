@@ -12,8 +12,7 @@ daemon-dist/
 project.md
 release/
 
-# Local deploy runbook + deploy targets (real hosts/logins/keys).
-# The .example templates ARE committed.
+# Local deploy targets (real hosts/logins/keys). The .example template IS committed.
 /DEPLOY_TO_VPS.md
 /deploy/targets.conf
 # Version stamp a deploy writes for the daemon's /api/info (deploy/lib/remote-update.sh).

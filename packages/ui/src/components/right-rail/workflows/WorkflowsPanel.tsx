@@ -1,5 +1,5 @@
 /**
- * The right rail's Automated workflows panel (workflows spec §7.1): every
+ * The right rail's Automated workflows panel: every
  * workflow on this server as a card — enable it, run it now, open its editor,
  * see its last runs — plus New workflow, the starters, and the secrets.
  *
@@ -32,8 +32,9 @@ import { useAppStore } from "../../../store/app";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { WorkflowGateCards } from "../../workflows/gates/WorkflowGateCards";
 import { openWorkflowRunInEditor } from "../../workflows/runs/open-run";
+import { useNow } from "../../workflows/runs/shared";
 import { RunInputsDialog } from "../../workflows/RunInputsDialog";
-import type { RunNowResult } from "../../workflows/RunNowPopover";
+import { toRunNowResult } from "../../workflows/RunNowPopover";
 import type { RightRailPanelProps } from "../types";
 import { NewWorkflowDialog } from "./NewWorkflowDialog";
 import { WorkflowSecretsDialog } from "./WorkflowSecretsDialog";
@@ -46,17 +47,6 @@ const remembered: { filter: WorkflowListFilter; expandedId: string | null } = {
 };
 
 const NO_PROJECT_REASON = "Open a project to edit workflows in it";
-
-/** A clock for relative times: every second while something runs, else every 30 s. */
-function useNow(fast: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), fast ? 1_000 : 30_000);
-    return () => clearInterval(timer);
-  }, [fast]);
-  return now;
-}
 
 export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, variant, onDelivered }) => {
   const api = useApi();
@@ -71,9 +61,9 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
   );
   const [expandedId, setExpandedState] = useState<string | null>(() => remembered.expandedId);
   const [startingIds, setStartingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [creatingTemplate, setCreatingTemplate] = useState<WorkflowTemplateId | "blank" | null>(null);
+  const [creatingTemplate, setCreatingTemplate] = useState<WorkflowTemplateId | null>(null);
   const [newOpen, setNewOpen] = useState(false);
-  const [secretsFor, setSecretsFor] = useState<{ workflowId: string | null } | null>(null);
+  const [secretsOpen, setSecretsOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<WorkflowSummary | null>(null);
 
   const setFilter = useCallback((next: WorkflowListFilter) => {
@@ -133,7 +123,7 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
     () => ({
       toggleExpanded: (workflow) => setExpanded(remembered.expandedId === workflow.id ? null : workflow.id),
       setEnabled: (workflow, enabled) => void setWorkflowEnabled(api, workflow.id, enabled),
-      // Declared inputs: the form first (spec 2026-11-10 §4.3); else a run at once, as before.
+      // Declared inputs: the form first; else a run at once, as before.
       run: (workflow) => (summaryRunInputs(workflow.triggers) ? setInputsFor(workflow) : void run(workflow)),
       edit: (workflow) => openEditor(workflow.id, { title: workflow.name }),
       // The one "open a run" path (a toast's, the Attention Center's): it also
@@ -206,7 +196,7 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
         onNoticeAction={noticeAction}
         onDismissNotice={dismissWorkflowsNotice}
         onNew={() => setNewOpen(true)}
-        onSecrets={() => setSecretsFor({ workflowId: null })}
+        onSecrets={() => setSecretsOpen(true)}
         onTemplate={(id) => void fromTemplate(id)}
         creatingTemplate={creatingTemplate}
         renderGates={(workflow) => (
@@ -240,34 +230,22 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
           inputs={summaryRunInputs(inputsFor.triggers) ?? []}
           blockingErrors={inputsFor.errorCount}
           phone={variant === "sheet"}
-          onRun={async (input, { force }): Promise<RunNowResult> => {
-            const result = await runWorkflowNow(
-              api,
-              inputsFor.id,
-              { ...(input !== undefined ? { input } : {}), ...(force ? { force: true } : {}) },
-              { quiet: true }
-            );
-            if (!result.ok) return { ok: false, error: result.error, ...(result.inputErrors ? { inputErrors: result.inputErrors } : {}) };
-            const skipDetail = typeof result.value.skipDetail === "string" ? result.value.skipDetail.trim() : "";
-            return {
-              ok: true,
-              runId: result.value.runId,
-              ...(result.value.skipped ? { skipped: result.value.skipped } : {}),
-              ...(skipDetail ? { skipDetail } : {})
-            };
-          }}
+          onRun={async (input, { force }) =>
+            toRunNowResult(
+              await runWorkflowNow(
+                api,
+                inputsFor.id,
+                { ...(input !== undefined ? { input } : {}), ...(force ? { force: true } : {}) },
+                { quiet: true }
+              )
+            )
+          }
         />
       ) : null}
       {newOpen ? (
         <NewWorkflowDialog projectPath={projectPath} onClose={() => setNewOpen(false)} onCreated={created} />
       ) : null}
-      {secretsFor !== null ? (
-        <WorkflowSecretsDialog
-          workflows={view.workflows}
-          initialWorkflowId={secretsFor.workflowId}
-          onClose={() => setSecretsFor(null)}
-        />
-      ) : null}
+      {secretsOpen ? <WorkflowSecretsDialog workflows={view.workflows} onClose={() => setSecretsOpen(false)} /> : null}
       <ConfirmDialog
         open={pendingDelete !== null}
         title="Delete workflow?"

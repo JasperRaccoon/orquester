@@ -65,8 +65,7 @@ async fn points_codex_home_and_the_resume_home_at_the_prepared_home() {
         home_path: Some("/homes/acc-1".into()),
         server_pool: None,
     };
-    let request =
-        ProfileLaunchRequest { profile_id: "p1".into(), agent: "codex".into(), account_id: "acc-1".into(), project_path: "/w/p".into(), base };
+    let request = ProfileLaunchRequest { profile_id: "p1".into(), agent: "codex".into(), account_id: "acc-1".into(), base };
     let launch = resolver_for(&dir)(request).await.unwrap();
     assert_eq!(launch.profile, HostThreadProfile { profile_id: "p1".into(), revision: "7".into(), prepared_dir: dir.clone() });
     let fields = ChatLaunchFields {

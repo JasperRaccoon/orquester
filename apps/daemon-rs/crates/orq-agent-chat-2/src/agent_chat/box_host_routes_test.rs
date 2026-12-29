@@ -1,4 +1,4 @@
-//! Beyond the TS suite, which has no test of this route.
+//! More refusals and failure codes than the TS tests of this route (service-boxes.test.ts, ported in orq-agent-chat-5).
 use super::*;
 use async_trait::async_trait;
 use fastify::{FastifyOptions, Inject, InjectResponse};

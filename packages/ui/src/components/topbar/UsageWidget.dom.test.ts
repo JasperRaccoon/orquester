@@ -5,14 +5,14 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { UsageHistoryResponse, UsageResponse, UsageTokensResponse } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
+import { buttonNamed, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -20,34 +20,13 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let UsageWidget: typeof import("./UsageWidget").UsageWidget;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ UsageWidget } = await import("./UsageWidget"));
   ({ useAppStore } = await import("../../store/app"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -132,8 +111,6 @@ describe("the popover's Cost tab", () => {
       await settle();
     });
   };
-  const buttonNamed = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name) ?? null;
 
   const openCostTab = async (api: ApiClient) => {
     useAppStore.setState({ api, usage, usageTokens: null });
@@ -143,7 +120,7 @@ describe("the popover's Cost tab", () => {
     });
     const chip = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("12%"))!;
     await click(chip);
-    const cost = [...document.querySelectorAll('[role="group"][aria-label="Usage view"] button')].find(
+    const cost = [...document.querySelectorAll('[role="radiogroup"][aria-label="Usage view"] button')].find(
       (b) => b.textContent?.trim() === "Cost"
     )!;
     await click(cost);

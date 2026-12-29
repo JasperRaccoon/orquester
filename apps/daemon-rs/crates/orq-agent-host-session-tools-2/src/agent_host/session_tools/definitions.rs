@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/session-tools/definitions.ts
 //!
-//! The static chat catalog as the in-chat `orquester` server lists it (unified MCP design 2026-10-15 §9.4): every
+//! The static chat catalog as the in-chat `orquester` server lists it: every
 //! `catalog_for(Chat)` tool serialised ONCE through the MCP SDK's own `tools/list` (a real client over an in-memory transport:
 //! exactly what a provider receives, and what the registry test measures the byte budgets on), keyed by name. A thread's provider
 //! session advertises the subset its manifest names; a name the catalog no longer serves falls back to the frozen legacy
@@ -13,12 +13,11 @@ use mcp_sdk::server::mcp::{McpServer, ToolConfig};
 use mcp_sdk::types::{CallToolResult, Implementation, Tool};
 use orq_agent_host_session_tools_1::agent_host::session_tools::legacy_definitions::{LEGACY_SECRET_RESULT_KEYS, LEGACY_SESSION_TOOL_DEFINITIONS};
 use orq_api_agent_chat_13::api_pkg::agent_chat::SESSION_TOOLS_SERVER_NAME;
-use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience};
+use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience, audience_description, audience_shape};
 use orq_mcp_catalog_2::mcp::catalog::catalog_for;
-use rt::{LocalBoxFuture, Result, json};
+use rt::{LocalBoxFuture, Result};
 use serde_json::{Map, Value};
 use std::rc::Rc;
-use zod::ZodRawShape;
 use zod::mcp::object_from_shape;
 
 /// Claude Code's per-tool `_meta` key: a tool it never defers behind tool search.
@@ -32,29 +31,16 @@ pub struct AdvertisedTool {
     pub secret_result_keys: Vec<String>,
 }
 
-/// The chat input shape (the executor's `audience_shape`: external-only keys stripped).
-fn chat_shape(tool: &AnyOrquesterTool) -> ZodRawShape {
-    tool.input.iter().filter(|(key, _)| !tool.external_only_input.contains(key)).map(|(key, schema)| (key.clone(), schema.clone())).collect()
-}
-
-/// The chat description (the executor's `audience_description`).
-fn chat_description(tool: &AnyOrquesterTool) -> String {
-    match json::non_empty(tool.chat_note.as_deref()) {
-        Some(note) => format!("{} {note}", tool.description),
-        None => tool.description.clone(),
-    }
-}
-
 /// `tools/list` of `tools` through a real client, in order, without the bytes that tell a model nothing. Fails on a tool the SDK
 /// refuses.
 pub async fn serialize_chat_tools(tools: &[AnyOrquesterTool]) -> Result<Vec<Tool>> {
     let server = McpServer::new(Implementation::new(SESSION_TOOLS_SERVER_NAME, "catalog"), ServerOptions::default());
     for tool in tools {
-        let shape = chat_shape(tool);
+        let shape = audience_shape(tool, Audience::Chat);
         let input_schema = if shape.is_empty() { zod::z::object(shape).strict() } else { object_from_shape(&shape) };
         let config = ToolConfig {
             title: Some(tool.title.clone()),
-            description: Some(chat_description(tool)),
+            description: Some(audience_description(tool, Audience::Chat)),
             input_schema: Some(input_schema),
             annotations: Some(tool.annotations.into()),
             _meta: tool.always_load.then(|| Map::from_iter([(ALWAYS_LOAD_META.to_owned(), Value::Bool(true))])),

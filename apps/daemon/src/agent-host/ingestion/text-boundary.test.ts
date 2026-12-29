@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { splitBufferedText } from "./text-boundary.ts";
 
-describe("splitBufferedText (§5.6 'a flush never splits a code block')", () => {
+describe("splitBufferedText ('a flush never splits a code block')", () => {
 
   it("a fence indented past a list marker still opens and closes", () => {
     const split = splitBufferedText("- item\n  ```\n  code\n  ```\nafter");

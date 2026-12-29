@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WorkLogEntry } from "../../../lib/agent-chat/contracts";
-import { isCompactCommandMessage, joinLifecycleDetails, splitSkillMentions } from "./row-chrome";
+import { joinLifecycleDetails, splitSkillMentions } from "./row-chrome";
 
 function entry(over: Partial<WorkLogEntry> = {}): WorkLogEntry {
   return {
@@ -15,23 +15,6 @@ function entry(over: Partial<WorkLogEntry> = {}): WorkLogEntry {
 }
 
 const SKILLS = ["review", "deep-research", "write_tests"];
-
-test("a `/compact` user message is recognised at render time", () => {
-  assert.ok(isCompactCommandMessage({ role: "user", text: "/compact" }));
-  // The orchestrator persists the raw input, so it arrives untrimmed.
-  assert.ok(isCompactCommandMessage({ role: "user", text: "  /COMPACT  " }));
-  assert.ok(isCompactCommandMessage({ role: "user", text: "/Compact\n" }));
-});
-
-test("only a bare `/compact` from the user, with no attachments, is the command", () => {
-  assert.ok(!isCompactCommandMessage({ role: "assistant", text: "/compact" }));
-  assert.ok(!isCompactCommandMessage({ role: "user", text: "/compact please" }));
-  assert.ok(!isCompactCommandMessage({ role: "user", text: "run /compact" }));
-  assert.ok(!isCompactCommandMessage({ role: "user", text: "" }));
-  assert.ok(
-    !isCompactCommandMessage({ role: "user", text: "/compact", attachments: [{ id: "a" }] })
-  );
-});
 
 test("the concatenated runs always reproduce the input exactly", () => {
   for (const text of ["$review x", "a $review $write_tests b", "$nope", "", "$review$review"]) {

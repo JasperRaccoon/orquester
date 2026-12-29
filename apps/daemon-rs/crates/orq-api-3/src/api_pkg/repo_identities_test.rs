@@ -59,7 +59,7 @@ fn repo_keys_and_labels_are_refused_for_the_reason_ts_gives() {
         ("a/b/c/", Some(SHAPE)),
         ("é/ß/ı", None),
     ] {
-        assert_eq!(repo_key_problem(key).as_deref(), problem, "{key}");
+        assert_eq!(repo_key_problem(key), problem, "{key}");
     }
     assert_eq!(normalize_repo_label(Some(" \u{feff} ")), None);
     assert_eq!(normalize_repo_label(Some(" a ")).as_deref(), Some("a"));

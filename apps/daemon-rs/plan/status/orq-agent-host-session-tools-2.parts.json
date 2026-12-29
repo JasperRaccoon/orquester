@@ -1,1 +1,0 @@
-[{"title": "orq-agent-host-session-tools-2: chat tool definitions, daemon forwarder and manifest client, the session-tools host, mention hint, and their tests", "modules": ["src/agent_host/session_tools/definitions.rs", "src/agent_host/session_tools/forwarder.rs", "src/agent_host/session_tools/mention_hint.rs", "src/agent_host/session_tools/mod.rs"]}]

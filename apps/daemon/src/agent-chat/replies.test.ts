@@ -1,8 +1,8 @@
 /**
- * Reply subscriptions (unified MCP design 2026-10-15 §8.3, §8.4, §13 d–e), service level (§14.2.6):
- * turn and steer binding by command id, persisted-before-post, the waiter/router CAS in both
- * orders, needs-input keeping notify, restart conversion, receipt-deduped re-posts, boot
- * reconciliation (exactly once; claimed ones resumed), the empty-reply text, notices, hops.
+ * Reply subscriptions, service level: turn and steer binding by command id, persisted-before-post,
+ * the waiter/router CAS in both orders, needs-input keeping notify, restart conversion,
+ * receipt-deduped re-posts, boot reconciliation (exactly once; claimed ones resumed), the
+ * empty-reply text, notices, hops.
  *
  * A fake host behind the daemon's own routes (`DaemonApi`): `/turn` appends the events a real host
  * does (`thread.message-sent`, `thread.turn-start-requested` under the command id), keeps
@@ -13,13 +13,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import fs, { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { mkdir, mkdtemp, readFile, rm, writeFile, type rename } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 
-import type { EventMessage, SessionSummary } from "@orquester/api";
+import type { SessionSummary } from "@orquester/api";
 import {
   parseThreadMessage,
   replyNoticeText,
@@ -32,11 +32,12 @@ import {
   type Turn
 } from "@orquester/api/agent-chat";
 
-import type { DaemonApi, DaemonResponse } from "../mcp/daemon-api.ts";
-import { headFromThreadRead } from "../mcp/testing.ts";
+import type { DaemonResponse } from "../mcp/daemon-api.ts";
+import { busEvent, FakeDaemonApi, headFromThreadRead } from "../mcp/testing.ts";
 import { DelegateStopCascade } from "./delegates.ts";
 import { LineageService } from "./lineage.ts";
 import { HELD_AFTER_STOP_TEXT, HISTORY_RETRY_MAX_MS, MAX_REDELIVERY_READS, ReplyError, ReplyRouter } from "./replies.ts";
+import { chatTab } from "./testing.ts";
 import { registerWait, waitsOn } from "./waits.ts";
 
 // ---------------------------------------------------------------------------
@@ -61,28 +62,22 @@ interface Post {
 }
 
 const summary = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary =>
-  ({
-    id,
-    kind: "agent-chat",
-    refId: "claude",
+  chatTab(id, {
     title: id === "req" ? "Implement auth" : id === "tgt" ? "Codex review" : id,
     projectPath: id === "tgt" ? "/w/jaspersito/orquester-3" : "/w/jaspersito/orquester",
     cwd: "/w",
-    cols: 0,
-    rows: 0,
-    status: "running",
-    order: 0,
-    createdAt: "2026-10-15T00:00:00.000Z",
     ...extra
-  }) as SessionSummary;
+  });
 
 function fakeHost() {
-  const sessions = new Map<string, SessionSummary>();
+  const sessions = new Map<string, SessionSummary>([
+    ["req", summary("req")],
+    ["tgt", summary("tgt")]
+  ]);
   const threads = new Map<string, FakeThread>();
   const posts: Post[] = [];
   const interrupts: Post[] = [];
   const receipts = new Map<string, DaemonResponse>();
-  const listeners = new Set<(event: EventMessage) => void>();
   let ids = 0;
   /** Called on every accepted `/turn` before it lands (assert what is on disk then). */
   let beforePost: ((post: Post) => void) | null = null;
@@ -147,146 +142,130 @@ function fakeHost() {
         hasPendingUserInput: t.asking || t.questions.length > 0
       } as SessionSummary);
     }
-    for (const listener of listeners) listener({ channel: "sessions", type, payload: { id } } as unknown as EventMessage);
+    api.emit(busEvent(type, { id }));
   };
 
-  const api: DaemonApi = {
-    fsRoot: "/",
-    workspacesDir: "/w",
-    async request(method, path, opts): Promise<DaemonResponse> {
-      const read = /^\/api\/sessions\/([^/]+)\/thread$/.exec(path);
-      if (method === "GET" && read) {
-        const id = decodeURIComponent(read[1]!);
-        if (!sessions.has(id)) return { status: 404, body: null };
-        const after = opts?.query?.after;
-        if (after !== undefined) {
-          const t = thread(id);
-          return { status: 200, body: { kind: "events", seq: t.seq, events: t.events.filter((e) => e.seq > Number(after)) } };
-        }
-        snapshotReads.set(id, (snapshotReads.get(id) ?? 0) + 1);
-        return { status: 200, body: { kind: "snapshot", thread: snapshotOf(id) } };
+  const api = new FakeDaemonApi();
+  api.request = async (method, path, opts): Promise<DaemonResponse> => {
+    const read = /^\/api\/sessions\/([^/]+)\/thread$/.exec(path);
+    if (method === "GET" && read) {
+      const id = decodeURIComponent(read[1]!);
+      if (!sessions.has(id)) return { status: 404, body: null };
+      const after = opts?.query?.after;
+      if (after !== undefined) {
+        const t = thread(id);
+        return { status: 200, body: { kind: "events", seq: t.seq, events: t.events.filter((e) => e.seq > Number(after)) } };
       }
-      const head = /^\/api\/sessions\/([^/]+)\/head$/.exec(path);
-      if (method === "GET" && head) {
-        const id = decodeURIComponent(head[1]!);
-        if (!sessions.has(id)) return { status: 404, body: null };
-        headReads.set(id, (headReads.get(id) ?? 0) + 1);
-        beforeHeadRead?.(id);
-        return headFromThreadRead({ status: 200, body: { kind: "snapshot", thread: snapshotOf(id) } }, opts?.query);
+      snapshotReads.set(id, (snapshotReads.get(id) ?? 0) + 1);
+      return { status: 200, body: { kind: "snapshot", thread: snapshotOf(id) } };
+    }
+    const head = /^\/api\/sessions\/([^/]+)\/head$/.exec(path);
+    if (method === "GET" && head) {
+      const id = decodeURIComponent(head[1]!);
+      if (!sessions.has(id)) return { status: 404, body: null };
+      headReads.set(id, (headReads.get(id) ?? 0) + 1);
+      beforeHeadRead?.(id);
+      return headFromThreadRead({ status: 200, body: { kind: "snapshot", thread: snapshotOf(id) } }, opts?.query);
+    }
+    const history = /^\/api\/sessions\/([^/]+)\/history$/.exec(path);
+    if (method === "GET" && history) {
+      historyReads += 1;
+      const t = thread(decodeURIComponent(history[1]!));
+      if (historyMode.endless) {
+        return { status: 200, body: { threadId: history[1], turns: [], items: [], checkpoints: [], page: { beforeCursor: "more" }, seq: t.seq } };
       }
-      const history = /^\/api\/sessions\/([^/]+)\/history$/.exec(path);
-      if (method === "GET" && history) {
-        historyReads += 1;
-        const t = thread(decodeURIComponent(history[1]!));
-        if (historyMode.endless) {
-          return { status: 200, body: { threadId: history[1], turns: [], items: [], checkpoints: [], page: { beforeCursor: "more" }, seq: t.seq } };
-        }
-        return {
-          status: 200,
-          body: {
-            threadId: history[1],
-            turns: t.archived.map((turn, i) => ({
-              turnId: turn.turnId,
-              ordinal: i + 1,
-              userMessageId: turn.userMessageId ?? null,
-              requestedAt: "t",
-              startedAt: "t",
-              completedAt: turn.completedAt,
-              rewindable: true
-            })),
-            items: t.items,
-            checkpoints: [],
-            page: { beforeCursor: null },
-            seq: t.seq
-          }
-        };
-      }
-      const interruptPath = /^\/api\/sessions\/([^/]+)\/interrupt$/.exec(path);
-      if (method === "POST" && interruptPath) {
-        // The host's interrupt: the running turn settles `interrupted`; a cascade's cause leaves
-        // its `STOP_CASCADED_ACTIVITY_KIND` row on that turn, as the host writes it.
-        const sessionId = decodeURIComponent(interruptPath[1]!);
-        const body = (opts?.body ?? {}) as Record<string, unknown>;
-        interrupts.push({ sessionId, body });
-        const t = thread(sessionId);
-        const turn = active(t);
-        if (turn) {
-          if (body.cause !== undefined) {
-            t.items.push({ kind: "activity", id: `stop-${turn.turnId}`, activityKind: STOP_CASCADED_ACTIVITY_KIND, tone: "info", summary: "Stopped", payload: body.cause, turnId: turn.turnId, createdAt: "t" } as unknown as ThreadItem);
-          }
-          turn.state = "interrupted";
-          turn.completedAt = "t";
-          t.seq += 1;
-          touch(sessionId);
-        }
-        return { status: 200, body: { seq: t.seq } };
-      }
-      const turnPath = /^\/api\/sessions\/([^/]+)\/turn$/.exec(path);
-      if (method === "POST" && turnPath) {
-        const sessionId = decodeURIComponent(turnPath[1]!);
-        const body = opts?.body as Record<string, unknown>;
-        const commandId = body.commandId as string;
-        const recorded = receipts.get(commandId);
-        if (recorded) return recorded;
-        if (refuseNext) {
-          const refusal = refuseNext;
-          refuseNext = null;
-          if (refusal.status !== 503) receipts.set(commandId, refusal);
-          return refusal;
-        }
-        if (raceOnNextPost.delete(sessionId)) {
-          const raced = thread(sessionId);
-          raced.seq += 1;
-          raced.turns.push({ turnId: "raced-turn", state: "running", turnCount: null, requestedAt: "t", startedAt: "t", completedAt: null, assistantMessageId: null });
-        }
-        const t = thread(sessionId);
-        if (body.ifIdle === true && active(t)) {
-          // The host's precondition: refused, NOT recorded (the same id may land later).
-          return { status: 409, body: { error: { code: "TURN_NOT_IDLE", message: "working" } } };
-        }
-        const post = { sessionId, body };
-        beforePost?.(post);
-        posts.push(post);
-        const messageId = `msg-${(ids += 1)}`;
-        const running = active(t);
-        t.seq += 1;
-        t.events.push({ seq: t.seq, type: "thread.message-sent", commandId, payload: { messageId, role: "user", text: body.input, turnId: running?.turnId ?? null } });
-        t.items.push({ kind: "message", id: messageId, role: "user", text: body.input as string, turnId: running?.turnId ?? null, streaming: false, createdAt: "t", updatedAt: "t" } as ThreadItem);
-        if (!running) {
-          t.seq += 1;
-          const turnId = `turn-${ids}`;
-          t.events.push({ seq: t.seq, type: "thread.turn-start-requested", commandId, payload: { turnId: null, messageId, interactionMode: body.interactionMode ?? "default" } });
-          t.turns.push({
-            turnId,
-            state: "running",
-            turnCount: null,
+      return {
+        status: 200,
+        body: {
+          threadId: history[1],
+          turns: t.archived.map((turn, i) => ({
+            turnId: turn.turnId,
+            ordinal: i + 1,
+            userMessageId: turn.userMessageId ?? null,
             requestedAt: "t",
             startedAt: "t",
-            completedAt: null,
-            assistantMessageId: null,
-            userMessageId: messageId,
-            ...(body.causedBy ? { causedBy: body.causedBy as CausedBy } : {})
-          });
+            completedAt: turn.completedAt,
+            rewindable: true
+          })),
+          items: t.items,
+          checkpoints: [],
+          page: { beforeCursor: null },
+          seq: t.seq
         }
-        const answer: DaemonResponse = { status: 200, body: { seq: t.seq } };
-        receipts.set(commandId, answer);
-        return answer;
-      }
-      return { status: 404, body: null };
-    },
-    async uploadAttachment() {
-      return { status: 503, value: null };
-    },
-    async publishHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "none" };
-    },
-    async previewHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "none" };
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+      };
     }
+    const interruptPath = /^\/api\/sessions\/([^/]+)\/interrupt$/.exec(path);
+    if (method === "POST" && interruptPath) {
+      // The host's interrupt: the running turn settles `interrupted`; a cascade's cause leaves
+      // its `STOP_CASCADED_ACTIVITY_KIND` row on that turn, as the host writes it.
+      const sessionId = decodeURIComponent(interruptPath[1]!);
+      const body = (opts?.body ?? {}) as Record<string, unknown>;
+      interrupts.push({ sessionId, body });
+      const t = thread(sessionId);
+      const turn = active(t);
+      if (turn) {
+        if (body.cause !== undefined) {
+          t.items.push({ kind: "activity", id: `stop-${turn.turnId}`, activityKind: STOP_CASCADED_ACTIVITY_KIND, tone: "info", summary: "Stopped", payload: body.cause, turnId: turn.turnId, createdAt: "t" } as unknown as ThreadItem);
+        }
+        turn.state = "interrupted";
+        turn.completedAt = "t";
+        t.seq += 1;
+        touch(sessionId);
+      }
+      return { status: 200, body: { seq: t.seq } };
+    }
+    const turnPath = /^\/api\/sessions\/([^/]+)\/turn$/.exec(path);
+    if (method === "POST" && turnPath) {
+      const sessionId = decodeURIComponent(turnPath[1]!);
+      const body = opts?.body as Record<string, unknown>;
+      const commandId = body.commandId as string;
+      const recorded = receipts.get(commandId);
+      if (recorded) return recorded;
+      if (refuseNext) {
+        const refusal = refuseNext;
+        refuseNext = null;
+        if (refusal.status !== 503) receipts.set(commandId, refusal);
+        return refusal;
+      }
+      if (raceOnNextPost.delete(sessionId)) {
+        const raced = thread(sessionId);
+        raced.seq += 1;
+        raced.turns.push({ turnId: "raced-turn", state: "running", turnCount: null, requestedAt: "t", startedAt: "t", completedAt: null, assistantMessageId: null });
+      }
+      const t = thread(sessionId);
+      if (body.ifIdle === true && active(t)) {
+        // The host's precondition: refused, NOT recorded (the same id may land later).
+        return { status: 409, body: { error: { code: "TURN_NOT_IDLE", message: "working" } } };
+      }
+      const post = { sessionId, body };
+      beforePost?.(post);
+      posts.push(post);
+      const messageId = `msg-${(ids += 1)}`;
+      const running = active(t);
+      t.seq += 1;
+      t.events.push({ seq: t.seq, type: "thread.message-sent", commandId, payload: { messageId, role: "user", text: body.input, turnId: running?.turnId ?? null } });
+      t.items.push({ kind: "message", id: messageId, role: "user", text: body.input as string, turnId: running?.turnId ?? null, streaming: false, createdAt: "t", updatedAt: "t" } as ThreadItem);
+      if (!running) {
+        t.seq += 1;
+        const turnId = `turn-${ids}`;
+        t.events.push({ seq: t.seq, type: "thread.turn-start-requested", commandId, payload: { turnId: null, messageId, interactionMode: body.interactionMode ?? "default" } });
+        t.turns.push({
+          turnId,
+          state: "running",
+          turnCount: null,
+          requestedAt: "t",
+          startedAt: "t",
+          completedAt: null,
+          assistantMessageId: null,
+          userMessageId: messageId,
+          ...(body.causedBy ? { causedBy: body.causedBy as CausedBy } : {})
+        });
+      }
+      const answer: DaemonResponse = { status: 200, body: { seq: t.seq } };
+      receipts.set(commandId, answer);
+      return answer;
+    }
+    return { status: 404, body: null };
   };
 
   return {
@@ -295,7 +274,6 @@ function fakeHost() {
     threads,
     posts,
     interrupts,
-    receipts,
     thread,
     touch,
     listing: { get: (id: string) => sessions.get(id), list: () => [...sessions.values()] },
@@ -372,15 +350,13 @@ function fakeHost() {
       emitPending(id, requestId, "", false);
     },
     /** `agentChat.pending` for a request again (a restarted summary service announces what is open). */
-    announce(id: string, requestId: string, open = true): void {
-      emitPending(id, requestId, "", open);
+    announce(id: string, requestId: string): void {
+      emitPending(id, requestId, "", true);
     }
   };
 
   function emitPending(id: string, requestId: string, title: string, open: boolean): void {
-    for (const listener of listeners) {
-      listener({ channel: "sessions", type: "agentChat.pending", payload: { id, requestId, kind: "question", title, open } } as unknown as EventMessage);
-    }
+    api.emit(busEvent("agentChat.pending", { id, requestId, kind: "question", title, open }));
   }
 }
 
@@ -408,19 +384,12 @@ function fakeTimers() {
   };
 }
 
-async function world(options: { replyOutbox?: string; mergeOutbox?: string; host?: Host; dir?: string; now?: () => Date } = {}) {
+async function world(options: { replyOutbox?: string; host?: Host; dir?: string; now?: () => Date } = {}) {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "orq-replies-")));
   const replyFile = join(dir, "agent-reply-outbox.json");
   const mergeFile = join(dir, "agent-merge-outbox.json");
   if (options.replyOutbox !== undefined) await writeFile(replyFile, options.replyOutbox);
-  if (options.mergeOutbox !== undefined) await writeFile(mergeFile, options.mergeOutbox);
   const host = options.host ?? fakeHost();
-  if (!options.host) {
-    host.sessions.set("req", summary("req"));
-    host.sessions.set("tgt", summary("tgt"));
-    host.thread("req");
-    host.thread("tgt");
-  }
   let n = 0;
   const timers = fakeTimers();
   const queue = new LineageService({
@@ -476,11 +445,10 @@ function holdWaiterClaim(t: TestContext, w: World) {
   const gate = new Promise<void>((resolve) => (release = resolve));
   let entered!: () => void;
   const claimed = new Promise<void>((resolve) => (entered = resolve));
-  const original = fs.writeFile;
-  const mocked = t.mock.method(fs, "writeFile", async (...args: Parameters<typeof writeFile>) => {
-    const [file, content] = args;
-    if (String(file).startsWith(`${w.replyFile}.`) && typeof content === "string" &&
-        /"state"\s*:\s*"claimed-by-waiter"/.test(content)) {
+  const original = fs.rename;
+  const mocked = t.mock.method(fs, "rename", async (...args: Parameters<typeof rename>) => {
+    const [written, file] = args;
+    if (file === w.replyFile && /"state"\s*:\s*"claimed-by-waiter"/.test(readFileSync(written, "utf8"))) {
       entered();
       await gate;
     }
@@ -501,6 +469,16 @@ const request = (reply: "wait" | "notify", extra: Record<string, unknown> = {}) 
   causedBy: exchange(),
   ...extra
 });
+
+/** A subscription whose waiter took `reply`: its id. */
+async function taken(w: World, body: ReturnType<typeof request>, reply: string): Promise<string> {
+  const { subscriptionId } = await w.router.subscribe("tgt", body);
+  const waiting = w.router.wait("tgt", subscriptionId, { timeoutSeconds: 60 });
+  await idle(w);
+  w.host.settle("tgt", { reply });
+  assert.equal((await waiting).outcome, "replied");
+  return subscriptionId;
+}
 
 const postsTo = (host: Host, id: string): Post[] => host.posts.filter((post) => post.sessionId === id);
 
@@ -585,6 +563,31 @@ describe("reply subscriptions: refusals", () => {
     assert.equal(w.router.subscriptions()[0]!.state, "done");
     await w.cleanup();
   });
+
+  it("a repeat of a message that never ran is refused, never answered as queued", async () => {
+    const w = await world();
+    w.host.refuseNextWith({ status: 409, body: { error: { code: "COMMAND_REJECTED", message: "session in error" } } });
+    await assert.rejects(w.router.subscribe("tgt", request("notify", { idempotencyKey: "k1" })));
+    await assert.rejects(
+      w.router.subscribe("tgt", request("notify", { idempotencyKey: "k1" })),
+      (e) => e instanceof ReplyError && e.code === "COMMAND_REJECTED" && /never ran .* no reply will come/.test(e.message)
+    );
+    assert.equal(w.router.subscriptions().length, 1);
+    assert.equal(w.host.posts.length, 0);
+    await w.cleanup();
+  });
+
+  it("a context chip without a kind and a label is refused before anything is saved", async () => {
+    const w = await world();
+    w.host.userTurn("tgt");
+    await assert.rejects(
+      w.router.subscribe("tgt", request("notify", { context: [{ kind: "x" }] })),
+      (e) => e instanceof ReplyError && e.code === "INVALID_COMMAND" && e.message === "context[0] must carry a kind and a label."
+    );
+    assert.equal(w.router.subscriptions().length, 0);
+    assert.equal(w.queue.pending().length, 0);
+    await w.cleanup();
+  });
 });
 
 describe("reply subscriptions: the waiter and the router (CAS)", () => {
@@ -603,6 +606,16 @@ describe("reply subscriptions: the waiter and the router (CAS)", () => {
     w.timers.fireAll();
     await idle(w);
     assert.equal(w.router.deliveries().length, 0);
+    await w.cleanup();
+  });
+
+  it("a reply past the turn cap is delivered cut between characters, naming where the rest is", async () => {
+    const w = await world();
+    await w.router.subscribe("tgt", request("notify"));
+    w.host.settle("tgt", { reply: `a${"😀".repeat(60_000)}` });
+    await idle(w);
+    const body = parseThreadMessage(w.router.deliveries()[0]!.input)!.body;
+    assert.match(body, /^a(?:😀)+\n\n\[… cut here: read the whole reply with read_transcript \{sessionId: "tgt"\}\.\]$/u);
     await w.cleanup();
   });
 
@@ -687,7 +700,7 @@ describe("reply subscriptions: the waiter and the router (CAS)", () => {
 });
 
 describe("reply subscriptions: notices", () => {
-  it("an empty final reply delivers the §13 d text; a waiter gets emptyReply and no reply", async () => {
+  it("an empty final reply delivers the d text; a waiter gets emptyReply and no reply", async () => {
     const w = await world();
     await w.router.subscribe("tgt", request("notify"));
     await idle(w);
@@ -830,7 +843,7 @@ describe("reply subscriptions: exchanges and limits", () => {
   });
 });
 
-describe("reply subscriptions: restart (§13 e)", () => {
+describe("reply subscriptions: restart", () => {
   it("waiting becomes notify on load; a turn that settled while down is delivered exactly once", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait"));
@@ -865,10 +878,6 @@ describe("reply subscriptions: restart (§13 e)", () => {
 
   it("a claimed-by-router subscription is resumed, not claimed again: its delivery re-posts under its id and the receipt dedupes", async () => {
     const host = fakeHost();
-    host.sessions.set("req", summary("req"));
-    host.sessions.set("tgt", summary("tgt"));
-    host.thread("req");
-    host.thread("tgt");
     // The delivery's first post landed before the crash (the host has its receipt) …
     await host.api.request("POST", "/api/sessions/req/turn", { body: { commandId: "d-1", input: "the reply" } });
     host.settle("req", { reply: "ok" });
@@ -934,12 +943,7 @@ describe("reply subscriptions: restart (§13 e)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fix round 1
-// ---------------------------------------------------------------------------
-
-
-describe("fix round 1: released waiters", () => {
+describe("released waiters", () => {
   it("a released waiter is never handed the reply: it is delivered as a message instead", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait"));
@@ -1063,9 +1067,21 @@ describe("reply subscriptions during a running turn", () => {
   });
 });
 
-describe("fix round 1: crash windows and duplicates", () => {
-  it("the claim and its delivery record are one write: on disk together before the reply is posted", async () => {
+describe("crash windows and duplicates", () => {
+  it("the claim and its delivery record are one write: on disk together before the reply is posted", async (t) => {
     const w = await world();
+    /** How many deliveries each written outbox that holds the claim carries. */
+    const claims: number[] = [];
+    const original = fs.rename;
+    const mocked = t.mock.method(fs, "rename", async (...args: Parameters<typeof rename>) => {
+      if (args[1] === w.replyFile) {
+        const written = JSON.parse(readFileSync(args[0], "utf8")) as { subscriptions: Array<{ state: string }>; deliveries: unknown[] };
+        if (written.subscriptions[0]?.state === "claimed-by-router") claims.push(written.deliveries.length);
+      }
+      return original(...args);
+    });
+    syncBuiltinESMExports();
+    t.after(() => { mocked.mock.restore(); syncBuiltinESMExports(); });
     let disk: { subscriptions: Array<{ state: string }>; deliveries: unknown[] } | null = null;
     w.host.onBeforePost((post) => {
       if (post.sessionId === "req") disk = JSON.parse(readFileSync(w.replyFile, "utf8"));
@@ -1076,6 +1092,7 @@ describe("fix round 1: crash windows and duplicates", () => {
     await idle(w);
     w.host.settle("tgt", { reply: "x" });
     await idle(w);
+    assert.deepEqual([...new Set(claims)], [1], "no write holds the claim without its delivery");
     // The requester is busy: the delivery is queued. What is on disk now is what a crash leaves.
     const now = JSON.parse(await readFile(w.replyFile, "utf8")) as { subscriptions: Array<{ state: string }>; deliveries: Array<{ state: string }> };
     assert.equal(now.deliveries.length, 1);
@@ -1090,9 +1107,6 @@ describe("fix round 1: crash windows and duplicates", () => {
 
   it("a claimed-by-router subscription with no delivery record (an older build's crash) is delivered once", async () => {
     const host = fakeHost();
-    host.sessions.set("req", summary("req"));
-    host.sessions.set("tgt", summary("tgt"));
-    host.thread("req");
     await host.api.request("POST", "/api/sessions/tgt/turn", { body: { commandId: "c-1", input: "Review", causedBy: exchange() } });
     host.settle("tgt", { reply: "Recovered." });
     const outbox = {
@@ -1121,7 +1135,7 @@ describe("fix round 1: crash windows and duplicates", () => {
   });
 });
 
-describe("fix round 1: late waiters, lost turns, quiet events", () => {
+describe("late waiters, lost turns, quiet events", () => {
   it("a reply that settled before the waiter attached is returned to it (taken back from the queue), not delivered", async () => {
     const w = await world();
     w.host.userTurn("req"); // the requester is in its tool call: busy
@@ -1204,7 +1218,7 @@ describe("fix round 1: late waiters, lost turns, quiet events", () => {
   });
 });
 
-describe("fix round 1: exchanges", () => {
+describe("exchanges", () => {
   it("merge-back causedBy must name the merging session", async () => {
     const w = await world();
     w.host.sessions.set("fork", summary("fork", { lineage: { parentThreadId: "req", relation: "fork", createdAt: "t" } }));
@@ -1229,13 +1243,9 @@ describe("fix round 1: exchanges", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fix round 2
-// ---------------------------------------------------------------------------
-
 const hash32 = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 32);
 
-describe("fix round 2", () => {
+describe("history lookup and take-backs", () => {
   it("a bound turn that left the snapshot's window is looked up in the history, not declared lost", async () => {
     const w = await world();
     await w.router.subscribe("tgt", request("notify"));
@@ -1281,9 +1291,6 @@ describe("fix round 2", () => {
 
   it("the fallback match compares the trimmed text the host stores", async () => {
     const host = fakeHost();
-    host.sessions.set("req", summary("req"));
-    host.sessions.set("tgt", summary("tgt"));
-    host.thread("req");
     // Under another command id no event binds the turn; its text is untrimmed, the subscription hashed it trimmed.
     await host.api.request("POST", "/api/sessions/tgt/turn", { body: { commandId: "landed-elsewhere", input: "  Review it.\n", causedBy: exchange() } });
     host.settle("tgt", { reply: "Matched by text." });
@@ -1339,16 +1346,12 @@ describe("fix round 2", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fix round 3
-// ---------------------------------------------------------------------------
-
 /** A settled turn of the target's own at a given time (the window's turns carry real times). */
 function oldTurn(host: Host, id: string, turnId: string, requestedAt: string): void {
   host.thread(id).turns.push({ turnId, state: "completed", turnCount: null, requestedAt, startedAt: requestedAt, completedAt: requestedAt, assistantMessageId: null });
 }
 
-describe("fix round 3", () => {
+describe("lost turns, look-up back-off and expiry", () => {
   it("a bound turn posted after the window's oldest turn and missing from it is lost at once — no history read", async () => {
     const now = Date.parse("2026-10-15T10:00:00.000Z");
     const w = await world({ now: () => new Date(now) });
@@ -1367,9 +1370,6 @@ describe("fix round 3", () => {
   it("an inconclusive history lookup backs off instead of re-reading pages on every look", async () => {
     let now = Date.parse("2026-10-15T10:00:00.000Z");
     const host = fakeHost();
-    host.sessions.set("req", summary("req"));
-    host.sessions.set("tgt", summary("tgt"));
-    host.thread("req");
     oldTurn(host, "tgt", "below", "2026-10-15T07:00:00.000Z");
     oldTurn(host, "tgt", "window", "2026-10-15T09:30:00.000Z");
     host.archive("tgt", 1);
@@ -1420,7 +1420,7 @@ describe("fix round 3", () => {
   });
 });
 
-describe("Task 8 fix round 1: the release tombstone", () => {
+describe("the release tombstone", () => {
   it("a release before the waiter attached: the late wait answers notify at once, and the reply is a message — never claimed-by-waiter", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait"));
@@ -1440,18 +1440,14 @@ describe("Task 8 fix round 1: the release tombstone", () => {
 
   it("a reply the waiter took, whose call never got it (released after): re-delivered as a message, once", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait"));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Took it." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait"), "Took it.");
     await idle(w);
     assert.equal(postsTo(w.host, "req").length, 0, "the waiter had it");
     // The provider dropped the tool result (`delivered` false): the tool releases.
-    assert.deepEqual(await w.router.release("tgt", res.subscriptionId), { released: true, state: "done" });
+    assert.deepEqual(await w.router.release("tgt", id), { released: true, state: "done" });
     await idle(w);
     assert.equal(parseThreadMessage(postsTo(w.host, "req")[0]!.body.input as string)?.body, "Took it.");
-    await w.router.release("tgt", res.subscriptionId);
+    await w.router.release("tgt", id);
     await idle(w);
     assert.equal(postsTo(w.host, "req").length, 1, "never twice");
     await w.cleanup();
@@ -1463,7 +1459,7 @@ describe("Task 8 fix round 1: the release tombstone", () => {
     const res = await w.router.subscribe("tgt", request("wait"));
     w.host.settle("tgt", { reply: "Taken back." });
     await idle(w);
-    // The requester is busy: the reply waits in its queue; a late waiter takes it back (D-4).
+    // The requester is busy: the reply waits in its queue; a late waiter takes it back.
     assert.equal((await w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 })).outcome, "replied");
     assert.equal(w.queue.pending().filter((entry) => entry.kind === "reply").length, 0);
     await w.router.release("tgt", res.subscriptionId);
@@ -1476,29 +1472,25 @@ describe("Task 8 fix round 1: the release tombstone", () => {
   });
 });
 
-describe("Task 8 fix round 2: re-delivery after a release", () => {
+describe("re-delivery after a release", () => {
   it("the tombstone and the re-delivery are one write: a crash before the hand is delivered once by the restarted router", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait"));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Survives a crash." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait"), "Survives a crash.");
     await idle(w);
     // The queue refuses the hand (the process dies right after the release's write).
     const queue = w.queue as unknown as { enqueue: (...args: unknown[]) => Promise<unknown> };
     const enqueue = queue.enqueue.bind(w.queue);
     queue.enqueue = async () => { throw new Error("crashed"); };
-    await w.router.release("tgt", res.subscriptionId);
+    await w.router.release("tgt", id);
     const disk = JSON.parse(await readFile(w.replyFile, "utf8")) as { subscriptions: { id: string; released?: true }[]; deliveries: { subscriptionId: string; state: string }[] };
-    assert.equal(disk.subscriptions.find((sub) => sub.id === res.subscriptionId)?.released, true);
-    assert.deepEqual(disk.deliveries.map((d) => [d.subscriptionId, d.state]), [[res.subscriptionId, "pending"]], "written with the tombstone");
+    assert.equal(disk.subscriptions.find((sub) => sub.id === id)?.released, true);
+    assert.deepEqual(disk.deliveries.map((d) => [d.subscriptionId, d.state]), [[id, "pending"]], "written with the tombstone");
     queue.enqueue = enqueue;
     await w.cleanup(false);
     const again = await world({ dir: w.dir, host: w.host });
     await idle(again);
     assert.equal(parseThreadMessage(postsTo(again.host, "req")[0]!.body.input as string)?.body, "Survives a crash.");
-    await again.router.release("tgt", res.subscriptionId);
+    await again.router.release("tgt", id);
     await idle(again);
     assert.equal(postsTo(again.host, "req").length, 1, "exactly once");
     await again.cleanup();
@@ -1506,19 +1498,15 @@ describe("Task 8 fix round 2: re-delivery after a release", () => {
 
   it("a reply that cannot be read again is recorded: a later wait says so truthfully, never willNotify", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait"));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Gone soon." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait"), "Gone soon.");
     w.host.rewindLast("tgt");
     await idle(w);
-    assert.deepEqual(await w.router.release("tgt", res.subscriptionId), { released: false, state: "done" });
+    assert.deepEqual(await w.router.release("tgt", id), { released: false, state: "done" });
     // Retried by the safety re-check, a bounded number of reads, before it is given up.
-    assert.deepEqual(await w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 }), { outcome: "notify", reason: "timeout", willNotify: true }, "still being retried");
+    assert.deepEqual(await w.router.wait("tgt", id, { timeoutSeconds: 60 }), { outcome: "notify", reason: "timeout", willNotify: true }, "still being retried");
     for (let read = 1; read < MAX_REDELIVERY_READS; read += 1) await w.router.recheckNow();
     assert.equal((w.router.subscriptions()[0] as { unreadable?: true }).unreadable, true);
-    const later = await w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
+    const later = await w.router.wait("tgt", id, { timeoutSeconds: 60 });
     assert.equal(later.outcome, "replied");
     assert.ok(later.outcome === "replied" && later.state === "failed" && /no message will follow/.test(later.error ?? ""));
     await idle(w);
@@ -1556,36 +1544,28 @@ describe("Task 8 fix round 2: re-delivery after a release", () => {
 
   it("a host re-sending the same call gets the reply again; the first call's lost result then delivers nothing — exactly one holder delivers", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait", { idempotencyKey: "call-1" }));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Once." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait", { idempotencyKey: "call-1" }), "Once.");
     // The host restarts and re-sends the call: the same subscription answers it again.
     const resent = await w.router.subscribe("tgt", request("wait", { idempotencyKey: "call-1" }));
-    assert.equal(resent.subscriptionId, res.subscriptionId);
-    const second = await w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
+    assert.equal(resent.subscriptionId, id);
+    const second = await w.router.wait("tgt", id, { timeoutSeconds: 60 });
     assert.ok(second.outcome === "replied" && second.reply === "Once.");
     // The first call's result never reached the provider: its release finds another holder.
-    assert.deepEqual(await w.router.release("tgt", res.subscriptionId), { released: false, state: "done" });
+    assert.deepEqual(await w.router.release("tgt", id), { released: false, state: "done" });
     await idle(w);
     assert.equal(postsTo(w.host, "req").length, 0, "the re-sent call holds the reply");
     // Had the re-sent call's result been lost too, the reply goes out once.
-    await w.router.release("tgt", res.subscriptionId);
+    await w.router.release("tgt", id);
     await idle(w);
     assert.equal(postsTo(w.host, "req").length, 1);
     await w.cleanup();
   });
 });
 
-describe("Task 8 follow-up: re-delivery edges", () => {
+describe("re-delivery edges", () => {
   it("a release that lands while a re-sent call's answer is read: that call answers notify, and one message goes out", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait", { idempotencyKey: "call-2" }));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Raced again." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait", { idempotencyKey: "call-2" }), "Raced again.");
     await idle(w);
     // The re-sent call's wait reads the reply again; the first call's release lands during that read.
     const api = w.host.api as { request: typeof w.host.api.request };
@@ -1593,13 +1573,13 @@ describe("Task 8 follow-up: re-delivery edges", () => {
     let released: Promise<unknown> | null = null;
     api.request = async (method, path, opts) => {
       if (released === null && method === "GET" && path === "/api/sessions/tgt/thread" && opts?.query?.after === undefined) {
-        released = w.router.release("tgt", res.subscriptionId);
+        released = w.router.release("tgt", id);
         await released;
       }
       return read(method, path, opts);
     };
     await w.router.subscribe("tgt", request("wait", { idempotencyKey: "call-2" }));
-    const answer = await w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
+    const answer = await w.router.wait("tgt", id, { timeoutSeconds: 60 });
     api.request = read;
     assert.deepEqual(answer, { outcome: "notify", reason: "timeout", willNotify: true });
     await idle(w);
@@ -1609,11 +1589,7 @@ describe("Task 8 follow-up: re-delivery edges", () => {
 
   it("a transient read failure is retried by the safety re-check, and the reply is then delivered once", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait"));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Read on the retry." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait"), "Read on the retry.");
     await idle(w);
     const api = w.host.api as { request: typeof w.host.api.request };
     const read = api.request.bind(w.host.api);
@@ -1622,7 +1598,7 @@ describe("Task 8 follow-up: re-delivery edges", () => {
       if (failing && method === "GET" && path === "/api/sessions/tgt/thread") return { status: 503, body: null };
       return read(method, path, opts);
     };
-    assert.deepEqual(await w.router.release("tgt", res.subscriptionId), { released: false, state: "done" });
+    assert.deepEqual(await w.router.release("tgt", id), { released: false, state: "done" });
     await idle(w);
     assert.equal(postsTo(w.host, "req").length, 0);
     assert.equal((w.router.subscriptions()[0] as { unreadable?: true }).unreadable, undefined, "not given up after one failed read");
@@ -1639,11 +1615,7 @@ describe("Task 8 follow-up: re-delivery edges", () => {
 
   it("after a daemon restart the old holder's call is gone: a re-sent call's lost result still delivers exactly once", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait", { idempotencyKey: "call-3" }));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "After the restart." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait", { idempotencyKey: "call-3" }), "After the restart.");
     await idle(w);
     // The daemon restarts: the first call died with it, and its release never comes.
     await w.cleanup(false);
@@ -1651,34 +1623,30 @@ describe("Task 8 follow-up: re-delivery edges", () => {
     const sub = again.router.subscriptions()[0] as { handOuts?: number; lostHandOuts?: number };
     assert.deepEqual([sub.handOuts, sub.lostHandOuts], [0, 0], "holders are counted afresh");
     await again.router.subscribe("tgt", request("wait", { idempotencyKey: "call-3" }));
-    const answer = await again.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
+    const answer = await again.router.wait("tgt", id, { timeoutSeconds: 60 });
     assert.ok(answer.outcome === "replied" && answer.reply === "After the restart.");
     // The re-sent call's result is lost too: its release delivers the reply as a message, once.
-    assert.equal((await again.router.release("tgt", res.subscriptionId)).released, true);
+    assert.equal((await again.router.release("tgt", id)).released, true);
     await idle(again);
     assert.equal(postsTo(again.host, "req").length, 1);
-    await again.router.release("tgt", res.subscriptionId);
+    await again.router.release("tgt", id);
     await idle(again);
     assert.equal(postsTo(again.host, "req").length, 1);
     await again.cleanup();
   });
 });
 
-describe("final fix wave: re-delivery reads and closed targets", () => {
+describe("re-delivery reads and closed targets", () => {
   it("a look skipped while the history lookup backs off is no failed read: only lookups that ran count toward giving up", async () => {
     let now = Date.parse("2026-10-15T00:00:00.000Z");
     const w = await world({ now: () => new Date(now) });
-    const res = await w.router.subscribe("tgt", request("wait"));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Below the window." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait"), "Below the window.");
     await idle(w);
     // The bound turn leaves the retained window, and the history index never reaches it.
     w.host.archive("tgt", 1);
     w.host.endlessHistory();
     const sub = () => w.router.subscriptions()[0] as { rereads?: number; unreadable?: true };
-    assert.deepEqual(await w.router.release("tgt", res.subscriptionId), { released: false, state: "done" });
+    assert.deepEqual(await w.router.release("tgt", id), { released: false, state: "done" });
     assert.equal(sub().rereads, 1, "the first lookup ran and failed");
     const historyReads = w.host.historyReads();
     for (let check = 0; check < MAX_REDELIVERY_READS + 2; check += 1) await w.router.recheckNow();
@@ -1700,21 +1668,17 @@ describe("final fix wave: re-delivery reads and closed targets", () => {
 
   it("a target closed after its reply was taken: a re-sent call and the re-delivery still carry the reply text", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait", { idempotencyKey: "call-c" }));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Still yours." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait", { idempotencyKey: "call-c" }), "Still yours.");
     await idle(w);
     w.host.sessions.delete("tgt");
     w.host.touch("tgt", "session.closed");
     await idle(w);
     // A second wait on the taken reply (a re-sent call) is answered with the reply again, not "closed".
-    const again = await w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
+    const again = await w.router.wait("tgt", id, { timeoutSeconds: 60 });
     assert.ok(again.outcome === "replied" && again.reply === "Still yours.", JSON.stringify(again));
     // Both calls' results were lost: the reply goes out once, as the reply.
-    assert.deepEqual(await w.router.release("tgt", res.subscriptionId), { released: false, state: "done" });
-    assert.deepEqual(await w.router.release("tgt", res.subscriptionId), { released: true, state: "done" });
+    assert.deepEqual(await w.router.release("tgt", id), { released: false, state: "done" });
+    assert.deepEqual(await w.router.release("tgt", id), { released: true, state: "done" });
     await idle(w);
     const deliveries = w.router.deliveries();
     assert.equal(deliveries.length, 1);
@@ -1726,17 +1690,13 @@ describe("final fix wave: re-delivery reads and closed targets", () => {
 
   it("a target closed after replying whose reply can no longer be read: the notice says it replied, never 'closed before replying'", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait"));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Lost with the process." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait"), "Lost with the process.");
     await idle(w);
     // A restart forgets the reply it handed out; the target is closed meanwhile.
     await w.cleanup(false);
     w.host.sessions.delete("tgt");
     const again = await world({ dir: w.dir, host: w.host });
-    assert.equal((await again.router.release("tgt", res.subscriptionId)).released, true);
+    assert.equal((await again.router.release("tgt", id)).released, true);
     await idle(again);
     const delivery = again.router.deliveries()[0]!;
     assert.equal(delivery.outcome, "closed");
@@ -1748,28 +1708,24 @@ describe("final fix wave: re-delivery reads and closed targets", () => {
   });
 });
 
-describe("final fix wave follow-up: deferred releases and closed-after-reply answers", () => {
+describe("deferred releases and closed-after-reply answers", () => {
   it("a release that lands while the history lookup backs off is saved: after a restart the reply is re-delivered exactly once", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait"));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Survives the back-off." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait"), "Survives the back-off.");
     await idle(w);
     // The turn leaves the window and the index never reaches it: a second wait's lookup is
     // inconclusive and starts the back-off (it hands nothing out).
     w.host.archive("tgt", 1);
     w.host.endlessHistory();
-    const second = await w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
+    const second = await w.router.wait("tgt", id, { timeoutSeconds: 60 });
     assert.ok(second.outcome === "replied" && second.state === "failed", JSON.stringify(second));
     const historyReads = w.host.historyReads();
     // The call's result was lost: the release lands while the lookup backs off (no read runs).
-    assert.deepEqual(await w.router.release("tgt", res.subscriptionId), { released: false, state: "done" });
+    assert.deepEqual(await w.router.release("tgt", id), { released: false, state: "done" });
     assert.equal(w.host.historyReads(), historyReads, "no lookup ran");
     await idle(w);
     const disk = JSON.parse(await readFile(w.replyFile, "utf8")) as { subscriptions: { id: string; released?: true; lostHandOuts?: number; rereads?: number }[] };
-    const saved = disk.subscriptions.find((sub) => sub.id === res.subscriptionId)!;
+    const saved = disk.subscriptions.find((sub) => sub.id === id)!;
     assert.equal(saved.released, true, "the tombstone is on disk");
     assert.equal(saved.lostHandOuts, 1);
     assert.equal(saved.rereads, undefined, "and no read was counted");
@@ -1780,7 +1736,7 @@ describe("final fix wave follow-up: deferred releases and closed-after-reply ans
     await idle(again);
     assert.equal(parseThreadMessage(postsTo(again.host, "req")[0]!.body.input as string)?.body, "Survives the back-off.");
     await again.router.recheckNow();
-    await again.router.release("tgt", res.subscriptionId);
+    await again.router.release("tgt", id);
     await idle(again);
     assert.equal(postsTo(again.host, "req").length, 1, "exactly once");
     await again.cleanup();
@@ -1788,16 +1744,12 @@ describe("final fix wave follow-up: deferred releases and closed-after-reply ans
 
   it("a wait on a taken reply whose target closed and whose reply is gone: a truthful failed answer, never a hand-out", async () => {
     const w = await world();
-    const res = await w.router.subscribe("tgt", request("wait"));
-    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
-    await idle(w);
-    w.host.settle("tgt", { reply: "Gone with the restart." });
-    assert.equal((await waiting).outcome, "replied");
+    const id = await taken(w, request("wait"), "Gone with the restart.");
     await idle(w);
     await w.cleanup(false);
     w.host.sessions.delete("tgt");
     const again = await world({ dir: w.dir, host: w.host });
-    const answer = await again.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
+    const answer = await again.router.wait("tgt", id, { timeoutSeconds: 60 });
     assert.deepEqual(answer, {
       outcome: "replied",
       turnId: "turn-1",
@@ -1807,7 +1759,7 @@ describe("final fix wave follow-up: deferred releases and closed-after-reply ans
     const sub = again.router.subscriptions()[0] as { handOuts?: number };
     assert.equal(sub.handOuts, 0, "nobody holds the reply: not a hand-out");
     // So the call's release is the last holder gone: the requester hears it once, as the notice.
-    assert.equal((await again.router.release("tgt", res.subscriptionId)).released, true);
+    assert.equal((await again.router.release("tgt", id)).released, true);
     await idle(again);
     assert.equal(again.router.deliveries()[0]!.outcome, "closed");
     assert.equal(postsTo(again.host, "req").length, 1);
@@ -1815,7 +1767,7 @@ describe("final fix wave follow-up: deferred releases and closed-after-reply ans
   });
 });
 
-describe("head-only re-checks (follow-up: head reads)", () => {
+describe("head-only re-checks", () => {
   it("a re-check with every message still queued reads nothing", async () => {
     const w = await world();
     w.host.userTurn("tgt");
@@ -1855,10 +1807,6 @@ describe("head-only re-checks (follow-up: head reads)", () => {
     await w.cleanup();
   });
 });
-
-// ---------------------------------------------------------------------------
-// A delegated child blocked on its user wakes its parent
-// ---------------------------------------------------------------------------
 
 describe("attention: a delegated child's question wakes its parent", () => {
   /** `tgt` is a task `req` delegated (lineage `delegate`), sent with reply "notify". */
@@ -1962,11 +1910,11 @@ describe("attention: a delegated child's question wakes its parent", () => {
     await idle(w);
     await w.cleanup(false);
     // The delivery queue lost its entry; the reply outbox still says `queued`.
-    const merge = JSON.parse(await readFile(w.mergeFile, "utf8")) as { entries: unknown[] };
+    const merge = JSON.parse(await readFile(w.mergeFile, "utf8")) as { entries: Array<{ mergeId: string }> };
     await writeFile(w.mergeFile, JSON.stringify({ ...merge, entries: [] }));
     const again = await world({ host: w.host, dir: w.dir });
     await idle(again);
-    assert.equal(again.queue.pending().length, 1, "handed to the queue again");
+    assert.deepEqual(again.queue.pending().map((entry) => entry.mergeId), [merge.entries[0]!.mergeId], "handed to the queue again");
     w.host.settle("req", { reply: "done" });
     await idle(again);
     assert.equal(notices(w.host).length, 1);
@@ -1994,10 +1942,6 @@ describe("attention: a delegated child's question wakes its parent", () => {
     await w.cleanup();
   });
 });
-
-// ---------------------------------------------------------------------------
-// A Stop sticks: the delegate stop cascade and the reply router together
-// ---------------------------------------------------------------------------
 
 describe("a stopped chat is not woken by the delegates its stop interrupted", () => {
   const delegate = (parentThreadId: string): Partial<SessionSummary> => ({ lineage: { parentThreadId, relation: "delegate", createdAt: "t", agentCreated: true } });
@@ -2237,6 +2181,52 @@ describe("a stopped chat is not woken by the delegates its stop interrupted", ()
     assert.equal(postsTo(w.host, "req").length, 0);
     assert.equal(w.queue.pendingFor("req")[0]?.held, true);
     await w.cleanup();
+  });
+
+  /**
+   * `req`'s wait takes its delegate's `end` (attached, or `late`: back from the busy parent's queue),
+   * `req` is stopped, and the stopped call is released.
+   */
+  async function takenThenStopped(late: boolean, end: Parameters<Host["settle"]>[1]) {
+    const w = await stoppable({ reply: "wait" });
+    if (late) {
+      w.host.userTurn("req");
+      w.host.settle("tgt", end);
+      await idle(w);
+    }
+    const waiting = w.router.wait("tgt", w.res.subscriptionId, { timeoutSeconds: 60 });
+    await w.router.whenIdle();
+    if (!late) w.host.settle("tgt", end);
+    assert.equal((await waiting).outcome, "replied");
+    await idle(w);
+    if (late) w.host.settle("req", { state: "interrupted" });
+    await w.stop();
+    await w.router.release("tgt", w.res.subscriptionId);
+    await idle(w);
+    assert.equal(postsTo(w.host, "req").length, 0, "the stopped parent is not woken");
+    return w;
+  }
+
+  it("a reply a wait had already taken when the Stop landed is held once that call is released, never posted", async () => {
+    for (const late of [false, true]) {
+      const w = await takenThenStopped(late, { reply: "The fix is in." });
+      const pending = w.queue.pendingFor("req");
+      assert.deepEqual(pending.map((entry) => [entry.state, entry.held]), [["failed", true]]);
+      assert.match(pending[0]!.preview, /The fix is in\./);
+      const again = (await w.router.wait("tgt", w.res.subscriptionId, { timeoutSeconds: 5 })) as { state?: string; error?: string };
+      assert.equal(again.state, "failed", "no message is promised for a held reply");
+      assert.match(again.error ?? "", /held for the user to deliver or discard/);
+      await w.cleanup();
+    }
+  });
+
+  it("a failed turn a wait had already heard of when the Stop landed says nothing more once that call is released", async () => {
+    for (const late of [false, true]) {
+      const w = await takenThenStopped(late, { state: "failed", error: "boom" });
+      assert.equal(w.queue.pendingFor("req").length, 0);
+      assert.equal((sub(w, w.res.subscriptionId) as { ended?: string }).ended, "stopped");
+      await w.cleanup();
+    }
   });
 
   it("without the stop's own record, the cascade's row on the interrupted turn still keeps the parent asleep", async () => {

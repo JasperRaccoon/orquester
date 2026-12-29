@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { nodeSummary } from "./catalog-ui.ts";
 import { node } from "./testing.ts";
 
-describe("the gate block in the editor (spec 2026-11-10 §6.1)", () => {
+describe("the gate block in the editor", () => {
   it("its line: the question, else its choices; who decides when it is not the user", () => {
     assert.equal(nodeSummary(node("Gate", "gate")), "Approve / Reject");
     assert.equal(nodeSummary(node("Gate", "gate", { question: "  Deploy\n {{ nodes.Build.output.version }}?" })), "Deploy {{ nodes.Build.output.version }}?");
@@ -17,7 +17,13 @@ describe("the gate block in the editor (spec 2026-11-10 §6.1)", () => {
   });
 });
 
-describe("the manual trigger in the editor (spec 2026-11-10 §4)", () => {
+describe("the wait block in the editor", () => {
+  it("its line carries rounded minutes into the hour", () => {
+    assert.equal(nodeSummary(node("Wait", "wait", { kind: "duration", minutes: 119.995 })), "Wait 2 h");
+  });
+});
+
+describe("the manual trigger in the editor", () => {
   it("a manual trigger's line names its typed inputs, else says whether it has an example", () => {
     assert.equal(nodeSummary(node("t", "trigger.manual")), "Run now");
     assert.equal(nodeSummary(node("t", "trigger.manual", { inputExample: "{}" })), "Run now · with input");

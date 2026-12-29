@@ -11,6 +11,7 @@ use orq_api_5::api_pkg::DesktopVoxlStatus;
 use rt::Deferred;
 use orq_config_3::config_pkg::desktops_index_path;
 use rt::net::{self, Server, ServerOptions};
+use rt::process::{ChildProcess, SIGKILL, SIGTERM, SpawnOptions, Stdio, spawn};
 use rt::testing::{TempDir, temp_dir};
 use rt::time::advance;
 
@@ -28,6 +29,9 @@ fn answers(status: DesktopVoxlStatus) -> ReadVoxlStatus {
     })
 }
 
+/// Above every pid a system gives out.
+const NO_PID: i64 = 0x7fff_ffff;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum VoxlBehaviour {
     #[default]
@@ -43,6 +47,10 @@ struct VoxlTmux {
     launches: RefCell<Vec<Vec<String>>>,
     behaviour: Cell<VoxlBehaviour>,
     bind_failed: Cell<bool>,
+    /// Pane pid of a listed `voxl` window, the host's beside it; `None`: none is listed, so nothing here is signalled.
+    voxl_pane: Cell<Option<i64>>,
+    /// How many reads of a session's windows succeed before one fails; `None`: all do.
+    window_reads: Cell<Option<usize>>,
     servers: RefCell<Vec<Server>>,
 }
 #[async_trait(?Send)]
@@ -72,11 +80,17 @@ impl DesktopTmux for VoxlTmux {
         rt::fs::write_file(&log, format!("[t INFO  voxl] listening on http://127.0.0.1:{port}\n")).await
     }
     async fn list_service_sessions(&self, _prefix: &str) -> Result<Vec<String>> {
-        Ok(Vec::new())
+        Ok(self.sessions.borrow().clone())
     }
-    /// No voxl window is ever listed: nothing here is signalled.
     async fn list_service_windows(&self, _session: &str) -> Result<Vec<ServiceWindow>> {
-        Ok(Vec::new())
+        if let Some(left) = self.window_reads.get() {
+            self.window_reads.set(left.checked_sub(1));
+            if left == 0 {
+                return Err(Error::new("the windows could not be read"));
+            }
+        }
+        let window = |name: &str, pane_pid| ServiceWindow { name: name.to_owned(), pane_pid };
+        Ok(self.voxl_pane.get().map(|pane| vec![window("host", NO_PID), window("voxl", pane)]).unwrap_or_default())
     }
     async fn kill_service_session(&self, _name: &str) -> Result<()> {
         Ok(())
@@ -105,20 +119,40 @@ async fn serve_health(port: u16) -> Result<Server> {
 struct Harness {
     temp: TempDir,
     tmux: Rc<VoxlTmux>,
+    options: DesktopManagerOptions,
     manager: Rc<DesktopManager>,
 }
 impl Harness {
     async fn new(voxl: ReadVoxlStatus) -> Self {
         let temp = temp_dir("orq-desktop-voxl-");
         let tmux = Rc::new(VoxlTmux::default());
-        let manager = DesktopManager::new(DesktopManagerOptions {
+        let options = DesktopManagerOptions {
             voxl_status: Some(voxl),
             base_env: Some(Rc::new(|| [("PATH".to_owned(), "/usr/bin:/bin".to_owned())].into())),
             render_node: Some(Rc::new(|| false)),
             ..options(temp.path(), tmux.clone())
-        });
+        };
+        let manager = DesktopManager::new(options.clone());
         manager.load().await;
-        Self { temp, tmux, manager }
+        Self { temp, tmux, options, manager }
+    }
+    /// The daemon restarts: another manager finds the desktops still running.
+    async fn restart(&mut self) {
+        self.manager.shutdown().await;
+        self.manager = DesktopManager::new(self.options.clone());
+        self.manager.load().await;
+        self.manager.reattach().await.unwrap();
+    }
+    /// A process playing a voxl started before: its window is listed, and its exit is recorded as voxl-run.sh does.
+    fn left_voxl(&self, desktop_id: &str) -> ChildProcess {
+        let left = spawn("sleep", &["600"], SpawnOptions { detached: true, stdio: Stdio::Ignore.into(), ..Default::default() }).unwrap();
+        let exit_file = format!("{}/voxl.exit", desktop_runtime_dir(self.temp.path(), desktop_id));
+        left.once_exit(move |_, _| {
+            let exit_file = exit_file.clone();
+            rt::spawn(async move { atomic_write(&exit_file, "143\n").await.unwrap() }).detach();
+        });
+        self.tmux.voxl_pane.set(left.pid);
+        left
     }
     async fn create(&self, video: Option<DesktopVideoBackend>) -> DesktopSummary {
         let appdir = self.temp.path().to_owned();
@@ -244,6 +278,37 @@ async fn patch_switches_the_backend_without_a_restart() {
     let index = json::parse(&h.index().await).unwrap();
     let record = index["desktops"].as_array().unwrap().iter().find(|record| record["id"] == desktop.id.as_str()).unwrap();
     assert_eq!(record["video"], "rfb");
+    h.done().await;
+}
+
+/// switching to RFB while the machine's voxl is still being looked for stops one left from before
+#[rt::test]
+async fn switching_to_rfb_during_the_look_up_stops_a_voxl_left_from_before() {
+    let h = Harness::new(Rc::new(|| Box::pin(std::future::pending()))).await;
+    let desktop = h.create(Some(DesktopVideoBackend::Voxl)).await;
+    let left = h.left_voxl(&desktop.id);
+    h.update(&desktop.id, DesktopVideoBackend::Rfb).await;
+    let ended = left.signal_code();
+    left.kill(SIGKILL);
+    assert_eq!(ended, Some(SIGTERM));
+    h.done().await;
+}
+
+/// switching to RFB stops a voxl left from before a daemon restart whose adoption check failed
+#[rt::test]
+async fn switching_to_rfb_stops_a_voxl_whose_adoption_check_failed() {
+    let mut h = Harness::new(answers(working_voxl())).await;
+    let desktop = h.create(Some(DesktopVideoBackend::Voxl)).await;
+    let left = h.left_voxl(&desktop.id);
+    // The reattach itself reads the session's windows once.
+    h.tmux.window_reads.set(Some(1));
+    h.restart().await;
+    h.until_state(&desktop.id, Ready).await;
+    assert_eq!(h.tmux.window_reads.get(), None, "the adoption check failed");
+    h.update(&desktop.id, DesktopVideoBackend::Rfb).await;
+    let ended = left.signal_code();
+    left.kill(SIGKILL);
+    assert_eq!(ended, Some(SIGTERM));
     h.done().await;
 }
 

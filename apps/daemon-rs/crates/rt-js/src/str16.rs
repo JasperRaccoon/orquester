@@ -90,6 +90,14 @@ pub fn slice(s: &str, start: i64, end: i64) -> Cow<'_, str> {
     let n = len(s);
     cut(s, relative(start, n), relative(end, n))
 }
+/// The first `max` units of `s`, one fewer when the cut would leave half a character (TS's `headChars`).
+pub fn head(s: &str, max: usize) -> &str {
+    &s[..byte_index(s, max)]
+}
+/// A string from outside quoted in a message, bounded: at most `max` units and never half a character, then `…`.
+pub fn excerpt(s: &str, max: usize) -> String {
+    if len(s) > max { format!("{}…", head(s, max)) } else { s.to_owned() }
+}
 /// `s.slice(start)`.
 pub fn slice_from(s: &str, start: i64) -> Cow<'_, str> {
     if start < 0 && s.len() as u64 <= start.unsigned_abs() {
@@ -102,16 +110,6 @@ pub fn slice_from(s: &str, start: i64) -> Cow<'_, str> {
 pub fn substring(s: &str, start: i64, end: i64) -> Cow<'_, str> {
     let (a, b) = (start.max(0) as usize, end.max(0) as usize);
     cut(s, a.min(b), a.max(b))
-}
-/// `s.substring(start)`.
-pub fn substring_from(s: &str, start: i64) -> Cow<'_, str> {
-    cut(s, start.max(0) as usize, len(s))
-}
-/// `s.substr(start, length)`.
-pub fn substr(s: &str, start: i64, length: i64) -> Cow<'_, str> {
-    let n = len(s);
-    let from = relative(start, n);
-    cut(s, from, from.saturating_add(length.max(0) as usize).min(n))
 }
 
 /// `s.at(index)`: `None` is `undefined`.
@@ -133,19 +131,9 @@ pub fn char_code_at(s: &str, index: usize) -> Option<u16> {
     let c = s[byte..].chars().next()?;
     Some(c.encode_utf16(&mut [0; 2])[half as usize])
 }
-/// `s.codePointAt(index)`: at the second half of a pair, that half.
-pub fn code_point_at(s: &str, index: usize) -> Option<u32> {
-    let (byte, half) = locate(s, index);
-    let c = s[byte..].chars().next()?;
-    Some(if half { c.encode_utf16(&mut [0; 2])[1] as u32 } else { c as u32 })
-}
 /// `String.fromCharCode(...units)`.
 pub fn from_char_code(units: &[u16]) -> String {
     String::from_utf16_lossy(units)
-}
-/// `String.fromCodePoint(point)`; `None` where JS throws a RangeError. A surrogate is U+FFFD.
-pub fn from_code_point(point: u32) -> Option<String> {
-    (point <= 0x10FFFF).then(|| char::from_u32(point).unwrap_or('\u{FFFD}').into())
 }
 /// The string as UTF-16 units, for code that walks `charCodeAt`.
 pub fn units(s: &str) -> Vec<u16> {
@@ -189,11 +177,6 @@ pub fn last_index_of_from(s: &str, needle: &str, from: usize) -> Option<usize> {
         end -= 1;
     }
     s[..end].rfind(needle).map(|b| unit_index(s, b))
-}
-/// `s.startsWith(needle, position)`.
-pub fn starts_with_at(s: &str, needle: &str, position: usize) -> bool {
-    let (byte, half) = if s.is_ascii() { (position.min(s.len()), false) } else { locate(s, position) };
-    needle.is_empty() || (!half && s[byte..].starts_with(needle))
 }
 
 /// `s.split(separator)`. `""` splits into units, a cut pair giving two U+FFFD.
@@ -239,6 +222,10 @@ pub fn trim_start(s: &str) -> &str {
 /// `s.trimEnd()`.
 pub fn trim_end(s: &str) -> &str {
     s.trim_end_matches(is_whitespace)
+}
+/// `s.replace(/\s+/g, " ").trim()`.
+pub fn one_line(s: &str) -> String {
+    s.split(is_whitespace).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 fn padding(s: &str, target: usize, fill: &str) -> String {

@@ -21,8 +21,12 @@ export const DiffView: React.FC<{
   path?: string;
   binary?: boolean;
   loading?: boolean;
+  /** The diff goes on past what was read of it. */
+  cut?: boolean;
+  /** It could not be read. */
+  failed?: boolean;
   emptyLabel?: string;
-}> = ({ diff, path, binary, loading, emptyLabel }) => {
+}> = ({ diff, path, binary, loading, cut, failed, emptyLabel }) => {
   const parsed = useMemo(() => parseUnifiedDiff(diff), [diff]);
   // The diff the reader asked to see whole.
   const [whole, setWhole] = useState<string | null>(null);
@@ -35,11 +39,14 @@ export const DiffView: React.FC<{
   if (loading) {
     return <DiffSkeleton />;
   }
+  if (failed) {
+    return <DiffNote title="Could not read this diff" />;
+  }
   if (binary || parsed.binary) {
     return <DiffNote title="Binary file not shown" detail="Its bytes changed, and there are no lines to compare." />;
   }
   if (parsed.hunks.length === 0) {
-    return <DiffNote title={emptyLabel ?? "No changes"} />;
+    return <DiffNote title={cut ? "This diff is too long to show" : (emptyLabel ?? "No changes")} />;
   }
 
   return (
@@ -53,6 +60,7 @@ export const DiffView: React.FC<{
           </Button>
         </div>
       )}
+      {cut && <p className="p-4 text-center font-sans text-neutral-400">The rest of this diff is too long to show.</p>}
     </div>
   );
 };

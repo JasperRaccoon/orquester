@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { crc32, deflateSync } from "node:zlib";
 
-import type { DeviceActionInput, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness, DevicePlatform, DevicesEventType, DeviceSummary, MachineCapability, MachineProblem } from "@orquester/api";
+import type { DeviceActionInput, DeviceCapacityBasis, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness, DevicePlatform, DevicesEventType, DeviceSummary, MachineCapability, MachineProblem } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import type { DeviceActionContext, DeviceActionExecutor, DeviceActionResult } from "./actions.ts";
@@ -21,12 +21,44 @@ import { DeviceScreenshots } from "./screenshots.ts";
 import { DeviceService, type DeviceServiceDeps } from "./service.ts";
 import { DeviceLeaseStore, DevicePoolStore, DeviceSettingsStore } from "./store.ts";
 
+/** Runs `run` with a new temporary directory, then removes it. */
+export async function withTempDir(prefix: string, run: (dir: string) => Promise<void>): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  try {
+    await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** A ready agent lease of a Pixel 9 on `local`, with `overrides` over it. */
+export function testLease(overrides: Partial<StoredDeviceLease> = {}): StoredDeviceLease {
+  return {
+    id: "lease-1",
+    threadId: "thread-1",
+    hostId: "local",
+    deviceId: "emulator-5554",
+    platform: "android",
+    profile: "pixel-9",
+    name: "Pixel 9",
+    osVersion: "Android 15",
+    state: "ready",
+    controller: "agent",
+    openedBy: "agent",
+    createdAt: "2026-10-27T00:00:00.000Z",
+    lastUsedAt: "2026-10-27T00:00:00.000Z",
+    ...overrides
+  };
+}
+
 /** A host whose state, capacity and boots the test sets. */
 export class FakeDeviceHost implements DeviceHost {
   private readonly events = new EventEmitter();
   status: DeviceHostState = { status: "ready", detail: null };
   checks: DeviceHostReadiness["checks"] = [];
   total = 2;
+  /** Set: what `total` was measured from. */
+  capacityBasis: DeviceCapacityBasis | null = null;
   /** Set: a research host with this notice. */
   researchNotice: string | null = null;
   /** Set: a box host (rented, or the owner's machine) on this box. */
@@ -54,6 +86,7 @@ export class FakeDeviceHost implements DeviceHost {
   pool?: () => DeviceHostPoolInfo | null;
   agentDeviceCommand?: DeviceHost["agentDeviceCommand"];
   performAction?: DeviceHost["performAction"];
+  frontApp?: DeviceHost["frontApp"];
   installApp?: DeviceHost["installApp"];
   cacheState?: DeviceHost["cacheState"];
   /** What `hubOrigin` answers while ready, and `hubToken`. */
@@ -101,7 +134,7 @@ export class FakeDeviceHost implements DeviceHost {
   }
 
   capacity() {
-    return { used: 0, total: this.total };
+    return { used: 0, total: this.total, ...(this.capacityBasis ? { basis: this.capacityBasis } : {}) };
   }
 
   async ensureReady(signal: AbortSignal, onProgress: Parameters<DeviceHost["ensureReady"]>[1], actions?: readonly string[]): Promise<void> {
@@ -352,6 +385,11 @@ export function solidPng(width: number, height: number, rgba: [number, number, n
       raw[offset + 3] = rgba[3];
     }
   }
+  return rawPng(width, height, 6, raw);
+}
+
+/** `raw` (each row behind its filter byte) as an 8-bit PNG: color type 2 is RGB, 6 is RGBA. */
+export function rawPng(width: number, height: number, colorType: 2 | 6, raw: Buffer): Buffer {
   const chunk = (type: string, body: Buffer) => {
     const out = Buffer.alloc(12 + body.length);
     out.writeUInt32BE(body.length, 0);
@@ -364,6 +402,6 @@ export function solidPng(width: number, height: number, rgba: [number, number, n
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8;
-  ihdr[9] = 6;
+  ihdr[9] = colorType;
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }

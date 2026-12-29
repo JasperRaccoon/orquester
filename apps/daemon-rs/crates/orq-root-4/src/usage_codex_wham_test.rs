@@ -7,7 +7,7 @@ use serde_json::json;
 
 const RESET: &str = "2026-07-07T10:00:00Z";
 fn parse(body: Value) -> AgentUsage {
-    parse_codex_wham_usage(&body, date::parse_ms("2026-07-07T08:00:00Z").unwrap()).unwrap()
+    parse_codex_wham_usage(&body, date::parse_ms("2026-07-07T08:00:00Z").unwrap())
 }
 fn seconds(iso: &str) -> i64 {
     date::parse_ms(iso).unwrap() / 1000
@@ -46,6 +46,13 @@ fn a_week_only_primary_window_is_the_weekly_one() {
     assert_eq!(usage.session, None);
     let weekly = usage.weekly.unwrap();
     assert_eq!((weekly.percent, weekly.resets_at.as_deref()), (33.0, Some("2026-07-08T18:00:00.000Z")));
+}
+
+/// a window whose reset no date can hold is kept, without the reset
+#[test]
+fn a_window_whose_reset_no_date_can_hold_is_kept_without_the_reset() {
+    let session = parse(json!({ "rate_limit": { "primary_window": { "used_percent": 5, "reset_at": seconds(RESET) * 1_000_000 } } })).session.unwrap();
+    assert_eq!((session.percent, session.resets_at), (5.0, None));
 }
 
 /// unparseable payload → available:false

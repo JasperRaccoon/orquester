@@ -1,5 +1,5 @@
 //! Port of packages/api/src/agent-chat/chat-images.test.ts: the reference reader on a tool row (slimmed or not), Codex's
-//! `image_generation` item, and the image sources an agent names (spec 2026-11-10 §9).
+//! `image_generation` item, and the image sources an agent names.
 use super::*;
 use indexmap::IndexSet;
 use orq_api_1::api_pkg::agent_chat::session_tools::{bound_session_tool_data, session_tool_marked_data};
@@ -59,6 +59,14 @@ fn an_image_whose_id_is_a_path_is_dropped() {
     assert_eq!(read_image_tool_reference(&json!({ "images": [{ "attachmentId": "../../etc/passwd" }, { "attachmentId": "a/b" }] })), None);
     let kept = read_image_tool_reference(&json!({ "images": [{ "attachmentId": "x/y" }, { "attachmentId": IMAGE_ID }] })).unwrap();
     assert_eq!(rt::json::to_value(&kept), json!({ "images": [{ "attachmentId": IMAGE_ID }] }));
+}
+
+/// a long image title is cut before an emoji, never through it
+#[test]
+fn a_long_image_title_is_cut_before_an_emoji() {
+    let head = "x".repeat(IMAGE_TITLE_MAX_LENGTH - 2);
+    let read = read_image_tool_reference(&json!({ "title": format!("{head}🙂 more text"), "images": [{ "attachmentId": IMAGE_ID }] })).unwrap();
+    assert_eq!(read.title, Some(format!("{head}…")));
 }
 
 /// recent:N and attachment:<id> parse; paths and out-of-range values do not

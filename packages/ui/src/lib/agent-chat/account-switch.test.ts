@@ -1,5 +1,5 @@
 /**
- * The composer's account chip (spec §3.4, §7.4) — the gate, the option list
+ * The composer's account chip — the gate, the option list
  * and the labels, all pure.
  */
 
@@ -13,17 +13,16 @@ import {
 buildChatAccountOptions,
 busySwitchInFlight,
 canSwitchChatAccount,
+chatAccountLabel,
 chatAccountSwitchGate,
 chatAccountSelectionId,
 chatAccountSwitchRefusal,
 chatAccountSwitchSupported,
+identityChangeSummary,
 isGoalContinuing,
 type ChatAccountSwitchState
 } from "./account-switch.ts";
 import { isGoalHeldForUpdate } from "./goal.logic.ts";
-
-const shortLabel = (label: string | undefined): string | undefined =>
-  label === undefined ? undefined : label.split("@")[0];
 
 function account(overrides: Partial<AgentAccount> & Pick<AgentAccount, "id" | "agent">): AgentAccount {
   return {
@@ -58,8 +57,7 @@ describe("the option list", () => {
   it("offers System plus the launcher's OWN family", () => {
     const options = buildChatAccountOptions({
       refId: "claude",
-      accounts: ACCOUNTS,
-      shortLabel
+      accounts: ACCOUNTS
     });
     assert.deepEqual(
       options.map((option) => option.id),
@@ -91,7 +89,7 @@ describe("the idle gate", () => {
       { connection: "connecting" },
       { connection: "reconnecting" },
       { backgroundLive: true },
-      // A composer send still on its way (§7.4): a switch racing its retried
+      // A composer send still on its way: a switch racing its retried
       // turn would leave it unclear which identity runs that message.
       { isSending: true },
       { compacting: true },
@@ -108,7 +106,7 @@ describe("the idle gate", () => {
   });
 });
 
-describe("the account chip while the chat is busy (spec 2026-11-14 §3–§4)", () => {
+describe("the account chip while the chat is busy", () => {
   it("switches at once when idle, and offers the stop-and-switch for what a stop clears", () => {
     assert.deepEqual(chatAccountSwitchGate(idle), { kind: "idle" });
     const stoppable: Array<Partial<ChatAccountSwitchState>> = [
@@ -179,7 +177,7 @@ describe("the account chip while the chat is busy (spec 2026-11-14 §3–§4)", 
   });
 });
 
-describe("a continuing goal closes the gate (goals §5.5)", () => {
+describe("a continuing goal closes the gate", () => {
   const CODEX: AdapterGoalSupport = {
     command: "host",
     actions: ["pause", "resume", "clear"],
@@ -263,7 +261,7 @@ describe("a continuing goal closes the gate (goals §5.5)", () => {
     }
   });
 
-  it("goals §5.7: a goal a deploy HELD is continuing — paused or not, whatever the session says", () => {
+  it("goals: a goal a deploy HELD is continuing — paused or not, whatever the session says", () => {
     // Without a summary verdict, the head's `goalHeldForHandover` reads as
     // the host's `goalHeld`: the next host sets the goal going again by itself.
     for (const status of ["paused", "active"] as const) {
@@ -289,7 +287,7 @@ describe("a continuing goal closes the gate (goals §5.5)", () => {
     assert.equal(canSwitchChatAccount(held), false, "the switch stays refused while the goal is held");
   });
 
-  it("goals §5.7: held without a continuing verdict still closes the chip, as the host refuses it", () => {
+  it("goals: held without a continuing verdict still closes the chip, as the host refuses it", () => {
     // The head's mark read before the provider's goal block has landed: the
     // chip reads the hold, and the host (which knows its adapter) refuses it.
     const held = {
@@ -306,7 +304,7 @@ describe("a continuing goal closes the gate (goals §5.5)", () => {
     assert.equal(canSwitchChatAccount(held), false);
   });
 
-  it("goals §5.7: the head's hold mark continues nothing the provider would not set going again", () => {
+  it("goals: the head's hold mark continues nothing the provider would not set going again", () => {
     for (const status of ["blocked", "budget-limited", "usage-limited", "complete", "failed"] as const) {
       assert.equal(
         isGoalContinuing({ goal: goal(status), support: CODEX, sessionStatus: "ready", goalHeldForHandover: true }),
@@ -334,7 +332,7 @@ describe("a continuing goal closes the gate (goals §5.5)", () => {
     );
   });
 
-  it("goals §5.7: the host's verdict still wins over the head's hold mark", () => {
+  it("goals: the host's verdict still wins over the head's hold mark", () => {
     // The mark is head-only: a snapshot refreshes it, no live event does, so
     // a hold the user ended (a Stop, `/goal …`) can outlive it here.
     const summary = (continuing: boolean) => ({ objective: "Make CI green", status: "paused", continuing });
@@ -357,6 +355,14 @@ describe("a continuing goal closes the gate (goals §5.5)", () => {
 });
 
 describe("labels", () => {
+  it("an account the list does not hold reads as its id, never as an empty label", () => {
+    assert.equal(chatAccountLabel({ accountId: "cla-1", accounts: ACCOUNTS }), "cla-1");
+    assert.equal(chatAccountLabel({ accountId: "gone", accounts: ACCOUNTS }), "gone");
+    assert.equal(chatAccountLabel({ accountId: "cla-1", accounts: undefined }), "cla-1");
+    assert.equal(chatAccountLabel({ accountId: "", accounts: ACCOUNTS }), "System");
+    assert.equal(identityChangeSummary({ accountSwitch: { accountId: "gone" }, accounts: ACCOUNTS }), "Switched to gone");
+    assert.equal(identityChangeSummary({ accountSwitch: undefined, accounts: ACCOUNTS }), "Switched account");
+  });
 
   it("the system identity's two spellings map onto the menu's one id", () => {
     // The head and the tab record say `""`/`undefined`; the menu says `system`.
@@ -364,7 +370,7 @@ describe("labels", () => {
     assert.equal(chatAccountSelectionId(""), "system");
     assert.equal(chatAccountSelectionId(undefined), "system");
     assert.equal(chatAccountSelectionId("cla-1"), "cla-1");
-    const options = buildChatAccountOptions({ refId: "claude", accounts: ACCOUNTS, shortLabel });
+    const options = buildChatAccountOptions({ refId: "claude", accounts: ACCOUNTS });
     assert.ok(options.some((option) => option.id === chatAccountSelectionId("")));
   });
 });

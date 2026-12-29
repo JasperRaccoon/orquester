@@ -41,7 +41,7 @@ pub struct PluginRoutesDeps {
     pub plugins: Rc<dyn PluginRoutesService>,
 }
 
-/// Settings → Plugins (spec §5.3), on both transports: the bearer hook gates the remote one, and nothing here returns a secret. `:id` must be a built-in
+/// Settings → Plugins, on both transports: the bearer hook gates the remote one, and nothing here returns a secret. `:id` must be a built-in
 /// plugin (404). Every plugin is switched for the whole server by `PUT /:id`, which also chooses ts-rust's engine (`{ enabled?, engine? }`, at least
 /// one); the version routes answer 409 `PLUGIN_BUNDLED` for a plugin with no updates. Refusals are `{ code, message }`. Progress of a check goes out as
 /// `plugins.changed` events (a check answers 202 with no body); the other mutating routes answer the plugin's `PluginInfo` as it stands. The paths are
@@ -127,7 +127,7 @@ fn answer(reply: &Reply, result: Result<PluginInfo>) -> Result<Payload> {
 }
 
 fn not_found(reply: &Reply, id: &str) -> Result<Payload> {
-    let message = format!("No built-in plugin \"{}\".", str16::slice(id, 0, 100));
+    let message = format!("No built-in plugin \"{}\".", str16::head(id, 100));
     reply.code(404).send(Payload::Json(json!({ "code": "PLUGIN_NOT_FOUND", "message": message })))
 }
 

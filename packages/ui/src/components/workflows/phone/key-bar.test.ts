@@ -15,8 +15,7 @@ describe("key bar", () => {
     assert.deepEqual(applyKeyBarKey("Hi input.name", 3, 13, "expr"), { text: "Hi {{ input.name }}", selection: 19 });
   });
 
-  it("Tab indents by the editor's unit", () => {
+  it("Tab indents by two spaces", () => {
     assert.deepEqual(applyKeyBarKey("x", 0, 0, "tab"), { text: "  x", selection: 2 });
-    assert.deepEqual(applyKeyBarKey("x", 0, 0, "tab", "\t"), { text: "\tx", selection: 1 });
   });
 });

@@ -18,6 +18,9 @@ import {
   type MachineProblem
 } from "@orquester/api";
 
+import { elapsedBetween } from "../agent-chat/primitives/elapsed";
+import type { DeviceOrientation } from "./stream/types";
+
 // ---------------------------------------------------------------------------
 // Words
 // ---------------------------------------------------------------------------
@@ -33,21 +36,6 @@ export function lostDeviceText(error: string | null | undefined): string {
 export function leaseName(lease: Pick<DeviceLeaseSummary, "name" | "profile">, profiles: readonly Pick<DeviceProfile, "id" | "label">[] = []): string {
   if (lease.name) return lease.name;
   return profiles.find((profile) => profile.id === lease.profile)?.label ?? (lease.profile || "Device");
-}
-
-/** "8s", "1m 05s", "1h 02m" — a booting step's elapsed time. */
-function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  if (total < 60) return `${total}s`;
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  if (minutes < 60) return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
-  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
-}
-
-function since(iso: string | undefined, now: number): number {
-  const at = iso ? Date.parse(iso) : Number.NaN;
-  return Number.isFinite(at) ? Math.max(0, now - at) : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -156,7 +144,7 @@ const BOOT_STEPS: readonly { id: string; label: string; ios?: true }[] = [
 ];
 
 /**
- * A booting lease's steps (spec §10.1): the iOS host rental first (with its cost), each step done,
+ * A booting lease's steps: the iOS host rental first (with its cost), each step done,
  * active (with its elapsed time) or pending. A host's own step id shows in place of "Preparing host".
  */
 export function bootSteps(
@@ -179,18 +167,18 @@ export function bootSteps(
     id: step.id,
     label: index === at && progress ? progress.label : step.label,
     state: index < at ? "done" : index === at ? (failed ? "failed" : "active") : "pending",
-    elapsed: index === at ? formatElapsed(since(progress?.startedAt ?? lease.createdAt, now)) : null,
+    elapsed: index === at ? elapsedBetween(progress?.startedAt ?? lease.createdAt, now) : null,
     detail: step.id === "rent-host" ? cost : null
   }));
 }
 
 /** The whole boot's elapsed time ("Starting · 42s"). */
 export function bootElapsed(lease: Pick<DeviceLeaseSummary, "createdAt">, now: number): string {
-  return formatElapsed(since(lease.createdAt, now));
+  return elapsedBetween(lease.createdAt, now);
 }
 
 // ---------------------------------------------------------------------------
-// Control handoff (spec §7)
+// Control handoff
 // ---------------------------------------------------------------------------
 
 export interface ControllerPill {
@@ -200,8 +188,8 @@ export interface ControllerPill {
   action: { label: string; controller: DeviceController };
 }
 
-/** The pill above a ready device. A device the user opened has no agent to give back to until one acts. */
-export function controllerPill(lease: Pick<DeviceLeaseSummary, "state" | "controller" | "openedBy">, agentName: string): ControllerPill | null {
+/** The pill above a ready device. */
+export function controllerPill(lease: Pick<DeviceLeaseSummary, "state" | "controller">, agentName: string): ControllerPill | null {
   if (lease.state !== "ready") return null;
   if (lease.controller === "agent") {
     return { tone: "agent", text: `${agentName} is controlling`, action: { label: "Take over", controller: "user" } };
@@ -245,7 +233,7 @@ function addQuery(url: string, params: Record<string, string>): string {
 }
 
 /**
- * Where a ready lease streams (spec §8): Android's serve-emu WebSocket (video + input) and its
+ * Where a ready lease streams: Android's serve-emu WebSocket (video + input) and its
  * screenshot route; iOS's serve-sim `stream.avcc` (MJPEG swapped in by the stream client) and its
  * input WebSocket. The fetched URLs carry no token: `headers` authenticates them. Null off HTTP or
  * without a stream.
@@ -279,7 +267,7 @@ export function hostStreamCaps(hosts: readonly Pick<DeviceHostSummary, "id" | "s
 }
 
 /** The orientation a Rotate press asks for: landscape from portrait, portrait from anything else. */
-export function nextRotation(current: "portrait" | "portrait_upside_down" | "landscape_left" | "landscape_right"): "portrait" | "landscape" {
+export function nextRotation(current: DeviceOrientation): "portrait" | "landscape" {
   return current === "portrait" ? "landscape" : "portrait";
 }
 
@@ -308,13 +296,13 @@ export function deviceFoldRequest(api: DeviceUrlApi, lease: Pick<DeviceLeaseSumm
 /** The device toolbar's sizes as `DeviceToolbar` draws them (px): `h-8` buttons, `gap-0.5`, a divider with its margins, `p-1` and a border per group, `gap-2` between groups; the rail's `py-2`; a fold error's two lines. */
 const TOOLBAR_PX = { button: 32, gap: 2, divider: 5, groupChrome: 10, groupGap: 8, railPadding: 16, foldError: 32 } as const;
 
-/** How tall the vertical rail is for a device: Home, (Back,) Recents, Rotate | Screenshot, Keyboard, 3D, More, then Fold/Unfold for foldables. */
-export function railToolbarHeight(device: { platform: DevicePlatform; foldable: boolean; foldError: boolean }): number {
+/** How tall the vertical rail is for a device: Home, (Back,) Recents, Rotate | Screenshot, Keyboard, 3D, More, then a foldable's fold buttons. */
+export function railToolbarHeight(device: { platform: DevicePlatform; foldButtons: number; foldError: boolean }): number {
   const px = TOOLBAR_PX;
   const buttons = device.platform === "android" ? 8 : 7;
   let height = px.railPadding + px.groupChrome + buttons * px.button + buttons * px.gap + px.divider;
-  if (device.foldable) height += px.groupGap + px.groupChrome + 2 * px.button + px.gap;
-  if (device.foldable && device.foldError) height += px.groupGap + px.foldError;
+  if (device.foldButtons > 0) height += px.groupGap + px.groupChrome + device.foldButtons * px.button + (device.foldButtons - 1) * px.gap;
+  if (device.foldButtons > 0 && device.foldError) height += px.groupGap + px.foldError;
   return height;
 }
 

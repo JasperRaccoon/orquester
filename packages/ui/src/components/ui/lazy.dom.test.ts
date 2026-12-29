@@ -6,50 +6,16 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import React, { createElement } from "react";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import { LazyBoundary, lazyDialog, lazyNamed } from "./lazy";
+import { deferred } from "../../lib/deferred.test-helpers";
+import { installDom } from "../../testing/dom";
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-before(() => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
-
-/** A module promise the test settles by hand. */
-function deferredModule<M>() {
-  let resolve!: (module: M) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<M>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+installDom();
 
 class Outer extends React.Component<React.PropsWithChildren, { error: unknown }> {
   state: { error: unknown } = { error: null };
@@ -86,7 +52,7 @@ describe("lazy views", () => {
       const [value, setValue] = React.useState("initial");
       return createElement("button", { onClick: () => setValue("edited") }, open ? `dialog open ${value}` : "dialog closed");
     };
-    const pending = deferredModule<{ Dialog: typeof Dialog }>();
+    const pending = deferred<{ Dialog: typeof Dialog }>();
     const LazyDialog = lazyDialog(
       lazyNamed(() => {
         loads += 1;
@@ -118,7 +84,7 @@ describe("lazy views", () => {
   });
 
   it("a chunk that fails to load leaves a Reload card in place of the view", async () => {
-    const pending = deferredModule<{ View: React.FC }>();
+    const pending = deferred<{ View: React.FC }>();
     const View = lazyNamed(() => pending.promise, "View");
     act(() =>
       root.render(
@@ -139,7 +105,7 @@ describe("lazy views", () => {
     const Throws: React.FC = () => {
       throw new Error("render crash");
     };
-    const pending = deferredModule<{ Throws: React.FC }>();
+    const pending = deferred<{ Throws: React.FC }>();
     const View = lazyNamed(() => pending.promise, "Throws");
     act(() => root.render(createElement(Outer, null, createElement(LazyBoundary, null, createElement(View)))));
     await act(async () => {

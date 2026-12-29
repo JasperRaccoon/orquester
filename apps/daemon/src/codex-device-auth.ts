@@ -32,7 +32,8 @@ export interface CodexDeviceTokens {
   refresh_token: string;
 }
 
-async function post(
+/** POSTs `body`; `error` when no answer came (the network, or no reply in time). A body that is no JSON reads as `{}`. */
+export async function post(
   url: string,
   body: string,
   contentType: string
@@ -104,6 +105,9 @@ export const httpCodexDeviceAuth: DeviceAuth<CodexDeviceHandle, CodexDeviceToken
     );
     // A transient network failure is not a verdict — keep waiting.
     if ("error" in res) return { status: "wait" };
+    // Nor is a server that is overloaded or down.
+    if (res.status === 429) return { status: "wait", slowDown: true };
+    if (res.status >= 500) return { status: "wait" };
     // Not approved yet.
     if (res.status === 403 || res.status === 404) return { status: "wait" };
     if (res.status < 200 || res.status >= 300) {

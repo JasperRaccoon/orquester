@@ -1,11 +1,11 @@
 /**
- * The goal chip and its popover (goals §8.2).
+ * The goal chip and its popover.
  *
  * The chip is a compact readout in the status line's stable slot before the
  * plan chip — `Goal round 3`, `Goal paused`, `Goal budget 48k/50k tok` — in
  * the in-motion tone while the goal is active and the warn tone once it has
  * stopped short.
- * A goal a deploy HELD (goals §5.7) reads `Goal paused for update` in the
+ * A goal a deploy HELD reads `Goal paused for update` in the
  * in-motion tone, and its popover says it resumes by itself: the tab reads
  * working, and nothing went wrong.
  *
@@ -21,9 +21,9 @@
  *
  * The popover is the one place the WHOLE objective is shown — it wraps, and
  * scrolls past about a dozen lines rather than growing off screen — with every
- * fact the provider reported and the actions the §8.2 matrix offers. The
+ * fact the provider reported and the actions the matrix offers. The
  * actions are messages: the shell sends them through the composer's own send
- * path, so each lands as the user's message (goals §8.2).
+ * path, so each lands as the user's message.
  */
 
 import React from "react";
@@ -65,15 +65,13 @@ export interface GoalChipProps {
   sessionId?: string | null;
   /** The thread's goal. A finished one — or none — renders nothing. */
   goal: AgentGoal;
-  /** The status line's own "a turn is running". */
-  turnRunning: boolean;
   /**
-   * The paused goal is held for an Orquester update (goals §5.7,
-   * `isGoalHeldForUpdate`), for the chip and its popover alike. Ignored on
-   * any other status.
+   * The paused goal is held for an Orquester update
+   * (`isGoalHeldForUpdate`), for the chip and its
+   * popover alike. Ignored on any other status.
    */
   heldForUpdate?: boolean;
-  /** Already gated by the §8.2 matrix; empty ⇒ the popover is a readout. */
+  /** Already gated by the matrix; empty ⇒ the popover is a readout. */
   actions: readonly GoalActionModel[];
   /** Why there are no actions right now, when that needs saying. */
   actionsNote?: string | null;
@@ -83,7 +81,6 @@ export interface GoalChipProps {
 export function GoalChip({
   sessionId,
   goal,
-  turnRunning,
   heldForUpdate = false,
   actions,
   actionsNote = null,
@@ -91,7 +88,7 @@ export function GoalChip({
 }: GoalChipProps): React.ReactElement | null {
   // One identity per thread: the Dropdown's dismiss effect is keyed on it.
   const dismissOn = React.useMemo(() => dismissWhenChatTabLeaves(sessionId ?? null), [sessionId]);
-  const chip = deriveGoalChip(goal, turnRunning, { heldForUpdate });
+  const chip = deriveGoalChip(goal, { heldForUpdate });
   if (chip === null) return null;
   return (
     <Dropdown
@@ -146,7 +143,7 @@ export function GoalChip({
 
 interface GoalPanelProps {
   goal: AgentGoal;
-  /** The paused goal is held for an Orquester update (goals §5.7): its status says so. */
+  /** The paused goal is held for an Orquester update: its status says so. */
   heldForUpdate?: boolean;
   actions: readonly GoalActionModel[];
   actionsNote?: string | null;

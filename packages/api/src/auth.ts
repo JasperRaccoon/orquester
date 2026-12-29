@@ -82,7 +82,7 @@ export interface VerifyPasswordResponse {
 // Second factor: authenticator (TOTP) codes + one-time recovery codes
 // ---------------------------------------------------------------------------
 //
-// Design: docs/superpowers/specs/2026-11-22-login-second-factor-design.md.
+// The rules:
 //
 // - With the factor on, a correct password at `login` answers an {@link AuthSecondFactorChallenge}
 //   instead of a token; `secondFactorLogin` trades the challenge plus a `code` for the token.
@@ -196,7 +196,9 @@ export const authErrorCodes = {
   invalidProof: "INVALID_PROOF",
   secondFactorEnabled: "SECOND_FACTOR_ENABLED",
   secondFactorDisabled: "SECOND_FACTOR_DISABLED",
-  noPendingSetup: "NO_PENDING_SETUP"
+  noPendingSetup: "NO_PENDING_SETUP",
+  /** A revocation holds until the daemon restarts: the sessions file could not be written. 500. */
+  revocationNotSaved: "REVOCATION_NOT_SAVED"
 } as const;
 
 /** Longest label a session or API token keeps. */

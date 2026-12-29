@@ -213,8 +213,7 @@ impl RegistryService {
         }
     }
     /// Settles when the detection [`Self::init`] started for this entry is over, whatever it found, or [`VERSION_DETECTION_WAIT_MS`] after
-    /// its start; at once when there was none. TS has no such answer: its boot takes long enough that the versions are known by the time they
-    /// are read, this one's does not.
+    /// its start; at once when there was none.
     pub fn version_detected(&self, id: &str) -> rt::Promise<()> {
         self.detecting.borrow().get(id).cloned().unwrap_or_else(|| rt::Promise::resolved(()))
     }
@@ -244,8 +243,11 @@ impl RegistryService {
         let arg = if entry.kind == RegistryKind::Browser { rt::url::path_to_file_url(path).href().to_owned() } else { path.to_owned() };
         match process::spawn(&bin, &[arg], SpawnOptions { detached: true, stdio: Stdio::Ignore.into(), ..Default::default() }) {
             Ok(child) => {
+                // A program that cannot start has no pid, and its reason comes as an `error` event.
+                child.on_error(|_| {});
                 child.unref();
-                OpenResult { ok: true, message: None }
+                let ok = child.pid.is_some();
+                OpenResult { ok, message: (!ok).then(|| format!("Could not start {bin}.")) }
             }
             Err(error) => OpenResult { ok: false, message: Some(error.message().to_owned()) },
         }
@@ -347,7 +349,7 @@ impl RegistryService {
         let result = run(&command).await;
         if result.ok {
             let line = result.output.split('\n').map(str16::trim).find(|line| !line.is_empty());
-            let version = line.map(|line| str16::slice(line, 0, 80).into_owned());
+            let version = line.map(|line| str16::head(line, 80).to_owned());
             self.patch(&id, |entry| entry.version = version);
         }
     }
@@ -395,7 +397,7 @@ impl RegistryService {
     }
 }
 
-/// How long [`RegistryService::version_detected`] waits for a CLI that does not answer: a hung one holds nothing back, as in TS.
+/// How long [`RegistryService::version_detected`] waits for a CLI that does not answer: a hung one holds nothing back.
 const VERSION_DETECTION_WAIT_MS: i64 = 10_000;
 
 /// `entry.resolvedBin`, when it has one.
@@ -492,7 +494,13 @@ fn parse_env_line(line: &str) -> Option<(String, String)> {
 
 fn parse_env_value(value: &str) -> String {
     if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
-        return value[1..value.len() - 1].replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t").replace("\\\"", "\"").replace("\\\\", "\\");
+        let unescaped = |found: &rt::regex::Match| match found.str(1) {
+            "n" => "\n".to_owned(),
+            "r" => "\r".to_owned(),
+            "t" => "\t".to_owned(),
+            character => character.to_owned(),
+        };
+        return rt::re!(r#"\\([nrt"\\])"#, "g").replace_with(&value[1..value.len() - 1], unescaped);
     }
     if value.len() >= 2 && value.starts_with('\'') && value.ends_with('\'') {
         return value[1..value.len() - 1].to_owned();
@@ -503,7 +511,7 @@ fn parse_env_value(value: &str) -> String {
 /// Run a shell command to completion, capturing combined output (capped).
 async fn run(command: &str) -> RegistryActionResult {
     let options = ExecFileOptions { timeout: 10 * 60_000, max_buffer: Some(8 * 1024 * 1024), ..Default::default() };
-    let capped = |stdout: &str, stderr: &str| str16::slice(&format!("{stdout}{stderr}"), 0, 64_000).into_owned();
+    let capped = |stdout: &str, stderr: &str| str16::head(&format!("{stdout}{stderr}"), 64_000).to_owned();
     match process::exec(command, options).await {
         Ok(done) => RegistryActionResult { ok: true, exit_code: 0, output: capped(&done.stdout, &done.stderr) },
         Err(error) => {

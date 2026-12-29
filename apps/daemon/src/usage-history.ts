@@ -1,6 +1,6 @@
 // The usage ledger: hourly token buckets the Usage view reads (`<appdir>/daemon/usage-history.json`,
 // 0600). The Claude CLI deletes transcripts after 30 days; the ledger keeps what the scanners once
-// saw, so the 90-day view keeps working. Spec: docs/superpowers/specs/2026-11-02-usage-panel-design.md §4.3.
+// saw, so the 90-day view keeps working.
 //
 // A bucket is one (source, agent, raw model, speed, UTC hour, cwd): only what a record says of
 // itself, never what is derived from settings (the project of a cwd follows the workspaces root,
@@ -14,8 +14,8 @@
 // `@orquester/config`.
 
 import { realpathSync } from "node:fs";
-import { access, readFile, rename } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { readFile, rename } from "node:fs/promises";
+import { relative, resolve, sep } from "node:path";
 
 import type {
   UsageHistoryBucket,
@@ -34,10 +34,12 @@ import {
   USAGE_HISTORY_SPEEDS,
   USAGE_HISTORY_SUM_FIELDS,
   type UsageHistoryFile,
-  type UsageHistoryRow
+  type UsageHistoryRow,
+  type UsageHistorySums as Sums
 } from "@orquester/config";
 
 import { writeFileAtomic } from "./agent-hooks.ts";
+import { exists, isInside } from "./path-probes.ts";
 import { canonicalModel, overrideFor, priceSlice, resolvePricingKey } from "./usage-pricing.ts";
 import { HOUR_MS, type UsageRecord, type UsageRecordSource } from "./usage-records.ts";
 
@@ -62,18 +64,6 @@ const KNOWN_SOURCES: readonly { agent: string; scope: Source }[] = [
   { agent: "grok", scope: "orquester-chats" },
   { agent: "opencode", scope: "orquester-chats" }
 ];
-
-interface Sums {
-  input: number;
-  cacheRead: number;
-  cacheWrite: number;
-  cacheWrite1h: number;
-  output: number;
-  reasoning: number;
-  requests: number;
-  reportedCostUsd: number;
-  reportedRequests: number;
-}
 
 /** A file row, with its sessions as a set. */
 interface Bucket extends Omit<UsageHistoryRow, "sessions"> {
@@ -160,7 +150,8 @@ function startOfDay(zone: Zone, day: string): number {
   let at = target;
   // Two passes: the offset at the first guess, then at the corrected instant (a DST change between).
   for (let i = 0; i < 2; i++) at = target - (wall(zone, at).asUtc - at);
-  return at;
+  // Still short of midnight: a DST change skips it, and the day starts at the change.
+  return at + Math.max(0, target - wall(zone, at).asUtc);
 }
 
 // --- projects -----------------------------------------------------------------
@@ -168,7 +159,7 @@ function startOfDay(zone: Zone, day: string): number {
 /** "<workspace>/<project>" when `cwd` lies two or more segments under `root`, else null. */
 function projectUnder(root: string, cwd: string): string | null {
   const rel = relative(root, cwd);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  if (!rel || !isInside(root, cwd)) return null;
   const segments = rel.split(sep);
   return segments.length >= 2 ? `${segments[0]}/${segments[1]}` : null;
 }
@@ -260,7 +251,7 @@ export class UsageHistory {
   /** Rename the file to `<base><suffix>`, or to `<base>-<n><suffix>` when that is taken: never over another backup. */
   private async moveAside(base: string, why: string, suffix = ""): Promise<void> {
     let to = `${base}${suffix}`;
-    for (let n = 1; await access(to).then(() => true, () => false); n++) to = `${base}-${n}${suffix}`;
+    for (let n = 1; await exists(to); n++) to = `${base}-${n}${suffix}`;
     try {
       await rename(this.opts.path, to);
       this.opts.logger?.warn(`usage history: ${this.opts.path} ${why}; moved aside to ${to}, starting empty`);

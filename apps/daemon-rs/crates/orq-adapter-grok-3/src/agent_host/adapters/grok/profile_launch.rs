@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/profile-launch.ts
 //!
-//! Grok adapter: what a profile thread launches with (Agent Profiles spec §6.0, §6.3).
+//! Grok adapter: what a profile thread launches with.
 //!
 //! A Grok profile chat runs with `GROK_HOME` = its prepared (version) directory and `GROK_AUTH_PATH` = the account's `auth.json`; both arrive
 //! in the launch env from the daemon's contribution (`session_profiles/contributions/grok.rs`). [`prepare_grok_profile_spawn`] does the rest
@@ -21,19 +21,18 @@
 //! SHARED HOME, NOT PER-THREAD. Every chat of a profile version uses the one home; the rendered `config.toml` does not depend on the thread, the
 //! project or the account, so concurrent spawns write the same content. Renders in this host are serialized per home; the file is swapped by
 //! rename, so a starting CLI reads the old or the new file, never a torn one.
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use orq_adapter_codex_3::agent_isolation::grok::{
     GROK_AUTH_PATH_ENV, GROK_PROFILE_ENV, GrokDiscoveredPluginNamesOptions, GrokPluginNamesResult, GrokProfileConfigInput, GrokSkillIgnoreListOptions,
     grok_discovered_plugin_names, grok_skill_ignore_list, render_grok_profile_config_toml,
 };
 use orq_adapters_1::agent_host::adapters::profile_manifest::{ProfileLaunchError, load_profile_manifest};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
+use orq_agent_host_support_1::agent_host::store::files::replace_file;
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_session_profiles_1::session_profiles::manifest::grok::GrokPreparedSection;
-use rt::fs::RmOptions;
-use rt::path::{is_absolute, join, relative};
-use rt::{Env, Error, LocalBoxFuture, Promise, Result, crypto, fs, os};
-use std::cell::RefCell;
-use std::future::Future;
+use rt::path::{is_absolute, is_inside, join};
+use rt::{Env, Error, LocalBoxFuture, Result, fs, os};
 use std::rc::Rc;
 use toml_patch::TomlValue;
 
@@ -81,7 +80,7 @@ pub async fn prepare_grok_profile_spawn(input: GrokProfileSpawnInput) -> Result<
         agent_args.extend(["--plugin-dir".to_owned(), join(&[&home, path])]);
     }
     let env = profile_env(Env::new(), &home);
-    render_serialized(&home, render_config(home.clone(), section, input)).await?;
+    RENDERS.with(|renders| renders.run(&home, render_config(home.clone(), section, input))).await?;
     Ok(Some(GrokProfileSpawn { env, agent_args }))
 }
 
@@ -106,40 +105,9 @@ pub fn with_agent_options(args: &[&str], agent_args: &[String]) -> Vec<String> {
     out
 }
 
-fn is_inside(dir: &str, path: &str) -> bool {
-    let rel = relative(dir, path);
-    rel.is_empty() || (!rel.starts_with("..") && !is_absolute(&rel))
-}
-
 thread_local! {
     /// One render at a time per home in this host; a failed render does not block the next.
-    static RENDERS: RefCell<IndexMap<String, Promise<()>>> = RefCell::default();
-}
-
-async fn render_serialized(home: &str, work: impl Future<Output = Result<()>> + 'static) -> Result<()> {
-    let previous = RENDERS.with_borrow(|renders| renders.get(home).cloned());
-    let next = rt::spawn(async move {
-        if let Some(previous) = previous {
-            previous.await;
-        }
-        work.await
-    });
-    let ended = next.clone();
-    let settled = rt::spawn(async move {
-        let _ = ended.await;
-    });
-    RENDERS.with_borrow_mut(|renders| renders.insert(home.to_owned(), settled.clone()));
-    let home = home.to_owned();
-    rt::spawn(async move {
-        settled.clone().await;
-        RENDERS.with_borrow_mut(|renders| {
-            if renders.get(&home).is_some_and(|last| last.ptr_eq(&settled)) {
-                renders.shift_remove(&home);
-            }
-        });
-    })
-    .detach();
-    next.await
+    static RENDERS: KeyedQueue = KeyedQueue::default();
 }
 
 async fn render_config(home: String, section: GrokPreparedSection, input: GrokProfileSpawnInput) -> Result<()> {
@@ -173,21 +141,7 @@ async fn render_config(home: String, section: GrokPreparedSection, input: GrokPr
     let plugins_disabled = names.into_iter().filter(|name| !own.contains(name.as_str())).collect();
 
     let text = render_grok_profile_config_toml(&GrokProfileConfigInput { carried_over, mcp_servers, skills_ignore, plugins_disabled })?;
-    let target = join(&[&home, "config.toml"]);
-    let temp = join(&[&home, &format!(".config.toml.{}.tmp", crypto::random_uuid())]);
-    if let Err(error) = replace_file(&temp, &target, &text).await {
-        let _ = fs::rm(&temp, RmOptions::FORCE).await;
-        return Err(not_loaded("its Grok config could not be written.", Some(error)));
-    }
-    Ok(())
-}
-
-/// Writes `text` to `temp` (0600, a new file) and renames it to `target`.
-async fn replace_file(temp: &str, target: &str, text: &str) -> Result<()> {
-    let handle = fs::open_with_mode(temp, "wx", 0o600).await?;
-    let written = handle.write_file(text).await;
-    handle.close().await?;
-    written?;
-    fs::chmod(temp, 0o600).await?;
-    fs::rename(temp, target).await
+    replace_file(&join(&[&home, "config.toml"]), &text)
+        .await
+        .map_err(|error| not_loaded("its Grok config could not be written.", Some(error)))
 }

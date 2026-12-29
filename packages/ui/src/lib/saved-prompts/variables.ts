@@ -2,7 +2,7 @@
  * Saved prompts — the `{variable}` values, gathered at use time (Insert, Send).
  *
  * A thin adapter over `@orquester/api`'s `resolvePromptVariables` (the resolver moved there so
- * workflow agent blocks render prompts daemon-side with the very same rules, spec §5.3): this module
+ * workflow agent blocks render prompts daemon-side with the very same rules): this module
  * binds it to the `ApiClient`'s git routes, the browser's clock and zone, and the target chat's
  * labels. Only what the body uses is computed; which names exist and how a body renders is
  * `@orquester/api`'s (`promptVariablesUsed`, `renderPromptTemplate`).
@@ -16,8 +16,6 @@ import {
 import type { ProviderModel } from "@orquester/api/agent-chat";
 
 import { modelDisplayName } from "../launch-models";
-
-export { projectNamesFromPath } from "@orquester/api";
 
 /** The git routes a prompt may read — `ApiClient` satisfies it; tests pass a fake. */
 export interface SavedPromptGitApi {
@@ -40,8 +38,6 @@ export interface ResolveSavedPromptInput {
   agentLabel?: string | null;
   /** `{model}`: the chat's model display name. */
   modelLabel?: string | null;
-  /** The clock `{date}` / `{time}` read; now by default. */
-  now?: Date;
   signal?: AbortSignal;
 }
 
@@ -55,7 +51,7 @@ export type ResolveSavedPromptResult = { ok: true; text: string } | { ok: false;
 export async function resolveSavedPrompt(
   input: ResolveSavedPromptInput
 ): Promise<ResolveSavedPromptResult> {
-  const now = input.now ?? new Date();
+  const now = new Date();
   const result = await resolvePromptVariables(input.body, {
     projectPath: input.projectPath,
     gitStatus: (path, signal) => input.api.gitStatus(path, signal),

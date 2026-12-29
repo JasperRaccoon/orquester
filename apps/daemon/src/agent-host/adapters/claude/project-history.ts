@@ -1,5 +1,5 @@
 /**
- * Claude adapter — projecting the native transcript into §4.2 events.
+ * Claude adapter — projecting the native transcript into events.
  *
  * A resume replays **nothing** onto the message stream: the model answers from
  * the loaded history, but not one `user` or `assistant` frame crosses
@@ -25,7 +25,7 @@ import type {
   TaskCompletedPayload,
   ThreadSnapshot
 } from "@orquester/api/agent-chat";
-import { HISTORICAL_RAW_SOURCE, isProviderInternalUserText } from "@orquester/api/agent-chat";
+import { HISTORICAL_RAW_SOURCE, headChars, isProviderInternalUserText } from "@orquester/api/agent-chat";
 
 import type { Clock, IdGen } from "../../adapter.ts";
 import { isAttachmentPathBlock, stripAttachmentPathLines } from "../attachment-lines.ts";
@@ -130,18 +130,15 @@ function compactSummaryText(item: unknown): string | undefined {
   const content = body !== null && typeof body === "object"
     ? (body as { content?: unknown }).content
     : undefined;
-  if (typeof content === "string") {
-    return content.trim().length > 0 ? content : undefined;
-  }
-  // A block array is not the shape this CLI writes, but a summary is too
-  // important to drop over a shape change: take its text.
+  // A string is what this CLI writes; a summary is too important to drop over
+  // a shape change, so take a block array's text too.
   const text = extractTextContent(content);
   return text.trim().length > 0 ? text : undefined;
 }
 
 function elide(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > MAX_DETAIL_CHARS ? `${flat.slice(0, MAX_DETAIL_CHARS - 1)}…` : flat;
+  return flat.length > MAX_DETAIL_CHARS ? `${headChars(flat, MAX_DETAIL_CHARS - 1)}…` : flat;
 }
 
 /**
@@ -371,12 +368,9 @@ export function projectClaudeHistory(
           projectWorkflowRun(item);
           continue;
         }
-        // A compaction summary is not a prompt. The CLI marks its own row
-        // `isCompactSummary` and gives it the shape of a user message, so the
-        // projection used to replay an 18 KB "user message" nobody typed, at
-        // the top of the resumed thread. It is the same marker the live stream
-        // produces from `compact_boundary` + the synthetic frame — here the
-        // boundary is long gone, so the summary alone carries it.
+        // A compaction summary is not a prompt, though the CLI gives its row the
+        // shape of a user message. It becomes the marker the live stream builds
+        // from `compact_boundary` + the synthetic frame.
         const summary = compactSummaryText(item);
         if (summary !== undefined) {
           turnEvents.push({
@@ -396,8 +390,8 @@ export function projectClaudeHistory(
         }
         const blocks = contentBlocks(message.content);
         // A skill dispatch with attachments and no prose sends the block as a
-        // text block of its OWN, ahead of the command block (`buildUserMessage`,
-        // §4.5). Per block it is a whole message and the strip keeps it; per
+        // text block of its OWN, ahead of the command block (`buildUserMessage`).
+        // Per block it is a whole message and the strip keeps it; per
         // message it is provider input beside the user's text — replayed, it
         // would be a bubble the user never wrote, and it once hid the
         // `/command` they typed. It is dropped exactly when

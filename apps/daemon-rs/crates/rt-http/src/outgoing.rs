@@ -2,7 +2,6 @@
 //! Header text, framing, corking and the order of events are Node's.
 use crate::client::ClientRequest;
 use crate::common::*;
-use crate::incoming::IncomingMessage;
 use crate::socket::Socket;
 use indexmap::IndexMap;
 use rt_core::events::{Emitter, Subscription};
@@ -41,8 +40,6 @@ pub(crate) struct Out {
     removed_connection: Cell<bool>,
     removed_length: Cell<bool>,
     removed_te: Cell<bool>,
-    pub strict_length: Cell<bool>,
-    bytes_written: Cell<usize>,
     content_length: Cell<Option<f64>>,
     pub has_body: Cell<bool>,
     trailer: RefCell<String>,
@@ -53,6 +50,8 @@ pub(crate) struct Out {
     chunks: RefCell<Vec<(Bytes, Text, Done)>>,
     chunks_length: Cell<usize>,
     pub closed: Cell<bool>,
+    /// Its connection is over: what is still written goes nowhere.
+    released: Cell<bool>,
     socket: RefCell<Option<Socket>>,
     header: RefCell<Option<Rc<str>>>,
     pub out_headers: RefCell<Option<OutHeaders>>,
@@ -77,7 +76,6 @@ pub(crate) struct Out {
     pub status_message: RefCell<Option<String>>,
     pub sent100: Cell<bool>,
     pub expect_continue: Cell<bool>,
-    pub req: RefCell<Option<IncomingMessage>>,
     /// Where `inject` keeps the body.
     pub tap: RefCell<Option<Tap>>,
     // A client's request.
@@ -227,8 +225,6 @@ impl OutgoingMessage {
             removed_connection: Cell::new(false),
             removed_length: Cell::new(false),
             removed_te: Cell::new(false),
-            strict_length: Cell::new(false),
-            bytes_written: Cell::new(0),
             content_length: Cell::new(None),
             has_body: Cell::new(true),
             trailer: RefCell::default(),
@@ -239,6 +235,7 @@ impl OutgoingMessage {
             chunks: RefCell::default(),
             chunks_length: Cell::new(0),
             closed: Cell::new(false),
+            released: Cell::new(false),
             socket: RefCell::default(),
             header: RefCell::default(),
             out_headers: RefCell::default(),
@@ -260,7 +257,6 @@ impl OutgoingMessage {
             status_message: RefCell::default(),
             sent100: Cell::new(false),
             expect_continue: Cell::new(false),
-            req: RefCell::default(),
             tap: RefCell::default(),
             client: RefCell::default(),
         });
@@ -311,24 +307,6 @@ impl OutgoingMessage {
         self.o.out_headers.borrow_mut().get_or_insert_default().insert(name.to_lowercase(), (name.into(), value));
         Ok(self)
     }
-    /// `message.setHeaders(headers)`: a `Headers` or a `Map`; every `set-cookie` is kept.
-    pub fn set_headers(&self, headers: impl IntoIterator<Item = (String, String)>) -> Result<&Self> {
-        if self.headers_sent() {
-            return Err(headers_sent("set"));
-        }
-        let mut cookies = vec![];
-        for (name, value) in headers {
-            if name == "set-cookie" {
-                cookies.push(value);
-            } else {
-                self.set_header(&name, value)?;
-            }
-        }
-        if !cookies.is_empty() {
-            self.set_header("set-cookie", cookies)?;
-        }
-        Ok(self)
-    }
     /// `message.appendHeader(name, value)`.
     pub fn append_header(&self, name: &str, value: impl Into<HeaderValue>) -> Result<&Self> {
         if self.headers_sent() {
@@ -367,10 +345,6 @@ impl OutgoingMessage {
     pub fn get_headers(&self) -> HttpHeaders {
         let all = self.o.out_headers.borrow();
         HttpHeaders(all.iter().flatten().map(|(k, (_, v))| (k.clone(), v.clone())).collect())
-    }
-    /// `message.hasHeader(name)`.
-    pub fn has_header(&self, name: &str) -> bool {
-        self.o.out_headers.borrow().as_ref().is_some_and(|h| h.contains_key(&name.to_lowercase()))
     }
     /// `message.removeHeader(name)`; also keeps `Connection`, `Content-Length`, `Transfer-Encoding` or `Date` from being
     /// added.
@@ -451,17 +425,9 @@ impl OutgoingMessage {
     pub fn on_socket(&self, f: impl Fn(&Socket) + 'static) -> Subscription {
         self.o.on_socket.on(f)
     }
-    /// `message.strictContentLength = on`: a body of another size than its `Content-Length` fails.
-    pub fn set_strict_content_length(&self, on: bool) {
-        self.o.strict_length.set(on);
-    }
     /// `message.shouldKeepAlive`.
     pub fn should_keep_alive(&self) -> bool {
         self.o.should_keep_alive.get()
-    }
-    /// `message.shouldKeepAlive = on`.
-    pub fn set_should_keep_alive(&self, on: bool) {
-        self.o.should_keep_alive.set(on);
     }
     /// `message.sendDate = on`.
     pub fn set_send_date(&self, on: bool) {
@@ -555,9 +521,6 @@ impl OutgoingMessage {
             }
         }
     }
-    pub(crate) fn set_errored(&self, error: Option<Error>) {
-        *self.o.errored.borrow_mut() = error;
-    }
     /// Says 'close', once. `destroy`: the message counts as destroyed from here on (`emitCloseNT`).
     pub(crate) fn emit_close(&self, destroy: bool) {
         if self.o.closed.get() {
@@ -573,6 +536,17 @@ impl OutgoingMessage {
         self.o.on_timeout.remove_all();
         if let Some(c) = &*self.o.client.borrow() {
             c.release();
+        }
+    }
+    /// The connection is over: lets go of what waited for it, and of the connection's hold on this message, which would
+    /// keep each other alive. `socket()` stays what it was.
+    pub(crate) fn release(&self) {
+        self.o.released.set(true);
+        let done = self.o.on_done.take();
+        drop(done);
+        self.drop_output();
+        if let Some(s) = self.socket() {
+            s.set_message(None);
         }
     }
     /// `setDefaultHeaders: false`.
@@ -651,6 +625,9 @@ impl OutgoingMessage {
     }
     /// `_writeRaw`: to the socket when this message has its turn, else to the queue.
     pub(crate) fn write_raw(&self, data: Bytes, text: Text, done: Done) -> bool {
+        if self.o.released.get() {
+            return false;
+        }
         let socket = self.socket();
         if let Some(s) = &socket {
             if s.destroyed() {
@@ -700,23 +677,6 @@ impl OutgoingMessage {
             None => crate::server::ServerResponse::from_message(self.clone()).implicit_header(),
         }
     }
-    fn strict(&self) -> bool {
-        let o = &self.o;
-        o.strict_length.get()
-            && o.content_length.get().is_some()
-            && o.has_body.get()
-            && !o.removed_length.get()
-            && !o.chunked.get()
-            && !self.has_header("transfer-encoding")
-    }
-    fn length_mismatch(&self, body: usize) -> Error {
-        let want = self.o.content_length.get().unwrap_or(0.0);
-        Error::node(
-            "Error",
-            "ERR_HTTP_CONTENT_LENGTH_MISMATCH",
-            format!("Response body's content-length of {body} byte(s) does not match the content-length of {want} byte(s) set in header"),
-        )
-    }
     /// `onError(msg, err, callback)`.
     fn fail_later(&self, error: Error, done: Done) {
         if self.o.destroyed.get() {
@@ -753,14 +713,6 @@ impl OutgoingMessage {
         let tap = o.tap.borrow().clone();
         if let Some(tap) = tap {
             tap(&chunk);
-        }
-        if o.strict_length.get() {
-            let total = o.bytes_written.get() + len;
-            let want = o.content_length.get().unwrap_or(0.0);
-            if self.strict() && (if from_end { total as f64 != want } else { total as f64 > want }) {
-                return Err(self.length_mismatch(total));
-            }
-            o.bytes_written.set(total);
         }
         if !self.headers_sent() {
             if from_end {
@@ -809,7 +761,8 @@ impl OutgoingMessage {
         })
     }
     fn flush_end_callbacks(&self, error: Option<&Error>) {
-        for cb in std::mem::take(&mut *self.o.end_callbacks.borrow_mut()) {
+        let callbacks = self.o.end_callbacks.take();
+        for cb in callbacks {
             cb.call(error.cloned());
         }
     }
@@ -858,7 +811,7 @@ impl OutgoingMessage {
                 s.cork();
             }
             let mut last = None;
-            if !o.destroyed.get() && !o.strict_length.get() {
+            if !o.destroyed.get() {
                 if !self.headers_sent() {
                     o.content_length.set(Some(chunk.len() as f64));
                     self.implicit_header()?;
@@ -885,9 +838,6 @@ impl OutgoingMessage {
         }
         if let Some(cb) = done {
             self.queue_end_callback(cb);
-        }
-        if self.strict() && o.content_length.get() != Some(o.bytes_written.get() as f64) {
-            return Err(self.length_mismatch(o.bytes_written.get()));
         }
         if !o.chunks.borrow().is_empty() {
             if let Some(s) = self.socket() {

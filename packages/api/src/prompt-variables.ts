@@ -1,7 +1,7 @@
 /**
  * Saved-prompt `{variable}` values, gathered at use time — shared by the right rail (the client
  * renders a saved prompt at Insert / Send) and by workflow agent blocks (the daemon renders the
- * prompt when the block runs, spec §5.3).
+ * prompt when the block runs).
  *
  * Only what the body uses is computed: a prompt without `{diff}` never asks for a patch, and one
  * with no git variable never touches git; the two git reads it may need run in parallel and stop
@@ -177,8 +177,8 @@ function promptVariableErrorText(error: unknown): string {
 // The values
 // ---------------------------------------------------------------------------
 
-/** A project path without trailing separators (a bare root stays itself). */
-function normalizePromptProjectPath(path: string): string {
+/** A project path without trailing separators, so `/w/ws/app/` and `/w/ws/app` are one project (a bare root stays itself). */
+export function normalizePromptProjectPath(path: string): string {
   const stripped = path.replace(/[\\/]+$/, "");
   return stripped.length > 0 || path.length === 0 ? stripped : path.charAt(0);
 }

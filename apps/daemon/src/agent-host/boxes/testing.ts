@@ -10,14 +10,15 @@
  * - {@link rootedReadsBoxConnection}: the box's file reads see a temp root — the box's own files,
  *   apart from this machine's same paths (a box project's host directory is an empty stub).
  * - {@link recordingTokens} / {@link recordingSync}: the broker and the sync seams, recording.
+ * - {@link writeLoginShell} / {@link hideHostBinDirs}: a box where this machine's agent CLIs are out of reach.
  * - {@link writeReplayPeer}: a stdio peer that answers each request with the frames a recorded
  *   provider fixture shows after that request (`apps/daemon/test/fixtures/<provider>/`), so a box
  *   launch test is tied to observed frames.
  */
 
 import { EventEmitter } from "node:events";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
@@ -357,6 +358,40 @@ export function recordingSync(): RecordingSync {
     turnStarted: async (boxId, threadId) => {
       calls.push({ op: "turnStarted", boxId, detail: threadId });
     }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// This machine's CLIs, out of the box's reach
+// ---------------------------------------------------------------------------
+
+/** What the stand-in CLIs and install commands of the box tests run. */
+const LOGIN_TOOLS = ["sh", "env", "mkdir", "chmod"];
+
+/**
+ * A login shell (`<home>/sh`) that reports a PATH of the few tools above and Node.js, never a
+ * system bin dir (this machine may have an agent CLI there), and an empty `~/.local/bin`. The
+ * shell's path.
+ */
+export async function writeLoginShell(home: string): Promise<string> {
+  const tools = join(home, "login-tools");
+  await mkdir(tools, { recursive: true });
+  await mkdir(join(home, ".local", "bin"), { recursive: true });
+  await symlink(process.execPath, join(tools, "node"));
+  for (const tool of LOGIN_TOOLS) {
+    await symlink(existsSync(`/bin/${tool}`) ? `/bin/${tool}` : `/usr/bin/${tool}`, join(tools, tool));
+  }
+  const shell = join(home, "sh");
+  await writeFile(shell, `#!/bin/sh\nprintf "%s" "${tools}"\n`, { mode: 0o755 });
+  return shell;
+}
+
+/** Takes the system bin dirs a launch looks in beside the login PATH off every command's PATH, for a box that must have no CLI. */
+export function hideHostBinDirs(connection: LocalBoxConnection): void {
+  const exec = connection.exec.bind(connection);
+  connection.exec = (options) => {
+    const path = options.env?.PATH?.split(":").filter((dir) => dir !== "/usr/local/bin" && dir !== "/opt/homebrew/bin").join(":");
+    return exec(path === undefined ? options : { ...options, env: { ...options.env, PATH: path } });
   };
 }
 

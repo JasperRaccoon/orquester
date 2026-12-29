@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/tailnet/service.ts: Tailscale on the daemon host, daemon-level (spec 2026-11-22 §4.7). Independent of the
+//! Port of apps/daemon/src/tailnet/service.ts: Tailscale on the daemon host, daemon-level. Independent of the
 //! boxes plugin, it owns
 //!
 //! - the daemon's tailnet HTTPS address (`https://<host>.ts.net:<port>`, Settings → Server): set up through the same `LocalTailscale`
@@ -6,8 +6,8 @@
 //!   [`TAILNET_CHECK_INTERVAL_MS`]: recreated when missing or left pointing at a dead port Orquester recorded, never taken from another
 //!   app;
 //! - the one-time operator grant (`tailscale set --operator=<daemon user>`), after which serve changes need no sudo;
-//! - shared dev-server previews (`https://<host>.ts.net:<port>` → `http://127.0.0.1:<port>`), removed when their chat closes or their port
-//!   stops listening.
+//! - shared dev-server previews (`https://<host>.ts.net:<port>` → `http://127.0.0.1:<port>`), removed when the last chat sharing
+//!   them closes or their port stops listening.
 //!
 //! Every decision is `decide.rs`'s (pure); this module gathers the facts (one `tailscale` read, TCP probes), runs the answer, records what
 //! it created in `tailnet.json` (its proof of ownership) and publishes `TAILNET_CHANGED_EVENT` when the state changes. Every operation runs
@@ -38,39 +38,18 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::{Rc, Weak};
 
-/// How often the serve route and the previews are checked (spec §4.7.3).
+/// How often the serve route and the previews are checked.
 pub const TAILNET_CHECK_INTERVAL_MS: i64 = 30_000;
 const PROBE_TIMEOUT_MS: i64 = 1_000;
 /// Dev-server ports a preview may share (below are system services; the tailnet port is the same number).
 const MIN_PREVIEW_PORT: i64 = 1024;
 const ADMIN_DNS_URL: &str = "https://login.tailscale.com/admin/dns";
 
-rt::string_enum! {
-    /// [`TailnetError::code`]: a `TailnetErrorCode`, or `PERMISSION_DENIED`.
-    pub enum TailnetErrorCodeOrDenied {
-        TailnetProblem = "TAILNET_PROBLEM",
-        TailnetInvalidRequest = "TAILNET_INVALID_REQUEST",
-        TailnetPreviewNotFound = "TAILNET_PREVIEW_NOT_FOUND",
-        TailnetConfirmRequired = "TAILNET_CONFIRM_REQUIRED",
-        PermissionDenied = "PERMISSION_DENIED",
-    }
-}
-impl From<TailnetErrorCode> for TailnetErrorCodeOrDenied {
-    fn from(code: TailnetErrorCode) -> Self {
-        match code {
-            TailnetErrorCode::TailnetProblem => Self::TailnetProblem,
-            TailnetErrorCode::TailnetInvalidRequest => Self::TailnetInvalidRequest,
-            TailnetErrorCode::TailnetPreviewNotFound => Self::TailnetPreviewNotFound,
-            TailnetErrorCode::TailnetConfirmRequired => Self::TailnetConfirmRequired,
-        }
-    }
-}
-
 /// A refusal with its HTTP status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TailnetError {
     pub status: u16,
-    pub code: TailnetErrorCodeOrDenied,
+    pub code: TailnetErrorCode,
     pub message: String,
     pub problem: Option<MachineProblem>,
     /// `TAILNET_CONFIRM_REQUIRED`: what reaches the daemon through the address.
@@ -78,8 +57,8 @@ pub struct TailnetError {
 }
 impl TailnetError {
     /// Without a problem or users.
-    pub fn new(status: u16, code: impl Into<TailnetErrorCodeOrDenied>, message: impl Into<String>) -> Self {
-        Self { status, code: code.into(), message: message.into(), problem: None, users: None }
+    pub fn new(status: u16, code: TailnetErrorCode, message: impl Into<String>) -> Self {
+        Self { status, code, message: message.into(), problem: None, users: None }
     }
     pub fn with_problem(self, problem: MachineProblem) -> Self {
         Self { problem: Some(problem), ..self }
@@ -158,8 +137,6 @@ pub struct TailnetServiceDeps {
     /// What reaches the daemon through one of these `https://…ts.net[:port]` addresses (boxes in Tailscale mode, paired machines), in plain
     /// words; empty when nothing does. Turning the address off then needs an explicit confirm. Absent: nothing does.
     pub address_users: Option<Rc<dyn Fn(&[String]) -> Vec<String>>>,
-    /// Epoch ms (default: the clock).
-    pub now: Option<Rc<dyn Fn() -> i64>>,
     /// Only `warn` is used.
     pub logger: Option<Rc<dyn Logger>>,
 }
@@ -201,17 +178,18 @@ pub trait TailnetService {
     /// Serve the daemon on the tailnet (or adopt the route already serving it). Fails with [`TailnetError`].
     async fn enable_https(&self) -> rt::Result<TailnetHttpsStatus>;
     /// Remove Orquester's own route(s) to the daemon and stop repairing. Fails with [`TailnetError`]: `TAILNET_CONFIRM_REQUIRED` while
-    /// something reaches the daemon through the address and `confirm` is not set.
+    /// something reaches the daemon through the address and `confirm` is not set, `TAILNET_PROBLEM` while the routes cannot be read.
     async fn disable_https(&self, options: DisableHttpsOptions) -> rt::Result<TailnetHttpsStatus>;
     /// `tailscale set --operator=<daemon user>` through `sudo -n`. Fails with [`TailnetError`].
     async fn set_operator(&self) -> rt::Result<TailnetHttpsStatus>;
     /// Shared previews, all or one chat's.
     fn previews(&self, thread_id: Option<&str>) -> Vec<TailnetPreviewShare>;
-    /// Share a dev server's port. Fails with [`TailnetError`].
+    /// Share a dev server's port. A port already shared is held by both callers, until each stopped it. Fails with [`TailnetError`].
     async fn share_preview(&self, input: SharePreviewInput) -> rt::Result<TailnetPreviewShare>;
-    /// Stop sharing `port` (the host port, or for a chat its box port too). Answers what is left (that chat's).
+    /// Stop sharing `port` (the host port, or for a chat its box port too). With a `thread_id`, for that chat only, so a port others share
+    /// too stays served. Answers what is left (that chat's).
     async fn stop_preview(&self, port: i64, options: StopPreviewOptions) -> rt::Result<Vec<TailnetPreviewShare>>;
-    /// A closed chat's previews stop being shared (in the background).
+    /// A closed chat's previews stop being shared, except those others share too (in the background).
     fn chat_closed(&self, thread_id: &str);
     /// One check now (the timer's), resolving when it is done.
     async fn check(&self) -> rt::Result<()>;
@@ -317,6 +295,15 @@ fn invalid(message: String) -> Error {
     TailnetError::new(400, TailnetErrorCode::TailnetInvalidRequest, message).into()
 }
 
+/// Who shares a preview: chats, and `None` for the owner (always first).
+fn sharers_of(preview: &StoredTailnetPreview) -> Vec<Option<String>> {
+    std::iter::once(preview.thread_id.clone()).chain(preview.other_thread_ids.iter().cloned().map(Some)).collect()
+}
+
+fn shared_by(preview: &StoredTailnetPreview, thread_id: &str) -> bool {
+    sharers_of(preview).iter().any(|sharer| sharer.as_deref() == Some(thread_id))
+}
+
 // The service
 
 /// One look at Tailscale, and what it means for the daemon's route.
@@ -332,7 +319,6 @@ struct Tailnet {
     this: Weak<Self>,
     deps: TailnetServiceDeps,
     probe: TcpProbe,
-    now: Rc<dyn Fn() -> i64>,
     file: RefCell<TailnetFile>,
     /// False when `tailnet.json` exists but cannot be read: it is never overwritten then.
     writable: Cell<bool>,
@@ -412,7 +398,7 @@ impl Tailnet {
     // Facts
 
     fn now_iso(&self) -> String {
-        date::iso((self.now)())
+        date::iso(now_ms())
     }
 
     fn live_target(&self) -> Option<ProxyTarget> {
@@ -490,14 +476,14 @@ impl Tailnet {
         TailnetPreviewShare { port, url, thread_id, created_at }
     }
 
-    fn all_previews(&self) -> Vec<TailnetPreviewShare> {
-        self.stored_previews().into_iter().map(|preview| self.share(preview)).collect()
-    }
-
+    /// All previews, or those `thread_id` shares, as that chat sees them.
     fn previews_of(&self, thread_id: Option<&str>) -> Vec<TailnetPreviewShare> {
-        let mut previews = self.all_previews();
-        previews.retain(|preview| thread_id.is_none() || preview.thread_id.as_deref() == thread_id);
-        previews
+        let mut previews = self.stored_previews();
+        if let Some(thread_id) = thread_id {
+            previews.retain(|preview| shared_by(preview, thread_id));
+            previews.iter_mut().for_each(|preview| preview.thread_id = Some(thread_id.to_owned()));
+        }
+        previews.into_iter().map(|preview| self.share(preview)).collect()
     }
 
     fn next_free_port(&self, current: &TailscaleSnapshot, alive: Option<bool>, record: Option<&HttpsRecord>) -> Option<u16> {
@@ -561,7 +547,7 @@ impl Tailnet {
     }
 
     fn publish(&self) {
-        let payload = TailnetChangedPayload { https: self.status.borrow().clone(), previews: self.all_previews() };
+        let payload = TailnetChangedPayload { https: self.status.borrow().clone(), previews: self.previews_of(None) };
         let mut key = payload.clone();
         key.https.checked_at = None;
         if self.last_published.borrow().as_ref() != Some(&key) {
@@ -601,12 +587,12 @@ impl Tailnet {
             return;
         }
         let mut changed = false;
-        for StoredTailnetPreview { port, target, .. } in self.stored_previews() {
+        for StoredTailnetPreview { port, target, ending, .. } in self.stored_previews() {
             let decision = match parse_proxy_target(&target) {
                 Some(target) => {
                     let listening = (self.probe)(target.clone()).await;
                     let misses = self.misses.borrow().get(&port).copied().unwrap_or(0);
-                    decide_preview(&PreviewCheckInput { port: port as u16, target: &target, routes: &current.routes, listening, misses })
+                    decide_preview(&PreviewCheckInput { port: port as u16, target: &target, routes: &current.routes, listening, misses, ending })
                 }
                 None => PreviewDecision::Forget,
             };
@@ -723,7 +709,8 @@ impl Tailnet {
     async fn run_disable_https(&self, options: DisableHttpsOptions) -> rt::Result<TailnetHttpsStatus> {
         let Reading { current, live, .. } = self.read().await;
         let record = self.https_record();
-        if current.running
+        // Unread routes may still serve the daemon, and one left behind would be adopted again.
+        if current.installed
             && !current.serve_known
             && let Some(problem) = readiness_problem(&current)
         {
@@ -776,6 +763,33 @@ impl Tailnet {
 
     // Previews
 
+    async fn put_preview(&self, preview: StoredTailnetPreview) {
+        self.file.borrow_mut().previews.insert(preview.port.to_string(), preview);
+        self.save().await;
+    }
+
+    async fn set_sharers(&self, preview: StoredTailnetPreview, sharers: Vec<Option<String>>) {
+        let mut sharers = sharers.into_iter();
+        let thread_id = sharers.next().flatten();
+        self.put_preview(StoredTailnetPreview { thread_id, other_thread_ids: sharers.flatten().collect(), ..preview }).await;
+    }
+
+    async fn end_later(&self, preview: &StoredTailnetPreview) {
+        self.put_preview(StoredTailnetPreview { ending: true, ..preview.clone() }).await;
+    }
+
+    /// One chat stops sharing it; the route goes with the last sharer.
+    async fn leave_preview(&self, preview: &StoredTailnetPreview, thread_id: &str, strict: bool) -> rt::Result<()> {
+        let mut left = sharers_of(preview);
+        left.retain(|sharer| sharer.as_deref() != Some(thread_id));
+        if left.is_empty() {
+            return self.remove_preview(preview, strict).await;
+        }
+        self.set_sharers(preview.clone(), left).await;
+        Ok(())
+    }
+
+    /// `strict`: fail when the route cannot be removed; else a later check removes it.
     async fn remove_preview(&self, preview: &StoredTailnetPreview, strict: bool) -> rt::Result<()> {
         let current = self.snapshot().await;
         let port = preview.port as u16;
@@ -788,10 +802,15 @@ impl Tailnet {
                     return Err(problem_error(self.change_problem(refusal)));
                 }
                 self.warn(&format!("could not stop sharing port {port}: {}", refusal.message));
+                self.end_later(preview).await;
                 return Ok(());
             }
-        } else if !current.serve_known && strict {
-            return Err(problem_error(readiness_problem(&current).unwrap_or_else(certs_problem)));
+        } else if !current.serve_known {
+            if strict {
+                return Err(problem_error(readiness_problem(&current).unwrap_or_else(certs_problem)));
+            }
+            self.end_later(preview).await;
+            return Ok(());
         }
         self.drop_preview(preview.port);
         self.save().await;
@@ -815,7 +834,21 @@ impl Tailnet {
         }
         let existing = self.file.borrow().previews.get(&host_port.to_string()).cloned();
         if let Some(existing) = existing {
-            return Ok(self.share(existing));
+            if existing.ending {
+                self.remove_preview(&existing, true).await?;
+                // The new share may still fail: the old one is gone either way.
+                self.publish();
+            } else {
+                let mut sharers = sharers_of(&existing);
+                if !sharers.contains(&input.thread_id) {
+                    // The owner is always the first.
+                    sharers.insert(if input.thread_id.is_none() { 0 } else { sharers.len() }, input.thread_id.clone());
+                    let project_port = if host_port == input.port { existing.project_port } else { Some(input.port) };
+                    self.set_sharers(StoredTailnetPreview { project_port, ..existing.clone() }, sharers).await;
+                    self.publish();
+                }
+                return Ok(self.share(StoredTailnetPreview { thread_id: input.thread_id, ..existing }));
+            }
         }
         let current = self.snapshot().await;
         if let Some(ready) = readiness_problem(&current) {
@@ -857,17 +890,16 @@ impl Tailnet {
             thread_id: input.thread_id,
             project_port: (host_port != input.port).then_some(input.port),
             created_at: self.now_iso(),
-            extra: Map::new(),
+            ..Default::default()
         };
-        self.file.borrow_mut().previews.insert(host_port.to_string(), preview.clone());
-        self.save().await;
+        self.put_preview(preview.clone()).await;
         self.publish();
         Ok(self.share(preview))
     }
 
     fn find_preview(&self, port: i64, thread_id: Option<&str>) -> Option<StoredTailnetPreview> {
         let mut all = self.stored_previews();
-        all.retain(|preview| thread_id.is_none() || preview.thread_id.as_deref() == thread_id);
+        all.retain(|preview| thread_id.is_none_or(|thread_id| shared_by(preview, thread_id)));
         let by_host = all.iter().find(|preview| preview.port == port);
         by_host.or_else(|| all.iter().find(|preview| thread_id.is_some() && preview.project_port == Some(port))).cloned()
     }
@@ -877,19 +909,22 @@ impl Tailnet {
             let by = if thread_id.is_some_and(|id| !id.is_empty()) { " by this chat" } else { "" };
             return Err(TailnetError::new(404, TailnetErrorCode::TailnetPreviewNotFound, format!("Port {port} isn't shared{by}.")).into());
         };
-        self.remove_preview(&preview, true).await?;
+        match thread_id {
+            Some(thread_id) => self.leave_preview(&preview, thread_id, true).await?,
+            None => self.remove_preview(&preview, true).await?,
+        }
         self.publish();
         Ok(self.previews_of(thread_id))
     }
 
     async fn run_chat_closed(&self, thread_id: &str) -> rt::Result<()> {
         let mut mine = self.stored_previews();
-        mine.retain(|preview| preview.thread_id.as_deref() == Some(thread_id));
+        mine.retain(|preview| shared_by(preview, thread_id));
         if mine.is_empty() {
             return Ok(());
         }
         for preview in &mine {
-            self.remove_preview(preview, false).await?;
+            self.leave_preview(preview, thread_id, false).await?;
         }
         self.publish();
         Ok(())
@@ -969,7 +1004,6 @@ pub fn create_tailnet_service(deps: TailnetServiceDeps) -> Rc<dyn TailnetService
     Rc::new_cyclic(|this| Tailnet {
         this: this.clone(),
         probe: deps.probe.clone().unwrap_or_else(|| Rc::new(|target| Box::pin(tcp_probe(target)))),
-        now: deps.now.clone().unwrap_or_else(|| Rc::new(now_ms)),
         deps,
         file: RefCell::new(create_default_tailnet_file()),
         writable: Cell::new(true),

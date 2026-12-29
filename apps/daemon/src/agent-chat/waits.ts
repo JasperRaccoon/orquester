@@ -1,5 +1,5 @@
 /**
- * The wait registry (unified MCP design 2026-10-15 §8.6): who waits on whom right now, in this
+ * The wait registry: who waits on whom right now, in this
  * daemon — every blocking wait of a chat on another chat (`send_message` with `reply: "wait"`,
  * `wait_for_session`, the reply-subscription waiter, an old host's `thread_send {wait}` alias).
  * A wait that would close a cycle — the target is itself waiting, directly or through others, on

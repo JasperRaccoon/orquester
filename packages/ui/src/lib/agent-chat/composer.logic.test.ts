@@ -11,6 +11,7 @@ parsePersistedQuotes,
 readPersistedDrafts,
 writePersistedDrafts
 } from "./composer.logic";
+import { mapStorage } from "./test-helpers";
 
 describe("persisted quotes", () => {
   it("keeps the well-formed quotes of a partly-malformed list, narrowed to their own fields", () => {
@@ -44,15 +45,15 @@ describe("persisted quotes", () => {
   it("loads a draft's quotes, and leaves the field off a draft without any", () => {
     const drafts = parsePersistedDrafts(
       JSON.stringify({
-        s1: { text: "", attachments: [], context: [], quotes: [{ id: "q", text: "> passage" }] },
-        s2: { text: "plain", attachments: [], context: [], quotes: "garbage" },
-        s3: { text: "older bundle", attachments: [], context: [] }
+        s1: { text: "", attachments: [], quotes: [{ id: "q", text: "> passage" }] },
+        s2: { text: "plain", attachments: [], quotes: "garbage" },
+        s3: { text: "older bundle", attachments: [], context: [{ kind: "file", label: "src/a.ts" }] }
       })
     );
     assert.deepEqual(drafts.s1?.quotes, [{ id: "q", text: "> passage" }]);
     assert.equal(drafts.s1?.text, "", "a draft of quotes alone is a draft");
     assert.equal("quotes" in drafts.s2!, false);
-    assert.equal("quotes" in drafts.s3!, false);
+    assert.deepEqual(drafts.s3, { text: "older bundle", attachments: [] });
   });
 
   it("keeps a draft of quotes alone in storage, and reads it back", () => {
@@ -60,19 +61,15 @@ describe("persisted quotes", () => {
     const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
-      value: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => void store.set(key, value),
-        removeItem: (key: string) => void store.delete(key)
-      }
+      value: mapStorage(() => store)
     });
     try {
       writePersistedDrafts({
-        quoted: { text: "", attachments: [], context: [], quotes: [{ id: "q", text: "passage" }] },
-        empty: { text: "  ", attachments: [], context: [] }
+        quoted: { text: "", attachments: [], quotes: [{ id: "q", text: "passage" }] },
+        empty: { text: "  ", attachments: [] }
       });
       assert.deepEqual(readPersistedDrafts(), {
-        quoted: { text: "", attachments: [], context: [], quotes: [{ id: "q", text: "passage" }] }
+        quoted: { text: "", attachments: [], quotes: [{ id: "q", text: "passage" }] }
       });
     } finally {
       if (saved) Object.defineProperty(globalThis, "localStorage", saved);
@@ -92,13 +89,12 @@ describe("persisted drafts", () => {
   it("keeps the valid entries of a partly-malformed blob", () => {
     const parsed = parsePersistedDrafts(
       JSON.stringify({
-        s1: { text: "hi", attachments: [{ type: "file", id: "a", name: "a", sizeBytes: 1 }, 7], context: "x" },
+        s1: { text: "hi", attachments: [{ type: "file", id: "a", name: "a", sizeBytes: 1 }, 7] },
         s2: null
       })
     );
     assert.equal(parsed.s1?.text, "hi");
     assert.equal(parsed.s1?.attachments.length, 1);
-    assert.deepEqual(parsed.s1?.context, []);
     assert.equal(parsed.s2, undefined);
   });
 

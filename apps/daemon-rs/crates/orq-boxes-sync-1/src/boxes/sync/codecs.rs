@@ -8,7 +8,7 @@
 //! stale when the host's view moved.
 //!
 //! **Secrets.** MCP server env and header values and credential-named keys (`apiKey`, `GITHUB_TOKEN`, `experimental_bearer_token`, …) are
-//! blanked to `""` in the box copy (spec §2: no secret on disk in a box; MCP servers run on the host by default, §8.4). Approving a box edit
+//! blanked to `""` in the box copy (no secret on disk in a box; MCP servers run on the host by default). Approving a box edit
 //! restores every value the box left blank from the host file, so an agent that adds a key next to a secret never wipes the secret. A config
 //! that does not parse cannot be checked for secrets and does not sync (its `host_view` is `None`).
 //!
@@ -22,13 +22,14 @@
 //! layout survive on both sides.
 use super::rules::{ConfigKeyPattern, SyncCodecId};
 use indexmap::{IndexMap, IndexSet};
-use jsonc::{FormattingOptions, ModificationOptions, ParseOptions, Segment, apply_edits, modify};
+use jsonc::{FormattingOptions, ModificationOptions, NodeType, ParseOptions, Segment, apply_edits, modify, parse_tree};
 use orq_agent_profile_adapters_4::agent_profile::adapters::grok::toml_patch::{TomlEdit, TomlTable, TomlValue, edit_toml, parse_toml};
 use orq_api_5::api_pkg::{BoxPathMap, box_to_host_path, host_to_box_path};
 use rt::stream::Bytes;
 use rt::{Error, Regex, Result};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 /// What a codec knows of the box.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,10 +211,8 @@ const JSON_FORMAT: ModificationOptions = ModificationOptions {
         insert_spaces: true,
         eol: Some(Cow::Borrowed("\n")),
         insert_final_newline: false,
-        keep_lines: false,
     }),
     is_array_insertion: false,
-    get_insertion_index: None,
 };
 
 fn parse_json_doc(text: &str) -> Result<Option<Doc>> {
@@ -225,9 +224,30 @@ fn parse_json_doc(text: &str) -> Result<Option<Doc>> {
     })
 }
 
-/// Set (or, with `None`, delete) each path in turn, keeping the rest of the text.
+/// `text`, written again without its comments when an object repeats a key: readers take the last value, `modify` changes the first, and the
+/// others would stay in the text.
+fn with_unique_keys(text: &str) -> Result<String> {
+    let options = ParseOptions { allow_trailing_comma: true, ..Default::default() };
+    let mut nodes: Vec<jsonc::Node> = parse_tree(text, None, options)?.into_iter().collect();
+    let mut repeated = false;
+    while let Some(node) = nodes.pop() {
+        let children = node.children();
+        if node.node_type() == NodeType::Object {
+            let mut keys = HashSet::new();
+            repeated |= !children.iter().filter_map(|property| property.child(0)).all(|key| keys.insert(key.value().map(Value::to_string)));
+        }
+        nodes.extend(children);
+    }
+    if !repeated {
+        return Ok(text.to_owned());
+    }
+    let value = jsonc::parse(text, None, options)?.unwrap_or_default();
+    Ok(format!("{}\n", rt::json::stringify_pretty(&value, 2)))
+}
+
+/// Set (or, with `None`, delete) each path in turn, keeping the rest of the text (see [`with_unique_keys`]).
 fn edit_json(text: &str, edits: &[ConfigEdit]) -> Result<String> {
-    let mut current = text.to_owned();
+    let mut current = with_unique_keys(text)?;
     for edit in edits {
         let path: Vec<Segment> = edit.path.iter().cloned().map(Segment::Key).collect();
         let value = edit.value.as_ref().map(TomlValue::to_json).transpose()?;
@@ -320,11 +340,7 @@ impl StructuredFormat {
 /// `text` with every secret blanked; `None` when it does not parse.
 fn redact_text(format: StructuredFormat, text: &str) -> Result<Option<String>> {
     let Some(doc) = format.parse(text)? else { return Ok(None) };
-    let paths = secret_paths(&doc);
-    if paths.is_empty() {
-        return Ok(Some(text.to_owned()));
-    }
-    let edits = paths.into_iter().map(|path| ConfigEdit { path, value: Some("".into()) }).collect();
+    let edits = secret_paths(&doc).into_iter().map(|path| ConfigEdit { path, value: Some("".into()) }).collect();
     format.edit(text, edits).map(Some)
 }
 

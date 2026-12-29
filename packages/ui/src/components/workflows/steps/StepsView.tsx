@@ -1,5 +1,5 @@
 /**
- * The phone's Steps view (workflows spec §7.4): the workflow as a vertical
+ * The phone's Steps view: the workflow as a vertical
  * outline — the shared `buildStepOutline` — one card per step in the order a
  * run meets them. Branches hang indented under their output's label (on
  * failure, true, false, a case); a block several branches lead to shows once,
@@ -12,7 +12,7 @@
  * long press, opens the step's menu, which also adds what runs on failure. A
  * whole workflow can be built from here alone.
  *
- * A loop edge (spec 2026-11-10 §7.4) is a "↺ back to Fix (max 2, same chat)"
+ * A loop edge is a "↺ back to Fix (max 2, same chat)"
  * row at the foot of its source's card; tapping it opens the loop's settings.
  * Its output offers no "+": an output with a loop leads nowhere else.
  */
@@ -25,6 +25,7 @@ import type { Workflow, WorkflowNodeType, WorkflowProblem } from "@orquester/api
 import { cn } from "../../../lib/cn";
 import { nodeSummary, type NodeSummaryContext } from "../../../lib/workflows/catalog-ui";
 import type { WorkflowTemplateId } from "../../../lib/workflows/templates";
+import { listWords } from "../../../lib/workflows/trigger-text";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { BlockTile } from "../AddBlockMenu";
@@ -215,12 +216,6 @@ const StarterList: React.FC<{ onPick: (id: WorkflowTemplateId) => void }> = ({ o
   </>
 );
 
-/** "A, B or C". */
-export function listWords(names: readonly string[], conjunction: "and" | "or"): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} ${conjunction} ${names[names.length - 1]}`;
-}
-
 const Guides: React.FC<{ depth: number }> = ({ depth }) => (
   <>
     {Array.from({ length: depth }, (_, index) => (
@@ -310,6 +305,8 @@ const StepCard: React.FC<{
         aria-current={selected ? "true" : undefined}
         onClick={() => onOpen(row.nodeId)}
         onKeyDown={(event) => {
+          // A button inside the card answers its own keys.
+          if (event.target !== event.currentTarget) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             onOpen(row.nodeId);

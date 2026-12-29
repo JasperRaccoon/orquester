@@ -14,6 +14,7 @@ use orq_knowledge_linking_1::knowledge::install::testing::{
 };
 use orq_knowledge_linking_1::knowledge::install::updater::{KnowledgeGraphUpdaterOptions, create_knowledge_graph_updater};
 use rt::fs::{MkdirOptions, mkdir, read_file_to_string, write_file};
+use rt::json::with;
 use rt::path::dirname;
 use rt::regex::Regex;
 use rt::testing::{TempDir, temp_dir};
@@ -39,13 +40,6 @@ fn claude() -> Vec<String> {
 /// As the wire says it: `80` and `80.0` are one number there.
 fn wire(value: &impl serde::Serialize) -> Value {
     json::parse(&json::stringify(value)).unwrap()
-}
-
-/// `value` with the fields of `patch`.
-fn with(mut value: Value, patch: Value) -> Value {
-    let Value::Object(patch) = patch else { panic!("a patch is an object") };
-    value.as_object_mut().unwrap().extend(patch);
-    value
 }
 
 fn auto(patch: Value) -> Value {
@@ -85,9 +79,9 @@ impl Harness {
             mkdir(&dirname(&file), MkdirOptions::RECURSIVE).await.unwrap();
             write_file(&file, seed).await.unwrap();
         }
-        let uv = make_uv_build(root.path(), None).await.unwrap();
+        let uv = make_uv_build(root.path()).await.unwrap();
         let model = make_model(FakeModelOptions::default());
-        let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone(), now: None });
+        let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone() });
         let workspaces = root.join("workspaces");
         let plugins = PluginsService::new(PluginsServiceOptions {
             env: Some(Default::default()),
@@ -117,7 +111,7 @@ impl Harness {
         .unwrap();
         plugins.start().await;
         let settings =
-            KnowledgeSettingsService::new(KnowledgeSettingsServiceOptions { plugins: plugins.clone(), accounts: Rc::new(Accounts), logger: None });
+            KnowledgeSettingsService::new(KnowledgeSettingsServiceOptions { plugins: plugins.clone(), accounts: Rc::new(Accounts) });
         let changes = Rc::new(Cell::new(0));
         let counted = changes.clone();
         settings.on_change(Rc::new(move || counted.set(counted.get() + 1)));
@@ -134,7 +128,7 @@ impl Harness {
     }
     async fn refused(&self, body: Value, pattern: &Regex, code: KnowledgeErrorCode) {
         let error = self.settings.update(&body).await.expect_err(&body.to_string());
-        let error = error.downcast_ref::<KnowledgeSettingsError>().unwrap();
+        let error = error.downcast_ref::<KnowledgeError>().unwrap();
         assert_eq!((error.status, error.code), (400, code), "{body}");
         assert!(pattern.test(&error.message), "{body}: {}", error.message);
     }

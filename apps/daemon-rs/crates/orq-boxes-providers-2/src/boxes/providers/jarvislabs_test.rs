@@ -5,7 +5,7 @@
 //! (transport/instances/scripts modules and their test mocks) and the backend's OpenAPI spec; the 403 body is what the backend
 //! returned without a token. No live account was used; ids are made up. Stubbed fetch only.
 use super::super::gpu_testing::shorthand::{answer, assert_fails, credentials, instance, js, of_method, ok, route, rows, throttled};
-use super::super::gpu_testing::{Route, SeenRequest, call_options, fixture, routed_fetch, sample_create_request};
+use super::super::gpu_testing::{Reply, Route, SeenRequest, call_options, fixture, routed_fetch, sample_create_request};
 use super::jarvislabs_adapter;
 use orq_api_5::api_pkg::BoxKind;
 use orq_boxes_1::boxes::contracts::{ProviderCreateRequest, ProviderCredentials};
@@ -29,7 +29,7 @@ fn meta_route() -> Route {
     route("GET", "/misc/server_meta", [ok(f("server-meta.json"))])
 }
 fn request(size: &str, region: &str) -> ProviderCreateRequest {
-    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request(None) }
+    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request() }
 }
 
 /// jarvislabs: validate reads the balance on the default host; 403 Not authenticated is ok:false
@@ -68,7 +68,24 @@ async fn offers_list_container_gpus_with_free_devices() {
     assert_eq!((l4.vcpu, l4.ram_gb, l4.disk_gb), (28.0, 124.0, Some(JARVIS_STORAGE_GB)));
     assert_eq!(rows(&offers.regions, |region| json!([region.id, region.country])), json!([["india-chennai-01", "IN"], ["india-noida-01", "IN"]]));
 
+    // A GPU whose price differs by region is one offer per price.
     let mut meta = rt::json::parse(&f("server-meta.json")).unwrap();
+    let mut dearer = meta["server_meta"].as_array().unwrap().iter().find(|row| row["gpu_type"] == "L4").unwrap().clone();
+    dearer["workload_type"] = json!("container");
+    dearer["effective_num_free_devices"] = json!(1);
+    dearer["region"] = json!("india-chennai-01");
+    dearer["price_per_hour"] = json!(0.5);
+    let mut cheaper = dearer.clone();
+    cheaper["region"] = json!("india-noida-01");
+    cheaper["price_per_hour"] = json!(0.44);
+    let body = rt::json::stringify(&json!({ "server_meta": [dearer, cheaper] }));
+    let regional = routed_fetch(vec![route("GET", "/misc/server_meta", [ok(body)])]);
+    let offers = jarvislabs_adapter().offers(&creds(), BoxKind::LinuxGpu, &call_options(&regional.fetch)).await.unwrap();
+    assert_eq!(
+        rows(&offers.sizes, |size| json!([size.id, size.hourly_usd, size.regions])),
+        json!([["L4", 0.44, ["india-noida-01"]], ["L4@india-chennai-01", 0.5, ["india-chennai-01"]]])
+    );
+
     for row in meta["server_meta"].as_array_mut().unwrap() {
         if row["gpu_type"] == "A30" {
             row["effective_num_free_devices"] = json!(0);
@@ -93,7 +110,7 @@ async fn create_uploads_the_script_and_creates_once() {
         route("GET", "/scripts/", [ok(f("scripts.json"))]),
         route("POST", "/templates/pytorch/create", [ok(f("create.json"))]),
     ]);
-    let request = request("RTX-PRO6000", "india-chennai-01");
+    let request = request("RTX-PRO6000@india-chennai-01", "india-chennai-01");
     let result = jarvislabs_adapter().create(&creds(), &request, &call_options(&stub.fetch)).await.unwrap();
     let seen = stub.seen.borrow();
     let upload = seen.iter().find(|call| call.url.contains("/scripts/add")).unwrap();
@@ -130,28 +147,19 @@ async fn create_uploads_the_script_and_creates_once() {
     );
 }
 
-/// jarvislabs: a create answered without machine_id fails and removes the script; long names are cut to 40
+/// jarvislabs: a create answered without machine_id fails and removes the script
 #[rt::test]
 async fn a_create_without_machine_id_fails_and_removes_the_script() {
-    let scripts =
-        json!({ "success": true, "script_meta": [{ "script_id": 31, "script_name": "orq-0123456789abcdef0123456789abcdef0123" }] });
     let stub = routed_fetch(vec![
         meta_route(),
         route("POST", "/scripts/add", [ok(f("script-added.json"))]),
-        route("GET", "/scripts/", [ok(rt::json::stringify(&scripts))]),
+        route("GET", "/scripts/", [ok(f("scripts.json"))]),
         route("POST", "/templates/pytorch/create", [ok(f("create-no-id.json"))]),
-        route("DELETE", "/scripts/?script_id=31", [ok(f("script-deleted.json"))]),
+        route("DELETE", "/scripts/?script_id=27", [ok(f("script-deleted.json"))]),
     ]);
-    let long = ProviderCreateRequest {
-        size: "L4".into(),
-        region: "india-noida-01".into(),
-        ..sample_create_request(Some("0123456789abcdef0123456789abcdef0123456789"))
-    };
-    assert_fails(jarvislabs_adapter().create(&creds(), &long, &call_options(&stub.fetch)).await, "Insufficient balance");
-    let seen = stub.seen.borrow();
-    let create = seen.iter().find(|call| call.url.contains("/templates/pytorch/create")).unwrap();
-    assert_eq!(create.body["name"], "orq-0123456789abcdef0123456789abcdef0123");
-    assert_eq!(of_method(&seen, "DELETE").len(), 1);
+    let created = jarvislabs_adapter().create(&creds(), &request("L4", "india-noida-01"), &call_options(&stub.fetch)).await;
+    assert_fails(created, "Insufficient balance");
+    assert_eq!(of_method(&stub.seen.borrow(), "DELETE").len(), 1);
 
     let missing_script = routed_fetch(vec![
         meta_route(),
@@ -166,7 +174,27 @@ async fn a_create_without_machine_id_fails_and_removes_the_script() {
     assert_fails(jarvislabs_adapter().create(&creds(), &request("H100", "india-noida-01"), &options).await, "not offered");
 }
 
-/// jarvislabs: status reads users/fetch; success:false (any spelling) means gone
+/// jarvislabs: a create that fails on Jarvislabs' side leaves no script behind
+#[rt::test]
+async fn a_create_failing_on_their_side_leaves_no_script() {
+    let failed = || Reply { headers: [("retry-after".to_owned(), "0".to_owned())].into(), ..answer(500, r#"{"detail":"Internal Server Error"}"#) };
+    let scripts = || ok(f("scripts.json"));
+    // The create fails; or the script's id cannot be read before it.
+    for lookups in [vec![scripts()], vec![failed(), failed(), failed(), failed(), scripts()]] {
+        let stub = routed_fetch(vec![
+            meta_route(),
+            route("POST", "/scripts/add", [ok(f("script-added.json"))]),
+            route("GET", "/scripts/", lookups),
+            route("POST", "/templates/pytorch/create", [failed()]),
+            route("DELETE", "/scripts/?script_id=27", [ok(f("script-deleted.json"))]),
+        ]);
+        let created = jarvislabs_adapter().create(&creds(), &request("L4", "india-noida-01"), &call_options(&stub.fetch)).await;
+        assert_fails(created, "Internal Server Error");
+        assert_eq!(of_method(&stub.seen.borrow(), "DELETE").len(), 1);
+    }
+}
+
+/// jarvislabs: status reads users/fetch; a not-found reply (any spelling of success) or a destroying instance means gone
 #[rt::test]
 async fn status_reads_users_fetch() {
     let running = routed_fetch(vec![route("GET", "/users/fetch/314159", [ok(f("fetch-one.json"))])]);

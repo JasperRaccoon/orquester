@@ -1,5 +1,5 @@
 /**
- * Thread lineage's persisted shapes (spec 2026-10-14 §6): the tab record's and
+ * Thread lineage's persisted shapes: the tab record's and
  * the head's `lineage`, the fork handoff and the merge outbox — all tolerant.
  */
 
@@ -123,6 +123,10 @@ test("the merge outbox keeps unreadable entries and unknown fields for the next 
   const withExtra = parseMergeOutbox({ version: 1, entries: [], note: "newer" });
   assert.deepEqual(withExtra.extra, { note: "newer" });
   assert.deepEqual(JSON.parse(serializeMergeOutbox(withExtra)), { note: "newer", version: 1, entries: [] });
+  // The late deliveries round-trip; one that does not read is dropped.
+  const late = parseMergeOutbox({ version: 1, entries: [], delivered: [{ mergeId: "m0", seq: 4 }, { mergeId: "m1" }, 3] });
+  assert.deepEqual(JSON.parse(serializeMergeOutbox(late)), { version: 1, entries: [], delivered: [{ mergeId: "m0", seq: 4 }] });
+  assert.deepEqual(parseMergeOutbox({ entries: [], delivered: "no" }).delivered, []);
 });
 
 test("a lineage's delegation depth persists, and a bad one is dropped on its own", () => {
@@ -142,7 +146,7 @@ test("a queued merge keeps its plan mode; an unknown mode is dropped, never the 
 });
 
 // ---------------------------------------------------------------------------
-// Unified MCP (design 2026-10-15): `opened`, `agentCreated`, the delivery queue's kinds, the reply outbox
+// Unified MCP: `opened`, `agentCreated`, the delivery queue's kinds, the reply outbox
 // ---------------------------------------------------------------------------
 
 test("a tab record keeps an `opened` lineage and `agentCreated: true`; any other agentCreated is dropped on its own", () => {

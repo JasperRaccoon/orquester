@@ -1,5 +1,5 @@
 /**
- * MCP Apps — the consent an app's request waits on (spec 2026-10-14 §3): a
+ * MCP Apps — the consent an app's request waits on: a
  * call to a tool its server does not mark read-only, a chat message, a file
  * to save. Asked in the chat's banner dock, as an approval is
  * (`ChatBannerDock` renders the front request of its session), one at a time,
@@ -17,6 +17,7 @@
  */
 
 import type { SessionActivity } from "@orquester/api";
+import { listenerSet } from "../listeners";
 
 export type McpAppConsentKind = "tool" | "message" | "download";
 
@@ -47,7 +48,7 @@ export class McpAppConsentQueue {
   private readonly entries = new Map<string, Entry[]>();
   private readonly views = new Map<string, readonly McpAppConsentRequest[]>();
   private readonly docks = new Map<string, number>();
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = listenerSet();
   private waitingView: ReadonlyMap<string, string> = NONE_WAITING;
   private nextId = 0;
 
@@ -109,10 +110,7 @@ export class McpAppConsentQueue {
     return this.waitingView;
   }
 
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
+  readonly subscribe = this.listeners.subscribe;
 
   private settle(match: (entry: Entry) => boolean, allowed: boolean | undefined): void {
     for (const [sessionId, list] of [...this.entries]) {
@@ -135,7 +133,7 @@ export class McpAppConsentQueue {
       if (entries.length > 0) waiting.set(id, entries[0]!.askedAt);
     }
     this.waitingView = waiting.size === 0 ? NONE_WAITING : waiting;
-    for (const listener of [...this.listeners]) listener();
+    this.listeners.emit();
   }
 }
 

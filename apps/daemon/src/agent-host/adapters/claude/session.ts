@@ -1,5 +1,5 @@
 /**
- * Claude adapter — one live session per thread (spec §3.1, §4.1, §4.5).
+ * Claude adapter — one live session per thread.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts` (`startSession`,
@@ -44,6 +44,7 @@ import type {
   ThreadSnapshot
 } from "@orquester/api/agent-chat";
 import { SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES, isUnfinishedGoal } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import type {
   AdapterContext,
@@ -52,6 +53,7 @@ import type {
   SessionCatalog
 } from "../../adapter.ts";
 import { parseInitializationCommands, withSynthesisedCommands } from "./probe.ts";
+import { describeFailure } from "../../orchestration/events.ts";
 import { AGENT_HOST_DEADLINES, TURN_LIVENESS_WINDOWS, withDeadline } from "../../support/deadline.ts";
 import { ProviderLeftovers } from "../../support/provider-leftovers.ts";
 import { StderrCapture } from "../../support/stderr.ts";
@@ -60,10 +62,12 @@ import {
   JsonlFileTail,
   TAIL_MAX_READ_BYTES,
   TAIL_MAX_TOTAL_BYTES,
+  type TailSource,
   resolveTildePath
 } from "../../support/tail-file.ts";
+import { createDeferred, type Deferred } from "../../orchestration/runtime-seams.ts";
 import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
-import { createDeferred, type Deferred } from "./async-queue.ts";
+import { AsyncEventQueue } from "../event-queue.ts";
 import { classifyRequestType, summarizeToolRequest, trimmedString } from "./classify.ts";
 import {
   buildClaudeResumeCursor,
@@ -80,7 +84,7 @@ import { claudeRewindCursor, forkClaudeAtTurn } from "./fork.ts";
 import { createClaudeHistoryReader, type ClaudeHistoryReader } from "./history.ts";
 import { buildClaudeQueryOptions } from "./launch.ts";
 // boxes:
-import { boxProfileFiles, isBoxLoginRefusal, removeBoxProfileFiles, writeBoxProfileFiles, type ClaudeBoxSession } from "./box-launch.ts";
+import { BoxTailSource, boxProfileFiles, isBoxLoginRefusal, removeBoxProfileFiles, writeBoxProfileFiles, type ClaudeBoxSession } from "./box-launch.ts";
 import {
   claudeProfileLaunchFiles,
   removeClaudeProfileLaunchFiles,
@@ -103,17 +107,11 @@ import {
   type BackgroundShellChange,
   type WorkflowAgentChange
 } from "./normalize.ts";
-import { PromptQueue } from "./prompt-queue.ts";
 import { clearSubagentStopMarkers, type SubagentMarkerClear } from "./stopped-subagents.ts";
 import { buildAskUserQuestionReply, parseAskUserQuestionInput } from "./questions.ts";
 import {
-  ROLLBACK_COMPACTED,
   ROLLBACK_SESSION_UNAVAILABLE,
-  ROLLBACK_FORK_MISALIGNED,
   groupClaudeHistoryTurns,
-  isAnchorReachableAfterCompaction,
-  planClaudeRollback,
-  remapClaudeForkTurnBoundaries,
   type ClaudeHistoryMessage
 } from "./rollback.ts";
 import { claudeLifelineSpawner } from "./local-process.ts";
@@ -125,12 +123,12 @@ import type { ClaudeScopedLimitNames } from "./usage.ts";
 
 /**
  * The fixed message `ExitPlanMode` is always denied with: the plan is a
- * client-owned card, never the SDK's gate (§4.5).
+ * client-owned card, never the SDK's gate.
  */
 const EXIT_PLAN_MODE_DENY_MESSAGE =
   "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.";
 
-/** The literal turn a `/compact` compaction sends (§4.1 `compaction`). */
+/** The literal turn a `/compact` compaction sends (`compaction`). */
 const COMPACT_COMMAND = "/compact";
 
 /**
@@ -144,7 +142,7 @@ const BACKGROUND_SHELL_TAIL_INTERVAL_MS = 750;
 
 /**
  * A file read that has not answered in this long is treated as failed, like
- * every other wait on a child (§3.1). A stuck FUSE/NFS mount must not hold the
+ * every other wait on a child. A stuck FUSE/NFS mount must not hold the
  * message loop, which is what the final drain awaits.
  */
 const BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS = 5_000;
@@ -161,14 +159,14 @@ const BACKGROUND_SHELL_DRAIN_MAX_READS = Math.ceil(TAIL_MAX_TOTAL_BYTES / TAIL_M
 
 /**
  * One incremental read of the CLI's transcript for `goal_status` rows, or one
- * set-point jump (goals §6.1.4). Local-file work of a turn's worth of bytes;
+ * set-point jump. Local-file work of a turn's worth of bytes;
  * past this a stuck mount is given up on, like a background shell's tail.
  */
 const GOAL_TRANSCRIPT_READ_DEADLINE_MS = 5_000;
 
 /**
  * The resume scan reads a WHOLE transcript for its last `goal_status` row
- * (goals §6.1.5) — tens of megabytes on a long thread — so it gets longer.
+ * — tens of megabytes on a long thread — so it gets longer.
  */
 const GOAL_TRANSCRIPT_SCAN_DEADLINE_MS = 30_000;
 
@@ -186,7 +184,7 @@ const GOAL_WORK_SETTLE_DEADLINE_MS = 5_000;
  * The CLI writes a goal's met / impossible `goal_status` row only to its
  * transcript, and an SDK session does NOT flush the transcript before
  * `result`: the hard flush is gated on `CLAUDE_CODE_EAGER_FLUSH` /
- * `CLAUDE_CODE_IS_COWORK` (never set here — the chat spec keeps the Claude
+ * `CLAUDE_CODE_IS_COWORK` (never set here — chats keep the Claude
  * env to `CLAUDE_CONFIG_DIR`), and the row is queued for the store's 100 ms
  * write timer (2.1.280). Read at `result` alone, the verdict was missed and
  * the goal read "active" until the next turn ended.
@@ -194,8 +192,8 @@ const GOAL_WORK_SETTLE_DEADLINE_MS = 5_000;
 const GOAL_VERDICT_REREAD_DELAYS_MS = [300, 1_200] as const;
 
 /**
- * One read of the transcript's new rows, walked chunk by chunk (goals
- * §6.1.4). What the walk judges by is taken when it is asked for: the turn
+ * One read of the transcript's new rows, walked chunk by chunk.
+ * What the walk judges by is taken when it is asked for: the turn
  * that ended, whether background work was live then, and the goal epoch.
  */
 interface TranscriptWalk {
@@ -228,12 +226,14 @@ interface BackgroundShellTail {
 interface WorkflowAgentTail {
   memberTaskId: string;
   tail: JsonlFileTail;
+  /** Its directory was found to be inside the config dir's `projects`, on real paths too. */
+  inside: boolean;
 }
 
 const IMAGE_MIME_TYPES = new Set<string>(SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES);
 
 /**
- * §4.1: Claude ingests an attachment natively — as an inline base64 image
+ * Claude ingests an attachment natively — as an inline base64 image
  * block — only for a supported MIME type within the encoded size limit. Everything else
  * (a PDF, a CSV, a pasted-text file, an image of any other mime) reaches the
  * agent as a line of the `Attached files:` block `appendAttachmentPathLines`
@@ -259,22 +259,31 @@ function responseFields(response: ApprovalResponseOptions | undefined): { redire
 interface PendingApproval {
   requestId: string;
   requestType: CanonicalRequestType;
-  toolName: string;
-  toolInput: Record<string, unknown>;
   toolUseId?: string;
   suggestions?: readonly PermissionUpdate[];
   /**
-   * `response`: a decline the user's message redirects, or — a subagent's
-   * request — the user's own words for it (`permissionResultForDecision`).
+   * Every delivery of the request awaits it. `response`: a decline the user's
+   * message redirects, or — a subagent's request — the user's own words for it
+   * (`permissionResultForDecision`).
    */
-  settle: (decision: ApprovalDecision, response?: ApprovalResponseOptions) => void;
+  decided: Deferred<{ decision: ApprovalDecision; response?: ApprovalResponseOptions }>;
 }
 
 interface PendingUserInput {
   requestId: string;
-  toolInput: Record<string, unknown>;
   toolUseId?: string;
-  settle: (answers: Record<string, unknown> | null) => void;
+  /** Every delivery of the request awaits it; `null` cancels it. */
+  answered: Deferred<Record<string, unknown> | null>;
+}
+
+interface ClaudeTeardownInput {
+  reason: string;
+  status: "stopped" | "error";
+  exitKind: "graceful" | "error";
+  /** How an open turn ends; `interrupted` when absent. */
+  turnState?: "interrupted" | "failed";
+  /** `reason` when absent. */
+  turnError?: string;
 }
 
 interface ClaudeSessionOptions {
@@ -293,18 +302,18 @@ interface ClaudeSessionOptions {
   scopedLimitNames: ClaudeScopedLimitNames;
   emit: (events: readonly RuntimeEvent[]) => void;
   onClosed: (session: ClaudeSession) => void;
-  /** Marks the cached provider snapshot stale (§4.1). */
+  /** Marks the cached provider snapshot stale. */
   onUsageLimitsStale?: () => void;
   /** `StartSessionInput.autoCompactLimits`: every model's, since a chat can switch models in-session. */
   autoCompactLimits?: Readonly<Record<string, number>>;
-  /** The fold's goal (goals §5.3); the session reports only what changes from it. */
+  /** The fold's goal; the session reports only what changes from it. */
   knownGoal?: AgentGoal | null;
   /** Begin the resumed transcript's read during `start` (`StartSessionInput.prefetchHistory`). */
   prefetchHistory?: boolean;
   /** An Agent Profile thread's launch (`profile-launch.ts`); absent = Global. */
   profileLaunch?: ClaudeProfileLaunch;
   /**
-   * boxes (spec 2026-10-19 §8.5, `box-launch.ts`): the CLI runs in this box. `cwd`, `env` and
+   * boxes (`box-launch.ts`): the CLI runs in this box. `cwd`, `env` and
    * `executablePath` above stay the HOST's (the history and goal readers read the host's mirror);
    * the query gets the box's, and its profile launch replaces `profileLaunch`.
    */
@@ -316,7 +325,13 @@ export class ClaudeSession {
   readonly normalizer: ClaudeNormalizer;
 
   private readonly options: ClaudeSessionOptions;
-  private readonly promptQueue = new PromptQueue();
+  /**
+   * The SDK prompt, one per session: a turn is pushed onto it and `query()` is
+   * never re-made, so a steer goes into the running loop. Closing it ends the
+   * input; breaking out of the message `for await` instead kills the CLI
+   * (fixtures/claude README).
+   */
+  private readonly promptQueue = new AsyncEventQueue<SDKUserMessage>({ maxBuffered: Infinity });
   private readonly pendingApprovals = new Map<string, PendingApproval>();
   private readonly pendingUserInputs = new Map<string, PendingUserInput>();
   private readonly stderr: StderrCapture;
@@ -330,7 +345,7 @@ export class ClaudeSession {
   private closed = false;
   /**
    * The session's life, for its session-tool calls: a teardown aborts every
-   * call still in flight (design 2026-10-14 §1.1).
+   * call still in flight.
    */
   private readonly sessionToolsLife = new AbortController();
   /** The bare names of the session tools this session advertises now (none without the server). */
@@ -370,13 +385,13 @@ export class ClaudeSession {
     | undefined;
   /**
    * The CLI's own transcript, read for what stdout never says about a goal:
-   * met, impossible, cleared by an error (goals §6.1.4), and what `--resume`
-   * re-arms (§6.1.5).
+   * met, impossible, cleared by an error, and what `--resume`
+   * re-arms.
    */
   private readonly goalTranscript: ClaudeGoalTranscript;
   /** Goal transcript work, one item at a time, never on the message loop. */
   private goalWork: Promise<void> = Promise.resolve();
-  /** A throttled goal `progress`, flushed when its window ends (goals §6). */
+  /** A throttled goal `progress`, flushed when its window ends. */
   private goalFlushTimer: NodeJS.Timeout | undefined;
   /** False once `session.exited` is out: nothing may follow it. */
   private goalOutputOpen = true;
@@ -392,7 +407,7 @@ export class ClaudeSession {
   /**
    * A per-task Stop (`stopTask`) reached a subagent in THIS CLI process, so the CLI holds its
    * `stoppedByUser` mark in memory and would refuse to resume it until it restarts
-   * ({@link wantsRestart}; spec 2026-11-14 §2). A new session starts without it.
+   * ({@link wantsRestart}). A new session starts without it.
    */
   private subagentStopped = false;
 
@@ -467,7 +482,7 @@ export class ClaudeSession {
 
   /**
    * The goal this session last reported — what the host's fold now holds, and
-   * so the `knownGoal` a restart of this thread must compare against (goals §6).
+   * so the `knownGoal` a restart of this thread must compare against.
    */
   get trackedGoal(): AgentGoal | null {
     return this.normalizer.goals.lastEmitted;
@@ -475,7 +490,7 @@ export class ClaudeSession {
 
   /**
    * Whether this session asks the host to restart its CLI, resuming the same conversation, at the
-   * next send (spec 2026-11-14 §2): a per-task Stop reached a subagent, and nothing of this
+   * next send: a per-task Stop reached a subagent, and nothing of this
    * process runs any more — no turn, no live task — so a restart kills nothing. The restart clears
    * the meta files' marks before the new CLI starts (`clearStopMarkers`). Never in a box: its
    * CLI's meta files are the box's, which that clear does not reach, so a restart would not help.
@@ -521,7 +536,7 @@ export class ClaudeSession {
       this.historyPrefetch = { sessionId: this.resumeSessionId, messages };
     }
     const sessionTools = this.options.context.sessionTools;
-    // The thread's manifest (unified MCP §9.4): its tools, instruction block and MCP denials; a
+    // The thread's manifest: its tools, instruction block and MCP denials; a
     // new list the daemon pushes later reaches this session in-session (`session-tools.ts`).
     const toolsLaunch =
       sessionTools !== undefined
@@ -608,12 +623,12 @@ export class ClaudeSession {
         toolsLaunch?.release();
         this.profileFiles = profileFiles;
         await this.removeProfileFiles();
-        throw new Error(`Could not write the Agent Profile's launch files: ${errorMessage(error)}`);
+        throw new Error(`Could not write the Agent Profile's launch files: ${describeFailure(error)}`);
       }
       this.profileFiles = profileFiles;
     }
 
-    // Spec 2026-11-14 §2: a resumed session's subagents lose the `stoppedByUser` mark a per-task
+    // A resumed session's subagents lose the `stoppedByUser` mark a per-task
     // Stop left, before the CLI that would read it starts. Not in a box (see `wantsRestart`).
     const markerProblems =
       box === undefined && built.options.resume !== undefined ? await this.clearStopMarkers(built.options.resume) : [];
@@ -642,17 +657,17 @@ export class ClaudeSession {
       this.record = {
         ...this.record,
         status: "error",
-        lastError: errorMessage(error),
+        lastError: describeFailure(error),
         updatedAt: this.options.context.clock.nowIso()
       };
       this.closed = true;
       this.emit([
         this.normalizer.error(
-          `Could not start the Claude CLI: ${errorMessage(error)}`,
+          `Could not start the Claude CLI: ${describeFailure(error)}`,
           "provider_error"
         ),
         this.normalizer.sessionExited({
-          reason: errorMessage(error),
+          reason: describeFailure(error),
           recoverable: false,
           exitKind: "error"
         })
@@ -660,7 +675,7 @@ export class ClaudeSession {
       this.options.onClosed(this);
       await this.removeProfileFiles();
       await this.options.box?.launch.close();
-      throw error instanceof Error ? error : new Error(errorMessage(error));
+      throw error instanceof Error ? error : new Error(describeFailure(error));
     }
 
     // The message loop starts before the handshake so the frames the CLI emits
@@ -683,7 +698,7 @@ export class ClaudeSession {
         timeoutMs: AGENT_HOST_DEADLINES.handshakeMs,
         onTimeout: () => {
           // An expired deadline kills the child rather than leaving the thread
-          // `starting` forever (§3.1).
+          // `starting` forever.
           this.closeQuery();
         }
       });
@@ -692,12 +707,11 @@ export class ClaudeSession {
       this.initCommands = parseInitializationCommands((init as { commands?: unknown }).commands);
     } catch (error) {
       await this.teardown({
-        reason: `Claude did not finish starting: ${errorMessage(error)}`,
+        reason: `Claude did not finish starting: ${describeFailure(error)}`,
         status: "error",
-        exitKind: "error",
-        recoverable: true
+        exitKind: "error"
       });
-      throw error instanceof Error ? error : new Error(errorMessage(error));
+      throw error instanceof Error ? error : new Error(describeFailure(error));
     }
 
     this.record = {
@@ -710,11 +724,9 @@ export class ClaudeSession {
     };
     this.emit(this.normalizer.sessionStateChanged("ready", "session:started"));
     this.reconcileGoalOnStart();
-    // The meter's denominator used to arrive only with the FIRST `result`
-    // (`modelUsage[*].contextWindow`), so the opening turn of every session
-    // showed a bare token count and no percentage. Asking the CLI once the
-    // handshake is done fixes that, and it is never awaited: readiness must
-    // not wait on a display refresh.
+    // The stream names the window size only with the first `result`
+    // (`modelUsage[*].contextWindow`); asked for here, the opening turn shows
+    // a percentage too. Never awaited: readiness must not wait on a display refresh.
     void this.refreshContextUsage(undefined);
     return this.session;
   }
@@ -746,7 +758,7 @@ export class ClaudeSession {
 
   /**
    * Ask the CLI for its own `/context` accounting and fold the answer into the
-   * meter (§7.6).
+   * meter.
    *
    * Deliberately best-effort in every direction: an older CLI rejects the
    * control request, an SDK that predates it has no method at all, and a busy
@@ -771,7 +783,7 @@ export class ClaudeSession {
         this.contextUsageUnavailableLogged = true;
         this.options.context.logger.debug(
           "claude: the context-usage control request is unavailable on this CLI",
-          { threadId: this.threadId, error: errorMessage(error) }
+          { threadId: this.threadId, error: describeFailure(error) }
         );
       }
       return;
@@ -838,7 +850,7 @@ export class ClaudeSession {
           ? this.normalizer.turnState?.turnId
           : undefined;
         // A goal's met / impossible verdict is written to the transcript at
-        // the turn end and nowhere else (goals §6.1.4). Read after the frame,
+        // the turn end and nowhere else. Read after the frame,
         // so the turn's own events are out first, and against the turn that
         // ended — read before the frame settles it.
         const endsTurn = (message as { type?: unknown }).type === "result";
@@ -848,17 +860,7 @@ export class ClaudeSession {
           void this.leftovers?.recordHelpers();
         }
         const endingTurnId = endsTurn ? this.normalizer.turnState?.turnId : undefined;
-        try {
-          this.emit(this.normalizer.handleMessage(message));
-        } catch (error) {
-          this.emit([
-            this.normalizer.error(
-              `Failed to process a Claude frame: ${errorMessage(error)}`,
-              "unknown",
-              message
-            )
-          ]);
-        }
+        this.emit(this.normalizer.handleMessage(message));
         if (refreshesContextWindow) {
           // The boundary's own `post_tokens` row has already gone out above;
           // this refines it with the CLI's own accounting a moment later, and
@@ -885,7 +887,7 @@ export class ClaudeSession {
     }
     if (failure !== undefined && !isInterruptLikeError(failure)) {
       const excerpt = this.stderr.excerpt();
-      const message = `Claude runtime stream failed: ${errorMessage(failure)}`;
+      const message = `Claude runtime stream failed: ${describeFailure(failure)}`;
       this.emit([
         this.normalizer.error(
           excerpt.length > 0 ? `${message}\n${excerpt}` : message,
@@ -897,7 +899,6 @@ export class ClaudeSession {
         reason: message,
         status: "error",
         exitKind: "error",
-        recoverable: true,
         turnState: "failed",
         turnError: message
       });
@@ -907,14 +908,13 @@ export class ClaudeSession {
       reason: "Claude runtime stream ended.",
       status: this.hostInitiatedStop ? "stopped" : "error",
       exitKind: this.hostInitiatedStop ? "graceful" : "error",
-      recoverable: true,
       turnState: "interrupted",
       turnError: "Claude runtime stream ended."
     });
   }
 
   // -------------------------------------------------------------------------
-  // Background shells (§4.5)
+  // Background shells
   // -------------------------------------------------------------------------
 
   private onBackgroundShell(change: BackgroundShellChange): void {
@@ -925,14 +925,16 @@ export class ClaudeSession {
     if (this.closed || this.backgroundShells.has(change.taskId)) {
       return;
     }
-    // The CLI abbreviates the path against ITS home, which is the managed
-    // account home this session launched with — not the daemon user's.
-    const path = resolveTildePath(
-      change.outputFile,
-      this.options.env.HOME ?? this.options.env.USERPROFILE ?? homedir()
-    );
+    // The CLI abbreviates the path against ITS home: the box's, or the one
+    // this session launched with — not the daemon user's.
+    const home =
+      this.options.box?.launch.sys.home ??
+      this.options.env.HOME ??
+      this.options.env.USERPROFILE ??
+      homedir();
+    const path = resolveTildePath(this.cliPath(change.outputFile), this.cliPath(home));
     const entry: BackgroundShellTail = {
-      tail: new FileTail({ path }),
+      tail: new FileTail({ path, ...this.cliFiles() }),
       timer: undefined,
       stopped: false,
       polling: undefined,
@@ -940,6 +942,17 @@ export class ClaudeSession {
     };
     this.backgroundShells.set(change.taskId, entry);
     this.scheduleBackgroundShellPoll(change.taskId, entry);
+  }
+
+  /** Where the files the CLI writes are: in the box it runs in, or here. */
+  private cliFiles(): { source?: TailSource } {
+    const box = this.options.box;
+    return box === undefined ? {} : { source: new BoxTailSource(box.launch.connection) };
+  }
+
+  /** A path the CLI named, with `/` separators (a Windows box takes both). */
+  private cliPath(path: string): string {
+    return this.options.box?.launch.sys.os === "win32" ? path.replace(/\\/g, "/") : path;
   }
 
   private scheduleBackgroundShellPoll(taskId: string, entry: BackgroundShellTail): void {
@@ -993,7 +1006,7 @@ export class ClaudeSession {
       });
     } catch (error) {
       this.options.context.logger.warn(
-        `claude: reading a background shell's output timed out: ${errorMessage(error)}`
+        `claude: reading a background shell's output timed out: ${describeFailure(error)}`
       );
       return true;
     }
@@ -1060,20 +1073,20 @@ export class ClaudeSession {
   }
 
   // -------------------------------------------------------------------------
-  // Workflow agents' transcripts (§4.5)
+  // Workflow agents' transcripts
   // -------------------------------------------------------------------------
 
   private onWorkflowAgent(change: WorkflowAgentChange): void {
-    if (change.kind === "stop") {
-      this.workflowTails.delete(change.coordinatorTaskId);
-      return;
-    }
-    if (change.kind === "untail") {
+    if (change.kind !== "tail") {
       const tails = this.workflowTails.get(change.coordinatorTaskId);
-      for (const [path, entry] of [...(tails?.entries() ?? [])]) {
-        if (entry.memberTaskId === change.memberTaskId) {
+      for (const [path, entry] of [...(tails ?? [])]) {
+        if (change.kind === "stop" || entry.memberTaskId === change.memberTaskId) {
           tails?.delete(path);
+          this.finishWorkflowTail(entry);
         }
+      }
+      if (change.kind === "stop") {
+        this.workflowTails.delete(change.coordinatorTaskId);
       }
       return;
     }
@@ -1081,9 +1094,10 @@ export class ClaudeSession {
       return;
     }
     // The path comes from the CLI's own tool result, and it is only ever one
-    // of its agent transcripts under this session's config dir.
-    const path = nodePath.resolve(change.transcriptPath);
-    const projectsDir = nodePath.join(claudeConfigDir(this.options.env), "projects");
+    // of its agent transcripts under its config dir.
+    const box = this.options.box;
+    const path = nodePath.normalize(this.cliPath(change.transcriptPath));
+    const projectsDir = nodePath.join(this.cliPath(claudeConfigDir(box?.env ?? this.options.env)), "projects");
     if (
       !path.startsWith(projectsDir + nodePath.sep) ||
       !/^agent-[A-Za-z0-9_-]+\.jsonl$/.test(nodePath.basename(path))
@@ -1093,37 +1107,68 @@ export class ClaudeSession {
       );
       return;
     }
-    // The lexical check above, again on real paths: `projects` may itself be
-    // a link, and nothing under it may lead out of it.
-    const register = (): void => {
-      if (this.closed) {
-        return;
-      }
-      let tails = this.workflowTails.get(change.coordinatorTaskId);
-      if (tails === undefined) {
-        tails = new Map();
-        this.workflowTails.set(change.coordinatorTaskId, tails);
-      }
-      if (!tails.has(path)) {
-        tails.set(path, { memberTaskId: change.memberTaskId, tail: new JsonlFileTail({ path }) });
-      }
-      this.scheduleWorkflowTailPoll();
-    };
-    void Promise.all([fs.realpath(projectsDir), fs.realpath(nodePath.dirname(path))])
-      .then(([realProjects, realDir]) => {
-        if (realDir.startsWith(realProjects + nodePath.sep)) {
-          register();
-        } else {
-          this.options.context.logger.warn(
-            `claude: not tailing a workflow transcript outside ${projectsDir}: ${path}`
-          );
-        }
-      })
-      .catch((error: unknown) => {
-        this.options.context.logger.warn(
-          `claude: not tailing a workflow transcript it cannot resolve: ${path}: ${errorMessage(error)}`
-        );
+    let tails = this.workflowTails.get(change.coordinatorTaskId);
+    if (tails === undefined) {
+      tails = new Map();
+      this.workflowTails.set(change.coordinatorTaskId, tails);
+    }
+    if (!tails.has(path)) {
+      tails.set(path, {
+        memberTaskId: change.memberTaskId,
+        tail: new JsonlFileTail({ path, ...this.cliFiles() }),
+        // A box's files are all the box's own: nothing of this machine is behind a link there.
+        inside: box !== undefined
       });
+    }
+    this.scheduleWorkflowTailPoll();
+  }
+
+  /**
+   * An agent whose end was reported together with its start has a transcript
+   * nobody has read: it is read once, up to its end, and a call it left
+   * unanswered is closed as the agent's end closed the others.
+   */
+  private finishWorkflowTail(entry: WorkflowAgentTail): void {
+    if (entry.tail.bytesRead > 0 || this.closed) {
+      return;
+    }
+    this.queueWorkflowRead(async () => {
+      await this.readWorkflowTail(entry, WORKFLOW_TAIL_DRAIN_MAX_READS);
+      if (!this.closed) {
+        this.emit(this.normalizer.closeWorkflowAgentCalls(entry.memberTaskId));
+      }
+    }).catch((error: unknown) => {
+      this.options.context.logger.error("claude: a workflow transcript tail failed", error);
+    });
+  }
+
+  /**
+   * The lexical check of {@link onWorkflowAgent} again, on real paths:
+   * `projects` may itself be a link, and nothing under it may lead out of it.
+   * `undefined`: the directory is not there yet.
+   */
+  private async workflowTailInside(path: string): Promise<boolean | undefined> {
+    const projectsDir = nodePath.join(claudeConfigDir(this.options.env), "projects");
+    try {
+      const [realProjects, realDir] = await Promise.all([
+        fs.realpath(projectsDir),
+        fs.realpath(nodePath.dirname(path))
+      ]);
+      if (realDir.startsWith(realProjects + nodePath.sep)) {
+        return true;
+      }
+      this.options.context.logger.warn(
+        `claude: not tailing a workflow transcript outside ${projectsDir}: ${path}`
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+        return undefined;
+      }
+      this.options.context.logger.warn(
+        `claude: not tailing a workflow transcript it cannot resolve: ${path}: ${describeFailure(error)}`
+      );
+    }
+    return false;
   }
 
   private scheduleWorkflowTailPoll(): void {
@@ -1146,58 +1191,88 @@ export class ClaudeSession {
     await this.readWorkflowTails(coordinatorTaskId, WORKFLOW_TAIL_DRAIN_MAX_READS);
   }
 
-  /**
-   * Up to `maxReads` chunks of each transcript (of one run, or of all), each
-   * one's new records projected into its member's items. Serialised on
-   * {@link workflowTailWork}.
-   */
+  /** Up to `maxReads` chunks of each transcript (of one run, or of all). */
   private readWorkflowTails(coordinatorTaskId: string | undefined, maxReads: number): Promise<void> {
-    const work = this.workflowTailWork.then(async () => {
+    return this.queueWorkflowRead(async () => {
       const runs =
         coordinatorTaskId === undefined
           ? [...this.workflowTails.values()]
           : [this.workflowTails.get(coordinatorTaskId)].filter((run) => run !== undefined);
-      for (const tails of runs) {
-        for (const [path, entry] of [...tails.entries()]) {
-          for (let read = 0; read < maxReads && !this.closed; read += 1) {
-            const before = entry.tail.bytesRead;
-            let result: Awaited<ReturnType<JsonlFileTail["read"]>>;
-            try {
-              result = await withDeadline(entry.tail.read(), {
-                label: "claude/workflow-transcript-tail",
-                timeoutMs: BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS
-              });
-            } catch (error) {
-              this.options.context.logger.warn(
-                `claude: reading a workflow transcript timed out: ${errorMessage(error)}`
-              );
-              break;
-            }
-            if (this.closed) {
-              return;
-            }
-            if (result.records.length > 0) {
-              try {
-                this.emit(this.normalizer.workflowAgentRecords(entry.memberTaskId, result.records));
-              } catch (error) {
-                this.options.context.logger.error("claude: projecting a workflow transcript failed", error);
-              }
-            }
-            if (result.done) {
+      // Side by side: a box answers each read over its link, and a drain holds the message loop.
+      await Promise.all(
+        runs.flatMap((tails) =>
+          [...tails.entries()].map(async ([path, entry]) => {
+            if (await this.readWorkflowTail(entry, maxReads)) {
               tails.delete(path);
-              break;
             }
-            // Not "no records": a chunk inside one long line yields none, and
-            // the drain must read on to that line's end.
-            if (entry.tail.bytesRead === before) {
-              break;
-            }
-          }
-        }
-      }
+          })
+        )
+      );
     });
+  }
+
+  /** Serialised on {@link workflowTailWork}. */
+  private queueWorkflowRead(read: () => Promise<void>): Promise<void> {
+    const work = this.workflowTailWork.then(read);
     this.workflowTailWork = work.catch(() => undefined);
     return work;
+  }
+
+  /**
+   * Up to `maxReads` chunks of one transcript, its new records projected into
+   * its member's items. True when there is nothing more to read, ever.
+   */
+  private async readWorkflowTail(entry: WorkflowAgentTail, maxReads: number): Promise<boolean> {
+    const { tail } = entry;
+    const deadline = {
+      label: "claude/workflow-transcript-tail",
+      timeoutMs: BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS
+    };
+    const timedOut = (error: unknown): void =>
+      this.options.context.logger.warn(
+        `claude: reading a workflow transcript timed out: ${describeFailure(error)}`
+      );
+    if (!entry.inside) {
+      try {
+        const inside = await withDeadline(this.workflowTailInside(tail.path), deadline);
+        if (inside !== true) {
+          return inside === false;
+        }
+        entry.inside = true;
+      } catch (error) {
+        timedOut(error);
+        return false;
+      }
+    }
+    for (let read = 0; read < maxReads && !this.closed; read += 1) {
+      const before = tail.bytesRead;
+      let result: Awaited<ReturnType<JsonlFileTail["read"]>>;
+      try {
+        result = await withDeadline(tail.read(), deadline);
+      } catch (error) {
+        timedOut(error);
+        return false;
+      }
+      if (this.closed) {
+        return false;
+      }
+      if (result.records.length > 0) {
+        try {
+          this.emit(this.normalizer.workflowAgentRecords(entry.memberTaskId, result.records));
+        } catch (error) {
+          this.options.context.logger.error("claude: projecting a workflow transcript failed", error);
+        }
+      }
+      if (result.done) {
+        return true;
+      }
+      // Not "no records": a chunk inside one long line yields none, and the
+      // drain must read on to that line's end.
+      if (tail.bytesRead === before) {
+        return false;
+      }
+    }
+    return false;
   }
 
   private stopAllWorkflowTails(): void {
@@ -1209,7 +1284,7 @@ export class ClaudeSession {
   }
 
   // -------------------------------------------------------------------------
-  // Goals: what only the transcript knows (goals §6.1.4-5)
+  // Goals: what only the transcript knows
   // -------------------------------------------------------------------------
 
   /** The CLI session whose transcript is current: a fork or a re-init moves it. */
@@ -1220,7 +1295,7 @@ export class ClaudeSession {
   /**
    * `--resume` re-arms whatever goal the transcript's last `goal_status` row
    * left running, and says nothing about it: compare that with the thread's
-   * goal once, now (goals §6.1.5). A new CLI session holds no goal at all, so
+   * goal once, now. A new CLI session holds no goal at all, so
    * a thread goal that a fresh start meets — a rewind to the very start, a
    * lost cursor — is over.
    */
@@ -1266,8 +1341,8 @@ export class ClaudeSession {
 
   /**
    * Read what the transcript gained since the last read, after a `result`
-   * (`atTurnEnd`) or an `active_goal: null`, while a goal is running (goals
-   * §6.1.4, §6.1.6). Whether background work was live, and which goal run
+   * (`atTurnEnd`) or an `active_goal: null`, while a goal is running.
+   * Whether background work was live, and which goal run
    * this is, are taken NOW: by the time the read lands a task may have
    * finished and the next goal may have been set.
    */
@@ -1293,12 +1368,9 @@ export class ClaudeSession {
   }
 
   /**
-   * Walks run ONE at a time, in the order they were asked for. A walk queues
-   * its next chunk only once its current one has landed, so two turn ends
-   * close together used to interleave on the goal chain — the first walk's
-   * next chunk behind the second walk's first — and a row one walk read was
-   * stamped with the OTHER turn's id, and the older walk's final phase could
-   * land after the newer one's.
+   * Walks run ONE at a time, in the order they were asked for: interleaved
+   * chunks on the goal chain would stamp a row with another turn's id and let
+   * an older walk's final phase land after a newer one's.
    */
   private queueTranscriptWalk(walk: TranscriptWalk): void {
     if (this.transcriptWalking) {
@@ -1327,7 +1399,7 @@ export class ClaudeSession {
   /**
    * Read the transcript again after the next of
    * {@link GOAL_VERDICT_REREAD_DELAYS_MS}, for a verdict the CLI had not
-   * written yet when `walk` looked (goals §6.1.4). Bounded, and only while it
+   * written yet when `walk` looked. Bounded, and only while it
    * can still come: the goal is unfinished, the walk's epoch still current
    * (no stdout goal news since), and the turn end evaluated at all. The walk
    * the re-read queues is stamped with the turn that ended, judges no phase
@@ -1372,7 +1444,7 @@ export class ClaudeSession {
   }
 
   /**
-   * One chunk of a transcript walk (goals §6.1.4) — one `read()`, its position
+   * One chunk of a transcript walk — one `read()`, its position
    * committed and its rows applied together — and the next chunk queued
    * behind it while the transcript has more. Each chunk is its own bounded
    * step, so a delta too big for one deadline still finishes. The turn-end
@@ -1434,7 +1506,7 @@ export class ClaudeSession {
     });
   }
 
-  /** A goal (re)started: judge it by rows written from here on (goals §6.1.4). */
+  /** A goal (re)started: judge it by rows written from here on. */
   private markGoalSetPoint(): void {
     const sessionId = this.transcriptSessionId();
     if (this.closed || sessionId === undefined) {
@@ -1452,7 +1524,7 @@ export class ClaudeSession {
    * One piece of goal transcript work, after every piece before it. The read
    * is bounded; the normaliser is only touched once it has landed, so a read
    * that outlived its deadline changes nothing (and moves no read position:
-   * `abandonPending`). A failure is a debug line, never an error (§6.1.4).
+   * `abandonPending`). A failure is a debug line, never an error.
    */
   private queueGoalWork<T>(work: {
     label: string;
@@ -1477,7 +1549,7 @@ export class ClaudeSession {
         } catch (error) {
           this.options.context.logger.debug(
             `claude: the goal transcript ${work.label} for thread ${this.threadId} failed`,
-            { error: errorMessage(error) }
+            { error: describeFailure(error) }
           );
           return;
         }
@@ -1570,28 +1642,17 @@ export class ClaudeSession {
   // -------------------------------------------------------------------------
 
   /**
-   * §3.1: a dead child never leaves a running turn. Pending requests are
-   * settled **before** the process is signalled (§4.1 "settle before
-   * interrupt"), then every live task is closed `stopped`, then the turn is
+   * A dead child never leaves a running turn. Pending requests are
+   * settled **before** the process is signalled,
+   * then every live task is closed `stopped`, then the turn is
    * settled, and `session.exited` is the very last event.
    *
-   * ONE teardown per session, and every caller waits for all of it: a second
-   * call joins the first. Teardown awaits the goal reads in flight (goals
-   * §6.1.4), so between `closed` and `session.exited` there is time — and a
-   * replacement session started in that gap had the old `session.exited`
-   * land after its own events (the host unbound a live thread on it) and the
-   * old `onClosed` overwrite the new start record. {@link untilClosed} is how
-   * the adapter waits the gap out before it starts anything.
+   * ONE teardown per session; a second call joins the first. It awaits the goal
+   * reads in flight, so a replacement started before it ends would get this
+   * session's `session.exited` and `onClosed` after its own events: wait on
+   * {@link untilClosed} first.
    */
-  teardown(input: {
-    reason: string;
-    status: "stopped" | "error";
-    exitKind: "graceful" | "error";
-    recoverable: boolean;
-    turnState?: "interrupted" | "failed";
-    turnError?: string;
-    emitExit?: boolean;
-  }): Promise<void> {
+  teardown(input: ClaudeTeardownInput): Promise<void> {
     if (this.teardownDone !== undefined) {
       return this.teardownDone;
     }
@@ -1620,15 +1681,7 @@ export class ClaudeSession {
     return this.teardownDone ?? Promise.resolve();
   }
 
-  private async runTeardown(input: {
-    reason: string;
-    status: "stopped" | "error";
-    exitKind: "graceful" | "error";
-    recoverable: boolean;
-    turnState?: "interrupted" | "failed";
-    turnError?: string;
-    emitExit?: boolean;
-  }): Promise<void> {
+  private async runTeardown(input: ClaudeTeardownInput): Promise<void> {
     // Synchronous up to the first await: `closed` is set before `teardown`
     // returns its promise.
     this.closed = true;
@@ -1694,12 +1747,12 @@ export class ClaudeSession {
       });
 
       // A goal met at the turn end that just settled is only in the
-      // transcript; a stop right behind that `result` must not lose it
-      // (goals §6.1.4). Bounded, never rejects, after the turn's own events.
+      // transcript; a stop right behind that `result` must not lose it.
+      // Bounded, never rejects, after the turn's own events.
       await this.settleGoalWork();
       // The background work a `waiting-background` goal waited on dies with
-      // this process, and a throttled `progress` has no timer left to flush it
-      // (goals §6): both go out now, still before `session.exited`.
+      // this process, and a throttled `progress` has no timer left to flush it:
+      // both go out now, still before `session.exited`.
       step("the goal", () => this.emit(this.normalizer.goalAtSessionEnd()));
       this.goalOutputOpen = false;
 
@@ -1708,17 +1761,15 @@ export class ClaudeSession {
       // boxes: its MCP bridge registrations and its token tracking go too.
       await this.options.box?.launch.close();
 
-      step("session.exited", () => {
-        if (input.emitExit !== false) {
-          this.emit([
-            this.normalizer.sessionExited({
-              reason: input.reason,
-              recoverable: input.recoverable,
-              exitKind: input.exitKind
-            })
-          ]);
-        }
-      });
+      step("session.exited", () =>
+        this.emit([
+          this.normalizer.sessionExited({
+            reason: input.reason,
+            recoverable: true,
+            exitKind: input.exitKind
+          })
+        ])
+      );
     } finally {
       this.goalOutputOpen = false;
       step("onClosed", () => this.options.onClosed(this));
@@ -1734,7 +1785,7 @@ export class ClaudeSession {
     const events: RuntimeEvent[] = [];
     for (const pending of [...this.pendingApprovals.values()]) {
       this.pendingApprovals.delete(pending.requestId);
-      pending.settle("cancel");
+      pending.decided.resolve({ decision: "cancel" });
       events.push(
         this.normalizer.requestResolved({
           requestId: pending.requestId,
@@ -1747,7 +1798,7 @@ export class ClaudeSession {
     }
     for (const pending of [...this.pendingUserInputs.values()]) {
       this.pendingUserInputs.delete(pending.requestId);
-      pending.settle(null);
+      pending.answered.resolve(null);
       events.push(
         this.normalizer.userInputResolved({
           requestId: pending.requestId,
@@ -1781,7 +1832,7 @@ export class ClaudeSession {
       return this.handleAskUserQuestion(toolInput, callbackOptions);
     }
 
-    // Session tools are pre-approved in every mode (design 2026-10-14 §1.3):
+    // Session tools are pre-approved in every mode:
     // `allowedTools` already covers them, this is the belt to its braces. Only
     // the tools this session attached — never a user's own server's that
     // happen to share its name.
@@ -1807,34 +1858,37 @@ export class ClaudeSession {
     }
 
     if (this.options.runtimeMode === "full-access") {
-      // Allow with no event at all — nothing is written to the timeline (§4.3).
+      // Allow with no event at all — nothing is written to the timeline.
       return { behavior: "allow", updatedInput: toolInput };
     }
 
     const requestId = claudeRequestKey(callbackOptions.requestId, () =>
       this.options.context.ids.uuid()
     );
-    const existing = this.pendingApprovals.get(requestId);
-    if (existing) {
-      // Idempotent per request id: the first card stays, and this delivery
-      // waits on the same decision.
-      return new Promise<PermissionResult>((resolve) => {
-        const previous = existing.settle;
-        existing.settle = (decision, response) => {
-          previous(decision, response);
-          resolve(
-            permissionResultForDecision({
-              decision,
-              toolName,
-              toolInput,
-              ...(existing.suggestions !== undefined ? { suggestions: existing.suggestions } : {}),
-              ...responseFields(response)
-            })
-          );
-        };
-      });
-    }
+    // Idempotent per request id: the first card stays, and a redelivery waits on
+    // the same decision.
+    const pending =
+      this.pendingApprovals.get(requestId) ??
+      this.openApproval(requestId, toolName, toolInput, callbackOptions);
 
+    const { decision, response } = await pending.decided.promise;
+    this.noteActivity();
+    return permissionResultForDecision({
+      decision,
+      toolName,
+      toolInput,
+      ...(pending.suggestions !== undefined ? { suggestions: pending.suggestions } : {}),
+      ...responseFields(response)
+    });
+  };
+
+  /** Show an approval card; the answer settles its `decided`. */
+  private openApproval(
+    requestId: string,
+    toolName: string,
+    toolInput: Record<string, unknown>,
+    callbackOptions: Parameters<CanUseTool>[2]
+  ): PendingApproval {
     const requestType = classifyRequestType(toolName);
     // The provider's own one-line summary beats anything reconstructed here.
     const detail =
@@ -1851,18 +1905,14 @@ export class ClaudeSession {
         ? this.normalizer.toolUseOwner(callbackOptions.toolUseID)
         : undefined) ?? trimmedString(callbackOptions.agentID);
 
-    const decided = createDeferred<{ decision: ApprovalDecision; response?: ApprovalResponseOptions }>();
     const pending: PendingApproval = {
       requestId,
       requestType,
-      toolName,
-      toolInput,
       ...(callbackOptions.toolUseID !== undefined ? { toolUseId: callbackOptions.toolUseID } : {}),
       ...(callbackOptions.suggestions !== undefined
         ? { suggestions: callbackOptions.suggestions }
         : {}),
-      settle: (decision, response) =>
-        decided.resolve({ decision, ...(response !== undefined ? { response } : {}) })
+      decided: createDeferred()
     };
     this.pendingApprovals.set(requestId, pending);
 
@@ -1884,7 +1934,7 @@ export class ClaudeSession {
       })
     ]);
     // A pending request pauses the liveness watchdog: a turn waiting on a
-    // human is not a stalled turn (§3.1).
+    // human is not a stalled turn.
     this.noteActivity();
 
     const onAbort = (): void => {
@@ -1893,7 +1943,7 @@ export class ClaudeSession {
         return;
       }
       this.pendingApprovals.delete(requestId);
-      open.settle("cancel");
+      open.decided.resolve({ decision: "cancel" });
       // The CLI withdrew it: nobody answered.
       this.emit([
         this.normalizer.requestResolved({
@@ -1913,16 +1963,8 @@ export class ClaudeSession {
       onAbort();
     }
 
-    const { decision, response } = await decided.promise;
-    this.noteActivity();
-    return permissionResultForDecision({
-      decision,
-      toolName,
-      toolInput,
-      ...(pending.suggestions !== undefined ? { suggestions: pending.suggestions } : {}),
-      ...responseFields(response)
-    });
-  };
+    return pending;
+  }
 
   private async handleAskUserQuestion(
     toolInput: Record<string, unknown>,
@@ -1947,38 +1989,40 @@ export class ClaudeSession {
     const requestId = claudeRequestKey(callbackOptions.requestId, () =>
       this.options.context.ids.uuid()
     );
-    const open = this.pendingUserInputs.get(requestId);
-    if (open !== undefined) {
-      // Idempotent per request id, like the approval path: the SDK redelivers a
-      // request whose response was lost in a transport gap, and overwriting the
-      // map entry would park the first control request forever (nothing could
-      // reach its deferred any more) and open a second question card.
-      return new Promise<PermissionResult>((resolve) => {
-        const previous = open.settle;
-        open.settle = (answers) => {
-          previous(answers);
-          resolve(
-            answers === null
-              ? { behavior: "deny", message: "User cancelled tool execution." }
-              : { behavior: "allow", updatedInput: buildAskUserQuestionReply(toolInput, answers) }
-          );
-        };
-      });
-    }
+    // Idempotent per request id, like the approval path: the SDK redelivers a
+    // request whose response was lost in a transport gap, and overwriting the
+    // map entry would park the first control request forever (nothing could
+    // reach its deferred any more) and open a second question card.
+    const pending =
+      this.pendingUserInputs.get(requestId) ??
+      this.openUserInput(requestId, parsed.questions, toolInput, callbackOptions);
 
-    const answered = createDeferred<Record<string, unknown> | null>();
+    const answers = await pending.answered.promise;
+    this.noteActivity();
+    if (answers === null) {
+      return { behavior: "deny", message: "User cancelled tool execution." };
+    }
+    return { behavior: "allow", updatedInput: buildAskUserQuestionReply(toolInput, answers) };
+  }
+
+  /** Show a question card; the answer settles its `answered`. */
+  private openUserInput(
+    requestId: string,
+    questions: ReturnType<typeof parseAskUserQuestionInput>["questions"],
+    toolInput: Record<string, unknown>,
+    callbackOptions: { signal: AbortSignal; toolUseID?: string }
+  ): PendingUserInput {
     const pending: PendingUserInput = {
       requestId,
-      toolInput,
       ...(callbackOptions.toolUseID !== undefined ? { toolUseId: callbackOptions.toolUseID } : {}),
-      settle: (answers) => answered.resolve(answers)
+      answered: createDeferred()
     };
     this.pendingUserInputs.set(requestId, pending);
 
     this.emit([
       this.normalizer.userInputRequested({
         requestId,
-        questions: parsed.questions,
+        questions,
         toolInput,
         ...(callbackOptions.toolUseID !== undefined ? { toolUseId: callbackOptions.toolUseID } : {})
       })
@@ -1991,7 +2035,7 @@ export class ClaudeSession {
         return;
       }
       this.pendingUserInputs.delete(requestId);
-      open.settle(null);
+      open.answered.resolve(null);
       // The CLI withdrew it: nobody answered.
       this.emit([
         this.normalizer.userInputResolved({
@@ -2009,17 +2053,12 @@ export class ClaudeSession {
       onAbort();
     }
 
-    const answers = await answered.promise;
-    this.noteActivity();
-    if (answers === null) {
-      return { behavior: "deny", message: "User cancelled tool execution." };
-    }
-    return { behavior: "allow", updatedInput: buildAskUserQuestionReply(toolInput, answers) };
+    return pending;
   }
 
   /**
    * The CLI's "this resume is old, compact it?" dialog, turned into an
-   * ordinary question so the same card answers it (§4.5).
+   * ordinary question so the same card answers it.
    */
   private readonly onUserDialog = async (
     request: UserDialogRequest,
@@ -2084,10 +2123,7 @@ export class ClaudeSession {
       return { behavior: "cancelled" };
     }
     const answers = (result.updatedInput as { answers?: unknown } | undefined)?.answers;
-    const selection =
-      answers !== null && typeof answers === "object" && !Array.isArray(answers)
-        ? (answers as Record<string, unknown>)[question]
-        : undefined;
+    const selection = asRecord(answers)?.[question];
     const action =
       selection === "Compact and continue"
         ? "compact"
@@ -2111,7 +2147,7 @@ export class ClaudeSession {
       throw new Error(`Unknown pending approval request: ${requestId}`);
     }
     this.pendingApprovals.delete(requestId);
-    pending.settle(decision, options);
+    pending.decided.resolve({ decision, ...(options !== undefined ? { response: options } : {}) });
     this.emit([
       this.normalizer.requestResolved({
         requestId,
@@ -2128,7 +2164,7 @@ export class ClaudeSession {
       throw new Error(`Unknown pending user-input request: ${requestId}`);
     }
     this.pendingUserInputs.delete(requestId);
-    pending.settle(answers);
+    pending.answered.resolve(answers);
     this.emit([
       this.normalizer.userInputResolved({
         requestId,
@@ -2152,27 +2188,32 @@ export class ClaudeSession {
       throw new Error("The Claude session is no longer running.");
     }
 
-    // A `sendTurn` while a real turn runs is a steer: the message is queued
-    // into the live agent loop and the work continues as the SAME turn. A
-    // stale SYNTHETIC turn (background output between prompts) is auto-closed
-    // instead so it cannot block the user's next turn (§4.5).
-    const current = this.normalizer.turnState;
-    const steering = current !== undefined && !current.synthetic ? current : undefined;
-    if (current !== undefined && steering === undefined) {
-      this.emit(this.normalizer.completeTurn("completed"));
-    }
-
     await this.applyModelSelection(input.modelSelection);
     await this.applyInteractionMode(input.interactionMode);
 
     // Skills are re-scanned on EVERY send: they are added and switched off
-    // mid-session and the scan is a few directory reads (§4.6.4).
+    // mid-session and the scan is a few directory reads.
     const skills = await this.discoverSkills();
     const message = await this.buildUserMessage({
       text: input.text,
       attachments: input.attachments,
       skills
     });
+    // A Stop beside this send may have closed the session meanwhile: a turn opened on it never settles.
+    if (this.closed) {
+      throw new Error("The Claude session is no longer running.");
+    }
+
+    // A `sendTurn` while a real turn runs is a steer: the message is queued
+    // into the live agent loop and the work continues as the SAME turn. A
+    // stale SYNTHETIC turn (background output between prompts) is auto-closed
+    // instead so it cannot block the user's next turn.
+    // Read after the last await: a turn may settle or open during the preparation.
+    const current = this.normalizer.turnState;
+    const steering = current !== undefined && !current.synthetic ? current : undefined;
+    if (current !== undefined && steering === undefined) {
+      this.emit(this.normalizer.completeTurn("completed"));
+    }
 
     const turnId = steering?.turnId ?? this.options.context.ids.uuid();
     if (steering === undefined) {
@@ -2203,7 +2244,7 @@ export class ClaudeSession {
     return { turnId, resumeCursor: this.currentCursor() };
   }
 
-  /** `/compact` as an ordinary turn, awaited to a terminal turn state (§4.1). */
+  /** `/compact` as an ordinary turn, awaited to a terminal turn state. */
   async compact(): Promise<void> {
     await this.sendTurn({
       text: COMPACT_COMMAND,
@@ -2216,7 +2257,7 @@ export class ClaudeSession {
     if (settled === undefined) {
       return;
     }
-    // Bounded like every other wait on a child (§3.1). A `/compact` whose CLI
+    // Bounded like every other wait on a child. A `/compact` whose CLI
     // keeps streaming status frames but never emits a terminal `result` would
     // otherwise leave the host's `compacting` latch set forever, and every
     // message the user sent afterwards would queue silently with no error and
@@ -2234,24 +2275,6 @@ export class ClaudeSession {
     });
   }
 
-  /**
-   * Interrupt has **two** scopes.
-   *
-   * §4.1, turn-scoped: an interrupt that NAMES a turn is a no-op when that turn
-   * is no longer the active one, so a Stop that races a settling turn cannot
-   * kill the next one.
-   *
-   * §6.2, session-scoped: *"`/interrupt` is also the only way to stop
-   * background work, and it stops all of it. It is addressed to the session,
-   * not to a turn, so it is **valid with no turn running**"*. The client omits
-   * `turnId` whenever the session is not `running`, and this must then kill
-   * every live subagent, background shell and watch loop. Returning early here
-   * left the fleet running and the client's "Stopping…" latch set forever,
-   * because `backgroundLiveness` never dropped to `null`.
-   *
-   * T3 does the same by construction: its `interruptTurn` **is**
-   * `stopSessionInternal` (`ClaudeAdapter.ts:5289-5297`), i.e. unconditional.
-   */
   /**
    * The user's Ctrl+B: move the running foreground call(s) to the background.
    * The CLI answers each blocked tool call with a "running in the background"
@@ -2285,7 +2308,7 @@ export class ClaudeSession {
       throw new Error("No live Claude session to stop a task in.");
     }
     // Before the control goes out: a stop that times out may still have landed, and the mark it
-    // left is what a later resume trips on (spec 2026-11-14 §2).
+    // left is what a later resume trips on.
     if (this.normalizer.stopMayMarkSubagent(taskId)) {
       this.subagentStopped = true;
     }
@@ -2295,6 +2318,12 @@ export class ClaudeSession {
     });
   }
 
+  /**
+   * Two scopes. A named turn that is no longer active: no-op, so a late Stop
+   * cannot kill the next turn. No turn named: also stops all background work,
+   * even with no turn running; otherwise the client's "Stopping…" latch never
+   * clears.
+   */
   async interruptTurn(turnId?: string): Promise<void> {
     if (this.closed) {
       return;
@@ -2314,7 +2343,7 @@ export class ClaudeSession {
       return;
     }
 
-    // Settle before the interrupt reaches the provider (§4.1): a transport
+    // Settle before the interrupt reaches the provider: a transport
     // that answers server requests inline is blocked by an open prompt.
     this.emit(this.cancelPendingRequests());
 
@@ -2336,7 +2365,7 @@ export class ClaudeSession {
     // `still_queued` is the `interrupt_receipt_v1` contract: uuids of async
     // user messages that WILL still run unless cancelled first
     // (fixtures README observation 14). Stop means stop, so anything left
-    // queued escalates to closing the query — which is §4.5's "interrupt is a
+    // queued escalates to closing the query — which is "interrupt is a
     // process kill", now reached only when it is actually needed.
     if ((receipt?.still_queued?.length ?? 0) > 0) {
       await this.stop("Stop: queued work remained after the interrupt.");
@@ -2369,30 +2398,19 @@ export class ClaudeSession {
       reason,
       status: "stopped",
       exitKind: "graceful",
-      recoverable: true,
       turnState: "interrupted",
       turnError: reason
     });
     // The stream loop ends once the query is closed; wait so a caller that
-    // stops and immediately restarts cannot race two loops on one thread. The
-    // timer is CLEARED when the loop wins — `support/deadline.ts` deliberately
-    // does not unref, so a leaked one per stop would hold the event loop open
-    // and delay the drain-restart the shutdown design depends on.
-    let timer: NodeJS.Timeout | undefined;
-    const guard = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, AGENT_HOST_DEADLINES.cancelMs);
-    });
-    try {
-      await Promise.race([this.streamDone ?? Promise.resolve(), guard]);
-    } finally {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-      }
-    }
+    // stops and immediately restarts cannot race two loops on one thread.
+    await withDeadline(this.streamDone ?? Promise.resolve(), {
+      label: "claude/stop",
+      timeoutMs: AGENT_HOST_DEADLINES.cancelMs
+    }).catch(() => undefined);
   }
 
   /**
-   * The thread as the PROVIDER holds it (§4.1).
+   * The thread as the PROVIDER holds it.
    *
    * A live session has its turns in memory. A **resumed** one does not: a
    * resume replays nothing onto the message stream, so the in-memory turns are
@@ -2492,108 +2510,16 @@ export class ClaudeSession {
   // -------------------------------------------------------------------------
 
   /**
-   * Compute the fork for a rollback of `numTurns` and return the cursor the
-   * restarted session must use. Throws the §4.5 refusal when the boundary
-   * cannot be established — refuse rather than guess.
+   * Compute the fork for a rewind to before `target`'s first removed turn and
+   * return the cursor the restarted session must use. Throws the refusal when
+   * the boundary cannot be established — refuse rather than guess.
    *
-   * With a `target` the cut is resolved from its turn ID and `numTurns` is only
-   * compared against it ({@link planRollbackById}); without one — a caller that
-   * predates `RollbackTarget` — the count path below runs as it always has.
-   */
-  async planRollback(numTurns: number, target?: RollbackTarget): Promise<{
-    cursor: ClaudeResumeCursor | undefined;
-    retainedTurns: Array<{ id: string; items: unknown[] }>;
-  }> {
-    const sessionId = this.resumeSessionId;
-    if (sessionId === undefined) {
-      throw new Error(ROLLBACK_SESSION_UNAVAILABLE);
-    }
-    if (target !== undefined) {
-      return this.planRollbackById(sessionId, numTurns, target);
-    }
-    const boundaries = [...this.normalizer.turnStartMessageIds];
-    // Rolling back EVERY turn short-circuits to a fresh session rather than a
-    // fork (§4.5).
-    if (
-      boundaries.length > 0 &&
-      !boundaries.some((id) => id === null) &&
-      numTurns >= boundaries.length
-    ) {
-      return { cursor: undefined, retainedTurns: [] };
-    }
-
-    const history = this.historyReader();
-    const messages = await history.readMessages({
-      sessionId,
-      cwd: this.options.cwd
-    });
-    const plan = planClaudeRollback({ messages, boundaries, numTurns });
-    // Sliced by the plan's OWN retained count, not by `turns.length - numTurns`:
-    // `beginTurn` pushes a boundary while only `completeTurn` pushes a turn, so
-    // during a live turn `turnStartMessageIds.length === turns.length + 1` and
-    // the two disagreed by one — the restarted session was seeded with one turn
-    // fewer than its cursor claimed, and every later rewind then targeted the
-    // wrong boundary.
-    const retainedTurns = this.normalizer.turns.slice(
-      0,
-      Math.min(plan.retainedCount, this.normalizer.turns.length)
-    );
-
-    if (plan.rollbackAt === undefined) {
-      return { cursor: undefined, retainedTurns };
-    }
-
-    // A compaction between the anchor and now makes the anchor unreachable.
-    // Checked BEFORE the fork, so a doomed rewind says why instead of creating
-    // an orphan fork session on disk and then failing the deep-equal scan with
-    // a misleading "did not preserve the retained turn boundaries" (§4.5 "or a
-    // compaction in between", fixtures README obs. 17).
-    if (
-      !isAnchorReachableAfterCompaction({
-        anchorUuid: plan.rollbackAt,
-        preservedUuids: this.normalizer.preservedMessageUuids,
-        messages
-      })
-    ) {
-      throw new Error(ROLLBACK_COMPACTED);
-    }
-
-    const fork = await history.fork({
-      sessionId,
-      upToMessageId: plan.rollbackAt,
-      cwd: this.options.cwd
-    });
-    const forkMessages = await history.readMessages({
-      sessionId: fork.sessionId,
-      cwd: this.options.cwd
-    });
-    const remapped = remapClaudeForkTurnBoundaries(
-      messages,
-      forkMessages,
-      plan.firstRemoved,
-      plan.retainedBoundaries
-    );
-    if (!remapped) {
-      throw new Error(ROLLBACK_FORK_MISALIGNED);
-    }
-
-    return {
-      cursor: buildClaudeResumeCursor({
-        threadId: this.threadId,
-        sessionId: fork.sessionId,
-        turnStartMessageIds: remapped
-      }),
-      retainedTurns
-    };
-  }
-
-  /**
-   * The id path (§5.5, `RollbackTarget`). The host's `numTurns` is counted over
-   * its own fold, and that is not the list this session's boundaries count: a
-   * transcript resumed from the CLI has history turns no cursor recorded, and a
-   * compaction writes rows shaped like turn starts that the host never counted.
-   * A count-based cut then lands on the wrong turn WITHOUT refusing, so the id
-   * decides and a disagreeing count is only logged.
+   * The host's `numTurns` is counted over its own fold, and that is not the
+   * list this session's boundaries count: a transcript resumed from the CLI has
+   * history turns no cursor recorded, and a compaction writes rows shaped like
+   * turn starts that the host never counted. A count-based cut would land on
+   * the wrong turn WITHOUT refusing, so the id decides and a disagreeing count
+   * is only logged.
    *
    * The ids are the fold's turn ids, which for Claude are transcript uuids — a
    * live turn's is the `SDKUserMessage.uuid` `sendTurn` stamps, a history
@@ -2601,14 +2527,14 @@ export class ClaudeSession {
    * pairs (`normalizer.turnBoundaries`) are what still resolve them then, and
    * every fork re-pairs the turns it keeps (`remapClaudeForkTurnBoundaries`).
    */
-  private async planRollbackById(
-    sessionId: string,
-    numTurns: number,
-    target: RollbackTarget
-  ): Promise<{
+  async planRollback(numTurns: number, target: RollbackTarget): Promise<{
     cursor: ClaudeResumeCursor | undefined;
     retainedTurns: Array<{ id: string; items: unknown[] }>;
   }> {
+    const sessionId = this.resumeSessionId;
+    if (sessionId === undefined) {
+      throw new Error(ROLLBACK_SESSION_UNAVAILABLE);
+    }
     const fork = await forkClaudeAtTurn(this.historyReader(), {
       sessionId,
       cwd: this.options.cwd,
@@ -2629,7 +2555,7 @@ export class ClaudeSession {
     };
   }
 
-  /** The native-history reader, under this thread's own config dir (§4.5). */
+  /** The native-history reader, under this thread's own config dir. */
   private historyReader(): ClaudeHistoryReader {
     return createClaudeHistoryReader({
       env: this.options.env,
@@ -2662,7 +2588,7 @@ export class ClaudeSession {
         this.record = { ...this.record, model: slug };
       } catch (error) {
         this.emit([
-          this.normalizer.warning(`Could not switch the Claude model: ${errorMessage(error)}`)
+          this.normalizer.warning(`Could not switch the Claude model: ${describeFailure(error)}`)
         ]);
       }
     }
@@ -2677,7 +2603,7 @@ export class ClaudeSession {
         this.currentEffort = effort;
       } catch (error) {
         this.emit([
-          this.normalizer.warning(`Could not apply the Claude effort level: ${errorMessage(error)}`)
+          this.normalizer.warning(`Could not apply the Claude effort level: ${describeFailure(error)}`)
         ]);
       }
     } else if (
@@ -2694,9 +2620,9 @@ export class ClaudeSession {
   }
 
   /**
-   * Plan mode is **per turn** (§4.4): `setPermissionMode("plan")` before the
+   * Plan mode is **per turn**: `setPermissionMode("plan")` before the
    * turn, and back to the session's base mode otherwise. A RuntimeMode change
-   * restarts the session instead (§3.4) — it is never applied here.
+   * restarts the session instead — it is never applied here.
    */
   private async applyInteractionMode(mode: InteractionMode): Promise<void> {
     if (this.query === undefined) {
@@ -2707,7 +2633,7 @@ export class ClaudeSession {
       await this.query.setPermissionMode(target);
     } catch (error) {
       this.emit([
-        this.normalizer.warning(`Could not set the Claude permission mode: ${errorMessage(error)}`)
+        this.normalizer.warning(`Could not set the Claude permission mode: ${describeFailure(error)}`)
       ]);
     }
   }
@@ -2734,18 +2660,15 @@ export class ClaudeSession {
       const pluginCacheDir = this.options.env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
       const skills = await discoverClaudeSkills({
         configDir,
-        cwd: this.options.cwd,
+        // boxes: a box project's files are in its box; what this machine has around its path is not the CLI's.
+        ...(this.options.box === undefined ? { cwd: this.options.cwd } : {}),
         ...(pluginCacheDir !== undefined ? { pluginCacheDir } : {}),
-        // A profile chat loads its own plugins by path; every installed one is switched off.
+        // A profile chat loads its own plugins by path, and nothing of the user's.
         ...(profile !== undefined ? { pluginDirs: profile.plugins.map((plugin) => plugin.path) } : {})
       });
-      if (profile === undefined) return skills;
-      // An Agent Profile chat never loads the user's skills (`settingSources` drops that source),
-      // nor one its `skills` allow-list leaves out: dispatching `/name` for one would only answer
-      // "Unknown command".
-      return skills.filter(
-        (skill) => skill.scope !== "user" && (profile.skills === undefined || profile.skills.includes(skill.name))
-      );
+      // Dispatching `/name` for a skill the profile's allow-list leaves out would only answer "Unknown command".
+      const allowed = profile?.skills;
+      return allowed === undefined ? skills : skills.filter((skill) => allowed.includes(skill.name));
     } catch {
       // Discovery is best-effort: a broken skills dir must never fail a turn.
       return [];
@@ -2757,12 +2680,12 @@ export class ClaudeSession {
   // -------------------------------------------------------------------------
 
   /**
-   * Content-block order is load-bearing (§4.5): optional leading text (skill
+   * Content-block order is load-bearing: optional leading text (skill
    * dispatch) → base64 image blocks → the final text block **last**. The CLI
    * only reads a streamed user message as a slash-command invocation when the
    * last block is text, so leading with the text drops a hand-typed
    * `/command` back to plain prose on every image-carrying turn. A non-image
-   * attachment is a path line in the text, never a content block (§4.1, §4.5).
+   * attachment is a path line in the text, never a content block.
    */
   private async buildUserMessage(input: {
     text: string;
@@ -2775,15 +2698,15 @@ export class ClaudeSession {
     // Claude ingests images natively. Everything else reaches the agent as a
     // path line it can `Read` without an approval — the thread's attachments
     // dir is an `additionalDirectories` entry (`launch.ts`) — appended by
-    // `appendAttachmentPathLines` (§4.1, §4.5), which skips a path the text
-    // already names because the composer inserts it at upload time (§7.4).
+    // `appendAttachmentPathLines`, which skips a path the text
+    // already names because the composer inserts it at upload time.
     const imageBlocks: Array<Record<string, unknown>> = [];
     const pathLines: AttachmentPathLine[] = [];
     // Bound the in-memory base64 payload too. 20 MiB of raw images expands to about 27 MiB.
     const planned = planAttachments(input.attachments, claudeIngestsAttachment, 20 * 1024 * 1024);
     for (const { attachment, native, pathLabel } of planned) {
       // Resolved for every ref, native or not: one that no longer resolves
-      // fails the turn instead of vanishing from it (§4.1).
+      // fails the turn instead of vanishing from it.
       const path = await this.options.context.resolveAttachmentPath(this.threadId, attachment.id);
       if (!native) {
         pathLines.push({ name: pathLabel, path });
@@ -2797,7 +2720,7 @@ export class ClaudeSession {
     }
 
     if (dispatch) {
-      // The command block must stay LAST and untouched (§4.5), so the path
+      // The command block must stay LAST and untouched, so the path
       // lines ride the leading text block, created when the prose was empty,
       // while "already named" reads the whole prompt: a path typed after the
       // `$skill` mention lives in the command block.
@@ -2847,7 +2770,7 @@ export class ClaudeSession {
   }
 
   // -------------------------------------------------------------------------
-  // Liveness watchdog (§3.1)
+  // Liveness watchdog
   // -------------------------------------------------------------------------
 
   private noteActivity(): void {
@@ -2862,8 +2785,8 @@ export class ClaudeSession {
   }
 
   private scheduleWatchdog(): void {
-    // No goal window here, on purpose (goals §5.2 widens only the host's
-    // watchdog): a Claude goal turn ends whenever its evaluation is deferred,
+    // No goal window here, on purpose (only the host's watchdog is widened):
+    // a Claude goal turn ends whenever its evaluation is deferred,
     // so it is never silent for longer than an ordinary turn.
     const window = this.hasOpenTool
       ? TURN_LIVENESS_WINDOWS.activeToolMs
@@ -2890,7 +2813,7 @@ export class ClaudeSession {
       return;
     }
     // Paused entirely while an approval or a user-input request is pending: a
-    // turn waiting on a human is not a stalled turn (§3.1).
+    // turn waiting on a human is not a stalled turn.
     if (this.pendingApprovals.size > 0 || this.pendingUserInputs.size > 0) {
       this.scheduleWatchdog();
       return;
@@ -2923,13 +2846,6 @@ export class ClaudeSession {
       this.record = { ...this.record, activeTurnId: undefined };
     }
   }
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return typeof error === "string" ? error : JSON.stringify(error);
 }
 
 /**

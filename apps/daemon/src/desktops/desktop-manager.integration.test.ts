@@ -2,29 +2,23 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DesktopSummary, DesktopWindowsPayload } from "@orquester/api";
 import { desktopRuntimeDir, desktopsIndexPath, desktopsRuntimeDir } from "@orquester/config";
 import { setSessionNodePreload } from "../plugins/session-env.ts";
-import { Tmux, tmuxAvailable, tmuxVersionOk } from "../tmux.ts";
-import { DesktopHostProbe, resolveTool } from "./host-status.ts";
+import { Tmux } from "../tmux.ts";
+import { DesktopHostProbe } from "./host-status.ts";
 import { desktopSessionName } from "./host-env.ts";
+import { desktopSkipReason, liveMembers, nextEvent, untilDesktop } from "./integration-testing.ts";
 import { DesktopManager, type DesktopTmux } from "./manager.ts";
 
-// Desktop spec §13.4 steps 1–5 and 7, for real: Xvnc, Openbox and xterm in a
-// temp appdir on a throwaway `tmux -S` server — never the daemon's. Every wait
-// is an event (manager events, fs.watch inside the manager) with a timeout.
+// for real: Xvnc, Openbox and xterm in a temp appdir on a throwaway `tmux -S`
+// server — never the daemon's. Every wait is an event (manager events,
+// fs.watch inside the manager) with a timeout.
 
-const REQUIRED = ["Xvnc", "openbox", "dbus-daemon", "tmux", "xterm"];
-const missing = REQUIRED.filter((tool) => resolveTool(tool) === null);
-const skipReason =
-  missing.length > 0
-    ? `missing ${missing.join(", ")}`
-    : !tmuxAvailable() || !tmuxVersionOk()
-      ? "tmux ≥ 3.2 unavailable"
-      : null;
+const skipReason = desktopSkipReason("xterm");
 
 const SECRET = "s3cr3t-launch-value";
 const EXIT_COMMAND = "sh -c 'exit 3'";
@@ -68,60 +62,10 @@ function makeManager(): DesktopManager {
   });
 }
 
-/** Resolve with the first `event` payload matching `predicate`, or reject after `timeoutMs`. */
-function nextEvent<T>(
-  emitter: DesktopManager,
-  event: "updated" | "windows",
-  predicate: (payload: T) => boolean,
-  timeoutMs: number
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const listener = (payload: T) => {
-      if (!predicate(payload)) return;
-      clearTimeout(timer);
-      emitter.off(event, listener as never);
-      resolve(payload);
-    };
-    const timer = setTimeout(() => {
-      emitter.off(event, listener as never);
-      reject(new Error(`timed out waiting for ${event}`));
-    }, timeoutMs);
-    emitter.on(event, listener as never);
-  });
-}
-
-/** Wait until the desktop's summary satisfies `predicate` (checked now, then on every update). */
-async function until(predicate: (summary: DesktopSummary) => boolean, timeoutMs = 15_000): Promise<DesktopSummary> {
-  const current = manager.get(desktopId);
-  if (current && predicate(current)) return current;
-  return nextEvent<DesktopSummary>(
-    manager,
-    "updated",
-    (summary) => summary.id === desktopId && predicate(summary),
-    timeoutMs
-  );
-}
+const until = (predicate: (summary: DesktopSummary) => boolean) => untilDesktop(manager, desktopId, predicate);
 
 async function readPgid(appId: string): Promise<number> {
   return Number((await readFile(join(desktopRuntimeDir(appdir, desktopId), "apps", `${appId}.pgid`), "utf8")).trim());
-}
-
-/** Live (non-zombie) processes whose process group is in `pgids`, from /proc. */
-async function liveMembers(pgids: Set<number>): Promise<string[]> {
-  const found: string[] = [];
-  for (const entry of await readdir("/proc")) {
-    if (!/^\d+$/.test(entry)) continue;
-    let stat: string;
-    try {
-      stat = await readFile(`/proc/${entry}/stat`, "utf8");
-    } catch {
-      continue;
-    }
-    const close = stat.lastIndexOf(")");
-    const [state, , pgrp] = stat.slice(close + 2).split(" ");
-    if (pgids.has(Number(pgrp)) && state !== "Z") found.push(`${entry} ${stat.slice(0, close + 1)} ${state}`);
-  }
-  return found;
 }
 
 before(async () => {

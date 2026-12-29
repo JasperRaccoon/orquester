@@ -6,13 +6,14 @@ use super::state::PendingCompaction;
 use claude_sdk::SDKMessage;
 use orq_adapter_claude_1::agent_host::adapters::claude::classify::{safe_json, trimmed_string};
 use orq_adapter_claude_1::agent_host::adapters::claude::usage::{CompactBoundarySnapshotInput, compact_boundary_snapshot};
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AuthStatusPayload, HookCompletedPayload, HookOutcome, HookProgressPayload, HookStartedPayload, ModelReroutedPayload, RuntimeErrorClass,
     RuntimeEvent, RuntimeEventBody, RuntimeEventRaw, RuntimeSessionState, RuntimeThreadState, ThreadStartedPayload,
     ThreadStateChangedPayload, ToolDeniedPayload, ToolProgressPayload,
 };
 use rt::json::{self, Map, Value};
-use rt::str16;
+use rt::{Error, Result, str16};
 
 /// Wire-only frames that are real but absent from the SDK's exported union. `command_lifecycle` alone is two or three frames per turn
 /// (fixtures README observation 6); without this they would each become a spurious `runtime.warning`.
@@ -32,8 +33,8 @@ fn preview_unknown_sdk_content(message: &Value) -> Option<String> {
     if fields.is_empty() {
         return None;
     }
-    let preview = safe_json(&fields)?;
-    Some(if str16::len(&preview) > 200 { format!("{}...", str16::slice(&preview, 0, 197)) } else { preview })
+    let preview = safe_json(&scrub_frame(&fields.into(), &[]))?;
+    Some(if str16::len(&preview) > 200 { format!("{}...", &preview[..str16::byte_index(&preview, 197)]) } else { preview })
 }
 
 /// `<kind> is not handled`, with a preview of what it carried.
@@ -57,6 +58,21 @@ fn required(message: &SDKMessage, key: &str) -> String {
 /// The string field `key`, when it is one and says something.
 fn said(message: &SDKMessage, key: &str) -> Option<String> {
     json::non_empty(message.str(key)).map(str::to_owned)
+}
+
+/// The error JS raises when there is nothing to read the property `key` from.
+fn nothing_to_read(key: &str) -> Error {
+    Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"))
+}
+
+/// `value`, an object whose property `key` is read next; anything else is as good as missing.
+pub(super) fn holder<'v>(value: Option<&'v Value>, key: &str) -> Result<&'v Value> {
+    value.filter(|value| value.is_object()).ok_or_else(|| nothing_to_read(key))
+}
+
+/// `value`, a string whose property `key` is read next.
+pub(super) fn text_holder<'v>(value: Option<&'v Value>, key: &str) -> Result<&'v str> {
+    value.and_then(Value::as_str).ok_or_else(|| nothing_to_read(key))
 }
 
 /// `compact_metadata.preserved_messages.anchor_uuid`, falling back to `preserved_segment.anchor_uuid`: the same uuid in every capture, but the
@@ -95,21 +111,35 @@ impl ClaudeNormalizer {
         if summary.is_some() {
             return events;
         }
+        events.extend(self.guarded(message, self.frame_events(message)));
+        events
+    }
 
+    /// What one frame means, or the error row for a frame whose shape the CLI changed under this adapter: it ends neither the message loop nor
+    /// the turn a held frame is replayed into.
+    pub(super) fn guarded(&self, message: &SDKMessage, read: Result<Vec<RuntimeEvent>>) -> Vec<RuntimeEvent> {
+        read.unwrap_or_else(|error| {
+            let text = format!("Failed to process a Claude frame: {}", error.message());
+            vec![self.error(&text, RuntimeErrorClass::Unknown, Some(message.as_value().clone()), None)]
+        })
+    }
+
+    fn frame_events(&self, message: &SDKMessage) -> Result<Vec<RuntimeEvent>> {
+        let mut events = Vec::new();
         let kind = message.type_();
         if UNDECLARED_TOP_LEVEL_TYPES.contains(&kind) {
             // Wire-only bookkeeping with no user-facing lifecycle.
-            return events;
+            return Ok(events);
         }
         match kind {
             // Declared by the SDK (`SDKActiveGoalMessage`) but only in its stdout union, never in `SDKMessage`; it is not bookkeeping to drop:
-            // it IS the goal (goals §6.1.6).
+            // it IS the goal.
             "active_goal" => events.extend(self.handle_active_goal(message)),
-            "stream_event" => events.extend(self.handle_stream_event(message)),
+            "stream_event" => events.extend(self.handle_stream_event(message)?),
             "user" => events.extend(self.handle_user_message(message)),
             "assistant" => events.extend(self.handle_assistant_message(message)),
             "result" => events.extend(self.handle_result_message(message)),
-            "system" => events.extend(self.handle_system_message(message)),
+            "system" => events.extend(self.handle_system_message(message)?),
             "tool_progress" => events.push(self.tool_progress_event(message)),
             "auth_status" => {
                 let raw = RuntimeEventRaw {
@@ -119,13 +149,13 @@ impl ClaudeNormalizer {
                 let output = message.get("output").and_then(Value::as_array);
                 let payload = AuthStatusPayload {
                     is_authenticating: message.get("isAuthenticating").and_then(Value::as_bool),
-                    output: output.map(|lines| lines.iter().map(json::string).collect()),
+                    output: output.map(|lines| lines.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
                     error: message.str("error").map(str::to_owned),
                 };
                 events.push(RuntimeEvent::new(self.active_base(Some(raw)), RuntimeEventBody::AuthStatus(payload)));
             }
             "rate_limit_event" => events.extend(self.handle_rate_limit_event(message)),
-            // Deliberately consumed: `tool.summary`, `prompt_suggestion` and a CLI-side conversation-id swap have no surface in the §4.2 union,
+            // Deliberately consumed: `tool.summary`, `prompt_suggestion` and a CLI-side conversation-id swap have no surface in the union,
             // and this adapter keeps its own thread identity and resume cursor.
             "tool_use_summary" | "prompt_suggestion" | "conversation_reset" => {}
             _ => {
@@ -134,7 +164,7 @@ impl ClaudeNormalizer {
                 events.push(self.warning(&text, Some(message.as_value().clone()), None));
             }
         }
-        events
+        Ok(events)
     }
 
     /// A call's heartbeat, owned by the CALL: the in-flight tool's owner, else the agent its frame's `parent_tool_use_id` names. `task_id`
@@ -208,7 +238,7 @@ impl ClaudeNormalizer {
     }
 
     /// `thread.started`, once, and the CLI's session id whenever a frame carries one. A `hook_*` frame carries no durable session id and must
-    /// not move the resume cursor (§4.5 "Traps").
+    /// not move the resume cursor.
     fn ensure_thread_id(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
         let Some(session_id) = json::non_empty(message.session_id()) else {
             return Vec::new();
@@ -225,11 +255,11 @@ impl ClaudeNormalizer {
     }
 
     /// The `system` subtypes.
-    fn handle_system_message(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
+    fn handle_system_message(&self, message: &SDKMessage) -> Result<Vec<RuntimeEvent>> {
         let subtype = message.subtype().unwrap_or_default();
         if UNDECLARED_SYSTEM_SUBTYPES.contains(&subtype) {
             // Informational CLI notices; the work log already shows the underlying git/gh tool calls.
-            return Vec::new();
+            return Ok(Vec::new());
         }
 
         let raw_subtype = js_string(message.get("subtype"));
@@ -238,9 +268,9 @@ impl ClaudeNormalizer {
             ..sdk_raw(format!("claude/system/{raw_subtype}"), message.as_value().clone())
         };
         let detail = || Some(message.as_value().clone());
-        let running = |reason: String| self.session_state_changed(RuntimeSessionState::Running, Some(&reason), None);
+        let running = |reason: String| self.session_state_changed(RuntimeSessionState::Running, Some(&reason));
 
-        match subtype {
+        Ok(match subtype {
             "init" => self.handle_init(message, raw),
             "status" => self.handle_status(message, raw),
             "compact_boundary" => {
@@ -277,12 +307,9 @@ impl ClaudeNormalizer {
 
             "task_started" => self.handle_task_started(message, raw),
             "task_progress" => self.handle_task_progress(message, raw),
-            "task_updated" => self.handle_task_updated(message, raw),
+            "task_updated" => self.handle_task_updated(message, raw)?,
             "task_notification" => self.handle_task_notification(message, raw),
-            "background_tasks_changed" => {
-                self.handle_background_tasks_changed(message);
-                Vec::new()
-            }
+            "background_tasks_changed" => self.handle_background_tasks_changed(message)?,
 
             // A transport-level retry heartbeat. Surfacing each attempt as a warning spammed T3's work log during a 502 storm; the terminal
             // result reports the real failure. Keep the session visibly alive.
@@ -295,7 +322,7 @@ impl ClaudeNormalizer {
                     Some("running" | "requires_action") => RuntimeSessionState::Running,
                     _ => RuntimeSessionState::Ready,
                 };
-                self.session_state_changed(state, Some(&format!("session_state:{}", js_string(message.get("state")))), None)
+                self.session_state_changed(state, Some(&format!("session_state:{}", js_string(message.get("state")))))
             }
 
             "notification" => match message.str("priority") {
@@ -333,11 +360,10 @@ impl ClaudeNormalizer {
                     raw: Some(raw),
                     ..Default::default()
                 });
-                let reason = message.get("decision_reason").or_else(|| message.get("message"));
                 let payload = ToolDeniedPayload {
                     tool_name: required(message, "tool_name"),
                     tool_use_id,
-                    reason: reason.and_then(Value::as_str).map(str::to_owned),
+                    reason: message.str("decision_reason").or_else(|| message.str("message")).map(str::to_owned),
                     agent_id,
                 };
                 vec![RuntimeEvent::new(base, RuntimeEventBody::ToolDenied(payload))]
@@ -348,12 +374,12 @@ impl ClaudeNormalizer {
                 vec![self.error(&text, RuntimeErrorClass::ProviderError, detail(), None)]
             }
 
-            // Several per second during extended thinking (fixtures README observation 6). The §4.2 union has no thinking-progress event, and one
+            // Several per second during extended thinking (fixtures README observation 6). The union has no thinking-progress event, and one
             // runtime event per frame would flood the bus for a shimmer the reasoning deltas already drive. Consumed deliberately.
             "thinking_tokens" => Vec::new(),
 
-            // Inner protocol/UX detail with no §4.2 surface, consumed deliberately so none of them masquerades as an unknown-subtype warning.
-            // `files_persisted` is in T3's union but excluded from ours (§4.2).
+            // Inner protocol/UX detail with no surface, consumed deliberately so none of them masquerades as an unknown-subtype warning.
+            // `files_persisted` is in T3's union but excluded from ours.
             "local_command_output"
             | "plugin_install"
             | "commands_changed"
@@ -367,17 +393,17 @@ impl ClaudeNormalizer {
                 let text = describe_unknown_sdk_message(&format!("Claude system message '{raw_subtype}'"), message);
                 vec![self.warning(&text, detail(), None)]
             }
-        }
+        })
     }
 
     /// `system/status`: ~3 per turn (fixtures README observation 6), deduped on the derived state, so the bus does not carry one event per frame.
-    /// Every status maps to session `running` (`waiting` is derived from an unresolved request and is never emitted, §4.2), but `compacting`
+    /// Every status maps to session `running` (`waiting` is derived from an unresolved request and is never emitted), but `compacting`
     /// ALSO opens a thread phase, because a `/compact` turn spends minutes with no assistant output and a generic "Working" is a lie the user
     /// cannot read.
     fn handle_status(&self, message: &SDKMessage, raw: RuntimeEventRaw) -> Vec<RuntimeEvent> {
         let status = message.get("status").filter(|status| !status.is_null());
         let reason = format!("status:{}", status.map_or_else(|| "active".to_owned(), json::string));
-        let mut events = self.session_state_changed(RuntimeSessionState::Running, Some(&reason), None);
+        let mut events = self.session_state_changed(RuntimeSessionState::Running, Some(&reason));
         if message.str("status") == Some("compacting") {
             if !self.compacting.replace(true) {
                 let payload = ThreadStateChangedPayload::new(RuntimeThreadState::Compacting);
@@ -413,7 +439,7 @@ impl ClaudeNormalizer {
         }
         let compact_metadata = message.get("compact_metadata");
         // `preserved_messages.all_uuids` names exactly the messages that survived the compaction, which is what lets a rollback say "that anchor
-        // is gone" precisely instead of failing a deep-equal scan later (§4.5 "or a compaction in between", fixtures README observation 17).
+        // is gone" precisely instead of failing a deep-equal scan later (fixtures README observation 17).
         *self.preserved_message_uuids.borrow_mut() = read_preserved_uuids(compact_metadata);
         let snapshot = compact_boundary_snapshot(CompactBoundarySnapshotInput {
             compact_metadata,

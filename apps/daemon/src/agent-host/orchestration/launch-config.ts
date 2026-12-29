@@ -1,6 +1,6 @@
 /**
- * Agent host — the per-thread launch configuration (spec §3.1 "Launch
- * environment for provider children", §6.1).
+ * Agent host — the per-thread
+ * launch configuration.
  *
  * `CreateHostThreadRequest` carries `launchEnv` / `unsetEnv` / `homePath`:
  * **exactly** what a terminal launch of the same registry entry gets today,
@@ -13,7 +13,7 @@
  *
  * It has to be **persisted**, and that is the whole reason this module exists.
  * The daemon sends it once, at create. A session is started long afterwards —
- * by lazy recovery (§4.1) or by the §3.3 reconcile, both of which can run in a
+ * by lazy recovery or by the reconcile, both of which can run in a
  * host that started after the daemon did. A host that kept this in memory would
  * relaunch a thread without its launcher env (an `opencode.env` proxy, the
  * account home) and talk to the wrong endpoint, or as the wrong identity,
@@ -25,16 +25,17 @@
  * directory, so it needs no cascade of its own.
  */
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
+import { isRecord } from "@orquester/config/json";
 
 import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "../host-protocol.ts";
-import { parseHostThreadBox } from "../boxes/launch-info.ts";
+import { parseHostThreadBox, stringList, stringRecord } from "../boxes/launch-info.ts";
 
 export interface ThreadLaunchConfig {
   /** Layered over the adapter's own extras; the daemon's values win. */
   launchEnv?: Record<string, string>;
-  /** Ambient vars removed from the built env — the `unset` half of §3.1. */
+  /** Ambient vars removed from the built env — the `unset` half. */
   unsetEnv?: string[];
   /** The daemon's resolved absolute home dir. Never on a client wire. */
   homePath?: string;
@@ -50,13 +51,13 @@ export interface ThreadLaunchConfig {
   profile?: HostThreadProfile;
   /**
    * The file named a `profile` that does not read, so the session start FAILS
-   * rather than quietly launching a profile thread as Global (spec 2026-10-18
-   * §2 anti-goals). Set on load and kept by a rewrite of the same config (a
+   * rather than quietly launching a profile thread as Global.
+   * Set on load and kept by a rewrite of the same config (a
    * rolled-back switch); a profile switch writes a fresh config without it.
    */
   profileUnreadable?: true;
   /**
-   * boxes: the box the thread's CLI runs in (spec 2026-10-19 §8.5), handed to the adapter as
+   * boxes: the box the thread's CLI runs in, handed to the adapter as
    * `StartSessionInput.box`. Omitted: this machine.
    */
   box?: HostThreadBox;
@@ -70,15 +71,13 @@ export interface ThreadLaunchConfig {
 export interface LaunchConfigStore {
   load(threadId: string): Promise<ThreadLaunchConfig | null>;
   save(threadId: string, config: ThreadLaunchConfig): Promise<void>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  /** The thread is left with no launch config; fine when it had none. */
+  remove(threadId: string): Promise<void>;
 }
 
 /**
  * Field-wise validation with a fallback, never raw `JSON.parse` output reaching
- * typed code (AGENTS.md): this file outlives the build that wrote it (§8), so
+ * typed code (AGENTS.md): this file outlives the build that wrote it, so
  * an unreadable or half-understood one degrades to "no launcher env" rather
  * than failing the thread.
  */
@@ -87,25 +86,10 @@ function parseThreadLaunchConfig(value: unknown): ThreadLaunchConfig | null {
     return null;
   }
   const config: ThreadLaunchConfig = {};
-  if (isRecord(value.launchEnv)) {
-    const env: Record<string, string> = {};
-    for (const [key, entry] of Object.entries(value.launchEnv)) {
-      if (key.length > 0 && typeof entry === "string") {
-        env[key] = entry;
-      }
-    }
-    if (Object.keys(env).length > 0) {
-      config.launchEnv = env;
-    }
-  }
-  if (Array.isArray(value.unsetEnv)) {
-    const names = value.unsetEnv.filter(
-      (name): name is string => typeof name === "string" && name.length > 0
-    );
-    if (names.length > 0) {
-      config.unsetEnv = names;
-    }
-  }
+  const launchEnv = stringRecord(value.launchEnv);
+  if (Object.keys(launchEnv).length > 0) config.launchEnv = launchEnv;
+  const unsetEnv = stringList(value.unsetEnv);
+  if (unsetEnv.length > 0) config.unsetEnv = unsetEnv;
   if (typeof value.homePath === "string" && value.homePath.length > 0) {
     config.homePath = value.homePath;
   }
@@ -174,25 +158,10 @@ function parseServerPool(value: unknown): HostThreadServerPool | undefined {
     return undefined;
   }
   const pool: HostThreadServerPool = { key: value.key };
-  if (isRecord(value.env)) {
-    const env: Record<string, string> = {};
-    for (const [key, entry] of Object.entries(value.env)) {
-      if (key.length > 0 && typeof entry === "string") {
-        env[key] = entry;
-      }
-    }
-    if (Object.keys(env).length > 0) {
-      pool.env = env;
-    }
-  }
-  if (Array.isArray(value.unsetEnv)) {
-    const names = value.unsetEnv.filter(
-      (name): name is string => typeof name === "string" && name.length > 0
-    );
-    if (names.length > 0) {
-      pool.unsetEnv = names;
-    }
-  }
+  const env = stringRecord(value.env);
+  if (Object.keys(env).length > 0) pool.env = env;
+  const unsetEnv = stringList(value.unsetEnv);
+  if (unsetEnv.length > 0) pool.unsetEnv = unsetEnv;
   return pool;
 }
 
@@ -255,6 +224,10 @@ export function createFileLaunchConfigStore(options: { rootDir: string }): Launc
         mode: 0o600
       });
       await rename(tmp, path);
+    },
+
+    async remove(threadId: string): Promise<void> {
+      await rm(pathFor(threadId), { force: true });
     }
   };
 }

@@ -1,4 +1,4 @@
-//! The GPT Image service through its one operation and its settings: account choice, the login path, upstream answers (the spike's redacted fixtures,
+//! The GPT Image service through its one operation and its settings: account choice, the login path, upstream answers (the redacted fixtures,
 //! `gpt-image/fixtures/README.md`), the request it builds, and the settings routes. The network is a fake `fetch`; logins are a fake accounts port.
 use super::super::accounts::CodexLogin;
 use super::super::routes::{GptImageRoutesDeps, register_gpt_image_routes};
@@ -6,11 +6,12 @@ use super::super::tool_port::GptImageToolImage;
 use super::super::upstream::{CHATGPT_IMAGES_URL, MAX_ATTEMPTS};
 use super::*;
 use fastify::{Fastify, FastifyOptions, Inject};
-use orq_api_5::api_pkg::gpt_image_routes;
+use orq_api_5::api_pkg::{ChatImageMimeType, gpt_image_routes};
 use orq_root_4::agent_accounts::{AccountRefreshOutcome, ManagedAgent, RefreshNowOptions};
 use rt::date::{Date, utc};
 use rt::fetch::{ReadableStream, Response, ResponseInit, fetch_fn};
 use rt::http::HttpHeaders;
+use rt::promise::Deferred;
 
 const HOUR: i64 = 60 * 60_000;
 
@@ -315,7 +316,7 @@ async fn a_token_with_an_absurd_expiry_is_due_for_renewal() {
     assert!(held.requests.borrow().is_empty());
 }
 
-/// a refused token is renewed once; refused again, the account is flagged as needing sign-in (spike 401 fixture)
+/// a refused token is renewed once; refused again, the account is flagged as needing sign-in (401 fixture)
 #[rt::test]
 async fn a_refused_token_is_renewed_once_and_refused_again_the_account_is_flagged() {
     let h = harness([account("a")]).await;

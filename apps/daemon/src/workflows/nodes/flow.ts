@@ -1,4 +1,4 @@
-// Automated workflows — the flow blocks: IF, Switch, Merge, Stop, and the triggers (spec §3.2, §4).
+// Automated workflows — the flow blocks: IF, Switch, Merge, Stop, and the triggers.
 // They read the run context and choose a handle; a `matches` rule runs in a worker (regex-worker.ts).
 
 import { evaluateRulesAsync, evaluateSwitchAsync, type ExpressionContext, type RuleMatcher, type WorkflowNodeType } from "@orquester/api";
@@ -13,7 +13,7 @@ function ruleContext<T extends WorkflowNodeType>(ctx: NodeExecutionContext<T>): 
   return { ...ctx.expressionContext(), secrets: ctx.secrets };
 }
 
-/** A trigger's output is the event that fired the run (§6). */
+/** A trigger's output is the event that fired the run. */
 export function createTriggerExecutors(): [NodeExecutor<"trigger.manual">, NodeExecutor<"trigger.schedule">, NodeExecutor<"trigger.git">] {
   const make = <T extends "trigger.manual" | "trigger.schedule" | "trigger.git">(type: T): NodeExecutor<T> => ({
     type,

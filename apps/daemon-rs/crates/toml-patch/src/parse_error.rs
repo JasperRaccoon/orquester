@@ -48,6 +48,12 @@ impl ErrorClass for ParseError {
     }
 }
 
+/// A parser error's text without the line it quotes, which can hold a secret (an MCP server's env value).
+pub fn error_text(error: &Error) -> String {
+    let at = error.message().strip_prefix("Error parsing TOML (").and_then(|rest| rest.split_once("):\n")?.0.split_once(", "));
+    at.map_or_else(|| "Not valid TOML.".to_owned(), |(line, column)| format!("Not valid TOML (line {line}, column {column})."))
+}
+
 pub(crate) fn err<T>(input: &[u16], position: Position, message: impl AsRef<str>) -> rt_core::Result<T> {
     Err(Error::from(ParseError::new(input, position, message)))
 }

@@ -239,7 +239,7 @@ fn only_entries_that_stay_inside_pass() {
         return;
     }
     let link = Some(r"link .* points outside");
-    let cases: [(&[CraftedEntry], Option<&str>); 10] = [
+    let cases: [(&[CraftedEntry], Option<&str>); 13] = [
         (&[], None),
         (&[("Payload/Demo.app/Current", Symlink, "Info.plist"), ("Payload/Demo.app/up", Symlink, "../Demo.app/Info.plist")], None),
         (&[("../escape.txt", File, "x")], Some("points outside")),
@@ -250,6 +250,10 @@ fn only_entries_that_stay_inside_pass() {
         (&[("Payload/a b -> c.txt", File, "x")], None),
         (&[("Payload/hard", Hardlink, "Payload/Demo.app/Info.plist")], None),
         (&[("Payload/hard", Hardlink, "../outside")], link),
+        // `x/y/l` leads to the root, so the file system takes `x/y/l/../..` two levels above it.
+        (&[("x/y/l", Symlink, "../.."), ("m", Symlink, "x/y/l/../..")], Some(r#"link "m" points outside"#)),
+        (&[("x/y/l", Symlink, "../.."), ("x/y/L/m", Symlink, "../..")], Some(r#"entry "x/y/L/m" is inside a link"#)),
+        (&[("x/y/l", Symlink, "../.."), ("h", Hardlink, "x/y/l")], Some(r#"link "h" points outside"#)),
     ];
     for (more, problem) in cases {
         let entries = [&APP, more].concat();

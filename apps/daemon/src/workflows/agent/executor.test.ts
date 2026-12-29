@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentBlockOutput } from "./executor.ts";
-import { account, agentNode, fakePrompts, testWorkflow } from "./testing/fake-context.ts";
-import { Scenario } from "./testing/scenario.ts";
+import { byAccount } from "./testing/fake-chat-host.ts";
+import { account, agentNode, fakePrompts, SimulatedCrash, testWorkflow } from "./testing/fake-context.ts";
+import { errorOf, outputOf, Scenario } from "./testing/scenario.ts";
 
 const CLAUDE = [account("claude", "a1", "alpha"), account("claude", "a2", "beta"), account("claude", "a3", "gamma")];
-function outputOf(result: Awaited<ReturnType<Scenario["run"]>>["result"]): AgentBlockOutput {
-  assert.equal(result.status, "succeeded", JSON.stringify(result));
-  return (result as { output: AgentBlockOutput }).output;
-}
+const DEFAULTS = { strategy: "least-used", includeSystem: false, soonestResetWindow: "weekly", leastUsedMetric: "max", unknownUsage: "last" } as const;
 
 test("happy path: creates the session like the MCP, sends the prompt with the autonomy note, returns the last message", async () => {
   const json = '{"fixed":3,"skipped":[]}';
@@ -77,8 +75,7 @@ test("continue-session mode without an upstream session fails as a validation er
   const sc = new Scenario({ accounts: CLAUDE });
   const wf = testWorkflow([agentNode("n2", { session: { kind: "continue", fromNode: "Writer" } }, "Tester")]);
   const { result } = await sc.run(wf, "n2");
-  assert.equal(result.status, "failed");
-  assert.equal((result as { error: { kind: string } }).error.kind, "validation");
+  assert.equal(errorOf(result).kind, "validation");
   assert.equal(sc.host.sessions.size, 0);
 });
 
@@ -110,8 +107,7 @@ test("a failed variable read fails the block naming it, and no session is create
   const sc = new Scenario({ accounts: CLAUDE, prompts: fakePrompts({ failVariable: "diff" }) });
   const wf = testWorkflow([agentNode("n1", { prompt: { kind: "text", text: "Review {diff}" } })]);
   const { result } = await sc.run(wf, "n1");
-  assert.equal(result.status, "failed");
-  const error = (result as { error: { kind: string; message: string } }).error;
+  const error = errorOf(result);
   assert.equal(error.kind, "expression");
   assert.match(error.message, /\{diff\}/);
   assert.equal(sc.host.sessions.size, 0);
@@ -121,7 +117,7 @@ test("a missing saved prompt fails the block", async () => {
   const sc = new Scenario({ accounts: CLAUDE });
   const wf = testWorkflow([agentNode("n1", { prompt: { kind: "saved", promptId: "gone" } })]);
   const { result } = await sc.run(wf, "n1");
-  assert.equal((result as { error: { kind: string } }).error.kind, "validation");
+  assert.equal(errorOf(result).kind, "validation");
 });
 
 test("questions are answered autonomously: custom text where allowed, else (Recommended), else the first option — message-mode too, never dismissed", async () => {
@@ -180,7 +176,7 @@ test("whenOnlyWatchLoopsRemain: finish ends after a 60 s grace; wait keeps waiti
 
   const sc2 = new Scenario({ accounts: CLAUDE, behaviour });
   const { result } = await sc2.run(testWorkflow([agentNode("n1", { whenOnlyWatchLoopsRemain: "wait", maxMinutes: 10 })]), "n1");
-  assert.equal((result as { error: { kind: string } }).error.kind, "timeout");
+  assert.equal(errorOf(result).kind, "timeout");
 });
 
 test("a wake that becomes a turn only 20 s after the background work ended is still waited for (a held Claude wake)", async () => {
@@ -218,11 +214,36 @@ test("a quiet window catches a wake that comes right after the turn settles", as
   assert.equal(out.text, "woken");
 });
 
+test("a limit is put on the account it hit: after a user switched the chat's account the new one, before it the old one", async () => {
+  const user = async (sc: Scenario, name: "account" | "turn", body: Record<string, unknown>) => {
+    const session = sc.host.sessionsOwnedBy("n1")[0]!;
+    assert.equal((await sc.host.request("POST", `/api/sessions/${session.id}/${name}`, { body: { commandId: `user-${name}`, ...body } })).status, 200);
+  };
+  const hops = (out: AgentBlockOutput) => out.hops.map((h) => [h.accountId, h.via, h.reason]);
+  const wf = testWorkflow([agentNode("n1")]);
+
+  const after = new Scenario({ accounts: CLAUDE, behaviour: byAccount({ a1: [{ kind: "say", text: "from a1" }], a2: [{ kind: "limit" }] }) });
+  // The turn is over and the block's quiet window runs when the user moves the chat and writes on.
+  after.clock.setTimeout(() => void user(after, "account", { accountId: "a2" }).then(() => user(after, "turn", { input: "go on" })), 2_000);
+  const moved = outputOf((await after.run(wf, "n1")).result);
+  assert.deepEqual(Object.keys(after.cooldowns.entries), ["claude:a2"], "a1 hit nothing");
+  assert.deepEqual(hops(moved), [["a1", "initial", undefined], ["a2", "switched", "usage_limit"], ["a1", "switched", undefined]]);
+
+  // The limit and the switch both came before the block looked again.
+  const before = new Scenario({ accounts: CLAUDE, behaviour: byAccount({ a1: [{ kind: "limit" }], a2: [{ kind: "say", text: "from a2" }] }) });
+  const first = before.context(wf, "n1", { crashAt: { phase: "watching" } });
+  await assert.rejects(before.clock.drive(before.executor().execute(first.ctx)), SimulatedCrash);
+  await user(before, "account", { accountId: "a2" });
+  const resumed = outputOf((await before.run(wf, "n1", { resumeFrom: first.persisted.at(-1)! })).result);
+  assert.equal(resumed.accountId, "a2");
+  assert.deepEqual(Object.keys(before.cooldowns.entries), ["claude:a1"]);
+  assert.deepEqual(hops(resumed), [["a1", "initial", "usage_limit"], ["a2", "switched", undefined]]);
+});
+
 test("maxMinutes interrupts the agent and fails the block with timeout", async () => {
   const sc = new Scenario({ accounts: CLAUDE, behaviour: () => [{ kind: "say", text: "working" }, { kind: "hang" }] });
   const { result } = await sc.run(testWorkflow([agentNode("n1", { maxMinutes: 30 })]), "n1");
-  assert.equal(result.status, "failed");
-  assert.equal((result as { error: { kind: string } }).error.kind, "timeout");
+  assert.equal(errorOf(result).kind, "timeout");
   assert.equal(sc.host.commandCount("interrupt"), 1);
   const turn = [...sc.host.sessions.values()][0]!.turns[0]!;
   assert.equal(turn.state, "interrupted");
@@ -241,7 +262,7 @@ test("the run's cancel interrupts the agent and ends the block cancelled", async
 test("a failed turn without a limit/auth reason is an agent_error with the host's message", async () => {
   const sc = new Scenario({ accounts: CLAUDE, behaviour: () => [{ kind: "fail", message: "The CLI crashed (exit 3)." }] });
   const { result } = await sc.run(testWorkflow([agentNode("n1")]), "n1");
-  const error = (result as { error: { kind: string; message: string } }).error;
+  const error = errorOf(result);
   assert.equal(error.kind, "agent_error");
   assert.equal(error.message, "The CLI crashed (exit 3).");
 });
@@ -294,7 +315,7 @@ test("a stored chain naming an agent this host does not offer (a removed launche
   assert.ok(fc.live().selection!.skipped.some((s) => s.agent === "claudex" && s.why === "catalog"));
 });
 
-test("Agent Profiles §5.5: a block's profileId rides the create as an unattended launch", async () => {
+test("a block's profileId rides the create as an unattended launch", async () => {
   const sc = new Scenario({ accounts: CLAUDE });
   const out = outputOf((await sc.run(testWorkflow([agentNode("n1", { profileId: "prof-1" })]), "n1")).result);
   assert.equal(out.text, "Done.");
@@ -303,12 +324,11 @@ test("Agent Profiles §5.5: a block's profileId rides the create as an unattende
   assert.equal(body.chat.unattended, true);
 });
 
-test("Agent Profiles §5.5: a missing profile fails the run at once with a clear error — no other account or agent is tried, never Global", async () => {
+test("a missing profile fails the run at once with a clear error — no other account or agent is tried, never Global", async () => {
   const sc = new Scenario({ accounts: CLAUDE });
   sc.host.profileRefusal = () => ({ code: "PROFILE_NOT_FOUND", message: 'No Agent Profile "prof-gone".' });
   const { result } = await sc.run(testWorkflow([agentNode("n1", { profileId: "prof-gone" })]), "n1");
-  assert.equal(result.status, "failed");
-  const error = (result as { error: { kind: string; message: string; detail: unknown } }).error;
+  const error = errorOf(result);
   assert.equal(error.kind, "validation");
   assert.match(error.message, /Agent Profile this block launches with \(prof-gone\) no longer exists/);
   assert.deepEqual(error.detail, { code: "PROFILE_NOT_FOUND", profileId: "prof-gone" });
@@ -317,13 +337,33 @@ test("Agent Profiles §5.5: a missing profile fails the run at once with a clear
   assert.equal(sc.host.sessions.size, 0);
 });
 
-test("Agent Profiles §5.5: a profile that failed to prepare fails the run with the preparation's reason", async () => {
+test("a profile that failed to prepare fails the run with the preparation's reason", async () => {
   const sc = new Scenario({ accounts: CLAUDE });
   sc.host.profileRefusal = () => ({ code: "PROFILE_NOT_READY", message: "The MCP server \"slack\" has no command." });
   const { result } = await sc.run(testWorkflow([agentNode("n1", { profileId: "prof-1" })]), "n1");
-  assert.equal(result.status, "failed");
-  const error = (result as { error: { kind: string; message: string } }).error;
+  const error = errorOf(result);
   assert.equal(error.kind, "agent_error");
   assert.equal(error.message, 'The Agent Profile this block launches with could not be used: The MCP server "slack" has no command.');
   assert.equal(sc.host.sessions.size, 0);
+});
+
+test("a block continuing a chat hands off to a chat with that chat's Agent Profile, not its own", async () => {
+  const accounts = [CLAUDE[0]!, account("codex", "c1", "cx-one")];
+  const chain = [
+    { agent: "claude", model: "opus", accounts: { ...DEFAULTS } },
+    { agent: "codex", model: "gpt-5", accounts: { ...DEFAULTS } }
+  ];
+  for (const profileId of ["prof-1", undefined]) {
+    const sc = new Scenario({ accounts });
+    const wf = testWorkflow([
+      agentNode("n1", { chain, ...(profileId ? { profileId } : {}) }, "Writer"),
+      agentNode("n2", { session: { kind: "continue", fromNode: "Writer" }, profileId: "prof-stale" }, "Tester")
+    ]);
+    const first = outputOf((await sc.run(wf, "n1")).result);
+    sc.host.behaviour = byAccount({ a1: [{ kind: "limit" }], c1: [{ kind: "say", text: "codex done" }] });
+    const out = outputOf((await sc.run(wf, "n2", { upstream: { Writer: first } })).result);
+    assert.equal(out.agent, "codex");
+    const creates = sc.host.calls.filter((c) => c.method === "POST" && c.path === "/api/sessions");
+    assert.deepEqual(creates.map((c) => (c.body as { profileId?: string }).profileId), [profileId, profileId]);
+  }
 });

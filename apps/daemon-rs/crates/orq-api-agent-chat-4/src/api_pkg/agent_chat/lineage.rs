@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/lineage.ts
 //!
-//! Thread lineage (spec 2026-10-14 §6): a chat thread forked from another one's message, or delegated by another thread,
+//! Thread lineage: a chat thread forked from another one's message, or delegated by another thread,
 //! remembers its parent. One spelling shared by the daemon (the tab record, the routes, the MCP), the host
 //! (`thread.created`, the head) and the UI.
 //!
@@ -9,17 +9,16 @@
 //!
 //! The request bodies here are for the callers that write them: the services check a received one as raw JSON, field by field.
 
-use super::thread::{CausedBy, lenient_int, lenient_int_opt};
+use super::thread::CausedBy;
 use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{InteractionMode, ModelSelection};
-use rt::serde_ext::lenient;
+use rt::serde_ext::{lenient, lenient_int, lenient_int_opt};
 use rt::{json, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::ops::{Deref, DerefMut};
 
 rt::string_enum! {
     /// How a child thread came to be: forked from the parent, delegated a task by it, or `opened` by it, a chat another
-    /// chat opened through `create_session` without `delegate` (unified MCP design 2026-10-15 §4.1, D-15). An older build
+    /// chat opened through `create_session` without `delegate`. An older build
     /// reads `opened` as no lineage (the record survives).
     pub enum ThreadLineageRelation {
         Fork = "fork",
@@ -56,17 +55,17 @@ pub struct ThreadLineage {
     #[serde(default, deserialize_with = "lenient")]
     pub created_at: String,
     /// How many agent links lie between the top-level thread and this one, this one's own included: every AGENT-CREATED
-    /// `delegate` or `opened` link counts (§5.6, §13 c); a fork carries its parent's, and a link the user or an external
+    /// `delegate` or `opened` link counts; a fork carries its parent's, and a link the user or an external
     /// client made adds nothing. A top-level thread's delegate: 1. Stamped by the daemon at creation, so closing a thread
     /// in the middle never resets it: the agent-depth cap (2) reads it. Absent on records written before it.
     #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub delegation_depth: Option<i64>,
-    /// A chat tool created this child (`create_session`, `delegate`, `fork_session` from a chat caller; §13 c): only such
+    /// A chat tool created this child (`create_session`, `delegate`, `fork_session` from a chat caller): only such
     /// children are the parent agent's own, counted by the open children cap and the only ones it may stop, rewind,
     /// compact, close or reconfigure. On the wire `true` or absent.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub agent_created: bool,
-    /// This thread inherits workflow ownership (§5.4): its creator was owned by a workflow, or itself carried this marker.
+    /// This thread inherits workflow ownership: its creator was owned by a workflow, or itself carried this marker.
     /// Stamped by the DAEMON at creation from the creator's tab (never from a request body), so the trait survives the
     /// creator's tab closing. Its absence proves nothing (older records fall back to the walk). `true` or absent.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
@@ -170,7 +169,7 @@ rt::string_enum! {
     }
 }
 
-/// Which part of the parent a fork keeps, by message (§6). Providers fork at turn boundaries, so the cut is the message's
+/// Which part of the parent a fork keeps, by message. Providers fork at turn boundaries, so the cut is the message's
 /// TURN: an assistant message keeps every turn through its own; a user message keeps every turn before its own (the
 /// client offers its text as the fork's draft). No message: the latest settled turn and everything before it.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -187,7 +186,7 @@ pub struct ThreadForkTarget {
     pub role: Option<ThreadForkRole>,
 }
 
-/// `POST /api/sessions/:id/fork`. `extends ThreadForkTarget`: derefs to it, and is one flat JSON object.
+/// `POST /api/sessions/:id/fork`. `extends ThreadForkTarget`, and is one flat JSON object.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkSessionRequest {
@@ -200,12 +199,12 @@ pub struct ForkSessionRequest {
     /// it landed, across a daemon restart too, answers the tab the first created.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_id: Option<String>,
-    /// Mark the fork agent-created ([`ThreadLineage::agent_created`], §13 c). PRINCIPAL-GATED: honoured only when the
+    /// Mark the fork agent-created ([`ThreadLineage::agent_created`]). PRINCIPAL-GATED: honoured only when the
     /// request's server-stamped principal is an agent whose `threadId` is the forked chat; ignored from any other caller,
     /// socket callers included. `true` or absent.
     #[serde(default, skip_serializing_if = "rt::serde_ext::is_false")]
     pub agent_created: bool,
-    /// The fork's Agent Profile (spec 2026-10-18 §5.5). `None`: the parent's. `Some(None)`: Global. An id: that profile,
+    /// The fork's Agent Profile. `None`: the parent's. `Some(None)`: Global. An id: that profile,
     /// prepared for the parent's agent and account.
     #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<Option<String>>,
@@ -227,19 +226,6 @@ pub struct ForkSessionRequest {
     /// another model still forks natively, and runs on this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
-}
-
-impl Deref for ForkSessionRequest {
-    type Target = ThreadForkTarget;
-    fn deref(&self) -> &ThreadForkTarget {
-        &self.target
-    }
-}
-
-impl DerefMut for ForkSessionRequest {
-    fn deref_mut(&mut self) -> &mut ThreadForkTarget {
-        &mut self.target
-    }
 }
 
 fn title_or_chat(title: &str) -> &str {
@@ -280,7 +266,7 @@ pub struct MergeBackRequest {
     /// never starts editing work in its parent. Absent: `Default`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interaction_mode: Option<InteractionMode>,
-    /// The exchange of the parent turn this merge causes (§8.4). SOCKET-TRUSTED: honoured from any unix-socket /
+    /// The exchange of the parent turn this merge causes. SOCKET-TRUSTED: honoured from any unix-socket /
     /// in-process caller and stripped by the remote transport, like `TurnCommandBody.causedBy`; the GUI's and external
     /// clients' merges start no exchange.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,7 +321,7 @@ rt::string_enum! {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct PendingMergeBack {
-    /// What the queued turn is (§8.3): a fork's `merge` (absent reads as `merge`), a `reply` another chat's turn produced
+    /// What the queued turn is: a fork's `merge` (absent reads as `merge`), a `reply` another chat's turn produced
     /// for this one, or a `message` sent with `reply: "wait" | "notify"` that awaits delivery. For `reply` and `message`,
     /// `child_session_id` is the other chat (the one that replied / sent) and `parent_session_id` the one that receives it.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -427,9 +413,8 @@ const fn header_label(relation: ThreadLineageRelation) -> &'static str {
 
 /// Quote a title for the header: one line, `"` and `\` escaped.
 fn quote_title(title: &str) -> String {
-    let one_line = rt::re!(r"\s+", "g").replace(title, " ");
-    let one_line = str16::slice(str16::trim(&one_line), 0, 200);
-    let one_line = if one_line.is_empty() { "Untitled" } else { &*one_line };
+    let one_line = str16::one_line(title);
+    let one_line = if one_line.is_empty() { "Untitled" } else { &one_line[..str16::byte_index(&one_line, 200)] };
     one_line.replace('\\', "\\\\").replace('"', "\\\"")
 }
 

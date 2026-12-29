@@ -10,6 +10,9 @@
  */
 
 import {
+  BOX_ARCHES,
+  BOX_DESTROYED_REASONS,
+  BOX_OSES,
   BOX_SETUP_STEP_IDS,
   BOX_STATES,
   isBoxKind,
@@ -20,7 +23,6 @@ import {
   type BlacksmithSetupStep,
   type BlacksmithSetupStepId,
   type BlacksmithSetupStepState,
-  type BoxArch,
   type BoxByoInfo,
   type ByoPairingResponse,
   type BoxConfigChangeFile,
@@ -41,7 +43,6 @@ import {
   type BoxMcpRunInBoxEntry,
   type BoxMcpRunInBoxResponse,
   type BoxOffersResponse,
-  type BoxOs,
   type BoxProjectRef,
   type BoxProviderCredentialField,
   type BoxProviderInfo,
@@ -56,13 +57,11 @@ import {
   type BoxSummary,
   type BoxWindowsImageState
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Primitives
 // ---------------------------------------------------------------------------
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
@@ -106,23 +105,11 @@ function listOf<T>(value: unknown, sanitize: (raw: unknown) => T | null, key: (i
 // Boxes
 // ---------------------------------------------------------------------------
 
-const OSES: readonly BoxOs[] = ["linux", "win32", "darwin"];
-const ARCHES: readonly BoxArch[] = ["x64", "arm64"];
 const SETUP_STATES: readonly BoxSetupStepState[] = ["pending", "running", "done", "failed", "skipped"];
-const DESTROYED_REASONS: readonly BoxDestroyedReason[] = [
-  "deleted",
-  "agent",
-  "time-limit",
-  "chat-closed",
-  "provider-gone",
-  "provider-error",
-  "provisioning-failed",
-  "orphan"
-];
 
 /** A destroyed reason this build knows, else null (a newer daemon's reason reads as plain "destroyed"). */
 export function readDestroyedReason(value: unknown): BoxDestroyedReason | null {
-  return oneOf(DESTROYED_REASONS, value) ? value : null;
+  return oneOf(BOX_DESTROYED_REASONS, value) ? value : null;
 }
 
 function sanitizeSetupStep(value: unknown): BoxSetupStep | null {
@@ -189,8 +176,8 @@ export function sanitizeBoxSummary(value: unknown): BoxSummary | null {
     size,
     sizeLabel: nonEmpty(value.sizeLabel) ? value.sizeLabel : size,
     image: stringOrNull(value.image),
-    os: oneOf(OSES, value.os) ? value.os : null,
-    arch: oneOf(ARCHES, value.arch) ? value.arch : null,
+    os: oneOf(BOX_OSES, value.os) ? value.os : null,
+    arch: oneOf(BOX_ARCHES, value.arch) ? value.arch : null,
     state,
     stateReason: stringOrNull(value.stateReason),
     destroyedReason: readDestroyedReason(value.destroyedReason),
@@ -220,13 +207,19 @@ function sanitizeByoInfo(value: unknown, fallbackName: string): BoxByoInfo {
   return { name: nonEmpty(raw.name) ? raw.name : fallbackName, pairingExpiresAt: stringOrNull(raw.pairingExpiresAt) };
 }
 
+/** The two commands a daemon answers: Mac and Linux, and Windows. Each captures the pair route's URL. */
+const PAIRING_COMMANDS = [
+  /^curl -fsSL (https?:\/\/\S+\/api\/boxes\/pair\/[A-Za-z0-9_-]+) \| sh$/,
+  /^powershell -NoProfile -ExecutionPolicy Bypass -Command "\[Net\.ServicePointManager\]::SecurityProtocol = 'Tls12'; irm '(https?:\/\/\S+\/api\/boxes\/pair\/[A-Za-z0-9_-]+)' \| iex"$/
+];
+
 /** `POST boxRoutes.byoMachines` / `byoPairing(id)`; null when anything needed is missing. */
 export function sanitizeByoPairingResponse(value: unknown): ByoPairingResponse | null {
   if (!isRecord(value) || !nonEmpty(value.command) || !nonEmpty(value.expiresAt)) return null;
   const box = sanitizeBoxSummary(value.box);
-  // The URL is unquoted: shell operators and substitutions must never be offered for pasting.
-  const command = /^curl -fsSL (https?:\/\/\S+\/api\/boxes\/pair\/[A-Za-z0-9_-]+) \| sh$/.exec(value.command);
-  if (!box || !command || /[\s'"`\\$;&|<>()]/.test(command[1]!)) return null;
+  // The URL reaches a shell: operators, quotes and substitutions must never be offered for pasting.
+  const url = PAIRING_COMMANDS.map((form) => form.exec(value.command as string)?.[1]).find((match) => match !== undefined);
+  if (!box || !url || /[\s'"`\\$;&|<>()]/.test(url)) return null;
   return { box, command: value.command, expiresAt: value.expiresAt };
 }
 
@@ -409,7 +402,6 @@ export function sanitizeBoxOffersResponse(
 // Connection, Blacksmith
 // ---------------------------------------------------------------------------
 
-/** `GET/PUT boxRoutes.connection`, `POST connectionTest`; null when it is not a settings object. */
 /** Tailscale on the daemon's machine; null when absent (older daemons) or malformed. */
 function sanitizeLocalTailscale(value: unknown): BoxLocalTailscale | null {
   if (!isRecord(value) || typeof value.installed !== "boolean") return null;
@@ -427,6 +419,7 @@ function sanitizeLocalTailscale(value: unknown): BoxLocalTailscale | null {
   };
 }
 
+/** `GET/PUT boxRoutes.connection`, `POST connectionTest`; null when it is not a settings object. */
 export function sanitizeBoxConnectionSettings(value: unknown): BoxConnectionSettings | null {
   if (!isRecord(value)) return null;
   const tailscale = isRecord(value.tailscale) ? value.tailscale : {};
@@ -490,7 +483,7 @@ export function sanitizeBlacksmithSetup(value: unknown): BlacksmithSetupResponse
 }
 
 // ---------------------------------------------------------------------------
-// Config changes (box → host, spec §8.3)
+// Config changes (box → host)
 // ---------------------------------------------------------------------------
 
 const CHANGE_STATES: readonly BoxConfigChangeState[] = ["pending", "approved", "denied", "stale"];

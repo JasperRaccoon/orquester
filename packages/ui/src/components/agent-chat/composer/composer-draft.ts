@@ -2,7 +2,7 @@
 // the composer draft per thread on *every* change (a zustand `persist` store,
 // key `t3code:composer-drafts:v1`).
 /**
- * The pure half of "what the user has not sent yet survives" (§7.4).
+ * The pure half of "what the user has not sent yet survives".
  *
  * The composer holds a live draft — text plus attachment chips, some of them
  * still uploading — and the thread store holds the persisted one
@@ -10,8 +10,8 @@
  * translations between them and the policy for *when* the write happens:
  *
  *  - {@link composerDraftToPersist} — a live draft narrowed to what can
- *    outlive the component: text, the refs of the attachments whose bytes are
- *    already on the daemon, and the carried context records.
+ *    outlive the component: text, quotes and the refs of the attachments whose
+ *    bytes are already on the daemon.
  *  - {@link loadComposerDraft} — a persisted draft turned back into chips.
  *  - {@link persistedDraftAfterSend} — a failed send put back into a persisted
  *    draft, when no composer shows the thread it was sent from any more.
@@ -27,16 +27,14 @@
  * text — and a draft over the attachment limit is held at the send gate
  * (`attachmentCountBlockSend`) until the user removes enough.
  *
- * Pure and component-free on purpose: the component is untestable here (the
- * package's test glob only walks `*.test.ts`), so everything that can be
- * decided without React is decided in this file.
+ * Pure and component-free: everything that can be decided without React is
+ * decided here.
  */
 
-import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-chat";
+import type { AttachmentRef } from "@orquester/api/agent-chat";
 
 import {
   attachmentPathOf,
-  EMPTY_DRAFT,
   type ComposerDraft,
   type ComposerQuote
 } from "../../../lib/agent-chat/composer.logic";
@@ -52,9 +50,6 @@ import {
   type ComposerSendOutcome
 } from "./composer-submission";
 import type { StagedAttachment } from "./ComposerAttachments";
-
-/** The persisted spelling of "nothing to send", re-exported for the composer. */
-export const EMPTY_PERSISTED_DRAFT: ComposerDraft = EMPTY_DRAFT;
 
 /** The minimum a live chip has to look like to be narrowed for persistence. */
 export interface PersistableAttachment {
@@ -92,23 +87,17 @@ function persistableAttachmentRefs(
 export function composerDraftToPersist(input: {
   text: string;
   attachments: readonly PersistableAttachment[];
-  context: readonly ComposerContextRecord[];
   quotes?: readonly ComposerQuote[];
 }): ComposerDraft {
   return {
     text: input.text,
     attachments: persistableAttachmentRefs(input.attachments),
-    context: [...input.context],
     ...(input.quotes && input.quotes.length > 0 ? { quotes: [...input.quotes] } : {})
   };
 }
 
 function sameAttachment(a: AttachmentRef, b: AttachmentRef): boolean {
   return a.id === b.id && a.type === b.type && a.name === b.name;
-}
-
-function sameContext(a: ComposerContextRecord, b: ComposerContextRecord): boolean {
-  return a.kind === b.kind && a.label === b.label && a.ref === b.ref;
 }
 
 /**
@@ -123,9 +112,7 @@ export function persistedDraftsEqual(a: ComposerDraft, b: ComposerDraft): boolea
   return (
     a.text === b.text &&
     a.attachments.length === b.attachments.length &&
-    a.context.length === b.context.length &&
     a.attachments.every((ref, index) => sameAttachment(ref, b.attachments[index]!)) &&
-    a.context.every((record, index) => sameContext(record, b.context[index]!)) &&
     quotesEqual(a.quotes, b.quotes)
   );
 }
@@ -134,7 +121,6 @@ export function persistedDraftsEqual(a: ComposerDraft, b: ComposerDraft): boolea
 export interface LoadedComposerDraft {
   text: string;
   attachments: StagedAttachment[];
-  context: ComposerContextRecord[];
   quotes: ComposerQuote[];
 }
 
@@ -160,27 +146,17 @@ export function readyChip(
 /**
  * Turn a persisted draft back into a live one.
  *
- * It reuses {@link decideStagedAttachmentForRef}, so a reloaded chip obeys the
- * bounds a live drop does (one chip per ref, the MIME and size bounds) — but
- * it deliberately does **not** go through the composer's `stageAttachment`:
- * that one also writes an `[Image #N]` placeholder at the caret, and the text
- * being restored alongside already contains the placeholders the user saw.
- * Staging through it would duplicate every one of them. The same holds for a
- * file's path: the restored text already carries it.
+ * Chips obey the bounds a live drop does (one per ref, MIME and size), but not
+ * through the composer's `stageAttachment`: that one also writes an image's
+ * placeholder or a file's path into the text, which already holds them.
  *
- * **Never the count** (`enforceCount: false`): every file here was in a
- * message once — a failed send restored ahead of the files staged while it was
- * in flight, two queued messages a Stop returned — and a load that kept the
- * first eight dropped the rest without a word while the text still named
- * them. A draft over the attachment limit loads whole and is held at the send gate
- * (`attachmentCountBlockSend`), which the composer's status line names.
+ * The count limit is not applied (`enforceCount: false`): every file was in a
+ * message once, so a draft over it loads whole and is held at the send gate.
  *
- * Every write of a persisted draft stages only what the MIME and size bounds
- * accept — a returned file they refuse goes into the text as its path
- * ({@link persistedDraftAfterReturn}) — so an entry they refuse here is one a
- * draft written before that rule carried. It is dropped rather than reported:
- * there is no composer notice to render into yet at load time, and the file
- * itself is still on the daemon.
+ * A ref the bounds refuse can only come from an older draft (a returned file
+ * they refuse is stored as its path in the text). It is dropped silently:
+ * there is no composer notice to render into at load time, and the file is
+ * still on the daemon.
  */
 export function loadComposerDraft(persisted: ComposerDraft): LoadedComposerDraft {
   const attachments: StagedAttachment[] = [];
@@ -192,23 +168,21 @@ export function loadComposerDraft(persisted: ComposerDraft): LoadedComposerDraft
   return {
     text: persisted.text,
     attachments,
-    context: [...persisted.context],
     quotes: [...(persisted.quotes ?? [])]
   };
 }
 
 /**
  * A send that did not go out, put back into a thread's PERSISTED draft
- * (§7.4) — for when no composer shows the thread it was sent from any more,
+ * — for when no composer shows the thread it was sent from any more,
  * so there is no live draft to put it back into.
  *
  * The restore a live draft gets, on the persisted one: loaded exactly as a
  * composer mount loads it ({@link loadComposerDraft}), then `draftAfterSend`
  * puts the send's text and chips back ahead of what it already held — what
  * was typed there since stays, behind them — and the result is narrowed back
- * for storage ({@link composerDraftToPersist}) with the draft's context
- * records as they were, and the quotes the send carried ahead of any the
- * draft holds (`mergeQuotes`). `null` when the send gives nothing back: a
+ * for storage ({@link composerDraftToPersist}) with the quotes the send
+ * carried ahead of any the draft holds (`mergeQuotes`). `null` when the send gives nothing back: a
  * refusal, or a failed Implement.
  */
 export function persistedDraftAfterSend(input: {
@@ -226,13 +200,12 @@ export function persistedDraftAfterSend(input: {
   return composerDraftToPersist({
     text: next.text,
     attachments: next.attachments,
-    context: loaded.context,
     quotes: mergeQuotes(input.quotes ?? [], loaded.quotes)
   });
 }
 
 /**
- * A message coming BACK into the composer's live draft (§7.4) — a queued
+ * A message coming BACK into the composer's live draft — a queued
  * message returned, the queue a Stop drained, a rewound message — behind what
  * the draft holds: `mergeMessageIntoDraft` at the back, the merge a failed send
  * makes the other way round, so its `[Image #N]` keep naming its own images
@@ -315,15 +288,14 @@ function withPathsAppended(text: string, refs: readonly AttachmentRef[]): string
 }
 
 /**
- * A message coming back into a thread's PERSISTED draft (§7.4), when no
+ * A message coming back into a thread's PERSISTED draft, when no
  * composer is mounted to take it: {@link draftAfterReturn} over the stored
  * refs, with the same bounds and the same fallback a mounted composer's
  * caller applies — a returned file a type or a size bound refuses is written
  * into the text as its path. So no file of the message is dropped here, the
  * count included, nor later: the next mount stages every ref this merge wrote
  * ({@link loadComposerDraft}), and the send gate holds a draft over the attachment limit.
- * The draft's own refs are kept as they are, and the message's context records
- * ride along after the draft's.
+ * The draft's own refs are kept as they are.
  */
 export function persistedDraftAfterReturn(input: {
   persisted: ComposerDraft;
@@ -337,7 +309,6 @@ export function persistedDraftAfterReturn(input: {
   return {
     text: withPathsAppended(next.text, next.unstaged),
     attachments: persistableAttachmentRefs(next.attachments),
-    context: [...input.persisted.context, ...input.message.context],
     ...(quotes.length > 0 ? { quotes } : {})
   };
 }

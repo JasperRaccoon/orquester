@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { describe,it } from "node:test";
 
 import {
-clipGoalText,
 goalSummaryMarker,
 isGoalHeldForUpdate
 } from "./goal.logic";
 
-describe("goalSummaryMarker — the tab marker, off `SessionSummary.goal` (goals §8.3)", () => {
+describe("goalSummaryMarker — the tab marker, off `SessionSummary.goal`", () => {
 
   it("draws nothing for no goal or a finished one", () => {
     assert.equal(goalSummaryMarker(null), null);
@@ -34,16 +33,7 @@ describe("goalSummaryMarker — the tab marker, off `SessionSummary.goal` (goals
   });
 });
 
-describe("final wave (5): an objective in an accessible name is capped at 200 characters", () => {
-
-  it("never splits a surrogate pair", () => {
-    const text = `${"a".repeat(198)}😀tail`;
-    const cut = clipGoalText(text);
-    assert.equal(cut, `${"a".repeat(198)}…`);
-  });
-});
-
-describe("isGoalHeldForUpdate — a deploy HELD the goal between two of its turns (goals §5.7)", () => {
+describe("isGoalHeldForUpdate — a deploy HELD the goal between two of its turns", () => {
   const paused = { status: "paused" } as const;
   const active = { status: "active" } as const;
   /** `SessionSummary.goal` as the host sends it. */

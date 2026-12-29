@@ -1,5 +1,5 @@
 /**
- * What every block has besides its own settings (workflows spec §3.1), as the
+ * What every block has besides its own settings, as the
  * inspector's "Run behaviour" section: the disabled switch (a disabled block
  * passes its input through), retries, the time limit where the block-level one
  * is the one that counts (Run workflow) — or an explanation of a stale one —,
@@ -149,49 +149,36 @@ const TimeoutField: React.FC = () => {
         It comes from an older setting, and applies because Timeout under {own.section} is empty.
       </Callout>
     );
-  } else if (timeout.kind === "overridden") {
-    const { own } = timeout;
-    callout = (
-      <Callout
-        tone="warn"
-        title={`Unused time limit: ${limit}`}
-        action={
-          <>
-            <SmallButton onClick={clear}>Clear it</SmallButton>
-            {revealField ? (
-              <SmallButton variant="ghost" onClick={() => revealField(own.field)}>
-                Show the Timeout
-              </SmallButton>
-            ) : null}
-          </>
-        }
-      >
-        Timeout under {own.section} ({own.value}) is the limit this block uses.
-      </Callout>
-    );
-  } else if (node.type === "agent") {
-    callout = (
-      <Callout
-        tone="warn"
-        title={`Unused time limit: ${limit}`}
-        action={
-          <>
-            <SmallButton onClick={clear}>Clear it</SmallButton>
-            {revealField ? (
-              <SmallButton variant="ghost" onClick={() => revealField("config.maxMinutes")}>
-                Show the agent's limit
-              </SmallButton>
-            ) : null}
-          </>
-        }
-      >
-        Agents don't read it. “Stop after” ({formatMinutes(node.config.maxMinutes)}) is what stops this one.
-      </Callout>
-    );
   } else {
+    let why: string;
+    /** The limit that counts instead: its field, and the button that shows it. */
+    let counts: { field: string; label: string } | undefined;
+    if (timeout.kind === "overridden") {
+      const { own } = timeout;
+      why = `Timeout under ${own.section} (${own.value}) is the limit this block uses.`;
+      counts = { field: own.field, label: "Show the Timeout" };
+    } else if (node.type === "agent") {
+      why = `Agents don't read it. “Stop after” (${formatMinutes(node.config.maxMinutes)}) is what stops this one.`;
+      counts = { field: "config.maxMinutes", label: "Show the agent's limit" };
+    } else {
+      why = `${WORKFLOW_BLOCK_CATALOG[node.type].title} blocks don't use a block-level time limit.`;
+    }
     callout = (
-      <Callout tone="warn" title={`Unused time limit: ${limit}`} action={<SmallButton onClick={clear}>Clear it</SmallButton>}>
-        {WORKFLOW_BLOCK_CATALOG[node.type].title} blocks don't use a block-level time limit.
+      <Callout
+        tone="warn"
+        title={`Unused time limit: ${limit}`}
+        action={
+          <>
+            <SmallButton onClick={clear}>Clear it</SmallButton>
+            {counts && revealField ? (
+              <SmallButton variant="ghost" onClick={() => revealField(counts.field)}>
+                {counts.label}
+              </SmallButton>
+            ) : null}
+          </>
+        }
+      >
+        {why}
       </Callout>
     );
   }

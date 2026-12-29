@@ -1,5 +1,5 @@
 /**
- * A profile's settings (agent profiles spec §4.3): name, icon, description,
+ * A profile's settings: name, icon, description,
  * and per agent "Hide built-in skills" (default on) plus Claude's Workflow
  * tool (default on). The header's gear opens it on a profile; "+ New" opens
  * it empty to create one (`mode: "create"`): a name is enough there, so what
@@ -115,31 +115,17 @@ function sameCollections(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * Tick or untick collection `id`. Every other id is kept, including those of
- * deleted collections (not in `known`) — unless the list would exceed the cap,
- * when those go first.
+ * Tick or untick collection or graph `id` (a graph's means the whole graph: every
+ * collection, later ones included, and Unfiled). Every other id is kept, including
+ * those of deleted ones (not in `known`), unless the list would exceed `max`: those go first.
  */
-export function toggleKnowledgeCollection(ids: readonly string[], id: string, on: boolean, known: readonly string[]): string[] {
+export function toggleKnowledgeId(ids: readonly string[], id: string, on: boolean, known: readonly string[], max: number): string[] {
   const rest = ids.filter((other) => other !== id);
   if (!on) return rest;
   const next = [...rest, id];
-  if (next.length <= SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX) return next;
+  if (next.length <= max) return next;
   const live = new Set(known);
-  return next.filter((other) => live.has(other)).slice(0, SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX);
-}
-
-/**
- * Select or unselect graph `id` whole (every collection, later ones included, and Unfiled). Every
- * other id is kept, including those of deleted graphs — unless the list would exceed the cap, when
- * those go first.
- */
-export function toggleKnowledgeGraph(ids: readonly string[], id: string, on: boolean, known: readonly string[]): string[] {
-  const rest = ids.filter((other) => other !== id);
-  if (!on) return rest;
-  const next = [...rest, id];
-  if (next.length <= SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX) return next;
-  const live = new Set(known);
-  return next.filter((other) => live.has(other)).slice(0, SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX);
+  return next.filter((other) => live.has(other)).slice(0, max);
 }
 
 /** What an edit sends: only the fields that changed (the revision is the store's). */
@@ -446,7 +432,6 @@ const KnowledgeSection: React.FC<{
   // otherwise leave the section "Loading" until the next connect.
   useEffect(() => {
     if (missing) read();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missing, api]);
 
   // Several graphs: every graph's collections, read here (the store only holds the shown graph's).
@@ -470,7 +455,7 @@ const KnowledgeSection: React.FC<{
   if (!on) return null;
   const tickedGraphs = new Set(graphIds);
   const knownGraphs = graphs?.graphs.map((graph) => graph.id) ?? [];
-  const toggleGraph = (graphId: string, value: boolean) => onGraphsChange(toggleKnowledgeGraph(graphIds, graphId, value, knownGraphs));
+  const toggleGraph = (graphId: string, value: boolean) => onGraphsChange(toggleKnowledgeId(graphIds, graphId, value, knownGraphs, SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX));
   const ticked = new Set(ids);
 
   if (several) {
@@ -511,7 +496,7 @@ const KnowledgeSection: React.FC<{
                       collection={collection}
                       checked={ticked.has(collection.id)}
                       whole={whole}
-                      onChange={(value) => onChange(toggleKnowledgeCollection(ids, collection.id, value, known))}
+                      onChange={(value) => onChange(toggleKnowledgeId(ids, collection.id, value, known, SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX))}
                     />
                   ))}
                 </ul>
@@ -554,7 +539,7 @@ const KnowledgeSection: React.FC<{
               collection={collection}
               checked={ticked.has(collection.id)}
               whole={whole}
-              onChange={(value) => onChange(toggleKnowledgeCollection(ids, collection.id, value, known))}
+              onChange={(value) => onChange(toggleKnowledgeId(ids, collection.id, value, known, SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX))}
             />
           ))}
         </ul>

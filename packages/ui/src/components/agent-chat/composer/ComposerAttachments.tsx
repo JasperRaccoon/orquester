@@ -21,7 +21,7 @@ export interface StagedAttachment {
   error?: string;
   /**
    * An object URL of the local `File`, while the composer still holds it —
-   * the chip's thumbnail and hover preview (§7.4). Never persisted: a reloaded
+   * the chip's thumbnail and hover preview. Never persisted: a reloaded
    * chip has none and resolves one lazily through `resolvePreview` on hover.
    */
   previewUrl?: string;
@@ -118,14 +118,9 @@ export function ComposerAttachments({
     };
   }, []);
 
-  // A lazily resolved URL follows its CHIP, not the mount: this component
-  // stays mounted across sends and tab switches within a project, so an entry
-  // kept until unmount pinned its Blob for the whole project session. The
-  // accidental cache an A→B→A re-stage would enjoy is traded for one re-fetch
-  // — the right price; "a URL that outlives its chip pins the whole file in
-  // memory" is the rule `revokeImagePreviews` already states. A resolve that
-  // lands after its chip left is revoked on arrival (below); one that landed
-  // just before is swept here, on the render that dropped the chip. No
+  // A resolved URL is revoked when its chip leaves, not only on unmount: this
+  // component stays mounted across sends, and a kept URL pins the whole Blob.
+  // One that resolves after its chip left is revoked on arrival (below). No
   // re-render is owed: a departed chip draws nothing.
   const keyList = attachments.map((attachment) => attachment.key).join("\u0000");
   React.useEffect(() => {

@@ -1,8 +1,8 @@
 /**
- * OpenCode adapter — the session-tool server on a SHARED `opencode serve`
- * (design 2026-10-14 §1.2–§1.4).
+ * OpenCode adapter — the session-tool
+ * server on a SHARED `opencode serve`.
  *
- * A project's threads share one server (§3.2), and an MCP registration is
+ * A project's threads share one server, and an MCP registration is
  * the server's (per directory), not a session's. So each thread registers a
  * server of its OWN, named `orquester-<16 hex of sha256(threadId)>`, through
  * `POST /mcp` with its credential in the registration's `headers` — and each
@@ -17,16 +17,16 @@
  * The deny is sent whenever the host has session tools, the allow only with a
  * grant of the thread's own.)
  *
- * Why that isolates threads, from OpenCode 1.18.34's own bundle (report
- * `task-1-report.md`): an MCP tool's id is `<server>_<tool>`, each sanitised
- * to `[a-zA-Z0-9_-]`; before every step the session drops every tool whose
- * LAST matching rule of `merge(agent.permission, session.permission)` is a
- * `"*"`-pattern deny (`Permission.disabled`), so thread A's model is never
- * offered thread B's tools at all; and a subagent's child session inherits
- * only its parent's DENY rules, so it is offered none (subagents get no
- * session tools on OpenCode). The 16-hex key is fixed-width, so one thread's
- * allow pattern can never match another's server. The allow rule is also the
- * pre-approval of §1.3: OpenCode never asks for these tools.
+ * Why that isolates threads, from OpenCode 1.18.34's own bundle: an MCP tool's
+ * id is `<server>_<tool>`, each sanitised to `[a-zA-Z0-9_-]`; before every step
+ * the session drops every tool whose LAST matching rule of
+ * `merge(agent.permission, session.permission)` is a `"*"`-pattern deny
+ * (`Permission.disabled`), so thread A's model is never offered thread B's
+ * tools at all; and a subagent's child session inherits only its parent's DENY
+ * rules, so it is offered none (subagents get no session tools on OpenCode).
+ * The 16-hex key is fixed-width, so one thread's allow pattern can never match
+ * another's server. The allow rule is also the pre-approval: OpenCode never
+ * asks for these tools.
  *
  * The registration lives in the server's memory only (`MCP.add` writes no
  * config; verified: no header on disk, `GET /config` does not show it). It is
@@ -35,11 +35,11 @@
  * that ends revokes its credential and disconnects its server, best-effort
  * but awaited, so the thread's next start registers after it.
  *
- * The list is the thread's manifest (unified MCP §9.4), served per request by the endpoint.
- * OpenCode 1.18.34 re-lists on `notifications/tools/list_changed` (Task 6 probe), but the loopback
+ * The list is the thread's manifest, served per request by the endpoint.
+ * OpenCode 1.18.34 re-lists on `notifications/tools/list_changed` (probed), but the loopback
  * endpoint is stateless and pushes nothing: a changed list reaches it through a session restart.
  *
- * Denials (§12.1): each MCP server the manifest denies is DISCONNECTED on the session's instance
+ * Denials: each MCP server the manifest denies is DISCONNECTED on the session's instance
  * (`POST /mcp/{name}/disconnect` — every session there is an Orquester chat with the same config,
  * so the same denials) and gets a LAST rule `{permission: "<name>_*", action: "deny"}` (the name
  * sanitised as OpenCode builds tool ids), so OpenCode drops every tool of it before each step. A
@@ -70,13 +70,11 @@ export interface OpenCodeSessionToolsLaunch {
   authorization: string;
   /** The "Orquester" instruction block; "" for none. */
   instructions: string;
-  /** MCP servers to deny in this thread's session (§12.1), by their config names. */
-  deny?: readonly string[];
   /** The tools advertised at launch (OpenCode takes a new list only on restart). */
   names?: ReadonlySet<string>;
   revoke(): void;
   /**
-   * boxes (spec 2026-10-19 §8.4): the server runs in a box, so ours registers as a LOCAL server
+   * boxes: the server runs in a box, so ours registers as a LOCAL server
    * there — `orq-agent mcp-bridge <serverId>`, whose host side holds `url` and `authorization` —
    * and no credential reaches the box.
    */
@@ -130,7 +128,7 @@ export function withSessionToolRules(
     ...(isolation.own !== undefined
       ? [{ permission: `${isolation.own.serverName}_*`, pattern: "*", action: "allow" as const }]
       : []),
-    // §12.1, last so nothing above re-allows them: every tool of a denied server.
+    // Last so nothing above re-allows them: every tool of a denied server.
     ...denied.map((name) => ({ permission: `${name}_*`, pattern: "*", action: "deny" as const }))
   ];
 }
@@ -146,7 +144,7 @@ function overlappingDenials(deny: readonly string[], configured: readonly string
 }
 
 /**
- * Deny `deny` on the session's instance (§12.1): disconnect each (best effort, bounded) and answer
+ * Deny `deny` on the session's instance: disconnect each (best effort, bounded) and answer
  * which names take the `<name>_*` rule — every one, except an overlapping name whose disconnect
  * worked (the rule would hide another server's tools; the disconnect alone is exact). Never throws.
  */

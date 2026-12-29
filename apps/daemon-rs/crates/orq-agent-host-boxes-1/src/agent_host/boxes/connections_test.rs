@@ -26,7 +26,7 @@ async fn a_launch_waits_for_a_box_that_reconnects_until_its_deadline() {
 
     local.set_connected(false);
     let abort = AbortController::new();
-    let options = WaitBoxConnectedOptions { timeout_ms: None, signal: Some(abort.signal()) };
+    let options = WaitBoxConnectedOptions { signal: Some(abort.signal()) };
     let (waiting, stop) = (connection.clone(), options.clone());
     let stopped = rt::spawn(async move { wait_box_connected(&waiting, stop).await });
     abort.abort();
@@ -59,9 +59,8 @@ async fn a_box_is_opened_once_and_again_only_after_a_failure() {
     assert_eq!(one.await.err().unwrap().message(), "Could not reach the project's box: no socket");
     assert_eq!(code(&two.await.err().unwrap()), "BOX_UNAVAILABLE");
     assert_eq!(opens.get(), 1);
-    assert!(pool.opened().await.is_empty());
     let first = pool.get(&box_, Default::default()).await.unwrap();
     let again = pool.get(&box_, Default::default()).await.unwrap();
     assert!(Rc::ptr_eq(&first, &again));
-    assert_eq!((opens.get(), pool.opened().await.len()), (2, 1));
+    assert_eq!(opens.get(), 2);
 }

@@ -1,9 +1,8 @@
 /**
  * Automated workflows — the wire payloads, repaired field by field.
  *
- * A daemon of another version may send another shape, and raw JSON must never
- * reach typed code (AGENTS.md, "Adapter/localStorage loads must go through a
- * schema…"). Each reader keeps what it can trust and drops the rest: a record
+ * A daemon of another version may send another shape, so raw JSON never reaches
+ * typed code. Each reader keeps what it can trust and drops the rest: a record
  * with no usable identity is `null` (skipped), an optional field of the wrong
  * type is left out, a required one with a safe neutral value is defaulted.
  *
@@ -36,9 +35,7 @@ import type {
   WorkflowTriggerKind,
   WorkflowTriggerSummary
 } from "@orquester/api";
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+import { isRecord } from "../json-record";
 
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const nonEmpty = (value: unknown): string | undefined =>
@@ -147,7 +144,7 @@ export function sanitizeRunSummary(value: unknown): WorkflowRunSummary | null {
   if (parentRunId !== undefined) run.parentRunId = parentRunId;
   const retryOf = nonEmpty(value.retryOf);
   if (retryOf !== undefined) run.retryOf = retryOf;
-  // Gates (spec 2026-11-10 §6.2, §6.4): the badges' counts, parked, and why a run did not start.
+  // Gates: the badges' counts, parked, and why a run did not start.
   for (const key of ["pendingGates", "pendingPersonGates"] as const) {
     const count = finite(value[key]);
     if (count !== undefined && count > 0) run[key] = Math.floor(count);
@@ -327,7 +324,7 @@ function sanitizeSelection(value: unknown): AccountSelectionDecision | undefined
   return decision;
 }
 
-/** An agent block's report (spec 2026-11-10 §5.2); `undefined` without a summary. */
+/** An agent block's report; `undefined` without a summary. */
 function sanitizeStepReport(value: unknown): WorkflowStepReport | undefined {
   if (!isRecord(value) || typeof value.summary !== "string") return undefined;
   const report: WorkflowStepReport = { summary: value.summary, sessionId: str(value.sessionId) ?? "", reportedAt: str(value.reportedAt) ?? "" };
@@ -364,7 +361,7 @@ export function sanitizeBlockRun(value: unknown): WorkflowBlockRun | null {
   if (value.pinned === true) block.pinned = true;
   const error = sanitizeBlockError(value.error);
   if (error !== undefined) block.error = error;
-  // Outcomes (spec 2026-11-10 §5): the report the run view and a pass's details show.
+  // Outcomes: the report the run view and a pass's details show.
   const report = sanitizeStepReport(value.report);
   if (report !== undefined) block.report = report;
   if (Array.isArray(value.warnings)) {
@@ -379,7 +376,7 @@ export function sanitizeBlockRun(value: unknown): WorkflowBlockRun | null {
       stderrBytes: Math.max(0, finite(value.logs.stderrBytes) ?? 0)
     };
   }
-  // Loops (spec 2026-11-10 §7.2): the pass, the earlier passes, the feedback and the session note.
+  // Loops: the pass, the earlier passes, the feedback and the session note.
   const pass = passNumber(value.pass);
   if (pass !== undefined) block.pass = pass;
   for (const key of ["loopFeedback", "sessionNote"] as const) {

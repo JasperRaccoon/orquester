@@ -15,7 +15,7 @@ pub type ZodRawShape = IndexMap<String, Schema>;
 
 /// `z.ZodType` / `z.ZodTypeAny`: any schema. Immutable; a clone is the same schema (a reference count).
 ///
-/// A method that this kind of schema does not have in zod (`.email()` on a number) panics where it is called, when the
+/// A method that this kind of schema does not have in zod (`.url()` on a number) panics where it is called, when the
 /// schema is built, as TS would throw a `TypeError` at module load.
 #[derive(Clone)]
 pub struct Schema(pub(crate) Rc<Def>);
@@ -44,13 +44,11 @@ pub(crate) enum Kind {
     Object(ObjectDef),
     Union(Rc<[Schema]>),
     DiscriminatedUnion(Rc<DiscriminatedDef>),
-    Intersection(Schema, Schema),
     Tuple { items: Rc<[Schema]>, rest: Option<Schema> },
     Record { key: Schema, value: Schema },
     Lazy(Rc<dyn Fn() -> Schema>),
     Literal(Option<Value>),
     Enum(Rc<[String]>),
-    NativeEnum(Rc<Map<String, Value>>),
     Effects(Schema, Effect),
     Optional(Schema),
     Nullable(Schema),
@@ -84,23 +82,8 @@ pub(crate) enum StringCheck {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Format {
-    Email,
     Url,
-    Emoji,
-    Uuid,
-    Nanoid,
-    Cuid,
-    Cuid2,
-    Ulid,
-    Base64,
-    Base64url,
-    Jwt(Option<Rc<str>>),
-    Ip(Option<IpVersion>),
-    Cidr(Option<IpVersion>),
     Datetime { precision: Option<u32>, offset: bool, local: bool },
-    Date,
-    Time { precision: Option<u32> },
-    Duration,
 }
 #[derive(Clone)]
 pub(crate) enum NumberCheck {
@@ -109,12 +92,6 @@ pub(crate) enum NumberCheck {
     Max { value: f64, inclusive: bool },
     MultipleOf(f64),
     Finite,
-}
-/// `version` of `.ip()` and `.cidr()`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IpVersion {
-    V4,
-    V6,
 }
 /// The options of `.datetime()`; `Default` is `.datetime()`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -151,7 +128,7 @@ pub(crate) struct ObjectDef {
 }
 /// What an object does with keys its shape does not name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UnknownKeys {
+pub(crate) enum UnknownKeys {
     Strip,
     Strict,
     Passthrough,
@@ -242,7 +219,7 @@ pub struct ZodParams {
     pub description: Option<String>,
 }
 
-/// The options of `parse_with` and `safe_parse_with`.
+/// The options of `safe_parse_with`.
 #[derive(Clone, Default)]
 pub struct ParseParams {
     /// Prefix of every issue's path.
@@ -293,7 +270,7 @@ impl Schema {
     }
 
     /// The message of the check before it: `z.string().min(1, "x")` is `z::string().min(1).message("x")`. Also after an
-    /// array's `.min/.max/.length/.nonempty`, and after `.strict()` for `.strict("x")`.
+    /// array's `.min/.max/.length`, and after `.strict()` for `.strict("x")`.
     #[track_caller]
     pub fn message(&self, message: impl Into<String>) -> Schema {
         let message: Rc<str> = message.into().into();
@@ -390,10 +367,6 @@ impl Schema {
     pub fn or(&self, other: Schema) -> Schema {
         self.derive(Kind::Union([self.clone(), other].into()))
     }
-    /// `.and(other)`.
-    pub fn and(&self, other: Schema) -> Schema {
-        self.derive(Kind::Intersection(self.clone(), other))
-    }
     /// `.pipe(target)`: the output of this one is the input of `target`.
     pub fn pipe(&self, target: Schema) -> Schema {
         Kind::Pipeline(self.clone(), target).into()
@@ -469,11 +442,6 @@ impl Schema {
     pub fn length(&self, n: impl Num) -> Schema {
         self.limit("length", n.f64())
     }
-    /// `.nonempty()`: `.min(1)`.
-    #[track_caller]
-    pub fn nonempty(&self) -> Schema {
-        self.limit("min", 1.0)
-    }
 }
 
 /// Strings. Checks run in the order written, `trim` and the case changes among them.
@@ -522,70 +490,10 @@ impl Schema {
     fn format(&self, method: &str, format: Format) -> Schema {
         self.string_check(method, StringCheck::Format(format))
     }
-    /// `.email()`.
-    #[track_caller]
-    pub fn email(&self) -> Schema {
-        self.format("email", Format::Email)
-    }
     /// `.url()`: whatever `new URL(text)` accepts.
     #[track_caller]
     pub fn url(&self) -> Schema {
         self.format("url", Format::Url)
-    }
-    /// `.emoji()`.
-    #[track_caller]
-    pub fn emoji(&self) -> Schema {
-        self.format("emoji", Format::Emoji)
-    }
-    /// `.uuid()`: any version.
-    #[track_caller]
-    pub fn uuid(&self) -> Schema {
-        self.format("uuid", Format::Uuid)
-    }
-    /// `.nanoid()`.
-    #[track_caller]
-    pub fn nanoid(&self) -> Schema {
-        self.format("nanoid", Format::Nanoid)
-    }
-    /// `.cuid()`.
-    #[track_caller]
-    pub fn cuid(&self) -> Schema {
-        self.format("cuid", Format::Cuid)
-    }
-    /// `.cuid2()`.
-    #[track_caller]
-    pub fn cuid2(&self) -> Schema {
-        self.format("cuid2", Format::Cuid2)
-    }
-    /// `.ulid()`.
-    #[track_caller]
-    pub fn ulid(&self) -> Schema {
-        self.format("ulid", Format::Ulid)
-    }
-    /// `.base64()`.
-    #[track_caller]
-    pub fn base64(&self) -> Schema {
-        self.format("base64", Format::Base64)
-    }
-    /// `.base64url()`.
-    #[track_caller]
-    pub fn base64url(&self) -> Schema {
-        self.format("base64url", Format::Base64url)
-    }
-    /// `.jwt()`, or `.jwt({ alg })`.
-    #[track_caller]
-    pub fn jwt(&self, alg: Option<&str>) -> Schema {
-        self.format("jwt", Format::Jwt(alg.map(Into::into)))
-    }
-    /// `.ip()`, or `.ip({ version })`.
-    #[track_caller]
-    pub fn ip(&self, version: Option<IpVersion>) -> Schema {
-        self.format("ip", Format::Ip(version))
-    }
-    /// `.cidr()`, or `.cidr({ version })`.
-    #[track_caller]
-    pub fn cidr(&self, version: Option<IpVersion>) -> Schema {
-        self.format("cidr", Format::Cidr(version))
     }
     /// `.datetime()`: ISO, any fraction, `Z` only.
     #[track_caller]
@@ -597,21 +505,6 @@ impl Schema {
     pub fn datetime_with(&self, options: DatetimeOptions) -> Schema {
         let DatetimeOptions { precision, offset, local } = options;
         self.format("datetime", Format::Datetime { precision, offset, local })
-    }
-    /// `.date()`: `YYYY-MM-DD`, a day that exists.
-    #[track_caller]
-    pub fn date(&self) -> Schema {
-        self.format("date", Format::Date)
-    }
-    /// `.time()`, or `.time({ precision })`.
-    #[track_caller]
-    pub fn time(&self, precision: Option<u32>) -> Schema {
-        self.format("time", Format::Time { precision })
-    }
-    /// `.duration()`: ISO 8601.
-    #[track_caller]
-    pub fn duration(&self) -> Schema {
-        self.format("duration", Format::Duration)
     }
 }
 
@@ -647,20 +540,10 @@ impl Schema {
     pub fn positive(&self) -> Schema {
         self.gt(0)
     }
-    /// `.negative()`: below 0.
-    #[track_caller]
-    pub fn negative(&self) -> Schema {
-        self.lt(0)
-    }
     /// `.nonnegative()`: 0 or more.
     #[track_caller]
     pub fn nonnegative(&self) -> Schema {
         self.gte(0)
-    }
-    /// `.nonpositive()`: 0 or less.
-    #[track_caller]
-    pub fn nonpositive(&self) -> Schema {
-        self.lte(0)
     }
     /// `.multipleOf(n)`, `.step(n)`.
     #[track_caller]
@@ -689,11 +572,6 @@ impl Schema {
     #[track_caller]
     pub fn strict(&self) -> Schema {
         self.unknown_keys_as("strict", UnknownKeys::Strict)
-    }
-    /// `.strip()`: unknown keys are dropped (the default).
-    #[track_caller]
-    pub fn strip(&self) -> Schema {
-        self.unknown_keys_as("strip", UnknownKeys::Strip)
     }
     /// `.passthrough()`: unknown keys are kept, after the known ones.
     #[track_caller]
@@ -729,69 +607,12 @@ impl Schema {
         let picked = keys.into_iter().filter_map(|k| def.shape.get_key_value(k.as_ref()));
         self.with_shape(def, picked.map(|(k, s)| (k.clone(), s.clone())).collect())
     }
-    #[track_caller]
-    fn map_shape<K: AsRef<str>>(&self, method: &str, keys: Option<Vec<K>>, f: impl Fn(&Schema) -> Option<Schema>) -> Schema {
-        let def = self.object_def(method);
-        let named = |k: &str| keys.as_ref().is_none_or(|keys| keys.iter().any(|x| x.as_ref() == k));
-        let fields = def.shape.iter().filter_map(|(k, s)| Some((k.clone(), if named(k) { f(s)? } else { s.clone() })));
-        self.with_shape(def, fields.collect())
-    }
-    /// `.omit({ a: true })`: every field but those named.
-    #[track_caller]
-    pub fn omit<K: AsRef<str>>(&self, keys: impl IntoIterator<Item = K>) -> Schema {
-        self.map_shape("omit", Some(keys.into_iter().collect()), |_| None)
-    }
-    /// `.partial()`: every field optional.
-    #[track_caller]
-    pub fn partial(&self) -> Schema {
-        self.map_shape("partial", None::<Vec<&str>>, |s| Some(s.optional()))
-    }
-    /// `.partial({ a: true })`: the fields named become optional.
-    #[track_caller]
-    pub fn partial_of<K: AsRef<str>>(&self, keys: impl IntoIterator<Item = K>) -> Schema {
-        self.map_shape("partial", Some(keys.into_iter().collect()), |s| Some(s.optional()))
-    }
-    /// `.required()`: no field optional.
-    #[track_caller]
-    pub fn required(&self) -> Schema {
-        self.map_shape("required", None::<Vec<&str>>, |s| Some(not_optional(s)))
-    }
-    /// `.required({ a: true })`: the fields named stop being optional.
-    #[track_caller]
-    pub fn required_of<K: AsRef<str>>(&self, keys: impl IntoIterator<Item = K>) -> Schema {
-        self.map_shape("required", Some(keys.into_iter().collect()), |s| Some(not_optional(s)))
-    }
-    /// `.keyof()`: an enum of the field names.
-    #[track_caller]
-    pub fn keyof(&self) -> Schema {
-        z::enum_(self.object_def("keyof").shape.keys())
-    }
     /// `tuple.rest(schema)`: the items after the listed ones.
     #[track_caller]
     pub fn rest(&self, schema: Schema) -> Schema {
         let Kind::Tuple { items, .. } = &self.0.kind else { self.wrong("rest") };
         self.derive(Kind::Tuple { items: items.clone(), rest: Some(schema) })
     }
-    /// `enum.extract([…])`.
-    #[track_caller]
-    pub fn extract<K: AsRef<str>>(&self, values: impl IntoIterator<Item = K>) -> Schema {
-        let Kind::Enum(_) = &self.0.kind else { self.wrong("extract") };
-        self.derive(Kind::Enum(values.into_iter().map(|v| v.as_ref().to_string()).collect()))
-    }
-    /// `enum.exclude([…])`.
-    #[track_caller]
-    pub fn exclude<K: AsRef<str>>(&self, values: impl IntoIterator<Item = K>) -> Schema {
-        let Kind::Enum(all) = &self.0.kind else { self.wrong("exclude") };
-        let out: Vec<K> = values.into_iter().collect();
-        self.derive(Kind::Enum(all.iter().filter(|v| !out.iter().any(|o| o.as_ref() == v.as_str())).cloned().collect()))
-    }
-}
-fn not_optional(schema: &Schema) -> Schema {
-    let mut s = schema;
-    while let Kind::Optional(inner) = &s.0.kind {
-        s = inner;
-    }
-    s.clone()
 }
 /// Integer-like field names first, as a JS object lists them.
 pub(crate) fn ordered(shape: ZodRawShape) -> ZodRawShape {
@@ -821,13 +642,11 @@ impl Schema {
             Kind::Object(_) | Kind::EmptyV4 => "ZodObject",
             Kind::Union(_) => "ZodUnion",
             Kind::DiscriminatedUnion(_) => "ZodDiscriminatedUnion",
-            Kind::Intersection(..) => "ZodIntersection",
             Kind::Tuple { .. } => "ZodTuple",
             Kind::Record { .. } => "ZodRecord",
             Kind::Lazy(_) => "ZodLazy",
             Kind::Literal(_) => "ZodLiteral",
             Kind::Enum(_) => "ZodEnum",
-            Kind::NativeEnum(_) => "ZodNativeEnum",
             Kind::Effects(..) => "ZodEffects",
             Kind::Optional(_) => "ZodOptional",
             Kind::Nullable(_) => "ZodNullable",
@@ -850,10 +669,6 @@ impl Schema {
     pub fn is_optional(&self) -> bool {
         self.safe_parse_opt(None::<&Value>).is_ok()
     }
-    /// `schema.isNullable()`: whether it accepts `null`.
-    pub fn is_nullable(&self) -> bool {
-        self.safe_parse_opt(&Value::Null).is_ok()
-    }
     /// `object.shape`.
     #[track_caller]
     pub fn shape(&self) -> &ZodRawShape {
@@ -865,11 +680,6 @@ impl Schema {
             Kind::Object(def) => def.shape.get(name),
             _ => None,
         }
-    }
-    /// `object._def.unknownKeys`.
-    #[track_caller]
-    pub fn unknown_keys(&self) -> UnknownKeys {
-        self.object_def("unknownKeys").unknown_keys
     }
     /// The schema wrapped by optional, nullable, branded or readonly (`.unwrap()`), default (`.removeDefault()`), catch
     /// (`.removeCatch()`), or a refinement, transform or preprocess (`.innerType()`).
@@ -923,31 +733,6 @@ impl Schema {
             _ => self.wrong("value"),
         }
     }
-    /// `string.minLength`, `number.minValue`: the tightest lower limit.
-    pub fn min_value(&self) -> Option<f64> {
-        self.bounds().0
-    }
-    /// `string.maxLength`, `number.maxValue`: the tightest upper limit.
-    pub fn max_value(&self) -> Option<f64> {
-        self.bounds().1
-    }
-    fn bounds(&self) -> (Option<f64>, Option<f64>) {
-        let (mut min, mut max) = (vec![], vec![]);
-        match &self.0.kind {
-            Kind::String { checks, .. } => checks.iter().for_each(|c| match c.kind {
-                StringCheck::Min(n) => min.push(n),
-                StringCheck::Max(n) => max.push(n),
-                _ => {}
-            }),
-            Kind::Number { checks, .. } => checks.iter().for_each(|c| match c.kind {
-                NumberCheck::Min { value, .. } => min.push(value),
-                NumberCheck::Max { value, .. } => max.push(value),
-                _ => {}
-            }),
-            _ => {}
-        }
-        (min.into_iter().reduce(f64::max), max.into_iter().reduce(f64::min))
-    }
 }
 
 /// Parsing. The input is `&Value`, or `Option<&Value>` where `None` is `undefined`.
@@ -963,10 +748,6 @@ impl Schema {
     /// `schema.parse(data) as T`: also a `TypeError` when the parsed value does not fit `T`, which is a mistake in `T`.
     pub fn parse_as<'a, T: DeserializeOwned>(&self, data: impl Into<Input<'a>>) -> rt::Result<T> {
         json::from_value(self.parse(data)?)
-    }
-    /// `schema.parse(data, { path, errorMap })`.
-    pub fn parse_with<'a>(&self, data: impl Into<Input<'a>>, params: &ParseParams) -> rt::Result<Value> {
-        Ok(self.safe_parse_with(data, params)?.unwrap_or(Value::Null))
     }
     /// `schema.safeParse(data)`: `Ok(data)` for `{ success: true, data }`, `Err(error)` otherwise. An `undefined` result
     /// reads as `Null` (`safe_parse_opt` tells).

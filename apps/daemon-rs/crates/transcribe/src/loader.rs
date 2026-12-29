@@ -2,6 +2,7 @@
 use crate::errors::error;
 use crate::ffi::{OUR_VERSION, PUBLIC_HEADER_HASH, base_version};
 use rt_core::{Error, Result, env, npm};
+use rt_fs::os::{arch, platform};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -13,12 +14,6 @@ pub(crate) struct Resolved {
     pub artifact_dir: PathBuf,
     /// What the package was built with.
     pub backends: Vec<String>,
-}
-
-/// The directory holding the native library and its backend modules, found without loading it:
-/// that of `TRANSCRIBE_LIBRARY`, else the installed `@transcribe-cpp/<platform>` package.
-pub fn artifact_dir() -> Result<String> {
-    Ok(resolve_library()?.artifact_dir.to_string_lossy().into_owned())
 }
 
 pub(crate) fn resolve_library() -> Result<Resolved> {
@@ -89,18 +84,8 @@ fn validate_contract(dir: &Path, provider: &str) -> Result<Value> {
     Ok(contract)
 }
 
-/// Node's names for this platform.
-fn platform() -> (&'static str, &'static str) {
-    let platform = if cfg!(target_os = "macos") { "darwin" } else { std::env::consts::OS };
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    };
-    (platform, arch)
-}
 fn platform_tuple() -> Option<&'static str> {
-    match platform() {
+    match (platform(), arch()) {
         ("darwin", "arm64") => Some("darwin-arm64-metal"),
         ("darwin", "x64") => Some("darwin-x64-cpu"),
         ("linux", "x64") => Some("linux-x64-cpu-vulkan"),
@@ -110,15 +95,14 @@ fn platform_tuple() -> Option<&'static str> {
 }
 /// The opt-in CUDA package holds everything the default one does, so it goes first where it exists.
 fn preferred_tuples() -> Vec<&'static str> {
-    let cuda = (platform() == ("linux", "x64")).then_some("linux-x64-cuda");
+    let cuda = ((platform(), arch()) == ("linux", "x64")).then_some("linux-x64-cuda");
     cuda.into_iter().chain(platform_tuple()).collect()
 }
 
 /// Tells a package never installed from one npm believes it installed.
 fn diagnose_missing_provider() -> String {
     let Some(tuple) = platform_tuple() else {
-        let (platform, arch) = platform();
-        return format!("no prebuilt @transcribe-cpp provider exists for {platform}-{arch}.");
+        return format!("no prebuilt @transcribe-cpp provider exists for {}-{}.", platform(), arch());
     };
     let provider = format!("@transcribe-cpp/{tuple}");
     let package = npm::package_dir("transcribe-cpp").unwrap_or_default();

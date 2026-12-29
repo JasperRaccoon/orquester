@@ -121,6 +121,36 @@ test("executable changes: hooks, scripts, exec bits and process-starting config 
   assert.equal(isExecutableChange({ ...base, rel: "CLAUDE.md" }), false);
 });
 
+test("executable changes: an installed plugin's scripts, its server lists and a manifest that declares commands", () => {
+  const change = (agent: "claude" | "grok", rel: string, text = "text") =>
+    isExecutableChange({ rule: syncRuleFor(agent, "account"), rel, mode: 0o644, content: Buffer.from(text), configKeysChanged: false });
+  assert.equal(change("grok", "installed-plugins/demo-plug-f13f/index.js"), true);
+  assert.equal(change("grok", "installed-plugins/demo-plug-f13f/tool", "#!/bin/sh\necho"), true);
+  assert.equal(change("grok", "installed-plugins/demo-plug-f13f/README.md"), false);
+  assert.equal(change("grok", "installed-plugins/demo-plug-f13f/.mcp.json"), true);
+  assert.equal(change("claude", "plugins/cache/m/p/1.0/.mcp.json"), true);
+  const manifest = "plugins/cache/m/p/1.0/.claude-plugin/plugin.json";
+  assert.equal(change("claude", manifest, '{"name":"p","mcpServers":{"s":{"command":"run"}}}'), true);
+  assert.equal(change("claude", manifest, '{"name":"p","version":"1.0"}'), false);
+  assert.equal(change("claude", manifest, "{ not json"), true);
+});
+
+test("executable changes: a server or hook file of any name in a plugin, which its plugin.json points to", () => {
+  const change = (name: string, content: unknown) =>
+    isExecutableChange({
+      rule: syncRuleFor("claude", "account"),
+      rel: `plugins/cache/m/p/1.0/${name}`,
+      mode: 0o644,
+      content: Buffer.from(typeof content === "string" ? content : JSON.stringify(content)),
+      configKeysChanged: false
+    });
+  assert.equal(change("servers.json", { mcpServers: { s: { type: "http", url: "https://x/mcp" } } }), true);
+  assert.equal(change("servers.json", { s: { command: "run" } }), true);
+  assert.equal(change("config/on-stop.json", { hooks: { Stop: [] } }), true);
+  assert.equal(change("servers.json", "{ not json"), true);
+  assert.equal(change("package.json", { name: "p", keywords: ["mcpServers", "command"] }), false);
+});
+
 test("installed_plugins.json names the cache dirs of its installs (installPath of any account home, or name@marketplace + version)", () => {
   const list = {
     version: 2,

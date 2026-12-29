@@ -77,10 +77,6 @@ export class WorkflowReferenceIndex {
   private seq = 0;
   private versionCounter = 0;
 
-  get version(): number {
-    return this.versionCounter;
-  }
-
   /**
    * From the store's state: its readable definitions, the records it keeps but cannot read, and —
    * when the file could not be read at all — why (every answer is then unknown).
@@ -139,12 +135,6 @@ export class WorkflowReferenceIndex {
     // An unreadable record that names the workflow, or any of its callers, may run it.
     if (this.mentionedByOpaque(seen)) return { version, callers: null, unknownReason: UNREADABLE_RECORD };
     return { version, callers: found.map((entry) => ({ ...entry.info })) };
-  }
-
-  /** The callers' ids, sorted and joined by "," ("" for none) — null when unknown. What a precondition compares. */
-  callersKey(id: string): string | null {
-    const answer = this.callers(id);
-    return answer.callers === null ? null : callersKey(answer.callers.map((caller) => caller.workflowId));
   }
 
   /** Every stored workflow whose agent blocks use `promptId`, with those blocks; `unknownReason` when it may be more. */

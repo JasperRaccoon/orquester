@@ -12,6 +12,7 @@ import {
   repoIdentityRoutes,
   repoKeyProblem
 } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 import { acceptRawBody, refuseUpload } from "../upload-stream.ts";
 import { FaviconError, fetchFavicon, type FetchedFavicon } from "./favicon.ts";
 import { RepoIdentitiesService, RepoIdentityError, iconTooLarge } from "./service.ts";
@@ -31,7 +32,7 @@ const ICON_CACHE_IMMUTABLE = "private, max-age=31536000, immutable";
 const ICON_CACHE_NONE = "no-store";
 
 /**
- * `/api/repo-identities` (spec 2026-10-18 §2, contracts in `@orquester/api` `repo-identities.ts`).
+ * `/api/repo-identities` (contracts in `@orquester/api` `repo-identities.ts`).
  * Both transports, like saved prompts: the bearer hook gates every `/api` route on HTTP — no
  * `?token=` exemption, the client fetches icons with auth and shows them from a blob URL.
  * Refusals are `{ code, message }` with the contract's statuses; every mutation answers
@@ -134,7 +135,7 @@ export function registerRepoIdentityRoutes(app: FastifyInstance, deps: RepoIdent
         throw new RepoIdentityError("FAVICON_BAD_DOMAIN", "Enter a website domain, like example.com.");
       }
       domain = body.domain.trim();
-      // One fetch per repo (spec §3b "Rate"), held on the service so the socket and HTTP share it.
+      // One fetch per repo, held on the service so the socket and HTTP share it.
       if (service.faviconFetches.has(repoKey)) {
         throw new RepoIdentityError("FAVICON_BUSY", "This repo's website icon is already being fetched.");
       }
@@ -192,7 +193,7 @@ async function readCappedBody(source: IncomingMessage, cap: number): Promise<Buf
 
 /** The JSON body as a field bag; a missing or non-object body reads as no fields (each is checked). */
 function bodyOf(body: unknown): Record<string, unknown> {
-  return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  return asRecord(body) ?? {};
 }
 
 function sendError(reply: FastifyReply, error: unknown): void {

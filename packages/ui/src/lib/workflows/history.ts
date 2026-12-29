@@ -1,5 +1,5 @@
 /**
- * The workflow editor's undo / redo (workflows spec §7.2): snapshots of the
+ * The workflow editor's undo / redo: snapshots of the
  * whole definition, 100 steps, with bursts coalesced into one step.
  *
  * A snapshot is the definition BEFORE a change (`record`), so undo hands back

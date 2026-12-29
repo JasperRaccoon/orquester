@@ -6,10 +6,11 @@
 use super::{
     ActivitySeqBeforeInput, CatchUpInput, CatchUpSweep, IndexCoverage, IndexCursor, IndexedItemPosition, IndexedPromptLookup, IndexedPromptsPage,
     IndexedTurn, LatestSeqs, LatestSeqsQuery, ObserveInput, PromptsInput, ReadEventsFrom, SearchInput, SeqRange, SpanningMessage, ThreadIndex,
-    TurnsBeforeInput,
+    ThreadIndexOptions, create_thread_index,
 };
 use orq_agent_host_1::agent_host::services::{EventCursor, EventPosition, EventsFromResult};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, AgentAdapterId, CheckpointStatus, CompactionMarkerState, DomainEvent, DomainEventBase, DomainEventBody, DomainEventMetadata,
     InteractionMode, ModelSelection, RuntimeMode, ThreadActivityAppendedPayload, ThreadActivityItem, ThreadActivityTone, ThreadCreatedPayload,
@@ -210,6 +211,7 @@ pub fn created_in(project_path: &str, title: &str) -> Draft {
         lineage: None,
         profile_id: None,
         profile_revision: None,
+        box_id: None,
         origin: rt::Origin::new(),
     })
 }
@@ -287,8 +289,6 @@ pub struct ActivityInput {
     /// `None`: `{}`.
     pub payload: Option<Value>,
     pub turn_id: Option<String>,
-    /// `None`: `stamp_at(0)`.
-    pub created_at: Option<String>,
     /// The owning subagent, stamped on the row itself.
     pub agent_id: Option<String>,
 }
@@ -299,7 +299,6 @@ pub fn activity(id: &str, activity_kind: &str, input: ActivityInput) -> Draft {
         summary,
         payload,
         turn_id,
-        created_at,
         agent_id,
     } = input;
     let mut row = ThreadActivityItem::new(
@@ -307,7 +306,7 @@ pub fn activity(id: &str, activity_kind: &str, input: ActivityInput) -> Draft {
         ThreadActivityTone::Info,
         activity_kind,
         payload.unwrap_or_else(|| Value::Object(Map::new())),
-        created_at.unwrap_or_else(|| stamp_at(0)),
+        stamp_at(0),
     );
     if let Some(summary) = summary {
         row.summary = summary;
@@ -401,8 +400,6 @@ pub fn deleted() -> Draft {
 pub struct LiveTurnInput {
     pub n: i64,
     pub prompt: String,
-    /// The answer's two chunks.
-    pub answer: Option<[String; 2]>,
     /// Between the answer and its final line.
     pub extra: Vec<Draft>,
     /// `Some(false)`: no turn-end checkpoint.
@@ -415,19 +412,17 @@ pub fn live_turn(input: LiveTurnInput) -> Vec<Draft> {
     let LiveTurnInput {
         n,
         prompt,
-        answer,
         extra,
         checkpoint: captured,
     } = input;
     let (turn_id, user_id, answer_id) = (format!("t{n}"), format!("u{n}"), format!("a{n}"));
     let turn = Some(turn_id.as_str());
-    let [head, tail] = answer.unwrap_or_else(|| ["Answer ".to_owned(), format!("number {n}.")]);
     let mut drafts = vec![
         user_message(&user_id, &prompt, None),
         turn_start(&user_id, None),
         session(ThreadSessionStatus::Running, turn, None),
-        delta(&answer_id, &head, turn, ThreadMessageRole::Assistant),
-        delta(&answer_id, &tail, turn, ThreadMessageRole::Assistant),
+        delta(&answer_id, "Answer ", turn, ThreadMessageRole::Assistant),
+        delta(&answer_id, &format!("number {n}."), turn, ThreadMessageRole::Assistant),
     ];
     drafts.extend(extra);
     drafts.push(done(&answer_id, turn, "", ThreadMessageRole::Assistant));
@@ -440,17 +435,14 @@ pub fn live_turn(input: LiveTurnInput) -> Vec<Draft> {
 
 // Logger
 
-struct TestLogger;
-impl AdapterLogger for TestLogger {
-    fn debug(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn info(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn warn(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn error(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-}
-
 /// A logger that says nothing.
 pub fn test_logger() -> Rc<dyn AdapterLogger> {
-    Rc::new(TestLogger)
+    Rc::new(Quiet)
+}
+
+/// The index over `file_path`, on the system clock and a quiet logger.
+pub fn open_index(file_path: &str) -> Rc<dyn ThreadIndex> {
+    create_thread_index(ThreadIndexOptions { file_path: file_path.to_owned(), logger: test_logger(), clock: None })
 }
 
 // An index with some methods replaced
@@ -463,28 +455,34 @@ pub type CoverageMethod = dyn Fn(&str, i64) -> Promise<IndexCoverage>;
 /// `target` with the methods a test replaced; every other call reaches `target`.
 pub struct OverriddenThreadIndex {
     pub target: Rc<dyn ThreadIndex>,
-    pub available: Replaced<dyn Fn() -> bool>,
+    pub read_failures: Replaced<dyn Fn() -> u64>,
     pub observe: Replaced<dyn Fn(ObserveInput)>,
     /// `(thread_id, log_seq)`.
     pub coverage: Replaced<CoverageMethod>,
+    /// `(thread_id)`.
+    pub latest_revert_seq: Replaced<dyn Fn(&str) -> i64>,
 }
 impl OverriddenThreadIndex {
     /// `target`, nothing replaced yet.
     pub fn new(target: Rc<dyn ThreadIndex>) -> Rc<Self> {
         Rc::new(Self {
             target,
-            available: RefCell::default(),
+            read_failures: RefCell::default(),
             observe: RefCell::default(),
             coverage: RefCell::default(),
+            latest_revert_seq: RefCell::default(),
         })
     }
 }
 impl ThreadIndex for OverriddenThreadIndex {
     fn available(&self) -> bool {
-        let set = self.available.borrow().clone();
+        self.target.available()
+    }
+    fn read_failures(&self) -> u64 {
+        let set = self.read_failures.borrow().clone();
         match set {
             Some(set) => set(),
-            None => self.target.available(),
+            None => self.target.read_failures(),
         }
     }
     fn observe(&self, input: ObserveInput) {
@@ -514,9 +512,6 @@ impl ThreadIndex for OverriddenThreadIndex {
     }
     fn total_turns(&self, thread_id: &str) -> i64 {
         self.target.total_turns(thread_id)
-    }
-    fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Vec<IndexedTurn> {
-        self.target.turns_before(thread_id, input)
     }
     fn rewindable(&self, thread_id: &str, turn: &IndexedTurn) -> bool {
         self.target.rewindable(thread_id, turn)
@@ -552,7 +547,11 @@ impl ThreadIndex for OverriddenThreadIndex {
         self.target.first_boundary_after(thread_id, seq)
     }
     fn latest_revert_seq(&self, thread_id: &str) -> i64 {
-        self.target.latest_revert_seq(thread_id)
+        let set = self.latest_revert_seq.borrow().clone();
+        match set {
+            Some(set) => set(thread_id),
+            None => self.target.latest_revert_seq(thread_id),
+        }
     }
     fn turn_by_prompt(&self, thread_id: &str, message_id: &str) -> Option<IndexedTurn> {
         self.target.turn_by_prompt(thread_id, message_id)

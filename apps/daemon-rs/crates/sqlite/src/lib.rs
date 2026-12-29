@@ -16,9 +16,7 @@
 //!
 //! What JavaScript decides and this keeps: a number binds as a REAL (a column's INTEGER affinity turns it
 //! back into an integer; a column without affinity, such as an FTS5 UNINDEXED one, stores `5.0`), so
-//! integers do too. Bind [`BigInt`] for an INTEGER. An integer beyond 2^53 reads back rounded, unless
-//! [`Statement::safe_integers`] is on.
-mod backup;
+//! integers do too. Bind [`BigInt`] for an INTEGER. An integer beyond 2^53 reads back rounded.
 mod database;
 mod error;
 mod params;
@@ -26,10 +24,9 @@ mod row;
 mod statement;
 mod value;
 
-pub use backup::{BackupOptions, BackupProgress};
-pub use database::{Behavior, Database, Options};
+pub use database::{Database, Options};
 pub use error::SqliteError;
 pub use params::{Param, Params};
 pub use row::Row;
-pub use statement::{ColumnDefinition, RunResult, Statement, StatementIterator};
+pub use statement::{RunResult, Statement};
 pub use value::{BigInt, Value};

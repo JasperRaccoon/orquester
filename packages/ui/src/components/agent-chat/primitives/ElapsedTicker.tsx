@@ -49,8 +49,10 @@ export function ElapsedTicker({
   }, [live, startedAt]);
 
   if (startedAt === null || startedAt === undefined) return null;
+  // Keyed by `live`: React skips a settled value equal to the last one it
+  // rendered itself, and would leave the interval's text in the same span.
   return (
-    <span ref={textRef} className={cn("ac-tabular", className)}>
+    <span key={live ? "live" : "settled"} ref={textRef} className={cn("ac-tabular", className)}>
       {elapsedBetween(startedAt, live ? null : endedAt)}
     </span>
   );

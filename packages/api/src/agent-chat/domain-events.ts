@@ -1,16 +1,16 @@
 /**
- * Agent chat — the persisted domain event union (spec §5.1).
+ * Agent chat — the persisted domain event union.
  *
  * Ported from T3 Code (MIT): `packages/contracts/src/orchestration.ts`
  * (`OrchestrationEventType` + payloads), narrowed to the fourteen types this
  * design persists.
  *
  * **Two event layers, not one.** `events.ndjson` holds these *domain* events —
- * past-tense facts about the thread — not the adapter runtime union of §4.2.
+ * past-tense facts about the thread — not the adapter runtime union.
  * Ingestion is a separate hop, so a provider capability can change without
  * changing the persisted shape.
  *
- * **Rollback boundary (§8).** Rolling the deploy back rolls back code, never
+ * **Rollback boundary.** Rolling the deploy back rolls back code, never
  * `<appdir>/daemon/agent/threads/`. Every shape here therefore has to stay
  * decodable by the build before it: add optional fields, never required ones,
  * and never repurpose a name.
@@ -39,7 +39,7 @@ import type {
 } from "./thread.ts";
 
 // ---------------------------------------------------------------------------
-// Envelope (§5.1)
+// Envelope
 // ---------------------------------------------------------------------------
 
 /**
@@ -60,7 +60,7 @@ export interface DomainEventMetadata {
 
 /** *T3: `orchestration.ts:1988-1998` (`EventBaseFields`).* */
 export interface DomainEventBase {
-  /** Per-thread monotonic sequence. There is no global ordering (§5.1). */
+  /** Per-thread monotonic sequence. There is no global ordering. */
   seq: number;
   eventId: string;
   threadId: string;
@@ -86,8 +86,8 @@ export interface ThreadCreatedPayload {
   modelSelection: ModelSelection;
   runtimeMode: RuntimeMode;
   /**
-   * The thread this one was forked from or delegated by (spec 2026-10-14 §6).
-   * Additive (§8 rollback boundary): an older build ignores it, and a value
+   * The thread this one was forked from or delegated by.
+   * Additive (rollback boundary): an older build ignores it, and a value
    * that does not read ({@link parseThreadLineage}) is no lineage.
    */
   lineage?: ThreadLineage;
@@ -100,22 +100,28 @@ export interface ThreadCreatedPayload {
   profileId?: string;
   /** The profile revision the thread was created with. Informational: no fold reads it. */
   profileRevision?: string;
+  /**
+   * The box the thread's provider child runs in; the fold puts it on `ThreadHead.boxId`. Absent =
+   * the daemon's own machine, and on every log an older build wrote. How the box is reached is in
+   * `launch.json`; this is the durable record that a thread whose `launch.json` is lost had one.
+   */
+  boxId?: string;
 }
 
 /**
- * The ONLY writer of both the title and the model selection (§5.1) — which is
- * what lets the §7 fold rebuild the head without a second event type, and what
- * the §6.1 `PUT` rename appends. There is deliberately **no** model-set event.
+ * The ONLY writer of both the title and the model selection — which is
+ * what lets the fold rebuild the head without a second event type, and what
+ * the  `PUT` rename appends. There is deliberately **no** model-set event.
  */
 export interface ThreadMetaUpdatedPayload {
   title?: string;
   modelSelection?: ModelSelection;
   /**
    * The managed account the thread now runs under, written by the daemon's
-   * `POST /api/sessions/:id/account` (§3.4 "account changed"). Empty string is
+   * `POST /api/sessions/:id/account`. Empty string is
    * the system identity, exactly as on `ThreadCreatedPayload`.
    *
-   * Additive on purpose (§8 rollback boundary): an older build folds a log
+   * Additive on purpose (rollback boundary): an older build folds a log
    * containing this event and simply ignores the field, keeping the identity
    * `thread.created` recorded — which is the launch environment the older host
    * would relaunch under anyway, since `launch.json` is what it actually reads.
@@ -140,7 +146,7 @@ export interface ThreadRuntimeModeSetPayload {
 }
 
 /**
- * One message, or one streaming delta of it (§5.1). A delta carries **only the
+ * One message, or one streaming delta of it. A delta carries **only the
  * new text** with `streaming: true` and the fold concatenates onto the
  * existing id. A completion carries the same type with `streaming: false`:
  * empty text keeps the accumulated body, non-empty text replaces it. There is
@@ -156,7 +162,7 @@ export interface ThreadMessageSentPayload {
   context?: ComposerContextRecord[];
   agentId?: string;
   /**
-   * `ThreadMessageItem.reasoningKind` / `.messageKind` (§7.3). Neither is
+   * `ThreadMessageItem.reasoningKind` / `.messageKind`. Neither is
    * recoverable from the text, and only ingestion knows them — the first from
    * the content stream kind, the second from the provider's message phase — so
    * they ride the event that creates the message. Both are optional and are
@@ -172,39 +178,38 @@ export interface ThreadMessageSentPayload {
 }
 
 export interface ThreadTurnStartRequestedPayload {
-  /** Null until the provider mints one; the turn exists as a pending row (§5.1). */
+  /** Null until the provider mints one; the turn exists as a pending row. */
   turnId: string | null;
   messageId: string;
   interactionMode: InteractionMode;
   modelSelection?: ModelSelection;
-  /** §3.3 recovery. Validated against `promptlessTurnContinuation` (§4.1). */
+  /** recovery. Validated against `promptlessTurnContinuation`. */
   continuation?: boolean;
   /**
    * A turn REPLAYED from the provider's own transcript
    * (`AgentAdapter.projectHistory`), which is already over.
    *
-   * Every live turn is settled by the fold from session status (§5.1), and a
+   * Every live turn is settled by the fold from session status, and a
    * historical turn must not touch session status at all — it describes
    * something that already happened, so letting it move the live session
    * would settle whatever turn is actually running. So the settlement rides
    * the event that creates the row: the fold builds it settled rather than
    * `running`, and nothing else in the thread moves.
    *
-   * *Added additively for the E6 history replay; an older build renders the
-   * row as `running`, a newer build tolerates its absence (§8).*
+   * *An older build renders the row as `running`.*
    */
   settled?: {
     state: TurnState;
     tokenUsage?: TurnTokenUsage;
     completedAt: string;
-    /** The turn's answer, for the §5.5 "rewind to here" anchor. */
+    /** The turn's answer, for the anchor. */
     assistantMessageId?: string;
   };
   /**
-   * The agent exchange the turn belongs to, when another chat caused it (unified MCP design
-   * 2026-10-15 §8.4; `TurnCommandBody.causedBy`). Folded onto `Turn.causedBy`. Absent on a
-   * user-authored turn and on every event written before the field; additive (§8 rollback
-   * boundary): an older build ignores it.
+   * The agent exchange the turn belongs to, when another chat caused it
+   * (`TurnCommandBody.causedBy`). Folded onto `Turn.causedBy`. Absent
+   * on a user-authored turn and on every event written before the
+   * field; additive (rollback boundary): an older build ignores it.
    */
   causedBy?: CausedBy;
 }
@@ -212,7 +217,7 @@ export interface ThreadTurnStartRequestedPayload {
 export interface ThreadTurnInterruptRequestedPayload {
   /**
    * Omitted whenever the session is not `running` — an interrupt with no turn
-   * id stops every live subagent, background shell and watch loop (§6.2).
+   * id stops every live subagent, background shell and watch loop.
    */
   turnId: string | null;
 }
@@ -225,7 +230,7 @@ export interface ThreadApprovalResponseRequestedPayload {
 export interface ThreadUserInputResponseRequestedPayload {
   requestId: string;
   answers: Record<string, unknown>;
-  /** Persisted so an answered card renders without the original request (§4.3). */
+  /** Persisted so an answered card renders without the original request. */
   questionTextById?: Record<string, string>;
 }
 
@@ -234,15 +239,12 @@ export interface ThreadSessionSetPayload {
   /**
    * The provider's final numbers for the turn this event settles.
    *
-   * A turn is settled by the fold FROM the session status (§5.1), so this
+   * A turn is settled by the fold FROM the session status, so this
    * event is the turn end — and it is the only place the per-turn
    * `tokenUsage` / `totalCostUsd` off `turn.completed` can reach {@link Turn}
    * without inventing a second settlement event that could disagree with this
    * one. Present only on the event that settles a named turn; the fold matches
    * it by `turnId` and never lets it resurrect an already-settled turn.
-   *
-   * *Added additively for E2E E10; an older build ignores it, a newer build
-   * tolerates a row without it (§8 rollback boundary).*
    */
   turn?: {
     turnId: string;
@@ -278,7 +280,7 @@ export interface ThreadDeletedPayload {
 }
 
 // ---------------------------------------------------------------------------
-// The union (§5.1)
+// The union
 // ---------------------------------------------------------------------------
 
 type Ev<TType extends string, TPayload> = DomainEventBase & {
@@ -327,7 +329,7 @@ export type ThreadDeletedEvent = Ev<"thread.deleted", ThreadDeletedPayload>;
 
 /**
  * Everything the timeline shows is one of these; there is **no persisted event
- * per runtime event** (§5.1).
+ * per runtime event**.
  *
  * Note the two deliberate absences:
  * - a dismissal has **no event of its own** — `/dismiss` appends the ordinary
@@ -353,14 +355,14 @@ export type DomainEvent =
 export type DomainEventType = DomainEvent["type"];
 
 // ---------------------------------------------------------------------------
-// Receipts (§5.1, §6.2)
+// Receipts
 // ---------------------------------------------------------------------------
 
 export type CommandReceiptStatus = "accepted" | "rejected";
 
 /**
  * Written in the same step that appends the events, so a receipt never exists
- * for events that did not land (§5.1). A repeat of an accepted `commandId`
+ * for events that did not land. A repeat of an accepted `commandId`
  * replays its `seq`; a repeat of a rejected one replays the recorded
  * rejection; a `commandId` recorded against a *different* thread is a hard
  * conflict.

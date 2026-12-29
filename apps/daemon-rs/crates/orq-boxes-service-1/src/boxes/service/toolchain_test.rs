@@ -7,7 +7,7 @@ use orq_root_4::boxes::service::toolchain::{
 };
 use rt::fs::{self, MkdirOptions};
 use rt::path::join;
-use rt::process::{ExecException, ExecFileOptions, SpawnSyncOptions, exec_file, exec_file_sync};
+use rt::process::{ExecException, ExecFileOptions, SIGTERM, SpawnOptions, SpawnSyncOptions, Stdio, exec_file, exec_file_sync, spawn};
 use rt::re;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
@@ -71,6 +71,22 @@ fn a_repos_own_mise_config_is_installed() {
     let result = plan(&[("mise.toml", "[tools]\nnode = '22'\n"), (".node-version", "$(rm -rf /)\n")]);
     assert_eq!(labels(&result), ["install mise", "mise install"]);
     assert!(result.notes.join("\n").contains("Ignored the version in .node-version"));
+}
+
+/// an .nvmrc that names an LTS line installs that line; one no build knows is ignored with a note
+#[test]
+fn an_nvmrc_lts_line_installs_that_line() {
+    let install = |nvmrc: &str| plan(&[(".nvmrc", nvmrc)]).commands[1].label.clone();
+    assert_eq!(install("lts/iron\n"), "mise use -g node@20");
+    assert_eq!(install("lts/Jod\n"), "mise use -g node@22");
+    assert_eq!(install("lts/*\n"), "mise use -g node@lts");
+    assert_eq!(install("lts-lithium\n"), "mise use -g node@26");
+    assert_eq!(install("lts-latest\n"), "mise use -g node@lts");
+    for nvmrc in ["lts/nosuchline\n", "lts-nosuchline\n"] {
+        let unknown = plan(&[(".nvmrc", nvmrc)]);
+        assert_eq!(unknown.mode, ToolchainPlanMode::None);
+        assert!(unknown.notes.join("\n").contains("Ignored the version in .nvmrc"));
+    }
 }
 
 /// nothing to do, and Windows, are reported as such
@@ -169,6 +185,32 @@ async fn a_non_root_user_installs_git_through_sudo() {
     assert!(ran.out.contains("no root access"), "{}", ran.out);
 }
 
+/// a stopped setup script ends what it runs through sudo, and what it pipes there arrives
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn a_stopped_setup_script_ends_what_it_runs_through_sudo() {
+    let stubs = git_stubs(GitStubsOptions { uid: 1000, sudo: true, apt_get: false, install_fails: false }).await;
+    stub(stubs.bin.path(), "apt-get", "echo started; (/bin/sleep 3; echo survived)");
+    let env = [("PATH".to_owned(), stubs.bin.path().to_owned())].into_iter().collect();
+    let stdio = [Stdio::Ignore, Stdio::Pipe, Stdio::Ignore].into();
+    let child = spawn("/bin/sh", &["-c", &git_client_script()], SpawnOptions { env: Some(env), detached: true, stdio, ..Default::default() }).unwrap();
+    let closed = child.close_event();
+    let output = rt::readline::create_interface(&child.stdout());
+    let mut lines = output.lines();
+    while lines.next().await.unwrap().unwrap() != "started" {}
+    child.kill(SIGTERM);
+    // stdout closes only once nothing the script started holds it.
+    closed.await.unwrap();
+    assert!(lines.next().await.is_none());
+
+    let swap = swap_stubs(1000, 100 * 1024 * 1024).await;
+    stub(&swap.bin, "true", "exit 0");
+    stub(&swap.bin, "sudo", r#"shift; exec "$@""#);
+    let ran = swap.run().await;
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(read(&swap.at("fstab")).await, format!("{} none swap sw 0 0\n", swap.at("swapfile")));
+}
+
 /// a failed install refreshes the package lists, retries, then fails with a message; no package manager fails too
 #[rt::test]
 async fn a_failed_git_install_is_retried_then_fails() {
@@ -247,7 +289,7 @@ async fn node_already_there_changes_nothing() {
     assert!(fs::read_file(&stubs.at(".profile")).await.is_err());
 }
 
-/// no Node.js: mise installs the LTS globally and the profiles get its shims and npm's global bin, once
+/// no Node.js: mise installs the LTS globally and the profiles get its shims and npm's global bin, once; the package manager is left alone
 #[rt::test]
 async fn mise_installs_node_and_the_profiles_get_its_shims_once() {
     let stubs = node_stubs(NodeStubsOptions::default()).await;
@@ -280,6 +322,24 @@ async fn a_failed_libatomic_install_does_not_stop_node() {
     let ran = stubs.run(true).await;
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert!(re!("^mise use -g node@lts$", "m").test(&read(&stubs.log).await));
+}
+
+/// a Node.js without corepack gets it from npm, and pnpm is on the PATH of the install after it
+#[rt::test]
+async fn corepack_comes_from_npm_where_node_lacks_it() {
+    let stubs = node_stubs(NodeStubsOptions { node: true, ..Default::default() }).await;
+    let (bin, log) = (&stubs.bin, &stubs.log);
+    fs::symlink("/bin/mkdir", &join(&[bin, "mkdir"])).await.unwrap();
+    // npm puts corepack in its prefix; corepack puts pnpm in the install directory it is given.
+    stub(bin, "pnpm.src", &format!(r#"echo "pnpm $*" >> "{log}""#));
+    stub(bin, "corepack.src", &format!(r#"[ "$1" != enable ] || /bin/cp "{bin}/pnpm.src" "$3/pnpm""#));
+    let npm = format!("echo \"npm $1 $2\" >> \"{log}\"\n/bin/cp \"{bin}/corepack.src\" \"$HOME/.npm-global/bin/corepack\"");
+    stub(bin, "npm", &npm);
+    for command in plan(&[("pnpm-lock.yaml", "")]).commands {
+        let ran = run(command.script, &[("HOME", stubs.home.path()), ("PATH", bin)]).await;
+        assert_eq!(ran.code, 0, "{}: {}", command.label, ran.out);
+    }
+    assert_eq!(read(log).await, "npm install -g\npnpm install --frozen-lockfile\n");
 }
 
 /// a failed Node.js install fails the node script

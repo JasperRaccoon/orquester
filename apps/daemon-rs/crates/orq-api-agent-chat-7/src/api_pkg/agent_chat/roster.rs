@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/roster.ts
 //!
-//! The subagent roster fold (spec §7.6), from T3 Code (MIT): `packages/client-runtime/src/state/subagentRuntime.ts`.
+//! The subagent roster fold, from T3 Code (MIT): `packages/client-runtime/src/state/subagentRuntime.ts`.
 //!
 //! Rules the implementation owes:
 //! - the fold is keyed by `taskId` and carries the linkage bundle the task events repeat on **every** row, so it survives
@@ -9,10 +9,10 @@
 //! - a `task.completed {status: "stopped"}` folds to `interrupted`;
 //! - when the session is not live, every still-**active** row becomes `interrupted`, while an `idle` row is left alone (a
 //!   resumable child stays resumable);
-//! - the roster is capped at [`ROSTER_LIMIT`], evicting live rows last and newest-settled
-//!   first, and updates must **never reshuffle rows that remain visible**.
+//! - the roster is capped at [`ROSTER_LIMIT`], evicting the oldest-settled rows first and live
+//!   rows last, and updates must **never reshuffle rows that remain visible**.
 //!
-//! Differs from T3 in one deliberate way (§7.6): T3 drops background rows, this fold keeps them and stamps
+//! Differs from T3 in one deliberate way: T3 drops background rows, this fold keeps them and stamps
 //! [`RuntimeSubagent::agent_kind`].
 //!
 //! Sharing in Rust: activities and roster rows are `Rc`s, and `Rc::ptr_eq` is TS's `===`. A row whose task did not change
@@ -46,7 +46,8 @@ fn bounded(value: &str) -> String {
     if str16::len(value) <= SUMMARY_CHAR_LIMIT {
         value.to_owned()
     } else {
-        format!("{}…", str16::slice(value, 0, SUMMARY_CHAR_LIMIT as i64 - 1))
+        // Never half a character before the ellipsis.
+        format!("{}…", &value[..str16::byte_index(value, SUMMARY_CHAR_LIMIT - 1)])
     }
 }
 
@@ -146,7 +147,7 @@ fn kind_from_payload(payload: &Map<String, Value>, agent_id: &str) -> RuntimeSub
     RuntimeSubagentKind::Subagent
 }
 
-/// The task description, under either spelling: this design's task payloads name it `description` (§4.2), T3's name it
+/// The task description, under either spelling: this design's task payloads name it `description`, T3's name it
 /// `detail`.
 fn task_description(payload: &Map<String, Value>) -> Option<&str> {
     as_string(payload.get("description")).or_else(|| as_string(payload.get("detail")))
@@ -570,7 +571,7 @@ pub fn fold_subagent_activities(activities: &[Rc<ThreadActivityItem>], options: 
     roster_from_engine(&create_roster_engine(activities), options)
 }
 
-// --- The incremental roster (design `2026-09-23-fold-performance-design.md` §A3) ---
+// --- The incremental roster ---
 
 /// The incremental form of [`fold_subagent_activities`]: what the thread fold keeps between events so a task row costs that
 /// task's rows, not the whole activity list. **Opaque** and **immutable**, used as `Rc<RosterEngine>`: no operation mutates
@@ -821,7 +822,7 @@ pub fn roster_from_engine(engine: &RosterEngine, options: RosterOptions) -> Vec<
     }
 
     // The rank decides WHICH rows survive; the original insertion order decides the order they come back in, so rows that stay
-    // visible are never reshuffled (§7.6).
+    // visible are never reshuffled.
     if rows.len() > ROSTER_LIMIT {
         let mut keep = vec![false; rows.len()];
         for i in cap_ranking(&engine.cap_ranking, &rows).into_iter().take(ROSTER_LIMIT) {
@@ -844,7 +845,7 @@ struct Working<'a> {
 }
 
 /// Every roster index, best first (live, then idle, then settled, each newest `updated_at` first), of which the cap keeps the
-/// first [`ROSTER_LIMIT`]. A live background row is never evicted ahead of a settled agent row (§7.6).
+/// first [`ROSTER_LIMIT`]. A live background row is never evicted ahead of a settled agent row.
 ///
 /// The comparator is a STRICT total order: rank, then `updated_at` newest first, then roster index. So the ranking is the one
 /// sequence the sort reaches from any starting order, which is what lets it start from the lineage's previous ranking: that one

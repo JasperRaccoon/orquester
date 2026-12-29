@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/storage/action-routes.ts
 //!
-//! The Storage view's guarded actions (design §4): delete, rename and download any scanned path on the host the service user may touch,
+//! The Storage view's guarded actions: delete, rename and download any scanned path on the host the service user may touch,
 //! outside the /api/fs sandbox; a delete it lacks permission for is finished as root where the host gives it passwordless sudo. Every
 //! request is re-judged by the guard against the real filesystem (a symlinked parent is judged where it points), then mirrors its /api/fs
 //! sibling: DELETE /api/fs's side effects (closing what is rooted in the tree on every delete, the workspaces notice inside the workspaces
@@ -9,7 +9,8 @@ use super::errors::format_bytes;
 use super::guard::{StorageAction, StorageGuard, StorageGuardCheck};
 use super::types::{PathExists, StorageTreeMutations};
 use fastify::{Fastify, Fields, Logger, Payload, Reply, Request};
-use orq_api_5::api_pkg::{StorageDeleteResponse, StorageErrorCode, StorageNodeKind, StorageRenameResponse, storage_routes};
+use orq_api_5::api_pkg::{StorageDeleteResponse, StorageErrorCode, StorageRenameResponse, storage_routes};
+use orq_config_3::config_pkg::fs::rename_target_taken;
 use orq_root_2::download::{send_file_download, send_folder_zip};
 use orq_root_5::fs_path_query::fs_path_from_query;
 use rt::fs::{self, FileHandle, ReadStreamOptions, RmOptions, constants};
@@ -122,7 +123,7 @@ async fn delete(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply)
 }
 
 /// Same parent only (not a move), never onto an existing entry. Like /api/fs/rename the leaf stays literal (renaming a symlink renames the
-/// link), a case-only rename of the same inode goes through, and sessions inside a renamed dir are left alone (their cwd follows the
+/// link), a case-only rename of the same entry goes through, and sessions inside a renamed dir are left alone (their cwd follows the
 /// inode).
 async fn rename(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply) -> Result<Payload> {
     let body = request.body();
@@ -134,8 +135,8 @@ async fn rename(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply)
     if new_name.contains(['\\', '/']) || new_name == "." || new_name == ".." {
         return fail(reply, 400, StorageErrorCode::InvalidRequest, "newName must be a plain file or folder name.");
     }
-    let (source, stats, actions) = match deps.guard.check(StorageAction::Rename, path).await? {
-        StorageGuardCheck::Allowed { path, stats, actions } => (path, stats, actions),
+    let (source, actions) = match deps.guard.check(StorageAction::Rename, path).await? {
+        StorageGuardCheck::Allowed { path, actions, .. } => (path, actions),
         StorageGuardCheck::Refused { status, code, message } => return fail(reply, status, code, &message),
     };
     if new_name == basename(&source) {
@@ -143,8 +144,7 @@ async fn rename(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply)
     }
     let parent = dirname(&source);
     let target = join(&[&parent, new_name]);
-    let kind = if stats.is_directory() { StorageNodeKind::Dir } else { StorageNodeKind::File };
-    let target_actions = deps.guard.actions_for(&target, kind);
+    let target_actions = deps.guard.actions_for(&target);
     if let Some(reason) = &target_actions.rename {
         return fail(reply, 403, StorageErrorCode::StorageForbidden, &format!("Can't rename it to \"{new_name}\": {reason}"));
     }
@@ -153,9 +153,7 @@ async fn rename(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply)
         let message = format!("Can't rename it to \"{new_name}\": that would make it downloadable. {reason}");
         return fail(reply, 403, StorageErrorCode::StorageForbidden, &message);
     }
-    if let Ok(existing) = fs::lstat(&target).await
-        && !(existing.dev == stats.dev && existing.ino == stats.ino)
-    {
+    if rename_target_taken(&source, &target).await? {
         return fail(reply, 409, StorageErrorCode::StorageExists, &format!("A file or folder named \"{new_name}\" already exists."));
     }
     fs::rename(&source, &target).await?;
@@ -274,10 +272,10 @@ async fn run(command: &str, args: &[&str]) -> Result<RunResult> {
     let child = process::spawn(command, args, options)?;
     let stderr: Rc<RefCell<String>> = Rc::default();
     let kept = stderr.clone();
-    child.stderr().on_data(move |chunk| {
+    child.stderr().on_text(move |text| {
         let mut stderr = kept.borrow_mut();
         if str16::len(&stderr) < 16_384 {
-            stderr.push_str(&String::from_utf8_lossy(chunk));
+            stderr.push_str(text);
         }
     });
     let done = Deferred::new();

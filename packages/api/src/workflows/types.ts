@@ -1,4 +1,4 @@
-// Automated workflows — wire contracts (docs/superpowers/specs/2026-09-28-automated-workflows-design.md).
+// Automated workflows — wire contracts.
 //
 // The on-disk definition shapes are zod schemas in @orquester/config (the one package that owns zod);
 // this module re-exports their inferred types and adds everything that crosses the wire: the run
@@ -118,29 +118,28 @@ export const WORKFLOW_LIMITS = {
   maxAgentHops: 12,
   runsPerWorkflow: 100,
   runRetentionDays: 30,
-  missedRunGraceMinutes: 15,
   /** A run summary's inline output preview; the whole output is `…/nodes/:nodeId/output`. */
   inlineOutputPreviewBytes: 64 * 1024,
   /** Agent handoff: previous agent's last messages / git status. */
   handoffMessagesBytes: 32 * 1024,
   handoffGitStatusBytes: 8 * 1024,
   workflowTabRetentionDays: 7,
-  // Typed inputs, outcomes, gates and loops (spec 2026-11-10). Enforced by `validateWorkflow` / the daemon.
-  /** Manual-trigger `inputs` (§4.1). */
+  // Typed inputs, outcomes, gates and loops. Enforced by `validateWorkflow` / the daemon.
+  /** Manual-trigger `inputs`. */
   maxInputs: 30,
   /** An enum input's or output's `values`. */
   enumValues: { min: 1, max: 50 },
   /** An input's `description`, in characters. */
   inputDescriptionChars: 300,
-  /** An agent block's `outcomes` (§5.1). */
+  /** An agent block's `outcomes`. */
   outcomes: { min: 2, max: 12 },
-  /** An agent block's `outputs` (§5.1). */
+  /** An agent block's `outputs`. */
   maxOutputs: 20,
-  /** `report_step_result`'s `summary`, in characters (§5.2). */
+  /** `report_step_result`'s `summary`, in characters. */
   reportSummaryChars: 2000,
   /** `report_step_result`'s `outputs`, as UTF-8 JSON bytes (after coercion). */
   reportOutputsBytes: 64 * 1024,
-  /** A gate's `choices` (§6.1). */
+  /** A gate's `choices`. */
   gateChoices: { min: 2, max: 8 },
   /** An outcome's or a gate choice's `label`, in characters (prompts clip an older, longer one). */
   labelChars: 80,
@@ -152,9 +151,9 @@ export const WORKFLOW_LIMITS = {
   gateAgentPhaseDefaultMinutes: 60,
   /** The person phase's longest length (also `timeout.minutes`' maximum): the existing maximum wait. */
   gatePersonPhaseMaxMinutes: 7 * 24 * 60,
-  /** A loop edge's `maxLoops` (§7.1). */
+  /** A loop edge's `maxLoops`. */
   loops: { min: 1, max: 20 },
-  /** What a new loop edge drawn in the editor gets (§7.4). */
+  /** What a new loop edge drawn in the editor gets. */
   defaultLoop: { maxLoops: 2, session: "continue" }
 } as const;
 
@@ -186,7 +185,7 @@ export function isTriggerType(type: WorkflowNodeType): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Sessions a workflow starts (§5.10)
+// Sessions a workflow starts
 // ---------------------------------------------------------------------------
 
 /** Rides `CreateSessionRequest.owner` / `SessionSummary.owner`. */
@@ -198,7 +197,7 @@ export interface WorkflowSessionOwner {
 }
 
 // ---------------------------------------------------------------------------
-// Validation (§7.2)
+// Validation
 // ---------------------------------------------------------------------------
 
 export type WorkflowProblemSeverity = "error" | "warning" | "info";
@@ -215,7 +214,7 @@ export interface WorkflowProblem {
 }
 
 // ---------------------------------------------------------------------------
-// Triggers (§6)
+// Triggers
 // ---------------------------------------------------------------------------
 
 export type WorkflowTriggerKind = "manual" | "schedule" | "git" | "retry" | "test" | "subworkflow";
@@ -278,12 +277,12 @@ export interface WorkflowTriggerSummary {
   nextRunAt?: string | null;
   lastPollAt?: string | null;
   lastError?: string | null;
-  /** A manual trigger's declared inputs (§4.1, §8: `get_workflow` / `list_workflows`). */
+  /** A manual trigger's declared inputs (`get_workflow` / `list_workflows`). */
   inputs?: WorkflowInputDecl[];
 }
 
 // ---------------------------------------------------------------------------
-// Runs (§3.4, §5)
+// Runs
 // ---------------------------------------------------------------------------
 
 export type WorkflowRunStatus =
@@ -325,11 +324,11 @@ export type WorkflowBlockErrorKind =
   | "stopped"
   | "limit_exceeded"
   | "internal"
-  /** An agent block with declared outcomes/outputs settled twice (turn + one reminder) with no report (§5.3). Retryable. */
+  /** An agent block with declared outcomes/outputs settled twice (turn + one reminder) with no report. Retryable. */
   | "no_report"
-  /** A loop edge reached its limit and the person chose "Stop" (§7.2). Never retried. */
+  /** A loop edge reached its limit and the person chose "Stop". Never retried. */
   | "loop_limit"
-  /** A gate's person phase passed with `timeout.then: fail`, or the 7-day maximum (§6.1). Never retried. */
+  /** A gate's person phase passed with `timeout.then: fail`, or the 7-day maximum. Never retried. */
   | "gate_expired";
 
 export interface WorkflowBlockError {
@@ -422,33 +421,33 @@ export interface WorkflowBlockRun {
   childRunId?: string;
   /** Output came from pinned data in a test run. */
   pinned?: boolean;
-  // agent blocks with declared outcomes/outputs (spec 2026-11-10 §5)
+  // agent blocks with declared outcomes/outputs
   /** The pass's latest valid `report_step_result` (replaced by a later valid call until the block settles). */
   report?: WorkflowStepReport;
-  // gates (§6) — also a loop-limit gate opened on a loop edge's source block (§7.2)
+  // gates — also a loop-limit gate opened on a loop edge's source block
   /** The gate this block waits on (a key of `WorkflowRun.gates`). */
   gateId?: string;
-  // loops (§7)
+  // loops
   /** 1-based pass number of this block in the run; absent = 1 (no loop has run it again). */
   pass?: number;
   /** Earlier passes of this block, oldest first; the fields above are always the latest pass. */
   passes?: WorkflowBlockPass[];
-  /** The feedback the loop edge carried into this pass (`{{ loop.feedback }}`, §7.2). */
+  /** The feedback the loop edge carried into this pass (`{{ loop.feedback }}`). */
   loopFeedback?: string;
   /**
    * Set when a loop's `session: "continue"` could not continue this block's previous session and it
-   * started a new chat, e.g. "new chat: previous session unavailable (archived)" (§7.3).
+   * started a new chat, e.g. "new chat: previous session unavailable (archived)".
    */
   sessionNote?: string;
 }
 
-/** One earlier pass of a block (§7.2): what it ended with, kept when a loop ran the block again. */
+/** One earlier pass of a block: what it ended with, kept when a loop ran the block again. */
 export type WorkflowBlockPass = Omit<WorkflowBlockRun, "nodeId" | "name" | "type" | "passes"> & {
   /** 1-based. */
   pass: number;
 };
 
-/** A valid `report_step_result` call, as stored on the pass (§5.2). */
+/** A valid `report_step_result` call, as stored on the pass. */
 export interface WorkflowStepReport {
   /** One of the block's declared outcome ids; absent when only `outputs` are declared. */
   outcome?: string;
@@ -460,25 +459,8 @@ export interface WorkflowStepReport {
   reportedAt: string;
 }
 
-/**
- * An agent block's output (`nodes.<Name>.output`). `outcome` / `summary` / `outputs` are set when
- * the block declared outcomes or outputs and the agent reported (§5.4).
- */
-export interface WorkflowAgentBlockOutput {
-  text: string;
-  sessionId: string;
-  agent: string;
-  model: string;
-  accountId: string;
-  durationMs: number;
-  hops: AgentHop[];
-  outcome?: string;
-  summary?: string;
-  outputs?: Record<string, unknown>;
-}
-
 // ---------------------------------------------------------------------------
-// Gates (spec 2026-11-10 §6)
+// Gates
 // ---------------------------------------------------------------------------
 
 export type WorkflowGateDeciderKind = WorkflowGateDecider["kind"];
@@ -502,7 +484,7 @@ export interface WorkflowGateDecision {
   decidedAt: string;
 }
 
-/** A gate block's output (`nodes.<Name>.output`, §6.2). */
+/** A gate block's output (`nodes.<Name>.output`). */
 export interface WorkflowGateOutput extends WorkflowGateDecision {
   escalated: boolean;
 }
@@ -520,8 +502,8 @@ export interface WorkflowGateChoiceView {
 
 /**
  * One gate of a run, as the run detail, the gate list and the decision card read it. `source:
- * "loop_limit"` is the person-only gate a loop edge opens on its source block at its limit (§7.2;
- * choices "Allow one more loop" / "Stop").
+ * "loop_limit" ` is the person-only gate a loop edge opens on its source block at its limit
+ * (choices "Allow one more loop" / "Stop").
  */
 export interface WorkflowGateState {
   /** Unique within the run (a key of `WorkflowRun.gates`). */
@@ -573,12 +555,12 @@ export interface WorkflowGateState {
   expired?: boolean;
   /** Why the gate went to the person (escalation): the agent's comment, its failure, its silence or the agent phase's end. */
   escalationReason?: string;
-  /** A test run's gate: answered in the editor's run view only — no push, attention row or agent decider (§7.5). */
+  /** A test run's gate: answered in the editor's run view only — no push, attention row or agent decider. */
   test?: boolean;
 }
 
 /**
- * The one refusal a chat gets for a gate it is not assigned to (spec 2026-11-10 §6.3) — the same
+ * The one refusal a chat gets for a gate it is not assigned to — the same
  * whether that gate, its block or its run exists, and never naming its decider (another chat's title).
  */
 export const GATE_NOT_DECIDER_MESSAGE = "This chat is not assigned to decide this gate. Only the chat the gate asks may decide it; the person decides in Orquester.";
@@ -594,7 +576,7 @@ export function isGateWaitingForPerson(gate: Pick<WorkflowGateState, "decision" 
 }
 
 // ---------------------------------------------------------------------------
-// Typed inputs (spec 2026-11-10 §4.2)
+// Typed inputs
 // ---------------------------------------------------------------------------
 
 /** One problem with a run's input against the manual trigger's declared `inputs`. */
@@ -605,7 +587,7 @@ export interface WorkflowInputError {
   message: string;
 }
 
-/** Who started a run (§6.3). A child run carries its top-level run's. */
+/** Who started a run. A child run carries its top-level run's. */
 export type WorkflowRunStartedBy =
   /** An agent chat through `run_workflow`; set by the daemon from the in-chat caller, never from a remote client. */
   | { kind: "thread"; sessionId: string }
@@ -649,15 +631,15 @@ export interface WorkflowRunSummary {
   tempProject?: { path: string; deleted: boolean; deleteAfter?: string; pending?: boolean };
   parentRunId?: string;
   retryOf?: string;
-  /** Gates of this run (and of its child runs) waiting on a decision (§6.4 badges). Absent = 0. */
+  /** Gates of this run (and of its child runs) waiting on a decision (badges). Absent = 0. */
   pendingGates?: number;
   /** Of those, the ones waiting for the person (attention rows, warn dot). Absent = 0. */
   pendingPersonGates?: number;
-  /** Every active block waits on a gate, a timer or a parked child run (§6.2). */
+  /** Every active block waits on a gate, a timer or a parked child run. */
   parked?: boolean;
   /**
    * Why a skipped or queued run did not start, in words, e.g. "previous run is waiting on gate
-   * “Deploy?”" (§6.2: never a silent skip).
+   * “Deploy?”" (never a silent skip).
    */
   skipDetail?: string;
 }
@@ -678,15 +660,15 @@ export interface WorkflowRun extends WorkflowRunSummary {
   /** Dead edges (ids). */
   deadEdges: string[];
   finalOutput?: unknown;
-  /** Who started the run (§6.3); absent on runs recorded by an older build. */
+  /** Who started the run; absent on runs recorded by an older build. */
   startedBy?: WorkflowRunStartedBy;
-  /** This run's gates, by gate id, opened order (§6). Decided ones stay as the record. */
+  /** This run's gates, by gate id, opened order. Decided ones stay as the record. */
   gates?: Record<string, WorkflowGateState>;
-  /** How many times each loop edge was taken in this run, by edge id (§7.2); absent = 0. */
+  /** How many times each loop edge was taken in this run, by edge id; absent = 0. */
   loopCounters?: Record<string, number>;
   /** A loop edge's limit raised for this run by "Allow one more loop", by edge id (replaces `loop.maxLoops`). */
   loopLimits?: Record<string, number>;
-  /** Parked time so far, excluded from `runTimeoutMinutes` (§6.2). */
+  /** Parked time so far, excluded from `runTimeoutMinutes`. */
   parkedMs?: number;
   /** When the current parked stretch began; absent while not parked. */
   parkedSince?: string;
@@ -729,7 +711,7 @@ export interface WorkflowSummary {
 }
 
 // ---------------------------------------------------------------------------
-// Events on channel "workflows" (§8.1)
+// Events on channel "workflows"
 // ---------------------------------------------------------------------------
 
 export type WorkflowsEventType =
@@ -769,7 +751,7 @@ export interface WorkflowSecretsChangedPayload {
 }
 
 // ---------------------------------------------------------------------------
-// Secrets (§5.7)
+// Secrets
 // ---------------------------------------------------------------------------
 
 export interface WorkflowSecretName {
@@ -782,7 +764,7 @@ export interface WorkflowSecretName {
 }
 
 // ---------------------------------------------------------------------------
-// Patch operations (§8.2)
+// Patch operations
 // ---------------------------------------------------------------------------
 
 /** A node reference: its id, or its (unique) name. */
@@ -815,7 +797,7 @@ export type WorkflowPatchOp =
     }
   | { op: "remove_node"; node: WorkflowNodeRef }
   | { op: "rename_node"; node: WorkflowNodeRef; to: string }
-  /** `loop`: make it a loop edge (§7.1; `session` defaults to "continue"). */
+  /** `loop`: make it a loop edge (`session` defaults to "continue"). */
   | { op: "connect"; source: WorkflowNodeRef; sourceHandle?: string; target: WorkflowNodeRef; loop?: WorkflowEdgeLoopInput }
   | { op: "disconnect"; edgeId?: string; source?: WorkflowNodeRef; sourceHandle?: string; target?: WorkflowNodeRef }
   | { op: "set_settings"; settings: Partial<WorkflowSettings> }
@@ -824,13 +806,13 @@ export type WorkflowPatchOp =
   | { op: "set_name"; name: string; description?: string | null }
   | { op: "set_pinned"; node: WorkflowNodeRef; output: unknown | null }
   /**
-   * An existing connection's loop settings (§7.1): `loop` makes it a loop edge or changes its
+   * An existing connection's loop settings: `loop` makes it a loop edge or changes its
    * settings; null makes it an ordinary edge again. The edge keeps its id.
    */
   | { op: "set_loop"; edgeId: string; loop: WorkflowEdgeLoopInput | null };
 
 // ---------------------------------------------------------------------------
-// REST (§8.1)
+// REST
 // ---------------------------------------------------------------------------
 
 export const workflowRoutes = {
@@ -864,14 +846,14 @@ export const workflowRoutes = {
   promptReferences: (promptId: string): string => `/api/workflow-references/prompts/${encodeURIComponent(promptId)}`,
   /** The reference index: every workflow whose agent blocks launch with an Agent Profile (`config.profileId`). */
   profileReferences: (profileId: string): string => `/api/workflow-references/profiles/${encodeURIComponent(profileId)}`,
-  /** GET: gates across projects (`ListWorkflowGatesQuery`), waiting ones by default (spec 2026-11-10 §8). */
+  /** GET: gates across projects (`ListWorkflowGatesQuery`), waiting ones by default. */
   gates: "/api/workflow-gates",
   /** POST: decide (or escalate) one gate of a run (`DecideWorkflowGateRequest`). */
   gateDecide: (runId: string, gateId: string): string =>
     `/api/workflow-runs/${encodeURIComponent(runId)}/gates/${encodeURIComponent(gateId)}/decide`,
   /**
-   * POST: an in-chat agent's `report_step_result` (`ReportWorkflowStepRequest`, spec 2026-11-10
-   * §5.2). The step is found from the request's agent principal (the calling chat), never a body field.
+   * POST: an in-chat agent's `report_step_result` (`ReportWorkflowStepRequest`).
+   * The step is found from the request's agent principal (the calling chat), never a body field.
    */
   stepReport: "/api/workflow-step-report"
 } as const;
@@ -889,12 +871,12 @@ export type WorkflowErrorCode =
   | "RUN_NOT_ACTIVE"
   | "ENGINE_UNAVAILABLE"
   | "CALLERS_CHANGED"
-  /** The run's input does not fit the manual trigger's declared inputs; `inputErrors` lists every problem (§4.2). */
+  /** The run's input does not fit the manual trigger's declared inputs; `inputErrors` lists every problem. */
   | "INVALID_INPUT"
   | "GATE_NOT_FOUND"
-  /** An in-chat caller that is not the gate's assigned decider (§6.3). */
+  /** An in-chat caller that is not the gate's assigned decider. */
   | "GATE_NOT_DECIDER"
-  /** `report_step_result` from a chat that is not the current session of a running reporting step (§5.2). */
+  /** `report_step_result` from a chat that is not the current session of a running reporting step. */
   | "NOT_A_WORKFLOW_STEP"
   /** A `report_step_result` call that does not fit the step's declared outcomes/outputs; the message lists every problem. */
   | "INVALID_REPORT";
@@ -979,7 +961,10 @@ export interface ValidateWorkflowResponse {
 export interface RunWorkflowRequest {
   input?: unknown;
   test?: boolean;
-  /** Test/retry: start at this node, taking upstream outputs from pinned data or `sourceRunId`. */
+  /**
+   * Test/retry: start at this node, taking upstream outputs from the `retryOf` run when set, else from
+   * pinned data or recent runs.
+   */
   fromNodeId?: string;
   /** Retry: re-run this run's failed blocks, reusing its succeeded outputs. */
   retryOf?: string;
@@ -989,8 +974,8 @@ export interface RunWorkflowRequest {
   force?: boolean;
   /**
    * Refuse with 409 `REVISION_CONFLICT`, before any block starts, unless the workflow is at this
-   * revision — the run then executes exactly that definition (the MCP's `run_workflow {revision}`;
-   * unified MCP design 2026-10-15 §4.1, §7.2). Absent: whatever revision is current.
+   * revision — the run then executes exactly that definition (the MCP's `run_workflow {revision}`).
+   * Absent: whatever revision is current.
    */
   expectedRevision?: number;
 }
@@ -1032,7 +1017,7 @@ export interface ListWorkflowGatesResponse {
   gates: WorkflowGateState[];
 }
 
-/** POST /api/workflow-step-report (spec 2026-11-10 §5.2). */
+/** POST /api/workflow-step-report. */
 export interface ReportWorkflowStepRequest {
   /** One of the step's declared outcome ids; required when it declares outcomes, refused when it declares none. */
   outcome?: string;
@@ -1208,7 +1193,7 @@ export interface WorkflowExpressionContextOutline {
   workflow: { id: string; name: string };
   /** Secret names (`{{ secrets.NAME }}`); values are never shown. */
   secrets: string[];
-  /** `{{ loop.pass }}` and the shape of `{{ loop.feedback }}` from the block's point of view (spec 2026-11-10 §7.2). */
+  /** `{{ loop.pass }}` and the shape of `{{ loop.feedback }}` from the block's point of view. */
   loop?: { pass: number; feedback?: WorkflowExpressionShape };
 }
 

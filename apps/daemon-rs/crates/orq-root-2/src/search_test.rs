@@ -45,7 +45,7 @@ fn query(query: &str) -> SearchProjectFilesOptions {
     SearchProjectFilesOptions { query: query.to_owned(), ..Default::default() }
 }
 fn list(root: &str, engine: Engine, options: ListProjectFilesOptions) -> impl Future<Output = rt::Result<FsFilesResponse>> {
-    on_engine(engine, list_project_files(root, root, options))
+    on_engine(engine, list_project_files(root, options))
 }
 
 /// The searched tree, and the directory outside it a symlink in it points into.
@@ -58,7 +58,8 @@ impl Fixture {
         let root = temp_dir("orq-search-");
         let outside = temp_dir("orq-outside-");
         let secret = outside.write("secret.txt", "cat secret cat\n");
-        let long = format!("{}NEEDLE tail\n", "x".repeat(320));
+        let faces = "\u{1f600}".repeat(200);
+        let long = format!("{faces}xNEEDLE{faces}\n");
         let huge = format!("cat here\n{}", "a".repeat(1024 * 1024 + 16));
         for (path, content) in [
             // Several `cat` hits, some as whole words, some not.
@@ -68,7 +69,7 @@ impl Fixture {
             // İ folds to "i̇" (i + combining dot), so a folded needle "i" ends INSIDE the expansion.
             ("uni/istanbul.txt", "İstanbul\n"),
             ("src/crlf.txt", "alpha cat\r\nbeta cat\r\n"),
-            // A long line (>300 chars) with the match near the very end.
+            // A long line (>300 chars) whose window around the match starts and ends inside a surrogate pair.
             ("src/long.txt", long.as_str()),
             // An embedded NUL in the first 8 KiB must skip the whole file.
             ("bin/binary.bin", "cat\0cat\0cat"),
@@ -139,9 +140,10 @@ async fn node_literal_match_reports_the_column() {
 async fn node_long_line_is_windowed() {
     let answer = node(query("NEEDLE")).await.unwrap();
     let found = &file_of(&answer, "src/long.txt").unwrap().matches[0];
-    assert_eq!((found.column, found.match_length), (320, 6));
+    assert_eq!((found.column, found.match_length), (401, 6));
     assert!(found.start < found.column, "windowed start diverges below the true column on a long line");
-    assert!(found.text.contains("NEEDLE"));
+    assert_eq!(marked(found), "NEEDLE");
+    assert_eq!(found.text, format!("{}xNEEDLE{}", "\u{1f600}".repeat(39), "\u{1f600}".repeat(107)));
 }
 
 // --- unicode case-fold offset correctness --------------------------------------
@@ -316,7 +318,7 @@ async fn node_a_symlink_cycle_is_not_followed() {
     let dir = temp_dir("orq-cycle-");
     dir.write("docs/a.txt", "needle here\n");
     sync::symlink(".", &dir.join("self")).unwrap();
-    let list = list_project_files(dir.path(), dir.path(), ListProjectFilesOptions::default()).await.unwrap();
+    let list = list_project_files(dir.path(), ListProjectFilesOptions::default()).await.unwrap();
     assert_eq!(listed(&list), ["docs/a.txt"]);
     assert!(!list.truncated);
     let answer = search_in(dir.path(), dir.path(), Node, query("needle")).await.unwrap();
@@ -383,6 +385,28 @@ async fn rg_a_bad_regex_is_a_400() {
     if on_path("rg") {
         let error = refused(rg(SearchProjectFilesOptions { regex: true, ..query("(unclosed") }).await);
         assert_eq!((error.status, error.code.as_str()), (400, "INVALID_REQUEST"));
+    }
+}
+
+/// both engines: an unreadable file or directory is skipped, the other matches are kept
+#[rt::test]
+async fn both_an_unreadable_path_is_skipped() {
+    // Root reads every file.
+    if rt::process::getuid() == 0 {
+        return;
+    }
+    let dir = temp_dir("orq-unreadable-");
+    dir.write("a.txt", "needle here\n");
+    // rg prints the path in its complaint: "glob" in it must not read as a bad glob.
+    dir.write("glob.txt", "needle hidden\n");
+    sync::chmod(&dir.join("glob.txt"), 0).unwrap();
+    sync::mkdir(&dir.join("locked"), Default::default()).unwrap();
+    sync::chmod(&dir.join("locked"), 0).unwrap();
+    for engine in engines() {
+        let answer = search_in(dir.path(), dir.path(), engine, query("needle")).await.unwrap();
+        assert_eq!(paths(&answer), ["a.txt"], "{engine:?}");
+        let none = search_in(dir.path(), dir.path(), engine, query("absent")).await.unwrap();
+        assert_eq!((none.files.len(), none.total_matches), (0, 0), "{engine:?}");
     }
 }
 

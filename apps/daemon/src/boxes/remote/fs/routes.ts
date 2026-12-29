@@ -1,5 +1,5 @@
 /**
- * The `/api/fs/*` routes for paths inside a box project (spec §8.7).
+ * The `/api/fs/*` routes for paths inside a box project.
  *
  * {@link registerBoxFsRouting} installs ONE `preHandler` hook on the daemon's
  * app. For each file route it finds the request's target path, asks the
@@ -20,7 +20,6 @@
  * (`paths.ts`), error messages included.
  */
 
-import { realpath } from "node:fs/promises";
 import { posix } from "node:path";
 
 import { cachedAsyncBuffer } from "hyparquet";
@@ -43,17 +42,20 @@ import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
 import { contentDisposition, sendFileDownload } from "../../../download.ts";
 import { fsPathFromQuery } from "../../../fs-path-query.ts";
 import { ParquetRequestError, readParquetWindow } from "../../../parquet.ts";
+import { isInside } from "../../../path-probes.ts";
 import { FsSearchError } from "../../../search.ts";
 import {
+  MAX_UPLOAD_RENAME_ATTEMPTS,
   UploadTooLargeError,
   cappedUploadBody,
   declaredLengthExceedsCap,
   isUploadTooLarge,
+  nextAvailableName,
   refuseUpload,
   uploadTempPath
 } from "../../../upload-stream.ts";
 import type { BoxRegistry } from "../../contracts.ts";
-import { archiveToolOf, listBoxArchiveEntries, spawnBoxDirZip, zipToolOf } from "./archive.ts";
+import { listBoxArchiveEntries, spawnBoxDirZip, zipToolOf } from "./archive.ts";
 import { BoxFsUnavailableError, errnoOf, fsError } from "./errors.ts";
 import { boxTools } from "./exec.ts";
 import { locateProjectFs, type BoxProjectFs } from "./project-fs.ts";
@@ -84,8 +86,8 @@ interface RouteContext {
 }
 
 interface BoxRoute {
-  /** The path that decides where the request goes; undefined = let the host handler answer (its 400). */
-  target(request: FastifyRequest): string | undefined;
+  /** The path that decides where the request goes; anything but a non-empty string = let the host handler answer (its 400). */
+  target(request: FastifyRequest): unknown;
   serve(context: RouteContext): Promise<void>;
   /** How a refusal is sent (uploads close the connection: their body may be unread). */
   upload?: true;
@@ -103,7 +105,8 @@ function hostMessage(fs: BoxProjectFs, message: string): string {
   const map = fs.connection.paths;
   if (map.kind !== "windows-prefix") return message;
   const prefix = map.prefix.replace(/[\\/]+$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return message.replace(new RegExp(`${prefix}(?:[\\\\/][^'"\\s,]*)?`, "gi"), (boxPath) => fs.paths.toHost(boxPath) ?? boxPath);
+  // A path may hold spaces, commas and apostrophes: it runs to a character no Windows path has, or to the next path.
+  return message.replace(new RegExp(`${prefix}(?:[\\\\/](?:(?!${prefix})[^:"<>|?*\\r\\n])*)?`, "gi"), (boxPath) => fs.paths.toHost(boxPath) ?? boxPath);
 }
 
 function sendError(reply: FastifyReply, error: unknown, fallback: string, fs?: BoxProjectFs): FastifyReply {
@@ -145,23 +148,28 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
       target: queryPath,
       async serve({ request, reply, fs, contain }) {
         try {
-          const safe = await contain(queryPath(request)!);
+          const path = posix.resolve(queryPath(request)!);
+          const safe = await contain(path);
           const listed = await fs.readdir(safe);
-          const entries: FsEntry[] = await Promise.all(
-            listed.map(async (entry) => {
-              const full = posix.join(safe, entry.name);
-              const kind = entry.kind === "dir" ? "dir" : "file";
-              let size = entry.kind === "file" ? entry.size : 0;
-              // The host stats (follows) each non-directory: a symlink shows its target's size.
-              if (entry.kind === "symlink" || entry.kind === "other") {
-                size = (await fs.stat(full).catch(() => null))?.size ?? 0;
+          // As on the host: a link to a directory inside the project is a folder, and paths are
+          // spelled under the request's own path.
+          const entries = await Promise.all(
+            listed.map(async ({ name, kind, size }): Promise<FsEntry> => {
+              const entry = { name, path: posix.join(path, name) };
+              if (kind === "dir") return { ...entry, kind, size: 0 };
+              if (kind === "file") return { ...entry, kind, size };
+              const link = kind === "symlink" ? { link: true as const } : {};
+              const full = posix.join(safe, name);
+              const target = await fs.stat(full).catch(() => null);
+              if (target?.kind === "dir" && (await contain(full).catch(() => null)) !== null) {
+                return { ...entry, kind: "dir", size: 0, ...link };
               }
-              return { name: entry.name, path: full, kind, size };
+              return { ...entry, kind: "file", size: target?.size ?? 0, ...link };
             })
           );
           entries.sort((a, b) => (a.kind !== b.kind ? (a.kind === "dir" ? -1 : 1) : a.name.localeCompare(b.name)));
-          const parent = posix.dirname(safe);
-          const response: FsListResponse = { path: safe, parent: parent === safe ? null : parent, entries };
+          const parent = posix.dirname(path);
+          const response: FsListResponse = { path, parent: parent === path ? null : parent, entries };
           await reply.send(response);
         } catch (error) {
           await sendError(reply, error, "Cannot read directory.", fs);
@@ -348,7 +356,7 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           const response: FsCapabilitiesResponse = {
             folderZip: zip !== null,
             zipTool: zip?.bin ?? null,
-            archiveTool: archiveToolOf(tools)?.bin ?? null,
+            archiveTool: tools.sevenZip ?? tools.bsdtar,
             regexSearch: tools.rg
           };
           await reply.send(response);
@@ -413,6 +421,12 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
             return;
           }
           reply.hijack();
+          child.on("error", () => reply.raw.destroy());
+          // The client can hang up while the tool is looked up: its "close" then fired before the listener below.
+          if (request.raw.destroyed) {
+            child.kill();
+            return;
+          }
           reply.raw.writeHead(200, {
             "content-type": "application/zip",
             "content-disposition": contentDisposition(`${name}.zip`),
@@ -420,11 +434,12 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
             "cache-control": "no-cache"
           });
           // As on the host: a failed or killed zip tool means a truncated zip, so the transfer must fail visibly.
-          child.stdout.pipe(reply.raw);
+          child.stdout.pipe(reply.raw, { end: false });
           child.stderr.resume();
-          child.on("error", () => reply.raw.destroy());
           child.on("exit", (code) => {
             if (code !== 0) reply.raw.destroy();
+            else if (child.stdout.readableEnded) reply.raw.end();
+            else child.stdout.once("end", () => reply.raw.end());
           });
           reply.raw.on("close", () => child.kill());
           return;
@@ -469,9 +484,15 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
             await fs.mkdir(safe, { recursive: true });
           } else {
             await fs.mkdir(posix.dirname(safe), { recursive: true });
-            // The box link has no exclusive create: check, then write (a race can only meet an empty file).
-            if (await fs.stat(safe, { followSymlinks: false })) throw fsError("EEXIST", `file already exists, open '${safe}'`);
-            await fs.writeFile(safe, "");
+            // The box link has no exclusive create: an empty temp file takes the name.
+            const tmp = uploadTempPath(posix.dirname(safe));
+            try {
+              await fs.writeFile(tmp, "");
+              if (!(await placeExclusive(fs, tmp, safe))) throw fsError("EEXIST", `file already exists, open '${safe}'`);
+            } catch (error) {
+              await fs.rm(tmp, { force: true }).catch(() => undefined);
+              throw error;
+            }
           }
           await reply.send({ ok: true });
         } catch (error) {
@@ -511,12 +532,14 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           if (!sourceStat) throw fsError("ENOENT", `no such file or directory, lstat '${source}'`);
           const existing = await fs.stat(target, { followSymlinks: false });
           // Same entry (a case-only rename on a case-insensitive box): its identity, or on a box that
-          // reports none (Windows), the same name but for case.
+          // reports none (Windows), the same name but for case; and the folder doesn't list the new
+          // name too (another hard link, or another file in a case-sensitive folder).
           const sameEntry =
             existing !== null &&
             (existing.identity !== null && sourceStat.identity !== null
               ? existing.identity === sourceStat.identity
-              : fs.connection.sys.os !== "linux" && newName.toLowerCase() === posix.basename(source).toLowerCase());
+              : fs.connection.sys.os !== "linux" && newName.toLowerCase() === posix.basename(source).toLowerCase()) &&
+            !(await fs.readdir(parent)).some((entry) => entry.name === newName);
           if (existing && !sameEntry) {
             await reply.code(409).send({ code: "FS_EXISTS", message: `A file or folder named "${newName}" already exists.` });
             return;
@@ -536,7 +559,7 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
       // `relativePath=<box project>/a.txt` writes into the box project, never its host stub.
       target: (request) => {
         const { destDir, relativePath } = queryOf(request);
-        if (!destDir || !relativePath) return undefined;
+        if (typeof destDir !== "string" || typeof relativePath !== "string" || !destDir || !relativePath) return undefined;
         const segments = relativePath.split(/[\\/]+/).filter((segment) => segment.length > 0);
         // An invalid relativePath is refused by whichever handler answers (both refuse `..`).
         return segments.some((segment) => segment === "." || segment === "..") ? destDir : posix.join(destDir, ...segments);
@@ -547,7 +570,7 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           refuseUpload(reply, 400, "INVALID_REQUEST", "onConflict must be error, overwrite or rename.");
           return;
         }
-        if (!isInsideOrSame(projectRoot, posix.resolve(destDir!))) {
+        if (!isInside(projectRoot, posix.resolve(destDir!))) {
           // The file would land in a box project from outside it (a folder upload into its workspace).
           refuseUpload(reply, 400, "INVALID_REQUEST", "Upload into a box project from its own folder: destDir must be the project or a folder inside it.");
           return;
@@ -596,21 +619,23 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           }
 
           if (onConflict === "error") {
-            const existing = await fs.stat(target);
-            if (existing) {
+            if (!(await placeExclusive(fs, tmp, target))) {
+              const existing = await fs.stat(target);
               await fs.rm(tmp, { force: true }).catch(() => undefined);
-              await reply.send({ ...fileConflict, conflictKind: existing.kind === "dir" ? "dir" : "file" });
+              await reply.send({ ...fileConflict, conflictKind: existing?.kind === "dir" ? "dir" : "file" });
               return;
             }
-            await fs.rename(tmp, target);
             await reply.send({ path: target, name: leaf, size });
             return;
           }
           if (onConflict === "rename") {
-            const renamed = await nextAvailableName(fs, target);
-            await fs.rename(tmp, renamed);
-            await reply.send({ path: renamed, name: posix.basename(renamed), size });
-            return;
+            for (let attempt = 0; attempt < MAX_UPLOAD_RENAME_ATTEMPTS; attempt += 1) {
+              const renamed = await nextAvailableName(target, async (path) => (await fs.stat(path, { followSymlinks: false })) === null);
+              if (!(await placeExclusive(fs, tmp, renamed))) continue;
+              await reply.send({ path: renamed, name: posix.basename(renamed), size });
+              return;
+            }
+            throw new Error("No free name for the uploaded file.");
           }
           // "overwrite": the rename replaces a file; a directory there fails (FS_ERROR below).
           await fs.rename(tmp, target);
@@ -642,17 +667,19 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
     },
 
     // Delete a file or folder (and close what runs under it). The box project's own folder goes only with the project.
+    // A symlink is deleted itself, never what it points to: see the host route for the parent-only realpath.
     "DELETE /api/fs": {
       target: (request) => queryOf(request).path || undefined,
       async serve({ request, reply, fs, projectRoot, contain }) {
         const path = queryOf(request).path!;
         try {
-          const safe = await contain(path);
-          if (safe === projectRoot) {
+          const resolvedPath = posix.resolve(path);
+          if (resolvedPath === projectRoot) {
             await reply.code(400).send({ code: "FS_ERROR", message: "Delete the project to remove a box project's folder." });
             return;
           }
-          await deps.closeUnder(safe, posix.resolve(path));
+          const safe = posix.join(await contain(posix.dirname(resolvedPath)), posix.basename(resolvedPath));
+          await deps.closeUnder(safe, resolvedPath);
           await fs.rm(safe, { recursive: true, force: false });
           await reply.send({ ok: true });
         } catch (error) {
@@ -663,38 +690,23 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
   };
 }
 
-/** The next free `name (n).ext` beside `desired` in the box (the host route's keep-both rule). */
-async function nextAvailableName(fs: BoxProjectFs, desired: string): Promise<string> {
-  const dir = posix.dirname(desired);
-  const base = posix.basename(desired);
-  const dot = base.lastIndexOf(".");
-  const stem = dot > 0 ? base.slice(0, dot) : base;
-  const ext = dot > 0 ? base.slice(dot) : "";
-  for (let n = 1; ; n++) {
-    const candidate = posix.join(dir, `${stem} (${n})${ext}`);
-    if ((await fs.stat(candidate, { followSymlinks: false })) === null) return candidate;
+/** Move the written `tmp` to `target` only while nothing is there. False when the name is taken (`tmp` is then left for the caller). */
+async function placeExclusive(fs: BoxProjectFs, tmp: string, target: string): Promise<boolean> {
+  // An older `orq-agent` ignores `noReplace`: the check keeps it from replacing what is already there.
+  if (await fs.stat(target, { followSymlinks: false })) return false;
+  try {
+    await fs.rename(tmp, target, { noReplace: true });
+    return true;
+  } catch (error) {
+    if (errnoOf(error) === "EEXIST") return false;
+    throw error;
   }
 }
 
-function isInsideOrSame(root: string, path: string): boolean {
-  return path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`);
-}
-
-/** `path` with its deepest existing ancestor realpath'd ON THIS HOST (what the host handlers would touch). */
+/** The path on THIS host the host handlers would touch for `path`; `path` itself when they would refuse it. */
 // boxes: exported for the desktop routes, which refuse such a path the same way.
 export async function hostRealpath(path: string): Promise<string> {
-  let ancestor = path;
-  for (;;) {
-    try {
-      const real = await realpath(ancestor);
-      const tail = posix.relative(ancestor, path);
-      return tail ? posix.join(real, tail) : real;
-    } catch {
-      const parent = posix.dirname(ancestor);
-      if (parent === ancestor) return path;
-      ancestor = parent;
-    }
-  }
+  return assertInsideFsRoot("/", path).catch(() => path);
 }
 
 /**
@@ -714,7 +726,7 @@ export function registerBoxFsRouting(app: FastifyInstance, deps: BoxFsRoutingDep
     const route = table[`${method} ${request.routeOptions.url}`];
     if (!route) return;
     const target = route.target(request);
-    if (!target) return;
+    if (typeof target !== "string" || !target) return;
     const registry = deps.boxes();
     if (!registry) return;
     const refuse = (status: number, code: string, message: string) =>

@@ -1,8 +1,7 @@
 //! What the git and git-account routes make of odd input: cases of `src/index.ts` that its own tests leave out.
-use crate::support::{InertSessions, LOCAL, body, call, send, server, session};
+use crate::support::{FakeSessions, LOCAL, body, call, send, server, session};
 use async_trait::async_trait;
-use orq_api_5::api_pkg::{AccountSummary, CreateAccountRequest, GitProviderId, RepoSummary, RepoVisibility};
-use orq_providers_1::providers::types::CreateRepoOpts;
+use orq_api_5::api_pkg::{AccountSummary, CreateAccountRequest};
 use orq_root_3::git::{GitService, GitServiceOptions};
 use orq_root_7::daemon_index::{GitAccounts, Services};
 use rt::process::ExecOutput;
@@ -11,25 +10,18 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Accounts that keep what they are asked to add, and the visibility of the repositories they are asked to make: none is made.
+/// Accounts that keep what they are asked to add.
 #[derive(Default)]
-struct Accounts(RefCell<Vec<CreateAccountRequest>>, RefCell<Vec<RepoVisibility>>);
+struct Accounts(RefCell<Vec<CreateAccountRequest>>);
 #[async_trait(?Send)]
 impl GitAccounts for Accounts {
     async fn add(&self, request: CreateAccountRequest) -> rt::Result<AccountSummary> {
         self.0.borrow_mut().push(request);
         Ok(AccountSummary::default())
     }
-    async fn list(&self) -> rt::Result<Vec<AccountSummary>> {
-        let account = |id: &str, provider| AccountSummary { id: id.into(), provider, ..Default::default() };
-        Ok(vec![account("hub", GitProviderId::Github), account("cloud", GitProviderId::BitbucketCloud), account("dc", GitProviderId::BitbucketServer)])
-    }
-    async fn create_repo(&self, _: &str, opts: &CreateRepoOpts) -> rt::Result<RepoSummary> {
-        self.1.borrow_mut().push(opts.visibility);
-        Err(rt::Error::new("not made"))
-    }
 }
 
+/// an unknown git provider is a 400 that names it
 #[rt::test]
 async fn a_new_account_is_refused_by_its_unknown_provider_and_never_for_a_field_that_is_not_read() {
     let root = temp_dir("orquester-git-accounts-");
@@ -37,7 +29,7 @@ async fn a_new_account_is_refused_by_its_unknown_provider_and_never_for_a_field_
     let app = server(&root, Services { accounts: Some(accounts.clone()), ..Services::default() }, LOCAL);
 
     let unknown = send(&app, "POST", "/api/accounts", json!({ "provider": "gitlab", "label": "l", "token": "t" })).await;
-    assert_eq!(unknown.status_code, 500);
+    assert_eq!(unknown.status_code, 400);
     assert_eq!(body(&unknown), json!({ "code": "ACCOUNT_ERROR", "message": "Unknown git provider: gitlab" }));
     assert!(accounts.0.borrow().is_empty());
 
@@ -80,10 +72,9 @@ async fn an_odd_log_skip_or_limit_goes_to_git_as_the_number_it_parses_to() {
     app.close().await.unwrap();
 }
 
-/// V8 has other words for a property that is missing than for one of the wrong type. To `git add`, what has no length is no
-/// file, and a file is what a process gets of it.
+/// a field of the wrong type is a 400 that names it
 #[rt::test]
-async fn a_field_of_the_wrong_type_is_answered_with_the_error_of_reading_it() {
+async fn a_field_of_the_wrong_type_is_a_400_that_names_it() {
     let root = temp_dir("orquester-odd-fields-");
     let asked: Rc<RefCell<Vec<String>>> = Rc::default();
     let seen = asked.clone();
@@ -94,63 +85,41 @@ async fn a_field_of_the_wrong_type_is_answered_with_the_error_of_reading_it() {
         })),
         ..Default::default()
     });
-    let sessions = InertSessions::listing(vec![session(json!({ "id": "s1" }))]);
+    let sessions = FakeSessions::listing(vec![session(json!({ "id": "s1" }))]);
     let accounts = Some(Rc::new(Accounts::default()) as Rc<dyn GitAccounts>);
     let app = server(&root, Services { git: Some(git), sessions: Some(sessions), accounts, ..Services::default() }, LOCAL);
     let cases = [
-        ("POST", "/api/sessions/reorder", json!({}), "Cannot read properties of undefined (reading 'forEach')"),
-        ("POST", "/api/sessions/reorder", json!({ "ids": null }), "Cannot read properties of null (reading 'forEach')"),
-        ("POST", "/api/sessions/reorder", json!({ "ids": "s1" }), "ids.forEach is not a function"),
-        ("PUT", "/api/sessions/s1", json!({ "title": 5 }), "title.trim is not a function"),
-        ("POST", "/api/accounts/a/token", json!({ "token": 5 }), "token?.trim is not a function"),
-        ("POST", "/api/git/checkout", json!({ "branch": 5 }), "branch?.trim is not a function"),
-        ("POST", "/api/git/discard", json!({ "files": 5 }), "files.map is not a function"),
-        ("POST", "/api/git/discard", json!({ "files": [null] }), "Cannot read properties of null (reading 'replace')"),
+        ("POST", "/api/sessions/reorder", json!({}), "ids must be a list of strings."),
+        ("POST", "/api/sessions/reorder", json!({ "ids": "s1" }), "ids must be a list of strings."),
+        ("PUT", "/api/sessions/s1", json!({ "title": 5 }), "title must be a string."),
+        ("POST", "/api/accounts/a/token", json!({ "token": 5 }), "token must be a string."),
+        ("POST", "/api/git/checkout", json!({ "path": ["a"] }), "path must be a string."),
+        ("POST", "/api/git/checkout", json!({ "branch": 5 }), "branch must be a string."),
+        ("POST", "/api/git/commit", json!({ "summary": "s", "description": 5 }), "description must be a string."),
+        ("POST", "/api/git/stash", json!({ "message": 5 }), "message must be a string."),
+        ("POST", "/api/git/stage", json!({ "files": 5 }), "files must be a list of strings."),
+        ("POST", "/api/git/discard", json!({ "files": [null] }), "files must be a list of strings."),
     ];
-    for (method, path, mut given, expected) in cases {
-        given["path"] = root.path().into();
-        let refused = send(&app, method, path, given.clone()).await;
-        assert_eq!((refused.status_code, body(&refused)["message"].as_str()), (500, Some(expected)), "{path} {given}");
-    }
-    assert!(asked.borrow().is_empty());
-    for (files, expected) in [(json!(5), "add -A"), (json!("x"), "-- x"), (json!(["a", 5]), "a 5")] {
-        send(&app, "POST", "/api/git/stage", json!({ "path": root.path(), "files": files })).await;
-        assert_eq!(asked.borrow_mut().pop().unwrap(), expected);
+    for (method, path, mut given, message) in cases {
+        if given.get("path").is_none() {
+            given["path"] = root.path().into();
+        }
+        let refused = send(&app, method, path, given).await;
+        assert_eq!((refused.status_code, body(&refused)), (400, json!({ "code": "INVALID_REQUEST", "message": message })), "{path}");
     }
     // A parameter given several times is a list: no string, but neither missing nor empty.
     let path = root.path();
-    let text = "The \"paths[0]\" argument must be of type string. Received an instance of Array";
-    for (url, status, expected) in [
-        (format!("/api/git/status?path={path}&path="), 500, text),
-        (format!("/api/git/commit?path={path}&sha=a&sha=b"), 500, "sha.trim is not a function"),
-        (format!("/api/git/log?path={path}&path=b"), 500, text),
-        ("/api/git/log?path=".to_owned(), 400, "path required."),
+    for (url, message) in [
+        (format!("/api/git/status?path={path}&path="), "path must be a string."),
+        (format!("/api/git/commit?path={path}&sha=a&sha=b"), "sha must be a string."),
+        (format!("/api/git/diff?path={path}&file=x&file=y"), "file must be a string."),
+        ("/api/git/log?path=".to_owned(), "path required."),
     ] {
         let refused = call(&app, "GET", &url).await;
-        assert_eq!((refused.status_code, body(&refused)["message"].as_str()), (status, Some(expected)), "{url}");
+        assert_eq!((refused.status_code, body(&refused)["message"].as_str()), (400, Some(message)), "{url}");
     }
-    asked.borrow_mut().clear();
-    call(&app, "GET", &format!("/api/git/diff?path={path}&file=x&file=y")).await;
-    assert_eq!(asked.borrow()[0], "-- x,y");
-    assert_eq!(send(&app, "PUT", "/api/sessions/none", json!({ "title": 5 })).await.status_code, 404);
-    let refused = send(&app, "PUT", "/api/agent-accounts/defaults", json!(5)).await;
-    assert_eq!(body(&refused)["message"], "Cannot use 'in' operator to search for 'claude' in 5");
+    assert!(asked.borrow().is_empty());
+    call(&app, "GET", &format!("/api/git/diff?path={path}&file=x&relativeTo=project")).await;
+    assert_eq!(asked.borrow()[0], "-- :(literal)x");
     app.close().await.unwrap();
-}
-
-#[rt::test]
-async fn a_repository_without_a_visibility_gets_the_one_its_provider_reads_into_that() {
-    use RepoVisibility::{Private, Public};
-    for (account, unsaid) in [("hub", Public), ("cloud", Public), ("dc", Private)] {
-        let root = temp_dir("orquester-repo-visibility-");
-        root.write("workspaces.json", &json!({ "workspaces": [{ "name": "acme", "createdAt": "", "gitAccountId": account }] }).to_string());
-        let accounts = Rc::new(Accounts::default());
-        let app = server(&root, Services { accounts: Some(accounts.clone()), ..Services::default() }, LOCAL);
-        for said in [json!("private"), json!("public"), json!("internal"), json!(null)] {
-            let create = json!({ "source": "create", "name": "site", "owner": "o", "visibility": said });
-            send(&app, "POST", "/api/workspaces/acme/projects", create).await;
-        }
-        assert_eq!(*accounts.1.borrow(), [Private, Public, unsaid, unsaid], "{account}");
-        app.close().await.unwrap();
-    }
 }

@@ -1,12 +1,12 @@
 /**
  * Lifecycle tests: the REAL adapter driven against a scripted mock peer
- * launched through the REAL spawn path (spec §9).
+ * launched through the REAL spawn path.
  *
  * Spawn failure, a bad binary, a version below the gate, a handshake timeout,
  * an exit mid-turn, interrupt ordering with a pending approval,
- * settle-as-cancel, lazy recovery after death, steering, resume, rollback and
- * compaction all go through `createGrokAdapter`, `support/spawn.ts` and the
- * ACP peer — no stubs below the adapter's own seam.
+ * settle-as-cancel, steering, resume, rollback and compaction's refusal all go
+ * through `createGrokAdapter`, `support/spawn.ts` and the ACP peer — no stubs
+ * below the adapter's own seam.
  *
  * Nothing here sleeps: every wait is on an emitted event.
  */
@@ -14,7 +14,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,12 +36,15 @@ import {
   RecordingLiveness,
   RecordingSink,
   counterIdGen,
+  resolutionsOf,
   settle
 } from "../../ingestion/test-harness.ts";
 import { withForkHandoff } from "../../orchestration/fork.ts";
 import { resumeCursorFor } from "../../orchestration/resume.ts";
 import { isLifelineWatcher } from "../../support/lifeline.ts";
+import { grokMockLeftovers, isRunning, killProcessesWith, processesWith } from "../../support/leftover-processes.testing.ts";
 import { readLeftoverWork } from "../../support/leftover-work.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { createGrokAdapter } from "./index.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
 
@@ -84,7 +87,7 @@ async function rig(
     env?: Record<string, string>;
     /** Share another rig's `leftover-work.json`: a later host of the same thread. */
     leftoverWork?: string;
-    /** The host's session-tool service (design 2026-10-14 §1); absent = none registered. */
+    /** The host's session-tool service; absent = none registered. */
     sessionTools?: AdapterContext["sessionTools"];
     /** Every raw frame, as the adapter logs it (already redacted). */
     rawFrames?: unknown[];
@@ -99,8 +102,6 @@ async function rig(
   const events: RuntimeEvent[] = [];
   const waiters: Array<{ predicate: (event: RuntimeEvent) => boolean; resolve: (event: RuntimeEvent) => void }> = [];
 
-  const controller = new AbortController();
-  let ids = 0;
   const logs: string[] = [];
   const logWaiters: Array<{ pattern: RegExp; resolve: () => void }> = [];
   const log = (message: string): void => {
@@ -111,16 +112,10 @@ async function rig(
       }
     }
   };
-  const context: AdapterContext = {
+  const { context, abort } = createFakeContext({
     logger: { debug: log, info: log, warn: log, error: log },
     clock: { now: () => new Date(0), nowIso: () => "2026-09-21T00:00:00.000Z" },
-    ids: {
-      eventId: () => `e${(ids += 1)}`,
-      messageId: (prefix) => `${prefix}-${(ids += 1)}`,
-      uuid: () => `u${(ids += 1)}`
-    },
     resolveAttachmentPath: async () => await Promise.resolve(cwd),
-    attachmentsDir: () => cwd,
     logRawFrame: (_threadId, frame) => {
       options.rawFrames?.push(frame);
     },
@@ -137,11 +132,9 @@ async function rig(
       ...options.env
     }),
     resolveBin: async () => await Promise.resolve(options.bin === undefined ? MOCK : options.bin),
-    sessionPath: () => process.env["PATH"] ?? "",
     tmpDir: () => cwd,
-    leftoverWorkPath: (threadId) => (threadId === "t1" ? leftoverWork : join(cwd, "threads", threadId, "leftover-work.json")),
-    signal: controller.signal
-  };
+    leftoverWorkPath: (threadId) => (threadId === "t1" ? leftoverWork : join(cwd, "threads", threadId, "leftover-work.json"))
+  });
 
   const adapter = await createGrokAdapter(context);
   void (async () => {
@@ -175,12 +168,17 @@ async function rig(
         waiters.push({ predicate, resolve });
       }),
     teardown: async () => {
-      controller.abort();
+      abort.abort();
       await adapter.stopAll();
     },
     dispose: async () => {
       built.disposed = true;
-      await built.teardown();
+      try {
+        await built.teardown();
+      } finally {
+        // Found through /proc.
+        if (process.platform === "linux") killProcessesWith(`GROK_RIG_MARK=${built.mark}`);
+      }
       // Its HOME, TMPDIR and thread directory: nothing of a test outlives it.
       await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
     },
@@ -212,13 +210,14 @@ async function start(
     runtimeMode?: RuntimeMode;
     resumeCursor?: unknown;
     threadId?: string;
+    cwd?: string;
     knownGoal?: AgentGoal | null;
     autoCompactLimits?: Record<string, number>;
   } = {}
 ): Promise<void> {
   await r.adapter.startSession({
     threadId: overrides.threadId ?? "t1",
-    cwd: r.cwd,
+    cwd: overrides.cwd ?? r.cwd,
     home: home(r.cwd),
     modelSelection: { model: "grok-4.6" },
     runtimeMode: overrides.runtimeMode ?? "approval-required",
@@ -226,6 +225,16 @@ async function start(
     ...(overrides.knownGoal === undefined ? {} : { knownGoal: overrides.knownGoal }),
     ...(overrides.autoCompactLimits === undefined ? {} : { autoCompactLimits: overrides.autoCompactLimits })
   });
+}
+
+/** One plain turn on `t1`: no attachment, no model of its own. */
+function turn(r: Rig, input: string) {
+  return r.adapter.sendTurn({ threadId: "t1", input, attachments: [], interactionMode: "default" });
+}
+
+/** The first event of `type`, narrowed. */
+async function firstOf<T extends RuntimeEvent["type"]>(r: Rig, type: T): Promise<Extract<RuntimeEvent, { type: T }>> {
+  return (await r.waitFor((event) => event.type === type, type)) as Extract<RuntimeEvent, { type: T }>;
 }
 
 /** Every `thread.goal.updated` payload emitted so far, in order. */
@@ -287,10 +296,9 @@ test("a handshake that never answers times out and kills the child", async (t) =
     assert.deepEqual(lifecycleRows(r.events), [], "the timeout is the report, never a crash");
     assert.equal(r.adapter.hasSession("t1"), false);
     if (process.platform === "linux") {
-      const cli = processesWith("GROK_RIG_MARK", r.mark).filter((pid) => {
-        const command = cmdlineOf(pid);
-        return command.includes("mock-grok.mjs") && !isLifelineWatcher(command);
-      });
+      const cli = processesWith(`GROK_RIG_MARK=${r.mark}`).filter(
+        ({ cmdline }) => cmdline.includes("mock-grok.mjs") && !isLifelineWatcher(cmdline)
+      );
       assert.deepEqual(cli, [], "the timed-out real CLI is gone before start rejects");
     }
   } finally {
@@ -374,32 +382,21 @@ test("the happy path: session, turn, usage, and a settled turn", async () => {
   await start(r);
   assert.equal(r.adapter.hasSession("t1"), true);
   assert.deepEqual(r.adapter.listSessions().map((session) => [session.threadId, session.runtimeMode]), [["t1", "approval-required"]]);
-  const threadStarted = await r.waitFor((event) => event.type === "thread.started", "thread.started");
+  const threadStarted = await firstOf(r, "thread.started");
   assert.equal(
     r.events.filter((event) => event.type === "session.started").length,
     1
   );
-  assert.equal(
-    (threadStarted as Extract<RuntimeEvent, { type: "thread.started" }>).payload.providerThreadId,
-    "01a0c19e-de22-78c0-a72a-7e230ccfbec0"
-  );
+  assert.equal(threadStarted.payload.providerThreadId, "01a0c19e-de22-78c0-a72a-7e230ccfbec0");
 
-  const result = await r.adapter.sendTurn({
-    threadId: "t1",
-    input: "hello",
-    attachments: [],
-    interactionMode: "default"
-  });
+  const result = await turn(r, "hello");
   assert.ok(result.turnId.length > 0);
   assert.deepEqual(result.resumeCursor, {
     schemaVersion: 1,
     sessionId: "01a0c19e-de22-78c0-a72a-7e230ccfbec0"
   });
 
-  const completed = (await r.waitFor(
-    (event) => event.type === "turn.completed",
-    "turn.completed"
-  )) as Extract<RuntimeEvent, { type: "turn.completed" }>;
+  const completed = await firstOf(r, "turn.completed");
   assert.equal(completed.payload.state, "completed");
   assert.equal(completed.payload.stopReason, "end_turn");
   assert.equal(completed.payload.tokenUsage?.usageStatus, "complete");
@@ -427,22 +424,23 @@ test("an autocompact limit is the process's threshold, in percent of the model's
   );
   const r = await rig({ bin });
   await start(r, { autoCompactLimits: { "grok-4.6": 300_000 } });
-  const own = new Set(processesWith("GROK_RIG_MARK", r.mark));
+  const own = new Set(processesWith(`GROK_RIG_MARK=${r.mark}`).map(({ pid }) => pid));
   assert.ok(
-    processesWith("GROK_AUTO_COMPACT_THRESHOLD_PERCENT", "60").some((pid) => own.has(pid)),
+    processesWith("GROK_AUTO_COMPACT_THRESHOLD_PERCENT=60").some(({ pid }) => own.has(pid)),
     "300k of the catalogue's 500k, before any probe ran"
   );
-  await r.adapter.sendTurn({ threadId: "t1", input: "hi", attachments: [], interactionMode: "default" });
+  await turn(r, "hi");
   const metered = await r.waitFor((event) => event.type === "thread.token-usage.updated", "the meter");
   assert.ok(metered.type === "thread.token-usage.updated");
   assert.equal(metered.payload.usage.maxTokens, 500_000);
   assert.equal(metered.payload.usage.autoCompactAtTokens, 300_000);
 });
 
-test("the session's own catalog: its live commands and the skills `grok inspect` lists under its env (Agent Profiles composer)", async () => {
-  // A `grok` that answers `inspect` itself (skills under the env's GROK_HOME, so the test sees the
-  // session's own env was used) and hands everything else to the mock ACP peer.
-  const dir = await mkdtemp(join(tmpdir(), "grok-catalog-"));
+/**
+ * A `grok` that answers `inspect` itself (skills under the env's GROK_HOME, so a test sees the
+ * session's own env was used) and hands everything else to the mock ACP peer.
+ */
+async function inspectingGrok(dir: string): Promise<string> {
   const bin = join(dir, "grok");
   await writeFile(
     bin,
@@ -459,6 +457,12 @@ test("the session's own catalog: its live commands and the skills `grok inspect`
     ].join("\n")
   );
   await chmod(bin, 0o755);
+  return bin;
+}
+
+test("the session's own catalog: its live commands and the skills `grok inspect` lists under its env (Agent Profiles composer)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "grok-catalog-"));
+  const bin = await inspectingGrok(dir);
   const r = await rig({ bin, env: { GROK_HOME: join(dir, "home") } });
   try {
     assert.equal(await r.adapter.sessionCatalog!("t1"), null, "no session");
@@ -468,6 +472,11 @@ test("the session's own catalog: its live commands and the skills `grok inspect`
     const snapshotNames = snapshot.slashCommands.map((command) => command.name);
     assert.ok(snapshotNames.includes("compact") && snapshotNames.includes("loop"));
     assert.equal(snapshotNames.includes("always-approve") || snapshotNames.includes("context"), false);
+    // A project's overlay wins over the machine list in the composer: it names the same commands.
+    const inProject = await r.adapter.refreshSnapshot({ cwd: r.cwd });
+    assert.deepEqual(inProject.workspaceSnapshots?.map((overlay) => [overlay.cwd, overlay.slashCommands]), [
+      [r.cwd, snapshot.slashCommands]
+    ]);
     const catalog = await r.adapter.sessionCatalog!("t1");
     const names = catalog?.slashCommands.map((command) => command.name) ?? [];
     assert.ok(names.includes("loop") && names.includes("compact"), names.join(","));
@@ -481,30 +490,45 @@ test("the session's own catalog: its live commands and the skills `grok inspect`
   }
 });
 
+test("a project's menu offers the commands of its own chat, not of another project's", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "grok-projects-"));
+  const r = await rig({ bin: await inspectingGrok(dir) });
+  for (const [threadId, command] of [["t1", "deploy-a"], ["t2", "deploy-b"]]) {
+    const cwd = join(r.cwd, threadId);
+    await mkdir(join(cwd, ".grok", "commands"), { recursive: true });
+    await writeFile(join(cwd, ".grok", "commands", `${command}.md`), "Deploy.");
+    await start(r, { threadId, cwd });
+    await r.waitFor((event) => event.type === "session.state.changed" && event.threadId === threadId, "ready");
+    await r.adapter.refreshSnapshot({ cwd });
+  }
+  const { workspaceSnapshots } = await r.adapter.refreshSnapshot();
+  const offered = workspaceSnapshots?.map((overlay) => [
+    overlay.cwd,
+    overlay.slashCommands.map((command) => command.name).filter((name) => name.startsWith("deploy-"))
+  ]);
+  assert.deepEqual(offered?.sort(), [
+    [join(r.cwd, "t1"), ["deploy-a"]],
+    [join(r.cwd, "t2"), ["deploy-b"]]
+  ]);
+  await r.dispose();
+  await rm(dir, { recursive: true, force: true });
+});
+
 test("an approval opens a request, and the decision reaches the agent", async () => {
   const r = await rig({ scenario: "permission" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "write", attachments: [], interactionMode: "default" });
+  void turn(r, "write");
 
-  const opened = (await r.waitFor(
-    (event) => event.type === "request.opened",
-    "request.opened"
-  )) as Extract<RuntimeEvent, { type: "request.opened" }>;
+  const opened = await firstOf(r, "request.opened");
   assert.equal(opened.payload.requestType, "file_change_approval");
   assert.equal(opened.payload.dismissible, false, "a native callback is never dismissible");
   assert.equal(opened.payload.options, undefined, "the UI shows the canonical four buttons");
 
   await r.adapter.respondToApproval("t1", opened.requestId!, "accept");
-  const resolved = (await r.waitFor(
-    (event) => event.type === "request.resolved",
-    "request.resolved"
-  )) as Extract<RuntimeEvent, { type: "request.resolved" }>;
+  const resolved = await firstOf(r, "request.resolved");
   assert.equal(resolved.payload.decision, "accept");
 
-  const completed = (await r.waitFor(
-    (event) => event.type === "turn.completed",
-    "turn.completed"
-  )) as Extract<RuntimeEvent, { type: "turn.completed" }>;
+  const completed = await firstOf(r, "turn.completed");
   assert.equal(completed.payload.state, "completed");
   await r.drain();
   assert.equal(advisories(r.events), 0);
@@ -516,16 +540,13 @@ test("an approval opens a request, and the decision reaches the agent", async ()
 test("a redirecting decline is Grok's own reject_once: the card resolves declined, the steer carries the message", async () => {
   const r = await rig({ scenario: "permission" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "write", attachments: [], interactionMode: "default" });
-  const opened = await r.waitFor((event) => event.type === "request.opened", "request.opened");
+  void turn(r, "write");
+  const opened = await firstOf(r, "request.opened");
   // ACP's `session/request_permission` takes no reason: the redirect flag
   // changes nothing on the wire, and the host's steer that follows is the
   // user's message.
   await r.adapter.respondToApproval("t1", opened.requestId!, "decline", { redirect: true });
-  const completed = (await r.waitFor(
-    (event) => event.type === "turn.completed",
-    "turn.completed"
-  )) as Extract<RuntimeEvent, { type: "turn.completed" }>;
+  const completed = await firstOf(r, "turn.completed");
   // `stopReason: "cancelled"` is ambiguous on this CLI; the
   // `cancellationCategory` is what distinguishes a decline from a Stop.
   assert.equal(completed.payload.stopReason, "cancelled");
@@ -539,7 +560,7 @@ test("a redirecting decline is Grok's own reject_once: the card resolves decline
 test("full-access answers the approval itself with no card at all", async () => {
   const r = await rig({ scenario: "permission" });
   await start(r, { runtimeMode: "full-access" });
-  void r.adapter.sendTurn({ threadId: "t1", input: "write", attachments: [], interactionMode: "default" });
+  void turn(r, "write");
   const completed = await r.waitFor((event) => event.type === "turn.completed" || event.type === "request.opened", "turn end or unexpected approval");
   assert.equal((completed as Extract<RuntimeEvent, { type: "turn.completed" }>).payload.state, "completed");
   assert.equal(
@@ -551,8 +572,8 @@ test("full-access answers the approval itself with no card at all", async () => 
 test("interrupt settles the pending approval BEFORE the cancel, then settles the turn", async () => {
   const r = await rig({ scenario: "cancel" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "write", attachments: [], interactionMode: "default" });
-  const opened = await r.waitFor((event) => event.type === "request.opened", "request.opened");
+  void turn(r, "write");
+  const opened = await firstOf(r, "request.opened");
 
   await r.adapter.interruptTurn("t1");
 
@@ -573,8 +594,8 @@ test("interrupt settles the pending approval BEFORE the cancel, then settles the
 test("interrupt is turn-scoped: a Stop naming another turn is a no-op", async () => {
   const r = await rig({ scenario: "cancel" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "write", attachments: [], interactionMode: "default" });
-  await r.waitFor((event) => event.type === "request.opened", "request.opened");
+  void turn(r, "write");
+  await firstOf(r, "request.opened");
 
   await r.adapter.interruptTurn("t1", "some-other-turn");
   await r.drain();
@@ -584,18 +605,15 @@ test("interrupt is turn-scoped: a Stop naming another turn is a no-op", async ()
     "a Stop that races a settling turn must not kill the next one"
   );
   await r.adapter.interruptTurn("t1");
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  await firstOf(r, "turn.completed");
 });
 
 test("a child that exits mid-turn settles the turn, closes items and then exits", async () => {
   const r = await rig({ scenario: "exit-mid-turn" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "count", attachments: [], interactionMode: "default" });
+  void turn(r, "count");
 
-  const exited = (await r.waitFor(
-    (event) => event.type === "session.exited",
-    "session.exited"
-  )) as Extract<RuntimeEvent, { type: "session.exited" }>;
+  const exited = await firstOf(r, "session.exited");
   const order = r.events.map((event) => event.type);
   const completedAt = order.indexOf("turn.completed");
   const exitedAt = order.indexOf("session.exited");
@@ -617,27 +635,25 @@ test("a child that exits mid-turn settles the turn, closes items and then exits"
 test("a cursor with the wrong shape means 'no resume', never an error", async () => {
   const r = await rig();
   await start(r, { resumeCursor: { schemaVersion: 99, sessionId: "x" } });
-  const started = (await r.waitFor(
-    (event) => event.type === "session.started",
-    "session.started"
-  )) as Extract<RuntimeEvent, { type: "session.started" }>;
+  const started = await firstOf(r, "session.started");
   assert.equal(started.payload.resume, undefined);
 });
 
 test("compaction is a /compact turn, and is refused while a turn runs", async () => {
   const r = await rig({ scenario: "slow" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "long", attachments: [], interactionMode: "default" });
-  await r.waitFor((event) => event.type === "turn.started", "turn.started");
+  void turn(r, "long");
+  await firstOf(r, "turn.started");
   await assert.rejects(async () => await r.adapter.compact("t1"), /cannot compact while a turn is running/);
 });
 
 test("rollback validates first and then always refuses", async () => {
   const r = await rig();
   await start(r);
-  await assert.rejects(async () => await r.adapter.rollbackThread("t1", 0), /integer >= 1/);
+  const target = { firstRemovedTurnId: "t", droppedTurnIds: ["t"], retainedTurnIds: [] };
+  await assert.rejects(async () => await r.adapter.rollbackThread("t1", 0, target), /integer >= 1/);
   await assert.rejects(
-    async () => await r.adapter.rollbackThread("t1", 2),
+    async () => await r.adapter.rollbackThread("t1", 2, target),
     /do not support provider-side conversation rollback/
   );
 });
@@ -645,13 +661,10 @@ test("rollback validates first and then always refuses", async () => {
 test("stopSession settles everything and emits a graceful exit", async () => {
   const r = await rig({ scenario: "slow" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "long", attachments: [], interactionMode: "default" });
-  await r.waitFor((event) => event.type === "turn.started", "turn.started");
+  void turn(r, "long");
+  await firstOf(r, "turn.started");
   await r.adapter.stopSession("t1");
-  const exited = (await r.waitFor(
-    (event) => event.type === "session.exited",
-    "session.exited"
-  )) as Extract<RuntimeEvent, { type: "session.exited" }>;
+  const exited = await firstOf(r, "session.exited");
   assert.equal(exited.payload.exitKind, "graceful");
   const completed = r.events.find((event) => event.type === "turn.completed") as Extract<
     RuntimeEvent,
@@ -672,10 +685,7 @@ test("attachments reach the agent as PATHS, because promptCapabilities.image is 
     attachments: [{ type: "image", id: "a1", name: "shot.png", mimeType: "image/png", sizeBytes: 10 }],
     interactionMode: "default"
   });
-  const completed = (await r.waitFor(
-    (event) => event.type === "turn.completed",
-    "turn.completed"
-  )) as Extract<RuntimeEvent, { type: "turn.completed" }>;
+  const completed = await firstOf(r, "turn.completed");
   assert.equal(completed.payload.state, "completed");
   // The mock echoes the prompt text back, so the path line is observable.
   const echoed = r.events
@@ -707,32 +717,19 @@ test("the input guard bounds the typed text, never the Attached files block afte
     attachments,
     interactionMode: "default"
   });
-  const completed = (await r.waitFor(
-    (event) => event.type === "turn.completed",
-    "turn.completed"
-  )) as Extract<RuntimeEvent, { type: "turn.completed" }>;
+  const completed = await firstOf(r, "turn.completed");
   assert.equal(completed.payload.state, "completed");
 });
 
-test("readThread returns the turns the adapter actually observed", async () => {
+test("readThread returns the turns session/load replayed, never one this process ran", async () => {
   const r = await rig();
-  await start(r);
-  const first = await r.adapter.sendTurn({
-    threadId: "t1",
-    input: "one",
-    attachments: [],
-    interactionMode: "default"
-  });
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  await start(r, { resumeCursor: MOCK_SESSION_CURSOR });
+  await turn(r, "one");
+  await firstOf(r, "turn.completed");
 
   const snapshot = await r.adapter.readThread("t1");
   assert.equal(snapshot.threadId, "t1");
-  assert.equal(snapshot.turns.length, 1);
-  assert.equal(snapshot.turns[0].id, first.turnId);
-  const item = snapshot.turns[0].items[0] as Record<string, unknown>;
-  assert.equal(item["stopReason"], "end_turn");
-  // The provider's OWN prompt id, resolved from `_x.ai/queue/changed`.
-  assert.equal(item["providerPromptId"], "prompt-1");
+  assert.deepEqual(snapshot.turns.map((turn) => turn.items), [[{ kind: "user_message", text: "earlier" }]]);
 });
 
 test("stopAll stops sessions without ending the event stream", async () => {
@@ -755,10 +752,7 @@ test("a session starts from the host's minimal cursor, not just our own", async 
   await start(r, {
     resumeCursor: resumeCursorFor("grok", "t1", "01a0c19e-de22-78c0-a72a-7e230ccfbec0")
   });
-  const started = (await r.waitFor(
-    (event) => event.type === "session.started",
-    "session.started"
-  )) as Extract<RuntimeEvent, { type: "session.started" }>;
+  const started = await firstOf(r, "session.started");
   assert.deepEqual(started.payload.resume, {
     schemaVersion: 1,
     sessionId: "01a0c19e-de22-78c0-a72a-7e230ccfbec0"
@@ -775,9 +769,9 @@ test("a steer closes the call its cancel cut, on the turn it steers — the CLI 
   const r = await rig({ scenario: "steer-call" });
   try {
     await start(r);
-    const first = await r.adapter.sendTurn({ threadId: "t1", input: "run it", attachments: [], interactionMode: "default" });
+    const first = await turn(r, "run it");
     await r.waitFor((event) => event.type === "item.started" && event.itemId === "call-steer-cut-0", "the call in flight");
-    await r.adapter.sendTurn({ threadId: "t1", input: "no, say DONE", attachments: [], interactionMode: "default" });
+    await turn(r, "no, say DONE");
     const done = await r.waitFor((event) => event.type === "turn.completed", "the steered turn's end");
     const ends = r.events.filter((event) => event.type === "item.completed" && event.itemId === "call-steer-cut-0");
     assert.deepEqual(
@@ -792,35 +786,21 @@ test("a steer closes the call its cancel cut, on the turn it steers — the CLI 
 
 test("a steer closes the cancelled prompt's bubble: the steered reply is a new assistant item", async () => {
   // ACP's `agent_message_chunk` names no message, so the normaliser's segment
-  // is the only thing that tells two prompts' text apart. A steer re-opened
-  // the stream without closing that segment, so the steered reply streamed
-  // into the bubble the cancelled prompt was writing — one "oneDONE" message,
-  // which keeps its first position and so rendered ABOVE the user's steer.
-  // T3 closes the active segment on every prompt dispatch
-  // (`AcpSessionRuntime.ts:1033-1034`).
+  // alone separates two prompts' text: unclosed, the steered reply joins the
+  // cancelled prompt's bubble ("oneDONE"), above the user's steer.
   const r = await rig({ scenario: "steer" });
   await start(r);
-  const first = await r.adapter.sendTurn({
-    threadId: "t1",
-    input: "count to twenty",
-    attachments: [],
-    interactionMode: "default"
-  });
+  const first = await turn(r, "count to twenty");
   const before = (await r.waitFor(
     (event) => event.type === "content.delta" && event.payload.delta === "one",
     "the first prompt streaming"
   )) as Extract<RuntimeEvent, { type: "content.delta" }>;
-  const second = await r.adapter.sendTurn({
-    threadId: "t1",
-    input: "stop and say DONE",
-    attachments: [],
-    interactionMode: "default"
-  });
+  const second = await turn(r, "stop and say DONE");
   const after = (await r.waitFor(
     (event) => event.type === "content.delta" && event.payload.delta === "DONE",
     "the steered prompt streaming"
   )) as Extract<RuntimeEvent, { type: "content.delta" }>;
-  const completed = await r.waitFor((event) => event.type === "turn.completed", "turn.completed") as Extract<RuntimeEvent, { type: "turn.completed" }>;
+  const completed = await firstOf(r, "turn.completed");
   await r.drain();
   assert.equal(second.turnId, first.turnId);
   assert.equal(completed.turnId, first.turnId);
@@ -879,23 +859,13 @@ test("a chunk the cancelled prompt sends after the steer stays in ITS bubble, ne
   // prompt that produced it (fixtures README 19; 08 shows two distinct ids).
   const r = await rig({ scenario: "steer-tail" });
   await start(r);
-  await r.adapter.sendTurn({
-    threadId: "t1",
-    input: "count to twenty",
-    attachments: [],
-    interactionMode: "default"
-  });
+  await turn(r, "count to twenty");
   await r.waitFor(
     (event) => event.type === "content.delta" && event.payload.delta === "one",
     "the first prompt streaming"
   );
-  await r.adapter.sendTurn({
-    threadId: "t1",
-    input: "stop and say DONE",
-    attachments: [],
-    interactionMode: "default"
-  });
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  await turn(r, "stop and say DONE");
+  await firstOf(r, "turn.completed");
   await r.drain();
 
   const textByItem = new Map<string, string>();
@@ -913,20 +883,15 @@ test("a chunk the cancelled prompt sends after the steer stays in ITS bubble, ne
 });
 
 test("Stop with NO active turn is session-scoped: live background work is closed", async () => {
-  // R6 #1 / §6.2. The turn settles while a background shell keeps running, so
-  // §7.6 still shows Stop and the client posts an interrupt with no turnId.
-  // An early return here leaves the work running and the client's `stopping`
-  // flag stuck, because `backgroundLiveness` never drops to null.
+  // The turn settles while a background shell keeps running, so
+  // the client still shows Stop and the client posts an interrupt with no
+  // turnId. An early return here leaves the work running and the client's
+  // `stopping` flag stuck, because `backgroundLiveness` never drops to null.
   const r = await rig({ scenario: "background" });
   await start(r);
-  await r.adapter.sendTurn({
-    threadId: "t1",
-    input: "start a background job",
-    attachments: [],
-    interactionMode: "default"
-  });
-  await r.waitFor((event) => event.type === "task.started", "task.started");
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  await turn(r, "start a background job");
+  await firstOf(r, "task.started");
+  await firstOf(r, "turn.completed");
   assert.equal(
     r.events.some((event) => event.type === "task.completed"),
     false,
@@ -959,16 +924,16 @@ const OPEN_WORK_ENDS: Array<[string, string]> = [
 ];
 
 test("Stop with no turn closes the open call BEFORE the background task", async () => {
-  // Every adapter's teardown closes calls before tasks (AGENTS.md, "A running
-  // state never outlives its process"): a background shell's call closes
-  // before its task.
+  // Every adapter's teardown closes calls before tasks
+  // (`agent-host/README.md`, "A running state never outlives its process"): a
+  // background shell's call closes before its task.
   const r = await rig({ scenario: "open-work" });
   await start(r);
-  await r.adapter.sendTurn({ threadId: "t1", input: "work", attachments: [], interactionMode: "default" });
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  await turn(r, "work");
+  await firstOf(r, "turn.completed");
   const before = r.events.length;
   await r.adapter.interruptTurn("t1");
-  await r.waitFor((event) => event.type === "task.completed", "task.completed");
+  await firstOf(r, "task.completed");
   await r.drain();
   assert.deepEqual(ends(r.events.slice(before)), OPEN_WORK_ENDS);
 });
@@ -976,11 +941,11 @@ test("Stop with no turn closes the open call BEFORE the background task", async 
 test("stopSession closes the open call BEFORE the background task", async () => {
   const r = await rig({ scenario: "open-work" });
   await start(r);
-  await r.adapter.sendTurn({ threadId: "t1", input: "work", attachments: [], interactionMode: "default" });
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  await turn(r, "work");
+  await firstOf(r, "turn.completed");
   const before = r.events.length;
   await r.adapter.stopSession("t1");
-  await r.waitFor((event) => event.type === "session.exited", "session.exited");
+  await firstOf(r, "session.exited");
   await r.drain();
   assert.deepEqual(ends(r.events.slice(before)), OPEN_WORK_ENDS);
 });
@@ -988,10 +953,10 @@ test("stopSession closes the open call BEFORE the background task", async () => 
 test("an exit closes the open call BEFORE the background task, both before session.exited", async () => {
   const r = await rig({ scenario: "open-work-exit" });
   await start(r);
-  await r.adapter.sendTurn({ threadId: "t1", input: "work", attachments: [], interactionMode: "default" });
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  await turn(r, "work");
+  await firstOf(r, "turn.completed");
   const before = r.events.length;
-  await r.waitFor((event) => event.type === "session.exited", "session.exited");
+  await firstOf(r, "session.exited");
   await r.drain();
   const after = r.events.slice(before);
   assert.deepEqual(ends(after), OPEN_WORK_ENDS);
@@ -1001,7 +966,7 @@ test("an exit closes the open call BEFORE the background task, both before sessi
 test("the CLI's own prompt after a turn is a turn of its own; a message during it steers it", async () => {
   const r = await rig({ scenario: "wake-steer" });
   await start(r);
-  await r.adapter.sendTurn({ threadId: "t1", input: "hello", attachments: [], interactionMode: "default" });
+  await turn(r, "hello");
   await r.waitFor((event) => event.type === "turn.completed", "turn 1");
   const wake = await r.waitFor(
     (event) => event.type === "turn.started" && r.events.filter((e) => e.type === "turn.started").indexOf(event) === 1,
@@ -1011,7 +976,7 @@ test("the CLI's own prompt after a turn is a turn of its own; a message during i
     (event) => event.type === "content.delta" && event.turnId === wake.turnId,
     "the woken reply"
   );
-  const steered = await r.adapter.sendTurn({ threadId: "t1", input: "go on", attachments: [], interactionMode: "default" });
+  const steered = await turn(r, "go on");
   assert.equal(steered.turnId, wake.turnId, "a steer of the woken turn, not a turn of its own");
   const done = (await r.waitFor(
     (event) => event.type === "turn.completed" && event.turnId === wake.turnId,
@@ -1032,7 +997,7 @@ test("the CLI's own prompt after a turn is a turn of its own; a message during i
 test("a Stop while the CLI's own prompt waits for its turn opens no turn for it — what it streamed joins ours", async () => {
   const r = await rig({ scenario: "wake-pending-stop" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "watch", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "watch");
   await r.waitFor(READ_MARKER, "the CLI's own prompt announced, and its hook read");
   await r.adapter.interruptTurn("t1", turnId);
   await r.waitFor((event) => event.type === "turn.completed", "the stopped turn");
@@ -1091,7 +1056,7 @@ const READ_MARKER = (event: RuntimeEvent): boolean =>
 test("a waiting wake that outgrows the hold loses nothing: all 300 chunks join the open turn, in order", async () => {
   const r = await rig({ scenario: "wake-held", env: { GROK_MOCK_WAKE_CHUNKS: "300" } });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   await r.waitFor((event) => event.type === "turn.completed" && event.turnId === turnId, "our turn's end");
   await r.drain();
   assert.equal(turnText(r.events, turnId), `ours;${wakeChunks(300)}`, "every chunk, in the order the CLI streamed it");
@@ -1106,7 +1071,7 @@ test("a waiting wake that outgrows the hold loses nothing: all 300 chunks join t
 test("a waiting wake within the hold gets its own turn with every chunk", async () => {
   const r = await rig({ scenario: "wake-held", env: { GROK_MOCK_WAKE_CHUNKS: "100" } });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   const woken = await r.waitFor(
     (event) => event.type === "turn.completed" && event.turnId !== turnId,
     "the wake's own turn's end"
@@ -1125,7 +1090,7 @@ test("a waiting wake within the hold gets its own turn with every chunk", async 
 test("a Stop after the waiting wake finished keeps its reply, on a turn of its own", async () => {
   const r = await rig({ scenario: "wake-finished-stop", env: { GROK_MOCK_WAKE_CHUNKS: "50" } });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   await r.waitFor(READ_MARKER, "every frame of the finished wake read");
   await r.adapter.interruptTurn("t1", turnId);
   const woken = (await r.waitFor(
@@ -1141,9 +1106,9 @@ test("a Stop after the waiting wake finished keeps its reply, on a turn of its o
 test("a steer after the waiting wake finished keeps its reply: it joins the turn the steer continues, before ours", async () => {
   const r = await rig({ scenario: "wake-finished-steer", env: { GROK_MOCK_WAKE_CHUNKS: "50" } });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   await r.waitFor(READ_MARKER, "every frame of the finished wake read");
-  const steered = await r.adapter.sendTurn({ threadId: "t1", input: "go on", attachments: [], interactionMode: "default" });
+  const steered = await turn(r, "go on");
   assert.equal(steered.turnId, turnId);
   await r.waitFor((event) => event.type === "turn.completed" && event.turnId === turnId, "the steered turn's end");
   await r.drain();
@@ -1159,9 +1124,9 @@ test("a steer after the waiting wake finished keeps its reply: it joins the turn
 test("a steer while the CLI has its own prompt queued keeps that prompt's reply, in the order the CLI ran it", async () => {
   const r = await rig({ scenario: "wake-queued-steer" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "hi", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "hi");
   await r.waitFor((event) => event.type === "content.delta" && event.turnId === turnId, "the first prompt's words");
-  const steered = await r.adapter.sendTurn({ threadId: "t1", input: "go on", attachments: [], interactionMode: "default" });
+  const steered = await turn(r, "go on");
   assert.equal(steered.turnId, turnId);
   await r.waitFor((event) => event.type === "turn.completed" && event.turnId === turnId, "the steered turn's end");
   await r.drain();
@@ -1176,10 +1141,10 @@ test("a steer while the CLI has its own prompt queued keeps that prompt's reply,
 test("stopSession with frames waiting for a wake's turn keeps them: they join the open turn", async () => {
   const r = await rig({ scenario: "wake-pending-hold" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   await r.waitFor(READ_MARKER, "the wake's frames read");
   await r.adapter.stopSession("t1");
-  await r.waitFor((event) => event.type === "session.exited", "session.exited");
+  await firstOf(r, "session.exited");
   await r.drain();
   assert.equal(turnText(r.events, turnId), "ours;w1;w2;");
   assert.deepEqual(turnMarks(r.events, turnId), ["turn.started:ours", "turn.completed:ours"]);
@@ -1188,8 +1153,8 @@ test("stopSession with frames waiting for a wake's turn keeps them: they join th
 test("an exit with frames waiting for a wake's turn keeps them: they join the open turn", async () => {
   const r = await rig({ scenario: "wake-pending-exit" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
-  await r.waitFor((event) => event.type === "session.exited", "session.exited");
+  const { turnId } = await turn(r, "go");
+  await firstOf(r, "session.exited");
   await r.drain();
   assert.equal(turnText(r.events, turnId), "ours;w1;w2;");
   assert.deepEqual(turnMarks(r.events, turnId), ["turn.started:ours", "turn.completed:ours"]);
@@ -1198,7 +1163,7 @@ test("an exit with frames waiting for a wake's turn keeps them: they join the op
 test("a question the CLI's own prompt asks while our turn settles rides no turn — our turn's end cannot sweep it", async () => {
   const r = await rig({ scenario: "wake-question" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   const asked = await r.waitFor((event) => event.type === "user-input.requested", "the wake's question");
   await r.waitFor((event) => event.type === "turn.completed" && event.turnId === turnId, "our turn's end");
   assert.equal(asked.turnId, undefined, "never our turn: the host dismisses a turn's questions when it ends, and the CLI would wait on");
@@ -1217,10 +1182,25 @@ test("a question the CLI's own prompt asks while our turn settles rides no turn 
   );
 });
 
+test("a question without questions is refused, and an approval without its params still gets a card", async () => {
+  const r = await rig({ scenario: "bare-requests" });
+  await start(r);
+  const { turnId } = await turn(r, "go");
+  const opened = await r.waitFor((event) => event.type === "request.opened", "the approval's card");
+  assert.deepEqual((opened.payload as { args?: unknown }).args, {});
+  await r.adapter.respondToApproval("t1", opened.requestId!, "accept");
+  await r.waitFor((event) => event.type === "turn.completed", "the turn's end");
+  assert.deepEqual(JSON.parse(turnText(r.events, turnId)), [
+    { code: -32602, message: "no answerable questions in the request" },
+    { outcome: { outcome: "cancelled" } }
+  ]);
+  assert.equal(r.events.some((event) => event.type === "user-input.requested"), false);
+});
+
 test("a subagent's child session's question rides no turn, as Codex's does", async () => {
   const r = await rig({ scenario: "child-question" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   const asked = await r.waitFor((event) => event.type === "user-input.requested", "the child's question");
   assert.equal(asked.turnId, undefined);
   await r.adapter.respondToUserInput("t1", asked.requestId!, { "alpha or beta?": ["beta"] });
@@ -1237,7 +1217,7 @@ test("the host's cancel of a question reaches the CLI as `cancelled`, never as a
   // answered — nothing at all.
   const r = await rig({ scenario: "question" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   const asked = await r.waitFor((event) => event.type === "user-input.requested", "the question");
   await r.adapter.respondToUserInput("t1", asked.requestId!, {}, { cancel: true });
   await r.waitFor((event) => event.type === "turn.completed" && event.turnId === turnId, "our turn's end");
@@ -1257,7 +1237,7 @@ test("a user's empty answer to a question stays an answer", async () => {
   // as `cancelled`, whatever the answers hold.
   const r = await rig({ scenario: "question" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   const asked = await r.waitFor((event) => event.type === "user-input.requested", "the question");
   await r.adapter.respondToUserInput("t1", asked.requestId!, {});
   await r.waitFor((event) => event.type === "turn.completed" && event.turnId === turnId, "our turn's end");
@@ -1271,7 +1251,7 @@ test("a user's empty answer to a question stays an answer", async () => {
 test("a request answered without a card leaves a waiting wake's frames waiting for its own turn", async () => {
   const r = await rig({ scenario: "wake-auto-permission" });
   await start(r, { runtimeMode: "full-access" });
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   const woken = await r.waitFor(
     (event) => (event.type === "turn.completed" && event.turnId !== turnId) || event.type === "request.opened",
     "the wake's own turn's end"
@@ -1285,7 +1265,7 @@ test("a request answered without a card leaves a waiting wake's frames waiting f
 test("a woken parent's spawn is one agent, launched by its call: its subagent_spawned waits behind it", async () => {
   const r = await rig({ scenario: "wake-spawn-reorder" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  const { turnId } = await turn(r, "go");
   const woken = await r.waitFor(
     (event) => event.type === "turn.completed" && event.turnId !== turnId,
     "the wake's own turn's end"
@@ -1344,9 +1324,9 @@ function advisories(events: readonly RuntimeEvent[]): number {
 test("full-access: a CLI resolving its own interactions is what was asked for — no advisory", async () => {
   const r = await rig({ scenario: "self-resolve" });
   await start(r, { runtimeMode: "full-access" });
-  await r.adapter.sendTurn({ threadId: "t1", input: "one", attachments: [], interactionMode: "default" });
+  await turn(r, "one");
   await r.waitFor((event) => event.type === "turn.completed", "turn 1");
-  await r.adapter.sendTurn({ threadId: "t1", input: "two", attachments: [], interactionMode: "default" });
+  await turn(r, "two");
   await r.waitFor((event) => event.type === "turn.completed" && r.events.filter((e) => e.type === "turn.completed").length === 2, "turn 2");
   await r.drain();
   assert.equal(advisories(r.events), 0);
@@ -1355,26 +1335,26 @@ test("full-access: a CLI resolving its own interactions is what was asked for �
 test("supervised: a CLI resolving its own interactions is told ONCE, not at every turn end", async () => {
   const r = await rig({ scenario: "self-resolve" });
   await start(r);
-  await r.adapter.sendTurn({ threadId: "t1", input: "one", attachments: [], interactionMode: "default" });
+  await turn(r, "one");
   await r.waitFor((event) => event.type === "turn.completed", "turn 1");
-  await r.adapter.sendTurn({ threadId: "t1", input: "two", attachments: [], interactionMode: "default" });
+  await turn(r, "two");
   await r.waitFor((event) => event.type === "turn.completed" && r.events.filter((e) => e.type === "turn.completed").length === 2, "turn 2");
   await r.drain();
   assert.equal(advisories(r.events), 1);
 });
 
-// A-I1: a request answered without a card is still the CLI asking; the
-// interaction it opens and resolves around that answer (fixtures 09a, 33) is
-// not the `support_permission` symptom.
+// `--permission-mode acceptEdits` still asks: the adapter is what honours the
+// mode. The interaction the CLI opens and resolves around that answer (fixtures
+// 09a, 33) is not the `support_permission` symptom.
 test("auto-accept-edits: a permission answered without a card raises no support_permission advisory", async () => {
   const r = await rig({ scenario: "permission", sessionTools: recordingSessionTools() });
   await start(r, { runtimeMode: "auto-accept-edits" });
-  await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  await turn(r, "go");
   const completed = await r.waitFor((event) => event.type === "turn.completed" || event.type === "request.opened", "turn end or unexpected approval");
   assert.equal((completed as Extract<RuntimeEvent, { type: "turn.completed" }>).payload.state, "completed");
   await r.drain();
   assert.equal(r.events.some((event) => event.type === "request.opened"), false, "answered without a card");
-  assert.equal(advisories(r.events), 0);
+  assert.equal(advisories(r.events), 0, "a request answered without a card is still the CLI asking");
 });
 
 test("sendTurn refuses /always-approve with INVALID_COMMAND / 400", async () => {
@@ -1389,17 +1369,11 @@ test("sendTurn refuses /always-approve with INVALID_COMMAND / 400", async () => 
   assert.ok(error !== null);
   assert.equal(error.code, "INVALID_COMMAND");
   assert.equal(error.status, 400);
-  await r.adapter.sendTurn({
-    threadId: "t1",
-    input: "/always-approve-ish",
-    attachments: [],
-    interactionMode: "default"
-  });
+  await turn(r, "/always-approve-ish");
 });
 
 // ---------------------------------------------------------------------------
-// What the CLI leaves behind (AGENTS.md, "What a Grok CLI starts outlives it";
-// Grok fixtures README observations 48 and 55)
+// What the CLI leaves behind (Grok fixtures README observations 48 and 55)
 // ---------------------------------------------------------------------------
 //
 // The real CLI starts its MCP servers and background shells in sessions of
@@ -1410,17 +1384,6 @@ test("sendTurn refuses /always-approve with INVALID_COMMAND / 400", async () => 
 // member `sleep 302` stays in its session while `sleep 303` daemonizes into
 // one of its own. They are found by the launch marker they inherited and the
 // sessions recorded while the CLI lived — never by the parent chain they lost.
-
-/** Whether `pid` is a live (non-zombie) process. */
-function isRunning(pid: number): boolean {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "latin1");
-    const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
-    return state !== "Z" && state !== "X";
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Resolves once `pid` no longer runs. It is no child of ours (reparented when its CLI went),
@@ -1433,61 +1396,8 @@ async function gone(pid: number): Promise<void> {
   }
 }
 
-/** Every live process whose environment carries `name=value`. */
-/** `/proc/<pid>/cmdline`, NUL-separated; `""` for a process gone or unreadable. */
-function cmdlineOf(pid: number): string {
-  try {
-    return readFileSync(`/proc/${pid}/cmdline`, "latin1");
-  } catch {
-    return "";
-  }
-}
-
-function processesWith(name: string, value: string): number[] {
-  const found: number[] = [];
-  for (const entry of readdirSync("/proc")) {
-    const pid = Number(entry);
-    if (!Number.isInteger(pid) || pid <= 1) continue;
-    try {
-      if (readFileSync(`/proc/${pid}/environ`, "latin1").split("\0").includes(`${name}=${value}`) && isRunning(pid)) {
-        found.push(pid);
-      }
-    } catch {
-      // Gone, or not ours to read.
-    }
-  }
-  return found;
-}
-
 /** What the rig's launch left running, by role: the helper, the shell, its member, the daemon. */
-function leftovers(r: Rig): { helper: number[]; shell: number[]; member: number[]; daemon: number[] } {
-  const found = { helper: [] as number[], shell: [] as number[], member: [] as number[], daemon: [] as number[] };
-  for (const pid of processesWith("GROK_RIG_MARK", r.mark)) {
-    let argv: string[];
-    try {
-      argv = readFileSync(`/proc/${pid}/cmdline`, "latin1").split("\0").filter(Boolean);
-    } catch {
-      continue;
-    }
-    const line = argv.join(" ");
-    if (line === "sleep 301") found.helper.push(pid);
-    else if (line === "sleep 302") found.member.push(pid);
-    else if (line === "sleep 303") found.daemon.push(pid);
-    else if (argv[0] === "sh" && line.includes("sleep 302 &")) found.shell.push(pid);
-  }
-  return found;
-}
-
-/** Kill what a test left alive, so nothing outlives the suite. */
-function reap(r: Rig): void {
-  for (const pid of processesWith("GROK_RIG_MARK", r.mark)) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
-  }
-}
+const leftovers = (r: Rig) => grokMockLeftovers(r.mark);
 
 /** The launch marker the mock saw, off its `launch:<id>;` chunk. */
 function launchOf(events: readonly RuntimeEvent[], turnId: string): string {
@@ -1505,21 +1415,16 @@ async function turnWithLeftovers(r: Rig, threadId = "t1"): Promise<string> {
 
 test("a session's end stops its helpers — and never what daemonized into a session of its own", { skip: process.platform !== "linux" }, async () => {
   const r = await rig({ scenario: "leftover" });
-  try {
-    await start(r);
-    const turnId = await turnWithLeftovers(r);
-    assert.notEqual(launchOf(r.events, turnId), "none", "the launch env carries the marker");
-    const before = leftovers(r);
-    assert.equal(before.helper.length, 1);
-    assert.equal(before.daemon.length, 1);
-    await r.adapter.stopSession("t1");
-    const after = leftovers(r);
-    assert.deepEqual(after.helper, [], "no group signal reached it; its recorded session did");
-    assert.deepEqual(after.daemon, before.daemon, "it left the shell's session: a host-wide helper, never ours to stop");
-  } finally {
-    reap(r);
-    await r.dispose();
-  }
+  await start(r);
+  const turnId = await turnWithLeftovers(r);
+  assert.notEqual(launchOf(r.events, turnId), "none", "the launch env carries the marker");
+  const before = leftovers(r);
+  assert.equal(before.helper.length, 1);
+  assert.equal(before.daemon.length, 1);
+  await r.adapter.stopSession("t1");
+  const after = leftovers(r);
+  assert.deepEqual(after.helper, [], "no group signal reached it; its recorded session did");
+  assert.deepEqual(after.daemon, before.daemon, "it left the shell's session: a host-wide helper, never ours to stop");
 });
 
 test("the host's teardown and a restart stop a Grok session's helpers — never its running work", { skip: process.platform !== "linux" }, async () => {
@@ -1528,31 +1433,26 @@ test("the host's teardown and a restart stop a Grok session's helpers — never 
   // work — holds for the dev server a Grok chat started.
   for (const end of ["teardown", "restart"] as const) {
     const r = await rig({ scenario: "leftover" });
-    try {
-      await start(r);
-      await turnWithLeftovers(r);
-      const before = leftovers(r);
-      assert.equal(before.shell.length, 1);
-      assert.equal(before.member.length, 1);
-      if (end === "teardown") {
-        await r.adapter.stopAll();
-      } else {
-        await r.adapter.stopSession("t1");
-      }
-      const after = leftovers(r);
-      assert.deepEqual(after.helper, [], `${end}: its MCP servers are per-session helpers, swept at every end`);
-      assert.deepEqual(after.shell, before.shell, `${end}: the shell runs on, a marked orphan`);
-      assert.deepEqual(after.member, before.member, `${end}: and so does what it started`);
-      assert.deepEqual(after.daemon, before.daemon);
-      // Its row says so — never a silent "stopped" for work that runs on.
-      assert.deepEqual(shellEnds(r), [["stopped", true]]);
-      const remembered = await readLeftoverWork(r.leftoverWork);
-      assert.equal(remembered.length, 1, `${end}: the launch's work is remembered for a later user end`);
-      assert.ok(remembered[0]!.sessions.length >= 1);
-    } finally {
-      reap(r);
-      await r.dispose();
+    await start(r);
+    await turnWithLeftovers(r);
+    const before = leftovers(r);
+    assert.equal(before.shell.length, 1);
+    assert.equal(before.member.length, 1);
+    if (end === "teardown") {
+      await r.adapter.stopAll();
+    } else {
+      await r.adapter.stopSession("t1");
     }
+    const after = leftovers(r);
+    assert.deepEqual(after.helper, [], `${end}: its MCP servers are per-session helpers, swept at every end`);
+    assert.deepEqual(after.shell, before.shell, `${end}: the shell runs on, a marked orphan`);
+    assert.deepEqual(after.member, before.member, `${end}: and so does what it started`);
+    assert.deepEqual(after.daemon, before.daemon);
+    // Its row says so — never a silent "stopped" for work that runs on.
+    assert.deepEqual(shellEnds(r), [["stopped", true]]);
+    const remembered = await readLeftoverWork(r.leftoverWork);
+    assert.equal(remembered.length, 1, `${end}: the launch's work is remembered for a later user end`);
+    assert.ok(remembered[0]!.sessions.length >= 1);
   }
 });
 
@@ -1562,20 +1462,15 @@ test("the host's teardown resolves only once every session's stop is done: the s
   // host awaits `stopAll()` itself. The second call used to find no session
   // and return at once, the helper sweep not begun and the rows not written.
   const r = await rig({ scenario: "leftover" });
-  try {
-    await start(r);
-    await turnWithLeftovers(r);
-    assert.equal(leftovers(r).helper.length, 1);
-    await r.teardown();
-    // The moment it resolves, before anything else is awaited:
-    assert.deepEqual(leftovers(r).helper, [], "the helper is swept before the host's own call resolves");
-    await r.drain();
-    assert.deepEqual(shellEnds(r), [["stopped", true]]);
-    assert.ok(r.events.some((event) => event.type === "session.exited"), "and the session's exit row");
-  } finally {
-    reap(r);
-    await r.dispose();
-  }
+  await start(r);
+  await turnWithLeftovers(r);
+  assert.equal(leftovers(r).helper.length, 1);
+  await r.teardown();
+  // The moment it resolves, before anything else is awaited:
+  assert.deepEqual(leftovers(r).helper, [], "the helper is swept before the host's own call resolves");
+  await r.drain();
+  assert.deepEqual(shellEnds(r), [["stopped", true]]);
+  assert.ok(r.events.some((event) => event.type === "session.exited"), "and the session's exit row");
 });
 
 test("at the host's teardown a helper that ignores SIGTERM is killed after a 1 s grace, not spawn.ts's 2 s", { skip: process.platform !== "linux" }, async (t) => {
@@ -1639,28 +1534,21 @@ test("at the host's teardown a helper that ignores SIGTERM is killed after a 1 s
     assert.deepEqual(leftovers(r).helper, [], "the actual helper is gone before teardown resolves");
   } finally {
     t.mock.reset();
-    reap(r);
-    await r.dispose();
   }
 });
 
 test("the user ending the session stops its running work too — never what daemonized away", { skip: process.platform !== "linux" }, async () => {
   const r = await rig({ scenario: "leftover" });
-  try {
-    await start(r);
-    await turnWithLeftovers(r);
-    const before = leftovers(r);
-    await r.adapter.stopSession("t1", { endedByUser: true });
-    const after = leftovers(r);
-    assert.deepEqual(shellEnds(r), [["stopped", false]], "a user end leaves no running-work marker");
-    assert.deepEqual(after.helper, []);
-    assert.deepEqual(after.shell, [], "the session stop command or a closed tab: the agent's work goes with it");
-    assert.deepEqual(after.member, []);
-    assert.deepEqual(after.daemon, before.daemon, "a host-wide helper it started is never the session's");
-  } finally {
-    reap(r);
-    await r.dispose();
-  }
+  await start(r);
+  await turnWithLeftovers(r);
+  const before = leftovers(r);
+  await r.adapter.stopSession("t1", { endedByUser: true });
+  const after = leftovers(r);
+  assert.deepEqual(shellEnds(r), [["stopped", false]], "a user end leaves no running-work marker");
+  assert.deepEqual(after.helper, []);
+  assert.deepEqual(after.shell, [], "the session stop command or a closed tab: the agent's work goes with it");
+  assert.deepEqual(after.member, []);
+  assert.deepEqual(after.daemon, before.daemon, "a host-wide helper it started is never the session's");
 });
 
 test("the user's stop sweeps the running work even when the CLI exits in the middle of it", { skip: process.platform !== "linux" }, async () => {
@@ -1668,24 +1556,19 @@ test("the user's stop sweeps the running work even when the CLI exits in the mid
   // exits on that answer: its exit lands inside the stop. A sweep it started
   // must not be the one the stop reuses, without the user's work in it.
   const r = await rig({ scenario: "leftover-question-exit" });
-  try {
-    await start(r);
-    await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
-    await r.waitFor((event) => event.type === "user-input.requested", "the open card");
-    await r.waitFor((event) => event.type === "task.started", "the shell's task");
-    const before = leftovers(r);
-    assert.equal(before.shell.length, 1);
-    assert.equal(before.member.length, 1);
-    await r.adapter.stopSession("t1", { endedByUser: true });
-    const after = leftovers(r);
-    assert.deepEqual(after.helper, []);
-    assert.deepEqual(after.shell, [], "the user ended the session: its work goes with it");
-    assert.deepEqual(after.member, []);
-    assert.deepEqual(after.daemon, before.daemon, "never what daemonized away");
-  } finally {
-    reap(r);
-    await r.dispose();
-  }
+  await start(r);
+  await turn(r, "go");
+  await r.waitFor((event) => event.type === "user-input.requested", "the open card");
+  await r.waitFor((event) => event.type === "task.started", "the shell's task");
+  const before = leftovers(r);
+  assert.equal(before.shell.length, 1);
+  assert.equal(before.member.length, 1);
+  await r.adapter.stopSession("t1", { endedByUser: true });
+  const after = leftovers(r);
+  assert.deepEqual(after.helper, []);
+  assert.deepEqual(after.shell, [], "the user ended the session: its work goes with it");
+  assert.deepEqual(after.member, []);
+  assert.deepEqual(after.daemon, before.daemon, "never what daemonized away");
 });
 
 test("the user's end is prepared before its card is answered: a CLI that exits on the cancel before any stop still has its work stopped, and says so", { skip: process.platform !== "linux" }, async () => {
@@ -1695,28 +1578,23 @@ test("the user's end is prepared before its card is answered: a CLI that exits o
   // `sweepEndedSession`. Unprepared, the exit read as a crash — "Left running
   // when the agent process exited" — although the user was ending the session.
   const r = await rig({ scenario: "leftover-question-exit" });
-  try {
-    await start(r);
-    await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
-    const asked = await r.waitFor((event) => event.type === "user-input.requested", "the open card");
-    await r.waitFor((event) => event.type === "task.started", "the shell's task");
-    const before = leftovers(r);
-    assert.equal(before.shell.length, 1);
-    await r.adapter.prepareUserEnd?.("t1");
-    await r.adapter.respondToUserInput("t1", asked.requestId!, {}, { cancel: true });
-    await r.waitFor((event) => event.type === "session.exited", "the CLI's exit on the cancel");
-    await r.drain();
-    assert.equal(r.adapter.hasSession("t1"), false, "gone before any stop could reach it");
-    assert.deepEqual(shellEnds(r), [["stopped", false]], "a prepared user end leaves no running-work marker");
-    await r.adapter.sweepEndedSession!("t1");
-    const after = leftovers(r);
-    assert.deepEqual(after.shell, [], "the user ended the session: its work goes with it");
-    assert.deepEqual(after.member, []);
-    assert.deepEqual(after.daemon, before.daemon, "never what daemonized away");
-  } finally {
-    reap(r);
-    await r.dispose();
-  }
+  await start(r);
+  await turn(r, "go");
+  const asked = await r.waitFor((event) => event.type === "user-input.requested", "the open card");
+  await r.waitFor((event) => event.type === "task.started", "the shell's task");
+  const before = leftovers(r);
+  assert.equal(before.shell.length, 1);
+  await r.adapter.prepareUserEnd?.("t1");
+  await r.adapter.respondToUserInput("t1", asked.requestId!, {}, { cancel: true });
+  await r.waitFor((event) => event.type === "session.exited", "the CLI's exit on the cancel");
+  await r.drain();
+  assert.equal(r.adapter.hasSession("t1"), false, "gone before any stop could reach it");
+  assert.deepEqual(shellEnds(r), [["stopped", false]], "a prepared user end leaves no running-work marker");
+  await r.adapter.sweepEndedSession!("t1");
+  const after = leftovers(r);
+  assert.deepEqual(after.shell, [], "the user ended the session: its work goes with it");
+  assert.deepEqual(after.member, []);
+  assert.deepEqual(after.daemon, before.daemon, "never what daemonized away");
 });
 
 /** The leftover shell's completion state and whether its work was left running. */
@@ -1731,102 +1609,78 @@ function shellEnds(r: Rig): Array<[string | undefined, boolean]> {
 
 test("a deploy leaves the dev server running and says so; closing the tab under the next host stops it", { skip: process.platform !== "linux" }, async () => {
   const r = await rig({ scenario: "leftover" });
-  let next: Rig | undefined;
-  try {
-    await start(r);
-    await turnWithLeftovers(r);
-    const before = leftovers(r);
-    await r.adapter.stopAll();
-    assert.deepEqual(leftovers(r).shell, before.shell, "the deploy never kills running work");
-    assert.deepEqual(leftovers(r).member, before.member);
-    // The next host: no session of the thread is live when its tab closes.
-    next = await rig({ leftoverWork: r.leftoverWork });
-    assert.equal(next.adapter.hasSession("t1"), false);
-    await next.adapter.sweepEndedSession!("t1");
-    const after = leftovers(r);
-    assert.deepEqual(after.shell, [], "the user's end reaches what the earlier host's launch left");
-    assert.deepEqual(after.member, []);
-    assert.deepEqual(after.daemon, before.daemon, "never what daemonized away");
-    assert.equal(existsSync(r.leftoverWork), false, "and the thread remembers none of it any more");
-  } finally {
-    reap(r);
-    await r.dispose();
-    await next?.dispose();
-  }
+  await start(r);
+  await turnWithLeftovers(r);
+  const before = leftovers(r);
+  await r.adapter.stopAll();
+  assert.deepEqual(leftovers(r).shell, before.shell, "the deploy never kills running work");
+  assert.deepEqual(leftovers(r).member, before.member);
+  // The next host: no session of the thread is live when its tab closes.
+  const next = await rig({ leftoverWork: r.leftoverWork });
+  assert.equal(next.adapter.hasSession("t1"), false);
+  await next.adapter.sweepEndedSession!("t1");
+  const after = leftovers(r);
+  assert.deepEqual(after.shell, [], "the user's end reaches what the earlier host's launch left");
+  assert.deepEqual(after.member, []);
+  assert.deepEqual(after.daemon, before.daemon, "never what daemonized away");
+  assert.equal(existsSync(r.leftoverWork), false, "and the thread remembers none of it any more");
 });
 
 test("a CLI that exits on its own takes its helpers with it", { skip: process.platform !== "linux" }, async () => {
   const r = await rig({ scenario: "leftover-exit" });
-  try {
-    await start(r);
-    const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
-    // The mock exits only once `leftover-work.json` records its task's session,
-    // so a host that stops recording times out HERE, not at the assertion below.
-    await r.waitFor(
-      (event) => event.type === "session.exited",
-      "session.exited (the mock exits once its task's session is recorded)"
-    );
-    await r.drain();
-    assert.notEqual(launchOf(r.events, turnId), "none");
-    // `stopAll` is the host's teardown: it waits for a sweep still in flight.
-    await r.adapter.stopAll();
-    const after = leftovers(r);
-    assert.deepEqual(after.helper, []);
-    assert.equal(after.shell.length, 1, "a crash is no user's end: the running work stays, a marked orphan");
-    assert.equal(after.member.length, 1);
-    assert.equal(after.daemon.length, 1);
-    assert.deepEqual(shellEnds(r), [["stopped", true]]);
-    // Recorded when the CLI reported it, while it lived: nothing can be read
-    // off a CLI that is gone. The user ending the session later sweeps it.
-    assert.equal((await readLeftoverWork(r.leftoverWork)).length, 1);
-    await r.adapter.sweepEndedSession!("t1");
-    const swept = leftovers(r);
-    assert.deepEqual(swept.shell, [], "the user's end reaches what the crashed launch left");
-    assert.deepEqual(swept.member, []);
-    assert.deepEqual(swept.daemon, after.daemon, "never what daemonized away");
-  } finally {
-    reap(r);
-    await r.dispose();
-  }
+  await start(r);
+  const { turnId } = await turn(r, "go");
+  // The mock exits only once `leftover-work.json` records its task's session,
+  // so a host that stops recording times out HERE, not at the assertion below.
+  await r.waitFor(
+    (event) => event.type === "session.exited",
+    "session.exited (the mock exits once its task's session is recorded)"
+  );
+  await r.drain();
+  assert.notEqual(launchOf(r.events, turnId), "none");
+  // `stopAll` is the host's teardown: it waits for a sweep still in flight.
+  await r.adapter.stopAll();
+  const after = leftovers(r);
+  assert.deepEqual(after.helper, []);
+  assert.equal(after.shell.length, 1, "a crash is no user's end: the running work stays, a marked orphan");
+  assert.equal(after.member.length, 1);
+  assert.equal(after.daemon.length, 1);
+  assert.deepEqual(shellEnds(r), [["stopped", true]]);
+  // Recorded when the CLI reported it, while it lived: nothing can be read
+  // off a CLI that is gone. The user ending the session later sweeps it.
+  assert.equal((await readLeftoverWork(r.leftoverWork)).length, 1);
+  await r.adapter.sweepEndedSession!("t1");
+  const swept = leftovers(r);
+  assert.deepEqual(swept.shell, [], "the user's end reaches what the crashed launch left");
+  assert.deepEqual(swept.member, []);
+  assert.deepEqual(swept.daemon, after.daemon, "never what daemonized away");
 });
 
 test("a session's end sweeps its own launch's sessions — another launch's processes are never touched", { skip: process.platform !== "linux" }, async () => {
   const one = await rig({ scenario: "leftover" });
   const two = await rig({ scenario: "leftover" });
-  try {
-    await start(one);
-    await start(two);
-    const first = await turnWithLeftovers(one);
-    const second = await turnWithLeftovers(two);
-    assert.notEqual(launchOf(one.events, first), launchOf(two.events, second), "one marker value per launch");
-    await one.adapter.stopSession("t1");
-    assert.deepEqual(leftovers(one).helper, []);
-    assert.equal(leftovers(two).helper.length, 1, "another launch's helper is not this session's to stop");
-    await two.adapter.stopSession("t1");
-    assert.deepEqual(leftovers(two).helper, []);
-  } finally {
-    reap(one);
-    reap(two);
-    await one.dispose();
-    await two.dispose();
-  }
+  await start(one);
+  await start(two);
+  const first = await turnWithLeftovers(one);
+  const second = await turnWithLeftovers(two);
+  assert.notEqual(launchOf(one.events, first), launchOf(two.events, second), "one marker value per launch");
+  await one.adapter.stopSession("t1");
+  assert.deepEqual(leftovers(one).helper, []);
+  assert.equal(leftovers(two).helper.length, 1, "another launch's helper is not this session's to stop");
+  await two.adapter.stopSession("t1");
+  assert.deepEqual(leftovers(two).helper, []);
 });
 
 test("a session that fails to open stops everything its CLI started", { skip: process.platform !== "linux" }, async () => {
   const r = await rig({ scenario: "leftover" });
-  try {
-    // `session/load` of a session the CLI does not know answers an error
-    // (fixture 13) — after the mock started its helper, as the real CLI's
-    // MCP servers start with the session.
-    await assert.rejects(
-      async () => await start(r, { resumeCursor: { schemaVersion: 1, sessionId: "01a0c19e-0000-7000-8000-000000000000" } }),
-      /Path not found/
-    );
-    assert.deepEqual(processesWith("GROK_RIG_MARK", r.mark), [], "nothing of the launch is left running");
-  } finally {
-    reap(r);
-    await r.dispose();
-  }
+  // `session/load` of a session the CLI does not know answers an error
+  // (fixture 13) — after the mock started its helper, as the real CLI's
+  // MCP servers start with the session.
+  await assert.rejects(
+    async () => await start(r, { resumeCursor: { schemaVersion: 1, sessionId: "01a0c19e-0000-7000-8000-000000000000" } }),
+    /Path not found/
+  );
+  assert.deepEqual(processesWith(`GROK_RIG_MARK=${r.mark}`), [], "nothing of the launch is left running");
 });
 
 test("a host teardown while the session opens sweeps the CLI's helpers — never remembered as the user's work", { skip: process.platform !== "linux" }, async () => {
@@ -1835,26 +1689,21 @@ test("a host teardown while the session opens sweeps the CLI's helpers — never
   // helper, the failed-open rule. Recorded as work, a deploy during the open
   // left the helper running and remembered it for the user's next end.
   const r = await rig({ scenario: "leftover-open-hang" });
-  try {
-    const opening = start(r);
-    opening.catch(() => undefined);
-    await r.waitFor(
-      (event) =>
-        event.type === "runtime.warning" &&
-        String((event.payload as { message?: unknown }).message).includes("helper started"),
-      "the helper's start"
-    );
-    assert.equal(leftovers(r).helper.length, 1, "the helper runs");
-    // The host's teardown: its abort, then its own `stopAll()`.
-    await r.teardown();
-    await assert.rejects(opening);
-    assert.deepEqual(leftovers(r).helper, [], "swept as the helper it is");
-    assert.deepEqual(await readLeftoverWork(r.leftoverWork), [], "and never remembered as the user's work");
-    assert.deepEqual(lifecycleRows(r.events), [], "a session that never opened reports no life of its own");
-  } finally {
-    reap(r);
-    await r.dispose();
-  }
+  const opening = start(r);
+  opening.catch(() => undefined);
+  await r.waitFor(
+    (event) =>
+      event.type === "runtime.warning" &&
+      String((event.payload as { message?: unknown }).message).includes("helper started"),
+    "the helper's start"
+  );
+  assert.equal(leftovers(r).helper.length, 1, "the helper runs");
+  // The host's teardown: its abort, then its own `stopAll()`.
+  await r.teardown();
+  await assert.rejects(opening);
+  assert.deepEqual(leftovers(r).helper, [], "swept as the helper it is");
+  assert.deepEqual(await readLeftoverWork(r.leftoverWork), [], "and never remembered as the user's work");
+  assert.deepEqual(lifecycleRows(r.events), [], "a session that never opened reports no life of its own");
 });
 
 test("a CLI that dies while its session opens takes the helpers it booted with it", { skip: process.platform !== "linux" }, async () => {
@@ -1862,48 +1711,35 @@ test("a CLI that dies while its session opens takes the helpers it booted with i
   // (fixture 31), and dies before it answers: only a recording made off that
   // report, while it lived, ties the helper to it.
   const r = await rig({ scenario: "leftover-open-crash" });
-  try {
-    const opening = start(r);
-    opening.catch(() => undefined);
-    // The recording's own receipt, never a clock: a 3 s bound here ran out
-    // under load before the mock had even started, and the test then killed
-    // a CLI whose helper was not yet recorded. A host that never records
-    // them fails on the test's timeout.
-    await r.logged(/recorded the agent's helpers/);
-    assert.equal(leftovers(r).helper.length, 1, "the helper runs");
-    // The marked processes running the mock: the CLI itself, and the host-death lifeline's
-    // watcher (`support/lifeline.ts`), a child of the CLI that keeps the wrapper's argv.
-    const mock = processesWith("GROK_RIG_MARK", r.mark).filter((pid) => cmdlineOf(pid).includes("mock-grok.mjs"));
-    const watchers = mock.filter((pid) => isLifelineWatcher(cmdlineOf(pid)));
-    const cli = mock.filter((pid) => !watchers.includes(pid));
-    assert.equal(cli.length, 1, "the CLI runs");
-    assert.equal(watchers.length, 1, "with its lifeline watcher");
-    process.kill(cli[0]!, "SIGKILL");
-    await assert.rejects(opening);
-    assert.deepEqual(leftovers(r).helper, [], "its exit swept the helper it booted");
-    // The host lives: the CLI's exit released the watcher, which goes by itself.
-    await gone(watchers[0]!);
-    assert.equal(isRunning(watchers[0]!), false, "its lifeline watcher went with it");
-    assert.deepEqual(lifecycleRows(r.events), [], "the open's rejection is its whole report");
-  } finally {
-    reap(r);
-    await r.dispose();
-  }
+  const opening = start(r);
+  opening.catch(() => undefined);
+  // The recording's own receipt, never a clock.
+  await r.logged(/recorded the agent's helpers/);
+  assert.equal(leftovers(r).helper.length, 1, "the helper runs");
+  // The marked processes running the mock: the CLI itself, and the host-death lifeline's
+  // watcher (`support/lifeline.ts`), a child of the CLI that keeps the wrapper's argv.
+  const mock = processesWith(`GROK_RIG_MARK=${r.mark}`).filter(({ cmdline }) => cmdline.includes("mock-grok.mjs"));
+  const watchers = mock.filter(({ cmdline }) => isLifelineWatcher(cmdline));
+  const cli = mock.filter((entry) => !watchers.includes(entry));
+  assert.equal(cli.length, 1, "the CLI runs");
+  assert.equal(watchers.length, 1, "with its lifeline watcher");
+  process.kill(cli[0]!.pid, "SIGKILL");
+  await assert.rejects(opening);
+  assert.deepEqual(leftovers(r).helper, [], "its exit swept the helper it booted");
+  // The host lives: the CLI's exit released the watcher, which goes by itself.
+  await gone(watchers[0]!.pid);
+  assert.equal(isRunning(watchers[0]!.pid), false, "its lifeline watcher went with it");
+  assert.deepEqual(lifecycleRows(r.events), [], "the open's rejection is its whole report");
 });
 
 test("goals: live goal frames on every private-channel spelling become goal rows, never warnings", async () => {
-  // Goals §6.3 item 1, through the real peer: the mock sends the goal's
+  // through the real peer: the mock sends the goal's
   // frames on `_x.ai/session_notification`, bare `x.ai/session_notification`
   // and — live, not a replay — `_x.ai/session/update`.
   const r = await rig({ scenario: "goal" });
   await start(r);
-  const { turnId } = await r.adapter.sendTurn({
-    threadId: "t1",
-    input: "/goal Audit every request handler for cross-clinic data access and fix each hole",
-    attachments: [],
-    interactionMode: "default"
-  });
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  const { turnId } = await turn(r, "/goal Audit every request handler for cross-clinic data access and fix each hole");
+  await firstOf(r, "turn.completed");
 
   assert.deepEqual(
     goalUpdates(r).map((payload) => [payload.change, payload.goal?.status, payload.goal?.rounds]),
@@ -1974,6 +1810,13 @@ test("goals: a load replays the goal silently, then restores it once, after the 
   );
 });
 
+test("a loaded session writes no meter reading of its own: the thread's last one stands", async () => {
+  const r = await rig({ scenario: "goal" });
+  await start(r, { resumeCursor: MOCK_SESSION_CURSOR });
+  await r.drain();
+  assert.deepEqual(r.events.filter((event) => event.type === "thread.token-usage.updated"), []);
+});
+
 test("goals: a fresh session (session/new) clears the unfinished goal the thread still shows", async () => {
   // A brand-new Grok session has no goal by definition — unlike a load, whose
   // replay may simply not carry goal rows.
@@ -1987,32 +1830,20 @@ test("goals: a fresh session (session/new) clears the unfinished goal the thread
 });
 
 // ---------------------------------------------------------------------------
-// A card nobody answered is settled ONCE (final fix wave, item 2)
+// A card nobody answered is settled ONCE
 // ---------------------------------------------------------------------------
 //
-// Every teardown path resolved the parked card's deferred AND emitted its
-// resolution, and the handler awaiting that deferred then emitted another:
-// two closing rows for one card, the second of an exit landing after
-// `session.exited`. One emitter per card now, at the moment it is settled;
-// a card nobody answered is marked `withdrawn`, which ingestion writes as the
+// One emitter per card, at the moment it is settled, before `session.exited`.
+// A card nobody answered is marked `withdrawn`, which ingestion writes as the
 // host's own "Request cancelled" / "Question cancelled".
-
-/** Every resolution the adapter emitted for one card. */
-function resolutionsOf(events: readonly RuntimeEvent[], requestId: string | undefined): RuntimeEvent[] {
-  return events.filter(
-    (event) =>
-      (event.type === "request.resolved" || event.type === "user-input.resolved") &&
-      event.requestId === requestId
-  );
-}
 
 test("stopSession with a parked approval settles it once, as nobody's answer", async () => {
   const r = await rig({ scenario: "permission" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "write", attachments: [], interactionMode: "default" });
-  const opened = await r.waitFor((event) => event.type === "request.opened", "request.opened");
+  void turn(r, "write");
+  const opened = await firstOf(r, "request.opened");
   await r.adapter.stopSession("t1");
-  await r.waitFor((event) => event.type === "session.exited", "session.exited");
+  await firstOf(r, "session.exited");
   await r.drain();
   const resolutions = resolutionsOf(r.events, opened.requestId);
   assert.equal(resolutions.length, 1, "one closing row");
@@ -2026,10 +1857,10 @@ test("stopSession with a parked approval settles it once, as nobody's answer", a
 test("stopSession with a parked question settles it once, as nobody's answer, on the stamp it was asked with", async () => {
   const r = await rig({ scenario: "child-question" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  void turn(r, "go");
   const asked = await r.waitFor((event) => event.type === "user-input.requested", "the child's question");
   await r.adapter.stopSession("t1");
-  await r.waitFor((event) => event.type === "session.exited", "session.exited");
+  await firstOf(r, "session.exited");
   await r.drain();
   const resolutions = resolutionsOf(r.events, asked.requestId);
   assert.equal(resolutions.length, 1, "one closing row");
@@ -2040,9 +1871,9 @@ test("stopSession with a parked question settles it once, as nobody's answer, on
 test("an exit with a parked approval settles it once, before session.exited", async () => {
   const r = await rig({ scenario: "permission-exit" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "write", attachments: [], interactionMode: "default" });
-  const opened = await r.waitFor((event) => event.type === "request.opened", "request.opened");
-  const exited = await r.waitFor((event) => event.type === "session.exited", "session.exited");
+  void turn(r, "write");
+  const opened = await firstOf(r, "request.opened");
+  const exited = await firstOf(r, "session.exited");
   await r.drain();
   const resolutions = resolutionsOf(r.events, opened.requestId);
   assert.equal(resolutions.length, 1, "one closing row, none after the exit");
@@ -2053,9 +1884,9 @@ test("an exit with a parked approval settles it once, before session.exited", as
 test("an exit with a parked question settles it once, before session.exited", async () => {
   const r = await rig({ scenario: "child-question-exit" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  void turn(r, "go");
   const asked = await r.waitFor((event) => event.type === "user-input.requested", "the child's question");
-  const exited = await r.waitFor((event) => event.type === "session.exited", "session.exited");
+  const exited = await firstOf(r, "session.exited");
   await r.drain();
   const resolutions = resolutionsOf(r.events, asked.requestId);
   assert.equal(resolutions.length, 1, "one closing row, none after the exit");
@@ -2064,7 +1895,7 @@ test("an exit with a parked question settles it once, before session.exited", as
 });
 
 // ---------------------------------------------------------------------------
-// Account failures carry a structured reason (workflows §5.4)
+// Account failures carry a structured reason
 // ---------------------------------------------------------------------------
 
 function runtimeErrors(events: readonly RuntimeEvent[]): Array<Extract<RuntimeEvent, { type: "runtime.error" }>> {
@@ -2076,8 +1907,8 @@ function runtimeErrors(events: readonly RuntimeEvent[]): Array<Extract<RuntimeEv
 test("a rate_limit stop is a usage limit, named by its reason — with no reset time to give", async () => {
   const r = await rig({ scenario: "rate-limit" });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  void turn(r, "go");
+  await firstOf(r, "turn.completed");
   await r.drain();
   const errors = runtimeErrors(r.events);
   assert.equal(errors.length, 1);
@@ -2089,8 +1920,8 @@ for (const noPromptComplete of [false, true]) {
   test(`an authentication_failed stop is a refused login, named by its reason${noPromptComplete ? " (no prompt_complete)" : ""}`, async () => {
     const r = await rig({ scenario: "stop-failure", env: { GROK_MOCK_STOP_REASON: "authentication_failed", ...(noPromptComplete ? { GROK_MOCK_NO_PROMPT_COMPLETE: "1" } : {}) } });
     await start(r);
-    void r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
-    await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+    void turn(r, "go");
+    await firstOf(r, "turn.completed");
     await r.drain();
     const errors = runtimeErrors(r.events);
     assert.equal(errors.length, 1, "reported once");
@@ -2101,16 +1932,92 @@ for (const noPromptComplete of [false, true]) {
 test('a prompt the CLI answers with "You are not authenticated." (-32603) names auth', async () => {
   const r = await rig({ scenario: "prompt-error", env: { GROK_MOCK_PROMPT_ERROR_MESSAGE: "You are not authenticated." } });
   await start(r);
-  void r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
-  await r.waitFor((event) => event.type === "runtime.error", "runtime.error");
+  void turn(r, "go");
+  await firstOf(r, "runtime.error");
   await r.drain();
   const errors = runtimeErrors(r.events);
   assert.equal(errors.length, 1);
   assert.equal(errors[0]!.payload.reason, "auth");
 });
 
+for (const [failure, env] of [
+  ["an error", { GROK_MOCK_PROMPT_ERROR_MESSAGE: "Prompt failed" }],
+  ["a usage limit", { GROK_MOCK_STOP_REASON: "rate_limit" }],
+  ["a usage limit its result alone names", { GROK_MOCK_STOP_REASON: "rate_limit", GROK_MOCK_NO_PROMPT_COMPLETE: "1" }]
+] as const) {
+  test(`a prompt a steer superseded that answers with ${failure} does not fail the steered turn`, async () => {
+    const r = await rig({ scenario: "steer-tail", env });
+    await start(r);
+    const { turnId } = await turn(r, "count");
+    await r.waitFor((event) => event.type === "content.delta", "the first prompt's reply");
+    await turn(r, "no, say DONE");
+    const completed = await r.waitFor((event) => event.type === "turn.completed", "the steered turn's end");
+    await r.drain();
+    assert.equal(completed.turnId, turnId);
+    assert.equal((completed.payload as { state: string }).state, "completed");
+    assert.deepEqual(runtimeErrors(r.events), []);
+  });
+}
+
+for (const [cut, env] of [
+  ["a steer", {}],
+  ["a steer, named by a late queue frame,", { GROK_MOCK_LATE_QUEUE: "1" }],
+  ["a Stop", {}]
+] as const) {
+  test(`a prompt ${cut} cut before any frame named it does not fail the open turn with its usage limit`, async () => {
+    const r = await rig({ scenario: "cut-unseen", env: { GROK_MOCK_STOP_REASON: "rate_limit", ...env } });
+    await start(r);
+    const first = await turn(r, "count");
+    if (cut === "a Stop") {
+      await r.adapter.interruptTurn("t1", first.turnId);
+    }
+    const open = await turn(r, "no, say DONE");
+    const completed = await r.waitFor(
+      (event) => event.type === "turn.completed" && (event.payload as { state: string }).state !== "interrupted",
+      "the open turn's end"
+    );
+    await r.drain();
+    assert.equal(completed.turnId, open.turnId);
+    assert.equal((completed.payload as { state: string }).state, "completed");
+    assert.deepEqual(runtimeErrors(r.events), []);
+  });
+}
+
+test("a failed prompt's error goes out before the turn of the CLI's own waiting prompt opens", async () => {
+  const r = await rig({
+    scenario: "wake-held",
+    env: { GROK_MOCK_WAKE_CHUNKS: "2", GROK_MOCK_PROMPT_ERROR_MESSAGE: "Prompt failed" }
+  });
+  await start(r);
+  const { turnId } = await turn(r, "go");
+  await r.waitFor((event) => event.type === "turn.completed" && event.turnId !== turnId, "the wake's end");
+  await r.drain();
+  const marks = r.events
+    .filter((event) => ["turn.started", "turn.completed", "runtime.error"].includes(event.type))
+    .map((event) => `${event.type}:${event.turnId === undefined ? "none" : event.turnId === turnId ? "ours" : "other"}`);
+  assert.deepEqual(marks, [
+    "turn.started:ours",
+    "turn.completed:ours",
+    "runtime.error:none",
+    "turn.started:other",
+    "turn.completed:other"
+  ]);
+});
+
+test("a prompt that fails after its Stop reports nothing: the turn is already interrupted", async () => {
+  const r = await rig({ scenario: "slow", env: { GROK_MOCK_PROMPT_ERROR_MESSAGE: "Prompt failed" } });
+  await start(r);
+  const { turnId } = await turn(r, "go");
+  await r.adapter.interruptTurn("t1", turnId);
+  await r.waitFor(READ_MARKER, "the prompt's error read");
+  await r.drain();
+  const completed = r.events.find((event) => event.type === "turn.completed");
+  assert.equal((completed?.payload as { state: string }).state, "interrupted");
+  assert.deepEqual(runtimeErrors(r.events), []);
+});
+
 // ---------------------------------------------------------------------------
-// Session tools (design 2026-10-14 §1)
+// Session tools
 // ---------------------------------------------------------------------------
 
 test("session tools: the server rides session/new with its credential redacted from the log, and its call needs no card", async () => {
@@ -2137,7 +2044,7 @@ test("session tools: the server rides session/new with its credential redacted f
   assert.equal(params._meta?.rules, tools.instructions, "the instruction block is session rules");
   assert.ok(!JSON.stringify(rawFrames).includes(grant.token), "the raw log never holds the credential");
 
-  await r.adapter.sendTurn({ threadId: "t1", input: "use the tool", attachments: [], interactionMode: "default" });
+  await turn(r, "use the tool");
   const completed = (await r.waitFor(
     (event) => event.type === "turn.completed" || event.type === "request.opened",
     "turn outcome or approval card"
@@ -2148,7 +2055,7 @@ test("session tools: the server rides session/new with its credential redacted f
   assert.equal(completed.payload.state, "completed", "the agent got its allow without a card");
   await r.drain();
   assert.equal(r.events.some((event) => event.type === "request.opened"), false, "no approval card");
-  assert.equal(advisories(r.events), 0);
+  assert.equal(advisories(r.events), 0, "a request answered without a card is still the CLI asking");
   const toolRow = r.events.find((event) => event.type === "item.completed" && event.itemId === "call-1") as
     | Extract<RuntimeEvent, { type: "item.completed" }>
     | undefined;
@@ -2168,7 +2075,7 @@ test("session tools × fork: a transcript fork's child opens with its OWN grant;
   const rawFrames: unknown[] = [];
   const r = await rig({ sessionTools: tools, rawFrames });
   await start(r);
-  // Grok has no native fork (spec §6): the child is a fresh session of its own.
+  // Grok has no native fork: the child is a fresh session of its own.
   const before = rawFrames.length;
   await start(r, { threadId: "child" });
   assert.deepEqual(
@@ -2212,7 +2119,7 @@ test("session tools: without a registered toolkit, session/new carries no server
     .find((entry) => entry.direction === "send" && entry.frame.method === "session/new");
   assert.deepEqual(sent?.frame.params?.mcpServers, []);
   assert.equal(sent?.frame.params?._meta, undefined);
-  void r.adapter.sendTurn({ threadId: "t1", input: "use the tool", attachments: [], interactionMode: "default" });
+  void turn(r, "use the tool");
   const opened = (await r.waitFor(
     (event) => event.type === "request.opened" || event.type === "turn.completed",
     "approval card or turn outcome"
@@ -2222,10 +2129,10 @@ test("session tools: without a registered toolkit, session/new carries no server
   >;
   assert.equal(opened.type, "request.opened", "an unregistered tool requires approval");
   await r.adapter.respondToApproval("t1", opened.requestId!, "accept");
-  await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
+  await firstOf(r, "turn.completed");
 });
 
-// Unified MCP §12.1: the thread's denials reach session/new — as same-named inert entries — with
+// Unified MCP: the thread's denials reach session/new — as same-named inert entries — with
 // or without a grant (and without one, a user's `orquester` is shadowed too).
 for (const failGrant of [false, true]) {
   test(`session tools: denied MCP servers are shadowed on session/new${failGrant ? " even when no grant could be issued" : ""}`, async () => {

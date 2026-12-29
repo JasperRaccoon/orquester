@@ -25,6 +25,7 @@ import {
   type DesktopWindowsPayload,
   type RecentLaunch
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   DESKTOP_DEFAULT_RENDER_THREADS,
   DESKTOP_DEFAULT_SIZE,
@@ -37,6 +38,8 @@ import {
   desktopRecordVideo,
   desktopRuntimeDir
 } from "@orquester/config";
+import { errorText } from "../error-text.ts";
+import { KeyedQueue } from "../keyed-queue.ts";
 import type { DesktopAudioHub, DesktopAudioSpawn } from "./audio.ts";
 import {
   type DesktopScreenshotEncoder,
@@ -66,7 +69,7 @@ import { DesktopScreenshotStore } from "./screenshots.ts";
 import { DesktopStore } from "./store.ts";
 import { DesktopWindowNotFoundError, DesktopWindowTracker, type DesktopWindowTrackerOptions } from "./windows.ts";
 import { VOXL_WINDOW } from "./voxl.ts";
-import { DesktopVoxlStreams, type VoxlLease } from "./voxl-streams.ts";
+import { DesktopVoxlStreams, parseIntText, type VoxlLease } from "./voxl-streams.ts";
 import { x11SocketPath } from "./x11/connection.ts";
 import { newXauthority } from "./x11/xauth.ts";
 
@@ -121,16 +124,14 @@ export interface DesktopManagerOptions {
   boxes?: DesktopBoxes;
   logger?: Pick<Console, "warn" | "error">;
   now?: () => Date;
-  // Automation (spec 2026-11-10 §2–§3; automation-service.ts). index.ts passes the engine
+  // Automation (automation-service.ts). index.ts passes the engine
   // (`automation/engine.ts`) and the image workers' encoder; without them every action is refused
   // (503 DESKTOP_AUTOMATION_UNAVAILABLE).
   /** Opens a desktop's automation engine (tests: a fake). */
   openAutomation?: OpenDesktopAutomation;
   /** Encodes a capture as an action's screenshot, in the image workers. */
   encodeScreenshot?: DesktopScreenshotEncoder;
-  /** How long an unused automation stays open (default 5 min). */
-  automationIdleMs?: number;
-  // voxl (spec 2026-11-10 §5; voxl-streams.ts)
+  // voxl (voxl-streams.ts)
   /** This host's voxl (absent: none). A VM desktop gets this binary copied into its VM. */
   voxlStatus?: () => Promise<DesktopVoxlStatus>;
   /** How long voxl keeps running after its last viewer left (default 30 s). */
@@ -181,11 +182,11 @@ interface Runtime {
   appsWatcher: DesktopWatch | null;
   /** SIGKILL timers of apps asked to stop gracefully. */
   killTimers: Map<string, NodeJS.Timeout>;
-  /** Stops asked for before the app's pgid was known (appId → force). */
+  /** Stops owed to an app: asked for before its pgid was known, or a kill the VM's link dropped under (appId → force). */
   pendingStops: Map<string, boolean>;
   /** Lifecycle operations run one at a time per desktop. */
   queue: Promise<unknown>;
-  /** Bumped by every host start and teardown: events of an older host are ignored. */
+  /** Bumped when a host starts, comes up or is taken down: what was seen of an older state is ignored. */
   generation: number;
   syncing: boolean;
   syncAgain: boolean;
@@ -203,6 +204,16 @@ interface Runtime {
   statusDetail?: string;
   /** boxes: the pending coalesced `updated` for install progress. */
   progressTimer: NodeJS.Timeout | null;
+  /** boxes: ends the installs asked for so far (also a queued restart's); a stop or a close replaces it. */
+  install: AbortController;
+}
+
+/** A desktop to reconcile, as it was before its machine was read: what an operation changed meanwhile is not undone. */
+interface ReconcileTarget {
+  rt: Runtime;
+  generation: number;
+  /** (An app launched meanwhile has no window in the listing yet.) */
+  knownApps: Set<string>;
 }
 
 /** The last state seen of a box with desktops, so only changes act. */
@@ -210,6 +221,8 @@ type BoxLinkState = "connected" | "disconnected" | "gone";
 
 const READY_TIMEOUT_MS = 15_000;
 const STOP_GRACE_MS = 5_000;
+/** The wait of a started host for its window manager, which a healthy one ends within a moment. */
+const WINDOW_MANAGER_TIMEOUT_MS = 5_000;
 /** The tail of an app log the log route returns, and of host.log in an error. */
 const APP_LOG_TAIL_BYTES = 64 * 1024;
 const HOST_LOG_ERROR_TAIL_BYTES = 2048;
@@ -219,7 +232,7 @@ const MAX_STATUS_DETAIL = 300;
 const BOX_UNREACHABLE = "The VM is not connected right now; try again once it is back.";
 
 /**
- * The daemon's desktops (desktop spec §5): one tmux service session per
+ * The daemon's desktops: one tmux service session per
  * desktop (`orqsvc-desktop-<id>`) whose `host` window runs desktop-host.sh and
  * whose `app-<appId>` windows run app-run.sh. Everything the scripts report
  * arrives through files in the desktop dir (`ready`, `host.exit`,
@@ -246,9 +259,9 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   private stopped = false;
   /** This machine. */
   private readonly local: LocalDesktopHost;
-  /** boxes: per box, the last link state acted on, and the pass running for it. */
+  /** boxes: per box, the last link state acted on, and its passes, one at a time. */
   private readonly boxStates = new Map<string, BoxLinkState>();
-  private readonly boxPasses = new Map<string, Promise<void>>();
+  private readonly boxPasses = new KeyedQueue();
   /** boxes: boxes whose link dropped since their last pass (each such drop gets a reconcile). */
   private readonly boxesDropped = new Set<string>();
   private readonly unsubscribeBoxes: () => void;
@@ -300,7 +313,6 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
         if (rt) this.emitUpdated(rt);
       },
       actionLogged: (payload) => this.emit("action", payload),
-      idleCloseMs: options.automationIdleMs,
       now: this.now,
       logger: this.logger
     });
@@ -448,7 +460,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   // ---------------------------------------------------------------------------
 
   /**
-   * Create a desktop and start its host (§5.4); resolves once it is running or
+   * Create a desktop and start its host; resolves once it is running or
    * has failed (status `error`, with the tail of host.log). `created` goes out
    * first, while it is still `starting`, so every client opens the tab at once.
    *
@@ -460,7 +472,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   async create(input: CreateDesktopInput): Promise<DesktopSummary> {
     const boxId = input.boxId ?? null;
     const machine = boxId === null ? this.local : this.boxHost(boxId);
-    let host = boxId === null ? await this.options.hostStatus() : await this.boxHostStatus(boxId);
+    const host = boxId === null ? await this.options.hostStatus() : await this.boxHostStatus(boxId);
     if (boxId === null && !host.available) throw unavailable(host);
     this.requireWritable();
     const id = this.newId();
@@ -492,8 +504,9 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     // A stop (or close) while the VM installs bumps this: the start is then off.
     const generation = rt.generation;
     if (boxId !== null && needsInstall(host)) {
+      let installed: DesktopHostStatus | null;
       try {
-        host = await this.installInBox(rt, boxId);
+        installed = await this.installInBox(rt, boxId, rt.install.signal);
       } catch (error) {
         if (this.isCurrent(rt)) {
           this.desktops.delete(id);
@@ -502,7 +515,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
         }
         throw error;
       }
-      rt.record.audio = host.audioAvailable;
+      if (installed) rt.record.audio = installed.audioAvailable;
     }
     await this.enqueue(rt, async () => {
       // (Closed or stopped while its VM was installing.)
@@ -520,6 +533,8 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /** Stop the host and every app, keeping the record as `stopped` (the tab stays, offering Restart). */
   async stop(id: string): Promise<DesktopSummary> {
     const rt = this.mustGet(id);
+    // Before the queue, where a restart may be waiting for the install (a stop out of reach is refused below).
+    if (this.hostOf(rt)?.connected) giveUpInstall(rt);
     await this.enqueue(rt, async () => {
       if (!this.isCurrent(rt)) return;
       // A VM desktop is stopped in its VM, so the VM must be reachable (close works without).
@@ -536,13 +551,15 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /** Start a new host for a stopped (or failed) desktop, same record and size; apps are not relaunched. */
   async restart(id: string): Promise<DesktopSummary> {
     const rt = this.mustGet(id);
+    // Taken before the queue: a stop or a close asked for while this waits its turn counts too.
+    const { signal } = rt.install;
     await this.enqueue(rt, async () => {
       if (!this.isCurrent(rt)) return;
       if (rt.status !== "stopped" && rt.status !== "error") {
         throw new DesktopError(409, "DESKTOP_NOT_STOPPED", "Only a stopped desktop can be restarted.");
       }
       if (rt.record.box !== null) {
-        await this.restartInBox(rt, rt.record.box.id);
+        await this.restartInBox(rt, rt.record.box.id, signal);
         return;
       }
       const host = await this.options.hostStatus();
@@ -595,22 +612,27 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
    * (as `create` does), then starts the host there. An install that cannot
    * happen leaves it `error` with the reason and throws 409.
    */
-  private async restartInBox(rt: Runtime, boxId: string): Promise<void> {
+  private async restartInBox(rt: Runtime, boxId: string, signal: AbortSignal): Promise<void> {
     this.reachable(rt);
     this.requireWritable();
-    let host = await this.boxHostStatus(boxId);
+    let host: DesktopHostStatus | null = await this.boxHostStatus(boxId);
     rt.status = "starting";
     rt.error = undefined;
     this.emitUpdated(rt);
     if (needsInstall(host)) {
       try {
-        host = await this.installInBox(rt, boxId);
+        host = await this.installInBox(rt, boxId, signal);
       } catch (error) {
         const hint = error instanceof DesktopError && error.hint ? `\n${error.hint}` : "";
         rt.status = "error";
-        rt.error = `${errorMessage(error)}${hint}`;
+        rt.error = `${errorText(error)}${hint}`;
         this.emitUpdated(rt);
         throw error;
+      }
+      if (!host) {
+        rt.status = "stopped";
+        this.emitUpdated(rt);
+        return;
       }
     }
     rt.record.audio = host.audioAvailable;
@@ -620,16 +642,17 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /**
    * boxes: install the VM's missing desktop packages for a `starting` desktop,
    * its progress in `statusDetail` (coalesced updates). Resolves with the VM's
-   * status once complete; throws a DesktopError when the VM cannot get them.
+   * status once complete, with null when a stop or a close gave it up (`signal`);
+   * throws a DesktopError when the VM cannot get them.
    */
-  private async installInBox(rt: Runtime, boxId: string): Promise<DesktopHostStatus> {
+  private async installInBox(rt: Runtime, boxId: string, signal: AbortSignal): Promise<DesktopHostStatus | null> {
     const boxes = this.options.boxes;
     if (!boxes) throw new DesktopError(409, DESKTOP_UNAVAILABLE_CODE, "VM desktops are not available on this daemon.");
     rt.statusDetail = "Checking the desktop packages in the VM…";
     this.emitUpdated(rt);
     try {
       const host = await boxes.ensure(boxId, (line) => {
-        const detail = line.trim().slice(0, MAX_STATUS_DETAIL);
+        const detail = headChars(line.trim(), MAX_STATUS_DETAIL);
         if (!detail) return;
         rt.statusDetail = detail;
         if (rt.progressTimer) return;
@@ -638,9 +661,12 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
           if (rt.status === "starting") this.emitUpdated(rt);
         }, PROGRESS_EMIT_MS);
         rt.progressTimer.unref?.();
-      });
+      }, signal);
       if (!host.available) throw unavailable(host, "in the VM");
       return host;
+    } catch (error) {
+      if (signal.aborted) return null;
+      throw error;
     } finally {
       if (rt.progressTimer) clearTimeout(rt.progressTimer);
       rt.progressTimer = null;
@@ -651,6 +677,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /** Stop everything and drop the record and its directory (tab close, project delete). */
   async close(id: string): Promise<void> {
     const rt = this.mustGet(id);
+    giveUpInstall(rt);
     await this.enqueue(rt, async () => {
       if (!this.isCurrent(rt)) return;
       await this.teardown(rt);
@@ -732,7 +759,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
         app.exitedAt = this.now().toISOString();
         void this.store.persist();
         this.emitUpdated(rt);
-        throw new DesktopError(500, "DESKTOP_LAUNCH_FAILED", `Could not launch the app: ${errorMessage(error)}`);
+        throw new DesktopError(500, "DESKTOP_LAUNCH_FAILED", `Could not launch the app: ${errorText(error)}`);
       }
       // The pgid file may already be there (the watcher then saw it before the app was recorded as ours).
       this.syncApps(rt);
@@ -746,6 +773,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     const app = rt.record.apps.find((candidate) => candidate.id === appId);
     if (!app) throw new DesktopError(404, "DESKTOP_APP_NOT_FOUND", "No such app in this desktop.");
     if (app.status === "exited") return;
+    this.reachable(rt);
     if (app.pgid === null) {
       // Not started yet: applied the moment its pgid appears.
       rt.pendingStops.set(appId, force || (rt.pendingStops.get(appId) ?? false));
@@ -770,7 +798,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   }
 
   // ---------------------------------------------------------------------------
-  // Automation, control and the action log (spec 2026-11-10 §2–§3; automation-service.ts)
+  // Automation, control and the action log (automation-service.ts)
   // ---------------------------------------------------------------------------
 
   /**
@@ -823,7 +851,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   // ---------------------------------------------------------------------------
 
   /**
-   * Boot reconciliation (§5.6): a desktop whose session is live with `ready`
+   * Boot reconciliation: a desktop whose session is live with `ready`
    * and without `host.exit` is running again (watchers and window tracker
    * reconnected); every other one is stopped. A live `orqsvc-desktop-*`
    * session no record claims is killed — but only when the index loaded
@@ -835,27 +863,25 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   async reattach(): Promise<void> {
     await this.reconcileOn(
       this.local,
-      [...this.desktops.values()].filter((rt) => rt.record.box === null)
+      [...this.desktops.values()].filter((rt) => rt.record.box === null).map(reconcileTarget)
     );
     const boxIds = new Set([...this.desktops.values()].flatMap((rt) => (rt.record.box ? [rt.record.box.id] : [])));
     for (const boxId of boxIds) this.boxChanged(boxId);
   }
 
   /**
-   * Reconcile `runtimes` against their machine's tmux and files (§5.6), and
+   * Reconcile `targets` against their machine's tmux and files, and
    * reap that machine's unclaimed desktop sessions. On this machine (boot) the
    * outcome is applied at once. In a box (when it connects) a read that fails —
    * the link dropped again — changes nothing (the next connect retries), and
-   * each desktop's outcome is applied in its queue unless an operation ran on
-   * it meanwhile.
+   * each desktop's outcome is applied in its queue. The desktops an operation (a
+   * start, a stop) ran on meanwhile are left as they are and returned: they
+   * have to be read again.
    */
-  private async reconcileOn(machine: DesktopHost, runtimes: Runtime[]): Promise<void> {
+  private async reconcileOn(machine: DesktopHost, targets: ReconcileTarget[]): Promise<ReconcileTarget[]> {
     const inBox = machine.boxId !== null;
-    // What each desktop was before anything is read: an operation that runs meanwhile (a launch,
-    // a stop) is not undone by an outcome read before it (an app launched meanwhile has no window
-    // in the listing yet).
-    const generations = new Map(runtimes.map((rt) => [rt, rt.generation] as const));
-    const knownApps = new Map(runtimes.map((rt) => [rt, new Set(rt.record.apps.map((app) => app.id))] as const));
+    const runtimes = targets.map((target) => target.rt);
+    const overtaken: ReconcileTarget[] = [];
     let liveSessions: string[];
     const windowsBySession = new Map<string, string[]>();
     try {
@@ -869,7 +895,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     } catch (error) {
       if (inBox) {
         this.logger.warn(`Desktops in box ${machine.boxId}: reattach deferred, its tmux could not be listed`, error);
-        return;
+        return overtaken;
       }
       // tmux could not be read: reconciling now would stop live desktops and kill
       // their apps. Leave every process alone; the desktops show as unknown-stopped.
@@ -879,7 +905,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
         rt.error = "Could not reach tmux at startup; restart the daemon to reattach this desktop.";
         this.emitUpdated(rt);
       }
-      return;
+      return overtaken;
     }
     const readyFiles = new Map<string, number>();
     const hostExitFiles = new Set<string>();
@@ -896,7 +922,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     } catch (error) {
       // Only a box's reads throw.
       this.logger.warn(`Desktops in box ${machine.boxId}: reattach deferred, the VM could not be read`, error);
-      return;
+      return overtaken;
     }
     const result = reconcile({
       records: runtimes.map((rt) => rt.record),
@@ -917,16 +943,21 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     }
     const now = this.now().toISOString();
     for (const reconciled of result.desktops) {
-      const rt = this.desktops.get(reconciled.id);
-      if (!rt) continue;
+      const target = targets.find((candidate) => candidate.rt.record.id === reconciled.id);
+      if (!target || !this.isCurrent(target.rt)) continue;
+      const { rt, generation, knownApps } = target;
       if (!inBox) {
         await this.applyReconciled(machine, rt, reconciled, now);
         continue;
       }
       await this.enqueue(rt, async () => {
-        if (this.stopped || !this.isCurrent(rt) || rt.generation !== generations.get(rt) || !machine.connected) return;
-        const known = knownApps.get(rt)!;
-        const outcome = { ...reconciled, apps: reconciled.apps.filter((app) => known.has(app.id)) };
+        if (this.stopped || !this.isCurrent(rt) || !machine.connected) return;
+        if (rt.generation !== generation) {
+          // (Taken here, in the desktop's queue: no launch is halfway.)
+          overtaken.push(reconcileTarget(rt));
+          return;
+        }
+        const outcome = { ...reconciled, apps: reconciled.apps.filter((app) => knownApps.has(app.id)) };
         if (rt.awaitingBox) await this.applyReconciled(machine, rt, outcome, now);
         else await this.applyReconnected(machine, rt, outcome, now);
         rt.awaitingBox = false;
@@ -937,9 +968,10 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
         this.emitUpdated(rt);
       }).catch((error) => this.logger.warn(`Desktop ${rt.record.id}: reattach in its VM failed`, error));
     }
-    if (inBox) return;
+    if (inBox) return overtaken;
     void this.store.persist();
     for (const rt of runtimes) this.emitUpdated(rt);
+    return overtaken;
   }
 
   /**
@@ -968,13 +1000,8 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     await this.applyReconciled(machine, rt, reconciled, now);
     // Running here: still running there, or its processes are gone.
     if (reconciled.status === "running") return;
-    rt.generation += 1;
-    this.unwatch(rt);
-    this.stopTracker(rt);
+    this.letGo(rt);
     void this.voxl.detach(rt.record.id);
-    for (const timer of rt.killTimers.values()) clearTimeout(timer);
-    rt.killTimers.clear();
-    rt.pendingStops.clear();
     this.options.audio?.stopDesktop(rt.record.id);
     rt.error = "The desktop's processes in the VM ended while the VM was out of reach (did it restart?).";
     rt.windows = [];
@@ -1079,7 +1106,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   // Host
   // ---------------------------------------------------------------------------
 
-  /** Prepare the dir, open the service session, wait for `ready` (§5.4 steps 3–6). Never throws. */
+  /** Prepare the dir, open the service session, wait for `ready`. Never throws. */
   private async startHost(rt: Runtime): Promise<void> {
     rt.generation += 1;
     const generation = rt.generation;
@@ -1110,7 +1137,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
         args: hostScriptArgs(layout, rt.record.size, rt.record.audio === true, scripts.host)
       });
     } catch (error) {
-      await this.failStart(rt, `Could not start the desktop host: ${errorMessage(error)}`);
+      await this.failStart(rt, `Could not start the desktop host: ${errorText(error)}`);
       return;
     }
 
@@ -1130,10 +1157,16 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
       await this.failStart(rt, reason);
       return;
     }
+    // What a reconcile read before the host was up says nothing about it.
+    rt.generation += 1;
     rt.record.display = display;
     rt.status = "running";
     this.watch(rt);
     await this.startTracker(rt);
+    // The host script writes `ready` just before it starts Openbox, and a window opened while
+    // Openbox starts may never be managed (no title bar, not in the list): the desktop runs, and
+    // its first app starts (this step holds the desktop's queue), once the window manager answers.
+    if (rt.tracker) await windowManagerUp(rt.tracker);
     void this.store.persist();
     this.emitUpdated(rt);
     this.attachVoxl(rt);
@@ -1189,21 +1222,17 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   }
 
   /**
-   * Take a desktop down (§5.4 "Stop desktop"): watchers and tracker off, every
+   * Take a desktop down: watchers and tracker off, every
    * live app's group SIGKILLed and its exit awaited (app-run.sh records it once
    * it has reaped the app), then the host, the audio encoder and the directory.
    * Apps end `exited`. A VM desktop whose VM cannot be reached (or is gone)
    * only has its state taken down here; the next connect reaps what is left.
+   * A directory that cannot be removed is logged: nothing runs in it any more.
    */
   private async teardown(rt: Runtime): Promise<void> {
-    rt.generation += 1;
-    this.unwatch(rt);
-    this.stopTracker(rt);
+    this.letGo(rt);
     // The session's end takes voxl down with it.
     await this.voxl.detach(rt.record.id);
-    for (const timer of rt.killTimers.values()) clearTimeout(timer);
-    rt.killTimers.clear();
-    rt.pendingStops.clear();
     const layout = this.layout(rt.record);
     const candidate = this.hostOf(rt);
     const machine = candidate?.connected ? candidate : null;
@@ -1248,21 +1277,34 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
       await machine.rm(layout.dir, { recursive: true });
       if (layout.socketDir !== layout.dir) await machine.rm(layout.socketDir, { recursive: true });
     } catch (error) {
-      // On this machine a directory that cannot go is the caller's error, as it always was.
-      if (machine.boxId === null) throw error;
-      this.logger.warn(`Desktop ${rt.record.id}: its directory in the VM could not be removed`, error);
+      this.logger.warn(`Desktop ${rt.record.id}: its directory${machine.boxId === null ? "" : " in the VM"} could not be removed`, error);
     }
   }
 
+  /** Release what the daemon holds of a desktop's host (voxl aside): watches, tracker, stop timers, pending stops. */
+  private letGo(rt: Runtime): void {
+    rt.generation += 1;
+    this.unwatch(rt);
+    this.stopTracker(rt);
+    for (const timer of rt.killTimers.values()) clearTimeout(timer);
+    rt.killTimers.clear();
+    rt.pendingStops.clear();
+  }
+
   /**
-   * The host exited on its own (Xvnc crash, host killed): §5.4 "Host exit".
+   * The host exited on its own (Xvnc crash, host killed): "Host exit".
    * boxes: not while the VM's reconnect reconcile is due — a box watch checks
    * again as soon as the link is back, and a `host.exit` its trap wrote while
-   * the VM shut down is that reconcile's to report (the VM restarted).
+   * the VM shut down is that reconcile's to report (the VM restarted). One that
+   * could not read the VM is still due, so it runs again.
    */
   private async onHostExit(rt: Runtime, generation: number): Promise<void> {
     await this.enqueue(rt, async () => {
-      if (generation !== rt.generation || !this.isCurrent(rt) || rt.status !== "running" || rt.reconcilePending) return;
+      if (generation !== rt.generation || !this.isCurrent(rt) || rt.status !== "running") return;
+      if (rt.reconcilePending) {
+        if (rt.record.box && this.hostOf(rt)?.connected) this.boxChanged(rt.record.box.id);
+        return;
+      }
       rt.generation += 1;
       this.unwatch(rt);
       this.stopTracker(rt);
@@ -1348,8 +1390,8 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   }
 
   /**
-   * Apply what app-run.sh reported: `.pgid` → running (and any stop asked for
-   * meanwhile), `.exit` → exited with its status. Coalesced: one pass at a time.
+   * Apply what app-run.sh reported: `.pgid` → running, `.exit` → exited with its
+   * status; and signal the apps a stop is owed to. Coalesced: one pass at a time.
    */
   private syncApps(rt: Runtime): void {
     if (rt.syncing) {
@@ -1375,12 +1417,12 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
                 app.pgid = pgid;
                 app.status = "running";
                 changed = true;
-                const force = rt.pendingStops.get(app.id);
-                if (force !== undefined) {
-                  rt.pendingStops.delete(app.id);
-                  this.signalApp(rt, app, force);
-                }
               }
+            }
+            const force = rt.pendingStops.get(app.id);
+            if (force !== undefined && app.pgid !== null && machine.connected) {
+              rt.pendingStops.delete(app.id);
+              this.signalApp(rt, app, force);
             }
             const exitPath = appFile(layout, app.id, "exit");
             if (await exists(machine, exitPath)) {
@@ -1471,13 +1513,26 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   private signalApp(rt: Runtime, app: DesktopAppRecord, force: boolean): void {
     const machine = this.hostOf(rt);
     const owner = appOwner(this.layout(rt.record));
-    if (app.pgid === null || !machine) return;
-    void machine.signalGroup(app.pgid, force ? "SIGKILL" : "SIGTERM", owner);
-    if (force || rt.killTimers.has(app.id)) return;
-    const pgid = app.pgid;
+    const { pgid } = app;
+    if (pgid === null || !machine) return;
+    // A SIGKILL sent into a link that is down, or drops under it, stays owed to the app.
+    const oweIfAway = (): void => {
+      if (!machine.connected && app.status !== "exited") rt.pendingStops.set(app.id, true);
+    };
+    const kill = async (): Promise<void> => {
+      oweIfAway();
+      await machine.signalGroup(pgid, "SIGKILL", owner);
+      oweIfAway();
+    };
+    if (force) {
+      void kill();
+      return;
+    }
+    void machine.signalGroup(pgid, "SIGTERM", owner);
+    if (rt.killTimers.has(app.id)) return;
     const timer = setTimeout(() => {
       rt.killTimers.delete(app.id);
-      if (app.status !== "exited") void machine.signalGroup(pgid, "SIGKILL", owner);
+      if (app.status !== "exited") void kill();
     }, this.stopGraceMs);
     timer.unref?.();
     rt.killTimers.set(app.id, timer);
@@ -1554,13 +1609,9 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
       this.boxesDropped.add(boxId);
       for (const rt of this.desktops.values()) if (rt.record.box?.id === boxId) this.linkLost(rt);
     }
-    const run = (this.boxPasses.get(boxId) ?? Promise.resolve())
-      .then(() => this.syncBox(boxId))
+    void this.boxPasses
+      .run(boxId, () => this.syncBox(boxId))
       .catch((error) => this.logger.error(`Desktops in box ${boxId}: could not follow its link`, error));
-    this.boxPasses.set(boxId, run);
-    void run.then(() => {
-      if (this.boxPasses.get(boxId) === run) this.boxPasses.delete(boxId);
-    });
   }
 
   /**
@@ -1595,11 +1646,12 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     // Everything that ran there while it was out of sight is checked again (the VM may have
     // restarted), and its unclaimed sessions reaped: after every drop, however short.
     const dropped = this.boxesDropped.delete(boxId);
-    const unsure = runtimes.filter((rt) => rt.awaitingBox || rt.reconcilePending);
+    let unsure = runtimes.filter((rt) => rt.awaitingBox || rt.reconcilePending).map(reconcileTarget);
     if (state === previous && !dropped && unsure.length === 0) return;
-    await this.reconcileOn(machine, unsure);
+    do unsure = await this.reconcileOn(machine, unsure);
+    while (unsure.length > 0);
     for (const rt of runtimes) {
-      // (One the reconcile left alone: an operation ran on it meanwhile.)
+      // (One the reconcile left alone: the VM could not be read.)
       if (!rt.awaitingBox && rt.linkDown) {
         await this.enqueue(rt, () => this.linkBack(rt)).catch((error) =>
           this.logger.warn(`Desktop ${rt.record.id}: could not resume after its VM reconnected`, error)
@@ -1637,13 +1689,8 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /** The desktop's VM is gone (destroyed, deleted with its project): it ends stopped, nothing left to reach. */
   private async boxGone(rt: Runtime, reason: string): Promise<void> {
     if (!this.isCurrent(rt)) return;
-    rt.generation += 1;
-    this.unwatch(rt);
-    this.stopTracker(rt);
+    this.letGo(rt);
     await this.voxl.detach(rt.record.id);
-    for (const timer of rt.killTimers.values()) clearTimeout(timer);
-    rt.killTimers.clear();
-    rt.pendingStops.clear();
     const exitedAt = this.now().toISOString();
     for (const app of rt.record.apps) {
       if (app.status === "exited") continue;
@@ -1757,8 +1804,35 @@ function newRuntime(record: DesktopRecord): Runtime {
     awaitingBox: false,
     linkDown: false,
     reconcilePending: false,
-    progressTimer: null
+    progressTimer: null,
+    install: new AbortController()
   };
+}
+
+function giveUpInstall(rt: Runtime): void {
+  rt.install.abort();
+  rt.install = new AbortController();
+}
+
+function reconcileTarget(rt: Runtime): ReconcileTarget {
+  return { rt, generation: rt.generation, knownApps: new Set(rt.record.apps.map((app) => app.id)) };
+}
+
+/** Resolves once the display's window manager answers, or it takes too long, or the tracker's connection ends. */
+async function windowManagerUp(tracker: DesktopWindowTracker): Promise<void> {
+  const ended = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, WINDOW_MANAGER_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([tracker.windowManager(ended.signal), bound]);
+  } catch {
+    // The connection ended or refused the question: the desktop runs all the same.
+  } finally {
+    clearTimeout(timer);
+    ended.abort();
+  }
 }
 
 function appSummary(app: DesktopAppRecord): DesktopAppSummary {
@@ -1797,10 +1871,6 @@ function clampThreads(threads: number, parallelism: number): number {
   return Math.min(Math.max(1, Math.round(threads)), Math.max(1, parallelism));
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** An app group's leader carries the desktop's X authority path (app-run.sh exports the app's env file). */
 function appOwner(layout: DesktopLayout): DesktopGroupOwner {
   return { environ: `XAUTHORITY=${layout.xauthority}` };
@@ -1809,12 +1879,6 @@ function appOwner(layout: DesktopLayout): DesktopGroupOwner {
 /** The host group's leader is desktop-host.sh, run with the desktop dir as an argument. */
 function hostOwner(layout: DesktopLayout): DesktopGroupOwner {
   return { argument: layout.dir };
-}
-
-/** The integer a small status file (`ready`, `.pgid`, `.exit`) holds, or null. */
-function parseIntText(text: string | null): number | null {
-  const trimmed = text?.trim() ?? "";
-  return /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;
 }
 
 /** The integer in a small status file, or null (also when it cannot be read: a box link that dropped). */

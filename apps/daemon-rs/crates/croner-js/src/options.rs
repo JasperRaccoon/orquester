@@ -1,9 +1,6 @@
-use crate::cron::Cron;
 use crate::date::{CronDate, DateInput, Tz};
 use crate::js;
-use rt_core::{Error, LocalBoxFuture, Result};
-use std::any::Any;
-use std::rc::Rc;
+use rt_core::{Error, Result};
 
 /// `CronMode`: how many fields a pattern must have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,41 +39,13 @@ impl CronMode {
     }
 }
 
-/// The job function: `(self, context) => Promise<void>`.
-pub type CronCallback = Rc<dyn Fn(Rc<Cron>, Option<Rc<dyn Any>>) -> LocalBoxFuture<'static, Result<()>>>;
-
-/// `catch`: what happens to an error of the job function.
-#[derive(Clone, Default)]
-pub enum Catch {
-    #[default]
-    No,
-    Yes,
-    With(Rc<dyn Fn(Error, Rc<Cron>)>),
-}
-
-/// `protect`: whether a trigger is dropped while the previous run is still going.
-#[derive(Clone, Default)]
-pub enum Protect {
-    #[default]
-    No,
-    Yes,
-    /// Called (on a later turn) for each dropped trigger.
-    With(Rc<dyn Fn(Rc<Cron>)>),
-}
-
 /// `CronOptions`. `Default` is croner's default for every option.
 #[derive(Clone, Default)]
 pub struct CronOptions {
-    /// A named job is listed by `scheduled_jobs()` until stopped; a taken name is an error.
-    pub name: Option<String>,
-    pub paused: bool,
-    pub catch: Catch,
-    pub unref: bool,
-    /// Runs left; unlimited when absent.
+    /// 0 (or less) never runs.
     pub max_runs: Option<f64>,
     /// Minimum seconds between runs.
     pub interval: Option<f64>,
-    pub protect: Protect,
     /// Read in `timezone` when it is a string without a zone (never in `utc_offset`).
     pub start_at: Option<DateInput>,
     pub stop_at: Option<DateInput>,
@@ -91,22 +60,17 @@ pub struct CronOptions {
     /// Days added to every returned run.
     pub day_offset: Option<f64>,
     pub mode: CronMode,
-    pub context: Option<Rc<dyn Any>>,
     /// Quartz weekdays: Sunday = 1 … Saturday = 7.
     pub alternative_weekdays: bool,
     /// Accept `/10`, `5/5`.
     pub sloppy_ranges: bool,
 }
 
-/// The options with their defaults applied, as a job keeps them.
+/// The options with their defaults applied, as a `Cron` keeps them.
 #[derive(Clone)]
 pub struct ResolvedOptions {
-    pub paused: bool,
-    pub catch: Catch,
-    pub unref: bool,
     pub max_runs: Option<f64>,
     pub interval: i64,
-    pub protect: Protect,
     pub start_at: Option<CronDate>,
     pub stop_at: Option<CronDate>,
     pub timezone: Option<String>,
@@ -115,7 +79,6 @@ pub struct ResolvedOptions {
     pub legacy_mode: bool,
     pub day_offset: i64,
     pub mode: CronMode,
-    pub context: Option<Rc<dyn Any>>,
     pub alternative_weekdays: bool,
     pub sloppy_ranges: bool,
 }
@@ -159,12 +122,8 @@ impl ResolvedOptions {
             return Err(Error::new("CronOptions: Invalid value passed for dayOffset, should be a number representing days to offset."));
         }
         Ok(ResolvedOptions {
-            paused: options.paused,
-            catch: options.catch.clone(),
-            unref: options.unref,
-            max_runs: Some(options.max_runs.unwrap_or(f64::INFINITY)),
+            max_runs: options.max_runs,
             interval: interval as i64,
-            protect: options.protect.clone(),
             start_at,
             stop_at,
             timezone: options.timezone.clone(),
@@ -173,7 +132,6 @@ impl ResolvedOptions {
             legacy_mode: !dom_and_dow,
             day_offset: day_offset as i64,
             mode: options.mode,
-            context: options.context.clone(),
             alternative_weekdays: options.alternative_weekdays,
             sloppy_ranges: options.sloppy_ranges,
         })

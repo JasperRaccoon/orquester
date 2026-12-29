@@ -1,8 +1,8 @@
-//! Host updates (spec 2026-11-01 P2.3): retire, release, adopt; then the drain and the stop (orchestrator.ts 9334–9641).
+//! Host updates: retire, release, adopt; then the drain and the stop (orchestrator.ts 9334–9641).
 use super::state::*;
 use super::*;
 use super::commit::PersistSessionOptions;
-use super::continuation::{binding_status, clock_ms};
+use super::continuation::binding_status;
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::{IngestionDrainOptions, LoadHeadOptions};
 use orq_agent_host_boxes_1::agent_host::adapter::StopSessionOptions;
@@ -14,12 +14,12 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{ProviderSessionStatus, ThreadSe
 use serde_json::json;
 
 impl Core {
-    /// What keeps a thread on a retiring host (R18): see [`RetireLiveWork`].
+    /// What keeps a thread on a retiring host: see [`RetireLiveWork`].
     pub(crate) fn retire_live_work(self: &Rc<Self>, thread_id: &str) -> Option<RetireLiveWork> {
         if self.loading_runtimes.borrow().contains_key(thread_id) || self.ownership.in_flight(thread_id) > 0 {
             return Some(RetireLiveWork::Busy);
         }
-        // A continuation waiting to try its start again (R6) is a turn on its way.
+        // A continuation waiting to try its start again is a turn on its way.
         if self.continuation_retry_timers.borrow().contains_key(thread_id) {
             return Some(RetireLiveWork::Turn);
         }
@@ -34,10 +34,10 @@ impl Core {
         }
         if self.turn_is_active(runtime)
             || matches!(self.current_session(runtime).status, ThreadSessionStatus::Starting | ThreadSessionStatus::Running)
-            || runtime.compacting.get()
+            || runtime.compacting.borrow().is_some()
             || !runtime.queued_turns.borrow().is_empty()
             || runtime.history_buffer.borrow().is_some()
-            // An approval or a question waits for the user (`continuation_policy`, R5).
+            // An approval or a question waits for the user (`continuation_policy`).
             || request_pending(&runtime.state.borrow().pending)
         {
             return Some(RetireLiveWork::Turn);
@@ -49,7 +49,7 @@ impl Core {
         if runtime.pending_wake.borrow().is_some() {
             return Some(RetireLiveWork::Wake);
         }
-        // A goal held for the handover (its mark on the head) goes with the thread: the adopting host's reconcile resumes it (goals §5.7). One still
+        // A goal held for the handover (its mark on the head) goes with the thread: the adopting host's reconcile resumes it. One still
         // continuing is held first.
         let continuing = !runtime.goal_held_for_handover.get() && self.goal_continuing_now(runtime, &head, self.adapter(head.adapter).as_ref());
         continuing.then_some(RetireLiveWork::Goal)
@@ -59,7 +59,7 @@ impl Core {
     pub(crate) fn hold_goal_for_retire(self: &Rc<Self>, thread_id: &str) {
         let Some(runtime) = self.runtime(thread_id) else { return };
         let Some(adapter) = self.holdable_goal_adapter(&runtime) else { return };
-        let now = clock_ms(self);
+        let now = self.now_ms();
         let asked = self.retire_hold_asked_at.borrow().get(thread_id).copied();
         if asked.is_some_and(|asked| now - asked < RETIRE_RELEASE_BACKSTOP_MS) {
             return;
@@ -68,7 +68,7 @@ impl Core {
         self.hold_goal(&runtime, &adapter).detach();
     }
 
-    /// R19's release of one owned thread, on its effect queue behind everything it owes the provider: its live work checked once more, its provider session
+    /// The release of one owned thread, on its effect queue behind everything it owes the provider: its live work checked once more, its provider session
     /// closed as a restart closes it (cursor kept), its session written `stopped`, its head and every queued write flushed, all while the thread is still
     /// owned, and only then dropped from memory. False when live work came back meanwhile.
     pub(crate) async fn release_thread(self: &Rc<Self>, thread_id: &str) -> Result<bool> {
@@ -100,7 +100,7 @@ impl Core {
         if let Some(adapter) = &with_session
             && let Err(error) = adapter.stop_session(thread_id, StopSessionOptions::default()).await
         {
-            // I4: a session that may still run is never handed over: the thread stays, and is looked at again at its next event or the backstop.
+            // A session that may still run is never handed over: the thread stays, and is looked at again at its next event or the backstop.
             self.logger.warn(
                 &format!("agent-host: could not close {thread_id}'s provider session; it stays on this host"),
                 Some((&error).into()),
@@ -144,7 +144,7 @@ impl Core {
         self.all_adapters().iter().flat_map(|(_, adapter)| adapter.list_sessions()).map(|session| session.thread_id).collect()
     }
 
-    /// R17's last step, never awaited: the index brought up to the adopted thread's log from its cursor. A failure is logged.
+    /// The adoption's last step, never awaited: the index brought up to the adopted thread's log from its cursor. A failure is logged.
     pub(crate) async fn catch_up_adopted_index(self: &Rc<Self>, thread_id: &str) {
         let Some(index) = self.index() else { return };
         let caught_up = async {
@@ -246,6 +246,8 @@ impl Core {
         self.when_ready(move || async move {
             let kept = core.ownership.owned_thread_ids().unwrap_or_default();
             core.retirement.unretire();
+            // A release already under way ends first: its thread is brought back in with the others.
+            core.retirement.drain().await;
             let taken = core.released_while_retiring.take();
             // Each released thread comes back as a thread from a stopped host does: a handover mark its release left (a held goal) is acted on again.
             let live = core.live_session_thread_ids();
@@ -255,7 +257,7 @@ impl Core {
                 }
             }
             core.start_goal_resumes();
-            // Holds a retirement made with no lease behind them are let go of here (goals §5.7).
+            // Holds a retirement made with no lease behind them are let go of here.
             core.check_goal_hold_lease();
             let served: IndexSet<String> = kept.into_iter().chain(taken).collect();
             let mut served: Vec<String> = served.into_iter().collect();
@@ -288,7 +290,7 @@ impl Core {
             runtime.captures.drain().await;
             runtime.commands.drain().await;
         }
-        // Host updates (P2.3 R19): what settled just now may owe a release (never at the teardown).
+        // Host updates: what settled just now may owe a release (never at the teardown).
         if !final_ {
             self.retirement.settle().await;
         }
@@ -309,7 +311,7 @@ impl Core {
     pub(crate) async fn run_stop(self: &Rc<Self>) -> Result<()> {
         self.stopped.set(true);
         self.retirement.stop();
-        // Goals §5.7: a held goal is the next host's to resume (its mark is on the head, which the saves below rewrite with it), never this host's.
+        // A held goal is the next host's to resume (its mark is on the head, which the saves below rewrite with it), never this host's.
         if let Some(timer) = self.goal_hold_timer.take() {
             timer.clear();
         }
@@ -319,7 +321,7 @@ impl Core {
                 watchdog.stop();
             }
         }
-        // A pending wake's mark stays on the head for the next host; only this host's expiry clocks go. Likewise a continuation waiting to retry (R6): its
+        // A pending wake's mark stays on the head for the next host; only this host's expiry clocks go. Likewise a continuation waiting to retry: its
         // prepared marker is the next host's.
         for timers in [&self.pending_wake_timers, &self.continuation_retry_timers] {
             for (_, timer) in timers.take() {

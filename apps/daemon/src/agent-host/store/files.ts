@@ -1,5 +1,5 @@
 /**
- * The file primitives the thread store is built on (spec §5.1).
+ * The file primitives the thread store is built on.
  *
  * Nothing clever, but two rules matter enough to live in one place:
  * - a whole-file rewrite is **tmp + rename**, so a crash mid-write leaves the
@@ -13,28 +13,34 @@ import type { FileHandle } from "node:fs/promises";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 
-/** Rewrite a file atomically: write a sibling temp, fsync, rename over. */
-export async function atomicWriteFile(
-  filePath: string,
-  contents: string,
-  mode = 0o600
-): Promise<void> {
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
+/** How much of a log's end is read at a time. */
+const WINDOW_BYTES = 64 * 1024;
+
+/** Rewrite a file atomically, creating its directory first. */
+export async function atomicWriteFile(filePath: string, contents: string): Promise<void> {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await replaceFile(filePath, contents);
+}
+
+/**
+ * Rewrite a file atomically in a directory that exists: write a sibling temp,
+ * fsync, rename over. Whatever fails, the temp is removed.
+ */
+export async function replaceFile(filePath: string, contents: string): Promise<void> {
   // `pid + Date.now()` collides for two writes in the same millisecond — the
   // second `rename` then throws ENOENT out of `saveHead`.
-  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
-  const handle = await fs.open(tmp, "w", mode);
+  const tmp = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
+  const handle = await fs.open(tmp, "w", 0o600);
   try {
-    await handle.writeFile(contents, "utf8");
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
+    try {
+      await handle.writeFile(contents, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await fs.rename(tmp, filePath);
   } catch (error) {
-    await fs.rm(tmp, { force: true });
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
     throw error;
   }
 }
@@ -178,7 +184,7 @@ export async function truncateTornTail(filePath: string): Promise<number> {
     // already known not to be one.
     let end = size - 1;
     while (end > 0) {
-      const start = Math.max(0, end - 64 * 1024);
+      const start = Math.max(0, end - WINDOW_BYTES);
       const window = Buffer.allocUnsafe(end - start);
       const newline = window.subarray(0, await readInto(handle, window, start)).lastIndexOf(0x0a);
       if (newline !== -1) {
@@ -196,44 +202,35 @@ export async function truncateTornTail(filePath: string): Promise<number> {
 
 /**
  * Read the last complete line of a file without reading the whole thing.
- * Returns null for an empty file, a file of one torn line, or a read error.
+ * Null means the file holds none (missing, empty, or one torn line); a file
+ * that cannot be read throws.
  */
-export async function readLastCompleteLine(
-  filePath: string
-): Promise<string | null> {
+export async function readLastCompleteLine(filePath: string): Promise<string | null> {
   let handle;
   try {
     handle = await fs.open(filePath, "r");
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return null;
+    }
+    throw error;
   }
   try {
     const { size } = await handle.stat();
-    if (size === 0) {
-      return null;
-    }
-    let end = size;
-    // Walk backwards a window at a time until a complete line is in hand.
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const start = Math.max(0, end - 64 * 1024 * (attempt + 1));
-      const length = end - start;
-      const buffer = Buffer.alloc(length);
-      await handle.read(buffer, 0, length, start);
-      const lines = splitCompleteLines(buffer.toString("utf8"));
-      const last = lines[lines.length - 1];
+    // A window twice as wide each time, until a complete line is in hand or
+    // the whole file is: a line may be longer than any fixed window.
+    for (let length = WINDOW_BYTES; ; length *= 2) {
+      const start = Math.max(0, size - length);
+      const window = Buffer.allocUnsafe(size - start);
+      const filled = await readInto(handle, window, start);
+      const lines = splitCompleteLines(window.toString("utf8", 0, filled));
       // With start > 0 the first line of the window may itself be a fragment,
-      // but the LAST complete line of a window that contains a newline is
-      // whole, because it is terminated inside the window.
-      if (last !== undefined && (lines.length > 1 || start === 0)) {
-        return last;
-      }
-      if (start === 0) {
-        return last ?? null;
+      // but a line with another before it is whole: it began and ended inside
+      // the window.
+      if (start === 0 || lines.length > 1) {
+        return lines.at(-1) ?? null;
       }
     }
-    return null;
-  } catch {
-    return null;
   } finally {
     await handle.close();
   }

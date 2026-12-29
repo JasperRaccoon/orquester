@@ -9,7 +9,7 @@
 //! instructions.md           the profile's instructions (absent = none)
 //! skills/<itemId>/SKILL.md  a skill (+ its other files); the directory is the item ID, not its name
 //! commands/<itemId>.md      a command
-//! plugins/<itemId>/         a plugin's files: the per-profile plugin cache slot (spec §4.5)
+//! plugins/<itemId>/         a plugin's files: the per-profile plugin cache slot
 //! ```
 //!
 //! Every directory is 0700 and every file 0600: the manifest can hold an MCP server's args.

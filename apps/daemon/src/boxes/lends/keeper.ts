@@ -1,5 +1,5 @@
 /**
- * The keeper of one lent login (lending spec §6): on the host, it keeps the login file of an account
+ * The keeper of one lent login: on the host, it keeps the login file of an account
  * lent to a box current until the lend ends, with nothing on the box asking. It is the chat logic of
  * `BoxLaunch` without a chat, with the same token policy (`agent-host/boxes/token-policy.ts`).
  *
@@ -222,7 +222,10 @@ export class LendKeeper {
         try {
           await this.write(this.grant);
         } catch (error) {
-          if (!this.stopped) await this.askFailed(error, hostLogin);
+          if (this.stopped) return;
+          await this.askFailed(error, hostLogin);
+          // The retry has to write, though the broker answers with the same token.
+          this.boxStale = true;
           return;
         }
         if (this.stopped) return;

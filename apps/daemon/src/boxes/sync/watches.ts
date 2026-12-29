@@ -1,5 +1,5 @@
 /**
- * The standing config watches of project boxes (spec §8.3): a box's agent config stays equal to
+ * The standing config watches of project boxes: a box's agent config stays equal to
  * the host's for as long as the box lives, not only at a CLI launch or a turn end. Every scope a
  * box was synced with (each managed account home at setup, each chat's account home plus its
  * Agent Profile's prepared dir at launch) is kept under `BoxConfigSync.watch` — host edits reach

@@ -138,7 +138,9 @@ pub(crate) fn byte_stream_split(reader: &mut Reader, count: i64, kind: Option<&s
         return Err(outside());
     }
     let split = reader.bytes(size)?;
-    let (count, width) = (count as usize, width as usize);
+    // A count and a width below zero have a product that is not.
+    let count = usize::try_from(count).map_err(|_| bad_array())?;
+    let width = width as usize;
     let mut bytes = vec![0u8; split.len()];
     for (b, plane) in split.chunks_exact(count.max(1)).enumerate() {
         for (i, byte) in plane.iter().enumerate() {
@@ -233,11 +235,8 @@ pub(crate) fn delta_byte_array(reader: &mut Reader, count: i64) -> Result<Decode
             continue;
         }
         let size = usize::try_from(prefix + length).map_err(|_| bad_length(prefix + length))?;
-        let previous = output.last().ok_or_else(|| crate::reader::undefined_read("subarray"))?;
+        let previous = output.last().ok_or_else(|| Error::undefined_read("subarray"))?;
         let prefix = usize::try_from(prefix).map_err(|_| Error::range_error("offset is out of bounds"))?;
-        if prefix > crate::compressors::MAX_OUTPUT {
-            return Err(bad_length(size as i64));
-        }
         let mut whole = vec![0; size];
         let kept = &previous[..prefix.min(previous.len())];
         whole[..kept.len()].copy_from_slice(kept);

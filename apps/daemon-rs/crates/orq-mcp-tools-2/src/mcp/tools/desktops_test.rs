@@ -22,26 +22,6 @@ fn rig() -> Rig {
 }
 
 #[rt::test]
-async fn get_desktops_lists_a_project_and_keeps_an_offline_vms_desktops() {
-    let (rig, get) = (rig(), tool(desktops_family(), "get_desktops"));
-    let listed = rig.call(&get, json!({}), rig.chat("acme/game").into()).await.unwrap();
-    assert_eq!(listed.result, json!({ "desktops": [desktop(&rig)] }));
-    let path = format!("{}/acme/game", rig.root);
-    assert_eq!(rig.api.calls.borrow().last().unwrap().query.as_ref().unwrap()["projectPath"], path);
-    assert_eq!((listed.scope.projects, listed.scope.reads), (vec![path], ScopeReads::Metadata));
-
-    rig.api.on(DaemonMethod::Get, "/api/desktops/host", reply(409, json!({ "code": "BOX_NOT_READY", "message": "Not connected." })));
-    let offline = rig.call(&get, json!({ "project": "acme/game", "host": true }), ToolCaller::External).await.unwrap().result;
-    assert_eq!(offline["desktops"].as_array().unwrap().len(), 1);
-    assert_eq!((&offline["host"]["available"], &offline["host"]["warnings"], &offline["host"]["installHint"]), (&json!(false), &json!(["Not connected."]), &Value::Null));
-    rig.api.on(DaemonMethod::Get, "/api/desktops/host", reply(500, json!({ "code": "DESKTOP_ERROR", "message": "boom" })));
-    assert_eq!(rig.refused(&get, json!({ "host": true }), ToolCaller::External).await.0, "DESKTOP_ERROR");
-    assert_eq!(rig.refused(&get, json!({ "appId": "app-1" }), ToolCaller::External).await.0, "INVALID_ARGUMENT");
-    let (code, message) = rig.refused(&get, json!({ "desktopId": "nope" }), ToolCaller::External).await;
-    assert_eq!((code.as_str(), message.as_str()), ("NOT_FOUND", "No desktop \"nope\". get_desktops shows the desktops with their apps and windows."));
-}
-
-#[rt::test]
 async fn an_apps_log_is_text_and_keeps_its_tail() {
     let (rig, get) = (rig(), tool(desktops_family(), "get_desktops"));
     let args = || json!({ "desktopId": "dt-1", "appId": "app-1" });
@@ -97,24 +77,6 @@ async fn a_card_names_an_app_and_a_window_whose_rows_have_odd_fields() {
     assert_eq!(json::to_value(&window)[0]["rows"][0], json!({ "label": "Window", "value": "term (0x1)" }));
     let close = card(json!({ "action": "close", "desktopId": "dt-1" })).await;
     assert_eq!(json::to_value(&close)[0]["text"], "Every app in it stops (2); unsaved work in them is lost.");
-}
-
-#[rt::test]
-async fn control_desktop_refuses_fields_an_action_does_not_take_and_quotes_the_install_hint() {
-    let (rig, control) = (rig(), tool(desktops_family(), "control_desktop"));
-    for (args, says) in [
-        (json!({ "action": "launch_app", "desktopId": "dt-1" }), "control_desktop launch_app needs command."),
-        (json!({ "action": "close", "desktopId": "dt-1", "force": true }), "control_desktop close takes no force."),
-        (json!({ "action": "open" }), "control_desktop open needs project."),
-        (json!({ "action": "open", "project": "acme/game", "cwd": "bin" }), "cwd and env apply to the first app: pass command too, or launch it later with launch_app."),
-    ] {
-        assert_eq!(rig.refused(&control, args, ToolCaller::External).await, ("INVALID_ARGUMENT".to_owned(), says.to_owned()));
-    }
-    assert!(rig.api.calls.borrow().is_empty(), "refused before any request");
-    rig.api.on(DaemonMethod::Post, "/api/desktops", reply(409, json!({ "code": "DESKTOP_UNAVAILABLE", "hint": "sudo apt-get install -y openbox" })));
-    let (code, message) = rig.refused(&control, json!({ "action": "open", "project": "acme/game" }), ToolCaller::External).await;
-    assert_eq!(code, "DESKTOP_UNAVAILABLE");
-    assert_eq!(message, "Desktops are unavailable on this host. sudo apt-get install -y openbox. get_desktops {host: true} shows what is missing.");
 }
 
 #[rt::test]

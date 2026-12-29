@@ -6,7 +6,6 @@ import type { AgentChatActions, AgentChatTimelineRow, DisclosureState } from "..
 import { isActiveChatTab } from "../../../lib/agent-chat-active-tab";
 import { insideKeyboardSurface } from "../../../lib/keyboard-surfaces";
 import { resolveChatShortcut } from "../../../lib/agent-chat/keybindings.logic";
-import { isLoopOrGoalRow } from "../../../lib/agent-chat/roster.logic";
 import type { ChatTimelineProps, TimelineScrollPosition } from "../contracts";
 import { useChatHost, type ChatHost } from "../chat-host";
 import { ChatIconButton } from "../primitives";
@@ -20,7 +19,6 @@ import {
 import { drillInEmptyNotice, timelineChildren, type EmptyNotice } from "./empty-notice";
 import { ConversationSkeleton } from "./ConversationSkeleton";
 import { JumpControls } from "./JumpControls";
-import { isCompactCommandMessage } from "./row-chrome";
 import { TimelineRow } from "./TimelineRow";
 import { QuoteSelectionToolbar } from "./QuoteSelectionToolbar";
 import { LoadOlderRow } from "./rows/LoadOlderRow";
@@ -48,7 +46,7 @@ import {
 } from "./follow";
 
 /**
- * How long a scroll settles before its position is written into the §7.2 LRU.
+ * How long a scroll settles before its position is written into the LRU.
  *
  * Long enough that a flick is one write instead of sixty, short enough that a
  * tab switch a moment after scrolling still records where the user was — and
@@ -70,7 +68,7 @@ const DISCLOSURE_HOLD_MS = 320;
 const REVEAL_TOP_MARGIN_PX = 16;
 
 /**
- * The timeline (spec §7.3).
+ * The timeline.
  *
  * **A plain scroll container, not a virtualiser.** T3 virtualises with
  * LegendList (`recycleItems` deliberately off on the main list); with threads
@@ -88,15 +86,12 @@ const REVEAL_TOP_MARGIN_PX = 16;
  *  2. **The thread-level error is an overlay, not a row.** It must not change
  *     the list's content height, or an error arriving mid-read would shove the
  *     page under the pointer.
- *  3. **Rows are `memo`ised on W11's stable row identity** and read everything
+ *  3. **Rows are `memo`ised on the client store's stable row identity** and read everything
  *     else from a context, so one streamed token re-renders one row.
  *
- * **It renders exactly the rows it is given**, in both of its surfaces: the
- * thread's own, and the subagent drill-in (§7.6), which projects its agent's
- * rows itself (`AgentDrillIn`, through `useAgentChatDrillIn`) and sets
- * `agentId`, which makes the surface read-only. A second projection in here
- * once rendered its own rows whenever it had any — two projections per token,
- * and a background shell's one-row projection thrown away.
+ * **It renders exactly the rows it is given** and projects nothing itself; the
+ * drill-in projects its agent's rows (`AgentDrillIn`) and sets `agentId`,
+ * which makes the surface read-only.
  */
 export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   const {
@@ -130,7 +125,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
     retentionDropped = false,
     drilledAgent,
     drilledAgentRemembered = false,
-    backgroundShell: backgroundShellProp,
+    backgroundShell = false,
     roster,
     skills,
     projectPath,
@@ -146,7 +141,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   const host = useChatHost();
   const { peekThread } = host;
   /**
-   * "Load older turns" (design 2026-09-23 §C): only on the thread's own,
+   * "Load older turns": only on the thread's own,
    * writable timeline — the drill-in and a read-only surface page nothing.
    */
   const showLoadOlder =
@@ -179,29 +174,9 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
     emptyThreadPanel !== undefined &&
     emptyThreadPanel !== null;
 
-  /**
-   * This surface is a **background shell's** drill-in (§7.6).
-   *
-   * The drill-in hands over its row and its kind (`drilledAgent`,
-   * `backgroundShell`): the roster may no longer have the row — it keeps 100
-   * rows and evicts the oldest settled ones first — and a shell with no row at
-   * all is known by its items. Without them, the roster's own row, the kind of
-   * a row being the roster's fact. It changes two things — the empty copy (a
-   * shell prints output, it does not "report"), and the shell variant of a
-   * tool row's output pane, which is the whole content of this view rather
-   * than a detail hidden under a label.
-   */
-  const drilledRow =
-    agentId === undefined
-      ? undefined
-      : drilledAgent !== undefined
-        ? (drilledAgent ?? undefined)
-        : (roster ?? []).find((candidate) => candidate.id === agentId);
-  // A loop and a goal are background rows too, and never shells: they print
-  // nothing — their work is rows of its own, which the empty copy points at.
-  const drivesWork = drilledRow !== undefined && isLoopOrGoalRow(drilledRow);
-  const backgroundShell =
-    backgroundShellProp ?? (drilledRow !== undefined && drilledRow.agentKind === "background" && !drivesWork);
+  // The drill-in hands over its row: the roster may have evicted it. `null` is
+  // an agent with no row at all, told apart as a shell by its items.
+  const drilledRow = drilledAgent ?? undefined;
 
   /**
    * What an empty list says, and before which row. The thread's: "No messages
@@ -235,10 +210,15 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
    * This is load-bearing for the smooth follow: a `behavior: "smooth"` scroll
    * fires scroll events for its whole animation, and every intermediate frame
    * is outside the 40 px band — so without this window, animating the follow
-   * would disarm the follow. A real gesture (wheel, touch, a key in the
-   * scroller) clears the window immediately, so the user always wins.
+   * would disarm the follow. A real gesture (wheel, touch, a press on the bar,
+   * a key in the scroller) clears the window immediately, so the user always wins.
    */
   const ignoreScrollUntilRef = React.useRef(0);
+  /**
+   * The user holds the scrollbar. A drag reports itself only as scroll events,
+   * so while it lasts nothing re-pins the end, which would have them ignored.
+   */
+  const [barHeld, setBarHeld] = React.useState(false);
   const firstPaintRef = React.useRef(true);
   /**
    * `follow` as of this render, readable from observers created in an earlier
@@ -274,7 +254,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   React.useLayoutEffect(() => setScroller(scrollerRef.current), []);
 
   // A turn — or a drill-in's live agent — is live exactly when the projection
-  // says so; nothing here re-derives turn state from items (§7.2: the UI
+  // says so; nothing here re-derives turn state from items (the UI
   // renders, it does not fold).
   const working = React.useMemo(() => timelineIsWorking(rows), [rows]);
 
@@ -293,7 +273,6 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
     () => ({
       groups: new Set(disclosures.expandedGroupIds),
       reasoning: new Set(disclosures.expandedReasoningIds),
-      turns: new Set(disclosures.expandedTurnIds),
       agents: new Set(disclosures.expandedAgentIds)
     }),
     [disclosures]
@@ -364,7 +343,6 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
       canRevert,
       revertBusy,
       startedTurnCount,
-      disclosures,
       skills: skills ?? [],
       // A tool row and an activity group both live in `expandedGroupIds`: their
       // ids come from disjoint id spaces (an activity item id and a group id),
@@ -373,16 +351,14 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
       setExpanded: (id, expanded) => patchList("expandedGroupIds", id, expanded),
       isReasoningExpanded: (id) => disclosureSets.reasoning.has(id),
       setReasoningExpanded: (id, expanded) => patchList("expandedReasoningIds", id, expanded),
-      isTurnExpanded: (id) => disclosureSets.turns.has(id),
       setTurnExpanded: (id, expanded) => patchList("expandedTurnIds", id, expanded),
       isAgentRowExpanded: (id) => disclosureSets.agents.has(id),
       setAgentRowExpanded: (id, expanded) => patchList("expandedAgentIds", id, expanded),
-      toolOutputOffset: (id) => disclosures.toolOutputOffsets[id] ?? 0,
+      toolOutputOffset: (id) => disclosures.toolOutputOffsets[id],
       setToolOutputOffset: (id, offset) => {
-        if ((disclosures.toolOutputOffsets[id] ?? 0) === offset) return;
-        onDisclosureChange({
-          toolOutputOffsets: { ...disclosures.toolOutputOffsets, [id]: offset }
-        });
+        const { [id]: remembered, ...others } = disclosures.toolOutputOffsets;
+        if (remembered === offset) return;
+        onDisclosureChange({ toolOutputOffsets: offset === undefined ? others : { ...others, [id]: offset } });
       },
       onRevert: effectiveReadOnly ? NOOP_REVERT : onRevert,
       onFork: effectiveReadOnly || !onFork ? null : onFork,
@@ -443,6 +419,43 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
     ignoreScrollUntilRef.current = 0;
   }, []);
 
+  /** A press on the scroller itself, not on a child of it, is on its bar (or its padding). */
+  const pressBar = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    releaseScrollSuppression();
+    setBarHeld(true);
+  }, [releaseScrollSuppression]);
+  React.useEffect(() => {
+    if (!barHeld) return;
+    // A press can scroll only after its release (a short click on the track, one that glides): the
+    // bar counts as held until a frame passes with no scroll left to measure.
+    let settling: number | null = null;
+    const settle = (from: number | undefined): void => {
+      settling = requestAnimationFrame(() => {
+        const top = scrollerRef.current?.scrollTop;
+        if (top !== from || scrollFrame.current !== null) return settle(top);
+        setBarHeld(false);
+      });
+    };
+    const cancel = (): void => {
+      if (settling !== null) cancelAnimationFrame(settling);
+      settling = null;
+    };
+    const release = (event: PointerEvent): void => {
+      // A move with no button down: the release happened where no event told us.
+      if (settling !== null || (event.type === "pointermove" && event.buttons !== 0)) return;
+      settle(scrollerRef.current?.scrollTop);
+    };
+    const types = ["pointerup", "pointercancel", "pointermove"] as const;
+    for (const type of types) window.addEventListener(type, release, true);
+    window.addEventListener("pointerdown", cancel, true);
+    return () => {
+      cancel();
+      for (const type of types) window.removeEventListener(type, release, true);
+      window.removeEventListener("pointerdown", cancel, true);
+    };
+  }, [barHeld]);
+
   const readMetrics = React.useCallback(() => {
     const node = scrollerRef.current;
     if (!node) return null;
@@ -454,12 +467,12 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   }, []);
 
   /**
-   * Writes the reading position through W11's store action, debounced.
+   * Writes the reading position through the client store's store action, debounced.
    *
    * The `onScrollPositionChange` prop is the host's: the thread view passes
    * the same store action, which writes `slice.scroll`, sets `follow` and
-   * persists the §7.2 100-entry LRU entry on every published position (a
-   * no-op during its §7.1 paint hold); a drill-in hands the position to the
+   * persists the 100-entry LRU entry on every published position (a
+   * no-op during its paint hold); a drill-in hands the position to the
    * view's per-agent memory (`roster/drill-in-memory.ts`). **This** is the
    * timeline's own write of the thread's LRU — for the thread's view a second
    * one, which also keeps the last position when a host passes nothing. Two
@@ -510,7 +523,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
    *
    * The children are in document order and `offsetTop` is monotonic, so this
    * reads O(log rows) offsets instead of calling `getBoundingClientRect()` on
-   * every row above the viewport (Q2-6). `offsetTop` is relative to a shared
+   * every row above the viewport. `offsetTop` is relative to a shared
    * `offsetParent`, so the container's own offset is subtracted rather than
    * assumed to be zero. The two spacers carry no row id; the walk forward past
    * them is bounded by their count, not by the row count.
@@ -574,7 +587,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
    *
    * A flick fires scroll events far faster than the compositor paints, and each
    * measurement forces a layout flush; coalescing to a frame is the difference
-   * between a smooth flick and a janky one (Q2-6). The follow flag is
+   * between a smooth flick and a janky one. The follow flag is
    * consequently decided from the frame's position, which is the one the user
    * actually sees.
    */
@@ -693,8 +706,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
       const target = remembered.rowId === null ? null : findRowElement(node, remembered.rowId);
       if (target) {
         // `offsetWithinRow` is how far the edge sat INTO the row, so the row's
-        // top goes that far above the edge (it used to be subtracted, which
-        // restored the position 2 × offset too high).
+        // top goes that far above the edge.
         scrollRowTo(node, target, remembered.offsetWithinRow);
         return;
       }
@@ -751,11 +763,10 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
     headKeyRef.current = headKey;
     armSettling(listIdentity);
     // Only on a thread switch: a rows change must not re-run the restore.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, agentId]);
 
   // Re-pin on new rows. `bottomInset` is deliberately NOT a dependency — the
-  // composer growing must never move the messages the user is reading (§7.3).
+  // composer growing must never move the messages the user is reading.
   React.useLayoutEffect(() => {
     // A cold thread's rows arrive AFTER mount (a snapshot fetch and a fold,
     // 1–3 s on a long thread) — that landing is this list's fresh-data layout
@@ -775,22 +786,22 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
         return;
       }
     }
-    if (!follow || holdPinRef.current !== null) return;
+    if (!follow || barHeld || holdPinRef.current !== null) return;
     scrollToEnd(animateNow(firstPaintRef.current));
-  }, [rows, follow, scrollToEnd, animateNow, armSettling, listIdentity, restoreRemembered]);
+  }, [rows, follow, barHeld, scrollToEnd, animateNow, armSettling, listIdentity, restoreRemembered]);
 
   // Re-pin on row GROWTH and layout: a streamed paragraph grows a row that is
   // already mounted, which no render of ours observes.
   React.useEffect(() => {
     const node = contentRef.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (!node || barHeld || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (!followRef.current || holdPinRef.current !== null) return;
       scrollToEnd(animateNow(false));
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [follow, scrollToEnd, animateNow]);
+  }, [follow, barHeld, scrollToEnd, animateNow]);
 
   // -------------------------------------------------------------------------
   // Older history: anchoring a prepend, and the reveal
@@ -899,22 +910,10 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   }, [rows]);
 
   /**
-   * `mod+J` — the keyboard half of the scroll-to-end pill (R7-8).
-   *
-   * The shared table has always resolved this chord; nothing implemented it, so
-   * the composer advertised a shortcut that did nothing. It re-arms follow
-   * through the same `reArmFollow` the pill uses, because §7.3 wants exactly
-   * one place that scrolls the user back.
-   *
-   * **It acts only for the visible tab.** Every chat tab stays mounted
-   * (`MainView` shows and hides), so a naive `window` listener would fire once
-   * per open thread. `isActiveChatTab` is the shell's answer to "am I the one
-   * on screen?", and the layout check behind it is a second discriminator: a
-   * timeline with no layout box never takes the chord. The drill-in's timeline
-   * shares its thread's session id, but the thread's own is UNMOUNTED while a
-   * child is open (not hidden, §7.6) — the check stays as defence, so a
-   * surface that did keep a hidden timeline under one session id could not
-   * take the chord twice.
+   * `mod+J`: the keyboard half of the scroll-to-end pill, through the same
+   * `reArmFollow`. Every chat tab stays mounted, so it acts only for the
+   * visible tab: `isActiveChatTab`, plus a layout check that skips a hidden
+   * timeline under the same session id.
    */
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -937,7 +936,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* Overlaid, so an error never changes the list's content height (§7.3). */}
+      {/* Overlaid, so an error never changes the list's content height. */}
       {errorBanner !== null ? (
         <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col px-3 pt-2 sm:px-5">
           {/* Opaque: the conversation runs on under it. */}
@@ -965,6 +964,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
         // first event rather than after the animation finishes.
         onWheel={releaseScrollSuppression}
         onTouchStart={releaseScrollSuppression}
+        onPointerDown={pressBar}
         // A key that pressed a row's toggle was that, not a scroll.
         onKeyDown={(event) => {
           if (!event.defaultPrevented) releaseScrollSuppression();
@@ -1058,9 +1058,9 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   );
 }
 
-/** A message the user wrote, as they look for it: not a `/compact`, which shows as a marker. */
+/** A message the user wrote, as they look for it. */
 function isPromptRow(row: AgentChatTimelineRow): boolean {
-  return row.kind === "message" && row.message.role === "user" && !isCompactCommandMessage(row.message);
+  return row.kind === "message" && row.message.role === "user";
 }
 
 /** While a row unfolds, or folds: see `holdPin`. */
@@ -1097,7 +1097,7 @@ function streamedDuring(hold: DisclosureHold, scroller: HTMLElement | null): num
   return hold.streamed + Math.max(0, heightFrom(scroller, element, from) - height);
 }
 
-/** A read-only surface's rewind: the drill-in dispatches no commands (§7.6). */
+/** A read-only surface's rewind: the drill-in dispatches no commands. */
 const NOOP_REVERT = (_input: { messageId: string; targetTurnCount: number }): void => {};
 const NOOP_STRING = (): void => {};
 /** No roster: one shared value, so a timeline given none never re-renders its spawn rows for it. */
@@ -1149,5 +1149,3 @@ function usePrefersReducedMotion(): boolean {
   }, []);
   return reduced;
 }
-
-export default ChatTimeline;

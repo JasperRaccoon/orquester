@@ -1,47 +1,48 @@
 import { stat } from "node:fs/promises";
-import { isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
+import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { boxToHostPath, hostToBoxPath } from "@orquester/api";
 import { isValidName } from "@orquester/config";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
-import type { ToolCaller } from "./catalog/contract.ts";
+import { isInside } from "../path-probes.ts";
+import type { ScopeContext, ToolCaller } from "./catalog/contract.ts";
 import { ToolError } from "./errors.ts";
 import { clipText, MAX_ECHO_CHARS } from "./result.ts";
 
 export interface ProjectRef { workspace: string | null; name: string | null; path: string }
 
-/** `<workspacesDir>/<ws>/<name>[/…]` → names; anything else → nulls (spec §5). */
+/** `<workspacesDir>/<ws>/<name>[/…]` → names; anything else → nulls. */
 export function projectNamesFor(projectPath: string, workspacesDir: string): ProjectRef {
   const rel = relative(workspacesDir, projectPath);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return { workspace: null, name: null, path: projectPath };
+  if (!rel || !isInside(workspacesDir, projectPath)) return { workspace: null, name: null, path: projectPath };
   const [workspace, name] = rel.split(sep);
   if (!workspace || !name) return { workspace: null, name: null, path: projectPath };
   return { workspace, name, path: projectPath };
 }
 
 /** Why a directory projectNamesFor names nothing in is not a project: it is the root, one workspace, or outside the root. */
-function notAProject(raw: string, rel: string): string {
-  if (!rel) return `"${raw}" is the workspaces root, not a project.`;
-  if (rel.startsWith("..") || isAbsolute(rel)) return `"${raw}" is not inside a workspace.`;
+function notAProject(raw: string, path: string, workspacesDir: string): string {
+  if (path === resolve(workspacesDir)) return `"${raw}" is the workspaces root, not a project.`;
+  if (!isInside(workspacesDir, path)) return `"${raw}" is not inside a workspace.`;
   return `"${raw}" is a workspace, not a project.`;
 }
 
-async function isDirectory(path: string): Promise<boolean> {
+export async function isDirectory(path: string): Promise<boolean> {
   try { return (await stat(path)).isDirectory(); } catch { return false; }
 }
 
 /**
  * Resolve a `project` argument: an absolute path inside the sandbox, or
  * `"<workspace>/<project>"`. The canonical path is the plain joined path (names)
- * or `path.resolve(input)` (path) — the exact string the GUI uses. A Windows box
- * chat's own absolute spelling (`C:\orq\…`, `\orq\…`: never a name pair) is its
- * host path first (`callerHostPath`).
+ * or `path.resolve(input)` (path) — the exact string the GUI uses. A box chat's
+ * own absolute spelling (`C:\orq\…`, `\orq\…`, Git Bash's `/c/orq/…`: never a
+ * name pair) is its host path first (`callerHostPath`).
  */
 export async function resolveProject(api: { fsRoot: string; workspacesDir: string }, input: string, caller?: ToolCaller): Promise<ProjectRef> {
   const raw = input.trim();
   if (!raw) throw new ToolError("PROJECT_NOT_FOUND", "project is required: an absolute path or \"<workspace>/<project>\".");
   let path: string;
-  if (caller?.kind === "thread" && caller.boxPaths && !raw.startsWith("/") && win32.isAbsolute(raw)) {
-    path = callerHostPath(caller, raw, caller.cwd || "/");
+  if (caller?.kind === "thread" && caller.boxPaths && win32.isAbsolute(raw)) {
+    path = resolve(callerHostPath(caller, raw, caller.cwd || "/"));
   } else if (isAbsolute(raw)) {
     path = resolve(raw);
   } else {
@@ -59,8 +60,8 @@ export async function resolveProject(api: { fsRoot: string; workspacesDir: strin
   }
   if (!(await isDirectory(path))) throw new ToolError("PROJECT_NOT_FOUND", `No project directory at "${raw}". Use list_projects.`);
   const names = projectNamesFor(path, api.workspacesDir);
-  if (!names.workspace || !names.name) throw new ToolError("PROJECT_NOT_FOUND", `${notAProject(raw, relative(api.workspacesDir, path))} Pass "<workspace>/<project>" (list_projects names them).`);
-  // A project is exactly `<workspacesDir>/<ws>/<name>` (spec §5): a deeper directory would hand the
+  if (!names.workspace || !names.name) throw new ToolError("PROJECT_NOT_FOUND", `${notAProject(raw, path, api.workspacesDir)} Pass "<workspace>/<project>" (list_projects names them).`);
+  // A project is exactly `<workspacesDir>/<ws>/<name>`: a deeper directory would hand the
   // daemon a projectPath that no session carries.
   if (path !== join(api.workspacesDir, names.workspace, names.name)) {
     throw new ToolError("PROJECT_NOT_FOUND", `"${raw}" is inside project ${names.workspace}/${names.name}; pass the project itself.`);
@@ -68,8 +69,24 @@ export async function resolveProject(api: { fsRoot: string; workspacesDir: strin
   return names;
 }
 
+/** The chat caller's own project as `<workspace>/<project>`, or null (external, or a chat with no project). */
+export function ownProjectName(caller: ToolCaller): string | null {
+  return caller.kind === "thread" && caller.projectPath && caller.workspace ? `${caller.workspace}/${basename(caller.projectPath)}` : null;
+}
+
+/**
+ * The project a call reads: the named one, else the chat caller's own (by the plain `<workspacesDir>/<ws>/<name>` the
+ * GUI records under: the caller's own path is canonical); an external caller must name one.
+ */
+export async function namedOrOwnProject(project: string | undefined, ctx: Pick<ScopeContext, "api" | "caller">): Promise<ProjectRef> {
+  const ref = project ?? ownProjectName(ctx.caller);
+  if (ref !== null) return resolveProject(ctx.api, ref, ctx.caller);
+  if (ctx.caller.kind === "thread") throw new ToolError("PROJECT_NOT_FOUND", "This chat has no project: pass project (list_projects).");
+  throw new ToolError("INVALID_ARGUMENT", "project is required: an absolute path or \"<workspace>/<project>\".");
+}
+
 // ---------------------------------------------------------------------------
-// Canonical projects, workspaces and path classification (unified MCP design 2026-10-15 §5.1)
+// Canonical projects, workspaces and path classification
 // ---------------------------------------------------------------------------
 
 /** A project as the gate compares it. */
@@ -83,7 +100,7 @@ export interface CanonicalProject {
 
 /**
  * Where `target` lies relative to the caller's own project (null: the caller has none — every
- * target is "other"): the gate's target classes (§5.2). Pure, so catalog tools that must show
+ * target is "other"): the gate's target classes. Pure, so catalog tools that must show
  * data as the gate would classify it use this one rule too.
  */
 export function classifyTarget(own: CanonicalProject | null, target: { canonical: string; workspace: string }): "own" | "same-workspace" | "other-workspace" {
@@ -117,7 +134,7 @@ async function canonicalWorkspacesDir(api: { fsRoot: string; workspacesDir: stri
 /**
  * The project `projectPath` is, canonical, or null when it is not exactly
  * `<workspacesDir>/<ws>/<project>` (the root, a workspace, anything deeper or outside) or no
- * longer exists as a directory (a removed project or workspace is `PROJECT_NOT_FOUND`, §13).
+ * longer exists as a directory (a removed project or workspace is `PROJECT_NOT_FOUND`).
  */
 export async function canonicalProject(api: { fsRoot: string; workspacesDir: string }, projectPath: string): Promise<CanonicalProject | null> {
   if (!projectPath) return null;
@@ -126,16 +143,11 @@ export async function canonicalProject(api: { fsRoot: string; workspacesDir: str
   const [canonical, root] = await Promise.all([realPathInSandbox(api, projectPath), canonicalWorkspacesDir(api)]);
   if (canonical === null) return null;
   const rel = relative(root, canonical);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  if (!rel || !isInside(root, canonical)) return null;
   const parts = rel.split(sep);
   if (parts.length !== 2 || !isValidName(parts[0]) || !isValidName(parts[1])) return null;
   if (!(await isDirectory(canonical))) return null;
   return { canonical: join(root, parts[0], parts[1]), workspace: parts[0], name: parts[1] };
-}
-
-/** The workspace a project path lies in ("" when it is no project). */
-export async function workspaceOfProject(api: { fsRoot: string; workspacesDir: string }, projectPath: string): Promise<string> {
-  return (await canonicalProject(api, projectPath))?.workspace ?? "";
 }
 
 /**
@@ -162,7 +174,7 @@ export function callerHostPath(caller: ToolCaller, path: string, base: string): 
 }
 
 /**
- * Where a filesystem path a chat caller passes lies (ruling S6): inside a project directory
+ * Where a filesystem path a chat caller passes lies: inside a project directory
  * (`<workspacesDir>/<ws>/<project>[/…]`, the project directory itself included) → that project;
  * anything else — outside the sandbox, the workspaces root, a workspace directory itself, a file
  * directly in the root or in a workspace (`<ws>/notes.txt` is no project), a project directory that
@@ -182,7 +194,7 @@ export async function classifyPath(api: { fsRoot: string; workspacesDir: string 
   }
   const root = await canonicalWorkspacesDir(api);
   const rel = relative(root, real);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return { kind: "outside", path: real };
+  if (!rel || !isInside(root, real)) return { kind: "outside", path: real };
   const [workspace, name] = rel.split(sep);
   if (!isValidName(workspace) || !isValidName(name)) return { kind: "outside", path: real };
   // A project is a DIRECTORY: a file beside the projects (`<ws>/notes.txt`) is no project.

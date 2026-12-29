@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/host.ts: the device-host seam (devices spec §6.1), what the device service needs from a
+//! Port of apps/daemon/src/devices/host.ts: the device-host seam, what the device service needs from a
 //! machine that runs devices, and how host implementations plug in without editing the service.
 //!
 //! - [`DeviceHost`]: one machine, `local` (this host, Android emulators) or `box:<boxId>` (a rented Mac running iOS simulators,
@@ -27,7 +27,6 @@ use orq_api_5::api_pkg::{
 };
 use orq_config_3::config_pkg::StoredDeviceLease;
 use rt::abort::AbortSignal;
-use rt::console::Logger;
 use rt::events::{Emitter, Subscription};
 use rt::json::{Map, Value};
 use rt::stream::Readable;
@@ -168,7 +167,7 @@ pub struct DeviceTicketInput {
     pub origin: Option<String>,
 }
 
-/// The direct routes of an owner's machine (tailnet machines spec §4.5): its stream gate in front of the hub, and how to sign
+/// The direct routes of an owner's machine: its stream gate in front of the hub, and how to sign
 /// tickets for it. The secret stays inside; only tickets leave.
 #[derive(Clone)]
 pub struct DeviceDirectStream {
@@ -309,6 +308,10 @@ pub trait DeviceHost {
     async fn perform_action(&self, _lease: &StoredDeviceLease, _action: &DeviceActionRequest, _signal: &AbortSignal) -> rt::Result<Option<DeviceActionOutcome>> {
         Ok(None)
     }
+    /// The bundle id of the app in front ("" for none), on a host whose `perform_action` opens and closes apps; `None` on any other.
+    async fn front_app(&self, _lease: &StoredDeviceLease, _signal: &AbortSignal) -> rt::Result<Option<String>> {
+        Ok(None)
+    }
     /// Whether the host installs builds itself (`host.installApp` is there).
     fn can_install_app(&self) -> bool {
         false
@@ -364,7 +367,6 @@ pub trait DeviceHostFactoryContext {
     fn active_leases(&self, host_id: &str) -> Vec<StoredDeviceLease>;
     fn add_host(&self, host: Rc<dyn DeviceHost>);
     fn remove_host(&self, host_id: &str);
-    fn logger(&self) -> Rc<dyn Logger>;
 }
 
 /// A request to rent (or prepare) one more host for a platform.
@@ -373,8 +375,6 @@ pub struct DeviceHostProvisionRequest {
     pub platform: DevicePlatform,
     /// The owner approved the rental (its spend card, or the panel's own Open).
     pub approved: bool,
-    /// The chat whose lease needs it (its spend card, its booting steps).
-    pub thread_id: String,
     pub on_progress: Option<ProgressFn>,
 }
 

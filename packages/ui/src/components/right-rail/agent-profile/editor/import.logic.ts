@@ -1,5 +1,5 @@
 /**
- * The skill and command editor's other sources (agent profile spec §6):
+ * The skill and command editor's other sources:
  * Git URL and Upload scan into a checklist of candidates; Copy from agent
  * lists another agent's own items of the same kind.
  */

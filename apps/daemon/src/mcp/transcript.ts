@@ -1,5 +1,6 @@
-import { ACTIVE_SUBAGENT_STATUSES, anchorsCall, CALL_ROW_KINDS, commandDisplayDetail, compactionMarkerState, deriveAgentPanelModel, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isAgentOwnedActivity, isCompactionActivity, isHiddenGoalChange, isPlanImplementationMessage, parseGoalUpdatedPayload, reEmittedAssistantCopies, repairsReEmittedAssistantCopies, startedTurns, type RuntimeSubagent, type StartedTurn, type ThreadActivityItem, type ThreadItem, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
-import { capText, clipText, resultBytes } from "./result.ts";
+import { ACTIVE_SUBAGENT_STATUSES, agentCallOwnersOf, anchorsCall, CALL_ROW_KINDS, commandDisplayDetail, compactionMarkerState, deriveAgentPanelModel, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isAgentOwnedActivity, isCompactionActivity, isHiddenGoalChange, isPlanImplementationMessage, nonBlank, parseGoalUpdatedPayload, reEmittedAssistantCopies, repairsReEmittedAssistantCopies, startedTurns, type RuntimeSubagent, type StartedTurn, type ThreadActivityItem, type ThreadItem, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
+import { capText, clipText, fitJsonBytes, jsonBytes, resultBytes } from "./result.ts";
 
 type TranscriptInclude = "reasoning" | "tools" | "activity";
 export interface TranscriptEntry { turn: number | null; turnId: string | null; kind: "user" | "assistant" | "reasoning" | "tool" | "approval" | "question" | "subagent" | "plan" | "changes" | "compaction" | "error" | "warning" | "info"; createdAt: string; agentId?: string; text?: string;
@@ -11,7 +12,7 @@ export interface TranscriptEntry { turn: number | null; turnId: string | null; k
   attachments?: { name: string; type: string }[]; tool?: { type: string; title: string; status: string; command?: string; detail?: string; changedFiles?: string[] };
   /**
    * On a tool row only: where more of the call's output is read, by read_tool_output as `itemId`. The id of the latest
-   * of the call's rows whose payload the read cut (`payload.truncated`, §5.6) and the host stores whole — its completion
+   * of the call's rows whose payload the read cut (`payload.truncated`) and the host stores whole — its completion
    * or a denial, the row the GUI's "Load full output" reads; else, for a command that streamed output (`tool.output`
    * rows of `command_output`, which only the host can join whole), its latest command row, or — for an entry built from
    * its chunks alone, in a drill-in — its latest chunk. Absent when the snapshot shows neither.
@@ -87,17 +88,17 @@ const TOOL_KINDS = new Set(["tool.started", "tool.updated", "tool.completed", "t
 const SKIPPED_ACTIVITY = new Set(["tool.progress", "turn.proposed.delta", "turn.plan.updated", "hook.started", "hook.progress", "context-window.updated", "checkpoint.captured", "background.requested", "task-stop.requested", "task.progress", "task.updated"]);
 /**
  * A line of its own in the GUI's timeline, read as its summary: an `info` entry. An account or profile switch, a model reroute —
- * and every goal row the GUI shows (goals §8.4; `isHiddenGoalRow` is the one it does not): the provider's goal updates,
+ * and every goal row the GUI shows (`isHiddenGoalRow` is the one it does not): the provider's goal updates,
  * set to cleared, and a host `/goal`'s answer. One with the error tone — a goal that can't be met, a `/goal` command
  * that failed — is an error row first, as the GUI draws it.
  */
 const INFO_ACTIVITY = new Set(["session.identity-changed", "session.profile-changed", "model.rerouted", GOAL_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND]);
 
 /**
- * The goal row the GUI never shows, whatever else it shows (goals §8.4): a `progress` tick, the goal's heartbeat —
+ * The goal row the GUI never shows, whatever else it shows: a `progress` tick, the goal's heartbeat —
  * written under one stable id per thread (`goal-progress:<threadId>`) and replaced in place, it is the goal's latest
  * state, not the conversation. Hidden only when its payload parses, as in the GUI: a goal row it cannot read is its
- * generic row there, summary and all (goals §9), and an `info` entry here.
+ * generic row there, summary and all, and an `info` entry here.
  */
 function isHiddenGoalRow(a: ThreadActivityItem): boolean {
   if (a.activityKind !== GOAL_ACTIVITY_KIND) return false;
@@ -115,8 +116,6 @@ export const SUBAGENT_TEXT_CHARS = 200;
 
 type P = Record<string, unknown>;
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
-const nonBlank = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v : undefined);
-const asRecord = (v: unknown): P | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as P) : undefined);
 const subagentTitle = (title: string | null | undefined): string | null => (title == null ? null : clipText(title, SUBAGENT_TEXT_CHARS));
 /**
  * Label plus detail, as the GUI's row shows them; runtime.error and runtime.warning keep their text in
@@ -212,26 +211,6 @@ function codePointBytes(cp: number): number {
   return cp < 0x10000 ? 3 : 4;
 }
 
-/** A string's size inside a JSON result — escaped, UTF-8, quotes excluded — counted, never serialised. */
-function jsonTextBytes(text: string): number {
-  let bytes = 0;
-  for (const ch of text) bytes += codePointBytes(ch.codePointAt(0)!);
-  return bytes;
-}
-
-/** The longest head of `text`, whole code points, whose JSON size is at most `budget` bytes. */
-function headWithin(text: string, budget: number): { head: string; bytes: number } {
-  let bytes = 0;
-  let end = 0;
-  for (const ch of text) {
-    const cost = codePointBytes(ch.codePointAt(0)!);
-    if (bytes + cost > budget) break;
-    bytes += cost;
-    end += ch.length;
-  }
-  return { head: text.slice(0, end), bytes };
-}
-
 /**
  * `text` without its shortest tail of whole code points whose JSON size is at least `need` bytes, and that size: one
  * pass from the end, over the lost tail only. A surrogate pair goes whole; a lone surrogate is one code point too (JSON
@@ -272,12 +251,12 @@ function cutRow(entry: TranscriptEntry, need: number): { row: TranscriptEntry; s
   const row: TranscriptEntry = { ...entry };
   const parts: Part[] = [];
   const text = (value: string, set: (text: string) => void): void => {
-    const bytes = jsonTextBytes(value);
+    const bytes = jsonBytes(value);
     parts.push({ bytes, cut: (want) => {
       if (bytes <= ELLIPSIS_BYTES) return 0; // the mark would cost what the cut saves
-      const kept = headWithin(value, Math.max(0, bytes - want - ELLIPSIS_BYTES));
-      set(`${kept.head}…`);
-      return bytes - kept.bytes - ELLIPSIS_BYTES;
+      const head = fitJsonBytes(value, Math.max(0, bytes - want - ELLIPSIS_BYTES)).text;
+      set(`${head}…`);
+      return bytes - jsonBytes(head) - ELLIPSIS_BYTES;
     } });
   };
   const list = <T>(items: readonly T[], marker: (from: number) => T, set: (kept: T[]) => void): void => {
@@ -421,7 +400,7 @@ function fitEntries(entries: readonly Sized<TranscriptEntry>[], allowance: numbe
     if (gone.has(i) || detail === undefined) continue;
     const kept = clipText(detail, SHED_DETAIL_CHARS);
     if (kept === detail) continue;
-    const saved = jsonTextBytes(detail) - jsonTextBytes(kept);
+    const saved = jsonBytes(detail) - jsonBytes(kept);
     rows[i] = { row: { ...r.row, tool: { ...r.row.tool!, detail: kept } }, bytes: r.bytes - saved };
     sum -= saved;
   }
@@ -447,8 +426,6 @@ export function transcriptRange(turnCount: number, turns: number, beforeTurn?: n
   return { start: Math.max(1, end - Math.max(1, Math.floor(turns)) + 1), end };
 }
 
-const CALL_LIFECYCLE_KINDS = new Set(["tool.started", "tool.updated", "tool.completed", "tool.denied"]);
-
 /**
  * The owner an older log's UNSTAMPED output chunk takes. Claude wrote a subagent's command and file-change output with
  * no agent id while every other row of the call carried one (fixture claude/07); the adapter stamps the chunk now, but
@@ -466,17 +443,8 @@ function unstampedChunkOwner(items: readonly ThreadItem[]): (item: ThreadItem) =
     if (item.kind !== "activity" || item.activityKind !== "tool.output" || isAgentOwnedActivity(item)) return undefined;
     const callId = str(asRecord(item.payload)?.toolUseId);
     if (!callId) return undefined;
-    if (!owners) {
-      owners = new Map();
-      for (const row of items) {
-        if (row.kind !== "activity" || !CALL_LIFECYCLE_KINDS.has(row.activityKind)) continue;
-        const p = asRecord(row.payload);
-        const call = str(p?.toolUseId);
-        const owner = nonBlank(row.agentId) ?? nonBlank(p?.agentId);
-        if (call && owner) owners.set(call, owner);
-      }
-    }
-    return owners.get(callId);
+    owners ??= agentCallOwnersOf(items);
+    return owners.get(callId.trim());
   };
 }
 
@@ -521,16 +489,9 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
     const inheritedOwner = unstampedChunkOwner(snap.items);
     const ownerOf = (item: ThreadItem): string | undefined => item.agentId || inheritedOwner(item);
     const inScope = (item: ThreadItem): boolean => (opts.agentId ? ownerOf(item) === opts.agentId : !ownerOf(item) || isAgentAnchor(item));
-    // A call whose rows in the view are all turnless, ownerless and unclosed is no entry, as the GUI's timeline shows it
-    // none. The Claude normaliser writes no such rows any more — a woken parent's first message is held for the turn
-    // that opens, and the tail of a message whose turn ended rides that message's turn — but a log written before
-    // 2026-09-28 holds them: a parent call that started while no turn was open (the tail of an interrupted message;
-    // before the hold, every woken call) sent its start and any early input update turnless, and the next turn to open
-    // adopted it with one update on that turn. A rewind of that turn removes it with the rest, leaving the turnless
-    // rows as all there is of the call, which the GUI hides (the start as superseded, `startIsCallRow` in packages/ui
-    // entries.logic.ts; an update still in progress as a neutral row) — no running call, and a host's first load
-    // writes it no closer either. The calls a row of the view anchors — by its turn, its owner, or as the call's close
-    // (`anchorsCall`, the one rule in `@orquester/api`'s call-anchor.ts):
+    // A call whose rows in the view are all turnless, ownerless and unclosed is no entry, as in the GUI: logs written before
+    // 2026-09-28 can hold such rows once the turn that adopted the call is rewound. The calls a row of the view anchors
+    // (`anchorsCall`, the one rule, call-anchor.ts):
     const anchoredCalls = new Set<string>();
     for (const item of snap.items) {
       if (item.kind !== "activity" || !CALL_ROW_KINDS.has(item.activityKind) || !inScope(item)) continue;
@@ -619,11 +580,11 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
         const detail = p.itemType !== "command_execution" ? str(p.detail) : a.activityKind === "tool.started" ? undefined : commandDisplayDetail(p);
         if (detail) t.detail = detail;
         if (Array.isArray(p.changedFiles)) t.changedFiles = p.changedFiles.filter((f): f is string => typeof f === "string");
-        // Where the whole of what the read cut lives (`truncated`, the slimmer's promise, §5.6): the latest cut row of
+        // Where the whole of what the read cut lives (`truncated`, the slimmer's promise): the latest cut row of
         // those the host stores whole — the completion or a denial, the row the GUI's "Load full output" reads. Never
         // the start, where the read cut the call's input and no output, nor an update: ingestion stores a `tool.updated`
         // already cut, so its item holds nothing its row does not (the GUI's item read on a running call that streamed
-        // nothing reads that same preview back; one that streamed reads the call's join, GUI spec §6.3). The denial
+        // nothing reads that same preview back; one that streamed reads the call's join). The denial
         // half is forward-compatible: a denial carries no `data` today and is never cut on the wire, so it names no id
         // until one carries more than the read can show.
         if (p.truncated === true && (a.activityKind === "tool.completed" || a.activityKind === "tool.denied")) e.outputItemId = a.id;
@@ -722,7 +683,7 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
     // The roster folds these same rows (a resume reopens, "stopped" is "interrupted", a dead session
     // interrupts) and is what the GUI resolves a spawn row from, so it wins whenever it has the task.
     for (const [id, e] of tasks) { const row = roster.get(id); if (row) e.subagent = rosterView(row, grouped.progress); }
-    // Per-turn file changes from the checkpoints (§7.6 "changes").
+    // Per-turn file changes from the checkpoints.
     if (!opts.agentId) {
       for (const cp of snap.checkpoints) {
         if (!cp.turnId || !selected.has(cp.turnId) || !cp.files.length) continue;
@@ -752,7 +713,7 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
   // whose field it must leave room for. Only a shed one keeps TRANSCRIPT_HINT_BYTES free, plus that sentence and the
   // space the caller joins the two with.
   const frame = (covered: [number, number] | null, olderTurns: number, truncated: boolean, subagentsTruncated: boolean): number => resultBytes(shaped([], [], covered, olderTurns, truncated, subagentsTruncated));
-  const said = unavailable ? jsonTextBytes(unavailable.hint) : 0;
+  const said = unavailable ? jsonBytes(unavailable.hint) : 0;
   const budget = opts.maxChars - TRANSCRIPT_HINT_BYTES - (unavailable ? said + 1 : 0);
   const sizedEntries = sized(entries);
   const sizedAgents = sized(agents);
@@ -760,17 +721,15 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
   const agentBytes = contentBytes(sizedAgents.reduce((sum, a) => sum + a.bytes, 0), sizedAgents.length);
   const wholeHint = unavailable ? HINT_FIELD_BYTES + said : 0;
   if (frame(coveredOf(entries), start - 1, false, false) + entryBytes + agentBytes + wholeHint <= opts.maxChars) return result(entries, agents, false, false);
-  // Over it (§7.6 and its fix-round rulings), in the widest frame — `coveredTurns` and `olderTurns` at their most digits,
+  // Over it (the full-preview cap), in the widest frame — `coveredTurns` and `olderTurns` at their most digits,
   // as neither is known before the shed: the subagent list takes what the entries do not need and never less than
   // ROSTER_SHARE of the room when it needs it; the entries get exactly what it leaves.
   const widest: [number, number] | null = turnCount > 0 ? [turnCount, turnCount] : null;
   const room = budget - frame(widest, turnCount, true, true);
-  let listed = fitRoster(sizedAgents, Math.max(Math.floor(room * ROSTER_SHARE), room - entryBytes));
+  let listed = fitRoster(sizedAgents, Math.floor(room * ROSTER_SHARE));
   const fitted = fitEntries(sizedEntries, budget - frame(widest, turnCount, true, listed.trimmed) - listed.bytes);
   // What the entries leave unused goes back to the roster: one more pass over that room. It can only re-add rows,
   // the last dropped first (live ones, newest first), since the entries never used more than the first pass left.
-  // The first pass's `room − E` term is kept as ruled but has been redundant since this pass: on a shed result it
-  // always trims the roster, so this pass still runs and finds the same rows. It spares nothing.
   if (listed.trimmed) listed = fitRoster(sizedAgents, room - fitted.bytes);
   return result(fitted.entries, listed.rows, true, listed.trimmed);
 }

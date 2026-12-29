@@ -32,7 +32,7 @@ const ProjectList: React.FC = () => {
   const open = useOpenTabs();
 
   // Archived projects are hidden here exactly as in the sidebar's ProjectList:
-  // archived means "no navigation into it, unarchive first" (spec). The store
+  // archived means "no navigation into it, unarchive first". The store
   // keeps the full unfiltered list — other lookups depend on it.
   const visibleProjects = projects.filter((p) => !p.isArchived);
 

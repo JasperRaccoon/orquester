@@ -18,7 +18,9 @@ use rt::abort::{AbortSignal, node_abort_error};
 use rt::console::Logger;
 use rt::date::{self, Date};
 use rt::events::Subscription;
-use rt::{Promise, crypto, json, path, sort, spawn};
+use rt::json::{self, Value};
+use rt::{Promise, crypto, path, sort, spawn};
+use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -190,6 +192,8 @@ pub struct FakeFs {
     pub dirs: RefCell<IndexSet<String>>,
     /// Absolute path → refusal `read_clone_file` reports.
     pub refusals: RefCell<IndexMap<String, CloneFileRefusal>>,
+    /// Absolute path → message of the EIO error a write there fails with.
+    pub write_fails: RefCell<IndexMap<String, String>>,
     /// Clone root → paths git tracks there.
     pub tracked: RefCell<IndexMap<String, IndexSet<String>>>,
     /// Clone roots where every git call fails.
@@ -216,6 +220,7 @@ impl FakeFs {
             files: RefCell::default(),
             dirs: RefCell::default(),
             refusals: RefCell::default(),
+            write_fails: RefCell::default(),
             tracked: RefCell::default(),
             git_fails: RefCell::default(),
             git_hangs: Cell::new(false),
@@ -372,6 +377,9 @@ impl SecretFilesFileOps for FakeFs {
         if !self.dirs.borrow().contains(&path::dirname(&abs)) {
             return Err(CloneFileError::parent_missing("no parent").into());
         }
+        if let Some(message) = self.write_fails.borrow().get(&abs) {
+            return Err(rt::Error::new(message.clone()).with_code("EIO"));
+        }
         let on_before_write = self.on_before_write.borrow().clone();
         if let Some(on_before_write) = on_before_write {
             on_before_write(&abs);
@@ -488,6 +496,11 @@ impl SecretFilesTimers for FakeTimers {
 
 pub const WS: &str = "acme";
 pub const REPO: &str = "github.com/acme/engine";
+
+/// `{ workspace: WS, repoKey: REPO, …fields }`.
+pub fn of_vault(fields: Value) -> Value {
+    json::with(json!({ "workspace": WS, "repoKey": REPO }), fields)
+}
 
 /// The root of the clone `name` in [`WS`].
 pub fn root(name: &str) -> String {

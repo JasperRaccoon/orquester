@@ -12,6 +12,7 @@ import { mapKeyboardEvent, type KeyboardEventLike, type KeyPhase } from "./keyma
 import { createPointerThrottle, type PointerThrottle } from "./pointer.ts";
 import { ScreenshotPollSession } from "./screenshots.ts";
 import { ServeEmuSession } from "./serveEmu.ts";
+import { IDLE_DUO_CONTROL, type DuoCommand, type DuoControlState } from "./duoControl.ts";
 import { ServeSimH264Session } from "./serveSimH264.ts";
 import { ServeSimInputSocket, type ServeSimButton } from "./serveSimInput.ts";
 import { ServeSimMjpegSession } from "./serveSimMjpeg.ts";
@@ -23,9 +24,9 @@ import {
   type DevicePlatform,
   type DeviceScreenConfig,
   type DeviceStreamState,
-  type DeviceStreamStats,
   type DeviceTransport,
   type DeviceVideoSession,
+  type SentText,
   type TouchPhase
 } from "./types.ts";
 
@@ -38,8 +39,6 @@ export interface DeviceStreamUrls {
   readonly video: string;
   /** iOS: the serve-sim helper input WebSocket. Android input rides the video socket. */
   readonly input?: string;
-  /** iOS: MJPEG URL, when it isn't `video` with `stream.avcc` → `stream.mjpeg`. */
-  readonly mjpeg?: string;
   /** Android: screenshot URL for browsers that can't decode H.264. */
   readonly screenshot?: string;
   /**
@@ -70,8 +69,6 @@ export interface DeviceStreamHandle {
   readonly canvas: HTMLCanvasElement | null;
   readonly state: DeviceStreamState;
   readonly error: DeviceStreamError | null;
-  /** Refreshed once a second while connected (debug tooltip). */
-  readonly stats: DeviceStreamStats | null;
   /** The transport in use, or null while capabilities are probed. */
   readonly transport: DeviceTransport | null;
   /** iOS: serve-sim's screen config; Android: the decoded frame size. */
@@ -84,10 +81,17 @@ export interface DeviceStreamHandle {
   sendButton(name: DeviceButton): boolean;
   /** Map a browser key event to the device; false when unmapped or not sent. */
   sendKey(event: KeyboardEventLike, phase: KeyPhase): boolean;
+  /** Let go of every key held on the device (the view lost the keyboard, so their keyups never come). */
+  releaseKeys(): void;
   /** Android: chunked text; iOS: US-layout keystrokes (printable ASCII only). */
-  sendText(text: string): boolean;
+  sendText(text: string): SentText;
   /** iOS: turn the simulator (serve-sim's orientation message); false on Android or before input is ready. */
   sendOrientation(orientation: DeviceOrientation): boolean;
+  /** iOS: a touch in the raw framebuffer (0..1), for a view that maps the panel itself. */
+  sendRawTouch(phase: TouchPhase, x: number, y: number): void;
+  /** iPhone Duo: queue a hinge command; {@link duoControl} tells what became of it. */
+  controlDuo(command: DuoCommand): void;
+  readonly duoControl: DuoControlState;
 }
 
 const IOS_BUTTONS: Record<DeviceButton, ServeSimButton | null> = {
@@ -119,9 +123,16 @@ interface Channels {
   emu: ServeEmuSession | null;
   sim: ServeSimInputSocket | null;
   throttle: PointerThrottle | null;
+  rawThrottle: PointerThrottle | null;
 }
 
-const NO_CHANNELS: Channels = { video: null, emu: null, sim: null, throttle: null };
+const NO_CHANNELS: Channels = { video: null, emu: null, sim: null, throttle: null, rawThrottle: null };
+
+/** A key held on the device, by its physical key: how to let go of it, and how to press it again. */
+interface HeldKey {
+  readonly up: () => boolean;
+  readonly down: () => boolean;
+}
 
 export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHandle {
   const { platform, urls, enabled, hostCaps } = options;
@@ -132,10 +143,11 @@ export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHa
   const [fallback, setFallback] = useState<{ video: string; transport: DeviceTransport } | null>(null);
   const [state, setState] = useState<DeviceStreamState>("closed");
   const [error, setError] = useState<DeviceStreamError | null>(null);
-  const [stats, setStats] = useState<DeviceStreamStats | null>(null);
   const [screenConfig, setScreenConfig] = useState<DeviceScreenConfig | null>(null);
   const [inputReady, setInputReady] = useState(false);
+  const [duoControl, setDuoControl] = useState<DuoControlState>(IDLE_DUO_CONTROL);
   const channels = useRef<Channels>(NO_CHANNELS);
+  const heldKeys = useRef(new Map<string, HeldKey>());
   const latest = useRef(options);
   latest.current = options;
 
@@ -193,10 +205,9 @@ export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHa
     // A direct route's ticket is read at every connect, so a renewed one needs no reconnect.
     const at = (url: string): StreamUrl => (latest.current.urls.query ? () => withQueryParams(url, { ...(latest.current.urls.query?.() ?? {}) }) : url);
     const common = { canvas, onFrame, onState, onWarning };
-    const next: Channels = { video: null, emu: null, sim: null, throttle: null };
+    const next: Channels = { ...NO_CHANNELS };
     setState("connecting");
     setError(null);
-    setStats(null);
 
     if (platform === "android") {
       if (transport === "screenshots") {
@@ -219,17 +230,26 @@ export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHa
         next.video = next.emu;
       }
     } else {
-      next.video =
+      let panel: number | undefined;
+      const video =
         transport === "serve-sim-h264"
           ? new ServeSimH264Session({ ...common, ...auth, url: at(serveSimStreamUrl(urls.video, "stream.avcc")) })
-          : new ServeSimMjpegSession({ ...common, ...auth, url: at(urls.mjpeg ?? serveSimStreamUrl(urls.video, "stream.mjpeg")) });
+          : new ServeSimMjpegSession({ ...common, ...auth, url: at(serveSimStreamUrl(urls.video, "stream.mjpeg")) });
+      next.video = video;
       if (urls.input) {
         next.sim = new ServeSimInputSocket({
           url: at(urls.input),
           onWarning,
           onReady: onInputReady,
           onScreenConfig: (config) => {
-            if (open) setScreenConfig(config);
+            if (!open) return;
+            // serve-sim repeats itself: an equal report must not end a touch under way.
+            setScreenConfig((current) => (JSON.stringify(current) === JSON.stringify(config) ? current : config));
+            if (panel !== undefined && config.screenId !== undefined && config.screenId !== panel) video.reopen();
+            panel = config.screenId ?? panel;
+          },
+          onDuoControl: (control) => {
+            if (open) setDuoControl(control);
           }
         });
       }
@@ -238,24 +258,24 @@ export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHa
       if (next.emu) next.emu.sendTouch(phase, x, y);
       else next.sim?.sendTouch(phase, x, y);
     });
+    next.rawThrottle = createPointerThrottle((phase, x, y) => next.sim?.sendRawTouch(phase, x, y));
     channels.current = next;
-
-    const statsTimer = setInterval(() => {
-      if (open && next.video) setStats(next.video.stats());
-    }, 1_000);
 
     return () => {
       open = false;
-      clearInterval(statsTimer);
       next.throttle?.dispose();
+      next.rawThrottle?.dispose();
       next.video?.close();
       next.emu?.close();
       next.sim?.close();
       if (channels.current === next) channels.current = NO_CHANNELS;
+      // The host lets go of the keys of a closed connection.
+      heldKeys.current.clear();
+      setDuoControl(IDLE_DUO_CONTROL);
       setState("closed");
       setInputReady(false);
     };
-  }, [enabled, canvas, transport, platform, urls.video, urls.input, urls.mjpeg, urls.screenshot, authKey]);
+  }, [enabled, canvas, transport, platform, urls.video, urls.input, urls.screenshot, authKey]);
 
   const sendTouch = useCallback((phase: TouchPhase, x: number, y: number) => {
     channels.current.throttle?.push(phase, x, y);
@@ -271,29 +291,70 @@ export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHa
     [platform]
   );
 
+  const releaseKeys = useCallback(() => {
+    const held = [...heldKeys.current.values()];
+    heldKeys.current.clear();
+    for (const key of held) key.up();
+  }, []);
+
+  /** macOS sends no keyup for the keys of a Cmd chord: they end with Cmd. Other modifiers get theirs. */
+  const releaseChord = useCallback(() => {
+    for (const [code, key] of heldKeys.current) {
+      if (/^(?:Shift|Control|Alt|Meta)/.test(code)) continue;
+      heldKeys.current.delete(code);
+      key.up();
+    }
+  }, []);
+
   const sendKey = useCallback(
     (event: KeyboardEventLike, phase: KeyPhase): boolean => {
       const { emu, sim } = channels.current;
+      // A key goes up as it went down, whatever modifiers are left by then.
+      const held = heldKeys.current.get(event.code);
+      if (phase === "up" && held) {
+        heldKeys.current.delete(event.code);
+        const sent = held.up();
+        if (event.key === "Meta") releaseChord();
+        return sent;
+      }
       const action = mapKeyboardEvent(platform, event, phase);
       if (!action) return false;
+      const press = (down: () => boolean, up: () => boolean): boolean => {
+        if (phase === "up") return up();
+        const sent = down();
+        if (sent) heldKeys.current.set(event.code, { down, up });
+        return sent;
+      };
       switch (action.kind) {
         case "hid":
-          return sim?.sendKey(action.type, action.usage, action.key) ?? false;
+          return press(
+            () => sim?.sendKey("down", action.usage, action.key) ?? false,
+            () => sim?.sendKey("up", action.usage) ?? false
+          );
         case "android-key":
-          return emu?.sendKey(action.keycode, action.action, action.metaState) ?? false;
+          return press(
+            () => emu?.sendKey(action.keycode, "down", action.metaState) ?? false,
+            () => emu?.sendKey(action.keycode, "up", action.metaState) ?? false
+          );
         case "text":
-          return emu?.sendText(action.text) ?? false;
+          return (emu?.sendText(action.text).sent ?? 0) > 0;
         case "button":
           return emu?.sendButton(action.button) ?? false;
       }
     },
-    [platform]
+    [platform, releaseChord]
   );
 
   const sendText = useCallback(
-    (text: string): boolean => {
+    (text: string): SentText => {
       const { emu, sim } = channels.current;
-      return (platform === "android" ? emu?.sendText(text) : sim?.sendText(text)) ?? false;
+      if (platform === "android") return emu?.sendText(text) ?? { sent: 0, problem: null };
+      // Typed as keystrokes, the text would turn into shortcuts under a held Ctrl or Cmd (a paste's own).
+      const held = [...heldKeys.current.values()];
+      for (const key of held) key.up();
+      const result = sim?.sendText(text) ?? { sent: 0, problem: null };
+      for (const key of held) key.down();
+      return result;
     },
     [platform]
   );
@@ -303,19 +364,30 @@ export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHa
     [platform]
   );
 
+  const sendRawTouch = useCallback((phase: TouchPhase, x: number, y: number) => {
+    channels.current.rawThrottle?.push(phase, x, y);
+  }, []);
+
+  const controlDuo = useCallback((command: DuoCommand) => {
+    channels.current.sim?.controlDuo(command);
+  }, []);
+
   return {
     canvas,
     // Before the connect effect runs (or while capabilities are probed) an enabled stream is connecting.
     state: enabled ? (transport && state !== "closed" ? state : "connecting") : "closed",
     error: enabled ? error : null,
-    stats,
     transport,
     screenConfig,
     inputReady,
     sendTouch,
     sendButton,
     sendKey,
+    releaseKeys,
     sendText,
-    sendOrientation
+    sendOrientation,
+    sendRawTouch,
+    controlDuo,
+    duoControl
   };
 }

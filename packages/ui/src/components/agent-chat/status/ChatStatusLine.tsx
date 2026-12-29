@@ -1,8 +1,8 @@
 /**
- * The status line that sits between the timeline and the banner dock (§7.6):
- * what the agent is doing and for how long, then on the right the thread's goal
- * (goals §8.2), its plan, the files of the last checkpoint, the chat's Orquester
- * tools (unified MCP §9.2) and how full the context is.
+ * The status line that sits between the timeline and the banner dock:
+ * what the agent is doing and for how long, then on the right the thread's goal,
+ * its plan, the files of the last checkpoint, the chat's Orquester
+ * tools and how full the context is.
  *
  * Quiet by default: an idle chat reads "Ready" and nothing on the line has a
  * colour. The moving bars (`ActivityPulse`) mean the turn is running; a red dot
@@ -90,7 +90,7 @@ export function ChatStatusLine({
       {/* Inset to the composer's own text, so the two read as one column. */}
       <div className="mx-auto flex h-8 w-full max-w-3xl min-w-0 items-center gap-0.5 pl-4 pr-2.5 text-xs coarse:h-9 short:h-6 coarse:short:h-8">
         <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-          {status.live ? <ActivityPulse size={10} /> : status.tone === "danger" ? <StatusDot tone="danger" size="xs" /> : null}
+          {status.live ? <ActivityPulse size={10} /> : status.tone === "danger" ? <StatusDot tone="danger" /> : null}
           <span
             className={cn(
               "min-w-0 truncate",
@@ -107,14 +107,13 @@ export function ChatStatusLine({
           ) : null}
         </span>
 
-        {/* Goals §8.2: the goal's slot, before the plan chip. The chip renders
+        {/* The goal's slot, before the plan chip. The chip renders
             nothing for a finished goal, so the line never keeps a gap. A
-            goal a deploy holds (§5.7) keeps the in-motion tone. */}
+            goal a deploy holds keeps the in-motion tone. */}
         {goal !== null ? (
           <GoalChip
             sessionId={sessionId}
             goal={goal}
-            turnRunning={status.ticking}
             heldForUpdate={goalHeldForUpdate}
             actions={goalActions}
             actionsNote={goalActionsNote}
@@ -140,7 +139,7 @@ export function ChatStatusLine({
           </span>
         ) : null}
 
-        {/* Unified MCP §7.6: this chat's Orquester tool grants, before the
+        {/* This chat's Orquester tool grants, before the
             context meter; it renders nothing until the daemon answered. */}
         <ToolsChip sessionId={sessionId} />
 
@@ -157,5 +156,3 @@ export function ChatStatusLine({
     </div>
   );
 }
-
-export default ChatStatusLine;

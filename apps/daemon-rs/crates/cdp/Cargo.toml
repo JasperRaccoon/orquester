@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 rt.workspace = true
 ws.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 tokio.workspace = true

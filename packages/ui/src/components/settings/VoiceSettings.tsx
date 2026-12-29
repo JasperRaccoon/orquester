@@ -3,9 +3,8 @@ import { SPEECH_RATE, speechLanguages, speechModels, type SpeechLanguage, type S
 import { DEFAULT_VOICE, type VoicePreferences } from "../../lib/voice/preferences";
 import { useAppStore } from "../../store/app";
 import { captureVoice, microphoneProblem } from "../../lib/voice/capture";
-import { Button } from "../ui";
+import { Button, Segmented } from "../ui";
 import {
-  SegmentedControl,
   SelectField,
   SettingRow,
   SettingsFold,
@@ -111,8 +110,9 @@ export function VoiceSettings() {
               label="Shortcut"
               description="⌘/Ctrl+Shift+D. Auto: tap to start and stop, or hold while you talk."
             >
-              <SegmentedControl
-                ariaLabel="Dictation shortcut"
+              <Segmented
+                wrap
+                label="Dictation shortcut"
                 options={shortcutOptions}
                 value={prefs.shortcut}
                 onChange={(shortcut) => change({ shortcut })}

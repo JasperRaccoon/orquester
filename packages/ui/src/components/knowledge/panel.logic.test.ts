@@ -41,7 +41,7 @@ describe("the similar section", () => {
       similar("ke_bbbbbbbbbbb6", { similarity: null, reasons: [concepts(1)] }, { savedAt: "2026-10-05T00:00:00Z" }),
       similar("ke_bbbbbbbbbbb5", { similarity: null, reasons: [concepts(1)] }, { savedAt: "2026-10-05T00:00:00Z" })
     ];
-    const { items: ordered } = similarSection(detail({ similar: items }));
+    const ordered = similarSection(detail({ similar: items }));
     assert.deepEqual(
       ordered.map((i) => i.entry.id.slice(-1)),
       ["4", "2", "1", "3", "6", "5"]
@@ -51,7 +51,7 @@ describe("the similar section", () => {
 
   it("never lists the entry itself or one entry twice, and at most eight", () => {
     const many = Array.from({ length: 12 }, (_, i) => similar(`ke_cccccccccc${String(i).padStart(2, "0")}`, { similarity: 0.9 - i / 100 }));
-    const { items } = similarSection(detail({ similar: [similar(SELF, { similarity: 1 }), ...many, many[0]!] }));
+    const items = similarSection(detail({ similar: [similar(SELF, { similarity: 1 }), ...many, many[0]!] }));
     assert.equal(items.length, 8);
     assert.ok(!items.some((i) => i.entry.id === SELF));
     assert.equal(new Set(items.map((i) => i.entry.id)).size, items.length);
@@ -61,12 +61,12 @@ describe("the similar section", () => {
   it("falls back to the concept-related entries from a daemon without `similar`", () => {
     const related = [summary({ id: "ke_dddddddddddd" }), summary({ id: SELF }), summary({ id: "ke_eeeeeeeeeeee" })];
     const section = similarSection(detail({ related }));
-    assert.deepEqual(section.items.map((i) => i.entry.id), ["ke_dddddddddddd", "ke_eeeeeeeeeeee"], "in the daemon's order");
+    assert.deepEqual(section.map((i) => i.entry.id), ["ke_dddddddddddd", "ke_eeeeeeeeeeee"], "in the daemon's order");
   });
 
   it("keeps an empty `similar` (a current daemon found nothing) instead of falling back", () => {
     const section = similarSection(detail({ similar: [], related: [summary({ id: "ke_dddddddddddd" })] }));
-    assert.deepEqual(section, { items: [] });
+    assert.deepEqual(section, []);
   });
 
   it("lists every entry the panel shows for staleness", () => {
@@ -175,7 +175,7 @@ describe("disagreements, distinctive concepts and concept merges (phase 2)", () 
   });
 
   it("labels a contradiction first among an entry's reasons", () => {
-    const { items } = similarSection({
+    const items = similarSection({
       entry: entry({ id: SELF }),
       related: [],
       similar: [item("ke_two", [{ kind: "meaning", similarity: 0.6 }, { kind: "contradicts", source: "graph", pairs: [pair], note: null }])]

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import fsPromises, { copyFile, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { Readable } from "node:stream";
@@ -10,20 +11,16 @@ import test from "node:test";
 import { ANDROID_SYSTEM_IMAGE, DEFAULT_DEVICES_SETTINGS, deviceProfile, type DevicesSettings } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
+import { write as touch } from "../../fs-testing.ts";
 import type { ExecFn } from "../android/exec.ts";
 import { LOCAL_EXECUTOR } from "../android/executor.ts";
 import { isProcessAlive, waitForExit } from "../android/procs.ts";
 import { readHostState, writeHostState } from "../android/state.ts";
-import type { KvmProbe } from "../android/readiness.ts";
 import { createDeviceToolchain, DEVICE_TOOL_VERSIONS } from "../toolchain/index.ts";
+import { testLease } from "../testing.ts";
 import { LocalAndroidHost } from "./local-android.ts";
 
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
-
-async function touch(path: string, text = ""): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
 
 interface Harness {
   appDir: string;
@@ -32,10 +29,9 @@ interface Harness {
   leases: StoredDeviceLease[];
   /** serial → process, for the fake `adb emu kill`. */
   emulators: Map<string, ChildProcess>;
-  settings: DevicesSettings;
 }
 
-async function withHost(options: { kvm?: KvmProbe; java?: boolean; sdk?: boolean }, run: (h: Harness) => Promise<void>): Promise<void> {
+async function withHost(options: { java?: boolean; sdk?: boolean }, run: (h: Harness) => Promise<void>): Promise<void> {
   const appDir = await mkdtemp(join(tmpdir(), "orq-devices-local-"));
   const calls: string[][] = [];
   const emulators = new Map<string, ChildProcess>();
@@ -58,17 +54,17 @@ async function withHost(options: { kvm?: KvmProbe; java?: boolean; sdk?: boolean
   };
   const settings: DevicesSettings = { ...DEFAULT_DEVICES_SETTINGS, android: { ...DEFAULT_DEVICES_SETTINGS.android, enabled: true, profiles: ["pixel-9"] } };
   const leases: StoredDeviceLease[] = [];
-  const toolchain = createDeviceToolchain({ appDir, env: { PATH: process.env.PATH }, logger: quiet, exec, nodePath: process.execPath, npmCli: null });
+  const toolchain = createDeviceToolchain({ appDir, env: { PATH: process.env.PATH }, exec, nodePath: process.execPath, npmCli: null });
   if (options.sdk) {
     const sdk = toolchain.layout.sdk;
     for (const file of ["cmdline-tools/latest/bin/sdkmanager", "cmdline-tools/latest/bin/avdmanager", "platform-tools/adb", "emulator/emulator", `${ANDROID_SYSTEM_IMAGE.split(";").join("/")}/system.img`]) await touch(join(sdk, file));
   }
   const host = new LocalAndroidHost(
-    { toolchain, logger: quiet, exec, probeKvm: async () => options.kvm ?? { access: "direct" } },
+    { toolchain, logger: quiet, exec, probeKvm: async () => ({ access: "direct" }) },
     { settings: () => settings, activeLeases: () => leases }
   );
   try {
-    await run({ appDir, host, exec: calls, leases, emulators, settings });
+    await run({ appDir, host, exec: calls, leases, emulators });
   } finally {
     await host.dispose();
     for (const child of emulators.values()) child.kill("SIGKILL");
@@ -76,21 +72,7 @@ async function withHost(options: { kvm?: KvmProbe; java?: boolean; sdk?: boolean
   }
 }
 
-const lease = (id: string, deviceId: string): StoredDeviceLease => ({
-  id,
-  threadId: "t",
-  hostId: "local",
-  deviceId,
-  platform: "android",
-  profile: "pixel-9",
-  name: "Pixel 9",
-  osVersion: "Android 15",
-  state: "ready",
-  controller: "agent",
-  openedBy: "agent",
-  createdAt: "a",
-  lastUsedAt: "b"
-});
+const lease = (id: string, deviceId: string) => testLease({ id, deviceId });
 
 /** A stand-in emulator: `sleep` renamed so its comm reads like QEMU, with the appdir marker in its environment. */
 async function fakeEmulator(appDir: string, avdHome: string): Promise<ChildProcess> {
@@ -149,7 +131,7 @@ test("boot: refused while the host is not ready, and for iOS profiles", async ()
 
 test("restart: reattach to an emulator a live lease holds, reap one no lease holds and a stray; release stops it", async () => {
   await withHost({}, async ({ appDir, host, leases, emulators }) => {
-    const avd = createDeviceToolchain({ appDir, env: {}, logger: quiet, npmCli: null }).layout;
+    const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;
     const kept = await fakeEmulator(appDir, avd.avd);
     const orphan = await fakeEmulator(appDir, avd.avd);
     const stray = await fakeEmulator(appDir, avd.avd);
@@ -190,9 +172,125 @@ test("restart: reattach to an emulator a live lease holds, reap one no lease hol
   });
 });
 
+test("an emulator that dies by itself is no longer listed and frees its slot", async () => {
+  await withHost({}, async ({ appDir, host, leases, emulators }) => {
+    const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;
+    const alive = await fakeEmulator(appDir, avd.avd);
+    const dying = await fakeEmulator(appDir, avd.avd);
+    emulators.set("emulator-5586", alive);
+    emulators.set("emulator-5588", dying);
+    const record = (serial: string, pid: number, leaseId: string) => ({ serial, pid, pgid: pid, consolePort: Number(serial.slice(9)), grpcPort: 8570, profile: "pixel-9", avd: "orq-pixel-9", leaseId, golden: false, startedAt: "", logPath: "" });
+    await mkdir(dirname(avd.stateFile), { recursive: true });
+    await writeHostState(avd.stateFile, { version: 1, hub: null, emulators: [record("emulator-5586", alive.pid!, "a"), record("emulator-5588", dying.pid!, "b")], extra: {} });
+    leases.push(lease("a", "emulator-5586"), lease("b", "emulator-5588"));
+    await host.reattach();
+    assert.equal(host.capacity().used, 2);
+    const exited = once(dying, "exit");
+    dying.kill("SIGKILL");
+    await exited;
+    await host.start();
+    assert.deepEqual((await host.listDevices()).map((device) => device.id), ["emulator-5586"]);
+    assert.equal(host.capacity().used, 1);
+    assert.deepEqual((await readHostState(avd.stateFile)).emulators.map((entry) => entry.serial), ["emulator-5586"]);
+  });
+});
+
+test("a running emulator whose process cannot be read (out of file descriptors) keeps its slot and its lease", async (t) => {
+  await withHost({}, async ({ appDir, host, leases, emulators }) => {
+    const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;
+    const alive = await fakeEmulator(appDir, avd.avd);
+    emulators.set("emulator-5586", alive);
+    const pid = alive.pid!;
+    const hub = { pid: 999_999, port: 1, startedAt: "" };
+    await mkdir(dirname(avd.stateFile), { recursive: true });
+    await writeHostState(avd.stateFile, {
+      version: 1,
+      hub,
+      emulators: [{ serial: "emulator-5586", pid, pgid: pid, consolePort: 5586, grpcPort: 8570, profile: "pixel-9", avd: "orq-pixel-9", leaseId: "live", golden: false, startedAt: "", logPath: "" }],
+      extra: {}
+    });
+    leases.push(lease("live", "emulator-5586"));
+    const read = fsPromises.readFile;
+    t.mock.method(fsPromises, "readFile", ((path, ...rest) =>
+      String(path).startsWith("/proc/") ? Promise.reject(Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })) : read(path, ...rest)) as typeof read);
+    syncBuiltinESMExports();
+    try {
+      // The records are kept; only the search for strays fails.
+      await assert.rejects(host.reattach(), { code: "EMFILE" });
+      await host.start();
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual((await host.listDevices()).map((device) => [device.id, device.leaseId]), [["emulator-5586", "live"]]);
+    assert.equal(await isProcessAlive(pid), true);
+    await host.shutdown("emulator-5586");
+    assert.deepEqual((await readHostState(avd.stateFile)).hub, hub, "a hub nobody could ask about stays recorded");
+  });
+});
+
+test("a record that cannot be read at start stops, starts and overwrites nothing; it is read again and reattached to", async () => {
+  await withHost({}, async ({ appDir, host, leases, emulators }) => {
+    const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;
+    const running = await fakeEmulator(appDir, avd.avd);
+    emulators.set("emulator-5586", running);
+    leases.push(lease("live", "emulator-5586"));
+    // A dir in its place: the read fails (EISDIR).
+    await mkdir(avd.stateFile, { recursive: true });
+    await assert.rejects(host.reattach(), { code: "EISDIR" });
+    await host.start();
+    await assert.rejects(host.ensureReady(new AbortController().signal, () => undefined, []), { code: "UNAVAILABLE", message: /cannot be read/ });
+    assert.equal((await stat(avd.stateFile)).isDirectory(), true);
+    assert.equal(await isProcessAlive(running.pid!), true);
+    await rm(avd.stateFile, { recursive: true });
+    await writeHostState(avd.stateFile, {
+      version: 1,
+      hub: null,
+      emulators: [{ serial: "emulator-5586", pid: running.pid!, pgid: running.pid!, consolePort: 5586, grpcPort: 8570, profile: "pixel-9", avd: "orq-pixel-9", leaseId: "live", golden: false, startedAt: "", logPath: "" }],
+      extra: {}
+    });
+    await host.start();
+    assert.deepEqual((await host.listDevices()).map((device) => [device.id, device.leaseId]), [["emulator-5586", "live"]]);
+    assert.equal(await isProcessAlive(running.pid!), true);
+  });
+});
+
+test("an emulator whose stop failed holds no slot, and a later sample stops it", async (t) => {
+  await withHost({}, async ({ appDir, host, leases, emulators }) => {
+    const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;
+    const running = await fakeEmulator(appDir, avd.avd);
+    emulators.set("emulator-5586", running);
+    await mkdir(dirname(avd.stateFile), { recursive: true });
+    await writeHostState(avd.stateFile, {
+      version: 1,
+      hub: null,
+      emulators: [{ serial: "emulator-5586", pid: running.pid!, pgid: running.pid!, consolePort: 5586, grpcPort: 8570, profile: "pixel-9", avd: "orq-pixel-9", leaseId: "live", golden: false, startedAt: "", logPath: "" }],
+      extra: {}
+    });
+    leases.push(lease("live", "emulator-5586"));
+    await host.reattach();
+    const read = fsPromises.readFile;
+    t.mock.method(fsPromises, "readFile", ((path, ...rest) =>
+      String(path).startsWith("/proc/") ? Promise.reject(Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })) : read(path, ...rest)) as typeof read);
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(host.release(lease("live", "emulator-5586"), { shutdown: true }), { code: "EMFILE" });
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    assert.equal(host.capacity().used, 0);
+    assert.deepEqual(await host.listDevices(), []);
+    assert.equal(await isProcessAlive(running.pid!), true);
+    await host.start();
+    assert.equal(await waitForExit(running.pid!, 5_000), true);
+    assert.deepEqual((await readHostState(avd.stateFile)).emulators, []);
+  });
+});
+
 test("teardown (plugin off): every emulator stops, then the hub, agent-device and the adb server; no boot starts after", async () => {
   await withHost({}, async ({ appDir, host, leases, emulators, exec }) => {
-    const avd = createDeviceToolchain({ appDir, env: {}, logger: quiet, npmCli: null }).layout;
+    const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;
     const kept = await fakeEmulator(appDir, avd.avd);
     emulators.set("emulator-5586", kept);
     try {
@@ -219,9 +317,9 @@ test("teardown (plugin off): every emulator stops, then the hub, agent-device an
 
 test("teardown while hub health is pending leaves no hub or later agent daemon", async (t) => {
   await withHost({ sdk: true }, async ({ appDir, host, exec }) => {
-    const toolchain = createDeviceToolchain({ appDir, env: {}, logger: quiet, npmCli: null });
+    const toolchain = createDeviceToolchain({ appDir, env: {}, npmCli: null });
     // The external SDK fixture makes a real marker through the normal toolchain entry point.
-    const avdCreator = createDeviceToolchain({ appDir, env: {}, logger: quiet, npmCli: null, exec: async (_command, args) => {
+    const avdCreator = createDeviceToolchain({ appDir, env: {}, npmCli: null, exec: async (_command, args) => {
       const path = args[args.indexOf("--path") + 1]!;
       await touch(join(path, "config.ini"), "hw.lcd.width=1080\nhw.lcd.height=2424\n");
       await touch(join(dirname(path), `${args[args.indexOf("--name") + 1]}.ini`));
@@ -278,7 +376,7 @@ test("uploads land in their own 0700 dir with a safe name", async () => {
 test("agent-device: the pinned CLI under this node with the private env; refused until installed", async () => {
   await withHost({}, async ({ appDir, host }) => {
     assert.throws(() => host.agentDeviceCommand(), /not installed/);
-    const toolchain = createDeviceToolchain({ appDir, env: {}, logger: quiet, npmCli: null });
+    const toolchain = createDeviceToolchain({ appDir, env: {}, npmCli: null });
     const dir = join(toolchain.layout.tools, `agent-device@${DEVICE_TOOL_VERSIONS["agent-device"]}`);
     await touch(join(dir, "node_modules", "agent-device", "bin", "agent-device.mjs"));
     await touch(join(dir, ".install-complete"));

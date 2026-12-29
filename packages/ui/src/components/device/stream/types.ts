@@ -1,6 +1,5 @@
 /**
- * Shared shapes of the browser-side device stream: the session state machine,
- * stats for the debug tooltip and errors.
+ * Shared shapes of the browser-side device stream: the session state machine and its errors.
  */
 
 export type { DevicePlatform } from "@orquester/api";
@@ -23,6 +22,9 @@ export type DeviceButton = "home" | "back" | "recents" | "power";
 
 export type DeviceOrientation = "portrait" | "portrait_upside_down" | "landscape_left" | "landscape_right";
 
+/** The iPhone Duo's named hinge poses. */
+export type DuoPose = "closed" | "book" | "open" | "laptop" | "tent";
+
 /** The device's screen as its host reports it (serve-sim `0x82`, or the decoded Android frame). */
 export interface DeviceScreenConfig {
   readonly width: number;
@@ -30,6 +32,25 @@ export interface DeviceScreenConfig {
   readonly orientation: DeviceOrientation;
   /** serve-sim: another client holds the simulator's input. */
   readonly inputUnavailable?: boolean;
+  /** A research iPhone's bridge: text can be sent as text frames instead of keystrokes. */
+  readonly acceptsText?: boolean;
+  /** iPhone Duo: the display the device shows now, 1 (cover) or 3 (inner). */
+  readonly screenId?: number;
+  /** iPhone Duo: the simulator reports its hinge and takes hinge commands. Absent until serve-sim knows. */
+  readonly supportsHingeAngle?: boolean;
+  /** iPhone Duo: `physical` commands hand over between the displays of a half-open phone. */
+  readonly supportsPhysicalOrientation?: boolean;
+  /** iPhone Duo: 0 (closed) to 180 (open). */
+  readonly hingeAngle?: number;
+  readonly hingePose?: DuoPose | null;
+}
+
+/** What became of a text sent to the device. */
+export interface SentText {
+  /** Characters the device was sent; 0 when it takes no input now. */
+  readonly sent: number;
+  /** Why the rest was not sent. */
+  readonly problem: string | null;
 }
 
 export type DeviceStreamErrorCode =
@@ -57,22 +78,6 @@ export class DeviceStreamError extends Error {
   }
 }
 
-export interface DeviceStreamStats {
-  readonly transport: DeviceTransport;
-  /** Painted frames per second over the last two seconds. */
-  readonly fps: number;
-  /** Received kilobits per second over the last two seconds (all payload bytes). */
-  readonly kbps: number;
-  /** WebCodecs codec string (`avc1.42c020`), `mjpeg` or `png`; null before the first configuration. */
-  readonly decoder: string | null;
-  readonly framesPainted: number;
-  readonly bytesReceived: number;
-  /** Connection attempts after the first. */
-  readonly reconnects: number;
-  readonly width: number;
-  readonly height: number;
-}
-
 export interface DeviceStreamCallbacks {
   /** A frame was painted into the canvas. Called synchronously after the paint. */
   readonly onFrame?: () => void;
@@ -84,10 +89,8 @@ export interface DeviceStreamCallbacks {
 }
 
 export interface DeviceVideoSession {
-  readonly transport: DeviceTransport;
   readonly state: DeviceStreamState;
   readonly error: DeviceStreamError | null;
-  stats(): DeviceStreamStats;
   /** Abort every request, socket, timer and decoder. Idempotent. */
   close(): void;
 }

@@ -1,5 +1,5 @@
 /**
- * Knowledge Graph linking — automatic re-linking (phase 2 spec, "Automatic re-linking", "Link gaps").
+ * Knowledge Graph linking — automatic re-linking.
  *
  * Entries linked before neighbour context existed (frontmatter `linkContext` absent or below
  * {@link LINK_CONTEXT_VERSION}) and the entries of link gaps (pairs very close in meaning that share

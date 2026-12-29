@@ -3,12 +3,15 @@ use crate::agent_host::adapters::opencode::server::{OPENCODE_GLOBAL_POOL_KEY, Op
 use async_trait::async_trait;
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::OpenCodeRequestOptions;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::make_peer;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, HostThreadServerPool};
-use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
+use orq_agent_profile_infra_1::agent_profile::testing::tree;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_root_1::agent_hooks::{AgentHooks, OPENCODE_STATUS_PLUGIN_FILE, open_code_status_plugin_source};
-use orq_session_profiles_1::session_profiles::manifest::opencode::{OPENCODE_PREPARED_SECTION_SCHEMA, OpenCodePreparedSection};
+use orq_session_profiles_1::session_profiles::manifest::opencode::{
+    OPENCODE_PREPARED_SECTION_SCHEMA, OpenCodePreparedSection, opencode_profile_pool_key,
+};
 use orq_session_profiles_3::session_profiles::launch::{
     ChatLaunchFields, ProfileLaunchContext, ProfileLaunchContribution, ProfileLaunchLifecycle, ProfileLaunchRequest, ProfileLaunchResolverOptions,
     ResolveProfileLaunch, create_profile_launch_resolver,
@@ -18,9 +21,7 @@ use orq_session_profiles_3::session_profiles::manifest::{PreparedManifest, Prepa
 use orq_session_profiles_3::session_profiles::preparer::{
     SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePrepareLogger, SessionProfilePreparer,
 };
-use orq_session_profiles_3::session_profiles::preparers::opencode::{
-    OpencodePreparer, opencode_launch_contribution, opencode_profile_pool_key, with_skills_denied,
-};
+use orq_session_profiles_3::session_profiles::preparers::opencode::{OpencodePreparer, opencode_launch_contribution, with_skills_denied};
 use rt::abort::AbortController;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::join;
@@ -82,18 +83,6 @@ fn fake_opencode_bin(dir: &str, flags: &[&str]) -> String {
     let write = SpawnSyncOptions { input: Some(script.into_bytes()), ..Default::default() };
     exec_file_sync("/bin/sh", &["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh", &bin], write).unwrap();
     bin
-}
-
-fn homes(home: &str, opencode_dir: &str) -> AgentHomes {
-    AgentHomes {
-        home: home.into(),
-        claude_dir: join(&[home, ".claude"]),
-        claude_json: join(&[home, ".claude.json"]),
-        codex_home: join(&[home, ".codex"]),
-        grok_home: join(&[home, ".grok"]),
-        opencode_dir: opencode_dir.into(),
-        agents_skills_dir: join(&[home, ".agents", "skills"]),
-    }
 }
 
 impl Fixture {
@@ -184,14 +173,12 @@ impl Fixture {
             agent: SessionProfileAgentId::Opencode,
             account_key: "shared".into(),
             account_home: None,
-            system_homes: homes(&home, &global_dir),
+            system_homes: resolve_agent_homes(&Env::new(), Some(&home)),
             staging_dir: prepared_dir.clone(),
             prepared_dir: prepared_dir.clone(),
-            previous_prepared_dir: None,
             appdir: root.join("appdir"),
             cli_bin: options.cli_flags.map(|flags| fake_opencode_bin(&root, flags)),
             logger: warnings.clone(),
-            signal: None,
         };
         let PreparedSections::Opencode(section) = OpencodePreparer.prepare(&context).await? else { panic!("another agent's section") };
         let manifest = PreparedManifest {
@@ -230,9 +217,7 @@ impl Fixture {
         opencode_launch_contribution(&ProfileLaunchContext {
             profile: self.profile(),
             manifest_section: OPENCODE_PREPARED_SECTION_SCHEMA.parse_as(&json::to_value(&self.section)).unwrap(),
-            account_id: None,
             account_home: Some(self.global_dir.clone()),
-            project_path: "/w/p".into(),
             launch_env,
         })
         .await
@@ -264,7 +249,7 @@ impl ProfileLaunchLifecycle for Ready {
 }
 
 fn launch_request(base: ChatLaunchFields) -> ProfileLaunchRequest {
-    ProfileLaunchRequest { profile_id: "p1".into(), agent: "opencode".into(), account_id: String::new(), project_path: "/w/p".into(), base }
+    ProfileLaunchRequest { profile_id: "p1".into(), agent: "opencode".into(), account_id: String::new(), base }
 }
 
 async fn read(path: &str) -> String {
@@ -273,27 +258,6 @@ async fn read(path: &str) -> String {
 
 async fn mode(path: &str) -> u32 {
     fs::stat(path).await.unwrap().mode as u32 & 0o777
-}
-
-/// Every entry below `dir`, a directory's contents after it, by name: `a/`, `a/file`, `link ->`.
-async fn tree(dir: &str) -> Vec<String> {
-    async fn walk(dir: &str, prefix: &str, out: &mut Vec<String>) {
-        let mut entries = fs::readdir_types(dir).await.unwrap();
-        entries.sort_by(|a, b| rt::intl::locale_compare(&a.name, &b.name));
-        for entry in entries {
-            let shown = format!("{prefix}{}", entry.name);
-            if entry.is_directory() {
-                let inside = format!("{shown}/");
-                out.push(inside.clone());
-                Box::pin(walk(&join(&[dir, &entry.name]), &inside, out)).await;
-            } else {
-                out.push(if entry.is_symbolic_link() { format!("{shown} ->") } else { shown });
-            }
-        }
-    }
-    let mut out = vec![];
-    walk(dir, "", &mut out).await;
-    out
 }
 
 /// Every file under `dir` with its bytes (links as their target), to prove nothing was written there.
@@ -328,7 +292,7 @@ fn shares_preparations_and_tracks_the_global_config() {
         agent: SessionProfileAgentId::Opencode,
         account_key: "shared".into(),
         account_home: None,
-        system_homes: homes("/h", "/h/.config/opencode"),
+        system_homes: resolve_agent_homes(&Env::new(), Some("/h")),
         appdir: "/a".into(),
     };
     assert_eq!(
@@ -387,7 +351,7 @@ async fn writes_the_prepared_version() {
     );
     let expected = json!({
         "$schema": "https://opencode.ai/config.json",
-        // §6.0: the runtime settings of every Global file, merged as OpenCode merges them…
+        // the runtime settings of every Global file, merged as OpenCode merges them…
         "model": "anthropic/claude-sonnet-4",
         "provider": { "acme": { "options": { "apiKey": format!("{{file:{}/acme.key}}", f.global_dir), "other": "{file:~/k}" } } },
         "theme": "dark",
@@ -620,14 +584,6 @@ const REPORTED: [&str; 9] = [
     "OPENCODE_CONFIG_CONTENT",
     "XDG_DATA_HOME",
 ];
-
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
 
 async fn env_of(handle: &OpenCodeServerHandle, directory: &str) -> Value {
     handle.client(directory, None).get("/__peer/env", OpenCodeRequestOptions::new(2_000)).await.unwrap()

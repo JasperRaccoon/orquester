@@ -1,4 +1,4 @@
-//! Port of packages/api/src/agent-chat/slim.test.ts (§5.6). Cases derived from T3 Code (MIT):
+//! Port of packages/api/src/agent-chat/slim.test.ts. Cases derived from T3 Code (MIT):
 //! `apps/server/src/orchestration/ActivityPayloadProjection.ts`.
 use super::*;
 use crate::api_pkg::agent_chat::chat_images::image_tool_reference_of_activity_payload;
@@ -20,7 +20,11 @@ fn a_non_record_payload_passes_through() {
 /// wire command output keeps the first meaningful line, elided at 84
 #[test]
 fn command_output_keeps_the_first_meaningful_line() {
-    for (output, expected) in [("   \n\n  first line  \nsecond".to_owned(), "first line".to_owned()), ("x".repeat(200), format!("{}…", "x".repeat(83)))] {
+    for (output, expected) in [
+        ("   \n\n  first line  \nsecond".to_owned(), "first line".to_owned()),
+        ("x".repeat(200), format!("{}…", "x".repeat(83))),
+        (format!("{}🙂 more text", "x".repeat(82)), format!("{}…", "x".repeat(82))),
+    ] {
         assert_eq!(slim(json!({ "data": { "rawOutput": output } }))["data"]["rawOutput"], json!({ "content": expected }));
     }
 }
@@ -93,7 +97,7 @@ fn a_declined_item_restamps_and_a_success_does_not() {
 /// a compaction summary survives slimming, capped and flagged
 #[test]
 fn a_compaction_summary_survives() {
-    // The marker reveals the provider's summary (§7.3), so `summary` must be a field slimming keeps: it is top-level, and
+    // The marker reveals the provider's summary, so `summary` must be a field slimming keeps: it is top-level, and
     // only `data` is rebuilt from an allow-list. A real one runs to ~18 KB, so it meets the same 16 KiB wire cap as every
     // other string, and `truncated` points the row at `GET …/items/:itemId` for the rest.
     let short = "Summary of everything before this point.";
@@ -106,7 +110,7 @@ fn a_compaction_summary_survives() {
 /// an agent's launch prompt survives slimming, capped and flagged, beside its at-rest mark
 #[test]
 fn a_launch_prompt_survives() {
-    // The drill-in shows it at its top (§7.6). A `task.started` row has no `data`, so nothing is rebuilt: the prompt is one
+    // The drill-in shows it at its top. A `task.started` row has no `data`, so nothing is rebuilt: the prompt is one
     // more top-level string. `promptTruncated` (the stored value is itself cut) is not the wire's to change.
     let short = json!({ "taskId": "t1", "agentKind": "agent", "prompt": "Read b.txt and report its first word." });
     assert_eq!(slim(short.clone()), short);
@@ -120,7 +124,7 @@ fn a_launch_prompt_survives() {
 /// the cap counts UTF-8 bytes, not UTF-16 code units
 #[test]
 fn the_cap_counts_utf8_bytes() {
-    // R5 #16: a UTF-16 count let a CJK string reach ~3x the stated cap, and an emoji string ~2x.
+    // a UTF-16 count let a CJK string reach ~3x the stated cap, and an emoji string ~2x.
     for unit in ["世", "🙂"] {
         // Shift the byte boundary into an emoji pair.
         let huge = format!("a{}", unit.repeat(16_384));
@@ -155,10 +159,10 @@ fn the_task_linkage_bundle_survives() {
     assert_eq!(slim["model"], json!("opus"));
 }
 
-/// a goal row's payload survives slimming whole: goal, change and previous (goals §4.3)
+/// a goal row's payload survives slimming whole: goal, change and previous
 #[test]
 fn a_goal_row_survives_whole() {
-    // The client folds the thread's goal off the SLIMMED payload of a live `goal.updated` row (goals §4.4), and the timeline
+    // The client folds the thread's goal off the SLIMMED payload of a live `goal.updated` row, and the timeline
     // marker reads the same three fields, so they stay top-level and untouched, never rebuilt.
     let checked = json!({
         "goal": { "objective": "Make CI green", "status": "active", "rounds": 2, "lastCheck": "lint still fails", "tokenBudget": null },

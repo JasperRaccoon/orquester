@@ -127,6 +127,15 @@ test("box-opened channels: refused without a handler, odd ids only", () => {
   assert.equal((sent.at(-1) as { error: { code: string } }).error.code, "BAD_CHANNEL");
 });
 
+test("an open without a spec is refused, and an open-failed without an error fails the open", async () => {
+  const { mux, sent } = capture();
+  mux.receiveControl(parseControlMessage('{"t":"open","ch":1}')!);
+  assert.deepEqual(sent.at(-1), { t: "open-failed", ch: 1, error: { code: "UNKNOWN_CHANNEL", message: "No handler for undefined channels" } });
+  const channel = mux.open({ kind: "tcp", port: 80 });
+  mux.receiveControl(parseControlMessage(`{"t":"open-failed","ch":${channel.id}}`)!);
+  await assert.rejects(channel.opened, { code: "INTERNAL", message: "The channel could not be opened" });
+});
+
 test("LinkedBoxConnection: requests wait for a link until their timeout", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
   const connection = new LinkedBoxConnection("b1", { sys: localSysInfo(), paths: { kind: "identity" }, agentVersion: "v", procs: [] });

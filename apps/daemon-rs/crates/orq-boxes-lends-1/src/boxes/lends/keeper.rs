@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/lends/keeper.ts
 //!
-//! The keeper of one lent login (lending spec §6): on the host, it keeps the login file of an account
+//! The keeper of one lent login: on the host, it keeps the login file of an account
 //! lent to a box current until the lend ends, with nothing on the box asking. It is the chat logic of
 //! `BoxLaunch` without a chat, with the same token policy (`agent_host/boxes/token_policy.rs`).
 //!
@@ -287,6 +287,8 @@ impl LendKeeper {
                 if let Err(error) = self.write(grant).await {
                     if !self.stopped.get() {
                         self.ask_failed(&error, host_login).await;
+                        // The retry has to write, though the broker answers with the same token.
+                        self.box_stale.set(true);
                     }
                     return Ok(());
                 }

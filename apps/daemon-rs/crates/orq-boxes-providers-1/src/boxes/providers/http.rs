@@ -7,7 +7,7 @@
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::ProviderCallOptions;
 use rt::abort::AbortSignal;
-use rt::fetch::{Headers, RequestInit};
+use rt::fetch::{Headers, RequestInit, Response};
 use rt::{Error, ErrorClass, Result, json, str16};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -87,7 +87,7 @@ pub fn provider_error_message(body: &Value, fallback: &str) -> String {
     if let Value::String(text) = body
         && !str16::trim(text).is_empty()
     {
-        return str16::slice(str16::trim(text), 0, 300).into_owned();
+        return str16::head(str16::trim(text), 300).to_owned();
     }
     // `errors[0]` of a string is its first character.
     let first = match body.get("errors") {
@@ -106,7 +106,7 @@ pub fn provider_error_message(body: &Value, fallback: &str) -> String {
     ];
     for candidate in candidates.into_iter().flatten().map(str16::trim) {
         if !candidate.is_empty() {
-            return str16::slice(candidate, 0, 300).into_owned();
+            return str16::head(candidate, 300).to_owned();
         }
     }
     fallback.to_owned()
@@ -126,12 +126,19 @@ fn retry_delay_ms(attempt: u32, retry_after: Option<&str>) -> i64 {
 }
 
 /// Resolves after `ms`, or fails with the signal's reason once it aborts.
-pub(super) async fn abortable_delay(ms: i64, signal: &AbortSignal) -> Result<()> {
+pub async fn abortable_delay(ms: i64, signal: &AbortSignal) -> Result<()> {
     signal.throw_if_aborted()?;
     match rt::time::timeout(ms, signal.wait()).await {
         Some(reason) => Err(reason),
         None => Ok(()),
     }
+}
+
+/// An answer with its whole body: a connection can also fail after the headers came.
+async fn fetch_text(url: &str, init: RequestInit) -> Result<(Response, String)> {
+    let response = rt::fetch(url, init).await?;
+    let text = response.text().await?;
+    Ok((response, text))
 }
 
 /// Make one provider API call. Retries 429, 5xx and network failures (unless `attempts: Some(1)`), waits honour `Retry-After` and
@@ -158,8 +165,8 @@ pub async fn provider_request(provider: &str, request: ProviderRequest, options:
             signal: Some(AbortSignal::any(&[options.signal.clone(), timeout])),
             ..Default::default()
         };
-        let response = match rt::fetch(&request.url, init).await {
-            Ok(response) => response,
+        let (response, text) = match fetch_text(&request.url, init).await {
+            Ok(answer) => answer,
             Err(error) => {
                 options.signal.throw_if_aborted()?;
                 let message = json::non_empty(Some(error.message())).unwrap_or("network error");
@@ -173,7 +180,6 @@ pub async fn provider_request(provider: &str, request: ProviderRequest, options:
             }
         };
 
-        let text = response.text().await?;
         let data = if text.is_empty() { Value::Null } else { json::parse(&text).unwrap_or(Value::String(text)) };
 
         let status = response.status();
@@ -192,9 +198,21 @@ pub async fn provider_request(provider: &str, request: ProviderRequest, options:
     }
 }
 
+/// `DELETE` one resource; a 404 is fine: it is gone already.
+pub async fn provider_delete(provider: &str, url: String, headers: IndexMap<String, String>, options: &ProviderCallOptions) -> Result<()> {
+    let request = ProviderRequest { method: Some(ProviderMethod::Delete), url, headers, ok_statuses: vec![404], ..Default::default() };
+    provider_request(provider, request, options).await?;
+    Ok(())
+}
+
 /// [`ProviderHttpError`] with a 401/403: the credentials are wrong or lack permission.
 pub fn is_auth_error(error: &Error) -> bool {
     error.downcast_ref::<ProviderHttpError>().is_some_and(|error| error.status == 401 || error.status == 403)
+}
+
+/// [`ProviderHttpError`] with a 404: the instance (or resource) no longer exists.
+pub fn is_not_found(error: &Error) -> bool {
+    error.downcast_ref::<ProviderHttpError>().is_some_and(|error| error.status == 404)
 }
 
 /// `orq-<boxId>` → box id; `None` for names Orquester did not create.

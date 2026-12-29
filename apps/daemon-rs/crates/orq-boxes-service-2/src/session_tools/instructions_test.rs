@@ -24,7 +24,7 @@ fn worst_case_stays_under_2048_bytes() {
     assert!(worst.len() <= 2_048, "{} bytes", worst.len());
 }
 
-/// showing images is always on: every chat's block names show_image (design 2026-11-10 §10)
+/// showing images is always on: every chat's block names show_image
 #[test]
 fn every_block_names_show_image() {
     let full = OrquesterInstructionsInput {

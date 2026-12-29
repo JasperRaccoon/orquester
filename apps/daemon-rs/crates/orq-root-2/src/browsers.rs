@@ -9,8 +9,9 @@ use orq_api_5::api_pkg::{
     BrowserKeyKind, BrowserNavAction, BrowserPickPayload, BrowserPickRect, BrowserPointerButton, BrowserPointerKind, BrowserRunsIn,
     BrowserStateMessage, BrowserStatus, BrowserSummary, BrowserTouchKind, BrowserTouchPoint, BrowserViewportMode,
 };
-use orq_config_3::config_pkg::{self, BrowserRecord, BrowsersFile, create_default_browsers_file, parse_browsers_file};
+use orq_config_3::config_pkg::{self, BrowserRecord, parse_browsers_file};
 use rt::abort::{AbortController, AbortSignal};
+use rt::console::console;
 use rt::events::{Emitter, Subscription};
 use rt::fs::MkdirOptions;
 use rt::intl::locale_compare;
@@ -21,7 +22,7 @@ use rt::{ErrorClass, Promise, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -101,6 +102,8 @@ struct TabState {
     /// Identifier of the armed picker's new-document script; present only while picking.
     pick_script_id: Option<String>,
     loading: bool,
+    /// `record.url` was not loaded because it cannot be reached; `error_message` says why.
+    refused: bool,
     /// While starting: the launch's latest step (a VM installing Chromium).
     progress: Option<String>,
 }
@@ -128,6 +131,7 @@ impl Tab {
             picking: false,
             pick_script_id: None,
             loading: false,
+            refused: false,
             progress: None,
         })))
     }
@@ -193,7 +197,12 @@ impl Tab {
         let mut state = self.0.borrow_mut();
         state.status = BrowserStatus::Error;
         state.progress = None;
-        state.error_message = Some(str16::slice(error.message(), 0, 500).into_owned());
+        state.error_message = Some(str16::head(error.message(), 500).to_owned());
+    }
+
+    fn refuse(&self, error: &rt::Error) {
+        self.set_error(error);
+        self.0.borrow_mut().refused = true;
     }
 
     async fn apply_viewport(&self) -> rt::Result<()> {
@@ -214,9 +223,9 @@ impl Tab {
             state.streaming = false;
             cdp
         };
-        // The session of before: a browser that goes away meanwhile takes the tab's.
-        let _ = cdp.send("Page.stopScreencast", Value::Null).await;
+        // Before the wait: a screencast started meanwhile has its own listener.
         cdp.remove_all_listeners("Page.screencastFrame");
+        let _ = cdp.send("Page.stopScreencast", Value::Null).await;
     }
 
     /// Best-effort removal of the armed picker's new-document script.
@@ -318,6 +327,10 @@ pub trait RemoteChromeLauncher {
 /// The launcher of a project whose Chromium does not run on the host, by project path; `None` = host.
 pub type RemoteChromeResolver = Rc<dyn Fn(&str) -> Option<Rc<dyn RemoteChromeLauncher>>>;
 
+/// Told a project and the URL one of its tabs is about to load: resolves to the address to load for it (mostly the same) once that can be
+/// reached. An error is shown on the tab, which loads nothing.
+pub type BrowserBeforeLoad = Rc<dyn Fn(&str, &str) -> Promise<rt::Result<String>>>;
+
 /// The payload of the `closed` lifecycle event.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BrowserClosed {
@@ -362,7 +375,14 @@ pub struct BrowserManager {
     launch_aborts: RefCell<IndexMap<String, Rc<AbortController>>>,
     /// The index writes, one after the other.
     persist_chain: RefCell<Promise<()>>,
+    /// The index's `browsers` entries this build cannot use, written back verbatim after the tabs.
+    rejected: RefCell<Vec<Value>>,
+    /// The index's unknown top-level keys, written back verbatim.
+    extra: RefCell<Map<String, Value>>,
+    /// False when the index may hold tabs and could not be read or moved aside: this run's tabs are not saved over it.
+    index_writable: Cell<bool>,
     remote_chrome: RefCell<Option<RemoteChromeResolver>>,
+    before_load: RefCell<Option<BrowserBeforeLoad>>,
 }
 
 impl BrowserManager {
@@ -376,7 +396,11 @@ impl BrowserManager {
             closing_chromes: RefCell::default(),
             launch_aborts: RefCell::default(),
             persist_chain: RefCell::new(Promise::resolved(())),
+            rejected: RefCell::default(),
+            extra: RefCell::default(),
+            index_writable: Cell::new(true),
             remote_chrome,
+            before_load: RefCell::default(),
         })
     }
 
@@ -385,13 +409,90 @@ impl BrowserManager {
         self.remote_chrome.replace(resolver);
     }
 
-    /// Read the tab index; an unreadable or corrupt one starts empty.
+    /// boxes: set by the box wiring; what a page needs to be reachable (a dev server's forward) before it loads.
+    pub fn set_before_load(&self, before_load: Option<BrowserBeforeLoad>) {
+        self.before_load.replace(before_load);
+    }
+
+    async fn before_load(&self, project_path: &str, url: &str) -> rt::Result<String> {
+        let ready = self.before_load.borrow().as_ref().map(|before_load| before_load(project_path, url));
+        match ready {
+            Some(ready) => ready.await,
+            None => Ok(url.to_owned()),
+        }
+    }
+
+    /// The address a running tab loads for `url` once [`Self::before_load`] says it can be reached; `None` when it cannot: the tab then
+    /// keeps `url`, in error, with its page behind it.
+    async fn reach(self: &Rc<Self>, tab: &Tab, url: &str) -> rt::Result<Option<String>> {
+        match self.before_load(&tab.project(), url).await {
+            Ok(address) => {
+                self.recover(tab);
+                Ok(Some(address))
+            }
+            Err(error) => {
+                if tab.0.borrow().page.is_none() {
+                    return Ok(None); // crashed meanwhile, and says so
+                }
+                tab.refuse(&error);
+                {
+                    let record = &mut tab.0.borrow_mut().record;
+                    url.clone_into(&mut record.url);
+                    record.title.clear();
+                }
+                self.persist().await?;
+                self.emit_updated(tab);
+                Ok(None)
+            }
+        }
+    }
+
+    /// A refused tab shows its page again.
+    fn recover(&self, tab: &Tab) {
+        {
+            let mut state = tab.0.borrow_mut();
+            if !state.refused || state.page.is_none() {
+                return;
+            }
+            state.refused = false;
+            state.status = BrowserStatus::Running;
+            state.error_message = None;
+        }
+        self.emit_updated(tab);
+    }
+
+    /// Read the tab index. Never fails: a missing file is the first run, a record this build cannot read stays in the file, a file that
+    /// does not parse is moved aside, and one that cannot be read or moved is left alone (this run's tabs are then not saved).
     pub async fn load(&self) {
-        let read = async { parse_browsers_file(&json::parse(&rt::fs::read_file_to_string(&self.opts.index_file).await?)?) };
-        // First boot or unreadable: a corrupt file must not block boot.
-        let file = read.await.unwrap_or_else(|_| create_default_browsers_file());
+        let text = match rt::fs::read_file_to_string(&self.opts.index_file).await {
+            Ok(text) => text,
+            Err(error) if error.code() == Some("ENOENT") => return,
+            Err(error) => {
+                self.index_writable.set(false);
+                let code = error.code().unwrap_or("undefined");
+                return console().warn(&format!("browsers.json could not be read ({code}); browser tabs are not saved until the next start."));
+            }
+        };
+        let Ok(file) = json::parse(&text).and_then(|value| parse_browsers_file(&value)) else { return self.quarantine().await };
+        let unread = file.rejected.len();
+        self.rejected.replace(file.rejected);
+        self.extra.replace(file.extra);
+        if unread > 0 {
+            console().warn(&format!("browsers.json: {unread} tab(s) this build cannot read are not listed; they stay in the file untouched."));
+        }
         for record in file.browsers {
             self.tabs.borrow_mut().insert(record.id.clone(), Tab::stopped(record));
+        }
+    }
+
+    async fn quarantine(&self) {
+        let index = &self.opts.index_file;
+        let aside = format!("{index}.corrupt-{}", rt::date::now_iso().replace([':', '.'], "-"));
+        if rt::fs::rename(index, &aside).await.is_ok() {
+            console().warn(&format!("browsers.json did not parse; it was moved to {aside}, and the browser tabs start empty."));
+        } else {
+            self.index_writable.set(false);
+            console().warn("browsers.json did not parse and could not be moved aside; browser tabs are not saved until the next start.");
         }
     }
 
@@ -428,6 +529,7 @@ impl BrowserManager {
             viewport_mode: config_pkg::BrowserViewportMode::Desktop,
             order: (orders.max().unwrap_or(0) + 1) as f64,
             created_at: rt::date::now_iso(),
+            ..Default::default()
         };
         let id = record.id.clone();
         let tab = Tab::stopped(record);
@@ -521,7 +623,10 @@ impl BrowserManager {
             }
             rt::Result::Ok(())
         };
-        if let Err(error) = started.await {
+        // A tab closed meanwhile has told its sinks the end.
+        if let Err(error) = started.await
+            && self.has(&tab)
+        {
             tab.set_error(&error);
             self.emit_updated(&tab);
             sink.on_state(&tab.state());
@@ -541,24 +646,77 @@ impl BrowserManager {
     /// Go to `url`, back, forward, or reload. A navigation error is Chromium's own error page, not an `Err`.
     pub async fn navigate(self: &Rc<Self>, id: &str, action: BrowserNavAction, url: Option<&str>) -> rt::Result<()> {
         let tab = self.must_get(id)?;
+        let opened = tab.0.borrow().page.as_ref().is_none_or(|page| page.is_closed());
         self.ensure_page(&tab).await?;
+        // A page made here has none yet, though the tab can have viewers (a Relaunch).
+        let watched = !tab.0.borrow().sinks.is_empty();
+        if watched {
+            self.start_screencast(&tab).await?;
+        }
         let page = tab.0.borrow().page.clone();
         let options = || WaitForOptions { wait_until: vec![DomContentLoaded], timeout: Some(30_000), ..Default::default() };
         // A navigation error renders Chromium's own error page, streamed like anything.
         if let Some(page) = page {
             match (action, url) {
                 (BrowserNavAction::Goto, Some(url)) if !url.is_empty() => {
-                    let has_scheme = rt::re!(r"^[a-z][a-z0-9+.-]*:", "i").test(url);
+                    // "localhost:5173" is a host and a port, not a scheme.
+                    let has_scheme = rt::re!(r"^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))", "i").test(url);
                     let target = if has_scheme { url.to_owned() } else { format!("http://{url}") };
-                    drop(page.goto(&target, goto_options()).await);
+                    if let Ok(Some(address)) = self.reach(&tab, &target).await {
+                        drop(page.goto(&address, goto_options()).await);
+                    }
                 }
                 (BrowserNavAction::Goto, _) => {}
+                // The page behind the refused address.
+                (BrowserNavAction::Back, _) if tab.0.borrow().refused => self.recover(&tab),
                 (BrowserNavAction::Back, _) => drop(page.go_back(options()).await),
-                (BrowserNavAction::Forward, _) => drop(page.go_forward(options()).await),
-                (BrowserNavAction::Reload, _) => drop(page.reload(options()).await),
+                (BrowserNavAction::Forward, _) => {
+                    self.recover(&tab);
+                    drop(page.go_forward(options()).await);
+                }
+                // A page made just now is already loading the tab's address.
+                (BrowserNavAction::Reload, _) if opened => {}
+                (BrowserNavAction::Reload, _) => {
+                    let (refused, shown) = {
+                        let state = tab.0.borrow();
+                        (state.refused, state.record.url.clone())
+                    };
+                    match self.reach(&tab, &shown).await {
+                        Ok(Some(address)) if refused || address != shown => drop(page.goto(&address, goto_options()).await),
+                        Ok(Some(_)) => drop(page.reload(options()).await),
+                        _ => {}
+                    }
+                }
             }
         }
         self.sync_record(&tab).await
+    }
+
+    /// Load `url` again in the tab that still has it as its address and could not load it; anything else is left alone. For an address that can
+    /// be reached only since then.
+    pub async fn retry_failed_load(self: &Rc<Self>, id: &str, url: &str) -> rt::Result<()> {
+        let failed = self.shown_at(id, url).await.is_some_and(|(refused, shown)| refused || shown.starts_with("chrome-error:"));
+        if failed { self.navigate(id, BrowserNavAction::Goto, Some(url)).await } else { Ok(()) }
+    }
+
+    /// Load what [`Self::before_load`] finds for `url` in the tab that shows, or failed to load, what answered at `url` itself (a link loads
+    /// its address as it is). A tab refused that address stays so.
+    pub async fn replace_load(self: &Rc<Self>, id: &str, url: &str) -> rt::Result<()> {
+        let there = self.shown_at(id, url).await.is_some_and(|(refused, shown)| !refused && (shown == url || shown.starts_with("chrome-error:")));
+        if there { self.navigate(id, BrowserNavAction::Goto, Some(url)).await } else { Ok(()) }
+    }
+
+    /// Of the tab with a page whose address is `url`: whether that was refused, and its page's own URL.
+    async fn shown_at(&self, id: &str, url: &str) -> Option<(bool, String)> {
+        // A page being made may have asked for the address before it could be reached.
+        let ensuring = self.tab(id).and_then(|tab| tab.0.borrow().ensuring.clone());
+        if let Some(ensuring) = ensuring {
+            let _ = ensuring.await;
+        }
+        let tab = self.tab(id)?;
+        let state = tab.0.borrow();
+        let page = state.page.as_ref().filter(|_| state.record.url == url)?;
+        Some((state.refused, page.url()))
     }
 
     /// Switch a tab between the desktop and mobile viewports.
@@ -665,15 +823,16 @@ impl BrowserManager {
             return;
         }
         // Input.insertText is synchronous in the renderer: a multi-MB paste would stall it.
-        self.dispatch(id, "Input.insertText", json!({ "text": str16::slice(text, 0, 262_144) }));
+        self.dispatch(id, "Input.insertText", json!({ "text": str16::head(text, 262_144) }));
     }
 
-    /// Send a touch; `points` are ignored for an `end`.
+    /// Send a touch; `points` are ignored for an `end` and a `cancel`.
     pub fn dispatch_touch(&self, id: &str, kind: BrowserTouchKind, points: &[BrowserTouchPoint]) {
         let (kind, points) = match kind {
             BrowserTouchKind::Start => ("touchStart", points),
             BrowserTouchKind::Move => ("touchMove", points),
             BrowserTouchKind::End => ("touchEnd", &[][..]),
+            BrowserTouchKind::Cancel => ("touchCancel", &[][..]),
         };
         let points: Vec<Value> = points.iter().map(|p| json!({ "x": p.x, "y": p.y })).collect();
         self.dispatch(id, "Input.dispatchTouchEvent", json!({ "type": kind, "touchPoints": points }));
@@ -750,8 +909,8 @@ impl BrowserManager {
     }
 
     /// `tab` was not closed.
-    fn has(&self, tab: &Rc<Tab>) -> bool {
-        self.tab(&tab.id()).is_some_and(|t| Rc::ptr_eq(&t, tab))
+    fn has(&self, tab: &Tab) -> bool {
+        self.tab(&tab.id()).is_some_and(|t| std::ptr::eq(&*t, tab))
     }
 
     fn remote_for(&self, project_path: &str) -> Option<Rc<dyn RemoteChromeLauncher>> {
@@ -795,8 +954,11 @@ impl BrowserManager {
         }
     }
 
+    /// Not for a closed tab: clients would add it again.
     fn emit_updated(&self, tab: &Tab) {
-        self.lifecycle.updated.emit(&self.summary(tab));
+        if self.has(tab) {
+            self.lifecycle.updated.emit(&self.summary(tab));
+        }
     }
 
     /// The project's Chromium, launched when it has none.
@@ -990,7 +1152,13 @@ impl BrowserManager {
         self.emit_updated(tab);
         let chrome = self.chrome_for(&tab.project()).await?;
         tab.0.borrow_mut().sandboxed = chrome.sandboxed;
+        let url = tab.0.borrow().record.url.clone();
+        let reached = self.before_load(&tab.project(), &url).await;
         let page = chrome.browser.new_page().await?;
+        if !self.has(tab) {
+            let _ = page.close().await;
+            return Err(BrowserError::new("Unknown browser tab", 404).into());
+        }
         tab.0.borrow_mut().page = Some(page.clone());
         let session = page.create_cdp_session().await?;
         {
@@ -1050,23 +1218,27 @@ impl BrowserManager {
             this.emit_updated(&tab);
             tab.push_state();
         });
-        let url = {
+        {
             let mut state = tab.0.borrow_mut();
             state.status = BrowserStatus::Running;
             state.error_message = None;
             state.progress = None;
-            state.record.url.clone()
-        };
-        if !url.is_empty() && url != "about:blank" {
-            tab.0.borrow_mut().loading = true;
-            let going = page.goto(&url, goto_options());
-            let (this, tab) = (self.clone(), tab.clone());
-            rt::spawn(async move {
-                let _ = going.await;
-                tab.0.borrow_mut().loading = false;
-                this.sync_record_soon(&tab);
-            })
-            .detach();
+            state.refused = false;
+        }
+        match reached {
+            Err(error) => tab.refuse(&error),
+            Ok(address) if !address.is_empty() && address != "about:blank" => {
+                tab.0.borrow_mut().loading = true;
+                let going = page.goto(&address, goto_options());
+                let (this, tab) = (self.clone(), tab.clone());
+                rt::spawn(async move {
+                    let _ = going.await;
+                    tab.0.borrow_mut().loading = false;
+                    this.sync_record_soon(&tab);
+                })
+                .detach();
+            }
+            Ok(_) => {}
         }
         self.emit_updated(tab);
         Ok(())
@@ -1113,11 +1285,28 @@ impl BrowserManager {
     async fn sync_record(self: &Rc<Self>, tab: &Tab) -> rt::Result<()> {
         let page = tab.0.borrow().page.clone();
         let Some(page) = page.filter(|page| !page.is_closed()) else { return Ok(()) };
-        let url = page.url();
         let title = page.title().await;
+        let cdp = tab.0.borrow().cdp.clone();
+        let history = match cdp {
+            Some(cdp) => cdp.send("Page.getNavigationHistory", Value::Null).await.ok(),
+            None => None,
+        };
+        let current = history.as_ref().and_then(|history| json::get_num(history, &["currentIndex"])).unwrap_or(f64::NAN);
+        let entries = history.as_ref().and_then(|history| json::get_array(history, &["entries"]));
         let changed = {
-            let record = &mut tab.0.borrow_mut().record;
-            let title = title.unwrap_or_else(|_| record.title.clone());
+            let mut state = tab.0.borrow_mut();
+            // A refused address is not the page's, which is still the one before it.
+            let refused = state.refused;
+            let record = &mut state.record;
+            // No history: the page is between documents, and the one that commits is recorded.
+            let mut url = if history.is_some() && !refused { page.url() } else { record.url.clone() };
+            // A page that could not load keeps its address in the history, not in its URL.
+            if url.starts_with("chrome-error:")
+                && let Some(address) = entries.and_then(|entries| entries.get(current as usize)?.get("url")?.as_str())
+            {
+                address.clone_into(&mut url);
+            }
+            let title = title.ok().filter(|_| !refused).unwrap_or_else(|| record.title.clone());
             let changed = url != record.url || title != record.title;
             record.url = url;
             record.title = title;
@@ -1128,13 +1317,8 @@ impl BrowserManager {
             self.emit_updated(tab);
         }
         let mut state = tab.state();
-        let cdp = tab.0.borrow().cdp.clone();
-        if let Some(cdp) = cdp
-            && let Ok(history) = cdp.send("Page.getNavigationHistory", Value::Null).await
-        {
-            let current = json::get_num(&history, &["currentIndex"]).unwrap_or(f64::NAN);
-            state.can_go_back = current > 0.0;
-            let entries = json::get_array(&history, &["entries"]);
+        if history.is_some() {
+            state.can_go_back = current > 0.0 || (tab.0.borrow().refused && page.url() != "about:blank");
             state.can_go_forward = entries.is_some_and(|entries| current < entries.len() as f64 - 1.0);
         }
         tab.each_sink(|sink| sink.on_state(&state));
@@ -1158,8 +1342,14 @@ impl BrowserManager {
     }
 
     async fn write_index(&self) -> rt::Result<()> {
-        let browsers = self.all_tabs().iter().map(|t| t.0.borrow().record.clone()).collect();
-        let file = json::stringify_pretty(&BrowsersFile { version: 1, browsers }, 2);
+        if !self.index_writable.get() {
+            return Ok(());
+        }
+        let mut browsers: Vec<Value> = self.all_tabs().iter().map(|t| json::to_value(&t.0.borrow().record)).collect();
+        browsers.extend(self.rejected.borrow().iter().cloned());
+        let mut file = Map::from_iter([("version".to_owned(), 1.into()), ("browsers".to_owned(), browsers.into())]);
+        file.extend(self.extra.borrow().clone());
+        let file = json::stringify_pretty(&file, 2);
         let index = &self.opts.index_file;
         let tmp = format!("{index}.{}.tmp", rt::crypto::random_uuid());
         rt::fs::mkdir(&rt::path::dirname(index), MkdirOptions::RECURSIVE).await?;
@@ -1191,6 +1381,9 @@ fn base64_byte_length(data: &str) -> usize {
 #[cfg(test)]
 #[path = "browsers_close_for_project_test.rs"]
 mod browsers_close_for_project_test;
+#[cfg(test)]
+#[path = "browsers_index_test.rs"]
+mod browsers_index_test;
 #[cfg(test)]
 #[path = "browsers_subscribe_test.rs"]
 mod browsers_subscribe_test;

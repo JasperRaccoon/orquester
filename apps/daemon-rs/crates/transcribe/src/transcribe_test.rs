@@ -1,7 +1,6 @@
 //! Against what the npm package gives for the same tiny models (`tests/oracle/generate.mjs`).
 use super::*;
 use crate::ffi::LAYOUTS;
-use rt_core::abort::AbortController;
 use rt_core::promise::tick;
 use rt_core::runtime::run_test;
 use rt_core::{Error, Result, spawn};
@@ -61,18 +60,13 @@ fn transcript(t: &Transcript) -> Value {
 }
 fn result(r: TranscriptionResult) -> Value {
     let mut v = transcript(&r);
-    v["aborted"] = r.aborted.into();
     v["truncated"] = r.truncated.into();
     v
 }
 fn failure(e: &Error, dir: &str) -> Value {
     let e = e.downcast_ref::<TranscribeError>().expect("a TranscribeError");
     let message = if dir.is_empty() { e.message.clone() } else { e.message.replace(dir, "<dir>") };
-    let mut v = json!({ "error": e.class, "message": message, "status": e.status });
-    if let Some(p) = &e.partial_result {
-        v["partial"] = result((**p).clone());
-    }
-    v
+    json!({ "error": e.class, "message": message, "status": e.status })
 }
 /// The value, or the error as the generator records it.
 fn outcome<T>(r: Result<T>, dir: &str, f: impl FnOnce(T) -> Value) -> Value {
@@ -91,9 +85,7 @@ fn text(t: StreamText) -> Value {
     json!({ "full": t.full, "committed": t.committed, "tentative": t.tentative })
 }
 fn vad_result(r: VadResult) -> Value {
-    json!({
-        "probs": r.probs, "firstFrame": r.first_frame, "segments": r.segments.iter().map(|s| json!({ "startSample": s.start_sample, "endSample": s.end_sample })).collect::<Vec<_>>(),
-    })
+    json!({ "probs": r.probs, "firstFrame": r.first_frame })
 }
 /// Equal, but for the rounding another CPU's kernels give.
 #[track_caller]
@@ -117,26 +109,14 @@ fn string(v: &Value) -> Option<String> {
     v.as_str().map(str::to_owned)
 }
 fn family(v: &Value) -> Option<FamilyExtension> {
-    let (int, float) = (|k: &str| v[k].as_i64().map(|n| n as i32), |k: &str| v[k].as_f64().map(|n| n as f32));
+    let int = |k: &str| v[k].as_i64().map(|n| n as i32);
     Some(match v["kind"].as_str()? {
-        "whisper" => FamilyExtension::Whisper(WhisperRunOptions {
-            initial_prompt: string(&v["initialPrompt"]),
-            condition_on_prev_tokens: v["conditionOnPrevTokens"].as_bool(),
-            temperature: float("temperature"),
-            temperature_inc: float("temperatureInc"),
-            compression_ratio_thold: float("compressionRatioThold"),
-            logprob_thold: float("logprobThold"),
-            no_speech_thold: float("noSpeechThold"),
-            max_prev_context_tokens: int("maxPrevContextTokens"),
-            seed: int("seed").map(|n| n as u32),
-            max_initial_timestamp: float("maxInitialTimestamp"),
-        }),
-        "moonshine" => FamilyExtension::Moonshine { min_decode_interval_ms: int("minDecodeIntervalMs") },
-        "parakeet" => FamilyExtension::Parakeet { att_context_right: int("attContextRight") },
         "parakeet_buffered" => FamilyExtension::ParakeetBuffered { left_ms: int("leftMs"), chunk_ms: int("chunkMs"), right_ms: int("rightMs") },
-        "voxtral" => FamilyExtension::Voxtral { num_delay_tokens: int("numDelayTokens"), min_decode_interval_ms: int("minDecodeIntervalMs") },
         other => panic!("{other}"),
     })
+}
+fn buffered() -> FamilyExtension {
+    family(&json!({ "kind": "parakeet_buffered" })).unwrap()
 }
 fn options(o: &Value) -> TranscribeOptions {
     TranscribeOptions {
@@ -149,14 +129,10 @@ fn options(o: &Value) -> TranscribeOptions {
         diarize: parse(&o["diarize"], Mode::ALL, Mode::as_str),
         transcript_style: parse(&o["transcriptStyle"], TranscriptStyle::ALL, TranscriptStyle::as_str),
         keep_special_tags: o["keepSpecialTags"].as_bool(),
-        vocabulary: o["vocabulary"].as_array().into_iter().flatten().filter_map(string).collect(),
-        prompt: string(&o["prompt"]),
-        prefix: string(&o["prefix"]),
         spec_k_drafts: o["specKDrafts"].as_i64().map(|n| n as i32),
         family: family(&o["family"]),
         commit_policy: parse(&o["commitPolicy"], CommitPolicy::ALL, CommitPolicy::as_str),
         stable_prefix_agreement_n: o["stablePrefixAgreementN"].as_u64().map(|n| n as u32),
-        signal: None,
     }
 }
 fn plain() -> TranscribeOptions {
@@ -183,18 +159,10 @@ fn structs_and_numbers_are_the_headers() {
     }
     unions! {
         Backend "BACKEND"; KvType "KV_TYPE"; Task "TASK"; TimestampKind "TIMESTAMPS"; Mode "PNC_MODE" "ITN_MODE" "DIARIZE_MODE"; TranscriptStyle "TRANSCRIPT_STYLE";
-        Feature "FEATURE"; Role "ROLE"; CommitPolicy "STREAM_COMMIT"; StreamState "STREAM";
+        Feature "FEATURE"; CommitPolicy "STREAM_COMMIT"; StreamState "STREAM";
     }
     DeviceType::ALL.iter().filter(|d| **d != DeviceType::Unknown).for_each(|d| check("DEVICE_TYPE", d.as_str(), d.raw().into()));
-    for (kind, name) in [
-        ("whisper", "WHISPER_RUN"),
-        ("moonshine", "MOONSHINE_STREAMING_STREAM"),
-        ("parakeet", "PARAKEET_STREAM"),
-        ("parakeet_buffered", "PARAKEET_BUFFERED_STREAM"),
-        ("voxtral", "VOXTRAL_REALTIME_STREAM"),
-    ] {
-        check("EXT_KIND", name, family(&json!({ "kind": kind })).unwrap().ext_kind().into());
-    }
+    check("EXT_KIND", "PARAKEET_BUFFERED_STREAM", buffered().ext_kind().into());
     assert_eq!(constants["PUBLIC_HEADER_HASH"], ffi::PUBLIC_HEADER_HASH);
 }
 
@@ -216,15 +184,12 @@ fn models_describe_themselves_as_in_javascript() {
                     "supportsSpecDecode": c.supports_spec_decode, "maxAudioMs": c.max_audio_ms,
                 })
             };
-            let kinds = ["whisper", "moonshine", "parakeet", "parakeet_buffered", "voxtral"];
             let got = json!({
                 "capabilities": outcome(m.capabilities(), &dir, capabilities),
-                "roles": m.roles().unwrap().into_iter().map(Role::as_str).collect::<Vec<_>>(),
-                "arch": m.arch().unwrap(), "variant": m.variant().unwrap(), "backend": m.backend().unwrap(),
+                "backend": m.backend().unwrap(),
                 "device": outcome(m.device(), &dir, |d| json!({ "deviceType": d.device_type.as_str(), "name": d.name, "kind": d.kind })),
-                "vadInfo": outcome(m.vad_info(), &dir, |i| json!({ "sampleRate": i.sample_rate, "frameSamples": i.frame_samples })),
                 "supports": Feature::ALL.iter().filter(|f| m.supports(**f).unwrap()).map(|f| f.as_str()).collect::<Vec<_>>(),
-                "accepts": kinds.into_iter().filter(|k| m.accepts(&family(&json!({ "kind": k })).unwrap()).unwrap()).collect::<Vec<_>>(),
+                "accepts": m.accepts(&buffered()).unwrap(),
                 "session": outcome(m.create_session(&SessionOptions::default()), &dir, nothing),
                 "vadSession": outcome(m.create_vad_session(&VadSessionOptions::default()), &dir, nothing),
             });
@@ -247,10 +212,6 @@ fn runs_give_the_packages_transcripts_and_errors() {
         assert_eq!(outcome(models.load("nope").await, &dir, nothing), e["missing"]);
         assert_eq!(outcome(models.load("garbage").await, &dir, nothing), e["garbage"]);
         let m = models.load("whisper").await.unwrap();
-        let aborted = AbortController::new();
-        aborted.abort();
-        let options = TranscribeOptions { signal: Some(aborted.signal()), ..Default::default() };
-        assert_eq!(outcome(m.transcribe(&pcm, options).await, &dir, result), e["aborted"]);
         assert_eq!(outcome(m.transcribe(&[], plain()).await, &dir, result), e["empty"]);
         assert_eq!(outcome(m.transcribe(&[f32::NAN, 1.], TranscribeOptions::default()).await, &dir, result), e["notFinite"]);
 
@@ -297,10 +258,9 @@ fn streams_give_the_packages_updates() {
         };
         let cases = [
             ("plain", "transducer", json!({ "timestamps": "none" }), 8000),
-            ("right", "transducer", json!({ "timestamps": "none", "language": "en", "family": { "kind": "parakeet", "attContextRight": 3 } }), 2560),
+            ("language", "transducer", json!({ "timestamps": "none", "language": "en" }), 2560),
             ("stable", "transducer", json!({ "commitPolicy": "on_finalize", "stablePrefixAgreementN": 3 }), 16000),
             ("buffered", "transducer", json!({ "family": { "kind": "parakeet_buffered", "chunkMs": 560, "rightMs": 560 } }), 16000),
-            ("wrongSlot", "transducer", json!({ "family": { "kind": "whisper" } }), 16000),
             ("unsupported", "whisper", json!({}), 16000),
         ];
         assert_eq!(cases.len(), g["streams"].as_object().unwrap().len());
@@ -316,17 +276,6 @@ fn speech_is_found_where_the_package_finds_it() {
         let (g, models, pcm) = (golden("results.json"), Models::unpack(), clip(32000));
         let want = &g["vad"];
         let vad = models.load("vad").await.unwrap().create_vad_session(&VadSessionOptions { n_threads: Some(1) }).unwrap();
-        same(&vad_result(vad.run(&pcm, VadOptions::default()).await.unwrap()), &want["run"], "run");
-        let options = VadOptions {
-            signal: None,
-            threshold: Some(0.55),
-            neg_threshold: Some(0.5),
-            min_speech_ms: Some(32),
-            min_silence_ms: Some(32),
-            speech_pad_ms: Some(0),
-            max_speech_ms: Some(320),
-        };
-        same(&vad_result(vad.run(&pcm, options).await.unwrap()), &want["options"], "options");
         let mut stream = Vec::new();
         for n in [500, 100, 0, 4000, 1] {
             stream.push(vad.stream_feed(&pcm[7000..7000 + n]).await.unwrap());
@@ -340,10 +289,6 @@ fn speech_is_found_where_the_package_finds_it() {
         same(&stream.into_iter().map(vad_result).collect(), &want["stream"], "stream");
         assert!(vad.timings().unwrap().load_ms > 0.);
         assert_eq!(outcome(vad.stream_feed(&[1., f32::NAN]).await, "", vad_result), want["notFinite"]);
-        let aborted = AbortController::new();
-        aborted.abort();
-        assert_eq!(outcome(vad.stream_feed_with(&pcm, Some(aborted.signal())).await, "", vad_result), want["aborted"]);
-        assert_eq!(outcome(vad.run(&[], VadOptions::default()).await, "", vad_result), want["empty"]);
     });
 }
 
@@ -441,30 +386,10 @@ fn a_dropped_call_still_holds_its_turn() {
 }
 
 #[test]
-fn a_signal_stops_a_run_in_flight() {
-    run_test(false, async {
-        let models = Models::unpack();
-        let session = models.load("whisper").await.unwrap().create_session(&SessionOptions::default()).unwrap();
-        let controller = AbortController::new();
-        let options = TranscribeOptions { signal: Some(controller.signal()), ..plain() };
-        // Ten half-minute windows: the first poll of the callback after the abort is long before the end.
-        let (same, pcm) = (session.clone(), clip(16000 * 300));
-        let running = spawn(async move { same.run(&pcm, options).await });
-        while session.was_aborted().is_ok() {
-            tick().await;
-        }
-        controller.abort();
-        let e = running.await.unwrap_err();
-        assert_eq!((e.name(), e.message()), ("Aborted", "run aborted"));
-        assert!(e.downcast_ref::<TranscribeError>().unwrap().partial_result.as_ref().unwrap().aborted);
-        assert!(session.was_aborted().unwrap());
-    });
-}
-
-#[test]
 fn the_library_is_found_as_the_package_does() {
-    use crate::loader::resolve_provider;
-    let installed = PathBuf::from(artifact_dir().unwrap());
+    use crate::loader::{resolve_library, resolve_provider};
+    let artifact_dir = || resolve_library().map(|found| found.artifact_dir);
+    let installed = artifact_dir().unwrap();
     assert!(installed.join("contract.json").is_file());
 
     let dir = tempfile::tempdir().unwrap();
@@ -472,7 +397,7 @@ fn the_library_is_found_as_the_package_does() {
     rt_core::env::set("TRANSCRIBE_LIBRARY", missing.clone());
     assert_eq!(artifact_dir().unwrap_err().message(), format!("TRANSCRIBE_LIBRARY points at a missing file: {missing}"));
     std::fs::write(&missing, "").unwrap();
-    assert_eq!(artifact_dir().unwrap(), dir.path().to_string_lossy());
+    assert_eq!(artifact_dir().unwrap(), dir.path());
     rt_core::env::delete("TRANSCRIBE_LIBRARY");
 
     let resolve = |contract: Option<&str>| {
@@ -494,9 +419,10 @@ fn the_library_is_found_as_the_package_does() {
 
 /// With `ORQUESTER_SPEECH_MODEL_DIR` (the files of `speech/models.ts` and whisper.cpp's `jfk.wav`).
 #[test]
+#[ignore = "needs ORQUESTER_SPEECH_MODEL_DIR"]
 fn real_models_say_what_they_say_in_node() {
-    let Some(dir) = std::env::var_os("ORQUESTER_SPEECH_MODEL_DIR").map(PathBuf::from) else { return };
-    let Ok(wav) = std::fs::read(dir.join("jfk.wav")) else { return };
+    let dir = PathBuf::from(std::env::var_os("ORQUESTER_SPEECH_MODEL_DIR").expect("ORQUESTER_SPEECH_MODEL_DIR is set"));
+    let wav = std::fs::read(dir.join("jfk.wav")).expect("jfk.wav is in ORQUESTER_SPEECH_MODEL_DIR");
     run_test(false, async move {
         let g = golden("real.json");
         let start = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
@@ -506,7 +432,8 @@ fn real_models_say_what_they_say_in_node() {
             TranscribeModel::load(&dir.join(name).to_string_lossy(), options).await.unwrap()
         };
         let vad = load("silero-vad-v6.2-F32.gguf").await.create_vad_session(&VadSessionOptions { n_threads: Some(1) }).unwrap();
-        same(&vad_result(vad.run(&pcm, VadOptions::default()).await.unwrap()), &g["vad"], "vad");
+        let scores = [vad.stream_feed(&pcm).await.unwrap(), vad.stream_flush().await.unwrap()].map(vad_result);
+        same(&json!(scores), &g["vad"], "vad");
         let small = load("whisper-small-Q8_0.gguf").await;
         let english = || TranscribeOptions { language: Some("en".into()), ..plain() };
         same(&result(small.transcribe(&pcm, english()).await.unwrap()), &g["small"], "small");

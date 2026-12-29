@@ -1,6 +1,6 @@
 /**
- * Settings → Plugins → Ephemeral AI VMs: the "Your machines" card (Devices
- * phase 3 §2.1) — the owner's own always-on Mac, Linux or Windows machines, paired with
+ * Settings → Plugins → Ephemeral AI VMs: the "Your machines" card
+ * — the owner's own always-on Mac, Linux or Windows machines, paired with
  * a one-line command, their live status, "Use for device simulators", and
  * removal. Pure: the component renders what these return.
  */

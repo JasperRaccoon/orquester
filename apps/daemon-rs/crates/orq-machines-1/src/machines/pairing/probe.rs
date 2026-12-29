@@ -35,9 +35,11 @@ pub struct ProbeContext {
 }
 
 /// What the facts mean for the owner; `facts` empty means the run never got as far as the probes.
-pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext, probed_at: &str) -> MachineProbeResult {
+pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext) -> MachineProbeResult {
     let ProbeContext { machine_id, machine_name, user } = context;
     let fact = |name: &str| facts.get(name).map(String::as_str);
+    // The user in a command to paste: a shell would drop the backslash of a domain account (`CORP\bob`).
+    let shell_user = if re!(r"^[\w.@-]+$").test(user) { user.clone() } else { format!("'{}'", user.replace('\'', r"'\''")) };
     let mut problems: Vec<MachineProblem> = vec![];
     let problem = |code: MachineProblemCode, message: String, fix: String| MachineProblem {
         code,
@@ -58,7 +60,7 @@ pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext, pr
         problems.push(problem(
             MachineProblemCode::LingerOff,
             format!("Linger is off for {user} on {machine_name}, so orq-agent stops when {user} logs out and doesn't start at boot."),
-            format!("On {machine_name}: sudo loginctl enable-linger {user}"),
+            format!("On {machine_name}: sudo loginctl enable-linger {shell_user}"),
         ));
     }
     match fact("kvm") {
@@ -80,7 +82,7 @@ pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext, pr
                 if group == "root" {
                     format!("On {machine_name}: give the {user} account read-write access to /dev/kvm (a udev rule), then restart it.")
                 } else {
-                    format!("On {machine_name}: sudo usermod -aG {group} {user}, then restart {machine_name}.")
+                    format!("On {machine_name}: sudo usermod -aG {group} {shell_user}, then restart {machine_name}.")
                 },
             ));
         }
@@ -176,9 +178,8 @@ pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext, pr
             format!(
                 "Automatic sign-in is off on {machine_name}, so after a restart nothing runs in its desktop session (Android emulators need it) until {user} signs in there."
             ),
-            // TS loses the backslashes of the registry path (its template literal does not escape them).
             format!(
-                "Turn on automatic sign-in for {user} on {machine_name}: run Sysinternals Autologon (autologon.exe, which keeps the password encrypted), or, for an account without a password, set AutoAdminLogon=1 and DefaultUserName={user} under HKLMSOFTWAREMicrosoftWindows NTCurrentVersionWinlogon. Then restart {machine_name}."
+                "Turn on automatic sign-in for {user} on {machine_name}: run Sysinternals Autologon (autologon.exe, which keeps the password encrypted), or, for an account without a password, set AutoAdminLogon=1 and DefaultUserName={user} under HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon. Then restart {machine_name}."
             ),
         ));
     } else if desktop == Some("none") {
@@ -205,7 +206,7 @@ pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext, pr
         );
         problems.insert(0, first);
     }
-    MachineProbeResult { sudo, problems, probed_at: probed_at.to_owned() }
+    MachineProbeResult { sudo, problems }
 }
 
 /// The bootstrap's own last error (`orq-bootstrap: error: …`, fixed text written by the script) for a `pair-bootstrap-failed` message; `None` when it
@@ -216,5 +217,5 @@ pub fn bootstrap_error_line(output: &str) -> Option<String> {
     // Secrets that must never leave in a message, even from our own script's output.
     let masked = re!(r"tskey-[A-Za-z0-9-]+|obt_[A-Za-z0-9._~+/=-]+|Bearer\s+\S+", "g").replace(last, "[hidden]");
     let line = re!(r"[\u0000-\u001f\u007f]", "g").replace(&masked, "");
-    Some(str16::slice(&line, 0, 200).into_owned())
+    Some(str16::head(&line, 200).to_owned())
 }

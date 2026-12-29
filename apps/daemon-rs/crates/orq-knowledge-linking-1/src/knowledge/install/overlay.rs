@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/install/overlay.ts
 //!
-//! Orquester's myKG prompt overlay (spec "Prompt overlay"). myKG reads its prompts from `<site-packages>/mykg/prompts/<step>/<name>.txt` at import
+//! Orquester's myKG prompt overlay. myKG reads its prompts from `<site-packages>/mykg/prompts/<step>/<name>.txt` at import
 //! (`mykg/prompts.py`) and nothing in its config replaces them; its Pass 2 prompt is written for WWII aircraft documents.
 //! `assets/knowledge/mykg-prompts/<line>/` mirrors the package's paths with versions for saved posts, threads, articles and notes. They keep myKG's
 //! output contract (JSON shapes, field names, and the "## SOURCE TEXT" / "## SCHEMA:" headers that end the system prompts: myKG sends the source

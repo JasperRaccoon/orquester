@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-host/checkpoints/git.ts
 //!
-//! Checkpoints: the bounded `git` process runner (spec §5.4).
+//! Checkpoints: the bounded `git` process runner.
 //!
 //! Every git process runs under a shared permit pool (8 by default) with a 30 s timeout and a 1 MB default output cap; capture commands
 //! additionally retry twice, 75 ms apart, on a transient `.lock`/`ENOENT` exit, because a concurrent user-run git command holds the
 //! same locks.
 //!
-//! The env is **explicit**, never a copy of the process's own (§3.1): the host hands one `git_env` to the factory and every child sees
+//! The env is **explicit**, never a copy of the process's own: the host hands one `git_env` to the factory and every child sees
 //! exactly that, plus the per-call overrides (`GIT_INDEX_FILE` and the fixed identity) a capture needs.
 //!
 //! Ported from T3 Code (MIT): apps/server/src/vcs/VcsProcess.ts
@@ -56,7 +56,7 @@ pub struct GitRunInput {
     /// Called with every stdout chunk **before** the output cap is applied, so a caller can scan an arbitrarily long stream while
     /// retaining almost none of it (the `ls-files -v` flag scan does exactly that).
     pub on_stdout_chunk: Option<Rc<dyn Fn(&[u8])>>,
-    /// Capture-only: retry a transient lock/ENOENT failure (§5.4). Ignored with `on_stdout_chunk`: a retry replays the command from the
+    /// Capture-only: retry a transient lock/ENOENT failure. Ignored with `on_stdout_chunk`: a retry replays the command from the
     /// start, and would feed a stateful scanner twice.
     pub retry_transient: bool,
     /// Aborts the wait early: the recovery budget's outer deadline.
@@ -116,6 +116,8 @@ struct GitSpawnError {
     operation: String,
     /// The spawn failure's message.
     cause: String,
+    /// The spawn failure's own code: `ENOENT`, or what a box's link failed with.
+    code: Option<String>,
 }
 impl ErrorClass for GitSpawnError {
     fn name(&self) -> Cow<'static, str> {
@@ -123,6 +125,9 @@ impl ErrorClass for GitSpawnError {
     }
     fn message(&self) -> String {
         format!("git failed to start ({}): {}", self.operation, self.cause)
+    }
+    fn code(&self) -> Option<String> {
+        self.code.clone()
     }
     fn props(&self) -> Map<String, Value> {
         props([("operation", self.operation.clone().into())])
@@ -237,10 +242,9 @@ impl ErrorClass for GitExitError {
 
 fn first_line(text: &str) -> String {
     let line = str16::trim(text).split('\n').next().unwrap_or_default();
-    if str16::len(line) > 200 { format!("{}…", str16::slice(line, 0, 200)) } else { line.to_owned() }
+    str16::excerpt(line, 200)
 }
 
-/// Classify before discarding stderr; keep paths and process output out of errors.
 fn is_transient_git_exit(stderr: &str) -> bool {
     rt::re!(r#"unable to create [^\n]*\.lock['"]?: file exists"#, "i").test(stderr)
         || rt::re!(r"(?:unable to stat|lstat\(|error: open\()[^\n]+: no such file or directory", "i").test(stderr)
@@ -307,7 +311,7 @@ pub trait GitRunnerFiles {
 /// What [`create_git_runner`] is built with.
 #[derive(Clone, Default)]
 pub struct GitRunnerOptions {
-    /// The complete environment for every git child (§3.1).
+    /// The complete environment for every git child.
     pub git_env: Env,
     /// boxes: start each git child elsewhere (see [`GitSpawn`]).
     pub spawn: Option<GitSpawn>,
@@ -412,7 +416,10 @@ async fn run_git(input: &GitRunInput, base_env: &Env, spawn: impl FnOnce(GitSpaw
             }
         }
     }
-    let failed = |error: &Error| Error::from(GitSpawnError { operation: input.operation.clone(), cause: error.message().to_owned() });
+    let failed = |error: &Error| {
+        let code = error.code().map(|code| code.to_string());
+        Error::from(GitSpawnError { operation: input.operation.clone(), cause: error.message().to_owned(), code })
+    };
     let child = spawn(start).map_err(|error| failed(&error))?;
 
     let stdout = Rc::new(CappedBuffer::new(max_output_bytes));
@@ -489,6 +496,10 @@ async fn run_git(input: &GitRunInput, base_env: &Env, spawn: impl FnOnce(GitSpaw
     };
     if limit_exceeded.get() && whole {
         return Err(GitOutputLimitError::new(&input.operation, max_output_bytes).into());
+    }
+    // A git ended by a signal, or by its box's link, gave no answer, whatever the caller allows.
+    if matches!(reason, ChildExitReason::Signal { .. }) {
+        return Err(GitExitError::new(&input.operation, exit_code, stderr.text("")).into());
     }
     let result = GitRunResult {
         exit_code,

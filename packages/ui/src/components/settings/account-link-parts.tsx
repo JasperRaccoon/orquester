@@ -1,6 +1,5 @@
 import React from "react";
 import { ExternalLink } from "lucide-react";
-import { ApiError } from "../../lib/api-client";
 
 /** The pieces the account sign-in links (device code, Claude) share. */
 
@@ -9,10 +8,6 @@ export const formatStamp = (iso: string | null): string => {
   const t = Date.parse(iso);
   return Number.isNaN(t) ? iso : new Date(t).toLocaleString();
 };
-
-/** A failed request's message; a daemon refusal (409, 400, 502) carries its own reason. */
-export const linkErrorMessage = (e: unknown): string =>
-  e instanceof ApiError ? (e.serverMessage ?? e.message) : e instanceof Error ? e.message : String(e);
 
 /** One numbered step of a sign-in. */
 export const LinkStep: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (

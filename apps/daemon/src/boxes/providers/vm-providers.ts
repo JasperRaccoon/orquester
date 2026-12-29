@@ -1,5 +1,5 @@
 /**
- * The VM providers of spec §11.1 (Linux, Linux + GPU and Windows VMs). One
+ * The VM providers (Linux, Linux + GPU and Windows VMs). One
  * adapter per file; `providers/index.ts` assembles these with the GPU
  * marketplaces and Blacksmith into the registry.
  */

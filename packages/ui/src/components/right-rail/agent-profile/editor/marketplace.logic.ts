@@ -1,7 +1,7 @@
 /**
- * The marketplace form's rules (agent profile spec §7.4): a GitHub
- * `owner/repo`, a git URL or a local path, each with an optional ref (not
- * for a path) and an optional name.
+ * The marketplace form's rules: a GitHub `owner/repo`,
+ * a git URL or a local path, each with an optional ref
+ * (not for a path) and an optional name.
  */
 
 import type { MarketplaceDraft, MarketplaceSource } from "@orquester/api";

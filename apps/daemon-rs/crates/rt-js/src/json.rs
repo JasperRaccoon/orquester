@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, IntoDeserializer, Visitor};
 use serde::ser;
 pub use serde_json::{Map, Number, Value};
+use std::borrow::Borrow;
 use std::fmt;
 
 pub use serde_json::value::RawValue;
@@ -1426,6 +1427,23 @@ pub fn deep_equal(a: &Value, b: &Value) -> bool {
         _ => a == b,
     }
 }
+/// `object[key] = value`.
+pub fn set(object: &mut Map<String, Value>, key: &str, value: impl Serialize) {
+    object.insert(key.to_owned(), to_value(&value));
+}
+/// `if (value) object[key] = value`.
+pub fn set_text(object: &mut Map<String, Value>, key: &str, value: Option<&str>) {
+    if let Some(value) = non_empty(value) {
+        set(object, key, value);
+    }
+}
+/// `{ ...value }` of something that serialises to an object; anything else spreads to nothing.
+pub fn object_of(value: &(impl Serialize + ?Sized)) -> Map<String, Value> {
+    match to_value(value) {
+        Value::Object(object) => object,
+        _ => Map::new(),
+    }
+}
 /// `{ ...target, ...source }` / `Object.assign(target, source)`: a key already there keeps its place. A source that is no object adds nothing.
 pub fn spread(target: &mut Map<String, Value>, source: &Value) {
     if let Value::Object(m) = source {
@@ -1433,6 +1451,12 @@ pub fn spread(target: &mut Map<String, Value>, source: &Value) {
             target.insert(k.clone(), v.clone());
         }
     }
+}
+/// `{ ...base, ...over }`, a new object. `base` must be one; an `over` that is none adds nothing.
+pub fn with(base: impl Borrow<Value>, over: impl Borrow<Value>) -> Value {
+    let mut merged = base.borrow().clone();
+    spread(merged.as_object_mut().expect("an object"), over.borrow());
+    merged
 }
 /// `delete map[key]`, keeping the order of the rest (`Map::remove` does not); returns the value.
 pub fn delete(map: &mut Map<String, Value>, key: &str) -> Option<Value> {

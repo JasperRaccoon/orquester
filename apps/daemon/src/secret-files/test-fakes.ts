@@ -117,6 +117,8 @@ export class FakeFs {
   readonly dirs = new Set<string>();
   /** Absolute path → refusal readCloneFile reports. */
   readonly refusals = new Map<string, CloneFileRefusal>();
+  /** Absolute path → message of the EIO error a write there fails with. */
+  readonly writeFails = new Map<string, string>();
   /** Clone root → paths git tracks there. */
   readonly tracked = new Map<string, Set<string>>();
   /** Clone roots where every git call fails. */
@@ -228,6 +230,8 @@ export class FakeFs {
       const abs = posix.join(cloneRoot, relPath);
       if (this.refusals.has(abs)) throw new CloneFileError("refused", { refusal: this.refusals.get(abs)! });
       if (!this.dirs.has(posix.dirname(abs))) throw new CloneFileError("no parent", { parentMissing: true });
+      const failure = this.writeFails.get(abs);
+      if (failure !== undefined) throw Object.assign(new Error(failure), { code: "EIO" });
       this.onBeforeWrite?.(abs);
       if (options?.createOnly && this.files.has(abs)) throw new CloneFileError("exists", { exists: true });
       this.mtime += 1000;

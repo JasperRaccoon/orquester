@@ -74,7 +74,10 @@ test("a hub that fails or answers no image is a ThumbnailError, and is not cache
   await assert.rejects(thumbnails.get("l1", source, 320), (error) => error instanceof ThumbnailError && /503/.test(error.message));
   answer = () => new Response("not an image", { status: 200 });
   await assert.rejects(thumbnails.get("l1", source, 320), ThumbnailError);
+  // The connection drops after the headers.
+  answer = () => new Response(new ReadableStream({ start: (controller) => controller.error(new Error("socket hang up")) }), { status: 200 });
+  await assert.rejects(thumbnails.get("l1", source, 320), (error) => error instanceof ThumbnailError && /could not be reached \(socket hang up\)/.test(error.message));
   answer = () => new Response(new Uint8Array(solidPng(8, 8)), { status: 200 });
   await thumbnails.get("l1", source, 320);
-  assert.equal(count, 3);
+  assert.equal(count, 4);
 });

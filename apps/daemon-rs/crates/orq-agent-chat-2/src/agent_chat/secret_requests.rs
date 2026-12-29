@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/secret-requests.ts
 //!
-//! Agent chat: the secrets agents ask the user for (`request_secret`, design
-//! `2026-10-14-agent-visuals-and-session-tools-design.md` §5 "Secrets").
+//! Agent chat: the secrets agents ask
+//! the user for (`request_secret`).
 //!
 //! Adapted from T3 Code (MIT): `apps/server/src/secrets/SecretRequests.ts` and the `requestSecret` wait in
 //! `apps/server/src/mcp/OrchestratorMcpService.ts`. Unlike T3, nothing here is ever written anywhere: a request lives in this
@@ -12,6 +12,7 @@
 //! The routes are daemon-owned (never proxied to the agent host) and answer with the outcome only. Every client learns of a card
 //! opening and closing from the `agentChat.secretRequest` bus event, which carries the request's name, prompt and purpose, never
 //! a value.
+use super::route_support::pattern;
 use fastify::{Fastify, Payload, Reply, RouteOptions};
 use indexmap::IndexMap;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -31,7 +32,7 @@ use std::rc::{Rc, Weak};
 /// An answer body is a value and a word: anything bigger is refused unread.
 const ANSWER_BODY_LIMIT: i64 = 64 * 1024;
 
-/// How long a provided value's call may take to hand its result over before the answer is reported as not delivered. A safety
+/// How long a provided value's call may take to hand its result over before the answer is reported as `unconfirmed`. A safety
 /// bound only: the route resolves `delivered` as soon as its reply finishes or its connection drops.
 const DELIVERY_BOUND_MS: i64 = 30_000;
 
@@ -219,11 +220,6 @@ fn parse_secret_answer(body: &Value) -> Option<SecretAnswer> {
         }
         _ => None,
     }
-}
-
-/// The shared builder's path with its percent-encoded `:param` placeholders decoded (as `proxy_routes.rs`).
-fn pattern(path: &str) -> String {
-    rt::uri::decode_uri_component(path).expect("a route path decodes")
 }
 
 /// What [`register_secret_request_routes`] needs.

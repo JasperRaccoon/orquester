@@ -1,4 +1,4 @@
-/* The automated-workflow editor's canvas layer (workflows spec §7.2, §7.5).
+/* The automated-workflow editor's canvas layer.
  *
  * React Flow's own stylesheet, then its variables mapped onto Orquester's theme
  * (`--n-*` neutrals, `--sem-*` status) so every scheme × light/dark reads
@@ -32,7 +32,6 @@
   --wf-note-purple: 167 139 250;
   --wf-note-neutral: var(--n-400);
   --wf-note-alpha: 0.1;
-  --wf-grid-dot: var(--n-800);
 }
 
 [data-mode="light"] {
@@ -48,7 +47,6 @@
   --wf-note-purple: 139 92 246;
   --wf-note-neutral: var(--n-500);
   --wf-note-alpha: 0.16;
-  --wf-grid-dot: var(--n-300);
 }
 
 .wf-accent-trigger {
@@ -93,7 +91,6 @@
 
 .wf-canvas .react-flow {
   --xy-background-color: rgb(var(--n-950));
-  --xy-background-pattern-dots-color: rgb(var(--wf-grid-dot));
   --xy-edge-stroke: rgb(var(--n-600));
   --xy-edge-stroke-width: 1.5;
   --xy-edge-stroke-selected: rgb(var(--accent));
@@ -105,17 +102,8 @@
   --xy-minimap-mask-stroke-color: rgb(var(--n-500));
   --xy-minimap-mask-stroke-width: 1.5;
   --xy-minimap-node-background-color: rgb(var(--n-700));
-  --xy-node-background-color: transparent;
-  --xy-node-border: none;
-  --xy-node-boxshadow-selected: none;
-  --xy-node-boxshadow-hover: none;
-  --xy-node-border-radius: 0.875rem;
-  --xy-handle-background-color: rgb(var(--n-900));
-  --xy-handle-border-color: rgb(var(--n-500));
   --xy-selection-background-color: rgb(var(--accent-solid) / 0.08);
   --xy-selection-border: 1px solid rgb(var(--accent) / 0.5);
-  --xy-edge-label-background-color: rgb(var(--n-900));
-  --xy-edge-label-color: rgb(var(--n-300));
   font-family: inherit;
 }
 
@@ -129,15 +117,6 @@
 
 .wf-canvas .react-flow__attribution a {
   color: rgb(var(--n-600));
-}
-
-.wf-canvas .react-flow__node {
-  /* Our cards draw their own chrome; React Flow's default frame stays off. */
-  padding: 0;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  border-radius: 0.875rem;
 }
 
 .wf-canvas .react-flow__node:focus-visible {
@@ -180,11 +159,6 @@
 
 .wf-canvas .react-flow__selection {
   border-radius: 8px;
-}
-
-/* Edges: a wide invisible hit path, the drawn path above it. */
-.wf-canvas .react-flow__edge .react-flow__edge-interaction {
-  stroke-width: 24;
 }
 
 .wf-canvas .react-flow__edge.selected .wf-edge-path,
@@ -267,7 +241,7 @@
   }
 }
 
-/* Loop edges (spec 2026-11-10 §7.4): dashed in every state; that is what they are. */
+/* Loop edges: dashed in every state; that is what they are. */
 .wf-edge-path.wf-edge-loop {
   stroke: rgb(var(--n-500));
   stroke-dasharray: 6 5;
@@ -447,10 +421,6 @@
   background: rgb(var(--accent) / 0.7);
 }
 
-.wf-tidy .react-flow__node {
-  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .wf-edge-progress.is-arriving {
     animation: none;
@@ -468,14 +438,13 @@
     box-shadow: 0 0 0 3px rgb(var(--accent) / 0.25);
   }
   .wf-block,
-  .wf-canvas .react-flow__handle.wf-handle::after,
-  .wf-tidy .react-flow__node {
+  .wf-canvas .react-flow__handle.wf-handle::after {
     transition: none;
   }
 }
 
 /* ===========================================================================
- * 5. Phones (workflows spec §7.4)
+ * 5. Phones
  * ======================================================================== */
 
 /* Tap-to-connect: the blocks a tapped output may feed (their ring is Tailwind's; this breathes). */

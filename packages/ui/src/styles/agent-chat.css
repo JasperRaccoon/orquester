@@ -23,12 +23,9 @@
  *      A live row scrolled out of view costs nothing.
  *      *T3: apps/web/src/lib/visibleAnimation.ts:10-18*
  *
- * DELIBERATE DIFFERENCE FROM T3: T3 defaults `--visible-animation-state` to
- * `paused`, so an element whose observer was never attached simply never
- * animates. We default to `running`: this codebase has several authors
- * building chat surfaces in parallel, and a silently dead shimmer is a much
- * worse failure than a shimmer that keeps running off-screen. Attaching
- * `useVisibleAnimation()` is the optimisation, not the enabling step.
+ * Unlike T3, `--ac-anim-state` defaults to `running`: an element whose observer
+ * was never attached still animates. `useVisibleAnimation()` is an
+ * optimisation, not the switch that turns motion on.
  *
  * ---------------------------------------------------------------------------
  * HOW TO USE IT
@@ -59,7 +56,6 @@
   /* Flipped to `paused` by useVisibleAnimation() when the element is off
      screen, the tab is hidden, or the user asked for reduced motion. */
   --ac-anim-state: running;
-  --ac-anim-will-change: auto;
 
   /* One shared tempo for every looping live indicator, so a shimmering label,
      a pulsing dot and a sweeping rail beat together instead of drifting. */
@@ -106,24 +102,6 @@
   }
 }
 
-/* Duty-cycled opacity breath for status dots: hold bright 0-40%, hold dim
-   50-90%, ramp in six steps. *T3: apps/web/src/index.css:232-246* */
-@keyframes ac-status-pulse {
-  0%,
-  40% {
-    opacity: 1;
-    animation-timing-function: steps(6);
-  }
-  50%,
-  90% {
-    opacity: 0.5;
-    animation-timing-function: steps(6);
-  }
-  100% {
-    opacity: 1;
-  }
-}
-
 /* Halo burst for an act-now dot: fire immediately, then stay invisible for the
    rest of the period. *T3: apps/web/src/index.css:247-261* */
 @keyframes ac-status-ping {
@@ -163,13 +141,14 @@
   }
 }
 
-/* The fill of `.ac-working-bar`, along its track. */
+/* The fill of `.ac-working-bar`, to the right end of its track. The percentage
+   is of the fill's own width: 40% of the track, so 150% of it is the other 60%. */
 @keyframes ac-sweep {
   from {
     transform: translateX(0);
   }
   to {
-    transform: translateX(100%);
+    transform: translateX(150%);
   }
 }
 
@@ -217,29 +196,6 @@
   to {
     opacity: 0;
     transform: translateY(4rem);
-  }
-}
-
-/* Attention ring: two beats, then gone. Used to point at a row the user was
-   navigated to. *T3: apps/web/src/index.css:798-812* */
-@keyframes ac-attention-ring {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 transparent;
-  }
-  50% {
-    box-shadow: 0 0 0 2px rgb(var(--sem-info-400) / 0.7);
-  }
-}
-
-/* Deterministic countdown bar (question auto-advance, toast dwell).
-   *T3: apps/web/src/index.css:1981-1988* */
-@keyframes ac-countdown {
-  from {
-    transform: scaleX(1);
-  }
-  to {
-    transform: scaleX(0);
   }
 }
 
@@ -301,7 +257,7 @@
  * `.ac-dot` — the status dot. Tone comes from a `text-*` utility on the
  * element (`text-warn`, `text-ok`, `text-danger`, `text-neutral-500`), size
  * from `h-* w-*`; this class only owns shape and motion.
- * Pair with `.ac-dot-pulse` for in-motion, `.ac-dot-ping` for act-now.
+ * Pair with `.ac-dot-ping` for act-now; `ActivityPulse` is the in-motion mark.
  * An idle-but-resumable agent must stay STATIC and muted — a live-coloured
  * idle dot reads as stuck.
  * *T3: apps/web/src/components/AgentsPanel.tsx:38-49*
@@ -313,11 +269,6 @@
   background-color: currentcolor;
 }
 
-.ac-dot-pulse {
-  animation: ac-status-pulse var(--ac-pulse-period) infinite;
-  animation-play-state: var(--ac-anim-state, running);
-}
-
 /* The halo. Render as an absolutely-positioned sibling inset over the dot. */
 .ac-dot-ping {
   animation: ac-status-ping var(--ac-pulse-period) infinite;
@@ -325,10 +276,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ac-dot-pulse {
-    animation: none;
-    opacity: 1;
-  }
   .ac-dot-ping {
     animation: none;
     /* The resting frame of a ping is invisible, so hide it outright rather
@@ -474,23 +421,10 @@
   }
 }
 
-/* The attention ring for a row the user was navigated to. Two beats, then the
-   focus outline takes over — so exactly one indicator shows at a time.
-   *T3: apps/web/src/index.css:808-818* */
-.ac-attention {
-  animation: ac-attention-ring 650ms ease-in-out 2;
-  border-radius: 0.5rem;
-}
-
-.ac-attention:focus {
-  outline: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ac-enter,
   .ac-banner-enter,
-  .ac-banner-exit,
-  .ac-attention {
+  .ac-banner-exit {
     animation: none;
   }
   /* The exit is the only signal that the card is going; without it the card
@@ -501,25 +435,6 @@
   .ac-stack,
   .ac-stack-items {
     transition: none;
-  }
-  /* Without the pulse the ring must still mark the destination. */
-  .ac-attention {
-    box-shadow: 0 0 0 2px rgb(var(--sem-info-400) / 0.7);
-  }
-}
-
-/* A deterministic countdown fill. Drive the duration inline
-   (`style={{ animationDuration: "200ms" }}`); a countdown that lies about its
-   own length is worse than none. */
-.ac-countdown {
-  transform-origin: left center;
-  animation: ac-countdown var(--ac-dur-base) linear both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ac-countdown {
-    animation: none;
-    transform: scaleX(0);
   }
 }
 
@@ -1001,16 +916,4 @@
   /* Links in quoted passages: underlined in the bubble's colour, since a
      second hue rarely reads on a host's brand fill. */
   --ac-ub-link-decoration: underline var(--orq-user-bubble-fg);
-}
-
-/* ===========================================================================
- * 8. Escape hatch
- * ======================================================================== */
-
-/* Suppress every chat animation at once — used while a theme swap is in
-   flight, and available to tests. *T3: apps/web/src/index.css:962-968* */
-.ac-no-motion,
-.ac-no-motion * {
-  animation-duration: 0s !important;
-  transition-duration: 0s !important;
 }

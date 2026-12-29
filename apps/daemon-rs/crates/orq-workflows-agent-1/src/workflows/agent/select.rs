@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/workflows/agent/select.ts
 //!
-//! Which agent and account an agent block runs on (spec §5.2).
+//! Which agent and account an agent block runs on.
 //!
 //! Pure: everything it reads is handed in (the in-memory usage snapshot, the managed accounts, the active cooldowns, the clock), so the
-//! editor's "Who would run now?" (`POST /api/workflows/account-preview`), the first selection of a block and every failover hop (§5.4)
+//! editor's "Who would run now?" (`POST /api/workflows/account-preview`), the first selection of a block and every failover hop
 //! decide by the same function.
 //!
-//! The owner's invariant (§5.4): a usage limit never stops a workflow while an eligible account remains. Selection therefore never
+//! The owner's invariant: a usage limit never stops a workflow while an eligible account remains. Selection therefore never
 //! refuses a candidate for NOT KNOWING its usage (unknown usage is tried last unless the policy says `unknownUsage: "exclude"`), and when
 //! nothing is eligible it says when the earliest candidate frees up (`earliest_reset_at`), so `wait-for-reset` can wait exactly that long.
 //!
@@ -14,7 +14,7 @@
 //!   1. Family = `account_family_of(ref_id)`. No family (opencode): ONE candidate, "system", subject only to its cooldown.
 //!   2. Candidates = the family's managed accounts (+ "system" when `include_system`, or when the allow-list names it). An allow-list
 //!      (`accounts`) filters and, for `fixed`, orders them; it matches an account id, else a label.
-//!   3. Dropped: needs re-auth, cooling down, already tried in this block (`exclude`), over a threshold. Usage is joined BY ACCOUNT ID
+//!   3. Dropped: needs re-auth, cooling down, already tried in this block (`exclude`, `unusable`), over a threshold. Usage is joined BY ACCOUNT ID
 //!      (`agents[family].accounts[]`; "system" is `.system`, or the family's head row when it has no managed accounts), every window
 //!      through `current_window` (an expired window is the quota refilled, never a reading). `percent ≥ 100` is always burnt. A window
 //!      that is absent is not a threshold breach (Grok has no 5h window). No row, `available: false`, or a reading older than 20 minutes
@@ -48,8 +48,10 @@ pub struct SelectAccountInput<'a> {
     /// Active cooldowns keyed by `cooldown_subject` (`CooldownStore::list()`); expired ones are ignored anyway.
     pub cooldowns: &'a IndexMap<String, AccountCooldown>,
     pub now: Date,
-    /// `cooldown_subject` keys already tried in this block (`cooldown_key`).
+    /// `cooldown_subject` keys (`cooldown_key`) not to choose: a reading under the limit does not end their cooldown.
     pub exclude: Option<&'a IndexSet<String>>,
+    /// Keys ruled out for the rest of the block: the end of their cooldown frees nothing.
+    pub unusable: Option<&'a IndexSet<String>>,
     /// Consider only this chain entry (the in-session account switch).
     pub only_chain_index: Option<usize>,
 }
@@ -150,15 +152,13 @@ pub struct BurntWindowInput<'a> {
     pub family: &'a str,
     pub account_id: &'a str,
     pub now: Date,
-    /// Default: what the usage row says (the worst-account aggregate is built only when managed accounts exist).
-    pub has_managed_accounts: Option<bool>,
 }
 
 /// The reset of an account's burnt windows (`percent ≥ 100`) in the usage snapshot: the latest of them, since the account frees only
-/// when every one has reset. `None` when no current window is burnt or a burnt one names no reset. The cooldown's second choice (§5.4
-/// step 1).
+/// when every one has reset. `None` when no current window is burnt
+/// or a burnt one names no reset. The cooldown's second choice.
 pub fn burnt_window_reset_at(input: BurntWindowInput<'_>) -> Option<String> {
-    let source = usage_source_for(input.usage, input.family, input.account_id, input.has_managed_accounts)?;
+    let source = usage_source_for(input.usage, input.family, input.account_id, None)?;
     let now_ms = input.now.get_time() as i64;
     let windows: Vec<UsageWindow> = [source.session, source.weekly]
         .into_iter()
@@ -270,9 +270,11 @@ struct ChainEntryEvaluation<'a> {
     entry: &'a AgentChainEntry,
     /// The entry's account family; `None` for an accountless agent.
     family: Option<&'static str>,
+    /// The family's managed accounts.
+    managed: Vec<&'a AgentAccount>,
     now_ms: i64,
-    /// Best first.
-    ranked: Vec<RankedCandidate<'a>>,
+    /// The candidate to run on, when one is eligible.
+    best: Option<RankedCandidate<'a>>,
     skipped: Vec<AccountSkip>,
     /// The earliest instant (ms) a skipped candidate frees up, when any names one.
     earliest_free_at: Option<i64>,
@@ -300,7 +302,7 @@ impl<'a> ChainEntryEvaluation<'a> {
     /// again: the limit was reset (a banked reset, a plan change, a provider-wide reset) before the reset time the rejection named.
     fn limit_reset(&self, account_id: &str, set_at: &str) -> bool {
         let Some(family) = self.family else { return false };
-        let reading = read_usage(self.input.usage, family, account_id, self.now_ms, Some(true));
+        let reading = read_usage(self.input.usage, family, account_id, self.now_ms, Some(!self.managed.is_empty()));
         let (Some(read_at), Some(set)) = (reading.as_of.and_then(date::parse_ms), date::parse_ms(set_at)) else { return false };
         if reading.known.is_err() || read_at <= set {
             return false;
@@ -312,17 +314,23 @@ impl<'a> ChainEntryEvaluation<'a> {
     fn cooled_or_tried(&mut self, candidate: &Candidate<'a>) -> bool {
         let subject = cooldown_subject(&self.entry.agent, &self.entry.model, candidate.account_id);
         let key = cooldown_key(&subject.family, &subject.account);
+        let excluded = self.input.exclude.is_some_and(|exclude| exclude.contains(&key));
+        let unusable = self.input.unusable.is_some_and(|unusable| unusable.contains(&key));
         if let Some(cooldown) = self.input.cooldowns.get(&key)
             && let Some(until) = date::parse_ms(&cooldown.until).filter(|&until| until > self.now_ms)
-            && !(cooldown.reason == AccountCooldownReason::UsageLimit && self.limit_reset(candidate.account_id, &cooldown.set_at))
+            && !(cooldown.reason == AccountCooldownReason::UsageLimit
+                && !excluded
+                && self.limit_reset(candidate.account_id, &cooldown.set_at))
         {
             let cause = if cooldown.reason == AccountCooldownReason::Auth { "sign-in failed" } else { "usage limit" };
             let detail = format!("{cause} — cooling down until {} (in {})", date::iso(until), format_duration(until - self.now_ms));
             self.skip(candidate.account_id, candidate.label, AccountSkipReason::Cooldown, detail);
-            self.frees_at(Some(until));
+            if !unusable {
+                self.frees_at(Some(until));
+            }
             return true;
         }
-        if self.input.exclude.is_some_and(|exclude| exclude.contains(&key)) {
+        if excluded || unusable {
             self.skip(candidate.account_id, candidate.label, AccountSkipReason::Unavailable, "already tried in this block");
             return true;
         }
@@ -330,7 +338,8 @@ impl<'a> ChainEntryEvaluation<'a> {
     }
 
     /// The candidates, in allow-list order when there is one.
-    fn candidates(&mut self, managed: &[&'a AgentAccount], family: &str) -> Vec<Candidate<'a>> {
+    fn candidates(&mut self, family: &str) -> Vec<Candidate<'a>> {
+        let managed = self.managed.clone();
         let policy = &self.entry.accounts;
         let Some(allowed) = policy.accounts.as_ref().filter(|accounts| !accounts.is_empty()) else {
             let mut candidates: Vec<_> = managed.iter().enumerate().map(|(order, account)| Candidate::managed(account, order)).collect();
@@ -404,8 +413,8 @@ fn sort_known(known: &mut Vec<Eligible<'_>>, policy: &AccountPolicy) {
     }
 }
 
-/// Why the candidate at `position` of the ranking would be chosen.
-fn known_reason((candidate, reading): &Eligible<'_>, position: usize, policy: &AccountPolicy, now_ms: i64) -> String {
+/// Why a candidate of known usage is chosen.
+fn known_reason((candidate, reading): &Eligible<'_>, policy: &AccountPolicy, now_ms: i64) -> String {
     let label = candidate.label();
     match policy.strategy {
         AccountPolicyStrategy::SoonestReset => {
@@ -419,10 +428,7 @@ fn known_reason((candidate, reading): &Eligible<'_>, position: usize, policy: &A
             let under = max.map_or(String::new(), |max| format!(" under {}", pct(max)));
             format!("{label}: soonest {which} reset ({when}){under}")
         }
-        AccountPolicyStrategy::Fixed => {
-            let nth = if position == 0 { "first".to_owned() } else { format!("#{}", position + 1) };
-            format!("{label}: {nth} eligible in the fixed order")
-        }
+        AccountPolicyStrategy::Fixed => format!("{label}: first eligible in the fixed order"),
         AccountPolicyStrategy::LeastUsed | AccountPolicyStrategy::Unknown(_) => {
             let session = policy.max_session_pct.map(|max| format!("session {}", pct(max)));
             let weekly = policy.max_weekly_pct.map(|max| format!("weekly {}", pct(max)));
@@ -440,22 +446,22 @@ fn rank_chain_entry<'a>(input: SelectAccountInput<'a>, entry: &'a AgentChainEntr
         input,
         entry,
         family: account_family.map(|family| family.as_str()),
+        managed: input.accounts.accounts.iter().filter(|account| Some(account.agent) == account_family).collect(),
         now_ms: input.now.get_time() as i64,
-        ranked: Vec::new(),
+        best: None,
         skipped: Vec::new(),
         earliest_free_at: None,
     };
-    let (Some(account_family), Some(family)) = (account_family, out.family) else {
+    let Some(family) = out.family else {
         let system = Candidate::system(0);
         if !out.cooled_or_tried(&system) {
             let reason = format!("{}: has no managed accounts — runs on the system login", entry.agent);
-            out.ranked.push(RankedCandidate { account_id: system.account_id, label: system.label, as_of: None, reason });
+            out.best = Some(RankedCandidate { account_id: system.account_id, label: system.label, as_of: None, reason });
         }
         return out;
     };
 
-    let managed: Vec<&AgentAccount> = input.accounts.accounts.iter().filter(|account| account.agent == account_family).collect();
-    let candidates = out.candidates(&managed, family);
+    let candidates = out.candidates(family);
     let mut known: Vec<Eligible<'_>> = Vec::new();
     let mut unknown: Vec<Eligible<'_>> = Vec::new();
     for candidate in candidates {
@@ -466,7 +472,7 @@ fn rank_chain_entry<'a>(input: SelectAccountInput<'a>, entry: &'a AgentChainEntr
         if out.cooled_or_tried(&candidate) {
             continue;
         }
-        let reading = read_usage(input.usage, family, candidate.account_id, out.now_ms, Some(!managed.is_empty()));
+        let reading = read_usage(input.usage, family, candidate.account_id, out.now_ms, Some(!out.managed.is_empty()));
         if let Err(why) = &reading.known {
             if policy.unknown_usage == AccountPolicyUnknownUsage::Exclude {
                 out.skip(candidate.account_id, candidate.label, AccountSkipReason::UnknownUsage, format!("usage unknown ({why})"));
@@ -487,20 +493,18 @@ fn rank_chain_entry<'a>(input: SelectAccountInput<'a>, entry: &'a AgentChainEntr
 
     unknown.sort_by_key(|(candidate, _)| candidate.order);
     sort_known(&mut known, policy);
-    let ranked = |(candidate, reading): &Eligible<'a>, reason: String| RankedCandidate {
-        account_id: candidate.account_id,
-        label: json::non_empty(candidate.label),
-        as_of: reading.as_of,
-        reason,
-    };
-    for (position, eligible) in known.iter().enumerate() {
-        out.ranked.push(ranked(eligible, known_reason(eligible, position, policy, out.now_ms)));
-    }
-    for eligible in &unknown {
-        let why = eligible.1.known.as_ref().err().map_or("", String::as_str);
-        let reason = format!("{}: usage unknown ({why}) — tried after every account with known usage", eligible.0.label());
-        out.ranked.push(ranked(eligible, reason));
-    }
+    out.best = known.first().or(unknown.first()).map(|eligible| {
+        let (candidate, reading) = eligible;
+        RankedCandidate {
+            account_id: candidate.account_id,
+            label: json::non_empty(candidate.label),
+            as_of: reading.as_of,
+            reason: match &reading.known {
+                Ok(()) => known_reason(eligible, policy, out.now_ms),
+                Err(why) => format!("{}: usage unknown ({why}) — tried after every account with known usage", candidate.label()),
+            },
+        }
+    });
     out
 }
 
@@ -515,7 +519,6 @@ pub fn select_account(input: SelectAccountInput<'_>) -> AccountSelectionDecision
     };
     let mut skipped: Vec<AccountSkip> = Vec::new();
     let mut earliest: Option<i64> = None;
-    let mut newest_as_of: Option<&str> = None;
     let mut fallen_from: IndexSet<&str> = IndexSet::new();
     for index in indices.clone() {
         let entry = &input.chain[index];
@@ -524,12 +527,7 @@ pub fn select_account(input: SelectAccountInput<'_>) -> AccountSelectionDecision
         if let Some(free_at) = evaluation.earliest_free_at {
             earliest = Some(earliest.map_or(free_at, |earliest| earliest.min(free_at)));
         }
-        for as_of in evaluation.ranked.iter().filter_map(|candidate| candidate.as_of) {
-            if newest_as_of.is_none_or(|newest| date::parse(as_of) > date::parse(newest)) {
-                newest_as_of = Some(as_of);
-            }
-        }
-        let Some(best) = evaluation.ranked.first() else {
+        let Some(best) = evaluation.best else {
             fallen_from.insert(&entry.agent);
             continue;
         };
@@ -568,7 +566,7 @@ pub fn select_account(input: SelectAccountInput<'_>) -> AccountSelectionDecision
     AccountSelectionDecision {
         chosen: None,
         reason,
-        usage_as_of: newest_as_of.map(str::to_owned),
+        usage_as_of: None,
         skipped,
         earliest_reset_at: earliest.map(date::iso),
         origin: rt::Origin::new(),

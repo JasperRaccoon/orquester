@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/ports.ts
 //!
-//! Knowledge Graph plugin: the seams between its daemon modules (spec docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md).
+//! Knowledge Graph plugin: the seams between its daemon modules.
 //!
 //! - `install/`: the runtime (uv, the pinned myKG venv with its prompt overlay, the embedding model) and the plugin's settings.
 //! - `store/`: entries, collections, the myKG input mirror.
@@ -14,7 +14,7 @@
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    KnowledgeEntry, KnowledgeEntryMeta, KnowledgeGraphTotals, KnowledgeLinkState, KnowledgeLinkingState, KnowledgeSettings, KnowledgeVisibility,
+    KnowledgeEntry, KnowledgeEntryMeta, KnowledgeGraphTotals, KnowledgeLinkState, KnowledgeLinkingState, KnowledgeSettings,
 };
 use rt::Result;
 use rt::events::Subscription;
@@ -110,7 +110,7 @@ pub trait KnowledgeStorePort: KnowledgeEntryMirror {
     fn get_meta(&self, id: &str) -> Option<Rc<KnowledgeEntryMeta>>;
     async fn get_entry(&self, id: &str) -> Result<Option<KnowledgeEntry>>;
     async fn set_link_state(&self, ids: &[String], state: KnowledgeLinkState) -> Result<()>;
-    /// The linking-context version an entry was last linked with (phase 2 spec, "Context version"; frontmatter `linkContext`); `None` when none
+    /// The linking-context version an entry was last linked with (frontmatter `linkContext`); `None` when none
     /// is recorded (linked before neighbour context).
     fn link_context(&self, id: &str) -> Option<i64>;
     /// Records the linking-context version of linked entries (no change event: nothing to re-link).
@@ -170,10 +170,10 @@ pub struct KnowledgeVectorHit {
     pub chunk_scores: Option<Rc<[KnowledgeChunkScore]>>,
 }
 
-/// Vector storage and nearest-neighbour search over entry chunks (retrieval spec
-/// docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md, "The vector index port"). The in-process implementation
-/// (`search/vector_index.rs`) is the only one today. Every call is synchronous except embedding a query, so a caller can scope with a predicate
-/// while ranking (spec goal: visibility inside search).
+/// Vector storage and nearest-neighbour search over entry chunks. The
+/// in-process implementation (`search/vector_index.rs`) is the only one today.
+/// Every call is synchronous except embedding a query, so a caller can scope
+/// with a predicate while ranking.
 #[async_trait(?Send)]
 pub trait KnowledgeVectorIndex {
     /// The model the current vectors come from; `None` while no embedder is usable.
@@ -202,7 +202,7 @@ pub trait KnowledgeLinkingPort {
     fn entries_changed(&self, change: &KnowledgeEntryChange);
 }
 
-/// An LLM pair check of two entries (phase 2 spec, "Contradictions"): written by the linking side (`linking/pair_checks.rs`), read by insights
+/// An LLM pair check of two entries: written by the linking side (`linking/pair_checks.rs`), read by insights
 /// and similar entries. `a` < `b` (sorted ids).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,14 +261,4 @@ pub trait KnowledgeRoundTaskSource {
     fn on_work(&self, _listener: Rc<dyn Fn()>) -> Option<Subscription> {
         None
     }
-}
-
-// visibility
-
-/// Which collections a chat sees.
-#[async_trait(?Send)]
-pub trait KnowledgeVisibilityPort {
-    /// What the calling chat can see: `All` with no session (the user in the UI) or a session without a profile; else its profile's
-    /// `knowledgeCollections`.
-    async fn for_session(&self, session_id: Option<&str>) -> Result<KnowledgeVisibility>;
 }

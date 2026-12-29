@@ -128,10 +128,10 @@ pub static SAMPLE_BOOTSTRAP: LazyLock<BoxBootstrap> = LazyLock::new(|| BoxBootst
     staged_posix_script: None,
 });
 
-/// The create request tests use, for `box_id` (default: `box-0123abcd`); TS's other overrides come by struct update
-/// (`ProviderCreateRequest { size: …, ..sample_create_request(None) }`).
-pub fn sample_create_request(box_id: Option<&str>) -> ProviderCreateRequest {
-    let box_id = box_id.unwrap_or("box-0123abcd");
+/// The create request tests use; TS's overrides come by struct update
+/// (`ProviderCreateRequest { size: …, ..sample_create_request() }`).
+pub fn sample_create_request() -> ProviderCreateRequest {
+    let box_id = "box-0123abcd";
     ProviderCreateRequest {
         box_id: box_id.to_owned(),
         name: format!("orq-{box_id}"),
@@ -155,6 +155,7 @@ pub(crate) mod shorthand {
     use orq_boxes_1::boxes::contracts::{ProviderCredentials, ProviderInstanceRef};
     use rt::Result;
     use serde::Serialize;
+    pub(crate) use rt::json::with;
     use serde_json::{Value, json};
     use std::fmt::Debug;
 
@@ -190,12 +191,6 @@ pub(crate) mod shorthand {
     }
     pub(crate) fn instance(fields: Value) -> ProviderInstanceRef {
         fields.as_object().cloned().unwrap()
-    }
-    /// `{ ...base, ...fields }`.
-    pub(crate) fn with(base: &Value, fields: Value) -> Value {
-        let mut all = base.as_object().cloned().unwrap();
-        rt::json::spread(&mut all, &fields);
-        Value::Object(all)
     }
     /// `assert.rejects(result, /…text…/)`.
     #[track_caller]

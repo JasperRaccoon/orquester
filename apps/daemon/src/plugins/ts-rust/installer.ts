@@ -1,8 +1,7 @@
 /**
  * Verified install of one release of a TypeScript 7 engine — tsc-rs
- * (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs) — from the npm registry
- * (spec §4.1–4.2), the removed `cliproxy-install.ts` pattern revived: every
- * network access goes through injected deps so the tests install local
+ * (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs) — from the npm registry:
+ * every network access goes through injected deps so the tests install local
  * fixture tarballs. An {@link TsCheckerEngineSpec} names what differs.
  *
  * Layout under an engine's dir (`<appdir>/daemon/plugins/ts-rust/` for tsc-rs,
@@ -28,13 +27,14 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { TsCheckerEngine } from "@orquester/api";
 import type { PluginInstalledVersion } from "@orquester/config";
+import { installSteps, runTar } from "../install-step.ts";
 
 export const NPM_REGISTRY = "https://registry.npmjs.org";
 const REGISTRY_TIMEOUT_MS = 30_000;
 /** The platform tarballs are ~15–50 MB; a stalled download must not hold the job queue forever. */
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const EXTRACT_TIMEOUT_MS = 2 * 60_000;
-export const SMOKE_TEST_TIMEOUT_MS = 30_000;
+const SMOKE_TEST_TIMEOUT_MS = 30_000;
 
 /** Which install step failed; recorded as `lastError.step`. */
 export type TsRustInstallStep = "registry" | "download" | "integrity" | "extract" | "smoke-test" | "install";
@@ -48,6 +48,8 @@ export class TsRustInstallError extends Error {
     this.name = "TsRustInstallError";
   }
 }
+
+const step = installSteps(TsRustInstallError);
 
 /** A release resolved from the registry: what `installTsRustRelease` downloads. */
 export interface TsRustRelease {
@@ -202,7 +204,6 @@ export interface InstallTsRustOptions {
   /** The daemon's env; the smoke test gets it minus `ORQUESTER_*` keys. */
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
-  smokeTestTimeoutMs?: number;
 }
 
 /**
@@ -242,7 +243,7 @@ export async function installTsRustRelease(
     await step("extract", EXTRACT_TIMEOUT_MS, options.signal, async (bounded) => {
       await mkdir(join(staging, "extract"), { mode: 0o700 });
       // Relative archive path with cwd: GNU tar would read a `C:`-style path as a remote host.
-      await run("tar", ["-xzf", "package.tgz", "-C", "extract"], staging, bounded);
+      await runTar(["-xzf", "package.tgz", "-C", "extract"], { cwd: staging, signal: bounded });
       const info = await stat(binary).catch(() => null);
       if (!info?.isFile()) {
         // The path inside the package: `lib/tsc` (tsc-rs), `tsrs`.
@@ -253,18 +254,17 @@ export async function installTsRustRelease(
     });
 
     await step("smoke-test", 0, options.signal, async () => {
-      const timeoutMs = options.smokeTestTimeoutMs ?? SMOKE_TEST_TIMEOUT_MS;
       const result = await deps.runSmokeTest(binary, {
         cwd: installDir,
         env: smokeTestEnv(options.env),
-        timeoutMs,
+        timeoutMs: SMOKE_TEST_TIMEOUT_MS,
         signal: options.signal
       });
       if (result.spawnError) {
         throw new Error(`${engine.id} --version failed to start (${result.spawnError})`);
       }
       if (result.timedOut) {
-        throw new Error(`${engine.id} --version did not finish within ${Math.round(timeoutMs / 1000)}s`);
+        throw new Error(`${engine.id} --version did not finish within ${SMOKE_TEST_TIMEOUT_MS / 1000}s`);
       }
       if (result.exitCode !== 0) {
         throw new Error(`${engine.id} --version exited with ${result.exitCode === null ? "a signal" : `code ${result.exitCode}`}`);
@@ -322,40 +322,29 @@ export async function clearTsRustStaging(engineDir: string): Promise<void> {
   await rm(tsRustStagingDir(engineDir), { recursive: true, force: true });
 }
 
-/**
- * Registry access over `fetchImpl` (the global `fetch` by default), with the
- * real smoke-test runner and clock. The box tooling provisioner takes an
- * injected `fetch` through this.
- */
-export function tsRustInstallerDepsWithFetch(
-  fetchImpl: typeof fetch = (input, init) => fetch(input, init)
-): TsRustInstallerDeps {
-  return {
-    fetchJson: async (url, signal) => {
-      const response = await fetchImpl(url, { signal, headers: { accept: "application/json" } });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status} from ${url}`);
-      }
-      return response.json();
-    },
-    fetchTarball: async (url, dest, signal) => {
-      const response = await fetchImpl(url, { signal });
-      if (!response.ok || !response.body) {
-        throw new Error(`HTTP ${response.status} from ${url}`);
-      }
-      await pipeline(
-        Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
-        createWriteStream(dest, { mode: 0o600 }),
-        { signal }
-      );
-    },
-    runSmokeTest: runVersionCommand,
-    now: () => new Date()
-  };
-}
-
-/** Real registry access over the global `fetch`. Used by the daemon, never by the tests. */
-export const defaultTsRustInstallerDeps: TsRustInstallerDeps = tsRustInstallerDepsWithFetch();
+/** Real registry access over the global `fetch`, looked up at each request. */
+export const defaultTsRustInstallerDeps: TsRustInstallerDeps = {
+  fetchJson: async (url, signal) => {
+    const response = await fetch(url, { signal, headers: { accept: "application/json" } });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} from ${url}`);
+    }
+    return response.json();
+  },
+  fetchTarball: async (url, dest, signal) => {
+    const response = await fetch(url, { signal });
+    if (!response.ok || !response.body) {
+      throw new Error(`HTTP ${response.status} from ${url}`);
+    }
+    await pipeline(
+      Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
+      createWriteStream(dest, { mode: 0o600 }),
+      { signal }
+    );
+  },
+  runSmokeTest: runVersionCommand,
+  now: () => new Date()
+};
 
 /** `<binary> --version` through execFile: no shell, exactly the given env, SIGKILL on timeout. */
 export function runVersionCommand(binary: string, options: SmokeTestOptions): Promise<SmokeTestResult> {
@@ -390,44 +379,6 @@ export function runVersionCommand(binary: string, options: SmokeTestOptions): Pr
         });
       }
     );
-  });
-}
-
-/**
- * Run one install step: abort-aware, bounded by `timeoutMs` (0 = no own bound),
- * and any failure rethrown as a {@link TsRustInstallError} for that step.
- */
-async function step<T>(
-  name: TsRustInstallStep,
-  timeoutMs: number,
-  signal: AbortSignal,
-  body: (bounded: AbortSignal) => Promise<T>
-): Promise<T> {
-  const timeout = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
-  const bounded = timeout ? AbortSignal.any([signal, timeout]) : signal;
-  try {
-    if (signal.aborted) throw new Error("cancelled");
-    return await body(bounded);
-  } catch (error) {
-    if (error instanceof TsRustInstallError) throw error;
-    if (signal.aborted) throw new TsRustInstallError(name, "cancelled");
-    if (timeout?.aborted) {
-      throw new TsRustInstallError(name, `timed out after ${Math.round(timeoutMs / 1000)}s`);
-    }
-    throw new TsRustInstallError(name, error instanceof Error ? error.message : String(error));
-  }
-}
-
-function run(command: string, args: string[], cwd: string, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile(command, args, { cwd, signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, _stdout, stderr) => {
-      if (error) {
-        const detail = String(stderr).trim().split(/\r?\n/)[0];
-        reject(new Error(detail ? `${command} failed: ${detail}` : `${command} failed: ${error.message}`));
-        return;
-      }
-      resolve();
-    });
   });
 }
 

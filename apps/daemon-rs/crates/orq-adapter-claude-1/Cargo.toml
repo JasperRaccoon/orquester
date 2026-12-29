@@ -6,14 +6,15 @@ edition.workspace = true
 [dependencies]
 rt.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 indexmap.workspace = true
 claude-sdk.workspace = true
+jsonc.workspace = true
 orq-agent-host-support-1.workspace = true
 orq-agent-isolation-1.workspace = true
 orq-api-agent-chat-13.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

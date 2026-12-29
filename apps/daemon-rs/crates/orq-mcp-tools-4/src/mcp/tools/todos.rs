@@ -1,24 +1,25 @@
 //! Port of apps/daemon/src/mcp/tools/todos.ts
 //!
-//! Catalog family module `todos` (Notes: list_todos, update_todos) — unified MCP design 2026-10-15 §4 rows 22–23.
-//! Both audiences; Read / Act in the `notes` toolset. Every read and write goes through `/api/todos` (`../todo_tools.rs`, D-19).
+//! Catalog family module `todos` (Notes: list_todos, update_todos). Both audiences; Read / Act in the `notes` toolset. Every
+//! read and write goes through `/api/todos` (`../todo_tools.rs`).
 //!
-//! Scope: a project's lists claim that project (the gate's matrix, §5.2). A workspace's own lists belong to no project: they claim
-//! that workspace (`ScopeClaim::workspaces`). In the caller's own workspace they are the caller's; in another workspace the S13 rule
+//! Scope: a project's lists claim that project (the gate's matrix). A workspace's own lists belong to no project: they claim
+//! that workspace (`ScopeClaim::workspaces`). In the caller's own workspace they are the caller's; in another workspace the same rule
 //! applies as for a project there — a read below Full access is a card, a write always a card — and never a grant.
-use super::{object, object_of, set, tool_error};
+use super::object;
 use orq_api_5::api_pkg::{TodoItemRef, ToolsetId, UpdateTodoRequest};
+use orq_mcp_1::mcp::errors::tool_error;
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes};
 use orq_mcp_1::mcp::todo_tools::{
     TodoProjection, TodoSelector, create_todo_list, delete_todo_list, list_todo_lists, todo_list_ref, toggle_todo_item, update_todo_list,
 };
 use orq_mcp_2::mcp::addressing::resolve_project;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolResultKind,
-    ToolSpec, closed_world, define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolSpec, closed_world,
+    define_tool,
 };
 use rt::Result;
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::path::{basename, join};
 use serde::Deserialize;
 use serde_json::json;
@@ -51,7 +52,7 @@ struct ScopeArgs {
 }
 
 /// Exactly one of `workspace` / `project`, the project resolved like every other tool's. A chat caller naming neither means its own
-/// project (§5.1).
+/// project.
 async fn selector_of(args: &ScopeArgs, ctx: &ScopeContext) -> Result<TodoSelector> {
     let own = ctx.caller.thread().filter(|caller| !caller.project_path.is_empty() && !caller.workspace.is_empty());
     let project = match (&args.workspace, &args.project, own) {
@@ -77,7 +78,7 @@ async fn claim_for(sel: &TodoSelector, ctx: &ScopeContext, access: Tier) -> Resu
     let claim = ScopeClaim { reads: if read { ScopeReads::Metadata } else { ScopeReads::None }, writes: !read, ..Default::default() };
     Ok(match &sel.project {
         Some(project) => ScopeClaim { projects: vec![join(&[&ctx.api.workspaces_dir(), &sel.workspace, project])], ..claim },
-        // A workspace's own lists: the gate classifies the workspace against the caller's (S13).
+        // A workspace's own lists: the gate classifies the workspace against the caller's.
         None => ScopeClaim { workspaces: Some(vec![sel.workspace.clone()]), ..claim },
     })
 }
@@ -168,7 +169,6 @@ fn list_todos() -> AnyOrquesterTool {
         toolset: ToolsetId::Notes,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ScopeArgs, ctx: ScopeContext| claim_for(&selector_of(&args, &ctx).await?, &ctx, Tier::Read).await;
     define_tool(OrquesterTool::new(spec, scope, run_list).with_chat_note(CHAT_DEFAULT_NOTE))
@@ -279,7 +279,6 @@ fn update_todos() -> AnyOrquesterTool {
             idempotent_hint: Some(false),
             ..Default::default()
         }),
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |mut args: UpdateArgs, ctx: ScopeContext| {
         let scope = ScopeArgs { workspace: args.scope.workspace.take(), project: args.scope.project.take() };

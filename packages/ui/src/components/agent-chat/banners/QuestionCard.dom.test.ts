@@ -4,16 +4,24 @@
  * answers, Shift+Enter is a newline, an IME's Enter commits), a digit typed
  * into it stays text, the preview pane follows the option being looked at, an
  * HTML preview is framed in an empty sandbox and never enters the page, and
- * the dock resolves workspace images and file links the way the timeline does.
+ * the dock resolves workspace images and file links the way the timeline does,
+ * lets an answered card leave whole, and holds a question to its file limit.
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { createElement } from "react";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
+import { createElement, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
-import type { PendingUserInput, UserInputQuestion } from "@orquester/api/agent-chat";
+import {
+  MAX_TURN_ATTACHMENTS,
+  type AttachmentRef,
+  type PendingUserInput,
+  type UserInputQuestion
+} from "@orquester/api/agent-chat";
+
+import { installDom, key, matchMediaStub, q, typeInto } from "../../../testing/dom";
+import { answerQuestionFromComposer } from "./question-composer-bridge";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (a text field's `onChange` needs the `input` event).
@@ -25,42 +33,12 @@ let OrquesterProvider: typeof import("../../../context/orquester-context").Orque
 let AppChatHostProvider: typeof import("../chat-host-app").AppChatHostProvider;
 let visualSnippetDocument: typeof import("../visual/VisualSnippet").visualSnippetDocument;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "HTMLInputElement",
-  "HTMLTextAreaElement",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "FocusEvent",
-  "Event",
-  "getComputedStyle"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({}, {
+  // The dock's one breakpoint: a desktop viewport.
+  matchMedia: matchMediaStub(() => true)
+});
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  // The dock's one breakpoint: a desktop viewport.
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
-    matches: true,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {}
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = (dom.window as unknown as Record<string, unknown>)[name];
-    Object.defineProperty(globalThis, name, {
-      value: typeof value === "function" && name === "getComputedStyle" ? value.bind(dom.window) : value,
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ QuestionCard } = await import("./QuestionCard"));
@@ -68,15 +46,6 @@ before(async () => {
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   ({ AppChatHostProvider } = await import("../chat-host-app"));
   ({ visualSnippetDocument } = await import("../visual/VisualSnippet"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 function question(overrides: Partial<UserInputQuestion> = {}): UserInputQuestion {
@@ -125,34 +94,8 @@ function render(input: PendingUserInput, extra: Record<string, unknown> = {}): v
   });
 }
 
-function q<T extends Element>(selector: string): T {
-  const element = dom.window.document.querySelector<T>(selector);
-  assert.ok(element, selector);
-  return element;
-}
-
 function all<T extends Element>(selector: string): T[] {
   return Array.from(dom.window.document.querySelectorAll<T>(selector));
-}
-
-function key(target: Element, init: KeyboardEventInit): KeyboardEvent {
-  const event = new dom.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-  act(() => {
-    target.dispatchEvent(event);
-  });
-  return event;
-}
-
-function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-  const proto =
-    input instanceof dom.window.HTMLTextAreaElement
-      ? dom.window.HTMLTextAreaElement.prototype
-      : dom.window.HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
-  act(() => {
-    setter.call(input, value);
-    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  });
 }
 
 function focus(element: HTMLElement): void {
@@ -247,12 +190,12 @@ describe("QuestionCard — the multi-line custom answer", () => {
     render(request());
     assert.equal(all('input[type="text"]').length, 0, "no single-line field any more");
     const textarea = q<HTMLTextAreaElement>('textarea[aria-label="Custom answer"]');
-    type(textarea, "line one");
+    typeInto(textarea, "line one");
     const newline = key(textarea, { key: "Enter", shiftKey: true });
     assert.equal(newline.defaultPrevented, false, "the browser inserts the newline");
     assert.deepEqual(submitted, []);
 
-    type(textarea, "line one\nline two");
+    typeInto(textarea, "line one\nline two");
     const send = key(textarea, { key: "Enter" });
     assert.equal(send.defaultPrevented, true);
     assert.deepEqual(submitted, [{ "Which one?": "line one\nline two" }]);
@@ -261,7 +204,7 @@ describe("QuestionCard — the multi-line custom answer", () => {
   it("never answers on an IME composition's Enter", () => {
     render(request());
     const textarea = q<HTMLTextAreaElement>('textarea[aria-label="Custom answer"]');
-    type(textarea, "にほんご");
+    typeInto(textarea, "にほんご");
     key(textarea, { key: "Enter", isComposing: true });
     key(textarea, { key: "Enter", keyCode: 229 });
     assert.deepEqual(submitted, []);
@@ -275,7 +218,7 @@ describe("QuestionCard — the multi-line custom answer", () => {
       q<HTMLButtonElement>('button[aria-label="Write a custom answer"]').click();
     });
     const textarea = q<HTMLTextAreaElement>('textarea[aria-label="Custom answer"]');
-    type(textarea, "from my phone");
+    typeInto(textarea, "from my phone");
     assert.equal(key(textarea, { key: "Enter" }).defaultPrevented, false);
     assert.deepEqual(submitted, []);
     const submit = all<HTMLButtonElement>("button").find((button) => button.textContent === "Submit answer");
@@ -287,10 +230,22 @@ describe("QuestionCard — the multi-line custom answer", () => {
   it("an Enter on the first of two questions moves on rather than answering", () => {
     render(request(question(), question({ id: "Second?", question: "Second?" })));
     const textarea = q<HTMLTextAreaElement>('textarea[aria-label="Custom answer"]');
-    type(textarea, "first answer");
+    typeInto(textarea, "first answer");
     key(textarea, { key: "Enter" });
     assert.deepEqual(submitted, []);
     assert.ok(mount.textContent?.includes("Second?"));
+  });
+
+  it("a click on Next right after a pick does not skip a question", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const ids = ["one", "two", "three"];
+    render(request(...ids.map((id) => question({ id, header: `Header ${id}` }))));
+    act(() => all<HTMLButtonElement>("[data-question-option]")[0]!.click());
+    const next = all<HTMLButtonElement>("button").find((button) => button.textContent === "Next question");
+    assert.ok(next);
+    act(() => next.click());
+    act(() => t.mock.timers.tick(1_000));
+    assert.ok(mount.textContent?.includes("Header two"));
   });
 
   it("a secret question keeps its masked single-line field", () => {
@@ -298,7 +253,7 @@ describe("QuestionCard — the multi-line custom answer", () => {
     const input = q<HTMLInputElement>('input[aria-label="Custom answer (hidden)"]');
     assert.equal(input.type, "password");
     assert.equal(all("textarea").length, 1, "only the page's own composer textarea");
-    type(input, "s3cret");
+    typeInto(input, "s3cret");
     key(input, { key: "Enter" });
     assert.deepEqual(submitted, [{ token: "s3cret" }]);
   });
@@ -427,54 +382,103 @@ describe("QuestionCard — option previews", () => {
   });
 });
 
+/** The dock with nothing in it but `props`, over an API of which only `api` is reached. */
+function renderDock(props: Partial<ComponentProps<typeof ChatBannerDock>>, api: Record<string, unknown> = {}): void {
+  const noop = (): void => {};
+  act(() => {
+    root.render(
+      createElement(OrquesterProvider, {
+        runtime: {} as never,
+        useTitlebar: false,
+        api: api as never,
+        children: createElement(AppChatHostProvider, {
+          children: createElement(ChatBannerDock, {
+            sessionId: "s1",
+            approvals: [],
+            userInputs: [],
+            respondingRequestIds: [],
+            backgroundLiveness: null,
+            liveAgentCount: 0,
+            stopping: false,
+            actionableProposedPlan: false,
+            onApprove: noop,
+            onAnswer: noop,
+            onDismiss: noop,
+            onStopBackgroundWork: noop,
+            onCarryTextToDraft: noop,
+            toolApprovals: [],
+            ...props
+          })
+        })
+      })
+    );
+  });
+}
+
 describe("ChatBannerDock — the question's markdown resolves like the timeline's", () => {
   it("reads a relative image through the file API against the project, and opens a file link in a tab", async () => {
     const reads: string[] = [];
     const opened: string[] = [];
-    const api = {
-      readFileBytes: async (path: string) => {
-        reads.push(path);
-        return new ArrayBuffer(8);
+    renderDock(
+      {
+        userInputs: [request(question({ question: "See ![the shot](shots/a.png) and [the notes](docs/notes.md)." }))],
+        projectPath: "/work/proj",
+        onOpenFile: (path) => {
+          opened.push(path);
+        }
+      },
+      {
+        readFileBytes: async (path: string) => {
+          reads.push(path);
+          return new ArrayBuffer(8);
+        }
       }
-    };
-    const noop = (): void => {};
-    act(() => {
-      root.render(
-        createElement(OrquesterProvider, {
-          // Only the file read is reached: the image goes through the app's chat host, `api.readFileBytes`.
-          runtime: {} as never,
-          useTitlebar: false,
-          api: api as never,
-          children: createElement(AppChatHostProvider, {
-            children: createElement(ChatBannerDock, {
-              sessionId: "s1",
-              approvals: [],
-              userInputs: [request(question({ question: "See ![the shot](shots/a.png) and [the notes](docs/notes.md)." }))],
-              respondingRequestIds: [],
-              backgroundLiveness: null,
-              liveAgentCount: 0,
-              stopping: false,
-              actionableProposedPlan: false,
-              onApprove: noop,
-              onAnswer: noop,
-              onDismiss: noop,
-              onStopBackgroundWork: noop,
-              onCarryTextToDraft: noop,
-              toolApprovals: [],
-              projectPath: "/work/proj",
-              onOpenFile: (path: string) => {
-                opened.push(path);
-              }
-            })
-          })
-        })
-      );
-    });
+    );
     await flush();
     assert.deepEqual(reads, ["/work/proj/shots/a.png"]);
     const link = all<HTMLButtonElement>("button").find((button) => button.textContent === "the notes");
     assert.ok(link, "a workspace link is a button that opens the file");
     act(() => link.click());
     assert.deepEqual(opened, ["docs/notes.md"]);
+  });
+});
+
+describe("ChatBannerDock — an answered card", () => {
+  it("stays as it was while it leaves, takes no input, and is then gone", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    renderDock({ userInputs: [request()] });
+    typeInto(q<HTMLTextAreaElement>("[data-dock-card] textarea"), "my own answer");
+
+    renderDock({});
+    const leaving = q<HTMLElement>("[data-dock-card]");
+    assert.match(leaving.textContent ?? "", /Which one\?/);
+    assert.equal(q<HTMLTextAreaElement>("[data-dock-card] textarea").value, "my own answer");
+    assert.ok(leaving.hasAttribute("inert"));
+    assert.equal(answerQuestionFromComposer("s1", "Alpha"), null, "the composer's text is a message again");
+
+    act(() => t.mock.timers.runAll());
+    assert.equal(mount.textContent, "");
+  });
+});
+
+describe("ChatBannerDock — a question's attachments", () => {
+  it("uploads no file over the limit, and says how many were left out", async () => {
+    let uploads = 0;
+    renderDock({
+      userInputs: [request()],
+      uploadAttachment: async () => {
+        uploads += 1;
+        return { id: `a${uploads}` } as unknown as AttachmentRef;
+      }
+    });
+    const input = q<HTMLInputElement>('input[type="file"]');
+    const files = Array.from({ length: MAX_TURN_ATTACHMENTS + 2 }, (_, index) => new File(["x"], `f${index}.txt`));
+    Object.defineProperty(input, "files", { value: files, configurable: true });
+    act(() => {
+      input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    await flush();
+    assert.equal(uploads, MAX_TURN_ATTACHMENTS);
+    assert.match(mount.textContent ?? "", /2 files were not added/);
   });
 });

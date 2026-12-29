@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/session-tools/secret-redaction.test.ts
 //!
-//! `request_secret` end to end (design 2026-10-14 §5 "Secrets"): the value reaches the requesting call, and nothing the host persists or serves.
+//! `request_secret` end to end: the value reaches the requesting call, and nothing the host persists or serves.
 //!
 //! The daemon's real tool (the catalog's, through the executor) answers a call through the host's real session-tools service; each provider's REAL
 //! normaliser then reports that result the way its protocol carries it (Claude's `tool_result`, Codex's `mcpToolCall` item, Grok's ACP
@@ -10,7 +10,6 @@
 //! the provider's report: the structural strip alone).
 use crate::common::*;
 use claude_sdk::SDKMessage;
-use indexmap::IndexSet;
 use mcp_sdk::types::CallToolResult;
 use orq_adapter_claude_3::agent_host::adapters::claude::fixtures::{FixtureLineKind, counting_ids, fixed_clock, read_claude_fixture};
 use orq_adapter_claude_3::agent_host::adapters::claude::normalize::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
@@ -231,7 +230,6 @@ fn open_code_events(thread_id: &str, result: &CallToolResult) -> Vec<RuntimeEven
     let mut state = create_session_state(CreateSessionStateInput {
         thread_id: thread_id.into(),
         open_code_session_id: session_id.into(),
-        directory: "/repo".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
         context_max_tokens: None,
     });
@@ -315,16 +313,13 @@ fn pipeline() -> Pipeline {
     let ingestion = create_ingestion(IngestionOptions {
         clock: Some(FakeClock::new(None)),
         id_gen: Some(counter_id_gen(None)),
-        session_tool_names: Some(known_names()),
+        session_tool_names: Some(known_session_tool_names(None)),
         secrets: Some(redactor.clone()),
         logger: Some(warnings.clone()),
         ..IngestionOptions::new(Rc::new(move |id, events| Box::pin(orchestrator.ingestion_sink(id, events))), Rc::new(RecordingLiveness))
     });
     let logs = [host.logger.clone(), index_logger];
     Pipeline { store, index, host, redactor, ingestion, warnings, logs, root }
-}
-fn known_names() -> Rc<IndexSet<String>> {
-    known_session_tool_names(None)
 }
 impl Pipeline {
     async fn thread(&self, id: &str) -> String {
@@ -589,6 +584,30 @@ async fn by_value_masking_outside_mcp_rows_is_for_distinctive_values_only_mcp_ro
     assert_eq!(*redactor.redact_frame("a", &line), line);
     let result = json!({ "secretRequest": { "name": "PIN", "outcome": "provided" }, "value": "1234" });
     assert!(!stringify(&*redactor.redact_frame("a", &json!({ "text": stringify(&result) }))).contains("1234"));
+}
+
+/// the redactor > a value that occurs in an event's own ids and time stays there
+#[rt::test]
+async fn a_value_that_occurs_in_an_events_own_ids_and_time_stays_there() {
+    let row = |pin: &str| {
+        json!({
+            "eventId": "evt-2026", "threadId": "thread-7", "createdAt": "2026-10-14T10:00:00.000Z", "type": "item.completed", "itemId": "call-1",
+            "raw": { "source": "acp.jsonrpc", "payload": { "pin": pin } },
+            "payload": { "itemType": "web_search", "agentId": "call-0", "data": { "vendorTool": "use_tool", "pin": pin } },
+        })
+    };
+    let redactor = holding("thread-7", &["2026", "call", "thread"]);
+    assert_eq!(to_value(&*redactor.redact_event(Rc::new(runtime_event(row("2026"))))), row(SECRET_REDACTED_TEXT));
+}
+
+/// the redactor > a value that spells a protocol literal does not cost the event
+#[rt::test]
+async fn a_value_that_spells_a_protocol_literal_does_not_cost_the_event() {
+    let redactor = holding("a", &["completed", "tool"]);
+    let masked = to_value(&*redactor.redact_event(event("a", "mcp_tool_call", json!({ "result": "it completed" }))));
+    assert_eq!(masked["type"], "item.completed");
+    let data = json!({ "result": format!("it {SECRET_REDACTED_TEXT}") });
+    assert_eq!(masked["payload"], json!({ "itemType": "mcp_tool_call", "status": "completed", "data": data }));
 }
 
 /// the redactor > fails closed: an MCP row or a raw frame too deep to check is not kept

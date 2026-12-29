@@ -18,7 +18,8 @@ pub static TMUX_NO_SERVER: LazyLock<&'static Regex> =
 const SERVICE_SESSION_PREFIX: &str = "orqsvc-";
 
 /// Fails unless `name` is inside the service namespace (see [`SERVICE_SESSION_PREFIX`]).
-fn assert_service_name(name: &str) -> Result<()> {
+// boxes: exported so desktops in a box guard their service session names the same way.
+pub fn assert_service_name(name: &str) -> Result<()> {
     if !name.starts_with(SERVICE_SESSION_PREFIX) {
         return Err(Error::new(format!("service session name must start with \"{SERVICE_SESSION_PREFIX}\" (got \"{name}\")")));
     }
@@ -39,40 +40,10 @@ pub fn history_limit_args() -> Vec<String> {
     ["set-option", "-g", "history-limit", &TERMINAL_SCROLLBACK_LINES.to_string(), ";"].map(str::to_owned).to_vec()
 }
 
-/// How much of a pane's history a capture takes. TS: `number | "all"`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CaptureLines {
-    #[default]
-    All,
-    /// The last N rows of the history above the current screen; 0 (or less): the current screen only.
-    Last(i64),
-}
-
-/// [`capture_args`]'s and [`Tmux::capture_pane`]'s options. The default is the terminal replay: colors, full history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CaptureOptions {
-    /// Keep color escapes (`-e`).
-    pub escapes: bool,
-    pub lines: CaptureLines,
-}
-impl Default for CaptureOptions {
-    fn default() -> Self {
-        Self { escapes: true, lines: CaptureLines::All }
-    }
-}
-
-/// Build the `capture-pane` argv. Pure (testable without tmux). `name` is the full `orq-<id>`.
+/// Build the `capture-pane` argv: colors, full history. Pure (testable without tmux). `name` is the full `orq-<id>`.
 // boxes: exported so box terminals capture their in-box panes with the same argv.
-pub fn capture_args(name: &str, opts: CaptureOptions) -> Vec<String> {
-    let start = match opts.lines {
-        CaptureLines::All => "-".to_owned(),
-        CaptureLines::Last(lines) => (-lines.max(0)).to_string(), // "0" | "-N"
-    };
-    let mut args = owned(&["capture-pane", "-p", "-J", "-S", &start, "-t", name]);
-    if opts.escapes {
-        args.insert(2, "-e".to_owned()); // colors only when asked
-    }
-    args
+pub fn capture_args(name: &str) -> Vec<String> {
+    owned(&["capture-pane", "-p", "-e", "-J", "-S", "-", "-t", name])
 }
 
 /// True if a `tmux` binary is resolvable on PATH. The tmux-backed session manager is the persistence backend, but a stock macOS has no
@@ -317,42 +288,60 @@ impl Tmux {
         vec!["-S".to_owned(), self.socket.clone(), "attach".to_owned(), "-t".to_owned(), tmux_name(id)]
     }
 
-    /// Visible + scrollback text of a session's pane ("" if gone). The default options preserve the xterm replay path: colors, full
-    /// history, and for a full-screen TUI the enter-alt-screen sequence in front of its visible grid. Agent reads pass `escapes: false`
-    /// (plain text) and `lines` to bound the range.
-    pub async fn capture_pane(&self, id: &str, opts: CaptureOptions) -> String {
+    /// Visible + scrollback text of a session's pane for the xterm replay ("" if gone): colors, full history, and for a full-screen TUI the
+    /// enter-alt-screen sequence in front of its visible grid.
+    pub async fn capture_pane(&self, id: &str) -> String {
         // A full-screen TUI runs in the terminal's ALTERNATE screen. capture-pane records the cells but not the DEC private mode that put the
         // pane there: replayed verbatim they land in a (re)connecting client's NORMAL buffer, and every later redraw paints into a buffer that
         // does not match the snapshot. So the enter-alt-screen sequence goes in front, and the visible grid is captured as it is: no -J (it
-        // would merge full-width rows) and no -S (the alt screen has no scrollback). Only for the colored replay path: agent reads want plain
-        // text.
-        if opts.escapes {
-            let alt = str16::trim(&self.control(&["display-message", "-p", "-t", &tmux_name(id), "#{alternate_on}"]).await.stdout) == "1";
-            if alt {
-                let result = self.control(&["capture-pane", "-p", "-e", "-t", &tmux_name(id)]).await;
-                // ESC[?1049h enters (and clears) the alt screen, ESC[H homes the cursor. Always sent, even with an empty capture, so the live
-                // redraws that follow land in the right buffer.
-                return format!("\x1b[?1049h\x1b[H{}", if result.code == 0 { &result.stdout } else { "" });
-            }
+        // would merge full-width rows) and no -S (the alt screen has no scrollback).
+        let alt = str16::trim(&self.control(&["display-message", "-p", "-t", &tmux_name(id), "#{alternate_on}"]).await.stdout) == "1";
+        if alt {
+            let result = self.control(&["capture-pane", "-p", "-e", "-t", &tmux_name(id)]).await;
+            // ESC[?1049h enters (and clears) the alt screen, ESC[H homes the cursor. Always sent, even with an empty capture, so the live
+            // redraws that follow land in the right buffer.
+            return format!("\x1b[?1049h\x1b[H{}", if result.code == 0 { &result.stdout } else { "" });
         }
-        let args = capture_args(&tmux_name(id), opts);
+        let args = capture_args(&tmux_name(id));
         let result = self.run(args, Env::default()).await.unwrap_or(ExecResult { code: 1, ..Default::default() });
         if result.code == 0 { result.stdout } else { String::new() }
     }
 
-    /// True if a live session named `orq-<id>` exists on this server.
-    pub async fn has_session(&self, id: &str) -> bool {
-        self.control(&["has-session", "-t", &tmux_name(id)]).await.code == 0
+    /// True if a live session named `orq-<id>` exists on this server, false when it or the server is gone; any other failure is an error.
+    pub async fn has_session(&self, id: &str) -> Result<bool> {
+        self.session_exists(&tmux_name(id)).await
     }
 
-    /// Ids (the `<id>` part of `orq-<id>`) of every live orquester session.
-    pub async fn list_sessions(&self) -> Vec<String> {
-        let result = self.control(&["list-sessions", "-F", "#{session_name}"]).await;
-        if result.code != 0 {
-            // No server running yet: nothing to reattach.
-            return Vec::new();
+    /// A tmux that failed must not read as an ended session. A server that exits while it is asked took its sessions with it.
+    async fn session_exists(&self, target: &str) -> Result<bool> {
+        let result = self.run(owned(&["has-session", "-t", target]), Env::default()).await?;
+        if result.code == 0 {
+            return Ok(true);
         }
-        result.stdout.split('\n').filter_map(|line| str16::trim(line).strip_prefix(TMUX_SESSION_PREFIX)).map(str::to_owned).collect()
+        let gone = re!(r"can't find session|session not found|server exited|lost server", "i");
+        if TMUX_NO_SERVER.test(&result.stderr) || gone.test(&result.stderr) {
+            return Ok(false);
+        }
+        Err(failure("has-session", &result))
+    }
+
+    /// Ids (the `<id>` part of `orq-<id>`) of every live orquester session; an error when tmux cannot tell.
+    pub async fn list_sessions(&self) -> Result<Vec<String>> {
+        let names = self.session_names(TMUX_SESSION_PREFIX).await?;
+        Ok(names.iter().map(|name| name[TMUX_SESSION_PREFIX.len()..].to_owned()).collect())
+    }
+
+    /// Names of the live sessions that start with `prefix`: none when no server runs. Any other failure is an error: a caller that acts on
+    /// "absent" must never read a broken tmux as an empty one.
+    async fn session_names(&self, prefix: &str) -> Result<Vec<String>> {
+        let result = self.run(owned(&["list-sessions", "-F", "#{session_name}"]), Env::default()).await?;
+        if result.code != 0 {
+            if TMUX_NO_SERVER.test(&result.stderr) {
+                return Ok(Vec::new());
+            }
+            return Err(failure("list-sessions", &result));
+        }
+        Ok(result.stdout.split('\n').map(str16::trim).filter(|name| name.starts_with(prefix)).map(str::to_owned).collect())
     }
 
     /// Current window size of every live orquester session, by id: what reattaching restores when the on-disk record predates persisted
@@ -429,18 +418,17 @@ impl Tmux {
         self.control(&["set-option", "-g", "window-size", "latest"]).await;
     }
 
-    /// Unset any leftover secret vars (`prefix`; `ORQUESTER_` when `None`) from the tmux SERVER's global environment. It is captured from
+    /// Unset any leftover `ORQUESTER_*` vars (they can be secrets) from the tmux SERVER's global environment. It is captured from
     /// whichever client first started the server, and a new session COPIES it, so scrubbing the new-session client's env alone is not
     /// enough on a server that an older daemon started. Idempotent.
-    pub async fn scrub_global_secrets(&self, prefix: Option<&str>) {
-        let prefix = prefix.unwrap_or("ORQUESTER_");
+    pub async fn scrub_global_secrets(&self) {
         let result = self.control(&["show-environment", "-g"]).await;
         if result.code != 0 {
             return;
         }
         // show-environment prints `VAR=value`, or `-VAR` for an already-unset var.
         let names = result.stdout.split('\n').map(|line| line.split('=').next().unwrap_or_default()).map(|name| name.strip_prefix('-').unwrap_or(name));
-        for key in names.filter(|key| key.starts_with(prefix)) {
+        for key in names.filter(|key| key.starts_with("ORQUESTER_")) {
             self.control(&["set-environment", "-g", "-u", key]).await;
         }
     }
@@ -456,6 +444,14 @@ impl Tmux {
         // `KEY=value`, or `-KEY` for a variable marked unset.
         let line = result.stdout.strip_suffix('\n').unwrap_or(&result.stdout);
         line.strip_prefix(key)?.strip_prefix('=').map(str::to_owned)
+    }
+
+    /// The environment session `orq-<id>` was created with (its `-e` vars), or `None` when it cannot be read.
+    pub async fn session_env(&self, id: &str) -> Option<Env> {
+        let result = self.control(&["show-environment", "-t", &tmux_name(id)]).await;
+        // `KEY=value`, or `-KEY` for a variable marked unset.
+        let pairs = result.stdout.split('\n').filter_map(|line| line.split_once('=')).filter(|(key, _)| !key.is_empty());
+        (result.code == 0).then(|| pairs.map(|(key, value)| (key.to_owned(), value.to_owned())).collect())
     }
 
     /// Kill a session (used to reap orphans / forget on close).
@@ -479,18 +475,10 @@ impl Tmux {
     }
 
     /// Names of the live service sessions whose names start with `prefix`, which must itself be inside the `orqsvc-` namespace, so a caller
-    /// reaping what this returns can never reach a user session. Empty when no server runs; any other failure is an error: a caller that
-    /// reaps on "absent" must never read a broken tmux as an empty one.
+    /// reaping what this returns can never reach a user session.
     pub async fn list_service_sessions(&self, prefix: &str) -> Result<Vec<String>> {
         assert_service_name(prefix)?;
-        let result = self.run(owned(&["list-sessions", "-F", "#{session_name}"]), Env::default()).await?;
-        if result.code != 0 {
-            if TMUX_NO_SERVER.test(&result.stderr) {
-                return Ok(Vec::new());
-            }
-            return Err(failure("list-sessions", &result));
-        }
-        Ok(result.stdout.split('\n').map(str16::trim).filter(|name| name.starts_with(prefix)).map(str::to_owned).collect())
+        self.session_names(prefix).await
     }
 
     /// Open a detached window running `bin args…` in an existing service session.
@@ -532,14 +520,7 @@ impl Tmux {
     /// is an error: a caller that acts on "gone" (the agent host supervisor moves a host's chats elsewhere) must never read a broken tmux
     /// as an absent one.
     pub async fn has_service_session(&self, name: &str) -> Result<bool> {
-        let result = self.run(owned(&["has-session", "-t", &format!("={name}")]), Env::default()).await?;
-        if result.code == 0 {
-            return Ok(true);
-        }
-        if TMUX_NO_SERVER.test(&result.stderr) || re!(r"can't find session|session not found", "i").test(&result.stderr) {
-            return Ok(false);
-        }
-        Err(failure("has-session", &result))
+        self.session_exists(&format!("={name}")).await
     }
 
     /// Kill a service session by its exact name.

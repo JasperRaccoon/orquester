@@ -1,30 +1,26 @@
-// Automated workflows — the Shell block (spec §4, §5.6). The script is NEVER rendered: values reach
+// Automated workflows — the Shell block. The script is NEVER rendered: values reach
 // it only through `env`, whose values are templates (secrets allowed). Exit 0 = success. The output
 // is `{stdout, stderr, exitCode}`: each stream's tail within half the output cap, redacted.
 
-import { stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { WORKFLOW_LIMITS } from "@orquester/api";
 
 import type { NodeExecutionContext, NodeExecutor, NodeResult } from "../contracts.ts";
-import { readLogWindow } from "../sandbox/log-reader.ts";
+import { fileSize, readLogWindow } from "../sandbox/log-reader.ts";
 import { createRedactor } from "../sandbox/redact.ts";
 import { tailUtf8 } from "../run-context.ts";
 import { describeDuration, runSandboxAttempt } from "./process.ts";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-async function fileSize(path: string): Promise<number> {
-  try {
-    return (await stat(path)).size;
-  } catch {
-    return 0;
-  }
+interface Tail {
+  text: string;
+  cut: boolean;
 }
 
 /** The redacted tail of a log within `maxBytes`, and whether it was cut. */
-async function readTail(path: string, maxBytes: number, secrets: Record<string, string>): Promise<{ text: string; cut: boolean }> {
+async function readTail(path: string, maxBytes: number, secrets: Record<string, string>): Promise<Tail> {
   const size = await fileSize(path);
   if (size === 0) return { text: "", cut: false };
   const redactor = createRedactor(secrets);
@@ -33,9 +29,15 @@ async function readTail(path: string, maxBytes: number, secrets: Record<string, 
   return { text: window.text, cut: from > 0 };
 }
 
+/** The tail's own tail within `maxBytes`. */
+function shorten(tail: Tail, maxBytes: number): Tail {
+  const text = tailUtf8(tail.text, maxBytes);
+  return { text, cut: tail.cut || text.length < tail.text.length };
+}
+
 export function createShellExecutor(): NodeExecutor<"shell"> {
   const maxOutputBytes = WORKFLOW_LIMITS.maxOutputBytes;
-  // Half the cap per stream, less room for the JSON around them (spec §3.2).
+  // Half the cap per stream, less room for the JSON around them.
   const tailBytes = Math.max(1024, Math.floor(maxOutputBytes / 2) - 4096);
 
   const collect = async (
@@ -43,24 +45,20 @@ export function createShellExecutor(): NodeExecutor<"shell"> {
     attemptDir: string,
     exitCode: number | null
   ): Promise<{ output: { stdout: string; stderr: string; exitCode: number | null }; warnings: string[] }> => {
-    const [stdout, stderr] = await Promise.all([
-      readTail(join(attemptDir, "stdout.log"), tailBytes, ctx.secrets),
-      readTail(join(attemptDir, "stderr.log"), tailBytes, ctx.secrets)
+    let [stdout, stderr] = await Promise.all([
+      readTail(join(attemptDir, "stdout.log"), tailBytes, ctx.redactSecrets),
+      readTail(join(attemptDir, "stderr.log"), tailBytes, ctx.redactSecrets)
     ]);
     const warnings: string[] = [];
-    let out = stdout.text;
-    let err = stderr.text;
     // JSON escaping can grow a text past the cap (control characters): cut further until it fits.
     for (let budget = tailBytes; budget > 1024; budget = Math.floor(budget / 2)) {
-      if (Buffer.byteLength(JSON.stringify({ stdout: out, stderr: err, exitCode }), "utf8") <= maxOutputBytes) break;
-      out = tailUtf8(out, Math.floor(budget / 2));
-      err = tailUtf8(err, Math.floor(budget / 2));
-      stdout.cut = true;
-      stderr.cut = true;
+      if (Buffer.byteLength(JSON.stringify({ stdout: stdout.text, stderr: stderr.text, exitCode }), "utf8") <= maxOutputBytes) break;
+      stdout = shorten(stdout, Math.floor(budget / 2));
+      stderr = shorten(stderr, Math.floor(budget / 2));
     }
     if (stdout.cut) warnings.push("stdout was cut to its tail; the whole log is kept.");
     if (stderr.cut) warnings.push("stderr was cut to its tail; the whole log is kept.");
-    return { output: { stdout: out, stderr: err, exitCode }, warnings };
+    return { output: { stdout: stdout.text, stderr: stderr.text, exitCode }, warnings };
   };
 
   return {

@@ -1,4 +1,4 @@
-// Automated workflows — the Run workflow block (spec §4): a child run of another workflow, linked
+// Automated workflows — the Run workflow block: a child run of another workflow, linked
 // both ways, depth ≤ 5, cycles refused. Its output is the child's final output; a child that does
 // not succeed fails the block with `child_run_failed`. Resumable through the `child-run` WaitingOn.
 
@@ -60,7 +60,7 @@ export function createSubWorkflowExecutor(): NodeExecutor<"workflow"> {
               return { status: "failed", error: { kind: "interrupted", message, detail: { childRunUnknown: true } } };
             }
             const kind = error instanceof WorkflowEngineError && error.code === "LIMIT_EXCEEDED" ? "limit_exceeded" : "validation";
-            // The child's declared inputs refused the value: every problem, field by field (§11).
+            // The child's declared inputs refused the value: every problem, field by field.
             if (error instanceof WorkflowEngineError && error.inputErrors !== undefined) {
               return { status: "failed", error: { kind, message, detail: { inputErrors: error.inputErrors } } };
             }

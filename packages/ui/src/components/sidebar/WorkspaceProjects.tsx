@@ -21,8 +21,8 @@ import { RepoGroupSection } from "./RepoGroupSection";
 import type { NewProjectPreset } from "./NewProjectModal";
 import { useAppStore } from "../../store/app";
 import { copyText } from "../../lib/clipboard";
-import type { ProjectSummary } from "../../types";
-import type { TodoListRecord } from "@orquester/api";
+import { noticeOnFailure } from "../../lib/launch-notice";
+import type { ProjectSummary, TodoListRecord } from "@orquester/api";
 import { useApi } from "../../context/orquester-context";
 import { useWorkflowsLoadStatus, useWorkflowTempProjects } from "../../lib/workflows/hooks";
 import { loadWorkflows } from "../../lib/workflows/store";
@@ -37,7 +37,6 @@ import { useProjectBox } from "../boxes/surfaces/box-data";
 import { boxProjectMenu } from "../boxes/surfaces/box-surfaces.logic";
 import { ProjectRowBoxBadge } from "../boxes/surfaces/BoxBadge";
 import { ProjectConfigChanges } from "../boxes/surfaces/ProjectConfigChanges";
-import { ApiError } from "../../lib/api-client";
 
 /** What the sidebar is naming inline inside the open workspace, if anything. */
 export type InlineCreate = "folder" | "todo" | null;
@@ -54,7 +53,7 @@ export const ProjectRow: React.FC<{
   onOpen: () => void;
   onMenu?: (at: { x: number; y: number }) => void;
 }> = ({ project, active, tempMarker, grouped = false, onOpen, onMenu }) => {
-  // Secret files (spec §7): a key badge only while one of its files needs attention.
+  // Secret files: a key badge only while one of its files needs attention.
   const secretsOn = useSecretFilesEnabled();
   const secrets = useProjectSecretFiles(secretsOn ? project.path : undefined);
   const secretBadge = projectSecretBadge(secretsOn, secrets?.clone);
@@ -163,7 +162,7 @@ export const WorkspaceProjects: React.FC<{
     activePath: currentProject?.path ?? null
   });
 
-  // §5.10: a workflow run's temporary project carries a small marker. The
+  // A workflow run's temporary project carries a small marker. The
   // workflows store is the evidence; it is asked for only when a project's
   // name looks like one and nothing loaded the workflows yet.
   const api = useApi();
@@ -191,11 +190,10 @@ export const WorkspaceProjects: React.FC<{
     />
   );
 
-  // boxes: the open menu's and the pending delete's box (§8.11): a failed destroy offers
+  // boxes: the open menu's and the pending delete's box: a failed destroy offers
   // "Retry destroy" (the same as Delete), and the confirmation says the VM goes too.
   const menuBox = boxProjectMenu(useProjectBox(menu?.project.path, menu?.project.box)?.info);
   const deleteBox = boxProjectMenu(useProjectBox(pendingDelete?.path, pendingDelete?.box)?.info);
-  const setNotice = useAppStore((s) => s.setNotice);
 
   const menuItems = (project: ProjectSummary): ContextMenuItem[] => [
     {
@@ -206,7 +204,7 @@ export const WorkspaceProjects: React.FC<{
     {
       label: "Archive",
       icon: <Archive size={13} />,
-      onClick: () => void setProjectArchived(project, true)
+      onClick: () => void noticeOnFailure(setProjectArchived(project, true), `Could not archive ${project.name}`)
     },
     // boxes:
     ...(menuBox.retryDestroy
@@ -250,7 +248,7 @@ export const WorkspaceProjects: React.FC<{
           onCancel={onCreatingDone}
           onSubmit={(name) => {
             onCreatingDone();
-            void createProject({ source: "empty", name });
+            void noticeOnFailure(createProject({ source: "empty", name }), `Could not create ${name}`);
           }}
         />
       )}
@@ -318,7 +316,7 @@ export const WorkspaceProjects: React.FC<{
               onCancel={onCreatingDone}
               onSubmit={(name) => {
                 onCreatingDone();
-                void createTodo("workspace", workspace, name);
+                void noticeOnFailure(createTodo("workspace", workspace, name), `Could not create ${name}`);
               }}
             />
           )}
@@ -400,24 +398,12 @@ export const WorkspaceProjects: React.FC<{
         onConfirm={() => {
           const project = pendingDelete;
           setPendingDelete(null);
-          if (project?.box) {
-            // boxes: a refused destroy leaves the project in "Destroy failed" (§8.11): say why,
-            // and re-read the list so the row shows it.
-            void deleteProject(project).catch((error: unknown) => {
-              setNotice({
-                title: `Could not delete ${project.name}`,
-                message:
-                  error instanceof ApiError
-                    ? (error.serverMessage ?? `The daemon answered ${error.status}.`)
-                    : error instanceof Error
-                      ? error.message
-                      : String(error)
-              });
-              void useAppStore.getState().loadProjects();
-            });
-          } else if (project) {
-            void deleteProject(project);
-          }
+          if (!project) return;
+          void noticeOnFailure(deleteProject(project), `Could not delete ${project.name}`).then((deleted) => {
+            // boxes: a refused destroy leaves the project in "Destroy failed": re-read the
+            // list so the row shows it.
+            if (!deleted && project.box) void useAppStore.getState().loadProjects();
+          });
         }}
       />
 
@@ -435,7 +421,7 @@ export const WorkspaceProjects: React.FC<{
           const todo = pendingTodoDelete;
           setPendingTodoDelete(null);
           if (todo) {
-            void deleteTodo(todo.id);
+            void noticeOnFailure(deleteTodo(todo.id), `Could not delete ${todo.name}`);
           }
         }}
       />

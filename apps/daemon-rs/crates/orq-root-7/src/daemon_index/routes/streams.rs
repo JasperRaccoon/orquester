@@ -319,7 +319,7 @@ impl BrowserClient {
             "sub" => self.clone().subscribe(id.to_owned()).await,
             "unsub" => self.unsubscribe(id),
             "pointer" => {
-                let kind = BrowserPointerKind::from_name(text("kind").unwrap_or("")).unwrap_or(BrowserPointerKind::Up);
+                let Some(kind) = BrowserPointerKind::from_name(text("kind").unwrap_or("")) else { return };
                 let button = BrowserPointerButton::from_name(text("button").unwrap_or("none"));
                 let (Some(x), Some(y), Some(button)) = (number("x"), number("y"), button) else { return };
                 browsers.dispatch_pointer(id, kind, x, y, button, whole("modifiers"), whole("clickCount"));
@@ -329,20 +329,20 @@ impl BrowserClient {
                 browsers.dispatch_wheel(id, x, y, number("dx").unwrap_or(0.0), number("dy").unwrap_or(0.0));
             }
             "key" => {
-                let kind = BrowserKeyKind::from_name(text("kind").unwrap_or("")).unwrap_or(BrowserKeyKind::Char);
+                let Some(kind) = BrowserKeyKind::from_name(text("kind").unwrap_or("")) else { return };
                 let (key, code, key_code) = (text("key").unwrap_or(""), text("code").unwrap_or(""), number("keyCode").map(|code| code as i64));
                 browsers.dispatch_key(id, kind, key, code, text("text"), whole("modifiers"), key_code);
             }
             "touch" => {
-                let kind = BrowserTouchKind::from_name(text("kind").unwrap_or("")).unwrap_or(BrowserTouchKind::End);
+                let Some(kind) = BrowserTouchKind::from_name(text("kind").unwrap_or("")) else { return };
                 let point = |point: &Value| {
                     Some(BrowserTouchPoint { x: point.get("x").and_then(Value::as_f64)?, y: point.get("y").and_then(Value::as_f64)? })
                 };
                 let points = message.get("points").and_then(Value::as_array).map(|points| points.iter().map(point).collect::<Option<Vec<_>>>());
                 match points {
                     Some(Some(points)) => browsers.dispatch_touch(id, kind, &points),
-                    // The points of an end are not sent.
-                    _ if kind == BrowserTouchKind::End => browsers.dispatch_touch(id, kind, &[]),
+                    // The points of an end or a cancel are not sent.
+                    _ if matches!(kind, BrowserTouchKind::End | BrowserTouchKind::Cancel) => browsers.dispatch_touch(id, kind, &[]),
                     _ => {}
                 }
             }
@@ -603,7 +603,7 @@ fn register_agent_host_routes(ctx: &Rc<ServerContext>) {
         );
     }
 
-    // Session tools: the agent host's call-back route. It derives the caller from the thread's tab record and snapshot. Handlers reach the
+    // Session tools: the agent host's call-back route. It derives the caller from the thread's tab record and head. Handlers reach the
     // daemon through the unix app's in-process client, as the workflow engine does, each request carrying the agent's principal.
     let shared = services.clone();
     register_session_tools_route(
@@ -613,9 +613,7 @@ fn register_agent_host_routes(ctx: &Rc<ServerContext>) {
             resolve_thread: Rc::new(move |thread_id| agent_chat.as_ref().and_then(|agent_chat| session_tool_thread(&**agent_chat, thread_id))),
             api: Rc::new(move || shared.internal_api.borrow().clone()),
             lookup: None,
-            approvals: None,
             secret_requests: services.secret_requests.clone().map(|requests| requests as _),
-            now: None,
         },
     );
 }

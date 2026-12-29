@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/web/src/components/ChatView.logic.ts:374-405
 /**
- * The thread-switch paint hold (spec §7.1).
+ * The thread-switch paint hold.
  *
  * > the outgoing thread's rows keep painting until the next thread's snapshot
  * > lands, so a tab switch never flashes an empty timeline. While that hold is
@@ -30,22 +30,18 @@ export interface ThreadSwitchTimeline<TRow> {
 }
 
 /**
- * The paint hold's two flags without the rows — what the chat view reads,
- * so it never subscribes to the rows a streamed delta replaces: the same
- * answer as {@link resolveThreadSwitchTimeline} given only whether the named
- * thread has rows.
+ * {@link resolveThreadSwitchTimeline}'s `paintOnly` without the rows, given
+ * only whether the named thread has any: the chat view reads this, so it never
+ * subscribes to the rows a streamed delta replaces.
  */
-export function threadSwitchDisplay<TRow>(input: {
+export function threadSwitchPaintOnly<TRow>(input: {
   sessionId: string;
   hasRows: boolean;
   loading: boolean;
   held: HeldTimeline<TRow> | null;
-}): Pick<ThreadSwitchTimeline<TRow>, "paintOnly" | "displaySessionId"> {
+}): boolean {
   const { sessionId, hasRows, loading, held } = input;
-  if (!hasRows && loading && held && held.rows.length > 0) {
-    return { paintOnly: held.sessionId !== sessionId, displaySessionId: held.sessionId };
-  }
-  return { paintOnly: false, displaySessionId: sessionId };
+  return !hasRows && loading && held !== null && held.rows.length > 0 && held.sessionId !== sessionId;
 }
 
 export function resolveThreadSwitchTimeline<TRow>(input: {

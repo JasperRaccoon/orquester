@@ -19,12 +19,12 @@ function scenario() {
   }
   // What to do at the nth line.
   const act = rnd(3) ? null : [rnd(3), pick(["close", "pause", "destroy", "fail"])];
-  return { crlfDelay: pick([null, null, 0, 200, "Infinity"]), steps, act, iterate: rnd(3) === 0, last: pick(["end", "end", "end", "destroy", "fail", "close"]) };
+  return { steps, act, iterate: rnd(3) === 0, last: pick(["end", "end", "end", "destroy", "fail", "close"]) };
 }
 async function run(s) {
   const input = new PassThrough(), log = [];
   input.on("error", () => {});
-  const rl = createInterface({ input, crlfDelay: s.crlfDelay === "Infinity" ? Infinity : s.crlfDelay ?? undefined });
+  const rl = createInterface({ input });
   const doIt = (act) => {
     if (act === "close") rl.close();
     else if (act === "pause") { rl.pause(); setTimeout(() => rl.closed || rl.resume(), 20); }

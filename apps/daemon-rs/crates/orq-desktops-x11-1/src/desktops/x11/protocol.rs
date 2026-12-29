@@ -398,17 +398,14 @@ pub fn encode_select_input(window: u32, event_mask: u32) -> Vec<u8> {
     request(opcode::CHANGE_WINDOW_ATTRIBUTES, 0, &longs(&[window, CW_EVENT_MASK, event_mask]))
 }
 
-/// GetGeometry.
 pub fn encode_get_geometry(drawable: u32) -> Vec<u8> {
     request(opcode::GET_GEOMETRY, 0, &longs(&[drawable]))
 }
 
-/// GetInputFocus.
 pub fn encode_get_input_focus() -> Vec<u8> {
     request(opcode::GET_INPUT_FOCUS, 0, &[])
 }
 
-/// QueryExtension.
 pub fn encode_query_extension(name: &str) -> Vec<u8> {
     request(opcode::QUERY_EXTENSION, 0, &name_body(name))
 }
@@ -488,22 +485,18 @@ pub fn encode_change_property(mode: u8, window: u32, property: u32, r#type: u32,
     Ok(request(opcode::CHANGE_PROPERTY, mode, &body))
 }
 
-/// DeleteProperty.
 pub fn encode_delete_property(window: u32, property: u32) -> Vec<u8> {
     request(opcode::DELETE_PROPERTY, 0, &longs(&[window, property]))
 }
 
-/// SetSelectionOwner.
 pub fn encode_set_selection_owner(owner: u32, selection: u32, time: u32) -> Vec<u8> {
     request(opcode::SET_SELECTION_OWNER, 0, &longs(&[owner, selection, time]))
 }
 
-/// GetSelectionOwner.
 pub fn encode_get_selection_owner(selection: u32) -> Vec<u8> {
     request(opcode::GET_SELECTION_OWNER, 0, &longs(&[selection]))
 }
 
-/// ConvertSelection.
 pub fn encode_convert_selection(requestor: u32, selection: u32, target: u32, property: u32, time: u32) -> Vec<u8> {
     request(opcode::CONVERT_SELECTION, 0, &longs(&[requestor, selection, target, property, time]))
 }
@@ -516,12 +509,10 @@ pub fn encode_selection_notify(time: u32, requestor: u32, selection: u32, target
     event
 }
 
-/// QueryPointer.
 pub fn encode_query_pointer(window: u32) -> Vec<u8> {
     request(opcode::QUERY_POINTER, 0, &longs(&[window]))
 }
 
-/// TranslateCoordinates.
 pub fn encode_translate_coordinates(source: u32, destination: u32, x: i64, y: i64) -> rt::Result<Vec<u8>> {
     let mut body = longs(&[source, destination]);
     body.extend(int16(x)?);
@@ -556,7 +547,6 @@ pub fn encode_change_keyboard_mapping(first_keycode: u8, keysyms_per_keycode: u8
     Ok(request(opcode::CHANGE_KEYBOARD_MAPPING, uint8((keysyms.len() / per_keycode) as i64)?, &body))
 }
 
-/// GetModifierMapping.
 pub fn encode_get_modifier_mapping() -> Vec<u8> {
     request(opcode::GET_MODIFIER_MAPPING, 0, &[])
 }
@@ -914,7 +904,6 @@ pub struct TranslateCoordinatesReply {
     pub y: i64,
 }
 
-/// The translated position.
 pub fn decode_translate_coordinates_reply(reply: &[u8]) -> TranslateCoordinatesReply {
     TranslateCoordinatesReply { same_screen: u8_at(reply, 1) == 1, child: u32_at(reply, 8), x: i16_at(reply, 12), y: i16_at(reply, 14) }
 }

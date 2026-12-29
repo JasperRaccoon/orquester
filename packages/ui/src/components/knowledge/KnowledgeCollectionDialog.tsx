@@ -49,9 +49,12 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Bumped per opening: a request an earlier one sent neither closes nor marks this one. */
+  const opening = useRef(0);
 
   useEffect(() => {
     if (!open) return;
+    opening.current += 1;
     setForm(
       collection
         ? { name: collection.name, description: collection.description, color: collection.color }
@@ -62,7 +65,6 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
     setError(null);
     setConfirmDelete(false);
     // The form starts over each time the dialog opens, not when the list refetches.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, collection?.id]);
 
   const invalid = collectionFormError(form, collections, collection?.id ?? null);
@@ -74,6 +76,7 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
     setTouched(true);
     if (invalid) nameRef.current?.focus();
     if (invalid || !api) return;
+    const mine = opening.current;
     setBusy(true);
     setError(null);
     const name = form.name.trim();
@@ -88,8 +91,9 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
       } else {
         await createKnowledgeCollection(api, { name, description, color: form.color });
       }
-      onClose();
+      if (opening.current === mine) onClose();
     } catch (err) {
+      if (opening.current !== mine) return;
       setError(knowledgeErrorText(err));
       setBusy(false);
     }
@@ -98,12 +102,14 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
   const remove = async () => {
     if (!api || !collection) return;
     setConfirmDelete(false);
+    const mine = opening.current;
     setBusy(true);
     setError(null);
     try {
       await deleteKnowledgeCollection(api, collection.id, onDeleted);
-      onClose();
+      if (opening.current === mine) onClose();
     } catch (err) {
+      if (opening.current !== mine) return;
       setError(knowledgeErrorText(err));
       setBusy(false);
     }

@@ -43,14 +43,10 @@ export interface BannerCardProps {
   counter?: React.ReactNode;
   /** Buttons: on the title's row, or in a footer under the body of a card that has one. */
   actions?: React.ReactNode;
-  /** Beside the actions of a card with a body, at the start of its footer: a key hint, an expiry. */
-  footnote?: React.ReactNode;
   /** The expanded body — detail blocks, option lists. */
   children?: React.ReactNode;
   onDismiss?: () => void;
   dismissLabel?: string;
-  /** Skips the enter animation, e.g. for a banner present on first paint. */
-  noEnterAnimation?: boolean;
   className?: string;
 }
 
@@ -68,7 +64,7 @@ export interface BannerCardProps {
  *    drawer. The variant colours the icon alone, so the words and the one
  *    accent button are what the eye lands on.
  *  - **It never steals focus.** The user can keep typing with an approval
- *    sitting there (spec §7.5). No autofocus, no modal, no focus trap.
+ *    sitting there. No autofocus, no modal, no focus trap.
  *  - **Its title and its decision stay in view.** The dock is as tall as the
  *    room above the composer allows (a phone with its keyboard open leaves
  *    little), and the card's body is what shrinks and scrolls.
@@ -87,11 +83,9 @@ export function BannerCard({
   description,
   counter,
   actions,
-  footnote,
   children,
   onDismiss,
   dismissLabel = "Dismiss",
-  noEnterAnimation = false,
   className
 }: BannerCardProps): React.ReactElement {
   const tone = VARIANT_TONE[variant];
@@ -113,8 +107,7 @@ export function BannerCard({
       data-density={density}
       className={cn(
         "rounded-2xl border border-neutral-700/70 bg-neutral-900 text-xs text-neutral-300 shadow-md [container-type:inline-size]",
-        "flex min-h-0 min-w-0 flex-col",
-        !noEnterAnimation && "ac-banner-enter",
+        "ac-banner-enter flex min-h-0 min-w-0 flex-col",
         className
       )}
     >
@@ -152,9 +145,8 @@ export function BannerCard({
             {children}
           </div>
         ) : null}
-        {hasBody && (actions || footnote) ? (
+        {hasBody && actions ? (
           <div className="mt-3 flex min-w-0 shrink-0 items-center justify-end gap-2">
-            {footnote ? <div className="mr-auto min-w-0 text-xs text-neutral-400">{footnote}</div> : null}
             {actions}
           </div>
         ) : null}

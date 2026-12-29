@@ -1,3 +1,4 @@
+//! Port of apps/daemon/src/session-profiles/preparers/shared.ts
 pub mod claude;
 pub mod codex;
 pub mod grok;
@@ -21,10 +22,6 @@ async fn write_new(path: &str, text: &str, mode: i64) -> rt::Result<()> {
     handle.close().await?;
     written?;
     fs::chmod(path, mode).await
-}
-
-async fn exists(path: &str) -> bool {
-    fs::lstat(path).await.is_ok()
 }
 
 /// The profile's hooks in Claude's `settings.hooks` format, which is Grok's hook file's too, grouped by event then matcher.

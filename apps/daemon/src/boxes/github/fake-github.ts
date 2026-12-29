@@ -6,6 +6,7 @@
  * a cancel that does not land).
  */
 
+import type { TestContext } from "node:test";
 import { parse } from "yaml";
 
 export interface FakeRun {
@@ -29,6 +30,8 @@ export interface FakeGithubOptions {
   role?: "admin" | "member" | null;
   /** `pending` = invited, not accepted yet. */
   membershipState?: "active" | "pending";
+  /** The membership request is answered 403 with this message. */
+  membershipRefusal?: string | null;
   /** Omitted from GET /orgs/:org when undefined (GitHub does not say). */
   membersCanCreatePrivateRepos?: boolean | undefined;
   installations?: Array<{ app_slug: string; repository_selection: string; suspended_at?: string | null }> | "forbidden";
@@ -64,6 +67,7 @@ export class FakeGithub {
       org: "Org",
       role: "admin",
       membershipState: "active",
+      membershipRefusal: null,
       membersCanCreatePrivateRepos: false,
       installations: [{ app_slug: "blacksmith-sh", repository_selection: "all" }],
       ...options
@@ -134,6 +138,7 @@ export class FakeGithub {
       return this.json(200, { login: options.login }, options.scopes === null ? {} : { "x-oauth-scopes": options.scopes });
     }
     if (method === "GET" && (match = /^\/user\/memberships\/orgs\/([^/]+)$/.exec(path))) {
+      if (options.membershipRefusal !== null) return this.json(403, { message: options.membershipRefusal });
       if (match[1] !== options.org || options.role === null) return this.json(404, { message: "Not Found" });
       return this.json(200, { state: options.membershipState, role: options.role });
     }
@@ -251,4 +256,18 @@ export class FakeGithub {
     }
     return this.json(404, { message: "Not Found" });
   }
+}
+
+/** Run a promise whose waits use mocked setTimeout: flush I/O, then advance the clock, until it settles. */
+export async function drive<T>(t: TestContext, promise: Promise<T>): Promise<T> {
+  let settled = false;
+  promise.then(
+    () => (settled = true),
+    () => (settled = true)
+  );
+  while (!settled) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (!settled) t.mock.timers.tick(1000);
+  }
+  return promise;
 }

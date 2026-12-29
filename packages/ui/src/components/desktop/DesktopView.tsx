@@ -11,11 +11,13 @@ import {
 } from "@orquester/api";
 import { useAppStore } from "../../store/app";
 import { cn } from "../../lib/cn";
+import { useDocumentVisible } from "../../hooks/use-document-visible";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { useSoftKeyboardOpen } from "../../hooks/use-soft-keyboard-open";
 import { useDesktopAudio } from "../../lib/desktop-audio";
 import { readDesktopPrefs, writeDesktopPrefs, type DesktopPrefs, type DesktopTextSize } from "../../lib/desktop-prefs";
 import { DESKTOP_QUALITY_INITIAL } from "../../lib/desktop-quality";
+import { errorText } from "../../lib/error-text";
 import { backoffDelayMs, scheduleRetry as retryLater, type PendingRetry } from "../../lib/connection/backoff";
 import { consumeLatchSet, latchSet, latchedNames, tapLatchIn, type LatchSet } from "../../lib/modifier-latch";
 import { useVisualViewportBox } from "../workflows/phone/use-visual-viewport";
@@ -27,6 +29,7 @@ import { DesktopAppsDialog, DesktopInfoDialog } from "./DesktopDialogs";
 import { DesktopKeyBar, useDesktopHiddenInput } from "./DesktopKeyboard";
 import { DesktopTouchCursor, useDesktopTouch } from "./DesktopTouch";
 import {
+  APPLE_PLATFORM,
   LATCH_MODIFIERS,
   MODIFIER_KEYSYM,
   XK,
@@ -57,27 +60,11 @@ export interface DesktopViewProps {
 type ConnState = "idle" | "connecting" | "connected" | "reconnecting";
 
 const RECONNECT_BACKOFF = { baseMs: 500, maxMs: 10_000 };
-/** noVNC's own Mac/iOS test (`core/util/browser.js`): there it forwards Cmd as Alt. */
-const APPLE_PLATFORM = typeof navigator !== "undefined" && /mac|ipad|iphone|ipod/i.test(navigator.platform);
-
-function useDocumentVisible(): boolean {
-  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
-  useEffect(() => {
-    const onChange = () => setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", onChange);
-    return () => document.removeEventListener("visibilitychange", onChange);
-  }, []);
-  return visible;
-}
 
 /** Keyboard Lock (Chromium only; not in the DOM typings). */
 function navigatorKeyboard(): { lock?: () => Promise<void>; unlock?: () => void } | undefined {
   if (typeof navigator === "undefined") return undefined;
   return (navigator as Navigator & { keyboard?: { lock?: () => Promise<void>; unlock?: () => void } }).keyboard;
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 const sameSize = (a: DesktopSize | null, b: DesktopSize | null) => a !== null && b !== null && a.width === b.width && a.height === b.height;
@@ -131,10 +118,10 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
   /** The backend of the current connection attempt, and why a voxl desktop fell back to RFB. */
   const [stream, setStream] = useState<{ backend: DesktopVideoBackend; fallback: string | null } | null>(null);
   /**
-   * Consecutive voxl connections that closed before their `hello` or soon after it (spec R4.6,
-   * `voxlFailuresAfterClose`): kept across reconnects, so the third failure falls back to RFB;
-   * reset when a voxl connection streamed past that, the desktop's stream changes, or its stream
-   * becomes `ready`.
+   * Consecutive voxl connections that closed before their `hello` or soon
+   * after it (`voxlFailuresAfterClose`): kept across reconnects, so the
+   * third failure falls back to RFB; reset when a voxl connection streamed
+   * past that, the desktop's stream changes, or its stream becomes `ready`.
    */
   const voxlFailuresRef = useRef(0);
   const voxlUsable = voxlStreamUsable(desktop);
@@ -155,7 +142,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
   // ---- Touch -----------------------------------------------------------------
 
   // A touch device: a coarse pointer, or any touch seen on the view. The touch
-  // layer, key bar and View-menu options are for those only (spec R3.8).
+  // layer, key bar and View-menu options are for those only.
   const [touchSeen, setTouchSeen] = useState(false);
   const touch = coarse || touchSeen;
   const touchRef = useRef(touch);
@@ -171,7 +158,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
   const textSize: DesktopTextSize = touch ? (prefs.textSize ?? "fit") : "fit";
   const textSizeRef = useRef(textSize);
   textSizeRef.current = textSize;
-  // R2.3: while an agent works the desktop, no viewer changes its size.
+  // While an agent works the desktop, no viewer changes its size.
   const agentControls = desktop.control?.controller === "agent";
   const agentControlsRef = useRef(agentControls);
   agentControlsRef.current = agentControls;
@@ -184,11 +171,6 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
     muted: prefs.muted,
     volume: prefs.volume
   });
-
-  // Prefs follow the desktop id (a remount normally, but be safe).
-  useEffect(() => {
-    setPrefs(readDesktopPrefs(desktop.id));
-  }, [desktop.id]);
 
   // ---- Size handover -------------------------------------------------------
 
@@ -538,7 +520,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
     );
   };
   // Fullscreen covers the layout viewport; on touch devices it follows the
-  // visual one instead, so the soft keyboard never covers the desktop (R3.4).
+  // visual one instead, so the soft keyboard never covers the desktop.
   const viewportBox = useVisualViewportBox(fullscreen && touch);
 
   // An error'd desktop may be a host problem: show the install hint if any.
@@ -556,7 +538,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
     return () => ctrl.abort();
   }, [desktop.status, api, desktop.box?.id, desktop.projectPath]);
 
-  // ---- Video backend (spec 2026-11-10 R4.1) ---------------------------------
+  // ---- Video backend ---------------------------------
 
   // The View menu's Video choice shows once the daemon knows about voxl (it reports `video`); Fast
   // is offered when this host's (or VM's) voxl works and this browser can decode it.
@@ -640,7 +622,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
     [pressKeysym]
   );
 
-  useDesktopHiddenInput(hiddenInputRef, typeText, pressKeysym);
+  useDesktopHiddenInput(hiddenInputRef, typeText, pressKeysym, APPLE_PLATFORM);
 
   const tapModifier = useCallback((m: LatchModifier, timeStamp: number) => {
     const next = tapLatchIn(latchesRef.current, m, timeStamp);
@@ -811,7 +793,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
     api.desktopWindowAction(desktop.id, win.id, action).catch((err: unknown) => setActionError(errorText(err)));
   };
 
-  // ---- Agent handoff (spec 2026-11-10 §3) ----------------------------------
+  // ---- Agent handoff ----------------------------------
   const handoff = useDesktopHandoff({ root: rootRef, viewport: viewportRef, stage: stageRef }, desktop, conn === "connected");
   handoffInputRef.current = handoff.inputReachedDesktop;
 
@@ -938,7 +920,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
         ref={viewportRef}
         className={cn(
           "relative min-h-0 flex-1 overflow-hidden",
-          // R3.7: no page pan/zoom, selection or long-press callout on touch.
+          // No page pan/zoom, selection or long-press callout on touch.
           touch && "touch-none select-none [-webkit-touch-callout:none]"
         )}
       >
@@ -949,8 +931,6 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
         {touchRendering && inputMode === "trackpad" && conn === "connected" && <DesktopTouchCursor store={touchStore} />}
         <DesktopHandoffLayer
           handoff={handoff}
-          streamRoot={containerRef}
-          display={displaySize}
           displayToClient={(x, y) => clientRef.current?.displayToClient(x, y) ?? null}
         />
         {overlay && (

@@ -13,17 +13,17 @@ use orq_adapter_opencode_4::agent_host::adapters::opencode::session::{
 };
 use orq_adapter_opencode_4::agent_host::adapters::opencode::testing::host::HostIngestion;
 use orq_agent_host_1::agent_host::services::LivenessRegistry;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, IdGen, LogDetail, SendTurnInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, SendTurnInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
 use orq_agent_host_session_tools_1::agent_host::support::spawn::ChildExitReason;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{InteractionMode, ModelSelection, RuntimeEvent, RuntimeMode};
 use rt::abort::AbortController;
-use rt::date::Date;
 use rt::events::Emitter;
 use rt::fetch::{BodyInit, Controller, ReadableStream, RequestInit, Response, ResponseInit, UnderlyingSource, fetch_fn};
 use rt::json::get_str;
 use rt::{Deferred, Error, LocalBoxFuture, Result};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
@@ -45,8 +45,8 @@ type Override = Box<dyn FnOnce() -> LocalBoxFuture<'static, Response>>;
 pub struct FakeOpenCode {
     pub requests: RefCell<Vec<RecordedRequest>>,
     pub sessions: RefCell<IndexMap<String, Value>>,
-    /// The sessions the server runs: what `GET /session/status` says busy of.
-    running: RefCell<Vec<String>>,
+    /// What `GET /session/status` answers ([`Self::runs`]).
+    pub statuses: RefCell<Map<String, Value>>,
     pub messages: RefCell<Vec<Value>>,
     pub fork_messages: RefCell<Vec<Value>>,
     /// When set, `POST /session/{id}/fork` forks like the real server (fixtures README observations 17 and 10): the new session holds the source's
@@ -139,7 +139,7 @@ impl FakeOpenCode {
                 self.sessions.borrow_mut().insert(id, record.clone());
                 answer(record, 200)
             }
-            (_, "/session/status") => answer(self.running.borrow().iter().map(|id| (id.clone(), json!({ "type": "busy" }))).collect(), 200),
+            (_, "/session/status") => answer(self.statuses.borrow().clone().into(), 200),
             (_, "/command") => answer(self.commands.borrow().clone().into(), 200),
             (_, "/permission") => answer(self.permissions_open.borrow().clone().into(), 200),
             (_, "/question") => answer(self.questions_open.borrow().clone().into(), 200),
@@ -206,7 +206,7 @@ impl FakeOpenCode {
 
     /// The server runs these sessions and no other.
     pub fn runs(&self, sessions: &[&str]) {
-        self.running.replace(sessions.iter().map(|id| (*id).to_owned()).collect());
+        self.statuses.replace(sessions.iter().map(|id| ((*id).to_owned(), json!({ "type": "busy" }))).collect());
     }
 
     pub fn has_child(&self, id: &str) {
@@ -304,42 +304,6 @@ impl FakeOpenCode {
 
 // --- Harness ---
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
-struct Still;
-impl Clock for Still {
-    fn now(&self) -> Date {
-        Date::from_ms(0)
-    }
-    fn now_iso(&self) -> String {
-        "2026-09-21T00:00:00.000Z".to_owned()
-    }
-}
-#[derive(Default)]
-struct Counted(Cell<usize>);
-impl Counted {
-    fn next(&self, prefix: &str) -> String {
-        self.0.set(self.0.get() + 1);
-        format!("{prefix}-{}", self.0.get())
-    }
-}
-impl IdGen for Counted {
-    fn event_id(&self) -> String {
-        self.next("evt")
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        self.next(prefix)
-    }
-    fn uuid(&self) -> String {
-        self.next("uuid")
-    }
-}
-
 pub struct Harness {
     pub fake: Rc<FakeOpenCode>,
     events: Rc<RefCell<Vec<RuntimeEvent>>>,
@@ -360,26 +324,11 @@ impl Harness {
             moved.moved.emit(&());
         });
         let ctx = AdapterContext {
-            logger: Rc::new(Quiet),
-            clock: Rc::new(Still),
-            ids: Rc::new(Counted::default()),
             resolve_attachment_path: Rc::new(|_, id| {
                 let path = if id == "att-gone" { Err(Error::new("agent-chat: attachment not found (removed or expired)")) } else { Ok(format!("/attachments/{id}")) };
                 Box::pin(async move { path })
             }),
-            attachments_dir: Rc::new(|_| "/attachments".to_owned()),
-            store_attachment: None,
-            log_raw_frame: Rc::new(|_, _| {}),
-            build_env: Rc::new(|_| Ok(Default::default())),
-            resolve_bin: Rc::new(|_| Box::pin(async { Ok(Some("/usr/bin/opencode".to_owned())) })),
-            session_path: Rc::new(|| "/usr/bin".to_owned()),
-            tmp_dir: Rc::new(|| "/tmp".to_owned()),
-            leftover_work_path: None,
-            signal: AbortController::new().signal(),
-            session_tools: None,
-            boxes: None,
-            idle_compaction_mode: None,
-            auto_compact_limits: None,
+            ..adapter_context("/tmp", Some("/usr/bin/opencode".to_owned()), Default::default(), AbortController::new().signal())
         };
         let (exit, released, closed) = (Deferred::new(), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         let (transport, dropped, told) = (fake.clone(), released.clone(), closed.clone());
@@ -403,7 +352,8 @@ impl Harness {
             has_exited: Rc::new(|| false),
             release: Rc::new(move || dropped.set(dropped.get() + 1)),
         });
-        let deps = OpenCodeThreadSessionDeps { ctx, emit, on_closed: Rc::new(move |_| told.set(told.get() + 1)) };
+        let on_closed = Rc::new(move |_: &str| told.set(told.get() + 1));
+        let deps = OpenCodeThreadSessionDeps { ctx, emit, on_closed, on_settled: Rc::new(|_| {}) };
         Rc::new(Self { fake, events, server, deps, exit, released, closed })
     }
 

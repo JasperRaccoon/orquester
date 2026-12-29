@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/normalize.test.ts, the describes on the turn, the stream, the demux, compaction, the
 //! context meter and failures; the ones on tasks, shells and subagents are in `normalize_tasks_test.rs`.
 //!
-//! Captured Claude protocol behavior and normalization regressions (§9). Assertions protect the content, identity and terminal state
+//! Captured Claude protocol behavior and normalization regressions. Assertions protect the content, identity and terminal state
 //! delivered to callers; fixture provenance is recorded in test/fixtures/claude/README.md.
 use super::super::fixtures::{FixtureLine, counting_ids, event_types, fixed_clock, read_claude_fixture, replay_claude_fixture};
 use super::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
@@ -12,7 +12,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeItemStatus, RuntimePlanStepStatus, RuntimeSessionState, RuntimeTaskCompletedStatus, RuntimeThreadState, RuntimeTurnState,
     ThreadStateChangedPayload, ThreadTokenUsage, TurnCompletedPayload, TurnTokenUsageStatus,
 };
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use serde_json::json;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -29,12 +29,6 @@ fn feed(normalizer: &ClaudeNormalizer, frame: Value) -> Vec<RuntimeEvent> {
 fn feed_all(normalizer: &ClaudeNormalizer, frames: &[Value]) -> Vec<RuntimeEvent> {
     frames.iter().flat_map(|frame| feed(normalizer, frame.clone())).collect()
 }
-/// `{ ...frame, ...extra }`.
-fn with(mut frame: Value, extra: Value) -> Value {
-    json::spread(frame.as_object_mut().unwrap(), &extra);
-    frame
-}
-
 fn count(events: &[RuntimeEvent], kind: &str) -> usize {
     events.iter().filter(|event| event.event_type().as_str() == kind).count()
 }
@@ -243,6 +237,44 @@ mod fixture_replay {
         assert!(items.iter().all(|payload| payload.item_type == CanonicalItemType::DynamicToolCall));
     }
 
+    /// a deleted step leaves the plan, and a list that became empty clears it
+    #[test]
+    fn a_deleted_step_leaves_the_plan() {
+        let normalizer = new_normalizer();
+        begin(&normalizer, "turn-1");
+        let plans_after = |name: &str, input: Value, result: Value| -> Vec<Value> {
+            feed(
+                &normalizer,
+                json!({
+                    "type": "stream_event", "uuid": "u", "session_id": "s", "parent_tool_use_id": null,
+                    "event": {
+                        "type": "content_block_start", "index": 0,
+                        "content_block": { "type": "tool_use", "id": "toolu_step", "name": name, "input": input }
+                    }
+                }),
+            );
+            let answered = feed(
+                &normalizer,
+                json!({
+                    "type": "user", "uuid": "u", "session_id": "s", "parent_tool_use_id": null,
+                    "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu_step", "content": "ok" }] },
+                    "tool_use_result": result
+                }),
+            );
+            answered.iter().filter_map(|event| Some(json::to_value(&event.as_turn_plan_updated()?.payload.plan))).collect()
+        };
+        plans_after("TaskCreate", json!({ "subject": "Read" }), json!({ "task": { "id": "1", "subject": "Read" } }));
+        plans_after("TaskCreate", json!({ "subject": "Fix", "blockedBy": ["1"] }), json!({ "task": { "id": "2", "subject": "Fix" } }));
+        let delete = |id: &str| plans_after("TaskUpdate", json!({ "taskId": id, "status": "deleted" }), json!({ "success": true, "taskId": id }));
+        assert_eq!(delete("1"), [json!([{ "step": "Fix", "status": "pending" }])]);
+        assert_eq!(delete("2"), [json!([])]);
+
+        plans_after("TaskCreate", json!({ "subject": "Test" }), json!({ "task": { "id": "3", "subject": "Test" } }));
+        assert_eq!(plans_after("TaskList", json!({}), json!({ "tasks": [] })), [json!([])]);
+        let again = plans_after("TaskList", json!({}), json!({ "tasks": [] }));
+        assert!(again.is_empty(), "a list that was empty already is no news");
+    }
+
     /// 10: an interrupt settles the turn as interrupted without a diagnostic banner
     #[test]
     fn f10_an_interrupt_settles_the_turn_as_interrupted() {
@@ -364,6 +396,25 @@ mod unknown_frame_contract {
             json!({ "type": "system", "subtype": "brand_new_subtype", "detail": "x", "uuid": "u", "session_id": "s" }),
         );
         assert!(warnings(&events)[0].contains("brand_new_subtype"));
+    }
+
+    /// a warning about an unknown event never carries the secrets the event holds
+    #[test]
+    fn a_warning_never_carries_the_events_secrets() {
+        let normalizer = new_normalizer();
+        for kind in [json!({ "type": "totally_new_frame" }), json!({ "type": "system", "subtype": "brand_new_subtype" })] {
+            let mut frame = kind.clone();
+            frame["env"] = json!({ "PLAIN": "orq-secret-1" });
+            frame["accessToken"] = json!("orq-secret-2");
+            let mut masked = kind;
+            masked["env"] = json!({ "PLAIN": "[redacted]" });
+            masked["accessToken"] = json!("[redacted]");
+            let events = feed(&normalizer, frame);
+            let expected = r#"is not handled: {"env":{"PLAIN":"[redacted]"},"accessToken":"[redacted]"}"#;
+            assert!(warnings(&events)[0].ends_with(expected), "{:?}", warnings(&events));
+            let warning = events.iter().find_map(|event| event.as_runtime_warning()).unwrap();
+            assert_eq!(warning.payload.detail, Some(masked));
+        }
     }
 
     /// consumes the undeclared wire-only frames without a warning
@@ -497,6 +548,8 @@ mod every_message_keeps_its_own_text_item {
     use super::*;
 
     /// One API message: optional thinking at index 0, then text at the next index, then the per-block frames.
+    /// The CLI emits ONE complete `assistant` frame PER block, sharing message.id, each with `content: [thatBlock]`: the text block sits at array
+    /// index 0 although it streamed at index 1.
     fn message(message_id: &str, text: &str, thinking: bool) -> Vec<Value> {
         let mut frames = vec![message_start(message_id)];
         let index = usize::from(thinking);
@@ -523,8 +576,7 @@ mod every_message_keeps_its_own_text_item {
     /// a second message whose text streams behind a thinking block again is a NEW item, not an append
     #[test]
     fn a_second_message_behind_a_thinking_block_is_a_new_item() {
-        // Text block state was keyed by content index for the whole turn and every API message restarts its indexes at 0, so a long turn's final
-        // summary was appended to the turn's FIRST bubble.
+        // Content indexes restart at 0 in every API message: keyed by index alone, a later message's text is appended to the turn's first item.
         let normalizer = new_normalizer();
         begin(&normalizer, "turn-1");
         let mut all = feed_all(&normalizer, &message("msg_1", "Voy a mirarlo.", true));
@@ -736,8 +788,8 @@ mod a_turn_the_cli_starts_itself {
     #[test]
     fn a_user_turn_that_auto_closes_a_synthetic_turn_keeps_the_join() {
         // `send_turn` settles a stale synthetic turn and opens the user's while the CLI's own message is still streaming: the rest of that message
-        // streams into the user's turn. A fresh turn used to start with no stream join at all, so the block's per-block frame minted a twin that
-        // `result` flushed below the user's answer.
+        // streams into the user's turn. Without its stream join there, the block's per-block frame would mint a twin that `result`
+        // flushes below the user's answer.
         let normalizer = new_normalizer();
         let frames = api_message("msg_open", &[Block::Text("Opening."), Block::Text("Second paragraph.")]);
         let cut = mid_block(&frames, 1);
@@ -804,10 +856,10 @@ mod a_turn_the_cli_starts_itself {
     /// a woken message says the session is working at its message_start, before its turn exists
     #[test]
     fn a_woken_message_says_the_session_is_working_at_its_message_start() {
-        // Workflows §5.5: the first block of a woken reply can stream for many seconds (a long thinking block) before the frame that opens its
+        // Workflows: the first block of a woken reply can stream for many seconds (a long thinking block) before the frame that opens its
         // turn; the thread must not read idle then.
         let normalizer = new_normalizer();
-        normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"), None);
+        normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"));
         let frames = opening_turn(vec![Block::Thinking("Round 5 is clean."), Block::Text("All checks are now clean.")]);
         let first = feed_all(&normalizer, &frames[..1]);
         assert_eq!(
@@ -829,7 +881,7 @@ mod a_turn_the_cli_starts_itself {
     #[test]
     fn a_woken_message_that_stops_with_no_turn_opening_goes_back_to_ready() {
         let normalizer = new_normalizer();
-        normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"), None);
+        normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"));
         let events = feed_all(&normalizer, &[message_start("msg_gone"), stream(json!({ "type": "message_stop" }))]);
         let states: Vec<_> = session_states(&events).into_iter().map(|(state, _, _)| state).collect();
         assert_eq!(states, [RuntimeSessionState::Running, RuntimeSessionState::Ready]);

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/index/turn-reference.ts
 //!
-//! Agent host: the turn a log line says it belongs to (design 2026-09-23 "thread index and lazy boot", §C).
+//! Agent host: the turn a log line says it belongs to.
 //!
 //! One rule, read in two places: the indexer grows a turn's byte range over a late line that names it (`indexer.rs`), and history planning
 //! folds such a line out of a revert's cut when the turn it names survived the revert (`history_block_events` in the orchestrator).

@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::time::Duration;
 use tokio::io::unix::AsyncFd;
@@ -19,15 +20,6 @@ const DEFAULT_FILE: &str = "sh";
 const DEFAULT_NAME: &str = "xterm";
 /// How long the terminal may stay open once its process has exited: a background process can hold it for ever.
 const DESTROY_SOCKET_TIMEOUT_MS: u64 = 200;
-
-/// `encoding`: whether the terminal's line discipline is told that its input is UTF-8.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Encoding {
-    #[default]
-    Utf8,
-    /// `encoding: null`. Listen with [`IPty::on_buffer`].
-    Null,
-}
 
 /// The options of [`spawn`]. An empty string or a 0 counts as absent, as in JavaScript.
 #[derive(Clone, Debug, Default)]
@@ -43,7 +35,6 @@ pub struct IPtyForkOptions {
     /// The child's whole environment, to which `PWD` and `TERM` are added. Absent: the daemon's (`rt::env`), without
     /// what names the multiplexer or terminal it runs in (`TMUX`, `STY`, `COLUMNS`, …).
     pub env: Option<Env>,
-    pub encoding: Encoding,
 }
 
 /// How the process ended.
@@ -68,23 +59,15 @@ pub struct IPty(Rc<Inner>);
 struct Inner {
     pid: i32,
     file: String,
-    pts_name: String,
-    cols: Cell<i64>,
-    rows: Cell<i64>,
     /// `None` once the terminal is closed; the descriptor closes with it.
     master: RefCell<Option<Rc<AsyncFd<OwnedFd>>>>,
     /// The process was waited for: its pid may be another's by now.
     reaped: Cell<bool>,
-    paused: Cell<bool>,
-    resumed: Notify,
-    destroyed: Cell<bool>,
-    destroy: Notify,
     /// Input the kernel has not taken yet, with how much of the first piece it has.
     writes: RefCell<VecDeque<Vec<u8>>>,
     written: Cell<usize>,
     queued: Notify,
     data: Emitter<String>,
-    buffer: Emitter<Vec<u8>>,
     exit: Emitter<IExitEvent>,
 }
 
@@ -111,7 +94,7 @@ pub fn spawn(file: &str, args: &[String], options: IPtyForkOptions) -> Result<IP
     env.insert("TERM".into(), name);
     let env: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
 
-    let Forked { master, pid, pts_name } = fork::fork(file, args, &env, &cwd, cols, rows, options.encoding == Encoding::Utf8)?;
+    let Forked { master, pid } = fork::fork(file, args, &env, &cwd, cols, rows)?;
     let (exited, child) = mpsc::unbounded_channel();
     // A thread of its own, as in node-pty: it blocks for as long as the process lives. Its delay is real time even
     // where a test has stopped the event loop's clock.
@@ -126,20 +109,12 @@ pub fn spawn(file: &str, args: &[String], options: IPtyForkOptions) -> Result<IP
     let inner = Rc::new(Inner {
         pid,
         file: file.to_owned(),
-        pts_name,
-        cols: Cell::new(cols),
-        rows: Cell::new(rows),
         master: RefCell::new(Some(master.clone())),
         reaped: Cell::new(false),
-        paused: Cell::new(false),
-        resumed: Notify::new(),
-        destroyed: Cell::new(false),
-        destroy: Notify::new(),
         writes: RefCell::default(),
         written: Cell::new(0),
         queued: Notify::new(),
         data: Emitter::new(),
-        buffer: Emitter::new(),
         exit: Emitter::new(),
     });
     tokio::task::spawn_local(inner.clone().drive(master, child));
@@ -160,10 +135,6 @@ impl IPty {
     pub fn on_data(&self, f: impl Fn(&str) + 'static) -> Subscription {
         self.0.data.on(move |text| f(text))
     }
-    /// Each piece of output as the bytes read (what `onData` gives with `encoding: null`).
-    pub fn on_buffer(&self, f: impl Fn(&[u8]) + 'static) -> Subscription {
-        self.0.buffer.on(move |bytes| f(bytes))
-    }
     /// Once, when the process has exited and its output has been delivered (or 200 ms later, if another process still
     /// holds the terminal; that one is then hung up on).
     pub fn on_exit(&self, f: impl Fn(&IExitEvent) + 'static) -> Subscription {
@@ -172,7 +143,7 @@ impl IPty {
     /// Types `data` into the terminal: a `&str` or bytes. Queued, never blocks; ignored once the terminal is closed.
     pub fn write(&self, data: impl AsRef<[u8]>) {
         let data = data.as_ref();
-        if !data.is_empty() && self.0.master.borrow().is_some() && !self.0.destroyed.get() {
+        if !data.is_empty() && self.0.master.borrow().is_some() {
             self.0.writes.borrow_mut().push_back(data.to_vec());
             self.0.queued.notify_one();
         }
@@ -182,10 +153,7 @@ impl IPty {
         if cols <= 0 || rows <= 0 {
             return Err(Error::new("resizing must be done using positive cols and rows"));
         }
-        fork::resize(self.fd(), cols, rows)?;
-        self.0.cols.set(cols);
-        self.0.rows.set(rows);
-        Ok(())
+        fork::resize(self.fd(), cols, rows)
     }
     /// Signals the process (not its children); `None` is SIGHUP. Does nothing when it is gone.
     pub fn kill(&self, signal: Option<i32>) {
@@ -193,38 +161,6 @@ impl IPty {
             // SAFETY: the process is not reaped, so the pid is still its own.
             unsafe { libc::kill(self.0.pid, signal.unwrap_or(libc::SIGHUP)) };
         }
-    }
-    /// Closes the terminal, drops pending input and sends SIGHUP. `on_exit` still fires.
-    pub fn destroy(&self) {
-        self.0.destroyed.set(true);
-        self.0.destroy.notify_one();
-    }
-    /// Stops reading: the process blocks once the terminal's buffer is full.
-    pub fn pause(&self) {
-        self.0.paused.set(true);
-    }
-    /// Reads again.
-    pub fn resume(&self) {
-        self.0.paused.set(false);
-        self.0.resumed.notify_one();
-    }
-    pub fn pid(&self) -> i32 {
-        self.0.pid
-    }
-    pub fn cols(&self) -> i64 {
-        self.0.cols.get()
-    }
-    pub fn rows(&self) -> i64 {
-        self.0.rows.get()
-    }
-    /// The terminal device the process has, e.g. `/dev/pts/7`.
-    pub fn pts_name(&self) -> &str {
-        &self.0.pts_name
-    }
-    /// `pty.process`, the title: what runs in the foreground (Linux: its `argv[0]`; macOS: its command name), or the file
-    /// that was spawned when that cannot be told.
-    pub fn process(&self) -> String {
-        fork::process(self.fd()).unwrap_or_else(|| self.0.file.clone())
     }
     /// The master's descriptor, or -1 (`EBADF` to whoever uses it) once it is closed.
     fn fd(&self) -> RawFd {
@@ -243,7 +179,6 @@ impl Inner {
             // starve the output: the kernel's input buffer is small.
             tokio::select! {
                 biased;
-                () = self.destroy.notified() => break,
                 Some(event) = child.recv() => match event {
                     Child::Exited(event) => {
                         self.reaped.set(true);
@@ -258,7 +193,6 @@ impl Inner {
                         break;
                     }
                     Ok(n) => {
-                        self.buffer.emit(&chunk[..n].to_vec());
                         self.emit_text(decoder.write(&chunk[..n]));
                         // Whatever else is due gets its turn between two pieces.
                         tokio::task::yield_now().await;
@@ -274,10 +208,7 @@ impl Inner {
         }
         self.master.take();
         drop(master);
-        if self.destroyed.get() {
-            self.writes.take();
-            IPty(self.clone()).kill(None);
-        } else if !self.writes.take().is_empty() {
+        if !self.writes.take().is_empty() {
             report_write_error(libc::EBADF);
         }
         while exit.is_none() {
@@ -295,16 +226,14 @@ impl Inner {
 
     fn emit_text(&self, text: String) {
         if !text.is_empty() {
-            self.data.emit(&text);
+            // A listener that panics, which is reported there, must not end the terminal: its exit is still waited for.
+            let _ = catch_unwind(AssertUnwindSafe(|| self.data.emit(&text)));
         }
     }
 
     /// One read. Losing the race in `select!` loses no output: nothing is awaited after the read itself.
     async fn read_some(&self, master: &AsyncFd<OwnedFd>, chunk: &mut [u8]) -> io::Result<usize> {
         loop {
-            while self.paused.get() {
-                self.resumed.notified().await;
-            }
             let mut ready = master.readable().await?;
             // SAFETY: `chunk` outlives the call and its length is passed.
             let read = ready.try_io(|fd| check(unsafe { libc::read(fd.as_raw_fd(), chunk.as_mut_ptr().cast(), chunk.len()) }));

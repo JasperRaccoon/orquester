@@ -1,8 +1,10 @@
 //! Eager promises. A JS async call runs synchronously to its first pending `await`, keeps running
 //! whether or not anyone awaits it, and can be awaited any number of times.
 use crate::error::{Error, Result};
+use futures::FutureExt;
 use std::cell::RefCell;
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
@@ -10,6 +12,8 @@ use std::task::{Context, Poll, Waker};
 enum State<T> {
     Pending(Vec<Waker>),
     Settled(T),
+    /// Its task panicked: there is no value, and whoever awaits it unwinds too.
+    Broken,
 }
 
 /// A settled-once value any number of readers can await (`T: Clone`). `T` is usually `Result<X>`.
@@ -29,11 +33,11 @@ impl<T: Clone> Promise<T> {
     pub fn peek(&self) -> Option<T> {
         match &*self.0.borrow() {
             State::Settled(v) => Some(v.clone()),
-            State::Pending(_) => None,
+            State::Pending(_) | State::Broken => None,
         }
     }
     pub fn is_settled(&self) -> bool {
-        matches!(&*self.0.borrow(), State::Settled(_))
+        !matches!(&*self.0.borrow(), State::Pending(_))
     }
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
@@ -55,6 +59,8 @@ impl<T: Clone> Future for Promise<T> {
                 }
                 Poll::Pending
             }
+            // The panic itself is reported where it happened, so this one says nothing.
+            State::Broken => std::panic::resume_unwind(Box::new("an awaited task panicked")),
         }
     }
 }
@@ -80,16 +86,15 @@ impl<T: Clone> Deferred<T> {
     }
     /// Settles it; false when it already was.
     pub fn resolve(&self, value: T) -> bool {
+        self.settle(State::Settled(value))
+    }
+    fn settle(&self, end: State<T>) -> bool {
         let wakers = {
             let mut state = self.0.0.borrow_mut();
-            match &mut *state {
-                State::Settled(_) => return false,
-                State::Pending(w) => {
-                    let w = std::mem::take(w);
-                    *state = State::Settled(value);
-                    w
-                }
-            }
+            let State::Pending(wakers) = &mut *state else { return false };
+            let wakers = std::mem::take(wakers);
+            *state = end;
+            wakers
         };
         wakers.into_iter().for_each(Waker::wake);
         true
@@ -104,7 +109,8 @@ impl<T: Clone> Deferred<Result<T>> {
     }
 }
 
-/// Starts `fut` NOW: polled once on the caller's stack, the rest on the event loop.
+/// Starts `fut` NOW: polled once on the caller's stack, the rest on the event loop. A panic of that first poll is the caller's;
+/// a later one unwinds whoever awaits the promise.
 pub fn spawn<T: Clone + 'static>(fut: impl Future<Output = T> + 'static) -> Promise<T> {
     let deferred = Deferred::new();
     let promise = deferred.promise();
@@ -116,11 +122,39 @@ pub fn spawn<T: Clone + 'static>(fut: impl Future<Output = T> + 'static) -> Prom
         }
         Poll::Pending => {
             tokio::task::spawn_local(async move {
-                deferred.resolve(fut.await);
+                let ended = AssertUnwindSafe(fut).catch_unwind().await;
+                deferred.settle(ended.map_or(State::Broken, State::Settled));
             });
         }
     }
     promise
+}
+
+/// Lets a queue move on when dropped, so a task that panicked does not hold it.
+struct MoveOn(Deferred<()>);
+impl Drop for MoveOn {
+    fn drop(&mut self) {
+        self.0.resolve(());
+    }
+}
+/// Runs `task` after everything queued, whether that failed, panicked or not. The queue moves on once whoever waits for `task` has been told.
+/// With nothing queued `task` starts within this call, unlike a JavaScript `.then`: one that clears the slot its caller keeps this promise in
+/// yields first.
+pub fn enqueue_on<T: Clone + 'static>(queue: &RefCell<Promise<()>>, task: impl Future<Output = T> + 'static) -> Promise<T> {
+    let settled = Deferred::new();
+    let previous = queue.replace(settled.promise());
+    let move_on = MoveOn(settled);
+    let run = spawn(async move {
+        previous.await;
+        task.await
+    });
+    let ran = run.clone();
+    spawn(async move {
+        let _ = AssertUnwindSafe(ran).catch_unwind().await;
+        drop(move_on);
+    })
+    .detach();
+    run
 }
 
 /// `Promise.all`: every future runs at once; the first rejection is returned, the others keep running.

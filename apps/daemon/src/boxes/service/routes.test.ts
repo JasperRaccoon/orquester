@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,27 +6,23 @@ import test from "node:test";
 
 import type { BoxesResponse, BoxKindsResponse, BoxProvidersResponse, BoxResponse, ByoPairingResponse, ProjectSummary } from "@orquester/api";
 import { PRINCIPAL_TOKEN_HEADER } from "@orquester/api/agent-chat";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 
-import { createServer } from "../../index.ts";
 import { mintPrincipalToken } from "../../mcp/principal.ts";
+import { testServer } from "../../server-testing.ts";
 import { byoAdapter } from "../providers/byo.ts";
 import { createLocalTailscale, type CommandRunner } from "../tailscale/local.ts";
 import { localBoxConnection } from "../testing.ts";
-import type { BoxService } from "./index.ts";
-import { connectProvider, FakeAdapter, testBoxService, type TestService } from "./testing.ts";
+import { connectProvider, FakeAdapter, testBoxService, until, type TestService } from "./testing.ts";
 
 // The project routes (index.ts) and the plugin's routes, through the real fastify handlers with a
-// box service over fakes. The fake hub never connects a box here: setup stops at `connect`, which
-// is all these routes need (the lifecycle tests run setup to the end).
-
-type CreateServerArgs = Parameters<typeof createServer>;
+// box service over fakes. A rented box never connects here: its setup stops at `connect` (the
+// lifecycle tests run it to the end). The paired-machine tests connect theirs by hand.
 
 interface Harness extends TestService {
   root: string;
   workspacesDir: string;
   adapter: FakeAdapter;
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
 }
 
 async function harness(
@@ -53,14 +48,8 @@ async function harness(
     }
   });
   await test.service.start();
-  const resolved = {
-    daemonDir: join(root, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(root, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
   const noop = async () => undefined;
-  const services = {
+  const app = testServer(workspacesDir, {
     boxes: test.service,
     sessions: { create: async () => ({ id: "s", projectPath: "" }), closeByProjectPrefix: () => undefined },
     browsers: { closeForProject: noop },
@@ -68,34 +57,13 @@ async function harness(
     todos: { deleteByProjectPath: noop, deleteByWorkspace: noop },
     savedPrompts: { deleteForProject: noop, deleteForWorkspace: noop },
     accounts: { unbindWorkspace: noop }
-  } as unknown as CreateServerArgs[4];
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    services,
-    { authRequired: false, mode: "local" }
-  );
+  }, "local");
   t.after(async () => {
     await test.service.stop();
     await app.close();
     await rm(root, { recursive: true, force: true });
   });
   return { ...test, root, workspacesDir, adapter, inject: app.inject.bind(app) };
-}
-
-/** Resolves once `predicate` holds for the box (checked on every record change). */
-function until(service: BoxService, boxId: string, predicate: () => boolean): Promise<void> {
-  return new Promise((resolve) => {
-    if (predicate()) return resolve();
-    const off = service.registry.onChange((id) => {
-      if (id === boxId && predicate()) {
-        off();
-        resolve();
-      }
-    });
-  });
 }
 
 const location = { kind: "box", boxKind: "linux", provider: "hetzner", size: "big", region: "ash" } as const;
@@ -120,9 +88,8 @@ test("a cloned box project lists its repo fields from the record and keeps the t
   const h = await harness(t);
   await connectProvider(h.service, h.adapter);
   // The workspace's git account comes from workspaces.json.
-  await mkdir(join(h.root, "daemon"), { recursive: true });
   await writeFile(
-    join(h.root, "daemon", "workspaces.json"),
+    join(h.workspacesDir, "workspaces.json"),
     JSON.stringify({ version: 1, workspaces: [{ name: "acme", createdAt: "2026-01-01T00:00:00.000Z", isArchived: false, archivedProjects: [], gitAccountId: "acct" }] })
   );
   const cloned = await h.inject({
@@ -196,7 +163,7 @@ test("deleting a box project destroys the box first; a failed destroy keeps the 
   await connectProvider(h.service, h.adapter);
   const created = (await h.inject({ method: "POST", url: "/api/workspaces/acme/projects", payload: { name: "app", location } })).json() as ProjectSummary;
   const boxId = created.box!.boxId;
-  await until(h.service, boxId, () => h.service.registry.get(boxId)?.providerRef !== undefined);
+  await until(h.service, () => h.service.registry.get(boxId)?.providerRef !== undefined);
 
   h.adapter.failDestroy = new Error("provider is down");
   const failed = await h.inject({ method: "DELETE", url: "/api/workspaces/acme/projects/app" });
@@ -308,7 +275,7 @@ test("with the plugin off, live boxes are still listed and a temporary box can b
   const h = await harness(t);
   await connectProvider(h.service, h.adapter);
   const box = await h.service.startTemporaryBox({ threadId: "t", kind: "linux", lifetimeMinutes: 30, purposeNote: "x" });
-  await until(h.service, box.id, () => h.service.registry.get(box.id)?.providerRef !== undefined);
+  await until(h.service, () => h.service.registry.get(box.id)?.providerRef !== undefined);
   h.setEnabled(false);
   const listed = (await h.inject({ method: "GET", url: "/api/boxes" })).json() as BoxesResponse;
   assert.deepEqual(
@@ -407,7 +374,7 @@ test("Set up for me without permission answers 409 with both remedies", async (t
   assert.equal((await h.inject({ method: "GET", url: "/api/boxes/connection" })).json().tailscale.daemonUrl, null);
 });
 
-test("Set up for me refuses when Tailscale isn't installed or running", async (t) => {
+test("Set up for me refuses when Tailscale isn't installed or running, or can't tell what it serves", async (t) => {
   const missing = await harness(t, {
     tailscale: async () => {
       throw Object.assign(new Error("spawn tailscale ENOENT"), { code: "ENOENT" });
@@ -423,6 +390,19 @@ test("Set up for me refuses when Tailscale isn't installed or running", async (t
   const refused = await stopped.inject({ method: "POST", url: "/api/boxes/connection/tailscale-serve" });
   assert.equal(refused.statusCode, 409);
   assert.match(refused.json().message, /Tailscale isn't running on this machine/);
+
+  const calls: string[] = [];
+  const unreadable = await harness(t, {
+    tailscale: async (file, args) => {
+      calls.push([file, ...args].join(" "));
+      if (args[0] === "status") return { stdout: TS_STATUS, stderr: "" };
+      throw commandFailed("serve status failed");
+    }
+  });
+  const unknown = await unreadable.inject({ method: "POST", url: "/api/boxes/connection/tailscale-serve" });
+  assert.equal(unknown.statusCode, 409);
+  assert.match(unknown.json().message, /Tailscale didn't answer `tailscale serve status`/);
+  assert.ok(!calls.some((line) => line.includes("serve --bg")), "no port is served over what may be there");
 });
 
 test("the Check explains a failure and, in Tailscale mode, how to fix it", async (t) => {
@@ -465,7 +445,7 @@ test("your machines: add, flag, new command, remove; a project placed on one kee
   connection.request = ((method: string, params: unknown, options?: unknown) =>
     method === "agent.ensurePaths" ? Promise.reject(new Error("permission denied")) : request(method as never, params as never, options as never)) as typeof connection.request;
   h.hub.connect(id, connection);
-  await until(h.service, id, () => h.service.registry.get(id)?.state === "ready");
+  await until(h.service, () => h.service.registry.get(id)?.state === "ready");
   // Flagged for device simulators: the device service's, never offered to a chat or a project.
   const flaggedOffers = (await h.inject({ method: "GET", url: "/api/boxes/providers/byo/offers?kind=linux" })).json();
   assert.deepEqual(flaggedOffers.sizes, []);
@@ -482,7 +462,7 @@ test("your machines: add, flag, new command, remove; a project placed on one kee
   });
   assert.equal(created.statusCode, 200, created.body);
   assert.equal((created.json() as ProjectSummary).box?.boxId, id);
-  await until(h.service, id, () => h.service.registry.get(id)?.state === "ready");
+  await until(h.service, () => h.service.registry.get(id)?.state === "ready");
   const record = h.service.registry.get(id)!;
   assert.equal(record.purpose, "project");
   assert.match(record.stateReason ?? "", /permission denied/);
@@ -506,7 +486,7 @@ test("an agent is offered only the owner's machines it may run commands on: a Hi
   const h = await harness(t, { byo: true });
   const id = ((await h.inject({ method: "POST", url: "/api/boxes/byo", payload: { kind: "linux", name: "jasper" } })).json() as ByoPairingResponse).box.id;
   h.hub.connect(id, localBoxConnection({ boxId: id }));
-  await until(h.service, id, () => h.service.registry.get(id)?.state === "ready");
+  await until(h.service, () => h.service.registry.get(id)?.state === "ready");
   const asked: [string, string][] = [];
   h.service.setMachineAccess({ allowsBox: (boxId, capability) => (asked.push([boxId, capability]), false) });
   const asAgent = async (url: string) => {

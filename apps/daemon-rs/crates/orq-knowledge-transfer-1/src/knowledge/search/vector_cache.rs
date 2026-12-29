@@ -1,9 +1,10 @@
 //! Port of apps/daemon/src/knowledge/search/vector-cache.ts
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
-use crate::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
 use indexmap::IndexMap;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::join;
+use rt::promise::enqueue_on;
 use rt::{Error, Promise, Regex, Result, json, re};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -60,10 +61,12 @@ pub struct VectorCacheOptions {
     pub logger: Option<Rc<dyn KnowledgeLogger>>,
 }
 
-/// Chunk vectors per cache key (a sha256 hex: `vector_cache_key` in `vector_index.rs`) under `knowledge_index_dir` (spec: "a disposable
+/// Chunk vectors per cache key (a sha256 hex: `vector_cache_key` in `vector_index.rs`) under `knowledge_index_dir` ("a disposable
 /// cache"): one append-only `vectors-<generation>.bin` of little-endian float32 rows and a `vectors.json` manifest written atomically after
 /// appends. Anything unexpected (an unreadable manifest, another model, dimensions, chunker or embedding input version, a row past the end
 /// of the file) discards the cache, which is then rebuilt from the entries. Compaction writes a new generation and drops the old file.
+///
+/// A directory that cannot be written costs the persistence only: the rows stay readable in memory.
 ///
 /// Writes run one after another, and finish even when the caller drops the future once it was polled.
 pub struct VectorCache {
@@ -74,15 +77,18 @@ pub struct VectorCache {
     manifest: RefCell<Manifest>,
     rows: RefCell<IndexMap<String, Rc<[f32]>>>,
     dirty: Cell<bool>,
+    /// Whether `file` is known to end at the manifest's last row (a failed append may leave bytes past it).
+    aligned: Cell<bool>,
+    /// A write failed since the last one that worked: the next failures are not logged again.
+    failing: Cell<bool>,
     /// Settled once every write asked for so far is done.
     chain: RefCell<Promise<()>>,
     this: Weak<Self>,
 }
 impl VectorCache {
-    /// Reads the cache in `dir`, or starts an empty one there.
-    pub async fn open(options: VectorCacheOptions) -> Result<Rc<VectorCache>> {
+    /// Reads the cache in `dir`, or starts an empty one there; never fails for the disk.
+    pub async fn open(options: VectorCacheOptions) -> Rc<VectorCache> {
         let logger = options.logger.clone().unwrap_or_else(rt::console::console);
-        fs::mkdir(&options.dir, MkdirOptions::RECURSIVE).await?;
         let (manifest, rows) = match read_cache(&options).await {
             Ok((manifest, rows)) => (Some(manifest), rows),
             Err(error) => {
@@ -110,15 +116,15 @@ impl VectorCache {
             logger,
             manifest: RefCell::new(manifest),
             rows: RefCell::new(rows),
-            dirty: Cell::new(false),
+            dirty: Cell::new(!found),
+            aligned: Cell::new(false),
+            failing: Cell::new(false),
             chain: RefCell::new(Promise::resolved(())),
             this: this.clone(),
         });
-        cache.remove_stray_files().await?;
-        if !found {
-            cache.write_manifest().await?;
-        }
-        Ok(cache)
+        cache.remove_stray_files().await;
+        let _ = cache.flush().await;
+        cache
     }
     pub fn model_id(&self) -> &str {
         &self.model_id
@@ -130,7 +136,7 @@ impl VectorCache {
     pub fn get(&self, key: &str) -> Option<Rc<[f32]>> {
         self.rows.borrow().get(key).cloned()
     }
-    /// Appends the rows now; the manifest lands on the next [`Self::flush`].
+    /// Appends the rows now; the manifest lands on the next [`Self::flush`]. Rows that cannot be written are kept in memory only.
     pub async fn put(&self, key: &str, vectors: Rc<[f32]>) -> Result<()> {
         let key = key.to_owned();
         self.serialize(|cache| async move {
@@ -141,21 +147,42 @@ impl VectorCache {
             if cache.rows.borrow().contains_key(&key) {
                 return Ok(());
             }
-            let path = join(&[&cache.dir, &cache.manifest.borrow().file]);
-            fs::append_file(&path, to_bytes(&vectors)).await?;
+            cache.rows.borrow_mut().insert(key.clone(), vectors.clone());
+            if let Err(error) = cache.append(&vectors).await {
+                cache.write_failed(&error);
+                return Ok(());
+            }
             let count = vectors.len() / dims;
             {
                 let mut manifest = cache.manifest.borrow_mut();
                 let first = manifest.vectors;
-                manifest.entries.insert(key.clone(), (first, count));
+                manifest.entries.insert(key, (first, count));
                 manifest.vectors += count;
             }
-            cache.rows.borrow_mut().insert(key, vectors);
             cache.dirty.set(true);
             Ok(())
         })
         .await
     }
+
+    /// Writes the rows right after the manifest's last one.
+    async fn append(&self, rows: &[f32]) -> Result<()> {
+        let path = join(&[&self.dir, &self.manifest.borrow().file]);
+        if !self.aligned.get() {
+            fs::mkdir(&self.dir, MkdirOptions::RECURSIVE).await?;
+            let end = self.manifest.borrow().vectors * self.dimensions * 4;
+            match fs::truncate(&path, end as i64).await {
+                Err(error) if error.code() != Some("ENOENT") => return Err(error),
+                _ => {}
+            }
+        }
+        self.aligned.set(false);
+        fs::append_file(&path, to_bytes(rows)).await?;
+        self.aligned.set(true);
+        self.failing.set(false);
+        Ok(())
+    }
+
     /// Writes the manifest when rows were appended since.
     pub async fn flush(&self) -> Result<()> {
         self.serialize(|cache| async move { if cache.dirty.get() { cache.write_manifest().await } else { Ok(()) } }).await
@@ -214,35 +241,35 @@ impl VectorCache {
         let text = json::stringify(&*self.manifest.borrow());
         write_file_atomic(&join(&[&self.dir, MANIFEST]), text).await?;
         self.dirty.set(false);
+        self.failing.set(false);
         Ok(())
     }
 
-    async fn remove_stray_files(&self) -> Result<()> {
+    async fn remove_stray_files(&self) {
         let current = self.manifest.borrow().file.clone();
-        for name in fs::readdir(&self.dir).await? {
+        for name in fs::readdir(&self.dir).await.unwrap_or_default() {
             if FILE.test(&name) && name != current {
                 let _ = fs::rm(&join(&[&self.dir, &name]), RmOptions::FORCE).await;
             }
         }
-        Ok(())
+    }
+
+    fn write_failed(&self, error: &Error) {
+        if !self.failing.replace(true) {
+            self.logger.warn(&format!("knowledge: embedding cache write failed ({})", error.message()));
+        }
     }
 
     /// Runs `task` once every write before it is done, and logs its failure. It runs to its end even when the caller stops waiting.
     fn serialize<F: Future<Output = Result<()>> + 'static>(&self, task: impl FnOnce(Rc<Self>) -> F + 'static) -> Promise<Result<()>> {
         let Some(this) = self.this.upgrade() else { return Promise::resolved(Ok(())) };
-        let before = self.chain.borrow().clone();
-        let run = rt::spawn(async move {
-            before.await;
-            let logger = this.logger.clone();
-            let done = task(this).await;
+        enqueue_on(&self.chain, async move {
+            let done = task(this.clone()).await;
             if let Err(error) = &done {
-                logger.warn(&format!("knowledge: embedding cache write failed ({})", error.message()));
+                this.write_failed(error);
             }
             done
-        });
-        let settled = run.clone();
-        *self.chain.borrow_mut() = rt::spawn(async move { let _ = settled.await; });
-        run
+        })
     }
 }
 

@@ -1,5 +1,5 @@
 /**
- * The Usage view's keyboard shortcuts (spec §6.4): `c` / `t` / `l` pick the
+ * The Usage view's keyboard shortcuts: `c` / `t` / `l` pick the
  * tab, plain `1`–`4` the range (not on Limits, which has none). No modifiers:
  * ⌘⇧3 / ⌘⇧4 are macOS screenshots. They stand down while the user types (an
  * input, textarea, select or contenteditable) and while a dialog or menu is

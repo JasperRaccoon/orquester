@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/prompt.ts
 //!
-//! The texts an agent block sends (spec §5.1, §5.3, §5.4, §5.5).
+//! The texts an agent block sends.
 //!
 //! Rendering is two passes, in this order and never the other: `{{…}}` expressions against the run context first, with every inserted
 //! value escaped for the saved-prompt `{variables}` pass (`escape_prompt_variables`) so text a trigger delivered can never inject a
@@ -8,8 +8,8 @@
 //! `{variables}` themselves, daemon-side ([`PromptRenderer`]), in the workflow's time zone. A failed variable read fails the block naming
 //! it: a prompt is never sent missing its variables.
 use orq_api_5::api_pkg::{
-    AgentFailureReason, ExpressionContext, PromptLiveInput, PromptTrustInput, RenderAgentPromptOptions, RenderResult, WORKFLOW_LIMITS,
-    create_prompt_trust, git_status_section, render_agent_prompt_template,
+    AgentFailureReason, ExpressionContext, PromptLiveInput, PromptTrustInput, RenderAgentPromptOptions, RenderResult,
+    TemplateExpression, WORKFLOW_LIMITS, create_prompt_trust, git_status_section, render_agent_prompt_template,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{HANDOFF_PREAMBLE_BYTES, HandoffBudgetInput, handoff_budget_bytes};
 use orq_config_3::config_pkg::{AgentBlockConfig, AgentPrompt};
@@ -18,7 +18,7 @@ use orq_workflows_2::workflows::run_context::{tail_utf8, truncate_utf8};
 use rt::{Result, crypto, json, str16};
 use serde_json::Value;
 
-/// §5.1 step 3: appended to every prompt this block sends while `autonomyNote` is on.
+/// Appended to every prompt this block sends while `autonomyNote` is on.
 const AUTONOMY_NOTE: &str = "You are running unattended inside an automated workflow. No human will answer. Never ask questions or wait for confirmation; make reasonable decisions and complete the task fully.";
 
 /// What every continue after a stop adds: the stop took the agent's subagents and background commands with it (the wording of
@@ -29,28 +29,28 @@ macro_rules! revive_stopped_work {
     };
 }
 
-/// §5.4 step 3: the first message after an in-session account switch.
+/// The first message after an in-session account switch.
 const CONTINUE_AFTER_SWITCH: &str = concat!(
     "You were interrupted by a usage limit and have been moved to another account. Continue the task from exactly where you stopped. ",
     revive_stopped_work!()
 );
 
-/// §5.4 step 3 for an account whose login was refused (the account moved for a sign-in failure).
+/// For an account whose login was refused (the account moved for a sign-in failure).
 const CONTINUE_AFTER_AUTH_SWITCH: &str = concat!(
     "Your previous account's login failed and you have been moved to another account. Continue the task from exactly where you stopped. ",
     revive_stopped_work!()
 );
 
-/// §5.4: the same session resumed on the same account once its usage limit reset: nothing moved.
+/// The same session resumed on the same account once its usage limit reset: nothing moved.
 const CONTINUE_AFTER_RESET: &str = concat!(
     "You were interrupted by a usage limit, which has now reset. Continue the task from exactly where you stopped. ",
     revive_stopped_work!()
 );
 
-/// §5.5: the custom answer to a question that allows one.
+/// The custom answer to a question that allows one.
 pub const AUTONOMOUS_ANSWER: &str = "No user is available. Choose the most reasonable option yourself and proceed autonomously.";
 
-/// §5.4 step 4: the handoff paragraph (the agent is named), saying why the previous agent stopped: a usage limit, a refused login, or
+/// The handoff paragraph (the agent is named), saying why the previous agent stopped: a usage limit, a refused login, or
 /// (with no known reason) neither.
 fn handoff_notice(agent: &str, reason: Option<AgentFailureReason>) -> String {
     let why = match reason {
@@ -102,17 +102,15 @@ pub struct HandoffPromptInput<'a> {
     /// `None` leaves the section out.
     pub git_status: Option<&'a str>,
     pub autonomy_note: bool,
-    /// The most bytes of the previous agent's messages carried; default the 32 KiB cap.
-    pub messages_budget_bytes: Option<i64>,
+    /// The most bytes of the previous agent's messages carried ([`handoff_messages_budget`]).
+    pub messages_budget_bytes: i64,
 }
 
-/// §5.4 step 4: the original rendered prompt, the handoff notice, the previous agent's last assistant messages (≤ 32 KiB, newest kept;
+/// The original rendered prompt, the handoff notice, the previous agent's last assistant messages (≤ 32 KiB, newest kept;
 /// less when the next model's window leaves less, [`handoff_messages_budget`]) and `git status --short` (≤ 8 KiB).
 pub fn build_handoff_prompt(input: HandoffPromptInput<'_>) -> String {
     let mut parts = vec![input.original_prompt.to_owned(), handoff_notice(input.previous_agent, input.previous_reason)];
-    let cap = WORKFLOW_LIMITS.handoff_messages_bytes;
-    let budget = input.messages_budget_bytes.map_or(cap, |budget| cap.min(budget.max(0) as usize));
-    let messages = clip_utf8_tail(str16::trim(input.previous_messages), budget);
+    let messages = clip_utf8_tail(str16::trim(input.previous_messages), input.messages_budget_bytes as usize);
     if !messages.text.is_empty() {
         let cut = if messages.truncated { " (the oldest part cut)" } else { "" };
         parts.push(format!("The previous agent's last messages{cut}:\n\n{}", messages.text));
@@ -176,9 +174,14 @@ pub fn prompt_source(config: &AgentBlockConfig, prompts: &dyn PromptRenderer) ->
 }
 
 /// Pass 1: `{{…}}` against the run context, every inserted value escaped for the `{variables}` pass and every untrusted one framed.
-/// Rendered with the shared renderer rather than `ctx.render` because only the renderer takes the insertion hook. `frame_id`: `None` for
-/// a fresh one, which keeps inserted text from guessing its delimiter. (The answer's `truncated` is never set.)
-pub fn render_expressions(template: &str, ctx: &NodeExecutionContext, frame_id: Option<&str>) -> RenderResult {
+/// Rendered with the shared renderer rather than `ctx.render` because only the renderer takes the insertion hook. A fresh frame ID
+/// prevents inserted text from guessing its delimiter. A secret is inserted as `keep_secret` writes it. (The answer's `truncated` is
+/// never set.)
+pub fn render_expressions(
+    template: &str,
+    ctx: &NodeExecutionContext,
+    keep_secret: &dyn Fn(&TemplateExpression) -> String,
+) -> RenderResult {
     let context = ctx.expression_context();
     let trigger = context.trigger.clone().unwrap_or(Value::Null);
     let trust = create_prompt_trust(PromptTrustInput {
@@ -188,15 +191,9 @@ pub fn render_expressions(template: &str, ctx: &NodeExecutionContext, frame_id: 
         live_inputs: ctx.live_inputs().into_iter().map(|live| PromptLiveInput { node_id: live.node_id, name: live.name }).collect(),
     });
     let context = ExpressionContext { secrets: (*ctx.secrets).clone(), ..context };
-    let fresh;
-    let frame_id = match frame_id {
-        Some(frame_id) => frame_id,
-        None => {
-            fresh = crypto::random_hex(6);
-            &fresh
-        }
-    };
-    let rendered = render_agent_prompt_template(template, &context, RenderAgentPromptOptions { trust: &trust, frame_id });
+    let frame_id = &crypto::random_hex(6);
+    let options = RenderAgentPromptOptions { trust: &trust, frame_id, keep_secret: Some(keep_secret) };
+    let rendered = render_agent_prompt_template(template, &context, options);
     RenderResult { text: rendered.text, warnings: rendered.warnings, truncated: None }
 }
 

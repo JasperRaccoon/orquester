@@ -11,7 +11,6 @@ import {
   findCycles,
   isLoopEdge,
   loopEdgeFrom,
-  loopEdges,
   loopResetSet,
   outcomeHandle,
   outputHandles,
@@ -335,7 +334,7 @@ describe("computeReadiness", () => {
   });
 });
 
-describe("outcome and choice handles (spec 2026-11-10 §5.1, §6.1)", () => {
+describe("outcome and choice handles", () => {
   it("an agent block without outcomes keeps success and error", () => {
     assert.deepEqual(outputHandles({ id: "a", type: "agent", config: {} }), ["success", "error"]);
     assert.deepEqual(outputHandles({ id: "a", type: "agent", config: { outcomes: [] } }), ["success", "error"]);
@@ -378,7 +377,7 @@ describe("outcome and choice handles (spec 2026-11-10 §5.1, §6.1)", () => {
   });
 });
 
-describe("loop edges (spec 2026-11-10 §7.1)", () => {
+describe("loop edges", () => {
   const g = {
     nodes: [
       { id: "t", type: "trigger.manual" as const, config: {} },
@@ -402,7 +401,6 @@ describe("loop edges (spec 2026-11-10 §7.1)", () => {
     const forward = withoutLoopEdges(g);
     assert.deepEqual(forward.edges.map((edge) => edge.id), ["e1", "e2"]);
     assert.equal(forward.nodes, g.nodes);
-    assert.deepEqual(loopEdges(g).map((edge) => edge.id), ["back"]);
     const plain = { nodes: g.nodes, edges: g.edges.slice(0, 2) };
     assert.equal(withoutLoopEdges(plain), plain);
     assert.notEqual(topologicalOrder(forward), null);

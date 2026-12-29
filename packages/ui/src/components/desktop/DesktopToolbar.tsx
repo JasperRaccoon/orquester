@@ -1,9 +1,11 @@
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   AppWindow, Check, Clipboard, Copy, Expand, Info, Keyboard, LayoutGrid, Maximize2, Monitor, MoreHorizontal,
   Plus, Power, RotateCw, Shrink, Volume2, VolumeX, X
 } from "lucide-react";
 import type { DesktopSummary, DesktopVideoBackend, DesktopWindow, DesktopWindowAction } from "@orquester/api";
+import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
+import { copyText } from "../../lib/clipboard";
 import type { DesktopAudioState } from "../../lib/desktop-audio";
 import { DESKTOP_FIXED_SIZES, type DesktopPrefs, type DesktopTextSize } from "../../lib/desktop-prefs";
 import { cn } from "../../lib/cn";
@@ -65,59 +67,23 @@ const WindowTile: React.FC<{ win: DesktopWindow; active: boolean; large?: boolea
   </span>
 );
 
-const LONG_PRESS_MS = 500;
-
 const WindowPill: React.FC<{
   win: DesktopWindow;
   active: boolean;
   onAction: (action: DesktopWindowAction) => void;
   onMenu: (x: number, y: number) => void;
 }> = ({ win, active, onAction, onMenu }) => {
-  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
-  const suppressClick = useRef(false);
-  const cancelPress = () => {
-    if (press.current) clearTimeout(press.current.timer);
-    press.current = null;
-  };
+  const press = useLongPress(({ x, y }) => onMenu(x, y));
   return (
     <button
       type="button"
       title={`${windowLabel(win)} — right-click or long-press for more`}
       aria-pressed={active}
-      onClick={() => {
-        if (suppressClick.current) {
-          suppressClick.current = false;
-          return;
-        }
-        onAction("activate");
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        cancelPress();
-        onMenu(e.clientX, e.clientY);
-      }}
-      onPointerDown={(e) => {
-        if (e.pointerType !== "touch") return;
-        const { clientX: x, clientY: y } = e;
-        cancelPress();
-        press.current = {
-          x,
-          y,
-          timer: setTimeout(() => {
-            press.current = null;
-            suppressClick.current = true;
-            onMenu(x, y);
-          }, LONG_PRESS_MS)
-        };
-      }}
-      onPointerMove={(e) => {
-        const p = press.current;
-        if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) cancelPress();
-      }}
-      onPointerUp={cancelPress}
-      onPointerCancel={cancelPress}
+      onClick={() => onAction("activate")}
+      {...press}
       className={cn(
         "relative flex h-7 min-w-0 max-w-[12rem] shrink-0 items-center gap-1.5 rounded-md pl-1.5 pr-2.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent coarse:h-10",
+        LONG_PRESS_SURFACE,
         active ? "text-neutral-50" : "text-neutral-400 can-hover:hover:bg-neutral-800/50 can-hover:hover:text-neutral-200"
       )}
       data-glide={active ? "" : undefined}
@@ -300,7 +266,7 @@ const TEXT_SIZES: { value: DesktopTextSize; label: string }[] = [
   { value: "more", label: "Small" }
 ];
 
-/** The View menu's Video choice (spec 2026-11-10 R4.1); null while the daemon does not know voxl. */
+/** The View menu's Video choice; null while the daemon does not know voxl. */
 export interface DesktopVideoChoice {
   current: DesktopVideoBackend;
   /** A switch is in flight. */
@@ -439,7 +405,9 @@ const ClipboardPanel: React.FC<{
   onSend: (text: string) => void;
 }> = ({ remoteText, connected, onSend }) => {
   const [draft, setDraft] = useState("");
-  const [copied, setCopied] = useState(false);
+  /** The text this device last copied: a newer copy on the desktop is not it. */
+  const [copiedText, setCopiedText] = useState<string | null>(null);
+  const copied = copiedText !== null && copiedText === remoteText;
   return (
     <div className="flex flex-col gap-3 p-2 text-xs coarse:p-0">
       <div className="flex flex-col gap-1">
@@ -451,10 +419,7 @@ const ClipboardPanel: React.FC<{
               variant="ghost"
               className="-mr-2"
               onClick={() => {
-                void navigator.clipboard?.writeText(remoteText).then(
-                  () => setCopied(true),
-                  () => setCopied(false)
-                );
+                void copyText(remoteText).then((ok) => setCopiedText(ok ? remoteText : null));
               }}
             >
               {copied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
@@ -489,7 +454,7 @@ const ClipboardPanel: React.FC<{
             disabled={!draft || !connected}
             onClick={() => {
               onSend(draft);
-              setCopied(false);
+              setCopiedText(null);
             }}
           >
             Send

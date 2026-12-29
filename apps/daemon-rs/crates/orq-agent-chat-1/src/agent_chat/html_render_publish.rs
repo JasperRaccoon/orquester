@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/html-render-publish.ts
 //!
-//! Publishing an agent's HTML page into its thread (spec 2026-10-14 §2.1, §2.2): what the `orquester` server's `html_render`
+//! Publishing an agent's HTML page into its thread: what the `orquester` server's `html_render`
 //! handler calls.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/htmlRender/HtmlRender.ts` (`prepare`, `publish`, local image inlining), adapted to
@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     HTML_RENDER_MAX_HTML_CHARS, HTML_RENDER_MAX_TITLE_LENGTH, HtmlRenderReference, clamp_html_render_height, html_render_file_name,
-    inject_html_render_bootstrap, is_html_render_attachment_id, read_html_render_reference,
+    inject_html_render_bootstrap, read_html_render_reference,
 };
 use rt::abort::AbortSignal;
 use rt::fs::{self, FileHandle, constants};
@@ -25,9 +25,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 const MIB: i64 = 1024 * 1024;
-/// One inlined image (spec §2.1).
+/// One inlined image.
 const HTML_RENDER_MAX_IMAGE_BYTES: i64 = 10 * MIB;
-/// The whole stored page, images inlined (spec §2.1).
+/// The whole stored page, images inlined.
 const HTML_RENDER_MAX_PAGE_BYTES: i64 = 25 * MIB;
 
 fn format_mib(bytes: i64) -> String {
@@ -95,7 +95,7 @@ pub struct LocalImageStat {
     pub size: i64,
 }
 
-/// boxes: local images read from somewhere other than this host's disk (a box project's files, spec §8.9). Paths in and out are
+/// boxes: local images read from somewhere other than this host's disk (a box project's files). Paths in and out are
 /// host paths; every answer carries the same guarantees as the host code below. An `Err` fails the whole publish.
 #[async_trait(?Send)]
 pub trait LocalImageReader {
@@ -117,12 +117,9 @@ pub struct PublishHtmlRenderInput {
     pub thread_id: String,
     pub html: String,
     pub title: String,
-    /// The agent's frame height; clamped to 80..2000. Not finite: `InvalidInput`.
+    /// The agent's frame height; clamped to 80..2000.
     pub height: f64,
-    /// `(width, content height)` pairs already measured (the preview service).
-    pub heights: Option<HtmlRenderHeights>,
-    /// Measures the PREPARED page (bootstrap in, images inlined) at the client widths. Used only when `heights` is absent; an error
-    /// publishes without heights.
+    /// Measures the PREPARED page (bootstrap in, images inlined) at the client widths; an error publishes without heights.
     pub measure: Option<HtmlRenderMeasure>,
     /// The call's own: once aborted, nothing is stored (no page nobody will reference).
     pub signal: Option<AbortSignal>,
@@ -245,19 +242,13 @@ fn is_image_bytes(bytes: &[u8]) -> bool {
     rt::buffer::TextDecoder::new().decode(&bytes[..bytes.len().min(4096)]).is_ok_and(|text| has_svg_root(&text))
 }
 
-/// Whether `child` is `root` or inside it (both already realpaths).
-fn is_inside(root: &str, child: &str) -> bool {
-    let relative = path::relative(root, child);
-    relative.is_empty() || (!relative.starts_with("..") && !path::is_absolute(&relative))
-}
-
 /// Open `real` (a realpath already checked to sit inside `root`) for reading, and prove the descriptor is still that file inside
 /// `root`. Between the realpath and the open, a component of the path can be swapped for a symlink out of the project; so the last
 /// component is opened with `O_NOFOLLOW`, and the descriptor's own path (`/proc/self/fd`, where there is one) must still resolve
 /// inside `root`. Elsewhere, the path is resolved again and must name the very file the descriptor holds (same device and inode).
 /// `None` when it does not: the image is then treated as outside the project.
 pub async fn open_inside_root(real: &str, root: &str) -> Option<FileHandle> {
-    // O_NONBLOCK: a FIFO swapped in for the image must not block a pool thread on open waiting for a writer (S-M2); a regular file
+    // O_NONBLOCK: a FIFO swapped in for the image must not block a pool thread on open waiting for a writer; a regular file
     // reads the same either way, and anything that is not one is refused by the stat below.
     let handle = fs::open(real, constants::O_RDONLY | constants::O_NOFOLLOW | constants::O_NONBLOCK).await.ok()?;
     if holds_file_inside(&handle, real, root).await.unwrap_or(false) {
@@ -273,11 +264,11 @@ async fn holds_file_inside(handle: &FileHandle, real: &str, root: &str) -> rt::R
         return Ok(false);
     }
     if let Ok(fd_path) = fs::readlink(&format!("/proc/self/fd/{}", handle.fd())).await {
-        return Ok(is_inside(root, &fd_path));
+        return Ok(path::is_inside(root, &fd_path));
     }
     let again = fs::realpath(real).await?;
     let now = fs::stat(&again).await?;
-    Ok(is_inside(root, &again) && now.dev == info.dev && now.ino == info.ino)
+    Ok(path::is_inside(root, &again) && now.dev == info.dev && now.ino == info.ino)
 }
 
 /// At most `limit + 1` bytes from an open file: one past the limit tells "too large" from "exactly".
@@ -345,7 +336,7 @@ pub async fn inline_local_images(html: &str, sandbox_root: Option<&str>, images:
             missing.push(reference.to_owned());
             continue;
         };
-        if !sandbox_root.is_some_and(|root| is_inside(root, &real)) {
+        if !sandbox_root.is_some_and(|root| path::is_inside(root, &real)) {
             outside.push(reference.to_owned());
             continue;
         }
@@ -476,10 +467,7 @@ pub async fn prepare_html_render(html: &str, sandbox_root: Option<&str>, images:
 /// leaves nothing behind; a page stored and then never referenced (the call's result lost) is collected by the host's attachment
 /// sweep. Refusals are [`HtmlRenderPublishError`]s.
 pub async fn publish_html_render(deps: &dyn HtmlRenderPublishDeps, input: PublishHtmlRenderInput) -> rt::Result<HtmlRenderReference> {
-    if !input.height.is_finite() {
-        return Err(HtmlRenderPublishError::new(HtmlRenderPublishErrorCode::InvalidInput, "A page needs a title and a height.").into());
-    }
-    let title = str16::slice(str16::trim(&input.title), 0, HTML_RENDER_MAX_TITLE_LENGTH as i64);
+    let title = str16::head(str16::trim(&input.title), HTML_RENDER_MAX_TITLE_LENGTH);
     let title = if title.is_empty() { "HTML" } else { &*title };
     let root = deps.sandbox_root(&input.thread_id).await?;
     let images = match &root {
@@ -493,10 +481,10 @@ pub async fn publish_html_render(deps: &dyn HtmlRenderPublishDeps, input: Publis
         (Some(root), None) => fs::realpath(root).await.ok(),
     };
     let html = prepare_html_render(&input.html, sandbox_root.as_deref(), images.as_deref()).await?;
-    let mut heights = input.heights;
-    if let (None, Some(measure)) = (&heights, &input.measure) {
-        heights = measure(html.clone()).await.ok().flatten();
-    }
+    let heights = match &input.measure {
+        Some(measure) => measure(html.clone()).await.ok().flatten(),
+        None => None,
+    };
     if input.signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err(HtmlRenderPublishError::new(HtmlRenderPublishErrorCode::Cancelled, "The call was cancelled.").into());
     }
@@ -507,9 +495,6 @@ pub async fn publish_html_render(deps: &dyn HtmlRenderPublishDeps, input: Publis
         }
         HtmlRenderPublishError::new(HtmlRenderPublishErrorCode::StoreFailed, format!("The page could not be saved: {}", error.message()))
     })?;
-    if !is_html_render_attachment_id(&attachment_id) {
-        return Err(not_saved().into());
-    }
     // Through the shared reader, so the reference is exactly what every client will read back: clamped, sorted, and heights dropped
     // whole if any is bad.
     let reference = HtmlRenderReference { attachment_id, title: title.to_owned(), height: clamp_html_render_height(input.height), heights };

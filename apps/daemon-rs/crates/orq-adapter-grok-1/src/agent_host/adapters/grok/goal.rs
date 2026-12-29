@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/goal.ts
 //!
-//! Grok adapter: the provider's goal, mirrored (goals §3.3, §6.3).
+//! Grok adapter: the provider's goal, mirrored.
 //!
 //! `/goal <objective>` is forwarded to the CLI, which runs the WHOLE goal inside one `session/prompt` turn (a planner, worker
 //! rounds, one to three verifiers) and reports it on the private channel as `goal_updated`: the goal's entire state, on every
@@ -9,24 +9,25 @@
 //! replayed history held back and compared once, after the load.
 //!
 //! Every read of a frame is field-wise with a fallback: a malformed field is dropped, a malformed frame is a debug line, never an
-//! error and never a `runtime.warning` (goals §7 item 3).
+//! error and never a `runtime.warning`.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, is_unfinished_goal, parse_agent_goal, same_goal_state,
+    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, goal_status_change, is_unfinished_goal, non_blank, non_negative_number,
+    parse_agent_goal, same_goal_state,
 };
 use rt::{json, num, str16};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// At most one `progress` update per thread in this window (goals §6).
+/// At most one `progress` update per thread in this window.
 const GROK_GOAL_PROGRESS_THROTTLE_MS: i64 = 30_000;
 
-/// `last_check` for a `not_achieved` verdict (goals §6.3 item 2). On the `checked` row a NEW verdict produces it is the whole last
+/// `last_check` for a `not_achieved` verdict. On the `checked` row a NEW verdict produces it is the whole last
 /// check, plus ` (attempt <n> of <max>)` when the frame names both counts, and never `last_event_detail`, which on a verdict frame is
 /// still the worker's own summary of its round.
 const GROK_GOAL_NOT_ACHIEVED_CHECK: &str = "Verification: not achieved";
 
-/// Grok's goal status → the goal status set (goals §6.3 item 2). Observed: `active` and `complete`; the binary also names
+/// Grok's goal status → the goal status set. Observed: `active` and `complete`; the binary also names
 /// `user_paused`, `back_off_paused`, `no_progress_paused`, `infra_paused`, `blocked` and `budget_limited`. `None` for anything else:
 /// the caller keeps the status it already tracks rather than guess one.
 fn grok_goal_status(status: Option<&Value>) -> Option<AgentGoalStatus> {
@@ -42,7 +43,7 @@ fn grok_goal_status(status: Option<&Value>) -> Option<AgentGoalStatus> {
     }
 }
 
-/// The change a `last_event` names when it is NEW (goals §6.3 item 3). `goal_cleared` is not here: it is a level, handled on its
+/// The change a `last_event` names when it is NEW. `goal_cleared` is not here: it is a level, handled on its
 /// own, and so is 1.0.34's clear, a frame whose `status` is `cleared`. Every other event (`planning_*`, `worker_*`,
 /// `context_rotated`, anything later) is `progress` unless the status moved.
 fn event_change(event: &str) -> Option<AgentGoalChange> {
@@ -54,19 +55,6 @@ fn event_change(event: &str) -> Option<AgentGoalChange> {
         "budget_exceeded" => Some(AgentGoalChange::Limited),
         "premature_stop_detected" => Some(AgentGoalChange::Checked),
         _ => None,
-    }
-}
-
-/// The change a status move names when no new event does. The spec's event list has none for `blocked` or `failed`, and a status
-/// change is never a hidden `progress` row.
-fn status_change(to: AgentGoalStatus) -> AgentGoalChange {
-    match to {
-        AgentGoalStatus::Active => AgentGoalChange::Resumed,
-        AgentGoalStatus::Paused => AgentGoalChange::Paused,
-        AgentGoalStatus::Blocked => AgentGoalChange::Blocked,
-        AgentGoalStatus::BudgetLimited | AgentGoalStatus::UsageLimited => AgentGoalChange::Limited,
-        AgentGoalStatus::Complete => AgentGoalChange::Achieved,
-        AgentGoalStatus::Failed => AgentGoalChange::Failed,
     }
 }
 
@@ -97,41 +85,33 @@ struct GoalFrame {
 
 /// A string with something in it, kept verbatim.
 fn text(value: Option<&Value>) -> Option<String> {
-    value?.as_str().filter(|value| !str16::trim(value).is_empty()).map(str::to_owned)
+    non_blank(value?.as_str()).map(str::to_owned)
 }
 
-fn count(value: Option<&Value>) -> Option<f64> {
-    value?.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
-}
-
-fn read_goal_frame(update: &Value) -> Option<GoalFrame> {
-    let update = update.as_object()?;
-    if update.get("sessionUpdate").and_then(Value::as_str) != Some("goal_updated") {
-        return None;
-    }
+fn read_goal_frame(update: &Map<String, Value>) -> GoalFrame {
     let is_true = |key: &str| update.get(key) == Some(&Value::Bool(true));
-    Some(GoalFrame {
+    GoalFrame {
         goal_id: text(update.get("goal_id")),
         objective: text(update.get("objective")),
         status: update.get("status").cloned(),
         phase: text(update.get("phase")),
         planning: is_true("planning"),
-        rounds: count(update.get("total_worker_rounds")),
+        rounds: non_negative_number(update.get("total_worker_rounds")),
         event: text(update.get("last_event")),
         event_at: text(update.get("last_event_timestamp")),
         detail: text(update.get("last_event_detail")),
         verdict: text(update.get("last_classifier_verdict")),
         verdict_path: text(update.get("last_classifier_details_path")),
-        verdict_runs: count(update.get("classifier_runs_attempted")),
-        verdict_max_runs: count(update.get("classifier_max_runs")),
+        verdict_runs: non_negative_number(update.get("classifier_runs_attempted")),
+        verdict_max_runs: non_negative_number(update.get("classifier_max_runs")),
         verifying: is_true("verifying_completion"),
-        tokens_used: count(update.get("tokens_used")),
+        tokens_used: non_negative_number(update.get("tokens_used")),
         token_budget: match update.get("token_budget") {
             Some(Value::Null) => Some(None),
-            budget => count(budget).map(Some),
+            budget => non_negative_number(budget).map(Some),
         },
-        elapsed_ms: count(update.get("elapsed_ms")),
-    })
+        elapsed_ms: non_negative_number(update.get("elapsed_ms")),
+    }
 }
 
 /// The phase Grok's goal runs under while it works; the planner runs under it too.
@@ -172,7 +152,7 @@ fn verification_check(frame: &GoalFrame) -> String {
     }
 }
 
-/// The goal a frame describes (goals §6.3 item 2), or `None` without a usable objective and status. `same` is the goal already
+/// The goal a frame describes, or `None` without a usable objective and status. `same` is the goal already
 /// tracked when it IS this one: its status stands in for a status this adapter does not know, and it carries what the frames do not
 /// repeat, the set time and a budget. `last_check` is decided by the caller, which knows whether a verification's verdict still
 /// stands. Every field was read as `parse_agent_goal` would, so there is nothing left for it to drop.
@@ -208,7 +188,7 @@ rt::string_enum! {
     pub enum GrokSessionOpened { New = "new", Load = "load" }
 }
 
-/// One session's view of its goal (goals §6): the goal the thread SHOWS (seeded from `known_goal`, then every update emitted) and
+/// One session's view of its goal: the goal the thread SHOWS (seeded from `known_goal`, then every update emitted) and
 /// the provider's own latest state, which a throttled `progress` or a replay can put ahead of it.
 ///
 /// Every USABLE frame, live or replayed, moves the frame memory (the last event, the last verdict, the check that verdict made),
@@ -279,13 +259,13 @@ impl GrokGoalTracker {
     /// `new GrokGoalTracker(options)`. `known_goal` is parsed rather than trusted.
     pub fn new(options: GrokGoalTrackerOptions) -> Self {
         // Parsed rather than trusted: this goal can be re-emitted as a `cleared` row's `previous`, which must carry exactly the goal
-        // fields (goals §4.1).
+        // fields.
         let shown = options.known_goal.as_ref().and_then(|goal| parse_agent_goal(&json::to_value(goal)));
         Self { options, state: RefCell::new(GoalState { shown, ..Default::default() }) }
     }
 
     /// A LIVE `goal_updated` body: the update to emit, or `None` when it is no news.
-    pub fn live(&self, update: &Value) -> Option<GoalUpdatedPayload> {
+    pub fn live(&self, update: &Map<String, Value>) -> Option<GoalUpdatedPayload> {
         let frame = self.read(update)?;
         let shown = self.state.borrow().shown.clone();
         let step = self.step(&frame, shown)?;
@@ -293,9 +273,9 @@ impl GrokGoalTracker {
         self.decide(step)
     }
 
-    /// A REPLAYED body (`session/load`, goals §6.3 item 4): the past. It moves the provider's state and the frame memory and is
+    /// A REPLAYED body (`session/load`): the past. It moves the provider's state and the frame memory and is
     /// never emitted.
-    pub fn replayed(&self, update: &Value) {
+    pub fn replayed(&self, update: &Map<String, Value>) {
         let Some(frame) = self.read(update) else { return };
         let provider = self.state.borrow().provider.clone().flatten();
         if let Some(step) = self.step(&frame, provider) {
@@ -303,7 +283,7 @@ impl GrokGoalTracker {
         }
     }
 
-    /// Once, when the session is up (goals §6.3 item 4): the provider's goal as its rows left it, against the goal the thread
+    /// Once, when the session is up: the provider's goal as its rows left it, against the goal the thread
     /// shows. `opened` decides what NO goal row means:
     /// - a FRESH session (`New`) has no goal by definition, so the provider's goal is none;
     /// - a LOAD (`Load`) speaks only on evidence: a replay without goal rows proves nothing, so that is no update; the provider's
@@ -326,7 +306,9 @@ impl GrokGoalTracker {
             if state.provider.is_none() && opened == GrokSessionOpened::Load {
                 return None;
             }
-            (state.provider.clone().flatten(), state.shown.clone())
+            let provider = state.provider.clone().flatten();
+            state.provider = Some(provider.clone());
+            (provider, state.shown.clone())
         };
         let shows_running = is_unfinished_goal(shown.as_ref());
         let Some(provider) = provider else {
@@ -360,19 +342,15 @@ impl GrokGoalTracker {
         }
     }
 
-    /// Read a body, dropping a byte-identical repeat (goals §6.3 item 1).
-    fn read(&self, update: &Value) -> Option<GoalFrame> {
-        let Some(frame) = read_goal_frame(update) else {
-            self.debug("grok: goal_updated without an update object; dropped", None);
-            return None;
-        };
+    /// Read a body, dropping a byte-identical repeat.
+    fn read(&self, update: &Map<String, Value>) -> Option<GoalFrame> {
         let key = Some(json::stringify(update));
         let mut state = self.state.borrow_mut();
         if key == state.last_frame {
             return None;
         }
         state.last_frame = key;
-        Some(frame)
+        Some(read_goal_frame(update))
     }
 
     /// What a frame means against `reference`: the goal the thread shows (live) or the provider's replayed state (replay). A frame
@@ -380,15 +358,19 @@ impl GrokGoalTracker {
     fn step(&self, frame: &GoalFrame, reference: Option<AgentGoal>) -> Option<Step> {
         let event_key = event_key_of(frame);
         let verdict_key = verdict_key_of(frame);
-        let (new_event, new_verdict, standing) = {
+        let same = reference.as_ref().filter(|goal| same_goal(goal, frame.goal_id.as_deref(), frame.objective.as_deref()));
+        let (baseline, new_event, new_verdict, standing) = {
             let state = self.state.borrow();
-            (event_key.is_some() && event_key != state.last_event, verdict_key != state.last_verdict, state.check.clone())
+            // The session's first goal frame, for a goal the thread already shows (a load that replayed no goal row): its event and
+            // verdict are sticky and may be old, so only what moved is news.
+            let baseline = same.is_some() && state.provider.is_none();
+            let new_event = !baseline && event_key.is_some() && event_key != state.last_event;
+            (baseline, new_event, verdict_key != state.last_verdict, state.check.clone())
         };
         let not_achieved = frame.verdict.as_deref() == Some("not_achieved");
         // While `verifying_completion` is set the frame still carries the PREVIOUS verdict, the next verification is running, so it
         // is not read then (observation 57): reading it would make every new round a second check.
         let fresh_verdict = !frame.verifying && not_achieved && new_verdict;
-        let same = reference.as_ref().filter(|goal| same_goal(goal, frame.goal_id.as_deref(), frame.objective.as_deref()));
 
         if frame.event.as_deref() == Some("goal_cleared") || frame.status.as_ref().and_then(Value::as_str) == Some("cleared") {
             // A level, not an edge: the provider has no goal until the next one is created, however often it repeats the frame.
@@ -404,7 +386,7 @@ impl GrokGoalTracker {
             Some(verdict) if fresh_verdict => Some(StandingCheck { event: event_key.clone(), verdict: verdict.clone(), text: verification_check(frame) }),
             _ => standing.filter(|check| check.event == event_key && Some(&check.verdict) == verdict_key.as_ref()),
         };
-        // The ruling on check rows: the verdict's own text while it stands, the worker's `last_event_detail` otherwise (progress,
+        // Check rows: the verdict's own text while it stands, the worker's `last_event_detail` otherwise (progress,
         // blocked, …).
         let last_check = check
             .as_ref()
@@ -440,8 +422,9 @@ impl GrokGoalTracker {
             match same {
                 // A goal the thread does not show, met mid-flight: its creation was before this session's first frame.
                 None => AgentGoalChange::Restored,
-                Some(_) if fresh_verdict => AgentGoalChange::Checked,
-                Some(same) if goal.status != same.status => status_change(goal.status),
+                Some(_) if fresh_verdict && !baseline => AgentGoalChange::Checked,
+                // The event list has none for `blocked` or `failed`: the status names those.
+                Some(same) if goal.status != same.status => goal_status_change(goal.status),
                 Some(_) => AgentGoalChange::Progress,
             }
         };
@@ -507,7 +490,7 @@ const REMINDER_CLOSE: &str = "</system-reminder>";
 /// The sentence Grok's goal block continues with: what ends the objective.
 const GOAL_BLOCK_NEXT: &str = "\n\nYou are working directly on this goal";
 
-/// The `/goal <objective>` a replayed goal-set block stands for, or `None` for any other text (goals §6.3 item 5).
+/// The `/goal <objective>` a replayed goal-set block stands for, or `None` for any other text.
 ///
 /// Grok replays the goal's user message as a ~6 KB `<system-reminder>` block (`A goal has been set: <objective>`, then the goal
 /// workflow's standing instructions), never the `/goal …` the user typed. Only a message that LEADS with such a block, whose

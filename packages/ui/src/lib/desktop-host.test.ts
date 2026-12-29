@@ -50,7 +50,7 @@ describe("which push becomes a system notification", () => {
       runId: null
     });
     assert.equal(desktopNotificationFor(scriptPush, away)?.target, null);
-    // A gate's push (spec 2026-11-10 §6.4) opens its run with the gate selected.
+    // A gate's push opens its run with the gate selected.
     assert.deepEqual(desktopNotificationFor({ ...workflowPush, gateId: "g1" }, away)?.target, {
       kind: "workflow",
       workflowId: "w1",

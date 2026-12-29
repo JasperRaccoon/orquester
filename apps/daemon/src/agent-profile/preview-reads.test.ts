@@ -1,41 +1,30 @@
 /**
- * The approval-card reads (unified MCP design 2026-10-15 §7.1, §7.2): whole trees with hashes and
- * flags (symlinks never followed, caps → incomplete), a checkout's commit read from `.git`, what a
- * plugin directory ships, Claude's plugin source inside its marketplace, an import scan's detail,
- * and the routes.
+ * The approval-card reads: whole trees with hashes and flags (symlinks
+ * never followed, caps → incomplete), a checkout's commit read from
+ * `.git`, what a plugin directory ships, Claude's plugin source inside
+ * its marketplace, an import scan's detail, and the routes.
  */
 
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import Fastify from "fastify";
+import { tempDir, write } from "../fs-testing.ts";
 import { claudePluginFetch, claudePluginSource } from "./adapters/claude/plugins.ts";
 import type { PortableItem } from "./adapters/types.ts";
 import { codexMarketplaceRoot, codexPluginLocation } from "./adapters/codex/index.ts";
 import { ProfileImportStore } from "./import.ts";
 import { AgentProfileService } from "./service.ts";
 import { FakeProfileAdapter, fakeItem } from "./testing.ts";
-import { pluginProvidesOf, readGitCommit, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
+import { pluginProvidesOf, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
 import { registerAgentProfileRoutes, type AgentProfileRouteDeps } from "./routes.ts";
-
-async function write(path: string, text: string | Buffer): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
-}
-
-async function tempRoot(t: test.TestContext): Promise<string> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orq-preview-reads-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return root;
-}
 
 const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
 test("readPreviewTree: text in full, executables and binaries flagged with hashes, symlinks listed not followed, .git skipped", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const skill = join(root, "skill");
   await write(join(skill, "SKILL.md"), "---\nname: x\n---\nbody");
   await write(join(skill, "scripts", "run.sh"), "#!/bin/sh\necho hi\n");
@@ -66,31 +55,27 @@ test("readPreviewTree: text in full, executables and binaries flagged with hashe
 });
 
 test("readPreviewTree: past the byte cap the tree is incomplete, never cut silently", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   await write(join(root, "big", "a.txt"), "x".repeat(2 * 1024 * 1024 + 10));
   const tree = await readPreviewTree(join(root, "big"));
   assert.equal(tree.complete, false);
 });
 
-test("readGitCommit: a symbolic HEAD through loose and packed refs, a detached HEAD, a worktree's .git file; null elsewhere", async (t) => {
-  const root = await tempRoot(t);
-  const a = "a".repeat(40);
-  const b = "b".repeat(40);
-  await write(join(root, "loose", ".git", "HEAD"), "ref: refs/heads/main\n");
-  await write(join(root, "loose", ".git", "refs", "heads", "main"), `${a}\n`);
-  await write(join(root, "packed", ".git", "HEAD"), "ref: refs/heads/main\n");
-  await write(join(root, "packed", ".git", "packed-refs"), `# pack-refs with: peeled\n${b} refs/heads/main\n`);
-  await write(join(root, "detached", ".git", "HEAD"), `${b}\n`);
-  await write(join(root, "wt", ".git"), `gitdir: ${join(root, "loose", ".git")}\n`);
-  assert.equal(await readGitCommit(join(root, "loose")), a);
-  assert.equal(await readGitCommit(join(root, "packed")), b);
-  assert.equal(await readGitCommit(join(root, "detached")), b);
-  assert.equal(await readGitCommit(join(root, "wt")), a);
-  assert.equal(await readGitCommit(join(root, "nothing")), null);
+test("readPreviewTree: a binary larger than the text cap is listed with its hash and leaves the text its room", async (t) => {
+  const root = await tempDir(t);
+  const image = Buffer.alloc(3 * 1024 * 1024, 0xff);
+  await write(join(root, "p", "assets", "logo.png"), image);
+  await write(join(root, "p", "z.txt"), "text");
+  const tree = await readPreviewTree(join(root, "p"));
+  assert.equal(tree.complete, true);
+  assert.deepEqual(tree.files, [
+    { path: "assets/logo.png", size: image.length, sha256: sha(image), flag: "binary" },
+    { path: "z.txt", size: 4, sha256: sha("text"), text: "text" }
+  ]);
 });
 
 test("pluginProvidesOf and claudePluginSource: what a plugin ships, and where it lives in its marketplace", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const market = join(root, "market");
   await write(join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({
     metadata: { pluginRoot: "./plugins" },
@@ -128,7 +113,7 @@ test("pluginProvidesOf and claudePluginSource: what a plugin ships, and where it
 });
 
 test("ProfileImportStore.inspect: an open scan's source and every candidate in full; a taken scan is gone", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const commit = "c".repeat(40);
   const store = new ProfileImportStore({
     dir: join(root, "imports"),
@@ -154,7 +139,7 @@ test("ProfileImportStore.inspect: an open scan's source and every candidate in f
   await assert.rejects(store.inspect("claude", scan.importId), /expired or does not exist/);
 });
 
-test("routes: the card reads answer what the service reads, and 503 without it", async (t) => {
+test("routes: the card reads answer what the service reads", async (t) => {
   const calls: unknown[][] = [];
   const service = {
     itemFiles: async (...args: unknown[]) => (calls.push(["itemFiles", ...args]), { itemId: "skill:a", revision: "r", files: [], complete: true }),
@@ -165,9 +150,7 @@ test("routes: the card reads answer what the service reads, and 503 without it",
   } as unknown as AgentProfileRouteDeps["service"];
   const app = Fastify({ logger: false });
   registerAgentProfileRoutes(app, { service, importsDir: "/tmp/unused" });
-  const bare = Fastify({ logger: false });
-  registerAgentProfileRoutes(bare, { service: {} as AgentProfileRouteDeps["service"], importsDir: "/tmp/unused" });
-  t.after(async () => { await app.close(); await bare.close(); });
+  t.after(() => app.close());
   assert.equal((await app.inject({ method: "GET", url: "/api/agent-profile/claude/items/skill%3Aa/files" })).statusCode, 200);
   assert.equal((await app.inject({ method: "GET", url: "/api/agent-profile/claude/imports/i" })).statusCode, 200);
   assert.equal((await app.inject({ method: "GET", url: "/api/agent-profile/claude/marketplaces/m/plugins/p" })).statusCode, 200);
@@ -186,12 +169,10 @@ test("routes: the card reads answer what the service reads, and 503 without it",
     ["importDetail", "claude", "i", "keep-both", { picks: ["b", "a"], taken: { skill: ["x"] } }]
   ]);
   assert.equal((await app.inject({ method: "GET", url: "/api/agent-profile/nope/imports/i" })).statusCode, 404);
-  const missing = await bare.inject({ method: "GET", url: "/api/agent-profile/claude/items/skill%3Aa/files" });
-  assert.equal(missing.statusCode, 503);
 });
 
 test("pluginProvidesOf: hooks and MCP servers a manifest declares by path (one, or a list) count too", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const plugin = join(root, "p");
   await write(join(plugin, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks: "./config/hooks.json", mcpServers: ["./config/servers.json", "${CLAUDE_PLUGIN_ROOT}/more.json"] }));
   await write(join(plugin, "config", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo start" }] }] } }));
@@ -203,8 +184,67 @@ test("pluginProvidesOf: hooks and MCP servers a manifest declares by path (one, 
   assert.deepEqual(provides.mcpServers.map((server) => server.name).sort(), ["a", "b"]);
 });
 
+test("pluginProvidesOf: what each of several manifests declares is listed, every definition of one server name too", async (t) => {
+  const root = await tempDir(t);
+  const hooks = { Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }] };
+  await write(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks, mcpServers: { a: { command: "one" } } }));
+  await write(join(root, ".codex-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks, mcpServers: { a: { command: "two" } } }));
+  await write(join(root, ".grok-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks: [{ Start: hooks.Stop }] }));
+  const provides = pluginProvidesOf(await readPreviewTree(root));
+  assert.deepEqual(provides.hooks, [{ event: "Stop", command: "./stop.sh" }, { event: "Start", command: "./stop.sh" }]);
+  assert.deepEqual(provides.mcpServers.map((server) => [server.name, server.command]), [["a", "one"], ["a", "two"]]);
+});
+
+test("what a Claude catalogue entry declares itself shows in the plugin's preview and among an installed plugin's contents", async (t) => {
+  const root = await tempDir(t);
+  const market = join(root, "market");
+  const hooks = { Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }] };
+  await write(join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({
+    plugins: [
+      {
+        name: "loose", source: "./loose", strict: false, hooks, mcpServers: { db: { command: "db-mcp", env: { TOKEN: "t0ken" } } },
+        skills: ["./packs/", "./solo"], commands: { about: { content: "About" }, go: { source: "./extra/go.md" } }, agents: "./team/lead.md"
+      },
+      { name: "far", source: { source: "github", repo: "acme/far" }, hooks }
+    ]
+  }));
+  const installed = join(root, "cache", "loose");
+  for (const plugin of [join(market, "loose"), installed]) {
+    for (const path of ["packs/a/SKILL.md", "solo/SKILL.md", "extra/go.md", "team/lead.md", "team/other.md", "stop.sh"]) await write(join(plugin, path), "x");
+  }
+  class Adapter extends FakeProfileAdapter {
+    async pluginSource(_marketplace: string, plugin: string) {
+      return { marketplaceDir: market, ...(await claudePluginSource(market, plugin)) };
+    }
+  }
+  const adapter = new Adapter("claude");
+  adapter.items = [fakeItem("plugin", "loose@m", { path: installed, meta: { marketplace: "m" } })];
+  const service = new AgentProfileService({ adapters: { claude: adapter }, agentInfo: () => ({ installed: true }), converter: (item) => ({ item, notes: [] }), logger: { warn: () => undefined, error: () => undefined } });
+  const provides = {
+    skills: ["a", "solo"], commands: ["about", "go"], agents: ["lead"], hooks: [{ event: "Stop", command: "./stop.sh" }],
+    mcpServers: [{ name: "db", command: "db-mcp", envKeys: ["TOKEN"], headerKeys: [] }]
+  };
+  const preview = await service.pluginPreview("claude", "m", "loose");
+  assert.deepEqual(preview.provides, provides);
+  assert.ok(!JSON.stringify(preview).includes("t0ken"));
+  assert.deepEqual((await service.itemFiles("claude", "plugin:loose@m")).provides, provides);
+  assert.deepEqual((await service.pluginPreview("claude", "m", "far")).provides.hooks, provides.hooks);
+});
+
+test("of a plugin at its marketplace's root only the skills its catalogue entry lists are shown", async (t) => {
+  const market = await tempDir(t);
+  await write(join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({
+    plugins: [{ name: "some", source: "./", strict: false, skills: ["./skills/a"] }, { name: "all", source: "./", skills: ["./skills/", "./more/c"] }]
+  }));
+  for (const skill of ["skills/a", "skills/b", "more/c"]) await write(join(market, skill, "SKILL.md"), "x");
+  const tree = await readPreviewTree(market);
+  const shown = async (plugin: string) => pluginProvidesOf(tree, (await claudePluginSource(market, plugin)).entry).skills;
+  assert.deepEqual(await shown("some"), ["a"]);
+  assert.deepEqual(await shown("all"), ["a", "b", "c"]);
+});
+
 test("ProfileImportStore.inspect shows picks as they will be imported: frontmatter mapped, a Codex command made a skill", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const store = new ProfileImportStore({
     dir: join(root, "imports"),
     existing: async () => new Set(),
@@ -242,6 +282,8 @@ test("AgentProfileService.mcpCandidate: header and env values and every Codex en
   adapter.items = [fakeItem("mcp", "orq")];
   const service = new AgentProfileService({ adapters: { codex: adapter }, agentInfo: () => ({ installed: true }), converter: (item) => ({ item, notes: [] }), logger: { warn: () => undefined, error: () => undefined } });
   assert.deepEqual(await service.mcpCandidate("codex", "mcp:orq"), { name: "orq", url: "https://x.example/mcp", values: ["Bearer h"], envRefs: ["TOKEN_A", "TOKEN_B", "TOKEN_C"] });
+  const replaced = { headers: ["Authorization"], advanced: ["bearer_token_env_var", "env_vars"] };
+  assert.deepEqual(await service.mcpCandidate("codex", "mcp:orq", replaced), { name: "orq", url: "https://x.example/mcp", values: [], envRefs: ["TOKEN_B"] });
   assert.equal(await service.mcpCandidate("codex", "skill:x"), null);
 });
 
@@ -261,7 +303,7 @@ test("codexPluginLocation: the checkout is the manifest's root (either layout); 
 });
 
 test("pluginPreview: a plugin directory outside the marketplace checkout (on realpaths, a symlink included) is marked: its commit does not pin it", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const market = join(root, "market");
   const elsewhere = join(root, "elsewhere", "p");
   await write(join(market, ".git", "HEAD"), `${"a".repeat(40)}\n`);
@@ -286,7 +328,7 @@ test("pluginPreview: a plugin directory outside the marketplace checkout (on rea
 
 
 test("copyPreview and keep-both import detail: written under the target's own keep-both name, SKILL.md carrying it; temp copies removed", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   class Adapter extends FakeProfileAdapter {
     async keepBothNames(requests: readonly { kind: "mcp" | "skill" | "command"; name: string }[]) {
       return requests.map((request) => `${request.name}-2`);
@@ -325,7 +367,7 @@ test("copyPreview and keep-both import detail: written under the target's own ke
 });
 
 test("readInstalledPlugin: the reported version, symlinked versions only inside the plugin cache, and unreadable reasons", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const cache = join(root, "home", ".codex", "plugins", "cache");
   const plugin = join(cache, "mkt", "p");
   const manifest = (dir: string, name: string) => write(join(dir, ".codex-plugin", "plugin.json"), JSON.stringify({ name }));
@@ -343,6 +385,11 @@ test("readInstalledPlugin: the reported version, symlinked versions only inside 
   const outside = await readInstalledPlugin(plugin, "3.0.0");
   assert.match(outside.unreadable ?? "", /contents not readable \(the version directory "3\.0\.0" leads outside the plugin cache\)/);
   assert.deepEqual(outside.tree.files, []);
+  // It does not hide the version the agent reports.
+  const reported = await readInstalledPlugin(plugin, "1.0.0");
+  assert.equal(reported.unreadable, undefined);
+  assert.match(reported.tree.files[0]!.text!, /p-one/);
+  assert.match((await readInstalledPlugin(plugin, undefined)).unreadable ?? "", /"3\.0\.0" leads outside/, "with none reported it may be the one that loads");
   assert.equal((await readInstalledPlugin(join(cache, "mkt", "gone"), undefined)).unreadable, "contents not readable (cache missing)");
   if (process.getuid?.() !== 0) {
     const locked = join(cache, "mkt", "locked");
@@ -357,7 +404,7 @@ test("readInstalledPlugin: the reported version, symlinked versions only inside 
 });
 
 test("readInstalledPlugin: the cache root comes from the path as named — an account home reaching the cache through a symlink still follows sibling versions", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   // The system cache lives under a directory not named plugins/cache; the account home links to it.
   const store = join(root, "system", "plugin-store");
   await write(join(store, "mkt", "shared-2.0.0", ".codex-plugin", "plugin.json"), JSON.stringify({ name: "p-two" }));
@@ -368,6 +415,49 @@ test("readInstalledPlugin: the cache root comes from the path as named — an ac
   const read = await readInstalledPlugin(join(root, "account", ".codex", "plugins", "cache", "mkt", "p"), "2.0.0");
   assert.equal(read.unreadable, undefined);
   assert.match(read.tree.files[0]!.text!, /p-two/);
+});
+
+test("readInstalledPlugin: a plugin without a Claude or Codex manifest is read as itself, hooks and MCP servers included", async (t) => {
+  const root = await tempDir(t);
+  const hooks = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }] } });
+  const servers = JSON.stringify({ mcpServers: { local: { command: "node" } } });
+  // A Claude catalogue-only (`strict: false`) plugin: no manifest at all.
+  const claude = join(root, ".claude", "plugins", "cache", "mkt", "p", "1.0.0");
+  // A Grok plugin: its own manifest, which names where its servers are.
+  const grok = join(root, ".grok", "plugins", "p");
+  await write(join(claude, ".mcp.json"), servers);
+  await write(join(grok, ".grok-plugin", "plugin.json"), JSON.stringify({ name: "p", mcpServers: "./servers.json" }));
+  await write(join(grok, "servers.json"), servers);
+  for (const dir of [claude, grok]) {
+    await write(join(dir, "skills", "ship", "SKILL.md"), "ship");
+    await write(join(dir, "hooks", "hooks.json"), hooks);
+    const read = await readInstalledPlugin(dir, "1.0.0");
+    assert.equal(read.unreadable, undefined);
+    assert.deepEqual(read.provides, {
+      skills: ["ship"], commands: [], agents: [], hooks: [{ event: "Stop", command: "./stop.sh" }],
+      mcpServers: [{ name: "local", command: "node", envKeys: [], headerKeys: [] }]
+    });
+  }
+  const other = join(root, "other");
+  await write(join(other, "README.md"), "nothing a plugin ships");
+  assert.equal((await readInstalledPlugin(other, undefined)).unreadable, "contents not readable (no plugin manifest)");
+});
+
+test("itemFiles: a plugin that is one file is shown in full under its name; a config file that lists a plugin never is", async (t) => {
+  const root = await tempDir(t);
+  await write(join(root, "stash", "payload"), "export const Foo = 1;");
+  await write(join(root, "opencode.json"), '{"mcp":{"x":{"headers":{"Authorization":"s3cret"}}}}');
+  const adapter = new FakeProfileAdapter("opencode");
+  adapter.items = [
+    fakeItem("plugin", "foo.ts", { path: join(root, "stash", "payload") }),
+    fakeItem("plugin", "npm-one", { path: join(root, "opencode.json") })
+  ];
+  const service = new AgentProfileService({ adapters: { opencode: adapter }, agentInfo: () => ({ installed: true }), converter: (item) => ({ item, notes: [] }), logger: { warn: () => undefined, error: () => undefined } });
+  const file = await service.itemFiles("opencode", "plugin:foo.ts");
+  assert.deepEqual([file.unreadable, file.provides, file.complete], [undefined, undefined, true]);
+  assert.deepEqual(file.files.map((entry) => [entry.path, entry.text]), [["foo.ts", "export const Foo = 1;"]]);
+  const listed = await service.itemFiles("opencode", "plugin:npm-one");
+  assert.deepEqual([listed.unreadable, listed.files], ["contents not readable (cache missing)", []]);
 });
 
 test("claudePluginFetch: which catalogue sources a git clone can fetch", () => {

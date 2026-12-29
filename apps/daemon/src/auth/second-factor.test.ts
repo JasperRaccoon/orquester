@@ -5,22 +5,18 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { tempDir } from "../fs-testing.ts";
 import { SecondFactorStore, SecondFactorUnavailableError } from "./second-factor.ts";
 import { authenticatorCode } from "./testing.ts";
 import { generateTotpSecret } from "./totp.ts";
 
 const quiet = { warn: () => undefined, error: () => undefined };
 
-async function tempFile(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orquester-second-factor-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return join(dir, "auth-second-factor.json");
-}
+const tempFile = async (t: TestContext): Promise<string> => join(await tempDir(t), "auth-second-factor.json");
 
 function clock(start = Date.parse("2026-11-22T10:00:00.000Z")): { now: () => number; advance: (ms: number) => void } {
   let t = start;
@@ -56,6 +52,16 @@ test("no file is off; enabling persists the secret and only digests of the recov
   const off = new SecondFactorStore({ file: join(file, "..", "missing.json"), logger: quiet });
   await off.load();
   assert.equal(off.isEnabled(), false);
+});
+
+test("an unreadable file is logged without quoting it", async (t) => {
+  const file = await tempFile(t);
+  await writeFile(file, '{"version":1,"totp":{"secret":JBSWY3DPEHPK3PXP}}');
+  const lines: string[] = [];
+  const store = new SecondFactorStore({ file, logger: { warn: () => undefined, error: (line: string) => void lines.push(line) } });
+  await store.load();
+  assert.equal(store.status().unavailable, true);
+  assert.match(lines.join("\n"), /^auth-second-factor\.json does not parse \(not JSON\); /);
 });
 
 test("enabling needs a current code for the pending secret", async (t) => {
@@ -184,6 +190,5 @@ test("a file it cannot parse counts as on, refuses every check and change, and i
   ]) {
     await assert.rejects(attempt(), SecondFactorUnavailableError);
   }
-  await store.flush();
   assert.equal(await readFile(file, "utf8"), garbage);
 });

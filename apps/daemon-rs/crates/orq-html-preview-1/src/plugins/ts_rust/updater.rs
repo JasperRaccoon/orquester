@@ -99,7 +99,7 @@ impl PluginUpdateTarget for EngineTarget {
         engine_versions_in(state, self.engine)
     }
     async fn has_files(&self, version: &str) -> Result<bool> {
-        Ok(is_file(&ts_rust_binary_path(self.spec(), self.dir(), version, Some(&self.shared.options.platform))).await)
+        Ok(fs::is_file(&ts_rust_binary_path(self.spec(), self.dir(), version, Some(&self.shared.options.platform))).await)
     }
     async fn resolve(&self, signal: AbortSignal, pinned: Option<&str>) -> Result<Rc<dyn PluginRelease>> {
         let Some(platform_package) = &self.shared.platform_packages[self.engine] else {
@@ -111,7 +111,7 @@ impl PluginUpdateTarget for EngineTarget {
     async fn install(&self, release: Rc<dyn PluginRelease>, signal: AbortSignal) -> Result<PluginInstalledVersion> {
         let release = release.downcast_ref::<TsRustRelease>().ok_or_else(|| Error::type_error("not a ts-rust release"))?;
         let TsRustUpdaterOptions { platform, env, installer, .. } = &self.shared.options;
-        let options = InstallTsRustOptions { platform: Some(platform.clone()), env: env.clone(), signal, ..Default::default() };
+        let options = InstallTsRustOptions { platform: Some(platform.clone()), env: env.clone(), signal };
         install_ts_rust_release(self.spec(), self.dir(), release, installer, options).await
     }
     async fn prune(&self, keep: &[String]) -> Result<()> {
@@ -217,8 +217,4 @@ fn engine_versions_in(state: &mut PluginState, engine: TsCheckerEngine) -> Plugi
         TsCheckerEngine::Tsrs => state.tsrs.get_or_insert_default().into(),
         TsCheckerEngine::TscRs => state.into(),
     }
-}
-
-async fn is_file(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|info| info.is_file())
 }

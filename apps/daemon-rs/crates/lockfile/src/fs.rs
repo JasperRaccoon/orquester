@@ -26,21 +26,9 @@ pub trait LockFs {
     fn utimes(&self, path: &str, time_ms: i64, done: Callback<()>) {
         off_thread(path, move |p| touch(p, time_ms), done);
     }
-    /// `mkdirSync`, and so on: what `lock_sync` and the clean-up at exit use.
-    fn mkdir_sync(&self, path: &str) -> Result<()> {
-        sync::mkdir(path, MkdirOptions::default()).map(drop)
-    }
-    fn realpath_sync(&self, path: &str) -> Result<String> {
-        sync::realpath(path)
-    }
-    fn stat_sync(&self, path: &str) -> Result<Stats> {
-        sync::stat(path)
-    }
+    /// `rmdirSync`: what the clean-up at exit uses.
     fn rmdir_sync(&self, path: &str) -> Result<()> {
         sync::rmdir(path)
-    }
-    fn utimes_sync(&self, path: &str, time_ms: i64) -> Result<()> {
-        touch(path, time_ms)
     }
 }
 fn touch(path: &str, time_ms: i64) -> Result<()> {
@@ -57,29 +45,6 @@ impl LockFs for NodeFs {}
 thread_local!(static NODE_FS: Rc<dyn LockFs> = Rc::new(NodeFs));
 pub(crate) fn node_fs() -> Rc<dyn LockFs> {
     NODE_FS.with(Clone::clone)
-}
-
-/// `createSyncFs(fs)`: everything done by the time the call returns.
-pub(crate) struct SyncFs(pub Rc<dyn LockFs>);
-impl LockFs for SyncFs {
-    fn mkdir(&self, path: &str, done: Callback<()>) {
-        done(self.0.mkdir_sync(path));
-    }
-    fn realpath(&self, path: &str, done: Callback<String>) {
-        done(self.0.realpath_sync(path));
-    }
-    fn stat(&self, path: &str, done: Callback<Stats>) {
-        done(self.0.stat_sync(path));
-    }
-    fn rmdir(&self, path: &str, done: Callback<()>) {
-        done(self.0.rmdir_sync(path));
-    }
-    fn utimes(&self, path: &str, time_ms: i64, done: Callback<()>) {
-        done(self.0.utimes_sync(path, time_ms));
-    }
-    fn rmdir_sync(&self, path: &str) -> Result<()> {
-        self.0.rmdir_sync(path)
-    }
 }
 
 /// How finely a file system keeps an mtime.

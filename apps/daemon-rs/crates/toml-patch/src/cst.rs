@@ -169,10 +169,6 @@ impl Node {
     pub fn loc(&self) -> Location {
         *self.loc.borrow()
     }
-    /// `node.range`: UTF-16 offsets into the source, set once the document was patched.
-    pub fn range(&self) -> Option<(usize, usize)> {
-        self.range.get()
-    }
     /// `node.raw`: the source text of a key, comment or scalar (empty for a boolean and for containers).
     pub fn raw(&self) -> Rc<str> {
         self.raw.borrow().clone()

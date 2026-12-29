@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-host/orchestration/validate.ts
 //!
-//! Command-body validation (spec §4.1 "Input bounds", §6.2).
+//! Command-body validation.
 //!
-//! The §4.1 rules are enforced **here**, in orchestration, so no adapter can forget them: the bounds are stated once in the agent-chat
+//! The rules are enforced **here**, in orchestration, so no adapter can forget them: the bounds are stated once in the agent-chat
 //! contracts and checked once on the way in. Everything in this module is pure.
 //!
 //! `Option<&Value>` is TS's `unknown`: `None` is `undefined`, as `body.get("field")` gives it. Every refusal is an `INVALID_COMMAND`
@@ -25,7 +25,7 @@ pub fn require_body(value: Value) -> Map<String, Value> {
     if let Value::Object(body) = value { body } else { Map::new() }
 }
 
-/// Every §6.2 command carries the client-minted idempotency key.
+/// Every command carries the client-minted idempotency key.
 pub fn require_command_id(body: &Map<String, Value>) -> ValidationResult<String> {
     let Some(command_id) = body.get("commandId").and_then(Value::as_str).filter(|id| !str16::trim(id).is_empty()) else {
         return Err(invalid_command("commandId is required."));
@@ -36,11 +36,11 @@ pub fn require_command_id(body: &Map<String, Value>) -> ValidationResult<String>
     Ok(command_id.to_owned())
 }
 
-/// `field` names the value in the refusal; default `runtimeMode`.
-pub fn parse_runtime_mode(value: Option<&Value>, field: Option<&str>) -> ValidationResult<RuntimeMode> {
+/// One of `RUNTIME_MODES`.
+pub fn parse_runtime_mode(value: Option<&Value>) -> ValidationResult<RuntimeMode> {
     value.and_then(Value::as_str).and_then(RuntimeMode::from_name).ok_or_else(|| {
         let modes: Vec<&str> = RUNTIME_MODES.iter().map(|mode| mode.as_str()).collect();
-        invalid_command(format!("{} must be one of {}.", field.unwrap_or("runtimeMode"), modes.join(", ")))
+        invalid_command(format!("runtimeMode must be one of {}.", modes.join(", ")))
     })
 }
 
@@ -58,43 +58,39 @@ pub fn parse_approval_decision(value: Option<&Value>) -> ValidationResult<Approv
         .ok_or_else(|| invalid_command("decision must be one of accept, acceptForSession, acceptAlways, decline, cancel."))
 }
 
-fn parse_option(option: &Value, field: &str) -> ValidationResult<ProviderOptionSelection> {
+fn parse_option(option: &Value) -> ValidationResult<ProviderOptionSelection> {
     let Some(id) = option.as_object().and_then(|option| option.get("id")).and_then(Value::as_str) else {
-        return Err(invalid_command(format!("{field}.options[].id is required.")));
+        return Err(invalid_command("modelSelection.options[].id is required."));
     };
     let value = match option.get("value") {
         Some(Value::String(value)) => ProviderOptionSelectionValue::String(value.clone()),
         Some(Value::Bool(value)) => ProviderOptionSelectionValue::Boolean(*value),
-        _ => return Err(invalid_command(format!("{field}.options[].value must be a string or a boolean."))),
+        _ => return Err(invalid_command("modelSelection.options[].value must be a string or a boolean.")),
     };
     Ok(ProviderOptionSelection { id: id.to_owned(), value, origin: rt::Origin::new() })
 }
 
-/// `field` names the value in the refusal; default `modelSelection`.
-pub fn parse_model_selection(value: Option<&Value>, field: Option<&str>) -> ValidationResult<ModelSelection> {
-    let field = field.unwrap_or("modelSelection");
+/// The chosen model with its options, each rebuilt from its known fields.
+pub fn parse_model_selection(value: Option<&Value>) -> ValidationResult<ModelSelection> {
     let Some(value) = value.and_then(Value::as_object) else {
-        return Err(invalid_command(format!("{field} must be an object.")));
+        return Err(invalid_command("modelSelection must be an object."));
     };
     let Some(model) = value.get("model").and_then(Value::as_str).filter(|model| !str16::trim(model).is_empty()) else {
-        return Err(invalid_command(format!("{field}.model is required.")));
+        return Err(invalid_command("modelSelection.model is required."));
     };
     let options = match value.get("options") {
         None => None,
-        Some(Value::Array(options)) => Some(options.iter().map(|option| parse_option(option, field)).collect::<ValidationResult<Vec<_>>>()?),
-        Some(_) => return Err(invalid_command(format!("{field}.options must be an array."))),
+        Some(Value::Array(options)) => Some(options.iter().map(parse_option).collect::<ValidationResult<Vec<_>>>()?),
+        Some(_) => return Err(invalid_command("modelSelection.options must be an array.")),
     };
     Ok(ModelSelection { instance_id: value.get("instanceId").and_then(Value::as_str).map(str::to_owned), model: model.to_owned(), options, origin: rt::Origin::new() })
 }
 
-/// One flat string, trimmed, ≤ `MAX_TURN_INPUT_CHARS` (§4.1). With `allow_empty` (TS default false) an absent one is `""`.
+/// One flat string, trimmed, ≤ `MAX_TURN_INPUT_CHARS`.
 ///
-/// The text is **never rewritten** beyond trimming (§4.6.9): Claude's only user-side command invocation is a text block whose first
+/// The text is **never rewritten** beyond trimming: Claude's only user-side command invocation is a text block whose first
 /// character is `/`, so no prefix, indent or wrapper may ever be added to a turn.
-pub fn parse_turn_input(value: Option<&Value>, allow_empty: bool) -> ValidationResult<String> {
-    if value.is_none() && allow_empty {
-        return Ok(String::new());
-    }
+pub fn parse_turn_input(value: Option<&Value>) -> ValidationResult<String> {
     let Some(value) = value.and_then(Value::as_str) else {
         return Err(invalid_command("input must be a string."));
     };
@@ -111,7 +107,7 @@ fn parse_attachment(value: &Value, field: &str) -> ValidationResult<AttachmentRe
     let string = |key: &str| value.get(key).and_then(Value::as_str);
     let Some(id) = string("id").filter(|id| !str16::trim(id).is_empty()) else { return refuse(".id is required.".into()) };
     let Some(name) = string("name").filter(|name| !name.is_empty()) else { return refuse(".name is required.".into()) };
-    // The mime is lowercased before it is judged, and the whole set is refused if any member fails (§6.3).
+    // The mime is lowercased before it is judged, and the whole set is refused if any member fails.
     let mime_type = string("mimeType").map(str::to_lowercase);
     let size = value.get("sizeBytes").and_then(rt::json::num);
     if size.is_some_and(|size| !size.is_finite() || size < 0.0) {
@@ -141,7 +137,7 @@ fn parse_attachment(value: &Value, field: &str) -> ValidationResult<AttachmentRe
             }
             Ok(AttachmentRef::file(id, name, mime_type, size_bytes))
         }
-        // A deliberate forward-compat catch-all so a newer producer cannot break an older decoder (§4.1), still bounded by the file cap.
+        // A deliberate forward-compat catch-all so a newer producer cannot break an older decoder, still bounded by the file cap.
         _ => {
             if over(MAX_TURN_FILE_BYTES) {
                 return refuse(format!(" exceeds the {MAX_TURN_FILE_BYTES}-byte file limit."));
@@ -151,7 +147,7 @@ fn parse_attachment(value: &Value, field: &str) -> ValidationResult<AttachmentRe
     }
 }
 
-/// References only, each rebuilt from its known fields; the whole set is refused if any member fails (§6.3). `field` names the value in
+/// References only, each rebuilt from its known fields; the whole set is refused if any member fails. `field` names the value in
 /// the refusal; default `attachments`.
 pub fn parse_attachments(value: Option<&Value>, field: Option<&str>) -> ValidationResult<Vec<AttachmentRef>> {
     let field = field.unwrap_or("attachments");
@@ -211,7 +207,7 @@ pub fn parse_attachments_by_question_id(value: Option<&Value>) -> ValidationResu
     parsed.collect::<ValidationResult<IndexMap<_, _>>>().map(Some)
 }
 
-/// `targetTurnCount` is a non-negative integer; anything else is 400 (§6.2).
+/// `targetTurnCount` is a non-negative integer; anything else is 400.
 pub fn parse_target_turn_count(value: Option<&Value>) -> ValidationResult<i64> {
     let count = value.and_then(rt::json::int).filter(|count| *count >= 0);
     count.ok_or_else(|| invalid_command("targetTurnCount must be a non-negative integer."))

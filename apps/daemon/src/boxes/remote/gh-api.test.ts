@@ -8,22 +8,13 @@ import test, { after, before } from "node:test";
 import type { StoredBox } from "@orquester/config";
 
 import type { BoxChannelHandler, BoxRequestContext } from "../contracts.ts";
+import { boxRecord } from "./exec/testing.ts";
 import { boxGhLogin, registerBoxGhApi, type BoxGhAccount } from "./gh-api.ts";
 
 const TOKEN = "ghp_hostOnlyToken";
 
-const projectRecord = (workspace: string): StoredBox => ({
-  id: "box-1",
-  purpose: "project",
-  kind: "linux",
-  provider: "hetzner",
-  region: "fsn1",
-  size: "cx22",
-  name: "orq-box-1",
-  createdAt: "2026-10-20T00:00:00.000Z",
-  state: "ready",
-  project: { workspace, name: "app", path: `/srv/ws/${workspace}/app` }
-});
+const projectRecord = (workspace: string): StoredBox =>
+  boxRecord("box-1", { project: { workspace, name: "app", path: `/srv/ws/${workspace}/app` } });
 
 const context = (record: StoredBox): BoxRequestContext => ({ boxId: record.id, record });
 const temporary = (): StoredBox => ({ ...projectRecord("acme"), id: "box-2", purpose: "temporary", project: null, threadId: "t-1" });

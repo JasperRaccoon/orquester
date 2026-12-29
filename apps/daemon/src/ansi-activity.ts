@@ -157,8 +157,7 @@ export const IDLE_MS = 3000;
 /**
  * Idle timeout once a session is title-driven. Longer than {@link IDLE_MS}
  * because only title changes count as heartbeats there, and a spinner retitles
- * at its own (slower, coarser) cadence than it paints bytes. Upstream widens
- * 2s → 3s; this keeps the fork's 3s base and the same 1.5× ratio.
+ * at its own (slower, coarser) cadence than it paints bytes.
  */
 const TITLE_DRIVEN_IDLE_MS = 4500;
 
@@ -206,8 +205,9 @@ export type HookEventClass = "working" | "waiting" | "done";
  * behind SessionSummary.activity and "session.activity" events. Structural
  * hook events (agent lifecycle) outrank byte-stream heuristics: output flow
  * never overrides "waiting", and a bell never downgrades a structural
- * attention. `onChange` fires only on real transitions (state or attention
- * changed), never on every output chunk.
+ * attention. `onChange` fires on real transitions (state or attention
+ * changed) and on every bell that is not input echo, never on every output
+ * chunk.
  *
  * Two heuristics keep the byte stream honest. Output within
  * {@link INPUT_ECHO_GRACE_MS} of local input is the echo of what the user just
@@ -331,12 +331,11 @@ export class ActivityTracker {
   }
 
   /**
-   * The session's command exited (upstream sessions.rs sets needs_attention on
-   * exit too): a finished process is something the user should look at, so it
-   * raises "finished" attention with a timestamp for the Attention Center. No
-   * push rides this — the "exit" cause is deliberately not one of the
-   * push-triggering causes, since a hook-reporting agent already pushed
-   * "finished" and a bell-only one already pushed its bell.
+   * The session's command exited: a finished process is something the user
+   * should look at, so it raises "finished" attention with a timestamp for the
+   * Attention Center. No push rides this — the "exit" cause is deliberately not
+   * one of the push-triggering causes, since a hook-reporting agent already
+   * pushed "finished" and a bell-only one already pushed its bell.
    */
   noteExit(now: number = Date.now()): void {
     this.clearIdleTimer();

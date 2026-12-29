@@ -1,25 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { resolveForAgent } from "../../session-profiles/resolve.ts";
 import { SessionProfileService } from "../../session-profiles/service.ts";
 import { SessionProfileStore } from "../../session-profiles/store.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import {
   KNOWLEDGE_INDEXER_PROFILE_ID,
   ensureKnowledgeIndexerProfile
 } from "./indexer-profile.ts";
 
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
 describe("the Knowledge indexer profile", () => {
   it("is ensured idempotently, hidden from users, empty, and launches Claude without built-in tools", async () => {
-    const appdir = await mkdtemp(join(tmpdir(), "orq-indexer-profile-"));
-    roots.push(appdir);
+    const appdir = await scratch("orq-indexer-profile-");
     const store = new SessionProfileStore({ appdir });
     await store.init();
     const service = new SessionProfileService({ store });

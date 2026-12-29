@@ -7,18 +7,17 @@ use super::fakes::{
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    AgentAccountsResponse, HtmlRenderReference, UsageResponse, Workflow, WorkflowNodeType, WorkflowRunStatus, WorkflowRunSummary, WorkflowSummary,
+    AgentAccountsResponse, HtmlRenderReference, UsageResponse, Workflow, WorkflowNodeType, WorkflowRunStatus, WorkflowRunSummary,
     WorkflowsEventType,
 };
 use orq_config_3::config_pkg::AccountCooldown;
-use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonEventListener, DaemonMethod, DaemonOutcome, DaemonRefusal, DaemonRequestOptions, DaemonResponse, HtmlPreview,
-    HtmlPreviewRequest, HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
-};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonResponse};
+use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_workflows_1::workflows::contracts::{
     AccountsReader, ChatClient, Clock, CooldownStore, MintId, NodeExecutionContext, NodeExecutor, NodeExecutorRegistry, NodeResult,
     PromptRenderInput, PromptRendered, PromptRenderer, RunStore, SandboxRunner, SavedPromptBody, UsageReader, WorkflowNotifier,
 };
+use orq_workflows_2::workflows::summary::{WorkflowSummaryDeps, build_workflow_summary};
 use orq_workflows_3::workflows::engine::{EngineServiceDeps, WorkflowEngineOptions, WorkflowRuntimeEngine, create_workflow_engine};
 use orq_workflows_nodes_1::workflows::nodes::{NodeExecutorsOptions, create_node_executors};
 use rt::events::Subscription;
@@ -143,33 +142,13 @@ impl Harness {
 }
 
 /// `nullDaemonApi`.
-struct NullDaemonApi;
-fn unavailable<T>() -> Result<DaemonOutcome<T>> {
-    Ok(Err(DaemonRefusal::new("UNAVAILABLE", "no pages in tests")))
-}
-#[async_trait(?Send)]
-impl DaemonApi for NullDaemonApi {
-    async fn request(&self, _method: DaemonMethod, _path: &str, _opts: DaemonRequestOptions) -> Result<DaemonResponse> {
-        Ok(DaemonResponse { status: 503, body: json!({ "code": "HOST_UNAVAILABLE", "message": "no daemon in tests" }) })
-    }
-    async fn upload_attachment(&self, _session_id: &str, _meta: UploadAttachmentMeta, _bytes: Readable) -> Result<UploadAttachmentResponse> {
-        Ok(UploadAttachmentResponse { status: 503, value: Value::Null })
-    }
-    fn subscribe(&self, _listener: DaemonEventListener) -> Subscription {
-        Subscription::new(|| ())
-    }
-    async fn publish_html_render(&self, _request: HtmlRenderPublishRequest) -> Result<DaemonOutcome<HtmlRenderReference>> {
-        unavailable()
-    }
-    async fn preview_html_render(&self, _request: HtmlPreviewRequest) -> Result<DaemonOutcome<HtmlPreview>> {
-        unavailable()
-    }
-    fn fs_root(&self) -> String {
-        "/w".into()
-    }
-    fn workspaces_dir(&self) -> String {
-        "/w".into()
-    }
+fn null_daemon_api() -> Rc<FakeDaemonApi> {
+    let api = FakeDaemonApi::new();
+    api.overrides.borrow_mut().request = Some(Rc::new(|_, _, _| {
+        let body = json!({ "code": "HOST_UNAVAILABLE", "message": "no daemon in tests" });
+        Box::pin(async { Ok(DaemonResponse { status: 503, body }) })
+    }));
+    api
 }
 
 /// The harness's `services` object, but the chat's: no usage, no accounts, no cooldowns, prompts rendered as written.
@@ -224,7 +203,7 @@ impl WorkflowNotifier for Notified {
 
 /// An engine over the given fakes, and new ones for the rest.
 pub fn create_harness(options: HarnessOptions) -> Harness {
-    let clock = options.clock.unwrap_or_else(ManualClock::new);
+    let clock = options.clock.unwrap_or_else(|| ManualClock::starting_at("2026-09-28T10:00:00.000Z"));
     let run_store = options.run_store.unwrap_or_default();
     let store = options.store.unwrap_or_else(|| InMemoryWorkflowStore::new(options.workflows));
     let secrets = options.secrets.unwrap_or_default();
@@ -235,27 +214,8 @@ pub fn create_harness(options: HarnessOptions) -> Harness {
     let notified: Rc<RefCell<Vec<NotifiedRun>>> = Rc::default();
     let mut executors = create_node_executors(NodeExecutorsOptions::default());
     executors.extend(options.executors);
-    let runs = run_store.clone();
-    let summarize = move |workflow: &Rc<Workflow>| {
-        Ok(WorkflowSummary {
-            id: workflow.id.clone(),
-            name: workflow.name.clone(),
-            description: None,
-            enabled: workflow.enabled,
-            revision: workflow.revision,
-            project: workflow.project.clone(),
-            triggers: Vec::new(),
-            node_count: workflow.nodes.len(),
-            error_count: 0,
-            errors: None,
-            errors_omitted: None,
-            last_run: runs.latest_for_workflow(&workflow.id),
-            active_runs: runs.active_for_workflow(&workflow.id),
-            notify: None,
-            created_at: workflow.created_at.clone(),
-            updated_at: workflow.updated_at.clone(),
-        })
-    };
+    let summaries = WorkflowSummaryDeps::new(run_store.clone());
+    let summarize = move |workflow: &Rc<Workflow>| Ok(build_workflow_summary(workflow, &summaries));
     let published = events.clone();
     let engine = create_workflow_engine(WorkflowEngineOptions {
         store: store.clone(),
@@ -263,7 +223,7 @@ pub fn create_harness(options: HarnessOptions) -> Harness {
         secrets: secrets.clone(),
         executors,
         services: EngineServiceDeps {
-            chat: Rc::new(Chat(options.chat_api.unwrap_or_else(|| Rc::new(NullDaemonApi)))),
+            chat: Rc::new(Chat(options.chat_api.unwrap_or_else(|| null_daemon_api()))),
             usage: Rc::new(NullServices),
             accounts: Rc::new(NullServices),
             cooldowns: Rc::new(NullServices),

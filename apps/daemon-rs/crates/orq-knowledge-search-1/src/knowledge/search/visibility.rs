@@ -6,7 +6,7 @@ use std::rc::Rc;
 /// The `unfiled` pseudo-collection of the entries and graph filters (only `All` callers see it).
 pub const UNFILED: &str = "unfiled";
 
-/// What one request may see, resolved once per request (spec goal 2, "Querying"). An entry is in scope iff it is Unfiled and `unfiled`
+/// What one request may see, resolved once per request. An entry is in scope iff it is Unfiled and `unfiled`
 /// holds, or one of its existing collections passes both `can_see` and `filter`. Cheap to clone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KnowledgeScope {

@@ -8,9 +8,10 @@ use orq_config_3::config_pkg::is_valid_name;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
-use orq_mcp_catalog_1::mcp::catalog::contract::ThreadCaller;
-use rt::path::{is_absolute, join, relative, resolve, win32};
-use rt::{fs, path, re, str16};
+use orq_mcp_1::mcp::todo_tools::is_directory;
+use orq_mcp_catalog_1::mcp::catalog::contract::{ScopeContext, ThreadCaller};
+use rt::path::{basename, is_absolute, is_inside, join, relative, resolve, win32};
+use rt::{path, re, str16};
 use serde::{Deserialize, Serialize};
 
 /// `{ fsRoot, workspacesDir }`: the part of [`DaemonApi`] the addressing rules read, at every use (it follows a daemon config
@@ -55,22 +56,17 @@ pub struct ProjectRef {
     pub path: String,
 }
 
-/// `<workspacesDir>/<ws>/<name>[/…]` → names; anything else → nulls (spec §5).
+/// `<workspacesDir>/<ws>/<name>[/…]` → names; anything else → nulls.
 pub fn project_names_for(project_path: &str, workspaces_dir: &str) -> ProjectRef {
     let none = || ProjectRef { workspace: None, name: None, path: project_path.to_owned() };
     let rel = relative(workspaces_dir, project_path);
-    if is_not_below(&rel) {
+    if rel.is_empty() || !is_inside(workspaces_dir, project_path) {
         return none();
     }
     match first_two(&rel) {
         (workspace, name) if workspace.is_empty() || name.is_empty() => none(),
         (workspace, name) => ProjectRef { workspace: Some(workspace.to_owned()), name: Some(name.to_owned()), path: project_path.to_owned() },
     }
-}
-
-/// `!rel || rel.startsWith("..") || isAbsolute(rel)`: the root itself, or outside it (or an entry of it named `..something`).
-fn is_not_below(rel: &str) -> bool {
-    rel.is_empty() || rel.starts_with("..") || is_absolute(rel)
 }
 
 /// `const [workspace, name] = rel.split(sep)`; "" for a missing one, which no caller takes for a name.
@@ -80,23 +76,19 @@ fn first_two(rel: &str) -> (&str, &str) {
 }
 
 /// Why a directory [`project_names_for`] names nothing in is not a project: it is the root, one workspace, or outside the root.
-fn not_a_project(raw: &str, rel: &str) -> String {
-    if rel.is_empty() {
+fn not_a_project(raw: &str, path: &str, workspaces_dir: &str) -> String {
+    if path == resolve(&[workspaces_dir]) {
         return format!("\"{raw}\" is the workspaces root, not a project.");
     }
-    if rel.starts_with("..") || is_absolute(rel) {
+    if !is_inside(workspaces_dir, path) {
         return format!("\"{raw}\" is not inside a workspace.");
     }
     format!("\"{raw}\" is a workspace, not a project.")
 }
 
-async fn is_directory(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|stats| stats.is_directory())
-}
-
 /// Resolve a `project` argument: an absolute path inside the sandbox, or `"<workspace>/<project>"`. The canonical path is the
-/// plain joined path (names) or `path.resolve(input)` (path), the exact string the GUI uses. A Windows box chat's own absolute
-/// spelling (`C:\orq\…`, `\orq\…`: never a name pair) is its host path first ([`caller_host_path`]). Every refusal is a
+/// plain joined path (names) or `path.resolve(input)` (path), the exact string the GUI uses. A box chat's own absolute
+/// spelling (`C:\orq\…`, `\orq\…`, Git Bash's `/c/orq/…`: never a name pair) is its host path first ([`caller_host_path`]). Every refusal is a
 /// `ToolError`; both names are set in the answer.
 pub async fn resolve_project(api: &(impl AddressingRoots + ?Sized), input: &str, caller: Option<&ThreadCaller>) -> rt::Result<ProjectRef> {
     let not_found = |message: String| Err(ToolError::new("PROJECT_NOT_FOUND", message).into());
@@ -104,9 +96,9 @@ pub async fn resolve_project(api: &(impl AddressingRoots + ?Sized), input: &str,
     if raw.is_empty() {
         return not_found("project is required: an absolute path or \"<workspace>/<project>\".".into());
     }
-    let boxed = caller.filter(|caller| caller.box_paths.is_some() && !raw.starts_with('/') && win32::is_absolute(raw));
+    let boxed = caller.filter(|caller| caller.box_paths.is_some() && win32::is_absolute(raw));
     let path = if let Some(caller) = boxed {
-        caller_host_path(Some(caller), raw, if caller.cwd.is_empty() { "/" } else { &caller.cwd })?
+        resolve(&[&caller_host_path(Some(caller), raw, if caller.cwd.is_empty() { "/" } else { &caller.cwd })?])
     } else if is_absolute(raw) {
         resolve(&[raw])
     } else {
@@ -126,10 +118,10 @@ pub async fn resolve_project(api: &(impl AddressingRoots + ?Sized), input: &str,
     }
     let names = project_names_for(&path, &api.workspaces_dir());
     let (Some(workspace), Some(name)) = (&names.workspace, &names.name) else {
-        let why = not_a_project(raw, &relative(&api.workspaces_dir(), &path));
+        let why = not_a_project(raw, &path, &api.workspaces_dir());
         return not_found(format!("{why} Pass \"<workspace>/<project>\" (list_projects names them)."));
     };
-    // A project is exactly `<workspacesDir>/<ws>/<name>` (spec §5): a deeper directory would hand the daemon a project path that no
+    // A project is exactly `<workspacesDir>/<ws>/<name>`: a deeper directory would hand the daemon a project path that no
     // session carries.
     if path != join(&[&api.workspaces_dir(), workspace, name]) {
         return not_found(format!("\"{raw}\" is inside project {workspace}/{name}; pass the project itself."));
@@ -137,7 +129,27 @@ pub async fn resolve_project(api: &(impl AddressingRoots + ?Sized), input: &str,
     Ok(names)
 }
 
-// Canonical projects, workspaces and path classification (unified MCP design 2026-10-15 §5.1)
+/// The chat caller's own project as `<workspace>/<project>`, or `None` (external, or a chat with no project).
+pub fn own_project_name(caller: Option<&ThreadCaller>) -> Option<String> {
+    let caller = caller.filter(|caller| !caller.project_path.is_empty() && !caller.workspace.is_empty())?;
+    Some(format!("{}/{}", caller.workspace, basename(&caller.project_path)))
+}
+
+/// The project a call reads: the named one, else the chat caller's own (by the plain `<workspaces_dir>/<ws>/<name>` the GUI records
+/// under: the caller's own path is canonical); an external caller must name one.
+pub async fn named_or_own_project(project: Option<&str>, ctx: &ScopeContext) -> rt::Result<ProjectRef> {
+    let caller = ctx.caller.thread();
+    if let Some(project) = project.map(str::to_owned).or_else(|| own_project_name(caller)) {
+        return resolve_project(&*ctx.api, &project, caller).await;
+    }
+    Err(match caller {
+        Some(_) => ToolError::new("PROJECT_NOT_FOUND", "This chat has no project: pass project (list_projects)."),
+        None => ToolError::new("INVALID_ARGUMENT", "project is required: an absolute path or \"<workspace>/<project>\"."),
+    }
+    .into())
+}
+
+// Canonical projects, workspaces and path classification
 
 /// A project as the gate compares it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,27 +163,14 @@ pub struct CanonicalProject {
 }
 
 rt::string_enum! {
-    /// Where a target lies relative to the caller's own project (§5.2). `mcp/gate/policy.rs` re-exports it.
+    /// Where a target lies relative to the caller's own project. `mcp/gate/policy.rs` re-exports it.
     pub enum TargetClass { Own = "own", SameWorkspace = "same-workspace", OtherWorkspace = "other-workspace" }
 }
 
-/// What [`classify_target`] compares: a [`CanonicalProject`], or `{ canonical, workspace }` alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TargetRef<'a> {
-    pub canonical: &'a str,
-    pub workspace: &'a str,
-}
-
-impl<'a> From<&'a CanonicalProject> for TargetRef<'a> {
-    fn from(project: &'a CanonicalProject) -> Self {
-        Self { canonical: &project.canonical, workspace: &project.workspace }
-    }
-}
-
 /// Where `target` lies relative to the caller's own project (`None`: the caller has none, every target is "other"): the gate's
-/// target classes (§5.2). Pure, so catalog tools that must show data as the gate would classify it use this one rule too.
-pub fn classify_target<'a>(own: Option<&CanonicalProject>, target: impl Into<TargetRef<'a>>) -> TargetClass {
-    let (Some(own), target) = (own, target.into()) else { return TargetClass::OtherWorkspace };
+/// target classes. Pure, so catalog tools that must show data as the gate would classify it use this one rule too.
+pub fn classify_target(own: Option<&CanonicalProject>, target: &CanonicalProject) -> TargetClass {
+    let Some(own) = own else { return TargetClass::OtherWorkspace };
     if target.canonical == own.canonical {
         return TargetClass::Own;
     }
@@ -197,7 +196,7 @@ async fn canonical_workspaces_dir(api: &(impl AddressingRoots + ?Sized)) -> Stri
 
 /// The project `project_path` is, canonical, or `None` when it is not exactly `<workspacesDir>/<ws>/<project>` (the root, a
 /// workspace, anything deeper or outside) or no longer exists as a directory (a removed project or workspace is
-/// `PROJECT_NOT_FOUND`, §13).
+/// `PROJECT_NOT_FOUND`).
 pub async fn canonical_project(api: &(impl AddressingRoots + ?Sized), project_path: &str) -> Option<CanonicalProject> {
     if project_path.is_empty() {
         return None;
@@ -207,7 +206,7 @@ pub async fn canonical_project(api: &(impl AddressingRoots + ?Sized), project_pa
     let (canonical, root) = futures::join!(real_path_in_sandbox(api, project_path), canonical_workspaces_dir(api));
     let canonical = canonical?;
     let rel = relative(&root, &canonical);
-    if is_not_below(&rel) {
+    if rel.is_empty() || !is_inside(&root, &canonical) {
         return None;
     }
     let (workspace, name) = match rel.split('/').collect::<Vec<_>>()[..] {
@@ -218,11 +217,6 @@ pub async fn canonical_project(api: &(impl AddressingRoots + ?Sized), project_pa
         return None;
     }
     Some(CanonicalProject { canonical: join(&[&root, workspace, name]), workspace: workspace.to_owned(), name: name.to_owned() })
-}
-
-/// The workspace a project path lies in ("" when it is no project).
-pub async fn workspace_of_project(api: &(impl AddressingRoots + ?Sized), project_path: &str) -> String {
-    canonical_project(api, project_path).await.map(|project| project.workspace).unwrap_or_default()
 }
 
 /// The host path a caller means by a path argument; a relative one is taken from `base` (an absolute host path). A chat whose CLI
@@ -256,7 +250,7 @@ pub fn caller_host_path(caller: Option<&ThreadCaller>, path: &str, base: &str) -
     Ok(path::normalize(&host))
 }
 
-/// Where a filesystem path a chat caller passes lies (ruling S6): inside a project directory (`<workspacesDir>/<ws>/<project>[/…]`,
+/// Where a filesystem path a chat caller passes lies: inside a project directory (`<workspacesDir>/<ws>/<project>[/…]`,
 /// the project directory itself included) → that project; anything else (outside the sandbox, the workspaces root, a workspace
 /// directory itself, a file directly in the root or in a workspace, a project directory that does not exist) is `Outside`, which
 /// the gate refuses (never "unclassified").
@@ -274,7 +268,7 @@ pub async fn classify_path(api: &(impl AddressingRoots + ?Sized), raw_path: &str
     let Ok(real) = assert_inside_fs_root(&api.fs_root(), &resolved).await else { return PathClass::Outside { path: resolved } };
     let root = canonical_workspaces_dir(api).await;
     let rel = relative(&root, &real);
-    if is_not_below(&rel) {
+    if rel.is_empty() || !is_inside(&root, &real) {
         return PathClass::Outside { path: real };
     }
     let (workspace, name) = first_two(&rel);

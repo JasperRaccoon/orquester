@@ -1,33 +1,27 @@
-// Catalog family module `files` (read_file) — plan Task 9 (unified MCP design 2026-10-15 §4 row 20, §5.1 ruling S6,
-// D-19): a file (paged) or a directory listing, through `DaemonApi.readFileRange` / `listDirectory`.
+// Catalog family module `files` (read_file): a file (paged) or a directory listing, through
+// `DaemonApi.readFileRange` / `listDirectory`.
 import { z } from "zod";
 import { callerHostPath } from "../addressing.ts";
 import { defineTool, READ_ONLY, type AnyOrquesterTool, type ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
 import { DEFAULT_READ_BYTES, FsDirectoryError, MAX_FS_ENTRIES, MAX_READ_BYTES, type ListFilesResult } from "../fs-tools.ts";
-import { MAX_RESULT_BYTES, resultBytes } from "../result.ts";
+import { fittingRows, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
 
 /**
- * A listing that fits one result (ok() cuts anything over MAX_RESULT_BYTES and loses its fields):
- * over budget, the entries after the last one that fits are dropped and truncated is set.
+ * The directory result, in one result (ok() cuts anything over MAX_RESULT_BYTES and loses its
+ * fields): over budget, the entries after the last one that fits are dropped and truncated is set.
  */
-function fitListing(listing: ListFilesResult): ListFilesResult {
-  if (resultBytes(listing) <= MAX_RESULT_BYTES) return listing;
-  let used = resultBytes({ ...listing, entries: [], truncated: true });
-  let kept = 0;
-  for (const entry of listing.entries) {
-    const cost = resultBytes(entry) + (kept > 0 ? 1 : 0); // the separating comma
-    if (used + cost > MAX_RESULT_BYTES) break;
-    used += cost;
-    kept += 1;
-  }
-  return { ...listing, entries: listing.entries.slice(0, kept), truncated: true };
+function directoryResult(listing: ListFilesResult): Record<string, unknown> {
+  const result = { kind: "directory", ...listing };
+  if (resultBytes(result) <= MAX_RESULT_BYTES) return result;
+  const room = MAX_RESULT_BYTES - resultBytes({ ...result, entries: [], truncated: true });
+  return { ...result, entries: listing.entries.slice(0, fittingRows(listing.entries, room)), truncated: true };
 }
 
 /**
  * The path a call reads: a chat caller's relative path is taken from its working directory (the one the gate
- * classified, §5.1), an external caller's from the sandbox root (as `read_file` always took it).
+ * classified), an external caller's from the sandbox root (as `read_file` always took it).
  */
 function targetPath(path: string, caller: ToolCaller): string {
   return caller.kind === "thread" ? callerHostPath(caller, path, caller.cwd || "/") : path;
@@ -61,7 +55,6 @@ const readFile = defineTool({
     return { projects: [], sessions: [], reads: "content", writes: false, causesTurnIn: [], paths: [targetPath(args.path, caller)] };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const files = fileApi(api);
     const path = targetPath(args.path, caller);
@@ -73,7 +66,7 @@ const readFile = defineTool({
       try {
         read = await files.readFileRange(path, { offset: args.offset, maxBytes: window });
       } catch (error) {
-        if (error instanceof FsDirectoryError) return { kind: "directory", ...fitListing(await files.listDirectory(path)) };
+        if (error instanceof FsDirectoryError) return directoryResult(await files.listDirectory(path));
         throw error;
       }
       // A window ends on a character boundary, so it can cover fewer bytes than asked: the next one starts right after

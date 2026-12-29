@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/grok/toml-patch.ts
 //!
-//! Grok's `config.toml`: comment-preserving edits (spec §4.1 `toml-patch.ts`).
+//! Grok's `config.toml`: comment-preserving edits (`toml-patch.ts`).
 //!
 //! Grok's own CLI rewrites the whole file when it writes (`grok mcp disable`, `grok plugin disable`, … drop every comment and turn inline
 //! tables into sub-tables: observed with 1.0.34), so the adapter makes its own edits here:
@@ -69,11 +69,6 @@ fn drop_proto(table: &mut TomlTable) {
     }
     table.remove("__proto__");
     table.iter_mut().for_each(|(_, entry)| visit(entry));
-}
-
-/// Whether `value` is a table: no array, date or scalar.
-pub fn is_table(value: &TomlValue) -> bool {
-    value.is_table()
 }
 
 /// The value at `path` (`doc` itself is not one: an empty path answers `None`), or `None` when any segment is missing or not a table.

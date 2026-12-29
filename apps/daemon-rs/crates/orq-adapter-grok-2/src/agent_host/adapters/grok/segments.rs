@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/segments.ts
 //!
-//! Grok adapter: the segments a turn's words and thinking stream into (§4.5): the parent's assistant bubbles, and a subagent's own
+//! Grok adapter: the segments a turn's words and thinking stream into: the parent's assistant bubbles, and a subagent's own
 //! words and thinking, which its child session streams as that agent's rows. `normalize.rs` routes the chunks here.
 use super::normalizer_state::{ACP_RAW_SOURCE, GrokNormalizerState, event, event_with_item, owned_event, raw_frame};
 use super::subagents::{ChildSegment, ChildSession};

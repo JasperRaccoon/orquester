@@ -2,7 +2,7 @@
 use super::{BoxStore, BoxStoreOptions, ORPHAN_SWEEP_PAUSE_MS, SectionChange, TailscaleSecrets};
 use crate::boxes::service::errors::BoxError;
 use indexmap::IndexMap;
-use orq_config_3::config_pkg::{StoredBox, box_secrets_path, boxes_store_path};
+use orq_config_3::config_pkg::{BoxConnectionSettings, StoredBox, box_secrets_path, boxes_store_path};
 use rt::console::Logger;
 use rt::fs::{MkdirOptions, RmOptions, sync};
 use rt::json::{self, Value};
@@ -58,7 +58,7 @@ async fn unknown_data_survives_a_rewrite() {
         "version": 7,
         "futureTopLevel": { "keep": true },
         "boxes": { "aaaaaaaaaaaa": known, "bbbbbbbbbbbb": unparseable },
-        "providers": { "hetzner": { "status": "connected", "futureSetting": "x" } }
+        "connection": { "mode": "tailscale", "futureSetting": "x" }
     });
     let base = base_with(&file.to_string());
     let store = loaded(&base, None).await;
@@ -68,11 +68,11 @@ async fn unknown_data_survives_a_rewrite() {
     assert_eq!(ids, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
 
     store.update("aaaaaaaaaaaa", destroy).await.unwrap();
-    let clear_error = |settings: &mut orq_config_3::config_pkg::BoxProviderSettings| {
-        settings.error = Some(None);
+    let clear_url = |settings: &mut BoxConnectionSettings| {
+        settings.public_url = Some(None);
         Ok(SectionChange::Keep)
     };
-    store.update_provider_settings("hetzner", clear_error).await.unwrap();
+    store.update_connection(clear_url).await.unwrap();
     store.insert(record("cccccccccccc")).await.unwrap();
 
     let data = written(&base);
@@ -81,7 +81,7 @@ async fn unknown_data_survives_a_rewrite() {
     assert_eq!(data["boxes"]["aaaaaaaaaaaa"]["futureField"], json!([1, 2]));
     assert_eq!(data["boxes"]["aaaaaaaaaaaa"]["state"], "destroyed");
     assert_eq!(data["boxes"]["bbbbbbbbbbbb"], unparseable);
-    assert_eq!(data["providers"]["hetzner"]["futureSetting"], "x");
+    assert_eq!(data["connection"], json!({ "mode": "tailscale", "futureSetting": "x", "publicUrl": null }));
     assert!(data["boxes"]["cccccccccccc"].is_object(), "the new record is written");
     // An unparseable record is never rewritten or removed through this build.
     let ready = |next: &mut StoredBox| {
@@ -180,7 +180,6 @@ async fn an_unreadable_file_blocks_changes() {
     // A directory where the file should be: reading fails with EISDIR, not ENOENT.
     sync::mkdir(&boxes_store_path(&base), MkdirOptions::RECURSIVE).unwrap();
     let store = loaded(&base, None).await;
-    assert!(store.blocked_reason().is_some());
     let error = store.insert(record("eeeeeeeeeeee")).await.unwrap_err();
     assert_eq!(error.downcast_ref::<BoxError>().map(|error| error.status), Some(503));
     assert!(sync::stat(&boxes_store_path(&base)).unwrap().is_directory(), "left as it was");

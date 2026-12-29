@@ -15,15 +15,13 @@ view.current?.notifyFrame();
     platform="ios"                  // "ios" | "android"
     deviceName="iPhone 17"          // simulator / emulator device name
     profileName="iphone-17"         // optional; second chance for a model match
-    screen={{ width: 1206, height: 2622 }} // raw frame size the stream reports, or null
+    screen={{ width: 1206, height: 2622 }} // the stream's screen report (raw frame size), or null
     orientation="portrait"          // portrait | portrait_upside_down | landscape_left | landscape_right
     mode={preferred}                // "3d" | "flat" — what the user asked for
     onTouch={(phase, x, y) => send(phase, x, y)}
     onModeUnavailable={(reason) => showFlatWithHint(reason.message)}
-    keyboardAttached={false}        // optional; Magic Keyboard on the iPad Pro 13-inch model
     foldAngle={null}                // optional; Android foldables, 0 (closed)..180 (open)
-    duo={undefined}                 // optional; iPhone Duo binding (see DeviceDuoViewport.tsx)
-    subscribeTrackpadScrollEnd={undefined} // optional; desktop shells that see a scroll's end
+    duo={undefined}                 // optional; an iPhone Duo's hinge (see DeviceDuoViewport.tsx)
   />
 </div>
 ```
@@ -37,7 +35,8 @@ The viewport fills its positioned parent and measures it itself.
   unmounts or switches to 3D; don't attach the same canvas elsewhere at the same time. Size the
   canvas to the frame on the first frame (a fresh canvas is 300×150).
 - `screen` — the frame size in device pixels as the stream reports it (serve-sim reports the raw
-  portrait framebuffer even in landscape). Until it is known, the canvas size is used.
+  portrait framebuffer even in landscape). Until it is known, the canvas size is used. An iPhone
+  Duo's report also names the display it shows (`screenId`: 1 cover, 3 inner) and its hinge.
 - `orientation` — the device's reported interface orientation. The body turns with it; an iOS
   portrait framebuffer is rotated into a landscape screen (as serve-sim streams it), an Android
   emulator's already-rotated framebuffer is shown as is.
@@ -46,13 +45,15 @@ The viewport fills its positioned parent and measures it itself.
   A press must start on the screen; a held touch clamps to the edges. In 3D, dragging outside the
   screen (or Alt-drag, or a two-finger scroll) turns the device instead.
 - `mode` / `onModeUnavailable` — 3D falls back to flat when WebGL 2 is missing
-  (`webgl-unavailable`), three.js or the viewer fails to load (`load-failed`), the WebGL context
-  is lost or a render throws (`render-failed`), or an iPhone Duo has no hinge-reporting `duo`
-  binding (`duo-unsupported`). The callback gets `{ code, message }` once per new reason; the
+  (`webgl-unavailable`), three.js or the viewer fails to load (`load-failed`), or the WebGL context
+  is lost or a render throws (`render-failed`). The callback gets `{ code, message }` once per new reason; the
   failure clears when `mode` or `source` changes. The caller owns the per-device preference.
-- `duo` — `DeviceDuoBinding`: the full screen report (`screenId`, `hingeAngle`, `hingePose`,
-  `supportsHingeAngle`, …), `hingePreview`, `onRawTouch`, `onCommand(DuoCommand)`,
-  `setPanels(DuoPanelSinks | null)` for per-panel video, and `onControlRejectedListener`.
+- `duo` — `DeviceDuoBinding` (made by `../useDuoFold.ts`): with it, 3D shows the folding iPhone Duo.
+  A stream whose `screen` has `supportsHingeAngle` folds the simulator (`onCommand(DuoCommand)`, one
+  command at a time; `control` is the one under way or refused). Any other stream leaves its hinge
+  alone, and `modelAngle` folds the 3D model only. The picture is always the display the simulator
+  shows now; the other one keeps its last picture. `onRawTouch` is in that display's raw framebuffer
+  (0..1), whichever way it is mounted or turned.
 
 ## Ref (`DeviceViewportHandle`)
 
@@ -62,8 +63,8 @@ The viewport fills its positioned parent and measures it itself.
 - `cancelInput()` — end any touch or gesture in progress (focus loss, control handover).
 - `projectPoint(x, y)` — where a point on the screen as seen (the `onTouch` space) shows now, in
   CSS pixels from the viewport's top-left (3D: through the camera; flat: the bezel's screen box);
-  null before a frame or for scenes that cannot project (the foldables, the iPhone Duo). The Device
-  panel draws the agent's taps with it.
+  null before a frame or for scenes that cannot project (the Android foldables). The Device panel
+  draws the agent's taps with it.
 
 Pointer presses focus the closest `[data-device-view]` ancestor, so give the panel root that
 attribute and a `tabIndex` for keyboard input.

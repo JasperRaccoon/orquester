@@ -63,7 +63,7 @@ func TestDesktopHelperCommandsRefuseMissingUsersAndUnknownFlags(t *testing.T) {
 			t.Errorf("%q: exit %d", args, code)
 		}
 	}
-	if opts, err := parseDesktopHelperArgs([]string{"--user", `PC\user`, "--data-dir=C:\\orq\\agent", "--dry-run"}, true); err != nil ||
+	if opts, err := parseInstallArgs([]string{"--user", `PC\user`, "--data-dir=C:\\orq\\agent", "--dry-run"}, true); err != nil ||
 		opts.User != `PC\user` || opts.DataDir != `C:\orq\agent` || !opts.DryRun {
 		t.Fatalf("%+v, %v", opts, err)
 	}

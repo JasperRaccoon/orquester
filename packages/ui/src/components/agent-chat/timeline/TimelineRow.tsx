@@ -4,7 +4,6 @@ import { cn } from "../../../lib/cn";
 import { agentPromptOf } from "../../../lib/agent-chat/agent-prompt.logic";
 import type { AgentChatTimelineRow } from "../../../lib/agent-chat/contracts";
 import { rowTurnId } from "../../../lib/agent-chat/history.logic";
-import { isCompactCommandMessage } from "./row-chrome";
 import { rowShellClass } from "./row-format";
 import {
   ActivityGroupRow,
@@ -21,7 +20,6 @@ import {
   UserMessageRow
 } from "./rows/MessageRows";
 import {
-  CompactRequestRow,
   CompactionRow,
   GoalMarkerRow,
   ProposedPlanRow,
@@ -62,14 +60,9 @@ function RowBody({ row }: { row: AgentChatTimelineRow }): React.ReactElement | n
     case "mcp-app":
       return <McpAppRow row={row} />;
     case "message": {
-      // An agent's launch prompt at the head of its run (§7.6) — first, so a
-      // prompt reads as the prompt whatever it says.
+      // An agent's launch prompt at the head of its run.
       const prompt = agentPromptOf(row.message);
       if (prompt !== null) return <AgentPromptRow row={row} prompt={prompt} />;
-      // §4.6.5(b): the submission is persisted verbatim as `/compact` and
-      // **re-recognised at render time** so it reads as a compaction marker
-      // rather than a literal slash-command bubble.
-      if (isCompactCommandMessage(row.message)) return <CompactRequestRow row={row} />;
       if (row.message.role === "user") return <UserMessageRow row={row} />;
       if (row.message.role === "reasoning") return <ReasoningRow row={row} />;
       return <AssistantMessageRow row={row} />;
@@ -86,18 +79,21 @@ function RowBody({ row }: { row: AgentChatTimelineRow }): React.ReactElement | n
       return <ThinkingRow row={row} />;
     case "queued-message":
       return <QueuedMessageRow row={row} />;
-    default:
+    default: {
       // An exhaustive switch: a new row kind must be given a body, not silently
       // dropped into an empty div that looks like a rendering bug.
+      const exhaustive: never = row;
+      void exhaustive;
       return null;
+    }
   }
 }
 
 /**
  * One row.
  *
- * `memo`ised on the row object, which is W11's stable row identity (§7.2:
- * entries → rows → stable rows, each with a per-variant `isRowUnchanged`), so
+ * `memo`ised on the row object, which is the client store's stable row identity
+ * (entries → rows → stable rows, each with a per-variant `isRowUnchanged`), so
  * one streamed token re-renders one row. Everything else a row needs travels on
  * the timeline context, never as a prop — a prop would defeat this memo.
  */
@@ -118,14 +114,7 @@ export const TimelineRow = React.memo(function TimelineRow({
       data-timeline-row-id={row.id}
       data-timeline-turn-id={rowTurnId(row) ?? undefined}
       data-timeline-row-kind={row.kind}
-      className={cn(
-        "ac-column overflow-x-clip",
-        enter && "ac-enter",
-        rowShellClass(row),
-        (row.kind === "message" && row.message.role === "assistant") || row.kind === "assistant-meta"
-          ? "group/assistant"
-          : null
-      )}
+      className={cn("ac-column overflow-x-clip", enter && "ac-enter", rowShellClass(row))}
     >
       <RowBody row={row} />
     </div>

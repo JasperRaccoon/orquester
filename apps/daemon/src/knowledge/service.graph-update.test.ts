@@ -1,9 +1,9 @@
 /**
- * Which graph a graph file updates (update-from-file spec, "Which graph a file updates"), as the
- * service decides it on import: lineage ids minted by an export and kept, a copy's record and
- * baseline written by its import, and the refusals that never offer an update (the source's own
- * graph, a graph made here, a copy of another lineage, a file two graphs could be the copy of).
- * The preview and the update themselves are tested with `update-preview.ts` and `update-build.ts`.
+ * Which graph a graph file updates, as the service decides it on import: lineage ids minted by an
+ * export and kept, a copy's record and baseline written by its import, and the refusals that never
+ * offer an update (the source's own graph, a graph made here, a copy of another lineage, a file
+ * two graphs could be the copy of). The preview and the update themselves are tested with
+ * `update-preview.ts` and `update-build.ts`.
  */
 
 import assert from "node:assert/strict";
@@ -245,6 +245,11 @@ test("an update asked while the copy is being linked is refused and its preview 
   await writeFile(statePath, JSON.stringify(running));
   await assert.rejects(h.knowledge.applyGraphUpdate(copy.id, { previewId: preview.previewId, mode: "keep-own" }), (error: unknown) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_BUSY");
   assert.deepEqual((await h.knowledge.listGraphs()).graphs.find((graph) => graph.id === copy.id)?.entries, 1, "the copy is as it was");
+  // A state that cannot be read may record one too.
+  await rm(statePath);
+  await mkdir(statePath);
+  await assert.rejects(h.knowledge.applyGraphUpdate(copy.id, { previewId: preview.previewId, mode: "keep-own" }), (error: unknown) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_BUSY" && /could not be read \(EISDIR\)/.test(error.message));
+  await rm(statePath, { recursive: true });
   // Linking finished: the same preview is applied.
   await writeFile(statePath, idle);
   const done = await h.knowledge.applyGraphUpdate(copy.id, { previewId: preview.previewId, mode: "keep-own" });

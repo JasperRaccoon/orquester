@@ -1,1 +1,0 @@
-[{"title":"orq-api-workflows-5: layout, step outline, patches and create, prompt safety, trigger text, workflows barrel","modules":["src/api_pkg/workflows/mod.rs","src/api_pkg/workflows/layout.rs","src/api_pkg/workflows/outline.rs","src/api_pkg/workflows/patch.rs","src/api_pkg/workflows/prompt_safety.rs","src/api_pkg/workflows/triggers_text.rs"]}]

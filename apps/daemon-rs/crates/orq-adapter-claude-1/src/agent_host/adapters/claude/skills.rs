@@ -1,11 +1,12 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/skills.ts
 //!
-//! Claude adapter: skill discovery (spec §4.6.2, §4.6.4, §4.6.8).
+//! Claude adapter: skill discovery.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Drivers/ClaudeSkills.ts`, with T3's `yaml` dependency replaced by a
 //! line-scanner over the frontmatter keys this file actually reads.
 //!
-//! Claude Code loads skills from `<CLAUDE_CONFIG_DIR>/skills` (user scope), `<cwd>/.claude/skills` (project scope) and each enabled
+//! Claude Code loads skills from `<CLAUDE_CONFIG_DIR>/skills` (user scope), `.claude/skills` of the cwd and of each ancestor up to
+//! its git checkout's root and below the user's home (project scope, nearest first; see [`claude_project_entry_dirs`]) and each enabled
 //! installed plugin (`plugin:skill`), one directory per skill with a `SKILL.md` carrying YAML frontmatter. The user root wins on a name
 //! collision, matching the CLI. `.agents/skills` is a Codex location and is deliberately NOT scanned: verified against the CLI, a
 //! skill that lives only there is answered with `Unknown command`.
@@ -14,10 +15,13 @@
 //! state and the invocability flags need, which is why the snapshot scans disk instead.
 use super::skill_dispatch::SKILL_MENTION_PATTERN;
 use indexmap::{IndexMap, IndexSet};
-use orq_agent_isolation_1::agent_isolation::claude_names::{claude_plugin_name_of, claude_plugin_skill_name};
+use orq_agent_isolation_1::agent_isolation::claude_names::{
+    claude_main_checkout, claude_plugin_name_of, claude_plugin_skill_name, claude_project_entry_dirs, read_claude_plugin_manifest,
+    read_json_object,
+};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{Skill, SkillScope};
 use rt::json::{self, Map, Value};
-use rt::path::{SEP, basename, dirname, is_absolute, join, relative, resolve};
+use rt::path::{basename, dirname, is_inside, join, resolve};
 use rt::{env, fs, intl, os, sort, str16};
 
 struct ClaudeSkillRoot {
@@ -60,6 +64,36 @@ fn unquote(value: &str) -> &str {
     inside('"').or_else(|| inside('\'')).unwrap_or(trimmed)
 }
 
+/// YAML line folding: a single line break is a space, blank lines and more-indented lines keep theirs.
+fn fold_lines(text: &str) -> String {
+    rt::re!(r"^(\S.*)\n(\n*)(?=\S)", "gm").replace_with(text, |found| {
+        let breaks = found.str(2);
+        format!("{}{}", found.str(1), if breaks.is_empty() { " " } else { breaks })
+    })
+}
+
+/// The text of a scalar: what follows its key on the line, and the indented lines below.
+fn scalar_text(inline: &str, continuation: &[&str]) -> String {
+    let Some(block) = rt::re!(r"^([|>])[-+0-9]*(?:\s+#.*)?$").exec(str16::trim(inline)) else {
+        let mut lines: Vec<&str> = std::iter::once(inline).chain(continuation.iter().copied()).map(str16::trim).collect();
+        // Inside quotes a `#` is text; after the closing one it starts a comment.
+        let folded = fold_lines(&lines.join("\n"));
+        let quoted = rt::re!(r#"^(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|'')*')(?=$|\s+#)"#).exec(str16::trim(&folded));
+        if let Some(quoted) = quoted {
+            return unquote(quoted.str(0)).to_owned();
+        }
+        let first = lines.remove(0);
+        let plain = std::iter::once(first).chain(lines.into_iter().filter(|line| !line.starts_with('#')));
+        let plain: Vec<String> = plain.map(|line| str16::trim_end(&rt::re!(r"(?:^|\s)#.*$").replace(line, "")).to_owned()).collect();
+        return unquote(&fold_lines(&plain.join("\n"))).to_owned();
+    };
+    let spaces = |line: &str| line.len() - line.trim_start_matches(' ').len();
+    let indent = continuation.iter().find(|line| !str16::trim(line).is_empty()).map_or(0, |line| spaces(line));
+    let lines: Vec<&str> = continuation.iter().map(|line| str16::trim_end(&line[indent.min(spaces(line))..])).collect();
+    let text = lines.join("\n");
+    str16::trim(&if block.str(1) == ">" { fold_lines(&text) } else { text }).to_owned()
+}
+
 /// Read the four frontmatter keys this adapter uses. Only top-level `key: value` lines are considered: a nested block is skipped rather
 /// than guessed at. A file with no frontmatter block, or one whose opening fence never closes, has none of the keys.
 fn parse_skill_frontmatter(contents: &str) -> Result<SkillFrontmatter, Malformed> {
@@ -69,7 +103,9 @@ fn parse_skill_frontmatter(contents: &str) -> Result<SkillFrontmatter, Malformed
     };
 
     let mut saw_key = false;
-    for raw_line in rt::re!(r"\r?\n").split(block.str(1)) {
+    let lines = rt::re!(r"\r?\n").split(block.str(1));
+    let mut rest = lines.iter().map(|line| &**line).peekable();
+    while let Some(raw_line) = rest.next() {
         if str16::trim(raw_line).is_empty() || str16::trim_start(raw_line).starts_with('#') {
             continue;
         }
@@ -77,16 +113,23 @@ fn parse_skill_frontmatter(contents: &str) -> Result<SkillFrontmatter, Malformed
         if raw_line.starts_with(str16::is_whitespace) {
             continue;
         }
+        // A list may sit at its key's own indentation.
+        let is_list_item = rt::re!(r"^-(?:\s|$)").test(raw_line);
+        if is_list_item && saw_key {
+            continue;
+        }
         // A frontmatter body that is not a key/value map at all is malformed: the CLI would not load the skill either.
-        let (key, value) = raw_line.split_once(':').ok_or(Malformed)?;
+        let (key, value) = raw_line.split_once(':').filter(|_| !is_list_item).ok_or(Malformed)?;
         saw_key = true;
-        let value = unquote(value);
-        let text = || Some(str16::trim(value).to_owned()).filter(|text| !text.is_empty());
+        let below = |line: &&str| line.is_empty() || line.starts_with(str16::is_whitespace);
+        let continuation: Vec<&str> = std::iter::from_fn(|| rest.next_if(below)).collect();
+        let value = scalar_text(value, &continuation);
+        let text = || Some(str16::trim(&value).to_owned()).filter(|text| !text.is_empty());
         match str16::trim(key) {
             "name" => frontmatter.name = text(),
             "description" => frontmatter.description = text(),
-            "disable-model-invocation" => frontmatter.user_invocation_only = parse_frontmatter_boolean(value) == Some(true),
-            "user-invocable" => frontmatter.agent_reserved = parse_frontmatter_boolean(value) == Some(false),
+            "disable-model-invocation" => frontmatter.user_invocation_only = parse_frontmatter_boolean(&value) == Some(true),
+            "user-invocable" => frontmatter.agent_reserved = parse_frontmatter_boolean(&value) == Some(false),
             _ => {}
         }
     }
@@ -110,13 +153,14 @@ fn claude_managed_settings_path(platform: &str) -> Option<String> {
 
 /// Settings files Claude Code merges for `skillOverrides`, in increasing precedence: user, project, project-local, the repository
 /// root's local file when the cwd sits deeper in a checkout, then the administrator's managed policy, which wins outright.
+/// `config_dir`: `None` when the session loads no user settings.
 fn skill_override_settings_paths(
-    config_dir: &str,
+    config_dir: Option<&str>,
     cwd: Option<&str>,
     platform: &str,
     repository_root: Option<&str>,
 ) -> Vec<String> {
-    let mut paths = vec![join(&[config_dir, "settings.json"])];
+    let mut paths: Vec<String> = config_dir.map(|config_dir| join(&[config_dir, "settings.json"])).into_iter().collect();
     if let Some(cwd) = json::non_empty(cwd) {
         paths.push(join(&[cwd, ".claude", "settings.json"]));
         paths.push(join(&[cwd, ".claude", "settings.local.json"]));
@@ -148,36 +192,10 @@ fn parse_skill_override_value(value: &str) -> Option<SkillOverride> {
 /// These settings files are hand-edited and Claude Code itself tolerates comments and trailing commas in them, so the read is lenient in
 /// exactly those two ways and strict about everything else.
 fn parse_lenient_json(contents: &str) -> Option<Value> {
-    json::parse(&rt::re!(r",(\s*[}\]])", "g").replace(&strip_json_comments(contents), "$1")).ok()
-}
-
-fn strip_json_comments(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut rest = input;
-    while let Some(ch) = rest.chars().next() {
-        if !in_string && rest.starts_with("//") {
-            rest = rest.find('\n').map_or("", |newline| &rest[newline..]);
-            continue;
-        }
-        if !in_string && rest.starts_with("/*") {
-            rest = rest[2..].split_once("*/").map_or("", |(_, after)| after);
-            continue;
-        }
-        if !in_string {
-            in_string = ch == '"';
-        } else if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            in_string = false;
-        }
-        out.push(ch);
-        rest = &rest[ch.len_utf8()..];
-    }
-    out
+    let mut errors = Vec::new();
+    let options = jsonc::ParseOptions { allow_trailing_comma: true, ..Default::default() };
+    let value = jsonc::parse(contents, Some(&mut errors), options).ok()?;
+    if errors.is_empty() { value } else { None }
 }
 
 /// The object `key` holds in one settings file, or `None` when the file has no readable one.
@@ -213,7 +231,7 @@ async fn read_file_or_none(path: &str) -> Option<String> {
 async fn find_repository_root(cwd: &str) -> Option<String> {
     let mut current = resolve(&[cwd]);
     loop {
-        if exists(&join(&[&current, ".git"])).await {
+        if fs::exists(&join(&[&current, ".git"])).await {
             return Some(current);
         }
         // Not a repository root; keep walking.
@@ -232,7 +250,7 @@ struct SkillSettings {
     enabled_plugins: IndexMap<String, bool>,
 }
 
-async fn read_skill_settings(config_dir: &str, cwd: Option<&str>) -> SkillSettings {
+async fn read_skill_settings(config_dir: Option<&str>, cwd: Option<&str>) -> SkillSettings {
     let repository_root = match cwd {
         Some(cwd) => find_repository_root(cwd).await,
         None => None,
@@ -253,17 +271,8 @@ async fn read_skill_settings(config_dir: &str, cwd: Option<&str>) -> SkillSettin
     merged
 }
 
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
-}
-
 async fn real_path_or_none(path: &str) -> Option<String> {
     fs::realpath(path).await.ok()
-}
-
-fn is_inside_directory(directory: &str, candidate: &str) -> bool {
-    let relative = relative(directory, candidate);
-    relative != ".." && !relative.starts_with(&format!("..{SEP}")) && !is_absolute(&relative)
 }
 
 fn expand_home_path(value: &str) -> String {
@@ -277,29 +286,9 @@ fn expand_home_path(value: &str) -> String {
 }
 
 /// The repository a plugin install record of `cwd` belongs to. Claude shares project-scoped plugin installs across linked worktrees,
-/// so a linked worktree (a `.git` FILE pointing at `<common>/worktrees/<name>`, whose `gitdir` backlink comes back to it) answers its
-/// common repository's root.
-// Adapted from T3 Code (MIT): apps/server/src/provider/Drivers/ClaudeSkills.ts
+/// so a linked worktree answers its main checkout.
 async fn find_plugin_repository_root(cwd: &str) -> Option<String> {
-    let root = find_repository_root(cwd).await?;
-    let git_file = read_file_or_none(&join(&[&root, ".git"])).await.unwrap_or_default();
-    let Some(git_directory) = str16::trim(&git_file).strip_prefix("gitdir:") else {
-        return Some(root);
-    };
-    let git_directory = resolve(&[&root, str16::trim(git_directory)]);
-    let common_file = read_file_or_none(&join(&[&git_directory, "commondir"])).await.unwrap_or_default();
-    let worktree_file = read_file_or_none(&join(&[&git_directory, "gitdir"])).await.unwrap_or_default();
-    let (common_file, worktree_file) = (str16::trim(&common_file), str16::trim(&worktree_file));
-    if common_file.is_empty() || worktree_file.is_empty() {
-        return Some(root);
-    }
-    let common_directory = resolve(&[&git_directory, common_file]);
-    let backlink = real_path_or_none(&resolve(&[&git_directory, worktree_file])).await;
-    let worktree_git = real_path_or_none(&join(&[&root, ".git"])).await;
-    if dirname(&git_directory) != join(&[&common_directory, "worktrees"]) || backlink.is_none() || backlink != worktree_git {
-        return Some(root);
-    }
-    Some(if basename(&common_directory) == ".git" { dirname(&common_directory) } else { common_directory })
+    Some(claude_main_checkout(&find_repository_root(cwd).await?, None).await)
 }
 
 struct InstalledPlugin<'v> {
@@ -323,9 +312,8 @@ fn installed_plugin_of(value: &Value) -> Option<InstalledPlugin<'_>> {
 
 /// `installed_plugins.json`'s `plugins` map, or `None` when the file is missing or malformed.
 async fn read_installed_plugins(plugins_dir: &str) -> Option<IndexMap<String, Vec<Value>>> {
-    let contents = read_file_or_none(&join(&[plugins_dir, "installed_plugins.json"])).await?;
-    let mut parsed = json::parse(&contents).ok()?;
-    let Value::Object(plugins) = json::delete(parsed.as_object_mut()?, "plugins")? else {
+    let mut registry = read_json_object(&join(&[plugins_dir, "installed_plugins.json"]), None).await?;
+    let Value::Object(plugins) = json::delete(&mut registry, "plugins")? else {
         return None;
     };
     let list = |(key, entries)| match entries {
@@ -337,25 +325,19 @@ async fn read_installed_plugins(plugins_dir: &str) -> Option<IndexMap<String, Ve
 
 /// `.claude-plugin/plugin.json` as discovery reads it: the document (for the plugin's name, [`claude_plugin_name_of`]) and its `skills`
 /// paths, dropped when they do not read. A malformed manifest is a plugin named by its fallback with only its default `skills/`.
-#[derive(Default)]
 struct PluginManifest {
-    doc: Option<Map<String, Value>>,
+    doc: Map<String, Value>,
     skills: Option<Vec<String>>,
 }
 
 async fn read_plugin_manifest(install_path: &str) -> PluginManifest {
-    let Some(contents) = read_file_or_none(&join(&[install_path, ".claude-plugin", "plugin.json"])).await else {
-        return PluginManifest::default();
-    };
-    let Ok(Value::Object(record)) = json::parse(&contents) else {
-        return PluginManifest::default();
-    };
-    let skills = match record.get("skills") {
+    let doc = read_claude_plugin_manifest(install_path).await;
+    let skills = match doc.get("skills") {
         Some(Value::String(path)) => Some(vec![path.clone()]),
         Some(Value::Array(paths)) => paths.iter().map(|path| path.as_str().map(str::to_owned)).collect(),
         _ => None,
     };
-    PluginManifest { doc: Some(record), skills }
+    PluginManifest { doc, skills }
 }
 
 /// The skill roots of the plugin at `install_path` named `prefix`: its `skills/` dir; the plugin itself when it is one root `SKILL.md`
@@ -365,22 +347,22 @@ async fn plugin_skill_roots(install_path: &str, prefix: &str, declared: Option<&
     let root = |directory: String| ClaudeSkillRoot { directory, scope: SkillScope::Plugin, prefix: Some(prefix.to_owned()) };
     let mut roots = Vec::new();
     let default_directory = join(&[install_path, "skills"]);
-    let has_default_directory = exists(&default_directory).await;
+    let has_default_directory = fs::exists(&default_directory).await;
     if has_default_directory {
         roots.push(root(default_directory));
     }
-    if declared.is_none() && !has_default_directory && exists(&join(&[install_path, "SKILL.md"])).await {
+    if declared.is_none() && !has_default_directory && fs::exists(&join(&[install_path, "SKILL.md"])).await {
         roots.push(root(install_path.to_owned()));
     }
     let canonical_install_path = real_path_or_none(install_path).await;
     for relative in declared.unwrap_or_default() {
         let directory = resolve(&[install_path, relative]);
         let Some(canonical_install_path) =
-            canonical_install_path.as_deref().filter(|_| is_inside_directory(install_path, &directory))
+            canonical_install_path.as_deref().filter(|_| is_inside(install_path, &directory))
         else {
             continue;
         };
-        if real_path_or_none(&directory).await.is_some_and(|canonical| is_inside_directory(canonical_install_path, &canonical)) {
+        if real_path_or_none(&directory).await.is_some_and(|canonical| is_inside(canonical_install_path, &canonical)) {
             roots.push(root(directory));
         }
     }
@@ -439,7 +421,7 @@ async fn discover_plugin_skill_roots(
         };
         let mut install = first;
         for record in &applicable {
-            if exists(&resolve(&[base, record.install_path])).await {
+            if fs::exists(&resolve(&[base, record.install_path])).await {
                 install = record;
                 break;
             }
@@ -447,7 +429,7 @@ async fn discover_plugin_skill_roots(
         let install_path = resolve(&[base, install.install_path]);
         let manifest = read_plugin_manifest(&install_path).await;
         let fallback = key.split('@').next().unwrap_or("");
-        let Some(prefix) = claude_plugin_name_of(manifest.doc.as_ref(), fallback) else {
+        let Some(prefix) = claude_plugin_name_of(Some(&manifest.doc), fallback) else {
             continue;
         };
         roots.extend(plugin_skill_roots(&install_path, &prefix, manifest.skills.as_deref()).await);
@@ -461,7 +443,7 @@ async fn plugin_dir_skill_roots(plugin_dirs: &[String]) -> Vec<ClaudeSkillRoot> 
     for dir in plugin_dirs {
         let install_path = resolve(&[dir]);
         let manifest = read_plugin_manifest(&install_path).await;
-        let Some(prefix) = claude_plugin_name_of(manifest.doc.as_ref(), &basename(&install_path)) else {
+        let Some(prefix) = claude_plugin_name_of(Some(&manifest.doc), &basename(&install_path)) else {
             continue;
         };
         roots.extend(plugin_skill_roots(&install_path, &prefix, manifest.skills.as_deref()).await);
@@ -478,23 +460,26 @@ pub struct DiscoverClaudeSkillsInput {
     /// The `CLAUDE_CODE_PLUGIN_CACHE_DIR` the spawned CLI will see, when set.
     pub plugin_cache_dir: Option<String>,
     /// The plugins whose skills are listed. `None`: the account's installed plugins its settings enable (a Global chat). A list:
-    /// exactly the plugins at these directories, as an Agent Profile chat loads its own plugins by path and switches every installed
-    /// one off.
+    /// exactly the plugins at these directories, as an Agent Profile chat loads its own plugins by path, switches every installed one
+    /// off, and reads neither the user's skills nor the user's settings.
     pub plugin_dirs: Option<Vec<String>>,
 }
 
-/// Enumerate Claude Code skills from the config dir, the workspace `.claude/skills` and the enabled plugins, sorted by name. Discovery
+/// Enumerate Claude Code skills from the config dir, the project's `.claude/skills` and the enabled plugins, sorted by name. Discovery
 /// is best-effort and never fails: unreadable roots, malformed plugin registries or manifests and malformed skill entries are skipped
 /// so a broken skill never degrades the snapshot. Roots are listed highest precedence first and the first hit for a name wins,
 /// matching Claude Code. A skill's identity is its **directory name**, not the frontmatter `name`: the CLI publishes `probe-alias/` as
 /// `probe-alias` even when its frontmatter says otherwise, and only `skillOverrides["probe-alias"]` switches it off. A plugin's skills
 /// are `<plugin>:<directory>`.
 pub async fn discover_claude_skills(input: DiscoverClaudeSkillsInput) -> Vec<Skill> {
-    let settings = read_skill_settings(&input.config_dir, input.cwd.as_deref()).await;
-    let mut roots =
-        vec![ClaudeSkillRoot { directory: join(&[&input.config_dir, "skills"]), scope: SkillScope::User, prefix: None }];
+    let user_dir = input.plugin_dirs.is_none().then_some(input.config_dir.as_str());
+    let settings = read_skill_settings(user_dir, input.cwd.as_deref()).await;
+    let root = |directory, scope| ClaudeSkillRoot { directory, scope, prefix: None };
+    let mut roots: Vec<ClaudeSkillRoot> =
+        user_dir.map(|dir| root(join(&[dir, "skills"]), SkillScope::User)).into_iter().collect();
     if let Some(cwd) = json::non_empty(input.cwd.as_deref()) {
-        roots.push(ClaudeSkillRoot { directory: join(&[cwd, ".claude", "skills"]), scope: SkillScope::Project, prefix: None });
+        let project_dirs = claude_project_entry_dirs(cwd, &os::homedir(), "skills", None).await;
+        roots.extend(project_dirs.into_iter().map(|dir| root(dir, SkillScope::Project)));
     }
     roots.extend(match &input.plugin_dirs {
         Some(plugin_dirs) => plugin_dir_skill_roots(plugin_dirs).await,
@@ -514,7 +499,7 @@ async fn collect_skills(roots: &[ClaudeSkillRoot], overrides: &IndexMap<String, 
     for root in roots {
         let own_skill = join(&[&root.directory, "SKILL.md"]);
         // A plugin that is itself one skill: its root `SKILL.md`, named by its directory.
-        let single_skill = root.prefix.is_some() && exists(&own_skill).await;
+        let single_skill = root.prefix.is_some() && fs::exists(&own_skill).await;
         let mut entries = if single_skill {
             vec![basename(&root.directory)]
         } else {
@@ -588,7 +573,7 @@ async fn read_frontmatter(skill_path: &str) -> Option<SkillFrontmatter> {
     parse_skill_frontmatter(&read_file_or_none(skill_path).await?).ok()
 }
 
-/// The set handed to the dispatcher (§4.6.4): disabled and agent-reserved skills are excluded, so a rewritten `/name` can never be one
+/// The set handed to the dispatcher: disabled and agent-reserved skills are excluded, so a rewritten `/name` can never be one
 /// the CLI would answer with a notice.
 pub fn dispatchable_skill_names(skills: &[Skill]) -> IndexSet<String> {
     skills.iter().filter(|skill| skill.enabled && skill.user_invocable != Some(false)).map(|skill| skill.name.clone()).collect()

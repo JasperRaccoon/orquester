@@ -1,5 +1,5 @@
 /**
- * The local agent-device daemon (devices spec §4, spikes §2): started under the host's private
+ * The local agent-device daemon: started under the host's private
  * environment (its state, home and claims dirs in the appdir; idle timeout off; HTTP server mode)
  * by the cheapest command that brings it up (`agent-device devices --json`; there is no
  * `daemon start`). It publishes `<AGENT_DEVICE_STATE_DIR>/daemon.json` (0600: port and token); this
@@ -100,8 +100,9 @@ export class AgentDeviceDaemon {
     this.reached = null;
   }
 
-  /** `agent-device daemon stop` for this state dir; the config file goes. */
+  /** `agent-device daemon stop` for this state dir, once a start in flight ended; the config file goes. */
   async stop(): Promise<void> {
+    await this.starting?.catch(() => undefined);
     this.endpoint = null;
     this.reached = null;
     const entry = this.deps.entry();
@@ -111,6 +112,11 @@ export class AgentDeviceDaemon {
         .catch(() => undefined);
     }
     await rm(this.deps.configPath, { force: true });
+  }
+
+  /** Orquester shuts down: {@link stop}, but a start in flight is not waited for. The next run finds the daemon it starts. */
+  async close(): Promise<void> {
+    if (!this.starting) await this.stop();
   }
 
   private async doEnsure(signal?: AbortSignal): Promise<void> {

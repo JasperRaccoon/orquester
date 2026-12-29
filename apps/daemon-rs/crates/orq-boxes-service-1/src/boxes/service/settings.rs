@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/settings.ts
 //!
-//! The plugin's settings (spec §6, §11.2, §11.3): provider credentials and their offers, the "Runs on" kinds, the connection route boxes
+//! The plugin's settings: provider credentials and their offers, the "Runs on" kinds, the connection route boxes
 //! dial, and the Blacksmith macOS setup. Secret values go into box-secrets.json and never come back out: responses carry a `key_hint`
 //! (last four characters) at most.
 //!
@@ -19,13 +19,13 @@ use orq_boxes_1::boxes::contracts::{BoxProviderAdapter, BoxProviderRegistry, Pro
 use orq_boxes_providers_2::boxes::providers::blacksmith::{DeviceCacheWarmRequest, DeviceCacheWarmRun, DeviceCacheWarmStatus};
 use orq_boxes_providers_2::boxes::providers::byo::byo_offers;
 use orq_config_3::config_pkg::{BoxConnectionLastCheck, StoredBox};
-use orq_root_4::boxes::service::errors::{BoxError, error_line};
-use orq_root_4::boxes::service::store::{BoxStore, SectionChange, TailscaleSecrets};
+use orq_root_4::boxes::service::errors::{BoxError, error_line, invalid};
+use orq_root_4::boxes::service::store::{BlacksmithSettingsRecord, BoxStore, SectionChange, TailscaleSecrets};
 use orq_root_4::boxes::service::summary::is_active_record;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::fetch::{Redirect, RequestInit};
-use rt::promise::Deferred;
+use rt::promise::{Deferred, enqueue_on};
 use rt::url::Url;
 use rt::{Error, Promise, Result, date, num, promise, re, sort, str16};
 use serde::{Deserialize, Serialize};
@@ -156,7 +156,7 @@ fn is_workload_value(value: &str) -> bool {
     re!(r"^[A-Za-z0-9._:/-]{1,200}$").test(value)
 }
 
-/// `(box id)`: whether an agent's request may use that machine of the owner's (tailnet machines spec §4.1: a Hidden machine, or one with
+/// `(box id)`: whether an agent's request may use that machine of the owner's (a Hidden machine, or one with
 /// Commands and SSH off, is unknown to it).
 pub type MachineAllowed = Rc<dyn Fn(&str) -> bool>;
 
@@ -208,10 +208,6 @@ fn filled(value: Option<String>) -> Option<String> {
 
 fn key_hint(value: Option<&str>) -> Option<String> {
     value.filter(|value| str16::len(value) >= 8).map(|value| str16::slice_from(value, -4).into_owned())
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
 }
 
 fn not_configured(message: &str) -> Error {
@@ -324,16 +320,19 @@ fn step(state: BlacksmithSetupStepState, message: Option<&str>, action_url: Opti
 
 /// What one run of the automatic Blacksmith steps found so far.
 #[derive(Default)]
-struct BlacksmithFindings(IndexMap<BlacksmithSetupStepId, StoredStep>);
+struct BlacksmithFindings {
+    steps: IndexMap<BlacksmithSetupStepId, StoredStep>,
+    control_repo: Option<BlacksmithControlRepo>,
+}
 impl BlacksmithFindings {
     fn stop(&mut self, id: BlacksmithSetupStepId, state: BlacksmithSetupStepState, message: &str, action_url: Option<&str>) {
-        self.0.insert(id, step(state, Some(message), action_url));
+        self.steps.insert(id, step(state, Some(message), action_url));
     }
     /// Records a check; whether the run goes on past it.
     fn check(&mut self, id: BlacksmithSetupStepId, result: Result<BlacksmithCheck>) -> bool {
         match result {
             Ok(Ok(message)) => {
-                self.0.insert(id, StoredStep { state: BlacksmithSetupStepState::Ok, message, action_url: None });
+                self.steps.insert(id, StoredStep { state: BlacksmithSetupStepState::Ok, message, action_url: None });
                 return true;
             }
             Ok(Err(needed)) => self.stop(id, BlacksmithSetupStepState::ActionNeeded, &needed.message, needed.action_url.as_deref()),
@@ -372,7 +371,7 @@ impl BoxSettings {
         let adapter = BoxProviderId::parse(id).and_then(|id| self.deps.providers.get(&id));
         adapter
             .cloned()
-            .ok_or_else(|| BoxError::new(404, BoxErrorCode::BoxInvalidRequest, format!("No box provider \"{}\".", str16::slice(id, 0, 64))).into())
+            .ok_or_else(|| BoxError::new(404, BoxErrorCode::BoxInvalidRequest, format!("No box provider \"{}\".", str16::head(id, 64))).into())
     }
 
     /// Every provider that rents something.
@@ -385,9 +384,8 @@ impl BoxSettings {
     /// One provider's row, without any secret.
     pub fn provider_info(&self, adapter: &dyn BoxProviderAdapter) -> BoxProviderInfo {
         let id = adapter.id();
-        let settings = self.deps.store.provider_settings(id.as_str());
         let credentials = self.deps.store.provider_credentials(id.as_str());
-        let mut error = settings.error.flatten();
+        let mut error = None;
         let mut hint = None;
         let status = if id == BoxProviderId::Byo {
             // Nothing to connect: the owner's machines are there whenever the plugin is on.
@@ -409,7 +407,7 @@ impl BoxSettings {
             let fields = adapter.credential_fields();
             let secret = fields.iter().find(|field| field.secret).or_else(|| fields.first());
             hint = secret.and_then(|secret| key_hint(credentials.get(&secret.id).map(String::as_str)));
-            if settings.status.as_deref() == Some("error") { BoxProviderStatus::Error } else { BoxProviderStatus::Connected }
+            BoxProviderStatus::Connected
         } else {
             BoxProviderStatus::NotConfigured
         };
@@ -478,16 +476,6 @@ impl BoxSettings {
         }
         self.assert_sees_live_boxes(&*adapter, &credentials).await?;
         self.deps.store.set_provider_credentials(adapter.id().as_str(), Some(credentials)).await?;
-        let at = date::iso(self.deps.clock.now());
-        self.deps
-            .store
-            .update_provider_settings(adapter.id().as_str(), |settings| {
-                settings.status = Some("connected".into());
-                settings.error = Some(None);
-                settings.checked_at = Some(at);
-                Ok(SectionChange::Keep)
-            })
-            .await?;
         self.invalidate_offers(adapter.id());
         (self.deps.providers_changed)();
         Ok(self.provider_info(&*adapter))
@@ -552,7 +540,6 @@ impl BoxSettings {
         } else {
             self.deps.store.set_provider_credentials(provider.as_str(), None).await?;
         }
-        self.deps.store.update_provider_settings(provider.as_str(), |_| Ok(SectionChange::Remove)).await?;
         self.invalidate_offers(provider);
         (self.deps.providers_changed)();
         Ok(self.provider_info(&*adapter))
@@ -563,10 +550,7 @@ impl BoxSettings {
         match id {
             BoxProviderId::Byo => true,
             BoxProviderId::Blacksmith => self.blacksmith_ready(),
-            _ => {
-                self.deps.store.provider_credentials(id.as_str()).is_some()
-                    && self.deps.store.provider_settings(id.as_str()).status.as_deref() != Some("error")
-            }
+            _ => self.deps.store.provider_credentials(id.as_str()).is_some(),
         }
     }
 
@@ -752,10 +736,13 @@ impl BoxSettings {
 
     /// The settings with Tailscale on this machine as last read (see [`Self::load_connection_settings`]).
     pub fn connection_settings(&self) -> BoxConnectionSettings {
+        self.connection_settings_with(self.deps.local_tailscale.as_ref().and_then(|local| local.cached()))
+    }
+
+    fn connection_settings_with(&self, local: Option<orq_api_5::api_pkg::BoxLocalTailscale>) -> BoxConnectionSettings {
         let stored = self.deps.store.connection();
         let secrets = self.deps.store.tailscale();
         let daemon_url = stored.tailscale_daemon_url.flatten();
-        let local = self.deps.local_tailscale.as_ref().and_then(|local| local.cached());
         let last_check = stored.last_check;
         BoxConnectionSettings {
             mode: self.mode(),
@@ -782,11 +769,13 @@ impl BoxSettings {
     }
 
     /// [`Self::connection_settings`] after reading Tailscale on this machine (cached briefly).
-    pub async fn load_connection_settings(&self, options: LocalTailscaleReadOptions) -> BoxConnectionSettings {
-        if let Some(local) = &self.deps.local_tailscale {
-            local.state(options).await;
-        }
-        self.connection_settings()
+    pub async fn load_connection_settings(&self) -> BoxConnectionSettings {
+        // Not from the cache: a serve change made meanwhile empties it.
+        let local = match &self.deps.local_tailscale {
+            Some(local) => Some(local.state(LocalTailscaleReadOptions::default()).await),
+            None => None,
+        };
+        self.connection_settings_with(local)
     }
 
     /// Save the parts of `body` (a `SetBoxConnectionRequest`) that are there.
@@ -856,14 +845,20 @@ impl BoxSettings {
             .await?;
         // The Blacksmith control repo step depends on the route: check it again.
         self.rerun_blacksmith_checks();
-        Ok(self.load_connection_settings(LocalTailscaleReadOptions::default()).await)
+        Ok(self.load_connection_settings().await)
+    }
+
+    /// The route a Check tries.
+    fn checked_route(&self) -> (BoxConnectionMode, Option<String>) {
+        let mode = self.mode();
+        (mode, filled(if mode == BoxConnectionMode::Tailscale { self.tailscale_daemon_url() } else { self.public_url() }))
     }
 
     /// Fetch `<url>/api/boxes/agent/linux-x64` without credentials: Orquester's own route answers 401.
     pub async fn test_connection(&self) -> Result<BoxConnectionSettings> {
-        let mode = self.mode();
+        let route = self.checked_route();
+        let (mode, url) = route.clone();
         let tailscale = mode == BoxConnectionMode::Tailscale;
-        let url = filled(if tailscale { self.tailscale_daemon_url() } else { self.public_url() });
         // The remedy depends on what Tailscale serves right now.
         let local = match &self.deps.local_tailscale {
             Some(local) if tailscale => Some(local.state(LocalTailscaleReadOptions { fresh: true }).await),
@@ -894,17 +889,21 @@ impl BoxSettings {
             "Enter the daemon's public URL first.".into()
         };
         let at = date::iso(self.deps.clock.now());
+        let this = self.this.clone();
         self.deps
             .store
             .update_connection(move |settings| {
-                settings.last_check = Some(BoxConnectionLastCheck { at, ok, message: Some(Some(message)), extra: Default::default() });
+                // A route saved while this Check waited was not the one it tried.
+                if this.upgrade().is_some_and(|this| this.checked_route() == route) {
+                    settings.last_check = Some(BoxConnectionLastCheck { at, ok, message: Some(Some(message)), extra: Default::default() });
+                }
                 Ok(SectionChange::Keep)
             })
             .await?;
         if ok {
             self.rerun_blacksmith_checks();
         }
-        Ok(self.load_connection_settings(LocalTailscaleReadOptions::default()).await)
+        Ok(self.load_connection_settings().await)
     }
 
     /// "Set up for me": serve the daemon on an HTTPS port of this machine's tailnet name (unless it is served already), switch to
@@ -945,6 +944,11 @@ impl BoxSettings {
         };
         let mut port = local.serve_port;
         if !local.serving {
+            if filled(local.serve_command).is_none() {
+                return Err(not_configured(
+                    "Tailscale didn't answer `tailscale serve status` on this machine, so a free port can't be told: check that tailscaled is running (`tailscale status`), then try again.",
+                ));
+            }
             port = match local_tailscale.serve(port).await {
                 Ok(served) => served.port,
                 Err(refusal) if refusal.reason == ChangeRefusalReason::Permission => {
@@ -1037,7 +1041,7 @@ impl BoxSettings {
 
     // Blacksmith
 
-    /// Start the Blacksmith device-cache workflow (Devices phase 2 §2 goal 6): builds and saves the device caches of `request.os` that are
+    /// Start the Blacksmith device-cache workflow: builds and saves the device caches of `request.os` that are
     /// missing. Resolves the run id for [`Self::device_cache_warm_status`].
     pub async fn dispatch_device_cache_warm(&self, request: &DeviceCacheWarmRequest) -> Result<DeviceCacheWarmRun> {
         let (driver, credentials) = self.blacksmith_calls().await?;
@@ -1118,6 +1122,17 @@ impl BoxSettings {
             })
             .await?;
         (self.deps.providers_changed)();
+        Ok(())
+    }
+
+    /// At start no step is running: one stored so was cut off by the daemon's end. Failed, it can be run again.
+    pub async fn fail_interrupted_blacksmith_steps(&self) -> Result<()> {
+        for stored in self.blacksmith_steps() {
+            if stored.state == BlacksmithSetupStepState::Running {
+                let message = "The daemon stopped before this step finished. Run it again.";
+                self.set_blacksmith_step(stored.id, step(BlacksmithSetupStepState::Failed, Some(message), None)).await?;
+            }
+        }
         Ok(())
     }
 
@@ -1204,29 +1219,30 @@ impl BoxSettings {
     /// One run of the automatic steps at a time.
     fn run_blacksmith_checks(&self) -> Promise<Result<()>> {
         let Some(this) = self.this.upgrade() else { return Promise::resolved(Err(Error::new("the box settings are gone"))) };
-        let previous = self.blacksmith_runs.borrow().clone();
-        let run = rt::spawn(async move {
-            previous.await;
-            this.check_blacksmith_steps().await
-        });
-        let ended = run.clone();
-        let settled = rt::spawn(async move {
-            let _ = ended.await;
-        });
-        self.blacksmith_runs.replace(settled);
-        run
+        enqueue_on(&self.blacksmith_runs, async move { this.check_blacksmith_steps().await })
     }
 
     async fn check_blacksmith_steps(&self) -> Result<()> {
+        let setup = self.deps.store.blacksmith();
         let mut findings = BlacksmithFindings::default();
-        self.find_blacksmith_steps(&mut findings).await?;
+        if let Err(error) = self.find_blacksmith_steps(&setup, &mut findings).await {
+            findings.stop(BlacksmithSetupStepId::Account, BlacksmithSetupStepState::Failed, &error_line(&error), None);
+        }
         self.deps
             .store
             .update_blacksmith(move |settings| {
+                // Another account or org picked meanwhile (or the setup removed): its own check is queued, and nothing found here holds for it.
+                if settings.git_account_id != setup.git_account_id || settings.org != setup.org {
+                    return Ok(SectionChange::Keep);
+                }
+                if let Some(BlacksmithControlRepo { repo, workflow_file }) = findings.control_repo {
+                    settings.repo = Some(repo);
+                    settings.workflow_file = Some(workflow_file);
+                }
                 // The test step keeps its last result; every other step is what this run found (or todo).
                 let test = settings.extra.get("steps").and_then(|steps| steps.get("test")).filter(|test| rt::json::truthy(test)).cloned();
                 let mut steps: serde_json::Map<String, Value> = test.map(|test| ("test".to_owned(), test)).into_iter().collect();
-                steps.extend(findings.0.iter().map(|(id, step)| (id.as_str().to_owned(), rt::json::to_value(step))));
+                steps.extend(findings.steps.iter().map(|(id, step)| (id.as_str().to_owned(), rt::json::to_value(step))));
                 settings.extra.insert("steps".into(), steps.into());
                 Ok(SectionChange::Keep)
             })
@@ -1234,12 +1250,11 @@ impl BoxSettings {
     }
 
     /// The automatic steps in order, up to the first that does not pass.
-    async fn find_blacksmith_steps(&self, findings: &mut BlacksmithFindings) -> Result<()> {
+    async fn find_blacksmith_steps(&self, setup: &BlacksmithSettingsRecord, findings: &mut BlacksmithFindings) -> Result<()> {
         use BlacksmithSetupStepId::{Account, App, Org, Repo};
         use BlacksmithSetupStepState::{ActionNeeded, Failed};
-        let setup = self.deps.store.blacksmith();
         let signal = AbortSignal::timeout(5 * 60_000);
-        let Some(account_id) = filled(setup.git_account_id) else {
+        let Some(account_id) = filled(setup.git_account_id.clone()) else {
             findings.stop(Account, ActionNeeded, "Pick one of the GitHub accounts connected in Settings → Git hosting.", None);
             return Ok(());
         };
@@ -1262,7 +1277,7 @@ impl BoxSettings {
         if !findings.check(Account, driver.check_account(&token, signal.clone()).await) {
             return Ok(());
         }
-        let Some(org) = filled(setup.org) else {
+        let Some(org) = filled(setup.org.clone()) else {
             findings.stop(Org, ActionNeeded, "Pick an organization (Blacksmith works only with organizations).", Some(NEW_ORG_URL));
             return Ok(());
         };
@@ -1279,21 +1294,13 @@ impl BoxSettings {
                 return Ok(());
             }
         };
-        let ensured = async {
-            let options = EnsureControlRepoOptions { daemon_url: route.daemon_url, tailscale: route.join, signal };
-            let BlacksmithControlRepo { repo, workflow_file } = driver.ensure_control_repo(&token, &org, options).await?;
-            let saved = repo.clone();
-            self.deps
-                .store
-                .update_blacksmith(move |settings| {
-                    settings.repo = Some(saved);
-                    settings.workflow_file = Some(workflow_file);
-                    Ok(SectionChange::Keep)
-                })
-                .await?;
+        let options = EnsureControlRepoOptions { daemon_url: route.daemon_url, tailscale: route.join, signal };
+        let ensured = driver.ensure_control_repo(&token, &org, options).await.map(|found| {
+            let repo = found.repo.clone();
+            findings.control_repo = Some(found);
             Ok(Some(repo))
-        };
-        findings.check(Repo, ensured.await.map(Ok));
+        });
+        findings.check(Repo, ensured);
         Ok(())
     }
 

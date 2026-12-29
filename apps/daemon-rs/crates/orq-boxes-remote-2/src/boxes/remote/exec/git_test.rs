@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/boxes/remote/exec/git.test.ts
 use super::*;
-use orq_api_5::api_pkg::GitStatusResponse;
+use orq_api_5::api_pkg::{GitFileChange, GitStatusResponse};
 use orq_boxes_1::boxes::contracts::BoxExecOptions;
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_boxes_remote_1::boxes::remote::exec::testing::{FakeBoxes, box_record, fake_boxes};
 use orq_config_3::config_pkg::{StoredBox, StoredBoxProject};
-use orq_root_3::git::{GitDiffOptions, GitError, GitLogOptions, GitService, GitServiceOptions, GitWatcher};
+use orq_root_3::git::{GitDiffOptions, GitError, GitLogOptions, GitService, GitServiceOptions, GitWatcher, WatchedGit};
 use orq_workflows_1::workflows::projects::GitStatusReader;
 use rt::Deferred;
 use rt::fs::sync;
@@ -198,6 +198,13 @@ impl GitStatusReader for Counting {
             sync::write_file(&self.file, "x\n")?;
         }
         Ok(status)
+    }
+}
+
+#[async_trait(?Send)]
+impl WatchedGit for Counting {
+    async fn content_stamp(&self, cwd: &str, files: &[GitFileChange]) -> Result<String> {
+        self.git.content_stamp(cwd, files).await
     }
 }
 

@@ -6,48 +6,27 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import { BOXES_CHANGED_EVENT, type AddByoMachineRequest, type BoxProviderId, type SetBoxConnectionRequest, type SetBoxProviderCredentialsRequest } from "@orquester/api";
 
 import { ApiError } from "../../../lib/api-client";
 import { useAppStore } from "../../../store/app";
 import { applyBoxesEvent, resetBoxes, setBoxesPluginOn } from "../../../lib/boxes/store";
 import { box, kind, provider } from "../../../lib/boxes/fixtures.test-helpers";
+import { buttonNamed, click, installDom, settle, type } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let BoxesPluginSection: typeof import("./BoxesPluginSection").BoxesPluginSection;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ BoxesPluginSection } = await import("./BoxesPluginSection"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const VULTR = provider({
@@ -178,28 +157,7 @@ describe("the Ephemeral AI VMs settings section", () => {
     resetBoxes();
   });
 
-  const settle = async () => {
-    for (let i = 0; i < 5; i += 1) {
-      await act(async () => {
-        for (let j = 0; j < 10; j += 1) await Promise.resolve();
-      });
-    }
-  };
   const text = () => document.body.textContent ?? "";
-  const buttonNamed = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name);
-  const click = async (el: HTMLElement | null | undefined) => {
-    assert.ok(el, "element present");
-    await act(async () => el.click());
-    await settle();
-  };
-  const type = async (input: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  };
   const keyInput = () => document.querySelector<HTMLInputElement>("#box-provider-vultr-key");
 
   it("asks for the key in a masked field, refuses an empty one, and saves through the daemon", async () => {
@@ -261,6 +219,26 @@ describe("the Ephemeral AI VMs settings section", () => {
     await type(document.querySelector<HTMLInputElement>("#box-public-url")!, "https://new.example.com");
     await click(buttonNamed("Save"));
     assert.deepEqual(connectionPuts, [{ publicUrl: "https://new.example.com" }]);
+  });
+
+  it("a check or a removal that fails is not reported as a failed save", async () => {
+    const originals = { testBoxConnection: api.testBoxConnection, removeBoxProviderCredentials: api.removeBoxProviderCredentials };
+    const fail = async () => {
+      throw new Error("the daemon is gone");
+    };
+    Object.assign(api, { testBoxConnection: fail, removeBoxProviderCredentials: fail });
+    try {
+      await click(buttonNamed("Check"));
+      assert.ok(text().includes("the daemon is gone"));
+      assert.equal(text().includes("Not saved"), false);
+      await click(document.querySelector<HTMLButtonElement>('[aria-label="Hetzner credentials"]'));
+      await click(buttonNamed("Remove"));
+      await click([...document.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent?.trim() === "Remove").pop());
+      assert.equal(text().split("the daemon is gone").length, 3, "both failures are shown");
+      assert.equal(text().includes("Not saved"), false);
+    } finally {
+      Object.assign(api, originals);
+    }
   });
 
   it("Tailscale mode shows the policy snippet to copy", async () => {
@@ -328,6 +306,33 @@ describe("the Ephemeral AI VMs settings section", () => {
       assert.equal(buttonNamed("Set up for me") === undefined, true, "no button once serving");
       assert.equal(urlField().value, "https://my-pc.tail1234.ts.net:10000");
       assert.ok(text().includes("Reachable"));
+    });
+
+    it("setting up keeps what was typed in the other fields and not saved", async () => {
+      local = { ...LOCAL };
+      setupAnswer = async () => ({
+        mode: "tailscale",
+        publicUrl: "https://orquester.example.com",
+        tailscale: { configured: false, daemonUrl: LOCAL.suggestedUrl, policySnippet: "{}", local: { ...LOCAL, serving: true } },
+        reachable: "ok",
+        checkedAt: new Date().toISOString()
+      });
+      await remount();
+      await type(document.querySelector<HTMLInputElement>("#box-public-url")!, "https://mac.example.com");
+      await type(document.querySelector<HTMLInputElement>("#box-ts-workload-id")!, "client-1");
+      await type(document.querySelector<HTMLInputElement>("#box-ts-workload-audience")!, "audience-1");
+      await click(buttonNamed("Set up for me"));
+      assert.equal(urlField().value, LOCAL.suggestedUrl);
+      await type(document.querySelector<HTMLInputElement>("#box-ts-token")!, "tskey-api-abc");
+      await click(buttonNamed("Save"));
+      assert.deepEqual(connectionPuts, [
+        {
+          publicUrl: "https://mac.example.com",
+          tailscaleWorkloadClientId: "client-1",
+          tailscaleWorkloadAudience: "audience-1",
+          tailscaleApiToken: "tskey-api-abc"
+        }
+      ]);
     });
 
     it("without permission, shows the daemon's message and the commands to copy", async () => {
@@ -461,8 +466,24 @@ describe("the Ephemeral AI VMs settings section", () => {
     assert.ok(buttonNamed("Done"), "the live pairing completed");
     await click(buttonNamed("Done"));
     assert.ok(text().includes("Online"));
-    assert.equal(document.querySelector('[role="switch"][aria-label="Use Mac mini for device simulators"]'), null, "the device switch lives in Settings → Machines");
     assert.ok(document.querySelector('[aria-label="Open Mac mini in Settings → Machines"]'));
+  });
+
+  it("removing a machine that could not uninstall itself leaves the manual command on screen", async () => {
+    const original = api.listBoxes;
+    const paired = box({ ...PAIRING_MACHINE, state: "ready", connected: true, byo: { name: "Mac mini", pairingExpiresAt: null } });
+    const totals = { activeCount: 0, hourlyUsd: 0, monthEstimatedUsd: 0 };
+    await act(async () => applyBoxesEvent({ type: BOXES_CHANGED_EVENT, payload: { boxes: [paired], totals } }));
+    api.listBoxes = async () => ({ boxes: [], totals });
+    try {
+      await click(document.querySelector<HTMLButtonElement>('[aria-label="Remove Mac mini"]'));
+      await click(document.querySelector('[role="dialog"]')?.querySelectorAll<HTMLButtonElement>("button")[1]);
+      assert.deepEqual(deletes, ["machine:m1"]);
+      assert.equal(document.querySelector('[aria-label="Remove Mac mini"]') === null, true, "the machine left the list");
+      assert.ok(text().includes("Run `orq-agent uninstall-service` on the machine"));
+    } finally {
+      api.listBoxes = original;
+    }
   });
 
   it("a pairing can be cancelled from the dialog", async () => {

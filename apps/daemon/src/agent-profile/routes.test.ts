@@ -93,7 +93,18 @@ async function harness(options: { scanUploadError?: unknown } = {}): Promise<Har
         throw error;
       }
     },
-    listMarketplacePlugins: record("listMarketplacePlugins", () => [{ name: "p", installed: true }])
+    listMarketplacePlugins: record("listMarketplacePlugins", () => [{ name: "p", installed: true }]),
+    itemFiles: record("itemFiles", () => ({ itemId: "x", revision: "r", files: [], complete: true })),
+    importDetail: record("importDetail", () => ({ importId: "i", source: { type: "upload", name: "x.zip" }, candidates: [] })),
+    pluginPreview: record("pluginPreview", () => ({
+      marketplace: "m",
+      plugin: "p",
+      commit: null,
+      source: { type: "unavailable", reason: "r" },
+      provides: { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] }
+    })),
+    keepBothName: record("keepBothName", () => "x-2"),
+    copyPreview: record("copyPreview", () => ({ itemId: "x", revision: "r", kind: "skill", name: "x", notes: [] }))
   };
   const app = Fastify({ logger: false });
   const importsAtSend: string[][] = [];
@@ -319,7 +330,9 @@ test("a JSON body over the route limit is 413 in the module's error shape", asyn
     url: R.instructions("claude"),
     payload: { text: "x".repeat(4 * 1024 * 1024 + 10), revision: "" }
   });
-  expectError(response, 413, "INVALID_REQUEST");
+  assert.match(expectError(response, 413, "INVALID_REQUEST"), /larger than 4 MiB/);
+  const small = await h.app.inject({ method: "POST", url: R.importGit("claude"), payload: { url: "x".repeat(1024 * 1024) } });
+  assert.match(expectError(small, 413, "INVALID_REQUEST"), /larger than 1 MiB/);
 });
 
 // ---------------------------------------------------------------------------

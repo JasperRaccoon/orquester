@@ -92,7 +92,7 @@ export function createKnowledgeGraphUpdater(options: KnowledgeGraphUpdaterOption
     resolve: (signal, pinned) => resolveMykgRelease(deps, signal, pinned),
     install: async (release, signal) => {
       // The same version from the same wheel lacking only the model: download just the model
-      // (~113 MiB) into it rather than rebuilding the venv (retrieval spec P0.2).
+      // (~113 MiB) into it rather than rebuilding the venv.
       if (await knowledgeModelRepairable(runtimeDir, release, { overlayDigestNow: await currentDigest(), model, encodings })) {
         return installKnowledgeModel(runtimeDir, release, deps, { signal, model });
       }

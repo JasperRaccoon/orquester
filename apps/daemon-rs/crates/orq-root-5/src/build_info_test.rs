@@ -62,6 +62,10 @@ fn reads_the_commit_from_a_branch_packed_refs_a_detached_head_and_a_worktree() {
 
     root.write(".git/HEAD", "ref: refs/heads/gone\n");
     assert_eq!(read_git_commit(&root), None);
+
+    root.write("outside", format!("{}\n", commit("a")));
+    root.write(".git/HEAD", "ref: refs/../../outside\n");
+    assert_eq!(read_git_commit(&root), None, "a ref that leads out of the git dir is not read");
 }
 
 /// "falls back to the deploy stamp when there is no .git, and to null without either"

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/box-env.ts
 //!
-//! Agent host: the environment of a CLI launched in a box (spec 2026-10-19 §8.5, §10, §7).
+//! Agent host: the environment of a CLI launched in a box.
 //!
 //! Built FROM the host launch env (`build_provider_env` + the daemon's launch env, so the account binding, the launch marker and the
 //! launcher's own variables stay exactly what a host launch gets) and then made box-shaped:
@@ -11,13 +11,12 @@
 //! - ambient vendor credentials are stripped as on the host, and for a box EVERY vendor's, since the box receives only the brokered token
 //!   the adapter adds itself;
 //! - the box's own login PATH, with the tooling plugins' `path_prepend` first, their `env`, and their `node_require` files as
-//!   `NODE_OPTIONS` (§10), all in the box's path syntax;
+//!   `NODE_OPTIONS`, all in the box's path syntax;
 //! - Claude Code's auto-updater off: its plugin updates would come back from every box as changes to approve (config sync), and it has no
 //!   plugin-only switch, so the box's CLI keeps the version it was installed with.
 use indexmap::IndexSet;
 use orq_agent_host_orchestration_1::agent_host::boxes::launch_info::{box_path_syntax, map_host_value};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
-use orq_agent_host_support_2::agent_host::support::env::account_home_env_var;
 use orq_api_5::api_pkg::BoxOs;
 use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
 use rt::{Env, json};
@@ -72,12 +71,7 @@ pub fn build_box_provider_env(input: BuildBoxProviderEnvInput<'_>) -> BoxEnvResu
     let stripped = |key: &str| HOST_ONLY_VARS.contains(&key) || BOX_STRIPPED_CREDENTIAL_VARS.contains(&key);
     let kept = host_env.iter().filter(|(key, _)| !stripped(key));
     let mut env: Env = kept.map(|(key, value)| (key.clone(), map_host_value(&box_.paths, value))).collect();
-    // The account home is a path by contract; map it even when the generic rule would not.
-    let home_var = account_home_env_var(adapter);
-    if let Some(account_home) = host_env.get(home_var).filter(|home| home.starts_with('/')) {
-        env.insert(home_var.to_owned(), map_host_value(&box_.paths, account_home));
-    }
-    // Tooling (§10): already in the box's own syntax.
+    // Tooling: already in the box's own syntax.
     for (key, value) in box_.tooling.env.iter().filter(|(key, _)| !stripped(key)) {
         env.insert(key.clone(), value.clone());
     }

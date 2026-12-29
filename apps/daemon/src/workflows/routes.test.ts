@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import fs, { appendFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import fs, { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { get as httpGet } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -20,6 +20,7 @@ import { WorkflowEngineError } from "./run-context.ts";
 import { WorkflowSecretsService } from "./secrets.ts";
 import { WorkflowService } from "./service.ts";
 import { buildWorkflowSummary } from "./summary.ts";
+import { createWorkflowRequest } from "./testing/fakes.ts";
 import { mintPrincipalToken, registerPrincipalHook } from "../mcp/principal.ts";
 import { PRINCIPAL_TOKEN_HEADER } from "@orquester/api/agent-chat";
 
@@ -68,6 +69,7 @@ async function harness(options: { engine?: WorkflowEngine | null; projects?: Wor
     runStore,
     engine: () => engine,
     savedPromptIds: () => ["prompt-1"],
+    projectPathFilter: (projectPath) => ({ path: projectPath, workspace: projectPath.split("/")[2]! }),
     ...(options.projects ? { projects: options.projects } : {})
   };
   registerWorkflowRoutes(app, deps);
@@ -77,22 +79,8 @@ async function harness(options: { engine?: WorkflowEngine | null; projects?: Wor
   return { app, dir, service, secrets, runStore, setEngine: (next) => void (engine = next) };
 }
 
-function createBody(overrides: Partial<CreateWorkflowRequest> = {}): CreateWorkflowRequest {
-  return {
-    name: "Nightly",
-    project: { kind: "existing", projectPath: "/w/ws/app" },
-    settings: { timezone: "UTC" },
-    nodes: [
-      { id: "t", type: "trigger.manual", name: "Start" },
-      { id: "c", type: "code", name: "Run" }
-    ],
-    edges: [{ source: "t", target: "c" }],
-    ...overrides
-  };
-}
-
 async function createWorkflow(h: Harness, overrides: Partial<CreateWorkflowRequest> = {}): Promise<Workflow> {
-  const response = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: createBody(overrides) });
+  const response = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: createWorkflowRequest(overrides) });
   assert.equal(response.statusCode, 201, response.body);
   return (response.json() as WorkflowWriteResponse).workflow;
 }
@@ -264,7 +252,7 @@ test("the list filters by project: the existing project, plus temp workflows of 
   assert.deepEqual(filtered.json().workflows.find((w: { id: string }) => w.id === temp.id).notify, { onFailure: true, onSuccess: false });
 });
 
-test("block types and the schedule preview", async () => {
+test("the schedule preview", async () => {
   const h = await harness();
   const preview = await h.app.inject({ url: `${workflowRoutes.schedulePreview}?cron=${encodeURIComponent("*/15 * * * *")}&tz=UTC&count=3` });
   assert.equal(preview.json().valid, true);
@@ -363,10 +351,73 @@ test("log windows are redacted and report their position", async () => {
   assert.equal(window.headers["x-log-eof"], "1");
   assert.equal(window.headers["x-log-next-offset"], String(Buffer.byteLength("token hunter22 done\n")));
   assert.equal(window.headers["x-log-live"], "0");
+  const json = await h.app.inject({ url: `${workflowRoutes.nodeLog("run-1", "c")}?maxBytes=8&format=json` });
+  assert.deepEqual(json.json(), { text: "token «secret:KEY»", nextOffset: "token hunter22".length, eof: false, size: "token hunter22 done\n".length });
   const empty = await h.app.inject({ url: `${workflowRoutes.nodeLog("run-1", "c")}?stream=stderr` });
   assert.equal(empty.body, "");
   assert.equal((await h.app.inject({ url: `${workflowRoutes.nodeLog("run-1", "c")}?stream=both` })).statusCode, 400);
   assert.equal((await h.app.inject({ url: workflowRoutes.nodeLog("nope", "c") })).statusCode, 404);
+});
+
+test("a sub-workflow's log is redacted with the secrets of the runs above it too", async () => {
+  const h = await harness();
+  const filtering = { nodes: [{ id: "t", type: "trigger.manual", name: "Start" }, { id: "c", type: "workflow", name: "Run", config: { workflowId: "child", input: "{{ secrets.KEY | upper }}" } }] } as Partial<CreateWorkflowRequest>;
+  const [parent, child] = [await createWorkflow(h, filtering), await createWorkflow(h, { name: "Child" })];
+  await h.secrets.set("KEY", "hunter22", parent.id);
+  await h.secrets.set("KEY", "swordfish", child.id);
+  await h.runStore.create(persistedRun(parent, "run-1", { secretExpressions: ["secrets.KEY | json"] }));
+  await h.runStore.create(
+    persistedRun(child, "run-2", {
+      parentRunId: "run-1",
+      depth: 1,
+      blocks: { c: { nodeId: "c", name: "Run", type: "code", status: "succeeded", attempt: 1 } }
+    })
+  );
+  await writeFile(join(await h.runStore.attemptDir("run-2", "c", 1), "stdout.log"), 'given hunter22 as HUNTER22 and "hunter22", own swordfish\n');
+  // A run the index does not list is read from its folder.
+  const [listed, unlisted] = [await h.runStore.attemptDir("run-2", "c", 1), await h.runStore.attemptDir("run-3", "c", 1)];
+  const runFile = (attempt: string, id: string) => join(attempt.slice(0, attempt.indexOf(id)), id, "run.json");
+  await writeFile(runFile(unlisted, "run-3"), (await readFile(runFile(listed, "run-2"), "utf8")).replaceAll("run-2", "run-3"));
+  await writeFile(join(unlisted, "stdout.log"), 'given hunter22 as HUNTER22 and "hunter22", own swordfish\n');
+  for (const id of ["run-2", "run-3"]) {
+    const log = await h.app.inject({ url: workflowRoutes.nodeLog(id, "c") });
+    assert.equal(log.body, "given «secret:KEY (parent)» as «secret:KEY | upper» and «secret:KEY | json», own «secret:KEY»\n", id);
+  }
+});
+
+test("the log of a run whose stored definition is damaged is still redacted with its raw secrets", async () => {
+  const h = await harness();
+  const workflow = await createWorkflow(h);
+  await h.secrets.set("KEY", "hunter22", workflow.id);
+  const definitions = { "run-1": {}, "run-2": { ...workflow, nodes: [{ id: "s", type: "switch", name: "Route" }] } };
+  for (const [id, definition] of Object.entries(definitions)) {
+    const blocks = { c: { nodeId: "c", name: "Run", type: "code", status: "succeeded", attempt: 1 } } as const;
+    await h.runStore.create(persistedRun(workflow, id, { definition: definition as Workflow, blocks }));
+    await writeFile(join(await h.runStore.attemptDir(id, "c", 1), "stdout.log"), "token hunter22\n");
+    assert.equal((await h.app.inject({ url: workflowRoutes.nodeLog(id, "c") })).body, "token «secret:KEY»\n", id);
+  }
+});
+
+test("a sub-workflow's log is refused once a run above it, or that run's workflow, is gone", async () => {
+  const h = await harness();
+  const [parent, child] = [await createWorkflow(h), await createWorkflow(h, { name: "Child" })];
+  await h.secrets.set("KEY", "hunter22", parent.id);
+  await h.runStore.create(persistedRun(parent, "run-1"));
+  const blocks = { c: { nodeId: "c", name: "Run", type: "code", status: "succeeded", attempt: 1 } } as const;
+  await h.runStore.create(persistedRun(child, "run-2", { parentRunId: "run-1", depth: 1, blocks }));
+  await writeFile(join(await h.runStore.attemptDir("run-2", "c", 1), "stdout.log"), "given hunter22\n");
+  const refused = async (missing: string) => {
+    const log = await h.app.inject({ url: workflowRoutes.nodeLog("run-2", "c") });
+    assert.equal(log.statusCode, 404);
+    const message = `The log of run run-2 cannot be shown: ${missing} is no longer on record, so its secrets cannot be redacted.`;
+    assert.deepEqual(log.json(), { error: { code: "RUN_NOT_FOUND", message } });
+  };
+  assert.equal((await h.app.inject({ url: workflowRoutes.nodeLog("run-2", "c") })).body, "given «secret:KEY»\n");
+  await h.service.delete(parent.id);
+  await h.secrets.deleteForWorkflow(parent.id);
+  await refused("the workflow of run run-1");
+  await h.runStore.deleteForWorkflow(parent.id);
+  await refused("run run-1, which started it,");
 });
 
 test("log follow streams as the file grows and redacts a secret split across writes", async (t) => {
@@ -437,8 +488,6 @@ test("log follow streams as the file grows and redacts a secret split across wri
   assert.ok(!chunks.some((chunk) => chunk.includes("hun") && !chunk.includes("«secret")), "no half of the secret leaked");
 });
 
-// ---- Review fixes -------------------------------------------------------------------------------
-
 test("an engine refusal keeps its status, code and problems (never a generic 500)", async () => {
   const h = await harness();
   const workflow = await createWorkflow(h);
@@ -458,7 +507,7 @@ test("an engine refusal keeps its status, code and problems (never a generic 500
   assert.equal(tested.json().error.code, "ENGINE_UNAVAILABLE");
 });
 
-test("an INVALID_INPUT refusal carries every input error (spec 2026-11-10 §4.2)", async () => {
+test("an INVALID_INPUT refusal carries every input error", async () => {
   const h = await harness();
   const workflow = await createWorkflow(h);
   const engine = fakeEngine(() => h);
@@ -490,6 +539,20 @@ test("write routes take a body past 1 MiB, and one past their limit answers LIMI
   const refused = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: { name: "W", description: huge } });
   assert.equal(refused.statusCode, 413);
   assert.equal(refused.json().error.code, "LIMIT_EXCEEDED");
+});
+
+test("a write route refuses a body that is not JSON as the request's fault, never a 500", async () => {
+  const h = await harness();
+  const send = (payload: string, type = "application/json") =>
+    h.app.inject({ method: "POST", url: workflowRoutes.create, headers: { "content-type": type }, payload });
+  for (const payload of ["{bad", ""]) {
+    const refused = await send(payload);
+    assert.equal(refused.statusCode, 400);
+    assert.deepEqual(refused.json(), { error: { code: "INVALID_REQUEST", message: "The request body is not valid JSON." } });
+  }
+  const untyped = await send("<a/>", "application/xml");
+  assert.equal(untyped.statusCode, 415);
+  assert.equal(untyped.json().error.code, "INVALID_REQUEST");
 });
 
 test("account-preview refuses a chain entry it cannot read (400, never 500)", async () => {
@@ -665,7 +728,7 @@ test("expression preview: pinned outputs replace recorded ones; with no run they
   const recorded = await preview({ node: "Join", templates: ["{{ nodes.Count.output }}"] });
   assert.equal(recorded.body.results[0].text, "42");
 
-  const bare = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: createBody({ name: "Bare" }) });
+  const bare = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: createWorkflowRequest({ name: "Bare" }) });
   const bareId = (bare.json() as WorkflowWriteResponse).workflow;
   await h.service.patch(bareId.id, { revision: bareId.revision, ops: [{ op: "set_pinned", node: "Run", output: { ok: true } }] });
   const none = await preview({ templates: ["{{ nodes.Run.output.ok }}"] }, bareId.id);

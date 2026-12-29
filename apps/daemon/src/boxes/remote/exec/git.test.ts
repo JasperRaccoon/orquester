@@ -201,8 +201,9 @@ test("the watcher's polling reads status in the box and announces a change", asy
             firstRead();
           }
           return status;
-        }
-      } as unknown as GitService,
+        },
+        contentStamp: (path, files) => counting.contentStamp(path, files)
+      },
       (_path, status) => resolveChange(status)
     );
     watcher.subscribe(f.project);

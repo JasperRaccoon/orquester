@@ -1,4 +1,4 @@
-// Key names and keysyms for the automation engine's `key` and `type` (spec 2026-11-10 §2.3):
+// Key names and keysyms for the automation engine's `key` and `type`:
 // combo parsing ("ctrl+shift+t"), the named keys, a table of X keysym names, and the Unicode →
 // keysym rule. Keysym values are from X11's keysymdef.h.
 
@@ -10,7 +10,6 @@ import { DesktopAutomationError } from "./types.ts";
 export type ComboKey = { kind: "modifier"; modifier: DesktopModifier } | { kind: "keysym"; keysym: number };
 
 export const Keysym = {
-  BackSpace: 0xff08,
   Tab: 0xff09,
   Return: 0xff0d,
   Escape: 0xff1b,
@@ -27,47 +26,29 @@ export const Keysym = {
   Super_R: 0xffec
 } as const;
 
-const MODIFIER_NAMES: Readonly<Record<string, DesktopModifier>> = {
-  ctrl: "ctrl",
-  control: "ctrl",
-  shift: "shift",
-  alt: "alt",
-  option: "alt",
-  super: "super",
-  cmd: "super",
-  meta: "super",
-  win: "super"
-};
+const MODIFIER_NAMES: ReadonlyMap<string, DesktopModifier> = new Map([
+  ["ctrl", "ctrl"],
+  ["control", "ctrl"],
+  ["shift", "shift"],
+  ["alt", "alt"],
+  ["option", "alt"],
+  ["super", "super"],
+  ["cmd", "super"],
+  ["meta", "super"],
+  ["win", "super"]
+]);
 
-/** The spec's friendly names (matched case-insensitively). */
-const NAMED_KEYS: Readonly<Record<string, number>> = {
-  enter: Keysym.Return,
-  return: Keysym.Return,
-  esc: Keysym.Escape,
-  escape: Keysym.Escape,
-  tab: Keysym.Tab,
-  space: 0x20,
-  backspace: Keysym.BackSpace,
-  delete: Keysym.Delete,
-  del: Keysym.Delete,
-  insert: 0xff63,
-  home: 0xff50,
-  end: 0xff57,
-  pageup: 0xff55,
-  page_up: 0xff55,
-  pagedown: 0xff56,
-  page_down: 0xff56,
-  up: 0xff52,
-  down: 0xff54,
-  left: 0xff51,
-  right: 0xff53,
-  menu: 0xff67,
-  print: 0xff61,
-  capslock: 0xffe5,
-  ...Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`f${i + 1}`, 0xffbe + i]))
-};
+/** Friendly names the keysym table lacks (matched case-insensitively). */
+const NAMED_KEYS: ReadonlyMap<string, number> = new Map([
+  ["enter", Keysym.Return],
+  ["esc", Keysym.Escape],
+  ["del", Keysym.Delete],
+  ["pageup", 0xff55],
+  ["pagedown", 0xff56],
+  ["capslock", 0xffe5]
+]);
 
-/** X keysym names (exact first, then case-insensitive): function, keypad, modifier, media and ASCII punctuation keys. */
+/** X keysym names (matched case-insensitively; no two differ only by case): function, keypad, modifier, media and ASCII punctuation keys. */
 const KEYSYM_NAMES: Readonly<Record<string, number>> = {
   BackSpace: 0xff08,
   Tab: 0xff09,
@@ -211,9 +192,9 @@ function keysymForCodePoint(codePoint: number): number {
 /** One key name of a combo (case-insensitive names; a single character as itself). */
 function parseKeyName(name: string): ComboKey {
   const lower = name.toLowerCase();
-  const modifier = MODIFIER_NAMES[lower];
+  const modifier = MODIFIER_NAMES.get(lower);
   if (modifier) return { kind: "modifier", modifier };
-  const named = NAMED_KEYS[lower];
+  const named = NAMED_KEYS.get(lower);
   if (named !== undefined) return { kind: "keysym", keysym: named };
   const chars = [...name];
   if (chars.length === 1) {
@@ -221,7 +202,7 @@ function parseKeyName(name: string): ComboKey {
     if (isControl(codePoint)) throw new DesktopAutomationError("INVALID_ARGUMENT", `"${name}" is a control character, not a key name`);
     return { kind: "keysym", keysym: keysymForCodePoint(codePoint) };
   }
-  const keysym = KEYSYM_NAMES[name] ?? KEYSYM_NAMES_LOWER.get(lower);
+  const keysym = KEYSYM_NAMES_LOWER.get(lower);
   if (keysym !== undefined) return { kind: "keysym", keysym };
   throw new DesktopAutomationError("INVALID_ARGUMENT", `Unknown key "${name}"`);
 }

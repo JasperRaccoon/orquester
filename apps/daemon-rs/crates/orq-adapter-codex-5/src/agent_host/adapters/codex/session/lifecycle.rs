@@ -5,18 +5,19 @@ use super::{CodexInterruptOptions, CodexSession};
 use async_trait::async_trait;
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::ClientNotificationMethod;
 use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{
-    CodexPeer, CodexPeerHandlers, CodexPeerOptions, CodexServerRequest, CodexTransportClosedError, describe_error,
+    CodexPeer, CodexPeerHandlers, CodexPeerOptions, CodexServerRequest, CodexTransportClosedError,
 };
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::CompleteTurnOptions;
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
-use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
+use orq_agent_host_boxes_1::agent_host::adapter::LeftoversLogger;
 use orq_agent_host_boxes_1::agent_host::boxes::BoxSpawnInput;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{
     ChildExitReason, ProviderChild, SpawnProviderChildOptions, describe_exit, exit_outcome, spawn_provider_child,
 };
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_agent_host_support_1::agent_host::support::stderr::{ClassifiedStderrLine, StderrLineClass};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
-use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversLogger, ProviderLeftoversOptions};
+use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversOptions};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     MCP_APP_EXTENSION_ID, MCP_APP_MIME_TYPE, ProviderRefs, ProviderSession, ProviderSessionStatus, RuntimeErrorClass, RuntimeErrorPayload,
     RuntimeEventBody, RuntimeItemStatus, RuntimeSessionState, RuntimeTaskCompletedStatus, RuntimeTurnState, RuntimeWarningPayload,
@@ -49,17 +50,6 @@ fn redact_codex_auth_frame(frame: &Value) -> Cow<'_, Value> {
     out
 }
 
-/// The adapter's logger, for the leftover sweep.
-struct LeftoversLogger(Rc<dyn AdapterLogger>);
-impl ProviderLeftoversLogger for LeftoversLogger {
-    fn debug(&self, line: &str) {
-        self.0.debug(line, None);
-    }
-    fn warn(&self, line: &str) {
-        self.0.warn(line, None);
-    }
-}
-
 /// The session as its [`CodexPeer`]'s owner.
 struct PeerHandlers(Weak<CodexSession>);
 #[async_trait(?Send)]
@@ -75,14 +65,15 @@ impl CodexPeerHandlers for PeerHandlers {
         session.receive_notification(method, Rc::new(params.cloned().unwrap_or_default()))
     }
     fn on_unknown_frame(&self, frame: &Value, reason: &str) {
-        // Surfaced, NEVER dropped by a catch-all (§10). A warning never ends an active turn.
+        // Surfaced, NEVER dropped by a catch-all. A warning never ends an active turn.
         if let Some(session) = self.0.upgrade() {
-            session.warn(format!("codex: {reason}"), Some(frame.clone()));
+            session.warn(format!("codex: {reason}"), Some(scrub_frame(frame, &session.home_dirs)));
         }
     }
-    fn on_malformed_line(&self, line: &str, error: &Error) {
+    fn on_malformed_line(&self, line: &str) {
         if let Some(session) = self.0.upgrade() {
-            session.warn(format!("codex: unparseable line ({})", describe_error(error)), Some(str16::slice(line, 0, 500).into()));
+            // Never its text: a cut frame can hold a secret under any name, such as a value of an MCP server's env.
+            session.warn("codex: unparseable line", Some(format!("<string len={}>", str16::len(line)).into()));
         }
     }
 }
@@ -90,7 +81,7 @@ impl CodexPeerHandlers for PeerHandlers {
 impl CodexSession {
     /// Spawn the child, handshake, then `thread/resume` or `thread/start`.
     ///
-    /// Every wait here is bounded and an expired deadline KILLS the child rather than leaving the thread `starting` forever (§3.1).
+    /// Every wait here is bounded and an expired deadline KILLS the child rather than leaving the thread `starting` forever.
     pub fn start(self: &Rc<Self>) -> Promise<Result<ProviderSession>> {
         let session = self.clone();
         rt::spawn(async move { session.open_session().await })
@@ -99,7 +90,7 @@ impl CodexSession {
     async fn open_session(self: &Rc<Self>) -> Result<ProviderSession> {
         // Exactly `app-server`. The registry row's `--yolo` is the terminal CLI's flag (`app-server` does not take it); the runtime mode rides
         // the protocol instead: `approvalPolicy`, `approvalsReviewer` and the sandbox go on `thread/start`, on `thread/resume` and on every
-        // `turn/start` (§4.4).
+        // `turn/start`.
         let options = &self.options;
         let (command, args, env, cwd) = (options.bin.clone(), vec!["app-server".to_owned()], options.env.clone(), options.cwd.clone());
         let child = match &options.box_ {
@@ -117,7 +108,6 @@ impl CodexSession {
                 env: options.env.clone(),
                 label: "codex".to_owned(),
                 logger: Rc::new(LeftoversLogger(options.context.logger.clone())),
-                grace_ms: None,
             });
             self.leftovers.replace(Some(leftovers.clone()));
             leftovers.watch_group(child.pid).detach();
@@ -155,7 +145,7 @@ impl CodexSession {
                     "capabilities": {
                         "experimentalApi": true,
                         "requestAttestation": false,
-                        // MCP Apps (SEP-1724 extension negotiation, spec 2026-10-14 §3): Codex's MCP client declares the UI extension to the
+                        // MCP Apps (SEP-1724 extension negotiation): Codex's MCP client declares the UI extension to the
                         // user's servers only when its own client does, so servers attach their UI resources and Codex names them on the call's
                         // item.
                         "extensions": { MCP_APP_EXTENSION_ID: { "mimeTypes": [MCP_APP_MIME_TYPE] } },
@@ -176,7 +166,7 @@ impl CodexSession {
             && home != Some(&profile.codex_home)
             && home != profile.codex_home_real.as_deref()
         {
-            // A profile thread that is not running in its prepared home would load the account's global setup: refuse it (spec §2 anti-goals)
+            // A profile thread that is not running in its prepared home would load the account's global setup: refuse it
             // rather than warn.
             return Err(Error::new(
                 "This chat's Agent Profile could not be applied: Codex did not start in the profile's prepared home, so the agent was not started.",
@@ -207,7 +197,7 @@ impl CodexSession {
         Ok(self.summary())
     }
 
-    /// Stop the session on purpose. Settles everything first (§4.1), then waits for the child's end. Idempotent: every call shares the first's
+    /// Stop the session on purpose. Settles everything first, then waits for the child's end. Idempotent: every call shares the first's
     /// promise. Never fails.
     pub fn stop(self: &Rc<Self>) -> Promise<()> {
         let closed = self.closed_promise.borrow().clone();
@@ -233,18 +223,19 @@ impl CodexSession {
         closed
     }
 
-    /// §3.1, the whole rule in one place: a dead child never leaves a running turn. Every parked request is failed (each card's one `withdrawn`
+    /// The whole rule in one place: a dead child never leaves a running turn. Every parked request is failed (each card's one `withdrawn`
     /// row), the open items close, the turn is settled, every live task is closed `stopped`, and only THEN is `session.exited` emitted.
     fn handle_exit(self: &Rc<Self>, reason: &ChildExitReason) {
         if self.exit_handled.replace(true) {
             return;
         }
+        self.pending_compaction.take();
         let leftovers = self.leftovers.borrow().clone();
         if let Some(leftovers) = leftovers {
             leftovers.sweep().detach();
         }
         self.disarm_liveness_watchdog();
-        // The child that held the credential is gone (design 2026-10-14 §1.2).
+        // The child that held the credential is gone.
         if let Some(tools) = &self.options.session_tools {
             (tools.revoke)();
         }
@@ -254,7 +245,7 @@ impl CodexSession {
 
         let outcome = exit_outcome(reason, self.host_initiated_close.get());
         let failed = outcome.status == RuntimeSessionState::Error;
-        let excerpt = self.stderr.excerpt();
+        let excerpt = str16::trim(&self.stderr.excerpt()).to_owned();
 
         // 0. Fail every request still parked on the dead transport (each card's one `withdrawn` row, on its own stamps) and make every later call
         //    fail fast. FIRST, as Claude's, Grok's and OpenCode's teardowns withdraw theirs before the turn settles: a question on the dying turn is
@@ -268,7 +259,7 @@ impl CodexSession {
         self.release_goal_waiters(true);
 
         // 1. Close every item the dead child left `inProgress`. A SIGTERM'd child writes not one further byte (fixtures README obs. 16), so no
-        //    `item/completed` is ever coming and the timeline would keep a command row spinning for ever (R3 finding 1). Before the turn row, so the
+        //    `item/completed` is ever coming and the timeline would keep a command row spinning for ever. Before the turn row, so the
         //    tool never outlives the turn that owns it.
         for draft in self.normaliser.close_open_items(RuntimeItemStatus::Failed, None, None) {
             self.emit(draft);
@@ -298,15 +289,17 @@ impl CodexSession {
         // 3. Close every live task; the roster folds `stopped` to `interrupted`.
         self.close_live_tasks();
 
-        // 4. Only now the exit itself.
-        self.set_status(if failed { ProviderSessionStatus::Error } else { ProviderSessionStatus::Stopped });
+        // 4. Only now the exit itself: an error's reason ends with the (redacted) stderr tail, which is what explains it.
+        let mut exit_reason = outcome.reason;
         if failed {
-            let reason = outcome.reason.clone().unwrap_or_default();
-            self.last_error.replace(Some(if excerpt.is_empty() { reason } else { format!("{reason}\n{excerpt}") }));
+            let parts = [exit_reason.unwrap_or_default(), excerpt];
+            exit_reason = Some(parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n"));
+            self.last_error.replace(exit_reason.clone());
         }
+        self.set_status(if failed { ProviderSessionStatus::Error } else { ProviderSessionStatus::Stopped });
         // Recovery is `thread/resume` against the persisted rollout file: the conversation survives the process (fixtures README observation 16).
         let recoverable = self.provider_thread_id.borrow().is_some();
-        self.emit_body(RuntimeEventBody::SessionExited(SessionExitedPayload { reason: outcome.reason, recoverable, exit_kind: outcome.exit_kind }));
+        self.emit_body(RuntimeEventBody::SessionExited(SessionExitedPayload { reason: exit_reason, recoverable, exit_kind: outcome.exit_kind }));
         (self.options.on_closed)(self);
     }
 

@@ -1,20 +1,19 @@
 /**
- * The tab's outbox (§7.4): everything this tab has on its way out — every
+ * The tab's outbox: everything this tab has on its way out — every
  * composer send still in flight and every queued message not yet delivered —
  * kept with its `commandId` until it settles, so a reload of the tab can
  * finish what the page it replaced started.
  *
  * `submit` clears the draft before a send leaves, so the draft cannot hold a
  * message that is on its way (a reload would resurrect it beside the post),
- * and a queued message lives in the thread store. Before this, a reload lost
- * both: a send came back only if its post had reached the host, and the queue
- * not at all. Now the thread store writes here as it sends and queues, and the
- * thread's first store after a reload takes what the previous page left for
- * its thread (`adoptOutboxLeftovers`): a send is re-posted under the SAME
- * `commandId` — the host's receipt makes a delivered one a no-op (§6.2) — or,
- * past {@link OUTBOX_REPLAY_MAX_AGE_MS}, comes back to the draft; the queue
- * comes back as it was — held for the user's Send now when nobody has seen it
- * for {@link OUTBOX_QUEUE_ABSENCE_MAX_MS}.
+ * and a queued message lives only in the thread store's memory. The thread
+ * store writes here as it sends and queues, and the thread's first store after
+ * a reload takes what the previous page left for its thread
+ * (`adoptOutboxLeftovers`): a send is re-posted under the SAME `commandId` —
+ * the host's receipt makes a delivered one a no-op — or, past
+ * {@link OUTBOX_REPLAY_MAX_AGE_MS}, comes back to the draft; the queue comes
+ * back as it was — held for the user's Send now when nobody has seen it for
+ * {@link OUTBOX_QUEUE_ABSENCE_MAX_MS}.
  *
  * `sessionStorage`, not `localStorage`: per tab. A reload of this tab resumes
  * it; another tab — a second window on the same thread — never replays it,
@@ -64,9 +63,12 @@ import {
   parsePersistedContextRecords
 } from "../../../lib/agent-chat/composer.logic";
 import type { QueuedComposerMessage } from "../../../lib/agent-chat/contracts";
+import { isRecord } from "../../../lib/json-record";
+import { randomId } from "../../../lib/random-id";
+import { timeOf } from "../../../lib/relative-time";
 
 /** The tab's `sessionStorage` key. */
-const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
+export const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
 
 /**
  * How long after its post a send may still be re-posted under its own
@@ -161,14 +163,8 @@ interface OutboxDocument {
   shown: Record<string, number>;
 }
 
-function mintPageId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `page-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-}
-
 /** This page's id: every entry it writes or adopts carries it. */
-const pageId = mintPageId();
+const pageId = randomId("page");
 
 function commandIdOf(entry: OutboxEntry): string {
   return entry.kind === "send" ? entry.commandId : entry.message.commandId;
@@ -200,11 +196,7 @@ export function outboxQueueFresh(input: {
   queuedAt: string;
   now: number;
 }): boolean {
-  const queuedAt = Date.parse(input.queuedAt);
-  const seen = Math.max(
-    input.shownAt ?? Number.NEGATIVE_INFINITY,
-    Number.isFinite(queuedAt) ? queuedAt : Number.NEGATIVE_INFINITY
-  );
+  const seen = Math.max(input.shownAt ?? Number.NEGATIVE_INFINITY, timeOf(input.queuedAt));
   if (!Number.isFinite(seen)) return false;
   const absence = input.now - seen;
   return absence >= 0 && absence <= OUTBOX_QUEUE_ABSENCE_MAX_MS;
@@ -213,11 +205,6 @@ export function outboxQueueFresh(input: {
 // ---------------------------------------------------------------------------
 // Load (field-wise, with a fallback)
 // ---------------------------------------------------------------------------
-
-type UnknownRecord = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isId = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
@@ -241,7 +228,7 @@ function parseModelSelection(value: unknown): ModelSelection | undefined {
     ...(typeof value.instanceId === "string" ? { instanceId: value.instanceId } : {}),
     model: value.model,
     // Kept as present or absent, as it was posted: a selection is compared
-    // whole when a Claude session decides whether to restart (§3.4).
+    // whole when a Claude session decides whether to restart.
     ...(Array.isArray(value.options)
       ? {
           options: value.options
@@ -489,7 +476,7 @@ export function writeOutboxQueue(
 /**
  * A held message put at the FRONT of this page's queue of a thread — a queued
  * send that failed while no store generation of the thread was live, whose
- * queue is then only here (§7.4): the next generation starts from it, the
+ * queue is then only here: the next generation starts from it, the
  * message first, so nothing queued behind it drains ahead of it. `behind`
  * names the messages (by id) it must follow, as `holdAtFront` has it: sends
  * failing one after the other keep the order they were posted in. `false`

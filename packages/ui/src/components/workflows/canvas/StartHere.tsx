@@ -14,6 +14,7 @@ import { cn } from "../../../lib/cn";
 import { accentClass } from "../../../lib/workflows/catalog-ui";
 import { createFromTemplate, WORKFLOW_TEMPLATES, type WorkflowTemplateId } from "../../../lib/workflows/templates";
 import { blockGlyph } from "../AddBlockMenu";
+import { FOCUS_RING } from "../ui/controls";
 import { noteSize } from "./note-size";
 
 /** Short names: four sit side by side on a phone. */
@@ -25,9 +26,9 @@ const FIRST_STEPS: readonly { type: WorkflowNodeType; label: string }[] = [
 ];
 
 const TEMPLATE_ICONS: Record<WorkflowTemplateId, LucideIcon> = {
-  "nightly-agent-task": CalendarClock,
-  "jira-ticket-fixer": Ticket,
-  "release-tag-reviewer": Tag
+  "nightly-agent": CalendarClock,
+  "jira-fixer": Ticket,
+  "release-reviewer": Tag
 };
 
 /**
@@ -59,8 +60,6 @@ export function applyStarter(draft: Workflow, id: WorkflowTemplateId, mintId: ()
   return { ...draft, nodes: [...notes, ...nodes], edges: starter.edges };
 }
 
-const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
-
 /** The first steps, in one press each. */
 export const FirstSteps: React.FC<{ onPick: (type: WorkflowNodeType) => void; className?: string }> = ({ onPick, className }) => (
   <div role="group" aria-label="Add the first step" className={cn("grid grid-cols-4 gap-1.5", className)}>
@@ -74,7 +73,7 @@ export const FirstSteps: React.FC<{ onPick: (type: WorkflowNodeType) => void; cl
           "flex min-w-0 flex-col items-center gap-2 rounded-lg bg-neutral-800/50 px-1 pb-2 pt-3 text-xs font-medium text-neutral-200",
           "transition-[background-color,transform] duration-150 active:scale-[0.98] can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-50 motion-reduce:transition-none",
           accentClass(type),
-          FOCUS
+          FOCUS_RING
         )}
       >
         <span aria-hidden className="text-[rgb(var(--wf-accent))]">
@@ -98,7 +97,7 @@ export const Starters: React.FC<{ onPick: (id: WorkflowTemplateId) => void; clas
           onClick={() => onPick(template.id)}
           className={cn(
             "flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 active:bg-neutral-800 can-hover:hover:bg-neutral-800/70 coarse:min-h-14",
-            FOCUS
+            FOCUS_RING
           )}
         >
           <Icon size={16} aria-hidden className="shrink-0 text-neutral-400" />

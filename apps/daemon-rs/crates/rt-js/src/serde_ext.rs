@@ -1,4 +1,5 @@
 //! Serde helpers for fields whose TypeScript type has no direct serde equivalent.
+use indexmap::IndexMap;
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
@@ -58,18 +59,95 @@ pub mod double_option {
         Option::<T>::deserialize(d).map(Some)
     }
 }
+/// A JSON value of which only an object reads as a struct: serde also takes a list, as the struct's fields in order.
+struct Json(Value);
+impl<'de> Deserializer<'de> for Json {
+    type Error = serde_json::Error;
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_any(visitor)
+    }
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if self.0.is_array() {
+            return Err(serde::de::Error::invalid_type(serde::de::Unexpected::Seq, &visitor));
+        }
+        self.0.deserialize_struct(name, fields, visitor)
+    }
+    fn deserialize_option<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        if self.0.is_null() { visitor.visit_none() } else { visitor.visit_some(self) }
+    }
+    fn deserialize_newtype_struct<V: serde::de::Visitor<'de>>(self, _: &'static str, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_newtype_struct(self)
+    }
+    fn deserialize_enum<V: serde::de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_enum(name, variants, visitor)
+    }
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit unit_struct seq tuple
+        tuple_struct map identifier ignored_any
+    }
+}
+/// `value` as the tolerant readers take it: `None` for the wrong shape.
+pub fn read<T: DeserializeOwned>(value: Value) -> Option<T> {
+    T::deserialize(Json(value)).ok()
+}
 /// A tolerated field: a value of the wrong shape reads as `T::default()`. `#[serde(default, deserialize_with = "rt::serde_ext::lenient")]`.
 /// On an `Option<T>` field a wrong shape is `None`.
 pub fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
-    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+    Ok(read(Value::deserialize(d)?).unwrap_or_default())
+}
+/// A required field of an enum without a default of its own: the fallback, for a missing one, and the reader that takes it
+/// for a spelling this build does not know.
+#[macro_export]
+macro_rules! lenient_enum {
+    ($(#[$meta:meta])* $fallback:ident, $read:ident: $name:ident::$variant:ident) => {
+        $(#[$meta])*
+        const fn $fallback() -> $name {
+            $name::$variant
+        }
+        fn $read<'de, D: $crate::origin::serde::Deserializer<'de>>(d: D) -> ::std::result::Result<$name, D::Error> {
+            Ok($crate::serde_ext::lenient::<D, Option<$name>>(d)?.unwrap_or($name::$variant))
+        }
+    };
 }
 /// A tolerated list: entries of the wrong shape are dropped, anything that is no array is empty.
 /// `#[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]`.
 pub fn lenient_vec<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
     Ok(match Value::deserialize(d)? {
-        Value::Array(list) => list.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect(),
+        Value::Array(list) => list.into_iter().filter_map(read).collect(),
         _ => Vec::new(),
     })
+}
+/// [`lenient_vec`] for `x?: T[]`: anything that is no array is absent.
+pub fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
+    let value = Value::deserialize(d)?;
+    Ok(if value.is_array() { lenient_vec(value).ok() } else { None })
+}
+/// [`lenient_list`] for an optional map: entries of the wrong shape are dropped, anything that is no object is absent.
+pub fn lenient_map_opt<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<IndexMap<String, T>>, D::Error> {
+    let Value::Object(entries) = Value::deserialize(d)? else { return Ok(None) };
+    Ok(Some(entries.into_iter().filter_map(|(key, value)| Some((key, read(value)?))).collect()))
+}
+/// [`lenient`] for `x?: T | null`: `null` is `Some(None)`, a value of the wrong shape is absent.
+pub fn lenient_nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Ok(read(Value::deserialize(d)?))
+}
+/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
+pub fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(crate::json::int(&Value::deserialize(d)?))
+}
+/// [`lenient_int_opt`] for a required count: any other shape is 0.
+pub fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(lenient_int_opt(d)?.unwrap_or_default())
 }
 /// `T | null` whose key must be there: serde alone reads a missing key as `None`. `#[serde(deserialize_with = "rt::serde_ext::required_nullable")]`.
 pub fn required_nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {

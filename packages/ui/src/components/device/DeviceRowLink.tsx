@@ -1,14 +1,14 @@
 /**
- * A device tool's chat row extras (devices spec §10.3): **Show device**, which brings the Device
+ * A device tool's chat row extras: **Show device**, which brings the Device
  * panel up on the lease the call used, and the thumbnail of a screenshot the daemon kept (loaded
  * from the authenticated screenshot route with a query token, like a desktop socket). The app's
  * chat host hands them to the timeline's tool rows (`ChatHost.deviceRows`).
  */
 
 import React from "react";
-import { ImageOff, Smartphone } from "lucide-react";
+import { Smartphone } from "lucide-react";
 
-import { Modal, ModalCloseButton } from "../ui/modal";
+import { ScreenshotThumb } from "../ui/screenshot-thumb";
 
 import { deviceRoutes, type DeviceLeaseSummary, type DeviceToolReference } from "@orquester/api";
 
@@ -65,54 +65,12 @@ export function DeviceShowButton({ link, sessionId }: { link: DeviceToolReferenc
 /** A kept screenshot's thumbnail under the row; nothing off HTTP (no media URL). */
 export function DeviceScreenshotThumb({ link, name }: { link: DeviceToolReference; name: string | undefined }): React.ReactElement | null {
   const api = useAppStore((state) => state.api);
-  const [failed, setFailed] = React.useState(false);
-  const [open, setOpen] = React.useState(false);
   const { leaseId, screenshotId } = link;
   const url = React.useMemo(
     () => (api && leaseId && screenshotId ? api.deviceImageUrl(deviceRoutes.screenshot(leaseId, screenshotId)) : null),
     [api, leaseId, screenshotId]
   );
-  React.useEffect(() => setFailed(false), [url]);
   if (!url) return null;
   const label = `Screenshot of ${name ?? link.name ?? "the device"}`;
-  if (failed) {
-    return (
-      <div className="ms-7 mt-1 inline-flex items-center gap-1 text-micro text-neutral-500" data-device-screenshot="unavailable">
-        <ImageOff size={11} aria-hidden />
-        Screenshot unavailable
-      </div>
-    );
-  }
-  // The full image opens in the app (a modal), never in a tab: the URL carries the bearer.
-  return (
-    <>
-      <button
-        type="button"
-        title={`${label} — view full size`}
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen(true);
-        }}
-        onKeyDown={(event) => event.stopPropagation()}
-        className="ms-7 mt-1 block w-fit rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        data-device-screenshot={screenshotId}
-      >
-        <img
-          src={url}
-          alt={label}
-          loading="lazy"
-          decoding="async"
-          onError={() => setFailed(true)}
-          className="max-h-40 max-w-[min(100%,20rem)] rounded-md border border-neutral-800 object-contain"
-        />
-      </button>
-      <Modal open={open} onClose={() => setOpen(false)} className="w-auto max-w-[min(92vw,56rem)] flex-col p-3">
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <p className="min-w-0 truncate text-sm font-medium text-neutral-100" title={label}>{label}</p>
-          <ModalCloseButton onClose={() => setOpen(false)} />
-        </div>
-        <img src={url} alt={label} className="max-h-[calc(100dvh-8rem)] min-h-0 max-w-full rounded-md object-contain" />
-      </Modal>
-    </>
-  );
+  return <ScreenshotThumb url={url} label={label} maxWidthClass="max-w-[min(92vw,56rem)]" />;
 }

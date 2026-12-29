@@ -7,10 +7,10 @@
 use indexmap::IndexSet;
 use futures::StreamExt;
 use orq_api_5::api_pkg::{AgentConversationHome, AgentConversationSummary};
-use rt::fs::{self, Dirent, ReadStream, ReadStreamOptions};
+use rt::fs::{self, Dirent, ReadStreamOptions};
 use rt::json::{Map, Value};
 use rt::path::{basename, join};
-use rt::readline::{Interface, InterfaceOptions, Lines, create_interface_with};
+use rt::stream::ReadableIterator;
 use rt::{Result, date, env, str16};
 use std::future::Future;
 
@@ -33,20 +33,20 @@ const GROK_MAX_SESSIONS: usize = 500;
 const READ_CONCURRENCY: usize = 16;
 
 /// [`list_agent_conversations`]'s options.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentConversationOptions {
-    /// `<appdir>/daemon`. Supplying it lets the scan see MANAGED agent homes as well as the daemon's own HOME.
-    pub daemon_dir: Option<String>,
-    /// The managed account ids the daemon has registered. When given, only their homes are scanned: a home left behind by a deleted
-    /// account (a CLI still running under it re-creates the path) is not an account, and a resume offered under it would name an id the
+    /// `<appdir>/daemon`: where the MANAGED agent homes are, scanned as well as the daemon's own HOME.
+    pub daemon_dir: String,
+    /// The managed account ids the daemon has registered. Only their homes are scanned: a home left behind by a deleted account
+    /// (a CLI still running under it re-creates the path) is not an account, and a resume offered under it would name an id the
     /// daemon cannot launch.
-    pub account_ids: Option<IndexSet<String>>,
+    pub account_ids: IndexSet<String>,
 }
 
 /// Every agent's conversations for `project_path` (an absolute path), newest first. Listers run concurrently; a failing one contributes
 /// nothing.
 pub async fn list_agent_conversations(project_path: &str, opts: AgentConversationOptions) -> Vec<AgentConversationSummary> {
-    let roots = agent_home_roots(opts.daemon_dir.as_deref(), opts.account_ids.as_ref()).await;
+    let roots = agent_home_roots(&opts.daemon_dir, &opts.account_ids).await;
     let (claude, codex, grok) =
         futures::join!(list_claude(project_path, &roots.claude), list_codex(project_path, &roots.codex), list_grok(project_path, &roots.grok));
     let mut rows: Vec<AgentConversationSummary> = [claude, codex, grok].into_iter().flat_map(|listed| listed.unwrap_or_default()).collect();
@@ -96,8 +96,7 @@ struct AgentHomeRoots {
 /// Scanning only the daemon's own HOME would hide most of it: a session launched under a MANAGED ACCOUNT runs with a relocated home
 /// (`CLAUDE_CONFIG_DIR`/`CODEX_HOME`/`GROK_HOME` → `<daemon_dir>/agent-accounts/<family>/<id>/home`), the same set the agent hooks are
 /// installed into. Best-effort throughout: an unreadable dir simply contributes no roots.
-async fn agent_home_roots(daemon_dir: Option<&str>, account_ids: Option<&IndexSet<String>>) -> AgentHomeRoots {
-    let daemon_dir = daemon_dir.filter(|dir| !dir.is_empty());
+async fn agent_home_roots(daemon_dir: &str, account_ids: &IndexSet<String>) -> AgentHomeRoots {
     let (claude, codex, grok) = futures::join!(
         family_roots("CLAUDE_CONFIG_DIR", "claude", daemon_dir, account_ids),
         family_roots("CODEX_HOME", "codex", daemon_dir, account_ids),
@@ -106,19 +105,16 @@ async fn agent_home_roots(daemon_dir: Option<&str>, account_ids: Option<&IndexSe
     AgentHomeRoots { claude, codex, grok }
 }
 
-async fn family_roots(home_variable: &str, family: &str, daemon_dir: Option<&str>, account_ids: Option<&IndexSet<String>>) -> Vec<AgentHomeRoot> {
+async fn family_roots(home_variable: &str, family: &str, daemon_dir: &str, account_ids: &IndexSet<String>) -> Vec<AgentHomeRoot> {
     let system = env::truthy(home_variable).unwrap_or_else(|| join(&[&rt::os::homedir(), &format!(".{family}")]));
     let mut roots = vec![AgentHomeRoot { dir: system, home: AgentConversationHome::System, account_id: None }];
-    let Some(daemon_dir) = daemon_dir else { return roots };
     let family_dir = join(&[daemon_dir, "agent-accounts", family]);
     for id in subdir_names(&family_dir).await {
-        if account_ids.is_none_or(|known| known.contains(&id)) {
+        if account_ids.contains(&id) {
             let dir = join(&[&family_dir, &id, "home"]);
             roots.push(AgentHomeRoot { dir, home: AgentConversationHome::Account, account_id: Some(id) });
         }
     }
-    let mut seen = IndexSet::new();
-    roots.retain(|root| seen.insert(root.dir.clone()));
     roots
 }
 
@@ -181,14 +177,15 @@ async fn claude_project_dirs(projects_dir: &str, project_path: &str) -> Vec<Stri
     dirs.into_iter().zip(owned).filter_map(|(dir, owned)| owned.then_some(dir)).collect()
 }
 
-/// Whether any transcript in `dir` started in a path the CLI also names `name`.
+/// Whether any transcript in `dir` started in a path the CLI also names `name`. A box may record the path below its own prefix (`C:\orq`,
+/// macOS `/private`), so the end of the name decides.
 async fn claude_dir_started_in(dir: &str, name: &str) -> bool {
     for entry in entries_of(dir).await {
         if !is_transcript(&entry) {
             continue;
         }
         let cwd = claude_transcript_cwd(&join(&[dir, &entry.name])).await.ok().flatten();
-        if cwd.is_some_and(|cwd| claude_dir_name(&cwd) == name) {
+        if cwd.is_some_and(|cwd| claude_dir_name(&cwd).ends_with(name)) {
             return true;
         }
     }
@@ -434,27 +431,35 @@ async fn list_grok(project_path: &str, roots: &[AgentHomeRoot]) -> Result<Vec<Ag
 
 // --- shared helpers ---
 
-/// A file's lines, read lazily: dropping it stops the read, which is the point, as most transcripts are only inspected for their first line.
+/// A JSONL file's lines, read lazily: dropping it stops the read, which is the point, as most transcripts are only inspected for their first
+/// line. Only `\n` ends one: JSON text may hold U+2028 and U+2029, where `rt::readline` breaks too.
 struct FileLines {
-    stream: ReadStream,
-    interface: Interface,
-    lines: Lines,
+    chunks: ReadableIterator,
+    /// What is read and not yet given out, from `at` on.
+    buffer: Vec<u8>,
+    at: usize,
 }
 impl FileLines {
     fn open(path: &str) -> Self {
-        let stream = fs::create_read_stream(path, ReadStreamOptions { utf8: true, ..Default::default() });
-        let interface = create_interface_with(&stream, InterfaceOptions { crlf_delay: Some(i64::MAX), ..Default::default() });
-        let lines = interface.lines();
-        Self { stream, interface, lines }
+        Self { chunks: fs::create_read_stream(path, ReadStreamOptions::default()).iter(), buffer: Vec::new(), at: 0 }
     }
     async fn next(&mut self) -> Option<Result<String>> {
-        self.lines.next().await
-    }
-}
-impl Drop for FileLines {
-    fn drop(&mut self) {
-        self.interface.close();
-        self.stream.destroy();
+        let mut searched = self.at;
+        loop {
+            if let Some(end) = self.buffer[searched..].iter().position(|&byte| byte == b'\n') {
+                let line = String::from_utf8_lossy(&self.buffer[self.at..searched + end]).into_owned();
+                self.at = searched + end + 1;
+                return Some(Ok(line));
+            }
+            self.buffer.drain(..std::mem::take(&mut self.at));
+            searched = self.buffer.len();
+            match self.chunks.next().await {
+                Some(Ok(chunk)) => self.buffer.extend_from_slice(&chunk),
+                Some(Err(error)) => return Some(Err(error)),
+                None if self.buffer.is_empty() => return None,
+                None => return Some(Ok(String::from_utf8_lossy(&std::mem::take(&mut self.buffer)).into_owned())),
+            }
+        }
     }
 }
 
@@ -510,7 +515,7 @@ fn is_str(value: Option<&Value>, text: &str) -> bool {
 
 /// Collapse whitespace to single spaces and clip to MAX_TITLE chars.
 fn summarize(text: &str) -> String {
-    let collapsed = text.split(str16::is_whitespace).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    let collapsed = str16::one_line(text);
     match collapsed.char_indices().nth(MAX_TITLE) {
         Some((end, _)) => format!("{}…", str16::trim_end(&collapsed[..end])),
         None => collapsed,

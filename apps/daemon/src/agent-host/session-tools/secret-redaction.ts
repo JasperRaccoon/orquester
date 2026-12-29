@@ -1,7 +1,7 @@
 /**
  * Agent host — keeping session-tool secrets out of everything the host
- * persists (design `2026-10-14-agent-visuals-and-session-tools-design.md` §5
- * "Secrets"; where the value goes: `@orquester/api` `secret-requests.ts`).
+ * persists (where the value goes:
+ * `@orquester/api` `secret-requests.ts`).
  *
  * A tool whose definition names `secretResultKeys` (`request_secret`) hands
  * the agent a value it must use and the thread must never keep. The value
@@ -28,7 +28,7 @@
  *   shred the transcript wherever the word appears; such values rely on the
  *   shape strip alone. Masking replaces exact occurrences only, so nothing a
  *   user wrote is touched unless it holds the exact value;
- * - **streamed text** — assistant and reasoning deltas, tool output — is
+ * - **streamed text** — assistant and reasoning deltas, tool output, plans — is
  *   masked AFTER ingestion joins the chunks into the rows it writes
  *   ({@link SessionSecretRedactor.maskOutgoing}), holding back the tail that
  *   could still begin a value until the next chunk, the stream's end or the
@@ -43,7 +43,7 @@
  * ({@link SessionSecretRedactor.maskText}) and its proxied requests' answers
  * ({@link SessionSecretRedactor.maskValue}) are masked too.
  *
- * Thread lineage (spec §6): a fork's child is LINKED to its parent
+ * Thread lineage: a fork's child is LINKED to its parent
  * ({@link SessionSecretRedactor.link}): it never holds the parent's values
  * itself, but its rows are masked with the parent's while the host holds
  * them, so the conversation it carries over (a native fork replays the
@@ -57,6 +57,7 @@ import {
   type RuntimeEvent,
   type ThreadActivityItem
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { AppendableDomainEvent } from "../services.ts";
 
@@ -74,6 +75,32 @@ export function isDistinctiveSecret(value: string): boolean {
 }
 
 const MAX_DEPTH = 64;
+
+/**
+ * An event's payload fields that say what it is and which row it belongs to:
+ * the protocol's own vocabulary and ids. Masking one would lose the row or
+ * part it from its call, so a value that occurs in them is left there.
+ */
+const PROTOCOL_FIELDS: ReadonlySet<string> = new Set([
+  "agentId",
+  "agentKind",
+  "class",
+  "decision",
+  "exitKind",
+  "hookId",
+  "itemType",
+  "outcome",
+  "parentAgentId",
+  "parentToolUseId",
+  "requestType",
+  "requestingAgentId",
+  "responseMode",
+  "state",
+  "status",
+  "streamKind",
+  "taskId",
+  "toolUseId"
+]);
 
 /** Thrown past the depth bound: the caller fails closed. */
 class TooDeep extends Error {}
@@ -97,7 +124,35 @@ export function maskSecretValues<T>(value: T, values: readonly string[]): T {
   return mask(value, values, 0) as T;
 }
 
-function mask(value: unknown, values: readonly string[], depth: number): unknown {
+/** The streams ingestion joins into rows {@link SessionSecretRedactor.maskOutgoing} masks. */
+const JOINED_STREAMS: ReadonlySet<unknown> = new Set([
+  "assistant_text",
+  "reasoning_text",
+  "reasoning_summary_text",
+  "plan_text",
+  "command_output",
+  "file_change_output"
+]);
+
+/**
+ * A chunk whose text is masked once joined. Masked alone, a value that ends
+ * in it would hide that a longer value it begins goes on in the next chunk.
+ */
+function isJoinedChunk(event: RuntimeEvent): boolean {
+  return event.type === "turn.proposed.delta" || (event.type === "content.delta" && JOINED_STREAMS.has(event.payload?.streamKind));
+}
+
+/** An event with its payload and its raw frame's masked; its envelope, {@link PROTOCOL_FIELDS} and a joined chunk's text stay. Throws as {@link maskSecretValues}. */
+function maskEvent(event: RuntimeEvent, values: readonly string[]): RuntimeEvent {
+  if (values.length === 0) return event;
+  const payload = isJoinedChunk(event) ? event.payload : mask(event.payload, values, 1, PROTOCOL_FIELDS);
+  const frame = mask(event.raw?.payload, values, 2);
+  if (payload === event.payload && frame === event.raw?.payload) return event;
+  return { ...event, payload, ...(event.raw ? { raw: { ...event.raw, payload: frame } } : {}) } as RuntimeEvent;
+}
+
+/** `keep` names the text fields of `value` itself, not of what it holds, that stay as they are. */
+function mask(value: unknown, values: readonly string[], depth: number, keep?: ReadonlySet<string>): unknown {
   if (typeof value === "string") {
     return replaceAll(value, values);
   }
@@ -121,6 +176,7 @@ function mask(value: unknown, values: readonly string[], depth: number): unknown
   }
   let out: Record<string, unknown> | null = null;
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof entry === "string" && keep?.has(key)) continue;
     const next = mask(entry, values, depth + 1);
     if (next !== entry) {
       out ??= { ...(value as Record<string, unknown>) };
@@ -141,7 +197,7 @@ function isMcpCallEvent(event: RuntimeEvent): boolean {
   return data?.vendorTool === "use_tool" || data?.rawOutput?.type === "MCP";
 }
 
-/** One stream's held-back tail and the last row it came in, to release it as. */
+/** One stream's held-back tail, unmasked, and the last row it came in, to release it as. */
 interface Carry {
   text: string;
   template: AppendableDomainEvent;
@@ -174,6 +230,13 @@ function toolUseIdOf(activity: ThreadActivityItem): string | null {
 
 const TERMINAL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "declined"]);
 
+/** A plan row's text: the whole plan so far, as each row replaces the one before it. */
+function planMarkdownOf(activity: ThreadActivityItem): string | null {
+  if (activity.activityKind !== "turn.proposed.delta" && activity.activityKind !== "turn.proposed.completed") return null;
+  const markdown = (activity.payload as { planMarkdown?: unknown } | null)?.planMarkdown;
+  return typeof markdown === "string" ? markdown : null;
+}
+
 /**
  * The row that ENDS a call's output stream: its `tool.completed`, a denial,
  * or any lifecycle row carrying a terminal status. A running call's
@@ -191,17 +254,19 @@ function endsToolStream(activity: ThreadActivityItem): boolean {
 
 /**
  * Fail closed for an event too deep to walk: top-level text is masked, every
- * nested value is replaced — nothing unchecked is kept.
+ * nested value is replaced — nothing unchecked is kept but {@link PROTOCOL_FIELDS}.
  */
 function closedPayload(payload: unknown, values: readonly string[]): unknown {
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+  if (!isRecord(payload)) {
     return SECRET_REDACTED_TEXT;
   }
   return Object.fromEntries(
-    Object.entries(payload as Record<string, unknown>).map(([key, entry]) => [
+    Object.entries(payload).map(([key, entry]) => [
       key,
       typeof entry === "string"
-        ? replaceAll(entry, values)
+        ? PROTOCOL_FIELDS.has(key)
+          ? entry
+          : replaceAll(entry, values)
         : entry !== null && typeof entry === "object"
           ? SECRET_REDACTED_TEXT
           : entry
@@ -285,7 +350,7 @@ export class SessionSecretRedactor {
     return replaceAll(text, this.valuesFor(threadId, false));
   }
 
-  /** A runtime event as ingestion may see it. Never throws; the same reference when nothing changed. */
+  /** A runtime event as ingestion may see it ({@link isJoinedChunk}: `maskOutgoing` masks those). Never throws; the same reference when nothing changed. */
   redactEvent(event: RuntimeEvent): RuntimeEvent {
     if (event === null || typeof event !== "object" || typeof event.threadId !== "string") {
       return event;
@@ -293,7 +358,7 @@ export class SessionSecretRedactor {
     const mcpCall = isMcpCallEvent(event);
     const values = this.valuesFor(event.threadId, mcpCall);
     try {
-      let out = maskSecretValues(event, values);
+      let out = maskEvent(event, values);
       if (mcpCall) {
         out = stripSecretRequestValues(out);
       }
@@ -322,8 +387,9 @@ export class SessionSecretRedactor {
    * written up to the longest tail that could still begin a value. A tail is
    * released when its stream ends (the message's closing row, the tool's next
    * non-output row) or, with `final`, at the thread's flush. `mintId` names a
-   * release row. Never throws: a row it cannot handle is passed on masked
-   * whole.
+   * release row. A plan's rows each carry the whole plan so far: a running one
+   * is written without that tail, the completed one whole. Never throws: a row
+   * it cannot handle is passed on masked whole.
    */
   maskOutgoing(
     threadId: string,
@@ -341,28 +407,36 @@ export class SessionSecretRedactor {
     const longest = values.reduce((max, value) => Math.max(max, value.length), 0);
     const out: AppendableDomainEvent[] = [];
 
-    /** Join, mask, and split off the tail that could still begin a value. */
-    const step = (key: string, text: string, template: AppendableDomainEvent): string => {
-      const masked = replaceAll((held.get(key)?.text ?? "") + text, values);
-      let hold = "";
-      for (let length = Math.min(longest - 1, masked.length); length > 0; length -= 1) {
-        const suffix = masked.slice(masked.length - length);
-        if (values.some((value) => value.startsWith(suffix))) {
-          hold = suffix;
-          break;
-        }
+    /**
+     * Split off the tail that could still begin a value, and mask the rest.
+     * The tail stays unmasked, as a value in it may be the beginning of a
+     * longer one; it never starts inside a value that is complete.
+     */
+    const split = (text: string): { kept: string; tail: string } => {
+      const masked = replaceAll(text, values);
+      for (let length = Math.min(longest - 1, text.length); length > 0; length -= 1) {
+        const tail = text.slice(text.length - length);
+        if (!values.some((value) => value.length > length && value.startsWith(tail))) continue;
+        const kept = replaceAll(text.slice(0, text.length - length), values);
+        if (kept + replaceAll(tail, values) === masked) return { kept, tail };
       }
-      if (hold.length > 0) held.set(key, { text: hold, template });
+      return { kept: masked, tail: "" };
+    };
+    /** Join a chunk with its stream's held tail, and hold the next one. */
+    const step = (key: string, text: string, template: AppendableDomainEvent): string => {
+      const { kept, tail } = split((held.get(key)?.text ?? "") + text);
+      if (tail.length > 0) held.set(key, { text: tail, template });
       else held.delete(key);
-      return masked.slice(0, masked.length - hold.length);
+      return kept;
     };
     const releaseRow = (key: string): AppendableDomainEvent | null => {
       const carry = held.get(key);
       held.delete(key);
       if (carry === undefined || carry.text.length === 0) return null;
       const template = carry.template;
+      const text = replaceAll(carry.text, values);
       if (template.type === "thread.message-sent") {
-        return { ...template, eventId: mintId(), payload: { ...template.payload, text: carry.text, streaming: true } };
+        return { ...template, eventId: mintId(), payload: { ...template.payload, text, streaming: true } };
       }
       if (template.type === "thread.activity-appended") {
         const activity = template.payload.activity;
@@ -371,7 +445,7 @@ export class SessionSecretRedactor {
           eventId: mintId(),
           payload: {
             ...template.payload,
-            activity: { ...activity, id: mintId(), payload: { ...(activity.payload as object), delta: carry.text } } as ThreadActivityItem
+            activity: { ...activity, id: mintId(), payload: { ...(activity.payload as object), delta: text } } as ThreadActivityItem
           }
         };
       }
@@ -408,6 +482,18 @@ export class SessionSecretRedactor {
               out.push({
                 ...appended,
                 payload: { ...appended.payload, activity: { ...activity, payload: { ...(activity.payload as object), delta: kept } } as ThreadActivityItem }
+              });
+            }
+            continue;
+          }
+          const markdown = planMarkdownOf(activity);
+          if (markdown !== null) {
+            const planMarkdown = activity.activityKind === "turn.proposed.delta" ? split(markdown).kept : replaceAll(markdown, values);
+            // A plan whose whole text is held back waits for its next row.
+            if (planMarkdown.trim().length > 0) {
+              out.push({
+                ...appended,
+                payload: { ...appended.payload, activity: { ...activity, payload: { ...(activity.payload as object), planMarkdown } } as ThreadActivityItem }
               });
             }
             continue;

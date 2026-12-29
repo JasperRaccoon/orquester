@@ -8,22 +8,22 @@ pub enum Mode {
     Block,
     Quoted,
 }
+/// `minContentWidth`: a line keeps at least this many characters after its indent.
+pub const MIN_CONTENT_WIDTH: i64 = 20;
+
 pub struct FoldOptions {
     pub indent_at_start: Option<i64>,
     pub line_width: i64,
-    pub min_content_width: i64,
 }
 
 /// Tries to keep input at up to `line_width` characters, splitting only on spaces not followed by newlines or
 /// spaces unless `mode` is quoted. Lines end in `\n` and start with the indent. The flag tells whether a line overflowed.
 pub fn fold_flow_lines(text: U, indent: usize, mode: Mode, options: &FoldOptions) -> (U, bool) {
-    let &FoldOptions { indent_at_start, line_width, mut min_content_width } = options;
+    let &FoldOptions { indent_at_start, line_width } = options;
     if line_width <= 0 {
         return (text, false);
     }
-    if line_width < min_content_width {
-        min_content_width = 0;
-    }
+    let min_content_width = if line_width < MIN_CONTENT_WIDTH { 0 } else { MIN_CONTENT_WIDTH };
     let ilen = indent as i64;
     let end_step = (1 + min_content_width).max(1 + line_width - ilen);
     if text.len() as i64 <= end_step {

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/session.ts
 //!
-//! Agent host: one OpenCode thread session (spec §4.1, §4.5 OpenCode).
+//! Agent host: one OpenCode thread session.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/OpenCodeAdapter.ts`: session create/resume/fork, `promptAsync`, the three
 //! completion machines, the permission/question round-trips, interrupt with descendant abort, native compaction and the fork-based rollback.
@@ -20,13 +20,14 @@ use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::{
 };
 use orq_adapter_codex_3::agent_host::adapters::opencode::state::{
     CreateSessionStateInput, OpenCodeAdmissionIdle, OpenCodeCancellation, OpenCodeIdleReconciliation, OpenCodePromptAdmission, OpenCodeSessionState,
-    claim_prompt, create_session_state, end_interruption, open_turn, repoint_session, take_turn_token_usage,
+    add_related_session, claim_prompt, create_session_state, end_interruption, open_turn, repoint_session, take_turn_token_usage,
 };
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::{OpenCodeClient, OpenCodeHttpError, OpenCodeRequestOptions, is_open_code_not_found};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::normalize::{
-    CloseChildAgentsScope, NormalizeContext, NormalizeResult, NormalizerEmitter, NormalizerSignal, OpenCodeHeldRequest, OpenCodeHeldRequestType,
-    REWIND_LEFT_BEHIND_REASON, close_child_work_left_behind, close_live_child_agents, emit_terminal_permission, emit_terminal_question,
-    end_interruption_if_new_run, has_live_child_agents, normalize_open_code_event, open_held_request, open_permission_card, settle_child_survival,
+    CloseChildAgentsScope, NormalizeContext, NormalizeResult, NormalizerEmitter, NormalizerEventBase, NormalizerSignal, OpenCodeHeldRequest,
+    OpenCodeHeldRequestType, REWIND_LEFT_BEHIND_REASON, close_child_work_left_behind, close_live_child_agents, emit_terminal_permission,
+    emit_terminal_question, end_interruption_if_new_run, has_live_child_agents, normalize_open_code_event, open_held_request, open_permission_card,
+    settle_child_survival,
 };
 use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::{
     CreateSessionBody, ForkBody, OpenCodeMessageWithParts, OpenCodePartInput, PromptAsyncBody, PromptAsyncModel, SessionCommandBody, SummarizeBody,
@@ -46,10 +47,10 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
 };
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ApprovalDecision, AttachmentRef, InteractionMode, ModelSelection, ProviderRefs, ProviderSession, ProviderSessionStatus, ProviderThreadTurnSnapshot,
-    RuntimeErrorClass, RuntimeErrorPayload, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeEventRaw, RuntimeEventRawSource, RuntimeMode,
-    RuntimeSessionExitKind, RuntimeSessionState, RuntimeTurnState, RuntimeWarningPayload, SessionExitedPayload, SessionStartedPayload,
-    SessionStateChangedPayload, ThreadSnapshot, ThreadStartedPayload, TurnAbortedPayload, TurnCompletedPayload, TurnStartedPayload,
+    ApprovalDecision, AttachmentRef, InteractionMode, ModelSelection, ProviderSession, ProviderSessionStatus, ProviderThreadTurnSnapshot,
+    RuntimeErrorClass, RuntimeErrorPayload, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeMode, RuntimeSessionExitKind,
+    RuntimeSessionState, RuntimeTurnState, RuntimeWarningPayload, SessionExitedPayload, SessionStartedPayload, SessionStateChangedPayload,
+    ThreadSnapshot, ThreadStartedPayload, TurnAbortedPayload, TurnCompletedPayload, TurnStartedPayload,
 };
 use orq_github_links_1::agent_host::adapters::opencode::util::{Mutex, backoff_ms, delay, for_each_limited};
 use rt::abort::AbortController;
@@ -66,7 +67,7 @@ use std::task::Poll;
 
 use super::sse::read_sse_frames;
 
-// --- Constants §4.5 pins ---
+// --- Constants ---
 
 /// The cursor shape; a wrong version or empty id means "no resume", never an error.
 const OPENCODE_RESUME_VERSION: i64 = 1;
@@ -79,7 +80,7 @@ const ADMISSION_MAX_ATTEMPTS: i64 = 5;
 /// Ancestry retries for a terminal request frame.
 const ANCESTRY_TERMINAL_MAX_ATTEMPTS: i64 = 5;
 /// Ancestry retries for an `*.asked` frame. T3 retries these forever, which is safe only with a per-thread server; ours is per project, so a
-/// co-tenant thread's ask would otherwise poll for the session's whole life (§3.2).
+/// co-tenant thread's ask would otherwise poll for the session's whole life.
 const ANCESTRY_ASKED_MAX_ATTEMPTS: i64 = 12;
 /// OpenCode ingests the four image mimes, `text/*` and PDF natively (under the cap below, judged on the size the host STAT'd and stamped on the
 /// ref); anything else rides as a path line in the text (`attachment_lines.rs`).
@@ -154,11 +155,10 @@ fn selected_option(selection: &ModelSelection, id: &str) -> Option<String> {
     option.value.as_str().map(str16::trim).filter(|value| !value.is_empty()).map(str::to_owned)
 }
 
-/// The per-turn `system` addendum. `session.command` accepts none, so a native slash command runs without it (§4.6.5): a documented gap, not a
+/// The per-turn `system` addendum. `session.command` accepts none, so a native slash command runs without it: a documented gap, not a
 /// bug.
 fn build_runtime_instructions(model: &str) -> String {
-    let single = re!(r"\s+", "g").replace(model, " ");
-    let single = str16::trim(&single);
+    let single = str16::one_line(model);
     let model_info = if !single.is_empty() && single != "auto" { format!(", as {single}") } else { String::new() };
     format!(
         "<runtime_info>In case you're asked: you are running inside Orquester's agent chat through the OpenCode harness{model_info}. No need to mention this otherwise. You can embed images in your response using Markdown with absolute file paths.</runtime_info>"
@@ -176,6 +176,8 @@ pub struct OpenCodeThreadSessionDeps {
     /// `(thread_id)`, called exactly once: after `session.exited` has been emitted, or, for a server recycle
     /// ([`OpenCodeThreadSession::detach_for_recycle`]), when the idle session is let go of with no exit at all.
     pub on_closed: Rc<dyn Fn(&str)>,
+    /// `(thread_id)`: something [`OpenCodeThreadSession::is_idle_for_recycle`] waits for ended without necessarily emitting an event.
+    pub on_settled: Rc<dyn Fn(&str)>,
 }
 
 /// [`OpenCodeThreadSession::start`]'s input. No `Debug`: `session_tools` holds a credential.
@@ -189,19 +191,19 @@ pub struct StartOpenCodeSessionInput {
     pub resume_cursor: Option<Value>,
     /// Fail rather than fall back to a fresh or a forked session.
     pub require_resume: bool,
-    /// `provider/model` → `limit.context` off the server's catalogue (§7.6). Passed whole rather than as the one resolved number so an in-session
+    /// `provider/model` → `limit.context` off the server's catalogue. Passed whole rather than as the one resolved number so an in-session
     /// model switch re-points the meter's denominator without another HTTP read.
     pub context_limits: Option<Rc<IndexMap<String, i64>>>,
     /// Released by the session when it stops. A failed [`OpenCodeThreadSession::start`] leaves it to the caller unless the session had already
     /// been made; a second release does nothing.
     pub server: Rc<OpenCodeServerHandle>,
-    /// The thread's own session-tool server (design 2026-10-14 §1.2), present only when a toolkit is registered and its credential was issued
+    /// The thread's own session-tool server, present only when a toolkit is registered and its credential was issued
     /// (`session_tools.rs`).
     pub session_tools: Option<OpenCodeSessionToolsLaunch>,
     /// The host has session tools at all: the ruleset hides every thread's session-tool servers even when this thread got none of its own.
     pub isolate_session_tools: bool,
-    /// MCP servers this thread's session denies (§12.1), with or without its own grant. `None`: `session_tools`' own list.
-    pub denied_mcp_servers: Option<Vec<String>>,
+    /// MCP servers this thread's session denies, with or without its own grant.
+    pub denied_mcp_servers: Vec<String>,
 }
 impl StartOpenCodeSessionInput {
     /// The required fields; everything else absent.
@@ -224,7 +226,7 @@ impl StartOpenCodeSessionInput {
             server,
             session_tools: None,
             isolate_session_tools: false,
-            denied_mcp_servers: None,
+            denied_mcp_servers: vec![],
         }
     }
 }
@@ -286,6 +288,7 @@ pub struct OpenCodeThreadSession {
     first_connection: Deferred<()>,
     /// Resolves once the stop runs, so shared-promise listeners can detach.
     closed_deferred: Deferred<()>,
+    /// The ancestry probes under way (`resolve_ancestry`) and the attempts each has made.
     ancestry_attempts: RefCell<IndexMap<String, i64>>,
     /// The interrupts under way (`as_interrupt`), each settling when it ends; compared with `Promise::ptr_eq`.
     interrupt_flights: RefCell<Vec<Promise<()>>>,
@@ -311,7 +314,7 @@ pub struct OpenCodeThreadSession {
     isolate_session_tools: bool,
     /// The denied servers whose `<name>_*` rule every ruleset carries (`resolve_open_code_denials`).
     denied_rules: RefCell<Vec<String>>,
-    /// Every MCP server this thread denies (§12.1): disconnected again at every turn start.
+    /// Every MCP server this thread denies: disconnected again at every turn start.
     denied_servers: Vec<String>,
 }
 
@@ -322,7 +325,7 @@ impl OpenCodeThreadSession {
     ///
     /// Resume re-adopts the upstream session id. Same directory: reuse in place **and re-assert the ruleset** (a runtime-mode change would
     /// otherwise leave the session on its original permissions); different directory: fork into the requested one, which preserves history. Only a
-    /// **structurally confirmed 404** falls through to a fresh session (§4.5), and with `require_resume` nothing does.
+    /// **structurally confirmed 404** falls through to a fresh session, and with `require_resume` nothing does.
     pub fn start(deps: OpenCodeThreadSessionDeps, input: StartOpenCodeSessionInput) -> Promise<Result<Rc<Self>>> {
         rt::spawn(Self::open(deps, input))
     }
@@ -345,9 +348,8 @@ impl OpenCodeThreadSession {
         let client = server.client(&cwd, None);
         // The session-tool isolation rules ride every ruleset this session sends (`session_tools.rs`); none without session tools.
         let isolate_session_tools = isolate_session_tools || session_tools.is_some();
-        // §12.1: the thread's denied MCP servers, disconnected on this instance and ruled out.
-        let denied_servers = denied_mcp_servers.or_else(|| session_tools.as_ref()?.deny.clone()).unwrap_or_default();
-        let denied_rules = resolve_denials(&client, &denied_servers, &deps.ctx).await;
+        // The thread's denied MCP servers, disconnected on this instance and ruled out.
+        let denied_rules = resolve_denials(&client, &denied_mcp_servers, &deps.ctx).await;
         let ruleset = permission_ruleset(runtime_mode, isolate_session_tools, session_tools.as_ref(), &denied_rules);
         let resume = parse_open_code_resume(resume_cursor.as_ref());
         if let Some(session_tools) = &session_tools {
@@ -396,7 +398,7 @@ impl OpenCodeThreadSession {
                     "opencode session was created under another directory; forking",
                     Some(json!({ "threadId": thread_id, "from": adopted.directory, "to": cwd }).into()),
                 );
-                let body = ForkBody { message_id: None, directory: Some(cwd.clone()) };
+                let body = ForkBody { message_id: None };
                 let forked = client.post::<Value>(&open_code_routes::fork(&adopted.id), bounded().body(&body)).await?;
                 let forked = get_str(&forked, &["id"]).ok_or_else(|| Error::new("OpenCode session fork returned no session payload."))?;
                 client.patch::<Value>(&open_code_routes::session(forked), bounded().body(&permission)).await?;
@@ -414,7 +416,6 @@ impl OpenCodeThreadSession {
         let state = create_session_state(CreateSessionStateInput {
             thread_id: thread_id.clone(),
             open_code_session_id: session_id.clone(),
-            directory: cwd.clone(),
             runtime_mode,
             context_max_tokens: context_limits.get(&model).copied(),
         });
@@ -456,7 +457,7 @@ impl OpenCodeThreadSession {
             session_tools,
             isolate_session_tools,
             denied_rules: RefCell::new(denied_rules),
-            denied_servers,
+            denied_servers: denied_mcp_servers,
         });
 
         session.emit(
@@ -483,7 +484,7 @@ impl OpenCodeThreadSession {
             return Err(error);
         }
 
-        // The server dying is what settles every thread it carried: a running state never outlives its process (§3.1/§4.1).
+        // The server dying is what settles every thread it carried: a running state never outlives its process.
         //
         // `server.exited` is the SAME promise for every handle of a project's server: racing it against the session's own closed signal lets
         // this session be collected as soon as it stops, rather than for as long as the project keeps any thread open.
@@ -533,24 +534,9 @@ impl OpenCodeThreadSession {
 
     // --- event plumbing ---
 
-    /// An event's envelope. `raw`: the frame that triggered it, kept for §4.2 correlation.
+    /// An event's envelope. `raw`: the frame that triggered it, kept for correlation.
     fn base(&self, turn_id: Option<&str>, raw: Option<&Value>) -> RuntimeEventBase {
-        let (event_id, created_at) = (self.deps.ctx.ids.event_id(), self.deps.ctx.clock.now_iso());
-        let state = self.state.borrow();
-        RuntimeEventBase {
-            event_id,
-            thread_id: state.thread_id.clone(),
-            created_at,
-            turn_id: turn_id.map(str::to_owned),
-            provider_refs: Some(ProviderRefs { provider_turn_id: Some(state.open_code_session_id.clone()), ..ProviderRefs::default() }),
-            raw: raw.map(|raw| RuntimeEventRaw {
-                source: RuntimeEventRawSource::OpencodeSdkEvent,
-                method: None,
-                message_type: get_str(raw, &["type"]).map(str::to_owned),
-                payload: raw.clone(),
-            }),
-            ..RuntimeEventBase::default()
-        }
+        NormalizerEmitter::new(&self.state.borrow(), &self.normalize_context()).base(NormalizerEventBase { turn_id, raw, ..Default::default() })
     }
 
     fn emit(&self, turn_id: Option<&str>, raw: Option<&Value>, body: RuntimeEventBody) {
@@ -632,21 +618,21 @@ impl OpenCodeThreadSession {
         }
     }
 
-    /// §3.1: every live task is closed with `task.completed {status:"stopped"}`, which the roster folds to `interrupted` (§7.6), before the turn or
+    /// Every live task is closed with `task.completed {status:"stopped"}`, which the roster folds to `interrupted`, before the turn or
     /// the session settles. A subagent row must never outlive the process that ran it.
     fn close_child_agents(&self, reason: &str, scope: CloseChildAgentsScope) {
         let events = close_live_child_agents(&mut self.state.borrow_mut(), &self.normalize_context(), Some(reason), scope);
         self.emit_all(events);
     }
 
-    /// Whether any subagent is still live: §6.4's `background_liveness` input.
+    /// Whether any subagent is still live.
     pub fn has_live_subagents(&self) -> bool {
         has_live_child_agents(&self.state.borrow())
     }
 
-    /// Agent profile §4.8: nothing runs on this thread: no turn, no prompt or compaction or rollback in progress, no run the server says is busy, no
-    /// interrupt ending, no request waiting on the user, no live subagent (a background `task` can wake the parent later, which needs the
-    /// stream). Only such a session may be let go of by a server recycle.
+    /// Nothing runs on this thread: no turn, no prompt or compaction or rollback in progress, no run the server says is busy, no
+    /// interrupt ending, no request waiting on the user, none whose session is still being traced to this thread, no live subagent (a
+    /// background `task` can wake the parent later, which needs the stream). Only such a session may be let go of by a server recycle.
     pub fn is_idle_for_recycle(&self) -> bool {
         let state = self.state.borrow();
         !self.closed.get()
@@ -662,13 +648,13 @@ impl OpenCodeThreadSession {
             && state.pending_permissions.is_empty()
             && state.pending_questions.is_empty()
             && state.held_request_ids.is_empty()
-            && state.request_relation_retries.is_empty()
             && self.interrupt_flights.borrow().is_empty()
             && self.descendant_aborts.borrow().is_empty()
+            && self.ancestry_attempts.borrow().is_empty()
             && !has_live_child_agents(&state)
     }
 
-    /// Agent profile §4.8: let go of an IDLE session so its project's server can be recycled (the event stream closed, the server reference
+    /// Let go of an IDLE session so its project's server can be recycled (the event stream closed, the server reference
     /// dropped, the adapter told through `on_closed`) WITHOUT `session.exited`.
     ///
     /// Deliberately silent: an exit would be ingested as `thread.session-set {status: "stopped"}` on every idle thread of the project, a change the
@@ -717,7 +703,7 @@ impl OpenCodeThreadSession {
     }
 
     /// The SSE pump. It reconnects on its own: a dropped stream is a warning, not a dead session, but a **reconnect** marks usage incomplete and
-    /// re-arms both completion machines, because frames were missed (§4.5).
+    /// re-arms both completion machines, because frames were missed.
     async fn pump(self: Rc<Self>) {
         let mut attempt = 0;
         let mut warned = false;
@@ -787,12 +773,13 @@ impl OpenCodeThreadSession {
             state.parent_busy = false;
             (state.active_turn_id.clone(), state.prompt_admission.clone())
         };
+        // With no turn too: a background child may have asked in the gap.
+        rt::spawn(self.clone().recover_pending_requests()).detach();
         let Some(turn_id) = turn_id else { return };
         match admission {
             Some(admission) => self.recover_admission(admission),
             None => self.schedule_idle_reconciliation(&turn_id, json!({ "type": "server.reconnected" })),
         }
-        rt::spawn(self.clone().recover_pending_requests()).detach();
     }
 
     fn handle_frame(self: &Rc<Self>, data: &str) {
@@ -838,7 +825,6 @@ impl OpenCodeThreadSession {
             NormalizerSignal::AutoReplyPermission { request, raw } => rt::spawn(self.clone().auto_reply_once(request, raw)).detach(),
             NormalizerSignal::TurnFailed { message } => self.fail_active_turn(&message),
             NormalizerSignal::AncestryProbe { session_id, raw } => rt::spawn(self.clone().resolve_ancestry(session_id, raw)).detach(),
-            NormalizerSignal::Compacted => {}
             NormalizerSignal::TurnWoken { turn_id } => {
                 // The parent's reply to a prompt the server wrote itself (a background `task` call's answer) opened this turn (`claim_reply`). From
                 // here it is any turn: the machines above settle it.
@@ -854,7 +840,7 @@ impl OpenCodeThreadSession {
         }
     }
 
-    // --- completion machines (§4.5) ---
+    // --- completion machines ---
 
     /// An accepted prompt whose user message was seen: machine (3) is over, and an idle it held back goes to machine (2).
     fn settle_admission(self: &Rc<Self>, admission: &Rc<RefCell<OpenCodePromptAdmission>>) {
@@ -937,7 +923,6 @@ impl OpenCodeThreadSession {
             raw,
             warned: false,
             dirty: false,
-            running: true,
             cancelled: false,
         }));
         self.state.borrow_mut().pending_idle_reconciliation = Some(pending.clone());
@@ -1145,7 +1130,6 @@ impl OpenCodeThreadSession {
             let token_usage = {
                 let mut state = self.state.borrow_mut();
                 let token_usage = take_turn_token_usage(&mut state, false);
-                state.prompt_admission = None;
                 close_turn(&mut state);
                 // What the aborted run still sends is its leftovers, as after a Stop, which this replaces, if one was still lingering.
                 state.interrupted_turn_id = Some(turn_id.clone());
@@ -1302,7 +1286,7 @@ impl OpenCodeThreadSession {
         self.emit_all(events);
     }
 
-    /// Full access answers every ask **`once`**, never `always` (§4.3): an `always` is stored per directory and fixture 04 shows it silencing the ask
+    /// Full access answers every ask **`once`**, never `always`: an `always` is stored per directory and fixture 04 shows it silencing the ask
     /// in a brand-new session on the same server, which would widen a supervised thread sharing this project's server.
     async fn auto_reply_once(self: Rc<Self>, request: OpenCodePermissionRequest, raw: Value) {
         let options = OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.submit_ms).body(&json!({ "reply": "once" }));
@@ -1381,16 +1365,9 @@ impl OpenCodeThreadSession {
     /// `respond_to_user_input`), never a reject sent on their behalf without the server's word, which 1.18.32 applies to every other ask of that
     /// session too (`Permission.reply`).
     async fn asker_waits(&self, held: &OpenCodeHeldRequest) -> bool {
-        let route = match held.r#type() {
-            OpenCodeHeldRequestType::Permission => open_code_routes::PERMISSIONS,
-            OpenCodeHeldRequestType::Question => open_code_routes::QUESTIONS,
-        };
-        let listed = self.client.get::<Value>(route, OpenCodeRequestOptions::new(2_000));
-        let statuses = self.read_session_statuses();
+        let (listed, statuses) = (self.list_requests(held.r#type()), self.read_session_statuses());
         let (listed, statuses) = (listed.await, statuses.await);
-        if let Ok(Value::Array(rows)) = &listed
-            && !rows.iter().any(|row| get_str(row, &["id"]) == Some(held.request_id()))
-        {
+        if listed.is_some_and(|rows| !lists(&rows, held.request_id())) {
             return false;
         }
         statuses.is_none_or(|statuses| runs_in(&statuses, held.session_id()))
@@ -1447,42 +1424,82 @@ impl OpenCodeThreadSession {
         .await;
     }
 
-    /// Re-open anything `GET /permission` and `GET /question` still hold that we are not tracking, and close anything we track that the server has
-    /// already forgotten. Best effort; a failure only shrinks the sweep.
+    /// The rows of `GET /permission` or `GET /question`, or `None` when the server cannot say.
+    fn list_requests(&self, kind: OpenCodeHeldRequestType) -> Promise<Option<Vec<Value>>> {
+        let route = match kind {
+            OpenCodeHeldRequestType::Permission => open_code_routes::PERMISSIONS,
+            OpenCodeHeldRequestType::Question => open_code_routes::QUESTIONS,
+        };
+        let rows = self.client.get::<Value>(route, OpenCodeRequestOptions::new(2_000));
+        rt::spawn(async move {
+            match rows.await {
+                Ok(Value::Array(rows)) => Some(rows),
+                _ => None,
+            }
+        })
+    }
+
+    /// Bring the cards in line with what `GET /permission` and `GET /question` list: a card whose request the server has forgotten is closed, and a
+    /// listed ask whose frame never reached this session is handled as if it arrived now. A list that cannot be read closes and opens nothing.
     async fn recover_pending_requests(self: Rc<Self>) {
         if self.closed.get() {
             return;
         }
-        let permissions = self.client.get::<Value>(open_code_routes::PERMISSIONS, OpenCodeRequestOptions::new(2_000));
-        let questions = self.client.get::<Value>(open_code_routes::QUESTIONS, OpenCodeRequestOptions::new(2_000));
-        let (permissions, questions) = (permissions.await, questions.await);
-        // The ids this thread's sessions have open. `None`: a row that is no row ends the sweep.
-        let live = |rows: Result<Value>| -> Option<HashSet<String>> {
-            let Ok(Value::Array(rows)) = rows else { return Some(HashSet::new()) };
-            if rows.iter().any(Value::is_null) {
-                return None;
-            }
+        // Read before the lists are: an ask that arrives meanwhile may be missing from them.
+        let (tracked_permissions, tracked_questions): (Vec<String>, Vec<String>) = {
             let state = self.state.borrow();
-            let related = rows.iter().filter(|row| get_str(row, &["sessionID"]).is_some_and(|id| state.related_session_ids.contains(id)));
-            Some(related.filter_map(|row| get_str(row, &["id"]).map(str::to_owned)).collect())
+            (state.pending_permissions.keys().cloned().collect(), state.pending_questions.keys().cloned().collect())
         };
-        let (Some(live_permissions), Some(live_questions)) = (live(permissions), live(questions)) else { return };
-        let pending: Vec<String> = self.state.borrow().pending_permissions.keys().cloned().collect();
-        for request_id in pending.iter().filter(|id| !live_permissions.contains(*id)) {
+        let (permissions, questions) = (self.list_requests(OpenCodeHeldRequestType::Permission), self.list_requests(OpenCodeHeldRequestType::Question));
+        let (permissions, questions) = (permissions.await, questions.await);
+        if self.closed.get() {
+            return;
+        }
+        let forgotten = |rows: &Option<Vec<Value>>, request_id: &str| rows.as_ref().is_some_and(|rows| !lists(rows, request_id));
+        for request_id in tracked_permissions.iter().filter(|id| forgotten(&permissions, id)) {
             self.close_permission(request_id, None);
         }
-        let pending: Vec<String> = self.state.borrow().pending_questions.keys().cloned().collect();
-        for request_id in pending.iter().filter(|id| !live_questions.contains(*id)) {
+        for request_id in tracked_questions.iter().filter(|id| forgotten(&questions, id)) {
             self.close_question(request_id, None);
+        }
+
+        let missed: Vec<(String, OpenCodeRawEvent)> = {
+            let state = self.state.borrow();
+            let known = |id: &str| {
+                state.pending_permissions.contains_key(id)
+                    || state.pending_questions.contains_key(id)
+                    || state.resolved_request_ids.contains(id)
+                    || state.emitted_terminal_request_ids.contains(id)
+            };
+            let asked = |rows: Option<Vec<Value>>, kind: &'static str| {
+                rows.unwrap_or_default().into_iter().map(move |row| OpenCodeRawEvent { id: None, r#type: kind.to_owned(), properties: Some(row) })
+            };
+            let asked = asked(permissions, "permission.asked").chain(asked(questions, "question.asked"));
+            let missed = asked.filter_map(|raw| {
+                let row = raw.properties.as_ref()?;
+                let session_id = get_str(row, &["sessionID"])?.to_owned();
+                (!known(get_str(row, &["id"])?)).then_some((session_id, raw))
+            });
+            missed.collect()
+        };
+        if missed.is_empty() {
+            return;
+        }
+        // An older server keeps an aborted run's ask listed (fixture 06): its session runs nothing, so nobody waits on it.
+        let statuses = self.read_session_statuses().await;
+        if self.closed.get() {
+            return;
+        }
+        for (_, raw) in missed.iter().filter(|(session_id, _)| statuses.as_ref().is_none_or(|statuses| runs_in(statuses, session_id))) {
+            let result = normalize_open_code_event(&mut self.state.borrow_mut(), raw, &self.normalize_context());
+            self.apply(result);
         }
     }
 
     /// A request event from a session we have not yet linked to this thread. Walk `parentID` up to 32 steps.
     ///
-    /// **Every** retry chain is capped, asked-events included. T3 could retry an ask forever because its server was per *thread*, so a foreign
-    /// session's frame could not appear; Orquester's server is per **project** (§3.2), so every thread's `GET /event` sees every co-tenant thread's
-    /// frames. An uncapped chain therefore meant: thread B opens an approval card, thread A polls `GET /session/{B}` every 5 s **for the rest of its
-    /// life**, one live chain per foreign ask, with a map key that is never released.
+    /// **Every** retry chain is capped, asked-events included: the server is per project, so every thread sees its co-tenants' frames, and an uncapped
+    /// chain would poll `GET /session/{foreign}` every 5 s for the thread's life and leak its map key.
     ///
     /// A root whose id is not ours is a definitive answer (that ask belongs to another thread), so it gives up at once rather than retrying at all.
     async fn resolve_ancestry(self: Rc<Self>, session_id: String, raw: OpenCodeRawEvent) {
@@ -1502,7 +1519,7 @@ impl OpenCodeThreadSession {
             }
             match outcome {
                 SessionRoot::Descendant => {
-                    self.ancestry_attempts.borrow_mut().shift_remove(&key);
+                    self.end_ancestry_probe(&key);
                     let mut result = normalize_open_code_event(&mut self.state.borrow_mut(), &raw, &self.normalize_context());
                     result.signals.retain(|signal| !matches!(signal, NormalizerSignal::AncestryProbe { .. }));
                     self.apply(result);
@@ -1517,7 +1534,14 @@ impl OpenCodeThreadSession {
                 break;
             }
         }
-        self.ancestry_attempts.borrow_mut().shift_remove(&key);
+        self.end_ancestry_probe(&key);
+    }
+
+    /// The end of a retry chain need not emit an event, so the adapter is told: a recycle may wait for it.
+    fn end_ancestry_probe(&self, key: &str) {
+        self.ancestry_attempts.borrow_mut().shift_remove(key);
+        let thread_id = self.state.borrow().thread_id.clone();
+        (self.deps.on_settled)(&thread_id);
     }
 
     /// Walk a session's `parentID` chain.
@@ -1528,7 +1552,7 @@ impl OpenCodeThreadSession {
             {
                 let mut state = self.state.borrow_mut();
                 if state.related_session_ids.contains(&session_id) {
-                    add_related(&mut state, candidate);
+                    add_related_session(&mut state, candidate);
                     return SessionRoot::Descendant;
                 }
             }
@@ -1568,7 +1592,7 @@ impl OpenCodeThreadSession {
         })
     }
 
-    /// §4.1 "settle before interrupt". Every pending approval and user-input request is resolved with `cancel` and emitted **before** the interrupt
+    /// "settle before interrupt". Every pending approval and user-input request is resolved with `cancel` and emitted **before** the interrupt
     /// reaches the provider. Two reasons, both load-bearing: a transport that answers server requests inline is blocked by an open prompt, and
     /// (proven by fixture 06) an aborted turn leaves its request **open forever** in `GET /permission`, so without this the next recovery sweep
     /// re-opens a card for a turn that no longer exists.
@@ -1609,7 +1633,7 @@ impl OpenCodeThreadSession {
         permission_ruleset(runtime_mode, self.isolate_session_tools, self.session_tools.as_ref(), denied)
     }
 
-    /// §12.1, again at every turn start (a reused session's too): a denied server whose name another server's extends is denied by its DISCONNECT
+    /// Again at every turn start (a reused session's too): a denied server whose name another server's extends is denied by its DISCONNECT
     /// alone (no `<name>_*` rule), and anything that reconnects it on the shared instance (a reload, another registration) would undeny it, so the
     /// disconnect is re-asserted (idempotent). One that cannot be disconnected now takes its rule after all (fail closed), sent with the session's
     /// ruleset; a failure to send it fails the turn.
@@ -1634,8 +1658,8 @@ impl OpenCodeThreadSession {
 
     // --- turns ---
 
-    /// Send a prompt, or dispatch the native command it names (§4.6.5(c)). While a turn is active this is a STEER: the prompt joins the running turn
-    /// and its id is the answer's (§4.1). A new turn is named by the client-minted OpenCode id of the prompt that opens it. The answer's
+    /// Send a prompt, or dispatch the native command it names. While a turn is active this is a STEER: the prompt joins the running turn
+    /// and its id is the answer's. A new turn is named by the client-minted OpenCode id of the prompt that opens it. The answer's
     /// `resume_cursor` is always there.
     pub fn send_turn(self: &Rc<Self>, input: SendTurnInput) -> Promise<Result<SendTurnResult>> {
         rt::spawn(self.clone().run_turn(input))
@@ -1659,7 +1683,7 @@ impl OpenCodeThreadSession {
         }
         self.reassert_denials().await?;
 
-        // §4.6.5(c): a prompt matching `^/name( args)?$` whose name is in a FRESHLY fetched `command.list` is dispatched natively; a name that is not
+        // A prompt matching `^/name( args)?$` whose name is in a FRESHLY fetched `command.list` is dispatched natively; a name that is not
         // in the list falls through to an ordinary prompt.
         let command = re!(r"^\/([^\s/]+)(?:\s+([\s\S]*))?$").exec(&text);
         let command = command.map(|found| (found.get(1).unwrap_or_default().to_owned(), found.get(2).unwrap_or_default().to_owned()));
@@ -1689,10 +1713,10 @@ impl OpenCodeThreadSession {
             return Err(Error::new("OpenCode session is closed."));
         }
 
-        // A sendTurn while a turn is active is a STEER: OpenCode queues the prompt into the running session, so the active turn id is reused (§4.1
-        // "Steering"), a turn a background answer woke included, whose run the prompt joins as it would any. A new turn is NAMED by the OpenCode id of
+        // A sendTurn while a turn is active is a STEER: OpenCode queues the prompt into the running session, so the active turn id is reused,
+        // a turn a background answer woke included, whose run the prompt joins as it would any. A new turn is NAMED by the OpenCode id of
         // the prompt that opens it (OpenCode keeps a client-minted `messageID` verbatim: fixtures README observations 8 and 15), so the id the fold
-        // keeps is the provider's own and a rewind finds the turn again in `GET /session/:id/message`, across a host restart too (§5.5).
+        // keeps is the provider's own and a rewind finds the turn again in `GET /session/:id/message`, across a host restart too.
         let message_id = mint_open_code_message_id(rt::time::now_ms());
         let steering_turn_id = {
             let mut state = self.state.borrow_mut();
@@ -1734,14 +1758,11 @@ impl OpenCodeThreadSession {
                 generation,
                 turn_id: turn_id.clone(),
                 message_id: message_id.clone(),
-                requires_message_receipt: native_command.is_some(),
                 prior_idle,
                 prior_awaiting_busy,
                 ..OpenCodePromptAdmission::default()
             }));
             state.prompt_admission = Some(admission.clone());
-            state.active_agent = agent.clone();
-            state.active_variant = variant.clone();
             if let Some(usage) = &mut state.turn_token_usage {
                 usage.prompt_message_ids.insert(message_id.clone());
             }
@@ -1789,7 +1810,7 @@ impl OpenCodeThreadSession {
         text: String,
         parts: Vec<OpenCodePartInput>,
     ) -> Result<()> {
-        // OpenCode appends this after its own agent/provider prompts. The "Orquester" block (design 2026-10-14 §1.4) rides the same field: OpenCode
+        // OpenCode appends this after its own agent/provider prompts. The "Orquester" block rides the same field: OpenCode
         // keeps it on the message's `system`, never in its parts.
         let instructions = build_runtime_instructions(&format!("{}/{}", model.provider_id, model.model_id));
         let system = with_session_tool_instructions(&instructions, self.session_tools.as_ref(), &text);
@@ -1873,7 +1894,7 @@ impl OpenCodeThreadSession {
     }
 
     /// Whether the server has a command of this name. A failed catalogue lookup falls through to an ordinary prompt: the CLI decides what a slash
-    /// command means (§4.6.5(c)).
+    /// command means.
     async fn lookup_command(&self, name: &str) -> bool {
         if name.is_empty() {
             return false;
@@ -1885,7 +1906,7 @@ impl OpenCodeThreadSession {
     }
 
     /// Split the refs into what OpenCode ingests natively (the four image mimes, `text/*` and `application/pdf` under the cap, as `file` parts the
-    /// server reads off this host's disk) and what rides as a path line in the text (§4.1, §4.5). A ref whose path cannot be resolved fails the turn,
+    /// server reads off this host's disk) and what rides as a path line in the text. A ref whose path cannot be resolved fails the turn,
     /// as it does for Claude, Codex and Grok: a silently vanished file is the bug this removes.
     async fn split_attachments(&self, attachments: &[AttachmentRef]) -> Result<(Vec<OpenCodePartInput>, Vec<AttachmentPathLine>)> {
         let mime_of = |attachment: &AttachmentRef| attachment.mime_type().map(|mime| str16::trim(mime).to_lowercase()).unwrap_or_default();
@@ -1913,11 +1934,11 @@ impl OpenCodeThreadSession {
 
     // --- interrupt and stop ---
 
-    /// §4.5 Interrupt. `POST /session/{id}/abort` (10 s), **then** walk `GET /session/{id}/children` and abort every descendant, concurrency 8,
+    /// Interrupt. `POST /session/{id}/abort` (10 s), **then** walk `GET /session/{id}/children` and abort every descendant, concurrency 8,
     /// cycle-guarded, 404s ignored. The acknowledgement arrives either as the HTTP reply *or* as a `session.error` carrying `MessageAbortedError`;
     /// fixture 06 shows the stream winning the race. Success emits **`turn.aborted`**, not `turn.completed`.
     ///
-    /// Interrupt is **turn-scoped**: a Stop aimed at a turn that is no longer the active one is a no-op, so it cannot kill the next turn (§4.1). So is
+    /// Interrupt is **turn-scoped**: a Stop aimed at a turn that is no longer the active one is a no-op, so it cannot kill the next turn. So is
     /// a second Stop of a turn already interrupted, unless the first one's abort failed before the stream said the run was over
     /// (`failed_stop_turn_id`): the turn is still running on our books, and a retry is how the user stops it. An abort whose request fails AFTER the
     /// stream said so (the run's idle came while it was pending, `deferred_idle`) ends the turn as any Stop does, and so does the run's end when it
@@ -1989,18 +2010,15 @@ impl OpenCodeThreadSession {
     }
 
     /// The run of a turn whose Stop failed is over (its idle came, or the server's status says so: Machine 2): the turn ends as that Stop would have
-    /// ended it (`settle_stop`), then its children are aborted on the server, as the Stop would have. And that end is the idle after the interrupt
-    /// (`idle_after_interrupt`): nothing of that run follows it, so the next `busy` is a new run's (`end_interruption_at_new_run`). An idle frame
-    /// counts only while the interruption lingers or an interrupt is under way (`note_idle_after_interrupt`), and this one came while the stopped turn
-    /// was still the thread's: a lone `session.idle` (1.18.5's abort shape) or a reconnect's status poll is the only word there is, and left uncounted
-    /// it kept the next woken run dropped and took the next turn's own abort for the Stop's echo. A turn the user took back by a steer is no longer
-    /// the failed Stop's (`send_turn`), and ends as any turn does.
+    /// ended it (`settle_stop`), then its children are aborted on the server.
     ///
-    /// Unlike a Stop's, this abort comes after the children are closed, and outside `as_interrupt`: it counts as an interrupt that begins
-    /// (`interrupts_begun`), and the judges wait for it (`descendant_aborts`, `aborts_settled`). A report of a child it is aborting, or an ask of one,
-    /// that arrives meanwhile is judged once it is over, or asked about again, when the server answered while it began. Judged at once, the server's
-    /// `busy` from before that abort relaunched the child for a moment, until the abort's own frames ended it again, and showed a card for an ask it
-    /// then ended.
+    /// This end counts as the idle after the interrupt (`idle_after_interrupt`): a lone `session.idle` (1.18.5's abort shape) or a reconnect's status
+    /// poll is the only word there is, and `note_idle_after_interrupt` does not count it. Uncounted, the next woken run would be dropped, and the next
+    /// turn's own abort taken for the Stop's echo. A turn the user took back by a steer is no longer the failed Stop's (`send_turn`), and ends as any
+    /// turn does.
+    ///
+    /// The abort runs outside `as_interrupt`, so `interrupts_begun` and `descendant_aborts` show it to the judges (`aborts_settled`): the server's
+    /// `busy` from before it proves nothing about a child or an asker.
     fn end_failed_stop_turn(self: &Rc<Self>, turn_id: &str) {
         self.state.borrow_mut().failed_stop_turn_id = None;
         self.cancel_idle_reconciliation();
@@ -2021,7 +2039,7 @@ impl OpenCodeThreadSession {
 
     /// What a Stop does once its abort took: every child closed and the turn `turn.aborted`, the session back to `ready`.
     ///
-    /// §6.2: "`/interrupt` is also the only way to stop background work, and it stops all of it. It is addressed to the SESSION, not to a turn, so it
+    /// "`/interrupt` is also the only way to stop background work, and it stops all of it. It is addressed to the SESSION, not to a turn, so it
     /// is valid with no turn running." The descendant abort before this already killed the children provider-side; closing their roster rows is what
     /// lets `background_liveness` drop to null: without it the client's Stop button stays on "Stopping…" forever. Runs on EVERY interrupt, with or
     /// without an active turn, and is idempotent.
@@ -2029,11 +2047,7 @@ impl OpenCodeThreadSession {
         self.close_child_agents("interrupted", CloseChildAgentsScope::All);
         let token_usage = take_turn_token_usage(&mut self.state.borrow_mut(), false);
         if target.is_some() && self.state.borrow().active_turn_id.as_deref() == target {
-            {
-                let mut state = self.state.borrow_mut();
-                close_turn(&mut state);
-                state.prompt_admission = None;
-            }
+            close_turn(&mut self.state.borrow_mut());
             self.update_record(|record| {
                 record.status = ProviderSessionStatus::Ready;
                 record.active_turn_id = None;
@@ -2058,7 +2072,7 @@ impl OpenCodeThreadSession {
         let root_id = root_id.map_or_else(|| self.session_id(), str::to_owned);
         let visited = Rc::new(RefCell::new(HashSet::from([root_id.clone()])));
         let visit = abort_children(self.client.clone(), visited, root_id, false);
-        // The whole fleet interrupt is bounded, however many children there are: the runaway-fleet case is precisely when Stop has to work (§3.1).
+        // The whole fleet interrupt is bounded, however many children there are: the runaway-fleet case is precisely when Stop has to work.
         let _ = with_deadline(
             async move {
                 visit.await;
@@ -2069,7 +2083,7 @@ impl OpenCodeThreadSession {
         .await;
     }
 
-    /// §3.1: before `session.exited` the adapter settles the in-flight turn, closes every request parked on this transport, and only then reports the
+    /// Before `session.exited` the adapter settles the in-flight turn, closes every request parked on this transport, and only then reports the
     /// exit. A running state never outlives its process. Idempotent: every call shares the first's promise, and its reason. Never fails.
     pub fn stop(self: &Rc<Self>, input: OpenCodeStopInput) -> Promise<()> {
         let closing = self.closing.borrow().clone();
@@ -2096,7 +2110,8 @@ impl OpenCodeThreadSession {
             let turn_id = state.active_turn_id.clone();
             turn_id.map(|turn_id| {
                 let token_usage = take_turn_token_usage(&mut state, false);
-                state.active_turn_id = None;
+                // A submit still in flight fails with this stop, and has no turn left to end.
+                close_turn(&mut state);
                 (turn_id, token_usage)
             })
         };
@@ -2114,7 +2129,7 @@ impl OpenCodeThreadSession {
         }
 
         if input.host_initiated && !self.server.has_exited() {
-            // Abort the parent FIRST so it cannot spawn a new child while the adapter reads the tree (§4.5 teardown ordering).
+            // Abort the parent FIRST so it cannot spawn a new child while the adapter reads the tree (teardown ordering).
             let _ = self.abort_session(1_000, None).await;
             self.abort_descendants(None).await;
         }
@@ -2189,54 +2204,34 @@ impl OpenCodeThreadSession {
         Ok(to_thread_snapshot(thread_id, &self.list_messages(&session_id).await?))
     }
 
-    /// §4.5 "Rollback forks, deliberately not `session.revert`": native revert also rewrites workspace files, and this design keeps file restore out
-    /// of a revert (§5.5). The fork is verified to have kept exactly the expected message count and errors otherwise, then the ruleset is re-applied
+    /// Native revert also rewrites workspace files, and this design keeps file restore out
+    /// of a revert. The fork is verified to have kept exactly the expected message count and errors otherwise, then the ruleset is re-applied
     /// and a new cursor minted.
     ///
-    /// With `target` the cut starts at the turn the host NAMED and `num_turns` is not consulted. Every turn id the fold holds for this adapter is an
+    /// The cut starts at the turn the host NAMED. Every turn id the fold holds for this adapter is an
     /// OpenCode message id (a replayed turn's is its assistant message or a trailing unanswered prompt, a live turn's the prompt that opened it), so
     /// it is looked up in the message list itself, followed through this session's earlier rollback forks. A count cannot stand in for it: the
     /// snapshot has a turn per ASSISTANT message and a turn that ran tools writes several. An id that is not there is a refusal, never a guess.
-    /// Without `target` (a caller that predates it) the cut is `turns[turns.len() - num_turns]`. Either way the fork lands on the user message that
-    /// opens the boundary turn.
-    pub fn rollback_thread(self: &Rc<Self>, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<ThreadSnapshot>> {
+    /// The fork lands on the user message that opens the boundary turn.
+    pub fn rollback_thread(self: &Rc<Self>, target: RollbackTarget) -> Promise<Result<()>> {
         let this = self.clone();
-        let work = move || async move { this.fork_before(num_turns, target).await };
+        let work = move || async move { this.fork_before(target).await };
         rt::spawn(self.prompt_lock.run(work))
     }
 
-    async fn fork_before(&self, num_turns: i64, target: Option<RollbackTarget>) -> Result<ThreadSnapshot> {
-        let boundary_id = match &target {
-            Some(target) => {
-                self.forked_message_ids.borrow().get(&target.first_removed_turn_id).unwrap_or(&target.first_removed_turn_id).clone()
-            }
-            None => {
-                let snapshot = self.read_snapshot().await?;
-                let target_index = (snapshot.turns.len() as i64).saturating_sub(num_turns).max(0);
-                match snapshot.turns.get(target_index as usize) {
-                    Some(turn) => turn.id.clone(),
-                    None => return Ok(snapshot),
-                }
-            }
-        };
+    async fn fork_before(&self, target: RollbackTarget) -> Result<()> {
+        let boundary_id = self.forked_message_ids.borrow().get(&target.first_removed_turn_id).unwrap_or(&target.first_removed_turn_id).clone();
         let source_id = self.session_id();
         let list = self.list_messages(&source_id).await?;
         let Some(target_message_index) = list.iter().position(|entry| entry.id() == Some(&boundary_id)) else {
-            return Err(Error::new(if target.is_some() {
-                "opencode: the turn to rewind to is no longer in this session"
-            } else {
-                "The OpenCode rewind boundary is no longer available."
-            }));
+            return Err(Error::new("opencode: the turn to rewind to is no longer in this session"));
         };
         // The user message that opens the boundary turn, and so how many messages the fork keeps.
         let opening = list[..=target_message_index].iter().rposition(|entry| entry.role() == Some(OpenCodeMessageRole::User));
         let expected_count = opening.unwrap_or(target_message_index);
 
         let bounded = || OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.session_open_ms);
-        let body = ForkBody {
-            message_id: list[expected_count].id().map(str::to_owned),
-            directory: Some(self.state.borrow().directory.clone()),
-        };
+        let body = ForkBody { message_id: list[expected_count].id().map(str::to_owned) };
         let fork = self.client.post::<Value>(&open_code_routes::fork(&source_id), bounded().body(&body)).await?;
         let fork_id = get_str(&fork, &["id"]).ok_or_else(|| Error::new("OpenCode session fork returned no session payload."))?;
         // A fork the rewind cannot use is deleted, never left in OpenCode's session list as an orphan no thread owns (as `fork.rs` does).
@@ -2248,13 +2243,13 @@ impl OpenCodeThreadSession {
             }
         };
 
-        self.remember_fork(&list, &forked, target.as_ref().map(|target| target.retained_turn_ids.as_slice()));
+        self.remember_fork(&list, &forked, &target.retained_turn_ids);
         self.settle_pending_requests().await;
         // The fork leaves the source session's children behind, and their work with the abandoned branch: closed on our books first (every open call,
         // then every live run) while their frames are still ours to read; then aborted on the server, the source session first so it cannot start
         // another while the tree is read (as a stop does), once the re-point has made every frame of theirs, the aborts' own included, a foreign
         // session's.
-        let dropped: IndexSet<String> = target.into_iter().flat_map(|target| target.dropped_turn_ids).collect();
+        let dropped: IndexSet<String> = target.dropped_turn_ids.into_iter().collect();
         let (abandoned, events) = {
             let mut state = self.state.borrow_mut();
             let abandoned = (!state.child_agents.is_empty()).then(|| state.open_code_session_id.clone());
@@ -2279,9 +2274,7 @@ impl OpenCodeThreadSession {
             record.active_turn_id = None;
         });
         self.emit(None, None, RuntimeEventBody::ThreadStarted(ThreadStartedPayload { provider_thread_id: fork_id.to_owned() }));
-        let thread_id = self.state.borrow().thread_id.clone();
-        let answers = forked.iter().filter(|entry| entry.role() == Some(OpenCodeMessageRole::Assistant));
-        Ok(ThreadSnapshot { thread_id, turns: answers.map(|entry| snapshot_turn(entry, vec![])).collect() })
+        Ok(())
     }
 
     /// The fork's messages, once they are exactly the ones asked for and the fork has the ruleset.
@@ -2309,7 +2302,7 @@ impl OpenCodeThreadSession {
     /// README observation 17), so the mapping is positional, and taken only when every position's role agrees, or nothing carries over and a rewind to
     /// a turn this one kept refuses. A message the fork cut drops out, and so does the pre-fork spelling of one the map already names by its original
     /// id.
-    fn remember_fork(&self, source: &[OpenCodeMessageWithParts], fork: &[OpenCodeMessageWithParts], retained_turn_ids: Option<&[String]>) {
+    fn remember_fork(&self, source: &[OpenCodeMessageWithParts], fork: &[OpenCodeMessageWithParts], retained_turn_ids: &[String]) {
         let pairs: Option<IndexMap<String, String>> = fork
             .iter()
             .enumerate()
@@ -2327,15 +2320,13 @@ impl OpenCodeThreadSession {
             }
         }
         carried.extend(moved);
-        // Keep only ids the host can name, avoiding every intermediate tool message in the persisted cursor. Legacy count-only callers lack this list.
-        if let Some(retained) = retained_turn_ids {
-            let retained: HashSet<&String> = retained.iter().collect();
-            carried.retain(|id, _| retained.contains(id));
-        }
+        // Keep only ids the host can name, avoiding every intermediate tool message in the persisted cursor.
+        let retained: HashSet<&String> = retained_turn_ids.iter().collect();
+        carried.retain(|id, _| retained.contains(id));
         self.forked_message_ids.replace(carried);
     }
 
-    /// Thread lineage (spec 2026-10-14 §6): what another thread's fork of this one needs: the upstream session the thread points at now, and a fold
+    /// Thread lineage: what another thread's fork of this one needs: the upstream session the thread points at now, and a fold
     /// turn id as this session's own rewinds re-minted it (`forked_message_ids`).
     pub fn fork_source(&self, turn_id: Option<&str>) -> OpenCodeForkSource {
         let forked = self.forked_message_ids.borrow();
@@ -2357,22 +2348,25 @@ fn session_ready(reason: &str) -> RuntimeEventBody {
     RuntimeEventBody::SessionStateChanged(payload)
 }
 
-/// No turn runs any more.
+/// No turn runs any more, and no prompt of one is being admitted: it may have failed before its message was seen or its submit answered.
 fn close_turn(state: &mut OpenCodeSessionState) {
     state.active_turn_id = None;
-    state.active_agent = None;
-    state.active_variant = None;
+    state.prompt_admission = None;
 }
 
 /// `turn_id` has settled, and it is not the turn a Stop interrupted: that turn's run ended before this one's began, so the Stop's leftovers are over
 /// and nothing of it may keep dropping the parent's output (`suppress_interrupted_output` in `normalize.rs`), a background answer that wakes the parent
-/// later included, whose reply would otherwise never be written. Every path a turn settles by calls it: only `complete_turn` used to clear these, so a
-/// later turn that failed (a rate limit, say) left the Stop's id behind for good. The interrupted turn's own settle keeps them, as does a submit the
-/// server refused (`rollback_admission`): no run began.
+/// later included, whose reply would otherwise never be written. Every path a turn settles by must call it, a failed one too. The interrupted turn's own
+/// settle keeps them, as does a submit the server refused (`rollback_admission`): no run began.
 fn end_interruption_before(state: &mut OpenCodeSessionState, turn_id: &str) {
     if state.interrupted_turn_id.as_deref() != Some(turn_id) {
         end_interruption(state);
     }
+}
+
+/// Whether the server's list of requests names `request_id`.
+fn lists(rows: &[Value], request_id: &str) -> bool {
+    rows.iter().any(|row| get_str(row, &["id"]) == Some(request_id))
 }
 
 /// A 404 is success: what was to be answered or ended is gone.
@@ -2403,9 +2397,7 @@ fn abort_children(client: OpenCodeClient, visited: Rc<RefCell<HashSet<String>>>,
     Box::pin(async move {
         let bounded = || OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.interrupt_child_ms);
         if abort_it {
-            let aborted = client.post::<Value>(&open_code_routes::abort(&session_id), bounded());
-            let deadline = DeadlineOptions::new("opencode child abort", AGENT_HOST_DEADLINES.interrupt_child_ms);
-            let _ = with_deadline(aborted, deadline).await;
+            let _ = client.post::<Value>(&open_code_routes::abort(&session_id), bounded()).await;
         }
         let children = client.get::<Value>(&open_code_routes::children(&session_id), bounded()).await;
         let Ok(Value::Array(children)) = children else { return };
@@ -2427,13 +2419,6 @@ fn runs_in(statuses: &Map<String, Value>, session_id: &str) -> bool {
     statuses.get(session_id).is_some_and(|status| get_str(status, &["type"]) != Some("idle"))
 }
 
-fn add_related(state: &mut OpenCodeSessionState, session_id: &str) {
-    state.related_session_ids.insert(session_id.to_owned());
-    if let (Some(_), Some(usage)) = (&state.active_turn_id, &mut state.turn_token_usage) {
-        usage.has_subagents = true;
-    }
-}
-
 /// `entry` as a turn: `items`, then its own info and parts.
 fn snapshot_turn(entry: &OpenCodeMessageWithParts, mut items: Vec<Value>) -> ProviderThreadTurnSnapshot {
     push_message(&mut items, entry);
@@ -2445,11 +2430,10 @@ fn push_message(items: &mut Vec<Value>, entry: &OpenCodeMessageWithParts) {
     items.extend(entry.parts.iter().cloned());
 }
 
-/// `GET /session/:id/message` → the §4.1 snapshot.
+/// `GET /session/:id/message` → the snapshot.
 ///
-/// A **turn is keyed on the assistant message**, because that is the unit `rollback_thread`'s count path counts: `num_turns` means exchanges, and
-/// keying on every message would make `rollback(2)` remove one exchange instead of two. (An exchange that ran tools still spans several assistant
-/// messages, which is why a rewind by turn ID never counts.) A replayed turn's id, this key, is what the fold keeps, so it is also what a rewind names.
+/// A **turn is keyed on the assistant message**. (An exchange that ran tools spans several, which is why a rewind never counts turns.) A replayed
+/// turn's id, this key, is what the fold keeps, so it is also what a rewind names.
 ///
 /// Each turn's `items` additionally carry the **user message that prompted it**: `parentID` links them, and OpenCode can answer one prompt with several
 /// assistant messages, so the prompt is attached to the first of them only. A prompt no assistant message names becomes a turn of its own, where it

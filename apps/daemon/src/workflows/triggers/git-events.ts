@@ -1,22 +1,25 @@
-// Automated workflows — git trigger event detection (spec §6.2), pure: one trigger's cursor + one
+// Automated workflows — git trigger event detection, pure: one trigger's cursor + one
 // poll's answer in, the cursor's next `seen` map and the events to fire out. The poller
 // (git-poller.ts) owns timers, persistence and the host; nothing here does I/O.
 //
 // `seen` shapes (all in the one string→string map the cursor schema allows):
 //   push     `refs/heads/<b>` → sha; `@default` → the default branch it was recorded for (branches: [])
 //   tag      `refs/tags/<t>`  → the tag's own object sha (a moved tag is ignored, not re-fired)
-//   release  `release:<id>`   → tag
-//   PR       `pr:<n>`         → `<state>:<headSha>[:<cycle>]` (cycle = times reopened, absent = 0);
+//   release  `release:<id>`   → tag; `hidden:<id>` → tag, a draft or an unwanted pre-release;
+//                              `@published` → the newest publication date ever seen
+//   PR       `pr:<n>`         → `<state>:<headSha>` (older builds append `:<times reopened>`);
 //                              `@high` → the highest PR number ever seen
+//   push, PR `@moves`         → how many moves were detected (absent = 0); outlives a re-baseline
 //
-// Dedup keys name the TRANSITION, not just the destination, so a legitimate return to an earlier
-// state (a force-push rollback `B..A` after `A..B`, a PR closed again after a reopen) is a new key:
-//   push `push:<ref>:<previousSha>..<sha>` (`..<sha>` for a new branch)
-//   PR   `pr:<n>:opened:<headSha>`, else `pr:<n>:<action>:<prevHeadSha>..<headSha>[#<cycle>]`
-// Keys written by older builds (`push:<ref>:<sha>`, `pr:<n>:<action>:<headSha>`) stay in the ring
-// and simply never match again; the committed `seen` map is what prevents a re-fire after a crash.
+// Dedup keys name the TRANSITION and its number among the trigger's moves, so a legitimate return to
+// an earlier state (a rollback `B..A`, then `A..B` once more, a PR closed again after a reopen) is a
+// new key, while the same answer judged again from the same cursor is the same key:
+//   push `push:<ref>:<previousSha>..<sha>@<move>` (`..<sha>` for a new branch)
+//   PR   `pr:<n>:opened:<headSha>`, else `pr:<n>:<action>:<prevHeadSha>..<headSha>@<move>`
+// Keys of another shape (older builds) stay in the ring and simply never match; the committed `seen`
+// map is what prevents a re-fire after a crash.
 
-import type { GitTriggerPayload } from "@orquester/api";
+import { headChars, type GitTriggerPayload } from "@orquester/api";
 import type { GitPullRequestAction, GitTriggerEvent } from "@orquester/config";
 import type { LsRemoteResult } from "../git-remote/index.ts";
 import type { PullRequestInfo, ReleaseInfo } from "../../providers/types.ts";
@@ -30,7 +33,7 @@ const FIRED_RING_SIZE = 1000;
 const MAX_SEEN_PULL_REQUESTS = 2000;
 
 export interface DetectedEvent {
-  /** The dedup key (`push:<ref>:<prev>..<sha>`, `tag:<name>:<sha>`, `release:<id>`, `pr:<n>:<action>:<prev>..<headSha>`). */
+  /** The dedup key (`push:<ref>:<prev>..<sha>@<move>`, `tag:<name>:<sha>`, `release:<id>`, `pr:<n>:<action>:<prev>..<headSha>@<move>`). */
   key: string;
   payload: GitTriggerPayload;
   text: string;
@@ -48,6 +51,19 @@ export interface RepoInfo {
 
 const DEFAULT_KEY = "@default";
 const HIGH_KEY = "@high";
+const MOVES_KEY = "@moves";
+const PUBLISHED_KEY = "@published";
+
+/** The number kept under `key`, 0 when there is none. */
+function numberIn(seen: Record<string, string>, key: string): number {
+  const value = Number(seen[key] ?? "0");
+  return Number.isFinite(value) ? value : 0;
+}
+
+/** What a re-baseline keeps of `seen`: the move count, or new moves would repeat keys of the ring. */
+export function rebaselinedSeen(seen: Record<string, string>): Record<string, string> {
+  return seen[MOVES_KEY] === undefined ? {} : { [MOVES_KEY]: seen[MOVES_KEY] };
+}
 
 const short = (sha: string): string => sha.slice(0, 7);
 
@@ -98,7 +114,8 @@ export function detectPush(
   repo: RepoInfo
 ): Detection | null {
   const patterns = event.branches.map((pattern) => pattern.trim()).filter((pattern) => pattern.length > 0);
-  const seen: Record<string, string> = {};
+  const seen = rebaselinedSeen(cursor.seen);
+  let moves = numberIn(seen, MOVES_KEY);
   let names: string[];
   let baselined = cursor.baselined;
   if (patterns.length === 0) {
@@ -116,8 +133,9 @@ export function detectPush(
     const previous = Object.hasOwn(cursor.seen, ref) ? cursor.seen[ref] : undefined;
     seen[ref] = sha;
     if (!baselined || previous === sha) continue;
+    moves += 1;
     events.push({
-      key: `push:${ref}:${previous ?? ""}..${sha}`,
+      key: `push:${ref}:${previous ?? ""}..${sha}@${moves}`,
       payload: {
         kind: "git",
         event: "push",
@@ -130,6 +148,7 @@ export function detectPush(
       text: `Push to ${branch} (${short(sha)})`
     });
   }
+  if (moves > 0) seen[MOVES_KEY] = String(moves);
   return { seen, events };
 }
 
@@ -163,7 +182,9 @@ export function detectTags(
 /**
  * Release (GitHub): one event per release not seen before — drafts never, pre-releases only when
  * asked for. A release is judged when it first becomes visible (a draft published, a pre-release
- * promoted). `sha` is empty: the listing names the tag, not its commit.
+ * promoted). An unseen one published before the newest ever seen is an old one that a deletion
+ * brought back into the page: recorded silently. `sha` is empty: the listing names the tag, not its
+ * commit.
  */
 export function detectReleases(
   event: Extract<GitTriggerEvent, { kind: "release" }>,
@@ -171,14 +192,30 @@ export function detectReleases(
   items: readonly ReleaseInfo[],
   repo: RepoInfo
 ): Detection {
-  const visible = items.filter((release) => !release.draft && (event.includePrereleases || !release.prerelease));
   const seen: Record<string, string> = {};
   const events: DetectedEvent[] = [];
+  // A cursor of an older build has no date: the seen releases still in the page give it.
+  const newest =
+    cursor.seen[PUBLISHED_KEY] ??
+    items
+      .filter((release) => Object.hasOwn(cursor.seen, `release:${release.id}`))
+      .map((release) => release.publishedAt ?? "")
+      .sort()
+      .at(-1) ??
+    "";
+  let published = newest;
   // The page is newest first; fire oldest first.
-  for (const release of visible.reverse()) {
+  for (const release of [...items].reverse()) {
     const key = `release:${release.id}`;
+    const hiddenKey = `hidden:${release.id}`;
+    if (release.publishedAt !== null && release.publishedAt > published) published = release.publishedAt;
+    if (release.draft || (release.prerelease && !event.includePrereleases)) {
+      seen[hiddenKey] = release.tag;
+      continue;
+    }
     seen[key] = release.tag;
     if (!cursor.baselined || Object.hasOwn(cursor.seen, key)) continue;
+    if (!Object.hasOwn(cursor.seen, hiddenKey) && release.publishedAt !== null && release.publishedAt < newest) continue;
     events.push({
       key,
       payload: {
@@ -200,12 +237,13 @@ export function detectReleases(
       text: `Release ${release.name || release.tag}`
     });
   }
+  if (published !== "") seen[PUBLISHED_KEY] = published;
   return { seen, events };
 }
 
 function oneLine(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return flat.length > max ? `${headChars(flat, max - 1)}…` : flat;
 }
 
 /**
@@ -221,8 +259,8 @@ export function detectPullRequests(
   repo: RepoInfo
 ): Detection {
   const seen: Record<string, string> = { ...cursor.seen };
-  let baseHigh = Number(seen[HIGH_KEY] ?? "0");
-  if (!Number.isFinite(baseHigh)) baseHigh = 0;
+  const baseHigh = numberIn(seen, HIGH_KEY);
+  let moves = numberIn(seen, MOVES_KEY);
   // "Opened" is judged against the mark as it stood BEFORE this page: raising it while walking would
   // hide a lower-numbered new PR walked after a higher-numbered one.
   let high = baseHigh;
@@ -235,12 +273,9 @@ export function detectPullRequests(
     const previous = Object.hasOwn(seen, key) ? seen[key] : undefined;
     const actions: GitPullRequestAction[] = [];
     let prevSha = "";
-    let cycle = 0;
     if (previous !== undefined) {
-      const [prevState = "", sha = "", rawCycle = "0"] = previous.split(":");
+      const [prevState = "", sha = ""] = previous.split(":");
       prevSha = sha;
-      cycle = Number.parseInt(rawCycle, 10) || 0;
-      if (prevState !== "open" && pr.state === "open") cycle += 1;
       if (cursor.baselined) {
         if (prevState === "open" && pr.state === "open" && !sameSha(prevSha, pr.headSha)) actions.push("updated");
         if (prevState === "open" && pr.state === "merged") actions.push("merged");
@@ -253,16 +288,14 @@ export function detectPullRequests(
     }
     // Re-insert so the map's order is least-recently-changed first (eviction below).
     delete seen[key];
-    seen[key] = cycle > 0 ? `${pr.state}:${pr.headSha}:${cycle}` : `${pr.state}:${pr.headSha}`;
+    seen[key] = `${pr.state}:${pr.headSha}`;
     if (pr.number > high) high = pr.number;
     if (bases.length > 0 && !matchesAnyGlob(bases, pr.base)) continue;
     for (const action of actions) {
       if (!wanted.has(action)) continue;
+      if (action !== "opened") moves += 1;
       events.push({
-        key:
-          action === "opened"
-            ? `pr:${pr.number}:opened:${pr.headSha}`
-            : `pr:${pr.number}:${action}:${prevSha}..${pr.headSha}${cycle > 0 ? `#${cycle}` : ""}`,
+        key: action === "opened" ? `pr:${pr.number}:opened:${pr.headSha}` : `pr:${pr.number}:${action}:${prevSha}..${pr.headSha}@${moves}`,
         payload: {
           kind: "git",
           event: "pull_request",
@@ -287,6 +320,7 @@ export function detectPullRequests(
     }
   }
   seen[HIGH_KEY] = String(high);
+  if (moves > 0) seen[MOVES_KEY] = String(moves);
   const prKeys = Object.keys(seen).filter((k) => k.startsWith("pr:"));
   for (const k of prKeys.slice(0, Math.max(0, prKeys.length - MAX_SEEN_PULL_REQUESTS))) delete seen[k];
   return { seen, events };

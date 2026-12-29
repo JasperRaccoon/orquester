@@ -1,5 +1,5 @@
 /**
- * The subagent drill-in (§7.6).
+ * The subagent drill-in.
  *
  * Clicking a roster row swaps the **main area** — not the whole view — to that
  * agent's own timeline: its prompt at the top (the first row of the scroll,
@@ -25,27 +25,26 @@
  *    command's output outlives them — and opening an agent the child launched
  *    from its spawn row (`onOpenAgent`), which switches this view to it.
  *
- * §7.2's rule holds on the way in: items stamped with an `agentId` never
+ * The rule holds on the way in: items stamped with an `agentId` never
  * render in the parent timeline, they are re-homed here. **Both halves come
- * from W11's `useAgentChatDrillIn`**, which projects them off the *parent's*
- * slice — so the child streams live without opening a second stream, and the
- * parent's composer and roster keep their state. **That projection is the one
- * the timeline renders**: `ChatTimeline` takes the rows handed to it and
- * projects nothing of its own. On OpenCode and Grok the surface shows whatever
- * their protocols report and nothing more; when a provider reports a task but
- * no per-agent items, the timeline says so rather than this view inventing
- * lineage.
+ * from the client store's `useAgentChatDrillIn`**, which projects them off the
+ * *parent's* slice — so the child streams live without opening a second
+ * stream, and the parent's composer and roster keep their state. **That
+ * projection is the one the timeline renders**: `ChatTimeline` takes the rows
+ * handed to it and projects nothing of its own. On OpenCode and Grok the
+ * surface shows whatever their protocols report and nothing more; when a
+ * provider reports a task but no per-agent items, the timeline says so rather
+ * than this view inventing lineage.
  *
- * **A background shell is the one exception** (§7.6). Its drill-in is ONE
+ * **A background shell is the one exception**. Its drill-in is ONE
  * row, its command with every chunk it printed, projected here by
  * `background-shell.ts` — the hook projects nothing for a shell — because the
  * shared projection would fold it behind a turn fold per turn its chunks rode
  * and cap its output pane like any conversation's tool row. Its rows also open
  * themselves: a shell's output is the reason its row was clicked.
  *
- * Escape is **not** bound here: the app has one window-level key listener
- * (AGENTS.md), and the view that owns the drill-in state owns the key that
- * closes it. This component's own affordance is the breadcrumb's Back.
+ * Escape is **not** bound here: the view that owns the drill-in state owns the
+ * key that closes it. This component's own affordance is the breadcrumb's Back.
  *
  * *T3 has no equivalent: its rows are not clickable and there is no per-agent
  * timeline (`AgentsPanel.tsx:139-140`, "Flat, non-interactive agent status
@@ -103,7 +102,7 @@ export function AgentDrillIn({
   // (`drill-in-memory.ts`) and nothing of A's carries over.
   const [opening] = React.useState(() => drillInOpening(remembered));
   const [disclosures, setDisclosures] = React.useState<DisclosureState>(opening.disclosures);
-  // Live-follow for the child's own list (§7.3): armed on entry, disarmed by
+  // Live-follow for the child's own list: armed on entry, disarmed by
   // the user's scroll, re-armed by the band at the end or the pill. The
   // parent's flag lives in its slice, and a child's list is not the thread's,
   // so it is kept here. Pinned to `true` with every change dropped, each
@@ -177,7 +176,7 @@ export function AgentDrillIn({
 
   // The host's memory of this agent, kept current: every change of what is
   // open and of the follow, and every published reading position. Memory
-  // only — a drill-in never writes the thread's §7.2 LRU.
+  // only — a drill-in never writes the thread's LRU.
   const position = React.useRef(opening.position);
   const latest = React.useRef({ disclosures, collapsedTurnIds, collapsedShellRowIds, follow });
   latest.current = { disclosures, collapsedTurnIds, collapsedShellRowIds, follow };
@@ -228,7 +227,7 @@ export function AgentDrillIn({
     };
   }, [collapsedShellRowIds, disclosures, openTurnIds, shellRowIds]);
 
-  // Navigation and reads are the host's; every command is inert (§7.6).
+  // Navigation and reads are the host's; every command is inert.
   const callbacks = React.useMemo(
     () => drillInTimelineCallbacks({ onOpenFile, onLoadFullOutput, onOpenAgent }),
     [onOpenFile, onLoadFullOutput, onOpenAgent]
@@ -334,7 +333,7 @@ export function AgentDrillIn({
       ) : (
         <ChatTimeline
           sessionId={sessionId}
-          // `agentId` is what makes the timeline a child view: W12 forces
+          // `agentId` is what makes the timeline a child view: the timeline forces
           // read-only from it, and we say so explicitly as well. It also owns
           // the empty state, so there is no second "nothing here yet" surface.
           agentId={agentId}
@@ -368,5 +367,3 @@ export function AgentDrillIn({
     </div>
   );
 }
-
-export default AgentDrillIn;

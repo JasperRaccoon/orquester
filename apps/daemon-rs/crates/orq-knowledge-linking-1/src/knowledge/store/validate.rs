@@ -2,12 +2,12 @@
 //!
 //! The limits of an entry's and a collection's fields. Every refusal is a `KnowledgeError`; `where_` names the item in its message. Lengths are
 //! in UTF-16 units.
-use super::errors::KnowledgeError;
+use super::errors::{KnowledgeError, invalid};
 use orq_api_5::api_pkg::{
     KNOWLEDGE_COLLECTION_DESCRIPTION_MAX, KNOWLEDGE_COLLECTION_NAME_MAX, KNOWLEDGE_ENTRY_MAX_BYTES, KNOWLEDGE_TITLE_MAX, KnowledgeErrorCode,
 };
 use rt::url::Url;
-use rt::{Error, Result, date, re, str16};
+use rt::{Result, date, re, str16};
 
 pub const KNOWLEDGE_KIND_MAX: usize = 40;
 pub const KNOWLEDGE_AUTHOR_MAX: usize = 120;
@@ -16,14 +16,9 @@ pub const KNOWLEDGE_URL_MAX: usize = 2_048;
 /// A derived title (no title given) is the body's first line, cut to this.
 const DERIVED_TITLE_MAX: usize = 80;
 
-fn invalid(message: String) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
-}
-
 /// `value.normalize("NFC").replace(/\s+/g, " ").trim()`.
 fn one_line(value: &str) -> String {
-    let value = str16::nfc(value);
-    value.split(str16::is_whitespace).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+    str16::one_line(&str16::nfc(value))
 }
 
 /// The body as stored: verbatim except a BOM and trailing whitespace; refuses empty and oversized.
@@ -61,7 +56,7 @@ pub fn derive_title(body: &str) -> String {
             continue;
         }
         if str16::len(&text) > DERIVED_TITLE_MAX {
-            return format!("{}…", str16::trim_end(&str16::slice(&text, 0, DERIVED_TITLE_MAX as i64 - 1)));
+            return format!("{}…", str16::trim_end(str16::head(&text, DERIVED_TITLE_MAX - 1)));
         }
         return text;
     }
@@ -100,7 +95,7 @@ pub fn check_handle(handle: Option<&str>, where_: &str) -> Result<Option<String>
         return Ok(None);
     }
     if str16::len(clean) > KNOWLEDGE_HANDLE_MAX || clean.contains(str16::is_whitespace) {
-        return Err(invalid(format!("{where_}: \"{}\" is not a handle.", str16::slice(clean, 0, 80))));
+        return Err(invalid(format!("{where_}: \"{}\" is not a handle.", str16::head(clean, 80))));
     }
     Ok(Some(clean.to_owned()))
 }
@@ -115,7 +110,7 @@ pub fn check_url(url: Option<&str>, where_: &str) -> Result<Option<String>> {
         return Err(invalid(format!("{where_}: the URL is too long.")));
     }
     let Ok(parsed) = Url::parse(clean) else {
-        return Err(invalid(format!("{where_}: \"{}\" is not a URL.", str16::slice(clean, 0, 80))));
+        return Err(invalid(format!("{where_}: \"{}\" is not a URL.", str16::head(clean, 80))));
     };
     if !matches!(parsed.protocol(), "http:" | "https:") {
         return Err(invalid(format!("{where_}: only http(s) URLs are kept.")));

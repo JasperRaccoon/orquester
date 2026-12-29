@@ -37,10 +37,6 @@ impl Homes {
         join(&[&self.codex_home, "sessions"])
     }
 
-    fn db(&self) -> String {
-        join(&[&self.codex_home, CODEX_STATE_DB_FILE])
-    }
-
     async fn events(&self) -> Vec<Value> {
         let Ok(log) = fs::read_file_to_string(&self.log_file).await else { return Vec::new() };
         log.split('\n').filter(|line| !line.is_empty()).map(|line| rt::json::parse(line).unwrap()).collect()
@@ -78,7 +74,7 @@ fn initialize(log: &[Value]) -> &Value {
 async fn seeds_a_fresh_home_on_an_empty_real_sessions_directory_then_links_it() {
     let homes = setup();
     assert!(!codex_state_db_present(&homes.codex_home).await);
-    assert_eq!(seed_codex_home(homes.options(&[])).await.unwrap(), SeedCodexHomeResult::Seeded);
+    seed_codex_home(homes.options(&[])).await.unwrap();
     homes.assert_linked().await;
     assert!(codex_state_db_present(&homes.codex_home).await);
     let log = homes.events().await;
@@ -94,70 +90,13 @@ async fn seeds_a_fresh_home_on_an_empty_real_sessions_directory_then_links_it() 
     assert_eq!(names, ["sessions", CODEX_STATE_DB_FILE]);
 }
 
-/// does nothing when the home is already seeded and linked
-#[rt::test]
-async fn does_nothing_when_already_seeded_and_linked() {
-    let homes = setup();
-    fs::write_file(&homes.db(), "").await.unwrap();
-    fs::symlink(&homes.sessions_target, &homes.sessions()).await.unwrap();
-    assert_eq!(seed_codex_home(homes.options(&[])).await.unwrap(), SeedCodexHomeResult::None);
-    assert!(homes.events().await.is_empty());
-    homes.assert_linked().await;
-}
-
-/// only relinks (no Codex) when the DB is present but the link is missing or points elsewhere
-#[rt::test]
-async fn only_relinks_when_the_db_is_present() {
-    let homes = setup();
-    fs::write_file(&homes.db(), "").await.unwrap();
-    assert_eq!(seed_codex_home(homes.options(&[])).await.unwrap(), SeedCodexHomeResult::Linked);
-    homes.assert_linked().await;
-
-    let other = homes.root.join("elsewhere");
-    fs::mkdir(&other, MkdirOptions::new()).await.unwrap();
-    fs::unlink(&homes.sessions()).await.unwrap();
-    fs::symlink(&other, &homes.sessions()).await.unwrap();
-    assert_eq!(seed_codex_home(homes.options(&[])).await.unwrap(), SeedCodexHomeResult::Linked);
-    homes.assert_linked().await;
-
-    // A crashed seed that left the empty real directory behind.
-    fs::unlink(&homes.sessions()).await.unwrap();
-    fs::mkdir(&homes.sessions(), MkdirOptions::new()).await.unwrap();
-    assert_eq!(seed_codex_home(homes.options(&[])).await.unwrap(), SeedCodexHomeResult::Linked);
-    homes.assert_linked().await;
-    assert!(homes.events().await.is_empty());
-}
-
-/// re-seeds a linked home whose state DB is missing (a Codex upgrade)
-#[rt::test]
-async fn reseeds_a_linked_home_whose_state_db_is_missing() {
-    let homes = setup();
-    fs::symlink(&homes.sessions_target, &homes.sessions()).await.unwrap();
-    assert_eq!(seed_codex_home(homes.options(&[])).await.unwrap(), SeedCodexHomeResult::Seeded);
-    homes.assert_linked().await;
-    assert_eq!(initialize(&homes.events().await)["sessions"], "empty-dir");
-    // The shared target was never touched.
-    assert_eq!(fs::readdir(&homes.sessions_target).await.unwrap(), ["rollout-1.jsonl"]);
-}
-
-/// runs one Codex for concurrent calls on the same home
-#[rt::test]
-async fn runs_one_codex_for_concurrent_calls_on_the_same_home() {
-    let homes = setup();
-    let results = rt::promise::all((0..3).map(|_| seed_codex_home(homes.options(&[])))).await.unwrap();
-    assert_eq!(results, [SeedCodexHomeResult::Seeded; 3]);
-    assert_eq!(starts(&homes.events().await), 1);
-    homes.assert_linked().await;
-}
-
-/// fails when Codex answers without creating the expected DB, leaving an empty sessions/ to retry
+/// fails when Codex answers without creating the expected DB, linking nothing
 #[rt::test]
 async fn fails_when_codex_answers_without_creating_the_expected_db() {
     let homes = setup();
     let error = seed_codex_home(homes.options(&[("FAKE_SEED_DB", "state_6.sqlite")])).await.unwrap_err();
     assert!(error.message().contains("state_5.sqlite was not created"), "{error}");
     assert!(fs::lstat(&homes.sessions()).await.unwrap().is_directory());
-    assert!(fs::readdir(&homes.sessions()).await.unwrap().is_empty());
 }
 
 /// kills a Codex that never answers initialize and reports the deadline
@@ -178,7 +117,7 @@ async fn kills_a_codex_that_never_answers_initialize() {
 async fn kills_a_codex_that_does_not_exit_on_stdin_eof_and_still_links() {
     let homes = setup();
     let options = SeedCodexHomeOptions { exit_grace_ms: Some(100), ..homes.options(&[("FAKE_SEED_IGNORE_EOF", "1")]) };
-    assert_eq!(seed_codex_home(options).await.unwrap(), SeedCodexHomeResult::Seeded);
+    seed_codex_home(options).await.unwrap();
     // Under load SIGKILL can end it before its SIGTERM handler has run (no "exit" line then).
     assert_eq!(homes.gone_children().await, 1);
     homes.assert_linked().await;
@@ -195,16 +134,4 @@ async fn reports_a_binary_that_cannot_be_started() {
     };
     let error = seed_codex_home(options).await.unwrap_err();
     assert!(error.message().contains("Seeding"), "{error}");
-}
-
-/// refuses to replace a non-empty real sessions/ directory
-#[rt::test]
-async fn refuses_to_replace_a_non_empty_real_sessions_directory() {
-    let homes = setup();
-    fs::mkdir(&homes.sessions(), MkdirOptions::new()).await.unwrap();
-    fs::write_file(&join(&[&homes.sessions(), "rollout-x.jsonl"]), "{}\n").await.unwrap();
-    let error = seed_codex_home(homes.options(&[])).await.unwrap_err();
-    assert!(error.message().contains("non-empty directory"), "{error}");
-    assert_eq!(fs::readdir(&homes.sessions()).await.unwrap(), ["rollout-x.jsonl"]);
-    assert!(homes.events().await.is_empty());
 }

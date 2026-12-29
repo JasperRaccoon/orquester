@@ -1,5 +1,5 @@
 /**
- * Adaptive video quality for a desktop viewer (spec §11.2).
+ * Adaptive video quality for a desktop viewer.
  *
  * Input: the relay's ping/pong round trip (sampled every 2 s). The pong is
  * queued behind any RFB data the relay still has to send, so the RTT rises when

@@ -1,11 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import type { PluginInfo } from "@orquester/api";
-import { BOX_KIND_LABELS, type BoxSummary } from "@orquester/api";
+import { BOX_KIND_LABELS, type BoxSummary, type PluginInfo } from "@orquester/api";
 
+import { pluginInfo as plugin } from "../../lib/plugins.test-helpers.ts";
 import {
-  filterPlugins,
   firstEnableMessage,
   pluginControls,
   pluginEngineChange,
@@ -17,40 +16,8 @@ import {
   secretVaultRows
 } from "./plugins.logic.ts";
 
-function plugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
-  return {
-    id: "ts-rust",
-    name: "Better TS Typecheck",
-    description: "Runs tsc-rs instead of tsc.",
-    source: { label: "pingdotgg/ts-rust", url: "https://github.com/pingdotgg/ts-rust" },
-    provider: "Community",
-    scope: "global",
-    updates: true,
-    platform: "supported",
-    enabled: false,
-    enabledWorkspaces: [],
-    current: null,
-    previous: null,
-    skippedVersion: null,
-    lastCheckAt: null,
-    lastError: null,
-    job: "idle",
-    ...overrides
-  };
-}
-
 const installed = { version: "0.7.0", integrity: "sha512-a", installedAt: "2026-10-14T10:00:00.000Z" };
 const older = { version: "0.6.0", integrity: "sha512-b", installedAt: "2026-10-01T10:00:00.000Z" };
-
-test("search matches name and description, case-insensitively", () => {
-  const ts = plugin();
-  assert.deepEqual(filterPlugins([ts], ""), [ts]);
-  assert.deepEqual(filterPlugins([ts], "   "), [ts]);
-  assert.deepEqual(filterPlugins([ts], "better ts"), [ts]);
-  assert.deepEqual(filterPlugins([ts], "TSC-RS"), [ts]);
-  assert.deepEqual(filterPlugins([ts], "  typecheck "), [ts]);
-  assert.deepEqual(filterPlugins([ts], "eslint"), []);
-});
 
 test("turning tsc-rs on asks first; turning it off, or another plugin on, goes ahead", () => {
   assert.equal(pluginToggleDecision(plugin(), true), "confirm");

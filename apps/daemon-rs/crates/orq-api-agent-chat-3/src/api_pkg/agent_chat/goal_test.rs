@@ -7,7 +7,7 @@
 //! them, and its function, symbol, bigint and `Date` inputs have no counterpart.
 use super::adapter_types::parse_goal_support;
 use orq_api_agent_chat_1::api_pkg::agent_chat::goal::*;
-use rt::json::to_value;
+use rt::json::{to_value, with};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -32,13 +32,6 @@ fn full() -> Value {
 
 fn goal(objective: &str) -> AgentGoal {
     AgentGoal::new(objective, AgentGoalStatus::Active)
-}
-
-/// `{ ...base, ...extra }`.
-fn with(base: &Value, extra: Value) -> Value {
-    let mut merged = base.as_object().unwrap().clone();
-    rt::json::spread(&mut merged, &extra);
-    Value::Object(merged)
 }
 
 fn without(base: &Value, key: &str) -> Value {
@@ -215,7 +208,7 @@ fn anything_that_is_not_a_record_is_no_payload() {
     }
 }
 
-// --- goalActivitySummary (§4.3) ---
+// --- goalActivitySummary ---
 
 /// a truncated goal summary never splits a surrogate pair
 #[test]
@@ -299,7 +292,7 @@ fn a_thread_goal_without_a_string_updated_at_or_whose_goal_does_not_parse_is_non
     }
 }
 
-// --- The typed command (§5.1) and the capability block (§4.5) ---
+// --- The typed command and the capability block ---
 
 /// isGoalCommandText is `/goal` then whitespace or nothing, in any case, after trimming
 #[test]

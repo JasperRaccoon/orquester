@@ -146,7 +146,7 @@ describe("presentConnectionDiagnosis", () => {
   });
 
   it("warns when HTTP works but the WebSocket keeps closing", () => {
-    const ws = (failures: number) => ({ [WS]: { failures, lastOpenAt: null, lastCloseCode: 1006, lastFailureAt: NOW } });
+    const ws = (failures: number) => ({ [WS]: { failures, lastCloseCode: 1006 } });
     assert.equal(diagnose({ status: "connected", attempt: 0, log: log({ ws: ws(1) }) }), null);
     const blocked = diagnose({ status: "connected", attempt: 0, log: log({ ws: ws(9) }) });
     assert.equal(blocked?.kind, "ws-blocked");

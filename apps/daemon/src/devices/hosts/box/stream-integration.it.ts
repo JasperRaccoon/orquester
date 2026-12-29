@@ -31,9 +31,11 @@ import { DEFAULT_DEVICES_SETTINGS, DEVICES_LEASE_EVENT, deviceProfile, deviceRou
 import type { StoredBox } from "@orquester/config";
 
 import { isolatedDeviceBox } from "./local-namespace.ts";
+import { log, logger, timed, timings } from "../../android/it-support.ts";
 import { createHubProxy } from "../../hub-proxy.ts";
 import { FakeHostFactory, startTestDeviceService, type TestDeviceService } from "../../testing.ts";
 import { registerDeviceWsRoutes } from "../../ws-routes.ts";
+import { toBuffer } from "../../../ws-data.ts";
 import { BoxAndroidHost } from "./android-host.ts";
 
 const execFile = promisify(execFileCb);
@@ -48,18 +50,6 @@ const streamMs = Number(process.env.ORQ_IT_STREAM_MS ?? 3_000);
 const TOKEN = "stream-it-token";
 const SEMU_MAGIC = 0x53454d55;
 
-const started = Date.now();
-const t = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
-const log = (...parts: unknown[]) => console.log(`[${t()}]`, ...parts);
-const logger = { info: (...a: unknown[]) => log("info", ...a), warn: (...a: unknown[]) => log("warn", ...a), error: (...a: unknown[]) => log("error", ...a) };
-const timings: Record<string, number> = {};
-async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
-  const at = Date.now();
-  const result = await fn();
-  timings[label] = Math.round((Date.now() - at) / 100) / 10;
-  log(`${label}: ${timings[label]} s`);
-  return result;
-}
 const summary: Record<string, unknown> = { timings, kind, profile: profile.id };
 
 await mkdir(root, { recursive: true });
@@ -111,7 +101,7 @@ interface Tally {
 function tallyMessage(tally: Tally, data: RawData, isBinary: boolean, openedAt: number): void {
   tally.messages += 1;
   tally.firstMessageMs ??= Date.now() - openedAt;
-  const buffer = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+  const buffer = toBuffer(data);
   if (!isBinary) {
     if (tally.text.length < 5) tally.text.push(buffer.toString("utf8").slice(0, 200));
     return;
@@ -162,8 +152,8 @@ try {
   const port = (app.server.address() as AddressInfo).port;
   log(`proxy listening on 127.0.0.1:${port}`);
 
-  const lease = await timed("open lease (boot from orq-golden)", () =>
-    service.openLease({ threadId: "it-chat", platform: "android", profile: profile.id, hostId: host.id, fresh: true, openedBy: "agent", rentalApproved: false }, signal)
+  const lease = await timed("open lease (boot from orq-golden)", async () =>
+    (await service.beginOpen({ threadId: "it-chat", platform: "android", profile: profile.id, hostId: host.id, fresh: true, openedBy: "agent", rentalApproved: false }, signal)).done
   );
   if (lease.state !== "ready" || !lease.stream || lease.stream.kind !== "serve-emu") throw new Error(`the lease is not streamable: ${JSON.stringify(lease)}`);
   summary.lease = { state: lease.state, controller: lease.controller, deviceId: lease.deviceId, stream: lease.stream, screen: lease.screen };

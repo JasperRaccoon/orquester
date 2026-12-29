@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/cursor.ts
 //!
-//! Claude adapter: the resume cursor (spec §4.1).
+//! Claude adapter: the resume cursor.
 //!
 //! `resume_cursor` is a bare JSON value by contract: this adapter owns its shape and it is the only thing persisted for resume. **A cursor
 //! that fails its own shape check means "no resume", never an error**: a thread with a corrupt cursor starts a fresh session rather than
@@ -14,20 +14,13 @@
 //! fork rewrites every uuid, so only the pair still says which turn a fork uuid starts, and a rewind names its cut by turn id (fixtures
 //! README observation 21). `turnStartMessageIds` is the legacy positional list of the same uuids; it is still written, because an older
 //! host reads nothing else.
+use orq_agent_host_store_1::agent_host::orchestration::resume::is_usable_conversation_id;
 use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
 
-/// The same shape rule the host's §6.1 create-time resume (`orchestration/resume.ts`) and the terminal launch path (`resumeLaunchArgs`)
-/// apply: the leading character excludes `-`, so an id can never arrive as a flag, and no `..` segment survives.
-///
-/// It is deliberately **not** a uuid check: the cursor also arrives in the minimal `{threadId, resume}` form the resume picker builds, and a
-/// uuid-only rule would silently degrade a perfectly good resume into a fresh session, the one outcome §6.1 exists to prevent.
+/// Not a uuid check: the ids of the resume picker's minimal cursor pass here too.
 fn resume_id(value: Option<&Value>) -> Option<&str> {
-    let id = value?.as_str().filter(|id| !id.is_empty() && rt::str16::len(id) <= 256)?;
-    if !rt::re!(r"^[\w.][\w.\-/]*$").test(id) {
-        return None;
-    }
-    (!id.split('/').any(|segment| segment == "..")).then_some(id)
+    value?.as_str().filter(|id| is_usable_conversation_id(id))
 }
 
 /// A string that is not empty.
@@ -72,10 +65,10 @@ pub struct ClaudeResumeCursor {
 /// Validate a persisted cursor. Anything that does not check out is `None`, which the caller reads as "start a fresh session".
 ///
 /// Both the **full** cursor this adapter writes and the **minimal** `{threadId, resume}` form the host builds for a create-time resume
-/// (§6.1) are accepted: every field beyond `resume` is optional and the adapter refreshes them itself on the first turn.
+/// are accepted: every field beyond `resume` is optional and the adapter refreshes them itself on the first turn.
 ///
 /// `expected_thread_id` is the thread the cursor is about to be used for: a cursor that names a DIFFERENT thread is rejected ("one live
-/// session per thread, a resume cursor must never be advanced by two processes", §3.1). `None` when the caller only validates a shape.
+/// session per thread, a resume cursor must never be advanced by two processes"). `None` when the caller only validates a shape.
 pub fn read_claude_resume_cursor(value: Option<&Value>, expected_thread_id: Option<&str>) -> Option<ClaudeResumeCursor> {
     let record = json::record(value)?;
     let resume = resume_id(record.get("resume"))?;

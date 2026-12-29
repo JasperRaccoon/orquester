@@ -3,7 +3,7 @@ use indexmap::IndexMap;
 use orq_config_3::config_pkg::workflows::GitPullRequestAction;
 use orq_mcp_7::workflows::triggers::git_events::*;
 use orq_mcp_7::workflows::triggers::glob::{matches_any_glob, matches_glob};
-use orq_providers_1::providers::types::{PullRequestInfo, PullRequestState};
+use orq_providers_1::providers::types::{PullRequestInfo, PullRequestState, ReleaseInfo};
 use orq_root_3::workflows::git_remote::LsRemoteResult;
 use std::collections::HashSet;
 
@@ -137,11 +137,13 @@ fn pull_request_keys_name_the_transition() {
     };
     assert_eq!(step(PullRequestState::Open, b), [(Updated, b.to_owned())]);
     assert_eq!(step(PullRequestState::Open, a), [(Updated, a.to_owned())], "the rollback is an update too");
+    assert_eq!(step(PullRequestState::Open, b), [(Updated, b.to_owned())], "the same move a second time");
+    assert_eq!(step(PullRequestState::Open, a), [(Updated, a.to_owned())]);
     assert_eq!(step(PullRequestState::Closed, a), [(Closed, a.to_owned())]);
     assert_eq!(step(PullRequestState::Open, a), [], "a reopen is no configured action");
     assert_eq!(step(PullRequestState::Closed, a), [(Closed, a.to_owned())], "closed again after the reopen");
-    // An old-format seen value (no cycle) still parses.
-    let old = IndexMap::from([("pr:5".to_owned(), format!("open:{a}")), ("@high".to_owned(), "5".to_owned())]);
+    // A value of an older build (with its count of reopens) still parses.
+    let old = IndexMap::from([("pr:5".to_owned(), format!("open:{a}:1")), ("@high".to_owned(), "5".to_owned())]);
     let legacy = detect_pull_requests(&actions, None, then(&old), &[pr(5, PullRequestState::Open, b)], &repo());
     assert_eq!(of(legacy.events), [(Updated, b.to_owned())]);
 }
@@ -164,4 +166,52 @@ fn a_push_rollback_is_a_new_key() {
     assert_ne!(to_b.events[0].key, back.events[0].key);
     // A pre-upgrade ring key for A never matches the rollback's key.
     assert_ne!(back.events[0].key, format!("push:refs/heads/main:{a}"));
+}
+
+/// push: a branch deleted and recreated at the same commit has a new dedup key each time
+#[test]
+fn a_recreated_branch_is_a_new_key() {
+    let branches = ["*".to_owned()];
+    let there = IndexMap::from([("x".to_owned(), "a".repeat(40))]);
+    let refs = |heads: &IndexMap<String, String>| LsRemoteResult { heads: heads.clone(), ..Default::default() };
+    let none = IndexMap::new();
+    let mut seen = detect_push(&branches, first(&none), &refs(&none), None, &repo()).unwrap().seen;
+    let mut keys = Vec::new();
+    for heads in [&there, &none, &there] {
+        let detection = detect_push(&branches, then(&seen), &refs(heads), None, &repo()).unwrap();
+        seen = detection.seen;
+        keys.extend(detection.events.into_iter().map(|event| event.key));
+    }
+    assert_eq!(keys.len(), 2);
+    assert_ne!(keys[0], keys[1]);
+}
+
+/// releases: an old one a deletion brings back into the page is recorded silently; a promoted pre-release still fires
+#[test]
+fn an_old_release_is_silent_and_a_promoted_one_fires() {
+    let release = |day: i64| ReleaseInfo {
+        id: day.to_string(),
+        name: format!("Release {day}"),
+        tag: format!("v{day}"),
+        body: String::new(),
+        url: format!("https://github.com/o/r/releases/{day}"),
+        prerelease: false,
+        draft: false,
+        published_at: Some(format!("2026-09-0{day}T10:00:00Z")),
+    };
+    let pre = |day: i64| ReleaseInfo { prerelease: true, ..release(day) };
+    let none = IndexMap::new();
+    let mut seen = detect_releases(false, first(&none), &[release(5), release(4), pre(3)], &repo()).seen;
+    let mut step = |items: &[ReleaseInfo]| {
+        let detection = detect_releases(false, then(&seen), items, &repo());
+        seen = detection.seen;
+        detection.events.into_iter().filter_map(|event| event.payload.release).map(|release| release.id).collect::<Vec<_>>()
+    };
+    assert_eq!(step(&[release(4), pre(3), release(2)]), Vec::<String>::new());
+    assert_eq!(step(&[release(4), release(3), release(2)]), ["3"]);
+    assert_eq!(step(&[release(6), release(4), release(3)]), ["6"]);
+    // The cursor of an older build holds no publication date.
+    let old = IndexMap::from([5, 4].map(|day| (format!("release:{day}"), format!("v{day}"))));
+    let events = detect_releases(false, then(&old), &[release(6), release(4), release(2)], &repo()).events;
+    assert_eq!(events.into_iter().map(|event| event.key).collect::<Vec<_>>(), ["release:6"]);
 }

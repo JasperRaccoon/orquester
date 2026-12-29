@@ -1,5 +1,5 @@
 /**
- * Agent host — one OpenCode thread session (spec §4.1, §4.5 OpenCode).
+ * Agent host — one OpenCode thread session.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/OpenCodeAdapter.ts` — session
@@ -27,6 +27,7 @@ import type {
   RuntimeMode,
   ThreadSnapshot
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import {
   APPROVAL_REDIRECT_MESSAGE,
@@ -37,6 +38,7 @@ import {
   type SendTurnInput,
   type SendTurnResult
 } from "../../adapter.ts";
+import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
 import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
 import { OpenCodeHttpError, isOpenCodeNotFound, type OpenCodeClient } from "./http.ts";
@@ -54,12 +56,12 @@ import {
   openPermissionCard,
   settleChildSurvival,
   type NormalizeContext,
+  type NormalizeResult,
   type NormalizerSignal,
   type OpenCodeHeldRequest
 } from "./normalize.ts";
 import {
   asRawEvent,
-  isRecord,
   type OpenCodePart,
   type OpenCodePermissionRequest,
   type OpenCodeQuestionRequest,
@@ -91,6 +93,7 @@ import {
 import type { OpenCodeServerHandle } from "./server.ts";
 import { readSseFrames } from "./sse.ts";
 import {
+  addRelatedSession,
   claimPrompt,
   createSessionState,
   endInterruption,
@@ -102,10 +105,10 @@ import {
   type OpenCodePromptAdmission,
   type OpenCodeSessionState
 } from "./state.ts";
-import { Mutex, backoffMs, deferred, delay, forEachLimited } from "./util.ts";
+import { Mutex, backoffMs, delay, forEachLimited } from "./util.ts";
 
 // ---------------------------------------------------------------------------
-// Constants §4.5 pins
+// Constants
 // ---------------------------------------------------------------------------
 
 /** The cursor shape; a wrong version or empty id means "no resume", never an error. */
@@ -121,7 +124,7 @@ const ANCESTRY_TERMINAL_MAX_ATTEMPTS = 5;
 /**
  * Ancestry retries for an `*.asked` frame. T3 retries these forever, which is
  * safe only with a per-thread server; ours is per project, so a co-tenant
- * thread's ask would otherwise poll for the session's whole life (§3.2).
+ * thread's ask would otherwise poll for the session's whole life.
  */
 const ANCESTRY_ASKED_MAX_ATTEMPTS = 12;
 /**
@@ -211,7 +214,7 @@ function selectedOption(
 
 /**
  * The per-turn `system` addendum. `session.command` accepts none, so a native
- * slash command runs without it (§4.6.5) — that is a documented gap, not a bug.
+ * slash command runs without it — that is a documented gap, not a bug.
  */
 function buildRuntimeInstructions(model: string): string {
   const single = model.replace(/\s+/g, " ").trim();
@@ -232,6 +235,8 @@ interface OpenCodeThreadSessionDeps {
    * with no exit at all.
    */
   onClosed: (threadId: string) => void;
+  /** Something `isIdleForRecycle` waits for ended without necessarily emitting an event. */
+  onSettled: (threadId: string) => void;
 }
 
 interface StartOpenCodeSessionInput {
@@ -243,14 +248,14 @@ interface StartOpenCodeSessionInput {
   resumeCursor?: unknown;
   requireResume?: boolean;
   /**
-   * `provider/model → limit.context` off the server's catalogue (§7.6). Passed
+   * `provider/model → limit.context` off the server's catalogue. Passed
    * whole rather than as the one resolved number so an in-session model switch
    * re-points the meter's denominator without another HTTP read.
    */
   contextLimits?: ReadonlyMap<string, number>;
   server: OpenCodeServerHandle;
   /**
-   * The thread's own session-tool server (design 2026-10-14 §1.2) — present
+   * The thread's own session-tool server — present
    * only when a toolkit is registered and its credential was issued.
    * `session-tools.ts`.
    */
@@ -260,7 +265,7 @@ interface StartOpenCodeSessionInput {
    * session-tool servers even when this thread got none of its own.
    */
   isolateSessionTools?: boolean;
-  /** MCP servers this thread's session denies (§12.1) — with or without its own grant. */
+  /** MCP servers this thread's session denies — with or without its own grant. */
   deniedMcpServers?: readonly string[];
 }
 
@@ -272,9 +277,10 @@ export class OpenCodeThreadSession {
   private record: ProviderSession;
   private readonly promptLock = new Mutex();
   private readonly pumpAbort = new AbortController();
-  private readonly firstConnection = deferred<void>();
+  private readonly firstConnection = createDeferred();
   /** Resolves once `doStop` runs, so shared-promise listeners can detach. */
-  private readonly closed$ = deferred<void>();
+  private readonly closed$ = createDeferred();
+  /** The ancestry probes under way (`resolveAncestry`) and the attempts each has made. */
   private readonly ancestryAttempts = new Map<string, number>();
   /** The interrupts under way (`asInterrupt`), each settling when it ends. */
   private readonly interruptFlights = new Set<Promise<void>>();
@@ -311,7 +317,7 @@ export class OpenCodeThreadSession {
   private readonly isolateSessionTools: boolean;
   /** The denied servers whose `<name>_*` rule every ruleset carries (`resolveOpenCodeDenials`). */
   private deniedRules: readonly string[];
-  /** Every MCP server this thread denies (§12.1): disconnected again at every turn start. */
+  /** Every MCP server this thread denies: disconnected again at every turn start. */
   private readonly deniedServers: readonly string[];
 
   private constructor(input: {
@@ -347,7 +353,7 @@ export class OpenCodeThreadSession {
    * **and re-assert the ruleset** (a runtime-mode change would otherwise leave
    * the session on its original permissions); different directory ⇒ fork into
    * the requested one, which preserves history. Only a **structurally
-   * confirmed 404** falls through to a fresh session (§4.5).
+   * confirmed 404** falls through to a fresh session.
    */
   static async start(
     deps: OpenCodeThreadSessionDeps,
@@ -357,8 +363,8 @@ export class OpenCodeThreadSession {
     // The session-tool isolation rules ride every ruleset this session sends
     // (`session-tools.ts`); none without session tools.
     const isolateSessionTools = input.isolateSessionTools === true || input.sessionTools !== undefined;
-    // §12.1: the thread's denied MCP servers, disconnected on this instance and ruled out.
-    const deniedServers = input.deniedMcpServers ?? input.sessionTools?.deny ?? [];
+    // The thread's denied MCP servers, disconnected on this instance and ruled out.
+    const deniedServers = input.deniedMcpServers ?? [];
     const deniedRules = await resolveOpenCodeDenials(client, deniedServers, deps.ctx.logger);
     const ruleset = withSessionToolRules(buildOpenCodePermissionRules(input.runtimeMode), {
       isolate: isolateSessionTools,
@@ -422,7 +428,7 @@ export class OpenCodeThreadSession {
       });
       const forked = await client.post<OpenCodeSessionInfo>(openCodeRoutes.fork(adopted.id), {
         timeoutMs: AGENT_HOST_DEADLINES.sessionOpenMs,
-        body: { directory: input.cwd } satisfies ForkBody
+        body: {} satisfies ForkBody
       });
       if (forked === undefined || typeof forked.id !== "string") {
         throw new Error("OpenCode session fork returned no session payload.");
@@ -452,7 +458,6 @@ export class OpenCodeThreadSession {
     const state = createSessionState({
       threadId: input.threadId,
       openCodeSessionId: sessionInfo.id,
-      directory: input.cwd,
       runtimeMode: input.runtimeMode,
       ...(contextMaxTokens !== undefined ? { contextMaxTokens } : {})
     });
@@ -515,7 +520,7 @@ export class OpenCodeThreadSession {
     }
 
     // The server dying is what settles every thread it carried: a running
-    // state never outlives its process (§3.1/§4.1).
+    // state never outlives its process.
     //
     // `server.exited` is the SAME promise for every handle of a project's
     // server, so a bare `.then` would pin this whole session — its text parts,
@@ -566,37 +571,26 @@ export class OpenCodeThreadSession {
 
   // -- event plumbing -----------------------------------------------------
 
-  private base(input: {
-    turnId?: string | undefined;
-    itemId?: string | undefined;
-    requestId?: string | undefined;
-    /** The frame that triggered this, kept for §4.2 correlation. */
-    raw?: unknown;
-  }): RuntimeEventBase {
-    return {
-      eventId: this.deps.ctx.ids.eventId(),
-      threadId: this.state.threadId,
-      createdAt: this.deps.ctx.clock.nowIso(),
-      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
-      ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
-      ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
-      providerRefs: { providerTurnId: this.state.openCodeSessionId },
-      ...(input.raw === undefined
-        ? {}
-        : {
-            raw: {
-              source: "opencode.sdk.event" as const,
-              ...(isRecord(input.raw) && typeof input.raw.type === "string"
-                ? { messageType: input.raw.type }
-                : {}),
-              payload: input.raw
-            }
-          })
-    };
+  private base(input: Parameters<NormalizerEmitter["base"]>[0]): RuntimeEventBase {
+    return new NormalizerEmitter(this.state, this.normalizeContext()).base(input);
   }
 
   private emit(event: RuntimeEvent): void {
     this.deps.emit(event);
+  }
+
+  private emitAll(events: readonly RuntimeEvent[]): void {
+    for (const event of events) {
+      this.emit(event);
+    }
+  }
+
+  /** The normaliser's answer: its rows, then what to act on. */
+  private apply(result: NormalizeResult): void {
+    this.emitAll(result.events);
+    for (const signal of result.signals) {
+      this.handleSignal(signal);
+    }
   }
 
   /** Wait `ms` before the next attempt; the stop ends it early. */
@@ -612,7 +606,7 @@ export class OpenCodeThreadSession {
    * first step, withdrawing the parked cards, comes before it.
    */
   private async asInterrupt<T>(work: () => Promise<T>): Promise<T> {
-    const flight = deferred<void>();
+    const flight = createDeferred();
     this.interruptFlights.add(flight.promise);
     this.interruptsBegun += 1;
     this.state.interrupting = true;
@@ -652,26 +646,25 @@ export class OpenCodeThreadSession {
   }
 
   /**
-   * §3.1: every live task is closed with `task.completed {status:"stopped"}` —
-   * which the roster folds to `interrupted` (§7.6) — before the turn or the
+   * Every live task is closed with `task.completed {status:"stopped"}` —
+   * which the roster folds to `interrupted` — before the turn or the
    * session settles. A subagent row must never outlive the process that ran it.
    */
   private closeChildAgents(reason?: string, scope: "all" | "foreground" = "all"): void {
-    for (const event of closeLiveChildAgents(this.state, this.normalizeContext(), reason, scope)) {
-      this.emit(event);
-    }
+    this.emitAll(closeLiveChildAgents(this.state, this.normalizeContext(), reason, scope));
   }
 
-  /** Whether any subagent is still live — §6.4's `backgroundLiveness` input. */
+  /** Whether any subagent is still live (`isIdleForRecycle`). */
   hasLiveSubagents(): boolean {
     return hasLiveChildAgents(this.state);
   }
 
   /**
-   * Agent profile §4.8: nothing runs on this thread — no turn, no prompt or
+   * Nothing runs on this thread — no turn, no prompt or
    * compaction or rollback in progress, no run the server says is busy, no
-   * interrupt ending, no request waiting on the user, no live subagent (a
-   * background `task` can wake the parent later, which needs the stream).
+   * interrupt ending, no request waiting on the user, none whose session is
+   * still being traced to this thread, no live subagent (a background `task`
+   * can wake the parent later, which needs the stream).
    * Only such a session may be let go of by a server recycle.
    */
   isIdleForRecycle(): boolean {
@@ -690,15 +683,15 @@ export class OpenCodeThreadSession {
       state.pendingPermissions.size === 0 &&
       state.pendingQuestions.size === 0 &&
       state.heldRequestIds.size === 0 &&
-      state.requestRelationRetries.size === 0 &&
       this.interruptFlights.size === 0 &&
       this.descendantAborts.size === 0 &&
+      this.ancestryAttempts.size === 0 &&
       !this.hasLiveSubagents()
     );
   }
 
   /**
-   * Agent profile §4.8: let go of an IDLE session so its project's server can
+   * Let go of an IDLE session so its project's server can
    * be recycled — the event stream closed, the server reference dropped, the
    * adapter told (`onClosed`) — WITHOUT `session.exited`.
    *
@@ -761,7 +754,7 @@ export class OpenCodeThreadSession {
   /**
    * The SSE pump. It reconnects on its own: a dropped stream is a warning, not
    * a dead session — but a **reconnect** marks usage incomplete and re-arms
-   * both completion machines, because frames were missed (§4.5).
+   * both completion machines, because frames were missed.
    */
   private async pump(): Promise<void> {
     let attempt = 0;
@@ -834,6 +827,8 @@ export class OpenCodeThreadSession {
     // in it, so it is no evidence for a reply after it (`claimReply`). A live
     // run says `busy` again at its next loop iteration.
     this.state.parentBusy = false;
+    // With no turn too: a background child may have asked in the gap.
+    void this.recoverPendingRequests();
     const turnId = this.state.activeTurnId;
     if (turnId === undefined) {
       return;
@@ -843,7 +838,6 @@ export class OpenCodeThreadSession {
     } else {
       this.scheduleIdleReconciliation(turnId, { type: "server.reconnected" });
     }
-    void this.recoverPendingRequests();
   }
 
   private handleFrame(data: string): void {
@@ -862,13 +856,7 @@ export class OpenCodeThreadSession {
       messageType: raw.type,
       payload: raw
     });
-    const result = normalizeOpenCodeEvent(this.state, raw, this.normalizeContext());
-    for (const event of result.events) {
-      this.emit(event);
-    }
-    for (const signal of result.signals) {
-      this.handleSignal(signal);
-    }
+    this.apply(normalizeOpenCodeEvent(this.state, raw, this.normalizeContext()));
   }
 
   private handleSignal(signal: NormalizerSignal): void {
@@ -923,9 +911,6 @@ export class OpenCodeThreadSession {
         void this.resolveAncestry(signal.sessionId, signal.raw);
         return;
       }
-      case "compacted": {
-        return;
-      }
       case "turn-woken": {
         // The parent's reply to a prompt the server wrote itself — a
         // background `task` call's answer — opened this turn (`claimReply`).
@@ -953,7 +938,7 @@ export class OpenCodeThreadSession {
     }
   }
 
-  // -- completion machines (§4.5) -----------------------------------------
+  // -- completion machines -----------------------------------------
 
   /** Every deferral condition, in T3's order. */
   private onIdle(raw: unknown): void {
@@ -1021,7 +1006,6 @@ export class OpenCodeThreadSession {
       raw,
       warned: false,
       dirty: false,
-      running: true,
       cancelled: false
     };
     this.state.pendingIdleReconciliation = pending;
@@ -1151,10 +1135,6 @@ export class OpenCodeThreadSession {
 
         // A native command's response only arrives once generation finished,
         // so its receipt — not a submit cap — is what proves admission.
-        if (admission.requiresMessageReceipt && !admission.accepted) {
-          await this.backoff(backoffMs(attempt, 250, 2_000));
-          continue;
-        }
         if (!admission.accepted) {
           await this.backoff(backoffMs(attempt, 250, 2_000));
           continue;
@@ -1239,8 +1219,6 @@ export class OpenCodeThreadSession {
       const tokenUsage = takeTurnTokenUsage(this.state, false);
       this.state.promptAdmission = undefined;
       this.state.activeTurnId = undefined;
-      this.state.activeAgent = undefined;
-      this.state.activeVariant = undefined;
       // What the aborted run still sends is its leftovers, as after a Stop —
       // which this replaces, if one was still lingering.
       this.state.interruptedTurnId = admission.turnId;
@@ -1280,8 +1258,6 @@ export class OpenCodeThreadSession {
     const costUsd = usage?.costUsd ?? 0;
     const tokenUsage = takeTurnTokenUsage(this.state, true);
     this.state.activeTurnId = undefined;
-    this.state.activeAgent = undefined;
-    this.state.activeVariant = undefined;
     this.endInterruptionBefore(turnId);
     this.state.lastSessionErrorMessage = undefined;
     for (const requestId of this.state.autoRepliedRequestIds) {
@@ -1307,8 +1283,8 @@ export class OpenCodeThreadSession {
     this.cancelIdleReconciliation();
     const tokenUsage = turnId !== undefined ? takeTurnTokenUsage(this.state, false) : undefined;
     this.state.activeTurnId = undefined;
-    this.state.activeAgent = undefined;
-    this.state.activeVariant = undefined;
+    // The prompt may have failed before its message was seen or its submit answered.
+    this.state.promptAdmission = undefined;
     this.state.reconcileIdleStatus = false;
     if (turnId !== undefined) {
       this.endInterruptionBefore(turnId);
@@ -1348,10 +1324,9 @@ export class OpenCodeThreadSession {
    * over and nothing of it may keep dropping the parent's output
    * (`suppressInterruptedOutput` in `normalize.ts`) — a background answer that
    * wakes the parent later included, whose reply would otherwise never be
-   * written. Every path a turn settles by calls it: only `completeTurn` used
-   * to clear these, so a later turn that failed (a rate limit, say) left the
-   * Stop's id behind for good. The interrupted turn's own settle keeps them,
-   * as does a submit the server refused (`rollbackAdmission`): no run began.
+   * written. Every path a turn settles by must call it, a failed one
+   * too. The interrupted turn's own settle keeps them, as does a submit the
+   * server refused (`rollbackAdmission`): no run began.
    */
   private endInterruptionBefore(turnId: string): void {
     if (this.state.interruptedTurnId === turnId) {
@@ -1362,8 +1337,20 @@ export class OpenCodeThreadSession {
 
   // -- requests -----------------------------------------------------------
 
+  private closePermission(requestId: string, decision: ApprovalDecision | undefined): void {
+    const out = new NormalizerEmitter(this.state, this.normalizeContext());
+    emitTerminalPermission(this.state, requestId, decision, undefined, out);
+    this.emitAll(out.events);
+  }
+
+  private closeQuestion(requestId: string, answers: string[][] | undefined): void {
+    const out = new NormalizerEmitter(this.state, this.normalizeContext());
+    emitTerminalQuestion(this.state, requestId, answers, undefined, out);
+    this.emitAll(out.events);
+  }
+
   /**
-   * Full access answers every ask **`once`**, never `always` (§4.3): an
+   * Full access answers every ask **`once`**, never `always`: an
    * `always` is stored per directory and fixture 04 shows it silencing the ask
    * in a brand-new session on the same server — which would widen a supervised
    * thread sharing this project's server.
@@ -1389,13 +1376,7 @@ export class OpenCodeThreadSession {
       // the server's word on its asker like any request (`openPermissionCard`).
       this.state.autoRepliedRequestIds.delete(request.id);
       this.state.resolvedRequestIds.delete(request.id);
-      const result = openPermissionCard(this.state, request, raw, this.normalizeContext());
-      for (const event of result.events) {
-        this.emit(event);
-      }
-      for (const signal of result.signals) {
-        this.handleSignal(signal);
-      }
+      this.apply(openPermissionCard(this.state, request, raw, this.normalizeContext()));
     }
   }
 
@@ -1432,13 +1413,7 @@ export class OpenCodeThreadSession {
       }
       this.state.heldRequestIds.delete(requestId);
       if (waits) {
-        const result = openHeldRequest(this.state, held, raw, this.normalizeContext());
-        for (const event of result.events) {
-          this.emit(event);
-        }
-        for (const signal of result.signals) {
-          this.handleSignal(signal);
-        }
+        this.apply(openHeldRequest(this.state, held, raw, this.normalizeContext()));
         return;
       }
       // Nothing waits on it: no card, and its closing frame writes no row.
@@ -1468,21 +1443,10 @@ export class OpenCodeThreadSession {
    */
   private async askerWaits(held: OpenCodeHeldRequest): Promise<boolean> {
     const [listed, statuses] = await Promise.all([
-      this.client
-        .get<unknown>(
-          held.type === "permission" ? openCodeRoutes.permissions : openCodeRoutes.questions,
-          { timeoutMs: 2_000 }
-        )
-        .then(
-          (rows) => (Array.isArray(rows) ? (rows as unknown[]) : undefined),
-          () => undefined
-        ),
+      this.listRequests(held.type),
       this.readSessionStatuses()
     ]);
-    if (
-      listed !== undefined &&
-      !listed.some((row) => isRecord(row) && row.id === held.request.id)
-    ) {
+    if (listed !== undefined && !listed.some((row) => row.id === held.request.id)) {
       return false;
     }
     return statuses === undefined || runsIn(statuses, held.request.sessionID);
@@ -1514,9 +1478,7 @@ export class OpenCodeThreadSession {
         continue;
       }
       const running = statuses === undefined || runsIn(statuses, childId);
-      for (const event of settleChildSurvival(this.state, childId, checkId, running, this.normalizeContext())) {
-        this.emit(event);
-      }
+      this.emitAll(settleChildSurvival(this.state, childId, checkId, running, this.normalizeContext()));
       return;
     }
   }
@@ -1543,54 +1505,88 @@ export class OpenCodeThreadSession {
     ).catch(() => undefined);
   }
 
+  /** The rows of `GET /permission` or `GET /question`, or `undefined` when the server cannot say. */
+  private async listRequests(
+    type: OpenCodeHeldRequest["type"]
+  ): Promise<Record<string, unknown>[] | undefined> {
+    return await this.client
+      .get<unknown>(type === "permission" ? openCodeRoutes.permissions : openCodeRoutes.questions, {
+        timeoutMs: 2_000
+      })
+      .then(
+        (rows) => (Array.isArray(rows) ? rows.filter(isRecord) : undefined),
+        () => undefined
+      );
+  }
+
   /**
-   * Re-open anything `GET /permission` and `GET /question` still hold that we
-   * are not tracking, and close anything we track that the server has already
-   * forgotten. Best effort; a failure only shrinks the sweep.
+   * Bring the cards in line with what `GET /permission` and `GET /question`
+   * list: a card whose request the server has forgotten is closed, and a
+   * listed ask whose frame never reached this session is handled as if it
+   * arrived now. A list that cannot be read closes and opens nothing.
    */
   private async recoverPendingRequests(): Promise<void> {
     if (this.closed) {
       return;
     }
-    try {
-      const [permissions, questions] = await Promise.all([
-        this.client
-          .get<OpenCodePermissionRequest[]>(openCodeRoutes.permissions, { timeoutMs: 2_000 })
-          .catch(() => [] as OpenCodePermissionRequest[]),
-        this.client
-          .get<OpenCodeQuestionRequest[]>(openCodeRoutes.questions, { timeoutMs: 2_000 })
-          .catch(() => [] as OpenCodeQuestionRequest[])
-      ]);
-      const livePermissions = new Set(
-        (Array.isArray(permissions) ? permissions : [])
-          .filter((request) => this.state.relatedSessionIds.has(request.sessionID))
-          .map((request) => request.id)
-      );
-      const liveQuestions = new Set(
-        (Array.isArray(questions) ? questions : [])
-          .filter((request) => this.state.relatedSessionIds.has(request.sessionID))
-          .map((request) => request.id)
-      );
-      for (const [requestId] of [...this.state.pendingPermissions]) {
-        if (!livePermissions.has(requestId)) {
-          const out = new NormalizerEmitter(this.state, this.normalizeContext());
-          emitTerminalPermission(this.state, requestId, undefined, undefined, out);
-          for (const event of out.events) {
-            this.emit(event);
-          }
-        }
+    const state = this.state;
+    // Read before the lists are: an ask that arrives meanwhile may be missing from them.
+    const trackedPermissions = [...state.pendingPermissions.keys()];
+    const trackedQuestions = [...state.pendingQuestions.keys()];
+    const [permissions, questions] = await Promise.all([
+      this.listRequests("permission"),
+      this.listRequests("question")
+    ]);
+    if (this.closed) {
+      return;
+    }
+    const forgotten = (rows: Record<string, unknown>[] | undefined, requestId: string): boolean =>
+      rows !== undefined && !rows.some((row) => row.id === requestId);
+    for (const requestId of trackedPermissions) {
+      if (forgotten(permissions, requestId)) {
+        this.closePermission(requestId, undefined);
       }
-      for (const [requestId] of [...this.state.pendingQuestions]) {
-        if (!liveQuestions.has(requestId)) {
-          const out = new NormalizerEmitter(this.state, this.normalizeContext());
-          emitTerminalQuestion(this.state, requestId, undefined, undefined, out);
-          for (const event of out.events) {
-            this.emit(event);
-          }
-        }
+    }
+    for (const requestId of trackedQuestions) {
+      if (forgotten(questions, requestId)) {
+        this.closeQuestion(requestId, undefined);
       }
-    } catch {
-      // Recovery is best effort by construction.
+    }
+
+    const missed = [
+      ...(permissions ?? []).map((properties) => ({ type: "permission.asked", properties })),
+      ...(questions ?? []).map((properties) => ({ type: "question.asked", properties }))
+    ].filter(
+      ({ properties: { id, sessionID } }) =>
+        typeof id === "string" &&
+        typeof sessionID === "string" &&
+        !state.pendingPermissions.has(id) &&
+        !state.pendingQuestions.has(id) &&
+        !state.resolvedRequestIds.has(id) &&
+        !state.emittedTerminalRequestIds.has(id)
+    );
+    if (missed.length === 0) {
+      return;
+    }
+    // An older server keeps an aborted run's ask listed (fixture 06): its
+    // session runs nothing, so nobody waits on it.
+    const statuses = await this.readSessionStatuses();
+    if (this.closed) {
+      return;
+    }
+    for (const raw of missed) {
+      if (statuses !== undefined && !runsIn(statuses, String(raw.properties.sessionID))) {
+        continue;
+      }
+      try {
+        this.apply(normalizeOpenCodeEvent(state, raw, this.normalizeContext()));
+      } catch (error) {
+        this.deps.ctx.logger.warn("opencode listed a request that cannot be shown", {
+          threadId: state.threadId,
+          requestId: raw.properties.id,
+          error: error instanceof Error ? error.message : String(error)
+        });
+      }
     }
   }
 
@@ -1598,13 +1594,10 @@ export class OpenCodeThreadSession {
    * A request event from a session we have not yet linked to this thread.
    * Walk `parentID` up to 32 steps.
    *
-   * **Every** retry chain is capped, asked-events included. T3 could retry an
-   * ask forever because its server was per *thread*, so a foreign session's
-   * frame could not appear; Orquester's server is per **project** (§3.2), so
-   * every thread's `GET /event` sees every co-tenant thread's frames. An
-   * uncapped chain therefore meant: thread B opens an approval card, thread A
-   * polls `GET /session/{B}` every 5 s **for the rest of its life**, one live
-   * chain per foreign ask, with a map key that is never released.
+   * **Every** retry chain is capped, asked-events included: the server is per
+   * project, so every thread sees its co-tenants' frames, and an uncapped chain
+   * would poll `GET /session/{foreign}` every 5 s for the thread's life and
+   * leak its map key.
    *
    * A root whose id is not ours is a definitive answer — that ask belongs to
    * another thread — so it gives up at once rather than retrying at all.
@@ -1615,42 +1608,41 @@ export class OpenCodeThreadSession {
     const terminal = raw.type !== "permission.asked" && raw.type !== "question.asked";
     const limit = terminal ? ANCESTRY_TERMINAL_MAX_ATTEMPTS : ANCESTRY_ASKED_MAX_ATTEMPTS;
     if (attempt >= limit) {
-      this.ancestryAttempts.delete(key);
+      this.endAncestryProbe(key);
       return;
     }
     this.ancestryAttempts.set(key, attempt + 1);
 
     const outcome = await this.resolveSessionRoot(sessionId);
     if (this.closed) {
-      this.ancestryAttempts.delete(key);
+      this.endAncestryProbe(key);
       return;
     }
     if (outcome === "descendant") {
-      this.ancestryAttempts.delete(key);
-      const result = normalizeOpenCodeEvent(this.state, raw, this.normalizeContext());
-      for (const event of result.events) {
-        this.emit(event);
-      }
-      for (const signal of result.signals) {
-        if (signal.kind !== "ancestry-probe") {
-          this.handleSignal(signal);
-        }
-      }
+      this.endAncestryProbe(key);
+      const { events, signals } = normalizeOpenCodeEvent(this.state, raw, this.normalizeContext());
+      this.apply({ events, signals: signals.filter((signal) => signal.kind !== "ancestry-probe") });
       return;
     }
     if (outcome === "foreign") {
       // A fully-walked tree with a different root: retrying cannot change it.
-      this.ancestryAttempts.delete(key);
+      this.endAncestryProbe(key);
       return;
     }
     // "unknown" — the walk could not complete (a transient read, a session not
     // yet visible). Back off and try again, within the cap.
     await this.backoff(backoffMs(attempt, 250, 5_000));
     if (this.closed) {
-      this.ancestryAttempts.delete(key);
+      this.endAncestryProbe(key);
       return;
     }
     void this.resolveAncestry(sessionId, raw);
+  }
+
+  /** The end of a retry chain need not emit an event, so the adapter is told: a recycle may wait for it. */
+  private endAncestryProbe(key: string): void {
+    this.ancestryAttempts.delete(key);
+    this.deps.onSettled(this.state.threadId);
   }
 
   /**
@@ -1670,7 +1662,7 @@ export class OpenCodeThreadSession {
     let sessionId: string | undefined = candidate;
     for (let depth = 0; sessionId !== undefined && depth < 32; depth += 1) {
       if (this.state.relatedSessionIds.has(sessionId)) {
-        addRelated(this.state, candidate);
+        addRelatedSession(this.state, candidate);
         return "descendant";
       }
       if (seen.has(sessionId)) {
@@ -1719,11 +1711,7 @@ export class OpenCodeThreadSession {
       // fixtures README observation 11). Settle the card locally.
     }
     this.state.resolvedRequestIds.add(requestId);
-    const out = new NormalizerEmitter(this.state, this.normalizeContext());
-    emitTerminalPermission(this.state, requestId, decision, undefined, out);
-    for (const event of out.events) {
-      this.emit(event);
-    }
+    this.closePermission(requestId, decision);
   }
 
   async respondToUserInput(requestId: string, answers: Record<string, unknown>): Promise<void> {
@@ -1748,21 +1736,11 @@ export class OpenCodeThreadSession {
       }
     }
     this.state.resolvedRequestIds.add(requestId);
-    const out = new NormalizerEmitter(this.state, this.normalizeContext());
-    emitTerminalQuestion(
-      this.state,
-      requestId,
-      rejected ? undefined : toQuestionAnswers(request, answers),
-      undefined,
-      out
-    );
-    for (const event of out.events) {
-      this.emit(event);
-    }
+    this.closeQuestion(requestId, rejected ? undefined : toQuestionAnswers(request, answers));
   }
 
   /**
-   * §4.1 "settle before interrupt". Every pending approval and user-input
+   * "settle before interrupt". Every pending approval and user-input
    * request is resolved with `cancel` and emitted **before** the interrupt
    * reaches the provider. Two reasons, both load-bearing: a transport that
    * answers server requests inline is blocked by an open prompt, and — proven
@@ -1787,9 +1765,7 @@ export class OpenCodeThreadSession {
       this.state.resolvedRequestIds.add(requestId);
       emitTerminalQuestion(this.state, requestId, undefined, undefined, out, true);
     }
-    for (const event of out.events) {
-      this.emit(event);
-    }
+    this.emitAll(out.events);
     await forEachLimited([...permissions], 8, async (requestId) => {
       await this.rejectOnTheWire("permission", requestId);
     });
@@ -1801,7 +1777,7 @@ export class OpenCodeThreadSession {
   // -- turns ---------------------------------------------------------------
 
   /**
-   * §12.1, again at every turn start (a reused session's too): a denied server whose name another
+   * Again at every turn start (a reused session's too): a denied server whose name another
    * server's extends is denied by its DISCONNECT alone (no `<name>_*` rule), and anything that
    * reconnects it on the shared instance (a reload, another registration) would undeny it — so the
    * disconnect is re-asserted (idempotent). One that cannot be disconnected now takes its rule
@@ -1851,7 +1827,7 @@ export class OpenCodeThreadSession {
     }
     await this.reassertDenials();
 
-    // §4.6.5(c): a prompt matching `^/name( args)?$` whose name is in a
+    // A prompt matching `^/name( args)?$` whose name is in a
     // FRESHLY fetched `command.list` is dispatched natively; a name that is
     // not in the list falls through to an ordinary prompt.
     const commandMatch = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/.exec(text);
@@ -1868,13 +1844,13 @@ export class OpenCodeThreadSession {
 
       // A sendTurn while a turn is active is a STEER: OpenCode queues the
       // prompt into the running session, so the active turn id is reused
-      // (§4.1 "Steering") — a turn a background answer woke included, whose
+      // — a turn a background answer woke included, whose
       // run the prompt joins as it would any. A new turn is NAMED by the
       // OpenCode id of the prompt that opens it — OpenCode keeps a
       // client-minted `messageID` verbatim (fixtures README observations 8
       // and 15) — so the id the fold keeps is the provider's own and a rewind
       // finds the turn again in `GET /session/:id/message`, across a host
-      // restart too (§5.5).
+      // restart too.
       const steeringTurnId = this.state.activeTurnId;
       if (steeringTurnId !== undefined && steeringTurnId === this.state.failedStopTurnId) {
         // A steer into the turn a failed Stop left running is the user taking
@@ -1917,7 +1893,6 @@ export class OpenCodeThreadSession {
         generation,
         turnId,
         messageId,
-        requiresMessageReceipt: nativeCommand !== undefined,
         messageObserved: false,
         busyObserved: false,
         accepted: false,
@@ -1928,8 +1903,6 @@ export class OpenCodeThreadSession {
         recovering: false
       };
       this.state.promptAdmission = admission;
-      this.state.activeAgent = agent;
-      this.state.activeVariant = variant;
       this.state.turnTokenUsage?.promptMessageIds.add(messageId);
 
       this.updateRecord(
@@ -2004,7 +1977,7 @@ export class OpenCodeThreadSession {
       ...(input.agent !== undefined ? { agent: input.agent } : {}),
       ...(input.variant !== undefined ? { variant: input.variant } : {}),
       // OpenCode appends this after its own agent/provider prompts.
-      // The "Orquester" block (design 2026-10-14 §1.4) rides the same field:
+      // The "Orquester" block rides the same field:
       // OpenCode keeps it on the message's `system`, never in its parts.
       system: withSessionToolInstructions(
         buildRuntimeInstructions(`${input.model.providerID}/${input.model.modelID}`),
@@ -2050,7 +2023,7 @@ export class OpenCodeThreadSession {
       ...(input.variant !== undefined ? { variant: input.variant } : {}),
       parts: input.parts
     };
-    const receipt = deferred<void>();
+    const receipt = createDeferred();
     const watcher = setInterval(() => {
       if (input.admission.messageObserved) {
         receipt.resolve();
@@ -2108,8 +2081,6 @@ export class OpenCodeThreadSession {
     const message = error instanceof Error ? error.message : String(error);
     const tokenUsage = takeTurnTokenUsage(this.state, false);
     this.state.activeTurnId = undefined;
-    this.state.activeAgent = undefined;
-    this.state.activeVariant = undefined;
     this.updateRecord({ status: "ready" }, { activeTurnId: true });
     this.emit({
       ...this.base({ turnId: admission.turnId }),
@@ -2137,7 +2108,7 @@ export class OpenCodeThreadSession {
       return (Array.isArray(rows) ? rows : []).find((row) => row.name === name);
     } catch {
       // A failed catalogue lookup falls through to an ordinary prompt: the CLI
-      // decides what a slash command means (§4.6.5(c)).
+      // decides what a slash command means.
       return undefined;
     }
   }
@@ -2145,8 +2116,8 @@ export class OpenCodeThreadSession {
   /**
    * Split the refs into what OpenCode ingests natively — the four image mimes,
    * `text/*` and `application/pdf` under the cap, as `file` parts the server
-   * reads off this host's disk — and what rides as a path line in the text
-   * (§4.1, §4.5). A ref whose path cannot be resolved fails the turn, as it
+   * reads off this host's disk — and what rides as a path line in the text.
+   * A ref whose path cannot be resolved fails the turn, as it
    * does for Claude, Codex and Grok — a silently vanished file is the bug this
    * task removes.
    */
@@ -2180,7 +2151,7 @@ export class OpenCodeThreadSession {
   // -- interrupt and stop --------------------------------------------------
 
   /**
-   * §4.5 Interrupt. `POST /session/{id}/abort` (10 s), **then** walk
+   * Interrupt. `POST /session/{id}/abort` (10 s), **then** walk
    * `GET /session/{id}/children` and abort every descendant, concurrency 8,
    * cycle-guarded, 404s ignored. The acknowledgement arrives either as the
    * HTTP reply *or* as a `session.error` carrying `MessageAbortedError` —
@@ -2188,7 +2159,7 @@ export class OpenCodeThreadSession {
    * **`turn.aborted`**, not `turn.completed`.
    *
    * Interrupt is **turn-scoped**: a Stop aimed at a turn that is no longer the
-   * active one is a no-op, so it cannot kill the next turn (§4.1). So is a
+   * active one is a no-op, so it cannot kill the next turn. So is a
    * second Stop of a turn already interrupted — unless the first one's abort
    * failed before the stream said the run was over (`failedStopTurnId`): the
    * turn is still running on our books, and a retry is how the user stops it.
@@ -2268,27 +2239,18 @@ export class OpenCodeThreadSession {
   /**
    * The run of a turn whose Stop failed is over — its idle came, or the
    * server's status says so (Machine 2): the turn ends as that Stop would have
-   * ended it (`settleStop`), then its children are aborted on the server, as
-   * the Stop would have. And that end is the idle after the interrupt
-   * (`idleAfterInterrupt`): nothing of that run follows it, so the next
-   * `busy` is a new run's (`endInterruptionAtNewRun`). An idle frame counts
-   * only while the interruption lingers or an interrupt is under way
-   * (`noteIdleAfterInterrupt`), and this one came while the stopped turn was
-   * still the thread's: a lone `session.idle` (1.18.5's abort shape) or a
-   * reconnect's status poll is the only word there is, and left uncounted it
-   * kept the next woken run dropped and took the next turn's own abort for
-   * the Stop's echo. A turn the user took back by a steer is no longer the
-   * failed Stop's (`sendTurn`), and ends as any turn does.
+   * ended it (`settleStop`), then its children are aborted on the server.
    *
-   * Unlike a Stop's, this abort comes after the children are closed, and
-   * outside `asInterrupt`: it counts as an interrupt that begins
-   * (`interruptsBegun`), and the judges wait for it (`descendantAborts`,
-   * `abortsSettled`). A report of a child it is aborting, or an ask of one,
-   * that arrives meanwhile is judged once it is over — or asked about again,
-   * when the server answered while it began. Judged at once, the server's
-   * `busy` from before that abort relaunched the child for a moment, until
-   * the abort's own frames ended it again, and showed a card for an ask it
-   * then ended.
+   * This end counts as the idle after the interrupt (`idleAfterInterrupt`): a
+   * lone `session.idle` (1.18.5's abort shape) or a reconnect's status poll is
+   * the only word there is, and `noteIdleAfterInterrupt` does not count it.
+   * Uncounted, the next woken run would be dropped, and the next turn's own
+   * abort taken for the Stop's echo. A turn the user took back by a steer is
+   * no longer the failed Stop's (`sendTurn`), and ends as any turn does.
+   *
+   * The abort runs outside `asInterrupt`, so `interruptsBegun` and
+   * `descendantAborts` show it to the judges (`abortsSettled`): the server's
+   * `busy` from before it proves nothing about a child or an asker.
    */
   private endFailedStopTurn(turnId: string): void {
     this.state.failedStopTurnId = undefined;
@@ -2307,7 +2269,7 @@ export class OpenCodeThreadSession {
    * What a Stop does once its abort took: every child closed and the turn
    * `turn.aborted`, the session back to `ready`.
    *
-   * §6.2: "`/interrupt` is also the only way to stop background work, and it
+   * "`/interrupt` is also the only way to stop background work, and it
    * stops all of it. It is addressed to the SESSION, not to a turn, so it is
    * valid with no turn running." The descendant abort before this already
    * killed the children provider-side; closing their roster rows is what lets
@@ -2320,8 +2282,6 @@ export class OpenCodeThreadSession {
     const tokenUsage = takeTurnTokenUsage(this.state, false);
     if (target !== undefined && this.state.activeTurnId === target) {
       this.state.activeTurnId = undefined;
-      this.state.activeAgent = undefined;
-      this.state.activeVariant = undefined;
       this.state.promptAdmission = undefined;
       this.updateRecord({ status: "ready" }, { activeTurnId: true });
       this.emit({
@@ -2362,17 +2322,11 @@ export class OpenCodeThreadSession {
     const visited = new Set([rootId]);
     const visit = async (sessionId: string, abortIt: boolean): Promise<void> => {
       if (abortIt) {
-        await withDeadline(
-          this.client
-            .post<unknown>(openCodeRoutes.abort(sessionId), {
-              timeoutMs: AGENT_HOST_DEADLINES.interruptChildMs
-            })
-            .catch(() => undefined),
-          {
-            label: "opencode child abort",
+        await this.client
+          .post<unknown>(openCodeRoutes.abort(sessionId), {
             timeoutMs: AGENT_HOST_DEADLINES.interruptChildMs
-          }
-        ).catch(() => undefined);
+          })
+          .catch(() => undefined);
       }
       const children = await this.client
         .get<{ id: string }[]>(openCodeRoutes.children(sessionId), {
@@ -2391,7 +2345,7 @@ export class OpenCodeThreadSession {
       });
     };
     // The whole fleet interrupt is bounded, however many children there are:
-    // the runaway-fleet case is precisely when Stop has to work (§3.1).
+    // the runaway-fleet case is precisely when Stop has to work.
     await withDeadline(visit(rootId, false), {
       label: "opencode descendant abort",
       timeoutMs: AGENT_HOST_DEADLINES.interruptAllMs
@@ -2399,7 +2353,7 @@ export class OpenCodeThreadSession {
   }
 
   /**
-   * §3.1: before `session.exited` the adapter settles the in-flight turn,
+   * Before `session.exited` the adapter settles the in-flight turn,
    * closes every request parked on this transport, and only then reports the
    * exit. A running state never outlives its process.
    */
@@ -2424,6 +2378,8 @@ export class OpenCodeThreadSession {
     if (turnId !== undefined) {
       const tokenUsage = takeTurnTokenUsage(this.state, false);
       this.state.activeTurnId = undefined;
+      // A submit still in flight fails with this stop, and has no turn left to end.
+      this.state.promptAdmission = undefined;
       this.emit({
         ...this.base({ turnId }),
         type: "turn.completed",
@@ -2437,7 +2393,7 @@ export class OpenCodeThreadSession {
 
     if (input.hostInitiated && !this.server.hasExited()) {
       // Abort the parent FIRST so it cannot spawn a new child while the
-      // adapter reads the tree (§4.5 teardown ordering).
+      // adapter reads the tree (teardown ordering).
       await this.abortSession(1_000).catch(() => undefined);
       await this.abortDescendants().catch(() => undefined);
     }
@@ -2521,70 +2477,43 @@ export class OpenCodeThreadSession {
   }
 
   /**
-   * §4.5 "Rollback forks, deliberately not `session.revert`" — native revert
+   * "Rollback forks, deliberately not `session.revert`" — native revert
    * also rewrites workspace files, and this design keeps file restore out of a
-   * revert (§5.5). The fork is verified to have kept exactly the expected
+   * revert. The fork is verified to have kept exactly the expected
    * message count and errors otherwise, then the ruleset is re-applied and a
    * new cursor minted.
    *
-   * With `target` the cut starts at the turn the host NAMED and `numTurns` is
-   * not consulted. Every turn id the fold holds for this adapter is an
+   * The cut starts at the turn the host NAMED. Every turn id the fold holds for this adapter is an
    * OpenCode message id — a replayed turn's is its assistant message or a
    * trailing unanswered prompt (`toThreadSnapshot`), a live turn's is the
    * prompt that opened it (`sendTurn`) — so it is looked up in the message
    * list itself, followed through this session's earlier rollback forks. A
    * count cannot stand in for it: the snapshot has a turn per ASSISTANT
    * message and a turn that ran tools writes several. An id that is not
-   * there is a refusal, never a guess. Without `target` (a caller that
-   * predates it) the cut is `turns[turns.length - numTurns]`. Either way the
-   * fork lands on the user message that opens the boundary turn.
+   * there is a refusal, never a guess. The fork lands on the user message that
+   * opens the boundary turn.
    */
-  async rollbackThread(numTurns: number, target?: RollbackTarget): Promise<ThreadSnapshot> {
-    return await this.promptLock.run(async () => {
-      let boundaryId: string;
-      if (target !== undefined) {
-        boundaryId =
-          this.forkedMessageIds.get(target.firstRemovedTurnId) ?? target.firstRemovedTurnId;
-      } else {
-        const snapshot = await this.readThread();
-        const targetIndex = Math.max(0, snapshot.turns.length - numTurns);
-        const turn = snapshot.turns[targetIndex];
-        if (turn === undefined) {
-          return snapshot;
-        }
-        boundaryId = turn.id;
-      }
+  async rollbackThread(target: RollbackTarget): Promise<void> {
+    await this.promptLock.run(async () => {
+      const boundaryId =
+        this.forkedMessageIds.get(target.firstRemovedTurnId) ?? target.firstRemovedTurnId;
       const list = await this.listMessages(this.state.openCodeSessionId);
       const targetMessageIndex = list.findIndex((entry) => entry.info?.id === boundaryId);
       if (targetMessageIndex < 0) {
-        throw new Error(
-          target !== undefined
-            ? "opencode: the turn to rewind to is no longer in this session"
-            : "The OpenCode rewind boundary is no longer available."
-        );
+        throw new Error("opencode: the turn to rewind to is no longer in this session");
       }
-      const head = list.slice(0, targetMessageIndex + 1);
-      let firstRemoved = list[targetMessageIndex];
-      for (let index = head.length - 1; index >= 0; index -= 1) {
-        const entry = head[index];
-        if (entry?.info?.role === "user") {
-          firstRemoved = entry;
-          break;
-        }
+      // The user message that opens the boundary turn, and so how many messages the fork keeps.
+      let opening = targetMessageIndex;
+      while (opening >= 0 && list[opening]?.info?.role !== "user") {
+        opening -= 1;
       }
-      if (firstRemoved === undefined) {
-        throw new Error("The OpenCode rewind boundary is no longer available.");
-      }
-      const expectedCount = list.indexOf(firstRemoved);
+      const expectedCount = opening < 0 ? targetMessageIndex : opening;
 
       const fork = await this.client.post<OpenCodeSessionInfo>(
         openCodeRoutes.fork(this.state.openCodeSessionId),
         {
           timeoutMs: AGENT_HOST_DEADLINES.sessionOpenMs,
-          body: {
-            messageID: firstRemoved.info.id,
-            directory: this.state.directory
-          } satisfies ForkBody
+          body: { messageID: list[expectedCount]!.info.id } satisfies ForkBody
         }
       );
       if (fork === undefined || typeof fork.id !== "string") {
@@ -2615,7 +2544,7 @@ export class OpenCodeThreadSession {
         throw error;
       }
 
-      this.rememberFork(list, forked, target?.retainedTurnIds);
+      this.rememberFork(list, forked, target.retainedTurnIds);
       await this.settlePendingRequests().catch(() => undefined);
       // The fork leaves the source session's children behind, and their work
       // with the abandoned branch: closed on our books first — every open
@@ -2626,14 +2555,14 @@ export class OpenCodeThreadSession {
       // included — a foreign session's.
       const abandoned =
         this.state.childAgents.size > 0 ? this.state.openCodeSessionId : undefined;
-      for (const event of closeChildWorkLeftBehind(
-        this.state,
-        this.normalizeContext(),
-        REWIND_LEFT_BEHIND_REASON,
-        new Set(target?.droppedTurnIds ?? [])
-      )) {
-        this.emit(event);
-      }
+      this.emitAll(
+        closeChildWorkLeftBehind(
+          this.state,
+          this.normalizeContext(),
+          REWIND_LEFT_BEHIND_REASON,
+          new Set(target.droppedTurnIds)
+        )
+      );
       repointSession(this.state, fork.id);
       // Every prompt the fork holds is the past, re-minted: a copied reply
       // whose frame reaches the stream after this — one its run never
@@ -2653,20 +2582,11 @@ export class OpenCodeThreadSession {
         type: "thread.started",
         payload: { providerThreadId: fork.id }
       });
-      return {
-        threadId: this.state.threadId,
-        turns: forked
-          .filter((entry) => entry?.info?.role === "assistant")
-          .map((entry) => ({
-            id: entry.info.id,
-            items: [entry.info, ...((entry.parts ?? []) as OpenCodePart[])] as unknown[]
-          }))
-      };
     });
   }
 
   /**
-   * Thread lineage (spec 2026-10-14 §6): what another thread's fork of this
+   * Thread lineage: what another thread's fork of this
    * one needs — the upstream session the thread points at now, and a fold
    * turn id as this session's own rewinds re-minted it (`forkedMessageIds`).
    */
@@ -2696,7 +2616,7 @@ export class OpenCodeThreadSession {
   private rememberFork(
     source: readonly OpenCodeMessageWithParts[],
     fork: readonly OpenCodeMessageWithParts[],
-    retainedTurnIds: readonly string[] | undefined
+    retainedTurnIds: readonly string[]
   ): void {
     const moved = new Map<string, string>();
     const aligned = fork.every((entry, index) => {
@@ -2722,12 +2642,10 @@ export class OpenCodeThreadSession {
       carried.set(from, to);
     }
     // Keep only ids the host can name, avoiding every intermediate tool
-    // message in the persisted cursor. Legacy count-only callers lack this list.
-    if (retainedTurnIds !== undefined) {
-      const retained = new Set(retainedTurnIds);
-      for (const id of carried.keys()) {
-        if (!retained.has(id)) carried.delete(id);
-      }
+    // message in the persisted cursor.
+    const retained = new Set(retainedTurnIds);
+    for (const id of carried.keys()) {
+      if (!retained.has(id)) carried.delete(id);
     }
     this.forkedMessageIds = carried;
   }
@@ -2742,26 +2660,16 @@ export class OpenCodeThreadSession {
  * absent from the map (fixtures README observation 7); `busy` and `retry` run.
  */
 function runsIn(statuses: SessionStatusMap, sessionId: string): boolean {
-  const status = statuses[sessionId];
-  return status !== undefined && status.type !== "idle";
-}
-
-function addRelated(state: OpenCodeSessionState, sessionId: string): void {
-  state.relatedSessionIds.add(sessionId);
-  if (state.activeTurnId !== undefined && state.turnTokenUsage !== undefined) {
-    state.turnTokenUsage.hasSubagents = true;
-  }
+  const status: { type: string } | null | undefined = statuses[sessionId];
+  return status !== undefined && status?.type !== "idle";
 }
 
 /**
- * `GET /session/:id/message` → the §4.1 snapshot.
+ * `GET /session/:id/message` → the snapshot.
  *
- * A **turn is keyed on the assistant message**, because that is the unit
- * `rollbackThread`'s count path counts: `numTurns` means exchanges, and keying
- * on every message would make `rollback(2)` remove one exchange instead of
- * two. (An exchange that ran tools still spans several assistant messages,
- * which is why a rewind by turn ID never counts.) A replayed turn's id — this
- * key — is what the fold keeps, so it is also what a rewind names.
+ * A **turn is keyed on the assistant message**. (An exchange that ran tools
+ * spans several, which is why a rewind never counts turns.) A replayed turn's
+ * id — this key — is what the fold keeps, so it is also what a rewind names.
  *
  * Each turn's `items` additionally carry the **user message that prompted it**
  * — `parentID` links them, and OpenCode can answer one prompt with several
@@ -2797,7 +2705,7 @@ function toThreadSnapshot(
 
   for (const entry of messages) {
     if (entry?.info?.role === "user" && !answeredPrompts.has(entry.info.id)) {
-      turns.push({ id: entry.info.id, items: [entry.info, ...((entry.parts ?? []) as OpenCodePart[])] });
+      turns.push({ id: entry.info.id, items: [entry.info, ...partsOf(entry)] });
       continue;
     }
     if (entry?.info?.role !== "assistant") {
@@ -2811,20 +2719,24 @@ function toThreadSnapshot(
       // multi-message answer does not replay the user's text twice.
       if (prompt !== undefined && !claimedPrompts.has(parentId)) {
         claimedPrompts.add(parentId);
-        items.push(prompt.info, ...((prompt.parts ?? []) as OpenCodePart[]));
+        items.push(prompt.info, ...partsOf(prompt));
       }
     }
-    items.push(entry.info, ...((entry.parts ?? []) as OpenCodePart[]));
+    items.push(entry.info, ...partsOf(entry));
     turns.push({ id: entry.info.id, items });
   }
 
   return { threadId, turns };
 }
 
+function partsOf(entry: OpenCodeMessageWithParts): readonly unknown[] {
+  return Array.isArray(entry.parts) ? entry.parts : [];
+}
+
 /**
  * Two directory spellings name the same location. Raw equality misreads a
- * trailing slash or a `.` segment as a cwd change and needlessly forks the
- * session on every resume.
+ * trailing slash as a cwd change and needlessly forks the session on every
+ * resume.
  */
 function sameDirectory(left: string | undefined, right: string): boolean {
   if (left === undefined || left.length === 0) {

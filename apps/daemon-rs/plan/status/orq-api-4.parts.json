@@ -1,1 +1,0 @@
-[{"title":"orq-api-4: fold snapshot, handoff, agent tools, desktops, forge links, gpt image, knowledge, plugins","modules":["src/api_pkg/agent_chat/fold_snapshot.rs","src/api_pkg/agent_chat/handoff.rs","src/api_pkg/agent_tools.rs","src/api_pkg/desktops.rs","src/api_pkg/forge_links.rs","src/api_pkg/gpt_image.rs","src/api_pkg/knowledge.rs","src/api_pkg/plugins.rs"]}]

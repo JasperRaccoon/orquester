@@ -176,7 +176,7 @@ describe("edges", () => {
   });
 });
 
-describe("loop edges (spec 2026-11-10 §7.1)", () => {
+describe("loop edges", () => {
   const loop = (source: string, target: string, handle: string, maxLoops = 2, id?: string) => ({
     ...testEdge(source, target, handle, id),
     loop: { maxLoops, session: "continue" as const }
@@ -683,7 +683,7 @@ describe("workflowSummaryErrors", () => {
   });
 });
 
-describe("agent outcomes and outputs (spec 2026-11-10 §5.1, §7.5)", () => {
+describe("agent outcomes and outputs", () => {
   const outcomes = [{ id: "approved", label: "Approved" }, { id: "changes_requested" }];
   const reviewer = (extra: Record<string, unknown> = {}, nodeExtra: Record<string, unknown> = {}) =>
     testNode("Review", "agent", { prompt: { kind: "text", text: "Review it" }, ...extra }, { name: "Review", ...nodeExtra });
@@ -759,7 +759,7 @@ describe("agent outcomes and outputs (spec 2026-11-10 §5.1, §7.5)", () => {
   });
 });
 
-describe("manual-trigger inputs (spec 2026-11-10 §4)", () => {
+describe("manual-trigger inputs", () => {
   const typed = (inputs: unknown[]) => testNode("t", "trigger.manual", { inputs }, { name: "Manual" });
   const ENV = { name: "env", type: "enum", values: ["stg", "prd"], required: true };
 

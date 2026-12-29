@@ -36,9 +36,9 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 pub use orq_contracts_1::mcp::daemon_api_contract::{
-    BoxChatFile, BoxTransferRequest, ChatImageRoots, DaemonApi, DaemonApiOptional, DaemonBoxCallOptions, DaemonCall, DaemonChatBox, DaemonChatBoxTarget,
-    DaemonDesktopCallOptions, DaemonEventListener, DaemonMachineCallOptions, DaemonMethod, DaemonOutcome, DaemonRefusal, DaemonRequestOptions,
-    DaemonResponse, DaemonSecretRunOptions, DesktopActionPort, DeviceCallOptions, GptImageCallOptions, HtmlPreview, HtmlPreviewRequest,
+    BoxChatFile, BoxTransferRequest, ChatImageRoots, DaemonApi, DaemonApiOptional, DaemonCall, DaemonChatBox, DaemonChatBoxTarget,
+    DaemonEventListener, DaemonMachineCallOptions, DaemonMethod, DaemonOperationOptions, DaemonOutcome, DaemonRefusal, DaemonRequestOptions,
+    DaemonResponse, DesktopActionPort, DeviceCallOptions, GptImageCallOptions, HtmlPreview, HtmlPreviewRequest,
     HtmlRenderPublishRequest, MachineWakeToolPort, SecretRunApproval, SecretRunStartInput, SecretRunStartRequest, SecretRunsToolPort,
     UploadAttachmentMeta, UploadAttachmentResponse,
 };
@@ -266,43 +266,43 @@ impl InjectDaemonApi {
     }
 
     /// Until the box is ready, it fails, `timeout_ms` passes or the call aborts.
-    pub async fn box_wait_ready(&self, box_id: &str, timeout_ms: i64, opts: DaemonBoxCallOptions) -> Result<DaemonOutcome<BoxSummary>> {
+    pub async fn box_wait_ready(&self, box_id: &str, timeout_ms: i64, opts: DaemonOperationOptions) -> Result<DaemonOutcome<BoxSummary>> {
         let Some(boxes) = &self.opts.boxes else { return Ok(Err(boxes_unwired())) };
         Ok(boxes.wait_ready(box_id, timeout_ms, opts).await.map_err(Into::into))
     }
 
     /// Run a command in the box: foreground (output tails) or a background job.
-    pub async fn box_exec(&self, box_id: &str, request: BoxExecRequest, opts: DaemonBoxCallOptions) -> Result<DaemonOutcome<BoxExecResult>> {
+    pub async fn box_exec(&self, box_id: &str, request: BoxExecRequest, opts: DaemonOperationOptions) -> Result<DaemonOutcome<BoxExecResult>> {
         let Some(boxes) = &self.opts.boxes else { return Ok(Err(boxes_unwired())) };
         Ok(boxes.exec(box_id, request, opts).await.map_err(Into::into))
     }
 
     /// A background job's state and output tail; `wait_ms` > 0 waits for its exit (bounded).
-    pub async fn box_job_output(&self, box_id: &str, job_id: &str, wait_ms: i64, opts: DaemonBoxCallOptions) -> Result<DaemonOutcome<BoxJobOutput>> {
+    pub async fn box_job_output(&self, box_id: &str, job_id: &str, wait_ms: i64, opts: DaemonOperationOptions) -> Result<DaemonOutcome<BoxJobOutput>> {
         let Some(boxes) = &self.opts.boxes else { return Ok(Err(boxes_unwired())) };
         Ok(boxes.job_output(box_id, job_id, wait_ms, opts).await.map_err(Into::into))
     }
 
     /// A file or directory from the calling chat's project into the box, streamed.
-    pub async fn box_upload(&self, box_id: &str, request: BoxTransferRequest, opts: DaemonBoxCallOptions) -> Result<DaemonOutcome<BoxTransferResult>> {
+    pub async fn box_upload(&self, box_id: &str, request: BoxTransferRequest, opts: DaemonOperationOptions) -> Result<DaemonOutcome<BoxTransferResult>> {
         let Some(boxes) = &self.opts.boxes else { return Ok(Err(boxes_unwired())) };
         Ok(boxes.upload(box_id, request, opts).await?.map_err(Into::into))
     }
 
     /// A file or directory from the box into the calling chat's project, streamed.
-    pub async fn box_download(&self, box_id: &str, request: BoxTransferRequest, opts: DaemonBoxCallOptions) -> Result<DaemonOutcome<BoxTransferResult>> {
+    pub async fn box_download(&self, box_id: &str, request: BoxTransferRequest, opts: DaemonOperationOptions) -> Result<DaemonOutcome<BoxTransferResult>> {
         let Some(boxes) = &self.opts.boxes else { return Ok(Err(boxes_unwired())) };
         Ok(boxes.download(box_id, request, opts).await?.map_err(Into::into))
     }
 
     /// One regular file of the calling box chat's OWN project box, read whole up to `max_bytes`.
-    pub async fn box_read_chat_file(&self, remote_path: &str, max_bytes: i64, opts: DaemonBoxCallOptions) -> Result<DaemonOutcome<BoxChatFile>> {
+    pub async fn box_read_chat_file(&self, remote_path: &str, max_bytes: i64, opts: DaemonOperationOptions) -> Result<DaemonOutcome<BoxChatFile>> {
         let Some(boxes) = &self.opts.boxes else { return Ok(Err(boxes_unwired())) };
         Ok(boxes.read_chat_file(remote_path, max_bytes, opts).await?.map_err(Into::into))
     }
 
     /// A box port on a host loopback port, until the box is destroyed.
-    pub async fn box_forward_port(&self, box_id: &str, port: i64, opts: DaemonBoxCallOptions) -> Result<DaemonOutcome<BoxForwardResult>> {
+    pub async fn box_forward_port(&self, box_id: &str, port: i64, opts: DaemonOperationOptions) -> Result<DaemonOutcome<BoxForwardResult>> {
         let Some(boxes) = &self.opts.boxes else { return Ok(Err(boxes_unwired())) };
         Ok(boxes.forward_port(box_id, port, opts).await?.map_err(Into::into))
     }
@@ -381,7 +381,7 @@ impl InjectDaemonApi {
 
     /// The action route's own handler with the call's signal, its refusals as that route sends them. Through the route when no manager is
     /// wired here.
-    pub async fn desktop_action(&self, desktop_id: &str, request: DesktopActionRequest, opts: DaemonDesktopCallOptions) -> Result<DaemonResponse> {
+    pub async fn desktop_action(&self, desktop_id: &str, request: DesktopActionRequest, opts: DaemonOperationOptions) -> Result<DaemonResponse> {
         let request = rt::json::to_value(&request);
         let Some(desktops) = self.opts.desktops.as_ref().map(|read| read()) else {
             let opts = DaemonRequestOptions { query: None, body: Some(request), principal: opts.principal };
@@ -403,7 +403,7 @@ impl InjectDaemonApi {
     }
 
     /// Start a run of a command with secrets, for an agent principal's own chat.
-    pub async fn secret_run_start(&self, request: SecretRunStartRequest, opts: DaemonSecretRunOptions) -> Result<DaemonOutcome<SecretRunSummary>> {
+    pub async fn secret_run_start(&self, request: SecretRunStartRequest, opts: DaemonOperationOptions) -> Result<DaemonOutcome<SecretRunSummary>> {
         let (port, agent) = match self.secret_runs_for(opts.principal) {
             Ok(bound) => bound,
             Err(refusal) => return Ok(Err(refusal)),
@@ -413,7 +413,7 @@ impl InjectDaemonApi {
     }
 
     /// One of the chat's secret runs, waiting up to `wait_ms` for its end.
-    pub async fn secret_run_read(&self, run_id: &str, wait_ms: i64, opts: DaemonSecretRunOptions) -> Result<DaemonOutcome<SecretRunSummary>> {
+    pub async fn secret_run_read(&self, run_id: &str, wait_ms: i64, opts: DaemonOperationOptions) -> Result<DaemonOutcome<SecretRunSummary>> {
         let (port, agent) = match self.secret_runs_for(opts.principal) {
             Ok(bound) => bound,
             Err(refusal) => return Ok(Err(refusal)),
@@ -422,7 +422,7 @@ impl InjectDaemonApi {
     }
 
     /// Cancel one of the chat's secret runs.
-    pub async fn secret_run_cancel(&self, run_id: &str, opts: DaemonSecretRunOptions) -> Result<DaemonOutcome<SecretRunSummary>> {
+    pub async fn secret_run_cancel(&self, run_id: &str, opts: DaemonOperationOptions) -> Result<DaemonOutcome<SecretRunSummary>> {
         let (port, agent) = match self.secret_runs_for(opts.principal) {
             Ok(bound) => bound,
             Err(refusal) => return Ok(Err(refusal)),

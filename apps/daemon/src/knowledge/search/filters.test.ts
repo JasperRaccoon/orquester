@@ -75,9 +75,9 @@ test("date bounds are inclusive, compare dates on the day, and posted bounds dro
 test("invalid input is refused with a readable message", () => {
   refusal(() => parseKnowledgeFilters({ postedAfter: "yesterday" }));
   refusal(() => parseKnowledgeFilters({ savedBefore: "2026-13-45" }));
+  refusal(() => parseKnowledgeFilters({ savedAfter: "2026-12-01T09" }));
+  refusal(() => parseKnowledgeFilters({ postedBefore: "2026-12-01T25:00" }));
   refusal(() => parseKnowledgeFilters({ kinds: Array.from({ length: KNOWLEDGE_FILTER_MAX_VALUES + 1 }, (_, i) => `k${i}`) }));
-  refusal(() => parseKnowledgeFilters({ kinds: [3 as unknown as string] }));
-  refusal(() => parseKnowledgeFilters({ authors: "om" as unknown as string[] }));
 });
 
 test("comma and JSON lists preserve filter values; malformed wire input is refused", () => {

@@ -1,5 +1,5 @@
 /**
- * The automated-workflow editor tab (workflows spec §7.2): toolbar, block
+ * The automated-workflow editor tab: toolbar, block
  * palette, canvas and inspector over one workflow's draft — autosaved,
  * undoable, validated live — and an Editor | Runs toggle.
  *
@@ -80,7 +80,7 @@ import { Inspector } from "./inspector/Inspector";
 import { PhoneEditor } from "./phone/PhoneEditor";
 import { PhoneLayoutContext, useIsPhoneLayout } from "./phone/phone-context";
 import { RunInputsDialog } from "./RunInputsDialog";
-import { RunNowPopover, type RunNowResult } from "./RunNowPopover";
+import { RunNowPopover, toRunNowResult, type RunNowResult } from "./RunNowPopover";
 import { WorkflowRunsMode } from "./RunsMode";
 import { useWorkflowEditor } from "./use-workflow-editor";
 import { WorkflowSettingsModal } from "./WorkflowSettingsModal";
@@ -231,7 +231,7 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
   const secrets = useWorkflowSecrets(workflowId);
   const secretNames = useMemo(() => [...new Set(secrets.secrets.map((secret) => secret.name))].sort(), [secrets.secrets]);
   const savedPrompts = useSavedPrompts(workflowProject);
-  // Agent Profiles (spec 2026-10-18 §5.5): a block naming one that is gone is flagged, as the daemon flags it.
+  // Agent Profiles: a block naming one that is gone is flagged, as the daemon flags it.
   const sessionProfiles = useSessionProfileList();
   const sessionProfileIds = useMemo(
     () => (sessionProfiles.status === "ready" && sessionProfiles.profiles !== null ? [...sessionProfiles.profiles.map((profile) => profile.id), ...sessionProfiles.errors.map((error) => error.profileId)] : null),
@@ -430,7 +430,7 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
   const tidy = useCallback(() => {
     if (!editor.state.draft) return;
     const selected = editor.state.selection.nodeIds;
-    // Loop edges point back; they never rank a block (spec 2026-11-10 §7.4).
+    // Loop edges point back; they never rank a block.
     const positions = autoLayout(withoutLoopEdges(editor.state.draft), selected.length > 1 ? { onlyNodeIds: selected } : {});
     if (canvasRef.current) {
       canvasRef.current.animateTo(positions);
@@ -587,7 +587,9 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
 
   const runNow = useCallback(
     async (input: unknown, options: { force: boolean }): Promise<RunNowResult> => {
-      await editor.flush();
+      // The daemon runs the version it holds, so nothing runs while that is not the one on screen.
+      const unsaved = await editor.savePending();
+      if (unsaved) return { ok: false, error: unsaved };
       const result = await runWorkflowNow(
         api,
         workflowId,
@@ -599,20 +601,13 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
         // form beside its fields), so the rail posts neither a second time.
         { quiet: true }
       );
-      if (!result.ok) return { ok: false, error: result.error, ...(result.inputErrors ? { inputErrors: result.inputErrors } : {}) };
-      const answer = result.value;
-      if (answer.runId) {
-        selectRun(answer.runId);
+      if (result.ok && result.value.runId) {
+        selectRun(result.value.runId);
         setMode("runs");
       }
-      return {
-        ok: true,
-        runId: answer.runId,
-        ...(answer.skipped ? { skipped: answer.skipped } : {}),
-        ...(typeof answer.skipDetail === "string" && answer.skipDetail.trim() ? { skipDetail: answer.skipDetail.trim() } : {})
-      };
+      return toRunNowResult(result);
     },
-    [api, editor, workflowId, selectRun, manualInputs]
+    [api, editor, workflowId, selectRun]
   );
 
   const toggleEnabled = useCallback(

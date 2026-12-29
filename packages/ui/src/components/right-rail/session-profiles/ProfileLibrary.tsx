@@ -1,5 +1,5 @@
 /**
- * The Agent Profiles library (agent profiles spec §5.1): the search and
+ * The Agent Profiles library: the search and
  * "New", Global first (not editable here — it is each agent's own setup,
  * managed in Settings → Agent config), then one row per profile: its icon,
  * name, description, what is in it, and while it is being prepared, or when
@@ -21,11 +21,10 @@ import { ActivityPulse } from "../../ui/activity-pulse";
 import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { Button } from "../../ui/button";
 import { DropdownItem } from "../../ui/dropdown";
+import { FOCUS_RING } from "../agent-profile/editor/fields";
 import { RailEmptyState, RailLoading, RailSearchInput, railCardClass } from "../primitives";
 import { NoticeLine, UnreadableNote } from "./NoticeLine";
 import { ProfileIcon } from "./ProfileIcon";
-
-const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 /** What a profile is, for someone who has never made one. */
 const PROFILE_IS = "A profile is a kit for one kind of work. A chat that uses one loads only what is in it.";
@@ -43,8 +42,8 @@ export interface ProfileLibraryProps {
   notice: SessionProfilesNotice | null;
   onDismissNotice: () => void;
   onNew: () => void;
-  /** "New" → "Import profile from file" (an export `.zip`); absent: "New" makes a new profile directly. */
-  onImportFile?: () => void;
+  /** "New" → "Import profile from file" (an export `.zip`). */
+  onImportFile: () => void;
   onOpen: (profileId: string) => void;
   onOpenAgentConfig: () => void;
   onRetry: () => void;
@@ -117,11 +116,9 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
                     <Plus size={13} aria-hidden />
                     New profile
                   </Button>
-                  {props.onImportFile ? (
-                    <Button type="button" size="sm" variant="ghost" onClick={props.onImportFile} className={button}>
-                      Import from a file
-                    </Button>
-                  ) : null}
+                  <Button type="button" size="sm" variant="ghost" onClick={props.onImportFile} className={button}>
+                    Import from a file
+                  </Button>
                 </div>
               }
             />
@@ -150,42 +147,36 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
   );
 };
 
-const NewButton: React.FC<{ sheet: boolean; onNew: () => void; onImportFile?: () => void }> = ({ sheet, onNew, onImportFile }) =>
-  onImportFile === undefined ? (
-    <Button type="button" variant="secondary" onClick={onNew} title="New Agent Profile" className={cn("shrink-0 gap-1.5 px-2.5", sheet && "h-10")}>
-      <Plus size={15} aria-hidden />
-      New
-    </Button>
-  ) : (
-    <AdaptiveMenu
-      align="right"
-      width="w-60"
-      title="New Agent Profile"
-      focusOnOpen
-      triggerClassName={cn("shrink-0 rounded-md", FOCUS_RING)}
-      trigger={
-        // A span dressed as the other panels' New: the menu wraps it in its own <button>.
-        <span
-          title="New Agent Profile"
-          data-profile-new=""
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-md bg-neutral-800 px-2.5 text-ui font-medium text-neutral-100 transition-colors duration-150 can-hover:hover:bg-neutral-700",
-            sheet ? "h-10" : "h-8 coarse:h-10"
-          )}
-        >
-          <Plus size={15} aria-hidden />
-          New
-        </span>
-      }
-    >
-      <DropdownItem icon={<Plus size={14} />} onClick={onNew} className={cn(sheet && "py-3")}>
-        New profile
-      </DropdownItem>
-      <DropdownItem icon={<FileUp size={14} />} onClick={onImportFile} className={cn(sheet && "py-3")}>
-        Import profile from file
-      </DropdownItem>
-    </AdaptiveMenu>
-  );
+const NewButton: React.FC<{ sheet: boolean; onNew: () => void; onImportFile: () => void }> = ({ sheet, onNew, onImportFile }) => (
+  <AdaptiveMenu
+    align="right"
+    width="w-60"
+    title="New Agent Profile"
+    focusOnOpen
+    triggerClassName={cn("shrink-0 rounded-md", FOCUS_RING)}
+    trigger={
+      // A span dressed as the other panels' New: the menu wraps it in its own <button>.
+      <span
+        title="New Agent Profile"
+        data-profile-new=""
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-md bg-neutral-800 px-2.5 text-ui font-medium text-neutral-100 transition-colors duration-150 can-hover:hover:bg-neutral-700",
+          sheet ? "h-10" : "h-8 coarse:h-10"
+        )}
+      >
+        <Plus size={15} aria-hidden />
+        New
+      </span>
+    }
+  >
+    <DropdownItem icon={<Plus size={14} />} onClick={onNew} className={cn(sheet && "py-3")}>
+      New profile
+    </DropdownItem>
+    <DropdownItem icon={<FileUp size={14} />} onClick={onImportFile} className={cn(sheet && "py-3")}>
+      Import profile from file
+    </DropdownItem>
+  </AdaptiveMenu>
+);
 
 /** The glyph at a row's end: where the row goes. */
 const ROW_END =

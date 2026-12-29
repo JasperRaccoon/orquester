@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/byo.ts
 //!
-//! Bring-your-own machines (Devices phase 3 §2.1): pairing, settings, removal, and lending a machine to a project or a chat. The provider side is
+//! Bring-your-own machines: pairing, settings, removal, and lending a machine to a project or a chat. The provider side is
 //! `providers::byo`; the pairing script is `bootstrap::byo_pairing_script`; connection state and release live in the lifecycle
 //! (`BoxLifecycle::connection_changed`, `BoxLifecycle::release`).
 //!
@@ -30,7 +30,7 @@ use orq_boxes_temporary_1::boxes::bootstrap::bootstrap::{
 };
 use orq_config_3::config_pkg::{StoredBox, StoredBoxSetupStep};
 use orq_root_4::boxes::service::box_exec::{BoxCommandSpec, BoxSetupLog, RunBoxCommandOptions, run_box_command};
-use orq_root_4::boxes::service::errors::{BoxError, BoxServiceErrorCode, error_line};
+use orq_root_4::boxes::service::errors::{BoxError, BoxServiceErrorCode, boxes_disabled, error_line, invalid};
 use orq_root_4::boxes::service::registry::PROJECT_DELETED_FIELD;
 use orq_root_4::boxes::service::store::BoxStore;
 use orq_root_4::boxes::service::summary::{SETUP_STEP_LABELS, initial_stored_setup};
@@ -185,14 +185,10 @@ impl PairingThrottle {
     }
 }
 
-fn invalid(message: impl Into<String>) -> Error {
-    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
-}
-
 /// A checked `name`; `None` is absent.
 fn machine_name(value: Option<&Value>) -> Result<String> {
     let Some(value) = value.and_then(Value::as_str) else { return Err(invalid("Give the machine a name.")) };
-    let name = re!(r"\s+", "g").replace(str16::trim(value), " ");
+    let name = str16::one_line(value);
     if name.is_empty() || str16::len(&name) > MAX_NAME_CHARS {
         return Err(invalid(format!("The name must be 1–{MAX_NAME_CHARS} characters.")));
     }
@@ -292,11 +288,11 @@ impl ByoMachines {
         self.deps.setup_log.append(&id, &format!("Machine \"{name}\" ({kind}) added; waiting for its pairing command.")).detach();
         self.issue_pairing(&id, &route.daemon_url).await
     }
-    /// "Pair over SSH" (tailnet machines spec §4.2): the `pairing` record and its unattended script with a fresh bootstrap token, as if its one-time code
+    /// "Pair over SSH": the `pairing` record and its unattended script with a fresh bootstrap token, as if its one-time code
     /// had just been spent; no code exists. The caller runs the script on the machine over SSH (stdin only) and calls [`Self::remove`] when that failed.
     pub async fn add_for_ssh(&self, request: ByoSshPairingRequest) -> Result<ByoSshPairing> {
         if !(self.deps.enabled)() {
-            return Err(BoxError::new(409, BoxErrorCode::BoxesDisabled, "Ephemeral AI VMs is turned off in Settings → Plugins.").into());
+            return Err(boxes_disabled());
         }
         let name = machine_name(Some(&request.name.into()))?;
         let daemon_url = normalize_daemon_url(&request.daemon_url)?;

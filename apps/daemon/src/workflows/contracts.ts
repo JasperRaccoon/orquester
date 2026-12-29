@@ -29,7 +29,6 @@ import type {
   WorkflowRun,
   WorkflowStepReport,
   WorkflowRunSummary,
-  WorkflowSecretName,
   WorkflowSummary,
   WorkflowTriggerPayload
 } from "@orquester/api";
@@ -68,17 +67,13 @@ export interface WorkflowStore {
 }
 
 // ---------------------------------------------------------------------------
-// Secrets (secrets.ts, §5.7)
+// Secrets (secrets.ts)
 // ---------------------------------------------------------------------------
 
+/** What the engine reads of the secrets. */
 export interface SecretStore {
-  /** Names only — values never leave the daemon. */
-  list(workflowId?: string): WorkflowSecretName[];
   /** name -> value, a workflow's own secrets shadowing global ones. Engine-internal only. */
   resolve(workflowId: string): Record<string, string>;
-  set(name: string, value: string, workflowId?: string): Promise<void>;
-  delete(name: string, workflowId?: string): Promise<boolean>;
-  deleteForWorkflow(workflowId: string): Promise<void>;
 }
 
 /** Replaces every secret value (≥ 4 chars) with `«secret:NAME»`, deep through JSON values. */
@@ -88,7 +83,7 @@ export interface Redactor {
 }
 
 // ---------------------------------------------------------------------------
-// Runs on disk (run-store.ts, §5.8)
+// Runs on disk (run-store.ts)
 // ---------------------------------------------------------------------------
 
 /** What a running block waits on — persisted so a restarted daemon can resume it. */
@@ -117,8 +112,8 @@ export type WaitingOn =
   | { kind: "child-run"; runId: string }
   | { kind: "http"; method: string; startedAt: string }
   /**
-   * A gate (spec 2026-11-10 §6.2) — a gate block's, or a loop-limit gate on a loop edge's source
-   * block (§7.2). Persisted BEFORE any notification or decider launch; a wait state (no agent or
+   * A gate — a gate block's, or a loop-limit gate on a loop edge's source
+   * block. Persisted BEFORE any notification or decider launch; a wait state (no agent or
    * process slot). The gate's full record is `PersistedRun.gates[gateId]`.
    */
   | {
@@ -149,7 +144,7 @@ export type WaitingOn =
        */
       launcher?: { commandId: string; delivered?: true };
       /**
-       * A loop-limit gate (§7.2), engine-owned: the block finished (its output kept) on `handle`,
+       * A loop-limit gate, engine-owned: the block finished (its output kept) on `handle`,
        * whose loop edge `edgeId` was at its limit. Its gate id is minted and persisted here with the
        * block's finish, BEFORE the record is stored and the person pushed; a restart re-opens or
        * re-awaits exactly that gate. The block's executor never resumes this wait.
@@ -161,7 +156,7 @@ export interface PersistedBlockState extends WorkflowBlockRun {
   waitingOn?: WaitingOn;
   /** The whole output, when it is bigger than the inline preview (the file under the attempt dir). */
   outputFile?: string;
-  // Loops (spec 2026-11-10 §7.2; engine-internal, never on the wire)
+  // Loops (engine-internal, never on the wire)
   /** Earlier passes, as persisted (their output files; an interruption still to settle). */
   passes?: PersistedBlockPass[];
   /**
@@ -185,7 +180,7 @@ export type PersistedBlockPass = WorkflowBlockPass & {
 };
 
 /**
- * What an executor knows of the loop that ran its block again (spec 2026-11-10 §7.3): set on
+ * What an executor knows of the loop that ran its block again: set on
  * `NodeExecutionContext.loop` from a block's second pass on.
  */
 export interface NodeLoopContext {
@@ -243,10 +238,15 @@ export interface PersistedRun extends Omit<WorkflowRun, "blocks"> {
    */
   parentAttempt?: number;
   /**
-   * Gates whose person-phase push went out, by gate id → that phase's start (spec 2026-11-10 §6.4):
+   * Gates whose person-phase push went out, by gate id → that phase's start:
    * a restart never pushes the same phase twice. Engine bookkeeping, never on the wire.
    */
   gateNotices?: Record<string, string>;
+  /**
+   * The expressions that filter a secret in the saved prompts this run rendered (`secrets.X | upper`):
+   * no definition holds them, and the run, its children and its logs redact what they make. Never on the wire.
+   */
+  secretExpressions?: string[];
 }
 
 export interface RunStore {
@@ -300,7 +300,7 @@ export interface WorkflowEngine {
   /** Manual / test / retry runs (routes, MCP). Applies the overlap policy unless `force`. */
   run(workflowId: string, request: RunWorkflowRequest, caller?: RunCaller): Promise<RunWorkflowResponse>;
   /**
-   * Decide (or, for an agent decider, escalate) a waiting gate (spec 2026-11-10 §6.2, §6.3): the
+   * Decide (or, for an agent decider, escalate) a waiting gate: the
    * first decision wins and is persisted before the run moves on. `principal` is the route's —
    * who decides is the daemon's record, never an argument.
    */
@@ -321,7 +321,7 @@ export interface WorkflowEngine {
   isNodeLogLive(runId: string, nodeId: string): boolean;
   deleteTempProject(runId: string): Promise<boolean>;
   /**
-   * `report_step_result` (spec 2026-11-10 §5.2): record `report` on the running pass of the agent
+   * `report_step_result`: record `report` on the running pass of the agent
    * block whose recorded sessions include `sessionId` (the calling chat), persisted before it
    * resolves. Throws `WorkflowEngineError` NOT_A_WORKFLOW_STEP / INVALID_REPORT.
    */
@@ -392,14 +392,21 @@ export interface NodeExecutionContext<T extends WorkflowNodeType = WorkflowNodeT
     run: { id: string; startedAt: string; workflowId: string; workflowName: string; attempt: number };
     project: { path: string; name: string; workspace: string; branch?: string };
     workflow: { id: string; name: string };
-    /** The `loop` namespace (spec 2026-11-10 §7.2); absent until loops set it. */
+    /** The `loop` namespace; absent until loops set it. */
     loop?: { pass: number; feedback?: string };
   };
   /** Resolved secret values (name -> value); never persist these. */
   secrets: Record<string, string>;
+  /** What the run redacts, by name: its secrets, the texts its templates' filters make of them, and those of the runs above it. */
+  redactSecrets: Record<string, string>;
+  /**
+   * What the run redacts of its own, by name: its secrets, and the texts its templates' filters make of
+   * them. `template`: one the definition does not hold (a saved prompt's body), redacted from here on.
+   */
+  ownRedactSecrets(template?: string): Record<string, string>;
   /** Present when resuming after a restart. */
   resumeFrom?: WaitingOn;
-  /** Set from a block's second pass on: the loop that ran it again (spec 2026-11-10 §7.3). */
+  /** Set from a block's second pass on: the loop that ran it again. */
   loop?: NodeLoopContext;
   /** Persist what the block waits on BEFORE the side effect. `undefined` clears. */
   setWaitingOn(waitingOn: WaitingOn | undefined): Promise<void>;
@@ -429,7 +436,7 @@ export interface NodeExecutionContext<T extends WorkflowNodeType = WorkflowNodeT
    */
   liveInputs?(): { nodeId: string; name: string; output: unknown }[];
   /**
-   * The current pass's latest valid `report_step_result` (spec 2026-11-10 §5.2), as the run holds it
+   * The current pass's latest valid `report_step_result`, as the run holds it
    * (persisted before the tool acknowledged it); undefined until the agent reports. Always set by the
    * engine (optional only so hand-built test contexts need not).
    */
@@ -540,7 +547,7 @@ export interface WorkflowNotifier {
 }
 
 // ---------------------------------------------------------------------------
-// Gates (spec 2026-11-10 §6; gates/host.ts implements this for the gate executor)
+// Gates (gates/host.ts implements this for the gate executor)
 // ---------------------------------------------------------------------------
 
 /** What changed a waiting gate. `byDecider`: the assigned agent decider did it itself. */
@@ -549,9 +556,13 @@ export interface GateChange {
   byDecider: boolean;
 }
 
-/** The engine's gate records as the gate executor (nodes/gate.ts) reads and changes them. */
+/**
+ * The engine's gate records as the gate executor (nodes/gate.ts) reads and changes them. `decide`,
+ * `expire` and an `escalate` by the decider undo a change that could not be written and throw
+ * `WaitNotSavedError`.
+ */
 export interface GateServices {
-  /** The gate's live record (a copy), or undefined. */
+  /** The gate's record (a copy) without a change that is still being written, or undefined. */
   get(runId: string, gateId: string): WorkflowGateState | undefined;
   /**
    * Store (or replace) a record, redacted — in memory only: persisted with the caller's next save
@@ -574,7 +585,7 @@ export interface GateServices {
   startedBy(runId: string): WorkflowRunStartedBy | undefined;
   /** The top-level run's id (the run itself at depth 0). */
   rootRunId(runId: string): string;
-  /** A test run (its gates are answered by the person in the editor only, §7.5). */
+  /** A test run (its gates are answered by the person in the editor only). */
   isTest(runId: string): boolean;
   /** The top-level run's workflow name (a sub-workflow's gate names it to the launcher). */
   rootWorkflowName(runId: string): string | undefined;
@@ -608,7 +619,6 @@ export interface EngineServices {
   projects: ProjectOps;
   prompts: PromptRenderer;
   store: WorkflowStore;
-  /** Starts a child run (sub-workflow block) and resolves when it ends. */
   /**
    * Start the child run of one attempt of a Run workflow block — idempotent per (parent run, block,
    * `attempt`): the child's id is derived from them, and asking again returns the run that exists.

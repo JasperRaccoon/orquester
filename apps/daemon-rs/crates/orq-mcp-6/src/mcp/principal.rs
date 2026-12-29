@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/principal.ts
 //!
-//! The principal plumbing (unified MCP design 2026-10-15; `api_pkg::agent_chat::principal` is the contract): ONE process-wide
+//! The principal plumbing (`api_pkg::agent_chat::principal` is the contract): ONE process-wide
 //! `nonce → {principal, expires_at}` registry (a thread local: the daemon is one thread), the `on_request` hook both apps install, the
 //! external `/mcp` credential id, and the remote transport's stripping of socket-trusted body fields.
 //!
@@ -17,6 +17,7 @@
 //! used or expired token is refused 401 `PRINCIPAL_TOKEN_INVALID`, never downgraded to `user`.
 use fastify::{Fastify, Payload};
 use indexmap::IndexMap;
+use orq_agent_chat_2::agent_chat::route_support::pattern;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentChatCommandName, CallerPrincipal, PRINCIPAL_TOKEN_HEADER, PRINCIPAL_TOKEN_INVALID, PRINCIPAL_TOKEN_MIN_BYTES, PRINCIPAL_TOKEN_TTL_MS,
     USER_PRINCIPAL, agent_chat_command_path, agent_chat_routes, strip_remote_interrupt_fields, strip_remote_merge_back_fields, strip_remote_turn_fields,
@@ -95,18 +96,13 @@ pub fn external_credential_id(username: Option<&str>) -> String {
     format!("cred_{}", &digest[..24])
 }
 
-/// A route pattern: the path helpers encode the `:` of `:id`.
-fn route_pattern(path: &str) -> String {
-    rt::uri::decode_uri_component(path).unwrap_or_else(|_| path.to_owned())
-}
-
 /// Remote transport only: remove the socket-trusted fields (`causedBy`, an interrupt's `cause`) from turn, merge-back and interrupt bodies
 /// before any route sees them. Applies to every request on the remote app: the GUI, a direct REST client, and the external `/mcp`'s own
-/// in-process calls (external turns start a fresh exchange, spec §13).
+/// in-process calls (external turns start a fresh exchange).
 pub fn register_remote_field_stripping(app: &Fastify) {
-    let turn = route_pattern(&agent_chat_command_path(":id", AgentChatCommandName::Turn));
-    let merge_back = route_pattern(&agent_chat_routes::merge_back(":id"));
-    let interrupt = route_pattern(&agent_chat_command_path(":id", AgentChatCommandName::Interrupt));
+    let turn = pattern(&agent_chat_command_path(":id", AgentChatCommandName::Turn));
+    let merge_back = pattern(&agent_chat_routes::merge_back(":id"));
+    let interrupt = pattern(&agent_chat_command_path(":id", AgentChatCommandName::Interrupt));
     let strips: [(String, fn(Value) -> Value); 3] =
         [(turn, strip_remote_turn_fields), (merge_back, strip_remote_merge_back_fields), (interrupt, strip_remote_interrupt_fields)];
     app.pre_validation(move |request, _reply| {

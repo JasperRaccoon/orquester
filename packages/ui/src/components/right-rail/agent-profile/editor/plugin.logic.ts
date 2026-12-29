@@ -1,5 +1,5 @@
 /**
- * The plugin installer's rules (agent profile spec §7.4): Claude, Codex and
+ * The plugin installer's rules: Claude, Codex and
  * Grok install a plugin from one of their marketplaces; OpenCode takes an npm
  * spec or a file path.
  */
@@ -32,10 +32,6 @@ export function filterMarketplacePlugins(plugins: readonly MarketplacePluginEntr
     return words.every((word) => haystack.includes(word));
   });
   return [...matches.filter((plugin) => !plugin.installed), ...matches.filter((plugin) => plugin.installed)];
-}
-
-export function marketplacePluginDraft(plugin: string, marketplace: string): PluginInstallDraft {
-  return { plugin, marketplace };
 }
 
 export function pluginSpecError(spec: string): string | undefined {

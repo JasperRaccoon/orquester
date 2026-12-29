@@ -13,6 +13,7 @@
  */
 
 import {
+  type Edit,
   type JSONPath,
   type Node,
   type ParseError,
@@ -23,6 +24,7 @@ import {
   parseTree,
   printParseErrorCode
 } from "jsonc-parser";
+import { isRecord } from "@orquester/config/json";
 import { AgentProfileError } from "../../errors.ts";
 import { stableStringify } from "../../infra/index.ts";
 
@@ -33,10 +35,6 @@ export const BOM = "﻿";
 const FORMATTING = { insertSpaces: true, tabSize: 2, eol: "\n" } as const;
 
 export type JsonObject = Record<string, unknown>;
-
-export function isJsonObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 type JsoncParseResult = { ok: true; value: JsonObject } | { ok: false; error: string };
 
@@ -66,7 +64,7 @@ export function parseJsoncObject(input: string): JsoncParseResult {
     const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : "";
     return { ok: false, error: `${printParseErrorCode(first.error)} at ${position(text, first.offset)}${more}` };
   }
-  if (!isJsonObject(value)) {
+  if (!isRecord(value)) {
     return { ok: false, error: "the file is not a JSON object" };
   }
   return { ok: true, value };
@@ -84,21 +82,6 @@ export function assertJsoncObject(text: string): JsonObject {
 // ---------------------------------------------------------------------------
 // Edits
 // ---------------------------------------------------------------------------
-
-/** A text edit: replace `length` characters at `offset` with `content`. */
-interface TextEdit {
-  offset: number;
-  length: number;
-  content: string;
-}
-
-function apply(text: string, edits: TextEdit[]): string {
-  let out = text;
-  for (const edit of [...edits].sort((a, b) => b.offset - a.offset)) {
-    out = out.slice(0, edit.offset) + edit.content + out.slice(edit.offset + edit.length);
-  }
-  return out;
-}
 
 function treeOf(text: string): Node {
   const errors: ParseError[] = [];
@@ -213,6 +196,11 @@ function nextSignificant(text: string, offset: number): number {
   }
 }
 
+/** Where `from..to` ends without its trailing whitespace. */
+function contentEnd(text: string, from: number, to: number): number {
+  return from + text.slice(from, to).trimEnd().length;
+}
+
 /** Past the line break at `offset` (`\n` or `\r\n`); `offset` itself at the end of the text. */
 function pastLineBreak(text: string, offset: number): number {
   if (text.startsWith("\r\n", offset)) return offset + 2;
@@ -233,8 +221,8 @@ function removeNode(text: string, target: Node): string {
   const start = lineStart(text, target.offset);
   const ownLine = blank(text.slice(start, target.offset));
   const after = scanAfter(text, end);
-  const wholeLines = (): TextEdit => ({ offset: start, length: pastLineBreak(text, after.restEnd) - start, content: "" });
-  const edits: TextEdit[] = [];
+  const wholeLines = (): Edit => ({ offset: start, length: pastLineBreak(text, after.restEnd) - start, content: "" });
+  const edits: Edit[] = [];
   const next = nextSignificant(text, end);
   if (after.comma === null && text[next] === ",") {
     // Leading-comma layout (`"a": 1` then `, "b": 2`): the separator after it goes too.
@@ -258,7 +246,20 @@ function removeNode(text: string, target: Node): string {
       edits.push(wholeLines());
       edits.push({ offset: before.comma, length: 1, content: "" });
     } else {
-      const from = before.comma ?? previous.offset + previous.length;
+      const previousEnd = previous.offset + previous.length;
+      const comma = before.comma ?? nextSignificant(text, previousEnd);
+      // Comments between the two stay; with none after the comma, one edit takes it along.
+      let from = contentEnd(text, comma + 1, target.offset);
+      if (from === comma + 1) {
+        from = contentEnd(text, previousEnd, comma);
+      } else {
+        edits.push({ offset: comma, length: 1, content: "" });
+      }
+      if (from > previousEnd && !after.atLineEnd) {
+        // What follows on the target's line must not end up in a line comment.
+        const lineBreak = text.slice(from, target.offset).indexOf("\n");
+        if (lineBreak !== -1) from = lineBreak + from + 1;
+      }
       edits.push({ offset: from, length: end - from, content: "" });
     }
   } else if (ownLine && after.atLineEnd) {
@@ -266,7 +267,7 @@ function removeNode(text: string, target: Node): string {
   } else {
     edits.push({ offset: target.offset, length: target.length, content: "" });
   }
-  return apply(text, edits);
+  return applyEdits(text, edits);
 }
 
 function render(value: unknown, indent: string, eol: string): string {
@@ -304,9 +305,9 @@ function insertNode(
     const start = lineStart(text, next.offset);
     const indent = text.slice(start, next.offset);
     if (blank(indent)) {
-      return apply(text, [{ offset: start, length: 0, content: `${indent}${member(indent, true)},${eol}` }]);
+      return applyEdits(text, [{ offset: start, length: 0, content: `${indent}${member(indent, true)},${eol}` }]);
     }
-    return apply(text, [{ offset: next.offset, length: 0, content: `${member("", false)}, ` }]);
+    return applyEdits(text, [{ offset: next.offset, length: 0, content: `${member("", false)}, ` }]);
   }
   const last = children[children.length - 1]!;
   const lastEnd = last.offset + last.length;
@@ -314,22 +315,19 @@ function insertNode(
   const indent = text.slice(start, last.offset);
   const after = scanAfter(text, lastEnd);
   if (blank(indent) && after.atLineEnd) {
-    const edits: TextEdit[] = [
-      {
-        offset: after.restEnd,
-        length: 0,
-        content: `${eol}${indent}${member(indent, true)}${after.comma !== null ? "," : ""}`
-      }
-    ];
-    if (after.comma === null) {
-      edits.push({ offset: lastEnd, length: 0, content: "," });
-    }
-    return apply(text, edits);
+    // At the same offset the edit listed last goes in first: the comma ends up before the member.
+    const edits: Edit[] = after.comma === null ? [{ offset: lastEnd, length: 0, content: "," }] : [];
+    edits.push({
+      offset: after.restEnd,
+      length: 0,
+      content: `${eol}${indent}${member(indent, true)}${after.comma !== null ? "," : ""}`
+    });
+    return applyEdits(text, edits);
   }
   if (after.comma !== null) {
-    return apply(text, [{ offset: after.comma + 1, length: 0, content: ` ${member("", false)},` }]);
+    return applyEdits(text, [{ offset: after.comma + 1, length: 0, content: ` ${member("", false)},` }]);
   }
-  return apply(text, [{ offset: lastEnd, length: 0, content: `, ${member("", false)}` }]);
+  return applyEdits(text, [{ offset: lastEnd, length: 0, content: `, ${member("", false)}` }]);
 }
 
 /**
@@ -423,12 +421,12 @@ function deepEqual(a: unknown, b: unknown): boolean {
  * objects on both sides are diffed the same way. New keys are appended.
  */
 export function replaceJsoncObject(text: string, path: JSONPath, before: unknown, after: JsonObject): string {
-  if (!isJsonObject(before)) {
+  if (!isRecord(before)) {
     return setJsonc(text, path, after);
   }
   let next = text;
   for (const key of Object.keys(before)) {
-    if (!(key in after) || after[key] === undefined) {
+    if (!Object.hasOwn(after, key) || after[key] === undefined) {
       next = setJsonc(next, [...path, key], undefined);
     }
   }
@@ -440,7 +438,7 @@ export function replaceJsoncObject(text: string, path: JSONPath, before: unknown
     if (deepEqual(old, value)) {
       continue;
     }
-    if (isJsonObject(old) && isJsonObject(value)) {
+    if (isRecord(old) && isRecord(value)) {
       next = replaceJsoncObject(next, [...path, key], old, value);
     } else {
       next = setJsonc(next, [...path, key], value);

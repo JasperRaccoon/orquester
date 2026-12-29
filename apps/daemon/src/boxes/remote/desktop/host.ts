@@ -8,7 +8,7 @@
  * - The shipped scripts (`desktops/assets/`) are copied into
  *   `~/.orquester/desktop-assets/<content hash>/` before the first desktop
  *   starts and whenever they change; they run from there unchanged. The host's
- *   voxl binary (spec 2026-11-10 §5) goes the same way, into
+ *   voxl binary goes the same way, into
  *   `desktop-assets/voxl-<content hash>/voxl`, when a `voxl` desktop first
  *   starts; it is used once `voxl --version` runs there (its libraries come
  *   with the GUI installer's packages), else that VM's desktops use RFB.
@@ -29,6 +29,7 @@ import { basename, dirname, join, posix, relative } from "node:path";
 import { PassThrough, type Duplex } from "node:stream";
 
 import type { BoxFsChangeEvent, DesktopVoxlStatus } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import type { DesktopAudioEncoderProcess, DesktopAudioSpawn } from "../../../desktops/audio.ts";
 import type { DesktopGroupOwner, DesktopHost, DesktopScripts, DesktopWatch } from "../../../desktops/desktop-host.ts";
@@ -319,7 +320,7 @@ export class BoxDesktopHost implements DesktopHost {
     } catch (error) {
       const stderr = (error as { stderr?: unknown }).stderr;
       const detail = typeof stderr === "string" && stderr.trim() ? stderr.trim().split("\n").at(-1)! : (error as Error).message;
-      return { available: false, version: null, path, reason: `voxl does not run in the VM: ${detail.slice(0, 300)}` };
+      return { available: false, version: null, path, reason: `voxl does not run in the VM: ${headChars(detail, 300)}` };
     }
   }
 
@@ -391,9 +392,7 @@ export class BoxDesktopHost implements DesktopHost {
   watch(dir: string, onChange: (name: string | null) => void, onError: (error: Error) => void): DesktopWatch {
     const watchId = `desktop-${randomUUID()}`;
     let closed = false;
-    let connection: BoxConnection | undefined;
-    let offEvent: (() => void) | null = null;
-    let offStatus: (() => void) | null = null;
+    const connection = this.options.connection();
     const start = (): void => {
       if (closed || !connection?.connected) return;
       connection.request("fs.watch", { watchId, path: dir, recursive: false }).then(
@@ -402,30 +401,22 @@ export class BoxDesktopHost implements DesktopHost {
           if (!closed) onChange(null);
         },
         (error: unknown) => {
-          if (!closed && connection?.connected) onError(error instanceof Error ? error : new Error(String(error)));
+          if (!closed && connection.connected) onError(error instanceof Error ? error : new Error(String(error)));
         }
       );
     };
-    const attach = (): void => {
-      const current = this.options.connection();
-      if (!current || current === connection) return;
-      offEvent?.();
-      offStatus?.();
-      connection = current;
-      offEvent = current.onEvent("fs.change", (data) => {
-        const event = data as BoxFsChangeEvent | null;
-        if (closed || event?.watchId !== watchId || !Array.isArray(event.changes)) return;
-        for (const change of event.changes) {
-          if (change.path === dir) onChange(null);
-          else if (posix.dirname(change.path) === dir) onChange(posix.basename(change.path));
-        }
-      });
-      // A watch ends with its link: put it back on every reconnect.
-      offStatus = current.onStatus((up) => {
-        if (up) start();
-      });
-    };
-    attach();
+    const offEvent = connection?.onEvent("fs.change", (data) => {
+      const event = data as BoxFsChangeEvent | null;
+      if (closed || event?.watchId !== watchId || !Array.isArray(event.changes)) return;
+      for (const change of event.changes) {
+        if (change.path === dir) onChange(null);
+        else if (posix.dirname(change.path) === dir) onChange(posix.basename(change.path));
+      }
+    });
+    // A watch ends with its link: put it back on every reconnect.
+    const offStatus = connection?.onStatus((up) => {
+      if (up) start();
+    });
     start();
     return {
       close: () => {
@@ -576,7 +567,7 @@ export function boxAudioEncoder(connection: BoxConnection | undefined, args: str
     stdout.end();
     stderr.end();
     setImmediate(() => events.emit("error", error instanceof Error ? error : new Error(String(error))));
-    return { pid: null, stdout, stderr, kill: () => false, once: onceOn(events) };
+    return { stdout, stderr, kill: () => false, once: onceOn(events) };
   }
   let exit: [number | null, NodeJS.Signals | null] | null = null;
   let drained = false;
@@ -599,9 +590,6 @@ export function boxAudioEncoder(connection: BoxConnection | undefined, args: str
   });
   proc.once("error", (error) => events.emit("error", error));
   return {
-    get pid() {
-      return proc.pid;
-    },
     stdout: proc.stdout,
     stderr: proc.stderr,
     kill: (signal) => proc.kill(signal),

@@ -22,7 +22,7 @@ fn fixture_with(home_dirs: &[&str]) -> Fixture {
     let dir = temp_dir("orq-raw-log-");
     let file = dir.join("raw.ndjson");
     let home_dirs = home_dirs.iter().map(|home| (*home).to_owned()).collect();
-    let log = RawFrameLog::new(RawLogOptions { file_path: file.clone(), home_dirs, now: None });
+    let log = RawFrameLog::new(RawLogOptions { file_path: file.clone(), home_dirs });
     Fixture { dir, file, log }
 }
 
@@ -110,6 +110,9 @@ async fn camel_case_credential_keys_are_scrubbed_too() {
                 "X-Api-Key": jwt,
                 "APIKey": jwt,
                 "clientSecret": jwt,
+                "secretAccessKey": jwt,
+                "access_key": jwt,
+                "AWS_SECRET_ACCESS_KEY": jwt,
                 "credentials": { "user": "u", "pass": jwt },
                 // Usage counts are not credentials, whatever their key says.
                 "usage": { "input_tokens": 812, "outputTokens": 40 },
@@ -131,7 +134,18 @@ async fn camel_case_credential_keys_are_scrubbed_too() {
     );
     assert_eq!(refresh["result"], json!({ "accessToken": "[redacted]", "chatgptAccountId": "ws-1", "chatgptPlanType": "pro" }));
     let params = &other["params"];
-    for key in ["idToken", "refresh_token", "chatgptAccessToken", "rejectedAccessToken", "X-Api-Key", "APIKey", "clientSecret"] {
+    for key in [
+        "idToken",
+        "refresh_token",
+        "chatgptAccessToken",
+        "rejectedAccessToken",
+        "X-Api-Key",
+        "APIKey",
+        "clientSecret",
+        "secretAccessKey",
+        "access_key",
+        "AWS_SECRET_ACCESS_KEY",
+    ] {
         assert_eq!(params[key], "[redacted]", "{key}");
     }
     assert_eq!(params["credentials"], json!({ "user": "[redacted]", "pass": "[redacted]" }));
@@ -198,27 +212,7 @@ async fn the_file_rotates_past_10_mib_and_keeps_at_most_10_generations() {
     assert_eq!(fs::stat(&format!("{file}.1")).unwrap().size, 10 * MIB);
     assert_eq!(fs::read_file_to_string(&format!("{file}.9")).unwrap(), "generation 8");
     assert_eq!(fs::readdir(dir).unwrap().len(), 10);
-}
-
-/// Not in the TS file: the age bound a rotation applies to the thread's own rungs.
-#[rt::test]
-async fn a_rotation_drops_the_rungs_past_the_age_bound() {
-    let dir = temp_dir("orq-raw-log-");
-    let file = dir.join("raw.ndjson");
-    sized_file(&file, 10 * MIB);
-    let day = 24 * 60 * 60 * 1000;
-    for (generation, age) in [(1, 13 * day), (2, 15 * day)] {
-        let rung = dir.write(&format!("raw.ndjson.{generation}"), "old");
-        let when = FileTime::date(rt::time::now_ms() - age);
-        fs::utimes(&rung, when, when).unwrap();
-    }
-    let log = RawFrameLog::new(RawLogOptions { file_path: file.clone(), now: Some(Rc::new(rt::time::now_ms)), ..Default::default() });
-    log.write(&json!({ "type": "turn/completed" }));
-    log.close();
-    let mut left = fs::readdir(&dir).unwrap();
-    left.sort();
-    assert_eq!(left, ["raw.ndjson", "raw.ndjson.1", "raw.ndjson.2"], "the 15-day-old one, now .3, is gone");
-    assert_eq!(fs::stat(&file).unwrap().mode & 0o777, 0o600);
+    assert_eq!(fs::stat(file).unwrap().mode & 0o777, 0o600);
 }
 
 /// "a writer that cannot open its file degrades to a no-op"
@@ -317,7 +311,7 @@ fn a_live_file_whose_thread_has_an_open_writer_is_never_unlinked() {
     assert!(!fs::exists(&idle), "an idle thread's live file is fair game");
 }
 
-/// "another host's thread is never pruned, by age or by the ceiling (host updates P2.3 R16)"
+/// "another host's thread is never pruned, by age or by the ceiling (host updates)"
 #[test]
 fn another_hosts_thread_is_never_pruned() {
     let root = temp_dir("orq-raw-ceiling-");

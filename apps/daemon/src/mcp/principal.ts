@@ -1,5 +1,5 @@
 /**
- * The principal plumbing (unified MCP design 2026-10-15; `@orquester/api` `agent-chat/principal.ts`
+ * The principal plumbing (`@orquester/api` `agent-chat/principal.ts`
  * is the contract): ONE process-wide `nonce → {principal, expiresAt}` registry, the `onRequest` hook
  * both Fastify apps install, the external `/mcp` credential id, and the remote transport's
  * stripping of socket-trusted body fields.
@@ -37,6 +37,9 @@ import {
   USER_PRINCIPAL,
   type CallerPrincipal
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
+
+import { pattern } from "../agent-chat/route-support.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -114,22 +117,20 @@ export function externalCredentialId(username: string | undefined | null): strin
 }
 
 /** The route patterns whose socket-trusted body fields the remote transport strips. */
-const TURN_ROUTE = decodeURIComponent(agentChatCommandPath(":id", "turn"));
-const MERGE_BACK_ROUTE = decodeURIComponent(agentChatRoutes.mergeBack(":id"));
-const INTERRUPT_ROUTE = decodeURIComponent(agentChatCommandPath(":id", "interrupt"));
-
-const isObjectBody = (body: unknown): body is object => body !== null && typeof body === "object" && !Array.isArray(body);
+const TURN_ROUTE = pattern(agentChatCommandPath(":id", "turn"));
+const MERGE_BACK_ROUTE = pattern(agentChatRoutes.mergeBack(":id"));
+const INTERRUPT_ROUTE = pattern(agentChatCommandPath(":id", "interrupt"));
 
 /**
  * Remote transport only: remove the socket-trusted fields (`causedBy`, an interrupt's `cause`) from
  * turn, merge-back and interrupt bodies before any route sees them (`stripRemoteTurnFields`,
  * `stripRemoteMergeBackFields`, `stripRemoteInterruptFields`).
  * Applies to every request on the remote app — the GUI, a direct REST client, and the external
- * `/mcp`'s own in-process calls (external turns start a fresh exchange, spec §13).
+ * `/mcp`'s own in-process calls (external turns start a fresh exchange).
  */
 export function registerRemoteFieldStripping(app: FastifyInstance): void {
   app.addHook("preValidation", async (request: FastifyRequest) => {
-    if (request.method !== "POST" || !isObjectBody(request.body)) return;
+    if (request.method !== "POST" || !isRecord(request.body)) return;
     const route = request.routeOptions.url;
     if (route === TURN_ROUTE) request.body = stripRemoteTurnFields(request.body);
     else if (route === MERGE_BACK_ROUTE) request.body = stripRemoteMergeBackFields(request.body);

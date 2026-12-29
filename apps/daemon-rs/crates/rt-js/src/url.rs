@@ -65,10 +65,6 @@ impl Url {
     pub fn port(&self) -> &str {
         ::url::quirks::port(&self.0)
     }
-    /// The port to connect to: the given one, else the scheme's default.
-    pub fn port_or_default(&self) -> Option<u16> {
-        self.0.port_or_known_default()
-    }
     /// `url.pathname`.
     pub fn pathname(&self) -> &str {
         self.0.path()
@@ -102,43 +98,13 @@ impl Url {
         p.append(name, value);
         self.set_search_params(&p);
     }
-    /// `url.searchParams.delete(name)`.
-    pub fn delete_param(&mut self, name: &str) {
-        let mut p = self.search_params();
-        p.delete(name);
-        self.set_search_params(&p);
-    }
     /// `url.protocol = value`; an unusable value changes nothing, as with every setter here.
     pub fn set_protocol(&mut self, value: &str) {
         let _ = ::url::quirks::set_protocol(&mut self.0, value);
     }
-    /// `url.username = value`.
-    pub fn set_username(&mut self, value: &str) {
-        let _ = ::url::quirks::set_username(&mut self.0, value);
-    }
-    /// `url.password = value`.
-    pub fn set_password(&mut self, value: &str) {
-        let _ = ::url::quirks::set_password(&mut self.0, value);
-    }
-    /// `url.host = value`.
-    pub fn set_host(&mut self, value: &str) {
-        let _ = ::url::quirks::set_host(&mut self.0, value);
-    }
-    /// `url.hostname = value`.
-    pub fn set_hostname(&mut self, value: &str) {
-        let _ = ::url::quirks::set_hostname(&mut self.0, value);
-    }
-    /// `url.port = value`; `""` drops it.
-    pub fn set_port(&mut self, value: &str) {
-        let _ = ::url::quirks::set_port(&mut self.0, value);
-    }
     /// `url.pathname = value`.
     pub fn set_pathname(&mut self, value: &str) {
         ::url::quirks::set_pathname(&mut self.0, value);
-    }
-    /// `url.search = value`, with or without its `?`; `""` drops it.
-    pub fn set_search(&mut self, value: &str) {
-        ::url::quirks::set_search(&mut self.0, value);
     }
     /// `url.hash = value`, with or without its `#`; `""` drops it.
     pub fn set_hash(&mut self, value: &str) {

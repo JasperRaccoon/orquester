@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/android/avd-config.ts: per-profile AVD hardware and the `config.ini` patch (spikes §2).
+//! Port of apps/daemon/src/devices/android/avd-config.ts: per-profile AVD hardware and the `config.ini` patch.
 //! `avdmanager create avd` writes the device definition's config with placeholders (`avd.id=<build>`, `avd.name=<build>`,
 //! `disk.dataPartition.path=<temp>`) and desktop defaults; [`patch_avd_config`] replaces them with Orquester's tuned values: a
 //! smaller framebuffer of the real screen's aspect (streaming cost grows with pixels: 720p is the measured sweet spot),

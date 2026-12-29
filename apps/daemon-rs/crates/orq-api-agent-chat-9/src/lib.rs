@@ -2,7 +2,6 @@
 pub mod api_pkg {
     pub mod agent_chat {
         pub mod fold;
-        pub mod message_liveness;
         /// Compiled for real, not only in this crate's tests: the tests of the crates above build their logs with it.
         pub mod test_helpers;
         pub mod turn_state;

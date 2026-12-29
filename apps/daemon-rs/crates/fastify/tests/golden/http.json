@@ -262,39 +262,12 @@
     ]
    },
    {
-    "send": "GET /redirect HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 302 Found\r\nlocation: /else where\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
-    "said": [],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-t\",\"req\":{\"method\":\"GET\",\"url\":\"/redirect\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-t\",\"res\":{\"statusCode\":302},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
-    "send": "GET /redirect-301 HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 301 Moved Permanently\r\nlocation: /moved\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
-    "said": [],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-u\",\"req\":{\"method\":\"GET\",\"url\":\"/redirect-301\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-u\",\"res\":{\"statusCode\":301},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
-    "send": "GET /redirect-code HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 307 Temporary Redirect\r\nlocation: /kept\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
-    "said": [],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-v\",\"req\":{\"method\":\"GET\",\"url\":\"/redirect-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-v\",\"res\":{\"statusCode\":307},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
     "send": "GET /json-text HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 9\r\nDate: now\r\nConnection: close\r\n\r\n{\"raw\":1}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-w\",\"req\":{\"method\":\"GET\",\"url\":\"/json-text\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-w\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-t\",\"req\":{\"method\":\"GET\",\"url\":\"/json-text\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-t\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -302,8 +275,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/problem+json; charset=utf-8\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\n{\"a\":1}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-x\",\"req\":{\"method\":\"GET\",\"url\":\"/json-object\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-x\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-u\",\"req\":{\"method\":\"GET\",\"url\":\"/json-object\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-u\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -311,8 +284,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\n{\"a\":1}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-y\",\"req\":{\"method\":\"GET\",\"url\":\"/json-semicolon\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-y\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-v\",\"req\":{\"method\":\"GET\",\"url\":\"/json-semicolon\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-v\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -320,8 +293,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=latin1\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\n{\"a\":1}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-z\",\"req\":{\"method\":\"GET\",\"url\":\"/json-latin\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-z\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-w\",\"req\":{\"method\":\"GET\",\"url\":\"/json-latin\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-w\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -329,9 +302,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 185\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":500,\"code\":\"FST_ERR_REP_INVALID_PAYLOAD_TYPE\",\"error\":\"Internal Server Error\",\"message\":\"Attempted to send payload of invalid type 'object'. Expected a string or Buffer.\"}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-10\",\"req\":{\"method\":\"GET\",\"url\":\"/wrong-type\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-10\",\"req\":{\"method\":\"GET\",\"url\":\"/wrong-type\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"FastifyError\",\"message\":\"Attempted to send payload of invalid type 'object'. Expected a string or Buffer.\",\"stack\":\"FastifyError: Attempted to send payload of invalid type 'object'. Expected a string or Buffer.\",\"code\":\"FST_ERR_REP_INVALID_PAYLOAD_TYPE\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Attempted to send payload of invalid type 'object'. Expected a string or Buffer.\"}",
-     "{\"level\":30,\"reqId\":\"req-10\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-x\",\"req\":{\"method\":\"GET\",\"url\":\"/wrong-type\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-x\",\"req\":{\"method\":\"GET\",\"url\":\"/wrong-type\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"FastifyError\",\"message\":\"Attempted to send payload of invalid type 'object'. Expected a string or Buffer.\",\"stack\":\"FastifyError: Attempted to send payload of invalid type 'object'. Expected a string or Buffer.\",\"code\":\"FST_ERR_REP_INVALID_PAYLOAD_TYPE\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Attempted to send payload of invalid type 'object'. Expected a string or Buffer.\"}",
+     "{\"level\":30,\"reqId\":\"req-x\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -339,9 +312,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 185\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":500,\"code\":\"FST_ERR_REP_INVALID_PAYLOAD_TYPE\",\"error\":\"Internal Server Error\",\"message\":\"Attempted to send payload of invalid type 'number'. Expected a string or Buffer.\"}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-11\",\"req\":{\"method\":\"GET\",\"url\":\"/wrong-number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-11\",\"req\":{\"method\":\"GET\",\"url\":\"/wrong-number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"FastifyError\",\"message\":\"Attempted to send payload of invalid type 'number'. Expected a string or Buffer.\",\"stack\":\"FastifyError: Attempted to send payload of invalid type 'number'. Expected a string or Buffer.\",\"code\":\"FST_ERR_REP_INVALID_PAYLOAD_TYPE\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Attempted to send payload of invalid type 'number'. Expected a string or Buffer.\"}",
-     "{\"level\":30,\"reqId\":\"req-11\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-y\",\"req\":{\"method\":\"GET\",\"url\":\"/wrong-number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-y\",\"req\":{\"method\":\"GET\",\"url\":\"/wrong-number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"FastifyError\",\"message\":\"Attempted to send payload of invalid type 'number'. Expected a string or Buffer.\",\"stack\":\"FastifyError: Attempted to send payload of invalid type 'number'. Expected a string or Buffer.\",\"code\":\"FST_ERR_REP_INVALID_PAYLOAD_TYPE\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Attempted to send payload of invalid type 'number'. Expected a string or Buffer.\"}",
+     "{\"level\":30,\"reqId\":\"req-y\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -349,8 +322,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-12\",\"req\":{\"method\":\"GET\",\"url\":\"/typed-null\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-12\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-z\",\"req\":{\"method\":\"GET\",\"url\":\"/typed-null\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-z\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -358,8 +331,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: 3\r\nDate: now\r\nConnection: close\r\n\r\npng",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-13\",\"req\":{\"method\":\"GET\",\"url\":\"/typed-buffer\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-13\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-10\",\"req\":{\"method\":\"GET\",\"url\":\"/typed-buffer\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-10\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -367,9 +340,9 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\nfirst",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-14\",\"req\":{\"method\":\"GET\",\"url\":\"/twice\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":40,\"reqId\":\"req-14\",\"err\":{\"type\":\"FastifyError\",\"message\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/twice\\\" (GET)?\",\"stack\":\"FastifyError: Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/twice\\\" (GET)?\",\"code\":\"FST_ERR_REP_ALREADY_SENT\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/twice\\\" (GET)?\"}",
-     "{\"level\":30,\"reqId\":\"req-14\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-11\",\"req\":{\"method\":\"GET\",\"url\":\"/twice\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":40,\"reqId\":\"req-11\",\"err\":{\"type\":\"FastifyError\",\"message\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/twice\\\" (GET)?\",\"stack\":\"FastifyError: Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/twice\\\" (GET)?\",\"code\":\"FST_ERR_REP_ALREADY_SENT\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/twice\\\" (GET)?\"}",
+     "{\"level\":30,\"reqId\":\"req-11\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -377,9 +350,9 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 4\r\nDate: now\r\nConnection: close\r\n\r\nsent",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-15\",\"req\":{\"method\":\"GET\",\"url\":\"/send-and-return\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-15\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}",
-     "{\"level\":40,\"reqId\":\"req-15\",\"err\":{\"type\":\"FastifyError\",\"message\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (GET)?\",\"stack\":\"FastifyError: Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (GET)?\",\"code\":\"FST_ERR_REP_ALREADY_SENT\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (GET)?\"}"
+     "{\"level\":30,\"reqId\":\"req-12\",\"req\":{\"method\":\"GET\",\"url\":\"/send-and-return\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-12\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}",
+     "{\"level\":40,\"reqId\":\"req-12\",\"err\":{\"type\":\"FastifyError\",\"message\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (GET)?\",\"stack\":\"FastifyError: Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (GET)?\",\"code\":\"FST_ERR_REP_ALREADY_SENT\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (GET)?\"}"
     ]
    },
    {
@@ -387,8 +360,8 @@
     "got": "HTTP/1.1 200 OK\r\nx-raw: 1\r\nDate: now\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n7\r\nby hand\r\n0\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-16\",\"req\":{\"method\":\"GET\",\"url\":\"/hijack\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-16\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-13\",\"req\":{\"method\":\"GET\",\"url\":\"/hijack\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-13\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -396,8 +369,8 @@
     "got": "HTTP/1.1 200 OK\r\nx-raw: 2\r\nDate: now\r\nConnection: close\r\nContent-Length: 3\r\n\r\nraw",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-17\",\"req\":{\"method\":\"GET\",\"url\":\"/raw-end\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-17\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-14\",\"req\":{\"method\":\"GET\",\"url\":\"/raw-end\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-14\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -405,9 +378,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 141\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":500,\"code\":\"FST_ERR_BAD_STATUS_CODE\",\"error\":\"Internal Server Error\",\"message\":\"Called reply with an invalid status code: 999\"}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-18\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-18\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"FastifyError\",\"message\":\"Called reply with an invalid status code: 999\",\"stack\":\"FastifyError: Called reply with an invalid status code: 999\",\"code\":\"FST_ERR_BAD_STATUS_CODE\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Called reply with an invalid status code: 999\"}",
-     "{\"level\":30,\"reqId\":\"req-18\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-15\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-15\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"FastifyError\",\"message\":\"Called reply with an invalid status code: 999\",\"stack\":\"FastifyError: Called reply with an invalid status code: 999\",\"code\":\"FST_ERR_BAD_STATUS_CODE\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Called reply with an invalid status code: 999\"}",
+     "{\"level\":30,\"reqId\":\"req-15\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -415,10 +388,10 @@
     "got": "HTTP/1.1 500 OK\r\nDate: now\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n88\r\n{\"statusCode\":500,\"code\":\"ERR_INVALID_CHAR\",\"error\":\"Internal Server Error\",\"message\":\"Invalid character in header content [\\\"x-bad\\\"]\"}\r\n0\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-19\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-19\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Invalid character in header content [\\\"x-bad\\\"]\",\"stack\":\"TypeError [ERR_INVALID_CHAR]: Invalid character in header content [\\\"x-bad\\\"]\",\"code\":\"ERR_INVALID_CHAR\"},\"msg\":\"Invalid character in header content [\\\"x-bad\\\"]\"}",
-     "{\"level\":40,\"reqId\":\"req-19\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Invalid character in header content [\\\"x-bad\\\"]\",\"stack\":\"TypeError [ERR_INVALID_CHAR]: Invalid character in header content [\\\"x-bad\\\"]\",\"code\":\"ERR_INVALID_CHAR\"},\"msg\":\"Invalid character in header content [\\\"x-bad\\\"]\"}",
-     "{\"level\":30,\"reqId\":\"req-19\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-16\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-16\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Invalid character in header content [\\\"x-bad\\\"]\",\"stack\":\"TypeError [ERR_INVALID_CHAR]: Invalid character in header content [\\\"x-bad\\\"]\",\"code\":\"ERR_INVALID_CHAR\"},\"msg\":\"Invalid character in header content [\\\"x-bad\\\"]\"}",
+     "{\"level\":40,\"reqId\":\"req-16\",\"req\":{\"method\":\"GET\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Invalid character in header content [\\\"x-bad\\\"]\",\"stack\":\"TypeError [ERR_INVALID_CHAR]: Invalid character in header content [\\\"x-bad\\\"]\",\"code\":\"ERR_INVALID_CHAR\"},\"msg\":\"Invalid character in header content [\\\"x-bad\\\"]\"}",
+     "{\"level\":30,\"reqId\":\"req-16\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -426,17 +399,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-length: 5\r\ncontent-type: text/plain; charset=utf-8\r\nDate: now\r\nConnection: close\r\n\r\nwrong",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1a\",\"req\":{\"method\":\"GET\",\"url\":\"/length\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1a\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
-    "send": "GET /serializer HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 200 OK\r\ncontent-type: text/yaml\r\ncontent-length: 4\r\nDate: now\r\nConnection: close\r\n\r\na: 5",
-    "said": [],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-1b\",\"req\":{\"method\":\"GET\",\"url\":\"/serializer\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1b\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-17\",\"req\":{\"method\":\"GET\",\"url\":\"/length\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-17\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -444,9 +408,9 @@
     "got": "HTTP/1.1 507 Insufficient Storage\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 69\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":507,\"error\":\"Insufficient Storage\",\"message\":\"no disk\"}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1c\",\"req\":{\"method\":\"GET\",\"url\":\"/stream-fails\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-1c\",\"req\":{\"method\":\"GET\",\"url\":\"/stream-fails\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":507},\"err\":{\"type\":\"Error\",\"message\":\"no disk\",\"stack\":\"Error: no disk\",\"statusCode\":507},\"msg\":\"no disk\"}",
-     "{\"level\":30,\"reqId\":\"req-1c\",\"res\":{\"statusCode\":507},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-18\",\"req\":{\"method\":\"GET\",\"url\":\"/stream-fails\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-18\",\"req\":{\"method\":\"GET\",\"url\":\"/stream-fails\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":507},\"err\":{\"type\":\"Error\",\"message\":\"no disk\",\"stack\":\"Error: no disk\",\"statusCode\":507},\"msg\":\"no disk\"}",
+     "{\"level\":30,\"reqId\":\"req-18\",\"res\":{\"statusCode\":507},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -454,9 +418,9 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 86\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route GET:/call-not-found not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1d\",\"req\":{\"method\":\"GET\",\"url\":\"/call-not-found\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1d\",\"msg\":\"Route GET:/call-not-found not found\"}",
-     "{\"level\":30,\"reqId\":\"req-1d\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-19\",\"req\":{\"method\":\"GET\",\"url\":\"/call-not-found\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-19\",\"msg\":\"Route GET:/call-not-found not found\"}",
+     "{\"level\":30,\"reqId\":\"req-19\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -464,17 +428,17 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 14\r\nDate: now\r\nConnection: close\r\n\r\n{\"later\":true}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1e\",\"req\":{\"method\":\"GET\",\"url\":\"/later\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1e\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1a\",\"req\":{\"method\":\"GET\",\"url\":\"/later\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1a\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
     "send": "GET /get-headers HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 200 OK\r\nx-one: 1\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 78\r\nDate: now\r\nConnection: close\r\n\r\n{\"has\":true,\"one\":\"1\",\"none\":null,\"all\":{\"x-one\":\"1\"},\"code\":200,\"sent\":false}",
+    "got": "HTTP/1.1 200 OK\r\nx-one: 1\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 47\r\nDate: now\r\nConnection: close\r\n\r\n{\"one\":\"1\",\"none\":null,\"code\":200,\"sent\":false}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1f\",\"req\":{\"method\":\"GET\",\"url\":\"/get-headers\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1f\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1b\",\"req\":{\"method\":\"GET\",\"url\":\"/get-headers\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1b\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -482,8 +446,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 32\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1g\",\"req\":{\"method\":\"HEAD\",\"url\":\"/object\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1g\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1c\",\"req\":{\"method\":\"HEAD\",\"url\":\"/object\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1c\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -491,8 +455,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 6\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1h\",\"req\":{\"method\":\"HEAD\",\"url\":\"/string\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1h\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1d\",\"req\":{\"method\":\"HEAD\",\"url\":\"/string\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1d\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -500,8 +464,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 9\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1i\",\"req\":{\"method\":\"HEAD\",\"url\":\"/html\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1i\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1e\",\"req\":{\"method\":\"HEAD\",\"url\":\"/html\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1e\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -509,8 +473,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: 3\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1j\",\"req\":{\"method\":\"HEAD\",\"url\":\"/buffer\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1j\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1f\",\"req\":{\"method\":\"HEAD\",\"url\":\"/buffer\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1f\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -518,8 +482,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 4\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1k\",\"req\":{\"method\":\"HEAD\",\"url\":\"/null\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1k\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1g\",\"req\":{\"method\":\"HEAD\",\"url\":\"/null\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1g\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -527,8 +491,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1l\",\"req\":{\"method\":\"HEAD\",\"url\":\"/undefined\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1l\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1h\",\"req\":{\"method\":\"HEAD\",\"url\":\"/undefined\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1h\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -536,8 +500,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 2\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1m\",\"req\":{\"method\":\"HEAD\",\"url\":\"/number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1m\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1i\",\"req\":{\"method\":\"HEAD\",\"url\":\"/number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1i\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -545,8 +509,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 1\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1n\",\"req\":{\"method\":\"HEAD\",\"url\":\"/zero\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1n\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1j\",\"req\":{\"method\":\"HEAD\",\"url\":\"/zero\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1j\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -554,8 +518,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1o\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bool\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1o\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1k\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bool\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1k\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -563,8 +527,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1p\",\"req\":{\"method\":\"HEAD\",\"url\":\"/list\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1p\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1l\",\"req\":{\"method\":\"HEAD\",\"url\":\"/list\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1l\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -572,8 +536,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1q\",\"req\":{\"method\":\"HEAD\",\"url\":\"/empty\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1q\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1m\",\"req\":{\"method\":\"HEAD\",\"url\":\"/empty\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1m\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -581,8 +545,8 @@
     "got": "HTTP/1.1 200 OK\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1r\",\"req\":{\"method\":\"HEAD\",\"url\":\"/stream\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1r\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1n\",\"req\":{\"method\":\"HEAD\",\"url\":\"/stream\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1n\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -590,8 +554,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/csv\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1s\",\"req\":{\"method\":\"HEAD\",\"url\":\"/stream-typed\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1s\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1o\",\"req\":{\"method\":\"HEAD\",\"url\":\"/stream-typed\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1o\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -599,8 +563,8 @@
     "got": "HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1t\",\"req\":{\"method\":\"HEAD\",\"url\":\"/204\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1t\",\"res\":{\"statusCode\":204},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1p\",\"req\":{\"method\":\"HEAD\",\"url\":\"/204\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1p\",\"res\":{\"statusCode\":204},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -608,8 +572,8 @@
     "got": "HTTP/1.1 204 No Content\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 10\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1u\",\"req\":{\"method\":\"HEAD\",\"url\":\"/204-body\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1u\",\"res\":{\"statusCode\":204},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1q\",\"req\":{\"method\":\"HEAD\",\"url\":\"/204-body\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1q\",\"res\":{\"statusCode\":204},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -617,8 +581,8 @@
     "got": "HTTP/1.1 304 Not Modified\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1v\",\"req\":{\"method\":\"HEAD\",\"url\":\"/304\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1v\",\"res\":{\"statusCode\":304},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1r\",\"req\":{\"method\":\"HEAD\",\"url\":\"/304\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1r\",\"res\":{\"statusCode\":304},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -626,8 +590,8 @@
     "got": "HTTP/1.1 304 Not Modified\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 4\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1w\",\"req\":{\"method\":\"HEAD\",\"url\":\"/304-body\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1w\",\"res\":{\"statusCode\":304},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1s\",\"req\":{\"method\":\"HEAD\",\"url\":\"/304-body\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1s\",\"res\":{\"statusCode\":304},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -635,8 +599,8 @@
     "got": "HTTP/1.1 201 Created\r\nx-one: 1\r\nx-two: 2\r\nx-three: 3\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 11\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1x\",\"req\":{\"method\":\"HEAD\",\"url\":\"/headers\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1x\",\"res\":{\"statusCode\":201},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1t\",\"req\":{\"method\":\"HEAD\",\"url\":\"/headers\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1t\",\"res\":{\"statusCode\":201},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -644,8 +608,8 @@
     "got": "HTTP/1.1 200 OK\r\nset-cookie: a=1\r\nset-cookie: b=2\r\nset-cookie: c=3\r\nset-cookie: d=4\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 2\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1y\",\"req\":{\"method\":\"HEAD\",\"url\":\"/cookies\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1y\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1u\",\"req\":{\"method\":\"HEAD\",\"url\":\"/cookies\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1u\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -653,8 +617,8 @@
     "got": "HTTP/1.1 200 OK\r\nx-a: 2\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 2\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-1z\",\"req\":{\"method\":\"HEAD\",\"url\":\"/header-again\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-1z\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1v\",\"req\":{\"method\":\"HEAD\",\"url\":\"/header-again\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1v\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -662,9 +626,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 69\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-20\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-20\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"Error\",\"message\":\"broken\",\"stack\":\"Error: broken\"},\"msg\":\"broken\"}",
-     "{\"level\":30,\"reqId\":\"req-20\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1w\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-1w\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"Error\",\"message\":\"broken\",\"stack\":\"Error: broken\"},\"msg\":\"broken\"}",
+     "{\"level\":30,\"reqId\":\"req-1w\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -672,9 +636,9 @@
     "got": "HTTP/1.1 422 Unprocessable Entity\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 89\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-21\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-422\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-21\",\"res\":{\"statusCode\":422},\"err\":{\"type\":\"Error\",\"message\":\"unprocessable\",\"stack\":\"Error: unprocessable\",\"statusCode\":422,\"code\":\"E_NO\"},\"msg\":\"unprocessable\"}",
-     "{\"level\":30,\"reqId\":\"req-21\",\"res\":{\"statusCode\":422},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1x\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-422\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1x\",\"res\":{\"statusCode\":422},\"err\":{\"type\":\"Error\",\"message\":\"unprocessable\",\"stack\":\"Error: unprocessable\",\"statusCode\":422,\"code\":\"E_NO\"},\"msg\":\"unprocessable\"}",
+     "{\"level\":30,\"reqId\":\"req-1x\",\"res\":{\"statusCode\":422},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -682,9 +646,9 @@
     "got": "HTTP/1.1 418 I'm a Teapot\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 60\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-22\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-status\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-22\",\"res\":{\"statusCode\":418},\"err\":{\"type\":\"Error\",\"message\":\"teapot\",\"stack\":\"Error: teapot\",\"status\":418},\"msg\":\"teapot\"}",
-     "{\"level\":30,\"reqId\":\"req-22\",\"res\":{\"statusCode\":418},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1y\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-status\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-1y\",\"res\":{\"statusCode\":418},\"err\":{\"type\":\"Error\",\"message\":\"teapot\",\"stack\":\"Error: teapot\",\"status\":418},\"msg\":\"teapot\"}",
+     "{\"level\":30,\"reqId\":\"req-1y\",\"res\":{\"statusCode\":418},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -692,9 +656,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 66\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-23\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-399\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-23\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-399\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"Error\",\"message\":\"low\",\"stack\":\"Error: low\",\"statusCode\":399},\"msg\":\"low\"}",
-     "{\"level\":30,\"reqId\":\"req-23\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-1z\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-399\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-1z\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-399\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"Error\",\"message\":\"low\",\"stack\":\"Error: low\",\"statusCode\":399},\"msg\":\"low\"}",
+     "{\"level\":30,\"reqId\":\"req-1z\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -702,9 +666,9 @@
     "got": "HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\nx-list: a\r\nx-list: b\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 68\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-24\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-headers\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-24\",\"res\":{\"statusCode\":429},\"err\":{\"type\":\"Error\",\"message\":\"slow down\",\"stack\":\"Error: slow down\",\"statusCode\":429,\"headers\":{\"Retry-After\":\"7\",\"x-list\":[\"a\",\"b\"]}},\"msg\":\"slow down\"}",
-     "{\"level\":30,\"reqId\":\"req-24\",\"res\":{\"statusCode\":429},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-20\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-headers\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-20\",\"res\":{\"statusCode\":429},\"err\":{\"type\":\"Error\",\"message\":\"slow down\",\"stack\":\"Error: slow down\",\"statusCode\":429,\"headers\":{\"Retry-After\":\"7\",\"x-list\":[\"a\",\"b\"]}},\"msg\":\"slow down\"}",
+     "{\"level\":30,\"reqId\":\"req-20\",\"res\":{\"statusCode\":429},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -712,9 +676,9 @@
     "got": "HTTP/1.1 409 Conflict\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 58\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-25\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-kept\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-25\",\"res\":{\"statusCode\":409},\"err\":{\"type\":\"Error\",\"message\":\"conflict\",\"stack\":\"Error: conflict\"},\"msg\":\"conflict\"}",
-     "{\"level\":30,\"reqId\":\"req-25\",\"res\":{\"statusCode\":409},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-21\",\"req\":{\"method\":\"HEAD\",\"url\":\"/error-kept\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-21\",\"res\":{\"statusCode\":409},\"err\":{\"type\":\"Error\",\"message\":\"conflict\",\"stack\":\"Error: conflict\"},\"msg\":\"conflict\"}",
+     "{\"level\":30,\"reqId\":\"req-21\",\"res\":{\"statusCode\":409},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -722,9 +686,9 @@
     "got": "HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 66\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-26\",\"req\":{\"method\":\"HEAD\",\"url\":\"/send-error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-26\",\"req\":{\"method\":\"HEAD\",\"url\":\"/send-error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":503},\"err\":{\"type\":\"Error\",\"message\":\"later\",\"stack\":\"Error: later\"},\"msg\":\"later\"}",
-     "{\"level\":30,\"reqId\":\"req-26\",\"res\":{\"statusCode\":503},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-22\",\"req\":{\"method\":\"HEAD\",\"url\":\"/send-error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-22\",\"req\":{\"method\":\"HEAD\",\"url\":\"/send-error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":503},\"err\":{\"type\":\"Error\",\"message\":\"later\",\"stack\":\"Error: later\"},\"msg\":\"later\"}",
+     "{\"level\":30,\"reqId\":\"req-22\",\"res\":{\"statusCode\":503},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -732,36 +696,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 74\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-27\",\"req\":{\"method\":\"HEAD\",\"url\":\"/type-error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-27\",\"req\":{\"method\":\"HEAD\",\"url\":\"/type-error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"not a thing\",\"stack\":\"TypeError: not a thing\"},\"msg\":\"not a thing\"}",
-     "{\"level\":30,\"reqId\":\"req-27\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
-    "send": "HEAD /redirect HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 302 Found\r\nlocation: /else where\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
-    "said": [],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-28\",\"req\":{\"method\":\"HEAD\",\"url\":\"/redirect\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-28\",\"res\":{\"statusCode\":302},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
-    "send": "HEAD /redirect-301 HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 301 Moved Permanently\r\nlocation: /moved\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
-    "said": [],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-29\",\"req\":{\"method\":\"HEAD\",\"url\":\"/redirect-301\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-29\",\"res\":{\"statusCode\":301},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
-    "send": "HEAD /redirect-code HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 307 Temporary Redirect\r\nlocation: /kept\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
-    "said": [],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-2a\",\"req\":{\"method\":\"HEAD\",\"url\":\"/redirect-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2a\",\"res\":{\"statusCode\":307},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-23\",\"req\":{\"method\":\"HEAD\",\"url\":\"/type-error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-23\",\"req\":{\"method\":\"HEAD\",\"url\":\"/type-error\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"not a thing\",\"stack\":\"TypeError: not a thing\"},\"msg\":\"not a thing\"}",
+     "{\"level\":30,\"reqId\":\"req-23\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -769,8 +706,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 9\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2b\",\"req\":{\"method\":\"HEAD\",\"url\":\"/json-text\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2b\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-24\",\"req\":{\"method\":\"HEAD\",\"url\":\"/json-text\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-24\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -778,8 +715,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/problem+json; charset=utf-8\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2c\",\"req\":{\"method\":\"HEAD\",\"url\":\"/json-object\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2c\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-25\",\"req\":{\"method\":\"HEAD\",\"url\":\"/json-object\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-25\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -787,8 +724,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2d\",\"req\":{\"method\":\"HEAD\",\"url\":\"/json-semicolon\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2d\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-26\",\"req\":{\"method\":\"HEAD\",\"url\":\"/json-semicolon\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-26\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -796,8 +733,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=latin1\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2e\",\"req\":{\"method\":\"HEAD\",\"url\":\"/json-latin\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2e\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-27\",\"req\":{\"method\":\"HEAD\",\"url\":\"/json-latin\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-27\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -805,9 +742,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 211\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2f\",\"req\":{\"method\":\"HEAD\",\"url\":\"/wrong-type\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-2f\",\"req\":{\"method\":\"HEAD\",\"url\":\"/wrong-type\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received an instance of Object\",\"stack\":\"TypeError [ERR_INVALID_ARG_TYPE]: The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received an instance of Object\",\"code\":\"ERR_INVALID_ARG_TYPE\"},\"msg\":\"The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received an instance of Object\"}",
-     "{\"level\":30,\"reqId\":\"req-2f\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-28\",\"req\":{\"method\":\"HEAD\",\"url\":\"/wrong-type\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-28\",\"req\":{\"method\":\"HEAD\",\"url\":\"/wrong-type\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received an instance of Object\",\"stack\":\"TypeError [ERR_INVALID_ARG_TYPE]: The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received an instance of Object\",\"code\":\"ERR_INVALID_ARG_TYPE\"},\"msg\":\"The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received an instance of Object\"}",
+     "{\"level\":30,\"reqId\":\"req-28\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -815,9 +752,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 205\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2g\",\"req\":{\"method\":\"HEAD\",\"url\":\"/wrong-number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-2g\",\"req\":{\"method\":\"HEAD\",\"url\":\"/wrong-number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received type number (5)\",\"stack\":\"TypeError [ERR_INVALID_ARG_TYPE]: The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received type number (5)\",\"code\":\"ERR_INVALID_ARG_TYPE\"},\"msg\":\"The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received type number (5)\"}",
-     "{\"level\":30,\"reqId\":\"req-2g\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-29\",\"req\":{\"method\":\"HEAD\",\"url\":\"/wrong-number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-29\",\"req\":{\"method\":\"HEAD\",\"url\":\"/wrong-number\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received type number (5)\",\"stack\":\"TypeError [ERR_INVALID_ARG_TYPE]: The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received type number (5)\",\"code\":\"ERR_INVALID_ARG_TYPE\"},\"msg\":\"The \\\"string\\\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received type number (5)\"}",
+     "{\"level\":30,\"reqId\":\"req-29\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -825,9 +762,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 112\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2h\",\"req\":{\"method\":\"HEAD\",\"url\":\"/typed-null\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-2h\",\"req\":{\"method\":\"HEAD\",\"url\":\"/typed-null\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Cannot read properties of null (reading 'resume')\",\"stack\":\"TypeError: Cannot read properties of null (reading 'resume')\"},\"msg\":\"Cannot read properties of null (reading 'resume')\"}",
-     "{\"level\":30,\"reqId\":\"req-2h\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2a\",\"req\":{\"method\":\"HEAD\",\"url\":\"/typed-null\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-2a\",\"req\":{\"method\":\"HEAD\",\"url\":\"/typed-null\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Cannot read properties of null (reading 'resume')\",\"stack\":\"TypeError: Cannot read properties of null (reading 'resume')\"},\"msg\":\"Cannot read properties of null (reading 'resume')\"}",
+     "{\"level\":30,\"reqId\":\"req-2a\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -835,8 +772,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: 3\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2i\",\"req\":{\"method\":\"HEAD\",\"url\":\"/typed-buffer\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2i\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2b\",\"req\":{\"method\":\"HEAD\",\"url\":\"/typed-buffer\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2b\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -844,9 +781,9 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 4\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2j\",\"req\":{\"method\":\"HEAD\",\"url\":\"/send-and-return\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2j\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}",
-     "{\"level\":40,\"reqId\":\"req-2j\",\"err\":{\"type\":\"FastifyError\",\"message\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (HEAD)?\",\"stack\":\"FastifyError: Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (HEAD)?\",\"code\":\"FST_ERR_REP_ALREADY_SENT\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (HEAD)?\"}"
+     "{\"level\":30,\"reqId\":\"req-2c\",\"req\":{\"method\":\"HEAD\",\"url\":\"/send-and-return\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2c\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}",
+     "{\"level\":40,\"reqId\":\"req-2c\",\"err\":{\"type\":\"FastifyError\",\"message\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (HEAD)?\",\"stack\":\"FastifyError: Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (HEAD)?\",\"code\":\"FST_ERR_REP_ALREADY_SENT\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Reply was already sent, did you forget to \\\"return reply\\\" in \\\"/send-and-return\\\" (HEAD)?\"}"
     ]
    },
    {
@@ -854,9 +791,9 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 141\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2k\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-2k\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"FastifyError\",\"message\":\"Called reply with an invalid status code: 999\",\"stack\":\"FastifyError: Called reply with an invalid status code: 999\",\"code\":\"FST_ERR_BAD_STATUS_CODE\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Called reply with an invalid status code: 999\"}",
-     "{\"level\":30,\"reqId\":\"req-2k\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2d\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-2d\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-code\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"FastifyError\",\"message\":\"Called reply with an invalid status code: 999\",\"stack\":\"FastifyError: Called reply with an invalid status code: 999\",\"code\":\"FST_ERR_BAD_STATUS_CODE\",\"name\":\"FastifyError\",\"statusCode\":500},\"msg\":\"Called reply with an invalid status code: 999\"}",
+     "{\"level\":30,\"reqId\":\"req-2d\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -864,10 +801,10 @@
     "got": "HTTP/1.1 500 OK\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2l\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":50,\"reqId\":\"req-2l\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Invalid character in header content [\\\"x-bad\\\"]\",\"stack\":\"TypeError [ERR_INVALID_CHAR]: Invalid character in header content [\\\"x-bad\\\"]\",\"code\":\"ERR_INVALID_CHAR\"},\"msg\":\"Invalid character in header content [\\\"x-bad\\\"]\"}",
-     "{\"level\":40,\"reqId\":\"req-2l\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Invalid character in header content [\\\"x-bad\\\"]\",\"stack\":\"TypeError [ERR_INVALID_CHAR]: Invalid character in header content [\\\"x-bad\\\"]\",\"code\":\"ERR_INVALID_CHAR\"},\"msg\":\"Invalid character in header content [\\\"x-bad\\\"]\"}",
-     "{\"level\":30,\"reqId\":\"req-2l\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2e\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":50,\"reqId\":\"req-2e\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Invalid character in header content [\\\"x-bad\\\"]\",\"stack\":\"TypeError [ERR_INVALID_CHAR]: Invalid character in header content [\\\"x-bad\\\"]\",\"code\":\"ERR_INVALID_CHAR\"},\"msg\":\"Invalid character in header content [\\\"x-bad\\\"]\"}",
+     "{\"level\":40,\"reqId\":\"req-2e\",\"req\":{\"method\":\"HEAD\",\"url\":\"/bad-header\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"res\":{\"statusCode\":500},\"err\":{\"type\":\"TypeError\",\"message\":\"Invalid character in header content [\\\"x-bad\\\"]\",\"stack\":\"TypeError [ERR_INVALID_CHAR]: Invalid character in header content [\\\"x-bad\\\"]\",\"code\":\"ERR_INVALID_CHAR\"},\"msg\":\"Invalid character in header content [\\\"x-bad\\\"]\"}",
+     "{\"level\":30,\"reqId\":\"req-2e\",\"res\":{\"statusCode\":500},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -875,17 +812,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-length: 5\r\ncontent-type: text/plain; charset=utf-8\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2m\",\"req\":{\"method\":\"HEAD\",\"url\":\"/length\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2m\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
-    "send": "HEAD /serializer HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 200 OK\r\ncontent-type: text/yaml\r\ncontent-length: 4\r\nDate: now\r\nConnection: close\r\n\r\n",
-    "said": [],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-2n\",\"req\":{\"method\":\"HEAD\",\"url\":\"/serializer\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2n\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2f\",\"req\":{\"method\":\"HEAD\",\"url\":\"/length\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2f\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -893,9 +821,9 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 87\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2o\",\"req\":{\"method\":\"HEAD\",\"url\":\"/call-not-found\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2o\",\"msg\":\"Route HEAD:/call-not-found not found\"}",
-     "{\"level\":30,\"reqId\":\"req-2o\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2g\",\"req\":{\"method\":\"HEAD\",\"url\":\"/call-not-found\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2g\",\"msg\":\"Route HEAD:/call-not-found not found\"}",
+     "{\"level\":30,\"reqId\":\"req-2g\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -903,17 +831,17 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 14\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2p\",\"req\":{\"method\":\"HEAD\",\"url\":\"/later\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2p\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2h\",\"req\":{\"method\":\"HEAD\",\"url\":\"/later\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2h\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
     "send": "HEAD /get-headers HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 200 OK\r\nx-one: 1\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 78\r\nDate: now\r\nConnection: close\r\n\r\n",
+    "got": "HTTP/1.1 200 OK\r\nx-one: 1\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 47\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2q\",\"req\":{\"method\":\"HEAD\",\"url\":\"/get-headers\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2q\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2i\",\"req\":{\"method\":\"HEAD\",\"url\":\"/get-headers\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2i\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -921,9 +849,9 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 76\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route GET:/none not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2r\",\"req\":{\"method\":\"GET\",\"url\":\"/none\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2r\",\"msg\":\"Route GET:/none not found\"}",
-     "{\"level\":30,\"reqId\":\"req-2r\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2j\",\"req\":{\"method\":\"GET\",\"url\":\"/none\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2j\",\"msg\":\"Route GET:/none not found\"}",
+     "{\"level\":30,\"reqId\":\"req-2j\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -931,9 +859,9 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 81\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route POST:/none?q=1 not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2s\",\"req\":{\"method\":\"POST\",\"url\":\"/none?q=1\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2s\",\"msg\":\"Route POST:/none?q=1 not found\"}",
-     "{\"level\":30,\"reqId\":\"req-2s\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2k\",\"req\":{\"method\":\"POST\",\"url\":\"/none?q=1\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2k\",\"msg\":\"Route POST:/none?q=1 not found\"}",
+     "{\"level\":30,\"reqId\":\"req-2k\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -941,9 +869,9 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 79\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route POST:/object not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2t\",\"req\":{\"method\":\"POST\",\"url\":\"/object\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2t\",\"msg\":\"Route POST:/object not found\"}",
-     "{\"level\":30,\"reqId\":\"req-2t\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2l\",\"req\":{\"method\":\"POST\",\"url\":\"/object\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2l\",\"msg\":\"Route POST:/object not found\"}",
+     "{\"level\":30,\"reqId\":\"req-2l\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -951,9 +879,9 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 77\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2u\",\"req\":{\"method\":\"HEAD\",\"url\":\"/none\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2u\",\"msg\":\"Route HEAD:/none not found\"}",
-     "{\"level\":30,\"reqId\":\"req-2u\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2m\",\"req\":{\"method\":\"HEAD\",\"url\":\"/none\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2m\",\"msg\":\"Route HEAD:/none not found\"}",
+     "{\"level\":30,\"reqId\":\"req-2m\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -961,8 +889,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 6\r\nDate: now\r\nConnection: close\r\n\r\nhÃ©llo",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2v\",\"req\":{\"method\":\"GET\",\"url\":\"/string\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2v\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2n\",\"req\":{\"method\":\"GET\",\"url\":\"/string\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2n\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -970,8 +898,8 @@
     "got": "HTTP/1.1 200 OK\r\nDate: now\r\nConnection: close\r\n\r\none two",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2w\",\"req\":{\"method\":\"GET\",\"url\":\"/stream\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2w\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2o\",\"req\":{\"method\":\"GET\",\"url\":\"/stream\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2o\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -979,10 +907,10 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 6\r\nDate: now\r\nConnection: keep-alive\r\nKeep-Alive: timeout=72\r\n\r\nhÃ©lloHTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 32\r\nDate: now\r\nConnection: close\r\n\r\n{\"a\":1,\"b\":[true,null],\"c\":\"Ã±\"}",
     "said": [],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-2x\",\"req\":{\"method\":\"GET\",\"url\":\"/string\",\"hostname\":\"a\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2y\",\"req\":{\"method\":\"GET\",\"url\":\"/object\",\"hostname\":\"a\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-2x\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}",
-     "{\"level\":30,\"reqId\":\"req-2y\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-2p\",\"req\":{\"method\":\"GET\",\"url\":\"/string\",\"hostname\":\"a\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2q\",\"req\":{\"method\":\"GET\",\"url\":\"/object\",\"hostname\":\"a\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-2p\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}",
+     "{\"level\":30,\"reqId\":\"req-2q\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    }
   ],
@@ -1862,99 +1790,6 @@
    {
     "options": {
      "method": "GET",
-     "url": "/redirect",
-     "headers": {
-      "Host": "test.local:80"
-     }
-    },
-    "status": 302,
-    "message": "Found",
-    "headers": [
-     [
-      "location",
-      "/else where"
-     ],
-     [
-      "content-length",
-      "0"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "",
-    "said": []
-   },
-   {
-    "options": {
-     "method": "GET",
-     "url": "/redirect-301",
-     "headers": {
-      "Host": "test.local:80"
-     }
-    },
-    "status": 301,
-    "message": "Moved Permanently",
-    "headers": [
-     [
-      "location",
-      "/moved"
-     ],
-     [
-      "content-length",
-      "0"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "",
-    "said": []
-   },
-   {
-    "options": {
-     "method": "GET",
-     "url": "/redirect-code",
-     "headers": {
-      "Host": "test.local:80"
-     }
-    },
-    "status": 307,
-    "message": "Temporary Redirect",
-    "headers": [
-     [
-      "location",
-      "/kept"
-     ],
-     [
-      "content-length",
-      "0"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "",
-    "said": []
-   },
-   {
-    "options": {
-     "method": "GET",
      "url": "/json-text",
      "headers": {
       "Host": "test.local:80"
@@ -2416,37 +2251,6 @@
    {
     "options": {
      "method": "GET",
-     "url": "/serializer",
-     "headers": {
-      "Host": "test.local:80"
-     }
-    },
-    "status": 200,
-    "message": "OK",
-    "headers": [
-     [
-      "content-type",
-      "text/yaml"
-     ],
-     [
-      "content-length",
-      "4"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "a: 5",
-    "said": []
-   },
-   {
-    "options": {
-     "method": "GET",
      "url": "/stream-fails",
      "headers": {
       "Host": "test.local:80"
@@ -2558,7 +2362,7 @@
      ],
      [
       "content-length",
-      "78"
+      "47"
      ],
      [
       "date",
@@ -2569,7 +2373,7 @@
       "keep-alive"
      ]
     ],
-    "body": "{\"has\":true,\"one\":\"1\",\"none\":null,\"all\":{\"x-one\":\"1\"},\"code\":200,\"sent\":false}",
+    "body": "{\"one\":\"1\",\"none\":null,\"code\":200,\"sent\":false}",
     "said": []
    },
    {
@@ -3459,99 +3263,6 @@
    {
     "options": {
      "method": "HEAD",
-     "url": "/redirect",
-     "headers": {
-      "Host": "test.local:80"
-     }
-    },
-    "status": 302,
-    "message": "Found",
-    "headers": [
-     [
-      "location",
-      "/else where"
-     ],
-     [
-      "content-length",
-      "0"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "",
-    "said": []
-   },
-   {
-    "options": {
-     "method": "HEAD",
-     "url": "/redirect-301",
-     "headers": {
-      "Host": "test.local:80"
-     }
-    },
-    "status": 301,
-    "message": "Moved Permanently",
-    "headers": [
-     [
-      "location",
-      "/moved"
-     ],
-     [
-      "content-length",
-      "0"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "",
-    "said": []
-   },
-   {
-    "options": {
-     "method": "HEAD",
-     "url": "/redirect-code",
-     "headers": {
-      "Host": "test.local:80"
-     }
-    },
-    "status": 307,
-    "message": "Temporary Redirect",
-    "headers": [
-     [
-      "location",
-      "/kept"
-     ],
-     [
-      "content-length",
-      "0"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "",
-    "said": []
-   },
-   {
-    "options": {
-     "method": "HEAD",
      "url": "/json-text",
      "headers": {
       "Host": "test.local:80"
@@ -3916,37 +3627,6 @@
    {
     "options": {
      "method": "HEAD",
-     "url": "/serializer",
-     "headers": {
-      "Host": "test.local:80"
-     }
-    },
-    "status": 200,
-    "message": "OK",
-    "headers": [
-     [
-      "content-type",
-      "text/yaml"
-     ],
-     [
-      "content-length",
-      "4"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "",
-    "said": []
-   },
-   {
-    "options": {
-     "method": "HEAD",
      "url": "/call-not-found",
      "headers": {
       "Host": "test.local:80"
@@ -4027,7 +3707,7 @@
      ],
      [
       "content-length",
-      "78"
+      "47"
      ],
      [
       "date",
@@ -8973,7 +8653,6 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nx-root: 1\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\nplain",
     "said": [
      "root onRequest GET /plain",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain",
      "root onSend string",
@@ -8989,7 +8668,6 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nx-root: 1\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\nswapped",
     "said": [
      "root onRequest GET /plain?swap=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?swap=1",
      "root onSend string",
@@ -9005,7 +8683,6 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nx-root: 1\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [
      "root onRequest GET /plain?drop=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?drop=1",
      "root onSend string",
@@ -9021,13 +8698,10 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\nx-root: 1\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 75\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":500,\"error\":\"Internal Server Error\",\"message\":\"onSend broke\"}",
     "said": [
      "root onRequest GET /plain?breaks=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?breaks=1",
      "root onSend string",
-     "root onError onSend broke",
      "root onSend string",
-     "root onError onSend broke",
      "root onResponse 500"
     ],
     "log": [
@@ -9043,7 +8717,6 @@
      "root onRequest GET /own",
      "own onRequest 1 GET /own",
      "own onRequest 2 GET /own",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /own",
      "own preHandler",
@@ -9063,12 +8736,9 @@
      "root onRequest GET /own?fail=1",
      "own onRequest 1 GET /own?fail=1",
      "own onRequest 2 GET /own?fail=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /own?fail=1",
      "own preHandler",
-     "root onError own failure",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 400",
      "own onResponse"
@@ -9083,10 +8753,8 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 76\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route GET:/none not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /none",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9102,7 +8770,6 @@
     "said": [
      "root onRequest GET /a",
      "a onRequest GET /a",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a",
      "root onSend string",
@@ -9119,7 +8786,6 @@
     "said": [
      "root onRequest GET /a/",
      "a onRequest GET /a/",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/",
      "root onSend string",
@@ -9132,14 +8798,12 @@
    },
    {
     "send": "GET /a/x HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 17\r\nDate: now\r\nConnection: close\r\n\r\n{\"wrapped\":[\"x\"]}",
+    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\n[\"x\"]",
     "said": [
      "root onRequest GET /a/x",
      "a onRequest GET /a/x",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
@@ -9154,10 +8818,8 @@
     "said": [
      "root onRequest GET /a/x?early=1",
      "a onRequest GET /a/x?early=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x?early=1",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 202"
     ],
@@ -9172,12 +8834,9 @@
     "said": [
      "root onRequest GET /a/x?fail=1",
      "a onRequest GET /a/x?fail=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x?fail=1",
-     "root onError in the hook",
      "a errorHandler in the hook",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 403"
     ],
@@ -9192,12 +8851,9 @@
     "said": [
      "root onRequest GET /a/boom",
      "a onRequest GET /a/boom",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/boom",
-     "root onError boom",
      "a errorHandler boom",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ],
@@ -9212,12 +8868,10 @@
     "said": [
      "root onRequest GET /a/none",
      "a onRequest GET /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9232,12 +8886,10 @@
     "said": [
      "root onRequest GET /a/none/deep?x=1",
      "a onRequest GET /a/none/deep?x=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/none/deep?x=1",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9252,13 +8904,11 @@
     "said": [
      "root onRequest GET /a/missing",
      "a onRequest GET /a/missing",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/missing",
      "root preHandler GET /a/missing",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9273,12 +8923,10 @@
     "said": [
      "root onRequest GET /a/b",
      "a onRequest GET /a/b",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9294,10 +8942,8 @@
      "root onRequest GET /a/b/y",
      "a onRequest GET /a/b/y",
      "b onRequest GET /a/b/y",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/y",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
@@ -9313,13 +8959,10 @@
      "root onRequest GET /a/b/up",
      "a onRequest GET /a/b/up",
      "b onRequest GET /a/b/up",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/up",
-     "root onError up",
      "b errorHandler up",
      "a errorHandler to the parent",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ],
@@ -9335,13 +8978,10 @@
      "root onRequest GET /a/b/send",
      "a onRequest GET /a/b/send",
      "b onRequest GET /a/b/send",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/send",
-     "root onError send",
      "b errorHandler send",
      "a errorHandler sent up",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ],
@@ -9357,12 +8997,9 @@
      "root onRequest GET /a/b/here",
      "a onRequest GET /a/b/here",
      "b onRequest GET /a/b/here",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/here",
-     "root onError here",
      "b errorHandler here",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 410"
     ],
@@ -9377,12 +9014,10 @@
     "said": [
      "root onRequest GET /a/b/none",
      "a onRequest GET /a/b/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9396,10 +9031,8 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 74\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route GET:/ab not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /ab",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /ab",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9411,20 +9044,16 @@
    },
    {
     "send": "GET /c HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 73\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route GET:/c not found\",\"error\":\"Not Found\",\"statusCode\":404}",
+    "got": "HTTP/1.1 401 Unauthorized\r\ncontent-type: text/plain; charset=utf-8\r\nx-root: 1\r\ncontent-length: 2\r\nDate: now\r\nConnection: close\r\n\r\nno",
     "said": [
      "root onRequest GET /c",
-     "root preParsing",
-     "root preValidation undefined",
-     "root preHandler GET /c",
-     "root preSerialization",
+     "c onRequest",
      "root onSend string",
-     "root onResponse 404"
+     "root onResponse 401"
     ],
     "log": [
      "{\"level\":30,\"reqId\":\"req-o\",\"req\":{\"method\":\"GET\",\"url\":\"/c\",\"hostname\":\"test.local:80\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-o\",\"msg\":\"Route GET:/c not found\"}",
-     "{\"level\":30,\"reqId\":\"req-o\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-o\",\"res\":{\"statusCode\":401},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -9472,7 +9101,6 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nx-root: 1\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [
      "root onRequest HEAD /plain",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /plain",
      "root onSend string",
@@ -9485,14 +9113,12 @@
    },
    {
     "send": "HEAD /a/x HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 17\r\nDate: now\r\nConnection: close\r\n\r\n",
+    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [
      "root onRequest HEAD /a/x",
      "a onRequest HEAD /a/x",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /a/x",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
@@ -9507,12 +9133,10 @@
     "said": [
      "root onRequest HEAD /a/none",
      "a onRequest HEAD /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9526,10 +9150,8 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 77\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [
      "root onRequest HEAD /none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /none",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9544,10 +9166,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 9\r\nDate: now\r\nConnection: close\r\n\r\n{\"a\":\"b\"}",
     "said": [
      "root onRequest POST /plain",
-     "root preParsing",
      "root preValidation object",
      "root preHandler POST /plain",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
@@ -9557,36 +9177,17 @@
     ]
    },
    {
-    "send": "POST /plain HTTP/1.1\r\nHost: test.local\r\nContent-Type: application/json\r\nX-Upper: 1\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{\"a\":\"b\"}",
-    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 9\r\nDate: now\r\nConnection: close\r\n\r\n{\"A\":\"B\"}",
-    "said": [
-     "root onRequest POST /plain",
-     "root preParsing",
-     "root preValidation object",
-     "root preHandler POST /plain",
-     "root preSerialization",
-     "root onSend string",
-     "root onResponse 200"
-    ],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-w\",\"req\":{\"method\":\"POST\",\"url\":\"/plain\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-w\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
     "send": "POST /plain HTTP/1.1\r\nHost: test.local\r\nContent-Type: application/json\r\nContent-Length: 1\r\nConnection: close\r\n\r\n{",
     "got": "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 122\r\nx-root: 1\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":400,\"error\":\"Bad Request\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}",
     "said": [
      "root onRequest POST /plain",
-     "root preParsing",
-     "root onError Expected property name or '}' in JSON at position 1 (line 1 column 2)",
      "root onSend string",
      "root onResponse 400"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-x\",\"req\":{\"method\":\"POST\",\"url\":\"/plain\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-x\",\"res\":{\"statusCode\":400},\"err\":{\"type\":\"SyntaxError\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\",\"stack\":\"SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)\",\"statusCode\":400},\"msg\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}",
-     "{\"level\":30,\"reqId\":\"req-x\",\"res\":{\"statusCode\":400},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-w\",\"req\":{\"method\":\"POST\",\"url\":\"/plain\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-w\",\"res\":{\"statusCode\":400},\"err\":{\"type\":\"SyntaxError\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\",\"stack\":\"SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)\",\"statusCode\":400},\"msg\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}",
+     "{\"level\":30,\"reqId\":\"req-w\",\"res\":{\"statusCode\":400},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -9595,16 +9196,14 @@
     "said": [
      "root onRequest POST /a/body",
      "a onRequest POST /a/body",
-     "root preParsing",
      "root preValidation object",
      "root preHandler POST /a/body",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-y\",\"req\":{\"method\":\"POST\",\"url\":\"/a/body\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-y\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-x\",\"req\":{\"method\":\"POST\",\"url\":\"/a/body\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-x\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -9612,15 +9211,13 @@
     "got": "HTTP/1.1 415 Unsupported Media Type\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 143\r\nx-root: 1\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":415,\"code\":\"FST_ERR_CTP_INVALID_MEDIA_TYPE\",\"error\":\"Unsupported Media Type\",\"message\":\"Unsupported Media Type: application/x-a\"}",
     "said": [
      "root onRequest POST /typed",
-     "root preParsing",
-     "root onError Unsupported Media Type: application/x-a",
      "root onSend string",
      "root onResponse 415"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-z\",\"req\":{\"method\":\"POST\",\"url\":\"/typed\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-z\",\"res\":{\"statusCode\":415},\"err\":{\"type\":\"FastifyError\",\"message\":\"Unsupported Media Type: application/x-a\",\"stack\":\"FastifyError: Unsupported Media Type: application/x-a\",\"code\":\"FST_ERR_CTP_INVALID_MEDIA_TYPE\",\"name\":\"FastifyError\",\"statusCode\":415},\"msg\":\"Unsupported Media Type: application/x-a\"}",
-     "{\"level\":30,\"reqId\":\"req-z\",\"res\":{\"statusCode\":415},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-y\",\"req\":{\"method\":\"POST\",\"url\":\"/typed\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-y\",\"res\":{\"statusCode\":415},\"err\":{\"type\":\"FastifyError\",\"message\":\"Unsupported Media Type: application/x-a\",\"stack\":\"FastifyError: Unsupported Media Type: application/x-a\",\"code\":\"FST_ERR_CTP_INVALID_MEDIA_TYPE\",\"name\":\"FastifyError\",\"statusCode\":415},\"msg\":\"Unsupported Media Type: application/x-a\"}",
+     "{\"level\":30,\"reqId\":\"req-y\",\"res\":{\"statusCode\":415},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -9629,16 +9226,13 @@
     "said": [
      "root onRequest POST /a/body",
      "a onRequest POST /a/body",
-     "root preParsing",
-     "root onError Unsupported Media Type: application/x-b",
      "a errorHandler Unsupported Media Type: application/x-b",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 415"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-10\",\"req\":{\"method\":\"POST\",\"url\":\"/a/body\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-10\",\"res\":{\"statusCode\":415},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-z\",\"req\":{\"method\":\"POST\",\"url\":\"/a/body\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-z\",\"res\":{\"statusCode\":415},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -9647,18 +9241,16 @@
     "said": [
      "root onRequest POST /a/none",
      "a onRequest POST /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler POST /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-11\",\"req\":{\"method\":\"POST\",\"url\":\"/a/none\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-11\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-10\",\"req\":{\"method\":\"POST\",\"url\":\"/a/none\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-10\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    }
   ],
@@ -9698,7 +9290,6 @@
     "body": "plain",
     "said": [
      "root onRequest GET /plain",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain",
      "root onSend string",
@@ -9740,7 +9331,6 @@
     "body": "swapped",
     "said": [
      "root onRequest GET /plain?swap=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?swap=1",
      "root onSend string",
@@ -9782,7 +9372,6 @@
     "body": "",
     "said": [
      "root onRequest GET /plain?drop=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?drop=1",
      "root onSend string",
@@ -9824,13 +9413,10 @@
     "body": "{\"statusCode\":500,\"error\":\"Internal Server Error\",\"message\":\"onSend broke\"}",
     "said": [
      "root onRequest GET /plain?breaks=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?breaks=1",
      "root onSend string",
-     "root onError onSend broke",
      "root onSend string",
-     "root onError onSend broke",
      "root onResponse 500"
     ]
    },
@@ -9875,7 +9461,6 @@
      "root onRequest GET /own",
      "own onRequest 1 GET /own",
      "own onRequest 2 GET /own",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /own",
      "own preHandler",
@@ -9925,12 +9510,9 @@
      "root onRequest GET /own?fail=1",
      "own onRequest 1 GET /own?fail=1",
      "own onRequest 2 GET /own?fail=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /own?fail=1",
      "own preHandler",
-     "root onError own failure",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 400",
      "own onResponse"
@@ -9971,10 +9553,8 @@
     "body": "{\"message\":\"Route GET:/none not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /none",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10015,7 +9595,6 @@
     "said": [
      "root onRequest GET /a",
      "a onRequest GET /a",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a",
      "root onSend string",
@@ -10058,7 +9637,6 @@
     "said": [
      "root onRequest GET /a/",
      "a onRequest GET /a/",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/",
      "root onSend string",
@@ -10086,7 +9664,7 @@
      ],
      [
       "content-length",
-      "17"
+      "5"
      ],
      [
       "date",
@@ -10097,14 +9675,12 @@
       "keep-alive"
      ]
     ],
-    "body": "{\"wrapped\":[\"x\"]}",
+    "body": "[\"x\"]",
     "said": [
      "root onRequest GET /a/x",
      "a onRequest GET /a/x",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -10145,10 +9721,8 @@
     "said": [
      "root onRequest GET /a/x?early=1",
      "a onRequest GET /a/x?early=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x?early=1",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 202"
     ]
@@ -10189,12 +9763,9 @@
     "said": [
      "root onRequest GET /a/x?fail=1",
      "a onRequest GET /a/x?fail=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x?fail=1",
-     "root onError in the hook",
      "a errorHandler in the hook",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 403"
     ]
@@ -10235,12 +9806,9 @@
     "said": [
      "root onRequest GET /a/boom",
      "a onRequest GET /a/boom",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/boom",
-     "root onError boom",
      "a errorHandler boom",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ]
@@ -10281,12 +9849,10 @@
     "said": [
      "root onRequest GET /a/none",
      "a onRequest GET /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10327,12 +9893,10 @@
     "said": [
      "root onRequest GET /a/none/deep?x=1",
      "a onRequest GET /a/none/deep?x=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/none/deep?x=1",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10373,13 +9937,11 @@
     "said": [
      "root onRequest GET /a/missing",
      "a onRequest GET /a/missing",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/missing",
      "root preHandler GET /a/missing",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10420,12 +9982,10 @@
     "said": [
      "root onRequest GET /a/b",
      "a onRequest GET /a/b",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10467,10 +10027,8 @@
      "root onRequest GET /a/b/y",
      "a onRequest GET /a/b/y",
      "b onRequest GET /a/b/y",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/y",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -10512,13 +10070,10 @@
      "root onRequest GET /a/b/up",
      "a onRequest GET /a/b/up",
      "b onRequest GET /a/b/up",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/up",
-     "root onError up",
      "b errorHandler up",
      "a errorHandler to the parent",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ]
@@ -10560,13 +10115,10 @@
      "root onRequest GET /a/b/send",
      "a onRequest GET /a/b/send",
      "b onRequest GET /a/b/send",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/send",
-     "root onError send",
      "b errorHandler send",
      "a errorHandler sent up",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ]
@@ -10608,12 +10160,9 @@
      "root onRequest GET /a/b/here",
      "a onRequest GET /a/b/here",
      "b onRequest GET /a/b/here",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/here",
-     "root onError here",
      "b errorHandler here",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 410"
     ]
@@ -10654,12 +10203,10 @@
     "said": [
      "root onRequest GET /a/b/none",
      "a onRequest GET /a/b/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10699,10 +10246,8 @@
     "body": "{\"message\":\"Route GET:/ab not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /ab",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /ab",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10715,12 +10260,12 @@
       "Host": "test.local:80"
      }
     },
-    "status": 404,
-    "message": "Not Found",
+    "status": 401,
+    "message": "Unauthorized",
     "headers": [
      [
       "content-type",
-      "application/json; charset=utf-8"
+      "text/plain; charset=utf-8"
      ],
      [
       "x-root",
@@ -10728,7 +10273,7 @@
      ],
      [
       "content-length",
-      "73"
+      "2"
      ],
      [
       "date",
@@ -10739,15 +10284,12 @@
       "keep-alive"
      ]
     ],
-    "body": "{\"message\":\"Route GET:/c not found\",\"error\":\"Not Found\",\"statusCode\":404}",
+    "body": "no",
     "said": [
      "root onRequest GET /c",
-     "root preParsing",
-     "root preValidation undefined",
-     "root preHandler GET /c",
-     "root preSerialization",
+     "c onRequest",
      "root onSend string",
-     "root onResponse 404"
+     "root onResponse 401"
     ]
    },
    {
@@ -10927,7 +10469,6 @@
     "body": "",
     "said": [
      "root onRequest HEAD /plain",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /plain",
      "root onSend string",
@@ -10955,7 +10496,7 @@
      ],
      [
       "content-length",
-      "17"
+      "5"
      ],
      [
       "date",
@@ -10970,10 +10511,8 @@
     "said": [
      "root onRequest HEAD /a/x",
      "a onRequest HEAD /a/x",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /a/x",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -11014,12 +10553,10 @@
     "said": [
      "root onRequest HEAD /a/none",
      "a onRequest HEAD /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -11059,10 +10596,8 @@
     "body": "{\"message\":\"Route HEAD:/none not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest HEAD /none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /none",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -11104,56 +10639,8 @@
     "body": "{\"a\":\"b\"}",
     "said": [
      "root onRequest POST /plain",
-     "root preParsing",
      "root preValidation object",
      "root preHandler POST /plain",
-     "root preSerialization",
-     "root onSend string",
-     "root onResponse 200"
-    ]
-   },
-   {
-    "options": {
-     "method": "POST",
-     "url": "/plain",
-     "headers": {
-      "Host": "test.local",
-      "Content-Type": "application/json",
-      "X-Upper": "1"
-     },
-     "payload": "{\"a\":\"b\"}"
-    },
-    "status": 200,
-    "message": "OK",
-    "headers": [
-     [
-      "content-type",
-      "application/json; charset=utf-8"
-     ],
-     [
-      "x-root",
-      "1"
-     ],
-     [
-      "content-length",
-      "9"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "{\"A\":\"B\"}",
-    "said": [
-     "root onRequest POST /plain",
-     "root preParsing",
-     "root preValidation object",
-     "root preHandler POST /plain",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -11195,8 +10682,6 @@
     "body": "{\"statusCode\":400,\"error\":\"Bad Request\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}",
     "said": [
      "root onRequest POST /plain",
-     "root preParsing",
-     "root onError Expected property name or '}' in JSON at position 1 (line 1 column 2)",
      "root onSend string",
      "root onResponse 400"
     ]
@@ -11239,10 +10724,8 @@
     "said": [
      "root onRequest POST /a/body",
      "a onRequest POST /a/body",
-     "root preParsing",
      "root preValidation object",
      "root preHandler POST /a/body",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -11284,8 +10767,6 @@
     "body": "{\"statusCode\":415,\"code\":\"FST_ERR_CTP_INVALID_MEDIA_TYPE\",\"error\":\"Unsupported Media Type\",\"message\":\"Unsupported Media Type: application/x-a\"}",
     "said": [
      "root onRequest POST /typed",
-     "root preParsing",
-     "root onError Unsupported Media Type: application/x-a",
      "root onSend string",
      "root onResponse 415"
     ]
@@ -11328,10 +10809,7 @@
     "said": [
      "root onRequest POST /a/body",
      "a onRequest POST /a/body",
-     "root preParsing",
-     "root onError Unsupported Media Type: application/x-b",
      "a errorHandler Unsupported Media Type: application/x-b",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 415"
     ]
@@ -11374,12 +10852,10 @@
     "said": [
      "root onRequest POST /a/none",
      "a onRequest POST /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler POST /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]

@@ -11,11 +11,11 @@ import type { RewindToHereProps } from "../chat-host";
 import { Button } from "../../ui/button";
 import { ChatIconButton } from "../primitives";
 import { useTimelineRowContext } from "../timeline/context";
-import { formatRowTimestamp } from "../timeline/timestamp";
+import { formatRowTimestamp } from "../timeline/timestamp-format";
 import { ComposerMenuNote, ComposerMenuRow, ComposerPopover } from "../primitives/ComposerPopover";
 
 /**
- * "Rewind to here" — the surfaces (spec §5.5, §7.3, §7.4).
+ * "Rewind to here" — the surfaces.
  *
  * Two ways in, one confirm:
  *
@@ -30,7 +30,7 @@ import { ComposerMenuNote, ComposerMenuRow, ComposerPopover } from "../primitive
  * timeline renders), so the button and the picker never disagree about what is
  * rewindable, and both say out loud what a rewind is: **conversation only**.
  * The turns after the message are removed and the message comes back to the
- * composer for editing; files are never touched (§5.5 — the git tab is where
+ * composer for editing; files are never touched (the git tab is where
  * working-tree changes are discarded, if the user wants that).
  */
 
@@ -98,9 +98,9 @@ function rewindTargetHint(target: Pick<RewindTarget, "createdAt" | "droppedTurnC
 
 /**
  * Whether the picker can act: something to go back to, and nothing in flight
- * that a rewind would race — a running turn (the host refuses it, §5.5), a
- * revert already rewriting history (§7.5), a docked request waiting on the
- * user, or a composer send still on its way (§7.4, `composer-sends.ts`): its
+ * that a rewind would race — a running turn (the host refuses it), a
+ * revert already rewriting history, a docked request waiting on the
+ * user, or a composer send still on its way (`composer-sends.ts`): its
  * turn would start against the history the rewind is about to cut. One
  * expression, shared by the button, the composer's double Escape and the
  * shell's, so the hint is never shown for a picker that will not open.
@@ -223,7 +223,6 @@ function RewindTargetList({
     row?.focus({ preventScroll: true });
     row?.scrollIntoView?.({ block: "nearest" });
     // Mount only: a target list that re-renders must not steal focus back.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
@@ -315,7 +314,7 @@ export function RewindPickerPanel({
 }
 
 /**
- * "Rewind to here" (§5.5, T3's "Edit from here") — the app's chat host's
+ * "Rewind to here" (T3's "Edit from here") — the app's chat host's
  * `RewindToHere`, which a user message row renders where a rewind is offered.
  *
  * A micro icon in the hover-revealed meta row that opens a confirm anchored to

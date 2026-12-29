@@ -122,6 +122,14 @@ pub async fn access(path: &str, mode: i64) -> Result<()> {
 pub async fn exists(path: &str) -> bool {
     on(path, |p| Ok(sync::exists(p))).await.unwrap_or(false)
 }
+/// `exists` without following a link: true for a dangling one.
+pub async fn lexists(path: &str) -> bool {
+    lstat(path).await.is_ok()
+}
+/// Whether `path` is a regular file, links followed; false for any error.
+pub async fn is_file(path: &str) -> bool {
+    stat(path).await.is_ok_and(|info| info.is_file())
+}
 /// `stat(path)`.
 pub async fn stat(path: &str) -> Result<Stats> {
     on(path, sync::stat).await
@@ -226,10 +234,6 @@ pub async fn readdir_types_recursive(path: &str) -> Result<Vec<Dirent>> {
 pub async fn chmod(path: &str, mode: i64) -> Result<()> {
     on(path, move |p| sync::chmod(p, mode)).await
 }
-/// `chown(path, uid, gid)`; -1 leaves one as it is.
-pub async fn chown(path: &str, uid: i64, gid: i64) -> Result<()> {
-    on(path, move |p| sync::chown(p, uid, gid)).await
-}
 /// `lchown(path, uid, gid)`: a link itself.
 pub async fn lchown(path: &str, uid: i64, gid: i64) -> Result<()> {
     on(path, move |p| sync::lchown(p, uid, gid)).await
@@ -238,11 +242,6 @@ pub async fn lchown(path: &str, uid: i64, gid: i64) -> Result<()> {
 pub async fn utimes(path: &str, atime: impl Into<FileTime>, mtime: impl Into<FileTime>) -> Result<()> {
     let (atime, mtime) = (atime.into(), mtime.into());
     on(path, move |p| sync::utimes(p, atime, mtime)).await
-}
-/// `lutimes(path, atime, mtime)`: a link itself.
-pub async fn lutimes(path: &str, atime: impl Into<FileTime>, mtime: impl Into<FileTime>) -> Result<()> {
-    let (atime, mtime) = (atime.into(), mtime.into());
-    on(path, move |p| sync::lutimes(p, atime, mtime)).await
 }
 /// `truncate(path, len)`.
 pub async fn truncate(path: &str, len: i64) -> Result<()> {

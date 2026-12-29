@@ -1,12 +1,12 @@
 //! Workspaces and projects: `<workspaces>/<workspace>` and `<workspaces>/<workspace>/<project>` on disk, and the recent projects.
 use super::{answer, body, end, filled, given, on, refuse, text};
 use crate::daemon_index::server::ServerContext;
-use crate::daemon_index::services::{GitAccounts, present};
+use crate::daemon_index::services::present;
 use crate::daemon_index::workspaces_meta::{
-    list_projects, list_workspaces, mutate_workspaces_meta, prune_archived_project, read_workspaces_meta, resolve_within_workspaces,
+    is_symlink, list_projects, list_workspaces, mutate_workspaces_meta, prune_archived_project, read_workspaces_meta, resolve_within_workspaces,
 };
 use fastify::{Fields, Payload, Reply, Request};
-use orq_api_5::api_pkg::{AccountSummary, GitProviderId, ProjectCloneOutcome, ProjectCloneTransport, ProjectSummary, RepoVisibility, WorkspaceSummary};
+use orq_api_5::api_pkg::{ProjectCloneOutcome, ProjectCloneTransport, ProjectSummary, RepoVisibility, WorkspaceSummary};
 use orq_boxes_service_1::boxes::service::projects::{CreateBoxProjectInput, is_box_location};
 use orq_boxes_service_2::boxes::service::routes::send_box_error;
 use orq_config_3::config_pkg::{WorkspaceMeta, WorkspacesConfig, is_valid_name};
@@ -343,7 +343,8 @@ async fn create_repo_project(
             &CreateRepoOpts {
                 owner: body.get("owner").map_or_else(|| "undefined".to_owned(), json::string),
                 name: name.to_owned(),
-                visibility: repo_visibility(&*accounts, account_id, body).await?,
+                // Only an explicit "public" makes the code public.
+                visibility: if text(body, "visibility") == Some("public") { RepoVisibility::Public } else { RepoVisibility::Private },
                 description: filled(body, "description").map(str::to_owned),
             },
         )
@@ -358,16 +359,6 @@ async fn create_repo_project(
     answer(&ProjectSummary { name: name.to_owned(), workspace, path, is_archived: Some(false), clone, ..ProjectSummary::default() })
 }
 
-/// `body.visibility` as the account's provider reads it: GitHub and Bitbucket Cloud make private only what says "private", Bitbucket Server
-/// makes public only what says "public".
-async fn repo_visibility(accounts: &dyn GitAccounts, account_id: &str, body: &Value) -> Result<RepoVisibility> {
-    if let Some(visibility) = text(body, "visibility").and_then(RepoVisibility::from_name) {
-        return Ok(visibility);
-    }
-    let on_server = |account: &AccountSummary| account.id == account_id && account.provider == GitProviderId::BitbucketServer;
-    Ok(if accounts.list().await?.iter().any(on_server) { RepoVisibility::Private } else { RepoVisibility::Public })
-}
-
 async fn delete_project(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let (workspace, project) = (request.param("workspace"), request.param("project"));
     if !is_valid_name(workspace) || !is_valid_name(project) {
@@ -375,8 +366,11 @@ async fn delete_project(ctx: Rc<ServerContext>, request: Request, reply: Reply) 
     }
     let root = ctx.resolved.workspaces_dir();
     let target = join(&[&root, workspace, project]);
-    // Either gone or outside the workspaces root: 404 (don't leak which).
+    // Gone, outside the workspaces root, or a link the lists hide (removing its realpath would erase another project): 404 (don't leak which).
     let Some(safe) = resolve_within_workspaces(&target, &root).await else { return end(&reply, 404) };
+    if is_symlink(&join(&[&root, workspace])).await || is_symlink(&target).await {
+        return end(&reply, 404);
+    }
     let services = &ctx.services;
 
     // A box project's box is destroyed (and confirmed gone) before anything is removed; a failed destroy keeps the project.
@@ -419,6 +413,10 @@ async fn delete_workspace(ctx: Rc<ServerContext>, request: Request, reply: Reply
     let root = ctx.resolved.workspaces_dir();
     let target = join(&[&root, &workspace]);
     let Some(safe) = resolve_within_workspaces(&target, &root).await else { return end(&reply, 404) };
+    // A link is refused as for a project: the lists hide it, and its realpath is another workspace.
+    if is_symlink(&target).await {
+        return end(&reply, 404);
+    }
     let services = &ctx.services;
 
     // Every box project's box in it is destroyed (and confirmed gone) first; any failure keeps the workspace.

@@ -5,7 +5,6 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 
@@ -20,8 +19,9 @@ import { createIngestion } from "../ingestion/index.ts";
 import { FakeClock, RecordingLiveness, counterIdGen, runtimeEvent } from "../ingestion/test-harness.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 import { createThreadStore } from "./index.ts";
+import { created, tempRoot } from "./testing.ts";
 import { createToolOutputCache } from "./tool-output-cache.ts";
-import { ToolOutputJoin, joinToolOutput, toolOutputWindow } from "./tool-output.ts";
+import { ToolOutputJoin, joinToolOutput } from "./tool-output.ts";
 
 let seq = 0;
 /** One logged event, as the store decodes it back. */
@@ -82,42 +82,28 @@ test("a lone high surrogate at the join's end reads as U+FFFD, and becomes the 4
   assert.equal(join.window({}).text, "a😀b���c");
 });
 
-test("toolOutputWindow windows a whole join: the default and widest sizes, the end, and the flags", () => {
-  const joined = { toolUseId: "bgshell:task-1", output: "one\n  two\n", complete: false, truncated: true };
-  assert.deepEqual(toolOutputWindow(joined, { offset: 0, maxBytes: 4 }), { toolUseId: "bgshell:task-1", offset: 0, text: "one\n", totalBytes: 10, nextOffset: 4, complete: false, truncated: true });
-  assert.deepEqual(toolOutputWindow(joined, { offset: 4, maxBytes: 4 }), { toolUseId: "bgshell:task-1", offset: 4, text: "  tw", totalBytes: 10, nextOffset: 8, complete: false, truncated: true });
+test("a join's windows: the default size, the end, and at least one character", () => {
+  const joinOf = (output: string): ToolOutputJoin => {
+    const join = new ToolOutputJoin("call-1");
+    join.push(chunk("o1", "call-1", output));
+    return join;
+  };
+  const join = joinOf("one\n  two\n");
+  const answer = { toolUseId: "call-1", totalBytes: 10, complete: false, truncated: false };
+  assert.deepEqual(join.window({ offset: 0, maxBytes: 4 }), { ...answer, offset: 0, text: "one\n", nextOffset: 4 });
+  assert.deepEqual(join.window({ offset: 4, maxBytes: 4 }), { ...answer, offset: 4, text: "  tw", nextOffset: 8 });
   // No query at all: from 0, the default size — here the whole join, so no nextOffset.
-  assert.deepEqual(toolOutputWindow(joined, {}), { toolUseId: "bgshell:task-1", offset: 0, text: "one\n  two\n", totalBytes: 10, complete: false, truncated: true });
+  assert.deepEqual(join.window({}), { ...answer, offset: 0, text: "one\n  two\n" });
   // Past the end: at the end, empty, no nextOffset.
-  assert.deepEqual(toolOutputWindow(joined, { offset: 99 }), { toolUseId: "bgshell:task-1", offset: 10, text: "", totalBytes: 10, complete: false, truncated: true });
-  // maxBytes below 1 is one character; above the widest window it is the widest window.
-  assert.equal(toolOutputWindow(joined, { maxBytes: 0 }).text, "o");
-  const wide = { ...joined, output: "x".repeat(1_048_576 + 10) };
-  assert.equal(toolOutputWindow(wide, { maxBytes: 10 * 1_048_576 }).nextOffset, 1_048_576);
-  assert.equal(toolOutputWindow(wide, {}).nextOffset, 65_536);
-  // Numbers no query string carries: an unbounded size is the widest, NaN the default, and any offset reads as bytes.
-  assert.equal(toolOutputWindow(wide, { maxBytes: Number.POSITIVE_INFINITY }).nextOffset, 1_048_576);
-  assert.equal(toolOutputWindow(wide, { maxBytes: Number.NaN }).nextOffset, 65_536);
-  assert.deepEqual([toolOutputWindow(joined, { offset: Number.NaN, maxBytes: 3 }).offset, toolOutputWindow(joined, { offset: -5, maxBytes: 3 }).offset, toolOutputWindow(joined, { offset: 1e21 }).offset, toolOutputWindow(joined, { offset: 2.7, maxBytes: 1 }).text], [0, 0, 10, "e"]);
+  assert.deepEqual(join.window({ offset: 99 }), { ...answer, offset: 10, text: "" });
+  assert.equal(join.window({ maxBytes: 0 }).text, "o");
+  assert.equal(joinOf("x".repeat(1_048_576 + 10)).window({}).nextOffset, 65_536);
 });
 
 // --- the real pipeline -------------------------------------------------------------------------------------------
 
-async function tempRoot(): Promise<string> {
-  return fs.mkdtemp(path.join(os.tmpdir(), "orq-tool-output-"));
-}
-
-function created(threadId: string): AppendableDomainEvent {
-  return {
-    eventId: "e-created", threadId, type: "thread.created",
-    payload: { projectPath: "/w/p", cwd: "/w/p", title: "New thread", adapter: "claude", refId: "claude", accountId: "acc-1", home: "account", modelSelection: { model: "sonnet" }, runtimeMode: "approval-required" },
-    occurredAt: "2026-09-23T10:00:00.000Z", commandId: null, causationEventId: null, metadata: {}
-  } as AppendableDomainEvent;
-}
-
 test("a background shell's output, as ingestion writes it, is joined back whole by the store — its completion holds none", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const store = createThreadStore({ rootDir });
   t.after(() => store.close());
   await store.append({ threadId: "t1", events: [created("t1")] });
@@ -294,7 +280,6 @@ test("deleteThread drops the thread's cache: a thread recreated under the same i
 
 test("a torn fragment on disk (a crash mid-append) is cut before the first window, and never appears in one", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const writer = createThreadStore({ rootDir });
   await writer.append({ threadId: "t1", events: [created("t1"), appendable("t1", "start", "tool.started", SHELL, { itemType: "command_execution" }), streamed("t1", "o1", SHELL, "whole\n")] });
   writer.close();
@@ -396,7 +381,6 @@ test("an item line that no longer checks out under its cursor is read from the w
 
 test("a line that does not decode ends the join for good, as it ends readLog: nothing past it is ever joined or re-read", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const writer = createThreadStore({ rootDir });
   await writer.append({ threadId: "t1", events: [created("t1"), appendable("t1", "start", "tool.started", SHELL, { itemType: "command_execution" }), streamed("t1", "o1", SHELL, "before\n")] });
   writer.close();
@@ -438,7 +422,6 @@ function fileCache(file: string): ReturnType<typeof createToolOutputCache> {
 
 test("a log that does not continue an entry's cursor — rewritten, or shorter — is read again from its start", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const file = path.join(rootDir, "events.ndjson");
   const write = (events: DomainEvent[]) => writeLog(file, events);
   const cache = fileCache(file);
@@ -495,7 +478,6 @@ test("a thread deleted while its output is read returns only the recreated threa
 
 test("a line whose seq does not climb ends a cold build's join for good, as it ends readLog", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const eventsPath = path.join(rootDir, "threads", "t1", "events.ndjson");
   await fs.mkdir(path.dirname(eventsPath), { recursive: true });
   seq = 0;

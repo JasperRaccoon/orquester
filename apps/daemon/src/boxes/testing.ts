@@ -11,7 +11,7 @@
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createReadStream, createWriteStream, type FSWatcher, watch as fsWatch } from "node:fs";
-import { chmod, lstat, mkdir, readdir, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, readdir, realpath, rename, rm, stat, symlink } from "node:fs/promises";
 import { createConnection, createServer, type AddressInfo, type Socket } from "node:net";
 import { arch as osArch, cpus, homedir, hostname, platform, totalmem, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -117,12 +117,30 @@ class LocalBoxProcess extends EventEmitter implements BoxProcess {
   }
 }
 
+/** A process without a program: a test writes its output, sets its pid and exit code and emits its events. `kill` does nothing. */
+export class ScriptedProcess extends EventEmitter implements BoxProcess {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  exitCode: number | null = null;
+  readonly signalCode = null;
+  readonly killed = false;
+  constructor(
+    public pid: number | null = null,
+    readonly procId: string | null = null
+  ) {
+    super();
+  }
+  kill(): boolean {
+    return false;
+  }
+  resize(): void {}
+}
+
 export interface LocalBoxConnectionOptions {
   boxId?: string;
   sys?: Partial<BoxSysInfo>;
   paths?: BoxPathMap;
-  /** Extra handlers for feature-namespace requests (`sync.*`, `tooling.*`). */
-  rawHandlers?: Record<string, (params: unknown) => Promise<unknown>>;
   /**
    * `fs.watch` watches for real (node:fs) and emits `fs.change` events, as
    * `orq-agent` does; `setConnected(false)` ends every watch, as a dropped link
@@ -185,8 +203,12 @@ export function localBoxConnection(options: LocalBoxConnectionOptions = {}): Loc
     "fs.mkdir": async ({ path, recursive, mode }) => {
       await mkdir(path, { recursive: recursive ?? false, mode });
     },
-    "fs.rename": async ({ from, to }) => rename(from, to),
-    "fs.rm": async ({ path, recursive, force }) => rm(path, { recursive, force }),
+    "fs.rename": async ({ from, to, noReplace }) => {
+      if (!noReplace) return rename(from, to);
+      await link(from, to);
+      await rm(from);
+    },
+    "fs.rm": async ({ path, recursive = false, force = false }) => rm(path, { recursive, force }),
     "fs.chmod": async ({ path, mode }) => chmod(path, mode),
     "fs.symlink": async ({ target, path }) => symlink(target, path),
     "fs.watch": async ({ watchId, path, recursive }) => {
@@ -262,9 +284,7 @@ export function localBoxConnection(options: LocalBoxConnectionOptions = {}): Loc
     async requestRaw(method: string, params: unknown): Promise<unknown> {
       requireConnected();
       calls.push({ method, params });
-      const handler = options.rawHandlers?.[method];
-      if (!handler) throw new Error(`UNKNOWN_METHOD ${method}`);
-      return handler(params);
+      throw new Error(`UNKNOWN_METHOD ${method}`);
     },
     exec(execOptions: BoxExecOptions): BoxProcess {
       requireConnected();

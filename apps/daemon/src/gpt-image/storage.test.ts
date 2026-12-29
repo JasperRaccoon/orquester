@@ -52,6 +52,8 @@ test("save_as outside the project is refused before anything is generated", () =
   for (const saveAs of ["../other/x.png", "/etc/x.png", "assets/../../x.png", "/w/ws/other/x.png"]) {
     assert.throws(() => plannedSave({ saveAs, setting: CHAT, projectPath: project, inBox: false }), (error: unknown) => error instanceof GptImageError && error.code === "INVALID_ARGUMENT", saveAs);
   }
+  // Two dots only begin the folder's name here.
+  assert.deepEqual(plannedSave({ saveAs: "..drafts/x.png", setting: CHAT, projectPath: project, inBox: false }), { kind: "project", projectPath: project, target: "..drafts/x.png" });
   // An absolute path inside the project is the same as its relative spelling.
   assert.deepEqual(plannedSave({ saveAs: "/w/ws/app/assets/", setting: CHAT, projectPath: project, inBox: false }), { kind: "project", projectPath: project, target: "assets/" });
 });
@@ -74,6 +76,14 @@ test("a folder target is named from the prompt; the image's own extension wins",
   assert.equal(renamed.relativePath, "icon.png");
   const long = await saveIntoProject({ fsRoot, projectPath: project, target: "./", prompt: "猫 ".repeat(5) + "an extraordinarily detailed watercolor painting of mountains", bytes: Buffer.from("x"), ext: ".png" });
   assert.ok(/^[a-z0-9-]{1,40}\.png$/.test(long.relativePath), long.relativePath);
+});
+
+test("save_as keeps what follows a dot that starts no image extension", async (t) => {
+  const { fsRoot, project } = await workspace(t);
+  const save = (target: string) => saveIntoProject({ fsRoot, projectPath: project, target, prompt: "x", bytes: Buffer.from("x"), ext: ".png" });
+  assert.equal((await save("assets/release-2.0")).relativePath, "assets/release-2.0.png");
+  assert.equal((await save("assets/release-2.1")).relativePath, "assets/release-2.1.png");
+  assert.equal((await save("assets/photo.v2.JPEG")).relativePath, "assets/photo.v2.png");
 });
 
 test("no project, or a box chat: the image stays with the chat and the reason says why", () => {

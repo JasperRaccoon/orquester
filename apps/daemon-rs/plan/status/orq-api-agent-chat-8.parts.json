@@ -1,1 +1,0 @@
-[{"title":"chat images, MCP Apps, activity payload slimming, and their tests (with the html-render and session-tools tests that need slimming)","modules":["src/api_pkg/agent_chat/chat_images.rs","src/api_pkg/agent_chat/mcp_app.rs","src/api_pkg/agent_chat/slim.rs"]}]

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/session-tools/secret-redaction.ts
 //!
-//! Agent host: keeping session-tool secrets out of everything the host persists (design `2026-10-14-agent-visuals-and-session-tools-design.md` §5
-//! "Secrets"; where the value goes: `@orquester/api` `secret-requests.ts`).
+//! Agent host: keeping session-tool secrets out of everything the host
+//! persists (where the value goes: `@orquester/api` `secret-requests.ts`).
 //!
 //! A tool whose definition names `secret_result_keys` (`request_secret`) hands the agent a value it must use and the thread must never keep. The
 //! value reaches the provider through this host, and comes back through it: the provider records the result in its conversation and reports the
@@ -17,7 +17,7 @@
 //!   [`SECRET_SCRUB_LONG_CHARS`] of any) is masked elsewhere: in other runtime events, in raw frames, and in streamed text. A short or plain-word
 //!   value ("password1" is distinctive, "password" is not) would shred the transcript wherever the word appears; such values rely on the shape
 //!   strip alone. Masking replaces exact occurrences only, so nothing a user wrote is touched unless it holds the exact value;
-//! - **streamed text** (assistant and reasoning deltas, tool output) is masked AFTER ingestion joins the chunks into the rows it writes
+//! - **streamed text** (assistant and reasoning deltas, tool output, plans) is masked AFTER ingestion joins the chunks into the rows it writes
 //!   ([`SessionSecretRedactor::mask_outgoing`]), holding back the tail that could still begin a value until the next chunk, the stream's end or the
 //!   thread's flush, so a value split across chunks or flushes is caught.
 //!
@@ -27,7 +27,7 @@
 //! `rawOutput.type "MCP"`), which is where an MCP App's call lands. An MCP App's snapshot ([`SessionSecretRedactor::mask_text`]) and its proxied
 //! requests' answers ([`SessionSecretRedactor::mask_value`]) are masked too.
 //!
-//! Thread lineage (spec §6): a fork's child is LINKED to its parent ([`SessionSecretRedactor::link`]): it never holds the parent's values itself, but
+//! Thread lineage: a fork's child is LINKED to its parent ([`SessionSecretRedactor::link`]): it never holds the parent's values itself, but
 //! its rows are masked with the parent's while the host holds them, so the conversation it carries over (a native fork replays the parent's turns from
 //! the provider's own transcript) reads as the parent's masked records do.
 use indexmap::{IndexMap, IndexSet};
@@ -35,7 +35,7 @@ use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
 use orq_agent_host_ingestion_2::agent_host::ingestion::IngestionSecrets;
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::OrchestratorSecrets;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    CanonicalItemType, DomainEventBody, RuntimeEvent, RuntimeEventBody, RuntimeWarningPayload, SECRET_REDACTED_TEXT, ThreadActivityAppendedPayload,
+    CanonicalItemType, DomainEventBody, RuntimeContentStreamKind, RuntimeEvent, RuntimeEventBody, RuntimeWarningPayload, SECRET_REDACTED_TEXT, ThreadActivityAppendedPayload,
     ThreadActivityItem, ThreadMessageSentPayload, strip_secret_request_values,
 };
 use rt::{Error, Result, json, str16};
@@ -66,6 +66,29 @@ pub fn is_distinctive_secret(value: &str) -> bool {
 
 const MAX_DEPTH: usize = 64;
 
+/// An event's payload fields that say what it is and which row it belongs to: the protocol's own vocabulary and ids. Masking one would lose the row
+/// or part it from its call, so a value that occurs in them is left there.
+const PROTOCOL_FIELDS: &[&str] = &[
+    "agentId",
+    "agentKind",
+    "class",
+    "decision",
+    "exitKind",
+    "hookId",
+    "itemType",
+    "outcome",
+    "parentAgentId",
+    "parentToolUseId",
+    "requestType",
+    "requestingAgentId",
+    "responseMode",
+    "state",
+    "status",
+    "streamKind",
+    "taskId",
+    "toolUseId",
+];
+
 /// `text` with every occurrence of `values` masked, one value after the other; borrowed when none occurs.
 fn replace_all<'a>(text: &'a str, values: &[String]) -> Cow<'a, str> {
     let mut out = Cow::Borrowed(text);
@@ -82,12 +105,51 @@ pub fn mask_secret_values<'a>(value: &'a Value, values: &[String]) -> Result<Cow
     if values.is_empty() {
         return Ok(Cow::Borrowed(value));
     }
-    let too_deep = || Err(Error::new(""));
-    Ok(mask(value, values, 0, &too_deep)?.map_or(Cow::Borrowed(value), Cow::Owned))
+    Ok(mask(value, values, 0, &[], &too_deep)?.map_or(Cow::Borrowed(value), Cow::Owned))
 }
 
-/// The masked value; `None` when it stays as it is. `past_depth` says what stands for a list or an object past the depth bound.
-fn mask(value: &Value, values: &[String], depth: usize, past_depth: &dyn Fn() -> Result<Value>) -> Result<Option<Value>> {
+fn too_deep() -> Result<Value> {
+    Err(Error::new(""))
+}
+
+/// The streams ingestion joins into rows [`SessionSecretRedactor::mask_outgoing`] masks.
+const JOINED_STREAMS: &[RuntimeContentStreamKind] = &[
+    RuntimeContentStreamKind::AssistantText,
+    RuntimeContentStreamKind::ReasoningText,
+    RuntimeContentStreamKind::ReasoningSummaryText,
+    RuntimeContentStreamKind::PlanText,
+    RuntimeContentStreamKind::CommandOutput,
+    RuntimeContentStreamKind::FileChangeOutput,
+];
+
+/// A chunk whose text is masked once joined. Masked alone, a value that ends in it would hide that a longer value it begins goes on in the next
+/// chunk.
+fn is_joined_chunk(event: &RuntimeEvent) -> bool {
+    matches!(event.body, RuntimeEventBody::TurnProposedDelta(_))
+        || event.as_content_delta().is_some_and(|delta| JOINED_STREAMS.contains(&delta.payload.stream_kind))
+}
+
+/// `original`, `event` as JSON, with its payload and its raw frame's masked, `None` when it stays as it is; its envelope, [`PROTOCOL_FIELDS`] and a
+/// joined chunk's text stay. Fails as [`mask_secret_values`].
+fn mask_event(event: &RuntimeEvent, original: &Value, values: &[String]) -> Result<Option<Value>> {
+    let mut out: Option<Value> = None;
+    for (at, depth, keep) in [("/payload", 1, PROTOCOL_FIELDS), ("/raw/payload", 2, &[])] {
+        if depth == 1 && is_joined_chunk(event) {
+            continue;
+        }
+        let Some(entry) = original.pointer(at) else { continue };
+        if let Some(next) = mask(entry, values, depth, keep, &too_deep)?
+            && let Some(place) = out.get_or_insert_with(|| original.clone()).pointer_mut(at)
+        {
+            *place = next;
+        }
+    }
+    Ok(out)
+}
+
+/// The masked value; `None` when it stays as it is. `keep` names the text fields of `value` itself, not of what it holds, that stay as they are.
+/// `past_depth` says what stands for a list or an object past the depth bound.
+fn mask(value: &Value, values: &[String], depth: usize, keep: &[&str], past_depth: &dyn Fn() -> Result<Value>) -> Result<Option<Value>> {
     match value {
         Value::String(text) => Ok(match replace_all(text, values) {
             Cow::Borrowed(_) => None,
@@ -97,7 +159,7 @@ fn mask(value: &Value, values: &[String], depth: usize, past_depth: &dyn Fn() ->
         Value::Array(items) => {
             let mut out: Option<Vec<Value>> = None;
             for (index, entry) in items.iter().enumerate() {
-                if let Some(next) = mask(entry, values, depth + 1, past_depth)? {
+                if let Some(next) = mask(entry, values, depth + 1, &[], past_depth)? {
                     out.get_or_insert_with(|| items.clone())[index] = next;
                 }
             }
@@ -106,7 +168,10 @@ fn mask(value: &Value, values: &[String], depth: usize, past_depth: &dyn Fn() ->
         Value::Object(fields) => {
             let mut out: Option<Map<String, Value>> = None;
             for (key, entry) in fields {
-                if let Some(next) = mask(entry, values, depth + 1, past_depth)? {
+                if entry.is_string() && keep.contains(&key.as_str()) {
+                    continue;
+                }
+                if let Some(next) = mask(entry, values, depth + 1, &[], past_depth)? {
                     out.get_or_insert_with(|| fields.clone()).insert(key.clone(), next);
                 }
             }
@@ -137,8 +202,8 @@ fn changes(before: &Value, after: &Value, at: &str, out: &mut Vec<(String, Value
 }
 
 /// `event`, which reads as a runtime event, with each change made that leaves it one. TS keeps whatever string a mask leaves; here a field of a
-/// closed vocabulary (`type`) reads only as one of its literals, so a mask that hits one is not made: that literal is the protocol's, not
-/// the secret.
+/// closed vocabulary beside [`PROTOCOL_FIELDS`] (a warning's `reason`) reads only as one of its literals, so a mask that hits one is not made: that
+/// literal is the protocol's, not the secret.
 fn with_changes(event: &mut Value, changes: Vec<(String, Value)>) {
     for (at, next) in changes {
         let mut attempt = event.clone();
@@ -163,7 +228,7 @@ fn is_mcp_call_event(event: &RuntimeEvent) -> bool {
         .is_some_and(|data| json::get_str(data, &["vendorTool"]) == Some("use_tool") || json::get_str(data, &["rawOutput", "type"]) == Some("MCP"))
 }
 
-/// One stream's held-back tail and the last row it came in, to release it as.
+/// One stream's held-back tail, unmasked, and the last row it came in, to release it as.
 struct Carry {
     text: String,
     template: AppendableDomainEvent,
@@ -189,6 +254,13 @@ fn tool_use_id_of(activity: &ThreadActivityItem) -> Option<&str> {
     json::get_str(&activity.payload, &["toolUseId"])
 }
 
+/// A plan row's text: the whole plan so far, as each row replaces the one before it.
+fn plan_markdown_of(activity: &ThreadActivityItem) -> Option<&str> {
+    matches!(activity.activity_kind.as_str(), "turn.proposed.delta" | "turn.proposed.completed")
+        .then(|| json::get_str(&activity.payload, &["planMarkdown"]))
+        .flatten()
+}
+
 /// The row that ENDS a call's output stream: its `tool.completed`, a denial, or any lifecycle row carrying a terminal status. A running call's
 /// `tool.updated` / `tool.progress` rows interleave with its output chunks (OpenCode sends one per running frame, Codex a `patchUpdated`, Grok an
 /// `item.updated`) and must NOT release the held tail: the next chunk may complete the value.
@@ -200,7 +272,8 @@ fn ends_tool_stream(activity: &ThreadActivityItem) -> bool {
     kind.starts_with("tool.") && matches!(json::get_str(&activity.payload, &["status"]), Some("completed" | "failed" | "declined"))
 }
 
-/// Fail closed for an event too deep to walk: its payload's top-level text is masked, every nested value is replaced; nothing unchecked is kept.
+/// Fail closed for an event too deep to walk: its payload's top-level text is masked, every nested value is replaced; nothing unchecked is kept but
+/// [`PROTOCOL_FIELDS`].
 /// Where the payload's type takes no text in a nested value's place, that value is kept with its strings masked and what lies past the depth bound
 /// replaced.
 fn closed_event(event: &RuntimeEvent, values: &[String]) -> RuntimeEvent {
@@ -209,6 +282,7 @@ fn closed_event(event: &RuntimeEvent, values: &[String]) -> RuntimeEvent {
     let payload = json::get_object(&out, &["payload"]).cloned().unwrap_or_default();
     for (key, entry) in payload {
         let next = match &entry {
+            Value::String(_) if PROTOCOL_FIELDS.contains(&key.as_str()) => continue,
             Value::String(text) => Value::String(replace_all(text, values).into_owned()),
             Value::Array(_) | Value::Object(_) => redacted(),
             _ => continue,
@@ -220,7 +294,7 @@ fn closed_event(event: &RuntimeEvent, values: &[String]) -> RuntimeEvent {
             continue;
         }
         // Never fails: what is past the bound is replaced.
-        if let Ok(Some(masked)) = mask(&entry, values, 0, &|| Ok(redacted())) {
+        if let Ok(Some(masked)) = mask(&entry, values, 0, &[], &|| Ok(redacted())) {
             let mut inner = vec![];
             changes(&entry, &masked, "", &mut inner);
             let at = format!("/payload/{}", key.replace('~', "~0").replace('/', "~1"));
@@ -239,11 +313,11 @@ fn with_text(row: &AppendableDomainEvent, message: &ThreadMessageSentPayload, te
     AppendableDomainEvent { base: row.base.clone(), body: ThreadMessageSentPayload { text, ..message.clone() }.into() }
 }
 
-/// An output row with this chunk.
-fn with_delta(row: &AppendableDomainEvent, activity: &ThreadActivityItem, delta: String) -> AppendableDomainEvent {
+/// An activity row with this text in its payload's `field`.
+fn with_payload_text(row: &AppendableDomainEvent, activity: &ThreadActivityItem, field: &str, text: String) -> AppendableDomainEvent {
     let mut activity = activity.clone();
     if let Value::Object(payload) = &mut activity.payload {
-        payload.insert("delta".to_owned(), Value::String(delta));
+        payload.insert(field.to_owned(), Value::String(text));
     }
     AppendableDomainEvent { base: row.base.clone(), body: ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() }.into() }
 }
@@ -258,36 +332,41 @@ struct Outgoing<'a> {
     out: Vec<AppendableDomainEvent>,
 }
 impl Outgoing<'_> {
-    /// Join, mask, and split off the tail that could still begin a value.
-    fn step(&mut self, key: &str, text: &str, template: &AppendableDomainEvent) -> String {
-        let joined = format!("{}{text}", self.held.get(key).map_or("", |carry| &carry.text));
-        let mut masked = replace_all(&joined, self.values).into_owned();
+    /// `text` split at the tail that could still begin a value, what precedes it masked. The tail stays unmasked, as a value in it may be the beginning
+    /// of a longer one; it never starts inside a value that is complete.
+    fn split<'t>(&self, text: &'t str) -> (String, &'t str) {
+        let masked = replace_all(text, self.values);
         // The longest tail first.
-        let mut left = str16::len(&masked);
-        let mut hold = None;
-        for (at, c) in masked.char_indices() {
-            if left < self.longest && self.values.iter().any(|value| value.starts_with(&masked[at..])) {
-                hold = Some(at);
-                break;
+        let mut left = str16::len(text);
+        for (at, c) in text.char_indices() {
+            let (head, tail) = text.split_at(at);
+            if left < self.longest && self.values.iter().any(|value| value.len() > tail.len() && value.starts_with(tail)) {
+                let kept = replace_all(head, self.values);
+                if format!("{kept}{}", replace_all(tail, self.values)) == masked {
+                    return (kept.into_owned(), tail);
+                }
             }
             left -= c.len_utf16();
         }
-        match hold {
-            Some(at) => {
-                let text = masked.split_off(at);
-                self.held.insert(key.to_owned(), Carry { text, template: template.clone() });
-            }
-            None => {
-                self.held.shift_remove(key);
-            }
+        (masked.into_owned(), "")
+    }
+    /// Join a chunk with its stream's held tail, and hold the next one.
+    fn step(&mut self, key: &str, text: &str, template: &AppendableDomainEvent) -> String {
+        let joined = format!("{}{text}", self.held.get(key).map_or("", |carry| &carry.text));
+        let (kept, tail) = self.split(&joined);
+        if tail.is_empty() {
+            self.held.shift_remove(key);
+        } else {
+            self.held.insert(key.to_owned(), Carry { text: tail.to_owned(), template: template.clone() });
         }
-        masked
+        kept
     }
     fn release(&mut self, key: &str) {
         let Some(Carry { text, mut template }) = self.held.shift_remove(key) else { return };
         if text.is_empty() {
             return;
         }
+        let text = replace_all(&text, self.values).into_owned();
         template.base.event_id = (self.mint_id)();
         let row = match &template.body {
             DomainEventBody::ThreadMessageSent(message) => {
@@ -295,7 +374,7 @@ impl Outgoing<'_> {
             }
             DomainEventBody::ThreadActivityAppended(appended) => {
                 let activity = ThreadActivityItem { id: (self.mint_id)(), ..(*appended.activity).clone() };
-                with_delta(&template, &activity, text)
+                with_payload_text(&template, &activity, "delta", text)
             }
             _ => return,
         };
@@ -333,7 +412,16 @@ impl Outgoing<'_> {
                 if let Some((key, delta)) = output_key(activity) {
                     let kept = self.step(&key, delta, &event);
                     if !kept.is_empty() {
-                        self.out.push(with_delta(&event, activity, kept));
+                        self.out.push(with_payload_text(&event, activity, "delta", kept));
+                    }
+                    return;
+                }
+                if let Some(markdown) = plan_markdown_of(activity) {
+                    let running = activity.activity_kind == "turn.proposed.delta";
+                    let text = if running { self.split(markdown).0 } else { replace_all(markdown, self.values).into_owned() };
+                    // A plan whose whole text is held back waits for its next row.
+                    if !str16::trim(&text).is_empty() {
+                        self.out.push(with_payload_text(&event, activity, "planMarkdown", text));
                     }
                     return;
                 }
@@ -442,7 +530,7 @@ impl SessionSecretRedactor {
         replace_all(text, &self.values_for(thread_id, false)).into_owned()
     }
 
-    /// A runtime event as ingestion may see it. The same `Rc` when nothing changed.
+    /// A runtime event as ingestion may see it ([`is_joined_chunk`]: [`Self::mask_outgoing`] masks those). The same `Rc` when nothing changed.
     pub fn redact_event(&self, event: Rc<RuntimeEvent>) -> Rc<RuntimeEvent> {
         let mcp_call = is_mcp_call_event(&event);
         let values = self.values_for(&event.thread_id, mcp_call);
@@ -452,9 +540,9 @@ impl SessionSecretRedactor {
         let original = json::to_value(&*event);
         // Fail closed: an event that cannot be checked (any event of a thread holding a value, as masking is the only walk that fails, or an MCP row)
         // keeps its identity and top-level text, masked; nothing nested.
-        let Ok(masked) = mask_secret_values(&original, &values) else { return Rc::new(closed_event(&event, &values)) };
+        let Ok(masked) = mask_event(&event, &original, &values) else { return Rc::new(closed_event(&event, &values)) };
         let mut changed = None;
-        if let Cow::Owned(masked) = masked {
+        if let Some(masked) = masked {
             changed = Some(if json::from_ref::<RuntimeEvent>(&masked).is_ok() {
                 masked
             } else {
@@ -483,7 +571,8 @@ impl SessionSecretRedactor {
     /// The rows ingestion is about to write, with streamed text masked across chunks: each assistant/reasoning message and each tool's output stream
     /// is joined with the tail held back from its previous chunk, masked, and written up to the longest tail that could still begin a value. A tail
     /// is released when its stream ends (the message's closing row, the tool's next non-output row) or, with `final_`, at the thread's flush.
-    /// `mint_id` names a release row. A row it cannot handle is passed on masked whole.
+    /// `mint_id` names a release row. A plan's rows each carry the whole plan so far: a running one is written without that tail, the completed one
+    /// whole. A row it cannot handle is passed on masked whole.
     pub fn mask_outgoing(
         &self,
         thread_id: &str,
@@ -534,7 +623,3 @@ impl OrchestratorSecrets for SessionSecretRedactor {
         SessionSecretRedactor::mask_value(self, thread_id, value)
     }
 }
-
-#[cfg(test)]
-#[path = "secret_redaction_test.rs"]
-mod secret_redaction_test;

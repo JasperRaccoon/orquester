@@ -1,10 +1,10 @@
 /**
- * Settings → Agent config (agent profiles spec §5.4; formerly the right rail's
- * Agent profile panel, agent profile spec §7): each agent
- * CLI's global MCP servers, skills, plugins, marketplaces, hooks, commands and
- * instruction file — listed, turned on and off, copied between agents and
- * deleted here; created and edited in the editor (`AgentProfileEditorHost`,
- * opened through `editor-bridge.ts`).
+ * Settings → Agent config (formerly the right rail's
+ * Agent profile panel): each agent CLI's global MCP servers,
+ * skills, plugins, marketplaces, hooks, commands and instruction
+ * file — listed, turned on and off, copied between agents and
+ * deleted here; created and edited in the editor
+ * (`AgentProfileEditorHost`, opened through `editor-bridge.ts`).
  *
  * This is the container: the store (`lib/agent-profile`), which agent is
  * shown (`default-agent.ts`), the editor bridge, the confirms (a dialog
@@ -44,6 +44,7 @@ import {
   setAgentProfileNotice,
   trustAgentProfileItem
 } from "../../../lib/agent-profile/store";
+import { useNow } from "../../../lib/boxes/hooks";
 import { copyText } from "../../../lib/clipboard";
 import { useAppStore } from "../../../store/app";
 import { Button } from "../../ui/button";
@@ -89,16 +90,6 @@ function useChatAgent(sessionId: string | null): AgentProfileAgentId | null {
   );
 }
 
-/** A clock for "edited 2h ago": once a minute is plenty. */
-function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
 type Confirming = ({ itemId: string; item: ProfileItem } & ProfileRowConfirm) | null;
 
 export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant }) => {
@@ -121,7 +112,7 @@ export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, va
     [agents]
   );
 
-  // Until the user picks, the panel follows the visible chat tab (spec §7.3).
+  // Until the user picks, the panel follows the visible chat tab.
   const [picked, setPicked] = useState<AgentProfileAgentId | null>(null);
   const agent =
     picked ?? defaultAgentProfileAgent({ chatAgent, remembered: lastAgentProfileAgent(), installed: installedOf });
@@ -136,7 +127,7 @@ export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, va
   const [conflict, setConflict] = useState<{ item: ProfileItem; toAgent: AgentProfileAgentId } | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const now = useMinuteClock();
+  const now = useNow(60_000);
   const sheet = variant === "sheet";
 
   // Remembered on this device only for a kind the agent has (the store refuses the rest).
@@ -272,7 +263,9 @@ export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, va
       copyPath: (item) => {
         if (item.path === undefined) return;
         const path = item.path;
-        void copyText(path).then(() => setAgentProfileNotice({ tone: "ok", text: `Copied ${path}` }));
+        void copyText(path).then((ok) =>
+          setAgentProfileNotice(ok ? { tone: "ok", text: `Copied ${path}` } : { tone: "error", text: `Couldn't copy ${path}` })
+        );
       },
       remove: (item) => {
         if (sheet) setConfirming({ itemId: item.id, item, kind: "delete" });

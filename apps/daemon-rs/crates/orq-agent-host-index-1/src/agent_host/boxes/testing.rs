@@ -9,6 +9,7 @@
 //! - [`rooted_reads_box_connection`]: the box's file reads see a temp root: the box's own files, apart from this machine's same paths (a box
 //!   project's host directory is an empty stub).
 //! - [`recording_tokens`] / [`recording_sync`]: the broker and the sync seams, recording.
+//! - [`write_login_shell`] / [`hide_host_bin_dirs`]: a box where this machine's agent CLIs are out of reach.
 //! - [`write_replay_peer`]: a stdio peer that answers each request with the frames a recorded provider fixture shows after that request
 //!   (`apps/daemon/test/fixtures/<provider>/`), so a box launch test is tied to observed frames.
 use async_trait::async_trait;
@@ -21,11 +22,12 @@ use orq_boxes_1::boxes::contracts::{
     BoxExit, BoxProcessEvents, BoxProcessExt, BoxReadTarOptions, BoxRequestOptions, BoxSyncScope, BoxTranscriptRequest, BoxWriteFileOptions,
     BoxWriteTarOptions,
 };
+use orq_boxes_client_1::box_connection_over_base;
 use orq_boxes_client_1::boxes::testing::{LocalBoxConnection, LocalBoxConnectionOptions, LocalRequest, local_box_connection};
 use rt::abort::AbortSignal;
 use rt::events::{Emitter, Subscription};
 use rt::fs::{MkdirOptions, sync};
-use rt::process::{SIGKILL, SIGTERM, Signal};
+use rt::process::{SIGKILL, SIGTERM, Signal, SpawnSyncOptions, node_path, spawn_sync};
 use rt::promise::tick;
 use rt::stream::{Bytes, Duplex, PassThrough, Readable, Writable};
 use rt::{Deferred, Error, Promise, Result, json};
@@ -34,73 +36,6 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
-
-/// TS's `Object.assign(Object.create(base), { … })`: a [`BoxConnection`] that is `self.base` but for the four methods given.
-macro_rules! box_connection_over_base {
-    ($name:ty { $($methods:tt)* }) => {
-        #[async_trait(?Send)]
-        impl BoxConnection for $name {
-            fn box_id(&self) -> &str {
-                self.base.box_id()
-            }
-            fn sys(&self) -> Rc<BoxSysInfo> {
-                self.base.sys()
-            }
-            fn paths(&self) -> BoxPathMap {
-                self.base.paths()
-            }
-            fn connected(&self) -> bool {
-                self.base.connected()
-            }
-            fn agent_version(&self) -> String {
-                self.base.agent_version()
-            }
-            fn capabilities(&self) -> Vec<BoxAgentCapability> {
-                self.base.capabilities()
-            }
-            fn ssh_host_key(&self) -> Option<String> {
-                self.base.ssh_host_key()
-            }
-            fn nics(&self) -> Option<Vec<BoxNic>> {
-                self.base.nics()
-            }
-            fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
-                BoxConnection::detached_procs(&*self.base)
-            }
-            async fn request_raw(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
-                self.base.request_raw(method, params, options).await
-            }
-            fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>> {
-                self.base.exec(options)
-            }
-            fn attach(&self, proc_id: &str, from_offset: i64) -> Result<Rc<dyn BoxProcess>> {
-                self.base.attach(proc_id, from_offset)
-            }
-            async fn open_tcp(&self, port: u16, host: Option<&str>) -> Result<Duplex> {
-                self.base.open_tcp(port, host).await
-            }
-            async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
-                self.base.forward_to_host(box_port, options).await
-            }
-            async fn open_channel(&self, spec: BoxChannelSpec) -> Result<Duplex> {
-                self.base.open_channel(spec).await
-            }
-            async fn read_tar(&self, path: &str, options: BoxReadTarOptions) -> Result<Readable> {
-                self.base.read_tar(path, options).await
-            }
-            async fn write_tar(&self, path: &str, tar: Readable, options: BoxWriteTarOptions) -> Result<()> {
-                self.base.write_tar(path, tar, options).await
-            }
-            fn on_event(&self, name: &str, listener: Rc<dyn Fn(&Value)>) -> Subscription {
-                self.base.on_event(name, listener)
-            }
-            fn on_status(&self, listener: Rc<dyn Fn(bool)>) -> Subscription {
-                self.base.on_status(listener)
-            }
-            $($methods)*
-        }
-    };
-}
 
 // Detach and reattach
 
@@ -425,17 +360,7 @@ impl ReattachableBoxConnection {
         }
     }
 }
-box_connection_over_base!(ReattachableBoxConnection {
-    async fn request_value(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
-        self.base.request_value(method, params, options).await
-    }
-    async fn read_file(&self, path: &str, options: BoxReadFileOptions) -> Result<Readable> {
-        self.base.read_file(path, options).await
-    }
-    async fn write_file(&self, path: &str, data: BoxFileData, options: BoxWriteFileOptions) -> Result<()> {
-        self.base.write_file(path, data, options).await
-    }
-});
+box_connection_over_base!(ReattachableBoxConnection);
 
 /// A connection to this machine whose detached processes outlive a dropped link.
 pub fn reattachable_box_connection(options: LocalBoxConnectionOptions) -> Rc<ReattachableBoxConnection> {
@@ -708,6 +633,48 @@ pub fn recording_sync() -> Rc<RecordingSync> {
     Rc::new(RecordingSync::default())
 }
 
+// This machine's CLIs, out of the box's reach
+
+/// Writes an executable through another process: a child forked by a parallel test would briefly hold our own write descriptor, and running the
+/// file then fails with ETXTBSY.
+#[track_caller]
+pub fn write_executable(path: &str, text: &str) {
+    let options = SpawnSyncOptions { input: Some(text.as_bytes().to_vec()), ..Default::default() };
+    let written = spawn_sync("/bin/sh", &["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh", path], options).unwrap();
+    assert_eq!(written.status, Some(0), "{path} was not written");
+}
+
+/// What the stand-in CLIs and install commands of the box tests run.
+const LOGIN_TOOLS: [&str; 4] = ["sh", "env", "mkdir", "chmod"];
+
+/// A login shell (`<home>/sh`) that reports a PATH of the few tools above and Node.js, never a system bin dir (this machine may have an agent CLI
+/// there), and an empty `~/.local/bin`. The shell's path.
+#[track_caller]
+pub fn write_login_shell(home: &str) -> String {
+    let tools = rt::path::join(&[home, "login-tools"]);
+    sync::mkdir(&tools, MkdirOptions::RECURSIVE).unwrap();
+    sync::mkdir(&rt::path::join(&[home, ".local", "bin"]), MkdirOptions::RECURSIVE).unwrap();
+    sync::symlink(&node_path(), &format!("{tools}/node")).unwrap();
+    for tool in LOGIN_TOOLS {
+        let found = ["/bin", "/usr/bin"].map(|dir| format!("{dir}/{tool}")).into_iter().find(|file| sync::exists(file));
+        sync::symlink(&found.unwrap_or_else(|| panic!("no {tool} on this machine")), &format!("{tools}/{tool}")).unwrap();
+    }
+    let shell = rt::path::join(&[home, "sh"]);
+    write_executable(&shell, &format!("#!/bin/sh\nprintf \"%s\" \"{tools}\"\n"));
+    shell
+}
+
+/// Takes the system bin dirs a launch looks in beside the login PATH off every command's PATH, for a box that must have no CLI.
+pub fn hide_host_bin_dirs(connection: &LocalBoxConnection) {
+    let exec = connection.exec.borrow().clone();
+    connection.exec.replace(Rc::new(move |mut options: BoxExecOptions| {
+        if let Some(path) = options.env.as_mut().and_then(|env| env.get_mut("PATH")) {
+            *path = path.split(':').filter(|dir| !["/usr/local/bin", "/opt/homebrew/bin"].contains(dir)).collect::<Vec<_>>().join(":");
+        }
+        exec(options)
+    }));
+}
+
 // A fixture replay peer
 
 /// What a replay peer does beyond its fixture.
@@ -813,7 +780,6 @@ pub fn write_replay_peer(fixture: &str, extras: ReplayPeerExtras) -> Result<Repl
     let config = Config { fixture, log_path: &log_path, extras };
     sync::write_file(&rt::path::join(&[&dir, "config.json"]), json::stringify(&config))?;
     let bin = rt::path::join(&[&dir, "peer.mjs"]);
-    sync::write_file(&bin, REPLAY_PEER_SOURCE)?;
-    sync::chmod(&bin, 0o755)?;
+    write_executable(&bin, REPLAY_PEER_SOURCE);
     Ok(ReplayPeer { bin, log_path, dir })
 }

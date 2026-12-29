@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{FsParquetResponse, ParquetColumn};
 use parquet_js::{
-    AsyncBuffer, FileMetaData, MetadataOptions, Object, ReadOptions, SchemaTree, Value, async_buffer_from_file, compressors, parquet_metadata_async,
+    AsyncBuffer, FileMetaData, MetadataOptions, Object, ReadOptions, SchemaTree, Value, async_buffer_from_file, parquet_metadata_async,
     parquet_read_objects, parquet_schema,
 };
 use rt::{Error, ErrorClass, Result, date::Date, fs, intl, json, num, str16};
@@ -19,7 +19,7 @@ const DEFAULT_LIMIT: i64 = 200;
 const MAX_LIMIT: i64 = 1000;
 /// Sorting materializes one full column + an index permutation: cap the rows.
 const MAX_SORT_ROWS: i64 = 2_000_000;
-const CELL_MAX_CHARS: i64 = 500;
+const CELL_MAX_CHARS: usize = 500;
 const BYTES_PREVIEW: usize = 32;
 
 /// Bad request (unknown sort column, too many rows to sort) → HTTP 400.
@@ -179,7 +179,7 @@ fn type_label(node: &SchemaTree) -> &'static str {
 async fn read_rows(file: &dyn AsyncBuffer, metadata: &FileMetaData, start: i64, end: i64) -> Result<Vec<Object>> {
     // A corrupt row count below zero reads nothing.
     let (start, end) = (start.max(0) as u64, end.max(0) as u64);
-    let options = ReadOptions { metadata: Some(metadata), row_start: Some(start), row_end: Some(end), compressors: Some(compressors), ..Default::default() };
+    let options = ReadOptions { metadata: Some(metadata), row_start: Some(start), row_end: Some(end), ..Default::default() };
     parquet_read_objects(file, options).await
 }
 
@@ -200,7 +200,7 @@ impl View<'_> {
         if let Some(order) = cached {
             return Ok(order);
         }
-        let options = ReadOptions { metadata: Some(self.metadata), columns: Some(&[column]), compressors: Some(compressors), ..Default::default() };
+        let options = ReadOptions { metadata: Some(self.metadata), columns: Some(&[column]), ..Default::default() };
         let values = parquet_read_objects(self.file, options).await?;
         let rows = self.metadata.num_rows;
         let rows = u32::try_from(rows).map_err(|_| Error::range_error(format!("Invalid typed array length: {rows}")))?;
@@ -229,7 +229,6 @@ impl View<'_> {
     /// rows needed are taken out of it, and the group is dropped before the next: peak memory is O(one row group + limit rows). The last
     /// group decompressed is retained across calls (the single-slot cache), so scrolling a contiguous sorted window is near-free.
     async fn read_rows_by_index(&self, indices: &[u32], first_column: &str) -> Result<Vec<Object>> {
-        let missing = |key: &str| Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"));
         // Cumulative row offsets so a row index maps to its row group.
         let mut bounds = Vec::new();
         let mut acc: i64 = 0;
@@ -253,7 +252,7 @@ impl View<'_> {
         let mut result: IndexMap<i64, Option<Object>> = IndexMap::new();
         let mut last = None;
         for (group_index, rows) in by_group {
-            let &(start, end) = bounds.get(group_index).ok_or_else(|| missing("start"))?;
+            let &(start, end) = bounds.get(group_index).ok_or_else(|| Error::undefined_read("start"))?;
             let group_rows = match &seed {
                 Some((seeded, rows)) if *seeded == group_index => rows.clone(),
                 _ => Rc::new(read_rows(self.file, self.metadata, start, end).await?),
@@ -267,7 +266,7 @@ impl View<'_> {
             ROW_GROUP_SLOT.set(Some(RowGroupSlot { path: self.path.clone(), mtime_ms: self.mtime_ms, group_index, rows }));
         }
         // A footer that promises more rows than its groups hold.
-        indices.iter().map(|row| result.get(&i64::from(*row)).cloned().flatten().ok_or_else(|| missing(first_column))).collect()
+        indices.iter().map(|row| result.get(&i64::from(*row)).cloned().flatten().ok_or_else(|| Error::undefined_read(first_column))).collect()
     }
 }
 
@@ -300,7 +299,7 @@ fn serialize_cell(value: &Value) -> json::Value {
         Value::Number(n) if n.is_finite() => json::number(*n),
         Value::Number(n) => num::to_string(*n).into(),
         Value::Bool(b) => (*b).into(),
-        Value::String(s) => cap_string(s),
+        Value::String(s) => str16::excerpt(s, CELL_MAX_CHARS).into(),
         Value::BigInt(n) => match i64::try_from(*n) {
             Ok(n) if (num::MIN_SAFE_INTEGER..=num::MAX_SAFE_INTEGER).contains(&n) => n.into(),
             _ => n.to_string().into(),
@@ -316,13 +315,9 @@ fn serialize_cell(value: &Value) -> json::Value {
                 Value::Bytes(bytes) => Some(Value::string(format!("0x…({}B)", bytes.len()))),
                 _ => None,
             });
-            cap_string(&text.ok().flatten().unwrap_or_else(|| value.to_js_string()))
+            str16::excerpt(&text.ok().flatten().unwrap_or_else(|| value.to_js_string()), CELL_MAX_CHARS).into()
         }
     }
-}
-
-fn cap_string(s: &str) -> json::Value {
-    if str16::len(s) as i64 > CELL_MAX_CHARS { format!("{}…", str16::slice(s, 0, CELL_MAX_CHARS)).into() } else { s.into() }
 }
 
 #[cfg(test)]

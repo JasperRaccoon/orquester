@@ -73,6 +73,24 @@ pub async fn discard_upload(path: &str) {
     let _ = fs::unlink(path).await;
 }
 
+/// How often "rename" (keep both) looks for a free name when uploads race for each one it finds.
+pub const MAX_UPLOAD_RENAME_ATTEMPTS: usize = 100;
+
+/// The next `name (n).ext` beside `desired` (n = 1, 2, …) that `is_free` accepts. Backs the upload routes' "rename" (keep-both) conflict
+/// resolution. A leading-dot name (".env") is kept whole: its dot is not an extension.
+pub async fn next_available_name(desired: &str, is_free: impl AsyncFn(&str) -> Result<bool>) -> Result<String> {
+    let (dir, base) = (rt::path::dirname(desired), rt::path::basename(desired));
+    let (stem, ext) = base.split_at(base.rfind('.').filter(|dot| *dot > 0).unwrap_or(base.len()));
+    let mut n = 1_i64;
+    loop {
+        let candidate = rt::path::join(&[&dir, &format!("{stem} ({n}){ext}")]);
+        if is_free(&candidate).await? {
+            return Ok(candidate);
+        }
+        n += 1;
+    }
+}
+
 /// Stream the raw request body into `path` (created exclusively, `mode` if given), counting bytes and aborting the moment
 /// `MAX_UPLOAD_BYTES` is exceeded. Resolves with the byte count. On ANY failure (cap, client abort, ENOSPC, …) the partial file is
 /// unlinked before the error propagates.

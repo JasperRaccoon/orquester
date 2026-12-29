@@ -23,7 +23,6 @@ test("an answer is a little-endian header length, the JSON header, then the acce
   assert.equal(reply.header.status, "frame");
   assert.equal(reply.header.key, true);
   assert.deepEqual(reply.header.record, FIXTURE_AVCC);
-  assert.equal(reply.header.sourceWidth, 1290);
   assert.deepEqual(reply.payload, FIXTURE_KEY_AU);
 
   const error = decodeScreenReply(encodeScreenReply({ id: 2, error: { code: "codec_unavailable", message: "no encoder" } }));

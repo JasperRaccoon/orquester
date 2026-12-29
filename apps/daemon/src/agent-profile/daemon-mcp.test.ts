@@ -1,31 +1,28 @@
 /**
- * Daemon-pointing MCP detection (unified MCP design 2026-10-15 §12.1, §14.2.8): bearer and URL
- * matches, the `orquester` name, every CLI's config shape, user configs of the system home and of
- * every managed account home, project-level configs, the per-project filter, and the routes —
- * which never echo a credential.
+ * Daemon-pointing MCP detection: bearer and URL matches, the `orquester`
+ * name, every CLI's config shape, user configs of the system home and of
+ * every managed account home, project-level configs, the per-project
+ * filter, and the routes — which never echo a credential.
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import Fastify from "fastify";
 import type { DaemonPointingServer } from "@orquester/api";
-import type { AgentHomes } from "./adapters/types.ts";
-import { codexLoadingHomes, DaemonMcpDetector, listProjectDirs, pointingReason, registerDaemonMcpServersRoutes, urlReachesDaemon, type DaemonMcpIdentity } from "./daemon-mcp.ts";
+import { write } from "../fs-testing.ts";
+import { testServer } from "../server-testing.ts";
+import { DaemonMcpDetector, listProjectDirs, pointingReason, registerDaemonMcpServersRoutes, urlReachesDaemon, type DaemonMcpIdentity } from "./daemon-mcp.ts";
+import { resolveAgentHomes } from "./homes.ts";
 
 const BEARER = "dXNlcjokMmEkMTIkc2VjcmV0LWhhc2g="; // base64("user:$2a$12$secret-hash")
 const PORT = 47831;
 
-function identity(over: Partial<DaemonMcpIdentity> = {}): DaemonMcpIdentity & { verified: string[] } {
-  const verified: string[] = [];
+function identity(over: Partial<DaemonMcpIdentity> = {}): DaemonMcpIdentity {
   return {
-    verified,
-    verifyBearer: (token) => {
-      verified.push(token);
-      return token === BEARER;
-    },
+    verifyBearer: (token) => token === BEARER,
     httpPort: () => PORT,
     publicOrigins: () => ["https://orq.example.com"],
     env: (name) => ({ ORQ_TOKEN: BEARER, OTHER: "nothing" } as Record<string, string>)[name],
@@ -33,18 +30,10 @@ function identity(over: Partial<DaemonMcpIdentity> = {}): DaemonMcpIdentity & { 
   };
 }
 
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
-}
-
 async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-daemon-mcp-")));
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   const other = join(workspaces, "acme", "web");
@@ -131,7 +120,7 @@ test("detect: every CLI's user config shape in the system home", async (t) => {
   assert.equal(servers.find((s) => s.agent === "grok" && s.name === "g")?.allHomes, undefined, "a Grok config.toml server stays in its home");
 });
 
-test("detect: every managed account home, each file read once, and project-level configs (all projects or one)", async (t) => {
+test("detect: every managed account home, a file shared through symlinks under each of them, and project-level configs (all projects or one)", async (t) => {
   const fx = await fixture();
   t.after(() => rm(fx.root, { recursive: true, force: true }));
   const claudeAccount = join(fx.accounts, "claude", "acc1", "home");
@@ -144,6 +133,8 @@ test("detect: every managed account home, each file read once, and project-level
   await write(join(fx.project, ".mcp.json"), JSON.stringify({ mcpServers: { proj: { type: "http", url: "http://localhost:47831/mcp" } } }));
   await write(join(fx.project, ".codex", "config.toml"), `[mcp_servers.pc]\nurl = "https://orq.example.com/mcp"\n`);
   await write(join(fx.project, ".grok", "config.toml"), `[mcp_servers.pg]\nheaders = { Authorization = "Bearer ${BEARER}" }\nurl = "https://x.example/mcp"\n`);
+  await mkdir(join(fx.other, ".grok"), { recursive: true });
+  await symlink(join(fx.project, ".grok", "config.toml"), join(fx.other, ".grok", "config.toml"));
   await write(join(fx.other, "opencode.json"), JSON.stringify({ mcp: { po: { type: "remote", url: "http://localhost:47831/mcp" } } }));
   await write(join(fx.other, ".mcp.json"), "{ not json");
   const detector = new DaemonMcpDetector(identity(), {
@@ -155,15 +146,19 @@ test("detect: every managed account home, each file read once, and project-level
   assert.deepEqual(byKey(await detector.detect()), [
     "claude|acc1|user||mine|url",
     `claude|system|project|${fx.project}|proj|url`,
+    "codex|acc2|user||shared|url",
     "codex|system|user||shared|url",
     `codex|system|project|${fx.project}|pc|url`,
     `grok|system|project|${fx.project}|pg|bearer`,
+    `grok|system|project|${fx.other}|pg|bearer`,
     `opencode|system|project|${fx.other}|po|url`
   ].sort());
   // A chat's manifest asks for its own project only: user configs plus that project's files.
   assert.deepEqual(byKey(await detector.detect({ projectPath: fx.other })), [
     "claude|acc1|user||mine|url",
+    "codex|acc2|user||shared|url",
     "codex|system|user||shared|url",
+    `grok|system|project|${fx.other}|pg|bearer`,
     `opencode|system|project|${fx.other}|po|url`
   ].sort());
 });
@@ -176,7 +171,8 @@ test("routes: GET lists flagged servers on both transports; the socket-only chec
   const local = Fastify({ logger: false });
   const remote = Fastify({ logger: false });
   t.after(async () => { await local.close(); await remote.close(); });
-  registerDaemonMcpServersRoutes(local, { detector, mode: "local", current: async (_agent, id) => (id === "mcp:o" ? { name: "o", values: [BEARER], envRefs: [] } : null) });
+  registerDaemonMcpServersRoutes(local, { detector, mode: "local", current: async (_agent, id, replaced) =>
+    id === "mcp:o" ? { name: "o", url: "http://localhost:47831/mcp", values: replaced.headers?.includes("Authorization") ? [] : [BEARER], envRefs: [] } : id === "mcp:ref" ? { name: "ref", values: [], envRefs: ["ORQ_TOKEN"] } : null });
   registerDaemonMcpServersRoutes(remote, { detector, mode: "remote" });
   for (const app of [local, remote]) {
     const res = await app.inject({ method: "GET", url: "/api/agent-profile/daemon-mcp-servers" });
@@ -189,9 +185,30 @@ test("routes: GET lists flagged servers on both transports; the socket-only chec
   assert.equal((await check(remote, { agent: "claude", name: "o" })).statusCode, 404, "the check is socket-only");
   assert.deepEqual((await check(local, { agent: "claude", name: "o", values: ["nothing"] })).json(), { reason: null });
   assert.deepEqual((await check(local, { agent: "claude", id: "mcp:o", name: "o", values: ["nothing"] })).json(), { reason: "bearer" });
+  // Moved between stdio and remote: the current URL and values go, the environment references stay.
+  assert.deepEqual((await check(local, { agent: "claude", id: "mcp:o", name: "o", transportSwitched: true })).json(), { reason: null });
+  assert.deepEqual((await check(local, { agent: "claude", id: "mcp:ref", name: "ref", transportSwitched: true })).json(), { reason: "bearer" });
+  // The update removes the header that holds the credential.
+  assert.deepEqual((await check(local, { agent: "claude", id: "mcp:o", name: "o", url: "https://x.example/mcp", replaced: { headers: ["Authorization"] } })).json(), { reason: null });
   assert.deepEqual((await check(local, { agent: "claude", name: "z", url: "http://localhost:47831/mcp" })).json(), { reason: "url" });
-  const bad = await check(local, { agent: "claude", name: "o", values: [1] });
-  assert.equal(bad.statusCode, 400);
+  assert.deepEqual((await check(local, { agent: "codex", name: "z", envRefs: ["OTHER", "ORQ_TOKEN"] })).json(), { reason: "bearer" });
+  for (const bad of [{ values: [1] }, { envRefs: "ORQ_TOKEN" }, { replaced: { env: "ORQ_TOKEN" } }]) assert.equal((await check(local, { agent: "claude", name: "o", ...bad })).statusCode, 400);
+});
+
+test("a server on this daemon's ORQUESTER_PUBLIC_URL is the daemon's own", async (t) => {
+  const fx = await fixture();
+  const before = process.env.ORQUESTER_PUBLIC_URL;
+  process.env.ORQUESTER_PUBLIC_URL = " https://orq.example.com ";
+  const app = testServer(fx.root, {}, "local");
+  t.after(async () => {
+    if (before === undefined) delete process.env.ORQUESTER_PUBLIC_URL;
+    else process.env.ORQUESTER_PUBLIC_URL = before;
+    await app.close();
+    await rm(fx.root, { recursive: true, force: true });
+  });
+  const reasonOf = async (url: string) => (await app.inject({ method: "POST", url: "/api/agent-profile/daemon-mcp-servers/check", payload: { agent: "claude", name: "x", url } })).json();
+  assert.deepEqual(await reasonOf("https://orq.example.com/mcp"), { reason: "url" });
+  assert.deepEqual(await reasonOf("https://other.example.com/mcp"), { reason: null });
 });
 
 test("a projectPath filter must realpath inside the workspaces root; outside (or through a symlink out) it is refused, never read", async (t) => {
@@ -258,22 +275,6 @@ test("a chat in a subdirectory: every directory from the project down to its cwd
   const ok = await get(`projectPath=${encodeURIComponent(fx.project)}&cwd=${encodeURIComponent(cwd)}`);
   assert.equal(ok.statusCode, 200);
   assert.ok((ok.json() as { servers: DaemonPointingServer[] }).servers.some((server) => server.name === "cwdOpencode"));
-});
-
-test("codexLoadingHomes: Codex's own trust rules (probed on 0.159.0)", () => {
-  const trust = (entries: Record<string, string>) => [{ home: "system", levels: new Map(Object.entries(entries)) }];
-  const P = "/w/acme/api";
-  // In a git repository: each directory from its root down to the cwd, by its own entry, else the root's.
-  assert.deepEqual(codexLoadingHomes(`${P}/sub`, `${P}/sub/deeper`, P, trust({ [P]: "trusted" })), ["system"]);
-  assert.deepEqual(codexLoadingHomes(P, `${P}/sub/deeper`, P, trust({ [`${P}/sub`]: "trusted" })), [], "an inner directory's trust is not the root's");
-  assert.deepEqual(codexLoadingHomes(`${P}/sub/deeper`, `${P}/sub/deeper`, P, trust({ [`${P}/sub`]: "trusted" })), [], "nor its children's");
-  assert.deepEqual(codexLoadingHomes(`${P}/sub`, `${P}/sub/deeper`, P, trust({ [P]: "trusted", [`${P}/sub`]: "untrusted" })), [], "an explicit untrusted wins");
-  assert.deepEqual(codexLoadingHomes(`${P}/docs`, `${P}/sub`, P, trust({ [P]: "trusted" })), [], "never a sibling of the cwd");
-  // Outside a repository: the cwd's directory alone, by its own entry.
-  assert.deepEqual(codexLoadingHomes(P, `${P}/sub`, undefined, trust({ [P]: "trusted" })), []);
-  assert.deepEqual(codexLoadingHomes(`${P}/sub`, `${P}/sub`, undefined, trust({ [`${P}/sub`]: "trusted" })), ["system"]);
-  // No entry (or an unreadable table): nothing loads it.
-  assert.deepEqual(codexLoadingHomes(P, P, P, trust({})), []);
 });
 
 test("a project reached through a symlink: its link path's ancestors are read for Codex too; listing follows project links only", async (t) => {

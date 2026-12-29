@@ -1,5 +1,5 @@
 /**
- * The embed's CSS inside its shadow roots (design §5.7).
+ * The embed's CSS inside its shadow roots.
  *
  * - The base sheet (`styles.css`: Tailwind, agent-chat.css and the colour
  *   schemes, rewritten for a shadow root) is adopted by `adoptEmbedStyles`.
@@ -15,12 +15,10 @@
  * Nothing here touches the host page except that one `<style>` of font faces.
  */
 
+import { CLIENT_BUILD } from "../../../../packages/ui/src/lib/connection/client-info";
+
 import { absoluteUrls, splitFontFaces } from "./font-faces";
 import baseCss from "./styles.css?inline";
-
-declare const __ORQUESTER_BUILD__: string | undefined;
-
-const BUILD = typeof __ORQUESTER_BUILD__ === "string" && __ORQUESTER_BUILD__ ? __ORQUESTER_BUILD__ : "unknown";
 
 /** One stylesheet's text, and its constructed sheet once one was needed. */
 interface EmbedSheet {
@@ -48,10 +46,10 @@ function constructable(): boolean {
 function declareFonts(fontFaces: string): void {
   if (!fontFaces || declaredFonts.has(fontFaces) || typeof document === "undefined") return;
   declaredFonts.add(fontFaces);
-  let style = document.head.querySelector<HTMLStyleElement>(`style[data-orquester-embed-fonts="${CSS.escape(BUILD)}"]`);
+  let style = document.head.querySelector<HTMLStyleElement>(`style[data-orquester-embed-fonts="${CSS.escape(CLIENT_BUILD)}"]`);
   if (!style) {
     style = document.createElement("style");
-    style.dataset.orquesterEmbedFonts = BUILD;
+    style.dataset.orquesterEmbedFonts = CLIENT_BUILD;
     document.head.append(style);
   }
   // Another copy of this same build (a second import) may have declared it already.

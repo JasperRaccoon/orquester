@@ -1,11 +1,12 @@
 import { strict as assert } from "node:assert";
 import type { IncomingHttpHeaders } from "node:http";
-import { connect as connectTcp, type AddressInfo } from "node:net";
+import { connect as connectTcp, type AddressInfo, type Socket } from "node:net";
 import { test, type TestContext } from "node:test";
 import websocketPlugin from "@fastify/websocket";
 import Fastify from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
 import { desktopRoutes } from "@orquester/api";
+import { closeOf, opened } from "../ws-testing.ts";
 import type { DesktopAudioHub } from "./audio.ts";
 import { VoxlUnavailableError, type VoxlLease } from "./voxl-streams.ts";
 import { registerDesktopWsRoutes, type DesktopWsDeps } from "./ws-routes.ts";
@@ -22,7 +23,7 @@ interface FakeVoxl {
   /** The upgrade requests' headers, in order. */
   upgrades: IncomingHttpHeaders[];
   nextClient(): Promise<WebSocket>;
-  lease(password?: string): VoxlLease & { released: Promise<void> };
+  lease(password?: string): VoxlLease & { released: Promise<void>; /** The relay's connection to voxl. */ dialed: Promise<Socket> };
 }
 
 async function fakeVoxl(t: TestContext): Promise<FakeVoxl> {
@@ -70,16 +71,22 @@ async function fakeVoxl(t: TestContext): Promise<FakeVoxl> {
     lease: (password = PASSWORD) => {
       let onRelease!: () => void;
       const released = new Promise<void>((resolve) => (onRelease = resolve));
+      let onDialed!: (socket: Socket) => void;
+      const dialed = new Promise<Socket>((resolve) => (onDialed = resolve));
       return {
         port,
         password,
         connect: () =>
           new Promise((resolve, reject) => {
-            const socket = connectTcp({ host: "127.0.0.1", port }, () => resolve(socket));
+            const socket = connectTcp({ host: "127.0.0.1", port }, () => {
+              onDialed(socket);
+              resolve(socket);
+            });
             socket.once("error", reject);
           }),
         release: onRelease,
-        released
+        released,
+        dialed
       };
     }
   };
@@ -104,17 +111,6 @@ async function startApp(t: TestContext, deps: Partial<DesktopWsDeps>): Promise<n
 }
 
 const voxlUrl = (port: number, token = TOKEN) => `ws://127.0.0.1:${port}${desktopRoutes.voxlSocket(DESKTOP_ID)}?token=${encodeURIComponent(token)}`;
-
-function closeOf(client: WebSocket): Promise<{ code: number; reason: string }> {
-  return new Promise((resolve) => client.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
-}
-
-function opened(client: WebSocket): Promise<void> {
-  return new Promise((resolve, reject) => {
-    client.once("open", () => resolve());
-    client.once("error", reject);
-  });
-}
 
 /** The next `count` messages on `ws`, as they arrived. */
 function messages(ws: WebSocket, count: number): Promise<Array<{ data: Buffer; binary: boolean }>> {
@@ -221,6 +217,11 @@ test("voxl relay: every frame arrives intact and in order through a viewer that 
   const upstream = await voxl.nextClient();
   // 48 MiB in 1 MiB frames while the viewer reads nothing: far past the relay's 8 MiB mark, so the
   // relay pauses voxl's socket and must resume it as the viewer drains.
+  const relayed = await lease.dialed;
+  const stalled = new Promise<string>((resolve) => {
+    // A pause that outlives the turn is the relay's own: the WebSocket parser ends its pauses at once.
+    relayed.on("data", () => setTimeout(() => relayed.isPaused() && resolve("paused"), 0));
+  });
   const FRAMES = 48;
   const frame = (i: number) => Buffer.alloc(1024 * 1024, i);
   client.pause();
@@ -228,6 +229,7 @@ test("voxl relay: every frame arrives intact and in order through a viewer that 
   const sent = Promise.all(
     Array.from({ length: FRAMES }, (_, i) => new Promise<void>((resolve, reject) => upstream.send(frame(i), (error) => (error ? reject(error) : resolve()))))
   );
+  assert.equal(await Promise.race([stalled, sent.then(() => "read everything")]), "paused");
   client.resume();
   const got = await received;
   await sent;

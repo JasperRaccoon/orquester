@@ -7,6 +7,8 @@
  */
 
 import type { UsageBreakdownMode, UsageRangeOption, UsageTab } from "../components/usage/types";
+import { browserStorage } from "./browser-storage";
+import { asRecord } from "./json-record";
 
 export interface UsageViewPrefs {
   tab: UsageTab;
@@ -39,7 +41,7 @@ function agentList(value: unknown): string[] {
 }
 
 function sanitize(raw: unknown): UsageViewPrefs {
-  const record = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const record = asRecord(raw) ?? {};
   return {
     tab: oneOf(TABS, record.tab, USAGE_VIEW_PREFS_DEFAULT.tab),
     range: oneOf(RANGES, record.range, USAGE_VIEW_PREFS_DEFAULT.range),
@@ -48,19 +50,11 @@ function sanitize(raw: unknown): UsageViewPrefs {
   };
 }
 
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
 /** The saved prefs, each field falling back to its default when missing or invalid. */
 export function readUsageViewPrefs(): UsageViewPrefs {
   let raw: unknown = undefined;
   try {
-    const text = storage()?.getItem(STORAGE_KEY);
+    const text = browserStorage()?.getItem(STORAGE_KEY);
     if (text) raw = JSON.parse(text);
   } catch {
     raw = undefined; // unreadable or corrupt JSON → defaults
@@ -70,7 +64,7 @@ export function readUsageViewPrefs(): UsageViewPrefs {
 
 export function writeUsageViewPrefs(prefs: UsageViewPrefs): void {
   try {
-    storage()?.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    browserStorage()?.setItem(STORAGE_KEY, JSON.stringify(prefs));
   } catch {
     /* storage full or unavailable — the choice stays in memory only */
   }

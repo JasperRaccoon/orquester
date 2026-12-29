@@ -1,29 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Tmux, tmuxAvailable, tmuxVersionOk } from "./tmux.ts";
+import { makeTestTmux } from "./tmux.testing.ts";
+import { Tmux } from "./tmux.ts";
 
-// The desktop helpers (desktop spec §5.2): listServiceSessions, newServiceWindow,
+// The desktop helpers: listServiceSessions, newServiceWindow,
 // listServiceWindows — against a throwaway `-S` server, never the daemon's.
 
-async function makeTestTmux(t: any): Promise<Tmux | null> {
-  if (!tmuxAvailable() || !tmuxVersionOk()) {
-    return null;
-  }
-  const dir = await mkdtemp(join(tmpdir(), "orq-tmux-win-"));
-  const socket = join(dir, "tmux.sock");
-  t.after(async () => {
-    await new Promise<void>((resolve) => execFile("tmux", ["-S", socket, "kill-server"], () => resolve()));
-    await rm(dir, { recursive: true, force: true });
-  });
-  return new Tmux(socket);
-}
-
 test("service windows: named first window, extra windows, pane pids", async (t) => {
-  const tmux = await makeTestTmux(t);
+  const tmux = await makeTestTmux(t, "orq-tmux-win-");
   if (!tmux) return t.skip("no tmux");
   await tmux.newServiceSession({
     name: "orqsvc-desktop-a",
@@ -66,7 +52,7 @@ test("service window helpers keep the orqsvc- guard", async () => {
 });
 
 test("listServiceSessions is empty when no server runs", async (t) => {
-  const tmux = await makeTestTmux(t);
+  const tmux = await makeTestTmux(t, "orq-tmux-win-");
   if (!tmux) return t.skip("no tmux");
   assert.deepEqual(await tmux.listServiceSessions("orqsvc-desktop-"), []);
 });

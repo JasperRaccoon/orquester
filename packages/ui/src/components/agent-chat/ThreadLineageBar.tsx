@@ -5,6 +5,7 @@ import type { SessionSummary } from "@orquester/api";
 import { agentAdapterLabel } from "@orquester/api/agent-chat";
 
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import {
   lineageChildStatus,
   lineageChildren,
@@ -22,9 +23,9 @@ export interface LineageNotice {
 }
 
 /**
- * The thread's relations, over its timeline (thread lineage, spec 2026-10-14
- * §6): for a child, "Forked from <title>" / "Delegated by <title>" / "Opened
- * by <title>" (a chat another chat's agent opened, unified MCP §4.1) — the
+ * The thread's relations, over its timeline:
+ * for a child, "Forked from <title>" / "Delegated by <title>" / "Opened
+ * by <title>" (a chat another chat's agent opened) — the
  * title opens the parent — and "Merge back", which sends the parent the
  * fork's result (its last answer, editable first); for a parent, its forks
  * and delegated tasks, each with what it is doing, each opening its tab.
@@ -259,6 +260,7 @@ export function ThreadLineageBar({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
+              if (isComposingKey(event)) return;
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
                 submit();

@@ -1,5 +1,6 @@
 //! Port of apps/daemon/src/agent-account-paths.ts
-use rt::path::{SEP, join};
+use orq_config_3::config_pkg::AgentAccountAgent;
+use rt::path::join;
 use rt::{ErrorClass, Regex, Result, fs, re, str16};
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -10,6 +11,14 @@ pub const ACCOUNT_MARKER: &str = ".orq-account";
 /// What a managed account's id looks like (`randomUUID`): one safe path segment, its home's directory name.
 pub static ACCOUNT_ID_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| re!(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").clone());
+
+/// The file each CLI keeps its login in, inside the account home: TS `CREDENTIAL_FILENAME[agent]`.
+pub const fn credential_filename(agent: AgentAccountAgent) -> &'static str {
+    match agent {
+        AgentAccountAgent::Claude => ".credentials.json",
+        AgentAccountAgent::Codex | AgentAccountAgent::Grok => "auth.json",
+    }
+}
 
 /// An account operation the daemon refuses; `message` is shown to the user as is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,11 +53,8 @@ pub async fn assert_owned_account_home(accounts_dir: &str, agent: &str, id: &str
     let real_root = fs::realpath(accounts_dir).await?;
     let expected = join(&[&real_root, agent, id, "home"]);
     let real_home = fs::realpath(home).await?;
-    if real_home != expected && !real_home.starts_with(&format!("{expected}{SEP}")) {
-        return Err(AgentAccountError::new(format!("Account home is outside the accounts dir: {agent}/{id}")).into());
-    }
     if real_home != expected {
-        return Err(AgentAccountError::new(format!("Account home path shape is wrong: {agent}/{id}")).into());
+        return Err(AgentAccountError::new(format!("Account home is outside the accounts dir: {agent}/{id}")).into());
     }
     let Ok(marker) = fs::read_file_to_string(&join(&[home, ACCOUNT_MARKER])).await else {
         return Err(AgentAccountError::new(format!("Account marker missing: {agent}/{id}")).into());

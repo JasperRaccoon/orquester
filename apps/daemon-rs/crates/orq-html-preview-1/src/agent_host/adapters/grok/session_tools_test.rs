@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/session-tools.test.ts
 //!
-//! Grok's `orquester` session-tool wiring, pure parts (design 2026-10-14 §1.2–§1.4): the ACP `mcpServers` entry and `_meta.rules`, the recognition of
+//! Grok's `orquester` session-tool wiring, pure parts: the ACP `mcpServers` entry and `_meta.rules`, the recognition of
 //! a session tool's call, and the raw-frame redaction of its credential.
 use super::fixtures::{agent_frames, read_capture};
 use indexmap::IndexSet;
@@ -8,7 +8,7 @@ use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::{
     GrokSessionToolsLaunch, GrokToolCallView, grok_session_mcp_servers, grok_session_meta, grok_session_tool_name, is_grok_session_tool_call,
 };
 use orq_adapter_grok_3::agent_host::adapters::grok::acp::redact::{RedactAcpOptions, redact_acp_frame};
-use rt::json;
+use rt::json::{self, with};
 use serde_json::{Value, json};
 
 fn launch() -> GrokSessionToolsLaunch {
@@ -32,13 +32,6 @@ fn name_after(call: &Value, uses_tool: bool) -> Option<String> {
     name
 }
 
-/// `{ ...base, ...overrides }`.
-fn with(base: &Value, overrides: Value) -> Value {
-    let mut merged = base.clone();
-    json::spread(merged.as_object_mut().unwrap(), &overrides);
-    merged
-}
-
 /// the mcpServers entry is ACP http, named orquester, with the bearer as a header
 #[test]
 fn the_mcp_servers_entry() {
@@ -52,7 +45,7 @@ fn the_mcp_servers_entry() {
     assert_eq!(json::to_value(&grok_session_mcp_servers(None, None)), json!([]));
 }
 
-/// a denied server is shadowed by a same-named entry on the inert endpoint (§12.1; never our own name)
+/// a denied server is shadowed by a same-named entry on the inert endpoint (never our own name)
 #[test]
 fn a_denied_server_is_shadowed() {
     let launch = GrokSessionToolsLaunch {

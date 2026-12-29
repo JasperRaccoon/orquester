@@ -7,6 +7,7 @@ import test from "node:test";
 import { onPath } from "../../../archive.ts";
 import { FsSearchError } from "../../../search.ts";
 import type { BoxProcess } from "../../contracts.ts";
+import { boxTools } from "./exec.ts";
 import { BoxProjectFs } from "./project-fs.ts";
 import { listBoxProjectFiles, searchBoxProjectFiles } from "./search.ts";
 import { boxDiskConnection, type BoxDiskConnection } from "./test-box.ts";
@@ -86,4 +87,22 @@ test("the max-results cap stops ripgrep early and reports the limit", { skip: !o
   assert.equal(result.totalMatches, 5);
   assert.equal(result.limitHit, true);
   assert.equal(result.tool, "rg");
+});
+
+test("a tool probe cut off by a dropped link is reported and asked again, not taken for a box without tools", async (t) => {
+  const { fs, connection } = await setup(t, 0);
+  const exec = connection.exec.bind(connection);
+  connection.exec = (options) => {
+    connection.exec = exec;
+    const proc = exec({ ...options, command: "sleep", args: ["600"] });
+    setImmediate(() => {
+      connection.setConnected(false);
+      proc.kill("SIGHUP");
+    });
+    return proc;
+  };
+  await assert.rejects(boxTools(fs), { code: "BOX_NOT_READY" });
+  connection.setConnected(true);
+  const other = await setup(t, 0);
+  assert.deepEqual(await boxTools(fs), await boxTools(other.fs));
 });

@@ -258,11 +258,5 @@ export function createDeviceMotion(options: { choose: (rotation: Quaternion) => 
           (drag !== null && (rotation.angleTo(target) > 0.0005 || velocity.length() > 0.005)))
       );
     },
-    reset(next: Quaternion, now: number) {
-      advance(now);
-      drag = null;
-      spin = null;
-      beginSpring(next, now);
-    },
   };
 }

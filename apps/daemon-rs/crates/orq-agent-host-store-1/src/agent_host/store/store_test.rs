@@ -1,23 +1,24 @@
 //! Port of apps/daemon/src/agent-host/store/store.test.ts
 //!
-//! Thread store durability (spec §5.1): the sequence, the torn trailing line, a corrupt `meta.json`, one bad thread never touching another,
+//! Thread store durability: the sequence, the torn trailing line, a corrupt `meta.json`, one bad thread never touching another,
 //! the atomic head checkpoint, the receipt ring and the attachment rules.
 use super::store_testing::{
     activity, append, appending, assert_fails, created, created_payload, event, events_path_of, head_of, hours_from_now, open, options, read,
-    read_json, say, seqs, size_of, thread_dir, with_files,
+    say, seqs, size_of, thread_dir, with_files,
 };
 use super::{AgentThreadStore, ThreadStoreOptions, create_thread_store};
 use orq_agent_host_1::agent_host::services::{
-    AppendInput, AppendReceipt, AppendableDomainEvent, AttachmentPutInput, LoadHeadOptions, PruneAttachmentsInput,
+    AppendInput, AppendReceipt, AppendableDomainEvent, AttachmentPutInput, CopyPagesOptions, LoadHeadOptions, PruneAttachmentsInput,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AttachmentRef, CommandReceipt, CommandReceiptError, CommandReceiptStatus, ContinueAfterRestart, ThreadItem, fold_thread,
+    AttachmentRef, CommandReceipt, CommandReceiptError, CommandReceiptStatus, ContinueAfterRestart, ThreadForkStrategy, ThreadHead, ThreadItem, fold_thread,
 };
-use rt::fs::{FileTime, sync};
+use rt::fs::{FileTime, MkdirOptions, RmOptions, sync};
 use rt::json::{self, Value};
-use rt::testing::{TempDir, fail_file_calls, temp_dir};
+use rt::testing::{TempDir, fail_file_calls, read_json, temp_dir};
 use rt::{Error, path, time};
 use serde_json::json;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 type Store = Rc<dyn AgentThreadStore>;
@@ -88,7 +89,7 @@ async fn concurrent_appends_never_reuse_a_sequence() {
 /// a first-touch read racing a first-touch append never re-uses a seq
 #[rt::test]
 async fn first_touch_race_never_reuses_a_seq() {
-    // Q1 #2: marking a thread loaded BEFORE its disk reads let a read that arrived in that window answer `seq: 0`, and the queued append stamped
+    // marking a thread loaded BEFORE its disk reads let a read that arrived in that window answer `seq: 0`, and the queued append stamped
     // 1 over sequences already on disk; `read_log` then truncated the thread at the duplicate FOREVER.
     let root = temp_root();
     let first = open(&root);
@@ -116,10 +117,10 @@ fn line(seq: i64, id: &str, kind: &str, payload: Value) -> String {
     format!("{}\n", json::stringify(&event))
 }
 
-/// an event type from a NEWER host folds inertly and never truncates (R1-8, §8)
+/// an event type from a NEWER host folds inertly and never truncates
 #[rt::test]
 async fn unknown_event_type_folds_inertly() {
-    // §8: the thread log is outside every rollback: events appended by a newer host stay on disk and the older host must still fold them.
+    // the thread log is outside every rollback: events appended by a newer host stay on disk and the older host must still fold them.
     let root = temp_root();
     let store = open(&root);
     append(&store, "t1", vec![created("t1"), message("m1")]).await;
@@ -165,7 +166,7 @@ async fn unknown_last_line_still_seeds_seq() {
     assert!(!reopened.read_all("t1").await.unwrap().truncated);
 }
 
-/// genuinely malformed lines still truncate — §5.1's rule is unchanged
+/// genuinely malformed lines still truncate — the rule is unchanged
 #[rt::test]
 async fn malformed_lines_still_truncate() {
     // Not JSON at all, and a JSON object missing the envelope's own fields: both are corruption, not a newer build.
@@ -215,13 +216,74 @@ async fn corrupt_meta_marks_the_thread_error() {
     let reopened = open(&root);
     assert_eq!(reopened.load_head("bad", LoadHeadOptions::default()).await.unwrap(), None);
     assert!(reopened.thread_error("bad").unwrap().contains("meta.json"));
-    // The other thread is untouched: one bad directory never spreads (§5.1).
+    // The other thread is untouched: one bad directory never spreads.
     assert_eq!(reopened.thread_error("good"), None);
     let good = reopened.read_all("good").await.unwrap();
     assert_eq!(good.events.len(), 1);
     assert!(!good.truncated);
     // And the bad thread's LOG is still the record.
     assert_eq!(reopened.read_all("bad").await.unwrap().events.len(), 1);
+}
+
+/// everyone who asks while a thread is read again gets that read's answer
+#[rt::test]
+async fn a_second_read_answers_everyone_who_asks() {
+    let root = temp_root();
+    sync::mkdir(&meta_path(&root, "t1"), MkdirOptions { recursive: true, ..Default::default() }).unwrap();
+    let store = open(&root);
+    store.load_head("t1", LoadHeadOptions::default()).await.unwrap();
+
+    let first = store.reread_thread("t1");
+    let mut answers = vec![first.clone()];
+    while !first.is_settled() {
+        answers.push(store.reread_thread("t1"));
+        rt::promise::tick().await;
+    }
+    for answer in answers {
+        assert!(answer.await.unwrap().contains("meta.json is unreadable"));
+    }
+}
+
+/// a second read asked for before the thread is loaded does not answer for a later one
+#[rt::test]
+async fn an_early_second_read_does_not_answer_a_later_one() {
+    let root = temp_root();
+    let meta = meta_path(&root, "t1");
+    sync::mkdir(&meta, MkdirOptions { recursive: true, ..Default::default() }).unwrap();
+    let store = open(&root);
+    store.load_head("t1", META_ONLY).await.unwrap();
+    assert!(store.reread_thread("t1").await.unwrap().contains("meta.json is unreadable"));
+
+    sync::rmdir(&meta).unwrap();
+    store.load_head("t1", LoadHeadOptions::default()).await.unwrap();
+    assert_eq!(store.reread_thread("t1").await, None);
+}
+
+/// a head saved after a failed read of meta.json keeps the fork's strategy it could not read
+#[rt::test]
+async fn a_save_after_a_failed_read_keeps_the_forks_strategy() {
+    let root = temp_root();
+    let writer = open(&root);
+    append(&writer, "t1", vec![created("t1")]).await;
+    let head = head_of(&writer, "t1").await;
+    writer.save_head(&ThreadHead { fork_strategy: Some(ThreadForkStrategy::Transcript), ..head.clone() }).await.unwrap();
+
+    let file = meta_path(&root, "t1");
+    let aside = format!("{file}.aside");
+    sync::rename(&file, &aside).unwrap();
+    sync::mkdir(&file, MkdirOptions::default()).unwrap();
+    let store = open(&root);
+    let titled = |title: &str| ThreadHead { title: title.to_owned(), ..head.clone() };
+    store.load_head("t1", LoadHeadOptions::default()).await.unwrap();
+    assert!(store.save_head(&titled("Too early")).await.unwrap_err().message().contains("meta.json is unreadable"));
+
+    sync::rmdir(&file).unwrap();
+    sync::rename(&aside, &file).unwrap();
+    store.save_head(&titled("First")).await.unwrap();
+    store.save_head(&titled("Second")).await.unwrap();
+    let saved = read_json(&file);
+    assert_eq!(saved["title"], "Second");
+    assert_eq!(saved["forkStrategy"], "transcript");
 }
 
 /// a meta.json that does not match the schema marks the thread error
@@ -318,6 +380,18 @@ async fn agent_profile_is_rebuilt_from_the_log() {
     assert!(json::to_value(&*head).get("profileId").is_none(), "\"\" is Global");
 }
 
+/// the store's own projection keeps a forked chat's lineage
+#[rt::test]
+async fn the_stores_own_projection_keeps_the_lineage() {
+    let root = temp_root();
+    let store = open(&root);
+    let lineage = json!({ "parentThreadId": "t0", "relation": "fork", "createdAt": "2026-01-01T00:00:00.000Z" });
+    let mut payload = created_payload();
+    payload["lineage"] = lineage.clone();
+    append(&store, "t1", vec![event("t1", "e-created", "thread.created", 0, payload), message("m1")]).await;
+    assert_eq!(json::to_value(&head_of(&store, "t1").await.lineage), lineage);
+}
+
 /// saveHead wins over the store's own projection and survives a reopen
 #[rt::test]
 async fn save_head_wins_and_survives_a_reopen() {
@@ -330,12 +404,12 @@ async fn save_head_wins_and_survives_a_reopen() {
     store.save_head(&head).await.unwrap();
     store.drain().await.unwrap();
 
-    // The stamp too (§3.3): a marker that lost its stamp could never continue a turn the host's own teardown settled.
+    // The stamp too: a marker that lost its stamp could never continue a turn the host's own teardown settled.
     let loaded = head_of(&open(&root), "t1").await;
     assert_eq!(json::to_value(&loaded)["continueAfterRestart"], marker);
 }
 
-/// goal-resume and goal-hold markers survive appends and a reopen, and clear explicitly (goals §5.5, §5.7)
+/// goal-resume and goal-hold markers survive appends and a reopen, and clear explicitly
 #[rt::test]
 async fn goal_markers_survive_and_clear_explicitly() {
     let root = temp_root();
@@ -402,6 +476,24 @@ async fn list_and_delete_threads() {
     assert!(sync::stat(&thread_dir(&root, "a")).is_err());
 }
 
+/// a raw frame that comes after the delete does not make the directory again
+#[rt::test]
+async fn a_raw_frame_after_the_delete_makes_no_directory() {
+    let root = temp_root();
+    let store = open(&root);
+    append(&store, "a", vec![created("a")]).await;
+    store.delete_thread("a").await.unwrap();
+    store.log_raw_frame("a", &json!({ "type": "late" }));
+    store.drain().await.unwrap();
+    assert!(store.list_threads().await.unwrap().is_empty());
+
+    // The same id created again is logged as any other.
+    append(&store, "a", vec![created("a")]).await;
+    store.log_raw_frame("a", &json!({ "type": "first" }));
+    store.drain().await.unwrap();
+    assert!(sync::stat(&path::join(&[&thread_dir(&root, "a"), "raw.ndjson"])).is_ok());
+}
+
 // --- receipts ---
 
 fn append_receipt() -> AppendReceipt {
@@ -437,6 +529,33 @@ async fn receipt_replays_the_events_sequence() {
     let reopened = open(&root);
     assert_eq!(receipt_seq(&reopened, "cmd-1").await, Some(result.seq));
     assert_eq!(receipt_seq(&reopened, "never-seen").await, None);
+}
+
+/// an append whose receipt cannot be written still succeeds, and the next write carries the receipt
+#[rt::test]
+async fn unwritable_receipt_does_not_fail_the_append() {
+    let root = temp_root();
+    let warnings = Rc::new(RefCell::new(Vec::new()));
+    let warned = warnings.clone();
+    let warn: Rc<dyn Fn(&str, Value)> = Rc::new(move |text, _| warned.borrow_mut().push(text.to_owned()));
+    let store = create_thread_store(ThreadStoreOptions { warn: Some(warn), ..options(&root) });
+    let accepted = |command_id: &str| Some(AppendReceipt { command_id: command_id.to_owned(), ..append_receipt() });
+    assert_eq!(receipt_seq(&store, "cmd-1").await, None);
+    // A directory in the file's place: no rename over it succeeds.
+    sync::mkdir(&receipts_path_of(&root), MkdirOptions::default()).unwrap();
+
+    let input = AppendInput { thread_id: "t1".to_owned(), events: vec![created("t1")], receipt: accepted("cmd-1") };
+    assert_eq!(seqs(&store.append(input).await.unwrap().events), [1]);
+    assert_eq!(head_of(&store, "t1").await.seq, 1);
+    assert_eq!(receipt_seq(&store, "cmd-1").await, Some(1));
+    assert_eq!(*warnings.borrow(), ["agent-host: an append's receipt could not be written"]);
+
+    sync::rm(&receipts_path_of(&root), RmOptions::RECURSIVE_FORCE).unwrap();
+    let input = AppendInput { thread_id: "t1".to_owned(), events: vec![message("m1")], receipt: accepted("cmd-2") };
+    store.append(input).await.unwrap();
+    let reopened = open(&root);
+    assert_eq!(receipt_seq(&reopened, "cmd-1").await, Some(1));
+    assert_eq!(receipt_seq(&reopened, "cmd-2").await, Some(2));
 }
 
 /// a rejected receipt is persisted too, so a retry replays the rejection
@@ -528,7 +647,7 @@ async fn put_attachment_copies_and_stats() {
     assert!(image.id.starts_with("t1-"), "id {} names its thread", image.id);
 
     let resolved = store.resolve_attachment("t1", &image.id).await.unwrap();
-    // The reply names the absolute path the composer puts in the prompt (§7.4).
+    // The reply names the absolute path the composer puts in the prompt.
     assert_eq!(image.path.as_ref(), Some(&resolved));
     assert_eq!(path::dirname(&resolved), attachments_dir_of(&root, "t1"));
     let stem = image.id.strip_suffix("-png").unwrap();
@@ -537,6 +656,28 @@ async fn put_attachment_copies_and_stats() {
     // Copied, not linked: editing the delivered file must not touch the source.
     sync::write_file(&resolved, [2; 8]).unwrap();
     assert_eq!(size_of(&source), 64);
+}
+
+/// an attachment stored after its thread's deletion is refused and makes no folder
+#[rt::test]
+async fn an_attachment_stored_after_its_threads_deletion_is_refused_and_makes_no_folder() {
+    let root = temp_root();
+    let store = open(&root);
+    let source = write_source(&root, "shot.png", 64);
+    let missing = |error: Error| assert_eq!((error.code(), error.message()), (Some("THREAD_NOT_FOUND"), "Thread 't1' was not found."));
+
+    put(&store, "before.png", Some("image/png"), source.clone()).await;
+    // One already asked for as the deletion starts, one after it.
+    let deletion = store.delete_thread("t1");
+    let during = store.put_attachment(put_input("during.png", Some("image/png"), source.clone()));
+    deletion.await.unwrap();
+    missing(during.await.unwrap_err());
+    missing(store.put_attachment(put_input("after.png", Some("image/png"), source.clone())).await.unwrap_err());
+    let page = AttachmentPutInput { thread_id: "t2".to_owned(), ..put_input("page.html", Some("text/html"), source) };
+    store.put_attachment(page).await.unwrap();
+    let copying = store.copy_pages("t2", "t1", Rc::new(|_| true), CopyPagesOptions::default()).unwrap();
+    missing(copying.await.unwrap_err());
+    assert!(sync::stat(&thread_dir(&root, "t1")).is_err());
 }
 
 /// resolveAttachment reads legacy ids without an extension suffix
@@ -565,7 +706,7 @@ async fn foreign_attachment_id_is_refused() {
     let root = temp_root();
     let store = open(&root);
     let attachment = put(&store, "a.bin", None, write_source(&root, "a.bin", 8)).await;
-    // The file arm names its absolute path too (§7.4).
+    // The file arm names its absolute path too.
     let AttachmentRef::File(file) = &attachment else { panic!("{attachment:?} is no file") };
     assert_eq!(file.path, Some(store.resolve_attachment("t1", &file.id).await.unwrap()));
 
@@ -597,7 +738,7 @@ async fn prune_keeps_referenced_and_sweeps_orphans() {
     append(&store, "t1", vec![created("t1"), with_files("t1", "m1", &[&kept])]).await;
     store.drain().await.unwrap();
 
-    // Right now nothing is swept: an unreferenced upload inside the grace window is a turn that has not dispatched yet (§6.3).
+    // Right now nothing is swept: an unreferenced upload inside the grace window is a turn that has not dispatched yet.
     prune(&store, 1.0).await;
     resolves(&store, &orphan).await;
 
@@ -607,7 +748,7 @@ async fn prune_keeps_referenced_and_sweeps_orphans() {
     is_gone(&store, &orphan).await;
 }
 
-/// a published page stays while any log line names it, past the fold's window (spec 2026-10-14 §2.2)
+/// a published page stays while any log line names it, past the fold's window
 #[rt::test]
 async fn published_page_stays_while_the_log_names_it() {
     let root = temp_root();
@@ -655,7 +796,7 @@ async fn published_page_stays_while_the_log_names_it() {
     resolves(&store, &page).await;
 }
 
-/// an inline image row's picture stays while its row is held or named in the log (design 2026-11-10 §9)
+/// an inline image row's picture stays while its row is held or named in the log
 #[rt::test]
 async fn inline_image_stays_while_its_row_is_named() {
     let root = temp_root();
@@ -682,7 +823,7 @@ async fn inline_image_stays_while_its_row_is_named() {
     resolves(&store, &image).await;
 }
 
-/// an image an image row shows stays past the fold's window; an image never shown goes (design 2026-11-10 §9)
+/// an image an image row shows stays past the fold's window; an image never shown goes
 #[rt::test]
 async fn shown_image_stays_and_unsent_goes() {
     let root = temp_root();
@@ -747,18 +888,18 @@ async fn read_item_serves_the_full_payload() {
     append(&store, "t1", noise()).await;
     store.drain().await.unwrap();
 
-    let item = store.read_item("t1", "a-old").unwrap().await.unwrap();
+    let item = store.read_item("t1", "a-old").await.unwrap();
     let Some(ThreadItem::Activity(item)) = item else { panic!("{item:?} is no activity") };
     assert_eq!(item.payload["data"]["rawOutput"]["stdout"], big_output);
-    assert_eq!(store.read_item("t1", "never-written").unwrap().await.unwrap(), None);
+    assert_eq!(store.read_item("t1", "never-written").await.unwrap(), None);
 }
 
-// --- fix-wave regressions ---
+// --- regressions ---
 
 /// an unusable thread id is refused before it reaches path.join or rm -rf
 #[rt::test]
 async fn unusable_thread_id_is_refused() {
-    // S1 #11: the host is a separate process with its own trust boundary; one wrong caller would turn a DELETE into an arbitrary recursive
+    // the host is a separate process with its own trust boundary; one wrong caller would turn a DELETE into an arbitrary recursive
     // delete.
     let root = temp_root();
     let store = open(&root);
@@ -772,7 +913,7 @@ async fn unusable_thread_id_is_refused() {
 /// the image cap follows the stored extension, not just the declared mime
 #[rt::test]
 async fn image_cap_follows_the_stored_extension() {
-    // S1 #7: `?name=x.png&type=application/octet-stream` carried 40 MiB in under the 50 MiB FILE limit and was then re-declared `image/png`.
+    // `?name=x.png&type=application/octet-stream` carried 40 MiB in under the 50 MiB FILE limit and was then re-declared `image/png`.
     let root = temp_root();
     let big = write_source(&root, "sneaky.png", 11 * 1024 * 1024);
     assert_fails(open(&root).put_attachment(put_input("sneaky.png", Some("application/octet-stream"), big)).await, "over the");

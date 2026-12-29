@@ -4,7 +4,7 @@ use super::*;
 
 /// `assert.deepEqual(a, b)` on what both serialise to.
 #[track_caller]
-fn same<T: Serialize + ?Sized>(actual: &T, expected: Value) {
+pub(crate) fn same<T: Serialize + ?Sized>(actual: &T, expected: Value) {
     let actual = json::to_value(actual);
     assert!(json::deep_equal(&actual, &expected), "{actual}\nis not\n{expected}");
 }

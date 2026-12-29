@@ -5,8 +5,10 @@
 //! client-side with ERR_BLOCKED_BY_CLIENT before it ever reaches the daemon.
 use crate::support::{LOCAL, call, q, resolved, server};
 use fastify::{Fastify, Query};
+use orq_root_2::zip::resolve_zip_tool;
 use orq_root_5::fs_path_query::fs_path_from_query;
 use orq_root_7::daemon_index::Services;
+use rt::fetch::RequestInit;
 use rt::fs;
 use rt::testing::{TempDir, temp_dir};
 
@@ -29,6 +31,8 @@ async fn p_decodes_base64url_utf8_and_path_is_the_plain_fallback() {
     // key on.
     assert_eq!(read(&[("p", &b64url("/a")), ("path", "/b")]).as_deref(), Some("/a"));
     assert_eq!(read(&[]), None);
+    // `?path=/a&path=/b` names no one path.
+    assert_eq!(read(&[("path", "/a"), ("path", "/b")]), None);
 }
 
 /// fsPathFromQuery: a malformed `p` is unusable (never partially decoded)
@@ -107,5 +111,45 @@ async fn a_malformed_p_is_a_400_and_p_cannot_escape_the_sandbox() {
     let read = call(&h.app, "GET", &format!("/api/fs/read?p={}", b64url(format!("{dir}/a.txt")))).await;
     assert_eq!(read.status_code, 200);
     assert_eq!(read.json().unwrap()["content"], "hello");
+    h.app.close().await.unwrap();
+}
+
+/// /api/fs/read answers the first megabyte of a file larger than memory can hold
+#[rt::test]
+async fn read_answers_the_first_megabyte_of_a_file_larger_than_memory_can_hold() {
+    let h = harness().await;
+    let file = format!("{}/huge.log", h.workspaces_dir);
+    let size = 3 * 1024_i64.pow(3);
+    fs::write_file(&file, "start").await.unwrap();
+    fs::truncate(&file, size).await.unwrap(); // sparse
+
+    let read = call(&h.app, "GET", &format!("/api/fs/read?p={}", b64url(&file))).await;
+    assert_eq!(read.status_code, 200);
+    let body = read.json().unwrap();
+    assert_eq!((&body["path"], &body["size"], &body["truncated"]), (&file.into(), &size.into(), &true.into()));
+    let content = body["content"].as_str().unwrap();
+    assert_eq!(content.len(), 1024 * 1024);
+    assert!(content.starts_with("start"));
+    h.app.close().await.unwrap();
+}
+
+/// /api/fs/download: a folder zip the tool could not finish is a failed transfer, not a complete 200
+#[rt::test]
+async fn a_folder_zip_the_tool_could_not_finish_is_a_failed_transfer() {
+    if rt::process::getuid() == 0 || resolve_zip_tool().is_none() {
+        return;
+    }
+    let h = harness().await;
+    let dir = format!("{}/ws/proj", h.workspaces_dir);
+    fs::mkdir(&dir, fs::MkdirOptions::RECURSIVE).await.unwrap();
+    fs::write_file(&format!("{dir}/a.txt"), "a").await.unwrap();
+    let locked = format!("{dir}/locked.txt");
+    fs::write_file(&locked, "b").await.unwrap();
+    h.app.listen((0, "127.0.0.1")).await.unwrap();
+    let url = format!("http://127.0.0.1:{}/api/fs/download?p={}", h.app.server().port(), b64url(&dir));
+    let download = async || rt::fetch(url.clone(), RequestInit::default()).await?.bytes().await;
+    assert!(download().await.unwrap().starts_with(b"PK"));
+    fs::chmod(&locked, 0).await.unwrap();
+    assert!(download().await.is_err());
     h.app.close().await.unwrap();
 }

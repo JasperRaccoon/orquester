@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph linking — pair checks: contradictions an LLM confirms (phase 2 spec, "Pair
- * checks"). Implements `KnowledgePairChecksPort` (read by insights and similar entries, W3).
+ * Knowledge Graph linking — pair checks: contradictions an LLM confirms.
+ * Implements `KnowledgePairChecksPort` (read by insights and similar entries).
  *
  * Candidates ({@link pairCheckCandidates}), taken tier by tier ({@link PAIR_CHECK_REASONS}); within a
  * tier saved posts by different authors first, one author's own entries last, closest first; at
@@ -48,17 +48,12 @@
  * The task shows each entry's title and body; a body longer than {@link PAIR_CHECK_BODY_CHARS} as
  * its opening and the passages most relevant to the other entry ({@link pairCheckExcerpt},
  * `search/excerpts.ts`), the pair's focus concepts' first. A check records its input version
- * ({@link PAIR_CHECK_INPUT_VERSION}). A `contradicts` one asked before version 5 (before 4 its note calls
- * the sides "A" and "B"; before 3 its prompt counted claims an entry only quotes or reports; before
- * 5 its note could bundle a difference of choice with the conflict) is asked again once, whichever
- * tier finds the pair, or none ({@link KnowledgePairChecks.recheckPairs});
- * a `consistent` or `unrelated` one asked on version 1 (each body's opening only) of a body that
- * version cut, or before version 4 of a pair the numbers tier finds (that prompt let a different
- * number for one step pass as agreement), is a candidate again, once ({@link pairCheckNeedsRecheck}).
+ * ({@link PAIR_CHECK_INPUT_VERSION}, which lists what each changed); one whose version no longer
+ * counts is asked again once ({@link pairCheckNeedsRecheck}, {@link KnowledgePairChecks.recheckPairs}).
  */
 
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   KNOWLEDGE_PAIR_CHECK_VERDICTS,
@@ -70,12 +65,18 @@ import {
   type KnowledgeRoundAttemptRecord
 } from "@orquester/config";
 import type { KnowledgeConceptRef, KnowledgeEntry } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import type { KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, KnowledgeRoundTaskSource } from "../ports.ts";
+import { PART_NUMBER_WORDS } from "../search/concept-merges.ts";
+import { dot } from "../search/concept-vectors.ts";
 import { isSurveyEntry, noteUsesSideLetters, sideNames, stripNonConflictSentences } from "../search/contradictions.ts";
 import { relevantExcerpt, type Excerpt } from "../search/excerpts.ts";
 import { normalizeAuthor } from "../search/filters.ts";
+import { foldAccents, isShortWord, oneLine, scriptWords } from "../search/text.ts";
+import { notifyListeners } from "../store/errors.ts";
+import { jsonOrUndefined, readTextOrNull, writeFileAtomic } from "../store/fs.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
-import { INBOX_DIR, OUTBOX_DIR, readEnvelope, type InboxTaskEnvelope } from "./inbox.ts";
+import { INBOX_DIR, OUTBOX_DIR, readEnvelope } from "./inbox.ts";
 
 export const PAIR_CHECK_STEP = "pair-check";
 /** New pairs checked per linking run at most. */
@@ -150,7 +151,7 @@ export type PairCheckVerdict = (typeof KNOWLEDGE_PAIR_CHECK_VERDICTS)[number];
 
 /** `null` when `value` is a valid verdict, else why not (the worker is asked to answer again). */
 export function validatePairCheckAnswer(value: unknown): string | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return 'The answer must be a JSON object {"verdict": …, "note": …}.';
+  if (!isRecord(value)) return 'The answer must be a JSON object {"verdict": …, "note": …}.';
   const record = value as Record<string, unknown>;
   const extra = Object.keys(record).filter((key) => key !== "verdict" && key !== "note");
   if (extra.length > 0) return `The answer has keys it must not have (${extra.slice(0, 3).join(", ")}): only "verdict" and "note".`;
@@ -165,12 +166,7 @@ export function validatePairCheckAnswer(value: unknown): string | null {
 
 /** A validated answer, or null. */
 export function parsePairCheckAnswer(text: string): { verdict: PairCheckVerdict; note: string } | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
+  const value = jsonOrUndefined(text);
   if (validatePairCheckAnswer(value) !== null) return null;
   const record = value as { verdict: PairCheckVerdict; note: string };
   // A disagreement's note keeps only what conflicts: its padding about mere differences of choice goes.
@@ -214,15 +210,19 @@ export class KnowledgePairChecks implements KnowledgePairChecksPort {
 
   constructor(private readonly options: KnowledgePairChecksOptions) {}
 
-  /** Reads the file; one that does not parse is moved aside (`.unreadable-<time>`) and the checks start empty. */
+  /**
+   * Reads the file; one that does not parse is moved aside (`.unreadable-<time>`) and the checks
+   * start empty. One that is there but cannot be read stays as it is: nothing is written over it.
+   */
   async load(): Promise<void> {
+    let file = emptyKnowledgePairChecksFile();
     let text: string | null = null;
     try {
-      text = await readFile(this.options.path, "utf8");
-    } catch {
-      text = null;
+      text = await readTextOrNull(this.options.path);
+    } catch (error) {
+      file.readOnly = true;
+      this.options.logger?.warn("knowledge pair checks: pair-checks.json could not be read, so no check is saved", { error: String(error) });
     }
-    let file = emptyKnowledgePairChecksFile();
     if (text !== null) {
       try {
         file = readKnowledgePairChecksFile(JSON.parse(text));
@@ -392,9 +392,7 @@ export class KnowledgePairChecks implements KnowledgePairChecksPort {
     const path = this.options.path;
     const write = async (): Promise<void> => {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-      const tmp = `${path}.${randomUUID()}.tmp`;
-      await writeFile(tmp, text, { mode: 0o600 });
-      await rename(tmp, path);
+      await writeFileAtomic(path, text);
     };
     const next = this.chain.then(write, write);
     this.chain = next.catch((error: unknown) => this.options.logger?.warn("knowledge pair checks: pair-checks.json could not be written", { error: String(error) }));
@@ -402,13 +400,7 @@ export class KnowledgePairChecks implements KnowledgePairChecksPort {
   }
 
   private emit(): void {
-    for (const listener of [...this.listeners]) {
-      try {
-        listener();
-      } catch (error) {
-        this.options.logger?.warn("knowledge pair checks: a listener failed", { error: String(error) });
-      }
-    }
+    notifyListeners(this.listeners, [], (error) => this.options.logger?.warn("knowledge pair checks: a listener failed", { error: String(error) }));
   }
 }
 
@@ -444,13 +436,8 @@ function toCheck(record: KnowledgePairCheckRecord): KnowledgePairCheck {
 /** Why a pair is worth checking, in priority order ({@link PAIR_CHECK_REASONS}). */
 export type PairCandidateReason = "contradicts" | "negation" | "opposed" | "alternatives" | "numbers" | "shared";
 /**
- * Candidates are taken tier by tier: the concept graph already says they disagree (`contradicts`
- * edge: a check confirms or drops it; a `contradicts` verdict to ask again ranks with them), then
- * signs of opposite advice (a concept and its negation; two saved posts that speak of the same tool
- * with opposite polarity; different values for the same decision), then different numbers for one
- * claim, then the close pairs sharing a claim. Within a tier, saved posts by different authors go
- * first, then other pairs by different authors (a note or research note on one side), then one
- * author's own entries ({@link pairCheckPriority}); closest first within those.
+ * The tiers, in the order candidates are taken (see the module header); a `contradicts` verdict to
+ * ask again ranks with the first. Within a tier: {@link pairCheckPriority}, then closest first.
  */
 export const PAIR_CHECK_REASONS: readonly PairCandidateReason[] = ["contradicts", "negation", "opposed", "alternatives", "numbers", "shared"];
 
@@ -459,9 +446,9 @@ export interface PairCandidate extends PairKey {
   similarity: number | null;
   reason: PairCandidateReason;
   /**
-   * The concepts the pair was found through, for `contradicts`, `negation`, `alternatives` and
-   * `numbers` (the two ends of the edge, the concept and its negation, the two values, the two
-   * numbers): their passages are shown first ({@link pairCheckInput}). Empty for `shared`.
+   * The concepts the pair was found through, for `contradicts`, `negation`, `opposed`, `alternatives`
+   * and `numbers` (the two ends of the edge, the concept and its negation, the Tools both name, the two
+   * values, the two numbers): their passages are shown first ({@link pairCheckInput}). Empty for `shared`.
    */
   focus: KnowledgeConceptRef[];
 }
@@ -523,16 +510,15 @@ const GLUE_WORDS: ReadonlySet<string> = new Set(["the", "a", "an", "of", "for", 
 /** A concept name's words: lower case, no accents, plurals folded ("proxies" → "proxy"). */
 function nameWords(name: string): string[] {
   const out: string[] = [];
-  for (const word of name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/['’]/g, "").split(/[^a-z0-9]+/)) {
-    if (word.length === 0) continue;
+  for (const word of scriptWords(foldAccents(name).replace(/['’]/g, ""))) {
     out.push(word.length > 4 && word.endsWith("ies") ? `${word.slice(0, -3)}y` : word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
   }
   return out;
 }
 
-/** Words that say what a name is about: no glue words, numbers or words under 3 letters. */
+/** Words that say what a name is about: no glue words, numbers or short words ({@link isShortWord}). */
 function contentWords(name: string): Set<string> {
-  return new Set(nameWords(name).filter((w) => w.length >= 3 && !GLUE_WORDS.has(w) && !NEGATION_WORDS.has(w) && !/^\d+$/.test(w)));
+  return new Set(nameWords(name).filter((w) => !isShortWord(w) && !GLUE_WORDS.has(w) && !NEGATION_WORDS.has(w) && !/^\d+$/.test(w)));
 }
 
 /**
@@ -549,9 +535,7 @@ export const PAIR_CHECK_NUMBERS_MIN_SIMILARITY = 0.9;
 /** Claim types that say what to do: one with no number may leave unsaid a number another gives ({@link numbersOnlyDiffer}). */
 const ADVICE_TYPES: ReadonlySet<string> = new Set(["Tactic", "Rule", "Guideline"]);
 /** Words for small numbers, read as the numbers they are ("One new device for each account" → 1). */
-const NUMBER_WORDS: Readonly<Record<string, string>> = {
-  one: "1", single: "1", once: "1", two: "2", twice: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10"
-};
+const NUMBER_WORDS: ReadonlyMap<string, string> = new Map([["single", "1"], ...PART_NUMBER_WORDS]);
 /** Words that only say what a number counts: left out of the words a claim is about. */
 const UNIT_WORDS: ReadonlySet<string> = new Set([
   "second", "sec", "minute", "min", "hour", "hr", "day", "daily", "week", "weekly", "month", "monthly", "year", "time", "max", "maximum", "minimum", "least", "most", "each", "every", "first", "only"
@@ -563,7 +547,7 @@ export function claimNumbers(name: string): { numbers: Set<string>; words: Set<s
   const words = new Set<string>();
   for (const word of nameWords(name)) {
     if (/^\d/.test(word)) continue;
-    const number = NUMBER_WORDS[word];
+    const number = NUMBER_WORDS.get(word);
     if (number !== undefined) {
       numbers.add(number);
       continue;
@@ -631,8 +615,6 @@ function negatedWords(x: NegationWords, y: NegationWords): boolean {
   return union > 0 && shared / union >= NEGATION_MIN_JACCARD;
 }
 
-const authorKey = (value: string): string => normalizeAuthor(value);
-
 /** Kinds that are the user's or a research agent's own notes, not saved posts. */
 const NOTE_KIND = /^(research[ _-]?)?notes?$/i;
 
@@ -687,8 +669,8 @@ function stances(title: string, body: string): Map<string, number> {
 }
 
 /**
- * The word two entries give opposite advice about, or null: a content word of a Tool of either
- * (not a word of their platforms, companies or people: {@link ENTITY_TYPES}) that both name, one
+ * The word two entries give opposite advice about, or null: a content word in the Tool names of
+ * both (not a word of their platforms, companies or people: {@link ENTITY_TYPES}) that one names
  * negatively and the other as something to use ({@link stances}: "do not use NordVPN" / "I use
  * NordVPN"; "TikTok knows you're using a VPN" / "host your own VPN"). The first such word of the Tools in
  * order.
@@ -747,12 +729,6 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
   const conceptsOf = new Map<string, readonly KnowledgeConceptRef[]>();
   const conceptIdsOf = new Map<string, ReadonlySet<string>>();
   const entriesOfConcept = new Map<string, string[]>();
-  const contradicting = new Map<string, readonly string[]>();
-  const contradictingOf = (concept: string): readonly string[] => {
-    let others = contradicting.get(concept);
-    if (!others) contradicting.set(concept, (others = options.view.contradicting(concept)));
-    return others;
-  };
   const ids: string[] = [];
   for (const id of options.ids) {
     if (isPairCheckMetaEntry(options.entryOf?.(id) ?? null)) continue;
@@ -768,7 +744,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
   }
   const authorsOf = (id: string): Set<string> => {
     const info = options.entryOf?.(id) ?? null;
-    return new Set([info?.author, info?.handle].filter((v): v is string => typeof v === "string" && v.trim() !== "").map(authorKey));
+    return new Set([info?.author, info?.handle].filter((v): v is string => typeof v === "string" && v.trim() !== "").map(normalizeAuthor));
   };
   const sameAuthor = (a: string, b: string): boolean => {
     const x = authorsOf(a);
@@ -784,9 +760,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
     const x = vectors.get(a);
     const y = vectors.get(b);
     if (!x || !y || x.length !== y.length) return null;
-    let dot = 0;
-    for (let d = 0; d < x.length; d += 1) dot += x[d]! * y[d]!;
-    return dot;
+    return dot(x, y);
   };
   const found = new Map<string, PairCandidate>();
   const consider = (x: string, y: string, sim: number | null, reason: PairCandidateReason, focus: readonly KnowledgeConceptRef[] = []): void => {
@@ -822,7 +796,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
   // Joined by a `contradicts` edge between their concepts (any similarity); an entry linked to both
   // concepts of the edge reports that disagreement rather than taking a side: not for this edge.
   for (const [concept, entries] of entriesOfConcept) {
-    for (const other of contradictingOf(concept)) {
+    for (const other of options.view.contradicting(concept)) {
       for (const a of entries) {
         if (due()) await breathe();
         if (conceptIdsOf.get(a)!.has(other)) continue;
@@ -833,7 +807,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
     }
     await breathe();
   }
-  // A verdict to ask again (a `contradicts` one whose note calls the sides "A" and "B"), whichever tier finds it.
+  // A `contradicts` verdict asked before the current input version, whichever tier finds it.
   const taking = new Set(ids);
   for (const pair of options.recheck ?? []) {
     if (taking.has(pair.a) && taking.has(pair.b)) consider(pair.a, pair.b, similarity(pair.a, pair.b), "contradicts");
@@ -866,9 +840,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
           if (j === i || (j < i && y.name.numbers.size > 0)) continue;
           const unsaid = ADVICE_TYPES.has(x.concept.type);
           if (!numbersDiffer(x.name, y.name, unsaid) || x.vector.length !== y.vector.length) continue;
-          let sim = 0;
-          for (let d = 0; d < x.vector.length; d += 1) sim += x.vector[d]! * y.vector[d]!;
-          const sameClaim = sim >= PAIR_CHECK_NUMBERS_MIN_SIMILARITY && numbersOnlyDiffer(x.name, y.name, unsaid);
+          const sameClaim = dot(x.vector, y.vector) >= PAIR_CHECK_NUMBERS_MIN_SIMILARITY && numbersOnlyDiffer(x.name, y.name, unsaid);
           if (!sameClaim && !sameQuestion?.(x.concept, y.concept)) continue;
           for (const a of entriesOfConcept.get(x.concept.id)!) {
             if (conceptIdsOf.get(a)!.has(y.concept.id)) continue;
@@ -914,6 +886,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
       for (let j = i + 1; j < n; j += 1) {
         const y = rowVectors[j]!;
         if (x.length !== y.length) continue;
+        // `dot` inline: a call per pair makes this loop about three times slower.
         let sim = 0;
         for (let d = 0; d < x.length; d += 1) sim += x[d]! * y[d]!;
         offer(i, j, sim);
@@ -1039,11 +1012,6 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
 // The pair checks' inbox
 // ---------------------------------------------------------------------------
 
-/** A pair-check task file: myKG's envelope plus the pair it checks. */
-export interface PairCheckEnvelope extends InboxTaskEnvelope {
-  pair: PairKey;
-}
-
 /** One side of a pair check: the entry and the concepts it is linked to (absent: none known). */
 export interface PairCheckSide extends Pick<KnowledgeEntry, "id" | "title" | "body">, Partial<Pick<KnowledgeEntry, "author" | "handle">> {
   concepts?: readonly KnowledgeConceptRef[];
@@ -1078,12 +1046,12 @@ export function pairCheckInput(a: PairCheckSide, b: PairCheckSide, focus: readon
   const block = (label: string, entry: PairCheckSide, other: PairCheckSide, name: string): string => {
     const excerpt = pairCheckExcerpt(entry, other, focus);
     const heading = `${label} (${entry.id})`;
-    const author = entry.author?.replace(/\s+/g, " ").trim();
+    const author = oneLine(entry.author ?? "");
     const handle = entry.handle?.trim().replace(/^@+/, "");
     return [
       heading,
       "=".repeat(heading.length),
-      `Title: ${entry.title.replace(/\s+/g, " ").trim()}`,
+      `Title: ${oneLine(entry.title)}`,
       `Author: ${[author, handle ? `@${handle}` : null].filter(Boolean).join(" ") || "(none shown)"}`,
       `Name it in the note as: ${name}`,
       ...(excerpt.excerpted ? [`(Excerpts chosen for relevance to the other entry: the opening and the passages that bear on it, of a ${excerpt.chars.toLocaleString("en-US")}-character text.)`] : []),
@@ -1108,11 +1076,6 @@ export async function writePairCheckTask(
     { pair, inputVersion: PAIR_CHECK_INPUT_VERSION },
     now
   );
-}
-
-/** A {@link KnowledgeRoundTaskSource}'s task file: myKG's envelope plus the source's payload. */
-export interface RoundTaskEnvelope extends InboxTaskEnvelope {
-  payload: unknown;
 }
 
 /** Writes one task of a round task source into the pair checks' inbox; answers its id. */
@@ -1147,22 +1110,13 @@ async function writeInboxTask(
   const inbox = join(inboxDir, INBOX_DIR);
   await mkdir(inbox, { recursive: true, mode: 0o700 });
   await mkdir(join(inboxDir, OUTBOX_DIR), { recursive: true, mode: 0o700 });
-  const path = join(inbox, `${id}.task.json`);
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify(envelope, null, 2), { mode: 0o600 });
-  await rename(tmp, path);
+  await writeFileAtomic(join(inbox, `${id}.task.json`), JSON.stringify(envelope, null, 2));
   return id;
 }
 
 /** A source's answer text when it parses and the source accepts it for this payload, else null. */
 export function acceptedRoundAnswer(source: Pick<KnowledgeRoundTaskSource, "validate">, payload: unknown, answer: string): string | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(answer);
-  } catch {
-    return null;
-  }
-  return source.validate(value, payload) === null ? answer : null;
+  return source.validate(jsonOrUndefined(answer), payload) === null ? answer : null;
 }
 
 function readPair(value: unknown): PairKey | null {

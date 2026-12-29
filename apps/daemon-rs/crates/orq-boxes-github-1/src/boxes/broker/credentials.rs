@@ -1,17 +1,20 @@
 //! Port of apps/daemon/src/boxes/broker/credentials.ts
 //!
-//! Reading a managed account's credential file for the token broker (spec 2026-10-19 boxes §7): which file each CLI keeps, how to
+//! Reading a managed account's credential file for the token broker: which file each CLI keeps, how to
 //! pull ONLY the access token (and the non-secret facts a box CLI needs next to it) out of it, and the fs implementation of
 //! [`CredentialFiles`].
 //!
 //! A grant is always built field by field from the parsed file, never by spreading or copying a parsed object, so a refresh token or
 //! an id token can never ride along.
+use super::broker::managed_agent;
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{BoxFsKind, BoxFsStatParams, BoxLendAgent, box_methods};
 use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxAgentId, BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions};
+use orq_root_1::agent_hooks::read_text_or_null;
 use orq_root_4::agent_account_identity::{decode_jwt_payload, grok_auth_entry};
-use orq_root_4::agent_account_paths::assert_owned_account_home;
+use orq_root_4::agent_account_paths::{assert_owned_account_home, credential_filename};
+use orq_root_4::agent_accounts::ManagedAgent;
 use rt::events::Subscription;
 use rt::fs::{self, WatchOptions};
 use rt::path::{basename, dirname};
@@ -20,32 +23,9 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
-pub use orq_root_4::agent_account_refresh::{CLAUDE_REFRESH_LOCK_STALE_MS, claude_refresh_lock_paths};
-
-/// [`CREDENTIAL_FILENAME`]'s type: TS `Record<BoxAgentId, string>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CredentialFilename {
-    pub claude: &'static str,
-    pub codex: &'static str,
-    pub grok: &'static str,
-}
-impl CredentialFilename {
-    /// `CREDENTIAL_FILENAME[agent]`.
-    pub const fn get(&self, agent: BoxAgentId) -> &'static str {
-        match agent {
-            BoxAgentId::Claude => self.claude,
-            BoxAgentId::Codex => self.codex,
-            BoxAgentId::Grok => self.grok,
-        }
-    }
-}
-
-/// The file each CLI keeps its login in, inside the account home (`agent_accounts.rs`).
-pub const CREDENTIAL_FILENAME: CredentialFilename = CredentialFilename { claude: ".credentials.json", codex: "auth.json", grok: "auth.json" };
-
 /// The agent's credential file in an account home.
 pub fn credential_path(home: &str, agent: BoxAgentId) -> String {
-    rt::path::join(&[home, CREDENTIAL_FILENAME.get(agent)])
+    rt::path::join(&[home, credential_filename(managed_agent(agent))])
 }
 
 fn non_empty_string(value: Option<&Value>) -> Option<&str> {
@@ -61,7 +41,7 @@ fn epoch_ms(value: Option<&Value>, unit_ms: f64) -> Option<i64> {
 ///
 /// - Claude: `claudeAiOauth.accessToken` and `expiresAt`; `extra` carries `subscriptionType`, `rateLimitTier` and `scopes`
 ///   (space-separated). They are not secrets: with them the box can write a `.credentials.json` holding no refresh token that still
-///   selects the subscription's default model (the spike found a bare `CLAUDE_CODE_OAUTH_TOKEN` falls back to Sonnet).
+///   selects the subscription's default model (tests found a bare `CLAUDE_CODE_OAUTH_TOKEN` falls back to Sonnet).
 /// - Codex: `tokens.access_token`, its JWT `exp`; `extra.chatgptAccountId` from `tokens.account_id` (else the token's
 ///   `chatgpt_account_id` claim). `app-server`'s `chatgptAuthTokens` login needs nothing else: no id token.
 /// - Grok: the preferred `issuer::client` entry's `key` and `expires_at`. `auth_provider_command` needs only
@@ -146,7 +126,7 @@ pub struct ClaudeBoxCredentials {
     pub marker: BoxFileMarker,
 }
 
-/// The box's `.credentials.json` for a grant (spikes doc (a)): the access token, its expiry and the non-secret `scopes`
+/// The box's `.credentials.json` for a grant: the access token, its expiry and the non-secret `scopes`
 /// (space-separated in `extra`), `subscriptionType` and `rateLimitTier` that give the CLI its subscription defaults. NEVER a
 /// `refreshToken`: without one the CLI cannot refresh, so it can never race the host's refresher.
 pub fn claude_box_credentials(grant: &AgentTokenGrant, now: i64) -> ClaudeBoxCredentials {
@@ -188,7 +168,7 @@ fn synthetic_codex_id_token(access_token: &str) -> String {
     format!("{}.{}.sig", part(&json!({ "alg": "none" })), part(&Value::Object(own)))
 }
 
-/// A lent Codex login's `auth.json` (lending spec §5). `refresh_token` is `""` because Codex needs the field to parse the file
+/// A lent Codex login's `auth.json`. `refresh_token` is `""` because Codex needs the field to parse the file
 /// (posting it is refused and consumes nothing); `last_refresh` is the write time, so its age-based refresh does not fire during a
 /// lend.
 fn codex_box_auth(grant: &AgentTokenGrant, now: i64) -> Value {
@@ -217,8 +197,8 @@ pub struct BoxLoginFile {
 /// A lent login: the file name inside the account home, and what it holds (no refresh token, no real id token).
 pub fn box_login_file(agent: BoxLendAgent, grant: &AgentTokenGrant, now: i64) -> BoxLoginFile {
     let (filename, login) = match agent {
-        BoxLendAgent::Claude => (CREDENTIAL_FILENAME.claude, json::stringify(&claude_box_credentials(grant, now))),
-        BoxLendAgent::Codex => (CREDENTIAL_FILENAME.codex, json::stringify(&codex_box_auth(grant, now))),
+        BoxLendAgent::Claude => (credential_filename(ManagedAgent::Claude), json::stringify(&claude_box_credentials(grant, now))),
+        BoxLendAgent::Codex => (credential_filename(ManagedAgent::Codex), json::stringify(&codex_box_auth(grant, now))),
     };
     BoxLoginFile { filename, content: format!("{login}\n") }
 }
@@ -273,7 +253,12 @@ pub async fn read_own_box_file(connection: &dyn BoxConnection, path: &str) -> Re
         if stats.kind != BoxFsKind::File || stats.size > MAX_OWN_FILE_BYTES {
             return Ok(OwnBoxFile::NotOurs);
         }
-        let bytes = connection.read_file(path, BoxReadFileOptions::default()).await?.collect_bytes().await?;
+        // The box can swap or grow the file after the stat, so the read is bounded too: one byte past the limit tells.
+        let bounded = BoxReadFileOptions { length: Some(MAX_OWN_FILE_BYTES + 1), ..Default::default() };
+        let bytes = connection.read_file(path, bounded).await?.collect_bytes().await?;
+        if bytes.len() as i64 > MAX_OWN_FILE_BYTES {
+            return Ok(OwnBoxFile::NotOurs);
+        }
         Ok(OwnBoxFile::Text(rt::buffer::into_utf8(bytes)))
     };
     match read.await {
@@ -292,8 +277,8 @@ pub trait CredentialFiles {
     async fn read(&self, path: &str) -> Result<Option<String>>;
     /// Whole milliseconds (rounded down) since the newest of `paths` was modified; `None` when none exists.
     async fn age_of_newest(&self, paths: &[String]) -> Option<i64>;
-    /// Calls `on_change` whenever `path` is created, rewritten or replaced by a rename (the CLIs and the daemon refresher do both),
-    /// until the subscription's `off()`; dropping it does not unsubscribe.
+    /// Calls `on_change` whenever `path` is created, removed, rewritten or replaced by a rename (the CLIs and the daemon refresher do
+    /// both), until the subscription's `off()`; dropping it does not unsubscribe.
     fn watch(&self, path: &str, on_change: Rc<dyn Fn()>) -> Subscription;
 }
 
@@ -312,11 +297,7 @@ impl CredentialFiles for NodeCredentialFiles {
     }
 
     async fn read(&self, path: &str) -> Result<Option<String>> {
-        match fs::read_file_to_string(path).await {
-            Ok(text) => Ok(Some(text)),
-            Err(error) if error.code() == Some("ENOENT") => Ok(None),
-            Err(error) => Err(error),
-        }
+        read_text_or_null(path).await
     }
 
     async fn age_of_newest(&self, paths: &[String]) -> Option<i64> {

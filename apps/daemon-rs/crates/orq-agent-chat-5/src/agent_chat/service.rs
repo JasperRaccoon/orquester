@@ -2,8 +2,8 @@
 //!
 //! The daemon-side agent-chat service: one object `start_daemon` creates, wires and stops.
 //!
-//! It owns the supervisor (§3.1), the host client, the chat tab records (§5.2), the coarse summary subscription (§6.4) and the route
-//! dependencies of §6.2/§6.3. `index.ts` keeps only the boot order and the `/api/sessions` lifecycle glue.
+//! It owns the supervisor, the host client, the chat tab records, the coarse summary subscription and the route
+//! dependencies. `index.ts` keeps only the boot order and the `/api/sessions` lifecycle glue.
 //!
 //! Split by concern: `create` (the create body and a plain chat), `forks` (forks and the reconcile of tabs the host has not answered for),
 //! `switches` (account and profile switches, a profile thread's launch), `launch` (what a launch is composed of: account, profile, box, home),
@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use fastify::{Payload, Reply};
 use indexmap::{IndexMap, IndexSet};
 use orq_adapters_2::agent_host::adapters::is_agent_adapter_id;
-use orq_agent_chat_1::agent_chat::html_render_publish::{LocalImageReader, PublishHtmlRenderInput};
+use orq_agent_chat_1::agent_chat::html_render_publish::LocalImageReader;
 use orq_agent_chat_2::agent_chat::host_client::{HostClient, RoutingHostClient};
 use orq_agent_chat_2::agent_chat::host_directory::HostDirectory;
 use orq_agent_chat_2::agent_chat::supervisor::{
@@ -37,19 +37,17 @@ use orq_api_5::api_pkg::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountCommandBody, AgentAdapterId, AgentHostRestartBlocker, AgentHostStatusResponse, AgentProvidersChangedPayload, CommandReceiptResponse,
-    CreateAgentChatLineage, CreateAgentChatResume, HtmlRenderReference, IdleCompactionCandidate, ModelSelection, RuntimeMode, ThreadLineage,
-    ThreadLineageRelation, ThreadUsageLimitNotice,
+    IdleCompactionCandidate, ThreadLineage, ThreadLineageRelation, ThreadUsageLimitNotice,
 };
-use orq_boxes_1::boxes::contracts::{BoxRegistry, BoxToolingProvisioner, ProjectLocation, SessionToolingContribution};
+use orq_boxes_1::boxes::contracts::{BoxHub, BoxRegistry, BoxToolingProvisioner, ProjectLocation, SessionToolingContribution};
 use orq_config_3::config_pkg::{RuntimePlatform, SessionRecord, SessionRecordKind, agent_host_socket_path, agent_host_token_path};
-use orq_contracts_1::mcp::daemon_api_contract::{HtmlPreviewRequest, UploadAttachmentResponse};
-use orq_html_preview_1::html_preview::{HtmlPageRenderer, HtmlPreview};
+use orq_html_preview_1::html_preview::HtmlPageRenderer;
 use orq_root_6::sessions::{SessionExtraEnvContext, SessionIndexContributor};
-use orq_session_profiles_3::session_profiles::launch::{PreparedDirLeases, ResolveProfileLaunch};
+use orq_session_profiles_3::session_profiles::launch::ResolveProfileLaunch;
+use orq_session_profiles_3::session_profiles::lifecycle::PreparedDirLeases;
 use rt::console::Logger;
 use rt::events::Subscription;
 use rt::json::Value;
-use rt::stream::Readable;
 use rt::time::Timer;
 use rt::{Env, LocalBoxFuture, Promise, Result};
 use serde::{Deserialize, Serialize};
@@ -89,22 +87,21 @@ pub struct AgentChatServiceOptions {
     pub base_dir: String,
     /// The clock a fork reconcile's backoff reads (tests); `rt::time::now_ms` by default.
     pub now: Option<Rc<dyn Fn() -> i64>>,
-    /// The daemon's own unix socket, handed to the host for session-tool calls (design 2026-10-14 §1.1).
+    /// The daemon's own unix socket, handed to the host for session-tool calls.
     pub daemon_socket_path: Option<String>,
-    pub daemon_dir: String,
     pub platform: RuntimePlatform,
     /// cwd for the host process (the repo root the daemon runs from).
     pub cwd: String,
     /// The wider session PATH, so the host resolves user-installed CLIs.
     pub session_path: String,
-    /// The daemon's own env, read ONLY for the four vars §8 names.
+    /// The daemon's own env, read ONLY for the four vars named here.
     pub env: Env,
     pub tmux: Option<Rc<dyn SupervisorTmux>>,
     pub broadcaster: Rc<dyn SummaryBroadcaster>,
     pub push: Rc<dyn SummaryPush>,
     /// Resolve the registry entry a chat tab launches from, by its `ref_id`.
     pub registry_entry: Rc<dyn Fn(&str) -> Option<RegistryEntry>>,
-    /// The SAME launch env a terminal launch of this entry would get today: account home, timeouts (§3.1 "Launch environment"). `index.ts`
+    /// The SAME launch env a terminal launch of this entry would get today: account home, timeouts. `index.ts`
     /// passes its own `resolve_extra_env` body so the two can never drift.
     pub resolve_launch_env: ResolveChatLaunchEnv,
     /// The system Claude config file, when no `CLAUDE_CONFIG_DIR` is in play.
@@ -112,22 +109,20 @@ pub struct AgentChatServiceOptions {
     /// Confine a client-supplied project path to the workspaces sandbox and realpath it, or answer `None`. The ONLY path a chat launch is
     /// allowed to grant Claude project trust for.
     pub resolve_trusted_project_dir: Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<Option<String>>>>,
-    /// boxes: the image reader of a project that lives in a box (its page's local images are read there, spec §8.9); `None` for a host project.
+    /// boxes: the image reader of a project that lives in a box (its page's local images are read there); `None` for a host project.
     /// Absent: every project is a host project.
     pub local_images: Option<Rc<dyn Fn(&str) -> Result<Option<Rc<dyn LocalImageReader>>>>>,
     /// Stream a host-resolved attachment to the client. `index.ts` owns it because the `Content-Disposition` / streaming conventions live there
     /// with the other download routes.
     pub send_attachment: Rc<dyn Fn(Reply, String) -> LocalBoxFuture<'static, Result<Payload>>>,
-    /// Headless Chromium for agent pages (design 2026-10-14 §2.1, §2.2): `html_preview` screenshots and the heights `html_render` publishes
+    /// Headless Chromium for agent pages: `html_preview` screenshots and the heights `html_render` publishes
     /// with. Absent: previews are unavailable and pages publish without heights.
     pub html_preview: Option<Rc<dyn HtmlPageRenderer>>,
-    /// Managed accounts + family defaults, for the §7.7 auth overlay (see `provider_auth_overlay.rs`).
+    /// Managed accounts + family defaults, for the auth overlay (see `provider_auth_overlay.rs`).
     pub list_managed_accounts: Option<Rc<dyn Fn() -> AgentAccountsResponse>>,
-    /// Agent Profiles (spec 2026-10-18): how a chat launch gets its profile. `index.ts` wires the preparation lifecycle through
+    /// Agent Profiles: how a chat launch gets its profile. `index.ts` wires the preparation lifecycle through
     /// [`AgentChatService::set_session_profiles`] once it exists. Absent: every launch, fork or switch that names a profile is refused.
     pub session_profiles: Option<ChatSessionProfiles>,
-    /// boxes: box projects and their tooling (also settable later, [`AgentChatService::set_boxes`]).
-    pub boxes: Option<ChatBoxes>,
     /// `git status --short` of a project, capped: the workflow handoff's own reader (`workflows/projects.rs` `git_status_short`). A
     /// continuation in another agent hands it over with the transcript. Absent, or failing: the handoff goes without it.
     pub git_status_short: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<String>>>>,
@@ -135,20 +130,23 @@ pub struct AgentChatServiceOptions {
     pub logger: Option<Rc<dyn Logger>>,
 }
 
-/// boxes (spec 2026-10-19 §8.5): what a chat launch needs to know about box projects.
+/// boxes: what a chat launch needs to know about box projects.
 #[derive(Clone)]
 pub struct ChatBoxes {
     /// `BoxRegistry::locate` (TS `registry.locate`): the box a project path lives in.
     pub locate: Rc<dyn Fn(&str) -> ProjectLocation>,
-    /// `BoxToolingProvisioner::contribution` (TS `tooling?.contribution`), by box id: the per-session env the box's tooling plugins contribute
-    /// (spec §10); absent: none.
+    /// `BoxHub::on_connection_change` (TS `hub.onConnectionChange`): a box that connects gets the thread deletes its absence refused.
+    pub on_connection_change: Rc<dyn Fn(Rc<dyn Fn(&str, bool)>) -> Subscription>,
+    /// `BoxToolingProvisioner::contribution` (TS `tooling?.contribution`), by box id: the per-session env the box's tooling plugins contribute;
+    /// absent: none.
     pub tooling: Option<Rc<dyn Fn(&str) -> SessionToolingContribution>>,
 }
 impl ChatBoxes {
-    /// Over the box service's own registry and provisioner.
-    pub fn new(registry: Rc<dyn BoxRegistry>, tooling: Option<Rc<dyn BoxToolingProvisioner>>) -> Self {
+    /// Over the box service's own registry, hub and provisioner.
+    pub fn new(registry: Rc<dyn BoxRegistry>, hub: Rc<dyn BoxHub>, tooling: Option<Rc<dyn BoxToolingProvisioner>>) -> Self {
         Self {
             locate: Rc::new(move |path| registry.locate(path)),
+            on_connection_change: Rc::new(move |listener| hub.on_connection_change(listener)),
             tooling: tooling.map(|tooling| -> Rc<dyn Fn(&str) -> SessionToolingContribution> { Rc::new(move |box_id| tooling.contribution(box_id)) }),
         }
     }
@@ -173,24 +171,14 @@ pub struct ChatSessionProfiles {
 
 /// `POST /api/sessions` with `kind: "agent-chat"`.
 ///
-/// The §6.1 extras ride the nested `chat` block the client sends; the flattened spelling is still accepted so a socket/curl caller (and an older
+/// The extras ride the nested `chat` block the client sends; the flattened spelling is still accepted so a socket/curl caller (and an older
 /// bundle) is not a 400. The nested one wins. `accountId` and `profileId` are `session`'s own fields.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CreateAgentChatRequest {
     #[serde(flatten)]
     pub session: CreateSessionRequest,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unattended: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_selection: Option<ModelSelection>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub runtime_mode: Option<RuntimeMode>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resume: Option<CreateAgentChatResume>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lineage: Option<CreateAgentChatLineage>,
-    /// Set by [`Self::from_body`]: what `create_session` validates, as the body carried it. Wins over the typed fields.
+    /// Set by [`Self::from_body`]: what `create_session` validates, as the body carried it. Wins over `session`.
     #[serde(skip)]
     pub body: Option<CreateBodyFields>,
 }
@@ -261,19 +249,19 @@ struct ProfileSwitch {
 
 /// The service. Shared as `Rc<AgentChatService>`; no callback is called while it holds a borrow.
 pub struct AgentChatService {
-    /// The chat tab records (§5.2).
+    /// The chat tab records.
     pub chat: Rc<ChatSessionManager>,
     opts: AgentChatServiceOptions,
-    /// "The agent host" for every thread and global route: routed per request to the host that serves it (spec 2026-11-01 P2.4 R24), so no caller
+    /// "The agent host" for every thread and global route: routed per request to the host that serves it, so no caller
     /// knows an update runs several.
     client: Rc<dyn HostClient>,
-    /// Every live host and who owns which thread: the supervisor (P2.4 R24/R25). Its health probe, `/stop`, retire and adopt calls address one
+    /// Every live host and who owns which thread: the supervisor. Its health probe, `/stop`, retire and adopt calls address one
     /// generation through `supervisor.client_for`.
     host_directory: Rc<dyn HostDirectory>,
     supervisor: Rc<AgentHostSupervisor>,
     summary: Rc<AgentChatSummaryService>,
     health_timer: RefCell<Option<Timer>>,
-    /// Signs the URLs agent pages are framed from (spec 2026-10-14 §2.2). Its key is this process's own, never persisted: a restart retires them
+    /// Signs the URLs agent pages are framed from. Its key is this process's own, never persisted: a restart retires them
     /// all.
     visual_urls: Rc<dyn VisualUrlSigner>,
     usage_limits_listener: RefCell<Option<UsageLimitsListener>>,
@@ -286,6 +274,9 @@ pub struct AgentChatService {
     stopped: Cell<bool>,
     session_profiles: RefCell<Option<ChatSessionProfiles>>,
     boxes: RefCell<Option<ChatBoxes>>,
+    /// The running pass over the queued thread deletes, and whether one more follows it.
+    replaying_deletes: RefCell<Option<Promise<()>>>,
+    replay_deletes_again: Cell<bool>,
     /// The version each chat-capable registry entry was last seen at.
     registry_versions: RefCell<IndexMap<String, String>>,
     /// The install state each chat-capable entry was last seen in.
@@ -294,7 +285,7 @@ pub struct AgentChatService {
     provider_refresh_at: RefCell<IndexMap<AgentAdapterId, i64>>,
     /// In-flight nudges, used as the idempotence guard.
     provider_refresh_in_flight: RefCell<IndexSet<AgentAdapterId>>,
-    /// While "Restart now" runs: the threads each host it stops marked for continuation on its way out (§3.3). `None` otherwise: an automatic
+    /// While "Restart now" runs: the threads each host it stops marked for continuation on its way out. `None` otherwise: an automatic
     /// restart's marks are the host's to act on, not a reply.
     marked_thread_ids: RefCell<Option<Rc<RefCell<Vec<String>>>>>,
     /// Fork keys this daemon has seen (`parent\0command_id` → its fork point and tab), so a reused key is answered truthfully: the same fork, or
@@ -307,11 +298,13 @@ pub struct AgentChatService {
     /// Fork tabs a [`Self::reconcile_forks`] is confirming with the host right now.
     forks_confirming: RefCell<IndexMap<String, Promise<()>>>,
     /// Fork tabs the host keeps refusing to confirm with something other than "no such thread" (a child still being deleted, a body it will not
-    /// take). Backs off from one reconcile tick, doubling, and gives up after [`FORK_CONFIRM_MAX_REFUSALS`] (D-T2).
+    /// take). Backs off from one reconcile tick, doubling, and gives up after [`FORK_CONFIRM_MAX_REFUSALS`].
     fork_refusals: RefCell<IndexMap<String, ForkRefusal>>,
     /// Plain creates waiting for the host's answer in this process.
     creates_in_flight: RefCell<IndexSet<String>>,
     reconciling: RefCell<Option<Promise<()>>>,
+    /// The running or last queued account or profile switch of each chat.
+    identity_switches: RefCell<IndexMap<String, Promise<Result<CommandReceiptResponse>>>>,
     /// Profile switches by `thread_id\0command_id` (bounded).
     profile_switches: RefCell<IndexMap<String, ProfileSwitch>>,
 }
@@ -370,10 +363,9 @@ impl AgentChatService {
                 code_stamp: read_code_stamp(),
                 adapters: Self::supervisor_adapters(service, &opts),
                 pending_wake_cap_ms: None,
-                background_end_grace_ms: None,
                 create_client: None,
             });
-            // The hosts the daemon talks to (P2.4 R24/R25): the supervisor owns which serves what.
+            // The hosts the daemon talks to: the supervisor owns which serves what.
             let host_directory: Rc<dyn HostDirectory> = supervisor.clone();
             let client: Rc<dyn HostClient> = Rc::new(RoutingHostClient::new(host_directory.clone()));
             let summary = AgentChatSummaryService::new(AgentChatSummaryOptions {
@@ -385,7 +377,7 @@ impl AgentChatService {
                     Rc::new(move || supervisor.is_healthy())
                 }),
                 directory: Some(host_directory.clone()),
-                // A settled turn reopens the §3.1 drain window, so a deploy's version handover happens the moment the host goes quiet, and so does
+                // A settled turn reopens the drain window, so a deploy's version handover happens the moment the host goes quiet, and so does
                 // a subagent fleet or watch loop finishing, which the drain also waits on.
                 on_turn_settled: Some({
                     let supervisor = supervisor.clone();
@@ -435,6 +427,8 @@ impl AgentChatService {
                 stopped: Cell::new(false),
                 session_profiles: RefCell::default(),
                 boxes: RefCell::default(),
+                replaying_deletes: RefCell::default(),
+                replay_deletes_again: Cell::new(false),
                 registry_versions: RefCell::default(),
                 registry_install_states: RefCell::default(),
                 provider_refresh_at: RefCell::default(),
@@ -447,6 +441,7 @@ impl AgentChatService {
                 fork_refusals: RefCell::default(),
                 creates_in_flight: RefCell::default(),
                 reconciling: RefCell::default(),
+                identity_switches: RefCell::default(),
                 profile_switches: RefCell::default(),
                 opts,
             }
@@ -479,8 +474,8 @@ impl AgentChatService {
         self.usage_limits_listener.replace(Some(listener));
     }
 
-    /// The daemon's `request_secret` cards (`index.ts`): a pending card raises the thread's attention as a pending question does (design
-    /// 2026-10-14 §5).
+    /// The daemon's `request_secret` cards (`index.ts`): a pending
+    /// card raises the thread's attention as a pending question does.
     pub fn set_secret_requests(&self, source: Rc<dyn SummarySecretRequests>) {
         self.summary.set_secret_requests(source);
     }
@@ -495,7 +490,7 @@ impl AgentChatService {
         self.persist.replace(Some(persist));
     }
 
-    /// The §5.2 contributor the session manager writes and reads our records through. `owns` is what keeps a chat record out of the tmux reattach
+    /// The contributor the session manager writes and reads our records through. `owns` is what keeps a chat record out of the tmux reattach
     /// and out of the orphan reap.
     pub fn index_contributor(&self) -> Rc<dyn SessionIndexContributor> {
         Rc::new(ChatIndexContributor(self.chat.clone()))
@@ -507,14 +502,14 @@ impl AgentChatService {
         // waiting for its replacement.
         self.supervisor.init(SupervisorInitOptions { update_after_boot: true }).await?;
         // Clear the durable delete queue as soon as a host is adopted, and again on every later adoption (a respawn or the drain-restart).
-        self.replay_pending_thread_deletes().await;
+        // Not awaited: a chat of a box waits for its box, which connects only once the daemon listens, after this boot.
+        self.replay_pending_thread_deletes().detach();
         // ...and settle every fork tab whose host answer was lost the same way.
         self.reconcile_forks().await;
         let service = Rc::downgrade(self);
         self.supervisor.on_change(move |status| {
             let Some(service) = service.upgrade().filter(|_| status.state == AgentHostState::Healthy) else { return };
-            let replay = service.clone();
-            rt::spawn(async move { replay.replay_pending_thread_deletes().await }).detach();
+            service.replay_pending_thread_deletes().detach();
             service.reconcile_forks().detach();
         });
         self.summary.start();
@@ -547,12 +542,12 @@ impl AgentChatService {
         self.supervisor.stop();
     }
 
-    /// Pids `/api/system/processes/kill` must refuse (§3.1 "Kill guard").
+    /// Pids `/api/system/processes/kill` must refuse.
     pub fn protected_pids(&self) -> Vec<i64> {
         self.supervisor.protected_pids()
     }
 
-    /// Agent Profiles (spec 2026-10-18): true when the adopted host launches a profile thread with its profile
+    /// Agent Profiles: true when the adopted host launches a profile thread with its profile
     /// (`AgentHostCapability::SessionProfiles`). A host without it would quietly run one as Global, so a launch or switch that names a profile
     /// must be refused (or wait for the deploy's host restart) while this is false.
     pub fn host_supports_session_profiles(&self) -> bool {
@@ -564,9 +559,15 @@ impl AgentChatService {
         self.session_profiles.replace(Some(profiles));
     }
 
-    /// boxes (spec 2026-10-19 §8.5), `index.ts`: where box projects are (`BoxRegistry`) and what their tooling contributes, once the box service
-    /// exists. Wins over the options' own.
-    pub fn set_boxes(&self, boxes: ChatBoxes) {
+    /// boxes, `index.ts`: where box projects are (`BoxRegistry`) and what their tooling contributes, once the box service
+    /// exists.
+    pub fn set_boxes(self: &Rc<Self>, boxes: ChatBoxes) {
+        let service = Rc::downgrade(self);
+        (boxes.on_connection_change)(Rc::new(move |_, connected| {
+            if let Some(service) = service.upgrade().filter(|service| connected && !service.stopped.get()) {
+                service.replay_pending_thread_deletes().detach();
+            }
+        }));
         self.boxes.replace(Some(boxes));
     }
 
@@ -580,7 +581,7 @@ impl AgentChatService {
     ///
     /// A first sighting is never a change: the host's own boot probe already owns boot.
     pub fn on_registry_entry_changed(self: &Rc<Self>, entry: &RegistryEntry) {
-        // §5.3: a row with no chat adapter has no provider to refresh.
+        // A row with no chat adapter has no provider to refresh.
         let Some(adapter) = adapter_of(entry) else { return };
         // Antigravity's explicit refresh opens a catalog session. Leave install detection to the host's automatic binary and login checks until
         // the user asks for models.
@@ -601,7 +602,7 @@ impl AgentChatService {
         self.refresh_provider(adapter, format!("{} {what}", entry.id));
     }
 
-    /// Agent profile §4.8: ask the agent host to restart OpenCode's idle servers (`POST /opencode/recycle-idle`). `opencode serve` caches its
+    /// Ask the agent host to restart OpenCode's idle servers (`POST /opencode/recycle-idle`). `opencode serve` caches its
     /// global config for its whole life, so a config write reaches the next turn only through a fresh server. Busy servers are recycled by the host
     /// once they go idle.
     ///
@@ -613,8 +614,8 @@ impl AgentChatService {
         self.request_open_code_recycle(pool_key).await;
     }
 
-    /// True only for an agent host's own bearer: the gate on the socket-only session-tool route (design 2026-10-14 §1.1). Constant-time. Every
-    /// live host's token, and only those: a retiring host's busy chats call back too (spec 2026-11-01 P2.4).
+    /// True only for an agent host's own bearer: the gate on the socket-only session-tool route. Constant-time. Every
+    /// live host's token, and only those: a retiring host's busy chats call back too.
     pub fn authorize_host_request(&self, authorization: Option<&str>) -> bool {
         let Some(actual) = authorization else { return false };
         let mut authorized = false;
@@ -644,7 +645,7 @@ impl AgentChatService {
         })
     }
 
-    /// What the §6.2/§6.3 proxy routes need, over this service. Its stop-command hooks are `None`: `index.ts` sets them.
+    /// What the proxy routes need, over this service. Its stop-command hooks are `None`: `index.ts` sets them.
     pub fn route_deps(self: &Rc<Self>) -> AgentChatRouteDeps {
         // Each closure holds the service: the routes live as long as the daemon.
         macro_rules! with {
@@ -660,13 +661,12 @@ impl AgentChatService {
             is_host_healthy: with!(|service| service.supervisor.is_healthy() || !service.host_directory.hosts().is_empty()),
             host_instance_id: Some(with!(|service| service.supervisor.status().host_instance_id)),
             chat_session: with!(|service, id| service.chat.get(id)),
-            note_seq: with!(|service, id, seq| service.chat.note_seq(id, seq)),
             agent_run_refusal: Some(with!(|service, id| service.destroyed_box_refusal(id))),
             switch_account: with!(|service, id, body| {
                 let service = service.clone();
                 Box::pin(async move { service.switch_account(&id, body).await })
             }),
-            // Spec 2026-11-14 §3: the fence is the persisted busy switch itself (its nonce never leaves here).
+            // The fence is the persisted busy switch itself (its nonce never leaves here).
             command_refusal: Some(with!(|service, id, name, body| {
                 let state = service.chat.account_switch_of(id).map(|state| SwitchState { state, nonce: service.chat.account_switch_nonce_of(id) });
                 busy_switch_command_refusal(id, state.as_ref(), name, body)
@@ -698,7 +698,7 @@ impl AgentChatService {
         }
     }
 
-    /// Create a chat tab and its thread (§6.1). **Order is fixed**: the tab record is written first, so a failed first turn leaves an empty thread
+    /// Create a chat tab and its thread. **Order is fixed**: the tab record is written first, so a failed first turn leaves an empty thread
     /// the user retries into rather than a half-created tab. A host that refuses the thread rolls the tab back, because a tab pointing at no thread
     /// is worse than none. Fails with a [`ChatSessionError`].
     pub async fn create_session(self: &Rc<Self>, req: CreateAgentChatRequest, order: i64) -> Result<SessionSummary> {
@@ -717,7 +717,7 @@ impl AgentChatService {
         lineage_inherits_workflow_ownership(owner, lineage, &|id| self.chat.get(id))
     }
 
-    /// Thread lineage (spec 2026-10-14 §6): a new chat tab in the parent's project, with the parent's agent, account, model and options, whose
+    /// Thread lineage: a new chat tab in the parent's project, with the parent's agent, account, model and options, whose
     /// conversation is the parent's up to a message. The order mirrors [`Self::create_session`]: everything that can refuse first, then the tab
     /// record, then the host's `POST /threads/:parentId/fork`, and a refusal rolls the tab back.
     ///
@@ -748,14 +748,14 @@ impl AgentChatService {
         self.reconcile_unanswered()
     }
 
-    /// Re-point an existing chat thread at another managed account (§3.4's "account changed"), applied on the thread's **next message**.
+    /// Re-point an existing chat thread at another managed account, applied on the thread's **next message**.
     ///
     /// The order mirrors [`Self::create_session`] for the same reason: everything that can refuse runs before anything is written, the launch
     /// environment is recomposed by the daemon (only it has the sources), the host records the new identity and rewrites `launch.json`, and only
     /// then does the tab record move. A host that refuses leaves the tab exactly as it was. With `while_busy`, the busy switch runs it. Fails with a
     /// [`ChatSessionError`], or as the busy switch does.
     pub async fn switch_account(self: &Rc<Self>, id: &str, input: AccountCommandBody) -> Result<CommandReceiptResponse> {
-        // Spec 2026-11-14 §3: the user confirmed the busy-switch modal. Everything that can refuse the account itself refuses before anything is
+        // The user confirmed the busy-switch modal. Everything that can refuse the account itself refuses before anything is
         // stopped.
         let busy_switch = self.busy_switch.borrow().clone();
         if let Some(busy_switch) = busy_switch.filter(|_| input.while_busy) {
@@ -772,11 +772,11 @@ impl AgentChatService {
     /// The account switch itself ([`Self::switch_account`]). `busy_switch`: the busy switch's own `switching` step (`busy_switch.rs`), which lifts
     /// only the host's goal refusals.
     pub async fn switch_account_now(self: &Rc<Self>, id: &str, input: BusySwitchAccountInput) -> Result<CommandReceiptResponse> {
-        let (service, id) = (self.clone(), id.to_owned());
-        rt::spawn(async move { service.apply_account_switch(&id, input).await }).await
+        let (service, chat) = (self.clone(), id.to_owned());
+        self.identity_switch_turn(id, async move { service.apply_account_switch(&chat, input).await }).await
     }
 
-    /// The composer's profile chip (spec 2026-10-18 §5.3, `POST /api/sessions/:id/profile`): switch a running chat to another Agent Profile (`null`
+    /// The composer's profile chip (`POST /api/sessions/:id/profile`): switch a running chat to another Agent Profile (`null`
     /// = Global), applied at its next agent start. The order mirrors [`Self::switch_account`]: everything that can refuse first (the profile
     /// prepared for the chat's agent and account, its contribution over the account's launch), then the host's identity switch with `profile` (a
     /// profile-only switch keeps the resume cursor), and only then the tab record. Idempotent by `command_id`: a repeat shares the first's answer
@@ -786,8 +786,8 @@ impl AgentChatService {
         self.start_profile_switch(id, input).unwrap_or_else(|refusal| Promise::resolved(Err(refusal)))
     }
 
-    /// The refresh before every provider-session start of a profile thread (spec 2026-10-18 §5.6, §6.5;
-    /// `daemon_routes_for_host::THREAD_LAUNCH_PROFILE`): the profile's CURRENT prepared version for the chat's agent and account and its
+    /// The refresh before every provider-session start of a profile thread (`daemon_routes_for_host::THREAD_LAUNCH_PROFILE`):
+    /// the profile's CURRENT prepared version for the chat's agent and account and its
     /// contribution over the account's launch, recomposed now, so an edited profile applies at the next start and a version the GC removed never
     /// fails one. `profile_id` is what the HOST's thread names (its log is the record; the tab mirrors it).
     ///
@@ -804,7 +804,7 @@ impl AgentChatService {
         self.supervisor.is_healthy()
     }
 
-    /// [`PreparedDirLeases::on_available`] (spec §6.5): `listener` runs each time a host BECOMES healthy (adopted at boot, back after a respawn, or
+    /// [`PreparedDirLeases::on_available`]: `listener` runs each time a host BECOMES healthy (adopted at boot, back after a respawn, or
     /// another instance took over), so a GC pass that could not read [`Self::profile_leases`] runs again. Not on every health tick (each one
     /// re-adopts the same healthy host). Until the subscription's `off()`.
     pub fn on_host_healthy(&self, listener: Rc<dyn Fn()>) -> Subscription {
@@ -821,31 +821,51 @@ impl AgentChatService {
         })
     }
 
-    /// [`PreparedDirLeases::in_use`] (spec §6.5): the prepared directories the agent host's live provider sessions launched from (`GET
+    /// [`PreparedDirLeases::in_use`]: the prepared directories the agent host's live provider sessions launched from (`GET
     /// /profiles/leases`). FAILS whenever that is not known (no healthy host, a host that predates the route, an unreadable answer), so the GC
     /// deletes nothing then.
     ///
-    /// The union over EVERY live host (spec 2026-11-01 P2.4 R25): a retiring host's busy chats run from prepared versions too, so one host that
+    /// The union over EVERY live host: a retiring host's busy chats run from prepared versions too, so one host that
     /// cannot answer leaves every lease unknown.
     pub async fn profile_leases(&self) -> Result<IndexSet<String>> {
         self.read_profile_leases().await
     }
 
-    /// `DELETE` cascade (§6.1): the host settles pending requests, stops the provider child, prunes every checkpoint ref under the thread's prefix
+    /// `DELETE` cascade: the host settles pending requests, stops the provider child, prunes every checkpoint ref under the thread's prefix
     /// and removes the thread directory. Starts it and returns.
     ///
     /// **Durable, not fire-and-forget.** `ChatSessionManager::close` has already queued the id into the persisted `pending_thread_deletes`; this
-    /// attempt only clears it on a definitive answer. A host that is down at close time would otherwise never write `thread.deleted`, and §3.3's
+    /// attempt only clears it on a definitive answer. A host that is down at close time would otherwise never write `thread.deleted`, and the
     /// reconcile would then find an orphan with a cursor and a continuation marker and RESUME it, spending tokens on a tab nobody is looking at. The
-    /// queue is replayed the moment a host is adopted, and survives the daemon restart in between.
+    /// queue is replayed the moment a host is adopted or a box connects, and survives the daemon restart in between.
     pub fn delete_thread(self: &Rc<Self>, id: &str) {
         self.summary.forget(id);
         let (service, id) = (self.clone(), id.to_owned());
         rt::spawn(async move { service.attempt_thread_delete(&id).await }).detach();
     }
 
-    /// Replay every queued delete. Called whenever a host becomes healthy: boot adoption, a respawn, or the drain-restart. Never fails.
-    pub async fn replay_pending_thread_deletes(&self) {
+    /// Replay every queued delete. Called whenever a host becomes healthy (boot adoption, a respawn, or the drain-restart) and when a box
+    /// connects: the host refuses to delete a box project's thread while its box is away. Passes never overlap; a call during one is served by a
+    /// pass after it. Never fails.
+    pub fn replay_pending_thread_deletes(self: &Rc<Self>) -> Promise<()> {
+        self.replay_deletes_again.set(true);
+        if let Some(running) = self.replaying_deletes.borrow().clone() {
+            return running;
+        }
+        let this = self.clone();
+        let passes = rt::spawn(async move {
+            while this.replay_deletes_again.replace(false) {
+                this.replay_deletes_once().await;
+            }
+            this.replaying_deletes.take();
+        });
+        if !passes.is_settled() {
+            self.replaying_deletes.replace(Some(passes.clone()));
+        }
+        passes
+    }
+
+    async fn replay_deletes_once(&self) {
         if !self.supervisor.is_healthy() {
             return;
         }
@@ -857,52 +877,6 @@ impl AgentChatService {
         for id in pending {
             self.attempt_thread_delete(&id).await;
         }
-    }
-
-    /// A chat attachment (§6.3). The bytes are streamed straight through to the host, which claims the file into the thread's attachment namespace
-    /// and answers the `AttachmentRef`: the host, not the daemon, mints the id and re-checks the §4.1 bounds against the file it stat'd, and its
-    /// thread-delete cascade is what cleans the file up. Answers the host's status and JSON body (`null` when it is not JSON).
-    ///
-    /// The daemon deliberately does not write into the thread directory itself: that directory is the host's, and a file the host never claimed could
-    /// not be resolved by `GET …/attachments/:id` when an adapter goes looking for it.
-    ///
-    /// `body` is never destroyed here: the caller owns it. Fails with an `UploadTooLargeError` past `MAX_UPLOAD_BYTES`, or a `HostUnavailableError`.
-    pub async fn upload_attachment(&self, session_id: &str, query: UploadAttachmentQuery, body: Readable) -> Result<UploadAttachmentResponse> {
-        self.forward_upload(session_id, query, body).await
-    }
-
-    /// Publish an agent's HTML page into its thread (spec 2026-10-14 §2.1, §2.2): the `orquester` server's `html_render` handler calls this. The
-    /// page is prepared here (bootstrap, local images inlined from inside the thread's project only), measured at every client width when a browser
-    /// is there (`html_preview`; never waited for past its budget), and stored through the host's attachment upload, like any chat attachment; the
-    /// answer is the reference the tool returns. Refusals are an `HtmlRenderPublishError` with an agent-facing message.
-    ///
-    /// `input.measure` is this service's own: what the caller sets is ignored.
-    pub async fn publish_html_render(self: &Rc<Self>, input: PublishHtmlRenderInput) -> Result<HtmlRenderReference> {
-        self.publish_page(input).await
-    }
-
-    /// Screenshot an agent's page as a reader would see it (`html_preview`, spec 2026-10-14 §2.1), local images inlined from the thread's project
-    /// only. Fails with an `HtmlPreviewError` (no browser, timeout, cancelled) or an `HtmlRenderPublishError` (an image or the page too large), both
-    /// with agent-facing messages.
-    pub async fn preview_html_render(&self, input: HtmlPreviewRequest) -> Result<HtmlPreview> {
-        self.preview_page(input).await
-    }
-
-    /// Resolve an attachment id to its absolute host path (§6.3 read-back); `None` when the host does not name one.
-    ///
-    /// The daemon cannot serve it through `/api/fs/download`: that route is confined to `fsRoot` (`<appdir>/workspaces`) and the thread's
-    /// attachments live under `<appdir>/daemon/agent/threads/<id>/attachments`. So the host resolves the id (it owns the namespace and the traversal
-    /// guard) and the daemon streams what it names.
-    pub async fn attachment_path(&self, session_id: &str, attachment_id: &str) -> Result<Option<String>> {
-        self.read_attachment_path(session_id, attachment_id).await
-    }
-
-    /// `PUT` rename (§6.1): the host appends `thread.meta-updated`. Starts it and returns; a failure is logged.
-    ///
-    /// `seed` (TS `opts.seed`) forwards §7.7's "this is the client's auto-seed, not a rename" so the host leaves the title replaceable by a provider
-    /// retitle.
-    pub fn rename_thread(self: &Rc<Self>, id: &str, title: &str, seed: bool) {
-        self.send_rename(id, title, seed);
     }
 }
 
@@ -920,7 +894,7 @@ impl PreparedDirLeases for AgentChatService {
     }
 }
 
-/// The §5.2 contributor over the chat tabs.
+/// The contributor over the chat tabs.
 struct ChatIndexContributor(Rc<ChatSessionManager>);
 impl SessionIndexContributor for ChatIndexContributor {
     fn records(&self) -> Result<Vec<SessionRecord>> {
@@ -1007,7 +981,7 @@ impl AgentChatService {
         status
     }
 
-    /// "Restart now", with the threads marked for continuation (§3.3).
+    /// "Restart now", with the threads marked for continuation.
     async fn restart_host(&self) -> Result<RestartHostResult> {
         let marked = Rc::<RefCell<Vec<String>>>::default();
         self.marked_thread_ids.replace(Some(marked.clone()));
@@ -1030,7 +1004,7 @@ impl AgentChatService {
     }
 }
 
-/// The chat adapter of a registry entry; `None` for a row that cannot open a chat tab (§5.3).
+/// The chat adapter of a registry entry; `None` for a row that cannot open a chat tab.
 fn adapter_of(entry: &RegistryEntry) -> Option<AgentAdapterId> {
     entry.chat.as_ref().map(|chat| chat.adapter)
 }

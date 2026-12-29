@@ -1,8 +1,8 @@
 //! Port of packages/api/src/workflows/validate.ts
 //!
-//! Automated workflows, validation (spec §7.2). One function for the daemon (on every write) and the MCP (`validate_workflow`).
-//! Errors block ENABLING, not saving, except schema errors, which the daemon cannot store. Warnings (a secret in a prompt,
-//! untrusted trigger text in a prompt) never block. Codes are stable: clients key help text and UI on them.
+//! Automated workflows, validation. One function for the daemon (on every write) and the MCP (`create_workflow` and
+//! `update_workflow` with `dryRun`). Errors block ENABLING, not saving, except schema errors, which the daemon cannot store.
+//! Warnings (a secret in a prompt, untrusted trigger text in a prompt) never block. Codes are stable: clients key help text and UI on them.
 //!
 //! The definition is parsed piecewise (the record, then each node, then each edge), so one broken block reports its own problem
 //! while every other block is still checked.
@@ -67,7 +67,7 @@ pub struct ValidateWorkflowOptions {
     pub secret_names: Option<Vec<String>>,
     /// Saved prompt ids; an unknown one warns only when given.
     pub saved_prompt_ids: Option<Vec<String>>,
-    /// Agent Profile ids (spec 2026-10-18 §5.5); an agent block naming one not among them warns (`unknown_profile`: its runs would
+    /// Agent Profile ids; an agent block naming one not among them warns (`unknown_profile`: its runs would
     /// fail), only when given.
     pub session_profile_ids: Option<Vec<String>>,
     /// Workflow ids; an unknown sub-workflow warns only when given.
@@ -118,11 +118,12 @@ impl Place for WorkflowProblem {
     }
 }
 
-fn issue_text(issue: &ZodIssue) -> String {
+/// "path: message" of a schema issue, as clients read it.
+pub fn issue_text(issue: &ZodIssue) -> String {
     if issue.path.is_empty() { issue.message.clone() } else { format!("{}: {}", issue.path_join("."), issue.message) }
 }
 
-/// Untrusted parts of a git event (attacker-controlled text, §6.2).
+/// Untrusted parts of a git event (attacker-controlled text).
 const UNTRUSTED_TRIGGER_PATHS: &[&[&str]] = &[&["pr", "title"], &["pr", "body"], &["release", "body"]];
 
 /// Whether one path is a prefix of the other.
@@ -330,7 +331,7 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
             if !WORKFLOW_NODE_NAME_PATTERN.test(name) {
                 let message = format!(
                     "\"{}\" is not a valid block name: a letter, then letters, digits or _ (at most 40)",
-                    str16::slice(name, 0, 60)
+                    &name[..str16::byte_index(name, 60)]
                 );
                 problems.push(error("invalid_node_name", message).node(raw_id).field("name"));
             }
@@ -356,17 +357,19 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
     let edges = read_edges(raw_edges, &all_ids, &by_id, &mut problems);
 
     let graph = GraphView::new(&nodes, &edges);
-    // The forward graph: what every order, readiness and reachability helper reads (§7.1).
+    // The forward graph: what every order, readiness and reachability helper reads.
     let forward = without_loop_edges(&graph);
 
     // Cycles (of the forward graph) and loop edges
     let back_edges = forward_back_edges(forward.nodes(), forward.edges());
     for cycle in find_cycles(&forward) {
         let members: HashSet<&str> = cycle.iter().map(String::as_str).collect();
+        // A whole cycle was walked depth first, so one of its edges led back to a block still on the path.
         let back = back_edges.iter().find(|edge| members.contains(edge.source.as_str()) && members.contains(edge.target.as_str()));
+        let Some(back) = back else { continue };
         let path = cycle.iter().chain(cycle.first()).map(|id| label(&by_id, id)).collect::<Vec<_>>().join(" → ");
-        problems.push(match back {
-            Some(back) => error(
+        problems.push(
+            error(
                 "cycle",
                 format!(
                     "{} → {} goes back to an earlier block ({path}): make it a loop edge with a limit (`loop: {{ maxLoops: 1–{} }}`), or remove it",
@@ -377,14 +380,7 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
             )
             .node(back.target.as_str())
             .edge(back.id.as_str()),
-            None => error(
-                "cycle",
-                format!(
-                    "These blocks form a loop: {path} — connections run one way; to repeat steps, make the connection back to the earlier block a loop edge with a limit"
-                ),
-            )
-            .node(cycle.first().map(String::as_str)),
-        });
+        );
     }
     let mut handle_edge_count: HashMap<(&str, &str), usize> = HashMap::new();
     for edge in &edges {
@@ -409,7 +405,7 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
                 ),
             )));
         }
-        // A disabled block passes through on its first outcome / choice (§7.5): were that a loop's handle, the loop would only
+        // A disabled block passes through on its first outcome / choice: were that a loop's handle, the loop would only
         // repeat itself, and the engine never takes it.
         if let Some(node) = by_id.get(edge.source.as_str())
             && node.disabled == Some(true)
@@ -461,7 +457,7 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
                         format!(
                             "{}: {{{{ {source} }}}} reads the input \"{}\", which the manual trigger does not declare (it declares {}) — declare it, or the value is always empty",
                             node.name,
-                            str16::slice(&undeclared.name, 0, 60),
+                            &undeclared.name[..str16::byte_index(&undeclared.name, 60)],
                             undeclared.declared.join(", ")
                         ),
                     )));
@@ -746,7 +742,8 @@ fn check_chain(
         let Some(agent) = known.get(entry.agent.as_str()) else {
             let valid: Vec<&str> = catalog.agents.iter().take(20).map(|agent| agent.id.as_str()).collect();
             let valid = if valid.is_empty() { String::new() } else { format!(" (known: {})", valid.join(", ")) };
-            let message = format!("{}: \"{}\" is not a chat agent on this host{valid}", node.name, str16::slice(&entry.agent, 0, 60));
+            let shown = &entry.agent[..str16::byte_index(&entry.agent, 60)];
+            let message = format!("{}: \"{shown}\" is not a chat agent on this host{valid}", node.name);
             problems.push(place(error("unknown_agent", message), agent_field));
             continue;
         };
@@ -758,7 +755,7 @@ fn check_chain(
         if models.contains(&entry.model) {
             continue;
         }
-        let model = str16::slice(&entry.model, 0, 80);
+        let model = &entry.model[..str16::byte_index(&entry.model, 80)];
         if models.is_empty() {
             let message = format!("{}: {}'s models are not known yet — \"{model}\" could not be checked", node.name, entry.agent);
             problems.push(place(warning("unknown_model", message), model_field));
@@ -827,7 +824,7 @@ fn check_config(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOpti
                 let problem = if opts.strict_schedule_intervals == Some(true) { error } else { warning };
                 problems.push(place(problem("schedule_uneven_interval", format!("{name}: {uneven}")), "config.preset"));
             }
-            let cron = config.cron.split(str16::is_whitespace).filter(|field| !field.is_empty()).collect::<Vec<_>>().join(" ");
+            let cron = str16::one_line(&config.cron);
             if preset_to_cron(&config.preset).is_some_and(|derived| derived != cron) {
                 let message = format!("{name}: the cron ({}) no longer matches the chosen preset; the cron is used", config.cron);
                 problems.push(place(warning("schedule_preset_mismatch", message), "config.cron"));
@@ -940,7 +937,7 @@ fn check_config(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOpti
     }
 }
 
-/// Spec 2026-11-10 §6.1: 2–8 unique choices, a question, a bounded person phase, a valid reviewer agent. Edges leave
+/// 2–8 unique choices, a question, a bounded person phase, a valid reviewer agent. Edges leave
 /// `choice:<id>` / `error` only (`output_handles`, checked with the edges).
 fn check_gate(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOptions, node: &WorkflowNode, config: &GateBlockConfig) {
     let name = &node.name;
@@ -985,7 +982,7 @@ fn check_gate(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOption
             let ids = choice_ids.iter().copied().collect::<Vec<_>>().join(", ");
             let message = format!(
                 "{name}: the timeout takes \"{}\", which is not one of its choices ({})",
-                str16::slice(choice, 0, 60),
+                &choice[..str16::byte_index(choice, 60)],
                 json::non_empty(Some(&ids)).unwrap_or("none")
             );
             problems.push(place(error("gate_timeout_choice", message), "config.timeout.then.choice"));
@@ -1003,8 +1000,8 @@ fn check_gate(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOption
     if let Some(first) = config.choices.first()
         && node.disabled == Some(true)
     {
-        let message =
-            format!("{name} is disabled: it asks nobody and takes its first choice ({})", str16::slice(&first.label, 0, 60));
+        let label = &first.label[..str16::byte_index(&first.label, 60)];
+        let message = format!("{name} is disabled: it asks nobody and takes its first choice ({label})");
         problems.push(warning("gate_disabled", message).node(node.id.as_str()));
     }
 }
@@ -1023,7 +1020,7 @@ fn check_pinned(problems: &mut Vec<WorkflowProblem>, all_ids: &HashSet<&str>, by
         problems.push(place(error("pinned_outcome_missing", format!("{name}: {problem}"))));
     }
     if let Some(node) = node.filter(|node| node.node_type() == WorkflowNodeType::Gate) {
-        // A pinned gate takes the choice its pin names (§7.5): one of its own.
+        // A pinned gate takes the choice its pin names: one of its own.
         let choice = value.as_object().and_then(|value| value.get("choice")).and_then(Value::as_str);
         let ids = gate_choice_ids(node);
         if !choice.is_some_and(|choice| ids.iter().any(|id| id == choice)) {
@@ -1041,9 +1038,9 @@ fn check_pinned(problems: &mut Vec<WorkflowProblem>, all_ids: &HashSet<&str>, by
     }
 }
 
-/// An agent block's declared outcomes and outputs (spec 2026-11-10 §5.1): 2–12 outcomes with unique ids, at most `max_outputs`
+/// An agent block's declared outcomes and outputs: 2–12 outcomes with unique ids, at most `max_outputs`
 /// outputs with unique names, enum outputs with 1–50 unique values; a disabled block with outcomes passes through on its first
-/// one (§7.5), which is worth a warning.
+/// one, which is worth a warning.
 fn check_agent_report(problems: &mut Vec<WorkflowProblem>, node: &WorkflowNode, config: &AgentBlockConfig) {
     let name = &node.name;
     let place = |problem: WorkflowProblem, field: &str| problem.node(node.id.as_str()).field(field);
@@ -1121,7 +1118,7 @@ fn check_agent_report(problems: &mut Vec<WorkflowProblem>, node: &WorkflowNode, 
     }
 }
 
-/// A block's own `timeoutMinutes` cap (§5.9).
+/// A block's own `timeoutMinutes` cap.
 fn max_timeout_minutes_for(node: &WorkflowNode) -> i64 {
     match node.node_type() {
         WorkflowNodeType::Agent => WORKFLOW_LIMITS.agent_max_minutes.max,

@@ -20,6 +20,7 @@ import {
   SECRET_NAME_PATTERN,
   SECRETS_MAX
 } from "@orquester/config";
+import { headChars } from "./agent-chat/goal.ts";
 
 export { SECRET_ALLOWED_COMMANDS_MAX, SECRET_COMMAND_MAX_CHARS, SECRET_MAX_VALUE_BYTES, SECRET_NAME_PATTERN, SECRETS_MAX };
 
@@ -91,7 +92,7 @@ export const SECRET_RUN_BLOCKED_ENV: readonly string[] = [
 
 /** Why `name` cannot be a run's plain environment variable, or null when it can. */
 export function secretRunEnvNameProblem(name: string): string | null {
-  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return `${name.slice(0, 60)} is not an environment variable name.`;
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return `${headChars(name, 60)} is not an environment variable name.`;
   const upper = name.toUpperCase();
   if (SECRET_RUN_BLOCKED_ENV.includes(upper) || upper.startsWith("DYLD_") || upper.startsWith("LD_") || upper.startsWith("BASH_FUNC_")) {
     return `${name} can change which code runs, so a run may not set it.`;
@@ -124,8 +125,19 @@ export function secretCommandMatches(pattern: string, command: string): boolean 
   const want = normalizeSecretCommand(pattern);
   const got = normalizeSecretCommand(command);
   if (!want.includes("*")) return want === got;
-  const parts = want.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return new RegExp(`^${parts.join("[\\s\\S]*")}$`).test(got);
+  // The leftmost place of each middle part is enough: a RegExp would try every other one, too slow with several `*`.
+  const parts = want.split("*");
+  const first = parts.shift()!;
+  const last = parts.pop()!;
+  if (got.length < first.length + last.length || !got.startsWith(first) || !got.endsWith(last)) return false;
+  const end = got.length - last.length;
+  let at = first.length;
+  for (const part of parts) {
+    const found = got.indexOf(part, at);
+    if (found < 0 || found + part.length > end) return false;
+    at = found + part.length;
+  }
+  return true;
 }
 
 /** Why `command` cannot be an allowed command, or null. */
@@ -139,9 +151,6 @@ export function secretCommandProblem(command: string): string | null {
 // ---------------------------------------------------------------------------
 // Records
 // ---------------------------------------------------------------------------
-
-/** Where a run goes: `null` is the Orquester host; else a machine id from Settings → Machines. */
-export type SecretRunTarget = string | null;
 
 export interface SecretAllowedCommand {
   id: string;
@@ -310,7 +319,6 @@ export function secretEnvNamesProblem(names: readonly string[]): string | null {
  * - `lost` — it could not be followed to its end (the machine's link failed, Orquester restarted)
  */
 export type SecretRunStatus = "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "lost";
-export const SECRET_RUN_STATUSES: readonly SecretRunStatus[] = ["running", "succeeded", "failed", "cancelled", "timed_out", "lost"];
 
 export interface SecretRunSummary {
   runId: string;
@@ -339,19 +347,6 @@ export interface SecretRunSummary {
   problem?: string;
   /** Set when the owner chose "Always allow": whether the command was kept for every secret. */
   remembered?: boolean;
-}
-
-export interface StartSecretRunRequest {
-  /** The secret names (each the caller's project's, or global). */
-  secrets: string[];
-  command: string;
-  /** null (or absent): the Orquester host. */
-  machineId?: string | null;
-  /** On the host: inside the caller's project (default: its root). On a machine: an absolute path (default: the home directory). */
-  cwd?: string;
-  /** Plain environment variables (not secrets); see {@link secretRunEnvNameProblem}. */
-  env?: Record<string, string>;
-  timeoutMinutes?: number;
 }
 
 /** Refusal codes (`{ code, message }` bodies). A message never quotes a value. */

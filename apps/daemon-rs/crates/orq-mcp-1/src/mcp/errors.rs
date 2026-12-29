@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/mcp/errors.ts
-use orq_contracts_1::mcp::daemon_api_contract::DaemonResponse;
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonOutcome, DaemonResponse};
 use rt::{ErrorClass, json, str16};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
-/// Every tool failure. `code` is a daemon code passed through or an MCP-level one (spec §4.5).
+/// Every tool failure. `code` is a daemon code passed through or an MCP-level one.
 /// Thrown with `Err(ToolError::new(..).into())`; `err.downcast_ref::<ToolError>()` is `err instanceof ToolError`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolError {
@@ -24,6 +24,16 @@ impl ToolError {
     pub fn with_detail(code: impl Into<String>, message: impl Into<String>, detail: impl Into<Value>) -> Self {
         Self { code: code.into(), message: message.into(), detail: Some(detail.into()) }
     }
+}
+
+/// `new ToolError(code, message)`, as thrown.
+pub fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
+    ToolError::new(code, message).into()
+}
+
+/// `new ToolError("INVALID_ARGUMENT", message)`, as thrown.
+pub fn invalid(message: impl Into<String>) -> rt::Error {
+    tool_error("INVALID_ARGUMENT", message)
 }
 
 impl ErrorClass for ToolError {
@@ -77,7 +87,7 @@ fn deliberate_error(source: &Map<String, Value>) -> Option<ToolError> {
     Some(ToolError { code: code.into(), message: message.into(), detail: source.get("detail").cloned() })
 }
 
-/// Map a failed daemon response to a [`ToolError`] (spec §4.5). A deliberate code passes through: the chat envelope
+/// Map a failed daemon response to a [`ToolError`]. A deliberate code passes through: the chat envelope
 /// `{error: {code, message, detail?}}` or a route's flat `{code, message}`. A 5xx without one is a crash or an unreachable
 /// service whose text can carry a host path or a stack, so it is never echoed: it becomes INTERNAL (HOST_UNAVAILABLE for
 /// 502/503). A 4xx `{error: "…"}` or `{message: "…"}` is the route's own validation text and is kept: from Fastify's own shape
@@ -123,6 +133,11 @@ pub fn expect_ok<T: DeserializeOwned>(res: DaemonResponse) -> rt::Result<T> {
         return Err(daemon_error(&res, None).into());
     }
     json::from_value(res.body)
+}
+
+/// The value of a daemon operation's outcome, or its refusal as a [`ToolError`] (the daemon's message is written for the agent).
+pub fn unwrap<T>(outcome: DaemonOutcome<T>) -> rt::Result<T> {
+    outcome.map_err(|refusal| ToolError::new(refusal.code, refusal.message).into())
 }
 
 #[cfg(test)]

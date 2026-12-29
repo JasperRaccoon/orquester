@@ -4,10 +4,11 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, afterEach, before, test } from "node:test";
+import { after, afterEach, before, test, type TestContext } from "node:test";
+import { parse as parseYaml } from "yaml";
 
 import { type AccountsExec, AccountsService, isSshKeyRefusal } from "./accounts";
 import { AccountError } from "./account-error";
@@ -458,4 +459,159 @@ test("an abbreviated commit no ref resolves fails clearly and removes the clone 
   );
   assert.ok(!calls.some((call) => command(call.args)[0] === "fetch"));
   assert.equal(existsSync(dest), false);
+});
+
+test("an abbreviated commit is resolved against the remote's whole ref list, however large", async () => {
+  const short = SHA.slice(0, 12);
+  const { exec, calls } = fakeExec((args) => {
+    const cmd = command(args);
+    if (cmd.includes("--branch")) return gitFailure(`fatal: Remote branch ${short} not found in upstream origin`);
+    if (cmd[0] === "checkout" && cmd[2] === short) return gitFailure("error: pathspec did not match");
+    if (cmd[0] === "ls-remote") return `${SHA}\trefs/pull/7/head\n`;
+    return "";
+  });
+  await service(exec).cloneRepo("gh", "git@github.com:o/r.git", "wf-big", workspace, { ref: short });
+  const listing = calls.find((call) => command(call.args)[0] === "ls-remote");
+  assert.ok((listing?.maxBuffer ?? 0) >= 64 * 1024 * 1024);
+  assert.ok(calls.some((call) => command(call.args).join(" ") === `fetch origin ${SHA}`));
+});
+
+// --- the files other tools sign in with ----------------------------------------
+
+test("HTTPS git as an account bound to no workspace finds its credential store, also after git emptied it", async () => {
+  const store = join(keysDir, "cloud.git-credentials");
+  const { exec } = fakeExec();
+  for (let run = 0; run < 2; run++) {
+    await service(exec).lsRemote("cloud", "https://bitbucket.org/acme/web-app.git");
+    assert.match(await readFile(store, "utf8"), /^https:\/\/[^:]+:ATATTsecret@bitbucket\.org\n$/);
+    await writeFile(store, "");
+  }
+});
+
+/** A service of its own whose HOME is a temp dir, with one GitHub account that has a token. */
+async function atHome(t: TestContext) {
+  const home = await mkdtemp(join(tmpdir(), "orq-accounts-home-"));
+  const keys = join(home, "keys");
+  await mkdir(keys);
+  await mkdir(join(home, "ws"));
+  const config = join(home, "accounts.json");
+  await writeFile(
+    config,
+    JSON.stringify({
+      version: 1,
+      accounts: [{ ...baseAccount, id: "gh", label: "gh", provider: "github", login: "octocat", keyPath: join(keys, "gh"), token: "ghp_secret" }]
+    })
+  );
+  const previous = process.env.HOME;
+  process.env.HOME = home;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  });
+  const hostsPath = join(home, ".config", "gh", "hosts.yml");
+  return {
+    home,
+    keys,
+    svc: new AccountsService(config, keys, { refreshKnownHosts: false }),
+    writeHosts: async (text: string) => {
+      await mkdir(join(home, ".config", "gh"), { recursive: true });
+      await writeFile(hostsPath, text);
+    },
+    readHosts: () => readFile(hostsPath, "utf8")
+  };
+}
+
+const ENTERPRISE = { user: "corp", oauth_token: "ghe-token", git_protocol: "https" };
+
+test("binding and disconnecting a GitHub account leaves gh's other logins alone", async (t) => {
+  const { home, svc, writeHosts, readHosts } = await atHome(t);
+  await writeHosts(`ghe.corp.example:
+    user: corp
+    oauth_token: ghe-token
+    git_protocol: https
+github.com:
+    users:
+        alice:
+            oauth_token: alice-token
+    git_protocol: https
+    user: alice
+    oauth_token: alice-token
+`);
+  await svc.bindWorkspace("gh", join(home, "ws"));
+  assert.deepEqual(parseYaml(await readHosts()), {
+    "ghe.corp.example": ENTERPRISE,
+    "github.com": {
+      users: { alice: { oauth_token: "alice-token" }, octocat: { oauth_token: "ghp_secret" } },
+      git_protocol: "https",
+      user: "octocat",
+      oauth_token: "ghp_secret"
+    }
+  });
+  await svc.remove("gh", []);
+  assert.deepEqual(parseYaml(await readHosts()), {
+    "ghe.corp.example": ENTERPRISE,
+    "github.com": {
+      users: { alice: { oauth_token: "alice-token" } },
+      git_protocol: "https",
+      user: "alice",
+      oauth_token: "alice-token"
+    }
+  });
+});
+
+test("disconnecting a GitHub account signs gh out of it, and only of it", async (t) => {
+  const { home, svc, readHosts } = await atHome(t);
+  await svc.bindWorkspace("gh", join(home, "ws"));
+  assert.deepEqual(parseYaml(await readHosts()), {
+    "github.com": { git_protocol: "ssh", oauth_token: "ghp_secret", user: "octocat" }
+  });
+  await svc.remove("gh", []);
+  assert.deepEqual(parseYaml(await readHosts()), {});
+
+  const other = await atHome(t);
+  const foreign = "github.com:\n    oauth_token: alice-token # hers\n";
+  await other.writeHosts(foreign);
+  await other.svc.remove("gh", []);
+  assert.equal(await other.readHosts(), foreign);
+});
+
+test("disconnecting the GitHub account gh uses signs gh in as the newest other one with a token", async (t) => {
+  const { home, svc, readHosts } = await atHome(t);
+  const configPath = join(home, "accounts.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  const [gh] = config.accounts;
+  const another = (login: string, token?: string) => ({ ...gh, id: login, login, keyPath: join(home, "keys", login), token });
+  config.accounts.push(another("older", "ghp_older"), another("newer", "ghp_newer"), another("keyonly"));
+  await writeFile(configPath, JSON.stringify(config));
+
+  await svc.bindWorkspace("gh", join(home, "ws"));
+  await svc.remove("older", []);
+  assert.equal(parseYaml(await readHosts())["github.com"].user, "octocat", "gh keeps the login it uses");
+  await svc.remove("gh", []);
+  assert.deepEqual(parseYaml(await readHosts()), {
+    "github.com": { git_protocol: "ssh", oauth_token: "ghp_newer", user: "newer" }
+  });
+});
+
+test("a hosts.yml gh could not read is left as it is", async (t) => {
+  const { home, svc, writeHosts, readHosts } = await atHome(t);
+  const warn = t.mock.method(console, "warn", () => {});
+  const broken = "github.com: {oauth_token: other-token\n";
+  await writeHosts(broken);
+  await svc.bindWorkspace("gh", join(home, "ws"));
+  assert.equal(await readHosts(), broken);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.ok(!/other-token|ghp_secret/.test(String(warn.mock.calls[0].arguments[0])));
+});
+
+test("an account whose gh login cannot be written is connected with its key", async (t) => {
+  const { home, keys, svc } = await atHome(t);
+  t.mock.method(console, "warn", () => {});
+  await writeFile(join(home, ".config"), "a file, not a directory");
+  stubFetch('{"login":"mona","name":"Mona","email":"mona@example.invalid","id":7}');
+  const account = await svc.add({ provider: "github", label: "mona", token: "ghp_mona" });
+  assert.equal(account.login, "mona");
+  assert.ok((await svc.list()).some((listed) => listed.id === account.id));
+  assert.equal(existsSync(join(keys, account.id)), true);
 });

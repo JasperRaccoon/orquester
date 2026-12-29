@@ -248,8 +248,11 @@ async fn the_input_check() {
         ("OS", "windows"),
         ("PREPARE", "everything"),
         ("BOX_ID", "x; curl evil"),
+        // A second line would be a curl option.
+        ("BOX_ID", "box-0123456789ab\nurl = \"https://evil.example.com"),
         ("DAEMON_URL", "http://orq.example.com"),
         ("DAEMON_URL", "https://orq.example.com/$(id)"),
+        ("DAEMON_URL", "https://orq.example.com:8443/t4\nx"),
         ("LIFETIME", "7201"),
         ("LIFETIME", "0"),
         ("LIFETIME", "1e3"),
@@ -263,6 +266,7 @@ async fn the_input_check() {
     let cache_check = |changes: &[(&str, &str)]| status_with(script, &good, changes);
     assert_eq!(cache_check(&[]), Some(0));
     assert_eq!(cache_check(&[("REQUEST_ID", "x; id")]), Some(1));
+    assert_eq!(cache_check(&[("REQUEST_ID", "6f1c1d1e-4a1b-4c7d-9e2f-0a1b2c3d4e5f\nx")]), Some(1));
     assert_eq!(cache_check(&[("OS", "macos")]), Some(1));
 }
 

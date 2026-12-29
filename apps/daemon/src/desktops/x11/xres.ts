@@ -1,5 +1,5 @@
 // X-Resource extension (XRes 1.2) subset: QueryVersion and QueryClientIds, which gives the pid of the
-// client that owns a window even when the app does not set `_NET_WM_PID` (spec §6.1).
+// client that owns a window even when the app does not set `_NET_WM_PID`.
 
 import { extensionRequest } from "./protocol.ts";
 
@@ -14,11 +14,9 @@ export const XResClientIdMask = {
   LocalClientPid: 2
 } as const;
 
-export function encodeXResQueryVersion(majorOpcode: number, clientMajor = 1, clientMinor = 2): Buffer {
-  const body = Buffer.alloc(4);
-  body.writeUInt8(clientMajor, 0);
-  body.writeUInt8(clientMinor, 1);
-  return extensionRequest(majorOpcode, XRES_QUERY_VERSION, body);
+/** QueryVersion; this client speaks version 1.2. */
+export function encodeXResQueryVersion(majorOpcode: number): Buffer {
+  return extensionRequest(majorOpcode, XRES_QUERY_VERSION, Buffer.from([1, 2, 0, 0]));
 }
 
 export const decodeXResQueryVersionReply = (reply: Buffer): { major: number; minor: number } => ({

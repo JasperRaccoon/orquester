@@ -1,16 +1,17 @@
 //! Port of apps/daemon/src/agent-isolation/index.ts
 //!
-//! Agent isolation: per-agent, profile-agnostic primitives for preparing an Agent Profile chat (spec §6). Plain inputs and
+//! Agent isolation: per-agent, profile-agnostic primitives for preparing an Agent Profile chat. Plain inputs and
 //! outputs. `claude-names.ts` is in `orq-agent-isolation-1`.
 pub mod claude_plugin;
+mod cli_output;
 pub mod codex_seed;
 pub mod grok;
 pub mod opencode_home;
 pub mod runtime_settings;
 pub mod xdg_shadow;
 
-pub use claude_plugin::{ClaudeLocalPlugin, ClaudeLocalPluginInput, ClaudePluginCommand, ClaudePluginSkill, generate_claude_local_plugin};
-pub use codex_seed::{CODEX_STATE_DB_FILE, SeedCodexHomeOptions, SeedCodexHomeResult, codex_state_db_present, seed_codex_home};
+pub use claude_plugin::{ClaudeLocalPluginInput, ClaudePluginCommand, ClaudePluginSkill, generate_claude_local_plugin};
+pub use codex_seed::{CODEX_STATE_DB_FILE, SeedCodexHomeOptions, codex_state_db_present, seed_codex_home};
 pub use grok::{
     GROK_AUTH_PATH_ENV, GROK_PROFILE_ENV, GROK_USER_SKILL_ROOTS, GrokDiscoveredPluginNamesOptions, GrokPluginNamesResult,
     GrokProfileConfigInput, GrokSkillIgnoreListOptions, grok_discovered_plugin_names, grok_skill_ignore_list, parse_plugin_names,

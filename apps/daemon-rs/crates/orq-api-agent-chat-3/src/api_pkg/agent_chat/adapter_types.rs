@@ -1,10 +1,9 @@
 //! Port of packages/api/src/agent-chat/adapter-types.ts
 //!
-//! The adapter-facing contracts (spec §4.1, §4.3, §4.4, §4.6), from T3 Code (MIT): `packages/contracts/src/provider.ts`,
+//! The adapter-facing contracts, from T3 Code (MIT): `packages/contracts/src/provider.ts`,
 //! `model.ts`, `server.ts` and `apps/server/src/provider/Services/ProviderAdapter.ts`.
 //!
-//! `@orquester/api` also has a `RuntimeMode` meaning the *client platform*. This one is the *permission* mode; the root
-//! barrel re-exports it as [`AgentRuntimeMode`].
+//! `RuntimeMode` is T3's name for the *permission* mode.
 //!
 //! TS only casts JSON to the types a thread's log, its head, the provider snapshot cache or a host's answer carry: those read
 //! a missing or odd field as absent (a required one as empty, `false` or `unknown`) instead of refusing the record around
@@ -12,29 +11,11 @@
 //! [`AccountHome`], [`ThreadSnapshot`]).
 
 use orq_api_agent_chat_2::api_pkg::agent_chat::runtime_events::ProviderUsageLimits;
-use rt::serde_ext::{lenient, lenient_vec};
-use serde::de::{DeserializeOwned, Deserializer};
+use rt::serde_ext::{lenient, lenient_int, lenient_int_opt, lenient_list, lenient_vec};
+use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
-
-/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
-fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
-    Ok(rt::serde_ext::int::deserialize(Value::deserialize(d)?).ok())
-}
-
-/// [`lenient_int_opt`] for a required count: any other shape is 0.
-pub(super) fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
-    Ok(lenient_int_opt(d)?.unwrap_or_default())
-}
-
-/// `x?: T[]`: entries of the wrong shape are dropped, anything that is no array is absent.
-pub(super) fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
-    match Value::deserialize(d)? {
-        list @ Value::Array(_) => Ok(lenient_vec(list).ok()),
-        _ => Ok(None),
-    }
-}
 
 /// The one value a discriminant field can have, so a struct keeps `type` where TS declares it among its keys and an
 /// untagged union of such structs still decodes by `type`. Filled by `Default`.
@@ -63,10 +44,10 @@ rt::string_enum! {
     }
 }
 
-// --- Modes (§4.4) ---
+// --- Modes ---
 
 /// Permission mode, expressed as launch configuration by every provider, which is why changing it restarts the
-/// session (§3.4). A mode this build does not know (a newer host's) is kept as it came; it ranks as the narrowest caller
+/// session. A mode this build does not know (a newer host's) is kept as it came; it ranks as the narrowest caller
 /// and the widest target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RuntimeMode {
@@ -130,13 +111,13 @@ impl<'de> Deserialize<'de> for RuntimeMode {
     }
 }
 
-/// Alias under which the root `@orquester/api` barrel exports [`RuntimeMode`].
+/// [`RuntimeMode`] under a name that says whose mode it is.
 pub type AgentRuntimeMode = RuntimeMode;
 
 /// Every mode, narrowest first: its index is its breadth.
 pub const RUNTIME_MODES: &[RuntimeMode] = RuntimeMode::ALL;
 
-/// §4.4. `full-access` is what every terminal launcher in the catalog always did (`--dangerously-skip-permissions`,
+/// `full-access` is what every terminal launcher in the catalog always did (`--dangerously-skip-permissions`,
 /// `--yolo`): a chat tab must not be more restrictive than the tab it replaced.
 pub const DEFAULT_RUNTIME_MODE: RuntimeMode = RuntimeMode::FullAccess;
 
@@ -150,7 +131,7 @@ pub const ANTIGRAVITY_ACP_ARGS: [&str; 3] = ["acp", "--gemini-dir", ".gemini-orq
 pub const ANTIGRAVITY_LOGIN: &str = "agy acp --gemini-dir .gemini-orquester --login";
 
 rt::string_enum! {
-    /// Plan mode is a PER-TURN field and never restarts anything (§3.4). It is client-local per thread (§6.2) and re-sent
+    /// Plan mode is a PER-TURN field and never restarts anything. It is client-local per thread and re-sent
     /// with every `/turn`.
     pub enum InteractionMode {
         Default = "default",
@@ -161,7 +142,7 @@ rt::string_enum! {
 
 pub const DEFAULT_INTERACTION_MODE: InteractionMode = InteractionMode::Default;
 
-// --- Model selection (§4.1) ---
+// --- Model selection ---
 
 /// One choice of a select option.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -238,7 +219,7 @@ rt::string_enum! {
     }
 }
 
-/// The model-selection options schema (§4.1), told apart by `type`. Descriptor ids in use: Claude `effort`, `thinking`,
+/// The model-selection options schema, told apart by `type`. Descriptor ids in use: Claude `effort`, `thinking`,
 /// `fastMode`; Codex `effort` (a plain string, not an enum) and `serviceTier`; OpenCode `variant` (labelled "Reasoning")
 /// and `agent`; Grok `reasoningEffort`, carried as ACP `_meta`; Antigravity `thought_level`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -366,7 +347,7 @@ pub struct ModelCapabilities {
 }
 rt::as_read!(ModelCapabilities);
 
-/// What a thread is pinned to (§4.1). A **deep-equality** change of this whole object restarts a Claude session (§3.4);
+/// What a thread is pinned to. A **deep-equality** change of this whole object restarts a Claude session;
 /// other adapters apply it live.
 ///
 /// `instance_id` is the routing key: the registry `refId` plus the account that owns the session. It is optional so a bare
@@ -386,7 +367,7 @@ pub struct ModelSelection {
 }
 rt::as_read!(ModelSelection);
 
-// --- Attachments (§4.1 input bounds: stated once, referenced everywhere) ---
+// --- Attachments (input bounds: stated once, referenced everywhere) ---
 
 /// `input` is one flat string, trimmed, at most this many characters (UTF-16 units).
 pub const MAX_TURN_INPUT_CHARS: usize = 120_000;
@@ -397,17 +378,7 @@ pub const MAX_TURN_IMAGE_BYTES: i64 = 10 * 1024 * 1024;
 /// Files ≤ 50 MiB.
 pub const MAX_TURN_FILE_BYTES: i64 = 50 * 1024 * 1024;
 
-rt::string_enum! {
-    /// One of [`SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES`].
-    pub enum SupportedAttachmentImageMimeType {
-        Gif = "image/gif",
-        Jpeg = "image/jpeg",
-        Png = "image/png",
-        Webp = "image/webp",
-    }
-}
-
-/// gif/jpeg/png/webp only (§4.1).
+/// gif/jpeg/png/webp only.
 pub const SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES: [&str; 4] = ["image/gif", "image/jpeg", "image/png", "image/webp"];
 
 literal_type! {
@@ -485,13 +456,13 @@ pub struct UnknownAttachmentRef {
 }
 rt::as_read!(UnknownAttachmentRef);
 
-/// References only: never bytes and never a data URL (§6.3). Resolved by the host against the thread's `attachments/`
+/// References only: never bytes and never a data URL. Resolved by the host against the thread's `attachments/`
 /// dir. The third arm is a deliberate forward-compat catch-all so a newer producer cannot break an older decoder: every
 /// `type` but `image` and `file` decodes to it, and so does an `image` or a `file` that misses a field its arm must have, with
 /// its `type` as spelled: ask [`AttachmentRef::attachment_type`] for `attachment.type === "image"`.
 ///
 /// `path` is the attachment's absolute path on the host, answered by the **upload** so the composer can name the file in
-/// the prompt (§7.4). It is a courtesy of that one reply and nothing more: the host's command validation rebuilds every
+/// the prompt. It is a courtesy of that one reply and nothing more: the host's command validation rebuilds every
 /// ref from `{type, id, name, mimeType, sizeBytes}`, so no command body reaches an adapter with it and no event ever
 /// carries it. An older host answers without it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -559,22 +530,9 @@ impl AttachmentRef {
             Self::Unknown(a) => a.size_bytes,
         }
     }
-    pub fn path(&self) -> Option<&str> {
-        match self {
-            Self::Image(a) => a.path.as_deref(),
-            Self::File(a) => a.path.as_deref(),
-            Self::Unknown(_) => None,
-        }
-    }
-    pub const fn as_image(&self) -> Option<&ImageAttachmentRef> {
-        match self {
-            Self::Image(a) => Some(a),
-            _ => None,
-        }
-    }
 }
 
-/// The composer-chip record set persisted beside a user message for re-render only (§4.1). `@file` references are
+/// The composer-chip record set persisted beside a user message for re-render only. `@file` references are
 /// flattened into `input`; this binds attachments by id and never holds bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
@@ -593,10 +551,10 @@ pub struct ComposerContextRecord {
 }
 rt::as_read!(ComposerContextRecord);
 
-// --- Account homes (§3.1, §5.1, §5.2) ---
+// --- Account homes ---
 
 rt::string_enum! {
-    /// Which home dir a thread's provider child runs under. Mirrors `AgentConversationHome` in the resume picker (§5.3).
+    /// Which home dir a thread's provider child runs under. Mirrors `AgentConversationHome` in the resume picker.
     pub enum AccountHomeKind {
         System = "system",
         Account = "account",
@@ -604,10 +562,10 @@ rt::string_enum! {
     }
 }
 
-/// Resolved account home handed to `start_session` (§4.1).
+/// Resolved account home handed to `start_session`.
 ///
-/// §5.2's persisted `chat.home` is only the [`AccountHomeKind`]; `path` lives on this runtime shape and is **host-side
-/// only**, never put on the wire. It is already absolute because nothing expands `~` for a child (§3.1).
+/// The persisted `chat.home` is only the [`AccountHomeKind`]; `path` lives on this runtime shape and is **host-side
+/// only**, never put on the wire. It is already absolute because nothing expands `~` for a child.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountHome {
@@ -619,10 +577,10 @@ pub struct AccountHome {
     pub path: String,
 }
 
-// --- Sessions (§4.1) ---
+// --- Sessions ---
 
 rt::string_enum! {
-    /// The five states `session.state.changed` carries. `idle` exists only on the thread head (§5.1), for a thread that
+    /// The five states `session.state.changed` carries. `idle` exists only on the thread head, for a thread that
     /// has no session yet.
     pub enum ProviderSessionStatus {
         Starting = "starting",
@@ -633,7 +591,7 @@ rt::string_enum! {
     }
 }
 
-/// The whole session record `start_session` returns, not just a cursor (§4.1).
+/// The whole session record `start_session` returns, not just a cursor.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSession {
@@ -667,8 +625,8 @@ pub struct ProviderThreadTurnSnapshot {
     pub items: Vec<Value>,
 }
 
-/// Used to reconcile after a restart without replaying a transcript into the provider (§4.1). Not to be confused with
-/// `thread`'s `ThreadSnapshotPayload`, the §6.3 read.
+/// Used to reconcile after a restart without replaying a transcript into the provider. Not to be confused with
+/// `thread`'s `ThreadSnapshotPayload`, the read.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSnapshot {
@@ -676,9 +634,9 @@ pub struct ThreadSnapshot {
     pub turns: Vec<ProviderThreadTurnSnapshot>,
 }
 
-// --- Capabilities (§4.1) ---
+// --- Capabilities ---
 
-/// How the host runs manual context compaction for an adapter (§4.1). Native adapters (Codex, OpenCode) expose a start
+/// How the host runs manual context compaction for an adapter. Native adapters (Codex, OpenCode) expose a start
 /// call and must emit a compacted thread state when they finish; slash-command adapters (Claude, Grok) get the command
 /// sent as an ordinary turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -690,7 +648,7 @@ pub enum ProviderCompaction {
 }
 
 rt::string_enum! {
-    /// A goal-chip action (goals §4.5, §8.2).
+    /// A goal-chip action.
     pub enum GoalAction {
         Continue = "continue",
         Pause = "pause",
@@ -709,14 +667,14 @@ rt::string_enum! {
     }
 }
 
-/// How an adapter surfaces its provider's goal (goals §4.5). Claude `{provider, [continue, clear], false}`; Codex
+/// How an adapter surfaces its provider's goal. Claude `{provider, [continue, clear], false}`; Codex
 /// `{host, [pause, resume, clear], true}`; Grok `{provider, [resume, clear], false}`.
 /// Reading one is [`parse_goal_support`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdapterGoalSupport {
     pub command: AdapterGoalCommand,
-    /// Chip actions this provider honours (goals §8.2).
+    /// Chip actions this provider honours.
     pub actions: Cow<'static, [GoalAction]>,
     /// The provider starts turns by itself while a goal is active (Codex).
     pub continues_across_turns: bool,
@@ -728,10 +686,10 @@ impl<'de> Deserialize<'de> for AdapterGoalSupport {
     }
 }
 
-/// Every [`GoalAction`], in the spec's order: what [`parse_goal_support`] keeps.
+/// Every [`GoalAction`]: what [`parse_goal_support`] keeps.
 pub const GOAL_ACTIONS: &[GoalAction] = GoalAction::ALL;
 
-/// `capabilities.goals` read field-wise (goals §4.5; §9's additive rule, from the reading side): `None` when it is absent
+/// `capabilities.goals` read field-wise (additive rule, from the reading side): `None` when it is absent
 /// or does not read (a provider row from an older host, or a mistyped one), else the block with only the actions this
 /// build knows. A snapshot is not trusted input just because our own host sent it: a surviving host runs older code.
 /// For TS's `undefined` pass `Value::Null`: the same answer.
@@ -758,7 +716,7 @@ rt::string_enum! {
     }
 }
 
-/// What an adapter can do (§4.1). Every absent flag means `false`, so an older host's row never offers what it would 404.
+/// What an adapter can do. Every absent flag means `false`, so an older host's row never offers what it would 404.
 /// `compaction` alone must read: there is no safe guess, and the host serves a cached row with its adapter's current block.
 /// Constants spell every field out; [`AdapterCapabilities::new`] sets the required ones.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -766,22 +724,22 @@ rt::string_enum! {
 pub struct AdapterCapabilities {
     #[serde(default, deserialize_with = "lenient")]
     pub session_model_switch: SessionModelSwitch,
-    /// Codex. Starts a resumed turn with no synthetic user prompt (§3.3).
+    /// Codex. Starts a resumed turn with no synthetic user prompt.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub promptless_turn_continuation: Option<bool>,
-    /// Absent means FALSE: "rewind to here" is withheld. Every adapter declares it; Grok's is false (§5.5 step 2 refuses
+    /// Absent means FALSE: "rewind to here" is withheld. Every adapter declares it; Grok's is false (step 2 refuses
     /// before any write). The host's own refusal, `assertRollbackSupported`, goes by adapter id, not this flag.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub supports_conversation_rollback: Option<bool>,
     /// The provider can resume a conversation that is already open elsewhere by **forking** it (Claude's `forkSession`),
-    /// so two tabs never advance one cursor. Absent means it cannot: §6.1 then refuses the resume rather than silently
-    /// opening a fresh thread the user believes is their old one.
+    /// so two tabs never advance one cursor. Absent means it cannot: the host then refuses the resume rather than
+    /// silently opening a fresh thread the user believes is their old one.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub supports_session_fork: Option<bool>,
-    /// Gates the composer chip (§7.4).
+    /// Gates the composer chip.
     #[serde(default, deserialize_with = "lenient")]
     pub show_plan_mode_toggle: bool,
-    /// Lets the status line reserve the meter's space before the first `thread.token-usage.updated` (§7.6).
+    /// Lets the status line reserve the meter's space before the first `thread.token-usage.updated`.
     #[serde(default, deserialize_with = "lenient")]
     pub reports_context_window: bool,
     pub compaction: ProviderCompaction,
@@ -810,11 +768,11 @@ pub struct AdapterCapabilities {
     /// stop, a restart, a crash): the CLI runs it in a process session of its own, which neither the CLI's exit nor the
     /// host lifeline's group kill reaches, and its closing row says so (`leftRunning`). Only the user's end of the session
     /// stops it (Grok). A restart therefore never counts such work as stopped: it is not named to the agent as something
-    /// to restart, and alone it never wakes the agent (host updates spec 2026-11-01 R2, R3). Absent: an end of the session
+    /// to restart, and alone it never wakes the agent. Absent: an end of the session
     /// ends its background shells too.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub background_shells_outlive_session: Option<bool>,
-    /// The provider's goal surface (goals §4.5). Absent means none: no chip, no tab marker, no goal state (OpenCode).
+    /// The provider's goal surface. Absent means none: no chip, no tab marker, no goal state (OpenCode).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub goals: Option<AdapterGoalSupport>,
     /// What the object it was read from has beside these fields.
@@ -850,7 +808,7 @@ impl AdapterCapabilities {
     }
 }
 
-// --- Provider snapshot (§4.1, §4.6.1, §6.3) ---
+// --- Provider snapshot ---
 
 rt::string_enum! {
     /// [`ProviderAuth::status`].
@@ -863,7 +821,7 @@ rt::string_enum! {
     }
 }
 
-/// Never a credential (§6.3).
+/// Never a credential.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderAuth {
@@ -940,7 +898,7 @@ pub struct ProviderModel {
 }
 rt::as_read!(ProviderModel);
 
-/// The only argument metadata that exists (§4.6.1).
+/// The only argument metadata that exists.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SlashCommandInput {
@@ -952,7 +910,7 @@ pub struct SlashCommandInput {
 }
 rt::as_read!(SlashCommandInput);
 
-/// One entry of the `/` menu (§4.6.1).
+/// One entry of the `/` menu.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SlashCommand {
@@ -1021,7 +979,7 @@ impl<'de> Deserialize<'de> for SkillScope {
     }
 }
 
-/// §4.6.1 / §4.6.8. The last two flags are inverse: `user_invocation_only` means the composer MUST offer it under `/` (the
+/// The last two flags are inverse: `user_invocation_only` means the composer MUST offer it under `/` (the
 /// agent cannot start it); `user_invocable: Some(false)` means it must NOT.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
@@ -1050,7 +1008,7 @@ pub struct Skill {
 }
 rt::as_read!(Skill);
 
-/// Per-cwd overlay of the machine-level catalog (§4.6.4). A cwd is probed once, at most 16 are retained per provider, and
+/// Per-cwd overlay of the machine-level catalog. A cwd is probed once, at most 16 are retained per provider, and
 /// a probe that comes back empty never blanks a non-empty cached list.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
@@ -1070,41 +1028,6 @@ pub struct WorkspaceSnapshot {
 rt::as_read!(WorkspaceSnapshot);
 
 rt::string_enum! {
-    /// [`ProviderVersionAdvisory::status`].
-    #[derive(Default)]
-    pub enum ProviderVersionAdvisoryStatus {
-        #[default]
-        Unknown = "unknown",
-        Current = "current",
-        BehindLatest = "behind_latest",
-    }
-}
-
-/// Whether the installed CLI is behind its latest release. Every `None` is written as `null`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", remote = "Self")]
-pub struct ProviderVersionAdvisory {
-    #[serde(default, deserialize_with = "lenient")]
-    pub status: ProviderVersionAdvisoryStatus,
-    #[serde(default, deserialize_with = "lenient")]
-    pub current_version: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub latest_version: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub update_command: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub can_update: bool,
-    #[serde(default, deserialize_with = "lenient")]
-    pub checked_at: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub message: Option<String>,
-    /// What the object it was read from has beside these fields.
-    #[serde(skip)]
-    pub origin: rt::Origin,
-}
-rt::as_read!(ProviderVersionAdvisory);
-
-rt::string_enum! {
     /// [`ProviderSnapshot::status`].
     #[derive(Default)]
     pub enum ProviderSnapshotStatus {
@@ -1116,8 +1039,8 @@ rt::string_enum! {
     }
 }
 
-/// One adapter's snapshot, produced by one `refresh()` call, never two (§4.1). Probes never authenticate and never open a
-/// real session (§6.3).
+/// One adapter's snapshot, produced by one `refresh()` call, never two. Probes never authenticate and never open a
+/// real session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderSnapshot {
@@ -1142,10 +1065,6 @@ pub struct ProviderSnapshot {
     pub models: Vec<ProviderModel>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub slash_commands: Vec<SlashCommand>,
-    /// Per-provider empty-state copy for the `/` menu, when an empty `slash_commands` is a **known gap** rather than a
-    /// failed probe: Codex has no command-catalog RPC at all (§4.6.2). Absent means the generic empty state.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub command_catalog_note: Option<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub skills: Vec<Skill>,
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
@@ -1153,9 +1072,7 @@ pub struct ProviderSnapshot {
     /// Absent when the adapter has no notion of subscription usage.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub usage_limits: Option<ProviderUsageLimits>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub version_advisory: Option<ProviderVersionAdvisory>,
-    /// The client cannot render without this (§6.3): plan-mode chip, "rewind to here", the meter's space.
+    /// The client cannot render without this: plan-mode chip, "rewind to here", the meter's space.
     pub capabilities: AdapterCapabilities,
     /// What the object it was read from has beside these fields.
     #[serde(skip)]

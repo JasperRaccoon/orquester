@@ -1,32 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
 import { ANDROID_SYSTEM_IMAGE } from "@orquester/api";
 
+import { write as touch } from "../../fs-testing.ts";
 import type { ExecFn, ExecOptions } from "../android/exec.ts";
 import { parseIni } from "../android/avd-config.ts";
 import type { DeviceHostProgress } from "../host.ts";
+import { withTempDir } from "../testing.ts";
 import type { DownloadFn } from "./download.ts";
 import { createDeviceToolchain } from "./index.ts";
 
-const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
-
-async function withAppDir(run: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-devices-toolchain-"));
-  try {
-    await run(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-async function touch(path: string, text = ""): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
+const withAppDir = (run: (dir: string) => Promise<void>) => withTempDir("orq-devices-toolchain-", run);
 
 /** A fake Android SDK: unzip, sdkmanager and avdmanager create the files the real ones would. */
 function fakeSdk(sdk: string, log: { command: string; args: string[]; options?: ExecOptions }[], failInstallOnce = { value: false }): ExecFn {
@@ -78,8 +65,8 @@ test("android: cmdline-tools, licences, packages; a failed step resumes without 
     const log: { command: string; args: string[] }[] = [];
     const downloads = { n: 0 };
     const failOnce = { value: true };
-    const probe = createDeviceToolchain({ appDir, env: { PATH: "/usr/bin" }, logger: quiet, nodePath: "/usr/bin/node", npmCli: null });
-    const toolchain = createDeviceToolchain({ appDir, env: { PATH: "/usr/bin" }, logger: quiet, exec: fakeSdk(probe.layout.sdk, log, failOnce), download: fakeDownload(downloads), nodePath: "/usr/bin/node", npmCli: null });
+    const probe = createDeviceToolchain({ appDir, env: { PATH: "/usr/bin" }, nodePath: "/usr/bin/node", npmCli: null });
+    const toolchain = createDeviceToolchain({ appDir, env: { PATH: "/usr/bin" }, exec: fakeSdk(probe.layout.sdk, log, failOnce), download: fakeDownload(downloads), nodePath: "/usr/bin/node", npmCli: null });
     const progress: DeviceHostProgress[] = [];
     await assert.rejects(toolchain.ensureAndroidSdk(new AbortController().signal, (p) => progress.push(p)), (error: Error & { code?: string }) => {
       assert.equal(error.code, "UNAVAILABLE");
@@ -118,10 +105,12 @@ test("android: cmdline-tools, licences, packages; a failed step resumes without 
 test("android: an AVD is created per profile, its config patched; the private env is used", async () => {
   await withAppDir(async (appDir) => {
     const log: { command: string; args: string[]; options?: ExecOptions }[] = [];
-    const probe = createDeviceToolchain({ appDir, env: {}, logger: quiet, nodePath: "/usr/bin/node", npmCli: null });
-    const toolchain = createDeviceToolchain({ appDir, env: { PATH: "/usr/bin", SECRET: "x" }, logger: quiet, exec: fakeSdk(probe.layout.sdk, log), download: fakeDownload({ n: 0 }), nodePath: "/usr/bin/node", npmCli: null });
+    const probe = createDeviceToolchain({ appDir, env: {}, nodePath: "/usr/bin/node", npmCli: null });
+    const toolchain = createDeviceToolchain({ appDir, env: { PATH: "/usr/bin", SECRET: "x" }, exec: fakeSdk(probe.layout.sdk, log), download: fakeDownload({ n: 0 }), nodePath: "/usr/bin/node", npmCli: null });
     await assert.rejects(toolchain.ensureAvd("pixel-9", new AbortController().signal), /not installed yet/);
-    await toolchain.ensureAndroid(["galaxy-s26"], new AbortController().signal);
+    await toolchain.ensureAndroidSdk(new AbortController().signal);
+    await toolchain.ensureSystemImage(new AbortController().signal);
+    await toolchain.ensureAvd("galaxy-s26", new AbortController().signal);
     const config = parseIni(await readFile(join(toolchain.layout.avd, "orq-galaxy-s26.avd", "config.ini"), "utf8"));
     assert.equal(config.get("avd.name"), "orq-galaxy-s26");
     assert.equal(config.get("hw.lcd.height"), "1560");
@@ -151,7 +140,7 @@ test("android: an AVD is created per profile, its config patched; the private en
 
 test("tools: none installed in a fresh appdir; installing needs npm", async () => {
   await withAppDir(async (appDir) => {
-    const toolchain = createDeviceToolchain({ appDir, env: {}, logger: quiet, nodePath: "/usr/bin/node", npmCli: null });
+    const toolchain = createDeviceToolchain({ appDir, env: {}, nodePath: "/usr/bin/node", npmCli: null });
     assert.deepEqual(
       (await toolchain.tools()).map((tool) => [tool.name, tool.installed, tool.path]),
       [

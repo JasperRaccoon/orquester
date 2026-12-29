@@ -81,25 +81,31 @@ export async function enablePush(api: ApiClient): Promise<PushSubscription> {
     throw new Error("Push subscription is missing encryption keys.");
   }
 
-  await api.pushSubscribe({
-    endpoint: subscription.endpoint,
-    keys: { p256dh, auth },
-    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined
-  });
+  try {
+    await api.pushSubscribe({
+      endpoint: subscription.endpoint,
+      keys: { p256dh, auth },
+      userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined
+    });
+  } catch (error) {
+    // A subscription the daemon does not know would read as "on" and never be notified.
+    await subscription.unsubscribe().catch(() => undefined);
+    throw error;
+  }
 
   return subscription;
 }
 
 /**
- * Opt out: unsubscribe this browser and drop the subscription from the daemon
- * (`DELETE /api/push/subscriptions`). No-op when not currently subscribed.
+ * Opt out: drop the subscription from the daemon
+ * (`DELETE /api/push/subscriptions`) and unsubscribe this browser. No-op when not currently subscribed.
  */
 export async function disablePush(api: ApiClient): Promise<void> {
   const subscription = await getSubscription();
   if (!subscription) {
     return;
   }
-  const { endpoint } = subscription;
+  // The daemon first: when it cannot be reached, this browser stays subscribed and still reads as "on".
+  await api.pushUnsubscribe({ endpoint: subscription.endpoint });
   await subscription.unsubscribe();
-  await api.pushUnsubscribe({ endpoint });
 }

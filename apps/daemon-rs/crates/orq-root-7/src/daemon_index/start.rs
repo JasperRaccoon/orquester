@@ -37,11 +37,11 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
 };
 use orq_agent_profile_1::agent_profile::convert::{ProfileConverterOptions, create_profile_converter};
 use orq_agent_profile_1::agent_profile::import::{ImportTarget, ProfileImportStore, ProfileImportStoreOptions};
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::service::{
     AgentInstallInfo, AgentProfileService, AgentProfileServiceOptions, publish_agent_profile_events,
 };
 use orq_agent_profile_adapters_4::agent_profile::adapters::{AgentProfileAdapterFactoryContext, create_agent_profile_adapters};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_3::api_pkg::secret_files::{SECRET_FILES_CHANGED, SECRET_FILES_CHANNEL};
 use orq_api_4::api_pkg::agent_chat::handoff::HANDOFF_GIT_STATUS_BYTES;
 use orq_api_4::api_pkg::desktops::DESKTOP_CHANNEL;
@@ -113,12 +113,13 @@ use orq_root_3::git::{GitService, GitServiceOptions, GitWatcher};
 use orq_root_3::recent_projects::{RecentProjectsService, describe_project_path};
 use orq_root_3::saved_prompts::{SavedPromptsService, SavedPromptsServiceOptions, publish_saved_prompt_events};
 use orq_root_3::speech::engine::SpeechEngine;
+use orq_root_4::agent_account_paths::credential_filename;
 use orq_root_4::agent_accounts::{AgentAccountsOptions, AgentAccountsService, ImportAccountIdentity, ImportAccountInput};
 use orq_root_4::claude_oauth_link::{ClaudeOAuthLinkOptions, ClaudeOAuthLinkService};
 use orq_root_4::codex_device_auth::{HttpCodexDeviceAuth, codex_auth_json_from_device_tokens};
 use orq_root_4::device_link::{DeviceLinkOptions, DeviceLinkService};
 use orq_root_4::grok_device_auth::{HttpGrokDeviceAuth, grok_auth_json_from_device_tokens};
-use orq_root_4::model_proxy_retirement::{RetireModelProxyOptions, SeededProvider, retire_model_proxy};
+use orq_root_4::model_proxy_retirement::{RetireModelProxyOptions, retire_model_proxy};
 use orq_root_4::usage_sources::read_usage_prefs;
 use orq_root_4::usage_state::UsageStateFile;
 use orq_root_5::build_info::{daemon_build_info, daemon_repo_root};
@@ -149,13 +150,13 @@ use orq_session_profiles_3::session_profiles::service::{
 use orq_storage_1::storage::gdu::resolve_gdu_binary;
 use orq_storage_1::storage::guard::{StorageGuardConfig, create_storage_guard, read_mount_points};
 use orq_storage_1::storage::scan_service::{StorageScanService, StorageScanServiceOptions};
+use orq_workflows_1::workflows::clock::real_clock;
 use orq_workflows_1::workflows::contracts::{AccountsReader, SavedPromptBody};
 use orq_workflows_1::workflows::projects::read_git_status_short;
 use orq_workflows_2::workflows::run_store::{FileRunStore, RunStoreOptions};
 use orq_workflows_2::workflows::secrets::{WorkflowSecretsService, WorkflowSecretsServiceOptions};
 use orq_workflows_2::workflows::service::{WorkflowEventsInput, WorkflowService, WorkflowServiceOptions, publish_workflow_events};
 use orq_workflows_2::workflows::state_store::{WorkflowStateStore, WorkflowStateStoreOptions};
-use orq_workflows_3::workflows::factory::real_clock;
 use orq_workflows_4::workflows::daemon_wiring::{WorkflowDaemonDeps, console_workflow_logger, create_workflow_daemon};
 use orq_workflows_agent_1::workflows::agent::cooldowns::create_cooldown_store;
 use orq_workflows_agent_3::workflows::agent::validation_catalog::ValidationCatalog;
@@ -328,7 +329,7 @@ async fn secret_files_projects(resolved: Rc<ResolvedPaths>) -> Result<Vec<Secret
 fn refresh_tools(services: &Late<Rc<Services>>) {
     let refresher = services.get().and_then(|services| services.session_tools_refresher.borrow().clone());
     if let Some(refresher) = refresher {
-        spawn(async move { drop(refresher.refresh(None).await) }).detach();
+        spawn(async move { drop(refresher.refresh().await) }).detach();
     }
 }
 
@@ -399,6 +400,11 @@ fn always<T: Clone + 'static>(value: &T) -> impl Fn() -> T + Clone + 'static {
 
 /// Build every service, reattach what outlived the last daemon and start the transports.
 pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> {
+    let mut panics = rt::runtime::panics();
+    // Children that are Node read only the standard time from a zone file's path.
+    if let Some(zone) = rt::env::get("TZ").and_then(|tz| rt::date::zone_of_file(&tz)) {
+        rt::env::set("TZ", zone);
+    }
     // The phases' first value is the time spent before this runs.
     let phases = BootPhases::default();
     phases.0.borrow_mut().push(format!("modules {}", boot_seconds(since_process_start())));
@@ -561,11 +567,11 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             resolved.push_config_file.clone(),
             Some(logger.clone()),
             PushServiceOptions {
-                now: None,
                 on_notification: Some(Rc::new(move |event| {
                     broadcaster.publish(PUSH_CHANNEL, PUSH_NOTIFICATION_EVENT_TYPE, to_value(event));
                     Ok(())
                 })),
+                ..Default::default()
             },
         )
     };
@@ -607,7 +613,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         base_dir: base.clone(),
         now: None,
         daemon_socket_path: Some(paths.socket_path.clone()),
-        daemon_dir: resolved.daemon_dir.clone(),
         platform: runtime_platform.clone(),
         cwd: cwd.clone(),
         session_path: session_path(),
@@ -667,7 +672,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             }))
         },
         session_profiles: None,
-        boxes: None,
         logger: Some(logger.clone()),
     });
 
@@ -682,12 +686,12 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
     })?;
     publish_plugin_events(&plugins, publisher.clone());
     // voxl, the optional H.264 desktop streamer: this host's binary, which VM desktops get a copy of.
-    let voxl_probe = VoxlProbe::new(VoxlProbeOptions { base_dir: base.clone(), env: Some(Rc::new(always(&env))), path: None, version: None });
+    let voxl_probe = VoxlProbe::new(VoxlProbeOptions { base_dir: base.clone(), env: Some(Rc::new(always(&env))), path: None });
     let voxl_status: ReadVoxlStatus = {
         let voxl_probe = voxl_probe.clone();
         Rc::new(move || {
             let voxl_probe = voxl_probe.clone();
-            Box::pin(async move { voxl_probe.status().await })
+            Box::pin(async move { Ok(voxl_probe.status().await) })
         })
     };
     // Tailscale on this host: the boxes' Connection card and the tailnet service share it (and so its one queue of `tailscale serve`
@@ -719,7 +723,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
                 Box::pin(async move { Ok(read_app_config_file(&file).await.agents.ssh_config_include) })
             }))
         },
-        gui_installer: None,
         logger: logger.clone(),
     });
     // Tailnet: the daemon's tailnet HTTPS address with its 30 s repair, the operator grant and shared previews, whether or not the boxes
@@ -754,12 +757,12 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             let boxes = boxes.clone();
             Some(Rc::new(move |addresses| tailnet_address_users(&boxes.service.settings.connection_settings(), &boxes.registry.list(), addresses)))
         },
-        now: None,
         logger: Some(logger.clone()),
     });
 
     // A box project's terminals run in its box; the host manager stays the only writer of `sessions.json` (box terminals and chat tabs
     // contribute their records to it).
+    let every_account = agent_accounts.clone();
     let pty_sessions = boxes.wrap_sessions(
         |index_contributor| {
             create_session_manager(
@@ -783,6 +786,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
                         })
                     })),
                     index_contributor: Some(index_contributor),
+                    all_account_ids: Some(Rc::new(move || every_account.list().accounts.into_iter().map(|account| account.id).collect())),
                 },
             )
         },
@@ -834,7 +838,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         let meta_file = resolved.workspaces_meta_file.clone();
         Rc::new(RecentProjectsService::new(
             &resolved.recent_projects_file,
-            &resolved.workspaces_dir(),
+            workspaces_dir.clone(),
             Some(logger.clone()),
             // The same tolerant side-table read the listings use, so a recents row is behind the archive curtain exactly when the sidebar's is.
             Some(Rc::new(move || {
@@ -900,7 +904,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         broadcaster: publisher.clone(),
         local_tailscale: Some(local_tailscale),
         agent_tools_changed: Some(tools_changed.clone()),
-        local_wake: None,
         logger: Some(logger.clone()),
     });
     machines.start().await;
@@ -1031,7 +1034,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             read_grok: Some(reader(AgentAccountAgent::Grok)),
             get_prefs: Rc::new(move || {
                 let file = file.clone();
-                Box::pin(async move { Ok(read_usage_prefs(&file).await) })
+                Box::pin(async move { read_usage_prefs(&file).await })
             }),
         })
     };
@@ -1050,7 +1053,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             let (usage, pending) = (usage.clone(), live_recompute.clone());
             let timer = set_timeout(1_000, move || {
                 *pending.borrow_mut() = None;
-                spawn(async move { usage.recompute().await }).detach();
+                usage.recompute().detach();
             });
             *live_recompute.borrow_mut() = Some(timer.unref());
             Ok(())
@@ -1086,25 +1089,37 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         }),
         managed_credential_path: {
             let accounts = agent_accounts.clone();
-            Rc::new(move |agent, id| join(&[&accounts.home_path(agent.as_str(), id), managed_cred_filename(agent)]))
+            Rc::new(move |agent, id| join(&[&accounts.home_path(agent.as_str(), id), credential_filename(agent)]))
         },
     })
     .await;
     agent_accounts.init().await?;
-    // After reattach, so a tab still running under a deleted account keeps its home until it is closed.
-    for dir in agent_accounts.prune_orphan_homes(&sessions.live_account_ids()).await {
-        console::warn(&format!("Removed orphan account home {dir}"));
+    // Panes alive without a tab record: their uploads and account homes are still in use.
+    let unclaimed_panes = sessions.unclaimed_panes();
+    // After reattach, so a tab still running under a deleted account keeps its home until it is closed; skipped while a live pane's account
+    // is unknown.
+    if reattached.get() && unclaimed_panes.is_empty() {
+        for dir in agent_accounts.prune_orphan_homes(&sessions.live_account_ids()).await {
+            console::warn(&format!("Removed orphan account home {dir}"));
+        }
     }
     // Box sessions never refresh, so they never stop the daemon refresher.
     {
         let sessions = sessions.clone();
-        agent_accounts.start_refresher(Rc::new(move || sessions.host_local_account_ids()));
+        agent_accounts.start_refresher(Rc::new(move || {
+            let released = sessions.clone();
+            spawn(async move { released.release_ended_panes().await }).detach();
+            sessions.host_local_account_ids()
+        }));
     }
     // First usage reading only now: managed accounts are loaded and reattached sessions are known (its token-freshness pass consults them).
     usage.start();
-    // Sweep terminal-upload dirs for sessions that didn't survive (orphans from a crash).
-    let live_ids = sessions.list(None).into_iter().map(|summary| summary.id).collect();
-    sweep_orphan_uploads(&resolved.daemon_dir, &live_ids).await;
+    // Sweep terminal-upload dirs for sessions that didn't survive (orphans from a crash). Without the tab records nothing says which are
+    // orphans.
+    if reattached.get() {
+        let live_ids = sessions.list(None).into_iter().map(|summary| summary.id).chain(unclaimed_panes).collect();
+        sweep_orphan_uploads(&resolved.daemon_dir, &live_ids).await;
+    }
     publish_session_events(&sessions, &broadcaster, &push, &resolved.daemon_dir);
 
     // Clients reconcile their to-do lists by id from the full record.
@@ -1407,7 +1422,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
                 Box::pin(async move {
                     let BusySwitchNotice { command_id, summary, detail } = input;
                     agent_chat.append_timeline_notice(&id, AppendThreadNoticeRequest { command_id, summary, detail: Some(detail) }).await;
-                    Ok(())
                 })
             }),
             adapter_of: adapter_of.clone(),
@@ -1438,7 +1452,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             adapter_of,
             clock: real_clock(),
             logger: Some(logger.clone()),
-            retry_ms: None,
         })
     };
     {
@@ -1566,7 +1579,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             on_change: Some(Rc::new(move |thread_id| agent_chat.secret_requests_changed(thread_id))),
         })
     };
-    agent_chat.set_secret_requests(secret_requests.clone());
     // The Knowledge Graph plugin: the server's knowledge graphs for agent chats. Built here, started below once the daemon's in-process API
     // exists; while the plugin is off nothing of it is read, indexed or loaded.
     let knowledge = {
@@ -1595,7 +1607,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
                         let profiles = profiles.clone();
                         Box::pin(async move { ensure_knowledge_indexer_profile(&*profiles).await })
                     }),
-                    logger: Some(Rc::new(ConsoleLog)),
                 });
                 Ok(KnowledgeLinkingService::new(KnowledgeLinkingOptions {
                     graph_dir: Some(graph_dir),
@@ -1688,14 +1699,14 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             ..Default::default()
         })
     };
-    let gdu_at_boot = resolve_gdu_binary(&base, None).and_then(|bin| fs::sync::realpath(&bin).ok()).map(|bin| dirname(&bin));
+    let gdu_at_boot = resolve_gdu_binary(&base).and_then(|bin| fs::sync::realpath(&bin).ok()).map(|bin| dirname(&bin));
     let storage_guard = create_storage_guard(StorageGuardConfig {
         root_dir: "/".into(),
         mount_points: Rc::new(|| read_mount_points(None)),
         appdir: base.clone(),
         home_dir: userhome.clone(),
-        workspaces_dir: resolved.workspaces_dir(),
-        fs_root: resolved.fs_root(),
+        workspaces_dir: workspaces_dir.clone(),
+        fs_root: fs_root.clone(),
         daemon_checkout_dir: daemon_repo_root().unwrap_or_else(|| resolve(&[&rt::assets::path(""), "../../.."])),
         tool_dirs: std::iter::once("/opt/orquester-tools".to_owned()).chain(gdu_at_boot).collect(),
         secret_paths: Some(vec!["/etc/orquester".into()]),
@@ -1742,12 +1753,10 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         desktop_audio: Some(desktop_audio.clone()),
         agent_profile: Some(agent_profile.clone()),
         session_profiles: Some(session_profiles),
-        session_profile_lifecycle: Some(session_profile_lifecycle.clone()),
         workflows: Some(workflows.clone()),
         workflow_references: None,
         workflow_secrets: Some(workflow_secrets.clone()),
         workflow_runs: Some(workflow_runs.clone()),
-        workflow_state: Some(workflow_state.clone()),
         workflow_engine: RefCell::default(),
         internal_api: RefCell::default(),
         lineage: Some(lineage.clone()),
@@ -1797,7 +1806,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             api: Rc::new(internal_api.clone()),
             project_exists: Some(Rc::new(fs::sync::exists)),
             logger: Some(logger.clone()),
-            clock: None,
             timeout_ms: None,
         })
     };
@@ -1920,7 +1928,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         let refresher = session_tools_refresher.clone();
         Rc::new(move || {
             let refresher = refresher.clone();
-            spawn(async move { drop(refresher.refresh(None).await) }).detach();
+            spawn(async move { drop(refresher.refresh().await) }).detach();
         })
     };
     {
@@ -1979,8 +1987,18 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         client_config.clone(),
         write_log.clone(),
         services.clone(),
-        CreateServerOptions::new(false, ServerMode::Local),
+        CreateServerOptions::new(ServerMode::Local),
     );
+    // A panic ends only its own task: the log says which one.
+    rt::spawn({
+        let log = unix_server.log().clone();
+        async move {
+            while let Some(panic) = panics.recv().await {
+                log.error(&panic);
+            }
+        }
+    })
+    .detach();
     // Reply subscriptions: persisted before posting, delivered through the lineage delivery queue. The router starts and stops with that
     // queue (its `attach_api` below binds both); its routes are SOCKET-ONLY, on the unix app alone.
     let replies = ReplyRouter::new(ReplyRouterOptions {
@@ -2054,7 +2072,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             let started = monotonic_ms();
             knowledge.start().await;
             console::log(&format!("[boot] knowledge open in {}", boot_seconds(monotonic_ms() - started)));
-            refresher.refresh(None).await;
+            refresher.refresh().await;
         })
         .detach();
     }
@@ -2216,14 +2234,6 @@ fn warn_with_error(message: &str, error: Option<&Error>) {
     match error {
         Some(error) => console::warn(&format!("{message} {error:?}")),
         None => console::warn(&format!("{message} ")),
-    }
-}
-
-/// On-disk credential filename per managed agent.
-const fn managed_cred_filename(agent: SeededProvider) -> &'static str {
-    match agent {
-        SeededProvider::Claude => ".credentials.json",
-        SeededProvider::Codex | SeededProvider::Grok => "auth.json",
     }
 }
 

@@ -10,7 +10,7 @@
 //!   least [`CLUSTER_LABEL_REUSE`] the same (both ways), so a label stays as entries are added, with the entries it was named from;
 //!   `request(clusters)` queues the clusters the unscoped default draw has without one (new work only for a cluster never queued before). A label is
 //!   never shown to a caller who cannot see every entry it was named from (similarity checks again whenever it serves a drawn graph).
-//! - Answers: exactly `{label}`, ≤ [`CLUSTER_LABEL_MAX_CHARS`] characters, 2–5 words, no quotes, not an author's name or handle, nor a product, tool
+//! - Answers: exactly `{label}`, ≤ [`CLUSTER_LABEL_MAX_CHARS`] characters, 2–5 words (one is enough in a script written without spaces), no quotes, not an author's name or handle, nor a product, tool
 //!   or other brand name alone (the cluster's entity concepts; [`validate_cluster_label_answer`]).
 //! - Persisted in `cluster-labels.json` (`knowledge_cluster_labels_path`, tolerant: `knowledge_cluster_labels.rs` of the config package), keyed by a
 //!   hash of the sorted member ids.
@@ -22,12 +22,13 @@ use orq_config_3::config_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
-use orq_knowledge_transfer_1::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_transfer_1::knowledge::search::text::{fold_accents, is_spaceless, one_line, script_words};
+use orq_knowledge_linking_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::console::Console;
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::json::{self, Value};
-use rt::{LocalBoxFuture, Promise, Result, crypto, fs, num, re, sort, str16};
+use rt::{LocalBoxFuture, Promise, Result, crypto, re, sort, str16};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::{Rc, Weak};
@@ -96,12 +97,11 @@ pub const CLUSTER_NAME_SYSTEM: &str = concat!(
 
 /// A name as compared: no case, accents, "@", possessive ("Candy Crush's" is "Candy Crush") or apostrophes.
 fn fold(text: &str) -> String {
-    let text = re!(r"[\u0300-\u036f]", "g").replace(&str16::nfkd(text), "").to_lowercase();
+    let text = fold_accents(text);
     let text = re!(r"^@+").replace(&text, "");
     let text = re!(r"['‘’]s\b", "g").replace(&text, "");
     let text = re!(r"['‘’]", "g").replace(&text, "");
-    let text = re!(r"[^a-z0-9]+", "g").replace(&text, " ");
-    str16::trim(&text).to_owned()
+    script_words(&text).collect::<Vec<_>>().join(" ")
 }
 
 /// `None` when `value` is a valid answer for a cluster whose label must not be any of `forbidden`, else why not.
@@ -128,7 +128,9 @@ pub fn validate_cluster_label_answer(value: &Value, forbidden: &[String]) -> Opt
         return Some(r#""label" must have no quotes and be one line."#.to_owned());
     }
     let words = re!(r"\s+").split(label).into_iter().filter(|word| !word.is_empty()).count();
-    if !(2..=5).contains(&words) {
+    // A topic of several words is one run of letters in a script written without spaces ("広告戦略").
+    let spaceless = label.chars().filter(|letter| is_spaceless(letter.encode_utf8(&mut [0; 4]))).count() >= 2;
+    if (words < 2 && !spaceless) || words > 5 {
         return Some(r#""label" must be a topic name of 2 to 5 words."#.to_owned());
     }
     let key = fold(label);
@@ -139,11 +141,6 @@ pub fn validate_cluster_label_answer(value: &Value, forbidden: &[String]) -> Opt
         return Some(r#""label" must name the topic, not an author, a product, a tool or another brand alone."#.to_owned());
     }
     None
-}
-
-/// `text` trimmed and on one-space gaps.
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// A validated label, trimmed and on one-space gaps, or `None` (bad JSON included).
@@ -281,19 +278,10 @@ impl KnowledgeClusterLabels {
             this: this.clone(),
         })
     }
-    /// Reads the file; one that does not parse is moved aside and the labels start empty. Never fails.
+    /// Reads the file; one that does not parse is moved aside and the labels start empty, one that cannot be read is left as it is. Never fails.
     pub async fn load(&self) {
-        let mut file = empty_knowledge_cluster_labels_file();
-        if let Ok(text) = fs::read_file_to_string(&self.options.path).await {
-            match json::parse(&text) {
-                Ok(value) => file = read_knowledge_cluster_labels_file(&value),
-                Err(_) => {
-                    let aside = format!("{}.unreadable-{}", self.options.path, num::to_string(self.now().get_time()));
-                    let _ = fs::rename(&self.options.path, &aside).await;
-                    self.logger.warn(&format!("knowledge: cluster-labels.json did not read; moved to {aside}"));
-                }
-            }
-        }
+        let now = self.now();
+        let file = load_store_file(&self.options.path, read_knowledge_cluster_labels_file, |file| file.read_only = true, now, &*self.logger).await;
         self.records.replace(named_clusters(&file.labels));
         self.file.replace(file);
         self.rev.set(self.rev.get() + 1);
@@ -302,7 +290,7 @@ impl KnowledgeClusterLabels {
     pub fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.change.on(move |()| listener())
     }
-    /// Clusters queued for a name (tests, the live evaluation).
+    /// Clusters queued for a name (tests).
     pub fn waiting(&self) -> Vec<Vec<String>> {
         self.pending.borrow().values().map(|item| item.members.clone()).collect()
     }

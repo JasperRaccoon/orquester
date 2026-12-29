@@ -1,6 +1,6 @@
-//! Port of apps/daemon/src/devices/http-routes.ts: the devices HTTP routes (`device_routes`, devices spec §8, §10): state, hosts, leases,
+//! Port of apps/daemon/src/devices/http-routes.ts: the devices HTTP routes (`device_routes`): state, hosts, leases,
 //! the controller, the action log, kept screenshots, settings and setup jobs, and (phase 2) host drain, cache warms, the pool summary and
-//! lease thumbnails, a lease's port forwards (tailnet machines spec §4.6), and the hub proxy, on both transports (the bearer hook gates
+//! lease thumbnails, a lease's port forwards, and the hub proxy, on both transports (the bearer hook gates
 //! remote HTTP like every other route; the desktop app reaches the proxy on the unix socket through its loopback relay,
 //! `apps/desktop/src/device-relay.ts`).
 //!
@@ -18,7 +18,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_config_3::config_pkg::DEFAULT_DEVICES_SETTINGS;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, devices_disabled, is_device_error};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, devices_disabled, invalid, is_device_error, refusal};
 use orq_devices_3::devices::service::{DeviceService, OpenLeaseRequest, ReleaseLeaseOptions, StreamTicketContext};
 use rt::abort::AbortController;
 use rt::console::{Logger, console};
@@ -59,14 +59,6 @@ pub fn hub_search(url: &str) -> String {
 /// A page's `Origin` header when it is one (`https://host[:port]`, `http://…`, or a file page's `null`).
 fn page_origin(value: Option<String>) -> Option<String> {
     value.filter(|value| str16::len(value) <= 300 && (value == "null" || rt::re!(r"^https?:\/\/[^/\s?#]+$", "i").test(value)))
-}
-
-fn refusal(code: impl Into<Code>, message: impl Into<String>) -> Error {
-    DeviceError::new(code, message).into()
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    refusal(Code::InvalidArgument, message)
 }
 
 /// Refuses an agent's (or an external client's) principal with `message`.
@@ -172,7 +164,7 @@ pub fn register_device_http_routes(app: &Fastify, deps: DeviceHttpRoutesDeps) {
         }),
     );
 
-    // The viewer's stream routes and a ticket for the direct ones (tailnet machines spec §4.5): a person's only (agents and external clients
+    // The viewer's stream routes and a ticket for the direct ones: a person's only (agents and external clients
     // use screenshots and actions through the daemon). The ticket is bound to the asking page's origin, so the machine's gate answers CORS
     // for it alone.
     app.post(
@@ -385,7 +377,7 @@ pub fn register_device_http_routes(app: &Fastify, deps: DeviceHttpRoutesDeps) {
         }),
     );
 
-    // The hub proxy (spec §8): the bearer hook already authenticated a remote request (the `Authorization` header only: no `?token=` here,
+    // The hub proxy: the bearer hook already authenticated a remote request (the `Authorization` header only: no `?token=` here,
     // `device_query_token_allowed`); viewing a host's hub needs a live lease on it. Its own scope hands every body through raw, so the proxy
     // can stream it upstream; the proxy owns the allowlists and header rewriting.
     let _ = app.register(move |scope| async move {

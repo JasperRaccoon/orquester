@@ -8,6 +8,9 @@ import type { GitBranchesResponse, GitLogEntry, GitStatusResponse } from "@orque
 
 export type SyncOp = "fetch" | "pull" | "push";
 
+/** What the button of each step says. */
+export const SYNC_NAME: Record<SyncOp, string> = { fetch: "Fetch", pull: "Pull", push: "Push" };
+
 export const countOf = (count: number, noun: string): string => `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
 
 /** The next step with the remote. Pull comes first: git refuses a push while the remote is ahead. */

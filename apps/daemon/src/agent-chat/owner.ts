@@ -1,6 +1,6 @@
 /**
  * The owner a chat tab may carry: the automated workflow run, and the block in it, that started
- * the session (workflows spec §5.10), or the Knowledge Graph indexer's linking run. One validation
+ * the session, or the Knowledge Graph indexer's linking run. One validation
  * for the create route and the service, on the SAME schema `sessions.json` is read with
  * (`sessionOwnerSchema`), so an owner the route accepts always survives a restart.
  */

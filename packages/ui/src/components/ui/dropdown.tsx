@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal, flushSync } from "react-dom";
 import { useOpenLayer } from "../../hooks/use-open-layer";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { usePortalContainer } from "../../lib/portal-container";
 import {
   dropdownFocusTarget,
@@ -22,27 +23,14 @@ export interface DropdownProps {
   width?: string;
   className?: string;
   /**
-   * Also open on hover, for a panel that is a *readout* rather than a menu —
-   * reading it is a glance, not a decision, and requiring a click costs one
-   * interaction for information the pointer is already next to.
-   *
-   * Off by default, so every existing menu keeps click-only behaviour. Only a
-   * **mouse** opens it (`pointerType === "mouse"`): on touch, `pointerenter`
-   * fires on tap and would make the first tap open and the second close.
-   * Click still works, and the panel stays open while the pointer is inside it
-   * so its own controls remain reachable.
-   * *T3: `apps/web/src/components/chat/ContextWindowMeter.tsx:39-42` —
-   * `openOnHover delay={150} closeDelay={150}`.*
+   * Also open on hover, for a panel that is a readout. Mouse only: on touch,
+   * `pointerenter` fires on tap, so the first tap would open and the second close.
    */
   openOnHover?: boolean;
-  /** Hover dwell before opening. T3's value; a shorter one opens on a pass-by. */
-  hoverOpenDelay?: number;
-  /** Grace after the pointer leaves, so the gap to the panel is crossable. */
-  hoverCloseDelay?: number;
   /**
    * What the panel announces itself as: a `menu` (the default, unchanged), or
    * a `dialog` for a panel holding a readout and plain buttons rather than
-   * menu items — the goal popover (goals §8.2). The trigger then says it opens
+   * menu items — the goal popover. The trigger then says it opens
    * a dialog.
    */
   role?: DropdownRole;
@@ -95,6 +83,8 @@ interface PanelPosition {
 
 const GAP = 4;
 const MARGIN = 8;
+/** Hover dwell before opening (a pass-by must not), and the grace to cross the gap to the panel. */
+const HOVER_DELAY_MS = 150;
 
 /**
  * Arrow keys, Home and End walk a menu's enabled items (the WAI-ARIA menu
@@ -140,8 +130,6 @@ export const Dropdown: React.FC<DropdownProps> = ({
   width = "w-56",
   className,
   openOnHover = false,
-  hoverOpenDelay = 150,
-  hoverCloseDelay = 150,
   role,
   ariaLabel,
   focusOnOpen = false,
@@ -191,12 +179,12 @@ export const Dropdown: React.FC<DropdownProps> = ({
   useEffect(() => cancelHoverTimer, [cancelHoverTimer]);
 
   const scheduleHover = useCallback(
-    (next: boolean, delay: number) => {
+    (next: boolean) => {
       cancelHoverTimer();
       hoverTimer.current = setTimeout(() => {
         hoverTimer.current = null;
         setOpen(next);
-      }, delay);
+      }, HOVER_DELAY_MS);
     },
     [cancelHoverTimer]
   );
@@ -205,11 +193,11 @@ export const Dropdown: React.FC<DropdownProps> = ({
     ? {
         onPointerEnter: (event: React.PointerEvent) => {
           if (event.pointerType !== "mouse") return;
-          scheduleHover(true, hoverOpenDelay);
+          scheduleHover(true);
         },
         onPointerLeave: (event: React.PointerEvent) => {
           if (event.pointerType !== "mouse") return;
-          scheduleHover(false, hoverCloseDelay);
+          scheduleHover(false);
         }
       }
     : {};
@@ -304,7 +292,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isComposingKey(event)) {
         close();
       }
     };
@@ -340,13 +328,6 @@ export const Dropdown: React.FC<DropdownProps> = ({
         aria-expanded={open}
         // A dialog says so before it opens; a menu keeps the markup it had.
         aria-haspopup={role === "dialog" ? "dialog" : undefined}
-        // Marks the hover affordance in the DOM: it is the only observable
-        // trace of `openOnHover` (handlers are not markup), so a render test
-        // can assert the wiring, and a debugger can see why a panel opened
-        // without a click.
-        data-hover-open={openOnHover ? "true" : undefined}
-        // The same, for a panel that takes focus when it opens.
-        data-focus-on-open={focusOnOpen ? "true" : undefined}
         {...hoverProps}
       />
       {open &&

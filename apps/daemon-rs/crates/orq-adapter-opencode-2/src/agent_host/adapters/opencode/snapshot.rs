@@ -1,17 +1,17 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/snapshot.ts
 //!
-//! Agent host: the OpenCode provider snapshot (spec §4.1, §4.6.1–§4.6.4).
+//! Agent host: the OpenCode provider snapshot.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/OpenCodeProvider.ts` (`flattenOpenCodeModels`,
 //! `openCodeCapabilitiesForModel`, the auth inference and the command/skill mapping).
 //!
-//! **Models and auth come from the same call** (§4.1 "one call, not two"): `GET /provider` returns `{all, default, connected}`, login
+//! **Models and auth come from the same call**: `GET /provider` returns `{all, default, connected}`, login
 //! state is `connected.length > 0` (there is no `opencode auth list`) and the slug is `"${provider.id}/${model.id}"`.
 //!
 //! Two reality corrections from the captures:
 //! - **`model.variants` is an object whose values name the effort** the variant maps to, so the "Reasoning" select is built from real
 //!   data, and `minimal` exists on newer models and is absent from T3's synthesised list (fixtures README observation 22).
-//! - **The catalogue is enormous**: 4.3 MB for `/provider`, 242 KB `/command`, 230 KB `/skill`, which is why §3.2's "refresh on a slow
+//! - **The catalogue is enormous**: 4.3 MB for `/provider`, 242 KB `/command`, 230 KB `/skill`, which is why "refresh on a slow
 //!   interval, serialised, never per request" is a hard requirement. `GET /config` and `/config/providers` carry live credentials and
 //!   are deliberately never read here.
 use super::semver::{MINIMUM_OPENCODE_VERSION, too_old_message};
@@ -23,6 +23,7 @@ use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::{
 use orq_adapters_1::agent_host::adapters::pending::pending_status_message;
 use orq_agent_host_boxes_1::agent_host::adapter::SessionCatalog;
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::MAX_WORKSPACE_SNAPSHOTS;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AdapterCapabilities, AgentAdapterId, ModelCapabilities, ProviderAuth, ProviderAuthStatus, ProviderCompaction, ProviderModel,
     ProviderModelAutoCompact, ProviderOptionChoice, ProviderOptionDescriptor, ProviderSnapshot, ProviderSnapshotStatus,
@@ -36,9 +37,9 @@ use std::collections::HashSet;
 /// Registry ids this adapter serves.
 const OPENCODE_REF_IDS: &[&str] = &["opencode"];
 
-/// §4.1 says OpenCode reports no context window; on 1.18.5 it reports both halves. Every main-agent `step-finish` carries that call's
-/// `tokens.total` (fixtures README observation 23) and `GET /provider` carries `limit.context` per model, so the meter has a numerator
-/// and a denominator. No plan-mode toggle.
+/// OpenCode was thought to report no context window; on 1.18.5 it reports both halves. Every main-agent `step-finish` carries that
+/// call's `tokens.total` (fixtures README observation 23) and `GET /provider` carries `limit.context` per model, so the meter has a
+/// numerator and a denominator. No plan-mode toggle.
 ///
 /// - `approval_feedback_to_subagents`: a child session's permission is rejected with the user's own words (the reply's `message`), which
 ///   reach that child's model.
@@ -61,9 +62,9 @@ pub const OPENCODE_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
     origin: rt::Origin::new(),
 };
 
-/// §4.6.3: the host features with no CLI equivalent on this surface.
+/// The host features with no CLI equivalent on this surface.
 ///
-/// `/compact` only. **`/effort` is CLIENT-ONLY** (§4.6.5(a)): the composer owns that row and gates it on the selected model actually
+/// `/compact` only. **`/effort` is CLIENT-ONLY**: the composer owns that row and gates it on the selected model actually
 /// exposing a reasoning descriptor. Synthesising it here too would make a second `/effort` in the menu whose literal text is forwarded to
 /// a CLI that does not implement it.
 fn synthesised_commands() -> Vec<SlashCommand> {
@@ -125,7 +126,7 @@ pub async fn load_open_code_catalog(client: &OpenCodeClient) -> Option<SessionCa
     Some(SessionCatalog { slash_commands: to_slash_commands(&commands.unwrap_or_default()), skills: to_skills(&skills.unwrap_or_default()) })
 }
 
-/// `GET /provider` → `"<providerID>/<modelID>" → limit.context`, the context meter's denominator (§7.6).
+/// `GET /provider` → `"<providerID>/<modelID>" → limit.context`, the context meter's denominator.
 ///
 /// Keyed by the same `provider/model` slug a thread's `modelSelection.model` carries. A row with no positive `limit.context` is simply
 /// absent: the meter must degrade to a bare count rather than draw a ring against a guess.
@@ -187,7 +188,7 @@ fn infer_default_agent<'a>(agents: &[&'a OpenCodeAgentRow]) -> Option<&'a str> {
 }
 
 /// Effort for OpenCode is the **`variant` field**, not a reasoning parameter: a select labelled "Reasoning" passed as `variant` on both
-/// submit paths. **No `reasoningEffort`/`thinking` field is ever sent** (§4.5). A second select exposes the primary `agent` list.
+/// submit paths. **No `reasoningEffort`/`thinking` field is ever sent**. A second select exposes the primary `agent` list.
 fn open_code_capabilities_for_model(provider_id: &str, model: &OpenCodeModelRow, agents: &[OpenCodeAgentRow]) -> ModelCapabilities {
     let declared = model.variants.as_ref().filter(|variants| !variants.is_empty());
     // A model that advertises no variants still gets a Reasoning selector, so the composer behaves the same everywhere. `minimal` is
@@ -285,7 +286,7 @@ fn flatten_open_code_models(inventory: &OpenCodeInventory, context_maximums: Opt
     models
 }
 
-/// Commands whose `source` is `skill` are dropped: they reappear as skills and §4.6.7 removes the duplicate.
+/// Commands whose `source` is `skill` are dropped: they reappear as skills and removes the duplicate.
 fn to_slash_commands(rows: &[OpenCodeCommandRow]) -> Vec<SlashCommand> {
     let mut commands = synthesised_commands();
     let mut names: HashSet<String> = commands.iter().map(|command| command.name.clone()).collect();
@@ -350,8 +351,8 @@ pub struct UnusableSnapshotInput<'a> {
     pub status: Option<ProviderSnapshotStatus>,
 }
 
-/// The snapshot for a CLI that is present but below the §4.1 minimum, or one that could not be probed at all. **Version gates refuse
-/// rather than degrade** (§10): the required version is in the message.
+/// The snapshot for a CLI that is present but below the minimum, or one that could not be probed at all. **Version gates refuse
+/// rather than degrade**: the required version is in the message.
 pub fn unusable_snapshot(input: UnusableSnapshotInput<'_>) -> ProviderSnapshot {
     let UnusableSnapshotInput { installed, version, checked_at, message, status } = input;
     ProviderSnapshot {
@@ -371,17 +372,15 @@ pub fn unusable_snapshot(input: UnusableSnapshotInput<'_>) -> ProviderSnapshot {
         checked_at: checked_at.to_owned(),
         models: vec![],
         slash_commands: synthesised_commands(),
-        command_catalog_note: None,
         skills: vec![],
         workspace_snapshots: None,
         usage_limits: None,
-        version_advisory: None,
         capabilities: OPENCODE_CAPABILITIES,
         origin: rt::Origin::new(),
     }
 }
 
-/// The §3.2 PENDING snapshot: what `GET /providers` answers for OpenCode before any probe has run in this host process. Synchronous, no
+/// The PENDING snapshot: what `GET /providers` answers for OpenCode before any probe has run in this host process. Synchronous, no
 /// I/O.
 ///
 /// *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73`: `initialSnapshot(settings)`, seeded at construction before any
@@ -435,27 +434,13 @@ pub fn build_snapshot(input: BuildSnapshotInput<'_>) -> ProviderSnapshot {
         checked_at: checked_at.to_owned(),
         models: flatten_open_code_models(inventory, context_maximums),
         slash_commands: to_slash_commands(&inventory.commands),
-        command_catalog_note: None,
         skills: to_skills(&inventory.skills),
         workspace_snapshots: workspace_snapshots.filter(|snapshots| !snapshots.is_empty()),
         usage_limits: None,
-        version_advisory: None,
         capabilities: OPENCODE_CAPABILITIES,
         origin: rt::Origin::new(),
     }
 }
-
-/// §4.6.4: a probe that comes back **empty never blanks** a non-empty cached list. Applied to both arrays, for the machine snapshot and
-/// every workspace overlay.
-pub fn keep_non_empty<T: Clone>(next: &[T], previous: Option<&[T]>) -> Vec<T> {
-    match previous {
-        Some(previous) if next.is_empty() => previous.to_vec(),
-        _ => next.to_vec(),
-    }
-}
-
-/// At most 16 cwds are retained per provider, oldest evicted (§4.6.4).
-pub const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
 
 /// The newest [`MAX_WORKSPACE_SNAPSHOTS`] overlays, oldest first; the others leave `snapshots`. The map's order is the age, so a caller
 /// that refreshes a cwd removes its entry with `shift_remove` before it inserts the new one.

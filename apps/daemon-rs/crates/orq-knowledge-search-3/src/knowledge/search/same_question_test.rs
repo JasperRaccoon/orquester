@@ -85,6 +85,8 @@ fn a_compounds_main_step() {
     assert_eq!(step("Remove the SIM card and stay on VPN 24/7").as_deref(), Some("Remove the SIM card"));
     let system = "UGC and slideshows system: research, make a lot, kill losers, remake winners";
     assert_eq!(step(system).as_deref(), Some("UGC and slideshows system"));
+    assert_eq!(step("Remove the SIM card and reply at 18:00").as_deref(), Some("Remove the SIM card"), "a time's colon ends no step");
+    assert_eq!(step("Post at 18:00: hook first, then the offer").as_deref(), Some("Post at 18:00"));
     assert_eq!(step("Use an erased iPhone"), None);
     assert_eq!(step("Show up on both ChatGPT and Gemini"), None, "an \"and\" between names joins no steps");
     let parentheses = step("Install a VPN (NordVPN, Los Angeles or San Francisco) before downloading TikTok");
@@ -110,12 +112,10 @@ fn answered_elsewhere() {
             concept("r-warm", "Result", "Warm-up length"),
         ],
         "ke_claude" => vec![tactic("t-nosim", "No SIM in the phone"), tactic("t-real", "Warm up by hand like a real user")],
-        "ke_self" => vec![tactic("t-own", "Something only here")],
         _ => Vec::new(),
     };
-    let others = concepts_by_type(["ke_ema", "ke_claude", "ke_self"], of, Some("ke_self"));
+    let others = concepts_by_type(["ke_ema", "ke_claude"], of);
     assert_eq!(sorted(others.keys()), ["result", "tactic"]);
-    assert!(!others["tactic"].iter().any(|concept| concept.id == "t-own"), "the entry's own concepts are left out");
     let rule: SameQuestion = Rc::new(|a, b| a.id == "t-sim" && b.id == "t-real");
     let common = Rc::new(set(&["account", "new", "card"]));
     let answered = answered_elsewhere_test(others.clone(), Some(rule), common.clone());

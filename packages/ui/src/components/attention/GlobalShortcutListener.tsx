@@ -21,9 +21,7 @@ import { agentSessionsSnapshot, focusAgentSession, verifiedAgentSessions } from 
  * `stopPropagation` keep the chord from the focused surface's own key
  * handling: a Design Mode browser tab forwards every keydown to its remote
  * page (`BrowserView`), and on macOS CodeMirror's emacs-style `Ctrl-Shift-a`
- * extends the selection. (Not xterm any more: `@xterm/xterm` 6.0.0 maps
- * Ctrl+letter to a C0 byte only without Shift, so the chord never reaches a
- * PTY as `\x01` on this version.)
+ * extends the selection.
  *
  * `Ctrl/Cmd+K` toggles the command palette, which owns the open state — the
  * shortcut only asks, and swallows the key only if the palette took it (a
@@ -69,26 +67,11 @@ export function matchesPaletteToggle(event: ShortcutEventLike): boolean {
 }
 
 /**
- * A layer owns the screen and the keyboard: jumping a tab out from under an
- * open Settings modal, close-confirmation, palette, viewer or menu would leave
- * the layer floating over a view the user never asked for, and an Escape meant
- * to close it would act on the view beneath instead.
- *
- * The set is every layer that closes on Escape: the store's modals, the
- * palette, and whatever is registered as open (`lib/open-layers.ts` — every
- * `Modal`, `BottomSheet`, `Dropdown`, `ContextMenu`, `ComposerPopover` and the
- * `CommandPalette`, through `useOpenLayer`, and the right rail's dock while
- * focus is inside it, `useDockKeyboardLayer`). Those close from their own
- * `document` listeners, which every `window` capture handler runs before, and
- * the chat's Escape
- * stops the event when it acts: a layer missing from this set lost its
- * Escape to it.
- *
- * Exported because the chat's own keys — its Escape handlers (the shell's
- * listener in `AgentChatView` and the composer's two arms) and the question
- * card's 1–9 — must stand down for exactly the same set: two copies of this
- * list would drift, and the drift would only show up as a shortcut firing
- * under a modal.
+ * Whether a layer that closes on Escape is open: a store modal, the palette, or
+ * anything in `lib/open-layers.ts`. Those close from `document` listeners, which
+ * every `window` capture handler runs before, so a layer missing here loses its
+ * Escape. Shared with the chat's Escape handlers and the question card's 1–9;
+ * keep one list.
  */
 export function anotherLayerOwnsTheKeyboard(): boolean {
   const state = useAppStore.getState();

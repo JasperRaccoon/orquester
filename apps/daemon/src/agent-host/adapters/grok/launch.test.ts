@@ -1,6 +1,6 @@
 /**
  * Launch configuration: the version gate, the `session/set_model` decision
- * table, and the TOML patcher that turns the approvals surface on.
+ * table, and the config overlay that turns the approvals surface on.
  */
 
 import test, { after } from "node:test";
@@ -91,7 +91,7 @@ test("effort token validation matches T3's shape guard", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The config overlay (R4 #4 — it used to write through a symlink)
+// The config overlay (it used to write through a symlink)
 // ---------------------------------------------------------------------------
 
 /** The overlay tests' scratch directories, removed once the file is done. */

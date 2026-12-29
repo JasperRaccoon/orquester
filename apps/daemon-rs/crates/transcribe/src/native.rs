@@ -2,8 +2,8 @@
 use crate::errors::{self, ERR_BACKEND, OK};
 use crate::ffi::{Lib, Ptr};
 use crate::loader::{Resolved, resolve_library};
-use rt_core::{Result, blocking, env};
-use std::ffi::{CString, c_int};
+use rt_core::{Result, blocking, c_string, env};
+use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -58,7 +58,6 @@ fn start(resolved: &Resolved, cuda: Option<PathBuf>) -> Result<&'static Lib> {
                 lib.status_string(status)
             ),
             status,
-            None,
         )),
     };
     STARTED.get_or_init(|| outcome).clone()
@@ -76,11 +75,6 @@ fn preload_cuda_runtime(dir: &Path) {
             std::mem::forget(unsafe { Library::open(Some(found), RTLD_NOW | RTLD_GLOBAL) });
         }
     }
-}
-
-/// As C gets a JavaScript string: up to its first NUL.
-pub(crate) fn c_string(s: &str) -> CString {
-    CString::new(s.split('\0').next().unwrap_or_default()).unwrap_or_default()
 }
 
 /// A `transcribe_model*`, freed when the last user (a session, a call in flight) lets go.

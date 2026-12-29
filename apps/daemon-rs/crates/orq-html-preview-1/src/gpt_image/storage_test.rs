@@ -76,6 +76,8 @@ fn save_as_outside_the_project_is_refused_before_anything_is_generated() {
         let error = plan(Some(save_as), &CHAT, project, false).unwrap_err();
         assert!(error.downcast_ref::<GptImageError>().is_some_and(|error| error.code == GptImageErrorCode::InvalidArgument), "{save_as}");
     }
+    // Two dots only begin the folder's name here.
+    assert_eq!(plan(Some("..drafts/x.png"), &CHAT, project, false).unwrap(), project_save(project, "..drafts/x.png"));
     // An absolute path inside the project is the same as its relative spelling.
     assert_eq!(plan(Some("/w/ws/app/assets/"), &CHAT, project, false).unwrap(), project_save(project, "assets/"));
 }
@@ -100,6 +102,19 @@ async fn a_folder_target_is_named_from_the_prompt_and_the_images_own_extension_w
     let prompt = "猫 ".repeat(5) + "an extraordinarily detailed watercolor painting of mountains";
     let long = w.save("./", &prompt, "x").await.unwrap().relative_path;
     assert!(re!(r"^[a-z0-9-]{1,40}\.png$").test(&long), "{long}");
+}
+
+/// save_as keeps what follows a dot that starts no image extension
+#[rt::test]
+async fn save_as_keeps_what_follows_a_dot_that_starts_no_image_extension() {
+    let w = workspace();
+    for (target, saved) in [
+        ("assets/release-2.0", "assets/release-2.0.png"),
+        ("assets/release-2.1", "assets/release-2.1.png"),
+        ("assets/photo.v2.JPEG", "assets/photo.v2.png"),
+    ] {
+        assert_eq!(w.save(target, "x", "x").await.unwrap().relative_path, saved);
+    }
 }
 
 /// no project, or a box chat: the image stays with the chat and the reason says why

@@ -11,6 +11,7 @@ import type { Dirent, Stats } from "node:fs";
 import { readFile, readdir, readlink, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { MarkdownDocumentDraft } from "@orquester/api";
+import { errorText } from "../../error-text.ts";
 import { profileErrors } from "../errors.ts";
 import type { ProfileBackups } from "./backups.ts";
 import { type FrontmatterYamlOptions, mergeFrontmatter, parseMarkdownDocument, serializeMarkdownDocument } from "./frontmatter.ts";
@@ -23,6 +24,12 @@ export const SKILL_FILE = "SKILL.md";
 const SKILL_FILES_MAX = 500;
 /** Directories `readSkillFiles` never descends into. */
 const SKILL_FILES_SKIP_DIRS = new Set(["node_modules", ".git"]);
+
+/** The lines of a text; the empty rest after a trailing newline is none. */
+export function lineCount(text: string): number {
+  if (text.length === 0) return 0;
+  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
 
 export interface ScannedSkill {
   /** The directory name — the skill's name as the agent loads it. */
@@ -51,13 +58,10 @@ export interface ScannedCommand {
   error?: string;
 }
 
-function describe(frontmatter: Record<string, unknown>): string | undefined {
+/** The frontmatter's `description`, trimmed, when it is a non-empty string. */
+export function frontmatterDescription(frontmatter: Record<string, unknown>): string | undefined {
   const value = frontmatter.description;
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** The directory's entries, sorted; `[]` when it is missing or not a directory. */
@@ -72,15 +76,15 @@ async function entries(dir: string): Promise<Dirent[]> {
   }
 }
 
-/** `stat` through a symlink; `null` when the link is broken. */
-async function follow(path: string): Promise<Stats | null> {
+/** `stat` through a symlink: `null` when the link is broken, the reason as text when the target cannot be looked at. */
+async function follow(path: string): Promise<Stats | string | null> {
   try {
     return await stat(path);
   } catch (error) {
     if (isMissing(error) || (error as NodeJS.ErrnoException).code === "ELOOP") {
       return null;
     }
-    throw error;
+    return `${path}: ${errorText(error)}`;
   }
 }
 
@@ -89,18 +93,19 @@ async function readDocument(
 ): Promise<{ frontmatter: Record<string, unknown>; description?: string; error?: string }> {
   try {
     const { frontmatter } = parseMarkdownDocument(await readFile(file, "utf8"));
-    return { frontmatter, description: describe(frontmatter) };
+    return { frontmatter, description: frontmatterDescription(frontmatter) };
   } catch (error) {
-    return { frontmatter: {}, error: `${file}: ${message(error)}` };
+    return { frontmatter: {}, error: `${file}: ${errorText(error)}` };
   }
 }
 
 /**
  * The skills directly under `root`: every child directory holding a
- * `SKILL.md`, symlinked ones followed (and marked). A broken symlink is listed
- * with an `error` so it can still be seen and deleted; a directory without
- * `SKILL.md` is not a skill and is left out. Hidden entries (`.system`, …) are
- * skipped. A missing root answers `[]`.
+ * `SKILL.md`, symlinked ones followed (and marked). A broken symlink or a
+ * directory the daemon may not enter is listed with an `error` so it can still
+ * be seen (and the link deleted); a directory without `SKILL.md` is not a skill
+ * and is left out. Hidden entries (`.system`, …) are skipped. A missing root
+ * answers `[]`.
  */
 export async function scanSkills(root: string): Promise<ScannedSkill[]> {
   const skills: ScannedSkill[] = [];
@@ -119,6 +124,10 @@ export async function scanSkills(root: string): Promise<ScannedSkill[]> {
         skills.push({ ...base, frontmatter: {}, error: `Broken symlink to ${link}` });
         continue;
       }
+      if (typeof target === "string") {
+        skills.push({ ...base, frontmatter: {}, error: target });
+        continue;
+      }
       if (!target.isDirectory()) {
         continue;
       }
@@ -127,6 +136,10 @@ export async function scanSkills(root: string): Promise<ScannedSkill[]> {
     }
     const skillStat = await follow(skillFile);
     if (skillStat === null) {
+      continue;
+    }
+    if (typeof skillStat === "string") {
+      skills.push({ ...base, frontmatter: {}, error: skillStat });
       continue;
     }
     if (!skillStat.isFile()) {
@@ -141,8 +154,8 @@ export async function scanSkills(root: string): Promise<ScannedSkill[]> {
 /**
  * The commands under `root`: every visible `*.md` file (symlinks followed),
  * and with `nested` every `*.md` one folder level down, named `folder/file`.
- * An unparseable frontmatter is an `error` on its entry. A missing root
- * answers `[]`.
+ * An unparseable frontmatter is an `error` on its entry, a folder that cannot
+ * be listed an entry `folder/` with an `error`. A missing root answers `[]`.
  */
 export async function scanCommands(root: string, options: { nested: boolean }): Promise<ScannedCommand[]> {
   const commands: ScannedCommand[] = [];
@@ -153,12 +166,18 @@ export async function scanCommands(root: string, options: { nested: boolean }): 
       }
       const path = join(dir, dirent.name);
       const isSymlink = dirent.isSymbolicLink();
-      const target = isSymlink ? await follow(path) : null;
+      const followed = isSymlink ? await follow(path) : null;
+      const target = typeof followed === "string" ? null : followed;
       const isDir = isSymlink ? target?.isDirectory() === true : dirent.isDirectory();
       const isFile = isSymlink ? target?.isFile() === true : dirent.isFile();
       if (isDir) {
         if (options.nested && depth === 0) {
-          await visit(path, `${dirent.name}/`, depth + 1);
+          try {
+            await visit(path, `${dirent.name}/`, depth + 1);
+          } catch (error) {
+            // `git/`, so that it never takes the place of a command `git`.
+            commands.push({ name: `${dirent.name}/`, file: path, frontmatter: {}, isSymlink, error: `${path}: ${errorText(error)}` });
+          }
         }
         continue;
       }
@@ -167,8 +186,8 @@ export async function scanCommands(root: string, options: { nested: boolean }): 
       }
       const name = `${prefix}${dirent.name.slice(0, -".md".length)}`;
       if (isSymlink && target === null) {
-        const link = await readlink(path).catch(() => "?");
-        commands.push({ name, file: path, frontmatter: {}, isSymlink, error: `Broken symlink to ${link}` });
+        const error = typeof followed === "string" ? followed : `Broken symlink to ${await readlink(path).catch(() => "?")}`;
+        commands.push({ name, file: path, frontmatter: {}, isSymlink, error });
         continue;
       }
       if (!isFile) {
@@ -237,7 +256,7 @@ async function frontmatterFor(
   try {
     existing = parseMarkdownDocument(text, yaml).frontmatter;
   } catch (error) {
-    throw profileErrors.unreadable(path, message(error));
+    throw profileErrors.unreadable(path, errorText(error));
   }
   return mergeFrontmatter(existing, draft.frontmatter);
 }
@@ -248,7 +267,7 @@ function render(frontmatter: Record<string, unknown>, body: string, yaml: Frontm
   try {
     parseMarkdownDocument(text, yaml);
   } catch (error) {
-    throw profileErrors.invalidItem(`The frontmatter cannot be written: ${message(error)}`);
+    throw profileErrors.invalidItem(`The frontmatter cannot be written: ${errorText(error)}`);
   }
   return text;
 }

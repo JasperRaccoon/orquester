@@ -6,15 +6,12 @@
  */
 
 import { createHmac, randomBytes } from "node:crypto";
+import { isRecord } from "@orquester/config/json";
 
 /** Maps whose every VALUE is secret (an MCP server's env and headers, per agent's spelling). */
 const SECRET_MAPS = new Set(["env", "environment", "headers", "http_headers"]);
 /** Single fields whose value is secret wherever they appear. */
 const SECRET_FIELDS = /^(client_?secret|bearer_?token|token|password|api_?key|secret)$/i;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export class SecretDigester {
   private readonly key = randomBytes(32);

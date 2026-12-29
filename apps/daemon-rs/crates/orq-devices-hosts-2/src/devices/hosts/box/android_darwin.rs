@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/hosts/box/android-darwin.ts: Android emulators on an owner's Apple Silicon Mac (tailnet machines
-//! spec §4.4 item 2), the macOS side of `android_host.rs` (constants and pure functions; the Linux side is `android_remote.rs`). The
+//! Port of apps/daemon/src/devices/hosts/box/android-darwin.ts: Android emulators on an owner's Apple Silicon Mac,
+//! the macOS side of `android_host.rs` (constants and pure functions; the Linux side is `android_remote.rs`). The
 //! Mac runs arm64-v8a system images under Hypervisor.framework (`hvf`), beside its iOS simulators (`host.rs`):
 //!
 //! - its own device root `~/.orquester/devices/android` (the iOS host keeps `~/.orquester/devices`: separate tools, hub and
@@ -10,7 +10,6 @@
 //! - capacity from the probe and what the Mac's iOS simulators hold ([`mac_android_capacity`]);
 //! - the readiness checks in Mac words (Hypervisor.framework, ffmpeg and Java installed by the host).
 use super::shared_load::{IOS_SIM_CPUS, MachineDeviceLoad};
-use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     ANDROID_SYSTEM_IMAGE, AndroidAbi, DeviceCapacityBasis, DeviceHostAccel, DeviceProfile, DeviceReadinessCheck, DeviceReadinessState,
     android_system_image_for,
@@ -22,10 +21,9 @@ use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{
     ANDROID_HOST_HARD_CAP, AndroidBoxProbe, AndroidGpuProbe, AppleGpuProbe, BOX_DISK_RESERVED_BYTES, BOX_EMULATOR_BYTES, BOX_EMULATOR_DISK_BYTES,
     VCPUS_PER_EMULATOR,
 };
-use orq_devices_hosts_1::devices::hosts::r#box::remote::version_major;
+use orq_devices_hosts_1::devices::hosts::r#box::remote::{probe_values, version_major};
 use rt::path::posix;
-use rt::{Env, num, str16};
-use std::ops::{Deref, DerefMut};
+use rt::{Env, num};
 use std::sync::LazyLock;
 
 /// A Mac's Android device root: beside the iOS host's `~/.orquester/devices`, never inside its files.
@@ -59,7 +57,6 @@ printf 'user=%s\n' "$user"
 node=$(command -v node 2> /dev/null || true)
 printf 'node=%s\n' "$node"
 if [ -n "$node" ]; then printf 'node_version=%s\n' "$("$node" --version 2> /dev/null)"; fi
-printf 'npm=%s\n' "$(command -v npm 2> /dev/null || true)"
 printf 'hvf=%s\n' "$(sysctl -n kern.hv_support 2> /dev/null)"
 printf 'vm=%s\n' "$(sysctl -n kern.hv_vmm_present 2> /dev/null)"
 printf 'chip=%s\n' "$(sysctl -n machdep.cpu.brand_string 2> /dev/null)"
@@ -108,26 +105,11 @@ pub struct MacAndroidProbe {
     pub mem_total_bytes: Option<i64>,
     pub ffmpeg_path: Option<String>,
 }
-impl Deref for MacAndroidProbe {
-    type Target = AndroidBoxProbe;
-    fn deref(&self) -> &AndroidBoxProbe {
-        &self.base
-    }
-}
-impl DerefMut for MacAndroidProbe {
-    fn deref_mut(&mut self) -> &mut AndroidBoxProbe {
-        &mut self.base
-    }
-}
+rt::extends!(MacAndroidProbe.base: AndroidBoxProbe);
 
 /// Reads [`MAC_ANDROID_PROBE_SCRIPT`]'s output.
 pub fn parse_mac_android_probe(stdout: &str) -> MacAndroidProbe {
-    let mut values: IndexMap<&str, &str> = IndexMap::new();
-    for line in rt::re!(r"\r?\n").split(stdout) {
-        if let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.is_empty()) {
-            values.insert(key, str16::trim(value));
-        }
-    }
+    let values = probe_values(stdout);
     let raw = |key: &str| values.get(key).copied();
     let text = |key: &str| raw(key).filter(|value| !value.is_empty()).map(str::to_owned);
     let count = |key: &str| raw(key).filter(|value| !value.is_empty()).map(num::number).filter(|value| value.is_finite() && *value >= 0.0);
@@ -149,7 +131,6 @@ pub fn parse_mac_android_probe(stdout: &str) -> MacAndroidProbe {
             node_path: text("node"),
             node_major: node_version.as_deref().and_then(version_major),
             node_version,
-            npm_path: text("npm"),
             // The shared code's "hypervisor reachable": Hypervisor.framework needs no group or device node.
             kvm: if hvf && vm != Some(true) { KvmProbe::Direct } else { KvmProbe::Missing },
             ffmpeg: match raw("ffmpeg") {

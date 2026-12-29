@@ -8,9 +8,7 @@ cards**. Every chat gets every base chat tool (no always-Admin one for a workflo
 plugin family's tools only while that plugin can be used); there is no per-agent or per-chat tool
 switch. This directory is the transport only: the socket route, the
 per-thread manifest (tools, instruction block, denials), the manifest pushes and the legacy-name
-aliases. Design:
-`docs/superpowers/specs/2026-10-15-unified-orquester-mcp-design.md` (cited as §n); the external
-side: `docs/orquester-mcp.md`.
+aliases. The external side: `docs/orquester-mcp.md`.
 
 ## How a call travels
 
@@ -41,8 +39,8 @@ provider ──► agent host ──► daemon unix socket ──► route ─�
 | File | Imported by | What |
 |---|---|---|
 | `contract.ts` | both | `SessionSecretRequests` (the one port besides `DaemonApi`), `SESSION_TOOL_CALL_TIMEOUT_MS`, the result type |
-| `results.ts` | both | `jsonResult`, `imageResult`, `errorResult`, `ToolError`, the daemon-down and cancelled results |
-| `instructions.ts` | both | the per-thread "Orquester" instruction block (§10) |
+| `results.ts` | both | `imageResult`, `errorResult`, the daemon-down and cancelled results |
+| `instructions.ts` | both | the per-thread "Orquester" instruction block |
 | `manifest.ts` | daemon | the manifest of one thread: advertised tools, block, denials |
 | `session-tools-refresh.ts` | daemon | the manifest route, the daemon-pointing reads behind its denials, and the manifests pushed to the host |
 | `route.ts` | daemon | the socket-only call route; builds the thread caller |
@@ -55,7 +53,7 @@ reaches the daemon through `ctx.api` (the daemon's own REST API in-process, `../
 `mcp/catalog/registry.test.ts` checks the emitted audience metadata and documented context budgets.
 No dynamic `import()` either.
 
-## Toolsets: groups, never switches (§9.1, §9.5)
+## Toolsets: groups, never switches
 
 | Toolset | Tools |
 |---|---|
@@ -92,7 +90,7 @@ and the two knowledge worker tools are 1 169 alone (≤ 1 280); the external set
 `create_workflow`, `update_workflow`, `edit_agent_profile` (≤ 6 500); every description ≤ 1 000
 bytes (`html_*` ≤ 2 000), every field text ≤ 160.
 
-## Tiers, the gate and cards (§5, §6, §7)
+## Tiers, the gate and cards
 
 Every tool (or action) is **Read**, **Act** or **Admin**; external callers are full trust and meet
 none of this.
@@ -118,7 +116,7 @@ none of this.
   minutes (`APPROVAL_TIMEOUT`), at most 5 per chat (`APPROVAL_LIMIT`); a denial is
   `APPROVAL_DENIED` with the user's reason. Cards are answerable only on their own route, by the
   user — never through `respond_to_request` or a provider's request route.
-- **Grants** (§7.6; `grantOptionsFor` in `@orquester/api` `agent-tools.ts`, `findGrant` in
+- **Grants** (`grantOptionsFor` in `@orquester/api` `agent-tools.ts`, `findGrant` in
   `@orquester/config`) let a Full-access chat skip later cards of one family: `workflows`,
   `saved-prompts` and `cross-project` for this chat, `desktops` for this chat or its project. They
   are offered and honoured only while the chat is Full access and not workflow-owned; agent-profile,
@@ -132,9 +130,9 @@ none of this.
 The executor attaches the `toolApproval` reference (card or grant, outcome, deny reason, grant
 scope) to every gated call's result, which the tool row shows.
 
-## The instruction block (§10)
+## The instruction block
 
-Composed per thread by the manifest (`instructions.ts`): the fixed part (§10, 1 951 bytes), then,
+Composed per thread by the manifest (`instructions.ts`): the fixed part (1 951 bytes), then,
 for a workflow-owned chat, the workflow-owned line, then — Knowledge Graph plugin on, the chat sees at
 least one collection — the knowledge line naming them (`Knowledge: SEO, Ads. Search it
 (knowledge_search) before deciding on these topics.`, ≤ 256 bytes, extra names as "… (+N more)").
@@ -146,7 +144,7 @@ profile's `knowledgeCollections` change. Every tool
 name the block, the descriptions and the daemon's answers mention exists for the chat audience
 (`mcp/catalog/names.test.ts`).
 
-## The conversation protocol (§8)
+## The conversation protocol
 
 - **Reply modes.** `send_message {reply}` / `create_session {prompt, reply}`: `"wait"` (default)
   returns the final reply of **the turn that receives this message**; `"notify"` returns at once and
@@ -174,15 +172,15 @@ name the block, the descriptions and the daemon's answers mention exists for the
   persisted with the turn; a tool causing a turn from a turn with `causedBy` continues that
   exchange at hop + 1, a user-authored turn starts a fresh one. At `MAX_EXCHANGE_HOPS` (8) the next
   agent-caused turn is refused `EXCHANGE_LIMIT` ("summarise for your user instead").
-- **Never broader** (§5.3). An agent-initiated turn may not go into a chat whose permission mode is
+- **Never broader**. An agent-initiated turn may not go into a chat whose permission mode is
   broader than the caller's (`PERMISSION_DENIED`): a narrower chat cannot drive a broader one. It
   answers a broader chat only through the reply that chat asked for (`reply: "wait"` or
   `"notify"` on the broader chat's own request): that reply is a delivery, not a new send. So in
-  the review scenario (§8.7) the Codex reviewer's questions go into its final reply; it does not
+  the review scenario the Codex reviewer's questions go into its final reply; it does not
   `send_message` its broader requester.
 - **Waits** register in `../agent-chat/waits.ts`; a wait that would close a cycle — across
   projects — is `WAIT_CYCLE` at once ("answer it in your final reply instead").
-- **Caps** (§5.6): 6 unfinished agent-created children per chat (a child with no turn yet counts
+- **Caps**: 6 unfinished agent-created children per chat (a child with no turn yet counts
   for 60 s), agent depth 2 (`delegationDepth`, delegate and opened links), 24 open chats per
   project, 20 pending reply subscriptions per chat.
 
@@ -197,7 +195,7 @@ or background work runs), so for a while a new daemon can drive an **old host**:
 - Older hosts may ignore `ifReady` or `ifIdle`. The daemon also checks the thread head before posting.
 - An old host advertises the 16 pre-catalog names: they run through the aliases below.
 
-## Legacy names and definitions (§14.1)
+## Legacy names and definitions
 
 | Peers | What keeps them working |
 |---|---|
@@ -227,9 +225,9 @@ listed once in `../mcp/catalog/index.ts`) with `defineTool`:
    audience), `audiences`, `toolset`, `tier` (fixed, or per call from the arguments and the scope),
    `adminFamily` and `approval()` when it can be Admin, `planSafe`, `scope()` (the projects,
    sessions, paths it reads or changes and the turns it causes — the gate judges this), annotations,
-   `resultKind`, `secretResultKeys`, and `run(args, ctx)`.
+   `secretResultKeys`, and `run(args, ctx)`.
 2. **The toolset** in `@orquester/api` `TOOLSETS` (the registry test holds the two equal) and the
-   counts and byte budgets of `mcp/catalog/registry.test.ts` (§9.5).
+   counts and byte budgets of `mcp/catalog/registry.test.ts`.
 3. **A presentation label** in `packages/ui/src/lib/agent-chat/presentation.logic.ts`
    `SESSION_TOOL_LABELS` (`tab_count: "Counted tabs"`). Without one a row reads
    "Orquester: Tab count" — never its raw arguments.
@@ -364,12 +362,12 @@ last matching rule is a `*` deny) and allows its own; the deny is sent whenever 
 tools, even for a thread whose own grant failed. Subagents inherit only the deny, so they get no
 session tools. See `agent-host/adapters/opencode/session-tools.ts`.
 
-## Per-thread lists, denials, pushes (§9.3, §9.4, §12.1)
+## Per-thread lists, denials, pushes
 
 - **Manifest.** At every provider-session start the host asks the daemon (`POST
   /api/agent-host/session-tools/manifest`, socket-only, host bearer; `session-tools-refresh.ts`) for
   `{tools, instructions, deny}`: every tool of `catalogFor("chat")`, no always-Admin tool for a
-  workflow-owned chat (older daemons also sent a `toolsets` field; the host ignores it), the per-thread instruction block (`instructions.ts`,
+  workflow-owned chat, the per-thread instruction block (`instructions.ts`,
   worst case ≤ 2 048 bytes) and the daemon-pointing MCP servers of the thread's agent in its own
   account home or project — the project root's configs and, for a chat started in a directory
   inside it, every directory's on the way down to its cwd (`GET
@@ -377,7 +375,7 @@ session tools. See `agent-host/adapters/opencode/session-tools.ts`.
   filters its static catalog by the names (`agent-host/session-tools/definitions.ts`); a daemon
   without the route (404) gets the frozen legacy definitions
   (`agent-host/session-tools/legacy-definitions.ts`).
-- **Unknown denials never launch (§12.1).** The daemon reads the daemon-pointing servers once per
+- **Unknown denials never launch.** The daemon reads the daemon-pointing servers once per
   scope at a time (concurrent manifests share the read), bounded at 5 s per manifest, reused for
   30 s, the last good list kept after a failure. With no good read ever, the manifest route answers
   503 and remembers the chat. The host then launches with the denials it last read for the same
@@ -421,7 +419,7 @@ session tools. See `agent-host/adapters/opencode/session-tools.ts`.
   trusted project layer); a defined server gets `mcp_servers.<name>.enabled = false` (merged:
   keeps its transport), one the config does not define a complete disabled stub `{url:
   http://127.0.0.1:9/orquester-denied, enabled: false}` (never contacted). So the daemon denies
-  every daemon-pointing Codex server whatever Codex's trust (`loadedByHomes` is display only), and
+  every daemon-pointing Codex server whatever Codex's trust, and
   reads `.codex/config.toml` in every ancestor of a chat's project up to the filesystem root (Codex
   starts at its project root — the git root, or what `project_root_markers` names). Without the
   read, `enabled = false` is sent, and a refusal names the server and what to check. `config/read`
@@ -450,7 +448,7 @@ session tools. See `agent-host/adapters/opencode/session-tools.ts`.
 - **Tool rows.** The executor attaches the `toolApproval` reference (card or grant, outcome, deny
   reason, grant scope) to every gated call's result.
 
-### Codex denial probes (fix wave A, codex-cli 0.159.0 `app-server`; scratch 0700 `CODEX_HOME`, no auth needed, no prompts, `rm -rf` after)
+### Codex denial probes (codex-cli 0.159.0 `app-server`; scratch 0700 `CODEX_HOME`, no auth needed, no prompts, `rm -rf` after)
 
 | Thread override for server X | X not defined | X a user URL server | X a user stdio server |
 |---|---|---|---|
@@ -467,11 +465,11 @@ and showed every denied server `disabled`, other servers untouched. Codex trust:
 each directory from the root down to the cwd loads by its own `[projects."<dir>"] trust_level`,
 else the root's (an explicit `untrusted` wins, keys match exactly); outside a repo the cwd alone.
 
-### Probe evidence (Task 6, 2026-10-15; scratch HOME/config dirs, stub MCP servers, no prompts)
+### Probe evidence (scratch HOME/config dirs, stub MCP servers, no prompts)
 
 | Probe | Claude Code 2.1.285 (SDK 0.3.278) | Codex 0.159.0 (`app-server`) | Grok 1.0.46 (ACP) | OpenCode 1.18.34 (`serve`) |
 |---|---|---|---|---|
 | `tools/list_changed` | re-lists at once, in-process SDK server and HTTP server alike | delivered on the session's stream, no `tools/list` follows; `config/mcpServer/reload` does not reconnect the thread's server | delivered, no `tools/list` follows | re-lists at once (the host's stateless endpoint cannot push it) |
 | Deny a user server | `disallowedTools: ["mcp__ext"]` (and `mcp__ext__*`) remove its tools from the context; `deniedMcpServers: [{serverName}]` keeps it from connecting at all | `mcp_servers.ext.enabled = false` (thread config): never contacted; for a name the config lacks `thread/start` fails "invalid transport" | overlay `disabled_mcp_servers` / `enabled = false`: ignored; `--deny MCPTool(ext__*)`: still connects; a same-named ACP entry replaces it (never contacted) | `<name>_*` deny rule (OpenCode's own `Permission.disabled`) |
-| A user server named `orquester` | RACES ours: in 2 of 6 runs its tools merged into `mcp__orquester__*`; `deniedMcpServers` stops it (3/3) | the thread entry is merged into it field by field: an HTTP one is replaced; a stdio one (`command`) fails `thread/start` ("url is not supported for stdio") — so ours takes `orquester_session` there (fix wave A: both start, `config/read {cwd}` lists theirs) | the ACP entry replaces it (2/2) | distinct name (`orquester-<16 hex>` is ours) |
+| A user server named `orquester` | RACES ours: in 2 of 6 runs its tools merged into `mcp__orquester__*`; `deniedMcpServers` stops it (3/3) | the thread entry is merged into it field by field: an HTTP one is replaced; a stdio one (`command`) fails `thread/start` ("url is not supported for stdio") — so ours takes `orquester_session` there (both start, `config/read {cwd}` lists theirs) | the ACP entry replaces it (2/2) | distinct name (`orquester-<16 hex>` is ours) |
 | MCP tool search | every MCP tool deferred (`isLoaded: false`), the in-process server's too | — | — | — |

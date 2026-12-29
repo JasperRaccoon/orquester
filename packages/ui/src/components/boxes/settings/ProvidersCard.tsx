@@ -4,7 +4,7 @@ import type { BoxProviderId, BoxProviderInfo } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import {
   prepareBoxWindowsImage,
   removeBoxProviderCredentials,
@@ -87,7 +87,7 @@ const ProviderRow: React.FC<{
     try {
       await prepareBoxWindowsImage(api, provider.id);
     } catch (err) {
-      setPrepareError(boxesErrorText(err, "Could not start preparing the image."));
+      setPrepareError(errorText(err, "Could not start preparing the image."));
     } finally {
       setPreparing(false);
     }
@@ -164,7 +164,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
   const [values, setValues] = useState<CredentialValues>({});
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState<"save" | "remove" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; message: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const problems = credentialProblems(provider.credentialFields, values);
   const configured = providerConfigured(provider);
@@ -181,7 +181,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
       setValues({});
       onDone();
     } catch (err) {
-      setError(boxesErrorText(err, "The provider refused these credentials."));
+      setError({ title: "Not saved", message: errorText(err, "The provider refused these credentials.") });
     } finally {
       setBusy(null);
     }
@@ -196,7 +196,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
       setValues({});
       onDone();
     } catch (err) {
-      setError(boxesErrorText(err, "Could not remove the credentials."));
+      setError({ title: "Not removed", message: errorText(err, "Could not remove the credentials.") });
     } finally {
       setBusy(null);
     }
@@ -261,8 +261,8 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
         })}
 
         {error && (
-          <Notice tone="danger" title="Not saved">
-            {error}
+          <Notice tone="danger" title={error.title}>
+            {error.message}
           </Notice>
         )}
 

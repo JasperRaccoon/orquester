@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
 import { SECRET_FILE_MAX_BYTES } from "@orquester/api";
 
+import { tempDir, write } from "../fs-testing.ts";
 import {
   CloneFileError,
   compareContents,
@@ -27,12 +27,6 @@ const enc = (text: string): Uint8Array => new TextEncoder().encode(text);
 const dec = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
 
-async function tempDir(t: test.TestContext): Promise<string> {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "orquester-secret-files-")));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
-
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const { stdout } = await execFileAsync("git", args, {
     cwd,
@@ -50,9 +44,7 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 async function put(root: string, rel: string, content: string | Uint8Array = "X=1\n"): Promise<void> {
-  const abs = join(root, rel);
-  await mkdir(join(abs, ".."), { recursive: true });
-  await writeFile(abs, content);
+  await write(join(root, rel), content);
 }
 
 async function rejectsWith(promise: Promise<unknown>, check: (error: CloneFileError) => void): Promise<void> {

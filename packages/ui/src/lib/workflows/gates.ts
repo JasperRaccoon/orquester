@@ -1,5 +1,5 @@
 /**
- * Automated workflows — gates as the client sees them (spec 2026-11-10 §6.4):
+ * Automated workflows — gates as the client sees them:
  * the wire's `WorkflowGateState` repaired field by field, the rule that a
  * gate's state never goes backwards, and the words the decision card, the
  * attention rows and the run views say about one — where each choice leads,
@@ -23,10 +23,8 @@ import {
   type WorkflowGateDeciderKind,
   type WorkflowGateState
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
-// Local, not `sanitize.ts`'s: that module reads gates through this one.
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const nonEmpty = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 ? value : undefined;
@@ -189,7 +187,7 @@ export function cancelledWithRun(gate: WorkflowGateState): WorkflowGateState {
 }
 
 // ---------------------------------------------------------------------------
-// Where each choice leads (§6.4: "→ Deploy", "↺ Fix", "→ End")
+// Where each choice leads ("→ Deploy", "↺ Fix", "→ End")
 // ---------------------------------------------------------------------------
 
 export interface ChoiceDestination {
@@ -222,7 +220,7 @@ function handleDestination(definition: DefinitionLike, nodeId: string, handle: s
   return { kind: "next", text: `→ ${list}`, spoken: `goes on to ${list}` };
 }
 
-/** A loop-limit gate's "Stop" choice (§7.2): its id, else its label, says so. */
+/** A loop-limit gate's "Stop" choice: its id, else its label, says so. */
 export function isStopChoice(choice: Pick<WorkflowGateChoiceView, "id" | "label">): boolean {
   return choice.id === "stop" || /^stop\b/i.test(choice.label.trim());
 }
@@ -298,21 +296,66 @@ export function choiceLabel(gate: Pick<WorkflowGateState, "choices">, id: string
   return gate.choices.find((choice) => choice.id === id)?.label ?? id;
 }
 
-/** "Approve" → "approved", "Reject" → "rejected", "Deny" → "denied"; several words stay quoted. */
+/** One-word labels read as a verb in a gate's record. A label is free text, so any other word is quoted. */
+const PAST_TENSES: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    abort: "aborted",
+    accept: "accepted",
+    allow: "allowed",
+    apply: "applied",
+    approve: "approved",
+    archive: "archived",
+    block: "blocked",
+    cancel: "cancelled",
+    close: "closed",
+    commit: "committed",
+    confirm: "confirmed",
+    continue: "continued",
+    decline: "declined",
+    delete: "deleted",
+    deny: "denied",
+    deploy: "deployed",
+    discard: "discarded",
+    dismiss: "dismissed",
+    edit: "edited",
+    escalate: "escalated",
+    fix: "fixed",
+    ignore: "ignored",
+    keep: "kept",
+    merge: "merged",
+    pause: "paused",
+    postpone: "postponed",
+    publish: "published",
+    reject: "rejected",
+    release: "released",
+    rerun: "rerun",
+    restart: "restarted",
+    resume: "resumed",
+    retry: "retried",
+    revert: "reverted",
+    revise: "revised",
+    rework: "reworked",
+    send: "sent",
+    ship: "shipped",
+    skip: "skipped",
+    start: "started",
+    stop: "stopped",
+    submit: "submitted",
+    undo: "undone",
+    update: "updated"
+  })
+);
+const PAST_WORDS: ReadonlySet<string> = new Set(PAST_TENSES.values());
+
+/** "Approve" → "approved", "Deny" → "denied", "Merged" → "merged"; "No" and several words stay quoted. */
 export function choicePastTense(label: string): string {
-  const word = label.trim();
-  if (!/^[A-Za-z]+$/.test(word)) return `“${word}”`;
-  const lower = word.toLowerCase();
-  if (lower.endsWith("ed")) return lower;
-  if (lower.endsWith("e")) return `${lower}d`;
-  // One syllable ending consonant-vowel-consonant doubles it: "Stop" → "stopped", "Ship" → "shipped".
-  if (/^[^aeiou]*[aeiou][bdgklmnprt]$/.test(lower)) return `${lower}${lower.at(-1)}ed`;
-  if (/[^aeiou]y$/.test(lower)) return `${lower.slice(0, -1)}ied`;
-  return `${lower}ed`;
+  const text = label.trim();
+  const word = text.toLowerCase();
+  return PAST_TENSES.get(word) ?? (PAST_WORDS.has(word) ? word : `“${text}”`);
 }
 
 /**
- * The record a settled gate leaves (§6.4): "approved by you, 10:42: looks
+ * The record a settled gate leaves: "approved by you, 10:42: looks
  * good", "“Allow one more loop” by Reviewer (claude), 10:42", "Cancelled with
  * the run". `null` while it waits.
  */
@@ -333,7 +376,7 @@ export function gateRecordLine(
   return null;
 }
 
-/** The toast after deciding (§6.4): "Approve: sent", or "Already decided: Reject by Ana". */
+/** The toast after deciding: "Approve: sent", or "Already decided: Reject by Ana". */
 export function decisionToastText(
   answer: Pick<DecideWorkflowGateResponse, "alreadyDecided" | "decision" | "gate">,
   asked: string
@@ -355,7 +398,7 @@ export function commentRule(
 }
 
 // ---------------------------------------------------------------------------
-// Attention (§6.4: a "Needs you" row per gate waiting for the person)
+// Attention (a "Needs you" row per gate waiting for the person)
 // ---------------------------------------------------------------------------
 
 export interface GateAttentionRow {
@@ -387,7 +430,7 @@ export function allGates(gates: GatesByRun): WorkflowGateState[] {
   return out;
 }
 
-/** Whether a gate belongs in the attention rows and badges: waiting for the person, not a test run's (§7.5). */
+/** Whether a gate belongs in the attention rows and badges: waiting for the person, not a test run's. */
 export function gateNeedsPerson(gate: WorkflowGateState): boolean {
   return isGateWaitingForPerson(gate) && gate.test !== true;
 }

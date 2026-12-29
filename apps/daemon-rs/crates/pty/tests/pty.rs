@@ -1,5 +1,5 @@
 //! node-pty's behaviour, against tests/golden/cases.json (recorded from the real one) and the live terminals below.
-use pty::{Encoding, IExitEvent, IPty, IPtyForkOptions};
+use pty::{IExitEvent, IPty, IPtyForkOptions};
 use rt_core::runtime::run_test;
 use rt_core::{Deferred, env};
 use serde_json::{Value as Json, json};
@@ -44,7 +44,6 @@ fn options(o: &Json) -> IPtyForkOptions {
         rows: o["rows"].as_i64(),
         cwd: text("cwd"),
         env: o["env"].as_object().map(|e| e.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned())).collect()),
-        encoding: if o.get("encoding") == Some(&Json::Null) { Encoding::Null } else { Encoding::Utf8 },
     }
 }
 
@@ -96,9 +95,7 @@ fn a_closed_terminal_ignores_input_and_kills_and_refuses_a_resize() {
         term.write("late");
         term.kill(None);
         term.kill(Some(libc::SIGKILL));
-        term.destroy();
         assert_eq!(term.resize(10, 10).unwrap_err().message(), "ioctl(2) failed, EBADF");
-        assert_eq!((term.cols(), term.rows(), term.process().as_str()), (80, 24, "sh"));
     });
 }
 
@@ -110,60 +107,8 @@ fn a_size_must_be_positive() {
             assert_eq!(term.resize(cols, rows).unwrap_err().message(), "resizing must be done using positive cols and rows");
         }
         term.resize(33, 44).unwrap();
-        assert_eq!((term.cols(), term.rows()), (33, 44));
         term.kill(None);
-        finish(&term, |_| {}).await;
-    });
-}
-
-#[test]
-fn a_paused_terminal_delivers_nothing_until_it_resumes() {
-    run_test(false, async {
-        let term = sh("echo one; read line; echo two");
-        let (paused, seen) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
-        let (in_pause, any) = (paused.clone(), seen.clone());
-        term.on_data(move |_| {
-            assert!(!in_pause.get(), "output while paused");
-            any.set(true);
-        });
-        term.pause();
-        paused.set(true);
-        // Another terminal's whole life passes meanwhile.
-        finish(&sh("sleep 0.1"), |_| {}).await;
-        assert!(!seen.get());
-        paused.set(false);
-        term.resume();
-        let typed = term.clone();
-        let asked = Cell::new(false);
-        let (output, exit) = finish(&term, move |all| {
-            if all.contains("one") && !asked.replace(true) {
-                typed.write(b"x\r");
-            }
-        })
-        .await;
-        assert_eq!((output.replace("x\r\n", "").as_str(), exit.exit_code), ("one\r\ntwo\r\n", 0));
-    });
-}
-
-#[test]
-fn destroy_hangs_up_and_still_reports_the_exit() {
-    run_test(false, async {
-        let term = sh("sleep 30");
-        term.destroy();
         assert_eq!(finish(&term, |_| {}).await.1.signal, libc::SIGHUP as i64);
-    });
-}
-
-#[test]
-fn bytes_arrive_undecoded() {
-    run_test(false, async {
-        let args = ["-c".to_owned(), "printf '\\377\\000\\303'".to_owned()];
-        let term = spawn("sh", &args, IPtyForkOptions { encoding: Encoding::Null, ..Default::default() }).unwrap();
-        let bytes = Rc::new(RefCell::new(Vec::new()));
-        let all = bytes.clone();
-        term.on_buffer(move |b| all.borrow_mut().extend_from_slice(b));
-        finish(&term, |_| {}).await;
-        assert_eq!(*bytes.borrow(), b"\xff\0\xc3");
     });
 }
 
@@ -176,28 +121,6 @@ fn a_listener_turned_off_hears_no_more() {
         term.on_data(move |_| count.set(count.get() + 1)).off();
         let (output, _) = finish(&term, |_| {}).await;
         assert_eq!((output.as_str(), heard.get()), ("x\r\n", 0));
-    });
-}
-
-#[test]
-fn the_title_is_the_foreground_process() {
-    run_test(false, async {
-        let term = sh("echo ready; exec sleep 30");
-        assert!(term.pts_name().starts_with("/dev/"));
-        let (named, title) = (term.clone(), Rc::new(RefCell::new(String::new())));
-        let last = title.clone();
-        rt_core::spawn(async move {
-            // The exec shows up without any event of its own.
-            while named.process() != "sleep" {
-                tokio::task::yield_now().await;
-            }
-            *last.borrow_mut() = named.process();
-            named.kill(None);
-        })
-        .detach();
-        finish(&term, |_| {}).await;
-        assert_eq!(*title.borrow(), "sleep");
-        assert_eq!(term.process(), "sh", "the file, once it is over");
     });
 }
 
@@ -237,8 +160,26 @@ fn the_master_does_not_leak_into_other_children() {
             std::process::Command::new("sh").args(["-c", "ls -l /dev/fd/"]).output().unwrap()
         };
         let listing = String::from_utf8_lossy(&listing.stdout).into_owned();
-        assert!(!listing.contains("ptmx") && !listing.contains(term.pts_name()), "{listing}");
+        assert!(!listing.contains("ptmx"), "{listing}");
         term.kill(None);
         finish(&term, |_| {}).await;
+    });
+}
+
+#[test]
+fn a_listener_that_panics_does_not_end_the_terminal() {
+    run_test(false, async {
+        let term = sh("echo first; read line; echo $line");
+        let (writes, first) = (term.clone(), Cell::new(true));
+        term.on_data(move |_| {
+            if first.replace(false) {
+                writes.write("second\n");
+                panic!("a listener");
+            }
+        });
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(60), finish(&term, |_| {})).await;
+        let (output, exit) = ended.expect("the exit is told");
+        assert!(output.contains("second"), "{output}");
+        assert_eq!(exit.exit_code, 0);
     });
 }

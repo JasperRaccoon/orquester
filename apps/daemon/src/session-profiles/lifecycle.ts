@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — the preparation lifecycle (spec §6.5): turns a profile into ready-to-launch
+ * Agent Profiles — the preparation lifecycle: turns a profile into ready-to-launch
  * prepared directories, one per KEY `(profileId, agent, accountKey)`, tracks their readiness and
  * keeps them fresh. The per-agent preparers (`preparer.ts`) do the agent-specific work; this owns
  * everything around them.
@@ -14,7 +14,7 @@
  * (`{"schema": 1, "version"}`) naming the current one. A version name (`v-<fingerprint>-<time>-<random>`)
  * is never reused, and nothing modifies a version dir once it is published: for Codex and Grok it
  * IS a running chat's config home, and OpenCode servers read it. Running chats keep the version
- * they launched with; new launches get the current one (spec §5.6).
+ * they launched with; new launches get the current one.
  *
  * Invariants:
  * - **Atomic publish.** readSource → `resolveForAgent` → a fresh 0700 dir under
@@ -23,9 +23,9 @@
  *   pointer always names a complete dir; a reader sees the old or the new version, never none. A
  *   failure anywhere removes the staging dir (and an unpointed new version) and leaves the current
  *   version untouched.
- * - **Leased GC.** A non-current version (or a legacy unversioned key dir) is removed only when
- *   {@link PreparedDirLeases.inUse} does not list it and it was not handed out by `ensureReady`
- *   within {@link SESSION_PROFILE_HANDOUT_GRACE_MS} (a launch between `ensureReady` and the host
+ * - **Leased GC.** A non-current version is removed only when {@link PreparedDirLeases.inUse} does
+ *   not list it and it was not handed out by `ensureReady` within
+ *   {@link SESSION_PROFILE_HANDOUT_GRACE_MS} (a launch between `ensureReady` and the host
  *   registering its session). Without a leases source, while it is not `available()` (quietly:
  *   the daemon's boot, before the host is adopted) or when `inUse()` fails, nothing
  *   non-current is removed. GC runs after each publish, on profile delete, after `start()`, when
@@ -34,10 +34,12 @@
  *   key's job chain (never during that key's preparation).
  * - **Per-key serialization, global cap.** Jobs of one key run one at a time (a promise chain);
  *   at most one more waits behind the running one and every request in the meantime joins it.
- *   Different keys run concurrently, at most `concurrency` (default 2) preparations at once.
+ *   Different keys run concurrently, at most {@link SESSION_PROFILE_PREPARE_CONCURRENCY}
+ *   preparations at once.
  * - **Staleness** is a fingerprint stored in the manifest: profile revision + preparer `version`
  *   + agent CLI version + the content hash of every file the preparer's `inputs()` names. Every
- *   job recomputes it first; a match with the dir on disk is a no-op (`markStale` forces one).
+ *   job recomputes it first; a match with the dir on disk is a no-op unless the
+ *   preparer calls it unusable.
  * - **Failures stick per fingerprint.** A background job does not retry a failure for the same
  *   fingerprint. A launch (`ensureReady`) waits for the key's jobs in flight; when one of them
  *   ran a preparation, that outcome is the launch's answer, otherwise the launch retries once.
@@ -62,10 +64,11 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Dirent } from "node:fs";
-import { lstat, mkdir, open, readFile, readdir, rename, rm, rmdir } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rename, rm, rmdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   AGENT_PROFILE_AGENT_LABELS,
+  headChars,
   SESSION_PROFILES_CHANNEL,
   SESSION_PROFILE_AGENTS,
   isSessionProfileAgentId,
@@ -84,8 +87,10 @@ import {
   sessionProfilePreparedRootDir,
   sessionProfileStagingDir
 } from "@orquester/config";
+import { replaceFile } from "../agent-host/store/files.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import type { Broadcaster } from "../broadcaster.ts";
+import { errorText } from "../error-text.ts";
 import { SessionProfileError, sessionProfileErrors } from "./errors.ts";
 import { PREPARED_MANIFEST_FILE, parsePreparedManifest, writePreparedManifest, type PreparedManifest } from "./manifest.ts";
 import {
@@ -112,6 +117,7 @@ const DIR_MODE = 0o700;
 const MAX_REASON_LENGTH = 600;
 /** `v-<12 hex of the fingerprint>-<base36 ms time>-<8 hex random>`. */
 const VERSION_RE = /^v-[0-9a-f]{12}-[0-9a-z]+-[0-9a-f]{8}$/;
+/** How `replaceFile` starts the name of the pointer's temp file. */
 const CURRENT_TMP_PREFIX = `.${SESSION_PROFILE_PREPARED_CURRENT_FILE}.`;
 
 /** What a launch gets from {@link SessionProfileLifecycle.ensureReady}. */
@@ -128,7 +134,7 @@ export interface SessionProfileReady {
 /**
  * Which prepared version dirs live provider sessions use right now. Implemented by the launch
  * plumbing (the agent host reports `HostThreadProfile.preparedDir` of every live provider session);
- * until it is wired the lifecycle never removes a non-current version.
+ * without it the lifecycle never removes a non-current version.
  */
 export interface PreparedDirLeases {
   /** Absolute versioned prepared dirs in use. Rejecting = unknown: GC removes nothing. */
@@ -159,19 +165,20 @@ export interface SessionProfileLifecycleOptions {
   defaultAccountId?(agent: SessionProfileAgentId): string | null;
   /** The installed CLI's version (registry), part of the fingerprint. */
   cliVersion?(agent: SessionProfileAgentId): string | null;
+  /**
+   * Settles once the daemon's boot has asked the CLI for its version. A job waits for it: a
+   * fingerprint without the version would prepare every current profile again at that start.
+   */
+  cliVersionDetected?(agent: SessionProfileAgentId): Promise<void>;
   /** The installed CLI's absolute binary (registry), handed to preparers that run it (`ctx.cliBin`). */
   cliBin?(agent: SessionProfileAgentId): string | null;
   preparers?: SessionProfilePreparers;
-  /** Preparations running at once across keys. */
-  concurrency?: number;
   logger?: SessionProfilePrepareLogger;
   now?: () => Date;
   /** Leases on prepared version dirs; absent = never remove a non-current version. */
   leases?: PreparedDirLeases;
   /** Overrides {@link SESSION_PROFILE_HANDOUT_GRACE_MS}. */
   handoutGraceMs?: number;
-  /** Overrides {@link SESSION_PROFILE_GC_INTERVAL_MS}. */
-  gcIntervalMs?: number;
 }
 
 export interface SessionProfileLifecycleEvents {
@@ -201,8 +208,6 @@ interface KeyState {
   /** The revision on disk as last seen (ready dirs only). */
   readyRevision?: string;
   failure?: { fingerprint: string; error: SessionProfileError };
-  /** `markStale`: the next job prepares even if the fingerprint matches. */
-  forceStale: boolean;
   /** Tail of this key's chain of jobs and GC passes; never rejects. */
   tail: Promise<void>;
   /** Jobs queued or running. */
@@ -222,7 +227,7 @@ export class SessionProfileLifecycle {
   private readonly preparers: SessionProfilePreparers;
   private readonly logger: SessionProfilePrepareLogger;
   private readonly now: () => Date;
-  private readonly slots: Slots;
+  private readonly slots = new Slots(SESSION_PROFILE_PREPARE_CONCURRENCY);
   private readonly keys = new Map<string, KeyState>();
   /** Last known revision and update time per profile (for status answers and events). */
   private readonly profiles = new Map<string, { revision: string; updatedAt: string }>();
@@ -231,7 +236,6 @@ export class SessionProfileLifecycle {
   /** Version dirs answered by `ensureReady` → when their grace ends (ms). */
   private readonly handedOut = new Map<string, number>();
   private readonly graceMs: number;
-  private readonly abort = new AbortController();
   private detach: () => void = noop;
   /** `start()`'s periodic GC timer and leases subscription, undone by `stop()`. */
   private gcTimer: ReturnType<typeof setInterval> | null = null;
@@ -244,7 +248,6 @@ export class SessionProfileLifecycle {
     this.preparers = options.preparers ?? sessionProfilePreparers;
     this.logger = options.logger ?? console;
     this.now = options.now ?? (() => new Date());
-    this.slots = new Slots(Math.max(1, options.concurrency ?? SESSION_PROFILE_PREPARE_CONCURRENCY));
     this.graceMs = options.handoutGraceMs ?? SESSION_PROFILE_HANDOUT_GRACE_MS;
   }
 
@@ -257,7 +260,7 @@ export class SessionProfileLifecycle {
    * `perAccount` agent; `accountId` null/""/"system" = System). Waits for a preparation in flight;
    * prepares now when missing or stale. Throws `SessionProfileError`:
    * `PROFILE_UNSUPPORTED_AGENT` (no preparer), `PROFILE_NOT_FOUND` (deleted profile — the launch
-   * falls back to Global with a notice, spec §5.6), `PROFILE_NOT_READY` (preparation failed, the
+   * falls back to Global with a notice), `PROFILE_NOT_READY` (preparation failed, the
    * account is gone, or the daemon is stopping; the message is the reason). Never a Global fallback.
    */
   async ensureReady(profileId: string, agent: SessionProfileAgentId, accountId: string | null): Promise<SessionProfileReady> {
@@ -286,23 +289,6 @@ export class SessionProfileLifecycle {
     return this.statusFor(profileId, revision, updatedAt);
   };
 
-  /**
-   * Forces a fresh preparation of one key — e.g. Codex's launcher found the prepared home's state
-   * DB missing (spec §6.2) — in the background; the next `ensureReady` waits for it.
-   */
-  markStale(profileId: string, agent: SessionProfileAgentId, accountId: string | null): void {
-    const preparer = this.preparerOf(agent);
-    if (!preparer || this.stopped || this.deleted.has(profileId)) return;
-    let state: KeyState;
-    try {
-      state = this.keyState(profileId, agent, preparer.perAccount ? accountId : null, preparer.perAccount);
-    } catch {
-      return;
-    }
-    state.forceStale = true;
-    void this.schedule(state, true);
-  }
-
   /** The agent's Global config files changed: re-check its keys (only those whose inputs moved re-prepare). */
   globalConfigChanged(agent: SessionProfileAgentId): void {
     if (this.stopped) return;
@@ -329,7 +315,7 @@ export class SessionProfileLifecycle {
    * Daemon boot: empties the staging root (leftovers of an interrupted preparation), registers
    * the current versions on disk (dropping the pointers of deleted profiles), checks every
    * profile's keys and seeds its default ones in the background (stale or missing → re-prepared),
-   * then collects garbage in the background (a legacy unversioned key dir counts as stale).
+   * then collects garbage in the background.
    */
   async start(): Promise<void> {
     const staging = sessionProfileStagingDir(this.appdir);
@@ -348,24 +334,21 @@ export class SessionProfileLifecycle {
     this.unsubscribeLeases();
     this.unsubscribeLeases = this.options.leases?.onAvailable?.(() => void this.gc()) ?? noop;
     if (this.gcTimer === null) {
-      this.gcTimer = setInterval(() => void this.gc(), this.options.gcIntervalMs ?? SESSION_PROFILE_GC_INTERVAL_MS);
+      this.gcTimer = setInterval(() => void this.gc(), SESSION_PROFILE_GC_INTERVAL_MS);
       this.gcTimer.unref?.();
     }
     void this.gc();
   }
 
   /**
-   * One GC pass over every key on disk: removes each non-current version (and legacy key-dir
-   * content) that no live session leases, then empty dirs. See the module header for the rule.
+   * One GC pass over every key on disk: removes each non-current version that no live
+   * session leases, then empty dirs. See the module header for the rule. Never rejects.
    */
   gc(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
-    const pass = this.collect();
-    void pass.catch(noop);
-    return pass;
+    return this.stopped ? Promise.resolve() : this.collect();
   }
 
-  /** Stops scheduling, aborts preparations in flight (`ctx.signal`) and detaches from the service. */
+  /** Stops scheduling and detaches from the service. A preparation in flight ends unpublished. */
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
@@ -374,7 +357,6 @@ export class SessionProfileLifecycle {
     this.unsubscribeLeases = noop;
     if (this.gcTimer !== null) clearInterval(this.gcTimer);
     this.gcTimer = null;
-    this.abort.abort();
   }
 
   // -------------------------------------------------------------------------
@@ -395,7 +377,7 @@ export class SessionProfileLifecycle {
       try {
         this.keyState(profileId, agent, preparer.perAccount ? (this.options.defaultAccountId?.(agent) ?? null) : null, preparer.perAccount);
       } catch (error) {
-        this.logger.warn(`Agent Profiles: cannot prepare profile ${profileId} for ${agent}: ${describe(error)}`);
+        this.logger.warn(`Agent Profiles: cannot prepare profile ${profileId} for ${agent}: ${errorText(error)}`);
       }
     }
     for (const state of this.keys.values()) {
@@ -455,7 +437,7 @@ export class SessionProfileLifecycle {
       keyDirs = await listKeyDirs(sessionProfilePreparedProfileDir(this.appdir, profileId));
       for (const keyDir of keyDirs) await rm(join(keyDir, SESSION_PROFILE_PREPARED_CURRENT_FILE), { force: true });
     } catch (error) {
-      this.logger.warn(`Agent Profiles: removing the prepared dirs of deleted profile ${profileId} failed: ${describe(error)}`);
+      this.logger.warn(`Agent Profiles: removing the prepared dirs of deleted profile ${profileId} failed: ${errorText(error)}`);
       return;
     }
     if (collect) await this.collect(keyDirs);
@@ -479,17 +461,17 @@ export class SessionProfileLifecycle {
         if (state.queued === job) state.queued = null;
         return this.runJob(state, job.retryFailed);
       })
-      .catch((error: unknown): Outcome => ({ ok: false, error: sessionProfileErrors.notReady(`Preparing the profile failed: ${describe(error)}`) }))
+      .catch((error: unknown): Outcome => ({ ok: false, error: sessionProfileErrors.notReady(`Preparing the profile failed: ${errorText(error)}`) }))
       .finally(() => {
         state.pending -= 1;
       });
     state.queued = job;
     state.tail = job.promise.then(noop);
-    void job.promise.catch(noop);
     return job.promise;
   }
 
   private async runJob(state: KeyState, retryFailed: boolean): Promise<Outcome> {
+    await this.options.cliVersionDetected?.(state.agent);
     if (this.stopped) return { ok: false, error: stopping() };
     const preparer = this.preparerOf(state.agent);
     if (!preparer) return { ok: false, error: sessionProfileErrors.unsupportedAgent(AGENT_PROFILE_AGENT_LABELS[state.agent]) };
@@ -527,27 +509,25 @@ export class SessionProfileLifecycle {
     const fingerprint = await this.fingerprint(preparer, inputsCtx, revision);
     const current = await readCurrentVersion(state.keyDir);
     const currentDir = current ? join(state.keyDir, current) : null;
-    if (!state.forceStale) {
-      const manifest = currentDir ? await readManifestIfAny(currentDir) : null;
-      if (currentDir && manifest && this.matches(manifest, state, revision, fingerprint)) {
-        const unusable = await unusableReason(preparer, currentDir);
-        if (unusable === null) {
-          state.failure = undefined;
-          this.setState(state, "ready", undefined, revision);
-          return { ok: true, ready: this.ready(state, revision, currentDir) };
-        }
-        // Current but not launchable (Codex: its state DB is gone): a new version, never this one.
-        this.logger.warn(
-          `Agent Profiles: the prepared ${state.agent} dir of profile ${state.profileId} (${state.accountKey}) cannot be used (${unusable}); preparing it again.`
-        );
+    const manifest = currentDir ? await readManifestIfAny(currentDir) : null;
+    if (currentDir && manifest && this.matches(manifest, state, revision, fingerprint)) {
+      const unusable = await unusableReason(preparer, currentDir);
+      if (unusable === null) {
+        state.failure = undefined;
+        this.setState(state, "ready", undefined, revision);
+        return { ok: true, ready: this.ready(state, revision, currentDir) };
       }
-      if (!retryFailed && state.failure?.fingerprint === fingerprint) return { ok: false, error: state.failure.error };
+      // Current but not launchable (Codex: its state DB is gone): a new version, never this one.
+      this.logger.warn(
+        `Agent Profiles: the prepared ${state.agent} dir of profile ${state.profileId} (${state.accountKey}) cannot be used (${unusable}); preparing it again.`
+      );
     }
+    if (!retryFailed && state.failure?.fingerprint === fingerprint) return { ok: false, error: state.failure.error };
 
     const release = await this.slots.acquire();
     try {
       if (this.stopped) return { ok: false, error: stopping() };
-      return await this.prepare(state, preparer, inputsCtx, fingerprint, currentDir);
+      return await this.prepare(state, preparer, inputsCtx, fingerprint);
     } finally {
       release();
     }
@@ -557,12 +537,8 @@ export class SessionProfileLifecycle {
     state: KeyState,
     preparer: SessionProfilePreparer,
     inputsCtx: SessionProfilePrepareInputsContext,
-    expectedFingerprint: string,
-    previousPreparedDir: string | null
+    expectedFingerprint: string
   ): Promise<Outcome> {
-    // A `markStale` from now on asks for another preparation after this one.
-    const forced = state.forceStale;
-    state.forceStale = false;
     this.setState(state, "preparing");
     let resolved: ResolvedAgentProfile | null = null;
     let fingerprint = expectedFingerprint;
@@ -584,10 +560,8 @@ export class SessionProfileLifecycle {
         resolved,
         stagingDir,
         preparedDir: join(state.keyDir, version),
-        previousPreparedDir,
         cliBin: this.options.cliBin?.(state.agent) ?? null,
-        logger: this.logger,
-        signal: this.abort.signal
+        logger: this.logger
       };
       const agentSection = await preparer.prepare(ctx);
       await preparer.validate?.(ctx);
@@ -610,12 +584,16 @@ export class SessionProfileLifecycle {
       this.logger.info(
         `Agent Profiles: prepared profile ${state.profileId} r${source.revision} for ${state.agent} (${state.accountKey}) as ${version}.`
       );
-      // The previous version (or legacy content) goes once no session leases it — after this job.
-      void this.collect([state.keyDir]).catch(noop);
+      for (const { name, itemId, reason } of resolved.skipped) {
+        this.logger.info(
+          `Agent Profiles: profile ${state.profileId} leaves ${name ?? itemId ?? "an item"} out for ${AGENT_PROFILE_AGENT_LABELS[state.agent]}: ${reason}`
+        );
+      }
+      // The previous version goes once no session leases it — after this job.
+      void this.collect([state.keyDir]);
       return { ok: true, ready: this.ready(state, source.revision, ctx.preparedDir) };
     } catch (error) {
       await rm(stagingDir, { recursive: true, force: true }).catch(noop);
-      state.forceStale ||= forced;
       state.finished += 1;
       return this.fail(state, fingerprint, error, resolved);
     }
@@ -623,7 +601,7 @@ export class SessionProfileLifecycle {
 
   /** Records a failed attempt (reason redacted) and answers it. */
   private fail(state: KeyState, fingerprint: string | null, error: unknown, resolved: ResolvedAgentProfile | null): Outcome {
-    const reason = redact(describe(error), resolved);
+    const reason = redact(errorText(error), resolved);
     const failure = sessionProfileErrors.notReady(reason);
     if (fingerprint !== null) state.failure = { fingerprint, error: failure };
     this.setState(state, "failed", reason);
@@ -639,7 +617,7 @@ export class SessionProfileLifecycle {
     if (state.pending > 1 || state.queued) return;
     if (this.keys.get(state.id) === state) this.keys.delete(state.id);
     await rm(join(state.keyDir, SESSION_PROFILE_PREPARED_CURRENT_FILE), { force: true }).catch(noop);
-    void this.collect([state.keyDir]).catch(noop);
+    void this.collect([state.keyDir]);
     this.emitStatus(state.profileId);
   }
 
@@ -659,7 +637,7 @@ export class SessionProfileLifecycle {
     try {
       await this.collectPass(keyDirs);
     } catch (error) {
-      this.logger.warn(`Agent Profiles: collecting unused prepared dirs failed: ${describe(error)}`);
+      this.logger.warn(`Agent Profiles: collecting unused prepared dirs failed: ${errorText(error)}`);
     }
   }
 
@@ -676,7 +654,7 @@ export class SessionProfileLifecycle {
     try {
       snapshot = await read();
     } catch (error) {
-      this.logger.warn(`Agent Profiles: cannot tell which prepared dirs are in use, keeping them all: ${describe(error)}`);
+      this.logger.warn(`Agent Profiles: cannot tell which prepared dirs are in use, keeping them all: ${errorText(error)}`);
       return;
     }
     const dirs = keyDirs ?? (await listKeyDirs(sessionProfilePreparedRootDir(this.appdir), 2));
@@ -687,7 +665,7 @@ export class SessionProfileLifecycle {
           try {
             snapshot = await read();
           } catch (error) {
-            this.logger.warn(`Agent Profiles: cannot tell which prepared dirs are in use, keeping ${keyDir}: ${describe(error)}`);
+            this.logger.warn(`Agent Profiles: cannot tell which prepared dirs are in use, keeping ${keyDir}: ${errorText(error)}`);
             return;
           }
         }
@@ -705,7 +683,7 @@ export class SessionProfileLifecycle {
     }
   }
 
-  /** Removes the key's unleased non-current versions, stale pointer temp files and unleased legacy content. */
+  /** Removes the key's unleased non-current versions and stale pointer temp files. */
   private async collectKey(keyDir: string, leased: ReadonlySet<string>): Promise<void> {
     let entries: Dirent[];
     try {
@@ -715,23 +693,13 @@ export class SessionProfileLifecycle {
     }
     const current = await readCurrentVersion(keyDir);
     const kept = (dir: string): boolean => leased.has(dir) || (this.handedOut.get(dir) ?? 0) > this.now().getTime();
-    const legacy: string[] = [];
     for (const entry of entries) {
       const path = join(keyDir, entry.name);
-      if (entry.name === SESSION_PROFILE_PREPARED_CURRENT_FILE) continue;
       if (entry.name.startsWith(CURRENT_TMP_PREFIX)) {
         await rm(path, { force: true }).catch(noop);
-      } else if (VERSION_RE.test(entry.name) && entry.isDirectory()) {
-        if (entry.name === current || kept(path)) continue;
+      } else if (VERSION_RE.test(entry.name) && entry.isDirectory() && entry.name !== current && !kept(path)) {
         await this.remove(path);
-      } else {
-        legacy.push(entry.name);
       }
-    }
-    // The pre-versioning layout: the key dir itself was the prepared dir (a chat may run in it).
-    if (legacy.length > 0 && !kept(keyDir)) {
-      legacy.sort((a, b) => Number(a === PREPARED_MANIFEST_FILE) - Number(b === PREPARED_MANIFEST_FILE));
-      for (const name of legacy) await this.remove(join(keyDir, name));
     }
     // Empty dirs up to (not including) the prepared root; `rmdir` refuses a non-empty one.
     const root = sessionProfilePreparedRootDir(this.appdir);
@@ -745,7 +713,7 @@ export class SessionProfileLifecycle {
       await rm(path, { recursive: true, force: true });
       this.logger.info(`Agent Profiles: removed unused prepared dir ${path}.`);
     } catch (error) {
-      this.logger.warn(`Agent Profiles: removing the unused prepared dir ${path} failed: ${describe(error)}`);
+      this.logger.warn(`Agent Profiles: removing the unused prepared dir ${path} failed: ${errorText(error)}`);
     }
   }
 
@@ -787,7 +755,7 @@ export class SessionProfileLifecycle {
     try {
       accountKey = perAccount ? sessionProfileAccountKey(accountId) : SESSION_PROFILE_SHARED_ACCOUNT_KEY;
     } catch {
-      throw sessionProfileErrors.invalid(`"${String(accountId).slice(0, 80)}" is not a valid account id.`);
+      throw sessionProfileErrors.invalid(`"${headChars(String(accountId), 80)}" is not a valid account id.`);
     }
     try {
       keyDir = sessionProfilePreparedKeyDir(this.appdir, profileId, agent, accountKey);
@@ -806,7 +774,6 @@ export class SessionProfileLifecycle {
         keyDir,
         state: "not-prepared",
         updatedAt: this.now().toISOString(),
-        forceStale: false,
         tail: Promise.resolve(),
         pending: 0,
         finished: 0,
@@ -897,10 +864,7 @@ class Slots {
   async acquire(): Promise<() => void> {
     if (this.active >= this.limit) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.active += 1;
-    let released = false;
     return () => {
-      if (released) return;
-      released = true;
       const next = this.waiting.shift();
       if (next) next();
       else this.active -= 1;
@@ -955,26 +919,13 @@ async function unusableReason(preparer: SessionProfilePreparer, dir: string): Pr
   try {
     return await preparer.unusableReason(dir);
   } catch (error) {
-    return describe(error);
+    return errorText(error);
   }
 }
 
 /** Replaces the key's pointer atomically (temp + rename in the key dir). */
 async function writeCurrentVersion(keyDir: string, version: string): Promise<void> {
-  const tmp = join(keyDir, `${CURRENT_TMP_PREFIX}${randomUUID()}.tmp`);
-  try {
-    const handle = await open(tmp, "wx", 0o600);
-    try {
-      await handle.writeFile(`${JSON.stringify({ schema: 1, version })}\n`);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await rename(tmp, join(keyDir, SESSION_PROFILE_PREPARED_CURRENT_FILE));
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(noop);
-    throw error;
-  }
+  await replaceFile(join(keyDir, SESSION_PROFILE_PREPARED_CURRENT_FILE), `${JSON.stringify({ schema: 1, version })}\n`);
 }
 
 /**
@@ -1040,11 +991,7 @@ function redact(message: string, resolved: ResolvedAgentProfile | null): string 
     for (const secret of secrets) text = text.split(secret).join("•••");
   }
   text = text.trim() || "Preparation failed.";
-  return text.length > MAX_REASON_LENGTH ? `${text.slice(0, MAX_REASON_LENGTH - 1)}…` : text;
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return text.length > MAX_REASON_LENGTH ? `${headChars(text, MAX_REASON_LENGTH - 1)}…` : text;
 }
 
 function isMissing(error: unknown): boolean {

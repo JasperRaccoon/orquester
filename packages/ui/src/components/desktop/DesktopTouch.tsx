@@ -12,15 +12,16 @@ import {
   type ViewTransform
 } from "./desktop-viewport.logic";
 import type { DesktopInputSink, DesktopPointerButton, DesktopStreamClient } from "./stream/types";
+import { listenerSet } from "../../lib/listeners";
 
 /**
- * The touch input layer of the desktop view (spec 2026-11-10 R3.1–R3.2, R3.6–R3.7).
+ * The touch input layer of the desktop view.
  *
  * Touch pointers on the view are taken in the capture phase and fed to the
  * gesture recogniser; the client's own touch handling is switched off on the
  * first touch, before the browser's touch events reach it. The local zoom (and
  * sharp fit) is a CSS transform on the stage, written straight to its style;
- * the cursor overlay and other overlays read it from the returned store.
+ * the cursor overlay reads its place from the returned store.
  *
  * Mouse input passes through untouched (and pen input while the client's touch
  * handling is on). Using a mouse drops any zoom first, synchronously: the
@@ -30,11 +31,8 @@ import type { DesktopInputSink, DesktopPointerButton, DesktopStreamClient } from
 export interface DesktopTouchSnapshot {
   /** The stage's transform (identity unless zoomed or sharp-fitted). */
   transform: ViewTransform;
-  /** The view's geometry when the stage was last laid out, or null with no display. */
-  geometry: DesktopViewportGeometry | null;
   /** Where the gesture layer's pointer is (Trackpad: where a tap clicks), in viewport px; null with no display. */
   cursor: Point | null;
-  zoomed: boolean;
 }
 
 export interface DesktopTouchStore {
@@ -73,7 +71,7 @@ export interface DesktopTouchOptions {
 /** `PointerEvent.button` of a pen: the tip, the barrel button (right), the middle one. */
 const PEN_BUTTONS: Record<number, DesktopPointerButton> = { 0: 1, 1: 2, 2: 3 };
 
-const EMPTY: DesktopTouchSnapshot = { transform: IDENTITY, geometry: null, cursor: null, zoomed: false };
+const EMPTY: DesktopTouchSnapshot = { transform: IDENTITY, cursor: null };
 
 export function useDesktopTouch(options: DesktopTouchOptions): DesktopTouchStore {
   const opts = useRef(options);
@@ -81,18 +79,13 @@ export function useDesktopTouch(options: DesktopTouchOptions): DesktopTouchStore
 
   const store = useMemo(() => {
     let snapshot = EMPTY;
-    const listeners = new Set<() => void>();
+    const listeners = listenerSet();
     return {
-      subscribe(listener: () => void) {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
+      subscribe: listeners.subscribe,
       getSnapshot: () => snapshot,
       set(next: DesktopTouchSnapshot) {
         snapshot = next;
-        for (const listener of [...listeners]) listener();
+        listeners.emit();
       }
     };
   }, []);
@@ -133,15 +126,13 @@ export function useDesktopTouch(options: DesktopTouchOptions): DesktopTouchStore
     // Before any gesture, Trackpad mode's first click goes to the display's center (the recogniser's default).
     const pointer = cursor ?? (geo ? { x: Math.floor(geo.display.width / 2), y: Math.floor(geo.display.height / 2) } : null);
     const at = geo && pointer ? displayToViewport(geo, transform, pointer) : null;
-    const next: DesktopTouchSnapshot = { transform, geometry: geo, cursor: at, zoomed: zoom.zoom > 1 };
+    const next: DesktopTouchSnapshot = { transform, cursor: at };
     const same =
       prev.transform.scale === next.transform.scale &&
       prev.transform.x === next.transform.x &&
       prev.transform.y === next.transform.y &&
       prev.cursor?.x === next.cursor?.x &&
-      prev.cursor?.y === next.cursor?.y &&
-      prev.zoomed === next.zoomed &&
-      sameGeometry(prev.geometry, next.geometry);
+      prev.cursor?.y === next.cursor?.y;
     if (!same) store.set(next);
   };
 
@@ -353,23 +344,8 @@ export function useDesktopTouch(options: DesktopTouchOptions): DesktopTouchStore
   return store;
 }
 
-function sameGeometry(a: DesktopViewportGeometry | null, b: DesktopViewportGeometry | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.width === b.width &&
-    a.height === b.height &&
-    a.left === b.left &&
-    a.top === b.top &&
-    a.visibleHeight === b.visibleHeight &&
-    a.display.width === b.display.width &&
-    a.display.height === b.display.height &&
-    a.devicePixelRatio === b.devicePixelRatio &&
-    a.sharp === b.sharp
-  );
-}
-
 /**
- * Trackpad mode's local cursor (R3.2): an arrow over the video at the pointer,
+ * Trackpad mode's local cursor: an arrow over the video at the pointer,
  * its hotspot at the tip, so the finger never hides what it points at.
  */
 export const DesktopTouchCursor: React.FC<{ store: DesktopTouchStore }> = ({ store }) => {

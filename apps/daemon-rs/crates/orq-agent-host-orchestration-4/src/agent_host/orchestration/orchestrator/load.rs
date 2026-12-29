@@ -43,7 +43,7 @@ pub(crate) struct ForeignThread {
 
 impl Core {
     /// TS's `whenReady`. Once the gate is open `task` runs at once; before, tasks queue and run in arrival order, one at a time, once it opens; a gate
-    /// that failed answers each with its error rather than hanging (§3.1).
+    /// that failed answers each with its error rather than hanging.
     pub(crate) fn when_ready<T, F>(self: &Rc<Self>, task: impl FnOnce() -> F + 'static) -> Promise<Result<T>>
     where
         T: Clone + 'static,
@@ -51,8 +51,6 @@ impl Core {
         if self.gate_open.get() {
             return rt::spawn(task());
         }
-        // Commands that arrive before the gate opens are queued and run in arrival order once it resolves; if startup fails, every queued and
-        // subsequent command answers with that error rather than hanging (§3.1). One at a time, like T3's single command worker.
         let gate = self.gate.promise();
         self.gate_queue.run(move || async move {
             gate.await?;
@@ -60,13 +58,12 @@ impl Core {
         })
     }
 
-    /// Opens the gate, then starts the goal resumes the reconcile collected (goals §5.5): after readiness, never on it.
+    /// Opens the gate, then starts the goal resumes the reconcile collected: after readiness, never on it.
     pub(crate) fn open_gate(self: &Rc<Self>) {
         if self.gate_open.replace(true) {
             return;
         }
         self.gate.resolve(Ok(()));
-        // Goals §5.5: what the reconcile collected, after readiness, never on it.
         self.start_goal_resumes();
     }
 
@@ -79,12 +76,19 @@ impl Core {
     /// first one's subscribers and let two `commit`s interleave. A foreign thread fails with `THREAD_NOT_OWNED`. The boot-time settle a thread was
     /// spared runs before the runtime is published, and a thread deleted while it loaded is not published at all.
     pub(crate) fn load_runtime(self: &Rc<Self>, thread_id: &str) -> Promise<Result<Rc<ThreadRuntime>>> {
-        // Host updates (P2.3 R16): another host's thread is never folded here.
+        // Host updates: another host's thread is never folded here.
         if self.ownership.is_foreign(thread_id) {
             return Promise::resolved(Err(thread_not_owned(thread_id).into()));
         }
         if let Some(existing) = self.runtime(thread_id) {
-            return Promise::resolved(Ok(existing));
+            if existing.parse_error.borrow().is_none() && !existing.binding_unread.get() {
+                return Promise::resolved(Ok(existing));
+            }
+            let core = self.clone();
+            return rt::spawn(async move {
+                core.retry_failed_read(&existing).await;
+                Ok(existing)
+            });
         }
         let in_flight = self.loading_runtimes.borrow().get(thread_id).cloned();
         if let Some(in_flight) = in_flight {
@@ -114,7 +118,7 @@ impl Core {
         if !self.loading_runtimes.borrow().get(thread_id).is_some_and(|current| current.ptr_eq(load)) {
             return Ok(runtime);
         }
-        // A1: the boot-time settle this thread was spared, run BEFORE the runtime is published. Every concurrent caller awaits this same
+        // The boot-time settle this thread was spared, run BEFORE the runtime is published. Every concurrent caller awaits this same
         // load, so the first thing anyone can see of the thread is already settled.
         let settle = self.boot_settle_pending.borrow_mut().shift_remove(thread_id);
         if settle {
@@ -124,8 +128,33 @@ impl Core {
         Ok(runtime)
     }
 
-    /// One thread's fold state, off disk: `state.json` plus the log's tail when the snapshot still matches the log, the whole log otherwise (design
-    /// 2026-09-23, A2). The log is the only authority. Either way the fold yields to the event loop every 500 events.
+    /// A thread marked `error` because a file could not be read is read again on its next touch, and works again once the file does. The fold
+    /// needs no second pass: a log that could not be read never became a runtime. Of what only the small files hold, the fork's strategy and the
+    /// binding (which never marks the thread) are taken in; the head's restart marks are the boot reconcile's, which has passed.
+    async fn retry_failed_read(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) {
+        // Still unreadable: the head's cursor stands in until the next touch.
+        if runtime.binding_unread.get()
+            && let Ok(binding) = self.store.load_binding(&runtime.id).await
+        {
+            let mut held = runtime.binding.borrow_mut();
+            if held.is_none() {
+                *held = binding;
+            }
+            runtime.binding_unread.set(false);
+        }
+        let parse_error = self.store.reread_thread(&runtime.id).await;
+        let recovered = parse_error.is_none() && runtime.parse_error.borrow().is_some();
+        if recovered {
+            let head = self.store.load_head(&runtime.id, LoadHeadOptions::default()).await.ok().flatten();
+            if runtime.fork_strategy.get().is_none() {
+                runtime.fork_strategy.set(head.and_then(|head| head.fork_strategy));
+            }
+        }
+        *runtime.parse_error.borrow_mut() = parse_error;
+    }
+
+    /// One thread's fold state, off disk: `state.json` plus the log's tail when the snapshot still matches the log, the whole log otherwise.
+    /// The log is the only authority. Either way the fold yields to the event loop every 500 events.
     pub(crate) async fn fold_from_disk(self: &Rc<Self>, thread_id: &str) -> Result<FoldedThread> {
         if let Some(snapshot) = self.load_usable_snapshot(thread_id).await {
             let from = EventCursor { byte_offset: snapshot.log_bytes, after_seq: snapshot.seq };
@@ -224,7 +253,7 @@ impl Core {
         .detach();
     }
 
-    /// Host updates (spec 2026-11-01 P2.3 R16): another host's thread, read in place through the store's write-free read. For a read that creates a
+    /// Host updates: another host's thread, read in place through the store's write-free read. For a read that creates a
     /// thread here (a fork of a parent a retiring host still serves); the view is never published and never written.
     pub(crate) async fn read_foreign_thread(self: &Rc<Self>, thread_id: &str) -> Result<ForeignThread> {
         let read = self.store.read_thread_read_only(thread_id).await?.filter(|read| read.head.is_some());
@@ -246,13 +275,17 @@ impl Core {
     pub(crate) async fn build_runtime(self: &Rc<Self>, thread_id: &str, read_only: bool) -> Result<Rc<ThreadRuntime>> {
         let (loaded, persisted_head, binding) = if read_only {
             let foreign = self.read_foreign_thread(thread_id).await?;
-            (foreign.loaded, foreign.head, foreign.binding)
+            (foreign.loaded, foreign.head, Ok(foreign.binding))
         } else {
+            // An earlier load may have left the store an error that only a second read clears.
+            self.store.reread_thread(thread_id).await;
             let loaded = self.fold_from_disk(thread_id).await?;
             let head = self.store.load_head(thread_id, LoadHeadOptions::default()).await.ok().flatten();
-            let binding = self.store.load_binding(thread_id).await.ok().flatten();
+            let binding = self.store.load_binding(thread_id).await;
             (loaded, head, binding)
         };
+        let binding_unread = binding.is_err();
+        let binding = binding.unwrap_or(None);
         let launch = self.launch_configs.load(thread_id).await.ok().flatten();
         let FoldedThread { state, derived, folded, log_bytes, truncated } = loaded;
         let persisted = persisted_head.as_ref();
@@ -277,23 +310,23 @@ impl Core {
             session_started_at: Cell::new(None),
             goal_resumed_at: Cell::new(None),
             binding: RefCell::new(binding),
+            binding_unread: Cell::new(binding_unread),
             events_since_head_save: Cell::new(0),
             events_since_snapshot: Cell::new(folded),
             // Nothing written yet by this runtime: the first write is never delayed.
             last_snapshot_at: Cell::new(0),
             log_derived: Cell::new(derived),
-            compacting: Cell::new(false),
+            compacting: RefCell::default(),
             queued_turns: RefCell::default(),
-            last_interaction_mode: Cell::new(InteractionMode::Default),
             bound: RefCell::default(),
             watchdog: RefCell::default(),
             subscribers: RefCell::default(),
-            parse_error: self.store.thread_error(thread_id),
+            parse_error: RefCell::new(self.store.thread_error(thread_id)),
             launch: RefCell::new(launch.map(Rc::new)),
             history_pending: Cell::new(history_pending),
             history_buffer: RefCell::default(),
             history_import: Cell::new(None),
-            // Both as the log leaves them (§5.1, §5.5): a restart re-derives them.
+            // Both as the log leaves them: a restart re-derives them.
             reverted_to: Cell::new(derived.reverted_to),
             title_manual: Cell::new(derived.title_manual),
             checkpoints_unavailable: Cell::new(false),

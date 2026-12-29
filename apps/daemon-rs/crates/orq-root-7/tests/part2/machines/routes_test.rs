@@ -2,7 +2,7 @@
 use crate::support::{body, call, send};
 use async_trait::async_trait;
 use fastify::{Fastify, FastifyOptions, Inject, InjectResponse};
-use orq_api_5::api_pkg::{BoxSummary, MachineOs, MachineSummary, RemoveByoMachineResponse, RestartMachineResponse, WakeMachineResponse, machine_routes};
+use orq_api_5::api_pkg::{MachineOs, MachineSummary, RemoveByoMachineResponse, RestartMachineResponse, WakeMachineResponse, machine_routes};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentPrincipal, CallerPrincipal, PRINCIPAL_TOKEN_HEADER};
 use orq_boxes_remote_1::boxes::remote::exec::testing::box_record;
 use orq_boxes_service_2::machines::ports::{MachineCanWake, MachineWakeOptions, MachineWakePort};
@@ -28,6 +28,8 @@ const MAC: &str = "ts:nMAC000000CNTRL";
 struct Boxes {
     records: RefCell<Vec<Rc<StoredBox>>>,
     removed: RefCell<Vec<String>>,
+    /// What removing it could not delete.
+    leftovers: Option<Vec<String>>,
 }
 #[async_trait(?Send)]
 impl MachineBoxSource for Boxes {
@@ -36,9 +38,6 @@ impl MachineBoxSource for Boxes {
     }
     fn connection(&self, box_id: &str) -> Option<MachineBoxConnection> {
         (box_id == "byo-jasper").then(|| MachineBoxConnection { connected: true, hostname: "jasper".into(), os: MachineOs::Linux, elevated: true })
-    }
-    fn summary(&self, _box_id: &str) -> Option<BoxSummary> {
-        None
     }
     fn on_change(&self, _listener: Rc<dyn Fn()>) -> Subscription {
         Subscription::new(|| ())
@@ -55,10 +54,7 @@ impl MachineRemoval for Boxes {
     async fn remove_box(&self, box_id: &str) -> Result<RemoveByoMachineResponse> {
         self.removed.borrow_mut().push(box_id.to_owned());
         self.records.borrow_mut().retain(|record| record.id != box_id);
-        Ok(RemoveByoMachineResponse { uninstalled: true, leftovers: None })
-    }
-    fn byo_box_ids(&self) -> Vec<String> {
-        self.records.borrow().iter().map(|record| record.id.clone()).collect()
+        Ok(RemoveByoMachineResponse { uninstalled: true, leftovers: self.leftovers.clone() })
     }
     fn pairing_enabled(&self) -> bool {
         true
@@ -69,21 +65,29 @@ struct Harness {
     app: Fastify,
     registry: Rc<MachineRegistry>,
     boxes: Rc<Boxes>,
+    store: Rc<MachinePolicyStore>,
     restarted: Rc<RefCell<Vec<String>>>,
-    _dir: TempDir,
+    dir: TempDir,
 }
 impl Harness {
     async fn new() -> Self {
+        Self::with(None, None).await
+    }
+    async fn with(machines_json: Option<&str>, leftovers: Option<Vec<String>>) -> Self {
         let dir = temp_dir("orq-machine-routes-");
+        if let Some(text) = machines_json {
+            dir.write("daemon/machines.json", text);
+        }
         let jasper = box_record("byo-jasper", |record| {
             record.provider = "byo".into();
             record.purpose = "machine".into();
             record.machine_name = Some("jasper".into());
             record.state = "ready".into();
         });
-        let boxes = Rc::new(Boxes { records: RefCell::new(vec![Rc::new(jasper)]), removed: RefCell::default() });
+        let boxes = Rc::new(Boxes { records: RefCell::new(vec![Rc::new(jasper)]), removed: RefCell::default(), leftovers });
+        let store = MachinePolicyStore::new(MachinePolicyStoreOptions { path: machines_store_path(&dir), logger: Some(silent()) });
         let registry = MachineRegistry::new(MachineRegistryDeps {
-            store: MachinePolicyStore::new(MachinePolicyStoreOptions { path: machines_store_path(&dir), logger: Some(silent()) }),
+            store: store.clone(),
             boxes: boxes.clone(),
             read_tailnet: create_tailnet_reader(TailnetReaderOptions {
                 local_api: Some(Rc::new(|| Box::pin(async { Ok(fixture("machines/fixtures/localapi-status.json")) }))),
@@ -111,7 +115,7 @@ impl Harness {
                 logger: Some(silent()),
             },
         );
-        Self { app, registry, boxes, restarted, _dir: dir }
+        Self { app, registry, boxes, store, restarted, dir }
     }
     async fn owner(&self, method: &str, url: &str) -> InjectResponse {
         call(&self.app, method, url).await
@@ -228,6 +232,46 @@ async fn pairing_and_waking_without_their_features_answer_a_named_problem_and_re
     assert_eq!(*h.boxes.removed.borrow(), ["byo-jasper"]);
     let after = &body(&h.owner("GET", &jasper).await)["machine"];
     assert_eq!((&after["state"], &after["visibility"], &after["boxId"]), (&json!("not-paired"), &json!("hidden"), &Value::Null));
+    h.close().await;
+}
+
+/// a policy change that could not be written is an error and does not stay; the next one is saved
+#[rt::test]
+async fn a_policy_change_that_could_not_be_written_is_an_error_and_does_not_stay() {
+    let h = Harness::new().await;
+    h.store.flush().await;
+    let (jasper, file) = (machine_routes::machine(JASPER), machines_store_path(&h.dir));
+    // A directory in the file's place: no write can replace it.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let failed = h.owner_sends("PATCH", &jasper, json!({ "visibility": "free" })).await;
+    assert_eq!(failed.status_code, 500);
+    let failed = body(&failed);
+    let message = failed["message"].as_str().unwrap();
+    assert!(message.starts_with("Machine settings can't be saved: machines.json could not be written (E"), "{message}");
+    std::fs::remove_dir_all(&file).unwrap();
+    let other = h.owner_sends("PATCH", &machine_routes::machine(MAC), json!({ "visibility": "ask" })).await;
+    assert_eq!(other.status_code, 200, "{}", other.body());
+    let shown = body(&h.owner("GET", &jasper).await);
+    assert_eq!(shown["machine"]["visibility"], "ask", "the refused change is not taken up later");
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written["machines"][MAC]["visibility"], "ask");
+    h.close().await;
+}
+
+/// a paired machine is removed even when its settings cannot be saved, and the answer names what could not be cleaned up
+#[rt::test]
+async fn a_paired_machine_is_removed_even_when_its_settings_cannot_be_saved() {
+    let h = Harness::with(Some("{oops"), Some(vec!["/etc/systemd/system/ssh.service.d/orquester-oom.conf".into()])).await;
+    let gone = h.owner("DELETE", &machine_routes::machine(JASPER)).await;
+    assert_eq!(gone.status_code, 200, "{}", gone.body());
+    assert_eq!(*h.boxes.removed.borrow(), ["byo-jasper"]);
+    let answer = body(&gone);
+    assert_eq!(answer["uninstalled"], true);
+    let problems = answer["problems"].as_array().unwrap();
+    assert_eq!(problems.iter().map(|problem| &problem["code"]).collect::<Vec<_>>(), ["sudo-unavailable", "settings-not-saved"]);
+    assert!(problems[0]["message"].as_str().unwrap().contains("ssh.service.d/orquester-oom.conf"));
+    assert!(problems[1]["message"].as_str().unwrap().contains("machines.json was corrupt"));
     h.close().await;
 }
 

@@ -290,7 +290,7 @@ test("device-pool.json: tolerant per section; rejected entries and unknown keys 
   assert.deepEqual((out.cache as Record<string, unknown>).other, { x: 1 });
   assert.equal((out.cache as Record<string, unknown>).macos, 5, "unreadable cache records are retained for a newer build");
   assert.equal((out.rentals as Record<string, unknown>[])[0]!.extra, 1);
-  file.state.cache.macos = { lastWarmAt: "2026-10-27T01:00:00.000Z", lastAutoWarmAt: null, lastRunId: null, lastConclusion: null };
+  file.state.cache.macos = { lastWarmAt: "2026-10-27T01:00:00.000Z", lastAutoWarmAt: null, lastRunId: null, lastConclusion: null, lastSuccessAt: null };
   const refreshedCache = serializeDevicePoolStateFile(file).cache as { macos: { lastWarmAt: string } };
   assert.equal(refreshedCache.macos.lastWarmAt, "2026-10-27T01:00:00.000Z", "a current cache write supersedes the retained raw value");
   assert.throws(() => parseDevicePoolStateFile({ version: 2 }));

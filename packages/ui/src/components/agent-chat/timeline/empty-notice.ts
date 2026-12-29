@@ -1,5 +1,5 @@
 /**
- * What an empty drill-in says, and where (§7.3, §7.6).
+ * What an empty drill-in says, and where.
  *
  * A drill-in reads the thread's live window alone, and retention can empty an
  * agent's share of it — an agent's own window keeps 200 rows, the cross-agent
@@ -13,7 +13,7 @@
  *    `windowHasDropped`) and the agent did real tool work, which leaves rows
  *    ({@link didToolWork}) — whether it is live or settled: a fleet agent
  *    still at work can lose every row to the cross-agent ceiling, and "not
- *    reported anything yet" was then untrue (fix round 2's amended ruling);
+ *    reported anything yet" was then untrue;
  *  - otherwise a LIVE agent has not reported anything yet (its live rows sit
  *    under the line);
  *  - and a settled one reads a neutral line that is true whatever happened.
@@ -151,7 +151,7 @@ type TimelineSlot =
  * spliced in at its place. Rendered as separate arrays around it, a row that
  * crossed the notice — a live agent's working row, the moment its first own row
  * lands and the notice goes — moved to another array and remounted, replaying
- * its rise; §7.3 wants the working row swapped in place, never remounted.
+ * its rise; the working row must be swapped in place, never remounted.
  */
 function timelineSlots(rows: readonly AgentChatTimelineRow[], notice: EmptyNotice | null): TimelineSlot[] {
   const slots: TimelineSlot[] = [];
@@ -168,13 +168,9 @@ function timelineSlots(rows: readonly AgentChatTimelineRow[], notice: EmptyNotic
 }
 
 /**
- * The timeline's children, as ONE keyed array (see {@link timelineSlots}):
- * each row rendered under its id, the notice under {@link TIMELINE_NOTICE_KEY}
- * at its place. The keys are this function's, never the callers': with no
- * notice — every thread with a row — the rows are mapped directly, under
- * exactly the keys and in exactly the order the slots give them, so no row
- * remounts when a notice comes or goes, and a token allocates no slot object
- * per row (the slots cost ~62 µs a token at 2 500 rows; final review C, O1).
+ * Renders {@link timelineSlots}, each child under its slot's key. With no
+ * notice the rows are mapped directly under the same keys, so nothing remounts
+ * and a token allocates no slot per row (~62 µs a token at 2 500 rows).
  */
 export function timelineChildren<T>(
   rows: readonly AgentChatTimelineRow[],

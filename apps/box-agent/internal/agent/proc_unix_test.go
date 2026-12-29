@@ -60,7 +60,7 @@ func newTestDaemon(t *testing.T, setup ...func(*Agent)) *testDaemon {
 			return
 		}
 		conn.SetReadLimit(-1)
-		newLink(a, conn, "box-test", wire.AgentConfig{}).serve()
+		newLink(a, conn, wire.AgentConfig{}).serve()
 	}))
 	ctx, cancel := context.WithCancel(context.Background())
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
@@ -171,24 +171,12 @@ var pidLine = regexp.MustCompile(`(?m)^\s*(\d+)\s*$`)
 func (d *testDaemon) readPID(ch int) int {
 	d.t.Helper()
 	var out strings.Builder
-	deadline := time.After(10 * time.Second)
 	for {
-		select {
-		case frame, ok := <-d.data:
-			if !ok {
-				d.t.Fatalf("link closed; output so far %q", out.String())
-			}
-			if frame.ch != uint32(ch) {
-				continue
-			}
-			out.Write(frame.payload)
-			if m := pidLine.FindStringSubmatch(strings.ReplaceAll(out.String(), "\r", "")); m != nil {
-				pid, _ := strconv.Atoi(m[1])
-				killOnCleanup(d.t, pid)
-				return pid
-			}
-		case <-deadline:
-			d.t.Fatalf("no pid printed; output so far %q", out.String())
+		out.Write(d.nextData(ch))
+		if m := pidLine.FindStringSubmatch(strings.ReplaceAll(out.String(), "\r", "")); m != nil {
+			pid, _ := strconv.Atoi(m[1])
+			killOnCleanup(d.t, pid)
+			return pid
 		}
 	}
 }

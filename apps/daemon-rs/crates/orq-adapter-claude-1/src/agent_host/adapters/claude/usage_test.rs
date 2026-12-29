@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/usage.test.ts
 //!
-//! Token usage and subscription windows (§4.1, §4.2, §4.5 "Token usage").
+//! Token usage and subscription windows.
 use super::*;
 use serde_json::json;
 
@@ -133,7 +133,7 @@ fn derives_a_total_from_input_and_output_when_none_is_stated() {
     assert_eq!(claude_total_processed_tokens(Some(&json!({}))), None);
 }
 
-/// "reads the captured response into §4.1's window shape"
+/// "reads the captured response into the window shape"
 #[test]
 fn reads_the_captured_response_into_the_window_shape() {
     let ClaudeUsageLimits { limits, names } = limits_of(&control_result("usage_"));

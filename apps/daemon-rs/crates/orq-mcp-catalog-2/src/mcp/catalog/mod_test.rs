@@ -1,7 +1,7 @@
 //! There is no TS test beside `catalog/index.ts` (`registry.test.ts` measures what the clients list); these hold the order every
 //! client is listed and what the TS module refuses while it loads.
 use super::*;
-use orq_mcp_catalog_1::mcp::catalog::contract::{OrquesterTool, READ_ONLY, ScopeClaim, Tier, ToolArgs, ToolResultKind, ToolSpec, define_tool};
+use orq_mcp_catalog_1::mcp::catalog::contract::{OrquesterTool, READ_ONLY, ScopeClaim, Tier, ToolArgs, ToolSpec, define_tool};
 use serde_json::{Map, Value};
 
 const EVERYWHERE: &str = "
@@ -29,7 +29,6 @@ fn named(name: &str) -> AnyOrquesterTool {
         toolset: catalog()[0].toolset,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(OrquesterTool::<ToolArgs>::new(spec, |_, _| async { Ok(ScopeClaim::default()) }, |_, _| async { Ok(Map::<String, Value>::new()) }))
 }

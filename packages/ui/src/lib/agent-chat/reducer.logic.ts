@@ -1,13 +1,13 @@
 /**
- * Agent chat — the client reducer (spec §6.3 client side, §6.6, §7.2).
+ * Agent chat — the client reducer (client side).
  *
  * One definition of "what the thread looks like after these events" is shared
  * with the host: the fold is `@orquester/api/agent-chat`'s `applyDomainEvent`
- * (package W2). This module owns only what is client-specific — turning
+ * . This module owns only what is client-specific — turning
  * `snapshot` / `event` / `synchronized` frames into the `AgentChatThreadSlice`
  * the hooks read, the sequence floor, the host-instance rule, and handing
  * each step's retention drops to the history's bridge while older history is
- * loaded (`historyAfterEvent`, design 2026-09-23 fold performance).
+ * loaded (`historyAfterEvent`).
  *
  * Nothing here imports React or zustand.
  */
@@ -48,11 +48,11 @@ import {
 
 /** The whole per-thread reducer state: the shared fold plus the client's view. */
 export interface AgentChatReducerState {
-  /** W2's fold. The single source of items / turns / checkpoints / pending / roster. */
+  /** the store's fold. The single source of items / turns / checkpoints / pending / roster. */
   fold: ThreadFoldState;
   /** What the hooks read. Field identities are preserved whenever the fold is. */
   slice: AgentChatThreadSlice;
-  /** The last `synchronized` instance id; a change is a resync, not a resume (§6.3). */
+  /** The last `synchronized` instance id; a change is a resync, not a resume. */
   hostInstanceId: string | null;
   /**
    * Bumped by every `snapshot`. A snapshot REPLACES loaded history rather than
@@ -80,9 +80,6 @@ const EMPTY_DISCLOSURES: DisclosureState = {
 
 const EMPTY_ITEMS: ThreadItem[] = [];
 const EMPTY_PENDING: PendingRequests = { approvals: [], userInputs: [] };
-
-/** W2's empty fold. Re-exported through a local name so the seam is one import. */
-const emptyFold = createEmptyThreadState;
 
 /** A slice for a thread whose stream has not produced anything yet. */
 export function emptySlice(sessionId: string): AgentChatThreadSlice {
@@ -115,7 +112,7 @@ export function emptySlice(sessionId: string): AgentChatThreadSlice {
 
 export function createReducerState(sessionId: string): AgentChatReducerState {
   return {
-    fold: emptyFold(),
+    fold: createEmptyThreadState(),
     slice: emptySlice(sessionId),
     hostInstanceId: null,
     historyEpoch: 0
@@ -140,31 +137,31 @@ const requestIdOf = (activity: ThreadActivityItem): string | null => {
 };
 
 /**
- * Rebuild a fold state from a §6.3 snapshot.
+ * Rebuild a fold state from a snapshot.
  *
- * The inverse of W2's `toThreadSnapshot`, with one derivation the payload does
+ * The inverse of the store's `toThreadSnapshot`, with one derivation the payload does
  * not carry: the tombstone set. A snapshot lists only *open* requests, so the
  * ids of every `*.resolved` row still in `items` are re-tombstoned — without
  * that, a replayed `*.requested` arriving after the snapshot (which the
- * overlapping windows of §6.6 make legal) would reopen an answered card.
+ * overlapping windows of make legal) would reopen an answered card.
  *
  * WHEN each one resolved is recorded beside the id, because the tombstone is
  * order-aware: it closes a request at or before the resolution, while a
  * request stamped later is a different one that merely reuses the id (a
- * provider may recycle ids — E2E R2-1). Without the stamps the seed falls back
+ * provider may recycle ids). Without the stamps the seed falls back
  * to closing unconditionally and a recycled id is swallowed.
  *
  * No position index: the fold keeps its caches beside the state and builds
  * them from `items` on first use.
  *
- * The goal is adopted as the host folded it, validated field-wise (goals
- * §4.4): a snapshot from a host that predates goals has none, and one that
+ * The goal is adopted as the host folded it, validated field-wise:
+ * a snapshot from a host that predates goals has none, and one that
  * does not parse is none — either way `null` until the next goal row.
  */
 function foldStateFromSnapshot(snapshot: ThreadSnapshotPayload): ThreadFoldState {
   const closedRequestIds = new Set<string>();
   const closedRequestAt = new Map<string, string>();
-  // The activity subset, same objects and same order — W2's fold keeps it
+  // The activity subset, same objects and same order — the store's fold keeps it
   // beside `items` because every derivation over it is activity-only.
   const activities: ThreadActivityItem[] = [];
   snapshot.items.forEach((item) => {
@@ -298,7 +295,7 @@ function answeredRequestIdsOf(
 // Fold → slice
 // ---------------------------------------------------------------------------
 
-/** §5.1: a turn is settled by session status; the latest-turn summary, locally. */
+/** A turn is settled by session status; the latest-turn summary, locally. */
 function latestTurnState(fold: ThreadFoldState): TurnState | null {
   const latest = fold.turns.at(-1);
   return latest ? latest.state : null;
@@ -306,7 +303,7 @@ function latestTurnState(fold: ThreadFoldState): TurnState | null {
 
 /**
  * Re-project the slice from a fold, keeping **every** field identity that did
- * not change. This is the first of the three memoisation layers §7.2 names:
+ * not change. This is the first of the three memoisation layers:
  * one streamed token changes `entries` and nothing else, so the row layers
  * above can take their own fast paths.
  */
@@ -316,8 +313,8 @@ export function projectSlice(
 ): AgentChatThreadSlice {
   const turnStatus = latestTurnState(fold);
   const sessionStatus = fold.head?.session.status ?? null;
-  // Goals §8.1: the fold's own goal object. A fold built before the field
-  // existed has none (`undefined` reads as `null`, goals §4.4).
+  // The fold's own goal object. A fold built before the field
+  // existed has none (`undefined` reads as `null`).
   const goal = fold.goal ?? null;
   const answeredRequestIds = answeredRequestIdsOf(fold, previous.answeredRequestIds);
   if (
@@ -358,18 +355,18 @@ export function projectSlice(
 /**
  * Apply one stream frame.
  *
- * - `snapshot` **replaces** loaded history (§6.6) and bumps the history epoch.
+ * - `snapshot` **replaces** loaded history and bumps the history epoch.
  *   The queue, drafts, disclosures and scroll are client-local and survive it.
  *   The indexed history pages and the bridge go with it — a cache of a log
- *   the new snapshot may no longer match — and its bounds are re-read (design
- *   2026-09-23 "Client").
+ *   the new snapshot may no longer
+ *   match — and its bounds are re-read.
  * - `event` is dropped at or below the cursor — that is what makes the
  *   overlapping snapshot / replay / live windows safe. While history is
  *   loaded (or its first page is on its way) the rows the step's retention
  *   dropped go onto the history's bridge, and a `thread.reverted` that
- *   reaches a loaded page or a bridge row drops both (`historyAfterEvent`,
- *   design 2026-09-23 fold performance). With none loaded the history is
- *   never touched.
+ *   reaches a loaded page or a bridge row drops both (`historyAfterEvent`).
+ *   With none loaded the history
+ *   is never touched.
  * - `synchronized` marks the stream live. A **different** `hostInstanceId`
  *   means the host restarted under us: the caller must re-read rather than
  *   resume, so the connection goes back to `connecting` and
@@ -482,7 +479,7 @@ export function applyFrame(
   }
 }
 
-/** True when the host that answered is not the one we were following (§6.3, §8). */
+/** True when the host that answered is not the one we were following. */
 export function needsResync(previousInstanceId: string | null, frame: AgentChatStreamFrame): boolean {
   return (
     frame.kind === "synchronized" &&
@@ -494,17 +491,6 @@ export function needsResync(previousInstanceId: string | null, frame: AgentChatS
 // ---------------------------------------------------------------------------
 // Client-local view mutations
 // ---------------------------------------------------------------------------
-
-/** Set the connection state, preserving identity when it did not move. */
-export function withConnection(
-  state: AgentChatReducerState,
-  connection: AgentChatConnectionState
-): AgentChatReducerState {
-  if (state.slice.connection === connection) {
-    return state;
-  }
-  return { ...state, slice: { ...state.slice, connection } };
-}
 
 /** Patch the client-local view fields of the slice. */
 export function patchSlice(
@@ -524,7 +510,7 @@ export function patchSlice(
   return { ...state, slice: { ...state.slice, ...patch } };
 }
 
-/** The latest turn is settled — the composer's primary action reads this (§7.4). */
+/** The latest turn is settled — the composer's primary action reads this. */
 export function latestTurnSettled(slice: AgentChatThreadSlice): boolean {
   return slice.turnStatus === null || isSettledTurnState(slice.turnStatus);
 }

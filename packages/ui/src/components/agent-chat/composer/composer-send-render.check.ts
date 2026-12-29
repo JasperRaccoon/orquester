@@ -1,5 +1,5 @@
 /**
- * Render checks for "a send in flight outlives its composer" (§7.4).
+ * Render checks for "a send in flight outlives its composer".
  *
  * `composer-sends.test.ts` owns the registry; this exists because "a composer
  * mounted for a thread whose send is still in flight renders Sending, not an
@@ -21,7 +21,7 @@ import { releaseThreadStore } from "../../../lib/agent-chat/store";
 import type { RewindTarget } from "../../../lib/agent-chat/rewind.logic";
 import { OrquesterProvider } from "../../../context/orquester-context";
 import { ChatComposer } from "./ChatComposer";
-import { QUESTION_HINT, REDIRECT_HINT } from "./composer-pending-send";
+import { NO_PENDING_REQUESTS, QUESTION_HINT, REDIRECT_HINT } from "./composer-pending-send";
 import { beginComposerSend } from "./composer-sends";
 
 /**
@@ -47,7 +47,7 @@ function render(element: ReactElement): string {
 
 /** A chat transport that never answers anything this render could ask. */
 const transport = {
-  stream: () => ({ lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} }),
+  stream: () => ({ lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} }),
   command: () => new Promise<never>(() => {}),
   providers: async () => ({ providers: [], hostInstanceId: "h" })
 };
@@ -78,6 +78,7 @@ function composer(sessionId: string, extra: Record<string, unknown> = {}): strin
         accountLabel: null,
         isTurnActive: false,
         hasPendingRequest: false,
+        pendingRequests: NO_PENDING_REQUESTS,
         queue: [],
         activePlan: null,
         actionableProposedPlan: { id: "plan-1", planMarkdown: "# Implement the fix" },
@@ -147,8 +148,6 @@ const overQuestion = composer("C", {
   pendingRequests: { approvalIds: [], respondingRequestIds: [], hasQuestion: true }
 });
 assert.ok(overQuestion.includes(`>${QUESTION_HINT}<`));
-const legacy = composer("C", { hasPendingRequest: true, actionableProposedPlan: null });
-assert.doesNotMatch(legacy, /data-composer-pending-hint/, "not told what the dock holds: no promise");
 
 releaseThreadStore("A");
 releaseThreadStore("B");

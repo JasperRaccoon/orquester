@@ -5,7 +5,7 @@ use bytes::{Bytes, BytesMut};
 use rt::http::{HeaderValue, HttpHeaders, IncomingInit, IncomingMessage, ServerResponse, Socket};
 use rt::stream::{Readable, ReadableOptions};
 use rt::url::{Url, UrlSearchParams};
-use rt::{Deferred, Error, Promise, Result, json, next_tick, promise, spawn, uri};
+use rt::{Deferred, Error, Promise, Result, json, next_tick, promise, spawn};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -74,11 +74,8 @@ pub struct Inject {
     pub query: Vec<(String, String)>,
     pub headers: HttpHeaders,
     pub payload: InjectPayload,
-    pub cookies: Vec<(String, String)>,
     /// `127.0.0.1` when `None`.
     pub remote_address: Option<String>,
-    /// The `host` header, unless the headers have one; the url's when `None`.
-    pub authority: Option<String>,
 }
 macro_rules! methods {
     ($($name:ident $method:literal)*) => {$(
@@ -118,19 +115,9 @@ impl Inject {
         let value: Value = json::parse(&json::stringify(value)).unwrap_or_default();
         self.payload(value)
     }
-    /// `{ …, cookies: { …, [name]: value } }`.
-    pub fn cookie(mut self, name: &str, value: &str) -> Self {
-        self.cookies.push((name.into(), value.into()));
-        self
-    }
     /// `{ …, remoteAddress }`.
     pub fn remote_address(mut self, address: &str) -> Self {
         self.remote_address = Some(address.into());
-        self
-    }
-    /// `{ …, authority }`.
-    pub fn authority(mut self, host: &str) -> Self {
-        self.authority = Some(host.into());
         self
     }
     /// `parseURL(url, query)`.
@@ -182,8 +169,6 @@ pub struct InjectResponse {
     /// The body as text.
     pub payload: String,
     pub raw_payload: Bytes,
-    chunks: Rc<Vec<Bytes>>,
-    raw: (IncomingMessage, ServerResponse),
 }
 impl InjectResponse {
     /// `response.body`: the same as `payload`.
@@ -201,18 +186,6 @@ impl InjectResponse {
     /// `response.headers[name]` when it is one value.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name)
-    }
-    /// `response.stream()`: the body in the chunks it was written in.
-    pub fn stream(&self) -> Readable {
-        Readable::from_chunks((*self.chunks).clone())
-    }
-    /// `response.raw.req`.
-    pub fn raw_request(&self) -> &IncomingMessage {
-        &self.raw.0
-    }
-    /// `response.raw.res`.
-    pub fn raw_response(&self) -> &ServerResponse {
-        &self.raw.1
     }
 }
 
@@ -300,14 +273,7 @@ async fn prepare(options: &Inject, url: &Url) -> Result<(HttpHeaders, Option<Byt
     if headers.get("host").is_none_or(str::is_empty) {
         let port = if url.protocol() == "https:" { "443" } else { "80" };
         let own = if url.port().is_empty() { format!("{}:{port}", url.hostname()) } else { url.host().to_string() };
-        headers.set("host", options.authority.clone().unwrap_or(own));
-    }
-    if !options.cookies.is_empty() {
-        let mut all: Vec<String> = headers.get("cookie").filter(|c| !c.is_empty()).map(str::to_string).into_iter().collect();
-        for (name, value) in &options.cookies {
-            all.push(format!("{name}={}", uri::encode_uri_component(value)));
-        }
-        headers.set("cookie", all.join("; "));
+        headers.set("host", own);
     }
     let (body, is_stream) = match options.payload.clone() {
         InjectPayload::None => return Ok((headers, None)),
@@ -377,9 +343,9 @@ async fn run(dispatch: impl Fn(&IncomingMessage, &ServerResponse) + 'static, opt
     });
 
     let called = Rc::new(Cell::new(false));
-    let (raw, finished, first) = ((req.clone(), res.clone()), answer.clone(), called.clone());
+    let (raw, finished, first) = (res.clone(), answer.clone(), called.clone());
     res.once_finish(move || {
-        let response = collect(raw.clone(), chunks.take());
+        let response = collect(&raw, chunks.take());
         if !first.replace(true) {
             answer_later(&finished, Ok(response));
         }
@@ -411,8 +377,7 @@ fn answer_later(answer: &Deferred<Result<InjectResponse>>, response: Result<Inje
 }
 
 /// `generatePayload`.
-fn collect(raw: (IncomingMessage, ServerResponse), chunks: Vec<Bytes>) -> InjectResponse {
-    let res = &raw.1;
+fn collect(res: &ServerResponse, chunks: Vec<Bytes>) -> InjectResponse {
     let mut headers = HttpHeaders::new();
     for (name, value) in res.get_headers().0 {
         headers.set(name.to_lowercase(), value);
@@ -434,7 +399,5 @@ fn collect(raw: (IncomingMessage, ServerResponse), chunks: Vec<Bytes>) -> Inject
         headers,
         payload: rt::buffer::to_utf8(&raw_payload),
         raw_payload,
-        chunks: Rc::new(chunks),
-        raw,
     }
 }

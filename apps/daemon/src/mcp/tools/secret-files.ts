@@ -1,5 +1,5 @@
-// Catalog family module `secret-files` (spec docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md §8):
-// `secret_files_status` (read; chat and external) and `push_secret_files` (Admin, chat only, never grantable).
+// Catalog family module `secret-files`: `secret_files_status` (read; chat and external) and `push_secret_files`
+// (Admin, chat only, never grantable).
 //
 // Both are in-process clients of the daemon's secret-files routes (`secretFilesRoutes`) through DaemonApi only. A vault
 // is `(workspace, repoKey)`: the project's workspace and its `ProjectSummary.repoKey` (the workspace's project listing).
@@ -14,7 +14,6 @@
 // principal (the daemon records the agent's thread) and `expect` = the pinned tokens, so the daemon itself refuses
 // (409 CONTENT_CHANGED, nothing pushed) a copy edited between that re-read and the push.
 
-import { basename } from "node:path";
 import { z } from "zod";
 import {
   pluginRoutes,
@@ -34,12 +33,11 @@ import {
   type SecretVaultResponse
 } from "@orquester/api";
 
-import { resolveProject } from "../addressing.ts";
-import { defineTool, DESTRUCTIVE, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext } from "../catalog/contract.ts";
+import { namedOrOwnProject, ownProjectName, resolveProject } from "../addressing.ts";
+import { agentLabel, defineTool, DESTRUCTIVE, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { daemonError, expectOk, ToolError } from "../errors.ts";
 import { clipText, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
-import { agentLabel } from "./workflow-preview.ts";
 
 /** A variable name or path as a result or a card shows it, at most. */
 const MAX_NAME_CHARS = 200;
@@ -56,24 +54,11 @@ interface Target {
 }
 
 /** The project a status call reads: the named one, else the chat caller's own; an external caller must name one. */
-async function statusTarget(project: string | undefined, ctx: Pick<ScopeContext, "api" | "caller">): Promise<Target & { path: string }> {
-  if (project !== undefined) return named(await resolveProject(ctx.api, project, ctx.caller));
-  const own = ownProjectName(ctx.caller);
-  if (own) return named(await resolveProject(ctx.api, own));
-  throw new ToolError(
-    ctx.caller.kind === "thread" ? "PROJECT_NOT_FOUND" : "INVALID_ARGUMENT",
-    ctx.caller.kind === "thread" ? "This chat has no project: pass project (list_projects)." : "project is required: an absolute path or \"<workspace>/<project>\"."
-  );
-}
+const statusTarget = async (project: string | undefined, ctx: Pick<ScopeContext, "api" | "caller">) => named(await namedOrOwnProject(project, ctx));
 
 function named(ref: { workspace: string | null; name: string | null; path: string }): Target & { path: string } {
   // resolveProject only answers a project with both names.
   return { workspace: ref.workspace!, name: ref.name!, label: `${ref.workspace}/${ref.name}`, path: ref.path };
-}
-
-/** The chat caller's own project as `<workspace>/<project>`, or null (external, or a chat with no project). */
-function ownProjectName(caller: ScopeContext["caller"]): string | null {
-  return caller.kind === "thread" && caller.projectPath ? `${caller.workspace}/${basename(caller.projectPath)}` : null;
 }
 
 /** The project's row in its workspace's listing (its `repoKey`). */
@@ -88,8 +73,7 @@ async function projectSummary(api: DaemonApi, target: Target): Promise<ProjectSu
 async function readVault(api: DaemonApi, workspace: string, repoKey: string): Promise<SecretVaultDetail | null> {
   const res = await api.request("GET", secretFilesRoutes.vault, { query: { workspace, repoKey } });
   if (res.status === 404 && (res.body as { code?: unknown } | null)?.code === "VAULT_NOT_FOUND") return null;
-  if (res.status >= 400) throw daemonError(res);
-  return (res.body as SecretVaultResponse).vault;
+  return expectOk<SecretVaultResponse>(res).vault;
 }
 
 /** Whether the Secret files plugin is on; null when the plugin list could not be read. */
@@ -211,7 +195,6 @@ const secretFilesStatus = defineTool({
     return { projects: [target.path], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const target = await statusTarget(args.project, ctx);
@@ -443,7 +426,6 @@ const pushSecretFiles = defineTool({
     return pushPreview(plan, await planCompares(ctx.api, plan), ctx.caller);
   },
   annotations: DESTRUCTIVE,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const plan = await pushPlan(args.files, ctx);

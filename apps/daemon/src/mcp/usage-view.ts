@@ -2,6 +2,7 @@ import type { AgentAccount, AgentUsage, ChatThreadUsageResponse, UsageAccount, U
 import { isSettledConversationCompaction, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
 // The Cost tab's own price table (API-equivalent USD per token class): one table for both views.
 import { estimateCostParts } from "../usage-pricing.ts";
+import { resultBytes } from "./result.ts";
 
 interface UsageWindowView { id: string; label: string; percentUsed: number; resetsAt?: string; resetsIn?: string }
 interface UsageAccountView { id: string; label: string; plan?: string; available: boolean; stale: boolean; asOf?: string; ageMinutes?: number; needsReauth?: boolean; email?: string; windows: UsageWindowView[] }
@@ -81,7 +82,6 @@ export function usageView(res: UsageResponse, accounts: readonly AgentAccount[],
 const MAX_COST_VIEW_BYTES = 50_000;
 
 const round4 = (usd: number): number => Math.round(usd * 10_000) / 10_000;
-const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
 
 /** `YYYY-MM-DD` (UTC) → its ISO week, `YYYY-Www`, and that week's Monday. */
 function isoWeek(day: string): { week: string; from: string } {
@@ -170,14 +170,14 @@ export function costView(
   );
   const head = { asOf: res.asOf, days: opts.days, bucket: opts.bucket, since: start, totalUsd, ...byBucket, ...(chatOnly.length > 0 ? { orquesterChatsOnly: chatOnly } : {}) };
   const whole = { ...head, rows };
-  if (jsonBytes(whole) <= MAX_COST_VIEW_BYTES) return whole;
+  if (resultBytes(whole) <= MAX_COST_VIEW_BYTES) return whole;
   // Over budget: drop whole buckets of rows, oldest first, until the rest fits. Each row is measured once, with the
   // comma that joins it; only the frame around the rows is re-measured, as rowsDropped's digits move.
   const bucketOf = (row: CostRowView): string => ("day" in row ? row.day : row.week);
-  const rowBytes = rows.map((row) => jsonBytes(row) + 1);
+  const rowBytes = rows.map((row) => resultBytes(row) + 1);
   let rowsBytes = rowBytes.reduce((sum, n) => sum + n, 0) - 1; // n rows are joined by n - 1 commas
   let kept = rows.length;
-  const frame = () => jsonBytes({ ...head, rows: [], truncated: true, rowsDropped: rows.length - kept });
+  const frame = () => resultBytes({ ...head, rows: [], truncated: true, rowsDropped: rows.length - kept });
   do {
     const oldest = bucketOf(rows[kept - 1]!);
     while (kept > 0 && bucketOf(rows[kept - 1]!) === oldest) rowsBytes -= rowBytes[--kept]!;
@@ -219,9 +219,8 @@ function priceTurn(model: string, tokens: { input: number; output: number; cache
  * `turnsWithSubagents` and `compactions` (settled conversation compactions in the snapshot) say where the totals and
  * the estimate are a floor.
  */
-export function sessionUsageView(snapshot: Pick<ThreadSnapshotPayload, "head" | "turns" | "history" | "items">, opts?: { resolveModel?: (slug: string) => string }): Record<string, unknown> {
+export function sessionUsageView(snapshot: Pick<ThreadSnapshotPayload, "head" | "turns" | "history" | "items">, resolveModel: (slug: string) => string): Record<string, unknown> {
   const claude = snapshot.head.adapter === "claude";
-  const resolve = opts?.resolveModel ?? ((slug: string) => slug);
   const sums = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0, reasoningTokens: 0 };
   let reported = 0;
   let estimated = 0;
@@ -256,7 +255,7 @@ export function sessionUsageView(snapshot: Pick<ThreadSnapshotPayload, "head" | 
     // `inputTokens` holds the cached and cache-written tokens too (the adapters' convention): the fresh rest bills as input.
     const cached = usage?.cachedInputTokens ?? 0;
     const written = usage?.cacheCreationTokens ?? 0;
-    const cost = priceTurn(resolve(turn.model || snapshot.head.modelSelection.model), { input: Math.max(0, (input ?? 0) - cached - written), output: output ?? 0, cacheRead: cached, cacheWrite: written }, claude);
+    const cost = priceTurn(resolveModel(turn.model || snapshot.head.modelSelection.model), { input: Math.max(0, (input ?? 0) - cached - written), output: output ?? 0, cacheRead: cached, cacheWrite: written }, claude);
     if (cost !== null) {
       estimated += cost;
       estimatedTurns += 1;

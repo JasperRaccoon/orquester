@@ -27,15 +27,16 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { providerRequest } from "./http.ts";
+import { isoTime } from "./gpu-common.ts";
+import { isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { monthlyToHourly, roundUsd, VULTR_WINDOWS_LICENCE_USD_PER_VCPU_MONTH } from "./price-tables.ts";
 import {
   assertKind,
   base64,
   BOX_TAG_KEY,
+  boxTags,
+  boxIdFromTags,
   isManagedName,
-  isNotFound,
-  isoOrNull,
   isWindowsKind,
   managedBoxId,
   refString,
@@ -105,8 +106,7 @@ async function listAll<T>(credentials: ProviderCredentials, path: string, key: s
   const items: T[] = [];
   let cursor = "";
   do {
-    const separator = path.includes("?") ? "&" : "?";
-    const url = `${API}${path}${separator}per_page=${PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const url = `${API}${path}?per_page=${PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
     const { data } = await providerRequest<VultrListMeta & Record<string, unknown>>(PROVIDER, { url, headers: headers(credentials) }, options);
     items.push(...((data[key] as T[] | undefined) ?? []));
     cursor = data.meta?.links?.next ?? "";
@@ -180,11 +180,7 @@ export function vultrWindowsBootScript(bootstrap: BoxBootstrap): string {
 }
 
 async function deleteStartupScript(credentials: ProviderCredentials, scriptId: string, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/startup-scripts/${encodeURIComponent(scriptId)}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/startup-scripts/${encodeURIComponent(scriptId)}`, headers(credentials), options);
 }
 
 async function resolveOsId(credentials: ProviderCredentials, request: ProviderCreateRequest, options: ProviderCallOptions): Promise<number> {
@@ -194,16 +190,6 @@ async function resolveOsId(credentials: ProviderCredentials, request: ProviderCr
   const match = os.find((entry) => entry.name === wanted);
   if (!match) throw new Error(`${PROVIDER}: no OS image named ${wanted}`);
   return match.id;
-}
-
-function tagsFor(request: ProviderCreateRequest): string[] {
-  return [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}=${value}`)];
-}
-
-function boxIdFromTags(tags: string[] | undefined): string | null {
-  const prefix = `${BOX_TAG_KEY}=`;
-  const tag = tags?.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
 }
 
 export const vultrAdapter: BoxProviderAdapter = {
@@ -294,7 +280,7 @@ export const vultrAdapter: BoxProviderAdapter = {
       os_id: osId,
       label: request.name,
       hostname: windows ? request.name.slice(0, 15) : request.name,
-      tags: tagsFor(request),
+      tags: boxTags(request.tags),
       enable_ipv6: true,
       backups: "disabled",
       activation_email: false
@@ -350,11 +336,7 @@ export const vultrAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     const instanceId = refString(PROVIDER, ref, "instanceId");
-    await providerRequest(
-      PROVIDER,
-      { method: "DELETE", url: `${API}/instances/${encodeURIComponent(instanceId)}`, headers: headers(credentials), okStatuses: [404] },
-      options
-    );
+    await providerDelete(PROVIDER, `${API}/instances/${encodeURIComponent(instanceId)}`, headers(credentials), options);
     const scriptId = ref.startupScriptId;
     if (typeof scriptId === "string" && scriptId.length > 0) await deleteStartupScript(credentials, scriptId, options);
   },
@@ -375,7 +357,7 @@ export const vultrAdapter: BoxProviderAdapter = {
           : { instanceId: instance.id },
         name: instance.label,
         boxId: managedBoxId(boxIdFromTags(instance.tags), instance.label),
-        createdAt: isoOrNull(instance.date_created),
+        createdAt: isoTime(instance.date_created),
         state: mapState(instance)
       }));
   }

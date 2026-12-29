@@ -19,7 +19,7 @@ pub(super) fn available(entry: Option<RegistryEntry>) -> Option<RegistryEntry> {
     entry.filter(|entry| entry.enabled && entry.resolved_bin.as_ref().is_some_and(|bin| !bin.is_empty()))
 }
 
-/// Which HOME the thread's provider child runs under (the §5.2 `home` field): a managed account's home, else the system one.
+/// Which HOME the thread's provider child runs under (`home` field): a managed account's home, else the system one.
 pub(super) fn resolve_home_kind(account_id: &str) -> AgentChatHome {
     if account_id.is_empty() { AgentChatHome::System } else { AgentChatHome::Account }
 }
@@ -58,7 +58,7 @@ impl AgentChatService {
 
     /// Where a project lives, with the box seam that says so; `None` without one, or for no project.
     fn located(&self, project_path: &str) -> Option<(ChatBoxes, ProjectLocation)> {
-        let boxes = self.boxes.borrow().clone().or_else(|| self.opts.boxes.clone())?;
+        let boxes = self.boxes.borrow().clone()?;
         if project_path.is_empty() {
             return None;
         }
@@ -79,7 +79,7 @@ impl AgentChatService {
 
     /// The `box` launch field of a chat in `project_path`, or `None` for a host project. Refused (a [`ChatSessionError`] the chat shows) when the
     /// project's box cannot take a chat: the agent host predates boxes (it would run the CLI here, in the empty stub), the chat runs as the System
-    /// account (its logins are refreshed outside Orquester, spec §7), or the box is destroyed or has never connected.
+    /// account (its logins are refreshed outside Orquester), or the box is destroyed or has never connected.
     pub(super) fn box_launch_for(&self, project_path: &str, adapter: AgentAdapterId, account_id: &str) -> Result<Option<HostThreadBox>> {
         let Some((boxes, ProjectLocation::Box { box_id, record, connection })) = self.located(project_path) else { return Ok(None) };
         let refuse = |message: &str, code: &str| Err(ChatSessionError::with_code(message, code).into());
@@ -155,7 +155,7 @@ impl AgentChatService {
         }
     }
 
-    /// The launch with a profile on top (spec 2026-10-18 §7 "One seam"): refused unless the host runs profile threads with their profile (an older
+    /// The launch with a profile on top: refused unless the host runs profile threads with their profile (an older
     /// host would launch them Global), then the profile's current prepared version for this agent and account and its agent's contribution over
     /// `base`. Fails with a [`ChatSessionError`]: a profile refusal keeps its own code (`PROFILE_NOT_FOUND`, `PROFILE_NOT_READY`,
     /// `PROFILE_UNSUPPORTED_AGENT`) and message.
@@ -164,7 +164,6 @@ impl AgentChatService {
         profile_id: String,
         adapter: AgentAdapterId,
         account_id: &str,
-        project_path: &str,
         base: ChatLaunchFields,
     ) -> Result<ResolvedProfileLaunch> {
         let Some(profiles) = self.profiles() else {
@@ -175,7 +174,6 @@ impl AgentChatService {
             profile_id,
             agent: adapter.as_str().to_owned(),
             account_id: account_id.to_owned(),
-            project_path: project_path.to_owned(),
             base,
         };
         (profiles.resolve)(request).await.map_err(profile_refusal)

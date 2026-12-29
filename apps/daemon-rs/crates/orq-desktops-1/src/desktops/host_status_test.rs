@@ -45,7 +45,7 @@ fn ffmpeg_libopus_encoder_the_native_one_is_not_enough() {
     assert!(!parse_ffmpeg_opus_encoder(""));
 }
 
-/// "install hint lists only the missing packages, in the spec's order"
+/// "install hint lists only the missing packages, in list order"
 #[test]
 fn install_hint_lists_only_the_missing_packages_in_order() {
     assert_eq!(build_install_hint(&[] as &[&str]), None);
@@ -122,6 +122,20 @@ async fn a_host_without_the_tools_is_unavailable_with_an_install_hint() {
     assert!(status.install_hint.unwrap().starts_with("sudo apt-get install -y tigervnc-standalone-server openbox pulseaudio "));
     let required: Vec<_> = status.tools.iter().filter(|tool| tool.required).map(|tool| tool.name.as_str()).collect();
     assert_eq!(required, ["Xvnc", "openbox", "dbus-daemon", "tmux"]);
+}
+
+/// "a tmux installed by hand counts at the next status"
+#[rt::test]
+async fn a_tmux_installed_by_hand_counts_at_the_next_status() {
+    let dir = temp_dir("orq-desktop-tmux-");
+    // `process.env` is this test's own.
+    rt::env::set("PATH", dir.path());
+    let probe = probe(&dir, &FakeApt::new(&dir, false, 0), None);
+    assert!(!probe.status().await.unwrap().tmux_usable);
+    sync::write_file_with(&dir.join("tmux"), "#!/bin/sh\necho tmux 3.4\n", WriteFileOptions::new().mode(0o755)).unwrap();
+    let status = probe.status().await.unwrap();
+    assert!(status.tmux_usable);
+    assert!(!status.warnings.iter().any(|warning| warning.contains("tmux")));
 }
 
 /// "voxl is reported as an optional tool: a voxl that cannot be checked never makes desktops unavailable"

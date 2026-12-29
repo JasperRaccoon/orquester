@@ -1,7 +1,7 @@
 # OpenCode protocol fixtures
 
-Real HTTP + SSE traffic captured from `opencode serve`, for the OpenCode adapter
-(spec §4.5 "OpenCode", §4.6, §9). Nothing here is hand-written: every record is a
+Real HTTP + SSE traffic captured from `opencode serve`, for the OpenCode adapter.
+Nothing here is hand-written: every record is a
 verbatim frame from a live server, driven once per scenario against a throwaway git
 repo outside any real project.
 
@@ -54,9 +54,9 @@ scenario.
   redaction post-check (`apps/daemon/src/agent-host/adapters/fixture-redaction.test.ts`)
   allows it by name, beside the `fixture-password` credentials above.
 
-`openapi.json` is the server's own `GET /doc`, complete and minified (479 KB):
-162 routes and an 89-member `Event` union. It is the reference for anything the
-scenarios below do not exercise.
+The server's own OpenAPI document (`GET /doc` of opencode 1.18.5, 479 KB, not kept here:
+162 routes and an 89-member `Event` union) is the reference for anything the scenarios
+below do not exercise.
 
 ## The fixtures
 
@@ -81,8 +81,9 @@ scenarios below do not exercise.
 
 ## Protocol observations
 
-Every place opencode 1.18.5's real behaviour differs from — or sharpens — what spec
-§4.5 (OpenCode) and T3's `opencodeRuntime.ts` / `OpenCodeAdapter.ts` assume.
+Every place opencode 1.18.5's real behaviour differs from — or sharpens — what the
+original spec (a design document no longer in the tree, "the spec" here) and T3's
+`opencodeRuntime.ts` / `OpenCodeAdapter.ts` assume.
 
 ### 1. Readiness is announced exactly as the spec says — with one line in front of it
 
@@ -118,7 +119,7 @@ a server this daemon does not own. Pass a probed free port; keep trusting the st
 
 ### 3. There is now a parallel `/api/*` namespace. The routes T3 uses all still exist
 
-`openapi.json` has 162 routes. Alongside every legacy route the adapter needs, 1.18.5
+The OpenAPI document has 162 routes. Alongside every legacy route the adapter needs, 1.18.5
 adds an `/api/…` family with a different shape for exactly the two things the spec warns
 about:
 
@@ -210,7 +211,7 @@ status poll — but `session.idle` is the cheapest signal and is free to add.
 Busy: `{"ses_f3e59fb7affeW8iTraEqOrrRL6":{"type":"busy"}}`. Idle: `{}` — the key is
 simply absent. T3's "a **missing entry counts as idle**" and its loose
 `Record(String, Struct({type: String}))` decode are both correct against 1.18.5. The
-three status literals are `idle`, `busy`, `retry` (`SessionStatus` in `openapi.json`;
+three status literals are `idle`, `busy`, `retry` (`SessionStatus` in `GET /doc`;
 only `idle`/`busy` were observed live).
 
 ### 8. `prompt_async` answers `204` with an empty body
@@ -242,12 +243,12 @@ Fixture 03, verbatim:
 - **`tool: {messageID, callID}`** links the ask to the exact tool part. The approval card
   can be attached to the right activity row without matching on text.
 
-There is still **no** options/label array, so the spec's "when `options` is absent the UI
-shows the default set of §4.3" applies to OpenCode as well as Grok.
+There is still **no** options/label array, so "when `options` is absent the UI
+shows the default set" applies to OpenCode as well as Grok.
 
 ### 10. `always` really is directory-wide and cross-session — captured, not inferred
 
-Fixture 04 is the evidence behind spec §3.2's one-shot-grant rule and §4.3's
+Fixture 04 is the evidence behind the one-shot-grant rule and the design's
 "OpenCode auto-answers each ask `once`, never `always`". Session A answered `always` for
 `echo two`; a brand-new session B was then created on the **same server** with the
 **same** supervised ruleset and prompted with the same command:
@@ -269,7 +270,7 @@ Fixture 06, after the abort landed and the session went idle:
  "responseBody":[{"id":"per_0c1a6242c001R6cJIBJeds0s1l","sessionID":"ses_…","permission":"bash",…}]}
 ```
 
-Nothing garbage-collects it. The spec's **"settle before interrupt"** rule (§4.1: every
+Nothing garbage-collects it. The spec's **"settle before interrupt"** rule (every
 pending approval resolved with `cancel` and emitted as `request.resolved` before
 `interruptTurn` reaches the provider) is therefore correctness, not tidiness — without it
 the next `GET /permission` recovery sweep re-opens a card for a turn that no longer exists.
@@ -406,7 +407,7 @@ the stream.
 
 ### 18. `session.next.*` and `*.v2.*` are documented but dormant; `server.heartbeat` is the reverse
 
-The documented `Event` union in `openapi.json` has **89** members. Of those, **32** are a
+The documented `Event` union in `GET /doc` has **89** members. Of those, **32** are a
 `session.next.*` family that looks like a future per-token streaming protocol
 (`session.next.text.delta`, `tool.input.started/delta/ended`, `tool.called/progress/success/failed`,
 `step.started/ended/failed`, `compaction.*`, `revert.*`, `prompt.admitted`), and five are
@@ -424,8 +425,8 @@ The reverse also holds — one event is emitted that the OpenAPI does **not** do
 ```
 
 It arrives roughly every 10 s on an idle stream. Any `satisfies never` guard generated
-from `openapi.json` will trip on it, so the adapter's fallback (surface + `runtime.warning`,
-per spec §4.2) must be genuinely reachable — and `server.heartbeat` specifically should be
+from `GET /doc` will trip on it, so the adapter's fallback (surface + `runtime.warning`)
+must be genuinely reachable — and `server.heartbeat` specifically should be
 allow-listed as "known, ignored" rather than warned about every ten seconds.
 
 Full list of event types observed live across the fixtures:
@@ -446,7 +447,7 @@ every turn and is not in T3's switch.
 
 ### 19. One server safely multiplexes the sessions of one project — confirmed
 
-The spec's §3.2 divergence (one `opencode serve` **per project**, shared by its threads)
+The design's divergence (one `opencode serve` **per project**, shared by its threads)
 rests on frames being attributable. Fixture 12 ran two sessions' turns concurrently on one
 server:
 
@@ -510,11 +511,11 @@ its `running` frame onwards — the `pending` one has an empty `input`:
 ```
 
 so `toolUseId` = `callID`, `role` = `subagent_type`, `model` = `providerID/modelID` and
-`description` = `input.description`. Linkage is repeated on **every** task row (§4.2);
+`description` = `input.description`. Linkage is repeated on **every** task row;
 `agentKind` is left for the host to stamp at ingestion.
 
 `input.prompt` is what the agent was asked, and it rides the run's `task.started` alone, as
-`prompt` — the top of the agent's drill-in (spec §7.6). Fixture 12 line 142 carries it
+`prompt` — the top of the agent's drill-in. Fixture 12 line 142 carries it
 (`"List the files in this directory and reply with their names."`); the child's own first user
 message repeats it (line 145) and stays dropped, since the demux emits no user-role text part.
 A `task_id` resume's start carries its own part's prompt, never the first launch's
@@ -578,7 +579,7 @@ it becomes a client-level `directory`.
 ### 22. The catalogue is enormous; the snapshot cache is a requirement
 
 `GET /provider` on this host returned **4.3 MB** (172 providers, 342 OpenRouter models),
-`/command` 242 KB, `/skill` 230 KB, `/config/providers` 263 KB, `/agent` 62 KB. Spec §3.2's
+`/command` 242 KB, `/skill` 230 KB, `/config/providers` 263 KB, `/agent` 62 KB. The design's
 "provider snapshots refresh on a slow interval, not per request … serialised so two clients
 opening Settings cannot run two probes" is a hard requirement at this size, and
 `loadOpenCodeInventory`'s four unbounded-concurrency GETs will move ~5 MB every time.
@@ -621,7 +622,7 @@ a `total` and a per-step `cost` that T3 ignores; `cost` would let the timeline s
 per-turn figure without a price table. Assistant `message.updated` carries the same
 `tokens` and `cost` rolled up, plus `finish` (`"stop"`, `"tool-calls"`, `"unknown"`).
 
-**That `total` is the context meter, and `GET /provider` is its denominator** — so §4.5's
+**That `total` is the context meter, and `GET /provider` is its denominator** — so the
 `reportsContextWindow: false` is wrong for 1.18.5 and this adapter sets it **true**. Each owned
 step's `tokens.total` is the size of the context *that* model call carried (38 543 then 38 490 in
 fixture 03), and the catalogue carries the window beside every model:
@@ -634,7 +635,7 @@ keyed `"<providerID>/<modelID>"`, the same slug a thread's `modelSelection.model
 per server and cached on its URL. Two rules carry over unchanged from observation 19: a **child**
 session's steps are a different session's spend and never move the parent's meter (fixture 12's
 child spent 3 538 / 3 585 on the same server while the parent read 43 803 / 43 950), and the
-running sum of the parent's owned steps — not any one of them — is §7.6's *total processed*. A
+running sum of the parent's owned steps — not any one of them — is the *total processed*. A
 model the catalogue does not describe emits the count with no `maxTokens`, and the client degrades
 to a bare total rather than drawing a ring against a guess.
 
@@ -665,11 +666,11 @@ to a bare total rather than drawing a ring against a guess.
 - On SIGTERM to the process group mid-turn (fixture 14) the server prints **nothing** on the
   way out — no farewell line, no flush. The in-flight `GET` fails as a transport error
   (`fetch failed`) and the SSE stream ends with `terminated`. A client learns only from the
-  transport, so the supervision in spec §3.1 cannot wait for an orderly signal.
+  transport, so the supervision cannot wait for an orderly signal.
 
 ### 25. `session.updated` re-states an unchanged title on every recompute
 
-Added by the **adapter** package (W8) from a live one-turn run against
+Added by the **adapter** package from a live one-turn run against
 `opencode/big-pickle` on 1.18.5, not from a committed capture. A session created
 with `title: "orquester smoke"` produced four `session.updated` frames carrying
 that same title — three during the turn and one after `session.idle`:
@@ -693,10 +694,10 @@ and `step-finish` usage accumulates to a `complete` turn total
 ### 26. A `task` call with `task_id` resumes a child — no `session.created`, and a new call
 
 **Read from the CLI's source, not captured.** Added with the relaunch contract
-(plan `2026-09-24-subagent-output-long-calls-and-composer-sends`, Task 1) from the
-`TaskTool` source embedded in the installed **1.18.32** binary. For 1.18.5 the
-parameter is inferred: fixture 12's `task` output already carries the
-`<task id="ses_…" state="completed">` envelope a resume reads its id from.
+from the `TaskTool` source embedded in the installed **1.18.32**
+binary. For 1.18.5 the parameter is inferred: fixture 12's `task`
+output already carries the `<task id="ses_…" state="completed">`
+envelope a resume reads its id from.
 
 The `task` tool takes an optional `task_id` — *"This should only be set if you mean to
 resume a previous task (you can pass a prior task_id and the task will continue the same
@@ -721,8 +722,7 @@ What the normaliser makes of it (`linkChildFromTaskPart`):
 
 - The child's `session.created` emits no row; the parent's `running` part starts the run, so
   its `task.started` carries the `callID` — the id the roster fold compares to tell a
-  relaunch from a late delivery (AGENTS.md, "Agent rows must survive resumes and
-  retention").
+  relaunch from a late delivery.
 - A child whose own frames come first — the part's `running` frame lost in a reconnect gap —
   starts under `opencode-child:<session id>`, on that start alone: once a part names its
   `callID`, every row names the call, since the timeline hides a launching call only behind
@@ -1110,7 +1110,7 @@ nothing read it, so the turn stayed active for good. Built, not captured.
 ## Reproducing
 
 The capture harness is deliberately **not** in this repo — a fixture is produced by driving
-the real CLI once and committing the result (spec §9, "there is no record mode"). It was a
+the real CLI once and committing the result. It was a
 plain Node script using `fetch` and a hand-rolled SSE reader, run against a throwaway repo
 under `/tmp`. To re-capture after an OpenCode upgrade, re-drive the scenarios in the table
 above, re-run the redaction, and update the version and date at the top of this file — a

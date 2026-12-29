@@ -39,7 +39,7 @@ async fn open_with(dir: &TempDir, with: With<'_>) -> Rc<VectorCache> {
         input: with.input.into(),
         logger: Some(with.logger),
     };
-    VectorCache::open(options).await.unwrap()
+    VectorCache::open(options).await
 }
 async fn open(dir: &TempDir) -> Rc<VectorCache> {
     open_with(dir, With::default()).await
@@ -103,6 +103,33 @@ async fn rows_survive_a_reopen() {
     assert_eq!(again.get(&h('2')), Some(rows(1, 20)));
     assert_eq!(size(&bin).await, 3 * 4 * 4);
     assert_eq!(again.get(&h('3')), None);
+}
+
+/// rows whose write failed stay readable, and the bytes it left never shift the rows after them
+#[rt::test]
+async fn a_failed_append_shifts_no_later_row() {
+    let dir = dir();
+    let logger = silent_logger();
+    let cache = open_with(&dir, With { logger: logger.clone(), ..With::default() }).await;
+    cache.put(&h('1'), rows(1, 1)).await.unwrap();
+    cache.flush().await.unwrap();
+    let bin = dir.join(&bins(&dir)[0]);
+    let aside = format!("{bin}.aside");
+    fs::rename(&bin, &aside).await.unwrap();
+    fs::mkdir(&bin, fs::MkdirOptions::RECURSIVE).await.unwrap(); // nothing can be appended to a directory
+    cache.put(&h('2'), rows(1, 2)).await.unwrap();
+    cache.put(&h('3'), rows(1, 3)).await.unwrap();
+    assert_eq!(cache.get(&h('2')), Some(rows(1, 2)));
+    assert_eq!(logger.lines.borrow().len(), 1, "logged once while it keeps failing");
+    fs::rmdir(&bin).await.unwrap();
+    fs::rename(&aside, &bin).await.unwrap();
+    fs::append_file(&bin, [0_u8; 6]).await.unwrap(); // what a full disk took of the failed append
+    cache.put(&h('4'), rows(1, 4)).await.unwrap();
+    cache.flush().await.unwrap();
+    let again = open(&dir).await;
+    assert_eq!(again.get(&h('1')), Some(rows(1, 1)));
+    assert_eq!(again.get(&h('2')), None);
+    assert_eq!(again.get(&h('4')), Some(rows(1, 4)));
 }
 
 /// rows put but not flushed are dropped on reopen (the manifest is the truth)

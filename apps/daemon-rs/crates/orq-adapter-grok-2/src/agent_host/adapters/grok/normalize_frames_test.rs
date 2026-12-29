@@ -1,4 +1,4 @@
-//! Frames the TypeScript suite does not cover: TS only casts them, so an odd or missing field costs that field and never the frame.
+//! Odd frames: an odd or missing field costs that field and never the frame.
 use super::*;
 use orq_adapter_grok_1::agent_host::adapters::grok::plan::PlanPathHost;
 use serde_json::json;
@@ -65,6 +65,7 @@ fn the_compaction_mark_of_a_huge_window_is_a_number() {
     assert!(n.token_usage_payload(10, Some(i64::MAX)).auto_compact_at_tokens.is_some_and(|mark| mark > 0));
 }
 
+/// "an odd field costs itself and never the frame"
 #[test]
 fn an_odd_field_costs_itself_and_never_the_frame() {
     let n = normalizer();
@@ -84,10 +85,40 @@ fn an_odd_field_costs_itself_and_never_the_frame() {
     let chunk = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Hi", "annotations": 4 }, "messageId": 9 });
     assert_eq!(types(&acp(&n, "session-1", chunk)), ["item.started", "content.delta"]);
 
-    let tasks = json!([{ "task_id": "s1", "command": "sleep 9", "status": 1, "kind": 2, "output_file": 3, "signal": 4 }]);
-    let events = xai(&n, "session-1", json!({ "sessionUpdate": "background_tasks", "tasks": tasks }));
-    assert_eq!(types(&events), ["task.started"]);
-    assert_eq!(events[0]["payload"]["taskType"], "shell");
+    let odd = json!({ "sessionUpdate": "tool_call", "toolCallId": "c2", "status": { "odd": true }, "rawInput": { "command": "echo hi" } });
+    assert_eq!(acp(&n, "session-1", odd).last().unwrap()["payload"]["status"], "inProgress");
+    assert_eq!(acp(&n, "session-1", json!({ "sessionUpdate": "session_info_update", "title": ["x"] })), [] as [Value; 0]);
+    let numbered = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": 0, "text": "Hi" } });
+    assert_eq!(acp(&n, "session-1", numbered), [] as [Value; 0]);
+    let commands = json!([3, { "name": "loop", "input": { "hint": 4 } }]);
+    acp(&n, "session-1", json!({ "sessionUpdate": "available_commands_update", "availableCommands": commands }));
+    assert_eq!(json::to_value(&n.slash_commands()), json!([{ "name": "loop" }]));
+    let hook = json!({ "sessionUpdate": "hook_execution", "event_name": 5, "runs": [null, { "status": { "status": "success" } }] });
+    let events = xai(&n, "session-1", hook);
+    assert_eq!((types(&events), &events[0]["payload"]["outcome"]), (vec!["hook.completed"], &json!("success")));
+}
+
+/// "an update whose name is no name is the unmapped warning, whatever number it is"
+#[test]
+fn an_update_without_a_name_is_the_unmapped_warning() {
+    let n = normalizer();
+    for update in [json!({ "sessionUpdate": 3, "toolCallId": "c1", "title": "x" }), json!({}), Value::Null] {
+        let events = acp(&n, "session-1", update);
+        assert_eq!(types(&events), ["runtime.warning"]);
+        assert_eq!(events[0]["payload"]["message"], "grok: unmapped ACP session/update variant");
+    }
+}
+
+/// "a warning about an unknown event never carries the secrets the event holds"
+#[test]
+fn a_warning_never_carries_the_events_secrets() {
+    let update = json!({ "sessionUpdate": { "env": { "PLAIN": "orq-secret-1" } }, "token": "orq-secret-2" });
+    let events = acp(&normalizer(), "session-1", update);
+    let expected = json!({
+        "message": "grok: unmapped ACP session/update variant",
+        "detail": { "sessionUpdate": { "env": { "PLAIN": "[redacted]" } } },
+    });
+    assert_eq!(events[0]["payload"], expected);
 }
 
 /// The CLI's own spawns name no call: each is an agent of its own, and its session's frames are its rows, whatever case the id comes in.

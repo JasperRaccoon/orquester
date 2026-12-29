@@ -12,7 +12,7 @@
  *   card (`rememberOption`) adds the exact command to each secret's allowed commands for that target.
  * - A workflow-owned chat cannot raise the card (`ADMIN_NOT_AVAILABLE`): it runs allowed commands only.
  *
- * Everything goes through `DaemonApi` (D-1): the list route, and the run operations
+ * Everything goes through `DaemonApi`: the list route, and the run operations
  * (`secretRunStart` / `secretRunRead` / `secretRunCancel`, bound to the calling chat's principal).
  */
 
@@ -36,9 +36,9 @@ import {
   type SecretSummary
 } from "@orquester/api";
 
-import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
+import { chatCaller, defineTool, MUTATING, ownChatClaim, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { expectOk, ToolError, unwrap } from "../errors.ts";
 
 const HOST_NAME = "Orquester host";
 /** How long run_with_secrets waits for the run to end by default, in seconds. */
@@ -49,20 +49,13 @@ const SECRET_NAME = z
   .string()
   .regex(/^[A-Z_][A-Z0-9_]{0,127}$/, "a secret name from list_secrets (capital letters, digits and _)");
 
-function threadOf(caller: ScopeContext["caller"], tool: string): ThreadCaller {
-  if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${tool} is a chat tool.`);
-  return caller;
-}
-
 /** The caller's project as secrets store it (`<workspacesDir>/<workspace>/<project>`), or null. */
 function storedProject(api: DaemonApi, caller: ThreadCaller): string | null {
   return caller.projectPath && caller.workspace ? join(api.workspacesDir, caller.workspace, basename(caller.projectPath)) : null;
 }
 
 async function listFor(api: DaemonApi): Promise<SecretsListResponse> {
-  const res = await api.request("GET", secretsRoutes.list);
-  if (res.status >= 400) throw daemonError(res);
-  return res.body as SecretsListResponse;
+  return expectOk<SecretsListResponse>(await api.request("GET", secretsRoutes.list));
 }
 
 /**
@@ -100,10 +93,6 @@ function runView(run: SecretRunSummary): Record<string, unknown> {
   };
 }
 
-function metadataScope(ctx: ScopeContext, writes: boolean): ScopeClaim {
-  return { projects: [], sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [], self: "allow", reads: "metadata", writes, causesTurnIn: [] };
-}
-
 // ---------------------------------------------------------------------------
 // list_secrets
 // ---------------------------------------------------------------------------
@@ -117,11 +106,10 @@ const listSecrets = defineTool({
   audiences: ["chat"],
   toolset: "secrets",
   tier: "read",
-  scope: async (_args, ctx) => metadataScope(ctx, false),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "metadata", false),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(_args, { api, caller }) {
-    threadOf(caller, "list_secrets");
+    chatCaller(caller, "list_secrets");
     const list = await listFor(api);
     const secrets = list.secrets.map((secret) => ({
       name: secret.name,
@@ -171,7 +159,7 @@ interface RunCheck {
 }
 
 async function checkRun(args: RunArgs, ctx: ScopeContext): Promise<RunCheck> {
-  const caller = threadOf(ctx.caller, "run_with_secrets");
+  const caller = chatCaller(ctx.caller, "run_with_secrets");
   const list = await listFor(ctx.api);
   const names = [...new Set(args.secrets)];
   const project = storedProject(ctx.api, caller);
@@ -181,8 +169,7 @@ async function checkRun(args: RunArgs, ctx: ScopeContext): Promise<RunCheck> {
   let machineName = HOST_NAME;
   if (machineId !== null) {
     const res = await ctx.api.request("GET", machineRoutes.machine(machineId));
-    if (res.status >= 400) throw daemonError(res);
-    machineName = (res.body as MachineResponse).machine.name;
+    machineName = expectOk<MachineResponse>(res).machine.name;
   }
   // The engine's own rule (`SecretsService.allows`): it checks again when it starts the run.
   const shape = { command: args.command, machineId, cwd: args.cwd ?? null, envNames: Object.keys(args.env ?? {}), projectPath: project };
@@ -254,7 +241,7 @@ const runWithSecrets = defineTool({
   tier: (_args, scope) => scope.resolved?.tier ?? "admin",
   adminFamily: "secrets",
   async scope(args, ctx) {
-    const claim = metadataScope(ctx, true);
+    const claim = ownChatClaim(ctx, "metadata", true);
     if (ctx.caller.kind !== "thread") return claim;
     try {
       const check = await checkRun(args, ctx);
@@ -267,28 +254,26 @@ const runWithSecrets = defineTool({
     }
   },
   async approval(args, ctx) {
-    const caller = threadOf(ctx.caller, "run_with_secrets");
+    const caller = chatCaller(ctx.caller, "run_with_secrets");
     const check = await checkRun(args, ctx);
     return runCard(args, check, caller);
   },
   annotations: { ...MUTATING, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, approval, signal }) {
-    threadOf(caller, "run_with_secrets");
+    chatCaller(caller, "run_with_secrets");
     if (!api.secretRunStart || !api.secretRunRead) throw new ToolError("SECRETS_UNAVAILABLE", "Commands with secrets are not available here.");
     const approved = approval?.outcome === "approved" ? { remember: approval.remember === true } : undefined;
-    const started = await api.secretRunStart({ body: runBody(args), ...(approved ? { approved } : {}) }, { signal });
-    if (!started.ok) throw new ToolError(started.code, started.message);
-    let run = started.value;
+    const started = unwrap(await api.secretRunStart({ body: runBody(args), ...(approved ? { approved } : {}) }, { signal }));
+    let run = started;
     const wait = (args.wait_seconds ?? DEFAULT_START_WAIT_SECONDS) * 1000;
     if (run.status === "running" && wait > 0 && !signal.aborted) {
       const read = await api.secretRunRead(run.runId, wait, { signal });
       if (read.ok) run = read.value;
     }
     const remembered =
-      started.value.remembered === true
+      started.remembered === true
         ? { remembered: "The owner allowed this command for these secrets: run exactly the same way (command, machine, directory, variable names), it runs without asking." }
-        : started.value.remembered === false
+        : started.remembered === false
           ? { remembered_not_kept: "The owner chose Always allow, but it could not be kept for every secret; the next run may ask again." }
           : {};
     return { ...runView(run), ...remembered };
@@ -310,15 +295,12 @@ const getSecretRun = defineTool({
   audiences: ["chat"],
   toolset: "secrets",
   tier: "read",
-  scope: async (_args, ctx) => metadataScope(ctx, false),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "metadata", false),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
-    threadOf(caller, "get_secret_run");
+    chatCaller(caller, "get_secret_run");
     if (!api.secretRunRead) throw new ToolError("SECRETS_UNAVAILABLE", "Commands with secrets are not available here.");
-    const read = await api.secretRunRead(args.run_id, (args.wait_seconds ?? 0) * 1000, { signal });
-    if (!read.ok) throw new ToolError(read.code, read.message);
-    return runView(read.value);
+    return runView(unwrap(await api.secretRunRead(args.run_id, (args.wait_seconds ?? 0) * 1000, { signal })));
   }
 });
 
@@ -331,15 +313,12 @@ const cancelSecretRun = defineTool({
   toolset: "secrets",
   tier: "act",
   planSafe: false,
-  scope: async (_args, ctx) => metadataScope(ctx, true),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "metadata", true),
   annotations: { ...MUTATING, destructiveHint: true },
-  resultKind: "json",
   async run(args, { api, caller }) {
-    threadOf(caller, "cancel_secret_run");
+    chatCaller(caller, "cancel_secret_run");
     if (!api.secretRunCancel) throw new ToolError("SECRETS_UNAVAILABLE", "Commands with secrets are not available here.");
-    const cancelled = await api.secretRunCancel(args.run_id);
-    if (!cancelled.ok) throw new ToolError(cancelled.code, cancelled.message);
-    return runView(cancelled.value);
+    return runView(unwrap(await api.secretRunCancel(args.run_id)));
   }
 });
 

@@ -3,9 +3,9 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import type { DesktopAudioStateMessage } from "@orquester/api";
@@ -16,6 +16,8 @@ import {
   type DesktopAudioHubOptions,
   type DesktopAudioSink
 } from "./audio.ts";
+import { resolveTool } from "./host-status.ts";
+import { exited } from "./integration-testing.ts";
 
 const FIXTURE_PATH = fileURLToPath(new URL("./__fixtures__/tone-440hz-200ms.opus.ogg", import.meta.url));
 
@@ -211,6 +213,26 @@ test("an encoder that keeps failing restarts with backoff, then reports unavaila
   assert.equal(late.closed, true);
 });
 
+test("an encoder that starts without its streams (no free file descriptors) is retried like one that failed", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const children: EventEmitter[] = [];
+  const spawn = (): DesktopAudioEncoderProcess => {
+    const child = Object.assign(new EventEmitter(), { stdout: null, stderr: null, kill: () => false });
+    children.push(child);
+    return child;
+  };
+  const audio = hub(t, { ffmpegPath: null, restartBackoffMs: [5] });
+  const sink = new FakeSink();
+  audio.subscribe("d1", "/run/d1/pulse/native", sink, spawn);
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    assert.equal(children.length, attempt);
+    children.at(-1)!.emit("error", new Error("spawn ffmpeg EMFILE"));
+    t.mock.timers.tick(5);
+  }
+  assert.deepEqual(sink.states.map((state) => state.audio), ["available", "unavailable"]);
+  assert.match(sink.states[1]!.reason ?? "", /EMFILE/);
+});
+
 test("stopDesktop and shutdown kill encoders now; shutdown refuses new subscribers", async (t) => {
   const { encoders, spawn } = fakeSpawner();
   const recorder = exitRecorder();
@@ -244,29 +266,13 @@ test("stopDesktop and shutdown kill encoders now; shutdown refuses new subscribe
 // Integration: a throwaway PulseAudio with the desktop's null sink, real ffmpeg.
 // ---------------------------------------------------------------------------
 
-function onPath(name: string): string | null {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!dir) continue;
-    const candidate = join(dir, name);
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      /* next */
-    }
-  }
-  return null;
-}
+// The PATH the test spawns with, not the sessions' one.
+const onPath = (name: string): string | null => resolveTool(name, process.env.PATH ?? "");
 
 function ffmpegHasPulseAndOpus(ffmpeg: string): boolean {
   const devices = spawnSync(ffmpeg, ["-hide_banner", "-devices"], { encoding: "utf8" }).stdout ?? "";
   const encoders = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8" }).stdout ?? "";
   return /\bpulse\b/.test(devices) && /\blibopus\b/.test(encoders);
-}
-
-function exited(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => child.once("exit", () => resolve()));
 }
 
 /** Start PulseAudio in `dir` and resolve with its socket once it exists (fs.watch, no polling). */

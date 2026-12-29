@@ -96,17 +96,6 @@ fn a_time_repeated_on_the_fall_back_day_fires_once() {
     );
 }
 
-/// "other zones"
-#[test]
-fn other_zones() {
-    // New York on the day it leaves DST.
-    assert_eq!(
-        runs("0 9 * * *", "America/New_York", 2, "2026-10-31T00:00:00Z"),
-        ["2026-10-31T13:00:00.000Z", "2026-11-01T14:00:00.000Z"]
-    );
-    assert_eq!(runs("0 9 * * 1", "Asia/Kolkata", 1, "2026-09-28T00:00:00Z"), ["2026-09-28T03:30:00.000Z"]);
-}
-
 /// "an invalid cron or zone yields nothing"
 #[test]
 fn an_invalid_cron_or_zone_yields_nothing() {

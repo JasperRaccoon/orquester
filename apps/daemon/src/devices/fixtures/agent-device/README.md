@@ -17,7 +17,6 @@ redacts its text. Nothing else was edited.
 | `screenshot.json` | `screenshot <path>` |
 | `open-settings.json` | `open com.android.settings` |
 | `appstate.json` | `appstate` |
-| `perm-deny.json` | `settings permission deny camera --app com.android.camera2` |
 | `err-ref.json` | `click @e999` (a ref outside the frame) |
 | `err-cmd.json` | `bogus` (INVALID_ARGS) |
 | `home3.json` | `home` after `close <app>` ended the session (SESSION_NOT_FOUND) |

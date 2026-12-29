@@ -13,9 +13,10 @@
 
 import type { ApiClient } from "./api-client";
 import { refreshProjectIndex } from "./project-index";
-import type { ProjectSummary } from "../types";
+import type { ProjectSummary } from "@orquester/api";
+import { listenerSet } from "./listeners";
 
-export const SESSION_OPEN_MESSAGE = "orquester:open-session";
+const SESSION_OPEN_MESSAGE = "orquester:open-session";
 
 export interface SessionDeepLink {
   sessionId: string;
@@ -28,12 +29,7 @@ const idOf = (value: unknown): string | null => (typeof value === "string" && ID
 
 /** `?session=<id>`, or null (none, or a malformed id). */
 export function parseSessionDeepLink(search: string): SessionDeepLink | null {
-  let params: URLSearchParams;
-  try {
-    params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-  } catch {
-    return null;
-  }
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const sessionId = idOf(params.get("session"));
   return sessionId ? { sessionId } : null;
 }
@@ -65,12 +61,12 @@ export function parseSessionOpenMessage(data: unknown): SessionDeepLink | null {
 // ---------------------------------------------------------------------------
 
 let pending: SessionDeepLink | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 /** Ask the app to open a session's tab as soon as it can. */
 export function requestSessionDeepLink(link: SessionDeepLink): void {
   pending = { sessionId: link.sessionId };
-  for (const listener of [...listeners]) listener();
+  listeners.emit();
 }
 
 export function pendingSessionDeepLink(): SessionDeepLink | null {
@@ -81,16 +77,11 @@ export function pendingSessionDeepLink(): SessionDeepLink | null {
 export function takeSessionDeepLink(): SessionDeepLink | null {
   const link = pending;
   pending = null;
-  if (link) for (const listener of [...listeners]) listener();
+  if (link) listeners.emit();
   return link;
 }
 
-export function subscribeSessionDeepLink(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeSessionDeepLink = listeners.subscribe;
 
 // ---------------------------------------------------------------------------
 // Where it leads

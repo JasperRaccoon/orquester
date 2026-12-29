@@ -1,5 +1,5 @@
 /**
- * ACP client — a peer bound to a real child process (spec §3.1, §4.5 Grok).
+ * ACP client — a peer bound to a real child process.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/acp/AcpSessionRuntime.ts`
  * (the spawn/handshake half) and `apps/server/src/provider/acp/AcpStderr.ts`.
@@ -7,8 +7,8 @@
  * Everything process-shaped lives here so {@link AcpPeer} stays transport-free
  * and testable: spawning through `support/spawn.ts`, NDJSON line framing,
  * stderr capture/classification/redaction, the bounded handshake, and the
- * "a dead child fails every parked request **before** anything else" rule of
- * §3.1.
+ * "a dead child fails every parked
+ * request **before** anything else" rule.
  */
 
 import { NdjsonLineReader, NdjsonWriter, type NdjsonSink } from "../../../support/ndjson.ts";
@@ -40,7 +40,7 @@ const ACP_CLIENT_CAPABILITIES = {
 } as const;
 
 interface AcpConnectionOptions {
-  /** Absolute path to the resolved binary. Never a bare name (§10). */
+  /** Absolute path to the resolved binary. Never a bare name. */
   command: string;
   args: readonly string[];
   env: Record<string, string>;
@@ -51,11 +51,12 @@ interface AcpConnectionOptions {
   /** One untranslated, ALREADY REDACTED frame, tagged with its direction. */
   onRawFrame?(direction: AcpFrameDirection, frame: unknown): void;
   onStderrLine?(line: ClassifiedStderrLine): void;
+  /** `detail` is ALREADY REDACTED, as a raw frame is. */
   onWarning?(message: string, detail?: unknown): void;
   /**
    * The child is gone. Called exactly once, AFTER every parked request has
    * been failed, so a handler can settle the turn knowing nothing is still
-   * waiting (§3.1).
+   * waiting.
    */
   onExit?(reason: ChildExitReason, stderrTail: string): void;
   /** Overrides {@link AGENT_HOST_DEADLINES}.handshakeMs. */
@@ -63,7 +64,7 @@ interface AcpConnectionOptions {
   /** Passed to the peer: see {@link AcpPeerOptions.agentOwnReplyIds}. */
   agentOwnReplyIds?: ReadonlySet<string>;
   /**
-   * boxes (spec 2026-10-19 §8.5): start the child elsewhere — in a box, through `orq-agent`
+   * boxes: start the child elsewhere — in a box, through `orq-agent`
    * (`boxes/remote-child.ts`), with the same `ProviderChild` shape. Absent: `spawnProviderChild`.
    */
   spawnChild?: (input: { command: string; args: readonly string[]; env: Record<string, string>; cwd: string }) => ProviderChild;
@@ -74,7 +75,6 @@ export class AcpConnection {
   private readonly child: ProviderChild;
   private readonly stderr: StderrCapture;
   private readonly options: AcpConnectionOptions;
-  private exitSeen = false;
 
   private constructor(options: AcpConnectionOptions, child: ProviderChild, peer: AcpPeer, stderr: StderrCapture) {
     this.options = options;
@@ -95,7 +95,7 @@ export class AcpConnection {
     const stderr = new StderrCapture({ homeDirs: options.homeDirs });
     // `NdjsonWriter` exists for exactly this: a wedged agent that stops reading
     // stdin would otherwise make Node buffer every outbound frame — prompt
-    // bodies and permission replies included — with no ceiling (Q1 #31).
+    // bodies and permission replies included — with no ceiling.
     const writer = new NdjsonWriter(child.stdin as unknown as NdjsonSink);
     const peer = new AcpPeer({
       send: (line) => {
@@ -107,7 +107,7 @@ export class AcpConnection {
         }
         options.onRawFrame(direction, redactAcpFrame(frame, { homeDirs: options.homeDirs }));
       },
-      onWarning: options.onWarning,
+      onWarning: (message, detail) => options.onWarning?.(message, redactAcpFrame(detail, { homeDirs: options.homeDirs })),
       ...(options.agentOwnReplyIds === undefined ? {} : { agentOwnReplyIds: options.agentOwnReplyIds })
     });
 
@@ -130,19 +130,16 @@ export class AcpConnection {
   }
 
   /**
-   * `initialize`, then **unconditionally** `authenticate` — the agent's own
-   * `authMethods` are not consulted for *whether* to call it, because
-   * `13-errors-and-rpcs.ndjson` shows `authenticate` accepting an unadvertised
-   * id with `{}`, so it can never be used to probe support. Which id is sent
-   * DOES come from the handshake: `_meta.defaultAuthMethodId` is the field
-   * that actually tracks the login state (`"cached_token"` with a bound
-   * account home, `null` without one), so it beats T3's hard-coded
-   * `xai.api_key`/`cached_token` choice, which names a method this CLI never
-   * advertises.
+   * `initialize`, then `authenticate` with the caller's id or the one
+   * {@link resolveAuthMethodId} picks; with neither, or with
+   * `skipAuthenticate`, none is sent. `authenticate` cannot probe support:
+   * `13-errors-and-rpcs.ndjson` shows it accepting an unadvertised id with `{}`.
+   * `_meta.defaultAuthMethodId` tracks the login state (`"cached_token"` with a
+   * bound account home, `null` without one).
    *
    * *T3: `AcpSessionRuntime.ts:726-735` (initialize), `:740-748`
    * (unconditional authenticate); `GrokAcpSupport.ts:14-18, 65-69`
-   * (`resolveGrokAuthMethodId` — differs, see above).*
+   * (`resolveGrokAuthMethodId`, which hard-codes `xai.api_key`/`cached_token`).*
    */
   async handshake(
     input: {
@@ -189,10 +186,10 @@ export class AcpConnection {
         this.peer.handleLine(line);
       }
       // A child that closes stdout but stays alive would leave the
-      // deadline-less `session/prompt` parked forever (R4 #16). Give the exit
+      // deadline-less `session/prompt` parked forever. Give the exit
       // watcher the kill grace to settle it properly; if the process really is
       // still there after that, close the peer so every in-flight request
-      // fails exactly once, as §3.1 requires.
+      // fails exactly once.
       const timer = setTimeout(() => {
         if (!this.child.hasExited()) {
           this.peer.close("grok: the agent closed its stdout while still running");
@@ -213,16 +210,12 @@ export class AcpConnection {
     });
 
     void this.child.exited.then((reason) => {
-      if (this.exitSeen) {
-        return;
-      }
-      this.exitSeen = true;
       for (const line of this.stderr.flush()) {
         if (line.class !== "drop") {
           this.options.onStderrLine?.(line);
         }
       }
-      // ORDER IS THE CONTRACT (§3.1): every parked request is failed first,
+      // ORDER IS THE CONTRACT: every parked request is failed first,
       // so an `onExit` handler settling the turn cannot race a caller still
       // awaiting a reply that can never arrive.
       this.peer.close(`grok: child ${describeExit(reason)}`, this.stderr.excerpt());
@@ -240,7 +233,7 @@ export class AcpConnection {
  * the list collapses to `[{"id":"grok.com","description":"Sign in with Grok"}]`
  * and `defaultAuthMethodId` is `null`. So the old "first advertised method"
  * fallback was precisely a rule for picking the sign-in on exactly the home
- * where it must not be picked (R4 #2).
+ * where it must not be picked.
  */
 const INTERACTIVE_AUTH_METHOD_IDS: ReadonlySet<string> = new Set(["grok.com", "x.ai", "browser"]);
 

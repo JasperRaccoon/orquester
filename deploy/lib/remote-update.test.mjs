@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
+import { git, gitEnv } from "./git-fixture.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "remote-update.sh");
 const OURS = readFileSync(SCRIPT, "utf8");
@@ -69,16 +70,13 @@ for arg in "$@"; do last="$arg"; done
 case "$last" in
   */health)
     echo "curl health" >> "$STUB_DIR/calls"
+    [ ! -f "$STUB_DIR/never-answers" ] || sleep 1
     if [ "$(cat "$STUB_DIR/running" 2>/dev/null)" = "ok" ] && [ ! -f "$STUB_DIR/all-unhealthy" ]; then printf '{"ok":true}'; exit 0; fi
     echo "curl: (7) Failed to connect" >&2; exit 7 ;;
   *) echo '<script type="module" src="/assets/index-AbC123.js"></script>' ;;
 esac
 `,
   chown: `#!/usr/bin/env bash
-exit 0
-`,
-  // The health wait counts its polls, not the clock.
-  sleep: `#!/usr/bin/env bash
 exit 0
 `,
   node: `#!/usr/bin/env bash
@@ -101,21 +99,6 @@ let previous = "";
 let proc = "";
 let stubs = "";
 let work = "";
-
-const gitEnv = {
-  GIT_AUTHOR_NAME: "t",
-  GIT_AUTHOR_EMAIL: "t@example.invalid",
-  GIT_COMMITTER_NAME: "t",
-  GIT_COMMITTER_EMAIL: "t@example.invalid",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: "/dev/null"
-};
-
-function git(cwd, ...args) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...gitEnv } });
-  assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-}
 
 /** Commit a release whose daemon is healthy or not (plus `files`), push it to origin main; returns its sha. */
 function release(health, version, files = {}) {
@@ -573,6 +556,16 @@ test("a release that is slow to come up (no crash) still gets the whole health w
   assert.ok(healthChecks >= 3, `waited through ${healthChecks} health checks`);
 });
 
+test("the health wait is measured in seconds, not in tries, when the daemon never answers", () => {
+  release("fail", "2.0.0");
+  for (const file of ["hangs", "never-answers"]) writeFileSync(join(stubs, file), "");
+  const result = deploy({ HEALTH_WAIT: "2" });
+  assert.equal(result.code, 3, result.out + result.err);
+  const health = calls().slice(calls().indexOf("systemctl restart orquester") + 1);
+  const checks = health.slice(0, health.indexOf("systemctl restart orquester")).filter((line) => line === "curl health").length;
+  assert.equal(checks, 2, "one try and its second of sleep fill the two seconds; the last request says why");
+});
+
 test("pruning keeps the live, previous and one more release, and every release a running process uses", () => {
   const shas = [];
   for (let i = 1; i <= 6; i++) shas.push(release("ok", `1.${i}.0`));
@@ -722,6 +715,22 @@ test("a release whose tree was reset in place to another commit is rebuilt, not 
   assert.equal(live(), dirOf(next));
   assertRelease(dirOf(next), next);
   assert.equal(restarts().at(-1), next);
+});
+
+test("a release being rebuilt in place is not taken for complete by the script it is handed to, nor after its build failed", () => {
+  const next = release("ok", "1.1.0", { "deploy/lib/remote-update.sh": `${OURS}# 1.1.0's own\n` });
+  assert.equal(deploy().code, 0);
+  release("ok", "1.2.0");
+  assert.equal(deploy().code, 0);
+  git(dirOf(next), "reset", "-q", "--hard", good);
+  writeFileSync(join(stubs, "fail-install"), "");
+  const failed = deploy({ RESET_REF: next });
+  assert.equal(failed.code, 1, failed.out + failed.err);
+  rmSync(join(stubs, "fail-install"));
+  const result = deploy({ RESET_REF: next });
+  assert.equal(result.code, 0, result.out + result.err);
+  assert.equal(installs().length, 4, "built by both runs");
+  assertRelease(dirOf(next), next);
 });
 
 test("an update that would leave the volume nearly full is refused before anything changes", () => {

@@ -353,6 +353,7 @@ fn summary_and_wire_strip_bookkeeping() {
             "error": "boom",
             "retryOf": "run-v",
             "seededOutputs": { "a": 1 },
+            "secretExpressions": ["secrets.KEY | upper"],
             "blocks": {
                 "a": block("a", "code", json!({ "output": { "small": true } })),
                 "b": block("b", "code", json!({ "output": "é".repeat(40_000), "outputFile": "/x/output.json" })),
@@ -364,7 +365,7 @@ fn summary_and_wire_strip_bookkeeping() {
     assert_eq!((&summary["status"], &summary["error"], &summary["retryOf"]), (&"failed".into(), &"boom".into(), &"run-v".into()));
     has_none(&summary, &["definition", "triggerPayload", "blocks"]);
     let wire = json::to_value(&persisted_run_to_wire(&persisted));
-    has_none(&wire, &["version", "depth", "seededOutputs"]);
+    has_none(&wire, &["version", "depth", "seededOutputs", "secretExpressions"]);
     let blocks = &wire["blocks"];
     assert_eq!(blocks["a"]["output"], json!({ "small": true }));
     has_none(&blocks["a"], &["outputTruncated"]);
@@ -401,7 +402,7 @@ fn loop_passes_cross_without_bookkeeping() {
 /// The store's own keys stay in it whatever another version put in them, and what this build does not know of a block goes out.
 #[test]
 fn odd_bookkeeping_stays_in_the_store() {
-    let read = r#"{"version":1,"id":"r","workflowId":"w","workflowName":"W","status":"running","trigger":{"kind":"manual"},"test":false,"queuedAt":"t","definition":{"id":"w","nodes":[],"edges":[]},"triggerPayload":null,"blocks":{"a":{"nodeId":"a","name":"A","type":"agent","status":"running","attempt":1,"hops":[{"agent":"claude","model":"m","accountId":"x","sessionId":"s","startedAt":"t","via":"initial","speed":"fast"}],"outputFile":7,"waitingOn":7,"passAttemptBase":"one","loopEdgeId":7,"passes":[{"status":"succeeded","attempt":1,"pass":1,"outputFile":7,"interruptedFrom":7}]}},"takenEdges":[],"deadEdges":[],"depth":"deep","seededOutputs":7,"fromNodeId":7,"testNodeOnly":"no","usePinned":"no","queuedFor":7,"subWorkflows":7,"parentAttempt":"one","pendingGates":"one","parked":"yes","skipDetail":7,"gateNotices":7,"finalOutputNodeId":7,"startedAt":7,"newer":1}"#;
+    let read = r#"{"version":1,"id":"r","workflowId":"w","workflowName":"W","status":"running","trigger":{"kind":"manual"},"test":false,"queuedAt":"t","definition":{"id":"w","nodes":[],"edges":[]},"triggerPayload":null,"blocks":{"a":{"nodeId":"a","name":"A","type":"agent","status":"running","attempt":1,"hops":[{"agent":"claude","model":"m","accountId":"x","sessionId":"s","startedAt":"t","via":"initial","speed":"fast"}],"outputFile":7,"waitingOn":7,"passAttemptBase":"one","loopEdgeId":7,"passes":[{"status":"succeeded","attempt":1,"pass":1,"outputFile":7,"interruptedFrom":7}]}},"takenEdges":[],"deadEdges":[],"depth":"deep","seededOutputs":7,"fromNodeId":7,"testNodeOnly":"no","usePinned":"no","queuedFor":7,"subWorkflows":7,"parentAttempt":"one","pendingGates":"one","parked":"yes","skipDetail":7,"gateNotices":7,"secretExpressions":7,"finalOutputNodeId":7,"startedAt":7,"newer":1}"#;
     let run: PersistedRun = json::parse_as(read).unwrap();
     // As TS serves it: a live run, then one served without the engine.
     let live = r#"{"id":"r","workflowId":"w","workflowName":"W","status":"running","trigger":{"kind":"manual"},"test":false,"queuedAt":"t","startedAt":7,"definition":{"id":"w","nodes":[],"edges":[]},"triggerPayload":null,"blocks":{"a":{"nodeId":"a","name":"A","type":"agent","status":"running","attempt":1,"hops":[{"agent":"claude","model":"m","accountId":"x","sessionId":"s","startedAt":"t","via":"initial","speed":"fast"}],"passes":[{"status":"succeeded","attempt":1,"pass":1}]}},"takenEdges":[],"deadEdges":[]}"#;

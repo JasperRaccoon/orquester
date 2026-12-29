@@ -1,25 +1,19 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import { InboxBroker } from "./inbox.ts";
 import { writeMykgConfig } from "./mykg-config.ts";
 import { mykgSessionPaths } from "./mykg-files.ts";
 import { MYKG_SITE_DIR, mykgArgs, mykgEnv, MykgRun, procMykgProbe, stopStaleMykg, type MykgProcessProbe } from "./runner.ts";
 import { FAKE_RUNTIME as RUNTIME, defaultAnswer, fakeSpawn } from "./testing.ts";
 
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
 async function setup(entries: Record<string, string>): Promise<{ root: string; mykgDir: string; homeDir: string; inputDir: string }> {
-  const root = await mkdtemp(join(tmpdir(), "orq-runner-"));
-  roots.push(root);
+  const root = await scratch("orq-runner-");
   const mykgDir = join(root, "mykg");
   const inputDir = join(mykgDir, "input");
   const homeDir = join(root, "home");
@@ -153,52 +147,38 @@ describe("MykgRun (against a fake myKG)", () => {
 const MYKG_CMDLINE = "/venv/bin/python /venv/bin/mykg extract-graph /plugin/input --session s --update";
 
 /** A process table of one pid the test steers: what it is, and how it answers signals. */
-function fakeProcess(options: { cmdline?: string; startTime?: number; exitsOn?: NodeJS.Signals[] }) {
+function fakeProcess(clock: FakeClock, options: { cmdline?: string; startTime?: number; exitsOn?: NodeJS.Signals[] } = {}) {
   const signals: { signal: NodeJS.Signals; at: number }[] = [];
   let alive = true;
-  let clock: FakeClock | null = null;
   const probe: MykgProcessProbe = {
     cmdline: async () => (alive ? (options.cmdline ?? MYKG_CMDLINE) : null),
     startTime: async () => (alive ? (options.startTime ?? 777) : null),
     signal: (_pid, signal) => {
       if (!alive) return false;
-      signals.push({ signal, at: clock!.now().getTime() });
+      signals.push({ signal, at: clock.now().getTime() });
       if ((options.exitsOn ?? ["SIGTERM"]).includes(signal)) alive = false;
       return true;
     }
   };
-  return {
-    probe,
-    signals,
-    get alive() {
-      return alive;
-    },
-    use(c: FakeClock) {
-      clock = c;
-    }
-  };
+  return { probe, signals };
 }
 
 describe("stopStaleMykg", () => {
   it("leaves alone a pid that is not the recorded myKG child (another command, a reused pid, no process)", async () => {
     const clock = new FakeClock();
-    const other = fakeProcess({ cmdline: "/usr/bin/python3 -m http.server" });
-    other.use(clock);
+    const other = fakeProcess(clock, { cmdline: "/usr/bin/python3 -m http.server" });
     assert.equal(await stopStaleMykg({ pid: null, startTime: null }, { clock, probe: other.probe }), "none");
     assert.equal(await stopStaleMykg({ pid: 1234, startTime: null }, { clock, probe: other.probe }), "none");
-    const reused = fakeProcess({ startTime: 999 });
-    reused.use(clock);
+    const reused = fakeProcess(clock, { startTime: 999 });
     assert.equal(await stopStaleMykg({ pid: 1234, startTime: 777 }, { clock, probe: reused.probe }), "none", "same command line, another start time");
-    const elsewhere = fakeProcess({});
-    elsewhere.use(clock);
+    const elsewhere = fakeProcess(clock);
     assert.equal(await stopStaleMykg({ pid: 1234, startTime: 777, inputDir: "/other/input" }, { clock, probe: elsewhere.probe }), "none", "another appdir's myKG");
     for (const proc of [other, reused, elsewhere]) assert.deepEqual(proc.signals, []);
   });
 
   it("waits for the child to exit after SIGTERM", async () => {
     const clock = new FakeClock();
-    const proc = fakeProcess({ exitsOn: ["SIGTERM"] });
-    proc.use(clock);
+    const proc = fakeProcess(clock, { exitsOn: ["SIGTERM"] });
     const result = await clock.drive(stopStaleMykg({ pid: 1234, startTime: 777, inputDir: "/plugin/input" }, { clock, probe: proc.probe }));
     assert.equal(result, "stopped");
     assert.deepEqual(proc.signals.map((s) => s.signal), ["SIGTERM"]);
@@ -207,8 +187,7 @@ describe("stopStaleMykg", () => {
   it("escalates to SIGKILL after the grace, and resolves only once the child is gone", async () => {
     const clock = new FakeClock();
     const start = clock.now().getTime();
-    const proc = fakeProcess({ exitsOn: ["SIGKILL"] });
-    proc.use(clock);
+    const proc = fakeProcess(clock, { exitsOn: ["SIGKILL"] });
     let settled = false;
     const stopping = stopStaleMykg({ pid: 1234, startTime: 777 }, { clock, probe: proc.probe, termGraceMs: 10_000 }).finally(() => (settled = true));
     await clock.advance(9_000);
@@ -220,8 +199,7 @@ describe("stopStaleMykg", () => {
 
   it("answers alive when even SIGKILL does not end it within the bound", async () => {
     const clock = new FakeClock();
-    const proc = fakeProcess({ exitsOn: [] });
-    proc.use(clock);
+    const proc = fakeProcess(clock, { exitsOn: [] });
     assert.equal(await clock.drive(stopStaleMykg({ pid: 1234, startTime: 777 }, { clock, probe: proc.probe, termGraceMs: 1_000, killWaitMs: 1_000 })), "alive");
     assert.deepEqual(proc.signals.map((s) => s.signal), ["SIGTERM", "SIGKILL"]);
   });
@@ -245,23 +223,24 @@ describe("stopStaleMykg", () => {
   it("signals only this knowledge base's myKG extract, never another appdir's on a recycled pid", async () => {
     const clock = new FakeClock();
     for (const other of ["/venv/bin/python /venv/bin/mykg extract-graph /other/in --session s --update", "/venv/bin/mykg extract-graph /in/sub", "grep mykg extract-graph"]) {
-      const proc = fakeProcess({ cmdline: other });
-      proc.use(clock);
+      const proc = fakeProcess(clock, { cmdline: other });
       assert.equal(await stopStaleMykg({ pid: 1234, startTime: null, inputDir: "/in" }, { clock, probe: proc.probe }), "none", other);
       assert.deepEqual(proc.signals, [], other);
     }
-    const ours = fakeProcess({ cmdline: "/venv/bin/python /venv/bin/mykg extract-graph /in --session s --update", exitsOn: ["SIGTERM"] });
-    ours.use(clock);
+    const ours = fakeProcess(clock, { cmdline: "/venv/bin/python /venv/bin/mykg extract-graph /in --session s --update", exitsOn: ["SIGTERM"] });
     assert.equal(await clock.drive(stopStaleMykg({ pid: 1234, startTime: null, inputDir: "/in" }, { clock, probe: ours.probe })), "stopped");
-    assert.equal(await stopStaleMykg({ pid: 1.5, startTime: null, inputDir: "/in" }, { clock, probe: ours.probe }), "none", "not an integer pid");
+    for (const pid of [1, 1.5]) {
+      const running = fakeProcess(clock, { cmdline: "/venv/bin/mykg extract-graph /in" });
+      assert.equal(await clock.drive(stopStaleMykg({ pid, startTime: null, inputDir: "/in" }, { clock, probe: running.probe })), "none", `pid ${pid}`);
+      assert.deepEqual(running.signals, [], `pid ${pid}`);
+    }
   });
 });
 
 describe("Orquester's patch of myKG (mykg-site/sitecustomize.py)", () => {
   /** A stand-in `mykg` package at `version`: its own normalization refuses to run, its LLM call answers only once three are in flight. */
   async function fakeMykg(version: string): Promise<string> {
-    const site = await mkdtemp(join(tmpdir(), "orq-mykg-site-"));
-    roots.push(site);
+    const site = await scratch("orq-mykg-site-");
     await mkdir(join(site, "mykg"), { recursive: true });
     await mkdir(join(site, `mykg-${version}.dist-info`), { recursive: true });
     await writeFile(join(site, `mykg-${version}.dist-info`, "METADATA"), `Metadata-Version: 2.1\nName: mykg\nVersion: ${version}\n`);
@@ -291,18 +270,27 @@ describe("Orquester's patch of myKG (mykg-site/sitecustomize.py)", () => {
     return site;
   }
 
+  /** `python3 -s -c <script> <args>` with Orquester's patch and `site` on its path. */
+  const python = (site: string, script: string, ...args: string[]) =>
+    promisify(execFile)("python3", ["-s", "-c", script, ...args], {
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", PYTHONPATH: `${MYKG_SITE_DIR}:${site}`, PYTHONDONTWRITEBYTECODE: "1" }
+    });
+
+  /** Whether this host has python3; the test is skipped when not. */
+  async function needsPython(t: TestContext): Promise<boolean> {
+    const has = await promisify(execFile)("python3", ["-c", "pass"]).then(() => true, () => false);
+    if (!has) t.skip("python3 is not available here");
+    return has;
+  }
+
   const normalize = (site: string) =>
-    promisify(execFile)(
-      "python3",
-      ["-s", "-c", "import json, mykg.name_normalizer as n; m, e = n.run_name_normalization({'A': ['a', 'b'], 'B': ['c', 'd'], 'C': ['e', 'f'], 'D': ['g']}, None); print(json.dumps({'map': m, 'errors': e, 'calls': sorted(n.calls)}))"],
-      { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", PYTHONPATH: `${MYKG_SITE_DIR}:${site}`, PYTHONDONTWRITEBYTECODE: "1" } }
+    python(
+      site,
+      "import json, mykg.name_normalizer as n; m, e = n.run_name_normalization({'A': ['a', 'b'], 'B': ['c', 'd'], 'C': ['e', 'f'], 'D': ['g']}, None); print(json.dumps({'map': m, 'errors': e, 'calls': sorted(n.calls)}))"
     );
 
   it("resolves each document's edges through that document's own nodes, not the last document's local ids", async (t) => {
-    if (!(await promisify(execFile)("python3", ["-c", "pass"]).then(() => true, () => false))) {
-      t.skip("python3 is not available here");
-      return;
-    }
+    if (!(await needsPython(t))) return;
     const site = await fakeMykg("0.4.10");
     // myKG 0.4.10's assign_stable_ids, as it is (one id map for every document).
     await writeFile(
@@ -337,10 +325,10 @@ describe("Orquester's patch of myKG (mykg-site/sitecustomize.py)", () => {
       edges: [{ from: "org-1", to: "agreement-nda", type: "party_to" }]
     });
     const raw = { "a.md": doc("NDA KPMG", "KPMG"), "b.md": doc("NDA HashtagFox", "HashtagFox") };
-    const { stdout } = await promisify(execFile)(
-      "python3",
-      ["-s", "-c", `import json, sys, mykg.assembler as a; out = a.assign_stable_ids(json.loads(sys.argv[1])); print(json.dumps({k: v["edges"] for k, v in out.items()}))`, JSON.stringify(raw)],
-      { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", PYTHONPATH: `${MYKG_SITE_DIR}:${site}`, PYTHONDONTWRITEBYTECODE: "1" } }
+    const { stdout } = await python(
+      site,
+      `import json, sys, mykg.assembler as a; out = a.assign_stable_ids(json.loads(sys.argv[1])); print(json.dumps({k: v["edges"] for k, v in out.items()}))`,
+      JSON.stringify(raw)
     );
     assert.deepEqual(JSON.parse(stdout), {
       "a.md": [{ from: "org-kpmg", to: "nda-nda-kpmg", type: "party_to" }],
@@ -349,10 +337,7 @@ describe("Orquester's patch of myKG (mykg-site/sitecustomize.py)", () => {
   });
 
   it("unifies a concept across types the schema relates, made-up types, accents and spacing, when the assemble step runs", async (t) => {
-    if (!(await promisify(execFile)("python3", ["-c", "pass"]).then(() => true, () => false))) {
-      t.skip("python3 is not available here");
-      return;
-    }
+    if (!(await needsPython(t))) return;
     const site = await fakeMykg("0.4.10");
     await writeFile(
       join(site, "mykg", "assembler.py"),
@@ -381,20 +366,59 @@ describe("Orquester's patch of myKG (mykg-site/sitecustomize.py)", () => {
       "out = step.run_assemble(types.SimpleNamespace(intermediate_dir=d, raw=json.loads(sys.argv[1])))",
       "print(json.dumps({k: [[n['id'], n['type']] for n in v['nodes']] for k, v in out.items()}))"
     ].join("\n");
-    const { stdout } = await promisify(execFile)("python3", ["-s", "-c", script, JSON.stringify(raw), JSON.stringify(schema)], {
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", PYTHONPATH: `${MYKG_SITE_DIR}:${site}`, PYTHONDONTWRITEBYTECODE: "1" }
-    });
+    const { stdout } = await python(site, script, JSON.stringify(raw), JSON.stringify(schema));
     assert.deepEqual(JSON.parse(stdout), {
       "a.md": [["company-newry-global-media", "Company"], ["person-isabel-garcia", "Person"], ["servicesagreement-contrato-x", "ServicesAgreement"]],
       "b.md": [["company-newry-global-media", "Company"], ["person-isabel-garcia", "Person"], ["person-isabel-garcia", "Person"]]
     });
   });
 
+  it("keeps concepts apart that differ only in letters outside a-z or in the sign a name ends with", async (t) => {
+    if (!(await needsPython(t))) return;
+    const site = await fakeMykg("0.4.10");
+    // myKG 0.4.10's ids: a name's letters outside a-z are dropped.
+    await writeFile(
+      join(site, "mykg", "ids.py"),
+      [
+        "import re",
+        "def stable_id(node_type, name):",
+        "    cleaned = re.sub(r'[^a-z0-9\\s]', '', re.sub(r'\\s+', ' ', name.strip().lower()))",
+        "    return re.sub(r'[^a-z0-9]', '', node_type.lower()) + '-' + re.sub(r'\\s+', '-', cleaned.strip())",
+        ""
+      ].join("\n")
+    );
+    await writeFile(
+      join(site, "mykg", "assembler.py"),
+      [
+        "import logging",
+        "from mykg.ids import stable_id as _ids_stable_id",
+        "log = logging.getLogger('assembler')",
+        "def _coerce_attr(val): return val if isinstance(val, dict) else {'value': val}",
+        "def _stable_id(node_type, name_value): return _ids_stable_id(node_type, name_value)",
+        "def assign_stable_ids(raw): raise RuntimeError('myKG assigned the ids itself')",
+        ""
+      ].join("\n")
+    );
+    const doc = (...nodes: [string, string][]) => ({ nodes: nodes.map(([type, name], i) => ({ id: `n-${i}`, type, attributes: { name: { value: name } } })), edges: [] });
+    const raw = {
+      "a.md": doc(["Person", "王伟"], ["Person", "Иван Петров"], ["Tool", "C"], ["Tool", "Isabel García"]),
+      "b.md": doc(["Person", "李娜"], ["Person", "王伟"], ["Tool", "C++"], ["Tool", "C#"], ["Tool", "ガス"], ["Tool", "カス"])
+    };
+    const { stdout } = await python(
+      site,
+      `import json, sys, mykg.assembler as a; out = a.assign_stable_ids(json.loads(sys.argv[1])); print(json.dumps([[n["id"], n["attributes"]["name"]["value"]] for v in out.values() for n in v["nodes"]]))`,
+      JSON.stringify(raw)
+    );
+    const nodes = JSON.parse(stdout) as [string, string][];
+    assert.deepEqual(nodes.map(([, name]) => name), ["王伟", "Иван Петров", "C", "Isabel García", "李娜", "王伟", "C++", "C#", "ガス", "カス"], "no name is another's");
+    const ids = new Map(nodes.map(([id, name]) => [name, id]));
+    assert.equal(new Set(ids.values()).size, 9);
+    assert.equal(nodes[0]![0], nodes[5]![0], "one concept in two documents keeps one id");
+    assert.deepEqual([ids.get("C"), ids.get("Isabel García")], ["tool-c", "tool-isabel-garcia"], "a Latin name keeps myKG's id");
+  });
+
   it("asks name normalization's batches at once on myKG 0.4.10, with its labels, and merges them as its loop did; another version is left alone", async (t) => {
-    if (!(await promisify(execFile)("python3", ["-c", "pass"]).then(() => true, () => false))) {
-      t.skip("python3 is not available here");
-      return;
-    }
+    if (!(await needsPython(t))) return;
     const { stdout } = await normalize(await fakeMykg("0.4.10"));
     assert.deepEqual(JSON.parse(stdout), {
       map: { A: { "a-alias": "a" }, B: { "b-alias": "b" }, C: { "c-alias": "c" } },

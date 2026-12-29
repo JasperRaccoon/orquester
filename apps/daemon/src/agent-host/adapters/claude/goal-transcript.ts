@@ -1,6 +1,6 @@
 /**
- * Claude adapter — the `goal_status` rows of the CLI's own transcript
- * (goals §3.1, §6.1 items 4 and 5).
+ * Claude adapter — the `goal_status`
+ * rows of the CLI's own transcript.
  *
  * A goal that is met, judged impossible, or cleared by an unrecoverable error
  * says NOTHING on stdout: only the transcript records it, as an `attachment`
@@ -24,15 +24,17 @@
  *
  * Nothing here throws for a transcript that is not there: that answers
  * `undefined`, and the session's debug line says so. Other I/O errors do
- * throw, and the session logs them at debug level too (goals §6.1.4).
+ * throw, and the session logs them at debug level too.
  */
 
 import { promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
+import { isMissing } from "../../../agent-profile/infra/tree.ts";
+import { isFile } from "../../../path-probes.ts";
 import { parseGoalStatusRow, type ClaudeGoalStatusRow } from "./goal.ts";
 
-/** At most this many bytes per `read()` (goals §6.1.4). */
+/** At most this many bytes per `read()`. */
 const GOAL_TRANSCRIPT_READ_BYTES = 1024 * 1024;
 
 /**
@@ -51,14 +53,6 @@ const NEWLINE = 0x0a;
 /** The CLI's name for a project's transcript dir: every UTF-16 unit outside [A-Za-z0-9] is `-`. */
 function claudeProjectDirName(path: string): string {
   return path.replace(/[^a-zA-Z0-9]/g, "-");
-}
-
-async function isFile(path: string): Promise<boolean> {
-  try {
-    return (await fs.stat(path)).isFile();
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -174,7 +168,7 @@ export class ClaudeGoalTranscript {
 
   /**
    * The whole transcript's LAST `goal_status` row — what `--resume`'s restore
-   * rule reads (goals §6.1.5) — leaving the position at the end, so the next
+   * rule reads — leaving the position at the end, so the next
    * {@link readNew} starts from the tail. `undefined` when there is no
    * transcript; `{row: undefined}` when it has no goal row.
    */
@@ -201,8 +195,8 @@ export class ClaudeGoalTranscript {
   /**
    * Jump to the end of the transcript: a goal set from here on is judged only
    * by rows written after this point, never by a previous run of the same
-   * condition (goals §6.1.4, "start at the set point"). `false` when there is
-   * no transcript yet — reading then starts from its first byte anyway.
+   * condition. `false` when there is no transcript yet — reading then starts
+   * from its first byte anyway.
    */
   async markSetPoint(sessionId: string): Promise<boolean> {
     const target = await this.target(sessionId);
@@ -235,7 +229,7 @@ export class ClaudeGoalTranscript {
   }
 
   /**
-   * "Else the tail" (goals §6.1.4): when nothing has placed the read position
+   * "Else the tail": when nothing has placed the read position
    * in this session's file yet — the resume scan failed or ran out of time —
    * start from its end rather than its first byte, where an earlier run of
    * the same goal may have been met. A position already placed is kept, so a
@@ -306,11 +300,6 @@ export class ClaudeGoalTranscript {
       this.path = undefined;
     }
   }
-}
-
-function isMissing(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 interface ScanResult {

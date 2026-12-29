@@ -1,5 +1,5 @@
 /**
- * Temporary boxes for agent chats (Ephemeral AI VMs spec §13) — the daemon side of the box MCP
+ * Temporary boxes for agent chats — the daemon side of the box MCP
  * tools: the ownership rule, and every operation the tools reach through `DaemonApi` and the
  * temporary-box routes (`./routes.ts`).
  *
@@ -37,6 +37,7 @@ import { PassThrough, Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import {
+  headChars,
   isBoxKind,
   isBoxProviderId,
   TEMPORARY_BOX_MAX_LIFETIME_MINUTES,
@@ -51,7 +52,10 @@ import {
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
+import { isRecord } from "@orquester/config/json";
 
+import { errorText } from "../../error-text.ts";
+import { isInside } from "../../path-probes.ts";
 import type { BoxConnection, BoxHub, BoxProcess, BoxRegistry } from "../contracts.ts";
 import { BoxFsUnavailableError } from "../remote/fs/errors.ts";
 import { locateProjectFs, type BoxProjectFs, type ProjectFsLocation } from "../remote/fs/project-fs.ts";
@@ -126,7 +130,7 @@ const NOT_FOUND = refuse(404, "BOX_NOT_FOUND", "No temporary box of this chat ha
 const MAX_MESSAGE_CHARS = 600;
 
 function clip(text: string, max = MAX_MESSAGE_CHARS): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  return text.length <= max ? text : `${headChars(text, max - 1)}…`;
 }
 
 /** An error's name and code only, for logs: messages can quote paths or provider text. */
@@ -391,7 +395,7 @@ export async function insideGitMetadata(projectRoot: string, requested: string, 
   let adding = gitDirEntry(basename(resolved)) ?? gitDirEntry(boxBasename(requested));
   for (let dir = dirname(resolved); ; dir = dirname(dir), adding = null) {
     if (await looksLikeGitDir(dir, fs, adding)) return true;
-    if (dir === projectRoot || dirname(dir) === dir || relative(projectRoot, dir).startsWith("..")) return false;
+    if (dir === projectRoot || dirname(dir) === dir || !isInside(projectRoot, dir)) return false;
   }
 }
 
@@ -465,8 +469,6 @@ interface Job {
   startedAt: string | null;
   finishedAt: string | null;
   lost: string | null;
-  /** Whether the box's buffer was released after the exit was seen. */
-  released: boolean;
   /** Woken on every output chunk and on the exit. */
   readonly waiters: Set<() => void>;
   /** Undoes the current process's listeners and any reconnect subscription. */
@@ -495,6 +497,8 @@ export class TemporaryBoxTools {
   private readonly projectForwards = new Map<string, Map<number, Promise<ProjectBoxForward>>>();
   /** Box cleanups in flight (a destroy and its change event both ask for one). */
   private readonly closing = new Map<string, Promise<void>>();
+  /** The job recoveries under way, by `<boxId>|<jobId>`. */
+  private readonly recoveries = new Map<string, Promise<BoxOutcome<Job>>>();
   /** Per project box: download staging paths it could not remove, retried when it reconnects or is used again, dropped when it is destroyed ({@link leaveStaging}). */
   private readonly leftStaging = new Map<string, { fs: BoxProjectFs; paths: Set<string>; unsubscribe: () => void }>();
   private readonly clock: TemporaryBoxClock;
@@ -554,7 +558,7 @@ export class TemporaryBoxTools {
   }
 
   /**
-   * A chat closed (spec §13.3): destroy every temporary box it created and has not destroyed yet,
+   * A chat closed: destroy every temporary box it created and has not destroyed yet,
    * with reason `chat-closed`. Never throws; failures are logged (the box shows `destroy-failed`).
    */
   chatClosed(threadId: string): void {
@@ -734,7 +738,7 @@ export class TemporaryBoxTools {
     if (!found.ok) return found;
     let job = this.jobs.get(jobId);
     if (job && job.boxId !== boxId) job = undefined;
-    if (!job) {
+    if (!job || this.recoveries.has(`${boxId}|${jobId}`)) {
       const recovered = await this.recoverJob(boxId, jobId);
       if (!recovered.ok) return recovered;
       job = recovered.value;
@@ -767,14 +771,16 @@ export class TemporaryBoxTools {
       if (stats.isFile()) {
         const source = createReadStream(local.value);
         abortWith(options.signal, () => source.destroy(new Error("cancelled")));
-        await connection.writeFile(remote, source.pipe(counter.stream), { mkdirs: true, mode: stats.mode & 0o777 });
+        await relay(source, counter.stream, connection.writeFile(remote, counter.stream, { mkdirs: true, mode: stats.mode & 0o777 }));
         return done({ kind: "file", bytes: counter.bytes(), localPath: local.value, remotePath: remote });
       }
       if (stats.isDirectory()) {
         // The directory's CONTENTS: unpacked into `remote`, which becomes the copy.
         // COPYFILE_DISABLE: macOS bsdtar would add AppleDouble `._*` entries for extended attributes.
         const tar = spawn("tar", ["-cf", "-", "-C", local.value, "."], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, COPYFILE_DISABLE: "1" } });
-        const exited = processExit(tar);
+        const exited = tarExit(tar, tar.stderr, "close");
+        // One that did not start may have no streams: its error is the answer.
+        if (tar.pid === undefined) await exited;
         abortWith(options.signal, () => tar.kill("SIGTERM"));
         try {
           await connection.writeTar(remote, tar.stdout.pipe(counter.stream));
@@ -790,7 +796,7 @@ export class TemporaryBoxTools {
       return refuse(400, "INVALID_ARGUMENT", "local_path must be a file or a directory.");
     } catch (error) {
       if (options.signal?.aborted) return refuse(499, "CANCELLED", "The upload was cancelled; the box may hold part of it.");
-      return refuse(502, "BOX_TRANSFER_FAILED", `The upload failed: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The upload failed: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -820,7 +826,7 @@ export class TemporaryBoxTools {
     try {
       remoteStat = await connection.request("fs.stat", { path: remote }, { ...(options.signal ? { signal: options.signal } : {}) });
     } catch (error) {
-      return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read remote_path: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read remote_path: ${clip(errorText(error), 300)}`);
     }
     if (remoteStat === null) return refuse(404, "NOT_FOUND", `Nothing at remote_path ${clip(remote, 200)} in the box.`);
     if (remoteStat.kind !== "file" && remoteStat.kind !== "dir") return refuse(400, "INVALID_ARGUMENT", "remote_path must be a file or a directory.");
@@ -851,7 +857,12 @@ export class TemporaryBoxTools {
       // Unpacked by the host's tar into a fresh, private directory (tar refuses members that climb
       // out with `..` or absolute names, and links cannot redirect writes into existing paths there).
       const tar = spawn("tar", ["-xf", "-", "-C", staging, "--no-same-owner"], { stdio: ["pipe", "ignore", "pipe"] });
-      const exited = processExit(tar);
+      const exited = tarExit(tar, tar.stderr, "close");
+      if (tar.pid === undefined) {
+        // One that did not start may have no streams: its error is the answer.
+        source.destroy();
+        await exited;
+      }
       // Tar may stop at its end markers before the box finishes the stream. Keep reading and
       // counting that tail: a later box error or an oversized stream must still fail the download.
       const input = new PassThrough();
@@ -904,14 +915,14 @@ export class TemporaryBoxTools {
     } catch (error) {
       if (options.signal?.aborted) return refuse(499, "CANCELLED", "The download was cancelled; nothing was written.");
       if (counter.over()) return refuse(413, "TOO_LARGE", `The download is over ${BOX_DOWNLOAD_MAX_BYTES / 1024 ** 3} GiB; pack or split it in the box first.`);
-      return refuse(502, "BOX_TRANSFER_FAILED", `The download failed: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The download failed: ${clip(errorText(error), 300)}`);
     } finally {
       if (staging !== null) await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
   /**
-   * `show_image` in a box chat (design 2026-11-10 §9.3): one regular file of the calling chat's OWN
+   * `show_image` in a box chat: one regular file of the calling chat's OWN
    * project box — never a temporary box or another project's — as the agent there names it
    * (absolute, or from the box user's home), symlinks followed inside the box, read whole up to
    * `maxBytes`. Nothing is written anywhere; what the bytes are is the caller's to check.
@@ -949,7 +960,7 @@ export class TemporaryBoxTools {
       return done({ bytes: Buffer.concat(chunks) });
     } catch (error) {
       if (options.signal?.aborted) return refuse(499, "CANCELLED", "The call was cancelled.");
-      return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read the file: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read the file: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1039,7 +1050,7 @@ export class TemporaryBoxTools {
       if (error instanceof ProjectBoxForwardError && error.code === "PROJECT_BOX_NOT_CONNECTED") {
         return refuse(409, "BOX_NOT_READY", "This chat's project runs in a box of its own, which is not connected right now (reconnecting…): the port could not be forwarded into it. Try again shortly.");
       }
-      return refuse(502, "BOX_FORWARD_FAILED", `The port could not be opened in this chat's project box: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_FORWARD_FAILED", `The port could not be opened in this chat's project box: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1068,7 +1079,7 @@ export class TemporaryBoxTools {
       const still = this.stillForwardable(principal, boxId);
       return still.ok ? done({ hostPort: open.hostPort, boxPort: open.boxPort }) : still;
     } catch (error) {
-      return refuse(502, "BOX_FORWARD_FAILED", `The port could not be forwarded: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_FORWARD_FAILED", `The port could not be forwarded: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1195,7 +1206,7 @@ export class TemporaryBoxTools {
           ...(os === "darwin" ? { env: { COPYFILE_DISABLE: "1" } } : {})
         });
         tar.stdin.end();
-        const exited = boxProcessExit(tar);
+        const exited = tarExit(tar, tar.stderr, "exit");
         abortWith(signal, () => {
           tar.kill("SIGTERM");
           counter.stream.destroy(new Error("cancelled"));
@@ -1220,7 +1231,7 @@ export class TemporaryBoxTools {
     } catch (error) {
       if (error instanceof BoxFsUnavailableError) return projectBoxRefusal(error);
       if (!fs.connection.connected) return projectBoxRefusal(fs.notConnected());
-      return refuse(502, "BOX_TRANSFER_FAILED", `The upload failed: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The upload failed: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1269,7 +1280,7 @@ export class TemporaryBoxTools {
       try {
         remoteStat = await connection.request("fs.stat", { path: remote }, { ...(signal ? { signal } : {}) });
       } catch (error) {
-        return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read remote_path: ${clip(transferMessage(error), 300)}`);
+        return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read remote_path: ${clip(errorText(error), 300)}`);
       }
       if (remoteStat === null) return refuse(404, "NOT_FOUND", `Nothing at remote_path ${clip(remote, 200)} in the box.`);
       if (remoteStat.kind !== "file" && remoteStat.kind !== "dir") return refuse(400, "INVALID_ARGUMENT", "remote_path must be a file or a directory.");
@@ -1310,7 +1321,7 @@ export class TemporaryBoxTools {
       if (counter.over()) return refuse(413, "TOO_LARGE", `The download is over ${BOX_DOWNLOAD_MAX_BYTES / 1024 ** 3} GiB; pack or split it in the box first.`);
       if (error instanceof BoxFsUnavailableError) return projectBoxRefusal(error);
       if (!fs.connection.connected) return projectBoxRefusal(fs.notConnected());
-      return refuse(502, "BOX_TRANSFER_FAILED", `The download failed: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The download failed: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1398,7 +1409,7 @@ export class TemporaryBoxTools {
     try {
       process = connection.exec({ command: argv.command, args: argv.args, cwd });
     } catch (error) {
-      return refuse(502, "BOX_EXEC_FAILED", `The command could not be started: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_EXEC_FAILED", `The command could not be started: ${clip(errorText(error), 300)}`);
     }
     // A process error after the answer must never be an unhandled 'error' event.
     process.on("error", ignore);
@@ -1425,24 +1436,18 @@ export class TemporaryBoxTools {
     const ended = await new Promise<{ code: number | null; signal: string | null } | { error: Error }>((resolve) => {
       let exit: { code: number | null; signal: string | null } | null = null;
       let open = 2;
-      let settled = false;
-      const settle = (value: { code: number | null; signal: string | null } | { error: Error }): void => {
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      };
       const streamEnded = (): void => {
         open -= 1;
-        if (open === 0 && exit) settle(exit);
+        if (open === 0 && exit) resolve(exit);
       };
       process.stdout.once("end", streamEnded);
       process.stderr.once("end", streamEnded);
-      process.once("error", (error) => settle({ error }));
+      process.once("error", (error) => resolve({ error }));
       process.once("exit", (code, exitSignal) => {
         exit = { code, signal: exitSignal };
-        if (open === 0) return settle(exit);
+        if (open === 0) return resolve(exit);
         // Output streams that never end must not hold the answer.
-        timers.push(this.clock.setTimer(() => settle(exit!), OUTPUT_DRAIN_MS));
+        timers.push(this.clock.setTimer(() => resolve(exit!), OUTPUT_DRAIN_MS));
       });
     });
     for (const timer of timers) this.clock.clearTimer(timer);
@@ -1470,7 +1475,7 @@ export class TemporaryBoxTools {
     try {
       process = connection.exec({ command: argv.command, args: argv.args, cwd, detach: { procId: jobId } });
     } catch (error) {
-      return refuse(502, "BOX_EXEC_FAILED", `The job could not be started: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_EXEC_FAILED", `The job could not be started: ${clip(errorText(error), 300)}`);
     }
     const startedAt = new Date(this.clock.now()).toISOString();
     const job: Job = {
@@ -1484,10 +1489,11 @@ export class TemporaryBoxTools {
       startedAt,
       finishedAt: null,
       lost: null,
-      released: false,
       waiters: new Set(),
       detach: () => {}
     };
+    // Held from here on: starts made meanwhile count it, and it is lost with its box like any other.
+    this.jobs.set(jobId, job);
     // The spawn report (or an immediate failure) decides the answer; a box that never reports one is
     // taken as started after a deadline (the job then shows what happened).
     const failure = await new Promise<Error | null>((resolve) => {
@@ -1510,9 +1516,9 @@ export class TemporaryBoxTools {
     });
     if (failure) {
       job.detach();
+      this.jobs.delete(jobId);
       return refuse(502, "BOX_EXEC_FAILED", `${argv.command} could not be started in the box: ${clip(failure.message, 300)}`);
     }
-    this.jobs.set(jobId, job);
     return done({ background: true, shell, jobId, startedAt });
   }
 
@@ -1555,7 +1561,7 @@ export class TemporaryBoxTools {
           this.follow(job, connection, connection.attach(job.jobId, job.received));
         } catch (error) {
           job.running = false;
-          job.lost = `The box reconnected, but the job could not be followed again: ${clip(transferMessage(error), 300)}`;
+          job.lost = `The box reconnected, but the job could not be followed again: ${clip(errorText(error), 300)}`;
           wake(job);
         }
       });
@@ -1581,15 +1587,23 @@ export class TemporaryBoxTools {
 
   /** The box's buffer of a finished job is freed once its exit is seen here (its tail stays on the host). */
   private releaseJob(job: Job, connection: BoxConnection): void {
-    if (job.released) return;
-    job.released = true;
     void connection.request("proc.release", { procId: job.jobId }).catch((error: unknown) => {
       this.deps.logger?.warn?.("boxes: a finished job's buffer could not be released", errorName(error));
     });
   }
 
+  /** {@link attachAgain}; concurrent calls for one job share one recovery. */
+  private recoverJob(boxId: string, jobId: string): Promise<BoxOutcome<Job>> {
+    const key = `${boxId}|${jobId}`;
+    const running = this.recoveries.get(key);
+    if (running) return running;
+    const recovery = this.attachAgain(boxId, jobId).finally(() => this.recoveries.delete(key));
+    this.recoveries.set(key, recovery);
+    return recovery;
+  }
+
   /** A job the box runs but this daemon does not follow (it restarted): followed again from the box's buffer. */
-  private async recoverJob(boxId: string, jobId: string): Promise<BoxOutcome<Job>> {
+  private async attachAgain(boxId: string, jobId: string): Promise<BoxOutcome<Job>> {
     const unknown = refuse(404, "JOB_NOT_FOUND", "No background job with that id in this box (a job's record ends when the box is destroyed).");
     if (!/^job-[A-Za-z0-9-]{1,80}$/.test(jobId)) return unknown;
     const connection = this.connection?.hub.get(boxId);
@@ -1598,7 +1612,7 @@ export class TemporaryBoxTools {
     try {
       info = (await connection.request("proc.list", {})).find((proc) => proc.procId === jobId);
     } catch (error) {
-      return refuse(502, "BOX_EXEC_FAILED", `The box could not list its jobs: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_EXEC_FAILED", `The box could not list its jobs: ${clip(errorText(error), 300)}`);
     }
     if (!info) return unknown;
     const from = Math.max(info.bufferStart, info.outputBytes - JOB_OUTPUT_TAIL_BYTES);
@@ -1607,13 +1621,13 @@ export class TemporaryBoxTools {
       boxId,
       tail: new OutputTail(JOB_OUTPUT_TAIL_BYTES),
       received: from,
-      running: info.running,
+      // Until its exit is seen here, behind the replayed output.
+      running: true,
       exitCode: info.exitCode,
       signal: info.signal,
       startedAt: null,
       finishedAt: null,
       lost: null,
-      released: false,
       waiters: new Set(),
       detach: () => {}
     };
@@ -1621,14 +1635,14 @@ export class TemporaryBoxTools {
     try {
       process = connection.attach(jobId, from);
     } catch (error) {
-      return refuse(502, "BOX_EXEC_FAILED", `The job could not be followed again: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_EXEC_FAILED", `The job could not be followed again: ${clip(errorText(error), 300)}`);
     }
     // Output before `from` is no longer in the box's buffer or was beyond the kept tail.
     job.tail.total = from;
     this.follow(job, connection, process);
     this.jobs.set(jobId, job);
-    // The buffered output replays first: wait for it (bounded) so this answer shows it.
-    await this.waitFor(job, () => job.received >= info.outputBytes || !job.running, JOB_REPLAY_MS, undefined);
+    // The buffered output replays first, then a finished job's exit: wait for them (bounded) so this answer shows them.
+    await this.waitFor(job, () => !job.running || (info.running && job.received >= info.outputBytes), JOB_REPLAY_MS, undefined);
     return done(job);
   }
 
@@ -1671,15 +1685,8 @@ export class TemporaryBoxTools {
   }
 
   private async cleanUpBox(boxId: string): Promise<void> {
-    for (const [jobId, job] of this.jobs) {
-      if (job.boxId !== boxId) continue;
-      job.detach();
-      if (job.running) {
-        job.running = false;
-        job.lost = "The box was destroyed.";
-      }
-      wake(job);
-      this.jobs.delete(jobId);
+    for (const job of this.jobs.values()) {
+      if (job.boxId === boxId) this.forgetJob(job, "The box was destroyed.");
     }
     const perBox = this.forwards.get(boxId) ?? new Map();
     this.forwards.delete(boxId);
@@ -1696,10 +1703,20 @@ export class TemporaryBoxTools {
     );
   }
 
+  /** Stop following a job and answer whoever waits for it; `lost` says why, unless it had ended. */
+  private forgetJob(job: Job, lost: string): void {
+    job.detach();
+    if (job.running) {
+      job.running = false;
+      job.lost = lost;
+    }
+    wake(job);
+    this.jobs.delete(job.jobId);
+  }
+
   private async closeEverything(): Promise<void> {
     const boxIds = new Set([...this.forwards.keys(), ...this.projectForwards.keys(), ...[...this.jobs.values()].map((job) => job.boxId)]);
-    for (const job of this.jobs.values()) job.detach();
-    this.jobs.clear();
+    for (const job of this.jobs.values()) this.forgetJob(job, JOB_UNFOLLOWED);
     await Promise.all([...boxIds].map((boxId) => this.boxGone(boxId)));
   }
 
@@ -1738,6 +1755,9 @@ export class TemporaryBoxTools {
 
 const ignore = (): void => {};
 
+/** Why a job ended here when the box tools closed. */
+const JOB_UNFOLLOWED = "The daemon stopped following the job (the box tools were turned off, or the daemon is stopping); it may still be running in its box.";
+
 function jobSnapshot(job: Job): BoxJobOutput {
   return {
     jobId: job.jobId,
@@ -1770,7 +1790,7 @@ function notReadyMessage(box: BoxSummary): string {
 
 /** The create body, validated, or the reason it is refused. */
 function parseCreateRequest(body: unknown): CreateTemporaryBoxRequest | string {
-  if (body === null || typeof body !== "object" || Array.isArray(body)) return "The body must be an object.";
+  if (!isRecord(body)) return "The body must be an object.";
   const b = body as Record<string, unknown>;
   if (!isBoxKind(b.kind)) return "kind is not a box kind.";
   if (!isBoxProviderId(b.provider)) return "provider is not a box provider.";
@@ -1818,19 +1838,27 @@ function abortWith(signal: AbortSignal | undefined, fn: () => void): void {
   else signal.addEventListener("abort", fn, { once: true });
 }
 
-/** A child's exit code and the end of its stderr (for the message). */
-function processExit(child: ReturnType<typeof spawn>): Promise<{ code: number | null; stderr: string }> {
+/**
+ * A `tar`'s exit code and the start of its stderr (for the message). `ended` is the event that ends it: a child's `close`, a
+ * box process's `exit` (a link drop ends that one with SIGHUP).
+ */
+function tarExit(
+  tar: { once(event: string, listener: (...args: any[]) => void): unknown },
+  stderr: Readable | undefined,
+  ended: "close" | "exit"
+): Promise<{ code: number | null; stderr: string }> {
   const exited = new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-    const stderr: Buffer[] = [];
+    const chunks: Buffer[] = [];
     let held = 0;
-    child.stderr?.on("data", (chunk: Buffer) => {
+    stderr?.on("data", (chunk: Buffer | string) => {
       if (held < 4096) {
-        stderr.push(chunk);
-        held += chunk.length;
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        chunks.push(bytes);
+        held += bytes.length;
       }
     });
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, stderr: Buffer.concat(stderr).toString("utf8").trim() }));
+    tar.once("error", reject);
+    tar.once(ended, (code: number | null) => resolve({ code, stderr: Buffer.concat(chunks).toString("utf8").trim() }));
   });
   // Awaited later, after the stream it feeds: a spawn failure meanwhile must not be an unhandled rejection.
   exited.catch(() => undefined);
@@ -1854,25 +1882,6 @@ async function relay(source: Readable, through: Transform, write: Promise<void>)
   }
 }
 
-/** A box process's exit (a link drop ends it with SIGHUP) and the start of its stderr (for the message). */
-function boxProcessExit(process: BoxProcess): Promise<{ code: number | null; stderr: string }> {
-  const exited = new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-    const stderr: Buffer[] = [];
-    let held = 0;
-    process.stderr.on("data", (chunk: Buffer | string) => {
-      if (held < 4096) {
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        stderr.push(bytes);
-        held += bytes.length;
-      }
-    });
-    process.once("error", reject);
-    process.once("exit", (code) => resolve({ code, stderr: Buffer.concat(stderr).toString("utf8").trim() }));
-  });
-  exited.catch(() => undefined);
-  return exited;
-}
-
 /** The project box cannot be reached: the refusal names the chat's project box, not the temporary one. */
 function projectBoxRefusal(error: BoxFsUnavailableError): { ok: false; code: string; message: string; status: number } {
   return refuse(error.status, error.code, `This chat's project lives in its own box (${error.boxId}). ${error.message}`);
@@ -1881,9 +1890,4 @@ function projectBoxRefusal(error: BoxFsUnavailableError): { ok: false; code: str
 /** The URL of a loopback port (the host's or a box's, depending on where it is opened). */
 function loopbackUrl(port: number): string {
   return `http://127.0.0.1:${port}/`;
-}
-
-/** A transfer error's message (the box's or a stream's), without anything that is not text. */
-function transferMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

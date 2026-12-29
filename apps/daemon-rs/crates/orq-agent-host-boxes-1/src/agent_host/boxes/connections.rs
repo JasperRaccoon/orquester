@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/boxes/connections.ts
 //!
 //! Agent host: one `BoxConnection` per box, over the box's local relay socket (`connect_box_relay(socket_path, { box_id })`,
-//! `boxes/client/`; spec 2026-10-19 §8.5). A connection object stays valid across reconnects (the relay reconnects itself after a daemon
+//! `boxes/client/`). A connection object stays valid across reconnects (the relay reconnects itself after a daemon
 //! restart), so it is opened once per box and shared by every thread, probe and checkpoint that runs there.
 //!
 //! The connector is injected: production passes `connect_box_relay`, tests pass `local_box_connection()`.
@@ -24,8 +24,6 @@ pub const BOX_CONNECT_DEADLINE_MS: i64 = 60_000;
 /// [`wait_box_connected`]'s options.
 #[derive(Clone, Default)]
 pub struct WaitBoxConnectedOptions {
-    /// Default [`BOX_CONNECT_DEADLINE_MS`].
-    pub timeout_ms: Option<i64>,
     pub signal: Option<AbortSignal>,
 }
 
@@ -37,7 +35,7 @@ pub async fn wait_box_connected(connection: &Rc<dyn BoxConnection>, options: Wai
     let not_connected = |message: &str| Error::from(BoxLaunchError::new(BoxLaunchErrorCode::BoxNotConnected, message));
     // The first outcome counts.
     let outcome: Deferred<Result<()>> = Deferred::new();
-    let timer = set_timeout(options.timeout_ms.unwrap_or(BOX_CONNECT_DEADLINE_MS), {
+    let timer = set_timeout(BOX_CONNECT_DEADLINE_MS, {
         let (outcome, late) = (
             outcome.clone(),
             not_connected(
@@ -123,11 +121,6 @@ impl BoxConnectionPool {
         })
         .detach();
         entry
-    }
-    /// Already-opened connections, for the host's teardown.
-    pub async fn opened(&self) -> Vec<Rc<dyn BoxConnection>> {
-        let entries: Vec<_> = self.entries.borrow().values().cloned().collect();
-        rt::promise::all_settled(entries).await.into_iter().filter_map(Result::ok).collect()
     }
 }
 

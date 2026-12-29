@@ -7,13 +7,12 @@ use orq_config_3::config_pkg::RuntimePlatform;
 use rt::LocalBoxFuture;
 use rt::console::Logger;
 use rt::process::Signal;
-use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 /// `Stopped`: never started, or intentionally stopped. `Starting`: a spawn is in flight and readiness has not been reached.
 /// `Healthy`: adopted, the socket answers with our token and the gate is open. `Foreign`: something else owns the socket and
-/// rejects our token (§3.1 case 4); we log, and never kill or adopt. `Error`: latched after five failed respawns, or a failed
-/// restart.
+/// rejects our token; we log, and never kill or adopt. `Error`: latched after five failed respawns, or while a
+/// live host cannot be stopped or accounted for.
 pub use orq_api_agent_chat_13::api_pkg::agent_chat::AgentHostStatusState as AgentHostState;
 
 /// What an authenticated `GET /health` came to.
@@ -29,13 +28,6 @@ pub enum ProbeOutcome {
     Unreachable,
 }
 impl ProbeOutcome {
-    /// The health of an `ok` outcome.
-    pub fn health(&self) -> Option<&AgentHostHealthResponse> {
-        match self {
-            Self::Healthy { health } => Some(health),
-            _ => None,
-        }
-    }
     /// `outcome.ok`.
     pub fn is_ok(&self) -> bool {
         matches!(self, Self::Healthy { .. })
@@ -72,11 +64,8 @@ pub struct NewServiceSessionOptions {
 pub trait SupervisorTmux {
     /// False only when the session (or the server) is gone; an error when tmux cannot tell.
     async fn has_service_session(&self, name: &str) -> rt::Result<bool>;
-    /// The live service sessions whose names start with `prefix`; an error when tmux cannot tell. `Ok(None)`: not implemented, and
-    /// a registry the daemon cannot read is then checked one generation at a time.
-    async fn list_service_sessions(&self, _prefix: &str) -> rt::Result<Option<Vec<String>>> {
-        Ok(None)
-    }
+    /// The live service sessions whose names start with `prefix`; an error when tmux cannot tell.
+    async fn list_service_sessions(&self, prefix: &str) -> rt::Result<Vec<String>>;
     async fn kill_service_session(&self, name: &str) -> rt::Result<()>;
     async fn new_service_session(&self, opts: NewServiceSessionOptions) -> rt::Result<()>;
 }
@@ -98,25 +87,25 @@ pub type CancelTimer = Rc<dyn Fn()>;
 /// Every side effect of the supervisor. The optional ones change what it does when they are absent.
 #[derive(Clone)]
 pub struct SupervisorAdapters {
-    /// Authenticated `GET /health` on the socket of host `generation` (spec 2026-11-01 P2.2; 0 = the legacy names), through
+    /// Authenticated `GET /health` on the socket of host `generation` (0 = the legacy names), through
     /// [`AgentHostSupervisor::client_for`](super::AgentHostSupervisor::client_for).
     pub probe: Rc<dyn Fn(i64) -> LocalBoxFuture<'static, ProbeOutcome>>,
-    /// Ask host `generation` to write continuation markers and drain (§3.3, §6.3).
+    /// Ask host `generation` to write continuation markers and drain.
     pub request_stop: Rc<dyn Fn(i64) -> LocalBoxFuture<'static, rt::Result<()>>>,
-    /// Host updates (P2.3 R18): `POST /retire` on host `generation` → the threads it keeps. `None` when the host predates the
+    /// Host updates: `POST /retire` on host `generation` → the threads it keeps. `None` when the host predates the
     /// route (its route-miss 404); an error on any other failure. Bounded. Without it the supervisor never retires a host: every
     /// update is a Phase 1 restart.
     pub request_retire: Option<Rc<dyn Fn(i64) -> LocalBoxFuture<'static, rt::Result<Option<Vec<String>>>>>>,
-    /// P2.3 R21: `POST /unretire`: undo a retire whose replacement failed. Bounded.
+    /// `POST /unretire`: undo a retire whose replacement failed. Bounded.
     pub request_unretire: Option<Rc<dyn Fn(i64) -> LocalBoxFuture<'static, rt::Result<()>>>>,
-    /// P2.3 R17: `POST /threads/:id/adopt` on host `generation`: `(generation, thread_id)`. Bounded; an error is retried.
+    /// `POST /threads/:id/adopt` on host `generation`: `(generation, thread_id)`. Bounded; an error is retried.
     pub request_adopt: Option<Rc<dyn Fn(i64, String) -> LocalBoxFuture<'static, rt::Result<AdoptOutcome>>>>,
-    /// Agent goals §5.7: `POST /goals/hold`: a deploy's drain is blocked, so ask the host to hold every continuing goal between two
+    /// `POST /goals/hold`: a deploy's drain is blocked, so ask the host to hold every continuing goal between two
     /// of its turns. Each call renews a lease the host drops `GOAL_HOLD_LEASE_MS` after the last one. Every thread the host holds
     /// after the request, or `None` when the host predates the route (its route-miss 404). Must be bounded. Never awaited by a
-    /// transition: one request at a time, the next evaluation asks again. Without it the drain waits as it did before §5.7.
+    /// transition: one request at a time, the next evaluation asks again. Without it the drain waits as it did before the goal hold.
     pub request_hold_goals: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, rt::Result<Option<Vec<String>>>>>>,
-    /// Agent goals §5.7, a host that predates `POST /goals/hold`: one blocking thread's running turn, read off the host's own
+    /// A host that predates `POST /goals/hold`: one blocking thread's running turn, read off the host's own
     /// snapshot (`GET /threads/:id/thread`). `None` when it cannot be read. Bounded.
     pub inspect_legacy_goal_turn: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<Option<LegacyGoalTurn>>>>>,
     /// The chat adapter the daemon's own tab record names for a thread, or `None` when it cannot tell. A cheap pre-filter for the
@@ -124,7 +113,7 @@ pub struct SupervisorAdapters {
     pub thread_adapter: Option<Rc<dyn Fn(&str) -> Option<String>>>,
     /// `POST /threads/:id/session/stop` on the host. Bounded.
     pub stop_thread_session: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<()>>>>,
-    /// `POST /goals/resume-sessions` (agent goals §5.7): resume these threads' provider sessions WITHOUT a turn. The threads the
+    /// `POST /goals/resume-sessions`: resume these threads' provider sessions WITHOUT a turn. The threads the
     /// host took, or `None` when it predates the route. Bounded.
     pub resume_goal_sessions: Option<Rc<dyn Fn(Vec<String>) -> LocalBoxFuture<'static, rt::Result<Option<Vec<String>>>>>>,
     /// `None` on a host without a usable tmux: the host then dies with the daemon.
@@ -134,13 +123,13 @@ pub struct SupervisorAdapters {
     pub now: Rc<dyn Fn() -> i64>,
     pub sleep: Rc<dyn Fn(i64) -> LocalBoxFuture<'static, ()>>,
     /// Run the function once after `ms`; the returned one cancels it. Defaults to an unref'd `set_timeout`. For deadlines that must
-    /// fire without a health tick: the update grace (spec 2026-11-01 P1.4 R12).
+    /// fire without a health tick: the update grace.
     pub set_timer: Option<Rc<dyn Fn(i64, Box<dyn FnOnce()>) -> CancelTimer>>,
-    /// The host reported a NEW `providers_revision`: its own background / session-start refresh changed a snapshot (§4.6.4). The
+    /// The host reported a NEW `providers_revision`: its own background / session-start refresh changed a snapshot. The
     /// daemon raises the coarse `agent.providers.changed` from here; without it a client keeps a stale catalog after a CLI upgrade
     /// or an expired login until a page reload.
     pub on_providers_revision: Option<Rc<dyn Fn()>>,
-    /// The daemon's OWN view of which threads have live background work: the `background_liveness` its §6.4 summary poll reads per
+    /// The daemon's OWN view of which threads have live background work: the `background_liveness` its summary poll reads per
     /// thread. It is unioned with the host's `background_work_thread_ids`, so a host from before that field is still drained only
     /// once its fleets are done. `None` means "not known yet", which holds such a host; no reader at all means "none".
     pub background_work_thread_ids: Option<Rc<dyn Fn() -> Option<Vec<String>>>>,
@@ -182,7 +171,7 @@ impl SupervisorAdapters {
     }
 }
 
-/// Agent goals §5.7 on a host from before the goal hold: one blocking thread's running turn, as that host's own snapshot records it.
+/// On a host from before the goal hold: one blocking thread's running turn, as that host's own snapshot records it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LegacyGoalTurn {
     /// A Codex goal's continuation: a Codex thread whose running turn AND the turn before it had no user message behind them (turns
@@ -203,7 +192,7 @@ pub struct SupervisorOptions {
     pub token_path: String,
     /// cwd for the host process.
     pub cwd: String,
-    /// The explicit launch environment (§3.1/§8: never a spread of the daemon's own; [`build_agent_host_env`]).
+    /// The explicit launch environment (never a spread of the daemon's own; [`build_agent_host_env`]).
     ///
     /// [`build_agent_host_env`]: super::build_agent_host_env
     pub env: IndexMap<String, String>,
@@ -211,12 +200,10 @@ pub struct SupervisorOptions {
     pub node_bin: String,
     pub adapters: SupervisorAdapters,
     /// The stamp of the agent-host code in the DAEMON's checkout (`support/code_stamp`). A healthy host reporting a different known
-    /// stamp is a §3.1 case-3 drain-restart exactly like a protocol mismatch.
+    /// stamp is a case-3 drain-restart exactly like a protocol mismatch.
     pub code_stamp: Option<String>,
     /// [`PENDING_WAKE_DRAIN_CAP_MS`](super::PENDING_WAKE_DRAIN_CAP_MS) unless set: how long one pending wake holds a drain.
     pub pending_wake_cap_ms: Option<i64>,
-    /// [`BACKGROUND_END_GRACE_MS`](super::BACKGROUND_END_GRACE_MS) unless set: the older host's grace after background work ends.
-    pub background_end_grace_ms: Option<i64>,
     /// The platform the host sockets are named for (`agent_host_socket_path`); the daemon's own unless set. Generation 0's socket
     /// is the one `env` already names.
     pub platform: Option<RuntimePlatform>,
@@ -226,13 +213,11 @@ pub struct SupervisorOptions {
 }
 
 /// The primary host as supervised ([`AgentHostSupervisor::status`](super::AgentHostSupervisor::status)).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentHostStatus {
     pub state: AgentHostState,
     pub host_instance_id: Option<String>,
-    pub protocol_version: Option<i64>,
-    /// True while a version-mismatch host is adopted and waiting to drain (§3.1 case 3).
+    /// True while a version-mismatch host is adopted and waiting to drain.
     pub pending_version_restart: bool,
     pub pid: Option<i64>,
     pub reason: Option<String>,
@@ -255,7 +240,7 @@ pub struct AgentHostEnvInput {
     pub npm_config_prefix: Option<String>,
     pub appdir: String,
     pub socket_path: String,
-    /// The DAEMON's own unix socket, which the host calls back on for session tools (design 2026-10-14 §1.1). Without it the host
+    /// The DAEMON's own unix socket, which the host calls back on for session tools. Without it the host
     /// falls back to the appdir's default socket path.
     pub daemon_socket_path: Option<String>,
 }

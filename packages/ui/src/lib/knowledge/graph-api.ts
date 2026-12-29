@@ -1,5 +1,5 @@
 /**
- * Knowledge Graph — the client as ONE graph's (multiple graphs spec, "Knowledge tab"): every
+ * Knowledge Graph — the client as ONE graph's: every
  * knowledge call the Knowledge tab makes is for the graph it shows. The tab's views and the
  * knowledge store call the same methods they always did; this names the graph on each
  * (`?graph=`), so nothing below the tab's root knows there are several.

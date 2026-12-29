@@ -1,6 +1,6 @@
 /**
- * Agent host — the thread index's SQLite driver and file lifecycle (design
- * 2026-09-23 "thread index and lazy boot", §C, invariants 1, 5 and 8).
+ * Agent host — the thread index's
+ * SQLite driver and file lifecycle.
  *
  * **The driver is resolved exactly once, when this module loads** — never
  * lazily later. AGENTS.md forbids a lazy dynamic `import()` anywhere under
@@ -10,12 +10,12 @@
  * and the index runs unavailable (history 503, search `indexed: false`) rather
  * than failing anything else.
  *
- * The file is a cache (invariant 1): whatever is wrong with it — another
+ * The file is a cache: whatever is wrong with it — another
  * schema version, a failed `quick_check`, not a database at all — is fixed by
  * deleting it (plus `-wal`/`-shm`) and starting empty; the boot catch-up then
  * re-derives every thread from its log. It holds the full text of every
- * conversation, so it is created 0600 and chmodded 0600 on every open
- * (invariant 8). SQLite gives the `-wal`/`-shm` siblings the main file's mode.
+ * conversation, so it is created 0600 and chmodded 0600 on every open.
+ * SQLite gives the `-wal`/`-shm` siblings the main file's mode.
  */
 
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
@@ -24,10 +24,10 @@ import { dirname } from "node:path";
 
 import type BetterSqlite3 from "better-sqlite3";
 
+import { errorText } from "../../error-text.ts";
 import type { AdapterLogger } from "../adapter.ts";
 import {
   INDEX_SCHEMA_VERSION,
-  INDEX_TABLES,
   SCHEMA_STATEMENTS,
   SCHEMA_VERSION_KEY
 } from "./schema.ts";
@@ -85,7 +85,7 @@ function resolveDefaultDriver(): DriverResolution {
       error: null
     };
   } catch (error) {
-    return { driver: null, error: describeError(error) };
+    return { driver: null, error: errorText(error) };
   }
 }
 
@@ -125,7 +125,7 @@ export function openIndexFile(input: {
   } catch (error) {
     logger.warn("agent-host: thread index directory is unusable; running without an index", {
       filePath,
-      error: describeError(error)
+      error: errorText(error)
     });
     return null;
   }
@@ -137,7 +137,7 @@ export function openIndexFile(input: {
     // but it does mean every thread is re-indexed from its log.
     logger.warn("agent-host: thread index is unusable; deleting and rebuilding it", {
       filePath,
-      error: describeError(error)
+      error: errorText(error)
     });
   }
 
@@ -147,7 +147,7 @@ export function openIndexFile(input: {
   } catch (error) {
     logger.warn("agent-host: thread index could not be recreated; running without an index", {
       filePath,
-      error: describeError(error)
+      error: errorText(error)
     });
     return null;
   }
@@ -181,8 +181,6 @@ function openVerified(filePath: string, driver: SqliteDriver): SqliteDatabase {
       createSchema(db);
     } else if (version !== INDEX_SCHEMA_VERSION) {
       throw new Error(`schema version ${version}, expected ${INDEX_SCHEMA_VERSION}`);
-    } else {
-      assertTablesPresent(db);
     }
     for (const suffix of ["-wal", "-shm"]) {
       if (existsSync(`${filePath}${suffix}`)) {
@@ -219,14 +217,6 @@ function readSchemaVersion(db: SqliteDatabase): number | null {
   return version;
 }
 
-function assertTablesPresent(db: SqliteDatabase): void {
-  const tables = tableNames(db);
-  const missing = INDEX_TABLES.filter((name) => !tables.has(name));
-  if (missing.length > 0) {
-    throw new Error(`thread index is missing ${missing.join(", ")}`);
-  }
-}
-
 function tableNames(db: SqliteDatabase): Set<string> {
   const rows = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -252,8 +242,4 @@ function chmodPrivate(path: string): void {
   } catch {
     // Best effort off POSIX; the file was created 0600 anyway.
   }
-}
-
-export function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

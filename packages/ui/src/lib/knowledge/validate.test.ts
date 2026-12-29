@@ -14,8 +14,7 @@ import {
   parseKnowledgeSettings,
   parseKnowledgeStatus
 } from "./validate.ts";
-import { ApiClient } from "../api-client.ts";
-import type { Transporter } from "../transporter.ts";
+import { fakeClient } from "./fake-client.test-helpers.ts";
 
 const entryMeta = (overrides: Record<string, unknown> = {}) => ({
   id: "ke_aaaaaaaaaaaa",
@@ -246,26 +245,20 @@ describe("knowledge wire validation", () => {
   });
 
   it("the client validates the settings, their update's answer and the estimate", async () => {
-    let answer: unknown = null;
-    const transporter = {
-      kind: "fake",
-      request: async () => ({ status: 200, ok: true, data: answer }),
-      openStream: () => ({ close: () => undefined })
-    } as unknown as Transporter;
-    const client = new ApiClient({ id: "c1" } as never, transporter);
+    const { client, answer } = fakeClient();
 
-    answer = { accountId: 5, model: "opus", concurrency: "8" };
+    answer({ accountId: 5, model: "opus", concurrency: "8" });
     assert.deepEqual(await client.getKnowledgeSettings(), { accountPolicy: null, accountId: null, model: "opus", concurrency: 4, relink: true });
     const policy = { ...AUTO, strategy: "fixed" as const, accounts: ["c2"] };
-    answer = { accountPolicy: policy, accountId: "c2", model: null, concurrency: 3, secret: "x" };
+    answer({ accountPolicy: policy, accountId: "c2", model: null, concurrency: 3, secret: "x" });
     assert.deepEqual(await client.updateKnowledgeSettings({ accountPolicy: policy }), { accountPolicy: policy, accountId: "c2", model: null, concurrency: 3, relink: true });
-    answer = "<html>proxy error</html>";
+    answer("<html>proxy error</html>");
     await assert.rejects(client.getKnowledgeSettings(), /knowledge settings this app cannot read/);
     await assert.rejects(client.updateKnowledgeSettings({}), /knowledge settings this app cannot read/);
 
-    answer = { entries: 2, tasks: 9 };
+    answer({ entries: 2, tasks: 9 });
     assert.deepEqual(await client.getKnowledgeRebuildEstimate(), { entries: 2, tasks: 9 });
-    answer = { entries: 2 };
+    answer({ entries: 2 });
     await assert.rejects(client.getKnowledgeRebuildEstimate(), /knowledge rebuild estimate this app cannot read/);
   });
 });

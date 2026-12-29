@@ -1,5 +1,5 @@
 /**
- * Orquester's myKG prompt overlay (spec "Prompt overlay"). myKG reads its
+ * Orquester's myKG prompt overlay. myKG reads its
  * prompts from `<site-packages>/mykg/prompts/<step>/<name>.txt` at import
  * (`mykg/prompts.py`) and nothing in its config replaces them; its Pass 2
  * prompt is written for WWII aircraft documents. `../mykg-prompts/<line>/`

@@ -1,5 +1,5 @@
 //! Agent chats, sessions (`/api/sessions`), their uploads, output streams and, on the socket, the agents' hook events.
-use super::{answer, body, end, given, no_method, on, refuse, text, words};
+use super::{RequestFieldError, answer, body, end, field_error, given, on, refuse, text, text_field, text_list_field};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::{Services, present};
 use crate::daemon_index::uploads::{relayed_upload_closes_connection, session_uploads_dir, upload_file_name};
@@ -260,11 +260,11 @@ async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     let body = body(&request);
     let options = RenameSessionOptions { seed: body.get("seed") == Some(&Value::Bool(true)) };
     let (sessions, id) = (sessions(&ctx, "rename")?, request.param("id"));
-    let title = words(&body, "title", "title.trim");
-    if title.is_err() && sessions.get(id).is_none() {
-        return end(&reply, 404);
-    }
-    match sessions.rename(id, title?.unwrap_or(""), options) {
+    let title = match text_field(&body, "title") {
+        Ok(title) => title.unwrap_or(""),
+        Err(error) => return field_error(&reply, error),
+    };
+    match sessions.rename(id, title, options) {
         Some(summary) => answer(&summary),
         None => end(&reply, 404),
     }
@@ -272,10 +272,10 @@ async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
 
 async fn reorder(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = request.body_value().filter(|body| !body.is_null()).unwrap_or_else(|| json!({ "projectPath": "", "ids": [] }));
-    let ids = body.get("ids");
-    let ids = ids.and_then(Value::as_array).ok_or_else(|| no_method("ids.forEach", ids))?;
-    // An id's place is its position, whatever its neighbours are.
-    let ids: Vec<String> = ids.iter().map(|id| id.as_str().unwrap_or("").to_owned()).collect();
+    let ids = match text_list_field(&body, "ids").and_then(|ids| ids.ok_or_else(|| RequestFieldError::no_text_list("ids").into())) {
+        Ok(ids) => ids,
+        Err(error) => return field_error(&reply, error),
+    };
     if let Some(project_path) = text(&body, "projectPath") {
         sessions(&ctx, "reorder")?.reorder(project_path, &ids);
     }
@@ -382,6 +382,11 @@ async fn output(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     let replay = sessions.scrollback(id).await;
 
     reply.hijack();
+    // The client can hang up during the wait: its "close" then fired while no listener existed, and a subscription made below would last
+    // until the session exits.
+    if request.raw().destroyed() {
+        return Ok(Payload::Undefined);
+    }
     let raw = reply.raw();
     raw.write_head(200, [("content-type", "application/octet-stream"), ("cache-control", "no-cache"), ("x-accel-buffering", "no")])?;
     raw.write(replay.as_str());

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/session-profiles/preparers/grok.test.ts
-use crate::claude_test::tree;
 use crate::support::Root;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
+use orq_agent_profile_infra_1::agent_profile::testing::tree;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_mcp_7::session_profiles::preparers::grok_testing::{
     FIXTURE_SETTINGS, GROK_FIXTURE_SECRETS, GrokProfileFixture, make_grok_profile_fixture,
@@ -13,13 +13,11 @@ use orq_session_profiles_3::session_profiles::preparers::grok::GrokPreparer;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json;
 use rt::path::join;
+use rt::testing::read_json;
 use serde_json::{Value, json};
 
 async fn read(path: &str) -> String {
     fs::read_file_to_string(path).await.unwrap()
-}
-async fn read_json(path: &str) -> Value {
-    json::parse(&read(path).await).unwrap()
 }
 /// TOML read back as JSON.
 async fn read_toml(path: &str) -> Value {
@@ -129,15 +127,15 @@ async fn builds_a_private_grok_home_golden() {
     assert!(fs::lstat(&p.staging("auth.json")).await.is_err());
     // The profile's hooks ship as a plugin; Orquester's own status hooks as in a Global home.
     assert_eq!(
-        read_json(&p.staging("profile/hooks-plugin/orquester-profile-hooks/hooks/hooks.json")).await,
+        read_json(&p.staging("profile/hooks-plugin/orquester-profile-hooks/hooks/hooks.json")),
         json!({"hooks": {
             "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo pre", "timeout": 5}]}],
             "Stop": [{"hooks": [{"type": "command", "command": "echo stop"}]}],
         }})
     );
-    let plugin = read_json(&p.staging("profile/hooks-plugin/orquester-profile-hooks/plugin.json")).await;
+    let plugin = read_json(&p.staging("profile/hooks-plugin/orquester-profile-hooks/plugin.json"));
     assert_eq!(plugin["name"], "orquester-profile-hooks");
-    let managed = read_json(&p.staging("hooks/orquester.json")).await;
+    let managed = read_json(&p.staging("hooks/orquester.json"));
     let script = join(&[&fixture.appdir, "daemon", "hooks", "agent-hook.sh"]);
     assert_eq!(managed["hooks"]["Stop"][0]["hooks"][0]["command"], json!(format!("'{script}' grok Stop")));
     assert_eq!(mode(&script).await, 0o755, "the managed hook script exists");
@@ -240,14 +238,14 @@ async fn an_empty_profile_gets_only_the_recipe() {
     );
 }
 
-/// fails with the reason when the Global config does not parse
+/// fails with the reason when the Global config does not parse, and quotes none of it
 #[rt::test]
 async fn fails_when_the_global_config_does_not_parse() {
     let root = Root::new("orq-grok-preparer-", &[]);
     let fixture = make_grok_profile_fixture(&root.path, FIXTURE_SETTINGS).await.unwrap();
-    fs::write_file(&join(&[&fixture.global_home, "config.toml"]), "[cli\n").await.unwrap();
+    fs::write_file(&join(&[&fixture.global_home, "config.toml"]), "[mcp_servers.x.env]\nTOKEN = sekret-value\n").await.unwrap();
     let staging_dir = root.join("staging");
     fs::mkdir(&staging_dir, MkdirOptions::new()).await.unwrap();
     let error = GrokPreparer.prepare(&fixture.context(&staging_dir, "/x/v-3")).await.unwrap_err();
-    crate::assert_matches_re!(error.message(), r"Global Grok config .* does not parse");
+    crate::assert_matches_re!(error.message(), r"^The Global Grok config .* does not parse: Not valid TOML \(line 2, column \d+\)\.$");
 }

@@ -23,7 +23,7 @@ import type {
 import type { AgentAdapter } from "../../adapter.ts";
 import { createIngestion } from "../../ingestion/index.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
-import { createOrchestrator, type Orchestrator } from "../../orchestration/orchestrator.ts";
+import { createOrchestrator, type Orchestrator, type OrchestratorOptions } from "../../orchestration/orchestrator.ts";
 import {
   createFakeCheckpointService,
   createFakeThreadStore,
@@ -32,7 +32,6 @@ import {
   createTestClock,
   createTestIdGen
 } from "../../orchestration/testing/index.ts";
-import type { ProviderSnapshotRegistry } from "../../services.ts";
 import { createCodexAdapter } from "./index.ts";
 import {
   createFakeContext,
@@ -42,11 +41,12 @@ import {
 } from "./testing.ts";
 
 /** No cached snapshot: the host's version gate reads an unknown version as in range. */
-function noSnapshots(): ProviderSnapshotRegistry {
+function noSnapshots(): OrchestratorOptions["snapshots"] {
   return {
     all: (): ProviderSnapshot[] => [],
     get: () => null,
     refresh: () => Promise.reject(new Error("no snapshot in this test")),
+    refreshDetailed: () => Promise.reject(new Error("no snapshot in this test")),
     ensureWorkspaceSnapshot: () => {},
     applyUsageLimits: () => {},
     onChange: () => () => {}
@@ -92,7 +92,6 @@ interface OrchestratedCodex {
   received: () => MockReceived[];
   waitForHandled(match: (event: RuntimeEvent) => boolean): Promise<void>;
   providerBarrier(): Promise<void>;
-  stop(): Promise<void>;
 }
 
 /**
@@ -129,7 +128,6 @@ export async function orchestratedCodex(
     snapshots: noSnapshots(),
     adapters: new Map<AgentAdapterId, AgentAdapter>([["codex", tracked.adapter]]),
     logger: createRecordingLogger(),
-    hostInstanceId: "host-test",
     adapterForRefId: (refId) => (refId === "codex" ? "codex" : null),
     resolveHome: async ({ home, accountId }) => ({
       kind: home,
@@ -144,23 +142,18 @@ export async function orchestratedCodex(
   const consumed = orchestrator.consume(tracked.adapter);
   const running = orchestrator;
 
-  let stopped = false;
-  const stop = async (): Promise<void> => {
-    if (stopped) return;
-    stopped = true;
+  cleanups.push(async () => {
     await tracked.adapter.stopAll();
     await consumed;
     await running.stop();
     abort.abort();
-  };
-  cleanups.push(stop);
+  });
   return {
     orchestrator: running,
     log: () => store.logs.get("thread-1") ?? [],
     received: () => server.received(),
     waitForHandled: tracked.waitForHandled,
-    providerBarrier: async () => { await tracked.adapter.readThread("thread-1"); },
-    stop
+    providerBarrier: async () => { await tracked.adapter.readThread("thread-1"); }
   };
 }
 

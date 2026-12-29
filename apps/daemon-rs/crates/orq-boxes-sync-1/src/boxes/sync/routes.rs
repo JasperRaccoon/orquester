@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/sync/routes.ts
 //!
-//! Box → host config changes over HTTP (spec §8.3; paths from `box_routes`), on both transports:
+//! Box → host config changes over HTTP (paths from `box_routes`), on both transports:
 //!
 //! - `GET box_routes::CONFIG_CHANGES` → `BoxConfigChangesResponse` (pending first).
 //! - `POST box_routes::config_change(id)` `DecideBoxConfigChangeRequest` → `{ change }`. Only a person decides: a request carrying an agent or
@@ -10,6 +10,7 @@
 use super::config_sync::{BoxConfigSyncService, BoxSyncError, BoxSyncLogger};
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, RouteOptions};
+use orq_agent_chat_2::agent_chat::route_support::pattern;
 use orq_agent_chat_2::agent_chat::tool_approvals::request_principal;
 use orq_api_5::api_pkg::{
     BOX_CONFIG_CHANGES_EVENT, BOXES_CHANNEL, BoxConfigChangeDecision, BoxConfigChangeSet, BoxConfigChangesResponse, CallerPrincipal, box_routes,
@@ -46,11 +47,6 @@ pub struct BoxConfigChangeRoutesDeps {
 }
 
 const DECIDE_BODY_LIMIT: i64 = 4 * 1024;
-
-/// `box_routes` builders percent-encode `:id`; fastify wants the placeholder itself.
-fn pattern(path: &str) -> String {
-    rt::uri::decode_uri_component(path).unwrap_or_else(|_| path.to_owned())
-}
 
 fn parse_decision(body: Option<&Value>) -> Option<BoxConfigChangeDecision> {
     match body?.get("decision")?.as_str()? {

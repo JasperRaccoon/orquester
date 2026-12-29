@@ -85,12 +85,6 @@ impl ClaudeNormalizer {
             let text = extract_text_content(block.get("content"));
             let is_error = block.get("is_error") == Some(&Value::Bool(true));
 
-            // A `run_in_background` Bash answers with a placeholder naming the file the CLI writes the command's output to. It is the only frame
-            // that carries that path while the command is still running, so the tail starts from here (§4.5).
-            if !workflow_agent {
-                self.note_background_shell_launch(&text);
-            }
-
             let declined = is_cli_denial_result(is_error, &text);
             let Some((index, tool)) = self.in_flight_entry(tool_use_id) else {
                 // The CLI can deny a tool the adapter never saw start (a gate that fired before any content block reached us). A subagent's
@@ -107,6 +101,11 @@ impl ClaudeNormalizer {
                 }
                 continue;
             };
+            // A `run_in_background` Bash answers with a placeholder naming the file the CLI writes the command's output to. It is the only frame
+            // that carries that path while the command is still running, so the tail starts from here.
+            if !workflow_agent {
+                self.note_background_shell_launch(&tool, &text, read_tool_use_result(message));
+            }
             let payload = |status: RuntimeItemStatus| {
                 let data = json!({ "toolName": tool.tool_name, "input": tool.input, "result": block });
                 ItemLifecyclePayload { data: Some(data), ..tool_item_payload(&tool, status) }
@@ -147,11 +146,9 @@ impl ClaudeNormalizer {
             events.push(RuntimeEvent::new(self.tool_base(&tool, raw()), completed));
 
             if !is_error && !workflow_agent && self.apply_step_list_tool_result(&tool, read_tool_use_result(message)) {
-                let plan = self.plan_steps_from_step_list();
-                if !plan.is_empty() {
-                    let payload = TurnPlanUpdatedPayload { explanation: None, plan };
-                    events.push(RuntimeEvent::new(self.active_base(None), RuntimeEventBody::TurnPlanUpdated(payload)));
-                }
+                // An empty plan goes out too: it takes the last one off the screen.
+                let payload = TurnPlanUpdatedPayload { explanation: None, plan: self.plan_steps_from_step_list() };
+                events.push(RuntimeEvent::new(self.active_base(None), RuntimeEventBody::TurnPlanUpdated(payload)));
             }
 
             self.in_flight_tools.borrow_mut().shift_remove(&index);
@@ -241,14 +238,13 @@ impl ClaudeNormalizer {
             }
             // A message the CLI wrote itself (a local command's output, an API error it phrased) never streams and never will, so it is complete
             // the moment it arrives. Parked for the `result` like a snapshot, it stayed invisible until the whole turn ended: for a `/goal`,
-            // until the whole goal run was over (goals §6.1.1).
+            // until the whole goal run was over.
             let complete = json::get_str(message, &["message", "model"]) == Some(SYNTHETIC_MODEL);
             events.extend(self.backfill_assistant_text_from_snapshot(message, complete));
-            // After its text: the row says what the CLI printed, the goal row what it means (goals §6.1.2).
+            // After its text: the row says what the CLI printed, the goal row what it means.
             events.extend(self.goal_command_events(message));
         }
 
-        *self.last_assistant_uuid.borrow_mut() = message.uuid().map(str::to_owned);
         events
     }
 
@@ -265,7 +261,6 @@ impl ClaudeNormalizer {
                 None => self.remember_pending_task_model(parent_tool_use_id, snapshot_model),
             }
         }
-        *self.last_assistant_uuid.borrow_mut() = message.uuid().map(str::to_owned);
         if owning_task_id.is_none() {
             self.buffer_nested(parent_tool_use_id, message);
             return Vec::new();

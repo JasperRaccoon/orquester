@@ -1,10 +1,10 @@
-//! Port of apps/daemon/src/devices/android/agent-device-daemon.ts: the local agent-device daemon (devices spec §4, spikes §2),
+//! Port of apps/daemon/src/devices/android/agent-device-daemon.ts: the local agent-device daemon,
 //! started under the host's private environment (its state, home and claims dirs in the appdir; idle timeout off; HTTP server
 //! mode) by the cheapest command that brings it up (`agent-device devices --json`; there is no `daemon start`). It publishes
 //! `<AGENT_DEVICE_STATE_DIR>/daemon.json` (0600: port and token); this writes the `--config` file (0600, `daemonBaseUrl` +
 //! `daemonAuthToken`) the agent-device runner passes on every call, so the token never appears in argv. A restarted daemon reuses a
 //! healthy agent-device daemon; a dead one is started again on the next check.
-use super::exec::{ExecFn, ExecOptions, last_line};
+use super::exec::{ExecFn, ExecOptions, failure};
 use super::executor::{DeviceExecutor, local_executor};
 use rt::abort::AbortSignal;
 use rt::console::Logger;
@@ -131,8 +131,12 @@ impl AgentDeviceDaemon {
         *self.reached.borrow_mut() = None;
     }
 
-    /// `agent-device daemon stop` for this state dir; the config file goes.
+    /// `agent-device daemon stop` for this state dir, once a start in flight ended; the config file goes.
     pub async fn stop(&self) -> rt::Result<()> {
+        let starting = self.starting.borrow().clone();
+        if let Some(starting) = starting {
+            let _ = starting.await;
+        }
         self.forget();
         if let Some(entry) = (self.deps.entry)() {
             let args = [entry.as_str(), "daemon", "stop", "--state-dir", &self.deps.state_dir].map(String::from).into();
@@ -140,6 +144,11 @@ impl AgentDeviceDaemon {
             let _ = (self.deps.exec)(self.deps.node_path.clone(), args, options).await;
         }
         fs::rm(&self.deps.config_path, RmOptions::FORCE).await
+    }
+
+    /// Orquester shuts down: [`Self::stop`], but a start in flight is not waited for. The next run finds the daemon it starts.
+    pub async fn close(&self) -> rt::Result<()> {
+        if self.starting.borrow().is_some() { Ok(()) } else { self.stop().await }
     }
 
     fn failed(&self, message: String) -> Error {
@@ -165,11 +174,7 @@ impl AgentDeviceDaemon {
             self.deps.logger.info(&ready);
             return Ok(());
         }
-        let mut why = last_line(&result);
-        if why.is_empty() {
-            why = format!("exit {}", result.exit_code);
-        }
-        Err(self.failed(format!("agent-device did not start: {why}")))
+        Err(self.failed(format!("agent-device did not start: {}", failure(&result))))
     }
 
     async fn publish(&self, endpoint: AgentDeviceEndpoint) -> rt::Result<()> {

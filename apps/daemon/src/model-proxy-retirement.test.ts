@@ -1,25 +1,16 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { jwt } from "./jwt-testing.ts";
 import { retireModelProxy } from "./model-proxy-retirement.ts";
+import { exists } from "./path-probes.ts";
 
 const GROK_ID = "b9682f5c-425a-4c53-be6e-28de477be6c7";
 const CODEX_ID = "65eebd90-01d1-4063-b743-c4a5713f5519";
 const CLAUDE_ID = "11112222-3333-4444-5555-666677778888";
 const GROK_KEY = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";
-
-function jwt(claims: Record<string, unknown>): string {
-  return `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false
-  );
-}
 
 async function setup(t: TestContext) {
   const appdir = await mkdtemp(join(tmpdir(), "orq-retire-"));

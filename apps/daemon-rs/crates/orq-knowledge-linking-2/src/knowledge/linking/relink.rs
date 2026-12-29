@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/relink.ts
 //!
-//! Knowledge Graph linking: automatic re-linking (phase 2 spec, "Automatic re-linking", "Link gaps").
+//! Knowledge Graph linking: automatic re-linking.
 //!
 //! Entries linked before neighbour context existed (frontmatter `linkContext` absent or below [`LINK_CONTEXT_VERSION`]) and the entries of link gaps
 //! (pairs very close in meaning that share no concept, `search/gaps.rs`) are linked again, with context, through the normal run cadence:
@@ -234,7 +234,6 @@ pub async fn queue_link_gaps(relink: RelinkAccess<'_>, options: QueueLinkGapsOpt
         minimum: options.minimum,
         limit: LINK_GAPS_MAX,
         exclude: Some(&recorded),
-        neighbours: None,
         related: None,
     })
     .await;

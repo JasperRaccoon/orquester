@@ -1,5 +1,5 @@
-// Automated workflows — the editor's "Who would run now?" (spec §5.2,
-// `POST /api/workflows/account-preview`).
+// Automated workflows — the editor's "Who would run now?"
+// (`POST /api/workflows/account-preview`).
 //
 // The very selection the agent block makes: `pickCandidate` over the same live readers — the
 // in-memory usage snapshot, the managed accounts and the shared cooldowns —

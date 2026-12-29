@@ -1,5 +1,5 @@
 /**
- * A text field that takes workflow templates (workflows spec §3.3): CodeMirror
+ * A text field that takes workflow templates: CodeMirror
  * with `{{ … }}` expressions, `{variables}` and `secrets.*` set as chips, and
  * autocompletion of what the block can read at the caret — upstream blocks'
  * outputs, the trigger, the run, the project, secrets, filters, and (in an
@@ -9,7 +9,7 @@
  * inspector in every scheme and mode. The completion source is the pure
  * `templateCompletions`, handed to the basic setup's `autocompletion()` as
  * language data — no direct `@codemirror/autocomplete` import. Single-line
- * fields refuse newlines.
+ * fields take no line breaks.
  *
  * Inside a `Field` its editable content takes the Field's id, label
  * (`aria-labelledby`) and message ids (`useFieldControl`); inside a read-only
@@ -33,8 +33,8 @@ import CodeMirror, {
 import { isPromptVariableName } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
-import { splitGuideText } from "../../../lib/workflows/guide-text";
 import { templateCompletions, type CompletionScope } from "../../../lib/workflows/inspector-autocomplete";
+import { splitCodeSpans } from "../../ui/code-text";
 import { useFieldControl, useReadOnly } from "../ui/controls";
 
 export interface TemplateEditorProps {
@@ -50,17 +50,13 @@ export interface TemplateEditorProps {
   invalid?: boolean;
   monospace?: boolean;
   className?: string;
-  onBlur?: () => void;
   autoFocus?: boolean;
-  /** The editable content's id; defaults to the enclosing Field's (its label points here). */
-  id?: string;
 }
 
 /** What a TemplateEditor's ref can do. */
 export interface TemplateEditorHandle {
   /** Type `{{  }}` at the caret (replacing a selection) and open the completion list inside it. */
   insertData: () => void;
-  focus: () => void;
 }
 
 /**
@@ -142,7 +138,7 @@ function tokenPlugin(promptVariables: boolean, known: ReadonlySet<string> | null
 function completionInfo(text: string): () => Node {
   return () => {
     const root = document.createElement("div");
-    for (const span of splitGuideText(text)) {
+    for (const span of splitCodeSpans(text)) {
       if (span.code) {
         const code = document.createElement("code");
         code.textContent = span.text;
@@ -216,8 +212,21 @@ const MONO = EditorView.theme({
   }
 });
 
+const withoutLineBreaks = (text: string): string => text.replace(/[\r\n]+/g, "");
+
+/** No line break gets in, as in a text input: Enter does nothing, and pasted or dropped text loses its own. */
 const SINGLE_LINE = [
-  EditorState.transactionFilter.of((tr) => (tr.newDoc.lines > 1 ? [] : tr))
+  EditorState.transactionFilter.of((tr) => (tr.newDoc.lines > 1 ? [] : tr)),
+  EditorView.clipboardInputFilter.of(withoutLineBreaks),
+  // Not CodeMirror's own paste: a line copied whole from another editor it puts in as a line of its own.
+  EditorView.domEventHandlers({
+    paste: (event, view) => {
+      const text = withoutLineBreaks(event.clipboardData?.getData("text/plain") ?? "");
+      if (text === "" || view.state.readOnly) return false;
+      view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+      return true;
+    }
+  })
 ];
 
 export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEditorProps>(function TemplateEditor({
@@ -232,14 +241,12 @@ export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEdi
   invalid,
   monospace,
   className,
-  onBlur,
-  autoFocus,
-  id
+  autoFocus
 }, ref) {
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const viewRef = useRef<EditorView | null>(null);
-  const control = useFieldControl(id);
+  const control = useFieldControl();
   // Inside a read-only form: a disabled fieldset doesn't reach a contenteditable, so say it here.
   const readOnly = useReadOnly();
 
@@ -253,8 +260,7 @@ export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEdi
         const { from, to } = view.state.selection.main;
         // "input.type" is what makes CodeMirror's completion start, as if typed.
         view.dispatch({ changes: { from, to, insert: "{{  }}" }, selection: { anchor: from + 3 }, userEvent: "input.type", scrollIntoView: true });
-      },
-      focus: () => viewRef.current?.focus()
+      }
     }),
     [readOnly]
   );
@@ -296,7 +302,6 @@ export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEdi
       ...(placeholder ? [placeholderExtension(placeholder)] : [])
     ];
     // The scope rides a ref: a new upstream list must not rebuild the editor.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [multiline, monospace, scope.promptVariables, ariaLabel, placeholder, control.id, control.describedBy, control.labelledBy, invalid, known, readOnly]);
 
   return (
@@ -320,7 +325,6 @@ export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEdi
       <CodeMirror
         value={value}
         onChange={onChange}
-        onBlur={onBlur}
         autoFocus={autoFocus}
         onCreateEditor={(view) => {
           viewRef.current = view;

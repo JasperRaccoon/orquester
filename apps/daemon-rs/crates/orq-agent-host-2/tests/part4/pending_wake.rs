@@ -2,21 +2,17 @@
 //!
 //! Pending wakes (`pending_wake.rs`) and real background liveness, headlessly.
 //!
-//! The owner's incident (2026-10-23, thread bbd7145a): a Claude chat's last background subagent finished at 09:20:10.905, the CLI began the parent's
-//! wake at 09:20:11.005 (session running, no turn yet), and a deploy's pending drain-restart stopped the host at 09:20:12.409: the result was never
-//! handed to the agent, and the chat sat waiting until the user typed "continue". These tests replay that timeline on the host: the end is held as a
-//! pending wake (reported on `/health`, on `meta.json`) until a turn starts; a host that stops anyway leaves it, and the next host hands the agent the
-//! result once, under the §3.3 continuation rules.
+//! Replays the gap `pending_wake.rs` describes on the host, then on the host after it.
 use crate::support::*;
 use indexmap::IndexSet;
-use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, SendTurnInput};
-use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_agent_host_orchestration_1::agent_host::orchestration::continuation_prompt::is_continuation_prompt;
-use orq_agent_host_orchestration_1::agent_host::orchestration::pending_wake::{WAKE_NOTE_SUMMARY, is_host_restart_prompt, wake_prompt};
+use orq_agent_host_orchestration_1::agent_host::orchestration::pending_wake::{
+    WAKE_NOTE_SUMMARY, WakeNoteOutcome, is_host_restart_prompt, wake_note_detail, wake_prompt, with_wake_task,
+};
 use orq_agent_host_support_1::agent_host::host_protocol::CONTINUATION_PROMPT;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, DomainEvent, InteractionMode, PendingWake, ProviderSessionBinding, RuntimeEvent, ThreadHead,
+    AdapterCapabilities, DomainEvent, InteractionMode, PendingWake, PendingWakeTask, ProviderSessionBinding, ThreadHead,
 };
 use rt::{Error, Promise, re};
 use std::cell::RefCell;
@@ -59,30 +55,6 @@ fn claude(first_turn: usize) -> (Rc<ScriptedAdapter>, Live) {
     (adapter, live)
 }
 
-/// The ingestion the real host runs, for the shapes these tests emit.
-fn translate(host: &TestHost) {
-    host.ingestion.translate.set(Rc::new(|event: &RuntimeEvent| {
-        let wire = rt::json::to_value(event);
-        let of = |r#type: &str, payload: Value| -> AppendableDomainEvent {
-            rt::json::from_value(json!({
-                "seq": 0, "eventId": format!("ingest-{}", text(&wire["eventId"])), "threadId": wire["threadId"], "occurredAt": wire["createdAt"],
-                "commandId": null, "causationEventId": null, "metadata": {}, "type": r#type, "payload": payload,
-            }))
-            .unwrap()
-        };
-        let session = |status: &str, active: &Value| vec![of("thread.session-set", json!({ "session": { "status": status, "activeTurnId": active } }))];
-        match text(&wire["type"]) {
-            "turn.started" => session("running", &wire["turnId"]),
-            "turn.completed" => session("ready", &Value::Null),
-            "session.state.changed" => session("running", &Value::Null),
-            _ => runtime_event_to_activities(event, RuntimeEventToActivitiesOptions::default())
-                .iter()
-                .map(|activity| of("thread.activity-appended", json!({ "activity": activity })))
-                .collect(),
-        }
-    }));
-}
-
 struct Scene {
     host: TestHost,
     live: Live,
@@ -111,11 +83,11 @@ fn turn_event(r#type: &str, turn_id: &str) -> Value {
     json!({ "turnId": turn_id, "payload": if r#type == "turn.completed" { json!({ "state": "completed" }) } else { json!({}) } })
 }
 
-/// The bbd7145a thread up to 09:20:10.905: a turn that launched the subagent settled long ago, the subagent works on in the background.
+/// The thread up to 09:20:10.905: a turn that launched the subagent settled long ago, the subagent works on in the background.
 async fn scene_before_the_end() -> Scene {
     let (adapter, live) = claude(1);
     let host = create_test_host(with_adapter(&adapter));
-    translate(&host);
+    translate_turns(&host.ingestion);
     host.clock.set(rt::date::parse("2026-10-23T06:17:00.000Z") as i64);
     settle(&host).await;
     let input = TestThreadInput { thread_id: Some(THREAD.to_owned()), ref_id: Some("claude".to_owned()), ..Default::default() };
@@ -180,7 +152,7 @@ fn pending_wakes(host: &TestHost) -> Value {
     rt::json::to_value(&host.orchestrator.pending_wakes())
 }
 
-// a pending wake holds the drain until the provider's wake turn starts (bbd7145a)
+// a pending wake holds the drain until the provider's wake turn starts
 
 /// "the subagent's end, while no turn runs, is a pending wake — on /health and on meta.json"
 #[rt::test]
@@ -246,7 +218,7 @@ async fn an_end_during_a_turn_a_stop_and_a_subagents_shell_are_no_wake() {
 async fn a_provider_that_never_wakes_holds_nothing() {
     let adapter = scripted(AgentAdapterId::Codex);
     let host = create_test_host(with_adapter(&adapter));
-    translate(&host);
+    translate_turns(&host.ingestion);
     let input = TestThreadInput { thread_id: Some(THREAD.to_owned()), ref_id: Some("codex".to_owned()), ..Default::default() };
     host.create_thread(input).await.unwrap();
     let consumed = host.orchestrator.consume(adapter.clone());
@@ -282,14 +254,9 @@ fn next_host(host: &TestHost, first_turn: usize, options: TestHostOptions) -> Te
         continuation_enabled: options.continuation_enabled.clone().or_else(|| Some(Rc::new(|_| true))),
         ..options
     });
-    translate(&next);
+    translate_turns(&next.ingestion);
     next.clock.set(host.clock.now().get_time() as i64 + 30_000);
     next
-}
-
-async fn reconcile(host: &TestHost) {
-    host.orchestrator.reconcile().await;
-    settle(host).await;
 }
 
 // a host that stops on a pending wake: the next one hands the agent the result, once
@@ -305,7 +272,7 @@ async fn a_deploys_stop_past_the_cap_is_delivered_with_a_note() {
     assert!(pending_wake_of(&scene.host).is_some(), "the mark survives the teardown");
 
     let host = next_host(&scene.host, 3, TestHostOptions::default());
-    reconcile(&host).await;
+    host.boot().await;
     let sends = sends_of(&host);
     assert_eq!(sends.len(), 1, "one turn hands the agent the result");
     assert!(re!(r"While the agent host restarted, a background task you started finished").test(&sends[0]));
@@ -321,10 +288,10 @@ async fn a_deploys_stop_past_the_cap_is_delivered_with_a_note() {
     assert_eq!(head(&host.store, THREAD)["session"]["status"], "running");
 
     // Never twice: the same host again, and the host after it.
-    reconcile(&host).await;
+    host.boot().await;
     stop(&host).await;
     let third = next_host(&host, 4, TestHostOptions::default());
-    reconcile(&third).await;
+    third.boot().await;
     let later = sends_of(&third).iter().filter(|input| !is_continuation_prompt(input)).count();
     assert_eq!(sends_of(&host).len() + later, 1);
     stop(&third).await;
@@ -346,7 +313,7 @@ async fn a_completion_already_consumed_is_never_re_delivered() {
     scene.host.store.heads.borrow_mut().get_mut(THREAD).unwrap().pending_wake = stale;
 
     let host = next_host(&scene.host, 3, TestHostOptions::default());
-    reconcile(&host).await;
+    host.boot().await;
     assert!(sends_of(&host).is_empty());
     assert!(notes_of(&host).is_empty());
     assert!(pending_wake_of(&host).is_none(), "the stale mark goes");
@@ -368,7 +335,7 @@ async fn a_crash_while_the_wake_streamed_is_resumed_with_the_result() {
     scene.end().await; // a crash: nothing settles anything
 
     let host = next_host(&scene.host, 3, TestHostOptions::default());
-    reconcile(&host).await;
+    host.boot().await;
     let sends = sends_of(&host);
     assert_eq!(sends.len(), 1);
     assert!(sends[0].contains(RESULT));
@@ -413,7 +380,7 @@ async fn a_host_that_dies_before_sending_counts_on_bounded() {
             });
             Promise::resolved(Err(Error::new("the host died here")))
         }));
-        reconcile(&dying).await;
+        dying.boot().await;
         stop(&dying).await;
         let crashed = on_disk.take().expect("the delivery reached the session start");
         dying.store.heads.borrow_mut().insert(THREAD.to_owned(), crashed.head);
@@ -428,13 +395,40 @@ async fn a_host_that_dies_before_sending_counts_on_bounded() {
         current = dying;
     }
     let last = next_host(&current, 5, TestHostOptions::default());
-    reconcile(&last).await;
+    last.boot().await;
     assert!(sends_of(&last).is_empty(), "not a third time");
     let notes = notes_of(&last);
     assert!(re!(r"stopped again while handing the agent the result").test(notes.last().unwrap()));
     assert!(pending_wake_of(&last).is_none());
     assert_ne!(head(&last.store, THREAD)["session"]["status"], "starting");
     stop(&last).await;
+}
+
+/// "a restart that stops the agent while it starts leaves the delivery to the next host"
+#[rt::test]
+async fn a_restart_during_the_start_leaves_the_delivery_to_the_next_host() {
+    let scene = scene_before_the_end().await;
+    subagent_ends(&scene).await;
+    scene.end().await;
+    let second = next_host(&scene.host, 3, TestHostOptions::default());
+    let stopping = Rc::downgrade(&second.orchestrator);
+    second.adapter.overrides.start_session.set(Rc::new(move |_| {
+        let orchestrator = stopping.upgrade().unwrap();
+        rt::spawn(async move {
+            orchestrator.mark_threads_for_continuation().await.unwrap();
+            Err(Error::new("session stopped"))
+        })
+    }));
+    second.boot().await;
+    stop(&second).await;
+    assert!(head(&second.store, THREAD)["session"]["lastError"].is_null(), "not settled as failed");
+
+    let third = next_host(&second, 4, TestHostOptions::default());
+    third.boot().await;
+    let sends = sends_of(&third);
+    assert_eq!(sends.len(), 1);
+    assert!(sends[0].contains(RESULT));
+    stop(&third).await;
 }
 
 /// "a project that opted out: nothing is resumed, but the chat says what finished"
@@ -446,7 +440,7 @@ async fn a_project_that_opted_out_is_told_what_finished() {
     scene.end().await;
 
     let host = next_host(&scene.host, 3, TestHostOptions { continuation_enabled: Some(Rc::new(|_| false)), ..Default::default() });
-    reconcile(&host).await;
+    host.boot().await;
     assert!(sends_of(&host).is_empty());
     let notes = notes_of(&host);
     assert_eq!(notes.len(), 1);
@@ -462,7 +456,7 @@ async fn a_thread_whose_tab_was_closed_is_let_go_silently() {
     subagent_ends(&scene).await;
     scene.end().await;
     let host = next_host(&scene.host, 3, TestHostOptions { is_thread_closed: Some(Rc::new(|_| true)), ..Default::default() });
-    reconcile(&host).await;
+    host.boot().await;
     assert!(sends_of(&host).is_empty());
     assert!(notes_of(&host).is_empty());
     assert!(pending_wake_of(&host).is_none());
@@ -489,7 +483,33 @@ async fn a_teardown_that_stops_a_running_shell_says_so() {
     assert!(re!(r"Fix: revocable auth sessions \(agent\)").test(detail), "{detail}");
 }
 
-// a quiet background shell stays live while it runs (2026-10-23)
+// a pending wake of more tasks than it names
+
+/// "counts a task past the eight it names once, though its end comes as two events"
+#[test]
+fn counts_a_task_past_the_eight_once() {
+    let mut wake: Option<PendingWake> = None;
+    for index in 1..=9 {
+        for result in [None, Some(format!("result {index}"))] {
+            let end = PendingWakeTask {
+                task_id: format!("t{index}"),
+                status: "completed".to_owned(),
+                completed_at: "2026-10-23T09:20:10.905Z".to_owned(),
+                result,
+                ..Default::default()
+            };
+            wake = Some(with_wake_task(wake.as_ref(), end));
+        }
+    }
+    let wake = wake.unwrap();
+    let prompt = wake_prompt(&wake, &[]);
+    assert!(prompt.contains("\n1 more background task(s) finished as well; check their output."), "{prompt}");
+    assert!(!prompt.contains("t9"), "{prompt}");
+    let detail = wake_note_detail(&wake, &[], WakeNoteOutcome::Delivered);
+    assert!(detail.contains("task t8, and 1 more finished"), "{detail}");
+}
+
+// a quiet background shell stays live while it runs
 
 /// "17 silent minutes and a turn of the user's own later, it still holds the drain — and says what it is"
 #[rt::test]

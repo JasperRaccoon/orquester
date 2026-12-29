@@ -2,10 +2,10 @@
 //!
 //! Both are read entry by entry: a malformed entry, or one of a newer build, is kept aside as it was and written back
 //! unchanged, never dropped, and unknown fields of a good entry survive a rewrite.
+use orq_config_1::config_pkg::records::{read_records, with_unread, without_keys};
 use super::sessions::{InteractionModeRecord, flag, or_absent};
 use rt::json::{self, Value};
 use rt::{Error, string_enum};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use zod::{Schema, z};
@@ -141,23 +141,28 @@ rt::keys_as_set!(MergeOutboxEntry: [
     "interactionMode", "attachments", "held", "error",
 ]);
 
+zod::schema! {
+    static MERGE_OUTBOX_DELIVERY_SCHEMA = z::object([("mergeId", z::string().min(1).max(200)), ("seq", z::number().int())]);
+}
+/// A merge the parent took lately, and the parent's seq then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeOutboxDelivery {
+    pub merge_id: String,
+    #[serde(with = "rt::serde_ext::int")]
+    pub seq: i64,
+}
+
 /// A read merge outbox. Not serialised as is: `serialize_merge_outbox`.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct MergeOutbox {
     pub entries: Vec<MergeOutboxEntry>,
+    /// Merges delivered lately, oldest first; one that does not read is dropped.
+    pub delivered: Vec<MergeOutboxDelivery>,
     /// Entries this build cannot read, kept verbatim for the next rewrite.
     pub unreadable: Vec<Value>,
-    /// Every top-level key but `version` and `entries`, exactly as found (a newer build's).
+    /// Every top-level key but `version`, `entries` and `delivered`, exactly as found (a newer build's).
     pub extra: Option<Map>,
-}
-
-/// Every key of `record` but `known`, exactly as found.
-fn keys_but(record: &Map, known: &[&str]) -> Map {
-    record.iter().filter(|(key, _)| !known.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect()
-}
-/// A list as written: the readable entries, then the unreadable ones as they came.
-fn written<T: Serialize>(good: &[T], bad: &[Value]) -> Value {
-    good.iter().map(json::to_value).chain(bad.iter().cloned()).collect::<Vec<_>>().into()
 }
 
 /// The merge outbox. An error on anything that is not a version-1 outbox (another `version`, a non-object, `entries` not a
@@ -170,22 +175,19 @@ pub fn parse_merge_outbox(value: &Value) -> rt::Result<MergeOutbox> {
     if record.get("entries").is_some_and(|entries| !entries.is_array()) {
         return Err(Error::new("Not a merge outbox (entries is not a list)"));
     }
-    let mut outbox = MergeOutbox::default();
-    for entry in record.get("entries").and_then(Value::as_array).into_iter().flatten() {
-        match MERGE_OUTBOX_ENTRY_SCHEMA.safe_parse_as(entry) {
-            Ok(entry) => outbox.entries.push(entry),
-            Err(_) => outbox.unreadable.push(entry.clone()),
-        }
-    }
-    outbox.extra = Some(keys_but(record, &["version", "entries"]));
-    Ok(outbox)
+    let (entries, unreadable) = read_records(record.get("entries"), &MERGE_OUTBOX_ENTRY_SCHEMA, |_: &MergeOutboxEntry| true);
+    let (delivered, _) = read_records(record.get("delivered"), &MERGE_OUTBOX_DELIVERY_SCHEMA, |_: &MergeOutboxDelivery| true);
+    Ok(MergeOutbox { entries, delivered, unreadable, extra: Some(without_keys(record, &["version", "entries", "delivered"])) })
 }
 
-/// The outbox as written: unknown top-level keys, then readable entries, then the unreadable ones as they came.
+/// The outbox as written: unknown top-level keys, the readable entries, the unreadable ones as they came, then the late deliveries if any.
 pub fn serialize_merge_outbox(outbox: &MergeOutbox) -> String {
     let mut document = outbox.extra.clone().unwrap_or_default();
     document.insert("version".into(), 1.into());
-    document.insert("entries".into(), written(&outbox.entries, &outbox.unreadable));
+    document.insert("entries".into(), with_unread(&outbox.entries, &outbox.unreadable));
+    if !outbox.delivered.is_empty() {
+        document.insert("delivered".into(), json::to_value(&outbox.delivered));
+    }
     json::stringify_pretty(&document, 2)
 }
 
@@ -223,7 +225,6 @@ string_enum! {
         Stopped = "stopped",
     }
 }
-pub const REPLY_SUBSCRIPTION_ENDINGS: &[ReplySubscriptionEnding] = ReplySubscriptionEnding::ALL;
 
 string_enum! {
     /// How a message came (`ThreadMessageOrigin` of its header).
@@ -514,18 +515,6 @@ pub fn create_default_reply_outbox() -> ReplyOutbox {
     ReplyOutbox::default()
 }
 
-/// The entries of a list that read, and the others as found: a repeated id is one of those (the first keeps it).
-fn read_entries<T: DeserializeOwned>(list: Option<&Value>, schema: &Schema, id: impl Fn(&T) -> &String) -> (Vec<T>, Vec<Value>) {
-    let (mut good, mut bad, mut ids) = (vec![], vec![], HashSet::new());
-    for entry in list.and_then(Value::as_array).into_iter().flatten() {
-        match schema.safe_parse_as::<T>(entry) {
-            Ok(parsed) if ids.insert(id(&parsed).clone()) => good.push(parsed),
-            _ => bad.push(entry.clone()),
-        }
-    }
-    (good, bad)
-}
-
 /// The reply outbox, entry-wise tolerant (a repeated id is set aside too). An error on anything that is not a version-1 outbox
 /// (not an object, another `version`, a list that is not a list), so the caller moves it aside instead of overwriting it.
 pub fn parse_reply_outbox(value: &Value) -> rt::Result<ReplyOutbox> {
@@ -538,13 +527,18 @@ pub fn parse_reply_outbox(value: &Value) -> rt::Result<ReplyOutbox> {
             return Err(Error::new(format!("Not a reply outbox ({key} is not a list)")));
         }
     }
+    let mut ids = HashSet::new();
     let (subscriptions, unreadable_subscriptions) =
-        read_entries(record.get("subscriptions"), &REPLY_SUBSCRIPTION_SCHEMA, |entry: &ReplySubscriptionRecord| &entry.id);
-    let (deliveries, unreadable_deliveries) = read_entries(record.get("deliveries"), &REPLY_DELIVERY_SCHEMA, |entry: &ReplyDeliveryRecord| &entry.id);
-    let notices = record.get("attentionNotices");
-    let notices = notices.map(|list| read_entries(Some(list), &REPLY_ATTENTION_NOTICE_SCHEMA, |entry: &ReplyAttentionNoticeRecord| &entry.id));
+        read_records(record.get("subscriptions"), &REPLY_SUBSCRIPTION_SCHEMA, |entry: &ReplySubscriptionRecord| ids.insert(entry.id.clone()));
+    let mut ids = HashSet::new();
+    let (deliveries, unreadable_deliveries) =
+        read_records(record.get("deliveries"), &REPLY_DELIVERY_SCHEMA, |entry: &ReplyDeliveryRecord| ids.insert(entry.id.clone()));
+    let mut ids = HashSet::new();
+    let notices = record.get("attentionNotices").map(|list| {
+        read_records(Some(list), &REPLY_ATTENTION_NOTICE_SCHEMA, |entry: &ReplyAttentionNoticeRecord| ids.insert(entry.id.clone()))
+    });
     let (attention_notices, unreadable_attention_notices) = notices.unzip();
-    let extra = keys_but(record, &["version", "subscriptions", "deliveries", "attentionNotices"]);
+    let extra = without_keys(record, &["version", "subscriptions", "deliveries", "attentionNotices"]);
     Ok(ReplyOutbox {
         subscriptions,
         deliveries,
@@ -560,12 +554,12 @@ pub fn parse_reply_outbox(value: &Value) -> rt::Result<ReplyOutbox> {
 pub fn serialize_reply_outbox(outbox: &ReplyOutbox) -> String {
     let mut document = outbox.extra.clone().unwrap_or_default();
     document.insert("version".into(), 1.into());
-    document.insert("subscriptions".into(), written(&outbox.subscriptions, &outbox.unreadable_subscriptions));
-    document.insert("deliveries".into(), written(&outbox.deliveries, &outbox.unreadable_deliveries));
+    document.insert("subscriptions".into(), with_unread(&outbox.subscriptions, &outbox.unreadable_subscriptions));
+    document.insert("deliveries".into(), with_unread(&outbox.deliveries, &outbox.unreadable_deliveries));
     let notices = outbox.attention_notices.as_deref().unwrap_or_default();
     let unreadable_notices = outbox.unreadable_attention_notices.as_deref().unwrap_or_default();
     if !(notices.is_empty() && unreadable_notices.is_empty()) {
-        document.insert("attentionNotices".into(), written(notices, unreadable_notices));
+        document.insert("attentionNotices".into(), with_unread(notices, unreadable_notices));
     }
     json::stringify_pretty(&document, 2)
 }

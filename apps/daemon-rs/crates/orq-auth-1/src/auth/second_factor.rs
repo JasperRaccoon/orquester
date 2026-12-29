@@ -135,7 +135,11 @@ impl SecondFactorStore {
         };
         let state = match json::parse(&text).and_then(|value| parse_auth_second_factor_file(&value)) {
             Ok(state) => state,
-            Err(error) => return self.mark_unavailable(&format!("does not parse ({})", error.message())),
+            // A JSON error's message can quote the text, the authenticator secret included.
+            Err(error) => {
+                let detail = if error.name() == "SyntaxError" { "not JSON" } else { error.message() };
+                return self.mark_unavailable(&format!("does not parse ({detail})"));
+            }
         };
         let unreadable = state.unreadable_recovery_codes.len();
         self.state.replace(Rc::new(state));
@@ -156,11 +160,6 @@ impl SecondFactorStore {
         if let Some(logger) = &self.opts.logger {
             logger.error(line);
         }
-    }
-
-    /// Wait for every queued write (failed ones included).
-    pub fn flush(&self) -> Promise<()> {
-        self.writes.borrow().clone()
     }
 
     fn state(&self) -> Rc<AuthSecondFactorFile> {

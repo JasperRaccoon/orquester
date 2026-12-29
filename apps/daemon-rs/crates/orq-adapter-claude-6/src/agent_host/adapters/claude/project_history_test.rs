@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/project-history.test.ts
 //!
-//! Projecting the native transcript into a timeline (E6).
+//! Projecting the native transcript into a timeline.
 //!
 //! The content is real: fixture 11 is the resume-and-fork capture, replayed through the normaliser to build the turns a `read_thread` would
 //! hold, and those turns are then projected. Fixture 11 is also the capture that proves why this exists: `replayUuids: []`, a resume puts
@@ -262,7 +262,7 @@ fn keeps_the_block_of_an_attachment_only_prompt() {
 
 /// "shows the command block, not the block-only leading text, of a dispatch with attachments and no prose"
 ///
-/// `build_user_message` sends the block as a leading text block of its own and keeps the command block last (§4.5). Per block that leading block
+/// `build_user_message` sends the block as a leading text block of its own and keeps the command block last. Per block that leading block
 /// is a whole message and the strip keeps it; per MESSAGE the command block is the user's text, and ingestion keeps one user message per turn, so
 /// the block was the bubble and `/review` never showed.
 #[test]
@@ -279,7 +279,7 @@ fn shows_the_command_block_of_a_dispatch_with_attachments() {
 
 /// "keeps a block-only text block that is the message's only text when an image block sits beside it"
 ///
-/// An attachment-only prompt with an image: the image is a block of its own, not text, so the block is still all the user sent (§4.5).
+/// An attachment-only prompt with an image: the image is a block of its own, not text, so the block is still all the user sent.
 #[test]
 fn keeps_a_block_only_text_beside_an_image() {
     let image = json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBOR" } });

@@ -1,26 +1,25 @@
 //! Port of apps/daemon/src/agent-host/orchestration/continuation-revival.test.ts
 //!
-//! Host updates Phase 1 (spec 2026-11-01 P1.2, P1.5), headlessly: which chats a restart continues and what the next host tells them. A "deploy" is
+//! Host updates Phase 1, headlessly: which chats a restart continues and what the next host tells them. A "deploy" is
 //! `/stop`'s marking pass, then the teardown's rows (every live task stopped), then the host's stop; a "crash" is the host stopped with no teardown at
 //! all. The continue turn is the next host's `sendTurn`.
 use crate::assert_matches_re;
-use crate::support::{activities, adapter_from, command, count_calls, domain_event, head_of, ingest, runtime_event, sends_of, text};
+use crate::support::{activities, adapter_from, command, runtime_event, sends_of, text};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput,
-    create_test_host,
+    count_calls, create_test_host, push_activity, translate_turns,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
-use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_agent_host_orchestration_1::agent_host::orchestration::continuation_prompt::is_continuation_prompt;
 use orq_agent_host_support_1::agent_host::host_protocol::{
     AUTO_CONTINUE_LOOP_MESSAGE, CONTINUATION_SEND_FAILED_MESSAGE, CRASH_RESUME_LIMIT_MESSAGE, CRASH_RESUME_SUMMARY,
 };
 use orq_agent_host_support_2::agent_host::support::deadline::DeadlineExceededError;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, AgentAdapterId, AgentChatCommandName, ContinuationStoppedWork, ContinuationStoppedWorkKind, RuntimeEvent, RuntimeEventBody,
-    RuntimeTurnState, ThreadHead, ThreadSessionStatus,
+    AdapterCapabilities, AgentAdapterId, AgentChatCommandName, ContinuationStoppedWork, ContinuationStoppedWorkKind, ThreadHead,
+    ThreadSessionStatus,
 };
 use rt::{Error, Promise, json, time};
 use serde_json::{Value, json};
@@ -64,27 +63,6 @@ fn codex(first_turn: usize) -> Provider {
     provider(first_turn, AgentAdapterId::Codex, AdapterCapabilities { promptless_turn_continuation: Some(true), ..default_scripted_capabilities() })
 }
 
-/// The ingestion the real host runs, for the shapes these tests emit.
-fn translate(host: &TestHost) {
-    host.ingestion.translate.set(Rc::new(|event: &RuntimeEvent| {
-        let envelope = |kind: &str, payload: Value| domain_event(&format!("ingest-{}", event.event_id), &event.thread_id, &event.created_at, kind, payload);
-        match &event.body {
-            RuntimeEventBody::TurnStarted(_) => {
-                vec![envelope("thread.session-set", json!({ "session": { "status": "running", "activeTurnId": event.turn_id } }))]
-            }
-            RuntimeEventBody::TurnCompleted(payload) => {
-                let status = if payload.state == RuntimeTurnState::Interrupted { "stopped" } else { "ready" };
-                let settled = json!({ "session": { "status": status, "activeTurnId": null }, "turn": { "turnId": event.turn_id } });
-                vec![envelope("thread.session-set", settled)]
-            }
-            _ => {
-                let rows = runtime_event_to_activities(event, RuntimeEventToActivitiesOptions::default());
-                rows.iter().map(|activity| envelope("thread.activity-appended", json!({ "activity": json::to_value(activity) }))).collect()
-            }
-        }
-    }));
-}
-
 struct Scene {
     host: TestHost,
     provider: Provider,
@@ -108,7 +86,7 @@ async fn serve_with(provider: Provider, options: ServeOptions) -> Scene {
         continuation_enabled: Some(Rc::new(move |_| opt_in)),
         ..Default::default()
     });
-    translate(&host);
+    translate_turns(&host.ingestion);
     if create {
         let input = TestThreadInput { thread_id: Some(THREAD.to_owned()), ref_id: Some(id.as_str().to_owned()), ..Default::default() };
         host.create_thread(input).await.unwrap();
@@ -134,7 +112,7 @@ impl Scene {
         self.provider.adapter.turn_ids.borrow().last().cloned().expect("a turn was sent")
     }
     fn head(&self) -> ThreadHead {
-        head_of(&self.host.store, THREAD)
+        self.host.store.head(THREAD)
     }
     fn last_error(&self) -> Option<String> {
         self.head().session.last_error
@@ -220,7 +198,7 @@ const SUBAGENT: Task = Task { task_id: "agent-1", task_type: "local_agent", titl
 const SHELL: Task = Task { task_id: "shell-1", task_type: "local_bash", title: "Wait for F check completion" };
 const NONE: [&str; 0] = [];
 
-// a restart continues every chat that had live work (spec 2026-11-01 R2)
+// a restart continues every chat that had live work
 
 /// a running turn: continued, and told which subagents the restart stopped
 #[rt::test]
@@ -230,7 +208,7 @@ async fn a_running_turn_is_continued_and_told_what_stopped() {
     let (marked, store) = first.deploy().await;
     assert_eq!(marked, [THREAD]);
     let stopped = ContinuationStoppedWork { name: SUBAGENT.title.to_owned(), kind: ContinuationStoppedWorkKind::Subagent, origin: rt::Origin::new() };
-    assert_eq!(head_of(&store, THREAD).continue_after_restart.unwrap().stopped_work, Some(vec![stopped]));
+    assert_eq!(store.head(THREAD).continue_after_restart.unwrap().stopped_work, Some(vec![stopped]));
 
     let (next, sends) = boot(store, claude(2)).await;
     assert_eq!(sends.len(), 1);
@@ -252,7 +230,7 @@ async fn a_revival_wakes_the_agent_to_relaunch_its_subagents() {
     first.turn_ends().await;
     let (marked, store) = first.deploy().await;
     assert_eq!(marked, [THREAD], "marked although no turn runs");
-    let marker = head_of(&store, THREAD).continue_after_restart.unwrap();
+    let marker = store.head(THREAD).continue_after_restart.unwrap();
     assert!(marker.revival);
     assert_eq!(marker.turn_id, "turn-1", "it names the turn that ended");
 
@@ -312,7 +290,7 @@ async fn an_opted_out_project_is_never_marked() {
     assert_eq!(first.deploy().await.0, NONE);
 }
 
-/// the user's Stop under way when the restart begins is not undone (R4)
+/// the user's Stop under way when the restart begins is not undone
 #[rt::test]
 async fn a_stop_under_way_is_not_undone() {
     let first = serve(claude(1)).await;
@@ -323,7 +301,7 @@ async fn a_stop_under_way_is_not_undone() {
     assert_eq!(first.deploy().await.0, NONE);
 }
 
-/// a turn the user stopped is not revived for the subagents it left running (R4)
+/// a turn the user stopped is not revived for the subagents it left running
 #[rt::test]
 async fn a_turn_the_user_stopped_is_not_revived() {
     let first = serve(claude(1)).await;
@@ -332,21 +310,20 @@ async fn a_turn_the_user_stopped_is_not_revived() {
     assert_eq!(first.deploy().await.0, NONE);
 }
 
-/// a turn cut while it waited on an approval is continued, and told the request was cancelled (R5)
+/// a turn cut while it waited on an approval is continued, and told the request was cancelled
 #[rt::test]
 async fn a_turn_cut_on_an_approval_is_told_the_request_was_cancelled() {
     let first = serve(claude(1)).await;
     first.working_turn(&[]).await;
-    let now = first.host.clock.now_iso();
-    let activity = json!({
-        "kind": "activity", "id": "approval:req-1", "tone": "approval", "activityKind": "approval.requested", "summary": "Run a command?",
-        "payload": { "requestId": "req-1", "requestKind": "command" }, "turnId": first.turn_id(), "createdAt": now, "updatedAt": now
+    let approval = json!({
+        "id": "approval:req-1", "tone": "approval", "activityKind": "approval.requested", "summary": "Run a command?",
+        "payload": { "requestId": "req-1", "requestKind": "command" }, "turnId": first.turn_id(),
     });
-    ingest(&first.host, THREAD, "ingest-approval", "thread.activity-appended", json!({ "activity": activity })).await;
+    push_activity(&first.host, THREAD, approval).await;
     first.settle().await;
     let (marked, store) = first.deploy().await;
     assert_eq!(marked, [THREAD]);
-    assert!(head_of(&store, THREAD).continue_after_restart.unwrap().request_cancelled);
+    assert!(store.head(THREAD).continue_after_restart.unwrap().request_cancelled);
     let (next, sends) = boot(store, claude(2)).await;
     assert_eq!(sends.len(), 1);
     assert_matches_re!(sends[0], "cancelled by the restart: ask again if the action is still needed");
@@ -392,7 +369,7 @@ async fn a_shell_surviving_a_crash_revives_nothing() {
     next.shut_down().await;
 }
 
-// Codex's promptless continuation only when nothing else was stopped (R7)
+// Codex's promptless continuation only when nothing else was stopped
 
 /// a bare cut turn: promptless
 #[rt::test]
@@ -419,7 +396,7 @@ async fn a_cut_turn_with_stopped_subagents_gets_the_full_prompt() {
     next.shut_down().await;
 }
 
-// a crash revives what it stopped too (R3)
+// a crash revives what it stopped too
 
 /// an idle chat whose subagent the crash killed is continued, and the chat says the host stopped unexpectedly
 #[rt::test]
@@ -477,7 +454,7 @@ async fn a_host_that_keeps_dying_while_subagents_run_revives_twice() {
     next.shut_down().await;
 }
 
-// the loop cap (R4)
+// the loop cap
 
 /// turns the agent started on its own in between are no message of the user's: still a chain
 #[rt::test]
@@ -540,7 +517,7 @@ async fn a_message_of_the_users_starts_the_count_again() {
     scene.shut_down().await;
 }
 
-// a continuation whose start fails (R6)
+// a continuation whose start fails
 
 fn timed_out() -> Error {
     DeadlineExceededError::new("session-open:claude", 30_000).into()
@@ -553,6 +530,36 @@ async fn boot_failing(error: Error) -> (Scene, Vec<String>) {
     let provider = claude(2);
     provider.adapter.fail_next(ScriptedFailure::StartSession, error);
     boot(store, provider).await
+}
+
+/// a restart that stops the starting agent leaves the continuation to the next host
+#[rt::test]
+async fn a_restart_during_the_start_leaves_the_continuation_to_the_next_host() {
+    let first = serve(claude(1)).await;
+    first.working_turn(&[]).await;
+    let (_, store) = first.deploy().await;
+    let second = Rc::new(serve_with(claude(2), ServeOptions { store: Some(store), ..Default::default() }).await);
+    let stopping = Rc::downgrade(&second);
+    second.provider.adapter.overrides.start_session.set(Rc::new(move |_| {
+        let second = stopping.upgrade().unwrap();
+        rt::spawn(async move {
+            second.host.orchestrator.mark_threads_for_continuation().await.unwrap();
+            second.emit("session.exited", json!({ "recoverable": true, "exitKind": "graceful" }), None);
+            Err(Error::new("session stopped"))
+        })
+    }));
+    second.host.orchestrator.reconcile().await;
+    second.settle().await;
+    second.provider.adapter.close();
+    second.consumed.clone().await;
+    second.host.stop().await.unwrap();
+    assert_eq!(second.last_error(), None, "not settled as failed");
+    assert_eq!(second.head().continue_after_restart.unwrap().prepared, Some(true));
+
+    let (next, sends) = boot(second.host.store.clone(), claude(3)).await;
+    assert_eq!(sends.len(), 1);
+    assert_eq!(next.head().session.status, ThreadSessionStatus::Running);
+    next.shut_down().await;
 }
 
 /// the user's Stop while it waits to retry cancels it: nothing is started later

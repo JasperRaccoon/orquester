@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as tick } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { REPO_ICON_MAX_BYTES, REPO_IDENTITIES_CHANNEL, REPO_IDENTITY_CHANGED, type RepoIdentityChangedPayload } from "@orquester/api";
 import { RepoIdentitiesService, RepoIdentityError, publishRepoIdentityEvents } from "./service.ts";
@@ -279,12 +280,18 @@ test("overlapping changes land in order: the last state is on disk", async (t) =
   const s = await scratch(t);
   const service = s.service();
   await service.load();
+  // `setImage` stores its file before it changes the record: the second image starts once the
+  // first is in the record, its write still queued, so which one is last is not up to the disk.
+  const secondImage = async () => {
+    while (!service.list().some((identity) => identity.repoKey === KEY && identity.icon)) await tick();
+    return service.setImage(KEY, JPEG, "image/jpeg");
+  };
   await Promise.all([
     service.setLabel(KEY, "one"),
     service.setImage(KEY, PNG, "image/png"),
     service.setLabel(KEY, "two"),
     service.setEmoji("github.com/acme/b", "🚀"),
-    service.setImage(KEY, JPEG, "image/jpeg")
+    secondImage()
   ]);
   const disk = (await s.onDisk()).identities as Array<Record<string, unknown>>;
   assert.deepEqual(disk.map((record) => record.repoKey).sort(), [KEY, "github.com/acme/b"].sort());

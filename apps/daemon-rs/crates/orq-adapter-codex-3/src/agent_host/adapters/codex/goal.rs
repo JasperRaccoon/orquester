@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/goal.ts
 //!
-//! Codex adapter: the provider's goal (goals §3.2, §6, §6.2: `docs/superpowers/specs/2026-09-24-agent-goals-design.md`).
+//! Codex adapter: the provider's goal.
 //!
 //! Codex owns its goal outright: `thread/goal/*` reads and writes it, the app-server starts the continuation turns itself, and
 //! `thread/goal/updated` / `thread/goal/cleared` report every move: after each set, on the model's `create_goal` / `update_goal`,
@@ -8,25 +8,26 @@
 //!
 //! - [`agent_goal_from_codex`] normalises a `ThreadGoal` field-wise;
 //! - [`CodexGoalTracker`] keeps, per session, the goal as the provider last described it and the goal the thread was last told,
-//!   names every change (goals §6.2.1), throttles `progress` (goals §6), weighs the resume snapshot against the fold's goal and
-//!   decides a carry (goals §6.2.2), and discards a response a later notification overtook (goals §6.2.5);
-//! - [`codex_goal_status_summary`] is the host `/goal` status text (goals §6.2.3).
+//!   names every change, throttles `progress`, weighs the resume snapshot against the fold's goal and
+//!   decides a carry, and discards a response a later notification overtook;
+//! - [`codex_goal_status_summary`] is the host `/goal` status text.
 //!
 //! Pure over its own state and an injected clock, like the normaliser, so a test drives it without a child.
 use super::generated::protocol::v2::ThreadGoalStatus;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentGoal, AgentGoalChange, AgentGoalStatus, GOAL_SUMMARY_TEXT_CHARS, GoalUpdatedPayload, is_unfinished_goal, parse_agent_goal, same_goal_state,
+    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, clip_goal_text, goal_status_change, is_unfinished_goal, non_negative_number,
+    parse_agent_goal, same_goal_state,
 };
 use rt::date::Date;
-use rt::{json, num, str16};
+use rt::{json, num};
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// At most one counters-only `progress` row per thread in this window (goals §6).
+/// At most one counters-only `progress` row per thread in this window.
 const CODEX_GOAL_PROGRESS_INTERVAL_MS: i64 = 30_000;
 
-/// ONE deadline for a whole `/goal` command (goals §6.2.3): its settle wait and every request it makes share it, so a replace
+/// ONE deadline for a whole `/goal` command: its settle wait and every request it makes share it, so a replace
 /// (`get`, `clear`, `set`) against a wedged goal store is refused at 10 s, not 30. The same bound as
 /// `AGENT_HOST_DEADLINES.submit_ms`. A carry is bounded by it too.
 pub const CODEX_GOAL_COMMAND_MS: i64 = 10_000;
@@ -35,7 +36,7 @@ pub const CODEX_GOAL_COMMAND_MS: i64 = 10_000;
 /// a carry still landing) before it runs anyway. Both normally take milliseconds.
 pub const CODEX_GOAL_SETTLE_MS: i64 = 2_000;
 
-/// The `/goal` answer when there is no goal (goals §6.2.3): `status`, `clear`, `pause` and `resume` alike, never an error row
+/// The `/goal` answer when there is no goal: `status`, `clear`, `pause` and `resume` alike, never an error row
 /// quoting the provider.
 pub const NO_GOAL_SUMMARY: &str = "No goal is set.";
 
@@ -48,11 +49,11 @@ pub const GOAL_BUDGET_REACHED_SUMMARY: &str =
 /// the unchanged update is no row, so the command would otherwise say nothing at all.
 pub const GOAL_AT_BUDGET_SUMMARY: &str = "This goal already stopped at its token budget.";
 
-/// The `/goal edit` answer when there is no goal to edit. A bare `set {objective}` would CREATE an active goal instead (fix round
-/// 1, ruling 1).
+/// The `/goal edit` answer when there is no goal to edit. A bare
+/// `set {objective}` would CREATE an active goal instead.
 pub const NO_GOAL_TO_EDIT_SUMMARY: &str = "No goal is set. Use /goal <objective> to set one.";
 
-// --- Mapping (goals §6.2.1) ---
+// --- Mapping ---
 
 /// A Codex `ThreadGoalStatus` in the normalised spelling, or `None` for one this build does not know, which the caller surfaces.
 fn agent_goal_status_from_codex(status: Option<&Value>) -> Option<AgentGoalStatus> {
@@ -63,7 +64,7 @@ fn agent_goal_status_from_codex(status: Option<&Value>) -> Option<AgentGoalStatu
         ThreadGoalStatus::UsageLimited => Some(AgentGoalStatus::UsageLimited),
         ThreadGoalStatus::BudgetLimited => Some(AgentGoalStatus::BudgetLimited),
         ThreadGoalStatus::Complete => Some(AgentGoalStatus::Complete),
-        ThreadGoalStatus::Unrecognized(_) => None,
+        ThreadGoalStatus::Other(_) => None,
     }
 }
 
@@ -80,7 +81,7 @@ pub fn agent_goal_from_codex(value: &Value) -> Option<AgentGoal> {
             goal.insert(key.into(), value.clone());
         }
     }
-    if let Some(seconds) = count(record.get("timeUsedSeconds")) {
+    if let Some(seconds) = non_negative_number(record.get("timeUsedSeconds")) {
         goal.insert("elapsedMs".into(), json::number(seconds * 1_000.0));
     }
     if let Some(set_at) = iso_from_unix_seconds(record.get("createdAt")) {
@@ -89,24 +90,20 @@ pub fn agent_goal_from_codex(value: &Value) -> Option<AgentGoal> {
     parse_agent_goal(&Value::Object(goal))
 }
 
-fn count(value: Option<&Value>) -> Option<f64> {
-    value?.as_f64().filter(|value| value.is_finite() && *value >= 0.0)
-}
-
 fn iso_from_unix_seconds(value: Option<&Value>) -> Option<String> {
-    let seconds = count(value).filter(|seconds| *seconds != 0.0)?;
+    let seconds = non_negative_number(value).filter(|seconds| *seconds != 0.0)?;
     Date::new(seconds * 1_000.0).to_iso_string().ok()
 }
 
-// --- Naming a change (goals §6.2.1) ---
+// --- Naming a change ---
 
-/// The change the goal `next` makes to `previous` (goals §6.2.1), before the throttle and the resume rules; a clear is the
+/// The change the goal `next` makes to `previous`, before the throttle and the resume rules; a clear is the
 /// tracker's, since it has no goal to name. The same goal in the same status is `Progress`: whether that is news is the tracker's
 /// call too.
 ///
 /// `Replaced` is an objective edited in place; a NEW goal row after a finished one (`create_goal` rewrites a complete goal with a
 /// fresh creation time) is `Set`, as it is after a clear, and only one replacing an unfinished goal without a clear is `Replaced`
-/// (the Claude and Grok rules, goals §6.1, §6.3). Any move to `active` is `Resumed`.
+/// (the Claude and Grok rules). Any move to `active` is `Resumed`.
 fn codex_goal_change(previous: Option<&AgentGoal>, next: &AgentGoal) -> AgentGoalChange {
     let Some(previous) = previous else { return AgentGoalChange::Set };
     if !same_goal_row(previous, next) {
@@ -118,15 +115,7 @@ fn codex_goal_change(previous: Option<&AgentGoal>, next: &AgentGoal) -> AgentGoa
     if next.status == previous.status {
         return AgentGoalChange::Progress;
     }
-    match next.status {
-        AgentGoalStatus::Active => AgentGoalChange::Resumed,
-        AgentGoalStatus::Paused => AgentGoalChange::Paused,
-        AgentGoalStatus::Blocked => AgentGoalChange::Blocked,
-        AgentGoalStatus::BudgetLimited | AgentGoalStatus::UsageLimited => AgentGoalChange::Limited,
-        AgentGoalStatus::Complete => AgentGoalChange::Achieved,
-        // Not a Codex status.
-        AgentGoalStatus::Failed => AgentGoalChange::Failed,
-    }
+    goal_status_change(next.status)
 }
 
 /// The same goal ROW: Codex keeps the creation time through an objective edit and a status change, and stamps a new one on a goal
@@ -135,22 +124,22 @@ fn same_goal_row(a: &AgentGoal, b: &AgentGoal) -> bool {
     a.set_at.is_none() || b.set_at.is_none() || a.set_at == b.set_at
 }
 
-// --- The tracker (goals §6, §6.2) ---
+// --- The tracker ---
 
 /// What a [`CodexGoalTracker`] starts from.
 #[derive(Clone, Default)]
 pub struct CodexGoalTrackerOptions {
-    /// The goal the host's fold holds (goals §4.6 `knownGoal`): what the thread already shows, so only a real change becomes a row.
+    /// The goal the host's fold holds (`knownGoal`): what the thread already shows, so only a real change becomes a row.
     /// `None` is no goal.
     pub known: Option<AgentGoal>,
-    /// This session replaces one for an account switch (goals §4.6 `carryGoal`): an unfinished goal the new account's home does not
-    /// know is re-created rather than reported cleared (goals §6.2.2).
+    /// This session replaces one for an account switch (`carryGoal`): an unfinished goal the new account's home does not
+    /// know is re-created rather than reported cleared.
     pub carry: bool,
     /// Milliseconds, for the throttle; `rt::time::now_ms` by default.
     pub now: Option<Rc<dyn Fn() -> i64>>,
 }
 
-/// One session's view of its thread's goal (goals §6). Shared as `Rc` between the session and its normaliser: `&self` methods over
+/// One session's view of its thread's goal. Shared as `Rc` between the session and its normaliser: `&self` methods over
 /// cells.
 ///
 /// Two goals are kept apart on purpose: the provider's latest word, which the next change is named against and a `cleared` row's
@@ -192,13 +181,13 @@ impl CodexGoalTracker {
         self.goal.borrow().clone()
     }
 
-    /// How many goal notifications this session has observed. A request captures it when sent; its response is stale once it moved
-    /// (goals §6.2.5).
+    /// How many goal notifications this session has observed. A request
+    /// captures it when sent; its response is stale once it moved.
     pub fn notification_count(&self) -> i64 {
         self.notifications.get()
     }
 
-    /// A reply to a request sent at `sent_at` is stale when a notification was observed since (goals §6.2.5), or when the resume
+    /// A reply to a request sent at `sent_at` is stale when a notification was observed since, or when the resume
     /// snapshot has not been read yet: until it has, a reply describes a home the snapshot has not been weighed against, and on an
     /// account switch a `get` answered before it would clear the very goal the carry is about to re-create.
     pub fn is_stale(&self, sent_at: i64) -> bool {
@@ -240,7 +229,7 @@ impl CodexGoalTracker {
     }
 
     /// The goal a response to one of our requests carries. Discarded when it [`Self::is_stale`]: a notification observed since is
-    /// at least as new, and re-emitting the response would put an older state back (goals §6.2.5).
+    /// at least as new, and re-emitting the response would put an older state back.
     pub fn responded(&self, next: Option<AgentGoal>, sent_at: i64) -> Option<GoalUpdatedPayload> {
         if self.is_stale(sent_at) {
             return None;
@@ -265,7 +254,7 @@ impl CodexGoalTracker {
         self.observe(None)
     }
 
-    /// Goals §6.2.2, against the fold's goal: the same state is no news (moved counters are `Progress`), a different one is
+    /// Against the fold's goal: the same state is no news (moved counters are `Progress`), a different one is
     /// `Restored`, none at all clears an unfinished goal, or, on an account switch, re-creates it.
     fn snapshot(&self, next: Option<AgentGoal>) -> Option<GoalUpdatedPayload> {
         let known = self.current();
@@ -296,7 +285,7 @@ impl CodexGoalTracker {
             return Some(self.row(next, AgentGoalChange::Restored, None));
         }
         let Some(next) = next else {
-            // `Cleared` only when there was something to clear (goals §6.2.1).
+            // `Cleared` only when there was something to clear.
             return previous.map(|previous| self.row(None, AgentGoalChange::Cleared, Some(previous)));
         };
         match codex_goal_change(previous.as_ref(), &next) {
@@ -305,7 +294,7 @@ impl CodexGoalTracker {
         }
     }
 
-    /// Goals §6: a counters-only update is a row only when it is news and the window has passed.
+    /// A counters-only update is a row only when it is news and the window has passed.
     fn progress(&self, next: AgentGoal) -> Option<GoalUpdatedPayload> {
         // Every field, counters included.
         if self.told.borrow().as_ref() == Some(&next) {
@@ -324,7 +313,7 @@ impl CodexGoalTracker {
     }
 }
 
-// --- The carry (goals §6.2.2) ---
+// --- The carry ---
 
 /// The `thread/goal/set` of [`codex_goal_carry`], its fields as `ThreadGoalSetParams` spells them.
 #[derive(Clone, Debug, PartialEq)]
@@ -336,7 +325,7 @@ pub struct CodexGoalCarry {
     pub token_budget: Option<Option<i64>>,
 }
 
-/// The `thread/goal/set` that re-creates the fold's goal on a new account's home (goals §6.2.2): active only when it was active,
+/// The `thread/goal/set` that re-creates the fold's goal on a new account's home: active only when it was active,
 /// paused otherwise (a blocked or limited goal must not start running on its own), with the budget it had. An unknown budget is
 /// left to the provider's default.
 pub fn codex_goal_carry(goal: &AgentGoal) -> CodexGoalCarry {
@@ -347,10 +336,10 @@ pub fn codex_goal_carry(goal: &AgentGoal) -> CodexGoalCarry {
     }
 }
 
-// --- The `/goal` status text (goals §6.2.3) ---
+// --- The `/goal` status text ---
 
 /// `No goal is set.`, or `Goal <status>: <objective> — <tokens> tokens, <time>` with the budget beside the tokens when there is
-/// one; a part the provider did not report is left out (goals §6.2.3). The objective is cut like a goal row's.
+/// one; a part the provider did not report is left out. The objective is cut like a goal row's.
 pub fn codex_goal_status_summary(goal: Option<&AgentGoal>) -> String {
     let Some(goal) = goal else { return NO_GOAL_SUMMARY.to_owned() };
     let mut parts = Vec::new();
@@ -363,7 +352,7 @@ pub fn codex_goal_status_summary(goal: Option<&AgentGoal>) -> String {
     if let Some(elapsed_ms) = goal.elapsed_ms {
         parts.push(format_goal_elapsed(elapsed_ms));
     }
-    let head = format!("Goal {}: {}", goal.status, clip(&goal.objective));
+    let head = format!("Goal {}: {}", goal.status, clip_goal_text(&goal.objective));
     if parts.is_empty() { head } else { format!("{head} — {}", parts.join(", ")) }
 }
 
@@ -388,17 +377,4 @@ fn format_goal_elapsed(ms: f64) -> String {
 /// `12345` → `12,345`.
 fn group_digits(value: f64) -> String {
     rt::re!(r"\B(?=(\d{3})+(?!\d))", "g").replace(&num::to_string(num::round(value)), ",")
-}
-
-/// At most [`GOAL_SUMMARY_TEXT_CHARS`], the last an ellipsis, never splitting a surrogate pair: the same cut a goal row's summary
-/// makes.
-fn clip(text: &str) -> String {
-    if str16::len(text) <= GOAL_SUMMARY_TEXT_CHARS {
-        return text.to_owned();
-    }
-    let mut end = GOAL_SUMMARY_TEXT_CHARS - 1;
-    if str16::char_code_at(text, end - 1).is_some_and(|last| (0xd800..=0xdbff).contains(&last)) {
-        end -= 1;
-    }
-    format!("{}…", str16::trim_end(&str16::slice(text, 0, end as i64)))
 }

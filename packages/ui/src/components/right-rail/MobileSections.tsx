@@ -32,6 +32,7 @@ import { useBackClose } from "../../hooks/use-back-close";
 import { useOpenLayer } from "../../hooks/use-open-layer";
 import { useSoftKeyboardOpen } from "../../hooks/use-soft-keyboard-open";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useCurrentContext } from "../../store/app";
 import { DropdownItem } from "../ui/dropdown";
@@ -72,7 +73,7 @@ export const MobileSectionView: React.FC<MobileSectionViewProps> = ({
     // box clearing itself) never gets here. Only a key typed in this section
     // (or on nothing): a modal over it — the prompt editor — owns its own.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isComposingKey(event)) return;
       const target = event.target;
       const inside =
         target === document.body ||
@@ -304,7 +305,7 @@ export const MobileSectionNav: React.FC = () => {
     () => visibleRailPanels(MOBILE_SECTION_ORDER, { devices: devicesOn, secrets: secretsOn }),
     [devicesOn, secretsOn]
   );
-  // Workflows: a failed run, or a gate waiting for the user (spec 2026-11-10 §6.4).
+  // Workflows: a failed run, or a gate waiting for the user.
   const workflowFailed = useWorkflowAttention().length > 0;
   const gateWaiting = useGateAttention().length > 0;
   const badges = React.useMemo<Partial<Record<RightRailPanelId, MobileSectionBadge>>>(

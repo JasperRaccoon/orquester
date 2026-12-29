@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/codex/mcp.ts
 //!
-//! Codex MCP servers: `[mcp_servers.<name>]` in `config.toml` (spec §3, §4.6).
+//! Codex MCP servers: `[mcp_servers.<name>]` in `config.toml`.
 //!
 //! - stdio: `command`, `args`, `env` (a table: secret values), `env_vars` (names forwarded from the parent env), `cwd`;
 //! - streamable HTTP: `url`, `bearer_token_env_var`, `http_headers` (a table: secret values), `env_http_headers` (header → env var
@@ -41,7 +41,7 @@ fn string_table(value: Option<&Value>) -> IndexMap<String, String> {
 
 fn secret_views(value: Option<&Value>) -> Option<Vec<SecretEntryView>> {
     let table = string_table(value);
-    (!table.is_empty()).then(|| table.into_keys().map(|key| SecretEntryView { key, set: true }).collect())
+    (!table.is_empty()).then(|| table.into_keys().map(SecretEntryView::new).collect())
 }
 
 /// `Http` when the entry has a `url`, else `Stdio`.

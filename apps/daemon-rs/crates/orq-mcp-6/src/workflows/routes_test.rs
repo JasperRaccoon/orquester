@@ -15,7 +15,7 @@ use orq_config_3::config_pkg::AgentChainEntry;
 use orq_workflows_1::workflows::contracts::{
     CreateTempProject, FinishedRun, ListRunsOptions, LogStream, NodeOutput, PersistedRun, ProjectContext, ProjectOps, RunCaller, WorkflowEngine,
 };
-use orq_workflows_2::workflows::routes::{WorkflowRouteDeps, register_workflow_routes};
+use orq_workflows_2::workflows::routes::{ProjectPathTarget, WorkflowRouteDeps, register_workflow_routes};
 use orq_workflows_2::workflows::run_context::WorkflowEngineError;
 use orq_workflows_2::workflows::run_store::{FileRunStore, RunStoreOptions};
 use orq_workflows_2::workflows::secrets::{WorkflowSecretsService, WorkflowSecretsServiceOptions};
@@ -23,6 +23,7 @@ use orq_workflows_2::workflows::service::{WorkflowService, WorkflowServiceOption
 use orq_workflows_2::workflows::summary::{WorkflowSummaryDeps, build_workflow_summary};
 use rt::console::silent;
 use rt::http::RequestOptions;
+use rt::json::with;
 use rt::testing::{TempDir, hold_file_calls, temp_dir};
 use rt::uri::encode_uri_component;
 use rt::url::Url;
@@ -74,7 +75,7 @@ async fn harness_with(options: HarnessOptions) -> Harness {
         run_store: run_store.clone(),
         engine: Rc::new(move || current.borrow().clone()),
         saved_prompt_ids: Rc::new(|| vec!["prompt-1".into()]),
-        project_path_filter: None,
+        project_path_filter: Rc::new(|path| Some(ProjectPathTarget { path: path.into(), workspace: path.split('/').nth(2)?.into() })),
         projects: options.projects,
         agent_catalog_ready: None,
     };
@@ -86,11 +87,6 @@ async fn harness() -> Harness {
     harness_with(HarnessOptions::default()).await
 }
 
-/// `base` with `over`'s fields.
-fn with(mut base: Value, over: Value) -> Value {
-    json::spread(base.as_object_mut().unwrap(), &over);
-    base
-}
 fn create_body(over: Value) -> Value {
     let base = json!({
         "name": "Nightly",
@@ -405,7 +401,7 @@ async fn the_list_filters_by_project() {
     h.close().await;
 }
 
-/// block types and the schedule preview
+/// the schedule preview
 #[rt::test]
 async fn the_schedule_preview() {
     let h = harness().await;
@@ -515,9 +511,87 @@ async fn log_windows_are_redacted_and_report_their_position() {
     assert_eq!(window.header("x-log-eof"), Some("1"));
     assert_eq!(window.header("x-log-next-offset"), Some(text.len().to_string().as_str()));
     assert_eq!(window.header("x-log-live"), Some("0"));
+    let json = h.get(format!("{}?maxBytes=8&format=json", workflow_routes::node_log("run-1", "c"))).await;
+    let served = json!({ "text": "token «secret:KEY»", "nextOffset": "token hunter22".len(), "eof": false, "size": text.len() });
+    assert_eq!(json::parse(json.body()).unwrap(), served);
     assert_eq!(log("run-1", "stderr").await.body(), "");
     assert_eq!(log("run-1", "both").await.status_code, 400);
     assert_eq!(h.get(workflow_routes::node_log("nope", "c")).await.status_code, 404);
+    h.close().await;
+}
+
+/// a sub-workflow's log is redacted with the secrets of the runs above it too
+#[rt::test]
+async fn a_sub_workflows_log_is_redacted_with_the_secrets_of_the_runs_above_it_too() {
+    let h = harness().await;
+    let passes = json!({ "workflowId": "child", "input": "{{ secrets.KEY | upper }}" });
+    let filtering = json!({ "nodes": [
+        { "id": "t", "type": "trigger.manual", "name": "Start" }, { "id": "c", "type": "workflow", "name": "Run", "config": passes }
+    ] });
+    let (parent, child) = (h.create_workflow(filtering).await, h.create_workflow(json!({ "name": "Child" })).await);
+    h.secrets.set("KEY", "hunter22", Some(&parent.id)).await.unwrap();
+    h.secrets.set("KEY", "swordfish", Some(&child.id)).await.unwrap();
+    h.record(persisted_run(&parent, "run-1", json!({ "secretExpressions": ["secrets.KEY | json"] }))).await;
+    let blocks = json!({ "c": { "nodeId": "c", "name": "Run", "type": "code", "status": "succeeded", "attempt": 1 } });
+    h.record(persisted_run(&child, "run-2", json!({ "parentRunId": "run-1", "depth": 1, "blocks": blocks }))).await;
+    let attempt = h.run_store.attempt_dir("run-2", "c", 1).await.unwrap();
+    fs::write_file(&rt::path::join(&[&attempt, "stdout.log"]), "given hunter22 as HUNTER22 and \"hunter22\", own swordfish\n").await.unwrap();
+    // A run the index does not list is read from its folder.
+    let unlisted = h.run_store.attempt_dir("run-3", "c", 1).await.unwrap();
+    let run_file = |attempt: &str, id: &str| rt::path::join(&[attempt.split(id).next().unwrap(), id, "run.json"]);
+    let run = fs::read_file_to_string(&run_file(&attempt, "run-2")).await.unwrap().replace("run-2", "run-3");
+    fs::write_file(&run_file(&unlisted, "run-3"), run).await.unwrap();
+    fs::write_file(&rt::path::join(&[&unlisted, "stdout.log"]), "given hunter22 as HUNTER22 and \"hunter22\", own swordfish\n").await.unwrap();
+    for id in ["run-2", "run-3"] {
+        let shown = "given «secret:KEY (parent)» as «secret:KEY | upper» and «secret:KEY | json», own «secret:KEY»\n";
+        assert_eq!(h.get(workflow_routes::node_log(id, "c")).await.body(), shown, "{id}");
+    }
+    h.close().await;
+}
+
+/// the log of a run whose stored definition is damaged is still redacted with its raw secrets
+#[rt::test]
+async fn the_log_of_a_run_whose_stored_definition_is_damaged() {
+    let h = harness().await;
+    let workflow = h.create_workflow(json!({})).await;
+    h.secrets.set("KEY", "hunter22", Some(&workflow.id)).await.unwrap();
+    let mut unread = json::to_value(&workflow);
+    unread["nodes"] = json!([{ "id": "s", "type": "switch", "name": "Route" }]);
+    for (id, definition) in [("run-1", json!({})), ("run-2", unread)] {
+        let blocks = json!({ "c": { "nodeId": "c", "name": "Run", "type": "code", "status": "succeeded", "attempt": 1 } });
+        h.record(persisted_run(&workflow, id, json!({ "definition": definition, "blocks": blocks }))).await;
+        let attempt = h.run_store.attempt_dir(id, "c", 1).await.unwrap();
+        fs::write_file(&rt::path::join(&[&attempt, "stdout.log"]), "token hunter22\n").await.unwrap();
+        assert_eq!(h.get(workflow_routes::node_log(id, "c")).await.body(), "token «secret:KEY»\n", "{id}");
+    }
+    h.close().await;
+}
+
+/// a sub-workflow's log is refused once a run above it, or that run's workflow, is gone
+#[rt::test]
+async fn a_sub_workflows_log_is_refused_once_a_run_above_it_is_gone() {
+    let h = harness().await;
+    let (parent, child) = (h.create_workflow(json!({})).await, h.create_workflow(json!({ "name": "Child" })).await);
+    h.secrets.set("KEY", "hunter22", Some(&parent.id)).await.unwrap();
+    h.record(persisted_run(&parent, "run-1", json!({}))).await;
+    let blocks = json!({ "c": { "nodeId": "c", "name": "Run", "type": "code", "status": "succeeded", "attempt": 1 } });
+    h.record(persisted_run(&child, "run-2", json!({ "parentRunId": "run-1", "depth": 1, "blocks": blocks }))).await;
+    let attempt = h.run_store.attempt_dir("run-2", "c", 1).await.unwrap();
+    fs::write_file(&rt::path::join(&[&attempt, "stdout.log"]), "given hunter22\n").await.unwrap();
+    let log = async || h.get(workflow_routes::node_log("run-2", "c")).await;
+    let refused = async |missing: &str| {
+        let log = log().await;
+        assert_eq!(log.status_code, 404);
+        let message =
+            format!("The log of run run-2 cannot be shown: {missing} is no longer on record, so its secrets cannot be redacted.");
+        assert_eq!(json::parse(log.body()).unwrap(), json!({ "error": { "code": "RUN_NOT_FOUND", "message": message } }));
+    };
+    assert_eq!(log().await.body(), "given «secret:KEY»\n");
+    h.service.delete(&parent.id, None, None).await.unwrap();
+    h.secrets.delete_for_workflow(&parent.id).await.unwrap();
+    refused("the workflow of run run-1").await;
+    h.run_store.delete_for_workflow(&parent.id, None).await.unwrap();
+    refused("run run-1, which started it,").await;
     h.close().await;
 }
 
@@ -574,8 +648,6 @@ async fn log_follow_redacts_a_secret_split_across_writes() {
     h.close().await;
 }
 
-// ---- Review fixes -------------------------------------------------------------------------------
-
 /// an engine refusal keeps its status, code and problems (never a generic 500)
 #[rt::test]
 async fn an_engine_refusal_keeps_its_status_code_and_problems() {
@@ -595,7 +667,7 @@ async fn an_engine_refusal_keeps_its_status_code_and_problems() {
     h.close().await;
 }
 
-/// an INVALID_INPUT refusal carries every input error (spec 2026-11-10 §4.2)
+/// an INVALID_INPUT refusal carries every input error
 #[rt::test]
 async fn an_invalid_input_refusal_carries_every_input_error() {
     let h = harness().await;
@@ -628,6 +700,22 @@ async fn write_routes_take_a_body_past_1_mib() {
     let accepted = h.post(workflow_routes::VALIDATE, json!({ "workflow": { "name": "W", "description": "x".repeat(1_500_000) } })).await;
     assert_eq!(accepted.status_code, 200, "1.5 MiB reaches the handler");
     refused(&h.post(workflow_routes::CREATE, json!({ "name": "W", "description": "x".repeat(3_200_000) })).await, 413, "LIMIT_EXCEEDED");
+    h.close().await;
+}
+
+/// a write route refuses a body that is not JSON as the request's fault, never a 500
+#[rt::test]
+async fn a_write_route_refuses_a_body_that_is_not_json() {
+    let h = harness().await;
+    let send = async |payload: &str, r#type: &str| {
+        h.inject(Inject::post(workflow_routes::CREATE).header("content-type", r#type).payload(payload.to_owned())).await
+    };
+    for payload in ["{bad", ""] {
+        let answer = send(payload, "application/json").await;
+        assert_eq!(answer.status_code, 400);
+        assert_eq!(body_of(&answer), json!({ "error": { "code": "INVALID_REQUEST", "message": "The request body is not valid JSON." } }));
+    }
+    refused(&send("<a/>", "application/xml").await, 415, "INVALID_REQUEST");
     h.close().await;
 }
 

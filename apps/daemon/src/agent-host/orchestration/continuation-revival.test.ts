@@ -1,5 +1,5 @@
 /**
- * Host updates Phase 1 (spec 2026-11-01 P1.2, P1.5), headlessly: which chats a
+ * Host updates Phase 1, headlessly: which chats a
  * restart continues and what the next host tells them. A "deploy" is `/stop`'s
  * marking pass, then the teardown's rows (every live task stopped), then the
  * host's stop; a "crash" is the host stopped with no teardown at all. The
@@ -9,9 +9,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { AdapterCapabilities, DomainEvent, RuntimeEvent } from "@orquester/api/agent-chat";
+import type { AdapterCapabilities, RuntimeEvent } from "@orquester/api/agent-chat";
 
-import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import {
   AUTO_CONTINUE_LOOP_MESSAGE,
   CONTINUATION_SEND_FAILED_MESSAGE,
@@ -21,8 +20,12 @@ import {
 import { DeadlineExceededError } from "../support/deadline.ts";
 import { isContinuationPrompt } from "./continuation-prompt.ts";
 import {
+  activities,
   createScriptedAdapter,
   createTestHost,
+  headOf,
+  pushActivity,
+  translateTurns,
   type FakeThreadStore,
   type ScriptedAdapter,
   type TestHost
@@ -51,34 +54,6 @@ function claude(firstTurn = 1, capabilities: Partial<AdapterCapabilities> = {}, 
   return adapter;
 }
 
-/** The ingestion the real host runs, for the shapes these tests emit. */
-function translate(host: TestHost): void {
-  host.ingestion.translate = ((event: RuntimeEvent) => {
-    const envelope = {
-      eventId: `ingest-${event.eventId}`,
-      threadId: event.threadId,
-      occurredAt: event.createdAt,
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    };
-    if (event.type === "turn.started") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "running", activeTurnId: event.turnId ?? null } } }];
-    }
-    if (event.type === "turn.completed") {
-      const state = (event.payload as { state?: string }).state;
-      return [
-        {
-          ...envelope,
-          type: "thread.session-set",
-          payload: { session: { status: state === "interrupted" ? "stopped" : "ready", activeTurnId: null }, turn: { turnId: event.turnId } }
-        }
-      ];
-    }
-    return runtimeEventToActivities(event).map((activity) => ({ ...envelope, type: "thread.activity-appended", payload: { activity } }));
-  }) as never;
-}
-
 interface Scene {
   host: TestHost;
   adapter: Claude;
@@ -90,14 +65,14 @@ interface Scene {
 
 let eventSeq = 0;
 
-/** A host serving THREAD, consuming its adapter's events; `opts.turn` sends the first turn. */
+/** A host serving THREAD, consuming its adapter's events; an earlier host's store is passed with `create: false`. */
 async function serve(adapter: Claude, opts: { store?: FakeThreadStore; optIn?: boolean; create?: boolean } = {}): Promise<Scene> {
   const host = createTestHost({
     adapters: { [adapter.id]: adapter },
     ...(opts.store !== undefined ? { store: opts.store } : {}),
     continuationEnabled: () => opts.optIn ?? true
   });
-  translate(host);
+  translateTurns(host);
   if (opts.create !== false) await host.createThread({ threadId: THREAD, refId: adapter.id });
   const consumed = host.orchestrator.consume(adapter);
   const emit = (type: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}): void =>
@@ -146,8 +121,8 @@ async function shutDown(scene: Scene): Promise<void> {
 }
 
 /** The next host's boot: reconcile, and what it sent THREAD. */
-async function boot(store: FakeThreadStore, adapter: Claude, optIn = true): Promise<{ next: Scene; sends: string[] }> {
-  const next = await serve(adapter, { store, optIn, create: false });
+async function boot(store: FakeThreadStore, adapter: Claude): Promise<{ next: Scene; sends: string[] }> {
+  const next = await serve(adapter, { store, create: false });
   await next.host.orchestrator.reconcile();
   await next.host.settle();
   return { next, sends: sendsOf(adapter) };
@@ -158,32 +133,21 @@ const sendsOf = (adapter: ScriptedAdapter): string[] =>
     .filter((call) => call.kind === "sendTurn" && call.threadId === THREAD)
     .map((call) => String((call.detail as { input?: unknown }).input));
 
-const headOf = (store: FakeThreadStore) => {
-  const head = store.heads.get(THREAD);
-  assert.ok(head);
-  return head;
-};
-
-const activities = (store: FakeThreadStore) =>
-  (store.logs.get(THREAD) ?? []).flatMap((event: DomainEvent) =>
-    event.type === "thread.activity-appended" ? [event.payload.activity] : []
-  );
-
 const SUBAGENT = { taskId: "agent-1", taskType: "local_agent", title: "S34: shrink shipped player size" };
 const SHELL = { taskId: "shell-1", taskType: "local_bash", title: "Wait for F check completion" };
 
-describe("a restart continues every chat that had live work (spec 2026-11-01 R2)", () => {
+describe("a restart continues every chat that had live work", () => {
   it("a running turn: continued, and told which subagents the restart stopped", async () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
     assert.deepEqual(await deploy(first), [THREAD]);
-    assert.deepEqual(headOf(first.host.store).continueAfterRestart?.stoppedWork, [{ name: SUBAGENT.title, kind: "subagent" }]);
+    assert.deepEqual(headOf(first.host.store, THREAD).continueAfterRestart?.stoppedWork, [{ name: SUBAGENT.title, kind: "subagent" }]);
 
     const { next, sends } = await boot(first.host.store, claude(2));
     assert.equal(sends.length, 1);
     assert.match(sends[0]!, /^Orquester restarted while you were working, so your last turn was cut short\./);
     assert.match(sends[0]!, /The restart stopped these subagents: "S34: shrink shipped player size" \(subagent\)\. Relaunch the subagents/);
-    assert.equal(headOf(next.host.store).continueAfterRestart, undefined);
+    assert.equal(headOf(next.host.store, THREAD).continueAfterRestart, undefined);
     await shutDown(next);
   });
 
@@ -192,7 +156,7 @@ describe("a restart continues every chat that had live work (spec 2026-11-01 R2)
     await workingTurn(first, [SUBAGENT, SHELL]);
     await turnEnds(first);
     assert.deepEqual(await deploy(first), [THREAD], "marked although no turn runs");
-    const marker = headOf(first.host.store).continueAfterRestart;
+    const marker = headOf(first.host.store, THREAD).continueAfterRestart;
     assert.equal(marker?.revival, true);
     assert.equal(marker?.turnId, "turn-1", "it names the turn that ended");
 
@@ -200,7 +164,7 @@ describe("a restart continues every chat that had live work (spec 2026-11-01 R2)
     assert.equal(sends.length, 1);
     assert.match(sends[0]!, /^Orquester restarted while your subagents and background commands were still running\. Continue where you left off\./);
     assert.match(sends[0]!, /"S34: shrink shipped player size" \(subagent\), "Wait for F check completion" \(background command\)/);
-    assert.equal(headOf(next.host.store).session.status, "running");
+    assert.equal(headOf(next.host.store, THREAD).session.status, "running");
     await shutDown(next);
   });
 
@@ -234,52 +198,36 @@ describe("a restart continues every chat that had live work (spec 2026-11-01 R2)
     assert.deepEqual(await deploy(first), []);
   });
 
-  it("the user's Stop under way when the restart begins is not undone (R4)", async () => {
+  it("the user's Stop under way when the restart begins is not undone", async () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
     await first.host.orchestrator.command(THREAD, "interrupt", { commandId: cmd(), turnId: first.turnId() });
     await first.host.settle();
-    assert.equal(headOf(first.host.store).session.status, "running", "the provider has not settled the turn yet");
+    assert.equal(headOf(first.host.store, THREAD).session.status, "running", "the provider has not settled the turn yet");
     assert.deepEqual(await deploy(first), []);
   });
 
-  it("a turn the user stopped is not revived for the subagents it left running (R4)", async () => {
+  it("a turn the user stopped is not revived for the subagents it left running", async () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
     await turnEnds(first, "interrupted");
     assert.deepEqual(await deploy(first), []);
   });
 
-  it("a turn cut while it waited on an approval is continued, and told the request was cancelled (R5)", async () => {
+  it("a turn cut while it waited on an approval is continued, and told the request was cancelled", async () => {
     const first = await serve(claude());
     await workingTurn(first);
-    await first.host.orchestrator.ingestionSink(THREAD, [
-      {
-        eventId: "ingest-approval",
-        threadId: THREAD,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "approval:req-1",
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId: "req-1", requestKind: "command" },
-            turnId: first.turnId(),
-            createdAt: first.host.clock.nowIso(),
-            updatedAt: first.host.clock.nowIso()
-          }
-        },
-        occurredAt: first.host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      } as never
-    ]);
+    await pushActivity(first.host, THREAD, {
+      id: "approval:req-1",
+      tone: "approval",
+      activityKind: "approval.requested",
+      summary: "Run a command?",
+      payload: { requestId: "req-1", requestKind: "command" },
+      turnId: first.turnId()
+    });
     await first.host.settle();
     assert.deepEqual(await deploy(first), [THREAD]);
-    assert.equal(headOf(first.host.store).continueAfterRestart?.requestCancelled, true);
+    assert.equal(headOf(first.host.store, THREAD).continueAfterRestart?.requestCancelled, true);
     const { next, sends } = await boot(first.host.store, claude(2));
     assert.equal(sends.length, 1);
     assert.match(sends[0]!, /cancelled by the restart: ask again if the action is still needed/);
@@ -315,20 +263,21 @@ describe("work that outlives the stop is never counted as stopped (Grok's shells
     const { next, sends } = await boot(first.host.store, grok(2));
     assert.deepEqual(sends, []);
     // The timeline says it runs on, as Grok's own teardown would: never "stopped with the host".
-    const activities = (first.host.store.logs.get(THREAD) ?? []).flatMap((event) =>
-      event.type === "thread.activity-appended" ? [(event.payload as { activity: { activityKind?: string; kind?: string; summary?: string; payload?: Record<string, unknown> } }).activity] : []
-    );
-    const closer = activities.find((activity) => activity.activityKind === "task.completed" && activity.payload?.taskId === SHELL.taskId);
-    assert.equal(closer?.payload?.leftRunning, true, "the shell's closing row says it was left running");
+    const rows = activities(first.host, THREAD);
+    const closer = rows
+      .filter((row) => row.activityKind === "task.completed")
+      .map((row) => row.payload as { taskId?: string; leftRunning?: boolean })
+      .find((payload) => payload.taskId === SHELL.taskId);
+    assert.equal(closer?.leftRunning, true, "the shell's closing row says it was left running");
     assert.ok(
-      !activities.some((activity) => /stopped with the agent host/.test(activity.summary ?? "")),
+      !rows.some((row) => /stopped with the agent host/.test(row.summary)),
       "no notice says it stopped"
     );
     await shutDown(next);
   });
 });
 
-describe("Codex's promptless continuation only when nothing else was stopped (R7)", () => {
+describe("Codex's promptless continuation only when nothing else was stopped", () => {
   const codex = (firstTurn = 1) => claude(firstTurn, { promptlessTurnContinuation: true }, "codex");
 
   it("a bare cut turn: promptless", async () => {
@@ -356,20 +305,20 @@ describe("Codex's promptless continuation only when nothing else was stopped (R7
   });
 });
 
-describe("a crash revives what it stopped too (R3)", () => {
+describe("a crash revives what it stopped too", () => {
   it("an idle chat whose subagent the crash killed is continued, and the chat says the host stopped unexpectedly", async () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
     await turnEnds(first);
-    assert.equal(headOf(first.host.store).backgroundWorkLive, true, "meta.json says work runs");
+    assert.equal(headOf(first.host.store, THREAD).backgroundWorkLive, true, "meta.json says work runs");
     await shutDown(first); // a crash: no marker, no teardown
 
     const { next, sends } = await boot(first.host.store, claude(2));
     assert.equal(sends.length, 1);
     assert.match(sends[0]!, /^Orquester stopped unexpectedly while your subagents were still running\./);
     assert.match(sends[0]!, /"S34: shrink shipped player size" \(subagent\)/);
-    assert.equal(activities(next.host.store).filter((row) => row.summary === CRASH_RESUME_SUMMARY).length, 1);
-    assert.equal(headOf(next.host.store).backgroundWorkLive, undefined, "the mark has done its job");
+    assert.equal(activities(next.host, THREAD).filter((row) => row.summary === CRASH_RESUME_SUMMARY).length, 1);
+    assert.equal(headOf(next.host.store, THREAD).backgroundWorkLive, undefined, "the mark has done its job");
     await shutDown(next);
   });
 
@@ -379,7 +328,7 @@ describe("a crash revives what it stopped too (R3)", () => {
     first.adapter.live.delete(SUBAGENT.taskId);
     first.emit("task.completed", { taskId: SUBAGENT.taskId, status: "completed", summary: "done" });
     await turnEnds(first);
-    assert.equal(headOf(first.host.store).backgroundWorkLive, undefined, "cleared when the last task ended");
+    assert.equal(headOf(first.host.store, THREAD).backgroundWorkLive, undefined, "cleared when the last task ended");
     await shutDown(first);
     const { next, sends } = await boot(first.host.store, claude(2));
     assert.deepEqual(sends, []);
@@ -406,12 +355,12 @@ describe("a crash revives what it stopped too (R3)", () => {
     }
     const { next, sends } = await boot(scene.host.store, claude(4));
     assert.deepEqual(sends, [], "not a third time");
-    assert.equal(headOf(next.host.store).session.lastError, CRASH_RESUME_LIMIT_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, CRASH_RESUME_LIMIT_MESSAGE);
     await shutDown(next);
   });
 });
 
-describe("the loop cap (R4)", () => {
+describe("the loop cap", () => {
   it("turns the agent started on its own in between are no message of the user's: still a chain", async () => {
     let scene = await serve(claude());
     await workingTurn(scene);
@@ -430,7 +379,7 @@ describe("the loop cap (R4)", () => {
     await deploy(scene);
     const { next, sends } = await boot(scene.host.store, claude(40));
     assert.deepEqual(sends, [], "not a fourth time");
-    assert.equal(headOf(next.host.store).session.lastError, AUTO_CONTINUE_LOOP_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, AUTO_CONTINUE_LOOP_MESSAGE);
     await shutDown(next);
   });
 
@@ -448,7 +397,7 @@ describe("the loop cap (R4)", () => {
     await deploy(scene);
     const { next, sends } = await boot(scene.host.store, claude(5));
     assert.deepEqual(sends, [], "not a fourth time");
-    assert.equal(headOf(next.host.store).session.lastError, AUTO_CONTINUE_LOOP_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, AUTO_CONTINUE_LOOP_MESSAGE);
     await shutDown(next);
   });
 
@@ -471,7 +420,31 @@ describe("the loop cap (R4)", () => {
   });
 });
 
-describe("a continuation whose start fails (R6)", () => {
+describe("a continuation whose start fails", () => {
+  it("a restart that stops the starting agent leaves the continuation to the next host", async () => {
+    const first = await serve(claude());
+    await workingTurn(first);
+    await deploy(first);
+    const adapter = claude(2);
+    const second = await serve(adapter, { store: first.host.store, create: false });
+    adapter.startSession = async () => {
+      await second.host.orchestrator.markThreadsForContinuation();
+      second.emit("session.exited", { recoverable: true, exitKind: "graceful" });
+      throw new Error("session stopped");
+    };
+    await second.host.orchestrator.reconcile();
+    await second.host.settle();
+    await shutDown(second);
+    const head = headOf(second.host.store, THREAD);
+    assert.equal(head.session.lastError, undefined, "not settled as failed");
+    assert.equal(head.continueAfterRestart?.prepared, true);
+
+    const { next, sends } = await boot(second.host.store, claude(3));
+    assert.equal(sends.length, 1);
+    assert.equal(headOf(next.host.store, THREAD).session.status, "running");
+    await shutDown(next);
+  });
+
   it("the user's Stop while it waits to retry cancels it: nothing is started later", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const first = await serve(claude());
@@ -482,7 +455,7 @@ describe("a continuation whose start fails (R6)", () => {
     const { next } = await boot(first.host.store, adapter);
     await next.host.orchestrator.command(THREAD, "interrupt", { commandId: cmd() });
     await next.host.settle();
-    const head = headOf(next.host.store);
+    const head = headOf(next.host.store, THREAD);
     assert.equal(head.continueAfterRestart, undefined, "nothing left for a later host to continue either");
     assert.equal(head.session.status, "stopped", "no longer reads starting");
 
@@ -502,7 +475,7 @@ describe("a continuation whose start fails (R6)", () => {
     adapter.failNext("failStartSession", new DeadlineExceededError("session-open:claude", 30_000));
     const { next, sends } = await boot(first.host.store, adapter);
     assert.deepEqual(sends, [], "the first start timed out");
-    assert.notEqual(headOf(next.host.store).session.status, "error", "not settled: it is tried again");
+    assert.notEqual(headOf(next.host.store, THREAD).session.status, "error", "not settled: it is tried again");
 
     adapter.failNext("failStartSession", new DeadlineExceededError("session-open:claude", 30_000));
     t.mock.timers.tick(30_000);
@@ -512,7 +485,7 @@ describe("a continuation whose start fails (R6)", () => {
     t.mock.timers.tick(120_000);
     await next.host.settle();
     assert.equal(sendsOf(adapter).length, 1, "the second retry got through");
-    assert.equal(headOf(next.host.store).session.status, "running");
+    assert.equal(headOf(next.host.store, THREAD).session.status, "running");
     await shutDown(next);
   });
 
@@ -530,7 +503,7 @@ describe("a continuation whose start fails (R6)", () => {
       await next.host.settle();
     }
     assert.equal(adapter.calls.filter((call) => call.kind === "startSession").length, 3);
-    assert.equal(headOf(next.host.store).session.lastError, CONTINUATION_SEND_FAILED_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, CONTINUATION_SEND_FAILED_MESSAGE);
     await shutDown(next);
   });
 
@@ -542,7 +515,7 @@ describe("a continuation whose start fails (R6)", () => {
     const adapter = claude(2);
     adapter.failNext("failStartSession", new Error("You've hit your usage limit"));
     const { next } = await boot(first.host.store, adapter);
-    assert.equal(headOf(next.host.store).session.lastError, CONTINUATION_SEND_FAILED_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, CONTINUATION_SEND_FAILED_MESSAGE);
     t.mock.timers.tick(150_000);
     await next.host.settle();
     assert.equal(adapter.calls.filter((call) => call.kind === "startSession").length, 1);

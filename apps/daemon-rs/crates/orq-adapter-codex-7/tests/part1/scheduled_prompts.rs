@@ -1,20 +1,16 @@
 //! Port of apps/daemon/src/agent-chat/scheduled-prompts.test.ts
-use async_trait::async_trait;
 use orq_agent_chat_3::agent_chat::chat_sessions::{ChatSessionCreateInput, ChatSessionManager, ChatSessionManagerOptions};
 use orq_agent_chat_6::agent_chat::scheduled_prompts::{ChatScheduledPrompts, ScheduledPromptError, ScheduledPromptsOptions};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentChatErrorCode, AgentChatSessionSummaryFields, HtmlRenderReference, ScheduledPrompt, ScheduledPromptState, ScheduledPromptView,
+    AgentChatErrorCode, AgentChatSessionSummaryFields, ScheduledPrompt, ScheduledPromptState, ScheduledPromptView,
 };
 use orq_config_3::config_pkg::{AgentChatHome, parse_sessions_config};
-use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonEventListener, DaemonMethod, DaemonOutcome, DaemonRequestOptions, DaemonResponse, HtmlPreview, HtmlPreviewRequest,
-    HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
-};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions, DaemonResponse};
+use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
+use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use rt::date::Date;
-use rt::events::Subscription;
-use rt::stream::Readable;
-use rt::{Error, Result, json};
+use rt::{Result, json};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -28,39 +24,18 @@ fn iso(ms: i64) -> String {
     rt::date::iso(ms)
 }
 
-struct FakeTimer {
-    at: i64,
-    f: RefCell<Option<Box<dyn FnOnce()>>>,
+/// A manual clock that ends every timer after 2^31-1 ms at the latest, as the platform's timers do.
+struct PlatformClock {
+    clock: Rc<ManualClock>,
+    /// How far the wall clock was set; timers do not follow it.
+    step: Rc<Cell<i64>>,
 }
-/// Manual timers: `advance` runs what came due, in order. Never a real sleep.
-struct FakeClock {
-    t: Cell<i64>,
-    timers: RefCell<Vec<Rc<FakeTimer>>>,
-}
-impl FakeClock {
-    fn at(t: i64) -> Rc<Self> {
-        Rc::new(Self { t: Cell::new(t), timers: RefCell::default() })
-    }
-    fn advance(&self, ms: i64) {
-        self.t.set(self.t.get() + ms);
-        loop {
-            // The first of the earliest ones, as TS's stable sort picks it.
-            let due = self.timers.borrow().iter().filter(|timer| timer.f.borrow().is_some() && timer.at <= self.t.get()).min_by_key(|timer| timer.at).cloned();
-            let Some(f) = due.and_then(|timer| timer.f.take()) else { return };
-            f();
-        }
-    }
-}
-impl Clock for FakeClock {
+impl Clock for PlatformClock {
     fn now(&self) -> Date {
-        Date::from_ms(self.t.get())
+        Date::from_ms(self.clock.now().ms().unwrap() + self.step.get())
     }
     fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        let timer = Rc::new(FakeTimer { at: self.t.get() + ms.max(0), f: RefCell::new(Some(f)) });
-        self.timers.borrow_mut().push(timer.clone());
-        ClockTimer::new(move || {
-            timer.f.take();
-        })
+        self.clock.set_timeout(f, ms.min(i64::from(i32::MAX)))
     }
 }
 
@@ -74,48 +49,37 @@ struct FakeApi {
     active_turn: Cell<bool>,
     turn_answer: RefCell<Option<DaemonResponse>>,
 }
-#[async_trait(?Send)]
-impl DaemonApi for FakeApi {
-    async fn request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse> {
+impl FakeApi {
+    fn daemon(self: &Rc<Self>) -> Rc<FakeDaemonApi> {
+        let (daemon, api) = (FakeDaemonApi::new(), self.clone());
+        daemon.overrides.borrow_mut().request = Some(Rc::new(move |method, path, opts| {
+            let answer = api.answer(method, &path, opts);
+            Box::pin(async { Ok(answer) })
+        }));
+        daemon
+    }
+    fn answer(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> DaemonResponse {
         let active = self.active_turn.get();
         if method == DaemonMethod::Get && path.ends_with("/head") {
             let session = json!({ "status": if active { "running" } else { "ready" }, "activeTurnId": active.then_some("t") });
             let body = json!({ "head": { "session": session }, "pending": { "approvals": [], "userInputs": [] }, "recentTurns": [] });
-            return Ok(DaemonResponse { status: 200, body });
+            return DaemonResponse { status: 200, body };
         }
         let body = opts.body.unwrap_or_else(|| json!({}));
         let command_id = body["commandId"].as_str().unwrap().to_owned();
         let taken = DaemonResponse { status: 200, body: json!({ "seq": 1 }) };
         if self.receipts.borrow().contains(&command_id) {
-            return Ok(taken);
+            return taken;
         }
         if let Some(answer) = self.turn_answer.borrow().clone() {
-            return Ok(answer);
+            return answer;
         }
         if body["ifIdle"] == true && active {
-            return Ok(DaemonResponse { status: 409, body: json!({ "error": { "code": "TURN_NOT_IDLE", "message": "busy" } }) });
+            return DaemonResponse { status: 409, body: json!({ "error": { "code": "TURN_NOT_IDLE", "message": "busy" } }) };
         }
         self.receipts.borrow_mut().insert(command_id);
         self.turns.borrow_mut().push(body);
-        Ok(taken)
-    }
-    async fn upload_attachment(&self, _: &str, _: UploadAttachmentMeta, _: Readable) -> Result<UploadAttachmentResponse> {
-        Ok(UploadAttachmentResponse { status: 500, value: Value::Null })
-    }
-    fn subscribe(&self, _: DaemonEventListener) -> Subscription {
-        Subscription::new(|| {})
-    }
-    async fn publish_html_render(&self, _: HtmlRenderPublishRequest) -> Result<DaemonOutcome<HtmlRenderReference>> {
-        Err(Error::new("unused"))
-    }
-    async fn preview_html_render(&self, _: HtmlPreviewRequest) -> Result<DaemonOutcome<HtmlPreview>> {
-        Err(Error::new("unused"))
-    }
-    fn fs_root(&self) -> String {
-        "/w".to_owned()
-    }
-    fn workspaces_dir(&self) -> String {
-        "/w".to_owned()
+        taken
     }
 }
 
@@ -128,34 +92,38 @@ fn new_chat() -> Rc<ChatSessionManager> {
 }
 
 struct Harness {
-    clock: Rc<FakeClock>,
+    clock: Rc<ManualClock>,
+    /// The step of its [`PlatformClock`].
+    step: Rc<Cell<i64>>,
     chat: Rc<ChatSessionManager>,
     api: Rc<FakeApi>,
     scheduler: Rc<ChatScheduledPrompts>,
 }
 struct HarnessOptions {
     chat: Rc<ChatSessionManager>,
-    clock: Rc<FakeClock>,
+    clock: Rc<ManualClock>,
     api: Rc<FakeApi>,
     attach: bool,
 }
 impl Default for HarnessOptions {
     fn default() -> Self {
-        Self { chat: new_chat(), clock: FakeClock::at(t0()), api: Rc::default(), attach: true }
+        Self { chat: new_chat(), clock: ManualClock::starting_at(&iso(t0())), api: Rc::default(), attach: true }
     }
 }
 fn harness(HarnessOptions { chat, clock, api, attach }: HarnessOptions) -> Harness {
-    let options = ScheduledPromptsOptions { retry_ms: Some(30_000), ..ScheduledPromptsOptions::new(chat.clone(), clock.clone()) };
+    let step: Rc<Cell<i64>> = Rc::default();
+    let platform = Rc::new(PlatformClock { clock: clock.clone(), step: step.clone() });
+    let options = ScheduledPromptsOptions { retry_ms: Some(30_000), ..ScheduledPromptsOptions::new(chat.clone(), platform) };
     let scheduler = ChatScheduledPrompts::new(options);
     scheduler.start();
     if attach {
-        scheduler.attach_api(api.clone());
+        scheduler.attach_api(api.daemon());
     }
-    Harness { clock, chat, api, scheduler }
+    Harness { clock, step, chat, api, scheduler }
 }
 impl Harness {
     async fn advance(&self, ms: i64) {
-        self.clock.advance(ms);
+        self.clock.advance_sync(ms);
         self.scheduler.idle().await;
     }
     async fn create(&self, body: Value) -> Result<()> {
@@ -171,6 +139,10 @@ impl Harness {
     fn turns(&self) -> Vec<Value> {
         self.api.turns.borrow().clone()
     }
+}
+
+fn host_unavailable() -> DaemonResponse {
+    DaemonResponse { status: 503, body: json!({ "error": { "code": "HOST_UNAVAILABLE", "message": "restarting" } }) }
 }
 
 /// The tab records written to `sessions.json` and read back by the next boot.
@@ -290,6 +262,66 @@ async fn a_refused_prompt_is_kept_as_failed_and_a_retry_posts_under_a_new_comman
     assert_eq!(h.published(), Some(vec![]));
 }
 
+/// a prompt further ahead than the platform's longest timer goes out at its time
+#[rt::test]
+async fn a_prompt_further_ahead_than_the_platforms_longest_timer_goes_out_at_its_time() {
+    let h = harness(HarnessOptions::default());
+    h.create(json!({ "id": "p1", "sendAt": iso(t0() + 28 * 24 * HOUR), "input": "later" })).await.unwrap();
+    h.advance(28 * 24 * HOUR - 1).await;
+    assert_eq!(h.turns().len(), 0, "not before its time");
+    h.advance(1).await;
+    assert_eq!(h.turns().len(), 1);
+}
+
+/// a prompt sent ahead of its time while the host is unavailable goes out at the retry
+#[rt::test]
+async fn a_prompt_sent_ahead_of_its_time_while_the_host_is_unavailable_goes_out_at_the_retry() {
+    let h = harness(HarnessOptions::default());
+    h.create(json!({ "id": "p1", "sendAt": iso(t0() + 24 * HOUR), "input": "now" })).await.unwrap();
+    h.api.turn_answer.replace(Some(host_unavailable()));
+    h.scheduler.send_now("s1", "p1").await.unwrap();
+    assert_eq!(h.first().state, ScheduledPromptState::Waiting);
+
+    h.api.turn_answer.replace(None);
+    h.advance(30_000).await;
+    assert_eq!(h.turns().len(), 1);
+    assert_eq!(h.published(), Some(vec![]));
+}
+
+/// a wall clock set back during the retry step does not delay the retry
+#[rt::test]
+async fn a_wall_clock_set_back_during_the_retry_step_does_not_delay_the_retry() {
+    let h = harness(HarnessOptions::default());
+    h.create(json!({ "id": "p1", "sendAt": iso(t0() + HOUR), "input": "later" })).await.unwrap();
+    h.api.turn_answer.replace(Some(host_unavailable()));
+    h.advance(HOUR).await;
+    h.api.turn_answer.replace(None);
+    h.step.set(-HOUR);
+    h.advance(30_000).await;
+    assert_eq!(h.turns().len(), 1);
+}
+
+/// a due prompt held behind another goes out once that one is cancelled or sent by the user
+#[rt::test]
+async fn a_due_prompt_held_behind_another_goes_out_once_that_one_is_cancelled_or_sent() {
+    for cancelled in [true, false] {
+        let h = harness(HarnessOptions::default());
+        for id in ["p1", "p2"] {
+            h.create(json!({ "id": id, "sendAt": iso(t0() + HOUR), "input": id })).await.unwrap();
+        }
+        h.api.turn_answer.replace(Some(host_unavailable()));
+        h.advance(HOUR).await;
+        h.api.turn_answer.replace(None);
+        if cancelled {
+            h.scheduler.cancel("s1", "p1").await.unwrap();
+        } else {
+            h.scheduler.send_now("s1", "p1").await.unwrap();
+        }
+        h.advance(0).await;
+        assert_eq!(h.turns().last().unwrap()["input"], "p2", "cancelled: {cancelled}");
+    }
+}
+
 /// restart: a prompt survives in the tab records, and one that came due while the daemon was down goes out on boot
 #[rt::test]
 async fn restart_a_prompt_that_came_due_while_the_daemon_was_down_goes_out_on_boot() {
@@ -298,14 +330,14 @@ async fn restart_a_prompt_that_came_due_while_the_daemon_was_down_goes_out_on_bo
     first.scheduler.stop();
 
     // Down past its time; the next boot reads `sessions.json` back.
-    let clock = FakeClock::at(t0() + 3 * HOUR);
+    let clock = ManualClock::starting_at(&iso(t0() + 3 * HOUR));
     let second = harness(HarnessOptions { chat: restart_records(&first.chat), clock, attach: false, ..Default::default() });
     assert_eq!(second.first().state, ScheduledPromptState::Scheduled);
     second.advance(0).await;
     assert_eq!(second.turns().len(), 0, "nothing goes out before the daemon's API is bound");
     assert_eq!(second.first().state, ScheduledPromptState::Waiting);
 
-    second.scheduler.attach_api(second.api.clone());
+    second.scheduler.attach_api(second.api.daemon());
     second.scheduler.idle().await;
     assert_eq!(second.turns().len(), 1);
     assert_eq!(second.turns()[0]["input"], "while you sleep");

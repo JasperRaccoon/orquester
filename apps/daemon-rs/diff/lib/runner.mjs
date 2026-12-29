@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareRecordings, printDiffs } from "./compare.mjs";
-import { buildGuard, currentTicks } from "./env.mjs";
+import { buildGuard } from "./env.mjs";
 import { DIFF_DIR, RUNS, requireCheckout } from "./paths.mjs";
 import { reapWorld, startTick } from "./proc.mjs";
 import { Side } from "./side.mjs";
@@ -42,9 +42,9 @@ export function sweepStaleRuns() {
 }
 
 export class Run {
-  constructor({ jobs = 4, keep = false, verbose = false, timeoutMs = 170_000 } = {}) {
+  constructor({ jobs = 4, keep = false, timeoutMs = 170_000 } = {}) {
     requireCheckout();
-    Object.assign(this, { jobs, keep, verbose, timeoutMs });
+    Object.assign(this, { jobs, keep, timeoutMs });
     mkdirSync(RUNS, { recursive: true, mode: 0o700 });
     sweepStaleRuns();
     do { this.id = shortId(); } while (existsSync(join(RUNS, this.id)));
@@ -52,7 +52,8 @@ export class Run {
     mkdirSync(this.dir, { mode: 0o700 });
     writeFileSync(join(this.dir, "harness"), `${process.pid} ${startTick(process.pid)}${keep ? " keep" : ""}\n`);
     if (Buffer.byteLength(join(this.dir, "00l")) + LONGEST_SOCKET >= 108) throw new Error(`unix socket paths below ${this.dir} would be too long`);
-    this.guard = { library: buildGuard(), ticks: currentTicks() };
+    // The guard refuses to signal a process older than this harness.
+    this.guard = { library: buildGuard(), ticks: Number(startTick(process.pid)) };
     this.sides = new Set();
     this.active = 0;
     this.queue = [];
@@ -78,7 +79,7 @@ export class Run {
     try { return await work(); } finally { this.active--; this.queue.shift()?.(); }
   }
 
-  /** One scenario on one side: `{ recording, requests, error, leftovers }`. */
+  /** One scenario on one side: `{ recording, requests, uses, error, refused, seconds }`. */
   async side(scenario, letter, spec, other) {
     return this.slot(async () => {
       const root = join(this.dir, `${String(scenario.index).padStart(2, "0")}${letter}`);
@@ -95,17 +96,18 @@ export class Run {
         error = thrown;
       } finally {
         clearTimeout(timer);
+        // A scenario that ran out of time goes on by itself: it must not start another daemon.
+        side.over = true;
       }
-      const output = [...side.outputs, side.daemon?.output ?? ""].join("\n");
       if (side.daemon) { for (const stream of side.streams.splice(0)) stream.stop?.(); await side.daemon.stop().catch(() => undefined); }
-      const leftovers = side.reap();
+      side.reap();
       this.sides.delete(side);
       const guardLog = join(root, "guard.log");
       const refused = existsSync(guardLog) ? [...new Set(readFileSync(guardLog, "utf8").split("\n").filter(Boolean))].sort() : [];
       const recording = side.recording();
       if (this.keep) writeFileSync(join(root, "recording.json"), JSON.stringify(recording, null, 1));
       else rmSync(root, { recursive: true, force: true });
-      return { recording, requests: side.requests, uses: side.uses, error, leftovers, refused, output, seconds: (Date.now() - started) / 1000 };
+      return { recording, requests: side.requests, uses: side.uses, error, refused, seconds: (Date.now() - started) / 1000 };
     });
   }
 

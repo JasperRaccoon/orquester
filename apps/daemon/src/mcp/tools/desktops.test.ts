@@ -1,22 +1,22 @@
 /**
- * get_desktops / control_desktop (unified MCP design 2026-10-15 §4 rows 40–41, ruling S4): the
- * ported desktop tool behaviour over the desktop routes (a FakeDaemonApi), and the chat tiers —
- * open/launch_app Admin with the card naming command, cwd and every env value in full; stop_app, close_window and
- * close Act — through the executor and the approval-port double.
+ * get_desktops / control_desktop: the ported desktop tool behaviour over the
+ * desktop routes (a FakeDaemonApi), and the chat tiers — open/launch_app Admin
+ * with the card naming command, cwd and every env value in full; stop_app,
+ * close_window and close Act — through the executor and the approval-port double.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { DesktopActionResponse, DesktopAppSummary, DesktopSummary } from "@orquester/api";
 import { slimActivityPayload } from "@orquester/api/agent-chat";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
-import { audienceSchema, executeToolCall } from "../executor.ts";
+import { audienceSchema } from "../executor.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 import { desktopPreview, isLoaderEnvKey } from "./desktop-preview.ts";
 import { desktopsFamily } from "./desktops.ts";
 
@@ -48,23 +48,11 @@ function fakeApi(): FakeDaemonApi {
   return api;
 }
 
-function chat(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Game", projectPath: GAME, workspace: "acme", cwd: GAME, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ title: "Game", projectPath: GAME, workspace: "acme", cwd: GAME, runtimeMode: "full-access", ...over });
 
-type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
-
-async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, caller?: ThreadCaller, port = new FakeApprovalPort()): Promise<Outcome> {
-  const result: CallToolResult = await executeToolCall(
-    { approvals: port },
-    { name, arguments: args },
-    { caller: caller ?? { kind: "external" }, api, signal: new AbortController().signal }
-  );
-  const content = result.structuredContent as Record<string, unknown>;
-  return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content };
+function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, caller?: ThreadCaller, port = new FakeApprovalPort()): Promise<ToolOutcome> {
+  return callTool(api, name, args, { caller: caller ?? { kind: "external" }, port });
 }
 
 async function value(api: FakeDaemonApi, name: string, args: Record<string, unknown>, caller?: ThreadCaller, port?: FakeApprovalPort) {
@@ -181,7 +169,7 @@ test("control_desktop launch_app, stop_app (force=1 only when forced), close_win
   assert.match(await refused(api, "control_desktop", { action: "close", desktopId: "gone" }, "NOT_FOUND"), /get_desktops shows/);
 });
 
-// --- Chat tiers (ruling S4) ----------------------------------------------------------------------
+// --- Chat tiers ----------------------------------------------------------------------
 
 test("chat: open and launch_app are Admin — a card naming the command, the working directory and every env value in full", async () => {
   const api = fakeApi().on("POST", "/api/desktops", { status: 200, body: desktop() }).on("POST", "/api/desktops/dt-1/apps", { status: 200, body: app() });
@@ -282,7 +270,7 @@ test("desktop card: the loader-key warning covers loaders, runtimes, shells, git
   assert.ok(!plain.sections.some((section) => (section.kind === "fields" && section.title === "Environment") || section.kind === "warning"));
 });
 
-// --- desktop_action (desktop agents spec 2026-11-10 §2.5) -------------------------------------
+// --- desktop_action -------------------------------------
 
 const CLAUDE_ACTOR = { kind: "chat", threadId: "me", label: "Claude" } as const;
 
@@ -309,6 +297,8 @@ test("desktop_action: each action's fields are checked before any call; snake_ca
     method: "POST", path: "/api/desktops/dt-1/actions",
     body: { action: "click", actor: CLAUDE_ACTOR, x: 20, y: 30, screenshotId: "s1", button: "right", count: 2, modifiers: ["ctrl"], maxSize: 640, screenshot: true }
   });
+  await value(api, "desktop_action", { desktopId: "dt-1", action: "screenshot" }, chat({ agentId: "antigravity" }));
+  assert.deepEqual(api.calls.at(-1)!.body, { action: "screenshot", actor: { ...CLAUDE_ACTOR, label: "Antigravity" } });
   await value(api, "desktop_action", { desktopId: "dt-1", action: "wait", for: "change", since: 41, timeout_ms: 5000 });
   assert.deepEqual(api.calls.at(-1)!.body, { action: "wait", actor: { kind: "external", label: "MCP client" }, for: "change", since: 41, timeoutMs: 5000 });
   api.on("POST", "/api/desktops/dt-1/actions", { status: 409, body: { code: "DESKTOP_CONTROLLED_BY_USER", message: "The user has control of this desktop." } });
@@ -323,12 +313,8 @@ test("desktop_action goes through DaemonApi.desktopAction with the call's signal
   };
   const api = Object.assign(fakeApi(), { desktopAction });
   const call = new AbortController();
-  const result = await executeToolCall(
-    { approvals: new FakeApprovalPort() },
-    { name: "desktop_action", arguments: { desktopId: "dt-1", action: "type", text: "hi" } },
-    { caller: { kind: "external" }, api, signal: call.signal }
-  );
-  assert.ok(!result.isError, JSON.stringify(result.structuredContent));
+  const outcome = await callTool(api, "desktop_action", { desktopId: "dt-1", action: "type", text: "hi" }, { caller: { kind: "external" }, port: new FakeApprovalPort(), signal: call.signal });
+  assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(seen.map(({ desktopId, action }) => [desktopId, action]), [["dt-1", "type"]]);
   assert.ok(!api.calls.some((entry) => entry.method === "POST"), "not posted to the route");
   call.abort();
@@ -349,14 +335,10 @@ test("desktop_action tiers: screenshot, wait and clipboard_get are reads (they r
 test("desktop_action screenshot: an image block first, its facts in snake_case, and a desktopRef kept through slimming", async () => {
   const shot = { screenshotId: "s9", mimeType: "image/png" as const, width: 640, height: 400, scale: 2, origin: { x: 0, y: 0 }, base64: Buffer.from("png").toString("base64") };
   const api = fakeApi().on("POST", "/api/desktops/dt-1/actions", { status: 200, body: actionResponse({ action: "screenshot", summary: "Took a screenshot", screenshot: shot }) });
-  const result = await executeToolCall(
-    { approvals: new FakeApprovalPort() },
-    { name: "desktop_action", arguments: { desktopId: "dt-1", action: "screenshot" } },
-    { caller: chat(), api, signal: new AbortController().signal }
-  );
-  assert.ok(!result.isError, JSON.stringify(result.structuredContent));
+  const outcome = await call(api, "desktop_action", { desktopId: "dt-1", action: "screenshot" }, chat());
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  const { result, value: content } = outcome;
   assert.deepEqual(result.content[0], { type: "image", data: shot.base64, mimeType: "image/png" });
-  const content = result.structuredContent as Record<string, unknown>;
   assert.deepEqual(content.screenshot, { screenshot_id: "s9", width: 640, height: 400, scale: 2, origin: { x: 0, y: 0 }, mime_type: "image/png" });
   assert.deepEqual(content.cursor, { x: 412, y: 300 });
   const ref = { desktopId: "dt-1", projectPath: GAME, screenshotId: "s9", action: "screenshot", summary: "Took a screenshot" };

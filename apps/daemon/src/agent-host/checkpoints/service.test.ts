@@ -3,7 +3,7 @@
  *
  * Every assertion here is about what git actually did — the captured tree, the
  * refs that exist, and, above all, what the user's repository looks like
- * afterwards (§5.4: nothing touches the index, HEAD, a branch, the stash or
+ * afterwards (nothing touches the index, HEAD, a branch, the stash or
  * the visible reflog).
  */
 
@@ -50,6 +50,12 @@ async function seededRepo(): Promise<TempRepo> {
   await repo.write("untracked.txt", "untracked\n");
   await repo.write("ignored.log", "noise\n");
   return repo;
+}
+
+/** Create `refs` at HEAD, in one git process. */
+async function plantRefs(repo: TempRepo, refs: readonly string[]): Promise<void> {
+  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
+  await repo.gitStdin(refs.map((ref) => `create ${ref}\0${head}\0`).join(""), "update-ref", "-z", "--stdin");
 }
 
 test("captures tracked, staged and untracked files and never an ignored one", async (t) => {
@@ -320,13 +326,7 @@ test("captures prune to the 200-ref cap, oldest first", async (t) => {
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
 
-  // Plant 200 refs in one git process, then capture one more.
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  const commands: string[] = [];
-  for (let turnCount = 0; turnCount < 200; turnCount += 1) {
-    commands.push(`create ${checkpointRefForThreadTurn(THREAD, turnCount)}\0${head}\0`);
-  }
-  await repo.gitStdin(commands.join(""), "update-ref", "-z", "--stdin");
+  await plantRefs(repo, Array.from({ length: 200 }, (_, turnCount) => checkpointRefForThreadTurn(THREAD, turnCount)));
 
   const summary = await service.captureTurnEnd({
     threadId: THREAD,
@@ -349,12 +349,10 @@ test("pruneAbove deletes every ref above the target and nothing else", async (t)
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
 
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  await repo.gitStdin(
-    [...[0, 1, 2, 3].map((count) => checkpointRefForThreadTurn(THREAD, count)), checkpointRefForThreadTurn("other-thread", 0)]
-      .map((ref) => `create ${ref}\0${head}\0`).join(""),
-    "update-ref", "-z", "--stdin"
-  );
+  await plantRefs(repo, [
+    ...[0, 1, 2, 3].map((count) => checkpointRefForThreadTurn(THREAD, count)),
+    checkpointRefForThreadTurn("other-thread", 0)
+  ]);
 
   await service.pruneAbove({ threadId: THREAD, cwd: repo.dir, targetTurnCount: 1 });
 
@@ -373,13 +371,12 @@ test("deleteThreadRefs removes every ref under the thread's prefix and nothing e
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
 
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  await repo.gitStdin(
-    [checkpointRefForThreadTurn(THREAD, 0), checkpointRefForThreadTurn(THREAD, 1),
-      checkpointRefForThreadTurn("other-thread", 0), `${checkpointRefNamespace(THREAD)}/stray`]
-      .map((ref) => `create ${ref}\0${head}\0`).join(""),
-    "update-ref", "-z", "--stdin"
-  );
+  await plantRefs(repo, [
+    checkpointRefForThreadTurn(THREAD, 0),
+    checkpointRefForThreadTurn(THREAD, 1),
+    checkpointRefForThreadTurn("other-thread", 0),
+    `${checkpointRefNamespace(THREAD)}/stray`
+  ]);
 
   await service.deleteThreadRefs({ threadId: THREAD, cwd: repo.dir });
 
@@ -557,11 +554,7 @@ test("assertRollbackSupported refuses adapters without conversation rewind", () 
   }
 });
 
-// ---------------------------------------------------------------------------
-// Fix-wave regressions (R5 #10, #11, #14, #20; Q1 #42, #43; S1 #9)
-// ---------------------------------------------------------------------------
-
-test("R5 #10: a turn whose baseline is missing diffs against HEAD, not 404", async (t) => {
+test("a turn whose baseline is missing diffs against HEAD, not 404", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -589,8 +582,8 @@ test("R5 #10: a turn whose baseline is missing diffs against HEAD, not 404", asy
   assert.match(diff, /tracked\.txt/, "the HEAD fallback produced a real patch");
   assert.match(diff, /^\+second line$/m);
 
-  // A turn ABOVE the highest checkpoint is still a 404 — that is the one case
-  // the spec reserves it for.
+  // A turn ABOVE the highest checkpoint is still a 404 — that is
+  // the one case it is for.
   await assert.rejects(
     service.readTurnDiff({ threadId: THREAD, cwd: repo.dir, fromTurnCount: 1, toTurnCount: 2 }),
     (error: unknown) => {
@@ -602,7 +595,7 @@ test("R5 #10: a turn whose baseline is missing diffs against HEAD, not 404", asy
   );
 });
 
-test("R5 #10: with no HEAD at all the fallback is the empty tree", async (t) => {
+test("with no HEAD at all the fallback is the empty tree", async (t) => {
   const repo = await createTempRepo();
   t.after(() => repo.cleanup());
   await repo.write("only.txt", "hello\n");
@@ -626,7 +619,7 @@ test("R5 #10: with no HEAD at all the fallback is the empty tree", async (t) => 
   assert.match(diff, /^\+hello$/m);
 });
 
-test("R5 #11: a stale turn end for a turn that never started is refused", async (t) => {
+test("a stale turn end for a turn that never started is refused", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -655,7 +648,7 @@ test("R5 #11: a stale turn end for a turn that never started is refused", async 
   assert.equal(live.turnCount, 1);
 });
 
-test("R5 #11: a replayed turn end is refused even with no fold rows to check", async (t) => {
+test("a replayed turn end is refused even with no fold rows to check", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -682,7 +675,7 @@ test("R5 #11: a replayed turn end is refused even with no fold rows to check", a
   ]);
 });
 
-test("R5 #20: a non-cone sparse checkout that cannot be rebuilt fails the capture", async (t) => {
+test("a non-cone sparse checkout that cannot be rebuilt fails the capture", async (t) => {
   const repo = await createTempRepo();
   t.after(() => repo.cleanup());
   await repo.write("kept/a.txt", "a\n");
@@ -704,16 +697,12 @@ test("R5 #20: a non-cone sparse checkout that cannot be rebuilt fails the captur
   assert.deepEqual(await refNames(repo, checkpointRefNamespace(THREAD)), [], "no ref was written");
 });
 
-test("Q1 #42: a ref that survives deletion fails the prune instead of reporting success", async (t) => {
+test("a ref that survives deletion fails the prune instead of reporting success", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
   const surviving = checkpointRefForThreadTurn(THREAD, 1);
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  await repo.gitStdin(
-    [checkpointRefForThreadTurn(THREAD, 0), surviving].map((ref) => `create ${ref}\0${head}\0`).join(""),
-    "update-ref", "-z", "--stdin"
-  );
+  await plantRefs(repo, [checkpointRefForThreadTurn(THREAD, 0), surviving]);
   // A real competing ref lock prevents deletion regardless of filesystem permissions.
   await repo.write(`.git/${surviving}.lock`, "another git operation\n");
 
@@ -733,7 +722,26 @@ test("Q1 #42: a ref that survives deletion fails the prune instead of reporting 
   );
 });
 
-test("E2E #E8: a capture for a turn a revert truncated is dropped", async (t) => {
+test("refs a prune could not delete go before the next capture, never standing in for its baseline", async (t) => {
+  const repo = await seededRepo();
+  t.after(() => repo.cleanup());
+  const service = serviceFor(repo);
+  const stale = checkpointRefForThreadTurn(THREAD, 1);
+  await plantRefs(repo, [checkpointRefForThreadTurn(THREAD, 0), stale]);
+  const lock = `.git/${stale}.lock`;
+  await repo.write(lock, "another git operation\n");
+  await assert.rejects(service.pruneAbove({ threadId: THREAD, cwd: repo.dir, targetTurnCount: 0 }));
+
+  const blocked = await service.captureBaseline({ threadId: THREAD, cwd: repo.dir, turnCount: 1 });
+  assert.equal(blocked?.status, "error", "the discarded turn's ref is no baseline");
+
+  await rm(join(repo.dir, lock));
+  const captured = await service.captureBaseline({ threadId: THREAD, cwd: repo.dir, turnCount: 1 });
+  assert.equal(captured?.status, "ready");
+  assert.ok((await treePaths(repo, stale)).includes("untracked.txt"), "the ref is the work tree's, not the planted commit");
+});
+
+test("a capture for a turn a revert truncated is dropped", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -780,10 +788,10 @@ test("E2E #E8: a capture for a turn a revert truncated is dropped", async (t) =>
 });
 
 // ---------------------------------------------------------------------------
-// Turn-ordered numbering (§5.5): the host names the count, the refs follow it
+// Turn-ordered numbering: the host names the count, the refs follow it
 // ---------------------------------------------------------------------------
 
-test("§5.5: a named turn count numbers the baseline and the turn end — a sparse 26 → 27 pair", async (t) => {
+test("a named turn count numbers the baseline and the turn end — a sparse 26 → 27 pair", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -859,7 +867,7 @@ test("§5.5: a named turn count numbers the baseline and the turn end — a spar
   });
 });
 
-test("§5.5: a named turn count wins over a placeholder's count and over the derived counter", async (t) => {
+test("a named turn count wins over a placeholder's count and over the derived counter", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -894,7 +902,7 @@ test("§5.5: a named turn count wins over a placeholder's count and over the der
   );
 });
 
-test("§5.5: a turn count no ref can carry is ignored, never thrown into the turn", async (t) => {
+test("a turn count no ref can carry is ignored, never thrown into the turn", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -926,7 +934,7 @@ test("§5.5: a turn count no ref can carry is ignored, never thrown into the tur
   assert.equal(fractional?.turnCount, 2);
 });
 
-test("§5.5: pruneAbove also deletes the dropped turns' own counts, however low", async (t) => {
+test("pruneAbove also deletes the dropped turns' own counts, however low", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -934,15 +942,7 @@ test("§5.5: pruneAbove also deletes the dropped turns' own counts, however low"
   // A thread checkpointed before the counts followed the turns: its 27th and
   // 28th turns own the DENSE refs turn/1 and turn/2, and a later turn owns
   // turn/29. Rewinding to 27 turns drops the 28th and the 29th.
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  await repo.gitStdin(
-    [0, 1, 2, 29]
-      .map((turnCount) => `create ${checkpointRefForThreadTurn(THREAD, turnCount)}\0${head}\0`)
-      .join(""),
-    "update-ref",
-    "-z",
-    "--stdin"
-  );
+  await plantRefs(repo, [0, 1, 2, 29].map((turnCount) => checkpointRefForThreadTurn(THREAD, turnCount)));
   await service.captureBaseline({ threadId: "other-thread", cwd: repo.dir });
 
   await service.pruneAbove({

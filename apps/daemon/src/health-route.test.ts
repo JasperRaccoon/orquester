@@ -7,36 +7,24 @@
  */
 
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ORQUESTER_PROTOCOL_VERSION, ORQUESTER_SERVICE } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { testAuthSessions } from "./auth/testing.ts";
-import { createServer } from "./index.ts";
+import { testServer } from "./server-testing.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
+/** The remote transport of a daemon whose directories are all `root`, serving the web app in `serveWeb`. */
+function server(root: string, authSessions: Awaited<ReturnType<typeof testAuthSessions>>["authSessions"], serveWeb?: string) {
+  return testServer(root, { buildInfo: { version: "1.2.3", commit: "0123456789abcdef0123456789abcdef01234567" }, authSessions }, "remote", { serveWeb });
+}
 
 test("health is public and identifies the service; info carries the build to signed-in clients", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "orq-health-route-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { authSessions, bearer } = await testAuthSessions();
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const resolved = { daemonDir: root, baseDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root, appConfigFile: join(root, "app.json") } as unknown as CreateServerArgs[1];
-  const app = createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(`${root}/daemon.sock`),
-    createWriteStream("/dev/null"),
-    { buildInfo: { version: "1.2.3", commit: "0123456789abcdef0123456789abcdef01234567" }, authSessions } as unknown as CreateServerArgs[4],
-    { authRequired: true, mode: "remote" }
-  );
+  const app = server(root, authSessions);
   try {
     const health = await app.inject({ method: "GET", url: "/health" });
     assert.equal(health.statusCode, 200);
@@ -61,24 +49,11 @@ test("info reports the build-id of the web dist the transport serves, not the da
   await writeFile(join(root, "index.html"), "<!doctype html><title>spa</title>");
   await writeFile(join(root, "build-id"), "0a1b2c3\n");
   const { authSessions, bearer } = await testAuthSessions();
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const resolved = { daemonDir: root, baseDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root, appConfigFile: join(root, "app.json") } as unknown as CreateServerArgs[1];
-  const server = (serveWeb?: string) =>
-    createServer(
-      config,
-      resolved,
-      createDefaultClientConfig(`${root}/daemon.sock`),
-      createWriteStream("/dev/null"),
-      { buildInfo: { version: "1.2.3", commit: "0123456789abcdef0123456789abcdef01234567" }, authSessions } as unknown as CreateServerArgs[4],
-      { authRequired: true, mode: "remote", serveWeb }
-    );
   const info = async (app: ReturnType<typeof server>) =>
     (await app.inject({ method: "GET", url: "/api/info", headers: { authorization: bearer } })).json() as { build: string | null; webBuild: string | null };
 
-  const web = server(root);
-  const bare = server();
+  const web = server(root, authSessions, root);
+  const bare = server(root, authSessions);
   try {
     const first = await info(web);
     assert.equal(first.build, "0123456789ab");

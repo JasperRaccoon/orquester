@@ -5,22 +5,19 @@
  */
 
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
 import type { UsageHistoryResponse, UsagePricesResponse } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 
-import { createServer } from "./index.ts";
+import { testServer } from "./server-testing.ts";
 import { UsageHistory } from "./usage-history.ts";
 import { setUsagePricingConfig } from "./usage-pricing.ts";
 import { UsagePricingStore } from "./usage-pricing-store.ts";
 import { HOUR_MS, type UsageRecord } from "./usage-records.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
 
 afterEach(() => setUsagePricingConfig({ overrides: {}, aliases: {} }));
 
@@ -41,15 +38,7 @@ test("history answers from the ledger after merging the chat logs; a price edit 
   const usageHistory = new UsageHistory({ path: join(root, "usage-history.json"), workspacesDir: () => root });
   const usagePricing = new UsagePricingStore({ path: join(root, "usage-pricing.json") });
   await usagePricing.load();
-  const resolved = { daemonDir: root, baseDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root, appConfigFile: `${root}/app.json` } as unknown as CreateServerArgs[1];
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(`${root}/daemon.sock`),
-    createWriteStream("/dev/null"),
-    { usageTokens, chatThreadUsage, usageHistory, usagePricing } as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
-  );
+  const app = testServer(root, { usageTokens, chatThreadUsage, usageHistory, usagePricing }, "local");
   t.after(() => app.close());
   const history = () => app.inject({ method: "GET", url: "/api/usage/history?range=7d&tz=Europe/Berlin" });
   const putPrices = (payload: object) => app.inject({ method: "PUT", url: "/api/usage/prices", payload });

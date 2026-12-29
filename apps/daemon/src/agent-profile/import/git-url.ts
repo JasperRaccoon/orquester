@@ -1,5 +1,5 @@
 /**
- * Agent profile imports — which Git URLs may be cloned (spec §6), and what to
+ * Agent profile imports — which Git URLs may be cloned, and what to
  * clone for a browse URL.
  *
  * Accepted: `https://host/…`, `ssh://[user@]host/…`, the scp-like

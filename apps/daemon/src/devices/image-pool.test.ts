@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { Worker } from "node:worker_threads";
 import test from "node:test";
-import { crc32, deflateSync } from "node:zlib";
 
 import { ImagePoolBusyError, ImageWorkerPool, type ImageWorkerRequest } from "./image-pool.ts";
 import { DEVICE_SCREENSHOT_MAX_BASE64_CHARS } from "./screenshot-image.ts";
-import { solidPng } from "./testing.ts";
+import { rawPng, solidPng } from "./testing.ts";
 
 /** An RGB PNG whose noise forces the capped screenshot down the JPEG path. */
 function screenPng(width: number, height: number): Buffer {
@@ -18,20 +17,7 @@ function screenPng(width: number, height: number): Buffer {
       raw[y * (width * 3 + 1) + x] = seed >>> 16;
     }
   }
-  const chunk = (type: string, body: Buffer) => {
-    const out = Buffer.alloc(12 + body.length);
-    out.writeUInt32BE(body.length, 0);
-    out.write(type, 4, "latin1");
-    body.copy(out, 8);
-    out.writeUInt32BE(crc32(out.subarray(4, 8 + body.length)), 8 + body.length);
-    return out;
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 2;
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  return rawPng(width, height, 2, raw);
 }
 
 function jpegWidth(jpeg: Buffer): number {

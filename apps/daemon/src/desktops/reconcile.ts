@@ -1,7 +1,7 @@
 import type { DesktopRecord } from "@orquester/config";
 import { DESKTOP_HOST_WINDOW, appWindowName, desktopSessionName } from "./host-env.ts";
 
-// Boot reconciliation (desktop spec §5.6), pure: records × live tmux sessions
+// Boot reconciliation, pure: records × live tmux sessions
 // and windows × the ready/exit files → statuses, plus the sessions to kill.
 // Status is never trusted from disk; the stored app status and pgid are hints.
 
@@ -77,10 +77,7 @@ export function reconcile(input: ReconcileInput): ReconcileResult {
       status: "running",
       display: display,
       apps: record.apps.map((app): ReconciledApp => {
-        if (exits.has(app.id)) {
-          return { id: app.id, status: "exited", exitCode: exits.get(app.id) ?? null };
-        }
-        if (app.status !== "exited" && windows.has(appWindowName(app.id))) {
+        if (!exits.has(app.id) && app.status !== "exited" && windows.has(appWindowName(app.id))) {
           return { id: app.id, status: "running", exitCode: null };
         }
         return exitedApp(app, exits);

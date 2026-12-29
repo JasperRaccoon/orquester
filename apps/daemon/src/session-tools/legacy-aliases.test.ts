@@ -1,8 +1,8 @@
 /**
- * Legacy chat-tool aliases (unified MCP design 2026-10-15 §14.1, spec §14.2.5): an old agent host's
- * names reach the catalog tools that replaced them WITH THE OLD SEMANTICS, through the one executor
- * (gate and turn policy as the target's), and only once the catalog no longer serves
- * the old name itself.
+ * Legacy chat-tool aliases: an old agent host's names reach the
+ * catalog tools that replaced them WITH THE OLD SEMANTICS, through
+ * the one executor (gate and turn policy as the target's), and
+ * only once the catalog no longer serves the old name itself.
  */
 
 import assert from "node:assert/strict";
@@ -10,25 +10,23 @@ import { test } from "node:test";
 
 import { z } from "zod";
 
-import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext, type ThreadCaller } from "../mcp/catalog/contract.ts";
+import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext } from "../mcp/catalog/contract.ts";
+import { testCaller } from "../mcp/catalog/approval-double.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import { FakeDaemonApi } from "../mcp/testing.ts";
 import { LEGACY_SESSION_TOOL_DEFINITIONS } from "../agent-host/session-tools/legacy-definitions.ts";
 import { chatToolByName } from "./legacy-aliases.ts";
 
-const caller: ThreadCaller = {
-  kind: "thread", threadId: "me", title: "Old host chat", projectPath: "", workspace: "", cwd: "/tmp", agentId: "claude", callId: "c1",
-  runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-};
+const caller = testCaller({ title: "Old host chat", cwd: "/tmp", runtimeMode: "full-access" });
 
-/** Stand-ins for the replacing catalog tools (their spec §4 input sketches); each records its call. */
+/** Stand-ins for the replacing catalog tools (input sketches); each records its call. */
 function targets() {
   const runs: { tool: string; args: Record<string, unknown>; legacyAlias: string | undefined }[] = [];
   const target = (name: string, input: z.ZodRawShape, tier: "read" | "act" = "act", toolset: "core" | "chat-extras" = "core"): AnyOrquesterTool =>
     defineTool({
       name, title: name, description: name, input, audiences: ["external", "chat"], toolset, tier,
       scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }),
-      annotations: tier === "read" ? READ_ONLY : MUTATING, resultKind: "json",
+      annotations: tier === "read" ? READ_ONLY : MUTATING,
       run: async (args: Record<string, unknown>, ctx: CallContext) => {
         runs.push({ tool: name, args, legacyAlias: ctx.legacyAlias });
         return { ran: name };
@@ -116,7 +114,7 @@ test("a name the catalog still serves is its own tool; an alias without its targ
   const rig = targets();
   const own = defineTool({
     name: "thread_send", title: "legacy", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "act",
-    scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }), annotations: MUTATING, resultKind: "json", run: async () => ({})
+    scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }), annotations: MUTATING, run: async () => ({})
   }) as AnyOrquesterTool;
   assert.equal(chatToolByName("thread_send", (n) => (n === "thread_send" ? own : rig.lookup(n))), own);
   assert.equal(chatToolByName("thread_send", (n) => (n === "send_message" ? undefined : rig.lookup(n))), undefined);

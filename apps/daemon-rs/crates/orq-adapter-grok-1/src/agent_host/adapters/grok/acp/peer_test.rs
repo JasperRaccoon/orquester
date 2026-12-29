@@ -1,8 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/peer.test.ts
 //!
-//! Every test drives the peer through an injected transport (no child process) and waits on events rather than sleeps (§9).
+//! Every test drives the peer through an injected transport (no child process) and waits on events rather than sleeps.
 use super::*;
-use rt::abort::AbortController;
 
 struct Warning {
     message: String,
@@ -104,9 +103,12 @@ fn a_notification_carries_no_id_and_no_extra_keys() {
 #[test]
 fn a_malformed_line_is_surfaced_and_the_stream_keeps_going() {
     let h = Harness::new();
-    h.peer.handle_line("{not json");
+    h.peer.handle_line(r#"{"env":[{"name":"API_KEY","value":"cut"#);
     assert_eq!(h.warnings.borrow().len(), 1);
-    assert!(h.first_warning().contains("unparsable"));
+    assert_eq!(h.first_warning(), "acp: unparsable frame");
+    // Its length only: a cut frame can hold a secret no pattern finds.
+    let detail = json!({ "error": "frame is not valid JSON", "line": "<string len=38>" });
+    assert_eq!(h.warnings.borrow()[0].detail, Some(detail));
     // The next line still parses: a bad frame must not tear down the session.
     let seen = Rc::new(Cell::new(false));
     let flag = seen.clone();
@@ -132,7 +134,7 @@ fn a_blank_line_is_ignored_without_a_warning() {
 #[rt::test]
 async fn an_inbound_request_with_id_0_is_a_request() {
     let h = Harness::new();
-    h.peer.on_request("session/request_permission", |_, _| async { Ok(Some(json!({ "outcome": { "outcome": "cancelled" } }))) });
+    h.peer.on_request("session/request_permission", |_| async { Ok(Some(json!({ "outcome": { "outcome": "cancelled" } }))) });
     h.recv(json!({ "jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": {} }));
     tick().await;
     assert_eq!(h.sent(0), json!({ "jsonrpc": "2.0", "id": 0, "result": { "outcome": { "outcome": "cancelled" } } }));
@@ -142,7 +144,7 @@ async fn an_inbound_request_with_id_0_is_a_request() {
 #[rt::test]
 async fn the_inbound_id_is_echoed_verbatim() {
     let h = Harness::new();
-    h.peer.on_request("ping", |_, _| async { Ok(Some(json!({}))) });
+    h.peer.on_request("ping", |_| async { Ok(Some(json!({}))) });
     h.recv(json!({ "jsonrpc": "2.0", "id": "abc", "method": "ping" }));
     tick().await;
     assert_eq!(h.sent(0)["id"], "abc");
@@ -154,7 +156,7 @@ async fn a_slow_request_handler_does_not_block_the_read_loop() {
     let h = Harness::new();
     let blocked = Deferred::<()>::new();
     let release = blocked.clone();
-    h.peer.on_request("session/request_permission", move |_, _| {
+    h.peer.on_request("session/request_permission", move |_| {
         let blocked = blocked.promise();
         async move {
             blocked.await;
@@ -182,7 +184,7 @@ async fn a_slow_request_handler_does_not_block_the_read_loop() {
 #[rt::test]
 async fn a_handler_that_throws_answers_internal_error() {
     let h = Harness::new();
-    h.peer.on_request("boom", |_, _| async {
+    h.peer.on_request("boom", |_| async {
         rt::promise::after_microtasks(1).await;
         Err(Error::new("nope"))
     });
@@ -229,7 +231,7 @@ async fn an_extension_is_registered_under_both_spellings() {
     let h = Harness::new();
     let seen = Rc::new(RefCell::new(Vec::new()));
     let calls = seen.clone();
-    h.peer.register_extension("x.ai/exit_plan_mode", move |params, _| {
+    h.peer.register_extension("x.ai/exit_plan_mode", move |params| {
         calls.borrow_mut().push(params["toolCallId"].as_str().unwrap().to_owned());
         async { Ok(Some(json!({ "outcome": "abandoned" }))) }
     });
@@ -245,7 +247,7 @@ async fn extension_dispatch_unwraps_matching_envelopes_only() {
     let h = Harness::new();
     let seen = Rc::new(RefCell::new(Vec::new()));
     let calls = seen.clone();
-    h.peer.register_extension("x.ai/exit_plan_mode", move |params, _| {
+    h.peer.register_extension("x.ai/exit_plan_mode", move |params| {
         calls.borrow_mut().push(params);
         async { Ok(Some(json!({ "outcome": "abandoned" }))) }
     });
@@ -312,20 +314,9 @@ async fn transport_death_fails_every_request_once_then_fails_fast() {
     h.peer.close("second", None);
 }
 
-/// an aborted request rejects with the signal's reason
-#[rt::test]
-async fn an_aborted_request_rejects_with_the_signals_reason() {
-    let h = Harness::new();
-    let controller = AbortController::new();
-    let options = AcpRequestOptions { signal: Some(controller.signal()), ..Default::default() };
-    let promise = h.peer.request("session/prompt", Some(json!({})), options);
-    controller.abort_with(Error::new("stopping"));
-    assert_eq!(promise.await.unwrap_err().message(), "stopping");
-}
-
 /// a frame that is not JSON-RPC 2.0 is warned about but still dispatched
 ///
-/// Tolerant reader, strict writer (R4 #14): a vendor extension that omits the field must not take the session down, but it must not
+/// Tolerant reader, strict writer: a vendor extension that omits the field must not take the session down, but it must not
 /// pass unseen either.
 #[test]
 fn a_frame_that_is_not_json_rpc_2_is_warned_about_but_dispatched() {
@@ -343,13 +334,13 @@ fn a_frame_that_is_not_json_rpc_2_is_warned_about_but_dispatched() {
 
 /// an inbound request id that is not a string or a number is refused
 ///
-/// Q1 #32: the one place an untrusted field would otherwise reach the handlers typed-but-wrong and be echoed back verbatim.
+/// the one place an untrusted field would otherwise reach the handlers typed-but-wrong and be echoed back verbatim.
 #[rt::test]
 async fn an_inbound_request_id_of_another_type_is_refused() {
     let h = Harness::new();
     let called = Rc::new(Cell::new(false));
     let flag = called.clone();
-    h.peer.on_request("session/request_permission", move |_, _| {
+    h.peer.on_request("session/request_permission", move |_| {
         flag.set(true);
         async { Ok(Some(json!({}))) }
     });
@@ -362,12 +353,12 @@ async fn an_inbound_request_id_of_another_type_is_refused() {
 
 /// a re-emitted error keeps the peer's own message, undecorated
 ///
-/// R4 #15: the error's message carries the method and the data for a human; sending THAT back produced "boom: Invalid params (bad)"
+/// the error's message carries the method and the data for a human; sending THAT back produced "boom: Invalid params (bad)"
 /// plus a duplicate.
 #[rt::test]
 async fn a_re_emitted_error_keeps_the_peers_own_message() {
     let h = Harness::new();
-    h.peer.on_request("boom", |_, _| async {
+    h.peer.on_request("boom", |_| async {
         rt::promise::after_microtasks(1).await;
         Err(AcpRpcError::new("boom", AcpErrorPayload { data: Some(json!("bad")), ..AcpErrorPayload::new(-32602, "Invalid params") }).into())
     });

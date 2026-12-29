@@ -1,5 +1,5 @@
 /**
- * The gate block's form (spec 2026-11-10 §6.1), four sections that each say
+ * The gate block's form, four sections that each say
  * what they hold in one line when closed:
  *  - Question: what the decider is asked (data from earlier blocks works) and
  *    its Markdown details;
@@ -32,7 +32,6 @@ import {
 import { WORKFLOW_CHOICE_ID_PATTERN } from "@orquester/config";
 
 import { cn } from "../../../lib/cn";
-import { useSavedPrompts } from "../../../lib/saved-prompts/hooks";
 import { useSessionProfileList } from "../../../lib/session-profiles/hooks";
 import { blockProfileChoices, blockProfileLabel } from "../../../lib/session-profiles/logic";
 import { formatMinutes } from "../../../lib/workflows/durations";
@@ -45,7 +44,7 @@ import {
 } from "../../../lib/workflows/gate-settings";
 import { DurationInput, Segmented, SelectInput, SmallButton, TextInput } from "../ui/controls";
 import { ChainEditor } from "./ChainEditor";
-import { GroupLabel, Hint, InsertDataButton, Item, ITEM_NAME_INPUT, ItemList, Messages, useMoveFocus } from "./form";
+import { GroupLabel, Hint, InsertDataButton, Item, ITEM_NAME_INPUT, ItemList, Messages, useMoveFocus, useRowKeys } from "./form";
 import {
   ConfigField,
   FieldAnchor,
@@ -58,6 +57,7 @@ import {
   useSectionProblems,
   type InspectorContextValue
 } from "./inspector-context";
+import { promptAs, SavedPromptSelect, useSavedPromptChoices } from "./SavedPromptSelect";
 import { TemplateEditor, type TemplateEditorHandle } from "./TemplateEditor";
 
 const LIMIT = WORKFLOW_LIMITS;
@@ -277,16 +277,8 @@ const ChoicesSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
   const setConfig = useConfigSetter<GateBlockConfig>();
   const choices = config.choices;
   const ids = choices.map((choice) => choice.id);
-  // A stable key per choice, so a card's draft follows its choice when choices move.
-  const nextKey = useRef(choices.length);
-  const [keys, setKeys] = useState<number[]>(() => choices.map((_, index) => index));
-  const [added, setAdded] = useState<ReadonlySet<number>>(() => new Set());
+  const rows = useRowKeys(choices.length);
   const focus = useMoveFocus(choices);
-  if (keys.length !== choices.length) {
-    const fitted = keys.slice(0, choices.length);
-    while (fitted.length < choices.length) fitted.push((nextKey.current += 1));
-    setKeys(fitted);
-  }
 
   const updateChoice = (index: number, patch: Partial<WorkflowGateChoice>, key: string): void =>
     setConfig({ choices: choices.map((current, i) => (i === index ? { ...current, ...patch } : current)) }, `${key}-${index}`);
@@ -297,10 +289,8 @@ const ChoicesSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
     const next = [...choices];
     [next[index], next[target]] = [next[target]!, next[index]!];
     setConfig({ choices: next }, "choice-order");
-    if (keys[index] !== undefined) focus.moved(keys[index], delta);
-    const moved = [...keys];
-    [moved[index], moved[target]] = [moved[target]!, moved[index]!];
-    setKeys(moved);
+    focus.moved(rows.keys[index]!, delta);
+    rows.move(index, target);
   };
 
   /** The whole workflow changes with it: edges leave a choice's output, the timeout may name it. */
@@ -311,9 +301,7 @@ const ChoicesSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
 
   const add = (): void => {
     if (readOnly || choices.length >= LIMIT.gateChoices.max) return;
-    const key = (nextKey.current += 1);
-    setKeys([...keys, key]);
-    setAdded(new Set([...added, key]));
+    rows.add();
     setConfig({ choices: [...choices, newChoice(ids)] }, "add-choice");
   };
 
@@ -330,31 +318,34 @@ const ChoicesSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
     >
       <div ref={focus.ref} className="space-y-2">
         <ItemList label="Choices">
-          {choices.map((choice, index) => (
-            <div key={keys[index] ?? `extra-${index}`} data-item={keys[index]}>
-              <ChoiceCard
-                choice={choice}
-                index={index}
-                count={choices.length}
-                isNew={keys[index] !== undefined && added.has(keys[index]!)}
-                wired={isWired(choice)}
-                ids={ids}
-                onLabel={(label) => updateChoice(index, { label }, "choice-label")}
-                onId={(id) => changeGraph((draft) => renameChoice(draft, node.id, choice.id, id), `choice-id-${keys[index] ?? index}`)}
-                onColor={(color) => updateChoice(index, color === "default" ? { color: undefined } : { color }, "choice-color")}
-                onComment={(comment) => updateChoice(index, { comment }, "choice-comment")}
-                onMove={(delta) => move(index, delta)}
-                onRemove={
-                  choices.length > LIMIT.gateChoices.min
-                    ? () => {
-                      changeGraph((draft) => removeChoice(draft, node.id, choice.id), null);
-                      setKeys(keys.filter((_, i) => i !== index));
-                    }
-                    : null
-                }
-              />
-            </div>
-          ))}
+          {choices.map((choice, index) => {
+            const key = rows.keys[index] ?? -1 - index;
+            return (
+              <div key={key} data-item={key}>
+                <ChoiceCard
+                  choice={choice}
+                  index={index}
+                  count={choices.length}
+                  isNew={rows.isNew(key)}
+                  wired={isWired(choice)}
+                  ids={ids}
+                  onLabel={(label) => updateChoice(index, { label }, "choice-label")}
+                  onId={(id) => changeGraph((draft) => renameChoice(draft, node.id, choice.id, id), `choice-id-${key}`)}
+                  onColor={(color) => updateChoice(index, color === "default" ? { color: undefined } : { color }, "choice-color")}
+                  onComment={(comment) => updateChoice(index, { comment }, "choice-comment")}
+                  onMove={(delta) => move(index, delta)}
+                  onRemove={
+                    choices.length > LIMIT.gateChoices.min
+                      ? () => {
+                        changeGraph((draft) => removeChoice(draft, node.id, choice.id), null);
+                        rows.remove(index);
+                      }
+                      : null
+                  }
+                />
+              </div>
+            );
+          })}
         </ItemList>
         <Messages warning={choices.length < LIMIT.gateChoices.min ? `A gate needs at least ${LIMIT.gateChoices.min} choices.` : null} />
         <div className="flex flex-wrap items-center gap-2">
@@ -386,15 +377,10 @@ function deciderChainContext(context: InspectorContextValue): InspectorContextVa
 
 const DeciderPrompt: React.FC<{ prompt: AgentPrompt; onPrompt: (prompt: AgentPrompt, key: string) => void }> = ({ prompt, onPrompt }) => {
   const { projectPath, promptScope } = useInspector();
-  const saved = useSavedPrompts(projectPath);
+  const saved = useSavedPromptChoices(projectPath);
   const textEditor = useRef<TemplateEditorHandle | null>(null);
   const appendEditor = useRef<TemplateEditorHandle | null>(null);
   const textMessages = useFieldMessages("config.decider.prompt.text");
-  const sorted = useMemo(
-    () => [...saved.prompts].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.title.localeCompare(b.title)),
-    [saved.prompts]
-  );
-  const savedPrompt = prompt.kind === "saved" ? sorted.find((candidate) => candidate.id === prompt.promptId) : undefined;
   return (
     <div className="space-y-2.5">
       <Segmented
@@ -402,9 +388,7 @@ const DeciderPrompt: React.FC<{ prompt: AgentPrompt; onPrompt: (prompt: AgentPro
         wrap
         size="sm"
         value={prompt.kind}
-        onChange={(kind) =>
-          onPrompt(kind === "text" ? { kind: "text", text: savedPrompt?.body ?? "" } : { kind: "saved", promptId: sorted[0]?.id ?? "unset" }, "decider-prompt-kind")
-        }
+        onChange={(kind) => onPrompt(promptAs(kind, prompt, saved.prompts), "decider-prompt-kind")}
         options={[
           { id: "text", label: "Write it here" },
           { id: "saved", label: "Use a saved prompt" }
@@ -433,20 +417,7 @@ const DeciderPrompt: React.FC<{ prompt: AgentPrompt; onPrompt: (prompt: AgentPro
       ) : (
         <>
           <ConfigField path="config.decider.prompt.promptId" label="Saved prompt">
-            <SelectInput value={prompt.promptId} onValue={(promptId) => onPrompt({ ...prompt, kind: "saved", promptId }, "decider-prompt-saved")}>
-              {!savedPrompt ? (
-                <option value={prompt.promptId}>
-                  {saved.status === "loading" ? "Loading…" : prompt.promptId === "unset" ? "Pick a saved prompt" : "A deleted saved prompt"}
-                </option>
-              ) : null}
-              {sorted.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.pinned ? "★ " : ""}
-                  {candidate.title}
-                  {candidate.projectPath ? " · this project" : ""}
-                </option>
-              ))}
-            </SelectInput>
+            <SavedPromptSelect prompt={prompt} choices={saved} onPick={(promptId) => onPrompt({ ...prompt, promptId }, "decider-prompt-saved")} />
           </ConfigField>
           <ConfigField path="config.decider.prompt.append" label="Add to it" optional aside={<InsertDataButton editor={appendEditor} />}>
             <TemplateEditor

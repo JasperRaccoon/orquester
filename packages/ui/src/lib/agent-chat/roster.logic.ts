@@ -1,12 +1,12 @@
 /**
- * Agent chat — roster selectors and the spawn-row summary (spec §7.6).
+ * Agent chat — roster selectors and the spawn-row summary.
  *
  * Ported from T3 Code (MIT):
  * `apps/web/src/components/chat/agentSpawnSummary.ts`,
  * `apps/web/src/components/AgentsPanel.tsx:120-137` (`agentActivityText`) and
  * `packages/client-runtime/src/state/subagentRuntime.ts` (the status sets).
  *
- * The fold itself is W2's `foldSubagentActivities` in
+ * The fold itself is the store's `foldSubagentActivities` in
  * `@orquester/api/agent-chat`; this module is only what the *view* adds:
  * - **the timeline's spawn row stores only ids** and resolves its label, live
  *   flag and member list from the roster model at render time, because a
@@ -28,6 +28,7 @@ import {
   type RuntimeSubagentStatus,
   type ThreadItem
 } from "@orquester/api/agent-chat";
+import { asRecord } from "../json-record";
 
 export function isActiveSubagentStatus(status: RuntimeSubagentStatus): boolean {
   return ACTIVE_SUBAGENT_STATUSES.has(status);
@@ -38,7 +39,7 @@ export function isTerminalSubagentStatus(status: RuntimeSubagentStatus): boolean
 }
 
 /**
- * A **background shell's** second line (§7.6).
+ * A **background shell's** second line.
  *
  * A shell is not a subagent and must not be described like one: the agent
  * precedence below would print the provider's own sentence — `Background
@@ -96,7 +97,7 @@ function backgroundShellActivityText(
 }
 
 /**
- * A row that DRIVES work rather than doing it (§7.6): a provider's scheduled
+ * A row that DRIVES work rather than doing it: a provider's scheduled
  * prompt (`loop`, a Grok `/loop`) or its autonomous goal (`goal`, a Grok
  * `/goal`). Background, but never a shell: it prints nothing and exits with no
  * code, and its fires, turns and agents — the work — are rows of their own.
@@ -107,7 +108,7 @@ export function isLoopOrGoalRow(agent: { kind?: RuntimeSubagent["kind"] }): bool
 
 /**
  * A shell row — a command the agent ran in the background, listed in the same
- * roster (§7.6, the deliberate difference from T3).
+ * roster (the deliberate difference from T3).
  *
  * Deliberately **status-blind**, unlike the roster's live-background test: the
  * exemption from the collapse is about a row that outlives its turn, while
@@ -135,7 +136,7 @@ const TASK_ROW_KINDS: ReadonlySet<string> = new Set([
 /**
  * Whether `agentId` is a background shell by the thread's items alone — for a
  * drill-in whose agent has no roster row at all (the roster keeps 100 rows and
- * evicts the oldest settled ones first; final review C, M2): a Claude shell's
+ * evicts the oldest settled ones first): a Claude shell's
  * own command item (`bgshell:<agentId>`, the call the adapter gives a surfaced
  * shell — its start, or any chunk retention left), or task rows naming it
  * that the roster folds to a shell's row: none of them names it an `agent`
@@ -150,10 +151,7 @@ export function isBackgroundShellItems(items: readonly ThreadItem[], agentId: st
     if (item.kind !== "activity") {
       continue;
     }
-    const payload =
-      item.payload !== null && typeof item.payload === "object" && !Array.isArray(item.payload)
-        ? (item.payload as Record<string, unknown>)
-        : null;
+    const payload = asRecord(item.payload);
     if (payload === null) {
       continue;
     }
@@ -172,7 +170,7 @@ export function isBackgroundShellItems(items: readonly ThreadItem[], agentId: st
 }
 
 /**
- * A loop's or a goal's second line (§7.6). While live, what it last did — a
+ * A loop's or a goal's second line. While live, what it last did — a
  * loop's latest fire, a goal's phase — else that it stands: a loop between its
  * fires is `Scheduled`, not working; a goal is `Active`. Once over, how it
  * ended, in the provider's words ("Token budget reached: 48386 of 20000
@@ -240,7 +238,7 @@ export function agentActivityText(agent: RuntimeSubagent): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// The spawn row (§7.6)
+// The spawn row
 // ---------------------------------------------------------------------------
 
 export interface AgentSpawnSummary {
@@ -349,7 +347,7 @@ export function liveAgentTaskIds(roster: readonly RuntimeSubagent[]): Set<string
 }
 
 // ---------------------------------------------------------------------------
-// The dock (§7.6)
+// The dock
 // ---------------------------------------------------------------------------
 
 const ROSTER_VISIBLE_ROWS = 5;
@@ -357,10 +355,9 @@ const ROSTER_VISIBLE_ROWS = 5;
 export interface RosterDockView {
   /** Always rendered, in stable order. */
   visible: RuntimeSubagent[];
-  /** Behind "N more". */
-  hidden: RuntimeSubagent[];
-  /** Live background rows: never collapsed, never faded, never counted (§7.6). */
+  /** Live background rows: never collapsed, never faded, never counted. */
   pinnedBackground: RuntimeSubagent[];
+  /** Behind "N more". */
   hiddenCount: number;
 }
 
@@ -368,7 +365,7 @@ export interface RosterDockView {
  * **Rows past five collapse behind "N more", and finished rows fade and
  * disappear when the turn ends — except a live background row**, which is
  * exempt from both: it is always rendered, it does not count towards the five,
- * and hiding or showing the rest never moves it (§7.6).
+ * and hiding or showing the rest never moves it.
  *
  * Order is the fold's, which is `firstSeenAt`: updates and the retention
  * ranking **must never reshuffle rows that remain visible**.
@@ -392,23 +389,22 @@ export function deriveRosterDockView(input: {
     rest.push(agent);
   }
   if (input.expanded || rest.length <= ROSTER_VISIBLE_ROWS) {
-    return { visible: rest, hidden: [], pinnedBackground, hiddenCount: 0 };
+    return { visible: rest, pinnedBackground, hiddenCount: 0 };
   }
-  const visible = rest.slice(0, ROSTER_VISIBLE_ROWS);
-  const hidden = rest.slice(ROSTER_VISIBLE_ROWS);
-  return { visible, hidden, pinnedBackground, hiddenCount: hidden.length };
+  return {
+    visible: rest.slice(0, ROSTER_VISIBLE_ROWS),
+    pinnedBackground,
+    hiddenCount: rest.length - ROSTER_VISIBLE_ROWS
+  };
 }
 
 // ---------------------------------------------------------------------------
-// The liveness banner (§7.6)
+// The liveness banner
 // ---------------------------------------------------------------------------
 
 /**
- * The `working` banner's title, kind-aware like the roster's count line: a
- * background shell is not an agent, so "9 agents working" for eight subagents
- * and one shell was a lie about what the user had running (owner report,
- * 2026-09-28). "N agents working" alone, "N agents and M shells running"
- * together, "M shells running" alone, "Background work" when nothing is named.
+ * The `working` banner's title. A background shell is not an agent, so shells
+ * are counted apart; "Background work" when nothing is named.
  */
 export function workingLivenessTitle(liveAgentCount: number, liveShellCount = 0): string {
   const agents = Math.max(0, liveAgentCount);

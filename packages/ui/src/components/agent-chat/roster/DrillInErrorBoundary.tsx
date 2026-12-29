@@ -4,7 +4,7 @@ import { ArrowLeft, TriangleAlert } from "lucide-react";
 import { Button } from "../../ui/button";
 
 /**
- * The drill-in's own error boundary (§7.6).
+ * The drill-in's own error boundary.
  *
  * A child's rows render provider-authored content like the thread's — a
  * malformed payload can throw in render — and the thread's boundary

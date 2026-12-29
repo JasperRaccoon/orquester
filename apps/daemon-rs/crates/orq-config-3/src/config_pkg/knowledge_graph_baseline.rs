@@ -3,7 +3,7 @@
 //! The baseline of a copied graph: what an imported graph received from its source the last time (the import, or the last update).
 //! One file in the copy's own directory (`knowledge_graph_baseline_path`), never exported. A file this build cannot read is an
 //! error: the copy is then treated as one without a baseline, never rewritten from a guess.
-use super::auth_sessions::first_problem;
+use orq_config_1::config_pkg::records::first_problem;
 use indexmap::IndexMap;
 use rt::Error;
 use rt::json::{self, Value};
@@ -13,7 +13,6 @@ use zod::z;
 
 type Map = json::Map<String, Value>;
 
-pub const KNOWLEDGE_GRAPH_BASELINE_FILE: &str = "origin.json";
 pub const KNOWLEDGE_GRAPH_BASELINE_VERSION: i64 = 1;
 
 zod::schema! {

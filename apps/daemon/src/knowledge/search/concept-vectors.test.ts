@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
 import { knowledgeIndexDir } from "@orquester/config";
+import { tempDir } from "../../fs-testing.ts";
 import { KnowledgeConceptMerges } from "./concept-merges.ts";
 import { CONCEPT_EMBED_BATCH, type ConceptText, ConceptVectors, conceptEmbeddingText } from "./concept-vectors.ts";
 import { KnowledgeGraph } from "./graph.ts";
@@ -12,12 +11,6 @@ import { FakeEmbedder, FakeEmbedderSource, FakeStore, loadGraph, node, silentLog
 
 const concepts = (n: number, prefix = "Tactic"): ConceptText[] =>
   Array.from({ length: n }, (_, i) => ({ id: `tactic-${i}`, type: prefix, name: `Concept number ${i}`, aliases: i % 2 ? [`alias ${i}`] : [], description: i % 3 ? null : `About ${i}` }));
-
-async function tempDir(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "kg-concept-vectors-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 test("the text of a concept: type, name, aliases, description", () => {
   assert.equal(conceptEmbeddingText({ id: "x", type: "Tactic", name: " Warm up ", aliases: ["warm-up", " "], description: "Use it first." }), "Tactic: Warm up. warm-up. Use it first.");
@@ -115,8 +108,7 @@ test("a newer graph during a computation restarts it; only complete sets are pub
 });
 
 test("concept embedding runs in the background: the graph loads and search answers while it is held", async (t) => {
-  const appdir = await mkdtemp(join(tmpdir(), "kg-concept-bg-"));
-  t.after(() => rm(appdir, { recursive: true, force: true }));
+  const appdir = await tempDir(t);
   const logger = silentLogger();
   const store = new FakeStore();
   store.collection("kc_aaaaaaaaaa", "A");

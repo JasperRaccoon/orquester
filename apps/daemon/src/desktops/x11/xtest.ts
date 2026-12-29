@@ -1,5 +1,5 @@
 // XTEST extension (2.2) subset: GetVersion and FakeInput, the automation engine's only way to
-// press keys and buttons and move the pointer (spec 2026-11-10 §2.2).
+// press keys and buttons and move the pointer.
 
 import { extensionRequest } from "./protocol.ts";
 
@@ -17,17 +17,10 @@ export const FakeEventType = {
   MotionNotify: 6
 } as const;
 
-export function encodeXTestGetVersion(majorOpcode: number, clientMajor = 2, clientMinor = 2): Buffer {
-  const body = Buffer.alloc(4);
-  body.writeUInt8(clientMajor, 0);
-  body.writeUInt16LE(clientMinor, 2);
-  return extensionRequest(majorOpcode, XTEST_GET_VERSION, body);
+/** GetVersion; this client speaks version 2.2. */
+export function encodeXTestGetVersion(majorOpcode: number): Buffer {
+  return extensionRequest(majorOpcode, XTEST_GET_VERSION, Buffer.from([2, 0, 2, 0]));
 }
-
-export const decodeXTestGetVersionReply = (reply: Buffer): { major: number; minor: number } => ({
-  major: reply.readUInt8(1),
-  minor: reply.readUInt16LE(8)
-});
 
 export interface FakeInput {
   type: (typeof FakeEventType)[keyof typeof FakeEventType];

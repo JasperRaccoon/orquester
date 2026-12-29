@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/boxes/box-tools.ts
 //!
-//! Short commands in a box (spec 2026-10-19 §8.5): the box's login PATH, resolving an agent CLI there (`command -v` / `where.exe`,
+//! Short commands in a box: the box's login PATH, resolving an agent CLI there (`command -v` / `where.exe`,
 //! never the host's PATH), installing it on first use with the registry's own install command, and the `--version` probe.
 //!
 //! Every command is bounded and killed at its deadline. Output is kept in memory up to a cap; nothing here logs a command's output.
-use super::errors::{BoxLaunchError, BoxLaunchErrorCode, describe_box_failure};
+use super::errors::{BoxLaunchError, BoxLaunchErrorCode, describe_box_failure, is_link_drop};
 use super::launch_info::{box_path_syntax, join_box_path};
 use super::remote_child::{SpawnBoxChildOptions, spawn_box_child};
 use crate::registry_pkg::{REGISTRY, RegistryEntryDef};
@@ -14,8 +14,9 @@ use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, w
 use orq_api_5::api_pkg::BoxOs;
 use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
 use orq_boxes_1::boxes::contracts::BoxConnection;
+use orq_boxes_client_1::boxes::client::mux::disconnected_error;
 use orq_root_4::boxes::service::toolchain::{NodeScriptOptions, node_script};
-use rt::process::{SIGKILL, Signal};
+use rt::process::{SIGHUP, SIGKILL, Signal};
 use rt::stream::Readable;
 use rt::{Env, Error, Promise, Result, str16};
 use std::cell::RefCell;
@@ -44,7 +45,6 @@ pub struct RunInBoxInput {
     pub env_unset: Vec<String>,
     /// Absent: the box user's home.
     pub cwd: Option<String>,
-    pub stdin: Option<String>,
     /// Default 30 s.
     pub timeout_ms: Option<i64>,
     /// Per stream, default 256 KiB.
@@ -78,7 +78,7 @@ fn path_variable(os: BoxOs) -> &'static str {
     if os == BoxOs::Win32 { "Path" } else { "PATH" }
 }
 
-/// Run one short command in the box and collect its output. Fails only on a spawn failure or the deadline.
+/// Run one short command in the box and collect its output. Fails only on a spawn failure, the deadline or a dropped link.
 pub async fn run_in_box(connection: &Rc<dyn BoxConnection>, input: RunInBoxInput) -> Result<BoxCommandResult> {
     let cap = input.max_output_bytes.unwrap_or(DEFAULT_OUTPUT_CAP);
     let cwd = input.cwd.unwrap_or_else(|| connection.sys().home.clone());
@@ -89,16 +89,17 @@ pub async fn run_in_box(connection: &Rc<dyn BoxConnection>, input: RunInBoxInput
     });
     let out = collect(&child.stdout, cap);
     let err = collect(&child.stderr, cap);
-    match input.stdin {
-        Some(text) => child.stdin.end_with(text),
-        None => child.stdin.end(),
-    }
+    child.stdin.end();
     let exited = child.exited.clone();
     let killed = child.clone();
     let options = DeadlineOptions::new(input.label, input.timeout_ms.unwrap_or(DEFAULT_COMMAND_TIMEOUT_MS));
     let reason = with_deadline(async move { Ok(exited.await) }, options.on_timeout(move || killed.kill_with(SIGKILL).detach())).await?;
     if let ChildExitReason::SpawnError { error } = reason {
         return Err(error);
+    }
+    // How a command that is not detached ends when the box's link drops under it.
+    if reason.signal() == Some(SIGHUP) {
+        return Err(disconnected_error().into());
     }
     Ok(BoxCommandResult { code: reason.code(), signal: reason.signal(), stdout: text(&out), stderr: text(&err) })
 }
@@ -126,17 +127,29 @@ fn well_known_bin_dirs(connection: &dyn BoxConnection) -> Vec<String> {
     dirs
 }
 
-type LoginPaths = Vec<(Weak<dyn BoxConnection>, Promise<String>)>;
+type ByConnection<T> = Vec<(Weak<dyn BoxConnection>, T)>;
 thread_local! {
     /// TS's `WeakMap`, by connection object.
-    static LOGIN_PATHS: RefCell<LoginPaths> = const { RefCell::new(Vec::new()) };
+    static LOGIN_PATHS: RefCell<ByConnection<Promise<Result<String>>>> = const { RefCell::new(Vec::new()) };
+    /// The PATH the box last reported, for a later probe that fails.
+    static REPORTED_PATHS: RefCell<ByConnection<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn known<T: Clone>(entries: &ByConnection<T>, connection: &Rc<dyn BoxConnection>) -> Option<T> {
+    entries.iter().find(|(owner, _)| same_connection(owner, connection)).map(|(_, value)| value.clone())
+}
+
+/// Keeps `value` for `connection`; entries of connections that are gone go.
+fn keep<T>(entries: &mut ByConnection<T>, connection: &Rc<dyn BoxConnection>, value: T) {
+    entries.retain(|(owner, _)| owner.strong_count() > 0 && !same_connection(owner, connection));
+    entries.push((Rc::downgrade(connection), value));
 }
 
 fn same_connection(known: &Weak<dyn BoxConnection>, connection: &Rc<dyn BoxConnection>) -> bool {
     std::ptr::addr_eq(known.as_ptr(), Rc::as_ptr(connection))
 }
 
-async fn probe_login_path(connection: Rc<dyn BoxConnection>) -> String {
+async fn probe_login_path(connection: Rc<dyn BoxConnection>) -> Result<String> {
     let sys = connection.sys();
     let windows = sys.os == BoxOs::Win32;
     let (command, args) = if windows {
@@ -151,35 +164,54 @@ async fn probe_login_path(connection: Rc<dyn BoxConnection>) -> String {
         label: "box login PATH".into(),
         ..Default::default()
     };
+    let ran = run_in_box(&connection, input).await;
+    let reported = ran.as_ref().ok().filter(|result| result.code == Some(0)).map_or("", |result| str16::trim(&result.stdout));
+    if reported.is_empty() {
+        // The probe may end before `box_login_path` keeps it.
+        rt::promise::tick().await;
+        LOGIN_PATHS.with_borrow_mut(|paths| paths.retain(|(owner, _)| !same_connection(owner, &connection)));
+    } else {
+        REPORTED_PATHS.with_borrow_mut(|paths| keep(paths, &connection, reported.to_owned()));
+    }
+    if let Some(dropped) = ran.as_ref().err().filter(|error| is_link_drop(Some(*error))) {
+        let message = format!("The box could not report its login PATH: {}", describe_box_failure(dropped));
+        return Err(BoxLaunchError::new(BoxLaunchErrorCode::BoxUnavailable, message).with_cause(dropped.clone()).into());
+    }
     // No login shell: the well-known dirs and the system defaults still resolve most installs.
-    let result = run_in_box(&connection, input).await.ok().filter(|result| result.code == Some(0));
-    let reported = result.as_ref().map_or("", |result| str16::trim(&result.stdout));
-    let fallback =
+    let defaults =
         if windows { r"C:\Windows\System32;C:\Windows" } else { "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" };
+    let earlier = REPORTED_PATHS.with_borrow(|paths| known(paths, &connection));
+    let fallback = earlier.as_deref().unwrap_or(defaults);
     let delimiter = box_path_syntax(sys.os).delimiter;
     let entries = if reported.is_empty() { fallback } else { reported }.split(delimiter).map(str::to_owned);
     let mut path: IndexSet<String> = entries.chain(well_known_bin_dirs(&*connection)).collect();
     path.shift_remove("");
-    path.into_iter().collect::<Vec<_>>().join(delimiter)
+    Ok(path.into_iter().collect::<Vec<_>>().join(delimiter))
 }
 
 /// The PATH a login shell in the box has, plus the installers' usual bin dirs: what a user's own terminal in the box resolves
-/// commands against. Probed once per connection object, and again with `refresh` (after an install). The probe starts now.
-pub fn box_login_path(connection: &Rc<dyn BoxConnection>, refresh: bool) -> Promise<String> {
-    let known = LOGIN_PATHS.with_borrow(|paths| paths.iter().find(|(owner, _)| same_connection(owner, connection)).map(|(_, path)| path.clone()));
-    if let Some(cached) = known.filter(|_| !refresh) {
+/// commands against. Probed once per connection object, and again with `refresh` (after an install) or after a failed probe. A probe that
+/// lost the box's link fails; any other failed one gives what an earlier probe reported, else the system defaults, with the well-known
+/// dirs. The probe starts now.
+pub fn box_login_path(connection: &Rc<dyn BoxConnection>, refresh: bool) -> Promise<Result<String>> {
+    if let Some(cached) = LOGIN_PATHS.with_borrow(|paths| known(paths, connection)).filter(|_| !refresh) {
         return cached;
     }
     let probe = rt::spawn(probe_login_path(connection.clone()));
-    LOGIN_PATHS.with_borrow_mut(|paths| {
-        paths.retain(|(owner, _)| owner.strong_count() > 0 && !same_connection(owner, connection));
-        paths.push((Rc::downgrade(connection), probe.clone()));
-    });
+    LOGIN_PATHS.with_borrow_mut(|paths| keep(paths, connection, probe.clone()));
     probe
 }
 
-/// The absolute path `bin` resolves to in the box under `path`, or `None`.
-pub async fn resolve_box_command(connection: &Rc<dyn BoxConnection>, bin: &str, path: &str) -> Option<String> {
+/// The absolute path `bin` resolves to in the box under `path`, or `None` when it has none. Fails when the lookup itself failed.
+pub async fn resolve_box_command(connection: &Rc<dyn BoxConnection>, bin: &str, path: &str) -> Result<Option<String>> {
+    look_up(connection, bin, path).await.map_err(|error| {
+        let message = format!("The box could not look up `{bin}`: {}", describe_box_failure(&error));
+        BoxLaunchError::new(BoxLaunchErrorCode::BoxUnavailable, message).with_cause(error).into()
+    })
+}
+
+async fn look_up(connection: &Rc<dyn BoxConnection>, bin: &str, path: &str) -> Result<Option<String>> {
+    let stopped = |result: &BoxCommandResult| Error::new(format!("the lookup was stopped by {}", result.signal.map_or("null", Signal::name)));
     if connection.sys().os == BoxOs::Win32 {
         let input = RunInBoxInput {
             command: "where.exe".into(),
@@ -188,10 +220,13 @@ pub async fn resolve_box_command(connection: &Rc<dyn BoxConnection>, bin: &str, 
             label: format!("box where {bin}"),
             ..Default::default()
         };
-        let result = run_in_box(connection, input).await.ok().filter(|result| result.code == Some(0))?;
+        let result = run_in_box(connection, input).await?;
+        if result.code.ok_or_else(|| stopped(&result))? != 0 {
+            return Ok(None);
+        }
         let lines: Vec<&str> = result.stdout.split('\n').map(str16::trim).filter(|line| !line.is_empty()).collect();
         let program = lines.iter().find(|line| rt::re!(r"\.(exe|cmd|bat)$", "i").test(line)).or(lines.first());
-        return program.map(|line| (*line).to_owned());
+        return Ok(program.map(|line| (*line).to_owned()));
     }
     let input = RunInBoxInput {
         command: "/bin/sh".into(),
@@ -200,9 +235,10 @@ pub async fn resolve_box_command(connection: &Rc<dyn BoxConnection>, bin: &str, 
         label: format!("box command -v {bin}"),
         ..Default::default()
     };
-    let result = run_in_box(connection, input).await.ok()?;
+    let result = run_in_box(connection, input).await?;
+    let code = result.code.ok_or_else(|| stopped(&result))?;
     let resolved = first_line(&result.stdout);
-    (result.code == Some(0) && resolved.starts_with('/')).then(|| resolved.to_owned())
+    Ok((code == 0 && resolved.starts_with('/')).then(|| resolved.to_owned()))
 }
 
 /// Options of [`ensure_box_agent_cli`].
@@ -210,7 +246,6 @@ pub async fn resolve_box_command(connection: &Rc<dyn BoxConnection>, bin: &str, 
 pub struct EnsureBoxAgentCliInput {
     /// The box's login PATH ([`box_login_path`]).
     pub path: String,
-    pub env: Env,
     pub on_progress: Option<Rc<dyn Fn(&str)>>,
     /// Orquester may install system packages in the box (`HostThreadBox::system_packages`).
     pub system_packages: bool,
@@ -251,7 +286,7 @@ pub async fn ensure_box_agent_cli(connection: &Rc<dyn BoxConnection>, adapter: A
     let label = agent_label(adapter);
     let bins = entry.map_or_else(|| vec![adapter.as_str()], |entry| entry.bin.to_vec());
     for bin in &bins {
-        if let Some(found) = resolve_box_command(connection, bin, &input.path).await {
+        if let Some(found) = resolve_box_command(connection, bin, &input.path).await? {
             return Ok(BoxAgentCli { bin: found, path: input.path, installed: false });
         }
     }
@@ -263,7 +298,7 @@ pub async fn ensure_box_agent_cli(connection: &Rc<dyn BoxConnection>, adapter: A
     let Some(command) = input.install_command.clone().or_else(|| registered.map(str::to_owned)) else {
         return Err(failed(format!("{label} is not installed in the box, and Orquester has no installer for it.")));
     };
-    if rt::re!(r"^npm\s").test(&command) && resolve_box_command(connection, "npm", &input.path).await.is_none() {
+    if rt::re!(r"^npm\s").test(&command) && resolve_box_command(connection, "npm", &input.path).await?.is_none() {
         install_box_node(connection, label, &input).await?;
     }
     if let Some(progress) = &input.on_progress {
@@ -275,7 +310,6 @@ pub async fn ensure_box_agent_cli(connection: &Rc<dyn BoxConnection>, adapter: A
     if !windows {
         env.insert("NPM_CONFIG_PREFIX".into(), join_box_path(sys.os, &sys.home, &[".npm-global"]));
     }
-    env.extend(input.env.clone());
     env.insert(path_variable(sys.os).into(), input.path.clone());
     let (shell, args) = if windows {
         ("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", &command].map(str::to_owned).to_vec())
@@ -291,7 +325,8 @@ pub async fn ensure_box_agent_cli(connection: &Rc<dyn BoxConnection>, adapter: A
         ..Default::default()
     };
     let result = run_in_box(connection, install).await.map_err(|error| {
-        failed(format!("{label} is not installed in the box, and installing it failed: {}", describe_box_failure(&error)))
+        let message = format!("{label} is not installed in the box, and installing it failed: {}", describe_box_failure(&error));
+        Error::from(BoxLaunchError::new(BoxLaunchErrorCode::BoxCliInstallFailed, message).with_cause(error))
     })?;
     if result.code != Some(0) {
         let cause = because(&stderr_tail(&result));
@@ -300,13 +335,13 @@ pub async fn ensure_box_agent_cli(connection: &Rc<dyn BoxConnection>, adapter: A
         )));
     }
     // An installer may have added a bin dir (npm's global prefix): read the PATH again.
-    let refreshed = box_login_path(connection, true).await;
+    let refreshed = box_login_path(connection, true).await?;
     let path = match npm_global_bin(connection, &refreshed).await {
         Some(prefix) => format!("{refreshed}{}{prefix}", box_path_syntax(sys.os).delimiter),
         None => refreshed,
     };
     for bin in &bins {
-        if let Some(found) = resolve_box_command(connection, bin, &path).await {
+        if let Some(found) = resolve_box_command(connection, bin, &path).await? {
             return Ok(BoxAgentCli { bin: found, path, installed: true });
         }
     }
@@ -318,7 +353,9 @@ pub async fn ensure_box_agent_cli(connection: &Rc<dyn BoxConnection>, adapter: A
 
 fn stderr_tail(result: &BoxCommandResult) -> String {
     let lines: Vec<&str> = str16::trim(&result.stderr).split('\n').collect();
-    str16::slice(&lines[lines.len().saturating_sub(3)..].join(" "), 0, 400).into_owned()
+    let mut tail = lines[lines.len().saturating_sub(3)..].join(" ");
+    tail.truncate(str16::byte_index(&tail, 400));
+    tail
 }
 
 /// `: <cause>` when there is one, else a full stop.
@@ -329,11 +366,12 @@ fn because(cause: &str) -> String {
 /// Node.js for an npm install, the toolchain step's way: that step may have failed, or the box may predate it.
 async fn install_box_node(connection: &Rc<dyn BoxConnection>, label: &str, input: &EnsureBoxAgentCliInput) -> Result<()> {
     let os = connection.sys().os;
-    let refused = |message: String| Err(BoxLaunchError::new(BoxLaunchErrorCode::BoxCliInstallFailed, message).into());
+    let refused = |message: String| BoxLaunchError::new(BoxLaunchErrorCode::BoxCliInstallFailed, message);
     if os == BoxOs::Win32 {
-        return refused(format!(
+        return Err(refused(format!(
             "{label} installs with npm, and the box has no Node.js. Install Node.js in the box's terminal, then send the message again."
-        ));
+        ))
+        .into());
     }
     if let Some(progress) = &input.on_progress {
         progress("Installing Node.js in the box…");
@@ -346,15 +384,17 @@ async fn install_box_node(connection: &Rc<dyn BoxConnection>, label: &str, input
         label: "install Node.js in the box".into(),
         ..Default::default()
     };
-    let cause = match run_in_box(connection, run).await {
-        Ok(result) if result.code == Some(0) => return Ok(()),
-        Ok(result) => stderr_tail(&result),
-        Err(error) => describe_box_failure(&error),
+    let failed = |cause: &str| {
+        refused(format!(
+            "{label} installs with npm, and installing Node.js in the box failed{} Install Node.js in the box's terminal, then send the message again.",
+            because(cause)
+        ))
     };
-    refused(format!(
-        "{label} installs with npm, and installing Node.js in the box failed{} Install Node.js in the box's terminal, then send the message again.",
-        because(&cause)
-    ))
+    match run_in_box(connection, run).await {
+        Ok(result) if result.code == Some(0) => Ok(()),
+        Ok(result) => Err(failed(&stderr_tail(&result)).into()),
+        Err(error) => Err(failed(&describe_box_failure(&error)).with_cause(error).into()),
+    }
 }
 
 /// `npm prefix -g`'s bin dir, when npm is there.
@@ -386,15 +426,13 @@ pub struct ProbeBoxVersionInput {
     pub bin: String,
     pub env: Env,
     pub env_unset: Vec<String>,
-    /// Default `["--version"]`.
-    pub args: Option<Vec<String>>,
 }
 
 /// `<bin> --version` in the box: its first line, or `None`.
 pub async fn probe_box_version(connection: &Rc<dyn BoxConnection>, input: ProbeBoxVersionInput) -> Option<String> {
     let run = RunInBoxInput {
         command: input.bin,
-        args: input.args.unwrap_or_else(|| vec!["--version".into()]),
+        args: vec!["--version".into()],
         env: input.env,
         env_unset: input.env_unset,
         label: "box --version".into(),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "yaml";
 
+import { installFetch } from "../providers/fixtures/vm-replay.ts";
 import {
   cancelRun,
   dispatchBoxRun,
@@ -14,7 +15,7 @@ import {
   listRecentRuns,
   waitWorkflowReady
 } from "./control-repo.ts";
-import { FakeGithub } from "./fake-github.ts";
+import { drive, FakeGithub } from "./fake-github.ts";
 import {
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_FILE,
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH,
@@ -26,27 +27,9 @@ import {
 const TOKEN = "ghp_TESTTOKEN0123456789";
 const signal = new AbortController().signal;
 
-const fetchMocks = new WeakMap<test.TestContext, test.Mock<typeof fetch>>();
-
 function call(t: test.TestContext, github: FakeGithub) {
-  const mocked = fetchMocks.get(t);
-  if (mocked) mocked.mock.mockImplementation(github.fetch);
-  else fetchMocks.set(t, t.mock.method(globalThis, "fetch", github.fetch));
+  installFetch(t, github.fetch);
   return { token: TOKEN, signal };
-}
-
-/** Run a promise whose waits use mocked setTimeout: flush I/O, then advance the clock, until it settles. */
-async function drive<T>(t: test.TestContext, promise: Promise<T>): Promise<T> {
-  let settled = false;
-  promise.then(
-    () => (settled = true),
-    () => (settled = true)
-  );
-  while (!settled) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    if (!settled) t.mock.timers.tick(1000);
-  }
-  return promise;
 }
 
 const inputs = {
@@ -61,16 +44,16 @@ const inputs = {
 test("ensureControlRepo and ensureWorkflowFile are idempotent and update a changed template", async (t) => {
   const github = new FakeGithub({ token: TOKEN });
   const repo = await ensureControlRepo("Org", call(t, github));
-  assert.deepEqual(repo, { repository: "Org/orquester-macos-boxes", defaultBranch: "main", htmlUrl: "https://github.com/Org/orquester-macos-boxes", created: true });
+  assert.deepEqual(repo, { repository: "Org/orquester-macos-boxes", defaultBranch: "main" });
   assert.equal(github.repos.get("Org/orquester-macos-boxes")!.private, true);
-  assert.equal((await ensureControlRepo("Org", call(t, github))).created, false);
+  assert.deepEqual(await ensureControlRepo("Org", call(t, github)), repo);
+  assert.equal(github.calls.filter((entry) => entry.method === "POST").length, 1, "an existing repo is not created again");
 
   const template = blacksmithWorkflowTemplate();
-  const first = await ensureWorkflowFile(repo, BLACKSMITH_WORKFLOW_PATH, template, call(t, github));
-  assert.equal(first.changed, true);
-  assert.equal((await ensureWorkflowFile(repo, BLACKSMITH_WORKFLOW_PATH, template, call(t, github))).changed, false);
+  assert.equal(await ensureWorkflowFile(repo, BLACKSMITH_WORKFLOW_PATH, template, call(t, github)), true);
+  assert.equal(await ensureWorkflowFile(repo, BLACKSMITH_WORKFLOW_PATH, template, call(t, github)), false);
   const updated = blacksmithWorkflowTemplate({ tailscale: { oauthClientId: "kClient123", audience: "api.tailscale.com/kClient123" } });
-  assert.equal((await ensureWorkflowFile(repo, BLACKSMITH_WORKFLOW_PATH, updated, call(t, github))).changed, true);
+  assert.equal(await ensureWorkflowFile(repo, BLACKSMITH_WORKFLOW_PATH, updated, call(t, github)), true);
   assert.equal(github.repos.get("Org/orquester-macos-boxes")!.files.get(BLACKSMITH_WORKFLOW_PATH)!.content, updated);
 
   github.repos.get("Org/orquester-macos-boxes")!.private = false;
@@ -113,7 +96,7 @@ test("ensureWorkflowFile trusts a matching blob sha without decoding the content
   // Independent Git object IDs (`git hash-object --stdin`), including UTF-8 byte length.
   for (const [content, sha] of [["hello\n", "ce013625030ba8dba906f756967f9e9ca394464a"], ["", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"], ["é\n", "c6003325155f475bd7c87731607525dce73be9cf"]]) {
     github.repos.get("Org/orquester-macos-boxes")!.files.set(BLACKSMITH_WORKFLOW_PATH, { content: "not decoded", sha: sha! });
-    assert.deepEqual(await ensureWorkflowFile(repo, BLACKSMITH_WORKFLOW_PATH, content!, call(t, github)), { changed: false, commitSha: null });
+    assert.equal(await ensureWorkflowFile(repo, BLACKSMITH_WORKFLOW_PATH, content!, call(t, github)), false);
   }
 });
 
@@ -156,7 +139,8 @@ test("waitWorkflowReady and dispatchBoxRun retry until GitHub has indexed the wo
   const repo = await ensureControlRepo("Org", call(t, github));
   await ensureWorkflowFile(repo, BLACKSMITH_WORKFLOW_PATH, blacksmithWorkflowTemplate(), call(t, github));
   github.workflowGet404s = 2;
-  assert.equal((await drive(t, waitWorkflowReady(repo.repository, BLACKSMITH_WORKFLOW_FILE, call(t, github)))).state, "active");
+  await drive(t, waitWorkflowReady(repo.repository, BLACKSMITH_WORKFLOW_FILE, call(t, github)));
+  assert.equal(github.workflowGet404s, 0, "it waited until GitHub listed the workflow");
 
   github.dispatch404s = 1;
   github.dispatch422s = 1;

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/session-tools/credentials.ts
 //!
-//! The thread-scoped session-tool credentials (design §1.2).
+//! The thread-scoped session-tool credentials.
 //!
 //! Every provider session that reaches the loopback endpoint (Codex, Grok, OpenCode) is issued a fresh random credential: 32
 //! bytes, base64url. The host keeps only its SHA-256 → `{threadId, grantId}`; the raw value leaves this module once, to the

@@ -1,10 +1,10 @@
 /**
- * Grok adapter — MCP Apps (spec 2026-10-14 §3): what the CLI says about a UI
+ * Grok adapter — MCP Apps: what the CLI says about a UI
  * resource, and the client→agent extension requests that reach the thread's
  * MCP servers through the CLI's own MCP client. Pure; `session.ts` drives it.
  *
- * Evidence (Grok CLI 1.0.46, probed 2026-10-14 against a stub MCP Apps server,
- * recorded in the spec's appendix; xAI publishes no schema):
+ * Evidence (Grok CLI 1.0.46, probed 2026-10-14 against a stub MCP Apps server;
+ * xAI publishes no schema):
  *
  * - The CLI's MCP client always declares `extensions:
  *   {"io.modelcontextprotocol/ui": {mimeTypes: ["text/html;profile=mcp-app"]}}`
@@ -29,8 +29,8 @@
  */
 
 import {
-  MCP_APP_RESOURCE_SCHEME,
   SESSION_TOOLS_SERVER_NAME,
+  normalizeMcpAppToolResult,
   readMcpAppResourceUri,
   type McpAppCallToolResult,
   type McpAppReference,
@@ -39,6 +39,7 @@ import {
 
 import type { AdapterMcpTool } from "../../adapter.ts";
 import type { SessionNotification } from "./acp/_generated/schema.ts";
+import { asRecord } from "./normalizer-state.ts";
 
 export const GROK_MCP_LIST_METHOD = "_x.ai/mcp/list";
 export const GROK_MCP_CALL_METHOD = "_x.ai/mcp/call";
@@ -48,12 +49,6 @@ export const GROK_MCP_READ_RESOURCE_METHOD = "_x.ai/mcp/read_resource";
  * tools}`, seen in the 1.0.46 probe). Bare spelling: the peer registers both.
  */
 export const GROK_MCP_TOOLS_CHANGED_METHOD = "x.ai/mcp/tools_changed";
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
 
 function asName(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 && value.length <= 256 ? value : undefined;
@@ -86,7 +81,7 @@ interface GrokMcpAppCall {
  * and the tool apart, in `rawOutput`. Those two fields are the call's
  * identity here and on the row (`mcpCallOfActivityPayload`); the qualified
  * name is never split, as a server name may itself hold `__`. A session-tools
- * server's call (Orquester's own `orquester`, design 2026-10-14 §1) is never
+ * server's call (Orquester's own `orquester`) is never
  * an app: its pages are `visual` rows.
  */
 export function grokMcpAppCallOf(notification: SessionNotification): GrokMcpAppCall | null {
@@ -107,8 +102,7 @@ export function grokMcpAppCallOf(notification: SessionNotification): GrokMcpAppC
     tool === undefined ||
     // Ours in a Grok chat is exactly `orquester` (its ACP entry replaces a user's same-named one,
     // probed): any other name — `orquester_session` included — is a user's server and may be an app.
-    server === SESSION_TOOLS_SERVER_NAME ||
-    !resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME)
+    server === SESSION_TOOLS_SERVER_NAME
   ) {
     return null;
   }
@@ -134,13 +128,7 @@ export function grokResourceContents(response: unknown): unknown[] {
 
 /** `_x.ai/mcp/call`'s answer as a `CallToolResult`. */
 export function grokCallToolResult(response: unknown): McpAppCallToolResult {
-  const result = unwrap(response);
-  return {
-    content: Array.isArray(result.content) ? result.content : [],
-    ...(asRecord(result.structuredContent) !== undefined ? { structuredContent: result.structuredContent } : {}),
-    ...(result.isError === true ? { isError: true } : {}),
-    ...(asRecord(result._meta) !== undefined ? { _meta: result._meta } : {})
-  };
+  return normalizeMcpAppToolResult(unwrap(response));
 }
 
 /** One server's tools in `_x.ai/mcp/list`'s answer; an unknown server has none. */

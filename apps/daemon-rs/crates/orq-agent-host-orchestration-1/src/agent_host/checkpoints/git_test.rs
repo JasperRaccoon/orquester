@@ -15,6 +15,8 @@ if (mode === "env") {
 } else if (mode === "exit") {
   if (rest[1]) process.stderr.write(rest[1]);
   process.exit(Number(rest[0]));
+} else if (mode === "signal") {
+  process.kill(process.pid, "SIGHUP");
 } else if (mode === "spew") {
   process.stdout.write("x".repeat(Number(rest[0])));
 } else if (mode === "hang") {
@@ -43,8 +45,10 @@ if (mode === "env") {
 /// A directory whose `git` is [`FAKE`].
 async fn fake_git() -> TempDir {
     let dir = temp_dir("orq-fakegit-");
-    let script = dir.write("git", format!("#!{}\n{FAKE}", rt::process::node_path()));
-    fs::chmod(&script, 0o700).await.unwrap();
+    let source = dir.write("git.source", format!("#!{}\n{FAKE}", rt::process::node_path()));
+    // Another process writes what is run: a child of a parallel test may hold a file this one wrote open, and an open one is "text file busy".
+    let installed = std::process::Command::new("install").args(["-m", "700", &source, &dir.join("git")]).status().unwrap();
+    assert!(installed.success());
     dir
 }
 
@@ -111,6 +115,13 @@ async fn a_non_zero_exit_throws_unless_allowed() {
     assert!(allowed.stderr.contains("boom"));
 }
 
+/// "a git ended by a signal is a failure even when a non-zero exit is allowed"
+#[rt::test]
+async fn a_git_ended_by_a_signal_is_a_failure() {
+    let dir = fake_git().await;
+    exit_error(runner_for(&dir, &[]).run(GitRunInput { allow_non_zero_exit: true, ..input(&["signal"]) }).await);
+}
+
 /// "a hung child is killed at the deadline"
 #[rt::test]
 async fn a_hung_child_is_killed_at_the_deadline() {
@@ -163,7 +174,7 @@ async fn stdin_reaches_the_child_byte_for_byte() {
     assert_eq!(result.stdout, payload.bytes().map(|byte| format!("{byte:02x}")).collect::<String>());
 }
 
-/// "R5 #13: a streaming scanner is never replayed by the retry"
+/// "a streaming scanner is never replayed by the retry"
 ///
 /// Same flaky command as above, but with a stateful consumer attached: the retry must be off STRUCTURALLY, not by the caller remembering.
 #[rt::test]
@@ -183,7 +194,7 @@ async fn a_streaming_scanner_is_never_replayed_by_the_retry() {
     assert_eq!(*chunks.borrow(), b"record\0", "the scanner receives one real record, never a replay");
 }
 
-/// "Q1 #44: an already-aborted signal never spawns a process"
+/// "an already-aborted signal never spawns a process"
 #[rt::test]
 async fn an_already_aborted_signal_never_spawns() {
     let dir = fake_git().await;
@@ -196,7 +207,7 @@ async fn an_already_aborted_signal_never_spawns() {
     assert_eq!(fs::read_file_to_string(&trace).await.unwrap_err().code(), Some("ENOENT"), "nothing ever ran");
 }
 
-/// "Q1 #44: an abort mid-run kills the child and reports the abort"
+/// "an abort mid-run kills the child and reports the abort"
 #[rt::test]
 async fn an_abort_mid_run_kills_the_child() {
     let dir = fake_git().await;

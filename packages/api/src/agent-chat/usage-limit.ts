@@ -14,6 +14,7 @@
 
 import { isAgentOwnedActivity } from "./compaction.ts";
 import { failureReasonOfActivity, overloadOfActivity } from "./failure-reason.ts";
+import { headChars } from "./goal.ts";
 import type { ThreadItem, Turn } from "./thread.ts";
 
 /**
@@ -136,7 +137,7 @@ export function usageLimitNoticeOf(items: readonly ThreadItem[], turns: readonly
       activityId: item.id,
       turnId: item.turnId,
       ...(failure.resetsAt !== undefined ? { resetsAt: failure.resetsAt } : {}),
-      message: failure.message.slice(0, 500),
+      message: headChars(failure.message, 500),
       at: item.createdAt,
       parked,
       ...(failure.reason === "overloaded" ? { kind: "overloaded" as const } : {})
@@ -164,6 +165,11 @@ export interface ChatUsageLimitAction {
   startedAt: string;
   /** Started by the daemon (a scheduled resume, an automatic failover), not by the user. */
   automatic?: boolean;
+  /**
+   * The schedule the action replaced, which stands again when the action does not go out. Absent on
+   * a record written before it was kept.
+   */
+  replaced?: Pick<ChatUsageLimitState, "autoResume" | "resumeAt">;
 }
 
 /**
@@ -206,19 +212,7 @@ export interface ChatLimitFailover {
 }
 
 /** The actions of {@link agentChatRoutes.usageLimit}. */
-export const USAGE_LIMIT_ACTIONS = ["auto-resume", "resume", "switch", "dismiss-failover"] as const;
-export type UsageLimitAction = (typeof USAGE_LIMIT_ACTIONS)[number];
-
-/** `POST …/usage-limit/auto-resume`: arm or cancel the automatic resume. */
-export interface UsageLimitAutoResumeRequest {
-  armed: boolean;
-}
-
-/** `POST …/usage-limit/resume`: send the continue message now. */
-export interface UsageLimitResumeRequest {
-  /** Client-minted; a retry with the same id never sends twice. */
-  commandId: string;
-}
+export type UsageLimitAction = "auto-resume" | "resume" | "switch" | "dismiss-failover";
 
 /**
  * `POST …/usage-limit/switch`: move the chat to another account of its family and continue.

@@ -1,10 +1,8 @@
 //! Port of apps/daemon/src/devices/hosts/vphone/factory.test.ts
 use super::super::testing::FakeMacLink;
 use super::*;
-use orq_api_5::api_pkg::{BoxChannelKind, BoxForwardSpec};
-use orq_boxes_1::boxes::contracts::{
-    BoxChannelHandler, BoxConnection, BoxForwardOutcome, BoxRawRequestHandler, BoxSetForwardsOptions, BoxWaitConnectedOptions, ProjectLocation,
-};
+use orq_boxes_1::boxes::contracts::{BoxConnection, ProjectLocation};
+use orq_boxes_sync_1::boxes::sync::testing::fake_box_hub_of;
 use orq_config_3::config_pkg::{StoredBox, StoredDeviceLease, create_default_devices_settings_file};
 use rt::Error;
 use rt::events::Emitter;
@@ -67,31 +65,6 @@ impl BoxRegistry for FakeRegistry {
     }
 }
 
-struct FakeHub(IndexMap<String, Rc<FakeMacLink>>);
-#[async_trait(?Send)]
-impl BoxHub for FakeHub {
-    fn get(&self, box_id: &str) -> Option<Rc<dyn BoxConnection>> {
-        self.0.get(box_id).map(|link| link.clone() as Rc<dyn BoxConnection>)
-    }
-    async fn wait_connected(&self, _: &str, _: BoxWaitConnectedOptions) -> rt::Result<Rc<dyn BoxConnection>> {
-        Err(Error::new("not modelled"))
-    }
-    async fn issue_bootstrap_token(&self, _: &str, _: i64) -> rt::Result<String> {
-        Err(Error::new("not modelled"))
-    }
-    async fn revoke(&self, _: &str) -> rt::Result<()> {
-        Err(Error::new("not modelled"))
-    }
-    async fn set_forwards(&self, _: &str, _: Vec<BoxForwardSpec>, _: BoxSetForwardsOptions) -> rt::Result<Vec<BoxForwardOutcome>> {
-        Err(Error::new("not modelled"))
-    }
-    fn handle_raw(&self, _: &str, _: BoxRawRequestHandler) {}
-    fn handle_channel(&self, _: BoxChannelKind, _: BoxChannelHandler) {}
-    fn on_connection_change(&self, _: Rc<dyn Fn(&str, bool)>) -> Subscription {
-        Subscription::new(|| {})
-    }
-}
-
 struct Context {
     settings: RefCell<DevicesSettings>,
     hosts: RefCell<IndexMap<String, Rc<dyn DeviceHost>>>,
@@ -114,9 +87,6 @@ impl DeviceHostFactoryContext for Context {
     fn remove_host(&self, host_id: &str) {
         self.hosts.borrow_mut().shift_remove(host_id);
     }
-    fn logger(&self) -> Rc<dyn Logger> {
-        rt::console::silent()
-    }
 }
 
 /// "the factory follows the box registry and the settings"
@@ -136,7 +106,7 @@ async fn the_factory_follows_the_box_registry_and_the_settings() {
         registry.put(id, extra);
     }
     let link = FakeMacLink::new(Default::default());
-    let boxes = VphoneHostBoxes { registry: registry.clone(), hub: Rc::new(FakeHub(IndexMap::from([("a".to_owned(), link.clone())]))) };
+    let boxes = VphoneHostBoxes { registry: registry.clone(), hub: fake_box_hub_of([("a".to_owned(), link.clone() as Rc<dyn BoxConnection>)]) };
     let factory = create_vphone_host_factory(VphoneHostFactoryDeps {
         app_dir: dir.path().to_owned(),
         boxes: Rc::new(move || Some(boxes.clone())),

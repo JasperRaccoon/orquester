@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/store/store.ts
 use super::entry_file::{parse_entry_file, render_mykg_input, serialize_entry_file};
-use super::fs::{is_temp_name, read_text_or_null, remove_if_exists, write_file_atomic, write_file_atomic_mode};
+use orq_knowledge_linking_1::knowledge::store::fs::{is_temp_name, read_text_or_null, remove_if_exists, write_file_atomic, write_file_atomic_mode};
 use super::ids::{new_knowledge_collection_id, new_knowledge_entry_id};
 use super::normalize::{
     KnowledgeTextSignature, NEAR_DUPLICATE_JACCARD, jaccard, knowledge_content_hash, knowledge_shingles, knowledge_text_signature, may_be_near_duplicate,
@@ -19,7 +19,7 @@ use orq_config_3::config_pkg::{
     knowledge_entries_dir, knowledge_mykg_input_dir, parse_knowledge_collections_config, read_knowledge_link_context, serialize_knowledge_collections_file,
 };
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChange, KnowledgeEntryChangeKind, KnowledgeEntryMirror, KnowledgeStorePort};
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid, not_found};
 use orq_knowledge_linking_1::knowledge::store::validate::{
     check_author, check_body, check_collection_description, check_collection_name, check_handle, check_kind, check_posted_at, check_title, check_url, derive_title,
 };
@@ -120,13 +120,8 @@ struct EntryText {
 }
 
 /// `<entryId>.md` → the entry id.
-fn entry_id_of(name: &str) -> Option<&str> {
+pub(crate) fn entry_id_of(name: &str) -> Option<&str> {
     name.strip_suffix(".md").filter(|id| is_knowledge_entry_id(id))
-}
-
-/// A collection reference with its blanks collapsed and trimmed.
-fn collection_key(reference: &str) -> String {
-    str16::trim(&rt::re!(r"\s+", "g").replace(reference, " ")).to_owned()
 }
 
 /// The labels of `lists` in order, each once.
@@ -134,15 +129,7 @@ fn union<'a>(lists: impl IntoIterator<Item = &'a Vec<String>>) -> Vec<String> {
     lists.into_iter().flatten().collect::<IndexSet<_>>().into_iter().cloned().collect()
 }
 
-fn invalid(message: impl Into<String>) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
-}
-
-fn not_found(message: impl Into<String>) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::NotFound, message).into()
-}
-
-/// The knowledge base's durable record (spec "Storage"): `entries/<id>.md` (frontmatter + verbatim body), `collections.json`, and the
+/// The knowledge base's durable record: `entries/<id>.md` (frontmatter + verbatim body), `collections.json`, and the
 /// generated myKG input mirror `mykg/input/<id>.md`.
 ///
 /// - Every mutation runs on one serialized chain and validates everything before writing anything. It takes its place in the chain when its
@@ -229,7 +216,7 @@ impl KnowledgeStore {
     /// A collection by id or by exact (case-insensitive, trimmed) name.
     pub fn resolve_collection(&self, reference: &str) -> Option<KnowledgeCollection> {
         self.get_collection(str16::trim(reference)).or_else(|| {
-            let key = collection_key(reference).to_lowercase();
+            let key = str16::one_line(reference).to_lowercase();
             self.collections_file.borrow().collections.iter().find(|collection| collection.name.to_lowercase() == key).map(to_collection)
         })
     }
@@ -580,13 +567,13 @@ impl KnowledgeStore {
         }
         let mut collections: Vec<String> = Vec::new();
         for reference in &item.collections {
-            let key = collection_key(reference);
+            let key = str16::one_line(reference);
             let record =
                 records.iter().find(|record| record.id == key).or_else(|| records.iter().find(|record| record.name.to_lowercase() == key.to_lowercase()));
             let Some(record) = record else {
                 let message = format!(
                     "{at}: no collection \"{}\". {} To make a new one, pass it in newCollections with a description.",
-                    str16::slice(reference, 0, 80),
+                    str16::head(reference, 80),
                     valid_names_hint(records)
                 );
                 return Err(KnowledgeError::new(KnowledgeErrorCode::UnknownCollection, message).into());
@@ -662,7 +649,7 @@ impl KnowledgeStore {
                 // By id (the Knowledge tab) or by name (an agent's knowledge_update), as saving resolves them.
                 let Some(collection) = self.resolve_collection(reference) else {
                     let hint = valid_names_hint(&self.collections_file().collections);
-                    let message = format!("No collection \"{}\". {hint}", str16::slice(reference, 0, 80));
+                    let message = format!("No collection \"{}\". {hint}", str16::head(reference, 80));
                     return Err(KnowledgeError::new(KnowledgeErrorCode::UnknownCollection, message).into());
                 };
                 if !collections.contains(&collection.id) {
@@ -707,16 +694,26 @@ impl KnowledgeStore {
                 Rc::make_mut(&mut extra).shift_remove(KNOWLEDGE_ENTRY_LINK_CONTEXT_KEY);
             }
         }
-        write_file_atomic(&self.entry_path(id), serialize_entry_file(&meta, &extra, &body)?).await?;
+        // The mirror first: when either write fails the entry is as it was, and the same edit can be sent again.
+        if edited {
+            self.write_mirror(&meta, &body).await?;
+        }
+        let written = match serialize_entry_file(&meta, &extra, &body) {
+            Ok(text) => write_file_atomic(&self.entry_path(id), text).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = written {
+            if edited {
+                let _ = self.write_mirror(before, &current_body).await;
+            }
+            return Err(error);
+        }
         let signature = if body_changed { Rc::new(knowledge_text_signature(&knowledge_shingles(&body))) } else { stored.signature.clone() };
         let url_key = meta.url.as_deref().and_then(normalize_knowledge_url);
         let meta = Rc::new(meta);
         self.unindex(id, &before.content_hash, stored.url_key.as_deref());
         self.set_stored(StoredEntry { meta: meta.clone(), extra, signature, url_key: url_key.clone() });
         self.index(id, &meta.content_hash, url_key.as_deref());
-        if edited {
-            self.write_mirror(&meta, &body).await?;
-        }
         let kind = if edited { KnowledgeEntryChangeKind::Edited } else { KnowledgeEntryChangeKind::Relabelled };
         self.listeners.emit(&KnowledgeEntryChange { kind, entry_ids: vec![id.to_owned()] });
         Ok(KnowledgeEntry { meta: (*meta).clone(), body })
@@ -725,9 +722,15 @@ impl KnowledgeStore {
     /// One delete, already on the chain.
     async fn remove_entry(&self, id: &str) -> Result<()> {
         let stored = self.stored(id).ok_or_else(|| not_found("No such entry."))?;
-        remove_if_exists(&self.entry_path(id)).await?;
+        // The mirror first: when either file stays the entry is as it was, and the same delete can be sent again.
         remove_if_exists(&self.mirror_path(id)).await?;
         self.mirror_digest.borrow_mut().remove(id);
+        if let Err(error) = remove_if_exists(&self.entry_path(id)).await {
+            if let Ok(Some(body)) = self.read_body(id).await {
+                let _ = self.write_mirror(&stored.meta, &body).await;
+            }
+            return Err(error);
+        }
         self.unindex(id, &stored.meta.content_hash, stored.url_key.as_deref());
         self.entries.borrow_mut().shift_remove(id);
         self.meta_cache.take();
@@ -741,11 +744,11 @@ impl KnowledgeStore {
             return Err(invalid(format!("A merge takes 2 to {KNOWLEDGE_MERGE_MAX_ENTRIES} entry ids.")));
         }
         if let Some((_, repeated)) = ids.iter().enumerate().find(|(index, id)| ids[..*index].contains(id)) {
-            return Err(invalid(format!("Entry {} is named twice.", str16::slice(repeated, 0, 80))));
+            return Err(invalid(format!("Entry {} is named twice.", str16::head(repeated, 80))));
         }
         let keep = request.keep.as_ref().map(|keep| ids.iter().position(|id| id == keep).ok_or_else(|| invalid("keep must be one of the ids merged.")));
         let keep = keep.transpose()?;
-        let find = |id: &String| self.get_meta(id).ok_or_else(|| not_found(format!("No such entry: {}.", str16::slice(id, 0, 80))));
+        let find = |id: &String| self.get_meta(id).ok_or_else(|| not_found(format!("No such entry: {}.", str16::head(id, 80))));
         let metas = ids.iter().map(find).collect::<Result<Vec<_>>>()?;
         let kept = keep.map(|index| &metas[index]).or_else(|| knowledge_merge_keep(&metas)).unwrap_or(&metas[0]);
         let others = || metas.iter().filter(|meta| meta.id != kept.id);
@@ -954,14 +957,10 @@ impl KnowledgeStore {
     }
 
     async fn reconcile_mirror(&self, meta: &KnowledgeEntryMeta, body: &str) -> Result<()> {
-        let content = render_mykg_input(meta, body);
-        let digest = crypto::sha256_hex(&content);
-        let path = self.mirror_path(&meta.id);
-        if read_text_or_null(&path).await?.as_ref() != Some(&content) {
-            write_file_atomic_mode(&path, &content, 0o644).await?;
+        if let Some(existing) = read_text_or_null(&self.mirror_path(&meta.id)).await? {
+            self.mirror_digest.borrow_mut().insert(meta.id.clone(), crypto::sha256_hex(&existing));
         }
-        self.mirror_digest.borrow_mut().insert(meta.id.clone(), digest);
-        Ok(())
+        self.write_mirror(meta, body).await
     }
 
     async fn load_collections(&self) -> Result<()> {
@@ -1042,13 +1041,9 @@ impl KnowledgeStorePort for KnowledgeStore {
         if !self.entries.borrow().contains_key(id) {
             return Ok(None);
         }
-        let Some(text) = read_text_or_null(&self.entry_path(id)).await? else { return Ok(None) };
-        let entry = parse_entry_file(&text, id).and_then(|parsed| {
-            // Memory is the truth for metadata (it changes only after a write landed).
-            let meta = self.get_meta(id).ok_or_else(|| Error::type_error("Cannot read properties of undefined (reading 'meta')"))?;
-            Ok(KnowledgeEntry { meta: (*meta).clone(), body: parsed.body })
-        });
-        Ok(entry.map_err(|error| self.logger.warn(&format!("knowledge: entry {id} became unreadable ({})", error.message()))).ok())
+        let body = self.read_body(id).await?;
+        // Memory is the truth for metadata (it changes only after a write landed).
+        Ok(body.zip(self.get_meta(id)).map(|(body, meta)| KnowledgeEntry { meta: (*meta).clone(), body }))
     }
     async fn set_link_state(&self, ids: &[String], state: KnowledgeLinkState) -> Result<()> {
         let ids: IndexSet<String> = ids.iter().cloned().collect();
@@ -1066,7 +1061,7 @@ impl KnowledgeStorePort for KnowledgeStore {
     fn link_context(&self, id: &str) -> Option<i64> {
         link_context_of(&self.entries.borrow().get(id)?.extra)
     }
-    /// The frontmatter's `linkContext` (phase 2 spec, "Context version"), kept with the entry's extra keys so every later rewrite carries it.
+    /// The frontmatter's `linkContext`, kept with the entry's extra keys so every later rewrite carries it.
     /// No change event: nothing needs re-linking or re-indexing.
     async fn set_link_context(&self, ids: &[String], version: i64) -> Result<()> {
         let ids: IndexSet<String> = ids.iter().cloned().collect();

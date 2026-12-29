@@ -286,6 +286,9 @@ impl SupervisorTmux for AdoptOnlyTmux {
     async fn has_service_session(&self, _name: &str) -> Result<bool> {
         Ok(false)
     }
+    async fn list_service_sessions(&self, _prefix: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
     async fn kill_service_session(&self, _name: &str) -> Result<()> {
         Err(Error::new("the fixture must never kill a host"))
     }
@@ -323,8 +326,6 @@ impl SummaryPush for NoPush {
 
 #[derive(Default)]
 pub struct Options {
-    /// A daemon that has not found its host yet: no adoption, so no token, and every host call is refused before anything is sent.
-    pub no_adopt: bool,
     /// Set before boot adoption, which is the first thing to read `/health`.
     pub health: Option<Value>,
     pub hold_answer: Option<HostAnswer>,
@@ -384,7 +385,6 @@ impl Fixture {
             base_dir: dir.path().into(),
             now: options.now,
             daemon_socket_path: None,
-            daemon_dir: dir.join("daemon"),
             platform: "linux".into(),
             cwd: dir.path().into(),
             session_path: "/usr/bin".into(),
@@ -414,14 +414,13 @@ impl Fixture {
                 ..AgentAccountsResponse::default()
             })),
             session_profiles: None,
-            boxes: None,
             git_status_short: options.git_status_short,
             logger: Some(lines.clone()),
         };
         let service = RefCell::new(AgentChatService::new(options.clone()));
         Self { dir, server, host, options, service, launch_for, accounts, broadcasts, lines }
     }
-    /// The daemon's boot, which adopts the host.
+    /// The daemon's boot, which adopts the host. Before it there is no token, and every host call is refused before anything is sent.
     pub async fn adopt(self) -> Self {
         self.service().init().await.unwrap();
         self

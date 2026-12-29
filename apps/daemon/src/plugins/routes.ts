@@ -9,6 +9,7 @@ import {
   isTsCheckerEngine,
   pluginRoutes
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { PluginsError, type PluginsService } from "./plugins-service.ts";
 
 /** The service surface the routes use. */
@@ -18,7 +19,7 @@ export type PluginRoutesService = Pick<
 >;
 
 /**
- * Settings → Plugins (spec §5.3), on both transports: the bearer hook gates the
+ * Settings → Plugins, on both transports: the bearer hook gates the
  * remote one, and nothing here returns a secret. `:id` must be a built-in
  * plugin (404). Every plugin is switched for the whole server by `PUT /:id`,
  * which also chooses ts-rust's engine (`{ enabled?, engine? }`, at least one);
@@ -94,7 +95,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: { plugins: Plug
 }
 
 function notFound(reply: FastifyReply, id: string): FastifyReply {
-  return reply.code(404).send({ code: "PLUGIN_NOT_FOUND", message: `No built-in plugin "${id.slice(0, 100)}".` });
+  return reply.code(404).send({ code: "PLUGIN_NOT_FOUND", message: `No built-in plugin "${headChars(id, 100)}".` });
 }
 
 function sendError(reply: FastifyReply, error: unknown): FastifyReply {

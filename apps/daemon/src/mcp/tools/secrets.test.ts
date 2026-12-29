@@ -1,9 +1,8 @@
 /**
- * `request_secret` as the catalog serves it (unified MCP design 2026-10-15 §4 row 44, §12.5;
- * design 2026-10-14 §5 "Secrets"), ported from `session-tools/secrets/index.test.ts` and run
- * through THE executor as a chat caller: strict arguments, each outcome's result, the value only in
- * a provided answer's result (and named for the host's masking), the waiting call's signal and
- * delivery promise handed to the port.
+ * `request_secret` as the catalog serves it, run through THE executor as
+ * a chat caller: strict arguments, each outcome's result, the value only
+ * in a provided answer's result (and named for the host's masking), the
+ * waiting call's signal and delivery promise handed to the port.
  */
 
 import assert from "node:assert/strict";
@@ -14,6 +13,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { secretValuesOf } from "../../agent-host/session-tools/index.ts";
 import type { SessionSecretRequestResult, SessionSecretRequests } from "../../session-tools/contract.ts";
 import type { ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
 import { secretsFamily } from "./secrets.ts";
@@ -33,12 +33,8 @@ function port(answer: SessionSecretRequestResult) {
   return { requests, asked };
 }
 
-function chatCaller(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "thread-7", title: "Deploy", projectPath: "", workspace: "", cwd: "/work/p", agentId: "codex", callId: "call-1",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chatCaller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: "thread-7", title: "Deploy", cwd: "/work/p", agentId: "codex", runtimeMode: "approval-required", ...over });
 
 const call = (
   args: unknown,

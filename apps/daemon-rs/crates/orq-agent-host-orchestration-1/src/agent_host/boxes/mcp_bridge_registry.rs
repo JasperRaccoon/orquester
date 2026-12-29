@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/mcp-bridge-registry.ts
 //!
-//! Box MCP bridge: the per-box registry of bridged servers (spec 2026-10-19 §8.4), shared by its two halves:
+//! Box MCP bridge: the per-box registry of bridged servers, shared by its two halves:
 //!
 //! - the AGENT HOST writes one entry per bridged server at a box launch: the server's real definition (command, args, cwd, env, or a
 //!   URL and headers) with its secrets resolved ON THIS MACHINE; the box's CLI config names only `orq-agent mcp-bridge <serverId>`;
@@ -12,9 +12,10 @@
 //! atomically. A box can only ever name the entries of its own directory, and a `serverId` is 24 random bytes.
 use super::launch_info::string_record;
 use indexmap::IndexMap;
+use orq_agent_host_support_1::agent_host::store::files::replace_file;
 use orq_config_3::config_pkg::boxes_dir;
-use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
-use rt::{Error, Result, path};
+use rt::fs::{self, MkdirOptions, RmOptions};
+use rt::{Error, Result, path, str16};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -40,10 +41,14 @@ rt::string_enum! {
 
 /// An HTTP MCP server reached from this machine (a loopback one, or one whose headers are secrets).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct McpBridgeHttpTarget {
     pub transport: McpBridgeHttpTransport,
     pub url: String,
     pub headers: IndexMap<String, String>,
+    /// Host path. Its token is sent as every request's `Authorization`, read anew each time ([`read_bearer_token_file`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bearer_token_file: Option<String>,
 }
 
 /// The real server behind a bridge.
@@ -80,13 +85,17 @@ pub fn new_mcp_bridge_server_id() -> String {
     rt::base64::encode_url(rt::crypto::random_bytes(24))
 }
 
+fn mcp_bridge_dir(appdir: &str) -> String {
+    path::join(&[&boxes_dir(appdir), "mcp-bridge"])
+}
+
 /// The directory of a box's entries. `Err` ("Not a box id.") for an id that is not one path segment.
 pub fn mcp_bridge_box_dir(appdir: &str, box_id: &str) -> Result<String> {
     // One path segment, never `.`/`..`: a box id names a directory.
     if !rt::re!(r"^[A-Za-z0-9._-]{1,128}$").test(box_id) || rt::re!(r"^\.+$").test(box_id) {
         return Err(Error::new("Not a box id."));
     }
-    Ok(path::join(&[&boxes_dir(appdir), "mcp-bridge", box_id]))
+    Ok(path::join(&[&mcp_bridge_dir(appdir), box_id]))
 }
 
 fn entry_path(appdir: &str, box_id: &str, server_id: &str) -> Result<String> {
@@ -121,6 +130,7 @@ pub fn parse_mcp_bridge_entry(value: &Value) -> Option<McpBridgeEntry> {
             transport: McpBridgeHttpTransport::from_name(transport)?,
             url: field("url").filter(|url| rt::re!(r"^https?:\/\/", "i").test(url))?.to_owned(),
             headers: string_record(target.get("headers")),
+            bearer_token_file: field("bearerTokenFile").filter(|file| path::is_absolute(file)).map(str::to_owned),
         })
     };
     Some(McpBridgeEntry {
@@ -134,14 +144,25 @@ pub fn parse_mcp_bridge_entry(value: &Value) -> Option<McpBridgeEntry> {
     })
 }
 
+/// Grok refuses a larger token file.
+const BEARER_TOKEN_FILE_MAX_BYTES: usize = 16 * 1024;
+
+/// The token `path` holds, or why it holds no usable one.
+pub async fn read_bearer_token_file(path: &str) -> std::result::Result<String, String> {
+    let content = fs::read_file(path).await.map_err(|error| error.code().unwrap_or("the file cannot be read").to_owned())?;
+    let decoded = String::from_utf8_lossy(&content);
+    let token = str16::trim(&decoded);
+    if content.len() <= BEARER_TOKEN_FILE_MAX_BYTES && rt::re!(r"^[\x20-\x7e]+$").test(token) {
+        return Ok(token.to_owned());
+    }
+    Err("the file holds no usable token".to_owned())
+}
+
 /// Write one entry (0600, atomic, in a 0700 directory).
 pub async fn write_mcp_bridge_entry(appdir: &str, entry: &McpBridgeEntry) -> Result<()> {
     let dir = mcp_bridge_box_dir(appdir, &entry.box_id)?;
     fs::mkdir(&dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
-    let path = entry_path(appdir, &entry.box_id, &entry.server_id)?;
-    let tmp = format!("{path}.{}.tmp", rt::crypto::random_hex(6));
-    fs::write_file_with(&tmp, rt::json::stringify(entry), WriteFileOptions::new().mode(0o600)).await?;
-    fs::rename(&tmp, &path).await
+    replace_file(&entry_path(appdir, &entry.box_id, &entry.server_id)?, &rt::json::stringify(entry)).await
 }
 
 /// The entry a box names, or `None` (unknown id, another box's, unreadable).
@@ -164,4 +185,9 @@ pub async fn remove_mcp_bridge_entries(appdir: &str, box_id: &str, server_ids: &
     }))
     .await;
     Ok(())
+}
+
+/// Remove every box's entries.
+pub async fn clear_mcp_bridge_entries(appdir: &str) -> Result<()> {
+    fs::rm(&mcp_bridge_dir(appdir), RmOptions::RECURSIVE_FORCE).await
 }

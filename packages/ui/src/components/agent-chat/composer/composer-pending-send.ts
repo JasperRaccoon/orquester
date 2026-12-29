@@ -1,5 +1,5 @@
 /**
- * What a send does while the dock holds a provider request (§7.5).
+ * What a send does while the dock holds a provider request.
  *
  * The composer stays usable. A message sent over a pending **approval**
  * redirects the agent: the host declines every approval the user saw and
@@ -107,7 +107,7 @@ function isCompactCommand(text: string, attachmentCount: number): boolean {
 /**
  * What sending `text` does now.
  *
- * - A `/goal …` the HOST applies itself (`hostParsesGoal`, goals §5.1) is an
+ * - A `/goal …` the HOST applies itself (`hostParsesGoal`) is an
  *   ordinary send whatever is pending: it starts no turn and answers nothing.
  * - Approvals pending: a redirect declining all of them — or a refusal while
  *   one of them is being answered from the card (T3: the user's own answer

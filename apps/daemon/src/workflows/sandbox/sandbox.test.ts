@@ -230,6 +230,18 @@ describe("shell blocks", () => {
       "the runner cannot start in a directory that does not exist"
     );
   });
+
+  test("a code block whose runner cannot start leaves no input.json", async () => {
+    const attemptDir = await freshDir();
+    await assert.rejects(
+      runner.spawn(
+        request({ kind: "code", source: "export default () => 1", input: { secrets: { TOKEN: "x" } }, attemptDir, cwd: join(root, "does-not-exist") })
+      ),
+      { code: "ENOENT" }
+    );
+    assert.equal(existsSync(join(attemptDir, "block.mjs")), true, "the attempt was laid out");
+    assert.equal(existsSync(join(attemptDir, "input.json")), false);
+  });
 });
 
 describe("deadlines, cancels and restarts", () => {
@@ -242,6 +254,25 @@ describe("deadlines, cancels and restarts", () => {
     assert.equal(exit.cancelled, false, "a timeout is not a cancel");
     assert.equal(exit.signal, "SIGTERM", "the work was ended by SIGTERM");
     assert.equal(exit.interrupted, undefined, "the runner recorded it");
+  });
+
+  test("a runner that slept past its deadline is ended as a timeout, not as a cancel", async () => {
+    let slept = 0;
+    const waker = createSandboxRunner({
+      clock: {
+        now: () => new Date(Date.now() + slept),
+        setTimeout(fn, ms) {
+          const timer = setTimeout(fn, ms);
+          return { cancel: () => clearTimeout(timer) };
+        }
+      }
+    });
+    const handle = await waker.spawn(request({ kind: "shell", source: "sleep 30", attemptDir: await freshDir() }));
+    slept = 60_000;
+    const exit = await waker.wait(handle, waitOpts());
+    assert.equal(exit.timedOut, true);
+    assert.equal(exit.cancelled, false);
+    assert.equal(exit.interrupted, undefined, "the runner recorded its end");
   });
 
   test("a work that ignores SIGTERM is SIGKILLed after the grace", async () => {
@@ -289,6 +320,28 @@ describe("deadlines, cancels and restarts", () => {
     // exit.json is written just before the runner exits.
     await runnerExited(handle);
     assert.equal(isSameProcessAlive(grandchild, grandchildStart), false, "the grandchild is gone when the runner exits");
+  });
+
+  test("a background process that ignores SIGTERM does not outlive the attempt, though it holds no pipe", async (t) => {
+    if (process.platform !== "linux") {
+      t.skip("needs /proc");
+      return;
+    }
+    const attemptDir = await freshDir();
+    const pidFile = join(attemptDir, "background.pid");
+    const fifo = join(attemptDir, "trap-installed");
+    const source = `mkfifo ${JSON.stringify(fifo)}; (trap '' TERM; echo ready > ${JSON.stringify(fifo)}; exec sleep 60) >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; read -r _ < ${JSON.stringify(fifo)}`;
+    const handle = await runner.spawn(request({ kind: "shell", source, attemptDir }));
+    await waitForFileState(pidFile, () => readFile(pidFile, "utf8").catch(() => ""), (text) => /^\d+\s*$/.test(text));
+    const background = Number((await readFile(pidFile, "utf8")).trim());
+    const backgroundStart = readStarttime(background);
+    assert.ok(backgroundStart > 0, "the background process is running");
+    const exit = await runner.wait(handle, waitOpts());
+    assert.equal(exit.code, 0, "the script itself ended well");
+    assert.equal(exit.cancelled, false);
+    const outlived = isSameProcessAlive(background, backgroundStart);
+    if (outlived) process.kill(background, "SIGKILL");
+    assert.equal(outlived, false, "SIGKILLed before exit.json was written");
   });
 
   test("kill() ends a running attempt", async () => {

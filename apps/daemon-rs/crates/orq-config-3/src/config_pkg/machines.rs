@@ -4,16 +4,17 @@
 //!
 //! `machines.json`: one record per machine id (`ts:<StableID>` or `box:<boxId>`) with its visibility, capabilities, SSH overrides, the
 //! paired box and Wake-on-LAN details. Discovered facts (hostname, OS, online) are never stored here: they come live from Tailscale.
-//! Records are read one by one; a record this build cannot read is kept verbatim, and unknown keys survive a rewrite. Enum-like fields are
-//! plain strings so a newer build's values are not dropped; `resolve_machine_policy` narrows them.
-use super::auth_sessions::{other_version, without_keys};
+//! Records are read field by field, so one unreadable field neither opens a machine nor drops the rest of its record; what this build
+//! cannot read is kept verbatim, and unknown keys survive a rewrite. Enum-like fields are plain strings so a newer build's values are not
+//! dropped; `resolve_machine_policy` narrows them.
+use orq_config_1::config_pkg::records::{other_version, without_keys};
 use super::sessions::readable_entries;
 use indexmap::IndexMap;
 use rt::json::{self, Value};
 use rt::{Error, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use zod::z;
+use zod::{PathSegment, z};
 
 type Map = json::Map<String, Value>;
 
@@ -253,6 +254,10 @@ pub struct StoredMachine {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    /// In memory only: the fields `parse_machines_file` could not read, as found. Written back unless the record has the field again; it
+    /// travels with the record when that moves to another id.
+    #[serde(skip)]
+    pub unreadable: Map,
     #[serde(skip)]
     pub key_order: rt::KeyOrder,
 }
@@ -265,7 +270,7 @@ pub struct MachinesFile {
     pub version: i64,
     /// Machine id → readable record.
     pub machines: IndexMap<String, StoredMachine>,
-    /// Machine id → a record that failed the schema, as found (written back unchanged).
+    /// Machine id → an entry that is no record at all, as found (written back unchanged).
     pub rejected: Map,
     /// Every top-level key but `version` and `machines`, as found.
     pub extra: Map,
@@ -276,8 +281,63 @@ pub fn create_default_machines_file() -> MachinesFile {
     MachinesFile { version: MACHINES_STORE_VERSION, machines: IndexMap::new(), rejected: Map::new(), extra: Map::new() }
 }
 
-/// Record-wise tolerant read. The OUTER shape is an error (not an object, `machines` not an object, a `version` other than 1): the daemon
-/// then moves the file aside.
+/// The parts of a record whose own fields are read one by one.
+const FIELD_GROUPS: [&str; 2] = ["capabilities", "ssh"];
+
+/// One record without the fields this build cannot read (they go to `unreadable`); `None` when the entry is no object. An unreadable
+/// `visibility` reads as `hidden`, and the box id of an unreadable link is taken from a `box:<boxId>` machine id: the machine is never more
+/// open than its owner chose.
+fn read_machine(id: &str, entry: &Value) -> Option<StoredMachine> {
+    let mut readable = entry.as_object()?.clone();
+    let mut unreadable = Map::new();
+    let set_aside = |from: &mut Map, to: &mut Map, field: &str| {
+        if let Some(value) = json::delete(from, field) {
+            to.insert(field.to_owned(), value);
+        }
+    };
+    let issues = STORED_MACHINE_SCHEMA.safe_parse(entry).err().map(|error| error.issues).unwrap_or_default();
+    for issue in &issues {
+        let Some(field) = issue.path.first().and_then(PathSegment::as_key) else { continue };
+        match issue.path.get(1).and_then(PathSegment::as_key) {
+            Some(key) if FIELD_GROUPS.contains(&field) => {
+                let aside = unreadable.entry(field).or_insert_with(|| json!({}));
+                if let (Some(group), Some(aside)) = (readable.get_mut(field).and_then(Value::as_object_mut), aside.as_object_mut()) {
+                    set_aside(group, aside, key);
+                }
+            }
+            _ => set_aside(&mut readable, &mut unreadable, field),
+        }
+    }
+    if unreadable.contains_key("visibility") {
+        readable.insert("visibility".into(), MachineVisibility::Hidden.as_str().into());
+    }
+    if let Some(box_id) = id.strip_prefix("box:").filter(|_| unreadable.contains_key("byoBoxId")) {
+        readable.insert("byoBoxId".into(), box_id.into());
+    }
+    let machine = STORED_MACHINE_SCHEMA.safe_parse_as::<StoredMachine>(&Value::Object(readable)).ok()?;
+    Some(StoredMachine { unreadable, ..machine })
+}
+
+/// The record as written: its unreadable fields put back where it has none of its own (`hidden` may stand for an unreadable `visibility`).
+fn written_machine(machine: &StoredMachine) -> Value {
+    let mut out = json::to_value(machine);
+    for (field, value) in &machine.unreadable {
+        match out.get_mut(field) {
+            None => out[field] = value.clone(),
+            Some(Value::Object(current)) if FIELD_GROUPS.contains(&field.as_str()) => {
+                for (key, value) in value.as_object().into_iter().flatten() {
+                    current.entry(key).or_insert_with(|| value.clone());
+                }
+            }
+            Some(current) if field == "visibility" && current == MachineVisibility::Hidden.as_str() => *current = value.clone(),
+            Some(_) => {}
+        }
+    }
+    out
+}
+
+/// Tolerant read, record by record and field by field. The OUTER shape is an error (not an object, `machines` not an object, a `version`
+/// other than 1): the daemon then moves the file aside.
 pub fn parse_machines_file(raw: &Value) -> rt::Result<MachinesFile> {
     let Some(record) = raw.as_object() else {
         return Err(Error::new("Not a machines file (the file is not a JSON object)"));
@@ -293,8 +353,8 @@ pub fn parse_machines_file(raw: &Value) -> rt::Result<MachinesFile> {
     let mut rejected = Map::new();
     // `__proto__` never becomes an own key of the plain object TS fills.
     for (id, entry) in entries.and_then(Value::as_object).into_iter().flatten().filter(|(id, _)| *id != "__proto__") {
-        match STORED_MACHINE_SCHEMA.safe_parse_as::<StoredMachine>(entry) {
-            Ok(machine) if !id.is_empty() => {
+        match read_machine(id, entry) {
+            Some(machine) if !id.is_empty() => {
                 machines.insert(id.clone(), machine);
             }
             _ => {
@@ -308,7 +368,7 @@ pub fn parse_machines_file(raw: &Value) -> rt::Result<MachinesFile> {
 /// The on-disk JSON. A readable record replaces an unreadable one under the same id.
 pub fn serialize_machines_file(file: &MachinesFile) -> Map {
     let mut machines = file.rejected.clone();
-    machines.extend(file.machines.iter().map(|(id, machine)| (id.clone(), json::to_value(machine))));
+    machines.extend(file.machines.iter().map(|(id, machine)| (id.clone(), written_machine(machine))));
     json::order_keys(&mut machines);
     let mut out = file.extra.clone();
     out.insert("version".into(), MACHINES_STORE_VERSION.into());

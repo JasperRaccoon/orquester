@@ -8,10 +8,10 @@
  * pending box change is only stale when the host's view moved.
  *
  * **Secrets.** MCP server env and header values and credential-named keys (`apiKey`,
- * `GITHUB_TOKEN`, `experimental_bearer_token`, …) are blanked to `""` in the box copy (spec §2:
- * no secret on disk in a box; MCP servers run on the host by default, §8.4). Approving a box
- * edit restores every value the box left blank from the host file, so an agent that adds a key
- * next to a secret never wipes the secret. A config that does not parse cannot be checked for
+ * `GITHUB_TOKEN`, `experimental_bearer_token`, …) are blanked to `""` in the box copy (no
+ * secret on disk in a box; MCP servers run on the host by default). Approving a box edit
+ * restores every value the box left blank from the host file, so an agent that adds a key next
+ * to a secret never wipes the secret. A config that does not parse cannot be checked for
  * secrets and does not sync (its `hostView` is null).
  *
  * **Codex project trust** (`codex-toml`). Codex trusts the project it runs in by adding
@@ -25,11 +25,11 @@
  * TOML editor (`editToml`), so comments and layout survive on both sides.
  */
 
-import { applyEdits, modify, parse as parseJsonc, type ParseError } from "jsonc-parser";
+import { applyEdits, modify, parse as parseJsonc, visit, type ParseError } from "jsonc-parser";
 
 import { boxToHostPath, hostToBoxPath, type BoxPathMap } from "@orquester/api";
 
-import { editToml, parseToml, type TomlEdit } from "../../agent-profile/adapters/grok/toml-patch.ts";
+import { editToml, isTable, parseToml, type TomlEdit } from "../../agent-profile/adapters/grok/toml-patch.ts";
 import type { ConfigKeyPattern, SyncCodecId } from "./rules.ts";
 
 export interface CodecContext {
@@ -57,9 +57,6 @@ export interface SyncCodec {
 type Doc = Record<string, unknown>;
 type KeyPath = string[];
 
-const isPlainObject = (value: unknown): value is Doc =>
-  typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
-
 // ---------------------------------------------------------------------------
 // Secret detection
 // ---------------------------------------------------------------------------
@@ -82,12 +79,12 @@ function inMcpSecretTable(path: readonly string[]): boolean {
 /** Paths of every string value at a secret's place, non-empty ones or (`blank`) empty ones; arrays are not entered. */
 function secretLeafPaths(doc: unknown, blank: boolean, prefix: KeyPath = []): KeyPath[] {
   const out: KeyPath[] = [];
-  if (!isPlainObject(doc)) return out;
+  if (!isTable(doc)) return out;
   for (const [key, value] of Object.entries(doc)) {
     const path = [...prefix, key];
     if (typeof value === "string") {
       if ((value.length === 0) === blank &&(inMcpSecretTable(path) || isSecretKey(key))) out.push(path);
-    } else if (isPlainObject(value)) {
+    } else if (isTable(value)) {
       out.push(...secretLeafPaths(value, blank, path));
     }
   }
@@ -102,7 +99,7 @@ function secretPaths(doc: unknown, prefix: KeyPath = []): KeyPath[] {
 function getPath(doc: unknown, path: readonly string[]): unknown {
   let node = doc;
   for (const segment of path) {
-    if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return undefined;
+    if (!isTable(node) || !Object.hasOwn(node, segment)) return undefined;
     node = node[segment];
   }
   return node;
@@ -129,8 +126,8 @@ function secretTargetChanged(host: Doc, box: Doc, path: KeyPath, hostSecrets: Re
   for (const owner of secretOwners(path)) {
     const hostNode = owner.length === 0 ? host : getPath(host, owner);
     const boxNode = owner.length === 0 ? box : getPath(box, owner);
-    const hostObject = isPlainObject(hostNode) ? hostNode : {};
-    const boxObject = isPlainObject(boxNode) ? boxNode : {};
+    const hostObject = isTable(hostNode) ? hostNode : {};
+    const boxObject = isTable(boxNode) ? boxNode : {};
     for (const key of new Set([...Object.keys(hostObject), ...Object.keys(boxObject)])) {
       if (!SECRET_TARGET_KEY.test(key)) continue;
       if (boxObject[key] === "" && hostSecrets.has(JSON.stringify([...owner, key]))) continue;
@@ -154,7 +151,7 @@ function valuesAt(doc: unknown, pattern: ConfigKeyPattern): Record<string, unkno
       out[JSON.stringify(path)] = node;
       return;
     }
-    if (!isPlainObject(node)) return;
+    if (!isTable(node)) return;
     const segment = pattern[index]!;
     for (const key of Object.keys(node)) {
       if (segment === "*" || (typeof segment === "string" ? key === segment : segment.test(key))) visit(node[key], index + 1, [...path, key]);
@@ -177,13 +174,36 @@ const JSON_FORMAT = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: 
 function parseJsonDoc(text: string): Doc | null {
   const errors: ParseError[] = [];
   const value: unknown = parseJsonc(text, errors, { allowTrailingComma: true, disallowComments: false });
-  if (errors.length > 0 || !isPlainObject(value)) return null;
+  if (errors.length > 0 || !isTable(value)) return null;
   return value;
 }
 
-/** Set (or, with `undefined`, delete) each path in turn, keeping the rest of the text. */
+/**
+ * `text`, written again without its comments when an object repeats a key: readers take the last
+ * value, `modify` changes the first, and the others would stay in the text.
+ */
+function withUniqueKeys(text: string): string {
+  const objects: Set<string>[] = [];
+  let repeated = false;
+  visit(
+    text,
+    {
+      onObjectBegin: () => void objects.push(new Set()),
+      onObjectProperty: (name) => {
+        const keys = objects.at(-1)!;
+        repeated ||= keys.has(name);
+        keys.add(name);
+      },
+      onObjectEnd: () => void objects.pop()
+    },
+    { allowTrailingComma: true }
+  );
+  return repeated ? `${JSON.stringify(parseJsonDoc(text), null, 2)}\n` : text;
+}
+
+/** Set (or, with `undefined`, delete) each path in turn, keeping the rest of the text (see {@link withUniqueKeys}). */
 function editJson(text: string, edits: readonly { path: KeyPath; value: unknown }[]): string {
-  let current = text;
+  let current = withUniqueKeys(text);
   for (const edit of edits) {
     current = applyEdits(current, modify(current, edit.path, edit.value, JSON_FORMAT));
   }
@@ -202,7 +222,7 @@ function parseTomlDoc(text: string): Doc | null {
 export function canonicalJson(value: unknown): string {
   const sort = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(sort);
-    if (isPlainObject(node)) {
+    if (isTable(node)) {
       return Object.fromEntries(Object.keys(node).sort().map((key) => [key, sort(node[key])]));
     }
     return node;
@@ -239,8 +259,7 @@ const tomlFormat: StructuredFormat = {
 function redactText(format: StructuredFormat, text: string): string | null {
   const doc = format.parse(text);
   if (doc === null) return null;
-  const paths = secretPaths(doc);
-  return paths.length === 0 ? text : format.edit(text, paths.map((path) => ({ path, value: "" })));
+  return format.edit(text, secretPaths(doc).map((path) => ({ path, value: "" })));
 }
 
 /**
@@ -279,6 +298,8 @@ function redactingCodec(format: StructuredFormat): SyncCodec {
   };
 }
 
+const jsonCodec = redactingCodec(jsonFormat);
+
 /** The per-project `.claude.json` keys that sync: MCP servers, `.mcp.json` approvals, trust, allowed tools. */
 export const CLAUDE_JSON_PROJECT_KEYS = ["mcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers", "hasTrustDialogAccepted", "allowedTools"];
 
@@ -293,9 +314,9 @@ function claudeSubset(doc: Doc | null, mapKey: (key: string) => string | null): 
   if (doc === null) return subset;
   if (Object.hasOwn(doc, "mcpServers")) subset.mcpServers = doc.mcpServers;
   const projects = doc.projects;
-  if (isPlainObject(projects)) {
+  if (isTable(projects)) {
     for (const [key, project] of Object.entries(projects)) {
-      if (!isPlainObject(project)) continue;
+      if (!isTable(project)) continue;
       const mapped = mapKey(key);
       if (mapped === null) continue;
       const kept: Doc = {};
@@ -376,12 +397,8 @@ const claudeJsonCodec: SyncCodec = {
     const edits = claudeSubsetEdits(hostSubset, next);
     return edits.length === 0 ? (host ?? Buffer.from(hostText, "utf8")) : Buffer.from(editJson(hostText, edits), "utf8");
   },
-  executableKeysChanged(hostView, boxView, keys) {
-    // Both views are the synced subset, project keys spelled as the box does.
-    const a = hostView === null ? null : parseJsonDoc(hostView.toString("utf8"));
-    const b = boxView === null ? null : parseJsonDoc(boxView.toString("utf8"));
-    return executableKeysDiffer(a, b, keys) || blankedSecretTargetsChanged(a, b);
-  }
+  // Both views are the synced subset, project keys spelled as the box does.
+  executableKeysChanged: jsonCodec.executableKeysChanged
 };
 
 const PROJECTS = "projects";
@@ -391,9 +408,9 @@ const TRUST_LEVEL = "trust_level";
 function trustLevels(doc: Doc | null): Map<string, unknown> {
   const out = new Map<string, unknown>();
   const projects = doc?.[PROJECTS];
-  if (!isPlainObject(projects)) return out;
+  if (!isTable(projects)) return out;
   for (const [dir, project] of Object.entries(projects)) {
-    if (isPlainObject(project) && Object.hasOwn(project, TRUST_LEVEL)) out.set(dir, project[TRUST_LEVEL]);
+    if (isTable(project) && Object.hasOwn(project, TRUST_LEVEL)) out.set(dir, project[TRUST_LEVEL]);
   }
   return out;
 }
@@ -405,7 +422,7 @@ function trustLevels(doc: Doc | null): Map<string, unknown> {
 function withTrust(text: string, trust: ReadonlyMap<string, unknown>): string | null {
   const doc = parseTomlDoc(text);
   if (doc === null) return null;
-  const projects = isPlainObject(doc[PROJECTS]) ? doc[PROJECTS] : {};
+  const projects = isTable(doc[PROJECTS]) ? doc[PROJECTS] : {};
   const edits: TomlEdit[] = [];
   let tablesLeft = Object.keys(projects).length;
   for (const dir of trustLevels(doc).keys()) {

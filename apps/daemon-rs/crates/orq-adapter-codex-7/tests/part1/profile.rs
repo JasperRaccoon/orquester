@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/profile.test.ts
 //!
-//! Agent Profile threads (spec 2026-10-18 §6.2): the thread runs in the prepared home, and every `thread/start` / `thread/resume` switches off the
+//! Agent Profile threads: the thread runs in the prepared home, and every `thread/start` / `thread/resume` switches off the
 //! skills that are not the profile's (`skills.config`, nested), merged with the session-tool server config. Against the scripted mock app-server;
 //! Global threads are covered by the other suites and stay as they were.
 use crate::support::{Cleanups, account_home, cwd, methods, params, resolve_bin, start_input, write_script};

@@ -1,5 +1,5 @@
 /**
- * Agent chat — the drill-in's rows: one subagent's own timeline (§7.6).
+ * Agent chat — the drill-in's rows: one subagent's own timeline.
  *
  * Its items filtered by `agentId` (`itemsForAgent`'s rule), each launch's
  * prompt at its place, both in one pass over the window — plus
@@ -154,15 +154,9 @@ export interface DrillInAgent {
 }
 
 /**
- * The drill-in's agent row: the roster's, else the
- * row the drill-in last saw for this agent (`lastKnown`), which is then
- * `remembered`. The roster keeps 100 rows and evicts the oldest settled ones
- * first, so an open drill-in's row can leave it (final review C, M2); the
- * remembered row keeps the header's title and the shell's one row, and
- * nothing reads its status as current (r1, m1): the header says the agent is
- * no longer in the thread's roster, and the timeline and its empty notice
- * read it as not live. The roster's own row wins over the remembered one: it
- * is the newer, and current.
+ * The drill-in's agent row: the roster's (newer, current), else the one last
+ * seen for this agent, `remembered`. The roster keeps 100 rows and evicts
+ * settled ones first, so an open drill-in's row can leave it.
  */
 export function drillInAgentRow(input: {
   readonly agentId: string;
@@ -184,7 +178,7 @@ export function drillInAgentRow(input: {
  * shows it `pending`, `running` or `waiting` — the context's own notion
  * (`MessageStreamingContext`, which `isMessageStreaming` and the roster's
  * session-death pass share), never a second one. A loop or a goal only drives
- * work (§7.6): it never reads as working.
+ * work: it never reads as working.
  */
 function isDrillInAgentLive(
   agentId: string,
@@ -222,10 +216,7 @@ export function projectAgentDrillIn(
   // A different child is a different timeline: never reuse the previous
   // agent's projection as the fast path's baseline.
   const held = previous.agentId === agentId ? previous : null;
-  // One pass over the window — its own items, each launch's prompt at its
-  // place, and its latest launch — plus `agentItemFilter`'s call-owner map, a
-  // second walk whenever the window holds an unstamped output chunk (the
-  // parent's own streamed command output is one) (`agent-prompt.logic.ts`).
+  // Its own items, each launch's prompt at its place, and its latest launch.
   const window = drillInWindow(input.items, agentId);
   const timeline = deriveTimelineEntriesFromItems(
     window.items,
@@ -268,11 +259,11 @@ export function projectAgentDrillIn(
       // A spawn batch inside the child is live while a member is at work: the
       // same set, memoised with the context by the roster.
       liveAgentTaskIds: input.messageStreaming.activeAgentIds,
-      // A child timeline offers no rewind: §5.5 rolls back the thread, and
-      // a subagent has no turn of the thread's own to roll back to. Nor the
-      // thread's `turns`: a fold here is timed by the agent's own rows — a
-      // background agent works long past the parent turn its rows ride, and
-      // that turn's seconds say nothing of it (`deriveTurnFolds`).
+      // A child timeline offers no rewind: a rewind rolls back the thread,
+      // and a subagent has no turn of the thread's own to roll back to. Nor
+      // the thread's `turns`: a fold here is timed by the agent's own rows
+      // — a background agent works long past the parent turn its rows ride,
+      // and that turn's seconds say nothing of it (`deriveTurnFolds`).
       supportsConversationRollback: false,
       messageStreaming: input.messageStreaming
     },

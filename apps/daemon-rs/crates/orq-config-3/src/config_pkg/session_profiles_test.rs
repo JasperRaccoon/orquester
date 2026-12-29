@@ -89,20 +89,8 @@ fn keeps_a_setting_it_cannot_read_verbatim() {
     for settings in [
         json!({ "hideBuiltinSkills": { "claude": "auto", "codex": false, "future": 1 }, "claudeWorkflowTool": "ask" }),
         json!({ "hideBuiltinSkills": "all", "claudeWorkflowTool": { "mode": "on" } }),
+        json!({ "claudeWorkflowTool": false, "knowledgeCollections": [1, { "id": "x" }], "futureSetting": 2 }),
     ] {
-        let file = read(manifest(json!({ "settings": settings })));
-        same(&file.manifest.settings, settings.clone());
-        same(&rewritten(&file)["settings"], settings);
-    }
-}
-
-/// knowledgeCollections (Knowledge Graph): absent is fine; a list, stale ids or an unreadable value round-trip verbatim
-#[test]
-fn knowledge_collections_round_trip_verbatim() {
-    let bare = read(manifest(json!({ "settings": { "claudeWorkflowTool": true } })));
-    assert!(json::to_value(&bare.manifest.settings).get("knowledgeCollections").is_none());
-    for collections in [json!(["kc_aaaaaaaaaa", "kc_deleted00"]), json!([]), json!("all"), json!([1, { "id": "x" }])] {
-        let settings = json!({ "claudeWorkflowTool": false, "knowledgeCollections": collections, "futureSetting": 2 });
         let file = read(manifest(json!({ "settings": settings })));
         same(&file.manifest.settings, settings.clone());
         same(&rewritten(&file)["settings"], settings);
@@ -229,7 +217,7 @@ fn keeps_a_profile_id_on_the_tabs_chat_block() {
     assert_eq!(read(json!({})).profile_id, None);
 }
 
-/// keeps a profileId on the thread head (the schema strips unknown keys)
+/// keeps a profileId and a boxId on the thread head (the schema strips unknown keys)
 #[test]
 fn keeps_a_profile_id_on_the_thread_head() {
     let read = |fields: Value| -> AgentThreadHead {
@@ -253,4 +241,5 @@ fn keeps_a_profile_id_on_the_thread_head() {
     assert_eq!(read(json!({ "profileId": "p1" })).profile_id.as_deref(), Some("p1"));
     assert_eq!(read(json!({ "profileId": "" })).profile_id, None);
     assert_eq!(read(json!({})).profile_id, None);
+    assert_eq!(read(json!({ "boxId": "box-1" })).box_id.as_deref(), Some("box-1"));
 }
